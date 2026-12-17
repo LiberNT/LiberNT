@@ -529,6 +529,7 @@ CPortPinWaveRT::HandleKsProperty(
     IN PIRP Irp)
 {
     PKSPROPERTY Property;
+    KSPROPERTY CapturedProperty;
     NTSTATUS Status;
     PIO_STACK_LOCATION IoStack;
 
@@ -546,6 +547,29 @@ CPortPinWaveRT::HandleKsProperty(
 
     Property = (PKSPROPERTY)IoStack->Parameters.DeviceIoControl.Type3InputBuffer;
 
+    if (Irp->RequestorMode == UserMode)
+    {
+        Status = STATUS_SUCCESS;
+        _SEH2_TRY
+        {
+            CapturedProperty = *Property;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+
+        if (!NT_SUCCESS(Status))
+        {
+            Irp->IoStatus.Information = 0;
+            Irp->IoStatus.Status = Status;
+            IoCompleteRequest(Irp, IO_NO_INCREMENT);
+            return Status;
+        }
+        Property = &CapturedProperty;
+    }
+
     if (IsEqualGUIDAligned(Property->Set, KSPROPSETID_Connection))
     {
         if (Property->Id == KSPROPERTY_CONNECTION_STATE)
@@ -562,16 +586,32 @@ CPortPinWaveRT::HandleKsProperty(
 
             if (Property->Flags & KSPROPERTY_TYPE_SET)
             {
-                Status = STATUS_UNSUCCESSFUL;
-                Irp->IoStatus.Information = 0;
+                KSSTATE NewState = KSSTATE_STOP;
 
-                if (m_Stream)
+                Status = STATUS_SUCCESS;
+                _SEH2_TRY
                 {
-                    Status = m_Stream->SetState(*State);
+                    NewState = *State;
+                }
+                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+                {
+                    Status = _SEH2_GetExceptionCode();
+                }
+                _SEH2_END;
 
-                    DPRINT("Setting state %u %x\n", *State, Status);
-                    if (NT_SUCCESS(Status))
-                        m_State = *State;
+                Irp->IoStatus.Information = 0;
+                if (NT_SUCCESS(Status))
+                {
+                    Status = STATUS_UNSUCCESSFUL;
+
+                    if (m_Stream)
+                    {
+                        Status = m_Stream->SetState(NewState);
+
+                        DPRINT("Setting state %u %x\n", NewState, Status);
+                        if (NT_SUCCESS(Status))
+                            m_State = NewState;
+                    }
                 }
                 Irp->IoStatus.Status = Status;
                 IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -579,11 +619,21 @@ CPortPinWaveRT::HandleKsProperty(
             }
             else if (Property->Flags & KSPROPERTY_TYPE_GET)
             {
-                *State = m_State;
-                Irp->IoStatus.Information = sizeof(KSSTATE);
-                Irp->IoStatus.Status = STATUS_SUCCESS;
+                Status = STATUS_SUCCESS;
+                _SEH2_TRY
+                {
+                    *State = m_State;
+                }
+                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+                {
+                    Status = _SEH2_GetExceptionCode();
+                }
+                _SEH2_END;
+
+                Irp->IoStatus.Information = NT_SUCCESS(Status) ? sizeof(KSSTATE) : 0;
+                Irp->IoStatus.Status = Status;
                 IoCompleteRequest(Irp, IO_NO_INCREMENT);
-                return STATUS_SUCCESS;
+                return Status;
             }
         }
         else if (Property->Id == KSPROPERTY_CONNECTION_DATAFORMAT)
@@ -592,15 +642,46 @@ CPortPinWaveRT::HandleKsProperty(
             if (Property->Flags & KSPROPERTY_TYPE_SET)
             {
                 PKSDATAFORMAT NewDataFormat;
-                if (!RtlCompareMemory(DataFormat, m_Format, DataFormat->FormatSize))
+                ULONG FormatSize = 0;
+                ULONG Size;
+
+                if (IoStack->Parameters.DeviceIoControl.OutputBufferLength < sizeof(KSDATAFORMAT))
                 {
-                    Irp->IoStatus.Information = DataFormat->FormatSize;
-                    Irp->IoStatus.Status = STATUS_SUCCESS;
+                    Irp->IoStatus.Information = sizeof(KSDATAFORMAT);
+                    Irp->IoStatus.Status = STATUS_BUFFER_TOO_SMALL;
                     IoCompleteRequest(Irp, IO_NO_INCREMENT);
-                    return STATUS_SUCCESS;
+                    return STATUS_BUFFER_TOO_SMALL;
                 }
 
-                NewDataFormat = (PKSDATAFORMAT)AllocateItem(NonPagedPool, DataFormat->FormatSize, TAG_PORTCLASS);
+                Status = STATUS_SUCCESS;
+                _SEH2_TRY
+                {
+                    FormatSize = DataFormat->FormatSize;
+                }
+                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+                {
+                    Status = _SEH2_GetExceptionCode();
+                }
+                _SEH2_END;
+
+                if (!NT_SUCCESS(Status))
+                {
+                    Irp->IoStatus.Information = 0;
+                    Irp->IoStatus.Status = Status;
+                    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+                    return Status;
+                }
+
+                if (FormatSize < sizeof(KSDATAFORMAT) ||
+                    FormatSize > IoStack->Parameters.DeviceIoControl.OutputBufferLength)
+                {
+                    Irp->IoStatus.Information = 0;
+                    Irp->IoStatus.Status = STATUS_INVALID_PARAMETER;
+                    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+                    return STATUS_INVALID_PARAMETER;
+                }
+
+                NewDataFormat = (PKSDATAFORMAT)AllocateItem(NonPagedPool, FormatSize, TAG_PORTCLASS);
                 if (!NewDataFormat)
                 {
                     Irp->IoStatus.Information = 0;
@@ -608,7 +689,36 @@ CPortPinWaveRT::HandleKsProperty(
                     IoCompleteRequest(Irp, IO_NO_INCREMENT);
                     return STATUS_NO_MEMORY;
                 }
-                RtlMoveMemory(NewDataFormat, DataFormat, DataFormat->FormatSize);
+
+                _SEH2_TRY
+                {
+                    RtlMoveMemory(NewDataFormat, DataFormat, FormatSize);
+                }
+                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+                {
+                    Status = _SEH2_GetExceptionCode();
+                }
+                _SEH2_END;
+
+                if (!NT_SUCCESS(Status))
+                {
+                    FreeItem(NewDataFormat, TAG_PORTCLASS);
+                    Irp->IoStatus.Information = 0;
+                    Irp->IoStatus.Status = Status;
+                    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+                    return Status;
+                }
+                NewDataFormat->FormatSize = FormatSize;
+
+                Size = m_Format ? min(m_Format->FormatSize, FormatSize) : 0;
+                if (m_Format && RtlCompareMemory(NewDataFormat, m_Format, Size) == Size)
+                {
+                    FreeItem(NewDataFormat, TAG_PORTCLASS);
+                    Irp->IoStatus.Information = FormatSize;
+                    Irp->IoStatus.Status = STATUS_SUCCESS;
+                    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+                    return STATUS_SUCCESS;
+                }
 
                 if (m_Stream)
                 {
@@ -633,7 +743,7 @@ CPortPinWaveRT::HandleKsProperty(
 
                         m_Format = NewDataFormat;
                         m_FrameSize = GetFrameSize(NewDataFormat);
-                        Irp->IoStatus.Information = DataFormat->FormatSize;
+                        Irp->IoStatus.Information = FormatSize;
                         Irp->IoStatus.Status = STATUS_SUCCESS;
                         IoCompleteRequest(Irp, IO_NO_INCREMENT);
                         return STATUS_SUCCESS;
@@ -664,11 +774,21 @@ CPortPinWaveRT::HandleKsProperty(
                     return STATUS_BUFFER_TOO_SMALL;
                 }
 
-                RtlMoveMemory(DataFormat, m_Format, m_Format->FormatSize);
-                Irp->IoStatus.Information = DataFormat->FormatSize;
-                Irp->IoStatus.Status = STATUS_SUCCESS;
+                Status = STATUS_SUCCESS;
+                _SEH2_TRY
+                {
+                    RtlMoveMemory(DataFormat, m_Format, m_Format->FormatSize);
+                }
+                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+                {
+                    Status = _SEH2_GetExceptionCode();
+                }
+                _SEH2_END;
+
+                Irp->IoStatus.Information = NT_SUCCESS(Status) ? m_Format->FormatSize : 0;
+                Irp->IoStatus.Status = Status;
                 IoCompleteRequest(Irp, IO_NO_INCREMENT);
-                return STATUS_SUCCESS;
+                return Status;
             }
         }
 

@@ -202,6 +202,31 @@ static void TestPosition(HANDLE Pin, KSPIN_DATAFLOW DataFlow, PKSDATAFORMAT_WAVE
     CheckStoppedPosition(Pin, "after STOP");
 }
 
+static void SetShortFormat(HANDLE Pin, ULONG Length)
+{
+    KSPROPERTY Property;
+    SYSTEM_INFO System;
+    PKSDATAFORMAT Format;
+    DWORD Old;
+    BYTE *Pages;
+
+    GetSystemInfo(&System);
+    Pages = VirtualAlloc(NULL, 2 * System.dwPageSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    ok(Pages != NULL, "VirtualAlloc error %lu\n", GetLastError());
+    if (!Pages)
+        return;
+    VirtualProtect(Pages + System.dwPageSize, System.dwPageSize, PAGE_NOACCESS, &Old);
+    Format = (PKSDATAFORMAT)(Pages + System.dwPageSize - Length);
+    Format->FormatSize = sizeof(KSDATAFORMAT_WAVEFORMATEX);
+
+    Property.Set = PropsetConnection;
+    Property.Id = KSPROPERTY_CONNECTION_DATAFORMAT;
+    Property.Flags = KSPROPERTY_TYPE_SET;
+    ok(!PinIoctl(Pin, &Property, sizeof(Property), Format, Length, NULL),
+       "DATAFORMAT set with a %lu byte buffer for a %lu byte format succeeded\n", Length, Format->FormatSize);
+    VirtualFree(Pages, 0, MEM_RELEASE);
+}
+
 static BOOL NotificationEvent(HANDLE Pin, ULONG Id, HANDLE Event)
 {
     KSRTAUDIO_NOTIFICATION_EVENT_PROPERTY Property;
@@ -274,7 +299,11 @@ static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, KSPIN_DATA
     {
         ok(Pin != NULL && Pin != INVALID_HANDLE_VALUE, "pin handle %p\n", Pin);
         if (Position)
+        {
+            SetShortFormat(Pin, 2 * sizeof(ULONG));
+            SetShortFormat(Pin, sizeof(KSDATAFORMAT));
             TestPosition(Pin, DataFlow, &Request.Format);
+        }
         if (Opened)
             *Opened = Pin;
         else
