@@ -2829,7 +2829,7 @@ DxgkVidPnRefreshConnectedChildEdids(
     }
 }
 
-static NTSTATUS DxgkpVidPnRebuildForHotPlugGeneration(_In_ PDXGKRNL_ADAPTER Adapter, _In_ LONG64 ExpectedGeneration);
+static NTSTATUS DxgkpVidPnRebuildForHotPlugGeneration(_In_ PDXGKRNL_ADAPTER Adapter, _In_ LONG64 ExpectedGeneration, _Out_opt_ PBOOLEAN ChildrenRead);
 
 
 /* Marks or clears a target's source as mid link-configuration. */
@@ -3017,7 +3017,8 @@ DxgkpHotPlugRebuildWorker(
     LONG64 RetryGeneration = 0;
     ULONG RetryCount = 0;
     BOOLEAN AwaitsEnumeration;
-    BOOLEAN ChildrenProcessed = FALSE;
+    BOOLEAN ChildrenRead = FALSE;
+    BOOLEAN PassReadChildren;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -3045,7 +3046,6 @@ DxgkpHotPlugRebuildWorker(
                 KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
                 continue;
             }
-            ChildrenProcessed = !DxgkHotPlugWorkCoreAwaitsEnumerationLocked(&Adapter->ChildRelationsEnumerated);
             KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
             break;
         }
@@ -3056,7 +3056,10 @@ DxgkpHotPlugRebuildWorker(
         }
         AwaitsEnumeration = DxgkHotPlugWorkCoreAwaitsEnumerationLocked(&Adapter->ChildRelationsEnumerated);
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
-        Status = AwaitsEnumeration ? STATUS_SUCCESS : DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ObservedGeneration);
+        PassReadChildren = FALSE;
+        Status = AwaitsEnumeration ? STATUS_SUCCESS : DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ObservedGeneration, &PassReadChildren);
+        ASSERT(!PassReadChildren || !AwaitsEnumeration);
+        ChildrenRead = ChildrenRead || PassReadChildren;
         KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
         if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0)
         {
@@ -3097,11 +3100,10 @@ DxgkpHotPlugRebuildWorker(
             KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
             continue;
         }
-        ChildrenProcessed = !AwaitsEnumeration;
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
         break;
     }
-    if (ChildrenProcessed)
+    if (ChildrenRead)
         DxgkpSharedPowerEnableInterface(Adapter);
     ExReleaseRundownProtection(&Adapter->RundownRef);
 }
@@ -4101,7 +4103,8 @@ DxgkpCommitHotPlugCandidate(
 static NTSTATUS
 DxgkpVidPnRebuildForHotPlugGeneration(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ LONG64 ExpectedGeneration)
+    _In_ LONG64 ExpectedGeneration,
+    _Out_opt_ PBOOLEAN ChildrenRead)
 {
     PDXGKP_HOTPLUG_MONITOR_SNAPSHOT Snapshot = NULL;
     D3DKMDT_HVIDPN OldVidPn = NULL;
@@ -4129,6 +4132,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
 
     PAGED_CODE();
 
+    if (ChildrenRead != NULL)
+        *ChildrenRead = FALSE;
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
     if (KeGetCurrentIrql() != PASSIVE_LEVEL)
@@ -4175,6 +4180,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     Status = DxgkpSnapshotHotPlugMonitor(Adapter, (PDXGKP_VIDPN)OldVidPn, ExpectedGeneration, Snapshot);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
+    if (ChildrenRead != NULL)
+        *ChildrenRead = TRUE;
     Status = DxgkpRefreshHotPlugEdid(Adapter, Snapshot);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
@@ -4381,7 +4388,7 @@ DxgkVidPnRebuildForHotPlug(
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
     ExpectedGeneration = InterlockedCompareExchange64(&Adapter->HotPlugGeneration, 0, 0);
-    Status = DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ExpectedGeneration);
+    Status = DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ExpectedGeneration, NULL);
     if (Status == STATUS_RETRY)
         Status = DxgkVidPnQueueHotPlugRebuild(Adapter);
     return Status;

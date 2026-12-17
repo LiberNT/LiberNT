@@ -34,6 +34,85 @@ NTSTATUS NTAPI IoSetDeviceInterfaceState(PUNICODE_STRING SymbolicLinkName, BOOLE
 
 static DXGKRNL_POWER_COMPONENT Components[2];
 static DXGKRNL_MINIPORT_CONTEXT MiniportContext;
+static LONG Transactions;
+
+BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER Adapter) { Transactions++; return TRUE; }
+VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER Adapter) { Transactions--; }
+VOID DxgkpBeginSharedSurfaceMutationLocked(PDXGKRNL_ADAPTER Adapter) { Adapter->SharedSurfaceMutationDepth++; }
+VOID DxgkpEndSharedSurfaceMutationLocked(PDXGKRNL_ADAPTER Adapter) { Adapter->SharedSurfaceMutationDepth--; }
+
+static ULONG Commits;
+
+NTSTATUS
+DxgkpDisplayCommitVidPnCandidate(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DKMDT_HVIDPN hVidPn,
+    _Out_ PDXGKP_DISPLAY_COMMIT_RESULT Result)
+{
+    Commits++;
+    RtlZeroMemory(Result, sizeof(*Result));
+    Result->VidPnCommitted = TRUE;
+    return STATUS_SUCCESS;
+}
+
+VOID DxgkpDisplayPublishInitialMode(PDXGKRNL_ADAPTER Adapter, BOOLEAN RequestedMode) { }
+VOID DxgkDisplayNotifyMonitorEvent(PDXGKRNL_ADAPTER Adapter) { }
+VOID DxgkDisplayPresentBootScreen(PDXGKRNL_ADAPTER Adapter) { }
+VOID DxgkBeginAdapterRundown(PDXGKRNL_ADAPTER Adapter) { HOST_CHECK_MSG(FALSE, "a hot-plug pass gave the adapter up"); }
+
+static PDXGKRNL_ADAPTER Tested;
+
+static BOOLEAN
+IsMutex(
+    _In_ PVOID Object)
+{
+    return Object == &g_PostDisplayOwnershipMutex ||
+           (Tested != NULL && (Object == &Tested->AdapterMutex || Object == &Tested->SharedPrimaryMutex ||
+                               Object == &Tested->VidPnMutex));
+}
+
+/* The mutexes know their owner, and the owner can take them again */
+NTSTATUS
+KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+{
+    PDISPATCHER_HEADER Header = Object;
+
+    if (IsMutex(Object))
+    {
+        PKMUTEX Mutex = Object;
+
+        HOST_CHECK_MSG(Header->SignalState > 0 || Mutex->OwnerThread == KeGetCurrentThread(), "a mutex wait would block");
+        Mutex->OwnerThread = KeGetCurrentThread();
+        Header->SignalState--;
+        return STATUS_SUCCESS;
+    }
+    if (Header->SignalState <= 0)
+    {
+        HOST_CHECK_MSG(Timeout != NULL && Timeout->QuadPart == 0, "a wait on an unsignalled object would block");
+        return STATUS_TIMEOUT;
+    }
+    if (Header->Type == SynchronizationEvent)
+        Header->SignalState--;
+    return STATUS_SUCCESS;
+}
+
+LONG
+KeReleaseMutex(PRKMUTEX Mutex, BOOLEAN Wait)
+{
+    HOST_CHECK_MSG(IsMutex(Mutex) && Mutex->OwnerThread == KeGetCurrentThread() && Mutex->Header.SignalState <= 0,
+                   "a mutex was released by a thread that does not hold it");
+    if (Mutex->Header.SignalState == 0)
+        Mutex->OwnerThread = NULL;
+    return Mutex->Header.SignalState++;
+}
+
+static NTSTATUS APIENTRY
+DriverSetTimings(
+    IN_CONST_HANDLE Context,
+    IN_OUT_PDXGKARG_SETTIMINGSFROMVIDPN Args)
+{
+    return STATUS_SUCCESS;
+}
 
 static VOID
 InitializeAdapter(
@@ -41,7 +120,11 @@ InitializeAdapter(
     _In_ ULONG Sources)
 {
     RtlZeroMemory(Adapter, sizeof(*Adapter));
+    RtlZeroMemory(&MiniportContext, sizeof(MiniportContext));
+    Tested = Adapter;
     KeInitializeMutex(&Adapter->AdapterMutex, 0);
+    KeInitializeMutex(&Adapter->SharedPrimaryMutex, 0);
+    KeInitializeMutex(&Adapter->VidPnMutex, 0);
     KeInitializeSpinLock(&Adapter->ChildListLock);
     KeInitializeSpinLock(&Adapter->SharedPowerLock);
     InitializeListHead(&Adapter->ChildListHead);
@@ -60,6 +143,31 @@ InitializeAdapter(
     DxgkpSharedPowerRegisterInterface(Adapter);
     HOST_CHECK_MSG(Adapter->GraphicsPowerInterfaceName.Buffer != NULL,
                    "an adapter with a shared power component registered no GRAPHICSPOWER interface");
+}
+
+/* Lets the hot-plug rebuild get as far as reading the connection state of the children */
+static VOID
+RebuildReadsTheChildren(
+    _Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKP_VIDPN VidPn = DxgkpAllocateVidPn(Adapter, 1);
+
+    HOST_CHECK_MSG(VidPn != NULL, "no committed topology for the rebuild to start from");
+    VidPn->NumSources = 1;
+    VidPn->NumTargets = 1;
+    Adapter->VidPn = VidPn;
+    MiniportContext.InitData.s.DxgkDdiSetTimingsFromVidPn = DriverSetTimings;
+}
+
+static VOID
+ReleaseTopology(
+    _Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    HOST_CHECK_MSG(Transactions == 0, "a hot-plug pass left %d driver transactions open", (int)Transactions);
+    HOST_CHECK_MSG(Adapter->SharedSurfaceMutationDepth == 0, "a hot-plug pass left the shared surfaces in mutation");
+    if (Adapter->VidPn != NULL)
+        DxgkVidPnDestroy((D3DKMDT_HVIDPN)Adapter->VidPn);
+    Adapter->VidPn = NULL;
 }
 
 static VOID
@@ -87,6 +195,7 @@ TestArrivalWaitsForTheChildren(VOID)
     static DXGKRNL_ADAPTER Adapter;
 
     InitializeAdapter(&Adapter, 1);
+    RebuildReadsTheChildren(&Adapter);
     DxgkpCompleteAdapterStart(&Adapter, 1, STATUS_SUCCESS, TRUE);
     HOST_CHECK_MSG(Adapter.State == DxgkAdapterStateStarted, "the adapter did not reach the started state");
     HOST_CHECK_MSG(EnableCalls == 0,
@@ -109,6 +218,40 @@ TestArrivalWaitsForTheChildren(VOID)
     DxgkpSharedPowerShutdown(&Adapter);
     HOST_CHECK_MSG(DisableCalls == 1, "stopping the adapter did not withdraw the GRAPHICSPOWER interface");
     HOST_CHECK_MSG(!Adapter.SharedPowerOpen, "stopping the adapter left shared power registrations open");
+    ReleaseTopology(&Adapter);
+}
+
+static VOID
+TestOnlyAPassThatReadsTheChildrenAnnounces(VOID)
+{
+    static DXGKRNL_ADAPTER Adapter;
+
+    InitializeAdapter(&Adapter, 1);
+    DxgkpCompleteAdapterStart(&Adapter, 1, STATUS_SUCCESS, TRUE);
+    EnumerateChildren(&Adapter);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(EnableCalls == 0,
+                   "the GRAPHICSPOWER interface arrived from a hot-plug pass that failed before reading the children");
+
+    (VOID)DxgkVidPnQueueHotPlugRebuild(&Adapter);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(EnableCalls == 0,
+                   "the GRAPHICSPOWER interface arrived from an idle hot-plug pass after a failed one");
+
+    RebuildReadsTheChildren(&Adapter);
+    EnumerateChildren(&Adapter);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(EnableCalls == 1, "the GRAPHICSPOWER interface did not arrive once a pass read the children");
+
+    (VOID)DxgkVidPnQueueHotPlugRebuild(&Adapter);
+    HostRunWorkItems();
+    EnumerateChildren(&Adapter);
+    HostRunWorkItems();
+    HOST_CHECK_MSG(EnableCalls == 1, "a later hot-plug pass announced the GRAPHICSPOWER interface again");
+
+    DxgkpSharedPowerShutdown(&Adapter);
+    HOST_CHECK_MSG(DisableCalls == 1, "stopping the adapter did not withdraw the GRAPHICSPOWER interface");
+    ReleaseTopology(&Adapter);
 }
 
 static VOID
@@ -144,6 +287,7 @@ int main(void)
 {
     KeInitializeMutex(&g_PostDisplayOwnershipMutex, 0);
     TestArrivalWaitsForTheChildren();
+    TestOnlyAPassThatReadsTheChildrenAnnounces();
     TestStopBeforeEnumerationAnnouncesNothing();
     TestAdapterWithoutOutputsAnnouncesAtStart();
     return HOST_CHECK_DONE();
