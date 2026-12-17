@@ -122,7 +122,8 @@ NTSTATUS
 KiCalloutOnNewStack(
     _In_ PEXPAND_STACK_CALLOUT Callout,
     _In_opt_ PVOID Parameter,
-    _In_ SIZE_T Size)
+    _In_ SIZE_T Size,
+    _In_ BOOLEAN Wait)
 {
     PKTHREAD Thread = KeGetCurrentThread();
     KI_STACK_CALLOUT Request;
@@ -133,8 +134,12 @@ KiCalloutOnNewStack(
 
     ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
     ASSERT(Size <= KERNEL_LARGE_STACK_SIZE);
+    ASSERT(!Wait || KeGetCurrentIrql() <= APC_LEVEL);
 
-    NewStack = MmCreateKernelStack(TRUE, (UCHAR)Thread->IdealProcessor);
+    if (Wait)
+        NewStack = MmCreateKernelStack(TRUE, (UCHAR)Thread->IdealProcessor);
+    else
+        NewStack = MmCreateKernelStackNoWait(TRUE, (UCHAR)Thread->IdealProcessor);
     if (NewStack == NULL) return STATUS_NO_MEMORY;
 
     Request.Callout = Callout;
@@ -567,7 +572,7 @@ KeExpandKernelStackAndCalloutEx(
         return STATUS_SUCCESS;
     }
 
-    return KiCalloutOnNewStack(Callout, Parameter, Size);
+    return KiCalloutOnNewStack(Callout, Parameter, Size, Wait);
 }
 
 NTSTATUS

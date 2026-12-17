@@ -244,6 +244,19 @@ target_compile_options(ke_cmbatt_trip_point PRIVATE -std=gnu11 -w -Werror=implic
 target_include_directories(ke_cmbatt_trip_point PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.cmbatt_trip_point COMMAND ke_cmbatt_trip_point)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_mm.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/mm/nt/ntprocess.c
+    BLOCKS "#define MI_STACK_CACHE_DEPTH" "static KSPIN_LOCK MiStackCacheLock"
+    FUNCTIONS MiAllocateKernelStack? MmCreateKernelStack MmCreateKernelStackNoWait? MmDeleteKernelStack)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_ke.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/kernmain.c
+    BLOCKS "typedef struct _KI_STACK_CALLOUT" "} KI_STACK_CALLOUT"
+    FUNCTIONS KiRunStackCallout KiCalloutOnNewStack KeExpandKernelStackAndCalloutEx)
+add_executable(ke_stack_expansion_wait t_stack_expansion_wait.c ${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_mm.h
+    ${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_ke.h)
+target_compile_options(ke_stack_expansion_wait PRIVATE -std=gnu11 -O1 -Wall -Wno-unused-function)
+target_include_directories(ke_stack_expansion_wait PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.stack_expansion_wait COMMAND ke_stack_expansion_wait)
+set_tests_properties(ke.stack_expansion_wait PROPERTIES TIMEOUT 60)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(KE_ARM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h
