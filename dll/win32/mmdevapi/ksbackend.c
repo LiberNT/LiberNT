@@ -258,6 +258,7 @@ static BOOL topology_property(HANDLE filter, void *request, ULONG request_size, 
 struct connector_traits
 {
     EndpointFormFactor form_factor;
+    GUID category; /* GUID_NULL when the connector does not tell */
     BOOL jack_detect;
 };
 
@@ -316,6 +317,7 @@ static void query_connector_traits(EDataFlow flow, DWORD index, struct connector
     ULONG pin, returned, i;
 
     traits->form_factor = flow == eCapture ? Microphone : Speakers;
+    traits->category = GUID_NULL;
     traits->jack_detect = FALSE;
     if (FAILED(wave_connector(flow, index, &path, &pin)))
         return;
@@ -331,7 +333,10 @@ static void query_connector_traits(EDataFlow flow, DWORD index, struct connector
     request.PinId = pin;
     if (topology_property(filter, &request, sizeof(request), &category, sizeof(category), &returned) &&
         returned == sizeof(category))
+    {
         traits->form_factor = form_factor_from_category(flow, &category);
+        traits->category = category;
+    }
 
     request.Property.Set = jack_property_set;
     request.Property.Id = KSPROPERTY_JACK_DESCRIPTION2;
@@ -1119,6 +1124,8 @@ static BOOL fill_shared_mix_format(const char *device, EDataFlow flow, WAVEFORMA
     return fill_mix_format(device, flow, fmt);
 }
 
+#define GUID_TEXT_LENGTH 39
+
 static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
 {
     static const PROPERTYKEY deviceinterface_key = {
@@ -1143,6 +1150,26 @@ static HRESULT reactos_get_prop_value(struct get_prop_value_params *params)
         query_connector_traits(flow, index, &traits);
         params->value->vt = VT_UI4;
         params->value->ulVal = traits.form_factor;
+        return S_OK;
+    }
+    if (IsEqualPropertyKey(*params->prop, PKEY_AudioEndpoint_JackSubType))
+    {
+        struct connector_traits traits;
+
+        if (!parse_device_name(params->device, &flow, &index) || is_loopback_device_name(params->device) ||
+            flow != params->flow)
+            return E_NOTIMPL;
+        if (!params->buffer || *params->buffer_size < GUID_TEXT_LENGTH * sizeof(WCHAR))
+        {
+            *params->buffer_size = GUID_TEXT_LENGTH * sizeof(WCHAR);
+            return E_NOT_SUFFICIENT_BUFFER;
+        }
+        query_connector_traits(flow, index, &traits);
+        if (IsEqualGUID(&traits.category, &GUID_NULL))
+            return E_NOTIMPL;
+        StringFromGUID2(&traits.category, params->buffer, GUID_TEXT_LENGTH);
+        params->value->vt = VT_LPWSTR;
+        params->value->pwszVal = params->buffer;
         return S_OK;
     }
     if (!IsEqualGUID(&params->prop->fmtid, &deviceinterface_key.fmtid) || params->prop->pid != deviceinterface_key.pid ||
