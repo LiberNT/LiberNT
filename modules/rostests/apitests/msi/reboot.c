@@ -373,6 +373,18 @@ static void test_upgrade(PCWSTR first, PCWSTR next, BOOL schedule)
         L"VALUES ('ScheduleReboot', 'REMOVE AND REBOOT = \"ReallySuppress\"', 750)",
         NULL
     };
+    /* The control never schedules a restart and has no REBOOT default. On
+     * LiberNT require the nested msiexec to supply it or leave the old
+     * product installed. Windows handles nested removal internally. */
+    static const PCWSTR RequireSuppression[] =
+    {
+        L"CREATE TABLE `LaunchCondition` (`Condition` CHAR(255) NOT NULL, `Description` CHAR(255) NOT NULL PRIMARY KEY `Condition`)",
+        L"INSERT INTO `LaunchCondition` (`Condition`, `Description`) "
+        L"VALUES ('REBOOT = \"ReallySuppress\"', 'Expected restart suppression during removal')",
+        L"INSERT INTO `InstallExecuteSequence` (`Action`, `Condition`, `Sequence`) VALUES ('LaunchConditions', 'REMOVE', 50)",
+        NULL
+    };
+    const PCWSTR *extra = schedule ? RequestRestart : (is_reactos() ? RequireSuppression : NULL);
     UINT r;
 
     if (MsiQueryProductStateW(OldProduct) != INSTALLSTATE_UNKNOWN ||
@@ -383,7 +395,7 @@ static void test_upgrade(PCWSTR first, PCWSTR next, BOOL schedule)
     }
     if (!build_package(first, OldProduct, schedule ? L"{7089967B-C977-44DA-A28C-7AE1FA1FA69F}" :
                                                     L"{3054F003-465C-44B9-A18F-89679A94B376}",
-                       Feature, UpgradeBase, schedule ? RequestRestart : NULL) ||
+                       Feature, UpgradeBase, extra) ||
         !build_package(next, NewProduct, L"{2FE7A9D0-2CD0-42D5-8D27-2B48CE01A71D}",
                        Feature, UpgradeBase, Replacement))
     {
@@ -403,7 +415,7 @@ static void test_upgrade(PCWSTR first, PCWSTR next, BOOL schedule)
         ok(removed, "RemoveExistingProducts did not start, schedule %d\n", schedule);
         ok(r == (schedule ? ERROR_SUCCESS_REBOOT_REQUIRED : ERROR_SUCCESS),
            "ScheduleReboot %d, upgrade returned %u\n", schedule, r);
-        ok(MsiQueryProductStateW(OldProduct) == INSTALLSTATE_UNKNOWN, "Original product remains\n");
+        ok(MsiQueryProductStateW(OldProduct) == INSTALLSTATE_UNKNOWN, "Original product remains after removal, schedule %d\n", schedule);
         ok(MsiQueryProductStateW(NewProduct) == INSTALLSTATE_DEFAULT, "Missing replacement product\n");
     }
     if (MsiQueryProductStateW(NewProduct) != INSTALLSTATE_UNKNOWN)
