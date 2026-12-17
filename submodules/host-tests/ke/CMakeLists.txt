@@ -57,3 +57,29 @@ host_c_test(NAME inbv.display_release SOURCE t_inbv_display_release.c COMPONENT 
 host_c_test(NAME inbv.boot_screen_query SOURCE t_inbv_boot_screen_query.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
+
+find_program(KE_IPI_PYTHON3 NAMES python3 python)
+
+if(KE_IPI_PYTHON3)
+    set(ARM64_IPI_ORDERING_TEST_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/arm64-ipi-ordering-generated.c)
+    add_custom_command(
+        OUTPUT ${ARM64_IPI_ORDERING_TEST_SOURCE}
+        COMMAND ${KE_IPI_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/make_ipi_ordering_harness.py
+                ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm64/ipi.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/ipi_ordering_prelude.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/ipi_ordering_main.c
+                ${ARM64_IPI_ORDERING_TEST_SOURCE}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/make_ipi_ordering_harness.py
+                ${CMAKE_CURRENT_SOURCE_DIR}/ipi_ordering_prelude.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/ipi_ordering_main.c
+                ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm64/ipi.c
+        COMMENT "Extracting the ARM64 IPI polling loops verbatim from ipi.c")
+
+    add_executable(ke_arm64_ipi_ordering ${ARM64_IPI_ORDERING_TEST_SOURCE})
+    target_compile_features(ke_arm64_ipi_ordering PRIVATE c_std_99)
+    target_compile_options(ke_arm64_ipi_ordering PRIVATE -fshort-wchar -Wall -Wno-unused-function -Wno-multichar -g
+        -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(ke_arm64_ipi_ordering PRIVATE -fsanitize=address,undefined)
+    add_test(NAME ke.arm64_ipi_ordering COMMAND ke_arm64_ipi_ordering)
+    set_tests_properties(ke.arm64_ipi_ordering PROPERTIES TIMEOUT 20)
+endif()
