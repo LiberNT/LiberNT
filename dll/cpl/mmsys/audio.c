@@ -10,6 +10,8 @@
 
 #include "mmsys.h"
 
+#include <shellapi.h>
+
 typedef struct _GLOBAL_DATA
 {
     BOOL bNoAudioOut;
@@ -215,27 +217,6 @@ SaveAudioDlg(HWND hwnd, PGLOBAL_DATA pGlobalData)
     }
 }
 
-static UINT
-GetDevNum(HWND hControl, DWORD Id)
-{
-    int iCurSel;
-    UINT DevNum;
-
-    iCurSel = SendMessageW(hControl, CB_GETCURSEL, 0, 0);
-
-    if (iCurSel == CB_ERR)
-        return 0;
-
-    DevNum = (UINT)SendMessageW(hControl, CB_GETITEMDATA, iCurSel, 0);
-    if (DevNum == (UINT) CB_ERR)
-        return 0;
-
-    if (mixerGetID((HMIXEROBJ)IntToPtr(DevNum), &DevNum, Id) != MMSYSERR_NOERROR)
-        return 0;
-
-    return DevNum;
-}
-
 /* Audio property page dialog callback */
 INT_PTR CALLBACK
 AudioDlgProc(HWND hwndDlg,
@@ -300,32 +281,14 @@ AudioDlgProc(HWND hwndDlg,
 
         case WM_COMMAND:
         {
-            STARTUPINFOW si;
-            PROCESS_INFORMATION pi;
-            WCHAR szPath[MAX_PATH];
-
             if (!pGlobalData)
                 break;
 
             switch (LOWORD(wParam))
             {
                 case IDC_VOLUME1_BTN:
-                {
-                    StringCchPrintfW(szPath, _countof(szPath), L"sndvol32.exe -d %d",
-                                     GetDevNum(GetDlgItem(hwndDlg, IDC_DEVICE_PLAY_LIST), MIXER_OBJECTF_WAVEOUT));
-
-                    ZeroMemory(&si, sizeof(si));
-                    si.cb = sizeof(si);
-                    si.dwFlags = STARTF_USESHOWWINDOW;
-                    si.wShowWindow = SW_SHOW;
-
-                    if (CreateProcessW(NULL, szPath, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
-                    {
-                        CloseHandle(pi.hProcess);
-                        CloseHandle(pi.hThread);
-                    }
-                }
-                break;
+                    ShellExecuteW(hwndDlg, NULL, L"SndVol.exe", NULL, NULL, SW_SHOWNORMAL);
+                    break;
 
                 case IDC_ADV2_BTN:
                 {
@@ -334,22 +297,8 @@ AudioDlgProc(HWND hwndDlg,
                 break;
 
                 case IDC_VOLUME2_BTN:
-                {
-                    StringCchPrintfW(szPath, _countof(szPath), L"sndvol32.exe -r -d %d",
-                                     GetDevNum(GetDlgItem(hwndDlg, IDC_DEVICE_REC_LIST), MIXER_OBJECTF_WAVEIN));
-
-                    ZeroMemory(&si, sizeof(si));
-                    si.cb = sizeof(si);
-                    si.dwFlags = STARTF_USESHOWWINDOW;
-                    si.wShowWindow = SW_SHOW;
-
-                    if (CreateProcessW(NULL, szPath, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
-                    {
-                        CloseHandle(pi.hProcess);
-                        CloseHandle(pi.hThread);
-                    }
-                }
-                break;
+                    ShellExecuteW(hwndDlg, NULL, L"ms-settings:sound", NULL, NULL, SW_SHOWNORMAL);
+                    break;
 
                 case IDC_ADV1_BTN:
                 {
@@ -358,22 +307,8 @@ AudioDlgProc(HWND hwndDlg,
                 break;
 
                 case IDC_VOLUME3_BTN:
-                {
-                    StringCchPrintfW(szPath, _countof(szPath), L"sndvol32.exe -d %d",
-                                     GetDevNum(GetDlgItem(hwndDlg, IDC_DEVICE_MIDI_LIST), MIXER_OBJECTF_MIDIOUT));
-
-                    ZeroMemory(&si, sizeof(si));
-                    si.cb = sizeof(si);
-                    si.dwFlags = STARTF_USESHOWWINDOW;
-                    si.wShowWindow = SW_SHOW;
-
-                    if (CreateProcessW(NULL, szPath, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi))
-                    {
-                        CloseHandle(pi.hProcess);
-                        CloseHandle(pi.hThread);
-                    }
-                }
-                break;
+                    ShellExecuteW(hwndDlg, NULL, L"SndVol.exe", NULL, NULL, SW_SHOWNORMAL);
+                    break;
 
                 case IDC_ADV3_BTN:
                 {
