@@ -196,14 +196,14 @@ static VOID TestSetNameOfHiddenExt(VOID)
         return;
     }
 
-    WCHAR szTempDir[MAX_PATH], szDir[MAX_PATH];
-    if (!GetTempPathW(_countof(szTempDir), szTempDir) ||
-        !PathCombineW(szDir, szTempDir, L"lnt74_cfs_rename"))
-    {
-        skip("Could not build temporary directory path\n");
+    WCHAR szTempDir[MAX_PATH], szDir[MAX_PATH], szSearch[MAX_PATH];
+    DWORD length = GetTempPathW(_countof(szTempDir), szTempDir);
+    BOOL created = length && length < _countof(szTempDir) &&
+                   GetTempFileNameW(szTempDir, L"l74", 0, szDir) &&
+                   DeleteFileW(szDir) && PathCombineW(szSearch, szDir, L"*") && CreateDirectoryW(szDir, NULL);
+    ok(created, "Could not create a private rename test directory: %lu\n", GetLastError());
+    if (!created)
         return;
-    }
-    CreateDirectoryW(szDir, NULL);
 
     CComPtr<IShellFolder> psfDesktop, psf;
     HRESULT hr = SHGetDesktopFolder(&psfDesktop);
@@ -227,48 +227,80 @@ static VOID TestSetNameOfHiddenExt(VOID)
             SHGDNF flags;
             LPCWSTR expected;
         } cases[] = {
+            { L"setup.4.8.exe", L"setup.4.8", SHGDN_INFOLDER, L"setup.4.8.exe" },
             { L"foo.bar.txt", L"foo.bar", SHGDN_INFOLDER,   L"foo.bar.txt" },
-            { L"foo.bar.txt", L"baz.qux", SHGDN_INFOLDER,   L"baz.qux.txt" },
+            { L"rename.me.txt", L"baz.qux", SHGDN_INFOLDER, L"baz.qux.txt" },
             { L"foo.txt",     L"bar.txt", SHGDN_INFOLDER,   L"bar.txt.txt" },
-            { L"foo.bar.txt", L"baz.qux", SHGDN_FORPARSING, L"baz.qux"     },
+            { L"raw.name.txt", L"raw.qux", SHGDN_FORPARSING, L"raw.qux" },
         };
 
-        for (SIZE_T i = 0; i < _countof(cases); ++i)
+        for (UINT i = 0; i < _countof(cases); ++i)
         {
-            WCHAR szOrig[MAX_PATH], szExpected[MAX_PATH];
-            PathCombineW(szOrig, szDir, cases[i].orig);
-            PathCombineW(szExpected, szDir, cases[i].expected);
-            DeleteFileW(szOrig);
-            DeleteFileW(szExpected);
+            WCHAR szOrig[MAX_PATH], szExpected[MAX_PATH], szEntered[MAX_PATH];
+            BOOL paths = PathCombineW(szOrig, szDir, cases[i].orig) &&
+                         PathCombineW(szExpected, szDir, cases[i].expected) &&
+                         PathCombineW(szEntered, szDir, cases[i].newName);
+            ok(paths, "case %u: could not build file paths\n", i);
+            if (!paths)
+                continue;
 
-            HANDLE h = CreateFileW(szOrig, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-            ok(h != INVALID_HANDLE_VALUE, "case %Iu: CreateFileW failed\n", i);
+            HANDLE h = CreateFileW(szOrig, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+            ok(h != INVALID_HANDLE_VALUE, "case %u: CreateFileW failed: %lu\n", i, GetLastError());
             if (h == INVALID_HANDLE_VALUE)
                 continue;
             CloseHandle(h);
 
             CComHeapPtr<ITEMIDLIST_RELATIVE> pidl;
             hr = psf->ParseDisplayName(NULL, NULL, const_cast<LPWSTR>(cases[i].orig), NULL, &pidl, NULL);
-            ok(hr == S_OK && pidl, "case %Iu: ParseDisplayName failed: %#lx\n", i, hr);
+            ok(hr == S_OK && pidl, "case %u: ParseDisplayName failed: %#lx\n", i, hr);
             if (SUCCEEDED(hr) && pidl)
             {
                 PITEMID_CHILD pidlNew = NULL;
                 hr = psf->SetNameOf(NULL, pidl, cases[i].newName, cases[i].flags, &pidlNew);
-                ok(hr == S_OK, "case %Iu: SetNameOf failed: %#lx\n", i, hr);
+                ok(hr == S_OK, "case %u: SetNameOf failed: %#lx\n", i, hr);
                 if (pidlNew)
+                {
+                    STRRET name = {};
+                    WCHAR actual[MAX_PATH] = {};
+                    HRESULT hrName = psf->GetDisplayNameOf(pidlNew, SHGDN_INFOLDER | SHGDN_FORPARSING, &name);
+                    if (SUCCEEDED(hrName))
+                        hrName = StrRetToBufW(&name, pidlNew, actual, _countof(actual));
+                    ok(SUCCEEDED(hrName) && !lstrcmpW(PathFindFileNameW(actual), cases[i].expected),
+                       "case %u: renamed item is %S, expected %S (hr %#lx)\n",
+                       i, actual, cases[i].expected, hrName);
                     ILFree(pidlNew);
+                }
 
-                ok(GetFileAttributesW(szExpected) != INVALID_FILE_ATTRIBUTES,
-                   "case %Iu: expected %S to exist after SetNameOf(%S, 0x%x)\n",
+                WIN32_FIND_DATAW entry;
+                HANDLE search = FindFirstFileW(szSearch, &entry);
+                BOOL foundOriginal = FALSE, foundExpected = FALSE, foundEntered = FALSE;
+                if (search != INVALID_HANDLE_VALUE)
+                {
+                    do
+                    {
+                        foundOriginal |= !lstrcmpW(entry.cFileName, cases[i].orig);
+                        foundExpected |= !lstrcmpW(entry.cFileName, cases[i].expected);
+                        foundEntered |= !lstrcmpW(entry.cFileName, cases[i].newName);
+                    } while (FindNextFileW(search, &entry));
+                    FindClose(search);
+                }
+                ok(foundExpected, "case %u: expected %S in the directory after SetNameOf(%S, 0x%x)\n",
                    i, cases[i].expected, cases[i].newName, (unsigned)cases[i].flags);
+                if (lstrcmpW(szOrig, szExpected))
+                    ok(!foundOriginal, "case %u: source still appears in the directory after rename\n", i);
+                if (lstrcmpW(szEntered, szExpected))
+                    ok(!foundEntered, "case %u: entered name remains without the hidden extension\n", i);
             }
 
             DeleteFileW(szExpected);
             DeleteFileW(szOrig);
+            if (lstrcmpW(szEntered, szExpected))
+                DeleteFileW(szEntered);
         }
     }
 
-    RemoveDirectoryW(szDir);
+    psf.Release();
+    ok(RemoveDirectoryW(szDir), "Could not remove the rename test directory: %lu\n", GetLastError());
 }
 
 START_TEST(CFSFolder)
