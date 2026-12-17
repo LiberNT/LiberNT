@@ -330,11 +330,7 @@ BdaCreatePin(
         *pulPinId = 0;
     if (Context == NULL || ulPinType >= Context->Template->pFilterDescriptor->PinDescriptorsCount)
         return STATUS_INVALID_PARAMETER;
-
-    /* The one who calls may have this mutex already */
-    KsFilterAcquireControl(pKSFilter);
     Status = KsFilterCreatePinFactory(pKSFilter, TemplatePin(Context->Template, ulPinType), &Id);
-    KsFilterReleaseControl(pKSFilter);
     if (!NT_SUCCESS(Status))
         return Status;
     ASSERT(Id >= Context->PinCount);
@@ -435,10 +431,8 @@ BdaCreateTopology(
             }
             Count++;
         }
-        KsFilterAcquireControl(pKSFilter);
         if (Count != 0)
             Status = KsFilterAddTopologyConnections(pKSFilter, Count, New);
-        KsFilterReleaseControl(pKSFilter);
         ExFreePoolWithTag(New, BDA_TAG);
     }
     if (!NT_SUCCESS(Status))
