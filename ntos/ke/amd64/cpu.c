@@ -717,14 +717,6 @@ void _mm_clflushopt(void const *);
 #if defined(__GNUC__)
 __attribute__((__target__("clflushopt")))
 #endif
-static
-VOID
-KiFlushCacheLineUnordered(
-    _In_ PVOID Address)
-{
-    _mm_clflushopt(Address);
-}
-
 VOID
 FASTCALL
 KeInvalidateRangeAllCaches(
@@ -762,7 +754,7 @@ KeInvalidateRangeAllCaches(
     do
     {
         if (Unordered)
-            KiFlushCacheLineUnordered((PVOID)Address);
+            _mm_clflushopt((PVOID)Address);
         else
             _mm_clflush((PVOID)Address);
         Address += CacheLineSize;
