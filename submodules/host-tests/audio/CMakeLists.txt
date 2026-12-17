@@ -16,3 +16,4 @@ host_c_test(NAME audio.ks_device_reference SOURCE t_ks_allocation.c COMPONENT ks
 host_c_test(NAME audio.portcls_dmus_package SOURCE t_portcls_dmus_package.cpp COMPONENT portcls)
 host_c_test(NAME audio.portcls_wavert_pin SOURCE t_portcls_wavert_pin.cpp COMPONENT portcls)
 host_c_test(NAME audio.ks_swenum_rescan SOURCE t_ks_swenum_rescan.c COMPONENT ks)
+host_c_test(NAME audio.sysaudio_device_entry SOURCE t_sysaudio_device_entry.c COMPONENT sysaudio)
