@@ -123,12 +123,12 @@ static ULONG WINAPI volume_Release(IAudioEndpointVolumeEx *iface)
 
 static HRESULT WINAPI volume_RegisterControlChangeNotify(IAudioEndpointVolumeEx *iface, IAudioEndpointVolumeCallback *callback)
 {
-    return callback ? reactos_volume_notify_register(volume_from_interface(iface)->notify, callback) : E_POINTER;
+    return callback ? reactos_volume_notify_register(volume_from_interface(iface)->notify, callback) : E_INVALIDARG;
 }
 
 static HRESULT WINAPI volume_UnregisterControlChangeNotify(IAudioEndpointVolumeEx *iface, IAudioEndpointVolumeCallback *callback)
 {
-    return callback ? reactos_volume_notify_unregister(volume_from_interface(iface)->notify, callback) : E_POINTER;
+    return callback ? reactos_volume_notify_unregister(volume_from_interface(iface)->notify, callback) : E_INVALIDARG;
 }
 
 static HRESULT WINAPI volume_GetChannelCount(IAudioEndpointVolumeEx *iface, UINT *count)
@@ -301,14 +301,12 @@ static HRESULT WINAPI volume_GetVolumeStepInfo(IAudioEndpointVolumeEx *iface, UI
     float position;
     HRESULT hr;
 
-    if (!step && !count)
+    if (!step || !count)
         return E_POINTER;
     if (FAILED(hr = read_position(volume_from_interface(iface), MAXUINT, &position)))
         return hr;
-    if (step)
-        *step = volume_step_from_position(position);
-    if (count)
-        *count = VOLUME_STEPS;
+    *step = volume_step_from_position(position);
+    *count = VOLUME_STEPS;
     return S_OK;
 }
 

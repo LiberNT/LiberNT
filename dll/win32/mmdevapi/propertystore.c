@@ -172,7 +172,7 @@ static HRESULT WINAPI store_GetValue(IPropertyStore *iface, REFPROPERTYKEY prope
         return E_POINTER;
     PropVariantInit(value);
     if (store->access == STGM_WRITE)
-        return STG_E_ACCESSDENIED;
+        return E_ACCESSDENIED;
     if (IsEqualPropertyKey(*property, PKEY_AudioEndpoint_GUID))
     {
         if (!(value->pwszVal = CoTaskMemAlloc(39 * sizeof(WCHAR))))
@@ -196,7 +196,7 @@ static HRESULT WINAPI store_SetValue(IPropertyStore *iface, REFPROPERTYKEY prope
     if (!property || !value)
         return E_POINTER;
     if (store->access == STGM_READ)
-        return STG_E_ACCESSDENIED;
+        return E_ACCESSDENIED;
     if (SUCCEEDED(hr = property_write(store->key, property, value)))
         enumerator_notify_property(&store->endpoint, property);
     return hr;
@@ -204,7 +204,7 @@ static HRESULT WINAPI store_SetValue(IPropertyStore *iface, REFPROPERTYKEY prope
 
 static HRESULT WINAPI store_Commit(IPropertyStore *iface)
 {
-    return store_from_interface(iface)->access == STGM_READ ? STG_E_ACCESSDENIED : S_OK;
+    return S_OK;
 }
 
 static const IPropertyStoreVtbl store_vtbl =

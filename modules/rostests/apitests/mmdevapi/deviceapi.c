@@ -139,12 +139,10 @@ static void TestNotificationClients(IMMDeviceEnumerator *Enumerator)
         return;
     }
     ok(hr == S_OK, "RegisterEndpointNotificationCallback 0x%08lx\n", hr);
-    trace("references after the registration: %ld\n", Client.references);
-    trace("second registration: 0x%08lx\n",
-          IMMDeviceEnumerator_RegisterEndpointNotificationCallback(Enumerator, &Client.IMMNotificationClient_iface));
+    ok(Client.references == 1, "%ld references after the registration\n", Client.references);
+    ok_hr_is(IMMDeviceEnumerator_RegisterEndpointNotificationCallback(Enumerator, &Client.IMMNotificationClient_iface), S_OK);
     ok_hr_is(IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(Enumerator, &Client.IMMNotificationClient_iface), S_OK);
-    trace("second removal: 0x%08lx\n",
-          IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(Enumerator, &Client.IMMNotificationClient_iface));
+    ok_hr_is(IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(Enumerator, &Client.IMMNotificationClient_iface), S_OK);
     ok(Client.references == 1, "%ld references are left\n", Client.references);
 }
 
@@ -207,15 +205,15 @@ static void TestStore(IMMDeviceEnumerator *Enumerator, IMMDevice *Device)
     ok_hr_is(IPropertyStore_GetCount(Store, &Count), S_OK);
     ok(Count > 3, "%lu properties\n", Count);
     ok_hr_is(IPropertyStore_GetAt(Store, 0, &Key), S_OK);
-    trace("property %lu: 0x%08lx\n", Count, IPropertyStore_GetAt(Store, Count, &Key));
+    ok_hr_is(IPropertyStore_GetAt(Store, Count, &Key), E_INVALIDARG);
     ok_hr_is(IPropertyStore_GetValue(Store, &TestKey, NULL), E_POINTER);
     Value.vt = VT_UI4;
     ok_hr_is(IPropertyStore_GetValue(Store, &TestKey, &Value), S_OK);
     ok(Value.vt == VT_EMPTY, "a property that is not there has type %u\n", Value.vt);
     Value.vt = VT_UI4;
     Value.ulVal = 5;
-    ok_hr_is(IPropertyStore_SetValue(Store, &TestKey, &Value), STG_E_ACCESSDENIED);
-    trace("Commit of a store for reading: 0x%08lx\n", IPropertyStore_Commit(Store));
+    ok_hr_is(IPropertyStore_SetValue(Store, &TestKey, &Value), E_ACCESSDENIED);
+    ok_hr_is(IPropertyStore_Commit(Store), S_OK);
 
     ok_hr_is(IPropertyStore_GetValue(Store, &DescriptionKey, &Description), S_OK);
     ok_hr_is(IPropertyStore_GetValue(Store, &InterfaceKey, &Adapter), S_OK);
@@ -237,10 +235,10 @@ static void TestStore(IMMDeviceEnumerator *Enumerator, IMMDevice *Device)
 
     Store = NULL;
     hr = IMMDevice_OpenPropertyStore(Device, STGM_WRITE, &Store);
-    trace("OpenPropertyStore for writing: 0x%08lx\n", hr);
+    ok(hr == S_OK, "OpenPropertyStore for writing: 0x%08lx\n", hr);
     if (SUCCEEDED(hr))
     {
-        trace("GetValue of a store for writing: 0x%08lx\n", IPropertyStore_GetValue(Store, &TestKey, &Value));
+        ok_hr_is(IPropertyStore_GetValue(Store, &TestKey, &Value), E_ACCESSDENIED);
         IPropertyStore_Release(Store);
     }
 
@@ -381,8 +379,7 @@ static void TestStoredEndpoint(IMMDeviceEnumerator *Enumerator)
         ok(Found, "the stored endpoint is not one of %u\n", Count);
         IMMDeviceCollection_Release(Collection);
     }
-    trace("IAudioClient of an endpoint that is gone: 0x%08lx\n",
-          IMMDevice_Activate(Device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&Client));
+    ok_hr_is(IMMDevice_Activate(Device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&Client), AUDCLNT_E_DEVICE_INVALIDATED);
     ok_hr_is(IMMDevice_OpenPropertyStore(Device, STGM_READ, &Store), S_OK);
     ok_hr_is(IPropertyStore_GetValue(Store, &FormatKey, &Value), S_OK);
     ok(Value.vt == VT_BLOB && Value.blob.cbSize == sizeof(Format) && !memcmp(Value.blob.pBlobData, Format, sizeof(Format)),
@@ -475,11 +472,15 @@ static void TestActivate(IMMDevice *Device, EDataFlow Flow)
     }
     PropVariantInit(&Params);
     Params.vt = VT_UI4;
-    Object = NULL;
-    trace("flow %u, volume with parameters: 0x%08lx\n", Flow,
-          IMMDevice_Activate(Device, &IID_IAudioEndpointVolume, CLSCTX_ALL, &Params, (void **)&Object));
-    if (Object)
-        IUnknown_Release(Object);
+    /* The services that take no parameters do not look at them */
+    for (i = 3; i < ARRAYSIZE(Audio); i++)
+    {
+        Object = NULL;
+        hr = IMMDevice_Activate(Device, Audio[i], CLSCTX_ALL, &Params, (void **)&Object);
+        ok(hr == S_OK && Object, "flow %u, interface %u with parameters: 0x%08lx\n", Flow, i, hr);
+        if (Object)
+            IUnknown_Release(Object);
+    }
 }
 
 static void TestVolumeArguments(IMMDevice *Device)
@@ -499,9 +500,10 @@ static void TestVolumeArguments(IMMDevice *Device)
     ok_hr_is(IAudioEndpointVolume_SetChannelVolumeLevelScalar(Volume, 64, 0.5f, NULL), E_INVALIDARG);
     ok_hr_is(IAudioEndpointVolume_GetMute(Volume, NULL), E_POINTER);
     ok_hr_is(IAudioEndpointVolume_GetVolumeRange(Volume, &Min, &Max, NULL), E_POINTER);
-    ok_hr_is(IAudioEndpointVolume_RegisterControlChangeNotify(Volume, NULL), E_POINTER);
-    ok_hr_is(IAudioEndpointVolume_UnregisterControlChangeNotify(Volume, NULL), E_POINTER);
-    trace("GetVolumeStepInfo without a count: 0x%08lx\n", IAudioEndpointVolume_GetVolumeStepInfo(Volume, &Step, NULL));
+    ok_hr_is(IAudioEndpointVolume_RegisterControlChangeNotify(Volume, NULL), E_INVALIDARG);
+    ok_hr_is(IAudioEndpointVolume_UnregisterControlChangeNotify(Volume, NULL), E_INVALIDARG);
+    ok_hr_is(IAudioEndpointVolume_GetVolumeStepInfo(Volume, &Step, NULL), E_POINTER);
+    ok_hr_is(IAudioEndpointVolume_GetVolumeStepInfo(Volume, NULL, &Step), E_POINTER);
     ok_hr_is(IAudioEndpointVolume_GetMute(Volume, &Mute), S_OK);
     ok_hr_is(IAudioEndpointVolume_SetMute(Volume, Mute, NULL), S_FALSE);
     ok_hr_is(IAudioEndpointVolume_SetMute(Volume, !Mute, NULL), S_OK);
@@ -570,7 +572,7 @@ START_TEST(deviceapi)
         IMMDevice_Release(Same);
         CharUpperW(Id + 17);
         hr = IMMDeviceEnumerator_GetDevice(Enumerator, Id, &Same);
-        trace("GetDevice with upper case: 0x%08lx\n", hr);
+        ok(hr == S_OK, "GetDevice with upper case: 0x%08lx\n", hr);
         if (SUCCEEDED(hr))
             IMMDevice_Release(Same);
         CoTaskMemFree(Id);

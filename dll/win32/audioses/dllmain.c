@@ -82,7 +82,6 @@ static HRESULT get_endpoint(IMMDevice *device, struct endpoint *endpoint)
 
 static HRESULT WINAPI activator_Activate(IMMDeviceActivator *iface, REFIID iid, IMMDevice *device, PROPVARIANT *params, void **object)
 {
-    BOOL has_params = params && params->vt != VT_EMPTY;
     struct endpoint endpoint;
     IUnknown *created = NULL;
     HRESULT hr;
@@ -98,11 +97,11 @@ static HRESULT WINAPI activator_Activate(IMMDeviceActivator *iface, REFIID iid, 
     else if (IsEqualIID(iid, &IID_ISpatialAudioClient))
         hr = SpatialAudioClient_Create(device, (ISpatialAudioClient **)&created);
     else if (IsEqualIID(iid, &IID_IAudioEndpointVolume) || IsEqualIID(iid, &IID_IAudioEndpointVolumeEx))
-        hr = has_params ? E_INVALIDARG : AudioEndpointVolume_Create(&endpoint, (IAudioEndpointVolumeEx **)&created);
+        hr = AudioEndpointVolume_Create(&endpoint, (IAudioEndpointVolumeEx **)&created);
     else if (IsEqualIID(iid, &IID_IAudioMeterInformation))
-        hr = has_params ? E_INVALIDARG : AudioEndpointMeter_Create(device, (void **)&created);
+        hr = AudioEndpointMeter_Create(device, (void **)&created);
     else if (IsEqualIID(iid, &IID_IAudioSessionManager) || IsEqualIID(iid, &IID_IAudioSessionManager2))
-        hr = has_params ? E_INVALIDARG : AudioSessionManager_Create(device, (IAudioSessionManager2 **)&created);
+        hr = AudioSessionManager_Create(device, (IAudioSessionManager2 **)&created);
     else
         return E_NOINTERFACE;
     if (FAILED(hr))
