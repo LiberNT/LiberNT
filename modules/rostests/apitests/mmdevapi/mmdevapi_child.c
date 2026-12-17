@@ -21,9 +21,9 @@
 static HANDLE ReadyEvent;
 static HANDLE StopEvent;
 
-static BOOL ProbeWdmaudInterface(void)
+static BOOL ProbeAudioInterface(void)
 {
-    static const GUID WdmaudCategory = {STATIC_KSCATEGORY_WDMAUD};
+    static const GUID AudioCategory = {STATIC_KSCATEGORY_AUDIO};
     SP_DEVICE_INTERFACE_DETAIL_DATA_W *Detail = NULL;
     SP_DEVICE_INTERFACE_DATA Interface;
     SP_DEVINFO_DATA Device;
@@ -31,7 +31,7 @@ static BOOL ProbeWdmaudInterface(void)
     DWORD Required = 0;
     BOOL Result = FALSE;
 
-    Devices = SetupDiGetClassDevsW(&WdmaudCategory, NULL, NULL,
+    Devices = SetupDiGetClassDevsW(&AudioCategory, NULL, NULL,
                                    DIGCF_PRESENT | DIGCF_DEVICEINTERFACE);
     if (Devices == INVALID_HANDLE_VALUE)
         return FALSE;
@@ -40,7 +40,7 @@ static BOOL ProbeWdmaudInterface(void)
     Interface.cbSize = sizeof(Interface);
     ZeroMemory(&Device, sizeof(Device));
     Device.cbSize = sizeof(Device);
-    if (!SetupDiEnumDeviceInterfaces(Devices, NULL, &WdmaudCategory, 0,
+    if (!SetupDiEnumDeviceInterfaces(Devices, NULL, &AudioCategory, 0,
                                      &Interface))
         goto Cleanup;
 
@@ -201,7 +201,7 @@ static int ModeSandboxAudio(void)
     HRESULT hr;
     int Result = 0;
 
-    if (!ProbeWdmaudInterface())
+    if (!ProbeAudioInterface())
         return SANDBOX_AUDIO_DEVICE_INTERFACE;
 
     hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER,

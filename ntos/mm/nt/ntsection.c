@@ -1640,7 +1640,7 @@ MiCreateImageControlArea(
     if (!NT_SUCCESS(Status))
         return Status;
 
-    /* TODO: VFATFS and NFS do not report the writers of a file; there only this file object counts */
+    /* TODO: NFS does not report the writers of a file; there only this file object counts */
     Writers = (BOOLEAN)(Status == STATUS_FILE_LOCKED_WITH_WRITERS ||
                         (Status != STATUS_FILE_LOCKED_WITH_ONLY_READERS && FileObject->WriteAccess) ||
                         MiFileHasWritableSections(Pointers));

@@ -233,7 +233,9 @@ list(APPEND SOURCE
     windows.gaming.input.forcefeedback.idl
     windows.gaming.input.idl
     windows.gaming.ui.idl
+    windows.globalization.datetimeformatting.idl
     windows.globalization.idl
+    windows.globalization.numberformatting.idl
     windows.graphics.capture.idl
     windows.graphics.capture.interop.idl
     windows.graphics.directx.direct3d11.idl

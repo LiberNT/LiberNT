@@ -18,6 +18,7 @@ extern void func_DeviceSecurityAlias(void);
 extern void func_DisabledService(void);
 extern void func_InstallCatalog(void);
 extern void func_DeviceListLowIntegrity(void);
+extern void func_InterfaceKeySection(void);
 extern void func_InterfaceListLowIntegrity(void);
 extern void func_InterfaceNeedsSection(void);
 extern void func_KmdfServiceSection(void);
@@ -94,6 +95,7 @@ const struct test winetest_testlist[] =
     { "DisabledService", func_DisabledService },
     { "InstallCatalog", func_InstallCatalog },
     { "DeviceListLowIntegrity", func_DeviceListLowIntegrity },
+    { "InterfaceKeySection", func_InterfaceKeySection },
     { "InterfaceListLowIntegrity", func_InterfaceListLowIntegrity },
     { "InterfaceNeedsSection", func_InterfaceNeedsSection },
     { "KmdfServiceSection", func_KmdfServiceSection },

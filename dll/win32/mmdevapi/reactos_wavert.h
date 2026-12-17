@@ -133,8 +133,9 @@ static BOOL reactos_wavert_cyclic_position(UINT32 period_frames, UINT32 frame_si
 
     position->writable = (write_offset + period_bytes * REACTOS_RT_NOTIFICATION_COUNT - play_offset) %
                              (period_bytes * REACTOS_RT_NOTIFICATION_COUNT) < period_bytes;
-    /* Without a notification only a link cursor in the fetched half proves the hardware left the other one. */
-    if (wake != REACTOS_WAVERT_WAKE_SIGNAL && !event_set && play_offset / period_bytes != write_offset / period_bytes)
+    /* Without a notification, now or before, only a link cursor in the fetched half proves the hardware left the other one. */
+    if (wake != REACTOS_WAVERT_WAKE_SIGNAL && !event_set && play_offset / period_bytes != write_offset / period_bytes &&
+        write_offset / period_bytes != previous_period)
         position->writable = FALSE;
     position->playing = position->writable ? (UINT32)(write_offset / period_bytes) : previous_period;
     position->advanced = position->playing != previous_period;
