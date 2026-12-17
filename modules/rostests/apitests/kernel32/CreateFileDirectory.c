@@ -45,6 +45,45 @@ static void CheckCreate(PCWSTR Root, INT Index, DWORD Disposition, DWORD Flags, 
     CleanupPath(Path);
 }
 
+static VOID
+CheckBadPath(PCWSTR Name, PCWSTR Path, DWORD ExpectedError)
+{
+    static const DWORD Dispositions[] = { CREATE_NEW, CREATE_ALWAYS, OPEN_EXISTING, OPEN_ALWAYS };
+    HANDLE File;
+    DWORD Error;
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Dispositions); ++Index)
+    {
+        SetLastError(0xdeadbeef);
+        File = CreateFileW(Path, GENERIC_WRITE, TEST_SHARES, NULL, Dispositions[Index], 0, NULL);
+        Error = GetLastError();
+        ok(File == INVALID_HANDLE_VALUE, "%S, disposition %lu: the file was opened\n", Name, Dispositions[Index]);
+        ok(Error == ExpectedError, "%S, disposition %lu: got %lu\n", Name, Dispositions[Index], Error);
+        if (File != INVALID_HANDLE_VALUE)
+            CloseHandle(File);
+    }
+}
+
+static VOID
+CheckBadPaths(PCWSTR Root)
+{
+    static WCHAR Path[40000];
+    SIZE_T Length;
+
+    CheckBadPath(L"empty name", L"", ERROR_PATH_NOT_FOUND);
+    CheckBadPath(L"spaces", L"   ", ERROR_PATH_NOT_FOUND);
+    StringCchCopyW(Path, ARRAYSIZE(Path), Root);
+    for (Length = wcslen(Path); Length < 400; ++Length)
+        Path[Length] = Length % 50 ? L'x' : L'\\';
+    Path[Length] = UNICODE_NULL;
+    CheckBadPath(L"long path", Path, ERROR_PATH_NOT_FOUND);
+    for (; Length < 35000; ++Length)
+        Path[Length] = Length % 50 ? L'x' : L'\\';
+    Path[Length] = UNICODE_NULL;
+    CheckBadPath(L"path past the string limit", Path, ERROR_FILENAME_EXCED_RANGE);
+}
+
 START_TEST(CreateFileDirectory)
 {
     WCHAR Temp[MAX_PATH];
@@ -62,6 +101,8 @@ START_TEST(CreateFileDirectory)
     CheckCreate(Root, 4, CREATE_NEW, FILE_ATTRIBUTE_DIRECTORY, FALSE);
     CheckCreate(Root, 5, CREATE_ALWAYS, TEST_FLAGS, FALSE);
     CheckCreate(Root, 6, OPEN_ALWAYS, TEST_FLAGS, FALSE);
+
+    CheckBadPaths(Root);
 
     RemoveDirectoryW(Root);
 }

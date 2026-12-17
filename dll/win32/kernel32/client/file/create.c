@@ -172,13 +172,11 @@ HANDLE WINAPI CreateFileW (LPCWSTR			lpFileName,
    /* FILE_FLAG_POSIX_SEMANTICS is handled later */
 
    /* validate & translate the filename */
-   if (!RtlDosPathNameToNtPathName_U (lpFileName,
-				      &NtPathU,
-				      NULL,
-				      NULL))
+   Status = RtlDosPathNameToNtPathName_U_WithStatus(lpFileName, &NtPathU, NULL, NULL);
+   if (!NT_SUCCESS(Status))
    {
      WARN("Invalid path\n");
-     SetLastError(ERROR_FILE_NOT_FOUND);
+     SetLastError(Status == STATUS_NAME_TOO_LONG ? ERROR_FILENAME_EXCED_RANGE : ERROR_PATH_NOT_FOUND);
      return INVALID_HANDLE_VALUE;
    }
 
