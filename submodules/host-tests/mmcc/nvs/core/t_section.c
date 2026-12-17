@@ -2563,7 +2563,7 @@ SectionPurgeFlushWriterNoCycle(void)
         Write.Status = STATUS_SUCCESS;
         Write.Done = 0;
         MI_ASSERT(pthread_create(&Writer, NULL, SectionProtoWriteWorker, &Write) == 0);
-        for (Spin = 0; Spin < 200 && !__atomic_load_n(&Purge.Done, __ATOMIC_ACQUIRE); Spin++)
+        while (!__atomic_load_n(&Purge.Done, __ATOMIC_ACQUIRE) || !__atomic_load_n(&Write.Done, __ATOMIC_ACQUIRE))
             nanosleep(&Pause, NULL);
         CHECK(__atomic_load_n(&Write.Done, __ATOMIC_ACQUIRE));
         CHECK(__atomic_load_n(&Purge.Done, __ATOMIC_ACQUIRE));
