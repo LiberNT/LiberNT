@@ -479,7 +479,6 @@ base/applications/cmdutils/wmic     # Synced to Wine-11.14
 base/applications/cmdutils/wscript  # Synced to Wine-11.14
 base/applications/cmdutils/xcopy    # Synced to Wine-11.14
 base/applications/extrac32          # Synced to Wine-11.14
-base/applications/iexplore          # Synced to Wine-11.14
 base/applications/notepad           # Forked at Wine-20041201
 base/applications/winhlp32          # Synced to Wine-11.14
 base/services/rpcss                 # Synced to Wine-10.0
