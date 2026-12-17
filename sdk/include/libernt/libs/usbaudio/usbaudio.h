@@ -211,6 +211,32 @@ UaPaceFeedback(
     _In_reads_bytes_(Length) const UCHAR *Value,
     _In_ ULONG Length);
 
+/* MIDI travels in events of four bytes: the cable and the kind, and up to three bytes of a message */
+#define UA_EVENT_BYTES 4
+
+typedef struct _UA_MIDI_ENCODER
+{
+    UCHAR Cable;
+    UCHAR Status;
+    UCHAR Needed;
+    UCHAR Count;
+    UCHAR Data[3];
+    BOOLEAN Exclusive;
+} UA_MIDI_ENCODER, *PUA_MIDI_ENCODER;
+
+/* Takes the next byte of the stream; TRUE when an event is complete */
+BOOLEAN
+UaEncodeMidi(
+    _Inout_ PUA_MIDI_ENCODER Encoder,
+    _In_ UCHAR Byte,
+    _Out_writes_(UA_EVENT_BYTES) PUCHAR Event);
+
+/* The number of bytes that an event carries, which stand behind its first byte */
+ULONG
+UaDecodeMidi(
+    _In_reads_(UA_EVENT_BYTES) const UCHAR *Event,
+    _Out_ PUCHAR Cable);
+
 /* An interface of the function and the alternate setting it has now */
 typedef struct _UA_INTERFACE
 {
@@ -231,6 +257,8 @@ typedef struct _UA_DEVICE
     USBD_CONFIGURATION_HANDLE ConfigurationHandle;
     ULONG InterfaceCount;
     PUA_INTERFACE Interfaces;
+    /* Handles of the endpoints in the settings selected now: sixteen outputs, sixteen inputs */
+    USBD_PIPE_HANDLE Endpoints[32];
     /* Serializes the requests that change a setting */
     KMUTEX Mutex;
 } UA_DEVICE, *PUA_DEVICE;
@@ -366,10 +394,15 @@ UA_COMPLETED(
 struct _UA_PIPE
 {
     PUA_DEVICE Device;
+    /* Either a sound stream or a MIDI cable */
     const UA_SETTING *Setting;
+    const UA_CABLE *Cable;
+    BOOLEAN Input;
     USBD_PIPE_HANDLE Data;
     USBD_PIPE_HANDLE FeedbackPipe;
     ULONG PacketsPerTransfer;
+    /* The bytes that go into a transfer on average */
+    ULONG NominalBytes;
     UA_COMPLETED *Completed;
     PVOID Context;
     KSPIN_LOCK Lock;
@@ -382,7 +415,14 @@ struct _UA_PIPE
     UA_TRANSFER Feedback;
 };
 
-/* Selects the setting and the rate; all transfers belong to the caller then */
+/* Whether the packets of a setting are large enough for a rate */
+BOOLEAN
+UaSettingCarries(
+    _In_ PUA_DEVICE Device,
+    _In_ const UA_SETTING *Setting,
+    _In_ ULONG Rate);
+
+/* Selects the setting and the rate; all transfers belong to the caller then. The pipe starts stopped */
 _IRQL_requires_(PASSIVE_LEVEL)
 _Must_inspect_result_
 NTSTATUS
@@ -394,7 +434,18 @@ UaOpenPipe(
     _In_ PVOID Context,
     _Outptr_ PUA_PIPE *Pipe);
 
-/* Output: decides the size of the packets and sets Bytes */
+/* Opens the endpoint of a MIDI cable; its transfers carry up to one packet */
+_IRQL_requires_(PASSIVE_LEVEL)
+_Must_inspect_result_
+NTSTATUS
+UaOpenCable(
+    _In_ PUA_DEVICE Device,
+    _In_ const UA_CABLE *Cable,
+    _In_ UA_COMPLETED *Completed,
+    _In_ PVOID Context,
+    _Outptr_ PUA_PIPE *Pipe);
+
+/* Output of sound: decides the size of the packets and sets Bytes */
 _IRQL_requires_max_(DISPATCH_LEVEL)
 VOID
 UaPrepareTransfer(
@@ -406,11 +457,12 @@ BOOLEAN
 UaSubmitTransfer(
     _Inout_ PUA_TRANSFER Transfer);
 
-/* Cancels everything and waits until all transfers have come back; UaStartPipe makes the pipe usable again */
+/* Waits until all transfers have come back, either cancelled or played to their end; UaStartPipe makes the pipe usable again */
 _IRQL_requires_(PASSIVE_LEVEL)
 VOID
 UaStopPipe(
-    _Inout_ PUA_PIPE Pipe);
+    _Inout_ PUA_PIPE Pipe,
+    _In_ BOOLEAN Cancel);
 
 _IRQL_requires_(PASSIVE_LEVEL)
 VOID

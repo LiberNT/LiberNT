@@ -33,7 +33,7 @@ list(APPEND INF_FILES
     umpass.inf
     unknown.inf
     usb.inf
-    usbaudio.inf
+    wdma_usb.inf
     usbport.inf
     volume.inf
     wdmaudio.inf

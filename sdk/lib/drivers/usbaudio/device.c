@@ -238,7 +238,8 @@ UaConfigureDevice(
 {
     PUSBD_INTERFACE_LIST_ENTRY List;
     PUSB_INTERFACE_DESCRIPTOR Descriptor;
-    ULONG Count = 0, i;
+    PUSBD_PIPE_INFORMATION Endpoint;
+    ULONG Count = 0, i, j;
     NTSTATUS Status;
     PURB Urb;
 
@@ -264,6 +265,11 @@ UaConfigureDevice(
         Device->Interfaces[i].Number = List[i].Interface->InterfaceNumber;
         Device->Interfaces[i].Handle = List[i].Interface->InterfaceHandle;
         Device->Interfaces[i].Alternate = 0;
+        for (j = 0; j < List[i].Interface->NumberOfPipes; j++)
+        {
+            Endpoint = &List[i].Interface->Pipes[j];
+            Device->Endpoints[(Endpoint->EndpointAddress & USB_ENDPOINT_ADDRESS_MASK) + (USB_ENDPOINT_DIRECTION_IN(Endpoint->EndpointAddress) ? 16 : 0)] = Endpoint->PipeHandle;
+        }
     }
     if (NT_SUCCESS(Status))
     {

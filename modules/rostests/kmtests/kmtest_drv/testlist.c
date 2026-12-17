@@ -20,6 +20,7 @@ KMT_TESTFUNC Test_DxgkDisplayDetectControl;
 KMT_TESTFUNC Test_DxgkPostDisplayHandoff;
 KMT_TESTFUNC Test_DxgkStopScreen;
 KMT_TESTFUNC Test_UsbAudioFunction;
+KMT_TESTFUNC Test_UsbAudioMidi;
 KMT_TESTFUNC Test_UsbAudioPace;
 KMT_TESTFUNC Test_WdSessionManager;
 KMT_TESTFUNC Test_DxgkPresentMoves;
@@ -678,6 +679,7 @@ const KMT_TEST TestList[] =
     { "DxgkPostDisplayHandoff",            Test_DxgkPostDisplayHandoff },
     { "DxgkStopScreen",                    Test_DxgkStopScreen },
     { "UsbAudioFunction",                   Test_UsbAudioFunction },
+    { "UsbAudioMidi",                       Test_UsbAudioMidi },
     { "UsbAudioPace",                       Test_UsbAudioPace },
     { "WdSessionManager",                   Test_WdSessionManager },
     { "DxgkPresentMoves",                  Test_DxgkPresentMoves },
