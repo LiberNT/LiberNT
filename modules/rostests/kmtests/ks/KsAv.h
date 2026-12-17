@@ -97,6 +97,7 @@ typedef struct _KAV_DRIVER
     PKSDEVICE Device;
     NTSTATUS AddStatus;
     BOOLEAN Started;
+    IO_STACK_LOCATION Asked;
 } KAV_DRIVER, *PKAV_DRIVER;
 
 extern KAV_DRIVER Kav;

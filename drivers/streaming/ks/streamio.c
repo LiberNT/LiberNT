@@ -489,7 +489,7 @@ KsForwardAndCatchIrp(
     _In_ KSSTACK_USE StackUse)
 {
     PIO_STACK_LOCATION Current = IoGetCurrentIrpStackLocation(Irp);
-    IO_STACK_LOCATION Saved = *Current;
+    IO_STACK_LOCATION Saved = { 0 };
     NTSTATUS Status;
     KEVENT Event;
 
@@ -497,6 +497,7 @@ KsForwardAndCatchIrp(
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
     if (StackUse == KsStackReuseCurrentLocation)
     {
+        Saved = *Current;
         IoSkipCurrentIrpStackLocation(Irp);
     }
     else
