@@ -1,0 +1,6 @@
+@ stdcall DriverProc(ptr ptr long long long)
+@ stdcall midMessage(long long ptr ptr ptr)
+@ stdcall modMessage(long long ptr ptr ptr)
+@ stdcall mxdMessage(long long ptr ptr ptr)
+@ stdcall widMessage(long long ptr ptr ptr)
+@ stdcall wodMessage(long long ptr ptr ptr)
