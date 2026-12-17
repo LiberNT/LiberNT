@@ -52,7 +52,9 @@ static void test_cyclic_notifications(void)
     {
         { "check with the link one FIFO before the boundary", 0, 1856, 2113, 0, FALSE, FALSE },
         { "check after the link crossed", 0, 1984, 2241, 1, TRUE, TRUE },
-        { "check after an early notification", 1, 1856, 2113, 1, FALSE, FALSE },
+        { "check after an early notification", 1, 1856, 2113, 1, FALSE, TRUE },
+        { "check after the notification of a controller that reads far ahead", 1, 1072, 2416, 1, FALSE, TRUE },
+        { "check before the notification of a controller that reads far ahead", 0, 688, 2032, 0, FALSE, FALSE },
         { "check with the fetch wrapped around the buffer end", 1, 3776, 193, 1, FALSE, FALSE },
         { "check in the middle of a half", 1, 2900, 3157, 1, FALSE, TRUE },
     };
