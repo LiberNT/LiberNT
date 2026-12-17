@@ -416,6 +416,7 @@ WSPSocket(int AddressFamily,
                           SizeOfEA);
 
     HeapFree(GlobalHeap, 0, EABuffer);
+    EABuffer = NULL;
 
     if (!NT_SUCCESS(Status))
     {
