@@ -848,6 +848,7 @@ HRESULT reactos_endpoint_mute_set(
     BOOL value = mute ? TRUE : FALSE;
     HRESULT hr = S_OK;
     HANDLE filter;
+    LONG channel;
 
     if (!state)
         return E_POINTER;
@@ -855,8 +856,15 @@ HRESULT reactos_endpoint_mute_set(
         return reactos_software_volume_set(state->software, NULL, 0, &value);
     if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return last_error_hresult();
-    if (!node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, -1,
-                       &value, sizeof(value), NULL))
+    /* Every channel has a mute of its own; only a driver without that takes them all at once */
+    for (channel = 0; channel < 8 * sizeof(DWORD); ++channel)
+    {
+        if (!node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, channel,
+                           &value, sizeof(value), NULL))
+            break;
+    }
+    if (!channel && !node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, -1,
+                                   &value, sizeof(value), NULL))
         hr = last_error_hresult();
     CloseHandle(filter);
     return hr;
