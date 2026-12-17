@@ -33,7 +33,6 @@
 #define NULL_REFERENCE HRESULT_FROM_WIN32(RPC_X_NULL_REF_POINTER)
 
 /* A writer of another thread or process holds a record only for a few copies */
-#define READ_ATTEMPTS 1000
 
 struct event_client
 {
@@ -104,21 +103,6 @@ struct session_event
 static SRWLOCK sessions_lock = SRWLOCK_INIT;
 static struct audio_session *sessions;
 static struct session_manager *managers;
-
-static HRESULT read_session(const struct reactos_audio_session_id *id, LONG generation, struct reactos_audio_session_snapshot *snapshot)
-{
-    HRESULT hr = S_OK;
-    UINT i;
-
-    for (i = 0; i < READ_ATTEMPTS; i++)
-    {
-        hr = reactos_audio_session_read(id, generation, snapshot);
-        if (hr != HRESULT_FROM_WIN32(ERROR_RETRY))
-            break;
-        SwitchToThread();
-    }
-    return hr;
-}
 
 static HRESULT copy_text(const WCHAR *text, WCHAR **copy)
 {
@@ -276,7 +260,7 @@ static HRESULT WINAPI control_GetState(IAudioSessionControl2 *iface, AudioSessio
 
     if (!state)
         return NULL_REFERENCE;
-    hr = read_session(&session_from_control(iface)->id, 0, &snapshot);
+    hr = reactos_audio_session_read(&session_from_control(iface)->id, 0, &snapshot);
     if (hr == AUDCLNT_E_DEVICE_INVALIDATED)
     {
         /* The process of the session is gone */
@@ -296,7 +280,7 @@ static HRESULT WINAPI control_GetDisplayName(IAudioSessionControl2 *iface, WCHAR
     if (!name)
         return E_POINTER;
     *name = NULL;
-    if (FAILED(hr = read_session(&session_from_control(iface)->id, 0, &snapshot)))
+    if (FAILED(hr = reactos_audio_session_read(&session_from_control(iface)->id, 0, &snapshot)))
         return hr;
     return copy_text(snapshot.display_name, name);
 }
@@ -310,7 +294,7 @@ static HRESULT set_text(struct audio_session *session, const WCHAR *text, BOOL i
     /* Windows sends the text over a remote call */
     if (!text)
         return NULL_REFERENCE;
-    if (FAILED(hr = read_session(&session->id, 0, &snapshot)) ||
+    if (FAILED(hr = reactos_audio_session_read(&session->id, 0, &snapshot)) ||
         FAILED(hr = reactos_audio_session_set_strings(&session->id, icon ? NULL : text, icon ? text : NULL)))
         return hr;
     if (lstrcmpW(icon ? snapshot.icon_path : snapshot.display_name, text))
@@ -335,7 +319,7 @@ static HRESULT WINAPI control_GetIconPath(IAudioSessionControl2 *iface, WCHAR **
     if (!path)
         return E_POINTER;
     *path = NULL;
-    if (FAILED(hr = read_session(&session_from_control(iface)->id, 0, &snapshot)))
+    if (FAILED(hr = reactos_audio_session_read(&session_from_control(iface)->id, 0, &snapshot)))
         return hr;
     return copy_text(snapshot.icon_path, path);
 }
@@ -438,7 +422,7 @@ static HRESULT get_identifier(struct audio_session *session, BOOL instance, WCHA
     if (!identifier)
         return E_POINTER;
     *identifier = NULL;
-    if (FAILED(hr = read_session(&session->id, 0, &snapshot)) || FAILED(hr = IMMDevice_GetId(session->device, &endpoint)))
+    if (FAILED(hr = reactos_audio_session_read(&session->id, 0, &snapshot)) || FAILED(hr = IMMDevice_GetId(session->device, &endpoint)))
         return hr;
     StringFromGUID2(&snapshot.session_guid, guid, ARRAYSIZE(guid));
     get_program(&snapshot, program, ARRAYSIZE(program));
@@ -471,7 +455,7 @@ static HRESULT WINAPI control_GetProcessId(IAudioSessionControl2 *iface, DWORD *
 
     if (!process)
         return E_POINTER;
-    if (FAILED(hr = read_session(&session_from_control(iface)->id, 0, &snapshot)))
+    if (FAILED(hr = reactos_audio_session_read(&session_from_control(iface)->id, 0, &snapshot)))
         return hr;
     *process = snapshot.process_id;
     return S_OK;
@@ -480,7 +464,7 @@ static HRESULT WINAPI control_GetProcessId(IAudioSessionControl2 *iface, DWORD *
 static HRESULT WINAPI control_IsSystemSoundsSession(IAudioSessionControl2 *iface)
 {
     struct reactos_audio_session_snapshot snapshot;
-    HRESULT hr = read_session(&session_from_control(iface)->id, 0, &snapshot);
+    HRESULT hr = reactos_audio_session_read(&session_from_control(iface)->id, 0, &snapshot);
 
     if (FAILED(hr))
         return hr;
@@ -557,7 +541,7 @@ static HRESULT WINAPI simple_SetMasterVolume(ISimpleAudioVolume *iface, float le
 
     if (!(level >= 0.0f && level <= 1.0f))
         return E_INVALIDARG;
-    if (FAILED(hr = read_session(&session->id, 0, &snapshot)) || snapshot.master_volume == level)
+    if (FAILED(hr = reactos_audio_session_read(&session->id, 0, &snapshot)) || snapshot.master_volume == level)
         return hr;
     if (FAILED(hr = reactos_audio_session_set_master(&session->id, level)))
         return hr;
@@ -573,7 +557,7 @@ static HRESULT WINAPI simple_GetMasterVolume(ISimpleAudioVolume *iface, float *l
 
     if (!level)
         return NULL_REFERENCE;
-    if (SUCCEEDED(hr = read_session(&session_from_simple(iface)->id, 0, &snapshot)))
+    if (SUCCEEDED(hr = reactos_audio_session_read(&session_from_simple(iface)->id, 0, &snapshot)))
         *level = snapshot.master_volume;
     return hr;
 }
@@ -584,7 +568,7 @@ static HRESULT WINAPI simple_SetMute(ISimpleAudioVolume *iface, BOOL mute, const
     struct reactos_audio_session_snapshot snapshot;
     HRESULT hr;
 
-    if (FAILED(hr = read_session(&session->id, 0, &snapshot)) || !snapshot.mute == !mute)
+    if (FAILED(hr = reactos_audio_session_read(&session->id, 0, &snapshot)) || !snapshot.mute == !mute)
         return hr;
     if (FAILED(hr = reactos_audio_session_set_mute(&session->id, mute)))
         return hr;
@@ -600,7 +584,7 @@ static HRESULT WINAPI simple_GetMute(ISimpleAudioVolume *iface, BOOL *mute)
 
     if (!mute)
         return NULL_REFERENCE;
-    if (SUCCEEDED(hr = read_session(&session_from_simple(iface)->id, 0, &snapshot)))
+    if (SUCCEEDED(hr = reactos_audio_session_read(&session_from_simple(iface)->id, 0, &snapshot)))
         *mute = snapshot.mute;
     return hr;
 }
@@ -648,7 +632,7 @@ static HRESULT WINAPI channels_GetChannelCount(IChannelAudioVolume *iface, UINT3
 
     if (!count)
         return NULL_REFERENCE;
-    if (SUCCEEDED(hr = read_session(&session_from_channels(iface)->id, 0, &snapshot)))
+    if (SUCCEEDED(hr = reactos_audio_session_read(&session_from_channels(iface)->id, 0, &snapshot)))
         *count = snapshot.channel_count;
     return hr;
 }
@@ -661,7 +645,7 @@ static HRESULT set_channels(struct audio_session *session, UINT32 count, const f
     HRESULT hr;
     UINT32 i;
 
-    if (FAILED(hr = read_session(&session->id, 0, &snapshot)))
+    if (FAILED(hr = reactos_audio_session_read(&session->id, 0, &snapshot)))
         return hr;
     if (channel == MAXDWORD ? count != snapshot.channel_count : channel >= snapshot.channel_count)
         return E_INVALIDARG;
@@ -699,7 +683,7 @@ static HRESULT WINAPI channels_GetChannelVolume(IChannelAudioVolume *iface, UINT
 
     if (!level)
         return NULL_REFERENCE;
-    if (FAILED(hr = read_session(&session_from_channels(iface)->id, 0, &snapshot)))
+    if (FAILED(hr = reactos_audio_session_read(&session_from_channels(iface)->id, 0, &snapshot)))
         return hr;
     if (channel >= snapshot.channel_count)
         return E_INVALIDARG;
@@ -719,7 +703,7 @@ static HRESULT WINAPI channels_GetAllVolumes(IChannelAudioVolume *iface, UINT32 
 
     if (!levels)
         return NULL_REFERENCE;
-    if (FAILED(hr = read_session(&session_from_channels(iface)->id, 0, &snapshot)))
+    if (FAILED(hr = reactos_audio_session_read(&session_from_channels(iface)->id, 0, &snapshot)))
         return hr;
     if (count != snapshot.channel_count)
         return E_INVALIDARG;
@@ -1036,7 +1020,7 @@ void session_stream_stopped(struct audio_session *session)
 HRESULT session_get_levels(struct audio_session *session, LONG *generation, float *master, BOOL *mute, float *channels, UINT32 count)
 {
     struct reactos_audio_session_snapshot snapshot;
-    HRESULT hr = read_session(&session->id, *generation, &snapshot);
+    HRESULT hr = reactos_audio_session_read(&session->id, *generation, &snapshot);
     UINT32 i;
 
     if (hr != S_OK)
