@@ -66,8 +66,11 @@ TestFont(HDC Dc, HFONT Font, PCSTR Name)
     ULONG Index, Round, Row, Column, Different, Set, GdiRows[2], GlRows[2];
     float Advance, Rise;
     SIZE Extent;
-    BOOL Done;
+    BOOL Done = OldFont && OldGdiFont;
 
+    ok(Done, "%s cannot be used\n", Name);
+    if (!Done)
+        goto Cleanup;
     for (Index = 0; Index < RTL_NUMBER_OF(Letters) - 1; ++Index)
     {
         DrawWithGdi(Letters[Index]);
@@ -76,6 +79,8 @@ TestFont(HDC Dc, HFONT Font, PCSTR Name)
         {
             Done = Round ? wglUseFontBitmapsA(Dc, Letters[Index], 1, LIST) : wglUseFontBitmapsW(Dc, Letters[Index], 1, LIST);
             ok(Done, "%s, '%c', %lu: failed with %lu\n", Name, Letters[Index], Round, GetLastError());
+            if (!Done)
+                continue;
             ok(glIsList(LIST), "%s, '%c', %lu: there is no list\n", Name, Letters[Index], Round);
             DrawWithGl(LIST, &Advance, &Rise);
             ok(glGetError() == GL_NO_ERROR, "%s, '%c', %lu: OpenGL error\n", Name, Letters[Index], Round);
@@ -109,7 +114,10 @@ TestFont(HDC Dc, HFONT Font, PCSTR Name)
         }
     }
 
-    ok(wglUseFontBitmapsW(Dc, L'A', 3, LIST), "%s: got %lu\n", Name, GetLastError());
+    Done = wglUseFontBitmapsW(Dc, L'A', 3, LIST);
+    ok(Done, "%s: got %lu\n", Name, GetLastError());
+    if (!Done)
+        goto Cleanup;
     ok(glIsList(LIST) && glIsList(LIST + 1) && glIsList(LIST + 2), "%s: a list is missing\n", Name);
     ok(!glIsList(LIST + 3), "%s: there is one list too many\n", Name);
     DrawWithGdi(L'C');
@@ -122,8 +130,11 @@ TestFont(HDC Dc, HFONT Font, PCSTR Name)
     ok(!Different, "%s, third list: %lu pixels differ\n", Name, Different);
     glDeleteLists(LIST, 3);
 
-    SelectObject(Dc, OldFont);
-    SelectObject(GdiDc, OldGdiFont);
+Cleanup:
+    if (OldFont)
+        SelectObject(Dc, OldFont);
+    if (OldGdiFont)
+        SelectObject(GdiDc, OldGdiFont);
 }
 
 START_TEST(wgl_font_bitmaps)
@@ -131,25 +142,31 @@ START_TEST(wgl_font_bitmaps)
     PIXELFORMATDESCRIPTOR Format = { sizeof(Format), 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL | PFD_DOUBLEBUFFER,
                                      PFD_TYPE_RGBA, 24 };
     BITMAPINFO Information = { { sizeof(Information.bmiHeader), PICTURE, -PICTURE, 1, 32, BI_RGB } };
-    HBITMAP Bitmap;
-    HGDIOBJ OldBitmap;
-    HGLRC Context;
+    HGDIOBJ OldBitmap = NULL;
+    HBITMAP Bitmap = NULL;
+    HGLRC Context = NULL;
+    BOOL Ready = FALSE;
+    HDC Dc = NULL;
     HWND Window;
     HFONT Font;
-    HDC Dc;
 
     Window = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE, L"Static", L"Font bitmaps", WS_POPUP | WS_VISIBLE, 0, 0,
                              PICTURE, PICTURE, NULL, NULL, NULL, NULL);
-    Dc = GetDC(Window);
-    ok(SetPixelFormat(Dc, ChoosePixelFormat(Dc, &Format), &Format), "SetPixelFormat failed with %lu\n", GetLastError());
-    Context = wglCreateContext(Dc);
-    ok(Context && wglMakeCurrent(Dc, Context), "there is no OpenGL context, error %lu\n", GetLastError());
-    if (!Context)
-        return;
+    if (Window)
+        Dc = GetDC(Window);
+    if (Dc && SetPixelFormat(Dc, ChoosePixelFormat(Dc, &Format), &Format))
+        Context = wglCreateContext(Dc);
+    if (Context)
+        Ready = wglMakeCurrent(Dc, Context);
+    ok(Ready, "there is no OpenGL context, error %lu\n", GetLastError());
     GdiDc = CreateCompatibleDC(NULL);
-    Bitmap = CreateDIBSection(GdiDc, &Information, DIB_RGB_COLORS, (PVOID *)&GdiPixels, NULL, 0);
-    ok(Bitmap != NULL, "got %lu\n", GetLastError());
-    OldBitmap = SelectObject(GdiDc, Bitmap);
+    if (GdiDc)
+        Bitmap = CreateDIBSection(GdiDc, &Information, DIB_RGB_COLORS, (PVOID *)&GdiPixels, NULL, 0);
+    if (Bitmap)
+        OldBitmap = SelectObject(GdiDc, Bitmap);
+    ok(OldBitmap != NULL, "there is no bitmap to draw into, error %lu\n", GetLastError());
+    if (!Ready || !OldBitmap)
+        goto Cleanup;
 
     glViewport(0, 0, PICTURE, PICTURE);
     glMatrixMode(GL_PROJECTION);
@@ -166,14 +183,27 @@ START_TEST(wgl_font_bitmaps)
     TestFont(Dc, GetStockObject(ANSI_VAR_FONT), "ANSI font");
     Font = CreateFontW(-20, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
                        NONANTIALIASED_QUALITY, DEFAULT_PITCH, L"Tahoma");
-    TestFont(Dc, Font, "Tahoma");
+    ok(Font != NULL, "got %lu\n", GetLastError());
+    if (Font)
+    {
+        TestFont(Dc, Font, "Tahoma");
+        DeleteObject(Font);
+    }
 
-    SelectObject(GdiDc, OldBitmap);
-    DeleteObject(Bitmap);
-    DeleteDC(GdiDc);
-    wglMakeCurrent(NULL, NULL);
-    wglDeleteContext(Context);
-    DeleteObject(Font);
-    ReleaseDC(Window, Dc);
-    DestroyWindow(Window);
+Cleanup:
+    if (OldBitmap)
+        SelectObject(GdiDc, OldBitmap);
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (GdiDc)
+        DeleteDC(GdiDc);
+    if (Context)
+    {
+        wglMakeCurrent(NULL, NULL);
+        wglDeleteContext(Context);
+    }
+    if (Dc)
+        ReleaseDC(Window, Dc);
+    if (Window)
+        DestroyWindow(Window);
 }
