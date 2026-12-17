@@ -108,6 +108,19 @@ static inline UINT DxgiRefreshesBetween(LONGLONG vblank, LONGLONG period, LONGLO
     return second - first > UINT_MAX ? UINT_MAX : static_cast<UINT>(second - first);
 }
 
+/* The refresh a frame presented before vblank was first shown at. The clock places it at the first refresh after its
+ * present, but an interrupt can come late, and the frame cannot be shown at a refresh known when it was presented. */
+static inline UINT DxgiShownRefresh(UINT refreshes, LONGLONG vblank, LONGLONG period, LONGLONG presented, UINT known)
+{
+    assert(period > 0);
+    assert(presented <= vblank);
+    assert(known < refreshes || !known);
+    LONGLONG back = (vblank - presented) / period;
+    UINT shown = back < refreshes ? refreshes - static_cast<UINT>(back) : 1;
+
+    return known && shown <= known ? known + 1 : shown;
+}
+
 /* A display without a vertical blank interrupt has no sample, and one that went idle has an old one. */
 static inline bool DxgiRefreshIsCurrent(UINT refreshes, LONGLONG vblank, LONGLONG period, LONGLONG now)
 {
@@ -213,6 +226,7 @@ class DxgiFrameStatistics
 {
     enum { HISTORY = 64 };
     LONGLONG presents[HISTORY];
+    UINT known[HISTORY];
     UINT last, held;
     DxgiFrameQueue queue, next;
     bool reserved, disjoint;
@@ -297,7 +311,7 @@ class DxgiFrameStatistics
     }
 
 public:
-    DxgiFrameStatistics() : presents(), last(0), held(0), reserved(false), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0), name() {}
+    DxgiFrameStatistics() : presents(), known(), last(0), held(0), reserved(false), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0), name() {}
     ~DxgiFrameStatistics() { Close(); }
 
     void Start(bool flip) { disjoint = flip; }
@@ -306,8 +320,13 @@ public:
     {
         LARGE_INTEGER now;
 
+        LONGLONG vblank = 0;
+        UINT refreshes = 0;
+
+        if (device) LastRefresh(&refreshes, &vblank);
         QueryPerformanceCounter(&now);
         presents[count % HISTORY] = now.QuadPart;
+        known[count % HISTORY] = refreshes;
         if (!flip || !last) disjoint = true;
         last = count;
         held = interval;
@@ -374,10 +393,9 @@ public:
         for (UINT i = 0; i < HISTORY && i < last; ++i)
         {
             LONGLONG presented = presents[(last - i) % HISTORY];
-            if (presented > vblank) continue;
-            LONGLONG back = (vblank - presented) / period;
+            if (presented > vblank || known[(last - i) % HISTORY] >= refreshes) continue;
             out->PresentCount = last - i;
-            out->PresentRefreshCount = back < refreshes ? refreshes - static_cast<UINT>(back) : 1;
+            out->PresentRefreshCount = DxgiShownRefresh(refreshes, vblank, period, presented, known[(last - i) % HISTORY]);
             break;
         }
         assert(out->PresentCount <= last && out->PresentRefreshCount <= out->SyncRefreshCount);
