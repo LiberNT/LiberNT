@@ -3,7 +3,7 @@
 # PURPOSE:     Audio device library tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-foreach(Test device_watch endpoint_rank)
+foreach(Test device_watch endpoint_rank missing_wave_filter)
     host_c_test(NAME mmdevapi.${Test} SOURCE t_${Test}.c COMPONENT mmdevapi
         INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/mmdevapi DEFINES _WINSOCK2API_ _WINSOCKAPI_)
 endforeach()

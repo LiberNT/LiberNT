@@ -414,6 +414,23 @@ static BOOL trace_connector(struct ks_filter *filters, UINT count, struct ks_fil
     return follow_connections(filters, count, filter, KSFILTER_NODE, pin, flow, host, host_pin);
 }
 
+/* After a trace without success: it ended at a pin whose filter is not there */
+static BOOL lacks_filter(struct ks_filter *filters, UINT count)
+{
+    ULONG j;
+    UINT i;
+
+    for (i = 0; i < count; i++)
+    {
+        for (j = 0; j < filters[i].pin_count; j++)
+        {
+            if (filters[i].pins[j].visited && filters[i].pins[j].peer_path && !find_filter(filters, count, filters[i].pins[j].peer_path))
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static DWORD jack_state(HANDLE filter, ULONG pin)
 {
     KSMULTIPLE_ITEM *items = get_pin_items(filter, &jack_set, KSPROPERTY_JACK_DESCRIPTION, pin, sizeof(KSJACK_DESCRIPTION));
@@ -455,12 +472,13 @@ static void replace_path(WCHAR **path, const WCHAR *value)
 {
     WCHAR *copy;
 
-    if ((*path && !wcscmp(*path, value)) || !(copy = wcsdup(value)))
+    if ((*path && value && !wcscmp(*path, value)) || (!(copy = value ? wcsdup(value) : NULL) && value))
         return;
     free(*path);
     *path = copy;
 }
 
+/* host is NULL while the filter that streams is not there, as for an HDMI output without a monitor */
 static void add_endpoint(EDataFlow flow, const struct ks_filter *filter, ULONG pin, const struct ks_filter *host, ULONG host_pin)
 {
     ULONG64 id = connector_id(filter->path, pin);
@@ -484,11 +502,11 @@ static void add_endpoint(EDataFlow flow, const struct ks_filter *filter, ULONG p
     }
     replace_path(&endpoint->connector_path, filter->path);
     endpoint->connector_pin = pin;
-    replace_path(&endpoint->wave_path, host->path);
+    replace_path(&endpoint->wave_path, host ? host->path : NULL);
     endpoint->wave_pin = host_pin;
-    endpoint->found = endpoint->connector_path && endpoint->wave_path;
+    endpoint->found = endpoint->connector_path && (endpoint->wave_path || !host);
     if (endpoint->found)
-        endpoint->state = jack_state(filter->handle, pin);
+        endpoint->state = host ? jack_state(filter->handle, pin) : DEVICE_STATE_UNPLUGGED;
 }
 
 static UINT load_filters(struct ks_filter **result)
@@ -548,6 +566,8 @@ void ks_refresh_endpoints(void)
             /* TODO: list connectors without a way to a host pin as not present */
             if (trace_connector(filters, count, &filters[i], pin, flow, &host, &host_pin))
                 add_endpoint(flow, &filters[i], pin, host, host_pin);
+            else if (lacks_filter(filters, count))
+                add_endpoint(flow, &filters[i], pin, NULL, ~0u);
         }
     }
     for (i = 0; i < count; i++)
@@ -653,7 +673,7 @@ WCHAR *ks_wave_filter(EDataFlow flow, DWORD index, ULONG *pin)
     EnterCriticalSection(&ks_lock);
     if ((endpoint = get_endpoint(flow, index)))
     {
-        path = wcsdup(endpoint->wave_path);
+        path = endpoint->wave_path ? wcsdup(endpoint->wave_path) : NULL;
         *pin = endpoint->wave_pin;
     }
     LeaveCriticalSection(&ks_lock);
@@ -685,7 +705,7 @@ BOOL ks_endpoint_name(EDataFlow flow, DWORD index, WCHAR *name, UINT length)
     WCHAR *path;
     ULONG pin;
 
-    if (!length || !(path = ks_wave_filter(flow, index, &pin)))
+    if (!length || (!(path = ks_wave_filter(flow, index, &pin)) && !(path = ks_connector_filter(flow, index, &pin))))
         return FALSE;
     name[0] = 0;
     if ((set = SetupDiCreateDeviceInfoList(NULL, NULL)) == INVALID_HANDLE_VALUE)
