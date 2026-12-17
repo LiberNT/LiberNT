@@ -557,6 +557,9 @@ typedef struct _USBAUDIO_VOLUME_RANGE_CACHE
 {
     BOOLEAN Valid;
     UCHAR UsbChannel;
+    BOOLEAN LevelValid;
+    SHORT DeviceLevel;
+    LONG RequestedLevel;
     KSPROPERTY_STEPPING_LONG Range;
 } USBAUDIO_VOLUME_RANGE_CACHE, *PUSBAUDIO_VOLUME_RANGE_CACHE;
 
@@ -598,6 +601,7 @@ typedef struct _DEVICE_EXTENSION
     BOOLEAN HasFeedbackEndpoint;
     USBD_PIPE_HANDLE FeedbackPipeHandle;         /* async feedback pipe */
     USBAUDIO_CLOCK_RANGE ClockRanges[USBAUDIO_MAX_CLOCK_RANGES];
+    KMUTEX VolumeLock;
     ULONG ClockRangeCount;
 } DEVICE_EXTENSION, *PDEVICE_EXTENSION;
 

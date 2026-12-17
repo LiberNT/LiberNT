@@ -710,6 +710,7 @@ USBAudioPnPStart(
 
         Device->Context = DeviceExtension;
         DeviceExtension->LowerDevice = Device->NextDeviceObject;
+        KeInitializeMutex(&DeviceExtension->VolumeLock, 0);
 
         if (!NT_SUCCESS(KsAddItemToObjectBag(Device->Bag, Device->Context, ExFreePool)))
         {

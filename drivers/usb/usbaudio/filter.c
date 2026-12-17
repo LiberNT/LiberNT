@@ -1276,6 +1276,100 @@ FilterAudioMuteHandler(
     return Status;
 }
 
+static
+NTSTATUS
+UsbAudioGetVolume(
+    IN PDEVICE_EXTENSION DeviceExtension,
+    IN PUSB_AUDIO_CONTROL_FEATURE_UNIT_DESCRIPTOR FeatureUnitDescriptor,
+    IN PUSBAUDIO_VOLUME_RANGE_CACHE Cache OPTIONAL,
+    IN UCHAR UsbChannel,
+    OUT PLONG Level)
+{
+    SHORT RawValue;
+    NTSTATUS Status;
+
+    ASSERT(KeReadStateMutex(&DeviceExtension->VolumeLock) <= 0);
+
+    Status = UsbAudioFeatureUnitRequest(DeviceExtension,
+                                        FeatureUnitDescriptor,
+                                        USB_AUDIO_GET_CUR,
+                                        USB_AUDIO_VOLUME_CONTROL,
+                                        UsbChannel,
+                                        &RawValue,
+                                        sizeof(RawValue),
+                                        USBD_TRANSFER_DIRECTION_IN);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Cache && Cache->LevelValid && Cache->DeviceLevel == RawValue)
+        *Level = Cache->RequestedLevel;
+    else
+        *Level = (LONG)RawValue * 256;
+    return STATUS_SUCCESS;
+}
+
+/* The device rounds a level to its own steps, so the requested level is kept with the one the device reports for it */
+static
+NTSTATUS
+UsbAudioSetVolume(
+    IN PDEVICE_EXTENSION DeviceExtension,
+    IN PNODE_CONTEXT NodeContext,
+    IN PUSB_AUDIO_CONTROL_FEATURE_UNIT_DESCRIPTOR FeatureUnitDescriptor,
+    IN const KSPROPERTY_STEPPING_LONG *Range,
+    IN UCHAR UsbChannel,
+    IN LONG Level)
+{
+    PUSBAUDIO_VOLUME_RANGE_CACHE Cache;
+    BOOLEAN LevelValid;
+    SHORT RawValue;
+    ULONG Channel;
+    LONG Value;
+    NTSTATUS Status;
+
+    ASSERT(KeReadStateMutex(&DeviceExtension->VolumeLock) <= 0);
+    ASSERT(Range->SteppingDelta > 0);
+    ASSERT(Range->Bounds.SignedMinimum <= Range->Bounds.SignedMaximum);
+
+    Level = max(Range->Bounds.SignedMinimum, min(Level, Range->Bounds.SignedMaximum));
+    Value = Range->Bounds.SignedMinimum +
+            ((Level - Range->Bounds.SignedMinimum + Range->SteppingDelta / 2) /
+             Range->SteppingDelta) * Range->SteppingDelta;
+    if (Value > Range->Bounds.SignedMaximum)
+        Value = Range->Bounds.SignedMaximum;
+
+    RawValue = (SHORT)(Value / 256);
+
+    Status = UsbAudioFeatureUnitRequest(DeviceExtension,
+                                        FeatureUnitDescriptor,
+                                        USB_AUDIO_SET_CUR,
+                                        USB_AUDIO_VOLUME_CONTROL,
+                                        UsbChannel,
+                                        &RawValue,
+                                        sizeof(RawValue),
+                                        USBD_TRANSFER_DIRECTION_OUT);
+    if (!NT_SUCCESS(Status) || !NodeContext->VolumeRanges)
+        return Status;
+
+    LevelValid = NT_SUCCESS(UsbAudioFeatureUnitRequest(DeviceExtension,
+                                                       FeatureUnitDescriptor,
+                                                       USB_AUDIO_GET_CUR,
+                                                       USB_AUDIO_VOLUME_CONTROL,
+                                                       UsbChannel,
+                                                       &RawValue,
+                                                       sizeof(RawValue),
+                                                       USBD_TRANSFER_DIRECTION_IN));
+    for (Channel = 0; Channel < NodeContext->FeatureChannelCount; ++Channel)
+    {
+        Cache = &NodeContext->VolumeRanges[Channel];
+        if (Cache->UsbChannel != UsbChannel)
+            continue;
+        Cache->LevelValid = LevelValid;
+        Cache->DeviceLevel = RawValue;
+        Cache->RequestedLevel = Level;
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 NTAPI
 FilterAudioVolumeHandler(
@@ -1289,8 +1383,7 @@ FilterAudioVolumeHandler(
     PUSB_AUDIO_CONTROL_FEATURE_UNIT_DESCRIPTOR FeatureUnitDescriptor;
     KSPROPERTY_STEPPING_LONG Range;
     UCHAR UsbChannel;
-    SHORT RawValue;
-    LONG Value;
+    PUSBAUDIO_VOLUME_RANGE_CACHE Cache;
     NTSTATUS Status;
 
     Property = (PKSNODEPROPERTY_AUDIO_CHANNEL)Request;
@@ -1311,21 +1404,17 @@ FilterAudioVolumeHandler(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    ASSERT(Property->Channel >= 0);
+    ASSERT((ULONG)Property->Channel < NodeContext->FeatureChannelCount);
+    Cache = NodeContext->VolumeRanges ? &NodeContext->VolumeRanges[Property->Channel] : NULL;
+
     if (Property->NodeProperty.Property.Flags & KSPROPERTY_TYPE_GET)
     {
-        Status = UsbAudioFeatureUnitRequest(DeviceExtension,
-                                            FeatureUnitDescriptor,
-                                            USB_AUDIO_GET_CUR,
-                                            USB_AUDIO_VOLUME_CONTROL,
-                                            UsbChannel,
-                                            &RawValue,
-                                            sizeof(RawValue),
-                                            USBD_TRANSFER_DIRECTION_IN);
+        KeWaitForSingleObject(&DeviceExtension->VolumeLock, Executive, KernelMode, FALSE, NULL);
+        Status = UsbAudioGetVolume(DeviceExtension, FeatureUnitDescriptor, Cache, UsbChannel, (PLONG)Data);
+        KeReleaseMutex(&DeviceExtension->VolumeLock, FALSE);
         if (NT_SUCCESS(Status))
-        {
-            *(PLONG)Data = (LONG)RawValue * 256;
             Irp->IoStatus.Information = sizeof(LONG);
-        }
         return Status;
     }
 
@@ -1353,28 +1442,14 @@ FilterAudioVolumeHandler(
         }
     }
 
-    Value = *(PLONG)Data;
-    if (Value < Range.Bounds.SignedMinimum)
-        Value = Range.Bounds.SignedMinimum;
-    else if (Value > Range.Bounds.SignedMaximum)
-        Value = Range.Bounds.SignedMaximum;
-
-    Value = Range.Bounds.SignedMinimum +
-            ((Value - Range.Bounds.SignedMinimum + Range.SteppingDelta / 2) /
-             Range.SteppingDelta) * Range.SteppingDelta;
-    if (Value > Range.Bounds.SignedMaximum)
-        Value = Range.Bounds.SignedMaximum;
-
-    RawValue = (SHORT)(Value / 256);
-
-    Status = UsbAudioFeatureUnitRequest(DeviceExtension,
-                                        FeatureUnitDescriptor,
-                                        USB_AUDIO_SET_CUR,
-                                        USB_AUDIO_VOLUME_CONTROL,
-                                        UsbChannel,
-                                        &RawValue,
-                                        sizeof(RawValue),
-                                        USBD_TRANSFER_DIRECTION_OUT);
+    KeWaitForSingleObject(&DeviceExtension->VolumeLock, Executive, KernelMode, FALSE, NULL);
+    Status = UsbAudioSetVolume(DeviceExtension,
+                               NodeContext,
+                               FeatureUnitDescriptor,
+                               &Range,
+                               UsbChannel,
+                               *(PLONG)Data);
+    KeReleaseMutex(&DeviceExtension->VolumeLock, FALSE);
     if (NT_SUCCESS(Status))
         Irp->IoStatus.Information = sizeof(LONG);
     return Status;
