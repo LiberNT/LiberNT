@@ -9437,7 +9437,7 @@ IntExtTextOutW(
     BOOL bResult, DoBreak;
     FONT_CACHE_ENTRY Cache;
     FT_Matrix mat;
-    BOOL bNoTransform, bSubpixel, bStandardSmoothing;
+    BOOL bNoTransform, bSubpixel, bStandardSmoothing, bClipGlyphs;
     DWORD ch0, ch1;
     const DWORD del = 0x7f, nbsp = 0xa0; // DEL is ASCII DELETE and nbsp is a non-breaking space
     FONTLINK_CHAIN Chain;
@@ -9621,6 +9621,10 @@ IntExtTextOutW(
     /* Is there no transformation? */
     bNoTransform = ((mat.xy == 0) && (mat.yx == 0) &&
                     (mat.xx == (1 << 16)) && (mat.yy == (1 << 16)));
+    /* TODO: Glyphs of vertical fonts and glyphs turned by other angles than quarter circles are not cut yet */
+    bClipGlyphs = FT_IS_SCALABLE(face) && !FontGDI->IsVertical &&
+                  ((Cache.Hashed.matTransform.xy == 0 && Cache.Hashed.matTransform.yx == 0) ||
+                   (Cache.Hashed.matTransform.xx == 0 && Cache.Hashed.matTransform.yy == 0));
 
     /* Calculate the ascent point and the descent point */
     vecAscent64.x = 0;
@@ -9810,6 +9814,33 @@ IntExtTextOutW(
         DestRect.top    = ((Y64 - vecGlyphOffset.y + 32) >> 6) - realglyph->top;
         DestRect.bottom = DestRect.top + glyphSize.cy;
 
+        /* Windows draws no part of a glyph outside of the ascent and descent of its font */
+        if (bClipGlyphs && face == FontGDI->SharedFace->Face)
+        {
+            INT Ascent, Descent;
+
+            if (Cache.Hashed.matTransform.xy == 0)
+            {
+                INT Baseline = (Y64 - vecGlyphOffset.y + 32) >> 6;
+
+                Ascent = Baseline - ((vecAscent64.y + 32) >> 6);
+                Descent = Baseline - ((vecDescent64.y + 32) >> 6);
+                MaskRect.top = max(min(Ascent, Descent) - DestRect.top, 0);
+                DestRect.top += MaskRect.top;
+                DestRect.bottom = min(DestRect.bottom, max(Ascent, Descent));
+            }
+            else
+            {
+                INT Baseline = (X64 + vecGlyphOffset.x + 32) >> 6;
+
+                Ascent = Baseline + ((vecAscent64.x + 32) >> 6);
+                Descent = Baseline + ((vecDescent64.x + 32) >> 6);
+                MaskRect.left = max(min(Ascent, Descent) - DestRect.left, 0);
+                DestRect.left += MaskRect.left;
+                DestRect.right = min(DestRect.right, max(Ascent, Descent));
+            }
+        }
+
         /* Check if the bitmap has any pixels */
         if ((maskSize.cx != 0) && (maskSize.cy != 0))
         {
@@ -9859,13 +9890,13 @@ IntExtTextOutW(
 
                 if (DestRect.left < lprc->left)
                 {
-                    MaskRect.left = lprc->left - DestRect.left;
+                    MaskRect.left += lprc->left - DestRect.left;
                     DestRect.left = lprc->left;
                 }
 
                 if (DestRect.top < lprc->top)
                 {
-                    MaskRect.top = lprc->top - DestRect.top;
+                    MaskRect.top += lprc->top - DestRect.top;
                     DestRect.top = lprc->top;
                 }
             }
