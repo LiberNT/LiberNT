@@ -144,8 +144,14 @@ static void TestRemove(PCWSTR directory, enum use_mode mode)
 
     StringCbCatW(args, sizeof(args), L" REMOVE=ALL");
     r = MsiInstallProductW(Package, args);
-    ok(r == ERROR_SUCCESS || (mode == LoadedImage && r == ERROR_SUCCESS_REBOOT_REQUIRED),
-       "Mode %u uninstall returned %u\n", mode, r);
+    /* LiberNT leaves a share-locked file in place and returns success.
+     * Windows 11 can also request a restart for that file. */
+    trace("Mode %u uninstall returned %u\n", mode, r);
+    if (mode == HeldOpen && is_reactos())
+        ok(r == ERROR_SUCCESS, "LiberNT share-locked uninstall returned %u\n", r);
+    else
+        ok(r == ERROR_SUCCESS || (mode != Unused && r == ERROR_SUCCESS_REBOOT_REQUIRED),
+           "Mode %u uninstall returned %u\n", mode, r);
     if (mode == HeldOpen)
     {
         ok(GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES, "Share-locked file disappeared\n");
