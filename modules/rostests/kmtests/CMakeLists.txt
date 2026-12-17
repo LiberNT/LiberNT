@@ -826,6 +826,7 @@ list(APPEND KMTEST_SOURCE
     ntos_po/PoInitiatePowerAction_user.c
     tcpip/TcpIp_user.c
     netio/wskname/wskname_user.c
+    netio/iftable/iftable_user.c
     wfp/wfp_listen/wfp_listen_user.c
     wfp/wfp_state/wfp_state_user.c
     wfp/wfp_tcp/wfp_tcp_user.c

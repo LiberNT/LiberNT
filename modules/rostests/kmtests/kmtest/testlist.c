@@ -138,6 +138,7 @@ KMT_TESTFUNC Test_TcpIpConnect;
 KMT_TESTFUNC Test_TcpIpCancelReceive;
 KMT_TESTFUNC Test_WfpListen;
 KMT_TESTFUNC Test_WskName;
+KMT_TESTFUNC Test_IfTable;
 KMT_TESTFUNC Test_WfpTcp;
 KMT_TESTFUNC Test_WfpUdp;
 KMT_TESTFUNC Test_WfpState;
@@ -273,6 +274,7 @@ const KMT_TEST TestList[] =
     { "TcpIpCancelReceive",           Test_TcpIpCancelReceive },
     { "WfpListen",                    Test_WfpListen },
     { "WskName",                      Test_WskName },
+    { "IfTable",                      Test_IfTable },
     { "WfpTcp",                       Test_WfpTcp },
     { "WfpUdp",                       Test_WfpUdp },
     { "WfpState",                     Test_WfpState },
