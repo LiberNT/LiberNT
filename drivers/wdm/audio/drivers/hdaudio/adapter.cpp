@@ -472,6 +472,7 @@ NTSTATUS CHdaAdapter::SetLevels(ULONG Index)
 
     ASSERT(Index < m_EndpointCount);
     Endpoint = &m_Endpoints[Index];
+    Lock();
     for (Channel = 0; Channel < 2; Channel++)
     {
         LONG Value = Endpoint->Volume[Channel];
@@ -480,10 +481,93 @@ NTSTATUS CHdaAdapter::SetLevels(ULONG Index)
         QuarterDb[Channel] = max(min(QuarterDb[Channel], Endpoint->Info.MaximumQuarterDb), Endpoint->Info.MinimumQuarterDb);
         Mute[Channel] = Endpoint->Mute[Channel] ? 1 : 0;
     }
-    Lock();
     Error = (m_Codec != NULL) ? HdaCodecSetQuarterDb(m_Codec, Index, QuarterDb, Mute) : ENODEV;
+    if (Error == 0)
+        SaveLevels(Endpoint);
     Unlock();
     return Error == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
+
+NTSTATUS CHdaAdapter::OpenSettings(PHANDLE Key)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"Settings");
+    OBJECT_ATTRIBUTES Attributes;
+    HANDLE DriverKey;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(m_Pdo != NULL);
+    Status = IoOpenDeviceRegistryKey(m_Pdo, PLUGPLAY_REGKEY_DRIVER, KEY_CREATE_SUB_KEY, &DriverKey);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, DriverKey, NULL);
+    Status = ZwCreateKey(Key, KEY_QUERY_VALUE | KEY_SET_VALUE, &Attributes, 0, NULL, REG_OPTION_NON_VOLATILE, NULL);
+    ZwClose(DriverKey);
+    return Status;
+}
+
+VOID CHdaAdapter::LoadLevels(PHDA_ENDPOINT Endpoint)
+{
+    LONG Minimum = Endpoint->Info.MinimumQuarterDb * HDA_QUARTER_DB;
+    LONG Maximum = Endpoint->Info.MaximumQuarterDb * HDA_QUARTER_DB;
+    union
+    {
+        KEY_VALUE_PARTIAL_INFORMATION Information;
+        UCHAR Buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(HDA_SAVED_LEVELS)];
+    } Value;
+    HDA_SAVED_LEVELS Saved;
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+    ULONG Length, Side;
+    HANDLE Key;
+
+    ASSERT(Endpoint->TopologyName[0] != UNICODE_NULL);
+    ASSERT(Minimum <= Maximum);
+    Status = OpenSettings(&Key);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("hdaudio: no settings key (0x%08lx)\n", Status);
+        return;
+    }
+    RtlInitUnicodeString(&Name, Endpoint->TopologyName);
+    Status = ZwQueryValueKey(Key, &Name, KeyValuePartialInformation, &Value, sizeof(Value), &Length);
+    ZwClose(Key);
+    if (!NT_SUCCESS(Status) || Value.Information.Type != REG_BINARY || Value.Information.DataLength != sizeof(Saved))
+        return;
+    RtlCopyMemory(&Saved, Value.Information.Data, sizeof(Saved));
+    Lock();
+    for (Side = 0; Side < 2; Side++)
+    {
+        Endpoint->Volume[Side] = max(min(Saved.Volume[Side], Maximum), Minimum);
+        Endpoint->Mute[Side] = Saved.Mute[Side] ? TRUE : FALSE;
+    }
+    Unlock();
+}
+
+VOID CHdaAdapter::SaveLevels(PHDA_ENDPOINT Endpoint)
+{
+    HDA_SAVED_LEVELS Saved;
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+    ULONG Side;
+    HANDLE Key;
+
+    ASSERT(IsLocked());
+    ASSERT(Endpoint->TopologyName[0] != UNICODE_NULL);
+    for (Side = 0; Side < 2; Side++)
+    {
+        Saved.Volume[Side] = Endpoint->Volume[Side];
+        Saved.Mute[Side] = Endpoint->Mute[Side] ? 1 : 0;
+    }
+    Status = OpenSettings(&Key);
+    if (NT_SUCCESS(Status))
+    {
+        RtlInitUnicodeString(&Name, Endpoint->TopologyName);
+        Status = ZwSetValueKey(Key, &Name, 0, REG_BINARY, &Saved, sizeof(Saved));
+        ZwClose(Key);
+    }
+    if (!NT_SUCCESS(Status))
+        DPRINT1("hdaudio: levels of %S not saved (0x%08lx)\n", Endpoint->TopologyName, Status);
 }
 
 /* Power */
@@ -687,6 +771,7 @@ NTSTATUS CHdaAdapter::RegisterEndpoint(ULONG Index, PIRP Irp, PRESOURCELIST Reso
     RtlStringCbPrintfW(Endpoint->TopologyName, sizeof(Endpoint->TopologyName), Number == 1 ? L"%sTopo" : L"%s%luTopo", Endpoint->Reference, Number);
     if (Number != 1)
         RtlStringCbPrintfW(Suffix, sizeof(Suffix), L" %lu", Number);
+    LoadLevels(Endpoint);
     RtlStringCbPrintfW(WaveFriendly, sizeof(WaveFriendly), L"HD Audio %s%s", Endpoint->Name, Suffix);
     RtlStringCbPrintfW(TopologyFriendly, sizeof(TopologyFriendly), L"HD Audio %s%s mixer%s", Endpoint->Name, Endpoint->NumberFirst ? Suffix : L"", Endpoint->NumberFirst ? L"" : Suffix);
 

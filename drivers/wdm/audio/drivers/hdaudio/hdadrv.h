@@ -82,6 +82,12 @@ typedef struct _HDA_ENDPOINT
     BOOL Mute[2];
 } HDA_ENDPOINT, *PHDA_ENDPOINT;
 
+typedef struct _HDA_SAVED_LEVELS
+{
+    LONG Volume[2];
+    ULONG Mute[2];
+} HDA_SAVED_LEVELS, *PHDA_SAVED_LEVELS;
+
 class CHdaAdapter : public CHdaObject<IAdapterPowerManagement>
 {
 public:
@@ -120,6 +126,9 @@ private:
     VOID NameInterfaces(const GUID *Category, PCWSTR Reference, PCWSTR FriendlyName);
     VOID PublishPacketSizes(PCWSTR Reference);
     VOID DescribeEndpoint(PHDA_ENDPOINT Endpoint);
+    NTSTATUS OpenSettings(PHANDLE Key);
+    VOID LoadLevels(PHDA_ENDPOINT Endpoint);
+    VOID SaveLevels(PHDA_ENDPOINT Endpoint);
     VOID NotifyJacks();
     PHDA_CALLOUT FindCallout(struct callout *Callout, BOOLEAN Create);
     VOID BeginWork();
