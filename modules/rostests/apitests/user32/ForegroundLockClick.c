@@ -24,6 +24,7 @@ static HWND ChildWindow;
 static POINT StartPoint;
 static HWND InputTarget;
 static HWND InputMissed;
+static BOOL InputWasMissed;
 static POINT InputMissedAt;
 
 static LRESULT CALLBACK
@@ -130,13 +131,14 @@ MouseHookProc(int Code, WPARAM wParam, LPARAM lParam)
         {
             InputMissed = Window;
             InputMissedAt = Info->pt;
+            InputWasMissed = TRUE;
         }
     }
     return CallNextHookEx(NULL, Code, wParam, lParam);
 }
 
 static BOOL
-TargetReachable(HWND Target, POINT Point)
+TargetReachable(HWND Target, POINT Point, POINT Last)
 {
     RECT Clip;
 
@@ -145,13 +147,15 @@ TargetReachable(HWND Target, POINT Point)
         ok(FALSE, "SetCursorPos failed: %lu\n", GetLastError());
         return FALSE;
     }
-    if (!GetClipCursor(&Clip) || !PtInRect(&Clip, Point) || WindowFromPoint(Point) != Target)
+    if (!GetClipCursor(&Clip) || !PtInRect(&Clip, Point) || !PtInRect(&Clip, Last) ||
+        WindowFromPoint(Point) != Target || WindowFromPoint(Last) != Target)
     {
         skip("The cursor cannot reach %p at (%ld,%ld): window %p\n", Target, Point.x, Point.y, WindowFromPoint(Point));
         return FALSE;
     }
     InputTarget = Target;
     InputMissed = NULL;
+    InputWasMissed = FALSE;
     return TRUE;
 }
 
@@ -165,7 +169,7 @@ WaitPumping(HANDLE Object, BOOL *Done, BOOL WatchInput)
     {
         if (Done && *Done)
             return TRUE;
-        if (WatchInput && InputMissed)
+        if (WatchInput && InputWasMissed)
         {
             ok(FALSE, "The input reached window %p at (%ld,%ld) instead of %p\n", InputMissed, InputMissedAt.x,
                InputMissedAt.y, InputTarget);
@@ -190,7 +194,7 @@ ClickParent(HWND hWnd)
     INPUT Input[2];
     POINT Center = { 150, 160 };
 
-    if (!TargetReachable(hWnd, Center))
+    if (!TargetReachable(hWnd, Center, Center))
         return FALSE;
     MouseInput(&Input[0], MOUSEEVENTF_LEFTDOWN, 0, 0);
     MouseInput(&Input[1], MOUSEEVENTF_LEFTUP, 0, 0);
@@ -211,7 +215,7 @@ START_TEST(ForegroundLockClick)
     WNDCLASSW Class = { 0 };
     HANDLE Ready = NULL, Stop = NULL, Objects[2];
     INPUT Input[3];
-    POINT Cursor, Center;
+    POINT Cursor, Center, Last;
     char **Arguments;
     HWND hWnd = NULL, Target;
     HHOOK Hook = NULL;
@@ -288,11 +292,13 @@ START_TEST(ForegroundLockClick)
         Center.y = CHILD_Y + CHILD_CY / 2;
         Target = FindWindowW(L"ForegroundLockClickChild", NULL);
         ok(Target != NULL, "The child window was not found: %lu\n", GetLastError());
-        if (Target && TargetReachable(Target, Center))
+        Last.x = Center.x + 10;
+        Last.y = Center.y + 10;
+        if (Target && TargetReachable(Target, Center, Last))
         {
             MouseInput(&Input[0], MOUSEEVENTF_LEFTDOWN, 0, 0);
             MouseInput(&Input[1], MOUSEEVENTF_LEFTUP, 0, 0);
-            MouseInput(&Input[2], MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, Center.x + 10, Center.y + 10);
+            MouseInput(&Input[2], MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, Last.x, Last.y);
             Delivered = SendInput(ARRAYSIZE(Input), Input, sizeof(INPUT)) == ARRAYSIZE(Input);
             ok(Delivered, "SendInput failed: %lu\n", GetLastError());
         }
