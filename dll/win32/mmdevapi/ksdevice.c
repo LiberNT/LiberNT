@@ -175,11 +175,13 @@ static KSMULTIPLE_ITEM *check_items(KSMULTIPLE_ITEM *items, DWORD returned, ULON
 
 static KSMULTIPLE_ITEM *get_pin_items(HANDLE filter, const GUID *set, ULONG id, ULONG pin, ULONG item_size)
 {
+    KSMULTIPLE_ITEM *items;
     DWORD returned = 0;
     KSP_PIN request;
 
     init_pin_request(&request, set, id, pin);
-    return check_items(get_sized_property(filter, &request, sizeof(request), sizeof(KSMULTIPLE_ITEM), &returned), returned, item_size);
+    items = get_sized_property(filter, &request, sizeof(request), sizeof(KSMULTIPLE_ITEM), &returned);
+    return check_items(items, returned, item_size);
 }
 
 static const KSDATARANGE *next_range(const KSMULTIPLE_ITEM *items, const KSDATARANGE *range, ULONG *left)
@@ -275,13 +277,15 @@ static void free_filter(struct ks_filter *filter)
 
 static KSMULTIPLE_ITEM *get_topology(HANDLE filter, ULONG id, ULONG item_size)
 {
+    KSMULTIPLE_ITEM *items;
     KSPROPERTY request;
     DWORD returned = 0;
 
     request.Set = topology_set;
     request.Id = id;
     request.Flags = KSPROPERTY_TYPE_GET;
-    return check_items(get_sized_property(filter, &request, sizeof(request), sizeof(KSMULTIPLE_ITEM), &returned), returned, item_size);
+    items = get_sized_property(filter, &request, sizeof(request), sizeof(KSMULTIPLE_ITEM), &returned);
+    return check_items(items, returned, item_size);
 }
 
 static BOOL load_filter(struct ks_filter *filter, const WCHAR *path)
