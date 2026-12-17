@@ -233,6 +233,17 @@ add_executable(ke_cmbatt_stack t_cmbatt_stack.c)
 target_compile_options(ke_cmbatt_stack PRIVATE -std=gnu11 -g -Wall)
 add_test(NAME ke.cmbatt_stack COMMAND ke_cmbatt_stack ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_trip_point_header.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.h
+    BLOCKS "#define CMBATT_GENERIC_STATUS" "#define CMBATT_ACPI_ASSERT"
+           "#define ACPI_BATT_NOTIFY_STATUS" "#define ACPI_BATT_POWER_UNIT_AMPS")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cmbatt_trip_point_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt/cmbatt.c
+    FUNCTIONS CmBattSetStatusNotify)
+add_executable(ke_cmbatt_trip_point t_cmbatt_trip_point.c ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_trip_point_header.h
+    ${CMAKE_CURRENT_BINARY_DIR}/cmbatt_trip_point_code.h)
+target_compile_options(ke_cmbatt_trip_point PRIVATE -std=gnu11 -w -Werror=implicit-function-declaration)
+target_include_directories(ke_cmbatt_trip_point PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.cmbatt_trip_point COMMAND ke_cmbatt_trip_point)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(KE_ARM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h
