@@ -273,16 +273,19 @@ struct _PCP_DEVICE
     PIRP PowerIrp;
 };
 
-/* The first pointer belongs to ks.sys, and the fourth to the seventh to the adapter driver */
+/* ks.sys owns the first pointer; adapter drivers read the third and the fourth, and own the fifth to the eighth */
 typedef struct _PCP_EXTENSION
 {
     KSDEVICE_HEADER Header;
     PPCP_DEVICE Device;
-    PVOID Reserved[2];
+    PDEVICE_OBJECT PhysicalDevice;
+    PCPFNSTARTDEVICE StartDevice;
     PVOID DriverUse[4];
 } PCP_EXTENSION, *PPCP_EXTENSION;
 
 C_ASSERT(sizeof(PCP_EXTENSION) <= PORT_CLASS_DEVICE_EXTENSION_SIZE);
+C_ASSERT(FIELD_OFFSET(PCP_EXTENSION, PhysicalDevice) == 2 * sizeof(ULONG_PTR));
+C_ASSERT(FIELD_OFFSET(PCP_EXTENSION, StartDevice) == 3 * sizeof(ULONG_PTR));
 C_ASSERT(FIELD_OFFSET(PCP_EXTENSION, DriverUse) == 4 * sizeof(ULONG_PTR));
 
 FORCEINLINE

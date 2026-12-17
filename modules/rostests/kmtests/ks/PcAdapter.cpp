@@ -7,17 +7,6 @@
 
 #include "PcTest.hpp"
 
-/* TEMPORARY */
-extern "C" VOID PctMark(const char *Text)
-{
-    for (; *Text != 0; Text++)
-    {
-        while ((READ_PORT_UCHAR((PUCHAR)0x3FD) & 0x20) == 0)
-            ;
-        WRITE_PORT_UCHAR((PUCHAR)0x3F8, *Text);
-    }
-}
-
 const GUID AudioSetId = { STATICGUIDOF(KSPROPSETID_Audio) };
 const GUID RtAudioSetId = { STATICGUIDOF(KSPROPSETID_RtAudio) };
 static const GUID UnknownSetId = { 0x8c2f6e4d, 0xa075, 0x414c, { 0xad, 0x93, 0x4f, 0x50, 0x61, 0x72, 0x83, 0x51 } };
@@ -33,7 +22,6 @@ AdapterStart(
     _In_ PRESOURCELIST ResourceList)
 {
     KavLog(PctAdapterStart, ResourceList != NULL ? ResourceList->NumberOfEntries() : MAXULONG);
-    PctMark("MARK start routine\r\n");
     return OnStart(DeviceObject, Irp, ResourceList);
 }
 
@@ -44,7 +32,21 @@ AdapterAdd(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PDEVICE_OBJECT PhysicalDeviceObject)
 {
-    return PcAddAdapterDevice(DriverObject, PhysicalDeviceObject, AdapterStart, 2, 0);
+    PVOID *Extension;
+    NTSTATUS Status;
+    ULONG i;
+
+    Status = PcAddAdapterDevice(DriverObject, PhysicalDeviceObject, AdapterStart, 2, 0);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* Adapter drivers look the device and the routine up here, and keep pointers of their own behind them */
+    Extension = static_cast<PVOID *>(DriverObject->DeviceObject->DeviceExtension);
+    ok_eq_pointer(Extension[2], PhysicalDeviceObject);
+    ok_eq_pointer(Extension[3], reinterpret_cast<PVOID>(AdapterStart));
+    for (i = 4; i < 8; i++)
+        ok_eq_pointer(Extension[i], NULL);
+    return Status;
 }
 
 static
@@ -63,40 +65,16 @@ AdapterEntry(
 
 static WCHAR SubdeviceName[] = L"Wave";
 
-/* TEMPORARY */
-static
-VOID
-AskSystem(VOID)
+START_TEST(PcAdapter)
 {
-    static const DEVICE_REGISTRY_PROPERTY Properties[] = { DevicePropertyDriverKeyName, DevicePropertyPhysicalDeviceObjectName, DevicePropertyEnumeratorName, DevicePropertyHardwareID,
-                                                           DevicePropertyClassGuid, DevicePropertyBusNumber, DevicePropertyInstallState, DevicePropertyBusTypeGuid };
-    UNICODE_STRING Link;
-    PO_FX_DEVICE_V1 Fx;
-    POHANDLE Power;
-    HANDLE Key;
-    UCHAR Buffer[256];
-    ULONG Length, i;
-    NTSTATUS Status;
+    PDEVICE_OBJECT Device = NULL;
 
-    for (i = 0; i < RTL_NUMBER_OF(Properties); i++)
-        trace("Property %d: 0x%lx\n", Properties[i], IoGetDeviceProperty(Kav.Pdo, Properties[i], sizeof(Buffer), Buffer, &Length));
-    Status = IoOpenDeviceRegistryKey(Kav.Pdo, PLUGPLAY_REGKEY_DRIVER, KEY_READ, &Key);
-    trace("Driver key: 0x%lx\n", Status);
-    if (NT_SUCCESS(Status)) ZwClose(Key);
-    Status = IoOpenDeviceRegistryKey(Kav.Pdo, PLUGPLAY_REGKEY_DEVICE, KEY_READ, &Key);
-    trace("Device key: 0x%lx\n", Status);
-    if (NT_SUCCESS(Status)) ZwClose(Key);
-    Status = IoRegisterDeviceInterface(Kav.Pdo, &AudioSetId, NULL, &Link);
-    trace("Interface: 0x%lx\n", Status);
-    if (NT_SUCCESS(Status)) { trace("Enable: 0x%lx, disable 0x%lx\n", IoSetDeviceInterfaceState(&Link, TRUE), IoSetDeviceInterfaceState(&Link, FALSE)); RtlFreeUnicodeString(&Link); }
-    trace("WMI: 0x%lx\n", IoWMIRegistrationControl(Kav.Top, WMIREG_ACTION_REGISTER));
-    IoWMIRegistrationControl(Kav.Top, WMIREG_ACTION_DEREGISTER);
-    RtlZeroMemory(&Fx, sizeof(Fx));
-    Fx.Version = PO_FX_VERSION_V1;
-    Fx.ComponentCount = 1;
-    Status = PoFxRegisterDevice(Kav.Pdo, reinterpret_cast<PPO_FX_DEVICE>(&Fx), &Power);
-    trace("Power framework: 0x%lx\n", Status);
-    if (NT_SUCCESS(Status)) PoFxUnregisterDevice(Power);
+    if (KavCreateDriver(AdapterEntry))
+    {
+        ok_eq_hex(PcGetPhysicalDeviceObject(Kav.Object->DeviceObject, &Device), STATUS_SUCCESS);
+        ok_eq_pointer(Device, Kav.Pdo);
+    }
+    KavDelete();
 }
 
 BOOLEAN
@@ -109,21 +87,15 @@ AdapterBegin(
 
     RtlZeroMemory(Filter, sizeof(*Filter));
     OnStart = Start;
-    PctMark("MARK before the driver\r\n");
     if (!KavCreateDriver(AdapterEntry))
         return FALSE;
-    PctMark("MARK driver made\r\n");
     KavExpectNothing();
     Status = KavStartDevice();
     ok_eq_hex(Status, STATUS_SUCCESS);
-    if (!NT_SUCCESS(Status))
-        AskSystem();
     if (skip(NT_SUCCESS(Status), "The device does not start\n"))
         return FALSE;
-    PctMark("MARK started\r\n");
     RtlInitUnicodeString(&Name, SubdeviceName);
     ok_eq_hex(KavOpenName(&Name, Filter), STATUS_SUCCESS);
-    PctMark("MARK opened\r\n");
     return !skip(Filter->Object != NULL, "The filter does not open\n");
 }
 
@@ -131,11 +103,8 @@ VOID
 AdapterEnd(
     _Inout_ PKAV_FILE Filter)
 {
-    PctMark("MARK closing\r\n");
     KavClose(Filter);
-    PctMark("MARK removing\r\n");
     KavDelete();
-    PctMark("MARK removed\r\n");
 }
 
 NTSTATUS
