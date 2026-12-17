@@ -183,7 +183,8 @@ GrowingCreate(
     _In_ PKSFILTER TheFilter,
     _In_ PIRP Irp)
 {
-    static const KSTOPOLOGY_CONNECTION New[] = { { 0, 0, 2, 1 }, { 2, 0, KSFILTER_NODE, 3 } };
+    /* Windows 11 stops with a connection to a pin that was made at run time */
+    static const KSTOPOLOGY_CONNECTION New[] = { { 0, 0, 2, 1 }, { 2, 0, KSFILTER_NODE, PIN_OUT } };
     ULONG Id = MAXULONG;
 
     UNREFERENCED_PARAMETER(Irp);
@@ -230,7 +231,7 @@ START_TEST(KsAvTopology)
         ok_eq_hex(KavProperty(&Test.Other, &KSPROPSETID_Topology, KSPROPERTY_TOPOLOGY_CONNECTIONS, KSPROPERTY_TYPE_GET, 0, Buffer, sizeof(Buffer), NULL), STATUS_SUCCESS);
         ok_eq_ulong(List->Count, 4UL);
         if (List->Count == 4)
-            ok_eq_ulong(Links[3].ToNodePin, 3UL);
+            ok_eq_ulong(Links[3].ToNodePin, (ULONG)PIN_OUT);
         AskOwn(&Test.Other, KSPROPERTY_TYPE_TOPOLOGY, 2);
         ok_eq_ulong(Seen.Node, 2UL);
         ok_eq_hex(KavConnect(&Test.Other, 3, NULL, &Test.Files[0]), STATUS_SUCCESS);
