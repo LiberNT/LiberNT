@@ -1,4 +1,4 @@
-# FreeLdr artwork and assets
+# Boot loader artwork and assets
 
 The interactive boot menu uses a solid dark gray background (`#202020`) and embeds these assets in the UEFI executable; no external image file is needed at boot.
 
@@ -20,7 +20,7 @@ Either volume button opens the initial menu in Tablet mode. Subsequent volume pr
 
 The UEFI input implementation uses Simple Text Input Ex when available and falls back to Simple Text Input. Volume scan codes come from the existing EDK II `SimpleTextInEx.h`. Pointer protocol GUIDs, declarations and semantics come from [UEFI console protocols](https://uefi.org/specs/UEFI/2.10/12_Protocols_Console_Support.html) and the authoritative EDK II [SimplePointer.h](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/SimplePointer.h) and [AbsolutePointer.h](https://github.com/tianocore/edk2/blob/master/MdePkg/Include/Protocol/AbsolutePointer.h). Timers use UEFI Boot Services timer events. Platform hooks have inert fallbacks on platforms without these interfaces.
 
-Firmware must expose the input device through these protocols. This does not add USB, I2C or GPIO drivers to FreeLdr. Physical touch and volume-button delivery therefore need validation on the target device.
+Firmware must expose the input device through these protocols. This does not add USB, I2C or GPIO drivers to the boot loader. Physical touch and volume-button delivery therefore need validation on the target device.
 
 ## Validation
 
