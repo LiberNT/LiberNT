@@ -1396,22 +1396,6 @@ DxgkpPresent(
         return STATUS_GRAPHICS_PRESENT_OCCLUDED;
     }
 
-    ModeWidth = Entry.SharedSurface.CommittedWidth;
-    ModeHeight = Entry.SharedSurface.CommittedHeight;
-    if (DxgkPresentCoreFlipTakesSourceMode(pPresent->Flags.Flip, Entry.VidPnSourceId == Entry.SharedSurface.VidPnSourceId,
-                                           Entry.CompositorGeneration != 0,
-                                           PrimarySourceId != D3DDDI_ID_UNINITIALIZED && PrimarySourceId == Entry.VidPnSourceId))
-    {
-        Status = DxgkpGetSourceScanoutSize(Adapter, Entry.VidPnSourceId, Entry.CompositorGeneration, &ModeWidth, &ModeHeight);
-        if (!NT_SUCCESS(Status))
-        {
-            DxgkpReleasePresentEntry(&Entry);
-            return DxgkFlipCoreScanoutStatus(Status);
-        }
-    }
-    DxgkPresentCoreDefaultRect(pPresent->Flags.SrcRectValid, &pPresent->SrcRect, ModeWidth, ModeHeight, &Entry.SrcRect);
-    DxgkPresentCoreDefaultRect(pPresent->Flags.DstRectValid, &pPresent->DstRect, ModeWidth, ModeHeight, &Entry.DstRect);
-
     /*
      * Determine the present type from the D3DKMT_PRESENTFLAGS.
      *
@@ -1504,6 +1488,22 @@ DxgkpPresent(
         DxgkpReleasePresentEntry(&Entry);
         return STATUS_INVALID_PARAMETER;
     }
+
+    ModeWidth = Entry.SharedSurface.CommittedWidth;
+    ModeHeight = Entry.SharedSurface.CommittedHeight;
+    if (DxgkPresentCoreFlipTakesSourceMode(pPresent->Flags.Flip, Entry.VidPnSourceId == Entry.SharedSurface.VidPnSourceId,
+                                           Entry.CompositorGeneration != 0,
+                                           PrimarySourceId != D3DDDI_ID_UNINITIALIZED && PrimarySourceId == Entry.VidPnSourceId))
+    {
+        Status = DxgkpGetSourceScanoutSize(Adapter, Entry.VidPnSourceId, Entry.CompositorGeneration, &ModeWidth, &ModeHeight);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpReleasePresentEntry(&Entry);
+            return DxgkFlipCoreScanoutStatus(Status);
+        }
+    }
+    DxgkPresentCoreDefaultRect(pPresent->Flags.SrcRectValid, &pPresent->SrcRect, ModeWidth, ModeHeight, &Entry.SrcRect);
+    DxgkPresentCoreDefaultRect(pPresent->Flags.DstRectValid, &pPresent->DstRect, ModeWidth, ModeHeight, &Entry.DstRect);
 
     /*
      * User-mode present callers may omit hDestination to mean "present to the
