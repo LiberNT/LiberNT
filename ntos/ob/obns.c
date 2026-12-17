@@ -185,8 +185,7 @@ ObpCheckBoundaryAccess(
         Offset += Entry->EntrySize;
     }
 
-    if (NT_SUCCESS(Status) && (Descriptor->Flags & BOUNDARY_DESCRIPTOR_ADD_APPCONTAINER_SID) && !Token->LowBoxInfo)
-        Status = STATUS_ACCESS_DENIED;
+    /* TODO: add the caller's AppContainer SID to the boundary when BOUNDARY_DESCRIPTOR_ADD_APPCONTAINER_SID is set */
 
     SeReleaseSubjectContext(&SubjectContext);
     return Status;

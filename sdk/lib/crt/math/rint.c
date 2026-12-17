@@ -1,7 +1,23 @@
 #include "libm.h"
+#include <string.h>
+#include <fenv.h>
 
 double __cdecl rint(double x)
 {
+    uint64_t bits;
+
+    /* A subnormal is never loaded as an operand, which would raise the denormal exception */
+    memcpy(&bits, &x, sizeof(bits));
+    if ((bits & 0x7ff0000000000000ULL) == 0 && (bits << 1) != 0)
+    {
+        int round = fegetround();
+
+        fp_force_eval(fp_barrier(1.0) + 0x1p-60);
+        if ((bits >> 63) == 0)
+            return round == FE_UPWARD ? 1.0 : 0.0;
+        return round == FE_DOWNWARD ? -1.0 : -0.0;
+    }
+
 #if defined(__SSE_MATH__)
     static const double_t toint = 1 / DBL_EPSILON;
     union {double f; uint64_t i;} u = {x};

@@ -1277,6 +1277,37 @@ USBPORT_ValidateDeviceHandle(IN PDEVICE_OBJECT FdoDevice,
 
 BOOLEAN
 NTAPI
+USBPORT_HoldDeviceHandle(IN PDEVICE_OBJECT FdoDevice,
+                         IN PUSBPORT_DEVICE_HANDLE DeviceHandle)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    KIRQL OldIrql;
+    PLIST_ENTRY HandleList;
+    BOOLEAN Result = FALSE;
+
+    FdoExtension = FdoDevice->DeviceExtension;
+
+    KeAcquireSpinLock(&FdoExtension->DeviceHandleSpinLock, &OldIrql);
+
+    for (HandleList = FdoExtension->DeviceHandleList.Flink;
+         HandleList != &FdoExtension->DeviceHandleList;
+         HandleList = HandleList->Flink)
+    {
+        if (CONTAINING_RECORD(HandleList, USBPORT_DEVICE_HANDLE, DeviceHandleLink) == DeviceHandle)
+        {
+            InterlockedIncrement(&DeviceHandle->DeviceHandleLock);
+            Result = TRUE;
+            break;
+        }
+    }
+
+    KeReleaseSpinLock(&FdoExtension->DeviceHandleSpinLock, OldIrql);
+
+    return Result;
+}
+
+BOOLEAN
+NTAPI
 USBPORT_DeviceHasTransfers(IN PDEVICE_OBJECT FdoDevice,
                            IN PUSBPORT_DEVICE_HANDLE DeviceHandle)
 {
@@ -1342,7 +1373,7 @@ USBPORT_AbortTransfers(IN PDEVICE_OBJECT FdoDevice,
 
         if (!(PipeHandle->Flags & DEVICE_HANDLE_FLAG_ROOTHUB))
         {
-            PipeHandle->Endpoint->Flags |= ENDPOINT_FLAG_ABORTING;
+            InterlockedOr((PLONG)&PipeHandle->Endpoint->Flags, ENDPOINT_FLAG_ABORTING);
 
             USBPORT_AbortEndpoint(FdoDevice, PipeHandle->Endpoint, NULL);
             USBPORT_FlushMapTransfers(FdoDevice);
@@ -1387,7 +1418,7 @@ USBPORT_AbortTransfers(IN PDEVICE_OBJECT FdoDevice,
                 {
                     KeAcquireSpinLock(&PipeHandle->Endpoint->EndpointSpinLock, &OldIrql);
                     if (!USBPORT_EndpointHasAsyncState(PipeHandle->Endpoint, &FdoExtension->MiniPortInterface->Packet))
-                        PipeHandle->Endpoint->Flags |= ENDPOINT_FLAG_NUKE;
+                        InterlockedOr((PLONG)&PipeHandle->Endpoint->Flags, ENDPOINT_FLAG_NUKE);
                     KeReleaseSpinLock(&PipeHandle->Endpoint->EndpointSpinLock, OldIrql);
 
                     /* Retry without bypassing hardware retirement. */

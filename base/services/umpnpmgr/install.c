@@ -176,6 +176,7 @@ GetDeviceInstallState(PCWSTR DeviceInstance)
     DWORD DeviceStatus;
     DWORD DeviceProblem;
     CONFIGRET StatusResult;
+    BOOL Reinstall;
     DEVICE_INSTALL_STATE State = DeviceInstallRequired;
 
     if (IsRootDeviceInstanceID((PWSTR)DeviceInstance))
@@ -202,12 +203,27 @@ GetDeviceInstallState(PCWSTR DeviceInstance)
         return DeviceInstallRequired;
     }
 
+    BytesWritten = sizeof(DWORD);
     if (RegQueryValueExW(DeviceKey,
+                         L"ConfigFlags",
+                         NULL,
+                         NULL,
+                         (PBYTE)&Value,
+                         &BytesWritten) != ERROR_SUCCESS)
+    {
+        Value = 0;
+    }
+    Reinstall = (Value & CONFIGFLAG_REINSTALL) != 0;
+
+    if (!Reinstall &&
+        RegQueryValueExW(DeviceKey,
                          L"ClassGUID",
                          NULL,
                          NULL,
                          NULL,
-                         NULL) == ERROR_SUCCESS)
+                         NULL) == ERROR_SUCCESS &&
+        (RegQueryValueExW(DeviceKey, L"Driver", NULL, NULL, NULL, NULL) == ERROR_SUCCESS ||
+         RegQueryValueExW(DeviceKey, L"Service", NULL, NULL, NULL, NULL) == ERROR_SUCCESS))
     {
         State = DeviceStartRequired;
 
@@ -225,7 +241,8 @@ GetDeviceInstallState(PCWSTR DeviceInstance)
     }
 
     BytesWritten = sizeof(DWORD);
-    if (RegQueryValueExW(DeviceKey,
+    if (!Reinstall &&
+        RegQueryValueExW(DeviceKey,
                          L"ConfigFlags",
                          NULL,
                          NULL,

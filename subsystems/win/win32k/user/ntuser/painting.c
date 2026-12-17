@@ -382,6 +382,55 @@ IntSendChildNCPaint(PWND pWnd)
     }
 }
 
+static
+BOOL
+IntIsWholeWindowUpdate(PWND Window)
+{
+   RECT Update, WindowRect;
+
+   if (Window->hrgnUpdate == HRGN_WINDOW)
+      return TRUE;
+   if (Window->hrgnUpdate == NULL)
+      return FALSE;
+
+   IntGetWindowRect(Window, &WindowRect);
+   return IntGdiGetRgnBox(Window->hrgnUpdate, &Update) == SIMPLEREGION &&
+          IntEqualRect(&WindowRect, &Update);
+}
+
+static
+VOID
+IntDropUpdateRgnOutsideClient(PWND Window)
+{
+   PREGION RgnUpdate, RgnClient;
+   INT RgnType = ERROR;
+
+   ASSERT(Window->head.pti == PsGetCurrentThreadWin32Thread());
+
+   if (Window->hrgnUpdate == NULL || Window->hrgnUpdate == HRGN_WINDOW)
+      return;
+
+
+   RgnClient = IntSysCreateRectpRgnIndirect(&Window->rcClient);
+   RgnUpdate = REGION_LockRgn(Window->hrgnUpdate);
+   if (RgnClient && RgnUpdate)
+      RgnType = IntGdiCombineRgn(RgnUpdate, RgnUpdate, RgnClient, RGN_AND);
+   if (RgnUpdate)
+      REGION_UnlockRgn(RgnUpdate);
+   if (RgnClient)
+      REGION_Delete(RgnClient);
+
+   if (RgnType != NULLREGION)
+      return;
+
+   IntGdiSetRegionOwner(Window->hrgnUpdate, GDI_OBJ_HMGR_POWNED);
+   GreDeleteObject(Window->hrgnUpdate);
+   Window->hrgnUpdate = NULL;
+   Window->state &= ~(WNDS_UPDATEDIRTY|WNDS_ERASEBACKGROUND);
+   if (!(Window->state & WNDS_INTERNALPAINT) && (Window->style & WS_VISIBLE))
+      MsqDecPaintCountQueue(Window->head.pti);
+}
+
 /*
  * IntPaintWindows
  *
@@ -414,6 +463,7 @@ co_IntPaintWindows(PWND Wnd, ULONG Flags, BOOL Recurse)
 
          if (Wnd->head.pti == PsGetCurrentThreadWin32Thread())
          {
+            IntLayeredPaintBegin(Wnd);
             if (Wnd->state & WNDS_SENDNCPAINT)
             {
                TempRegion = IntGetNCUpdateRgn(Wnd, TRUE);
@@ -450,6 +500,7 @@ co_IntPaintWindows(PWND Wnd, ULONG Flags, BOOL Recurse)
                   UserReleaseDC(Wnd, hDC, FALSE);
                }
             }
+            IntLayeredPaintEnd(hWnd);
          }
 
       }
@@ -650,6 +701,7 @@ IntInvalidateWindows(PWND Wnd, PREGION Rgn, ULONG Flags)
       /*
        * Clip the given region with window rectangle (or region)
        */
+      /* FIXME: without RDW_FRAME Windows clips the region to the client area, a region outside it is kept here */
 
       if (!Wnd->hrgnClip || (Wnd->style & WS_MINIMIZE))
       {
@@ -700,6 +752,9 @@ IntInvalidateWindows(PWND Wnd, PREGION Rgn, ULONG Flags)
     */
 
    HadPaintMessage = IntIsWindowDirty(Wnd);
+
+   if (Flags & RDW_INVALIDATE)
+      IntLayeredDraw(Wnd);
 
    /*
     * Update the region and flags
@@ -1194,8 +1249,24 @@ IntFindWindowToRepaint(PWND Window, PTHREADINFO Thread)
 VOID FASTCALL
 IntPaintWindow( PWND Window )
 {
+   USER_REFERENCE_ENTRY Ref;
+   BOOL Erase;
+
+   UserRefObjectCo(Window, &Ref);
+
+   /* After the background of an unprocessed WM_PAINT is erased, Windows drops an update region that lies outside the client area, unless the whole window was invalid */
+   Erase = (Window->state & WNDS_SENDERASEBACKGROUND) &&
+           (Window->style & WS_VISIBLE) &&
+           Window->hrgnUpdate != NULL &&
+           !IntIsWholeWindowUpdate(Window);
+
    // Handle normal painting.
    co_IntPaintWindows( Window, RDW_NOCHILDREN, FALSE );
+
+   if (Erase && !(Window->state & (WNDS_DESTROYED|WNDS_SENDERASEBACKGROUND)))
+      IntDropUpdateRgnOutsideClient(Window);
+
+   UserDerefObjectCo(Window);
 }
 
 BOOL FASTCALL
@@ -1273,10 +1344,11 @@ co_IntPrintWindow(
     UINT nFlags)
 {
     HDC hdcSrc;
-    PWND pwndRoot;
+    PWND pwndRoot, pwndAside;
     INT cx, cy, xSrc, ySrc;
     BOOL Ret = FALSE;
     BOOL Redirected = FALSE;
+    BOOL Layered;
     USER_REFERENCE_ENTRY RootRef;
 
     ASSERT(UserIsEnteredExclusive());
@@ -1300,9 +1372,11 @@ co_IntPrintWindow(
 
     /* TODO: PW_RENDERFULLCONTENT does not capture DirectComposition or flip-model swap chain content */
     pwndRoot = UserGetAncestor(pwnd, GA_ROOT);
+    Layered = pwndRoot != NULL && IntIsUpdateLayeredWindow(pwndRoot);
 
     /* Without composition the window paints into a backing of its own, so windows above it do not show through */
-    if (pwndRoot != NULL && !IntCompositionIsEnabled() && IntIsWindowVisible(pwnd))
+    if (pwndRoot != NULL && IntIsWindowVisible(pwnd) &&
+        (Layered ? !(nFlags & PW_RENDERFULLCONTENT) : !IntCompositionIsEnabled()))
     {
         UserRefObjectCo(pwndRoot, &RootRef);
         Redirected = IntCompositionBeginPrintRedirect(pwndRoot);
@@ -1311,6 +1385,8 @@ co_IntPrintWindow(
     }
 
     co_UserRedrawWindow(pwnd, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    if (Redirected && Layered && !IntLayeredMergePrint(pwndRoot))
+        ERR("The picture of layered window %p misses what it painted\n", UserHMGetHandle(pwndRoot));
 
     if (!NtGdiPatBlt(hdcBlt, 0, 0, cx, cy, BLACKNESS))
     {
@@ -1321,6 +1397,15 @@ co_IntPrintWindow(
              (pwndRoot != NULL && IntGetWindowDisplayAffinity(pwndRoot) != WDA_NONE))
     {
         Ret = TRUE;
+    }
+    else if ((pwndAside = IntLayeredGetAside(pwnd)) != NULL && !(Redirected && pwndAside == pwndRoot))
+    {
+        RECTL Part;
+
+        RECTL_vSetRect(&Part, xSrc, ySrc, xSrc + cx, ySrc + cy);
+        RECTL_vOffsetRect(&Part, pwnd->rcWindow.left - pwndAside->rcWindow.left,
+                          pwnd->rcWindow.top - pwndAside->rcWindow.top);
+        Ret = IntLayeredPrintAside(pwndAside, hdcBlt, &Part);
     }
     else
     {
@@ -1336,7 +1421,8 @@ co_IntPrintWindow(
     {
         IntCompositionEndPrintRedirect(pwndRoot);
         /* The redirected paint used up the window's update region; the screen still needs its own */
-        co_UserRedrawWindow(pwndRoot, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+        if (!Layered)
+            co_UserRedrawWindow(pwndRoot, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
         UserDerefObjectCo(pwndRoot);
     }
 
@@ -1484,6 +1570,7 @@ IntBeginPaint(PWND Window, PPAINTSTRUCT Ps)
    BOOL Erase = FALSE, bParentDC;
 
    co_UserHideCaret(Window);
+   IntLayeredPaintBegin(Window);
 
    Window->state2 |= WNDS2_STARTPAINT;
    Window->state &= ~WNDS_PAINTNOTPROCESSED;
@@ -1535,6 +1622,7 @@ IntBeginPaint(PWND Window, PPAINTSTRUCT Ps)
                              DCX_INTERSECTRGN | DCX_USESTYLE);
    if (!Ps->hdc)
    {
+      IntLayeredPaintEnd(UserHMGetHandle(Window));
       return NULL;
    }
 
@@ -1624,6 +1712,7 @@ IntEndPaint(PWND Wnd, PPAINTSTRUCT Ps)
 
    Wnd->state2 &= ~(WNDS2_WMPAINTSENT|WNDS2_STARTPAINT);
 
+   IntLayeredPaintEnd(UserHMGetHandle(Wnd));
    co_UserShowCaret(Wnd);
 
    /* Close the composition paint bracket. */
@@ -2254,8 +2343,8 @@ UserDrawCaptionText(
       r.right -= UserGetSystemMetrics(SM_CYCAPTION) - 1;
       if ((pWnd->style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX)) && !(pWnd->ExStyle & WS_EX_TOOLWINDOW))
       {
-         r.right -= UserGetSystemMetrics(SM_CXSIZE) + 1;
-         r.right -= UserGetSystemMetrics(SM_CXSIZE) + 1;
+         r.right -= UserGetSystemMetrics(SM_CYSIZE) + 1;
+         r.right -= UserGetSystemMetrics(SM_CYSIZE) + 1;
       }
    }
 
@@ -2466,7 +2555,7 @@ UserRealizePalette(HDC hdc)
       hWnd = IntWindowFromDC(hdc);
       if (hWnd) // Send broadcast if dc is associated with a window.
       {  // FYI: Thread locked in CallOneParam.
-         hWndDesktop = IntGetDesktopWindow();
+         hWndDesktop = IntGetInputDesktopWindow();
          if ( hWndDesktop != hWnd )
          {
             PWND pWnd = UserGetWindowObject(hWndDesktop);

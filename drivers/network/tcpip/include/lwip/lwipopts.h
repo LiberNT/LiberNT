@@ -39,6 +39,8 @@
 
 #define LWIP_HOOK_FILENAME              "lwiphooks.h"
 
+#define LWIP_HOOK_IP4_ROUTE(dest)       LibIP4FallbackRoute(dest)
+
 #define LWIP_HOOK_IP6_ROUTE(src, dest)  LibIP6RouteHook(src, dest)
 
 #define LWIP_HOOK_ND6_GET_GW(netif, dest) LibIP6GatewayHook(netif, dest)
@@ -82,7 +84,9 @@ unsigned int Random(void);
 
 #define ETH_PAD_SIZE                    2
 
-#define IP_REASS_MAX_PBUFS              0xFFFFFFFF
+/* Counted in an u16_t. A received fragment takes one pbuf, and a datagram of
+ * 65535 bytes that is cut for an MTU of 68 bytes has 1366 fragments */
+#define IP_REASS_MAX_PBUFS              2048
 
 #define IP_DEFAULT_TTL                  128
 

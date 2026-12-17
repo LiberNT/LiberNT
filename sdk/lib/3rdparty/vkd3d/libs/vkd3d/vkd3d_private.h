@@ -363,13 +363,18 @@ HRESULT vkd3d_set_private_data_interface(struct vkd3d_private_store *store, cons
 
 struct vkd3d_null_event
 {
+#ifdef _WIN32
+    HANDLE event;
+#else
     struct vkd3d_mutex mutex;
     struct vkd3d_cond cond;
     bool signalled;
+#endif
 };
 
 void vkd3d_null_event_cleanup(struct vkd3d_null_event *e);
-void vkd3d_null_event_init(struct vkd3d_null_event *e);
+HANDLE vkd3d_null_event_handle(struct vkd3d_null_event *e);
+bool vkd3d_null_event_init(struct vkd3d_null_event *e);
 void vkd3d_null_event_wait(struct vkd3d_null_event *e);
 HRESULT vkd3d_signal_null_event(HANDLE h);
 

@@ -60,16 +60,21 @@ TestLocalCopy(
     DeleteFileW(Local);
 }
 
+/* TODO: whether crypt32 and wintrust are known DLLs on ARM64, where difxapi is not in System32 */
 START_TEST(KnownDlls)
 {
     static const PCWSTR Listed[] =
     {
         L"kernel32.dll", L"user32.dll", L"imagehlp.dll", L"setupapi.dll", L"shell32.dll", L"comdlg32.dll",
+#if defined(_M_IX86) || defined(_M_AMD64)
+        /* Known through difxapi, which ships in System32 only on x86 and x64 */
+        L"crypt32.dll", L"wintrust.dll",
+#endif
     };
     static const PCWSTR NotListed[] =
     {
         L"dbghelp.dll", L"version.dll", L"cabinet.dll", L"cfgmgr32.dll", L"bcrypt.dll",
-        L"ncrypt.dll", L"windows.storage.dll", L"winspool.drv", L"crypt32.dll", L"wintrust.dll",
+        L"ncrypt.dll", L"windows.storage.dll", L"winspool.drv",
     };
     WCHAR Directory[MAX_PATH];
     NTSTATUS Status;

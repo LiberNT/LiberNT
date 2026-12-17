@@ -361,23 +361,55 @@ CmpKcbIsUnder(
 
 static
 VOID
-CmpFreeNotifyBlock(
+CmpFreeNotifyBlockLocked(
     _In_ PCM_KEY_BODY KeyBody,
     _In_ NTSTATUS Status)
 {
     PCM_NOTIFY_BLOCK Notify = KeyBody->NotifyBlock;
 
+    if (KeyBody->KeyControlBlock != NULL) CMP_ASSERT_KCB_LOCK(KeyBody->KeyControlBlock);
+
     if (Notify == NULL) return;
 
+    ASSERT(Notify->KeyBody == KeyBody);
+
     CmpPostAllOnBlock(Notify, Status);
+    ASSERT(IsListEmpty(&Notify->PostList));
 
     ExAcquirePushLockExclusive(&CmpHiveListHeadLock);
     RemoveEntryList(&Notify->HiveList);
     ExReleasePushLockExclusive(&CmpHiveListHeadLock);
 
-    KeyBody->NotifyBlock = NULL;
+    /* A body whose last reference sees no block goes away at once, so this is the last write to it */
     KeyBody->NotifyClosed = TRUE;
+    WritePointerRelease((PVOID*)&KeyBody->NotifyBlock, NULL);
     ExFreePool(Notify);
+}
+
+/* Deleting the key flushes its bodies under the key's lock, which also orders the close of each body against it */
+static
+VOID
+CmpFreeNotifyBlock(
+    _In_ PCM_KEY_BODY KeyBody,
+    _In_ BOOLEAN LockHeld,
+    _In_ NTSTATUS Status)
+{
+    PCM_KEY_CONTROL_BLOCK Kcb;
+
+    if (LockHeld)
+    {
+        CmpFreeNotifyBlockLocked(KeyBody, Status);
+        return;
+    }
+
+    CmpLockRegistry();
+    Kcb = KeyBody->KeyControlBlock;
+    if (Kcb != NULL) CmpAcquireKcbLockExclusive(Kcb);
+
+    CmpFreeNotifyBlockLocked(KeyBody, Status);
+
+    if (Kcb != NULL) CmpReleaseKcbLock(Kcb);
+    CmpUnlockRegistry();
 }
 
 static
@@ -655,9 +687,7 @@ CmpFlushNotify(
     _In_ PCM_KEY_BODY KeyBody,
     _In_ BOOLEAN LockHeld)
 {
-    UNREFERENCED_PARAMETER(LockHeld);
-
-    CmpFreeNotifyBlock(KeyBody, STATUS_NOTIFY_CLEANUP);
+    CmpFreeNotifyBlock(KeyBody, LockHeld, STATUS_NOTIFY_CLEANUP);
 }
 
 VOID
@@ -665,7 +695,7 @@ NTAPI
 CmpCloseNotify(
     _In_ PCM_KEY_BODY KeyBody)
 {
-    CmpFreeNotifyBlock(KeyBody, STATUS_NOTIFY_CLEANUP);
+    CmpFreeNotifyBlock(KeyBody, FALSE, STATUS_NOTIFY_CLEANUP);
 }
 
 VOID

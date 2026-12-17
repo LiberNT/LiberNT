@@ -10,7 +10,9 @@ extern void func_DefaultProperties(void);
 extern void func_ILLoadFromStreamEx(void);
 extern void func_ItemPropertyStores(void);
 extern void func_KnownFolderName(void);
+extern void func_LegacyPrograms(void);
 extern void func_LocalizedName(void);
+extern void func_AssocUserChoice(void);
 extern void func_SHAssocEnumHandlers(void);
 extern void func_SHGetDriveMedia(void);
 extern void func_DriveBackupAvailability(void);
@@ -26,6 +28,9 @@ extern void func_DesktopThisPCFind(void);
 extern void func_CommandLineToArgvW(void);
 extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
+extern void func_DesktopWallpaper(void);
+extern void func_DesktopBackgroundMenu(void);
+extern void func_BackgroundStaticVerb(void);
 extern void func_DesktopHideThisPC(void);
 extern void func_DesktopHideNetwork(void);
 extern void func_DesktopHideUsersFiles(void);
@@ -42,29 +47,40 @@ extern void func_DesktopFolderNotifications(void);
 extern void func_CShellDispatch(void);
 extern void func_DesktopLink(void);
 extern void func_CShellLink(void);
+extern void func_CShellLinkExecuteProcessHandle(void);
 extern void func_CUserNotification(void);
 extern void func_DragDrop(void);
+extern void func_DragDropAlt(void);
 extern void func_DriveOptimizeAvailability(void);
 extern void func_ExtractIconEx(void);
 extern void func_FileTypeName(void);
 extern void func_FindExecutable(void);
+extern void func_FolderItemsEnum(void);
 extern void func_FolderReuseObserver(void);
 extern void func_FolderOptionsControlPanel(void);
 extern void func_GetDisplayNameOf(void);
 extern void func_GUIDFromString(void);
+extern void func_DesktopIconPlaces(void);
 extern void func_IconPositions(void);
 extern void func_ExplorerLabelLanguage(void);
 extern void func_FolderTileModes(void);
+extern void func_FolderVisualProperties(void);
+extern void func_ComputerFirstPaint(void);
+extern void func_ExplorerBrowserColumns(void);
 extern void func_FolderViewSizeIsolation(void);
 extern void func_ShellImageListInitialization(void);
 extern void func_ImageAssociations(void);
 extern void func_ILCreateFromPath(void);
 extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
+extern void func_FolderViewClosing(void);
+extern void func_FolderViewResize(void);
+extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
 extern void func_LockServer(void);
 extern void func_DesktopNetworkFind(void);
 extern void func_menu(void);
+extern void func_MenuBandEmptyFolder(void);
 extern void func_OpenAs_RunDLL(void);
 extern void func_PathIsEqualOrSubFolder(void);
 extern void func_PathIsSlow(void);
@@ -82,6 +98,8 @@ extern void func_RegItemDisplayName(void);
 extern void func_RegItemParse(void);
 extern void func_SHAppBarMessage(void);
 extern void func_SHChangeNotify(void);
+extern void func_SHChangeNotifyLocalized(void);
+extern void func_SHChangeNotifyWatch(void);
 extern void func_SHCreateDataObject(void);
 extern void func_SHCreateFileDataObject(void);
 extern void func_SHCreateFileExtractIconW(void);
@@ -99,16 +117,21 @@ extern void func_ShellExecuteW(void);
 extern void func_ShellHook(void);
 extern void func_Shell_NotifyIconGetRect(void);
 extern void func_ShellState(void);
+extern void func_ShellStateDefaults(void);
 extern void func_SHGetAttributesFromDataObject(void);
+extern void func_SHFileOperationRename(void);
 extern void func_SHOpenFolderAndSelectItems(void);
 extern void func_SHGetComputerDisplayNameW(void);
 extern void func_SHGetFileInfo(void);
 extern void func_DesktopShortcutCaption(void);
+extern void func_ShellLinkArguments(void);
+extern void func_ShellNotifyIconData(void);
 extern void func_SHGetUnreadMailCountW(void);
 extern void func_SHGetUserDisplayName(void);
 extern void func_SHIsBadInterfacePtr(void);
 extern void func_SHLimitInputEdit(void);
 extern void func_SHParseDisplayName(void);
+extern void func_ShortcutNames(void);
 extern void func_FolderOpenNewWindow(void);
 extern void func_FolderOpenNewWindowHosts(void);
 extern void func_SHShouldShowWizards(void);
@@ -119,11 +142,14 @@ extern void func_StrRStr(void);
 extern void func_UsersFilesFolder(void);
 extern void func_DesktopRenameAvailability(void);
 extern void func_StartButtonExplorerMenu(void);
+extern void func_ShellMergeMenusBitmap(void);
+extern void func_StaticVerbIcon(void);
 extern void func_StartMenuPin(void);
 
 extern void func_Win81Ordinals(void);
 
 extern void func_LargeFileSize(void);
+extern void func_ProgressDialog(void);
 extern void func_DeleteLongPath(void);
 extern void func_ModernShell(void);
 extern void func_Thumbnails(void);
@@ -136,6 +162,7 @@ extern void func_PreviewHandler(void);
 const struct test winetest_testlist[] =
 {
     { "LargeFileSize", func_LargeFileSize },
+    { "ProgressDialog", func_ProgressDialog },
     { "DeleteLongPath", func_DeleteLongPath },
     { "ModernShell", func_ModernShell },
     { "Thumbnails", func_Thumbnails },
@@ -146,6 +173,8 @@ const struct test winetest_testlist[] =
     { "PreviewHandler", func_PreviewHandler },
     { "WindowPropertyStore", func_WindowPropertyStore },
     { "StartButtonExplorerMenu", func_StartButtonExplorerMenu },
+    { "ShellMergeMenusBitmap", func_ShellMergeMenusBitmap },
+    { "StaticVerbIcon", func_StaticVerbIcon },
     { "StartMenuPin", func_StartMenuPin },
     { "AddCommas", func_AddCommas },
     { "AssocCreateElement", func_AssocCreateElement },
@@ -154,7 +183,9 @@ const struct test winetest_testlist[] =
     { "ILLoadFromStreamEx", func_ILLoadFromStreamEx },
     { "ItemPropertyStores", func_ItemPropertyStores },
     { "KnownFolderName", func_KnownFolderName },
+    { "LegacyPrograms", func_LegacyPrograms },
     { "LocalizedName", func_LocalizedName },
+    { "AssocUserChoice", func_AssocUserChoice },
     { "SHAssocEnumHandlers", func_SHAssocEnumHandlers },
     { "SHGetDriveMedia", func_SHGetDriveMedia },
     { "DriveBackupAvailability", func_DriveBackupAvailability },
@@ -170,6 +201,9 @@ const struct test winetest_testlist[] =
     { "CommandLineToArgvW", func_CommandLineToArgvW },
     { "ControlPanelItem", func_ControlPanelItem },
     { "CShellDesktop", func_CShellDesktop },
+    { "DesktopWallpaper", func_DesktopWallpaper },
+    { "DesktopBackgroundMenu", func_DesktopBackgroundMenu },
+    { "BackgroundStaticVerb", func_BackgroundStaticVerb },
     { "DesktopHideThisPC", func_DesktopHideThisPC },
     { "DesktopHideNetwork", func_DesktopHideNetwork },
     { "DesktopHideUsersFiles", func_DesktopHideUsersFiles },
@@ -186,29 +220,40 @@ const struct test winetest_testlist[] =
     { "CShellDispatch", func_CShellDispatch },
     { "DesktopLink", func_DesktopLink },
     { "CShellLink", func_CShellLink },
+    { "CShellLinkExecuteProcessHandle", func_CShellLinkExecuteProcessHandle },
     //{ "CUserNotification", func_CUserNotification }, // Test is broken on Win 2003
     { "DragDrop", func_DragDrop },
+    { "DragDropAlt", func_DragDropAlt },
     { "DriveOptimizeAvailability", func_DriveOptimizeAvailability },
     { "ExtractIconEx", func_ExtractIconEx },
     { "FileTypeName", func_FileTypeName },
     { "FindExecutable", func_FindExecutable },
+    { "FolderItemsEnum", func_FolderItemsEnum },
     { "FolderReuseObserver", func_FolderReuseObserver },
     { "FolderOptionsControlPanel", func_FolderOptionsControlPanel },
     { "GetDisplayNameOf", func_GetDisplayNameOf },
     { "GUIDFromString", func_GUIDFromString },
+    { "DesktopIconPlaces", func_DesktopIconPlaces },
     { "IconPositions", func_IconPositions },
     { "ExplorerLabelLanguage", func_ExplorerLabelLanguage },
     { "FolderTileModes", func_FolderTileModes },
+    { "FolderVisualProperties", func_FolderVisualProperties },
+    { "ComputerFirstPaint", func_ComputerFirstPaint },
+    { "ExplorerBrowserColumns", func_ExplorerBrowserColumns },
     { "FolderViewSizeIsolation", func_FolderViewSizeIsolation },
     { "ShellImageListInitialization", func_ShellImageListInitialization },
     { "ImageAssociations", func_ImageAssociations },
     { "ILCreateFromPath", func_ILCreateFromPath },
     { "ILIsEqual", func_ILIsEqual },
     { "Int64ToString", func_Int64ToString },
+    { "FolderViewClosing", func_FolderViewClosing },
+    { "FolderViewResize", func_FolderViewResize },
+    { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },
     { "LockServer", func_LockServer },
     { "DesktopNetworkFind", func_DesktopNetworkFind },
     { "menu", func_menu },
+    { "MenuBandEmptyFolder", func_MenuBandEmptyFolder },
     //{ "OpenAs_RunDLL", func_OpenAs_RunDLL }, // Test hangs on Win 2003
     { "PathIsEqualOrSubFolder", func_PathIsEqualOrSubFolder },
     { "PathIsSlow", func_PathIsSlow },
@@ -226,6 +271,8 @@ const struct test winetest_testlist[] =
     { "RegItemParse", func_RegItemParse },
     { "SHAppBarMessage", func_SHAppBarMessage },
     { "SHChangeNotify", func_SHChangeNotify },
+    { "SHChangeNotifyLocalized", func_SHChangeNotifyLocalized },
+    { "SHChangeNotifyWatch", func_SHChangeNotifyWatch },
     { "SHCreateDataObject", func_SHCreateDataObject },
     { "SHCreateFileDataObject", func_SHCreateFileDataObject },
     { "SHCreateFileExtractIconW", func_SHCreateFileExtractIconW },
@@ -243,16 +290,21 @@ const struct test winetest_testlist[] =
     { "ShellHook", func_ShellHook },
     { "Shell_NotifyIconGetRect", func_Shell_NotifyIconGetRect },
     { "ShellState", func_ShellState },
+    { "ShellStateDefaults", func_ShellStateDefaults },
     { "SHGetAttributesFromDataObject", func_SHGetAttributesFromDataObject },
+    { "SHFileOperationRename", func_SHFileOperationRename },
     { "SHOpenFolderAndSelectItems", func_SHOpenFolderAndSelectItems },
     { "SHGetComputerDisplayNameW", func_SHGetComputerDisplayNameW },
     { "SHGetFileInfo", func_SHGetFileInfo },
     { "DesktopShortcutCaption", func_DesktopShortcutCaption },
+    { "ShellLinkArguments", func_ShellLinkArguments },
+    { "ShellNotifyIconData", func_ShellNotifyIconData },
     { "SHGetUnreadMailCountW", func_SHGetUnreadMailCountW },
     { "SHGetUserDisplayName", func_SHGetUserDisplayName },
     { "SHIsBadInterfacePtr", func_SHIsBadInterfacePtr },
     { "SHLimitInputEdit", func_SHLimitInputEdit },
     { "SHParseDisplayName", func_SHParseDisplayName },
+    { "ShortcutNames", func_ShortcutNames },
     { "FolderOpenNewWindow", func_FolderOpenNewWindow },
     { "FolderOpenNewWindowHosts", func_FolderOpenNewWindowHosts },
     { "SHShouldShowWizards", func_SHShouldShowWizards },

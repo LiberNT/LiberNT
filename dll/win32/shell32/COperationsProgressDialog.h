@@ -54,20 +54,36 @@ class COperationsProgressDialog :
     CComPtr<IUnknown> m_Site;
     DWORD m_InitFlags;
 
+    struct ProgressView
+    {
+        DWORD Flags;
+        BOOL Modern, Cancelled;
+        PDMODE Mode;
+        PDOPSTATUS Status;
+        SPACTION Action;
+        ULONGLONG Points, TotalPoints, Bytes, TotalBytes, Items, TotalItems, Remaining;
+        double Speed, History[120];
+        UINT HistoryCount, HistoryNext;
+        CStringW Title, Lines[3], CancelText, Source, Target, Item;
+    };
+
     static DWORD WINAPI ThreadProc(void *parameter);
     static INT_PTR CALLBACK DialogProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
     HRESULT Start(HWND owner, DWORD flags, BOOL modern);
     void Notify();
     void Layout();
-    void LayoutLocations(const CStringW &prefix, BOOL source, BOOL target);
+    void CaptureView(ProgressView &view) const;
+    void LayoutLocations(const ProgressView &view, const CStringW &prefix, BOOL source, BOOL target);
+    void Refresh(const ProgressView &view);
     void Refresh();
     void ApplyTheme();
     UINT Glyph(UINT id) const;
-    void PaintGraph(HDC dc, RECT rect);
-    void PaintButton(DRAWITEMSTRUCT *draw);
+    void PaintGraph(HDC dc, RECT rect, const ProgressView &view);
+    void PaintButton(DRAWITEMSTRUCT *draw, const ProgressView &view);
     void Pause(BOOL paused);
     ULONGLONG Elapsed() const;
     ULONGLONG Remaining() const;
+    BOOL OwnsLock() const;
     int Scale(int value) const { return MulDiv(value, m_Dpi, 96); }
     CStringW Text(UINT id) const;
 

@@ -25,11 +25,15 @@ double ldexp(double x, int exp)
 {
     double result = scalbn(x, exp);
 
-    if (_isnan(x))
-        errno = EDOM;
-    else if (_finite(x) && x != 0.0 && !_finite(result))
+    if (_finite(x) && x != 0.0 && !_finite(result))
         return __acrt_report_math_error(_OVERFLOW, "ldexp", x, exp, result, ERANGE);
     else if (_finite(x) && x != 0.0 && result == 0.0)
         return __acrt_report_math_error(_UNDERFLOW, "ldexp", x, exp, result, 0);
+    if (_finite(x) && x != 0.0 && result != 0.0 && fabs(result) < DBL_MIN)
+    {
+        volatile double tiny = DBL_MIN;
+        volatile double underflow = tiny * tiny;
+        (void)underflow;
+    }
     return result;
 }

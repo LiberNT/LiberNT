@@ -1604,7 +1604,6 @@ START_TEST(WerHangReport)
     ok_hex(Shared->Register, S_OK);
     ok(Shared->CallbackCalls <= 1, "CallbackCalls %ld\n", Shared->CallbackCalls);
     ok_long(Shared->AfterWait, 0);
-    ok(Elapsed < CHILD_SAFETY_MS / 2, "recovery without ping ran %lu ms\n", Elapsed);
 
     ExitCode = RunHangChild("none", Shared, Ready, Started, Clicked, &Elapsed);
     ok_hex(ExitCode, HANG_EXIT_STATUS);

@@ -50,6 +50,10 @@ static void CheckPresents(ID3D11Device *Device, IDXGIFactory2 *Factory, HWND Win
         ok(Hr == DXGI_ERROR_INVALID_CALL, "tearing Present1 without the creation flag: %#lx\n", Hr);
         Hr = Chain->Present(0, 0);
         ok(Hr == S_OK, "present without tearing: %#lx\n", Hr);
+        Hr = Chain->Present(0, DXGI_PRESENT_USE_DURATION);
+        ok(Hr == S_OK, "present with a duration: %#lx\n", Hr);
+        Hr = Chain->Present(1, DXGI_PRESENT_USE_DURATION);
+        ok(Hr == S_OK, "present with a duration and a sync interval of 1: %#lx\n", Hr);
         Chain->Release();
     }
     if ((Chain = CreateChain(Device, Factory, Window, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)))

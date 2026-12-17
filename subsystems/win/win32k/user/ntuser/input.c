@@ -8,6 +8,7 @@
  */
 
 #include <win32k.h>
+#include <libernt/drivers/kdassist.h>
 DBG_DEFAULT_CHANNEL(UserInput);
 
 /* LastRITEventTickCount update cycle has been adjusted from 60s to 1s since NT6 */
@@ -712,7 +713,7 @@ InputDeviceAttach(
     RtlCopyMemory(Device->Path.Buffer, Arrival->Path.Buffer, Arrival->Path.Length);
 
     InitializeObjectAttributes(&ObjectAttributes, &Device->Path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = ZwOpenFile(&Device->Handle, FILE_ALL_ACCESS, &ObjectAttributes, &Iosb, 0, 0);
+    Status = ZwOpenFile(&Device->Handle, FILE_ALL_ACCESS, &ObjectAttributes, &Iosb, FILE_SHARE_READ | FILE_SHARE_WRITE, 0);
     if (NT_SUCCESS(Status))
     {
         /* Reads complete on an event of the device's own: a removal closes the file without the raw input thread */
@@ -1004,6 +1005,73 @@ UserChangeConsoleInput(VOID)
     return Status == STATUS_SUCCESS;
 }
 
+/* The network debugger gets its key once it has a network, often after the desktop was painted */
+static PKEVENT
+AssistKeyOpen(VOID)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(KD_ASSIST_KEY_EVENT);
+    HANDLE Handle;
+    PKEVENT Event;
+
+    /* The handle stays open, so the event lives as long as the system */
+    Event = IoCreateSynchronizationEvent(&Name, &Handle);
+    if (Event)
+        KeClearEvent(Event);
+
+    return Event;
+}
+
+/* A session that does not own the display and input still runs its own timers */
+static VOID
+RawInputThreadTimers(VOID)
+{
+    PVOID WaitObjects[2];
+    KWAIT_BLOCK WaitBlockArray[RTL_NUMBER_OF(WaitObjects)];
+    PVOID ShutdownEvent;
+    NTSTATUS Status;
+
+    ASSERT(MasterTimer != NULL);
+
+    UserEnterExclusive();
+    StartTheTimers();
+    UserLeave();
+
+    PoRequestShutdownEvent(&ShutdownEvent);
+    WaitObjects[0] = ShutdownEvent;
+    WaitObjects[1] = MasterTimer;
+    for (;;)
+    {
+        Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(WaitObjects),
+                                          WaitObjects,
+                                          WaitAny,
+                                          UserRequest,
+                                          KernelMode,
+                                          TRUE,
+                                          NULL,
+                                          WaitBlockArray);
+        if (Status == STATUS_WAIT_1)
+        {
+            UserEnterShared();
+            if (!ProcessTimers(FALSE))
+            {
+                UserLeave();
+                UserEnterExclusive();
+                ProcessTimers(TRUE);
+            }
+            UserLeave();
+        }
+        else if (Status == STATUS_WAIT_0)
+        {
+            break;
+        }
+        else if ((Status == STATUS_ALERTED || Status == STATUS_USER_APC) &&
+                 PsIsThreadTerminating(PsGetCurrentThread()))
+        {
+            break;
+        }
+    }
+}
+
 /*
  * RawInputThreadMain
  *
@@ -1013,13 +1081,15 @@ VOID NTAPI
 RawInputThreadMain(VOID)
 {
     NTSTATUS Status;
-    PVOID WaitObjects[7 + HIDINPUT_MAX_DEVICES + HIDINPUT_MAX_RAW_DEVICES + TOUCHINPUT_MAX_DEVICES + INPUT_MAX_DEVICES + 1];
+    PVOID WaitObjects[7 + HIDINPUT_MAX_DEVICES + HIDINPUT_MAX_RAW_DEVICES + TOUCHINPUT_MAX_DEVICES + 2 + INPUT_MAX_DEVICES + 2];
     PVOID pSignaledObject = NULL;
     KWAIT_BLOCK WaitBlockArray[RTL_NUMBER_OF(WaitObjects)];
     ULONG cWaitObjects = 0, cExpectedWaitObjects;
     PVOID ShutdownEvent;
+    PKEVENT AssistKey;
     HWINSTA hWinSta;
     BOOL SyncDisplay;
+    PUSER_SESSION Session;
 
     ptiRawInput = GetW32ThreadInfo();
     ptiRawInput->TIF_flags |= TIF_SYSTEMTHREAD;
@@ -1029,6 +1099,15 @@ RawInputThreadMain(VOID)
 
     KeSetPriorityThread(&PsGetCurrentThread()->Tcb,
                         LOW_REALTIME_PRIORITY + 3);
+
+    Session = UserGetCurrentSession();
+    ASSERT(Session != NULL);
+    if (Session != ReadPointerAcquire((PVOID volatile *)&gpDisplaySession))
+    {
+        RawInputThreadTimers();
+        TRACE("Raw Input Thread Exit!\n");
+        return;
+    }
 
     Status = ObOpenObjectByPointer(UserGetDisplayInputWindowStation(),
                                    0,
@@ -1054,6 +1133,7 @@ RawInputThreadMain(VOID)
     ASSERT(ReadPointerAcquire((PVOID volatile *)&gpDisplaySession) != NULL);
     ConsoleInputApply();
 
+    AssistKey = AssistKeyOpen();
     PoRequestShutdownEvent(&ShutdownEvent);
     for (;;)
     {
@@ -1064,7 +1144,10 @@ RawInputThreadMain(VOID)
         WaitObjects[cWaitObjects++] = ShutdownEvent;
         WaitObjects[cWaitObjects++] = MasterTimer;
         WaitObjects[cWaitObjects++] = &gConsoleInputChange->Request;
-        cExpectedWaitObjects = 3 + HidInputPrepareWait(WaitObjects, &cWaitObjects);
+        if (AssistKey)
+            WaitObjects[cWaitObjects++] = AssistKey;
+        cExpectedWaitObjects = cWaitObjects;
+        cExpectedWaitObjects += HidInputPrepareWait(WaitObjects, &cWaitObjects);
         cExpectedWaitObjects += TouchInputPrepareWait(WaitObjects, &cWaitObjects);
         cExpectedWaitObjects += InputDevicesPrepareWait(WaitObjects, &cWaitObjects);
 
@@ -1105,6 +1188,13 @@ RawInputThreadMain(VOID)
                 else if (pSignaledObject == &gConsoleInputChange->Request)
                 {
                     ConsoleInputApply();
+                    continue;
+                }
+                else if (pSignaledObject == AssistKey)
+                {
+                    UserEnterExclusive();
+                    UserRedrawDesktopPicture();
+                    UserLeave();
                     continue;
                 }
                 else if (!InputDevicesSignaled(pSignaledObject) &&
@@ -1253,6 +1343,9 @@ NtUserBlockInput(
     return ret;
 }
 
+static NTSTATUS FASTCALL
+IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL fThreadExit);
+
 BOOL
 FASTCALL
 IsRemoveAttachThread(PTHREADINFO pti)
@@ -1261,6 +1354,9 @@ IsRemoveAttachThread(PTHREADINFO pti)
     PATTACHINFO pai;
     BOOL Ret = TRUE;
     PTHREADINFO ptiFrom = NULL, ptiTo = NULL;
+
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(pti->TIF_flags & TIF_INCLEANUP);
 
     do
     {
@@ -1286,30 +1382,41 @@ IsRemoveAttachThread(PTHREADINFO pti)
 
        } while (pai);
 
-       if (!pai && !ptiFrom && !ptiTo) break;
+       if (!pai) break;
 
-       Status = UserAttachThreadInput(ptiFrom, ptiTo, FALSE);
+       Status = IntAttachThreadInput(ptiFrom, ptiTo, FALSE, TRUE);
+       ASSERT(NT_SUCCESS(Status));
        if (!NT_SUCCESS(Status)) Ret = FALSE;
 
     } while (Ret);
 
+#if DBG
+    for (pai = gpai; pai; pai = pai->paiNext)
+        ASSERT(pai->pti1 != pti && pai->pti2 != pti);
+#endif
+
     return Ret;
 }
 
-NTSTATUS FASTCALL
-UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
+static NTSTATUS FASTCALL
+IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL fThreadExit)
 {
     MSG msg;
     PATTACHINFO pai;
     PCURICON_OBJECT CurIcon;
 
+    ASSERT(UserIsEnteredExclusive());
+    ASSERT(!fThreadExit || !fAttach);
+    ASSERT(!fThreadExit || ((ptiFrom->TIF_flags | ptiTo->TIF_flags) & TIF_INCLEANUP));
+
     /* Can not be the same thread. */
     if (ptiFrom == ptiTo) return STATUS_INVALID_PARAMETER;
 
     /* Do not attach to system threads or between different desktops. */
-    if (ptiFrom->TIF_flags & TIF_DONTATTACHQUEUE ||
-        ptiTo->TIF_flags & TIF_DONTATTACHQUEUE ||
-        ptiFrom->rpdesk != ptiTo->rpdesk)
+    if (!fThreadExit &&
+        (ptiFrom->TIF_flags & TIF_DONTATTACHQUEUE ||
+         ptiTo->TIF_flags & TIF_DONTATTACHQUEUE ||
+         ptiFrom->rpdesk != ptiTo->rpdesk))
         return STATUS_ACCESS_DENIED;
 
     /* MSDN Note:
@@ -1520,6 +1627,12 @@ UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
     return STATUS_SUCCESS;
 }
 
+NTSTATUS FASTCALL
+UserAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach)
+{
+    return IntAttachThreadInput(ptiFrom, ptiTo, fAttach, FALSE);
+}
+
 BOOL
 APIENTRY
 NtUserAttachThreadInput(
@@ -1540,7 +1653,12 @@ NtUserAttachThreadInput(
   if ( !pti || !ptiTo )
   {
      TRACE("AttachThreadInput pti or ptiTo NULL.\n");
-     EngSetLastError(ERROR_INVALID_PARAMETER);
+     if (idAttach != idAttachTo &&
+         (pti || IntIsGuiThreadIdInOtherSession(UlongToHandle(idAttach))) &&
+         (ptiTo || IntIsGuiThreadIdInOtherSession(UlongToHandle(idAttachTo))))
+        EngSetLastError(ERROR_ACCESS_DENIED);
+     else
+        EngSetLastError(ERROR_INVALID_PARAMETER);
      goto Exit;
   }
 
@@ -1635,6 +1753,8 @@ NtUserSendInput(
         switch (SafeInput.type)
         {
             case INPUT_MOUSE:
+                if (gpdeskInputDesktop && gpdeskInputDesktop->pDeskInfo)
+                    gpdeskInputDesktop->pDeskInfo->LastInputWasMouse = TRUE;
                 if (UserSendMouseInput(&SafeInput.mi, TRUE))
                     uRet++;
                 break;

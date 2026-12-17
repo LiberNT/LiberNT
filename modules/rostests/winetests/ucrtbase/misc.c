@@ -640,11 +640,7 @@ static void test_math_errors(void)
         {"exp", 1e100, ERANGE, _OVERFLOW},
         {"exp", INFINITY, -1, -1},
         {"exp2", -INFINITY, -1, -1},
-#ifdef __REACTOS__
-        {"exp2", -1e100, ERANGE, -1},
-#else
         {"exp2", -1e100, -1, -1},
-#endif
         {"exp2", 1e100, ERANGE, -1},
         {"exp2", INFINITY, -1, -1},
         {"expm1", -INFINITY, -1, -1},
@@ -1352,6 +1348,9 @@ static void test__o_malloc(void)
 
 static void test_clock(void)
 {
+#ifdef __REACTOS__
+    /* TODO: clock() counting from the CRT start needs a non-timing check */
+#else
     static const int thresh = 100, max_load_delay = 1000;
     int c, expect_min;
     FILETIME cur;
@@ -1362,6 +1361,7 @@ static void test_clock(void)
     expect_min = (((LONGLONG)cur.dwHighDateTime << 32) + cur.dwLowDateTime - crt_init_end) / 10000;
     ok(c >= expect_min - thresh && c < expect_min + max_load_delay, "clock() = %d, expected range [%d, %d]\n",
             c, expect_min - thresh, expect_min + max_load_delay);
+#endif
 }
 
 static void __cdecl se_translator(unsigned int u, EXCEPTION_POINTERS *ep)

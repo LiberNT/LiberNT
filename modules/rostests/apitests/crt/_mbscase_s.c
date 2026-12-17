@@ -32,15 +32,17 @@ static void run_case(BOOL upper, const char *name, unsigned char *dst, size_t si
 {
     int ret;
     int error;
+    int expected_errno;
 
-    *_errno() = 0;
+    *_errno() = 7;
     if (upper)
         ret = plain ? pfn_mbsupr_s(dst, size) : pfn_mbsupr_s_l(dst, size, locale);
     else
         ret = plain ? pfn_mbslwr_s(dst, size) : pfn_mbslwr_s_l(dst, size, locale);
     error = *_errno();
+    expected_errno = expected_ret == 0 ? 7 : expected_ret;
     ok(ret == expected_ret, "%c-%s ret=%d expected=%d\n", upper ? 'u' : 'l', name, ret, expected_ret);
-    ok(error == expected_ret, "%c-%s errno=%d expected=%d\n", upper ? 'u' : 'l', name, error, expected_ret);
+    ok(error == expected_errno, "%c-%s errno=%d expected=%d\n", upper ? 'u' : 'l', name, error, expected_errno);
     if (expected)
         ok(!memcmp(dst, expected, expected_len), "%c-%s bytes differ\n", upper ? 'u' : 'l', name);
 }
@@ -49,12 +51,14 @@ static void run_null(BOOL upper, const char *name, size_t size, int expected_ret
 {
     int ret;
     int error;
+    int expected_errno;
 
-    *_errno() = 0;
+    *_errno() = 7;
     ret = upper ? pfn_mbsupr_s_l(NULL, size, NULL) : pfn_mbslwr_s_l(NULL, size, NULL);
     error = *_errno();
+    expected_errno = expected_ret == 0 ? 7 : expected_ret;
     ok(ret == expected_ret, "%c-%s ret=%d expected=%d\n", upper ? 'u' : 'l', name, ret, expected_ret);
-    ok(error == expected_ret, "%c-%s errno=%d expected=%d\n", upper ? 'u' : 'l', name, error, expected_ret);
+    ok(error == expected_errno, "%c-%s errno=%d expected=%d\n", upper ? 'u' : 'l', name, error, expected_errno);
 }
 
 START_TEST(_mbscase_s)

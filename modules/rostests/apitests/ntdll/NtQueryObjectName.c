@@ -32,8 +32,11 @@ static void test_temporary_object(void)
     HANDLE Event;
     NTSTATUS Status;
 
-    _swprintf(Path, L"\\Sessions\\%lu\\BaseNamedObjects\\LiberNTNtQueryObjectName",
-              NtCurrentPeb()->SessionId);
+    if (NtCurrentPeb()->SessionId)
+        _swprintf(Path, L"\\Sessions\\%lu\\BaseNamedObjects\\LiberNTNtQueryObjectName",
+                  NtCurrentPeb()->SessionId);
+    else
+        wcscpy(Path, L"\\BaseNamedObjects\\LiberNTNtQueryObjectName");
     RtlInitUnicodeString(&Name, Path);
     InitializeObjectAttributes(&Attributes, &Name, 0, NULL, NULL);
     Status = NtCreateEvent(&Event, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);

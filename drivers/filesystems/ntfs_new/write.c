@@ -811,6 +811,12 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     if (FileCB->IsVolumeOpen)
         return NtfsForwardVolumeIo(VolCB, FileCB, Irp, TRUE);
 
+    if (ReadBooleanAcquire(&VolCB->Dismounted))
+    {
+        Status = STATUS_VOLUME_DISMOUNTED;
+        goto Complete;
+    }
+
     if (BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) && NtfsPagingFileIo(VolCB, FileCB, Irp, TRUE, &Status))
         return Status;
 
@@ -878,6 +884,13 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     {
         ByteOffset.HighPart = -1;
         ByteOffset.LowPart = FILE_WRITE_TO_END_OF_FILE;
+    }
+    if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) && FileCB->StreamCB)
+    {
+        Status = FsRtlCheckOplock(&FileCB->StreamCB->Oplock, Irp, NULL, NULL, NULL);
+        ASSERT(Status != STATUS_PENDING);
+        if (Status != STATUS_SUCCESS)
+            goto Complete;
     }
     if (!BooleanFlagOn(Irp->Flags, IRP_PAGING_IO) &&
         FileCB->StreamCB &&
@@ -1151,12 +1164,20 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                  NtfsFileRecordWriteResident(FileRec, Buffer, Length, Write.Offset, NtfsTransferResidentWrite, &Write, &Promoted);
     }
     if (NT_SUCCESS(Status) && !PagingRuns && !Promoted)
+    {
+        ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+        /* The write that filled the cache set the times; a time set since then stays */
+        if (PagingIo)
+            (void)NtfsFileRecordSetAutomaticTimestampMask(FileRec, 0);
         Status = NtfsFileRecordWriteFileData(FileRec,
                                              RequestedType,
                                              RequestedStream,
                                              Buffer,
                                              &Length,
                                              &ByteOffset);
+        if (PagingIo)
+            (void)NtfsFileRecordSetAutomaticTimestampMask(FileRec, FileCB->AutomaticTimestampMask);
+    }
 
     /* The library updates duplicated $FILE_NAME information through a
      * separate parent record. Invalidate parsed directory snapshots

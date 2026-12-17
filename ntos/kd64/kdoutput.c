@@ -231,6 +231,23 @@ KdLogDbgPrint(
     KdpAppendToLog(String->Buffer, String->Length);
 }
 
+VOID
+NTAPI
+KdpLogPrintMessage(
+    _In_ const STRING *String)
+{
+    CHAR Line[KDP_TIMESTAMP_BYTES + KDP_PRINT_MAX_BYTES];
+    USHORT Length = min(String->Length, KDP_PRINT_MAX_BYTES);
+    STRING Output;
+
+    if (String->Buffer == NULL || Length == 0)
+        return;
+
+    RtlCopyMemory(Line + KDP_TIMESTAMP_BYTES, String->Buffer, Length);
+    KdpStampLine(Line, Length, FALSE, &Output);
+    KdpAppendToLog(Output.Buffer, Output.Length);
+}
+
 /*
  * Hands the log to a reader from the beginning, oldest byte first. Returns how
  * much was copied and how many times the log has wrapped, which is how the

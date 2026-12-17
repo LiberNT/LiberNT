@@ -110,12 +110,6 @@ UpdateTrayInfo(VOID)
     g_hTrayNotifyWnd = FindWindowEx(g_hTrayWnd, NULL, TEXT("TrayNotifyWnd"), NULL);
 }
 
-typedef struct tagSPECIAL_ID
-{
-    DWORD dwLayoutId;
-    HKL hKL;
-    TCHAR szKLID[CCH_LAYOUT_ID + 1];
-} SPECIAL_ID, *PSPECIAL_ID;
 
 #define MAX_SPECIAL_IDS 256
 
@@ -177,30 +171,7 @@ static VOID LoadSpecialIds(VOID)
 static VOID
 GetKLIDFromHKL(HKL hKL, LPTSTR szKLID, SIZE_T KLIDLength)
 {
-    szKLID[0] = 0;
-
-    if (IS_IME_HKL(hKL))
-    {
-        StringCchPrintf(szKLID, KLIDLength, _T("%08lx"), (DWORD)(DWORD_PTR)hKL);
-        return;
-    }
-
-    if (IS_SPECIAL_HKL(hKL))
-    {
-        INT i;
-        for (i = 0; i < g_cSpecialIds; ++i)
-        {
-            if (g_SpecialIds[i].hKL == hKL)
-            {
-                StringCchCopy(szKLID, KLIDLength, g_SpecialIds[i].szKLID);
-                return;
-            }
-        }
-    }
-    else
-    {
-        StringCchPrintf(szKLID, KLIDLength, _T("%08lx"), LOWORD(hKL));
-    }
+    GetKLIDFromHKLAndIds(hKL, g_SpecialIds, g_cSpecialIds, szKLID, KLIDLength);
 }
 
 static HWND
@@ -880,8 +851,9 @@ ActivateLayout(HWND hwnd, UINT iKL, HWND hwndTarget OPTIONAL, BOOL bNoActivate)
     if (iKL >= g_cKLs) /* Invalid */
         return;
 
-    GetKLIDFromLayoutNum(iKL, szKLID, _countof(szKLID));
-    LangID = (LANGID)_tcstoul(szKLID, NULL, 16);
+    hKl = g_ahKLs[iKL];
+    GetKLIDFromHKL(hKl, szKLID, _countof(szKLID));
+    LangID = LOWORD(hKl);
 
     /* Switch to the new keyboard layout */
     GetLocaleInfo(LangID, LOCALE_SLANGUAGE, szLangName, _countof(szLangName));
@@ -890,9 +862,7 @@ ActivateLayout(HWND hwnd, UINT iKL, HWND hwndTarget OPTIONAL, BOOL bNoActivate)
     if (hwndTarget && !bNoActivate)
         SetForegroundWindow(hwndTarget);
 
-    hKl = LoadKeyboardLayout(szKLID, KLF_ACTIVATE);
-    if (hKl)
-        ActivateKeyboardLayout(hKl, KLF_SETFORPROCESS);
+    ActivateKeyboardLayout(hKl, KLF_SETFORPROCESS);
 
     /* Post WM_INPUTLANGCHANGEREQUEST */
     if (hwndTarget)
@@ -1009,7 +979,7 @@ UpdateLanguageDisplay(HWND hwnd, HKL hKL)
     LANGID LangID;
 
     GetKLIDFromHKL(hKL, szKLID, _countof(szKLID));
-    LangID = (LANGID)_tcstoul(szKLID, NULL, 16);
+    LangID = LOWORD(hKL);
     GetLocaleInfo(LangID, LOCALE_SLANGUAGE, szLangName, _countof(szLangName));
     UpdateTrayIcon(hwnd, szKLID, szLangName);
     g_iKL = GetLayoutNum(hKL);

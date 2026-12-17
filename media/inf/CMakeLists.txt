@@ -12,7 +12,6 @@ list(APPEND INF_FILES
     c_wpd.inf
     display.inf
     fdc.inf
-    flpydisk.inf
     cpu.inf
     hal.inf
     hdc.inf
@@ -40,10 +39,6 @@ list(APPEND INF_FILES
     wdmaudio.inf
     wmiacpi.inf
     wpdmtp.inf)
-
-if(REACTOS_USE_XPDM)
-    list(APPEND INF_FILES display_xpdm.inf)
-endif()
 
 list(APPEND UTF8_INF_FILES
     defltwk.inf

@@ -58,6 +58,8 @@ KiIpiQueueRequest(
     }
 
     InterlockedOr64(KiIpiRequests(TargetPrcb), IpiRequest);
+    if (IpiRequest == KI_IPI_MEMORY)
+        KiWakeFrozenProcessor(TargetPrcb);
     return TRUE;
 }
 

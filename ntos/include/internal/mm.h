@@ -776,6 +776,10 @@ NTAPI
 MmQuerySystemCommitCharge(
     _Out_opt_ PSIZE_T PeakCommitment);
 
+PFN_NUMBER
+NTAPI
+MmQueryAvailablePages(VOID);
+
 VOID
 NTAPI
 MmZeroPageThread(VOID);
@@ -805,6 +809,12 @@ MmMapViewInSystemSpaceEx(
     _Inout_ PSIZE_T ViewSize,
     _Inout_ PLARGE_INTEGER SectionOffset,
     _In_ ULONG_PTR Flags);
+
+NTSTATUS
+NTAPI
+MmPopulateContiguousUserPages(
+    _In_ PVOID Address,
+    _In_ ULONG Pages);
 
 /* Declared here, not in the NDK: user-mode bridge code carries its own untyped declaration of this service */
 NTSTATUS

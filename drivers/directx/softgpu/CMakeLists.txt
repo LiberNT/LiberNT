@@ -24,3 +24,17 @@ target_link_libraries(softgpu softgpu_engine displib)
 add_importlibs(softgpu ntoskrnl hal)
 add_cd_file(TARGET softgpu DESTINATION reactos/system32/drivers FOR all)
 add_driver_inf(softgpu basicdisplay.inf)
+
+spec2def(BasicRender.sys ${SOFTGPU_ENGINE_SPEC})
+
+add_library(basicrender MODULE
+    platform_render.c
+    basicrender.rc
+    ${CMAKE_CURRENT_BINARY_DIR}/BasicRender.def)
+
+set_target_properties(basicrender PROPERTIES OUTPUT_NAME "BasicRender")
+
+set_module_type(basicrender kernelmodedriver)
+target_link_libraries(basicrender softgpu_engine displib)
+add_importlibs(basicrender ntoskrnl hal)
+add_cd_file(TARGET basicrender DESTINATION reactos/system32/drivers FOR all)

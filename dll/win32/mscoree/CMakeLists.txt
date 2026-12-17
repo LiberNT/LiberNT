@@ -2,23 +2,21 @@
 spec2def(mscoree.dll mscoree.spec)
 
 list(APPEND SOURCE
-    assembly.c
-    config.c
-    cordebug.c
-    corruntimehost.c
-    metadata.c
-    metahost.c
-    mscoree_main.c
-    ${CMAKE_CURRENT_BINARY_DIR}/mscoree_stubs.c)
+    shim.c)
+
+if(ARCH STREQUAL "i386")
+    list(APPEND SOURCE i386/thunks.c)
+else()
+    list(APPEND SOURCE generic.c)
+endif()
 
 add_library(mscoree MODULE
     ${SOURCE}
+    mscoree.rc
     ${CMAKE_CURRENT_BINARY_DIR}/mscoree.def)
 
-set_source_files_properties(metahost.c PROPERTIES COMPILE_DEFINITIONS "INSTALL_DATADIR=\"/usr/share\"")
-set_module_type(mscoree win32dll)
+set_module_type(mscoree win32dll UNICODE)
 add_idl_reg_scripts(mscoree registry mscoree_classes.idl)
-target_link_libraries(mscoree uuid wine wine_dll_canunload)
-add_importlibs(mscoree dbghelp advapi32 shell32 ole32 oleaut32 shlwapi msvcrt kernel32 ntdll)
+target_link_libraries(mscoree wine)
+add_importlibs(mscoree advapi32 user32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET mscoree DESTINATION reactos/system32 FOR all)
-set_wine_module_FIXME(mscoree) # CORE-5743: No CONST_VTABLE

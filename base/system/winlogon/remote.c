@@ -123,7 +123,7 @@ static ULONG ReportedRemote;
 static ULONG ReportedConnection;
 static HANDLE ReportedToken;
 
-/* A session state the RDP server is not running to take is reported again when it starts */
+/* A session state the session manager is not running to take is reported again when it starts */
 static
 VOID
 CallSessionState(
@@ -146,11 +146,11 @@ CallSessionState(
         !WriteFile(Pipe, Message, sizeof(*Message), &Length, NULL) ||
         !ReadFile(Pipe, Message, sizeof(*Message), &Length, NULL) || Length != sizeof(*Message))
     {
-        ERR("WL: The RDP server did not take the state of session %lu\n", RemoteSessionId);
+        ERR("WL: The session manager did not take the state of session %lu\n", RemoteSessionId);
     }
     else if (Message->Status != ERROR_SUCCESS)
     {
-        ERR("WL: The RDP server refused the state of session %lu: %lu\n", RemoteSessionId, Message->Status);
+        ERR("WL: The session manager refused the state of session %lu: %lu\n", RemoteSessionId, Message->Status);
     }
     CloseHandle(Pipe);
 }

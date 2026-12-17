@@ -53,8 +53,9 @@ PopEpmOverlayMode(
     NTSTATUS Status;
 
     PAGED_CODE();
+    ASSERT(PopEpmMutex.OwnerThread == KeGetCurrentThread());
 
-    /* Without the power schemes key there is no overlay to read */
+    /* Without the power schemes key there is no power mode stored for either source */
     if (PopEpmKey == NULL)
         return PoEffectivePowerModeBalanced;
 

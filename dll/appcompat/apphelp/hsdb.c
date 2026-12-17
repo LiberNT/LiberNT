@@ -52,6 +52,8 @@ C_ASSERT(sizeof(ShimData) == sizeof(ReactOS_ShimData));
 C_ASSERT(offsetof(ShimData, dwSize) == offsetof(ReactOS_ShimData, dwSize));
 C_ASSERT(offsetof(ShimData, dwMagic) == offsetof(ReactOS_ShimData, dwMagic));
 C_ASSERT(offsetof(ShimData, dwRosProcessCompatVersion) == offsetof(ReactOS_ShimData, dwRosProcessCompatVersion));
+C_ASSERT(offsetof(ShimData, Query.dwExeCount) == offsetof(ReactOS_ShimData, dwExeCount));
+C_ASSERT(offsetof(ShimData, Query.dwLayerCount) == offsetof(ReactOS_ShimData, dwLayerCount));
 C_ASSERT(offsetof(ShimData, RtlGetCurrentDirectory_U_RtlpMsysDecoy) == offsetof(ReactOS_ShimData, RtlGetCurrentDirectory_U_RtlpMsysDecoy));
 
 static BOOL WINAPI SdbpFileExists(LPCWSTR path)

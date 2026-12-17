@@ -215,6 +215,10 @@ RtlpCheckForActiveDebugger(VOID);
 
 BOOLEAN
 NTAPI
+RtlpWaitCouldDeadlock(VOID);
+
+BOOLEAN
+NTAPI
 RtlpKernelDebuggerEnabled(VOID);
 
 typedef BOOLEAN (NTAPI *PRTLP_DISPATCH_EXCEPTION_HOOK)(PEXCEPTION_RECORD ExceptionRecord,

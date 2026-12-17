@@ -150,7 +150,8 @@ NTAPI
 InputHoldOpen(
     _Out_ PINPUT_HOLD_FILE File,
     _In_ PUNICODE_STRING Path,
-    _In_ ACCESS_MASK DesiredAccess)
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_ ULONG ShareAccess)
 {
     OBJECT_ATTRIBUTES Attributes;
     IO_STATUS_BLOCK Iosb;
@@ -159,7 +160,7 @@ InputHoldOpen(
     RtlZeroMemory(File, sizeof(*File));
 
     InitializeObjectAttributes(&Attributes, Path, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
-    Status = ZwOpenFile(&File->Handle, DesiredAccess, &Attributes, &Iosb, FILE_SHARE_READ | FILE_SHARE_WRITE, 0);
+    Status = ZwOpenFile(&File->Handle, DesiredAccess, &Attributes, &Iosb, ShareAccess, 0);
     if (!NT_SUCCESS(Status))
     {
         File->Handle = NULL;

@@ -1977,6 +1977,14 @@ static NTSTATUS process_console_input( struct console *console )
         if (func) func( console );
         else if (ir.Event.KeyEvent.uChar.UnicodeChar)
             edit_line_insert( console, &ir.Event.KeyEvent.uChar.UnicodeChar, 1 );
+#ifdef __REACTOS__
+        if ((console->mode & (ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT)) == (ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT) &&
+            !func && ir.Event.KeyEvent.uChar.UnicodeChar == 'C' - 64 && ctx->status == STATUS_PENDING)
+        {
+            /* A written Ctrl+C record raises no event; it ends the line after its ^C echo */
+            ctx->status = STATUS_SUCCESS;
+        }
+#endif
 
         if (!(console->mode & ENABLE_LINE_INPUT) && ctx->status == STATUS_PENDING)
         {
@@ -3042,6 +3050,30 @@ static NTSTATUS set_output_info( struct screen_buffer *screen_buffer,
     return STATUS_SUCCESS;
 }
 
+#ifdef __REACTOS__
+static void follow_output_cursor( struct screen_buffer *screen_buffer )
+{
+    struct console *console = screen_buffer->console;
+    struct edit_line *ctx = &console->edit_line;
+    unsigned int offset, position, expected;
+
+    if (screen_buffer != console->active || !is_pending_line_read( console ) || !screen_buffer->width) return;
+    offset = edit_line_offset( console, ctx->cursor );
+    position = screen_buffer->cursor_y * screen_buffer->width + get_bounded_cursor_x( screen_buffer );
+    expected = ctx->home_y * screen_buffer->width + ctx->home_x + offset;
+    if (position == expected) return;
+    /* FIXME: the offset keeps the padding of wide characters computed for the previous home */
+    if (offset > position)
+    {
+        FIXME("Support for negative ordinates is missing\n");
+        offset = position;
+    }
+    ctx->home_x = (position - offset) % screen_buffer->width;
+    ctx->home_y = (position - offset) / screen_buffer->width;
+    assert( ctx->home_y < screen_buffer->height );
+}
+#endif
+
 static NTSTATUS write_console( struct screen_buffer *screen_buffer, const WCHAR *buffer, size_t len )
 {
     RECT update_rect;
@@ -3056,6 +3088,7 @@ static NTSTATUS write_console( struct screen_buffer *screen_buffer, const WCHAR 
         (ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
     {
         vt_write( screen_buffer, buffer, len, &update_rect );
+        follow_output_cursor( screen_buffer );
         scroll_to_cursor( screen_buffer );
         update_output( screen_buffer, &update_rect );
         tty_sync( screen_buffer->console );
@@ -3133,6 +3166,9 @@ static NTSTATUS write_console( struct screen_buffer *screen_buffer, const WCHAR 
         else screen_buffer->cursor_x = update_rect.left;
     }
 
+#ifdef __REACTOS__
+    follow_output_cursor( screen_buffer );
+#endif
     scroll_to_cursor( screen_buffer );
     update_output( screen_buffer, &update_rect );
     tty_sync( screen_buffer->console );
@@ -4224,6 +4260,23 @@ static NTSTATUS console_input_ioctl( struct console *console, unsigned int code,
             return status;
         }
 
+#ifdef __REACTOS__
+    case IOCTL_CONDRV_CTRL_EVENT:
+        {
+            const struct condrv_ctrl_event *event = in_data;
+
+            if (in_size != sizeof(*event) || *out_size) return STATUS_INVALID_PARAMETER;
+            if (event->event == CTRL_C_EVENT && (console->mode & ENABLE_PROCESSED_INPUT) &&
+                is_pending_line_read( console ))
+            {
+                console->edit_line.status = STATUS_SUCCESS;
+                process_console_input( console );
+                assert( !console->read_ioctl );
+            }
+            return STATUS_SUCCESS;
+        }
+
+#endif
     case IOCTL_CONDRV_WRITE_INPUT:
         if (in_size % sizeof(INPUT_RECORD) || *out_size) return STATUS_INVALID_PARAMETER;
 #ifdef __REACTOS__
@@ -4420,6 +4473,9 @@ static NTSTATUS process_console_ioctls( struct console *console )
             return status;
         }
 
+        /* FIXME: start tty input when a client attaches; condrv does not report attaches, so the first request stands in */
+        if (!console->is_unix && !ensure_tty_input_thread( console )) return STATUS_NO_MEMORY;
+
         if (code == IOCTL_CONDRV_INIT_OUTPUT)
         {
             TRACE( "initializing output %x\n", output );
@@ -4519,6 +4575,16 @@ static int process_pty_signal( struct console *console, HANDLE signal, HANDLE ev
 }
 #endif
 
+#ifdef __REACTOS__
+/* Writes a client made before the pseudo console was closed are still owed to the terminal */
+static void drain_console_requests( struct console *console )
+{
+    EnterCriticalSection( &console_section );
+    process_console_ioctls( console );
+    LeaveCriticalSection( &console_section );
+}
+#endif
+
 static int main_loop( struct console *console, HANDLE signal )
 {
     HANDLE signal_event = NULL;
@@ -4539,12 +4605,15 @@ static int main_loop( struct console *console, HANDLE signal )
 
     if (!alloc_ioctl_buffer( 4096 )) return 1;
 
-    wait_handles[wait_cnt++] = console->server;
-    if (signal) wait_handles[wait_cnt++] = signal_event;
-    if (console->input_thread) wait_handles[wait_cnt++] = console->input_thread;
-
     for (;;)
     {
+        wait_cnt = 0;
+        wait_handles[wait_cnt++] = console->server;
+        if (signal) wait_handles[wait_cnt++] = signal_event;
+        EnterCriticalSection( &console_section );
+        if (console->input_thread) wait_handles[wait_cnt++] = console->input_thread;
+        LeaveCriticalSection( &console_section );
+
         if (console->win)
             res = MsgWaitForMultipleObjects( wait_cnt, wait_handles, FALSE, INFINITE, QS_ALLINPUT );
         else
@@ -4574,6 +4643,7 @@ static int main_loop( struct console *console, HANDLE signal )
             if (signal && !WaitForSingleObject( signal_event, 0 ))
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
+                if (!ret) drain_console_requests( console );
                 if (ret <= 0) return ret < 0;
             }
 #endif
@@ -4584,9 +4654,15 @@ static int main_loop( struct console *console, HANDLE signal )
             break;
 
         case WAIT_OBJECT_0 + 1:
+            if (!signal)
+            {
+                TRACE( "input closed, quit\n" );
+                return 0;
+            }
 #ifdef __REACTOS__
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
+                if (!ret) drain_console_requests( console );
                 if (ret <= 0) return ret < 0;
             }
 #else
@@ -4621,6 +4697,87 @@ static void teardown( struct console *console )
     if (console->win)
         teardown_window( console );
 }
+
+#ifdef __REACTOS__
+struct server_message
+{
+    LUID      identifier;
+    ULONG_PTR process;
+    ULONG_PTR object;
+    ULONG     function;
+    ULONG     input_size;
+    ULONG     output_size;
+    ULONG     reserved;
+};
+
+struct server_reply
+{
+    LUID            identifier;
+    IO_STATUS_BLOCK io;
+    void           *data;
+    ULONG           size;
+    ULONG           offset;
+};
+
+#define IOCTL_CONDRV_READ_IO      CTL_CODE(FILE_DEVICE_CONSOLE, 1, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
+#define IOCTL_CONDRV_COMPLETE_IO  CTL_CODE(FILE_DEVICE_CONSOLE, 2, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define SERVER_FUNCTION_CONNECT   1
+
+static NTSTATUS server_ioctl( struct console *console, HANDLE event, ULONG code, void *in, ULONG in_size,
+                              void *out, ULONG out_size )
+{
+    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+
+    status = NtDeviceIoControlFile( console->server, event, NULL, NULL, &io, code, in, in_size, out, out_size );
+    if (status != STATUS_PENDING) return status;
+    NtWaitForSingleObject( event, FALSE, NULL );
+    return io.Status;
+}
+
+static void refuse_connection( struct console *console, DWORD error )
+{
+    struct server_message message;
+    struct server_reply reply = {{ 0 }};
+    NTSTATUS status;
+    HANDLE event;
+
+    if (!(event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return;
+    status = server_ioctl( console, event, IOCTL_CONDRV_READ_IO, NULL, 0, &message, sizeof(message) );
+    if (!status && message.function == SERVER_FUNCTION_CONNECT)
+    {
+        reply.identifier = message.identifier;
+        reply.io.Status = HRESULT_FROM_WIN32( error );
+        status = server_ioctl( console, event, IOCTL_CONDRV_COMPLETE_IO, &reply, sizeof(reply), NULL, 0 );
+    }
+    if (status) ERR( "failed: %#lx\n", status );
+    CloseHandle( event );
+}
+
+/* user32 does not load on a desktop that cannot be opened, the default desktop lets it tell why */
+static DWORD load_user32(void)
+{
+    RTL_USER_PROCESS_PARAMETERS *params = NtCurrentTeb()->Peb->ProcessParameters;
+    DWORD error;
+    HWINSTA station;
+    WCHAR *name, *desktop;
+
+    if (LoadLibraryW( L"user32.dll" )) return ERROR_SUCCESS;
+    error = GetLastError();
+    if (!params->Desktop.Length || !(name = calloc( 1, params->Desktop.Length + sizeof(WCHAR) ))) return error;
+    memcpy( name, params->Desktop.Buffer, params->Desktop.Length );
+    RtlInitUnicodeString( &params->Desktop, NULL );
+
+    if ((desktop = wcschr( name, '\\' ))) *desktop++ = 0;
+    if (LoadLibraryW( L"user32.dll" ) &&
+        ((desktop && (!(station = OpenWindowStationW( name, FALSE, MAXIMUM_ALLOWED )) ||
+                      !SetProcessWindowStation( station ))) ||
+         !OpenDesktopW( desktop ? desktop : name, 0, FALSE, MAXIMUM_ALLOWED )))
+        error = GetLastError();
+    free( name );
+    return error;
+}
+#endif
 
 int __cdecl wmain(int argc, WCHAR *argv[])
 {
@@ -4713,13 +4870,21 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         if (console.tty_input || console.tty_output)
         {
             init_tty_output( &console );
-            if (!console.is_unix && !ensure_tty_input_thread( &console )) return 1;
         }
         else console.no_window = TRUE;
     }
     else
     {
         STARTUPINFOW si;
+#ifdef __REACTOS__
+        DWORD error;
+
+        if ((error = load_user32()))
+        {
+            refuse_connection( &console, error );
+            return 1;
+        }
+#endif
         if (!init_window( &console )) return 1;
         GetStartupInfoW( &si );
 #ifdef __REACTOS__

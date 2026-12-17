@@ -7175,6 +7175,14 @@ NTSYSAPI PRTL_DYNAMIC_HASH_TABLE_ENTRY NTAPI RtlStronglyEnumerateEntryHashTable(
 NTSYSAPI NTSTATUS NTAPI RtlValidateCorrelationVector(PCORRELATION_VECTOR Vector);
 #if (defined(_WIN64))
 NTSYSAPI NTSTATUS NTAPI RtlWriteNonVolatileMemory(PVOID NvToken, __unaligned void *NvDestination, const __unaligned void *Source, SIZE_T Size, ULONG Flags);
+#else
+#define RtlGetNonVolatileToken(B,S,T) (ASSERT(!"Call not expected in 32-bit architecture"), STATUS_NOT_IMPLEMENTED)
+#define RtlFreeNonVolatileToken(T) (ASSERT(!"Call not expected in 32-bit architecture"), STATUS_NOT_IMPLEMENTED)
+#define RtlFlushNonVolatileMemory(T,B,S,F) (ASSERT(!"Call not expected in 32-bit architecture"), STATUS_NOT_IMPLEMENTED)
+#define RtlDrainNonVolatileFlush(T) (ASSERT(!"Call not expected in 32-bit architecture"), STATUS_NOT_IMPLEMENTED)
+#define RtlWriteNonVolatileMemory(T,D,S,L,F) (ASSERT(!"Call not expected in 32-bit architecture"), STATUS_NOT_IMPLEMENTED)
+#define RtlFillNonVolatileMemory(T,B,S,V,F) (ASSERT(!"Call not expected in 32-bit architecture"), STATUS_NOT_IMPLEMENTED)
+#define RtlFlushNonVolatileMemoryRanges(T,R,N,F) (ASSERT(!"Call not expected in 32-bit architecture"), STATUS_NOT_IMPLEMENTED)
 #endif
 NTKERNELAPI NTSTATUS NTAPI WheaAddErrorSource(PWHEA_ERROR_SOURCE_DESCRIPTOR ErrorSource, PVOID Context);
 NTKERNELAPI NTSTATUS NTAPI WheaAddErrorSourceDeviceDriver(PVOID Context, PWHEA_ERROR_SOURCE_CONFIGURATION_DEVICE_DRIVER Configuration, ULONG NumberPreallocatedErrorReports);

@@ -1452,6 +1452,53 @@ CleanupFixture(VOID)
     DeleteFileW(MsiPath);
 }
 
+static
+VOID
+TestCatalogInImage(VOID)
+{
+    GUID Generic = WINTRUST_ACTION_GENERIC_VERIFY_V2;
+    WCHAR Self[MAX_PATH];
+    SIP_SUBJECTINFO Info;
+    GUID Subject = PeSubject;
+    WINTRUST_FILE_INFO File;
+    WINTRUST_DATA Data;
+    BYTE *Signed = NULL;
+    DWORD SignedSize = 0, Index = 0;
+    CRYPT_PROVIDER_DATA *ProvData;
+    LONG Ret;
+    BOOL Put;
+
+    GetModuleFileNameW(NULL, Self, RTL_NUMBER_OF(Self));
+    ok(ReadBytes(CatalogPath, &Signed, &SignedSize), "Cannot read the catalog (%lu)\n", GetLastError());
+    ok(CopyFileW(Self, ImagePath, FALSE), "Cannot copy the image (%lu)\n", GetLastError());
+    if (!Signed)
+        return;
+
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    Info.pgSubjectType = &Subject;
+    Info.pwsFileName = ImagePath;
+    Info.dwEncodingType = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
+    Info.hFile = CreateFileW(ImagePath, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    ok(Info.hFile != INVALID_HANDLE_VALUE, "Cannot open the image (%lu)\n", GetLastError());
+    Put = Info.hFile != INVALID_HANDLE_VALUE &&
+          CryptSIPPutSignedDataMsg(&Info, X509_ASN_ENCODING | PKCS_7_ASN_ENCODING, &Index, SignedSize, Signed);
+    ok(Put, "Cannot embed the catalog signature (%lu)\n", GetLastError());
+    if (Info.hFile != INVALID_HANDLE_VALUE)
+        CloseHandle(Info.hFile);
+    HeapFree(GetProcessHeap(), 0, Signed);
+    if (!Put)
+        return;
+
+    Ret = VerifyImage(&Generic, WTD_REVOKE_NONE, 0, &Data, &File);
+    ok_hex(Ret, TRUST_E_BAD_DIGEST);
+    ProvData = WTHelperProvDataFromStateData(Data.hWVTStateData);
+    ok(ProvData != NULL, "no provider data\n");
+    if (ProvData)
+        ok_hex(ProvData->padwTrustStepErrors[TRUSTERROR_STEP_FINAL_OBJPROV], TRUST_E_BAD_DIGEST);
+    CloseImage(&Generic, &Data);
+}
+
 START_TEST(SignedCatalog)
 {
     BYTE Digest[64];
@@ -1477,6 +1524,7 @@ START_TEST(SignedCatalog)
     TestTimeStampToken();
     TestRevocation();
     TestFindCerts();
+    TestCatalogInImage();
 
     CleanupFixture();
 }

@@ -55,10 +55,19 @@ StartSeclogon(VOID)
     if (hManager == NULL)
         return;
 
-    hService = OpenServiceW(hManager, L"seclogon", SERVICE_START);
+    hService = OpenServiceW(hManager, L"seclogon", SERVICE_START | SERVICE_QUERY_STATUS);
     if (hService != NULL)
     {
+        SERVICE_STATUS_PROCESS Status;
+        DWORD dwBytes, dwStart = GetTickCount();
+
         StartServiceW(hService, 0, NULL);
+        /* The service's endpoint is there only once it reports running */
+        while (QueryServiceStatusEx(hService, SC_STATUS_PROCESS_INFO, (LPBYTE)&Status, sizeof(Status), &dwBytes) &&
+               Status.dwCurrentState == SERVICE_START_PENDING && GetTickCount() - dwStart < 5000)
+        {
+            Sleep(10);
+        }
         CloseServiceHandle(hService);
     }
 

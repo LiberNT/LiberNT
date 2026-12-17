@@ -491,6 +491,46 @@ HalpGetAdapterMaximumPhysicalAddress(IN PADAPTER_OBJECT AdapterObject)
 }
 
 #ifndef _MINIHAL_
+static
+BOOLEAN
+HalpMapRegisterNeedsGap(IN PADAPTER_OBJECT AdapterObject,
+                        IN ULONG PreviousPhysicalAddress,
+                        IN ULONG PhysicalAddress)
+{
+    if (PreviousPhysicalAddress + PAGE_SIZE != PhysicalAddress)
+        return TRUE;
+
+    return !HalpEisaDma && !AdapterObject->Dma32BitAddresses &&
+           ((PreviousPhysicalAddress ^ PhysicalAddress) & 0xFFFF0000) != 0;
+}
+
+static
+ULONG
+HalpMapRegisterEntriesNeeded(IN PADAPTER_OBJECT AdapterObject,
+                             IN ULONG PhysicalAddress,
+                             IN ULONG MapRegisterCount)
+{
+    ULONG Entries = 0;
+    ULONG PreviousPhysicalAddress = 0;
+    BOOLEAN HavePrevious = AdapterObject->NumberOfMapRegisters != 0;
+
+    ASSERT(AdapterObject->NumberOfMapRegisters <= MAX_MAP_REGISTERS);
+    if (HavePrevious)
+        PreviousPhysicalAddress = AdapterObject->MapRegisterBase[AdapterObject->NumberOfMapRegisters - 1].PhysicalAddress.LowPart;
+
+    while (MapRegisterCount--)
+    {
+        if (HavePrevious && HalpMapRegisterNeedsGap(AdapterObject, PreviousPhysicalAddress, PhysicalAddress))
+            Entries++;
+        Entries++;
+        PreviousPhysicalAddress = PhysicalAddress;
+        HavePrevious = TRUE;
+        PhysicalAddress += PAGE_SIZE;
+    }
+
+    return Entries;
+}
+
 /**
  * @name HalpGrowMapBuffers
  *
@@ -514,6 +554,7 @@ HalpGrowMapBuffers(IN PADAPTER_OBJECT AdapterObject,
     PHYSICAL_ADDRESS BoundryAddressMultiple;
     KIRQL OldIrql;
     ULONG MapRegisterCount;
+    ULONG MappedBufferSize = 0;
 
     /* Check if enough map register slots are available. */
     MapRegisterCount = BYTES_TO_PAGES(SizeOfMapBuffers);
@@ -544,7 +585,10 @@ HalpGrowMapBuffers(IN PADAPTER_OBJECT AdapterObject,
                                       MapRegisterCount << PAGE_SHIFT,
                                       MmNonCached);
         if (VirtualAddress)
+        {
+            MappedBufferSize = HalpMapBufferSize;
             HalpMapBufferSize = 0;
+        }
     }
 
     if (!VirtualAddress)
@@ -575,6 +619,22 @@ HalpGrowMapBuffers(IN PADAPTER_OBJECT AdapterObject,
      */
     KeAcquireSpinLock(&AdapterObject->SpinLock, &OldIrql);
 
+    if (AdapterObject->NumberOfMapRegisters +
+        HalpMapRegisterEntriesNeeded(AdapterObject, PhysicalAddress.LowPart, MapRegisterCount) > MAX_MAP_REGISTERS)
+    {
+        KeReleaseSpinLock(&AdapterObject->SpinLock, OldIrql);
+        if (MappedBufferSize)
+        {
+            MmUnmapIoSpace(VirtualAddress, MapRegisterCount << PAGE_SHIFT);
+            HalpMapBufferSize = MappedBufferSize;
+        }
+        else
+        {
+            MmFreeContiguousMemorySpecifyCache(VirtualAddress, MapRegisterCount << PAGE_SHIFT, MmNonCached);
+        }
+        return FALSE;
+    }
+
     /*
      * Setup map register entries for the buffer allocated. Each entry has
      * a virtual and physical address and corresponds to PAGE_SIZE large
@@ -582,7 +642,7 @@ HalpGrowMapBuffers(IN PADAPTER_OBJECT AdapterObject,
      */
     if (MapRegisterCount > 0)
     {
-        PROS_MAP_REGISTER_ENTRY CurrentEntry, PreviousEntry;
+        PROS_MAP_REGISTER_ENTRY CurrentEntry;
 
         CurrentEntry = AdapterObject->MapRegisterBase + AdapterObject->NumberOfMapRegisters;
         do
@@ -596,27 +656,16 @@ HalpGrowMapBuffers(IN PADAPTER_OBJECT AdapterObject,
              * break, because the DMA controller can handle only coniguous
              * 64Kb regions.
              */
-            if (CurrentEntry != AdapterObject->MapRegisterBase)
+            if (CurrentEntry != AdapterObject->MapRegisterBase &&
+                HalpMapRegisterNeedsGap(AdapterObject,
+                                        (CurrentEntry - 1)->PhysicalAddress.LowPart,
+                                        PhysicalAddress.LowPart))
             {
-                PreviousEntry = CurrentEntry - 1;
-                if ((PreviousEntry->PhysicalAddress.LowPart + PAGE_SIZE) == PhysicalAddress.LowPart)
-                {
-                    if (!HalpEisaDma && !AdapterObject->Dma32BitAddresses)
-                    {
-                        if ((PreviousEntry->PhysicalAddress.LowPart ^ PhysicalAddress.LowPart) & 0xFFFF0000)
-                        {
-                            CurrentEntry++;
-                            AdapterObject->NumberOfMapRegisters++;
-                        }
-                    }
-                }
-                else
-                {
-                    CurrentEntry++;
-                    AdapterObject->NumberOfMapRegisters++;
-                }
+                CurrentEntry++;
+                AdapterObject->NumberOfMapRegisters++;
             }
 
+            ASSERT((ULONG)(CurrentEntry - AdapterObject->MapRegisterBase) < MAX_MAP_REGISTERS);
             RtlClearBit(AdapterObject->MapRegisters,
                         (ULONG)(CurrentEntry - AdapterObject->MapRegisterBase));
             CurrentEntry->VirtualAddress = VirtualAddress;
@@ -631,6 +680,7 @@ HalpGrowMapBuffers(IN PADAPTER_OBJECT AdapterObject,
         } while (MapRegisterCount);
     }
 
+    ASSERT(AdapterObject->NumberOfMapRegisters <= MAX_MAP_REGISTERS);
     KeReleaseSpinLock(&AdapterObject->SpinLock, OldIrql);
 
     return TRUE;

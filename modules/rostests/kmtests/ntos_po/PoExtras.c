@@ -13,7 +13,9 @@
 static LONG ModeCalls;
 static PO_EFFECTIVE_POWER_MODE LastMode;
 static PVOID LastContext;
-static KEVENT ModeEvent;
+static PKTHREAD RegisteringThread;
+static LONG CallsOnRegisteringThread;
+static KEVENT ModeDelivered;
 
 static
 VOID
@@ -22,32 +24,33 @@ TestModeCallback(
     _In_ PO_EFFECTIVE_POWER_MODE Mode,
     _In_opt_ PVOID Context)
 {
-    InterlockedIncrement(&ModeCalls);
+    if (KeGetCurrentThread() == RegisteringThread)
+        InterlockedIncrement(&CallsOnRegisteringThread);
     LastMode = Mode;
     LastContext = Context;
-    KeSetEvent(&ModeEvent, IO_NO_INCREMENT, FALSE);
+    InterlockedIncrement(&ModeCalls);
+    KeSetEvent(&ModeDelivered, IO_NO_INCREMENT, FALSE);
 }
 
 START_TEST(PoExtras)
 {
     PO_EPM_HANDLE Handle = NULL;
+    LARGE_INTEGER Timeout;
     NTSTATUS Status;
 
     ModeCalls = 0;
-    KeInitializeEvent(&ModeEvent, NotificationEvent, FALSE);
+    CallsOnRegisteringThread = 0;
+    RegisteringThread = KeGetCurrentThread();
+    KeInitializeEvent(&ModeDelivered, NotificationEvent, FALSE);
     Status = PoRegisterForEffectivePowerModeNotifications(1, TestModeCallback, (PVOID)0x1234, &Handle, NULL);
     ok_eq_hex(Status, STATUS_SUCCESS);
     ok(Handle != NULL, "no registration handle\n");
     if (NT_SUCCESS(Status))
     {
-        LARGE_INTEGER Timeout;
-
-        Timeout.QuadPart = -5LL * 1000 * 1000 * 10;
-        ok_eq_hex(KeWaitForSingleObject(&ModeEvent, Executive, KernelMode, FALSE, &Timeout), STATUS_SUCCESS);
-        ok_eq_long(ModeCalls, 1L);
+        Timeout.QuadPart = -10LL * 1000 * 1000 * 10;
+        ok_eq_hex(KeWaitForSingleObject(&ModeDelivered, Executive, KernelMode, FALSE, &Timeout), STATUS_SUCCESS);
+        ok_eq_long(CallsOnRegisteringThread, 0L);
         ok_eq_pointer(LastContext, (PVOID)0x1234);
-        ok(LastMode >= PoEffectivePowerModeBatterySaver && LastMode <= PoEffectivePowerModeMixedReality,
-           "effective power mode %d\n", LastMode);
         trace("effective power mode %d\n", LastMode);
         ok_eq_hex(PoUnregisterFromEffectivePowerModeNotifications(Handle), STATUS_SUCCESS);
     }

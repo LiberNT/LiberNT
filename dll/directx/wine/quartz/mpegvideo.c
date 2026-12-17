@@ -390,6 +390,7 @@ static HRESULT deliver_frame(struct mpeg_video_codec *filter, const struct mpeg1
 {
     REFERENCE_TIME start, stop;
     IMediaSample *sample;
+    BOOL format_changed = FALSE;
     AM_MEDIA_TYPE *mt;
     LONG length;
     BYTE *ptr;
@@ -406,8 +407,14 @@ static HRESULT deliver_frame(struct mpeg_video_codec *filter, const struct mpeg1
 
     if (IMediaSample_GetMediaType(sample, &mt) == S_OK)
     {
-        if (IsEqualGUID(&mt->formattype, &FORMAT_VideoInfo) && mt->cbFormat >= sizeof(VIDEOINFOHEADER))
+        if (IsEqualGUID(&mt->formattype, &FORMAT_VideoInfo) && mt->cbFormat >= sizeof(VIDEOINFOHEADER)
+                && !(IsEqualGUID(&mt->majortype, &filter->output_mt.majortype)
+                && IsEqualGUID(&mt->subtype, &filter->output_mt.subtype)
+                && IsEqualGUID(&mt->formattype, &filter->output_mt.formattype)
+                && mt->cbFormat == filter->output_mt.cbFormat
+                && !memcmp(mt->pbFormat, filter->output_mt.pbFormat, mt->cbFormat)))
         {
+            format_changed = TRUE;
             FreeMediaType(&filter->output_mt);
             filter->output_mt = *mt;
             CoTaskMemFree(mt);
@@ -427,6 +434,9 @@ static HRESULT deliver_frame(struct mpeg_video_codec *filter, const struct mpeg1
     IMediaSample_SetSyncPoint(sample, TRUE);
     IMediaSample_SetDiscontinuity(sample, filter->discontinuity);
     filter->discontinuity = FALSE;
+
+    if (format_changed)
+        mpeg1video_reset(filter->decoder);
 
     hr = IMemInputPin_Receive(filter->source.pMemInputPin, sample);
     IMediaSample_Release(sample);

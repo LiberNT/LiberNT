@@ -25,7 +25,6 @@ HKR, , Icon,           0, "-27"
 [Manufacturer]
 %GenericMfg% = GenericMfg
 %IntelMfg% = IntelMfg
-%NecMfg% = NecMfg
 %nVidiaMfg% = nVidiaMfg
 
 [GenericMfg]
@@ -52,11 +51,9 @@ HKR, , Icon,           0, "-27"
 
 %SWENUM.DeviceDesc%   = SWENUM_Inst, ROOT\SWENUM
 %ACPI\ACPI0004.DeviceDesc% = NO_DRV,ACPI\ACPI0004
-%ACPI\ACPI0013.DeviceDesc% = NO_DRV,ACPI\ACPI0013
 %ACPI\PNP0C33.DeviceDesc% = NO_DRV,ACPI\PNP0C33
 %ACPI\ARMH0011.DeviceDesc% = NO_DRV,ACPI\ARMH0011
 %ACPI\FixedButton.DeviceDesc% = NO_DRV,ACPI\FixedButton
-%ISAPNP\ReadDataPort.DeviceDesc% = NO_DRV,ISAPNP\ReadDataPort
 %PCI\CC_0500.DeviceDesc% = NO_DRV,PCI\CC_0500
 %PCI\CC_0600.DeviceDesc% = NO_DRV,PCI\CC_0600
 %PCI\CC_0601.DeviceDesc% = PCI_ISA_Inst,PCI\CC_0601
@@ -75,14 +72,6 @@ HKR, , Icon,           0, "-27"
 %PCI\VEN_8086&DEV_7180.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_7180
 %PCI\VEN_8086&DEV_7190.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_7190
 %PCI\VEN_8086&DEV_7192.DeviceDesc% = NO_DRV,PCI\VEN_8086&DEV_7192
-
-[NecMfg]
-%NecCb.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_1033&DEV_0001
-%NecVl.DeviceDesc% = NO_DRV,PCI\VEN_1033&DEV_0002
-%NecVl.DeviceDesc% = NO_DRV,PCI\VEN_1033&DEV_0016
-%NecCb.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_1033&DEV_002C
-%NecCb.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_1033&DEV_002D
-%NecCb.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_1033&DEV_003B
 
 [nVidiaMfg]
 %PCI\VEN_10DE&DEV_01B2.DeviceDesc% = PCI_ISA_Inst,PCI\VEN_10DE&DEV_01B2
@@ -177,7 +166,6 @@ LoadOrderGroup = Boot Bus Extender
 ReactOS = "LiberNT Project"
 
 IntelMfg = "Intel"
-NecMfg = "NEC"
 nVidiaMfg = "nVidia"
 
 ; Localizable
@@ -209,11 +197,9 @@ GenericMfg = "(Generic system devices)"
 
 SWENUM.DeviceDesc  = "Plug & Play Software Bus Enumerator"
 ACPI\ACPI0004.DeviceDesc = "ACPI container device"
-ACPI\ACPI0013.DeviceDesc = "ACPI Devices driver"
 ACPI\PNP0C33.DeviceDesc = "Microsoft Hardware Error Device"
 ACPI\ARMH0011.DeviceDesc = "ARM PL011 UART Device Driver"
 ACPI\FixedButton.DeviceDesc = "ACPI fixed feature button"
-ISAPNP\ReadDataPort.DeviceDesc = "ISAPNP read data port"
 PCI\CC_0500.DeviceDesc = "Standard PCI RAM controller"
 PCI\CC_0600.DeviceDesc = "Standard CPU to PCI bridge"
 PCI\CC_0601.DeviceDesc = "Standard PCI to ISA bridge"
@@ -232,8 +218,6 @@ PCI\VEN_8086&DEV_7180.DeviceDesc = "Intel 82443LX/EX Pentium(R) II CPU to PCI Br
 PCI\VEN_8086&DEV_7190.DeviceDesc = "Intel 82443BX/ZX/DX Pentium(R) II CPU to PCI Bridge"
 PCI\VEN_8086&DEV_7192.DeviceDesc = "Intel 82443BX/ZX/DX Pentium(R) II CPU to PCI Bridge"
 
-NecCb.DeviceDesc = "NEC PCI to C-bus Bridge"
-NecVl.DeviceDesc = "NEC PCI to VL bus Bridge"
 
 PCI\VEN_10DE&DEV_01B2.DeviceDesc = "nVidia nForce PCI to ISA Bridge"
 PCI\VEN_10DE&DEV_01B4.DeviceDesc = "nVidia nForce SMBus Controller"
@@ -268,7 +252,6 @@ GenericMfg = "(標準系統裝置)"
 
 SWENUM.DeviceDesc  = "隨插即用軟體匯流排枚舉器"
 ACPI\FixedButton.DeviceDesc = "ACPI 固定功能按鈕"
-ISAPNP\ReadDataPort.DeviceDesc = "ISAPNP 讀取數據埠"
 PCI\CC_0500.DeviceDesc = "標準 PCI 隨機存取記憶體控制器"
 PCI\CC_0600.DeviceDesc = "標準 CPU - PCI 橋接器"
 PCI\CC_0601.DeviceDesc = "標準 PCI - ISA 橋接器"
@@ -430,7 +413,6 @@ GenericMfg = "(Dispositivos del sistema estándar)"
 
 SWENUM.DeviceDesc  = "Software enumerador de Buses Plug & Play"
 ACPI\FixedButton.DeviceDesc = "Botón de funcionalidad fija ACPI"
-ISAPNP\ReadDataPort.DeviceDesc = "Puerto de lectura de datos ISAPNP"
 PCI\CC_0500.DeviceDesc = "Controlador PCI RAM estándar"
 PCI\CC_0600.DeviceDesc = "Puente CPU-PCI estándar"
 PCI\CC_0601.DeviceDesc = "Puente PCI-ISA estándar"
@@ -683,7 +665,6 @@ GenericMfg = "(Стандартные системные устройства)"
 
 SWENUM.DeviceDesc  = "Перечислитель программных устройств Plug & Play"
 ACPI\FixedButton.DeviceDesc = "Кнопка фиксированной возможности ACPI"
-ISAPNP\ReadDataPort.DeviceDesc = "Порт чтения данных ISAPNP"
 PCI\CC_0500.DeviceDesc = "Стандартный контроллер PCI RAM"
 PCI\CC_0600.DeviceDesc = "Стандартный мост CPU - PCI"
 PCI\CC_0601.DeviceDesc = "Стандартный мост PCI - ISA"
@@ -701,8 +682,6 @@ PCI\VEN_8086&DEV_7180.DeviceDesc = "Intel 82443LX/EX Pentium(R) II мост CPU 
 PCI\VEN_8086&DEV_7190.DeviceDesc = "Intel 82443BX/ZX/DX Pentium(R) II мост CPU - PCI"
 PCI\VEN_8086&DEV_7192.DeviceDesc = "Intel 82443BX/ZX/DX Pentium(R) II мост CPU - PCI"
 
-NecCb.DeviceDesc = "NEC мост PCI - C-bus"
-NecVl.DeviceDesc = "NEC мост PCI - VL"
 
 PCI\VEN_10DE&DEV_01B2.DeviceDesc = "nVidia nForce мост PCI - ISA"
 PCI\VEN_10DE&DEV_01B4.DeviceDesc = "nVidia nForce контроллер SMBus"
@@ -988,7 +967,6 @@ GenericMfg = "(標準系統裝置)"
 
 SWENUM.DeviceDesc  = "隨插即用軟體匯流排枚舉器"
 ACPI\FixedButton.DeviceDesc = "ACPI 固定功能按鈕"
-ISAPNP\ReadDataPort.DeviceDesc = "ISAPNP 讀取數據埠"
 PCI\CC_0500.DeviceDesc = "標準 PCI 隨機存取記憶體控制器"
 PCI\CC_0600.DeviceDesc = "標準 CPU - PCI 橋接器"
 PCI\CC_0601.DeviceDesc = "標準 PCI - ISA 橋接器"

@@ -572,6 +572,9 @@ NtfsSetCompression(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     IO_STATUS_BLOCK CacheStatus;
     USHORT Format;
     BOOLEAN IsDirectory;
+    BOOLEAN RequestedCompression;
+    BOOLEAN ForwardReconciled = FALSE;
+    BOOLEAN Compressed = FALSE;
     NTSTATUS Status;
 
     FileObject = IrpSp->FileObject;
@@ -630,15 +633,25 @@ NtfsSetCompression(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
     ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
     NtfsAcquireMetadata(VolCB);
+    RequestedCompression = Format != COMPRESSION_FORMAT_NONE;
     Status = NtfsFileRecordSetCompression(
         FileCB->FileRec,
         IsDirectory ? NULL : FileCB->RequestedStream,
-        Format != COMPRESSION_FORMAT_NONE);
-    if (NT_SUCCESS(Status))
+        RequestedCompression);
+    if (!NT_SUCCESS(Status) &&
+        NT_SUCCESS(NtfsFileRecordGetCompression(
+            FileCB->FileRec,
+            IsDirectory ? NULL : FileCB->RequestedStream,
+            &Compressed)) &&
+        Compressed == RequestedCompression)
+    {
+        ForwardReconciled = TRUE;
+    }
+    if (NT_SUCCESS(Status) || ForwardReconciled)
         InterlockedIncrement(&VolCB->DirGeneration);
     NtfsReleaseMetadata(VolCB);
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
-    if (NT_SUCCESS(Status))
+    if (NT_SUCCESS(Status) || ForwardReconciled)
     {
         if (!IsDirectory)
             NtfsRefreshFileSizes(VolCB, FileCB, FileObject);
@@ -1949,6 +1962,26 @@ NtfsExtendVolume(
 
 static
 NTSTATUS
+NtfsIsVolumeMounted(
+    _In_ PDEVICE_OBJECT VolumeDeviceObject,
+    _In_ PIO_STACK_LOCATION IrpSp)
+{
+    PFileContextBlock FileCB = NtfsGetFileContext(IrpSp->FileObject);
+    PVolumeContextBlock VolCB =
+        (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
+
+    PAGED_CODE();
+    ASSERT(VolCB != NULL);
+
+    if (!FileCB)
+        return STATUS_INVALID_PARAMETER;
+    if (ReadBooleanAcquire(&VolCB->Dismounted) || FileCB->DismountedVolume)
+        return STATUS_VOLUME_DISMOUNTED;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 NtfsIsVolumeDirty(
     _In_ PDEVICE_OBJECT VolumeDeviceObject,
     _Inout_ PIRP Irp,
@@ -2602,6 +2635,13 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                                 IrpSp);
                         break;
 
+                    case FSCTL_IS_VOLUME_MOUNTED:
+                        Irp->IoStatus.Status =
+                            NtfsIsVolumeMounted(
+                                VolumeDeviceObject,
+                                IrpSp);
+                        break;
+
                     case FSCTL_IS_VOLUME_DIRTY:
                         Irp->IoStatus.Status =
                             NtfsIsVolumeDirty(
@@ -2659,6 +2699,8 @@ NtfsFsdFileSystemControl(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                                                        IrpSp->Parameters.MountVolume.Vpb,
                                                        IrpSp->DeviceObject);
                 Status = Irp->IoStatus.Status;
+                if (NT_SUCCESS(Status))
+                    ObDereferenceObject(IrpSp->Parameters.MountVolume.DeviceObject);
                 break;
             case IRP_MN_VERIFY_VOLUME:
                 Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;

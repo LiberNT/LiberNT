@@ -18,9 +18,9 @@
 
 #include "register.h"
 #include "device.h"
-#include "interrupt.h"
 #include "mailbox.h"
 #include "init.h"
+#include <libernt/rpiq_mailbox.h>
 
 RPIQ_PAGED_SEGMENT_BEGIN
 
@@ -70,15 +70,6 @@ NTSTATUS RpiqInitOperation (
     }
     status = STATUS_SUCCESS;
     
-    // Finally enable interrupts
-    status = RpiqEnableInterrupts(deviceContextPtr);
-    if (!NT_SUCCESS(status)) {
-        RPIQ_LOG_ERROR(
-            "Failed to intialize interrupt status = %!STATUS!",
-            status);
-        goto End;
-    }
-
 End:
     
     return status;
@@ -111,39 +102,13 @@ NTSTATUS RpiSetDeviceMacAddress (
     )
 {
     NTSTATUS status;
-    PHYSICAL_ADDRESS HighestAcceptableAddress = { 0 };
-    PHYSICAL_ADDRESS LowestAcceptableAddress = { 0 };
-    PHYSICAL_ADDRESS BoundaryAddress = { 0 };
-    PHYSICAL_ADDRESS addrProperty;
-    MAILBOX_GET_MAC_ADDRESS* macAddrProperty;
-    LARGE_INTEGER timeOut = { 0 };
-    ULONG retries;
+    MAILBOX_GET_MAC_ADDRESS Property = {0};
+    MAILBOX_GET_MAC_ADDRESS* macAddrProperty = &Property;
 
     PAGED_CODE();
 
-    HighestAcceptableAddress.QuadPart = HEX_1_G - 1;
-
-    // Firmware expects mailbox request to be in contiguous memory
-    macAddrProperty = MmAllocateContiguousNodeMemory(
-        sizeof(MAILBOX_GET_MAC_ADDRESS),
-        LowestAcceptableAddress,
-        HighestAcceptableAddress,
-        BoundaryAddress,
-        PAGE_NOCACHE | PAGE_READWRITE,
-        MM_ANY_NODE_OK);
-    if (macAddrProperty == NULL) {
-        status = STATUS_INSUFFICIENT_RESOURCES;
-        goto End;
-    }
-
-    addrProperty = MmGetPhysicalAddress(macAddrProperty);
-
     INIT_MAILBOX_GET_BOARD_MAC_ADDRESS(macAddrProperty);
-    status = RpiqMailboxWrite(
-        DeviceContextPtr,
-        MAILBOX_CHANNEL_PROPERTY_ARM_VC,
-        addrProperty.LowPart + OFFSET_DIRECT_SDRAM,
-        NULL); // We are polling so no WDF request to send down
+    status = RpiqFirmwareProperty(DeviceContextPtr->FirmwareMailbox, macAddrProperty, sizeof(Property));
     if (!NT_SUCCESS(status)) {
         RPIQ_LOG_ERROR(
             "Failed to set query MAC address %!STATUS!",
@@ -151,28 +116,8 @@ NTSTATUS RpiSetDeviceMacAddress (
         goto End;
     }
 
-    retries = 10;
-    timeOut.QuadPart = WDF_REL_TIMEOUT_IN_MS(1);
-
-    while (retries > 0){
-        ULONG reg;
-        // read the status to ack
-        reg = READ_REGISTER_NOFENCE_ULONG(&DeviceContextPtr->Mailbox->Status);
-        reg = READ_REGISTER_NOFENCE_ULONG(&DeviceContextPtr->Mailbox->Read) & ~MAILBOX_CHANNEL_MASK;
-        if (reg == (addrProperty.LowPart + OFFSET_DIRECT_SDRAM)) {
-            // we check the if the request was a success
-            if (macAddrProperty->Header.RequestResponse & RESPONSE_SUCCESS) {
-                break;
-            } else {
-                status = STATUS_UNSUCCESSFUL;
-                goto End;
-            }
-        }
-        KeDelayExecutionThread(KernelMode, FALSE, &timeOut);
-        --retries;
-    }
-
-    if (retries == 0) {
+    if (macAddrProperty->Header.RequestResponse != RESPONSE_SUCCESS) {
+        RPIQ_LOG_ERROR("Firmware rejected MAC address query");
         status = STATUS_UNSUCCESSFUL;
         goto End;
     }
@@ -200,9 +145,6 @@ NTSTATUS RpiSetDeviceMacAddress (
 	RPIQ_LOG_INFORMATION("Save MAC addres %S in global", macAddrStrGlobal);
 
 End:
-    if (macAddrProperty){
-        MmFreeContiguousMemory(macAddrProperty);
-    }
 
     return status;
 }

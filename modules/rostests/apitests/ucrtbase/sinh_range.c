@@ -28,6 +28,13 @@ START_TEST(sinh_range)
         double Result;
         float ResultF;
         int Error, ErrorF;
+        int ExpectedErrnoF = Cases[Index].ExpectedErrno;
+
+#ifdef _M_IX86
+        /* The x86 headers define sinhf inline over sinh, so a result that overflows only as a float sets no errno */
+        if (isfinite(sinh((double)Cases[Index].InputF)))
+            ExpectedErrnoF = -1;
+#endif
 
         errno = -1;
         Result = sinh(Cases[Index].Input);
@@ -41,7 +48,7 @@ START_TEST(sinh_range)
         ok(ResultF == Cases[Index].ExpectedF && !!signbit(ResultF) == !!signbit(Cases[Index].ExpectedF),
            "sinhf case %u returned %.9g with sign %d\n", Index, ResultF, !!signbit(ResultF));
         ok(Error == Cases[Index].ExpectedErrno, "sinh case %u set errno to %d\n", Index, Error);
-        ok(ErrorF == Cases[Index].ExpectedErrno, "sinhf case %u set errno to %d\n", Index, ErrorF);
+        ok(ErrorF == ExpectedErrnoF, "sinhf case %u set errno to %d\n", Index, ErrorF);
     }
 
     ok(sinh(Tiny) == Tiny, "sinh did not preserve the smallest positive subnormal\n");

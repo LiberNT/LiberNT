@@ -371,18 +371,24 @@ InbvAcquireDisplayOwnership(VOID)
     InbvSetDisplayOwnership(TRUE);
 }
 
+/* The boot screen is finished and kept for whoever puts it up next */
+static
+VOID
+InbvFinishBootScreen(VOID)
+{
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL) return;
+
+    InbvGopLogoStop();
+    InbvGopClearStatus();
+    InbvGopCaptureScreen();
+}
+
 VOID
 NTAPI
 InbvNotifyDisplayOwnershipLost(
     _In_ INBV_RESET_DISPLAY_PARAMETERS Callback)
 {
-    /* The boot screen is finished and kept for whoever puts it up next */
-    if (KeGetCurrentIrql() == PASSIVE_LEVEL)
-    {
-        InbvGopLogoStop();
-        InbvGopClearStatus();
-        InbvGopCaptureScreen();
-    }
+    InbvFinishBootScreen();
 
     InbvAcquireLock();
 
@@ -392,11 +398,35 @@ InbvNotifyDisplayOwnershipLost(
     InbvReleaseLock();
 }
 
+/* Says how to take the display back. The boot screen keeps it only while nobody took it. */
+VOID
+NTAPI
+InbvSetResetDisplayRoutine(
+    _In_ INBV_RESET_DISPLAY_PARAMETERS Callback)
+{
+    BOOLEAN DisplayOwned;
+
+    ASSERT(Callback != NULL);
+
+    InbvFinishBootScreen();
+
+    InbvAcquireLock();
+
+    InbvResetDisplayCallback = Callback;
+    DisplayOwned = InbvCheckDisplayOwnership();
+    if (DisplayOwned) InbvSetDisplayOwnership(TRUE);
+    ASSERT(InbvCheckDisplayOwnership() == DisplayOwned);
+
+    InbvReleaseLock();
+}
+
 VOID
 NTAPI
 InbvNotifyDisplayOwnershipChange(
     _In_ BOOLEAN DisplayOwned)
 {
+    if (!DisplayOwned) InbvFinishBootScreen();
+
     InbvAcquireLock();
     InbvSetDisplayOwnership(DisplayOwned);
     InbvReleaseLock();
@@ -860,7 +890,7 @@ NtDisplayString(
 
     Oem.Length = 0;
     Oem.MaximumLength = 0;
-    Oem.Buffer = ExAllocatePoolZero(PagedPool, Length, INBV_TAG);
+    Oem.Buffer = ExAllocatePoolZero(NonPagedPool, Length, INBV_TAG);
 
     if (Oem.Buffer == NULL)
     {

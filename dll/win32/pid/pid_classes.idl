@@ -1,0 +1,15 @@
+/*
+ * PROJECT:     LiberNT HID PID force feedback driver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     COM class registration of the PID effect driver
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#pragma makedep register
+
+[
+    helpstring("DirectInput PID Driver"),
+    threading(both),
+    uuid(eec6993a-b3fd-11d2-a916-00c04fb98638)
+]
+coclass DirectInputPIDDriver { interface IDirectInputEffectDriver; }

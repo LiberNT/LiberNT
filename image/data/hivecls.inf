@@ -14,7 +14,6 @@ HKCR,"*\OpenWithList\excel.exe","",0x00000000,""
 HKCR,"*\OpenWithList\mspaint.exe","",0x00000000,""
 HKCR,"*\OpenWithList\notepad.exe","",0x00000000,""
 HKCR,"*\OpenWithList\winword.exe","",0x00000000,""
-HKCR,"*\OpenWithList\wordpad.exe","",0x00000000,""
 
 ; Unknown
 HKCR,"Unknown","AlwaysShowExt"
@@ -62,6 +61,12 @@ HKCR,"Directory\shell\cmd","",0x00020000,"@%SystemRoot%\system32\shell32.dll,-30
 ; HKCR,"Directory\shell\cmd","Extended",0x00000000,""
 HKCR,"Directory\shell\cmd\command","",0x00000000,"terminal.exe -d ""%V\."""
 
+; DesktopBackground
+HKCR,"DesktopBackground\Shell\Display","MUIVerb",0x00020000,"@%SystemRoot%\system32\shell32.dll,-4615"
+HKCR,"DesktopBackground\Shell\Display\command","",0x00020000,"""%SystemRoot%\ImmersiveControlPanel\SystemSettings.exe"" ms-settings:display"
+HKCR,"DesktopBackground\Shell\Personalize","MUIVerb",0x00020000,"@%SystemRoot%\system32\shell32.dll,-4616"
+HKCR,"DesktopBackground\Shell\Personalize\command","",0x00020000,"""%SystemRoot%\ImmersiveControlPanel\SystemSettings.exe"" ms-settings:personalization-background"
+
 ; Drive
 HKCR,"Drive","",0x00000000,"Drive"
 ;HKCR,"Drive\DefaultIcon","",0x00000000,"%SystemRoot%\system32\shell32.dll,-4"
@@ -69,14 +74,6 @@ HKCR,"Drive\shell\cmd","",0x00020000,"@%SystemRoot%\system32\shell32.dll,-306"
 ; Uncomment 'Extended' key to restore default (Shift-Right-Click) display of 'Command Prompt here'. (See CORE-16519.)
 ; HKCR,"Drive\shell\cmd","Extended",0x00000000,""
 HKCR,"Drive\shell\cmd\command","",0x00000000,"terminal.exe -d ""%V\."""
-
-; Clipboard Element
-HKCR,".clp","",0x00000000,"clpfile"
-HKCR,".clp","Content Type",0x00000000,"application/x-msclip"
-HKCR,"clpfile","",0x00000000,"Clipboard Element"
-HKCR,"clpfile","FriendlyTypeName",0x00020000,"@%SystemRoot%\system32\clipbrd.exe,-121"
-HKCR,"clpfile\DefaultIcon","",0x00020000,"%SystemRoot%\system32\clipbrd.exe,1"
-HKCR,"clpfile\shell\open\command","",0x00020000,"%SystemRoot%\system32\clipbrd.exe ""%1"""
 
 ; Event Log File
 HKCR,".evt","",0x00000000,"evtfile"
@@ -86,15 +83,7 @@ HKCR,"evtfile\DefaultIcon","",0x00020000,"%SystemRoot%\system32\eventvwr.exe,1"
 HKCR,"evtfile\shell\open\command","",0x00020000,"%SystemRoot%\system32\eventvwr.exe /l:""%1"""
 
 ; Rich Text Files
-HKCR,".rtf","",0x00000000,"rtffile"
-HKCR,".rtf\shellnew","",0x00000000,""
-HKCR,".rtf\shellnew","Data",0x00020000,"{\rtf1}"
-HKCR,"rtffile","",0x00000000,"Rich Text Document"
-HKCR,"rtffile","FriendlyTypeName",0x00020000,"@%SystemRoot%\system32\wordpad.exe,-1404"
-HKCR,"rtffile\DefaultIcon","",0x00020000,"%SystemRoot%\system32\wordpad.exe,-103"
-HKCR,"rtffile\shell\open","",0x00000000,"Open"
-HKCR,"rtffile\shell\open\command","",0x00020000,"%SystemRoot%\system32\wordpad.exe ""%1"""
-HKCR,"rtffile\shell\print\command","",0x00020000,"%SystemRoot%\system32\wordpad.exe /p ""%1"""
+HKCR,".rtf","PerceivedType",0x00000000,"document"
 
 ; Virtual Device Drivers
 HKCR,".386","",0x00000000,"vxdfile"
@@ -662,6 +651,12 @@ HKCR,"WSFFile\shell\Open2\command","",0x00020000,"""%SystemRoot%\system32\CScrip
 
 HKCR,"CLSID",,0x00000012
 
+; For netprofmsvc.dll
+HKCR,"CLSID\{A47979D2-C419-11D9-A5B4-001185AD2B89}","",0x00000000,"Network List Manager"
+HKCR,"CLSID\{A47979D2-C419-11D9-A5B4-001185AD2B89}","AppID",0x00000000,"{C96887DA-A652-4426-905E-4A37546F847C}"
+HKCR,"AppID\{C96887DA-A652-4426-905E-4A37546F847C}","",0x00000000,"netprofm"
+HKCR,"AppID\{C96887DA-A652-4426-905E-4A37546F847C}","LocalService",0x00000000,"netprofm"
+
 ; For Shell32.dll
 HKCR,"CLSID\{1F4DE370-D627-11D1-BA4F-00A0C91EEDBA}","",0x00000000,"Computer Search Results Folder"
 HKCR,"CLSID\{1F4DE370-D627-11D1-BA4F-00A0C91EEDBA}","LocalizedString",0x00020000,"@%SystemRoot%\system32\shell32.dll,-30521"
@@ -926,7 +921,6 @@ HKCR,"SystemFileAssociations\.txt","PerceivedType",0x00000000,"text"
 HKCR,"SystemFileAssociations\image\ShellEx\{e357fccd-a995-4576-b01f-234630154e96}","",0x00000000,"{C7657C4A-9F68-40fa-A4DF-96BC08EB3551}"
 HKCR,"SystemFileAssociations\text\DefaultIcon","",0x00020000,"%SystemRoot%\system32\shell32.dll,-152"
 HKCR,"SystemFileAssociations\text\OpenWithList\notepad.exe","",0x00000000,""
-HKCR,"SystemFileAssociations\text\OpenWithList\wordpad.exe","",0x00000000,""
 HKCR,"SystemFileAssociations\text\shell\edit\command","",0x00020000,"%SystemRoot%\system32\notepad.exe %1"
 HKCR,"SystemFileAssociations\text\shell\open\command","",0x00020000,"%SystemRoot%\system32\notepad.exe %1"
 

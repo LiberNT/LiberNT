@@ -283,6 +283,7 @@ typedef ULONG CM_CHECK_REGISTRY_STATUS;
 #define CM_CHECK_REGISTRY_CORRUPT_LEAF_ON_ROOT         37
 #define CM_CHECK_REGISTRY_CORRUPT_LEAF_SIGNATURE       38
 #define CM_CHECK_REGISTRY_CORRUPT_KEY_INDEX_SIGNATURE  39
+#define CM_CHECK_REGISTRY_BAD_KEY_NODE_FLAGS           40
 
 //
 // Check Registry success macro
@@ -657,9 +658,42 @@ HvHiveWillShrink(
     IN PHHIVE RegistryHive
 );
 
+typedef struct _HV_LOG_FLUSH
+{
+    PUCHAR Buffer;
+    PHBASE_BLOCK PrimaryHeader;
+    ULONG BufferSize;
+    ULONG FileOffset;
+    ULONG Sequence;
+    BOOLEAN Append;
+    BOOLEAN NewCycle;
+} HV_LOG_FLUSH, *PHV_LOG_FLUSH;
+
 BOOLEAN CMAPI
 HvSyncHive(
    PHHIVE RegistryHive);
+
+#if !defined(CMLIB_HOST) && !defined(_BLDR_)
+VOID CMAPI
+HvReturnCapturedDirtyVector(
+    _In_ PHHIVE RegistryHive);
+
+BOOLEAN CMAPI
+HvCaptureLogFlush(
+    _In_ PHHIVE RegistryHive,
+    _Out_ PHV_LOG_FLUSH Flush);
+
+BOOLEAN CMAPI
+HvWriteLogFlush(
+    _In_ PHHIVE RegistryHive,
+    _In_ PHV_LOG_FLUSH Flush);
+
+VOID CMAPI
+HvFinishLogFlush(
+    _In_ PHHIVE RegistryHive,
+    _Inout_ PHV_LOG_FLUSH Flush,
+    _In_ BOOLEAN Written);
+#endif
 
 BOOLEAN CMAPI
 HvWriteHive(

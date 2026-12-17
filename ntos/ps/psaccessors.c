@@ -1579,7 +1579,7 @@ PspSetWorkingSetWatch(
                                            NULL);
         if (Watch == NULL) return STATUS_UNSUCCESSFUL;
 
-        Process->WriteWatch = FALSE;
+        PspClearProcessFlag(Process, PSF_WRITE_WATCH_BIT);
         ExFreePoolWithTag(Watch, TAG_PS_WS_WATCH);
         return STATUS_SUCCESS;
     }
@@ -1599,7 +1599,7 @@ PspSetWorkingSetWatch(
         return STATUS_PORT_ALREADY_SET;
     }
 
-    Process->WriteWatch = TRUE;
+    PspSetProcessFlag(Process, PSF_WRITE_WATCH_BIT);
     return STATUS_SUCCESS;
 }
 

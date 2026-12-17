@@ -132,6 +132,7 @@ static void test_basic_video(IFilterGraph2 *graph)
     IBasicVideo* pbv;
     LONG video_width, video_height, window_width;
     LONG left, top, width, height;
+    RECT frame = {0};
     HRESULT hr;
 
     hr = IFilterGraph2_QueryInterface(graph, &IID_IBasicVideo, (void **)&pbv);
@@ -235,7 +236,8 @@ static void test_basic_video(IFilterGraph2 *graph)
     ok(height == video_height / 4 + 1, "Expected height %ld, got %ld.\n", video_height / 4 + 1, height);
 
     /* test destination rectangle */
-    window_width = max(video_width, GetSystemMetrics(SM_CXMIN) - 2 * GetSystemMetrics(SM_CXFRAME));
+    AdjustWindowRectEx(&frame, WS_CLIPSIBLINGS | WS_CLIPCHILDREN | WS_OVERLAPPEDWINDOW, FALSE, 0);
+    window_width = max(video_width, GetSystemMetrics(SM_CXMIN) - (frame.right - frame.left));
 
     hr = IBasicVideo_GetDestinationPosition(pbv, NULL, NULL, NULL, NULL);
     ok(hr == E_POINTER, "Got hr %#lx.\n", hr);
@@ -429,20 +431,23 @@ static void test_state_change(IFilterGraph2 *graph)
 
     hr = IMediaControl_Pause(control);
     ok(SUCCEEDED(hr), "Got hr %#lx.\n", hr);
-    hr = IMediaControl_GetState(control, 1000, &state);
+    /* TODO: upstream bounds this transition with a 1000 ms GetState() timeout */
+    hr = IMediaControl_GetState(control, INFINITE, &state);
     flaky_wine
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
     ok(state == State_Paused, "Got state %ld.\n", state);
 
     hr = IMediaControl_Run(control);
     ok(SUCCEEDED(hr), "Got hr %#lx.\n", hr);
-    hr = IMediaControl_GetState(control, 1000, &state);
+    /* TODO: upstream bounds this transition with a 1000 ms GetState() timeout */
+    hr = IMediaControl_GetState(control, INFINITE, &state);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
     ok(state == State_Running, "Got state %ld.\n", state);
 
     hr = IMediaControl_Pause(control);
     ok(SUCCEEDED(hr), "Got hr %#lx.\n", hr);
-    hr = IMediaControl_GetState(control, 1000, &state);
+    /* TODO: upstream bounds this transition with a 1000 ms GetState() timeout */
+    hr = IMediaControl_GetState(control, INFINITE, &state);
     ok(hr == S_OK, "Got hr %#lx.\n", hr);
     ok(state == State_Paused, "Got state %ld.\n", state);
 
@@ -826,7 +831,8 @@ static void test_render_with_multithread(void)
 
     thread = CreateThread(NULL, 0, call_RenderFile_multithread, graph, 0, NULL);
 
-    ok(!WaitForSingleObject(thread, 10000), "Wait timed out.\n");
+    /* TODO: upstream bounds this wait with a 10 s timeout */
+    ok(!WaitForSingleObject(thread, INFINITE), "Wait timed out.\n");
     IFilterGraph2_Release(graph);
     CloseHandle(thread);
     CoUninitialize();

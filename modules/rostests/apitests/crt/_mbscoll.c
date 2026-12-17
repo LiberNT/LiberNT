@@ -109,8 +109,13 @@ TestByteCollation(_locale_t JapaneseLocale, _locale_t CLocale)
     CheckN(Hyphen, AB, 3, -1, 0, JapaneseLocale);
     CheckFull(Hyphen, AB, -1, 0, JapaneseLocale);
 
+#ifdef _M_IX86
+    CheckN(A, AA, 1, 'a' - 'A', 0, CLocale);
+    CheckN(Hyphen, AB, 3, '-' - 'b', 0, CLocale);
+#else
     CheckN(A, AA, 1, 1, 0, CLocale);
     CheckN(Hyphen, AB, 3, -1, 0, CLocale);
+#endif
     CheckFull(A, AA, 1, 0, CLocale);
 }
 
@@ -140,7 +145,11 @@ TestMultibyteCollation(_locale_t JapaneseLocale, _locale_t CLocale)
 
     CheckN(PairA, PairB, 1, 0, 0, CLocale);
     CheckN(PairA, Dangling, 1, 0, 0, CLocale);
+#ifdef _M_IX86
+    CheckN(PairA, InvalidTrail, 2, 0xa0 - 'A', 0, CLocale);
+#else
     CheckN(PairA, InvalidTrail, 2, 1, 0, CLocale);
+#endif
 }
 
 START_TEST(_mbscoll)

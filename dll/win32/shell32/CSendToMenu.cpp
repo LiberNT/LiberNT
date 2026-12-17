@@ -19,6 +19,7 @@
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -315,6 +316,7 @@ CSendToMenu::QueryContextMenu(HMENU hMenu,
         ERR("InsertMenuItemW: %ld\n", GetLastError());
         return E_FAIL;
     }
+    ShellFrame::SetMenuVerbGlyph(hMenu, min(indexMenu, (UINT)GetMenuItemCount(hMenu) - 1), TRUE, L"sendto");
 
     HMENU hOldSubMenu = m_hSubMenu;
     m_hSubMenu = hSubMenu;

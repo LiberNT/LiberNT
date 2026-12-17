@@ -141,6 +141,7 @@
 
 #include <appmgmt.h>
 #include <propvarutil.h>
+#include <propkey.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -2836,6 +2837,7 @@ HRESULT CShellLink::DoOpen(LPCMINVOKECOMMANDINFO lpici, PCWSTR pszVerb)
         sei.dwHotKey = m_Header.wHotKey;
         sei.fMask |= SEE_MASK_HOTKEY;
     }
+    CmicPointToSeeMonitor(lpici, &sei);
     return (ShellExecuteExW(&sei) ? S_OK : E_FAIL);
 }
 
@@ -3245,6 +3247,12 @@ HRESULT STDMETHODCALLTYPE CShellLink::GetValue(REFPROPERTYKEY key, PROPVARIANT *
     {
         if (m_sDescription && *m_sDescription)
             return InitPropVariantFromString(m_sDescription, pv);
+        return S_OK;
+    }
+    if (IsEqualPropertyKey(key, PKEY_Link_Arguments))
+    {
+        if (m_sArgs)
+            return InitPropVariantFromString(m_sArgs, pv);
         return S_OK;
     }
     hr = EnsurePropertyStore();

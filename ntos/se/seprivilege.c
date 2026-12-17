@@ -519,14 +519,8 @@ NtPrivilegeCheck(
                                        NULL);
     if (!NT_SUCCESS(Status)) return Status;
 
-    /* Only an impersonation token answers for somebody else */
-    if (Token->TokenType != TokenImpersonation)
-    {
-        ObDereferenceObject(Token);
-        return STATUS_NO_IMPERSONATION_TOKEN;
-    }
-
-    if (Token->ImpersonationLevel < SecurityIdentification)
+    if (Token->TokenType == TokenImpersonation &&
+        Token->ImpersonationLevel < SecurityIdentification)
     {
         ObDereferenceObject(Token);
         return STATUS_BAD_IMPERSONATION_LEVEL;

@@ -10,6 +10,8 @@
 #include <d3d11.h>
 #include <dxgi1_4.h>
 #include <dcomp.h>
+#include <dwmapi.h>
+#include <libernt/dwmframe.h>
 
 #define WIDTH 128
 #define HEIGHT 96
@@ -76,6 +78,43 @@ CheckFrame(HDC Screen, POINT Origin, UINT Last)
            "Frame %u: undamaged pixel %ld,%ld shows %06lx, expected %06lx\n",
            Last, Background[i].x, Background[i].y, Actual, Frames[0].Screen);
     }
+}
+
+/* The composition hold makes the compositor show the move and the new frame together. */
+static void
+CheckMoveWithNewFrame(HWND Window, HDC Screen, POINT Origin, ID3D11DeviceContext *Context, IDXGISwapChain1 *Chain)
+{
+    typedef HRESULT (WINAPI *DWM_FLUSH)(void);
+    static const COLORREF Expected = RGB(255, 0, 255);
+    static DWORD Pixels[WIDTH * HEIGHT];
+    HMODULE DwmApi = LoadLibraryW(L"dwmapi.dll");
+    DWM_FLUSH Flush = DwmApi ? reinterpret_cast<DWM_FLUSH>(GetProcAddress(DwmApi, "DwmFlush")) : NULL;
+    HWND Desktop = GetDesktopWindow();
+    ID3D11Texture2D *Buffer = NULL;
+    COLORREF Actual;
+
+    if (!Flush) { skip("DwmFlush unavailable\n"); return; }
+    ok(Flush() == S_OK, "DwmFlush before the hold failed\n");
+    ok(SetPropW(Desktop, DWM_PROP_COMPOSITION_HOLD, reinterpret_cast<HANDLE>(static_cast<ULONG_PTR>((GetTickCount() + 16) | 1))),
+       "The composition hold could not be taken\n");
+    ok(SetWindowPos(Window, NULL, Origin.x + 40, Origin.y + 24, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE),
+       "SetWindowPos: %lu\n", GetLastError());
+    HRESULT Hr = Chain->GetBuffer(0, IID_ID3D11Texture2D, reinterpret_cast<void **>(&Buffer));
+    ok(Hr == S_OK && Buffer, "Moved GetBuffer: %#lx\n", Hr);
+    if (Buffer)
+    {
+        for (UINT i = 0; i < ARRAYSIZE(Pixels); ++i) Pixels[i] = 0xffff00ff;
+        Context->UpdateSubresource(Buffer, 0, NULL, Pixels, WIDTH * sizeof(DWORD), 0);
+        Buffer->Release();
+        Hr = Chain->Present(0, 0);
+        ok(Hr == S_OK, "Moved Present: %#lx\n", Hr);
+    }
+    RemovePropW(Desktop, DWM_PROP_COMPOSITION_HOLD);
+    ok(Flush() == S_OK, "DwmFlush after the hold failed\n");
+    POINT Moved = {Origin.x + 40, Origin.y + 24};
+    for (UINT i = 0; i < ARRAYSIZE(Background); ++i)
+        ok(ScreenColorNear(Screen, Moved, Background[i].x, Background[i].y, Expected, &Actual),
+           "Moved window: pixel %ld,%ld shows %06lx, expected %06lx\n", Background[i].x, Background[i].y, Actual, Expected);
 }
 
 START_TEST(composition_damage)
@@ -170,6 +209,7 @@ START_TEST(composition_damage)
             if (!Shown) break;
             CheckFrame(Screen, Origin, Frame);
         }
+        CheckMoveWithNewFrame(Window, Screen, Origin, Context, Chain);
         Visual->SetContent(NULL);
         Target->SetRoot(NULL);
         Composition->Commit();

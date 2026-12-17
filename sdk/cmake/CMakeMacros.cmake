@@ -621,7 +621,7 @@ if(LIBERNT_CODESIGN_CERT AND LIBERNT_CODESIGN_KEY)
 endif()
 
 function(set_module_type MODULE TYPE)
-    cmake_parse_arguments(__module "UNICODE;ANYHOST;HOSTBOUND" "IMAGEBASE;KMDF_VERSION;KMDF_MINIMUM_VERSION" "ENTRYPOINT" ${ARGN})
+    cmake_parse_arguments(__module "UNICODE;ANYHOST;HOSTBOUND" "IMAGEBASE;KMDF_VERSION;KMDF_MINIMUM_VERSION;SUBSYSTEM_VERSION" "ENTRYPOINT" ${ARGN})
 
     if(__module_UNPARSED_ARGUMENTS)
         message(STATUS "set_module_type : unparsed arguments ${__module_UNPARSED_ARGUMENTS}, module : ${MODULE}")
@@ -642,11 +642,11 @@ function(set_module_type MODULE TYPE)
 
     # Set subsystem.
     if(TYPE IN_LIST NATIVE_MODULE_TYPES)
-        set_subsystem(${MODULE} native)
+        set_subsystem(${MODULE} native "${__module_SUBSYSTEM_VERSION}")
     elseif(${TYPE} STREQUAL win32cui)
-        set_subsystem(${MODULE} console)
+        set_subsystem(${MODULE} console "${__module_SUBSYSTEM_VERSION}")
     else()
-        set_subsystem(${MODULE} windows)
+        set_subsystem(${MODULE} windows "${__module_SUBSYSTEM_VERSION}")
     endif()
 
     # Set unicode definitions
@@ -874,6 +874,7 @@ endfunction()
 function(export_sdk_libraries _target _directory)
     cmake_parse_arguments(_export "" "FROM" "LIBRARIES;FILES;DEPENDS" ${ARGN})
     set(_commands)
+    set(_inputs ${_export_FILES} ${_export_DEPENDS})
     foreach(_file IN LISTS _export_FILES)
         get_filename_component(_name "${_file}" NAME)
         list(APPEND _commands
@@ -886,16 +887,30 @@ function(export_sdk_libraries _target _directory)
             set(_source "${_export_FROM}/$<PATH:RELATIVE_PATH,$<TARGET_FILE:${_library}>,${REACTOS_BINARY_DIR}>")
         endif()
         set(_archive "${_directory}/$<TARGET_FILE_NAME:${_library}>")
+        list(APPEND _inputs ${_library} "${_source}")
         list(APPEND _commands
             COMMAND ${CMAKE_COMMAND} -E rm -f "${_archive}"
             COMMAND ${CMAKE_AR} qcL "${_archive}" "${_source}")
     endforeach()
-    add_custom_target(${_target}
+    if(_export_FROM OR _export_FILES)
+        # FIXME: files of a nested build tree have no rule here, so their export reruns on every build
+        add_custom_target(${_target}
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${_directory}"
+            ${_commands}
+            DEPENDS ${_export_DEPENDS}
+            COMMENT "Exporting SDK libraries to ${_directory}"
+            VERBATIM)
+        return()
+    endif()
+    set(_stamp "${CMAKE_CURRENT_BINARY_DIR}/${_target}.stamp")
+    add_custom_command(OUTPUT "${_stamp}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${_directory}"
         ${_commands}
-        DEPENDS ${_export_DEPENDS}
+        COMMAND ${CMAKE_COMMAND} -E touch "${_stamp}"
+        DEPENDS ${_inputs}
         COMMENT "Exporting SDK libraries to ${_directory}"
         VERBATIM)
+    add_custom_target(${_target} DEPENDS "${_stamp}")
 endfunction()
 
 # Wine marks a small number of sources with `#pragma makedep arm64ec_x64`.
@@ -1059,7 +1074,8 @@ function(create_registry_hives)
     file(WRITE ${CMAKE_BINARY_DIR}/boot/bootdata/registry_optional.txt "${_optional_inf_list}")
 
     add_custom_command(
-        OUTPUT ${_registry_inf} ${_registry_inf}.always
+        OUTPUT ${_registry_inf}.always
+        BYPRODUCTS ${_registry_inf}
         COMMAND ${CMAKE_COMMAND} -DMODE=binary
             -DBASE=${_registry_base_inf}
             -DOPTIONAL=${CMAKE_BINARY_DIR}/boot/bootdata/registry_optional.txt
@@ -1070,7 +1086,7 @@ function(create_registry_hives)
     set_source_files_properties(${_registry_inf}.always PROPERTIES SYMBOLIC TRUE)
 
     # Add registry.inf to bootcd
-    add_custom_target(registry_inf DEPENDS ${_registry_inf})
+    add_custom_target(registry_inf DEPENDS ${_registry_inf} ${_registry_inf}.always)
     add_cd_file(TARGET registry_inf
                 FILE ${_registry_inf}
                 DESTINATION reactos
@@ -1119,16 +1135,8 @@ function(create_registry_hives)
         ${_registry_inf}
         ${CMAKE_SOURCE_DIR}/image/data/livecd.inf
         ${CMAKE_SOURCE_DIR}/image/data/caroots.inf)
-    if(REACTOS_USE_XPDM AND (SARCH STREQUAL "xbox"))
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_xbox.inf)
-    elseif(REACTOS_USE_XPDM AND (SARCH STREQUAL "pc98"))
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_pc98.inf)
-    else()
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
-    endif()
+    list(APPEND _livecd_inf_files
+        ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
     foreach(_livecd_extra_registry_inf IN LISTS LIVECD_EXTRA_REGISTRY_INF)
         if(_livecd_extra_registry_inf STREQUAL "")
             continue()
@@ -1178,16 +1186,8 @@ function(create_registry_hives)
         ${CMAKE_SOURCE_DIR}/image/data/caroots.inf)
     list(APPEND _preinstall_inf_files
         ${CMAKE_SOURCE_DIR}/image/data/app_launcher.inf)
-    if(REACTOS_USE_XPDM AND (SARCH STREQUAL "xbox"))
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_xbox.inf)
-    elseif(REACTOS_USE_XPDM AND (SARCH STREQUAL "pc98"))
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_pc98.inf)
-    else()
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
-    endif()
+    list(APPEND _preinstall_inf_files
+        ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
     list(APPEND _preinstall_inf_files ${_comreg_inf})
     if(ENABLE_WOW64)
         list(APPEND _preinstall_inf_files ${CMAKE_SOURCE_DIR}/image/data/hivewow64_live.inf)
@@ -1223,7 +1223,7 @@ function(create_registry_hives)
 
     # BCD hive (for EFI-compatible platforms)
     get_property(_bootloader_uefi GLOBAL PROPERTY BOOTLOADER_UEFI)
-    if(NOT _bootloader_uefi AND (NOT ARCH STREQUAL "i386" OR NOT (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox")))
+    if(NOT _bootloader_uefi)
         add_custom_command(
             OUTPUT ${CMAKE_BINARY_DIR}/boot/bootdata/BCD
             COMMAND native-mkhive -h:BCD -u -d:${CMAKE_BINARY_DIR}/boot/bootdata ${CMAKE_BINARY_DIR}/image/data/hivebcd_utf16.inf

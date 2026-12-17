@@ -2145,10 +2145,6 @@ NTSTATUS CMiniportDMusUARTStream::PutMessageLocked(PDMUS_KERNEL_EVENT pDMKEvt)
 
             // m_DpcSpinLock already held
         }
-        if (!m_TimerQueued)
-        {
-            (void) ConsumeEvents();
-        }
     }
     else    //  capture
     {

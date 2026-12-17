@@ -73,7 +73,9 @@ PoolTagFind(
         PPOOL_TAG_ENTRY Overflow = &Table->Entry[POOL_TAG_TABLE_ENTRIES - 1];
 
         return (Insert || POOL_ATOMIC_READ32(&Overflow->Allocations[0]) != 0 ||
-                POOL_ATOMIC_READ32(&Overflow->Allocations[1]) != 0) ? Overflow : NULL;
+                POOL_ATOMIC_READ32(&Overflow->Allocations[1]) != 0 ||
+                POOL_ATOMIC_READ32(&Overflow->Frees[0]) != 0 ||
+                POOL_ATOMIC_READ32(&Overflow->Frees[1]) != 0) ? Overflow : NULL;
     }
 
     for (Probe = 0; Probe < POOL_TAG_TABLE_ENTRIES - 1; Probe++)

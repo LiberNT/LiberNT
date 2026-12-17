@@ -1758,7 +1758,8 @@ OHCI_AbortTransfer(IN PVOID ohciExtension,
             LastTD = TD;
         }
 
-        for (; TD->OhciTransfer == OhciTransfer; TD = TD->NextTDVa)
+        /* Without a TD there is nothing left to take off the endpoint */
+        for (; TD && TD->OhciTransfer == OhciTransfer; TD = TD->NextTDVa)
         {
             if (TD == OhciEndpoint->HcdTailP)
                 break;
@@ -1769,7 +1770,7 @@ OHCI_AbortTransfer(IN PVOID ohciExtension,
                 OHCI_ProcessDoneTD(OhciExtension, TD, FALSE);
         }
 
-        if (LastTD)
+        if (TD && LastTD)
         {
             LastTD->OhciTransfer->NextTD = TD;
             LastTD->NextTDVa = TD;
@@ -1998,8 +1999,8 @@ OHCI_PollAsyncEndpoint(IN POHCI_EXTENSION OhciExtension,
 
                             do
                             {
-                                transfer = transfer->NextTD->OhciTransfer;
                                 NextTD = transfer->NextTD;
+                                transfer = NextTD->OhciTransfer;
                             }
                             while (transfer && TransferNumber ==
                                    transfer->TransferParameters->TransferCounter);

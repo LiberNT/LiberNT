@@ -1,107 +1,82 @@
-/* Copyright (C) 1995 DJ Delorie, see COPYING.DJ for details */
 /*
- * hypot() function for DJGPP.
- *
- * hypot() computes sqrt(x^2 + y^2).  The problem with the obvious
- * naive implementation is that it might fail for very large or
- * very small arguments.  For instance, for large x or y the result
- * might overflow even if the value of the function should not,
- * because squaring a large number might trigger an overflow.  For
- * very small numbers, their square might underflow and will be
- * silently replaced by zero; this won't cause an exception, but might
- * have an adverse effect on the accuracy of the result.
- *
- * This implementation tries to avoid the above pitfals, without
- * inflicting too much of a performance hit.
- *
+ * PROJECT:     LiberNT CRT library
+ * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * PURPOSE:     Portable implementation of _hypot()
+ * COPYRIGHT:   Imported from musl libc
+ *              https://git.musl-libc.org/cgit/musl/tree/src/math/hypot.c
+ *              See https://git.musl-libc.org/cgit/musl/tree/COPYRIGHT
  */
+
 #include <precomp.h>
+#include <errno.h>
+#include <float.h>
+#include <math.h>
+#include <stdint.h>
+
+double __cdecl __acrt_report_math_error(int type, char const* name, double arg1, double arg2, double retval, int error);
 
 #if (_MSC_VER >= 1920)
 #pragma function(_hypot)
 #endif
 
-/* Approximate square roots of DBL_MAX and DBL_MIN.  Numbers
-   between these two shouldn't neither overflow nor underflow
-   when squared.  */
-#define __SQRT_DBL_MAX 1.3e+154
-#define __SQRT_DBL_MIN 2.3e-162
+#if defined(__FLT_EVAL_METHOD__) && (__FLT_EVAL_METHOD__ == 2) && (LDBL_MANT_DIG == 64)
+#define SPLIT (0x1p32 + 1)
+#else
+#define SPLIT (0x1p27 + 1)
+#endif
 
-/*
- * @implemented
- */
+static void sq(double_t *hi, double_t *lo, double x)
+{
+    double_t xh, xl, xc;
+
+    xc = (double_t)x * SPLIT;
+    xh = x - xc + xc;
+    xl = x - xh;
+    *hi = (double_t)x * x;
+    *lo = xh * xh - *hi + 2 * xh * xl + xl * xl;
+}
+
 double
 _hypot(double x, double y)
 {
-  double abig = fabs(x), asmall = fabs(y);
-  double ratio;
+    union { double f; uint64_t i; } ux = { x }, uy = { y }, ut;
+    int ex, ey;
+    double_t hx, lx, hy, ly, z;
+    double result, argx = x, argy = y;
 
-  if (isnan(x) || isnan(y))
-    return x + y;
-  if (isinf(x) || isinf(y))
-    return INFINITY;
-
-  /* Make abig = max(|x|, |y|), asmall = min(|x|, |y|).  */
-  if (abig < asmall)
-    {
-      double temp = abig;
-
-      abig = asmall;
-      asmall = temp;
+    ux.i &= -1ULL >> 1;
+    uy.i &= -1ULL >> 1;
+    if (ux.i < uy.i) {
+        ut = ux;
+        ux = uy;
+        uy = ut;
     }
 
-  /* Trivial case.  */
-  if (asmall == 0.)
-    return abig;
+    ex = ux.i >> 52;
+    ey = uy.i >> 52;
+    x = ux.f;
+    y = uy.f;
+    if (ey == 0x7ff)
+        return y;
+    if (ex == 0x7ff || uy.i == 0)
+        return x;
+    if (ex - ey > 64)
+        return x + y;
 
-  /* Scale the numbers as much as possible by using its ratio.
-     For example, if both ABIG and ASMALL are VERY small, then
-     X^2 + Y^2 might be VERY inaccurate due to loss of
-     significant digits.  Dividing ASMALL by ABIG scales them
-     to a certain degree, so that accuracy is better.  */
-
-  if ((ratio = asmall / abig) > __SQRT_DBL_MIN && abig < __SQRT_DBL_MAX)
-    return abig * sqrt(1.0 + ratio*ratio);
-  else
-    {
-      /* Slower but safer algorithm due to Moler and Morrison.  Never
-         produces any intermediate result greater than roughly the
-         larger of X and Y.  Should converge to machine-precision
-         accuracy in 3 iterations.  */
-
-      double r = ratio*ratio, t, s, p = abig, q = asmall;
-
-      do {
-        t = 4. + r;
-        if (t == 4.)
-          break;
-        s = r / t;
-        p += 2. * s * p;
-        q *= s;
-        r = (q / p) * (q / p);
-      } while (1);
-
-      return p;
+    z = 1;
+    if (ex > 0x3ff + 510) {
+        z = 0x1p700;
+        x *= 0x1p-700;
+        y *= 0x1p-700;
+    } else if (ey < 0x3ff - 450) {
+        z = 0x1p-700;
+        x *= 0x1p700;
+        y *= 0x1p700;
     }
+    sq(&hx, &lx, x);
+    sq(&hy, &ly, y);
+    result = z * sqrt(ly + lx + hy + hx);
+    if (isinf(result))
+        return __acrt_report_math_error(_OVERFLOW, "_hypot", argx, argy, result, ERANGE);
+    return result;
 }
-
-#ifdef  TEST
-
-#include <msvcrt/stdio.h>
-
-int
-main(void)
-{
-  printf("hypot(3, 4) =\t\t\t %25.17e\n", _hypot(3., 4.));
-  printf("hypot(3*10^150, 4*10^150) =\t %25.17g\n", _hypot(3.e+150, 4.e+150));
-  printf("hypot(3*10^306, 4*10^306) =\t %25.17g\n", _hypot(3.e+306, 4.e+306));
-  printf("hypot(3*10^-320, 4*10^-320) =\t %25.17g\n",_hypot(3.e-320, 4.e-320));
-  printf("hypot(0.7*DBL_MAX, 0.7*DBL_MAX) =%25.17g\n",_hypot(0.7*DBL_MAX, 0.7*DBL_MAX));
-  printf("hypot(DBL_MAX, 1.0) =\t\t %25.17g\n", _hypot(DBL_MAX, 1.0));
-  printf("hypot(1.0, DBL_MAX) =\t\t %25.17g\n", _hypot(1.0, DBL_MAX));
-  printf("hypot(0.0, DBL_MAX) =\t\t %25.17g\n", _hypot(0.0, DBL_MAX));
-
-  return 0;
-}
-
-#endif

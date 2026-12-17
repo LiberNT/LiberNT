@@ -57,6 +57,7 @@ static NTSTATUS OpenUsersKey (PHANDLE KeyHandle);
 static NTSTATUS OpenCurrentConfigKey(PHANDLE KeyHandle);
 
 NTSTATUS WINAPI RemapPredefinedHandleInternal(HKEY hkey, HKEY override);
+NTSTATUS WINAPI DisablePredefinedHandleTableInternal(HKEY hkey);
 
 /* FUNCTIONS ****************************************************************/
 /* check if value type needs string conversion (Ansi<->Unicode) */
@@ -336,11 +337,14 @@ OpenCurrentConfigKey (PHANDLE KeyHandle)
 LONG WINAPI
 RegDisablePredefinedCache(VOID)
 {
+    NTSTATUS Status;
+
     RegInitialize(); /* HACK until delay-loading is implemented */
     RtlEnterCriticalSection(&HandleTableCS);
     DefaultHandleHKUDisabled = TRUE;
     RtlLeaveCriticalSection(&HandleTableCS);
-    return ERROR_SUCCESS;
+    Status = DisablePredefinedHandleTableInternal(HKEY_CURRENT_USER);
+    return RtlNtStatusToDosError(Status);
 }
 
 
@@ -352,11 +356,21 @@ RegDisablePredefinedCache(VOID)
 LONG WINAPI
 RegDisablePredefinedCacheEx(VOID)
 {
+    static const HKEY Keys[] = { HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKEY_USERS, HKEY_CURRENT_CONFIG };
+    NTSTATUS Status;
+    ULONG i;
+
     RegInitialize(); /* HACK until delay-loading is implemented */
     RtlEnterCriticalSection(&HandleTableCS);
     DefaultHandlesDisabled = TRUE;
     DefaultHandleHKUDisabled = TRUE;
     RtlLeaveCriticalSection(&HandleTableCS);
+    for (i = 0; i < ARRAYSIZE(Keys); i++)
+    {
+        Status = DisablePredefinedHandleTableInternal(Keys[i]);
+        if (!NT_SUCCESS(Status))
+            return RtlNtStatusToDosError(Status);
+    }
     return ERROR_SUCCESS;
 }
 
@@ -381,41 +395,44 @@ RegOverridePredefKey(IN HKEY hKey,
         !IsPredefKey(hNewHKey))
     {
         PHANDLE Handle;
-        ULONG Index;
-        NTSTATUS RemapStatus;
+        HANDLE OldKey = NULL, NewKey = NULL;
+        NTSTATUS Status;
 
-        RemapStatus = RemapPredefinedHandleInternal(hKey, hNewHKey);
-        if (!NT_SUCCESS(RemapStatus))
-            return RtlNtStatusToDosError(RemapStatus);
-
-        Index = GetPredefKeyIndex(hKey);
-        Handle = &DefaultHandleTable[Index];
-
-        if (hNewHKey == NULL)
+        if (hNewHKey != NULL)
         {
-            /* restore the default mapping */
-            NTSTATUS Status = OpenPredefinedKey(Index,
-                                                &hNewHKey);
+            Status = NtDuplicateObject(NtCurrentProcess(),
+                                       hNewHKey,
+                                       NtCurrentProcess(),
+                                       &NewKey,
+                                       0,
+                                       0,
+                                       DUPLICATE_SAME_ACCESS);
             if (!NT_SUCCESS(Status))
-            {
                 return RtlNtStatusToDosError(Status);
-            }
-
-            ASSERT(hNewHKey != NULL);
         }
+
+        Handle = &DefaultHandleTable[GetPredefKeyIndex(hKey)];
+
         RegInitialize(); /* HACK until delay-loading is implemented */
         RtlEnterCriticalSection(&HandleTableCS);
 
-        /* close the currently mapped handle if existing */
-        if (*Handle != NULL)
+        /* The last step that can fail; an empty slot is opened again on its next use */
+        Status = RemapPredefinedHandleInternal(hKey, hNewHKey);
+        if (NT_SUCCESS(Status))
         {
-            NtClose(*Handle);
+            OldKey = *Handle;
+            *Handle = NewKey;
+            NewKey = NULL;
         }
 
-        /* update the mapping */
-        *Handle = hNewHKey;
-
         RtlLeaveCriticalSection(&HandleTableCS);
+
+        if (OldKey != NULL)
+            NtClose(OldKey);
+        if (NewKey != NULL)
+            NtClose(NewKey);
+
+        ErrorCode = RtlNtStatusToDosError(Status);
     }
     else
         ErrorCode = ERROR_INVALID_HANDLE;

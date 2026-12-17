@@ -19,6 +19,8 @@ list(APPEND SOURCE
     reactos_capture_engine.h
     reactos_render_engine.c
     reactos_render_engine.h
+    reactos_software_volume.c
+    reactos_volume_notify.c
     libernt_wdmaud.c
     mmdevapi_private.h
     unixlib.h
@@ -41,7 +43,7 @@ if(WOW64_I386_RUNTIME)
     target_compile_definitions(mmdevapi PRIVATE WOW64_I386_RUNTIME)
 endif()
 target_link_libraries(mmdevapi uuid wine)
-add_importlibs(mmdevapi ole32 oleaut32 user32 advapi32 version setupapi msvcrt kernel32 ntdll)
+add_importlibs(mmdevapi ole32 oleaut32 user32 advapi32 version setupapi cfgmgr32 msvcrt kernel32 ntdll)
 add_delay_importlibs(mmdevapi winmm)
 add_dependencies(mmdevapi dxsdk)
 add_cd_file(TARGET mmdevapi DESTINATION reactos/system32 FOR all)

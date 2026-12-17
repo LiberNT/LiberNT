@@ -27,13 +27,15 @@ set(WOW64_I386_MODULES ${COMPAT_RUNTIME_MODULES}
     windows_applicationmodel
     windows_system_profile_systemid
     windows_web_http
-    winegstreamer
     winsqlite3
 )
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     list(REMOVE_ITEM WOW64_I386_MODULES winsqlite3)
 endif()
-set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} fusion fusion_1_1 fusion_2_0 msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90)
+if(ENABLE_LNTWEB)
+    list(APPEND WOW64_I386_MODULES lntweb)
+endif()
+set(WOW64_I386_AUXILIARY_MODULES ${COMPAT_RUNTIME_AUXILIARY_MODULES} msvcm80 msvcm90 msvcp80 msvcp90 msvcr80 msvcr90)
 set(WOW64_I386_ALIASES ${COMPAT_RUNTIME_ALIASES})
 
 set(WOW64_I386_EXECUTABLES
@@ -55,6 +57,7 @@ set(WOW64_I386_EXECUTABLES
     control
     cscript
     ctfmon
+    dfrgui
     diskpart
     dism
     dllhost
@@ -75,6 +78,7 @@ set(WOW64_I386_EXECUTABLES
     format
     fsutil
     ftp
+    getmac
     glgears
     glmark2
     glmark2_runner
@@ -136,10 +140,15 @@ set(WOW64_I386_EXECUTABLES
 if(ENABLE_ROSTESTS)
     list(APPEND WOW64_I386_EXECUTABLES
         cmd_apitest
+        ieframe_apitest
         kmtwow64
+        ntdll_apitest
         user32_winetest
         win32u_apitest
         win32u_winetest)
+    if(ENABLE_LNTWEB)
+        list(APPEND WOW64_I386_EXECUTABLES mshtml_apitest mshtml_winetest)
+    endif()
 endif()
 
 if(ENABLE_ROSTESTS OR ENABLE_APPSMOKE_TESTS)

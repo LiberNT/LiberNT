@@ -552,6 +552,7 @@ FDO_CreateChildPdo(
         PDODeviceExtension->ConfigurationHandle = FDODeviceExtension->ConfigurationHandle;
         PDODeviceExtension->ConfigurationDescriptor = FDODeviceExtension->ConfigurationDescriptor;
         PDODeviceExtension->Present = TRUE;
+        KeInitializeSpinLock(&PDODeviceExtension->PowerLock);
         RtlCopyMemory(&PDODeviceExtension->Capabilities, &FDODeviceExtension->Capabilities, sizeof(DEVICE_CAPABILITIES));
         PDODeviceExtension->Capabilities.Removable = FALSE;
         PDODeviceExtension->Capabilities.UniqueID = FALSE;
@@ -997,8 +998,6 @@ FDO_HandleResetCyclePort(
         {
             KeReleaseSpinLockFromDpcLevel(&FDODeviceExtension->Lock);
             IoReleaseCancelSpinLock(CancelIrql);
-            Irp->IoStatus.Status = STATUS_CANCELLED;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
             return STATUS_CANCELLED;
         }
 

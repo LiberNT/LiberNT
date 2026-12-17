@@ -200,6 +200,19 @@ typedef struct _FADT
 } FADT;
 typedef FADT *PFADT;
 
+/* FADT boot_arch (IA-PC boot architecture) flags */
+#define CMOS_RTC_NOT_PRESENT 0x20
+
+typedef struct _HPET_DESCRIPTION_TABLE
+{
+    DESCRIPTION_HEADER Header;
+    ULONG EventTimerBlockId;
+    GEN_ADDR Address;
+    UCHAR HpetNumber;
+    USHORT MinimumPeriodicTickCount;
+    UCHAR PageProtection;
+} HPET_DESCRIPTION_TABLE, *PHPET_DESCRIPTION_TABLE;
+
 typedef struct _DSDT
 {
     DESCRIPTION_HEADER Header;

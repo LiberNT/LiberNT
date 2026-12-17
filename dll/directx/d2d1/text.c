@@ -237,6 +237,8 @@ static HRESULT d2d_device_context_get_glyph_run_analysis(struct d2d_device_conte
 #define D2D_GLYPH_PAD 3
 #define D2D_GLYPH_ENTRIES 2048
 #define D2D_GLYPH_KEY_MAX 8192
+#define D2D_GLYPH_ATLAS_SIZE 2048
+#define D2D_GLYPH_ATLAS_MIN_HEIGHT 128
 
 struct d2d_glyph_entry
 {
@@ -253,6 +255,7 @@ struct d2d_glyph_atlas
     ID2D1Bitmap *bitmap;
     ID2D1BitmapBrush *brush;
     float dpi_x, dpi_y;
+    BOOL cleartype;
     UINT32 width, height, shelf_x, shelf_y, shelf_h, count;
     struct d2d_glyph_entry entries[D2D_GLYPH_ENTRIES];
 };
@@ -291,13 +294,58 @@ void d2d_glyph_atlas_destroy(struct d2d_glyph_atlas *atlas)
     free(atlas);
 }
 
+static HRESULT d2d_glyph_atlas_create_bitmap(struct d2d_device_context *context, const struct d2d_glyph_atlas *atlas,
+        UINT32 height, ID2D1Bitmap **bitmap)
+{
+    D2D1_BITMAP_PROPERTIES bitmap_desc;
+    D2D1_SIZE_U size;
+
+    assert(height >= D2D_GLYPH_ATLAS_MIN_HEIGHT && height <= D2D_GLYPH_ATLAS_SIZE);
+
+    size.width = atlas->width;
+    size.height = height;
+    bitmap_desc.pixelFormat.format = DXGI_FORMAT_A8_UNORM;
+    bitmap_desc.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
+    bitmap_desc.dpiX = atlas->dpi_x * (atlas->cleartype ? 3.0f : 1.0f);
+    bitmap_desc.dpiY = atlas->dpi_y;
+    return d2d_device_context_CreateBitmap(&context->ID2D1DeviceContext6_iface, size, NULL, 0, &bitmap_desc, bitmap);
+}
+
+static BOOL d2d_glyph_atlas_grow(struct d2d_device_context *context, struct d2d_glyph_atlas *atlas, UINT32 needed)
+{
+    UINT32 height = atlas->height;
+    D2D1_RECT_U used;
+    ID2D1Bitmap *bitmap;
+
+    assert(needed > atlas->height);
+
+    while (height < needed && height < D2D_GLYPH_ATLAS_SIZE)
+        height *= 2;
+    if (height < needed)
+        return FALSE;
+
+    if (FAILED(d2d_glyph_atlas_create_bitmap(context, atlas, height, &bitmap)))
+        return FALSE;
+
+    used.left = 0;
+    used.top = 0;
+    used.right = atlas->width;
+    used.bottom = min(atlas->shelf_y + atlas->shelf_h, atlas->height);
+    if (used.bottom)
+        ID2D1Bitmap_CopyFromBitmap(bitmap, NULL, atlas->bitmap, &used);
+
+    ID2D1BitmapBrush_SetBitmap(atlas->brush, bitmap);
+    ID2D1Bitmap_Release(atlas->bitmap);
+    atlas->bitmap = bitmap;
+    atlas->height = height;
+    return TRUE;
+}
+
 static struct d2d_glyph_atlas *d2d_device_context_get_glyph_atlas(struct d2d_device_context *context,
         BOOL cleartype)
 {
     struct d2d_glyph_atlas *atlas = context->glyph_atlas[cleartype];
-    D2D1_BITMAP_PROPERTIES bitmap_desc;
     D2D1_BRUSH_PROPERTIES brush_desc;
-    D2D1_SIZE_U size;
 
     if (atlas && atlas->dpi_x == context->desc.dpiX && atlas->dpi_y == context->desc.dpiY)
         return atlas;
@@ -309,18 +357,12 @@ static struct d2d_glyph_atlas *d2d_device_context_get_glyph_atlas(struct d2d_dev
 
     atlas->dpi_x = context->desc.dpiX;
     atlas->dpi_y = context->desc.dpiY;
-    atlas->width = cleartype ? 3 * 2048 : 2048;
-    atlas->height = 2048;
-    size.width = atlas->width;
-    size.height = atlas->height;
-    bitmap_desc.pixelFormat.format = DXGI_FORMAT_A8_UNORM;
-    bitmap_desc.pixelFormat.alphaMode = D2D1_ALPHA_MODE_PREMULTIPLIED;
-    bitmap_desc.dpiX = context->desc.dpiX * (cleartype ? 3.0f : 1.0f);
-    bitmap_desc.dpiY = context->desc.dpiY;
+    atlas->cleartype = cleartype;
+    atlas->width = cleartype ? 3 * D2D_GLYPH_ATLAS_SIZE : D2D_GLYPH_ATLAS_SIZE;
+    atlas->height = D2D_GLYPH_ATLAS_MIN_HEIGHT;
     brush_desc.opacity = 1.0f;
     brush_desc.transform = identity;
-    if (FAILED(d2d_device_context_CreateBitmap(&context->ID2D1DeviceContext6_iface,
-            size, NULL, 0, &bitmap_desc, &atlas->bitmap))
+    if (FAILED(d2d_glyph_atlas_create_bitmap(context, atlas, atlas->height, &atlas->bitmap))
             || FAILED(d2d_device_context_CreateBitmapBrush(&context->ID2D1DeviceContext6_iface,
             atlas->bitmap, NULL, &brush_desc, &atlas->brush)))
     {
@@ -332,11 +374,11 @@ static struct d2d_glyph_atlas *d2d_device_context_get_glyph_atlas(struct d2d_dev
     return atlas;
 }
 
-static BOOL d2d_glyph_atlas_alloc(struct d2d_glyph_atlas *atlas, UINT32 width, UINT32 height,
-        UINT32 *x, UINT32 *y)
+static BOOL d2d_glyph_atlas_alloc(struct d2d_device_context *context, struct d2d_glyph_atlas *atlas,
+        UINT32 width, UINT32 height, UINT32 *x, UINT32 *y)
 {
     width = (width + 2) / 3 * 3;
-    if (width > atlas->width || height > atlas->height)
+    if (width > atlas->width || height > D2D_GLYPH_ATLAS_SIZE)
         return FALSE;
 
     if (atlas->shelf_x + width > atlas->width)
@@ -344,8 +386,9 @@ static BOOL d2d_glyph_atlas_alloc(struct d2d_glyph_atlas *atlas, UINT32 width, U
         atlas->shelf_y += atlas->shelf_h;
         atlas->shelf_x = atlas->shelf_h = 0;
     }
-    if (atlas->shelf_y + height > atlas->height)
+    if (atlas->shelf_y + height > atlas->height && !d2d_glyph_atlas_grow(context, atlas, atlas->shelf_y + height))
         return FALSE;
+    assert(atlas->shelf_y + height <= atlas->height);
 
     *x = atlas->shelf_x;
     *y = atlas->shelf_y;
@@ -477,10 +520,10 @@ static BOOL d2d_device_context_draw_glyph_run_cached(struct d2d_device_context *
         }
         IDWriteGlyphRunAnalysis_Release(analysis);
 
-        if (!d2d_glyph_atlas_alloc(atlas, pw, ph, &x, &y))
+        if (!d2d_glyph_atlas_alloc(context, atlas, pw, ph, &x, &y))
         {
             d2d_glyph_atlas_clear(atlas);
-            if (!d2d_glyph_atlas_alloc(atlas, pw, ph, &x, &y))
+            if (!d2d_glyph_atlas_alloc(context, atlas, pw, ph, &x, &y))
             {
                 free(alpha);
                 free(padded);
@@ -491,7 +534,7 @@ static BOOL d2d_device_context_draw_glyph_run_cached(struct d2d_device_context *
         if (atlas->count >= D2D_GLYPH_ENTRIES * 3 / 4)
         {
             d2d_glyph_atlas_clear(atlas);
-            d2d_glyph_atlas_alloc(atlas, pw, ph, &x, &y);
+            d2d_glyph_atlas_alloc(context, atlas, pw, ph, &x, &y);
             slot = hash % D2D_GLYPH_ENTRIES;
         }
         while (atlas->entries[slot].key)

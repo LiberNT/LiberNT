@@ -195,6 +195,26 @@ typedef enum _SOFTGPU_GPUVA_ACCESS
 
 #define SOFTGPU_SUBMIT_RING_SIZE 1024
 
+#define SOFTGPU_APERTURE_BASE    0xC0000000UL
+
+typedef struct _SOFTGPU_APERTURE_RANGE
+{
+    LIST_ENTRY Link;
+    ULONGLONG  Address;
+    SIZE_T     Size;
+    PUCHAR     SystemVa;
+    LONG       References;
+    KEVENT     ZeroEvent;
+} SOFTGPU_APERTURE_RANGE, *PSOFTGPU_APERTURE_RANGE;
+
+/* CPU access to a run of segment addresses, held from acquire to release. */
+typedef struct _SOFTGPU_SEGMENT_VIEW
+{
+    PUCHAR                  Base;
+    SIZE_T                  Size;
+    PSOFTGPU_APERTURE_RANGE Range;
+} SOFTGPU_SEGMENT_VIEW, *PSOFTGPU_SEGMENT_VIEW;
+
 typedef struct _SOFTGPU_SUBMIT
 {
     PHYSICAL_ADDRESS DmaPhys;
@@ -260,9 +280,10 @@ typedef struct _SOFTGPU_DEVICE
      */
     PDEVICE_OBJECT      PhysicalDeviceObject;
 
-    /* Number of VidPN sources / child devices (both 1 for softgpu) */
+    /* Number of VidPN sources / child devices (both 1 for softgpu, 0 for BasicRender) */
     ULONG               NumSources;
     ULONG               NumChildren;
+    BOOLEAN             RenderOnly;
 
     /*
      * Mode-sized write-combined contiguous framebuffer segment.
@@ -273,6 +294,10 @@ typedef struct _SOFTGPU_DEVICE
     PHYSICAL_ADDRESS    FrameBufferPhys;
     SIZE_T              FrameBufferSize;
     MEMORY_CACHING_TYPE FrameBufferCacheType;
+    /* Render-only adapters: the aperture segment and the system pages mapped into it. */
+    SIZE_T              ApertureSize;
+    KSPIN_LOCK          ApertureLock;
+    LIST_ENTRY          ApertureRanges;
     /* Optional platform-owned segment for constrained DMA workspaces. */
     PHYSICAL_ADDRESS    DmaWorkspacePhysical;
     SIZE_T              DmaWorkspaceSize;
@@ -284,6 +309,8 @@ typedef struct _SOFTGPU_DEVICE
      * display-engine register capable of flipping the firmware GOP base.
      */
     PVOID               Scanout;
+    /* The real scanout while the display is off and Scanout is a copy in memory */
+    PVOID               BlankedScanout;
     PHYSICAL_ADDRESS    ScanoutPhys;
     SIZE_T              ScanoutSize;
     ULONG               ScanoutPitch;
@@ -308,6 +335,8 @@ typedef struct _SOFTGPU_DEVICE
     BOOLEAN             ScanoutVisible;
     BOOLEAN             TimingActive;
     volatile LONG       ScanoutVBlankAvailable;
+    /* Pinned path rotation; written with ScanoutMutex and ScanoutLock held. */
+    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION ScanoutRotation;
 
     /*
      * A hardware platform may point its display engine directly at the
@@ -342,6 +371,8 @@ typedef struct _SOFTGPU_DEVICE
     BOOLEAN             PointerBackingValid;
     LONG                PointerOriginX;
     LONG                PointerOriginY;
+    /* ScanoutRotation as the pointer plane applies it; written under PointerLock. */
+    D3DKMDT_VIDPN_PRESENT_PATH_ROTATION PointerRotation;
 
     /* Optional ReactOS full-WDDM shadow-present interface. */
     KSPIN_LOCK          ShadowPresentInterfaceLock;
@@ -369,6 +400,7 @@ typedef struct _SOFTGPU_DEVICE
      * StopDevice with four gates to close instead of one.
      */
     KSPIN_LOCK          FenceLock;
+    LIST_ENTRY          ProcessListHead;
     volatile LONG       Stopped;
     volatile LONG       Resetting;
 
@@ -425,6 +457,7 @@ typedef struct _SOFTGPU_PLATFORM_CONFIG
     PSOFTGPU_PLATFORM_SET_MODE SetMode;
     UCHAR               Edid[SOFTGPU_EDID_SIZE];
     ULONG               EdidLength;
+    BOOLEAN             RenderOnly;
 } SOFTGPU_PLATFORM_CONFIG, *PSOFTGPU_PLATFORM_CONFIG;
 
 /*
@@ -509,6 +542,11 @@ NTSTATUS
 SoftGpuPlatformSetDisplayPower(
     _Inout_ PSOFTGPU_DEVICE Device,
     _In_ BOOLEAN On);
+
+NTSTATUS
+SoftGpuScanoutSetBlank(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ BOOLEAN Blank);
 
 #if defined(SOFTGPU_PLATFORM_DRIVER_ENTRY)
 VOID
@@ -738,6 +776,7 @@ typedef struct _SOFTGPU_PROCESS
     ULONG               Magic;        /* must equal SOFTGPU_PROCESS_MAGIC   */
     HANDLE              hDxgkProcess; /* opaque dxgkrnl process handle (in) */
     PSOFTGPU_DEVICE     Adapter;
+    LIST_ENTRY          ListEntry;
     /*
      * Non-MultiEngineAware SubmitCommand receives hDevice rather than
      * hContext. All devices and contexts in one process use this same GPUVA
@@ -1041,6 +1080,20 @@ SoftGpuDdiPresent(
     _In_    PVOID            hContext,
     _Inout_ DXGKARG_PRESENT *pPresent);
 
+VOID
+SoftGpuDiscardLocalPageTables(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG RootPhysical,
+    _In_ ULONG RootEntryCount);
+
+BOOLEAN
+SoftGpuPageTableAddressToPhysical(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONG SegmentId,
+    _In_ ULONGLONG Address,
+    _In_ ULONGLONG Length,
+    _Out_ PULONGLONG PhysicalAddress);
+
 BOOLEAN
 SoftGpuValidateGpuVaRange(
     _In_ struct _SOFTGPU_DEVICE *Device,
@@ -1049,6 +1102,14 @@ SoftGpuValidateGpuVaRange(
     _In_ ULONGLONG Va,
     _In_ ULONGLONG SizeInBytes,
     _In_ SOFTGPU_GPUVA_ACCESS Access);
+
+SIZE_T
+SoftGpuSegmentSize(
+    _In_ PSOFTGPU_DEVICE Device);
+
+VOID
+SoftGpuReleaseApertureRanges(
+    _Inout_ PSOFTGPU_DEVICE Device);
 
 NTSTATUS
 APIENTRY

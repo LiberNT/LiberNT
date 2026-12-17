@@ -12,28 +12,107 @@
 #define NDEBUG
 #include <debug.h>
 
+static
+PPDEVOBJ
+IntPrinterBeginCall(
+    _In_ HDC hdc,
+    _Out_ PSURFACE *ppsurf)
+{
+    PDC pdc;
+    PPDEVOBJ ppdev;
+    PSURFACE psurf;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    *ppsurf = NULL;
+
+    pdc = DC_LockDc(hdc);
+    if (!pdc)
+    {
+        EngSetLastError(ERROR_INVALID_HANDLE);
+        return NULL;
+    }
+
+    ppdev = pdc->ppdev;
+    psurf = pdc->dclevel.pSurface;
+    if (!ppdev || !(ppdev->flFlags & PDEV_PRINTER) || pdc->dctype != DCTYPE_DIRECT || !psurf)
+    {
+        DC_UnlockDc(pdc);
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    ASSERT(psurf == ppdev->pSurface);
+    PDEVOBJ_vReference(ppdev);
+    SURFACE_ShareLockByPointer(psurf);
+    DC_UnlockDc(pdc);
+
+    *ppsurf = psurf;
+    return ppdev;
+}
+
+static
+VOID
+IntPrinterEndCall(
+    _In_ PPDEVOBJ ppdev,
+    _In_ PSURFACE psurf)
+{
+    SURFACE_ShareUnlockSurface(psurf);
+    PDEVOBJ_vRelease(ppdev);
+}
+
+static
+INT
+IntPrinterEndDoc(
+    _In_ HDC hdc,
+    _In_ FLONG fl)
+{
+    PPDEVOBJ ppdev;
+    PSURFACE psurf;
+    BOOL bRet = TRUE;
+
+    ppdev = IntPrinterBeginCall(hdc, &psurf);
+    if (!ppdev)
+        return 0;
+
+    if (ppdev->pfn.EndDoc)
+        bRet = ppdev->pfn.EndDoc(&psurf->SurfObj, fl);
+
+    IntPrinterEndCall(ppdev, psurf);
+    return bRet;
+}
+
 INT
 APIENTRY
 NtGdiAbortDoc(HDC  hDC)
 {
-  UNIMPLEMENTED;
-  return 0;
+    return IntPrinterEndDoc(hDC, ED_ABORTDOC);
 }
 
 INT
 APIENTRY
 NtGdiEndDoc(HDC  hDC)
 {
-  UNIMPLEMENTED;
-  return 0;
+    return IntPrinterEndDoc(hDC, 0);
 }
 
 INT
 APIENTRY
 NtGdiEndPage(HDC  hDC)
 {
-  UNIMPLEMENTED;
-  return 0;
+    PPDEVOBJ ppdev;
+    PSURFACE psurf;
+    BOOL bRet = TRUE;
+
+    ppdev = IntPrinterBeginCall(hDC, &psurf);
+    if (!ppdev)
+        return 0;
+
+    if (ppdev->pfn.SendPage)
+        bRet = ppdev->pfn.SendPage(&psurf->SurfObj);
+
+    IntPrinterEndCall(ppdev, psurf);
+    return bRet;
 }
 
 INT
@@ -93,7 +172,7 @@ NtGdiExtEscape(
    NTSTATUS Status = STATUS_SUCCESS;
    INT      Result = -1;
    PPDEVOBJ ppdev;
-   PSURFACE psurf;
+   PSURFACE psurf, psurfDevice;
 
    /* These escapes mutate compositor/display ownership state and are an
     * internal win32k -> CDD channel. Letting an arbitrary ExtEscape caller
@@ -279,9 +358,18 @@ NtGdiExtEscape(
       goto Exit;
    }
 
+   /* The bitmap of a memory DC or of a composed window is not the driver's, so the driver gets its own surface */
+   psurfDevice = psurf->SurfObj.dhpdev == ppdev->dhpdev ? psurf : ppdev->pSurface;
+   if (psurfDevice == NULL)
+   {
+      Result = 0;
+      goto Exit;
+   }
+   ASSERT(psurfDevice->SurfObj.dhpdev == ppdev->dhpdev);
+
    /* Finally call the driver */
    Result = ppdev->DriverFunctions.Escape(
-         &psurf->SurfObj,
+         &psurfDevice->SurfObj,
          Escape,
          InSize,
          SafeInData,
@@ -334,15 +422,82 @@ NtGdiStartDoc(
     OUT BOOL *pbBanding,
     IN INT iJob)
 {
-  UNIMPLEMENTED;
-  return 0;
+    WCHAR awcDocName[MAX_PATH];
+    PCWSTR pwszUserDocName = NULL;
+    PPDEVOBJ ppdev;
+    PSURFACE psurf;
+    BOOL bRet = TRUE;
+    ULONG i;
+
+    awcDocName[0] = UNICODE_NULL;
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(pbBanding, sizeof(BOOL), 1);
+        if (pdi)
+        {
+            ProbeForRead(pdi, sizeof(DOCINFOW), 1);
+            pwszUserDocName = pdi->lpszDocName;
+        }
+
+        if (pwszUserDocName)
+        {
+            ProbeForRead(pwszUserDocName, (MAX_PATH - 1) * sizeof(WCHAR), sizeof(WCHAR));
+            for (i = 0; i < MAX_PATH - 1 && pwszUserDocName[i]; i++)
+                awcDocName[i] = pwszUserDocName[i];
+            awcDocName[i] = UNICODE_NULL;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        SetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return 0);
+    }
+    _SEH2_END;
+
+    ppdev = IntPrinterBeginCall(hdc, &psurf);
+    if (!ppdev)
+        return 0;
+
+    if (ppdev->pfn.StartDoc)
+        bRet = ppdev->pfn.StartDoc(&psurf->SurfObj, pwszUserDocName ? awcDocName : NULL, (DWORD)iJob);
+
+    IntPrinterEndCall(ppdev, psurf);
+
+    if (!bRet)
+        return 0;
+
+    _SEH2_TRY
+    {
+        /* TODO: banding through DrvStartBanding/DrvNextBand */
+        *pbBanding = FALSE;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        SetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return 0);
+    }
+    _SEH2_END;
+
+    return 1;
 }
 
 INT
 APIENTRY
 NtGdiStartPage(HDC  hDC)
 {
-  UNIMPLEMENTED;
-  return 0;
+    PPDEVOBJ ppdev;
+    PSURFACE psurf;
+    BOOL bRet = TRUE;
+
+    ppdev = IntPrinterBeginCall(hDC, &psurf);
+    if (!ppdev)
+        return 0;
+
+    if (ppdev->pfn.StartPage)
+        bRet = ppdev->pfn.StartPage(&psurf->SurfObj);
+
+    IntPrinterEndCall(ppdev, psurf);
+    return bRet;
 }
 /* EOF */

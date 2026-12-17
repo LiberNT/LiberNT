@@ -55,6 +55,11 @@ IopInitiatePnpIrp(
     NULL,
     &Event,
     IoStatusBlock);
+  if (!Irp)
+  {
+    ObDereferenceObject(TopDeviceObject);
+    return STATUS_INSUFFICIENT_RESOURCES;
+  }
 
   /* PNP IRPs are always initialized with a status code of
      STATUS_NOT_SUPPORTED */

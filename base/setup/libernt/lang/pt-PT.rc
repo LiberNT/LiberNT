@@ -255,6 +255,7 @@ BEGIN
     IDS_FORMAT_FAILED "A instalação não conseguiu formatar %s como %s.\n%s"
     IDS_CHECK_FAILED "A instalação encontrou erros em %s que não conseguiu reparar (estado 0x%08lx). A instalação continua."
     IDS_SETUPLIB_MISSING "A instalação não consegue carregar %s. Execute o libernt.exe a partir da pasta que contém a respetiva pasta system32 e o txtsetup.sif."
+    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
 END
 
 STRINGTABLE
@@ -266,6 +267,16 @@ BEGIN
     IDS_APPS_COL_NAME "Componente"
     IDS_APPS_COL_SOURCE "Transferido de"
     IDS_APPS_INSTALLED "%s (instalado)"
+    IDS_PKGQ_QUEUED "Waiting"
+    IDS_PKGQ_DOWNLOADING "Downloading"
+    IDS_PKGQ_PERCENT "Downloading %lu%%"
+    IDS_PKGQ_DOWNLOADED "Waiting to install"
+    IDS_PKGQ_INSTALLING "Installing..."
+    IDS_PKGQ_INSTALLED "Installed"
+    IDS_PKGQ_FAILED "Could not install"
+    IDS_PKGQ_CANCELLED "Skipped"
+    IDS_PKGQ_SUMMARY "%lu of %lu installed"
+    IDS_PKGQ_ACTIVE "%lu in progress"
     IDS_OOBE_FINISHTITLE "A preparar o LiberNT"
     IDS_OOBE_FINISHSUBTITLE "Pode demorar alguns minutos. Mantenha o computador ligado."
     IDS_OOBE_APPLY_REGION "A aplicar o idioma e o teclado..."
@@ -285,6 +296,14 @@ BEGIN
     IDS_OOBE_APPS_SPACE "Os componentes selecionados precisam de cerca de %lu MB. A unidade C: tem %I64u MB livres."
     IDS_OOBE_APPS_NOSPACE "Espaço livre insuficiente para os componentes selecionados"
     IDS_OOBE_APPS_NOSPACE_TEXT "Precisam de cerca de %lu MB e a unidade C: tem %I64u MB livres. Desmarque algumas caixas para continuar. Para os instalar mais tarde, expanda a unidade C: com lntexpandstorage na Linha de Comandos e depois execute %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_SOFTGPU "Os controladores gráficos por software não estão selecionados"
+    IDS_OOBE_NO_SOFTGPU_TEXT "Sem eles, os programas que usam Direct3D 12, Vulkan ou OpenGL moderno não funcionarão, a menos que este PC ou máquina virtual tenha o seu próprio controlador gráfico.\n\nPara os instalar mais tarde, execute %SystemRoot%\\system32\\oobe\\oobe.exe /components.\n\nContinuar sem eles?"
+    IDS_LICENSE_CAPTION "Termos de licenciamento"
+    IDS_LICENSE_INTRO "%s é instalado de acordo com os termos de licenciamento do fabricante. Leia-os antes de continuar."
+    IDS_LICENSE_CONFIRM "Tenho uma licença do Windows e aceito estes termos"
+    IDS_LICENSE_ACCEPT "Aceitar"
+    IDS_LICENSE_DECLINE "Recusar"
+    IDS_OOBE_APP_SUBSTITUTED "%s não foi instalado. Em vez disso, foi instalado %s."
 END
 
 /* Progress Strings */
@@ -319,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Concluído"
     IDS_REG_REGHIVEUPDATE "A atualizar as ramificações do registo"
     IDS_REG_IMPORTFILE "A importar %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "A atualizar as definições de ecrã do registo"
     IDS_REG_LOCALESETTINGSUPDATE "A atualizar as definições regionais"
     IDS_REG_ADDKBLAYOUTS "A adicionar esquemas de teclado"
     IDS_REG_KEYBOARDSETTINGSUPDATE "A atualizar as definições do esquema de teclado"

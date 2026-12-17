@@ -182,6 +182,18 @@ enum TXTVIEW {
     TXTVIEW_INACTIVE = -1
 };
 
+enum CHANGETYPE {
+    CN_GENERIC = 0,
+    CN_TEXTCHANGED = 1,
+    CN_NEWUNDO = 2,
+    CN_NEWREDO = 4
+};
+
+struct CHANGENOTIFY {
+    DWORD dwChangeType;
+    void *pvCookieData;
+};
+
 #define TXTBIT_RICHTEXT         0x000001
 #define TXTBIT_MULTILINE        0x000002
 #define TXTBIT_READONLY         0x000004

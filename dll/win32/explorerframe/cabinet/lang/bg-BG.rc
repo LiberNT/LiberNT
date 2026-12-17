@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Показване на „Бърз достъп“"
     IDS_CAB_TITLE "Файлов изследовател"
     IDS_CAB_TITLE_FORMAT "%s - Файлов изследовател"
+    IDS_CAB_HOME "Начало"
+    IDS_CAB_PINNED "Закачени"
+    IDS_CAB_LOCATION "Местоположение"
+    IDS_CAB_NEW_FOLDER "Нова папка"
 END

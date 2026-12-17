@@ -159,6 +159,16 @@ TDI_STATUS SetAddressFileInfo(TDIObjectID *ID,
          UnlockObject(AddrFile);
          return TDI_SUCCESS;
 
+      case AO_OPTION_MCASTLOOP:
+         if (BufferSize < sizeof(UINT))
+             return TDI_INVALID_PARAMETER;
+
+         LockObject(AddrFile);
+         AddrFile->MulticastLoop = (*(PUINT)Buffer != 0);
+         UnlockObject(AddrFile);
+
+         return TDI_SUCCESS;
+
       case AO_OPTION_TTL:
          if (BufferSize < sizeof(UINT))
              return TDI_INVALID_PARAMETER;

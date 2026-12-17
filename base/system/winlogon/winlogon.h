@@ -362,6 +362,14 @@ HandleShutdown(IN OUT PWLSESSION Session,
 BOOL
 InitializeSAS(IN OUT PWLSESSION Session);
 
+VOID
+RestartDesktopCompositor(
+    _Inout_ PWLSESSION Session);
+
+VOID
+PlayLogonSound(
+    _In_ PWLSESSION Session);
+
 /* screensaver.c */
 BOOL
 InitializeScreenSaver(IN OUT PWLSESSION Session);

@@ -139,25 +139,54 @@ CreateTermSrvReadyEvent(VOID)
 static
 HANDLE
 StartSystemProcess(
-    _In_ PCWSTR ImageName)
+    _In_ PCWSTR ImageName,
+    _In_ DWORD ProtectionLevel)
 {
-    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    STARTUPINFOEXW StartupInfo = { { sizeof(StartupInfo) } };
+    DWORD CreationFlags = DETACHED_PROCESS;
     PROCESS_INFORMATION ProcessInformation;
+    DECLSPEC_ALIGN(16) UCHAR AttributeBuffer[128];
+    SIZE_T Size = sizeof(AttributeBuffer);
+    BOOL Success;
 
-    if (!CreateProcessW(ImageName,
-                        NULL,
-                        NULL,
-                        NULL,
-                        FALSE,
-                        DETACHED_PROCESS,
-                        NULL,
-                        NULL,
-                        &StartupInfo,
-                        &ProcessInformation))
+    if (ProtectionLevel != PROTECTION_LEVEL_NONE)
     {
-        ERR("WININIT: Failed to start %ls (error %lu)\n", ImageName, GetLastError());
-        return NULL;
+        StartupInfo.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)AttributeBuffer;
+        if (!InitializeProcThreadAttributeList(StartupInfo.lpAttributeList, 1, 0, &Size) ||
+            !UpdateProcThreadAttribute(StartupInfo.lpAttributeList,
+                                       0,
+                                       PROC_THREAD_ATTRIBUTE_PROTECTION_LEVEL,
+                                       &ProtectionLevel,
+                                       sizeof(ProtectionLevel),
+                                       NULL,
+                                       NULL))
+        {
+            ERR("WININIT: Failed to set the protection of %ls (error %lu)\n", ImageName, GetLastError());
+            return NULL;
+        }
+        CreationFlags |= CREATE_PROTECTED_PROCESS | EXTENDED_STARTUPINFO_PRESENT;
     }
+    else
+    {
+        StartupInfo.StartupInfo.cb = sizeof(StartupInfo.StartupInfo);
+    }
+
+    Success = CreateProcessW(ImageName,
+                             NULL,
+                             NULL,
+                             NULL,
+                             FALSE,
+                             CreationFlags,
+                             NULL,
+                             NULL,
+                             &StartupInfo.StartupInfo,
+                             &ProcessInformation);
+    if (!Success)
+        ERR("WININIT: Failed to start %ls (error %lu)\n", ImageName, GetLastError());
+    if (StartupInfo.lpAttributeList)
+        DeleteProcThreadAttributeList(StartupInfo.lpAttributeList);
+    if (!Success)
+        return NULL;
 
     CloseHandle(ProcessInformation.hThread);
     return ProcessInformation.hProcess;
@@ -202,8 +231,8 @@ wWinMain(
     if (!CreateTermSrvReadyEvent())
         ERR("WININIT: Could not create the TermSrvReadyEvent (error %lu)\n", GetLastError());
 
-    Processes[0] = StartSystemProcess(L"services.exe");
-    Processes[1] = StartSystemProcess(L"lsass.exe");
+    Processes[0] = StartSystemProcess(L"services.exe", PROTECTION_LEVEL_WINTCB_LIGHT);
+    Processes[1] = StartSystemProcess(L"lsass.exe", PROTECTION_LEVEL_NONE);
     if (!Processes[0] || !Processes[1])
         return 1;
 

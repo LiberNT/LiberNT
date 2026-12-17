@@ -2093,7 +2093,7 @@ NTSTATUS DispTdiQueryIpHwAddress( PDEVICE_OBJECT DeviceObject, PIRP Irp, PIO_STA
         }
 
         if (!(NCE->State & NUD_INCOMPLETE)) {
-            PVOID LinkAddress = ExAllocatePoolWithTag(PagedPool, NCE->LinkAddressLength, QUERY_CONTEXT_TAG);
+            PVOID LinkAddress = ExAllocatePoolWithTag(NonPagedPool, NCE->LinkAddressLength, QUERY_CONTEXT_TAG);
             if (LinkAddress == NULL) {
                 NBDereferenceNeighbor(NCE);
                 NCE = NULL;

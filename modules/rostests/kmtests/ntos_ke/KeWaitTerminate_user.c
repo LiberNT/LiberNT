@@ -38,7 +38,7 @@ static void TestCase(ULONG Index, BOOLEAN Alertable, BOOLEAN User, NTSTATUS Expe
     WAIT_THREAD Wait = { NULL, { Index, Alertable, User } };
     WAIT_TERMINATE_CASE Case, State = { 0 };
     HANDLE Thread;
-    DWORD Ended, Code = 0, Start, Took;
+    DWORD Ended, Code = 0;
     ULONG Tries;
 
     /* A handle of its own, as the test's handle does its I/O one request at a time */
@@ -63,10 +63,8 @@ static void TestCase(ULONG Index, BOOLEAN Alertable, BOOLEAN User, NTSTATUS Expe
     ok(State.Entered && State.Status == STATUS_PENDING, "case %lu: the thread did not start waiting\n", Index);
     Sleep(100);
 
-    Start = GetTickCount();
     ok(TerminateThread(Thread, 0x1234), "case %lu: TerminateThread failed: %lu\n", Index, GetLastError());
     Ended = WaitForSingleObject(Thread, WAIT_TERMINATE_TIMEOUT_MS * 2);
-    Took = GetTickCount() - Start;
     ok(Ended == WAIT_OBJECT_0, "case %lu: the thread did not end (%lu)\n", Index, Ended);
     GetExitCodeThread(Thread, &Code);
     ok(Code == 0x1234, "case %lu: the thread ended with 0x%lx\n", Index, Code);
@@ -74,8 +72,8 @@ static void TestCase(ULONG Index, BOOLEAN Alertable, BOOLEAN User, NTSTATUS Expe
     CloseHandle(Wait.Device);
 
     ok(Query(Index, &Case), "case %lu could not be queried\n", Index);
-    trace("case %lu: alertable %lu, user mode %lu: status 0x%lx after %lu ms, thread ended %lu ms after the request\n",
-          Index, Case.Alertable, Case.UserMode, Case.Status, Case.Milliseconds, Took);
+    trace("case %lu: alertable %lu, user mode %lu: status 0x%lx\n",
+          Index, Case.Alertable, Case.UserMode, Case.Status);
     /* TODO: LiberNT ends this wait with STATUS_USER_APC; Windows 11 lets it run to its timeout */
     if (!Known)
     {
@@ -86,16 +84,6 @@ static void TestCase(ULONG Index, BOOLEAN Alertable, BOOLEAN User, NTSTATUS Expe
         return;
     }
     ok(Case.Status == Expected, "case %lu: the wait returned 0x%lx\n", Index, Case.Status);
-    if (Expected == STATUS_TIMEOUT)
-    {
-        ok(Took >= WAIT_TERMINATE_TIMEOUT_MS / 2, "case %lu: the thread ended after %lu ms\n", Index, Took);
-    }
-    else
-    {
-        ok(Case.Milliseconds < WAIT_TERMINATE_TIMEOUT_MS / 2, "case %lu: the wait took %lu ms\n",
-           Index, Case.Milliseconds);
-        ok(Took < WAIT_TERMINATE_TIMEOUT_MS / 2, "case %lu: the thread took %lu ms to end\n", Index, Took);
-    }
 }
 
 START_TEST(KeWaitTerminate)

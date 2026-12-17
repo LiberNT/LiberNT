@@ -212,46 +212,22 @@ ScConnectControlPipe(HANDLE *hPipe)
 {
     DWORD dwBytesWritten;
     DWORD dwState;
-    DWORD dwServiceCurrent = 1;
-    NTSTATUS Status;
+    DWORD dwServiceCurrent;
     WCHAR NtControlPipeName[MAX_PATH + 1];
-    RTL_QUERY_REGISTRY_TABLE QueryTable[2];
     DWORD dwProcessId;
 
     TRACE("ScConnectControlPipe(%p)\n",
           hPipe);
 
-    /* Get the service number and create the named pipe */
-    if (bSecurityServiceProcess == FALSE)
-    {
-        RtlZeroMemory(&QueryTable, sizeof(QueryTable));
-
-        QueryTable[0].Name = L"";
-        QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED;
-        QueryTable[0].EntryContext = &dwServiceCurrent;
-
-        Status = RtlQueryRegistryValues(RTL_REGISTRY_CONTROL,
-                                        L"ServiceCurrent",
-                                        QueryTable,
-                                        NULL,
-                                        NULL);
-        if (!NT_SUCCESS(Status))
-        {
-            ERR("RtlQueryRegistryValues() failed (Status %lx)\n", Status);
-            return RtlNtStatusToDosError(Status);
-        }
-    }
-    else
-    {
-        dwServiceCurrent = 0;
-    }
+    /* The service manager names the control pipe of a process it starts by the process ID, and the security
+     * services process's pipe 0 */
+    dwServiceCurrent = bSecurityServiceProcess ? 0 : GetCurrentProcessId();
 
     _swprintf(NtControlPipeName, L"\\\\.\\pipe\\net\\NtControlPipe%u", dwServiceCurrent);
     TRACE("PipeName: %S\n", NtControlPipeName);
 
-    /* FIXME: the pipe is found through ServiceCurrent, so a process the service manager did not start can connect
-     * to it while a service starts (the manager drops it, event 7039); Windows 11 registers the dispatcher with the
-     * manager over RPC instead and has no such pipe. */
+    /* FIXME: Windows 11 registers the dispatcher with the manager over RPC and has no control pipe; a service process
+     * the manager did not create itself (one started under a debugger) finds no pipe here */
     for (;;)
     {
         *hPipe = CreateFileW(NtControlPipeName,
@@ -264,9 +240,8 @@ ScConnectControlPipe(HANDLE *hPipe)
         if (*hPipe != INVALID_HANDLE_VALUE)
             break;
 
-        /* Busy: another process holds the pipe for a moment, until the manager sees that it is not the process it
-         * started and drops it. Wait for the pipe (the manager's connect timeout bounds the wait) and try again,
-         * rather than failing the start of the service that does own the pipe. */
+        /* Busy: another client holds the pipe until the manager sees that it is not the process it started and
+         * drops it. Wait for the pipe (the manager's connect timeout bounds the wait) and try again. */
         if (GetLastError() != ERROR_PIPE_BUSY || !WaitNamedPipeW(NtControlPipeName, NMPWAIT_USE_DEFAULT_WAIT))
         {
             ERR("CreateFileW() failed for pipe %S (Error %lu)\n", NtControlPipeName, GetLastError());

@@ -178,7 +178,7 @@ MmCreateProcessAddressSpace(
 
     do
     {
-        Status = MiProcessCreate(&MiSystem, &MiProcessManager, Native);
+        Status = MiProcessCreate(&MiSystem, &MiProcessManager, !Process->Minimal, Native);
     } while (NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
 
     if (!NT_SUCCESS(Status))
@@ -914,6 +914,10 @@ MmCreateTeb(
                 Teb32->NtTib.StackBase = PtrToUlong(Wow64InitialTeb->StackBase);
                 Teb32->NtTib.StackLimit = PtrToUlong(Wow64InitialTeb->StackLimit);
                 Teb32->DeallocationStack = PtrToUlong(Wow64InitialTeb->AllocatedStackBase);
+
+                /* The native stack of a WoW64 thread is always the kernel's, and the 32-bit side never asks to free it */
+                ASSERT(InitialTeb->PreviousStackBase == NULL && InitialTeb->AllocatedStackBase != NULL);
+                Teb->ReservedPad1 = TRUE;
             }
 
             Teb32->NtTib.Self = PtrToUlong(Teb32);

@@ -52,6 +52,12 @@ typedef struct _NOTIFY_CHANGE
     PEPROCESS OwningProcess;
 } NOTIFY_CHANGE, *PNOTIFY_CHANGE;
 
+typedef struct _NOTIFY_NAME
+{
+    ULONG Length;
+    PCHAR Buffer;
+} NOTIFY_NAME, *PNOTIFY_NAME;
+
 /* PRIVATE FUNCTIONS **********************************************************/
 
 static
@@ -408,22 +414,21 @@ FsRtlpJoinNormalizedName(
     _In_ PSTRING ParentName,
     _In_ PSTRING FullTargetName,
     _In_ USHORT TargetNameOffset,
-    _Out_ PSTRING Joined)
+    _Out_ PNOTIFY_NAME Joined)
 {
     USHORT TailLength;
-    USHORT Length;
+    ULONG Length;
     PCHAR Buffer;
 
     Joined->Buffer = NULL;
     Joined->Length = 0;
-    Joined->MaximumLength = 0;
 
     if (FullTargetName->Length < TargetNameOffset) return;
 
     TailLength = (USHORT)(FullTargetName->Length - TargetNameOffset);
     if (TailLength == 0) return;
 
-    Length = (USHORT)(ParentName->Length + sizeof(WCHAR) + TailLength);
+    Length = ParentName->Length + sizeof(WCHAR) + TailLength;
 
     Buffer = ExAllocatePoolWithTag(PagedPool, Length, FSRTL_NOTIFY_TAG);
     if (Buffer == NULL) return;
@@ -436,7 +441,6 @@ FsRtlpJoinNormalizedName(
 
     Joined->Buffer = Buffer;
     Joined->Length = Length;
-    Joined->MaximumLength = Length;
 }
 
 static
@@ -466,12 +470,12 @@ static
 BOOLEAN
 FsRtlpNameIsUnder(
     _In_ PSTRING Directory,
-    _In_ PSTRING Target,
-    _In_ USHORT TargetNameOffset,
+    _In_ PNOTIFY_NAME Target,
+    _In_ ULONG TargetNameOffset,
     _In_ BOOLEAN WatchTree,
-    _Out_ PUSHORT RelativeOffset)
+    _Out_ PULONG RelativeOffset)
 {
-    USHORT ParentLength;
+    ULONG ParentLength;
 
     if (Target->Length < TargetNameOffset) return FALSE;
 
@@ -508,7 +512,7 @@ FsRtlpNameIsUnder(
 
     if (*(PWCHAR)&Target->Buffer[Directory->Length] != L'\\') return FALSE;
 
-    *RelativeOffset = (USHORT)(Directory->Length + sizeof(WCHAR));
+    *RelativeOffset = Directory->Length + sizeof(WCHAR);
 
     return TRUE;
 }
@@ -549,8 +553,8 @@ static
 VOID
 FsRtlpReportToNotify(
     _Inout_ PNOTIFY_CHANGE Notify,
-    _In_ PSTRING FullTargetName,
-    _In_ USHORT RelativeOffset,
+    _In_ PNOTIFY_NAME FullTargetName,
+    _In_ ULONG RelativeOffset,
     _In_opt_ PSTRING StreamName,
     _In_ ULONG Action,
     _Inout_ PLIST_ENTRY Completed)
@@ -1016,8 +1020,9 @@ FsRtlNotifyFilterReportChange(
     PREAL_NOTIFY_SYNC Sync = FsRtlpSyncOf(NotifySync);
     PNOTIFY_CHANGE StackSnapshot[FSRTL_NOTIFY_INLINE_WATCHERS];
     PNOTIFY_CHANGE *Snapshot = StackSnapshot;
-    PSTRING Reported = FullTargetName;
-    STRING Joined;
+    NOTIFY_NAME Reported;
+    NOTIFY_NAME Joined;
+    ULONG NameOffset = TargetNameOffset;
     LIST_ENTRY Completed;
     LIST_ENTRY Doomed;
     PLIST_ENTRY Entry;
@@ -1030,9 +1035,10 @@ FsRtlNotifyFilterReportChange(
     InitializeListHead(&Completed);
     InitializeListHead(&Doomed);
 
+    Reported.Buffer = FullTargetName->Buffer;
+    Reported.Length = FullTargetName->Length;
     Joined.Buffer = NULL;
     Joined.Length = 0;
-    Joined.MaximumLength = 0;
 
     if (NormalizedParentName != NULL)
     {
@@ -1043,9 +1049,8 @@ FsRtlNotifyFilterReportChange(
 
         if (Joined.Buffer != NULL)
         {
-            Reported = &Joined;
-            TargetNameOffset =
-                (USHORT)(NormalizedParentName->Length + sizeof(WCHAR));
+            Reported = Joined;
+            NameOffset = NormalizedParentName->Length + sizeof(WCHAR);
         }
     }
 
@@ -1086,7 +1091,7 @@ FsRtlNotifyFilterReportChange(
     {
         PNOTIFY_CHANGE Notify = Snapshot[i];
         BOOLEAN WatchTree = FlagOn(Notify->Flags, WATCH_TREE) ? TRUE : FALSE;
-        USHORT RelativeOffset = 0;
+        ULONG RelativeOffset = 0;
 
         if (FlagOn(Notify->Flags, CLEANUP_IN_PROCESS | DELETE_IN_PROCESS))
         {
@@ -1096,15 +1101,15 @@ FsRtlNotifyFilterReportChange(
         if (!FlagOn(Notify->CompletionFilter, FilterMatch)) continue;
 
         if (!FsRtlpNameIsUnder(Notify->FullDirectoryName,
-                               Reported,
-                               TargetNameOffset,
+                               &Reported,
+                               NameOffset,
                                WatchTree,
                                &RelativeOffset))
         {
             continue;
         }
 
-        if ((RelativeOffset != TargetNameOffset) &&
+        if ((RelativeOffset != NameOffset) &&
             (Notify->TraverseCallback != NULL) &&
             !Notify->TraverseCallback(Notify->FsContext,
                                       TargetContext,
@@ -1120,7 +1125,7 @@ FsRtlNotifyFilterReportChange(
         }
 
         FsRtlpReportToNotify(Notify,
-                             Reported,
+                             &Reported,
                              RelativeOffset,
                              StreamName,
                              Action,

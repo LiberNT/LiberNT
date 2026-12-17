@@ -2623,6 +2623,8 @@ void __cdecl wined3d_device_context_set_predication(struct wined3d_device_contex
         struct wined3d_query *predicate, BOOL value);
 void __cdecl wined3d_device_context_set_primitive_type(struct wined3d_device_context *context,
         enum wined3d_primitive_type primitive_topology, unsigned int patch_vertex_count);
+void __cdecl wined3d_device_context_set_resource_min_lod(struct wined3d_device_context *context,
+        struct wined3d_resource *resource, float min_lod);
 void __cdecl wined3d_device_context_set_rasterizer_state(struct wined3d_device_context *context,
         struct wined3d_rasterizer_state *rasterizer_state);
 HRESULT __cdecl wined3d_device_context_set_rendertarget_views(struct wined3d_device_context *context,

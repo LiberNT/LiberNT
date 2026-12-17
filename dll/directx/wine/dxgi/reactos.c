@@ -2,8 +2,11 @@
 
 #ifdef __REACTOS__
 
+#define WIN32_NO_STATUS
 #include "dxgi_private.h"
 
+#undef WIN32_NO_STATUS
+#include <ntstatus.h>
 #include <d3dkmthk.h>
 #include <libernt/rddm/rxgkadvcolor.h>
 
@@ -33,14 +36,52 @@ static BOOL dxgi_get_wddm_display_owner(const WCHAR *device_name, LUID *owner)
     return TRUE;
 }
 
+static BOOL dxgi_wddm_adapter_is_render_capable(LUID luid)
+{
+    D3DKMT_OPENADAPTERFROMLUID open_adapter = {0};
+    D3DKMT_CLOSEADAPTER close_adapter;
+    D3DKMT_QUERYADAPTERINFO query = {0};
+    D3DKMT_ADAPTERTYPE type = {0};
+    BOOL found;
+
+    open_adapter.AdapterLuid = luid;
+    if (!NT_SUCCESS(D3DKMTOpenAdapterFromLuid(&open_adapter)))
+        return FALSE;
+    query.hAdapter = open_adapter.hAdapter;
+    query.Type = KMTQAITYPE_ADAPTERTYPE;
+    query.pPrivateDriverData = &type;
+    query.PrivateDriverDataSize = sizeof(type);
+    found = NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)) && type.RenderSupported;
+    close_adapter.hAdapter = open_adapter.hAdapter;
+    D3DKMTCloseAdapter(&close_adapter);
+    return found;
+}
+
+static BOOL dxgi_get_wddm_first_adapter(struct dxgi_factory *factory, LUID *first)
+{
+    UINT wined3d_idx;
+    BOOL foreign;
+
+    if (!factory->first_adapter_known)
+    {
+        if (FAILED(dxgi_get_wddm_adapter(factory, 0, dxgi_get_user_gpu_preference(), &wined3d_idx,
+                &factory->first_adapter_luid, &foreign)))
+            return FALSE;
+        factory->first_adapter_known = TRUE;
+    }
+    *first = factory->first_adapter_luid;
+    return TRUE;
+}
+
 /* The first adapter of the process enumerates the outputs of the adapter that
  * scans out the primary display; that adapter then enumerates none of them. */
 static BOOL dxgi_get_wddm_primary_move(struct dxgi_factory *factory, LUID *owner, LUID *first)
 {
     DISPLAY_DEVICEW device;
-    UINT wined3d_idx;
-    BOOL foreign;
     DWORD i;
+
+    if (!dxgi_get_wddm_first_adapter(factory, first))
+        return FALSE;
 
     memset(&device, 0, sizeof(device));
     device.cb = sizeof(device);
@@ -51,59 +92,261 @@ static BOOL dxgi_get_wddm_primary_move(struct dxgi_factory *factory, LUID *owner
     }
     if (!(device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) || !dxgi_get_wddm_display_owner(device.DeviceName, owner))
         return FALSE;
-    if (!factory->first_adapter_known)
-    {
-        if (FAILED(dxgi_get_wddm_adapter(factory, 0, dxgi_get_user_gpu_preference(), &wined3d_idx,
-                &factory->first_adapter_luid, &foreign)))
-            return FALSE;
-        factory->first_adapter_known = TRUE;
-    }
-    *first = factory->first_adapter_luid;
     return !dxgi_luid_equal(owner, first);
 }
 
-HRESULT dxgi_get_wddm_output_index(struct dxgi_factory *factory, struct wined3d_adapter *adapter, const LUID *luid,
-        UINT output_idx, UINT *wined3d_output_idx)
+struct dxgi_display_place
 {
-    struct wined3d_adapter_identifier identifier = {0};
-    struct wined3d_output_desc desc;
+    const WCHAR *device_name;
+    POINT position;
+    BOOL has_monitor;
+    BOOL covered;
+};
+
+static BOOL CALLBACK dxgi_display_place_proc(HMONITOR monitor, HDC hdc, LPRECT rect, LPARAM lparam)
+{
+    struct dxgi_display_place *place = (struct dxgi_display_place *)lparam;
+    MONITORINFOEXW info;
+
+    (void)hdc;
+    (void)rect;
+    memset(&info, 0, sizeof(info));
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, (MONITORINFO *)&info))
+        return TRUE;
+    if (!lstrcmpiW(info.szDevice, place->device_name))
+        place->has_monitor = TRUE;
+    else if (PtInRect(&info.rcMonitor, place->position))
+        place->covered = TRUE;
+    return TRUE;
+}
+
+/* Displays that duplicate each other share one monitor, named after one of them */
+static BOOL dxgi_display_is_duplicate(const WCHAR *device_name)
+{
+    struct dxgi_display_place place;
+    DEVMODEW mode;
+
+    memset(&mode, 0, sizeof(mode));
+    mode.dmSize = sizeof(mode);
+    if (!EnumDisplaySettingsExW(device_name, ENUM_CURRENT_SETTINGS, &mode, 0))
+        return FALSE;
+    memset(&place, 0, sizeof(place));
+    place.device_name = device_name;
+    place.position.x = mode.dmPosition.x;
+    place.position.y = mode.dmPosition.y;
+    EnumDisplayMonitors(NULL, NULL, dxgi_display_place_proc, (LPARAM)&place);
+    return place.covered && !place.has_monitor;
+}
+
+HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUID *luid,
+        UINT output_idx, WCHAR device_name[CCHDEVICENAME])
+{
     LUID primary_owner, first, owner;
-    BOOL move;
-    UINT i, count;
-    HRESULT hr;
+    DISPLAY_DEVICEW device;
+    BOOL have_first, move;
+    DWORD i;
 
-    dxgi_factory_lock(factory);
-    hr = wined3d_adapter_get_identifier(adapter, 0, &identifier);
-    count = wined3d_adapter_get_output_count(adapter);
-    dxgi_factory_unlock(factory);
-    if (FAILED(hr))
-        return hr;
-    if (luid)
-        identifier.adapter_luid = *luid;
-    move = dxgi_get_wddm_primary_move(factory, &primary_owner, &first);
+    if (!luid || !device_name)
+        return E_INVALIDARG;
+    device_name[0] = 0;
+    have_first = dxgi_get_wddm_first_adapter(factory, &first);
+    move = have_first && dxgi_get_wddm_primary_move(factory, &primary_owner, &first);
 
-    /* WineD3D uses desktop outputs to host its GL contexts, including when
-     * the ICD renders on a different adapter. DXGI must enumerate only the
-     * outputs owned by this adapter, or clients import desktop allocations
-     * into the wrong device. Keep the underlying WineD3D ordinal for creation. */
-    for (i = 0; i < count; ++i)
+    memset(&device, 0, sizeof(device));
+    device.cb = sizeof(device);
+    for (i = 0; EnumDisplayDevicesW(NULL, i, &device, 0); ++i)
     {
-        dxgi_factory_lock(factory);
-        hr = wined3d_output_get_desc(wined3d_adapter_get_output(adapter, i), &desc);
-        dxgi_factory_unlock(factory);
-        if (FAILED(hr) || !dxgi_get_wddm_display_owner(desc.device_name, &owner))
-            continue;
-        if (move && dxgi_luid_equal(&owner, &primary_owner))
-            owner = first;
-        if (!dxgi_luid_equal(&owner, &identifier.adapter_luid))
-            continue;
-        if (!output_idx--)
+        if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+                || !dxgi_get_wddm_display_owner(device.DeviceName, &owner)
+                || dxgi_display_is_duplicate(device.DeviceName))
         {
-            *wined3d_output_idx = i;
-            return S_OK;
+            memset(&device, 0, sizeof(device));
+            device.cb = sizeof(device);
+            continue;
         }
+        if (have_first && (!dxgi_wddm_adapter_is_render_capable(owner)
+                || (move && dxgi_luid_equal(&owner, &primary_owner))))
+            owner = first;
+        if (dxgi_luid_equal(&owner, luid))
+        {
+            if (!output_idx--)
+            {
+                lstrcpynW(device_name, device.DeviceName, CCHDEVICENAME);
+                return S_OK;
+            }
+        }
+        memset(&device, 0, sizeof(device));
+        device.cb = sizeof(device);
     }
     return DXGI_ERROR_NOT_FOUND;
+}
+
+static BOOL dxgi_get_wddm_display_state(const WCHAR *device_name, DWORD *state)
+{
+    DISPLAY_DEVICEW device;
+    DWORD i;
+
+    memset(&device, 0, sizeof(device));
+    device.cb = sizeof(device);
+    for (i = 0; EnumDisplayDevicesW(NULL, i, &device, 0); ++i)
+    {
+        if (!lstrcmpiW(device.DeviceName, device_name))
+        {
+            *state = device.StateFlags;
+            return TRUE;
+        }
+        memset(&device, 0, sizeof(device));
+        device.cb = sizeof(device);
+    }
+    return FALSE;
+}
+
+BOOL dxgi_wddm_display_is_detached(const WCHAR *device_name)
+{
+    DWORD state;
+
+    return dxgi_get_wddm_display_state(device_name, &state) && !(state & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP);
+}
+
+BOOL dxgi_wddm_display_is_primary(const WCHAR *device_name)
+{
+    DWORD state;
+
+    return dxgi_get_wddm_display_state(device_name, &state) && (state & DISPLAY_DEVICE_PRIMARY_DEVICE);
+}
+
+HRESULT dxgi_wait_wddm_vblank(const WCHAR *device_name)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adapter = {0};
+    D3DKMT_WAITFORVERTICALBLANKEVENT wait_vblank = {0};
+    D3DKMT_CLOSEADAPTER close_adapter = {0};
+    NTSTATUS status;
+
+    if (!device_name || !device_name[0])
+        return DXGI_ERROR_INVALID_CALL;
+    lstrcpynW(open_adapter.DeviceName, device_name, ARRAY_SIZE(open_adapter.DeviceName));
+    status = D3DKMTOpenAdapterFromGdiDisplayName(&open_adapter);
+    if (!NT_SUCCESS(status))
+        return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    wait_vblank.hAdapter = open_adapter.hAdapter;
+    wait_vblank.VidPnSourceId = open_adapter.VidPnSourceId;
+    status = D3DKMTWaitForVerticalBlankEvent(&wait_vblank);
+    close_adapter.hAdapter = open_adapter.hAdapter;
+    D3DKMTCloseAdapter(&close_adapter);
+    return NT_SUCCESS(status) ? S_OK : DXGI_ERROR_DEVICE_REMOVED;
+}
+
+BOOL dxgi_wddm_gamma_supported(const WCHAR *device_name)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adapter = {0};
+    D3DKMT_QUERYADAPTERINFO query = {0};
+    D3DKMT_CLOSEADAPTER close_adapter;
+    D3DKMT_WDDM_1_2_CAPS caps = {{0}};
+    NTSTATUS status;
+
+    lstrcpynW(open_adapter.DeviceName, device_name, ARRAY_SIZE(open_adapter.DeviceName));
+    if (!NT_SUCCESS(D3DKMTOpenAdapterFromGdiDisplayName(&open_adapter)))
+        return FALSE;
+    query.hAdapter = open_adapter.hAdapter;
+    query.Type = KMTQAITYPE_WDDM_1_2_CAPS;
+    query.pPrivateDriverData = &caps;
+    query.PrivateDriverDataSize = sizeof(caps);
+    status = D3DKMTQueryAdapterInfo(&query);
+    close_adapter.hAdapter = open_adapter.hAdapter;
+    D3DKMTCloseAdapter(&close_adapter);
+    return NT_SUCCESS(status) && caps.SupportGammaRamp;
+}
+
+static USHORT uint16_from_float(float f)
+{
+    f *= 65535.0f;
+    if (!(f > 0.0f)) f = 0.0f;
+    else if (f > 65535.0f) f = 65535.0f;
+    return (USHORT)(f + 0.5f);
+}
+
+void dxgi_reset_wddm_gamma(struct dxgi_output_gamma *gamma)
+{
+    D3DKMT_DESTROYDEVICE destroy_device = {0};
+    D3DKMT_CLOSEADAPTER close_adapter;
+
+    assert(gamma->kmt_adapter || !gamma->kmt_device);
+    if (gamma->kmt_device)
+    {
+        destroy_device.hDevice = gamma->kmt_device;
+        D3DKMTDestroyDevice(&destroy_device);
+    }
+    if (gamma->kmt_adapter)
+    {
+        close_adapter.hAdapter = gamma->kmt_adapter;
+        D3DKMTCloseAdapter(&close_adapter);
+    }
+    gamma->kmt_device = gamma->kmt_adapter = 0;
+}
+
+/* The kernel drops the ramp with the device that set it. */
+HRESULT dxgi_set_wddm_gamma(const WCHAR *device_name, struct dxgi_output_gamma *gamma)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adapter = {0};
+    D3DKMT_CREATEDEVICE create_device = {0};
+    D3DKMT_SETGAMMARAMP set_ramp = {0};
+    D3DDDI_GAMMA_RAMP_RGB256x3x16 ramp;
+    DXGI_GAMMA_CONTROL control;
+    unsigned int i;
+    NTSTATUS status;
+
+    if (!gamma->kmt_device)
+    {
+        lstrcpynW(open_adapter.DeviceName, device_name, ARRAY_SIZE(open_adapter.DeviceName));
+        if (!NT_SUCCESS(D3DKMTOpenAdapterFromGdiDisplayName(&open_adapter)))
+            return E_FAIL;
+        gamma->kmt_adapter = open_adapter.hAdapter;
+        gamma->source_id = open_adapter.VidPnSourceId;
+        create_device.hAdapter = open_adapter.hAdapter;
+        if (!NT_SUCCESS(D3DKMTCreateDevice(&create_device)))
+        {
+            dxgi_reset_wddm_gamma(gamma);
+            return E_FAIL;
+        }
+        gamma->kmt_device = create_device.hDevice;
+    }
+
+    set_ramp.hDevice = gamma->kmt_device;
+    set_ramp.VidPnSourceId = gamma->source_id;
+    if (dxgi_wddm_gamma_supported(device_name))
+    {
+        for (i = 0; i < ARRAY_SIZE(ramp.Red); ++i)
+        {
+            ramp.Red[i] = uint16_from_float(gamma->control.GammaCurve[i].Red);
+            ramp.Green[i] = uint16_from_float(gamma->control.GammaCurve[i].Green);
+            ramp.Blue[i] = uint16_from_float(gamma->control.GammaCurve[i].Blue);
+        }
+        set_ramp.Type = D3DDDI_GAMMARAMP_RGB256x3x16;
+        set_ramp.pGammaRampRgb256x3x16 = &ramp;
+        set_ramp.Size = sizeof(ramp);
+    }
+    else
+    {
+        C_ASSERT(sizeof(control) == sizeof(D3DDDI_GAMMA_RAMP_DXGI_1));
+        control = gamma->control;
+        control.Scale.Red = control.Scale.Green = control.Scale.Blue = 1.0f;
+        control.Offset.Red = control.Offset.Green = control.Offset.Blue = 0.0f;
+        set_ramp.Type = D3DDDI_GAMMARAMP_DXGI_1;
+        set_ramp.pGammaRampDXGI1 = (D3DDDI_GAMMA_RAMP_DXGI_1 *)&control;
+        set_ramp.Size = sizeof(control);
+    }
+    status = D3DKMTSetGammaRamp(&set_ramp);
+
+    switch (status)
+    {
+        case STATUS_GRAPHICS_SOURCE_NOT_IN_TOPOLOGY:
+            return DXGI_STATUS_MODE_CHANGED;
+        case STATUS_DEVICE_REMOVED:
+            return DXGI_ERROR_DEVICE_REMOVED;
+        default:
+            return NT_SUCCESS(status) ? S_OK : E_FAIL;
+    }
 }
 
 LONG dxgi_open_wddm_adapter(LUID luid)
@@ -144,6 +387,40 @@ HRESULT dxgi_query_wddm_video_memory_info(LONG kmt_adapter, UINT node_index, DXG
     return S_OK;
 }
 
+HRESULT dxgi_set_wddm_video_memory_reservation(LONG kmt_adapter, UINT node_index,
+        DXGI_MEMORY_SEGMENT_GROUP segment_group, UINT64 reservation)
+{
+    D3DKMT_CHANGEVIDEOMEMORYRESERVATION change = {0};
+    NTSTATUS status;
+
+    change.hAdapter = (D3DKMT_HANDLE)kmt_adapter;
+    change.PhysicalAdapterIndex = node_index;
+    change.MemorySegmentGroup = (D3DKMT_MEMORY_SEGMENT_GROUP)segment_group;
+    change.Reservation = reservation;
+    status = D3DKMTChangeVideoMemoryReservation(&change);
+    if (NT_SUCCESS(status))
+        return S_OK;
+    WARN("Failed to change the video memory reservation, status %#lx.\n", status);
+    return status == STATUS_INVALID_PARAMETER ? E_INVALIDARG : E_FAIL;
+}
+
+HRESULT dxgi_get_shared_resource_luid(HANDLE resource, LUID *luid)
+{
+    D3DKMT_GETSHAREDRESOURCEADAPTERLUID query = {0};
+
+    /* Both kinds of shared handle arrive here and nothing in the value tells them apart. */
+    query.hGlobalShare = (D3DKMT_HANDLE)(ULONG_PTR)resource;
+    if (!NT_SUCCESS(D3DKMTGetSharedResourceAdapterLuid(&query)))
+    {
+        memset(&query, 0, sizeof(query));
+        query.hNtHandle = resource;
+        if (!NT_SUCCESS(D3DKMTGetSharedResourceAdapterLuid(&query)))
+            return DXGI_SHARED_RESOURCE_UNKNOWN;
+    }
+    *luid = query.AdapterLuid;
+    return S_OK;
+}
+
 BOOL dxgi_wddm_adapter_supports_mpo(LUID luid)
 {
     D3DKMT_OPENADAPTERFROMLUID open_adapter = {0};
@@ -165,6 +442,71 @@ BOOL dxgi_wddm_adapter_supports_mpo(LUID luid)
     return NT_SUCCESS(status) && support.Supported;
 }
 
+static UINT dxgi_preemption_granularity(UINT kernel)
+{
+    /* The kernel counts the granularities in hundreds from the DMA buffer boundary, DXGI from zero. */
+    return kernel >= 200 && kernel <= 500 && !(kernel % 100) ? kernel / 100 - 1 : 0;
+}
+
+static BOOL dxgi_query_render_version(D3DKMT_HANDLE adapter, D3DKMT_DRIVERVERSION *version)
+{
+    D3DKMT_QUERYADAPTERINFO query = {0};
+
+    query.hAdapter = adapter;
+    query.Type = KMTQAITYPE_DRIVERVERSION_RENDER;
+    query.pPrivateDriverData = version;
+    query.PrivateDriverDataSize = sizeof(*version);
+    return NT_SUCCESS(D3DKMTQueryAdapterInfo(&query));
+}
+
+/* Every entry holds an adapter handle that the caller closes. */
+static D3DKMT_ADAPTERINFO *dxgi_enum_wddm_adapters(UINT *count)
+{
+    D3DKMT_ENUMADAPTERS2 enum_adapters = {0};
+    D3DKMT_ADAPTERINFO *adapters;
+
+    if (!NT_SUCCESS(D3DKMTEnumAdapters2(&enum_adapters)) || !enum_adapters.NumAdapters)
+        return NULL;
+    if (!(adapters = calloc(enum_adapters.NumAdapters, sizeof(*adapters))))
+        return NULL;
+    enum_adapters.pAdapters = adapters;
+    if (!NT_SUCCESS(D3DKMTEnumAdapters2(&enum_adapters)))
+    {
+        free(adapters);
+        return NULL;
+    }
+    *count = enum_adapters.NumAdapters;
+    return adapters;
+}
+
+/* Adapters driven by older models synchronize with monitored fence ones through non-monitored fences, so every adapter
+ * of a system mixing both announces them. */
+BOOL dxgi_wddm_adapters_mix_fences(void)
+{
+    BOOL monitored = FALSE, older = FALSE;
+    D3DKMT_ADAPTERINFO *adapters;
+    D3DKMT_DRIVERVERSION version;
+    D3DKMT_CLOSEADAPTER close_adapter;
+    UINT count, i;
+
+    if (!(adapters = dxgi_enum_wddm_adapters(&count)))
+        return FALSE;
+    for (i = 0; i < count; ++i)
+    {
+        if (dxgi_query_render_version(adapters[i].hAdapter, &version))
+        {
+            if (version >= KMT_DRIVERVERSION_WDDM_2_0)
+                monitored = TRUE;
+            else
+                older = TRUE;
+        }
+        close_adapter.hAdapter = adapters[i].hAdapter;
+        D3DKMTCloseAdapter(&close_adapter);
+    }
+    free(adapters);
+    return monitored && older;
+}
+
 HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc)
 {
     D3DKMT_OPENADAPTERFROMLUID open_adapter = {0};
@@ -176,6 +518,8 @@ HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc)
     BOOL have_description = FALSE;
     D3DKMT_SEGMENTSIZEINFO segments = {0};
     D3DKMT_ADAPTERTYPE type = {0};
+    D3DKMT_WDDM_1_2_CAPS caps = {{0}};
+    D3DKMT_DRIVERVERSION version;
     HRESULT hr = E_FAIL;
 
     open_adapter.AdapterLuid = luid;
@@ -204,7 +548,24 @@ HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc)
         desc->SubSysId = 0;
         desc->Revision = 0;
     }
-    desc->Flags = type.SoftwareDevice ? DXGI_ADAPTER_FLAG3_SOFTWARE : 0;
+    desc->Flags = type.SoftwareDevice ? DXGI_ADAPTER_FLAG3_SOFTWARE : DXGI_ADAPTER_FLAG3_NONE;
+    if (type.ACGSupported)
+        desc->Flags |= DXGI_ADAPTER_FLAG3_ACG_COMPATIBLE;
+    if (dxgi_query_render_version(open_adapter.hAdapter, &version))
+    {
+        if (version >= KMT_DRIVERVERSION_WDDM_2_0)
+            desc->Flags |= DXGI_ADAPTER_FLAG3_SUPPORT_MONITORED_FENCES;
+        if (version >= KMT_DRIVERVERSION_WDDM_1_3)
+            desc->Flags |= DXGI_ADAPTER_FLAG3_KEYED_MUTEX_CONFORMANCE;
+    }
+    query.Type = KMTQAITYPE_WDDM_1_2_CAPS;
+    query.pPrivateDriverData = &caps;
+    query.PrivateDriverDataSize = sizeof(caps);
+    if (NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)))
+    {
+        desc->GraphicsPreemptionGranularity = dxgi_preemption_granularity(caps.PreemptionCaps.GraphicsPreemptionGranularity);
+        desc->ComputePreemptionGranularity = dxgi_preemption_granularity(caps.PreemptionCaps.ComputePreemptionGranularity);
+    }
     if ((driver_desc = calloc(1, sizeof(*driver_desc))))
     {
         query.Type = KMTQAITYPE_DRIVER_DESCRIPTION;
@@ -247,7 +608,7 @@ HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc)
         desc->DedicatedVideoMemory = 0;
         desc->DedicatedSystemMemory = 0;
         lstrcpynW(desc->Description, L"Microsoft Basic Render Driver", ARRAY_SIZE(desc->Description));
-        desc->Flags = type.DisplaySupported ? 0 : DXGI_ADAPTER_FLAG3_SOFTWARE;
+        desc->Flags |= DXGI_ADAPTER_FLAG3_SOFTWARE;
     }
     hr = S_OK;
 done:
@@ -273,6 +634,27 @@ BOOL dxgi_wddm_adapter_is_render_only_software(LUID luid)
     query.PrivateDriverDataSize = sizeof(type);
     found = NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)) && type.RenderSupported && type.SoftwareDevice &&
             !type.DisplaySupported;
+    close_adapter.hAdapter = open_adapter.hAdapter;
+    D3DKMTCloseAdapter(&close_adapter);
+    return found;
+}
+
+BOOL dxgi_wddm_adapter_is_software_render(LUID luid)
+{
+    D3DKMT_OPENADAPTERFROMLUID open_adapter = {0};
+    D3DKMT_CLOSEADAPTER close_adapter;
+    D3DKMT_QUERYADAPTERINFO query = {0};
+    D3DKMT_ADAPTERTYPE type = {0};
+    BOOL found;
+
+    open_adapter.AdapterLuid = luid;
+    if (!NT_SUCCESS(D3DKMTOpenAdapterFromLuid(&open_adapter)))
+        return FALSE;
+    query.hAdapter = open_adapter.hAdapter;
+    query.Type = KMTQAITYPE_ADAPTERTYPE;
+    query.pPrivateDriverData = &type;
+    query.PrivateDriverDataSize = sizeof(type);
+    found = NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)) && type.RenderSupported && type.SoftwareDevice;
     close_adapter.hAdapter = open_adapter.hAdapter;
     D3DKMTCloseAdapter(&close_adapter);
     return found;
@@ -326,52 +708,44 @@ HRESULT dxgi_get_wddm_umd_version(LUID luid, LARGE_INTEGER *version)
 
 BOOL dxgi_wddm_adapters_have_d3d11_umd(void)
 {
-    D3DKMT_ENUMADAPTERS2 enum_adapters = {0};
     D3DKMT_ADAPTERINFO *adapters;
     D3DKMT_CLOSEADAPTER close_adapter;
-    unsigned int capacity, i;
-    BOOL result = FALSE;
+    BOOL result;
+    UINT count, i;
 
-    if (!NT_SUCCESS(D3DKMTEnumAdapters2(&enum_adapters)) || !enum_adapters.NumAdapters)
+    if (!(adapters = dxgi_enum_wddm_adapters(&count)))
         return FALSE;
-    capacity = enum_adapters.NumAdapters;
-    if (!(adapters = calloc(capacity, sizeof(*adapters))))
-        return FALSE;
-    enum_adapters.pAdapters = adapters;
-    if (NT_SUCCESS(D3DKMTEnumAdapters2(&enum_adapters)) && enum_adapters.NumAdapters <= capacity)
+    result = count != 0;
+    for (i = 0; i < count; ++i)
     {
-        result = enum_adapters.NumAdapters != 0;
-        for (i = 0; i < enum_adapters.NumAdapters; ++i)
-        {
-            if (!dxgi_wddm_adapter_has_d3d11_umd(adapters[i].AdapterLuid))
-                result = FALSE;
-            close_adapter.hAdapter = adapters[i].hAdapter;
-            D3DKMTCloseAdapter(&close_adapter);
-        }
+        if (!dxgi_wddm_adapter_has_d3d11_umd(adapters[i].AdapterLuid))
+            result = FALSE;
+        close_adapter.hAdapter = adapters[i].hAdapter;
+        D3DKMTCloseAdapter(&close_adapter);
     }
     free(adapters);
     return result;
 }
 
-static unsigned int dxgi_get_wddm_adapter_priority(const D3DKMT_ADAPTERINFO *adapter)
+static unsigned int dxgi_get_wddm_adapter_priority(const D3DKMT_ADAPTERINFO *adapter, BOOL *render_supported)
 {
     D3DKMT_QUERYADAPTERINFO query_info = {0};
     D3DKMT_ADAPTERTYPE adapter_type = {0};
 
+    *render_supported = FALSE;
     query_info.hAdapter = adapter->hAdapter;
     query_info.Type = KMTQAITYPE_ADAPTERTYPE;
     query_info.pPrivateDriverData = &adapter_type;
     query_info.PrivateDriverDataSize = sizeof(adapter_type);
     if (!NT_SUCCESS(D3DKMTQueryAdapterInfo(&query_info)))
-        return 1;
-
-    /* A software display fallback must not hide a separately started hardware
-     * render adapter from clients which select the first DXGI adapter. */
-    if (adapter_type.SoftwareDevice)
         return 2;
+
+    *render_supported = adapter_type.RenderSupported != 0;
+    if (adapter_type.SoftwareDevice)
+        return adapter_type.RenderSupported ? 1 : 2;
     if (adapter_type.RenderSupported)
         return 0;
-    return 1;
+    return 2;
 }
 
 DXGI_GPU_PREFERENCE dxgi_get_user_gpu_preference(void)
@@ -439,20 +813,21 @@ static void dxgi_classify_wddm_outputs(const D3DKMT_ADAPTERINFO *adapters, struc
                 : DXGI_WDDM_OUTPUTS_OTHER;
         for (i = 0; i < count; ++i)
         {
-            assert(candidates[i].index == i);
-            if (dxgi_luid_equal(&adapters[i].AdapterLuid, &owner) && output_class < candidates[i].outputs)
+            if (dxgi_luid_equal(&adapters[candidates[i].index].AdapterLuid, &owner)
+                    && output_class < candidates[i].outputs)
                 candidates[i].outputs = output_class;
         }
     }
 }
 
-static void dxgi_describe_wddm_candidate(const D3DKMT_ADAPTERINFO *adapter, struct dxgi_wddm_candidate *candidate)
+static BOOL dxgi_describe_wddm_candidate(const D3DKMT_ADAPTERINFO *adapter, struct dxgi_wddm_candidate *candidate)
 {
     D3DKMT_QUERYADAPTERINFO query = {0};
     D3DKMT_SEGMENTSIZEINFO segments = {0};
     D3DKMT_ADAPTERTYPE type = {0};
+    BOOL render_supported = FALSE;
 
-    candidate->priority = dxgi_get_wddm_adapter_priority(adapter);
+    candidate->priority = dxgi_get_wddm_adapter_priority(adapter, &render_supported);
     query.hAdapter = adapter->hAdapter;
     query.Type = KMTQAITYPE_ADAPTERTYPE;
     query.pPrivateDriverData = &type;
@@ -464,22 +839,29 @@ static void dxgi_describe_wddm_candidate(const D3DKMT_ADAPTERINFO *adapter, stru
     query.PrivateDriverDataSize = sizeof(segments);
     if (NT_SUCCESS(D3DKMTQueryAdapterInfo(&query)))
         candidate->dedicated_memory = segments.DedicatedVideoMemorySize;
+    return render_supported;
 }
 
 static BOOL dxgi_wddm_candidate_precedes(const struct dxgi_wddm_candidate *a, const struct dxgi_wddm_candidate *b,
         DXGI_GPU_PREFERENCE preference)
 {
-    if (a->outputs != b->outputs)
-        return a->outputs < b->outputs;
     if (a->priority != b->priority)
         return a->priority < b->priority;
-    if (a->priority || preference == DXGI_GPU_PREFERENCE_UNSPECIFIED)
+    if (a->priority)
         return a->index < b->index;
+    if (preference == DXGI_GPU_PREFERENCE_UNSPECIFIED)
+    {
+        if (a->outputs != b->outputs)
+            return a->outputs < b->outputs;
+        return a->index < b->index;
+    }
     if (a->integrated != b->integrated)
         return preference == DXGI_GPU_PREFERENCE_MINIMUM_POWER ? a->integrated : b->integrated;
     if (a->dedicated_memory != b->dedicated_memory)
         return preference == DXGI_GPU_PREFERENCE_MINIMUM_POWER ? a->dedicated_memory < b->dedicated_memory
                 : a->dedicated_memory > b->dedicated_memory;
+    if (a->outputs != b->outputs)
+        return a->outputs < b->outputs;
     return a->index < b->index;
 }
 
@@ -489,17 +871,17 @@ static BOOL dxgi_wddm_candidate_precedes(const struct dxgi_wddm_candidate *a, co
 HRESULT dxgi_get_wddm_adapter(struct dxgi_factory *factory, UINT wddm_adapter_idx, DXGI_GPU_PREFERENCE preference,
         UINT *wined3d_adapter_idx, LUID *luid, BOOL *foreign)
 {
-    struct wined3d_adapter_identifier identifier = {0};
     D3DKMT_ENUMADAPTERS2 enum_adapters = {0};
     struct dxgi_wddm_candidate *candidates = NULL;
     D3DKMT_ADAPTERINFO *adapters;
-    unsigned int adapter_count;
     unsigned int capacity;
+    unsigned int candidate_count = 0;
     unsigned int selected_idx;
     unsigned int i, j;
     NTSTATUS status;
     HRESULT hr;
 
+    (void)factory;
     status = D3DKMTEnumAdapters2(&enum_adapters);
     if (!NT_SUCCESS(status))
     {
@@ -536,12 +918,28 @@ HRESULT dxgi_get_wddm_adapter(struct dxgi_factory *factory, UINT wddm_adapter_id
     }
     for (i = 0; i < enum_adapters.NumAdapters; ++i)
     {
-        candidates[i].index = i;
-        dxgi_describe_wddm_candidate(&adapters[i], &candidates[i]);
+        struct dxgi_wddm_candidate candidate = {0};
+
+        candidate.index = i;
+        if (dxgi_describe_wddm_candidate(&adapters[i], &candidate))
+            candidates[candidate_count++] = candidate;
     }
-    if (preference == DXGI_GPU_PREFERENCE_UNSPECIFIED)
-        dxgi_classify_wddm_outputs(adapters, candidates, enum_adapters.NumAdapters);
-    for (i = 1; i < enum_adapters.NumAdapters; ++i)
+    if (!candidate_count)
+    {
+        for (i = 0; i < enum_adapters.NumAdapters; ++i)
+        {
+            candidates[i].index = i;
+            dxgi_describe_wddm_candidate(&adapters[i], &candidates[i]);
+        }
+        candidate_count = enum_adapters.NumAdapters;
+    }
+    if (wddm_adapter_idx >= candidate_count)
+    {
+        hr = DXGI_ERROR_NOT_FOUND;
+        goto done;
+    }
+    dxgi_classify_wddm_outputs(adapters, candidates, candidate_count);
+    for (i = 1; i < candidate_count; ++i)
     {
         struct dxgi_wddm_candidate candidate = candidates[i];
 
@@ -551,27 +949,10 @@ HRESULT dxgi_get_wddm_adapter(struct dxgi_factory *factory, UINT wddm_adapter_id
     }
     selected_idx = candidates[wddm_adapter_idx].index;
 
-    dxgi_factory_lock(factory);
-    adapter_count = wined3d_get_adapter_count(factory->wined3d);
-    dxgi_factory_unlock(factory);
-
     *luid = adapters[selected_idx].AdapterLuid;
     *foreign = TRUE;
-    *wined3d_adapter_idx = 0;
-    hr = adapter_count ? S_OK : DXGI_ERROR_NOT_FOUND;
-    /* A driver-call factory describes its adapters through D3DKMT alone: WineD3D adapter queries take the WineD3D lock. */
-    for (i = 0; i < adapter_count && !factory->driver_call; ++i)
-    {
-        if (FAILED(wined3d_adapter_get_identifier(wined3d_get_adapter(factory->wined3d, i), 0, &identifier)))
-            continue;
-
-        if (identifier.adapter_luid.LowPart == adapters[selected_idx].AdapterLuid.LowPart && identifier.adapter_luid.HighPart == adapters[selected_idx].AdapterLuid.HighPart)
-        {
-            *wined3d_adapter_idx = i;
-            *foreign = FALSE;
-            break;
-        }
-    }
+    *wined3d_adapter_idx = selected_idx;
+    hr = S_OK;
 
 done:
     for (i = 0; i < enum_adapters.NumAdapters && i < capacity; ++i)

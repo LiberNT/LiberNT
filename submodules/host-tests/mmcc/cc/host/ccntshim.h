@@ -30,6 +30,7 @@
 #define APC_LEVEL 1
 #endif
 #ifdef MM_HOST_TEST
+extern _Thread_local KIRQL MiHostIrql;
 #define KeGetCurrentIrql() MiHostIrql
 #else
 #define KeGetCurrentIrql() 0
@@ -166,4 +167,5 @@ BOOLEAN CcCopyRead(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, BOOLE
 BOOLEAN CcAsyncCopyRead(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, BOOLEAN Wait, PVOID Buffer,
                         PIO_STATUS_BLOCK IoStatus, PETHREAD IoIssuerThread, PCC_ASYNC_READ_CONTEXT Context);
 BOOLEAN CcCopyWrite(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, BOOLEAN Wait, PVOID Buffer);
+BOOLEAN CcCanIWrite(PFILE_OBJECT File, ULONG BytesToWrite, BOOLEAN Wait, UCHAR Retrying);
 VOID CcFlushCache(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER Offset, ULONG Length, PIO_STATUS_BLOCK IoStatus);

@@ -46,11 +46,35 @@ HRESULT WINAPI WMCreateSyncReaderPriv(IWMSyncReader **reader)
 
 HRESULT WINAPI WMCheckURLExtension(const WCHAR *url)
 {
-    FIXME("(%s): stub\n", wine_dbgstr_w(url));
+    /* TODO: the remaining file types the Windows reader accepts are not documented */
+    static const WCHAR *const extensions[] = {L"asf", L"wma", L"wmv", L"mp3"};
+    const WCHAR *end, *p, *dot = NULL;
+    size_t len;
+    unsigned int i;
+
+    TRACE("(%s)\n", wine_dbgstr_w(url));
 
     if (!url)
         return E_INVALIDARG;
 
+    for (end = url; *end && *end != '?' && *end != '#'; ++end)
+        ;
+    for (p = url; p < end; ++p)
+    {
+        if (*p == '.')
+            dot = p;
+        else if (*p == '/' || *p == '\\')
+            dot = NULL;
+    }
+    if (!dot)
+        return NS_E_INVALID_NAME;
+
+    len = end - (dot + 1);
+    for (i = 0; i < ARRAYSIZE(extensions); ++i)
+    {
+        if (wcslen(extensions[i]) == len && !wcsnicmp(dot + 1, extensions[i], len))
+            return S_OK;
+    }
     return NS_E_INVALID_NAME;
 }
 

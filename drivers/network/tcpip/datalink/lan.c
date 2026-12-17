@@ -451,7 +451,8 @@ static BOOLEAN LanSubmitReceive(
     NDIS_HANDLE BindingContext,
     PNDIS_PACKET Packet,
     UINT BytesTransferred,
-    BOOLEAN AllowInline) {
+    BOOLEAN AllowInline,
+    BOOLEAN NonUnicast) {
     PLAN_ADAPTER Adapter = (PLAN_ADAPTER)BindingContext;
     PLAN_WQ_ITEM WQItem;
     PIP_INTERFACE Interface;
@@ -467,6 +468,8 @@ static BOOLEAN LanSubmitReceive(
     Interface = Adapter->Context;
     if (!Interface || !IPReferenceInterface(Interface))
         goto Failure;
+
+    InterlockedIncrement((volatile LONG *)(NonUnicast ? &Interface->Stats.InNUnicast : &Interface->Stats.InUnicast));
 
     WQItem = ExAllocateFromNPagedLookasideList(&LanWqLookaside);
     if (!WQItem)
@@ -505,7 +508,7 @@ BOOLEAN LanSubmitReceiveWork(
     NDIS_HANDLE BindingContext,
     PNDIS_PACKET Packet,
     UINT BytesTransferred) {
-    return LanSubmitReceive(BindingContext, Packet, BytesTransferred, FALSE);
+    return LanSubmitReceive(BindingContext, Packet, BytesTransferred, FALSE, FALSE);
 }
 
 static ULONG LanCopyNetBuffer(
@@ -607,7 +610,8 @@ VOID NTAPI ProtocolReceive(
             GetDataPtr(NdisPacket, 0, &BufferData, &PacketSize);
 
             if (LanCopyNetBuffer(NetBuffer, Adapter->HeaderSize, (PUCHAR)BufferData, PacketSize) != PacketSize ||
-                !LanSubmitReceive(BindingContext, NdisPacket, PacketSize, TRUE))
+                !LanSubmitReceive(BindingContext, NdisPacket, PacketSize, TRUE,
+                                  (BOOLEAN)(((PETH_HEADER)HeaderBuffer)->DstAddr[0] & 1)))
             {
                 FreeNdisPacket(NdisPacket);
             }
@@ -1234,7 +1238,9 @@ VOID LANTransmit(
 	}
 
     /* Update interface stats */
-    Interface->Stats.OutBytes += Size;
+    InterlockedExchangeAdd((volatile LONG *)&Interface->Stats.OutBytes, (LONG)Size);
+    InterlockedIncrement((volatile LONG *)(LinkAddress && !(((PUCHAR)LinkAddress)[0] & 1) ? &Interface->Stats.OutUnicast
+                                                                                          : &Interface->Stats.OutNUnicast));
 
 	TI_DbgPrint(MID_TRACE, ("NdisSend\n"));
 	NdisSendNetBufferLists(Adapter->NdisHandle,

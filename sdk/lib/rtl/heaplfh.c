@@ -498,8 +498,11 @@ RtlpLfhNoteBackendFree(PHEAP Heap, PHEAP_ENTRY HeapEntry)
     if (HeapEntry->Flags & HEAP_ENTRY_VIRTUAL_ALLOC)
         return;
 
-    Size = ((SIZE_T)HeapEntry->Size << HEAP_ENTRY_SHIFT) - HeapEntry->UnusedBytes;
-    Bucket = RtlpLfhBucketOfRequest(Size, (HeapEntry->Flags & HEAP_ENTRY_EXTRA_PRESENT) ? HEAP_SETTABLE_USER_VALUE : 0);
+    /* The block's own size class is charged: a tiny request lives in a larger minimum block */
+    Size = (SIZE_T)HeapEntry->Size << HEAP_ENTRY_SHIFT;
+    ASSERT(Size >= sizeof(HEAP_FREE_ENTRY));
+    Bucket = RtlpLfhBucketOfSize(Size - HEAP_LFH_OVERHEAD);
+    ASSERT(!Bucket || Bucket == HeapEntry->Size);
     if (!Bucket || RtlpLfhBucketEnabled(Heap, Bucket))
         return;
 
@@ -718,7 +721,7 @@ RtlpLfhAllocate(PHEAP Heap, ULONG Flags, SIZE_T Size)
 
     if (!RtlpLfhBucketEnabled(Heap, Bucket))
     {
-        if ((*RtlpLfhUsageOfBucket(Heap, Bucket) & RTLP_LFH_USAGE_MASK) < RTLP_LFH_USAGE_LIMIT)
+        if ((*RtlpLfhUsageOfBucket(Heap, Bucket) & RTLP_LFH_USAGE_MASK) <= RTLP_LFH_USAGE_LIMIT)
             return NULL;
 
         RtlEnterHeapLock(Heap->LockVariable, TRUE);

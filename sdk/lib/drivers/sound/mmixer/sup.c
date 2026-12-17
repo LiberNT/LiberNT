@@ -453,26 +453,30 @@ MMixerSetGetMuxControlDetails(
     {
         if ((Flags & MIXER_SETCONTROLDETAILSF_QUERYMASK) == MIXER_SETCONTROLDETAILSF_CUSTOM)
         {
-            /* tell me when this is hit */
-            ASSERT(FALSE);
+            return MM_STATUS_NOT_IMPLEMENTED;
         }
         else if ((Flags & (MIXER_SETCONTROLDETAILSF_VALUE | MIXER_SETCONTROLDETAILSF_CUSTOM)) == MIXER_SETCONTROLDETAILSF_VALUE)
         {
             /* sanity check */
             ASSERT(bSet == TRUE);
-            ASSERT(MixerControlDetails->cbDetails == sizeof(MIXERCONTROLDETAILS_BOOLEAN));
 
             Values = (LPMIXERCONTROLDETAILS_BOOLEAN)MixerControlDetails->paDetails;
+            if (!Values || MixerControlDetails->cbDetails != sizeof(MIXERCONTROLDETAILS_BOOLEAN))
+                return MM_STATUS_INVALID_PARAMETER;
+
             CurLogicalPinOffset = MAXULONG;
             for(Index = 0; Index < MixerControlDetails->cMultipleItems; Index++)
             {
                 if (Values[Index].fValue)
                 {
                     /* mux can only activate one line at a time */
-                    ASSERT(CurLogicalPinOffset == MAXULONG);
+                    if (CurLogicalPinOffset != MAXULONG)
+                        return MM_STATUS_INVALID_PARAMETER;
                     CurLogicalPinOffset = Index;
                 }
             }
+            if (CurLogicalPinOffset == MAXULONG)
+                return MM_STATUS_INVALID_PARAMETER;
 
             /* setup request */
             Request.NodeId = NodeId;
@@ -516,6 +520,10 @@ MMixerSetGetMuxControlDetails(
     {
         if ((Flags & MIXER_GETCONTROLDETAILSF_QUERYMASK) == MIXER_GETCONTROLDETAILSF_VALUE)
         {
+            Values = (LPMIXERCONTROLDETAILS_BOOLEAN)MixerControlDetails->paDetails;
+            if (!Values || MixerControlDetails->cbDetails != sizeof(MIXERCONTROLDETAILS_BOOLEAN))
+                return MM_STATUS_INVALID_PARAMETER;
+
             /* setup request */
             Request.NodeId = NodeId;
             Request.Reserved = 0;
@@ -550,11 +558,13 @@ MMixerSetGetMuxControlDetails(
             /* get logical pin nodes */
             MMixerGetConnectedFromLogicalTopologyPins(MixerData->Topology, MixerControl->NodeID, &LogicalNodesCount, LogicalNodes);
 
-            /* sanity check */
-            ASSERT(LogicalNodesCount == MixerControlDetails->cMultipleItems);
+            if (LogicalNodesCount != MixerControlDetails->cMultipleItems)
+            {
+                MixerContext->Free(LogicalNodes);
+                return MM_STATUS_UNSUCCESSFUL;
+            }
             ASSERT(LogicalNodesCount == MixerControl->Control.Metrics.dwReserved[0]);
 
-            Values = (LPMIXERCONTROLDETAILS_BOOLEAN)MixerControlDetails->paDetails;
             for(Index = 0; Index < LogicalNodesCount; Index++)
             {
                 /* getting logical pin offset */
@@ -583,8 +593,9 @@ MMixerSetGetMuxControlDetails(
         }
         else if ((Flags & MIXER_GETCONTROLDETAILSF_QUERYMASK) == MIXER_GETCONTROLDETAILSF_LISTTEXT)
         {
-            /* sanity check */
-            ASSERT(bSet == FALSE);
+            ListText = (LPMIXERCONTROLDETAILS_LISTTEXTW)MixerControlDetails->paDetails;
+            if (!ListText || MixerControlDetails->cbDetails != sizeof(MIXERCONTROLDETAILS_LISTTEXTW))
+                return MM_STATUS_INVALID_PARAMETER;
 
             /* gets the corresponding mixer data */
             MixerData = MMixerGetMixerDataByDeviceHandle(MixerContext, MixerControl->hDevice);
@@ -617,12 +628,13 @@ MMixerSetGetMuxControlDetails(
             /* get connected nodes */
             MMixerGetNextNodesFromNodeIndex(MixerContext, MixerData->Topology, MixerControl->NodeID, TRUE, &ConnectedNodesCount, ConnectedNodes);
 
-            /* sanity check */
-            ASSERT(ConnectedNodesCount == LogicalNodesCount);
-            ASSERT(ConnectedNodesCount == MixerControlDetails->cMultipleItems);
+            if (ConnectedNodesCount != LogicalNodesCount || ConnectedNodesCount != MixerControlDetails->cMultipleItems)
+            {
+                MixerContext->Free(LogicalNodes);
+                MixerContext->Free(ConnectedNodes);
+                return MM_STATUS_UNSUCCESSFUL;
+            }
             ASSERT(ConnectedNodesCount == MixerControl->Control.Metrics.dwReserved[0]);
-
-            ListText = (LPMIXERCONTROLDETAILS_LISTTEXTW)MixerControlDetails->paDetails;
 
             for(Index = 0; Index < ConnectedNodesCount; Index++)
             {

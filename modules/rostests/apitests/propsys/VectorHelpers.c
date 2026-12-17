@@ -369,7 +369,7 @@ static VOID TestVariants(VOID)
         BOOL B[4] = { 77, 77, 77, 77 }, BoolElem = 77;
         PWSTR Strings[4] = { NULL }, *StringAlloc = NULL, StringElem = NULL;
         ULONG Count = 77, AllocCount = 77, Small = 77;
-        HRESULT hr;
+        HRESULT hr, hr2, hr3;
 
         Check("VA count %s %lu", VaNames[i], VariantGetElementCount(&Va[i]));
         hr = VariantToInt32Array(&Va[i], I4, 4, &Count);
@@ -402,8 +402,10 @@ static VOID TestVariants(VOID)
             Elem = 77;
             BoolElem = 77;
             StringElem = NULL;
-            Check("VA elem %s %d i4 %lx %ld b %lx %d s %lx [%ls]", VaNames[i], k, VariantGetInt32Elem(&Va[i], k, &Elem), Elem,
-                  VariantGetBooleanElem(&Va[i], k, &BoolElem), BoolElem, VariantGetStringElem(&Va[i], k, &StringElem),
+            hr = VariantGetInt32Elem(&Va[i], k, &Elem);
+            hr2 = VariantGetBooleanElem(&Va[i], k, &BoolElem);
+            hr3 = VariantGetStringElem(&Va[i], k, &StringElem);
+            Check("VA elem %s %d i4 %lx %ld b %lx %d s %lx [%ls]", VaNames[i], k, hr, Elem, hr2, BoolElem, hr3,
                   StringElem ? StringElem : L"-");
             CoTaskMemFree(StringElem);
         }

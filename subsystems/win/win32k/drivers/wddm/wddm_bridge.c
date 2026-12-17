@@ -44,6 +44,8 @@
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x104, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_PRESENT \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x141, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_D3DKMT_ESCAPE \
+    CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x170, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS \
     CTL_CODE(DXGKRNL_DEVICE_TYPE, 0x182, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_D3DKMT_CHECKVIDPNEXCLUSIVEOWNERSHIP \
@@ -73,11 +75,7 @@ C_ASSERT(FIELD_OFFSET(RXGK_SETCOMPOSITORSOURCEOWNER_PACKET, Generation) == 40);
  */
 PFILE_OBJECT   g_DxgkrnlFileObject   = NULL;
 PDEVICE_OBJECT g_DxgkrnlDeviceObject = NULL;
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_XPDM)
-static NTSTATUS g_WddmBridgeStatus = STATUS_NOT_SUPPORTED;
-#else
 static NTSTATUS g_WddmBridgeStatus = STATUS_DEVICE_NOT_CONNECTED;
-#endif
 static REACTOS_WIN32K_DXGKRNL_INTERFACE g_DxgkrnlInterface;
 static BOOLEAN g_DxgkrnlInterfaceValid = FALSE;
 static ULONG g_DxgkrnlInterfaceVersion = 0;
@@ -1069,6 +1067,9 @@ WddmBridgeIsExpectedControlStatus(
      * reservation.  The caller reports a conflict only if retries fail. */
     if (IoControlCode == IOCTL_D3DKMT_MAPGPUVIRTUALADDRESS &&
         Status == STATUS_CONFLICTING_ADDRESSES)
+        return TRUE;
+    /* A driver-private escape fails with the driver's own answer, which its caller handles */
+    if (IoControlCode == IOCTL_D3DKMT_ESCAPE)
         return TRUE;
     if (IoControlCode == IOCTL_D3DKMT_PUBLIC_OPERATION && (Status == STATUS_INVALID_HANDLE || Status == STATUS_INVALID_PARAMETER || Status == STATUS_GRAPHICS_VAIL_STATE_CHANGED))
         return TRUE;

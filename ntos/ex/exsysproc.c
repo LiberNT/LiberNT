@@ -257,7 +257,7 @@ ExpWriteProcessInformation(
     Info->BasePriority = Process->Pcb.BasePriority;
     Info->PageDirectoryBase = Process->Pcb.DirectoryTableBase;
     Info->NumberOfThreadsHighWatermark = ThreadCount;
-    Info->HardFaultCount = 0;
+    Info->HardFaultCount = Vm->HardFaultCount;
     Info->WorkingSetPrivateSize.QuadPart =
         (LONGLONG)((ULONGLONG)Vm->WorkingSetPrivateSize << PAGE_SHIFT);
 
@@ -272,7 +272,7 @@ ExpWriteProcessInformation(
     Info->QuotaNonPagedPoolUsage = 0;
     Info->PagefileUsage = Process->CommitCharge << PAGE_SHIFT;
     Info->PeakPagefileUsage = Info->PagefileUsage;
-    Info->PrivatePageCount = Process->CommitCharge;
+    Info->PrivatePageCount = Process->CommitCharge << PAGE_SHIFT;
 
     Info->ReadOperationCount = Process->ReadOperationCount;
     Info->WriteOperationCount = Process->WriteOperationCount;

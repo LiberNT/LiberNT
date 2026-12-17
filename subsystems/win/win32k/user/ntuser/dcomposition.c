@@ -9,8 +9,10 @@
 #include "composition.h"
 #include "dcomposition.h"
 #include <libernt/dcompbatch.h>
+#include <libernt/ntdcomp.h>
 
 #define DCOMP_TAG 'pmCD'
+#define DCOMP_MAX_REFS 4
 
 typedef struct _DCOMP_RESOURCE
 {
@@ -18,6 +20,7 @@ typedef struct _DCOMP_RESOURCE
     LIST_ENTRY DirtyEntry;
     UINT Identifier;
     UINT Type;
+    UINT RefHolders;
     struct _DCOMP_RESOURCE *Parent;
     LIST_ENTRY Children;
     LIST_ENTRY Sibling;
@@ -30,6 +33,34 @@ typedef struct _DCOMP_RESOURCE
     UINT DirtyIntegers;
     BOOLEAN Published;
     BOOLEAN ChildrenDirty;
+    struct _DCOMP_RESOURCE *Refs[DCOMP_MAX_REFS];
+    UINT RefProps[DCOMP_MAX_REFS];
+    UINT DirtyRefs;
+    ULONGLONG TargetWindow;
+    UINT TargetBindingId;
+    UINT TargetTopmost;
+    BOOLEAN TargetDirty;
+    ULONGLONG SurfaceToken;
+    BOOLEAN SurfaceTokenDirty;
+    PVOID SharedObject;
+    BOOLEAN SharedObjectDirty;
+    struct _DCOMP_INPUT_SINK *InputSink;
+    BOOLEAN InputSinkDirty;
+    UINT FloatArray0[16];
+    UINT FloatArray0Count;
+    UINT FloatArray0Prop;
+    UINT FloatArray1[8];
+    UINT FloatArray1Count;
+    UINT FloatArray1Prop;
+    UCHAR DirtyFloatArrays;
+    struct _DCOMP_RESOURCE *AnimTarget;
+    UINT AnimTargetProp;
+    ULONGLONG AnimBeginNs;
+    ULONGLONG AnimEndNs;
+    UINT AnimFlags;
+    UINT AnimSegCount;
+    DCOMP_ANIM_SEGMENT AnimSegments[DCOMP_ANIM_MAX_SEGMENTS];
+    BOOLEAN AnimDirty;
 } DCOMP_RESOURCE;
 
 typedef struct _DCOMP_RESOURCE_ENTRY
@@ -54,6 +85,7 @@ typedef struct _DCOMP_BATCH
     struct _DCOMP_CONNECTION *Connection;
     struct _DCOMP_CHANNEL *Producer;
     ULONGLONG Generation;
+    ULONGLONG BatchSeq;
     LIST_ENTRY ConnectionEntry;
     LIST_ENTRY ChannelEntry;
     DCOMP_BATCH_TYPE Type;
@@ -71,6 +103,58 @@ typedef struct _DCOMP_BATCH
 
 C_ASSERT((FIELD_OFFSET(DCOMP_BATCH, Commands) & (sizeof(UINT) - 1)) == 0);
 
+typedef struct _DCOMP_DETACHED_EVENT
+{
+    LIST_ENTRY Entry;
+    ULONGLONG Window;
+    UINT BindingId;
+    ULONG Topmost;
+} DCOMP_DETACHED_EVENT;
+
+typedef struct _DCOMP_TARGET_BINDING
+{
+    LIST_ENTRY GlobalEntry;
+    LIST_ENTRY ProcessEntry;
+    UINT BindingId;
+    ULONGLONG Window;
+    ULONG Topmost;
+    ULONG SessionId;
+    BOOLEAN Detached;
+    BOOLEAN InGlobalList;
+} DCOMP_TARGET_BINDING;
+
+typedef struct _DCOMP_SURFACE_PUB
+{
+    LIST_ENTRY Entry;
+    PKEVENT ReadyEvent;
+    ULONGLONG UpdateId;
+    ULONG Generation;
+    BOOLEAN Delivered;
+} DCOMP_SURFACE_PUB;
+
+typedef struct _DCOMP_SURFACE
+{
+    LIST_ENTRY GlobalEntry;
+    LIST_ENTRY ProcessEntry;
+    ULONGLONG Token;
+    ULONG SessionId;
+    PEPROCESS OwnerProcess;
+    ULONG Generation;
+    ULONGLONG PublishedUpdateId;
+    LUID AdapterLuid;
+    ULONG GlobalShare;
+    ULONG Width;
+    ULONG Height;
+    ULONG Format;
+    ULONG Flags;
+    ULONG SourceWidth;
+    ULONG SourceHeight;
+    BOOLEAN PendingUpdate;
+    BOOLEAN Destroyed;
+    BOOLEAN InProcessList;
+    LIST_ENTRY Publications;
+} DCOMP_SURFACE;
+
 typedef struct _DCOMP_CONNECTION
 {
     LIST_ENTRY Entry;
@@ -80,9 +164,12 @@ typedef struct _DCOMP_CONNECTION
     PKEVENT Event;
     BOOLEAN ConnectionFlag;
     LIST_ENTRY Batches;
+    LIST_ENTRY InFlightBatches;
     LIST_ENTRY ReturnedBatches;
+    LIST_ENTRY DetachedTargets;
     UINT NextChannelId;
     ULONGLONG Generation;
+    ULONGLONG NextBatchSeq;
 } DCOMP_CONNECTION;
 
 typedef struct _DCOMP_CHANNEL
@@ -118,6 +205,8 @@ typedef struct _DCOMP_CHANNEL
 typedef struct _DCOMP_PROCESS
 {
     LIST_ENTRY Channels;
+    LIST_ENTRY Targets;
+    LIST_ENTRY Surfaces;
     DCOMP_CONNECTION *Connection;
     ULONG_PTR ConnectionIdentifier;
 } DCOMP_PROCESS;
@@ -125,7 +214,39 @@ typedef struct _DCOMP_PROCESS
 /* This lock protects identifiers and references, never section mapping or
  * destruction. USER may precede it during compositor/process teardown. */
 static EX_PUSH_LOCK g_DCompLock;
+/* A sink that visuals refer to. The compositor only knows its identifier. */
+typedef struct _DCOMP_INPUT_SINK
+{
+    LIST_ENTRY Entry;
+    ULONGLONG Identifier;
+    PVOID Object;
+} DCOMP_INPUT_SINK;
+
+/* The places on screen that visuals take input at, topmost first, as the compositor of the session last reported them */
+typedef struct _DCOMP_INPUT_TABLE
+{
+    LIST_ENTRY Entry;
+    ULONG SessionId;
+    ULONG Count;
+    struct
+    {
+        PVOID Sink;
+        DWM_DCOMP_INPUT_REGION Region;
+    } Items[ANYSIZE_ARRAY];
+} DCOMP_INPUT_TABLE;
+
+/* This lock is taken last: USER, g_DCompLock and the resource lock of a channel may all precede it */
+static LIST_ENTRY g_DCompInputSinks = {&g_DCompInputSinks, &g_DCompInputSinks};
+static LIST_ENTRY g_DCompInputTables = {&g_DCompInputTables, &g_DCompInputTables};
+static EX_PUSH_LOCK g_DCompInputLock;
+static ULONGLONG g_DCompInputSinkId;
+
 static LIST_ENTRY g_DCompConnections = {&g_DCompConnections, &g_DCompConnections};
+static LIST_ENTRY g_DCompTargets = {&g_DCompTargets, &g_DCompTargets};
+static LIST_ENTRY g_DCompSurfaces = {&g_DCompSurfaces, &g_DCompSurfaces};
+static UINT g_NextTargetBindingId = 0;
+static ULONGLONG g_NextSurfaceToken = 0;
+static ULONGLONG g_NextSurfaceUpdateId = 0;
 
 static VOID DCompDestroyResources(DCOMP_CHANNEL *Channel);
 static VOID DCompDereferenceConnection(DCOMP_CONNECTION *Connection);
@@ -221,8 +342,11 @@ DCompBatchReturn(DXGK_COMPOSITION_BATCH_LIST *Interface, BOOLEAN Discard)
         }
         Batch->Producer = NULL;
     }
-    RemoveEntryList(&Batch->ChannelEntry);
-    InitializeListHead(&Batch->ChannelEntry);
+    if (!IsListEmpty(&Batch->ChannelEntry))
+    {
+        RemoveEntryList(&Batch->ChannelEntry);
+        InitializeListHead(&Batch->ChannelEntry);
+    }
     if (Recycle)
         InsertTailList(&Connection->ReturnedBatches, &Batch->ConnectionEntry);
     DCompUnlock();
@@ -237,9 +361,61 @@ static const DXGK_COMPOSITION_BATCH_LIST_VTABLE DCompBatchVtbl =
     DCompBatchReturn
 };
 
+static VOID
+DCompCompleteSurfacePubs(PLIST_ENTRY Retired)
+{
+    while (!IsListEmpty(Retired))
+    {
+        DCOMP_SURFACE_PUB *Pub = CONTAINING_RECORD(RemoveHeadList(Retired), DCOMP_SURFACE_PUB, Entry);
+        if (Pub->ReadyEvent != NULL)
+        {
+            KeSetEvent(Pub->ReadyEvent, IO_NO_INCREMENT, FALSE);
+            ObDereferenceObject(Pub->ReadyEvent);
+        }
+        ExFreePoolWithTag(Pub, DCOMP_TAG);
+    }
+}
+
+static VOID
+DCompFreeDetachedEvents(PLIST_ENTRY Retired)
+{
+    while (!IsListEmpty(Retired))
+    {
+        DCOMP_DETACHED_EVENT *Ev = CONTAINING_RECORD(RemoveHeadList(Retired), DCOMP_DETACHED_EVENT, Entry);
+        ExFreePoolWithTag(Ev, DCOMP_TAG);
+    }
+}
+
+static VOID
+DCompRetireSessionSurfacePubsLocked(ULONG SessionId, PLIST_ENTRY RetiredPubs, PLIST_ENTRY FreedSurfaces)
+{
+    PLIST_ENTRY Entry = g_DCompSurfaces.Flink;
+
+    ASSERT(KeAreApcsDisabled());
+    while (Entry != &g_DCompSurfaces)
+    {
+        PLIST_ENTRY Next = Entry->Flink;
+        DCOMP_SURFACE *Surface = CONTAINING_RECORD(Entry, DCOMP_SURFACE, GlobalEntry);
+        if (Surface->SessionId == SessionId)
+        {
+            Surface->PendingUpdate = FALSE;
+            while (!IsListEmpty(&Surface->Publications))
+                InsertTailList(RetiredPubs, RemoveHeadList(&Surface->Publications));
+            if (Surface->Destroyed && !Surface->InProcessList)
+            {
+                RemoveEntryList(&Surface->GlobalEntry);
+                InsertTailList(FreedSurfaces, &Surface->GlobalEntry);
+            }
+        }
+        Entry = Next;
+    }
+}
+
 /* All list changes happen under g_DCompLock; pool frees happen outside it. */
 static VOID
-DCompRetireConnectionBatches(DCOMP_CONNECTION *Connection, PLIST_ENTRY Retired)
+DCompRetireConnectionBatches(DCOMP_CONNECTION *Connection, PLIST_ENTRY Retired,
+                             PLIST_ENTRY RetiredDetached, PLIST_ENTRY RetiredPubs,
+                             PLIST_ENTRY FreedSurfaces)
 {
     DXGK_COMPOSITION_BATCH_LIST *Interface = DCompTakeConnectionBatchesLocked(Connection);
 
@@ -248,13 +424,39 @@ DCompRetireConnectionBatches(DCOMP_CONNECTION *Connection, PLIST_ENTRY Retired)
         DCOMP_BATCH *Batch = CONTAINING_RECORD(Interface, DCOMP_BATCH, Interface);
         Interface = Interface->Vtbl->GetNext(Interface);
         Batch->Next = NULL;
-        Batch->Producer = NULL;
-        RemoveEntryList(&Batch->ChannelEntry);
-        InitializeListHead(&Batch->ChannelEntry);
+        if (Batch->Producer != NULL)
+        {
+            KeSetEvent(Batch->Producer->Event, IO_NO_INCREMENT, FALSE);
+            Batch->Producer = NULL;
+        }
+        if (!IsListEmpty(&Batch->ChannelEntry))
+        {
+            RemoveEntryList(&Batch->ChannelEntry);
+            InitializeListHead(&Batch->ChannelEntry);
+        }
+        InsertTailList(Retired, &Batch->ConnectionEntry);
+    }
+    while (!IsListEmpty(&Connection->InFlightBatches))
+    {
+        DCOMP_BATCH *Batch = CONTAINING_RECORD(RemoveHeadList(&Connection->InFlightBatches), DCOMP_BATCH, ConnectionEntry);
+        Batch->Next = NULL;
+        if (Batch->Producer != NULL)
+        {
+            KeSetEvent(Batch->Producer->Event, IO_NO_INCREMENT, FALSE);
+            Batch->Producer = NULL;
+        }
+        if (!IsListEmpty(&Batch->ChannelEntry))
+        {
+            RemoveEntryList(&Batch->ChannelEntry);
+            InitializeListHead(&Batch->ChannelEntry);
+        }
         InsertTailList(Retired, &Batch->ConnectionEntry);
     }
     while (!IsListEmpty(&Connection->ReturnedBatches))
         InsertTailList(Retired, RemoveHeadList(&Connection->ReturnedBatches));
+    while (!IsListEmpty(&Connection->DetachedTargets))
+        InsertTailList(RetiredDetached, RemoveHeadList(&Connection->DetachedTargets));
+    DCompRetireSessionSurfacePubsLocked(Connection->SessionId, RetiredPubs, FreedSurfaces);
 }
 
 static VOID
@@ -359,6 +561,8 @@ DCompGetProcessLocked(PPROCESSINFO ProcessInfo)
         {
             RtlZeroMemory(Data, sizeof(*Data));
             InitializeListHead(&Data->Channels);
+            InitializeListHead(&Data->Targets);
+            InitializeListHead(&Data->Surfaces);
             ProcessInfo->CompositionData = Data;
         }
     }
@@ -400,7 +604,9 @@ DCompDereferenceConnection(DCOMP_CONNECTION *Connection)
     if (Free)
     {
         ASSERT(IsListEmpty(&Connection->Batches));
+        ASSERT(IsListEmpty(&Connection->InFlightBatches));
         ASSERT(IsListEmpty(&Connection->ReturnedBatches));
+        ASSERT(IsListEmpty(&Connection->DetachedTargets));
         ExFreePoolWithTag(Connection, DCOMP_TAG);
     }
 }
@@ -449,6 +655,68 @@ DCompDereferenceChannel(DCOMP_CHANNEL *Channel)
 }
 
 static VOID
+DCompLockInput(VOID)
+{
+    KeEnterCriticalRegion();
+    ExAcquirePushLockExclusive(&g_DCompInputLock);
+}
+
+static VOID
+DCompUnlockInput(VOID)
+{
+    ExReleasePushLockExclusive(&g_DCompInputLock);
+    KeLeaveCriticalRegion();
+}
+
+static VOID
+DCompFreeInputSink(DCOMP_INPUT_SINK *Sink)
+{
+    DCompLockInput();
+    RemoveEntryList(&Sink->Entry);
+    DCompUnlockInput();
+    ObDereferenceObject(Sink->Object);
+    ExFreePoolWithTag(Sink, DCOMP_TAG);
+}
+
+static VOID
+DCompFreeInputTable(DCOMP_INPUT_TABLE *Table)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Table->Count; ++Index)
+    {
+        if (Table->Items[Index].Sink != NULL)
+            ObDereferenceObject(Table->Items[Index].Sink);
+    }
+    ExFreePoolWithTag(Table, DCOMP_TAG);
+}
+
+/* Puts a table, or none, in the place of the one of the session */
+static VOID
+DCompReplaceInputTable(ULONG SessionId, DCOMP_INPUT_TABLE *Table)
+{
+    DCOMP_INPUT_TABLE *Old = NULL;
+    PLIST_ENTRY Entry;
+
+    DCompLockInput();
+    for (Entry = g_DCompInputTables.Flink; Entry != &g_DCompInputTables; Entry = Entry->Flink)
+    {
+        Old = CONTAINING_RECORD(Entry, DCOMP_INPUT_TABLE, Entry);
+        if (Old->SessionId == SessionId)
+        {
+            RemoveEntryList(&Old->Entry);
+            break;
+        }
+        Old = NULL;
+    }
+    if (Table != NULL)
+        InsertTailList(&g_DCompInputTables, &Table->Entry);
+    DCompUnlockInput();
+    if (Old != NULL)
+        DCompFreeInputTable(Old);
+}
+
+static VOID
 DCompDisconnect(DCOMP_CONNECTION *Connection, PEPROCESS Owner, PKEVENT Event)
 {
     if (Event != NULL)
@@ -457,7 +725,21 @@ DCompDisconnect(DCOMP_CONNECTION *Connection, PEPROCESS Owner, PKEVENT Event)
         ObDereferenceObject(Event);
     }
     ObDereferenceObject(Owner);
+    DCompReplaceInputTable(Connection->SessionId, NULL);
     DCompDereferenceConnection(Connection);
+}
+
+static VOID
+DCompFreeSurfaces(PLIST_ENTRY Freed)
+{
+    while (!IsListEmpty(Freed))
+    {
+        DCOMP_SURFACE *Surface = CONTAINING_RECORD(RemoveHeadList(Freed), DCOMP_SURFACE, GlobalEntry);
+        ASSERT(IsListEmpty(&Surface->Publications));
+        if (Surface->OwnerProcess != NULL)
+            ObDereferenceObject(Surface->OwnerProcess);
+        ExFreePoolWithTag(Surface, DCOMP_TAG);
+    }
 }
 
 static NTSTATUS
@@ -467,9 +749,12 @@ DCompDestroyConnection(PEPROCESS Process, HANDLE Identifier, BOOLEAN CheckIdenti
     DCOMP_PROCESS *Data;
     DCOMP_CONNECTION *Connection = NULL;
     PKEVENT Event = NULL;
-    LIST_ENTRY Retired;
+    LIST_ENTRY Retired, RetiredDetached, RetiredPubs, FreedSurfaces;
 
     InitializeListHead(&Retired);
+    InitializeListHead(&RetiredDetached);
+    InitializeListHead(&RetiredPubs);
+    InitializeListHead(&FreedSurfaces);
     DCompLock();
     Data = ProcessInfo != NULL ? ProcessInfo->CompositionData : NULL;
     if (Data != NULL && Data->Connection != NULL &&
@@ -481,12 +766,15 @@ DCompDestroyConnection(PEPROCESS Process, HANDLE Identifier, BOOLEAN CheckIdenti
         Event = Connection->Event;
         Connection->Event = NULL;
         Connection->Owner = NULL;
-        DCompRetireConnectionBatches(Connection, &Retired);
+        DCompRetireConnectionBatches(Connection, &Retired, &RetiredDetached, &RetiredPubs, &FreedSurfaces);
     }
     DCompUnlock();
     if (Connection == NULL)
         return ProcessInfo != NULL ? STATUS_ACCESS_DENIED : STATUS_UNSUCCESSFUL;
     DCompFreeBatches(&Retired);
+    DCompFreeDetachedEvents(&RetiredDetached);
+    DCompCompleteSurfacePubs(&RetiredPubs);
+    DCompFreeSurfaces(&FreedSurfaces);
     DCompDisconnect(Connection, Process, Event);
     return STATUS_SUCCESS;
 }
@@ -539,7 +827,9 @@ NtDCompositionCreateConnection(BOOL ConnectionFlag, HANDLE EventHandle, HANDLE *
                     Connection->References = 1; /* session list */
                     Connection->SessionId = PsGetProcessSessionId(Process);
                     InitializeListHead(&Connection->Batches);
+                    InitializeListHead(&Connection->InFlightBatches);
                     InitializeListHead(&Connection->ReturnedBatches);
+                    InitializeListHead(&Connection->DetachedTargets);
                     InsertTailList(&g_DCompConnections, &Connection->Entry);
                 }
             }
@@ -793,17 +1083,22 @@ DCompMarkResourceChanged(DCOMP_CHANNEL *Channel, DCOMP_RESOURCE *Resource)
         InsertTailList(&Channel->ChangedResources, &Resource->DirtyEntry);
 }
 
+static BOOLEAN
+DCompIsSupportedResourceType(UINT Type)
+{
+    return Type == DCOMP_RESOURCE_VISUAL ||
+           (Type >= DCOMP_RESOURCE_HWND_TARGET && Type <= DCOMP_RESOURCE_SHARED_TARGET);
+}
+
 static NTSTATUS
 DCompCreateResource(DCOMP_CHANNEL *Channel, UINT Identifier, UINT Type, UINT Shared)
 {
     DCOMP_RESOURCE *Resource;
     DCOMP_RESOURCE_ENTRY Entry;
 
-    if (Type == 0 || Type > 190)
+    if (Type == 0 || (Type > 190 && (Type < DCOMP_RESOURCE_HWND_TARGET || Type > DCOMP_RESOURCE_SHARED_TARGET)))
         return STATUS_INVALID_PARAMETER;
-    /* Each additional resource type needs its own property and reference
-     * semantics before it can be accepted by this producer database. */
-    if (Type != DCOMP_RESOURCE_VISUAL || Shared != 0)
+    if (!DCompIsSupportedResourceType(Type) || Shared != 0)
         return STATUS_NOT_SUPPORTED;
     if (Identifier == 0)
         return STATUS_INVALID_PARAMETER;
@@ -817,14 +1112,17 @@ DCompCreateResource(DCOMP_CHANNEL *Channel, UINT Identifier, UINT Type, UINT Sha
     RtlZeroMemory(Resource, sizeof(*Resource));
     Resource->Identifier = Identifier;
     Resource->Type = Type;
-    Resource->FloatValues[5] = 0x3f800000u; /* opacity */
-    Resource->IntegerValues[1] = MAXUINT; /* interpolation */
-    Resource->IntegerValues[2] = MAXUINT; /* border */
-    Resource->IntegerValues[3] = MAXUINT; /* composite */
-    Resource->IntegerValues[4] = MAXUINT; /* antialias */
-    Resource->IntegerValues[9] = MAXUINT; /* text antialias */
-    Resource->IntegerValues[10] = MAXUINT; /* text rendering */
-    Resource->IntegerValues[13] = 1; /* visible */
+    if (Type == DCOMP_RESOURCE_VISUAL)
+    {
+        Resource->FloatValues[5] = 0x3f800000u; /* opacity */
+        Resource->IntegerValues[1] = MAXUINT; /* interpolation */
+        Resource->IntegerValues[2] = MAXUINT; /* border */
+        Resource->IntegerValues[3] = MAXUINT; /* composite */
+        Resource->IntegerValues[4] = MAXUINT; /* antialias */
+        Resource->IntegerValues[9] = MAXUINT; /* text antialias */
+        Resource->IntegerValues[10] = MAXUINT; /* text rendering */
+        Resource->IntegerValues[13] = 1; /* visible */
+    }
     InitializeListHead(&Resource->Children);
     InitializeListHead(&Resource->Sibling);
     InitializeListHead(&Resource->DirtyEntry);
@@ -842,17 +1140,29 @@ DCompCreateResource(DCOMP_CHANNEL *Channel, UINT Identifier, UINT Type, UINT Sha
 }
 
 static VOID
+DCompFreeResource(DCOMP_RESOURCE *Resource)
+{
+    if (Resource->SharedObject != NULL)
+        ObDereferenceObject(Resource->SharedObject);
+    if (Resource->InputSink != NULL)
+        DCompFreeInputSink(Resource->InputSink);
+    ExFreePoolWithTag(Resource, DCOMP_TAG);
+}
+
+static VOID
 DCompReleaseUnusedResource(DCOMP_CHANNEL *Channel, DCOMP_RESOURCE *Resource)
 {
     LIST_ENTRY Unused;
 
-    if (Resource->Identifier != 0 || Resource->Parent != NULL)
+    if (Resource->Identifier != 0 || Resource->Parent != NULL || Resource->RefHolders != 0)
         return;
     InitializeListHead(&Unused);
     RemoveEntryList(&Resource->Entry);
     InsertTailList(&Unused, &Resource->Entry);
     while (!IsListEmpty(&Unused))
     {
+        UINT Slot;
+
         Resource = CONTAINING_RECORD(RemoveHeadList(&Unused), DCOMP_RESOURCE, Entry);
         if (!IsListEmpty(&Resource->DirtyEntry))
         {
@@ -864,16 +1174,41 @@ DCompReleaseUnusedResource(DCOMP_CHANNEL *Channel, DCOMP_RESOURCE *Resource)
             DCOMP_RESOURCE *Child = CONTAINING_RECORD(RemoveHeadList(&Resource->Children), DCOMP_RESOURCE, Sibling);
             Child->Parent = NULL;
             InitializeListHead(&Child->Sibling);
-            if (Child->Identifier == 0)
+            if (Child->Identifier == 0 && Child->RefHolders == 0)
             {
                 RemoveEntryList(&Child->Entry);
                 InsertTailList(&Unused, &Child->Entry);
             }
         }
+        for (Slot = 0; Slot < DCOMP_MAX_REFS; ++Slot)
+        {
+            DCOMP_RESOURCE *Ref = Resource->Refs[Slot];
+            if (Ref != NULL)
+            {
+                Resource->Refs[Slot] = NULL;
+                ASSERT(Ref->RefHolders > 0);
+                if (--Ref->RefHolders == 0 && Ref->Identifier == 0 && Ref->Parent == NULL)
+                {
+                    RemoveEntryList(&Ref->Entry);
+                    InsertTailList(&Unused, &Ref->Entry);
+                }
+            }
+        }
+        if (Resource->AnimTarget != NULL)
+        {
+            DCOMP_RESOURCE *Target = Resource->AnimTarget;
+            Resource->AnimTarget = NULL;
+            ASSERT(Target->RefHolders > 0);
+            if (--Target->RefHolders == 0 && Target->Identifier == 0 && Target->Parent == NULL)
+            {
+                RemoveEntryList(&Target->Entry);
+                InsertTailList(&Unused, &Target->Entry);
+            }
+        }
         if (Resource->Published)
             InsertTailList(&Channel->ReleasedResources, &Resource->Entry);
         else
-            ExFreePoolWithTag(Resource, DCOMP_TAG);
+            DCompFreeResource(Resource);
     }
 }
 
@@ -897,7 +1232,7 @@ static VOID
 DCompDestroyResources(DCOMP_CHANNEL *Channel)
 {
     while (!IsListEmpty(&Channel->ReleasedResources))
-        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&Channel->ReleasedResources), DCOMP_RESOURCE, Entry), DCOMP_TAG);
+        DCompFreeResource(CONTAINING_RECORD(RemoveHeadList(&Channel->ReleasedResources), DCOMP_RESOURCE, Entry));
     while (!IsListEmpty(&Channel->Resources))
     {
         DCOMP_RESOURCE *Resource = CONTAINING_RECORD(RemoveHeadList(&Channel->Resources), DCOMP_RESOURCE, Entry);
@@ -908,7 +1243,7 @@ DCompDestroyResources(DCOMP_CHANNEL *Channel)
             RtlDeleteElementGenericTableAvl(&Channel->ResourceTable, &Key);
         /* Cycles are permitted in pending visual changes. At final channel
          * retirement the ownership list also collects unreachable cycles. */
-        ExFreePoolWithTag(Resource, DCOMP_TAG);
+        DCompFreeResource(Resource);
     }
 }
 
@@ -1219,6 +1554,91 @@ DCompWriteVisual(DCOMP_BATCH_WRITER *Writer, DCOMP_RESOURCE *Resource)
 }
 
 static VOID
+DCompWriteExtendedResource(DCOMP_BATCH_WRITER *Writer, DCOMP_RESOURCE *Resource)
+{
+    UINT Slot;
+
+    for (Slot = 0; Slot < DCOMP_MAX_REFS; ++Slot)
+    {
+        if (Resource->DirtyRefs & (1u << Slot))
+        {
+            UINT RefData[2] = {
+                Resource->RefProps[Slot],
+                Resource->Refs[Slot] != NULL ? Resource->Refs[Slot]->InternalId : 0
+            };
+            DCompWriteCommand(Writer, DCompMilSetReference, Resource->InternalId, RefData, RTL_NUMBER_OF(RefData));
+        }
+    }
+    if (Resource->TargetDirty)
+    {
+        UINT TargetData[4] = {
+            (UINT)(Resource->TargetWindow & 0xffffffffu),
+            (UINT)(Resource->TargetWindow >> 32),
+            Resource->TargetTopmost,
+            Resource->TargetBindingId
+        };
+        DCompWriteCommand(Writer, DCompMilSetTargetWindow, Resource->InternalId, TargetData, RTL_NUMBER_OF(TargetData));
+    }
+    if (Resource->SurfaceTokenDirty)
+    {
+        UINT TokenData[2] = {
+            (UINT)(Resource->SurfaceToken & 0xffffffffu),
+            (UINT)(Resource->SurfaceToken >> 32)
+        };
+        DCompWriteCommand(Writer, DCompMilSetSurfaceToken, Resource->InternalId, TokenData, RTL_NUMBER_OF(TokenData));
+    }
+    if (Resource->SharedObjectDirty)
+    {
+        ULONGLONG Token = (ULONG_PTR)Resource->SharedObject;
+        UINT TokenData[2] = {(UINT)Token, (UINT)(Token >> 32)};
+
+        DCompWriteCommand(Writer, DCompMilSetSharedToken, Resource->InternalId, TokenData, RTL_NUMBER_OF(TokenData));
+    }
+    if (Resource->InputSinkDirty)
+    {
+        ULONGLONG Token = Resource->InputSink != NULL ? Resource->InputSink->Identifier : 0;
+        UINT TokenData[2] = {(UINT)Token, (UINT)(Token >> 32)};
+
+        DCompWriteCommand(Writer, DCompMilSetInputSink, Resource->InternalId, TokenData, RTL_NUMBER_OF(TokenData));
+    }
+    if (Resource->DirtyFloatArrays & 1u)
+    {
+        UINT Payload[18];
+        Payload[0] = Resource->FloatArray0Prop;
+        Payload[1] = Resource->FloatArray0Count;
+        if (Resource->FloatArray0Count != 0)
+            RtlCopyMemory(&Payload[2], Resource->FloatArray0, Resource->FloatArray0Count * sizeof(UINT));
+        DCompWriteCommand(Writer, DCompMilSetFloatArray, Resource->InternalId, Payload, 2 + Resource->FloatArray0Count);
+    }
+    if (Resource->DirtyFloatArrays & 2u)
+    {
+        UINT Payload[10];
+        Payload[0] = Resource->FloatArray1Prop;
+        Payload[1] = Resource->FloatArray1Count;
+        if (Resource->FloatArray1Count != 0)
+            RtlCopyMemory(&Payload[2], Resource->FloatArray1, Resource->FloatArray1Count * sizeof(UINT));
+        DCompWriteCommand(Writer, DCompMilSetFloatArray, Resource->InternalId, Payload, 2 + Resource->FloatArray1Count);
+    }
+    if (Resource->AnimDirty)
+    {
+        UINT Payload[8 + DCOMP_ANIM_MAX_SEGMENTS * (sizeof(DCOMP_ANIM_SEGMENT) / sizeof(UINT))];
+        UINT SegUints = Resource->AnimSegCount * (sizeof(DCOMP_ANIM_SEGMENT) / sizeof(UINT));
+
+        Payload[0] = Resource->AnimTarget != NULL ? Resource->AnimTarget->InternalId : 0;
+        Payload[1] = Resource->AnimTargetProp;
+        Payload[2] = (UINT)(Resource->AnimBeginNs & 0xffffffffu);
+        Payload[3] = (UINT)(Resource->AnimBeginNs >> 32);
+        Payload[4] = (UINT)(Resource->AnimEndNs & 0xffffffffu);
+        Payload[5] = (UINT)(Resource->AnimEndNs >> 32);
+        Payload[6] = Resource->AnimFlags;
+        Payload[7] = Resource->AnimSegCount;
+        if (SegUints != 0)
+            RtlCopyMemory(&Payload[8], Resource->AnimSegments, SegUints * sizeof(UINT));
+        DCompWriteCommand(Writer, DCompMilSetAnimation, Resource->InternalId, Payload, 8 + SegUints);
+    }
+}
+
+static VOID
 DCompWriteChannel(DCOMP_CHANNEL *Channel, DCOMP_BATCH_WRITER *Writer)
 {
     PLIST_ENTRY Entry;
@@ -1245,16 +1665,22 @@ DCompWriteChannel(DCOMP_CHANNEL *Channel, DCOMP_BATCH_WRITER *Writer)
     for (Entry = Channel->ReleasedResources.Flink; Entry != &Channel->ReleasedResources; Entry = Entry->Flink)
     {
         DCOMP_RESOURCE *Resource = CONTAINING_RECORD(Entry, DCOMP_RESOURCE, Entry);
-        DCompWriteCommand(Writer, DCompMilVisualRemoveAllChildren, Resource->InternalId, NULL, 0);
+        if (Resource->Type == DCOMP_RESOURCE_VISUAL)
+            DCompWriteCommand(Writer, DCompMilVisualRemoveAllChildren, Resource->InternalId, NULL, 0);
     }
     for (Entry = Channel->ChangedResources.Flink; Entry != &Channel->ChangedResources; Entry = Entry->Flink)
     {
         DCOMP_RESOURCE *Resource = CONTAINING_RECORD(Entry, DCOMP_RESOURCE, DirtyEntry);
-        if (Resource->ChildrenDirty)
+        if (Resource->Type == DCOMP_RESOURCE_VISUAL && Resource->ChildrenDirty)
             DCompWriteCommand(Writer, DCompMilVisualRemoveAllChildren, Resource->InternalId, NULL, 0);
     }
     for (Entry = Channel->ChangedResources.Flink; Entry != &Channel->ChangedResources; Entry = Entry->Flink)
-        DCompWriteVisual(Writer, CONTAINING_RECORD(Entry, DCOMP_RESOURCE, DirtyEntry));
+    {
+        DCOMP_RESOURCE *Resource = CONTAINING_RECORD(Entry, DCOMP_RESOURCE, DirtyEntry);
+        if (Resource->Type == DCOMP_RESOURCE_VISUAL)
+            DCompWriteVisual(Writer, Resource);
+        DCompWriteExtendedResource(Writer, Resource);
+    }
     for (Entry = Channel->ReleasedResources.Flink; Entry != &Channel->ReleasedResources; Entry = Entry->Flink)
     {
         DCOMP_RESOURCE *Resource = CONTAINING_RECORD(Entry, DCOMP_RESOURCE, Entry);
@@ -1315,9 +1741,351 @@ DCompCommitChannel(DCOMP_CHANNEL *Channel, ULONG Flags)
         Resource->Published = TRUE;
         Resource->ChildrenDirty = FALSE;
         Resource->DirtyFloats = Resource->DirtyIntegers = 0;
+        Resource->DirtyRefs = 0;
+        Resource->TargetDirty = FALSE;
+        Resource->SurfaceTokenDirty = FALSE;
+        Resource->SharedObjectDirty = FALSE;
+        Resource->InputSinkDirty = FALSE;
+        Resource->DirtyFloatArrays = 0;
+        Resource->AnimDirty = FALSE;
     }
     while (!IsListEmpty(&Channel->ReleasedResources))
-        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&Channel->ReleasedResources), DCOMP_RESOURCE, Entry), DCOMP_TAG);
+        DCompFreeResource(CONTAINING_RECORD(RemoveHeadList(&Channel->ReleasedResources), DCOMP_RESOURCE, Entry));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DCompSetReferenceProperty(DCOMP_CHANNEL *Channel, UINT Identifier, UINT Property, UINT TargetId)
+{
+    DCOMP_RESOURCE *Resource = DCompFindResource(Channel, Identifier);
+    DCOMP_RESOURCE *Target = TargetId != 0 ? DCompFindResource(Channel, TargetId) : NULL;
+    DCOMP_RESOURCE *Previous;
+    UINT Slot;
+
+    if (Resource == NULL)
+        return STATUS_ACCESS_DENIED;
+    if (TargetId != 0 && Target == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    if (Resource->Type == DCOMP_RESOURCE_VISUAL)
+    {
+        switch (Property)
+        {
+            case DCOMP_REF_VISUAL_CONTENT:
+                if (Target != NULL && Target->Type != DCOMP_RESOURCE_SURFACE)
+                    return STATUS_INVALID_PARAMETER;
+                Slot = 0;
+                break;
+            case DCOMP_REF_VISUAL_CLIP:
+                if (Target != NULL && Target->Type != DCOMP_RESOURCE_RECTANGLE_CLIP)
+                    return STATUS_INVALID_PARAMETER;
+                Slot = 1;
+                break;
+            case DCOMP_REF_VISUAL_TRANSFORM:
+                if (Target != NULL && Target->Type != DCOMP_RESOURCE_TRANSFORM_2D &&
+                    Target->Type != DCOMP_RESOURCE_TRANSFORM_3D)
+                    return STATUS_INVALID_PARAMETER;
+                Slot = 2;
+                break;
+            case DCOMP_REF_VISUAL_EFFECT:
+                if (Target != NULL && Target->Type != DCOMP_RESOURCE_EFFECT_GROUP &&
+                    Target->Type != DCOMP_RESOURCE_TRANSFORM_2D &&
+                    Target->Type != DCOMP_RESOURCE_TRANSFORM_3D)
+                    return STATUS_INVALID_PARAMETER;
+                Slot = 3;
+                break;
+            default:
+                return STATUS_INVALID_PARAMETER;
+        }
+    }
+    else if ((Resource->Type == DCOMP_RESOURCE_HWND_TARGET || Resource->Type == DCOMP_RESOURCE_SHARED_TARGET) &&
+             Property == DCOMP_REF_TARGET_ROOT)
+    {
+        if (Target != NULL && Target->Type != DCOMP_RESOURCE_VISUAL)
+            return STATUS_INVALID_PARAMETER;
+        Slot = 0;
+    }
+    else if (Resource->Type == DCOMP_RESOURCE_EFFECT_GROUP && Property == DCOMP_REF_EFFECT_TRANSFORM3D)
+    {
+        if (Target != NULL && Target->Type != DCOMP_RESOURCE_TRANSFORM_3D &&
+            Target->Type != DCOMP_RESOURCE_TRANSFORM_2D)
+            return STATUS_INVALID_PARAMETER;
+        Slot = 0;
+    }
+    else
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    Previous = Resource->Refs[Slot];
+    if (Previous != Target)
+    {
+        if (Target != NULL)
+            ++Target->RefHolders;
+        Resource->Refs[Slot] = Target;
+        Resource->RefProps[Slot] = Property;
+        Resource->DirtyRefs |= 1u << Slot;
+        DCompMarkResourceChanged(Channel, Resource);
+        if (Previous != NULL)
+        {
+            ASSERT(Previous->RefHolders > 0);
+            --Previous->RefHolders;
+            DCompReleaseUnusedResource(Channel, Previous);
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DCompSetTargetWindow(DCOMP_CHANNEL *Channel, UINT Identifier, ULONGLONG Window, UINT Topmost, UINT BindingId)
+{
+    DCOMP_RESOURCE *Resource = DCompFindResource(Channel, Identifier);
+
+    if (Resource == NULL)
+        return STATUS_ACCESS_DENIED;
+    if (Resource->Type != DCOMP_RESOURCE_HWND_TARGET)
+        return STATUS_INVALID_PARAMETER;
+    Resource->TargetWindow = Window;
+    Resource->TargetTopmost = Topmost != 0 ? 1u : 0u;
+    Resource->TargetBindingId = BindingId;
+    Resource->TargetDirty = TRUE;
+    DCompMarkResourceChanged(Channel, Resource);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DCompSetSurfaceToken(DCOMP_CHANNEL *Channel, UINT Identifier, ULONGLONG Token)
+{
+    DCOMP_RESOURCE *Resource = DCompFindResource(Channel, Identifier);
+
+    if (Resource == NULL)
+        return STATUS_ACCESS_DENIED;
+    if (Resource->Type != DCOMP_RESOURCE_SURFACE)
+        return STATUS_INVALID_PARAMETER;
+    Resource->SurfaceToken = Token;
+    Resource->SurfaceTokenDirty = TRUE;
+    DCompMarkResourceChanged(Channel, Resource);
+    return STATUS_SUCCESS;
+}
+
+/* A shared visual shows the root of every shared target that names the same
+ * composition object. The object identifies the pair, so only a process that
+ * was given a handle to it can take part. */
+static NTSTATUS
+DCompSetSharedHandle(DCOMP_CHANNEL *Channel, UINT Identifier, HANDLE Handle)
+{
+    static const UNICODE_STRING TypeName = RTL_CONSTANT_STRING(L"DxgkCompositionObject");
+    DCOMP_RESOURCE *Resource = DCompFindResource(Channel, Identifier);
+    PVOID Object;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Resource == NULL)
+        return STATUS_ACCESS_DENIED;
+    if (Resource->Type != DCOMP_RESOURCE_VISUAL && Resource->Type != DCOMP_RESOURCE_SHARED_TARGET)
+        return STATUS_INVALID_PARAMETER;
+
+    Status = ObReferenceObjectByHandle(Handle, 0, NULL, UserMode, &Object, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (!RtlEqualUnicodeString(&ObGetObjectType(Object)->Name, &TypeName, FALSE))
+    {
+        ObDereferenceObject(Object);
+        return STATUS_OBJECT_TYPE_MISMATCH;
+    }
+
+    if (Resource->SharedObject != NULL)
+        ObDereferenceObject(Resource->SharedObject);
+    Resource->SharedObject = Object;
+    Resource->SharedObjectDirty = TRUE;
+    DCompMarkResourceChanged(Channel, Resource);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DCompSetInputSink(DCOMP_CHANNEL *Channel, UINT Identifier, HANDLE Handle)
+{
+    DCOMP_RESOURCE *Resource = DCompFindResource(Channel, Identifier);
+    DCOMP_INPUT_SINK *Sink = NULL;
+    PLIST_ENTRY Entry;
+    PVOID Object;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Resource == NULL)
+        return STATUS_ACCESS_DENIED;
+    if (Resource->Type != DCOMP_RESOURCE_VISUAL)
+        return STATUS_INVALID_PARAMETER;
+    if (Handle != NULL)
+    {
+        Status = InputSinkReference(Handle, &Object);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Sink = ExAllocatePoolWithTag(PagedPool, sizeof(*Sink), DCOMP_TAG);
+        if (Sink == NULL)
+        {
+            ObDereferenceObject(Object);
+            return STATUS_NO_MEMORY;
+        }
+        Sink->Object = Object;
+        DCompLockInput();
+        for (Entry = g_DCompInputSinks.Flink; Entry != &g_DCompInputSinks; Entry = Entry->Flink)
+        {
+            DCOMP_INPUT_SINK *Other = CONTAINING_RECORD(Entry, DCOMP_INPUT_SINK, Entry);
+
+            if (Other->Object == Object && Other != Resource->InputSink)
+            {
+                DCompUnlockInput();
+                ObDereferenceObject(Object);
+                ExFreePoolWithTag(Sink, DCOMP_TAG);
+                return STATUS_UNSUCCESSFUL;
+            }
+        }
+        Sink->Identifier = ++g_DCompInputSinkId;
+        InsertTailList(&g_DCompInputSinks, &Sink->Entry);
+        DCompUnlockInput();
+    }
+
+    if (Resource->InputSink != NULL)
+        DCompFreeInputSink(Resource->InputSink);
+    Resource->InputSink = Sink;
+    Resource->InputSinkDirty = TRUE;
+    DCompMarkResourceChanged(Channel, Resource);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DCompSetFloatArray(DCOMP_CHANNEL *Channel, UINT Identifier, UINT Property, UINT Count, const UINT *Values)
+{
+    DCOMP_RESOURCE *Resource = DCompFindResource(Channel, Identifier);
+    UINT ResolvedIds[16];
+    UINT Slot = 0;
+
+    if (Resource == NULL)
+        return STATUS_ACCESS_DENIED;
+    if (Count > 16)
+        return STATUS_INVALID_PARAMETER;
+
+    switch (Property)
+    {
+        case DCOMP_FARR_CLIP_RECT:
+            if (Resource->Type != DCOMP_RESOURCE_RECTANGLE_CLIP || Count != 4)
+                return STATUS_INVALID_PARAMETER;
+            Slot = 0;
+            break;
+        case DCOMP_FARR_CLIP_RADII:
+            if (Resource->Type != DCOMP_RESOURCE_RECTANGLE_CLIP || Count != 8)
+                return STATUS_INVALID_PARAMETER;
+            Slot = 1;
+            break;
+        case DCOMP_FARR_TRANSFORM_2D:
+            if (Resource->Type != DCOMP_RESOURCE_TRANSFORM_2D || Count != 6)
+                return STATUS_INVALID_PARAMETER;
+            Slot = 0;
+            break;
+        case DCOMP_FARR_TRANSFORM_3D:
+            if (Resource->Type != DCOMP_RESOURCE_TRANSFORM_3D || Count != 16)
+                return STATUS_INVALID_PARAMETER;
+            Slot = 0;
+            break;
+        case DCOMP_FARR_EFFECT_PARAMS:
+            if (Resource->Type != DCOMP_RESOURCE_EFFECT_GROUP || Count != 8)
+                return STATUS_INVALID_PARAMETER;
+            Slot = 0;
+            break;
+        case DCOMP_FARR_VISUAL_CLIP_RECT:
+            if (Resource->Type != DCOMP_RESOURCE_VISUAL || (Count != 0 && Count != 4))
+                return STATUS_INVALID_PARAMETER;
+            Slot = 1;
+            break;
+        case DCOMP_FARR_VISUAL_TRANSFORM:
+            if (Resource->Type != DCOMP_RESOURCE_VISUAL || (Count != 0 && Count != 6 && Count != 16))
+                return STATUS_INVALID_PARAMETER;
+            Slot = 0;
+            break;
+        case DCOMP_FARR_TRANSFORM_2D_PARAMS:
+            if (Resource->Type != DCOMP_RESOURCE_TRANSFORM_2D || Count != 5)
+                return STATUS_INVALID_PARAMETER;
+            Slot = 0;
+            break;
+        case DCOMP_FARR_TRANSFORM_GROUP:
+        {
+            UINT Index;
+            if (Resource->Type != DCOMP_RESOURCE_TRANSFORM_2D)
+                return STATUS_INVALID_PARAMETER;
+            for (Index = 0; Index < Count; ++Index)
+            {
+                DCOMP_RESOURCE *Member = DCompFindResource(Channel, Values[Index]);
+                if (Member == NULL || Member->Type != DCOMP_RESOURCE_TRANSFORM_2D)
+                    return STATUS_INVALID_PARAMETER;
+                ResolvedIds[Index] = Member->InternalId;
+            }
+            Values = ResolvedIds;
+            Slot = 0;
+            break;
+        }
+        default:
+            return STATUS_INVALID_PARAMETER;
+    }
+
+    if (Slot == 0)
+    {
+        Resource->FloatArray0Prop = Property;
+        Resource->FloatArray0Count = Count;
+        if (Count != 0)
+            RtlCopyMemory(Resource->FloatArray0, Values, Count * sizeof(UINT));
+        Resource->DirtyFloatArrays |= 1u;
+    }
+    else
+    {
+        Resource->FloatArray1Prop = Property;
+        Resource->FloatArray1Count = Count;
+        if (Count != 0)
+            RtlCopyMemory(Resource->FloatArray1, Values, Count * sizeof(UINT));
+        Resource->DirtyFloatArrays |= 2u;
+    }
+    DCompMarkResourceChanged(Channel, Resource);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DCompSetAnimation(DCOMP_CHANNEL *Channel, const UINT *Command, UINT SegCount, const DCOMP_ANIM_SEGMENT *Segments)
+{
+    DCOMP_RESOURCE *Anim = DCompFindResource(Channel, Command[1]);
+    DCOMP_RESOURCE *Target = Command[2] != 0 ? DCompFindResource(Channel, Command[2]) : NULL;
+    DCOMP_RESOURCE *Previous;
+
+    if (Anim == NULL)
+        return STATUS_ACCESS_DENIED;
+    if (Anim->Type != DCOMP_RESOURCE_ANIMATION || SegCount > DCOMP_ANIM_MAX_SEGMENTS)
+        return STATUS_INVALID_PARAMETER;
+    if (Command[2] != 0 && Target == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    Previous = Anim->AnimTarget;
+    if (Previous != Target)
+    {
+        if (Target != NULL)
+            ++Target->RefHolders;
+        Anim->AnimTarget = Target;
+        if (Previous != NULL)
+        {
+            ASSERT(Previous->RefHolders > 0);
+            --Previous->RefHolders;
+            DCompReleaseUnusedResource(Channel, Previous);
+        }
+    }
+    Anim->AnimTargetProp = Command[3];
+    Anim->AnimBeginNs = (ULONGLONG)Command[4] | ((ULONGLONG)Command[5] << 32);
+    Anim->AnimEndNs = (ULONGLONG)Command[6] | ((ULONGLONG)Command[7] << 32);
+    Anim->AnimFlags = Command[8];
+    Anim->AnimSegCount = SegCount;
+    if (SegCount != 0)
+        RtlCopyMemory(Anim->AnimSegments, Segments, SegCount * sizeof(*Segments));
+    Anim->AnimDirty = TRUE;
+    DCompMarkResourceChanged(Channel, Anim);
     return STATUS_SUCCESS;
 }
 
@@ -1371,6 +2139,21 @@ DCompProcessCommands(DCOMP_CHANNEL *Channel, const UCHAR *Buffer, UINT Size, BOO
             case DCompCommandSetFloatProperty: Length = 16; break;
             case DCompCommandAddVisualChild: Length = 20; break;
             case DCompCommandRemoveVisualChild: Length = 12; break;
+            case DCompCommandSetReferenceProperty: Length = 16; break;
+            case DCompCommandSetTargetWindow: Length = 24; break;
+            case DCompCommandSetSurfaceToken: Length = 16; break;
+            case DCompCommandSetSharedHandle: Length = 16; break;
+            case DCompCommandSetInputSink: Length = 16; break;
+            case DCompCommandSetFloatArray:
+                if (Size < 16 || Command[3] > 16)
+                    return STATUS_INVALID_PARAMETER;
+                Length = 16 + Command[3] * sizeof(UINT);
+                break;
+            case DCompCommandSetAnimation:
+                if (Size < 40 || Command[9] > DCOMP_ANIM_MAX_SEGMENTS)
+                    return STATUS_INVALID_PARAMETER;
+                Length = 40 + Command[9] * sizeof(DCOMP_ANIM_SEGMENT);
+                break;
             default: return Command[0] > 23 ? STATUS_INVALID_PARAMETER : STATUS_NOT_SUPPORTED;
         }
         if (Size < Length)
@@ -1399,8 +2182,42 @@ DCompProcessCommands(DCOMP_CHANNEL *Channel, const UCHAR *Buffer, UINT Size, BOO
             case DCompCommandAddVisualChild:
                 Status = DCompAddVisualChild(Channel, Command[1], Command[2], Command[3], Command[4]);
                 break;
-            default:
+            case DCompCommandRemoveVisualChild:
                 Status = DCompRemoveVisualChild(Channel, Command[1], Command[2]);
+                break;
+            case DCompCommandSetReferenceProperty:
+                Status = DCompSetReferenceProperty(Channel, Command[1], Command[2], Command[3]);
+                break;
+            case DCompCommandSetTargetWindow:
+            {
+                ULONGLONG Window = (ULONGLONG)Command[2] | ((ULONGLONG)Command[3] << 32);
+                Status = DCompSetTargetWindow(Channel, Command[1], Window, Command[4], Command[5]);
+                break;
+            }
+            case DCompCommandSetSurfaceToken:
+            {
+                ULONGLONG Token = (ULONGLONG)Command[2] | ((ULONGLONG)Command[3] << 32);
+                Status = DCompSetSurfaceToken(Channel, Command[1], Token);
+                break;
+            }
+            case DCompCommandSetSharedHandle:
+            {
+                ULONGLONG Handle = (ULONGLONG)Command[2] | ((ULONGLONG)Command[3] << 32);
+                Status = DCompSetSharedHandle(Channel, Command[1], (HANDLE)(ULONG_PTR)Handle);
+                break;
+            }
+            case DCompCommandSetInputSink:
+            {
+                ULONGLONG Handle = (ULONGLONG)Command[2] | ((ULONGLONG)Command[3] << 32);
+                Status = DCompSetInputSink(Channel, Command[1], (HANDLE)(ULONG_PTR)Handle);
+                break;
+            }
+            case DCompCommandSetFloatArray:
+                Status = DCompSetFloatArray(Channel, Command[1], Command[2], Command[3], Command + 4);
+                break;
+            default:
+                Status = DCompSetAnimation(Channel, Command, Command[9],
+                                           (const DCOMP_ANIM_SEGMENT *)(Buffer + 40));
                 break;
         }
         if (!NT_SUCCESS(Status))
@@ -1549,6 +2366,42 @@ NtDCompositionDestroyChannel(UINT Identifier)
     return STATUS_SUCCESS;
 }
 
+static VOID
+DCompEnqueueDetachedLocked(ULONG SessionId, ULONGLONG Window, UINT BindingId, ULONG Topmost)
+{
+    DCOMP_CONNECTION *Connection;
+    DCOMP_DETACHED_EVENT *Event;
+
+    ASSERT(KeAreApcsDisabled());
+    Connection = DCompFindConnectionLocked(SessionId);
+    if (Connection == NULL || Connection->Owner == NULL)
+        return;
+    Event = ExAllocatePoolWithTag(PagedPool, sizeof(*Event), DCOMP_TAG);
+    if (Event == NULL)
+        return;
+    Event->Window = Window;
+    Event->BindingId = BindingId;
+    Event->Topmost = Topmost;
+    InsertTailList(&Connection->DetachedTargets, &Event->Entry);
+    if (Connection->Event != NULL)
+        KeSetEvent(Connection->Event, IO_NO_INCREMENT, FALSE);
+}
+
+static DCOMP_SURFACE *
+DCompFindSurfaceLocked(ULONGLONG Token, ULONG SessionId)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeAreApcsDisabled());
+    for (Entry = g_DCompSurfaces.Flink; Entry != &g_DCompSurfaces; Entry = Entry->Flink)
+    {
+        DCOMP_SURFACE *Surface = CONTAINING_RECORD(Entry, DCOMP_SURFACE, GlobalEntry);
+        if (Surface->Token == Token && Surface->SessionId == SessionId)
+            return Surface;
+    }
+    return NULL;
+}
+
 VOID
 IntDCompositionCleanupProcess(PPROCESSINFO ProcessInfo)
 {
@@ -1556,10 +2409,14 @@ IntDCompositionCleanupProcess(PPROCESSINFO ProcessInfo)
     DCOMP_CONNECTION *Connection;
     PKEVENT Event = NULL;
     LIST_ENTRY Channels;
-    LIST_ENTRY Retired;
+    LIST_ENTRY Retired, RetiredDetached, RetiredPubs, FreedSurfaces, FreedTargets;
 
     InitializeListHead(&Channels);
     InitializeListHead(&Retired);
+    InitializeListHead(&RetiredDetached);
+    InitializeListHead(&RetiredPubs);
+    InitializeListHead(&FreedSurfaces);
+    InitializeListHead(&FreedTargets);
     DCompLock();
     Data = ProcessInfo->CompositionData;
     ProcessInfo->CompositionData = NULL;
@@ -1575,7 +2432,54 @@ IntDCompositionCleanupProcess(PPROCESSINFO ProcessInfo)
         Event = Connection->Event;
         Connection->Event = NULL;
         Connection->Owner = NULL;
-        DCompRetireConnectionBatches(Connection, &Retired);
+        DCompRetireConnectionBatches(Connection, &Retired, &RetiredDetached, &RetiredPubs, &FreedSurfaces);
+    }
+    while (!IsListEmpty(&Data->Targets))
+    {
+        DCOMP_TARGET_BINDING *Binding = CONTAINING_RECORD(RemoveHeadList(&Data->Targets), DCOMP_TARGET_BINDING, ProcessEntry);
+        if (Binding->InGlobalList)
+        {
+            RemoveEntryList(&Binding->GlobalEntry);
+            Binding->InGlobalList = FALSE;
+        }
+        if (!Binding->Detached)
+        {
+            Binding->Detached = TRUE;
+            DCompEnqueueDetachedLocked(Binding->SessionId, Binding->Window, Binding->BindingId, Binding->Topmost);
+        }
+        InsertTailList(&FreedTargets, &Binding->ProcessEntry);
+    }
+    while (!IsListEmpty(&Data->Surfaces))
+    {
+        DCOMP_SURFACE *Surface = CONTAINING_RECORD(RemoveHeadList(&Data->Surfaces), DCOMP_SURFACE, ProcessEntry);
+        DCOMP_CONNECTION *SessionConn = DCompFindConnectionLocked(Surface->SessionId);
+        PLIST_ENTRY PubEntry = Surface->Publications.Flink;
+
+        Surface->InProcessList = FALSE;
+        Surface->Destroyed = TRUE;
+        Surface->Flags |= DWM_DCOMP_SURFACE_DESTROYED;
+        while (PubEntry != &Surface->Publications)
+        {
+            PLIST_ENTRY Next = PubEntry->Flink;
+            DCOMP_SURFACE_PUB *Pub = CONTAINING_RECORD(PubEntry, DCOMP_SURFACE_PUB, Entry);
+            if (!Pub->Delivered || SessionConn == NULL || SessionConn->Owner == NULL)
+            {
+                RemoveEntryList(PubEntry);
+                InsertTailList(&RetiredPubs, PubEntry);
+            }
+            PubEntry = Next;
+        }
+        if (SessionConn != NULL && SessionConn->Owner != NULL)
+        {
+            Surface->PendingUpdate = TRUE;
+            if (SessionConn->Event != NULL)
+                KeSetEvent(SessionConn->Event, IO_NO_INCREMENT, FALSE);
+        }
+        if (IsListEmpty(&Surface->Publications) && !Surface->PendingUpdate)
+        {
+            RemoveEntryList(&Surface->GlobalEntry);
+            InsertTailList(&FreedSurfaces, &Surface->GlobalEntry);
+        }
     }
     while (!IsListEmpty(&Data->Channels))
     {
@@ -1585,9 +2489,1253 @@ IntDCompositionCleanupProcess(PPROCESSINFO ProcessInfo)
     }
     DCompUnlock();
     DCompFreeBatches(&Retired);
+    DCompFreeDetachedEvents(&RetiredDetached);
+    DCompCompleteSurfacePubs(&RetiredPubs);
+    DCompFreeSurfaces(&FreedSurfaces);
+    while (!IsListEmpty(&FreedTargets))
+        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&FreedTargets), DCOMP_TARGET_BINDING, ProcessEntry), DCOMP_TAG);
     while (!IsListEmpty(&Channels))
         DCompDereferenceChannel(CONTAINING_RECORD(RemoveHeadList(&Channels), DCOMP_CHANNEL, Entry));
     if (Connection != NULL)
         DCompDisconnect(Connection, ProcessInfo->peProcess, Event);
     ExFreePoolWithTag(Data, DCOMP_TAG);
+}
+
+VOID
+IntDCompositionOnWindowDestroy(_In_ PWND Wnd)
+{
+    ULONGLONG WindowHandle;
+    PLIST_ENTRY Entry;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (Wnd == NULL)
+        return;
+    WindowHandle = (ULONGLONG)(ULONG_PTR)UserHMGetHandle(Wnd);
+    if (WindowHandle == 0)
+        return;
+
+    DCompLock();
+    Entry = g_DCompTargets.Flink;
+    while (Entry != &g_DCompTargets)
+    {
+        PLIST_ENTRY Next = Entry->Flink;
+        DCOMP_TARGET_BINDING *Binding = CONTAINING_RECORD(Entry, DCOMP_TARGET_BINDING, GlobalEntry);
+        if (Binding->Window == WindowHandle)
+        {
+            RemoveEntryList(&Binding->GlobalEntry);
+            Binding->InGlobalList = FALSE;
+            Binding->Detached = TRUE;
+            DCompEnqueueDetachedLocked(Binding->SessionId, Binding->Window, Binding->BindingId, Binding->Topmost);
+        }
+        Entry = Next;
+    }
+    DCompUnlock();
+}
+
+static BOOLEAN
+DCompWindowMatchesTarget(
+    _In_ PWND TopWnd,
+    _In_ PWND DesktopWnd,
+    _In_ ULONGLONG TopWindowHandle,
+    _In_ ULONGLONG TargetWindow)
+{
+    PWND Cur;
+    ULONG Depth;
+
+    if (TargetWindow == 0)
+        return FALSE;
+    if (TargetWindow == TopWindowHandle)
+        return TRUE;
+
+    Cur = (PWND)UserGetObjectNoErr(gHandleTable,
+                                   (HANDLE)(ULONG_PTR)TargetWindow,
+                                   TYPE_WINDOW);
+    for (Depth = 0; Cur != NULL && Depth < 64; ++Depth)
+    {
+        if (Cur == TopWnd)
+            return TRUE;
+        if (Cur->spwndParent == NULL || Cur->spwndParent == DesktopWnd)
+            break;
+        Cur = Cur->spwndParent;
+    }
+    return FALSE;
+}
+
+ULONG
+IntDCompositionQueryWindowTargets(_In_ PWND Wnd)
+{
+    ULONGLONG WindowHandle;
+    PWND DesktopWnd;
+    PLIST_ENTRY Entry;
+    ULONG Flags = 0;
+
+    if (Wnd == NULL)
+        return 0;
+    ASSERT(UserIsEnteredExclusive());
+
+    WindowHandle = (ULONGLONG)(ULONG_PTR)UserHMGetHandle(Wnd);
+    if (WindowHandle == 0)
+        return 0;
+    DesktopWnd = UserGetDesktopWindow();
+
+    DCompLock();
+    for (Entry = g_DCompTargets.Flink; Entry != &g_DCompTargets; Entry = Entry->Flink)
+    {
+        DCOMP_TARGET_BINDING *Binding = CONTAINING_RECORD(Entry, DCOMP_TARGET_BINDING, GlobalEntry);
+        if (Binding->Detached)
+            continue;
+        if (DCompWindowMatchesTarget(Wnd, DesktopWnd, WindowHandle, Binding->Window))
+        {
+            Flags |= Binding->Topmost ? DWM_DCOMP_TARGET_TOPMOST : DWM_DCOMP_TARGET_NORMAL;
+            if ((Flags & (DWM_DCOMP_TARGET_TOPMOST | DWM_DCOMP_TARGET_NORMAL)) ==
+                (DWM_DCOMP_TARGET_TOPMOST | DWM_DCOMP_TARGET_NORMAL))
+            {
+                break;
+            }
+        }
+    }
+    DCompUnlock();
+    return Flags;
+}
+
+BOOLEAN
+IntDCompositionHasPending(VOID)
+{
+    ULONG SessionId = PsGetProcessSessionId(PsGetCurrentProcess());
+    DCOMP_CONNECTION *Connection;
+    PLIST_ENTRY Entry;
+    BOOLEAN Pending = FALSE;
+
+    DCompLock();
+    Connection = DCompFindConnectionLocked(SessionId);
+    if (Connection != NULL && Connection->Owner != NULL)
+    {
+        if (!IsListEmpty(&Connection->Batches) || !IsListEmpty(&Connection->DetachedTargets))
+        {
+            Pending = TRUE;
+        }
+        else
+        {
+            for (Entry = g_DCompSurfaces.Flink; Entry != &g_DCompSurfaces; Entry = Entry->Flink)
+            {
+                DCOMP_SURFACE *Surface = CONTAINING_RECORD(Entry, DCOMP_SURFACE, GlobalEntry);
+                if (Surface->SessionId == SessionId && Surface->PendingUpdate)
+                {
+                    Pending = TRUE;
+                    break;
+                }
+            }
+        }
+    }
+    DCompUnlock();
+    return Pending;
+}
+
+static NTSTATUS
+DCompOpWaitChannel(DWM_DCOMP_EXCHANGE *Request)
+{
+    DCOMP_CHANNEL *Channel = DCompReferenceChannel(Request->ChannelId);
+    UINT TargetCommit;
+    ULONGLONG Deadline;
+    ULONG TimeoutMs;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (Channel == NULL)
+        return PsGetCurrentProcessWin32Process() != NULL ? STATUS_ACCESS_DENIED : STATUS_UNSUCCESSFUL;
+
+    TargetCommit = Request->CommitId != 0 ? Request->CommitId : Channel->PublishedCommitId;
+    TimeoutMs = Request->TimeoutMs != 0 && Request->TimeoutMs <= 30000 ? Request->TimeoutMs : 5000;
+    Deadline = KeQueryInterruptTime() + (ULONGLONG)TimeoutMs * 10000ULL;
+
+    for (;;)
+    {
+        BOOLEAN Ready = FALSE;
+        BOOLEAN Disconnected = FALSE;
+        LARGE_INTEGER Timeout;
+        ULONGLONG Now;
+
+        DCompLock();
+        if (Channel->Connection->Owner == NULL || !Channel->Listed)
+        {
+            Disconnected = TRUE;
+        }
+        else if (TargetCommit == 0 || (INT)(Channel->ReturnedCommitId - TargetCommit) >= 0)
+        {
+            Ready = TRUE;
+        }
+        else
+        {
+            KeClearEvent(Channel->Event);
+        }
+        DCompUnlock();
+
+        if (Ready)
+        {
+            Status = STATUS_SUCCESS;
+            break;
+        }
+        if (Disconnected)
+        {
+            Status = STATUS_DEVICE_NOT_READY;
+            break;
+        }
+        Now = KeQueryInterruptTime();
+        if (Now >= Deadline)
+        {
+            Status = STATUS_TIMEOUT;
+            break;
+        }
+        Timeout.QuadPart = -(LONGLONG)(Deadline - Now);
+        UserLeave();
+        Status = KeWaitForSingleObject(Channel->Event, Executive, KernelMode, FALSE, &Timeout);
+        UserEnterExclusive();
+        if (Status == STATUS_TIMEOUT || !NT_SUCCESS(Status))
+            break;
+    }
+
+    DCompDereferenceChannel(Channel);
+    return Status;
+}
+
+static NTSTATUS
+DCompOpBindTarget(DWM_DCOMP_EXCHANGE *Request)
+{
+    PPROCESSINFO ProcessInfo = PsGetCurrentProcessWin32Process();
+    PEPROCESS Process = PsGetCurrentProcess();
+    PWND Window, TopWnd;
+    DCOMP_PROCESS *Data;
+    DCOMP_TARGET_BINDING *Binding;
+    PLIST_ENTRY Entry;
+    ULONG Topmost = Request->Flags != 0 ? 1u : 0u;
+    ULONG SessionId = PsGetProcessSessionId(Process);
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (ProcessInfo == NULL || Request->Window == 0 || Request->Window > (ULONGLONG)MAXULONG_PTR)
+        return STATUS_INVALID_HANDLE;
+
+    Window = UserGetWindowObject((HWND)(ULONG_PTR)Request->Window);
+    if (Window == NULL || Window->head.pti == NULL || Window->head.pti->ppi != ProcessInfo)
+        return STATUS_ACCESS_DENIED;
+    if ((Window->state & WNDS_DESTROYED) || (Window->state2 & WNDS2_INDESTROY))
+        return STATUS_INVALID_HANDLE;
+
+    TopWnd = Window;
+    while (TopWnd->spwndParent != NULL && TopWnd->spwndParent != UserGetDesktopWindow())
+        TopWnd = TopWnd->spwndParent;
+
+    Binding = ExAllocatePoolWithQuotaTag(PagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, sizeof(*Binding), DCOMP_TAG);
+    if (Binding == NULL)
+        return STATUS_NO_MEMORY;
+    RtlZeroMemory(Binding, sizeof(*Binding));
+
+    DCompLock();
+    Data = DCompGetProcessLocked(ProcessInfo);
+    if (Data == NULL)
+    {
+        Status = STATUS_NO_MEMORY;
+    }
+    else
+    {
+        for (Entry = g_DCompTargets.Flink; Entry != &g_DCompTargets; Entry = Entry->Flink)
+        {
+            DCOMP_TARGET_BINDING *Current = CONTAINING_RECORD(Entry, DCOMP_TARGET_BINDING, GlobalEntry);
+            if (!Current->Detached && Current->Window == Request->Window && Current->Topmost == Topmost)
+            {
+                Status = STATUS_OBJECT_NAME_COLLISION;
+                break;
+            }
+        }
+        if (NT_SUCCESS(Status))
+        {
+            Binding->BindingId = ++g_NextTargetBindingId;
+            if (Binding->BindingId == 0)
+                Binding->BindingId = ++g_NextTargetBindingId;
+            Binding->Window = Request->Window;
+            Binding->Topmost = Topmost;
+            Binding->SessionId = SessionId;
+            Binding->InGlobalList = TRUE;
+            InsertTailList(&g_DCompTargets, &Binding->GlobalEntry);
+            InsertTailList(&Data->Targets, &Binding->ProcessEntry);
+            Request->BindingId = Binding->BindingId;
+            Binding = NULL;
+        }
+    }
+    DCompUnlock();
+
+    if (Binding != NULL)
+        ExFreePoolWithTag(Binding, DCOMP_TAG);
+    else if (NT_SUCCESS(Status))
+    {
+        IntCompositionOnWindowCreate(TopWnd);
+        IntCompositionDamageWindow(TopWnd);
+    }
+    return Status;
+}
+
+static NTSTATUS
+DCompOpUnbindTarget(DWM_DCOMP_EXCHANGE *Request)
+{
+    PPROCESSINFO ProcessInfo = PsGetCurrentProcessWin32Process();
+    DCOMP_PROCESS *Data;
+    DCOMP_TARGET_BINDING *Found = NULL;
+    PLIST_ENTRY Entry;
+
+    if (ProcessInfo == NULL || Request->BindingId == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    DCompLock();
+    Data = ProcessInfo->CompositionData;
+    if (Data != NULL)
+    {
+        for (Entry = Data->Targets.Flink; Entry != &Data->Targets; Entry = Entry->Flink)
+        {
+            DCOMP_TARGET_BINDING *Current = CONTAINING_RECORD(Entry, DCOMP_TARGET_BINDING, ProcessEntry);
+            if (Current->BindingId == Request->BindingId)
+            {
+                RemoveEntryList(&Current->ProcessEntry);
+                if (Current->InGlobalList)
+                {
+                    RemoveEntryList(&Current->GlobalEntry);
+                    Current->InGlobalList = FALSE;
+                }
+                if (!Current->Detached)
+                {
+                    Current->Detached = TRUE;
+                    DCompEnqueueDetachedLocked(Current->SessionId, Current->Window, Current->BindingId, Current->Topmost);
+                }
+                Found = Current;
+                break;
+            }
+        }
+    }
+    DCompUnlock();
+
+    if (Found == NULL)
+        return STATUS_NOT_FOUND;
+    ExFreePoolWithTag(Found, DCOMP_TAG);
+    IntCompositionDamageWindow(NULL);
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+DCompOpSurfaceCreate(DWM_DCOMP_EXCHANGE *Request)
+{
+    PPROCESSINFO ProcessInfo = PsGetCurrentProcessWin32Process();
+    PEPROCESS Process = PsGetCurrentProcess();
+    DCOMP_PROCESS *Data;
+    DCOMP_SURFACE *Surface;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (ProcessInfo == NULL)
+        return STATUS_UNSUCCESSFUL;
+
+    Surface = ExAllocatePoolWithQuotaTag(PagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, sizeof(*Surface), DCOMP_TAG);
+    if (Surface == NULL)
+        return STATUS_NO_MEMORY;
+    RtlZeroMemory(Surface, sizeof(*Surface));
+    InitializeListHead(&Surface->Publications);
+    Surface->SessionId = PsGetProcessSessionId(Process);
+    Surface->OwnerProcess = Process;
+    ObReferenceObject(Process);
+
+    DCompLock();
+    Data = DCompGetProcessLocked(ProcessInfo);
+    if (Data == NULL)
+    {
+        Status = STATUS_NO_MEMORY;
+    }
+    else
+    {
+        Surface->Token = ++g_NextSurfaceToken;
+        Surface->InProcessList = TRUE;
+        InsertTailList(&g_DCompSurfaces, &Surface->GlobalEntry);
+        InsertTailList(&Data->Surfaces, &Surface->ProcessEntry);
+        Request->SurfaceToken = Surface->Token;
+        Surface = NULL;
+    }
+    DCompUnlock();
+
+    if (Surface != NULL)
+    {
+        ObDereferenceObject(Surface->OwnerProcess);
+        ExFreePoolWithTag(Surface, DCOMP_TAG);
+    }
+    return Status;
+}
+
+static NTSTATUS
+DCompOpSurfaceOpen(DWM_DCOMP_EXCHANGE *Request)
+{
+    ULONG SessionId = PsGetProcessSessionId(PsGetCurrentProcess());
+    DCOMP_SURFACE *Surface;
+    NTSTATUS Status;
+
+    if (Request->SurfaceToken == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    DCompLock();
+    Surface = DCompFindSurfaceLocked(Request->SurfaceToken, SessionId);
+    Status = (Surface != NULL && !Surface->Destroyed) ? STATUS_SUCCESS : STATUS_NOT_FOUND;
+    DCompUnlock();
+    return Status;
+}
+
+static NTSTATUS
+DCompOpSurfaceDestroy(DWM_DCOMP_EXCHANGE *Request)
+{
+    PPROCESSINFO ProcessInfo = PsGetCurrentProcessWin32Process();
+    PEPROCESS Process = PsGetCurrentProcess();
+    ULONG SessionId = PsGetProcessSessionId(Process);
+    DCOMP_SURFACE *Surface;
+    DCOMP_CONNECTION *Connection;
+    LIST_ENTRY RetiredPubs, FreedSurfaces;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (ProcessInfo == NULL || Request->SurfaceToken == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    InitializeListHead(&RetiredPubs);
+    InitializeListHead(&FreedSurfaces);
+
+    DCompLock();
+    Surface = DCompFindSurfaceLocked(Request->SurfaceToken, SessionId);
+    if (Surface == NULL || Surface->OwnerProcess != Process || Surface->Destroyed)
+    {
+        Status = STATUS_NOT_FOUND;
+    }
+    else
+    {
+        PLIST_ENTRY Entry = Surface->Publications.Flink;
+        Connection = DCompFindConnectionLocked(SessionId);
+        if (Surface->InProcessList)
+        {
+            RemoveEntryList(&Surface->ProcessEntry);
+            Surface->InProcessList = FALSE;
+        }
+        Surface->Destroyed = TRUE;
+        Surface->Flags |= DWM_DCOMP_SURFACE_DESTROYED;
+        while (Entry != &Surface->Publications)
+        {
+            PLIST_ENTRY Next = Entry->Flink;
+            DCOMP_SURFACE_PUB *Pub = CONTAINING_RECORD(Entry, DCOMP_SURFACE_PUB, Entry);
+            if (!Pub->Delivered || Connection == NULL || Connection->Owner == NULL)
+            {
+                RemoveEntryList(Entry);
+                InsertTailList(&RetiredPubs, Entry);
+            }
+            Entry = Next;
+        }
+        if (Connection != NULL && Connection->Owner != NULL)
+        {
+            Surface->PendingUpdate = TRUE;
+            if (Connection->Event != NULL)
+                KeSetEvent(Connection->Event, IO_NO_INCREMENT, FALSE);
+        }
+        if (IsListEmpty(&Surface->Publications) && !Surface->PendingUpdate)
+        {
+            RemoveEntryList(&Surface->GlobalEntry);
+            InsertTailList(&FreedSurfaces, &Surface->GlobalEntry);
+        }
+    }
+    DCompUnlock();
+
+    DCompCompleteSurfacePubs(&RetiredPubs);
+    DCompFreeSurfaces(&FreedSurfaces);
+    return Status;
+}
+
+static NTSTATUS
+DCompOpSurfacePublish(DWM_DCOMP_EXCHANGE *Request)
+{
+    PEPROCESS Process = PsGetCurrentProcess();
+    ULONG SessionId = PsGetProcessSessionId(Process);
+    PKEVENT ReadyEvent = NULL;
+    DCOMP_SURFACE_PUB *Pub = NULL;
+    DCOMP_SURFACE *Surface;
+    DCOMP_CONNECTION *Connection;
+    LIST_ENTRY RetiredPubs;
+    NTSTATUS Status;
+
+    if (Request->SurfaceToken == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    if (Request->Flags & DWM_DCOMP_SURFACE_CLEAR)
+    {
+        InitializeListHead(&RetiredPubs);
+        DCompLock();
+        Surface = DCompFindSurfaceLocked(Request->SurfaceToken, SessionId);
+        if (Surface == NULL || Surface->Destroyed || Surface->OwnerProcess != Process)
+        {
+            Status = STATUS_NOT_FOUND;
+        }
+        else
+        {
+            PLIST_ENTRY Entry = Surface->Publications.Flink;
+            Connection = DCompFindConnectionLocked(SessionId);
+            Surface->GlobalShare = 0;
+            Surface->Flags = DWM_DCOMP_SURFACE_CLEAR;
+            Surface->PublishedUpdateId = ++g_NextSurfaceUpdateId;
+            while (Entry != &Surface->Publications)
+            {
+                PLIST_ENTRY Next = Entry->Flink;
+                DCOMP_SURFACE_PUB *Old = CONTAINING_RECORD(Entry, DCOMP_SURFACE_PUB, Entry);
+                if (!Old->Delivered || Connection == NULL || Connection->Owner == NULL)
+                {
+                    RemoveEntryList(Entry);
+                    InsertTailList(&RetiredPubs, Entry);
+                }
+                Entry = Next;
+            }
+            if (Connection != NULL && Connection->Owner != NULL)
+            {
+                Surface->PendingUpdate = TRUE;
+                if (Connection->Event != NULL)
+                    KeSetEvent(Connection->Event, IO_NO_INCREMENT, FALSE);
+            }
+            Status = STATUS_SUCCESS;
+        }
+        DCompUnlock();
+        DCompCompleteSurfacePubs(&RetiredPubs);
+        return Status;
+    }
+
+    if (Request->GlobalShare == 0 ||
+        Request->Info.Magic != DWM_DX_SURFACE_INFO_MAGIC ||
+        Request->Info.Width == 0 || Request->Info.Height == 0 ||
+        Request->Info.Width > MAXLONG || Request->Info.Height > MAXLONG ||
+        Request->SourceWidth > Request->Info.Width || Request->SourceHeight > Request->Info.Height ||
+        (Request->Info.Format != DWM_DX_FORMAT_B8G8R8A8_UNORM &&
+         Request->Info.Format != DWM_DX_FORMAT_R8G8B8A8_UNORM &&
+         Request->Info.Format != DWM_DX_FORMAT_R10G10B10A2_UNORM &&
+         Request->Info.Format != DWM_DX_FORMAT_R16G16B16A16_FLOAT))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    if (Request->ReadyEvent != 0)
+    {
+        if (Request->ReadyEvent > (ULONGLONG)MAXULONG_PTR)
+            return STATUS_INVALID_HANDLE;
+        Status = ObReferenceObjectByHandle((HANDLE)(ULONG_PTR)Request->ReadyEvent,
+                                           EVENT_MODIFY_STATE,
+                                           *ExEventObjectType,
+                                           UserMode,
+                                           (PVOID *)&ReadyEvent,
+                                           NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+
+    Pub = ExAllocatePoolWithQuotaTag(PagedPool | POOL_QUOTA_FAIL_INSTEAD_OF_RAISE, sizeof(*Pub), DCOMP_TAG);
+    if (Pub == NULL)
+    {
+        if (ReadyEvent != NULL)
+            ObDereferenceObject(ReadyEvent);
+        return STATUS_NO_MEMORY;
+    }
+    RtlZeroMemory(Pub, sizeof(*Pub));
+    Pub->ReadyEvent = ReadyEvent;
+
+    InitializeListHead(&RetiredPubs);
+    DCompLock();
+    Surface = DCompFindSurfaceLocked(Request->SurfaceToken, SessionId);
+    if (Surface == NULL || Surface->Destroyed || Surface->OwnerProcess != Process)
+    {
+        Status = STATUS_NOT_FOUND;
+    }
+    else
+    {
+        PLIST_ENTRY Entry = Surface->Publications.Flink;
+        Connection = DCompFindConnectionLocked(SessionId);
+
+        if (Surface->GlobalShare != Request->GlobalShare ||
+            Surface->Width != Request->Info.Width ||
+            Surface->Height != Request->Info.Height ||
+            Surface->Format != Request->Info.Format)
+        {
+            ++Surface->Generation;
+            if (Surface->Generation == 0)
+                ++Surface->Generation;
+        }
+        Surface->AdapterLuid = Request->AdapterLuid;
+        Surface->GlobalShare = Request->GlobalShare;
+        Surface->Width = Request->Info.Width;
+        Surface->Height = Request->Info.Height;
+        Surface->Format = Request->Info.Format;
+        Surface->SourceWidth = Request->SourceWidth ? Request->SourceWidth : Request->Info.Width;
+        Surface->SourceHeight = Request->SourceHeight ? Request->SourceHeight : Request->Info.Height;
+        Surface->Flags = Request->Flags & (DWM_DCOMP_SURFACE_PREMULTIPLIED | DWM_DCOMP_SURFACE_RETAINED |
+                                           DWM_DCOMP_SURFACE_STRAIGHT_ALPHA);
+        Surface->PublishedUpdateId = ++g_NextSurfaceUpdateId;
+
+        Request->Generation = Surface->Generation;
+        Request->UpdateId = Surface->PublishedUpdateId;
+
+        while (Entry != &Surface->Publications)
+        {
+            PLIST_ENTRY Next = Entry->Flink;
+            DCOMP_SURFACE_PUB *Old = CONTAINING_RECORD(Entry, DCOMP_SURFACE_PUB, Entry);
+            if (!Old->Delivered)
+            {
+                RemoveEntryList(Entry);
+                InsertTailList(&RetiredPubs, Entry);
+            }
+            Entry = Next;
+        }
+
+        if (Connection != NULL && Connection->Owner != NULL)
+        {
+            Pub->Generation = Surface->Generation;
+            Pub->UpdateId = Surface->PublishedUpdateId;
+            InsertTailList(&Surface->Publications, &Pub->Entry);
+            Pub = NULL;
+            Surface->PendingUpdate = TRUE;
+            if (Connection->Event != NULL)
+                KeSetEvent(Connection->Event, IO_NO_INCREMENT, FALSE);
+        }
+        Status = STATUS_SUCCESS;
+    }
+    DCompUnlock();
+
+    if (Pub != NULL)
+    {
+        if (Pub->ReadyEvent != NULL)
+        {
+            if (NT_SUCCESS(Status))
+                KeSetEvent(Pub->ReadyEvent, IO_NO_INCREMENT, FALSE);
+            ObDereferenceObject(Pub->ReadyEvent);
+        }
+        ExFreePoolWithTag(Pub, DCOMP_TAG);
+    }
+    DCompCompleteSurfacePubs(&RetiredPubs);
+    return Status;
+}
+
+static NTSTATUS
+DCompOpSurfaceRelease(DWM_DCOMP_EXCHANGE *Request)
+{
+    PEPROCESS Process = PsGetCurrentProcess();
+    ULONG SessionId = PsGetProcessSessionId(Process);
+    DCOMP_CONNECTION *Connection;
+    DCOMP_SURFACE *Surface;
+    LIST_ENTRY RetiredPubs, FreedSurfaces;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (Request->SurfaceToken == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    InitializeListHead(&RetiredPubs);
+    InitializeListHead(&FreedSurfaces);
+
+    DCompLock();
+    Connection = DCompFindConnectionLocked(SessionId);
+    if (Connection == NULL || Connection->Owner != Process)
+    {
+        Status = STATUS_ACCESS_DENIED;
+    }
+    else
+    {
+        Surface = DCompFindSurfaceLocked(Request->SurfaceToken, SessionId);
+        if (Surface != NULL)
+        {
+            PLIST_ENTRY Entry = Surface->Publications.Flink;
+            while (Entry != &Surface->Publications)
+            {
+                PLIST_ENTRY Next = Entry->Flink;
+                DCOMP_SURFACE_PUB *Pub = CONTAINING_RECORD(Entry, DCOMP_SURFACE_PUB, Entry);
+                if (Request->UpdateId == 0 || Pub->UpdateId <= Request->UpdateId)
+                {
+                    RemoveEntryList(Entry);
+                    InsertTailList(&RetiredPubs, Entry);
+                }
+                Entry = Next;
+            }
+            if (Surface->Destroyed && !Surface->InProcessList &&
+                !Surface->PendingUpdate && IsListEmpty(&Surface->Publications))
+            {
+                RemoveEntryList(&Surface->GlobalEntry);
+                InsertTailList(&FreedSurfaces, &Surface->GlobalEntry);
+            }
+        }
+    }
+    DCompUnlock();
+
+    DCompCompleteSurfacePubs(&RetiredPubs);
+    DCompFreeSurfaces(&FreedSurfaces);
+    return Status;
+}
+
+static NTSTATUS
+DCompOpPullBatches(DWM_DCOMP_EXCHANGE *Request)
+{
+    PEPROCESS Process = PsGetCurrentProcess();
+    ULONG SessionId = PsGetProcessSessionId(Process);
+    DCOMP_CONNECTION *Connection = NULL;
+    UCHAR *Scratch;
+    ULONG Capacity, Written = 0;
+    ULONG PulledBatches = 0, PulledSurfaces = 0, PulledDetached = 0;
+    ULONGLONG LastSeq = 0, SnapshotGen = 0;
+    ULONG HasMore = 0;
+    LIST_ENTRY FreedDetached, FreedSurfaces;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (Request->Buffer == 0 || Request->Buffer > (ULONGLONG)MAXULONG_PTR || Request->BufferBytes < sizeof(DWM_DCOMP_RECORD_HEADER))
+        return STATUS_INVALID_PARAMETER;
+
+    Capacity = min(Request->BufferBytes, 512u * 1024u);
+    _SEH2_TRY
+    {
+        ProbeForWrite((PVOID)(ULONG_PTR)Request->Buffer, Capacity, sizeof(ULONG));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    Scratch = ExAllocatePoolWithTag(PagedPool, Capacity, DCOMP_TAG);
+    if (Scratch == NULL)
+        return STATUS_NO_MEMORY;
+
+    InitializeListHead(&FreedDetached);
+    InitializeListHead(&FreedSurfaces);
+
+    DCompLock();
+    Connection = DCompFindConnectionLocked(SessionId);
+    if (Connection == NULL || Connection->Owner != Process)
+    {
+        Connection = NULL;
+        Status = STATUS_ACCESS_DENIED;
+    }
+    else
+    {
+        PLIST_ENTRY Entry;
+        ULONGLONG PreviewSeq = Connection->NextBatchSeq;
+
+        ++Connection->References;
+        SnapshotGen = Connection->Generation;
+
+        for (Entry = Connection->Batches.Flink; Entry != &Connection->Batches; Entry = Entry->Flink)
+        {
+            DCOMP_BATCH *Batch = CONTAINING_RECORD(Entry, DCOMP_BATCH, ConnectionEntry);
+            ULONG PayloadBytes = Batch->Type == DCompBatchCommands ? Batch->ByteCount : 0;
+            ULONG RecordBytes = sizeof(DWM_DCOMP_RECORD_HEADER) + PayloadBytes;
+            DWM_DCOMP_RECORD_HEADER Header;
+
+            if (RecordBytes > Capacity - Written)
+            {
+                if (Written == 0)
+                {
+                    Request->BytesWritten = RecordBytes;
+                    Status = STATUS_BUFFER_TOO_SMALL;
+                }
+                else
+                {
+                    HasMore = 1;
+                }
+                break;
+            }
+
+            ++PulledBatches;
+            LastSeq = ++PreviewSeq;
+            Header.Type = Batch->Type == DCompBatchOpen ? DWM_DCOMP_RECORD_BATCH_OPEN :
+                          Batch->Type == DCompBatchClose ? DWM_DCOMP_RECORD_BATCH_CLOSE :
+                          DWM_DCOMP_RECORD_BATCH_COMMANDS;
+            Header.ByteCount = PayloadBytes;
+            Header.ChannelId = Batch->ChannelId;
+            Header.CommitId = Batch->CommitId;
+            Header.Sequence = LastSeq;
+            RtlCopyMemory(Scratch + Written, &Header, sizeof(Header));
+            Written += sizeof(Header);
+            if (PayloadBytes != 0)
+            {
+                RtlCopyMemory(Scratch + Written, Batch->Commands, PayloadBytes);
+                Written += PayloadBytes;
+            }
+        }
+
+        if (NT_SUCCESS(Status))
+        {
+            for (Entry = g_DCompSurfaces.Flink; Entry != &g_DCompSurfaces; Entry = Entry->Flink)
+            {
+                DCOMP_SURFACE *Surface = CONTAINING_RECORD(Entry, DCOMP_SURFACE, GlobalEntry);
+                ULONG RecordBytes = sizeof(DWM_DCOMP_RECORD_HEADER) + sizeof(DWM_DCOMP_SURFACE_UPDATE_RECORD);
+
+                if (Surface->SessionId == SessionId && Surface->PendingUpdate)
+                {
+                    DWM_DCOMP_RECORD_HEADER Header;
+                    DWM_DCOMP_SURFACE_UPDATE_RECORD Rec;
+
+                    if (RecordBytes > Capacity - Written)
+                    {
+                        HasMore = 1;
+                        break;
+                    }
+                    ++PulledSurfaces;
+                    RtlZeroMemory(&Header, sizeof(Header));
+                    Header.Type = DWM_DCOMP_RECORD_SURFACE_UPDATE;
+                    Header.ByteCount = sizeof(Rec);
+                    Rec.SurfaceToken = Surface->Token;
+                    Rec.AdapterLuid = Surface->AdapterLuid;
+                    Rec.GlobalShare = Surface->GlobalShare;
+                    Rec.Generation = Surface->Generation;
+                    Rec.UpdateId = Surface->PublishedUpdateId;
+                    Rec.Width = Surface->Width;
+                    Rec.Height = Surface->Height;
+                    Rec.Format = Surface->Format;
+                    Rec.Flags = Surface->Flags;
+                    Rec.SourceWidth = Surface->SourceWidth;
+                    Rec.SourceHeight = Surface->SourceHeight;
+                    RtlCopyMemory(Scratch + Written, &Header, sizeof(Header));
+                    Written += sizeof(Header);
+                    RtlCopyMemory(Scratch + Written, &Rec, sizeof(Rec));
+                    Written += sizeof(Rec);
+                }
+            }
+        }
+
+        if (NT_SUCCESS(Status))
+        {
+            for (Entry = Connection->DetachedTargets.Flink; Entry != &Connection->DetachedTargets; Entry = Entry->Flink)
+            {
+                ULONG RecordBytes = sizeof(DWM_DCOMP_RECORD_HEADER) + sizeof(DWM_DCOMP_TARGET_DETACHED_RECORD);
+                DCOMP_DETACHED_EVENT *Ev = CONTAINING_RECORD(Entry, DCOMP_DETACHED_EVENT, Entry);
+                DWM_DCOMP_RECORD_HEADER Header;
+                DWM_DCOMP_TARGET_DETACHED_RECORD Rec;
+
+                if (RecordBytes > Capacity - Written)
+                {
+                    HasMore = 1;
+                    break;
+                }
+                ++PulledDetached;
+                RtlZeroMemory(&Header, sizeof(Header));
+                Header.Type = DWM_DCOMP_RECORD_TARGET_DETACHED;
+                Header.ByteCount = sizeof(Rec);
+                Rec.Window = Ev->Window;
+                Rec.BindingId = Ev->BindingId;
+                Rec.Topmost = Ev->Topmost;
+                RtlCopyMemory(Scratch + Written, &Header, sizeof(Header));
+                Written += sizeof(Header);
+                RtlCopyMemory(Scratch + Written, &Rec, sizeof(Rec));
+                Written += sizeof(Rec);
+            }
+        }
+    }
+    DCompUnlock();
+
+    if (NT_SUCCESS(Status) && Written != 0)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWrite((PVOID)(ULONG_PTR)Request->Buffer, Written, sizeof(ULONG));
+            RtlCopyMemory((PVOID)(ULONG_PTR)Request->Buffer, Scratch, Written);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+    }
+
+    if (NT_SUCCESS(Status) && Connection != NULL &&
+        (PulledBatches != 0 || PulledSurfaces != 0 || PulledDetached != 0))
+    {
+        ULONG i;
+
+        DCompLock();
+        if (Connection->Owner != Process || Connection->Generation != SnapshotGen)
+        {
+            Status = STATUS_ACCESS_DENIED;
+        }
+        else
+        {
+            for (i = 0; i < PulledBatches; ++i)
+            {
+                DCOMP_BATCH *Batch;
+
+                ASSERT(!IsListEmpty(&Connection->Batches));
+                Batch = CONTAINING_RECORD(RemoveHeadList(&Connection->Batches), DCOMP_BATCH, ConnectionEntry);
+                ASSERT(Batch->Connection == NULL && Batch->Next == NULL);
+                Batch->Connection = Connection;
+                Batch->Generation = Connection->Generation;
+                Batch->BatchSeq = ++Connection->NextBatchSeq;
+                ++Connection->References;
+                InsertTailList(&Connection->InFlightBatches, &Batch->ConnectionEntry);
+            }
+            ASSERT(PulledBatches == 0 || Connection->NextBatchSeq == LastSeq);
+
+            if (PulledSurfaces != 0)
+            {
+                ULONG Offset = 0;
+
+                while (Offset + sizeof(DWM_DCOMP_RECORD_HEADER) <= Written)
+                {
+                    const DWM_DCOMP_RECORD_HEADER *Hdr = (const DWM_DCOMP_RECORD_HEADER *)(Scratch + Offset);
+
+                    if (Hdr->ByteCount > Written - Offset - sizeof(*Hdr))
+                        break;
+                    if (Hdr->Type == DWM_DCOMP_RECORD_SURFACE_UPDATE &&
+                        Hdr->ByteCount >= sizeof(DWM_DCOMP_SURFACE_UPDATE_RECORD))
+                    {
+                        const DWM_DCOMP_SURFACE_UPDATE_RECORD *Rec =
+                            (const DWM_DCOMP_SURFACE_UPDATE_RECORD *)(Scratch + Offset + sizeof(*Hdr));
+                        DCOMP_SURFACE *Surface = DCompFindSurfaceLocked(Rec->SurfaceToken, SessionId);
+
+                        if (Surface != NULL)
+                        {
+                            PLIST_ENTRY PubEntry;
+                            BOOLEAN SnapDestroyed = (Rec->Flags & DWM_DCOMP_SURFACE_DESTROYED) != 0;
+
+                            for (PubEntry = Surface->Publications.Flink;
+                                 PubEntry != &Surface->Publications;
+                                 PubEntry = PubEntry->Flink)
+                            {
+                                DCOMP_SURFACE_PUB *Pub = CONTAINING_RECORD(PubEntry, DCOMP_SURFACE_PUB, Entry);
+                                if (Pub->UpdateId <= Rec->UpdateId)
+                                    Pub->Delivered = TRUE;
+                            }
+                            if (Surface->PublishedUpdateId == Rec->UpdateId &&
+                                Surface->Destroyed == SnapDestroyed)
+                            {
+                                Surface->PendingUpdate = FALSE;
+                            }
+                            if (!Surface->PendingUpdate && Surface->Destroyed &&
+                                !Surface->InProcessList && IsListEmpty(&Surface->Publications))
+                            {
+                                RemoveEntryList(&Surface->GlobalEntry);
+                                InsertTailList(&FreedSurfaces, &Surface->GlobalEntry);
+                            }
+                        }
+                    }
+                    Offset += sizeof(*Hdr) + Hdr->ByteCount;
+                }
+            }
+
+            for (i = 0; i < PulledDetached; ++i)
+            {
+                DCOMP_DETACHED_EVENT *Ev;
+
+                ASSERT(!IsListEmpty(&Connection->DetachedTargets));
+                Ev = CONTAINING_RECORD(RemoveHeadList(&Connection->DetachedTargets), DCOMP_DETACHED_EVENT, Entry);
+                InsertTailList(&FreedDetached, &Ev->Entry);
+            }
+
+            if (!HasMore)
+            {
+                if (!IsListEmpty(&Connection->Batches) || !IsListEmpty(&Connection->DetachedTargets))
+                {
+                    HasMore = 1;
+                }
+                else
+                {
+                    PLIST_ENTRY Entry;
+                    for (Entry = g_DCompSurfaces.Flink; Entry != &g_DCompSurfaces; Entry = Entry->Flink)
+                    {
+                        DCOMP_SURFACE *Surface = CONTAINING_RECORD(Entry, DCOMP_SURFACE, GlobalEntry);
+                        if (Surface->SessionId == SessionId && Surface->PendingUpdate)
+                        {
+                            HasMore = 1;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        DCompUnlock();
+    }
+
+    DCompFreeDetachedEvents(&FreedDetached);
+    DCompFreeSurfaces(&FreedSurfaces);
+    if (Connection != NULL)
+        DCompDereferenceConnection(Connection);
+    ExFreePoolWithTag(Scratch, DCOMP_TAG);
+
+    if (NT_SUCCESS(Status) && Written != 0)
+        IntCompositionContentTaken();
+    if (NT_SUCCESS(Status))
+    {
+        Request->BytesWritten = Written;
+        Request->BatchSeq = LastSeq;
+        Request->HasMore = HasMore;
+    }
+    return Status;
+}
+
+static NTSTATUS
+DCompOpCompleteBatches(DWM_DCOMP_EXCHANGE *Request)
+{
+    PEPROCESS Process = PsGetCurrentProcess();
+    ULONG SessionId = PsGetProcessSessionId(Process);
+    DCOMP_CONNECTION *Connection = NULL;
+    LIST_ENTRY Completed;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    InitializeListHead(&Completed);
+
+    DCompLock();
+    Connection = DCompFindConnectionLocked(SessionId);
+    if (Connection == NULL || Connection->Owner != Process)
+    {
+        Status = STATUS_ACCESS_DENIED;
+        Connection = NULL;
+    }
+    else
+    {
+        PLIST_ENTRY Entry = Connection->InFlightBatches.Flink;
+        ++Connection->References;
+        while (Entry != &Connection->InFlightBatches)
+        {
+            PLIST_ENTRY Next = Entry->Flink;
+            DCOMP_BATCH *Batch = CONTAINING_RECORD(Entry, DCOMP_BATCH, ConnectionEntry);
+            if (Request->BatchSeq == 0 || Batch->BatchSeq <= Request->BatchSeq)
+            {
+                RemoveEntryList(Entry);
+                InitializeListHead(&Batch->ConnectionEntry);
+                InsertTailList(&Completed, &Batch->ConnectionEntry);
+            }
+            Entry = Next;
+        }
+    }
+    DCompUnlock();
+
+    while (!IsListEmpty(&Completed))
+    {
+        DCOMP_BATCH *Batch = CONTAINING_RECORD(RemoveHeadList(&Completed), DCOMP_BATCH, ConnectionEntry);
+        InitializeListHead(&Batch->ConnectionEntry);
+        Batch->Interface.Vtbl->ReturnToApplication(&Batch->Interface, FALSE);
+    }
+    if (Connection != NULL)
+    {
+        DCompReapReturnedBatches(Connection);
+        DCompDereferenceConnection(Connection);
+    }
+    return Status;
+}
+
+static NTSTATUS
+DCompOpSetInputRegions(DWM_DCOMP_EXCHANGE *Request)
+{
+    PEPROCESS Process = PsGetCurrentProcess();
+    ULONG SessionId = PsGetProcessSessionId(Process);
+    ULONG Count = Request->BufferBytes / sizeof(DWM_DCOMP_INPUT_REGION), Index;
+    const DWM_DCOMP_INPUT_REGION *Regions = (PVOID)(ULONG_PTR)Request->Buffer;
+    DCOMP_CONNECTION *Connection;
+    DCOMP_INPUT_TABLE *Table = NULL;
+    NTSTATUS Status = STATUS_SUCCESS;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    if (Count > DWM_DCOMP_INPUT_MAX_REGIONS || Request->BufferBytes % sizeof(DWM_DCOMP_INPUT_REGION) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    DCompLock();
+    Connection = DCompFindConnectionLocked(SessionId);
+    if (Connection == NULL || Connection->Owner != Process)
+        Status = STATUS_ACCESS_DENIED;
+    DCompUnlock();
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (Count != 0)
+    {
+        Table = ExAllocatePoolWithTag(PagedPool, FIELD_OFFSET(DCOMP_INPUT_TABLE, Items[Count]), DCOMP_TAG);
+        if (Table == NULL)
+            return STATUS_NO_MEMORY;
+        Table->SessionId = SessionId;
+        Table->Count = Count;
+        for (Index = 0; Index < Count; ++Index)
+            Table->Items[Index].Sink = NULL;
+
+        _SEH2_TRY
+        {
+            ProbeForRead(Regions, Request->BufferBytes, sizeof(ULONG));
+            for (Index = 0; Index < Count; ++Index)
+                Table->Items[Index].Region = Regions[Index];
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        for (Index = 0; NT_SUCCESS(Status) && Index < Count; ++Index)
+        {
+            if (Table->Items[Index].Region.PointCount > DWM_DCOMP_INPUT_MAX_POINTS)
+                Status = STATUS_INVALID_PARAMETER;
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(Table, DCOMP_TAG);
+            return Status;
+        }
+
+        DCompLockInput();
+        for (Index = 0; Index < Count; ++Index)
+        {
+            for (Entry = g_DCompInputSinks.Flink; Entry != &g_DCompInputSinks; Entry = Entry->Flink)
+            {
+                DCOMP_INPUT_SINK *Sink = CONTAINING_RECORD(Entry, DCOMP_INPUT_SINK, Entry);
+
+                if (Sink->Identifier == Table->Items[Index].Region.Sink)
+                {
+                    ObReferenceObject(Sink->Object);
+                    Table->Items[Index].Sink = Sink->Object;
+                    break;
+                }
+            }
+        }
+        DCompUnlockInput();
+    }
+    DCompReplaceInputTable(SessionId, Table);
+    return STATUS_SUCCESS;
+}
+
+/* A point on a left or a top edge is inside, one on a right or a bottom edge is not */
+static BOOLEAN
+DCompInputRegionContains(const DWM_DCOMP_INPUT_REGION *Region, LONGLONG X, LONGLONG Y)
+{
+    ULONG Index;
+
+    if (Region->PointCount < 3)
+        return FALSE;
+    for (Index = 0; Index < Region->PointCount; ++Index)
+    {
+        const POINTL *A = &Region->Points[Index];
+        const POINTL *B = &Region->Points[(Index + 1) % Region->PointCount];
+        LONGLONG Dx = (LONGLONG)B->x - A->x, Dy = (LONGLONG)B->y - A->y;
+        LONGLONG Side = Dx * (Y - A->y) - Dy * (X - A->x);
+
+        if (Side < 0 || (Side == 0 && !(Dy < 0 || (Dy == 0 && Dx > 0))))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+BOOLEAN
+IntDCompositionHasInputRegions(VOID)
+{
+    return !IsListEmpty(&g_DCompInputTables);
+}
+
+/* Finds the topmost visual at a point of the client area. It may be one without a sink, that hides others from input. */
+BOOLEAN
+IntDCompositionInputFromPoint(
+    _In_ HWND Window,
+    _In_ BOOLEAN Topmost,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _Out_ HWND *SinkWindow,
+    _Out_writes_(16) FLOATL *Transform)
+{
+    ULONG SessionId = PsGetCurrentProcessSessionId(), Index;
+    BOOLEAN Found = FALSE;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+
+    *SinkWindow = NULL;
+    DCompLockInput();
+    for (Entry = g_DCompInputTables.Flink; Entry != &g_DCompInputTables && !Found; Entry = Entry->Flink)
+    {
+        const DCOMP_INPUT_TABLE *Table = CONTAINING_RECORD(Entry, DCOMP_INPUT_TABLE, Entry);
+
+        if (Table->SessionId != SessionId)
+            continue;
+        for (Index = 0; Index < Table->Count && !Found; ++Index)
+        {
+            const DWM_DCOMP_INPUT_REGION *Region = &Table->Items[Index].Region;
+
+            if (Region->Window != (ULONG_PTR)Window || (Region->Topmost != 0) != Topmost ||
+                !DCompInputRegionContains(Region, (LONGLONG)X * DWM_DCOMP_INPUT_SCALE, (LONGLONG)Y * DWM_DCOMP_INPUT_SCALE))
+            {
+                continue;
+            }
+            Found = TRUE;
+            if (Table->Items[Index].Sink != NULL)
+                *SinkWindow = InputSinkGetMouseWindow(Table->Items[Index].Sink);
+            RtlCopyMemory(Transform, Region->Transform, sizeof(Region->Transform));
+        }
+    }
+    DCompUnlockInput();
+    return Found;
+}
+
+NTSTATUS
+IntDCompositionCall(_In_ PVOID pUser)
+{
+    DWM_DCOMP_EXCHANGE Request;
+    NTSTATUS Status;
+
+    if (pUser == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(pUser, sizeof(Request), sizeof(ULONG));
+        Request = *(PDWM_DCOMP_EXCHANGE)pUser;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (Request.StructSize != sizeof(Request))
+        return STATUS_INFO_LENGTH_MISMATCH;
+
+    switch (Request.Op)
+    {
+        case DWM_DCOMP_OP_WAIT_CHANNEL:
+            Status = DCompOpWaitChannel(&Request);
+            break;
+        case DWM_DCOMP_OP_BIND_TARGET:
+            Status = DCompOpBindTarget(&Request);
+            break;
+        case DWM_DCOMP_OP_UNBIND_TARGET:
+            Status = DCompOpUnbindTarget(&Request);
+            break;
+        case DWM_DCOMP_OP_SURFACE_CREATE:
+            Status = DCompOpSurfaceCreate(&Request);
+            break;
+        case DWM_DCOMP_OP_SURFACE_OPEN:
+            Status = DCompOpSurfaceOpen(&Request);
+            break;
+        case DWM_DCOMP_OP_SURFACE_DESTROY:
+            Status = DCompOpSurfaceDestroy(&Request);
+            break;
+        case DWM_DCOMP_OP_SURFACE_PUBLISH:
+            Status = DCompOpSurfacePublish(&Request);
+            break;
+        case DWM_DCOMP_OP_SURFACE_RELEASE:
+            Status = DCompOpSurfaceRelease(&Request);
+            break;
+        case DWM_DCOMP_OP_PULL_BATCHES:
+            Status = DCompOpPullBatches(&Request);
+            break;
+        case DWM_DCOMP_OP_COMPLETE_BATCHES:
+            Status = DCompOpCompleteBatches(&Request);
+            break;
+        case DWM_DCOMP_OP_SET_INPUT_REGIONS:
+            Status = DCompOpSetInputRegions(&Request);
+            break;
+        default:
+            return STATUS_INVALID_PARAMETER;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(pUser, sizeof(Request), sizeof(ULONG));
+        *(PDWM_DCOMP_EXCHANGE)pUser = Request;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        if (NT_SUCCESS(Status))
+            Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    return Status;
 }

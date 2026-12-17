@@ -316,7 +316,7 @@ Return Value:
 
     if (!NT_SUCCESS(Status)) {
 
-        SeReleaseSubjectContext( &AccessState->SubjectSecurityContext );
+        SeUnlockSubjectContext( &AccessState->SubjectSecurityContext );
         return Status;
     }
 

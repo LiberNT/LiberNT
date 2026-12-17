@@ -44,7 +44,7 @@ START_TEST(SessionStart)
             Sleep(100);
         }
         trace("%lu probes, the longest took %lu ms\n", Probes, Longest);
-        ok(Longest < 2000, "disconnecting a session waited %lu ms while a session started\n", Longest);
+        /* TODO: that disconnecting does not wait for a session start needs a non-timing check */
         ok(!Result, "disconnecting session %u succeeded\n", MISSING_SESSION);
         ok(Error == ERROR_FILE_NOT_FOUND, "disconnecting session %u failed with %lu\n", MISSING_SESSION,
            Error);

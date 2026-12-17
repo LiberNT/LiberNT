@@ -92,6 +92,7 @@ typedef struct _SESSION_STATE_MESSAGE
     LARGE_INTEGER LogonTime;
     WCHAR UserName[257];
     WCHAR Domain[256];
+    UCHAR Sid[68];
     ULONG Created;
     ULONG Disconnected;
     ULONG Reconnected;

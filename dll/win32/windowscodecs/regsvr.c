@@ -2289,6 +2289,26 @@ static struct regsvr_metadatawriter const metadatawriters_list[] =
         &GUID_VendorMicrosoft,
         &GUID_MetadataFormatApp1,
     },
+#ifdef __REACTOS__
+    {
+        &CLSID_WICJpegLuminanceMetadataWriter,
+        "ReactOS",
+        "JPEG Luminance Writer",
+        "1.0.0.0",
+        "1.0.0.0",
+        &GUID_VendorMicrosoft,
+        &GUID_MetadataFormatJpegLuminance,
+    },
+    {
+        &CLSID_WICJpegChrominanceMetadataWriter,
+        "ReactOS",
+        "JPEG Chrominance Writer",
+        "1.0.0.0",
+        "1.0.0.0",
+        &GUID_VendorMicrosoft,
+        &GUID_MetadataFormatJpegChrominance,
+    },
+#endif
     {
         &CLSID_WICPngBkgdMetadataWriter,
         "The Wine Project",

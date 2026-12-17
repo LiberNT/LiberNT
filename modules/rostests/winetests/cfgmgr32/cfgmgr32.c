@@ -3839,6 +3839,14 @@ static void test_CM_Get_Device_ID_List_Size(void)
     GUID guid = GUID_DEVINTERFACE_HID;
     CONFIGRET ret;
 
+    size = 0;
+    ret = CM_Get_Device_Interface_List_SizeW( &size, &guid, NULL, CM_GET_DEVICE_INTERFACE_LIST_PRESENT );
+    if (broken( ret != CR_SUCCESS || size <= 1 ))
+    {
+        skip( "No HID device present, skipping tests\n" );
+        return;
+    }
+
     ret = CM_Get_Device_ID_List_SizeW( NULL, NULL, CM_GETIDLIST_FILTER_NONE );
     ok_x4( ret, ==, CR_INVALID_POINTER );
     for (UINT flag = 1; flag; flag <<= 1)

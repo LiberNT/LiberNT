@@ -10,11 +10,13 @@
 
 extern void func_DcLocator(void);
 extern void func_DsRoleGetPrimaryDomainInformation(void);
+extern void func_NetGetAadJoinInformation(void);
 extern void func_NetLocalGroupAddMembers(void);
 extern void func_NetQueryDisplayInformation(void);
 extern void func_NetScheduleJobEnum(void);
 extern void func_NetStatisticsGet(void);
 extern void func_NetWkstaGetInfo(void);
+extern void func_NetUserAddSid(void);
 extern void func_NetUserEnum(void);
 extern void func_NetUserGetLocalGroups(void);
 extern void func_RemoteComputerSupports(void);
@@ -23,11 +25,13 @@ const struct test winetest_testlist[] =
 {
     { "DcLocator", func_DcLocator },
     { "DsRoleGetPrimaryDomainInformation", func_DsRoleGetPrimaryDomainInformation },
+    { "NetGetAadJoinInformation", func_NetGetAadJoinInformation },
     { "NetLocalGroupAddMembers", func_NetLocalGroupAddMembers },
     { "NetQueryDisplayInformation", func_NetQueryDisplayInformation },
     { "NetScheduleJobEnum", func_NetScheduleJobEnum },
     { "NetStatisticsGet", func_NetStatisticsGet },
     { "NetWkstaGetInfo", func_NetWkstaGetInfo },
+    { "NetUserAddSid", func_NetUserAddSid },
     { "NetUserEnum", func_NetUserEnum },
     { "NetUserGetLocalGroups", func_NetUserGetLocalGroups },
     { "RemoteComputerSupports", func_RemoteComputerSupports },

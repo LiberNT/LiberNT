@@ -67,6 +67,12 @@ struct HistoryEntry
     DWORD Reboot = 0;
 };
 
+struct FunctionState
+{
+    std::vector<std::wstring> Working;
+    std::vector<std::wstring> Driverless;
+};
+
 enum class DriverOrder
 {
     Missing,
@@ -87,12 +93,19 @@ bool WantsCatalogDriver(const DeviceInfo &device);
 std::wstring GroupKey(const DeviceInfo &device);
 std::vector<std::vector<DeviceInfo>> MissingGroups(const std::vector<DeviceInfo> &devices, bool searchable,
                                                    bool generic);
-std::vector<std::vector<DeviceInfo>> MissingInstallAllGroups(const std::vector<DeviceInfo> &devices);
+std::vector<std::vector<DeviceInfo>> MissingInstallAllGroups(const std::vector<DeviceInfo> &devices,
+                                                              bool generic = false);
 std::wstring DeviceStatus(const DeviceInfo &device);
 std::wstring DeviceDetails(const DeviceInfo &device, const std::vector<HistoryEntry> &history);
 std::vector<std::wstring> CatalogQueries(const DeviceInfo &device);
 DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version,
-                               const std::vector<std::wstring> &offeredIds = std::vector<std::wstring>());
+                               const std::vector<std::wstring> &offeredIds = std::vector<std::wstring>(),
+                               const std::wstring &published = std::wstring());
+DWORD InstalledPackageRank(const DeviceInfo &device);
+std::wstring FunctionKey(const std::wstring &instanceId);
+FunctionState ChildFunctions(const std::wstring &instanceId);
+bool LeavesFunctionsDriverless(const FunctionState &before, const FunctionState &after);
+bool FunctionsSettled(const FunctionState &before, const FunctionState &after);
 DriverOrder CompareWithInstalled(const DeviceInfo &device, const PackageDriver &driver);
 std::wstring ReadInfText(const std::wstring &path);
 std::wstring CachedDeviceName(const DeviceInfo &device);
@@ -101,6 +114,7 @@ std::wstring LocalDeviceName(const DeviceInfo &device);
 
 std::wstring DownloadsRoot();
 std::wstring PackageDirectory(const std::wstring &updateId);
+bool DownloadsTrusted();
 DWORD PrepareDownloads();
 void CleanupDownloads(DWORD days);
 void DeleteTree(const std::wstring &path);

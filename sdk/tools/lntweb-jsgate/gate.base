@@ -1,0 +1,863 @@
+TEST jstest oks=135 fails=0
+TEST exectest oks=29 fails=0
+TEST events oks=140 fails=0
+TEST dm_0_q oks=2838 fails=36
+TEST dm_5_5 oks=2838 fails=36
+TEST dm_5_6 oks=2838 fails=36
+TEST dm_7_7 oks=2838 fails=36
+TEST dm_8_8 oks=4189 fails=36
+TEST dm_9_9 oks=6179 fails=138
+TEST dm_10_10_abc oks=6394 fails=140
+TEST dm_11_11 oks=6645 fails=174
+TEST dm_11_edge_123 oks=6645 fails=174
+TEST es5_11 oks=1781 fails=39
+TEST render_5 oks=12 fails=0
+TEST render_9 oks=12 fails=0
+TEST render_11 oks=12 fails=0
+TEST async_9 oks=9 fails=0
+TEST pin_forin_proxy oks=4 fails=0
+FAIL dm_0_q	/index.html?0:builtin_obj: window instance of Object
+FAIL dm_0_q	/index.html?0:builtin_obj: document instance of Object
+FAIL dm_0_q	/index.html?0:builtin_obj: f.apply instance of Function
+FAIL dm_0_q	/index.html?0:builtin_obj: f.call instance of Function
+FAIL dm_0_q	/index.html?0:builtin_obj: arguments in f
+FAIL dm_0_q	/index.html?0:builtin_obj: caller in f
+FAIL dm_0_q	/index.html?0:builtin_obj: length in f
+FAIL dm_0_q	/index.html?0:builtin_obj: [f.toString] e = 0
+FAIL dm_0_q	/index.html?0:builtin_obj: call in f.call
+FAIL dm_0_q	/index.html?0:builtin_obj: apply in f.call
+FAIL dm_0_q	/index.html?0:builtin_obj: call in f.apply
+FAIL dm_0_q	/index.html?0:builtin_obj: apply in f.apply
+FAIL dm_0_q	/index.html?0:builtin_obj: f.apply == f.apply
+FAIL dm_0_q	/index.html?0:builtin_obj: arguments in f.apply
+FAIL dm_0_q	/index.html?0:builtin_obj: length in f.apply
+FAIL dm_0_q	/index.html?0:builtin_obj: call in f.apply
+FAIL dm_0_q	/index.html?0:builtin_obj: apply in f.apply
+FAIL dm_0_q	/index.html?0:builtin_obj: [f.apply.toString] e = 0
+FAIL dm_0_q	/index.html?0:builtin_obj: [f.apply() indirect] e = -2146823286
+FAIL dm_0_q	/index.html?0:builtin_obj: [Array.toString(body)] e = 0
+FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with elem without length] e = -2146823286
+FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with Object without length] e = -2146823286
+FAIL dm_0_q	/index.html?0:builtin_obj: [function.apply with Object with length] e = -2146823286
+FAIL dm_0_q	/index.html?0:JS objs: JSON found in [object Window]
+FAIL dm_0_q	/index.html?0:elem_by_id: document.testname() threw = -2146823286
+FAIL dm_0_q	/index.html?0:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
+FAIL dm_0_q	/index.html?0:func_scope: f() = function func_scope_val() {
+FAIL dm_0_q	/index.html?0:builtins_diffs: Object.getPrototypeOf with non-object: exception = -2146823286
+FAIL dm_0_q	/index.html?0:nullDisp: did not expect exception calling valueOf on null
+FAIL dm_0_q	/index.html?0:nullDisp: did not expect exception calling valueOf on nullDisp
+FAIL dm_0_q	/index.html?0:nullDisp: (new Object()) instanceof nullDisp threw 0
+FAIL dm_0_q	/index.html?0:nullDisp: new nullDisp threw -2146823286
+FAIL dm_0_q	/index.html?0:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_0_q	/index.html?0:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_0_q	/index.html?0:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_0_q	/index.html?0:__defineSetter__: Object.__defineSetter__ = 
+FAIL dm_5_5	/index.html?5:builtin_obj: window instance of Object
+FAIL dm_5_5	/index.html?5:builtin_obj: document instance of Object
+FAIL dm_5_5	/index.html?5:builtin_obj: f.apply instance of Function
+FAIL dm_5_5	/index.html?5:builtin_obj: f.call instance of Function
+FAIL dm_5_5	/index.html?5:builtin_obj: arguments in f
+FAIL dm_5_5	/index.html?5:builtin_obj: caller in f
+FAIL dm_5_5	/index.html?5:builtin_obj: length in f
+FAIL dm_5_5	/index.html?5:builtin_obj: [f.toString] e = 0
+FAIL dm_5_5	/index.html?5:builtin_obj: call in f.call
+FAIL dm_5_5	/index.html?5:builtin_obj: apply in f.call
+FAIL dm_5_5	/index.html?5:builtin_obj: call in f.apply
+FAIL dm_5_5	/index.html?5:builtin_obj: apply in f.apply
+FAIL dm_5_5	/index.html?5:builtin_obj: f.apply == f.apply
+FAIL dm_5_5	/index.html?5:builtin_obj: arguments in f.apply
+FAIL dm_5_5	/index.html?5:builtin_obj: length in f.apply
+FAIL dm_5_5	/index.html?5:builtin_obj: call in f.apply
+FAIL dm_5_5	/index.html?5:builtin_obj: apply in f.apply
+FAIL dm_5_5	/index.html?5:builtin_obj: [f.apply.toString] e = 0
+FAIL dm_5_5	/index.html?5:builtin_obj: [f.apply() indirect] e = -2146823286
+FAIL dm_5_5	/index.html?5:builtin_obj: [Array.toString(body)] e = 0
+FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with elem without length] e = -2146823286
+FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with Object without length] e = -2146823286
+FAIL dm_5_5	/index.html?5:builtin_obj: [function.apply with Object with length] e = -2146823286
+FAIL dm_5_5	/index.html?5:JS objs: JSON found in [object Window]
+FAIL dm_5_5	/index.html?5:elem_by_id: document.testname() threw = -2146823286
+FAIL dm_5_5	/index.html?5:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
+FAIL dm_5_5	/index.html?5:func_scope: f() = function func_scope_val() {
+FAIL dm_5_5	/index.html?5:builtins_diffs: Object.getPrototypeOf with non-object: exception = -2146823286
+FAIL dm_5_5	/index.html?5:nullDisp: did not expect exception calling valueOf on null
+FAIL dm_5_5	/index.html?5:nullDisp: did not expect exception calling valueOf on nullDisp
+FAIL dm_5_5	/index.html?5:nullDisp: (new Object()) instanceof nullDisp threw 0
+FAIL dm_5_5	/index.html?5:nullDisp: new nullDisp threw -2146823286
+FAIL dm_5_5	/index.html?5:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_5_5	/index.html?5:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_5_5	/index.html?5:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_5_5	/index.html?5:__defineSetter__: Object.__defineSetter__ = 
+FAIL dm_5_6	/index.html?5:builtin_obj: window instance of Object
+FAIL dm_5_6	/index.html?5:builtin_obj: document instance of Object
+FAIL dm_5_6	/index.html?5:builtin_obj: f.apply instance of Function
+FAIL dm_5_6	/index.html?5:builtin_obj: f.call instance of Function
+FAIL dm_5_6	/index.html?5:builtin_obj: arguments in f
+FAIL dm_5_6	/index.html?5:builtin_obj: caller in f
+FAIL dm_5_6	/index.html?5:builtin_obj: length in f
+FAIL dm_5_6	/index.html?5:builtin_obj: [f.toString] e = 0
+FAIL dm_5_6	/index.html?5:builtin_obj: call in f.call
+FAIL dm_5_6	/index.html?5:builtin_obj: apply in f.call
+FAIL dm_5_6	/index.html?5:builtin_obj: call in f.apply
+FAIL dm_5_6	/index.html?5:builtin_obj: apply in f.apply
+FAIL dm_5_6	/index.html?5:builtin_obj: f.apply == f.apply
+FAIL dm_5_6	/index.html?5:builtin_obj: arguments in f.apply
+FAIL dm_5_6	/index.html?5:builtin_obj: length in f.apply
+FAIL dm_5_6	/index.html?5:builtin_obj: call in f.apply
+FAIL dm_5_6	/index.html?5:builtin_obj: apply in f.apply
+FAIL dm_5_6	/index.html?5:builtin_obj: [f.apply.toString] e = 0
+FAIL dm_5_6	/index.html?5:builtin_obj: [f.apply() indirect] e = -2146823286
+FAIL dm_5_6	/index.html?5:builtin_obj: [Array.toString(body)] e = 0
+FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with elem without length] e = -2146823286
+FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with Object without length] e = -2146823286
+FAIL dm_5_6	/index.html?5:builtin_obj: [function.apply with Object with length] e = -2146823286
+FAIL dm_5_6	/index.html?5:JS objs: JSON found in [object Window]
+FAIL dm_5_6	/index.html?5:elem_by_id: document.testname() threw = -2146823286
+FAIL dm_5_6	/index.html?5:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
+FAIL dm_5_6	/index.html?5:func_scope: f() = function func_scope_val() {
+FAIL dm_5_6	/index.html?5:builtins_diffs: Object.getPrototypeOf with non-object: exception = -2146823286
+FAIL dm_5_6	/index.html?5:nullDisp: did not expect exception calling valueOf on null
+FAIL dm_5_6	/index.html?5:nullDisp: did not expect exception calling valueOf on nullDisp
+FAIL dm_5_6	/index.html?5:nullDisp: (new Object()) instanceof nullDisp threw 0
+FAIL dm_5_6	/index.html?5:nullDisp: new nullDisp threw -2146823286
+FAIL dm_5_6	/index.html?5:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_5_6	/index.html?5:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_5_6	/index.html?5:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_5_6	/index.html?5:__defineSetter__: Object.__defineSetter__ = 
+FAIL dm_7_7	/index.html?7:builtin_obj: window instance of Object
+FAIL dm_7_7	/index.html?7:builtin_obj: document instance of Object
+FAIL dm_7_7	/index.html?7:builtin_obj: f.apply instance of Function
+FAIL dm_7_7	/index.html?7:builtin_obj: f.call instance of Function
+FAIL dm_7_7	/index.html?7:builtin_obj: arguments in f
+FAIL dm_7_7	/index.html?7:builtin_obj: caller in f
+FAIL dm_7_7	/index.html?7:builtin_obj: length in f
+FAIL dm_7_7	/index.html?7:builtin_obj: [f.toString] e = 0
+FAIL dm_7_7	/index.html?7:builtin_obj: call in f.call
+FAIL dm_7_7	/index.html?7:builtin_obj: apply in f.call
+FAIL dm_7_7	/index.html?7:builtin_obj: call in f.apply
+FAIL dm_7_7	/index.html?7:builtin_obj: apply in f.apply
+FAIL dm_7_7	/index.html?7:builtin_obj: f.apply == f.apply
+FAIL dm_7_7	/index.html?7:builtin_obj: arguments in f.apply
+FAIL dm_7_7	/index.html?7:builtin_obj: length in f.apply
+FAIL dm_7_7	/index.html?7:builtin_obj: call in f.apply
+FAIL dm_7_7	/index.html?7:builtin_obj: apply in f.apply
+FAIL dm_7_7	/index.html?7:builtin_obj: [f.apply.toString] e = 0
+FAIL dm_7_7	/index.html?7:builtin_obj: [f.apply() indirect] e = -2146823286
+FAIL dm_7_7	/index.html?7:builtin_obj: [Array.toString(body)] e = 0
+FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with elem without length] e = -2146823286
+FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with Object without length] e = -2146823286
+FAIL dm_7_7	/index.html?7:builtin_obj: [function.apply with Object with length] e = -2146823286
+FAIL dm_7_7	/index.html?7:JS objs: JSON found in [object Window]
+FAIL dm_7_7	/index.html?7:elem_by_id: document.testname() threw = -2146823286
+FAIL dm_7_7	/index.html?7:navigator: appVersion = 4.0 (compatible; MSIE 7.0; Windows NT 10.0; Win64; x64; Trident/7.0)
+FAIL dm_7_7	/index.html?7:func_scope: f() = function func_scope_val() {
+FAIL dm_7_7	/index.html?7:builtins_diffs: Object.getPrototypeOf with non-object: exception = -2146823286
+FAIL dm_7_7	/index.html?7:nullDisp: did not expect exception calling valueOf on null
+FAIL dm_7_7	/index.html?7:nullDisp: did not expect exception calling valueOf on nullDisp
+FAIL dm_7_7	/index.html?7:nullDisp: (new Object()) instanceof nullDisp threw 0
+FAIL dm_7_7	/index.html?7:nullDisp: new nullDisp threw -2146823286
+FAIL dm_7_7	/index.html?7:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_7_7	/index.html?7:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_7_7	/index.html?7:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_7_7	/index.html?7:__defineSetter__: Object.__defineSetter__ = 
+FAIL dm_8_8	/index.html?8:builtin_obj: window instance of Object
+FAIL dm_8_8	/index.html?8:builtin_obj: document instance of Object
+FAIL dm_8_8	/index.html?8:builtin_obj: f.apply instance of Function
+FAIL dm_8_8	/index.html?8:builtin_obj: f.call instance of Function
+FAIL dm_8_8	/index.html?8:builtin_obj: arguments in f
+FAIL dm_8_8	/index.html?8:builtin_obj: caller in f
+FAIL dm_8_8	/index.html?8:builtin_obj: length in f
+FAIL dm_8_8	/index.html?8:builtin_obj: [f.toString] e = 0
+FAIL dm_8_8	/index.html?8:builtin_obj: call in f.call
+FAIL dm_8_8	/index.html?8:builtin_obj: apply in f.call
+FAIL dm_8_8	/index.html?8:builtin_obj: call in f.apply
+FAIL dm_8_8	/index.html?8:builtin_obj: apply in f.apply
+FAIL dm_8_8	/index.html?8:builtin_obj: f.apply == f.apply
+FAIL dm_8_8	/index.html?8:builtin_obj: arguments in f.apply
+FAIL dm_8_8	/index.html?8:builtin_obj: length in f.apply
+FAIL dm_8_8	/index.html?8:builtin_obj: call in f.apply
+FAIL dm_8_8	/index.html?8:builtin_obj: apply in f.apply
+FAIL dm_8_8	/index.html?8:builtin_obj: [f.apply.toString] e = 0
+FAIL dm_8_8	/index.html?8:builtin_obj: [f.apply() indirect] e = -2146823286
+FAIL dm_8_8	/index.html?8:builtin_obj: [Array.toString(body)] e = 0
+FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with elem without length] e = -2146823286
+FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with Object without length] e = -2146823286
+FAIL dm_8_8	/index.html?8:builtin_obj: [function.apply with Object with length] e = -2146823286
+FAIL dm_8_8	/index.html?8:elem_props: querySelectorAll not found in element.
+FAIL dm_8_8	/index.html?8:elem_by_id: document.testname() threw = -2146823286
+FAIL dm_8_8	/index.html?8:navigator: appVersion = 4.0 (compatible; MSIE 8.0; Windows NT 10.0; Win64; x64; Trident/7.0)
+FAIL dm_8_8	/index.html?8:func_scope: f() = function func_scope_val() {
+FAIL dm_8_8	/index.html?8:builtins_diffs: Object.getPrototypeOf with non-object: exception = -2146823286
+FAIL dm_8_8	/index.html?8:nullDisp: did not expect exception calling valueOf on null
+FAIL dm_8_8	/index.html?8:nullDisp: did not expect exception calling valueOf on nullDisp
+FAIL dm_8_8	/index.html?8:nullDisp: (new Object()) instanceof nullDisp threw 0
+FAIL dm_8_8	/index.html?8:nullDisp: new nullDisp threw -2146823286
+FAIL dm_8_8	/index.html?8:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_8_8	/index.html?8:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_8_8	/index.html?8:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_8_8	/index.html?8:__defineSetter__: Object.__defineSetter__ = 
+FAIL dm_9_9	/index.html?9:builtin_toString: currentStyle toString returned [object Object]
+FAIL dm_9_9	/index.html?9:builtin_toString: currentStyle Object.toString returned [object Object]
+FAIL dm_9_9	/index.html?9:builtin_toString: elements toString returned [object NodeList]
+FAIL dm_9_9	/index.html?9:builtin_toString: elements Object.toString returned [object NodeList]
+FAIL dm_9_9	/index.html?9:builtin_toString: style toString returned 
+FAIL dm_9_9	/index.html?9:builtin_toString: style Object.toString returned [object Map]
+FAIL dm_9_9	/index.html?9:builtin_toString: namespaces toString returned 
+FAIL dm_9_9	/index.html?9:builtin_toString: namespaces Object.toString returned [object Array]
+FAIL dm_9_9	/index.html?9:builtin_toString: eventObject toString returned [object Event]
+FAIL dm_9_9	/index.html?9:builtin_toString: eventObject Object.toString returned [object Event]
+FAIL dm_9_9	/index.html?9:builtin_toString: computedStyle toString returned [object Map]
+FAIL dm_9_9	/index.html?9:builtin_toString: computedStyle Object.toString returned [object Map]
+FAIL dm_9_9	/index.html?9:builtin_obj: [style Enumerator] e = -2147418113
+FAIL dm_9_9	/index.html?9:builtin_obj: isArray(childNodes) returned true
+FAIL dm_9_9	/index.html?9:elem_props: spellcheck found in element.
+FAIL dm_9_9	/index.html?9:elem_props: classList found in element.
+FAIL dm_9_9	/index.html?9:window_props: getSelection not found in window.
+FAIL dm_9_9	/index.html?9:domimpl_props: createDocument not found in DOMImplementation.
+FAIL dm_9_9	/index.html?9:domimpl_props: createDocumentType not found in DOMImplementation.
+FAIL dm_9_9	/index.html?9:elem_by_id: document.testname() threw = -2146823286
+FAIL dm_9_9	/index.html?9:doctype: doctype.name = undefined
+FAIL dm_9_9	/index.html?9:navigator: appVersion = 5.0 (compatible; MSIE 9.0; Windows NT 10.0; Win64; x64; Trident/7.0)
+FAIL dm_9_9	/index.html?9:style attribute: removeAttribute(foobar) returned true
+FAIL dm_9_9	/index.html?9:style attribute: foobar prop after remove = 
+FAIL dm_9_9	/index.html?9:nullDisp: did not expect exception calling valueOf on null
+FAIL dm_9_9	/index.html?9:nullDisp: did not expect exception calling valueOf on nullDisp
+FAIL dm_9_9	/index.html?9:nullDisp: (new Object()) instanceof nullDisp threw 0
+FAIL dm_9_9	/index.html?9:nullDisp: new nullDisp threw -2146823286
+FAIL dm_9_9	/index.html?9:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_9_9	/index.html?9:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_9_9	/index.html?9:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_9_9	/index.html?9:__defineSetter__: Object.__defineSetter__ = 
+FAIL dm_9_9	/index.html?9:indexed hostobj props: Got exception cannot read property 'value' of undefined
+FAIL dm_9_9	/index.html?9:prototypes: unexpected element prototype prototype object [object Node]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected node prototype prototype object [object Object]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected html document prototype object [object Document]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected document prototype prototype object [object Node]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected window prototype object [object Window]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected td element prototype object [object HTMLTableDataCellElement]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected td element prototype prototype object [object HTMLElement]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected event obj prototype object [object Event]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected namespaces prototype object [object Array]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected node map prototype prototype object [object Array]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected elem collection prototype object [object NodeList]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected node list prototype prototype object [object Array]
+FAIL dm_9_9	/index.html?9:prototypes: unexpected fragment prototype prototype object [object Node]
+FAIL dm_9_9	/index.html?9:prototypes: Area element's toString on Anchor element didn't fail
+FAIL dm_9_9	/index.html?9:prototype props: isDefaultNamespace is a prop of Attr.prototype
+FAIL dm_9_9	/index.html?9:prototype props: lookupNamespaceURI is a prop of Attr.prototype
+FAIL dm_9_9	/index.html?9:prototype props: lookupPrefix is a prop of Attr.prototype
+FAIL dm_9_9	/index.html?9:prototype props: namespaceURI is a prop of Attr.prototype
+FAIL dm_9_9	/index.html?9:prototype props: toJSON is a prop of Attr.prototype
+FAIL dm_9_9	/index.html?9:prototype props: toString is a prop of Attr.prototype
+FAIL dm_9_9	/index.html?9:prototype props: after is a prop of CharacterData.prototype
+FAIL dm_9_9	/index.html?9:prototype props: before is a prop of CharacterData.prototype
+FAIL dm_9_9	/index.html?9:prototype props: remove is a prop of CharacterData.prototype
+FAIL dm_9_9	/index.html?9:prototype props: replaceWith is a prop of CharacterData.prototype
+FAIL dm_9_9	/index.html?9:prototype props: toJSON is a prop of CharacterData.prototype
+FAIL dm_9_9	/index.html?9:prototype props: toString is a prop of Comment.prototype
+FAIL dm_9_9	/index.html?9:prototype props: Script not a prop of Document.prototype
+FAIL dm_9_9	/index.html?9:prototype props: adoptNode not a prop of Document.prototype
+FAIL dm_9_9	/index.html?9:prototype props: createProcessingInstruction not a prop of Document.prototype
+FAIL dm_9_9	/index.html?9:prototype props: getSelection not a prop of Document.prototype
+FAIL dm_9_9	/index.html?9:prototype props: toJSON is a prop of DocumentType.prototype
+FAIL dm_9_9	/index.html?9:prototype props: toString is a prop of DocumentType.prototype
+FAIL dm_9_9	/index.html?9:prototype props: entities not a prop of DocumentType.prototype
+FAIL dm_9_9	/index.html?9:prototype props: internalSubset not a prop of DocumentType.prototype
+FAIL dm_9_9	/index.html?9:prototype props: notations not a prop of DocumentType.prototype
+FAIL dm_9_9	/index.html?9:prototype props: getAttributeNodeNS not a prop of Element.prototype
+FAIL dm_9_9	/index.html?9:prototype props: NONE is a prop of Event.prototype
+FAIL dm_9_9	/index.html?9:prototype props: download is a prop of HTMLAnchorElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: mimeType not a prop of HTMLAnchorElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: nameProp not a prop of HTMLAnchorElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: protocolLong not a prop of HTMLAnchorElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: disabled is a prop of HTMLButtonElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: createTextRange not a prop of HTMLButtonElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: applyElement not a prop of HTMLElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: clearAttributes not a prop of HTMLElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: createControlRange not a prop of HTMLElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: getAdjacentText not a prop of HTMLElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: replaceAdjacentText not a prop of HTMLElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: palette not a prop of HTMLEmbedElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: pluginspage not a prop of HTMLEmbedElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: tags not a prop of HTMLFormElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: allow is a prop of HTMLIFrameElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: allowFullscreen is a prop of HTMLIFrameElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: loading is a prop of HTMLIFrameElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: referrerPolicy is a prop of HTMLIFrameElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: srcdoc is a prop of HTMLIFrameElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: __lntImageLoad is a prop of HTMLImageElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: sizes is a prop of HTMLImageElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: srcset is a prop of HTMLImageElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: fileCreatedDate not a prop of HTMLImageElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: fileModifiedDate not a prop of HTMLImageElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: fileUpdatedDate not a prop of HTMLImageElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: href not a prop of HTMLImageElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: mimeType not a prop of HTMLImageElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: nameProp not a prop of HTMLImageElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: protocol not a prop of HTMLImageElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: __lntImageLoad is a prop of HTMLInputElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: autofocus is a prop of HTMLInputElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: disabled is a prop of HTMLInputElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: placeholder is a prop of HTMLInputElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: createTextRange not a prop of HTMLInputElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: select not a prop of HTMLInputElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: setSelectionRange not a prop of HTMLInputElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: __lntLinkLoad is a prop of HTMLLinkElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: disabled is a prop of HTMLLinkElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: styleSheet not a prop of HTMLLinkElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: media is a prop of HTMLMetaElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: BaseHref not a prop of HTMLObjectElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: form not a prop of HTMLObjectElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: namedRecordset not a prop of HTMLObjectElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: async is a prop of HTMLScriptElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: nomodule is a prop of HTMLScriptElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: referrerPolicy is a prop of HTMLScriptElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: disabled is a prop of HTMLSelectElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: disabled is a prop of HTMLStyleElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: innerHTML is a prop of HTMLStyleElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: innerText is a prop of HTMLStyleElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: firstPage not a prop of HTMLTableElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: lastPage not a prop of HTMLTableElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: moveRow not a prop of HTMLTableElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: nextPage not a prop of HTMLTableElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: previousPage not a prop of HTMLTableElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: refresh not a prop of HTMLTableElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: moveRow not a prop of HTMLTableSectionElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: disabled is a prop of HTMLTextAreaElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: placeholder is a prop of HTMLTextAreaElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: createTextRange not a prop of HTMLTextAreaElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: select not a prop of HTMLTextAreaElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: namedRecordset not a prop of HTMLUnknownElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: recordset not a prop of HTMLUnknownElement.prototype
+FAIL dm_9_9	/index.html?9:prototype props: isDefaultNamespace not a prop of Node.prototype
+FAIL dm_9_9	/index.html?9:prototype props: lookupNamespaceURI not a prop of Node.prototype
+FAIL dm_9_9	/index.html?9:prototype props: lookupPrefix not a prop of Node.prototype
+FAIL dm_9_9	/index.html?9:prototype props: toString is a prop of Text.prototype
+FAIL dm_9_9	/index.html?9:constructors: toString is a prop of XMLHttpRequest.create
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: currentStyle toString returned [object Object]
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: currentStyle Object.toString returned [object Object]
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: elements toString returned [object NodeList]
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: elements Object.toString returned [object NodeList]
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: style toString returned 
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: style Object.toString returned [object Map]
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: eventObject toString returned [object Event]
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: eventObject Object.toString returned [object Event]
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: computedStyle toString returned [object Map]
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: computedStyle Object.toString returned [object Map]
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: classList toString returned [object Set]
+FAIL dm_10_10_abc	/index.html?10:builtin_toString: classList Object.toString returned [object Set]
+FAIL dm_10_10_abc	/index.html?10:builtin_obj: [style Enumerator] e = -2147418113
+FAIL dm_10_10_abc	/index.html?10:builtin_obj: isArray(childNodes) returned true
+FAIL dm_10_10_abc	/index.html?10:elem_props: msSetPointerCapture not found in element.
+FAIL dm_10_10_abc	/index.html?10:window_props: getSelection not found in window.
+FAIL dm_10_10_abc	/index.html?10:domimpl_props: createDocument not found in DOMImplementation.
+FAIL dm_10_10_abc	/index.html?10:domimpl_props: createDocumentType not found in DOMImplementation.
+FAIL dm_10_10_abc	/index.html?10:elem_by_id: document.testname() threw = -2146823286
+FAIL dm_10_10_abc	/index.html?10:doctype: doctype.name = undefined
+FAIL dm_10_10_abc	/index.html?10:navigator: appVersion = 5.0 (compatible; MSIE 10.0; Windows NT 10.0; Win64; x64; Trident/7.0)
+FAIL dm_10_10_abc	/index.html?10:style attribute: removeAttribute(foobar) returned true
+FAIL dm_10_10_abc	/index.html?10:style attribute: foobar prop after remove = 
+FAIL dm_10_10_abc	/index.html?10:nullDisp: (new Object()) instanceof nullDisp threw 0
+FAIL dm_10_10_abc	/index.html?10:nullDisp: new nullDisp threw -2146823286
+FAIL dm_10_10_abc	/index.html?10:__defineGetter__: x.__defineGetter__ = 
+FAIL dm_10_10_abc	/index.html?10:__defineGetter__: Object.__defineGetter__ = 
+FAIL dm_10_10_abc	/index.html?10:__defineSetter__: x.__defineSetter__ = 
+FAIL dm_10_10_abc	/index.html?10:__defineSetter__: Object.__defineSetter__ = 
+FAIL dm_10_10_abc	/index.html?10:indexed hostobj props: Got exception cannot read property 'value' of undefined
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected element prototype prototype object [object Node]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected node prototype prototype object [object Object]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected html document prototype object [object Document]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected document prototype prototype object [object Node]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected window prototype object [object Window]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected td element prototype object [object HTMLTableDataCellElement]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected td element prototype prototype object [object HTMLElement]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected event obj prototype object [object Event]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected token list prototype object [object Set]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected node map prototype prototype object [object Array]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected elem collection prototype object [object NodeList]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected node list prototype prototype object [object Array]
+FAIL dm_10_10_abc	/index.html?10:prototypes: unexpected fragment prototype prototype object [object Node]
+FAIL dm_10_10_abc	/index.html?10:prototypes: Area element's toString on Anchor element didn't fail
+FAIL dm_10_10_abc	/index.html?10:prototype props: isDefaultNamespace is a prop of Attr.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: lookupNamespaceURI is a prop of Attr.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: lookupPrefix is a prop of Attr.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: namespaceURI is a prop of Attr.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: toJSON is a prop of Attr.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: toString is a prop of Attr.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: after is a prop of CharacterData.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: before is a prop of CharacterData.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: remove is a prop of CharacterData.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: replaceWith is a prop of CharacterData.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: toJSON is a prop of CharacterData.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: toString is a prop of Comment.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: Script not a prop of Document.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: adoptNode not a prop of Document.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: createProcessingInstruction not a prop of Document.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: getSelection not a prop of Document.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: toJSON is a prop of DocumentType.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: toString is a prop of DocumentType.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: entities not a prop of DocumentType.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: internalSubset not a prop of DocumentType.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: notations not a prop of DocumentType.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: getAttributeNodeNS not a prop of Element.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: msReleasePointerCapture not a prop of Element.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: msSetPointerCapture not a prop of Element.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: NONE is a prop of Event.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: download is a prop of HTMLAnchorElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: mimeType not a prop of HTMLAnchorElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: nameProp not a prop of HTMLAnchorElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: protocolLong not a prop of HTMLAnchorElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: disabled is a prop of HTMLButtonElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: createTextRange not a prop of HTMLButtonElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: validationMessage not a prop of HTMLButtonElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: applyElement not a prop of HTMLElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: clearAttributes not a prop of HTMLElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: createControlRange not a prop of HTMLElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: getAdjacentText not a prop of HTMLElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: replaceAdjacentText not a prop of HTMLElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: palette not a prop of HTMLEmbedElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: pluginspage not a prop of HTMLEmbedElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: tags not a prop of HTMLFormElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: allow is a prop of HTMLIFrameElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: allowFullscreen is a prop of HTMLIFrameElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: loading is a prop of HTMLIFrameElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: referrerPolicy is a prop of HTMLIFrameElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: srcdoc is a prop of HTMLIFrameElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: __lntImageLoad is a prop of HTMLImageElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: sizes is a prop of HTMLImageElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: srcset is a prop of HTMLImageElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: fileCreatedDate not a prop of HTMLImageElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: fileModifiedDate not a prop of HTMLImageElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: fileUpdatedDate not a prop of HTMLImageElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: href not a prop of HTMLImageElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: mimeType not a prop of HTMLImageElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: nameProp not a prop of HTMLImageElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: protocol not a prop of HTMLImageElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: __lntImageLoad is a prop of HTMLInputElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: disabled is a prop of HTMLInputElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: createTextRange not a prop of HTMLInputElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: select not a prop of HTMLInputElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: setSelectionRange not a prop of HTMLInputElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: validationMessage not a prop of HTMLInputElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: __lntLinkLoad is a prop of HTMLLinkElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: disabled is a prop of HTMLLinkElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: styleSheet not a prop of HTMLLinkElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: media is a prop of HTMLMetaElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: BaseHref not a prop of HTMLObjectElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: form not a prop of HTMLObjectElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: namedRecordset not a prop of HTMLObjectElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: validationMessage not a prop of HTMLObjectElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: nomodule is a prop of HTMLScriptElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: referrerPolicy is a prop of HTMLScriptElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: disabled is a prop of HTMLSelectElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: validationMessage not a prop of HTMLSelectElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: disabled is a prop of HTMLStyleElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: innerHTML is a prop of HTMLStyleElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: innerText is a prop of HTMLStyleElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: firstPage not a prop of HTMLTableElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: lastPage not a prop of HTMLTableElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: moveRow not a prop of HTMLTableElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: nextPage not a prop of HTMLTableElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: previousPage not a prop of HTMLTableElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: refresh not a prop of HTMLTableElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: moveRow not a prop of HTMLTableSectionElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: disabled is a prop of HTMLTextAreaElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: createTextRange not a prop of HTMLTextAreaElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: select not a prop of HTMLTextAreaElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: validationMessage not a prop of HTMLTextAreaElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: namedRecordset not a prop of HTMLUnknownElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: recordset not a prop of HTMLUnknownElement.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: isDefaultNamespace not a prop of Node.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: lookupNamespaceURI not a prop of Node.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: lookupPrefix not a prop of Node.prototype
+FAIL dm_10_10_abc	/index.html?10:prototype props: toString is a prop of Text.prototype
+FAIL dm_10_10_abc	/index.html?10:constructors: toString is a prop of XMLHttpRequest.create
+FAIL dm_10_10_abc	/index.html?10:typed arrays: unexpected 
+FAIL dm_10_10_abc	/index.html?10:typed arrays: Got exception not a TypedArray
+FAIL dm_11_11	/index.html?11:builtin_toString: currentStyle toString returned [object Object]
+FAIL dm_11_11	/index.html?11:builtin_toString: currentStyle Object.toString returned [object Object]
+FAIL dm_11_11	/index.html?11:builtin_toString: elements toString returned [object NodeList]
+FAIL dm_11_11	/index.html?11:builtin_toString: elements Object.toString returned [object NodeList]
+FAIL dm_11_11	/index.html?11:builtin_toString: style toString returned 
+FAIL dm_11_11	/index.html?11:builtin_toString: style Object.toString returned [object Map]
+FAIL dm_11_11	/index.html?11:builtin_toString: computedStyle toString returned [object Map]
+FAIL dm_11_11	/index.html?11:builtin_toString: computedStyle Object.toString returned [object Map]
+FAIL dm_11_11	/index.html?11:builtin_toString: classList toString returned [object Set]
+FAIL dm_11_11	/index.html?11:builtin_toString: classList Object.toString returned [object Set]
+FAIL dm_11_11	/index.html?11:builtin_obj: [style Enumerator] e = -2147418113
+FAIL dm_11_11	/index.html?11:builtin_obj: isArray(childNodes) returned true
+FAIL dm_11_11	/index.html?11:elem_props: msSetPointerCapture not found in element.
+FAIL dm_11_11	/index.html?11:frame_props: onreadystatechange found in element.
+FAIL dm_11_11	/index.html?11:frame_props: onreadystatechange found in element.
+FAIL dm_11_11	/index.html?11:window_props: getSelection not found in window.
+FAIL dm_11_11	/index.html?11:domimpl_props: createDocument not found in DOMImplementation.
+FAIL dm_11_11	/index.html?11:domimpl_props: createDocumentType not found in DOMImplementation.
+FAIL dm_11_11	/index.html?11:elem_by_id: document.testname() threw = -2146823286
+FAIL dm_11_11	/index.html?11:doctype: doctype.name = undefined
+FAIL dm_11_11	/index.html?11:navigator: appVersion = 5.0 (Windows NT 10.0; Win64; x64)
+FAIL dm_11_11	/index.html?11:set_obj: calling constructor as method threw 0
+FAIL dm_11_11	/index.html?11:set_obj: Set.prototype.add(object) threw -2146823281
+FAIL dm_11_11	/index.html?11:set_obj: Set.prototype.clear(object) threw -2146823281
+FAIL dm_11_11	/index.html?11:set_obj: Set.prototype.delete(object) threw -2146823281
+FAIL dm_11_11	/index.html?11:set_obj: Set.prototype.forEach(object) threw -2146823281
+FAIL dm_11_11	/index.html?11:set_obj: Set.prototype.has(object) threw -2146823281
+FAIL dm_11_11	/index.html?11:map_obj: calling constructor as method threw 0
+FAIL dm_11_11	/index.html?11:map_obj: e.number = -2146823281
+FAIL dm_11_11	/index.html?11:weakmap_obj: calling constructor as method threw 0
+FAIL dm_11_11	/index.html?11:weakmap_obj: set('test') threw 0
+FAIL dm_11_11	/index.html?11:weakmap_obj: set(host_obj) did not throw
+FAIL dm_11_11	/index.html?11:weakmap_obj: Got exception not a function
+FAIL dm_11_11	/index.html?11:event attr: elem.onclick = null
+FAIL dm_11_11	/index.html?11:event attr: unexpected rec = 
+FAIL dm_11_11	/index.html?11:event attr: unexpected rec = 
+FAIL dm_11_11	/index.html?11:style attribute: removeAttribute(foobar) returned true
+FAIL dm_11_11	/index.html?11:style attribute: foobar prop after remove = 
+FAIL dm_11_11	/index.html?11:nullDisp: (new Object()) instanceof nullDisp threw 0
+FAIL dm_11_11	/index.html?11:nullDisp: new nullDisp threw -2146823286
+FAIL dm_11_11	/index.html?11:MutationObserver: MutationObserver without new threw exception 0
+FAIL dm_11_11	/index.html?11:MutationObserver: MutationObserver without new threw exception 0
+FAIL dm_11_11	/index.html?11:MutationObserver: MutationObserver with no args should fail
+FAIL dm_11_11	/index.html?11:MutationObserver: MutationObserver with non-function arg should fail
+FAIL dm_11_11	/index.html?11:indexed hostobj props: Got exception cannot read property 'value' of undefined
+FAIL dm_11_11	/index.html?11:prototypes: unexpected element prototype prototype object [object Node]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected node prototype prototype object [object Object]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected html document prototype object [object HTMLDocument]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected document prototype prototype object [object Node]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected window prototype object [object Window]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected td element prototype object [object HTMLTableDataCellElement]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected td element prototype prototype object [object HTMLElement]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected token list prototype object [object Set]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected node map prototype prototype object [object Array]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected elem collection prototype object [object NodeList]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected node list prototype prototype object [object Array]
+FAIL dm_11_11	/index.html?11:prototypes: unexpected fragment prototype prototype object [object Node]
+FAIL dm_11_11	/index.html?11:prototypes: Area element's toString on Anchor element didn't fail
+FAIL dm_11_11	/index.html?11:prototype props: isDefaultNamespace is a prop of Attr.prototype
+FAIL dm_11_11	/index.html?11:prototype props: lookupNamespaceURI is a prop of Attr.prototype
+FAIL dm_11_11	/index.html?11:prototype props: lookupPrefix is a prop of Attr.prototype
+FAIL dm_11_11	/index.html?11:prototype props: namespaceURI is a prop of Attr.prototype
+FAIL dm_11_11	/index.html?11:prototype props: toJSON is a prop of Attr.prototype
+FAIL dm_11_11	/index.html?11:prototype props: toString is a prop of Attr.prototype
+FAIL dm_11_11	/index.html?11:prototype props: after is a prop of CharacterData.prototype
+FAIL dm_11_11	/index.html?11:prototype props: before is a prop of CharacterData.prototype
+FAIL dm_11_11	/index.html?11:prototype props: remove is a prop of CharacterData.prototype
+FAIL dm_11_11	/index.html?11:prototype props: replaceWith is a prop of CharacterData.prototype
+FAIL dm_11_11	/index.html?11:prototype props: toJSON is a prop of CharacterData.prototype
+FAIL dm_11_11	/index.html?11:prototype props: toString is a prop of Comment.prototype
+FAIL dm_11_11	/index.html?11:prototype props: getRandomValues not a prop of Crypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: subtle not a prop of Crypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: Script not a prop of Document.prototype
+FAIL dm_11_11	/index.html?11:prototype props: adoptNode not a prop of Document.prototype
+FAIL dm_11_11	/index.html?11:prototype props: createProcessingInstruction not a prop of Document.prototype
+FAIL dm_11_11	/index.html?11:prototype props: getSelection not a prop of Document.prototype
+FAIL dm_11_11	/index.html?11:prototype props: toJSON is a prop of DocumentType.prototype
+FAIL dm_11_11	/index.html?11:prototype props: toString is a prop of DocumentType.prototype
+FAIL dm_11_11	/index.html?11:prototype props: entities not a prop of DocumentType.prototype
+FAIL dm_11_11	/index.html?11:prototype props: internalSubset not a prop of DocumentType.prototype
+FAIL dm_11_11	/index.html?11:prototype props: notations not a prop of DocumentType.prototype
+FAIL dm_11_11	/index.html?11:prototype props: getAttributeNodeNS not a prop of Element.prototype
+FAIL dm_11_11	/index.html?11:prototype props: msReleasePointerCapture not a prop of Element.prototype
+FAIL dm_11_11	/index.html?11:prototype props: msSetPointerCapture not a prop of Element.prototype
+FAIL dm_11_11	/index.html?11:prototype props: NONE is a prop of Event.prototype
+FAIL dm_11_11	/index.html?11:prototype props: download is a prop of HTMLAnchorElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: mimeType not a prop of HTMLAnchorElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: nameProp not a prop of HTMLAnchorElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: protocolLong not a prop of HTMLAnchorElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: disabled is a prop of HTMLButtonElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: createTextRange not a prop of HTMLButtonElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: validationMessage not a prop of HTMLButtonElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: __lntColorElements is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: alinkColor is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: all is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: bgColor is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: body is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: createElement is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: fgColor is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: head is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: linkColor is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: styleSheets is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: title is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: vlinkColor is a prop of HTMLDocument.prototype
+FAIL dm_11_11	/index.html?11:prototype props: applyElement not a prop of HTMLElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: clearAttributes not a prop of HTMLElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: createControlRange not a prop of HTMLElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: getAdjacentText not a prop of HTMLElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: replaceAdjacentText not a prop of HTMLElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: palette not a prop of HTMLEmbedElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: pluginspage not a prop of HTMLEmbedElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: tags not a prop of HTMLFormElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: allow is a prop of HTMLIFrameElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: allowFullscreen is a prop of HTMLIFrameElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: loading is a prop of HTMLIFrameElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: referrerPolicy is a prop of HTMLIFrameElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: srcdoc is a prop of HTMLIFrameElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: __lntImageLoad is a prop of HTMLImageElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: sizes is a prop of HTMLImageElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: srcset is a prop of HTMLImageElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: fileCreatedDate not a prop of HTMLImageElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: fileModifiedDate not a prop of HTMLImageElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: fileUpdatedDate not a prop of HTMLImageElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: href not a prop of HTMLImageElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: mimeType not a prop of HTMLImageElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: nameProp not a prop of HTMLImageElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: protocol not a prop of HTMLImageElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: __lntImageLoad is a prop of HTMLInputElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: disabled is a prop of HTMLInputElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: createTextRange not a prop of HTMLInputElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: select not a prop of HTMLInputElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: setSelectionRange not a prop of HTMLInputElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: validationMessage not a prop of HTMLInputElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: __lntLinkLoad is a prop of HTMLLinkElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: disabled is a prop of HTMLLinkElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: media is a prop of HTMLMetaElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: BaseHref not a prop of HTMLObjectElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: form not a prop of HTMLObjectElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: namedRecordset not a prop of HTMLObjectElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: validationMessage not a prop of HTMLObjectElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: nomodule is a prop of HTMLScriptElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: referrerPolicy is a prop of HTMLScriptElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: disabled is a prop of HTMLSelectElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: validationMessage not a prop of HTMLSelectElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: disabled is a prop of HTMLStyleElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: innerHTML is a prop of HTMLStyleElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: innerText is a prop of HTMLStyleElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: moveRow not a prop of HTMLTableElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: moveRow not a prop of HTMLTableSectionElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: disabled is a prop of HTMLTextAreaElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: createTextRange not a prop of HTMLTextAreaElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: select not a prop of HTMLTextAreaElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: validationMessage not a prop of HTMLTextAreaElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: namedRecordset not a prop of HTMLUnknownElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: recordset not a prop of HTMLUnknownElement.prototype
+FAIL dm_11_11	/index.html?11:prototype props: isDefaultNamespace not a prop of Node.prototype
+FAIL dm_11_11	/index.html?11:prototype props: lookupNamespaceURI not a prop of Node.prototype
+FAIL dm_11_11	/index.html?11:prototype props: lookupPrefix not a prop of Node.prototype
+FAIL dm_11_11	/index.html?11:prototype props: decrypt not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: deriveKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: digest not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: encrypt not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: exportKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: generateKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: importKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: sign not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: unwrapKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: verify not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: wrapKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_11	/index.html?11:prototype props: toString is a prop of Text.prototype
+FAIL dm_11_11	/index.html?11:prototype props: toString is a prop of XMLDocument.prototype
+FAIL dm_11_11	/index.html?11:constructors: toString is a prop of XMLHttpRequest.create
+FAIL dm_11_11	/index.html?11:typed arrays: unexpected 
+FAIL dm_11_11	/index.html?11:typed arrays: Got exception not a TypedArray
+FAIL dm_11_edge_123	/index.html?11:builtin_toString: currentStyle toString returned [object Object]
+FAIL dm_11_edge_123	/index.html?11:builtin_toString: currentStyle Object.toString returned [object Object]
+FAIL dm_11_edge_123	/index.html?11:builtin_toString: elements toString returned [object NodeList]
+FAIL dm_11_edge_123	/index.html?11:builtin_toString: elements Object.toString returned [object NodeList]
+FAIL dm_11_edge_123	/index.html?11:builtin_toString: style toString returned 
+FAIL dm_11_edge_123	/index.html?11:builtin_toString: style Object.toString returned [object Map]
+FAIL dm_11_edge_123	/index.html?11:builtin_toString: computedStyle toString returned [object Map]
+FAIL dm_11_edge_123	/index.html?11:builtin_toString: computedStyle Object.toString returned [object Map]
+FAIL dm_11_edge_123	/index.html?11:builtin_toString: classList toString returned [object Set]
+FAIL dm_11_edge_123	/index.html?11:builtin_toString: classList Object.toString returned [object Set]
+FAIL dm_11_edge_123	/index.html?11:builtin_obj: [style Enumerator] e = -2147418113
+FAIL dm_11_edge_123	/index.html?11:builtin_obj: isArray(childNodes) returned true
+FAIL dm_11_edge_123	/index.html?11:elem_props: msSetPointerCapture not found in element.
+FAIL dm_11_edge_123	/index.html?11:frame_props: onreadystatechange found in element.
+FAIL dm_11_edge_123	/index.html?11:frame_props: onreadystatechange found in element.
+FAIL dm_11_edge_123	/index.html?11:window_props: getSelection not found in window.
+FAIL dm_11_edge_123	/index.html?11:domimpl_props: createDocument not found in DOMImplementation.
+FAIL dm_11_edge_123	/index.html?11:domimpl_props: createDocumentType not found in DOMImplementation.
+FAIL dm_11_edge_123	/index.html?11:elem_by_id: document.testname() threw = -2146823286
+FAIL dm_11_edge_123	/index.html?11:doctype: doctype.name = undefined
+FAIL dm_11_edge_123	/index.html?11:navigator: appVersion = 5.0 (Windows NT 10.0; Win64; x64)
+FAIL dm_11_edge_123	/index.html?11:set_obj: calling constructor as method threw 0
+FAIL dm_11_edge_123	/index.html?11:set_obj: Set.prototype.add(object) threw -2146823281
+FAIL dm_11_edge_123	/index.html?11:set_obj: Set.prototype.clear(object) threw -2146823281
+FAIL dm_11_edge_123	/index.html?11:set_obj: Set.prototype.delete(object) threw -2146823281
+FAIL dm_11_edge_123	/index.html?11:set_obj: Set.prototype.forEach(object) threw -2146823281
+FAIL dm_11_edge_123	/index.html?11:set_obj: Set.prototype.has(object) threw -2146823281
+FAIL dm_11_edge_123	/index.html?11:map_obj: calling constructor as method threw 0
+FAIL dm_11_edge_123	/index.html?11:map_obj: e.number = -2146823281
+FAIL dm_11_edge_123	/index.html?11:weakmap_obj: calling constructor as method threw 0
+FAIL dm_11_edge_123	/index.html?11:weakmap_obj: set('test') threw 0
+FAIL dm_11_edge_123	/index.html?11:weakmap_obj: set(host_obj) did not throw
+FAIL dm_11_edge_123	/index.html?11:weakmap_obj: Got exception not a function
+FAIL dm_11_edge_123	/index.html?11:event attr: elem.onclick = null
+FAIL dm_11_edge_123	/index.html?11:event attr: unexpected rec = 
+FAIL dm_11_edge_123	/index.html?11:event attr: unexpected rec = 
+FAIL dm_11_edge_123	/index.html?11:style attribute: removeAttribute(foobar) returned true
+FAIL dm_11_edge_123	/index.html?11:style attribute: foobar prop after remove = 
+FAIL dm_11_edge_123	/index.html?11:nullDisp: (new Object()) instanceof nullDisp threw 0
+FAIL dm_11_edge_123	/index.html?11:nullDisp: new nullDisp threw -2146823286
+FAIL dm_11_edge_123	/index.html?11:MutationObserver: MutationObserver without new threw exception 0
+FAIL dm_11_edge_123	/index.html?11:MutationObserver: MutationObserver without new threw exception 0
+FAIL dm_11_edge_123	/index.html?11:MutationObserver: MutationObserver with no args should fail
+FAIL dm_11_edge_123	/index.html?11:MutationObserver: MutationObserver with non-function arg should fail
+FAIL dm_11_edge_123	/index.html?11:indexed hostobj props: Got exception cannot read property 'value' of undefined
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected element prototype prototype object [object Node]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected node prototype prototype object [object Object]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected html document prototype object [object HTMLDocument]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected document prototype prototype object [object Node]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected window prototype object [object Window]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected td element prototype object [object HTMLTableDataCellElement]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected td element prototype prototype object [object HTMLElement]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected token list prototype object [object Set]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected node map prototype prototype object [object Array]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected elem collection prototype object [object NodeList]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected node list prototype prototype object [object Array]
+FAIL dm_11_edge_123	/index.html?11:prototypes: unexpected fragment prototype prototype object [object Node]
+FAIL dm_11_edge_123	/index.html?11:prototypes: Area element's toString on Anchor element didn't fail
+FAIL dm_11_edge_123	/index.html?11:prototype props: isDefaultNamespace is a prop of Attr.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: lookupNamespaceURI is a prop of Attr.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: lookupPrefix is a prop of Attr.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: namespaceURI is a prop of Attr.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: toJSON is a prop of Attr.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: toString is a prop of Attr.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: after is a prop of CharacterData.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: before is a prop of CharacterData.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: remove is a prop of CharacterData.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: replaceWith is a prop of CharacterData.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: toJSON is a prop of CharacterData.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: toString is a prop of Comment.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: getRandomValues not a prop of Crypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: subtle not a prop of Crypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: Script not a prop of Document.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: adoptNode not a prop of Document.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: createProcessingInstruction not a prop of Document.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: getSelection not a prop of Document.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: toJSON is a prop of DocumentType.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: toString is a prop of DocumentType.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: entities not a prop of DocumentType.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: internalSubset not a prop of DocumentType.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: notations not a prop of DocumentType.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: getAttributeNodeNS not a prop of Element.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: msReleasePointerCapture not a prop of Element.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: msSetPointerCapture not a prop of Element.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: NONE is a prop of Event.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: download is a prop of HTMLAnchorElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: mimeType not a prop of HTMLAnchorElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: nameProp not a prop of HTMLAnchorElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: protocolLong not a prop of HTMLAnchorElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: disabled is a prop of HTMLButtonElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: createTextRange not a prop of HTMLButtonElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: validationMessage not a prop of HTMLButtonElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: __lntColorElements is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: alinkColor is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: all is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: bgColor is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: body is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: createElement is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: fgColor is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: head is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: linkColor is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: styleSheets is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: title is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: vlinkColor is a prop of HTMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: applyElement not a prop of HTMLElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: clearAttributes not a prop of HTMLElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: createControlRange not a prop of HTMLElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: getAdjacentText not a prop of HTMLElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: replaceAdjacentText not a prop of HTMLElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: palette not a prop of HTMLEmbedElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: pluginspage not a prop of HTMLEmbedElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: tags not a prop of HTMLFormElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: allow is a prop of HTMLIFrameElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: allowFullscreen is a prop of HTMLIFrameElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: loading is a prop of HTMLIFrameElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: referrerPolicy is a prop of HTMLIFrameElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: srcdoc is a prop of HTMLIFrameElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: __lntImageLoad is a prop of HTMLImageElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: sizes is a prop of HTMLImageElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: srcset is a prop of HTMLImageElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: fileCreatedDate not a prop of HTMLImageElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: fileModifiedDate not a prop of HTMLImageElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: fileUpdatedDate not a prop of HTMLImageElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: href not a prop of HTMLImageElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: mimeType not a prop of HTMLImageElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: nameProp not a prop of HTMLImageElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: protocol not a prop of HTMLImageElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: __lntImageLoad is a prop of HTMLInputElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: disabled is a prop of HTMLInputElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: createTextRange not a prop of HTMLInputElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: select not a prop of HTMLInputElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: setSelectionRange not a prop of HTMLInputElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: validationMessage not a prop of HTMLInputElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: __lntLinkLoad is a prop of HTMLLinkElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: disabled is a prop of HTMLLinkElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: media is a prop of HTMLMetaElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: BaseHref not a prop of HTMLObjectElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: form not a prop of HTMLObjectElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: namedRecordset not a prop of HTMLObjectElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: validationMessage not a prop of HTMLObjectElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: nomodule is a prop of HTMLScriptElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: referrerPolicy is a prop of HTMLScriptElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: disabled is a prop of HTMLSelectElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: validationMessage not a prop of HTMLSelectElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: disabled is a prop of HTMLStyleElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: innerHTML is a prop of HTMLStyleElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: innerText is a prop of HTMLStyleElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: moveRow not a prop of HTMLTableElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: moveRow not a prop of HTMLTableSectionElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: disabled is a prop of HTMLTextAreaElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: createTextRange not a prop of HTMLTextAreaElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: select not a prop of HTMLTextAreaElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: validationMessage not a prop of HTMLTextAreaElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: namedRecordset not a prop of HTMLUnknownElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: recordset not a prop of HTMLUnknownElement.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: isDefaultNamespace not a prop of Node.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: lookupNamespaceURI not a prop of Node.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: lookupPrefix not a prop of Node.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: decrypt not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: deriveKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: digest not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: encrypt not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: exportKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: generateKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: importKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: sign not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: unwrapKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: verify not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: wrapKey not a prop of SubtleCrypto.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: toString is a prop of Text.prototype
+FAIL dm_11_edge_123	/index.html?11:prototype props: toString is a prop of XMLDocument.prototype
+FAIL dm_11_edge_123	/index.html?11:constructors: toString is a prop of XMLHttpRequest.create
+FAIL dm_11_edge_123	/index.html?11:typed arrays: unexpected 
+FAIL dm_11_edge_123	/index.html?11:typed arrays: Got exception not a TypedArray
+FAIL es5_11	/index.html:script vars: Got exception not a function
+FAIL es5_11	/index.html:Array toLocaleString: toLocaleString returned aBc,undefined undefined undefined,aBc
+FAIL es5_11	/index.html:Array toLocaleString: [3].toLocaleString returned aBc
+FAIL es5_11	/index.html:Array toLocaleString: toLocaleString on array-like object returned foo,bar
+FAIL es5_11	/index.html:Array toLocaleString: toLocaleString on 'ab' returned a,b
+FAIL es5_11	/index.html:Number toLocaleString: called on string threw 2148144009
+FAIL es5_11	/index.html:Number toLocaleString: called on undefined threw 2148144009
+FAIL es5_11	/index.html:Number toLocaleString: called on nullDisp threw 2148144009
+FAIL es5_11	/index.html:getOwnPropertyDescriptor: desc.configurable = true expected false
+FAIL es5_11	/index.html:getOwnPropertyDescriptor: Got exception invalid 'in' operand
+FAIL es5_11	/index.html:getPrototypeOf: Object.getPrototypeOf(non-JS obj) = [object Object]
+FAIL es5_11	/index.html:RegExp: expected exception with /(?<a>b)/ regex
+FAIL es5_11	/index.html:ArrayBuffers & Views: value is not in desc
+FAIL es5_11	/index.html:ArrayBuffers & Views: Got exception ArrayBuffer object expected
+FAIL es5_11	/index.html:host this: Got exception cannot read property 'func' of undefined
+FAIL es5_11	/index.html:functions scope: f != f1
+FAIL es5_11	/index.html:functions scope: f != a[2]
+FAIL es5_11	/index.html:functions scope: f != f3
+FAIL es5_11	/index.html:input validation: input number (1-4) with value 0: valid
+FAIL es5_11	/index.html:input validation: input number (1-4) with value 0 did not fire invalid event
+FAIL es5_11	/index.html:input validation: input number (1-4) with value 5: valid
+FAIL es5_11	/index.html:input validation: input number (1-4) with value 5 did not fire invalid event
+FAIL es5_11	/index.html:perf toJSON: Got exception Invalid calling object
+FAIL es5_11	/index.html:console: Got exception not a function
+FAIL es5_11	/index.html:matchMedia: 42 media = 42
+FAIL es5_11	/index.html:matchMedia: (max-width: 1000px) does not match
+FAIL es5_11	/index.html:matchMedia: addEventListener in MediaQueryList
+FAIL es5_11	/index.html:matchMedia: removeEventListener in MediaQueryList
+FAIL es5_11	/index.html:matchMedia: Got exception not a function
+FAIL es5_11	/index.html:initProgressEvent: Got exception Invalid calling object
+FAIL es5_11	/index.html:screen: o.hasOwnProperty("width") = true
+FAIL es5_11	/index.html:screen: Screen.prototype.hasOwnProperty("width") = false
+FAIL es5_11	/index.html:screen: Got exception invalid 'in' operand
+FAIL es5_11	/index.html:DOMParser: Got exception class constructors must be invoked with 'new'
+FAIL es5_11	/index.html:builtin_func: f has own length property
+FAIL es5_11	/index.html:builtin_func: f.call(o, "test", 1) = true
+FAIL es5_11	/index.html:builtin_func: f = hasFeature() { return true; }
+FAIL es5_11	/index.html:script_global: created doc.implementation is not an instance of Object
+FAIL es5_11	/index.html:script_global: created doc.implementation is not an instance of DOMImplementation

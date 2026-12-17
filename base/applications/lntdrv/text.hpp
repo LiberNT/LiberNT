@@ -28,6 +28,7 @@ const DWORD ERROR_LNTDRV_OTHER_ARCH = 0x20000008;
 const DWORD ERROR_LNTDRV_OTHER_WINDOWS = 0x20000009;
 const DWORD ERROR_LNTDRV_CATALOG_THROTTLED = 0x2000000A;
 const DWORD ERROR_LNTDRV_PROTECTED_FILE = 0x2000000B;
+const DWORD ERROR_LNTDRV_DRIVERLESS_FUNCTION = 0x2000000C;
 
 std::wstring LoadText(UINT id);
 std::wstring FormatText(UINT id, const std::wstring &first);
@@ -40,6 +41,9 @@ std::wstring ClockText(DWORD seconds);
 std::wstring SpeedNumber(ULONGLONG bytesPerSecond, bool &megabytes);
 std::wstring SpeedText(ULONGLONG bytesPerSecond);
 std::wstring ErrorText(DWORD error);
+std::wstring CodeText(DWORD error);
+std::wstring HexText(DWORD value);
+void Trace(const std::wstring &line);
 bool IsOfflineError(DWORD error);
 bool StopsCatalogScan(DWORD error);
 bool InstallAllStopped(DWORD scanError, size_t failed, int &exitCode);

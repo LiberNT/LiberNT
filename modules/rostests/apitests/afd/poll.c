@@ -136,7 +136,7 @@ START_TEST(poll)
     Status = StartPoll(Helper, Event, &IoStatus, &Poll, Base, AFD_EVENT_RECEIVE | AFD_EVENT_SEND, MAXLONGLONG);
     Status = FinishPoll(Event, Status, &IoStatus, 5000);
     ok(Status == STATUS_SUCCESS, "writable poll returned 0x%lx\n", Status);
-    ok(IoStatus.Information == sizeof(Poll), "writable poll information %lu\n", (ULONG)IoStatus.Information);
+    ok(IoStatus.Information == FIELD_OFFSET(TEST_POLL_INFO, Handles[1]), "writable poll information %lu\n", (ULONG)IoStatus.Information);
     ok(Poll.NumberOfHandles == 1, "writable poll reported %lu handles\n", Poll.NumberOfHandles);
     ok(Poll.Handles[0].Handle == Base, "writable poll handle %p, expected %p\n", Poll.Handles[0].Handle, Base);
     ok(Poll.Handles[0].Events == AFD_EVENT_SEND, "writable poll events 0x%lx\n", Poll.Handles[0].Events);

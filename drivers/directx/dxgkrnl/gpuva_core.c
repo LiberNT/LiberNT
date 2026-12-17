@@ -208,6 +208,40 @@ DxgkGpuVaCoreNextMapPiece(
 
 /* --- page-table geometry --------------------------------------------- */
 
+/*
+ * DxgkGpuVaCoreResizableRootIndexBits
+ *
+ * WDDM 2.0 allows a 2-level MMU to declare a resizable root page table
+ * whose initial PageTableIndexBitCount (and initial size) is smaller than
+ * full VA coverage, including 0.  Resolve the full root index width needed
+ * to cover the declared VA width above the 4 KB page offset and leaf level.
+ */
+BOOLEAN
+DxgkGpuVaCoreResizableRootIndexBits(
+    _In_ ULONG LevelCount,
+    _In_ ULONG VirtualAddressBitCount,
+    _In_ ULONG LeafIndexBitCount,
+    _In_ ULONG DeclaredRootIndexBitCount,
+    _Out_ PULONG FullRootIndexBitCount)
+{
+    ULONG Remaining;
+
+    ASSERT(FullRootIndexBitCount != NULL);
+    *FullRootIndexBitCount = 0;
+
+    if (LevelCount != 2 || LeafIndexBitCount == 0 || LeafIndexBitCount >= 32)
+        return FALSE;
+    if (VirtualAddressBitCount <= DXGK_GPUVA_CORE_PAGE_SHIFT + LeafIndexBitCount)
+        return FALSE;
+
+    Remaining = VirtualAddressBitCount - (DXGK_GPUVA_CORE_PAGE_SHIFT + LeafIndexBitCount);
+    if (Remaining == 0 || Remaining >= 32 || DeclaredRootIndexBitCount > Remaining)
+        return FALSE;
+
+    *FullRootIndexBitCount = Remaining;
+    return TRUE;
+}
+
 NTSTATUS
 DxgkGpuVaCoreValidateGeometry(
     _In_ const DXGK_GPUVA_GEOMETRY *Geometry)
