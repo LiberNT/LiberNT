@@ -53,3 +53,28 @@ if(BUILDSYS_ARM_CLANG AND BUILDSYS_LLD_LINK)
     target_include_directories(buildsys_kbdlayout_arm_thumb_bit PRIVATE ${HOSTWDK_DIR}/include)
     add_test(NAME buildsys.kbdlayout_arm_thumb_bit COMMAND buildsys_kbdlayout_arm_thumb_bit ${KBDLAYOUT_DIR}/kbdtest.dll)
 endif()
+
+find_program(BUILDSYS_LD NAMES ld.lld ld.lld-mp-21 ld.lld-mp-19)
+find_program(BUILDSYS_ARM_QEMU NAMES qemu-system-arm)
+if(BUILDSYS_ARM_CLANG AND BUILDSYS_LD AND BUILDSYS_ARM_QEMU)
+    set(STACK_PROBE_DIR ${CMAKE_CURRENT_BINARY_DIR}/arm-stack-probe)
+    set(STACK_PROBE_TARGET --target=armv7a-none-eabi -mfloat-abi=softfp -march=armv7-a -mfpu=vfpv3)
+    add_custom_command(OUTPUT ${STACK_PROBE_DIR}/image.elf
+        COMMAND ${BUILDSYS_ARM_CLANG} ${STACK_PROBE_TARGET} -x assembler-with-cpp
+                -c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/crt/except/arm/chkstk_asm.s -o ${STACK_PROBE_DIR}/probe.o
+        COMMAND ${BUILDSYS_ARM_CLANG} ${STACK_PROBE_TARGET} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe_harness.S
+                -o ${STACK_PROBE_DIR}/harness_asm.o
+        COMMAND ${BUILDSYS_ARM_CLANG} ${STACK_PROBE_TARGET} -O1 -mthumb -ffreestanding -fno-builtin
+                -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe_harness.c -o ${STACK_PROBE_DIR}/harness.o
+        COMMAND ${BUILDSYS_LD} -T ${CMAKE_CURRENT_SOURCE_DIR}/../ke/arm_harness.ld -o ${STACK_PROBE_DIR}/image.elf
+                ${STACK_PROBE_DIR}/probe.o ${STACK_PROBE_DIR}/harness_asm.o ${STACK_PROBE_DIR}/harness.o
+        DEPENDS ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/crt/except/arm/chkstk_asm.s
+                ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe_harness.S ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe_harness.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/../ke/arm_harness.ld
+        VERBATIM)
+    add_custom_target(buildsys_arm_stack_probe_image ALL DEPENDS ${STACK_PROBE_DIR}/image.elf)
+    add_test(NAME buildsys.arm_stack_probe
+        COMMAND ${CMAKE_COMMAND} -DCLANG_CMAKE=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/clang.cmake -DWORK=${STACK_PROBE_DIR}
+                -DQEMU=${BUILDSYS_ARM_QEMU} -DIMAGE=${STACK_PROBE_DIR}/image.elf -P ${CMAKE_CURRENT_SOURCE_DIR}/arm_stack_probe.cmake)
+    set_tests_properties(buildsys.arm_stack_probe PROPERTIES TIMEOUT 60)
+endif()
