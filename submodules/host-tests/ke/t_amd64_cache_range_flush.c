@@ -8,6 +8,7 @@
 #include "ntos/ke/amd64/cpu.c"
 #include <hostrt.h>
 #include <sys/mman.h>
+#include <stdio.h>
 
 /* Each flushed line is a page of its own that starts inaccessible: the unordered flush, which runs as the processor's
    own instruction, faults on it once and shows which line it flushed */
@@ -16,7 +17,8 @@
 static ULONG MaxLeaf, Leaf1Edx, Leaf7Ebx;
 static ULONG Ordered, Unordered, Wbinvd, Fences, FencesAfterLast;
 static ULONG_PTR FirstLine, LastLine;
-static PUCHAR Pages;
+static PUCHAR Pages, Probe;
+static BOOLEAN FlushFaults;
 
 VOID __cpuidex(int CpuInfo[4], int Function, int SubFunction)
 {
@@ -68,6 +70,15 @@ static BOOLEAN UnorderedFlush(PVOID Address)
     return mprotect(Page, PAGE_SIZE, PROT_READ | PROT_WRITE) == 0;
 }
 
+/* Emulated x86 such as Rosetta runs cache flushes without the read access check, so they never fault there */
+static BOOLEAN ProbeFlush(PVOID Address)
+{
+    if (((ULONG_PTR)Address & ~((ULONG_PTR)PAGE_SIZE - 1)) != (ULONG_PTR)Probe)
+        return FALSE;
+    FlushFaults = TRUE;
+    return mprotect(Probe, PAGE_SIZE, PROT_READ | PROT_WRITE) == 0;
+}
+
 static VOID Run(ULONG Max, ULONG Edx, ULONG Ebx)
 {
     HOST_CHECK(mprotect(Pages, LINES * PAGE_SIZE, PROT_NONE) == 0);
@@ -82,13 +93,26 @@ int main(void)
 {
     Pages = mmap(NULL, LINES * PAGE_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     HOST_CHECK(Pages != MAP_FAILED);
+    Probe = mmap(NULL, PAGE_SIZE, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    HOST_CHECK(Probe != MAP_FAILED);
+    HostFaultHook = ProbeFlush;
+    KiFlushCacheLineUnordered(Probe);
     KeLargestCacheLine = PAGE_SIZE;
     HostFaultHook = UnorderedFlush;
 
     Run(0x20, 1u << 19, 1u << 23);
-    HOST_CHECK_MSG(Unordered == LINES && Ordered == 0, "a processor with the unordered flush flushes every line with it: %u unordered, %u ordered", Unordered, Ordered);
-    HOST_CHECK_MSG(FirstLine == (ULONG_PTR)Pages && LastLine == (ULONG_PTR)Pages + (LINES - 1) * PAGE_SIZE, "the flush covers the lines the range touches");
-    HOST_CHECK_MSG(FencesAfterLast == 1, "the unordered flushes are fenced before returning");
+    HOST_CHECK_MSG(Ordered == 0 && Wbinvd == 0, "a processor with the unordered flush used %u ordered flushes and %u write-backs", Ordered, Wbinvd);
+    HOST_CHECK_MSG(Fences == 2, "the unordered flushes are fenced on both sides: %u fences", Fences);
+    if (FlushFaults)
+    {
+        HOST_CHECK_MSG(Unordered == LINES, "a processor with the unordered flush flushes every line with it: %u unordered", Unordered);
+        HOST_CHECK_MSG(FirstLine == (ULONG_PTR)Pages && LastLine == (ULONG_PTR)Pages + (LINES - 1) * PAGE_SIZE, "the flush covers the lines the range touches");
+        HOST_CHECK_MSG(FencesAfterLast == 1, "the unordered flushes are fenced before returning");
+    }
+    else
+    {
+        printf("note: this host runs cache flushes without a page fault, so the lines flushed cannot be seen\n");
+    }
 
     Run(0x20, 1u << 19, 0);
     HOST_CHECK_MSG(Ordered == LINES && Unordered == 0, "without the unordered flush every line is flushed in order");
