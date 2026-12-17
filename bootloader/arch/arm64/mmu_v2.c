@@ -1,7 +1,7 @@
 /*
- * PROJECT:     FreeLoader
+ * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     ARM64 MMU and memory management for ReactOS
+ * PURPOSE:     ARM64 MMU and memory management for LiberNT
  * COPYRIGHT:   Copyright 2025 Ahmed Arif (arif.ing@outlook.com)
  */
 
@@ -251,7 +251,7 @@ extern UINT8 arm64_exception_vectors[];
 #define SCTLR_EL1_I             (1ULL << 12)
 
 /* UEFI memory management integration */
-extern FREELDR_MEMORY_DESCRIPTOR* UefiMemGetMemoryMap(PULONG MaxMemoryMapSize);
+extern FW_MEMORY_DESCRIPTOR* UefiMemGetMemoryMap(PULONG MaxMemoryMapSize);
 static BOOLEAN page_tables_initialized = FALSE;
 
 #define ARM64_KSEG0_L0_INDEX      (((ULONGLONG)ARM64_KSEG0_BASE >> 39) & 0x1FFULL)
@@ -448,7 +448,7 @@ Arm64RecordPageTableAllocation(EFI_PHYSICAL_ADDRESS Base, UINTN Pages)
         return;
 
     /*
-     * Post-EBS we cannot touch the freeldr MM page-lookup-table (it lives in
+     * Post-EBS we cannot touch the loader MM page-lookup-table (it lives in
      * memory the firmware may have torn down out from under us). Just record
      * the allocation in our local list and let
      * Arm64ApplyDeferredPageTableMemoryTypes() flush it later when the kernel
@@ -500,7 +500,7 @@ Arm64ApplyDeferredPageTableMemoryTypes(VOID)
         return;
 
     /*
-     * Post-EBS: MmSetMemoryType writes to the freeldr page-lookup-table whose
+     * Post-EBS: MmSetMemoryType writes to the loader page-lookup-table whose
      * pages may have been reclaimed/torn down by the firmware on EBS, faulting
      * with a synchronous abort. The page-type tracking is an optimization for
      * the kernel's later memory-descriptor walk; skipping it is safe because
@@ -752,7 +752,7 @@ allocate_pt_pages(UINTN pages, const char *label)
         {
             /*
              * UefiMemGetMemoryMap() deliberately converts conventional EFI
-             * memory into FreeLoader-managed memory, so later EFI allocations
+             * memory into loader-managed memory, so later EFI allocations
              * can fail even though the loader still owns free pages.
              */
             if (PageLookupTableAddress)
@@ -936,7 +936,7 @@ typedef struct _ARM64_MAPPING_REQUEST
 
 typedef struct _ARM64_MAPPING_PLAN
 {
-    FREELDR_MEMORY_DESCRIPTOR *MemoryMap;
+    FW_MEMORY_DESCRIPTOR *MemoryMap;
     ULONG DescriptorCount;
     ARM64_MAPPING_REQUEST Requests[ARM64_PLAN_MAX_REQUESTS];
     ULONG RequestCount;
@@ -951,14 +951,14 @@ typedef struct _ARM64_RESERVATION_HINTS
 } ARM64_RESERVATION_HINTS, *PARM64_RESERVATION_HINTS;
 
 static VOID Arm64MappingPlanInit(PARM64_MAPPING_PLAN Plan,
-                                 FREELDR_MEMORY_DESCRIPTOR *Map,
+                                 FW_MEMORY_DESCRIPTOR *Map,
                                  ULONG Count);
 static BOOLEAN Arm64MappingPlanApply(ARM64_MAPPING_PLAN *Plan,
                                      ARM64_MAPPING_TARGET Target);
-static UINT64 Arm64MemoryAttributesForDescriptor(const FREELDR_MEMORY_DESCRIPTOR *Descriptor,
+static UINT64 Arm64MemoryAttributesForDescriptor(const FW_MEMORY_DESCRIPTOR *Descriptor,
                                                  BOOLEAN IdentityMap);
-static BOOLEAN Arm64DescriptorMapsInKernel(const FREELDR_MEMORY_DESCRIPTOR *Descriptor);
-static BOOLEAN Arm64DescriptorIsSystemMemory(const FREELDR_MEMORY_DESCRIPTOR *Descriptor);
+static BOOLEAN Arm64DescriptorMapsInKernel(const FW_MEMORY_DESCRIPTOR *Descriptor);
+static BOOLEAN Arm64DescriptorIsSystemMemory(const FW_MEMORY_DESCRIPTOR *Descriptor);
 static BOOLEAN Arm64MappingPlanAddMapping(PARM64_MAPPING_PLAN Plan,
                                           ARM64_MAPPING_TARGET Target,
                                           ULONGLONG VirtualBase,
@@ -1071,7 +1071,7 @@ get_tcr_for_el(
     /* Refresh the cached physical limit while firmware services are usable */
     if (!BootServicesExitedFlag && GlobalSystemTable && GlobalSystemTable->BootServices) {
         ULONG MemoryMapSize;
-        FREELDR_MEMORY_DESCRIPTOR* MemoryMap = UefiMemGetMemoryMap(&MemoryMapSize);
+        FW_MEMORY_DESCRIPTOR* MemoryMap = UefiMemGetMemoryMap(&MemoryMapSize);
         if (MemoryMap) {
             max_addr = 0;
             for (ULONG i = 0; i < MemoryMapSize; i++) {
@@ -1085,7 +1085,7 @@ get_tcr_for_el(
     /*
      * Ensure the identity view stays large enough to cover the loader itself.
      * Once Boot Services are gone the firmware map may only expose <=4 GiB,
-     * but FreeLDR may be linked above 4 GiB.  If we shrink T0SZ to 32 bits
+     * but the loader may be linked above 4 GiB.  If we shrink T0SZ to 32 bits
      * the write to TCR_EL1 could fault because the current PC sits outside
      * the configured TTBR0 range.  Fold the active PC into the size estimate
      * so we always keep at least the loader region mapped while we transition
@@ -1155,7 +1155,7 @@ get_tcr_for_el(
     tcr |= TCR_T1SZ(47) | TCR_SHARED1_INNER | TCR_ORGN1_WBWA | TCR_IRGN1_WBWA | TCR_TG1_4K
             | TCR_A1;
 
-    /* Keep hardware Access Flag updates disabled; ReactOS seeds AF in entries
+    /* Keep hardware Access Flag updates disabled; LiberNT seeds AF in entries
      * and handles AF faults in software, matching the NT ARM64 TCR contract. */
 
     if (pips) *pips = ips_desired;
@@ -1857,7 +1857,7 @@ Arm64MapEarlyUart(VOID)
 static VOID
 Arm64MappingPlanInit(
     PARM64_MAPPING_PLAN Plan,
-    FREELDR_MEMORY_DESCRIPTOR *Map,
+    FW_MEMORY_DESCRIPTOR *Map,
     ULONG Count)
 {
     Plan->MemoryMap = Map;
@@ -1867,7 +1867,7 @@ Arm64MappingPlanInit(
 
 static BOOLEAN
 Arm64DescriptorIsExecutable(
-    const FREELDR_MEMORY_DESCRIPTOR *Descriptor)
+    const FW_MEMORY_DESCRIPTOR *Descriptor)
 {
     switch (Descriptor->MemoryType)
     {
@@ -1883,7 +1883,7 @@ Arm64DescriptorIsExecutable(
 
 static UINT64
 Arm64MemoryAttributesForDescriptor(
-    const FREELDR_MEMORY_DESCRIPTOR *Descriptor,
+    const FW_MEMORY_DESCRIPTOR *Descriptor,
     BOOLEAN IdentityMap)
 {
     UINT64 attrs;
@@ -1926,7 +1926,7 @@ Arm64MemoryAttributesForDescriptor(
 
 static BOOLEAN
 Arm64DescriptorMapsInKernel(
-    const FREELDR_MEMORY_DESCRIPTOR *Descriptor)
+    const FW_MEMORY_DESCRIPTOR *Descriptor)
 {
     switch (Descriptor->MemoryType)
     {
@@ -1956,7 +1956,7 @@ Arm64DescriptorMapsInKernel(
 
 static BOOLEAN
 Arm64DescriptorIsSystemMemory(
-    const FREELDR_MEMORY_DESCRIPTOR *Descriptor)
+    const FW_MEMORY_DESCRIPTOR *Descriptor)
 {
     switch (Descriptor->MemoryType)
     {
@@ -1969,7 +1969,7 @@ Arm64DescriptorIsSystemMemory(
 
 static VOID
 Arm64DeriveReservationHints(
-    const FREELDR_MEMORY_DESCRIPTOR *MemoryMap,
+    const FW_MEMORY_DESCRIPTOR *MemoryMap,
     ULONG DescriptorCount,
     PARM64_RESERVATION_HINTS Hints)
 {
@@ -1983,7 +1983,7 @@ Arm64DeriveReservationHints(
 
     for (ULONG i = 0; i < DescriptorCount; ++i)
     {
-        const FREELDR_MEMORY_DESCRIPTOR *Descriptor = &MemoryMap[i];
+        const FW_MEMORY_DESCRIPTOR *Descriptor = &MemoryMap[i];
         if (!Arm64DescriptorIsSystemMemory(Descriptor))
             continue;
 
@@ -2221,7 +2221,7 @@ Arm64MappingPlanApply(
 
     for (ULONG Index = 0; Index < Plan->DescriptorCount; ++Index)
     {
-        const FREELDR_MEMORY_DESCRIPTOR *Descriptor = &Plan->MemoryMap[Index];
+        const FW_MEMORY_DESCRIPTOR *Descriptor = &Plan->MemoryMap[Index];
         UINT64 PhysicalStart = (UINT64)Descriptor->BasePage * PAGE_SIZE;
         UINT64 Size = (UINT64)Descriptor->PageCount * PAGE_SIZE;
         UINT64 Attributes = Arm64MemoryAttributesForDescriptor(Descriptor,
@@ -2492,7 +2492,7 @@ Arm64ApplyImageSectionProtections(VOID)
 static VOID setup_pgtables(VOID)
 {
     ULONG MemoryMapSize;
-    FREELDR_MEMORY_DESCRIPTOR* MemoryMap;
+    FW_MEMORY_DESCRIPTOR* MemoryMap;
     ULONG i;
 
     if (!arm64_l0_page_table || !arm64_kernel_l0_table || !arm64_l1_page_tables ||
@@ -2861,7 +2861,7 @@ VOID Arm64EnablePageTables(VOID)
      *
      * On some platforms (e.g., Raspberry Pi 5), the bootloader may be loaded at
      * physical addresses that are not covered by UEFI memory descriptors, or the
-     * memory map may not include the exact region where freeldr code resides.
+     * memory map may not include the exact region where the loader code resides.
      *
      * This section MUST run BEFORE verification to ensure we don't hang on
      * platforms where the PC is not already mapped by the memory descriptor loop.
