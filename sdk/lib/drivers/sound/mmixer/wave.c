@@ -295,6 +295,64 @@ MMixerNextAudioDataRange(
 }
 
 static
+ULONG
+MMixerValidBits(
+    IN const WAVEFORMATEX *WaveFormat)
+{
+    if (WaveFormat->wFormatTag == WAVE_FORMAT_EXTENSIBLE &&
+        ((const WAVEFORMATEXTENSIBLE *)WaveFormat)->Samples.wValidBitsPerSample)
+    {
+        return ((const WAVEFORMATEXTENSIBLE *)WaveFormat)->Samples.wValidBitsPerSample;
+    }
+    return WaveFormat->wBitsPerSample;
+}
+
+static
+BOOLEAN
+MMixerRangeHoldsFormat(
+    IN const KSDATARANGE_AUDIO *Range,
+    IN const WAVEFORMATEX *WaveFormat)
+{
+    ULONG ValidBits = MMixerValidBits(WaveFormat);
+
+    return WaveFormat->nChannels <= Range->MaximumChannels &&
+           WaveFormat->nSamplesPerSec >= Range->MinimumSampleFrequency &&
+           WaveFormat->nSamplesPerSec <= Range->MaximumSampleFrequency &&
+           ValidBits >= Range->MinimumBitsPerSample &&
+           ValidBits <= Range->MaximumBitsPerSample;
+}
+
+/* The first PCM range of the pin, or the first one that holds WaveFormat */
+static
+MIXER_STATUS
+MMixerFindMatchingDataRange(
+    IN PKSMULTIPLE_ITEM MultipleItem,
+    IN const WAVEFORMATEX *WaveFormat OPTIONAL,
+    OUT PKSDATARANGE_AUDIO * OutDataRangeAudio)
+{
+    MMIXER_RANGE_WALK Walk;
+    MIXER_STATUS Status;
+
+    Status = MMixerStartDataRangeWalk(MultipleItem, &Walk);
+    if (Status != MM_STATUS_SUCCESS)
+        return Status;
+
+    do
+    {
+        Status = MMixerNextAudioDataRange(&Walk, OutDataRangeAudio);
+    } while (Status == MM_STATUS_SUCCESS && WaveFormat && !MMixerRangeHoldsFormat(*OutDataRangeAudio, WaveFormat));
+    return Status;
+}
+
+MIXER_STATUS
+MMixerFindAudioDataRange(
+    IN PKSMULTIPLE_ITEM MultipleItem,
+    OUT PKSDATARANGE_AUDIO * OutDataRangeAudio)
+{
+    return MMixerFindMatchingDataRange(MultipleItem, NULL, OutDataRangeAudio);
+}
+
+static
 VOID
 MMixerSelectPinInterface(
     IN PMIXER_CONTEXT MixerContext,
@@ -946,6 +1004,69 @@ MMixerGetWaveMixerId(
     return MM_STATUS_UNSUCCESSFUL;
 }
 
+/* Asks the pin to intersect its ranges with Range and checks that the answer is WaveFormat */
+static
+MIXER_STATUS
+MMixerIntersectWaveFormat(
+    IN PMIXER_CONTEXT MixerContext,
+    IN HANDLE hDevice,
+    IN ULONG PinId,
+    IN const KSDATARANGE *Range,
+    IN const WAVEFORMATEX *WaveFormat)
+{
+    struct
+    {
+        KSDATAFORMAT DataFormat;
+        WAVEFORMATEXTENSIBLE WaveFormat;
+    } *Result;
+    PKSP_PIN Pin;
+    PKSMULTIPLE_ITEM MultipleItem;
+    MIXER_STATUS Status;
+    ULONG RequestSize, BytesReturned = 0;
+
+    RequestSize = sizeof(KSP_PIN) + sizeof(KSMULTIPLE_ITEM) + Range->FormatSize;
+    Pin = MixerContext->Alloc(RequestSize);
+    if (!Pin)
+        return MM_STATUS_NO_MEMORY;
+
+    Result = MixerContext->Alloc(sizeof(*Result));
+    if (!Result)
+    {
+        MixerContext->Free(Pin);
+        return MM_STATUS_NO_MEMORY;
+    }
+
+    RtlZeroMemory(Pin, RequestSize);
+    RtlZeroMemory(Result, sizeof(*Result));
+
+    Pin->PinId = PinId;
+    Pin->Property.Set = KSPROPSETID_Pin;
+    Pin->Property.Id = KSPROPERTY_PIN_DATAINTERSECTION;
+    Pin->Property.Flags = KSPROPERTY_TYPE_GET;
+
+    MultipleItem = (PKSMULTIPLE_ITEM)(Pin + 1);
+    MultipleItem->Count = 1;
+    MultipleItem->Size = sizeof(KSMULTIPLE_ITEM) + Range->FormatSize;
+    MixerContext->Copy(MultipleItem + 1, (PVOID)Range, Range->FormatSize);
+
+    Status = MixerContext->Control(hDevice, IOCTL_KS_PROPERTY, Pin, RequestSize, Result, sizeof(*Result), &BytesReturned);
+    if (Status == MM_STATUS_SUCCESS &&
+        (BytesReturned < sizeof(KSDATAFORMAT) + sizeof(WAVEFORMATEX) ||
+         !IsEqualGUIDAligned(&Result->DataFormat.Specifier, &KSDATAFORMAT_SPECIFIER_WAVEFORMATEX) ||
+         !IsEqualGUIDAligned(&Result->DataFormat.SubFormat, &Range->SubFormat) ||
+         Result->WaveFormat.Format.nChannels != WaveFormat->nChannels ||
+         Result->WaveFormat.Format.nSamplesPerSec != WaveFormat->nSamplesPerSec ||
+         Result->WaveFormat.Format.wBitsPerSample != WaveFormat->wBitsPerSample ||
+         MMixerValidBits(&Result->WaveFormat.Format) != MMixerValidBits(WaveFormat)))
+    {
+        Status = MM_STATUS_NOT_IMPLEMENTED;
+    }
+
+    MixerContext->Free(Result);
+    MixerContext->Free(Pin);
+    return Status;
+}
+
 MIXER_STATUS
 MMixerQueryWaveFormatSupport(
     IN PMIXER_CONTEXT MixerContext,
@@ -957,14 +1078,11 @@ MMixerQueryWaveFormatSupport(
     PMIXER_LIST MixerList;
     LPWAVE_INFO WaveInfo;
     LPMIXER_DATA MixerData;
-    PKSP_PIN Pin;
-    PKSMULTIPLE_ITEM MultipleItem;
     PKSDATAFORMAT_WAVEFORMATEX DataFormat;
-    PVOID ResultFormat;
-    MIXER_STATUS Status;
-    ULONG DataFormatSize;
-    ULONG RequestSize;
-    ULONG BytesReturned;
+    PKSDATARANGE_AUDIO PinRange;
+    PKSMULTIPLE_ITEM PinRanges;
+    KSDATARANGE_AUDIO Range;
+    MIXER_STATUS Status, FormatStatus;
 
     Status = MMixerVerifyContext(MixerContext);
     if (Status != MM_STATUS_SUCCESS)
@@ -989,45 +1107,42 @@ MMixerQueryWaveFormatSupport(
     if (!MixerData)
         return MM_STATUS_INVALID_PARAMETER;
 
-    DataFormatSize = sizeof(KSDATAFORMAT_WAVEFORMATEX) + WaveFormat->cbSize;
-    RequestSize = sizeof(KSP_PIN) + sizeof(KSMULTIPLE_ITEM) + DataFormatSize;
-
-    Pin = MixerContext->Alloc(RequestSize);
-    if (!Pin)
+    DataFormat = MixerContext->Alloc(sizeof(KSDATAFORMAT_WAVEFORMATEX) + WaveFormat->cbSize);
+    if (!DataFormat)
         return MM_STATUS_NO_MEMORY;
-
-    ResultFormat = MixerContext->Alloc(DataFormatSize);
-    if (!ResultFormat)
-    {
-        MixerContext->Free(Pin);
-        return MM_STATUS_NO_MEMORY;
-    }
-
-    RtlZeroMemory(Pin, RequestSize);
-    RtlZeroMemory(ResultFormat, DataFormatSize);
-
-    Pin->PinId = WaveInfo->PinId;
-    Pin->Property.Set = KSPROPSETID_Pin;
-    Pin->Property.Id = KSPROPERTY_PIN_DATAINTERSECTION;
-    Pin->Property.Flags = KSPROPERTY_TYPE_GET;
-
-    MultipleItem = (PKSMULTIPLE_ITEM)(Pin + 1);
-    MultipleItem->Count = 1;
-    MultipleItem->Size = DataFormatSize;
-
-    DataFormat = (PKSDATAFORMAT_WAVEFORMATEX)(MultipleItem + 1);
+    RtlZeroMemory(DataFormat, sizeof(KSDATAFORMAT_WAVEFORMATEX) + WaveFormat->cbSize);
     MMixerInitializeDataFormat(DataFormat, WaveFormat, WaveFormat->cbSize);
 
-    Status = MixerContext->Control(MixerData->hDevice,
-                                   IOCTL_KS_PROPERTY,
-                                   Pin,
-                                   RequestSize,
-                                   ResultFormat,
-                                   DataFormatSize,
-                                   &BytesReturned);
+    RtlZeroMemory(&Range, sizeof(Range));
+    Range.DataRange.FormatSize = sizeof(Range);
+    Range.DataRange.MajorFormat = DataFormat->DataFormat.MajorFormat;
+    Range.DataRange.SubFormat = DataFormat->DataFormat.SubFormat;
+    Range.DataRange.Specifier = DataFormat->DataFormat.Specifier;
+    Range.MaximumChannels = WaveFormat->nChannels;
+    Range.MinimumBitsPerSample = Range.MaximumBitsPerSample = MMixerValidBits(WaveFormat);
+    Range.MinimumSampleFrequency = Range.MaximumSampleFrequency = WaveFormat->nSamplesPerSec;
 
-    MixerContext->Free(ResultFormat);
-    MixerContext->Free(Pin);
+    Status = MMixerIntersectWaveFormat(MixerContext, MixerData->hDevice, WaveInfo->PinId, &Range.DataRange, WaveFormat);
+    if (Status != MM_STATUS_SUCCESS)
+    {
+        /* TODO: give the in-tree miniports a range intersection; until then they take the data format in its place */
+        FormatStatus = MMixerIntersectWaveFormat(MixerContext, MixerData->hDevice, WaveInfo->PinId, &DataFormat->DataFormat, WaveFormat);
+        if (FormatStatus != MM_STATUS_UNSUCCESSFUL)
+            Status = FormatStatus;
+    }
+    MixerContext->Free(DataFormat);
+
+    /* A miniport may leave the intersection to the port driver: then the pin's own ranges tell */
+    if (Status == MM_STATUS_UNSUCCESSFUL &&
+        IsEqualGUIDAligned(&Range.DataRange.SubFormat, &KSDATAFORMAT_SUBTYPE_PCM) &&
+        MMixerGetAudioPinDataRanges(MixerContext, MixerData->hDevice, WaveInfo->PinId, &PinRanges) == MM_STATUS_SUCCESS)
+    {
+        if (MMixerFindMatchingDataRange(PinRanges, WaveFormat, &PinRange) == MM_STATUS_SUCCESS)
+            Status = MM_STATUS_SUCCESS;
+        else
+            Status = MM_STATUS_NOT_IMPLEMENTED;
+        MixerContext->Free(PinRanges);
+    }
     return Status;
 }
 

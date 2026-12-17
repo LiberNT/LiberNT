@@ -254,6 +254,11 @@ MMixerGetAudioPinDataRanges(
     IN ULONG PinId,
     IN OUT PKSMULTIPLE_ITEM * OutMultipleItem);
 
+MIXER_STATUS
+MMixerFindAudioDataRange(
+    PKSMULTIPLE_ITEM MultipleItem,
+    PKSDATARANGE_AUDIO * OutDataRangeAudio);
+
 VOID
 MMixerInitializeMidiForFilter(
     IN PMIXER_CONTEXT MixerContext,

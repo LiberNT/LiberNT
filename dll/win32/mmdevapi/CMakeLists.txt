@@ -19,6 +19,8 @@ list(APPEND SOURCE
     reactos_capture_engine.h
     reactos_render_engine.c
     reactos_render_engine.h
+    reactos_software_volume.c
+    reactos_volume_notify.c
     libernt_wdmaud.c
     mmdevapi_private.h
     unixlib.h
