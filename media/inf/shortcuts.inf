@@ -8,7 +8,6 @@ AdminToolsShortcuts=47,
 AccessoriesShortcuts=2, %ACCESSORIES%
 SystemToolsShortcuts=2, %ACCESSORIES%\%SYSTOOLS%
 AccessibilityShortcuts=2, %ACCESSORIES%\%ACCESSIBILITY%
-EntertainmentShortcuts=2, %ACCESSORIES%\%ENTERTAINMENT%
 CommunicationsShortcuts=2, %ACCESSORIES%\%COMMUNICATIONS%
 QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 
@@ -51,9 +50,6 @@ QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 %SystemRoot%\system32\magnify.exe, %MAGNIFY_TITLE%, %MAGNIFY_DESC%, 0
 %SystemRoot%\system32\osk.exe, %OSK_TITLE%, %OSK_DESC%, 0
 
-[EntertainmentShortcuts]
-%SystemRoot%\system32\mplay32.exe, %MPLAY_TITLE%, %MPLAY_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
-
 [QuickLaunchShortcuts]
 %SystemRoot%\explorer.exe, %EXPLORER_TITLE%, %EXPLORER_DESC%, 1, %HOMEDRIVE%%HOMEPATH%
 %SystemRoot%\system32\terminal.exe, %TERMINAL_TITLE%, %TERMINAL_DESC%, 0, %HOMEDRIVE%%HOMEPATH%
@@ -65,7 +61,6 @@ QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 ACCESSORIES=Accessories
 SYSTOOLS=System Tools
 ACCESSIBILITY=Accessibility
-ENTERTAINMENT=Entertainment
 COMMUNICATIONS=Communications
 
 README_TITLE=Read Me
@@ -127,8 +122,6 @@ MAGNIFY_TITLE=Magnify
 MAGNIFY_DESC=Magnify
 OSK_TITLE=On-Screen Keyboard
 OSK_DESC=Launch On-Screen Keyboard
-MPLAY_TITLE=Multimedia Player
-MPLAY_DESC=Launch Multimedia Player
 SNDVOL_TITLE=Volume Control
 SNDVOL_DESC=Launch Volume Control
 UTILMAN_TITLE=Accessibility Utility Manager
@@ -138,7 +131,6 @@ UTILMAN_DESC=Launch Accessibility Utility Manager
 ACCESSORIES=Принадлежности
 SYSTOOLS=Системни средства
 ACCESSIBILITY=Достъпност
-ENTERTAINMENT=Забавление
 COMMUNICATIONS=Communications
 
 CMD_TITLE=Команден прозорец
@@ -185,8 +177,6 @@ MAGNIFY_TITLE=Лупа
 MAGNIFY_DESC=Лупа
 OSK_TITLE=Екранно меню клавиатура
 OSK_DESC=Започне екранно клавиатура
-MPLAY_TITLE=Мултимедиен възпроизводител
-MPLAY_DESC=Пускане на мултимедийния възпроизводител
 SNDVOL_TITLE=Сила на звука
 SNDVOL_DESC=Пускане на упрвлението на силата на звука
 
@@ -194,7 +184,6 @@ SNDVOL_DESC=Пускане на упрвлението на силата на з
 ACCESSORIES=附屬應用程式
 SYSTOOLS=系統管理工具
 ACCESSIBILITY=協助工具
-ENTERTAINMENT=娛樂
 COMMUNICATIONS=通訊
 
 README_TITLE=讀我檔案
@@ -246,8 +235,6 @@ MAGNIFY_TITLE=放大鏡
 MAGNIFY_DESC=啟動放大鏡
 OSK_TITLE=螢幕鍵盤
 OSK_DESC=啟動螢幕鍵盤
-MPLAY_TITLE=媒體播放器
-MPLAY_DESC=啟動媒體播放器
 SNDVOL_TITLE=音量控制
 SNDVOL_DESC=啟動音量控制
 UTILMAN_TITLE=協助工具管理員
@@ -257,7 +244,6 @@ UTILMAN_DESC=啟動協助工具管理員
 ACCESSORIES=Příslušenství
 SYSTOOLS=Systémové nástroje
 ACCESSIBILITY=Usnadnění
-ENTERTAINMENT=Zábava
 COMMUNICATIONS=Communications
 
 CMD_TITLE=Příkazový řádek
@@ -304,8 +290,6 @@ MAGNIFY_TITLE=Lupa
 MAGNIFY_DESC=Spustit Lupu
 OSK_TITLE=Program Klávesnice na obrazovce
 OSK_DESC=Spustit program Klávesnice na obrazovce
-MPLAY_TITLE=Přehrávač multimédií
-MPLAY_DESC=Spustit Přehrávač multimédií
 SNDVOL_TITLE=Ovládání hlasitosti
 SNDVOL_DESC=Spustit Ovládání hlasitosti
 
@@ -313,7 +297,6 @@ SNDVOL_DESC=Spustit Ovládání hlasitosti
 ACCESSORIES=Zubehör
 SYSTOOLS=Systemprogramme
 ACCESSIBILITY=Eingabehilfen
-ENTERTAINMENT=Unterhaltung
 COMMUNICATIONS=Kommunikation
 
 README_TITLE=Lies Mich
@@ -363,8 +346,6 @@ MAGNIFY_TITLE=Bildschirmlupe
 MAGNIFY_DESC=Bildschirmlupe
 OSK_TITLE=Bildschirmtastatur
 OSK_DESC=Startet die Bildschirmtastatur
-MPLAY_TITLE=Multimedia-Player
-MPLAY_DESC=Starte Multimedia-Player
 SNDVOL_TITLE=Lautstärkeregelung
 SNDVOL_DESC=Starte Lautstärkeregelung
 UTILMAN_TITLE=Eingabehilfen-Manager
@@ -374,7 +355,6 @@ UTILMAN_DESC=Eingabehilfen-Manager starten
 ACCESSORIES=Βοηθήματα
 SYSTOOLS=Εργαλεία Συστήματος
 ACCESSIBILITY=Για άτομα με ειδικές ανάγκες
-ENTERTAINMENT=Διασκέδαση
 COMMUNICATIONS=Communications
 
 CMD_TITLE=Γραμμή εντολών
@@ -421,8 +401,6 @@ MAGNIFY_TITLE=Μεγεθυντικός φακός
 MAGNIFY_DESC=Μεγεθυντικός φακός
 OSK_TITLE=Πληκτρολόγιο οθόνης
 OSK_DESC=Εκκίνηση πληκτρολογίου οθόνης
-MPLAY_TITLE=Multimedia Player
-MPLAY_DESC=Launch Multimedia Player
 SNDVOL_TITLE=Volume Control
 SNDVOL_DESC=Launch Volume Control
 
@@ -430,7 +408,6 @@ SNDVOL_DESC=Launch Volume Control
 ACCESSORIES=Accesorios
 SYSTOOLS=Herramientas del sistema
 ACCESSIBILITY=Accesibilidad
-ENTERTAINMENT=Entretenimiento
 COMMUNICATIONS=Comunicaciones
 
 README_TITLE=Léame
@@ -482,8 +459,6 @@ MAGNIFY_TITLE=Lupa
 MAGNIFY_DESC=Amplía secciones de la pantalla y mejora su accesibilidad
 OSK_TITLE=Teclado en pantalla
 OSK_DESC=Ejecuta un teclado virtual, útil para escribir en otras aplicaciones
-MPLAY_TITLE=Reproductor multimedia
-MPLAY_DESC=Ejecuta el reproductor de audio y vídeo
 SNDVOL_TITLE=Control de volumen
 SNDVOL_DESC=Ejecuta una utilidad con la que controlar la salida de audio
 UTILMAN_TITLE=Herramientas de Accesibilidad
@@ -493,7 +468,6 @@ UTILMAN_DESC=Gestiona las Herramientas de Accesibilidad y su interacción con el
 ACCESSORIES=Tarvikud
 SYSTOOLS=Süsteemi tööriistad
 ACCESSIBILITY=Ligipääsetavus
-ENTERTAINMENT=Meelelahutus
 COMMUNICATIONS=Kommunikatsioon
 
 README_TITLE=Loe mind
@@ -545,8 +519,6 @@ MAGNIFY_TITLE=Magnify
 MAGNIFY_DESC=Suurenda
 OSK_TITLE=Ekraani klaviatuuri
 OSK_DESC=Käivita ekraaniklaviatuur
-MPLAY_TITLE=Multimedia Player
-MPLAY_DESC=Ava Meediamängija
 SNDVOL_TITLE=Volume Control
 SNDVOL_DESC=Ava Helitugevuse Kontroll
 
@@ -554,7 +526,6 @@ SNDVOL_DESC=Ava Helitugevuse Kontroll
 ACCESSORIES=Accessoires
 SYSTOOLS=Outils système
 ACCESSIBILITY=Accessibilité
-ENTERTAINMENT=Divertissement
 COMMUNICATIONS=Communications
 
 README_TITLE=Lisez-Moi
@@ -606,8 +577,6 @@ MAGNIFY_TITLE=Loupe
 MAGNIFY_DESC=Loupe
 OSK_TITLE=Clavier visuel
 OSK_DESC=Lancement Sur le Clavier d'Écran
-MPLAY_TITLE=Lecteur multimédia
-MPLAY_DESC=Lancer le lecteur multimédia
 SNDVOL_TITLE=Contrôleur de volume
 SNDVOL_DESC=Lancer le contrôleur de volume
 UTILMAN_TITLE=Gestionnaire d'utilitaires d'accessibilité
@@ -617,7 +586,6 @@ UTILMAN_DESC=Lance le gestionnaire d'utilitaires d'accessibilité
 ACCESSORIES=עזרים
 SYSTOOLS=כלי מערכת
 ACCESSIBILITY=נגישות
-ENTERTAINMENT=בידור
 COMMUNICATIONS=תקשורת
 
 CMD_TITLE=שורת הפקודה
@@ -666,8 +634,6 @@ MAGNIFY_TITLE=זכוכית מגדלת
 MAGNIFY_DESC=זכוכית מגדלת
 OSK_TITLE=לוח מקשים על התצוגה
 OSK_DESC=הפעל את לוח מקשים על התצוגה
-MPLAY_TITLE=נגן מולטימדיה
-MPLAY_DESC=נגן המולטימדיה
 SNDVOL_TITLE=בקרת עוצמה
 SNDVOL_DESC=בקרת עוצמה
 UTILMAN_TITLE=מנהל כלי הנגישות
@@ -677,7 +643,6 @@ UTILMAN_DESC=הפעל את מנהל כלי הנגישות
 ACCESSORIES=Kellékek
 SYSTOOLS=Rendszereszközök
 ACCESSIBILITY=Kisegítő lehetőségek
-ENTERTAINMENT=Szórakozás
 COMMUNICATIONS=Kommunikáció
 
 README_TITLE=Olvass el
@@ -729,8 +694,6 @@ MAGNIFY_TITLE=Nagyító
 MAGNIFY_DESC=Nagyító
 OSK_TITLE=A képernyőn megjelenő billentyűzet
 OSK_DESC=A képernyőn megjelenő billentyűzet indítása
-MPLAY_TITLE=Médialejátszó
-MPLAY_DESC=Médialejátszó indítása
 SNDVOL_TITLE=Hangerőszabályzó
 SNDVOL_DESC=Hangerőszabályzó indítása
 UTILMAN_TITLE=Kisegítő lehetőségek kezelő
@@ -740,7 +703,6 @@ UTILMAN_DESC=Kisegítő lehetőségek kezelő indítása
 ACCESSORIES=Aksesoris
 SYSTOOLS=Alat Sistem
 ACCESSIBILITY=Aksesibilitas
-ENTERTAINMENT=Hiburan
 COMMUNICATIONS=Komunikasi
 
 CMD_TITLE=Perintah Cepat
@@ -787,8 +749,6 @@ MAGNIFY_TITLE=Kaca Pembesar
 MAGNIFY_DESC=Jalankan Kaca Pembesar
 OSK_TITLE=Papan Ketik Layar
 OSK_DESC=Jalankan Papan Ketik Layar
-MPLAY_TITLE=Pemutar Multimedia
-MPLAY_DESC=Jalankan Pemutar Multimedia
 SNDVOL_TITLE=Pengontrol Volume
 SNDVOL_DESC=Jalankan Pengontrol Volume
 
@@ -796,7 +756,6 @@ SNDVOL_DESC=Jalankan Pengontrol Volume
 ACCESSORIES=Accessori
 SYSTOOLS=Strumenti di sistema
 ACCESSIBILITY=Accessibilità
-ENTERTAINMENT=Divertimento
 COMMUNICATIONS=Comunicazioni
 
 README_TITLE=Leggimi
@@ -846,8 +805,6 @@ MAGNIFY_TITLE=Lente d'ingrandimento
 MAGNIFY_DESC=Ingrandisce parti dello schermo
 OSK_TITLE=Tastiera su schermo
 OSK_DESC=Mostra la tastiera su schermo
-MPLAY_TITLE=Lettore multimediale
-MPLAY_DESC=Avvia il lettore multimediale
 SNDVOL_TITLE=Controllo Volume
 SNDVOL_DESC=Esegui Controllo Volume
 
@@ -855,7 +812,6 @@ SNDVOL_DESC=Esegui Controllo Volume
 ACCESSORIES=アクセサリ
 SYSTOOLS=システムツール
 ACCESSIBILITY=アクセシビリティ
-ENTERTAINMENT=エンターテイメント
 COMMUNICATIONS=Communications
 
 CMD_TITLE=コマンド プロンプト
@@ -902,8 +858,6 @@ MAGNIFY_TITLE=拡大鏡
 MAGNIFY_DESC=拡大鏡
 OSK_TITLE=画面上のキーボード
 OSK_DESC=スクリーンキーボードの起動
-MPLAY_TITLE=マルチメディア プレーヤ
-MPLAY_DESC=マルチメディア プレーヤーを起動します
 SNDVOL_TITLE=ボリューム コントロール
 SNDVOL_DESC=ボリューム コントロールを起動します
 
@@ -911,7 +865,6 @@ SNDVOL_DESC=ボリューム コントロールを起動します
 ACCESSORIES=Accessories
 SYSTOOLS=System Tools
 ACCESSIBILITY=Accessibility
-ENTERTAINMENT=Entertainment
 COMMUNICATIONS=Communications
 
 README_TITLE=Lees Mij
@@ -961,8 +914,6 @@ MAGNIFY_TITLE=Magnify
 MAGNIFY_DESC=Magnify
 OSK_TITLE=On-Screen Keyboard
 OSK_DESC=Launch On-Screen Keyboard
-MPLAY_TITLE=Multimedia Player
-MPLAY_DESC=Launch Multimedia Player
 SNDVOL_TITLE=Volume Control
 SNDVOL_DESC=Launch Volume Control
 
@@ -970,7 +921,6 @@ SNDVOL_DESC=Launch Volume Control
 ACCESSORIES=Tilbehør
 SYSTOOLS=Systemverktøy
 ACCESSIBILITY=Tilgjengelighet
-ENTERTAINMENT=Underholdning
 COMMUNICATIONS=Communications
 
 CMD_TITLE=Command Prompt
@@ -1017,8 +967,6 @@ MAGNIFY_TITLE=Magnify
 MAGNIFY_DESC=Forstørrelse
 OSK_TITLE=On-Screen Keyboard
 OSK_DESC=Lansering på Skjerm tastatur
-MPLAY_TITLE=Multimedia Player
-MPLAY_DESC=Start Multimedia avspiller
 SNDVOL_TITLE=Volume Control
 SNDVOL_DESC=Start Volumkontroll
 
@@ -1026,7 +974,6 @@ SNDVOL_DESC=Start Volumkontroll
 ACCESSORIES=Akcesoria
 SYSTOOLS=Narzędzia systemowe
 ACCESSIBILITY=Ułatwienia dostępu
-ENTERTAINMENT=Rozrywka
 COMMUNICATIONS=Komunikacja
 
 README_TITLE=Przeczytaj Mnie
@@ -1078,8 +1025,6 @@ MAGNIFY_TITLE=Lupa
 MAGNIFY_DESC=Lupa
 OSK_TITLE=Klawiatura Ekranowa
 OSK_DESC=Uruchomienie na ekranie klawiatury
-MPLAY_TITLE=Odtwarzacz multimedialny
-MPLAY_DESC=Uruchom Odtwarzacz multimedialny
 SNDVOL_TITLE=Regulacja głośności
 SNDVOL_DESC=Uruchom regulację głośności
 UTILMAN_TITLE=Menedżer narzędzi ułatwienia dostępu
@@ -1089,7 +1034,6 @@ UTILMAN_DESC=Uruchom Menedżer narzędzi ułatwienia dostępu
 ACCESSORIES=Acessórios
 SYSTOOLS=Ferramentas de Sistema
 ACCESSIBILITY=Acessibilidade
-ENTERTAINMENT=Entretenimento
 COMMUNICATIONS=Communications
 
 README_TITLE=Leia-Me
@@ -1139,8 +1083,6 @@ MAGNIFY_TITLE=Magnify
 MAGNIFY_DESC=Ampliar
 OSK_TITLE=Teclado no ecrã
 OSK_DESC=Iniciar o Teclado no ecrã
-MPLAY_TITLE=Multimedia Player
-MPLAY_DESC=Iniciar Player Multimídia
 SNDVOL_TITLE=Volume Control
 SNDVOL_DESC=Iniciar Controle de Volume
 
@@ -1148,7 +1090,6 @@ SNDVOL_DESC=Iniciar Controle de Volume
 ACCESSORIES=Acessórios
 SYSTOOLS=Ferramentas de Sistema
 ACCESSIBILITY=Acessibilidade
-ENTERTAINMENT=Entretenimento
 COMMUNICATIONS=Comunicações
 
 README_TITLE=Leia-Me
@@ -1198,8 +1139,6 @@ MAGNIFY_TITLE=Lupa
 MAGNIFY_DESC=Ampliar
 OSK_TITLE=Teclado no ecrã
 OSK_DESC=Iniciar Teclado no ecrã
-MPLAY_TITLE=Multimedia Player
-MPLAY_DESC=Iniciar Multimedia Player
 SNDVOL_TITLE=Control de Volume
 SNDVOL_DESC=Iniciar Controle de Volume
 
@@ -1207,7 +1146,6 @@ SNDVOL_DESC=Iniciar Controle de Volume
 ACCESSORIES=Accesorii
 SYSTOOLS=Instrumente de sistem
 ACCESSIBILITY=Accesibilitate
-ENTERTAINMENT=Divertisment
 COMMUNICATIONS=Communicații
 
 README_TITLE=De citit
@@ -1259,8 +1197,6 @@ MAGNIFY_TITLE=Lupă
 MAGNIFY_DESC=Extinde textul și alte elemente selectate pe ecran pentru a fi mai bine văzute
 OSK_TITLE=Tastatură vizuală
 OSK_DESC=Afișează o tastatură controlată de mouse sau de un dispozitiv de intrare cu butoane
-MPLAY_TITLE=Player multimedia
-MPLAY_DESC=Program pentru redare de conținut multimedia
 SNDVOL_TITLE=Ajustare volum sistem
 SNDVOL_DESC=Ajustare volum sistem
 
@@ -1268,7 +1204,6 @@ SNDVOL_DESC=Ajustare volum sistem
 ACCESSORIES=Стандартные
 SYSTOOLS=Служебные
 ACCESSIBILITY=Специальные возможности
-ENTERTAINMENT=Развлечения
 COMMUNICATIONS=Связь
 
 README_TITLE=Прочти Меня
@@ -1320,8 +1255,6 @@ MAGNIFY_TITLE=Экранная лупа
 MAGNIFY_DESC=Используется для увеличения изображения выделенного фрагмента экрана
 OSK_TITLE=Экранная клавиатура
 OSK_DESC=Выводит на экран изображение клавиатуры, позволяет моделировать нажатие клавиш с помощью мыши или иного кнопочного устройства ввода
-MPLAY_TITLE=Проигрыватель
-MPLAY_DESC=Запустить проигрыватель
 SNDVOL_TITLE=Громкость
 SNDVOL_DESC=Запустить регулятор громкости
 UTILMAN_TITLE=Диспетчер служебных программ
@@ -1331,7 +1264,6 @@ UTILMAN_DESC=Обеспечивает запуск и настройку про�
 ACCESSORIES=Príslušenstvo
 SYSTOOLS=Systémové nástroje
 ACCESSIBILITY=Zjednodušenie ovládania
-ENTERTAINMENT=Zábava
 COMMUNICATIONS=Communications
 
 CMD_TITLE=Príkazový riadok
@@ -1378,8 +1310,6 @@ MAGNIFY_TITLE=Lupa
 MAGNIFY_DESC=Lupa
 OSK_TITLE=Klávesnice na obrazovke
 OSK_DESC=Spustenie klávesnice na obrazovke
-MPLAY_TITLE=Multimediálny prehrávač
-MPLAY_DESC=Spustiť Multimediálny prehrávač
 SNDVOL_TITLE=Ovládanie hlasitosti //Volume Control
 SNDVOL_DESC=Spustiť Ovládanie hlasitosti
 
@@ -1387,7 +1317,6 @@ SNDVOL_DESC=Spustiť Ovládanie hlasitosti
 ACCESSORIES=Donatılar
 SYSTOOLS=Sistem Araçları
 ACCESSIBILITY=Erişilebilirlik
-ENTERTAINMENT=Eğlence
 COMMUNICATIONS=İletişim
 
 README_TITLE=Benioku
@@ -1437,8 +1366,6 @@ MAGNIFY_TITLE=Büyüteç
 MAGNIFY_DESC=Büyüteç
 OSK_TITLE=Ekran Klavyesi
 OSK_DESC=Ekran Klavyesi'ni başlat
-MPLAY_TITLE=Çoklu Ortam Oynatıcısı
-MPLAY_DESC=Çoklu Ortam Oynatıcısı'nı başlat
 SNDVOL_TITLE=Ses Denetimi
 SNDVOL_DESC=Ses Denetimi'ni başlat
 UTILMAN_TITLE=Erişilebilirlik Araçları Yöneticisi
@@ -1448,7 +1375,6 @@ UTILMAN_DESC=Erişilebilirlik Araçları Yöneticisi'ni başlat
 ACCESSORIES=Стандартні
 SYSTOOLS=Службові
 ACCESSIBILITY=Спеціальні можливості
-ENTERTAINMENT=Розваги
 COMMUNICATIONS=Зв'язок
 
 README_TITLE=Прочитай мене
@@ -1498,8 +1424,6 @@ MAGNIFY_TITLE=Екранна лупа
 MAGNIFY_DESC=Екранна лупа
 OSK_TITLE=Екранна клавіатура
 OSK_DESC=Відображає клавіатуру на екрані
-MPLAY_TITLE=Мультимедійний плеєр
-MPLAY_DESC=Запуск мультимедійного плеєра
 SNDVOL_TITLE=Регулятор гучності
 SNDVOL_DESC=Запуск регулятора гучності
 UTILMAN_TITLE=Диспетчер службових програм
@@ -1509,7 +1433,6 @@ UTILMAN_DESC=Забезпечує запуск і настройку прогр�
 ACCESSORIES=Osagarriak
 SYSTOOLS=Sistemaren Tresnak
 ACCESSIBILITY=Irisgarritasuna
-ENTERTAINMENT=Dembora-pasa
 COMMUNICATIONS=Komunikazioak
 
 README_TITLE=Irakurri hau
@@ -1561,8 +1484,6 @@ MAGNIFY_TITLE=Lupa
 MAGNIFY_DESC=Zabaldu pantailaren atalak eta hobetu irisgarritasuna
 OSK_TITLE=Pantailako teklatua
 OSK_DESC=Ejecuta un teclado virtual, útil para escribir en otras aplicaciones
-MPLAY_TITLE=Multimedia erreproduzgailua
-MPLAY_DESC=Ejecuta el reproductor de audio y vídeo
 SNDVOL_TITLE=Bolumen kontrola
 SNDVOL_DESC=Ejecuta una utilidad con la que controlar la salida de audio
 UTILMAN_TITLE=Irisgarritasun tresnak
@@ -1572,7 +1493,6 @@ UTILMAN_DESC=Gestiona las Herramientas de Accesibilidad y su interacción con el
 ACCESSORIES=附件
 SYSTOOLS=系统工具
 ACCESSIBILITY=辅助工具
-ENTERTAINMENT=娱乐
 COMMUNICATIONS=通讯
 
 README_TITLE=自述文件
@@ -1624,8 +1544,6 @@ MAGNIFY_TITLE=放大镜
 MAGNIFY_DESC=放大镜
 OSK_TITLE=屏幕键盘
 OSK_DESC=启动屏幕键盘
-MPLAY_TITLE=媒体播放器
-MPLAY_DESC=启动媒体播放器
 SNDVOL_TITLE=音量控制
 SNDVOL_DESC=启动音量控制
 
@@ -1633,7 +1551,6 @@ SNDVOL_DESC=启动音量控制
 ACCESSORIES=附屬應用程式
 SYSTOOLS=系統管理工具
 ACCESSIBILITY=協助工具
-ENTERTAINMENT=娛樂
 COMMUNICATIONS=通訊
 
 README_TITLE=讀我檔案
@@ -1685,8 +1602,6 @@ MAGNIFY_TITLE=放大鏡
 MAGNIFY_DESC=啟動放大鏡
 OSK_TITLE=螢幕鍵盤
 OSK_DESC=啟動螢幕鍵盤
-MPLAY_TITLE=媒體播放器
-MPLAY_DESC=啟動媒體播放器
 SNDVOL_TITLE=音量控制
 SNDVOL_DESC=啟動音量控制
 UTILMAN_TITLE=協助工具管理員
