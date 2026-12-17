@@ -91,6 +91,7 @@ list(APPEND SOURCE
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterClick.c
+    ForegroundLockClick.c
     ForegroundAfterHide.c
     FindWindowExBadName.c
     ForegroundConsoleMessageBox.c
