@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Lock of a FAT read posted to the stack overflow thread
+ * PURPOSE:     Lock and result of a FAT read posted to the stack overflow thread
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -10,6 +10,7 @@
 
 #define READ_OFFSET 1024
 #define READ_LENGTH 512
+#define OLD_POSITION 77
 
 typedef struct
 {
@@ -116,6 +117,7 @@ static VOID PostedRead(const READ_CASE *Read, NTSTATUS Result)
     static IO_STACK_LOCATION Stack;
     static IRP Irp;
     VFAT_IRP_CONTEXT Context;
+    NTSTATUS Status;
 
     memset(&Volume, 0, sizeof(Volume));
     memset(&Fcb, 0, sizeof(Fcb));
@@ -133,6 +135,8 @@ static VOID PostedRead(const READ_CASE *Read, NTSTATUS Result)
     Fcb.RFCB.FileSize.QuadPart = 8192;
     File.FsContext = &Fcb;
     File.FsContext2 = &Fcb;
+    File.Flags = FO_SYNCHRONOUS_IO;
+    File.CurrentByteOffset.QuadPart = OLD_POSITION;
     Irp.Flags = Read->IrpFlags;
     Stack.Parameters.Read.Length = READ_LENGTH;
     Stack.Parameters.Read.ByteOffset.QuadPart = READ_OFFSET;
@@ -147,11 +151,18 @@ static VOID PostedRead(const READ_CASE *Read, NTSTATUS Result)
     Posts = Reads = 0;
     Lock = Read->FcbFlags & FCB_IS_VOLUME ? &Volume.DirResource
          : Read->IrpFlags & IRP_PAGING_IO ? &Fcb.PagingIoResource : &Fcb.MainResource;
-    VfatRead(&Context);
+    Status = VfatRead(&Context);
     HOST_CHECK_MSG(Posts == 1 && Reads == 1, "%s: %u posts, %u reads", Read->Name, (unsigned)Posts, (unsigned)Reads);
     HOST_CHECK_MSG(Post.Paging == BooleanFlagOn(Read->IrpFlags, IRP_PAGING_IO), "%s: posted to the wrong thread", Read->Name);
     HOST_CHECK_MSG(ExIsResourceAcquiredSharedLite(Lock) == 0, "%s: the caller returns with the resource held %u times", Read->Name,
                    (unsigned)ExIsResourceAcquiredSharedLite(Lock));
+    HOST_CHECK_MSG(Status == Result && Irp.IoStatus.Status == Result, "%s: the read gave 0x%08x and returned 0x%08x", Read->Name,
+                   (unsigned)Result, (unsigned)Status);
+    HOST_CHECK_MSG(Context.PriorityBoost == (NT_SUCCESS(Result) ? IO_DISK_INCREMENT : 0), "%s, 0x%08x: priority boost %d", Read->Name,
+                   (unsigned)Result, Context.PriorityBoost);
+    HOST_CHECK_MSG(File.CurrentByteOffset.QuadPart ==
+                   (NT_SUCCESS(Result) && !Post.Paging ? READ_OFFSET + READ_LENGTH : OLD_POSITION),
+                   "%s, 0x%08x: the file position is %lld", Read->Name, (unsigned)Result, (long long)File.CurrentByteOffset.QuadPart);
 }
 
 int main(void)
