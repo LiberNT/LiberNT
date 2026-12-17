@@ -139,14 +139,14 @@ static void TestPointTransform(void)
             Point.y = 200;
             SetLastError(0xbeef);
             ok(Transform(&Point, Valid[i], Valid[j], Monitor) == TRUE && GetLastError() == 0xbeef, "%Id to %Id: error %lu\n",
-               Valid[i], Valid[j], GetLastError());
-            ok(Point.x == 100 && Point.y == 200, "%Id to %Id: %ld,%ld\n", Valid[i], Valid[j], Point.x, Point.y);
+               (INT_PTR)Valid[i], (INT_PTR)Valid[j], GetLastError());
+            ok(Point.x == 100 && Point.y == 200, "%Id to %Id: %ld,%ld\n", (INT_PTR)Valid[i], (INT_PTR)Valid[j], Point.x, Point.y);
         }
         for (i = 0; i < _countof(Invalid); i++)
         {
             SetLastError(0xbeef);
             ok(!Transform(&Point, Invalid[i], Valid[j], Monitor) && GetLastError() == ERROR_INVALID_PARAMETER,
-               "%Id to %Id: error %lu\n", Invalid[i], Valid[j], GetLastError());
+               "%Id to %Id: error %lu\n", (INT_PTR)Invalid[i], (INT_PTR)Valid[j], GetLastError());
         }
     }
     ok_int(Transform(NULL, -1, -2, Monitor), TRUE);
