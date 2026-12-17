@@ -131,7 +131,7 @@ KiCalloutOnNewStack(
     PVOID OldStackBase;
     PVOID NewStack;
 
-    ASSERT(Size <= KERNEL_LARGE_STACK_SIZE);
+    ASSERT(Size <= MAXIMUM_EXPANSION_SIZE);
 
     NewStack = MmCreateKernelStack(TRUE, (UCHAR)Thread->IdealProcessor);
     if (NewStack == NULL) return STATUS_NO_MEMORY;
@@ -548,8 +548,10 @@ KeExpandKernelStackAndCalloutEx(
 
     ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
 
-    if ((Size == 0) || (Size > KERNEL_LARGE_STACK_SIZE))
+    if (Size == 0)
         return STATUS_INVALID_PARAMETER;
+    if (Size > MAXIMUM_EXPANSION_SIZE)
+        return STATUS_INVALID_PARAMETER_3;
 
     /*
      * How much of this thread's stack is still below it. The current frame
