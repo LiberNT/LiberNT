@@ -279,17 +279,23 @@ KMT_TESTFUNC Test_KsProbeSizes;
 KMT_TESTFUNC Test_KsProbeWrite;
 KMT_TESTFUNC Test_KsProperty;
 KMT_TESTFUNC Test_KsRegistry;
+KMT_TESTFUNC Test_KsResource;
+KMT_TESTFUNC Test_KsSecurityLock;
+KMT_TESTFUNC Test_KsSpecific;
 KMT_TESTFUNC Test_KsStackDepth;
 KMT_TESTFUNC Test_KsTopologyProperties;
 KMT_TESTFUNC Test_KsWorker;
 KMT_TESTFUNC Test_KsBag;
 KMT_TESTFUNC Test_KsBusNotifyEnd;
 KMT_TESTFUNC Test_KsBusNotifyStart;
+KMT_TESTFUNC Test_KsClassObjects;
 KMT_TESTFUNC Test_KsAvFactory;
 KMT_TESTFUNC Test_KsAvEvents;
 KMT_TESTFUNC Test_KsAggregate;
 KMT_TESTFUNC Test_KsUnknown;
 KMT_TESTFUNC Test_KsFile;
+KMT_TESTFUNC Test_KsFileInformation;
+KMT_TESTFUNC Test_KsFraming;
 KMT_TESTFUNC Test_KsAvInject;
 KMT_TESTFUNC Test_KsAvObject;
 KMT_TESTFUNC Test_KsAvGate;
@@ -857,17 +863,23 @@ const KMT_TEST TestList[] =
     { "KsProbeWrite",                       Test_KsProbeWrite },
     { "KsProperty",                         Test_KsProperty },
     { "KsRegistry",                         Test_KsRegistry },
+    { "KsResource",                         Test_KsResource },
+    { "KsSecurityLock",                     Test_KsSecurityLock },
+    { "KsSpecific",                         Test_KsSpecific },
     { "KsStackDepth",                       Test_KsStackDepth },
     { "KsTopologyProperties",               Test_KsTopologyProperties },
     { "KsWorker",                           Test_KsWorker },
     { "KsBag",                              Test_KsBag },
     { "-KsBusNotifyEnd",                    Test_KsBusNotifyEnd },
     { "-KsBusNotifyStart",                  Test_KsBusNotifyStart },
+    { "KsClassObjects",                     Test_KsClassObjects },
     { "KsAvFactory",                        Test_KsAvFactory },
     { "KsAvEvents",                         Test_KsAvEvents },
     { "KsAggregate",                        Test_KsAggregate },
     { "KsUnknown",                          Test_KsUnknown },
     { "KsFile",                             Test_KsFile },
+    { "KsFileInformation",                  Test_KsFileInformation },
+    { "KsFraming",                          Test_KsFraming },
     { "KsAvInject",                         Test_KsAvInject },
     { "KsAvObject",                         Test_KsAvObject },
     { "KsAvGate",                           Test_KsAvGate },
