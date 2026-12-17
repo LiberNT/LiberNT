@@ -15174,6 +15174,7 @@ DxgkAdapterStart(
     DXGK_BOOT_SCREEN_ACTION BootScreenAction;
     BOOLEAN         GpuMmuDeclared = FALSE;
     BOOLEAN         Restartable;
+    BOOLEAN         RestartsFailedAdapter = FALSE;
 
     PAGED_CODE();
 
@@ -15497,7 +15498,7 @@ DxgkAdapterStart(
                   Adapter->MiniportDeviceContext);
     ASSERT(PsGetCurrentProcess() == PsInitialSystemProcess);
     InterlockedExchange(&Adapter->MiniportStartFailed, 0);
-    InterlockedExchange(&Adapter->DeviceFailed, 0);
+    RestartsFailedAdapter = InterlockedExchange(&Adapter->DeviceFailed, 0) != 0;
     Adapter->DevicePowerState = PowerDeviceD0;
     StepStart100ns = DxgkpTraceNow100ns();
     Status = Adapter->MiniportContext->InitData.s.DxgkDdiStartDevice(
@@ -15518,6 +15519,8 @@ DxgkAdapterStart(
                     Adapter->InterruptVector, Adapter->InterruptMessageBased,
                     Adapter->MapMemoryCallCount);
         InterlockedExchange(&Adapter->MiniportStartFailed, 1);
+        if (RestartsFailedAdapter)
+            InterlockedExchange(&Adapter->DeviceFailed, 1);
         /* Do not call another miniport DDI from this failure path.  StartDevice
          * can nevertheless leave MiniportDeviceContext-owned objects alive
          * for DxgkDdiRemoveDevice, and those objects may still own allocations
@@ -16180,6 +16183,8 @@ StartRollback:
      * pointing at an adapter that is being torn down. */
     DxgkpStopRuntimePowerManagement(Adapter);
     Status = DxgkpRollbackAdapterStart(Adapter, &Progress, Status, &Restartable);
+    if (RestartsFailedAdapter)
+        InterlockedExchange(&Adapter->DeviceFailed, 1);
     DxgkpCompleteAdapterStart(Adapter, StartGeneration, Status, Restartable);
     return Status;
 }
