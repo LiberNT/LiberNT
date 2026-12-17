@@ -109,7 +109,24 @@ inline void __cdecl operator delete(PVOID Memory) noexcept
         ExFreePool(Memory);
 }
 
+inline void __cdecl operator delete(PVOID Memory, ULONG Tag) noexcept
+{
+    if (Memory != NULL)
+        ExFreePoolWithTag(Memory, Tag);
+}
+
 inline void __cdecl operator delete(PVOID Memory, size_t Size) noexcept
+{
+    UNREFERENCED_PARAMETER(Size);
+    operator delete(Memory);
+}
+
+inline void __cdecl operator delete[](PVOID Memory) noexcept
+{
+    operator delete(Memory);
+}
+
+inline void __cdecl operator delete[](PVOID Memory, size_t Size) noexcept
 {
     UNREFERENCED_PARAMETER(Size);
     operator delete(Memory);

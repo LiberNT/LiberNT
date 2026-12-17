@@ -223,7 +223,7 @@ public:
 
     IMP_IPortEvents;
     IMP_IDrmPort2;
-    IMP_IPortClsVersion;
+    STDMETHODIMP_(DWORD) GetVersion(VOID);
     IMP_IUnregisterSubdevice;
     IMP_IUnregisterPhysicalConnection;
 

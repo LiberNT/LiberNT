@@ -7,8 +7,7 @@
 
 #include "portcls.hpp"
 
-/* The header keeps this one from drivers for later systems */
-class CDmaChannel : public IDmaChannelSlave, public CUnknown
+class CDmaChannel : public IPcpDmaChannelSlave, public CUnknown
 {
 private:
     PDMA_ADAPTER m_Adapter;
@@ -50,7 +49,12 @@ public:
         m_Adapter->DmaOperations->PutDmaAdapter(m_Adapter);
     }
 
-    IMP_IDmaChannelSlave;
+    IMP_IDmaChannel;
+
+    STDMETHODIMP_(NTSTATUS) Start(_In_ ULONG MapSize, _In_ BOOLEAN WriteToDevice);
+    STDMETHODIMP_(NTSTATUS) Stop(VOID);
+    STDMETHODIMP_(ULONG) ReadCounter(VOID);
+    STDMETHODIMP_(NTSTATUS) WaitForTC(_In_ ULONG Timeout);
 };
 
 STDMETHODIMP_(NTSTATUS)
@@ -59,7 +63,7 @@ CDmaChannel::NonDelegatingQueryInterface(
     _COM_Outptr_ PVOID *Interface)
 {
     if (!m_Master && IsEqualGUIDAligned(InterfaceId, PcpSlaveInterface))
-        return PcpQueryInterface<IDmaChannelSlave>(this, PcpSlaveInterface, InterfaceId, Interface);
+        return PcpQueryInterface<IPcpDmaChannelSlave>(this, PcpSlaveInterface, InterfaceId, Interface);
     return PcpQueryInterface<IDmaChannel>(this, IID_IDmaChannel, InterfaceId, Interface);
 }
 

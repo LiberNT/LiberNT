@@ -40,23 +40,14 @@ static GUID UsbAudioFilterCategories[] =
     { STATIC_KSCATEGORY_AUDIO },
     { STATIC_KSCATEGORY_RENDER },
     { STATIC_KSCATEGORY_CAPTURE },
-    { STATIC_KSCATEGORY_AUDIO_DEVICE },
     { STATIC_KSCATEGORY_TOPOLOGY }
 };
 
 KSPIN_INTERFACE StandardPinInterface =
-{
-     {STATIC_KSINTERFACESETID_Standard},
-     KSINTERFACE_STANDARD_STREAMING,
-     0
-};
+DEFINE_KSPIN_INTERFACE_ITEM(KSINTERFACESETID_Standard, KSINTERFACE_STANDARD_STREAMING);
 
 KSPIN_MEDIUM StandardPinMedium =
-{
-     {STATIC_KSMEDIUMSETID_Standard},
-     KSMEDIUM_TYPE_ANYINSTANCE,
-     0
-};
+DEFINE_KSPIN_MEDIUM_ITEM(KSMEDIUMSETID_Standard, KSMEDIUM_TYPE_ANYINSTANCE);
 
 LPGUID
 UsbAudioGetPinCategoryFromTerminalDescriptor(
@@ -72,7 +63,7 @@ UsbAudioGetTerminalNodeType(
     /*
      * USB streaming terminals are the digital boundary between the host
      * wave pin and the device topology. Model that boundary as the ADC/DAC
-     * converter so sysaudio/mmixer can walk from the converter to both the
+     * converter so the audio endpoints can be found from the converter to both the
      * wave pin and the physical bridge pin. Non-streaming terminals keep
      * their physical endpoint role.
      */

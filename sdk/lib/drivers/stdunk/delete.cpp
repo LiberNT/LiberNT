@@ -25,3 +25,31 @@ operator delete(
     UNREFERENCED_PARAMETER(Size);
     operator delete(Memory);
 }
+
+void
+__cdecl
+operator delete(
+    PVOID Memory,
+    ULONG Tag) noexcept
+{
+    if (Memory != NULL)
+        ExFreePoolWithTag(Memory, Tag);
+}
+
+void
+__cdecl
+operator delete[](
+    PVOID Memory) noexcept
+{
+    operator delete(Memory);
+}
+
+void
+__cdecl
+operator delete[](
+    PVOID Memory,
+    size_t Size) noexcept
+{
+    UNREFERENCED_PARAMETER(Size);
+    operator delete(Memory);
+}

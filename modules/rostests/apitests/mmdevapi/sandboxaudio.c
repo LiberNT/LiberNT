@@ -307,7 +307,7 @@ static const char *ResultStage(DWORD Result)
         case 0: return "complete";
         case SANDBOX_AUDIO_COM: return "COM initialization";
         case SANDBOX_AUDIO_EVENTS: return "broker events";
-        case SANDBOX_AUDIO_DEVICE_INTERFACE: return "WDMAUD device interface";
+        case SANDBOX_AUDIO_DEVICE_INTERFACE: return "audio device interface";
         case SANDBOX_AUDIO_ENUMERATOR: return "MMDevice enumerator";
         case SANDBOX_AUDIO_ENDPOINT: return "default endpoint";
         case SANDBOX_AUDIO_ACTIVATE: return "IAudioClient3 activation";

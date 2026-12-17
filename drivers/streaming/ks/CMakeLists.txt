@@ -1,4 +1,5 @@
 
+add_definitions(-D_KSDDK_)
 spec2def(ks.sys ks.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE

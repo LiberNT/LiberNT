@@ -1,4 +1,5 @@
 
+add_definitions(-D_KSDDK_)
 spec2def(ksuser.dll ksuser.spec ADD_IMPORTLIB)
 
 add_library(ksuser MODULE
