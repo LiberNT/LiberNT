@@ -109,6 +109,18 @@ static void TestWaits(void)
         { true, 1, 1, 0, 0, 1090, 1110, 1 },
         { true, 1, 1, 0, 0, 1090, 1190, 0 },
         { false, 1, 2, 0, 0, 1090, 1190, 1 },
+        /* The refresh at 200 passed but its interrupt has not come, and the wait counts it */
+        { true, 3, 1, 51, 100, 10, 201, 2 },
+        { true, 3, 1, 52, 200, 10, 201, 1 },
+        { false, 1, 2, 51, 100, 10, 199, 1 },
+        { false, 1, 2, 51, 100, 10, 201, 0 },
+        { true, 1, 1, 50, 1000, 1010, 1150, 0 },
+        { true, 1, 1, 50, 1000, 1010, 1099, 1 },
+        /* The last frame came after a refresh whose interrupt is still to come */
+        { true, 1, 1, 50, 1000, 1150, 1160, 2 },
+        { true, 4, 1, 50, 1000, 1390, 1395, 7 },
+        /* The clock reads before the last reported refresh */
+        { true, 4, 2, 60, 2000, 1000, 1000, 4 },
         /* The sample is four refreshes old, and older */
         { true, 1, 1, 50, 1000, 1390, 1400, 0 },
         { true, 1, 1, 50, 999, 1390, 1400, 1 },

@@ -114,8 +114,17 @@ static inline bool DxgiRefreshIsCurrent(UINT refreshes, LONGLONG vblank, LONGLON
     return refreshes && now - vblank <= 4 * period;
 }
 
+/* The number of the refresh at or before time, counted from the last one reported */
+static inline LONGLONG DxgiRefreshNumber(UINT refreshes, LONGLONG vblank, LONGLONG period, LONGLONG time)
+{
+    assert(period > 0);
+    return refreshes + (time - vblank) / period - ((time - vblank) % period < 0);
+}
+
 /* A flip frame keeps the display for its own interval, unless the next one has none. A copied frame waits for its
- * own interval. Without a current sample, count whole periods since the last frame. */
+ * own interval. The time says whether the last frame stayed long enough, and the wait counts the interrupts still
+ * to come, which can arrive later than their refreshes. Without a current sample, count whole periods since the
+ * last frame. */
 static inline UINT DxgiRefreshesToWait(bool flip, UINT held, UINT interval, UINT refreshes, LONGLONG vblank, LONGLONG period,
                                        LONGLONG then, LONGLONG now)
 {
@@ -124,8 +133,18 @@ static inline UINT DxgiRefreshesToWait(bool flip, UINT held, UINT interval, UINT
     UINT hold = !interval ? 0 : flip ? held : interval;
 
     if (!hold) return 0;
-    UINT passed = DxgiRefreshesBetween(DxgiRefreshIsCurrent(refreshes, vblank, period, now) ? vblank : then, period, then, now);
-    return passed < hold ? hold - passed : 0;
+    if (!DxgiRefreshIsCurrent(refreshes, vblank, period, now))
+    {
+        UINT passed = DxgiRefreshesBetween(then, period, then, now);
+        return passed < hold ? hold - passed : 0;
+    }
+    LONGLONG last = DxgiRefreshNumber(refreshes, vblank, period, then) + hold;
+    LONGLONG current = DxgiRefreshNumber(refreshes, vblank, period, now);
+    if (current >= last) return 0;
+    LONGLONG count = last - (current < refreshes ? current : refreshes);
+    assert(count > 0);
+    assert(count <= hold + 4);
+    return static_cast<UINT>(count);
 }
 
 /* The intervals of the frames that still have refreshes to come, the one on the display first. */
@@ -162,7 +181,7 @@ public:
         assert(period > 0);
         assert(now >= at);
         bool current = DxgiRefreshIsCurrent(refreshes, vblank, period, now);
-        LONGLONG number = refreshes + (now - vblank) / period - ((now - vblank) % period < 0);
+        LONGLONG number = DxgiRefreshNumber(refreshes, vblank, period, now);
         LONGLONG passed = (now - at) / period;
 
         if (current && indexed)
