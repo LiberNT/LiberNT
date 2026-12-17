@@ -73,6 +73,7 @@ extern void func_SysButtonDevices(void);
 extern void func_UsbHubInformation(void);
 extern void func_SwDevice(void);
 extern void func_UsbInterfaceIds(void);
+extern void func_WineFakeDlls(void);
 
 extern void func_ClassPropertyAndLog(void);
 const struct test winetest_testlist[] =
@@ -148,6 +149,7 @@ const struct test winetest_testlist[] =
     { "UsbHubInformation", func_UsbHubInformation },
     { "SwDevice", func_SwDevice },
     { "UsbInterfaceIds", func_UsbInterfaceIds },
+    { "WineFakeDlls", func_WineFakeDlls },
     { "ClassPropertyAndLog", func_ClassPropertyAndLog },
     { 0, 0 }
 };

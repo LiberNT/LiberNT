@@ -108,7 +108,8 @@ enum class RowKind
     Slider,
     Button,
     Link,
-    Text
+    Text,
+    Arrangement
 };
 
 namespace Settings
@@ -256,6 +257,16 @@ struct HeroTile
     PageId Target = PageId::None;
 };
 
+struct DisplayLayoutDraft
+{
+    std::vector<std::wstring> Names;
+    std::vector<UINT> Numbers;
+    std::vector<RECTL> Rects;
+    ULONG Main = 0;
+    LONG Selected = -1;
+    bool Moved = false;
+};
+
 struct SettingRow
 {
     RowKind Kind = RowKind::Info;
@@ -292,6 +303,7 @@ struct SettingRow
     Settings::RowCallback<std::wstring> Label;
     bool Device = false;
     std::vector<HeroTile> Tiles;
+    DisplayLayoutDraft *Draft = NULL;
 };
 
 struct SettingGroup
@@ -349,6 +361,7 @@ public:
     SettingRow &Link(const std::wstring &title, const std::wstring &detail, LPCWSTR icon,
                      Settings::RowCallback<void> invoke);
     SettingRow &Text(const std::wstring &text);
+    SettingRow &Arrangement(DisplayLayoutDraft *draft);
 
     SettingsHost *Host;
     std::wstring Param;
@@ -430,6 +443,7 @@ void BuildRecovery(PageBuilder &page);
 void BuildBootLoader(PageBuilder &page);
 void BuildBootEntry(PageBuilder &page);
 int RunBootLoaderSelfTest(LPCWSTR mode, LPCWSTR log);
+int RunDisplayLayoutSelfTest(int argc, LPWSTR *argv);
 void BuildDevices(PageBuilder &page);
 void BuildBluetooth(PageBuilder &page);
 void BuildMouse(PageBuilder &page);

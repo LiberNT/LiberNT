@@ -59,6 +59,7 @@ add_executable(dxgi_apitest
     tearing_present.cpp
     factory_media.cpp
     detached_output.cpp
+    duplicated_outputs.cpp
     testlist.c)
 
 target_include_directories(dxgi_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/system/dwm)

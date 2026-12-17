@@ -29,7 +29,8 @@ list(APPEND SOURCE
     kdnet.c
     kdnic.c
     kdplatform.c
-    kdsession.c)
+    kdsession.c
+    kdshare.c)
 
 if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
     list(APPEND SOURCE x86/kdarch.c)

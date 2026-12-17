@@ -47,12 +47,15 @@ NTAPI
 EngpGetPDEV(
     _In_opt_ PUNICODE_STRING pustrDevice)
 {
+    PPDEVOBJ Device = &PrimaryPdev;
+
     if (pustrDevice != NULL && pustrDevice->Buffer != NULL &&
         wcscmp(pustrDevice->Buffer, SecondaryDevice.szWinDeviceName) == 0)
     {
-        return &SecondaryPdev;
+        Device = &SecondaryPdev;
     }
-    return &PrimaryPdev;
+    PDEVOBJ_vReference(Device);
+    return Device;
 }
 
 PGRAPHICS_DEVICE
@@ -75,7 +78,25 @@ NTAPI
 PDEVOBJ_vRelease(
     _Inout_ PPDEVOBJ ppdev)
 {
-    UNREFERENCED_PARAMETER(ppdev);
+    ASSERT(ppdev->cPdevRefs > 1);
+    --ppdev->cPdevRefs;
+}
+
+PPDEVOBJ
+MultiPrimaryDisplay(
+    _In_ PMDEVOBJ pmdev)
+{
+    HOST_CHECK(pmdev == gpmdev && pmdev->cDev == 2);
+    return &PrimaryPdev;
+}
+
+BOOL
+NTAPI
+PDEVOBJ_bIsScaled(
+    _In_ PPDEVOBJ ppdev)
+{
+    HOST_CHECK(ppdev == &PrimaryPdev || ppdev == &SecondaryPdev);
+    return FALSE;
 }
 
 VOID
@@ -163,10 +184,12 @@ InitMockState(
     CurrentSecondaryMode.dmDisplayFrequency = 60;
 
     RtlZeroMemory(&PrimaryPdev, sizeof(PrimaryPdev));
+    PrimaryPdev.cPdevRefs = 1;
     PrimaryPdev.pGraphicsDevice = &PrimaryDevice;
     PrimaryPdev.pdmwDev = &CurrentPrimaryMode;
 
     RtlZeroMemory(&SecondaryPdev, sizeof(SecondaryPdev));
+    SecondaryPdev.cPdevRefs = 1;
     SecondaryPdev.pGraphicsDevice = &SecondaryDevice;
     SecondaryPdev.pdmwDev = &CurrentSecondaryMode;
 
@@ -284,6 +307,17 @@ int main(void)
                    "Secondary display DM_DISPLAYFREQUENCY=144 was not probed as 2560x1440@144Hz (probes=%u, %ux%u@%uHz)",
                    (unsigned int)ProbeCount, (unsigned int)LastProbedMode.dmPelsWidth,
                    (unsigned int)LastProbedMode.dmPelsHeight, (unsigned int)LastProbedMode.dmDisplayFrequency);
+
+    InitMockState(2);
+    RtlZeroMemory(&dm, sizeof(dm));
+    dm.dmSize = sizeof(dm);
+    dm.dmFields = DM_DISPLAYFREQUENCY;
+    dm.dmDisplayFrequency = 120;
+    Result = UserChangeDisplaySettings(NULL, &dm, CDS_TEST, NULL);
+    HOST_CHECK(Result == DISP_CHANGE_SUCCESSFUL);
+    HOST_CHECK(ProbeCount == 1 && LastProbedMode.dmPelsWidth == 1920 &&
+               LastProbedMode.dmPelsHeight == 1080 && LastProbedMode.dmDisplayFrequency == 120);
+    HOST_CHECK(PrimaryPdev.cPdevRefs == 1 && SecondaryPdev.cPdevRefs == 1);
 
     return HOST_CHECK_DONE();
 }

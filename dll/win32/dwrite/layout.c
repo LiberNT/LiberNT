@@ -99,7 +99,7 @@ struct layout_range {
     IDWriteInlineObject *object;
     BOOL pair_kerning;
     IDWriteFontCollection *collection;
-    WCHAR locale[LOCALE_NAME_MAX_LENGTH];
+    WCHAR *locale;
     WCHAR *fontfamily;
     struct dwrite_format_axes *axes;
 };
@@ -3169,8 +3169,11 @@ static struct layout_range_header *alloc_layout_range(struct dwrite_textlayout *
         range->fontsize = layout->format.fontsize;
 
         range->fontfamily = wcsdup(layout->format.family_name);
-        if (!range->fontfamily)
+        range->locale = wcsdup(layout->format.locale);
+        if (!range->fontfamily || !range->locale)
         {
+            free(range->fontfamily);
+            free(range->locale);
             free(range);
             return NULL;
         }
@@ -3180,7 +3183,6 @@ static struct layout_range_header *alloc_layout_range(struct dwrite_textlayout *
             IDWriteFontCollection_AddRef(range->collection);
         range->axes = layout->format.axes;
         format_addref_axes(range->axes);
-        wcscpy(range->locale, layout->format.locale);
 
         h = &range->h;
         break;
@@ -3242,8 +3244,11 @@ static struct layout_range_header *alloc_layout_range_from(struct layout_range_h
 
         *range = *from;
         range->fontfamily = wcsdup(from->fontfamily);
-        if (!range->fontfamily)
+        range->locale = wcsdup(from->locale);
+        if (!range->fontfamily || !range->locale)
         {
+            free(range->fontfamily);
+            free(range->locale);
             free(range);
             return NULL;
         }
@@ -3313,6 +3318,7 @@ static void free_layout_range(struct layout_range_header *h)
         if (range->collection)
             IDWriteFontCollection_Release(range->collection);
         free(range->fontfamily);
+        free(range->locale);
         format_release_axes(range->axes);
         break;
     }
@@ -3449,8 +3455,12 @@ static BOOL set_layout_range_attrval(struct layout_range_header *h, enum layout_
         changed = !!wcsicmp(dest->locale, value->u.locale);
         if (changed)
         {
-            wcscpy(dest->locale, value->u.locale);
-            wcslwr(dest->locale);
+            WCHAR *locale = wcsdup(value->u.locale);
+
+            if (!locale)
+                return FALSE;
+            free(dest->locale);
+            dest->locale = wcslwr(locale);
         }
         break;
     case LAYOUT_RANGE_ATTR_FONTFAMILY:
@@ -4151,6 +4161,28 @@ static HRESULT WINAPI dwritetextlayout_SetTypography(IDWriteTextLayout4 *iface, 
     return set_layout_range_attr(layout, LAYOUT_RANGE_ATTR_TYPOGRAPHY, &value);
 }
 
+static BOOL is_valid_locale_name(const WCHAR *locale)
+{
+    unsigned int len = 0;
+
+    if (!*locale)
+        return TRUE;
+
+    for (;; locale++)
+    {
+        if (*locale && *locale != '-')
+        {
+            len++;
+            continue;
+        }
+        if (!len || len > 8)
+            return FALSE;
+        if (!*locale)
+            return TRUE;
+        len = 0;
+    }
+}
+
 static HRESULT WINAPI dwritetextlayout_SetLocaleName(IDWriteTextLayout4 *iface, WCHAR const* locale,
         DWRITE_TEXT_RANGE range)
 {
@@ -4159,7 +4191,7 @@ static HRESULT WINAPI dwritetextlayout_SetLocaleName(IDWriteTextLayout4 *iface, 
 
     TRACE("%p, %s, %s.\n", iface, debugstr_w(locale), debugstr_range(&range));
 
-    if (!locale || wcslen(locale) > LOCALE_NAME_MAX_LENGTH-1)
+    if (!locale || !is_valid_locale_name(locale))
         return E_INVALIDARG;
 
     value.range = range;

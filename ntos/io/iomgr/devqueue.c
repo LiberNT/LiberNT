@@ -22,6 +22,10 @@ IopCallStartIo(
     DeviceObject->DriverObject->DriverStartIo(DeviceObject, Irp);
 }
 
+/*
+ * A cancel routine compares its packet with CurrentIrp and the queue under the
+ * cancel spin lock, so the packet leaves one and enters the other under it.
+ */
 static
 VOID
 IopStartNextPacketWorker(
@@ -31,10 +35,12 @@ IopStartNextPacketWorker(
     _In_ ULONG Key)
 {
     PKDEVICE_QUEUE_ENTRY Entry;
-    KIRQL OldIrql;
-    PIRP Irp;
+    KIRQL OldIrql = PASSIVE_LEVEL;
+    PIRP Irp = NULL;
 
-    DeviceObject->CurrentIrp = NULL;
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+
+    if (Cancelable) IoAcquireCancelSpinLock(&OldIrql);
 
     if (ByKey)
     {
@@ -45,72 +51,71 @@ IopStartNextPacketWorker(
         Entry = KeRemoveDeviceQueue(&DeviceObject->DeviceQueue);
     }
 
-    if (Entry == NULL) return;
+    if (Entry != NULL) Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.DeviceQueueEntry);
 
-    Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.DeviceQueueEntry);
+    DeviceObject->CurrentIrp = Irp;
 
-    if (!Cancelable)
+    if (Cancelable)
     {
-        IopCallStartIo(DeviceObject, Irp);
-        return;
+        if (Irp != NULL && (IoGetDevObjExtension(DeviceObject)->StartIoFlags & DOE_SIO_NO_CANCEL))
+        {
+            IoSetCancelRoutine(Irp, NULL);
+        }
+
+        IoReleaseCancelSpinLock(OldIrql);
     }
 
-    IoAcquireCancelSpinLock(&OldIrql);
-    IoSetCancelRoutine(Irp, NULL);
-    IoReleaseCancelSpinLock(OldIrql);
-
-    IopCallStartIo(DeviceObject, Irp);
+    if (Irp != NULL) DeviceObject->DriverObject->DriverStartIo(DeviceObject, Irp);
 }
 
+/*
+ * Each request is for one packet. While a processor starts packets here, the
+ * requests of StartIo and of other processors are only counted, so StartIo is
+ * not entered from its own request again and again.
+ */
+static
+VOID
+IopStartNextDeferredPacket(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ BOOLEAN Cancelable,
+    _In_ BOOLEAN ByKey,
+    _In_ ULONG Key)
+{
+    PEXTENDED_DEVOBJ_EXTENSION Extension = IoGetDevObjExtension(DeviceObject);
+    ULONG Request = (ByKey ? DOE_SIO_WITH_KEY : 0) | (Cancelable ? DOE_SIO_CANCELABLE : 0);
+    ULONG Flags;
+
+    Extension->StartIoKey = Key;
+    InterlockedAnd((PLONG)&Extension->StartIoFlags, Request | ~(DOE_SIO_WITH_KEY | DOE_SIO_CANCELABLE));
+    InterlockedOr((PLONG)&Extension->StartIoFlags, Request);
+
+    if (InterlockedIncrement(&Extension->StartIoCount) != 1) return;
+
+    do
+    {
+        Flags = Extension->StartIoFlags;
+        IopStartNextPacketWorker(DeviceObject,
+                                 (Flags & DOE_SIO_CANCELABLE) != 0,
+                                 (Flags & DOE_SIO_WITH_KEY) != 0,
+                                 Extension->StartIoKey);
+    } while (InterlockedDecrement(&Extension->StartIoCount) != 0);
+}
+
+static
 VOID
 IopStartNextPacket(
     _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ BOOLEAN Cancelable)
-{
-    IopStartNextPacketWorker(DeviceObject, Cancelable, FALSE, 0);
-}
-
-VOID
-IopStartNextPacketByKey(
-    _In_ PDEVICE_OBJECT DeviceObject,
     _In_ BOOLEAN Cancelable,
+    _In_ BOOLEAN ByKey,
     _In_ ULONG Key)
 {
-    IopStartNextPacketWorker(DeviceObject, Cancelable, TRUE, Key);
-}
-
-VOID
-IopStartNextPacketByKeyEx(
-    _In_ PDEVICE_OBJECT DeviceObject,
-    _In_ ULONG Key,
-    _In_ ULONG Flags)
-{
-    PEXTENDED_DEVOBJ_EXTENSION Extension = IoGetDevObjExtension(DeviceObject);
-    BOOLEAN Cancelable;
-    ULONG CurrentKey = Key;
-    ULONG CurrentFlags = Flags;
-
-    Cancelable = (Extension->StartIoFlags & DOE_SIO_CANCELABLE) != 0;
-
-    while (TRUE)
+    if (IoGetDevObjExtension(DeviceObject)->StartIoFlags & DOE_SIO_DEFERRED)
     {
-        if (CurrentFlags & DOE_SIO_WITH_KEY)
-        {
-            IopStartNextPacketByKey(DeviceObject, Cancelable, CurrentKey);
-        }
-        else if (CurrentFlags & DOE_SIO_NO_KEY)
-        {
-            IopStartNextPacket(DeviceObject, Cancelable);
-        }
-
-        CurrentFlags = InterlockedExchange((PLONG)&Extension->StartIoFlags,
-                                           Extension->StartIoFlags &
-                                               ~(DOE_SIO_WITH_KEY |
-                                                 DOE_SIO_NO_KEY |
-                                                 DOE_SIO_DEFERRED));
-        if (!(CurrentFlags & (DOE_SIO_WITH_KEY | DOE_SIO_NO_KEY))) return;
-
-        CurrentKey = Extension->StartIoKey;
+        IopStartNextDeferredPacket(DeviceObject, Cancelable, ByKey, Key);
+    }
+    else
+    {
+        IopStartNextPacketWorker(DeviceObject, Cancelable, ByKey, Key);
     }
 }
 
@@ -162,6 +167,13 @@ IoStartPacket(
             IoReleaseCancelSpinLock(CancelIrql);
         }
 
+        if (CancelFunction != NULL && (IoGetDevObjExtension(DeviceObject)->StartIoFlags & DOE_SIO_NO_CANCEL))
+        {
+            IoAcquireCancelSpinLock(&CancelIrql);
+            IoSetCancelRoutine(Irp, NULL);
+            IoReleaseCancelSpinLock(CancelIrql);
+        }
+
         IopCallStartIo(DeviceObject, Irp);
         KeLowerIrql(OldIrql);
         return;
@@ -203,24 +215,7 @@ IoStartNextPacket(
     _In_ PDEVICE_OBJECT DeviceObject,
     _In_ BOOLEAN Cancelable)
 {
-    PEXTENDED_DEVOBJ_EXTENSION Extension = IoGetDevObjExtension(DeviceObject);
-    ULONG Flags;
-
-    if (!(Extension->StartIoFlags & DOE_SIO_DEFERRED))
-    {
-        IopStartNextPacket(DeviceObject, Cancelable);
-        return;
-    }
-
-    Flags = InterlockedOr((PLONG)&Extension->StartIoFlags, DOE_SIO_NO_KEY);
-
-    if (Flags & (DOE_SIO_WITH_KEY | DOE_SIO_NO_KEY)) return;
-
-    if (InterlockedCompareExchange(&Extension->StartIoCount, 1, 0) != 0) return;
-
-    IopStartNextPacketByKeyEx(DeviceObject, 0, DOE_SIO_NO_KEY);
-
-    InterlockedExchange(&Extension->StartIoCount, 0);
+    IopStartNextPacket(DeviceObject, Cancelable, FALSE, 0);
 }
 
 VOID
@@ -230,26 +225,7 @@ IoStartNextPacketByKey(
     _In_ BOOLEAN Cancelable,
     _In_ ULONG Key)
 {
-    PEXTENDED_DEVOBJ_EXTENSION Extension = IoGetDevObjExtension(DeviceObject);
-    ULONG Flags;
-
-    if (!(Extension->StartIoFlags & DOE_SIO_DEFERRED))
-    {
-        IopStartNextPacketByKey(DeviceObject, Cancelable, Key);
-        return;
-    }
-
-    Extension->StartIoKey = Key;
-
-    Flags = InterlockedOr((PLONG)&Extension->StartIoFlags, DOE_SIO_WITH_KEY);
-
-    if (Flags & (DOE_SIO_WITH_KEY | DOE_SIO_NO_KEY)) return;
-
-    if (InterlockedCompareExchange(&Extension->StartIoCount, 1, 0) != 0) return;
-
-    IopStartNextPacketByKeyEx(DeviceObject, Key, DOE_SIO_WITH_KEY);
-
-    InterlockedExchange(&Extension->StartIoCount, 0);
+    IopStartNextPacket(DeviceObject, Cancelable, TRUE, Key);
 }
 
 VOID
@@ -273,11 +249,9 @@ IoSetStartIoAttributes(
     if (NonCancelable)
     {
         Extension->StartIoFlags |= DOE_SIO_NO_CANCEL;
-        Extension->StartIoFlags &= ~DOE_SIO_CANCELABLE;
     }
     else
     {
         Extension->StartIoFlags &= ~DOE_SIO_NO_CANCEL;
-        Extension->StartIoFlags |= DOE_SIO_CANCELABLE;
     }
 }
