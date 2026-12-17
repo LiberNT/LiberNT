@@ -1,0 +1,16 @@
+; PROJECT:     LiberNT Software Device Enumerator
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Service and root-enumerated instance of the software device bus
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\swenum","DisplayName",0x00000000,"Software Bus Driver"
+HKLM,"SYSTEM\CurrentControlSet\Services\swenum","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\swenum","Group",0x00000000,"Extended Base"
+HKLM,"SYSTEM\CurrentControlSet\Services\swenum","ImagePath",0x00020000,"System32\drivers\swenum.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\swenum","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\swenum","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\SYSTEM\0000","DeviceDesc",0x00000000,"Plug and Play Software Device Enumerator"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\SYSTEM\0000","HardwareID",0x00010000,"ROOT\SWENUM"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\SYSTEM\0000","Service",0x00000000,"swenum"
+HKLM,"SYSTEM\CurrentControlSet\Enum\Root\SYSTEM\0000","ClassGUID",0x00000000,"{4d36e97d-e325-11ce-bfc1-08002be10318}"
