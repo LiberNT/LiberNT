@@ -1593,6 +1593,9 @@ KiFindIdealProcessor(
     return Best;
 }
 
+/* Entries one balance looks at under a remote processor's lock, so the hold stays short however deep the queue */
+#define KI_BALANCE_SCAN_LIMIT 32
+
 /*
  * Pulls work towards a processor that has none. Only a thread that may run on
  * the target is taken, and only from a processor that would still have work
@@ -1607,7 +1610,7 @@ KiBalanceReadyQueues(
     PKPRCB Source, BestSource = NULL;
     PKTHREAD Thread, BestThread = NULL;
     PLIST_ENTRY Head, Entry;
-    ULONG Processor, Summary, BestWaitTime = 0, Own;
+    ULONG Processor, Summary, BestWaitTime = 0, Own, Scanned;
     LONG Priority, BestPriority = -1;
     BOOLEAN Found;
 
@@ -1638,6 +1641,7 @@ KiBalanceReadyQueues(
 
         KiAcquirePrcbLock(Source);
 
+        Scanned = 0;
         for (Summary = Source->ReadySummary; Summary != 0; Summary &= ~PRIORITY_MASK(Priority))
         {
             BitScanReverse((PULONG)&Priority, Summary);
@@ -1646,8 +1650,9 @@ KiBalanceReadyQueues(
 
             KiAssertReadyQueue(Source, Priority);
             Head = &Source->DispatcherReadyListHead[Priority];
-            for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
+            for (Entry = Head->Flink; (Entry != Head) && (Scanned < KI_BALANCE_SCAN_LIMIT); Entry = Entry->Flink)
             {
+                Scanned++;
                 Thread = CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry);
                 if ((Thread->State != Ready) ||
                     !KiIsProcessorInSet(KiThreadAffinity(Thread), Target->Number) ||
@@ -1667,7 +1672,7 @@ KiBalanceReadyQueues(
                 }
             }
 
-            if (Priority == BestPriority)
+            if ((Priority == BestPriority) || (Scanned == KI_BALANCE_SCAN_LIMIT))
                 break;
         }
 
@@ -1687,7 +1692,9 @@ KiBalanceReadyQueues(
     if (Source->ReadySummary & PRIORITY_MASK(Priority))
     {
         Head = &Source->DispatcherReadyListHead[Priority];
-        for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
+        for (Entry = Head->Flink, Scanned = 0;
+             (Entry != Head) && (Scanned < KI_BALANCE_SCAN_LIMIT);
+             Entry = Entry->Flink, Scanned++)
         {
             if (CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry) == BestThread)
             {
