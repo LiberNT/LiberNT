@@ -1138,31 +1138,16 @@ IntCompositionScreenReadServed(_In_ ULONG Request)
     KeSetEvent(g_ScreenReadEvent, IO_NO_INCREMENT, FALSE);
 }
 
-/* A screen read sees the drawing before it. A driver that cannot capture the composed desktop reads dwm's copy instead:
- * have dwm refresh it. The others capture the displayed picture: have dwm present what it has not shown yet. */
-VOID
-IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
+static VOID
+IntCompositionPrepareScreenReadUnlocked(_In_ HDC hDC)
 {
     LARGE_INTEGER Timeout;
     NTSTATUS Status;
     PKEVENT Event;
     LONG Target;
-    PDC pdc;
-    BOOL Screen;
 
-    if (!g_DwmAttached || hDC == NULL || ExGetPreviousMode() != UserMode || UserIsEntered() ||
-        IntCompositionIsAttachedProcess())
-    {
-        return;
-    }
-    pdc = DC_LockDc(hDC);
-    if (pdc == NULL)
-        return;
-    Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
-             pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
-    DC_UnlockDc(pdc);
-    if (!Screen)
-        return;
+    UNREFERENCED_PARAMETER(hDC);
+
     if (!g_DwmScreenMirror)
     {
         UserEnterExclusive();
@@ -1196,6 +1181,60 @@ IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
         ASSERT(Status == STATUS_SUCCESS || Status == STATUS_TIMEOUT);
         DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
     }
+}
+
+/* A screen read sees the drawing before it. A driver that cannot capture the composed desktop reads dwm's copy instead:
+ * have dwm refresh it. The others capture the displayed picture: have dwm present what it has not shown yet. */
+VOID
+IntCompositionPrepareScreenRead(_In_opt_ HDC hDC)
+{
+    PDC pdc;
+    BOOL Screen;
+
+    if (!g_DwmAttached || hDC == NULL || ExGetPreviousMode() != UserMode || UserIsEntered() ||
+        IntCompositionIsAttachedProcess())
+    {
+        return;
+    }
+    pdc = DC_LockDc(hDC);
+    if (pdc == NULL)
+        return;
+    Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
+             pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
+    DC_UnlockDc(pdc);
+    if (!Screen)
+        return;
+    IntCompositionPrepareScreenReadUnlocked(hDC);
+}
+
+/* Kernel-mode PrintScreen (SnapWindow) runs under UserEnterExclusive(); flush or temporarily
+ * drop the unnested USER lock so DWM can refresh its composed screen mirror before BitBlt. */
+VOID
+IntCompositionPrepareScreenReadFromSnap(_In_opt_ HDC hDC)
+{
+    PDC pdc;
+    BOOL Screen;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (!g_DwmAttached || hDC == NULL || IntCompositionIsAttachedProcess())
+        return;
+    pdc = DC_LockDc(hDC);
+    if (pdc == NULL)
+        return;
+    Screen = pdc->dctype == DCTYPE_DIRECT && pdc->ppdev != NULL &&
+             pdc->dclevel.pSurface != NULL && pdc->dclevel.pSurface == pdc->ppdev->pSurface;
+    DC_UnlockDc(pdc);
+    if (!Screen)
+        return;
+    if (!g_DwmScreenMirror)
+    {
+        (VOID)IntCompositionDwmFlush();
+        return;
+    }
+    UserLeave();
+    if (!UserIsEntered())
+        IntCompositionPrepareScreenReadUnlocked(hDC);
+    UserEnterExclusive();
 }
 
 static BOOL IntCompositionPaintOpen(_In_ REDIRECT_ENTRY *Entry, _In_ LONGLONG Now);
