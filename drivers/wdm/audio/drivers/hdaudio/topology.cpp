@@ -169,10 +169,10 @@ STDMETHODIMP CHdaTopology::QueryInterface(REFIID Interface, PVOID *Object)
 
 VOID CHdaTopology::BuildDescriptor()
 {
-    PCPIN_DESCRIPTOR *Bridge = &m_Pins[HDA_TOPO_PIN_BRIDGE(m_Render)];
-    PCPIN_DESCRIPTOR *Connector = &m_Pins[HDA_TOPO_PIN_CONNECTOR(m_Render)];
-    ULONG Source = m_Render ? HDA_TOPO_PIN_BRIDGE(TRUE) : HDA_TOPO_PIN_CONNECTOR(FALSE);
-    ULONG Sink = m_Render ? HDA_TOPO_PIN_CONNECTOR(TRUE) : HDA_TOPO_PIN_BRIDGE(FALSE);
+    PCPIN_DESCRIPTOR *Bridge = &m_Pins[HDA_TOPO_PIN_BRIDGE];
+    PCPIN_DESCRIPTOR *Connector = &m_Pins[HDA_TOPO_PIN_CONNECTOR];
+    ULONG Source = m_Render ? HDA_TOPO_PIN_BRIDGE : HDA_TOPO_PIN_CONNECTOR;
+    ULONG Sink = m_Render ? HDA_TOPO_PIN_CONNECTOR : HDA_TOPO_PIN_BRIDGE;
 
     Bridge->KsPinDescriptor.DataRangesCount = RTL_NUMBER_OF(HdaAnalogRanges);
     Bridge->KsPinDescriptor.DataRanges = HdaAnalogRanges;
@@ -180,7 +180,6 @@ VOID CHdaTopology::BuildDescriptor()
     Bridge->KsPinDescriptor.Communication = KSPIN_COMMUNICATION_NONE;
     Bridge->KsPinDescriptor.Category = &KSCATEGORY_AUDIO;
 
-    Connector->AutomationTable = &HdaJackAutomation;
     Connector->KsPinDescriptor.DataRangesCount = RTL_NUMBER_OF(HdaAnalogRanges);
     Connector->KsPinDescriptor.DataRanges = HdaAnalogRanges;
     Connector->KsPinDescriptor.DataFlow = m_Render ? KSPIN_DATAFLOW_OUT : KSPIN_DATAFLOW_IN;
@@ -210,7 +209,7 @@ VOID CHdaTopology::BuildDescriptor()
     m_Nodes[m_Filter.NodeCount - 1].Name = &KSAUDFNAME_MASTER_MUTE;
 
     m_Filter.Version = 0;
-    m_Filter.AutomationTable = NULL;
+    m_Filter.AutomationTable = &HdaJackAutomation;
     m_Filter.PinSize = sizeof(PCPIN_DESCRIPTOR);
     m_Filter.PinCount = RTL_NUMBER_OF(m_Pins);
     m_Filter.Pins = m_Pins;
@@ -395,10 +394,12 @@ NTSTATUS NTAPI CHdaTopology::PropertyJack(PPCPROPERTY_REQUEST Request)
     ULONG Item = Second ? sizeof(KSJACK_DESCRIPTION2) : sizeof(KSJACK_DESCRIPTION);
     ULONG Size = sizeof(KSMULTIPLE_ITEM) + Count * Item;
     PKSMULTIPLE_ITEM Multiple;
-    ULONG Index;
+    BOOLEAN Display = (Endpoint->Info.Digital & (HDACODEC_DIGITAL_HDMI | HDACODEC_DIGITAL_DP)) != 0;
+    ULONG Index, PinId;
 
-    if (Request->InstanceSize < sizeof(ULONG) || *(PULONG)Request->Instance != HDA_TOPO_PIN_CONNECTOR(This->m_Render))
-        return STATUS_NOT_FOUND;
+    if (Request->InstanceSize < sizeof(ULONG))
+        return STATUS_INVALID_PARAMETER;
+    PinId = *(PULONG)Request->Instance;
     if (Request->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
     {
         if (Request->ValueSize < sizeof(ULONG))
@@ -409,6 +410,8 @@ NTSTATUS NTAPI CHdaTopology::PropertyJack(PPCPROPERTY_REQUEST Request)
     }
     if (!(Request->Verb & KSPROPERTY_TYPE_GET))
         return STATUS_INVALID_DEVICE_REQUEST;
+    if (PinId != HDA_TOPO_PIN_CONNECTOR)
+        return PinId == HDA_TOPO_PIN_BRIDGE ? STATUS_NOT_SUPPORTED : STATUS_INVALID_PARAMETER;
     if (Request->ValueSize == 0)
     {
         Request->ValueSize = Size;
@@ -430,7 +433,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyJack(PPCPROPERTY_REQUEST Request)
 
             Jack->DeviceStateInfo = 0;
             Jack->JackCapabilities = (HdaPinDetects(Pin) ? JACKDESC2_PRESENCE_DETECT_CAPABILITY : 0) |
-                                     ((Endpoint->Info.Digital & (HDACODEC_DIGITAL_HDMI | HDACODEC_DIGITAL_DP)) ? JACKDESC2_DYNAMIC_FORMAT_CHANGE_CAPABILITY : 0);
+                                     (Display ? JACKDESC2_DYNAMIC_FORMAT_CHANGE_CAPABILITY : 0);
         }
         else
         {
@@ -438,11 +441,14 @@ NTSTATUS NTAPI CHdaTopology::PropertyJack(PPCPROPERTY_REQUEST Request)
             ULONG Location = (Pin->Config & HDA_CONFIG_DEFAULTCONF_LOCATION_MASK) >> HDA_CONFIG_DEFAULTCONF_LOCATION_SHIFT;
             INT Present = HdaPinDetects(Pin) ? This->m_Adapter->PinPresent(Pin->Node) : -1;
 
-            Jack->ChannelMapping = (Index == 0) ? Endpoint->Info.ChannelMask : KSAUDIO_SPEAKER_STEREO;
+            /* Only analog outputs have a jack for each pair of speakers */
+            Jack->ChannelMapping = 0;
+            if (This->m_Render && Endpoint->Info.Digital == 0)
+                Jack->ChannelMapping = (Index == 0) ? Endpoint->Info.ChannelMask : KSAUDIO_SPEAKER_STEREO;
             Jack->Color = HdaColors[(Pin->Config & HDA_CONFIG_DEFAULTCONF_COLOR_MASK) >> HDA_CONFIG_DEFAULTCONF_COLOR_SHIFT];
             Jack->ConnectionType = HdaConnectionType(Pin->Config);
             Jack->GeoLocation = HdaGeoLocation(Pin->Config);
-            Jack->GenLocation = (EPcxGenLocation)(Location >> 4);
+            Jack->GenLocation = Display ? eGenLocPrimaryBox : (EPcxGenLocation)(Location >> 4);
             Jack->PortConnection = HdaPortConnection(Pin->Config);
             Jack->IsConnected = (Present != 0);
         }
@@ -458,6 +464,9 @@ NTSTATUS NTAPI CHdaTopology::EventJack(PPCEVENT_REQUEST Request)
 
     if (Request->Verb == PCEVENT_VERB_ADD)
     {
+        /* The node of a request to the filter is the pin that it names */
+        if (Request->Node != HDA_TOPO_PIN_CONNECTOR)
+            return STATUS_INVALID_PARAMETER;
         if (Events == NULL)
             return STATUS_NOT_SUPPORTED;
         Events->AddEventToEventList(Request->EventEntry);
