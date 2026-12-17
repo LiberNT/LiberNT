@@ -13,7 +13,6 @@ class CPinWavePci;
 typedef struct _PCI_FRAME
 {
     LIST_ENTRY ListEntry;
-    CPinWavePci *Pin;
     struct _PCI_REQUEST *Request;
     PKSSTREAM_HEADER Header;
     PMDL Mdl;
@@ -33,6 +32,8 @@ typedef struct _PCI_REQUEST
     ULONG FramesLeft;
     ULONG FramesCount;
     NTSTATUS Status;
+    LONG Building;          /* Frames whose addresses are being looked up */
+    KEVENT Built;
     PCI_FRAME Frames[ANYSIZE_ARRAY];
 } PCI_REQUEST, *PPCI_REQUEST;
 
@@ -86,10 +87,6 @@ private:
     ULONG m_PreFetch;
     ULONGLONG m_Submitted;
 
-    /* Frames whose addresses are being looked up */
-    LONG m_Building;
-    KEVENT m_Built;
-
     static DRIVER_LIST_CONTROL ListReady;
     static DRIVER_CANCEL Cancel;
 
@@ -108,13 +105,12 @@ protected:
 
 public:
     CPinWavePci(_In_ ULONG PinId, _In_ BOOLEAN Capture)
-        : CPin(PinId, Capture), m_Waiting(FALSE), m_PreFetch(0), m_Submitted(0), m_Building(0)
+        : CPin(PinId, Capture), m_Waiting(FALSE), m_PreFetch(0), m_Submitted(0)
     {
         KeInitializeSpinLock(&m_DataLock);
         InitializeListHead(&m_Requests);
         InitializeListHead(&m_Frames);
         InitializeListHead(&m_Mappings);
-        KeInitializeEvent(&m_Built, NotificationEvent, TRUE);
     }
 
     ~CPinWavePci();
@@ -259,7 +255,7 @@ CPinWavePci::CompleteRequests(
         Status = Request->Status;
         FreeRequest(Request);
         Irp->IoStatus.Status = Status;
-        Irp->IoStatus.Information = NT_SUCCESS(Status) ? PcpOutputLength(Irp) : 0;
+        Irp->IoStatus.Information = m_Capture && NT_SUCCESS(Status) ? PcpOutputLength(Irp) : 0;
         IoCompleteRequest(Irp, IO_SOUND_INCREMENT);
     }
 }
@@ -278,8 +274,10 @@ CPinWavePci::EndFrame(
     ASSERT(Request->FramesLeft != 0);
     if (--Request->FramesLeft != 0)
         return;
+
+    /* A request that is being canceled is finished by its cancel routine */
     if (IoSetCancelRoutine(Request->Irp, NULL) == NULL)
-        KeSetEvent(&m_Built, IO_NO_INCREMENT, FALSE);
+        return;
     RemoveEntryList(&Request->ListEntry);
     InsertTailList(Done, &Request->ListEntry);
 }
@@ -431,15 +429,14 @@ CPinWavePci::Revoke(
             if (Only != NULL && Request != Only)
                 continue;
 
-            /* A request that is being canceled is finished by its cancel routine */
-            if (Only == NULL && IoSetCancelRoutine(Request->Irp, NULL) == NULL)
-                continue;
             for (i = 0; i < Request->FramesCount; i++)
             {
                 if (!Request->Frames[i].Ended)
                     RemoveEntryList(&Request->Frames[i].ListEntry);
                 Request->Frames[i].Ended = TRUE;
             }
+            if (Only == NULL && IoSetCancelRoutine(Request->Irp, NULL) == NULL)
+                continue;
             Request->Status = Status;
             RemoveEntryList(Current);
             InsertTailList(&Done, Current);
@@ -470,7 +467,6 @@ VOID
 CPinWavePci::Flush()
 {
     PAGED_CODE();
-    KeWaitForSingleObject(&m_Built, Executive, KernelMode, FALSE, NULL);
     Revoke(NULL, STATUS_CANCELLED);
 }
 
@@ -483,14 +479,14 @@ CPinWavePci::ListReady(
     _In_ PVOID Context)
 {
     PPCI_FRAME Frame = static_cast<PPCI_FRAME>(Context);
-    CPinWavePci *Pin = Frame->Pin;
+    PPCI_REQUEST Request = Frame->Request;
 
     UNREFERENCED_PARAMETER(DeviceObject);
     UNREFERENCED_PARAMETER(Irp);
     ASSERT(ScatterGather->NumberOfElements != 0);
     Frame->List = ScatterGather;
-    if (InterlockedDecrement(&Pin->m_Building) == 0)
-        KeSetEvent(&Pin->m_Built, IO_NO_INCREMENT, FALSE);
+    if (InterlockedDecrement(&Request->Building) == 0)
+        KeSetEvent(&Request->Built, IO_NO_INCREMENT, FALSE);
 }
 
 NTSTATUS
@@ -502,7 +498,7 @@ CPinWavePci::Stream(
     ULONG Length = PcpOutputLength(Irp), Count = 0, Offset, i;
     PKSSTREAM_HEADER Header;
     PPCI_REQUEST Request;
-    BOOLEAN Waiting;
+    BOOLEAN Waiting = FALSE, Late;
     ULONGLONG Bytes = 0;
     NTSTATUS Status;
     KIRQL OldIrql;
@@ -511,7 +507,7 @@ CPinWavePci::Stream(
     PAGED_CODE();
     if (Write == m_Capture)
         return STATUS_INVALID_DEVICE_REQUEST;
-    if (m_StreamState == KSSTATE_STOP)
+    if (m_StreamState == KSSTATE_STOP && State() == KSSTATE_STOP)
         return STATUS_INVALID_DEVICE_STATE;
     Status = KsProbeStreamIrp(Irp, KSPROBE_ALLOCATEMDL | KSPROBE_PROBEANDLOCK | KSPROBE_SYSTEMADDRESS | (Write ? KSPROBE_STREAMWRITE : KSPROBE_STREAMREAD),
                               sizeof(KSSTREAM_HEADER));
@@ -523,7 +519,7 @@ CPinWavePci::Stream(
         if ((Write ? Header->DataUsed : Header->FrameExtent) != 0)
             Count++;
     }
-    Irp->IoStatus.Information = Length;
+    Irp->IoStatus.Information = Write ? 0 : Length;
     if (Count == 0)
         return STATUS_SUCCESS;
 
@@ -545,7 +541,6 @@ CPinWavePci::Stream(
         }
         ASSERT(i < Count);
         ASSERT(Mdl != NULL);
-        Request->Frames[i].Pin = this;
         Request->Frames[i].Request = Request;
         Request->Frames[i].Header = Header;
         Request->Frames[i].Mdl = Mdl;
@@ -558,8 +553,8 @@ CPinWavePci::Stream(
     ASSERT(i == Count);
 
     /* The addresses come at once unless the system is short of map registers; the count holds one more than there are frames */
-    KeClearEvent(&m_Built);
-    InterlockedExchange(&m_Building, Count + 1);
+    KeInitializeEvent(&Request->Built, NotificationEvent, FALSE);
+    Request->Building = Count + 1;
     for (i = 0; i < Count && NT_SUCCESS(Status); i++)
     {
         KeRaiseIrql(DISPATCH_LEVEL, &OldIrql);
@@ -569,30 +564,43 @@ CPinWavePci::Stream(
     }
     if (!NT_SUCCESS(Status))
         i--;
-    if (InterlockedExchangeAdd(&m_Building, -static_cast<LONG>(1 + Count - i)) == static_cast<LONG>(1 + Count - i))
-        KeSetEvent(&m_Built, IO_NO_INCREMENT, FALSE);
-    KeWaitForSingleObject(&m_Built, Executive, KernelMode, FALSE, NULL);
+    if (InterlockedExchangeAdd(&Request->Building, -static_cast<LONG>(1 + Count - i)) != static_cast<LONG>(1 + Count - i))
+        KeWaitForSingleObject(&Request->Built, Executive, KernelMode, FALSE, NULL);
+    ASSERT(Request->Building == 0);
     if (!NT_SUCCESS(Status))
     {
         FreeRequest(Request);
         return Status;
     }
 
-    IoMarkIrpPending(Irp);
     PCI_REQUEST_OF(Irp) = Request;
     PCI_PIN_OF(Irp) = this;
     {
         CLockGuard Guard(&m_DataLock);
 
-        IoSetCancelRoutine(Irp, Cancel);
-        if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
-            Status = STATUS_CANCELLED;
-        InsertTailList(&m_Requests, &Request->ListEntry);
-        for (i = 0; i < Count; i++)
-            InsertTailList(&m_Frames, &Request->Frames[i].ListEntry);
-        m_Submitted += Bytes;
-        Waiting = m_Waiting;
-        m_Waiting = FALSE;
+        Late = m_StreamState == KSSTATE_STOP;
+        if (!Late)
+        {
+            IoMarkIrpPending(Irp);
+            InsertTailList(&m_Requests, &Request->ListEntry);
+            for (i = 0; i < Count; i++)
+            {
+                ASSERT(Request->Frames[i].List != NULL);
+                InsertTailList(&m_Frames, &Request->Frames[i].ListEntry);
+            }
+            m_Submitted += Bytes;
+            Waiting = m_Waiting;
+            m_Waiting = FALSE;
+            IoSetCancelRoutine(Irp, Cancel);
+            if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
+                Status = STATUS_CANCELLED;
+        }
+    }
+    if (Late)
+    {
+        /* What comes while the pin stops is dropped */
+        FreeRequest(Request);
+        return STATUS_SUCCESS;
     }
     if (Status == STATUS_CANCELLED)
         Revoke(Request, STATUS_CANCELLED);
@@ -607,10 +615,14 @@ CPinWavePci::SetStreamState(
 {
     NTSTATUS Status;
 
+    /* The device has to be done with the memory of the clients before it stops */
+    if (State == KSSTATE_STOP)
+        Flush();
     Status = m_Stream->SetState(State);
     if (State == KSSTATE_STOP)
     {
-        Flush();
+        ASSERT(IsListEmpty(&m_Mappings));
+        ASSERT(IsListEmpty(&m_Frames));
         m_Submitted = 0;
         m_Waiting = FALSE;
     }

@@ -18,6 +18,7 @@ private:
     CReference<IDmaChannel> m_Channel;
     CServiceMember<CPinWaveCyclic> m_Member;
     CPacketQueue m_Queue;
+    CPacketQueue m_Playing; /* Requests whose data is in the buffer of the device. Each one is done when it has been played */
 
     /* Protects everything below, which the notification of the device changes too */
     KSPIN_LOCK m_DataLock;
@@ -52,7 +53,7 @@ public:
     ~CPinWaveCyclic()
     {
         m_Member.Leave();
-        m_Queue.Flush();
+        Flush();
     }
 
     NTSTATUS Initialize(_In_ PMINIPORTWAVECYCLIC Miniport, _In_ PKSDATAFORMAT Format);
@@ -68,6 +69,7 @@ public:
 
     VOID Flush()
     {
+        m_Playing.Flush();
         m_Queue.Flush();
     }
 };
@@ -160,6 +162,7 @@ CPinWaveCyclic::Play(
         m_Ahead -= Passed;
     }
     m_Device = Position;
+    m_Playing.Reach(m_Done);
 
     Lead = min(CYCLIC_LEAD * m_Interval, m_BufferSize - m_BlockAlign);
     while (m_Ahead < Lead && m_Queue.Peek(&Irp, &Data, &Length))
@@ -168,7 +171,7 @@ CPinWaveCyclic::Play(
         m_Channel->CopyTo(static_cast<PUCHAR>(m_Channel->SystemAddress()) + m_Cursor, Data, Length);
         m_Cursor = (m_Cursor + Length) % m_BufferSize;
         m_Ahead += Length;
-        m_Queue.Advance(Irp, Length, FALSE);
+        m_Queue.Advance(Irp, Length, FALSE, &m_Playing, m_Done + m_Ahead);
     }
     Silence(m_Cursor, min(CYCLIC_LEAD * m_Interval, m_BufferSize - m_Ahead));
 }
@@ -250,7 +253,7 @@ CPinWaveCyclic::SetStreamState(
             m_Device = m_Cursor = m_Ahead = 0;
             m_Done = m_Submitted = 0;
         }
-        m_Queue.Flush();
+        Flush();
     }
     return Status;
 }
@@ -298,6 +301,7 @@ CPinWaveCyclic::Stream(
     BOOLEAN Write = IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_WRITE_STREAM;
     ULONGLONG Bytes;
     NTSTATUS Status;
+    BOOLEAN Late;
 
     if (Write == m_Capture)
         return STATUS_INVALID_DEVICE_REQUEST;
@@ -309,9 +313,14 @@ CPinWaveCyclic::Stream(
     {
         CLockGuard Guard(&m_DataLock);
 
-        m_Submitted += Bytes;
+        Late = m_StreamState == KSSTATE_STOP;
+        if (!Late)
+            m_Submitted += Bytes;
     }
-    Service();
+    if (Late)
+        m_Queue.Flush();
+    else
+        Service();
     return Status;
 }
 

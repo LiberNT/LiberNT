@@ -13,6 +13,10 @@
 #define PACKET_OFFSET(Irp)  (*reinterpret_cast<PULONG_PTR>(&(Irp)->Tail.Overlay.DriverContext[2]))
 #define PACKET_MDL(Irp)     (*reinterpret_cast<PMDL *>(&(Irp)->Tail.Overlay.DriverContext[3]))
 
+/* Where the request is done, once it is through; this takes the last two places on 32-bit systems */
+#define PACKET_END(Irp)     (*reinterpret_cast<UNALIGNED ULONGLONG *>(&(Irp)->Tail.Overlay.DriverContext[2]))
+C_ASSERT(sizeof(ULONGLONG) <= 2 * sizeof(PVOID));
+
 static
 PUCHAR
 PacketEnd(
@@ -78,7 +82,7 @@ CPacketQueue::Add(
     PACKET_OFFSET(Irp) = 0;
     PACKET_MDL(Irp) = Irp->MdlAddress;
     PacketSkipEmpty(Irp);
-    Irp->IoStatus.Information = PcpOutputLength(Irp);
+    Irp->IoStatus.Information = Write ? 0 : PcpOutputLength(Irp);
     if (*Bytes == 0)
         return STATUS_SUCCESS;
     IoMarkIrpPending(Irp);
@@ -147,7 +151,9 @@ VOID
 CPacketQueue::Advance(
     _In_ PIRP Irp,
     _In_ ULONG Length,
-    _In_ BOOLEAN EndFrame)
+    _In_ BOOLEAN EndFrame,
+    _Inout_opt_ CPacketQueue *Next,
+    _In_ ULONGLONG End)
 {
     PKSSTREAM_HEADER Header = PACKET_HEADER(Irp);
 
@@ -168,7 +174,31 @@ CPacketQueue::Advance(
         return;
     }
     KsRemoveSpecificIrpFromCancelableQueue(Irp);
-    Finish(Irp, STATUS_SUCCESS);
+    if (Next == NULL)
+    {
+        Finish(Irp, STATUS_SUCCESS);
+        return;
+    }
+    PACKET_END(Irp) = End;
+    KsAddIrpToCancelableQueue(&Next->m_Requests, &Next->m_Lock, Irp, KsListEntryTail, NULL);
+}
+
+VOID
+CPacketQueue::Reach(
+    _In_ ULONGLONG Place)
+{
+    PIRP Irp;
+
+    while ((Irp = KsRemoveIrpFromCancelableQueue(&m_Requests, &m_Lock, KsListEntryHead, KsAcquireOnlySingleItem)) != NULL)
+    {
+        if (PACKET_END(Irp) > Place)
+        {
+            KsReleaseIrpOnCancelableQueue(Irp, NULL);
+            return;
+        }
+        KsRemoveSpecificIrpFromCancelableQueue(Irp);
+        Finish(Irp, STATUS_SUCCESS);
+    }
 }
 
 VOID

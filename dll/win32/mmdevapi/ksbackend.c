@@ -1566,7 +1566,7 @@ static BOOL initialize_wavert(struct reactos_stream *stream)
     else
     {
         error = GetLastError();
-        if (error != ERROR_NOT_SUPPORTED && error != ERROR_INVALID_FUNCTION && error != ERROR_CALL_NOT_IMPLEMENTED)
+        if (error != ERROR_NOT_FOUND && error != ERROR_NOT_SUPPORTED && error != ERROR_INVALID_FUNCTION && error != ERROR_CALL_NOT_IMPLEMENTED)
             return FALSE;
     }
     return TRUE;

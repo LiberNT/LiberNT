@@ -7,6 +7,263 @@
 
 #include "PcTest.hpp"
 
+/* For systems that have no DMA adapter for the device of the test: one that takes the addresses of memory as they are, and a channel with a buffer in plain memory */
+/* A request that comes while the pin is being stopped */
+static struct
+{
+    const KAV_FILE *Pin;
+    KAV_STREAM Stream;
+} Late;
+
+static
+VOID
+SendLate(
+    _In_ KSSTATE State)
+{
+    const KAV_FILE *Pin = Late.Pin;
+
+    if (State != KSSTATE_STOP || Pin == NULL)
+        return;
+    Late.Pin = NULL;
+    KavStream(&Late.Stream, Pin, TRUE, 1, 16);
+}
+
+static ULONG PlainRegisters;
+
+static
+NTSTATUS
+NTAPI
+GetList(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PMDL Mdl,
+    _In_ PVOID CurrentVa,
+    _In_ ULONG Length,
+    _In_ PDRIVER_LIST_CONTROL ExecutionRoutine,
+    _In_opt_ PVOID Context,
+    _In_ BOOLEAN WriteToDevice)
+{
+    PUCHAR Address = static_cast<PUCHAR>(MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority | MdlMappingNoExecute)) +
+                     (static_cast<PUCHAR>(CurrentVa) - static_cast<PUCHAR>(MmGetMdlVirtualAddress(Mdl)));
+    PSCATTER_GATHER_LIST List;
+    ULONG Part;
+
+    UNREFERENCED_PARAMETER(DmaAdapter);
+    UNREFERENCED_PARAMETER(WriteToDevice);
+    List = static_cast<PSCATTER_GATHER_LIST>(ExAllocatePoolZero(NonPagedPoolNx, sizeof(*List) + (Length / PAGE_SIZE + 2) * sizeof(SCATTER_GATHER_ELEMENT), PCT_TAG));
+    if (List == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    for (; Length != 0; Length -= Part, Address += Part, List->NumberOfElements++)
+    {
+        Part = min(Length, PAGE_SIZE - BYTE_OFFSET(Address));
+        List->Elements[List->NumberOfElements].Address = MmGetPhysicalAddress(Address);
+        List->Elements[List->NumberOfElements].Length = Part;
+    }
+    ExecutionRoutine(DeviceObject, NULL, List, Context);
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+NTAPI
+PutList(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PSCATTER_GATHER_LIST ScatterGather,
+    _In_ BOOLEAN WriteToDevice)
+{
+    UNREFERENCED_PARAMETER(DmaAdapter);
+    UNREFERENCED_PARAMETER(WriteToDevice);
+    ExFreePoolWithTag(ScatterGather, PCT_TAG);
+}
+
+static
+VOID
+NTAPI
+PutAdapter(
+    _In_ PDMA_ADAPTER DmaAdapter)
+{
+    UNREFERENCED_PARAMETER(DmaAdapter);
+}
+
+static
+NTSTATUS
+NTAPI
+TakeAdapterChannel(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ ULONG NumberOfMapRegisters,
+    _In_ PDRIVER_CONTROL ExecutionRoutine,
+    _In_opt_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(DmaAdapter);
+    UNREFERENCED_PARAMETER(NumberOfMapRegisters);
+    (VOID)ExecutionRoutine(DeviceObject, NULL, &PlainRegisters, Context);
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+NTAPI
+PutAdapterChannel(
+    _In_ PDMA_ADAPTER DmaAdapter)
+{
+    UNREFERENCED_PARAMETER(DmaAdapter);
+}
+
+static
+VOID
+NTAPI
+PutMapRegisters(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PVOID MapRegisterBase,
+    _In_ ULONG NumberOfMapRegisters)
+{
+    UNREFERENCED_PARAMETER(DmaAdapter);
+    UNREFERENCED_PARAMETER(MapRegisterBase);
+    UNREFERENCED_PARAMETER(NumberOfMapRegisters);
+}
+
+static
+PHYSICAL_ADDRESS
+NTAPI
+MapPart(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PMDL Mdl,
+    _In_ PVOID MapRegisterBase,
+    _In_ PVOID CurrentVa,
+    _Inout_ PULONG Length,
+    _In_ BOOLEAN WriteToDevice)
+{
+    PUCHAR Address = static_cast<PUCHAR>(MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority | MdlMappingNoExecute)) +
+                     (static_cast<PUCHAR>(CurrentVa) - static_cast<PUCHAR>(MmGetMdlVirtualAddress(Mdl)));
+
+    UNREFERENCED_PARAMETER(DmaAdapter);
+    UNREFERENCED_PARAMETER(MapRegisterBase);
+    UNREFERENCED_PARAMETER(WriteToDevice);
+    *Length = min(*Length, PAGE_SIZE - BYTE_OFFSET(Address));
+    return MmGetPhysicalAddress(Address);
+}
+
+static
+BOOLEAN
+NTAPI
+FlushBuffers(
+    _In_ PDMA_ADAPTER DmaAdapter,
+    _In_ PMDL Mdl,
+    _In_ PVOID MapRegisterBase,
+    _In_ PVOID CurrentVa,
+    _In_ ULONG Length,
+    _In_ BOOLEAN WriteToDevice)
+{
+    UNREFERENCED_PARAMETER(DmaAdapter);
+    UNREFERENCED_PARAMETER(Mdl);
+    UNREFERENCED_PARAMETER(MapRegisterBase);
+    UNREFERENCED_PARAMETER(CurrentVa);
+    UNREFERENCED_PARAMETER(Length);
+    UNREFERENCED_PARAMETER(WriteToDevice);
+    return TRUE;
+}
+
+static
+ULONG
+NTAPI
+GetAlignment(
+    _In_ PDMA_ADAPTER DmaAdapter)
+{
+    UNREFERENCED_PARAMETER(DmaAdapter);
+    return 1;
+}
+
+static DMA_OPERATIONS PlainOperations;
+static DMA_ADAPTER PlainAdapter = { 1, sizeof(DMA_ADAPTER), &PlainOperations };
+
+class CTestChannel : public IDmaChannel, public CUnknown
+{
+private:
+    PVOID m_Buffer;
+    ULONG m_Size;
+
+public:
+    DECLARE_STD_UNKNOWN();
+
+    CTestChannel() : CUnknown(NULL), m_Buffer(NULL), m_Size(0)
+    {
+    }
+
+    ~CTestChannel()
+    {
+        FreeBuffer();
+    }
+
+    STDMETHODIMP_(NTSTATUS) AllocateBuffer(_In_ ULONG BufferSize, _In_opt_ PPHYSICAL_ADDRESS PhysicalAddressConstraint)
+    {
+        UNREFERENCED_PARAMETER(PhysicalAddressConstraint);
+        m_Buffer = ExAllocatePoolWithTag(NonPagedPoolNx, BufferSize, PCT_TAG);
+        m_Size = m_Buffer != NULL ? BufferSize : 0;
+        return m_Buffer != NULL ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    STDMETHODIMP_(void) FreeBuffer()
+    {
+        if (m_Buffer != NULL)
+            ExFreePoolWithTag(m_Buffer, PCT_TAG);
+        m_Buffer = NULL;
+    }
+
+    STDMETHODIMP_(ULONG) TransferCount() { return m_Size; }
+    STDMETHODIMP_(ULONG) MaximumBufferSize() { return 0x4000; }
+    STDMETHODIMP_(ULONG) AllocatedBufferSize() { return m_Size; }
+    STDMETHODIMP_(ULONG) BufferSize() { return m_Size; }
+    STDMETHODIMP_(void) SetBufferSize(_In_ ULONG BufferSize) { m_Size = BufferSize; }
+    STDMETHODIMP_(PVOID) SystemAddress() { return m_Buffer; }
+    STDMETHODIMP_(PADAPTER_OBJECT) GetAdapterObject() { return reinterpret_cast<PADAPTER_OBJECT>(&PlainAdapter); }
+    STDMETHODIMP_(void) CopyTo(_Inout_updates_bytes_(ByteCount) PVOID Destination, _In_reads_bytes_(ByteCount) PVOID Source, _In_ ULONG ByteCount)
+    {
+        RtlCopyMemory(Destination, Source, ByteCount);
+    }
+    STDMETHODIMP_(void) CopyFrom(_Inout_updates_bytes_(ByteCount) PVOID Destination, _In_reads_bytes_(ByteCount) PVOID Source, _In_ ULONG ByteCount)
+    {
+        RtlCopyMemory(Destination, Source, ByteCount);
+    }
+    IMP_PHYSICAL_ADDRESS(IDmaChannel, PhysicalAddress, ())
+    {
+        *Result = MmGetPhysicalAddress(m_Buffer);
+        return Result;
+    }
+};
+
+TEST_QUERY(CTestChannel, IDmaChannel)
+
+/* The channel of the port, or else the one above */
+static
+NTSTATUS
+TakeChannel(
+    _In_ NTSTATUS Status,
+    _Inout_ PDMACHANNEL *DmaChannel)
+{
+    CTestChannel *Channel;
+
+    if (Status != STATUS_DEVICE_CONFIGURATION_ERROR)
+        return Status;
+    trace("There is no DMA adapter for the device\n");
+    PlainOperations.Size = sizeof(PlainOperations);
+    PlainOperations.PutDmaAdapter = PutAdapter;
+    PlainOperations.AllocateAdapterChannel = TakeAdapterChannel;
+    PlainOperations.FlushAdapterBuffers = FlushBuffers;
+    PlainOperations.FreeAdapterChannel = PutAdapterChannel;
+    PlainOperations.FreeMapRegisters = PutMapRegisters;
+    PlainOperations.MapTransfer = MapPart;
+    PlainOperations.GetDmaAlignment = GetAlignment;
+    PlainOperations.GetScatterGatherList = GetList;
+    PlainOperations.PutScatterGatherList = PutList;
+    Channel = new(NonPagedPoolNx, PCT_TAG) CTestChannel();
+    if (Channel == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Channel->AddRef();
+    *DmaChannel = Channel;
+    return STATUS_SUCCESS;
+}
+
 /* ---- WavePci ---- */
 
 class CTestStreamPci : public IMiniportWavePciStream, public CUnknown
@@ -37,6 +294,7 @@ public:
     STDMETHODIMP_(NTSTATUS) SetState(_In_ KSSTATE State)
     {
         KavLog(PctState, State);
+        SendLate(State);
         return STATUS_SUCCESS;
     }
 
@@ -123,6 +381,7 @@ public:
         KavLog(PctNewStream, Pin << 1 | Capture);
         *ServiceGroup = NULL;
         Status = m_Port->NewMasterDmaChannel(DmaChannel, NULL, PoolType, NULL, TRUE, TRUE, FALSE, FALSE, Width32Bits, MaximumDmaSpeed, 0x10000, 0);
+        Status = TakeChannel(Status, DmaChannel);
         ok_eq_hex(Status, STATUS_SUCCESS);
         if (!NT_SUCCESS(Status))
             return Status;
@@ -194,6 +453,7 @@ START_TEST(PcWavePci)
     KAV_FILE Filter, Pin;
     KAV_STREAM First, Second;
     ULONG Bytes, Flags, Returned;
+    PDRIVER_CANCEL CancelRoutine;
     PUCHAR Address;
 
     PciStream = NULL;
@@ -236,12 +496,33 @@ START_TEST(PcWavePci)
         ok_eq_hex(GiveMapping(2), STATUS_SUCCESS);
         ok_bool_true(KavIsDone(&First), "Done");
         ok_eq_hex(First.IoStatus.Status, STATUS_SUCCESS);
-        ok_eq_ulongptr(First.IoStatus.Information, 2 * sizeof(KSSTREAM_HEADER));
+        ok_eq_ulongptr(First.IoStatus.Information, 0);
         KavExpectNothing();
 
         ok_eq_hex(KavProperty(&Pin, &AudioSetId, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_TYPE_GET, 0, &Position, sizeof(Position), &Returned), STATUS_SUCCESS);
         ok_eq_ulonglong(Position.PlayOffset, 12ULL);
         ok_eq_ulonglong(Position.WriteOffset, 80ULL);
+
+        /* The device gives the last mapping back when the request is already being canceled */
+        KavStream(&First, &Pin, TRUE, 1, 16);
+        KavClear();
+        ok_eq_hex(TakeMapping(6, &Bytes, &Address, &Flags), STATUS_SUCCESS);
+        IoAcquireCancelSpinLock(&First.Irp->CancelIrql);
+        First.Irp->Cancel = TRUE;
+        CancelRoutine = IoSetCancelRoutine(First.Irp, NULL);
+        IoReleaseCancelSpinLock(First.Irp->CancelIrql);
+        if (!skip(CancelRoutine != NULL, "The request cannot be canceled\n"))
+        {
+            ok_eq_hex(GiveMapping(6), STATUS_SUCCESS);
+            ok_bool_false(KavIsDone(&First), "Done before the cancellation");
+            if (!KavIsDone(&First))
+            {
+                IoAcquireCancelSpinLock(&First.Irp->CancelIrql);
+                CancelRoutine(IoGetCurrentIrpStackLocation(First.Irp)->DeviceObject, First.Irp);
+            }
+            ok_bool_true(KavIsDone(&First), "Done by the cancellation");
+            ok_eq_hex(First.IoStatus.Status, STATUS_CANCELLED);
+        }
 
         /* The device has to give back what is canceled */
         KavStream(&First, &Pin, TRUE, 1, 16);
@@ -254,10 +535,14 @@ START_TEST(PcWavePci)
         ok_bool_true(KavIsDone(&First), "Done by cancellation");
         ok_eq_hex(First.IoStatus.Status, STATUS_CANCELLED);
         ok_bool_false(KavIsDone(&Second), "The other request");
+        Late.Pin = &Pin;
         ok_eq_hex(KavSetState(&Pin, KSSTATE_STOP), STATUS_SUCCESS);
+        ok(Late.Pin == NULL, "No stop\n");
+        ok_eq_hex(Late.Stream.Status, STATUS_SUCCESS);
+        ok_eq_hex(Late.Stream.IoStatus.Status, STATUS_SUCCESS);
         ok_bool_true(KavIsDone(&Second), "Done by the stop");
         trace("A packet that is left when the pin stops: 0x%lx, %lu\n", Second.IoStatus.Status, static_cast<ULONG>(Second.IoStatus.Information));
-        KavExpect({ PctState, KSSTATE_ACQUIRE }, { PctState, KSSTATE_STOP }, { PctRevoke, 0x0505 });
+        KavExpect({ PctState, KSSTATE_ACQUIRE }, { PctRevoke, 0x0505 }, { PctState, KSSTATE_STOP });
         KavClose(&Pin);
         KavExpect({ PctStreamGone, 0 });
     }
@@ -304,6 +589,7 @@ public:
     STDMETHODIMP_(NTSTATUS) SetState(_In_ KSSTATE State)
     {
         KavLog(PctState, State);
+        SendLate(State);
         return STATUS_SUCCESS;
     }
 
@@ -362,6 +648,7 @@ public:
         UNREFERENCED_PARAMETER(DataFormat);
         KavLog(PctNewStream, Pin << 1 | Capture);
         Status = Cyclic.Port->NewMasterDmaChannel(DmaChannel, NULL, NULL, 0x4000, TRUE, FALSE, Width32Bits, MaximumDmaSpeed);
+        Status = TakeChannel(Status, DmaChannel);
         ok_eq_hex(Status, STATUS_SUCCESS);
         if (!NT_SUCCESS(Status))
             return Status;
@@ -394,11 +681,17 @@ StartWaveCyclic(
 
 START_TEST(PcWaveCyclic)
 {
+    static const struct
+    {
+        ULONG Position;
+        BOOLEAN Done;
+        UCHAR First;
+    } Steps[] = { { 0, FALSE, 0x10 }, { 64, FALSE, 0x10 }, { 124, FALSE, 0x10 }, { 128, TRUE, 0x10 }, { 1920, TRUE, 0x10 }, { 0x2000, TRUE, 0x10 }, { 0x3FFC, TRUE, 0x55 }, { 0, TRUE, 0x55 } };
     KSAUDIO_POSITION Position;
     KAV_FILE Filter, Pin;
     KAV_STREAM Stream;
     PUCHAR Buffer;
-    ULONG Returned;
+    ULONG Returned, i;
 
     RtlZeroMemory(&Cyclic, sizeof(Cyclic));
     if (!AdapterBegin(StartWaveCyclic, &Filter))
@@ -423,21 +716,40 @@ START_TEST(PcWaveCyclic)
         ok_eq_hex(Buffer[0], 0x10UL);
         ok_eq_hex(Buffer[64], 0x11UL);
         ok_eq_hex(Buffer[128], 0x55UL);
-        ok_bool_true(KavIsDone(&Stream), "The data has been copied");
-        ok_eq_hex(Stream.IoStatus.Status, STATUS_SUCCESS);
 
-        /* Nothing more than the data counts as played */
-        Cyclic.Position = 32;
-        ok_eq_hex(KavProperty(&Pin, &AudioSetId, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_TYPE_GET, 0, &Position, sizeof(Position), &Returned), STATUS_SUCCESS);
-        ok_eq_ulonglong(Position.PlayOffset, 32ULL);
-        ok_eq_ulonglong(Position.WriteOffset, 128ULL);
-        Cyclic.Position = 1920;
-        Cyclic.Port->Notify(Cyclic.Group);
-        KeFlushQueuedDpcs();
+        /* The request is done when its data has been played, and the first silence is left alone until the device has passed it */
+        for (i = 0; i < RTL_NUMBER_OF(Steps); i++)
+        {
+            Cyclic.Position = Steps[i].Position;
+            Cyclic.Port->Notify(Cyclic.Group);
+            KeFlushQueuedDpcs();
+            ok(KavIsDone(&Stream) == Steps[i].Done, "Position %lu: done %d\n", Steps[i].Position, KavIsDone(&Stream));
+            ok(Buffer[0] == Steps[i].First, "Position %lu: the buffer begins with %02x\n", Steps[i].Position, Buffer[0]);
+        }
+        ok_eq_hex(Stream.IoStatus.Status, STATUS_SUCCESS);
+        ok_eq_ulongptr(Stream.IoStatus.Information, 0);
         ok_eq_hex(KavProperty(&Pin, &AudioSetId, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_TYPE_GET, 0, &Position, sizeof(Position), &Returned), STATUS_SUCCESS);
         ok_eq_ulonglong(Position.PlayOffset, 128ULL);
+        ok_eq_ulonglong(Position.WriteOffset, 128ULL);
+
+        /* What has not been played yet when the pin stops */
+        KavStream(&Stream, &Pin, TRUE, 2, 64);
+        Cyclic.Port->Notify(Cyclic.Group);
+        KeFlushQueuedDpcs();
+        ok_bool_false(KavIsDone(&Stream), "Done before it is played");
+        ok_eq_hex(KavProperty(&Pin, &AudioSetId, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_TYPE_GET, 0, &Position, sizeof(Position), &Returned), STATUS_SUCCESS);
+        ok_eq_ulonglong(Position.PlayOffset, 128ULL);
+        ok_eq_ulonglong(Position.WriteOffset, 256ULL);
+        KavClear();
+        Late.Pin = &Pin;
+        ok_eq_hex(KavSetState(&Pin, KSSTATE_STOP), STATUS_SUCCESS);
+        ok(Late.Pin == NULL, "No stop\n");
+        ok_eq_hex(Late.Stream.Status, STATUS_INVALID_DEVICE_STATE);
+        KavExpect({ PctState, KSSTATE_PAUSE }, { PctState, KSSTATE_ACQUIRE }, { PctState, KSSTATE_STOP });
+        ok_bool_true(KavIsDone(&Stream), "Done by the stop");
+        ok_eq_hex(Stream.IoStatus.Status, STATUS_CANCELLED);
         KavClose(&Pin);
-        KavExpect({ PctState, KSSTATE_PAUSE }, { PctState, KSSTATE_ACQUIRE }, { PctState, KSSTATE_STOP }, { PctStreamGone, 0 });
+        KavExpect({ PctStreamGone, 0 });
     }
     AdapterEnd(&Filter);
 }

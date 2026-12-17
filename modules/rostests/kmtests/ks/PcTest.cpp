@@ -227,6 +227,8 @@ START_TEST(PcPorts)
 
 /* ---- WaveRT ---- */
 
+static KSAUDIO_POSITION StreamPosition;
+
 class CTestStreamRT : public IMiniportWaveRTStreamNotification, public CUnknown
 {
 public:
@@ -260,8 +262,7 @@ public:
     STDMETHODIMP_(NTSTATUS) GetPosition(_Out_ PKSAUDIO_POSITION Position)
     {
         KavLog(PctPosition, 0);
-        Position->PlayOffset = 130;
-        Position->WriteOffset = 258;
+        *Position = StreamPosition;
         return STATUS_SUCCESS;
     }
 
@@ -373,10 +374,17 @@ public:
         CTestStreamRT *Object = new(NonPagedPoolNx, PCT_TAG) CTestStreamRT(PortStream);
 
         KavLog(PctNewStream, Pin << 1 | Capture);
-        ok_eq_ulong(reinterpret_cast<PKSDATAFORMAT_WAVEFORMATEX>(DataFormat)->WaveFormatEx.nSamplesPerSec, 48000UL);
         *Stream = Object;
         if (Object == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
+
+        /* The port leaves it to the miniport driver to look at the format, whatever the data ranges say */
+        if (reinterpret_cast<PKSDATAFORMAT_WAVEFORMATEX>(DataFormat)->WaveFormatEx.nSamplesPerSec != 48000)
+        {
+            delete Object;
+            *Stream = NULL;
+            return STATUS_NO_MATCH;
+        }
         Object->AddRef();
         return STATUS_SUCCESS;
     }
@@ -408,13 +416,17 @@ StartWaveRT(
 
 START_TEST(PcWaveRT)
 {
+    static const ULONGLONG Positions[][2] = { { 0, 0 }, { 1, 4 }, { 128, 128 }, { 131, 132 }, { 4092, 4092 }, { 4093, 0 }, { 5000, 904 } };
     KSRTAUDIO_BUFFER_PROPERTY_WITH_NOTIFICATION Request;
+    KSAUDIO_PRESENTATION_POSITION Presentation;
+    KSRTAUDIO_SETWRITEPACKET_INFO Write = { 0 };
+    KSRTAUDIO_GETREADPACKET_INFO Read;
     KSDATAFORMAT_WAVEFORMATEX Format;
     KSRTAUDIO_HWLATENCY Latency;
     KSAUDIO_POSITION Position;
     KSRTAUDIO_BUFFER Buffer;
     KAV_FILE Filter, Pin;
-    ULONG Returned;
+    ULONG Returned, i;
     KSSTATE State;
     BOOL Support;
 
@@ -427,8 +439,9 @@ START_TEST(PcWaveRT)
     CheckFilter(&Filter, KSINTERFACE_STANDARD_LOOPED_STREAMING);
     KavExpectNothing();
     ok_eq_hex(WaveConnect(&Filter, PIN_STREAM, KSINTERFACE_STANDARD_STREAMING, 48000, &Pin), STATUS_NO_MATCH);
-    ok_eq_hex(WaveConnect(&Filter, PIN_STREAM, KSINTERFACE_STANDARD_LOOPED_STREAMING, 96000, &Pin), STATUS_NO_MATCH);
     KavExpectNothing();
+    ok_eq_hex(WaveConnect(&Filter, PIN_STREAM, KSINTERFACE_STANDARD_LOOPED_STREAMING, 96000, &Pin), STATUS_NO_MATCH);
+    KavExpect({ PctNewStream, PIN_STREAM << 1 }, { PctStreamGone, 0 });
     ok_eq_hex(WaveConnect(&Filter, PIN_STREAM, KSINTERFACE_STANDARD_LOOPED_STREAMING, 48000, &Pin), STATUS_SUCCESS);
     if (!skip(Pin.Object != NULL, "The pin does not open\n"))
     {
@@ -443,7 +456,20 @@ START_TEST(PcWaveRT)
         ok_eq_hex(KavProperty(&Pin, &RtAudioSetId, KSPROPERTY_RTAUDIO_HWLATENCY, KSPROPERTY_TYPE_GET, 0, &Latency, sizeof(Latency), &Returned), STATUS_SUCCESS);
         ok_eq_ulong(Latency.FifoSize, 1UL);
         ok_eq_ulong(Latency.CodecDelay, 3UL);
-        ok_eq_hex(KavProperty(&Pin, &RtAudioSetId, KSPROPERTY_RTAUDIO_PACKETCOUNT, KSPROPERTY_TYPE_GET, 0, &Returned, sizeof(Returned), NULL), STATUS_NOT_SUPPORTED);
+
+        /* This stream has no packets */
+        ok_eq_hex(KavProperty(&Pin, &RtAudioSetId, KSPROPERTY_RTAUDIO_PACKETCOUNT, KSPROPERTY_TYPE_GET, 0, &Returned, sizeof(Returned), NULL), STATUS_NOT_FOUND);
+        ok_eq_hex(KavProperty(&Pin, &RtAudioSetId, KSPROPERTY_RTAUDIO_PRESENTATION_POSITION, KSPROPERTY_TYPE_GET, 0, &Presentation, sizeof(Presentation), NULL), STATUS_NOT_FOUND);
+        ok_eq_hex(KavProperty(&Pin, &RtAudioSetId, KSPROPERTY_RTAUDIO_GETREADPACKET, KSPROPERTY_TYPE_GET, 0, &Read, sizeof(Read), NULL), STATUS_NOT_FOUND);
+        ok_eq_hex(KavProperty(&Pin, &RtAudioSetId, KSPROPERTY_RTAUDIO_SETWRITEPACKET, KSPROPERTY_TYPE_SET, 0, &Write, sizeof(Write), NULL), STATUS_NOT_FOUND);
+
+        /* Before there is a buffer the format can change */
+        WaveFormat(&Format, 44100);
+        ok_eq_hex(KavProperty(&Pin, &KSPROPSETID_Connection, KSPROPERTY_CONNECTION_DATAFORMAT, KSPROPERTY_TYPE_SET, 0, &Format, sizeof(Format), NULL), STATUS_SUCCESS);
+        KavExpect({ PctFormat, 44100 });
+        RtlZeroMemory(&Format, sizeof(Format));
+        ok_eq_hex(KavProperty(&Pin, &KSPROPSETID_Connection, KSPROPERTY_CONNECTION_DATAFORMAT, KSPROPERTY_TYPE_GET, 0, &Format, sizeof(Format), &Returned), STATUS_SUCCESS);
+        ok_eq_ulong(Format.WaveFormatEx.nSamplesPerSec, 44100UL);
         ok_eq_hex(KavProperty(&Pin, &AudioSetId, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_TYPE_GET, 0, &Position, sizeof(Position), &Returned), STATUS_INVALID_DEVICE_REQUEST);
         KavExpectNothing();
 
@@ -459,29 +485,32 @@ START_TEST(PcWaveRT)
         ok(Buffer.BufferAddress != NULL, "No address\n");
         ok_eq_ulong(Buffer.ActualBufferSize, 4096UL);
         KavExpect({ PctAllocate, 2 });
-        ok_eq_hex(KsSynchronousIoControlDevice(Pin.Object, KernelMode, IOCTL_KS_PROPERTY, &Request, sizeof(Request), &Buffer, sizeof(Buffer), &Returned), STATUS_INVALID_DEVICE_STATE);
+        ok_eq_hex(KsSynchronousIoControlDevice(Pin.Object, KernelMode, IOCTL_KS_PROPERTY, &Request, sizeof(Request), &Buffer, sizeof(Buffer), &Returned), STATUS_INVALID_PARAMETER);
+        KavExpectNothing();
+        ok_eq_hex(KavProperty(&Pin, &KSPROPSETID_Connection, KSPROPERTY_CONNECTION_DATAFORMAT, KSPROPERTY_TYPE_SET, 0, &Format, sizeof(Format), NULL), STATUS_INVALID_DEVICE_STATE);
         KavExpectNothing();
 
-        /* The miniport driver goes through every state, and its position counts only between them */
-        ok_eq_hex(KavProperty(&Pin, &AudioSetId, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_TYPE_GET, 0, &Position, sizeof(Position), &Returned), STATUS_SUCCESS);
-        ok_eq_ulonglong(Position.PlayOffset, 0ULL);
+        /* The position is the next whole frame in the buffer, in every state */
+        for (i = 0; i < RTL_NUMBER_OF(Positions); i++)
+        {
+            StreamPosition.PlayOffset = StreamPosition.WriteOffset = Positions[i][0];
+            ok_eq_hex(KavProperty(&Pin, &AudioSetId, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_TYPE_GET, 0, &Position, sizeof(Position), &Returned), STATUS_SUCCESS);
+            ok(Position.PlayOffset == Positions[i][1] && Position.WriteOffset == Positions[i][1], "%I64u gives %I64u and %I64u\n", Positions[i][0], Position.PlayOffset, Position.WriteOffset);
+        }
+        StreamPosition.PlayOffset = 130;
+        StreamPosition.WriteOffset = 258;
         KavClear();
+
+        /* The miniport driver goes through every state */
         ok_eq_hex(KavSetState(&Pin, KSSTATE_RUN), STATUS_SUCCESS);
         KavExpect({ PctState, KSSTATE_ACQUIRE }, { PctState, KSSTATE_PAUSE }, { PctState, KSSTATE_RUN });
         ok_eq_hex(KavProperty(&Pin, &AudioSetId, KSPROPERTY_AUDIO_POSITION, KSPROPERTY_TYPE_GET, 0, &Position, sizeof(Position), &Returned), STATUS_SUCCESS);
-        ok_eq_ulonglong(Position.PlayOffset, 128ULL);
-        ok_eq_ulonglong(Position.WriteOffset, 256ULL);
+        ok_eq_ulonglong(Position.PlayOffset, 132ULL);
+        ok_eq_ulonglong(Position.WriteOffset, 260ULL);
         KavClear();
         State = KSSTATE_STOP;
         ok_eq_hex(KavProperty(&Pin, &KSPROPSETID_Connection, KSPROPERTY_CONNECTION_STATE, KSPROPERTY_TYPE_GET, 0, &State, sizeof(State), &Returned), STATUS_SUCCESS);
         ok_eq_int(State, KSSTATE_RUN);
-
-        WaveFormat(&Format, 44100);
-        ok_eq_hex(KavProperty(&Pin, &KSPROPSETID_Connection, KSPROPERTY_CONNECTION_DATAFORMAT, KSPROPERTY_TYPE_SET, 0, &Format, sizeof(Format), NULL), STATUS_SUCCESS);
-        KavExpect({ PctFormat, 44100 });
-        RtlZeroMemory(&Format, sizeof(Format));
-        ok_eq_hex(KavProperty(&Pin, &KSPROPSETID_Connection, KSPROPERTY_CONNECTION_DATAFORMAT, KSPROPERTY_TYPE_GET, 0, &Format, sizeof(Format), &Returned), STATUS_SUCCESS);
-        ok_eq_ulong(Format.WaveFormatEx.nSamplesPerSec, 44100UL);
         KavClose(&Pin);
         KavExpect({ PctState, KSSTATE_PAUSE }, { PctState, KSSTATE_ACQUIRE }, { PctState, KSSTATE_STOP }, { PctFree, 4096 }, { PctStreamGone, 0 });
     }
