@@ -1612,9 +1612,8 @@ IntCompositionFreeBlur(_Inout_ REDIRECT_ENTRY *Entry)
     Entry->BlurFlags = 0;
 }
 
-/* A window is composited only if it is a visible top-level window. */
 static BOOL
-IntCompositionIsCompositable(_In_ PWND Wnd)
+IntCompositionIsTopLevel(_In_ PWND Wnd)
 {
     if (Wnd == NULL || Wnd->head.pti == NULL || IntCompositionIsDying(Wnd))
         return FALSE;
@@ -1624,8 +1623,6 @@ IntCompositionIsCompositable(_In_ PWND Wnd)
      * a CPU/GDI present. */
     if (IntCompositionOwnsWindow(Wnd))
         return FALSE;
-    if (!(Wnd->style & WS_VISIBLE))
-        return FALSE;
     /* Top-level: parent is the desktop. */
     if (Wnd->spwndParent == NULL || Wnd->spwndParent != co_GetDesktopWindow(Wnd))
         return FALSE;
@@ -1633,6 +1630,27 @@ IntCompositionIsCompositable(_In_ PWND Wnd)
     if (Wnd == co_GetDesktopWindow(Wnd))
         return FALSE;
     return TRUE;
+}
+
+/* A window is composited only if it is a visible top-level window. */
+static BOOL
+IntCompositionIsCompositable(_In_ PWND Wnd)
+{
+    return IntCompositionIsTopLevel(Wnd) && (Wnd->style & WS_VISIBLE) != 0;
+}
+
+static BOOL
+IntCompositionMayPresent(_In_ PWND Wnd, _In_ PPROCESSINFO Presenter, _In_ ULONG Flags)
+{
+    PPROCESSINFO Owner = Wnd->head.pti->ppi;
+
+    ASSERT(UserIsEnteredExclusive());
+    if (Owner == Presenter)
+        return TRUE;
+    if (Wnd->head.rpdesk != gptiCurrent->rpdesk)
+        return FALSE;
+    return !(Flags & DWM_DX_PUBLISH_FLIP) ||
+           IntGetProcessIntegrity(Presenter->peProcess) >= IntGetProcessIntegrity(Owner->peProcess);
 }
 
 static VOID
@@ -1694,6 +1712,7 @@ IntCompositionFreeDxSurface(_Inout_ PWND_REDIRECT r)
     r->DxGeneration = 0;
     RtlZeroMemory(&r->DxAdapterLuid, sizeof(r->DxAdapterLuid));
     r->DxWindow = 0;
+    r->DxProcess = NULL;
     r->DxFlags = 0;
     r->DxSourceX = 0;
     r->DxSourceY = 0;
@@ -5588,6 +5607,19 @@ VOID
 IntCompositionCleanupProcess(_In_ PEPROCESS Process)
 {
     PWND Desktop;
+    ULONG i;
+
+    ASSERT(UserIsEnteredExclusive());
+    /* FIXME: Windows 11 keeps showing the last flip frame in a window whose presenting process ended */
+    for (i = 0; i < g_RedirectHighWater; ++i)
+    {
+        REDIRECT_ENTRY *Entry = &g_Redirects[i];
+
+        if (Entry->Wnd == NULL || Entry->Redirect.DxProcess != Process || Entry->Wnd->head.pti->ppi->peProcess == Process)
+            continue;
+        IntCompositionFreeDxSurface(&Entry->Redirect);
+        IntCompositionDamageWindow(Entry->Wnd);
+    }
 
     if (g_DwmProcess != Process)
         return;
@@ -6208,8 +6240,14 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
      * publish into, whichever process presents to it. */
     if (SourceWnd != NULL && SourceWnd == co_GetDesktopWindow(SourceWnd))
         return STATUS_NOT_FOUND;
-    if (SourceWnd == NULL || TopWnd == NULL || SourceWnd->head.pti == NULL ||
-        ProcessInfo == NULL || SourceWnd->head.pti->ppi != ProcessInfo)
+    if (SourceWnd == NULL || TopWnd == NULL || SourceWnd->head.pti == NULL || ProcessInfo == NULL)
+        return STATUS_ACCESS_DENIED;
+    if (Request.Action == DWM_DX_SURFACE_PUBLISH)
+    {
+        if (!IntCompositionMayPresent(SourceWnd, ProcessInfo, Request.Flags))
+            return STATUS_ACCESS_DENIED;
+    }
+    else if (SourceWnd->head.pti->ppi != ProcessInfo && Request.Action != DWM_DX_SURFACE_UNREGISTER)
     {
         return STATUS_ACCESS_DENIED;
     }
@@ -6223,8 +6261,24 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         IntCompositionOnWindowCreate(TopWnd);
         Entry = IntCompositionFind(TopWnd);
     }
+    /* The window gets its surface when it is shown; until then the entry only holds the frame. */
+    if (Entry == NULL && Request.Action == DWM_DX_SURFACE_PUBLISH && (Request.Flags & DWM_DX_PUBLISH_FLIP) &&
+        IntCompositionIsTopLevel(TopWnd))
+    {
+        Entry = IntCompositionAlloc(TopWnd);
+        if (Entry != NULL)
+        {
+            Entry->Minimized = (TopWnd->style & WS_MINIMIZE) != 0;
+            Entry->Maximized = (TopWnd->style & WS_MAXIMIZE) != 0;
+        }
+    }
     if (Entry == NULL)
         return STATUS_NOT_FOUND;
+    if (Request.Action == DWM_DX_SURFACE_UNREGISTER && SourceWnd->head.pti->ppi != ProcessInfo &&
+        Entry->Redirect.DxProcess != ProcessInfo->peProcess)
+    {
+        return STATUS_ACCESS_DENIED;
+    }
 
     switch (Request.Action)
     {
@@ -6260,7 +6314,9 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                     Request.Info.Pitch != 0 ||
                     (Request.Flags & ~(DWM_DX_PUBLISH_PREMULTIPLIED | DWM_DX_PUBLISH_RETAINED |
                                        DWM_DX_PUBLISH_SCANOUT | DWM_DX_PUBLISH_LAYER |
-                                       DWM_DX_PUBLISH_SOURCE_REGION)) != 0 ||
+                                       DWM_DX_PUBLISH_SOURCE_REGION | DWM_DX_PUBLISH_FLIP)) != 0 ||
+                    ((Request.Flags & DWM_DX_PUBLISH_FLIP) &&
+                     !(Request.Flags & DWM_DX_PUBLISH_RETAINED)) ||
                     ((Request.Flags & DWM_DX_PUBLISH_SOURCE_REGION) &&
                      ((Request.Flags & (DWM_DX_PUBLISH_LAYER | DWM_DX_PUBLISH_SCANOUT)) ||
                       Request.SourceWidth == 0 || Request.SourceHeight == 0 ||
@@ -6415,6 +6471,7 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             ASSERT(Entry->Redirect.DxSourceHeight <= Entry->Redirect.DxInfo.Height - Entry->Redirect.DxSourceY);
             Entry->Redirect.DxFlags = Publish ? Request.Flags : 0;
             Entry->Redirect.DxWindow = Request.Window;
+            Entry->Redirect.DxProcess = PsGetCurrentProcess();
             IntCompositionSetDxLayer(SourceWnd, TopWnd, Layer ? &Request : NULL,
                                      &Entry->Redirect);
             Entry->Redirect.DxReadyEvent = ReadyEvent;
