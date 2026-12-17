@@ -419,12 +419,12 @@ HRESULT Volume_OnDeviceChange(_In_ CSysTray * pSysTray, WPARAM wParam, LPARAM lP
     return FAILED(hr) ? hr : hrUpdate;
 }
 
-static void _RunVolume()
+static void _RunVolume(BOOL bTray)
 {
     ShellExecuteW(NULL,
                   NULL,
-                  L"SndVol.exe",
-                  NULL,
+                  L"sndvol32.exe",
+                  bTray ? L"/t" : NULL,
                   NULL,
                   SW_SHOWNORMAL);
 }
@@ -443,7 +443,7 @@ static void _ShowFlyout()
     if (!hwndTaskbar ||
         !SendMessageW(hwndTaskbar, WM_USER + 270, 0, cachedState))
     {
-        _RunVolume();
+        _RunVolume(TRUE);
     }
 }
 
@@ -475,7 +475,7 @@ static void _ShowContextMenu(CSysTray * pSysTray)
     switch (id)
     {
     case IDS_VOL_OPEN:
-        _RunVolume();
+        _RunVolume(FALSE);
         break;
     case IDS_VOL_ADJUST:
         _RunMMCpl();
@@ -559,7 +559,7 @@ HRESULT STDMETHODCALLTYPE Volume_Message(_In_ CSysTray * pSysTray, UINT uMsg, WP
                     break;
 
                 case WM_LBUTTONDBLCLK:
-                    _RunVolume();
+                    _RunVolume(FALSE);
                     break;
 
                 case WM_RBUTTONDOWN:
