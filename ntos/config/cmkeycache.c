@@ -670,7 +670,7 @@ CmpConstructName(
 {
     PCM_KEY_CONTROL_BLOCK Current;
     PUNICODE_STRING Name;
-    USHORT Length = 0;
+    ULONG Length = 0;
     USHORT Count;
     PWCHAR End;
 
@@ -680,12 +680,17 @@ CmpConstructName(
 
         if (Current->ParentKcb == NULL)
         {
+            if (CmpRegistryRootName.Length > MAXUSHORT - Length) return NULL;
             Length += CmpRegistryRootName.Length;
             break;
         }
 
+        if (Length > MAXUSHORT - sizeof(WCHAR)) return NULL;
         Length += sizeof(WCHAR);
-        Length += CmpNameCharCount(Current->NameBlock) * sizeof(WCHAR);
+
+        Count = CmpNameCharCount(Current->NameBlock);
+        if ((ULONG)Count * sizeof(WCHAR) > MAXUSHORT - Length) return NULL;
+        Length += Count * sizeof(WCHAR);
     }
 
     Name = ExAllocatePoolZero(PagedPool,
@@ -694,8 +699,8 @@ CmpConstructName(
     if (Name == NULL) return NULL;
 
     Name->Buffer = (PWCHAR)(Name + 1);
-    Name->Length = Length;
-    Name->MaximumLength = Length;
+    Name->Length = (USHORT)Length;
+    Name->MaximumLength = Name->Length;
 
     End = Name->Buffer + Length / sizeof(WCHAR);
 
