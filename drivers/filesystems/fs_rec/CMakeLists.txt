@@ -5,10 +5,8 @@ list(APPEND SOURCE
     exfat.c
     ext.c
     fat.c
-    ffs.c
     fs_rec.c
     ntfs.c
-    reiserfs.c
     udfs.c
     fs_rec.h)
 
