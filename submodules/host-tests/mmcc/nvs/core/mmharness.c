@@ -392,6 +392,7 @@ static const TEST_ENTRY Tests[] =
     { "image", TestImage, 0 },
     { "fixup", TestFixup, 0 },
     { "viewcharge", TestViewCharge, 0 },
+    { "imagecache", TestImageCache, 0 },
     { "noexec", TestNoExecImage, 0 },
     { "stress", TestStress, 0 },
     { "ccmm", TestCcOnMm, 0 },

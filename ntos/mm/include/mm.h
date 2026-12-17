@@ -643,6 +643,7 @@ typedef struct _MI_FILE_OPS
     VOID (*ReleaseForModWrite)(_In_opt_ PVOID Context, _In_opt_ PVOID Token);
     NTSTATUS (*AcquireForFlush)(_In_opt_ PVOID Context);
     VOID (*ReleaseForFlush)(_In_opt_ PVOID Context);
+    struct _MI_SEGMENT *(*ReferenceData)(_In_opt_ PVOID Context);
 } MI_FILE_OPS, *PMI_FILE_OPS;
 
 #define MI_MAX_FILE_IO_PAGES 16
@@ -755,6 +756,8 @@ typedef struct _MI_SEGMENT
     PMI_SEGMENT_LAYOUT Layout;
     ULONG LayoutCount;
     PMI_IMAGE_FIXUPS Fixups;
+    struct _MI_SEGMENT *CachedData;
+    ULONG64 HeldPage;
     PULONG LargeFrames;
     volatile LONG64 PagesRead;
     volatile LONG64 PagesWritten;

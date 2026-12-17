@@ -310,6 +310,20 @@ static MI_FILE_OPS MiControlFileOps =
     .AcquireForFlush = MiControlAcquireForFlush,
     .ReleaseForFlush = MiControlReleaseForFlush
 };
+static
+PMI_SEGMENT
+MiControlReferenceData(
+    _In_opt_ PVOID Context)
+{
+    PMI_CONTROL_AREA Control = Context;
+    PMI_CONTROL_AREA Data;
+
+    ASSERT(Control->Image);
+    ASSERT(Control->FileObject->SectionObjectPointer != NULL);
+    Data = MiReferenceDataControlArea(Control->FileObject->SectionObjectPointer);
+    return (Data != NULL) ? Data->Segment : NULL;
+}
+
 static MI_FILE_OPS MiControlImageOps =
 {
     .Read = MiControlImageRead,
@@ -321,7 +335,8 @@ static MI_FILE_OPS MiControlImageOps =
     .AcquireForModWrite = MiControlAcquireForModWrite,
     .ReleaseForModWrite = MiControlReleaseForModWrite,
     .AcquireForFlush = MiControlAcquireForFlush,
-    .ReleaseForFlush = MiControlReleaseForFlush
+    .ReleaseForFlush = MiControlReleaseForFlush,
+    .ReferenceData = MiControlReferenceData
 };
 static MI_FILE_OPS MiControlAnonymousOps = { .Release = MiControlRelease };
 
