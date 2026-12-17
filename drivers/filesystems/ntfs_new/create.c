@@ -3416,6 +3416,34 @@ LookupName:
         }
     }
 
+    /* MS-FSA 2.1.5.1: replacing the unnamed stream of a hidden or system file requires the same attribute in the requested attributes */
+    if (FileExisted &&
+        !OpenTargetDirectory &&
+        !NamedDataStream &&
+        !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY) &&
+        (Disposition == FILE_SUPERSEDE ||
+         Disposition == FILE_OVERWRITE ||
+         Disposition == FILE_OVERWRITE_IF))
+    {
+        NtfsFileBasicInformation ReplaceBasic;
+
+        Status = NtfsFileRecordGetBasicInformation(CurrentFile, &ReplaceBasic);
+        if (NT_SUCCESS(Status) &&
+            (((ReplaceBasic.FileAttributes & FILE_ATTRIBUTE_HIDDEN) &&
+              !(FileAttributes & FILE_ATTRIBUTE_HIDDEN)) ||
+             ((ReplaceBasic.FileAttributes & FILE_ATTRIBUTE_SYSTEM) &&
+              !(FileAttributes & FILE_ATTRIBUTE_SYSTEM))))
+        {
+            Status = STATUS_ACCESS_DENIED;
+        }
+        if (!NT_SUCCESS(Status))
+        {
+            NtfsReleaseMetadata(VolCB);
+            KeLeaveCriticalRegion();
+            return NtfsCompleteFailedCreate(VolumeDeviceObject, Irp, FileCB, CurrentFile, CachedRecord, Status);
+        }
+    }
+
     /*
      * WOF FILE-provider files become ordinary files as soon as their unnamed
      * data stream is opened for content writes.  Do this before cache sizes
