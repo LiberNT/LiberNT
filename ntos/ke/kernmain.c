@@ -198,6 +198,7 @@ KiDeleteCalloutStacks(
 
 /* The system calls a callback makes need a stack's worth below the callout frame */
 #define KI_USER_CALLOUT_STACK (KERNEL_STACK_SIZE + PAGE_SIZE)
+C_ASSERT(KI_USER_CALLOUT_STACK <= MAXIMUM_EXPANSION_SIZE);
 
 typedef struct _KI_USER_CALLOUT
 {
@@ -548,7 +549,10 @@ KeExpandKernelStackAndCalloutEx(
 
     ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
 
-    if ((Size == 0) || (Size > KERNEL_LARGE_STACK_SIZE))
+    if (Size > MAXIMUM_EXPANSION_SIZE)
+        return STATUS_INVALID_PARAMETER_3;
+
+    if (Size == 0)
         return STATUS_INVALID_PARAMETER;
 
     /*

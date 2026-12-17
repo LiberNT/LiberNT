@@ -47,6 +47,42 @@ TouchOnNewStack(
     ok_eq_uint(Fill[Level], Level);
 }
 
+static
+VOID
+NTAPI
+CountCallout(
+    _In_ PVOID Parameter)
+{
+    (*(PULONG)Parameter)++;
+}
+
+static
+VOID
+TestSizeLimit(VOID)
+{
+    ULONG Calls = 0;
+    NTSTATUS Status;
+
+    Status = KeExpandKernelStackAndCalloutEx(CountCallout, &Calls, MAXIMUM_EXPANSION_SIZE, TRUE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_ulong(Calls, 1UL);
+
+    Calls = 0;
+    Status = KeExpandKernelStackAndCalloutEx(CountCallout, &Calls, MAXIMUM_EXPANSION_SIZE + 1, TRUE, NULL);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_3);
+    ok_eq_ulong(Calls, 0UL);
+
+    Calls = 0;
+    Status = KeExpandKernelStackAndCalloutEx(CountCallout, &Calls, KERNEL_LARGE_STACK_SIZE, TRUE, NULL);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_3);
+    ok_eq_ulong(Calls, 0UL);
+
+    Calls = 0;
+    Status = KeExpandKernelStackAndCallout(CountCallout, &Calls, MAXIMUM_EXPANSION_SIZE + 1);
+    ok_eq_hex(Status, STATUS_INVALID_PARAMETER_3);
+    ok_eq_ulong(Calls, 0UL);
+}
+
 START_TEST(KeExpandKernelStack)
 {
     SIZE_T Size = CALLOUT_DEPTH * PAGE_SIZE;
@@ -54,6 +90,8 @@ START_TEST(KeExpandKernelStack)
     PVOID Base = NULL;
     NTSTATUS Status;
     ULONG Level;
+
+    TestSizeLimit();
 
     Status = ZwAllocateVirtualMemory(ZwCurrentProcess(), &Base, 0, &Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
     ok_eq_hex(Status, STATUS_SUCCESS);
