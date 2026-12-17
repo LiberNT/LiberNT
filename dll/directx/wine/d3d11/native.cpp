@@ -8393,8 +8393,10 @@ public:
     ULONG trace_count = 0, trace_lost = 0;
     ULONGLONG trace_previous = 0, trace_consumed = 0, trace_producer = 0, trace_driver = 0;
     ULONGLONG trace_submit = 0, trace_poll = 0, trace_sleeps = 0;
+    HRESULT CheckRequest(UINT, UINT, const DXGI_PRESENT_PARAMETERS *);
     HRESULT PresentMeasured(UINT, UINT, const DXGI_PRESENT_PARAMETERS *);
-    void PaceWindow(UINT interval);
+    HRESULT PaceWindow(UINT interval, UINT flags);
+    bool BuffersBusy();
     bool foreign = false, foreign_known = false;
     D3DKMT_HANDLE foreign_share = 0;
     NativeTexture2D *foreign_target = NULL;
@@ -10623,18 +10625,35 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::ResizeBuffers(UINT count, UINT width,
     return hr;
 }
 
+bool NativeSwapChain::BuffersBusy()
+{
+    if (!transports[0]) return desc.BufferCount > 2 && !Released(buffers[1]);
+    for (UINT i = 0; i < NATIVE_TRANSPORTS; ++i)
+        if (transports[i] != transport && Released(transports[i])) return false;
+    return true;
+}
+
 /* A frame that comes late has no wait left, and the application goes on at once. */
-void NativeSwapChain::PaceWindow(UINT interval)
+HRESULT NativeSwapChain::PaceWindow(UINT interval, UINT flags)
 {
     UINT count;
     {
         NativeLock guard(device);
-        if (!window || composition || primary || exclusive || device->null_render || FAILED(device->GetDeviceRemovedReason())) return;
-        count = statistics.RefreshesToWait(window, DxgiIsFlipEffect(desc.SwapEffect), interval);
-        if (!count) return;
+        if (!window || composition || primary || exclusive || device->null_render) return S_OK;
+        bool flip = DxgiIsFlipEffect(desc.SwapEffect);
+        if (flags & DXGI_PRESENT_DO_NOT_WAIT)
+        {
+            UINT limit = max(device->maximum_frame_latency ? device->maximum_frame_latency : 3, latency_semaphore ? max_latency : 1);
+            if (BuffersBusy() || (flip && statistics.QueueFull(window, interval, limit))) return DXGI_ERROR_WAS_STILL_DRAWING;
+            /* On Windows 11 a chain that copies its frames waits for the display despite the flag. */
+            if (flip) return S_OK;
+        }
+        count = statistics.RefreshesToWait(window, flip, interval);
+        if (!count) return S_OK;
         device->context->Flush();
     }
     NativeWaitVBlanks(window, count);
+    return S_OK;
 }
 
 HRESULT STDMETHODCALLTYPE NativeSwapChain::Present1(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *parameters)
@@ -10642,8 +10661,9 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::Present1(UINT interval, UINT flags, c
     ULONGLONG start = NativeTraceNow();
     trace_consumed = trace_producer = trace_driver = 0;
     trace_submit = trace_poll = trace_sleeps = 0;
-    if (interval <= 4 && !(flags & (DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE))) PaceWindow(interval);
-    HRESULT hr = PresentMeasured(interval, flags, parameters);
+    HRESULT hr = CheckRequest(interval, flags, parameters);
+    if (hr == S_OK && !(flags & (DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE))) hr = PaceWindow(interval, flags);
+    if (hr == S_OK) hr = PresentMeasured(interval, flags, parameters);
     ULONGLONG end = NativeTraceNow();
     if (hr == S_OK && !(flags & DXGI_PRESENT_TEST)) SignalFrameLatency();
     if (hr == S_OK && !(flags & DXGI_PRESENT_TEST))
@@ -10738,7 +10758,7 @@ void NativeSwapChain::DumpTrace()
     HeapFree(GetProcessHeap(), 0, values);
 }
 
-HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *parameters)
+HRESULT NativeSwapChain::CheckRequest(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *parameters)
 {
     /* TODO: present durations set through IDXGISwapChainMedia::SetPresentDuration; the frame presents at the sync interval */
     DXGI_SWAP_CHAIN_DESC1 checked = desc;
@@ -10762,6 +10782,31 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         if (!(flags & DXGI_PRESENT_TEST)) SetFullscreenState(FALSE, NULL);
         return DXGI_STATUS_OCCLUDED;
     }
+    if (flags & DXGI_PRESENT_TEST) return S_OK;
+    /* The private compositor primary has a blocking retirement contract.
+     * Ordinary client swap chains retain their nonblocking publication path. */
+    if (primary && (flags & DXGI_PRESENT_DO_NOT_WAIT)) return DXGI_ERROR_INVALID_CALL;
+    if (parameters)
+    {
+        if (!primary && !exclusive && !transports[0] && parameters->DirtyRectsCount && desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL)
+        {
+            const RECT &rect = parameters->pDirtyRects[0];
+            /* The current compositor publication carries one complete client
+             * frame; precise partial damage needs a versioned history. */
+            if (parameters->DirtyRectsCount != 1 || rect.left || rect.top
+                    || static_cast<UINT>(rect.right) != desc.Width || static_cast<UINT>(rect.bottom) != desc.Height)
+                return E_NOTIMPL;
+        }
+    }
+    return S_OK;
+}
+
+HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *parameters)
+{
+    NativeLock guard(device);
+    /* The window, the mode or the device can have changed during the wait for the display. */
+    HRESULT valid = CheckRequest(interval, flags, parameters);
+    if (valid != S_OK) return valid;
     if (flags & DXGI_PRESENT_TEST)
     {
         if (!primary) return S_OK;
@@ -10789,21 +10834,6 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
         if (status == STATUS_GRAPHICS_PRESENT_OCCLUDED) return DXGI_STATUS_OCCLUDED;
         if (status == STATUS_SUCCESS) return S_OK;
         return status < 0 ? StatusToHresult(status) : E_UNEXPECTED;
-    }
-    /* The private compositor primary has a blocking retirement contract.
-     * Ordinary client swap chains retain their nonblocking publication path. */
-    if (primary && (flags & DXGI_PRESENT_DO_NOT_WAIT)) return DXGI_ERROR_INVALID_CALL;
-    if (parameters)
-    {
-        if (!primary && !exclusive && !transports[0] && parameters->DirtyRectsCount && desc.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL)
-        {
-            const RECT &rect = parameters->pDirtyRects[0];
-            /* The current compositor publication carries one complete client
-             * frame; precise partial damage needs a versioned history. */
-            if (parameters->DirtyRectsCount != 1 || rect.left || rect.top
-                    || static_cast<UINT>(rect.right) != desc.Width || static_cast<UINT>(rect.bottom) != desc.Height)
-                return E_NOTIMPL;
-        }
     }
     bool sequence = !(flags & DXGI_PRESENT_DO_NOT_SEQUENCE);
     if (!sequence && !present_count) return S_OK;

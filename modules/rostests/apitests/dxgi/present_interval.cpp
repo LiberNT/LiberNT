@@ -14,39 +14,56 @@
 #include "../../../../dll/directx/wine/dxgi/swapchain_rules.h"
 
 #define SHOWN_REFRESHES 60
+#define IDLE_REFRESHES 24
 
 typedef NTSTATUS (APIENTRY *WAIT_FOR_VBLANK)(CONST D3DKMT_WAITFORVERTICALBLANKEVENT *);
 
+typedef BOOL (WINAPI *QUERY_COUNTER)(LARGE_INTEGER *);
+
 static WAIT_FOR_VBLANK WaitForVBlank;
+static QUERY_COUNTER QueryCounter;
+static LARGE_INTEGER Frozen;
 static LONG Waits;
+static bool Hooked;
 
 static NTSTATUS APIENTRY CountedWait(CONST D3DKMT_WAITFORVERTICALBLANKEVENT *Wait)
 {
     InterlockedIncrement(&Waits);
-    return WaitForVBlank(Wait);
+    return Frozen.QuadPart ? 0 : WaitForVBlank(Wait);
 }
 
-/* Windows 11 has no such import: its presents never wait this way, and the count stays 0 */
-static void CountWaits(HMODULE Module)
+static BOOL WINAPI FrozenCounter(LARGE_INTEGER *Counter)
+{
+    if (!Frozen.QuadPart)
+        return QueryCounter(Counter);
+    *Counter = Frozen;
+    return TRUE;
+}
+
+static bool ReplaceImport(HMODULE Module, void *Old, void *New)
 {
     BYTE *Base = reinterpret_cast<BYTE *>(Module);
     IMAGE_NT_HEADERS *Headers = reinterpret_cast<IMAGE_NT_HEADERS *>(Base + reinterpret_cast<IMAGE_DOS_HEADER *>(Base)->e_lfanew);
     const IMAGE_DATA_DIRECTORY &Directory = Headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
 
+    bool Found = false;
+
     if (!Directory.VirtualAddress)
-        return;
+        return false;
     for (IMAGE_IMPORT_DESCRIPTOR *Import = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR *>(Base + Directory.VirtualAddress); Import->Name; ++Import)
     {
         for (void **Slot = reinterpret_cast<void **>(Base + Import->FirstThunk); *Slot; ++Slot)
         {
             DWORD Protection;
 
-            if (*Slot != reinterpret_cast<void *>(WaitForVBlank) || !VirtualProtect(Slot, sizeof(*Slot), PAGE_READWRITE, &Protection))
+            if (*Slot != Old || !VirtualProtect(Slot, sizeof(*Slot), PAGE_READWRITE, &Protection))
                 continue;
-            *Slot = reinterpret_cast<void *>(CountedWait);
+            *Slot = New;
+            Found = true;
             VirtualProtect(Slot, sizeof(*Slot), Protection, &Protection);
         }
     }
+    return Found;
 }
 
 static void TestRefreshes(void)
@@ -106,6 +123,79 @@ static void TestWaits(void)
         ok(Count == Case.Count, "flip %d, %u then %u, sample %u at %ld, %ld to %ld: %u refreshes to wait, expected %u\n", Case.Flip,
            Case.Held, Case.Interval, Case.Refreshes, (LONG)Case.VBlank, (LONG)Case.Then, (LONG)Case.Now, Count, Case.Count);
     }
+}
+
+static void TestQueue(void)
+{
+    static const struct { UINT Intervals[4], Refreshes, Count; } Cases[] =
+    {
+        { { 1, 1, 1 }, 0, 3 },
+        { { 1, 1, 1 }, 1, 2 },
+        { { 1, 1, 1 }, 3, 0 },
+        { { 1, 1, 1 }, UINT_MAX, 0 },
+        { { 4, 1, 2 }, 3, 3 },
+        { { 4, 1, 2 }, 4, 2 },
+        { { 4, 1, 2 }, 5, 1 },
+        { { 4, 1, 2 }, 6, 1 },
+        { { 4, 1, 2 }, 7, 0 },
+        { { 0 }, 0, 0 },
+    };
+
+    for (const auto &Case : Cases)
+    {
+        DxgiFrameQueue Queue;
+
+        for (UINT i = 0; Case.Intervals[i]; ++i)
+            Queue.Add(Case.Intervals[i]);
+        Queue.Pass(Case.Refreshes);
+        ok(Queue.Count() == Case.Count, "%u, %u, %u after %u refreshes: %u frames left, expected %u\n", Case.Intervals[0],
+           Case.Intervals[1], Case.Intervals[2], Case.Refreshes, Queue.Count(), Case.Count);
+    }
+    DxgiFrameQueue Queue;
+    Queue.Add(4);
+    Queue.Add(1);
+    Queue.Pass(3);
+    Queue.Pass(1);
+    ok(Queue.Count() == 1, "4 and 1 after 3 and 1 refreshes: %u frames left\n", Queue.Count());
+    Queue.Add(0);
+    ok(Queue.Count() == 0, "a frame without an interval leaves %u frames\n", Queue.Count());
+}
+
+/* A program presents without a pause, on a display whose refreshes take Real and are expected every 100 */
+static void TestQueueRate(void)
+{
+    static const struct { LONGLONG Real, Delay; bool Sampled; } Cases[] =
+    {
+        { 100, 0, true }, { 102, 0, true }, { 98, 0, true }, { 100, 7, true }, { 103, 5, true }, { 100, 0, false },
+    };
+
+    for (const auto &Case : Cases)
+    {
+        DxgiFrameQueue Queue(1000);
+        UINT Accepted = 0;
+
+        for (LONGLONG Now = 1000; Now < 1000 + 200 * Case.Real; ++Now)
+        {
+            LONGLONG Refresh = (Now - Case.Delay) / Case.Real;
+            DxgiFrameQueue Next = Queue;
+
+            Next.Advance(Case.Sampled ? (UINT)Refresh : 0, Case.Sampled ? Refresh * Case.Real + Case.Delay : 0, 100, Now);
+            if (Next.Count() >= 3)
+                continue;
+            Next.Add(1);
+            Queue = Next;
+            ++Accepted;
+        }
+        ok(Accepted >= 200 && Accepted <= 204, "refreshes of %ld with a delay of %ld, sampled %d: %u frames in 200 refreshes\n",
+           (LONG)Case.Real, (LONG)Case.Delay, Case.Sampled, Accepted);
+    }
+
+    DxgiFrameQueue Queue(1000);
+    Queue.Advance(50, 1000, 100, 1010);
+    for (UINT i = 0; i < 3; ++i)
+        Queue.Add(1);
+    Queue.Advance(51, 9000, 100, 9010);
+    ok(Queue.Count() == 0, "a display that was idle leaves %u frames\n", Queue.Count());
 }
 
 static bool WaitRefreshes(UINT Count)
@@ -176,6 +266,71 @@ static void TestMixed(IDXGISwapChain1 *Chain, DXGI_SWAP_EFFECT Effect)
     ok(Second - First >= 3, "effect %d: a frame with interval 3 was replaced after %u refreshes\n", Effect, Second - First);
 }
 
+/* A flip chain refuses a frame that may not wait once its queue is full */
+static void TestFullQueue(ID3D11Device *Device, IDXGISwapChain1 *Chain, DXGI_SWAP_EFFECT Effect, UINT Latency)
+{
+    IDXGIDevice1 *Dxgi = NULL;
+    UINT Limit = Latency ? Latency : 3, Accepted = 0;
+    HRESULT Hr;
+
+    Hr = Device->QueryInterface(IID_PPV_ARGS(&Dxgi));
+    ok(Hr == S_OK, "IDXGIDevice1: %#lx\n", Hr);
+    if (!Dxgi)
+        return;
+    Hr = Dxgi->SetMaximumFrameLatency(Latency);
+    ok(Hr == S_OK, "SetMaximumFrameLatency(%u): %#lx\n", Latency, Hr);
+    if (!WaitRefreshes(IDLE_REFRESHES))
+    {
+        skip("no vertical blank on this display\n");
+        Dxgi->SetMaximumFrameLatency(0);
+        Dxgi->Release();
+        return;
+    }
+    QueryCounter(&Frozen);
+    Waits = 0;
+    while (Accepted <= Limit && (Hr = Chain->Present(4, DXGI_PRESENT_DO_NOT_WAIT)) == S_OK)
+        ++Accepted;
+    ok(Hr == DXGI_ERROR_WAS_STILL_DRAWING, "effect %d, latency %u: %#lx after %u frames that may not wait\n", Effect, Latency, Hr, Accepted);
+    ok(Waits == 0, "effect %d, latency %u: frames that may not wait waited for %ld refreshes\n", Effect, Latency, Waits);
+    ok(Accepted == Limit, "effect %d, latency %u: %u frames that may not wait accepted\n", Effect, Latency, Accepted);
+    Frozen.QuadPart = 0;
+    Dxgi->SetMaximumFrameLatency(0);
+    Dxgi->Release();
+}
+
+/* The clock of the runtime stands still, so every refresh of the last frame is still to come */
+static void TestOutstanding(IDXGISwapChain1 *Chain, DXGI_SWAP_EFFECT Effect)
+{
+    RECT Outside = { 0, 0, 65, 48 };
+    DXGI_PRESENT_PARAMETERS Parameters = { 1, &Outside, NULL, NULL };
+    LONG Expected = !Hooked ? 0 : DxgiIsFlipEffect(Effect) ? 4 : 2;
+    HRESULT Hr;
+
+    QueryCounter(&Frozen);
+    Hr = Chain->Present(4, 0);
+    ok(Hr == S_OK, "effect %d: present with interval 4 %#lx\n", Effect, Hr);
+    Waits = 0;
+    Hr = Chain->Present(1, DXGI_PRESENT_ALLOW_TEARING);
+    ok(Hr == DXGI_ERROR_INVALID_CALL, "effect %d: tearing with an interval %#lx\n", Effect, Hr);
+    ok(Waits == 0, "effect %d: a refused tearing present waited for %ld refreshes\n", Effect, Waits);
+    Waits = 0;
+    Hr = Chain->Present1(1, 0, &Parameters);
+    ok(Hr == DXGI_ERROR_INVALID_CALL, "effect %d: dirty rectangle outside the buffer %#lx\n", Effect, Hr);
+    ok(Waits == 0, "effect %d: a refused dirty rectangle waited for %ld refreshes\n", Effect, Waits);
+    Waits = 0;
+    Hr = Chain->Present(1, DXGI_PRESENT_DO_NOT_WAIT);
+    ok(Hr == S_OK || Hr == DXGI_ERROR_WAS_STILL_DRAWING, "effect %d: present that may not wait %#lx\n", Effect, Hr);
+    ok(Waits == (Hooked && !DxgiIsFlipEffect(Effect) && Hr == S_OK), "effect %d: a present that may not wait waited for %ld refreshes\n", Effect, Waits);
+    trace("effect %d: a present that may not wait returned %#lx\n", Effect, Hr);
+    Hr = Chain->Present(4, 0);
+    ok(Hr == S_OK, "effect %d: second present with interval 4 %#lx\n", Effect, Hr);
+    Waits = 0;
+    Hr = Chain->Present(2, 0);
+    ok(Hr == S_OK, "effect %d: present with interval 2 %#lx\n", Effect, Hr);
+    ok(Waits == Expected, "effect %d: a present with interval 2 after 4 waited for %ld refreshes, expected %ld\n", Effect, Waits, Expected);
+    Frozen.QuadPart = 0;
+}
+
 static void TestPresents(ID3D11Device *Device, IDXGIFactory2 *Factory, HWND Window, DXGI_SWAP_EFFECT Effect, UINT Buffers)
 {
     DXGI_SWAP_CHAIN_DESC1 Desc = { 64, 48, DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, { 1, 0 }, DXGI_USAGE_RENDER_TARGET_OUTPUT,
@@ -201,6 +356,14 @@ static void TestPresents(ID3D11Device *Device, IDXGIFactory2 *Factory, HWND Wind
     else
         skip("no vertical blank on this display\n");
     TestMixed(Chain, Effect);
+    TestOutstanding(Chain, Effect);
+    /* TODO: with more buffers the compositor can still hold the next one, and a frame is refused before the limit */
+    if (DxgiIsFlipEffect(Effect) && Buffers == 2)
+    {
+        TestFullQueue(Device, Chain, Effect, 3);
+        TestFullQueue(Device, Chain, Effect, 1);
+        TestFullQueue(Device, Chain, Effect, 0);
+    }
     Chain->Release();
 }
 
@@ -217,8 +380,11 @@ START_TEST(present_interval)
 
     TestRefreshes();
     TestWaits();
+    TestQueue();
+    TestQueueRate();
     WaitForVBlank = reinterpret_cast<WAIT_FOR_VBLANK>(GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "D3DKMTWaitForVerticalBlankEvent"));
-    if (!Create || !WaitForVBlank)
+    QueryCounter = reinterpret_cast<QUERY_COUNTER>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "QueryPerformanceCounter"));
+    if (!Create || !WaitForVBlank || !QueryCounter)
     {
         skip("Direct3D 11 is unavailable\n");
         return;
@@ -227,12 +393,16 @@ START_TEST(present_interval)
     if (FAILED(Hr))
         Hr = Create(NULL, D3D_DRIVER_TYPE_WARP, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &Device, NULL, NULL);
     ok(Hr == S_OK, "D3D11CreateDevice: %#lx\n", Hr);
-    CountWaits(Runtime);
+    /* Windows 11 has no such import: its presents never wait this way, and the count stays 0 */
+    Hooked = ReplaceImport(Runtime, reinterpret_cast<void *>(WaitForVBlank), reinterpret_cast<void *>(CountedWait));
+    if (Hooked)
+        ok(ReplaceImport(Runtime, reinterpret_cast<void *>(QueryCounter), reinterpret_cast<void *>(FrozenCounter)), "the runtime's clock is not replaced\n");
     Window = CreateWindowW(L"static", L"present_interval", WS_POPUP | WS_VISIBLE, 0, 0, 64, 48, NULL, NULL, NULL, NULL);
     if (Device && Window && SUCCEEDED(Device->QueryInterface(IID_PPV_ARGS(&Dxgi))) && SUCCEEDED(Dxgi->GetAdapter(&Adapter)) &&
         SUCCEEDED(Adapter->GetParent(IID_PPV_ARGS(&Factory))))
     {
         TestPresents(Device, Factory, Window, DXGI_SWAP_EFFECT_FLIP_DISCARD, 3);
+        TestPresents(Device, Factory, Window, DXGI_SWAP_EFFECT_FLIP_DISCARD, 2);
         TestPresents(Device, Factory, Window, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 2);
         TestPresents(Device, Factory, Window, DXGI_SWAP_EFFECT_DISCARD, 1);
     }
