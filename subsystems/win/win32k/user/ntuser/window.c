@@ -645,6 +645,7 @@ LRESULT co_UserFreeWindow(PWND Window,
       }
 
       Window->state2 |= WNDS2_INDESTROY;
+      UserForgetDepartedWindow(UserHMGetHandle(Window));
       IntUpdatePaintCountVisibility(Window, FALSE);
       Window->style &= ~WS_VISIBLE;
       IntUipiFreeWindowFilters(Window);
@@ -1956,8 +1957,8 @@ IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
       PMONITOR pMonitor = NULL;
       PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
       RECT Work, Screen;
-      LONG Step;
-      BOOL Virtual, DefaultX, DefaultCx, Cascade = FALSE;
+      LONG Step, Offset;
+      BOOL Virtual, DefaultX, DefaultCx;
 
       if (ppi && ppi->hMonitor)
          pMonitor = UserGetMonitorObject(ppi->hMonitor);
@@ -1998,14 +1999,15 @@ IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
           else
           {
                pMonitor->cWndStack++;
-               Cs->x = Cs->y = pMonitor->cWndStack * Step;
-               if (Cs->x + 2 * Step > ((Work.right - Work.left) / 4) ||
-                   Cs->y > ((Work.bottom - Work.top) / 4))
+               Offset = pMonitor->cWndStack * Step;
+               if (Offset + 2 * Step > ((Work.right - Work.left) / 4) ||
+                   Offset > ((Work.bottom - Work.top) / 4))
                {
-                  Cs->x = Cs->y = Step;
+                  Offset = Step;
                   pMonitor->cWndStack = 0;
                }
-               Cascade = TRUE;
+               Cs->x = Screen.left + Offset;
+               Cs->y = Screen.top + Offset;
           }
       }
 
@@ -2039,13 +2041,15 @@ IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
           Cs->cx = Virtual ? UserDpiToLogical(Cs->x + Cs->cx) - UserDpiToLogical(Cs->x) : Cs->cx;
       }
 
-      if (Cascade)
+      if (DefaultX)
       {
           LONG Cx = (Virtual && !DefaultCx) ? UserDpiToLogical(Cs->cx) : Cs->cx;
           LONG Cy = (Virtual && !DefaultCx) ? UserDpiToLogical(Cs->cy) : Cs->cy;
 
-          Cs->x = max(min(Cs->x, Screen.right - Cx), Screen.left);
-          Cs->y = max(min(Cs->y, Screen.bottom - Cy), Screen.top);
+          if (Cs->x + Cx > Screen.right)
+              Cs->x = max(Screen.right - Cx, Screen.left);
+          if (Cs->y + Cy > Screen.bottom)
+              Cs->y = max(Screen.bottom - Cy, Screen.top);
       }
 
       if (Virtual && (DefaultX || DefaultCx))
@@ -2754,6 +2758,7 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    }
 
    Window->rcClient = Window->rcWindow;
+   UserDpiInitWindow(Window);
 
    if (Window->spwndNext || Window->spwndPrev)
    {

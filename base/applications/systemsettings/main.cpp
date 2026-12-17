@@ -7,6 +7,7 @@
 
 #define SECURITY_WIN32
 #include "settings.h"
+#include "arrangectl.h"
 #include "shadow.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -727,6 +728,13 @@ protected:
                 }
                 if (index >= 0 && HIWORD(wParam) == CBN_SELENDCANCEL)
                     SendMessageW((HWND)lParam, CB_SETCURSEL, m_Controls[index].Committed, 0);
+                if (index >= 0 && (HIWORD(wParam) == ACN_SELECT || HIWORD(wParam) == ACN_MOVED) &&
+                    TakeArrangement(index, HIWORD(wParam) == ACN_MOVED))
+                {
+                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, 0);
+                }
+                if (index >= 0 && HIWORD(wParam) == ACN_DRAGDONE && m_RebuildWaiting)
+                    SetTimer(m_hwnd, TIMER_SETTING, USER_TIMER_MINIMUM, NULL);
                 break;
             }
             case WM_NOTIFY:
@@ -1164,6 +1172,13 @@ private:
 
     void Rebuild(BOOL resetScroll)
     {
+        if (!resetScroll && ArrangementDragging())
+        {
+            m_RebuildWaiting = true;
+            return;
+        }
+        m_RebuildWaiting = false;
+
         const PageInfo *info = FindPage(m_Page);
         PageBuilder page(this, m_Param, false);
         int focusPlace = -1, focusAction = -1, focus = ControlIndex(GetFocus());
@@ -1275,6 +1290,8 @@ private:
                 RECT box = { 0, 0, width, 0 };
                 return HeroLayout(row, box).Height;
             }
+            case RowKind::Arrangement:
+                return m_Theme.Scale(ARRANGE_PICTURE_HEIGHT + 24);
             case RowKind::Text:
             {
                 RECT rc = { 0, 0, width - m_Theme.Scale(32), 0 };
@@ -1800,6 +1817,10 @@ private:
             case RowKind::Link:
                 control = rc;
                 break;
+            case RowKind::Arrangement:
+                SetRect(&control, rc.left + m_Theme.Scale(12), rc.top + m_Theme.Scale(12), rc.right - m_Theme.Scale(12),
+                        rc.bottom - m_Theme.Scale(12));
+                break;
             default:
                 break;
         }
@@ -2116,7 +2137,7 @@ private:
         COLORREF title = row.Enabled ? c.Text : c.TextDisabled, detail = row.Enabled ? c.TextSecondary : c.TextDisabled;
         int textLeft = rc.left + m_Theme.Scale(16), textRight;
 
-        if (row.Kind == RowKind::Navigate || row.Kind == RowKind::Link)
+        if (row.Kind == RowKind::Navigate || row.Kind == RowKind::Link || row.Kind == RowKind::Arrangement)
             return;
         if (PanelGroup(m_Groups[where.Group]))
         {
@@ -4397,6 +4418,41 @@ private:
         return m_CardBrush;
     }
 
+    bool ArrangementDragging() const
+    {
+        for (const RowControl &control : m_Controls)
+        {
+            const RowPlace &where = m_Places[control.Place];
+
+            if (control.Action < 0 && m_Groups[where.Group].Rows[where.Row].Kind == RowKind::Arrangement &&
+                SendMessageW(control.Window, ACM_ISDRAGGING, 0, 0))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool TakeArrangement(int index, bool moved)
+    {
+        const RowPlace &where = m_Places[m_Controls[index].Place];
+        SettingRow &row = m_Groups[where.Group].Rows[where.Row];
+        ARRANGE_LAYOUT layout;
+
+        if (row.Kind != RowKind::Arrangement || !row.Draft ||
+            !SendMessageW(m_Controls[index].Window, ACM_GETLAYOUT, 0, (LPARAM)&layout) ||
+            layout.Count != row.Draft->Rects.size())
+        {
+            return false;
+        }
+        for (ULONG d = 0; d < layout.Count; d++)
+            row.Draft->Rects[d] = layout.Rects[d];
+        row.Draft->Main = layout.Main;
+        row.Draft->Selected = layout.Selected;
+        row.Draft->Moved = row.Draft->Moved || moved;
+        return true;
+    }
+
     int ControlIndex(HWND hwnd) const
     {
         for (size_t i = 0; hwnd && i < m_Controls.size(); i++)
@@ -4571,6 +4627,29 @@ private:
                         if (!row.Image && icon)
                             m_Controls.back().Image = CreateGlyphIcon(icon, m_Theme.Scale(20), c.Glyph);
                         SetWindowSubclass(hwnd, RowButtonProc, 0, (DWORD_PTR)this);
+                    }
+                    break;
+                case RowKind::Arrangement:
+                    hwnd = AddControl(ARRANGE_CONTROL_CLASS, L"", WS_TABSTOP, (int)i, -1);
+                    if (hwnd && row.Draft)
+                    {
+                        ARRANGE_STYLE style = { c.Card, c.ControlFill, c.Text, c.ControlStrongStroke, c.Accent,
+                                                c.AccentText, c.Accent, m_Theme.Font(TextStyle::Subtitle),
+                                                (UINT)m_Theme.Scale(96) };
+                        ARRANGE_LAYOUT layout = { };
+
+                        lstrcpynW(style.NameFormat, Str(IDS_DISPLAY_NUMBER).c_str(), ARRAYSIZE(style.NameFormat));
+
+                        layout.Count = (ULONG)min(row.Draft->Rects.size(), (size_t)ARRANGE_MAX_DISPLAYS);
+                        layout.Main = row.Draft->Main;
+                        layout.Selected = row.Draft->Selected;
+                        for (ULONG d = 0; d < layout.Count && d < row.Draft->Numbers.size(); d++)
+                        {
+                            layout.Numbers[d] = row.Draft->Numbers[d];
+                            layout.Rects[d] = row.Draft->Rects[d];
+                        }
+                        SendMessageW(hwnd, ACM_SETSTYLE, 0, (LPARAM)&style);
+                        SendMessageW(hwnd, ACM_SETLAYOUT, 0, (LPARAM)&layout);
                     }
                     break;
                 default:
@@ -4765,6 +4844,9 @@ private:
                         Commit(change, value);
                         return;
                     }
+                    Rebuild(FALSE);
+                    return;
+                case RowKind::Arrangement:
                     Rebuild(FALSE);
                     return;
                 default:
@@ -4993,6 +5075,7 @@ private:
     HBRUSH m_PageBrush;
     COLORREF m_PageColor;
     std::vector<RowControl> m_Controls;
+    bool m_RebuildWaiting = false;
     BOOL m_Admin = FALSE;
     HANDLE m_AddressNotify = NULL;
     HANDLE m_InterfaceNotify = NULL;
@@ -5263,6 +5346,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
 
     UNREFERENCED_PARAMETER(previous);
     Instance = instance;
+    ArrangeControlRegister(instance);
     argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv && argc >= 3 && !lstrcmpiW(argv[1], L"/selftest"))
     {
@@ -5279,6 +5363,10 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
             CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
             failures = DumpDefaultApp(argv[3], argc >= 5 && !lstrcmpiW(argv[4], L"set"));
             CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"display-layout"))
+        {
+            failures = RunDisplayLayoutSelfTest(argc, argv);
         }
         else if (!lstrcmpiW(argv[2], L"settings-choose") && argc >= 6)
         {
