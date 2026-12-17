@@ -57,6 +57,8 @@ static EFI_GUID FwLoadedImageProtocolGuid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
 static EFI_GUID FwDevicePathGuid = EFI_DEVICE_PATH_PROTOCOL_GUID;
 static EFI_GUID FwPciIoGuid = EFI_PCI_IO_PROTOCOL_GUID;
 static EFI_GUID FwEdidActiveGuid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
+static EFI_GUID FwRngGuid =
+    {0x3152bca5, 0xeade, 0x433d, {0x86, 0x2e, 0xc0, 0x1c, 0xdc, 0x29, 0x1f, 0x44}};
 static EFI_GUID FwSystemResourceTableGuid = EFI_SYSTEM_RESOURCE_TABLE_GUID;
 static EFI_GUID FwGraphicsOutputTransformGuid =
     {0xac775d0f, 0x1199, 0x42e2, {0x92, 0x00, 0x71, 0xdc, 0x78, 0xaa, 0x65, 0xbb}};
@@ -575,6 +577,36 @@ FwGetFrameBuffer(
         return FALSE;
 
     return FwDescribeGop(Gop, Data, Base, Size) || FwFindFrameBuffer(Data, Base, Size);
+}
+
+/* EFI_RNG_PROTOCOL (UEFI 2.10, 37.5); no vendored header */
+typedef struct _FW_RNG_PROTOCOL
+{
+    PVOID GetInfo;
+    EFI_STATUS (EFIAPI *GetRNG)(struct _FW_RNG_PROTOCOL* This, EFI_GUID* Algorithm, UINTN Length, UINT8* Value);
+} FW_RNG_PROTOCOL;
+
+VOID
+FwGetEntropy(
+    _Out_writes_bytes_(FW_ENTROPY_SIZE) PUCHAR Entropy)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    FW_RNG_PROTOCOL* Rng;
+    UINT64 Counter;
+    EFI_TIME Time;
+
+    C_ASSERT(sizeof(Counter) + sizeof(Time) <= FW_ENTROPY_SIZE);
+    if (!EFI_ERROR(BootServices->LocateProtocol(&FwRngGuid, NULL, (VOID**)&Rng)) &&
+        !EFI_ERROR(Rng->GetRNG(Rng, NULL, FW_ENTROPY_SIZE, Entropy)))
+    {
+        return;
+    }
+
+    RtlZeroMemory(Entropy, FW_ENTROPY_SIZE);
+    if (!EFI_ERROR(BootServices->GetNextMonotonicCount(&Counter)))
+        RtlCopyMemory(Entropy, &Counter, sizeof(Counter));
+    if (!EFI_ERROR(GlobalSystemTable->RuntimeServices->GetTime(&Time, NULL)))
+        RtlCopyMemory(Entropy + sizeof(Counter), &Time, sizeof(Time));
 }
 
 BOOLEAN

@@ -274,6 +274,13 @@ BOOLEAN
 FwGetTime(
     _Out_ PTIME_FIELDS Time);
 
+#define FW_ENTROPY_SIZE 32
+
+/* Values that differ between machines and boots, not for cryptographic use */
+VOID
+FwGetEntropy(
+    _Out_writes_bytes_(FW_ENTROPY_SIZE) PUCHAR Entropy);
+
 PCWSTR
 FwGetLoadOptions(
     _Out_ PULONG Chars);
