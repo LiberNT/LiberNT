@@ -624,7 +624,7 @@ END
 /* Velocities */
 STRINGTABLE
 BEGIN
-    IDS_VELOCITY_CMS_SECOND "Centimeter/timer"
+    IDS_VELOCITY_CMS_SECOND "Centimeter/sekund"
     IDS_VELOCITY_FEET_HOUR "Fot/timer"
     IDS_VELOCITY_FEET_SECOND "Fot/sekund"
     IDS_VELOCITY_KILOMETERS_HOUR "Kilometer/timer"

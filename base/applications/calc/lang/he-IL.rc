@@ -630,7 +630,7 @@ END
 /* Velocities */
 STRINGTABLE
 BEGIN
-    IDS_VELOCITY_CMS_SECOND "סנטימטר/שעה"
+    IDS_VELOCITY_CMS_SECOND "סנטימטר/שנייה"
     IDS_VELOCITY_FEET_HOUR "רגל/שעה"
     IDS_VELOCITY_FEET_SECOND "רגל/שניה"
     IDS_VELOCITY_KILOMETERS_HOUR "קילומטר/שעה"

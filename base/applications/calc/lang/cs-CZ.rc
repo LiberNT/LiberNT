@@ -628,7 +628,7 @@ END
 /* Velocities */
 STRINGTABLE
 BEGIN
-    IDS_VELOCITY_CMS_SECOND "Centimetry za hodinu"
+    IDS_VELOCITY_CMS_SECOND "Centimetry za sekundu"
     IDS_VELOCITY_FEET_HOUR "Stopy za hodinu"
     IDS_VELOCITY_FEET_SECOND "Stopy za sekundu"
     IDS_VELOCITY_KILOMETERS_HOUR "Kilometry za hodinu"

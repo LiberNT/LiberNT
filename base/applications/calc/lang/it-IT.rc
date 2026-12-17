@@ -624,7 +624,7 @@ END
 /* Tipi di velocità */
 STRINGTABLE
 BEGIN
-    IDS_VELOCITY_CMS_SECOND "Centimetri/ora"
+    IDS_VELOCITY_CMS_SECOND "Centimetri/secondo"
     IDS_VELOCITY_FEET_HOUR "Piedi/ora"
     IDS_VELOCITY_FEET_SECOND "Piedi/secondo"
     IDS_VELOCITY_KILOMETERS_HOUR "Chilometri/ora"

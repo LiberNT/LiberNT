@@ -631,7 +631,7 @@ END
 /* Velocities */
 STRINGTABLE
 BEGIN
-    IDS_VELOCITY_CMS_SECOND "Сантиметр за годину"
+    IDS_VELOCITY_CMS_SECOND "Сантиметр за секунду"
     IDS_VELOCITY_FEET_HOUR "Фут за годину"
     IDS_VELOCITY_FEET_SECOND "Фут за секунду"
     IDS_VELOCITY_KILOMETERS_HOUR "Кілометр за годину"
