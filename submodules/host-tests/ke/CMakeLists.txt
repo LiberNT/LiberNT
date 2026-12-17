@@ -229,6 +229,10 @@ target_compile_options(ke_acpi_power_resource_gpio PRIVATE -std=gnu11 -w -Werror
 target_include_directories(ke_acpi_power_resource_gpio PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME ke.acpi_power_resource_gpio COMMAND ke_acpi_power_resource_gpio)
 
+add_executable(ke_cmbatt_stack t_cmbatt_stack.c)
+target_compile_options(ke_cmbatt_stack PRIVATE -std=gnu11 -g -Wall)
+add_test(NAME ke.cmbatt_stack COMMAND ke_cmbatt_stack ${REACTOS_HOST_SOURCE_ROOT}/drivers/acpi/cmbatt)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(KE_ARM_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/arm)
     host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_startup_loader.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h
