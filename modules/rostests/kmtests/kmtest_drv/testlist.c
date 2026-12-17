@@ -138,6 +138,7 @@ KMT_TESTFUNC Test_ExWorkerOnDemand;
 KMT_TESTFUNC Test_PoExtras;
 KMT_TESTFUNC Test_MmExtras;
 KMT_TESTFUNC Test_MmExtrasMapViewEx;
+KMT_TESTFUNC Test_MmMapMdlTwice;
 KMT_TESTFUNC Test_SeExtras;
 KMT_TESTFUNC Test_IoExtrasFile;
 KMT_TESTFUNC Test_IoExtrasIrp;
@@ -259,6 +260,7 @@ KMT_TESTFUNC Test_IoDeviceTextProperties;
 KMT_TESTFUNC Test_IoDeviceSecurity;
 KMT_TESTFUNC Test_IoEvent;
 KMT_TESTFUNC Test_IoInterfaceDisable;
+KMT_TESTFUNC Test_IoInterfaceDirectory;
 KMT_TESTFUNC Test_IoInterfaceOrderCheck;
 KMT_TESTFUNC Test_IoResourceSearch;
 KMT_TESTFUNC Test_IoMessageInterruptClaim;
@@ -766,6 +768,7 @@ const KMT_TEST TestList[] =
     { "IoDeviceSecurity",                   Test_IoDeviceSecurity },
     { "IoEvent",                            Test_IoEvent },
     { "IoInterfaceDisable",                 Test_IoInterfaceDisable },
+    { "IoInterfaceDirectory",               Test_IoInterfaceDirectory },
     { "-IoInterfaceOrderCheck",             Test_IoInterfaceOrderCheck },
     { "IoResourceSearch",                   Test_IoResourceSearch },
     { "IoMessageInterruptClaim",            Test_IoMessageInterruptClaim },
@@ -1061,6 +1064,7 @@ const KMT_TEST TestList[] =
     { "PoExtras",                           Test_PoExtras },
     { "MmExtras",                           Test_MmExtras },
     { "MmExtrasMapViewEx",                  Test_MmExtrasMapViewEx },
+    { "MmMapMdlTwice",                      Test_MmMapMdlTwice },
     { "SeExtras",                           Test_SeExtras },
     { "IoExtrasFile",                       Test_IoExtrasFile },
     { "IoExtrasIrp",                        Test_IoExtrasIrp },

@@ -18,7 +18,7 @@
  */
 
 #include "initguid.h"
-#include "private.h"
+#include "globalization.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(locale);
 
@@ -331,7 +331,7 @@ static const struct IVectorView_HSTRINGVtbl hstring_vector_vtbl =
 
 static const struct IIterable_HSTRINGVtbl iterable_view_hstring_vtbl;
 
-static HRESULT hstring_vector_create(HSTRING *values, SIZE_T count, IVectorView_HSTRING **out)
+HRESULT hstring_vector_create(HSTRING *values, SIZE_T count, IVectorView_HSTRING **out)
 {
     struct hstring_vector *impl;
 
@@ -1186,6 +1186,30 @@ HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **out)
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 
+static IActivationFactory *find_static_factory(const WCHAR *name)
+{
+    static const struct
+    {
+        const WCHAR *name;
+        IActivationFactory **factory;
+    } factories[] =
+    {
+        { RuntimeClass_Windows_Globalization_Calendar, &calendar_factory },
+        { RuntimeClass_Windows_Globalization_DateTimeFormatting_DateTimeFormatter, &datetime_formatter_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_DecimalFormatter, &decimal_formatter_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_PercentFormatter, &percent_formatter_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_PermilleFormatter, &permille_formatter_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_NumeralSystemTranslator, &numeral_translator_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_IncrementNumberRounder, &increment_rounder_factory },
+        { RuntimeClass_Windows_Globalization_NumberFormatting_SignificantDigitsNumberRounder, &significant_digits_rounder_factory },
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(factories); i++)
+        if (!wcscmp(name, factories[i].name)) return *factories[i].factory;
+    return NULL;
+}
+
 HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **factory)
 {
     const WCHAR *name = WindowsGetStringRawBuffer(classid, NULL);
@@ -1214,6 +1238,7 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
         *factory = &application_languages.IActivationFactory_iface;
         IUnknown_AddRef(*factory);
     }
+    else *factory = find_static_factory(name);
 
     if (*factory) return S_OK;
     return CLASS_E_CLASSNOTAVAILABLE;

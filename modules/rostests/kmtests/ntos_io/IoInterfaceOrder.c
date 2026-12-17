@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     IoGetDeviceInterfaces lists the present interfaces of a class in the order they were registered, an unchanged state is reported, the instances of a device share the link named without their reference strings, an alias keeps the reference string, enabling an interface writes no Linked value, and IoUnregisterPlugPlayNotificationEx waits for a running notification
+ * PURPOSE:     IoGetDeviceInterfaces lists the present interfaces of a class in the order they were registered, an unchanged state is reported, the instances of a device share the link named without their reference strings, an alias keeps the reference string, enabling an interface writes no Linked value, and IoUnregisterPlugPlayNotificationEx waits for a running notification, and the link of an interface is made for every logon session
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -20,6 +20,7 @@ static const DEVPROPKEY TestProperty = {{0x6a1d3c58, 0x2e4f, 0x4b91, {0x8c, 0x07
 static const GUID NotifyInterface = {0x9c4e1b27, 0x5d83, 0x4a6f, {0xb1, 0x2e, 0x7f, 0x05, 0xc9, 0x3a, 0x68, 0xd4}};
 static const GUID UnregisterInterface = {0x2d7f4a90, 0x13b6, 0x4c5e, {0xa8, 0x41, 0x6e, 0x2c, 0x9b, 0x07, 0xf3, 0x5d}};
 static const GUID DisableInterface = {0x5e81c3a6, 0x0f27, 0x4d94, {0xb6, 0x1a, 0x93, 0x4c, 0x2d, 0x7e, 0x58, 0x0b}};
+static const GUID DirectoryInterface = {0x71d40c8b, 0x35ae, 0x4e02, {0x9f, 0x63, 0xa8, 0x1c, 0x57, 0xd2, 0x0e, 0xb9}};
 static const GUID OrderInterface = {0x6c2f9b14, 0x8e3a, 0x4d71, {0x95, 0x0b, 0x3f, 0x7a, 0x1d, 0x62, 0xc8, 0x4e}};
 
 typedef struct _NOTIFY_STATE
@@ -718,6 +719,83 @@ START_TEST(IoInterfaceDisable)
         ok_once(IoSetDeviceInterfaceState(&Link, TRUE), STATUS_SUCCESS);
         ok_once(IoSetDeviceInterfaceState(&Link, FALSE), STATUS_SUCCESS);
         ok_once(IoSetDeviceInterfaceState(&Link, FALSE), STATUS_SUCCESS);
+        RtlFreeUnicodeString(&Link);
+    }
+
+    ObDereferenceObject(Pdo);
+}
+
+/* The link of an interface without a reference string, in the directory that all logon sessions share */
+static
+NTSTATUS
+GlobalLinkStatus(
+    _In_ PCUNICODE_STRING Interface)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING Name = *Interface;
+    WCHAR Buffer[256];
+    UNICODE_STRING Link;
+    NTSTATUS Status;
+    HANDLE Handle;
+
+    Name.Buffer += RTL_NUMBER_OF(L"\\??\\") - 1;
+    Name.Length -= sizeof(L"\\??\\") - sizeof(WCHAR);
+    RtlInitEmptyUnicodeString(&Link, Buffer, sizeof(Buffer));
+    RtlAppendUnicodeToString(&Link, L"\\GLOBAL??\\");
+    Status = RtlAppendUnicodeStringToString(&Link, &Name);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    InitializeObjectAttributes(&ObjectAttributes, &Link, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenSymbolicLinkObject(&Handle, SYMBOLIC_LINK_QUERY, &ObjectAttributes);
+    if (NT_SUCCESS(Status)) ZwClose(Handle);
+    return Status;
+}
+
+/* The anonymous token belongs to a logon session of its own */
+static
+NTSTATUS
+SetStateAsAnonymous(
+    _In_ PUNICODE_STRING Link,
+    _In_ BOOLEAN Enable)
+{
+    NTSTATUS Status;
+
+    Status = ZwImpersonateAnonymousToken(ZwCurrentThread());
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status)) return Status;
+
+    Status = IoSetDeviceInterfaceState(Link, Enable);
+    PsRevertToSelf();
+    return Status;
+}
+
+START_TEST(IoInterfaceDirectory)
+{
+    UNICODE_STRING Link = { 0 };
+    PDEVICE_OBJECT Pdo;
+    NTSTATUS Status;
+
+    Pdo = ReferenceRootDevice(NULL);
+    if (Pdo == NULL) return;
+
+    Status = IoRegisterDeviceInterface(Pdo, &DirectoryInterface, NULL, &Link);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok_once(GlobalLinkStatus(&Link), STATUS_OBJECT_NAME_NOT_FOUND);
+        ok_once(IoSetDeviceInterfaceState(&Link, TRUE), STATUS_SUCCESS);
+        ok_once(GlobalLinkStatus(&Link), STATUS_SUCCESS);
+        ok_once(IoSetDeviceInterfaceState(&Link, FALSE), STATUS_SUCCESS);
+        ok_once(GlobalLinkStatus(&Link), STATUS_OBJECT_NAME_NOT_FOUND);
+
+        ok_once(SetStateAsAnonymous(&Link, TRUE), STATUS_SUCCESS);
+        ok_once(GlobalLinkStatus(&Link), STATUS_SUCCESS);
+        ok_once(IoSetDeviceInterfaceState(&Link, FALSE), STATUS_SUCCESS);
+        ok_once(GlobalLinkStatus(&Link), STATUS_OBJECT_NAME_NOT_FOUND);
+
+        ok_once(IoSetDeviceInterfaceState(&Link, TRUE), STATUS_SUCCESS);
+        ok_once(SetStateAsAnonymous(&Link, FALSE), STATUS_SUCCESS);
+        ok_once(GlobalLinkStatus(&Link), STATUS_OBJECT_NAME_NOT_FOUND);
         RtlFreeUnicodeString(&Link);
     }
 

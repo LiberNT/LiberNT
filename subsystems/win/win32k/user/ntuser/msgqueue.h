@@ -299,6 +299,7 @@ PWND FASTCALL IntInputWindowFromPoint(PWND pWnd, INT x, INT y);
 PUSER_MESSAGE FASTCALL MsqLastPostedMessage(PTHREADINFO pti, HWND hwnd, UINT Message);
 VOID DelegateThreadExit(PTHREADINFO pti);
 VOID co_CoreMsgPostedRetrieved(PTHREADINFO pti, PMSG Msg);
+VOID FASTCALL MsqForgetEvents(PTHREADINFO pti);
 BOOL FASTCALL IntCallMsgFilter(LPMSG,INT);
 WPARAM FASTCALL MsqGetDownKeyState(PUSER_MESSAGE_QUEUE);
 BOOL FASTCALL IsThreadSuspended(PTHREADINFO);

@@ -338,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Selesai"
     IDS_REG_REGHIVEUPDATE "Memperbarui kumpulan registri"
     IDS_REG_IMPORTFILE "Memasukkan %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Memperbarui pengaturan registri tampilan"
     IDS_REG_LOCALESETTINGSUPDATE "Memperbarui pengaturan lokal"
     IDS_REG_ADDKBLAYOUTS "Adding keyboard layouts"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Memperbarui pengaturan tata letak papan ketik"

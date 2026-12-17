@@ -568,6 +568,35 @@ static void TestJackDescription(IPart *Part, HANDLE Filter, UINT Pin)
         HeapFree(GetProcessHeap(), 0, Jacks2);
 }
 
+static void TestJackSink(IPart *Part, HANDLE Filter, UINT Pin)
+{
+    static const GUID JackSet = { STATIC_KSPROPSETID_Jack };
+    KSJACK_SINK_INFORMATION Expected, Information;
+    IKsJackSinkInformation *Sink = NULL;
+    KSP_PIN Request;
+    ULONG Size = 0;
+    BOOL Present;
+    HRESULT hr;
+
+    ZeroMemory(&Request, sizeof(Request));
+    Request.Property.Set = JackSet;
+    Request.Property.Id = KSPROPERTY_JACK_SINK_INFO;
+    Request.Property.Flags = KSPROPERTY_TYPE_GET;
+    Request.PinId = Pin;
+    Present = KsProperty(Filter, &Request, sizeof(Request), &Expected, sizeof(Expected), &Size);
+    if (Present)
+        ok(Size == sizeof(Expected), "Pin %u sink information is %lu bytes\n", Pin, Size);
+
+    hr = IPart_Activate(Part, CLSCTX_INPROC_SERVER, &IID_IKsJackSinkInformation, (void **)&Sink);
+    ok(hr == (Present ? S_OK : E_NOINTERFACE), "Pin %u sink interface %#lx, KS property %d\n", Pin, hr, Present);
+    if (FAILED(hr) || !Sink)
+        return;
+    hr = IKsJackSinkInformation_GetJackSinkInformation(Sink, &Information);
+    ok_hr(hr, S_OK);
+    ok(!memcmp(&Information, &Expected, sizeof(Expected)), "Pin %u differs from KSPROPERTY_JACK_SINK_INFO\n", Pin);
+    IKsJackSinkInformation_Release(Sink);
+}
+
 static void TestFilterConnector(IDeviceTopology *Topology, HANDLE Filter, const WCHAR *DeviceId,
                                 const KSMULTIPLE_ITEM *Connections, UINT Pin, VISITED *Visited)
 {
@@ -642,7 +671,10 @@ static void TestFilterConnector(IDeviceTopology *Topology, HANDLE Filter, const 
     CoTaskMemFree(Name);
 
     if (Type == Physical_External || Type == Physical_Internal)
+    {
         TestJackDescription(Part, Filter, Pin);
+        TestJackSink(Part, Filter, Pin);
+    }
 
     LinkCount = KsLinks(Connections, TRUE, CONNECTOR_ID(Pin), Links);
     CheckPartsList(Part, TRUE, Links, LinkCount);

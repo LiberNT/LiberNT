@@ -1135,16 +1135,8 @@ function(create_registry_hives)
         ${_registry_inf}
         ${CMAKE_SOURCE_DIR}/image/data/livecd.inf
         ${CMAKE_SOURCE_DIR}/image/data/caroots.inf)
-    if(REACTOS_USE_XPDM AND (SARCH STREQUAL "xbox"))
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_xbox.inf)
-    elseif(REACTOS_USE_XPDM AND (SARCH STREQUAL "pc98"))
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_pc98.inf)
-    else()
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
-    endif()
+    list(APPEND _livecd_inf_files
+        ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
     foreach(_livecd_extra_registry_inf IN LISTS LIVECD_EXTRA_REGISTRY_INF)
         if(_livecd_extra_registry_inf STREQUAL "")
             continue()
@@ -1194,16 +1186,8 @@ function(create_registry_hives)
         ${CMAKE_SOURCE_DIR}/image/data/caroots.inf)
     list(APPEND _preinstall_inf_files
         ${CMAKE_SOURCE_DIR}/image/data/app_launcher.inf)
-    if(REACTOS_USE_XPDM AND (SARCH STREQUAL "xbox"))
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_xbox.inf)
-    elseif(REACTOS_USE_XPDM AND (SARCH STREQUAL "pc98"))
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_pc98.inf)
-    else()
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
-    endif()
+    list(APPEND _preinstall_inf_files
+        ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
     list(APPEND _preinstall_inf_files ${_comreg_inf})
     if(ENABLE_WOW64)
         list(APPEND _preinstall_inf_files ${CMAKE_SOURCE_DIR}/image/data/hivewow64_live.inf)
@@ -1239,7 +1223,7 @@ function(create_registry_hives)
 
     # BCD hive (for EFI-compatible platforms)
     get_property(_bootloader_uefi GLOBAL PROPERTY BOOTLOADER_UEFI)
-    if(NOT _bootloader_uefi AND (NOT ARCH STREQUAL "i386" OR NOT (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox")))
+    if(NOT _bootloader_uefi)
         add_custom_command(
             OUTPUT ${CMAKE_BINARY_DIR}/boot/bootdata/BCD
             COMMAND native-mkhive -h:BCD -u -d:${CMAKE_BINARY_DIR}/boot/bootdata ${CMAKE_BINARY_DIR}/image/data/hivebcd_utf16.inf
