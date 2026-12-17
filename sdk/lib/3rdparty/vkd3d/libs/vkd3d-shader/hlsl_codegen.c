@@ -2981,8 +2981,113 @@ static bool copy_propagation_transform_swizzle(struct hlsl_ctx *ctx,
     return false;
 }
 
+static bool copy_propagation_transform_nonconst_object_deref(struct hlsl_ctx *ctx, struct hlsl_deref *deref,
+        struct copy_propagation_state *state, unsigned int time, struct hlsl_ir_node *instr)
+{
+    unsigned int nonconst_i = 0, base, scale, count, path_len = 0;
+    struct hlsl_deref tmp_deref = {0};
+    struct hlsl_ir_var *x = NULL;
+    struct hlsl_ir_node *index;
+    int *c = NULL, *d = NULL;
+    struct hlsl_block block;
+    bool success = false;
+    unsigned int i, k;
+
+    if (hlsl_version_lt(ctx, 5, 1))
+        return false;
+
+    if (!nonconst_index_from_deref(ctx, deref, &nonconst_i, &base, &scale, &count))
+        return false;
+
+    if (!count)
+        return false;
+
+    hlsl_block_init(&block);
+
+    index = deref->path[nonconst_i].node;
+
+    for (i = 0; i < count; ++i)
+    {
+        struct copy_propagation_value *value;
+        struct hlsl_ir_load *load;
+
+        if (!(value = copy_propagation_get_value(state, deref->var, base + scale * i, time)))
+            goto done;
+        VKD3D_ASSERT(value->component == 0);
+
+        if (value->node->type != HLSL_IR_LOAD)
+            goto done;
+        load = hlsl_ir_load(value->node);
+
+        if (!load->src.var->is_uniform)
+            goto done;
+
+        if (!x)
+            x = load->src.var;
+        else if (x != load->src.var)
+            goto done;
+
+        if (i == 0)
+        {
+            path_len = load->src.path_len;
+            if (!path_len)
+                goto done;
+            if (!(c = hlsl_calloc(ctx, path_len, sizeof(c[0])))
+                    || !(d = hlsl_calloc(ctx, path_len, sizeof(d[0]))))
+                goto done;
+        }
+        else if (load->src.path_len != path_len)
+        {
+            goto done;
+        }
+
+        for (k = 0; k < path_len; ++k)
+        {
+            int ix;
+
+            if (load->src.path[k].node->type != HLSL_IR_CONSTANT)
+                goto done;
+            ix = hlsl_ir_constant(load->src.path[k].node)->value.u[0].u;
+
+            if (i == 0)
+                d[k] = ix;
+            else if (i == 1)
+                c[k] = ix - d[k];
+            else if (ix != c[k] * (int)i + d[k])
+                goto done;
+        }
+    }
+
+    for (k = 0; k < path_len; ++k)
+    {
+        if (c[k] < 0 || d[k] < 0)
+            goto done;
+    }
+
+    if (!hlsl_init_deref(ctx, &tmp_deref, x, path_len))
+        goto done;
+
+    for (k = 0; k < path_len; ++k)
+        hlsl_src_from_node(&tmp_deref.path[k], new_affine_path_index(ctx, &instr->loc, &block, index, c[k], d[k]));
+
+    TRACE_(copyprop)("Object load from %s with a non-constant index propagated to %s.\n", deref->var->name, x->name);
+
+    list_move_before(&instr->entry, &block.instrs);
+    hlsl_cleanup_deref(deref);
+    hlsl_copy_deref(ctx, deref, &tmp_deref);
+    success = true;
+
+done:
+    hlsl_cleanup_deref(&tmp_deref);
+    hlsl_block_cleanup(&block);
+    vkd3d_free(c);
+    vkd3d_free(d);
+    return success;
+}
+
 static bool copy_propagation_transform_object_load(struct hlsl_ctx *ctx,
-        struct hlsl_deref *deref, struct copy_propagation_state *state, unsigned int time)
+        struct hlsl_deref *deref, struct copy_propagation_state *state, unsigned int time,
+        struct hlsl_ir_node *instr)
 {
     struct copy_propagation_value *value;
     struct hlsl_ir_load *load;
@@ -2995,7 +3100,7 @@ static bool copy_propagation_transform_object_load(struct hlsl_ctx *ctx,
     }
 
     if (!hlsl_component_index_range_from_deref(ctx, deref, &start, &count))
-        return false;
+        return copy_propagation_transform_nonconst_object_deref(ctx, deref, state, time, instr);
     VKD3D_ASSERT(count == 1);
 
     if (!(value = copy_propagation_get_value(state, deref->var, start, time)))
@@ -3039,9 +3144,9 @@ static bool copy_propagation_transform_resource_load(struct hlsl_ctx *ctx,
 {
     bool progress = false;
 
-    progress |= copy_propagation_transform_object_load(ctx, &load->resource, state, load->node.index);
+    progress |= copy_propagation_transform_object_load(ctx, &load->resource, state, load->node.index, &load->node);
     if (load->sampler.var)
-        progress |= copy_propagation_transform_object_load(ctx, &load->sampler, state, load->node.index);
+        progress |= copy_propagation_transform_object_load(ctx, &load->sampler, state, load->node.index, &load->node);
     return progress;
 }
 
@@ -3050,7 +3155,7 @@ static bool copy_propagation_transform_resource_store(struct hlsl_ctx *ctx,
 {
     bool progress = false;
 
-    progress |= copy_propagation_transform_object_load(ctx, &store->resource, state, store->node.index);
+    progress |= copy_propagation_transform_object_load(ctx, &store->resource, state, store->node.index, &store->node);
     return progress;
 }
 
@@ -3059,7 +3164,7 @@ static bool copy_propagation_transform_interlocked(struct hlsl_ctx *ctx,
 {
     bool progress = false;
 
-    progress |= copy_propagation_transform_object_load(ctx, &interlocked->dst, state, interlocked->node.index);
+    progress |= copy_propagation_transform_object_load(ctx, &interlocked->dst, state, interlocked->node.index, &interlocked->node);
     return progress;
 }
 
@@ -3951,6 +4056,11 @@ static void note_non_static_deref_expressions(struct hlsl_ctx *ctx, const struct
     }
 }
 
+static bool object_deref_allows_dynamic_index(struct hlsl_ctx *ctx, const struct hlsl_deref *deref)
+{
+    return hlsl_version_ge(ctx, 5, 1) && deref->var->is_uniform;
+}
+
 static bool validate_dereferences(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr,
         void *context)
 {
@@ -3965,7 +4075,8 @@ static bool validate_dereferences(struct hlsl_ctx *ctx, struct hlsl_ir_node *ins
                 hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_NON_STATIC_OBJECT_REF,
                         "Loaded resource must have a single uniform or groupshared source.");
             }
-            else if (validate_component_index_range_from_deref(ctx, &load->resource) == DEREF_VALIDATION_NOT_CONSTANT)
+            else if (validate_component_index_range_from_deref(ctx, &load->resource) == DEREF_VALIDATION_NOT_CONSTANT
+                    && !object_deref_allows_dynamic_index(ctx, &load->resource))
             {
                 hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_NON_STATIC_OBJECT_REF,
                         "Loaded resource from \"%s\" must be determinable at compile time.",
@@ -3980,7 +4091,8 @@ static bool validate_dereferences(struct hlsl_ctx *ctx, struct hlsl_ir_node *ins
                     hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_NON_STATIC_OBJECT_REF,
                             "Resource load sampler must have a single uniform source.");
                 }
-                else if (validate_component_index_range_from_deref(ctx, &load->sampler) == DEREF_VALIDATION_NOT_CONSTANT)
+                else if (validate_component_index_range_from_deref(ctx, &load->sampler) == DEREF_VALIDATION_NOT_CONSTANT
+                        && !object_deref_allows_dynamic_index(ctx, &load->sampler))
                 {
                     hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_NON_STATIC_OBJECT_REF,
                             "Resource load sampler from \"%s\" must be determinable at compile time.",
@@ -3999,7 +4111,8 @@ static bool validate_dereferences(struct hlsl_ctx *ctx, struct hlsl_ir_node *ins
                 hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_NON_STATIC_OBJECT_REF,
                         "Accessed resource must have a single uniform or groupshared source.");
             }
-            else if (validate_component_index_range_from_deref(ctx, &store->resource) == DEREF_VALIDATION_NOT_CONSTANT)
+            else if (validate_component_index_range_from_deref(ctx, &store->resource) == DEREF_VALIDATION_NOT_CONSTANT
+                    && !object_deref_allows_dynamic_index(ctx, &store->resource))
             {
                 hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_NON_STATIC_OBJECT_REF,
                         "Accessed resource from \"%s\" must be determinable at compile time.",
@@ -4029,7 +4142,8 @@ static bool validate_dereferences(struct hlsl_ctx *ctx, struct hlsl_ir_node *ins
                 hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_NON_STATIC_OBJECT_REF,
                         "Accessed resource must have a single uniform or groupshared source.");
             }
-            else if (validate_component_index_range_from_deref(ctx, &interlocked->dst) == DEREF_VALIDATION_NOT_CONSTANT)
+            else if (validate_component_index_range_from_deref(ctx, &interlocked->dst) == DEREF_VALIDATION_NOT_CONSTANT
+                    && !object_deref_allows_dynamic_index(ctx, &interlocked->dst))
             {
                 hlsl_error(ctx, &instr->loc, VKD3D_SHADER_ERROR_HLSL_NON_STATIC_OBJECT_REF,
                         "Accessed resource from \"%s\" must be determinable at compile time.",
@@ -6957,6 +7071,8 @@ static void register_deref_usage(struct hlsl_ctx *ctx, const struct hlsl_deref *
     {
         var->objects_usage[regset][index].used = true;
         var->bind_count[regset] = max(var->bind_count[regset], index + 1);
+        if (hlsl_version_ge(ctx, 5, 1) && var->data_type->class == HLSL_CLASS_ARRAY)
+            var->bind_count[regset] = max(var->bind_count[regset], var->data_type->reg_size[regset]);
     }
     else if (regset == HLSL_REGSET_NUMERIC)
     {
@@ -10041,6 +10157,36 @@ static bool sm4_generate_vsir_numeric_reg_from_deref(struct hlsl_ctx *ctx, struc
     return true;
 }
 
+static bool sm4_generate_vsir_object_reg_from_deref(struct hlsl_ctx *ctx, struct vsir_program *program,
+        struct vsir_operand *reg, const struct hlsl_deref *deref, enum hlsl_regset regset)
+{
+    const struct vkd3d_shader_version *version = &program->shader_version;
+    const struct hlsl_ir_var *var = deref->var;
+
+    VKD3D_ASSERT(regset <= HLSL_REGSET_LAST_OBJECT);
+    VKD3D_ASSERT(var->regs[regset].allocated);
+
+    reg->idx[0].offset = var->regs[regset].id;
+    reg->idx[1].offset = var->regs[regset].index;
+    reg->idx_count = 2;
+
+    if (deref->rel_offset.node && vkd3d_shader_ver_ge(version, 5, 1))
+    {
+        VKD3D_ASSERT(deref->rel_offset.node->type != HLSL_IR_CONSTANT);
+        VKD3D_ASSERT(deref->const_offset < var->data_type->reg_size[regset]);
+
+        reg->idx[1].offset += deref->const_offset;
+        if (!(reg->idx[1].rel_addr = sm4_generate_vsir_new_idx_src(ctx, program, deref->rel_offset.node)))
+            return false;
+        return true;
+    }
+
+    if (vkd3d_shader_ver_le(version, 5, 0))
+        reg->idx[0].offset += hlsl_offset_from_deref_safe(ctx, deref);
+    reg->idx[1].offset += hlsl_offset_from_deref_safe(ctx, deref);
+    return true;
+}
+
 static bool sm4_generate_vsir_reg_from_deref(struct hlsl_ctx *ctx, struct vsir_program *program,
         struct vsir_operand *reg, uint32_t *writemask, const struct hlsl_deref *deref)
 {
@@ -10058,39 +10204,24 @@ static bool sm4_generate_vsir_reg_from_deref(struct hlsl_ctx *ctx, struct vsir_p
         {
             reg->type = VKD3DSPR_RESOURCE;
             reg->dimension = VSIR_DIMENSION_VEC4;
-            reg->idx[0].offset = var->regs[HLSL_REGSET_TEXTURES].id;
-            if (vkd3d_shader_ver_le(version, 5, 0))
-                reg->idx[0].offset += hlsl_offset_from_deref_safe(ctx, deref);
-            reg->idx[1].offset = var->regs[HLSL_REGSET_TEXTURES].index;
-            reg->idx[1].offset += hlsl_offset_from_deref_safe(ctx, deref);
-            reg->idx_count = 2;
-            VKD3D_ASSERT(regset == HLSL_REGSET_TEXTURES);
+            if (!sm4_generate_vsir_object_reg_from_deref(ctx, program, reg, deref, regset))
+                return false;
             *writemask = VKD3DSP_WRITEMASK_ALL;
         }
         else if (regset == HLSL_REGSET_UAVS)
         {
             reg->type = VKD3DSPR_UAV;
             reg->dimension = VSIR_DIMENSION_VEC4;
-            reg->idx[0].offset = var->regs[HLSL_REGSET_UAVS].id;
-            if (vkd3d_shader_ver_le(version, 5, 0))
-                reg->idx[0].offset += hlsl_offset_from_deref_safe(ctx, deref);
-            reg->idx[1].offset = var->regs[HLSL_REGSET_UAVS].index;
-            reg->idx[1].offset += hlsl_offset_from_deref_safe(ctx, deref);
-            reg->idx_count = 2;
-            VKD3D_ASSERT(regset == HLSL_REGSET_UAVS);
+            if (!sm4_generate_vsir_object_reg_from_deref(ctx, program, reg, deref, regset))
+                return false;
             *writemask = VKD3DSP_WRITEMASK_ALL;
         }
         else if (regset == HLSL_REGSET_SAMPLERS)
         {
             reg->type = VKD3DSPR_SAMPLER;
             reg->dimension = VSIR_DIMENSION_NONE;
-            reg->idx[0].offset = var->regs[HLSL_REGSET_SAMPLERS].id;
-            if (vkd3d_shader_ver_le(version, 5, 0))
-                reg->idx[0].offset += hlsl_offset_from_deref_safe(ctx, deref);
-            reg->idx[1].offset = var->regs[HLSL_REGSET_SAMPLERS].index;
-            reg->idx[1].offset += hlsl_offset_from_deref_safe(ctx, deref);
-            reg->idx_count = 2;
-            VKD3D_ASSERT(regset == HLSL_REGSET_SAMPLERS);
+            if (!sm4_generate_vsir_object_reg_from_deref(ctx, program, reg, deref, regset))
+                return false;
             *writemask = VKD3DSP_WRITEMASK_ALL;
         }
         else if (regset == HLSL_REGSET_STREAM_OUTPUTS)
@@ -13939,14 +14070,14 @@ static void sm4_generate_vsir_add_dcl_sampler(struct hlsl_ctx *ctx,
     unsigned int i;
 
     VKD3D_ASSERT(resource->regset == HLSL_REGSET_SAMPLERS);
-    VKD3D_ASSERT(hlsl_version_lt(ctx, 5, 1) || resource->bind_count == 1);
+    VKD3D_ASSERT(resource->bind_count > 0);
 
-    for (i = 0; i < resource->bind_count; ++i)
+    for (i = 0; i < (hlsl_version_ge(ctx, 5, 1) ? 1 : resource->bind_count); ++i)
     {
         unsigned int array_first = resource->index + i;
-        unsigned int array_last = resource->index + i; /* FIXME: array end. */
+        unsigned int array_last = hlsl_version_ge(ctx, 5, 1) ? resource->index + resource->bind_count - 1 : array_first;
 
-        if (resource->var && !resource->var->objects_usage[HLSL_REGSET_SAMPLERS][i].used)
+        if (hlsl_version_lt(ctx, 5, 1) && resource->var && !resource->var->objects_usage[HLSL_REGSET_SAMPLERS][i].used)
             continue;
 
         if (!(ins = generate_vsir_add_program_instruction(ctx, program, &resource->loc, VSIR_OP_DCL_SAMPLER, 0, 0)))
@@ -14045,17 +14176,17 @@ static void sm4_generate_vsir_add_dcl_texture(struct hlsl_ctx *ctx,
     unsigned int i;
 
     VKD3D_ASSERT(resource->regset == regset);
-    VKD3D_ASSERT(hlsl_version_lt(ctx, 5, 1) || resource->bind_count == 1);
+    VKD3D_ASSERT(resource->bind_count > 0);
 
     component_type = resource->component_type;
 
-    for (i = 0; i < resource->bind_count; ++i)
+    for (i = 0; i < (hlsl_version_ge(ctx, 5, 1) ? 1 : resource->bind_count); ++i)
     {
         unsigned int array_first = resource->index + i;
-        unsigned int array_last = resource->index + i; /* FIXME: array end. */
+        unsigned int array_last = hlsl_version_ge(ctx, 5, 1) ? resource->index + resource->bind_count - 1 : array_first;
         struct vkd3d_shader_resource *vsir_resource;
 
-        if (resource->var && !resource->var->objects_usage[regset][i].used)
+        if (hlsl_version_lt(ctx, 5, 1) && resource->var && !resource->var->objects_usage[regset][i].used)
             continue;
 
         if (uav)

@@ -2570,15 +2570,6 @@ static void declare_var(struct hlsl_ctx *ctx, struct parse_variable_def *v)
         }
     }
 
-    if (hlsl_version_ge(ctx, 5, 1) && type->class == HLSL_CLASS_ARRAY && hlsl_type_is_resource(type))
-    {
-        /* SM 5.1/6.x descriptor arrays act differently from previous versions.
-         * Not only are they treated as a single object in reflection, but they
-         * act as a single component for the purposes of assignment and
-         * initialization. */
-        hlsl_fixme(ctx, &v->loc, "Shader model 5.1+ resource array.");
-    }
-
     stream_output = !!hlsl_get_stream_output_type(type);
     if (stream_output)
         check_invalid_stream_output_object(ctx, type, v->name, &v->loc);
@@ -8676,9 +8667,6 @@ parameter_decl:
             }
 
             $$.type = type;
-
-            if (hlsl_version_ge(ctx, 5, 1) && type->class == HLSL_CLASS_ARRAY && hlsl_type_is_resource(type))
-                hlsl_fixme(ctx, &@2, "Shader model 5.1+ resource array.");
 
             $$.name = $3;
             $$.semantic = $5.semantic;
