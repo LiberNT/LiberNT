@@ -8,6 +8,7 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/_dtest.c
     math/_dpcomp.c
     math/_dnorm.c
+    math/_dexp.c
     math/_dpoly.c
     math/_dscale.c
     math/_dsin.c
