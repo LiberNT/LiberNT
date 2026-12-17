@@ -5133,6 +5133,7 @@ VidSchResumeScheduler(
 
     for (i = 0; i < Ctx->EngineCount; i++)
         (VOID)VidSchpKickEngine(&Ctx->Engines[i], NULL);
+    VidSchpRetireResetSuffixes(Adapter);
 
     VidSchpReleaseCall(Adapter);
     return STATUS_SUCCESS;
