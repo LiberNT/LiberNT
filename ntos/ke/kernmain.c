@@ -555,9 +555,6 @@ KeExpandKernelStackAndCalloutEx(
     if (Wait && KeGetCurrentIrql() > APC_LEVEL)
         return STATUS_INVALID_PARAMETER_4;
 
-    if (Size == 0)
-        return STATUS_INVALID_PARAMETER;
-
     /*
      * How much of this thread's stack is still below it. The current frame
      * address stands for the stack pointer closely enough: what matters is
