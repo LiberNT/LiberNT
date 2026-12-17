@@ -17,6 +17,7 @@
 #include <libernt/ntdcomp.h>
 
 #include "backdrop.h"
+#include "canvas.h"
 #include "dxsurface.h"
 #include "framebuttons.h"
 #include "gpucomp.h"
@@ -677,16 +678,17 @@ DwmPointerLoadImage(HDC hdcScreen, HCURSOR Cursor, ULONG Step)
 }
 
 static BOOL
-DwmPrimaryOutputChanged(WCHAR *LastDevice)
+DwmPrimaryOutputChanged(WCHAR *LastDevice, int *LastDisplays, int Displays)
 {
     MONITORINFOEXW Info;
 
     ZeroMemory(&Info, sizeof(Info));
     Info.cbSize = sizeof(Info);
     if (!GetMonitorInfoW(MonitorFromPoint((POINT){ 0, 0 }, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info) ||
-        !lstrcmpiW(Info.szDevice, LastDevice))
+        !DwmOutputsChanged(LastDevice, Info.szDevice, *LastDisplays, Displays))
         return FALSE;
     lstrcpynW(LastDevice, Info.szDevice, CCHDEVICENAME);
+    *LastDisplays = Displays;
     return TRUE;
 }
 
@@ -1117,6 +1119,7 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWORD gpuLastOutputCheck = 0;
     DWM_GPU_START gpuStart = {FALSE, FALSE, FALSE, GetTickCount(), 0};
     WCHAR primaryOutput[CCHDEVICENAME] = L"";
+    int outputDisplays = 0;
     LONG vw, vh, primW, primH;
     ULONG ViewIndex;
 
@@ -1446,7 +1449,9 @@ DwmComposeLoop(HANDLE hStopEvent)
             forceFull = TRUE;
         }
 
-        if ((LONG)hdr->ScreenW != primW || (LONG)hdr->ScreenH != primH)
+        if (DwmCanvasMoved(primW, primH, g_originX, g_originY, (LONG)hdr->ScreenW, (LONG)hdr->ScreenH,
+                           GetSystemMetrics(SM_CXVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0,
+                           GetSystemMetrics(SM_CYVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0))
         {
             LONG newPrimW = (LONG)hdr->ScreenW;
             LONG newPrimH = (LONG)hdr->ScreenH;
@@ -1491,7 +1496,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             continue;
         }
 
-        if (DwmPrimaryOutputChanged(primaryOutput))
+        if (DwmPrimaryOutputChanged(primaryOutput, &outputDisplays, (int)hdr->Displays))
         {
             if (DwmGpuComposeOutputMoved())
             {
@@ -1771,7 +1776,13 @@ DwmComposeLoop(HANDLE hStopEvent)
                     pl = 0; pt = 0; pr = g_W; pb = g_H;
                     gpuDamage[0] = fullBackdrop;
                     gpuDamageCount = 1;
-                    if (!PaintDesktop(g_hdcBackdrop) &&
+                    POINT backdropViewport = DwmCanvasViewportOrigin(g_originX, g_originY);
+                    BOOL backdropPainted;
+
+                    SetViewportOrgEx(g_hdcBackdrop, backdropViewport.x, backdropViewport.y, NULL);
+                    backdropPainted = PaintDesktop(g_hdcBackdrop);
+                    SetViewportOrgEx(g_hdcBackdrop, 0, 0, NULL);
+                    if (!backdropPainted &&
                         !FillRect(g_hdcBackdrop, &fullBackdrop,
                                   GetSysColorBrush(COLOR_DESKTOP)))
                     {

@@ -29,6 +29,7 @@ set(MM_CORE
     ${NVS_ROOT}/vm/rotate.c
     ${NVS_ROOT}/ws/trim.c
     ${NVS_ROOT}/section/section.c
+    ${NVS_ROOT}/section/fixup.c
     ${NVS_ROOT}/sys/sysregion.c
     ${NVS_ROOT}/sys/syspte.c
     ${NVS_ROOT}/sys/kstack.c
@@ -51,7 +52,7 @@ set(MM_TESTS mmharness.c t_core.c t_vm.c t_fault_smp.c t_section.c t_noexec.c t_
 list(APPEND MM_TESTS t_async.c t_large.c t_awe.c t_clone.c t_session.c ${NVS_ROOT}/nt/ntsession.c ${CC_ROOT}/api/ccflush.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntprotect.c)
 list(APPEND MM_TESTS ${NVS_ROOT}/nt/ntmapping.c ${NVS_ROOT}/nt/nttruncate.c)
-list(APPEND MM_TESTS t_highmem.c)
+list(APPEND MM_TESTS t_highmem.c t_fixup.c t_viewcharge.c t_imagecache.c)
 
 set(LXCORE_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/linux/lxcore)
 set(LXCORE_HOST ${CMAKE_CURRENT_SOURCE_DIR}/../../../lxcore)
@@ -68,7 +69,7 @@ set_source_files_properties(${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c PRO
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/../../../rtl/include")
 list(APPEND MM_TESTS ${LXCORE_TESTS} ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/rbtree.c)
 
-set(MM_AREAS pfn pagetable vad vm large awe clone session fault fault_smp paging section image noexec stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
+set(MM_AREAS pfn pagetable vad vm large awe clone session fault fault_smp paging section image fixup viewcharge imagecache noexec stress ccmm ntfile writeback ntpaging async sys process reclaim highmem lxmm)
 
 include(${NVS_ROOT}/check-standalone.cmake)
 nvs_assert_standalone(${MM_CORE} ${CC_ENGINE})

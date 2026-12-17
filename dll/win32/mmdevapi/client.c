@@ -383,6 +383,23 @@ HRESULT validate_fmt(const WAVEFORMATEXTENSIBLE *fmt, BOOL compatible)
     return ret;
 }
 
+#ifdef __REACTOS__
+static HRESULT validate_exclusive_fmt(const WAVEFORMATEX *fmt)
+{
+    const WAVEFORMATEXTENSIBLE *ext = (const WAVEFORMATEXTENSIBLE *)fmt;
+
+    if (reactos_is_passthrough_format(fmt, NULL))
+        return S_OK;
+    if (fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE && fmt->cbSize >= sizeof(*ext) - sizeof(ext->Format) &&
+        IsEqualGUID(&ext->SubFormat, &KSDATAFORMAT_SUBTYPE_PCM) && ext->Samples.wValidBitsPerSample == 20 &&
+        (fmt->wBitsPerSample == 24 || fmt->wBitsPerSample == 32) && fmt->nChannels && fmt->nSamplesPerSec &&
+        fmt->nBlockAlign == fmt->nChannels * fmt->wBitsPerSample / 8 &&
+        fmt->nAvgBytesPerSec == fmt->nBlockAlign * fmt->nSamplesPerSec)
+        return S_OK;
+    return validate_fmt(ext, TRUE);
+}
+#endif
+
 static HRESULT stream_init(struct audio_client *client, const BOOLEAN force_def_period,
                            const AUDCLNT_SHAREMODE mode, const DWORD flags,
                            REFERENCE_TIME duration, REFERENCE_TIME period,
@@ -447,6 +464,11 @@ static HRESULT stream_init(struct audio_client *client, const BOOLEAN force_def_
         CoTaskMemFree(mix_fmt);
     }
 
+#ifdef __REACTOS__
+    if (mode == AUDCLNT_SHAREMODE_EXCLUSIVE)
+        hr = validate_exclusive_fmt(fmt);
+    else
+#endif
     hr = validate_fmt((const WAVEFORMATEXTENSIBLE *)fmt, compatible);
 
     if (hr != S_OK)
@@ -859,6 +881,11 @@ static HRESULT WINAPI client_IsFormatSupported(IAudioClient3 *iface, AUDCLNT_SHA
         CoTaskMemFree(mix_fmt);
     }
 
+#ifdef __REACTOS__
+    if (mode == AUDCLNT_SHAREMODE_EXCLUSIVE)
+        hr = validate_exclusive_fmt(fmt);
+    else
+#endif
     hr = validate_fmt((const WAVEFORMATEXTENSIBLE *)fmt, TRUE);
 
     if (hr == S_OK && !compatible)

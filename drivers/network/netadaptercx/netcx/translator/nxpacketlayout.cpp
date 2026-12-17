@@ -316,6 +316,11 @@ NxGetPacketAddressType(
     {
 
     case NetPacketLayer2TypeEthernet:
+        if (pointer == nullptr)
+        {
+            return AddressType::Unicast;
+        }
+
         if (! (pointer[offset] & 0x01))
         {
             return AddressType::Unicast;

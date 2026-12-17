@@ -134,7 +134,9 @@ typedef void *PVOID;
 #define __outwordstring HostIntrinsic__outwordstring
 #define __outdwordstring HostIntrinsic__outdwordstring
 
-
+#ifdef __cplusplus
+extern "C" {
+#endif
 LONG _InterlockedIncrement(LONG volatile *Addend);
 LONG _InterlockedDecrement(LONG volatile *Addend);
 LONG _InterlockedExchange(LONG volatile *Target, LONG Value);
@@ -257,6 +259,9 @@ VOID __indwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 VOID __outbytestring(USHORT Port, UCHAR *Buffer, ULONG Count);
 VOID __outwordstring(USHORT Port, USHORT *Buffer, ULONG Count);
 VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
+#ifdef __cplusplus
+}
+#endif
 
 #define __stosb(d, v, n) memset((d), (v), (n))
 #define __stosq(d, v, n) do { ULONG64 *_d = (ULONG64 *)(d); size_t _n = (n); while (_n--) *_d++ = (v); } while (0)
@@ -281,6 +286,9 @@ VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 #define _mul128(a, b, h) ({ __int128 _r = (__int128)(a) * (b); *(h) = (LONG64)(_r >> 64); (LONG64)_r; })
 #define __shiftleft128(lo, hi, s) ((ULONG64)((((((unsigned __int128)(hi)) << 64) | (lo)) << ((s) & 63)) >> 64))
 #define __shiftright128(lo, hi, s) ((ULONG64)(((((unsigned __int128)(hi)) << 64) | (lo)) >> ((s) & 63)))
+#define __ll_lshift(Mask, Bit) ((ULONG64)(Mask) << ((Bit) & 63))
+#define __ll_rshift(Mask, Bit) ((LONG64)(Mask) >> ((Bit) & 63))
+#define __ull_rshift(Mask, Bit) ((ULONG64)(Mask) >> ((Bit) & 63))
 #define _AddressOfReturnAddress() __builtin_frame_address(0)
 #define _ReturnAddress() __builtin_return_address(0)
 
