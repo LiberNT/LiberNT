@@ -4904,6 +4904,12 @@ DwmGpuInternalIsActive(void)
 }
 
 BOOL
+DwmGpuInternalIsSoftware(void)
+{
+    return State.Software;
+}
+
+BOOL
 DwmGpuInternalCapturingSnapshot(void)
 {
     return State.CapturingSnapshot;

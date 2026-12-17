@@ -485,6 +485,16 @@ DwmFrameFillColor(const DWM_WIN *Window, COLORREF *Color)
     {
         return FALSE;
     }
+    if (Window->CaptionColor != DWM_COLOR_DEFAULT)
+    {
+        *Color = Window->CaptionColor & 0x00FFFFFFu;
+        return TRUE;
+    }
+    if (Window->LayerFlags & DWM_WINDOW_DARK)
+    {
+        *Color = (Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0 ? RGB(32, 32, 32) : RGB(44, 44, 44);
+        return TRUE;
+    }
     *Color = GetSysColor((Window->LayerFlags & DWM_WINDOW_ACTIVE) != 0 ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
     return TRUE;
 }
