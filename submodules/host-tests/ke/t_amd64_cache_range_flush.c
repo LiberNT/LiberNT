@@ -38,6 +38,11 @@ VOID __cpuid(int CpuInfo[4], int Function) { __cpuidex(CpuInfo, Function, 0); }
 
 static VOID Line(ULONG_PTR Address)
 {
+    ULONG Index = Ordered + Unordered;
+
+    HOST_CHECK_MSG(Address == (ULONG_PTR)Pages + (ULONG_PTR)Index * PAGE_SIZE,
+                   "flush %u went to %p instead of the next line of the range %p", (unsigned)Index, (void *)Address,
+                   (void *)(Pages + (ULONG_PTR)Index * PAGE_SIZE));
     if (Ordered + Unordered == 0)
         FirstLine = Address;
     LastLine = Address;
