@@ -560,6 +560,48 @@ VidSchpAgeUs(
     return (LONGLONG)(Now100ns - Then100ns) / 10;
 }
 
+PDXGKRNL_DEVICE
+VidSchReferenceDeviceOfFence(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG NodeOrdinal,
+    _In_ ULONG FenceId)
+{
+    PVIDSCH_CONTEXT Ctx;
+    ULONG EngineIndex;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
+    if (Ctx == NULL || !Ctx->Initialized || Ctx->Engines == NULL)
+        return NULL;
+    for (EngineIndex = 0; EngineIndex < Ctx->EngineCount; EngineIndex++)
+    {
+        PVIDSCH_ENGINE Engine = &Ctx->Engines[EngineIndex];
+        PDXGKRNL_DEVICE Device = NULL;
+        BOOLEAN Found = FALSE;
+        PLIST_ENTRY Link;
+        KIRQL OldIrql;
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        for (Link = Engine->ActivePacketList.Flink; Link != &Engine->ActivePacketList; Link = Link->Flink)
+        {
+            PVIDSCH_DMA_PACKET Packet = CONTAINING_RECORD(Link, VIDSCH_DMA_PACKET, ActiveEngineEntry);
+
+            ASSERT(Packet->OwnerEngine == Engine);
+            if (Packet->NodeOrdinal != NodeOrdinal || Packet->SubmissionFenceId != FenceId)
+                continue;
+            Found = TRUE;
+            if (Packet->Device != NULL && DxgkReferenceDevice(Packet->Device))
+                Device = Packet->Device;
+            break;
+        }
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+        if (Found)
+            return Device;
+    }
+    return NULL;
+}
+
 VOID
 VidSchDumpEngineDiagnostics(
     _In_ PDXGKRNL_ADAPTER Adapter,

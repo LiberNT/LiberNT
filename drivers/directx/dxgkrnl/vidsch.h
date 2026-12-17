@@ -767,6 +767,7 @@ VidSchGetEngineTdrInfo(
     _Out_ PVOID                    TdrInfo);
 
 VOID VidSchDumpEngineDiagnostics(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ BOOLEAN Detailed);
+struct _DXGKRNL_DEVICE *VidSchReferenceDeviceOfFence(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ ULONG NodeOrdinal, _In_ ULONG FenceId);
 BOOLEAN VidSchGetOldestKickedPacket(_In_ struct _DXGKRNL_ADAPTER *Adapter, _Out_ PULONG FenceId, _Out_ PULONG NodeOrdinal, _Out_ PULONG EngineOrdinal);
 
 VOID VidSchReferenceContextOrderPacket(_Inout_ PVIDSCH_DMA_PACKET Packet);
