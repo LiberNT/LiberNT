@@ -327,6 +327,13 @@ static HRESULT query_volume_range(HANDLE filter, struct reactos_endpoint_volume_
     return S_OK;
 }
 
+/* A driver with one mute for all channels knows only channel -1 */
+static BOOL read_mute(HANDLE filter, ULONG node, BOOL *mute)
+{
+    return node_property(filter, node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0, mute, sizeof(*mute), NULL) ||
+           node_property(filter, node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, -1, mute, sizeof(*mute), NULL);
+}
+
 HRESULT reactos_endpoint_volume_initialize(
     const GUID *guid, struct reactos_endpoint_volume_state *state)
 {
@@ -373,8 +380,7 @@ HRESULT reactos_endpoint_volume_initialize(
     }
     state->volume_supported = state->volume_node != ~0u && SUCCEEDED(query_volume_range(filter, state));
     state->mute_supported = state->mute_node != ~0u &&
-                            node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0,
-                                          &mute, sizeof(mute), NULL);
+                            read_mute(filter, state->mute_node, &mute);
     CloseHandle(filter);
     if (!state->volume_supported)
     {
@@ -492,8 +498,7 @@ HRESULT reactos_endpoint_mute_get(
         return reactos_software_volume_get(state->software, NULL, 0, mute);
     if ((filter = open_volume_filter(state)) == INVALID_HANDLE_VALUE)
         return last_error_hresult();
-    if (node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_GET, 0,
-                      &value, sizeof(value), NULL))
+    if (read_mute(filter, state->mute_node, &value))
         *mute = value ? TRUE : FALSE;
     else
         hr = last_error_hresult();
