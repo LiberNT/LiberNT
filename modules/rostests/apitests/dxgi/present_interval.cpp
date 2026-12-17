@@ -20,7 +20,15 @@ typedef NTSTATUS (APIENTRY *WAIT_FOR_VBLANK)(CONST D3DKMT_WAITFORVERTICALBLANKEV
 
 typedef BOOL (WINAPI *QUERY_COUNTER)(LARGE_INTEGER *);
 
+typedef BOOL (WINAPI *ENUM_SETTINGS)(LPCWSTR, DWORD, DEVMODEW *);
+typedef NTSTATUS (APIENTRY *GET_DEVICE_STATE)(D3DKMT_GETDEVICESTATE *);
+
 static WAIT_FOR_VBLANK WaitForVBlank;
+static ENUM_SETTINGS EnumSettings;
+static GET_DEVICE_STATE GetDeviceState;
+static DWORD Hertz;
+static UINT SampleRefreshes;
+static LONGLONG SampleTime;
 static QUERY_COUNTER QueryCounter;
 static LARGE_INTEGER Frozen;
 static LONG Waits;
@@ -38,6 +46,24 @@ static BOOL WINAPI FrozenCounter(LARGE_INTEGER *Counter)
         return QueryCounter(Counter);
     *Counter = Frozen;
     return TRUE;
+}
+
+static BOOL WINAPI ModeOfTest(LPCWSTR Device, DWORD Index, DEVMODEW *Mode)
+{
+    BOOL Result = EnumSettings(Device, Index, Mode);
+
+    if (Result && Hertz)
+        Mode->dmDisplayFrequency = Hertz;
+    return Result;
+}
+
+static NTSTATUS APIENTRY StateOfTest(D3DKMT_GETDEVICESTATE *State)
+{
+    if (!SampleRefreshes || State->StateType != D3DKMT_DEVICESTATE_PRESENT)
+        return GetDeviceState(State);
+    State->PresentState.PresentStats.SyncRefreshCount = SampleRefreshes;
+    State->PresentState.PresentStats.SyncQPCTime.QuadPart = SampleTime;
+    return 0;
 }
 
 static bool ReplaceImport(HMODULE Module, void *Old, void *New)
@@ -210,6 +236,52 @@ static void TestQueueRate(void)
     ok(Queue.Count() == 0, "a display that was idle leaves %u frames\n", Queue.Count());
 }
 
+/* The display changes from 60 to 120 Hz while a chain is open, and its refreshes get shorter */
+static void TestModeChange(HWND Window)
+{
+    HMODULE Self = GetModuleHandleW(NULL);
+    LARGE_INTEGER Frequency, Start;
+    DxgiFrameStatistics Statistics, Fresh;
+    LONGLONG Period;
+    UINT Count;
+
+    EnumSettings = reinterpret_cast<ENUM_SETTINGS>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "EnumDisplaySettingsW"));
+    GetDeviceState = reinterpret_cast<GET_DEVICE_STATE>(GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "D3DKMTGetDeviceState"));
+    if (!EnumSettings || !GetDeviceState)
+    {
+        skip("no display functions\n");
+        return;
+    }
+    ok(ReplaceImport(Self, reinterpret_cast<void *>(EnumSettings), reinterpret_cast<void *>(ModeOfTest)), "the mode query is not replaced\n");
+    ok(ReplaceImport(Self, reinterpret_cast<void *>(GetDeviceState), reinterpret_cast<void *>(StateOfTest)), "the device state is not replaced\n");
+    ok(ReplaceImport(Self, reinterpret_cast<void *>(QueryCounter), reinterpret_cast<void *>(FrozenCounter)), "the clock of the test is not replaced\n");
+    QueryPerformanceFrequency(&Frequency);
+    QueryCounter(&Start);
+    Period = Frequency.QuadPart / 120;
+    Hertz = 60;
+    SampleRefreshes = 100;
+    SampleTime = Start.QuadPart - Period / 2;
+    Frozen = Start;
+    Statistics.Presented(1, true, 1);
+    Count = Statistics.RefreshesToWait(Window, true, 1);
+    if (Count != 1)
+        skip("the display of the window cannot be opened: %u\n", Count);
+    else
+    {
+        Hertz = 120;
+        Frozen.QuadPart = Start.QuadPart;
+        Fresh.Presented(1, true, 1);
+        Frozen.QuadPart = Start.QuadPart + Period;
+        Count = Statistics.RefreshesToWait(Window, true, 1);
+        ok(Count == 0, "at 120 Hz an open chain waits for %u refreshes\n", Count);
+        Count = Fresh.RefreshesToWait(Window, true, 1);
+        ok(Count == 0, "at 120 Hz a new chain waits for %u refreshes\n", Count);
+    }
+    Hertz = 0;
+    SampleRefreshes = 0;
+    Frozen.QuadPart = 0;
+}
+
 static bool WaitRefreshes(UINT Count)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
@@ -244,6 +316,8 @@ static bool ShownAt(IDXGISwapChain1 *Chain, UINT *Refresh)
         if (Chain->GetFrameStatistics(&Stats) == S_OK && Stats.PresentCount == Last)
         {
             *Refresh = Stats.PresentRefreshCount;
+            trace("frame %u: present refresh %u, sync refresh %u at %I64d\n", Last, Stats.PresentRefreshCount,
+                  Stats.SyncRefreshCount, Stats.SyncQPCTime.QuadPart);
             return Stats.SyncRefreshCount != 0;
         }
         if (!WaitRefreshes(1))
@@ -272,9 +346,11 @@ static void TestMixed(IDXGISwapChain1 *Chain, DXGI_SWAP_EFFECT Effect)
         skip("effect %d: this display counts no refreshes\n", Effect);
         return;
     }
+    Waits = 0;
     Hr = Chain->Present(1, 0);
     ok(Hr == S_OK, "effect %d: present with interval 1 %#lx\n", Effect, Hr);
     ok(ShownAt(Chain, &Second), "effect %d: the second frame is not in the statistics\n", Effect);
+    trace("effect %d: interval 3 shown at refresh %u, the next frame at %u, after %ld waits\n", Effect, First, Second, Waits);
     ok(Second - First >= 3, "effect %d: a frame with interval 3 was replaced after %u refreshes\n", Effect, Second - First);
 }
 
@@ -418,6 +494,8 @@ START_TEST(present_interval)
         TestPresents(Device, Factory, Window, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 2);
         TestPresents(Device, Factory, Window, DXGI_SWAP_EFFECT_DISCARD, 1);
     }
+    if (Window)
+        TestModeChange(Window);
     if (Factory) Factory->Release();
     if (Adapter) Adapter->Release();
     if (Dxgi) Dxgi->Release();

@@ -220,6 +220,7 @@ class DxgiFrameStatistics
     D3DKMT_HANDLE adapter, device;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID source;
     LONGLONG period;
+    WCHAR name[CCHDEVICENAME];
 
     DxgiFrameStatistics(const DxgiFrameStatistics &);
     DxgiFrameStatistics &operator=(const DxgiFrameStatistics &);
@@ -242,24 +243,37 @@ class DxgiFrameStatistics
         monitor = NULL;
     }
 
+    /* The mode of the display can change while the chain lives. */
+    void ReadPeriod()
+    {
+        LARGE_INTEGER frequency;
+        DEVMODEW mode = {};
+
+        mode.dmSize = sizeof(mode);
+        QueryPerformanceFrequency(&frequency);
+        period = frequency.QuadPart / 60;
+        if (EnumDisplaySettingsW(name, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
+            period = frequency.QuadPart / mode.dmDisplayFrequency;
+        assert(period > 0);
+    }
+
     bool Open(HMONITOR wanted)
     {
         MONITORINFOEXW info = {};
         D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {};
         D3DKMT_CREATEDEVICE create = {};
-        LARGE_INTEGER frequency;
-        DEVMODEW mode = {};
 
-        if (wanted && monitor == wanted) return device != 0;
+        if (wanted && monitor == wanted)
+        {
+            if (device) ReadPeriod();
+            return device != 0;
+        }
         Close();
         info.cbSize = sizeof(info);
         if (!wanted || !GetMonitorInfoW(wanted, reinterpret_cast<MONITORINFO *>(&info))) return false;
         monitor = wanted;
-        mode.dmSize = sizeof(mode);
-        QueryPerformanceFrequency(&frequency);
-        period = frequency.QuadPart / 60;
-        if (EnumDisplaySettingsW(info.szDevice, ENUM_CURRENT_SETTINGS, &mode) && mode.dmDisplayFrequency > 1)
-            period = frequency.QuadPart / mode.dmDisplayFrequency;
+        lstrcpynW(name, info.szDevice, ARRAYSIZE(name));
+        ReadPeriod();
         lstrcpynW(open.DeviceName, info.szDevice, ARRAYSIZE(open.DeviceName));
         if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0) return false;
         adapter = open.hAdapter;
@@ -283,7 +297,7 @@ class DxgiFrameStatistics
     }
 
 public:
-    DxgiFrameStatistics() : presents(), last(0), held(0), reserved(false), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0) {}
+    DxgiFrameStatistics() : presents(), last(0), held(0), reserved(false), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0), name() {}
     ~DxgiFrameStatistics() { Close(); }
 
     void Start(bool flip) { disjoint = flip; }
