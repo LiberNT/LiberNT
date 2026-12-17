@@ -395,7 +395,6 @@ KspBaseIndirectedQueryInterface(
     return Base->NonDelegated->QueryInterface(Base, InterfaceId, Interface);
 }
 
-DEFINE_THISCALL_WRAPPER(KspBaseDelete, 8)
 static
 PVOID
 KSP_THISCALL
@@ -408,6 +407,8 @@ KspBaseDelete(
     return This;
 }
 
+DEFINE_THISCALL_WRAPPER(KspBaseDelete, 8)
+
 static const KSP_NONDELEGATED_TABLE KspBaseNonDelegatedTable =
 {
     KspBaseNonDelegatedQueryInterface, KspBaseNonDelegatedAddRef, KspBaseNonDelegatedRelease, THISCALL(KspBaseDelete)
@@ -418,7 +419,6 @@ static const KSAV_UNKNOWN_TABLE KspBaseIndirectedTable =
     KspBaseIndirectedQueryInterface, KspBaseIndirectedAddRef, KspBaseIndirectedRelease
 };
 
-DEFINE_THISCALL_WRAPPER(KspBaseConstruct, 8)
 PKSP_BASE_UNKNOWN
 KSP_THISCALL
 KspBaseConstruct(
@@ -434,7 +434,8 @@ KspBaseConstruct(
     return This;
 }
 
-DEFINE_THISCALL_WRAPPER(KspBaseConstructClass, 12)
+DEFINE_THISCALL_WRAPPER(KspBaseConstruct, 8)
+
 PKSP_BASE_UNKNOWN
 KSP_THISCALL
 KspBaseConstructClass(
@@ -448,7 +449,8 @@ KspBaseConstructClass(
     return This;
 }
 
-DEFINE_THISCALL_WRAPPER(KspBaseConstructDefault, 4)
+DEFINE_THISCALL_WRAPPER(KspBaseConstructClass, 12)
+
 VOID
 KSP_THISCALL
 KspBaseConstructDefault(
@@ -457,7 +459,8 @@ KspBaseConstructDefault(
     KspBaseConstruct(This, NULL);
 }
 
-DEFINE_THISCALL_WRAPPER(KspBaseDestruct, 4)
+DEFINE_THISCALL_WRAPPER(KspBaseConstructDefault, 4)
+
 VOID
 KSP_THISCALL
 KspBaseDestruct(
@@ -466,3 +469,5 @@ KspBaseDestruct(
     This->NonDelegated = &KspBaseNonDelegatedTable;
     This->Indirected = &KspBaseIndirectedTable;
 }
+
+DEFINE_THISCALL_WRAPPER(KspBaseDestruct, 4)
