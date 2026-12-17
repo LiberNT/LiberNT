@@ -338,18 +338,50 @@ FsRtlAllocateExtraCreateParameterFromLookasideList(
 
     TotalSize = FSRTL_ECP_HEADER_SIZE + SizeOfContext;
 
-    Header = ExAllocateFromLookasideListEx(Lookaside);
-    if (Header == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+    /* Oversized contexts fall back to system pool, charged when the caller asked for it */
+    if (TotalSize > Lookaside->L.Size)
+    {
+        POOL_TYPE PoolType = FlagOn(Lookaside->L.Type, PagedPool) ? PagedPool : NonPagedPool;
 
-    RtlZeroMemory(Header, TotalSize);
-    Header->Signature = FSRTL_ECP_SIGNATURE;
-    Header->EcpType = *EcpType;
-    Header->TotalSize = TotalSize;
-    Header->CleanupCallback = CleanupCallback;
-    Header->ListAllocatedFrom = Lookaside;
-    Header->PoolTag = FSRTL_ECP_TAG;
-    Header->Flags = FSRTL_ECP_FLAG_FROM_LOOKASIDE;
-    InitializeListHead(&Header->Links);
+        if (FlagOn(Flags, FSRTL_ALLOCATE_ECP_FLAG_CHARGE_QUOTA))
+        {
+            Header = ExAllocatePoolWithQuotaTag(PoolType, TotalSize, FSRTL_ECP_TAG);
+        }
+        else
+        {
+            Header = ExAllocatePoolWithTag(PoolType, TotalSize, FSRTL_ECP_TAG);
+        }
+        if (Header == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+        RtlZeroMemory(Header, TotalSize);
+        Header->Signature = FSRTL_ECP_SIGNATURE;
+        Header->EcpType = *EcpType;
+        Header->TotalSize = TotalSize;
+        Header->CleanupCallback = CleanupCallback;
+        Header->PoolTag = FSRTL_ECP_TAG;
+        Header->Flags = 0;
+        InitializeListHead(&Header->Links);
+
+        if (FlagOn(Flags, FSRTL_ALLOCATE_ECP_FLAG_CHARGE_QUOTA))
+        {
+            Header->Flags |= FSRTL_ECP_FLAG_QUOTA;
+        }
+    }
+    else
+    {
+        Header = ExAllocateFromLookasideListEx(Lookaside);
+        if (Header == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+        RtlZeroMemory(Header, TotalSize);
+        Header->Signature = FSRTL_ECP_SIGNATURE;
+        Header->EcpType = *EcpType;
+        Header->TotalSize = TotalSize;
+        Header->CleanupCallback = CleanupCallback;
+        Header->ListAllocatedFrom = Lookaside;
+        Header->PoolTag = FSRTL_ECP_TAG;
+        Header->Flags = FSRTL_ECP_FLAG_FROM_LOOKASIDE;
+        InitializeListHead(&Header->Links);
+    }
 
     if (FlagOn(Flags, FSRTL_ALLOCATE_ECP_FLAG_NONPAGED_POOL))
     {
