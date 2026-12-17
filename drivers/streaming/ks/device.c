@@ -271,6 +271,8 @@ KspSendPnp(
     PIRP Irp;
 
     PAGED_CODE();
+    if (Information != NULL)
+        *Information = 0;
     KeInitializeEvent(&Event, NotificationEvent, FALSE);
     Irp = IoBuildSynchronousFsdRequest(IRP_MJ_PNP, Target, NULL, 0, NULL, &Event, &IoStatus);
     if (Irp == NULL)
@@ -286,8 +288,8 @@ KspSendPnp(
         KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
         Status = IoStatus.Status;
     }
-    if (Information != NULL)
-        *Information = NT_SUCCESS(Status) ? IoStatus.Information : 0;
+    if (Information != NULL && NT_SUCCESS(Status))
+        *Information = IoStatus.Information;
     return Status;
 }
 

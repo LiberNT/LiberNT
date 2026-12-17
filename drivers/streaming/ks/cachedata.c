@@ -233,7 +233,6 @@ KsFilterFactoryUpdateCacheData(
     PKSAV_FACTORY Factory = KspFactory(FilterFactory);
     PKSAV_INTERFACE Interface;
     PLIST_ENTRY Current;
-    BOOLEAN Found = FALSE;
     NTSTATUS Status;
     KSP_CACHE Cache;
     ULONG i;
@@ -249,12 +248,11 @@ KsFilterFactoryUpdateCacheData(
             Interface = CONTAINING_RECORD(Current, KSAV_INTERFACE, ListEntry);
             if (!IsEqualGUID(&Interface->Class, &Descriptor->Categories[i]))
                 continue;
-            Found = TRUE;
             Status = KspStoreCache(&Interface->Link, Descriptor, &Cache);
         }
     }
     ExFreePoolWithTag(Cache.Buffer, KSP_CACHE_TAG);
-    return NT_SUCCESS(Status) && !Found ? STATUS_INVALID_PARAMETER : Status;
+    return Status;
 }
 
 static
