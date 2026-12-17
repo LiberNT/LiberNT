@@ -26,6 +26,7 @@ static NTSTATUS APIENTRY StartMiniport(const PVOID Context, PDXGK_START_INFO Sta
 {
     KmdCalls++;
     HOST_CHECK_MSG(!PnpFailed(), "the adapter still counts as failed while it restarts");
+    HOST_CHECK_MSG(Adapter->DevicePowerState == PowerDeviceD0, "the adapter restarts in D%d", Adapter->DevicePowerState - PowerDeviceD0);
     return STATUS_UNSUCCESSFUL;
 }
 

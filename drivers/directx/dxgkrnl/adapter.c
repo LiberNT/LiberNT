@@ -15498,6 +15498,7 @@ DxgkAdapterStart(
     ASSERT(PsGetCurrentProcess() == PsInitialSystemProcess);
     InterlockedExchange(&Adapter->MiniportStartFailed, 0);
     InterlockedExchange(&Adapter->PowerUpFailed, 0);
+    Adapter->DevicePowerState = PowerDeviceD0;
     StepStart100ns = DxgkpTraceNow100ns();
     Status = Adapter->MiniportContext->InitData.s.DxgkDdiStartDevice(
                  Adapter->MiniportDeviceContext,
