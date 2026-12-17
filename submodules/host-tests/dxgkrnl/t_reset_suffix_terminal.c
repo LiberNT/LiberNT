@@ -24,6 +24,7 @@ static ULONG NextFence = 200;
 static int HungContext;
 static ULONG LeftAfterCancel;
 static BOOLEAN ResetFails;
+static BOOLEAN FaultDuringReset;
 
 BOOLEAN NTAPI DxgkAcquireKmdCall(_In_ PDXGKRNL_ADAPTER CallAdapter) { (void)CallAdapter; return TRUE; }
 VOID NTAPI DxgkReleaseKmdCall(_In_ PDXGKRNL_ADAPTER CallAdapter) { (void)CallAdapter; }
@@ -130,6 +131,15 @@ static NTSTATUS APIENTRY DdiResetEngine(const HANDLE Context, DXGKARG_RESETENGIN
 {
     (void)Context;
     HOST_CHECK_MSG(Reset->NodeOrdinal == HUNG_NODE, "only the hung engine is reset");
+    if (FaultDuringReset)
+    {
+        Engines[HUNG_NODE].PageFaultInterruptData.InterruptType = DXGK_INTERRUPT_DMA_PAGE_FAULTED;
+        Engines[HUNG_NODE].PageFaultInterruptData.DmaPageFaulted.FaultedFenceId = 98;
+        Engines[HUNG_NODE].PageFaultInterruptData.DmaPageFaulted.NodeOrdinal = HUNG_NODE;
+        Engines[HUNG_NODE].PageFaultInterruptData.DmaPageFaulted.PageFaultFlags = DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED;
+        Engines[HUNG_NODE].PageFaultInterruptState = 2;
+        VidSchpConsumePageFaultInterrupt(&Engines[HUNG_NODE]);
+    }
     Reset->LastAbortedFenceId = 95;
     return ResetFails ? STATUS_UNSUCCESSFUL : STATUS_SUCCESS;
 }
@@ -147,6 +157,7 @@ Setup(_In_ ULONG QueuedAfterReset)
     RtlZeroMemory((PVOID)Adapter.NodeLastTerminalFenceId, sizeof(Adapter.NodeLastTerminalFenceId));
     RtlZeroMemory((PVOID)Adapter.NodeResetSubmittedFenceId, sizeof(Adapter.NodeResetSubmittedFenceId));
     ResetFails = FALSE;
+    FaultDuringReset = FALSE;
     for (Node = 0; Node < NODE_COUNT; Node++)
     {
         States[Node] = VidSchEngineIdle;
@@ -255,5 +266,14 @@ int main(void)
     LeftAfterCancel = 0;
     VidSchCancelContextPackets(&Adapter, (PDXGKRNL_CONTEXT)&HungContext, STATUS_DEVICE_REMOVED);
     HOST_CHECK_MSG(Terminal[HUNG_NODE] == 95, "preempted work keeps its references when it is cancelled");
+
+    Setup(5);
+    FaultDuringReset = TRUE;
+    Status = VidSchResetEngine(&Adapter, HUNG_NODE, FALSE, NULL);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the hung engine is reset while its work faults");
+    HOST_CHECK_MSG(Engines[HUNG_NODE].PageFaultInterruptState == 0, "the fault during the reset is consumed");
+    LeftAfterCancel = 0;
+    VidSchCancelContextPackets(&Adapter, (PDXGKRNL_CONTEXT)&HungContext, STATUS_DEVICE_REMOVED);
+    HOST_CHECK_MSG(Terminal[HUNG_NODE] == 95, "work after a fault during the reset that needs an adapter reset keeps its references");
     return HOST_CHECK_DONE();
 }
