@@ -119,7 +119,7 @@ ShowPanel(
     Header.pszIcon = MAKEINTRESOURCEW(IDI_SOUND);
     Header.pszCaption = MAKEINTRESOURCEW(IDS_NAME);
     Header.nPages = ARRAYSIZE(Sheets);
-    Header.nStartPage = min(Start, ARRAYSIZE(Sheets) - 1);
+    Header.nStartPage = std::min<UINT>(Start, ARRAYSIZE(Sheets) - 1);
     Header.ppsp = Sheets;
     PropertySheetW(&Header);
     if (SUCCEEDED(Initialized))

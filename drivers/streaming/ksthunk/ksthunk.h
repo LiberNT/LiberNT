@@ -100,5 +100,5 @@ HANDLE
 ThunkHandle(
     _In_ ULONG Handle)
 {
-    return LongToHandle((LONG)Handle);
+    return (HANDLE)(LONG_PTR)(LONG)Handle;
 }

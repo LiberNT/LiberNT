@@ -7,6 +7,7 @@
 
 #pragma once
 
+#define NOMINMAX
 #include <windows.h>
 #include <windowsx.h>
 #include <commctrl.h>
@@ -22,6 +23,7 @@
 #include <devicetopology.h>
 #include <shlwapi.h>
 #include <strsafe.h>
+#include <algorithm>
 #include <string>
 #include <vector>
 #include <libernt/mmdevdefault.h>
