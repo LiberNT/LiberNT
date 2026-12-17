@@ -821,7 +821,6 @@ Cleanup:
     return 0;
 }
 
-static
 VOID
 PlayLogonSound(
     _In_ PWLSESSION Session)

@@ -59,6 +59,7 @@ FileRecord::RefreshFrom(_In_ const FileRecord& Record)
     InvalidateWofCompression();
     RtlCopyMemory(Data, Record.Data, RecordBufferSize);
     Header = reinterpret_cast<PFileRecordHeader>(Data);
+    DurableStateUnknown |= Record.DurableStateUnknown;
     return STATUS_SUCCESS;
 }
 

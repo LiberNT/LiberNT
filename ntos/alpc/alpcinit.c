@@ -828,7 +828,8 @@ AlpcpWaitForReply(
                 if (Message->CancelQueuePort) Message->CancelQueuePort->CanceledQueueLength--;
                 Message->CancelQueuePort = NULL;
             }
-            AlpcpFreeMessage(Message);
+            if (!(Message->State & ALPC_MSG_STATE_REPLY_IN_PROGRESS))
+                AlpcpFreeMessage(Message);
             AlpcpReleaseDomainLock(Domain);
             return Status;
         }
@@ -1109,7 +1110,8 @@ AlpcpCompleteWithStatus(
     }
     else if (!(Message->State & (ALPC_MSG_STATE_IN_CANCELED_QUEUE |
                                  ALPC_MSG_STATE_IMPERSONATING |
-                                 ALPC_MSG_STATE_ACCEPT_IN_PROGRESS)))
+                                 ALPC_MSG_STATE_ACCEPT_IN_PROGRESS |
+                                 ALPC_MSG_STATE_REPLY_IN_PROGRESS)))
     {
         AlpcpFreeMessage(Message);
     }

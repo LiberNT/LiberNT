@@ -66,6 +66,7 @@ START_TEST(FindWindowExBadName)
     ok(pGetPerformanceInfo(&After, sizeof(After)), "GetPerformanceInfo failed: %lu\n", GetLastError());
 
     Growth = After.KernelTotal > Before.KernelTotal ? After.KernelTotal - Before.KernelTotal : 0;
-    ok(Growth < 1024, "%lu calls took %Iu pages of kernel memory\n", (ULONG)CALLS, Growth);
-    trace("paged %Iu -> %Iu, nonpaged %Iu -> %Iu pages\n", Before.KernelPaged, After.KernelPaged, Before.KernelNonpaged, After.KernelNonpaged);
+    ok(Growth < 1024, "%lu calls took %Iu pages of kernel memory\n", (ULONG)CALLS, (size_t)Growth);
+    trace("paged %Iu -> %Iu, nonpaged %Iu -> %Iu pages\n", (size_t)Before.KernelPaged, (size_t)After.KernelPaged,
+          (size_t)Before.KernelNonpaged, (size_t)After.KernelNonpaged);
 }

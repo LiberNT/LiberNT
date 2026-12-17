@@ -24,6 +24,7 @@ extern void func_shared_name(void);
 extern void func_gpu_priority(void);
 extern void func_kmt_outputdupl(void);
 extern void func_offer_resources(void);
+extern void func_output_desc(void);
 extern void func_output_rules(void);
 extern void func_subresource_surface(void);
 extern void func_swapchain_methods(void);
@@ -37,6 +38,7 @@ extern void func_d3d10_create(void);
 extern void func_copy_regions(void);
 extern void func_adapter_outputs(void);
 extern void func_detached_output(void);
+extern void func_duplicated_outputs(void);
 extern void func_render_only(void);
 extern void func_counters(void);
 extern void func_query_order(void);
@@ -90,6 +92,7 @@ const struct test winetest_testlist[] =
     { "gpu_priority", func_gpu_priority },
     { "kmt_outputdupl", func_kmt_outputdupl },
     { "offer_resources", func_offer_resources },
+    { "output_desc", func_output_desc },
     { "output_rules", func_output_rules },
     { "subresource_surface", func_subresource_surface },
     { "swapchain_methods", func_swapchain_methods },
@@ -103,6 +106,7 @@ const struct test winetest_testlist[] =
     { "copy_regions", func_copy_regions },
     { "adapter_outputs", func_adapter_outputs },
     { "detached_output", func_detached_output },
+    { "duplicated_outputs", func_duplicated_outputs },
     { "render_only", func_render_only },
     { "counters", func_counters },
     { "query_order", func_query_order },
