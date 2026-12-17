@@ -770,7 +770,6 @@ HalStartNextProcessor(
         if (!HalpArm64WaitForApSync(5000))
         {
             DPRINT1("[arm64][HAL] HalStartNextProcessor: CPU %lu did not leave its spin table\n", ProcessorNumber);
-            return FALSE;
         }
         HalpStartedProcessorCount++;
         return TRUE;
@@ -785,9 +784,14 @@ HalStartNextProcessor(
             {
                 DPRINT1("[arm64][HAL] HalStartNextProcessor: CPU %lu started via parking\n",
                         ProcessorNumber);
-                HalpStartedProcessorCount++;
-                return TRUE;
             }
+            else
+            {
+                DPRINT1("[arm64][HAL] HalStartNextProcessor: CPU %lu started via parking (sync timeout)\n",
+                        ProcessorNumber);
+            }
+            HalpStartedProcessorCount++;
+            return TRUE;
         }
         DPRINT1("[arm64][HAL] HalStartNextProcessor: no method to start CPU %lu\n",
                 ProcessorNumber);
