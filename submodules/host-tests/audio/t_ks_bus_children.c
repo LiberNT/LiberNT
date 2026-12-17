@@ -64,6 +64,7 @@ NTSTATUS NTAPI ZwEnumerateKey(HANDLE Key, ULONG Index, KEY_INFORMATION_CLASS Cla
 
 NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT Device, PIRP Irp) { return Irp->IoStatus.Status; }
 NTSTATUS NTAPI KsForwardAndCatchIrp(PDEVICE_OBJECT Device, PIRP Irp, PFILE_OBJECT File, KSSTACK_USE Use) { return STATUS_SUCCESS; }
+VOID KspSetInterfaceState(PUNICODE_STRING Link, BOOLEAN Enable) { HOST_CHECK(IoSetDeviceInterfaceState(Link, Enable) == STATUS_SUCCESS); }
 NTSTATUS KspCompleteIrp(PIRP Irp, NTSTATUS Status) { Irp->IoStatus.Status = Status; IoCompleteRequest(Irp, IO_NO_INCREMENT); return Status; }
 NTSTATUS KspCheckDataLength(PIRP Irp, ULONG Length, ULONG Needed) { return STATUS_SUCCESS; }
 

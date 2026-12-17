@@ -2039,7 +2039,8 @@ PcRequestNewPowerState(
 #ifndef ARM
 _IRQL_requires_max_(PASSIVE_LEVEL)
 PORTCLASSAPI
-__declspec(deprecated("This method is deprecated.")) NTSTATUS
+DECLSPEC_DEPRECATED_DDK
+NTSTATUS
 NTAPI
 PcRegisterIoTimeout(
     _In_ PDEVICE_OBJECT pDeviceObject,
@@ -2047,7 +2048,8 @@ PcRegisterIoTimeout(
     _In_ PVOID pContext);
 
 PORTCLASSAPI
-__declspec(deprecated("This method is deprecated.")) NTSTATUS
+DECLSPEC_DEPRECATED_DDK
+NTSTATUS
 NTAPI
 PcUnregisterIoTimeout(
     _In_ PDEVICE_OBJECT pDeviceObject,
