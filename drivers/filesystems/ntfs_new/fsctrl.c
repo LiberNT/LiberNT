@@ -86,6 +86,60 @@ NtfsGetReparsePoint(_In_ PDEVICE_OBJECT VolumeDeviceObject,
 }
 
 static
+BOOLEAN
+NtfsIsDeveloperModeEnabled(VOID)
+{
+    static const UNICODE_STRING PolicyKeyPath =
+        RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\Policies\\Microsoft\\Windows\\Appx");
+    static const UNICODE_STRING UnlockKeyPath =
+        RTL_CONSTANT_STRING(L"\\Registry\\Machine\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock");
+    static const UNICODE_STRING ValueName =
+        RTL_CONSTANT_STRING(L"AllowDevelopmentWithoutDevLicense");
+    const UNICODE_STRING *Paths[2] = { &PolicyKeyPath, &UnlockKeyPath };
+    ULONG Index;
+
+    PAGED_CODE();
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Paths); Index++)
+    {
+        OBJECT_ATTRIBUTES ObjectAttributes;
+        HANDLE KeyHandle;
+        UCHAR Buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG)];
+        PKEY_VALUE_PARTIAL_INFORMATION Info = (PKEY_VALUE_PARTIAL_INFORMATION)Buffer;
+        ULONG ResultLength;
+        NTSTATUS Status;
+
+        InitializeObjectAttributes(&ObjectAttributes,
+                                   (PUNICODE_STRING)Paths[Index],
+                                   OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                                   NULL,
+                                   NULL);
+        Status = ZwOpenKey(&KeyHandle, KEY_QUERY_VALUE, &ObjectAttributes);
+        if (!NT_SUCCESS(Status))
+            continue;
+
+        Status = ZwQueryValueKey(KeyHandle,
+                                 (PUNICODE_STRING)&ValueName,
+                                 KeyValuePartialInformation,
+                                 Info,
+                                 sizeof(Buffer),
+                                 &ResultLength);
+        ZwClose(KeyHandle);
+        if (NT_SUCCESS(Status) && Info->Type == REG_DWORD && Info->DataLength == sizeof(ULONG))
+        {
+            ULONG Value;
+            RtlCopyMemory(&Value, Info->Data, sizeof(Value));
+            if (Index == 0 && Value <= 1)
+                return Value == 1;
+            if (Index == 1)
+                return Value == 1;
+        }
+    }
+
+    return FALSE;
+}
+
+static
 NTSTATUS
 NtfsUpdateReparsePoint(
     _In_ PDEVICE_OBJECT VolumeDeviceObject,
@@ -147,7 +201,8 @@ NtfsUpdateReparsePoint(
             !SeSinglePrivilegeCheck(
                 RtlConvertLongToLuid(
                     SE_CREATE_SYMBOLIC_LINK_PRIVILEGE),
-                UserMode))
+                UserMode) &&
+            !NtfsIsDeveloperModeEnabled())
         {
             return STATUS_ACCESS_DENIED;
         }
