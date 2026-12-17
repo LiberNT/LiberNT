@@ -14,7 +14,9 @@ with its matching `cppcheckdata.py`. For a custom installation, put cppcheck
 on PATH and set `CPPCHECKDATA_DIR` to the directory containing that module.
 
 Use `--build-dir DIR` for another amd64 Ninja build or `--compdb FILE` for a
-compile database from this checkout. A fork with a different remote can use
+compile database from this checkout. `--timeout SECONDS` bounds the analysis of
+each file version and defaults to 120; a file whose analysis exceeds the limit
+is reported by name and the scan exits 2. A fork with a different remote can use
 `--base origin/master` or a local target commit. To include staged and
 unstaged edits before committing, run
 
@@ -48,7 +50,8 @@ This relative path requires the hook to exist on the checked-out branch.
 
 The hook checks the outgoing branch tip against the PR target, including on
 the first push. Set `LIBERNT_CPPCHECK_BASE` and `LIBERNT_CPPCHECK_BUILD` to
-override `upstream/master` and `output-Clang-amd64-debug`. Update the target
+override `upstream/master` and `output-Clang-amd64-debug`, and
+`LIBERNT_CPPCHECK_TIMEOUT` to override the per-file analysis limit. Update the target
 ref locally before pushing. A branch pointing elsewhere than HEAD must be
 checked out first. Tag updates and branch deletions do not trigger analysis.
 Local hooks can be bypassed and cannot enforce a server-side merge policy.

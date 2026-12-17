@@ -18,4 +18,5 @@ done
 [ "$check" = yes ] || exit 0
 exec "$(dirname "$0")/../cppcheck-libernt.sh" \
     --base "${LIBERNT_CPPCHECK_BASE:-upstream/master}" \
-    --build-dir "${LIBERNT_CPPCHECK_BUILD:-output-Clang-amd64-debug}" >&2
+    --build-dir "${LIBERNT_CPPCHECK_BUILD:-output-Clang-amd64-debug}" \
+    --timeout "${LIBERNT_CPPCHECK_TIMEOUT:-120}" >&2

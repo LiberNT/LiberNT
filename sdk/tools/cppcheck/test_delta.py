@@ -441,6 +441,23 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(CONTEXT, GetContext)
         self.assertEqual(0, accepted.returncode, accepted.stderr)
         self.assertTrue((remote / "refs/heads/topic").exists())
 
+    def test_cppcheck_timeout_is_incomplete(self):
+        fakebin = self.root / "fakebin"
+        fakebin.mkdir()
+        fake = fakebin / "cppcheck"
+        fake.write_text('#!/bin/sh\ncase "$1" in --version) echo "Cppcheck 2.99";; *) exec sleep 3600;; esac\n')
+        fake.chmod(0o755)
+        self.source("hang.c", DANGLING_POSITIVE)
+        self.commit()
+        (self.root / "db.json").write_text(json.dumps(self.entries))
+        env = dict(os.environ, PATH=str(fakebin) + os.pathsep + os.environ["PATH"])
+        result = subprocess.run(
+            [RUNNER, "--base", "target", "--compdb", "db.json", "--timeout", "1"],
+            cwd=self.root, env=env, text=True, check=False, capture_output=True, timeout=60)
+        output = result.stdout + result.stderr
+        self.assertEqual(2, result.returncode, output)
+        self.assertIn("hang.c: analysis incomplete: cppcheck timed out", output)
+
     def test_parse_failure_is_incomplete(self):
         self.source("bad.c", "int f(void) {\n")
         self.commit()
