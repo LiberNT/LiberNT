@@ -2652,7 +2652,7 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
 
     /* Dereference ourselves */
     DatabaseEntry->EntryReferences--;
-    if (DatabaseEntry->EntryReferences == 0)
+    if (DatabaseEntry->EntryReferences != 0)
     {
         /* If we're still referenced, just update the entry */
         Status = WriteRemoteDatabaseEntry(RemoteDatabase, Offset, DatabaseEntry);
