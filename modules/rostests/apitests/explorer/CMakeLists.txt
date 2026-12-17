@@ -12,6 +12,7 @@ list(APPEND SOURCE
     MinimizeTarget.c
     OpenFolderCalls.c
     OpenFolderHotkey.c
+    PowerFlyoutStrings.c
     RoundShapes.c
     RunOnce.c
     SecondaryClockPanel.c
