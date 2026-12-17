@@ -159,6 +159,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ks/KsEvent.c
     ks/KsFile.c
     ks/KsHeader.c
+    ks/KsHelpers.c
     ks/KsIrpQueue.c
     ks/KsMethod.c
     ks/KsMisc.c
