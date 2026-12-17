@@ -1285,7 +1285,7 @@ AfdAddressListChange(PDEVICE_OBJECT DeviceObject, PIRP Irp,
         InsertTailList(&AfdAddressListChangeSockets, &FCB->AddressListChangeEntry);
 
     FCB->PollState &= ~AFD_EVENT_ADDRESS_LIST_CHANGE;
-    FCB->EventSelectDisabled &= ~AFD_EVENT_ADDRESS_LIST_CHANGE;
+    AfdReenableEventSelect(FCB, AFD_EVENT_ADDRESS_LIST_CHANGE);
 
     if (AfdFlags & AFD_IMMEDIATE)
         Status = UnlockAndMaybeComplete(FCB, STATUS_CANT_WAIT, Irp, 0);

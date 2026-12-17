@@ -488,6 +488,26 @@ AfdSelect( PDEVICE_OBJECT DeviceObject, PIRP Irp,
     return Status;
 }
 
+static VOID AfdSignalEventSelect( PAFD_FCB FCB ) {
+    DWORD Events;
+
+    if( !FCB->EventSelect ) return;
+
+    ASSERT(FCB->Mutex.OwnerThread == KeGetCurrentThread());
+
+    Events = FCB->PollState & FCB->EventSelectTriggers & ~FCB->EventSelectDisabled;
+    if( !Events ) return;
+
+    FCB->EventSelectRecorded |= Events;
+    FCB->EventSelectDisabled |= Events;
+
+    ASSERT((FCB->EventSelectRecorded & ~FCB->EventSelectTriggers) == 0);
+
+    AFD_DbgPrint(MID_TRACE,("Setting event %p\n", FCB->EventSelect));
+
+    KeSetEvent( FCB->EventSelect, IO_NETWORK_INCREMENT, FALSE );
+}
+
 NTSTATUS NTAPI
 AfdEventSelect( PDEVICE_OBJECT DeviceObject, PIRP Irp,
                 PIO_STACK_LOCATION IrpSp ) {
@@ -513,6 +533,8 @@ AfdEventSelect( PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if( FCB->EventSelect ) ObDereferenceObject( FCB->EventSelect );
     FCB->EventSelect = NULL;
+    FCB->EventSelectDisabled &= ~FCB->EventSelectRecorded;
+    FCB->EventSelectRecorded = 0;
 
     if( EventSelectInfo->EventObject && EventSelectInfo->Events ) {
         Status = ObReferenceObjectByHandle( (PVOID)EventSelectInfo->
@@ -536,14 +558,7 @@ AfdEventSelect( PDEVICE_OBJECT DeviceObject, PIRP Irp,
         Status = STATUS_SUCCESS;
     }
 
-    if((FCB->EventSelect) &&
-       (FCB->PollState & (FCB->EventSelectTriggers & ~FCB->EventSelectDisabled)))
-    {
-        AFD_DbgPrint(MID_TRACE,("Setting event %p\n", FCB->EventSelect));
-
-        /* Set the application's event */
-        KeSetEvent( FCB->EventSelect, IO_NETWORK_INCREMENT, FALSE );
-    }
+    AfdSignalEventSelect( FCB );
 
     AFD_DbgPrint(MID_TRACE,("Returning %x\n", Status));
 
@@ -594,15 +609,18 @@ AfdEnumEvents( PDEVICE_OBJECT DeviceObject, PIRP Irp,
     }
 
     /* Copy the poll state, masking out disabled events */
-    EnumReq->PollEvents = (FCB->PollState & ~FCB->EventSelectDisabled);
     if (FCB->EventSelect)
-        EnumReq->PollEvents &= FCB->EventSelectTriggers;
+    {
+        EnumReq->PollEvents = FCB->EventSelectRecorded;
+        FCB->EventSelectRecorded = 0;
+    }
+    else
+    {
+        EnumReq->PollEvents = (FCB->PollState & ~FCB->EventSelectDisabled);
+    }
     RtlCopyMemory( EnumReq->EventStatus,
                    FCB->PollStatus,
                    sizeof(EnumReq->EventStatus) );
-
-    /* Disable the events that triggered the select until the reenabling function is called */
-    FCB->EventSelectDisabled |= (FCB->PollState & FCB->EventSelectTriggers);
 
     return UnlockAndMaybeComplete( FCB, STATUS_SUCCESS, Irp, 0 );
 }
@@ -671,14 +689,7 @@ VOID PollReeval( PAFD_DEVICE_EXTENSION DeviceExt, PFILE_OBJECT FileObject ) {
 
     KeReleaseSpinLock( &DeviceExt->Lock, OldIrql );
 
-    if((FCB->EventSelect) &&
-       (FCB->PollState & (FCB->EventSelectTriggers & ~FCB->EventSelectDisabled)))
-    {
-        AFD_DbgPrint(MID_TRACE,("Setting event %p\n", FCB->EventSelect));
-
-        /* Set the application's event */
-        KeSetEvent( FCB->EventSelect, IO_NETWORK_INCREMENT, FALSE );
-    }
+    AfdSignalEventSelect( FCB );
 
     AFD_DbgPrint(MID_TRACE,("Leaving\n"));
 }
