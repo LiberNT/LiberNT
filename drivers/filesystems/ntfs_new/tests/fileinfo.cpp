@@ -542,6 +542,7 @@ static void FsRtlNotifyFullChangeDirectory(...) {}
 static BOOLEAN MmCanFileBeTruncated(SECTION_OBJECT_POINTERS*, PLARGE_INTEGER) { return TRUE; }
 static void CcFlushCache(SECTION_OBJECT_POINTERS*, PLARGE_INTEGER, ULONG, PIO_STATUS_BLOCK IoStatus) { IoStatus->Status = STATUS_SUCCESS; IoStatus->Information = 0; }
 static NTSTATUS NtfsPersistPendingSize(PVolumeContextBlock, PFileContextBlock, BOOLEAN) { return STATUS_SUCCESS; }
+static NTSTATUS NtfsApplyPendingArchive(PVolumeContextBlock, PFileContextBlock) { return STATUS_SUCCESS; }
 static LONG InterlockedExchange(volatile LONG *Target, LONG Value) { LONG Old = *Target; *Target = Value; return Old; }
 static int _wcsicmp(PCWSTR A, PCWSTR B)
 {

@@ -1270,6 +1270,26 @@ NtfsIsFileRecordOpen(_In_ PVolumeContextBlock VolCB,
 
 static
 VOID
+NtfsCountBasicChange(_In_ PVolumeContextBlock VolCB,
+                     _In_ ULONGLONG FileReference)
+{
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Bucket = NtfsStreamHashBucket(VolCB, FileReference);
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    NtfsLockStreamBucket(VolCB, FileReference);
+    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
+    {
+        PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
+
+        if (StreamCB->FileReference == FileReference)
+            InterlockedIncrement(&StreamCB->BasicChanges);
+    }
+    NtfsUnlockStreamBucket(VolCB, FileReference);
+}
+
+static
+VOID
 NtfsMarkFileRecordStreamsDeleted(_In_ PVolumeContextBlock VolCB,
                                  _In_ ULONGLONG RecordNumber)
 {
@@ -3431,7 +3451,13 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                 FileCB->AutomaticTimestampMask =
                     NewTimestampMask;
                 if (FileCB->StreamCB && BasicInformation.Fields != 0)
-                    InterlockedIncrement(&FileCB->StreamCB->BasicChanges);
+                {
+                    NtfsCountBasicChange(VolCB, FileCB->StreamCB->FileReference);
+                    if (BasicInformation.Fields & NTFS_BASIC_INFO_FILE_ATTRIBUTES)
+                        InterlockedExchange(&FileCB->ArchivePending, FALSE);
+                    else
+                        Status = NtfsApplyPendingArchive(VolCB, FileCB);
+                }
             }
             else
             {

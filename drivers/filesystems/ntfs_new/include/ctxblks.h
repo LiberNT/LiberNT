@@ -445,6 +445,7 @@ typedef struct _FCB
     BOOLEAN PosixDelete;
     BOOLEAN WriteTimesStamped;
     LONG StampedBasicChanges;
+    LONG ArchivePending;
     BOOLEAN ShareAccessSet;
     BOOLEAN PagingFileOpen;
 
