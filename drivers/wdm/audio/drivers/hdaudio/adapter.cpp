@@ -643,6 +643,28 @@ VOID CHdaAdapter::NameInterfaces(const GUID *Category, PCWSTR Reference, PCWSTR 
     ZwClose(Key);
 }
 
+/* The audio engine chooses its periods by this: a list of buffers begins at a multiple of 128 bytes */
+VOID CHdaAdapter::PublishPacketSizes(PCWSTR Reference)
+{
+    static const DEVPROPKEY ConstraintsKey = { { 0x13e004d6, 0xb066, 0x43bd, { 0x91, 0x3b, 0xa4, 0x15, 0xcd, 0x13, 0xda, 0x87 } }, 2 };
+    KSAUDIO_PACKETSIZE_CONSTRAINTS Constraints;
+    UNICODE_STRING ReferenceString, SymbolicLink;
+    NTSTATUS Status;
+
+    C_ASSERT(sizeof(Constraints) == 40);
+    RtlInitUnicodeString(&ReferenceString, Reference);
+    Status = IoRegisterDeviceInterface(m_Pdo, &KSCATEGORY_AUDIO, &ReferenceString, &SymbolicLink);
+    if (!NT_SUCCESS(Status))
+        return;
+    RtlZeroMemory(&Constraints, sizeof(Constraints));
+    Constraints.MinPacketPeriodInHns = 25000;
+    Constraints.PacketSizeFileAlignment = FILE_128_BYTE_ALIGNMENT;
+    Status = IoSetDeviceInterfacePropertyData(&SymbolicLink, &ConstraintsKey, LOCALE_NEUTRAL, 0, DEVPROP_TYPE_BINARY, sizeof(Constraints), &Constraints);
+    RtlFreeUnicodeString(&SymbolicLink);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("hdaudio: interface %S keeps no packet sizes (0x%08lx)\n", Reference, Status);
+}
+
 NTSTATUS CHdaAdapter::RegisterEndpoint(ULONG Index, PIRP Irp, PRESOURCELIST ResourceList)
 {
     PHDA_ENDPOINT Endpoint = &m_Endpoints[Index];
@@ -698,6 +720,7 @@ NTSTATUS CHdaAdapter::RegisterEndpoint(ULONG Index, PIRP Irp, PRESOURCELIST Reso
     if (NT_SUCCESS(Status))
     {
         NameInterfaces(&KSCATEGORY_AUDIO, WaveName, Endpoint->FriendlyName);
+        PublishPacketSizes(WaveName);
         NameInterfaces(Render ? &KSCATEGORY_RENDER : &KSCATEGORY_CAPTURE, WaveName, Endpoint->FriendlyName);
         NameInterfaces(&HdaCategoryRealtime, WaveName, Endpoint->FriendlyName);
         NameInterfaces(&KSCATEGORY_AUDIO, TopologyName, Endpoint->FriendlyName);
