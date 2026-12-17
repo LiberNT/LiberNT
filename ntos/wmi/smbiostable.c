@@ -154,6 +154,75 @@ WmipCaptureFrom30EntryPoint(
     return TRUE;
 }
 
+static
+VOID
+WmipWriteSMBiosRegistryCopy(VOID)
+{
+    static UNICODE_STRING ServiceKeyName =
+        RTL_CONSTANT_STRING(L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\mssmbios");
+    static UNICODE_STRING DataKeyName = RTL_CONSTANT_STRING(L"Data");
+    static UNICODE_STRING ValueName = RTL_CONSTANT_STRING(L"SMBiosData");
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    HANDLE ServiceKey = NULL;
+    HANDLE DataKey = NULL;
+    PVOID Data = NULL;
+    ULONG Length = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = WmipQueryRawSMBiosTables(&Length, NULL);
+    if (Status != STATUS_BUFFER_TOO_SMALL || Length == 0)
+        return;
+
+    Data = ExAllocatePoolZero(PagedPool, Length, WMIP_TAG);
+    if (Data == NULL)
+        return;
+
+    Status = WmipQueryRawSMBiosTables(&Length, Data);
+    if (!NT_SUCCESS(Status))
+        goto Exit;
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &ServiceKeyName,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               NULL,
+                               NULL);
+    Status = ZwCreateKey(&ServiceKey,
+                         KEY_WRITE,
+                         &ObjectAttributes,
+                         0,
+                         NULL,
+                         REG_OPTION_NON_VOLATILE,
+                         NULL);
+    if (!NT_SUCCESS(Status))
+        goto Exit;
+
+    InitializeObjectAttributes(&ObjectAttributes,
+                               &DataKeyName,
+                               OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
+                               ServiceKey,
+                               NULL);
+    Status = ZwCreateKey(&DataKey,
+                         KEY_WRITE,
+                         &ObjectAttributes,
+                         0,
+                         NULL,
+                         REG_OPTION_NON_VOLATILE,
+                         NULL);
+    if (!NT_SUCCESS(Status))
+        goto Exit;
+
+    ZwSetValueKey(DataKey, &ValueName, 0, REG_BINARY, Data, Length);
+
+Exit:
+    if (DataKey != NULL)
+        ZwClose(DataKey);
+    if (ServiceKey != NULL)
+        ZwClose(ServiceKey);
+    ExFreePoolWithTag(Data, WMIP_TAG);
+}
+
 /* PUBLIC FUNCTIONS ***********************************************************/
 
 VOID
@@ -181,12 +250,15 @@ WmipCaptureSMBiosFromLoader(
     EntryPoint = MmMapIoSpace(Anchor, sizeof(SMBIOS3_TABLE_HEADER), MmCached);
     if (EntryPoint == NULL) return;
 
-    if (!WmipCaptureFrom30EntryPoint(EntryPoint))
+    if (!WmipCaptureFrom30EntryPoint(EntryPoint) &&
+        !WmipCaptureFrom20EntryPoint(EntryPoint))
     {
-        WmipCaptureFrom20EntryPoint(EntryPoint);
+        MmUnmapIoSpace(EntryPoint, sizeof(SMBIOS3_TABLE_HEADER));
+        return;
     }
 
     MmUnmapIoSpace(EntryPoint, sizeof(SMBIOS3_TABLE_HEADER));
+    WmipWriteSMBiosRegistryCopy();
 }
 
 PUCHAR

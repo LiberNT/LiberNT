@@ -95,6 +95,8 @@ typedef struct _PDO_DEVICE_DATA
     KSPIN_LOCK ThermalPendingIrpLock;
     EX_RUNDOWN_REF ThermalWorkRundown;
     volatile LONG ThermalStopping;
+    WMILIB_CONTEXT ThermalWmiLibInfo;
+    BOOLEAN ThermalWmiRegistered;
 
 } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
 
@@ -292,6 +294,11 @@ NTSTATUS AcpiThermalStart(PPDO_DEVICE_DATA DeviceData);
 VOID AcpiThermalStop(PPDO_DEVICE_DATA DeviceData);
 NTSTATUS AcpiThermalSetPower(ACPI_HANDLE Handle, BOOLEAN Engaged);
 NTSTATUS AcpiThermalDeviceControl(PPDO_DEVICE_DATA DeviceData, PIRP Irp);
+struct _ACPI_THERMAL_INFORMATION_EX;
+NTSTATUS AcpiThermalBuildInformation(PPDO_DEVICE_DATA DeviceData, struct _ACPI_THERMAL_INFORMATION_EX *Information);
+NTSTATUS AcpiThermalWmiRegister(PPDO_DEVICE_DATA DeviceData);
+VOID AcpiThermalWmiUnregister(PPDO_DEVICE_DATA DeviceData);
+NTSTATUS AcpiThermalWmi(PPDO_DEVICE_DATA DeviceData, PIRP Irp);
 
 
 NTSTATUS

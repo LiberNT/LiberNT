@@ -19,6 +19,7 @@
 #include <storport.h>
 
 #include <ntddscsi.h>
+#include <ntddstor.h>
 #include <ntdddisk.h>
 #include <mountdev.h>
 #include <wdmguid.h>
@@ -767,5 +768,9 @@ NTAPI
 DriverEntry(
     _In_ PDRIVER_OBJECT DriverObject,
     _In_ PUNICODE_STRING RegistryPath);
+
+
+/* protocol.c */
+NTSTATUS PortHandleProtocolCommand(_In_ PDEVICE_OBJECT DeviceObject, _In_ PIRP Irp);
 
 #endif /* _STORPORT_PCH_ */
