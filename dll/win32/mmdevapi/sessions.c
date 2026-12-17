@@ -415,11 +415,23 @@ static HRESULT WINAPI control_UnregisterAudioSessionNotification(IAudioSessionCo
     return S_OK;
 }
 
+/* The path of a program from the root of the object manager, which is what Windows puts into the identifiers */
+static void get_program(const struct reactos_audio_session_snapshot *snapshot, WCHAR *path, DWORD length)
+{
+    HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, snapshot->process_id);
+    BOOL found = process && QueryFullProcessImageNameW(process, PROCESS_NAME_NATIVE, path, &length);
+
+    if (process)
+        CloseHandle(process);
+    if (!found)
+        lstrcpyW(path, snapshot->process_path);
+}
+
 /* The endpoint, the program and the session GUID; an instance adds the process */
 static HRESULT get_identifier(struct audio_session *session, BOOL instance, WCHAR **identifier)
 {
     struct reactos_audio_session_snapshot snapshot;
-    WCHAR *endpoint, guid[39], *text;
+    WCHAR *endpoint, guid[39], *text, program[2 * MAX_PATH];
     SIZE_T length;
     HRESULT hr;
 
@@ -429,10 +441,11 @@ static HRESULT get_identifier(struct audio_session *session, BOOL instance, WCHA
     if (FAILED(hr = read_session(&session->id, 0, &snapshot)) || FAILED(hr = IMMDevice_GetId(session->device, &endpoint)))
         return hr;
     StringFromGUID2(&snapshot.session_guid, guid, ARRAYSIZE(guid));
-    length = lstrlenW(endpoint) + lstrlenW(snapshot.process_path) + ARRAYSIZE(guid) + 24;
+    get_program(&snapshot, program, ARRAYSIZE(program));
+    length = lstrlenW(endpoint) + lstrlenW(program) + ARRAYSIZE(guid) + 24;
     if ((text = CoTaskMemAlloc(length * sizeof(WCHAR))))
     {
-        _snwprintf(text, length, instance ? L"%ls|%ls%%b%ls|1%%b%lu" : L"%ls|%ls%%b%ls", endpoint, snapshot.process_path, guid,
+        _snwprintf(text, length, instance ? L"%ls|%ls%%b%ls|1%%b%lu" : L"%ls|%ls%%b%ls", endpoint, program, guid,
                    snapshot.process_id);
         text[length - 1] = 0;
         *identifier = text;
@@ -832,6 +845,8 @@ static HRESULT get_session(IMMDevice *device, const struct reactos_audio_session
         fresh = NULL;
         session->references = 1;
         session->id = *id;
+        /* Every session starts in a group of its own, although the documentation says GUID_NULL */
+        CoCreateGuid(&session->grouping);
         session->device = device;
         IMMDevice_AddRef(device);
         session->next = sessions;

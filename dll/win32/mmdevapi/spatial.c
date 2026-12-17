@@ -374,7 +374,7 @@ static HRESULT WINAPI stream_Reset(ISpatialAudioObjectRenderStream *iface)
     AcquireSRWLockExclusive(&stream->lock);
     if (!stream->running && SUCCEEDED(hr = IAudioClient_Reset(stream->client)))
     {
-        stream->updating = FALSE;
+        /* A pass that has begun still has its end */
         for (object = stream->objects; object; object = object->next)
             object->active = FALSE;
     }

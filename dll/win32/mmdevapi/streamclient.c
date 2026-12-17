@@ -53,6 +53,7 @@ struct stream_client
     DWORD flags;
     UINT channels;
     UINT block_align;
+    UINT32 aligned_frames; /* the size that an Initialize with a size between two possible ones asks for */
     float *volumes;
     float *session_volumes;
 
@@ -95,11 +96,14 @@ static HRESULT WINAPI client_QueryInterface(IAudioClient3 *iface, REFIID iid, vo
     *object = NULL;
     if (IsEqualIID(iid, &IID_IMarshal))
         return IUnknown_QueryInterface(client->marshaler, iid, object);
-    if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IAudioClient) && !IsEqualIID(iid, &IID_IAudioClient2) &&
+    /* Windows gives this one here too, without a stream */
+    if (IsEqualIID(iid, &IID_IAudioClockAdjustment))
+        iface = NULL;
+    else if (!IsEqualIID(iid, &IID_IUnknown) && !IsEqualIID(iid, &IID_IAudioClient) && !IsEqualIID(iid, &IID_IAudioClient2) &&
         !IsEqualIID(iid, &IID_IAudioClient3))
         return E_NOINTERFACE;
-    IAudioClient3_AddRef(iface);
-    *object = iface;
+    IAudioClient3_AddRef(&client->IAudioClient3_iface);
+    *object = iface ? (void *)iface : &client->IAudioClockAdjustment_iface;
     return S_OK;
 }
 
@@ -130,11 +134,62 @@ static ULONG WINAPI client_Release(IAudioClient3 *iface)
     return 0;
 }
 
+/* What Windows 11 refuses before it asks the device, and with which code */
 static HRESULT check_format(const WAVEFORMATEX *format)
 {
-    if (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE && format->cbSize < sizeof(WAVEFORMATEXTENSIBLE) - sizeof(WAVEFORMATEX))
+    const WAVEFORMATEXTENSIBLE *extended = (const WAVEFORMATEXTENSIBLE *)format;
+    UINT bits = format->wBitsPerSample, valid_bits = bits;
+    BOOL is_pcm, is_float;
+
+    if (format->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
+    {
+        if (format->cbSize < sizeof(*extended) - sizeof(*format))
+            return E_INVALIDARG;
+        is_pcm = IsEqualGUID(&extended->SubFormat, &KSDATAFORMAT_SUBTYPE_PCM);
+        is_float = IsEqualGUID(&extended->SubFormat, &KSDATAFORMAT_SUBTYPE_IEEE_FLOAT);
+        valid_bits = extended->Samples.wValidBitsPerSample;
+    }
+    else
+    {
+        is_pcm = format->wFormatTag == WAVE_FORMAT_PCM;
+        is_float = format->wFormatTag == WAVE_FORMAT_IEEE_FLOAT;
+        if (!is_pcm && !is_float)
+            return AUDCLNT_E_UNSUPPORTED_FORMAT;
+        /* Without a channel mask there is only mono and stereo */
+        if (format->nChannels > 2)
+            return E_INVALIDARG;
+    }
+
+    if (!format->nChannels || !format->nSamplesPerSec || !valid_bits || valid_bits > bits ||
+        format->nBlockAlign != format->nChannels * bits / 8 || format->nAvgBytesPerSec != format->nBlockAlign * format->nSamplesPerSec)
         return E_INVALIDARG;
-    if (!format->nChannels || !format->nSamplesPerSec || !format->nBlockAlign)
+    if (is_pcm)
+    {
+        if (bits != 8 && bits != 16 && bits != 24 && bits != 32)
+            return E_INVALIDARG;
+        return valid_bits == bits || (bits == 32 && valid_bits == 24) ? S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
+    }
+    if (is_float)
+    {
+        if (bits != 32 && bits != 64)
+            return E_INVALIDARG;
+        return bits == 32 && valid_bits == 32 ? S_OK : AUDCLNT_E_UNSUPPORTED_FORMAT;
+    }
+    return AUDCLNT_E_UNSUPPORTED_FORMAT;
+}
+
+/* In shared mode only the sample type can differ from the engine's format, unless the program asks for a conversion */
+static HRESULT check_shared_format(struct stream_client *client, DWORD flags, const WAVEFORMATEX *format)
+{
+    WAVEFORMATEXTENSIBLE mix;
+    HRESULT hr;
+
+    if (flags & AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM)
+        return S_OK;
+    if (FAILED(hr = stream_get_mix_format(&client->endpoint, client->flow, &mix)))
+        return hr;
+    if (format->nChannels != mix.Format.nChannels ||
+        (format->nSamplesPerSec != mix.Format.nSamplesPerSec && !(flags & AUDCLNT_STREAMFLAGS_RATEADJUST)))
         return AUDCLNT_E_UNSUPPORTED_FORMAT;
     return S_OK;
 }
@@ -159,7 +214,7 @@ static HRESULT initialize(struct stream_client *client, AUDCLNT_SHAREMODE share,
     if (!(client->volumes = malloc(2 * format->nChannels * sizeof(*client->volumes))))
         hr = E_OUTOFMEMORY;
     else
-        hr = stream_create(&request, &stream);
+        hr = stream_create(&request, &stream, &client->aligned_frames);
     if (FAILED(hr))
     {
         free(client->volumes);
@@ -195,12 +250,13 @@ static HRESULT WINAPI client_Initialize(IAudioClient3 *iface, AUDCLNT_SHAREMODE 
         return AUDCLNT_E_WRONG_ENDPOINT_TYPE;
     if (share == AUDCLNT_SHAREMODE_EXCLUSIVE)
     {
-        if (flags & (AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_RATEADJUST))
-            return AUDCLNT_E_INVALID_STREAM_FLAG;
+        if (flags & (AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM))
+            return E_INVALIDARG;
         if ((flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK) && (!period || period != duration))
             return AUDCLNT_E_BUFDURATION_PERIOD_NOT_EQUAL;
     }
-    if (FAILED(hr = check_format(format)))
+    if (FAILED(hr = check_format(format)) ||
+        (share == AUDCLNT_SHAREMODE_SHARED && FAILED(hr = check_shared_format(client, flags, format))))
         return hr;
     AcquireSRWLockExclusive(&client->state_lock);
     hr = client->stream ? AUDCLNT_E_ALREADY_INITIALIZED : initialize(client, share, flags, duration, period, format, session);
@@ -210,11 +266,14 @@ static HRESULT WINAPI client_Initialize(IAudioClient3 *iface, AUDCLNT_SHAREMODE 
 
 static HRESULT WINAPI client_GetBufferSize(IAudioClient3 *iface, UINT32 *frames)
 {
-    struct audio_stream *stream = get_stream(client_from_interface(iface));
+    struct stream_client *client = client_from_interface(iface);
+    struct audio_stream *stream = get_stream(client);
 
     if (!frames)
         return E_POINTER;
-    *frames = 0;
+    *frames = client->aligned_frames;
+    if (!stream && *frames)
+        return S_OK;
     return stream ? stream_get_buffer_size(stream, frames) : AUDCLNT_E_NOT_INITIALIZED;
 }
 
@@ -259,7 +318,8 @@ static HRESULT WINAPI client_IsFormatSupported(IAudioClient3 *iface, AUDCLNT_SHA
         return E_INVALIDARG;
     if (FAILED(hr = check_format(format)))
         return hr;
-    hr = stream_supports_format(&client->endpoint, client->flow, share, format);
+    if (share != AUDCLNT_SHAREMODE_SHARED || SUCCEEDED(hr = check_shared_format(client, 0, format)))
+        hr = stream_supports_format(&client->endpoint, client->flow, share, format);
     if (hr != AUDCLNT_E_UNSUPPORTED_FORMAT || share != AUDCLNT_SHAREMODE_SHARED)
         return hr;
     /* In shared mode the engine's own format is the closest match */
@@ -359,13 +419,17 @@ static HRESULT WINAPI client_SetEventHandle(IAudioClient3 *iface, HANDLE event)
 static HRESULT WINAPI client_GetService(IAudioClient3 *iface, REFIID iid, void **service)
 {
     struct stream_client *client = client_from_interface(iface);
+    struct audio_stream *stream = get_stream(client);
+    UINT32 padding;
     BOOL renders;
 
     if (!service)
         return E_POINTER;
     *service = NULL;
-    if (!get_stream(client))
+    if (!stream)
         return AUDCLNT_E_NOT_INITIALIZED;
+    if (stream_get_padding(stream, &padding) == AUDCLNT_E_DEVICE_INVALIDATED)
+        return AUDCLNT_E_DEVICE_INVALIDATED;
     if (IsEqualIID(iid, &IID_IAudioSessionControl) || IsEqualIID(iid, &IID_ISimpleAudioVolume) || IsEqualIID(iid, &IID_IChannelAudioVolume))
         return session_get_stream_control(client->session, (IUnknown *)iface, &client->control, iid, service);
 
@@ -483,8 +547,8 @@ static HRESULT WINAPI client_InitializeSharedAudioStream(IAudioClient3 *iface, D
 
     if (!format)
         return E_POINTER;
-    if (flags & ~(DWORD)AUDCLNT_STREAMFLAGS_EVENTCALLBACK & STREAM_FLAGS & ~(AUDCLNT_SESSIONFLAGS_EXPIREWHENUNOWNED |
-        AUDCLNT_SESSIONFLAGS_DISPLAY_HIDE | AUDCLNT_SESSIONFLAGS_DISPLAY_HIDEWHENEXPIRED))
+    /* The documentation names only the event flag; browsers also give AUDCLNT_STREAMFLAGS_NOPERSIST */
+    if (flags & (AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_RATEADJUST))
         return AUDCLNT_E_INVALID_STREAM_FLAG;
     if (FAILED(hr = get_engine_period(client_from_interface(iface), &mix, &frames)))
         return hr;
@@ -701,6 +765,8 @@ static HRESULT WINAPI adjustment_QueryInterface(IAudioClockAdjustment *iface, RE
 
 static HRESULT WINAPI adjustment_SetSampleRate(IAudioClockAdjustment *iface, float rate)
 {
+    if (!get_stream(client_from_adjustment(iface)))
+        return AUDCLNT_E_NOT_INITIALIZED;
     if (!(rate > 0.0f))
         return E_INVALIDARG;
     /* FIXME: the rate of a running stream does not change */

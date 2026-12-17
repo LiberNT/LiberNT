@@ -20,7 +20,8 @@ struct stream_request
     const WAVEFORMATEX *format;
 };
 
-HRESULT stream_create(const struct stream_request *request, struct audio_stream **stream);
+/* With AUDCLNT_E_BUFFER_SIZE_NOT_ALIGNED aligned_frames is the next possible size, otherwise 0 */
+HRESULT stream_create(const struct stream_request *request, struct audio_stream **stream, UINT32 *aligned_frames);
 void stream_destroy(struct audio_stream *stream);
 HRESULT stream_start(struct audio_stream *stream);
 HRESULT stream_stop(struct audio_stream *stream);
