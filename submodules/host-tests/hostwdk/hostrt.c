@@ -131,6 +131,7 @@ WEAK void _mm_pause(void) { __builtin_ia32_pause(); }
 WEAK void _mm_lfence(void) { __builtin_ia32_lfence(); }
 WEAK void _mm_sfence(void) { __builtin_ia32_sfence(); }
 WEAK void _mm_clflush(void const *Address) { __builtin_ia32_clflush(Address); }
+WEAK void _mm_clflushopt(void const *Address) { __asm__ __volatile__(".byte 0x66; clflush %0" : "+m"(*(volatile char *)Address)); }
 
 /* Interlocked operations */
 WEAK LONG _InterlockedIncrement(LONG volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
