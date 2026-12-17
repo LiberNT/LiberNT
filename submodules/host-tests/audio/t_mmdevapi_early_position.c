@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "dll/win32/mmdevapi/libernt_wdmaud.c"
+#include "dll/win32/mmdevapi/ksbackend.c"
 #include <hostcheck.h>
 
 /* 192000 Hz, two channels, 32 bits, 10 ms halves, as NVIDIA's HDMI audio driver ran them on a GeForce RTX 3090 */
@@ -38,15 +38,15 @@ BOOL WINAPI CloseHandle(HANDLE handle)
     return TRUE;
 }
 
-BOOL WINAPI DeviceIoControl(HANDLE device, DWORD code, LPVOID input, DWORD input_size, LPVOID output, DWORD output_size,
-                            LPDWORD returned, LPOVERLAPPED overlapped)
+BOOL ks_ioctl(HANDLE device, DWORD code, void *input, DWORD input_size, void *output, DWORD output_size, DWORD *returned)
 {
     KSPROPERTY *property = input;
 
     if (code != IOCTL_KS_PROPERTY || property->Id != KSPROPERTY_AUDIO_POSITION || output_size != sizeof(cursor))
         abort();
     memcpy(output, &cursor, sizeof(cursor));
-    *returned = sizeof(cursor);
+    if (returned)
+        *returned = sizeof(cursor);
     return TRUE;
 }
 
