@@ -999,20 +999,24 @@ PoFxAddComponentRelation(
     _In_ PDEVICE_OBJECT RelatedDevice,
     _In_opt_ PVOID RelationContext)
 {
-    PROS_PO_FX_HANDLE FxHandle = ROS_PO_FX_HANDLE(Handle);
+    PROS_PO_FX_HANDLE FxHandle = PopFxReferenceHandle(Handle);
     PROS_PO_FX_RELATION Relation;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
+    NTSTATUS Status = STATUS_SUCCESS;
 
-    if ((FxHandle == NULL) || (FxHandle->Signature != ROS_PO_FX_SIGNATURE) ||
-        (Component >= FxHandle->ComponentCount) || (RelatedDevice == NULL))
+    if ((FxHandle == NULL) || (Component >= FxHandle->ComponentCount) || (RelatedDevice == NULL))
     {
-        return STATUS_INVALID_PARAMETER;
+        Status = STATUS_INVALID_PARAMETER;
+        goto Release;
     }
 
     Relation = ExAllocatePoolZero(NonPagedPool, sizeof(*Relation), ROS_PO_FX_RELATION_TAG);
     if (Relation == NULL)
-        return STATUS_INSUFFICIENT_RESOURCES;
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+        goto Release;
+    }
     Relation->Component = Component;
     Relation->RelatedDevice = RelatedDevice;
     Relation->RelationContext = RelationContext;
@@ -1028,12 +1032,17 @@ PoFxAddComponentRelation(
             KeReleaseSpinLock(&FxHandle->RelationLock, OldIrql);
             ObDereferenceObject(RelatedDevice);
             ExFreePoolWithTag(Relation, ROS_PO_FX_RELATION_TAG);
-            return STATUS_OBJECT_NAME_COLLISION;
+            Status = STATUS_OBJECT_NAME_COLLISION;
+            goto Release;
         }
     }
     InsertTailList(&FxHandle->RelationList, &Relation->ListEntry);
     KeReleaseSpinLock(&FxHandle->RelationLock, OldIrql);
-    return STATUS_SUCCESS;
+
+Release:
+    if (FxHandle != NULL)
+        ExReleaseRundownProtection(&FxHandle->Rundown);
+    return Status;
 }
 
 NTSTATUS
@@ -1044,13 +1053,17 @@ PoFxRemoveComponentRelation(
     _In_ PDEVICE_OBJECT RelatedDevice,
     _In_opt_ PVOID RelationContext)
 {
-    PROS_PO_FX_HANDLE FxHandle = ROS_PO_FX_HANDLE(Handle);
+    PROS_PO_FX_HANDLE FxHandle = PopFxReferenceHandle(Handle);
     PROS_PO_FX_RELATION Relation;
     PLIST_ENTRY Entry;
     KIRQL OldIrql;
+    NTSTATUS Status = STATUS_NOT_FOUND;
 
-    if ((FxHandle == NULL) || (FxHandle->Signature != ROS_PO_FX_SIGNATURE) || (Component >= FxHandle->ComponentCount) || (RelatedDevice == NULL))
-        return STATUS_INVALID_PARAMETER;
+    if ((FxHandle == NULL) || (Component >= FxHandle->ComponentCount) || (RelatedDevice == NULL))
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto Release;
+    }
 
     KeAcquireSpinLock(&FxHandle->RelationLock, &OldIrql);
     for (Entry = FxHandle->RelationList.Flink; Entry != &FxHandle->RelationList; Entry = Entry->Flink)
@@ -1062,11 +1075,16 @@ PoFxRemoveComponentRelation(
             KeReleaseSpinLock(&FxHandle->RelationLock, OldIrql);
             ObDereferenceObject(Relation->RelatedDevice);
             ExFreePoolWithTag(Relation, ROS_PO_FX_RELATION_TAG);
-            return STATUS_SUCCESS;
+            Status = STATUS_SUCCESS;
+            goto Release;
         }
     }
     KeReleaseSpinLock(&FxHandle->RelationLock, OldIrql);
-    return STATUS_NOT_FOUND;
+
+Release:
+    if (FxHandle != NULL)
+        ExReleaseRundownProtection(&FxHandle->Rundown);
+    return Status;
 }
 
 static
