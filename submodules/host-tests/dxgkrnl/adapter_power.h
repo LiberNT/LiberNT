@@ -14,6 +14,8 @@
 
 KSPIN_LOCK DxgkAdapterGlobalListLock;
 LIST_ENTRY DxgkAdapterGlobalListHead;
+PDEVICE_OBJECT GDxgControlDeviceObject;
+TDR_CONFIG g_TdrConfig;
 static DXGKRNL_MINIPORT_CONTEXT Miniport;
 static DRIVER_OBJECT GraphicsDriver, BusDriver;
 static DEVICE_OBJECT Pdo;
