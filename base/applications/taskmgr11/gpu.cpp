@@ -641,37 +641,11 @@ static void StartDirectXProbes(void)
 
 static void OrderGraphEngines(GpuSnapshot* gpu)
 {
-    static const ULONG preferred[] =
-    {
-        DXGK_ENGINE_TYPE_3D,
-        DXGK_ENGINE_TYPE_COPY,
-        DXGK_ENGINE_TYPE_VIDEO_ENCODE,
-        DXGK_ENGINE_TYPE_VIDEO_DECODE,
-    };
-    BOOL taken[TM_MAX_GPU_ENGINES] = { FALSE };
-    int slots = gpu->engineCount < 4 ? gpu->engineCount : 4;
-    int slot = 0;
+    ULONG engineTypes[TM_MAX_GPU_ENGINES];
 
-    for (int p = 0; p < (int)_countof(preferred) && slot < slots; p++)
-    {
-        for (int i = 0; i < gpu->engineCount; i++)
-        {
-            if (!taken[i] && gpu->engines[i].engineType == preferred[p])
-            {
-                taken[i] = TRUE;
-                gpu->graphEngines[slot++] = i;
-                break;
-            }
-        }
-    }
-    for (int i = 0; i < gpu->engineCount && slot < slots; i++)
-    {
-        if (!taken[i])
-        {
-            taken[i] = TRUE;
-            gpu->graphEngines[slot++] = i;
-        }
-    }
+    for (int i = 0; i < gpu->engineCount; i++)
+        engineTypes[i] = gpu->engines[i].engineType;
+    TmGpuGraphEngines(engineTypes, gpu->engineCount, gpu->graphEngines, _countof(gpu->graphEngines));
 }
 
 static void CollectEngines(GpuSnapshot* gpu, D3DKMT_HANDLE hAdapter,
