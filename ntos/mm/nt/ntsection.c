@@ -1156,7 +1156,7 @@ MiBuildImageControlArea(
     if (Data != NULL)
     {
         HeaderFromData = MiSegmentCopyResident(Data->Segment, Buffer, HeaderBytes);
-        MiDereferenceControlArea(Data);
+        MiSegmentDereferenceCloseLater(Data->Segment);
     }
 
     Status = STATUS_INVALID_IMAGE_FORMAT;
@@ -1589,7 +1589,7 @@ MiFileHasWritableSections(
 
     Writable = (BOOLEAN)(MI_ATOMIC_READ32(&Data->Segment->WritableSections) != 0 ||
                          MI_ATOMIC_READ32(&Data->Segment->WritableUserViews) != 0);
-    MiDereferenceControlArea(Data);
+    MiSegmentDereferenceCloseLater(Data->Segment);
     return Writable;
 }
 

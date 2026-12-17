@@ -829,6 +829,7 @@ VOID MiSegmentCloseWhenUnused(_Inout_ PMI_SEGMENT Segment);
 ULONG MiSegmentPurgeUnused(_Inout_ PMI_SYSTEM System, _In_ ULONG MaximumCount);
 ULONG MiSegmentTrimUnused(_Inout_ PMI_SYSTEM System);
 VOID MiSegmentDereference(_Inout_ PMI_SEGMENT Segment);
+VOID MiSegmentDereferenceCloseLater(_Inout_ PMI_SEGMENT Segment);
 NTSTATUS MiSegmentExtend(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 NewSizeInBytes);
 NTSTATUS MiSegmentFlush(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);
 BOOLEAN MiSegmentPurge(_Inout_ PMI_SEGMENT Segment, _In_ ULONG64 Offset, _In_ ULONG64 Length);

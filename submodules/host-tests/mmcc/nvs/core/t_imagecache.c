@@ -22,6 +22,9 @@ typedef struct _CACHE_WORLD
     ULONG Clusters;
     ULONG ClusterPages;
     ULONG Lookups;
+    ULONG Closed;
+    ULONG Wakeups;
+    BOOLEAN CloseInRead;
     TEST_WORLD World;
     PMI_SEGMENT Data;
     PMI_SEGMENT Image;
@@ -53,10 +56,35 @@ CacheReadPages(PVOID Context, ULONG64 Offset, const ULONG *Frames, ULONG Count, 
 static PMI_SEGMENT
 CacheReferenceData(PVOID Context)
 {
+    PMI_SEGMENT Data;
+
     CHECK(Context == &Cw.File);
     CHECK(Cw.Image == NULL || !MI_ATOMIC_READ32(&Cw.Image->Lock.Held));
     Cw.Lookups++;
-    return (Cw.Data != NULL && MiSegmentTryReference(Cw.Data)) ? Cw.Data : NULL;
+    if (Cw.Data == NULL || !MiSegmentTryReference(Cw.Data))
+        return NULL;
+    Data = Cw.Data;
+    if (Cw.CloseInRead)
+    {
+        MiSegmentCloseWhenUnused(Data);
+        MiSegmentDereference(Data);
+        Cw.Data = NULL;
+    }
+    return Data;
+}
+
+static VOID
+CacheRelease(PVOID Context)
+{
+    CHECK(Context == &Cw.File);
+    Cw.Closed++;
+}
+
+static VOID
+CacheExceeded(PMI_SYSTEM System)
+{
+    CHECK(System == &Cw.World.System);
+    Cw.Wakeups++;
 }
 
 static void
@@ -73,6 +101,7 @@ CacheStart(ULONG64 Raw)
 
     memset(&Cw, 0, sizeof(Cw));
     Cw.Raw = Raw;
+    DataOps.Release = CacheRelease;
     ImageOps.ReadPages = CacheReadPages;
     ImageOps.ReferenceData = CacheReferenceData;
     WorldCreate(&Cw.World, CACHE_FRAMES, 1, 100000);
@@ -298,6 +327,31 @@ CacheNoMemory(void)
     CacheFinish();
 }
 
+static void
+CacheLastReference(BOOLEAN Cached)
+{
+    BOOLEAN InPage = FALSE;
+
+    CacheStart(PAGE_SIZE);
+    Cw.World.System.UnusedSegmentLimit = 4;
+    Cw.World.System.UnusedSegmentsExceeded = CacheExceeded;
+    if (Cached)
+        CacheLoad(3, 1);
+    Cw.CloseInRead = TRUE;
+    CHECK(NT_SUCCESS(MiSegmentFaultIn(Cw.Image, CACHE_FIRST + 3, 0, &InPage)));
+    CHECK(InPage && CacheHas(3));
+    CHECK(Cw.Data == NULL);
+    CHECK(Cw.Closed == 0);
+    CHECK(Cw.Wakeups == 1);
+    CHECK(MiSegmentTrimUnused(&Cw.World.System) == 1);
+    CHECK(Cw.Closed == 1);
+    CHECK(Cw.World.System.UnusedSegmentCount == 0);
+    Cw.World.System.UnusedSegmentLimit = 0;
+    Cw.World.System.UnusedSegmentsExceeded = NULL;
+    CacheExpect(3);
+    CacheFinish();
+}
+
 void
 TestImageCache(void)
 {
@@ -310,4 +364,6 @@ TestImageCache(void)
     CacheAbsent();
     CacheNewest();
     CacheNoMemory();
+    CacheLastReference(FALSE);
+    CacheLastReference(TRUE);
 }

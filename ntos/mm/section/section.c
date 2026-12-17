@@ -993,6 +993,7 @@ BOOLEAN
 MiSegmentRelease(
     _Inout_ PMI_SEGMENT Segment,
     _In_ BOOLEAN AllowCache,
+    _In_ BOOLEAN CloseLater,
     _Out_opt_ PMI_SEGMENT *DeferredDelete)
 {
     PMI_SYSTEM System = Segment->System;
@@ -1041,7 +1042,7 @@ MiSegmentRelease(
         System->UnusedSegmentCount++;
         Exceeded = System->UnusedSegmentCount > System->UnusedSegmentLimit;
     }
-    else if (FileBacked && !Segment->CloseWhenUnused && System->UnusedSegmentLimit != 0 &&
+    else if (FileBacked && (CloseLater || !Segment->CloseWhenUnused) && System->UnusedSegmentLimit != 0 &&
              System->UnusedSegmentsExceeded != NULL)
     {
         Segment->State = MI_SEGMENT_UNUSED;
@@ -1075,14 +1076,22 @@ VOID
 MiSegmentDereference(
     _Inout_ PMI_SEGMENT Segment)
 {
-    MiSegmentRelease(Segment, TRUE, NULL);
+    MiSegmentRelease(Segment, TRUE, FALSE, NULL);
+}
+
+/* The caller may hold file system locks that the close of the file needs */
+VOID
+MiSegmentDereferenceCloseLater(
+    _Inout_ PMI_SEGMENT Segment)
+{
+    MiSegmentRelease(Segment, TRUE, TRUE, NULL);
 }
 
 BOOLEAN
 MiSegmentDereferenceAndClose(
     _Inout_ PMI_SEGMENT Segment)
 {
-    return MiSegmentRelease(Segment, FALSE, NULL);
+    return MiSegmentRelease(Segment, FALSE, FALSE, NULL);
 }
 
 VOID
@@ -1314,7 +1323,7 @@ MiSegmentUnlockAfterRead(
     Segment->CachedData = NULL;
     MI_MUTEX_RELEASE(&Segment->Lock);
     if (Data != NULL)
-        MiSegmentDereference(Data);
+        MiSegmentDereferenceCloseLater(Data);
 }
 
 static
@@ -4122,7 +4131,7 @@ MiSegmentReadComplete(
             InsertTailList(&Drains, Entry);
         }
     }
-    MiSegmentRelease(Segment, FALSE, &Victim);
+    MiSegmentRelease(Segment, FALSE, FALSE, &Victim);
     MI_MUTEX_RELEASE(&Segment->Lock);
     MI_FREE(Read);
     if (Victim != NULL)
