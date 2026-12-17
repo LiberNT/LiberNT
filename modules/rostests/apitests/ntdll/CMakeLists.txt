@@ -338,6 +338,7 @@ list(APPEND SOURCE
     Timer.c
     UserHiveLinks.c
     UserProcessImageAccess.c
+    ViewCommitCharge.c
     Wow64ProcessParameters.c
     precomp.h)
 
