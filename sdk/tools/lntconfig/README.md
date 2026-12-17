@@ -138,7 +138,7 @@ profiles/
   profiles.def
   apply.cmake
   amd64/{profiles.def,generic.cmake}
-  i386/{profiles.def,generic.cmake,pc98.cmake,xbox.cmake}
+  i386/{profiles.def,generic.cmake,pc98.cmake}
   arm/{profiles.def,generic.cmake,profile_raspberry2.cmake,profile_raspberry3.cmake}
   arm64/{profiles.def,generic.cmake,profile_raspberry.cmake,profile_raspberry4.cmake,
          profile_nintendo_switch.cmake,profile_macbook_m3.cmake}
@@ -152,7 +152,7 @@ incompatible profile fails during configuration instead of producing a
 partially populated image.
 
 Every supported architecture has a `generic` default profile. i386 also
-provides `pc98` (NEC PC-9800 series) and `xbox` (Original Xbox), which set the
+provides `pc98` (NEC PC-9800 series), which sets the
 `SARCH` sub-architecture and with it the HAL, boot loader and display drivers.
 The generic i386 profile leaves `SARCH` alone, so an explicit `-DSARCH=` still
 works; saved caches that contain a `SARCH` selection migrate to the matching
@@ -242,7 +242,7 @@ Visibility follows the build path that actually consumes each setting:
 | Stack protector | GCC only, matching `config.cmake`. |
 | Runtime checks and static analysis | MSVC only; runtime checks are additionally limited to Debug. |
 | UEFI HTTP boot | LattePanda Mu and Raspberry Pi profiles. |
-| ISA Plug and Play | i386, except the Xbox profile. |
+| ISA Plug and Play | i386. |
 | LLVMpipe and Lavapipe | Clang AMD64 or ARM64 builds with the Mesa Gallium driver enabled. |
 | FEX ARM64EC runtime | ARM64 builds only. |
 | WoW64 subsystem | AMD64 and ARM64 builds. |

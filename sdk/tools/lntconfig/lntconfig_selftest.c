@@ -247,7 +247,6 @@ int lntconfig_self_test(void)
         "    var LNTCONFIG_PROFILE\n"
         "    value generic \"Generic i386\"\n"
         "    value pc98 \"NEC PC-9800 series\"\n"
-        "    value xbox \"Original Xbox\"\n"
         "    default generic\n"
         "    depends ARCH=i386\n"
         "config PROFILE_ARM64\n"
@@ -263,7 +262,7 @@ int lntconfig_self_test(void)
         "LEVEL=expert\n"
         "LABEL=from cache\n"
         "PROFILE_ARM64=rpi5\n"
-        "SARCH=xbox\n"
+        "SARCH=pc98\n"
         "PROFILE_I386=generic\n"
         "UNKNOWN_KEEP=y\n"
         "legacy line\n";
@@ -423,7 +422,7 @@ int lntconfig_self_test(void)
     expect_string(&test, label->value, "from cache", "cache loads a string containing spaces");
     expect_string(&test, profile_arm64->value, "profile_raspberry", "cache migrates the old Raspberry Pi 5 selection");
     expect(&test, profile_arm64->nvalues == 2, "ARM64 exposes generic and one combined Raspberry Pi profile");
-    expect_string(&test, profile_i386->value, "xbox", "cache migrates the legacy i386 SARCH selection to its profile");
+    expect_string(&test, profile_i386->value, "pc98", "cache migrates the legacy i386 SARCH selection to its profile");
     set_config_value("PROFILE_ARM64=rpi3");
     expect_string(&test, profile_arm64->value, "profile_raspberry", "command-line settings migrate the old Raspberry Pi 3 selection");
     set_config_value("ARCH=arm64");

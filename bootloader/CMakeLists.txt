@@ -5,7 +5,7 @@
 ## COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 ##
 
-if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
+if(ARCH STREQUAL "i386" AND SARCH STREQUAL "pc98")
     return()
 endif()
 

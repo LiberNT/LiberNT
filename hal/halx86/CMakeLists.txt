@@ -47,7 +47,7 @@ include(acpi.cmake)
 include(apic.cmake)
 include(smp.cmake)
 
-if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
+if(ARCH STREQUAL "i386" AND SARCH STREQUAL "pc98")
     message(FATAL_ERROR "The SMP HAL does not support ${SARCH}")
 endif()
 

@@ -303,7 +303,6 @@ config ISAPNP_ENABLE
     type bool
     default auto
     depends ARCH=i386
-    depends PROFILE_I386!=xbox
     help
       Build ISA Plug and Play support. "auto" enables it on i386 PCs.
 
