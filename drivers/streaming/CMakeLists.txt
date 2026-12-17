@@ -1,3 +1,4 @@
+add_subdirectory(bdasup)
 add_subdirectory(ks)
 
 # Only a 64-bit system has programs with another layout
