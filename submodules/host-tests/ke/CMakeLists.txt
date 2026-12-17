@@ -57,3 +57,29 @@ host_c_test(NAME inbv.display_release SOURCE t_inbv_display_release.c COMPONENT 
 host_c_test(NAME inbv.boot_screen_query SOURCE t_inbv_boot_screen_query.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.alpc_reply_in_progress SOURCE t_alpc_reply_in_progress.c COMPONENT ntoskrnl)
 host_c_test(NAME hal.pci_route_cache SOURCE t_pci_route_cache.c COMPONENT ntoskrnl)
+
+find_program(KE_EXPAND_PYTHON3 NAMES python3 python)
+
+if(KE_EXPAND_PYTHON3)
+    set(EXPAND_STACK_TEST_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/expand-stack-generated.c)
+    add_custom_command(
+        OUTPUT ${EXPAND_STACK_TEST_SOURCE}
+        COMMAND ${KE_EXPAND_PYTHON3} ${CMAKE_CURRENT_SOURCE_DIR}/make_expand_stack_harness.py
+                ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/kernmain.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/expand_stack_prelude.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/expand_stack_postlude.c
+                ${EXPAND_STACK_TEST_SOURCE}
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/make_expand_stack_harness.py
+                ${CMAKE_CURRENT_SOURCE_DIR}/expand_stack_prelude.c
+                ${CMAKE_CURRENT_SOURCE_DIR}/expand_stack_postlude.c
+                ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/kernmain.c
+        COMMENT "Extracting KeExpandKernelStackAndCalloutEx verbatim from kernmain.c")
+
+    add_executable(ke_expand_stack_validation ${EXPAND_STACK_TEST_SOURCE})
+    target_compile_features(ke_expand_stack_validation PRIVATE c_std_99)
+    target_compile_options(ke_expand_stack_validation PRIVATE -fshort-wchar -Wall -Wno-unused-function -Wno-multichar -g
+        -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(ke_expand_stack_validation PRIVATE -fsanitize=address,undefined)
+    add_test(NAME ke.expand_stack_validation COMMAND ke_expand_stack_validation)
+    set_tests_properties(ke.expand_stack_validation PROPERTIES TIMEOUT 20)
+endif()
