@@ -1576,7 +1576,7 @@ KsCreateTopologyNode2(
     const KSALLOCATOR_FRAMING_EX FramingExName = \
     { \
         1, 0, { 1, 1, 0 }, 0, \
-        { { { MemoryType }, { STATIC_KS_TYPE_DONT_CARE }, 0, 0, Flags, Frames, Alignment, 0, { 0, (ULONG)-1, 1 }, { { MinFrameSize, MaxFrameSize, 1 }, 0, 0 } } } \
+        { { { MemoryType }, { STATIC_KS_TYPE_DONT_CARE }, 0, 0, Flags, Frames, { Alignment }, 0, { 0, (ULONG)-1, 1 }, { { MinFrameSize, MaxFrameSize, 1 }, 0, 0 } } } \
     }
 
 #define INITIALIZE_SIMPLE_FRAMING_EX(FramingExPointer, P_MemoryType, P_Flags, P_Frames, P_Alignment, P_MinFrameSize, P_MaxFrameSize) \

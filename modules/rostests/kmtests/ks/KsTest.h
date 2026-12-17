@@ -11,6 +11,11 @@
 #include <ks.h>
 #include <ksi.h>
 
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+
 typedef NTSTATUS KST_HANDLER(_In_ PIRP Irp);
 
 /* Runs the handler on a request from kernel mode and returns what it returned */
@@ -80,3 +85,7 @@ KstReleasePnpDevice(VOID);
 /* What the I/O manager passes with every create request */
 PIO_SECURITY_CONTEXT
 KstSecurityContext(VOID);
+
+#ifdef __cplusplus
+}
+#endif
