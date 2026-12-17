@@ -3130,11 +3130,19 @@ NtfsSetDisposition(_In_ PVolumeContextBlock VolCB,
         Status = NtfsCheckDirectoryEmpty(VolCB, FileCB);
         if (!NT_SUCCESS(Status))
             return Status;
-        if (FileCB->StreamCB &&
-            (!MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, MmFlushForDelete) ||
-             !MmCanFileBeTruncated(&FileCB->StreamCB->SectionObjectPointers, NULL)))
+        if (FileCB->StreamCB)
         {
-            return STATUS_CANNOT_DELETE;
+            /* MS-FSCC 2.4.12: a POSIX delete ignores data views and, without FORCE_IMAGE_SECTION_CHECK, image sections */
+            BOOLEAN Posix = (Flags & FILE_DISPOSITION_POSIX_SEMANTICS) != 0;
+            BOOLEAN CheckImage = !Posix || (Flags & FILE_DISPOSITION_FORCE_IMAGE_SECTION_CHECK) != 0;
+
+            if ((CheckImage &&
+                 !MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, MmFlushForDelete)) ||
+                (!Posix &&
+                 !MmCanFileBeTruncated(&FileCB->StreamCB->SectionObjectPointers, NULL)))
+            {
+                return STATUS_CANNOT_DELETE;
+            }
         }
     }
 
