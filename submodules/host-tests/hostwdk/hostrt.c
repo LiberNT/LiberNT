@@ -288,7 +288,7 @@ static void HostSehSignal(int Signal, siginfo_t *Info, void *Context)
         signal(Signal, SIG_DFL);
         return;
     }
-    HostSehRaise(Signal == SIGBUS ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
+    HostSehRaise(Signal == SIGBUS && Info->si_code == BUS_ADRALN ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
 }
 
 __attribute__((constructor)) static VOID HostSehInstall(VOID)

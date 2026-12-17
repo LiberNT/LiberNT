@@ -88,7 +88,7 @@ int HdaCodecStreamStart(HDACODEC *Codec, unsigned Index, unsigned StreamId, uint
 void HdaCodecStreamStop(HDACODEC *Codec, unsigned Index);
 /* Level is 0 to 100 across the endpoint's range; 0 mutes the channel */
 int HdaCodecSetLevel(HDACODEC *Codec, unsigned Index, unsigned Left, unsigned Right);
-/* Level of each channel in quarter decibels inside the endpoint's range, and its mute */
+/* Level of each channel in quarter decibels inside the endpoint's range, and its mute, which also works without an amplifier */
 int HdaCodecSetQuarterDb(HDACODEC *Codec, unsigned Index, const int QuarterDb[2], const int Mute[2]);
 int HdaCodecPinPresent(HDACODEC *Codec, uint8_t Node);
 void HdaCodecUnsolicited(HDACODEC *Codec, uint32_t Response);

@@ -480,12 +480,65 @@ DxgkPresentQueryVidPnSourceStats(
     return Status;
 }
 
+/* Records that a frame submitted in Epoch is on scanout. FALSE when the source was hidden since then */
+static BOOLEAN
+DxgkpRecordScanoutFrame(
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _In_ LONG Epoch)
+{
+    LONG Current;
+    LONG Previous;
+
+    ASSERT(Queue != NULL);
+    Current = InterlockedCompareExchange(&Queue->FrameEpoch, 0, 0);
+    while (Epoch - Current > 0)
+    {
+        Previous = InterlockedCompareExchange(&Queue->FrameEpoch, Epoch, Current);
+        if (Previous == Current)
+            break;
+        Current = Previous;
+    }
+    return Epoch == InterlockedCompareExchange(&Queue->HiddenEpoch, 0, 0);
+}
+
+static VOID
+DxgkpFrameReachedScanout(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _In_ LONG Epoch)
+{
+    ASSERT(Adapter != NULL);
+    ASSERT(Queue != NULL);
+    if (DxgkpRecordScanoutFrame(Queue, Epoch))
+        DxgkPresentSetVisibilityIfDeferred(Adapter, Queue->VidPnSourceId, Epoch);
+}
+
+/* The epoch of a frame that starts now, 0 without a present queue */
+LONG
+DxgkPresentGetSourceEpoch(
+    _In_ PDXGKRNL_ADAPTER               Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    PDXGKRNL_PRESENT_QUEUE Queues;
+    LONG Epoch = 0;
+
+    ASSERT(Adapter != NULL);
+    if (!DxgkpAcquirePresentQueues(Adapter))
+        return 0;
+    Queues = (PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues;
+    if (Queues != NULL && VidPnSourceId < Adapter->PresentQueueCount)
+        Epoch = InterlockedCompareExchange(&Queues[VidPnSourceId].HiddenEpoch, 0, 0);
+    DxgkpReleasePresentQueues(Adapter);
+    return Epoch;
+}
+
 /* Account one presented frame on a source from outside the present queue (the
  * display-only path scans out directly, without queueing a present). */
 VOID
 DxgkPresentAccountFrame(
     _In_ PDXGKRNL_ADAPTER               Adapter,
-    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ LONG                           Epoch)
 {
     PDXGKRNL_PRESENT_QUEUE Queues;
     BOOLEAN Counted = FALSE;
@@ -502,13 +555,13 @@ DxgkPresentAccountFrame(
     if (Queues != NULL && VidPnSourceId < Adapter->PresentQueueCount)
     {
         InterlockedIncrement(&Queues[VidPnSourceId].PresentedFrameCount);
-        Counted = TRUE;
+        Counted = DxgkpRecordScanoutFrame(&Queues[VidPnSourceId], Epoch);
     }
 
     DxgkpReleasePresentQueues(Adapter);
 
     if (Counted)
-        DxgkPresentSetVisibilityIfDeferred(Adapter, VidPnSourceId);
+        DxgkPresentSetVisibilityIfDeferred(Adapter, VidPnSourceId, Epoch);
 }
 
 LONG
@@ -530,27 +583,213 @@ DxgkPresentGetFrameCount(
     return Count;
 }
 
+/* Follows a submitted DMA flip until it reaches scanout, unless an earlier one of the same epoch is followed */
+static VOID
+DxgkpTrackSubmittedFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _In_ LONG Epoch,
+    _In_ ULONG64 PresentId)
+{
+    ASSERT(Adapter != NULL);
+    ASSERT(Queue != NULL);
+    ASSERT(PresentId != 0);
+    if (InterlockedCompareExchange(&Queue->FrameEpoch, 0, 0) == Epoch)
+    {
+        /* The driver can have refused the call when that frame came in */
+        DxgkPresentSetVisibilityIfDeferred(Adapter, Queue->VidPnSourceId, Epoch);
+        return;
+    }
+    if (Queue->VidPnSourceId >= RTL_NUMBER_OF(Adapter->VsyncScanoutSequence) ||
+        (InterlockedCompareExchange64(&Queue->FlipPresentId, 0, 0) != 0 && Queue->FlipEpoch == Epoch))
+    {
+        return;
+    }
+    Queue->FlipEpoch = Epoch;
+    InterlockedExchange64(&Queue->FlipPresentId, (LONG64)PresentId);
+    DxgkVsyncPowerDemand(Adapter);
+}
+
+/* Copies what the latest v-sync reported. FALSE when another v-sync came in meanwhile */
+static BOOLEAN
+DxgkpReadVsyncSample(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG SourceId,
+    _Out_ PLONG64 Sequence,
+    _Out_ PDXGKP_VSYNC_SAMPLE Sample)
+{
+    PDXGKP_VSYNC_SAMPLE Latest;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(SourceId < RTL_NUMBER_OF(Adapter->VsyncSamples));
+    *Sequence = InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[SourceId], 0, 0);
+    Latest = &Adapter->VsyncSamples[SourceId][*Sequence & 1];
+    Sample->Address = InterlockedCompareExchange64(&Latest->Address, 0, 0);
+    Sample->PresentId = InterlockedCompareExchange64(&Latest->PresentId, 0, 0);
+    Sample->ReportsAddress = InterlockedCompareExchange(&Latest->ReportsAddress, 0, 0);
+    Sample->ReportsPresentId = InterlockedCompareExchange(&Latest->ReportsPresentId, 0, 0);
+    return *Sequence == InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[SourceId], 0, 0);
+}
+
+/* A v-sync after the flip was programmed shows it, unless the v-sync names an earlier plane present or another address */
+static VOID
+DxgkpScanProgrammedFlipLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue)
+{
+    ULONG SourceId = Queue->VidPnSourceId;
+    DXGKP_VSYNC_SAMPLE Sample;
+    LONG64 Sequence;
+
+    ASSERT(SourceId < RTL_NUMBER_OF(Adapter->VsyncScanoutSequence));
+    if (Queue->ProgrammedPresentId == 0)
+        return;
+    if (!DxgkpReadVsyncSample(Adapter, SourceId, &Sequence, &Sample) || Sequence == Queue->ProgrammedSequence)
+        return;
+    if (Queue->ProgrammedByPlane && Sample.ReportsPresentId)
+    {
+        if ((ULONG64)Sample.PresentId < Queue->ProgrammedPresentId)
+            return;
+    }
+    else if (Sample.ReportsAddress && Queue->ProgrammedAddress != 0 && Sample.Address != Queue->ProgrammedAddress)
+    {
+        return;
+    }
+    Queue->ScannedPresentId = Queue->ProgrammedPresentId;
+    Queue->ProgrammedPresentId = 0;
+}
+
+/* Retirement programs a flip with PresentId 0 before and with its id and address after the driver accepted it */
+static VOID
+DxgkpRecordProgrammedFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ ULONG64 PresentId,
+    _In_ LONG64 Address,
+    _In_ BOOLEAN ByPlane)
+{
+    PDXGKRNL_PRESENT_QUEUE Queue;
+    KIRQL OldIrql;
+
+    ASSERT(Adapter != NULL);
+    if (VidPnSourceId >= RTL_NUMBER_OF(Adapter->VsyncScanoutSequence) || !DxgkpAcquirePresentQueues(Adapter))
+        return;
+    if (Adapter->PresentQueues != NULL && VidPnSourceId < Adapter->PresentQueueCount)
+    {
+        Queue = &((PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues)[VidPnSourceId];
+        KeAcquireSpinLock(&Queue->QueueLock, &OldIrql);
+        if (PresentId == 0)
+        {
+            DxgkpScanProgrammedFlipLocked(Adapter, Queue);
+        }
+        else
+        {
+            Queue->ProgrammedSequence = InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[VidPnSourceId], 0, 0);
+            Queue->ProgrammedAddress = Address;
+            Queue->ProgrammedByPlane = ByPlane;
+            Queue->ProgrammedPresentId = PresentId;
+        }
+        KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+    }
+    DxgkpReleasePresentQueues(Adapter);
+}
+
+static VOID
+DxgkpCheckSubmittedFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue)
+{
+    ULONG64 PresentId;
+    BOOLEAN Scanned;
+    KIRQL OldIrql;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(Queue != NULL);
+    PresentId = (ULONG64)InterlockedCompareExchange64(&Queue->FlipPresentId, 0, 0);
+    if (PresentId == 0)
+        return;
+    KeAcquireSpinLock(&Queue->QueueLock, &OldIrql);
+    DxgkpScanProgrammedFlipLocked(Adapter, Queue);
+    Scanned = Queue->ScannedPresentId >= PresentId;
+    KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+    if (!Scanned)
+        return;
+    DxgkpFrameReachedScanout(Adapter, Queue, Queue->FlipEpoch);
+    /* A refused call is made again at the next v-sync, unless the source was hidden since then */
+    if (Queue->VidPnSourceId < 32 && Queue->FlipEpoch == InterlockedCompareExchange(&Queue->HiddenEpoch, 0, 0) &&
+        DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL &&
+        (InterlockedCompareExchange(&Adapter->DeferredVisibleSourceMask, 0, 0) & (LONG)(1UL << Queue->VidPnSourceId)) != 0)
+    {
+        return;
+    }
+    InterlockedExchange64(&Queue->FlipPresentId, 0);
+}
+
+/* A source that waits for its first frame stays invisible until a v-sync shows the retired flip */
+static BOOLEAN
+DxgkpRetiredFlipStaysHidden(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ BOOLEAN RetiredFlip)
+{
+    ASSERT(Adapter != NULL);
+    return RetiredFlip && VidPnSourceId < 32 &&
+           (InterlockedCompareExchange(&Adapter->DeferredVisibleSourceMask, 0, 0) & (LONG)(1UL << VidPnSourceId)) != 0;
+}
+
 /* A frame that comes in while a commit defers its source either finds the bit or is seen here */
 BOOLEAN
 DxgkPresentDeferVisibility(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
 {
+    PDXGKRNL_PRESENT_QUEUE Queues;
+    BOOLEAN NoFrame = TRUE;
     LONG SourceBit;
 
     ASSERT(Adapter != NULL);
     ASSERT(VidPnSourceId < 32);
     SourceBit = (LONG)(1UL << VidPnSourceId);
     InterlockedOr(&Adapter->DeferredVisibleSourceMask, SourceBit);
-    if (DxgkPresentGetFrameCount(Adapter, VidPnSourceId) == 0)
+    if (DxgkpAcquirePresentQueues(Adapter))
+    {
+        Queues = (PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues;
+        if (Queues != NULL && VidPnSourceId < Adapter->PresentQueueCount)
+        {
+            NoFrame = InterlockedCompareExchange(&Queues[VidPnSourceId].FrameEpoch, 0, 0) !=
+                      InterlockedCompareExchange(&Queues[VidPnSourceId].HiddenEpoch, 0, 0);
+        }
+        DxgkpReleasePresentQueues(Adapter);
+    }
+    if (NoFrame)
         return TRUE;
     return (InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~SourceBit) & SourceBit) == 0;
 }
 
 VOID
-DxgkPresentSetVisibilityIfDeferred(
+DxgkPresentHideSource(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    PDXGKRNL_PRESENT_QUEUE Queues;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(VidPnSourceId < 32);
+    InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~(LONG)(1UL << VidPnSourceId));
+    if (!DxgkpAcquirePresentQueues(Adapter))
+        return;
+    Queues = (PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues;
+    if (Queues != NULL && VidPnSourceId < Adapter->PresentQueueCount)
+        InterlockedIncrement(&Queues[VidPnSourceId].HiddenEpoch);
+    DxgkpReleasePresentQueues(Adapter);
+}
+
+/* Commits hide and defer a source under the KMD transaction, so Epoch cannot become stale between its check and the DDI */
+VOID
+DxgkPresentSetVisibilityIfDeferred(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ LONG Epoch)
 {
     DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
     LONG SourceBit;
@@ -565,7 +804,8 @@ DxgkPresentSetVisibilityIfDeferred(
         return;
     if (!DxgkBeginKmdTransaction(Adapter))
         return;
-    if ((InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~SourceBit) & SourceBit) != 0 &&
+    if (DxgkPresentGetSourceEpoch(Adapter, VidPnSourceId) == Epoch &&
+        (InterlockedAnd(&Adapter->DeferredVisibleSourceMask, ~SourceBit) & SourceBit) != 0 &&
         DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL &&
         DxgkAcquireKmdCall(Adapter))
     {
@@ -1045,7 +1285,7 @@ DxgkpReleasePresentEntry(
     {
         ASSERT(Entry->Device != NULL);
         if (Entry->Device != NULL)
-            DxgkPresentLimitCoreRelease(&Entry->Device->PresentLimit);
+            DxgkPresentLimitCoreRelease(DxgkDevicePresentLimitForSource(&Entry->Device->PresentLimit, Entry->VidPnSourceId));
         Entry->PresentLimitReservationOwned = FALSE;
     }
     if (Entry->CrossAdapterQueue != NULL)
@@ -1157,10 +1397,10 @@ NTSTATUS DxgkPresentSetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _In_ ULONG Reque
     if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
         return STATUS_DEVICE_REMOVED;
     if (Device->Adapter->NumberOfVideoPresentSources == 0)
-        return DxgkPresentLimitCoreSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
+        return DxgkDevicePresentLimitSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
     if (!DxgkpAcquirePresentQueues(Device->Adapter))
         return STATUS_DEVICE_REMOVED;
-    Status = DxgkPresentLimitCoreSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
+    Status = DxgkDevicePresentLimitSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
     DxgkpReleasePresentQueues(Device->Adapter);
     return Status;
 }
@@ -1173,12 +1413,12 @@ NTSTATUS DxgkPresentGetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _Out_ PUINT Queu
         return STATUS_DEVICE_REMOVED;
     if (Device->Adapter->NumberOfVideoPresentSources == 0)
     {
-        *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(&Device->PresentLimit);
+        *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(DxgkDevicePresentLimitForSource(&Device->PresentLimit, 0));
         return STATUS_SUCCESS;
     }
     if (!DxgkpAcquirePresentQueues(Device->Adapter))
         return STATUS_DEVICE_REMOVED;
-    *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(&Device->PresentLimit);
+    *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(DxgkDevicePresentLimitForSource(&Device->PresentLimit, 0));
     DxgkpReleasePresentQueues(Device->Adapter);
     return STATUS_SUCCESS;
 }
@@ -1267,7 +1507,7 @@ NTSTATUS DxgkPresentGetQueueLimitState(_In_ PDXGKRNL_DEVICE Device, _In_ D3DDDI_
         Status = Adapter->State != DxgkAdapterStateStarted ? STATUS_DEVICE_REMOVED : STATUS_INVALID_PARAMETER;
     else
     {
-        *LimitReached = DxgkPresentLimitCoreIsReached(&Device->PresentLimit);
+        *LimitReached = DxgkPresentLimitCoreIsReached(DxgkDevicePresentLimitForSource(&Device->PresentLimit, VidPnSourceId));
         Status = STATUS_SUCCESS;
     }
     DxgkpReleasePresentQueues(Adapter);
@@ -1799,6 +2039,41 @@ DxgkPresentApplyPendingModeChange(
 }
 
 NTSTATUS
+DxgkpGetSourceScanoutSize(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ ULONG64 CompositorGeneration,
+    _Out_ PULONG Width,
+    _Out_ PULONG Height)
+{
+    D3DKMT_CURRENTDISPLAYMODE Current;
+    BOOLEAN DesktopSource;
+    BOOLEAN SourceSizeKnown = FALSE;
+    ULONG SourceWidth = 0;
+    ULONG SourceHeight = 0;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Width != NULL);
+    ASSERT(Height != NULL);
+    DesktopSource = VidPnSourceId == Adapter->SharedPrimaryVidPnSourceId;
+    if (!DesktopSource && CompositorGeneration != 0)
+    {
+        SourceSizeKnown = DxgkVidPnGetCompositorOutputSize(Adapter, VidPnSourceId, &SourceWidth, &SourceHeight);
+    }
+    else if (!DesktopSource)
+    {
+        RtlZeroMemory(&Current, sizeof(Current));
+        Current.VidPnSourceId = VidPnSourceId;
+        SourceSizeKnown = NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current));
+        SourceWidth = Current.DisplayMode.Width;
+        SourceHeight = Current.DisplayMode.Height;
+    }
+    return DxgkPresentCoreScanoutSize(DesktopSource, CompositorGeneration != 0, Adapter->CommittedWidth, Adapter->CommittedHeight,
+                                      SourceSizeKnown, SourceWidth, SourceHeight, Width, Height);
+}
+
+NTSTATUS
 DxgkpProgramSharedPrimaryScanout(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKVMM_ALLOCATION Allocation,
@@ -1830,15 +2105,6 @@ DxgkpProgramSharedPrimaryScanout(
         return STATUS_NOT_SUPPORTED;
     }
 
-    /* The lease below rejects a generation that no longer owns the source, so this size is that generation's */
-    PlaneWidth = Adapter->CommittedWidth;
-    PlaneHeight = Adapter->CommittedHeight;
-    if (VidPnSourceId != Adapter->SharedPrimaryVidPnSourceId && CompositorGeneration != 0 &&
-        !DxgkVidPnGetCompositorOutputSize(Adapter, VidPnSourceId, &PlaneWidth, &PlaneHeight))
-    {
-        return STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE;
-    }
-
     Status = DxgkVidPnAcquireScanoutLease(Adapter, Device, VidPnSourceId, Window, CompositorGeneration, &Program);
     if (!NT_SUCCESS(Status) || !Program)
         return Status;
@@ -1861,16 +2127,24 @@ DxgkpProgramSharedPrimaryScanout(
 
     PrimaryAddress = DxgkVidMmGetAllocationPrimaryAddress(Allocation);
 
+    if (RetiredFlip)
+        DxgkpRecordProgrammedFlip(Adapter, VidPnSourceId, 0, 0, FALSE);
     (VOID)DxgkpApplyPendingScanoutModeChange(Adapter, VidPnSourceId, Allocation, PrimaryAddress);
+    /* A mode commit holds the transaction, so the mode read here is the one the source is scanned out at */
+    Status = DxgkpGetSourceScanoutSize(Adapter, VidPnSourceId, CompositorGeneration, &PlaneWidth, &PlaneHeight);
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
 
     /* MPO-capable miniports get the flip as a one-plane configuration. */
-    /* FIXME: a flip on a further source that no compositor owns takes the desktop source's committed size */
     Status = DxgkpProgramScanoutViaMpo(Adapter, Allocation, VidPnSourceId, PrimaryAddress, PresentId, FlipInterval,
                                        PlaneWidth, PlaneHeight);
 
     if (NT_SUCCESS(Status))
     {
-        if (DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL)
+        if (RetiredFlip)
+            DxgkpRecordProgrammedFlip(Adapter, VidPnSourceId, PresentId, PrimaryAddress.QuadPart, TRUE);
+        if (!DxgkpRetiredFlipStaysHidden(Adapter, VidPnSourceId, RetiredFlip) &&
+            DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL)
         {
             DXGKARG_SETVIDPNSOURCEVISIBILITY MpoVisibility;
 
@@ -1964,7 +2238,9 @@ DxgkpProgramSharedPrimaryScanout(
     DxgkReleaseKmdCall(Adapter);
 
 MakeVisible:
-    if (NT_SUCCESS(Status) &&
+    if (NT_SUCCESS(Status) && RetiredFlip)
+        DxgkpRecordProgrammedFlip(Adapter, VidPnSourceId, PresentId, PrimaryAddress.QuadPart, FALSE);
+    if (NT_SUCCESS(Status) && !DxgkpRetiredFlipStaysHidden(Adapter, VidPnSourceId, RetiredFlip) &&
         DXGK_CB(Adapter, DxgkDdiSetVidPnSourceVisibility) != NULL)
     {
         DXGKARG_SETVIDPNSOURCEVISIBILITY Visibility;
@@ -3165,6 +3441,7 @@ DxgkPresentInit(
         Queues[i].Count         = 0;
         Queues[i].NextPresentId = 0; /* InterlockedIncrement returns ID 1 first. */
         Queues[i].PresentedFrameCount = 0;
+        Queues[i].HiddenEpoch   = 1;
         Queues[i].VBlankCount   = 0;
         Queues[i].LastPresentVBlank = 0;
         Queues[i].Adapter       = Adapter;
@@ -3354,6 +3631,7 @@ DxgkPresentRetireScanout(
         Queues[Index].MmioCurrentHandle = 0;
         Queues[Index].MmioPendingHandle = 0;
         Queues[Index].DmaFlipActive = FALSE;
+        InterlockedExchange64(&Queues[Index].FlipPresentId, 0);
         DxgkpReleaseScanoutOwner(&Queues[Index].MmioCurrentOwner);
         DxgkpReleaseScanoutOwner(&Queues[Index].MmioPendingOwner);
         RtlZeroMemory(Queues[Index].MmioCurrentOverlays, sizeof(Queues[Index].MmioCurrentOverlays));
@@ -5339,11 +5617,8 @@ DxgkpWaitForMmioScanout(
     ULONGLONG Start = KeQueryInterruptTime();
     ULONGLONG Began = Start;
     LARGE_INTEGER Timeout;
+    DXGKP_VSYNC_SAMPLE Sample;
     LONG64 Sequence;
-    LONG64 EffectiveAddress;
-    LONG64 EffectivePresentId;
-    BOOLEAN AddressReported;
-    BOOLEAN PresentIdReported;
     BOOLEAN AdapterStopped;
     BOOLEAN PresenterGone;
     NTSTATUS Status;
@@ -5364,13 +5639,7 @@ DxgkpWaitForMmioScanout(
         if (!NT_SUCCESS(Status))
             return Status;
 
-        Sequence = InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[SourceId], 0, 0);
-        EffectiveAddress = InterlockedCompareExchange64(&Adapter->VsyncScanoutAddress[SourceId], 0, 0);
-        EffectivePresentId = InterlockedCompareExchange64(&Adapter->VsyncScanoutPresentId[SourceId], 0, 0);
-        AddressReported = InterlockedCompareExchange(&Adapter->VsyncReportsAddress[SourceId], 0, 0) != 0;
-        PresentIdReported = InterlockedCompareExchange(&Adapter->VsyncReportsPresentId[SourceId], 0, 0) != 0;
-        if (Sequence == InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[SourceId], 0, 0) &&
-            Sequence >= TargetSequence)
+        if (DxgkpReadVsyncSample(Adapter, SourceId, &Sequence, &Sample) && Sequence >= TargetSequence)
         {
             BOOLEAN Latched;
 
@@ -5383,10 +5652,10 @@ DxgkpWaitForMmioScanout(
              * out a flip that completed; when the notification names neither,
              * the v-sync after arming is the one that latched it.
              */
-            if (PresentId != 0 && PresentIdReported)
-                Latched = (LONG64)((ULONG64)EffectivePresentId - PresentId) >= 0;
-            else if (MatchAddress && Address.QuadPart != 0 && AddressReported)
-                Latched = EffectiveAddress == Address.QuadPart;
+            if (PresentId != 0 && Sample.ReportsPresentId)
+                Latched = (LONG64)((ULONG64)Sample.PresentId - PresentId) >= 0;
+            else if (MatchAddress && Address.QuadPart != 0 && Sample.ReportsAddress)
+                Latched = Sample.Address == Address.QuadPart;
             else
                 Latched = TRUE;
 
@@ -5885,16 +6154,8 @@ DxgkpMmioPostComposition(
 
     PAGED_CODE();
     RtlZeroMemory(PostComposition, sizeof(*PostComposition));
-    if (VidPnSourceId == Adapter->SharedPrimaryVidPnSourceId)
-    {
-        ModeWidth = Adapter->CommittedWidth;
-        ModeHeight = Adapter->CommittedHeight;
-    }
-    else if (CompositorGeneration == 0 ||
-             !DxgkVidPnGetCompositorOutputSize(Adapter, VidPnSourceId, &ModeWidth, &ModeHeight))
-    {
+    if (!NT_SUCCESS(DxgkpGetSourceScanoutSize(Adapter, VidPnSourceId, CompositorGeneration, &ModeWidth, &ModeHeight)))
         return NULL;
-    }
     if (!DxgkPresentCorePostCompositionRects(ModeWidth, ModeHeight, &PostComposition->SrcRect, &PostComposition->DstRect))
         return NULL;
     PostComposition->Rotation = D3DDDI_ROTATION_IDENTITY;
@@ -6158,10 +6419,11 @@ DxgkpExecuteMmioFlip(
     BOOLEAN ScanoutLease = FALSE;
     BOOLEAN Synchronized;
     ULONG FlipRetry;
+    LONG Epoch;
     NTSTATUS Status;
 
     PAGED_CODE();
-    if (Queue->VidPnSourceId >= RTL_NUMBER_OF(Adapter->VsyncScanoutAddress) ||
+    if (Queue->VidPnSourceId >= RTL_NUMBER_OF(Adapter->VsyncSamples) ||
         Allocation == NULL || Entry->hDestination != 0 ||
         Allocation->MiniportHandle == NULL ||
         Allocation->PrimaryVidPnSourceId != Entry->VidPnSourceId ||
@@ -6244,6 +6506,7 @@ DxgkpExecuteMmioFlip(
     FlipCall.Args.Flags.FlipImmediate = Entry->FlipInterval == D3DDDI_FLIPINTERVAL_IMMEDIATE;
     FlipCall.Args.Flags.FlipOnNextVSync = !FlipCall.Args.Flags.FlipImmediate;
 
+    Epoch = InterlockedCompareExchange(&Queue->HiddenEpoch, 0, 0);
     if (!DxgkBeginKmdTransaction(Adapter))
     {
         Status = STATUS_DELETE_PENDING;
@@ -6493,7 +6756,7 @@ DxgkpExecuteMmioFlip(
         while (!IsListEmpty(&Queue->MmioUnconfirmedList))
             InsertTailList(&DisplacedFlips, RemoveHeadList(&Queue->MmioUnconfirmedList));
         InterlockedIncrement(&Queue->PresentedFrameCount);
-        DxgkPresentSetVisibilityIfDeferred(Adapter, Queue->VidPnSourceId);
+        DxgkpFrameReachedScanout(Adapter, Queue, Epoch);
         /* A composed frame is on screen: overlays withdrawn by the miniport
          * may be offered again, subject to its check. */
         if (Entry->OverlayCount == 0 && Queue->VidPnSourceId < 32)
@@ -6505,18 +6768,22 @@ Cleanup:
         DxgkEndKmdTransaction(Adapter);
     if (!NT_SUCCESS(Status) && DriverCalled)
     {
+        DXGKP_VSYNC_SAMPLE Sample;
+        LONG64 Sequence;
+
         /* STATUS_RETRY is the driver saying "not now"; this present fails,
          * but the queue stays open for the next one. */
         if (Status != STATUS_RETRY)
             DxgkFlipCoreRecordFault(&Queue->MmioFault, Status, ModeSetGeneration);
         DxgkDeviceCompletePresent(Entry->Device, Entry->DeviceWork, Status);
+        (VOID)DxgkpReadVsyncSample(Adapter, Queue->VidPnSourceId, &Sequence, &Sample);
         DXGKRNL_WARN("DxgkpExecuteMmioFlip: PresentId=%llu failed 0x%08lX "
                      "source=0x%X address=0x%I64x observed=0x%I64x "
                      "armed=%I64d sequence=%I64d; retaining scanout allocations\n",
                      Entry->PresentId, Status, Entry->hSource, Address.QuadPart,
-                     InterlockedCompareExchange64(&Adapter->VsyncScanoutAddress[Queue->VidPnSourceId], 0, 0),
+                     Sample.Address,
                      FlipCall.ArmSequence,
-                     InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[Queue->VidPnSourceId], 0, 0));
+                     Sequence);
     }
     if (PinOwned)
         DxgkVidMmReleaseSubmissionResidencyPin(Allocation);
@@ -6863,14 +7130,14 @@ DxgkpQueuePresent(
 
     /* Completion wakes producers; the timeout also observes device teardown. */
     WaitTimeout.QuadPart = -100 * 10000;
-    WaitObjects[0] = &Entry->Device->PresentLimit.AvailableEvent;
+    WaitObjects[0] = &DxgkDevicePresentLimitForSource(&Entry->Device->PresentLimit, Entry->VidPnSourceId)->AvailableEvent;
     WaitObjects[1] = &Adapter->PresentStopEvent;
     for (;;)
     {
         Status = DxgkpCheckPresentAdmission(Adapter, Entry);
         if (!NT_SUCCESS(Status))
             goto RejectPresent;
-        if (DxgkPresentLimitCoreTryReserve(&Entry->Device->PresentLimit))
+        if (DxgkPresentLimitCoreTryReserve(DxgkDevicePresentLimitForSource(&Entry->Device->PresentLimit, Entry->VidPnSourceId)))
             break;
         if (Entry->DoNotWait)
         {
@@ -7232,6 +7499,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     PDXGKRNL_ADAPTER Adapter = Queue->Adapter;
     DXGKRNL_PRESENT_ENTRY Entry;
     KIRQL OldIrql;
+    LONG Epoch;
     NTSTATUS Status;
 
     /* Admission may have closed while this caller waited for the executor. */
@@ -7239,6 +7507,8 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
     ASSERT(Context != NULL);
     if (InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 || DxgkpPresentSubmitStopping(Adapter))
         return STATUS_DELETE_PENDING;
+
+    DxgkpCheckSubmittedFlip(Adapter, Queue);
 
     /* --- Dequeue the head entry under the spinlock ---------------------- */
 
@@ -7280,6 +7550,7 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
 
     /* --- Execute the present ------------------------------------------- */
 
+    Epoch = InterlockedCompareExchange(&Queue->HiddenEpoch, 0, 0);
     if (Entry.Device == NULL || InterlockedCompareExchange(&Entry.Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Entry.Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE || (Entry.Context != NULL && InterlockedCompareExchange(&Entry.Context->Destroying, 0, 0) != 0))
     {
         Status = STATUS_DEVICE_REMOVED;
@@ -7326,7 +7597,10 @@ DxgkpProcessPresentQueueLocked(_In_ PVOID Context)
         else if (Entry.DestinationIsSharedPrimary)
             Queue->DmaFlipActive = FALSE;
         InterlockedIncrement(&Queue->PresentedFrameCount);
-        DxgkPresentSetVisibilityIfDeferred(Adapter, Queue->VidPnSourceId);
+        if (Entry.Type == DxgkPresentTypeFlip && Entry.SubmissionFenceId != 0)
+            DxgkpTrackSubmittedFlip(Adapter, Queue, Epoch, (ULONG64)Entry.PresentId);
+        else
+            DxgkpFrameReachedScanout(Adapter, Queue, Epoch);
         /* FIXME: a flip is counted when it is submitted, not when the flip reaches the screen */
         if (Entry.Device != NULL && Queue->VidPnSourceId < DXGKP_PRESENT_STATS_SOURCES)
         {
@@ -7520,6 +7794,8 @@ DxgkpNotifyVSync(
     KeAcquireSpinLock(&Queue->QueueLock, &OldIrql);
     HasEntries = Queue->Count != 0;
     KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+    if (InterlockedCompareExchange64(&Queue->FlipPresentId, 0, 0) != 0)
+        HasEntries = TRUE;
     DxgkpVsyncPowerPulse(Adapter, !HasEntries && DxgkpVsyncAdapterIdle(Adapter));
     /* A periodic monitored fence owes an advance on every pulse even when no
      * present is queued, and that advance runs at PASSIVE_LEVEL; so does an

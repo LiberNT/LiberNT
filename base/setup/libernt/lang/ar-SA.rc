@@ -338,7 +338,6 @@ BEGIN
     IDS_REG_DONE "تم"
     IDS_REG_REGHIVEUPDATE "جارٍ تحديث خلايا السجل"
     IDS_REG_IMPORTFILE "جارٍ استيراد %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "جارٍ تحديث إعدادات العرض في السجل"
     IDS_REG_LOCALESETTINGSUPDATE "جارٍ تحديث الإعدادات الإقليمية"
     IDS_REG_ADDKBLAYOUTS "جارٍ إضافة تخطيطات لوحة المفاتيح"
     IDS_REG_KEYBOARDSETTINGSUPDATE "جارٍ تحديث إعدادات تخطيط لوحة المفاتيح"

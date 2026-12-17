@@ -1,6 +1,5 @@
 program files (x86)/internet explorer/iexplore.exe
 program files/internet explorer/iexplore.exe
-program files/windows nt/accessories/wordpad.exe
 windows/apppatch/sysmain.sdb
 windows/boot/pcat/bootmgr
 windows/explorer.exe
@@ -67,7 +66,6 @@ windows/inf/defltwk.inf
 windows/inf/disk.inf
 windows/inf/display.inf
 windows/inf/fdc.inf
-windows/inf/flpydisk.inf
 windows/inf/hal.inf
 windows/inf/hdaudbus.inf
 windows/inf/hdaudio.inf
@@ -320,6 +318,7 @@ windows/system32/dciman32.dll
 windows/system32/dcomp.dll
 windows/system32/ddraw.dll
 windows/system32/ddrawex.dll
+windows/system32/defrag.exe
 windows/system32/desk.cpl
 windows/system32/deskadp.dll
 windows/system32/deskmon.dll
@@ -327,6 +326,7 @@ windows/system32/devenum.dll
 windows/system32/devmgmt.msc
 windows/system32/devmgr.dll
 windows/system32/devobj.dll
+windows/system32/dfrgui.exe
 windows/system32/dhcpcsvc.dll
 windows/system32/difxapi.dll
 windows/system32/dinput.dll
@@ -390,6 +390,7 @@ windows/system32/drivers/kbdhid.sys
 windows/system32/drivers/knetpwrdepbroker.sys
 windows/system32/drivers/ks.sys
 windows/system32/drivers/ksecdd.sys
+windows/system32/drivers/ksthunk.sys
 windows/system32/drivers/lltdio.sys
 windows/system32/drivers/lntuas.sys
 windows/system32/drivers/lxcore.sys
@@ -513,6 +514,7 @@ windows/system32/gameux.dll
 windows/system32/gamingtcui.dll
 windows/system32/gdi32.dll
 windows/system32/gdiplus.dll
+windows/system32/getmac.exe
 windows/system32/getuname.dll
 windows/system32/glu32.dll
 windows/system32/hal.dll
@@ -1030,7 +1032,6 @@ windows/system32/wpd_ci.dll
 windows/system32/wpdshext.dll
 windows/system32/wpnapps.dll
 windows/system32/wpprecorderum.dll
-windows/system32/write.exe
 windows/system32/ws2_32.dll
 windows/system32/ws2help.dll
 windows/system32/wscript.exe
@@ -1132,6 +1133,7 @@ windows/syswow64/ddrawex.dll
 windows/syswow64/devenum.dll
 windows/syswow64/devmgr.dll
 windows/syswow64/devobj.dll
+windows/syswow64/dfrgui.exe
 windows/syswow64/dhcpcsvc.dll
 windows/syswow64/difxapi.dll
 windows/syswow64/dinput.dll
@@ -1191,6 +1193,7 @@ windows/syswow64/gameux.dll
 windows/syswow64/gamingtcui.dll
 windows/syswow64/gdi32.dll
 windows/syswow64/gdiplus.dll
+windows/syswow64/getmac.exe
 windows/syswow64/getuname.dll
 windows/syswow64/glu32.dll
 windows/syswow64/help.exe
