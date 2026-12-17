@@ -146,17 +146,21 @@ static void TestInstallers(CLASS_INSTALLER ClassInstaller, CO_INSTALLER CoInstal
     SP_DEVINFO_DATA Device = { sizeof(Device) };
     COINSTALLER_CONTEXT_DATA Context = { 0 };
     HDEVINFO Devices;
+    DWORD Installed;
     DI_FUNCTION i;
 
     Devices = SetupDiCreateDeviceInfoList(&MediaClass, NULL);
     ok(Devices != INVALID_HANDLE_VALUE, "error %lu\n", GetLastError());
     ok(SetupDiCreateDeviceInfoW(Devices, L"KSSTREAMTEST", &MediaClass, NULL, NULL, DICD_GENERATE_ID, &Device), "error %lu\n", GetLastError());
+
+    /* The class installer installs the device the way everybody can, and leaves the rest to the system */
+    Installed = SetupDiInstallDevice(Devices, &Device) ? NO_ERROR : GetLastError();
     for (i = DIF_SELECTDEVICE; i <= DIF_FINISHINSTALL_ACTION; i++)
     {
         winetest_push_context("function 0x%x", i);
         ok_hex(CoInstaller(i, Devices, &Device, &Context), NO_ERROR);
         ok(Context.PrivateData == NULL && !Context.PostProcessing, "private data %p\n", Context.PrivateData);
-        ok_hex(ClassInstaller(i, Devices, &Device), i == DIF_INSTALLDEVICE ? ERROR_NO_ASSOCIATED_SERVICE : ERROR_DI_DO_DEFAULT);
+        ok_hex(ClassInstaller(i, Devices, &Device), i == DIF_INSTALLDEVICE ? Installed : ERROR_DI_DO_DEFAULT);
         winetest_pop_context();
     }
     SetupDiDestroyDeviceInfoList(Devices);
