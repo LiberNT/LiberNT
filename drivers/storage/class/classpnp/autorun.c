@@ -808,6 +808,7 @@ ClasspInternalSetMediaChangeState(
     PMEDIA_CHANGE_DETECTION_INFO info = FdoExtension->MediaChangeDetectionInfo;
     CLASS_MEDIA_CHANGE_CONTEXT mcnContext;
     PIO_WORKITEM workItem;
+    ULONG removeStatus;
 
     if (!((NewState >= MediaUnknown) && (NewState <= MediaUnavailable))) {
         return;
@@ -853,7 +854,18 @@ ClasspInternalSetMediaChangeState(
 
         if (workItem) {
 
-            IoQueueWorkItem(workItem, ClasspUpdateDiskProperties, DelayedWorkQueue, workItem);
+            removeStatus = ClassAcquireRemoveLock(FdoExtension->DeviceObject, (PIRP)workItem);
+
+            if (removeStatus == NO_REMOVE) {
+
+                IoQueueWorkItem(workItem, ClasspUpdateDiskProperties, DelayedWorkQueue, workItem);
+
+            } else {
+
+                InterlockedExchange((volatile LONG *)&FdoExtension->PrivateFdoData->UpdateDiskPropertiesWorkItemActive, 0);
+                ClassReleaseRemoveLock(FdoExtension->DeviceObject, (PIRP)workItem);
+                IoFreeWorkItem(workItem);
+            }
 
         } else {
 
