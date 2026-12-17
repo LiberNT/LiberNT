@@ -714,16 +714,15 @@ void _mm_clflushopt(void const *);
 #pragma intrinsic(_mm_clflushopt)
 #endif
 
+#if defined(__GNUC__)
+__attribute__((__target__("clflushopt")))
+#endif
 static
 VOID
 KiFlushCacheLineUnordered(
     _In_ PVOID Address)
 {
-#if defined(__GNUC__)
-    __asm__ __volatile__(".byte 0x66; clflush %0" : "+m"(*(volatile CHAR *)Address));
-#else
     _mm_clflushopt(Address);
-#endif
 }
 
 VOID

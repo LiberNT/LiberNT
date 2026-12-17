@@ -114,6 +114,7 @@ typedef void *PVOID;
 #define _mm_lfence HostIntrinsic_mm_lfence
 #define _mm_sfence HostIntrinsic_mm_sfence
 #define _mm_clflush HostIntrinsic_mm_clflush
+#define _mm_clflushopt HostIntrinsic_mm_clflushopt
 #define __halt HostIntrinsic__halt
 #define _disable HostIntrinsic_disable
 #define _enable HostIntrinsic_enable
@@ -240,6 +241,7 @@ void _mm_pause(void);
 void _mm_lfence(void);
 void _mm_sfence(void);
 void _mm_clflush(void const *Address);
+void _mm_clflushopt(void const *Address);
 VOID __halt(VOID);
 VOID _disable(VOID);
 VOID _enable(VOID);
