@@ -173,7 +173,6 @@ TARGETS = (
     ("legacy:legacy/preferences-desktop-keyboard-shortcuts", "base/applications/kbswitch/res/", ("kbswitch",)),
     ("legacy:legacy/edit-find", "base/applications/magnify/res/", ("magnify",)),
     ("legacy:legacy/applications-utilities", "base/applications/mmc/resources/", ("mmc",)),
-    ("legacy:legacy/multimedia-player", "base/applications/mplay32/resources/", ("mplay32",)),
     ("legacy:legacy/preferences-system", "base/applications/msconfig/res/", ("msconfig",)),
     ("mimetypes/application-certificate", "base/applications/mscutils/certmgr/resources/", ("certmgr",)),
     ("devices/drive-harddisk", "base/applications/mscutils/diskmgmt/res/", ("hdisk",)),
