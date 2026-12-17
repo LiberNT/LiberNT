@@ -133,7 +133,7 @@ KiCalloutOnNewStack(
     PVOID NewStack;
 
     ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
-    ASSERT(Size <= KERNEL_LARGE_STACK_SIZE);
+    ASSERT(Size <= MAXIMUM_EXPANSION_SIZE);
     ASSERT(!Wait || KeGetCurrentIrql() <= APC_LEVEL);
 
     if (Wait)
