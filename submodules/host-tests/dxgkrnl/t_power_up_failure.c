@@ -7,13 +7,14 @@
 
 #include "adapter_power.h"
 
-static VOID StartInD3(VOID)
-{
-    Start();
-    HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_SUCCESS);
-    HOST_CHECK(Closed() && !PnpFailed() && Adapter->DevicePowerState == PowerDeviceD3);
-}
+static NTSTATUS StartStatus;
 
+VOID DxgkPnpDisableHotPlugDetection(PDXGKRNL_ADAPTER Adapter) { }
+VOID DxgkPresentRetireScanout(struct _DXGKRNL_ADAPTER *Adapter) { }
+VOID DxgkPresentTeardown(PDXGKRNL_ADAPTER Adapter) { }
+NTSTATUS DxgkVidMmPrepareForStop(PDXGKRNL_ADAPTER Adapter) { return STATUS_SUCCESS; }
+VOID DxgkpSharedPowerShutdown(PDXGKRNL_ADAPTER Adapter) { }
+VOID VidSchPrepareForStop(struct _DXGKRNL_ADAPTER *Adapter) { }
 VOID DxgkAcquireKmdFeatureInterface(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkPeriodicInterruptCoreDisableLocked(PDXGK_PERIODIC_INTERRUPT_CORE Core) { }
 VOID DxgkPnpBeginChildEnumerationEpoch(PDXGKRNL_ADAPTER Adapter) { }
@@ -21,13 +22,38 @@ BOOLEAN DxgkpScreenLogRequested(VOID) { return FALSE; }
 BOOLEAN InbvHasValidGopFrameBuffer(VOID) { return FALSE; }
 VOID InbvNotifyDisplayOwnershipLost(INBV_RESET_DISPLAY_PARAMETERS Callback) { }
 
+static VOID StartInD3(VOID)
+{
+    Start();
+    HOST_CHECK(SetPower(PowerDeviceD3) == STATUS_SUCCESS);
+    HOST_CHECK(Closed() && !PnpFailed() && Adapter->DevicePowerState == PowerDeviceD3);
+}
+
 static NTSTATUS APIENTRY StartMiniport(const PVOID Context, PDXGK_START_INFO StartInfo, PDXGKRNL_INTERFACE Interface,
                                        PULONG Sources, PULONG Children)
 {
     KmdCalls++;
     HOST_CHECK_MSG(!PnpFailed(), "the adapter still counts as failed while it restarts");
     HOST_CHECK_MSG(Adapter->DevicePowerState == PowerDeviceD0, "the adapter restarts in D%d", Adapter->DevicePowerState - PowerDeviceD0);
-    return STATUS_UNSUCCESSFUL;
+    return StartStatus;
+}
+
+static NTSTATUS APIENTRY StopMiniport(const PVOID Context) { return STATUS_SUCCESS; }
+NTSTATUS DxgkPnpCacheInitialChildRelations(PDXGKRNL_ADAPTER Target) { return STATUS_DEVICE_HARDWARE_ERROR; }
+
+/* The restart of a failed adapter fails as well: in the miniport, or once the miniport runs */
+static VOID TestFailedRestart(const char *Name, NTSTATUS Miniport, NTSTATUS Expected)
+{
+    NTSTATUS Status;
+
+    Adapter->State = DxgkAdapterStateStopped;
+    Adapter->MiniportDeviceStopped = FALSE;
+    StartStatus = Miniport;
+    KmdCalls = 0;
+    Status = DxgkAdapterStart(Adapter, NULL, NULL);
+    HOST_CHECK_MSG(Status == Expected && KmdCalls == 1, "%s: the restart gave 0x%08x, %u miniport calls", Name, (unsigned)Status,
+                   (unsigned)KmdCalls);
+    HOST_CHECK_MSG(PnpFailed() && Closed(), "%s, after a failed restart: failed %d, closed %d", Name, PnpFailed(), Closed());
 }
 
 static VOID TestFailure(const char *Name, NTSTATUS Kmd, NTSTATUS Resume)
@@ -57,16 +83,16 @@ static VOID TestFailure(const char *Name, NTSTATUS Kmd, NTSTATUS Resume)
     DxgkEndKmdExclusive(Adapter, TRUE);
     HOST_CHECK_MSG(Closed(), "%s: another exclusive owner opened the failed adapter", Name);
 
-    Adapter->State = DxgkAdapterStateStopped;
-    KmdCalls = 0;
-    HOST_CHECK(DxgkAdapterStart(Adapter, NULL, NULL) == STATUS_UNSUCCESSFUL && KmdCalls == 1);
-    HOST_CHECK(Adapter->MiniportStartFailed && PnpFailed());
+    TestFailedRestart(Name, STATUS_UNSUCCESSFUL, STATUS_UNSUCCESSFUL);
+    TestFailedRestart(Name, STATUS_SUCCESS, STATUS_DEVICE_HARDWARE_ERROR);
+    TestFailedRestart(Name, STATUS_SUCCESS, STATUS_DEVICE_HARDWARE_ERROR);
 }
 
 int main(void)
 {
     PsInitialSystemProcess = PsGetCurrentProcess();
     Miniport.InitData.s.DxgkDdiStartDevice = StartMiniport;
+    Miniport.InitData.s.DxgkDdiStopDevice = StopMiniport;
     StartInD3();
     HOST_CHECK(SetPower(PowerDeviceD0) == STATUS_SUCCESS);
     HOST_CHECK(Open() && !PnpFailed() && !Invalidations && KmdCalls == 1 && Adapter->DevicePowerState == PowerDeviceD0);
