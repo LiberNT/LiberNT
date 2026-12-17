@@ -1,0 +1,189 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Tests for internal floating-point exponential helpers
+ * COPYRIGHT:   Copyright 2026 LiberNT Contributors
+ */
+
+#include <apitest.h>
+
+#ifdef _M_AMD64
+#define DSNAN_BITS 0x7ff0000000000001ULL
+#define FSNAN_BITS 0x7f800001U
+#else
+#define DSNAN_BITS 0x7ff8000000000001ULL
+#define FSNAN_BITS 0x7fc00001U
+#endif
+#include <errno.h>
+#include <math.h>
+#include <stdint.h>
+#include <string.h>
+
+typedef struct _DEXP_CASE
+{
+    uint64_t Input;
+    uint64_t Y;
+    long Eoff;
+    uint64_t Expected;
+    short Result;
+    int Error;
+} DEXP_CASE;
+
+typedef struct _FDEXP_CASE
+{
+    uint32_t Input;
+    uint32_t Y;
+    long Eoff;
+    uint32_t Expected;
+    short Result;
+    int Error;
+} FDEXP_CASE;
+
+static const DEXP_CASE DCases[] =
+{
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, -3000, 0x0000000000000000ULL, 0, 34 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, -3000, 0x0000000000000000ULL, 0, 34 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, -3000, 0x0000000000000000ULL, 0, 34 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, -1075, 0x0000000000000000ULL, 0, 34 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, -1075, 0x0000000000000001ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, -1075, 0x0000000000000000ULL, 0, 34 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, -1074, 0x0000000000000001ULL, -1, 7 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, -1074, 0x0000000000000003ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, -1074, 0x0000000000000000ULL, 0, 34 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, -1022, 0x0010000000000000ULL, -1, 7 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, -1022, 0x0025bf0a8b145769ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, -1022, 0x0002f16ac6c59de7ULL, -1, 7 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, -100, 0x39b0000000000000ULL, -1, 7 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, -100, 0x39c5bf0a8b145769ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, -100, 0x39878b56362cef38ULL, -1, 7 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, -1, 0x3fe0000000000000ULL, -1, 7 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, -1, 0x3ff5bf0a8b145769ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, -1, 0x3fb78b56362cef38ULL, -1, 7 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, 0, 0x3ff0000000000000ULL, -1, 7 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0, 0x4005bf0a8b145769ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, 0, 0x3fc78b56362cef38ULL, -1, 7 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, 1, 0x4000000000000000ULL, -1, 7 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 1, 0x4015bf0a8b145769ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, 1, 0x3fd78b56362cef38ULL, -1, 7 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, 100, 0x4630000000000000ULL, -1, 7 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 100, 0x4645bf0a8b145769ULL, -1, 7 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, 100, 0x46078b56362cef38ULL, -1, 7 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, 1023, 0x7fe0000000000000ULL, -1, 7 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 1023, 0x7ff0000000000000ULL, 1, 34 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, 1023, 0x7fb78b56362cef38ULL, -1, 7 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, 1024, 0x7ff0000000000000ULL, 1, 34 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 1024, 0x7ff0000000000000ULL, 1, 34 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, 1024, 0x7fc78b56362cef38ULL, -1, 7 },
+    { 0x0000000000000000ULL, 0x3ff0000000000000ULL, 3000, 0x7ff0000000000000ULL, 1, 34 },
+    { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 3000, 0x7ff0000000000000ULL, 1, 34 },
+    { 0xbff0000000000000ULL, 0x3fe0000000000000ULL, 3000, 0x7ff0000000000000ULL, 1, 34 },
+    { 0x0000000000000001ULL, 0x0000000000000001ULL, 0, 0x0000000000000001ULL, -1, 7 },
+    { 0x7fefffffffffffffULL, 0x7fefffffffffffffULL, 0, 0x7ff0000000000000ULL, 1, 34 },
+    { 0x7ff0000000000000ULL, 0x3ff0000000000000ULL, 0, 0x7ff0000000000000ULL, 1, 7 },
+    { 0x3ff0000000000000ULL, 0x7ff0000000000000ULL, 0, 0x7ff0000000000000ULL, 1, 7 },
+    { 0x7ff8000000000001ULL, 0x3ff0000000000000ULL, 0, 0x7ff8000000000001ULL, 2, 7 },
+    { 0x3ff0000000000000ULL, 0x7ff8000000000001ULL, 0, 0x7ff8000000000001ULL, 2, 7 },
+    { 0x7ff0000000000001ULL, 0x3ff0000000000000ULL, 0, DSNAN_BITS, 2, 7 },
+    { 0x3ff0000000000000ULL, 0x7ff0000000000001ULL, 0, DSNAN_BITS, 2, 7 },
+};
+
+static const FDEXP_CASE FCases[] =
+{
+    { 0x00000000U, 0x3f800000U, -3000, 0x00000000U, 0, 34 },
+    { 0x3f800000U, 0x3f800000U, -3000, 0x00000000U, 0, 34 },
+    { 0xbf800000U, 0x3f000000U, -3000, 0x00000000U, 0, 34 },
+    { 0x00000000U, 0x3f800000U, -1075, 0x00000000U, 0, 34 },
+    { 0x3f800000U, 0x3f800000U, -1075, 0x00000000U, 0, 34 },
+    { 0xbf800000U, 0x3f000000U, -1075, 0x00000000U, 0, 34 },
+    { 0x00000000U, 0x3f800000U, -1074, 0x00000000U, 0, 34 },
+    { 0x3f800000U, 0x3f800000U, -1074, 0x00000000U, 0, 34 },
+    { 0xbf800000U, 0x3f000000U, -1074, 0x00000000U, 0, 34 },
+    { 0x00000000U, 0x3f800000U, -1022, 0x00000000U, 0, 34 },
+    { 0x3f800000U, 0x3f800000U, -1022, 0x00000000U, 0, 34 },
+    { 0xbf800000U, 0x3f000000U, -1022, 0x00000000U, 0, 34 },
+    { 0x00000000U, 0x3f800000U, -100, 0x0d800000U, -1, 7 },
+    { 0x3f800000U, 0x3f800000U, -100, 0x0e2df854U, -1, 7 },
+    { 0xbf800000U, 0x3f000000U, -100, 0x0c3c5ab2U, -1, 7 },
+    { 0x00000000U, 0x3f800000U, -1, 0x3f000000U, -1, 7 },
+    { 0x3f800000U, 0x3f800000U, -1, 0x3fadf854U, -1, 7 },
+    { 0xbf800000U, 0x3f000000U, -1, 0x3dbc5ab2U, -1, 7 },
+    { 0x00000000U, 0x3f800000U, 0, 0x3f800000U, -1, 7 },
+    { 0x3f800000U, 0x3f800000U, 0, 0x402df854U, -1, 7 },
+    { 0xbf800000U, 0x3f000000U, 0, 0x3e3c5ab2U, -1, 7 },
+    { 0x00000000U, 0x3f800000U, 1, 0x40000000U, -1, 7 },
+    { 0x3f800000U, 0x3f800000U, 1, 0x40adf854U, -1, 7 },
+    { 0xbf800000U, 0x3f000000U, 1, 0x3ebc5ab2U, -1, 7 },
+    { 0x00000000U, 0x3f800000U, 100, 0x71800000U, -1, 7 },
+    { 0x3f800000U, 0x3f800000U, 100, 0x722df854U, -1, 7 },
+    { 0xbf800000U, 0x3f000000U, 100, 0x703c5ab2U, -1, 7 },
+    { 0x00000000U, 0x3f800000U, 1023, 0x7f800000U, 1, 34 },
+    { 0x3f800000U, 0x3f800000U, 1023, 0x7f800000U, 1, 34 },
+    { 0xbf800000U, 0x3f000000U, 1023, 0x7f800000U, 1, 34 },
+    { 0x00000000U, 0x3f800000U, 1024, 0x7f800000U, 1, 34 },
+    { 0x3f800000U, 0x3f800000U, 1024, 0x7f800000U, 1, 34 },
+    { 0xbf800000U, 0x3f000000U, 1024, 0x7f800000U, 1, 34 },
+    { 0x00000000U, 0x3f800000U, 3000, 0x7f800000U, 1, 34 },
+    { 0x3f800000U, 0x3f800000U, 3000, 0x7f800000U, 1, 34 },
+    { 0xbf800000U, 0x3f000000U, 3000, 0x7f800000U, 1, 34 },
+    { 0x00000001U, 0x00000001U, 0, 0x00000001U, -1, 7 },
+    { 0x7f7fffffU, 0x7f7fffffU, 0, 0x7f800000U, 1, 34 },
+    { 0x7f800000U, 0x3f800000U, 0, 0x7f800000U, 1, 7 },
+    { 0x3f800000U, 0x7f800000U, 0, 0x7f800000U, 1, 7 },
+    { 0x7fc00001U, 0x3f800000U, 0, 0x7fc00001U, 2, 7 },
+    { 0x3f800000U, 0x7fc00001U, 0, 0x7fc00001U, 2, 7 },
+    { 0x7f800001U, 0x3f800000U, 0, FSNAN_BITS, 2, 7 },
+    { 0x3f800000U, 0x7f800001U, 0, FSNAN_BITS, 2, 7 },
+};
+
+static double D(uint64_t Bits)
+{
+    double Value;
+    memcpy(&Value, &Bits, sizeof(Value));
+    return Value;
+}
+
+static float F(uint32_t Bits)
+{
+    float Value;
+    memcpy(&Value, &Bits, sizeof(Value));
+    return Value;
+}
+
+static uint64_t DB(double Value)
+{
+    uint64_t Bits;
+    memcpy(&Bits, &Value, sizeof(Bits));
+    return Bits;
+}
+
+static uint32_t FB(float Value)
+{
+    uint32_t Bits;
+    memcpy(&Bits, &Value, sizeof(Bits));
+    return Bits;
+}
+
+START_TEST(math_dexp)
+{
+    unsigned int i;
+
+    for (i = 0; i < sizeof(DCases) / sizeof(DCases[0]); ++i)
+    {
+        double Value = D(DCases[i].Input);
+
+        errno = 7;
+        ok_eq_int(_dexp(&Value, D(DCases[i].Y), DCases[i].Eoff), DCases[i].Result);
+        ok_eq_hex64(DB(Value), DCases[i].Expected);
+        ok_eq_int(errno, DCases[i].Error);
+    }
+
+    for (i = 0; i < sizeof(FCases) / sizeof(FCases[0]); ++i)
+    {
+        float Value = F(FCases[i].Input);
+
+        errno = 7;
+        ok_eq_int(_fdexp(&Value, F(FCases[i].Y), FCases[i].Eoff), FCases[i].Result);
+        ok_eq_hex(FB(Value), FCases[i].Expected);
+        ok_eq_int(errno, FCases[i].Error);
+    }
+}
