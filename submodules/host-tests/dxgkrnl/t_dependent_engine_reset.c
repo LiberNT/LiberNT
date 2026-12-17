@@ -249,5 +249,20 @@ int main(void)
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the hung engine is reset when its dependent engine preempts");
     HOST_CHECK_MSG(ResetCount == 1 && ResetOrder[0] == HUNG_NODE, "a dependent engine that preempts in time is not reset");
     HOST_CHECK_MSG(States[BUSY_NODE] == VidSchEngineIdle, "the preempted dependent engine is idle");
+
+    Setup();
+    PreemptionCompletes = FALSE;
+    Index = 0;
+    Status = VidSchPreemptEngine(&Adapter, BUSY_NODE, 0, &Index);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS && Index != 0, "the busy dependent engine starts preempting before the reset");
+    HOST_CHECK_MSG(States[BUSY_NODE] == VidSchEnginePreempting, "the busy dependent engine is preempting");
+    Status = VidSchResetEngine(&Adapter, HUNG_NODE, FALSE, NULL);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the hung engine is reset while a dependent engine is already preempting");
+    HOST_CHECK_MSG(PreemptCalls[BUSY_NODE] == 1, "a dependent engine already preempting is not asked again");
+    HOST_CHECK_MSG(PreemptionWaitTime == 500ULL * 10000, "the pending preemption gets the same 500 ms");
+    HOST_CHECK_MSG(ResetCount == 2 && ResetOrder[0] == BUSY_NODE && ResetOrder[1] == HUNG_NODE,
+                   "a dependent engine whose pending preemption does not finish is reset before the hung engine");
+    HOST_CHECK_MSG(States[BUSY_NODE] == VidSchEngineIdle, "the dependent engine is idle after its reset");
+    HOST_CHECK_MSG(Engines[BUSY_NODE].PendingPreemptionFenceId == 0, "the dependent engine owes no preemption after its reset");
     return HOST_CHECK_DONE();
 }
