@@ -13,6 +13,8 @@ _Check_return_ wint_t __cdecl towupper(_In_ wint_t c);
 
 #define TEST_WINDOW ((HWND)(ULONG_PTR)0x10010)
 
+static USER_HANDLE_TABLE HandleTable;
+PUSER_HANDLE_TABLE gHandleTable = &HandleTable;
 static WND Window;
 static THREADINFO Thread;
 static PROCESSINFO Process;
@@ -39,6 +41,7 @@ PWND FASTCALL UserGetWindowObject(HWND hWnd) { return hWnd == TEST_WINDOW ? &Win
 PVOID FASTCALL UserCreateObject(PUSER_HANDLE_TABLE Table, PDESKTOP Desktop, PTHREADINFO Thread, HANDLE *Handle,
                                 HANDLE_TYPE Type, ULONG Size)
 {
+    HOST_CHECK(Table == &HandleTable);
     CreatedObjects++;
     return NULL;
 }
