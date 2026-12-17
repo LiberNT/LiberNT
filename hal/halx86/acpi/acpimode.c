@@ -1,0 +1,53 @@
+/*
+ * PROJECT:     LiberNT HAL
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Moving the firmware from legacy mode to ACPI mode
+ * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
+ */
+
+#ifndef HALP_ACPI_HOST
+#include <hal.h>
+#endif
+
+#define HALP_ACPI_SCI_EN            0x0001
+#define HALP_ACPI_MODE_WAIT_MS      3000
+
+static
+BOOLEAN
+HalpAcpiSciEnabled(
+    _In_ ULONG Pm1aControlPort)
+{
+    return (READ_PORT_USHORT((PUSHORT)(ULONG_PTR)Pm1aControlPort) & HALP_ACPI_SCI_EN) != 0;
+}
+
+BOOLEAN
+NTAPI
+HalpAcpiSwitchToAcpiMode(
+    _In_ ULONG SmiCommandPort,
+    _In_ UCHAR AcpiEnableValue,
+    _In_ UCHAR AcpiDisableValue,
+    _In_ ULONG Pm1aControlPort,
+    _In_ BOOLEAN HardwareReduced)
+{
+    ULONG Waited;
+
+    if (HardwareReduced || SmiCommandPort == 0 || (AcpiEnableValue == 0 && AcpiDisableValue == 0))
+        return TRUE;
+
+    if (Pm1aControlPort == 0)
+        return FALSE;
+
+    if (HalpAcpiSciEnabled(Pm1aControlPort))
+        return TRUE;
+
+    WRITE_PORT_UCHAR((PUCHAR)(ULONG_PTR)SmiCommandPort, AcpiEnableValue);
+
+    for (Waited = 0; Waited < HALP_ACPI_MODE_WAIT_MS; Waited++)
+    {
+        if (HalpAcpiSciEnabled(Pm1aControlPort))
+            return TRUE;
+        KeStallExecutionProcessor(1000);
+    }
+
+    return HalpAcpiSciEnabled(Pm1aControlPort);
+}
