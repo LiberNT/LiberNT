@@ -11,7 +11,6 @@ foreach(MMDEVAPI_TEST early_position limiter oem_format padding software_volume)
     host_c_test(NAME audio.mmdevapi_${MMDEVAPI_TEST} SOURCE t_mmdevapi_${MMDEVAPI_TEST}.c COMPONENT mmdevapi
         DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS m pthread)
 endforeach()
-host_c_test(NAME audio.mmixer_format_support SOURCE t_mmixer_format_support.c COMPONENT mmixer)
 host_c_test(NAME audio.systemsettings_sound_rates SOURCE t_systemsettings_sound_rates.cpp
     DEFINES _WINSOCK2API_ _WINSOCKAPI_)
 add_library(render_engine_threads STATIC render_engine_threads.c)
