@@ -5095,6 +5095,24 @@ VidSchKickEngines(
 
 #define VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS 500
 
+static ULONG
+VidSchpPendingPreemptionFence(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONG NodeOrdinal)
+{
+    PVIDSCH_ENGINE Engine;
+    KIRQL OldIrql;
+    ULONG FenceId = 0;
+
+    ASSERT(NodeOrdinal < Ctx->EngineCount);
+    Engine = &Ctx->Engines[NodeOrdinal];
+    KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+    if (VidSchpReadState(Engine) == VidSchEnginePreempting)
+        FenceId = (ULONG)InterlockedCompareExchange(&Engine->PendingPreemptionFenceId, 0, 0);
+    KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    return FenceId;
+}
+
 static NTSTATUS
 VidSchpResetEngine(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -5143,12 +5161,15 @@ VidSchpPrepareToResetEngine(
     RtlZeroMemory(PreemptionFenceIds, sizeof(PreemptionFenceIds));
     for (Node = 0; Node < RTL_NUMBER_OF(PreemptionFenceIds); ++Node)
     {
-        if ((Nodes & (1ULL << Node)) != 0 &&
-            NT_SUCCESS(VidSchPreemptEngine(Adapter, Node, 0, &PreemptionFenceIds[Node])) &&
-            PreemptionFenceIds[Node] != 0)
+        if ((Nodes & (1ULL << Node)) == 0 ||
+            !NT_SUCCESS(VidSchPreemptEngine(Adapter, Node, 0, &PreemptionFenceIds[Node])))
         {
-            ResetNodes |= 1ULL << Node;
+            continue;
         }
+        if (PreemptionFenceIds[Node] == 0)
+            PreemptionFenceIds[Node] = VidSchpPendingPreemptionFence(Ctx, Node);
+        if (PreemptionFenceIds[Node] != 0)
+            ResetNodes |= 1ULL << Node;
     }
 
     Deadline = KeQueryInterruptTime() + (ULONGLONG)VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS * 10000;
