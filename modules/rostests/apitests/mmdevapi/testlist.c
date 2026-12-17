@@ -9,14 +9,17 @@
 #include <apitest.h>
 
 extern void func_capturestream(void);
+extern void func_clientrules(void);
+extern void func_deviceapi(void);
 extern void func_deviceenum(void);
 extern void func_deviceformat(void);
 extern void func_deviceremoval(void);
 extern void func_devicetopology(void);
 extern void func_endpointvolume(void);
 extern void func_exclusivestream(void);
-extern void func_notifylock(void);
 extern void func_oemformat(void);
+extern void func_libraries(void);
+extern void func_notifications(void);
 extern void func_renderendpoint(void);
 extern void func_renderstream(void);
 extern void func_sandboxaudio(void);
@@ -30,18 +33,22 @@ extern void func_limiter(void);
 extern void func_softwarevolume(void);
 extern void func_streamstart(void);
 extern void func_volumenotify(void);
+extern void func_spatialrules(void);
 
 const struct test winetest_testlist[] =
 {
     { "capturestream", func_capturestream },
+    { "clientrules", func_clientrules },
+    { "deviceapi", func_deviceapi },
     { "deviceenum", func_deviceenum },
     { "deviceformat", func_deviceformat },
     { "deviceremoval", func_deviceremoval },
     { "devicetopology", func_devicetopology },
     { "endpointvolume", func_endpointvolume },
     { "exclusivestream", func_exclusivestream },
-    { "notifylock", func_notifylock },
     { "oemformat", func_oemformat },
+    { "libraries", func_libraries },
+    { "notifications", func_notifications },
     { "renderendpoint", func_renderendpoint },
     { "renderstream", func_renderstream },
     { "sandboxaudio", func_sandboxaudio },
@@ -55,5 +62,6 @@ const struct test winetest_testlist[] =
     { "softwarevolume", func_softwarevolume },
     { "streamstart", func_streamstart },
     { "volumenotify", func_volumenotify },
+    { "spatialrules", func_spatialrules },
     { 0, 0 }
 };

@@ -23,13 +23,16 @@ add_dependencies(mmdevapi_child dxsdk)
 
 add_executable(mmdevapi_apitest
     capturestream.c
+    clientrules.c
+    deviceapi.c
     deviceenum.c
     deviceformat.c
     deviceremoval.c
     devicetopology.c
     endpointvolume.c
     exclusivestream.c
-    notifylock.c
+    libraries.c
+    notifications.c
     renderendpoint.c
     renderstream.c
     sandboxaudio.c
@@ -41,6 +44,7 @@ add_executable(mmdevapi_apitest
     limiter.c
     softwarevolume.c
     streamstart.c
+    spatialrules.c
     testlist.c
     volumenotify.c
     ${SESSION_SOURCE})
