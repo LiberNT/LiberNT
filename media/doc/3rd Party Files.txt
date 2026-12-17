@@ -15,7 +15,6 @@ Modifications: dropped android, doc, fastlane, meson and the bundled libjpeg-tur
 
 Title: rdesktop
 Path: base/applications/mstsc
-Path: modules/rosapps/applications/net/tsclient
 Used Version: 1.8.3
 License: GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later.html)
 URL: https://github.com/rdesktop/rdesktop
@@ -446,14 +445,6 @@ Path: sdk/lib/crt/math/libm_sse2
 Used Version: git commit 6121d02
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/amd/win-libm
-
-Title: Virtual Floppy Drive
-Path: modules/rosapps/applications/cmdutils/vfdcmd
-Path: modules/rosapps/drivers/vfd
-Path: modules/rosapps/lib/vfdlib
-Used Version: 2.1.2008.206
-License: GPL-2.0 (https://spdx.org/licenses/GPL-2.0.html)
-URL: https://vfd.sourceforge.net/
 
 Title: libdxg - WDDM Headers
 Path: sdk/include/psdk/d3dukmdt.h
