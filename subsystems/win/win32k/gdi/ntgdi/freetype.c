@@ -6437,10 +6437,15 @@ ftGdiGetGlyphOutline(
     }
     FontGDI = ObjToGDI(TextObj->Font, FONT);
     ft_face = FontGDI->SharedFace->Face;
+    if (!FT_IS_SCALABLE(ft_face))
+    {
+        TEXTOBJ_UnlockText(TextObj);
+        return GDI_ERROR;
+    }
 
     plf = &TextObj->logfont.elfEnumLogfontEx.elfLogFont;
-    aveWidth = FT_IS_SCALABLE(ft_face) ? abs(plf->lfWidth) : 0;
-    orientation = FT_IS_SCALABLE(ft_face) ? IntGetFontOrientation(plf) : 0;
+    aveWidth = abs(plf->lfWidth);
+    orientation = IntGetFontOrientation(plf);
     bEmuBold = EMUBOLD_NEEDED(FontGDI->OriginalWeight, plf->lfWeight);
 
     ASSERT_FREETYPE_LOCK_NOT_HELD();
@@ -6476,7 +6481,7 @@ ftGdiGetGlyphOutline(
     TEXTOBJ_UnlockText(TextObj);
 
     glyph_index = get_glyph_index_flagged(ft_face, wch, (iFormat & GGO_GLYPH_INDEX));
-    if (FontGDI->IsVertical && !(iFormat & GGO_GLYPH_INDEX) && glyph_index && FT_IS_SCALABLE(ft_face))
+    if (FontGDI->IsVertical && !(iFormat & GGO_GLYPH_INDEX) && glyph_index)
     {
         FT_UInt HoriIndex = glyph_index;
 
