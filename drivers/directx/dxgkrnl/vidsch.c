@@ -675,7 +675,7 @@ VidSchDumpEngineDiagnostics(
 /* Drains retirement records and finalizes each packet exactly once.  Returns
  * how many packets reached a terminal state. */
 static ULONG
-VidSchpDrainRetirements(_In_ PDXGKRNL_ADAPTER Adapter)
+VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
 {
     PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched = VidSchpScheduler(Adapter);
     DXGMMS2_SCHEDULER_RETIREMENT_V1 Records[DXGMMS2_SCHEDULER_MAX_RETIREMENTS];
@@ -759,6 +759,59 @@ VidSchpDrainRetirements(_In_ PDXGKRNL_ADAPTER Adapter)
         if (Count < RTL_NUMBER_OF(Records))
             return Total;
     }
+}
+
+static VOID
+VidSchpForgetResetSuffix(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG NodeOrdinal)
+{
+    if (NodeOrdinal < DXGK_MAX_TRACKED_NODES)
+        InterlockedExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[NodeOrdinal], 0);
+}
+
+static VOID
+VidSchpRetireResetSuffixes(_In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched = VidSchpScheduler(Adapter);
+    PVIDSCH_CONTEXT Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
+    ULONG Node;
+
+    if (Sched == NULL || Ctx == NULL || !Ctx->Initialized)
+        return;
+    for (Node = 0; Node < Ctx->EngineCount && Node < DXGK_MAX_TRACKED_NODES; ++Node)
+    {
+        DXGMMS2_SCHEDULER_ENGINE_STATUS_V1 EngineStatus;
+        ULONG SuffixFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[Node], 0, 0);
+        ULONG TerminalFence;
+
+        if (SuffixFence == 0)
+            continue;
+        TerminalFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastTerminalFenceId[Node], 0, 0);
+        if (TerminalFence != 0 && VidSchpFenceReached(TerminalFence, SuffixFence))
+        {
+            (VOID)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[Node], 0, (LONG)SuffixFence);
+            continue;
+        }
+        RtlZeroMemory(&EngineStatus, sizeof(EngineStatus));
+        EngineStatus.Size = DXGMMS2_SCHEDULER_ENGINE_STATUS_V1_SIZE;
+        EngineStatus.Version = DXGMMS2_SCHEDULER_VERSION_1;
+        if (!NT_SUCCESS(Sched->QueryEngineStatus(Sched->SchedulerHandle, Ctx->Engines[Node].SchedulerOrdinal, &EngineStatus)) ||
+            EngineStatus.PendingPacketCount != 0 ||
+            EngineStatus.State != Dxgmms2EngineIdle)
+        {
+            continue;
+        }
+        if ((ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[Node], 0, (LONG)SuffixFence) == SuffixFence)
+            DxgkNotifySubmissionFenceTermination(Adapter, Node, SuffixFence);
+    }
+}
+
+static ULONG
+VidSchpDrainRetirements(_In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ULONG Total = VidSchpDrainRetirementRecords(Adapter);
+
+    VidSchpRetireResetSuffixes(Adapter);
+    return Total;
 }
 
 static VIDSCH_ENGINE_STATE
@@ -2046,6 +2099,13 @@ VidSchpConsumePageFaultInterrupt(
 
     KeMemoryBarrier();
     NotifyData = Engine->PageFaultInterruptData;
+    if ((NotifyData.DmaPageFaulted.PageFaultFlags &
+         (DXGK_PAGE_FAULT_ENGINE_RESET_REQUIRED |
+          DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED |
+          DXGK_PAGE_FAULT_FATAL_HARDWARE_ERROR)) != 0)
+    {
+        VidSchpForgetResetSuffix(Engine->Adapter, Engine->SchedulerOrdinal);
+    }
     Sched = VidSchpScheduler(Engine->Adapter);
     CompletedFence = (ULONG)InterlockedCompareExchange(
         (volatile LONG *)&Engine->Adapter->
@@ -2347,6 +2407,7 @@ VidSchpProcessCompletion(
          * local reset marker and is consumed only after the provider grants a
          * new claim below.
          */
+        VidSchpForgetResetSuffix(Engine->Adapter, Engine->SchedulerOrdinal);
         do
         {
             ResetCount = 0;
@@ -5384,6 +5445,13 @@ VidSchpResetEngine(
          * again. Keep successful completion and monitored fences unchanged. */
         DxgkNotifySubmissionFenceTermination(
             Adapter, EngineOrdinal, ResetArgs.LastAbortedFenceId);
+        if (EngineOrdinal < DXGK_MAX_TRACKED_NODES)
+        {
+            ULONG SuffixFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastSubmittedFenceId[EngineOrdinal], 0, 0);
+
+            if (SuffixFence != 0 && (LONG)(SuffixFence - ResetArgs.LastAbortedFenceId) > 0)
+                InterlockedExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[EngineOrdinal], (LONG)SuffixFence);
+        }
         Status = Sched->NotifyCompletion(
                             Sched->SchedulerHandle,
                             EngineOrdinal,
@@ -5438,6 +5506,7 @@ VidSchpResetEngine(
 
         DxgkEndKmdExclusive(Adapter, TRUE);
         KmdExclusive = FALSE;
+        VidSchpRetireResetSuffixes(Adapter);
         (VOID)VidSchpKickEngine(Engine, NULL);
         goto Exit;
     }
