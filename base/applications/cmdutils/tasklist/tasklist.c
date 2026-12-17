@@ -67,7 +67,28 @@ VOID PrintSpace(UINT Length)
 // MaxWidth is the width for printing.
 VOID PrintString(LPCWSTR String, UINT MaxWidth, BOOL bAlignLeft)
 {
-    ConPrintf(StdOut, bAlignLeft ? L"%-*.*ls" : L"%*.*ls", MaxWidth, MaxWidth, String);
+    UINT CodePage = GetConsoleOutputCP();
+    CPINFO CpInfo;
+    BOOL DoubleByte = GetCPInfo(CodePage, &CpInfo) && CpInfo.MaxCharSize == 2;
+    UINT Width = 0, Length = 0;
+
+    while (String[Length])
+    {
+        UINT CharWidth = 1;
+
+        if (DoubleByte && WideCharToMultiByte(CodePage, 0, &String[Length], 1, NULL, 0, NULL, NULL) == 2)
+            CharWidth = 2;
+        if (Width + CharWidth > MaxWidth)
+            break;
+        Width += CharWidth;
+        Length++;
+    }
+
+    if (!bAlignLeft)
+        PrintSpace(MaxWidth - Width);
+    ConPrintf(StdOut, L"%.*ls", (INT)Length, String);
+    if (bAlignLeft)
+        PrintSpace(MaxWidth - Width);
 }
 
 // Print a string from resource

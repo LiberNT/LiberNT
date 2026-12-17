@@ -11,6 +11,7 @@ list(APPEND SOURCE
     package.c
     setupfont.c
     stagedir.c
+    tasklist.c
     timezone.c
     testlist.c
     ${REACTOS_SOURCE_DIR}/base/setup/libernt/updstage.c
