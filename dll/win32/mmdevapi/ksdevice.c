@@ -671,24 +671,7 @@ WCHAR *ks_connector_filter(EDataFlow flow, DWORD index, ULONG *pin)
     return path;
 }
 
-static BOOL get_interface_name(HDEVINFO set, SP_DEVICE_INTERFACE_DATA *iface, WCHAR *name, UINT length)
-{
-    DWORD size = (length - 1) * sizeof(WCHAR), type;
-    LSTATUS status;
-    HKEY key;
-
-    key = SetupDiOpenDeviceInterfaceRegKey(set, iface, 0, KEY_READ);
-    if (key == INVALID_HANDLE_VALUE)
-        return FALSE;
-    status = RegQueryValueExW(key, L"FriendlyName", NULL, &type, (BYTE *)name, &size);
-    RegCloseKey(key);
-    if (status || type != REG_SZ)
-        return FALSE;
-    name[size / sizeof(WCHAR)] = 0;
-    return name[0] != 0;
-}
-
-/* The name that the setup file gives the interface, or else the name of the device */
+/* The name of the device that the endpoint belongs to */
 BOOL ks_endpoint_name(EDataFlow flow, DWORD index, WCHAR *name, UINT length)
 {
     SP_DEVICE_INTERFACE_DATA iface;
@@ -710,8 +693,7 @@ BOOL ks_endpoint_name(EDataFlow flow, DWORD index, WCHAR *name, UINT length)
     device.cbSize = sizeof(device);
     if (SetupDiOpenDeviceInterfaceW(set, path, 0, &iface))
     {
-        found = get_interface_name(set, &iface, name, length);
-        if (!found && (SetupDiGetDeviceInterfaceDetailW(set, &iface, NULL, 0, NULL, &device) || GetLastError() == ERROR_INSUFFICIENT_BUFFER))
+        if (SetupDiGetDeviceInterfaceDetailW(set, &iface, NULL, 0, NULL, &device) || GetLastError() == ERROR_INSUFFICIENT_BUFFER)
             found = SetupDiGetDeviceRegistryPropertyW(set, &device, SPDRP_FRIENDLYNAME, NULL, (BYTE *)name, length * sizeof(WCHAR), NULL) ||
                     SetupDiGetDeviceRegistryPropertyW(set, &device, SPDRP_DEVICEDESC, NULL, (BYTE *)name, length * sizeof(WCHAR), NULL);
     }

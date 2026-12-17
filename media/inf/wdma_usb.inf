@@ -42,6 +42,7 @@ AddProperty = USBAudio.AddProperty
 ExcludeID = USB\Class_01&SubClass_00&Prot_20
 ExcludeID = USB\Class_01&SubClass_01&Prot_20
 ExcludeID = USB\Class_01&SubClass_02&Prot_20
+ExcludeID = USB\Class_01&SubClass_03&Prot_20
 
 [USBAudio.CopyFiles]
 usbaudio.sys

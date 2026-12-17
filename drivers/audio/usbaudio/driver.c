@@ -77,7 +77,10 @@ DeviceStart(
 
     /* The installation file describes the device interfaces with this reference string */
     if (NT_SUCCESS(Status))
+    {
+        UaNameInterfaces(Device->Usb, KsDevice->PhysicalDeviceObject, ReferenceString, Device->Topology->Filter.Categories, Device->Topology->Filter.CategoriesCount);
         Status = KsCreateFilterFactory(KsDevice->FunctionalDeviceObject, &Device->Topology->Filter, ReferenceString, NULL, KSCREATE_ITEM_FREEONSTOP, NULL, NULL, &Factory);
+    }
     if (!NT_SUCCESS(Status))
         CloseUsb(Device);
     return Status;

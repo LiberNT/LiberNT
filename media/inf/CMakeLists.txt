@@ -32,6 +32,7 @@ list(APPEND INF_FILES
     shortcuts.inf
     umpass.inf
     unknown.inf
+    usbaudio2.inf
     usb.inf
     wdma_usb.inf
     usbport.inf

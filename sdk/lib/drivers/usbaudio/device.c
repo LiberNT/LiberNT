@@ -463,6 +463,33 @@ UaSetControl(
                      (USHORT)((Entity << 8) | Device->Function->ControlInterface), Data, (USHORT)Size, NULL);
 }
 
+BOOLEAN
+UaHasConnector(
+    _In_ const UA_ENTITY *Terminal)
+{
+    ASSERT(Terminal->Type == UaInputTerminal || Terminal->Type == UaOutputTerminal);
+    return (Terminal->Controls[0] & (1UL << (UA_TERMINAL_CONNECTOR - 1))) != 0;
+}
+
+/* The answer names the channels of the plug: their number, four bytes of places and one for a text */
+BOOLEAN
+UaIsConnected(
+    _In_ PUA_DEVICE Device,
+    _In_ const UA_ENTITY *Terminal)
+{
+    UCHAR Data[6] = { 0 };
+    ULONG Returned;
+
+    if (!UaHasConnector(Terminal))
+        return TRUE;
+    if (!NT_SUCCESS(UaRequest(Device, UA_RECIPIENT_INTERFACE | UA_INPUT, CLASS2_CUR, UA_TERMINAL_CONNECTOR << 8,
+                              (USHORT)((Terminal->Id << 8) | Device->Function->ControlInterface), Data, sizeof(Data), &Returned)) || Returned == 0)
+    {
+        return TRUE;
+    }
+    return Data[0] != 0;
+}
+
 /* Class 2: a list of ranges, each with a lower end, an upper end and a step; entries that do not fit are left out */
 static
 NTSTATUS

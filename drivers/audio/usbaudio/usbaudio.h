@@ -19,54 +19,16 @@
 #undef UA_TAG
 #define UA_TAG 'sAsU'
 
-/* What a node of the filter stands for */
-typedef enum _NODE_KIND
-{
-    NodeConverter,
-    NodeSum,
-    NodeSelector,
-    NodeTone,
-    NodeLoudness,
-    NodeAutomaticGain,
-    NodeVolume,
-    NodeMute
-} NODE_KIND;
+/* Length of one transfer with sound, and the number of transfers that the host controller has at a time */
+#define TRANSFER_MILLISECONDS 5
+#define TRANSFERS 4
 
-typedef struct _NODE
-{
-    NODE_KIND Kind;
-    PUA_ENTITY Entity;
-    /* The range of the volume, which the device is asked for once */
-    volatile LONG RangeKnown;
-    UA_RANGE Range;
-} NODE, *PNODE;
-
-typedef enum _PIN_KIND
-{
-    PinSound,
-    PinMidi,
-    PinBridge
-} PIN_KIND;
-
-typedef struct _PIN
-{
-    PIN_KIND Kind;
-    /* Sound pins and bridges: their terminal; MIDI pins: the cable */
-    PUA_ENTITY Terminal;
-    const UA_CABLE *Cable;
-} PIN, *PPIN;
-
-/* Pins and nodes of the filter with the descriptors for ks.sys, all in one block */
+/* The filter that ks.sys shows; its pins and nodes have the numbers of those in Shape */
 typedef struct _TOPOLOGY
 {
-    ULONG PinCount;
-    ULONG NodeCount;
-    ULONG ConnectionCount;
-    PPIN Pins;
-    PNODE Nodes;
-    PKSPIN_DESCRIPTOR_EX PinDescriptors;
-    PKSNODE_DESCRIPTOR NodeDescriptors;
-    PKSTOPOLOGY_CONNECTION Connections;
+    PUA_TOPOLOGY Shape;
+    PKSPIN_DESCRIPTOR_EX Pins;
+    PKSNODE_DESCRIPTOR Nodes;
     GUID Categories[3];
     KSFILTER_DESCRIPTOR Filter;
 } TOPOLOGY, *PTOPOLOGY;

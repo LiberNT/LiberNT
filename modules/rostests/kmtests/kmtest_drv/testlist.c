@@ -22,6 +22,7 @@ KMT_TESTFUNC Test_DxgkStopScreen;
 KMT_TESTFUNC Test_UsbAudioFunction;
 KMT_TESTFUNC Test_UsbAudioMidi;
 KMT_TESTFUNC Test_UsbAudioPace;
+KMT_TESTFUNC Test_UsbAudioTopology;
 KMT_TESTFUNC Test_WdSessionManager;
 KMT_TESTFUNC Test_DxgkPresentMoves;
 KMT_TESTFUNC Test_DxgkPresentUserSource;
@@ -680,6 +681,7 @@ const KMT_TEST TestList[] =
     { "UsbAudioFunction",                   Test_UsbAudioFunction },
     { "UsbAudioMidi",                       Test_UsbAudioMidi },
     { "UsbAudioPace",                       Test_UsbAudioPace },
+    { "UsbAudioTopology",                   Test_UsbAudioTopology },
     { "WdSessionManager",                   Test_WdSessionManager },
     { "DxgkPresentMoves",                  Test_DxgkPresentMoves },
     { "DxgkPresentUserSource",             Test_DxgkPresentUserSource },
