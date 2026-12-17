@@ -3,6 +3,7 @@
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     True-alpha caption buttons for DWM window chrome
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * COPYRIGHT:   Copyright 2026 Earzu Chan
  */
 
 #include <windef.h>
@@ -15,6 +16,7 @@
 
 #define DWM_FRAME_BUTTON_CACHE 24
 #define DWM_FRAME_BUTTON_MAX   256
+#define DWM_FRAME_BTN_CLASSIC  0x80000000u
 
 typedef BOOL (WINAPI *PFN_DRAW_CAPTION_BUTTON)(HDC, const RECT *, UINT, ULONG, BOOL, BOOL);
 typedef ULONG (WINAPI *PFN_CAPTION_BUTTON_GENERATION)(VOID);
@@ -166,11 +168,148 @@ DwmFrameDrawFallbackButton(HDC Dc, const RECT *Rect, ULONG Button, ULONG State,
 }
 
 static void
+DwmFrameFillSolidRect(HDC Dc, LONG Left, LONG Top, LONG Right, LONG Bottom, COLORREF Color)
+{
+    if (Right <= Left || Bottom <= Top)
+        return;
+    SetBkColor(Dc, Color);
+    {
+        RECT Rc = {Left, Top, Right, Bottom};
+        ExtTextOutW(Dc, 0, 0, ETO_OPAQUE, &Rc, NULL, 0, NULL);
+    }
+}
+
+static void
+DwmFrameDrawClassicGlyph(HDC Dc, const RECT *Rect, ULONG Button, ULONG State,
+                         LONG Offset, COLORREF Color)
+{
+    LONG W = Rect->right - Rect->left;
+    LONG H = Rect->bottom - Rect->top;
+    LONG Inner = min(W, H) - 4;
+    LONG Unit = max(1L, Inner / 11);
+    LONG Thick = max(1L, (Inner + 5) / 11);
+    LONG Cx = (Rect->left + Rect->right) / 2 + Offset;
+    LONG Cy = (Rect->top + Rect->bottom) / 2 + Offset;
+    LONG Half = max(3L, (Inner * 3) / 10);
+
+    if (Button == DWM_CAPTION_BUTTON_MINIMIZE)
+    {
+        LONG BarW = max(4L, Half * 2);
+        LONG BarH = max(2L, Thick * 2);
+        LONG Top = Rect->bottom - 3 - BarH - max(0L, Unit - 1) + Offset;
+        DwmFrameFillSolidRect(Dc, Cx - BarW / 2, Top, Cx - BarW / 2 + BarW, Top + BarH, Color);
+    }
+    else if (Button == DWM_CAPTION_BUTTON_MAXIMIZE)
+    {
+        if (State & DWM_CAPTION_STATE_RESTORE)
+        {
+            LONG BoxW = max(5L, (Half * 3) / 2);
+            LONG BoxH = max(5L, (Half * 3) / 2);
+            LONG TopBar = max(2L, Thick * 2);
+            LONG Shift = max(2L, BoxW / 3);
+            LONG BackL = Cx - BoxW / 2 + Shift / 2;
+            LONG BackT = Cy - BoxH / 2 - Shift / 2;
+            LONG FrontL = BackL - Shift;
+            LONG FrontT = BackT + Shift;
+
+            /* Back box (top + right edges visible) */
+            DwmFrameFillSolidRect(Dc, BackL, BackT, BackL + BoxW, BackT + TopBar, Color);
+            DwmFrameFillSolidRect(Dc, BackL + BoxW - Thick, BackT, BackL + BoxW, BackT + BoxH, Color);
+            DwmFrameFillSolidRect(Dc, BackL, BackT, BackL + Thick, FrontT, Color);
+            DwmFrameFillSolidRect(Dc, FrontL + BoxW, BackT + BoxH - Thick, BackL + BoxW, BackT + BoxH, Color);
+
+            /* Front box */
+            DwmFrameFillSolidRect(Dc, FrontL, FrontT, FrontL + BoxW, FrontT + TopBar, Color);
+            DwmFrameFillSolidRect(Dc, FrontL, FrontT + BoxH - Thick, FrontL + BoxW, FrontT + BoxH, Color);
+            DwmFrameFillSolidRect(Dc, FrontL, FrontT, FrontL + Thick, FrontT + BoxH, Color);
+            DwmFrameFillSolidRect(Dc, FrontL + BoxW - Thick, FrontT, FrontL + BoxW, FrontT + BoxH, Color);
+        }
+        else
+        {
+            LONG BoxW = max(6L, Half * 2);
+            LONG BoxH = max(6L, Half * 2);
+            LONG TopBar = max(2L, Thick * 2);
+            LONG L = Cx - BoxW / 2;
+            LONG T = Cy - BoxH / 2;
+
+            DwmFrameFillSolidRect(Dc, L, T, L + BoxW, T + TopBar, Color);
+            DwmFrameFillSolidRect(Dc, L, T + BoxH - Thick, L + BoxW, T + BoxH, Color);
+            DwmFrameFillSolidRect(Dc, L, T, L + Thick, T + BoxH, Color);
+            DwmFrameFillSolidRect(Dc, L + BoxW - Thick, T, L + BoxW, T + BoxH, Color);
+        }
+    }
+    else if (Button == DWM_CAPTION_BUTTON_CLOSE)
+    {
+        LONG Span = max(3L, Half);
+        LONG Stroke = max(2L, Thick + (Inner >= 18 ? 1 : 0));
+        LONG i;
+
+        for (i = -Span; i <= Span; ++i)
+        {
+            LONG X1 = Cx + i - Stroke / 2;
+            LONG X2 = Cx - i - Stroke / 2;
+            LONG Y = Cy + i;
+            DwmFrameFillSolidRect(Dc, X1, Y, X1 + Stroke, Y + 1, Color);
+            DwmFrameFillSolidRect(Dc, X2, Y, X2 + Stroke, Y + 1, Color);
+        }
+    }
+}
+
+static void
+DwmFrameDrawClassicButton(HDC Dc, const RECT *Rect, ULONG Button, ULONG State)
+{
+    BOOL Disabled = (State & DWM_CAPTION_STATE_DISABLED(Button)) != 0;
+    BOOL Pressed = !Disabled && (State & DWM_CAPTION_STATE_PRESSED(Button)) != 0;
+    LONG L = Rect->left, T = Rect->top, R = Rect->right, B = Rect->bottom;
+    COLORREF Face = GetSysColor(COLOR_3DFACE);
+    COLORREF Hi = GetSysColor(COLOR_3DHILIGHT);
+    COLORREF Light = GetSysColor(COLOR_3DLIGHT);
+    COLORREF Shadow = GetSysColor(COLOR_3DSHADOW);
+    COLORREF DkShadow = GetSysColor(COLOR_3DDKSHADOW);
+
+    DwmFrameFillSolidRect(Dc, L, T, R, B, Face);
+    if (R - L >= 4 && B - T >= 4)
+    {
+        COLORREF OuterTL = Pressed ? DkShadow : Hi;
+        COLORREF OuterBR = Pressed ? Hi : DkShadow;
+        COLORREF InnerTL = Pressed ? Shadow : Light;
+        COLORREF InnerBR = Pressed ? Light : Shadow;
+
+        /* Outer 1px bevel */
+        DwmFrameFillSolidRect(Dc, L, T, R - 1, T + 1, OuterTL);
+        DwmFrameFillSolidRect(Dc, L, T, L + 1, B - 1, OuterTL);
+        DwmFrameFillSolidRect(Dc, L, B - 1, R, B, OuterBR);
+        DwmFrameFillSolidRect(Dc, R - 1, T, R, B, OuterBR);
+
+        /* Inner 1px bevel */
+        DwmFrameFillSolidRect(Dc, L + 1, T + 1, R - 2, T + 2, InnerTL);
+        DwmFrameFillSolidRect(Dc, L + 1, T + 1, L + 2, B - 2, InnerTL);
+        DwmFrameFillSolidRect(Dc, L + 1, B - 2, R - 1, B - 1, InnerBR);
+        DwmFrameFillSolidRect(Dc, R - 2, T + 1, R - 1, B - 1, InnerBR);
+    }
+
+    if (Disabled)
+    {
+        DwmFrameDrawClassicGlyph(Dc, Rect, Button, State, 1, Hi);
+        DwmFrameDrawClassicGlyph(Dc, Rect, Button, State, 0, Shadow);
+    }
+    else
+    {
+        DwmFrameDrawClassicGlyph(Dc, Rect, Button, State, Pressed ? 1 : 0, GetSysColor(COLOR_BTNTEXT));
+    }
+}
+
+static void
 DwmFramePaintButtonPass(HDC Dc, const RECT *Rect, const DWM_FRAME_BUTTON *Entry)
 {
     BOOL Active = (Entry->Flags & DWM_WINDOW_ACTIVE) != 0;
     BOOL Dark = (Entry->Flags & DWM_WINDOW_DARK) != 0;
 
+    if (Entry->Flags & DWM_FRAME_BTN_CLASSIC)
+    {
+        DwmFrameDrawClassicButton(Dc, Rect, Entry->Button, Entry->State);
+        return;
+    }
     if (g_drawCaptionButton != NULL &&
         g_drawCaptionButton(Dc, Rect, Entry->Button, Entry->State, Active, Dark))
     {
@@ -289,7 +428,8 @@ DwmFrameButtonImage(const DWM_WIN *Window, ULONG Button)
     if (Width > DWM_FRAME_BUTTON_MAX || Height > DWM_FRAME_BUTTON_MAX)
         return NULL;
     State = DwmFrameButtonState(Window, Button);
-    Flags = Window->LayerFlags & (DWM_WINDOW_ACTIVE | DWM_WINDOW_DARK);
+    Flags = (Window->LayerFlags & (DWM_WINDOW_ACTIVE | DWM_WINDOW_DARK)) |
+            ((Window->ChromeFlags & DWM_CHROME_CLASSIC) ? DWM_FRAME_BTN_CLASSIC : 0u);
     Generation = DwmFrameButtonGeneration();
 
     for (Index = 0; Index < DWM_FRAME_BUTTON_CACHE; ++Index)
@@ -363,6 +503,7 @@ DwmFrameButtonSignature(const DWM_WIN *Window)
     }
     Hash = (Hash ^ Window->CaptionState) * 16777619u;
     Hash = (Hash ^ (Window->LayerFlags & (DWM_WINDOW_ACTIVE | DWM_WINDOW_DARK))) * 16777619u;
+    Hash = (Hash ^ (Window->ChromeFlags & DWM_CHROME_CLASSIC)) * 16777619u;
     return (Hash ^ DwmFrameButtonGeneration()) * 16777619u;
 }
 

@@ -1,5 +1,6 @@
 /*
  * COPYRIGHT:        See COPYING in the top level directory
+ * COPYRIGHT:        Copyright 2026 Earzu Chan
  * PROJECT:          ReactOS Win32k subsystem
  * PURPOSE:          Miscellaneous User functions
  * FILE:             win32ss/user/ntuser/nonclient.c
@@ -8,6 +9,7 @@
 
 #include <win32k.h>
 #include <windowsx.h>
+#include "multiwork.h"
 
 DBG_DEFAULT_CHANNEL(UserDefwnd);
 
@@ -39,9 +41,9 @@ DBG_DEFAULT_CHANNEL(UserDefwnd);
 
 /* SM_CXSIZE follows the Windows 11 rule and is wider than the square button the classic frame draws */
 static LONG
-NC_CaptionButtonWidth(VOID)
+NC_CaptionButtonWidth(PWND Wnd)
 {
-    return UserGetSystemMetrics(SM_CYSIZE);
+    return Wnd ? UserGetWindowSystemMetrics(Wnd, SM_CYSIZE) : UserGetSystemMetrics(SM_CYSIZE);
 }
 
 VOID FASTCALL
@@ -64,7 +66,7 @@ UserDrawMovingFrame(HDC hdc,
                     BOOL thickframe)
 {
    if (thickframe) UserDrawWindowFrame(hdc, rect, UserGetSystemMetrics(SM_CXFRAME), UserGetSystemMetrics(SM_CYFRAME));
-   else UserDrawWindowFrame(hdc, rect, 1, 1);
+   else UserDrawWindowFrame(hdc, rect, UserGetSystemMetrics(SM_CXBORDER), UserGetSystemMetrics(SM_CYBORDER));
 }
 
 /***********************************************************************
@@ -154,6 +156,28 @@ NC_GetSysPopupPos(PWND Wnd, RECT *Rect)
     }
 }
 
+VOID FASTCALL
+NC_GetSysMenuButtonRect(PWND Wnd, RECT *Rect)
+{
+    LONG Size = UserGetWindowSystemMetrics(Wnd, SM_CYCAPTION) - 1;
+    SIZE Borders;
+
+    if ((Wnd->ExStyle & WS_EX_TOOLWINDOW) || !NC_IconForWindow(Wnd))
+    {
+        RECTL_vSetEmptyRect(Rect);
+        return;
+    }
+
+    UserGetWindowBorders(Wnd, Wnd->style & ~WS_MINIMIZE, Wnd->ExStyle, &Borders, FALSE);
+    *Rect = Wnd->rcWindow;
+    RECTL_vInflateRect(Rect, -Borders.cx, -Borders.cy);
+    if (Wnd->ExStyle & WS_EX_LAYOUTRTL)
+        Rect->left = Rect->right - Size;
+    else
+        Rect->right = Rect->left + Size;
+    Rect->bottom = Rect->top + Size;
+}
+
 LONG FASTCALL
 DefWndStartSizeMove(PWND Wnd, WPARAM wParam, POINT *capturePoint)
 {
@@ -174,13 +198,13 @@ DefWndStartSizeMove(PWND Wnd, WPARAM wParam, POINT *capturePoint)
         * of border into account, but it shouldn't make more than a few pixels
         * of difference so let's not bother with that */
        if (Style & WS_SYSMENU)
-          rect.left += NC_CaptionButtonWidth() + 1;
+          rect.left += NC_CaptionButtonWidth(Wnd) + 1;
        if (Style & WS_MINIMIZEBOX)
-	  rect.right -= NC_CaptionButtonWidth() + 1;
+	  rect.right -= NC_CaptionButtonWidth(Wnd) + 1;
        if (Style & WS_MAXIMIZEBOX)
-          rect.right -= NC_CaptionButtonWidth() + 1;
+          rect.right -= NC_CaptionButtonWidth(Wnd) + 1;
        pt.x = (rect.right + rect.left) / 2;
-       pt.y = rect.top + UserGetSystemMetrics(SM_CYSIZE)/2;
+       pt.y = rect.top + UserGetWindowSystemMetrics(Wnd, SM_CYSIZE) / 2;
        hittest = HTCAPTION;
        *capturePoint = pt;
    }
@@ -261,6 +285,25 @@ IntClampToLong(LONGLONG Value)
     if (Value < (LONG)MINLONG)
         return (LONG)MINLONG;
     return (LONG)Value;
+}
+
+/* A window maximized or snapped on another monitor than its saved place takes that place along */
+static VOID
+IntCarrySavedPlace(PWND Wnd)
+{
+    PMONITOR From = UserMonitorFromRect(&Wnd->InternalPos.NormalRect, MONITOR_DEFAULTTONEAREST);
+    PMONITOR To = UserMonitorFromRect(&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+    SIZE Borders;
+
+    ASSERT(!(Wnd->style & WS_MINIMIZE));
+    if ((Wnd->style & WS_CHILD) || From == NULL || To == NULL || From == To)
+        return;
+    ASSERT(!RECTL_bIsEmptyRect(&From->rcMonitor));
+    ASSERT(!RECTL_bIsEmptyRect(&To->rcWork));
+    UserGetWindowBorders(Wnd, Wnd->style, Wnd->ExStyle, &Borders, FALSE);
+    Borders.cx = max(0, Borders.cx - UserGetSystemMetrics(SM_CXBORDER));
+    Borders.cy = max(0, Borders.cy - UserGetSystemMetrics(SM_CYBORDER));
+    MultiWorkCarryPlace(&From->rcMonitor, &To->rcMonitor, &To->rcWork, &Borders, &Wnd->InternalPos.NormalRect);
 }
 
 //
@@ -360,13 +403,16 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    }
    else
    {
-      if (!(ExStyle & WS_EX_TOPMOST))
+      RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
+      UINT cMonitors = UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS);
+
+      if (cMonitors == 0)
       {
-        UserSystemParametersInfo(SPI_GETWORKAREA, 0, &mouseRect, 0);
+        RECTL_vSetRect(&mouseRect, 0, 0, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN));
       }
       else
       {
-        RECTL_vSetRect(&mouseRect, 0, 0, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN));
+        MultiWorkBounds((ExStyle & WS_EX_TOPMOST) ? Monitors : Work, cMonitors, &mouseRect);
       }
       unmodRect = sizingRect;
    }
@@ -472,7 +518,10 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                     co_IntSnapWindow(pwnd, snapTo);
                     ImeUiUpdatePending = TRUE;
                     if (!wasSnap)
+                    {
                         pwnd->InternalPos.NormalRect = origRect;
+                        IntCarrySavedPlace(pwnd);
+                    }
                 }
                 snap = snapTo;
             }
@@ -752,6 +801,7 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    /* window moved or resized */
    if (moved)
    {
+      UserForgetDepartedWindow(UserHMGetHandle(pwnd));
       BOOL forceSizing = !iconic && hittest == HTCAPTION && (!!orgSnap != !!snap);
       UINT swp = (!forceSizing && hittest == HTCAPTION) ? SWP_NOSIZE : 0;
 
@@ -853,14 +903,17 @@ UserDrawSysMenuButton(PWND pWnd, HDC hDC, LPRECT Rect, BOOL Down)
 
    if ((WindowIcon = NC_IconForWindow(pWnd)))
    {
+      LONG BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(pWnd, SM_CXBORDER)) : 1;
+      LONG BorderY = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(pWnd, SM_CYBORDER)) : 1;
+
       UserReferenceObject(WindowIcon);
 
       Ret = UserDrawIconEx(hDC,
-                           Rect->left + 2,
-                           Rect->top + 2,
+                           Rect->left + 2 * BorderX,
+                           Rect->top + 2 * BorderY,
                            WindowIcon,
-                           UserGetSystemMetrics(SM_CXSMICON),
-                           UserGetSystemMetrics(SM_CYSMICON),
+                           UserGetWindowSystemMetrics(pWnd, SM_CXSMICON),
+                           UserGetWindowSystemMetrics(pWnd, SM_CYSMICON),
                            0, NULL, DI_NORMAL);
 
       UserDereferenceObject(WindowIcon);
@@ -890,13 +943,35 @@ VOID
 UserDrawCaptionButton(PWND pWnd, LPRECT Rect, DWORD Style, DWORD ExStyle, HDC hDC, BOOL bDown, ULONG Type)
 {
    RECT TempRect;
+   LONG Margin, BtnSize;
 
    if (!(Style & WS_SYSMENU))
    {
       return;
    }
 
-   TempRect = *Rect;
+   ASSERT(Rect != NULL);
+
+   if (IS_CLASSIC_MODE())
+   {
+      LONG CapH = max(1L, Rect->bottom - Rect->top);
+      Margin = max(1L, (CapH + 4) / 9);
+      BtnSize = max(4L, CapH - 2 * Margin);
+      TempRect.top = Rect->top + Margin;
+      TempRect.bottom = TempRect.top + BtnSize;
+      TempRect.right = Rect->right - Margin;
+   }
+   else
+   {
+      LONG BtnWidth = NC_CaptionButtonWidth(pWnd);
+      LONG CySize = (ExStyle & WS_EX_TOOLWINDOW) ? UserGetWindowSystemMetrics(pWnd, SM_CYSMSIZE)
+                                                 : UserGetWindowSystemMetrics(pWnd, SM_CYSIZE);
+      Margin = 2;
+      BtnSize = max(4L, ((ExStyle & WS_EX_TOOLWINDOW) ? UserGetWindowSystemMetrics(pWnd, SM_CXSMSIZE) : BtnWidth) - 2);
+      TempRect.top = Rect->top + Margin;
+      TempRect.bottom = Rect->top + CySize - Margin;
+      TempRect.right = Rect->right - Margin;
+   }
 
    switch (Type)
    {
@@ -905,16 +980,10 @@ UserDrawCaptionButton(PWND pWnd, LPRECT Rect, DWORD Style, DWORD ExStyle, HDC hD
          if (ExStyle & WS_EX_TOOLWINDOW)
             return; /* ToolWindows don't have min/max buttons */
 
-         if (Style & WS_SYSMENU)
-             TempRect.right -= NC_CaptionButtonWidth() + 1;
-
+         TempRect.right -= BtnSize + Margin;
          if (Style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX))
-             TempRect.right -= NC_CaptionButtonWidth() - 2;
-
-         TempRect.left = TempRect.right - NC_CaptionButtonWidth() + 1;
-         TempRect.bottom = TempRect.top + UserGetSystemMetrics(SM_CYSIZE) - 2;
-         TempRect.top += 2;
-         TempRect.right -= 1;
+             TempRect.right -= BtnSize;
+         TempRect.left = TempRect.right - BtnSize;
 
          DrawFrameControl(hDC, &TempRect, DFC_CAPTION,
                           ((Style & WS_MINIMIZE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMIN) |
@@ -925,15 +994,10 @@ UserDrawCaptionButton(PWND pWnd, LPRECT Rect, DWORD Style, DWORD ExStyle, HDC hD
       case DFCS_CAPTIONMAX:
       {
          if (ExStyle & WS_EX_TOOLWINDOW)
-             return; /* ToolWindows don't have min/max buttons */
+            return; /* ToolWindows don't have min/max buttons */
 
-         if (Style & WS_SYSMENU)
-             TempRect.right -= NC_CaptionButtonWidth() + 1;
-
-         TempRect.left = TempRect.right - NC_CaptionButtonWidth() + 1;
-         TempRect.bottom = TempRect.top + UserGetSystemMetrics(SM_CYSIZE) - 2;
-         TempRect.top += 2;
-         TempRect.right -= 1;
+         TempRect.right -= BtnSize + Margin;
+         TempRect.left = TempRect.right - BtnSize;
 
          DrawFrameControl(hDC, &TempRect, DFC_CAPTION,
                           ((Style & WS_MAXIMIZE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMAX) |
@@ -946,19 +1010,7 @@ UserDrawCaptionButton(PWND pWnd, LPRECT Rect, DWORD Style, DWORD ExStyle, HDC hD
           PMENU pSysMenu = IntGetSystemMenu(pWnd, FALSE);
           UINT MenuState = IntGetMenuState(pSysMenu ? UserHMGetHandle(pSysMenu) : NULL, SC_CLOSE, MF_BYCOMMAND); /* in case of error MenuState==0xFFFFFFFF */
 
-         /* A tool window has a smaller Close button */
-         if (ExStyle & WS_EX_TOOLWINDOW)
-         {
-            TempRect.left = TempRect.right - UserGetSystemMetrics(SM_CXSMSIZE);
-            TempRect.bottom = TempRect.top + UserGetSystemMetrics(SM_CYSMSIZE) - 2;
-         }
-         else
-         {
-            TempRect.left = TempRect.right - NC_CaptionButtonWidth();
-            TempRect.bottom = TempRect.top + UserGetSystemMetrics(SM_CYSIZE) - 2;
-         }
-         TempRect.top += 2;
-         TempRect.right -= 2;
+         TempRect.left = TempRect.right - BtnSize;
 
          DrawFrameControl(hDC, &TempRect, DFC_CAPTION,
                           (DFCS_CAPTIONCLOSE | (bDown ? DFCS_PUSHED : 0) |
@@ -974,11 +1026,23 @@ UserExcludeClientRect(PWND pWnd, HDC hDC)
    NtGdiExcludeClipRect(hDC, pWnd->rcClient.left - pWnd->rcWindow.left, pWnd->rcClient.top - pWnd->rcWindow.top, pWnd->rcClient.right - pWnd->rcWindow.left, pWnd->rcClient.bottom - pWnd->rcWindow.top);
 }
 
+static BOOLEAN
+NC_DwmOwnsFrame(PWND pWnd)
+{
+   return pWnd != NULL &&
+          IntCompositionIsDwmAttached() &&
+          !(pWnd->style & WS_CHILD) &&
+          (pWnd->style & WS_CAPTION) == WS_CAPTION;
+}
+
 VOID
 UserDrawCaptionButtonWnd(PWND pWnd, HDC hDC, BOOL bDown, ULONG Type)
 {
    RECT WindowRect;
    SIZE WindowBorder;
+
+   if (NC_DwmOwnsFrame(pWnd))
+      return;
 
    UserExcludeClientRect(pWnd, hDC);
 
@@ -1004,12 +1068,12 @@ NC_DrawFrame(PWND pWnd, HDC hDC, RECT *CurrentRect, BOOL Active, DWORD Style, DW
        !(Style & WS_MINIMIZE))
    {
       LONG Width = UserWindowViewToPhysical(pWnd,
-         (UserGetWindowViewMetric(pWnd, SM_CXFRAME) - UserGetWindowViewMetric(pWnd, SM_CXDLGFRAME)) *
-         UserGetWindowViewMetric(pWnd, SM_CXBORDER) + UserGetWindowViewMetric(pWnd, SM_CXPADDEDBORDER));
+         (UserGetWindowViewMetric(pWnd, SM_CXFRAME) - UserGetWindowViewMetric(pWnd, SM_CXDLGFRAME)) +
+         UserGetWindowViewMetric(pWnd, SM_CXPADDEDBORDER));
 
       LONG Height = UserWindowViewToPhysical(pWnd,
-         (UserGetWindowViewMetric(pWnd, SM_CYFRAME) - UserGetWindowViewMetric(pWnd, SM_CYDLGFRAME)) *
-         UserGetWindowViewMetric(pWnd, SM_CYBORDER) + UserGetWindowViewMetric(pWnd, SM_CXPADDEDBORDER));
+         (UserGetWindowViewMetric(pWnd, SM_CYFRAME) - UserGetWindowViewMetric(pWnd, SM_CYDLGFRAME)) +
+         UserGetWindowViewMetric(pWnd, SM_CXPADDEDBORDER));
 
       NtGdiSelectBrush(hDC, IntGetSysColorBrush(Active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER));
 
@@ -1051,16 +1115,19 @@ VOID UserDrawCaptionBar(
 {
    DWORD Style, ExStyle;
    RECT WindowRect, CurrentRect, TempRect;
-   HPEN PreviousPen;
    BOOL Gradient = FALSE;
    PCURICON_OBJECT pIcon = NULL;
+   LONG BorderX, BorderY;
 
+   if (NC_DwmOwnsFrame(pWnd)) return;
    if (!(Flags & DC_NOVISIBLE) && !IntIsWindowVisible(pWnd)) return;
 
    TRACE("UserDrawCaptionBar: pWnd %p, hDc %p, Flags 0x%x.\n", pWnd, hDC, Flags);
 
    Style = pWnd->style;
    ExStyle = pWnd->ExStyle;
+   BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(pWnd, SM_CXBORDER)) : 1;
+   BorderY = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(pWnd, SM_CYBORDER)) : 1;
 
    IntGetWindowRect(pWnd, &WindowRect);
 
@@ -1079,14 +1146,14 @@ VOID UserDrawCaptionBar(
       DrawEdge(hDC, &CurrentRect, BDR_SUNKENINNER, BF_RECT | BF_ADJUST | BF_FLAT);
 #else
       NtGdiSelectBrush(hDC, IntGetSysColorBrush(COLOR_BTNSHADOW));
-      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.top, CurrentRect.right - CurrentRect.left, 1, PATCOPY);
-      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.top, 1, CurrentRect.bottom - CurrentRect.top, PATCOPY);
+      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.top, CurrentRect.right - CurrentRect.left, BorderY, PATCOPY);
+      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.top, BorderX, CurrentRect.bottom - CurrentRect.top, PATCOPY);
 
       NtGdiSelectBrush(hDC, IntGetSysColorBrush(COLOR_BTNHIGHLIGHT));
-      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.bottom - 1, CurrentRect.right - CurrentRect.left, 1, PATCOPY);
-      NtGdiPatBlt(hDC, CurrentRect.right - 1, CurrentRect.top, 1, CurrentRect.bottom - CurrentRect.top, PATCOPY);
+      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.bottom - BorderY, CurrentRect.right - CurrentRect.left, BorderY, PATCOPY);
+      NtGdiPatBlt(hDC, CurrentRect.right - BorderX, CurrentRect.top, BorderX, CurrentRect.bottom - CurrentRect.top, PATCOPY);
 
-      RECTL_vInflateRect(&CurrentRect, -1, -1);
+      RECTL_vInflateRect(&CurrentRect, -BorderX, -BorderY);
 #endif
    }
 
@@ -1107,13 +1174,13 @@ VOID UserDrawCaptionBar(
       if (ExStyle & WS_EX_TOOLWINDOW)
       {
          Flags |= DC_SMALLCAP;
-         TempRect.bottom = TempRect.top + UserGetSystemMetrics(SM_CYSMCAPTION) - 1;
-         CurrentRect.top += UserGetSystemMetrics(SM_CYSMCAPTION);
+         TempRect.bottom = TempRect.top + UserGetWindowSystemMetrics(pWnd, SM_CYSMCAPTION) - BorderY;
+         CurrentRect.top += UserGetWindowSystemMetrics(pWnd, SM_CYSMCAPTION);
       }
       else
       {
-         TempRect.bottom = TempRect.top + UserGetSystemMetrics(SM_CYCAPTION) - 1;
-         CurrentRect.top += UserGetSystemMetrics(SM_CYCAPTION);
+         TempRect.bottom = TempRect.top + UserGetWindowSystemMetrics(pWnd, SM_CYCAPTION) - BorderY;
+         CurrentRect.top += UserGetWindowSystemMetrics(pWnd, SM_CYCAPTION);
       }
 
       if (!(Flags & DC_ICON)               &&
@@ -1139,16 +1206,10 @@ VOID UserDrawCaptionBar(
       if (!(Style & WS_MINIMIZE))
       {
          /* Line under caption */
-         PreviousPen = NtGdiSelectPen(hDC, NtGdiGetStockObject(DC_PEN));
-
-         IntSetDCPenColor( hDC, IntGetSysColor(((ExStyle & (WS_EX_STATICEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME)) == WS_EX_STATICEDGE) ?
-                                             COLOR_WINDOWFRAME : COLOR_3DFACE));
-
-         GreMoveTo(hDC, TempRect.left, TempRect.bottom, NULL);
-
-         NtGdiLineTo(hDC, TempRect.right, TempRect.bottom);
-
-         NtGdiSelectPen(hDC, PreviousPen);
+         RECT SepRect = { TempRect.left, TempRect.bottom, TempRect.right, TempRect.bottom + BorderY };
+         FillRect(hDC, &SepRect, IntGetSysColorBrush(
+                  ((ExStyle & (WS_EX_STATICEDGE|WS_EX_CLIENTEDGE|WS_EX_DLGMODALFRAME)) == WS_EX_STATICEDGE) ?
+                  COLOR_WINDOWFRAME : COLOR_3DFACE));
       }
    }
 
@@ -1276,6 +1337,20 @@ NC_DoPhysicalNCPaint(PWND pWnd, HDC hDC, INT Flags)
       }
    }
 
+   if (NC_DwmOwnsFrame(pWnd))
+   {
+      /* DWM GPU is the sole renderer of top-level window frames and captions.
+       * Never paint CPU GDI borders, caption bars, or caption buttons into the
+       * redirection bitmap; only advance CurrentRect for menu bar & scrollbars. */
+      if (Active && !(pWnd->state & WNDS_ACTIVEFRAME))
+         pWnd->state |= WNDS_ACTIVEFRAME;
+      NC_GetInsideRect(pWnd, &CurrentRect);
+      CurrentRect.top += (ExStyle & WS_EX_TOOLWINDOW) ?
+                         UserGetWindowSystemMetrics(pWnd, SM_CYSMCAPTION) :
+                         UserGetWindowSystemMetrics(pWnd, SM_CYCAPTION);
+   }
+   else
+   {
    /* Draw outer edge */
    if (UserHasWindowEdge(pWnd->style, pWnd->ExStyle))
    {
@@ -1286,15 +1361,18 @@ NC_DoPhysicalNCPaint(PWND pWnd, HDC hDC, INT Flags)
 #if 0
       DrawEdge(hDC, &CurrentRect, BDR_SUNKENINNER, BF_RECT | BF_ADJUST | BF_FLAT);
 #else
+      LONG BorderX = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(pWnd, SM_CXBORDER)) : 1;
+      LONG BorderY = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(pWnd, SM_CYBORDER)) : 1;
+
       NtGdiSelectBrush(hDC, IntGetSysColorBrush(COLOR_BTNSHADOW));
-      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.top, CurrentRect.right - CurrentRect.left, 1, PATCOPY);
-      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.top, 1, CurrentRect.bottom - CurrentRect.top, PATCOPY);
+      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.top, CurrentRect.right - CurrentRect.left, BorderY, PATCOPY);
+      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.top, BorderX, CurrentRect.bottom - CurrentRect.top, PATCOPY);
 
       NtGdiSelectBrush(hDC, IntGetSysColorBrush(COLOR_BTNHIGHLIGHT));
-      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.bottom - 1, CurrentRect.right - CurrentRect.left, 1, PATCOPY);
-      NtGdiPatBlt(hDC, CurrentRect.right - 1, CurrentRect.top, 1, CurrentRect.bottom - CurrentRect.top, PATCOPY);
+      NtGdiPatBlt(hDC, CurrentRect.left, CurrentRect.bottom - BorderY, CurrentRect.right - CurrentRect.left, BorderY, PATCOPY);
+      NtGdiPatBlt(hDC, CurrentRect.right - BorderX, CurrentRect.top, BorderX, CurrentRect.bottom - CurrentRect.top, PATCOPY);
 
-      RECTL_vInflateRect(&CurrentRect, -1, -1);
+      RECTL_vInflateRect(&CurrentRect, -BorderX, -BorderY);
 #endif
    }
 
@@ -1303,8 +1381,8 @@ NC_DoPhysicalNCPaint(PWND pWnd, HDC hDC, INT Flags)
    /* Draw caption */
    if ((Style & WS_CAPTION) == WS_CAPTION)
    {
-      HPEN PreviousPen;
       BOOL Gradient = FALSE;
+      LONG BorderY = IS_CLASSIC_MODE() ? max(1L, UserGetWindowSystemMetrics(pWnd, SM_CYBORDER)) : 1;
 
       if (Flags & DC_REDRAWHUNGWND)
       {
@@ -1335,12 +1413,12 @@ NC_DoPhysicalNCPaint(PWND pWnd, HDC hDC, INT Flags)
       if (ExStyle & WS_EX_TOOLWINDOW)
       {
          Flags |= DC_SMALLCAP;
-         TempRect.bottom = TempRect.top + UserGetWindowSystemMetrics(pWnd, SM_CYSMCAPTION) - 1;
+         TempRect.bottom = TempRect.top + UserGetWindowSystemMetrics(pWnd, SM_CYSMCAPTION) - BorderY;
          CurrentRect.top += UserGetWindowSystemMetrics(pWnd, SM_CYSMCAPTION);
       }
       else
       {
-         TempRect.bottom = TempRect.top + UserGetWindowSystemMetrics(pWnd, SM_CYCAPTION) - 1;
+         TempRect.bottom = TempRect.top + UserGetWindowSystemMetrics(pWnd, SM_CYCAPTION) - BorderY;
          CurrentRect.top += UserGetWindowSystemMetrics(pWnd, SM_CYCAPTION);
       }
 
@@ -1358,19 +1436,13 @@ NC_DoPhysicalNCPaint(PWND pWnd, HDC hDC, INT Flags)
       }
       if (!(Style & WS_MINIMIZE))
       {
-        /* Line under caption */
-         PreviousPen = NtGdiSelectPen(hDC, NtGdiGetStockObject(DC_PEN));
-
-         IntSetDCPenColor( hDC, IntGetSysColor(
-                         ((ExStyle & (WS_EX_STATICEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME)) == WS_EX_STATICEDGE) ?
-                          COLOR_WINDOWFRAME : COLOR_3DFACE));
-
-         GreMoveTo(hDC, TempRect.left, TempRect.bottom, NULL);
-
-         NtGdiLineTo(hDC, TempRect.right, TempRect.bottom);
-
-         NtGdiSelectPen(hDC, PreviousPen);
+         /* Line under caption */
+         RECT SepRect = { TempRect.left, TempRect.bottom, TempRect.right, TempRect.bottom + BorderY };
+         FillRect(hDC, &SepRect, IntGetSysColorBrush(
+                  ((ExStyle & (WS_EX_STATICEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME)) == WS_EX_STATICEDGE) ?
+                   COLOR_WINDOWFRAME : COLOR_3DFACE));
       }
+   }
    }
 
    if (!(Style & WS_MINIMIZE))
@@ -1467,7 +1539,9 @@ LRESULT NC_HandleNCCalcSize( PWND Wnd, WPARAM wparam, RECTL *Rect, BOOL Suspende
       }
       else if ((Wnd->ExStyle & WS_EX_STATICEDGE) || (Wnd->style & WS_BORDER))
       {
-         RECTL_vInflateRect(Rect, -1, -1);
+         RECTL_vInflateRect(Rect,
+                            -UserGetWindowSystemMetrics(Wnd, SM_CXBORDER),
+                            -UserGetWindowSystemMetrics(Wnd, SM_CYBORDER));
       }
 
       if ((Wnd->style & WS_CAPTION) == WS_CAPTION)
@@ -1839,10 +1913,16 @@ NC_HandleNCLButtonDblClk(PWND pWnd, WPARAM wParam, LPARAM lParam)
     {
       RECT sizingRect = pWnd->rcWindow, mouseRect;
 
+      PMONITOR pMonitor;
+
       if (pWnd->ExStyle & WS_EX_MDICHILD)
           break;
 
-      UserSystemParametersInfo(SPI_GETWORKAREA, 0, &mouseRect, 0);
+      pMonitor = UserMonitorFromRect((PRECTL)&pWnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+      if (pMonitor != NULL)
+          mouseRect = pMonitor->rcWork;
+      else
+          UserSystemParametersInfo(SPI_GETWORKAREA, 0, &mouseRect, 0);
 
       co_WinPosSetWindowPos(pWnd,
                             NULL,
@@ -2264,26 +2344,49 @@ GetNCHitEx(PWND pWnd, POINT pt)
                     if (pt.x < rcWindow.left) return HTSYSMENU;
                 }
 
-                /* Check close button */
-                if (Style & WS_SYSMENU)
+                if (IS_CLASSIC_MODE())
                 {
-                    rcWindow.right -= UserGetWindowViewMetric(pWnd, SM_CYCAPTION);
-                    if (pt.x > rcWindow.right) return HTCLOSE;
-                }
+                    LONG CapViewH = max(1L, UserGetWindowViewMetric(pWnd, (ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION) -
+                                            UserGetWindowViewMetric(pWnd, SM_CYBORDER));
+                    LONG HitMargin = max(1L, (CapViewH + 4) / 9);
+                    LONG HitBtn = max(4L, CapViewH - 2 * HitMargin);
 
-                /* Check maximize box */
-                /* In Win95 there is automatically a Maximize button when there is a minimize one */
-                if (min_or_max_box && !(ExStyle & WS_EX_TOOLWINDOW))
-                {
-                    rcWindow.right -= UserGetWindowViewMetric(pWnd, SM_CYSIZE);
-                    if (pt.x > rcWindow.right) return HTMAXBUTTON;
+                    if (Style & WS_SYSMENU)
+                    {
+                        rcWindow.right -= HitMargin + HitBtn;
+                        if (pt.x > rcWindow.right - HitMargin / 2) return HTCLOSE;
+                    }
+                    if (min_or_max_box && !(ExStyle & WS_EX_TOOLWINDOW))
+                    {
+                        rcWindow.right -= HitMargin + HitBtn;
+                        if (pt.x > rcWindow.right) return HTMAXBUTTON;
+                        rcWindow.right -= HitBtn;
+                        if (pt.x > rcWindow.right) return HTMINBUTTON;
+                    }
                 }
-
-                /* Check minimize box */
-                if (min_or_max_box && !(ExStyle & WS_EX_TOOLWINDOW))
+                else
                 {
-                    rcWindow.right -= UserGetWindowViewMetric(pWnd, SM_CYSIZE);
-                    if (pt.x > rcWindow.right) return HTMINBUTTON;
+                    /* Check close button */
+                    if (Style & WS_SYSMENU)
+                    {
+                        rcWindow.right -= UserGetWindowViewMetric(pWnd, SM_CYCAPTION);
+                        if (pt.x > rcWindow.right) return HTCLOSE;
+                    }
+
+                    /* Check maximize box */
+                    /* In Win95 there is automatically a Maximize button when there is a minimize one */
+                    if (min_or_max_box && !(ExStyle & WS_EX_TOOLWINDOW))
+                    {
+                        rcWindow.right -= UserGetWindowViewMetric(pWnd, SM_CYSIZE);
+                        if (pt.x > rcWindow.right) return HTMAXBUTTON;
+                    }
+
+                    /* Check minimize box */
+                    if (min_or_max_box && !(ExStyle & WS_EX_TOOLWINDOW))
+                    {
+                        rcWindow.right -= UserGetWindowViewMetric(pWnd, SM_CYSIZE);
+                        if (pt.x > rcWindow.right) return HTMINBUTTON;
+                    }
                 }
             }
             return HTCAPTION;

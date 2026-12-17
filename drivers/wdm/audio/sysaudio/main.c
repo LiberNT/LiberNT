@@ -60,13 +60,20 @@ SysAudio_Shutdown(
     DeviceExtension = (PSYSAUDIODEVEXT)DeviceObject->DeviceExtension;
     InterlockedExchange((PLONG)&DeviceExtension->NumberOfKsAudioDevices, 0);
 
-    while ((Entry = ExInterlockedRemoveHeadList(&DeviceExtension->KsAudioDeviceList, &DeviceExtension->Lock)) != NULL)
+    for (;;)
     {
+        KeWaitForSingleObject(&DeviceExtension->DeviceStateLock, Executive, KernelMode, FALSE, NULL);
+        Entry = ExInterlockedRemoveHeadList(&DeviceExtension->KsAudioDeviceList, &DeviceExtension->Lock);
+        if (Entry == NULL)
+        {
+            KeReleaseMutex(&DeviceExtension->DeviceStateLock, FALSE);
+            break;
+        }
+
         DeviceEntry = (PKSAUDIO_DEVICE_ENTRY)CONTAINING_RECORD(Entry, KSAUDIO_DEVICE_ENTRY, Entry);
 
         DPRINT("Freeing item %wZ\n", &DeviceEntry->DeviceName);
 
-        KeWaitForSingleObject(&DeviceExtension->DeviceStateLock, Executive, KernelMode, FALSE, NULL);
         DeviceEntry->Removed = TRUE;
         CloseAudioDevice(DeviceExtension, DeviceEntry);
         Notification = DeviceEntry->TargetNotification;

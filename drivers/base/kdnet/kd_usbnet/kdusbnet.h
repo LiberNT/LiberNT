@@ -133,6 +133,7 @@
 #define EP_STATE_MASK               7
 #define EP_STATE_RUNNING            1
 #define EP_STATE_HALTED             2
+#define EP_STATE_STOPPED            3
 
 #define USBNET_RING_TRBS            64
 #define USBNET_TRB_SIZE             16
@@ -151,12 +152,8 @@
 #define USBNET_PAD_FRAME            60
 #define USBNET_SHARED_INTERRUPTER   1
 #define USBNET_STATUS_SIZE          1024
-#define USBNET_CARRIER_WAIT         8000
-#define USBNET_CARRIER_STEP         100
-#define USBNET_CARRIER_REMIND       2000
-#define USBNET_PHONE_GONE           10000
-#define USBNET_PHONE_REMIND         10000
-#define USBNET_PHONE_STEP           100
+#define USBNET_RETURN_WAIT          1000
+#define USBNET_RETURN_STEP          20
 #define USBNET_PHONE_SETTLE         200
 
 #define USB_MS_OS_STRING_INDEX      0xEE
@@ -203,6 +200,7 @@
 #define CDC_SET_ETHERNET_PACKET_FILTER  0x43
 #define CDC_GET_NTB_PARAMETERS          0x80
 #define CDC_SET_NTB_INPUT_SIZE          0x86
+#define CDC_PACKET_TYPE_PROMISCUOUS     0x0001
 #define CDC_PACKET_TYPE_DIRECTED        0x0004
 #define CDC_PACKET_TYPE_BROADCAST       0x0008
 #define CDC_NTB_PARAMETERS_SIZE         28
@@ -284,6 +282,7 @@ typedef struct _USBNET_ENDPOINT
     ULONG Residual;
     UCHAR Completion;
     BOOLEAN Done;
+    BOOLEAN Stopped;
 } USBNET_ENDPOINT, *PUSBNET_ENDPOINT;
 
 typedef struct _USBNET_DEVICE
@@ -355,12 +354,11 @@ typedef struct _USBNET_ADAPTER
     ULONG SharedEventDequeue;
     ULONG SharedEventCycle;
     BOOLEAN Shared;
+    PVOID Host;
+    PKD_USB_COMMAND HostCommand;
     ULONG WaitPort;
     ULONG PhonePort;
     ULONG PhoneRoute;
-    ULONG TetherPort;
-    ULONG TetherRoute;
-    BOOLEAN HoldPhone;
     ULONG EthernetPort;
     BOOLEAN AcceptEthernet;
     BOOLEAN Phone;
@@ -401,7 +399,6 @@ typedef struct _USBNET_ADAPTER
 } USBNET_ADAPTER, *PUSBNET_ADAPTER;
 
 extern PKDNET_EXTENSIBILITY_IMPORTS KdNetExtensibilityImports;
-extern BOOLEAN UsbNetLocalBroadcast;
 
 FORCEINLINE
 ULONG
@@ -627,15 +624,25 @@ NTSTATUS
 UsbFindFunction(
     _In_ PUSBNET_ADAPTER Adapter);
 
-#if DBG
 NTSTATUS
-UsbWaitForTethering(
-    _In_ PUSBNET_ADAPTER Adapter);
-#endif
+UsbAdoptPort(
+    _In_ PUSBNET_ADAPTER Adapter,
+    _In_ ULONG Port);
 
 NTSTATUS
-UsbStartEthernet(
-    _In_ PUSBNET_ADAPTER Adapter);
+XhciAttach(
+    _In_ PUSBNET_ADAPTER Adapter,
+    _In_ PULONG64 Dcbaa);
+
+NTSTATUS
+NTAPI
+UsbNetDeviceControl(
+    _In_ PVOID Context,
+    _In_ ULONG RequestCode,
+    _In_reads_bytes_(InputBufferLength) PVOID InputBuffer,
+    _In_ ULONG InputBufferLength,
+    _Out_writes_bytes_(OutputBufferLength) PVOID OutputBuffer,
+    _In_ ULONG OutputBufferLength);
 
 VOID
 UsbReleaseDevices(

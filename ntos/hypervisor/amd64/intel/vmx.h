@@ -144,6 +144,8 @@ struct vmx_vcpu {
 	uint64_t	loaded_pat;
 	uint64_t	host_cr3;
 	uint32_t	preemption_ticks;
+	uint64_t	guest_efer;
+	int		efer_cached;
 #endif
 	struct vmxctx	ctx;
 	struct vmxcap	cap;

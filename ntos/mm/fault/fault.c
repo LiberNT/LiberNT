@@ -422,7 +422,6 @@ MiFaultWorker(
     BOOLEAN ManagedWrite;
     BOOLEAN WasValid = FALSE;
     BOOLEAN InPage;
-    BOOLEAN Charged;
 
     if (VirtualAddress < Space->LowestVa || VirtualAddress > Space->HighestVa ||
         MiArchIsSelfMapAddress(VirtualAddress))
@@ -505,28 +504,7 @@ RetryPage:
         if (Status == STATUS_PENDING_COPY)
         {
             WasValid = FALSE;
-            MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
-            Charged = MiChargeCommit(Space, 1);
-            OldIrql = MiPfnLock(&System->Pfn, TableFrame);
-            if (!Charged)
-            {
-                Status = STATUS_COMMITMENT_LIMIT;
-                goto Complete;
-            }
-            if (MiArchPteRead(Slot) != RawPte)
-            {
-                MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
-                MiReturnCommit(Space, 1);
-                OldIrql = MiPfnLock(&System->Pfn, TableFrame);
-                goto RetryPage;
-            }
             Status = MiCopyOnWrite(Space, Vad, PageVa, Slot, TableFrame, Pte);
-            if (!NT_SUCCESS(Status))
-            {
-                MiPfnUnlock(&System->Pfn, TableFrame, OldIrql);
-                MiReturnCommit(Space, 1);
-                OldIrql = MiPfnLock(&System->Pfn, TableFrame);
-            }
         }
         goto Complete;
     }
@@ -668,7 +646,8 @@ RetryPage:
             Status = MiMakePageValid(Space, PageVa, Slot, TableFrame, Frame, Protection,
                                      (BOOLEAN)(Access == MiFaultWrite ||
                                                ((MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]) & MI_PFN_FLAG_MODIFIED) &&
-                                                Vad->WriteWatchBits == NULL)));
+                                                Vad->WriteWatchBits == NULL &&
+                                                !MiResetTestPageLocked(Space, PageVa))));
             MI_ATOMIC_ADD64(&Space->TransitionFaults, 1);
             MI_COUNT_EVENT(MmTransitionCount, 1);
             break;
