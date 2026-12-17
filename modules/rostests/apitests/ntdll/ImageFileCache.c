@@ -255,6 +255,34 @@ CheckOpenRefused(
 
 static
 VOID
+CheckReplaceRefused(
+    _In_ PCWSTR Path,
+    _In_ ULONG Disposition,
+    _In_ NTSTATUS Expected)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING Name;
+    IO_STATUS_BLOCK Io;
+    HANDLE File = NULL;
+    NTSTATUS Status;
+
+    if (!RtlDosPathNameToNtPathName_U(Path, &Name, NULL, NULL))
+    {
+        ok(FALSE, "No NT path for %S\n", Path);
+        return;
+    }
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtCreateFile(&File, FILE_GENERIC_READ, &Attributes, &Io, NULL, FILE_ATTRIBUTE_NORMAL,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, Disposition,
+                          FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT, NULL, 0);
+    ok(Status == Expected, "disposition %lu returned 0x%lx\n", Disposition, Status);
+    if (NT_SUCCESS(Status))
+        NtClose(File);
+    RtlFreeUnicodeString(&Name);
+}
+
+static
+VOID
 TestWriter(
     _In_ PCWSTR Path,
     _In_ WRITER Writer,
@@ -312,6 +340,9 @@ TestWriter(
 
     CheckOpenRefused(Path, GENERIC_WRITE);
     CheckOpenRefused(Path, FILE_WRITE_DATA);
+    CheckReplaceRefused(Path, FILE_SUPERSEDE, STATUS_USER_MAPPED_FILE);
+    CheckReplaceRefused(Path, FILE_OVERWRITE, STATUS_SHARING_VIOLATION);
+    CheckReplaceRefused(Path, FILE_OVERWRITE_IF, STATUS_SHARING_VIOLATION);
     CheckPage(View, 4, FIRST, "first read");
     Change = (Writer == OwnHandle) ? File : (Writer == OtherHandle) ? Other : NULL;
     if (Change != NULL)

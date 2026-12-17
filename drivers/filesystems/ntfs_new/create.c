@@ -3495,9 +3495,8 @@ LookupName:
 
     if ((NamedDataStream || !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY)) &&
         ((FileCB->DesiredAccess & FILE_WRITE_DATA) ||
-         (NamedDataStream &&
-          (Disposition == FILE_SUPERSEDE ||
-           Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF)) ||
+         Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF ||
+         (NamedDataStream && Disposition == FILE_SUPERSEDE) ||
          (IrpSp->Parameters.Create.Options & FILE_DELETE_ON_CLOSE)) &&
         !MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, MmFlushForWrite))
     {
