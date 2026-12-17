@@ -8394,6 +8394,7 @@ public:
     ULONGLONG trace_previous = 0, trace_consumed = 0, trace_producer = 0, trace_driver = 0;
     ULONGLONG trace_submit = 0, trace_poll = 0, trace_sleeps = 0;
     HRESULT PresentMeasured(UINT, UINT, const DXGI_PRESENT_PARAMETERS *);
+    void PaceWindow(UINT interval);
     bool foreign = false, foreign_known = false;
     D3DKMT_HANDLE foreign_share = 0;
     NativeTexture2D *foreign_target = NULL;
@@ -9432,8 +9433,7 @@ HRESULT NativeSwapChain::FillTransport(UINT flags, const DXGI_PRESENT_PARAMETERS
     return S_OK;
 }
 
-/* A windowed present at a sync interval is shown after that many vertical blanks of its output. */
-static void NativeWaitVBlanks(HWND window, UINT interval)
+static void NativeWaitVBlanks(HWND window, UINT count)
 {
     MONITORINFOEXW info = {};
     info.cbSize = sizeof(info);
@@ -9445,7 +9445,7 @@ static void NativeWaitVBlanks(HWND window, UINT interval)
     D3DKMT_WAITFORVERTICALBLANKEVENT wait = {};
     wait.hAdapter = open.hAdapter;
     wait.VidPnSourceId = open.VidPnSourceId;
-    for (UINT i = 0; i < interval; ++i)
+    for (UINT i = 0; i < count; ++i)
         if (D3DKMTWaitForVerticalBlankEvent(&wait) < 0) break;
     D3DKMT_CLOSEADAPTER close = {};
     close.hAdapter = open.hAdapter;
@@ -10623,11 +10623,27 @@ HRESULT STDMETHODCALLTYPE NativeSwapChain::ResizeBuffers(UINT count, UINT width,
     return hr;
 }
 
+/* A windowed frame stays on the display for its sync interval, so the next one waits for it here. The frame it
+ * replaces was late when no wait is left, and the application goes on at once. */
+void NativeSwapChain::PaceWindow(UINT interval)
+{
+    UINT count;
+    {
+        NativeLock guard(device);
+        if (!window || composition || primary || exclusive || device->null_render || FAILED(device->GetDeviceRemovedReason())) return;
+        count = statistics.RefreshesToWait(window, interval);
+        if (!count) return;
+        device->context->Flush();
+    }
+    NativeWaitVBlanks(window, count);
+}
+
 HRESULT STDMETHODCALLTYPE NativeSwapChain::Present1(UINT interval, UINT flags, const DXGI_PRESENT_PARAMETERS *parameters)
 {
     ULONGLONG start = NativeTraceNow();
     trace_consumed = trace_producer = trace_driver = 0;
     trace_submit = trace_poll = trace_sleeps = 0;
+    if (interval <= 4 && !(flags & (DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE))) PaceWindow(interval);
     HRESULT hr = PresentMeasured(interval, flags, parameters);
     ULONGLONG end = NativeTraceNow();
     if (hr == S_OK && !(flags & DXGI_PRESENT_TEST)) SignalFrameLatency();
@@ -10883,7 +10899,6 @@ HRESULT NativeSwapChain::PresentMeasured(UINT interval, UINT flags, const DXGI_P
     }
     first_frame = false;
     statistics.Presented(++present_count, DxgiIsFlipEffect(desc.SwapEffect));
-    if (interval && window && !composition && !primary && !exclusive && sequence) NativeWaitVBlanks(window, interval);
     if (desc.BufferCount > 1 && sequence && !resolved)
     {
         DXGI_DDI_HRESOURCE resources[16];

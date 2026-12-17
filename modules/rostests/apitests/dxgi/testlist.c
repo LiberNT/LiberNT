@@ -66,6 +66,7 @@ extern void func_adapter_topology(void);
 extern void func_swapchain_upload(void);
 extern void func_tearing_present(void);
 extern void func_factory_media(void);
+extern void func_present_interval(void);
 
 const struct test winetest_testlist[] =
 {
@@ -134,5 +135,6 @@ const struct test winetest_testlist[] =
     { "swapchain_upload", func_swapchain_upload },
     { "tearing_present", func_tearing_present },
     { "factory_media", func_factory_media },
+    { "present_interval", func_present_interval },
     { 0, 0 }
 };

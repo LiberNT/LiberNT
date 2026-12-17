@@ -1,0 +1,155 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test which windowed presents with a sync interval wait for the display
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#include <apitest.h>
+#include <initguid.h>
+#include <d3d11.h>
+#include <dxgi1_2.h>
+#include <d3dkmthk.h>
+#include <assert.h>
+#include "../../../../dll/directx/wine/dxgi/swapchain_rules.h"
+
+typedef NTSTATUS (APIENTRY *WAIT_FOR_VBLANK)(CONST D3DKMT_WAITFORVERTICALBLANKEVENT *);
+
+static WAIT_FOR_VBLANK WaitForVBlank;
+static LONG Waits;
+
+static NTSTATUS APIENTRY CountedWait(CONST D3DKMT_WAITFORVERTICALBLANKEVENT *Wait)
+{
+    InterlockedIncrement(&Waits);
+    return WaitForVBlank(Wait);
+}
+
+/* Windows 11 has no such import: its presents never wait this way, and the count stays 0 */
+static void CountWaits(HMODULE Module)
+{
+    BYTE *Base = reinterpret_cast<BYTE *>(Module);
+    IMAGE_NT_HEADERS *Headers = reinterpret_cast<IMAGE_NT_HEADERS *>(Base + reinterpret_cast<IMAGE_DOS_HEADER *>(Base)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY &Directory = Headers->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+
+    if (!Directory.VirtualAddress)
+        return;
+    for (IMAGE_IMPORT_DESCRIPTOR *Import = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR *>(Base + Directory.VirtualAddress); Import->Name; ++Import)
+    {
+        for (void **Slot = reinterpret_cast<void **>(Base + Import->FirstThunk); *Slot; ++Slot)
+        {
+            DWORD Protection;
+
+            if (*Slot != reinterpret_cast<void *>(WaitForVBlank) || !VirtualProtect(Slot, sizeof(*Slot), PAGE_READWRITE, &Protection))
+                continue;
+            *Slot = reinterpret_cast<void *>(CountedWait);
+            VirtualProtect(Slot, sizeof(*Slot), Protection, &Protection);
+        }
+    }
+}
+
+static void TestRefreshes(void)
+{
+    static const struct { LONGLONG VBlank, Then, Now; UINT Count; } Cases[] =
+    {
+        { 1000, 1010, 1090, 0 },
+        { 1000, 1010, 1101, 1 },
+        { 1100, 1010, 1101, 1 },
+        { 1100, 1090, 1101, 1 },
+        { 1100, 1101, 1199, 0 },
+        { 1100, 1101, 1200, 1 },
+        { 1000, 1010, 1310, 3 },
+        { 1300, 1010, 1310, 3 },
+        { 1000, 1010, 1010, 0 },
+    };
+
+    for (const auto &Case : Cases)
+        ok(DxgiRefreshesBetween(Case.VBlank, 100, Case.Then, Case.Now) == Case.Count,
+           "refresh at %ld, %ld to %ld: %u refreshes, expected %u\n", (LONG)Case.VBlank, (LONG)Case.Then, (LONG)Case.Now,
+           DxgiRefreshesBetween(Case.VBlank, 100, Case.Then, Case.Now), Case.Count);
+}
+
+static bool WaitRefreshes(UINT Count)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
+    D3DKMT_WAITFORVERTICALBLANKEVENT Wait = {};
+    D3DKMT_CLOSEADAPTER Close = {};
+    MONITORINFOEXW Info = {};
+    NTSTATUS Status = 0;
+
+    Info.cbSize = sizeof(Info);
+    GetMonitorInfoW(MonitorFromPoint(POINT(), MONITOR_DEFAULTTOPRIMARY), reinterpret_cast<MONITORINFO *>(&Info));
+    lstrcpynW(Open.DeviceName, Info.szDevice, ARRAYSIZE(Open.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&Open) < 0)
+        return false;
+    Wait.hAdapter = Close.hAdapter = Open.hAdapter;
+    Wait.VidPnSourceId = Open.VidPnSourceId;
+    while (Count-- && Status >= 0)
+        Status = WaitForVBlank(&Wait);
+    D3DKMTCloseAdapter(&Close);
+    return Status >= 0;
+}
+
+static void TestPresents(ID3D11Device *Device, IDXGIFactory2 *Factory, HWND Window, DXGI_SWAP_EFFECT Effect, UINT Buffers)
+{
+    DXGI_SWAP_CHAIN_DESC1 Desc = { 64, 48, DXGI_FORMAT_B8G8R8A8_UNORM, FALSE, { 1, 0 }, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+                                   Buffers, DXGI_SCALING_STRETCH, Effect, DXGI_ALPHA_MODE_UNSPECIFIED, 0 };
+    IDXGISwapChain1 *Chain = NULL;
+    HRESULT Hr;
+
+    Hr = Factory->CreateSwapChainForHwnd(Device, Window, &Desc, NULL, NULL, &Chain);
+    ok(Hr == S_OK, "effect %d: CreateSwapChainForHwnd %#lx\n", Effect, Hr);
+    if (!Chain)
+        return;
+    Waits = 0;
+    Hr = Chain->Present(1, 0);
+    ok(Hr == S_OK, "effect %d: first present %#lx\n", Effect, Hr);
+    ok(Waits == 0, "effect %d: the first present waited for %ld refreshes\n", Effect, Waits);
+    if (WaitRefreshes(2))
+    {
+        Waits = 0;
+        Hr = Chain->Present(1, 0);
+        ok(Hr == S_OK, "effect %d: late present %#lx\n", Effect, Hr);
+        ok(Waits == 0, "effect %d: a present after its refresh waited for %ld more\n", Effect, Waits);
+    }
+    else
+        skip("no vertical blank on this display\n");
+    Chain->Release();
+}
+
+START_TEST(present_interval)
+{
+    HMODULE Runtime = LoadLibraryW(L"d3d11.dll");
+    PFN_D3D11_CREATE_DEVICE Create = Runtime ? reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(GetProcAddress(Runtime, "D3D11CreateDevice")) : NULL;
+    ID3D11Device *Device = NULL;
+    IDXGIDevice *Dxgi = NULL;
+    IDXGIAdapter *Adapter = NULL;
+    IDXGIFactory2 *Factory = NULL;
+    HWND Window;
+    HRESULT Hr;
+
+    TestRefreshes();
+    WaitForVBlank = reinterpret_cast<WAIT_FOR_VBLANK>(GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "D3DKMTWaitForVerticalBlankEvent"));
+    if (!Create || !WaitForVBlank)
+    {
+        skip("Direct3D 11 is unavailable\n");
+        return;
+    }
+    Hr = Create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &Device, NULL, NULL);
+    if (FAILED(Hr))
+        Hr = Create(NULL, D3D_DRIVER_TYPE_WARP, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &Device, NULL, NULL);
+    ok(Hr == S_OK, "D3D11CreateDevice: %#lx\n", Hr);
+    CountWaits(Runtime);
+    Window = CreateWindowW(L"static", L"present_interval", WS_POPUP | WS_VISIBLE, 0, 0, 64, 48, NULL, NULL, NULL, NULL);
+    if (Device && Window && SUCCEEDED(Device->QueryInterface(IID_PPV_ARGS(&Dxgi))) && SUCCEEDED(Dxgi->GetAdapter(&Adapter)) &&
+        SUCCEEDED(Adapter->GetParent(IID_PPV_ARGS(&Factory))))
+    {
+        TestPresents(Device, Factory, Window, DXGI_SWAP_EFFECT_FLIP_DISCARD, 3);
+        TestPresents(Device, Factory, Window, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, 2);
+        TestPresents(Device, Factory, Window, DXGI_SWAP_EFFECT_DISCARD, 1);
+    }
+    if (Factory) Factory->Release();
+    if (Adapter) Adapter->Release();
+    if (Dxgi) Dxgi->Release();
+    if (Device) Device->Release();
+    if (Window) DestroyWindow(Window);
+}

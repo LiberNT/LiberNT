@@ -96,6 +96,18 @@ static inline HRESULT DxgiCheckRotation(DXGI_SWAP_EFFECT effect, DXGI_MODE_ROTAT
     return rotation == DXGI_MODE_ROTATION_IDENTITY ? S_OK : DXGI_ERROR_UNSUPPORTED;
 }
 
+/* vblank is the time of any vertical blank of a display that has one every period. */
+static inline UINT DxgiRefreshesBetween(LONGLONG vblank, LONGLONG period, LONGLONG then, LONGLONG now)
+{
+    assert(period > 0);
+    assert(now >= then);
+    LONGLONG first = (then - vblank) / period - ((then - vblank) % period < 0);
+    LONGLONG second = (now - vblank) / period - ((now - vblank) % period < 0);
+
+    assert(second >= first);
+    return second - first > UINT_MAX ? UINT_MAX : static_cast<UINT>(second - first);
+}
+
 /* The owner serializes the calls. */
 class DxgiFrameStatistics
 {
@@ -156,6 +168,19 @@ class DxgiFrameStatistics
         return device != 0;
     }
 
+    void LastRefresh(UINT *refreshes, LONGLONG *vblank)
+    {
+        D3DKMT_GETDEVICESTATE state = {};
+
+        assert(device);
+        state.hDevice = device;
+        state.StateType = D3DKMT_DEVICESTATE_PRESENT;
+        state.PresentState.VidPnSourceId = source;
+        if (D3DKMTGetDeviceState(&state) < 0) return;
+        *refreshes = state.PresentState.PresentStats.SyncRefreshCount;
+        *vblank = state.PresentState.PresentStats.SyncQPCTime.QuadPart;
+    }
+
 public:
     DxgiFrameStatistics() : presents(), last(0), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0) {}
     ~DxgiFrameStatistics() { Close(); }
@@ -172,9 +197,22 @@ public:
         last = count;
     }
 
+    /* How many vertical blanks must pass before a frame may replace the last one, so that each stays for interval of them. */
+    UINT RefreshesToWait(HWND window, UINT interval)
+    {
+        LONGLONG vblank = 0;
+        UINT refreshes = 0;
+        LARGE_INTEGER now;
+
+        if (!last || !interval || !Open(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY))) return 0;
+        LastRefresh(&refreshes, &vblank);
+        QueryPerformanceCounter(&now);
+        UINT passed = DxgiRefreshesBetween(vblank, period, presents[last % HISTORY], now.QuadPart);
+        return passed < interval ? interval - passed : 0;
+    }
+
     HRESULT Query(HWND window, bool tracked, DXGI_FRAME_STATISTICS *out)
     {
-        D3DKMT_GETDEVICESTATE state = {};
         LONGLONG vblank = 0;
         UINT refreshes = 0;
         LARGE_INTEGER now;
@@ -184,17 +222,7 @@ public:
         if (!tracked && hr == S_OK) return DXGI_ERROR_UNSUPPORTED;
         disjoint = false;
         if (!tracked || !last) return hr;
-        if (Open(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY)))
-        {
-            state.hDevice = device;
-            state.StateType = D3DKMT_DEVICESTATE_PRESENT;
-            state.PresentState.VidPnSourceId = source;
-            if (D3DKMTGetDeviceState(&state) >= 0)
-            {
-                refreshes = state.PresentState.PresentStats.SyncRefreshCount;
-                vblank = state.PresentState.PresentStats.SyncQPCTime.QuadPart;
-            }
-        }
+        if (Open(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY))) LastRefresh(&refreshes, &vblank);
         QueryPerformanceCounter(&now);
         /* A display that stopped signalling vertical blanks holds no frame back. */
         if (!refreshes || now.QuadPart - vblank > 4 * period)
