@@ -412,7 +412,7 @@ VOID CHdaAdapter::NotifyJacks()
         if (Endpoint->TopologyEvents == NULL || Endpoint->Info.PinCount == 0)
             continue;
         Endpoint->TopologyEvents->GenerateEventList((GUID *)&KSEVENTSETID_PinCapsChange, KSEVENT_PINCAPS_JACKINFOCHANGE,
-                                                    TRUE, HDA_TOPO_PIN_CONNECTOR(Endpoint->Info.Render), FALSE, 0);
+                                                    TRUE, HDA_TOPO_PIN_CONNECTOR, FALSE, 0);
     }
 }
 
@@ -558,25 +558,27 @@ NTSTATUS CHdaAdapter::QueryBusInterface()
     return STATUS_SUCCESS;
 }
 
+/* The names that other software knows the filters of an HD Audio device by. The second of a kind has its number in front of "mixer" or behind it */
 static const struct
 {
     ULONG Device;
     const GUID *Category;
     PCWSTR Name;
+    BOOLEAN NumberFirst;
     PCWSTR Reference;
 } HdaConnectorNames[] =
 {
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_LINE_OUT, &KSNODETYPE_SPEAKER, L"Speakers", L"eLineOut" },
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_SPEAKER, &KSNODETYPE_SPEAKER, L"Speakers", L"eSpeaker" },
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_HP_OUT, &KSNODETYPE_HEADPHONES, L"Headphones", L"eHeadphone" },
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_CD, &KSNODETYPE_CD_PLAYER, L"CD Audio", L"eCdIn" },
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_SPDIF_OUT, &KSNODETYPE_SPDIF_INTERFACE, L"Digital Output", L"eSpdifOut" },
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_DIGITAL_OTHER_OUT, &KSNODETYPE_SPDIF_INTERFACE, L"Digital Output", L"eDigitalOut" },
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_LINE_IN, &KSNODETYPE_LINE_CONNECTOR, L"Line In", L"eLineIn" },
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_AUX, &KSNODETYPE_LINE_CONNECTOR, L"Aux In", L"eAuxIn" },
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_MIC_IN, &KSNODETYPE_MICROPHONE, L"Microphone", L"eMicIn" },
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_SPDIF_IN, &KSNODETYPE_SPDIF_INTERFACE, L"Digital Input", L"eSpdifIn" },
-    { HDA_CONFIG_DEFAULTCONF_DEVICE_DIGITAL_OTHER_IN, &KSNODETYPE_SPDIF_INTERFACE, L"Digital Input", L"eDigitalIn" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_LINE_OUT, &KSNODETYPE_SPEAKER, L"Speaker", FALSE, L"eLineOut" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_SPEAKER, &KSNODETYPE_SPEAKER, L"Speaker", FALSE, L"eSpeaker" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_HP_OUT, &KSNODETYPE_HEADPHONES, L"Headphone", TRUE, L"eHeadphone" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_CD, &KSNODETYPE_CD_PLAYER, L"CD in capture", FALSE, L"eCDIn" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_SPDIF_OUT, &KSNODETYPE_SPDIF_INTERFACE, L"SPDIF out", TRUE, L"eSpdifOut" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_DIGITAL_OTHER_OUT, &KSNODETYPE_SPDIF_INTERFACE, L"SPDIF out", TRUE, L"eSpdifOut" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_LINE_IN, &KSNODETYPE_LINE_CONNECTOR, L"Line in", FALSE, L"eLineIn" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_AUX, &KSNODETYPE_LINE_CONNECTOR, L"Aux in", FALSE, L"eAuxIn" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_MIC_IN, &KSNODETYPE_MICROPHONE, L"Microphone", TRUE, L"eMicIn" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_SPDIF_IN, &KSNODETYPE_SPDIF_INTERFACE, L"Digital in", FALSE, L"eSpdifIn" },
+    { HDA_CONFIG_DEFAULTCONF_DEVICE_DIGITAL_OTHER_IN, &KSNODETYPE_SPDIF_INTERFACE, L"Digital in", FALSE, L"eSpdifIn" },
 };
 
 VOID CHdaAdapter::DescribeEndpoint(PHDA_ENDPOINT Endpoint)
@@ -586,19 +588,18 @@ VOID CHdaAdapter::DescribeEndpoint(PHDA_ENDPOINT Endpoint)
     ULONG Index;
 
     Endpoint->ConnectorCategory = Info->Render ? &KSNODETYPE_SPEAKER : &KSNODETYPE_MICROPHONE;
-    RtlStringCbCopyW(Endpoint->FriendlyName, sizeof(Endpoint->FriendlyName), Info->Render ? L"Speakers" : L"Microphone");
-    RtlStringCbCopyW(Endpoint->Reference, sizeof(Endpoint->Reference), Info->Render ? L"eSpeaker" : L"eMicIn");
+    Endpoint->Name = Info->Render ? L"Speaker" : L"Microphone";
+    Endpoint->NumberFirst = !Info->Render;
+    Endpoint->Reference = Info->Render ? L"eSpeaker" : L"eMicIn";
     if (Info->PinCount == 0)
         return;
 
     if (Info->Digital & (HDACODEC_DIGITAL_HDMI | HDACODEC_DIGITAL_DP))
     {
-        BOOLEAN DisplayPort = HDA_PARAM_PIN_CAP_DP(Info->Pins[0].Capabilities) && !HDA_PARAM_PIN_CAP_HDMI(Info->Pins[0].Capabilities);
-
         Endpoint->ConnectorCategory = &KSNODETYPE_HDMI_INTERFACE;
-        RtlStringCbCopyW(Endpoint->FriendlyName, sizeof(Endpoint->FriendlyName), DisplayPort ? L"DisplayPort Output" : L"HDMI Output");
-        /* TODO: check the reference string Windows 11 gives HDMI and DisplayPort endpoints */
-        RtlStringCbCopyW(Endpoint->Reference, sizeof(Endpoint->Reference), DisplayPort ? L"eDpOut" : L"eHdmiOut");
+        Endpoint->Name = L"HDMI out";
+        Endpoint->NumberFirst = FALSE;
+        Endpoint->Reference = L"eHDMIOut";
         return;
     }
 
@@ -608,8 +609,9 @@ VOID CHdaAdapter::DescribeEndpoint(PHDA_ENDPOINT Endpoint)
         if (HdaConnectorNames[Index].Device != Device)
             continue;
         Endpoint->ConnectorCategory = HdaConnectorNames[Index].Category;
-        RtlStringCbCopyW(Endpoint->FriendlyName, sizeof(Endpoint->FriendlyName), HdaConnectorNames[Index].Name);
-        RtlStringCbCopyW(Endpoint->Reference, sizeof(Endpoint->Reference), HdaConnectorNames[Index].Reference);
+        Endpoint->Name = HdaConnectorNames[Index].Name;
+        Endpoint->NumberFirst = HdaConnectorNames[Index].NumberFirst;
+        Endpoint->Reference = HdaConnectorNames[Index].Reference;
         return;
     }
 }
@@ -672,25 +674,21 @@ NTSTATUS CHdaAdapter::RegisterEndpoint(ULONG Index, PIRP Irp, PRESOURCELIST Reso
     PUNKNOWN WaveMiniport = NULL, TopologyMiniport = NULL;
     PCWSTR WaveName = Endpoint->WaveName, TopologyName = Endpoint->TopologyName;
     BOOLEAN Render = Endpoint->Info.Render != 0;
+    WCHAR WaveFriendly[64], TopologyFriendly[64], Suffix[12] = L"";
+    ULONG Number = 1, Other;
     NTSTATUS Status;
-
-    ULONG Same = 0, Other;
 
     for (Other = 0; Other < Index; Other++)
     {
         if (!wcscmp(m_Endpoints[Other].Reference, Endpoint->Reference))
-            Same++;
+            Number++;
     }
-    if (Same == 0)
-    {
-        RtlStringCbPrintfW(Endpoint->WaveName, sizeof(Endpoint->WaveName), L"%sWave", Endpoint->Reference);
-        RtlStringCbPrintfW(Endpoint->TopologyName, sizeof(Endpoint->TopologyName), L"%sTopo", Endpoint->Reference);
-    }
-    else
-    {
-        RtlStringCbPrintfW(Endpoint->WaveName, sizeof(Endpoint->WaveName), L"%sWave%lu", Endpoint->Reference, Same);
-        RtlStringCbPrintfW(Endpoint->TopologyName, sizeof(Endpoint->TopologyName), L"%sTopo%lu", Endpoint->Reference, Same);
-    }
+    RtlStringCbPrintfW(Endpoint->WaveName, sizeof(Endpoint->WaveName), Number == 1 ? L"%sWave" : L"%s%luWave", Endpoint->Reference, Number);
+    RtlStringCbPrintfW(Endpoint->TopologyName, sizeof(Endpoint->TopologyName), Number == 1 ? L"%sTopo" : L"%s%luTopo", Endpoint->Reference, Number);
+    if (Number != 1)
+        RtlStringCbPrintfW(Suffix, sizeof(Suffix), L" %lu", Number);
+    RtlStringCbPrintfW(WaveFriendly, sizeof(WaveFriendly), L"HD Audio %s%s", Endpoint->Name, Suffix);
+    RtlStringCbPrintfW(TopologyFriendly, sizeof(TopologyFriendly), L"HD Audio %s%s mixer%s", Endpoint->Name, Endpoint->NumberFirst ? Suffix : L"", Endpoint->NumberFirst ? L"" : Suffix);
 
     Status = PcNewPort(&TopologyPort, CLSID_PortTopology);
     if (NT_SUCCESS(Status))
@@ -712,23 +710,24 @@ NTSTATUS CHdaAdapter::RegisterEndpoint(ULONG Index, PIRP Irp, PRESOURCELIST Reso
     if (NT_SUCCESS(Status))
     {
         if (Render)
-            Status = PcRegisterPhysicalConnection(m_DeviceObject, WavePort, HDA_WAVE_PIN_BRIDGE(TRUE), TopologyPort, HDA_TOPO_PIN_BRIDGE(TRUE));
+            Status = PcRegisterPhysicalConnection(m_DeviceObject, WavePort, HDA_WAVE_PIN_BRIDGE, TopologyPort, HDA_TOPO_PIN_BRIDGE);
         else
-            Status = PcRegisterPhysicalConnection(m_DeviceObject, TopologyPort, HDA_TOPO_PIN_BRIDGE(FALSE), WavePort, HDA_WAVE_PIN_BRIDGE(FALSE));
+            Status = PcRegisterPhysicalConnection(m_DeviceObject, TopologyPort, HDA_TOPO_PIN_BRIDGE, WavePort, HDA_WAVE_PIN_BRIDGE);
     }
 
     if (NT_SUCCESS(Status))
     {
-        NameInterfaces(&KSCATEGORY_AUDIO, WaveName, Endpoint->FriendlyName);
+        /* TODO: the wave filter of a digital output is only there while a monitor is connected */
+        NameInterfaces(&KSCATEGORY_AUDIO, WaveName, WaveFriendly);
         PublishPacketSizes(WaveName);
-        NameInterfaces(Render ? &KSCATEGORY_RENDER : &KSCATEGORY_CAPTURE, WaveName, Endpoint->FriendlyName);
-        NameInterfaces(&HdaCategoryRealtime, WaveName, Endpoint->FriendlyName);
-        NameInterfaces(&KSCATEGORY_AUDIO, TopologyName, Endpoint->FriendlyName);
-        NameInterfaces(&KSCATEGORY_TOPOLOGY, TopologyName, Endpoint->FriendlyName);
+        NameInterfaces(Render ? &KSCATEGORY_RENDER : &KSCATEGORY_CAPTURE, WaveName, WaveFriendly);
+        NameInterfaces(&HdaCategoryRealtime, WaveName, WaveFriendly);
+        NameInterfaces(&KSCATEGORY_AUDIO, TopologyName, TopologyFriendly);
+        NameInterfaces(&KSCATEGORY_TOPOLOGY, TopologyName, TopologyFriendly);
     }
     else
     {
-        DPRINT1("hdaudio: endpoint %lu (%S) not registered (0x%08lx)\n", Index, Endpoint->FriendlyName, Status);
+        DPRINT1("hdaudio: endpoint %lu (%S) not registered (0x%08lx)\n", Index, WaveName, Status);
     }
 
     if (WaveMiniport != NULL)
