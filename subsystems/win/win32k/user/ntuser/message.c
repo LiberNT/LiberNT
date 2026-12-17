@@ -1699,6 +1699,8 @@ co_IntPeekMessage( PMSG Msg,
               handle_internal_events( pti, Window, dwQEvent, eExtraInfo, &eMsg);
               continue;
            }
+           if (Window == PWND_BOTTOM)
+              MsqForgetEvents(pti);
         }
 
         /* Now check for normal messages. */

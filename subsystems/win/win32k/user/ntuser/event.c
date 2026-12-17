@@ -118,7 +118,7 @@ IntCallLowLevelEvent( PEVENTHOOK pEH,
    Msg.lParam = POSTEVENT_NWE;
    Msg.time = 0;
 
-   MsqPostMessage(pEH->head.pti, &Msg, FALSE, QS_EVENT, POSTEVENT_NWE, (LONG_PTR)pEP);
+   MsqPostMessage(pEH->head.pti, &Msg, FALSE, QS_EVENT | QS_SENDMESSAGE, POSTEVENT_NWE, (LONG_PTR)pEP);
    return 0;
 }
 

@@ -658,6 +658,23 @@ MsqClearTakenInputBits(PTHREADINFO pti)
    UserDomainUnlockExclusive(DLT_QUEUE, bDom0);
 }
 
+/* A peek that cannot deliver the queued events still stops them from waking the thread */
+VOID FASTCALL
+MsqForgetEvents(PTHREADINFO pti)
+{
+   BOOLEAN bDom;
+
+   ASSERT(pti == PsGetCurrentThreadWin32Thread());
+
+   bDom = UserDomainLockExclusive(DLT_QUEUE);
+   if (IsListEmpty(&pti->SentMessagesListHead))
+   {
+      pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE;
+      pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
+   }
+   UserDomainUnlockExclusive(DLT_QUEUE, bDom);
+}
+
 VOID FASTCALL
 MsqIncPaintCountQueue(PTHREADINFO pti)
 {
@@ -2600,8 +2617,11 @@ MsqPeekMessage(IN PTHREADINFO pti,
  */
       if (!(QSflags & QS_POSTMESSAGE) && !(CurrentMessage->QS_Flags & QSflags))
          continue;
+      if ((CurrentMessage->QS_Flags & QS_EVENT) && !(QSflags & QS_EVENT))
+         continue;
 
       if ( ( !Window || // 1
+            ( Window != PWND_BOTTOM && CurrentMessage->dwQEvent == POSTEVENT_NWE ) ||
             ( Window == PWND_BOTTOM && CurrentMessage->Msg.hwnd == NULL ) || // 2
             ( Window != PWND_BOTTOM && UserHMGetHandle(Window) == CurrentMessage->Msg.hwnd ) ) && // 3
             ( ( ( MsgFilterLow == 0 && MsgFilterHigh == 0 ) && CurrentMessage->QS_Flags & QSflags ) ||
