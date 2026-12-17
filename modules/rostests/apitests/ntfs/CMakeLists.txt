@@ -13,6 +13,7 @@ list(APPEND SOURCE
     ColdDirectory.c
     OverwriteFlush.c
     SparseWriteGrowth.c
+    SparseAppend.c
     testlist.c)
 
 add_executable(ntfs_apitest ${SOURCE})

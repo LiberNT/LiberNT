@@ -27,6 +27,7 @@ extern void func_CachedParentName(void);
 extern void func_ColdDirectory(void);
 extern void func_OverwriteFlush(void);
 extern void func_SparseWriteGrowth(void);
+extern void func_SparseAppend(void);
 
 const struct test winetest_testlist[] =
 {
@@ -49,5 +50,6 @@ const struct test winetest_testlist[] =
     { "ColdDirectory", func_ColdDirectory },
     { "OverwriteFlush", func_OverwriteFlush },
     { "SparseWriteGrowth", func_SparseWriteGrowth },
+    { "SparseAppend", func_SparseAppend },
     { 0, 0 }
 };

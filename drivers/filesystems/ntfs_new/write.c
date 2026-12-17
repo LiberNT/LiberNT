@@ -172,6 +172,24 @@ NtfsWritePagingRuns(_In_ PVolumeContextBlock VolCB, _In_ PFileContextBlock FileC
     return NtfsEndDirectExtendLocked(VolCB, FileCB, Stream, Offset + Length > Valid ? Offset + Length : 0, Status);
 }
 
+/*
+ * ntfslib keeps sparseness per file: FSCTL_SET_SPARSE sets the sparse-file
+ * attribute only, and with it set SetFileAllocationSize reserves nothing for
+ * any $DATA stream of the file. Follow the same rule here.
+ */
+static
+BOOLEAN
+NtfsIsSparseStream(_In_ PFileContextBlock FileCB,
+                   _In_ PAttribute DataAttribute)
+{
+    NtfsFileBasicInformation Basic;
+
+    if (DataAttribute->Flags & ATTR_SPARSE)
+        return TRUE;
+    return NT_SUCCESS(NtfsFileRecordGetBasicInformation(FileCB->FileRec, &Basic)) &&
+           (Basic.FileAttributes & FILE_ATTRIBUTE_SPARSE_FILE);
+}
+
 static
 BOOLEAN
 NtfsGrowForCachedWrite(_In_ PVolumeContextBlock VolCB,
@@ -224,14 +242,25 @@ NtfsGrowForCachedWrite(_In_ PVolumeContextBlock VolCB,
         if (NT_SUCCESS(Status))
         {
             DataAttribute = NtfsFileRecordGetAttribute(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream);
-            if (DataAttribute)
+            if (DataAttribute && DataAttribute->IsNonResident &&
+                FileCB->RequestedType == TypeData && NtfsIsSparseStream(FileCB, DataAttribute))
+            {
+                /*
+                 * A sparse stream reserves nothing ahead of its end: the
+                 * clusters are allocated when the lazy writer's paging write
+                 * fills the range. Let the cache grow to the target without
+                 * sending every extending write down the non-cached path.
+                 */
+                Allocation = Target;
+            }
+            else if (DataAttribute)
             {
                 Allocation = DataAttribute->IsNonResident
                     ? (LONGLONG)NtfsAttributeGetPhysicalAllocationSize(DataAttribute)
                     : DataAttribute->Resident.DataLength;
+                if (!SizePersisted && Allocation > EndOffset)
+                    InterlockedExchange(&FileCB->StreamCB->TrimOnClose, TRUE);
             }
-            if (!SizePersisted && Allocation > EndOffset)
-                InterlockedExchange(&FileCB->StreamCB->TrimOnClose, TRUE);
             InterlockedIncrement(&VolCB->DirGeneration);
         }
         NtfsReleaseMetadata(VolCB);
