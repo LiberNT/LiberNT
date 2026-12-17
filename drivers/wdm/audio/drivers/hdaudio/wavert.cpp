@@ -330,6 +330,8 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetState(KSSTATE State)
         break;
 
     case KSSTATE_PAUSE:
+        if (m_State == KSSTATE_STOP && m_Mdl == NULL)
+            return STATUS_INVALID_DEVICE_STATE;
         if (m_State == KSSTATE_RUN)
             Status = Bus->SetDmaEngineState(Bus->Context, PauseState, 1, &m_Engine);
         break;
