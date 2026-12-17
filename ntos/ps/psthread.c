@@ -603,6 +603,7 @@ PsCreateSystemThreadEx(
                              THREAD_CREATE_FLAGS_CREATE_SUSPENDED,
                              StartRoutine,
                              StartContext,
+                             NULL,
                              NULL);
     if (!NT_SUCCESS(Status))
         return Status;
