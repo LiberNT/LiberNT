@@ -1045,7 +1045,7 @@ DxgkpReleasePresentEntry(
     {
         ASSERT(Entry->Device != NULL);
         if (Entry->Device != NULL)
-            DxgkPresentLimitCoreRelease(&Entry->Device->PresentLimit);
+            DxgkPresentLimitCoreRelease(DxgkDevicePresentLimitForSource(&Entry->Device->PresentLimit, Entry->VidPnSourceId));
         Entry->PresentLimitReservationOwned = FALSE;
     }
     if (Entry->CrossAdapterQueue != NULL)
@@ -1157,10 +1157,10 @@ NTSTATUS DxgkPresentSetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _In_ ULONG Reque
     if (InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
         return STATUS_DEVICE_REMOVED;
     if (Device->Adapter->NumberOfVideoPresentSources == 0)
-        return DxgkPresentLimitCoreSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
+        return DxgkDevicePresentLimitSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
     if (!DxgkpAcquirePresentQueues(Device->Adapter))
         return STATUS_DEVICE_REMOVED;
-    Status = DxgkPresentLimitCoreSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
+    Status = DxgkDevicePresentLimitSet(&Device->PresentLimit, RequestedLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT, DXGKRNL_PRESENT_QUEUE_DEPTH);
     DxgkpReleasePresentQueues(Device->Adapter);
     return Status;
 }
@@ -1173,12 +1173,12 @@ NTSTATUS DxgkPresentGetQueuedLimit(_In_ PDXGKRNL_DEVICE Device, _Out_ PUINT Queu
         return STATUS_DEVICE_REMOVED;
     if (Device->Adapter->NumberOfVideoPresentSources == 0)
     {
-        *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(&Device->PresentLimit);
+        *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(DxgkDevicePresentLimitForSource(&Device->PresentLimit, 0));
         return STATUS_SUCCESS;
     }
     if (!DxgkpAcquirePresentQueues(Device->Adapter))
         return STATUS_DEVICE_REMOVED;
-    *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(&Device->PresentLimit);
+    *QueuedPresentLimit = DxgkPresentLimitCoreGetLimit(DxgkDevicePresentLimitForSource(&Device->PresentLimit, 0));
     DxgkpReleasePresentQueues(Device->Adapter);
     return STATUS_SUCCESS;
 }
@@ -1267,7 +1267,7 @@ NTSTATUS DxgkPresentGetQueueLimitState(_In_ PDXGKRNL_DEVICE Device, _In_ D3DDDI_
         Status = Adapter->State != DxgkAdapterStateStarted ? STATUS_DEVICE_REMOVED : STATUS_INVALID_PARAMETER;
     else
     {
-        *LimitReached = DxgkPresentLimitCoreIsReached(&Device->PresentLimit);
+        *LimitReached = DxgkPresentLimitCoreIsReached(DxgkDevicePresentLimitForSource(&Device->PresentLimit, VidPnSourceId));
         Status = STATUS_SUCCESS;
     }
     DxgkpReleasePresentQueues(Adapter);
@@ -6863,14 +6863,14 @@ DxgkpQueuePresent(
 
     /* Completion wakes producers; the timeout also observes device teardown. */
     WaitTimeout.QuadPart = -100 * 10000;
-    WaitObjects[0] = &Entry->Device->PresentLimit.AvailableEvent;
+    WaitObjects[0] = &DxgkDevicePresentLimitForSource(&Entry->Device->PresentLimit, Entry->VidPnSourceId)->AvailableEvent;
     WaitObjects[1] = &Adapter->PresentStopEvent;
     for (;;)
     {
         Status = DxgkpCheckPresentAdmission(Adapter, Entry);
         if (!NT_SUCCESS(Status))
             goto RejectPresent;
-        if (DxgkPresentLimitCoreTryReserve(&Entry->Device->PresentLimit))
+        if (DxgkPresentLimitCoreTryReserve(DxgkDevicePresentLimitForSource(&Entry->Device->PresentLimit, Entry->VidPnSourceId)))
             break;
         if (Entry->DoNotWait)
         {
