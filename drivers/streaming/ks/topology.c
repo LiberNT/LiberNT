@@ -243,8 +243,8 @@ KspPinProperty(
     _Inout_ PVOID Data,
     _In_ const KSP_PINS *Pins)
 {
-    static const KSPIN_INTERFACE DefaultInterface = { { STATIC_KSINTERFACESETID_Standard }, KSINTERFACE_STANDARD_STREAMING, 0 };
-    static const KSPIN_MEDIUM DefaultMedium = { { STATIC_KSMEDIUMSETID_Standard }, KSMEDIUM_TYPE_ANYINSTANCE, 0 };
+    static const KSPIN_INTERFACE DefaultInterface = DEFINE_KSPIN_INTERFACE_ITEM(KSINTERFACESETID_Standard, KSINTERFACE_STANDARD_STREAMING);
+    static const KSPIN_MEDIUM DefaultMedium = DEFINE_KSPIN_MEDIUM_ITEM(KSMEDIUMSETID_Standard, KSMEDIUM_TYPE_ANYINSTANCE);
     PIO_STACK_LOCATION IoStack = IoGetCurrentIrpStackLocation(Irp);
     const KSP_PIN *Pin = (const KSP_PIN *)Property;
     const KSPIN_DESCRIPTOR *Descriptor;

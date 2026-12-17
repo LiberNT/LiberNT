@@ -149,6 +149,14 @@ START_TEST(KsClockFunctions)
 
 static
 NTSTATUS
+AllocatorHandler(
+    _In_ PIRP Irp)
+{
+    return KsCreateDefaultAllocator(Irp);
+}
+
+static
+NTSTATUS
 AllocatorCreate(
     _Out_ PKST_FILE File,
     _In_ ULONG Options,
@@ -165,7 +173,7 @@ AllocatorCreate(
     Framing.Frames = Frames;
     Framing.FrameSize = FrameSize;
     Framing.FileAlignment = Alignment;
-    return KstOpen(KsCreateDefaultAllocator, KSSTRING_Allocator, &Framing, sizeof(Framing), File);
+    return KstOpen(AllocatorHandler, KSSTRING_Allocator, &Framing, sizeof(Framing), File);
 }
 
 static

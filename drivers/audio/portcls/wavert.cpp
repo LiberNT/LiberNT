@@ -14,18 +14,7 @@ public:
     DECLARE_STD_UNKNOWN();
     DEFINE_STD_CONSTRUCTOR(CPortWaveRTStream);
 
-    STDMETHODIMP_(PMDL) AllocatePagesForMdl(_In_ PHYSICAL_ADDRESS HighAddress, _In_ SIZE_T TotalBytes);
-    STDMETHODIMP_(PMDL) AllocateContiguousPagesForMdl(_In_ PHYSICAL_ADDRESS LowAddress, _In_ PHYSICAL_ADDRESS HighAddress, _In_ SIZE_T TotalBytes);
-    STDMETHODIMP_(PVOID) MapAllocatedPages(_In_ PMDL MemoryDescriptorList, _In_ MEMORY_CACHING_TYPE CacheType);
-    STDMETHODIMP_(VOID) UnmapAllocatedPages(_In_ PVOID BaseAddress, _In_ PMDL MemoryDescriptorList);
-    STDMETHODIMP_(VOID) FreePagesFromMdl(_In_ PMDL MemoryDescriptorList);
-    STDMETHODIMP_(ULONG) GetPhysicalPagesCount(_In_ PMDL MemoryDescriptorList);
-#ifdef _MSC_VER
-    STDMETHODIMP_(PHYSICAL_ADDRESS) GetPhysicalPageAddress(_In_ PMDL MemoryDescriptorList, _In_ ULONG Index);
-#else
-    using IPortWaveRTStream::GetPhysicalPageAddress;
-    STDMETHODIMP_(PHYSICAL_ADDRESS *) GetPhysicalPageAddress(_Out_ PHYSICAL_ADDRESS *Result, _In_ PMDL MemoryDescriptorList, _In_ ULONG Index);
-#endif
+    IMP_IPortWaveRTStream;
 };
 
 STDMETHODIMP_(NTSTATUS)

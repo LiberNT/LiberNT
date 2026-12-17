@@ -67,7 +67,7 @@ public:
     STDMETHODIMP_(NTSTATUS) GetMapping(_In_ PVOID Tag, _Out_ PPHYSICAL_ADDRESS PhysicalAddress, _Out_ PVOID *VirtualAddress, _Out_ PULONG ByteCount, _Out_ PULONG Flags);
     STDMETHODIMP_(NTSTATUS) ReleaseMapping(_In_ PVOID Tag);
     STDMETHODIMP_(NTSTATUS) TerminatePacket();
-    STDMETHODIMP_(DWORD) SetPreFetchOffset(_In_ ULONG PreFetchOffset);
+    IMP_IPreFetchOffset;
 };
 
 class CPinWavePci : public CPin
@@ -185,12 +185,11 @@ CPortWavePciStream::TerminatePacket()
     return m_Pin->EndPacket();
 }
 
-STDMETHODIMP_(DWORD)
+STDMETHODIMP_(VOID)
 CPortWavePciStream::SetPreFetchOffset(
     _In_ ULONG PreFetchOffset)
 {
     m_Pin->SetPreFetch(PreFetchOffset);
-    return 0;
 }
 
 NTSTATUS

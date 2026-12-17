@@ -896,10 +896,9 @@ private:
             m_Port->Notify(ServiceGroup);
         }
 
-        STDMETHODIMP_(NTSTATUS) RegisterServiceGroup(_In_ PSERVICEGROUP ServiceGroup)
+        STDMETHODIMP_(void) RegisterServiceGroup(_In_ PSERVICEGROUP ServiceGroup)
         {
             m_Port->RegisterServiceGroup(ServiceGroup);
-            return STATUS_SUCCESS;
         }
     };
 

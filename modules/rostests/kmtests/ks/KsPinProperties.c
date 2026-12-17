@@ -27,7 +27,7 @@ static KSDATARANGE PlainRange;
 static const PKSDATARANGE RangeList[] = { &LongRange.Range, &PlainRange };
 static const PKSDATARANGE AttributeRanges[] = { &PlainRange, (PKSDATARANGE)&AttributeList };
 static const PKSDATARANGE ConstrainedList[] = { &PlainRange };
-static const KSPIN_MEDIUM Mediums[] = { { { 1 }, 2, 3 }, { { 4 }, 5, 6 } };
+static const KSPIN_MEDIUM Mediums[] = { { { { { 1 }, 2, 3 } } }, { { { { 4 }, 5, 6 } } } };
 static const KSPIN_DESCRIPTOR Pins[] =
 {
     { 0, NULL, RTL_NUMBER_OF(Mediums), Mediums, RTL_NUMBER_OF(RangeList), RangeList, KSPIN_DATAFLOW_IN, KSPIN_COMMUNICATION_SINK,

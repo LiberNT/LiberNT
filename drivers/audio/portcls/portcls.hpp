@@ -350,6 +350,19 @@ PcpQueryCapabilities(
 /* The header names this interface only for systems before NT6 */
 static const GUID PcpSlaveInterface = { 0x22C6AC62, 0x851B, 0x11D0, { 0x9A, 0x7F, 0x00, 0xAA, 0x00, 0x38, 0xAC, 0xFE } };
 
+#undef INTERFACE
+#define INTERFACE IPcpDmaChannelSlave
+DECLARE_INTERFACE_(IPcpDmaChannelSlave, IDmaChannel)
+{
+    DEFINE_ABSTRACT_UNKNOWN()
+    DEFINE_ABSTRACT_DMACHANNEL()
+    STDMETHOD_(NTSTATUS, Start)(THIS_ _In_ ULONG MapSize, _In_ BOOLEAN WriteToDevice) PURE;
+    STDMETHOD_(NTSTATUS, Stop)(THIS) PURE;
+    STDMETHOD_(ULONG, ReadCounter)(THIS) PURE;
+    STDMETHOD_(NTSTATUS, WaitForTC)(THIS_ _In_ ULONG Timeout) PURE;
+};
+#undef INTERFACE
+
 /* dma.cpp */
 VOID
 PcpDescribeMaster(

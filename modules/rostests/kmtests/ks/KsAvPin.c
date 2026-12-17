@@ -7,8 +7,8 @@
 
 #include "KsAv.h"
 
-static const KSPIN_INTERFACE StandardInterface = { { STATIC_KSINTERFACESETID_Standard }, KSINTERFACE_STANDARD_STREAMING, 0 };
-static const KSPIN_MEDIUM StandardMedium = { { STATIC_KSMEDIUMSETID_Standard }, KSMEDIUM_TYPE_ANYINSTANCE, 0 };
+static const KSPIN_INTERFACE StandardInterface = DEFINE_KSPIN_INTERFACE_ITEM(KSINTERFACESETID_Standard, KSINTERFACE_STANDARD_STREAMING);
+static const KSPIN_MEDIUM StandardMedium = DEFINE_KSPIN_MEDIUM_ITEM(KSMEDIUMSETID_Standard, KSMEDIUM_TYPE_ANYINSTANCE);
 
 #define TEST_PIN(Flow, Flags, Possible) \
     { \
@@ -356,7 +356,7 @@ START_TEST(KsAvClones)
 
     /* A clone has the frame, the offsets and the lock of the pointer it was made from */
     ok_eq_pointer(KsPinGetFirstCloneStreamPointer(Test.Pin), NULL);
-    KsStreamPointerAdvanceOffsets(Leading, 2, 0, FALSE);
+    ok_eq_hex(KsStreamPointerAdvanceOffsets(Leading, 2, 0, FALSE), STATUS_SUCCESS);
     ok_eq_hex(KsStreamPointerClone(Leading, CloneCanceled, sizeof(ULONG), &Clone), STATUS_SUCCESS);
     ok_eq_pointer(Clone->Context, Clone + 1);
     ok_eq_ulong(Clone->OffsetIn.Remaining, 6UL);

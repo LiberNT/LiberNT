@@ -175,7 +175,7 @@ static KSMULTIPLE_ITEM *check_items(KSMULTIPLE_ITEM *items, DWORD returned, ULON
 
 static KSMULTIPLE_ITEM *get_pin_items(HANDLE filter, const GUID *set, ULONG id, ULONG pin, ULONG item_size)
 {
-    DWORD returned;
+    DWORD returned = 0;
     KSP_PIN request;
 
     init_pin_request(&request, set, id, pin);
@@ -275,7 +275,7 @@ static void free_filter(struct ks_filter *filter)
 static KSMULTIPLE_ITEM *get_topology(HANDLE filter, ULONG id, ULONG item_size)
 {
     KSPROPERTY request;
-    DWORD returned;
+    DWORD returned = 0;
 
     request.Set = topology_set;
     request.Id = id;

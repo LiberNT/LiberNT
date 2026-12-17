@@ -26,12 +26,12 @@ static const KSDISPATCH_TABLE PcpPinDispatch =
 };
 
 /* The client of a wave pin decides whether it sends buffers or shares one with the device */
-static const KSPIN_INTERFACE PcpStreamInterface = { { STATICGUIDOF(KSINTERFACESETID_Standard) }, KSINTERFACE_STANDARD_STREAMING, 0 };
-static const KSPIN_INTERFACE PcpLoopedInterface = { { STATICGUIDOF(KSINTERFACESETID_Standard) }, KSINTERFACE_STANDARD_LOOPED_STREAMING, 0 };
+static const KSPIN_INTERFACE PcpStreamInterface = DEFINE_KSPIN_INTERFACE_ITEM(KSINTERFACESETID_Standard, KSINTERFACE_STANDARD_STREAMING);
+static const KSPIN_INTERFACE PcpLoopedInterface = DEFINE_KSPIN_INTERFACE_ITEM(KSINTERFACESETID_Standard, KSINTERFACE_STANDARD_LOOPED_STREAMING);
 
 static const KSPIN_MEDIUM PcpMediums[] =
 {
-    { { STATICGUIDOF(KSMEDIUMSETID_Standard) }, KSMEDIUM_TYPE_ANYINSTANCE, 0 }
+    DEFINE_KSPIN_MEDIUM_ITEM(KSMEDIUMSETID_Standard, KSMEDIUM_TYPE_ANYINSTANCE)
 };
 
 CPortBase::CPortBase(
@@ -198,6 +198,8 @@ CPortBase::QueryBase(
         *Interface = static_cast<IUnregisterPhysicalConnection *>(this);
     else if (IsEqualGUIDAligned(InterfaceId, IID_IPortClsPower))
         *Interface = static_cast<IPortClsPower *>(this);
+    else if (!HasSharedBuffer())
+        return CUnknown::NonDelegatingQueryInterface(InterfaceId, Interface);
     else if (IsEqualGUIDAligned(InterfaceId, IID_IPortClsPnp))
         *Interface = static_cast<IPortClsPnp *>(this);
     else if (IsEqualGUIDAligned(InterfaceId, IID_IPortClsStreamResourceManager) || IsEqualGUIDAligned(InterfaceId, IID_IPortClsStreamResourceManager2))
@@ -1132,5 +1134,5 @@ PcNewPort(
         return PcpNewPortWavePci(OutPort);
     if (IsEqualGUIDAligned(ClassId, CLSID_PortMidi) || IsEqualGUIDAligned(ClassId, EventPort))
         return PcpNewPortMidi(OutPort);
-    return STATUS_NOT_SUPPORTED;
+    return STATUS_NOT_FOUND;
 }
