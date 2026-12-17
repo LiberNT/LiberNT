@@ -532,6 +532,13 @@ License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
 URL: https://cgit.freebsd.org/src/tree/sys/dev/sound/pci/hda
 Modifications: none; the files are copied unchanged. drivers/wdm/audio/drivers/hdaudio/compat provides the FreeBSD kernel interfaces they use, hdacodec.c runs them on one audio function group, and hdacodec_level.c (BSD-2-Clause) sets a level in quarter decibels the way hdaa_audio_ctl_dev_volume does
 
+Title: Unicode CLDR time zone data
+Path: dll/win32/windows.globalization/time_zone_names.h
+Used Version: CLDR 48
+License: Unicode-3.0 (https://spdx.org/licenses/Unicode-3.0.html)
+URL: https://cldr.unicode.org
+Modifications: a table generated from the Windows zone mapping and the time zone aliases
+
 Title: Fluent UI System Icons
 Path: media/fonts/segmdl2.ttf
 Used Version: git commit b9d852d0c2

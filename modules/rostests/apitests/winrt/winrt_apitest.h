@@ -24,6 +24,10 @@ CreateAppShortcut(
     _Out_writes_(MAX_PATH) WCHAR *Path,
     _In_ const WCHAR *AppId);
 
+IIterable_HSTRING *
+CreateStringList(
+    _In_ const WCHAR *Text);
+
 static inline HSTRING
 CreateHString(
     _In_ const WCHAR *Text)
@@ -32,6 +36,20 @@ CreateHString(
 
     WindowsCreateString(Text, (UINT32)wcslen(Text), &String);
     return String;
+}
+
+#define ok_hstring(String, Expected) ok_hstring_(__LINE__, String, Expected)
+
+static inline void
+ok_hstring_(
+    _In_ int Line,
+    _In_opt_ HSTRING String,
+    _In_ const WCHAR *Expected)
+{
+    const WCHAR *Text = WindowsGetStringRawBuffer(String, NULL);
+
+    ok_(__FILE__, Line)(!wcscmp(Text, Expected), "got %s, expected %s\n", wine_dbgstr_w(Text), wine_dbgstr_w(Expected));
+    WindowsDeleteString(String);
 }
 
 static inline void

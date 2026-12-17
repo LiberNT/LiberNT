@@ -21,13 +21,6 @@
 /** Master/Slave devices */
 #define CHANNEL_PCAT_MAX_DEVICES     2
 
-/** Master/Slave devices for Bank 0 and Bank 1 */
-#define CHANNEL_PC98_MAX_DEVICES     4
-
-/** PC-98 ATA bank register */
-#define PC98_ATA_BANK                0x432
-#define PC98_ATA_BANK_32BIT_PORT     0x08
-
 /** Delay of 400ns */
 #define ATA_IO_WAIT()           KeStallExecutionProcessor(1)
 
@@ -273,25 +266,6 @@ ATA_SELECT_DEVICE(
     _In_ UCHAR DeviceNumber,
     _In_ UCHAR DeviceSelect)
 {
-#if defined(_M_IX86)
-    /* NEC extension to allow 4 drives per channel */
-    if ((ChanData->ChanInfo & CHANNEL_FLAG_CBUS) &&
-        (ChanData->LastAtaBankId != DeviceNumber))
-    {
-        UCHAR AtaBank;
-
-        ChanData->LastAtaBankId = DeviceNumber;
-
-        /* The 0x432 port is used to select the primary (0) or secondary (1) IDE channel */
-        AtaBank = DeviceNumber >> 1;
-
-        if (ChanData->ChanInfo & CHANNEL_FLAG_IO32)
-            AtaBank |= PC98_ATA_BANK_32BIT_PORT;
-
-        WRITE_PORT_UCHAR((PUCHAR)PC98_ATA_BANK, AtaBank);
-    }
-#endif
-
     ATA_WRITE(ChanData->Regs.Device, DeviceSelect, ChanData, MRES_TF);
     ATA_IO_WAIT();
 }
