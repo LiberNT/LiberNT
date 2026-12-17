@@ -160,6 +160,10 @@ START_TEST(JackInfo)
         Detail->cbSize = sizeof(*Detail);
         if (!SetupDiGetDeviceInterfaceDetailW(Devices, &Interface, Detail, sizeof(Buffer), NULL, NULL) || _wcsnicmp(Detail->DevicePath + 4, L"hdaudio#", 8))
             continue;
+
+        /* Drivers of other vendors have other names, and controls of their own */
+        if (_wcsnicmp(wcsrchr(Detail->DevicePath, L'\\'), L"\\e", 2))
+            continue;
         TestFilter(Detail->DevicePath);
         Count++;
     }
