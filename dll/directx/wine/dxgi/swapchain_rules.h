@@ -128,13 +128,75 @@ static inline UINT DxgiRefreshesToWait(bool flip, UINT held, UINT interval, UINT
     return passed < hold ? hold - passed : 0;
 }
 
+/* The intervals of the frames that still have refreshes to come, the one on the display first. */
+class DxgiFrameQueue
+{
+public:
+    enum { CAPACITY = 40 };
+
+private:
+    UINT count, left[CAPACITY];
+    bool indexed;
+    LONGLONG index, at;
+
+public:
+    explicit DxgiFrameQueue(LONGLONG now = 0) : count(0), left(), indexed(false), index(0), at(now) {}
+
+    UINT Count() const { return count; }
+
+    void Pass(UINT refreshes)
+    {
+        UINT done = 0;
+
+        while (done < count && refreshes >= left[done]) refreshes -= left[done++];
+        if (done < count) left[done] -= refreshes;
+        for (UINT i = done; i < count; ++i) left[i - done] = left[i];
+        count -= done;
+        assert(!count || left[0]);
+    }
+
+    /* A refresh keeps its number when its sample arrives later than expected, so it passes only once. A display
+     * that went idle stopped counting, and the time since the last call replaces the numbers. */
+    void Advance(UINT refreshes, LONGLONG vblank, LONGLONG period, LONGLONG now)
+    {
+        assert(period > 0);
+        assert(now >= at);
+        bool current = DxgiRefreshIsCurrent(refreshes, vblank, period, now);
+        LONGLONG number = refreshes + (now - vblank) / period - ((now - vblank) % period < 0);
+        LONGLONG passed = (now - at) / period;
+
+        if (current && indexed)
+        {
+            if (number < index) number = index;
+            if (passed <= number - index + 1) passed = number - index;
+        }
+        Pass(passed > UINT_MAX ? UINT_MAX : static_cast<UINT>(passed));
+        indexed = current;
+        index = number;
+        at = now;
+    }
+
+    /* A frame without an interval cancels the ones before it. */
+    void Add(UINT interval)
+    {
+        if (!interval)
+        {
+            count = 0;
+            return;
+        }
+        assert(count < CAPACITY);
+        left[count++] = interval;
+    }
+};
+
 /* The owner serializes the calls. */
 class DxgiFrameStatistics
 {
     enum { HISTORY = 64 };
     LONGLONG presents[HISTORY];
     UINT last, held;
-    bool disjoint;
+    DxgiFrameQueue queue, next;
+    bool reserved, disjoint;
     HMONITOR monitor;
     D3DKMT_HANDLE adapter, device;
     D3DDDI_VIDEO_PRESENT_SOURCE_ID source;
@@ -202,7 +264,7 @@ class DxgiFrameStatistics
     }
 
 public:
-    DxgiFrameStatistics() : presents(), last(0), held(0), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0) {}
+    DxgiFrameStatistics() : presents(), last(0), held(0), reserved(false), disjoint(false), monitor(NULL), adapter(0), device(0), source(0), period(0) {}
     ~DxgiFrameStatistics() { Close(); }
 
     void Start(bool flip) { disjoint = flip; }
@@ -216,6 +278,28 @@ public:
         if (!flip || !last) disjoint = true;
         last = count;
         held = interval;
+        queue = reserved ? next : DxgiFrameQueue(now.QuadPart);
+        queue.Add(interval);
+        reserved = false;
+    }
+
+    /* Whether a frame that may not wait finds limit frames before it. */
+    bool QueueFull(HWND window, UINT interval, UINT limit)
+    {
+        LONGLONG vblank = 0;
+        UINT refreshes = 0;
+        LARGE_INTEGER now;
+
+        assert(limit);
+        assert(limit <= DxgiFrameQueue::CAPACITY);
+        reserved = false;
+        if (!last || !interval || !Open(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY))) return false;
+        LastRefresh(&refreshes, &vblank);
+        QueryPerformanceCounter(&now);
+        next = queue;
+        next.Advance(refreshes, vblank, period, now.QuadPart);
+        reserved = next.Count() < limit;
+        return !reserved;
     }
 
     UINT RefreshesToWait(HWND window, bool flip, UINT interval)
@@ -224,6 +308,7 @@ public:
         UINT refreshes = 0;
         LARGE_INTEGER now;
 
+        reserved = false;
         if (!last || !interval || !Open(MonitorFromWindow(window, MONITOR_DEFAULTTOPRIMARY))) return 0;
         LastRefresh(&refreshes, &vblank);
         QueryPerformanceCounter(&now);
