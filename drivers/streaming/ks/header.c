@@ -211,7 +211,7 @@ KsAllocateObjectHeader(
     NewHeader->TargetState = KSTARGET_STATE_DISABLED;
     SecurityContext = IoStack->Parameters.Create.SecurityContext;
     if (SecurityContext != NULL)
-        NewHeader->AccessMask = SecurityContext->AccessState->PreviouslyGrantedAccess | SecurityContext->DesiredAccess;
+        NewHeader->AccessMask = SecurityContext->AccessState->PreviouslyGrantedAccess;
     KspInitializeCreateItems(&NewHeader->CreateItems, ItemsCount, ItemsList);
     InitializeListHead(&NewHeader->TargetEntry);
     InitializeListHead(&NewHeader->PowerEntry);

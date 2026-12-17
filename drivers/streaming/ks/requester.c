@@ -660,7 +660,10 @@ KspInject(
     KspSetBusy(Requester, FALSE);
     KeReleaseSpinLock(&Requester->Lock, OldIrql);
     KspDereferenceCarrier(Carrier);
-    return STATUS_INVALID_DEVICE_STATE;
+
+    /* The owner of the frame gets it back in the same way as behind the circuit */
+    Pin->FrameReturn(Public, Data, Size, Mdl, Context, STATUS_DEVICE_NOT_READY);
+    return STATUS_DEVICE_NOT_READY;
 }
 
 NTSTATUS

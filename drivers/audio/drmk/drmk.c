@@ -16,20 +16,27 @@
 
 #define DRMK_TAG 'kmrD'
 
-/* Content that nobody protects has the identifier zero and is in no list */
+/* This status has no public name */
+#define DRMK_NO_CONTENT ((NTSTATUS)0x800000CD)
+
+/* Content that nobody protects has the identifier zero and is in no list. Other content is a mix, and its parts can go before it does. */
 typedef struct _DRMK_CONTENT
 {
     LIST_ENTRY ListEntry;
     ULONG ContentId;
-    DRMRIGHTS Rights;
+    ULONG Round;
+    struct _DRMK_CONTENT *Next;
+    ULONG PartsCount;
+    _Field_size_(PartsCount) ULONG Parts[ANYSIZE_ARRAY];
 } DRMK_CONTENT, *PDRMK_CONTENT;
 
 static const GUID DrmkPropertySet = { STATIC_KSPROPSETID_DrmAudioStream };
 static KSPIN_LOCK DrmkLock;
 static LIST_ENTRY DrmkContents = { &DrmkContents, &DrmkContents };
 static ULONG DrmkLastId;
+static ULONG DrmkRound;
 
-/* TODO: the drivers on the way of protected content are not authenticated */
+/* TODO: there is no source of protected content, so nothing has restrictions and the drivers on the way are not authenticated */
 
 NTSTATUS
 NTAPI
@@ -65,13 +72,50 @@ DrmkFindContent(
     return NULL;
 }
 
+/* Every part is visited once, however often it is in the mix; FALSE when one of them is gone */
+static
+_Requires_lock_held_(DrmkLock)
+BOOLEAN
+DrmkIsComplete(
+    _In_ ULONG ContentId)
+{
+    PDRMK_CONTENT Content, Part, Waiting;
+    ULONG i;
+
+    Content = DrmkFindContent(ContentId);
+    if (Content == NULL)
+        return FALSE;
+    DrmkRound++;
+    Content->Round = DrmkRound;
+    Content->Next = NULL;
+    for (Waiting = Content; Waiting != NULL;)
+    {
+        Content = Waiting;
+        Waiting = Content->Next;
+        for (i = 0; i < Content->PartsCount; i++)
+        {
+            if (Content->Parts[i] == 0)
+                continue;
+            Part = DrmkFindContent(Content->Parts[i]);
+            if (Part == NULL)
+                return FALSE;
+            if (Part->Round == DrmkRound)
+                continue;
+            Part->Round = DrmkRound;
+            Part->Next = Waiting;
+            Waiting = Part;
+        }
+    }
+    return TRUE;
+}
+
 NTSTATUS
 NTAPI
 DrmGetContentRights(
     _In_ ULONG ContentId,
     _Out_ PDRMRIGHTS DrmRights)
 {
-    PDRMK_CONTENT Content;
+    BOOLEAN Complete;
     KIRQL OldIrql;
 
     PAGED_CODE();
@@ -79,14 +123,11 @@ DrmGetContentRights(
     if (ContentId == 0)
         return STATUS_SUCCESS;
     KeAcquireSpinLock(&DrmkLock, &OldIrql);
-    Content = DrmkFindContent(ContentId);
-    if (Content != NULL)
-        *DrmRights = Content->Rights;
+    Complete = DrmkIsComplete(ContentId);
     KeReleaseSpinLock(&DrmkLock, OldIrql);
-    return Content != NULL ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+    return Complete ? STATUS_SUCCESS : DRMK_NO_CONTENT;
 }
 
-/* A mix is restricted by everything that restricts one of its parts */
 NTSTATUS
 NTAPI
 DrmCreateContentMixed(
@@ -94,30 +135,20 @@ DrmCreateContentMixed(
     _In_ ULONG cContentId,
     _Out_ PULONG pMixedContentId)
 {
-    DRMRIGHTS Mixed = { FALSE, 0, FALSE }, Rights;
     PDRMK_CONTENT Content;
-    NTSTATUS Status;
     KIRQL OldIrql;
-    ULONG i;
 
     PAGED_CODE();
-    ASSERT(cContentId == 0 || paContentId != NULL);
-    *pMixedContentId = 0;
-    for (i = 0; i < cContentId; i++)
-    {
-        Status = DrmGetContentRights(paContentId[i], &Rights);
-        if (!NT_SUCCESS(Status))
-            return Status;
-        Mixed.CopyProtect = Mixed.CopyProtect || Rights.CopyProtect;
-        Mixed.DigitalOutputDisable = Mixed.DigitalOutputDisable || Rights.DigitalOutputDisable;
-        Mixed.Reserved |= Rights.Reserved;
-    }
-
-    Content = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Content), DRMK_TAG);
+    if (cContentId == 0 || paContentId == NULL || cContentId > MAXUSHORT)
+        return STATUS_INVALID_PARAMETER;
+    Content = ExAllocatePoolWithTag(NonPagedPoolNx, FIELD_OFFSET(DRMK_CONTENT, Parts) + cContentId * sizeof(Content->Parts[0]), DRMK_TAG);
     if (Content == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    Content->Rights = Mixed;
+    Content->PartsCount = cContentId;
+    RtlCopyMemory(Content->Parts, paContentId, cContentId * sizeof(Content->Parts[0]));
+
     KeAcquireSpinLock(&DrmkLock, &OldIrql);
+    Content->Round = DrmkRound;
     do
     {
         Content->ContentId = ++DrmkLastId;
@@ -137,13 +168,15 @@ DrmDestroyContent(
     KIRQL OldIrql;
 
     PAGED_CODE();
+    if (ContentId == 0)
+        return STATUS_SUCCESS;
     KeAcquireSpinLock(&DrmkLock, &OldIrql);
-    Content = ContentId != 0 ? DrmkFindContent(ContentId) : NULL;
+    Content = DrmkFindContent(ContentId);
     if (Content != NULL)
         RemoveEntryList(&Content->ListEntry);
     KeReleaseSpinLock(&DrmkLock, OldIrql);
     if (Content == NULL)
-        return STATUS_INVALID_PARAMETER;
+        return DRMK_NO_CONTENT;
     ExFreePoolWithTag(Content, DRMK_TAG);
     return STATUS_SUCCESS;
 }
@@ -158,10 +191,9 @@ DrmAddContentHandlers(
     DRMRIGHTS Rights;
 
     UNREFERENCED_PARAMETER(paHandlers);
-    UNREFERENCED_PARAMETER(NumHandlers);
 
     PAGED_CODE();
-    return DrmGetContentRights(ContentId, &Rights);
+    return NumHandlers != 0 ? DrmGetContentRights(ContentId, &Rights) : STATUS_SUCCESS;
 }
 
 /* Whoever cannot enforce rights only has to refuse content that has some */

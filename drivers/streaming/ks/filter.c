@@ -499,8 +499,10 @@ KspObjectIoControl(
     }
     if (NodeId == KSFILTER_NODE)
         return KspHandleControl(Object, Automation, Irp, KSFILTER_NODE);
-    if (NodeId >= Descriptor->NodeDescriptorsCount)
+    if (Descriptor->NodeDescriptorsCount == 0)
         return KspHandleControl(Object, NULL, Irp, NodeId);
+    if (NodeId >= Descriptor->NodeDescriptorsCount)
+        return STATUS_INVALID_DEVICE_REQUEST;
     return KspHandleControl(Object, KspNodeDescriptor(Descriptor, NodeId)->AutomationTable, Irp, NodeId);
 }
 

@@ -164,7 +164,8 @@ KspCallPropertyHandler(
     _In_ PIRP Irp,
     _In_opt_ PFNKSHANDLER Handler,
     _In_ const KSPROPERTY_ITEM *Item,
-    _In_ const KSP_REQUEST *Request)
+    _In_ const KSP_REQUEST *Request,
+    _In_ ULONG Information)
 {
     if (Handler == NULL)
         return STATUS_NOT_FOUND;
@@ -172,6 +173,7 @@ KspCallPropertyHandler(
         return STATUS_BUFFER_TOO_SMALL;
     if (Request->DataLength < Item->MinData)
         return STATUS_BUFFER_TOO_SMALL;
+    Irp->IoStatus.Information = Information;
     return Handler(Irp, Request->Identifier, Request->Data);
 }
 
@@ -268,10 +270,11 @@ KspHandleProperty(
     switch (Type)
     {
         case KSPROPERTY_TYPE_GET:
-            return KspCallPropertyHandler(Irp, Item->GetPropertyHandler, Item, &Request);
+            /* This is the answer of a handler that does not say how much it returns */
+            return KspCallPropertyHandler(Irp, Item->GetPropertyHandler, Item, &Request, Item->MinData);
 
         case KSPROPERTY_TYPE_SET:
-            return KspCallPropertyHandler(Irp, Item->SetPropertyHandler, Item, &Request);
+            return KspCallPropertyHandler(Irp, Item->SetPropertyHandler, Item, &Request, 0);
 
         case KSPROPERTY_TYPE_BASICSUPPORT:
         case KSPROPERTY_TYPE_DEFAULTVALUES:
