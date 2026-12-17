@@ -268,7 +268,15 @@ WpdMtpLoadFormatProps(
         return STATUS_SUCCESS;
     Status = WpdMtpQuery(Dev, MTP_OP_GET_OBJECT_PROPS_SUPPORTED, 1, Format->Code, 0, 0, &Op);
     if (!NT_SUCCESS(Status))
+    {
+        if (Status == STATUS_IO_TIMEOUT ||
+            Status == STATUS_DEVICE_NOT_CONNECTED ||
+            Status == STATUS_CANCELLED)
+        {
+            return Status;
+        }
         return STATUS_SUCCESS;
+    }
     RtlZeroMemory(&Set, sizeof(Set));
     Set.Data = Op.InData;
     Set.Size = Op.InLength;
@@ -420,7 +428,11 @@ WpdMtpLoadDevice(
     DPRINT1("WPDMTP: \"%S\" \"%S\" version \"%S\", %lu operations, %lu formats\n",
             Dev->Manufacturer, Dev->Model, Dev->DeviceVersion, Dev->OperationCount, Dev->FormatCount);
     for (Index = 0; Index < Dev->FormatCount; Index++)
-        WpdMtpLoadFormatProps(Dev, &Dev->Formats[Index]);
+    {
+        Status = WpdMtpLoadFormatProps(Dev, &Dev->Formats[Index]);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
     WpdMtpLoadDeviceProps(Dev);
     return WpdMtpLoadStorages(Dev);
 }

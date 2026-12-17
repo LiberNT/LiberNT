@@ -180,7 +180,7 @@ WpdMtpEvtPrepareHardware(
     UNREFERENCED_PARAMETER(ResourcesRaw);
     UNREFERENCED_PARAMETER(ResourcesTranslated);
     Dev->LowerDeviceObject = WdfDeviceWdmGetAttachedDevice(Device);
-    Dev->Stopping = FALSE;
+    WriteRelease8((volatile CHAR *)&Dev->Stopping, FALSE);
     return WpdMtpUsbConfigure(Dev);
 }
 
@@ -210,7 +210,7 @@ WpdMtpEvtD0Entry(
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(PreviousState);
-    Dev->Stopping = FALSE;
+    WriteRelease8((volatile CHAR *)&Dev->Stopping, FALSE);
     WpdMtpLock(Dev);
     Status = WpdMtpLoadDevice(Dev);
     WpdMtpUnlock(Dev);
@@ -236,7 +236,7 @@ WpdMtpEvtD0Exit(
     WpdMtpReleaseAllContexts(Dev);
     WpdMtpCloseSession(Dev);
     WpdMtpForgetAll(Dev);
-    Dev->Stopping = TRUE;
+    WriteRelease8((volatile CHAR *)&Dev->Stopping, TRUE);
     WpdMtpUnlock(Dev);
     WpdMtpUsbStopEvents(Dev);
     WdfIoQueuePurgeSynchronously(Dev->PendingQueue);

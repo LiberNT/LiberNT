@@ -47,6 +47,10 @@ typedef struct _tagpropertykey
 
 #define WPDMTP_TAG 'pMdW'
 
+#define WPDMTP_CONTROL_TIMEOUT_MS   5000UL
+#define WPDMTP_BULK_TIMEOUT_MS      10000UL
+#define WPDMTP_POLL_SLICE_MS        1000UL
+
 #define WPD_S_OK                    ((HRESULT)0x00000000L)
 #define WPD_S_FALSE                 ((HRESULT)0x00000001L)
 #define WPD_E_NOTIMPL               ((HRESULT)0x80004001L)
