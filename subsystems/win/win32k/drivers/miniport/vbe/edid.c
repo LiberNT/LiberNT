@@ -157,7 +157,7 @@ VBEReadEdidUsingSCI(
    ret = VideoPortDDCMonitorHelper(
       HwDeviceExtension,
       &DDCControl,
-      (PUCHAR)&Edid,
+      (PUCHAR)Edid,
       MAX_SIZE_OF_EDID);
 
    /*

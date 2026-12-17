@@ -728,6 +728,19 @@ DwmDxQueueGpuSurface(DWM_DX_GPU_SURFACE *Surface,
     return E_PENDING;
 }
 
+static BOOL
+DwmDxIsTransientCreateFailure(NTSTATUS Status)
+{
+    return Status == STATUS_NO_MEMORY ||
+           Status == STATUS_INSUFFICIENT_RESOURCES ||
+           Status == STATUS_GRAPHICS_NO_VIDEO_MEMORY ||
+           Status == STATUS_DEVICE_BUSY ||
+           Status == STATUS_DEVICE_NOT_READY ||
+           Status == STATUS_DELETE_PENDING ||
+           Status == STATUS_IO_TIMEOUT ||
+           Status == STATUS_DEVICE_REMOVED;
+}
+
 static NTSTATUS
 DwmDxRegisterSurface(HWND Window,
                      const LUID *Luid,
@@ -780,10 +793,9 @@ DwmDxRegisterSurface(HWND Window,
     {
         DwmDxReportFailure("create_allocation", Status);
         if (Status == STATUS_INVALID_PARAMETER || Status == STATUS_NOT_SUPPORTED)
-        {
             g_DxDevices[DeviceIndex].NoOsSurface = TRUE;
+        if (!DwmDxIsTransientCreateFailure(Status))
             Status = STATUS_NOT_SUPPORTED;
-        }
         return Status;
     }
     if (Create.hResource == 0 || Create.hGlobalShare == 0 ||

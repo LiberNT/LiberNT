@@ -2421,7 +2421,7 @@ RxDispatchToWorkerThread(
     PRX_WORK_DISPATCH_ITEM DispatchItem;
 
     /* Allocate a bit of context */
-    DispatchItem = RxAllocatePoolWithTag(PagedPool, sizeof(RX_WORK_DISPATCH_ITEM), RX_WORKQ_POOLTAG);
+    DispatchItem = RxAllocatePoolWithTag(NonPagedPool, sizeof(RX_WORK_DISPATCH_ITEM), RX_WORKQ_POOLTAG);
     if (DispatchItem == NULL)
     {
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -5655,6 +5655,8 @@ RxMarkFobxOnCleanup(
 
     PAGED_CODE();
 
+    *NeedPurge = FALSE;
+
     /* No FOBX, nothing to mark */
     if (pFobx == NULL)
     {
@@ -8096,6 +8098,17 @@ RxSpinUpRequestsDispatcher(
 
             DPRINT("Workqueue: calling %p(%p)\n", WorkItem->WorkerRoutine, WorkItem->Parameter);
             WorkItem->WorkerRoutine(WorkItem->Parameter);
+
+            KeAcquireSpinLock(&RxDispatcher->SpinUpRequestsLock, &OldIrql);
+            if (!IsListEmpty(&RxDispatcher->SpinUpRequests))
+            {
+                ListEntry = RemoveHeadList(&RxDispatcher->SpinUpRequests);
+            }
+            else
+            {
+                ListEntry = &RxDispatcher->SpinUpRequests;
+            }
+            KeReleaseSpinLock(&RxDispatcher->SpinUpRequestsLock, OldIrql);
         }
     } while (RxDispatcher->State == RxDispatcherActive);
 

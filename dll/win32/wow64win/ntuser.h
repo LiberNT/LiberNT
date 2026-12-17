@@ -890,6 +890,14 @@ W32KAPI BOOL    WINAPI NtUserGetPointerInfoList( UINT32 id, POINTER_INPUT_TYPE t
                                                  UINT32 *entry_count, UINT32 *pointer_count, void *pointer_info );
 W32KAPI BOOL    WINAPI NtUserGetPointerType( UINT32 id, POINTER_INPUT_TYPE *type );
 W32KAPI BOOL    WINAPI NtUserGetPointerDeviceRects( HANDLE handle, RECT *device_rect, RECT *display_rect );
+W32KAPI BOOL    WINAPI NtUserDrainThreadCoreMessagingCompletions2( HWND hwnd, void *context, DWORD count );
+W32KAPI BOOL    WINAPI NtUserDelegateInput( DWORD thread, void *callback, void *context, HWND hwnd, UINT flags, ULONG reserved );
+W32KAPI BOOL    WINAPI NtUserHandleDelegatedInput( const MSG *msg, UINT action );
+W32KAPI HANDLE  WINAPI NtUserInitThreadCoreMessagingIocp2( HWND hwnd, DWORD *reserved );
+W32KAPI DWORD   WINAPI NtUserScheduleDispatchNotification( HWND hwnd, LPARAM lparam, DWORD flags, DWORD reserved, DWORD type );
+W32KAPI BOOL    WINAPI NtUserGetPointerInputTransform( UINT32 id, UINT32 count, INPUT_TRANSFORM *transform );
+W32KAPI BOOL    WINAPI NtUserGetRawPointerDeviceData( UINT32 id, UINT32 history, UINT32 count,
+                                                      POINTER_DEVICE_PROPERTY *properties, LONG *values );
 W32KAPI INT     WINAPI NtUserGetPriorityClipboardFormat( UINT *list, INT count );
 W32KAPI BOOL    WINAPI NtUserGetProcessDefaultLayout( ULONG *layout );
 W32KAPI ULONG   WINAPI NtUserGetProcessDpiAwarenessContext( HANDLE process );
@@ -983,7 +991,6 @@ W32KAPI BOOL    WINAPI NtUserRemoveClipboardFormatListener( HWND hwnd );
 W32KAPI BOOL    WINAPI NtUserRemoveMenu( HMENU menu, UINT id, UINT flags );
 W32KAPI HANDLE  WINAPI NtUserRemoveProp( HWND hwnd, const WCHAR *str );
 W32KAPI BOOL    WINAPI NtUserReplyMessage( LRESULT result );
-W32KAPI INT     WINAPI NtUserScheduleDispatchNotification( HWND hwnd );
 W32KAPI BOOL    WINAPI NtUserScrollDC( HDC hdc, INT dx, INT dy, const RECT *scroll, const RECT *clip,
                                        HRGN ret_update_rgn, RECT *update_rect );
 W32KAPI INT     WINAPI NtUserScrollWindowEx( HWND hwnd, INT dx, INT dy, const RECT *rect,

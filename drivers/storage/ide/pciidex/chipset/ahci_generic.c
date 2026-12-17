@@ -485,11 +485,16 @@ AtaAhciAttachChannel(
     if (Attach)
     {
         /* We do enable interrupts in the QBR handler */
+        ChanData->IsPollingStopped = FALSE;
     }
     else
     {
         AtaChanEnableInterruptsSync(ChanData, FALSE);
         AtaAhciStopDma(ChanData);
+        AtaAhciStopPollingTimer(ChanData);
+        KeFlushQueuedDpcs();
+        KeCancelTimer(&ChanData->PollingTimer);
+        KeFlushQueuedDpcs();
     }
 
     return STATUS_SUCCESS;

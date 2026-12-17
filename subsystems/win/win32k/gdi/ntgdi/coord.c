@@ -931,7 +931,17 @@ IntGdiSetMapMode(
         return MapMode;
 
     if (szlPixel.cx == 0 && MapMode != MM_TEXT && MapMode != MM_ANISOTROPIC)
+    {
+        PPDEVOBJ ppdevScreen = MultiScreenDevice(dc->ppdev);
+
         PDEVOBJ_vGetDeviceSize(dc->ppdev, &szlPixel, &szlMm);
+        if (ppdevScreen != dc->ppdev)
+        {
+            SIZEL szlOther;
+
+            PDEVOBJ_vGetDeviceSize(ppdevScreen, &szlPixel, &szlOther);
+        }
+    }
 
     flXform = pdcattr->flXform & ~(ISO_OR_ANISO_MAP_MODE|PTOD_EFM22_NEGATIVE|
         PTOD_EFM11_NEGATIVE|POSITIVE_Y_IS_UP|PAGE_TO_DEVICE_SCALE_IDENTITY|

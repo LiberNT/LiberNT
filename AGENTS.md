@@ -22,7 +22,7 @@ Most of the tree is still shared with ReactOS, and the components synchronised w
 | RISC-V64 | The HAL of the port in progress. | `hal/halriscv64` |
 | 32-bit applications | WoW64 on every 64-bit target. On ARM64, FEX runs the x86 code, and ARM64EC/CHPE is supported. | `dll/win32/wow64`, `dll/win32/wow64cpu`, `dll/win32/wow64win` |
 | Graphics | A WDDM graphics kernel, D3D11/DComp DWM desktop compositor, and native WDDM DXGI/D3D9–12/OpenGL/Vulkan stack (`BasicDisplay` scanout + `BasicRender` LLVMpipe/Lavapipe software fallback with Windows 11 DXGI adapter projection). | `drivers/directx/dxgkrnl`, `base/system/dwm`, `dll/directx/wine` |
-| File systems | A new NTFS driver and library. The original driver is still in the tree. | `drivers/filesystems/ntfs_new`, `sdk/lib/fslib/ntfslib_new` |
+| File systems | A new NTFS driver and library. | `drivers/filesystems/ntfs_new`, `sdk/lib/fslib/ntfslib_new` |
 | Buses | USB xHCI and SD bus drivers. | `drivers/usb/usbxhci`, `drivers/bus/sd` |
 | Boards | Raspberry Pi drivers, including VideoCore graphics, RP1 Ethernet and CYW43455 Wi-Fi. | `drivers/directx/rpi3vc4`, `drivers/directx/rpi5vc4`, `drivers/network/dd/rp1gem`, `drivers/network/dd/cyw43455` |
 
@@ -197,7 +197,8 @@ python3 ~/reactos-scripts/kdnet/kdnet.py --local <interface cabled to the machin
 
 `kdnet.py` is a host tool kept outside this repository, like `vm_monitor.py`.
 
-- There is no key, no DHCP and no relay, and the host interface needs no address. The machine broadcasts everything it logs as plain UDP from `0.0.0.0` to port 6666, the port the boot loader's UDP log uses, and reads what the host broadcasts to port 6665. Ctrl-C breaks in; `kdb:>` then works as usual.
+- There is no key, no DHCP and no relay, and the host interface needs no address. The machine broadcasts everything it logs as plain UDP from `0.0.0.0` to port 6666, the port the boot loader's UDP log uses, and reads its input from port 6665. Ctrl-C breaks in; `kdb:>` then works as usual.
+- Each input datagram starts with `LNKD` and the MAC of the debugger port it is for, `ff:ff:ff:ff:ff:ff` for every machine; input without that header counts only in a frame sent to the port's own MAC. The machine drops anything else before reading it, `!kdpull` replies included, so several machines can share one switch: `kdnet.py --local <interface> --target <MAC>` drives one of them, and without `--target` it addresses them all. The boot log line `Network debugger: <MAC> broadcasts to UDP port 6666` gives the MAC.
 - Anyone on that cable can read the log and control the debugger, so use it only on a dedicated cable. For other networks use the modes below, which are encrypted.
 - Output waits in a 4 MB ring until a link exists, so a cable plugged in late still gets the log from its start.
 - Ctrl-] leaves `kdnet.py`.

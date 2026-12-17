@@ -2511,7 +2511,7 @@ static BOOL refill_cyclic_period(struct reactos_stream *stream, BOOL notified)
 
     if (!reactos_wavert_cyclic_position(stream->rt_period_frames, stream->device_frame_size,
                                         stream->rt_period_index, position.PlayOffset,
-                                        position.WriteOffset, &progress))
+                                        position.WriteOffset, notified, &progress))
         return FALSE;
 
     if (progress.advanced)
@@ -2863,7 +2863,7 @@ static BOOL read_wavert_capture_frame(struct reactos_stream *stream, UINT32 *fra
     if (!pin_ioctl(stream->user_pin, IOCTL_KS_PROPERTY, &property, sizeof(property),
                    &position, sizeof(position), &returned) || returned < sizeof(position))
         return FALSE;
-    *frame = (UINT32)((position.PlayOffset / stream->device_frame_size) % stream->rt_buffer_frames);
+    *frame = (UINT32)((position.WriteOffset / stream->device_frame_size) % stream->rt_buffer_frames);
     return TRUE;
 }
 
@@ -2915,15 +2915,9 @@ static HRESULT start_physical_stream(struct reactos_stream *stream)
     if (stream->rt_enabled)
     {
         EnterCriticalSection(&stream->lock);
-        if (stream->flow == eCapture)
-        {
-            UINT32 device_frame;
-
-            stream->rt_capture_frame = read_wavert_capture_frame(stream, &device_frame) ? device_frame : 0;
-        }
-        else if (stream->rt_client_writes)
+        if (stream->rt_client_writes)
             prime_client_wavert_buffer(stream);
-        else if (!prime_wavert_buffer(stream))
+        else if (stream->flow != eCapture && !prime_wavert_buffer(stream))
         {
             stream->started = FALSE;
             LeaveCriticalSection(&stream->lock);
@@ -2939,6 +2933,16 @@ static HRESULT start_physical_stream(struct reactos_stream *stream)
             stream->started = FALSE;
             LeaveCriticalSection(&stream->lock);
             return hr;
+        }
+
+        /* A stream that does not run reports position 0, but goes on from where it was paused */
+        if (stream->flow == eCapture)
+        {
+            UINT32 device_frame;
+
+            EnterCriticalSection(&stream->lock);
+            stream->rt_capture_frame = read_wavert_capture_frame(stream, &device_frame) ? device_frame : 0;
+            LeaveCriticalSection(&stream->lock);
         }
 
         if (stream->rt_packet_mode && !submit_primed_wavert_buffer(stream))

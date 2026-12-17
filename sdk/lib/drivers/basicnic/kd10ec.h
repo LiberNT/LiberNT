@@ -170,7 +170,7 @@ typedef struct _RTL_DESCRIPTOR
 
 C_ASSERT(sizeof(RTL_DESCRIPTOR) == 16);
 
-#define RTL_RX_COUNT            64
+#define RTL_RX_COUNT            256
 #define RTL_TX_COUNT            16
 #define RTL_BUFFER_SIZE         2048
 #define RTL_MAX_FRAME           1514

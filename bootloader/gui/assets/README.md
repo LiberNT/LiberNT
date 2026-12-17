@@ -24,8 +24,6 @@ Firmware must expose the input device through these protocols. This does not add
 
 ## Validation
 
-From the repository root, run `python3 submodules/host-tests/bootloader/boot-menu-test.py output-Clang-amd64-release` against a build with the default timeout settings and the `bootloader` and `bootloadermediabcd` targets. The test uses QEMU, UEFI firmware and mtools to exercise both menus, the options delivered to winload and the timeout of the BCD store. It defaults to Linux KVM with OVMF; `--accel`, `--code` and `--vars` select another accelerator and firmware.
-
 `uefildr` builds on ARM64; `uefildr`, `freeldr` and `rosload` build on amd64 and i386 with `CCACHE_DISABLE=1`. ARM64 VM checks exercise the menu tree, touch taps, relative mouse clicks, both volume directions, countdown resets, volume entry during the initial timeout, and the BGRT loading transition. The central firmware-logo pixels match before menu entry and after the tablet countdown starts loading. The single-processor action is verified to supply `NUMPROC=1` before firmware handoff. Input checks inject UEFI key/pointer responses through the debugger: the current ARM64 test firmware omits USB pointer drivers, and its USB keyboard driver does not deliver volume scan codes. These checks validate the loader response to firmware input; they do not establish physical device support.
 
 ## Unused wallpaper artwork
