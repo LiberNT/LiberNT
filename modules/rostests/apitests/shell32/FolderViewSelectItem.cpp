@@ -176,6 +176,56 @@ TestSelectItem(IFolderView *View, IShellFolder *Folder)
     ok_int(SelectedCount(View), 1);
 }
 
+static VOID
+TestProfileView()
+{
+    CHostBrowser Browser;
+    PIDLIST_ABSOLUTE Root = NULL, Profile = NULL, Parent = NULL;
+    IShellFolder *Folder = NULL;
+    IShellView *ShellView = NULL;
+    IFolderView *View = NULL;
+    IPersistFolder2 *Persist = NULL;
+    FOLDERSETTINGS Settings = { FVM_DETAILS, 0 };
+    RECT rc = { 0, 0, 300, 200 };
+    HWND Window = NULL;
+
+    WCHAR Path[MAX_PATH];
+    HRESULT hr = SHParseDisplayName(L"::{59031a47-3f72-44a7-89c5-5595fe6b30ee}", NULL, &Root, 0, NULL);
+    if (SUCCEEDED(hr))
+        hr = SHGetFolderPathW(NULL, CSIDL_PROFILE, NULL, SHGFP_TYPE_CURRENT, Path);
+    if (SUCCEEDED(hr))
+        hr = SHParseDisplayName(Path, NULL, &Profile, 0, NULL);
+    if (SUCCEEDED(hr))
+        hr = SHBindToObject(NULL, Root, NULL, IID_PPV_ARGS(&Folder));
+    if (SUCCEEDED(hr))
+        hr = Folder->CreateViewObject(Browser.m_hwnd, IID_PPV_ARGS(&ShellView));
+    if (SUCCEEDED(hr))
+        hr = ShellView->CreateViewWindow(NULL, &Settings, &Browser, &rc, &Window);
+    if (SUCCEEDED(hr))
+        hr = ShellView->QueryInterface(IID_PPV_ARGS(&View));
+    if (SUCCEEDED(hr))
+        hr = View->GetFolder(IID_PPV_ARGS(&Persist));
+    if (SUCCEEDED(hr))
+        hr = Persist->GetCurFolder(&Parent);
+    ok_hex(hr, S_OK);
+    if (Parent)
+        ok(ILIsEqual(Parent, Profile), "View uses a different parent from profile notifications\n");
+    ILFree(Parent);
+    if (Persist)
+        Persist->Release();
+    if (View)
+        View->Release();
+    if (Window)
+        ShellView->DestroyViewWindow();
+    if (ShellView)
+        ShellView->Release();
+    if (Folder)
+        Folder->Release();
+    ILFree(Profile);
+    ILFree(Root);
+}
+
+
 START_TEST(FolderViewSelectItem)
 {
     WCHAR Dir[MAX_PATH], Path[MAX_PATH];
@@ -280,5 +330,6 @@ START_TEST(FolderViewSelectItem)
         DeleteFileW(Path);
     }
     RemoveDirectoryW(Dir);
+    TestProfileView();
     CoUninitialize();
 }

@@ -14,7 +14,14 @@ HRESULT CUsersFilesFolder::EnsureProfile()
         return S_OK;
     if (!m_pidlRoot)
         return E_UNEXPECTED;
-    return SHELL32_CoCreateInitSF(m_pidlRoot, &CLSID_ShellFSFolder, CSIDL_PROFILE,
+
+    /* The view watches the inner folder's PIDL. File notifications use the
+     * physical profile as their parent, while GetCurFolder keeps our namespace root. */
+    CComHeapPtr<ITEMIDLIST> pidlProfile;
+    HRESULT hr = SHGetSpecialFolderLocation(NULL, CSIDL_PROFILE, &pidlProfile);
+    if (FAILED(hr))
+        return hr;
+    return SHELL32_CoCreateInitSF(pidlProfile, &CLSID_ShellFSFolder, CSIDL_PROFILE,
                                   IID_PPV_ARG(IShellFolder2, &m_pProfile));
 }
 
