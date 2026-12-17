@@ -174,6 +174,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ks/PcMidi.cpp
     ks/PcPacket.cpp
     ks/PcTest.cpp
+    usbaudio/UsbAudio.c
     ndis/NdisIfProvider.c
     ndis/NdisRwLock.c
     ndis/NdisWdiIhvResponse.c
@@ -699,8 +700,8 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
 else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
-target_link_libraries(kmtest_drv stdunk kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
-add_importlibs(kmtest_drv battc drmk ks ksecdd ndis portcls smclib ntoskrnl hal)
+target_link_libraries(kmtest_drv stdunk kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib usbaudio_lib ${PSEH_LIB})
+add_importlibs(kmtest_drv battc drmk ks ksecdd ndis portcls smclib usbd ntoskrnl hal)
 add_importlibs(kmtest_drv dxgkrnl dxgmms2)
 if(KMTEST_KSR_APISET)
     add_importlibs(kmtest_drv ext-ms-win-ntos-ksr-l1-1-5)
