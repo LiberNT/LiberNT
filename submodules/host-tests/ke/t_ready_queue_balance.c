@@ -8,6 +8,7 @@
 #include "ntos/ke/schedule.c"
 #include <hostrt.h>
 #include <stdlib.h>
+#include <sys/mman.h>
 
 #define CPUS 4
 
@@ -33,8 +34,10 @@ BOOLEAN FASTCALL KiSwapContext(KIRQL WaitIrql, PKTHREAD CurrentThread) { (void)W
 
 static KIPCR Pcr[CPUS];
 static KTHREAD Idle[CPUS], Busy[CPUS];
-static KTHREAD Crowd[KI_BALANCE_SCAN_LIMIT];
+static KTHREAD Crowd[3 * KI_BALANCE_SCAN_LIMIT], Late[KI_BALANCE_SCAN_LIMIT];
+static PKTHREAD Gone;
 static PLONG ReleaseWatch;
+static VOID (*AfterRelease)(VOID);
 static ULONG Preempting;
 
 /* Every processor of the test may run the thread */
@@ -78,7 +81,9 @@ static VOID Reset(VOID)
     }
     KeNumberProcessors = CPUS;
     KeTickCount.LowPart = 1000;
+    RtlZeroMemory(KiReadyMarks, sizeof(KiReadyMarks));
     ReleaseWatch = NULL;
+    AfterRelease = NULL;
     Preempting = 0;
     HostUseProcessorBlock(&Pcr[1]);
     HostIrql = DISPATCH_LEVEL;
@@ -106,22 +111,79 @@ static VOID PinTo(PKTHREAD Thread, ULONG Cpu)
     KiAddProcessorToSet(KiThreadAffinity(Thread), Cpu);
 }
 
-/* Releasing the watched lock lets processor 3 preempt threads onto the head of its queue before the balancer comes back */
+/* The balancer just dropped the watched lock: what processor 3 does before the balancer takes it again */
 LONG _InterlockedAnd(LONG volatile *Target, LONG Value)
+{
+    LONG Old = __atomic_fetch_and(Target, Value, __ATOMIC_SEQ_CST);
+    VOID (*Action)(VOID) = AfterRelease;
+
+    if ((Target == ReleaseWatch) && (Action != NULL))
+    {
+        ReleaseWatch = NULL;
+        AfterRelease = NULL;
+        Action();
+    }
+    return Old;
+}
+
+static VOID Watch(VOID (*Action)(VOID))
+{
+    ReleaseWatch = (PLONG)&Pcr[3].Prcb.PrcbLock;
+    AfterRelease = Action;
+}
+
+/* Threads preempted on processor 3 go back to the head of its queue */
+static VOID PreemptLate(VOID)
 {
     ULONG Index;
 
-    if ((Target == ReleaseWatch) && (Preempting != 0))
+    for (Index = 0; Index < Preempting; Index++)
     {
-        ReleaseWatch = NULL;
-        for (Index = 0; Index < Preempting; Index++)
-        {
-            Queue(&Crowd[Index], 3, 8, 0);
-            RemoveEntryList(&Crowd[Index].WaitListEntry);
-            InsertHeadList(&Pcr[3].Prcb.DispatcherReadyListHead[8], &Crowd[Index].WaitListEntry);
-        }
+        Queue(&Late[Index], 3, 8, 0);
+        RemoveEntryList(&Late[Index].WaitListEntry);
+        InsertHeadList(&Pcr[3].Prcb.DispatcherReadyListHead[8], &Late[Index].WaitListEntry);
     }
-    return __atomic_fetch_and(Target, Value, __ATOMIC_SEQ_CST);
+}
+
+/* Another processor's survey chose a different thread of processor 3, then processor 3 preempted threads */
+static VOID OtherChoice(VOID)
+{
+    KiReadyMarks[3].Chosen[8] = &Crowd[0].WaitListEntry;
+    PreemptLate();
+}
+
+/* The chosen thread left processor 3's queue and its memory went away */
+static VOID RunAndFree(VOID)
+{
+    KiAcquirePrcbLock(&Pcr[3].Prcb);
+    KiReadyQueueRemove(&Pcr[3].Prcb, Gone, 8);
+    KiReleasePrcbLock(&Pcr[3].Prcb);
+    mprotect(Gone, 4096, PROT_NONE);
+}
+
+/* The chosen thread may now run on processor 3 only; it stays in that queue */
+static VOID Narrow(VOID)
+{
+    static KAFFINITY Only3[1] = { (KAFFINITY)1 << 3 };
+    PKTHREAD Thread = CONTAINING_RECORD(Pcr[3].Prcb.DispatcherReadyListHead[8].Flink, KTHREAD, WaitListEntry);
+
+    KiAcquireThreadLock(Thread);
+    KiSetAffinityThread(Thread, Only3);
+    KiReleaseThreadLock(Thread);
+}
+
+/* The first Count entries of processor 3's queue are still Crowd[0..Count-1], in order */
+static BOOLEAN PrefixInPlace(ULONG Count, KPRIORITY Priority)
+{
+    PLIST_ENTRY Head = &Pcr[3].Prcb.DispatcherReadyListHead[Priority], Entry = Head->Flink;
+    ULONG Index;
+
+    for (Index = 0; Index < Count; Index++, Entry = Entry->Flink)
+    {
+        if ((Entry == Head) || (Entry != &Crowd[Index].WaitListEntry) || (Crowd[Index].State != Ready))
+            return FALSE;
+    }
+    return TRUE;
 }
 
 static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu)
@@ -220,7 +282,7 @@ int main(void)
     HOST_CHECK(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
     HOST_CHECK(QueuedOn(&Starved, 1));
 
-    /* One entry further, the survey leaves processor 3's lock without looking */
+    /* One entry further, a pass leaves processor 3's lock without looking; the next pass goes on from there */
     Reset();
     for (Index = 0; Index < KI_BALANCE_SCAN_LIMIT; Index++)
     {
@@ -231,9 +293,32 @@ int main(void)
     HOST_CHECK_MSG(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum),
                    "the survey looked past %d entries of processor 3's queue under its lock", KI_BALANCE_SCAN_LIMIT);
     HOST_CHECK(QueuedOn(&Starved, 3));
-    HOST_CHECK(Pcr[1].Prcb.ReadySummary == 0);
+    HOST_CHECK_MSG(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum),
+                   "a second pass never reached the thread behind %d pinned entries", KI_BALANCE_SCAN_LIMIT);
+    HOST_CHECK(QueuedOn(&Starved, 1));
+    HOST_CHECK_MSG(PrefixInPlace(KI_BALANCE_SCAN_LIMIT, 8), "the pinned entries were moved or reordered");
 
-    /* The entries of a higher priority list count against the same lock hold */
+    /* Behind twice the window, the third pass reaches it, and each pass looks at one window only */
+    Reset();
+    for (Index = 0; Index < 2 * KI_BALANCE_SCAN_LIMIT; Index++)
+    {
+        Queue(&Crowd[Index], 3, 8, 40);
+        PinTo(&Crowd[Index], 3);
+    }
+    Queue(&Starved, 3, 8, 20);
+    for (Index = 2 * KI_BALANCE_SCAN_LIMIT; Index < 3 * KI_BALANCE_SCAN_LIMIT; Index++)
+    {
+        Queue(&Crowd[Index], 3, 8, 10);
+        PinTo(&Crowd[Index], 3);
+    }
+    HOST_CHECK(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK_MSG(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum),
+                   "the third pass did not reach the thread behind %d pinned entries", 2 * KI_BALANCE_SCAN_LIMIT);
+    HOST_CHECK(QueuedOn(&Starved, 1));
+    HOST_CHECK(PrefixInPlace(2 * KI_BALANCE_SCAN_LIMIT, 8));
+
+    /* The entries of a higher priority list count against the same lock hold; the next pass goes past them */
     Reset();
     for (Index = 0; Index < KI_BALANCE_SCAN_LIMIT; Index++)
     {
@@ -244,24 +329,89 @@ int main(void)
     HOST_CHECK_MSG(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum),
                    "the survey went on to a lower priority list after %d entries under one lock", KI_BALANCE_SCAN_LIMIT);
     HOST_CHECK(QueuedOn(&Starved, 3));
-
-    /* Threads preempted on processor 3 between the survey and the take: the chosen thread is still within reach */
-    Reset();
-    Queue(&Starved, 3, 8, 20);
-    ReleaseWatch = (PLONG)&Pcr[3].Prcb.PrcbLock;
-    Preempting = KI_BALANCE_SCAN_LIMIT - 1;
     HOST_CHECK(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK(QueuedOn(&Starved, 1));
+    HOST_CHECK(PrefixInPlace(KI_BALANCE_SCAN_LIMIT, 9));
+
+    /* The entry a pass stopped at leaves the queue before the next pass: that pass goes on from the entry before it */
+    Reset();
+    for (Index = 0; Index < 2 * KI_BALANCE_SCAN_LIMIT; Index++)
+    {
+        Queue(&Crowd[Index], 3, 8, 40);
+        PinTo(&Crowd[Index], 3);
+    }
+    Queue(&Starved, 3, 8, 20);
+    HOST_CHECK(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK(KiReadyMarks[3].Resume[8] == &Crowd[KI_BALANCE_SCAN_LIMIT - 1].WaitListEntry);
+    KiAcquirePrcbLock(&Pcr[3].Prcb);
+    KiReadyQueueRemove(&Pcr[3].Prcb, &Crowd[KI_BALANCE_SCAN_LIMIT - 1], 8);
+    KiReleasePrcbLock(&Pcr[3].Prcb);
+    HOST_CHECK_MSG(KiReadyMarks[3].Resume[8] == &Crowd[KI_BALANCE_SCAN_LIMIT - 2].WaitListEntry,
+                   "the resume point still names an entry that left the queue");
+    Crowd[KI_BALANCE_SCAN_LIMIT - 1].WaitListEntry.Flink = NULL;
+    Crowd[KI_BALANCE_SCAN_LIMIT - 1].WaitListEntry.Blink = NULL;
+    HOST_CHECK(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK(QueuedOn(&Starved, 1));
+
+    /* A thread found past the first window is taken although threads preempted meanwhile push it further back */
+    Reset();
+    for (Index = 0; Index < KI_BALANCE_SCAN_LIMIT; Index++)
+    {
+        Queue(&Crowd[Index], 3, 8, 40);
+        PinTo(&Crowd[Index], 3);
+    }
+    Queue(&Starved, 3, 8, 20);
+    HOST_CHECK(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    Preempting = KI_BALANCE_SCAN_LIMIT;
+    Watch(PreemptLate);
+    HOST_CHECK_MSG(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum),
+                   "the take lost a thread the survey found past the first window");
     HOST_CHECK(ReleaseWatch == NULL);
     HOST_CHECK(QueuedOn(&Starved, 1));
 
-    /* One more preempted thread puts it out of reach: the take does not walk on under processor 3's lock */
+    /* Without that proof the take looks for the thread within one window only */
     Reset();
     Queue(&Starved, 3, 8, 20);
-    ReleaseWatch = (PLONG)&Pcr[3].Prcb.PrcbLock;
+    Queue(&Crowd[0], 3, 8, 40);
+    PinTo(&Crowd[0], 3);
+    Preempting = KI_BALANCE_SCAN_LIMIT - 1;
+    Watch(OtherChoice);
+    HOST_CHECK(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK(QueuedOn(&Starved, 1));
+
+    Reset();
+    Queue(&Starved, 3, 8, 20);
+    Queue(&Crowd[0], 3, 8, 40);
+    PinTo(&Crowd[0], 3);
     Preempting = KI_BALANCE_SCAN_LIMIT;
+    Watch(OtherChoice);
     HOST_CHECK_MSG(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum),
                    "the take walked past %d entries of processor 3's queue under its lock", KI_BALANCE_SCAN_LIMIT);
     HOST_CHECK(ReleaseWatch == NULL);
+    HOST_CHECK(QueuedOn(&Starved, 3));
+    HOST_CHECK(Pcr[1].Prcb.ReadySummary == 0);
+
+    /* The chosen thread ran and its memory went away before the take: the take does not touch it */
+    Reset();
+    Gone = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    HOST_CHECK(Gone != MAP_FAILED);
+    if (Gone == MAP_FAILED)
+        return HOST_CHECK_DONE();
+    HOST_CHECK(sizeof(KTHREAD) <= 4096);
+    Queue(Gone, 3, 8, 20);
+    Queue(&Recent, 3, 8, 0);
+    Watch(RunAndFree);
+    HOST_CHECK(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK(KiReadyMarks[3].Chosen[8] == NULL);
+    HOST_CHECK(QueuedOn(&Recent, 3));
+
+    /* The chosen thread may no longer run on processor 1 when the take comes: it stays */
+    Reset();
+    Queue(&Starved, 3, 8, 20);
+    Watch(Narrow);
+    HOST_CHECK_MSG(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum),
+                   "a thread whose affinity no longer holds processor 1 was moved there");
     HOST_CHECK(QueuedOn(&Starved, 3));
     HOST_CHECK(Pcr[1].Prcb.ReadySummary == 0);
 

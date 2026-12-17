@@ -811,8 +811,7 @@ KiStealReadyThread(
                 if (KiThreadLeavingProcessor(Thread))
                     continue;
 
-                if (RemoveEntryList(&Thread->WaitListEntry))
-                    Remote->ReadySummary ^= PRIORITY_MASK(Priority);
+                KiReadyQueueRemove(Remote, Thread, Priority);
 
                 /* Off that queue for good before its lock goes: nothing may unlink it again there */
                 Thread->NextProcessor = Prcb->Number;
@@ -1064,9 +1063,7 @@ KiSetPriorityThread(
             QueuedPriority = Thread->Priority;
 
             KiAssertReadyQueue(Prcb, QueuedPriority);
-            if (RemoveEntryList(&Thread->WaitListEntry))
-                Prcb->ReadySummary ^= PRIORITY_MASK(QueuedPriority);
-            KiAssertReadyQueue(Prcb, QueuedPriority);
+            KiReadyQueueRemove(Prcb, Thread, QueuedPriority);
 
             Thread->Priority = (SCHAR)Priority;
             Thread->Preempted = FALSE;
@@ -1211,8 +1208,7 @@ Retry:
             }
 
             KiAssertReadyQueue(Prcb, Thread->Priority);
-            if (RemoveEntryList(&Thread->WaitListEntry))
-                Prcb->ReadySummary ^= PRIORITY_MASK(Thread->Priority);
+            KiReadyQueueRemove(Prcb, Thread, Thread->Priority);
 
             Thread->State = DeferredReady;
             KiReleasePrcbLock(Prcb);
@@ -1596,6 +1592,8 @@ KiFindIdealProcessor(
 /* Entries one balance looks at under a remote processor's lock, so the hold stays short however deep the queue */
 #define KI_BALANCE_SCAN_LIMIT 32
 
+KI_READY_MARKS KiReadyMarks[MAXIMUM_PROCESSORS];
+
 /*
  * Pulls work towards a processor that has none. Only a thread that may run on
  * the target is taken, and only from a processor that would still have work
@@ -1609,10 +1607,11 @@ KiBalanceReadyQueues(
 {
     PKPRCB Source, BestSource = NULL;
     PKTHREAD Thread, BestThread = NULL;
+    PKI_READY_MARKS Marks;
     PLIST_ENTRY Head, Entry;
     ULONG Processor, Summary, BestWaitTime = 0, Own, Scanned;
     LONG Priority, BestPriority = -1;
-    BOOLEAN Found;
+    BOOLEAN Found, Offered;
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
@@ -1641,6 +1640,8 @@ KiBalanceReadyQueues(
 
         KiAcquirePrcbLock(Source);
 
+        ASSERT(Source->Number < MAXIMUM_PROCESSORS);
+        Marks = &KiReadyMarks[Source->Number];
         Scanned = 0;
         for (Summary = Source->ReadySummary; Summary != 0; Summary &= ~PRIORITY_MASK(Priority))
         {
@@ -1650,7 +1651,20 @@ KiBalanceReadyQueues(
 
             KiAssertReadyQueue(Source, Priority);
             Head = &Source->DispatcherReadyListHead[Priority];
-            for (Entry = Head->Flink; (Entry != Head) && (Scanned < KI_BALANCE_SCAN_LIMIT); Entry = Entry->Flink)
+            Entry = Marks->Resume[Priority];
+            if (Entry != NULL)
+            {
+                ASSERT(Entry->Flink->Blink == Entry);
+                ASSERT(Entry->Blink->Flink == Entry);
+                ASSERT(CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry)->State == Ready);
+                ASSERT(CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry)->NextProcessor == Source->Number);
+                ASSERT(CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry)->Priority == Priority);
+            }
+
+            Offered = FALSE;
+            for (Entry = (Entry != NULL) ? Entry->Flink : Head->Flink;
+                 (Entry != Head) && (Scanned < KI_BALANCE_SCAN_LIMIT);
+                 Entry = Entry->Flink)
             {
                 Scanned++;
                 Thread = CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry);
@@ -1662,7 +1676,9 @@ KiBalanceReadyQueues(
                     continue;
                 }
 
-                /* A preempted thread goes back to the head with a fresh tick, so the whole list is compared */
+                Offered = TRUE;
+
+                /* A preempted thread goes back to the head with a fresh tick, so every entry of the window is compared */
                 if ((BestThread == NULL) || (Priority > BestPriority) || ((LONG)(Thread->WaitTime - BestWaitTime) < 0))
                 {
                     BestSource = Source;
@@ -1672,9 +1688,15 @@ KiBalanceReadyQueues(
                 }
             }
 
+            /* A window that offered nothing moves on, so successive passes reach every entry of a deep list */
+            Marks->Resume[Priority] = (Offered || (Scanned < KI_BALANCE_SCAN_LIMIT)) ? NULL : Entry->Blink;
+
             if ((Priority == BestPriority) || (Scanned == KI_BALANCE_SCAN_LIMIT))
                 break;
         }
+
+        if (BestSource == Source)
+            Marks->Chosen[BestPriority] = &BestThread->WaitListEntry;
 
         KiReleasePrcbLock(Source);
     }
@@ -1688,8 +1710,13 @@ KiBalanceReadyQueues(
     KiAcquirePrcbLock(Source);
 
     /* The survey dropped each lock: take the thread only if that queue still holds it, it may have run and gone since */
+    Marks = &KiReadyMarks[Source->Number];
     Thread = NULL;
-    if (Source->ReadySummary & PRIORITY_MASK(Priority))
+    if (Marks->Chosen[Priority] == &BestThread->WaitListEntry)
+    {
+        Thread = BestThread;
+    }
+    else if (Source->ReadySummary & PRIORITY_MASK(Priority))
     {
         Head = &Source->DispatcherReadyListHead[Priority];
         for (Entry = Head->Flink, Scanned = 0;
@@ -1706,6 +1733,8 @@ KiBalanceReadyQueues(
 
     if ((Thread == NULL) ||
         (Thread->State != Ready) ||
+        !KiIsProcessorInSet(KiThreadAffinity(Thread), Target->Number) ||
+        !KiCanStealToProcessor(Thread, Target->Number) ||
         KiThreadLeavingProcessor(Thread))
     {
         KiReleasePrcbLock(Source);
@@ -1715,9 +1744,7 @@ KiBalanceReadyQueues(
     ASSERT(Thread->Priority == Priority);
     ASSERT(Thread->NextProcessor == Source->Number);
     KiAssertReadyQueue(Source, Priority);
-    if (RemoveEntryList(&Thread->WaitListEntry))
-        Source->ReadySummary ^= PRIORITY_MASK(Priority);
-    KiAssertReadyQueue(Source, Priority);
+    KiReadyQueueRemove(Source, Thread, Priority);
 
     Thread->State = DeferredReady;
     KiReleasePrcbLock(Source);
