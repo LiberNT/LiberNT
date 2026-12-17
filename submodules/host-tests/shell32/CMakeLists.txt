@@ -11,3 +11,7 @@ host_c_test(NAME shell32.defview_strret SOURCE t_defview_strret.cpp COMPONENT sh
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include OPTIONS -fno-access-control)
 host_c_test(NAME shell32.defcontextmenu_results SOURCE t_defcontextmenu_results.cpp COMPONENT shell32
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include OPTIONS -fno-access-control)
+host_c_test(NAME shell32.newmenu_results SOURCE t_newmenu_results.cpp COMPONENT shell32
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include OPTIONS -fno-access-control)
+host_c_test(NAME shell32.brfolder_results SOURCE t_brfolder_results.cpp COMPONENT shell32
+            INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include OPTIONS -fno-access-control)
