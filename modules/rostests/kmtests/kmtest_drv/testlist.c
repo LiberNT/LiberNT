@@ -283,11 +283,12 @@ KMT_TESTFUNC Test_KsStackDepth;
 KMT_TESTFUNC Test_KsTopologyProperties;
 KMT_TESTFUNC Test_KsWorker;
 KMT_TESTFUNC Test_KsBag;
+KMT_TESTFUNC Test_KsBusNotifyEnd;
+KMT_TESTFUNC Test_KsBusNotifyStart;
 KMT_TESTFUNC Test_KsAvFactory;
 KMT_TESTFUNC Test_KsAvEvents;
 KMT_TESTFUNC Test_KsAggregate;
 KMT_TESTFUNC Test_KsUnknown;
-KMT_TESTFUNC Test_KsBus;
 KMT_TESTFUNC Test_KsFile;
 KMT_TESTFUNC Test_KsAvInject;
 KMT_TESTFUNC Test_KsAvObject;
@@ -860,11 +861,12 @@ const KMT_TEST TestList[] =
     { "KsTopologyProperties",               Test_KsTopologyProperties },
     { "KsWorker",                           Test_KsWorker },
     { "KsBag",                              Test_KsBag },
+    { "-KsBusNotifyEnd",                    Test_KsBusNotifyEnd },
+    { "-KsBusNotifyStart",                  Test_KsBusNotifyStart },
     { "KsAvFactory",                        Test_KsAvFactory },
     { "KsAvEvents",                         Test_KsAvEvents },
     { "KsAggregate",                        Test_KsAggregate },
     { "KsUnknown",                          Test_KsUnknown },
-    { "KsBus",                              Test_KsBus },
     { "KsFile",                             Test_KsFile },
     { "KsAvInject",                         Test_KsAvInject },
     { "KsAvObject",                         Test_KsAvObject },
