@@ -3152,11 +3152,12 @@ static HANDLE create_pseudo_console( COORD size, HANDLE input, HANDLE output, HA
  */
 HRESULT WINAPI CreatePseudoConsole( COORD size, HANDLE input, HANDLE output, DWORD flags, HPCON *ret )
 {
+    static LONG pty_signal_seq = 0;
     SECURITY_ATTRIBUTES inherit_attr = { sizeof(inherit_attr), NULL, TRUE };
     struct pseudo_console *pseudo_console;
     HANDLE tty_input = NULL, tty_output;
     HANDLE signal = NULL;
-    WCHAR pipe_name[64];
+    WCHAR pipe_name[96];
 
     TRACE( "(%u,%u) %p %p %lx %p\n", size.X, size.Y, input, output, flags, ret );
 
@@ -3164,8 +3165,8 @@ HRESULT WINAPI CreatePseudoConsole( COORD size, HANDLE input, HANDLE output, DWO
 
     if (!(pseudo_console = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*pseudo_console) ))) return E_OUTOFMEMORY;
 
-    swprintf( pipe_name, ARRAY_SIZE(pipe_name),  L"\\\\.\\pipe\\wine_pty_signal_pipe%x",
-              GetCurrentThreadId() );
+    swprintf( pipe_name, ARRAY_SIZE(pipe_name), L"\\\\.\\pipe\\wine_pty_signal_pipe%lx_%lx_%lx",
+              GetCurrentProcessId(), GetCurrentThreadId(), (ULONG)InterlockedIncrement( &pty_signal_seq ) );
     signal = CreateNamedPipeW( pipe_name, PIPE_ACCESS_INBOUND | FILE_FLAG_OVERLAPPED, PIPE_TYPE_BYTE,
                                PIPE_UNLIMITED_INSTANCES, 4096, 4096, NMPWAIT_USE_DEFAULT_WAIT, &inherit_attr );
     if (signal == INVALID_HANDLE_VALUE)
@@ -3211,6 +3212,7 @@ void WINAPI ClosePseudoConsole( HPCON handle )
         CloseHandle( pseudo_console->process );
     }
     if (pseudo_console->reference) CloseHandle( pseudo_console->reference );
+    HeapFree( GetProcessHeap(), 0, pseudo_console );
 }
 
 /******************************************************************************
