@@ -987,6 +987,7 @@ HRESULT reactos_endpoint_mute_set(
     BOOL value = mute ? TRUE : FALSE;
     HRESULT hr = S_OK;
     HANDLE filter;
+    UINT channel;
 
     if (!state)
         return E_POINTER;
@@ -996,7 +997,15 @@ HRESULT reactos_endpoint_mute_set(
         return wdmaud_error_hresult();
     if (!node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, -1,
                        &value, sizeof(value), NULL))
-        hr = wdmaud_error_hresult();
+    {
+        /* USB audio takes one channel at a time, and only the first one when the device has a single mute control */
+        if (!node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, 0,
+                           &value, sizeof(value), NULL))
+            hr = wdmaud_error_hresult();
+        for (channel = 1; SUCCEEDED(hr) && channel < state->channel_count; ++channel)
+            node_property(filter, state->mute_node, KSPROPERTY_AUDIO_MUTE, KSPROPERTY_TYPE_SET, channel,
+                          &value, sizeof(value), NULL);
+    }
     CloseHandle(filter);
     return hr;
 }
