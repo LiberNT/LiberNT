@@ -1,13 +1,18 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that every explorer string loads with a Japanese user interface
+ * PURPOSE:     Test that every explorer string loads with a Japanese user interface and is translated
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <apitest.h>
 #include <windows.h>
 #include <strsafe.h>
+
+#define FLYOUT_FIRST_ID 1008
+#define FLYOUT_LAST_ID 1114
+#define FLYOUT_CCH 160
+#define CONNECTED_IP_ID 1046
 
 #define LANG_EN MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US)
 #define LANG_JA MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT)
@@ -72,10 +77,67 @@ GetEntry(const WCHAR *Block, UINT Index, PWSTR Buffer, SIZE_T Count)
     return Length;
 }
 
+static VOID
+GetSpecifiers(PCWSTR Text, PSTR Out, SIZE_T Count, BOOL *Positional)
+{
+    PCWSTR p;
+    SIZE_T n = 0;
+
+    *Positional = FALSE;
+    Out[0] = 0;
+    for (p = Text; *p && n + 8 < Count; p++)
+    {
+        if (*p != L'%')
+            continue;
+        p++;
+        if (*p == L'%')
+            continue;
+        if (*p >= L'1' && *p <= L'9')
+        {
+            *Positional = TRUE;
+            Out[n++] = (CHAR)*p;
+            Out[n++] = ' ';
+            continue;
+        }
+        while (*p && wcschr(L"-+ #0123456789.lhI", *p))
+            p++;
+        if (!*p)
+            break;
+        Out[n++] = (CHAR)*p;
+        Out[n++] = ' ';
+    }
+    Out[n] = 0;
+}
+
+static VOID
+CheckConnectedIp(HMODULE Module, LANGID Lang, PCWSTR Expected)
+{
+    WCHAR Format[128], Text[128];
+    DWORD_PTR Args[] = { 192, 0, 2, 1 };
+    const WCHAR *Block = GetBlock(Module, CONNECTED_IP_ID / 16 + 1, Lang);
+    DWORD Length;
+
+    ok(GetEntry(Block, CONNECTED_IP_ID % 16, Format, _countof(Format)) != 0,
+       "The connected address string is missing in language %04x\n", Lang);
+    Length = FormatMessageW(FORMAT_MESSAGE_FROM_STRING | FORMAT_MESSAGE_ARGUMENT_ARRAY, Format, 0, 0, Text,
+                            _countof(Text), (va_list *)Args);
+    ok(Length != 0, "FormatMessageW failed for language %04x: %lu\n", Lang, GetLastError());
+    if (!Length)
+        return;
+    ok(!wcscmp(Text, Expected), "Language %04x shows '%ls', not '%ls'\n", Lang, Text, Expected);
+}
+
+static int __cdecl
+CompareChar(const void *a, const void *b)
+{
+    return *(const CHAR *)a - *(const CHAR *)b;
+}
+
 START_TEST(ExplorerStrings)
 {
     static BLOCKS Blocks;
     WCHAR Path[MAX_PATH], English[512], Japanese[512];
+    CHAR EnglishSpecs[64], JapaneseSpecs[64];
     HMODULE Module;
     UINT i, j, Checked = 0;
 
@@ -98,26 +160,49 @@ START_TEST(ExplorerStrings)
     for (i = 0; i < Blocks.Count; i++)
     {
         const WCHAR *EnglishBlock = GetBlock(Module, Blocks.Ids[i], LANG_EN);
+        const WCHAR *JapaneseBlock = GetBlock(Module, Blocks.Ids[i], LANG_JA);
         const WCHAR *JapaneseUiBlock = GetBlock(Module, Blocks.Ids[i], LANG_NONE);
 
         if (!JapaneseUiBlock)
-            JapaneseUiBlock = GetBlock(Module, Blocks.Ids[i], LANG_JA);
-        if (!JapaneseUiBlock)
-            JapaneseUiBlock = EnglishBlock;
+            JapaneseUiBlock = JapaneseBlock ? JapaneseBlock : EnglishBlock;
 
         for (j = 0; j < 16; j++)
         {
             UINT Id = (Blocks.Ids[i] - 1) * 16 + j;
             UINT EnglishLength = GetEntry(EnglishBlock, j, English, _countof(English));
+            UINT JapaneseLength;
+            BOOL EnglishPositional, JapanesePositional;
 
             if (!EnglishLength)
                 continue;
             Checked++;
             ok(GetEntry(JapaneseUiBlock, j, Japanese, _countof(Japanese)) != 0,
                "String %u '%ls' cannot be loaded with a Japanese user interface\n", Id, English);
+            JapaneseLength = GetEntry(JapaneseBlock, j, Japanese, _countof(Japanese));
+            ok(JapaneseLength != 0, "String %u '%ls' has no Japanese translation\n", Id, English);
+            if (!JapaneseLength)
+                continue;
+
+            GetSpecifiers(English, EnglishSpecs, sizeof(EnglishSpecs), &EnglishPositional);
+            GetSpecifiers(Japanese, JapaneseSpecs, sizeof(JapaneseSpecs), &JapanesePositional);
+            if (EnglishPositional || JapanesePositional)
+            {
+                qsort(EnglishSpecs, strlen(EnglishSpecs), 1, CompareChar);
+                qsort(JapaneseSpecs, strlen(JapaneseSpecs), 1, CompareChar);
+            }
+            ok(!strcmp(EnglishSpecs, JapaneseSpecs), "String %u: '%ls' and '%ls' have different inserts\n",
+               Id, English, Japanese);
+
+            if (Id >= FLYOUT_FIRST_ID && Id <= FLYOUT_LAST_ID)
+            {
+                ok(EnglishLength < FLYOUT_CCH, "String %u '%ls' is too long for the flyout\n", Id, English);
+                ok(JapaneseLength < FLYOUT_CCH, "String %u '%ls' is too long for the flyout\n", Id, Japanese);
+            }
         }
     }
     ok(Checked > 0, "No string was checked\n");
+    CheckConnectedIp(Module, LANG_EN, L"Connected \x2014 192.0.2.1");
+    CheckConnectedIp(Module, LANG_JA, L"\x63a5\x7d9a\x6e08\x307f \x2014 192.0.2.1");
     trace("%u strings checked\n", Checked);
 
     FreeLibrary(Module);
