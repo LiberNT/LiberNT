@@ -15,6 +15,8 @@
 #define VIEW         4000
 #define BUFFER_SIZE  1000000
 #define TOLERANCE    0.002
+#define SLANT_X      0.37
+#define SLANT_Y      0.23
 
 typedef struct _CORNER
 {
@@ -33,6 +35,7 @@ typedef struct _SHAPE
 static float Buffer[BUFFER_SIZE];
 static CORNER SideCorners[20000];
 static ULONG SideCornerCount;
+static GLint View[4];
 
 static BOOL
 Near(double Value, double Expected)
@@ -45,9 +48,9 @@ ReadCorner(const float *Values)
 {
     CORNER Corner;
 
-    Corner.X = Values[0] * 4.0 / VIEW - 2.0;
-    Corner.Y = Values[1] * 4.0 / VIEW - 2.0;
     Corner.Z = 4.0 - Values[2] * 8.0;
+    Corner.X = (Values[0] - View[0]) * 4.0 / View[2] - 2.0 - SLANT_X * Corner.Z;
+    Corner.Y = (Values[1] - View[1]) * 4.0 / View[3] - 2.0 - SLANT_Y * Corner.Z;
     Corner.NormalX = Values[3] * 2.0 - 1.0;
     Corner.NormalY = Values[4] * 2.0 - 1.0;
     Corner.NormalZ = Values[5] * 2.0 - 1.0;
@@ -251,6 +254,15 @@ TestLetter(HDC Dc, WCHAR Letter, float Deviation, float Depth, ULONG SharpCorner
     glDeleteLists(LIST, 1);
 }
 
+static BOOL
+BuildList(HDC Dc, WCHAR Letter, float Depth, int Format, GLYPHMETRICSFLOAT *Metrics)
+{
+    BOOL Success = wglUseFontOutlinesW(Dc, Letter, 1, LIST, 0.0f, Depth, Format, Metrics);
+
+    ok(Success, "'%lc', depth %g, format %d: failed with %lu\n", Letter, Depth, Format, GetLastError());
+    return Success;
+}
+
 static VOID
 TestBars(HDC Dc)
 {
@@ -258,7 +270,8 @@ TestBars(HDC Dc)
     double Around, Area;
     SHAPE Shape;
 
-    ok(wglUseFontOutlinesW(Dc, L'l', 1, LIST, 0.0f, 0.2f, WGL_FONT_POLYGONS, &Metrics), "failed with %lu\n", GetLastError());
+    if (!BuildList(Dc, L'l', 0.2f, WGL_FONT_POLYGONS, &Metrics))
+        return;
     Measure(0.2, FALSE, &Shape);
     Around = 2.0 * (Metrics.gmfBlackBoxX + Metrics.gmfBlackBoxY);
     Area = Metrics.gmfBlackBoxX * Metrics.gmfBlackBoxY;
@@ -267,21 +280,26 @@ TestBars(HDC Dc)
        Shape.BackArea, Area);
     ok(Near(Shape.SideArea, Around * 0.2), "the sides cover %f, expected %f\n", Shape.SideArea, Around * 0.2);
 
-    ok(wglUseFontOutlinesW(Dc, L'l', 1, LIST, 0.0f, 0.2f, WGL_FONT_LINES, &Metrics), "failed with %lu\n", GetLastError());
+    if (!BuildList(Dc, L'l', 0.2f, WGL_FONT_LINES, &Metrics))
+        goto Cleanup;
     Measure(0.2, FALSE, &Shape);
     CheckMoved(L'l', &Metrics, GL_CCW);
     ok(Shape.LineCount == 12 && !Shape.FrontCount && !Shape.SideCount, "%lu lines\n", Shape.LineCount);
     ok(Near(Shape.FrontLines, Around) && Near(Shape.BackLines, Around) && Near(Shape.DepthLines, 0.8),
        "front %f, back %f, depth %f\n", Shape.FrontLines, Shape.BackLines, Shape.DepthLines);
 
-    ok(wglUseFontOutlinesW(Dc, L'l', 1, LIST, 0.0f, 0.0f, WGL_FONT_LINES, &Metrics), "failed with %lu\n", GetLastError());
+    if (!BuildList(Dc, L'l', 0.0f, WGL_FONT_LINES, &Metrics))
+        goto Cleanup;
     Measure(0.0, FALSE, &Shape);
     ok(Shape.LineCount == 4 && Near(Shape.FrontLines, Around), "%lu lines, %f\n", Shape.LineCount, Shape.FrontLines);
 
-    ok(wglUseFontOutlinesW(Dc, L' ', 1, LIST, 0.0f, 0.2f, WGL_FONT_POLYGONS, &Metrics), "failed with %lu\n", GetLastError());
+    if (!BuildList(Dc, L' ', 0.2f, WGL_FONT_POLYGONS, &Metrics))
+        goto Cleanup;
     Measure(0.2, FALSE, &Shape);
     CheckMoved(L' ', &Metrics, GL_CW);
     ok(!Shape.FrontCount && !Shape.BackCount && !Shape.SideCount, "a space has polygons\n");
+
+Cleanup:
     glDeleteLists(LIST, 1);
 }
 
@@ -303,12 +321,16 @@ SetUpView(VOID)
 {
     static const float Black[4] = { 0.0f, 0.0f, 0.0f, 1.0f }, White[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
     static const float Half[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+    /* Shows the sides of a letter too; it is no part of the model view matrix, which would turn the normals */
+    static const double Slant[16] = { 1, 0, 0, 0, 0, 1, 0, 0, SLANT_X, SLANT_Y, 1, 0, 0, 0, 0, 1 };
     int Light;
 
     glViewport(0, 0, VIEW, VIEW);
+    glGetIntegerv(GL_VIEWPORT, View);
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glOrtho(-2.0, 2.0, -2.0, 2.0, -4.0, 4.0);
+    glMultMatrixd(Slant);
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
     glShadeModel(GL_SMOOTH);
@@ -336,23 +358,35 @@ SetUpView(VOID)
 START_TEST(wgl_font_outlines)
 {
     PIXELFORMATDESCRIPTOR Format = { sizeof(Format), 1, PFD_DRAW_TO_WINDOW | PFD_SUPPORT_OPENGL, PFD_TYPE_RGBA, 24 };
-    HFONT Font;
-    HGLRC Context;
+    HGDIOBJ OldFont = NULL;
+    HGLRC Context = NULL;
+    BOOL Ready = FALSE;
+    HFONT Font = NULL;
+    HDC Dc = NULL;
     HWND Window;
-    HDC Dc;
 
     Window = CreateWindowW(L"Static", L"Font outlines", WS_POPUP, 0, 0, 200, 200, NULL, NULL, NULL, NULL);
-    Dc = GetDC(Window);
+    if (Window)
+        Dc = GetDC(Window);
     Format.cDepthBits = 16;
-    ok(SetPixelFormat(Dc, ChoosePixelFormat(Dc, &Format), &Format), "SetPixelFormat failed with %lu\n", GetLastError());
-    Context = wglCreateContext(Dc);
-    ok(Context && wglMakeCurrent(Dc, Context), "there is no OpenGL context, error %lu\n", GetLastError());
-    if (!Context)
-        return;
+    if (Dc && SetPixelFormat(Dc, ChoosePixelFormat(Dc, &Format), &Format))
+        Context = wglCreateContext(Dc);
+    if (Context)
+        Ready = wglMakeCurrent(Dc, Context);
+    ok(Ready, "there is no OpenGL context, error %lu\n", GetLastError());
+    if (!Ready)
+        goto Cleanup;
     Font = CreateFontW(-96, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
                        ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Tahoma");
-    SelectObject(Dc, Font);
+    if (Font)
+        OldFont = SelectObject(Dc, Font);
+    ok(OldFont != NULL, "the font cannot be used, error %lu\n", GetLastError());
+    if (!OldFont)
+        goto Cleanup;
     SetUpView();
+    ok(View[2] > 0 && View[3] > 0, "the view has %d x %d pixels\n", View[2], View[3]);
+    if (View[2] <= 0 || View[3] <= 0)
+        goto Cleanup;
 
     TestBars(Dc);
     TestLetter(Dc, L'L', 0.0f, 0.2f, 6);
@@ -373,9 +407,18 @@ START_TEST(wgl_font_outlines)
     wglMakeCurrent(NULL, NULL);
     CheckRefused(Dc, 0.0f, 0.2f, WGL_FONT_POLYGONS, ERROR_INVALID_HANDLE, "no context");
 
-    wglDeleteContext(Context);
-    SelectObject(Dc, GetStockObject(SYSTEM_FONT));
-    DeleteObject(Font);
-    ReleaseDC(Window, Dc);
-    DestroyWindow(Window);
+Cleanup:
+    if (Context)
+    {
+        wglMakeCurrent(NULL, NULL);
+        wglDeleteContext(Context);
+    }
+    if (OldFont)
+        SelectObject(Dc, OldFont);
+    if (Font)
+        DeleteObject(Font);
+    if (Dc)
+        ReleaseDC(Window, Dc);
+    if (Window)
+        DestroyWindow(Window);
 }
