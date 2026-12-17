@@ -18,6 +18,8 @@ struct reactos_render_transport_ops
     HRESULT (*stop)(void *transport);
     UINT32 (*writable_frames)(void *transport);
     UINT32 (*period_frames)(void *transport);
+    /* Periods of silence the device gets before the first data, so that its queue does not run dry between two periods */
+    UINT32 (*lead_periods)(void *transport);
     BOOL (*completed_frames)(void *transport, UINT64 *frames, UINT64 *qpc_time);
     BOOL (*queue_frames)(void *transport, const BYTE *data, UINT32 frames);
     /* Gets the gains the device does not apply itself. Returns TRUE if the device has a volume control. */

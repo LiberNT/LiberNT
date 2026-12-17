@@ -993,6 +993,38 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     return TRUE;
 }
 
+/* Silence belongs to no client; it only keeps its place in the order in which the device plays */
+static void
+queue_lead(struct local_render_endpoint *endpoint)
+{
+    UINT32 periods = endpoint->transport_ops.lead_periods(endpoint->transport), period, sample, i;
+    struct pending_render_chunk *chunk;
+    WORD sample_size;
+
+    period = max(endpoint->transport_ops.period_frames(endpoint->transport), 1);
+    if (!periods || !lock_endpoint(endpoint))
+        return;
+    if (ensure_mix_buffer(endpoint, period))
+    {
+        sample_size = endpoint->format.Format.wBitsPerSample / 8;
+        for (sample = 0; sample < period * endpoint->format.Format.nChannels; ++sample)
+        {
+            write_pcm_sample(endpoint->mix_buffer + (SIZE_T)sample * sample_size, endpoint->format.Format.wBitsPerSample,
+                             endpoint->format.Samples.wValidBitsPerSample, 0);
+        }
+        for (i = 0; i < periods && endpoint->pending_chunk_count < RENDER_PENDING_CHUNK_CAPACITY; ++i)
+        {
+            if (!endpoint->transport_ops.queue_frames(endpoint->transport, endpoint->mix_buffer, period))
+                break;
+            chunk = &endpoint->pending_chunks[(endpoint->pending_chunk_head + endpoint->pending_chunk_count) % RENDER_PENDING_CHUNK_CAPACITY];
+            ZeroMemory(chunk, sizeof(*chunk));
+            chunk->frames = period;
+            ++endpoint->pending_chunk_count;
+        }
+    }
+    unlock_endpoint(endpoint);
+}
+
 static void
 stop_and_destroy_transport(struct local_render_endpoint *endpoint)
 {
@@ -1087,6 +1119,7 @@ render_worker(void *parameter)
                 continue;
             }
             endpoint->transport_started = TRUE;
+            queue_lead(endpoint);
         }
         else if (!active && endpoint->transport_started)
         {

@@ -54,6 +54,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 #define REACTOS_SHARED_BUFFER_MARGIN 20000
 #define REACTOS_MAX_PACKET_ALIGNMENT 0x1ff
 #define REACTOS_RENDER_PACKET_COUNT 16
+/* A device that takes packets holds up to two periods and gives a packet back only when all of it is played */
+#define REACTOS_PACKET_QUEUE_PERIODS 4
 
 struct reactos_render_packet
 {
@@ -2986,11 +2988,13 @@ static HRESULT stop_shared_render_transport(void *transport)
 static UINT32 shared_render_transport_writable_frames(void *transport)
 {
     struct reactos_stream *stream = transport;
-    UINT32 writable;
+    UINT32 writable, limit;
 
     EnterCriticalSection(&stream->lock);
-    writable = stream->padding < stream->buffer_frames ?
-                   stream->buffer_frames - stream->padding : 0;
+
+    /* More would only be silence, which the engine adds as soon as a client has no data for the moment */
+    limit = stream->rt_enabled ? stream->buffer_frames : min(stream->buffer_frames, REACTOS_PACKET_QUEUE_PERIODS * stream->period_frames);
+    writable = stream->padding < limit ? limit - stream->padding : 0;
     if (stream->rt_enabled && !stream->rt_refill_ready)
         writable = stream->padding < stream->rt_period_frames ?
                        min(writable, stream->rt_period_frames - stream->padding) : 0;
@@ -3004,6 +3008,13 @@ static UINT32 shared_render_transport_period_frames(void *transport)
 
     return stream->rt_enabled ? stream->rt_period_frames :
                                 stream->period_frames;
+}
+
+static UINT32 shared_render_transport_lead_periods(void *transport)
+{
+    struct reactos_stream *stream = transport;
+
+    return stream->rt_enabled ? 0 : REACTOS_PACKET_QUEUE_PERIODS - 1;
 }
 
 static BOOL shared_render_transport_completed_frames(
@@ -3089,6 +3100,7 @@ static const struct reactos_render_transport_ops shared_render_transport_ops =
     stop_shared_render_transport,
     shared_render_transport_writable_frames,
     shared_render_transport_period_frames,
+    shared_render_transport_lead_periods,
     shared_render_transport_completed_frames,
     shared_render_transport_queue_frames,
     shared_render_transport_software_gains,

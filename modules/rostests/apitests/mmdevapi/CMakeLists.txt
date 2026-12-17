@@ -40,6 +40,7 @@ add_executable(mmdevapi_apitest
     sharedtiming.c
     limiter.c
     softwarevolume.c
+    streamstart.c
     testlist.c
     volumenotify.c
     ${SESSION_SOURCE})
