@@ -161,6 +161,79 @@ static VOID OtherProcessor(VOID)
         ReportPacket();
 }
 
+/* xHCI 1.2, table 6-1: a ring segment starts at a multiple of 64 bytes and lies within 64 KB */
+static VOID CheckSegment(PCSTR What, ULONGLONG Buffer, ULONGLONG Start, SIZE_T Size)
+{
+    HOST_CHECK_MSG((Start & 63) == 0 && Start >> 16 == (Start + Size - 1) >> 16, "buffer %llx: %s runs from %llx to %llx",
+                   Buffer, What, Start, Start + Size - 1);
+}
+
+static VOID CheckLayout(ULONG Page, ULONG Slots, ULONG Scratchpads, ULONG Segments, ULONG ContextSize)
+{
+    SIZE_T Reserved = XHCI_GetMaximumCommonBufferSize();
+    static PUCHAR Memory;
+    static XHCI_ERST_ENTRY *Table;
+    USBPORT_RESOURCES Resources;
+    ULONGLONG Base = 0x1ffff0000ULL + (ULONGLONG)Page * PAGE_SIZE;
+    ULONGLONG End;
+    ULONG Index;
+
+    if (!Memory)
+        Memory = aligned_alloc(0x10000, (Reserved + 0xffff) & ~(SIZE_T)0xffff);
+    RtlZeroMemory(&Extension, sizeof(Extension));
+    RtlZeroMemory(&Resources, sizeof(Resources));
+    XhciRegPacket.MiniPortResourcesSize = (ULONG)Reserved;
+    Extension.MaxSlots = Slots;
+    Extension.ScratchpadCount = Scratchpads;
+    Extension.CommandRingTrbCount = XHCI_COMMAND_RING_TRBS;
+    Extension.ErstEntryCount = Segments;
+    Extension.EventRingTrbCount = Segments * XHCI_EVENT_RING_SEGMENT_TRBS;
+    Extension.ContextSize = ContextSize;
+    Resources.StartVA = (ULONG_PTR)Memory;
+    Resources.StartPA = Base;
+    HOST_CHECK(XHCI_BuildCommonBufferLayout(&Extension, &Resources) == MP_STATUS_SUCCESS);
+    XHCI_BuildErstTable(&Extension);
+
+    Table = Extension.ErstTable;
+    for (Index = 0; Index < Segments; Index++)
+        CheckSegment("an event ring segment", Base, Table[Index].RingSegmentBaseAddress,
+                     Table[Index].RingSegmentSize * sizeof(XHCI_TRB));
+    CheckSegment("the command ring", Base, Extension.CommandRingPhysical.QuadPart,
+                 XHCI_COMMAND_RING_TRBS * sizeof(XHCI_TRB));
+    for (Index = 0; Index <= Slots; Index++)
+        CheckSegment("a control endpoint ring", Base,
+                     Extension.Ep0RingArrayPhysical.QuadPart + Index * XHCI_STATIC_EP_RING_TRBS * sizeof(XHCI_TRB),
+                     XHCI_STATIC_EP_RING_TRBS * sizeof(XHCI_TRB));
+
+    End = Extension.EventRingPhysical.QuadPart + Extension.EventRingTrbCount * sizeof(XHCI_TRB);
+    HOST_CHECK(Extension.CommandRingPhysical.QuadPart + XHCI_COMMAND_RING_TRBS * sizeof(XHCI_TRB) <=
+               (ULONGLONG)Extension.EventRingPhysical.QuadPart);
+    HOST_CHECK(End <= (ULONGLONG)Extension.ErstTablePhysical.QuadPart);
+    HOST_CHECK(Extension.ErstTablePhysical.QuadPart + Segments * sizeof(XHCI_ERST_ENTRY) <=
+               (ULONGLONG)Extension.DeviceContextsPhysical.QuadPart);
+    HOST_CHECK(Extension.Ep0RingArrayPhysical.QuadPart + (Slots + 1) * XHCI_STATIC_EP_RING_TRBS * sizeof(XHCI_TRB) <=
+               Base + Reserved);
+    HOST_CHECK(Extension.CommonBufferSize <= Reserved);
+    HOST_CHECK((PUCHAR)Extension.EventRing - Memory == (LONGLONG)(Extension.EventRingPhysical.QuadPart - Base));
+    HOST_CHECK((PUCHAR)Extension.Ep0TransferRings - Memory == (LONGLONG)(Extension.Ep0RingArrayPhysical.QuadPart - Base));
+}
+
+static VOID CheckLayouts(VOID)
+{
+    static const ULONG Slots[] = { 1, 64, XHCI_COMMON_BUFFER_RESERVE_SLOTS };
+    static const ULONG Scratchpads[] = { 0, 1, 31, XHCI_COMMON_BUFFER_RESERVE_SCRATCHPADS };
+    ULONG Page, Slot, Scratchpad, Segments;
+
+    for (Page = 0; Page < 16; Page++)
+        for (Slot = 0; Slot < RTL_NUMBER_OF(Slots); Slot++)
+            for (Scratchpad = 0; Scratchpad < RTL_NUMBER_OF(Scratchpads); Scratchpad++)
+                for (Segments = 1; Segments <= XHCI_ERST_MAX_ENTRIES; Segments++)
+                {
+                    CheckLayout(Page, Slots[Slot], Scratchpads[Scratchpad], Segments, 32);
+                    CheckLayout(Page, Slots[Slot], Scratchpads[Scratchpad], Segments, 64);
+                }
+}
+
 int main(void)
 {
     /* usbaudio keeps 12 playback and 8 recording requests of 32 packets queued */
@@ -168,6 +241,7 @@ int main(void)
     ULONG Segments, Index;
 
     Registers = calloc(1, sizeof(*Registers) + sizeof(XHCI_INTERRUPTER_REGISTER_SET));
+    CheckLayouts();
 
     for (Segments = 1; Segments <= XHCI_ERST_MAX_ENTRIES; Segments *= 2)
     {
