@@ -1,0 +1,935 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Every output of an extended desktop gets its own timing and keeps it while its monitor stays
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+#include "drivers/directx/dxgkrnl/vidpn.c"
+#include "drivers/directx/dxgkrnl/display.c"
+#include "drivers/directx/dxgkrnl/display_core.c"
+#include <hostrt.h>
+
+#define TARGET_BASE 4356
+#define SOURCES 4
+#define OUTPUTS 2
+
+/* How a driver answers DxgkDdiEnumVidPnCofuncModality for several outputs */
+typedef enum _DRIVER_KIND
+{
+    ListsOneOutput,        /* lists nothing for several outputs */
+    FailsWithPinnedTarget, /* also fails for several outputs once a target is pinned */
+    TimesNextToFirst,      /* times a further output only next to the pinned target of the first one */
+    TimesFirstAlone,       /* the same, and times the first one only as the only path */
+    PinnedPathOnly,        /* nvlddmkm: an unpinned source gets its modes, a pinned source on a pinned path its timings, none preferred */
+    PinnedOnly,            /* with several outputs, times pinned sources only */
+    AnySource,             /* times every output at once */
+    OneOutput              /* the same, but accepts one output only */
+} DRIVER_KIND;
+
+/* Which of two rasters of the same size and rate the driver lists first, or that it lists the blanked one alone */
+typedef enum _RASTERS { PlainFirst, BlankedFirst, BlankedOnly } RASTERS;
+
+typedef struct _TIMED_OUTPUT
+{
+    ULONG Target;
+    UINT Rate;
+    D3DKMDT_2DREGION Size, Total, Source;
+    D3DDDIFORMAT Format;
+} TIMED_OUTPUT;
+
+/* What a set mode on one source does not get through */
+typedef enum _SET_FAILURE { SetWorks, DriverRefuses, DriverFails, NoPrimary, NoScanOut, MonitorArrives } SET_FAILURE;
+
+static const D3DKMDT_2DREGION MonitorSize[OUTPUTS] = { { 1024, 600 }, { 3840, 2160 } };
+static DRIVER_KIND Kind;
+static RASTERS Rasters;
+static BOOLEAN Portrait, TurnsOver, RefusesSmall;
+static SET_FAILURE Failure;
+static ULONG ScanOuts, LivePrimaries;
+static D3DKMDT_2DREGION ScannedOut;
+static D3DDDIFORMAT PrimaryFormat, ScannedOutFormat;
+static struct _PRIMARY { DXGKVMM_ALLOCATION Allocation; DXGKVMM_RESOURCE Resource; D3DDDIFORMAT Format; BOOLEAN Used; } Primary[4];
+static NTSTATUS PinnedAnswer = STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
+static ULONG FirstTarget, Timed;
+static TIMED_OUTPUT TimedOutput[DXGKP_MAX_PATHS];
+static LONG Calls, Transactions;
+static DXGKRNL_ADAPTER Adapter;
+static DXGKRNL_MINIPORT_CONTEXT Miniport;
+
+BOOLEAN DxgkBeginKmdTransaction(PDXGKRNL_ADAPTER a) { Transactions++; return TRUE; }
+VOID DxgkEndKmdTransaction(PDXGKRNL_ADAPTER a) { Transactions--; }
+BOOLEAN DxgkAcquireKmdCall(PDXGKRNL_ADAPTER a) { Calls++; return TRUE; }
+VOID DxgkReleaseKmdCall(PDXGKRNL_ADAPTER a) { Calls--; }
+BOOLEAN DxgkCapsCoreInterfaceVersionAtLeast(ULONG Version, ULONG Level) { return TRUE; }
+VOID DxgkpLoadSourceGamma(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, D3DKMDT_GAMMA_RAMP *Ramp) { }
+UINT DxgkChildIntegratedDisplayOrientation(const ULONG *Uids, const UINT *Orientations, ULONG Count, ULONG Uid) { return 0; }
+BOOLEAN DxgkPresentDeferVisibility(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source) { return TRUE; }
+NTSTATUS DxgkPresentApplyPendingModeChange(PDXGKRNL_ADAPTER a, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source) { return STATUS_SUCCESS; }
+NTSTATUS DxgkCollectAdapterDiagnosticInfo(PDXGKRNL_ADAPTER a, DXGK_DIAGNOSTICINFO_TYPE Reason) { return STATUS_SUCCESS; }
+
+/* The adapter's mutexes know their owner, and the owner can take them again */
+NTSTATUS
+KeWaitForSingleObject(PVOID Object, KWAIT_REASON Reason, KPROCESSOR_MODE Mode, BOOLEAN Alertable, PLARGE_INTEGER Timeout)
+{
+    PKMUTEX Mutex = Object;
+
+    HOST_CHECK(Object == &Adapter.SharedPrimaryMutex || Object == &Adapter.VidPnMutex);
+    Mutex->OwnerThread = KeGetCurrentThread();
+    Mutex->Header.SignalState--;
+    return STATUS_SUCCESS;
+}
+
+LONG
+KeReleaseMutex(PRKMUTEX Mutex, BOOLEAN Wait)
+{
+    HOST_CHECK(Mutex->OwnerThread == KeGetCurrentThread() && Mutex->Header.SignalState <= 0);
+    if (Mutex->Header.SignalState == 0)
+        Mutex->OwnerThread = NULL;
+    return Mutex->Header.SignalState++;
+}
+
+BOOLEAN ExAcquireRundownProtection(PEX_RUNDOWN_REF Ref) { return TRUE; }
+VOID ExReleaseRundownProtection(PEX_RUNDOWN_REF Ref) { }
+VOID DxgkpBeginSharedSurfaceMutationLocked(PDXGKRNL_ADAPTER a) { a->SharedSurfaceMutationDepth++; }
+VOID DxgkpEndSharedSurfaceMutationLocked(PDXGKRNL_ADAPTER a) { a->SharedSurfaceMutationDepth--; }
+VOID DxgkBeginAdapterRundown(PDXGKRNL_ADAPTER a) { HOST_CHECK_MSG(FALSE, "the adapter is given up"); }
+
+NTSTATUS
+DxgkVidMmCreateAllocation(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE Device, DXGK_ALLOCATIONINFO *Info, CONST VOID *Private, UINT PrivateSize,
+                          HANDLE Resource, DXGK_CREATEALLOCATIONFLAGS Flags, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source,
+                          HANDLE *Allocation, HANDLE *MiniportResource)
+{
+    ULONG i;
+
+    HOST_CHECK(Source == 1);
+    if (Failure == NoPrimary)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    for (i = 0; Primary[i].Used; i++);
+    RtlZeroMemory(&Primary[i], sizeof(Primary[i]));
+    Primary[i].Used = TRUE;
+    Primary[i].Format = PrimaryFormat;
+    Primary[i].Allocation.Resident = TRUE;
+    LivePrimaries++;
+    *Allocation = &Primary[i];
+    *MiniportResource = NULL;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+DxgkVidMmReferenceAllocation(HANDLE Handle, PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE Device, PDXGKVMM_ALLOCATION *Allocation)
+{
+    *Allocation = Handle;
+    return STATUS_SUCCESS;
+}
+
+VOID DxgkVidMmDereferenceAllocation(PDXGKVMM_ALLOCATION Allocation) { }
+NTSTATUS DxgkVidMmAcquireDeviceResidencyReference(PDXGKVMM_ALLOCATION Allocation, PDXGKRNL_DEVICE Device) { return STATUS_SUCCESS; }
+NTSTATUS DxgkVidMmEnsureAllocationApertureMapped(PDXGKVMM_ALLOCATION Allocation) { return STATUS_SUCCESS; }
+VOID DxgkVidMmDereferenceResource(PDXGKVMM_RESOURCE Resource) { }
+
+PDXGKVMM_RESOURCE
+DxgkVidMmCreateResourceWrapper(PDXGKRNL_ADAPTER a, PDXGKRNL_DEVICE Device, HANDLE MiniportResource, D3DKMT_HANDLE Share, BOOLEAN Shared,
+                               CONST VOID *Runtime, UINT RuntimeSize, CONST VOID *Private, UINT PrivateSize)
+{
+    ULONG i;
+
+    for (i = RTL_NUMBER_OF(Primary) - 1; !Primary[i].Used || Primary[i].Resource.Handle != 0; i--);
+    Primary[i].Resource.Adapter = a;
+    Primary[i].Resource.Handle = i + 1;
+    return &Primary[i].Resource;
+}
+
+NTSTATUS DxgkVidMmAttachAllocationToResource(PDXGKVMM_RESOURCE Resource, PDXGKVMM_ALLOCATION Allocation) { return STATUS_SUCCESS; }
+
+NTSTATUS
+DxgkVidMmReferenceResource(D3DKMT_HANDLE Handle, BOOLEAN Global, PDXGKRNL_DEVICE Device, PDXGKVMM_RESOURCE *Resource)
+{
+    HOST_CHECK(Handle - 1 < RTL_NUMBER_OF(Primary) && Primary[Handle - 1].Used);
+    *Resource = &Primary[Handle - 1].Resource;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+DxgkpVidMmDestroyResourceWrapper(PDXGKRNL_ADAPTER a, PDXGKVMM_RESOURCE Resource)
+{
+    HOST_CHECK(Primary[Resource->Handle - 1].Used);
+    Primary[Resource->Handle - 1].Used = FALSE;
+    LivePrimaries--;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+DxgkPresentScanOutSourcePrimary(PDXGKRNL_ADAPTER a, PDXGKVMM_ALLOCATION Allocation, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, ULONG Width, ULONG Height)
+{
+    HOST_CHECK(Source == 1);
+    if (Failure == NoScanOut)
+    {
+        Failure = SetWorks;
+        return STATUS_UNSUCCESSFUL;
+    }
+    ScanOuts++;
+    ScannedOut.cx = Width;
+    ScannedOut.cy = Height;
+    ScannedOutFormat = CONTAINING_RECORD(Allocation, struct _PRIMARY, Allocation)->Format;
+    return STATUS_SUCCESS;
+}
+
+D3DKMDT_VIDPN_PRESENT_PATH_ROTATION
+DxgkChildSelectPanelRotation(D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT Support, UINT Orientation)
+{
+    return D3DKMDT_VPPR_UNINITIALIZED;
+}
+
+static const D3DKMDT_VIDPN_SOURCE_MODE *
+PinnedSource(PDXGKP_VIDPN v, ULONG s)
+{
+    SIZE_T i;
+
+    for (i = 0; i < v->SourceModeSets[s]->NumModes; i++)
+    {
+        if (v->SourceModeSets[s]->Modes[i].Id == v->SourceModeSets[s]->PinnedModeId)
+            return &v->SourceModeSets[s]->Modes[i];
+    }
+    return NULL;
+}
+
+static const D3DKMDT_VIDPN_TARGET_MODE *
+PinnedTarget(PDXGKP_VIDPN v, ULONG t)
+{
+    SIZE_T i;
+
+    for (i = 0; i < v->TargetModeSets[t]->NumModes; i++)
+    {
+        if (v->TargetModeSets[t]->Modes[i].Id == v->TargetModeSets[t]->PinnedModeId)
+            return &v->TargetModeSets[t]->Modes[i];
+    }
+    return NULL;
+}
+
+static VOID
+SetSourceMode(D3DKMDT_VIDPN_SOURCE_MODE *Mode, UINT Id, D3DKMDT_2DREGION Size, D3DDDIFORMAT Format)
+{
+    RtlZeroMemory(Mode, sizeof(*Mode));
+    Mode->Id = Id;
+    Mode->Type = D3DKMDT_RMT_GRAPHICS;
+    Mode->Format.Graphics.PrimSurfSize = Mode->Format.Graphics.VisibleRegionSize = Size;
+    Mode->Format.Graphics.PixelFormat = Format;
+}
+
+/* The format each size is listed in besides A8R8G8B8, as A16B16G16R16F is of no use to GDI */
+static D3DDDIFORMAT OtherFormat = D3DDDIFMT_A16B16G16R16F;
+
+static VOID
+ListSources(PDXGKP_VIDPN_SOURCE_MODESET Set, D3DKMDT_2DREGION Native)
+{
+    const D3DKMDT_2DREGION Sizes[3] = { { 640, 480 }, { 800, 600 }, Native };
+    UINT i;
+
+    for (i = 0; i < 6; i++)
+        SetSourceMode(&Set->Modes[i], i, Sizes[i / 2], i % 2 ? D3DDDIFMT_A8R8G8B8 : OtherFormat);
+    Set->NumModes = Set->NextModeId = 6;
+    Set->PinnedModeId = (UINT)-1;
+}
+
+static VOID
+SetTiming(D3DKMDT_VIDEO_SIGNAL_INFO *Timing, D3DKMDT_2DREGION Size, UINT Rate)
+{
+    RtlZeroMemory(Timing, sizeof(*Timing));
+    Timing->ActiveSize = Timing->TotalSize = Size;
+    Timing->VSyncFreq.Numerator = Rate;
+    Timing->VSyncFreq.Denominator = 1;
+    Timing->ScanLineOrdering = D3DDDI_VSSLO_PROGRESSIVE;
+}
+
+static BOOLEAN
+DriverTimes(PDXGKP_VIDPN v, const D3DKMDT_VIDPN_PRESENT_PATH *Path, ULONG t)
+{
+    BOOLEAN Pinned = PinnedSource(v, Path->VidPnSourceId) != NULL;
+
+    switch (Kind)
+    {
+        case TimesNextToFirst:
+        case TimesFirstAlone:
+            return t == FirstTarget || (v->NumPaths > 1 && PinnedTarget(v, FirstTarget) != NULL);
+        case PinnedPathOnly:
+            return Pinned && Path->ContentTransformation.Scaling != D3DKMDT_VPPS_UNPINNED &&
+                   Path->ContentTransformation.Rotation != D3DKMDT_VPPR_UNPINNED;
+        case PinnedOnly:
+            return Pinned || v->NumPaths == 1;
+        default:
+            return TRUE;
+    }
+}
+
+static VOID
+ListTimings(PDXGKP_VIDPN_TARGET_MODESET Set, D3DKMDT_2DREGION Native)
+{
+    const D3DKMDT_2DREGION Sizes[3] = { Native, { 640, 480 }, Native };
+    UINT i;
+
+    for (i = 0; i < 6; i++)
+    {
+        D3DKMDT_VIDPN_TARGET_MODE *Mode = &Set->Modes[i];
+
+        RtlZeroMemory(Mode, sizeof(*Mode));
+        Mode->Id = i;
+        SetTiming(&Mode->VideoSignalInfo, Sizes[i / 2], i / 2 ? 60 : 24);
+        if (Rasters == BlankedOnly || i % 2 == (Rasters == PlainFirst))
+        {
+            Mode->VideoSignalInfo.TotalSize.cx += 160;
+            Mode->VideoSignalInfo.TotalSize.cy += 31;
+        }
+        Mode->Preference = i == 4 && Kind != PinnedPathOnly ? D3DKMDT_MP_PREFERRED : D3DKMDT_MP_NOTPREFERRED;
+    }
+    Set->NumModes = Set->NextModeId = 6;
+}
+
+static NTSTATUS APIENTRY
+DriverEnumerate(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_ENUMVIDPNCOFUNCMODALITY_CONST Args)
+{
+    PDXGKP_VIDPN v = (PDXGKP_VIDPN)Args->hConstrainingVidPn;
+    SIZE_T p;
+
+    if (Args->EnumPivotType == D3DKMDT_EPT_VIDPNSOURCE)
+        HOST_CHECK(PinnedSource(v, Args->EnumPivot.VidPnSourceId) != NULL);
+    if (v->NumPaths > 1)
+    {
+        if (Kind == FailsWithPinnedTarget && PinnedTarget(v, v->Paths[0].VidPnTargetId - TARGET_BASE) != NULL)
+            return PinnedAnswer;
+        if (Kind == ListsOneOutput || Kind == FailsWithPinnedTarget ||
+            (Kind == TimesFirstAlone && PinnedTarget(v, FirstTarget) == NULL))
+        {
+            return STATUS_SUCCESS;
+        }
+    }
+    for (p = 0; p < v->NumPaths; p++)
+    {
+        D3DKMDT_VIDPN_PRESENT_PATH *Path = &v->Paths[p];
+        ULONG t = Path->VidPnTargetId - TARGET_BASE;
+        BOOLEAN SourcePinned = PinnedSource(v, Path->VidPnSourceId) != NULL;
+
+        Path->ContentTransformation.ScalingSupport.Identity = Path->ContentTransformation.ScalingSupport.Centered = 1;
+        Path->ContentTransformation.ScalingSupport.Stretched = Path->ContentTransformation.ScalingSupport.AspectRatioCenteredMax = 1;
+        Path->ContentTransformation.RotationSupport.Identity = !Portrait;
+        Path->ContentTransformation.RotationSupport.Rotate90 = Portrait;
+        Path->ContentTransformation.RotationSupport.Rotate180 = TurnsOver;
+        if (PinnedTarget(v, t) == NULL)
+        {
+            v->TargetModeSets[t]->NumModes = v->TargetModeSets[t]->NextModeId = 0;
+            if (DriverTimes(v, Path, t))
+                ListTimings(v->TargetModeSets[t], MonitorSize[t]);
+        }
+        if (!SourcePinned)
+            ListSources(v->SourceModeSets[Path->VidPnSourceId], MonitorSize[t]);
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY
+DriverSupports(IN_CONST_HANDLE Context, INOUT_PDXGKARG_ISSUPPORTEDVIDPN Args)
+{
+    PDXGKP_VIDPN v = (PDXGKP_VIDPN)Args->hDesiredVidPn;
+
+    Args->IsVidPnSupported = v->NumPaths == 1 ||
+                             (Kind != OneOutput &&
+                              !(RefusesSmall && PinnedSource(v, v->Paths[0].VidPnSourceId)->Format.Graphics.PrimSurfSize.cx == 640) &&
+                              !(Failure == DriverRefuses && PinnedSource(v, v->Paths[1].VidPnSourceId)->Format.Graphics.PrimSurfSize.cx == 640));
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY
+DriverSetTimings(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_SETTIMINGSFROMVIDPN Args)
+{
+    PDXGKP_VIDPN v = (PDXGKP_VIDPN)Args->hFunctionalVidPn;
+    ULONG i;
+
+    if (Failure == DriverFails)
+    {
+        Failure = SetWorks;
+        return STATUS_UNSUCCESSFUL;
+    }
+    if (Failure == MonitorArrives)
+    {
+        Failure = SetWorks;
+        InterlockedIncrement64(&Adapter.HotPlugGeneration);
+    }
+    Timed = 0;
+    for (i = 0; i < Args->PathCount; i++)
+    {
+        ULONG Target = Args->pSetTimingPathInfo[i].VidPnTargetId;
+        const D3DKMDT_VIDPN_TARGET_MODE *Timing = PinnedTarget(v, Target - TARGET_BASE);
+        const D3DKMDT_VIDPN_SOURCE_MODE *Source = PinnedSource(v, v->Paths[i].VidPnSourceId);
+        TIMED_OUTPUT *Output = &TimedOutput[Timed];
+
+        HOST_CHECK(Timing != NULL);
+        HOST_CHECK(Source != NULL);
+        if (Timing == NULL || Source == NULL)
+            return STATUS_UNSUCCESSFUL;
+        HOST_CHECK(v->Paths[i].ContentTransformation.Rotation == (Portrait ? D3DKMDT_VPPR_ROTATE90 : D3DKMDT_VPPR_IDENTITY));
+        Output->Target = Target;
+        Output->Rate = Timing->VideoSignalInfo.VSyncFreq.Numerator;
+        Output->Size = Timing->VideoSignalInfo.ActiveSize;
+        Output->Total = Timing->VideoSignalInfo.TotalSize;
+        Output->Source = Source->Format.Graphics.PrimSurfSize;
+        Output->Format = Source->Format.Graphics.PixelFormat;
+        Timed++;
+    }
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY
+DriverStandardAllocation(IN_CONST_HANDLE Context, INOUT_PDXGKARG_GETSTANDARDALLOCATIONDRIVERDATA Args)
+{
+    HOST_CHECK(Args->StandardAllocationType == D3DKMDT_STANDARDALLOCATION_SHAREDPRIMARYSURFACE);
+    PrimaryFormat = Args->pCreateSharedPrimarySurfaceData->Format;
+    HOST_CHECK(PrimaryFormat == D3DDDIFMT_A8R8G8B8 || PrimaryFormat == OtherFormat);
+    Args->AllocationPrivateDriverDataSize = Args->ResourcePrivateDriverDataSize = 0;
+    return STATUS_SUCCESS;
+}
+
+static VOID
+StartAdapter(BOOLEAN Committed)
+{
+    RtlZeroMemory(&Adapter, sizeof(Adapter));
+    RtlZeroMemory(&Miniport, sizeof(Miniport));
+    InitializeListHead(&Adapter.ChildListHead);
+    Adapter.MiniportContext = &Miniport;
+    Adapter.VidPnCommitted = Committed;
+    Adapter.NumberOfVideoPresentSources = SOURCES;
+    KeInitializeMutex(&Adapter.VidPnMutex, 0);
+    KeInitializeMutex(&Adapter.SharedPrimaryMutex, 0);
+    Miniport.InitData.s.DxgkDdiGetStandardAllocationDriverData = DriverStandardAllocation;
+    Miniport.InitData.s.DxgkDdiEnumVidPnCofuncModality = DriverEnumerate;
+    Miniport.InitData.s.DxgkDdiIsSupportedVidPn = DriverSupports;
+    Miniport.InitData.s.DxgkDdiSetTimingsFromVidPn = DriverSetTimings;
+    Timed = 0;
+}
+
+static PDXGKP_VIDPN
+NewVidPn(ULONG Paths, const ULONG *Outputs, BOOLEAN KnownMonitors, BOOLEAN Pinned)
+{
+    const D3DKMDT_2DREGION Default = { 1920, 1080 };
+    PDXGKP_VIDPN v = DxgkpAllocateVidPn(&Adapter, OUTPUTS);
+    ULONG i;
+
+    v->NumSources = SOURCES;
+    v->NumTargets = OUTPUTS;
+    v->NumPaths = Paths;
+    for (i = 0; i < SOURCES; i++)
+    {
+        v->SourceModeSets[i] = DxgkpAllocateSourceModeSet(v, i);
+        ListSources(v->SourceModeSets[i], Default);
+    }
+    for (i = 0; i < OUTPUTS; i++)
+    {
+        PDXGKP_MONITOR_SOURCE_MODESET Set = DxgkpAllocateMonitorModeSet(v, TARGET_BASE + i);
+
+        v->TargetModeSets[i] = DxgkpAllocateTargetModeSet(v, TARGET_BASE + i);
+        v->MonitorModeSets[i] = Set;
+        if (!KnownMonitors)
+            continue;
+        Set->NumModes = 1;
+        Set->Modes[0].Preference = D3DKMDT_MP_PREFERRED;
+        Set->Modes[0].Origin = D3DKMDT_MCO_MONITORDESCRIPTOR;
+        SetTiming(&Set->Modes[0].VideoSignalInfo, MonitorSize[i], 60);
+    }
+    for (i = 0; i < Paths; i++)
+    {
+        v->Paths[i].VidPnSourceId = i;
+        v->Paths[i].VidPnTargetId = TARGET_BASE + Outputs[i];
+        v->Paths[i].ContentTransformation.Scaling = Pinned ? D3DKMDT_VPPS_IDENTITY : D3DKMDT_VPPS_UNPINNED;
+        v->Paths[i].ContentTransformation.Rotation = Pinned ? D3DKMDT_VPPR_IDENTITY : D3DKMDT_VPPR_UNPINNED;
+        if (Pinned)
+            ListSources(v->SourceModeSets[i], MonitorSize[Outputs[i]]);
+    }
+    return v;
+}
+
+static VOID
+CheckNothingOpen(PCSTR Case)
+{
+    HOST_CHECK(Adapter.SharedPrimaryMutex.OwnerThread == NULL && Adapter.VidPnMutex.OwnerThread == NULL);
+    HOST_CHECK_MSG(Calls == 0, "%s, driver %d: %d driver calls", Case, Kind, Calls);
+    HOST_CHECK_MSG(Transactions == 0, "%s, driver %d: %d transactions", Case, Kind, Transactions);
+    HOST_CHECK_MSG(HostPoolAllocations == HostPoolFrees, "%s, driver %d: %u allocations, %u frees", Case, Kind,
+                   HostPoolAllocations, HostPoolFrees);
+}
+
+static VOID
+CheckSize(PCSTR Case, PCSTR What, D3DKMDT_2DREGION Size, UINT Width, UINT Height)
+{
+    HOST_CHECK_MSG(Size.cx == Width && Size.cy == Height, "%s, driver %d: the %s is %ux%u, expected %ux%u", Case, Kind, What,
+                   Size.cx, Size.cy, Width, Height);
+}
+
+static VOID
+CheckOutput(PCSTR Case, const TIMED_OUTPUT *Output, D3DKMDT_2DREGION Size, UINT Rate)
+{
+    CheckSize(Case, "timing", Output->Size, Size.cx, Size.cy);
+    CheckSize(Case, "source", Output->Source, Size.cx, Size.cy);
+    HOST_CHECK_MSG(Output->Rate == Rate, "%s, driver %d: %u Hz, expected %u", Case, Kind, Output->Rate, Rate);
+    HOST_CHECK_MSG(Output->Format == D3DDDIFMT_A8R8G8B8, "%s, driver %d: format %d", Case, Kind, Output->Format);
+}
+
+static VOID
+Run(PCSTR Case, DRIVER_KIND Driver, ULONG First, ULONG Paths, BOOLEAN Pinned, BOOLEAN Known)
+{
+    const ULONG Outputs[OUTPUTS] = { First, First ^ 1 };
+    BOOLEAN Gone = PinnedAnswer == STATUS_DELETE_PENDING || PinnedAnswer == STATUS_DEVICE_REMOVED;
+    ULONG i, Expected = Gone ? 0 : Driver == OneOutput ? 1 : Paths;
+    DXGKP_DISPLAY_COMMIT_RESULT Result;
+    PDXGKP_VIDPN v;
+    NTSTATUS Status;
+
+    Kind = Driver;
+    FirstTarget = First;
+    StartAdapter(FALSE);
+    v = NewVidPn(Paths, Outputs, Known, Pinned);
+    Status = DxgkpCommitHotPlugCandidate(&Adapter, v, &Result);
+    HOST_CHECK_MSG(Status == (Gone ? PinnedAnswer : STATUS_SUCCESS), "%s, driver %d: status 0x%08X", Case, Kind, Status);
+    HOST_CHECK_MSG(Timed == Expected, "%s, driver %d: %u outputs are driven, expected %u", Case, Kind, Timed, Expected);
+    for (i = 0; i < Timed; i++)
+    {
+        HOST_CHECK(TimedOutput[i].Target == TARGET_BASE + Outputs[i]);
+        if (Known)
+            CheckOutput(Case, &TimedOutput[i], MonitorSize[Outputs[i]], 60);
+    }
+    if (Known && Expected != 0)
+        HOST_CHECK(Result.CommittedWidth == MonitorSize[First].cx && Result.CommittedHeight == MonitorSize[First].cy);
+    DxgkVidPnDestroy((D3DKMDT_HVIDPN)v);
+    CheckNothingOpen(Case);
+}
+
+/* What happened to the monitors between two rebuilds */
+typedef enum _CHANGE
+{
+    SameMonitors,
+    SinceStart,  /* connected before the first hot plug */
+    NotRebuilt,  /* no rebuild laid the paths out before */
+    Reconnected,
+    Replaced,    /* by a monitor with another timing */
+    Refused      /* the driver does not run the first mode next to a second output */
+} CHANGE;
+
+static VOID
+SetSnapshot(PDXGKP_HOTPLUG_MONITOR_SNAPSHOT Snapshot, ULONG Index, ULONG Output, ULONG64 Sequence)
+{
+    if (Index == 0)
+    {
+        Snapshot->TargetId = TARGET_BASE + Output;
+        Snapshot->ChildConnectSequence = Sequence;
+        return;
+    }
+    Snapshot->Extra[Snapshot->ExtraCount].ChildUid = TARGET_BASE + Output;
+    Snapshot->Extra[Snapshot->ExtraCount++].ChildConnectSequence = Sequence;
+}
+
+/* The outputs in Before run in modes the user chose: the first at 640x480, a second at its own size with 24 Hz */
+static VOID
+Change(PCSTR Case, CHANGE What, ULONG Before, const ULONG *Old, ULONG After, const ULONG *New)
+{
+    const D3DKMDT_2DREGION Small = { 640, 480 }, OtherMonitor = { 1600, 1200 };
+    BOOLEAN Counted = What != SinceStart && What != NotRebuilt;
+    DXGKP_HOTPLUG_MONITOR_SNAPSHOT Earlier, Now;
+    DXGKP_DISPLAY_COMMIT_RESULT Result;
+    PDXGKP_VIDPN Empty, OldVidPn, v;
+    ULONG i, j;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Earlier, sizeof(Earlier));
+    RtlZeroMemory(&Now, sizeof(Now));
+    FirstTarget = New[0];
+    RefusesSmall = What == Refused;
+    StartAdapter(TRUE);
+    Empty = NewVidPn(0, NULL, TRUE, FALSE);
+    OldVidPn = NewVidPn(Before, Old, TRUE, TRUE);
+    v = NewVidPn(After, New, TRUE, FALSE);
+    for (i = 0; i < Before; i++)
+    {
+        PDXGKP_VIDPN_TARGET_MODESET Targets = OldVidPn->TargetModeSets[Old[i]];
+
+        SetSnapshot(&Earlier, i, Old[i], Counted ? 7 + Old[i] : 0);
+        OldVidPn->SourceModeSets[i]->PinnedModeId = i ? 5 : 1;
+        SetTiming(&Targets->Modes[0].VideoSignalInfo, i ? MonitorSize[Old[i]] : Small, i ? 24 : 60);
+        Targets->Modes[0].Id = Targets->PinnedModeId = 3;
+        Targets->NumModes = 1;
+        if (What == Replaced)
+            SetTiming(&OldVidPn->MonitorModeSets[Old[i]]->Modes[0].VideoSignalInfo, OtherMonitor, 60);
+    }
+    if (What != NotRebuilt)
+        DxgkpKeepUnchangedModes(&Adapter, Empty, OldVidPn, &Earlier);
+    for (i = 0; i < After; i++)
+    {
+        ULONG64 Sequence = Counted ? 7 + New[i] : 0;
+
+        if (What == Reconnected)
+            Sequence += 10;
+        for (j = 0; j < Before && Old[j] != New[i]; j++);
+        if (What == SinceStart && j == Before)
+            Sequence = 20;
+        SetSnapshot(&Now, i, New[i], Sequence);
+    }
+    DxgkpKeepUnchangedModes(&Adapter, OldVidPn, v, &Now);
+    Status = DxgkpCommitHotPlugCandidate(&Adapter, v, &Result);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s, driver %d: status 0x%08X", Case, Kind, Status);
+    HOST_CHECK_MSG(Timed == After, "%s, driver %d: %u outputs are driven, expected %u", Case, Kind, Timed, After);
+    for (i = 0; i < Timed; i++)
+    {
+        D3DKMDT_2DREGION Size = MonitorSize[New[i]];
+        UINT Rate = 60;
+
+        for (j = 0; j < Before && Old[j] != New[i]; j++);
+        if ((What == SameMonitors || What == SinceStart) && j < Before)
+        {
+            Size = j ? Size : Small;
+            Rate = j ? 24 : 60;
+            CheckSize(Case, "kept raster", TimedOutput[i].Total, Size.cx + (Rasters == BlankedOnly ? 160 : 0),
+                      Size.cy + (Rasters == BlankedOnly ? 31 : 0));
+        }
+        HOST_CHECK(TimedOutput[i].Target == TARGET_BASE + New[i]);
+        CheckOutput(Case, &TimedOutput[i], Size, Rate);
+        if (i == 0)
+            HOST_CHECK(Result.CommittedWidth == Size.cx);
+    }
+    DxgkVidPnDestroy((D3DKMDT_HVIDPN)Empty);
+    DxgkVidPnDestroy((D3DKMDT_HVIDPN)OldVidPn);
+    DxgkVidPnDestroy((D3DKMDT_HVIDPN)v);
+    CheckNothingOpen(Case);
+    RefusesSmall = FALSE;
+}
+
+static VOID
+Changes(VOID)
+{
+    static const ULONG Small[] = { 0 }, Large[] = { 1 }, Both[] = { 0, 1 }, Turned[] = { 1, 0 };
+
+    Change("a second monitor arrives", SameMonitors, 1, Small, 2, Both);
+    Change("a second monitor arrives, the first is large", SameMonitors, 1, Large, 2, Turned);
+    Change("the second monitor leaves", SameMonitors, 2, Both, 1, Small);
+    Change("the first monitor leaves", SameMonitors, 2, Both, 1, Large);
+    Change("both stay", SameMonitors, 2, Both, 2, Both);
+    Change("the order changes", SameMonitors, 2, Both, 2, Turned);
+    Change("a second monitor arrives, the first is there since the start", SinceStart, 1, Small, 2, Both);
+    Change("both are there since the start, one leaves", SinceStart, 2, Both, 1, Small);
+    Change("the first layout after the start", NotRebuilt, 1, Small, 2, Both);
+    Change("both connected again", Reconnected, 2, Both, 2, Both);
+    Change("another monitor on the same output", Replaced, 1, Small, 1, Small);
+    Change("the mode does not fit two outputs", Refused, 1, Small, 2, Both);
+}
+
+/* A source mode no larger than the monitor, or than 1920x1080 when the monitor does not say */
+static VOID
+PinFitting(VOID)
+{
+    static const D3DKMDT_2DREGION Sizes[][2] = { { { 3840, 2160 }, { 1920, 1080 } }, { { 1920, 1080 }, { 3840, 2160 } },
+                                                 { { 3840, 2160 }, { 800, 600 } }, { { 800, 600 }, { 3840, 2160 } },
+                                                 { { 640, 480 }, { 800, 600 } }, { { 800, 600 }, { 640, 480 } } };
+    static const UINT Expected[] = { 1920, 1920, 800, 800, 800, 800 };
+    static const ULONG Small = 0;
+    ULONG i, j, Known;
+
+    for (Known = 0; Known < 2; Known++)
+    {
+        for (i = 0; i < RTL_NUMBER_OF(Sizes); i++)
+        {
+            PDXGKP_VIDPN v = NewVidPn(1, &Small, Known != 0, FALSE);
+            const D3DKMDT_VIDPN_SOURCE_MODE *Mode;
+
+            for (j = 0; j < 4; j++)
+                SetSourceMode(&v->SourceModeSets[0]->Modes[j], j, Sizes[i][j / 2], j % 2 ? D3DDDIFMT_A8R8G8B8 : D3DDDIFMT_A16B16G16R16F);
+            v->SourceModeSets[0]->NumModes = 4;
+            HOST_CHECK(DxgkpPinSourceForMonitor(v, &v->Paths[0]));
+            Mode = PinnedSource(v, 0);
+            HOST_CHECK_MSG(Mode != NULL && Mode->Format.Graphics.PrimSurfSize.cx == Expected[i] &&
+                           Mode->Format.Graphics.PixelFormat == D3DDDIFMT_A8R8G8B8, "sizes %u, known %u", i, Known);
+            DxgkVidPnDestroy((D3DKMDT_HVIDPN)v);
+        }
+    }
+}
+
+/* Two outputs, or one, run in the size of their monitors at 60 Hz */
+static VOID
+StartOutputs(DRIVER_KIND Driver, ULONG Paths)
+{
+    static const ULONG Outputs[] = { 1, 0 };
+    PDXGKP_VIDPN v;
+    ULONG i;
+
+    Kind = Driver;
+    FirstTarget = 1;
+    StartAdapter(TRUE);
+    v = NewVidPn(Paths, Outputs, TRUE, TRUE);
+    for (i = 0; i < Paths; i++)
+    {
+        v->SourceModeSets[i]->PinnedModeId = i == 1 && OtherFormat == D3DDDIFMT_X8R8G8B8 ? 4 : 5;
+        ListTimings(v->TargetModeSets[Outputs[i]], MonitorSize[Outputs[i]]);
+        v->TargetModeSets[Outputs[i]]->PinnedModeId = 4;
+    }
+    Adapter.VidPn = v;
+    Adapter.CommittedWidth = MonitorSize[1].cx;
+    Adapter.CommittedHeight = MonitorSize[1].cy;
+    (VOID)KeWaitForSingleObject(&Adapter.SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    DxgkpSyncSourcePrimariesLocked(&Adapter);
+    KeReleaseMutex(&Adapter.SharedPrimaryMutex, FALSE);
+    HOST_CHECK(LivePrimaries == Paths - 1);
+}
+
+static VOID
+StopOutputs(PCSTR Case)
+{
+    ULONG Source;
+
+    DxgkVidPnDestroyDisplayModeCache(&Adapter);
+    DxgkVidPnForgetOffDesktopModes(&Adapter, D3DDDI_ID_ALL);
+    (VOID)KeWaitForSingleObject(&Adapter.SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    DxgkpDestroySourcePrimariesLocked(&Adapter);
+    KeReleaseMutex(&Adapter.SharedPrimaryMutex, FALSE);
+    DxgkVidPnDestroy((D3DKMDT_HVIDPN)Adapter.VidPn);
+    HOST_CHECK_MSG(LivePrimaries == 0, "%s, driver %d: %u primaries are left", Case, Kind, LivePrimaries);
+    HOST_CHECK(Adapter.SharedSurfaceMutationDepth == 0);
+    for (Source = 0; Source < RTL_NUMBER_OF(Primary); Source++)
+        HOST_CHECK(!Primary[Source].Used);
+    CheckNothingOpen(Case);
+}
+
+/* The modes a source lists for GDI; returns how many */
+static ULONG
+ListModes(ULONG Source, VIDEO_MODE_INFORMATION *Modes, ULONG Capacity)
+{
+    ULONG Count = 0;
+    NTSTATUS Status = DxgkVidPnQueryVideoModes(&Adapter, Source, Modes, Capacity, &Count, FALSE);
+
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "driver %d, source %u: the modes are not listed, 0x%08X", Kind, Source, Status);
+    return NT_SUCCESS(Status) ? Count : 0;
+}
+
+static VOID
+CountDisplayModes(DRIVER_KIND Driver, ULONG Paths, ULONG Source, ULONG Expected)
+{
+    VIDEO_MODE_INFORMATION Modes[32];
+    ULONG i, Count, TurnedOver = 0;
+
+    StartOutputs(Driver, Paths);
+    Count = ListModes(Source, Modes, RTL_NUMBER_OF(Modes));
+    for (i = 0; i < Count; i++)
+        TurnedOver += (Modes[i].DriverSpecificAttributeFlags & DXGK_DISP_DRIVERSPEC_ORIENTATION_180) != 0;
+    HOST_CHECK_MSG(Count == Expected && TurnedOver == (TurnsOver ? Expected / 2 : 0),
+                   "driver %d, %u outputs, source %u: %u modes, %u turned over, expected %u", Kind, Paths, Source, Count, TurnedOver, Expected);
+    if (Count != 0)
+    {
+        HOST_CHECK_MSG(Modes[0].VisScreenWidth == MonitorSize[Source ^ 1].cx && Modes[0].VisScreenHeight == MonitorSize[Source ^ 1].cy &&
+                       Modes[0].Frequency == 60, "driver %d, source %u: the first mode is %ux%u at %u Hz", Kind, Source,
+                       Modes[0].VisScreenWidth, Modes[0].VisScreenHeight, Modes[0].Frequency);
+    }
+    HOST_CHECK(((PDXGKP_VIDPN)Adapter.VidPn)->NumPaths == Paths);
+    StopOutputs("the listed modes");
+}
+
+/* Every source lists the modes of its own output, next to another one as without it: three sizes at 24 and 60 Hz */
+static VOID
+ListDisplayModes(VOID)
+{
+    static const DRIVER_KIND Drivers[] = { ListsOneOutput, FailsWithPinnedTarget, TimesNextToFirst, PinnedOnly, AnySource };
+    VIDEO_MODE_INFORMATION Modes[8];
+    ULONG i, Count, Expected;
+
+    for (TurnsOver = FALSE; TurnsOver <= TRUE; TurnsOver++)
+    {
+        Expected = TurnsOver ? 12 : 6;
+        for (i = 0; i < RTL_NUMBER_OF(Drivers); i++)
+        {
+            CountDisplayModes(Drivers[i], 1, 0, Expected);
+            CountDisplayModes(Drivers[i], 2, 0, Expected);
+            CountDisplayModes(Drivers[i], 2, 1, Expected);
+        }
+    }
+    TurnsOver = FALSE;
+
+    StartOutputs(AnySource, 1);
+    HOST_CHECK(DxgkVidPnQueryVideoModes(&Adapter, 1, NULL, 0, &Count, FALSE) == STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE);
+    HOST_CHECK(Count == 0);
+    StopOutputs("a source without an output");
+
+    /* A source off the desktop lists the modes it had, whatever the other one does */
+    StartOutputs(AnySource, 2);
+    for (i = 0; i < 2; i++)
+    {
+        DxgkVidPnKeepOffDesktopModes(&Adapter, i);
+        InterlockedOr(&Adapter.OffDesktopSourceMask, 1L << i);
+    }
+    for (i = 0; i < 2; i++)
+    {
+        HOST_CHECK_MSG(DxgkVidPnListsOffDesktopModes(&Adapter, i), "source %u lists nothing off the desktop", i);
+        HOST_CHECK(ListModes(i, Modes, RTL_NUMBER_OF(Modes)) == 6 && Modes[0].VisScreenWidth == MonitorSize[i ^ 1].cx);
+    }
+    InterlockedAnd(&Adapter.OffDesktopSourceMask, ~1L);
+    HOST_CHECK(!DxgkVidPnListsOffDesktopModes(&Adapter, 0));
+    HOST_CHECK(DxgkVidPnListsOffDesktopModes(&Adapter, 1));
+    DxgkVidPnForgetOffDesktopModes(&Adapter, 1);
+    HOST_CHECK(!DxgkVidPnListsOffDesktopModes(&Adapter, 1));
+    StopOutputs("the modes off the desktop");
+}
+
+static NTSTATUS
+SetMode(ULONG Source, UINT Width, UINT Rate)
+{
+    VIDEO_MODE_INFORMATION Modes[8];
+    ULONG i, Count = ListModes(Source, Modes, RTL_NUMBER_OF(Modes));
+
+    for (i = 0; i < Count; i++)
+    {
+        if (Modes[i].VisScreenWidth == Width && Modes[i].Frequency == Rate)
+            return DxgkVidPnSetVideoMode(&Adapter, Source, Modes[i].ModeIndex);
+    }
+    HOST_CHECK_MSG(FALSE, "driver %d, source %u: no mode %u wide at %u Hz", Kind, Source, Width, Rate);
+    return STATUS_NOT_FOUND;
+}
+
+/* Both outputs run, and are reported, in these modes; the further source scans out a primary of its size */
+static VOID
+CheckRunning(PCSTR Case, D3DKMDT_2DREGION First, UINT FirstRate, D3DKMDT_2DREGION Second, UINT SecondRate)
+{
+    const D3DKMDT_2DREGION Size[OUTPUTS] = { First, Second };
+    const UINT Rate[OUTPUTS] = { FirstRate, SecondRate };
+    VIDEO_MODE_INFORMATION Mode;
+    ULONG i, Count, Width, Height;
+
+    HOST_CHECK_MSG(Timed == OUTPUTS, "%s, driver %d: %u outputs are driven", Case, Kind, Timed);
+    for (i = 0; i < OUTPUTS; i++)
+    {
+        NTSTATUS Status = DxgkVidPnQueryVideoModes(&Adapter, i, &Mode, 1, &Count, TRUE);
+
+        CheckSize(Case, i ? "second source" : "first source", TimedOutput[i].Source, Size[i].cx, Size[i].cy);
+        HOST_CHECK_MSG(TimedOutput[i].Rate == Rate[i], "%s, driver %d: output %u runs at %u Hz, expected %u", Case, Kind, i, TimedOutput[i].Rate, Rate[i]);
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS && Count == 1 && Mode.VisScreenWidth == Size[i].cx && Mode.Frequency == Rate[i],
+                       "%s, driver %d: source %u reports 0x%08X, %ux%u at %u Hz", Case, Kind, i, Status, Mode.VisScreenWidth,
+                       Mode.VisScreenHeight, Mode.Frequency);
+    }
+    HOST_CHECK_MSG(Adapter.CommittedWidth == First.cx && Adapter.CommittedHeight == First.cy, "%s, driver %d: the desktop is %ux%u", Case, Kind,
+                   Adapter.CommittedWidth, Adapter.CommittedHeight);
+    HOST_CHECK(DxgkVidPnGetSourcePrimarySize(&Adapter, 1, &Width, &Height));
+    HOST_CHECK_MSG(Width == Second.cx && Height == Second.cy, "%s, driver %d: the primary is %ux%u", Case, Kind, Width, Height);
+    CheckSize(Case, "scanned out primary", ScannedOut, Second.cx, Second.cy);
+    HOST_CHECK_MSG(LivePrimaries == 1, "%s, driver %d: %u primaries", Case, Kind, LivePrimaries);
+    HOST_CHECK(Adapter.VidPnCommitted);
+}
+
+/* Each output changes its mode on its own, and the other one keeps the mode it was given */
+static VOID
+SetModes(VOID)
+{
+    static const DRIVER_KIND Drivers[] = { ListsOneOutput, FailsWithPinnedTarget, TimesNextToFirst, PinnedOnly, AnySource };
+    static const SET_FAILURE Failures[] = { DriverRefuses, DriverFails, NoPrimary, NoScanOut, MonitorArrives };
+    const D3DKMDT_2DREGION Small = { 640, 480 }, Medium = { 800, 600 };
+    NTSTATUS Status;
+    ULONG i;
+
+    for (i = 0; i < RTL_NUMBER_OF(Drivers); i++)
+    {
+        StartOutputs(Drivers[i], 2);
+        Status = SetMode(1, Small.cx, 24);
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS, "driver %d: the second output refuses its mode, 0x%08X", Kind, Status);
+        CheckRunning("the second output changes", MonitorSize[1], 60, Small, 24);
+        HOST_CHECK(SetMode(0, Medium.cx, 60) == STATUS_SUCCESS);
+        CheckRunning("the first output changes", Medium, 60, Small, 24);
+        HOST_CHECK(SetMode(1, Medium.cx, 24) == STATUS_SUCCESS);
+        CheckRunning("the second output changes again", Medium, 60, Medium, 24);
+        HOST_CHECK(DxgkDisplayCommitVidPn(&Adapter) == STATUS_SUCCESS);
+        CheckRunning("the modes are set again", Medium, 60, Medium, 24);
+        HOST_CHECK(SetMode(1, MonitorSize[0].cx, 60) == STATUS_SUCCESS);
+        CheckRunning("the second output changes back", Medium, 60, MonitorSize[0], 60);
+        StopOutputs("set modes");
+    }
+    for (i = 0; i < RTL_NUMBER_OF(Failures); i++)
+    {
+        StartOutputs(AnySource, 2);
+        HOST_CHECK(SetMode(1, Medium.cx, 24) == STATUS_SUCCESS);
+        Failure = Failures[i];
+        Status = SetMode(1, Small.cx, 60);
+        Failure = SetWorks;
+        HOST_CHECK_MSG(!NT_SUCCESS(Status), "failure %u: 0x%08X", Failures[i], Status);
+        CheckRunning("the mode is not set", MonitorSize[1], 60, Medium, 24);
+        HOST_CHECK(SetMode(1, Small.cx, 60) == STATUS_SUCCESS);
+        CheckRunning("the mode is set the second time", MonitorSize[1], 60, Small, 60);
+        StopOutputs("a mode that fails");
+    }
+}
+
+static VOID
+CheckFormat(PCSTR Case, D3DDDIFORMAT Format)
+{
+    const D3DKMDT_VIDPN_SOURCE_MODE *Source = PinnedSource((PDXGKP_VIDPN)Adapter.VidPn, 1);
+
+    HOST_CHECK_MSG(Source != NULL && Source->Format.Graphics.PixelFormat == Format, "%s, driver %d: the source is not in format %d", Case, Kind, Format);
+    HOST_CHECK_MSG(ScannedOutFormat == Format, "%s, driver %d: the scanned out primary has format %d, expected %d", Case, Kind, ScannedOutFormat, Format);
+    HOST_CHECK_MSG(LivePrimaries == 1, "%s, driver %d: %u primaries", Case, Kind, LivePrimaries);
+    CheckSize(Case, "scanned out primary", ScannedOut, MonitorSize[0].cx, MonitorSize[0].cy);
+}
+
+/* A mode of the same size in another format needs a primary of that format; GDI is offered the A8R8G8B8 one */
+static VOID
+SetFormats(VOID)
+{
+    static const DRIVER_KIND Drivers[] = { ListsOneOutput, FailsWithPinnedTarget, TimesNextToFirst, PinnedOnly, AnySource };
+    static const SET_FAILURE Failures[] = { DriverFails, NoPrimary, NoScanOut, MonitorArrives };
+    NTSTATUS Status;
+    ULONG i;
+
+    OtherFormat = D3DDDIFMT_X8R8G8B8;
+    for (i = 0; i < RTL_NUMBER_OF(Drivers) + RTL_NUMBER_OF(Failures); i++)
+    {
+        StartOutputs(i < RTL_NUMBER_OF(Drivers) ? Drivers[i] : AnySource, 2);
+        CheckFormat("the first format", D3DDDIFMT_X8R8G8B8);
+        if (i >= RTL_NUMBER_OF(Drivers))
+        {
+            Failure = Failures[i - RTL_NUMBER_OF(Drivers)];
+            Status = SetMode(1, MonitorSize[0].cx, 60);
+            HOST_CHECK_MSG(!NT_SUCCESS(Status), "failure %u: 0x%08X", Failures[i - RTL_NUMBER_OF(Drivers)], Status);
+            Failure = SetWorks;
+            CheckFormat("the format is not set", D3DDDIFMT_X8R8G8B8);
+        }
+        HOST_CHECK(SetMode(1, MonitorSize[0].cx, 60) == STATUS_SUCCESS);
+        CheckFormat("another format", D3DDDIFMT_A8R8G8B8);
+        CheckRunning("another format", MonitorSize[1], 60, MonitorSize[0], 60);
+        StopOutputs("formats");
+    }
+    OtherFormat = D3DDDIFMT_A16B16G16R16F;
+}
+
+int
+main(void)
+{
+    ULONG First;
+
+    PinFitting();
+    ListDisplayModes();
+    SetModes();
+    SetFormats();
+    for (Kind = ListsOneOutput; Kind <= AnySource; Kind++)
+    {
+        for (Rasters = PlainFirst; Rasters <= BlankedOnly; Rasters++)
+            Changes();
+        Rasters = PlainFirst;
+        Run("small and large monitor", Kind, 0, 2, FALSE, TRUE);
+        Run("large and small monitor", Kind, 1, 2, FALSE, TRUE);
+        Run("small and large monitor, pinned paths", Kind, 0, 2, TRUE, TRUE);
+        Run("large and small monitor, pinned paths", Kind, 1, 2, TRUE, TRUE);
+        Run("small monitor alone", Kind, 0, 1, FALSE, TRUE);
+        Run("large monitor alone", Kind, 1, 1, FALSE, TRUE);
+        Run("two monitors of unknown size", Kind, 0, 2, FALSE, FALSE);
+    }
+    for (First = 0; First < OUTPUTS; First++)
+    {
+        Run("second output refused", OneOutput, First, 2, FALSE, TRUE);
+        PinnedAnswer = STATUS_DELETE_PENDING;
+        Run("adapter going away", FailsWithPinnedTarget, First, 2, FALSE, TRUE);
+        PinnedAnswer = STATUS_DEVICE_REMOVED;
+        Run("adapter gone", FailsWithPinnedTarget, First, 2, FALSE, TRUE);
+        PinnedAnswer = STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
+    }
+    Portrait = TRUE;
+    Run("two turned monitors of unknown size", ListsOneOutput, 0, 2, FALSE, FALSE);
+    Run("two turned monitors of unknown size", PinnedPathOnly, 0, 2, FALSE, FALSE);
+    return HOST_CHECK_DONE();
+}

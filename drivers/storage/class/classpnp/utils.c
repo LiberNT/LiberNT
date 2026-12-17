@@ -9036,34 +9036,14 @@ ClassDeviceHwFirmwareDownloadProcess(
     // This routine uses a completion routine so we don't want to release
     // the remove lock until then.
     //
-    status = ClassSendSrbAsynchronous(DeviceObject,
-                                      Srb,
-                                      irp2,
-                                      firmwareImageBuffer,
-                                      bufferSize,
-                                      TRUE);
+    (VOID)ClassSendSrbAsynchronous(DeviceObject,
+                                   Srb,
+                                   irp2,
+                                   firmwareImageBuffer,
+                                   bufferSize,
+                                   TRUE);
 
-    if (status != STATUS_PENDING) {
-        //
-        // If the new irp cannot be sent down, free allocated memory and bail out.
-        //
-        if (firmwareImageBuffer != firmwareDownload->ImageBuffer) {
-            FREE_POOL(firmwareImageBuffer);
-        }
-
-        //
-        // If the irp cannot be sent down, the Srb has been freed. NULL it to prevent from freeing it again.
-        //
-        Srb = NULL;
-
-        ClassReleaseRemoveLock(DeviceObject, irp2);
-
-        IoFreeIrp(irp2);
-
-        goto Exit_Firmware_Download;
-    }
-
-    return status;
+    return STATUS_PENDING;
 
 Exit_Firmware_Download:
 

@@ -501,7 +501,7 @@ static void LISTBOX_UpdateSize( LB_DESCR *descr )
          * where the horizontal scrollbar is repeatedly toggled (which could
          * unnecessarily shrink the scrollbar every time it happens). */
         if (GetWindowLongW( descr->self, GWL_STYLE ) & WS_HSCROLL)
-            height += GetSystemMetrics( SM_CYHSCROLL );
+            height += GetSystemMetricsForDpi(SM_CYHSCROLL, GetDpiForWindow(descr->self));
 
         GetWindowRect( descr->self, &rect );
         if(descr->item_height != 0)
@@ -2304,17 +2304,18 @@ static LRESULT LISTBOX_HandleLButtonDownCombo( LB_DESCR *descr, UINT msg, DWORD 
             /* Check to see the NC is a scrollbar */
             INT nHitTestType=0;
             LONG style = GetWindowLongW( descr->self, GWL_STYLE );
+            UINT dpi = GetDpiForWindow(descr->self);
             /* Check Vertical scroll bar */
             if (style & WS_VSCROLL)
             {
-                clientRect.right += GetSystemMetrics(SM_CXVSCROLL);
+                clientRect.right += GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
                 if (PtInRect( &clientRect, mousePos ))
                     nHitTestType = HTVSCROLL;
             }
               /* Check horizontal scroll bar */
             if (style & WS_HSCROLL)
             {
-                clientRect.bottom += GetSystemMetrics(SM_CYHSCROLL);
+                clientRect.bottom += GetSystemMetricsForDpi(SM_CYHSCROLL, dpi);
                 if (PtInRect( &clientRect, mousePos ))
                     nHitTestType = HTHSCROLL;
             }

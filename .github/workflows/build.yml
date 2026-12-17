@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       sign:
-        description: Sign the amd64 images with SignPath and upload the images, for a build to publish
+        description: Build every architecture as Release, sign the amd64 images with SignPath and upload the images, for a build to publish
         type: boolean
         default: false
 
@@ -56,9 +56,10 @@ jobs:
     runs-on: ubuntu-24.04
     environment: ${{ (matrix.arch == 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign && github.ref == 'refs/heads/master') && 'release-signing' || '' }}
     env:
-      BUILD_TYPE: ${{ matrix.build || 'debug' }}
+      # A build to publish has a Release image of every architecture; amd64 has a job for each build type anyway
+      BUILD_TYPE: ${{ (matrix.arch != 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign) && 'release' || matrix.build || 'debug' }}
       LIVE_CD: ${{ matrix.arch == 'i386' || matrix.arch == 'amd64' }}
-      CCACHE_KEY: ccache-${{ matrix.build == 'release' && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
+      CCACHE_KEY: ccache-${{ (matrix.build == 'release' || (matrix.arch != 'amd64' && github.event_name == 'workflow_dispatch' && inputs.sign)) && 'release-' || '' }}${{matrix.compiler}}-${{matrix.arch}}-${{ matrix.profile || 'generic' }}-
       CCACHE_SEED: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && !inputs.sign) }}
     steps:
     - name: Free disk space
@@ -229,10 +230,11 @@ jobs:
       if: ${{ always() && steps.ccache_restore.outcome == 'success' }}
       run: ccache -s
 
-    # A cache that served nearly the whole build stays as it is: replacing it costs an upload and pushes the store towards its limit
+    # A cache that served nearly the whole build stays as it is: replacing it costs an upload and pushes the store towards its limit.
+    # The Release caches that only a build to publish uses are not saved at all: they would evict those of the daily builds.
     - name: Decide whether to save ccache
       id: ccache_changed
-      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' }}
+      if: ${{ !cancelled() && steps.ccache_restore.outcome == 'success' && github.event_name != 'pull_request' && (matrix.build == 'release' || env.BUILD_TYPE == 'debug') }}
       run: |
         ccache --print-stats | awk '
           $1 == "cache_miss" { misses = $2 }
@@ -394,7 +396,7 @@ jobs:
       env:
         GITHUB_TOKEN: ${{ github.token }}
       run: |
-        call configure.cmd /arch=${{matrix.arch}} -DREACTOS_TARGET_NT=0xA00 -DENABLE_CCACHE=1
+        call configure.cmd /arch=${{matrix.arch}} -DREACTOS_TARGET_NT=0xA00 -DENABLE_CCACHE=1 ${{ matrix.arch == 'amd64' && '-DBOOTLOADER_WIM_RAMDISK=ON' || '' }}
         echo outdir=output-VS-${{matrix.arch}}-debug>> "%GITHUB_OUTPUT%"
 
     - name: Build submodules

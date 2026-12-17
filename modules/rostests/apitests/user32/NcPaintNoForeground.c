@@ -122,8 +122,8 @@ START_TEST(NcPaintNoForeground)
     ok(s_Done == 1, "the painting thread did not finish\n");
     ok(s_Foreground == NULL, "foreground window %p on the new desktop\n", s_Foreground);
     ok(s_Active == NULL, "active window %p on the new desktop\n", s_Active);
-    ok(s_Painted == 0, "WM_NCPAINT of the MDI child returned %Id\n", s_Painted);
-    ok(s_PaintedTop == 0, "WM_NCPAINT of the top-level window returned %Id\n", s_PaintedTop);
+    ok(s_Painted == 0, "WM_NCPAINT of the MDI child returned %Id\n", (ptrdiff_t)s_Painted);
+    ok(s_PaintedTop == 0, "WM_NCPAINT of the top-level window returned %Id\n", (ptrdiff_t)s_PaintedTop);
 
     CloseHandle(s_Ready);
     CloseHandle(s_Switched);

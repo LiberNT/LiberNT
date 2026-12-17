@@ -46,6 +46,7 @@ typedef struct tagDCE
 CODE_SEG("INIT") NTSTATUS NTAPI InitDCEImpl(VOID);
 PDCE FASTCALL DceAllocDCE(PWND Window, DCE_TYPE Type);
 HWND FASTCALL IntWindowFromDC(HDC hDc);
+HWND FASTCALL IntWindowFromDCEx(HDC hDc, DWORD RequiredFlags);
 void FASTCALL DceFreeDCE(PDCE dce, BOOLEAN Force);
 void FASTCALL DceEmptyCache(void);
 VOID FASTCALL DceResetActiveDCEs(PWND Window);

@@ -1070,3 +1070,15 @@ KdNicRelease(
 {
     KdpExports.KdReleaseRxPacket(KdpShared.Hardware, Handle);
 }
+
+ULONG
+KdNicLinkSpeed(VOID)
+{
+    return KdpShared.LinkSpeed;
+}
+
+UCHAR
+KdNicLinkDuplex(VOID)
+{
+    return KdpShared.LinkDuplex != 0;
+}
