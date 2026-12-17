@@ -9678,6 +9678,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     exchange.Info.Height = desc.Height;
     exchange.Info.Format = format;
     exchange.Flags = DWM_DX_PUBLISH_RETAINED;
+    if (DxgiIsFlipEffect(desc.SwapEffect)) exchange.Flags |= DWM_DX_PUBLISH_FLIP;
     if (desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
         exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
     if (composition)
