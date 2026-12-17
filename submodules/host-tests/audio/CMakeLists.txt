@@ -14,6 +14,7 @@ endforeach()
 host_c_test(NAME audio.systemsettings_sound_rates SOURCE t_systemsettings_sound_rates.cpp
     DEFINES _WINSOCK2API_ _WINSOCKAPI_)
 add_library(render_engine_threads STATIC render_engine_threads.c)
-host_c_test(NAME audio.render_engine_query SOURCE t_render_engine_query.c COMPONENT mmdevapi LIBS render_engine_threads pthread)
+host_c_test(NAME audio.render_engine_query SOURCE t_render_engine_query.c COMPONENT mmdevapi
+    DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS render_engine_threads pthread)
 host_c_test(NAME audio.wavert_cyclic_refill SOURCE t_wavert_cyclic_refill.c COMPONENT mmdevapi)
 host_c_test(NAME audio.ks_bus_children SOURCE t_ks_bus_children.c COMPONENT ks)
