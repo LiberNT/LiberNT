@@ -3059,6 +3059,16 @@ LookupName:
                         &NewDescriptor);
                     if (NT_SUCCESS(Status))
                     {
+                        PStreamContextBlock ParentStream;
+                        UNICODE_STRING LeafString;
+
+                        if (!TxfOpen->Staged &&
+                            !(IrpSp->Parameters.Create.Options & FILE_DIRECTORY_FILE) &&
+                            NT_SUCCESS(NtfsReferenceNameParent(VolCB, &FileObject->FileName, &ParentStream, &LeafString)))
+                        {
+                            NtfsFindTunnelName(VolCB, ParentStream->FileReference, &LeafString, FALSE, &Tunnel);
+                            NtfsDereferenceStreamContext(VolCB, ParentStream);
+                        }
                         Status = NtfsMasterFileTableCreateFileEx(
                             Mft,
                             FileObject->FileName.Buffer,
@@ -3066,6 +3076,8 @@ LookupName:
                             !!(IrpSp->Parameters.Create.Options &
                                FILE_DIRECTORY_FILE),
                             FileAttributes,
+                            Tunnel.Valid ? Tunnel.ShortBuffer : NULL,
+                            Tunnel.ShortName.Length / sizeof(WCHAR),
                             (const UCHAR*)NewDescriptor,
                             NewDescriptor ? RtlLengthSecurityDescriptor(NewDescriptor) : 0,
                             &CurrentFile);
