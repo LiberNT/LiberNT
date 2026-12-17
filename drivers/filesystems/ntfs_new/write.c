@@ -410,6 +410,8 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
     NTFS_CACHED_GROWTH Growth;
     BOOLEAN Handled = FALSE;
     BOOLEAN Extending;
+    BOOLEAN Stamp;
+    LONG BasicChanges;
     NTSTATUS TimestampStatus;
 
     if ((!WriteToEof && ByteOffset->QuadPart < 0) || !CcCanIWrite(FileObj, Length, TRUE, FALSE))
@@ -478,22 +480,29 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
         }
     }
 
+    Stamp = Handled && NT_SUCCESS(*Status) &&
+            (!FileCB->WriteTimesStamped || FileCB->StampedBasicChanges != ReadAcquire(&FileCB->StreamCB->BasicChanges));
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
 
-    if (Handled && NT_SUCCESS(*Status) &&
-        (!FileCB->WriteTimesStamped || FileCB->StampedBasicChanges != ReadAcquire(&FileCB->StreamCB->BasicChanges)))
+    if (Stamp)
     {
-        FileCB->WriteTimesStamped = TRUE;
         ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
         NtfsAcquireMetadata(VolCB);
-        TimestampStatus = NtfsRefreshDirectoryRecord(VolCB, FileCB);
-        if (NT_SUCCESS(TimestampStatus))
-            TimestampStatus = NtfsFileRecordUpdateAutomaticTimestamps(
-                FileCB->FileRec,
-                NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES);
-        if (NT_SUCCESS(TimestampStatus))
-            InterlockedIncrement(&VolCB->DirGeneration);
-        FileCB->StampedBasicChanges = FileCB->StreamCB->BasicChanges;
+        BasicChanges = ReadAcquire(&FileCB->StreamCB->BasicChanges);
+        if (!FileCB->WriteTimesStamped || FileCB->StampedBasicChanges != BasicChanges)
+        {
+            TimestampStatus = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+            if (NT_SUCCESS(TimestampStatus))
+                TimestampStatus = NtfsFileRecordUpdateAutomaticTimestamps(
+                    FileCB->FileRec,
+                    NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES);
+            if (NT_SUCCESS(TimestampStatus))
+            {
+                InterlockedIncrement(&VolCB->DirGeneration);
+                FileCB->WriteTimesStamped = TRUE;
+                FileCB->StampedBasicChanges = BasicChanges;
+            }
+        }
         NtfsReleaseMetadata(VolCB);
         ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     }
