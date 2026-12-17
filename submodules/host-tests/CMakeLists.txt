@@ -49,6 +49,7 @@ option(HOST_TEST_NTFS "Run native NTFS metadata and paging tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
 option(HOST_TEST_USB "Build native USB host controller tests" ON)
 option(HOST_TEST_WINMM "Build native multimedia API tests" ON)
+option(HOST_TEST_SHELL32 "Build native shell32 tests" ON)
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
@@ -114,6 +115,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_USB)
     add_subdirectory(usb)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SHELL32)
+    add_subdirectory(shell32)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_DXGKRNL)
