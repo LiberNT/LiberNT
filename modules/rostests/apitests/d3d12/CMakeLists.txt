@@ -24,6 +24,7 @@ list(APPEND SOURCE
     fencekill.cpp
     clear_formats.cpp
     clip_cull.cpp
+    removedfence.cpp
     so_declarations.cpp
     so_streams.cpp
     so_values.cpp
