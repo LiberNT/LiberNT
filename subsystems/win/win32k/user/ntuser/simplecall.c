@@ -10,7 +10,9 @@
 #include <win32k.h>
 #include "dcomposition.h"
 #include <libernt/dwmframe.h>
+#include <libernt/monitordpi.h>
 #include <libernt/usertouch.h>
+#include <libernt/windowrefit.h>
 #include <libernt/wtssession.h>
 
 DBG_DEFAULT_CHANNEL(UserMisc);
@@ -127,6 +129,15 @@ NtUserCallNoParam(DWORD Routine)
         case NOPARAM_ROUTINE_MSQCLEARWAKEMASK:
             Result = (DWORD_PTR)IntMsqClearWakeMask();
             break;
+
+        case NOPARAM_ROUTINE_ROS_DRAINCOMPLETIONS:
+        {
+            PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
+
+            co_CoreMsgDrainCompletions(pti);
+            Result = CoreMsgDrainsCompletions(pti) ? (DWORD_PTR)pti->hCompletionPortClient : 0;
+            break;
+        }
 
         case NOPARAM_ROUTINE_GETMSESSAGEPOS:
         {
@@ -848,6 +859,24 @@ NtUserCallTwoParam(
             break;
         }
 
+        case TWOPARAM_ROUTINE_ROS_GETMONITORDPI:
+        {
+            PMONITOR Monitor = UserGetMonitorObject((HMONITOR)Param1);
+
+            Ret = Monitor != NULL ? Monitor->Dpi : 0;
+            break;
+        }
+
+        case ROS_SET_MONITOR_DPI:
+        {
+            PMONITOR Monitor = UserGetMonitorObject((HMONITOR)Param1);
+
+            Ret = Monitor != NULL && UserSetMonitorDpi(Monitor, (UINT)Param2);
+            if (Ret)
+                co_UserDpiMonitorChanged();
+            break;
+        }
+
         case TWOPARAM_ROUTINE_ROS_QUERYMENU:
         {
             PMENU Menu = UserGetMenuObject((HMENU)Param1);
@@ -1340,6 +1369,31 @@ NtUserCallHwnd(
             return State;
         }
 
+        case HWND_ROUTINE_ROS_GETWINDOWDPI:
+        {
+            PWND Window;
+            UINT Dpi = 0;
+
+            UserEnterShared();
+            Window = UserGetWindowObject(hWnd);
+            if (Window)
+                Dpi = UserDpiGetWindowDpi(Window);
+            UserLeave();
+            return Dpi;
+        }
+
+        case ROS_REFIT_MAXIMIZED:
+        {
+            PWND Window;
+
+            UserEnterExclusive();
+            Window = UserGetWindowObject(hWnd);
+            if (Window && (Window->style & (WS_MAXIMIZE | WS_MINIMIZE | WS_CHILD)) == WS_MAXIMIZE)
+                co_IntSendMessageNoWait(hWnd, WM_ASYNC_UPDATEMAXIMIZED, 0, 0);
+            UserLeave();
+            return Window != NULL;
+        }
+
         case HWND_ROUTINE_ROS_ENABLENCDPISCALING:
         {
             PWND Window;
@@ -1437,7 +1491,13 @@ NtUserCallHwndParam(
             Window = UserGetWindowObject(hWnd);
             if (Window)
             {
-                if (Routine == HWNDPARAM_ROUTINE_ROS_GETCLIENTRECT)
+                if (UserIsDesktopWindow(Window))
+                {
+                    RECTL_vSetRect(&Rect, 0, 0, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN));
+                    if (UserDpiIsVirtualCaller())
+                        UserDpiRectToLogical(&Rect);
+                }
+                else if (Routine == HWNDPARAM_ROUTINE_ROS_GETCLIENTRECT)
                 {
                     Rect = Window->rcClient;
                     if (UserDpiIsVirtualCaller())

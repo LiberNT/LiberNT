@@ -10,6 +10,7 @@
 
 #include <ks.h>
 #include <ksmedia.h>
+#include <endpointvolume.h>
 #include <setupapi.h>
 #include <stdlib.h>
 #include <string.h>
@@ -319,6 +320,60 @@ Cleanup:
     return Result;
 }
 
+static BOOL DropToLowIntegrity(void)
+{
+    SID_IDENTIFIER_AUTHORITY Authority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
+    TOKEN_MANDATORY_LABEL Label;
+    HANDLE Token;
+    BOOL Result;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_DEFAULT, &Token))
+        return FALSE;
+    if (!RevertToSelf())
+    {
+        CloseHandle(Token);
+        return FALSE;
+    }
+    if (!AllocateAndInitializeSid(&Authority, 1, SECURITY_MANDATORY_LOW_RID, 0, 0, 0, 0, 0, 0, 0, &Label.Label.Sid))
+    {
+        CloseHandle(Token);
+        return FALSE;
+    }
+    Label.Label.Attributes = SE_GROUP_INTEGRITY;
+    Result = SetTokenInformation(Token, TokenIntegrityLevel, &Label, sizeof(Label));
+    FreeSid(Label.Label.Sid);
+    CloseHandle(Token);
+    return Result;
+}
+
+static int ModeSandboxVolume(UINT Percent, BOOL ExpectedMute)
+{
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IAudioEndpointVolume *Volume = NULL;
+    IMMDevice *Endpoint = NULL;
+    float Level = -1.0f;
+    BOOL Mute = !ExpectedMute;
+    HRESULT hr;
+
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator, (void **)&Enumerator);
+    if (SUCCEEDED(hr))
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, eRender, eConsole, &Endpoint);
+    if (SUCCEEDED(hr))
+        hr = IMMDevice_Activate(Endpoint, &IID_IAudioEndpointVolume, CLSCTX_INPROC_SERVER, NULL, (void **)&Volume);
+    if (SUCCEEDED(hr))
+        hr = IAudioEndpointVolume_GetMasterVolumeLevelScalar(Volume, &Level);
+    if (SUCCEEDED(hr))
+        hr = IAudioEndpointVolume_GetMute(Volume, &Mute);
+    if (Volume) IAudioEndpointVolume_Release(Volume);
+    if (Endpoint) IMMDevice_Release(Endpoint);
+    if (Enumerator) IMMDeviceEnumerator_Release(Enumerator);
+    if (FAILED(hr))
+        return hr;
+    if ((UINT)(Level * 100.0f + 0.5f) != Percent)
+        return 1000 + (UINT)(Level * 100.0f + 0.5f);
+    return Mute == ExpectedMute ? 0 : 2000;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -341,6 +396,18 @@ main(int argc, char **argv)
         Result = ModeSandboxAudio();
         CloseHandle(ReadyEvent);
         CloseHandle(StopEvent);
+        CoUninitialize();
+        return Result;
+    }
+
+    if (argc == 4 && (!strcmp(argv[1], "volume") || !strcmp(argv[1], "restricted-volume")))
+    {
+        if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED)))
+            return SANDBOX_AUDIO_COM;
+        if (!strcmp(argv[1], "restricted-volume") && !DropToLowIntegrity())
+            Result = 3000 + GetLastError();
+        else
+            Result = ModeSandboxVolume(strtoul(argv[2], NULL, 10), strtoul(argv[3], NULL, 10) != 0);
         CoUninitialize();
         return Result;
     }

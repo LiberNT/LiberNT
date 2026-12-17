@@ -695,6 +695,8 @@ WdmAudDeviceControlDispatch(
             return WdmAudDuplicatePinHandle(DeviceObject, Irp, DeviceInfo, ClientInfo);
         case IOCTL_GETPREFERRED_WAVE_FORMAT:
             return WdmAudGetPreferredWaveFormat(Irp, DeviceInfo);
+        case IOCTL_QUERY_WAVE_FORMAT:
+            return WdmAudQueryWaveFormat(Irp, DeviceInfo);
         case IOCTL_GETWAVEMIXERID:
             return WdmAudGetWaveMixerId(Irp, DeviceInfo);
         case IOCTL_GETENDPOINT_STATE:

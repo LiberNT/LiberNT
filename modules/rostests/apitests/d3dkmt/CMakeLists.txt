@@ -80,6 +80,7 @@ list(APPEND SOURCE
     d3dkmt_gpustats.c
     vidmm_test.c
     present_test.c
+    refused_redirected_blt.c
     dwm_test.c
     cursor_test.c
     display_test.c

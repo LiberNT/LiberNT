@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#define COBJMACROS
 #include <apitest.h>
 #include <wingdi.h>
 #include <winuser.h>
@@ -16,6 +17,8 @@
 #include <setupapi.h>
 #include <ks.h>
 #include <ksmedia.h>
+#include <mmdeviceapi.h>
+#include <audioclient.h>
 #include <interface.h>
 
 static const GUID WdmaudCategory = {STATIC_KSCATEGORY_WDMAUD};
@@ -226,6 +229,64 @@ Cleanup:
     return Impersonation;
 }
 
+static void TestExclusiveFormats(HANDLE Wdmaud)
+{
+    static const DWORD Rates[] = { 32000, 44100, 48000, 88200, 96000, 176400, 192000 };
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IMMDevice *Device = NULL;
+    IAudioClient *Client = NULL;
+    WAVEFORMATEXTENSIBLE Format;
+    WDMAUD_DEVICE_INFO Info;
+    BOOL Opened, Accepted;
+    ULONG Index, Count = 0;
+    HRESULT hr, hrInit;
+
+    hrInit = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator,
+                          (void **)&Enumerator);
+    if (SUCCEEDED(hr))
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, eRender, eConsole, &Device);
+    if (SUCCEEDED(hr))
+        hr = IMMDevice_Activate(Device, &IID_IAudioClient, CLSCTX_ALL, NULL, (void **)&Client);
+    ok(hr == S_OK, "The default render endpoint has no audio client: %#lx\n", hr);
+
+    for (Index = 0; SUCCEEDED(hr) && Index < _countof(Rates); Index++)
+    {
+        ZeroMemory(&Format, sizeof(Format));
+        Format.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+        Format.Format.nChannels = 2;
+        Format.Format.nSamplesPerSec = Rates[Index];
+        Format.Format.wBitsPerSample = 16;
+        Format.Format.nBlockAlign = 4;
+        Format.Format.nAvgBytesPerSec = 4 * Rates[Index];
+        Format.Format.cbSize = sizeof(Format) - sizeof(Format.Format);
+        Format.Samples.wValidBitsPerSample = 16;
+        Format.dwChannelMask = KSAUDIO_SPEAKER_STEREO;
+        Format.SubFormat = KSDATAFORMAT_SUBTYPE_PCM;
+
+        Opened = OpenAndCloseRenderPin(Wdmaud, &Format);
+        ZeroMemory(&Info, sizeof(Info));
+        Info.DeviceType = WAVE_OUT_DEVICE_TYPE;
+        Info.u.WaveFormatExtensible = Format;
+        Accepted = Ioctl(Wdmaud, IOCTL_QUERY_WAVE_FORMAT, &Info);
+        ok(Accepted == Opened, "%lu Hz: the pin query says %d, opening says %d\n", Rates[Index], Accepted, Opened);
+        hr = IAudioClient_IsFormatSupported(Client, AUDCLNT_SHAREMODE_EXCLUSIVE, &Format.Format, NULL);
+        ok((hr == S_OK) == Opened, "%lu Hz: exclusive mode says %#lx, the pin opens %d\n", Rates[Index], hr, Opened);
+        Count += Opened;
+        hr = S_OK;
+    }
+    trace("The render pin opens %lu of %u rates\n", Count, (UINT)_countof(Rates));
+
+    if (Client)
+        IAudioClient_Release(Client);
+    if (Device)
+        IMMDevice_Release(Device);
+    if (Enumerator)
+        IMMDeviceEnumerator_Release(Enumerator);
+    if (SUCCEEDED(hrInit))
+        CoUninitialize();
+}
+
 START_TEST(wdmaudbroker)
 {
     WDMAUD_DEVICE_INFO Info;
@@ -268,6 +329,12 @@ START_TEST(wdmaudbroker)
     }
 
     TestSecondOpenKeepsFirst(Wdmaud, &Format);
+    ZeroMemory(&Info, sizeof(Info));
+    Info.DeviceType = WAVE_OUT_DEVICE_TYPE;
+    if (Ioctl(Wdmaud, IOCTL_GETNUMDEVS_TYPE, &Info) && Info.DeviceCount == 1)
+        TestExclusiveFormats(Wdmaud);
+    else
+        skip("More than one render device\n");
 
     Token = CreateAudioServiceToken();
     ok(Token != NULL, "Creating the restricted token failed with %lu\n", GetLastError());

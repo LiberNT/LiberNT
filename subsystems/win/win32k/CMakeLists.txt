@@ -81,6 +81,7 @@ list(APPEND SOURCE
     gdi/eng/mouse.c
     gdi/eng/multidisp.c
     gdi/eng/pandisp.c
+    gdi/eng/scaledisp.c
     gdi/eng/paint.c
     gdi/eng/pathobj.c
     gdi/eng/pdevobj.c
@@ -118,12 +119,14 @@ list(APPEND SOURCE
     user/ntuser/classmenu.c
     user/ntuser/clipboard.c
     user/ntuser/console.c
+    user/ntuser/coremsg.c
     user/ntuser/csr.c
     user/ntuser/composition.c
     user/ntuser/dcomposition.c
     user/ntuser/cursoricon.c
     user/ntuser/dde.c
     user/ntuser/defwnd.c
+    user/ntuser/delegate.c
     user/ntuser/desktop.c
     user/ntuser/display.c
     user/ntuser/dpi.c
@@ -138,6 +141,7 @@ list(APPEND SOURCE
     user/ntuser/ime.c
     user/ntuser/input.c
     user/ntuser/inputhold.c
+    user/ntuser/inputsink.c
     user/ntuser/job.c
     user/ntuser/keyboard.c
     user/ntuser/kbdlayout.c

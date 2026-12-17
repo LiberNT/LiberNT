@@ -12,6 +12,10 @@
 #include <stdarg.h>
 /* The host stdarg.h gives va_list */
 #define _VA_LIST_DEFINED
+#ifdef __cplusplus
+#include <mm_malloc.h>
+#define _Thread_local __thread
+#endif
 #define __stdcall
 #define __cdecl
 #define __fastcall

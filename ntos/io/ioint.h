@@ -172,16 +172,6 @@ NTSTATUS IopSetDeviceSecurityDescriptor(_In_ PDEVICE_OBJECT DeviceObject,
                                         _In_ POOL_TYPE PoolType,
                                         _In_ PGENERIC_MAPPING GenericMapping);
 
-/* devqueue.c */
-
-VOID IopStartNextPacket(_In_ PDEVICE_OBJECT DeviceObject, _In_ BOOLEAN Cancelable);
-VOID IopStartNextPacketByKey(_In_ PDEVICE_OBJECT DeviceObject,
-                             _In_ BOOLEAN Cancelable,
-                             _In_ ULONG Key);
-VOID IopStartNextPacketByKeyEx(_In_ PDEVICE_OBJECT DeviceObject,
-                               _In_ ULONG Key,
-                               _In_ ULONG Flags);
-
 /* iopacket.c */
 
 extern GENERAL_LOOKASIDE IoSmallIrpLookaside;

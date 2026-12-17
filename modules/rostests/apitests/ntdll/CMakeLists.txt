@@ -108,6 +108,8 @@ list(APPEND SOURCE
     locale.c
     memmove.c
     memset.c
+    ImageFileCache.c
+    ImageRelocation.c
     IoCounters.c
     MemoryAccounting.c
     NtAcceptConnectPort.c
@@ -337,6 +339,7 @@ list(APPEND SOURCE
     Timer.c
     UserHiveLinks.c
     UserProcessImageAccess.c
+    ViewCommitCharge.c
     Wow64ProcessParameters.c
     precomp.h)
 

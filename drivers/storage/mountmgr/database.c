@@ -1458,6 +1458,12 @@ QueryVolumeName(IN HANDLE RootDirectory,
         return Status;
     }
 
+    if (FileNameInfo->FileNameLength > UNICODE_STRING_MAX_BYTES - sizeof(UNICODE_NULL))
+    {
+        FreePool(FileNameInfo);
+        return STATUS_NAME_TOO_LONG;
+    }
+
     /* Return the volume name */
     VolumeName->Length = (USHORT)FileNameInfo->FileNameLength;
     VolumeName->MaximumLength = (USHORT)FileNameInfo->FileNameLength + sizeof(WCHAR);

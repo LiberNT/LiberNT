@@ -673,7 +673,7 @@ VfatStackOverflowRead(
 
     /* Perform the read operation */
     DPRINT1("Performing posted read\n");
-    VfatCommonRead(IrpContext);
+    IrpContext->Irp->IoStatus.Status = VfatCommonRead(IrpContext);
 
     KeSetEvent(Event, 0, FALSE);
 }
@@ -702,6 +702,8 @@ VfatPostRead(
 
     /* Wait till it's done */
     KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+
+    ExReleaseResourceLite(Lock);
 }
 
 NTSTATUS
@@ -825,7 +827,9 @@ VfatRead(
         VfatPostRead(IrpContext, Resource, PagingIo);
 
         /* Return the appropriate status */
-        return IrpContext->Irp->IoStatus.Status;
+        Status = IrpContext->Irp->IoStatus.Status;
+        Resource = NULL;
+        goto ByeBye;
     }
 
     if (!ExAcquireResourceSharedLite(Resource, CanWait))

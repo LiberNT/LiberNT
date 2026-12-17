@@ -17,8 +17,11 @@ static unsigned Checks, Failures;
 
 static BOOL Locate(UINT64 Play, UINT64 Write, BOOL Notified, struct reactos_wavert_position *Position)
 {
+    struct reactos_wavert_signals Signals = { 0 };
+
     memset(Position, 0xcc, sizeof(*Position));
-    return reactos_wavert_cyclic_position(480, 4, 1, Play, Write, Notified, Position);
+    return reactos_wavert_cyclic_position(480, 4, 1, Notified ? REACTOS_WAVERT_WAKE_SIGNAL : REACTOS_WAVERT_WAKE_PRODUCER,
+                                          FALSE, Play, Write, &Signals, Position);
 }
 
 int main(void)

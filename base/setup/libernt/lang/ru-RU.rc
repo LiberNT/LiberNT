@@ -305,6 +305,12 @@ BEGIN
     IDS_OOBE_APPS_NOSPACE_TEXT "Им нужно около %lu МБ, а на диске C: свободно %I64u МБ. Снимите некоторые флажки, чтобы продолжить. Чтобы установить их позже, расширьте диск C: с помощью lntexpandstorage в командной строке, затем запустите %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
     IDS_OOBE_NO_SOFTGPU "Программные графические драйверы не выбраны"
     IDS_OOBE_NO_SOFTGPU_TEXT "Без них программы, использующие Direct3D 12, Vulkan или современный OpenGL, не будут работать, если у этого компьютера или виртуальной машины нет собственного графического драйвера.\n\nЧтобы установить их позже, выполните %SystemRoot%\\system32\\oobe\\oobe.exe /components.\n\nПродолжить без них?"
+    IDS_LICENSE_CAPTION "Условия лицензии"
+    IDS_LICENSE_INTRO "%s устанавливается на условиях лицензии издателя. Прочитайте их, прежде чем продолжить."
+    IDS_LICENSE_CONFIRM "У меня есть лицензия на Windows, и я принимаю эти условия"
+    IDS_LICENSE_ACCEPT "Принять"
+    IDS_LICENSE_DECLINE "Отклонить"
+    IDS_OOBE_APP_SUBSTITUTED "Компонент %s не установлен. Вместо него установлен %s."
 END
 
 /* Progress Strings */

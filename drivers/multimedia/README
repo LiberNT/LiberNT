@@ -45,9 +45,3 @@ In Vista, the kernelmode portion is no longer present and the usermode portion
 interacts with the Vista audio stack (which resides in usermode but also
 ultimately ends up going back into kernelmode in the end!)
 
-
-== Optional drivers ==
-
-- sndblst	Sound Blaster (+ Pro / 16) compatible driver
-- mpu401	MPU-401 MIDI compatible driver
-

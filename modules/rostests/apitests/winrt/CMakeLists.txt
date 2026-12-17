@@ -3,10 +3,12 @@ list(APPEND SOURCE
     AnalyticsInfo.c
     AppInstallManager.c
     CoreApplication.c
+    DesignMode.c
     DispatcherQueue.c
     guid.c
     HString.c
     HttpClient.c
+    Language.c
     MediaSessionManager.c
     NotificationData.c
     PackageManager.c

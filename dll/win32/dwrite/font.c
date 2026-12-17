@@ -5620,8 +5620,8 @@ static void fontname_tokens_to_str(struct list *tokens, WCHAR *nameW)
 static BOOL font_apply_differentiation_rules(struct dwrite_font_data *font, WCHAR *familyW, WCHAR *faceW)
 {
     struct name_token stretch_name, weight_name, style_name;
-    WCHAR familynameW[255], facenameW[255], finalW[255];
-    WCHAR weightW[32], stretchW[32], styleW[32];
+    WCHAR familynameW[512], facenameW[255], finalW[512];
+    WCHAR weightW[512], stretchW[512], styleW[512];
     const WCHAR *regular_ptr = NULL;
     DWRITE_FONT_STRETCH stretch;
     DWRITE_FONT_WEIGHT weight;
@@ -5802,7 +5802,7 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
     struct file_stream_desc stream_desc;
     struct dwrite_font_props props;
     struct dwrite_font_data *data;
-    WCHAR familyW[255], faceW[255];
+    WCHAR familyW[512], faceW[512];
     unsigned int i;
     HRESULT hr;
 
@@ -5846,8 +5846,8 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
     data->lf = props.lf;
     data->flags = props.flags;
 
-    fontstrings_get_en_string(data->family_names, familyW, ARRAY_SIZE(familyW));
-    fontstrings_get_en_string(data->names, faceW, ARRAY_SIZE(faceW));
+    fontstrings_get_en_string(data->family_names, familyW, 255);
+    fontstrings_get_en_string(data->names, faceW, 255);
 
     if (family_model == DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE
             && font_apply_differentiation_rules(data, familyW, faceW))
@@ -6053,7 +6053,7 @@ static void fontfamily_add_bold_simulated_face(struct dwrite_fontfamily_data *fa
                 { NULL }
             };
 
-            WCHAR facenameW[255], initialW[255];
+            WCHAR facenameW[255 + 8], initialW[255];
             struct dwrite_font_data *boldface;
             struct list tokens;
 
@@ -6126,7 +6126,7 @@ static void fontfamily_add_oblique_simulated_face(struct dwrite_fontfamily_data 
     {
         UINT32 regular = ~0u, oblique = ~0u;
         struct dwrite_font_data *obliqueface;
-        WCHAR facenameW[255];
+        WCHAR facenameW[255 + 8];
 
         if (family->fonts[i]->oblique_sim_tested)
             continue;
@@ -6168,7 +6168,7 @@ static void fontfamily_add_oblique_simulated_face(struct dwrite_fontfamily_data 
         /* add oblique simulation based on this regular face */
 
         /* remove regular term if any, append 'Oblique' */
-        fontstrings_get_en_string(family->fonts[regular]->names, facenameW, ARRAY_SIZE(facenameW));
+        fontstrings_get_en_string(family->fonts[regular]->names, facenameW, 255);
         facename_remove_regular_term(facenameW, -1);
 
         if (*facenameW) wcscat(facenameW, L" ");
@@ -9707,7 +9707,7 @@ static IDWriteLocalizedStrings * fontset_entry_get_property(struct dwrite_fontse
         IDWriteLocalizedStrings *family_names = NULL, *face_names = NULL;
         struct dwrite_font_data data = { 0 };
         struct dwrite_font_props props;
-        WCHAR buffW[16], familyW[255], faceW[255];
+        WCHAR buffW[16], familyW[512], faceW[512];
 
         opentype_get_font_properties(&stream_desc, &props);
         data.weight = props.weight;
@@ -9717,8 +9717,8 @@ static IDWriteLocalizedStrings * fontset_entry_get_property(struct dwrite_fontse
         if (face_names && SUCCEEDED(opentype_get_font_familyname(&stream_desc, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE,
                 &family_names)))
         {
-            fontstrings_get_en_string(family_names, familyW, ARRAY_SIZE(familyW));
-            fontstrings_get_en_string(face_names, faceW, ARRAY_SIZE(faceW));
+            fontstrings_get_en_string(family_names, familyW, 255);
+            fontstrings_get_en_string(face_names, faceW, 255);
             font_apply_differentiation_rules(&data, familyW, faceW);
         }
         if (family_names)

@@ -298,6 +298,12 @@ BEGIN
     IDS_OOBE_APPS_NOSPACE_TEXT "Sie benötigen etwa %lu MB, und Laufwerk C: hat %I64u MB frei. Deaktivieren Sie einige Kontrollkästchen, um fortzufahren. Um sie später zu installieren, erweitern Sie Laufwerk C: mit lntexpandstorage in der Eingabeaufforderung und führen dann %%SystemRoot%%\\system32\\oobe\\oobe.exe /components aus."
     IDS_OOBE_NO_SOFTGPU "Die Software-Grafiktreiber sind nicht ausgewählt"
     IDS_OOBE_NO_SOFTGPU_TEXT "Ohne sie laufen Programme, die Direct3D 12, Vulkan oder modernes OpenGL verwenden, nur, wenn dieser PC oder diese virtuelle Maschine einen eigenen Grafiktreiber hat.\n\nUm sie später zu installieren, führen Sie %SystemRoot%\\system32\\oobe\\oobe.exe /components aus.\n\nOhne sie fortfahren?"
+    IDS_LICENSE_CAPTION "Lizenzbedingungen"
+    IDS_LICENSE_INTRO "%s wird unter den Lizenzbedingungen des Herausgebers installiert. Lesen Sie diese, bevor Sie fortfahren."
+    IDS_LICENSE_CONFIRM "Ich besitze eine Windows-Lizenz und akzeptiere diese Bedingungen"
+    IDS_LICENSE_ACCEPT "Akzeptieren"
+    IDS_LICENSE_DECLINE "Ablehnen"
+    IDS_OOBE_APP_SUBSTITUTED "%s wurde nicht installiert. Stattdessen wurde %s installiert."
 END
 
 /* Progress Strings */

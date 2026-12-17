@@ -288,7 +288,7 @@ static void HostSehSignal(int Signal, siginfo_t *Info, void *Context)
         signal(Signal, SIG_DFL);
         return;
     }
-    HostSehRaise(Signal == SIGBUS ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
+    HostSehRaise(Signal == SIGBUS && Info->si_code == BUS_ADRALN ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
 }
 
 __attribute__((constructor)) static VOID HostSehInstall(VOID)
@@ -1554,10 +1554,10 @@ WCHAR *wcsrchr(const WCHAR *s, WCHAR c) { const WCHAR *r = NULL; for (;; s++) { 
 WCHAR *wcsstr(const WCHAR *s, const WCHAR *n) { size_t l = wcslen(n); if (!l) return (WCHAR *)s; for (; *s; s++) if (!wcsncmp(s, n, l)) return (WCHAR *)s; return NULL; }
 int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arguments)
 {
-    /* Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
+    /* A result that fills the buffer has no terminator. Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
     size_t Out = 0;
     char Spec[32], Text[128];
-#define HOST_PUT(c) do { if (Out + 1 < Count) Buffer[Out] = (WCHAR)(c); Out++; } while (0)
+#define HOST_PUT(c) do { if (Out < Count) Buffer[Out] = (WCHAR)(c); Out++; } while (0)
     while (*Format)
     {
         size_t s = 0;
@@ -1706,9 +1706,9 @@ int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Argume
         if (*Format)
             Format++;
     }
-    if (Count)
-        Buffer[Out < Count ? Out : Count - 1] = 0;
-    return Out < Count ? (int)Out : -1;
+    if (Out < Count)
+        Buffer[Out] = 0;
+    return Out <= Count ? (int)Out : -1;
 #undef HOST_PUT
 }
 int _snwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnwprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
