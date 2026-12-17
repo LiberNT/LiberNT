@@ -221,7 +221,7 @@ static void store_endpoint(const struct endpoint *endpoint, DWORD index)
         write_string(key, &key_description, connector.name);
     if (ks_endpoint_name(endpoint->flow, index, name, ARRAYSIZE(name)))
         write_string(key, &key_adapter_name, name);
-    if ((path = ks_connector_filter(endpoint->flow, index, &pin)))
+    if ((path = ks_wave_filter(endpoint->flow, index, &pin)))
     {
         write_device_path(key, path);
         free(path);
