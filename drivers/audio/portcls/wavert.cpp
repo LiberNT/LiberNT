@@ -162,7 +162,7 @@ protected:
 
     NTSTATUS SetStreamFormat(_In_ PKSDATAFORMAT Format)
     {
-        return m_Stream->SetFormat(Format);
+        return m_BufferMdl == NULL ? m_Stream->SetFormat(Format) : STATUS_INVALID_DEVICE_STATE;
     }
 
 public:
@@ -310,7 +310,7 @@ CPinWaveRT::Map(
     return STATUS_SUCCESS;
 }
 
-/* A device counts bytes or whole bursts, a client counts samples */
+/* A device counts bytes or whole bursts, a client counts samples: the position is the next whole one in the buffer */
 NTSTATUS
 CPinWaveRT::GetPosition(
     _Out_ PKSAUDIO_POSITION Position)
@@ -321,14 +321,13 @@ CPinWaveRT::GetPosition(
     Position->PlayOffset = Position->WriteOffset = 0;
     if (m_BufferMdl == NULL)
         return STATUS_INVALID_DEVICE_REQUEST;
-    if (m_StreamState == KSSTATE_STOP)
-        return STATUS_SUCCESS;
     Status = m_Stream->GetPosition(Position);
     if (!NT_SUCCESS(Status))
         return Status;
+    ASSERT(m_BufferSize != 0);
     BlockAlign = PcpBlockAlign(m_Format);
-    Position->PlayOffset -= Position->PlayOffset % BlockAlign;
-    Position->WriteOffset -= Position->WriteOffset % BlockAlign;
+    Position->PlayOffset = (Position->PlayOffset + BlockAlign - 1) / BlockAlign * BlockAlign % m_BufferSize;
+    Position->WriteOffset = (Position->WriteOffset + BlockAlign - 1) / BlockAlign * BlockAlign % m_BufferSize;
     return STATUS_SUCCESS;
 }
 
@@ -351,7 +350,7 @@ CPinWaveRT::AllocateBuffer(
     if (m_BufferMdl != NULL)
     {
         Unlock();
-        return STATUS_INVALID_DEVICE_STATE;
+        return STATUS_INVALID_PARAMETER;
     }
     m_Notified = Notify;
     if (Notify)
@@ -516,28 +515,28 @@ CPinWaveRT::StreamProperty(
 
         case KSPROPERTY_RTAUDIO_PACKETCOUNT:
             if (!m_Output)
-                return STATUS_NOT_SUPPORTED;
+                return STATUS_NOT_FOUND;
             Status = m_Output->GetPacketCount(static_cast<PULONG>(Data));
             Irp->IoStatus.Information = NT_SUCCESS(Status) ? sizeof(ULONG) : 0;
             return Status;
 
         case KSPROPERTY_RTAUDIO_PRESENTATION_POSITION:
             if (!m_Output)
-                return STATUS_NOT_SUPPORTED;
+                return STATUS_NOT_FOUND;
             Status = m_Output->GetOutputStreamPresentationPosition(static_cast<PKSAUDIO_PRESENTATION_POSITION>(Data));
             Irp->IoStatus.Information = NT_SUCCESS(Status) ? sizeof(KSAUDIO_PRESENTATION_POSITION) : 0;
             return Status;
 
         case KSPROPERTY_RTAUDIO_GETREADPACKET:
             if (!m_Input)
-                return STATUS_NOT_SUPPORTED;
+                return STATUS_NOT_FOUND;
             RtlZeroMemory(Read, sizeof(*Read));
             Status = m_Input->GetReadPacket(&Read->PacketNumber, &Read->Flags, &Read->PerformanceCounterValue, &Read->MoreData);
             Irp->IoStatus.Information = NT_SUCCESS(Status) ? sizeof(*Read) : 0;
             return Status;
 
         case KSPROPERTY_RTAUDIO_SETWRITEPACKET:
-            return m_Output ? m_Output->SetWritePacket(Write->PacketNumber, Write->Flags, Write->EosPacketLength) : STATUS_NOT_SUPPORTED;
+            return m_Output ? m_Output->SetWritePacket(Write->PacketNumber, Write->Flags, Write->EosPacketLength) : STATUS_NOT_FOUND;
     }
     return STATUS_NOT_FOUND;
 }
@@ -618,6 +617,11 @@ protected:
     }
 
 public:
+    BOOLEAN IsRealTimePort() const
+    {
+        return TRUE;
+    }
+
     DECLARE_STD_UNKNOWN();
 
     CPortWaveRT(_In_opt_ PUNKNOWN OuterUnknown) : CPortBase(OuterUnknown)

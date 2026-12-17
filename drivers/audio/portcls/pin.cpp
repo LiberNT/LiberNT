@@ -49,6 +49,13 @@ CPin::MoveStream(
     {
         Up = Target > m_StreamState;
         Next = static_cast<KSSTATE>(Up ? m_StreamState + 1 : m_StreamState - 1);
+
+        /* On the way down the state comes first: what is sent while the pin stops must not wait in it for ever */
+        if (!Up)
+        {
+            m_StreamState = Next;
+            KeMemoryBarrier();
+        }
         Status = SetStreamState(Next);
         if (!NT_SUCCESS(Status) && Up)
             return Status;

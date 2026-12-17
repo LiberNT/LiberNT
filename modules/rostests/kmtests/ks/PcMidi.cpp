@@ -23,6 +23,22 @@ static struct
     PSERVICEGROUP Group;
 } Midi;
 
+static
+VOID
+SendMidi(
+    _Out_ PKAV_STREAM Stream,
+    _In_ const KAV_FILE *Pin,
+    _In_ BOOLEAN Write,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
+    _In_ ULONG Length);
+
+/* A request that comes while the pin is being stopped */
+static struct
+{
+    const KAV_FILE *Pin;
+    KAV_STREAM Stream;
+} Late;
+
 class CTestStreamMidi : public IMiniportMidiStream, public CUnknown
 {
 public:
@@ -46,7 +62,19 @@ public:
 
     STDMETHODIMP_(NTSTATUS) SetState(_In_ KSSTATE State)
     {
+        static const struct
+        {
+            KSMUSICFORMAT Format;
+            UCHAR Data[4];
+        } Packet = { { 0, 3 }, { 0x90, 0x40, 0x7F, 0 } };
+        const KAV_FILE *Pin = Late.Pin;
+
         KavLog(PctState, State);
+        if (State == KSSTATE_STOP && Pin != NULL)
+        {
+            Late.Pin = NULL;
+            SendMidi(&Late.Stream, Pin, TRUE, &Packet, sizeof(Packet));
+        }
         return STATUS_SUCCESS;
     }
 
@@ -283,14 +311,22 @@ START_TEST(PcMidi)
         ok_eq_hex(KeWaitForSingleObject(&Midi.WriteDone, Executive, KernelMode, FALSE, &Limit), STATUS_SUCCESS);
         ok_eq_ulong(Midi.WrittenCount, static_cast<ULONG>(sizeof(Expected)));
         ok_eq_size(RtlCompareMemory(Midi.Written, Expected, sizeof(Expected)), sizeof(Expected));
+        Late.Pin = &Pin;
         ok_eq_hex(KavSetState(&Pin, KSSTATE_STOP), STATUS_SUCCESS);
+        ok(Late.Pin == NULL, "No stop\n");
+        ok_eq_hex(Late.Stream.Status, STATUS_SUCCESS);
+        ok_eq_hex(Late.Stream.IoStatus.Status, STATUS_SUCCESS);
+        SendMidi(&Late.Stream, &Pin, TRUE, &Packets, sizeof(Packets));
+        ok_eq_hex(Late.Stream.Status, STATUS_INVALID_DEVICE_STATE);
         ok_bool_true(KavIsDone(&Stream), "Done");
+        ok_eq_hex(Stream.IoStatus.Status, STATUS_SUCCESS);
+        ok_eq_ulongptr(Stream.IoStatus.Information, 0);
         KavClose(&Pin);
         KavClear();
     }
 
     ok_eq_hex(MidiConnect(&Filter, PIN_IN, &Pin), STATUS_SUCCESS);
-    if (!skip(Pin.Object != NULL, "The input pin does not open\n"))
+    if (!skip(Pin.Object != NULL && Midi.Port != NULL && Midi.Group != NULL, "The input pin does not open\n"))
     {
         KavExpect({ PctNewStream, PIN_IN << 1 | 1 });
         ok_eq_hex(KavSetState(&Pin, KSSTATE_RUN), STATUS_SUCCESS);
@@ -302,6 +338,7 @@ START_TEST(PcMidi)
         Midi.Port->Notify(Midi.Group);
         ok_eq_hex(KeWaitForSingleObject(&Stream.Event, Executive, KernelMode, FALSE, &Limit), STATUS_SUCCESS);
         ok_eq_hex(Stream.IoStatus.Status, STATUS_SUCCESS);
+        ok_eq_ulongptr(Stream.IoStatus.Information, sizeof(KSSTREAM_HEADER));
         Format = reinterpret_cast<PKSMUSICFORMAT>(Stream.Data[0]);
         trace("Received %lu bytes: delta %lu, count %lu\n", Stream.Headers[0].DataUsed, Format->TimeDeltaMs, Format->ByteCount);
         ok_eq_ulong(Format->ByteCount, 3UL);

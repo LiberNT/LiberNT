@@ -159,6 +159,11 @@ protected:
         return FALSE;
     }
 
+    virtual BOOLEAN IsRealTimePort() const
+    {
+        return FALSE;
+    }
+
     /* The client and the device use the same buffer again and again */
     virtual BOOLEAN HasSharedBuffer() const
     {
@@ -373,8 +378,11 @@ public:
     static LONGLONG GetTime(_In_ PIRP Irp);
     static VOID SetTime(_In_ PIRP Irp, _In_ LONGLONG Time);
 
-    /* Every successful Peek ends with this */
-    VOID Advance(_In_ PIRP Irp, _In_ ULONG Length, _In_ BOOLEAN EndFrame);
+    /* Every successful Peek ends with this. A request that is through goes on to the other queue, if there is one, with the place at which it is done there */
+    VOID Advance(_In_ PIRP Irp, _In_ ULONG Length, _In_ BOOLEAN EndFrame, _Inout_opt_ CPacketQueue *Next = NULL, _In_ ULONGLONG End = 0);
+
+    /* Finishes the requests that are done at this place */
+    VOID Reach(_In_ ULONGLONG Place);
 
     VOID Flush();
 };

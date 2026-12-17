@@ -817,22 +817,29 @@ CPinMidi::Stream(
     BOOLEAN Write = IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode == IOCTL_KS_WRITE_STREAM;
     ULONGLONG Bytes;
     NTSTATUS Status;
+    BOOLEAN Late;
 
     PAGED_CODE();
     if (Write == m_Capture)
         return STATUS_INVALID_DEVICE_REQUEST;
+
+    /* What comes while the pin stops is dropped */
     if (m_StreamState == KSSTATE_STOP)
-        return STATUS_INVALID_DEVICE_STATE;
+        return State() == KSSTATE_STOP ? STATUS_INVALID_DEVICE_STATE : STATUS_SUCCESS;
     Status = m_Queue.Add(Irp, Write, &Bytes);
-    if (NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status))
+        return Status;
     {
         CLockGuard Guard(&m_DataLock);
 
-        if (m_Capture)
+        Late = m_StreamState == KSSTATE_STOP;
+        if (!Late && m_Capture)
             Pack();
-        else
+        else if (!Late)
             Sequence();
     }
+    if (Late)
+        m_Queue.Flush();
     return Status;
 }
 
