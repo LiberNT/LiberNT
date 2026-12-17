@@ -41,6 +41,7 @@ typedef struct _OPERAND_INFO
     DWORD IndexCount;
     DWORD Representation[3];
     DWORD Immediate[3];
+    BOOL NonUniform;
 } OPERAND_INFO;
 
 typedef struct _RESOURCE_ARRAY_TEST
@@ -355,11 +356,14 @@ static const DWORD *ReadOperand(const DWORD *Token, const DWORD *End, OPERAND_IN
     Operand = *Token++;
     Info->Type = (Operand >> 12) & 0xff;
     Info->IndexCount = (Operand >> 20) & 3;
+    Info->NonUniform = FALSE;
     for (Extended = Operand; Extended & 0x80000000;)
     {
         if (Token >= End)
             return NULL;
         Extended = *Token++;
+        if ((Extended & 0x3f) == 1 && (Extended & (1u << 17)))
+            Info->NonUniform = TRUE;
     }
 
     for (i = 0; i < Info->IndexCount; ++i)
@@ -393,18 +397,17 @@ static const DWORD *ReadOperand(const DWORD *Token, const DWORD *End, OPERAND_IN
     return Token <= End ? Token : NULL;
 }
 
-static void CheckDxbc(const RESOURCE_ARRAY_TEST *Test, ID3DBlob *Code)
+static BOOL FindShaderTokens(const char *Name, ID3DBlob *Code, const DWORD **Shader, const DWORD **End)
 {
     const BYTE *Data = ID3D10Blob_GetBufferPointer(Code);
     SIZE_T Size = ID3D10Blob_GetBufferSize(Code);
-    const DWORD *Shader = NULL, *End = NULL, *Token;
-    const EXPECTED_DXBC *Expected = Test->Dxbc;
-    BOOL FoundDeclaration = FALSE, FoundSample = FALSE;
     DWORD Chunks, i;
 
-    ok(Size >= 32, "%s: blob of %lu bytes\n", Test->Name, (ULONG)Size);
+    *Shader = NULL;
+    *End = NULL;
+    ok(Size >= 32, "%s: blob of %lu bytes\n", Name, (ULONG)Size);
     if (Size < 32)
-        return;
+        return FALSE;
 
     Chunks = *(const DWORD *)(Data + 28);
     for (i = 0; i < Chunks && 32 + 4 * (i + 1) <= Size; ++i)
@@ -418,13 +421,23 @@ static void CheckDxbc(const RESOURCE_ARRAY_TEST *Test, ID3DBlob *Code)
             break;
         if (!memcmp(Data + Offset, "SHEX", 4) || !memcmp(Data + Offset, "SHDR", 4))
         {
-            Shader = (const DWORD *)(Data + Offset + 8);
-            End = Shader + ChunkSize / 4;
+            *Shader = (const DWORD *)(Data + Offset + 8);
+            *End = *Shader + ChunkSize / 4;
             break;
         }
     }
-    ok(Shader != NULL && End - Shader >= 2, "%s: no shader chunk\n", Test->Name);
-    if (!Shader || End - Shader < 2)
+    ok(*Shader != NULL && *End - *Shader >= 2, "%s: no shader chunk\n", Name);
+    return *Shader != NULL && *End - *Shader >= 2;
+}
+
+static void CheckDxbc(const RESOURCE_ARRAY_TEST *Test, ID3DBlob *Code)
+{
+    const DWORD *Shader, *End, *Token;
+    const EXPECTED_DXBC *Expected = Test->Dxbc;
+    BOOL FoundDeclaration = FALSE, FoundSample = FALSE;
+    DWORD i;
+
+    if (!FindShaderTokens(Test->Name, Code, &Shader, &End))
         return;
 
     for (Token = Shader + 2; Token < End;)
@@ -571,6 +584,87 @@ static void TestResourceArray(const RESOURCE_ARRAY_TEST *Test)
     ID3D10Blob_Release(Code);
 }
 
+static void TestUavNonUniform(void)
+{
+    static const struct
+    {
+        const char *Name;
+        const char *Source;
+        DWORD Opcode;
+        BOOL NonUniform;
+    } Tests[] =
+    {
+        {
+            "uav_store_nonuni",
+            "RWBuffer<uint> u[4] : register(u0);\n"
+            "[numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID) { u[NonUniformResourceIndex(id.x)][0] = 1; }\n",
+            0xa4, TRUE,
+        },
+        {
+            "uav_atomic_nonuni",
+            "RWBuffer<uint> u[4] : register(u0);\n"
+            "[numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID) { InterlockedAdd(u[NonUniformResourceIndex(id.x)][0], 1); }\n",
+            0xad, TRUE,
+        },
+        {
+            "uav_store_uniform",
+            "RWBuffer<uint> u[4] : register(u0); cbuffer c { uint i; }\n"
+            "[numthreads(1, 1, 1)] void main(uint3 id : SV_DispatchThreadID) { u[i][0] = 1; }\n",
+            0xa4, FALSE,
+        },
+    };
+    UINT t;
+
+    for (t = 0; t < ARRAYSIZE(Tests); ++t)
+    {
+        ID3DBlob *Code = NULL, *Errors = NULL;
+        const DWORD *Shader, *End, *Token;
+        BOOL Found = FALSE;
+        HRESULT hr;
+
+        hr = pCompileShader(Tests[t].Source, strlen(Tests[t].Source), Tests[t].Name, NULL, NULL, "main", "cs_5_1",
+                            0, 0, &Code, &Errors);
+        ok(hr == S_OK, "%s: D3DCompile returned 0x%08lx: %s\n", Tests[t].Name, hr,
+           Errors ? (const char *)ID3D10Blob_GetBufferPointer(Errors) : "");
+        if (Errors)
+            ID3D10Blob_Release(Errors);
+        if (FAILED(hr))
+            continue;
+
+        if (FindShaderTokens(Tests[t].Name, Code, &Shader, &End))
+        {
+            for (Token = Shader + 2; Token < End;)
+            {
+                DWORD Opcode = *Token & 0x7ff, Length = (*Token >> 24) & 0x7f;
+                const DWORD *Operands = Token + 1;
+                OPERAND_INFO Operand;
+
+                if (Opcode == 0x35 && End - Token >= 2)
+                    Length = Token[1];
+                ok(Length && Length <= (DWORD)(End - Token), "%s: bad instruction length %lu\n", Tests[t].Name, Length);
+                if (!Length || Length > (DWORD)(End - Token))
+                    break;
+                if (*Token & 0x80000000)
+                {
+                    while (Operands < Token + Length && (*Operands & 0x80000000))
+                        ++Operands;
+                    ++Operands;
+                }
+                if (Opcode == Tests[t].Opcode && !Found && ReadOperand(Operands, Token + Length, &Operand))
+                {
+                    Found = TRUE;
+                    ok(Operand.Type == 30, "%s: first operand type %lu, expected a UAV\n", Tests[t].Name, Operand.Type);
+                    ok(Operand.NonUniform == Tests[t].NonUniform, "%s: UAV operand nonuniform %u, expected %u\n",
+                       Tests[t].Name, Operand.NonUniform, Tests[t].NonUniform);
+                }
+                Token += Length;
+            }
+            ok(Found, "%s: no instruction 0x%lx\n", Tests[t].Name, Tests[t].Opcode);
+        }
+        ID3D10Blob_Release(Code);
+    }
+}
+
 START_TEST(ResourceArrays)
 {
     HMODULE Compiler = LoadLibraryW(L"d3dcompiler_47.dll");
@@ -592,6 +686,7 @@ START_TEST(ResourceArrays)
 
     for (i = 0; i < ARRAYSIZE(Tests); ++i)
         TestResourceArray(&Tests[i]);
+    TestUavNonUniform();
 
     FreeLibrary(Compiler);
 }
