@@ -51,6 +51,8 @@ LRESULT CALLBACK TestProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
     int iwnd = get_iwnd(hWnd);
 
+    if (message == WM_APP + 1)
+        return (LRESULT)SetActiveWindow(hWnd);
     if(iwnd >= 0 && message > 0 && message < WM_APP && message != WM_TIMER)
         record_message(&data[iwnd].cache, iwnd, message, SENT, wParam,0);
 
@@ -907,6 +909,66 @@ void Test_OtherSessionThreads()
     ok(Attached == 0, "AttachThreadInput attached to %lu threads of other sessions (first tid %lu)\n", Attached, FirstBadTid);
 }
 
+static void GetSharing(char *Out)
+{
+    int x, y;
+
+    for (y = 0; y < 3; y++)
+    {
+        SendMessageW(data[y].hWnd, WM_APP + 1, 0, 0);
+        for (x = 0; x < 3; x++)
+        {
+            GUITHREADINFO Info = {sizeof(Info)};
+
+            GetGUIThreadInfo(data[x].tid, &Info);
+            *Out++ = Info.hwndActive == data[y].hWnd ? '1' : '0';
+        }
+        *Out++ = ' ';
+    }
+    Out[-1] = 0;
+}
+
+void Test_AttachChains()
+{
+    static const struct
+    {
+        int Attach[4];
+        int Detach[4];
+        const char *Attached;
+        const char *OneDetached;
+    } Tests[] =
+    {
+        {{0, 1, 1, 2}, {0, 1, 1, 2}, "111 111 111", "100 011 011"},
+        {{0, 1, 2, 1}, {0, 1, 2, 1}, "111 111 111", "100 011 011"},
+        {{0, 1, 2, 0}, {0, 1, 2, 0}, "111 111 111", "101 010 101"},
+        {{0, 1, 1, 0}, {0, 1, 1, 0}, "110 110 001", "110 110 001"},
+        {{0, 1, 1, 2}, {1, 2, 0, 1}, "111 111 111", "110 110 001"},
+        {{0, 1, 2, 0}, {2, 0, 0, 1}, "111 111 111", "110 110 001"},
+    };
+    char Sharing[16];
+    unsigned i;
+    int j;
+
+    GetSharing(Sharing);
+    ok(!strcmp(Sharing, "100 010 001"), "Threads share queues before the test: %s\n", Sharing);
+    for (i = 0; i < ARRAYSIZE(Tests); i++)
+    {
+        for (j = 0; j < 4; j += 2)
+            ok(AttachThreadInput(data[Tests[i].Attach[j]].tid, data[Tests[i].Attach[j + 1]].tid, TRUE),
+               "Test %u: attaching %d to %d failed with %lu\n", i, Tests[i].Attach[j], Tests[i].Attach[j + 1], GetLastError());
+        GetSharing(Sharing);
+        ok(!strcmp(Sharing, Tests[i].Attached), "Test %u: after attaching, sharing %s, expected %s\n", i, Sharing, Tests[i].Attached);
+        ok(AttachThreadInput(data[Tests[i].Detach[0]].tid, data[Tests[i].Detach[1]].tid, FALSE),
+           "Test %u: detaching %d from %d failed with %lu\n", i, Tests[i].Detach[0], Tests[i].Detach[1], GetLastError());
+        GetSharing(Sharing);
+        ok(!strcmp(Sharing, Tests[i].OneDetached), "Test %u: after one detach, sharing %s, expected %s\n", i, Sharing, Tests[i].OneDetached);
+        ok(AttachThreadInput(data[Tests[i].Detach[2]].tid, data[Tests[i].Detach[3]].tid, FALSE),
+           "Test %u: detaching %d from %d failed with %lu\n", i, Tests[i].Detach[2], Tests[i].Detach[3], GetLastError());
+        GetSharing(Sharing);
+        ok(!strcmp(Sharing, "100 010 001"), "Test %u: after both detaches, sharing %s\n", i, Sharing);
+    }
+}
+
 START_TEST(AttachThreadInput)
 {
     if(!InitThreads())
@@ -919,6 +981,8 @@ START_TEST(AttachThreadInput)
     Test_UnaffectedMessages();
     cleanup_attachments();
     Test_SendInput();
+    cleanup_attachments();
+    Test_AttachChains();
     cleanup_attachments();
     Test_DesktopSwitchAfterAttach();
     Test_OtherSessionThreads();
