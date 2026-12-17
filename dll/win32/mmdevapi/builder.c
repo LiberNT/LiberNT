@@ -20,11 +20,13 @@
 #include <objbase.h>
 #include <propsys.h>
 #include <mmdeviceapi.h>
+#include <devicetopology.h>
 #include <ks.h>
 #include <ksmedia.h>
 
 #include "endpoint.h"
 #include "ksdevice.h"
+#include "endpointrank.h"
 
 #define AUDIO_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\MMDevices\\Audio"
 /* FIXME: the sound settings and the taskbar write the preferred endpoint here; Windows keeps it per machine */
@@ -32,9 +34,7 @@
 
 struct connector
 {
-    EndpointFormFactor form_factor;
-    GUID category;
-    BOOL detects_jack;
+    struct endpoint_traits traits;
     WCHAR name[128];
 };
 
@@ -163,10 +163,30 @@ static BOOL pin_property(HANDLE filter, const GUID *set, ULONG id, ULONG pin, vo
     return ks_ioctl(filter, IOCTL_KS_PROPERTY, &request, sizeof(request), data, size, returned);
 }
 
+static enum endpoint_bus bus_from_path(const WCHAR *path)
+{
+    static const struct { const WCHAR *prefix; enum endpoint_bus bus; } buses[] =
+    {
+        { L"usb#", BUS_USB }, { L"hdaudio#", BUS_HDAUDIO }, { L"pci#", BUS_PCI }, { L"bthenum#", BUS_BTHENUM }, { L"bthhfenum#", BUS_BTHHFENUM },
+    };
+    UINT i;
+
+    /* "\\?\" or "\??\" */
+    if (lstrlenW(path) < 4)
+        return BUS_UNKNOWN;
+    for (i = 0; i < ARRAYSIZE(buses); i++)
+    {
+        if (!_wcsnicmp(path + 4, buses[i].prefix, lstrlenW(buses[i].prefix)))
+            return buses[i].bus;
+    }
+    return BUS_UNKNOWN;
+}
+
 static void describe_connector(EDataFlow flow, DWORD index, struct connector *connector)
 {
     static const GUID pin_set = { STATIC_KSPROPSETID_Pin }, jack_set = { STATIC_KSPROPSETID_Jack };
-    BYTE jack[sizeof(KSMULTIPLE_ITEM) + 8 * sizeof(KSJACK_DESCRIPTION2)];
+    BYTE jack[sizeof(KSMULTIPLE_ITEM) + 8 * max(sizeof(KSJACK_DESCRIPTION), sizeof(KSJACK_DESCRIPTION2))];
+    const KSJACK_DESCRIPTION *places = (const KSJACK_DESCRIPTION *)(jack + sizeof(KSMULTIPLE_ITEM));
     const KSMULTIPLE_ITEM *items = (const KSMULTIPLE_ITEM *)jack;
     const KSJACK_DESCRIPTION2 *jacks = (const KSJACK_DESCRIPTION2 *)(items + 1);
     WCHAR name[ARRAYSIZE(connector->name)];
@@ -177,23 +197,24 @@ static void describe_connector(EDataFlow flow, DWORD index, struct connector *co
     UINT i;
 
     ZeroMemory(connector, sizeof(*connector));
-    connector->form_factor = UnknownFormFactor;
+    connector->traits.form_factor = UnknownFormFactor;
     lstrcpynW(connector->name, flow == eCapture ? L"Microphone" : L"Speakers", ARRAYSIZE(connector->name));
     if (!(path = ks_connector_filter(flow, index, &pin)))
         return;
+    connector->traits.bus = bus_from_path(path);
     filter = ks_open_filter(path);
     free(path);
     if (filter == INVALID_HANDLE_VALUE)
         return;
 
-    if (pin_property(filter, &pin_set, KSPROPERTY_PIN_CATEGORY, pin, &connector->category, sizeof(GUID), &returned) &&
+    if (pin_property(filter, &pin_set, KSPROPERTY_PIN_CATEGORY, pin, &connector->traits.category, sizeof(GUID), &returned) &&
         returned == sizeof(GUID))
     {
         for (i = 0; i < ARRAYSIZE(categories); i++)
         {
-            if (!IsEqualGUID(&categories[i].category, &connector->category))
+            if (!IsEqualGUID(&categories[i].category, &connector->traits.category))
                 continue;
-            connector->form_factor = categories[i].form_factor;
+            connector->traits.form_factor = categories[i].form_factor;
             lstrcpynW(connector->name, categories[i].name, ARRAYSIZE(connector->name));
             break;
         }
@@ -209,7 +230,15 @@ static void describe_connector(EDataFlow flow, DWORD index, struct connector *co
     returned = 0;
     if (pin_property(filter, &jack_set, KSPROPERTY_JACK_DESCRIPTION2, pin, jack, sizeof(jack), &returned) &&
         returned >= sizeof(*items) + sizeof(*jacks) && items->Count)
-        connector->detects_jack = (jacks[0].JackCapabilities & JACKDESC2_PRESENCE_DETECT_CAPABILITY) != 0;
+        connector->traits.detects_jack = (jacks[0].JackCapabilities & JACKDESC2_PRESENCE_DETECT_CAPABILITY) != 0;
+    returned = 0;
+    if (pin_property(filter, &jack_set, KSPROPERTY_JACK_DESCRIPTION, pin, jack, sizeof(jack), &returned) &&
+        returned >= sizeof(*items) + sizeof(*places) && items->Count)
+    {
+        connector->traits.has_location = TRUE;
+        connector->traits.general_location = (EPcxGenLocation)places[0].GenLocation;
+        connector->traits.geometric_location = (EPcxGeoLocation)places[0].GeoLocation;
+    }
     CloseHandle(filter);
 }
 
@@ -298,8 +327,8 @@ static void store_endpoint(const struct endpoint *endpoint, DWORD index)
         write_device_path(key, path);
         free(path);
     }
-    write_number(key, &PKEY_AudioEndpoint_FormFactor, connector.form_factor);
-    StringFromGUID2(&connector.category, category, ARRAYSIZE(category));
+    write_number(key, &PKEY_AudioEndpoint_FormFactor, connector.traits.form_factor);
+    StringFromGUID2(&connector.traits.category, category, ARRAYSIZE(category));
     write_string(key, &PKEY_AudioEndpoint_JackSubType, category);
     if (!has_property(key, &PKEY_AudioEngine_DeviceFormat) && ks_default_format(endpoint->flow, index, &format))
     {
@@ -437,42 +466,42 @@ static BOOL get_preferred(EDataFlow flow, ERole role, struct endpoint *endpoint)
            endpoint_parse_id(id, endpoint) && endpoint->flow == flow;
 }
 
-/* A jack that tells whether something is plugged in comes first, then headphones before speakers before line and digital outputs */
-static UINT default_rank(const struct endpoint *endpoint)
+/* FALSE for an endpoint that its driver keeps from being the default of this role */
+static BOOL get_claim(const struct endpoint *endpoint, DWORD index, ERole role, struct endpoint_claim *claim)
 {
+    static const PROPERTYKEY never_default = { { 0xf3e80bef, 0x1723, 0x4ff2, { 0xbc, 0xc4, 0x7f, 0x83, 0xdc, 0x5e, 0x46, 0xd4 } }, 3 };
+    ULONG mask = (endpoint->flow == eCapture ? 0x200 : 0x100) | 1u << role;
     struct connector connector;
-    EDataFlow flow;
-    DWORD index;
-    UINT rank;
+    DWORD size = sizeof(claim->level), type;
+    PROPVARIANT value;
+    WCHAR name[16];
+    BOOL allowed = TRUE;
+    HKEY key;
 
-    if (!endpoint_find_device(&endpoint->guid, &flow, &index))
-        return 0;
-    describe_connector(flow, index, &connector);
-    rank = connector.detects_jack ? 16 : 0;
-    if (flow == eCapture)
-        return rank; /* TODO: rank the capture endpoints by their form factor */
-    switch (connector.form_factor)
+    ZeroMemory(claim, sizeof(*claim));
+    describe_connector(endpoint->flow, index, &connector);
+    claim->rank = endpoint_rank(endpoint->flow, role, &connector.traits);
+    if (SUCCEEDED(endpoint_open_key(endpoint, NULL, KEY_QUERY_VALUE, &key)))
     {
-        case Headphones:
-        case Headset:
-            return rank + 5;
-        case Speakers:
-            return rank + 4;
-        case LineLevel:
-            return rank + 3;
-        case DigitalAudioDisplayDevice:
-            return rank + 2;
-        case SPDIF:
-            return rank + 1;
-        default:
-            return rank;
+        /* TODO: write the levels when the user chooses a default */
+        _snwprintf(name, ARRAYSIZE(name), L"Level:%u", role);
+        claim->has_level = !RegQueryValueExW(key, name, NULL, &type, (BYTE *)&claim->level, &size) && type == REG_QWORD;
+        RegCloseKey(key);
     }
+    if (SUCCEEDED(endpoint_open_key(endpoint, L"Properties", KEY_QUERY_VALUE, &key)))
+    {
+        if (SUCCEEDED(property_read(key, &never_default, &value)) && value.vt == VT_UI4)
+            allowed = (value.ulVal & mask) != mask;
+        PropVariantClear(&value);
+        RegCloseKey(key);
+    }
+    return allowed;
 }
 
 BOOL endpoint_get_default(EDataFlow flow, ERole role, struct endpoint *endpoint)
 {
+    struct endpoint_claim claim, best;
     struct endpoint candidate;
-    UINT best = 0, rank;
     BOOL found = FALSE;
     DWORD index;
 
@@ -492,10 +521,9 @@ BOOL endpoint_get_default(EDataFlow flow, ERole role, struct endpoint *endpoint)
     {
         if (endpoint_get_state(&candidate) != DEVICE_STATE_ACTIVE)
             continue;
-        rank = default_rank(&candidate);
-        if (found && rank <= best)
+        if (!get_claim(&candidate, index, role, &claim) || (found && !claims_before(&claim, &best)))
             continue;
-        best = rank;
+        best = claim;
         *endpoint = candidate;
         found = TRUE;
     }
