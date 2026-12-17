@@ -10,3 +10,9 @@ add_test(NAME oobeapps.language COMMAND oobeapps_language)
 add_executable(oobeapps_detect detect.c)
 target_compile_options(oobeapps_detect PRIVATE -Wall -Wextra -Werror)
 add_test(NAME oobeapps.detect COMMAND oobeapps_detect ${REACTOS_HOST_SOURCE_ROOT}/base/setup/libernt/oobeapps.inf)
+
+if(REACTOS_BINARY_DIR AND EXISTS "${REACTOS_BINARY_DIR}/boot/preinstall.cmake.lst")
+    find_program(OOBE_PYTHON NAMES python3 python REQUIRED)
+    add_test(NAME oobeapps.softgpu COMMAND "${OOBE_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/softgpu.py"
+        "${REACTOS_HOST_SOURCE_ROOT}" "${REACTOS_BINARY_DIR}")
+endif()

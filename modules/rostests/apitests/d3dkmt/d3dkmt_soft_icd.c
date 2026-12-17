@@ -374,3 +374,93 @@ START_TEST(soft_icd)
     FreeLibrary(Vulkan);
     FreeLibrary(Gdi32);
 }
+
+static void CheckSoftwareEntries(UINT First)
+{
+    static const struct
+    {
+        PCWSTR Dll;
+        PCSTR Entry;
+    } Drivers[] = {
+        { L"softgpud3d.dll", "OpenAdapter10_2" },
+        { L"softgpud3d12.dll", "OpenAdapter12" },
+        { L"vulkan_lvp.dll", "vk_icdNegotiateLoaderICDInterfaceVersion" },
+        { L"mesa_llvmpipe.dll", "DrvCreateContext" },
+    };
+    HMODULE Modules[ARRAYSIZE(Drivers)] = {0}, Core = NULL;
+    typedef void *(__cdecl *GET_STW_DEVICE)(void);
+    typedef VK_RESULT (WINAPI *NEGOTIATE_VERSION)(uint32_t *);
+    GET_STW_DEVICE GetDevice = NULL;
+    NEGOTIATE_VERSION Negotiate = NULL;
+    uint32_t Version = 7;
+    UINT Index, Step;
+    VK_RESULT Result;
+
+    for (Step = 0; Step < ARRAYSIZE(Drivers); ++Step)
+    {
+        FARPROC Proc;
+        HMODULE Current;
+
+        Index = (First + Step) % ARRAYSIZE(Drivers);
+        Modules[Index] = LoadLibraryExW(Drivers[Index].Dll, NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+        ok(Modules[Index] != NULL, "Loading %ls failed: %lu\n", Drivers[Index].Dll, GetLastError());
+        if (!Modules[Index])
+            goto Cleanup;
+        Proc = GetProcAddress(Modules[Index], Drivers[Index].Entry);
+        Current = GetModuleHandleW(L"mesa_swcore.dll");
+        ok(Current && Proc && Proc == GetProcAddress(Current, Drivers[Index].Entry),
+           "%s does not resolve to the shared core\n", Drivers[Index].Entry);
+        if (!Proc || !Current)
+            goto Cleanup;
+        if (!Core)
+        {
+            Core = Current;
+            GetDevice = (GET_STW_DEVICE)GetProcAddress(Core, "stw_get_device");
+            ok(GetDevice != NULL, "Missing WGL device query\n");
+            if (!GetDevice)
+                goto Cleanup;
+        }
+        ok(Core == Current, "Core changed during load\n");
+        ok(!!GetDevice() == !!Modules[3], "Wrong WGL state after loading %ls\n", Drivers[Index].Dll);
+        if (Index == 2)
+            Negotiate = (NEGOTIATE_VERSION)Proc;
+    }
+
+    FreeLibrary(Modules[3]);
+    Modules[3] = NULL;
+    if (Core != GetModuleHandleW(L"mesa_swcore.dll"))
+    {
+        ok(0, "WGL unload dropped the core while other drivers were live\n");
+        goto Cleanup;
+    }
+    ok(GetDevice() == NULL, "WGL state survived unloading the ICD\n");
+    FreeLibrary(Modules[First % 2]);
+    Modules[First % 2] = NULL;
+    if (Core == GetModuleHandleW(L"mesa_swcore.dll") && Negotiate)
+    {
+        Result = Negotiate(&Version);
+        ok(Result == 0 && Version > 0 && Version <= 7, "ICD negotiation returned %d, version %u\n",
+           Result, Version);
+    }
+    else
+        ok(0, "Lost the Vulkan entry after D3D unload\n");
+
+Cleanup:
+    for (Index = 0; Index < ARRAYSIZE(Modules); ++Index)
+        if (Modules[Index])
+            FreeLibrary(Modules[Index]);
+    ok(!GetModuleHandleW(L"mesa_swcore.dll"), "Shared core still loaded after last release\n");
+}
+
+START_TEST(soft_core)
+{
+    UINT First;
+
+    if (!SearchPathW(NULL, L"mesa_swcore.dll", NULL, 0, NULL, NULL))
+    {
+        skip("No BasicRender shared core installed\n");
+        return;
+    }
+    for (First = 0; First < 4; ++First)
+        CheckSoftwareEntries(First);
+}

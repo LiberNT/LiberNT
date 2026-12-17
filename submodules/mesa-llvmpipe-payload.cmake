@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Ahmed ARIF <arif.ing@outlook.com>
 # Prebuilt LLVMpipe OpenGL and Lavapipe Vulkan ICDs and the Basic Render Direct3D drivers from the LiberNT release
 # payload.
-# The second stage installs them from the release MSI; the build only catalogs them.
+# A shared-core release is installed as one unit, never in parts from the MSI.
 
 if(NOT ARCH MATCHES "^(amd64|arm64|riscv64)$")
     message(FATAL_ERROR "The LLVMpipe payload exists for amd64, arm64 and riscv64 only.")
@@ -24,12 +24,13 @@ set(MESA_LLVMPIPE_PAYLOAD_SHA256_riscv64 "10383570e66e1773ccc3e3d246c2b363cc6678
 set(MESA_LLVMPIPE_PAYLOAD "" CACHE FILEPATH "Local LLVMpipe payload .zip used instead of downloading the release asset")
 
 set(_payload_name "libernt-mesa-llvmpipe-${MESA_LLVMPIPE_PAYLOAD_RELEASE}-${ARCH}.zip")
-set(_payload_dir "${CMAKE_CURRENT_BINARY_DIR}/mesa-llvmpipe-payload")
+set(_payload_dir "${REACTOS_BINARY_DIR}/submodules/mesa-llvmpipe-payload")
 set(_payload_extract "${_payload_dir}/${MESA_LLVMPIPE_PAYLOAD_RELEASE}")
 file(MAKE_DIRECTORY "${_payload_dir}")
 
 if(MESA_LLVMPIPE_PAYLOAD)
     get_filename_component(_payload_zip "${MESA_LLVMPIPE_PAYLOAD}" ABSOLUTE)
+    set(_payload_extract "${_payload_dir}/local")
     if(NOT EXISTS "${_payload_zip}")
         message(FATAL_ERROR "MESA_LLVMPIPE_PAYLOAD does not exist: ${_payload_zip}")
     endif()
@@ -63,7 +64,28 @@ execute_process(COMMAND "${CMAKE_COMMAND}" -E tar cf "${_payload_licenses}" --fo
 add_cd_file(FILE "${_payload_licenses}" DESTINATION reactos/3rdParty FOR all)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_payload_zip}")
 
-if(ENABLE_MESA_LLVMPIPE AND NOT MESA_LLVMPIPE_FROM_SOURCE)
+if(EXISTS "${_payload_extract}/payload.json")
+    file(READ "${_payload_extract}/payload.json" _manifest)
+    string(JSON _layout ERROR_VARIABLE _layout_error GET "${_manifest}" layout)
+    if(NOT _layout_error OR EXISTS "${_payload_extract}/system32/mesa_swcore.dll")
+        if(NOT _layout STREQUAL "swcore-v1" OR _mesa_softgpu_d3d_from_source)
+            message(FATAL_ERROR "Unsupported or mixed BasicRender software driver layout: ${_layout}")
+        endif()
+        set(_validator "${REACTOS_SOURCE_DIR}/sdk/tools/validate_softgpu.py")
+        find_program(_softgpu_python NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
+        execute_process(COMMAND "${_softgpu_python}" "${_validator}" "${_payload_extract}" "${ARCH}"
+                        COMMAND_ERROR_IS_FATAL ANY)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_validator}")
+        set(MESA_SWCORE_BUILTIN TRUE)
+        string(JSON MESA_LLVMPIPE_PAYLOAD_RELEASE GET "${_manifest}" release)
+        add_cd_file(FILE "${_payload_extract}/system32/mesa_swcore.dll" DESTINATION reactos/system32 FOR all)
+        set_property(GLOBAL APPEND PROPERTY CI_SYSTEM_FILES "${_payload_extract}/system32/mesa_swcore.dll")
+    endif()
+elseif(EXISTS "${_payload_extract}/system32/mesa_swcore.dll")
+    message(FATAL_ERROR "BasicRender shared core requires payload.json")
+endif()
+
+if(MESA_SWCORE_BUILTIN OR (ENABLE_MESA_LLVMPIPE AND NOT MESA_LLVMPIPE_FROM_SOURCE))
     foreach(_payload_file mesa_llvmpipe.dll vulkan_lvp.dll lvp_icd.json)
         if(NOT EXISTS "${_payload_extract}/system32/${_payload_file}")
             message(FATAL_ERROR "The LLVMpipe payload lacks system32/${_payload_file}")
@@ -75,7 +97,7 @@ if(ENABLE_MESA_LLVMPIPE AND NOT MESA_LLVMPIPE_FROM_SOURCE)
         "${_payload_extract}/system32/mesa_llvmpipe.dll" "${_payload_extract}/system32/vulkan_lvp.dll")
 endif()
 set(_payload_d3d_files softgpud3d.dll)
-if(ENABLE_MESA_LLVMPIPE OR MESA_SOFTGPU_D3D)
+if(MESA_SWCORE_BUILTIN OR ENABLE_MESA_LLVMPIPE OR MESA_SOFTGPU_D3D)
     list(APPEND _payload_d3d_files softgpud3d12.dll)
 endif()
 foreach(_payload_file ${_payload_d3d_files})
