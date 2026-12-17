@@ -1509,9 +1509,8 @@ CDefaultContextMenu::DoCreateNewFolder(
     HRESULT hr;
 
     /* Get folder path */
-    hr = SHGetPathFromIDListW(m_pidlFolder, wszPath);
-    if (FAILED_UNEXPECTEDLY(hr))
-        return hr;
+    if (!SHGetPathFromIDListW(m_pidlFolder, wszPath))
+        return E_FAIL;
 
     if (!LoadStringW(shell32_hInstance, IDS_NEWFOLDER, wszNewFolder, _countof(wszNewFolder)))
         return E_FAIL;
