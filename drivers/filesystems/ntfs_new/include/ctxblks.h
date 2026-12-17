@@ -325,6 +325,7 @@ typedef struct _SCB
     SHARE_ACCESS ShareAccess;
     SECTION_OBJECT_POINTERS SectionObjectPointers;
     BOOLEAN SizePending;
+    LONG BasicChanges;
     LONG TrimOnClose;
     BOOLEAN Deleted;
     BOOLEAN DeletePending;
@@ -443,6 +444,7 @@ typedef struct _FCB
     BOOLEAN DeletePending;
     BOOLEAN PosixDelete;
     BOOLEAN WriteTimesStamped;
+    LONG StampedBasicChanges;
     BOOLEAN ShareAccessSet;
     BOOLEAN PagingFileOpen;
 

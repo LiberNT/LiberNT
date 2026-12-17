@@ -4011,6 +4011,12 @@ NtfsQueryOpenFromRecord(
         return FALSE;
     }
 
+    if ((NtfsFileRecordGetHeader(File)->Flags & FR_IS_DIRECTORY) && !NtfsVolumeIsReadOnly(VolCB->DiskVolume) &&
+        NtfsFileRecordNamesAreOutdated(File))
+    {
+        return FALSE;
+    }
+
     if (NtfsFileRecordGetHeader(File)->Flags & FR_IS_DIRECTORY)
         DataAttribute = NtfsFileRecordGetAttribute(File, TypeIndexAllocation, (PWSTR)L"$I30");
     else
