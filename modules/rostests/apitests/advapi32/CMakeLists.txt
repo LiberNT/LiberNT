@@ -56,6 +56,7 @@ list(APPEND SOURCE
     LookupAccountSid.c
     TokenLogonSid.c
     MachineGuid.c
+    MaximumAllowedServiceAccess.c
     NotifyBootConfigStatus.c
     WindowsVersionValues.c
     OpenTrace.c
@@ -110,6 +111,7 @@ list(APPEND SOURCE
     svchlp.c)
 
 list(APPEND PCH_SKIP_SOURCE
+    SystemFunction004.c
     testlist.c
     ${CMAKE_CURRENT_BINARY_DIR}/seclogon_c.c)
 

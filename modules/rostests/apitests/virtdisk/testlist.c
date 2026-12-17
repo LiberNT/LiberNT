@@ -8,6 +8,7 @@ extern void func_NtfsDamagedVolume(void);
 extern void func_NtfsLogMount(void);
 extern void func_TxfReplayMount(void);
 extern void func_NtfsLogReplay(void);
+extern void func_NtfsShrink(void);
 extern void func_ShellImageEvents(void);
 extern void func_ShellMount(void);
 extern void func_SentProbeChild(void);
@@ -32,6 +33,7 @@ const struct test winetest_testlist[] =
     { "NtfsLogMount", func_NtfsLogMount },
     { "TxfReplayMount", func_TxfReplayMount },
     { "NtfsLogReplay", func_NtfsLogReplay },
+    { "NtfsShrink", func_NtfsShrink },
     { "ShellImageEvents", func_ShellImageEvents },
     { "ShellMount", func_ShellMount },
     { "SentProbeChild", func_SentProbeChild },

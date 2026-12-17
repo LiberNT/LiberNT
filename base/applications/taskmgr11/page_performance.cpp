@@ -7,6 +7,7 @@
 
 #include "app.h"
 #include "performance_layout.h"
+#include "small_layout.h"
 #include "wheel_scroll.h"
 
 #define PGF_CLASS L"TM11PagePerf"
@@ -24,7 +25,10 @@ struct PerformancePage : Page
     int  sel;
     int  hotTile;
     int  railScroll;
+    int  paneScroll;
+    int  paneContent;
     int  wheelRemainder;
+    BOOL railCompact;
     int  cpuGraphMode;
     int  gpuGraphMode;
     BOOL showKernelTimes;
@@ -34,7 +38,8 @@ struct PerformancePage : Page
     RECT railClip;
     RECT rcPane;
 
-    PerformancePage() : sel(0), hotTile(-1), railScroll(0), wheelRemainder(0),
+    PerformancePage() : sel(0), hotTile(-1), railScroll(0), paneScroll(0),
+                        paneContent(0), wheelRemainder(0), railCompact(FALSE),
                         cpuGraphMode(CPU_GRAPH_DEFAULT),
                         gpuGraphMode(GPU_GRAPH_ALL_ENGINES),
                         showKernelTimes(FALSE), trackingMouse(FALSE),
@@ -130,6 +135,7 @@ struct PerformancePage : Page
      */
     void RememberSelection(void)
     {
+        paneScroll = 0;
         g_app.st.perfResource = (DWORD)SelectedResource();
         g_app.st.perfIndex = (DWORD)TileIndex(sel);
     }
@@ -170,7 +176,8 @@ struct PerformancePage : Page
     {
         RECT rc;
         GetClientRect(hwnd, &rc);
-        int railW = S(252);
+        railCompact = rc.right - rc.left < S(650);
+        int railW = railCompact ? S(146) : S(252);
         railClip.left = rc.left;
         railClip.top = rc.top + S(6);
         railClip.right = rc.left + railW;
@@ -221,6 +228,59 @@ struct PerformancePage : Page
             hotTile = -1;
             InvalidateRect(hwnd, &railClip, FALSE);
         }
+    }
+
+    struct Stat { const WCHAR* label; WCHAR value[64]; };
+
+    void ScrollPane(int amount)
+    {
+        int oldScroll = paneScroll;
+        paneScroll = TmClampScroll(paneScroll + amount, paneContent, rcPane.bottom - rcPane.top);
+        if (paneScroll != oldScroll)
+            InvalidateRect(hwnd, NULL, FALSE);
+    }
+
+    BOOL StatsStacked(const RECT& pane) const
+    {
+        return pane.right - pane.left < S(520);
+    }
+
+    int StatsLeftHeight(int count) const
+    {
+        switch (SelectedResource())
+        {
+        case RES_CPU:  return S(158);
+        case RES_NET:  return S(46);
+        case RES_DISK: return (count + 1) / 2 * S(45) + S(1);
+        default:       return (count + 1) / 2 * S(43) + S(3);
+        }
+    }
+
+    int StatsRowHeight(void) const
+    {
+        switch (SelectedResource())
+        {
+        case RES_MEM:  return S(21);
+        case RES_DISK:
+        case RES_GPU:  return S(19);
+        default:       return S(20);
+        }
+    }
+
+    void PaintRightStats(HDC dc, const RECT& pane, int rightX, int labelWidth,
+                         int y, int count, const Stat* stats, int statCount)
+    {
+        if (StatsStacked(pane))
+        {
+            rightX = pane.left;
+            labelWidth = S(150);
+            y += StatsLeftHeight(statCount) + S(10);
+        }
+        if (pane.right <= rightX)
+            return;
+        for (int i = 0; i < count; i++)
+            PaintPair(dc, rightX, y + i * StatsRowHeight(), pane.right - rightX,
+                      labelWidth, stats[i]);
     }
 
     /* ---------- data helpers ---------- */
@@ -468,10 +528,11 @@ struct PerformancePage : Page
         gs.yMax = (res == RES_CPU || res == RES_MEM || res == RES_GPU ||
                    (res == RES_DISK && TileDisk(tile) &&
                     TileDisk(tile)->hActive.count)) ? 100.0 : 0.0;
-        DrawGraph(dc, gr, Ring(tile), gs);
+        if (!railCompact)
+            DrawGraph(dc, gr, Ring(tile), gs);
 
         /* labels */
-        RECT tr = { gr.right + S(12), r.top + S(12), r.right - S(6), r.top + S(32) };
+        RECT tr = { railCompact ? r.left + S(12) : gr.right + S(12), r.top + S(12), r.right - S(6), r.top + S(32) };
         WCHAR name[160];
         ResourceName(tile, name, _countof(name));
         DrawTextClip(dc, name, tr, g_t.fBodySemi, g_t.textMain,
@@ -492,8 +553,6 @@ struct PerformancePage : Page
         RECT vr = { tr.left, r.top + S(34), r.right - S(4), r.bottom - S(8) };
         DrawTextClip(dc, val, vr, g_t.fSmall, g_t.textSec, DT_LEFT | DT_WORDBREAK);
     }
-
-    struct Stat { const WCHAR* label; WCHAR value[64]; };
 
     static const WCHAR* FormFactorName(BYTE ff)
     {
@@ -949,13 +1008,9 @@ struct PerformancePage : Page
                     columns[2], stats[4], g_t.fPerfValue);
         PaintMetric(dc, pane.left, y + S(112), leftWidth, stats[5], g_t.fPerfValue);
 
-        int rightWidth = pane.right - rightX;
-        if (rightWidth <= 0) return;
         int labelWidth = S(127);
-        if (labelWidth > rightWidth / 2) labelWidth = rightWidth / 2;
-        for (int i = 0; i < rightCount; i++)
-            PaintPair(dc, rightX, y + i * S(20), rightWidth,
-                      labelWidth, rightStats[i]);
+        if (labelWidth > (pane.right - rightX) / 2) labelWidth = (pane.right - rightX) / 2;
+        PaintRightStats(dc, pane, rightX, labelWidth, y, rightCount, rightStats, packed & 0xFF);
     }
 
     void PaintMemoryComposition(HDC dc, const RECT& pane, int y, int* statsY)
@@ -1007,7 +1062,7 @@ struct PerformancePage : Page
         int count = packed & 0xFF;
         int rightCount = packed >> 8;
         int width = pane.right - pane.left;
-        int rightX = pane.left + width * 62 / 100;
+        int rightX = pane.left + (StatsStacked(pane) ? width + S(18) : width * 62 / 100);
         int leftWidth = rightX - pane.left - S(18);
         int columnWidth = leftWidth / 2;
         for (int i = 0; i < count; i++)
@@ -1020,11 +1075,8 @@ struct PerformancePage : Page
                         stats[i], g_t.fMed);
         }
 
-        int rightWidth = pane.right - rightX;
-        int labelWidth = rightWidth * 58 / 100;
-        for (int i = 0; i < rightCount; i++)
-            PaintPair(dc, rightX, y + i * S(21), rightWidth,
-                      labelWidth, rightStats[i]);
+        PaintRightStats(dc, pane, rightX, (pane.right - rightX) * 58 / 100, y,
+                        rightCount, rightStats, count);
     }
 
     void PaintDiskStats(HDC dc, const RECT& pane, int y)
@@ -1034,7 +1086,7 @@ struct PerformancePage : Page
         int count = packed & 0xFF;
         int rightCount = packed >> 8;
         int width = pane.right - pane.left;
-        int rightX = pane.left + width * 61 / 100;
+        int rightX = pane.left + (StatsStacked(pane) ? width + S(18) : width * 61 / 100);
         int leftWidth = rightX - pane.left - S(18);
         int columnWidth = leftWidth / 2;
         for (int i = 0; i < count; i++)
@@ -1047,11 +1099,8 @@ struct PerformancePage : Page
                         stats[i], g_t.fMed);
         }
 
-        int rightWidth = pane.right - rightX;
-        int labelWidth = rightWidth * 56 / 100;
-        for (int i = 0; i < rightCount; i++)
-            PaintPair(dc, rightX, y + i * S(19), rightWidth,
-                      labelWidth, rightStats[i]);
+        PaintRightStats(dc, pane, rightX, (pane.right - rightX) * 56 / 100, y,
+                        rightCount, rightStats, count);
     }
 
     /*
@@ -1131,7 +1180,7 @@ struct PerformancePage : Page
         int count = packed & 0xFF;
         int rightCount = packed >> 8;
         int width = pane.right - pane.left;
-        int rightX = pane.left + width * 52 / 100;
+        int rightX = pane.left + (StatsStacked(pane) ? width + S(18) : width * 52 / 100);
         int leftWidth = rightX - pane.left - S(18);
         /*
          * The second column carries the long labels -- "Dedicated GPU memory"
@@ -1151,15 +1200,10 @@ struct PerformancePage : Page
                         stats[i], g_t.fMed);
         }
 
-        {
-            int rightWidth = pane.right - rightX;
-            /* "Hardware reserved memory:" is the widest label on this pane and
-             * the split is sized so it never has to be clipped. */
-            int labelWidth = rightWidth * 60 / 100;
-            for (int i = 0; i < rightCount; i++)
-                PaintPair(dc, rightX, y + i * S(19), rightWidth,
-                          labelWidth, rightStats[i]);
-        }
+        /* "Hardware reserved memory:" is the widest label on this pane and
+         * the split is sized so it never has to be clipped. */
+        PaintRightStats(dc, pane, rightX, (pane.right - rightX) * 60 / 100, y,
+                        rightCount, rightStats, count);
     }
 
     void PaintNetworkStats(HDC dc, const RECT& pane, int y)
@@ -1168,25 +1212,56 @@ struct PerformancePage : Page
         int packed = GetStats(stats, rightStats);
         int rightCount = packed >> 8;
         int width = pane.right - pane.left;
-        int rightX = pane.left + width * 50 / 100;
+        int rightX = pane.left + (StatsStacked(pane) ? width + S(18) : width * 50 / 100);
         int leftWidth = rightX - pane.left - S(18);
         int half = leftWidth / 2;
         PaintMetric(dc, pane.left, y, half, stats[0], g_t.fBig);
         PaintMetric(dc, pane.left + half, y, leftWidth - half, stats[1], g_t.fBig);
 
-        int rightWidth = pane.right - rightX;
-        int labelWidth = rightWidth * 39 / 100;
-        for (int i = 0; i < rightCount; i++)
-            PaintPair(dc, rightX, y + i * S(20), rightWidth,
-                      labelWidth, rightStats[i]);
+        PaintRightStats(dc, pane, rightX, (pane.right - rightX) * 39 / 100, y,
+                        rightCount, rightStats, packed & 0xFF);
     }
 
     void PaintPane(HDC dc)
     {
         SysSnapshot& d = Data::g;
         RECT pane = rcPane;
-
         int resourceType = SelectedResource();
+        Stat stats[12], rightStats[12];
+        int packed = GetStats(stats, rightStats);
+        int statsHeight = TmStatsHeight(StatsLeftHeight(packed & 0xFF),
+                                        (packed >> 8) * StatsRowHeight(),
+                                        S(10), StatsStacked(pane));
+        int reserved, graphs;
+
+        switch (resourceType)
+        {
+        case RES_CPU:
+            reserved = max(S(196), S(29) + statsHeight);
+            graphs = S(90);
+            break;
+        case RES_MEM:
+            reserved = max(S(225), S(82) + statsHeight);
+            graphs = S(80);
+            break;
+        case RES_DISK:
+            reserved = max(S(125), statsHeight);
+            graphs = S(180) + S(24);
+            break;
+        case RES_GPU:
+            reserved = max(S(112), statsHeight);
+            graphs = S(260) + S(24);
+            break;
+        default:
+            reserved = max(S(150), S(24) + statsHeight);
+            graphs = S(90);
+            break;
+        }
+        paneContent = S(62) + graphs + reserved;
+        paneScroll = TmClampScroll(paneScroll, paneContent, pane.bottom - pane.top);
+        pane.top -= paneScroll;
+        pane.bottom = pane.top + max((int)(rcPane.bottom - rcPane.top), paneContent);
+
         DiskSnapshot* disk = SelectedDisk();
         WCHAR resource[160];
         ResourceName(sel, resource, _countof(resource));
@@ -1223,14 +1298,18 @@ struct PerformancePage : Page
         }
         }
         RECT hardwareHeader = header;
-        hardwareHeader.left += S(110);
+        SIZE titleSize = { 0, 0 };
+        HGDIOBJ oldFont = SelectObject(dc, g_t.fPerfTitle);
+        GetTextExtentPoint32W(dc, resource, lstrlenW(resource), &titleSize);
+        SelectObject(dc, oldFont);
+        hardwareHeader.left += max((int)S(110), (int)titleSize.cx + S(12));
         DrawTextClip(dc, hardware, hardwareHeader, g_t.fPerfHardware, g_t.textMain,
                      DT_RIGHT | DT_SINGLELINE | DT_BOTTOM | DT_END_ELLIPSIS);
 
         int graphTop = pane.top + S(62);
         if (resourceType == RES_CPU)
         {
-            int graphBottom = pane.bottom - S(196);
+            int graphBottom = pane.bottom - reserved;
             if (graphBottom < graphTop + S(90))
                 graphBottom = graphTop + S(90);
             RECT graph = { pane.left, graphTop, pane.right, graphBottom };
@@ -1246,7 +1325,7 @@ struct PerformancePage : Page
         }
         else if (resourceType == RES_MEM)
         {
-            int graphBottom = pane.bottom - S(225);
+            int graphBottom = pane.bottom - reserved;
             if (graphBottom < graphTop + S(80))
                 graphBottom = graphTop + S(80);
             RECT graph = { pane.left, graphTop, pane.right, graphBottom };
@@ -1260,7 +1339,7 @@ struct PerformancePage : Page
         }
         else if (resourceType == RES_DISK && disk)
         {
-            int statsY = pane.bottom - S(125);
+            int statsY = pane.bottom - reserved;
             int graphLimit = statsY - S(24);
             int available = graphLimit - graphTop;
             int gap = S(40);
@@ -1288,10 +1367,10 @@ struct PerformancePage : Page
         else if (resourceType == RES_GPU)
         {
             GpuSnapshot* gpu = SelectedGpu();
-            int statsY = pane.bottom - S(112);
+            int statsY = pane.bottom - reserved;
             int graphLimit = statsY - S(24);
             int available = graphLimit - graphTop;
-            int gap = S(30);
+            int gap = S(40);
             int enginesHeight;
             int dedicatedHeight;
             int sharedHeight;
@@ -1299,8 +1378,8 @@ struct PerformancePage : Page
 
             if (!gpu)
                 return;
-            if (available < S(240))
-                available = S(240);
+            if (available < S(260))
+                available = S(260);
 
             /*
              * The engine block takes the top half and the two memory graphs
@@ -1373,7 +1452,7 @@ struct PerformancePage : Page
         else
         {
             NetSnapshot* net = SelectedNet();
-            int graphBottom = pane.bottom - S(150);
+            int graphBottom = pane.bottom - reserved;
             if (graphBottom < graphTop + S(90))
                 graphBottom = graphTop + S(90);
             RECT graph = { pane.left, graphTop, pane.right, graphBottom };
@@ -1407,6 +1486,19 @@ struct PerformancePage : Page
         FillRoundRect(dc, thumb, g_t.scrollThumb, CLR_NONE, S(2));
     }
 
+    void PaintPaneScrollThumb(HDC dc)
+    {
+        int viewport = rcPane.bottom - rcPane.top;
+        int range = TmScrollRange(paneContent, viewport);
+        if (viewport <= 0 || !range)
+            return;
+
+        int height = max(viewport * viewport / paneContent, S(24));
+        int top = rcPane.top + paneScroll * (viewport - height) / range;
+        RECT thumb = { rcPane.right + S(7), top, rcPane.right + S(10), top + height };
+        FillRoundRect(dc, thumb, g_t.scrollThumb, CLR_NONE, S(2));
+    }
+
     void Paint(HDC dc, const RECT& rcPaint)
     {
         FillRect32(dc, rcPaint, g_t.listBg);
@@ -1424,7 +1516,11 @@ struct PerformancePage : Page
         RestoreDC(dc, saved);
         PaintRailScrollThumb(dc);
         DrawVLine(dc, tiles[0].right + S(4), rcPane.top, rcPane.bottom, g_t.divider);
+        saved = SaveDC(dc);
+        IntersectClipRect(dc, rcPane.left, rcPane.top, rcPane.right, rcPane.bottom);
         PaintPane(dc);
+        RestoreDC(dc, saved);
+        PaintPaneScrollThumb(dc);
     }
 
     /* ---------- clipboard ---------- */
@@ -1682,6 +1778,10 @@ static LRESULT CALLBACK PgPerfProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
             pg->ScrollRail(TmWheelScroll(&pg->wheelRemainder, GET_WHEEL_DELTA_WPARAM(wp), S(84)));
         }
+        else
+        {
+            pg->ScrollPane(TmWheelScroll(&pg->wheelRemainder, GET_WHEEL_DELTA_WPARAM(wp), S(60)));
+        }
         return 0;
     }
     case WM_RBUTTONUP:
@@ -1717,6 +1817,11 @@ static LRESULT CALLBACK PgPerfProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             pg->RememberSelection();
             pg->EnsureSelectedVisible();
             InvalidateRect(hwnd, NULL, FALSE);
+        }
+        else if (wp == VK_PRIOR || wp == VK_NEXT)
+        {
+            int page = pg->rcPane.bottom - pg->rcPane.top - S(40);
+            pg->ScrollPane(wp == VK_NEXT ? page : -page);
         }
         else if (wp == 'C' && (GetKeyState(VK_CONTROL) & 0x8000))
         {

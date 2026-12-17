@@ -136,7 +136,6 @@ set(dir_allusers_desktop        "Users/Public/Desktop")
 set(dir_startmenu_programs      "ProgramData/Microsoft/Windows/Start Menu/Programs")
 set(dir_startmenu_admintools    "${dir_startmenu_programs}/Administrative Tools")
 set(dir_startmenu_accessories   "${dir_startmenu_programs}/Accessories")
-set(dir_startmenu_games         "${dir_startmenu_programs}/Games")
 set(dir_startmenu_accessibility "${dir_startmenu_accessories}/Accessibility")
 set(dir_startmenu_comms         "${dir_startmenu_accessories}/Communications")
 set(dir_startmenu_entertainment "${dir_startmenu_accessories}/Entertainment")
@@ -172,6 +171,9 @@ add_livecd_shortcut("Command Prompt"
     "shell:system\\cmd.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
+add_livecd_shortcut("Defragment and Optimize Drives"
+    "shell:system\\dfrgui.exe" ICON_INDEX 0
+    DESTINATION "${dir_startmenu_admintools}")
 add_livecd_shortcut("Device Manager"
     "shell:system\\devmgmt.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_admintools}")
@@ -201,15 +203,8 @@ add_livecd_shortcut("Multimedia Player"
     "shell:system\\mplay32.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_entertainment}")
-add_livecd_shortcut("Sound Recorder"
-    "shell:system\\sndrec32.exe" ICON_INDEX 0
-    WORKDIR "${envvar_homedrive}${envvar_homepath}"
-    DESTINATION "${dir_startmenu_entertainment}")
 add_livecd_shortcut("Character Map"
     "shell:system\\charmap.exe" ICON_INDEX 0
-    DESTINATION "${dir_startmenu_systemtools}")
-add_livecd_shortcut("Clipboard Viewer"
-    "shell:system\\clipbrd.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_systemtools}")
 add_livecd_shortcut("Keyboard Layout Switcher"
     "shell:system\\kbswitch.exe" ICON_INDEX 0
@@ -247,17 +242,4 @@ add_livecd_shortcut("Notepad"
     "shell:system\\notepad.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_accessories}")
-add_livecd_shortcut("WordPad"
-    "shell:system\\wordpad.exe" ICON_INDEX 0
-    WORKDIR "${envvar_homedrive}${envvar_homepath}"
-    DESTINATION "${dir_startmenu_accessories}")
-add_livecd_shortcut("Solitaire"
-    "shell:system\\sol.exe" ICON_INDEX 0
-    DESTINATION "${dir_startmenu_games}")
-add_livecd_shortcut("Spider Solitaire"
-    "shell:system\\spider.exe" ICON_INDEX 0
-    DESTINATION "${dir_startmenu_games}")
-add_livecd_shortcut("WineMine"
-    "shell:system\\winmine.exe" ICON_INDEX 0
-    DESTINATION "${dir_startmenu_games}")
 

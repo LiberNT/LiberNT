@@ -37,7 +37,8 @@ IntCreateDICW(
              (!_wcsnicmp(lpwszDriver, L"\\\\.\\DISPLAY", 11))))
         {
             Display = TRUE;
-            RtlInitUnicodeString(&Device, lpwszDriver);
+            RtlInitUnicodeString(&Device, (_wcsicmp(lpwszDriver, L"DISPLAY") == 0 && lpwszDevice != NULL &&
+                                           _wcsnicmp(lpwszDevice, L"\\\\.\\DISPLAY", 11) == 0) ? lpwszDevice : lpwszDriver);
         }
         else if ((lpwszDevice) && (wcslen(lpwszDevice) != 0))
         {

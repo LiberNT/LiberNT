@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    block.c
     cmd.c
     confirm.c
     ctrlc.c

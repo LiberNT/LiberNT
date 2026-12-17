@@ -7,6 +7,7 @@ extern void func_CaptionGlyphs(void);
 extern void func_ClassList(void);
 extern void func_CaptionTitle(void);
 extern void func_ClientCaptionButtons(void);
+extern void func_ThemeAnimations(void);
 extern void func_ThemeChangePlates(void);
 extern void func_ThemeChangeOrder(void);
 extern void func_MirroredCaption(void);
@@ -53,6 +54,7 @@ const struct test winetest_testlist[] =
     { "ClassList", func_ClassList },
     { "CaptionTitle", func_CaptionTitle },
     { "ClientCaptionButtons", func_ClientCaptionButtons },
+    { "ThemeAnimations", func_ThemeAnimations },
     { "ThemeChangePlates", func_ThemeChangePlates },
     { "ThemeChangeOrder", func_ThemeChangeOrder },
     { "MirroredCaption", func_MirroredCaption },

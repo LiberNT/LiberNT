@@ -59,7 +59,7 @@ struct reactos_wavert_position
  * producer wakeup.  Repeated cursor samples must not retire/refill it twice. */
 static BOOL reactos_wavert_cyclic_position(UINT32 period_frames, UINT32 frame_size,
                                          UINT32 previous_period, UINT64 play_offset,
-                                         UINT64 write_offset,
+                                         UINT64 write_offset, BOOL notified,
                                          struct reactos_wavert_position *position)
 {
     UINT64 period_bytes = (UINT64)period_frames * frame_size;
@@ -72,6 +72,9 @@ static BOOL reactos_wavert_cyclic_position(UINT32 period_frames, UINT32 frame_si
 
     position->writable = (write_offset + period_bytes * REACTOS_RT_NOTIFICATION_COUNT - play_offset) %
                              (period_bytes * REACTOS_RT_NOTIFICATION_COUNT) < period_bytes;
+    /* Without a notification only a link cursor in the fetched half proves the hardware left the other one. */
+    if (!notified && play_offset / period_bytes != write_offset / period_bytes)
+        position->writable = FALSE;
     position->playing = position->writable ? (UINT32)(write_offset / period_bytes) : previous_period;
     position->released = (position->playing + 1) % REACTOS_RT_NOTIFICATION_COUNT;
     position->advanced = position->playing != previous_period;

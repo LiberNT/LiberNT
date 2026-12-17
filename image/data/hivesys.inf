@@ -3330,14 +3330,6 @@ HKLM,"SYSTEM\CurrentControlSet\Services\tcpsvcs","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\tcpsvcs","Type",0x00010001,0x00000020
 
 ; ReactOS Telnet Service
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","Description",0x00000000,%TELNETD_SERVICE_DESCRIPTION%
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","DisplayName",0x00000000,%TELNETD_SERVICE%
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","ErrorControl",0x00010001,0x00000001
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","Group",0x00000000,"Network"
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","ImagePath",0x00020000,"%SystemRoot%\system32\telnetd.exe"
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","ObjectName",0x00000000,"LocalSystem"
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","Start",0x00010001,0x00000003
-HKLM,"SYSTEM\CurrentControlSet\Services\telnetd","Type",0x00010001,0x00000020
 
 ; Themes service
 HKLM,"SYSTEM\CurrentControlSet\Services\Themes","DisplayName",0x00000000,%THEMES_SERVICE%
@@ -3422,14 +3414,6 @@ HKLM,"SYSTEM\CurrentControlSet\Services\LSM","ObjectName",0x00000000,"LocalSyste
 HKLM,"SYSTEM\CurrentControlSet\Services\LSM","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\LSM","Type",0x00010001,0x00000020
 HKLM,"SYSTEM\CurrentControlSet\Services\LSM\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\lsm.dll"
-
-; Sound Blaster (NT4)
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","Description",0x00000000,"Sound Blaster (NT4)"
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","ErrorControl",0x00010001,0x00000001
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","Group",0x00000000,"Base"
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","ImagePath",0x00020000,"system32\drivers\sndblst.sys"
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","Start",0x00010001,0x00000003
-;HKLM,"SYSTEM\CurrentControlSet\Services\sndblst","Type",0x00010001,0x00000001
 
 ; Virtual FAT filesystem driver
 HKLM,"SYSTEM\CurrentControlSet\Services\fastfat","ErrorControl",0x00010001,0x00000001
@@ -3535,8 +3519,6 @@ SPOOLER_SERVICE_DESCRIPTION="Loads files to memory for later printing."
 TCPSVCS_SERVICE="Simple TCP/IP Services"
 TCPSVCS_SERVICE_DECRIPTION="Supports the following TCP/IP services: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="LiberNT Telnet Service"
-TELNETD_SERVICE_DESCRIPTION="LiberNT Telnet Service"
 
 THEMES_SERVICE="Themes"
 THEMES_SERVICE_DESCRIPTION="Themes support"
@@ -3698,8 +3680,6 @@ SPOOLER_SERVICE_DESCRIPTION="Carga los archivos a la memoria para una posterior 
 TCPSVCS_SERVICE="Servicios sencillos TCP/IP"
 TCPSVCS_SERVICE_DECRIPTION="Soporta los siguientes servicios de TCP/IP: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="Servicio Telnet de LiberNT"
-TELNETD_SERVICE_DESCRIPTION="Servicio Telnet de LiberNT."
 
 THEMES_SERVICE="Temas"
 THEMES_SERVICE_DESCRIPTION="Soporte para los diferentes Temas."
@@ -3858,8 +3838,6 @@ SPOOLER_SERVICE_DESCRIPTION="Ładuje pliki do pamięci w celu późniejszego wyd
 TCPSVCS_SERVICE="Podstawowe usługi TCP/IP"
 TCPSVCS_SERVICE_DECRIPTION="Oferuje następujące usługi TCP/IP: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="Usługa LiberNT Telnet"
-TELNETD_SERVICE_DESCRIPTION="Usługa LiberNT Telnet"
 
 THEMES_SERVICE="Motywy"
 THEMES_SERVICE_DESCRIPTION="Oferuje wsparcie dla motywów."
@@ -4018,8 +3996,6 @@ SPOOLER_SERVICE_DESCRIPTION="Carrega ficheiros na memória para impressão poste
 TCPSVCS_SERVICE="Serviços TCP/IP simples"
 TCPSVCS_SERVICE_DECRIPTION="Soporta os seguintes serviços TCP/IP: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="Serviço Telnet do LiberNT"
-TELNETD_SERVICE_DESCRIPTION="Permite que um utilizador remoto inicie sessão e execute programas neste computador."
 
 THEMES_SERVICE="Temas"
 THEMES_SERVICE_DESCRIPTION="Fornece a gestão de temas por parte dos utilizadores.."
@@ -4175,8 +4151,6 @@ SPOOLER_SERVICE_DESCRIPTION="Încarcă fișierele în memorie pentru imprimare u
 TCPSVCS_SERVICE="Servicii TCP/IP simple"
 TCPSVCS_SERVICE_DECRIPTION="Permite următoarele servicii (protocoale) TCP/IP: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="Serviciu Telnet"
-TELNETD_SERVICE_DESCRIPTION="Serviciul Telnet al LiberNT."
 
 THEMES_SERVICE="Teme"
 THEMES_SERVICE_DESCRIPTION="Permite teme pentru interfața grafică de utilizare."
@@ -4335,8 +4309,6 @@ SPOOLER_SERVICE_DESCRIPTION="Загружает файлы в память дл�
 TCPSVCS_SERVICE="Простые службы TCP/IP"
 TCPSVCS_SERVICE_DECRIPTION="Поддержка следующих служб TCP/IP: Chargen, Daytime, Discard, Echo, QOTD."
 
-TELNETD_SERVICE="Служба LiberNT Telnet"
-TELNETD_SERVICE_DESCRIPTION="Служба LiberNT Telnet"
 
 THEMES_SERVICE="Темы"
 THEMES_SERVICE_DESCRIPTION="Поддержка тем оформления."
@@ -4495,8 +4467,6 @@ SPOOLER_SERVICE_DESCRIPTION="Dosyaları, sonra yazdırılması için belleğe y�
 TCPSVCS_SERVICE="Basit TCP/IP Hizmetleri"
 TCPSVCS_SERVICE_DECRIPTION="Şu TCP/IP hizmetlerini destekler: Güçlendirme, Günışığı, Kesme, Yankı ve QOTD."
 
-TELNETD_SERVICE="LiberNT Telnet Hizmeti"
-TELNETD_SERVICE_DESCRIPTION="LiberNT Telnet Hizmeti"
 
 THEMES_SERVICE="Temalar"
 THEMES_SERVICE_DESCRIPTION="Tema desteği"
