@@ -191,6 +191,82 @@ WriteAround(BOOL WriteAgain)
     return Done;
 }
 
+typedef struct
+{
+    PCSTR Name;
+    PCSTR Steps;
+    DWORD Expected;
+} SEQUENCE;
+
+/* w: write, c: clear by path, C: clear by the writing handle, f: flush, t: set the write time by path,
+ * T: set the write time by the writing handle */
+static const SEQUENCE Sequences[] =
+{
+    { "cleared by path", "wc", FILE_ATTRIBUTE_ARCHIVE },
+    { "cleared by path, flushed", "wcf", FILE_ATTRIBUTE_ARCHIVE },
+    { "cleared by path between writes", "wcw", FILE_ATTRIBUTE_ARCHIVE },
+    { "cleared by path between writes, flushed", "wcwf", FILE_ATTRIBUTE_ARCHIVE },
+    { "cleared by handle", "wC", FILE_ATTRIBUTE_NORMAL },
+    { "cleared by handle between writes", "wCw", FILE_ATTRIBUTE_ARCHIVE },
+    { "cleared by path, then by handle", "wcC", FILE_ATTRIBUTE_NORMAL },
+    { "cleared by handle, then by path", "wCc", FILE_ATTRIBUTE_NORMAL },
+    { "cleared by path after a flush", "wfc", FILE_ATTRIBUTE_NORMAL },
+    { "cleared by path before and after a flush", "wcfc", FILE_ATTRIBUTE_NORMAL },
+    { "written again after a flush", "wfcw", FILE_ATTRIBUTE_ARCHIVE },
+    { "time set by path", "wt", FILE_ATTRIBUTE_ARCHIVE },
+    { "time set by path between writes", "wtw", FILE_ATTRIBUTE_ARCHIVE },
+    { "time set by handle, then cleared by path", "wTc", FILE_ATTRIBUTE_NORMAL },
+    { "cleared without a write", "c", FILE_ATTRIBUTE_NORMAL },
+};
+
+static VOID
+CheckSequence(const SEQUENCE *Sequence, PCWSTR Path, DWORD Flags, PCSTR Kind)
+{
+    static const FILETIME OldTime = { 0, 0x1d00000 };
+    static DECLSPEC_ALIGN(4096) CHAR Data[4096];
+    WIN32_FILE_ATTRIBUTE_DATA Information = { 0 };
+    BOOL Done, KeepsTime = FALSE;
+    DWORD Attributes, Written;
+    HANDLE Handle, Times;
+    PCSTR Step;
+
+    ok(Write(Item, CREATE_NEW, "data"), "got %lu\n", GetLastError());
+    ok(Write(Stream, CREATE_NEW, "data"), "got %lu\n", GetLastError());
+    ok(SetFileAttributesW(Item, FILE_ATTRIBUTE_NORMAL), "got %lu\n", GetLastError());
+    Times = Open(Item, FILE_WRITE_ATTRIBUTES, OPEN_EXISTING);
+    ok(SetFileTime(Times, NULL, NULL, &OldTime), "got %lu\n", GetLastError());
+
+    Handle = CreateFileW(Path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                         OPEN_EXISTING, Flags, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "got %lu\n", GetLastError());
+    for (Step = Sequence->Steps; *Step; ++Step)
+    {
+        Done = FALSE;
+        switch (*Step)
+        {
+            case 'w': Done = WriteFile(Handle, Data, sizeof(Data), &Written, NULL); KeepsTime = FALSE; break;
+            case 'c': Done = SetFileAttributesW(Item, FILE_ATTRIBUTE_NORMAL); break;
+            case 'C': Done = ClearAttributes(Handle); break;
+            case 'f': Done = FlushFileBuffers(Handle); break;
+            case 't': Done = SetFileTime(Times, NULL, NULL, &OldTime); KeepsTime = TRUE; break;
+            case 'T': Done = SetFileTime(Handle, NULL, NULL, &OldTime); KeepsTime = TRUE; break;
+        }
+        ok(Done, "%s, %s: step %c failed with %lu\n", Kind, Sequence->Name, *Step, GetLastError());
+    }
+    CloseHandle(Handle);
+    CloseHandle(Times);
+
+    Attributes = GetFileAttributesW(Item);
+    ok(Attributes == Sequence->Expected, "%s, %s: the attributes are 0x%lx\n", Kind, Sequence->Name, Attributes);
+    ok(GetFileAttributesExW(Item, GetFileExInfoStandard, &Information), "got %lu\n", GetLastError());
+    if (Sequence->Steps[0] == 'w')
+    {
+        Done = !CompareFileTime(&Information.ftLastWriteTime, &OldTime);
+        ok(Done == KeepsTime, "%s, %s: the write time is %s\n", Kind, Sequence->Name, Done ? "kept" : "new");
+    }
+    ok(DeleteFileW(Item), "got %lu\n", GetLastError());
+}
+
 static BOOL
 ClearAfterGrowth(VOID)
 {
@@ -379,5 +455,14 @@ START_TEST(ArchiveAttribute)
         CheckChange(&FileChanges[Index], FALSE);
     for (Index = 0; Index < ARRAYSIZE(FolderChanges); ++Index)
         CheckChange(&FolderChanges[Index], TRUE);
+    for (Index = 0; Index < ARRAYSIZE(Sequences); ++Index)
+    {
+        CheckSequence(&Sequences[Index], Item, 0, "file");
+        CheckSequence(&Sequences[Index], Stream, 0, "stream");
+        CheckSequence(&Sequences[Index], Item, FILE_FLAG_WRITE_THROUGH, "file, write through");
+        CheckSequence(&Sequences[Index], Stream, FILE_FLAG_WRITE_THROUGH, "stream, write through");
+        CheckSequence(&Sequences[Index], Item, FILE_FLAG_NO_BUFFERING, "file, no buffering");
+        CheckSequence(&Sequences[Index], Stream, FILE_FLAG_NO_BUFFERING, "stream, no buffering");
+    }
     ok(RemoveDirectoryW(Base), "got %lu\n", GetLastError());
 }

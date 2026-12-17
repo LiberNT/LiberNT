@@ -1108,6 +1108,14 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         if (FirstCleanup && FileCB->StreamCB && FileCB->FileRec && !FileCB->DeletePending &&
             !(FileCB->CreateOptions & FILE_DELETE_ON_CLOSE))
         {
+            if (ReadAcquire(&FileCB->ArchivePending))
+            {
+                KeEnterCriticalRegion();
+                ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+                NtfsApplyPendingArchive(VolCB, FileCB);
+                ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+                KeLeaveCriticalRegion();
+            }
             NtfsRefreshNames(VolCB, FileCB);
         }
 

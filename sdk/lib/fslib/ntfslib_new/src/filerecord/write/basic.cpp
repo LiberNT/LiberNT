@@ -170,6 +170,11 @@ FileRecord::PrepareAutomaticTimestamps(
     if (!NT_SUCCESS(Status))
         return Status;
     UNREFERENCED_PARAMETER(Attribute);
+    if (EffectiveFields == NTFS_BASIC_INFO_FILE_ATTRIBUTES &&
+        (Standard->FilePermissions & (FILE_PERM_NORMAL | FILE_PERM_ARCHIVE)) == FILE_PERM_ARCHIVE)
+    {
+        return STATUS_SUCCESS;
+    }
 
     Status = NtfsQuerySystemTime(&CurrentTime);
     if (!NT_SUCCESS(Status))

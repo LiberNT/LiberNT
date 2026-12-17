@@ -364,6 +364,34 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
     return Status;
 }
 
+NTSTATUS
+NtfsApplyPendingArchive(_In_ PVolumeContextBlock VolCB,
+                        _Inout_ PFileContextBlock FileCB)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    ASSERT(FileCB->StreamCB != NULL);
+    ASSERT(FileCB->FileRec != NULL);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
+    if (!InterlockedExchange(&FileCB->ArchivePending, FALSE))
+        return STATUS_SUCCESS;
+
+    NtfsAcquireMetadata(VolCB);
+    if (!VolCB->Dismounted && !FileCB->StreamCB->Deleted)
+    {
+        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+        if (NT_SUCCESS(Status))
+            Status = NtfsFileRecordUpdateAutomaticTimestamps(FileCB->FileRec, NTFS_BASIC_INFO_FILE_ATTRIBUTES);
+        if (NT_SUCCESS(Status))
+            InterlockedIncrement(&VolCB->DirGeneration);
+    }
+    NtfsReleaseMetadata(VolCB);
+    if (!NT_SUCCESS(Status))
+        InterlockedExchange(&FileCB->ArchivePending, TRUE);
+    return Status;
+}
+
 static
 BOOLEAN
 NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
@@ -443,6 +471,7 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
                 Header->ValidDataLength.QuadPart = EndOffset;
             InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED);
             FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_LAST_WRITE;
+            InterlockedExchange(&FileCB->ArchivePending, TRUE);
             if (FileObj->Flags & FO_SYNCHRONOUS_IO)
                 FileObj->CurrentByteOffset.QuadPart = Offset.QuadPart + Length;
             Irp->IoStatus.Information = Length;
@@ -1218,6 +1247,8 @@ WriteDone:
         InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
         if (!PagingIo)
             FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+        if (!PagingIo && Length != 0 && FileCB->StreamCB)
+            InterlockedExchange(&FileCB->ArchivePending, TRUE);
 
         /* FIXME: other uncached writes smaller than a block stay in the library block cache until a flush or its lazy writer */
         if (WriteThrough && !ThroughRuns && Length != 0)
