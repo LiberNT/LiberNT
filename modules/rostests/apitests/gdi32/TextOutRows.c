@@ -57,14 +57,16 @@ TestText(LONG Height, BYTE Quality, LONG Escapement, LONG Scale)
     HGDIOBJ OldFont;
     ULONG Index;
     HFONT Font;
+    BOOL Ready;
 
     Font = CreateFontW(Height, 0, Escapement, Escapement, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, Quality, DEFAULT_PITCH, L"ReactOSTestTahoma");
-    OldFont = SelectObject(Dc, Font);
-    GetTextMetricsW(Dc, &Metrics);
-    Ascent = Metrics.tmAscent * Scale;
-    Descent = Metrics.tmDescent * Scale;
-    for (Index = 0; Index < ARRAYSIZE(Letters); ++Index)
+    OldFont = Font ? SelectObject(Dc, Font) : NULL;
+    Ready = OldFont && GetTextMetricsW(Dc, &Metrics);
+    ok(Ready, "height %ld, quality %u, angle %ld: the font cannot be used\n", Height, Quality, Escapement);
+    Ascent = Ready ? Metrics.tmAscent * Scale : 0;
+    Descent = Ready ? Metrics.tmDescent * Scale : 0;
+    for (Index = 0; Ready && Index < ARRAYSIZE(Letters); ++Index)
     {
         ZeroMemory(Pixels, PICTURE * PICTURE * sizeof(*Pixels));
         SetGraphicsMode(Dc, GM_ADVANCED);
@@ -85,8 +87,10 @@ TestText(LONG Height, BYTE Quality, LONG Escapement, LONG Scale)
                "height %ld, quality %u, angle %ld, scale %ld, U+%04x: first row %ld, ascent %ld\n", Height, Quality, Escapement,
                Scale, Letters[Index].Letter, First, Ascent);
     }
-    SelectObject(Dc, OldFont);
-    DeleteObject(Font);
+    if (OldFont)
+        SelectObject(Dc, OldFont);
+    if (Font)
+        DeleteObject(Font);
 }
 
 /* The rectangle of ExtTextOutW cuts further, and a rectangle beyond the descent brings nothing back */
@@ -99,13 +103,14 @@ TestRectangle(VOID)
     };
     HFONT Font = CreateFontW(-60, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                              CLIP_DEFAULT_PRECIS, NONANTIALIASED_QUALITY, DEFAULT_PITCH, L"ReactOSTestTahoma");
-    HGDIOBJ OldFont = SelectObject(Dc, Font);
+    HGDIOBJ OldFont = Font ? SelectObject(Dc, Font) : NULL;
     LONG First, Last;
     ULONG Index;
     BOOL Found;
     RECT Rect;
 
-    for (Index = 0; Index < ARRAYSIZE(Cases); ++Index)
+    ok(OldFont != NULL, "the font cannot be used\n");
+    for (Index = 0; OldFont && Index < ARRAYSIZE(Cases); ++Index)
     {
         ZeroMemory(Pixels, PICTURE * PICTURE * sizeof(*Pixels));
         SetRect(&Rect, 0, CENTER + Cases[Index].Top, PICTURE, CENTER + Cases[Index].Bottom);
@@ -116,8 +121,10 @@ TestRectangle(VOID)
             ok(First == Cases[Index].First && Last == Cases[Index].Last, "rectangle %lu: rows %ld to %ld, expected %ld to %ld\n",
                Index, First, Last, Cases[Index].First, Cases[Index].Last);
     }
-    SelectObject(Dc, OldFont);
-    DeleteObject(Font);
+    if (OldFont)
+        SelectObject(Dc, OldFont);
+    if (Font)
+        DeleteObject(Font);
 }
 
 START_TEST(TextOutRows)
@@ -128,10 +135,10 @@ START_TEST(TextOutRows)
     HRSRC Resource = FindResourceW(NULL, L"ReactOSTestTahoma.ttf", MAKEINTRESOURCEW(10));
     DWORD Count = 0;
     HANDLE Memory;
-    HGDIOBJ OldBitmap;
+    HGDIOBJ OldBitmap = NULL;
     ULONG Index, Quality;
     LONG Escapement;
-    HBITMAP Bitmap;
+    HBITMAP Bitmap = NULL;
 
     ok(Resource != NULL, "the font is missing\n");
     if (!Resource)
@@ -141,11 +148,13 @@ START_TEST(TextOutRows)
     if (!Memory)
         return;
     Dc = CreateCompatibleDC(NULL);
-    Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (PVOID *)&Pixels, NULL, 0);
-    ok(Bitmap != NULL, "CreateDIBSection failed\n");
+    if (Dc)
+        Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (PVOID *)&Pixels, NULL, 0);
     if (Bitmap)
-    {
         OldBitmap = SelectObject(Dc, Bitmap);
+    ok(OldBitmap != NULL, "there is no picture to draw into, device context %p, bitmap %p\n", Dc, Bitmap);
+    if (OldBitmap)
+    {
         SetTextColor(Dc, RGB(255, 255, 255));
         SetBkMode(Dc, TRANSPARENT);
         SetTextAlign(Dc, TA_BASELINE);
@@ -163,8 +172,10 @@ START_TEST(TextOutRows)
         }
         TestRectangle();
         SelectObject(Dc, OldBitmap);
-        DeleteObject(Bitmap);
     }
-    DeleteDC(Dc);
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Dc)
+        DeleteDC(Dc);
     RemoveFontMemResourceEx(Memory);
 }
