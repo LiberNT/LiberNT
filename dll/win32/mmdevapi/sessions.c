@@ -1065,11 +1065,13 @@ static ULONG WINAPI list_Release(IAudioSessionEnumerator *iface)
 {
     struct session_list *list = list_from_interface(iface);
     ULONG references = InterlockedDecrement(&list->references);
+    int i;
 
     if (references)
         return references;
-    while (list->count)
-        IAudioSessionControl_Release(list->controls[--list->count]);
+    /* The macro uses its argument twice */
+    for (i = 0; i < list->count; i++)
+        IAudioSessionControl_Release(list->controls[i]);
     free(list);
     return 0;
 }

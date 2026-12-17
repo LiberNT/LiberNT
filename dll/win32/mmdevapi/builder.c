@@ -110,7 +110,7 @@ static ULONG64 hash_text(ULONG64 hash, const char *text)
 }
 
 /* The name of a connector does not change, so its endpoint keeps the same GUID on every start and after a new installation */
-static void guid_from_device(EDataFlow flow, const char *id, GUID *guid)
+void endpoint_guid_from_device(EDataFlow flow, const char *id, GUID *guid)
 {
     ULONG64 parts[2];
 
@@ -127,7 +127,7 @@ static BOOL device_guid(EDataFlow flow, DWORD index, GUID *guid)
 
     if (!ks_endpoint_id(flow, index, id, sizeof(id)))
         return FALSE;
-    guid_from_device(flow, id, guid);
+    endpoint_guid_from_device(flow, id, guid);
     return TRUE;
 }
 
@@ -231,6 +231,19 @@ static void write_number(HKEY key, const PROPERTYKEY *property, ULONG number)
     property_write(key, property, &value);
 }
 
+static void write_device_path(HKEY key, const WCHAR *path)
+{
+    SIZE_T length = lstrlenW(path) + 5;
+    WCHAR *text = malloc(length * sizeof(WCHAR));
+
+    if (!text)
+        return;
+    lstrcpyW(text, L"{2}.");
+    lstrcpyW(text + 4, path);
+    write_string(key, &key_device_path, text);
+    free(text);
+}
+
 static BOOL has_property(HKEY key, const PROPERTYKEY *property)
 {
     PROPVARIANT value;
@@ -256,8 +269,9 @@ static void store_endpoint(const struct endpoint *endpoint, DWORD index)
     DWORD state, stored = 0, size = sizeof(stored);
     struct connector connector;
     WAVEFORMATEXTENSIBLE format;
-    WCHAR name[256], category[39];
+    WCHAR name[256], category[39], *path;
     PROPVARIANT value;
+    ULONG pin;
     HKEY key;
 
     if (!(key = create_key(endpoint, NULL)))
@@ -279,6 +293,11 @@ static void store_endpoint(const struct endpoint *endpoint, DWORD index)
         write_string(key, &key_description, connector.name);
     if (ks_endpoint_name(endpoint->flow, index, name, ARRAYSIZE(name)))
         write_string(key, &key_adapter_name, name);
+    if ((path = ks_connector_filter(endpoint->flow, index, &pin)))
+    {
+        write_device_path(key, path);
+        free(path);
+    }
     write_number(key, &PKEY_AudioEndpoint_FormFactor, connector.form_factor);
     StringFromGUID2(&connector.category, category, ARRAYSIZE(category));
     write_string(key, &PKEY_AudioEndpoint_JackSubType, category);

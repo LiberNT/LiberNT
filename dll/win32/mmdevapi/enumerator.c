@@ -30,17 +30,10 @@
 /* FIXME: builder.c has the same key; Windows keeps the preferred endpoint per machine */
 #define PREFERRED_KEY L"Software\\Wine\\Drivers\\wdmaud.drv"
 
-struct enumerator
-{
-    IMMDeviceEnumerator IMMDeviceEnumerator_iface;
-    LONG references;
-};
-
 /* A registration stays on the list, and so keeps its neighbour, until nobody walks over it and it is removed */
 struct registration
 {
     struct registration *next;
-    struct enumerator *owner;
     IMMNotificationClient *client;
     LONG references;
     BOOL removed;
@@ -337,10 +330,8 @@ static BOOL CALLBACK refresh_first(INIT_ONCE *once, void *parameter, void **cont
     return TRUE;
 }
 
-static struct enumerator *enumerator_from_interface(IMMDeviceEnumerator *iface)
-{
-    return CONTAINING_RECORD(iface, struct enumerator, IMMDeviceEnumerator_iface);
-}
+/* Windows has one enumerator in a process: a new one is the same object, and the library holds the first reference */
+static LONG enumerator_references = 1;
 
 static HRESULT WINAPI enumerator_QueryInterface(IMMDeviceEnumerator *iface, REFIID iid, void **object)
 {
@@ -356,33 +347,12 @@ static HRESULT WINAPI enumerator_QueryInterface(IMMDeviceEnumerator *iface, REFI
 
 static ULONG WINAPI enumerator_AddRef(IMMDeviceEnumerator *iface)
 {
-    return InterlockedIncrement(&enumerator_from_interface(iface)->references);
+    return InterlockedIncrement(&enumerator_references);
 }
 
 static ULONG WINAPI enumerator_Release(IMMDeviceEnumerator *iface)
 {
-    struct enumerator *enumerator = enumerator_from_interface(iface);
-    ULONG references = InterlockedDecrement(&enumerator->references);
-    struct registration *registration;
-
-    if (references)
-        return references;
-    /* A client that was not unregistered gets no calls from an enumerator that is gone */
-    AcquireSRWLockExclusive(&clients_lock);
-    registration = clients;
-    while (registration)
-    {
-        if (registration->owner != enumerator || registration->removed)
-        {
-            registration = registration->next;
-            continue;
-        }
-        remove_registration(registration);
-        registration = clients;
-    }
-    ReleaseSRWLockExclusive(&clients_lock);
-    free(enumerator);
-    return 0;
+    return InterlockedDecrement(&enumerator_references);
 }
 
 static HRESULT WINAPI enumerator_EnumAudioEndpoints(IMMDeviceEnumerator *iface, EDataFlow flow, DWORD states,
@@ -435,7 +405,6 @@ static HRESULT WINAPI enumerator_Register(IMMDeviceEnumerator *iface, IMMNotific
         free(registration);
         return E_OUTOFMEMORY;
     }
-    registration->owner = enumerator_from_interface(iface);
     registration->client = client;
     registration->references = 1;
     AcquireSRWLockExclusive(&clients_lock);
@@ -447,7 +416,6 @@ static HRESULT WINAPI enumerator_Register(IMMDeviceEnumerator *iface, IMMNotific
 
 static HRESULT WINAPI enumerator_Unregister(IMMDeviceEnumerator *iface, IMMNotificationClient *client)
 {
-    struct enumerator *enumerator = enumerator_from_interface(iface);
     struct registration *registration;
 
     if (!client)
@@ -455,7 +423,7 @@ static HRESULT WINAPI enumerator_Unregister(IMMDeviceEnumerator *iface, IMMNotif
     AcquireSRWLockExclusive(&clients_lock);
     for (registration = clients; registration; registration = registration->next)
     {
-        if (registration->client == client && registration->owner == enumerator && !registration->removed)
+        if (registration->client == client && !registration->removed)
             break;
     }
     if (registration)
@@ -476,18 +444,10 @@ static const IMMDeviceEnumeratorVtbl enumerator_vtbl =
     enumerator_Unregister
 };
 
+static IMMDeviceEnumerator the_enumerator = { &enumerator_vtbl };
+
 HRESULT enumerator_create(REFIID iid, void **object)
 {
-    struct enumerator *enumerator;
-    HRESULT hr;
-
-    *object = NULL;
-    if (!(enumerator = calloc(1, sizeof(*enumerator))))
-        return E_OUTOFMEMORY;
-    enumerator->IMMDeviceEnumerator_iface.lpVtbl = &enumerator_vtbl;
-    enumerator->references = 1;
     InitOnceExecuteOnce(&refresh_once, refresh_first, NULL, NULL);
-    hr = IMMDeviceEnumerator_QueryInterface(&enumerator->IMMDeviceEnumerator_iface, iid, object);
-    IMMDeviceEnumerator_Release(&enumerator->IMMDeviceEnumerator_iface);
-    return hr;
+    return IMMDeviceEnumerator_QueryInterface(&the_enumerator, iid, object);
 }

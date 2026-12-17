@@ -7,6 +7,9 @@
 
 #pragma once
 
+struct reactos_software_volume;
+
+/* A device without a volume or mute control gets one in software */
 struct reactos_endpoint_volume_state
 {
     WCHAR *path;
@@ -17,8 +20,32 @@ struct reactos_endpoint_volume_state
     float max_db;
     float increment_db;
     float *levels;
+    BOOL volume_supported;
     BOOL mute_supported;
+    struct reactos_software_volume *software;
 };
+
+#define REACTOS_VOLUME_CHANGE_CHANNELS 32
+
+struct reactos_volume_change
+{
+    GUID context;
+    BOOL mute;
+    UINT channels;
+    float master;
+    float levels[REACTOS_VOLUME_CHANGE_CHANNELS];
+};
+
+/* Tells the volume changes of an endpoint to the listeners in every process */
+struct reactos_volume_notify;
+typedef HRESULT (*reactos_volume_change_reader)(void *context, struct reactos_volume_change *change);
+
+HRESULT reactos_volume_notify_open(const GUID *endpoint, struct reactos_volume_notify **notify);
+void reactos_volume_notify_close(struct reactos_volume_notify *notify);
+HRESULT reactos_volume_notify_register(struct reactos_volume_notify *notify, IAudioEndpointVolumeCallback *callback);
+HRESULT reactos_volume_notify_unregister(struct reactos_volume_notify *notify, IAudioEndpointVolumeCallback *callback);
+HRESULT reactos_volume_notify_announce(struct reactos_volume_notify *notify, reactos_volume_change_reader read, void *context,
+                                       const GUID *event_context);
 
 HRESULT reactos_endpoint_volume_initialize(const GUID *guid, struct reactos_endpoint_volume_state *state);
 void reactos_endpoint_volume_release(struct reactos_endpoint_volume_state *state);

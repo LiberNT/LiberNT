@@ -15,6 +15,7 @@
 #include <propsys.h>
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
+#include <endpointvolume.h>
 
 #include "endpoint.h"
 #include "backend.h"
@@ -98,6 +99,46 @@ HRESULT WINAPI DllGetClassObject(REFCLSID class_id, REFIID iid, void **object)
     return IClassFactory_QueryInterface(&enumerator_factory, iid, object);
 }
 
+HRESULT WINAPI DllCanUnloadNow(void)
+{
+    /* Streams and notifications have threads in this library */
+    return S_FALSE;
+}
+
+#define CLASS_KEY L"Software\\Classes\\CLSID\\{BCDE0395-E52F-467C-8E3D-C4579291692E}"
+
+static LSTATUS write_class_value(const WCHAR *key, const WCHAR *name, const WCHAR *text)
+{
+    return RegSetKeyValueW(HKEY_LOCAL_MACHINE, key, name, REG_SZ, text, (lstrlenW(text) + 1) * sizeof(WCHAR));
+}
+
+HRESULT WINAPI DllRegisterServer(void)
+{
+    WCHAR path[MAX_PATH];
+    HMODULE module;
+    LSTATUS error;
+    DWORD length;
+
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            (const WCHAR *)DllRegisterServer, &module))
+        return HRESULT_FROM_WIN32(GetLastError());
+    length = GetModuleFileNameW(module, path, ARRAYSIZE(path));
+    if (!length || length >= ARRAYSIZE(path))
+        return E_FAIL;
+    if ((error = write_class_value(CLASS_KEY, NULL, L"MMDeviceEnumerator class")) ||
+        (error = write_class_value(CLASS_KEY L"\\InprocServer32", NULL, path)) ||
+        (error = write_class_value(CLASS_KEY L"\\InprocServer32", L"ThreadingModel", L"Both")))
+        return HRESULT_FROM_WIN32(error);
+    return S_OK;
+}
+
+HRESULT WINAPI DllUnregisterServer(void)
+{
+    LSTATUS error = RegDeleteTreeW(HKEY_LOCAL_MACHINE, CLASS_KEY);
+
+    return error == ERROR_FILE_NOT_FOUND ? S_OK : HRESULT_FROM_WIN32(error);
+}
+
 static struct activation *activation_from_interface(IActivateAudioInterfaceAsyncOperation *iface)
 {
     return CONTAINING_RECORD(iface, struct activation, IActivateAudioInterfaceAsyncOperation_iface);
@@ -172,29 +213,45 @@ static DWORD WINAPI finish_activation(void *context)
     return 0;
 }
 
+/* The interface path of an endpoint is this, the id of the endpoint, "#" and its class */
+static const WCHAR interface_prefix[] = L"\\\\?\\SWD#MMDEVAPI#";
+
+static HRESULT find_device(IMMDeviceEnumerator *enumerator, const WCHAR *path, IMMDevice **device)
+{
+    static const SIZE_T prefix = ARRAYSIZE(interface_prefix) - 1;
+    WCHAR id[ENDPOINT_ID_LENGTH];
+    GUID class_id;
+
+    if (SUCCEEDED(CLSIDFromString(path, &class_id)))
+    {
+        if (IsEqualGUID(&class_id, &render_class))
+            return IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eMultimedia, device);
+        if (IsEqualGUID(&class_id, &capture_class))
+            return IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eCapture, eMultimedia, device);
+        return E_NOTFOUND;
+    }
+    /* TODO: VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK */
+    if (_wcsnicmp(path, interface_prefix, prefix) || lstrlenW(path) < (int)(prefix + ARRAYSIZE(id)) || path[prefix + ARRAYSIZE(id) - 1] != '#')
+        return E_NOTFOUND;
+    lstrcpynW(id, path + prefix, ARRAYSIZE(id));
+    return IMMDeviceEnumerator_GetDevice(enumerator, id, device);
+}
+
 static HRESULT activate_path(const WCHAR *path, REFIID iid, PROPVARIANT *params, void **object)
 {
     IMMDeviceEnumerator *enumerator;
-    IMMDevice *device = NULL;
-    GUID class_id;
+    IMMDevice *device;
     HRESULT hr;
 
     if (FAILED(hr = enumerator_create(&IID_IMMDeviceEnumerator, (void **)&enumerator)))
         return hr;
-    /* TODO: VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, and paths of device interfaces */
-    if (FAILED(CLSIDFromString(path, &class_id)))
-        hr = IMMDeviceEnumerator_GetDevice(enumerator, path, &device);
-    else if (IsEqualGUID(&class_id, &render_class))
-        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eRender, eMultimedia, &device);
-    else if (IsEqualGUID(&class_id, &capture_class))
-        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(enumerator, eCapture, eMultimedia, &device);
-    else
-        hr = E_NOTFOUND;
-    if (SUCCEEDED(hr))
+    if (SUCCEEDED(hr = find_device(enumerator, path, &device)))
     {
         hr = IMMDevice_Activate(device, iid, CLSCTX_INPROC_SERVER, params, object);
         IMMDevice_Release(device);
     }
+    else if (hr == E_NOTFOUND || hr == E_INVALIDARG)
+        hr = HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     IMMDeviceEnumerator_Release(enumerator);
     return hr;
 }
@@ -210,15 +267,19 @@ HRESULT WINAPI ActivateAudioInterfaceAsync(LPCWSTR path, REFIID iid, PROPVARIANT
     if (!path || !handler || !operation)
         return E_POINTER;
     *operation = NULL;
-    if (FAILED(IActivateAudioInterfaceCompletionHandler_QueryInterface(handler, &IID_IAgileObject, (void **)&agile)))
-        return E_ILLEGAL_METHOD_CALL;
-    IAgileObject_Release(agile);
     if (!(activation = calloc(1, sizeof(*activation))))
         return E_OUTOFMEMORY;
+    IActivateAudioInterfaceCompletionHandler_AddRef(handler);
+    if (FAILED(IActivateAudioInterfaceCompletionHandler_QueryInterface(handler, &IID_IAgileObject, (void **)&agile)))
+    {
+        IActivateAudioInterfaceCompletionHandler_Release(handler);
+        free(activation);
+        return E_ILLEGAL_METHOD_CALL;
+    }
+    IAgileObject_Release(agile);
     activation->IActivateAudioInterfaceAsyncOperation_iface.lpVtbl = &activation_vtbl;
     activation->references = 2; /* the caller's and the thread's */
     activation->handler = handler;
-    IActivateAudioInterfaceCompletionHandler_AddRef(handler);
     activation->result = activate_path(path, iid, params, (void **)&activation->object);
     if (!(thread = CreateThread(NULL, 0, finish_activation, activation, 0, NULL)))
     {

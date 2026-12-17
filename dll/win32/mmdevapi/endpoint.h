@@ -42,6 +42,7 @@ HRESULT endpoints_list(struct endpoint_state **list, UINT *count);
 DWORD endpoint_get_state(const struct endpoint *endpoint);
 BOOL endpoint_exists(const struct endpoint *endpoint);
 BOOL endpoint_get_default(EDataFlow flow, ERole role, struct endpoint *endpoint);
+void endpoint_guid_from_device(EDataFlow flow, const char *id, GUID *guid);
 BOOL endpoint_find_device(const GUID *guid, EDataFlow *flow, DWORD *index);
 
 /* propertystore.c */
@@ -49,6 +50,7 @@ extern const PROPERTYKEY key_description;
 extern const PROPERTYKEY key_friendly_name;
 extern const PROPERTYKEY key_interface_name;
 extern const PROPERTYKEY key_adapter_name;
+extern const PROPERTYKEY key_device_path;
 HRESULT endpoint_open_store(const struct endpoint *endpoint, DWORD access, IPropertyStore **store);
 HRESULT property_read(HKEY key, const PROPERTYKEY *property, PROPVARIANT *value);
 HRESULT property_write(HKEY key, const PROPERTYKEY *property, const PROPVARIANT *value);

@@ -7,7 +7,6 @@
 
 #define COBJMACROS
 #include <stdarg.h>
-#include <assert.h>
 #include <stdlib.h>
 #include <windef.h>
 #include <winbase.h>
@@ -29,20 +28,13 @@
 #include "backend.h"
 #include "volumecurve.h"
 
-struct volume_client
-{
-    struct volume_client *next;
-    IAudioEndpointVolumeCallback *callback;
-};
-
 struct endpoint_volume
 {
     IAudioEndpointVolumeEx IAudioEndpointVolumeEx_iface;
     LONG references;
-    struct endpoint_volume *next;
-    GUID endpoint;
+    SRWLOCK lock; /* the state, and a level between its read and its write */
     struct reactos_endpoint_volume_state state;
-    struct volume_client *clients;
+    struct reactos_volume_notify *notify;
 };
 
 struct endpoint_meter
@@ -51,10 +43,6 @@ struct endpoint_meter
     LONG references;
     IMMDevice *device;
 };
-
-/* Protects the list of objects, their clients, and a level between its read and its write */
-static SRWLOCK volume_lock = SRWLOCK_INIT;
-static struct endpoint_volume *volumes;
 
 static struct endpoint_volume *volume_from_interface(IAudioEndpointVolumeEx *iface)
 {
@@ -74,68 +62,32 @@ static float highest_level(const float *levels, UINT count)
     return highest;
 }
 
-/* Tells the clients of every object of this endpoint. The caller holds the lock exclusively; it is released. */
-static void notify_and_unlock(struct endpoint_volume *changed, const GUID *context)
+static HRESULT read_change(void *context, struct reactos_volume_change *change)
 {
-    const struct reactos_endpoint_volume_state *state = &changed->state;
-    IAudioEndpointVolumeCallback **callbacks = NULL;
-    AUDIO_VOLUME_NOTIFICATION_DATA *data = NULL;
-    struct endpoint_volume *volume;
-    struct volume_client *client;
-    UINT count = 0, i;
-    BOOL mute = FALSE;
-    float *levels;
+    struct endpoint_volume *volume = context;
+    const struct reactos_endpoint_volume_state *state = &volume->state;
+    float levels[REACTOS_VOLUME_CHANGE_CHANNELS];
+    HRESULT hr;
+    UINT i;
 
-    /* TODO: tell the clients in other processes */
-    for (volume = volumes; volume; volume = volume->next)
-    {
-        for (client = IsEqualGUID(&volume->endpoint, &changed->endpoint) ? volume->clients : NULL; client; client = client->next)
-            count++;
-    }
-    if (!count)
-    {
-        ReleaseSRWLockExclusive(&volume_lock);
-        return;
-    }
-    data = malloc(FIELD_OFFSET(AUDIO_VOLUME_NOTIFICATION_DATA, afChannelVolumes) + state->channel_count * sizeof(float));
-    callbacks = malloc(count * sizeof(*callbacks));
-    levels = malloc(state->channel_count * sizeof(*levels));
-    if (!data || !callbacks || !levels || FAILED(reactos_endpoint_volume_get(state, levels, state->channel_count)))
-    {
-        ReleaseSRWLockExclusive(&volume_lock);
-        free(data);
-        free(callbacks);
-        free(levels);
-        return;
-    }
-    reactos_endpoint_mute_get(state, &mute);
-    data->guidEventContext = context ? *context : GUID_NULL;
-    data->bMuted = mute;
-    data->fMasterVolume = volume_position_from_level(highest_level(levels, state->channel_count), state->min_db, state->max_db);
-    data->nChannels = state->channel_count;
+    if (state->channel_count > ARRAYSIZE(levels))
+        return E_NOTIMPL;
+    AcquireSRWLockShared(&volume->lock);
+    if (SUCCEEDED(hr = reactos_endpoint_volume_get(state, levels, state->channel_count)))
+        hr = reactos_endpoint_mute_get(state, &change->mute);
+    ReleaseSRWLockShared(&volume->lock);
+    if (FAILED(hr))
+        return hr;
+    change->channels = state->channel_count;
+    change->master = volume_position_from_level(highest_level(levels, state->channel_count), state->min_db, state->max_db);
     for (i = 0; i < state->channel_count; i++)
-        data->afChannelVolumes[i] = volume_position_from_level(levels[i], state->min_db, state->max_db);
-    i = 0;
-    for (volume = volumes; volume; volume = volume->next)
-    {
-        for (client = IsEqualGUID(&volume->endpoint, &changed->endpoint) ? volume->clients : NULL; client; client = client->next)
-        {
-            callbacks[i] = client->callback;
-            IAudioEndpointVolumeCallback_AddRef(callbacks[i]);
-            i++;
-        }
-    }
-    assert(i == count);
-    ReleaseSRWLockExclusive(&volume_lock);
+        change->levels[i] = volume_position_from_level(levels[i], state->min_db, state->max_db);
+    return S_OK;
+}
 
-    for (i = 0; i < count; i++)
-    {
-        IAudioEndpointVolumeCallback_OnNotify(callbacks[i], data);
-        IAudioEndpointVolumeCallback_Release(callbacks[i]);
-    }
-    free(data);
-    free(callbacks);
-    free(levels);
+static void announce(struct endpoint_volume *volume, const GUID *context)
+{
+    reactos_volume_notify_announce(volume->notify, read_change, volume, context);
 }
 
 static HRESULT WINAPI volume_QueryInterface(IAudioEndpointVolumeEx *iface, REFIID iid, void **object)
@@ -158,23 +110,12 @@ static ULONG WINAPI volume_AddRef(IAudioEndpointVolumeEx *iface)
 
 static ULONG WINAPI volume_Release(IAudioEndpointVolumeEx *iface)
 {
-    struct endpoint_volume *volume = volume_from_interface(iface), **link;
+    struct endpoint_volume *volume = volume_from_interface(iface);
     ULONG references = InterlockedDecrement(&volume->references);
-    struct volume_client *client;
 
     if (references)
         return references;
-    AcquireSRWLockExclusive(&volume_lock);
-    for (link = &volumes; *link != volume; link = &(*link)->next)
-        assert(*link);
-    *link = volume->next;
-    ReleaseSRWLockExclusive(&volume_lock);
-    while ((client = volume->clients))
-    {
-        volume->clients = client->next;
-        IAudioEndpointVolumeCallback_Release(client->callback);
-        free(client);
-    }
+    reactos_volume_notify_close(volume->notify);
     reactos_endpoint_volume_release(&volume->state);
     free(volume);
     return 0;
@@ -182,40 +123,12 @@ static ULONG WINAPI volume_Release(IAudioEndpointVolumeEx *iface)
 
 static HRESULT WINAPI volume_RegisterControlChangeNotify(IAudioEndpointVolumeEx *iface, IAudioEndpointVolumeCallback *callback)
 {
-    struct endpoint_volume *volume = volume_from_interface(iface);
-    struct volume_client *client;
-
-    if (!callback)
-        return E_POINTER;
-    if (!(client = malloc(sizeof(*client))))
-        return E_OUTOFMEMORY;
-    client->callback = callback;
-    IAudioEndpointVolumeCallback_AddRef(callback);
-    AcquireSRWLockExclusive(&volume_lock);
-    client->next = volume->clients;
-    volume->clients = client;
-    ReleaseSRWLockExclusive(&volume_lock);
-    return S_OK;
+    return callback ? reactos_volume_notify_register(volume_from_interface(iface)->notify, callback) : E_POINTER;
 }
 
 static HRESULT WINAPI volume_UnregisterControlChangeNotify(IAudioEndpointVolumeEx *iface, IAudioEndpointVolumeCallback *callback)
 {
-    struct endpoint_volume *volume = volume_from_interface(iface);
-    struct volume_client **link, *client;
-
-    if (!callback)
-        return E_POINTER;
-    AcquireSRWLockExclusive(&volume_lock);
-    for (link = &volume->clients; *link && (*link)->callback != callback; link = &(*link)->next)
-        ;
-    if ((client = *link))
-        *link = client->next;
-    ReleaseSRWLockExclusive(&volume_lock);
-    if (!client)
-        return S_FALSE;
-    IAudioEndpointVolumeCallback_Release(client->callback);
-    free(client);
-    return S_OK;
+    return callback ? reactos_volume_notify_unregister(volume_from_interface(iface)->notify, callback) : E_POINTER;
 }
 
 static HRESULT WINAPI volume_GetChannelCount(IAudioEndpointVolumeEx *iface, UINT *count)
@@ -237,9 +150,9 @@ static HRESULT read_level(struct endpoint_volume *volume, UINT channel, float *l
         return E_INVALIDARG;
     if (!(levels = malloc(count * sizeof(*levels))))
         return E_OUTOFMEMORY;
-    AcquireSRWLockShared(&volume_lock);
+    AcquireSRWLockShared(&volume->lock);
     hr = reactos_endpoint_volume_get(&volume->state, levels, count);
-    ReleaseSRWLockShared(&volume_lock);
+    ReleaseSRWLockShared(&volume->lock);
     if (SUCCEEDED(hr))
         *level = channel == MAXUINT ? highest_level(levels, count) : levels[channel];
     free(levels);
@@ -260,10 +173,10 @@ static HRESULT write_level(struct endpoint_volume *volume, UINT channel, float l
     if (!(levels = malloc(2 * count * sizeof(*levels))))
         return E_OUTOFMEMORY;
     before = levels + count;
-    AcquireSRWLockExclusive(&volume_lock);
+    AcquireSRWLockExclusive(&volume->lock);
     if (FAILED(hr = reactos_endpoint_volume_get(state, levels, count)))
     {
-        ReleaseSRWLockExclusive(&volume_lock);
+        ReleaseSRWLockExclusive(&volume->lock);
         free(levels);
         return hr;
     }
@@ -286,10 +199,9 @@ static HRESULT write_level(struct endpoint_volume *volume, UINT channel, float l
         changed |= levels[i] != before[i];
     hr = changed ? reactos_endpoint_volume_set(&volume->state, levels, count) : S_OK;
     free(levels);
+    ReleaseSRWLockExclusive(&volume->lock);
     if (SUCCEEDED(hr) && changed)
-        notify_and_unlock(volume, context);
-    else
-        ReleaseSRWLockExclusive(&volume_lock);
+        announce(volume, context);
     return hr;
 }
 
@@ -360,15 +272,14 @@ static HRESULT WINAPI volume_SetMute(IAudioEndpointVolumeEx *iface, BOOL mute, c
     BOOL before = FALSE;
     HRESULT hr;
 
-    AcquireSRWLockExclusive(&volume_lock);
+    AcquireSRWLockExclusive(&volume->lock);
     if (SUCCEEDED(hr = reactos_endpoint_mute_get(&volume->state, &before)) && !before != !mute)
         hr = reactos_endpoint_mute_set(&volume->state, mute);
     else if (SUCCEEDED(hr))
         hr = S_FALSE;
+    ReleaseSRWLockExclusive(&volume->lock);
     if (hr == S_OK)
-        notify_and_unlock(volume, context);
-    else
-        ReleaseSRWLockExclusive(&volume_lock);
+        announce(volume, context);
     return hr;
 }
 
@@ -379,9 +290,9 @@ static HRESULT WINAPI volume_GetMute(IAudioEndpointVolumeEx *iface, BOOL *mute)
 
     if (!mute)
         return E_POINTER;
-    AcquireSRWLockShared(&volume_lock);
+    AcquireSRWLockShared(&volume->lock);
     hr = reactos_endpoint_mute_get(&volume->state, mute);
-    ReleaseSRWLockShared(&volume_lock);
+    ReleaseSRWLockShared(&volume->lock);
     return hr;
 }
 
@@ -431,7 +342,9 @@ static HRESULT WINAPI volume_QueryHardwareSupport(IAudioEndpointVolumeEx *iface,
 
     if (!mask)
         return E_POINTER;
-    *mask = ENDPOINT_HARDWARE_SUPPORT_VOLUME;
+    *mask = 0;
+    if (volume->state.volume_supported)
+        *mask |= ENDPOINT_HARDWARE_SUPPORT_VOLUME;
     if (volume->state.mute_supported)
         *mask |= ENDPOINT_HARDWARE_SUPPORT_MUTE;
     return S_OK;
@@ -493,16 +406,18 @@ HRESULT AudioEndpointVolume_Create(MMDevice *device, IAudioEndpointVolumeEx **re
         return E_OUTOFMEMORY;
     volume->IAudioEndpointVolumeEx_iface.lpVtbl = &volume_vtbl;
     volume->references = 1;
-    volume->endpoint = device->devguid;
+    InitializeSRWLock(&volume->lock);
     if (FAILED(hr = reactos_endpoint_volume_initialize(&device->devguid, &volume->state)))
     {
         free(volume);
         return hr;
     }
-    AcquireSRWLockExclusive(&volume_lock);
-    volume->next = volumes;
-    volumes = volume;
-    ReleaseSRWLockExclusive(&volume_lock);
+    if (FAILED(hr = reactos_volume_notify_open(&device->devguid, &volume->notify)))
+    {
+        reactos_endpoint_volume_release(&volume->state);
+        free(volume);
+        return hr;
+    }
     *result = &volume->IAudioEndpointVolumeEx_iface;
     return S_OK;
 }
