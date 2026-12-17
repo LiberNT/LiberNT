@@ -726,6 +726,7 @@ ScsiPortDeviceControl(
                 break;
             }
 
+            RtlZeroMemory(dumpPointers, sizeof(*dumpPointers));
             dumpPointers->DeviceObject = DeviceObject;
             /* More data.. ? */
 
