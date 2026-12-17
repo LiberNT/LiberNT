@@ -99,7 +99,11 @@ public:
     STDMETHODIMP_(VOID) UnmapAllocatedPages(PVOID Address, PMDL Mdl) { }
     STDMETHODIMP_(VOID) FreePagesFromMdl(PMDL Mdl) { }
     STDMETHODIMP_(ULONG) GetPhysicalPagesCount(PMDL Mdl) { return 0; }
+#ifdef _MSC_VER
     STDMETHODIMP_(PHYSICAL_ADDRESS) GetPhysicalPageAddress(PMDL Mdl, ULONG Index) { PHYSICAL_ADDRESS Address = {}; return Address; }
+#else
+    STDMETHODIMP_(PHYSICAL_ADDRESS *) GetPhysicalPageAddress(PHYSICAL_ADDRESS *Result, PMDL Mdl, ULONG Index) { Result->QuadPart = 0; return Result; }
+#endif
 };
 
 static VOID CheckAgrees(CHdaWaveRTStream *Stream, const char *When, ULONG Path, ULONG Fail)
