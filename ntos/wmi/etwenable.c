@@ -254,8 +254,8 @@ EtwpPeriodicCaptureWorker(
             EtwpDeliverControl(&Capture->Providers[Index], EVENT_CONTROL_CODE_CAPTURE_STATE, &Session);
     }
 
-    InterlockedExchange(&Capture->WorkQueued, 0);
     KeSetEvent(&Capture->Idle, IO_NO_INCREMENT, FALSE);
+    InterlockedExchange(&Capture->WorkQueued, 0);
 }
 
 static
@@ -290,7 +290,7 @@ EtwpStopPeriodicCapture(
 
     KeCancelTimer(&Capture->Timer);
     KeFlushQueuedDpcs();
-    if (ReadAcquire(&Capture->WorkQueued) != 0)
+    while (ReadAcquire(&Capture->WorkQueued) != 0)
         KeWaitForSingleObject(&Capture->Idle, Executive, KernelMode, FALSE, NULL);
     ASSERT(ReadAcquire(&Capture->WorkQueued) == 0);
     ExFreePoolWithTag(Capture, ETWP_ENABLE_TAG);
