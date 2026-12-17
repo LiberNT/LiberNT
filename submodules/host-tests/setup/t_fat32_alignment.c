@@ -115,6 +115,24 @@ CheckVolume(ULONG MiB, ULONG Sector, ULONG Cluster)
     return 0;
 }
 
+static void
+CheckFat32Minimum(void)
+{
+    HANDLE Image = malloc(IMAGE_BYTES);
+    DISK_GEOMETRY Geometry = {512, 63, 255, FixedMedia};
+    PARTITION_INFORMATION_EX Part = {0};
+    FORMAT_CONTEXT Context = {0};
+    FAT32_BOOT_SECTOR Boot;
+
+    CHECK(Image);
+    Part.PartitionLength.QuadPart = 66591 * 512;
+    CHECK(NT_SUCCESS(Fat32Format(Image, &Part, &Geometry, NULL, 1, 512, &Context)));
+    memcpy(&Boot, Image, sizeof(Boot));
+    CHECK(Boot.FATSectors32 == 513);
+    CHECK(Boot.SectorsHuge - Boot.ReservedSectors - 2 * Boot.FATSectors32 >= 65525);
+    free(Image);
+}
+
 int main(void)
 {
     int Errors = CheckVolume(512, 512, 0);
@@ -123,5 +141,6 @@ int main(void)
     Errors += CheckVolume(100, 512, 0);
     Errors += CheckVolume(1024, 4096, 0);
     Errors += CheckVolume(8192, 512, 0);
+    CheckFat32Minimum();
     return Errors != 0;
 }
