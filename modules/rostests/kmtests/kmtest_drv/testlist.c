@@ -19,6 +19,8 @@ KMT_TESTFUNC Test_DxgkChildPanelRotation;
 KMT_TESTFUNC Test_DxgkDisplayDetectControl;
 KMT_TESTFUNC Test_DxgkPostDisplayHandoff;
 KMT_TESTFUNC Test_DxgkStopScreen;
+KMT_TESTFUNC Test_UsbAudioFunction;
+KMT_TESTFUNC Test_UsbAudioPace;
 KMT_TESTFUNC Test_WdSessionManager;
 KMT_TESTFUNC Test_DxgkPresentMoves;
 KMT_TESTFUNC Test_DxgkPresentUserSource;
@@ -674,6 +676,8 @@ const KMT_TEST TestList[] =
     { "DxgkDisplayDetectControl",          Test_DxgkDisplayDetectControl },
     { "DxgkPostDisplayHandoff",            Test_DxgkPostDisplayHandoff },
     { "DxgkStopScreen",                    Test_DxgkStopScreen },
+    { "UsbAudioFunction",                   Test_UsbAudioFunction },
+    { "UsbAudioPace",                       Test_UsbAudioPace },
     { "WdSessionManager",                   Test_WdSessionManager },
     { "DxgkPresentMoves",                  Test_DxgkPresentMoves },
     { "DxgkPresentUserSource",             Test_DxgkPresentUserSource },
