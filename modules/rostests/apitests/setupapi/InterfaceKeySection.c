@@ -129,6 +129,13 @@ START_TEST(InterfaceKeySection)
     if (Length == 0 || Length >= _countof(Directory))
         return;
 
+    /* GetTempFileNameW takes a shorter path than GetTempPathW returns */
+    if (Length > MAX_PATH - 14)
+    {
+        skip("The path of the temporary directory has %lu characters, which leaves no room for a file name\n", Length);
+        return;
+    }
+
     /* This creates the file, so that nobody else gets the name */
     Unique = GetTempFileNameW(Directory, L"ifk", 0, FileName);
     ok(Unique != 0, "error %lu\n", GetLastError());
