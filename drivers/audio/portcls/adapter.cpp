@@ -204,6 +204,8 @@ PcAddAdapterDevice(
     Extension = static_cast<PPCP_EXTENSION>(DeviceObject->DeviceExtension);
     Extension->Header = Device->Header;
     Extension->Device = Device;
+    Extension->PhysicalDevice = PhysicalDeviceObject;
+    Extension->StartDevice = StartDevice;
     Device->DeviceObject = DeviceObject;
     Device->LowerDevice = IoAttachDeviceToDeviceStack(DeviceObject, PhysicalDeviceObject);
     if (Device->LowerDevice == NULL)
