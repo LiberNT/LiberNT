@@ -20,5 +20,17 @@
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 IDI_LNTGET ICON "res/lntget.ico"
 IDR_ICON_SOURCE_NOTICE RCDATA "res/ICON-SOURCE.txt"
+200 RCDATA "res/home.ico"
+201 RCDATA "res/browse.ico"
+202 RCDATA "res/installed.ico"
+203 RCDATA "res/queue.ico"
+204 RCDATA "res/about.ico"
+205 RCDATA "res/refresh.ico"
+206 RCDATA "res/search.ico"
+207 RCDATA "res/back.ico"
+208 RCDATA "res/minimize.ico"
+209 RCDATA "res/maximize.ico"
+210 RCDATA "res/restore.ico"
+211 RCDATA "res/close.ico"
 
 CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "lntget.exe.manifest"

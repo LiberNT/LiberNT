@@ -23,6 +23,7 @@ set(MM_CORE
     ${NVS_ROOT}/vm/cfg.c
     ${NVS_ROOT}/vm/execwrite.c
     ${NVS_ROOT}/vm/writewatch.c
+    ${NVS_ROOT}/vm/reset.c
     ${NVS_ROOT}/vm/large.c
     ${NVS_ROOT}/vm/awe.c
     ${NVS_ROOT}/vm/rotate.c

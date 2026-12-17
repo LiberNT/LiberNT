@@ -810,4 +810,10 @@ MmMapViewInSystemSpaceEx(
     _Inout_ PLARGE_INTEGER SectionOffset,
     _In_ ULONG_PTR Flags);
 
+NTSTATUS
+NTAPI
+MmPopulateContiguousUserPages(
+    _In_ PVOID Address,
+    _In_ ULONG Pages);
+
 #include <internal/arch/mm.h>

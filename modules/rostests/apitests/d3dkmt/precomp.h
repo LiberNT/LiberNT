@@ -15,6 +15,7 @@
 #include <windef.h>
 #include <winbase.h>
 #include <wingdi.h>
+#include <winuser.h>
 #include <d3dkmthk.h>
 #include <pseh/pseh2.h>
 
@@ -247,9 +248,29 @@ do { \
     EXPECT_NULL_REJECTED(_p, Name); \
 } while (0)
 
+/* The name of the main display; Windows 11 numbers the displays as it likes, so it need not be 1 */
+static inline BOOL
+GetMainDisplayName(WCHAR (*Name)[32])
+{
+    DISPLAY_DEVICEW Device;
+    DWORD Index;
+
+    (*Name)[0] = UNICODE_NULL;
+    Device.cb = sizeof(Device);
+    for (Index = 0; EnumDisplayDevicesW(NULL, Index, &Device, 0); ++Index)
+    {
+        if (Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        {
+            lstrcpynW(*Name, Device.DeviceName, 32);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 /*
  * Helper: open adapter via D3DKMTOpenAdapterFromGdiDisplayName
- * using \\.\DISPLAY1. Returns adapter handle, 0 on failure.
+ * using the main display. Returns adapter handle, 0 on failure.
  */
 static inline D3DKMT_HANDLE
 OpenAdapterFromDisplay1(void)
@@ -263,7 +284,8 @@ OpenAdapterFromDisplay1(void)
         return 0;
 
     memset(&Data, 0, sizeof(Data));
-    wcscpy(Data.DeviceName, L"\\\\.\\DISPLAY1");
+    if (!GetMainDisplayName(&Data.DeviceName))
+        return 0;
 
     if (!NT_SUCCESS(pfn(&Data)))
         return 0;

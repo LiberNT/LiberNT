@@ -244,7 +244,7 @@ Return Value:
 
     if (Vcb->Vpb->RealDevice->Vpb == Vcb->Vpb)  {
 
-        SetFlag( Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+        FatInterlockedSetFlag( Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
         Marked = TRUE;
     }
     else {
@@ -253,7 +253,7 @@ Return Value:
         //  Flag this to avoid the VPB spinlock in future passes.
         //
 
-        SetFlag( Vcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE);
+        FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_VPB_NOT_ON_DEVICE);
     }
 
 #ifdef _MSC_VER
@@ -746,7 +746,7 @@ Return Value:
         //  Clear the dirty flag now since we cannot synchronize after this point.
         //
 
-        ClearFlag( Packet->Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+        FatInterlockedClearFlag( Packet->Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
 
         ExInitializeWorkItem( &Packet->Item, &FatDeferredCleanVolume, Packet );
 
@@ -1182,7 +1182,7 @@ Return Value:
 
     _SEH2_TRY {
 
-        SetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
+        FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
 
         FatMarkVolume( &IrpContext, Vcb, VolumeDirtyWithSurfaceTest );
 
@@ -1299,19 +1299,17 @@ Return Value:
                            "FASTFAT: WARNING! Mounting Dirty Volume %Z\n",
                            &VolumeLabel));
 
-                SetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
+                FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
             }
 
         } else {
 
-            if (FlagOn(Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY)) {
+            if (FatInterlockedTestAndClearFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY )) {
 
                 KdPrintEx((DPFLTR_FASTFAT_ID,
                            DPFLTR_INFO_LEVEL,
                            "FASTFAT: Volume %Z has been cleaned.\n",
                            &VolumeLabel));
-
-                ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY );
 
             } else {
 

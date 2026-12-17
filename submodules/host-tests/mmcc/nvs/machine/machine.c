@@ -238,6 +238,7 @@ MiArchPteRead(_In_ PMI_PTE Slot)
 }
 
 _Thread_local void (*MachineBeforePteUpdate)(PMI_PTE Slot);
+_Thread_local void (*MachineBeforeTlbInvalidate)(ULONG64 VirtualAddress, ULONG64 PageCount);
 
 BOOLEAN
 MiArchPteCompareExchange(_Inout_ PMI_PTE Slot, _In_ MI_PTE Expected, _In_ MI_PTE Value)
@@ -375,6 +376,9 @@ MachineTlbInvalidateCpus(_In_ ULONG64 VirtualAddress, _In_ ULONG64 PageCount, _I
     PMACHINE Machine = MachineCurrent;
     ULONG64 First = VirtualAddress >> PAGE_SHIFT;
     ULONG Cpu;
+
+    if (MachineBeforeTlbInvalidate != NULL)
+        MachineBeforeTlbInvalidate(VirtualAddress, PageCount);
 
     if (Machine->TlbDisabled)
         return;
