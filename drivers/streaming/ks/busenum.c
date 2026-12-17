@@ -17,6 +17,9 @@
 /* The device id, the reference string and the interface id are the levels of the registry tree */
 #define KSP_BUS_LEVELS 3
 
+/* How long an open waits for the driver of its device */
+#define KSP_CHILD_TIMEOUT (15LL * 10 * 1000 * 1000)
+
 typedef struct _KSP_BUS
 {
     ULONG Type;
@@ -28,11 +31,24 @@ typedef struct _KSP_BUS
     BOOLEAN HasClass;
     GUID Class;
     UNICODE_STRING Link;
+
+    /*
+     * Changes comes before Mutex and is held while interfaces come, go, or change their state, which calls out to whoever
+     * is notified of it. Mutex protects the lists and is never held then, because the one who is notified may open a device.
+     */
+    KMUTEX Changes;
     FAST_MUTEX Mutex;
     LIST_ENTRY Interfaces;
     LIST_ENTRY Children;
     UNICODE_STRING Identifier;
     UNICODE_STRING DevicesPath;
+
+    /* Runs while a child has a deadline; Idle is set when nothing of it is under way */
+    BOOLEAN Armed;
+    KTIMER Timer;
+    KDPC TimerDpc;
+    PIO_WORKITEM WorkItem;
+    KEVENT Idle;
 } KSP_BUS, *PKSP_BUS;
 
 /* The reference is the device id and the reference string with an ampersand between them */
@@ -43,6 +59,8 @@ typedef struct _KSP_BUS_INTERFACE
     UNICODE_STRING Reference;
     USHORT DeviceIdLength;
     UNICODE_STRING Link;
+    BOOLEAN Enabled;
+    BOOLEAN Expired;
 } KSP_BUS_INTERFACE, *PKSP_BUS_INTERFACE;
 
 typedef struct _KSP_BUS_CHILD
@@ -58,6 +76,8 @@ typedef struct _KSP_BUS_CHILD
     BOOLEAN Started;
     BOOLEAN Ready;
     BOOLEAN Missing;
+    BOOLEAN Expired;
+    ULONGLONG Deadline; /* Until when the device has to be there, or 0 */
     KSPIN_LOCK CreatesLock;
     LIST_ENTRY Creates;
 } KSP_BUS_CHILD, *PKSP_BUS_CHILD;
@@ -80,6 +100,23 @@ KspReleaseBus(
 {
     ExReleaseFastMutexUnsafe(&Bus->Mutex);
     KeLeaveCriticalRegion();
+}
+
+static
+VOID
+KspBeginBusChange(
+    _Inout_ PKSP_BUS Bus)
+{
+    PAGED_CODE();
+    KeWaitForSingleObject(&Bus->Changes, Executive, KernelMode, FALSE, NULL);
+}
+
+static
+VOID
+KspEndBusChange(
+    _Inout_ PKSP_BUS Bus)
+{
+    KeReleaseMutex(&Bus->Changes, FALSE);
 }
 
 /* The device extension of a bus and of its children begins with a pointer to what is kept here */
@@ -166,6 +203,7 @@ KspFindBusInterface(
     return NULL;
 }
 
+/* Called during a change of the bus */
 static
 NTSTATUS
 KspAddBusInterface(
@@ -173,8 +211,10 @@ KspAddBusInterface(
     _In_reads_(KSP_BUS_LEVELS) const UNICODE_STRING *Names)
 {
     PKSP_BUS_INTERFACE Interface;
+    BOOLEAN Found = FALSE;
     NTSTATUS Status;
 
+    ASSERT(KeReadStateMutex(&Bus->Changes) <= 0);
     Interface = ExAllocatePoolWithTag(PagedPool, sizeof(*Interface), KSP_BUS_TAG);
     if (Interface == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -183,22 +223,34 @@ KspAddBusInterface(
     Status = RtlGUIDFromString((PUNICODE_STRING)&Names[2], &Interface->Class);
     if (NT_SUCCESS(Status))
         Status = KspFormatString(&Interface->Reference, Names[0].Buffer, L'&', &Names[1]);
-    if (NT_SUCCESS(Status) && KspFindBusInterface(Bus, &Interface->Class, &Interface->Reference) != NULL)
+    if (NT_SUCCESS(Status))
     {
-        KspFreeBusInterface(Interface);
-        return STATUS_SUCCESS;
+        KspAcquireBus(Bus);
+        Found = KspFindBusInterface(Bus, &Interface->Class, &Interface->Reference) != NULL;
+        KspReleaseBus(Bus);
+        if (!Found)
+            Status = IoRegisterDeviceInterface(Bus->PhysicalDevice, &Interface->Class, &Interface->Reference, &Interface->Link);
     }
-    if (NT_SUCCESS(Status))
-        Status = IoRegisterDeviceInterface(Bus->PhysicalDevice, &Interface->Class, &Interface->Reference, &Interface->Link);
-    if (NT_SUCCESS(Status))
-        Status = IoSetDeviceInterfaceState(&Interface->Link, TRUE);
-    if (!NT_SUCCESS(Status))
+    if (Found || !NT_SUCCESS(Status))
     {
         KspFreeBusInterface(Interface);
         return Status;
     }
+
+    /* Whoever hears of it can open the device at once, so it is in the list before */
+    Interface->Enabled = TRUE;
+    KspAcquireBus(Bus);
     InsertTailList(&Bus->Interfaces, &Interface->ListEntry);
-    return STATUS_SUCCESS;
+    KspReleaseBus(Bus);
+    Status = IoSetDeviceInterfaceState(&Interface->Link, TRUE);
+    if (!NT_SUCCESS(Status))
+    {
+        KspAcquireBus(Bus);
+        RemoveEntryList(&Interface->ListEntry);
+        KspReleaseBus(Bus);
+        KspFreeBusInterface(Interface);
+    }
+    return Status;
 }
 
 static
@@ -267,7 +319,7 @@ KspStartBus(
     HANDLE Key;
 
     PAGED_CODE();
-    KspAcquireBus(Bus);
+    KspBeginBusChange(Bus);
     if (!Bus->Started)
     {
         Bus->Started = TRUE;
@@ -279,7 +331,7 @@ KspStartBus(
             ZwClose(Key);
         }
     }
-    KspReleaseBus(Bus);
+    KspEndBusChange(Bus);
 }
 
 /* The open goes on to the device object of the child, which knows its filter by the reference string */
@@ -418,6 +470,174 @@ KspFindChild(
     return NULL;
 }
 
+/* Called with the mutex of the bus */
+static
+VOID
+KspArmBus(
+    _Inout_ PKSP_BUS Bus)
+{
+    ULONGLONG Now = KeQueryInterruptTime(), First = 0;
+    LARGE_INTEGER Due;
+    PKSP_BUS_CHILD Child;
+    PLIST_ENTRY Current;
+
+    if (Bus->Armed)
+        return;
+    for (Current = Bus->Children.Flink; Current != &Bus->Children; Current = Current->Flink)
+    {
+        Child = CONTAINING_RECORD(Current, KSP_BUS_CHILD, ListEntry);
+        if (Child->Deadline != 0 && (First == 0 || Child->Deadline < First))
+            First = Child->Deadline;
+    }
+    if (First == 0)
+        return;
+    Bus->Armed = TRUE;
+    KeClearEvent(&Bus->Idle);
+    Due.QuadPart = First > Now ? -(LONGLONG)(First - Now) : -1;
+    KeSetTimer(&Bus->Timer, Due, &Bus->TimerDpc);
+}
+
+/* Called with the mutex of the bus */
+static
+VOID
+KspExpireInterfaces(
+    _Inout_ PKSP_BUS Bus,
+    _In_ PCUNICODE_STRING Reference)
+{
+    PKSP_BUS_INTERFACE Interface;
+    PLIST_ENTRY Current;
+
+    for (Current = Bus->Interfaces.Flink; Current != &Bus->Interfaces; Current = Current->Flink)
+    {
+        Interface = CONTAINING_RECORD(Current, KSP_BUS_INTERFACE, ListEntry);
+        if (RtlEqualUnicodeString(&Interface->Reference, Reference, TRUE))
+            Interface->Expired = TRUE;
+    }
+}
+
+/* Called during a change of the bus. Whoever is notified may remove interfaces, so the list is looked at anew each time */
+static
+VOID
+KspDisableExpired(
+    _Inout_ PKSP_BUS Bus)
+{
+    PKSP_BUS_INTERFACE Interface;
+    PLIST_ENTRY Current;
+
+    PAGED_CODE();
+    ASSERT(KeReadStateMutex(&Bus->Changes) <= 0);
+    Current = Bus->Interfaces.Flink;
+    while (Current != &Bus->Interfaces)
+    {
+        Interface = CONTAINING_RECORD(Current, KSP_BUS_INTERFACE, ListEntry);
+        Current = Current->Flink;
+        if (!Interface->Expired || !Interface->Enabled)
+            continue;
+        Interface->Enabled = FALSE;
+        (VOID)IoSetDeviceInterfaceState(&Interface->Link, FALSE);
+        Current = Bus->Interfaces.Flink;
+    }
+}
+
+/* No driver has started these devices in time. Their interfaces stay off until they are removed and installed again */
+static IO_WORKITEM_ROUTINE KspEndChildren;
+
+static
+VOID
+NTAPI
+KspEndChildren(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PVOID Context)
+{
+    BOOLEAN Changed = FALSE;
+    PKSP_BUS_CHILD Child;
+    PLIST_ENTRY Current;
+    PKSP_BUS Bus = Context;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(DeviceObject);
+    KspBeginBusChange(Bus);
+    KspAcquireBus(Bus);
+    ASSERT(Bus->Armed);
+    Bus->Armed = FALSE;
+    for (Current = Bus->Children.Flink; Current != &Bus->Children; Current = Current->Flink)
+    {
+        Child = CONTAINING_RECORD(Current, KSP_BUS_CHILD, ListEntry);
+        if (Child->Deadline == 0 || Child->Deadline > KeQueryInterruptTime())
+            continue;
+        ASSERT(!Child->Ready);
+        Child->Deadline = 0;
+        Child->Expired = TRUE;
+        KspExpireInterfaces(Bus, &Child->Reference);
+    }
+    KspReleaseBus(Bus);
+    KspDisableExpired(Bus);
+
+    /* Only now, so that those who wait for an answer do not find the interface any more */
+    KspAcquireBus(Bus);
+    for (Current = Bus->Children.Flink; Current != &Bus->Children; Current = Current->Flink)
+    {
+        Child = CONTAINING_RECORD(Current, KSP_BUS_CHILD, ListEntry);
+        if (!Child->Expired || Child->Missing)
+            continue;
+        Child->Missing = TRUE;
+        KspEndCreates(Child, STATUS_OBJECT_NAME_NOT_FOUND);
+        Changed = TRUE;
+    }
+    KspArmBus(Bus);
+    if (Changed)
+        IoInvalidateDeviceRelations(Bus->PhysicalDevice, BusRelations);
+    if (!Bus->Armed)
+        KeSetEvent(&Bus->Idle, IO_NO_INCREMENT, FALSE);
+    KspReleaseBus(Bus);
+    KspEndBusChange(Bus);
+}
+
+static KDEFERRED_ROUTINE KspBusTimer;
+
+static
+VOID
+NTAPI
+KspBusTimer(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2)
+{
+    PKSP_BUS Bus = Context;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(Argument1);
+    UNREFERENCED_PARAMETER(Argument2);
+    IoQueueWorkItem(Bus->WorkItem, KspEndChildren, DelayedWorkQueue, Bus);
+}
+
+/* After this the timer does not touch the bus any more. The children have no deadline that could start it again */
+static
+VOID
+KspDisarmBus(
+    _Inout_ PKSP_BUS Bus)
+{
+    PLIST_ENTRY Current;
+
+    PAGED_CODE();
+    KspAcquireBus(Bus);
+    for (Current = Bus->Children.Flink; Current != &Bus->Children; Current = Current->Flink)
+        CONTAINING_RECORD(Current, KSP_BUS_CHILD, ListEntry)->Deadline = 0;
+    if (Bus->Armed && KeCancelTimer(&Bus->Timer))
+    {
+        Bus->Armed = FALSE;
+        KeSetEvent(&Bus->Idle, IO_NO_INCREMENT, FALSE);
+    }
+    KspReleaseBus(Bus);
+
+    /* The work item sets the event before it ends its change */
+    KeWaitForSingleObject(&Bus->Idle, Executive, KernelMode, FALSE, NULL);
+    KspBeginBusChange(Bus);
+    ASSERT(!Bus->Armed);
+    KspEndBusChange(Bus);
+}
+
 NTSTATUS
 NTAPI
 KsServiceBusEnumCreateRequest(
@@ -444,7 +664,7 @@ KsServiceBusEnumCreateRequest(
 
     KspAcquireBus(Bus);
     Interface = KspFindBusInterface(Bus, NULL, &Name);
-    if (Interface == NULL)
+    if (Interface == NULL || Interface->Expired)
     {
         KspReleaseBus(Bus);
         return KspCompleteIrp(Irp, STATUS_OBJECT_NAME_NOT_FOUND);
@@ -465,9 +685,10 @@ KsServiceBusEnumCreateRequest(
             return KspCompleteIrp(Irp, Status);
         }
         Created = TRUE;
+        Child->Deadline = KeQueryInterruptTime() + KSP_CHILD_TIMEOUT;
+        KspArmBus(Bus);
     }
 
-    /* TODO: an open waits until it is canceled when no driver is installed for the device */
     IoMarkIrpPending(Irp);
     KsAddIrpToCancelableQueue(&Child->Creates, &Child->CreatesLock, Irp, KsListEntryTail, NULL);
     KspReleaseBus(Bus);
@@ -519,16 +740,23 @@ VOID
 KspDisableBus(
     _Inout_ PKSP_BUS Bus)
 {
+    LIST_ENTRY Interfaces;
+
+    KspBeginBusChange(Bus);
+    InitializeListHead(&Interfaces);
     KspAcquireBus(Bus);
     while (!IsListEmpty(&Bus->Interfaces))
-        KspFreeBusInterface(CONTAINING_RECORD(RemoveHeadList(&Bus->Interfaces), KSP_BUS_INTERFACE, ListEntry));
+        InsertTailList(&Interfaces, RemoveHeadList(&Bus->Interfaces));
+    KspReleaseBus(Bus);
+    while (!IsListEmpty(&Interfaces))
+        KspFreeBusInterface(CONTAINING_RECORD(RemoveHeadList(&Interfaces), KSP_BUS_INTERFACE, ListEntry));
     if (Bus->Link.Buffer != NULL)
     {
         (VOID)IoSetDeviceInterfaceState(&Bus->Link, FALSE);
         RtlFreeUnicodeString(&Bus->Link);
     }
     Bus->Started = FALSE;
-    KspReleaseBus(Bus);
+    KspEndBusChange(Bus);
 }
 
 /* The children have been removed before, only their device objects are left */
@@ -540,6 +768,8 @@ KspRemoveBus(
     PKSP_BUS_CHILD Child;
 
     KspDisableBus(Bus);
+    KspDisarmBus(Bus);
+    IoFreeWorkItem(Bus->WorkItem);
     while (!IsListEmpty(&Bus->Children))
     {
         Child = CONTAINING_RECORD(Bus->Children.Flink, KSP_BUS_CHILD, ListEntry);
@@ -774,8 +1004,14 @@ KspSetChildReady(
     _In_ BOOLEAN Ready)
 {
     KspAcquireBus(Child->Bus);
-    Child->Ready = Ready;
-    KspEndCreates(Child, Ready ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE);
+
+    /* A driver that comes too late finds the interfaces gone, and the opens are about to end */
+    if (!Ready || !Child->Expired)
+    {
+        Child->Ready = Ready;
+        Child->Deadline = 0;
+        KspEndCreates(Child, Ready ? STATUS_SUCCESS : STATUS_NO_SUCH_DEVICE);
+    }
     KspReleaseBus(Child->Bus);
 }
 
@@ -893,9 +1129,16 @@ KsCreateBusEnumObject(
     Bus->Type = KSP_BUS_TYPE;
     Bus->DeviceObject = BusDeviceObject;
     Bus->PhysicalDevice = PhysicalDeviceObject;
+    KeInitializeMutex(&Bus->Changes, 0);
     ExInitializeFastMutex(&Bus->Mutex);
     InitializeListHead(&Bus->Interfaces);
     InitializeListHead(&Bus->Children);
+    KeInitializeTimer(&Bus->Timer);
+    KeInitializeDpc(&Bus->TimerDpc, KspBusTimer, Bus);
+    KeInitializeEvent(&Bus->Idle, NotificationEvent, TRUE);
+    Bus->WorkItem = IoAllocateWorkItem(BusDeviceObject);
+    if (Bus->WorkItem == NULL)
+        Status = STATUS_INSUFFICIENT_RESOURCES;
     Bus->HasClass = InterfaceGuid != NULL;
     if (InterfaceGuid != NULL)
         Bus->Class = *InterfaceGuid;
@@ -924,6 +1167,8 @@ KsCreateBusEnumObject(
     }
     if (!NT_SUCCESS(Status))
     {
+        if (Bus->WorkItem != NULL)
+            IoFreeWorkItem(Bus->WorkItem);
         KspFreeString(&Bus->Identifier);
         KspFreeString(&Bus->DevicesPath);
         ExFreePoolWithTag(Bus, KSP_BUS_TAG);
@@ -1040,7 +1285,7 @@ KspGetBusRequest(
     if (!SeSinglePrivilegeCheck(Privilege, Irp->RequestorMode))
         return STATUS_PRIVILEGE_NOT_HELD;
     if (Length < FIELD_OFFSET(SWENUM_INSTALL_INTERFACE, ReferenceString) + sizeof(WCHAR))
-        return STATUS_INVALID_BUFFER_SIZE;
+        return STATUS_INVALID_PARAMETER;
 
     Count = (Length - FIELD_OFFSET(SWENUM_INSTALL_INTERFACE, ReferenceString)) / sizeof(WCHAR);
     for (i = 0; i < Count && Install->ReferenceString[i] != UNICODE_NULL; i++)
@@ -1048,7 +1293,9 @@ KspGetBusRequest(
         if (Install->ReferenceString[i] == OBJ_NAME_PATH_SEPARATOR)
             return STATUS_INVALID_PARAMETER;
     }
-    if (i == 0 || i == Count || i > MAX_PATH)
+    if (i == 0)
+        return STATUS_NOT_FOUND;
+    if (i == Count || i > MAX_PATH)
         return STATUS_INVALID_PARAMETER;
     RtlInitUnicodeString(&Request->Names[1], Install->ReferenceString);
     Status = RtlStringFromGUID(&Install->DeviceId, &Request->Names[0]);
@@ -1104,12 +1351,12 @@ KsInstallBusEnumInterface(
     Status = KspGetBusRequest(Irp, &Request);
     if (!NT_SUCCESS(Status))
         return Status;
-    KspAcquireBus(Request.Bus);
+    KspBeginBusChange(Request.Bus);
     Status = KspOpenBusTree(&Request, TRUE, Keys);
     KspCloseBusTree(Keys);
     if (NT_SUCCESS(Status) && Request.Bus->Started)
         Status = KspAddBusInterface(Request.Bus, Request.Names);
-    KspReleaseBus(Request.Bus);
+    KspEndBusChange(Request.Bus);
     KspFreeBusRequest(&Request);
     return Status;
 }
@@ -1139,7 +1386,7 @@ KsRemoveBusEnumInterface(
         return Status;
     }
 
-    KspAcquireBus(Request.Bus);
+    KspBeginBusChange(Request.Bus);
     Status = KspOpenBusTree(&Request, FALSE, Keys);
     if (NT_SUCCESS(Status))
         Status = ZwDeleteKey(Keys[KSP_BUS_LEVELS]);
@@ -1153,18 +1400,19 @@ KsRemoveBusEnumInterface(
     KspCloseBusTree(Keys);
     if (NT_SUCCESS(Status))
     {
+        KspAcquireBus(Request.Bus);
         Interface = KspFindBusInterface(Request.Bus, &((const SWENUM_INSTALL_INTERFACE *)Irp->AssociatedIrp.SystemBuffer)->InterfaceId, &Reference);
         if (Interface != NULL)
-        {
             RemoveEntryList(&Interface->ListEntry);
-            KspFreeBusInterface(Interface);
-        }
         if (KspFindBusInterface(Request.Bus, NULL, &Reference) == NULL)
             Child = KspFindChild(Request.Bus, &Reference);
         if (Child != NULL)
             Child->Missing = TRUE;
+        KspReleaseBus(Request.Bus);
+        if (Interface != NULL)
+            KspFreeBusInterface(Interface);
     }
-    KspReleaseBus(Request.Bus);
+    KspEndBusChange(Request.Bus);
     if (Child != NULL)
         IoInvalidateDeviceRelations(Request.Bus->PhysicalDevice, BusRelations);
     KspFreeString(&Reference);

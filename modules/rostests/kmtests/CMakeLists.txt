@@ -153,7 +153,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ks/KsAvObject.c
     ks/KsAvPin.c
     ks/KsBag.c
-    ks/KsBus.c
+    ks/KsBusNotify.c
     ks/KsClock.c
     ks/KsCreate.c
     ks/KsEvent.c
@@ -832,6 +832,7 @@ list(APPEND KMTEST_SOURCE
     ntos_ps/PsThreadCpuSets_user.c
     ntos_ex/ExCpuSetInformation_user.c
     ntos_ex/ExHandleInformation_user.c
+    ks/KsBusNotify_user.c
     ntos_kd/KdBreakRequest_user.c
     ntos_kd/KdDebugService_user.c
     ntos_kd/KdLiveDump_user.c

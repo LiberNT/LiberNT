@@ -81,6 +81,7 @@ KMT_TESTFUNC Test_KdBreakRequest;
 KMT_TESTFUNC Test_KdDebugService;
 KMT_TESTFUNC Test_KdLiveDump;
 KMT_TESTFUNC Test_KdPullRemoteFile;
+KMT_TESTFUNC Test_KsBusNotify;
 KMT_TESTFUNC Test_KeContextSegments;
 KMT_TESTFUNC Test_KeNonCanonicalReturn;
 KMT_TESTFUNC Test_KeSystemCallInt2E;
@@ -222,6 +223,7 @@ const KMT_TEST TestList[] =
     { "KdDebugService",               Test_KdDebugService },
     { "KdLiveDump",                   Test_KdLiveDump },
     { "KdPullRemoteFile",             Test_KdPullRemoteFile },
+    { "KsBusNotify",                  Test_KsBusNotify },
     { "IoRemoveChild",                Test_IoRemoveChild },
     { "IoClassRemove",                Test_IoClassRemove },
     { "IoRemoveUnload",               Test_IoRemoveUnload },
