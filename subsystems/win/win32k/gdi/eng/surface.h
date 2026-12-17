@@ -119,6 +119,28 @@ VOID
 NTAPI
 SURFACE_vCleanup(PVOID ObjectBody);
 
+CODE_SEG("INIT")
+NTSTATUS
+NTAPI
+InitRedirectionSurfaces(VOID);
+
+VOID
+NTAPI
+FreeRedirectionSurfaces(VOID);
+
+struct _PDEVOBJ;
+
+VOID
+NTAPI
+SURFACE_vMoveRedirection(
+    _In_ struct _PDEVOBJ *ppdevFrom,
+    _In_opt_ struct _PDEVOBJ *ppdevTo);
+
+PFN_DrvAccumulateD3DDirtyRect
+NTAPI
+SURFACE_pfnAccumulateDirtyRect(
+    _In_ PSURFACE psurf);
+
 PSURFACE
 NTAPI
 SURFACE_AllocSurface(

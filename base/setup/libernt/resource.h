@@ -122,6 +122,11 @@
 #define IDD_UPDATEREADYPAGE      2330
 #define IDC_UPDATE_READYTEXT     2331
 
+#define IDD_LICENSE              2340
+#define IDC_LICENSE_INTRO        2341
+#define IDC_LICENSE_TERMS        2342
+#define IDC_LICENSE_CONFIRM      2343
+
 #define IDD_READYPAGE        2240
 #define IDC_READY_SUMMARY    2241
 #define IDC_READY_WARNING    2242
@@ -352,6 +357,12 @@
 #define IDS_PKGQ_CANCELLED          5637
 #define IDS_PKGQ_SUMMARY            5639
 #define IDS_PKGQ_ACTIVE             5640
+#define IDS_LICENSE_CAPTION         5641
+#define IDS_LICENSE_INTRO           5642
+#define IDS_LICENSE_CONFIRM         5643
+#define IDS_LICENSE_ACCEPT          5644
+#define IDS_LICENSE_DECLINE         5645
+#define IDS_OOBE_APP_SUBSTITUTED    5646
 
 #define IDS_TYPETITLE               5700
 #define IDS_TYPESUBTITLE            5701

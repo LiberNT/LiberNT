@@ -903,12 +903,17 @@ ShellPlasmaShadowOwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, U
     if (uMsg == WM_NCDESTROY)
     {
         RemoveWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, Id);
-        pShadow->DestroyWindow();
+        if (pShadow != NULL && pShadow->m_hWnd != NULL)
+            pShadow->DestroyWindow();
         return DefSubclassProc(hwnd, uMsg, wParam, lParam);
     }
     Result = DefSubclassProc(hwnd, uMsg, wParam, lParam);
     if (uMsg == WM_WINDOWPOSCHANGED && GetWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, Id, &Current) && Current)
-        ShellPlasmaShadowSync(hwnd, (CPlasmaShadow *)Current);
+    {
+        CPlasmaShadow *pCur = (CPlasmaShadow *)Current;
+        if (pCur->m_hWnd != NULL)
+            ShellPlasmaShadowSync(hwnd, pCur);
+    }
     return Result;
 }
 

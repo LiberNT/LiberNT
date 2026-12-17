@@ -900,6 +900,14 @@ static HRESULT STDMETHODCALLTYPE windows_globalization_language_factory_QueryInt
         return S_OK;
     }
 
+#ifdef __REACTOS__
+    if ((*out = language_statics_query(iid)))
+    {
+        IUnknown_AddRef(iface);
+        return S_OK;
+    }
+#endif
+
     FIXME("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
     *out = NULL;
     return E_NOINTERFACE;
@@ -1016,6 +1024,10 @@ static struct language_factory language_factory =
     {&language_factory_vtbl},
     0
 };
+
+#ifdef __REACTOS__
+IActivationFactory *language_activation_factory = &language_factory.IActivationFactory_iface;
+#endif
 
 static HRESULT STDMETHODCALLTYPE application_languages_activation_factory_QueryInterface(
         IActivationFactory *iface, REFIID iid, void **out)

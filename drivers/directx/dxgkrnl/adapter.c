@@ -755,6 +755,8 @@ DxgkStartDeferredAdapters(VOID)
             ExAcquireRundownProtection(&Adapter->RemoveRundownRef))
         {
             Status = DxgkpStartAdapterOnOwnThread(Adapter, Resources, Translated);
+            if (NT_SUCCESS(Status))
+                IoInvalidateDeviceRelations(Adapter->PhysicalDeviceObject, BusRelations);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_ERR("DxgkStartDeferredAdapters: adapter %p did not start (0x%08lX)\n", Adapter, Status);
@@ -814,6 +816,21 @@ DxgkpReferencePostDisplayOwner(
     KeReleaseSpinLock(&g_PostDisplayOwnerLock, OldIrql);
     *OwnerDeviceObject = DeviceObject;
     return Owner;
+}
+
+VOID
+DxgkNotifyDesktopDisplaysAdded(VOID)
+{
+    PDEVICE_OBJECT OwnerDeviceObject;
+    PDXGKRNL_ADAPTER Owner;
+
+    PAGED_CODE();
+
+    Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
+    if (Owner == NULL)
+        return;
+    DxgkDisplayNotifyDisplaysAdded(Owner);
+    ObDereferenceObject(OwnerDeviceObject);
 }
 
 BOOLEAN
@@ -1125,8 +1142,8 @@ DxgkpShouldRegisterDisplayBridge(
      */
     TakeOverFromFallback = !RegisterDisplayBridge &&
                            Owner != NULL &&
-                           DxgkPostDisplayCoreOutranks(DxgkpPostDisplayRole(Claimant),
-                                                       DxgkpPostDisplayRole(Owner)) &&
+                           DxgkPostDisplayCoreTakesOverFrom(DxgkpPostDisplayRole(Claimant),
+                                                            DxgkpPostDisplayRole(Owner)) &&
                            DxgkAdapterHasMemoryResources(Claimant->TranslatedResources);
 
     if (OwnerDeviceObject != NULL)
@@ -13304,6 +13321,9 @@ DxgkpIsPostDisplayDevice(
 
     PAGED_CODE();
 
+    if (Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsBasicRenderAdapter)
+        return FALSE;
+
     if (Adapter->IsBasicDisplayFallback ||
         !InbvHasValidGopFrameBuffer() ||
         !InbvGetGopFrameBufferInfo(&Fb))
@@ -14543,6 +14563,7 @@ DxgkpDestroyAdapterVidPn(
     D3DKMDT_HVIDPN VidPn;
 
     DxgkVidPnDestroyDisplayModeCache(Adapter);
+    DxgkVidPnForgetOffDesktopModes(Adapter, D3DDDI_ID_ALL);
     (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
     VidPn = (D3DKMDT_HVIDPN)Adapter->VidPn;
     Adapter->VidPn = NULL;
@@ -15477,6 +15498,7 @@ DxgkAdapterStart(
     ASSERT(PsGetCurrentProcess() == PsInitialSystemProcess);
     InterlockedExchange(&Adapter->MiniportStartFailed, 0);
     InterlockedExchange(&Adapter->DeviceFailed, 0);
+    Adapter->DevicePowerState = PowerDeviceD0;
     StepStart100ns = DxgkpTraceNow100ns();
     Status = Adapter->MiniportContext->InitData.s.DxgkDdiStartDevice(
                  Adapter->MiniportDeviceContext,
@@ -16247,6 +16269,9 @@ DxgkpResetMiniportForTeardown(
     NTSTATUS SchedulerStatus;
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
 
+    if (InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
+        return STATUS_DEVICE_POWERED_OFF;
+
     SchedulerStatus = VidSchPrepareAdapterReset(Adapter);
     if (NT_SUCCESS(SchedulerStatus))
         SchedulerPrepared = TRUE;
@@ -16673,6 +16698,8 @@ DxgkEndKmdExclusive(
     PAGED_CODE();
     ASSERT(Adapter != NULL);
     ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+    if (InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
+        ReopenAdmission = FALSE;
     Adapter->KmdExclusiveOwnerThread = NULL;
     KeMemoryBarrier();
     if (ReopenAdmission)
@@ -18254,7 +18281,7 @@ DxgkpMiniportPowerDispatch(
 
         DxgkAcquireLevel3Transition(Adapter);
         Level3TransitionHeld = TRUE;
-        if (Adapter->State != DxgkAdapterStateStarted)
+        if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
         {
             DxgkReleaseLevel3Transition(Adapter);
             Level3TransitionHeld = FALSE;
@@ -18305,16 +18332,14 @@ DxgkpMiniportPowerDispatch(
             if (!NT_SUCCESS(SchedulerStatus) && SchedulerStatus != STATUS_NOT_SUPPORTED)
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down scheduler suspend failed 0x%08lX\n", SchedulerStatus);
-                DxgkBeginKmdExclusive(Adapter);
-                goto FailPowerDown;
+                goto ResetFailedPowerDown;
             }
 
             TrackerStatus = DxgkpWaitForTrackedDmaIdle(Adapter, 1000);
             if (!NT_SUCCESS(TrackerStatus))
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down DMA idle wait failed 0x%08lX\n", TrackerStatus);
-                DxgkBeginKmdExclusive(Adapter);
-                goto FailPowerDown;
+                goto ResetFailedPowerDown;
             }
 
             DxgkBeginKmdExclusive(Adapter);
@@ -18324,7 +18349,8 @@ DxgkpMiniportPowerDispatch(
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down VidMm idle preparation failed 0x%08lX\n", Status);
-                goto FailPowerDown;
+                DxgkEndKmdExclusive(Adapter, FALSE);
+                goto ResetFailedPowerDown;
             }
             DxgkBlockInterruptCallbacks(Adapter);
             InterruptCallbacksBlocked = TRUE;
@@ -18393,6 +18419,23 @@ RetainPowerDownAdmission:
                 PoStartNextPowerIrp(Irp);
             goto CompletePowerIrp;
 
+ResetFailedPowerDown:
+            /* The GPU may still use memory, and it can only be reset while the bus driver keeps it powered. */
+            KmdStatus = CurrentState == PowerDeviceD0 ? DxgkpResetMiniportForTeardown(Adapter) : STATUS_DEVICE_POWERED_OFF;
+            DxgkBeginKmdExclusive(Adapter);
+            DxgkBlockInterruptCallbacks(Adapter);
+            InterruptCallbacksBlocked = TRUE;
+            if (NT_SUCCESS(KmdStatus))
+            {
+                DxgkDrainVidSchCallbacks(Adapter);
+                DxgkReleaseTrackedDmaBuffers(Adapter, TRUE);
+                DxgkResetSubmittedFenceIdentities(Adapter);
+            }
+            else
+            {
+                DXGKRNL_ERR("DxgkpMiniportPowerDispatch: GPU could not be reset 0x%08lX; retaining all owned storage for RemoveDevice\n", KmdStatus);
+            }
+
 FailPowerDown:
             DxgkVidMmQuiesceAdapter(Adapter);
             if (!InterruptCallbacksBlocked)
@@ -18400,8 +18443,8 @@ FailPowerDown:
                 DxgkBlockInterruptCallbacks(Adapter);
                 InterruptCallbacksBlocked = TRUE;
             }
-            DxgkEndKmdExclusive(Adapter, FALSE);
             InterlockedExchange(&Adapter->DeviceFailed, 1);
+            DxgkEndKmdExclusive(Adapter, FALSE);
             IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
             DxgkReleaseLevel3Transition(Adapter);
             Level3TransitionHeld = FALSE;
@@ -18427,8 +18470,8 @@ FailPowerDown:
             if (!NT_SUCCESS(KmdStatus))
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-up DxgkDdiSetPowerState failed 0x%08lX; completing the lower power IRP and retaining blocked admission\n", KmdStatus);
-                DxgkEndKmdExclusive(Adapter, FALSE);
                 InterlockedExchange(&Adapter->DeviceFailed, 1);
+                DxgkEndKmdExclusive(Adapter, FALSE);
                 IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
                 goto CompletePowerIrp;
             }
@@ -18442,8 +18485,8 @@ FailPowerDown:
                 {
                     DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 scheduler resume failed 0x%08lX; retaining blocked admission\n", SchedulerStatus);
                     DxgkVidMmQuiesceAdapter(Adapter);
-                    DxgkEndKmdExclusive(Adapter, FALSE);
                     InterlockedExchange(&Adapter->DeviceFailed, 1);
+                    DxgkEndKmdExclusive(Adapter, FALSE);
                     IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
                     goto CompletePowerIrp;
                 }

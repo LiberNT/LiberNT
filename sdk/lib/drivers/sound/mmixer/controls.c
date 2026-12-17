@@ -1232,6 +1232,11 @@ MMixerAddMixerSourceLines(
 
     /* allocate an array to store all nodes which are downstream of a particular pin */
     Status = MMixerAllocateTopologyNodeArray(MixerContext, Topology, &AllPinNodes);
+    if (Status != MM_STATUS_SUCCESS)
+    {
+        MixerContext->Free(AllNodes);
+        return MM_STATUS_NO_MEMORY;
+    }
 
     /* allocate an array to store all pins which are upstream of this pin */
     Status = MMixerAllocateTopologyPinArray(MixerContext, Topology, &AllPins);
@@ -1240,6 +1245,7 @@ MMixerAddMixerSourceLines(
     if (Status != MM_STATUS_SUCCESS)
     {
         /* out of memory */
+        MixerContext->Free(AllPinNodes);
         MixerContext->Free(AllNodes);
         return MM_STATUS_NO_MEMORY;
     }
@@ -1259,7 +1265,7 @@ MMixerAddMixerSourceLines(
     /* now construct the source lines which are attached to the destination line */
     Index = AllPinsCount;
 
-    do
+    while (Index != 0)
     {
         /* get current pin id */
         PinId = AllPins[Index - 1];
@@ -1329,8 +1335,11 @@ MMixerAddMixerSourceLines(
 #endif
         }
 
-    }while(Index != 0);
+    }
 
+    MixerContext->Free(AllPins);
+    MixerContext->Free(AllPinNodes);
+    MixerContext->Free(AllNodes);
     return MM_STATUS_SUCCESS;
 }
 
@@ -1462,6 +1471,7 @@ MMixerHandleTopologyFilter(
     IN LPMIXER_DATA MixerData,
     IN OUT LPMIXER_INFO MixerInfo,
     IN ULONG bInput,
+    IN ULONG WavePinId,
     IN ULONG Pin)
 {
     MIXER_STATUS Status;
@@ -1523,6 +1533,8 @@ MMixerHandleTopologyFilter(
         {
             DPRINT1("MMixerHandlePhysicalConnection Expected 1 pin but got %lu\n", PinsCount);
         }
+
+        MMixerSetWaveConnector(MixerList, MixerData->DeviceId, WavePinId, bInput, MixerData->DeviceId, Pins[0]);
 
         /* create destination line */
         DPRINT("MMIXER: local topology build destination pin=%lu input=%lu begin\n",
@@ -2007,7 +2019,7 @@ MMixerInitializeFilter(
                                bInputMixer,
                                MixerData->DeviceId,
                                Pins[0]);
-        Status = MMixerHandleTopologyFilter(MixerContext, MixerList, MixerData, MixerInfo, bInputMixer, Pins[0]);
+        Status = MMixerHandleTopologyFilter(MixerContext, MixerList, MixerData, MixerInfo, bInputMixer, WavePinId, Pins[0]);
         DPRINT("MMIXER: node=%lu input=%lu local topology status=%x\n",
                 NodeIndex,
                 bInputMixer,

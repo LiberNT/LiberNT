@@ -171,8 +171,8 @@ DWORD TmeQuery(HWND hwnd)
     }
 
 #define MOVE_CURSOR(x,y) mouse_event(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE ,                           \
-                                     x*(65535/GetSystemMetrics(SM_CXVIRTUALSCREEN)),                     \
-                                     y*(65535/GetSystemMetrics(SM_CYVIRTUALSCREEN)) , 0,0);
+                                     x*(65535/GetSystemMetrics(SM_CXSCREEN)),                            \
+                                     y*(65535/GetSystemMetrics(SM_CYSCREEN)) , 0,0);
 
 /* the mouse moves over hwnd2 */
 static MSG_ENTRY mousemove2_chain[]={
