@@ -75,6 +75,7 @@ extern void func_Breakpoint(void);
 extern void func_BusyProcessorInterrupts(void);
 extern void func_ExceptionLoaderList(void);
 extern void func_FastFail(void);
+extern void func_FatXSupport(void);
 extern void func_ImageFileCache(void);
 extern void func_ImageRelocation(void);
 extern void func_IoCounters(void);
@@ -438,6 +439,7 @@ const struct test winetest_testlist[] =
     { "BusyProcessorInterrupts",        func_BusyProcessorInterrupts },
     { "ExceptionLoaderList",            func_ExceptionLoaderList },
     { "FastFail",                       func_FastFail },
+    { "FatXSupport",                    func_FatXSupport },
     { "ImageFileCache",                 func_ImageFileCache },
     { "ImageRelocation",                func_ImageRelocation },
     { "IoCounters",                     func_IoCounters },

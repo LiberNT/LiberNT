@@ -2,7 +2,7 @@
 if(ARCH STREQUAL "i386")
     set(SARCH "pc" CACHE STRING
     "Sub-architecture to build for. Specify one of:
-     pc pc98 xbox")
+     pc pc98")
 elseif(ARCH STREQUAL "amd64")
     set(SARCH "" CACHE STRING
     "Sub-architecture to build for.")
@@ -201,7 +201,7 @@ boot screen and the desktop, netassist.exe and the \"Remote assistance\" boot en
 On in every debug build, CI included; a release build never has it." ON "DBG" OFF)
 
 cmake_dependent_option(ISAPNP_ENABLE "Whether to enable the ISA PnP support." ON
-                       "ARCH STREQUAL i386 AND NOT SARCH STREQUAL xbox" OFF)
+                       "ARCH STREQUAL i386" OFF)
 
 set(GENERATE_DEPENDENCY_GRAPH FALSE CACHE BOOL
 "Whether to create a GraphML dependency graph of DLLs.")
