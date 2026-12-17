@@ -8,6 +8,8 @@
 
 #include "diskpart.h"
 
+#include <partalign.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -26,7 +28,10 @@ InsertGptPartition(
          ListEntry = ListEntry->Flink)
     {
         PartEntry = CONTAINING_RECORD(ListEntry, PARTENTRY, ListEntry);
-        if (PartEntry->IsPartitioned)
+        if (PartEntry->IsPartitioned ||
+            !AlignPartitionRange(pDisk->BytesPerSector, pDisk->AlignmentOffset,
+                                 ullSectorSize, &PartEntry->StartSector.QuadPart,
+                                 &PartEntry->SectorCount.QuadPart))
             continue;
 
         if (ullSectorSize == 0ULL)
@@ -366,7 +371,13 @@ CreateExtendedPartition(
     ListEntry = CurrentDisk->PrimaryPartListHead.Blink;
 
     PartEntry = CONTAINING_RECORD(ListEntry, PARTENTRY, ListEntry);
-    if (PartEntry->IsPartitioned)
+    if (ListEntry == &CurrentDisk->PrimaryPartListHead ||
+        PartEntry->IsPartitioned ||
+        (ullSectorCount && ullSectorCount <= CurrentDisk->SectorAlignment) ||
+        !AlignPartitionRange(CurrentDisk->BytesPerSector, CurrentDisk->AlignmentOffset,
+                             ullSectorCount, &PartEntry->StartSector.QuadPart,
+                             &PartEntry->SectorCount.QuadPart) ||
+        PartEntry->SectorCount.QuadPart <= CurrentDisk->SectorAlignment)
     {
         ConPuts(StdOut, L"No disk space left for an extended partition!\n");
         return EXIT_SUCCESS;
@@ -843,7 +854,10 @@ CreatePrimaryMbrPartition(
          ListEntry = ListEntry->Flink)
     {
         PartEntry = CONTAINING_RECORD(ListEntry, PARTENTRY, ListEntry);
-        if (PartEntry->IsPartitioned)
+        if (PartEntry->IsPartitioned ||
+            !AlignPartitionRange(CurrentDisk->BytesPerSector, CurrentDisk->AlignmentOffset,
+                                 ullSectorCount, &PartEntry->StartSector.QuadPart,
+                                 &PartEntry->SectorCount.QuadPart))
             continue;
 
         if (ullSectorCount == 0)
