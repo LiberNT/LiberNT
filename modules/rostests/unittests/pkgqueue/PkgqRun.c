@@ -21,9 +21,23 @@ typedef struct _RUN_FIXTURE
     LONG InstallsRunning;
     LONG MaxInstallsRunning;
     HANDLE DownloadStarted[ITEMS];
+    HANDLE CancelDone;
+    HANDLE HoldEntered;
+    HANDLE HoldReleased;
+    ULONG HoldDownloaded;
+    ULONG WaitForHold;
+    ULONG ReleaseOnInstalling;
     BOOL OverlapSeen;
+    BOOL PeerSeen;
     DWORD FailDownload;
     ULONG CancelAtDownload;
+    ULONG WaitForPeer;
+    ULONG InstallLast;
+    BOOL InstallLastEarly;
+    ULONG Downloads[ITEMS];
+    LONG DownloadsRunning;
+    LONG MaxDownloadsRunning;
+    LONG DownloadsReturned;
     PKGQ_STATE LastState[ITEMS];
     BOOL StateWentBack;
 } RUN_FIXTURE;
@@ -45,14 +59,36 @@ static DWORD CALLBACK
 RecordDownload(PVOID Context, PPKGQ_QUEUE Queue, ULONG Index)
 {
     RUN_FIXTURE *Fixture = Context;
+    LONG Running = InterlockedIncrement(&Fixture->DownloadsRunning);
 
+    ok(Running <= 2, "%ld downloads run at once\n", Running);
     EnterCriticalSection(&Fixture->Lock);
     Fixture->DownloadOrder[Fixture->DownloadCount++] = Index;
+    Fixture->Downloads[Index]++;
+    if (Running > Fixture->MaxDownloadsRunning)
+        Fixture->MaxDownloadsRunning = Running;
     LeaveCriticalSection(&Fixture->Lock);
     SetEvent(Fixture->DownloadStarted[Index]);
     PkgqReportProgress(Queue, Index, 50);
+    if (Index == Fixture->WaitForHold)
+        ok(WaitForSingleObject(Fixture->HoldEntered, EVENT_WAIT) == WAIT_OBJECT_0, "item %lu was not reported\n",
+           Fixture->HoldDownloaded);
+    if (Index == Fixture->WaitForPeer &&
+        WaitForSingleObject(Fixture->DownloadStarted[Index + 1], EVENT_WAIT) == WAIT_OBJECT_0)
+    {
+        Fixture->PeerSeen = TRUE;
+    }
     if (Index == Fixture->CancelAtDownload)
+    {
         PkgqCancel(Queue);
+        SetEvent(Fixture->CancelDone);
+    }
+    else if (Fixture->CancelAtDownload != (ULONG)-1)
+    {
+        WaitForSingleObject(Fixture->CancelDone, EVENT_WAIT);
+    }
+    InterlockedDecrement(&Fixture->DownloadsRunning);
+    InterlockedIncrement(&Fixture->DownloadsReturned);
     return Index == Fixture->FailDownload ? ERROR_NETWORK_UNREACHABLE : ERROR_SUCCESS;
 }
 
@@ -66,6 +102,8 @@ RecordInstall(PVOID Context, PPKGQ_QUEUE Queue, ULONG Index)
     ok(Running == 1, "%ld installs run at once\n", Running);
     EnterCriticalSection(&Fixture->Lock);
     Fixture->InstallOrder[Fixture->InstallCount++] = Index;
+    if (Index == Fixture->InstallLast && Fixture->DownloadsReturned != ITEMS)
+        Fixture->InstallLastEarly = TRUE;
     if (Running > Fixture->MaxInstallsRunning)
         Fixture->MaxInstallsRunning = Running;
     LeaveCriticalSection(&Fixture->Lock);
@@ -87,11 +125,19 @@ RecordChange(PVOID Context, ULONG Index, PKGQ_STATE State, ULONG Percent, DWORD 
 
     UNREFERENCED_PARAMETER(Percent);
     UNREFERENCED_PARAMETER(Result);
+    if (State == PkgqDownloaded && Index == Fixture->HoldDownloaded)
+    {
+        SetEvent(Fixture->HoldEntered);
+        ok(WaitForSingleObject(Fixture->HoldReleased, EVENT_WAIT) == WAIT_OBJECT_0,
+           "item %lu did not install while item %lu was being reported\n", Fixture->ReleaseOnInstalling, Index);
+    }
     EnterCriticalSection(&Fixture->Lock);
     if (StateRank(State) < StateRank(Fixture->LastState[Index]))
         Fixture->StateWentBack = TRUE;
     Fixture->LastState[Index] = State;
     LeaveCriticalSection(&Fixture->Lock);
+    if (State == PkgqInstalling && Index == Fixture->ReleaseOnInstalling)
+        SetEvent(Fixture->HoldReleased);
 }
 
 static PPKGQ_QUEUE
@@ -103,6 +149,9 @@ FixtureStart(RUN_FIXTURE *Fixture, const ULONG *Flags)
     InitializeCriticalSection(&Fixture->Lock);
     for (Index = 0; Index < ITEMS; Index++)
         Fixture->DownloadStarted[Index] = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Fixture->CancelDone = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Fixture->HoldEntered = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Fixture->HoldReleased = CreateEventW(NULL, TRUE, FALSE, NULL);
     return PkgqCreate(ITEMS, Flags, &Callbacks);
 }
 
@@ -114,6 +163,9 @@ FixtureEnd(RUN_FIXTURE *Fixture, PPKGQ_QUEUE Queue)
     PkgqDestroy(Queue);
     for (Index = 0; Index < ITEMS; Index++)
         CloseHandle(Fixture->DownloadStarted[Index]);
+    CloseHandle(Fixture->CancelDone);
+    CloseHandle(Fixture->HoldEntered);
+    CloseHandle(Fixture->HoldReleased);
     DeleteCriticalSection(&Fixture->Lock);
 }
 
@@ -121,13 +173,17 @@ static VOID
 TestPipeline(VOID)
 {
     static const ULONG Flags[ITEMS] = { 0, PKGQ_ITEM_INSTALL_LAST, 0, 0 };
-    static const ULONG ExpectedInstalls[] = { 0, 1, 3 };
+    static const ULONG ExpectedInstalls[ITEMS] = { 1, 1, 0, 1 };
     RUN_FIXTURE Fixture = { 0 };
+    ULONG Installs[ITEMS] = { 0 };
     PPKGQ_QUEUE Queue;
     ULONG Index;
 
     Fixture.FailDownload = 2;
     Fixture.CancelAtDownload = (ULONG)-1;
+    Fixture.WaitForPeer = 0;
+    Fixture.InstallLast = 1;
+    Fixture.HoldDownloaded = Fixture.WaitForHold = Fixture.ReleaseOnInstalling = (ULONG)-1;
     Queue = FixtureStart(&Fixture, Flags);
     ok(Queue != NULL, "PkgqCreate failed\n");
     if (!Queue)
@@ -135,12 +191,16 @@ TestPipeline(VOID)
     ok(PkgqRun(Queue) == ERROR_SUCCESS, "PkgqRun failed\n");
 
     ok(Fixture.DownloadCount == ITEMS, "%lu downloads\n", Fixture.DownloadCount);
-    for (Index = 0; Index < Fixture.DownloadCount; Index++)
-        ok(Fixture.DownloadOrder[Index] == Index, "download %lu was item %lu\n", Index, Fixture.DownloadOrder[Index]);
-    ok(Fixture.InstallCount == ARRAYSIZE(ExpectedInstalls), "%lu installs\n", Fixture.InstallCount);
-    for (Index = 0; Index < Fixture.InstallCount && Index < ARRAYSIZE(ExpectedInstalls); Index++)
-        ok(Fixture.InstallOrder[Index] == ExpectedInstalls[Index], "install %lu was item %lu\n", Index,
-           Fixture.InstallOrder[Index]);
+    for (Index = 0; Index < ITEMS; Index++)
+        ok(Fixture.Downloads[Index] == 1, "item %lu downloaded %lu times\n", Index, Fixture.Downloads[Index]);
+    ok(Fixture.PeerSeen, "item 1 did not download beside item 0\n");
+    ok(Fixture.MaxDownloadsRunning == 2, "%ld downloads ran at once\n", Fixture.MaxDownloadsRunning);
+    ok(Fixture.InstallCount == 3, "%lu installs\n", Fixture.InstallCount);
+    for (Index = 0; Index < Fixture.InstallCount; Index++)
+        Installs[Fixture.InstallOrder[Index]]++;
+    for (Index = 0; Index < ITEMS; Index++)
+        ok(Installs[Index] == ExpectedInstalls[Index], "item %lu installed %lu times\n", Index, Installs[Index]);
+    ok(!Fixture.InstallLastEarly, "the install-last item installed before every download ended\n");
     ok(Fixture.OverlapSeen, "item 1 did not download while item 0 installed\n");
     ok(Fixture.MaxInstallsRunning == 1, "%ld installs ran at once\n", Fixture.MaxInstallsRunning);
     ok(!Fixture.StateWentBack, "an item's reported state went back\n");
@@ -162,6 +222,9 @@ TestCancelDuringDownload(VOID)
 
     Fixture.FailDownload = (ULONG)-1;
     Fixture.CancelAtDownload = 1;
+    Fixture.WaitForPeer = (ULONG)-1;
+    Fixture.InstallLast = (ULONG)-1;
+    Fixture.HoldDownloaded = Fixture.WaitForHold = Fixture.ReleaseOnInstalling = (ULONG)-1;
     Queue = FixtureStart(&Fixture, NULL);
     ok(Queue != NULL, "PkgqCreate failed\n");
     if (!Queue)
@@ -169,6 +232,7 @@ TestCancelDuringDownload(VOID)
     ok(PkgqRun(Queue) == ERROR_SUCCESS, "PkgqRun failed\n");
     ok(PkgqIsCancelled(Queue), "the queue is not cancelled\n");
     ok(Fixture.DownloadCount == 2, "%lu downloads after a cancel in the second\n", Fixture.DownloadCount);
+    ok(Fixture.MaxDownloadsRunning == 2, "%ld downloads ran at once\n", Fixture.MaxDownloadsRunning);
     for (Index = 1; Index < ITEMS; Index++)
     {
         ok(PkgqGetState(Queue, Index) == PkgqCancelled, "item %lu state %d\n", Index, PkgqGetState(Queue, Index));
@@ -180,8 +244,36 @@ TestCancelDuringDownload(VOID)
     FixtureEnd(&Fixture, Queue);
 }
 
+/* Item 0's "downloaded" report is held until item 1 installs: item 0 must not install before its report. */
+static VOID
+TestDownloadedReportedBeforeInstall(VOID)
+{
+    RUN_FIXTURE Fixture = { 0 };
+    PPKGQ_QUEUE Queue;
+    ULONG Index;
+
+    Fixture.FailDownload = Fixture.CancelAtDownload = Fixture.WaitForPeer = Fixture.InstallLast = (ULONG)-1;
+    Fixture.HoldDownloaded = 0;
+    Fixture.WaitForHold = 1;
+    Fixture.ReleaseOnInstalling = 1;
+    Queue = FixtureStart(&Fixture, NULL);
+    ok(Queue != NULL, "PkgqCreate failed\n");
+    if (!Queue)
+        return;
+    ok(PkgqRun(Queue) == ERROR_SUCCESS, "PkgqRun failed\n");
+    ok(!Fixture.StateWentBack, "an item was reported downloaded after it was reported installing\n");
+    ok(Fixture.InstallCount == ITEMS, "%lu installs\n", Fixture.InstallCount);
+    ok(Fixture.InstallCount > 0 && Fixture.InstallOrder[0] == 1, "item %lu installed before item 1\n",
+       Fixture.InstallOrder[0]);
+    for (Index = 0; Index < ITEMS; Index++)
+        ok(Fixture.LastState[Index] == PkgqInstalled, "item %lu last reported state %d\n", Index,
+           Fixture.LastState[Index]);
+    FixtureEnd(&Fixture, Queue);
+}
+
 START_TEST(PkgqRun)
 {
     TestPipeline();
     TestCancelDuringDownload();
+    TestDownloadedReportedBeforeInstall();
 }

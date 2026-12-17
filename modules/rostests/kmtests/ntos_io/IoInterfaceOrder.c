@@ -528,6 +528,7 @@ START_TEST(IoInterfaceOrderCheck)
     PVOID NotifyEntry = NULL;
     UNICODE_STRING Backslash = RTL_CONSTANT_STRING(L"a\\b");
     UNICODE_STRING Slash = RTL_CONSTANT_STRING(L"a/b");
+    UNICODE_STRING Long;
     UNICODE_STRING Again;
     UNICODE_STRING First = { 0 };
     UNICODE_STRING Second = { 0 };
@@ -542,7 +543,8 @@ START_TEST(IoInterfaceOrderCheck)
     PDEVICE_OBJECT Pdo;
     WCHAR Name[128];
     PZZWSTR List;
-    NTSTATUS Status;
+    ULONG Index;
+    NTSTATUS Status, LongStatus;
 
     if (!ReadDeviceName(Name, RTL_NUMBER_OF(Name))) return;
 
@@ -576,6 +578,20 @@ START_TEST(IoInterfaceOrderCheck)
     RtlFreeUnicodeString(&Again);
     ok_once(IoRegisterDeviceInterface(Pdo, &TestInterface, &Slash, &Again), STATUS_INVALID_DEVICE_REQUEST);
     RtlFreeUnicodeString(&Again);
+
+    /* A reference string that leaves no room in a counted string for the link name is refused */
+    Long.Length = Long.MaximumLength = MAXUSHORT & ~1;
+    Long.Buffer = ExAllocatePoolWithTag(PagedPool, Long.Length, 'kDtK');
+    ok(Long.Buffer != NULL, "no memory for the long reference string\n");
+    if (Long.Buffer != NULL)
+    {
+        for (Index = 0; Index < Long.Length / sizeof(WCHAR); Index++) Long.Buffer[Index] = L'x';
+        RtlInitEmptyUnicodeString(&Again, NULL, 0);
+        LongStatus = IoRegisterDeviceInterface(Pdo, &TestInterface, &Long, &Again);
+        ok(!NT_SUCCESS(LongStatus), "a reference string of %u bytes was registered as %wZ\n", Long.Length, &Again);
+        if (NT_SUCCESS(LongStatus)) RtlFreeUnicodeString(&Again);
+        ExFreePoolWithTag(Long.Buffer, 'kDtK');
+    }
 
     if (NT_SUCCESS(Status)) Status = IoRegisterDeviceInterface(Pdo, &TestInterface, &ReferenceB, &Second);
     ok_eq_hex(Status, STATUS_SUCCESS);

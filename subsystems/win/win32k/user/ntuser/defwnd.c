@@ -737,6 +737,8 @@ IntDefWindowProc(
       case WM_POINTERDOWN:
       case WM_POINTERUPDATE:
       case WM_POINTERUP:
+      case WM_POINTERWHEEL:
+      case WM_POINTERHWHEEL:
       case WM_NCPOINTERDOWN:
       case WM_NCPOINTERUPDATE:
       case WM_NCPOINTERUP:

@@ -37,7 +37,7 @@ IopBuildInterfaceName(
     UNICODE_STRING GuidString;
     UNICODE_STRING Escaped;
     NTSTATUS Status;
-    USHORT Length;
+    ULONG Length;
     PWCHAR Buffer;
     USHORT Index;
 
@@ -56,6 +56,11 @@ IopBuildInterfaceName(
                   ? ReferenceString->Length + (USHORT)sizeof(WCHAR)
                   : 0) +
              (USHORT)sizeof(WCHAR);
+    if (Length > MAXUSHORT)
+    {
+        RtlFreeUnicodeString(&GuidString);
+        return STATUS_INVALID_PARAMETER;
+    }
 
     Buffer = ExAllocatePoolZero(PagedPool, Length, TAG_IO_NAME);
     if (Buffer == NULL)
@@ -66,7 +71,7 @@ IopBuildInterfaceName(
 
     Name->Buffer = Buffer;
     Name->Length = 0;
-    Name->MaximumLength = Length;
+    Name->MaximumLength = (USHORT)Length;
 
     if (RegistryForm)
     {
@@ -120,18 +125,19 @@ IopBuildReferenceKeyName(
     _In_opt_ PCWSTR Suffix,
     _Out_ PUNICODE_STRING Name)
 {
-    USHORT Length;
+    ULONG Length;
     PWCHAR Buffer;
 
     Length = (USHORT)sizeof(WCHAR) +
              ((ReferenceString != NULL) ? ReferenceString->Length : 0) +
              (USHORT)((Suffix != NULL) ? wcslen(Suffix) * sizeof(WCHAR) : 0) +
              (USHORT)sizeof(WCHAR);
+    if (Length > MAXUSHORT) return STATUS_INVALID_PARAMETER;
 
     Buffer = ExAllocatePoolZero(PagedPool, Length, TAG_IO_NAME);
     if (Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
-    RtlInitEmptyUnicodeString(Name, Buffer, Length);
+    RtlInitEmptyUnicodeString(Name, Buffer, (USHORT)Length);
     RtlAppendUnicodeToString(Name, L"#");
     if (ReferenceString != NULL) RtlAppendUnicodeStringToString(Name, ReferenceString);
     if (Suffix != NULL) RtlAppendUnicodeToString(Name, Suffix);

@@ -19,8 +19,12 @@ typedef struct _IOP_REQUEST
     PKEVENT EventObject;
     PIRP Irp;
     PIO_STACK_LOCATION StackPtr;
+    PIO_STATUS_BLOCK UserIosb;
+    PIO_APC_ROUTINE ApcRoutine;
+    PVOID ApcContext;
     ACCESS_MASK GrantedAccess;
     KPROCESSOR_MODE PreviousMode;
+    UCHAR MajorFunction;
     BOOLEAN SynchIo;
     BOOLEAN Locked;
 } IOP_REQUEST, *PIOP_REQUEST;
@@ -65,7 +69,7 @@ IopCaptureUserIoStatusBlock(
 
 static
 NTSTATUS
-IopBeginRequest(
+IopStartRequest(
     _Out_ PIOP_REQUEST Request,
     _In_ HANDLE FileHandle,
     _In_ ACCESS_MASK DesiredAccess,
@@ -115,6 +119,8 @@ IopBeginRequest(
     }
 
     Request->FileObject = FileObject;
+    Request->UserIosb = IoStatusBlock;
+    Request->MajorFunction = MajorFunction;
 
     if (EventHandle != NULL)
     {
@@ -165,29 +171,6 @@ IopBeginRequest(
         return STATUS_NO_SUCH_DEVICE;
     }
 
-    Request->Irp = IoAllocateIrp(Request->DeviceObject->StackSize, FALSE);
-    if (Request->Irp == NULL)
-    {
-        if (Request->Locked) IopUnlockFileObject(FileObject);
-        if (Request->EventObject != NULL)
-        {
-            ObDereferenceObject(Request->EventObject);
-        }
-
-        ObDereferenceObject(FileObject);
-        return STATUS_INSUFFICIENT_RESOURCES;
-    }
-
-    Request->Irp->Tail.Overlay.OriginalFileObject = FileObject;
-    Request->Irp->Tail.Overlay.Thread = PsGetCurrentThread();
-    Request->Irp->RequestorMode = PreviousMode;
-    Request->Irp->UserIosb = IoStatusBlock;
-    Request->Irp->UserEvent = Request->EventObject;
-
-    Request->StackPtr = IoGetNextIrpStackLocation(Request->Irp);
-    Request->StackPtr->MajorFunction = MajorFunction;
-    Request->StackPtr->FileObject = FileObject;
-
     return STATUS_SUCCESS;
 }
 
@@ -209,6 +192,63 @@ IopAbortRequest(
     }
 
     ObDereferenceObject(Request->FileObject);
+}
+
+static
+NTSTATUS
+IopAllocateRequestPacket(
+    _Inout_ PIOP_REQUEST Request)
+{
+    PIRP Irp;
+
+    ASSERT(Request->Irp == NULL);
+    ASSERT(Request->DeviceObject != NULL);
+    ASSERT(!Request->Locked || Request->SynchIo);
+
+    Irp = IoAllocateIrp(Request->DeviceObject->StackSize, FALSE);
+    if (Irp == NULL)
+    {
+        IopAbortRequest(Request);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Irp->Tail.Overlay.OriginalFileObject = Request->FileObject;
+    Irp->Tail.Overlay.Thread = PsGetCurrentThread();
+    Irp->RequestorMode = Request->PreviousMode;
+    Irp->UserIosb = Request->UserIosb;
+    Irp->UserEvent = Request->EventObject;
+
+    Request->Irp = Irp;
+    Request->StackPtr = IoGetNextIrpStackLocation(Irp);
+    Request->StackPtr->MajorFunction = Request->MajorFunction;
+    Request->StackPtr->FileObject = Request->FileObject;
+
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+IopBeginRequest(
+    _Out_ PIOP_REQUEST Request,
+    _In_ HANDLE FileHandle,
+    _In_ ACCESS_MASK DesiredAccess,
+    _In_opt_ HANDLE EventHandle,
+    _In_ PIO_STATUS_BLOCK IoStatusBlock,
+    _In_ UCHAR MajorFunction,
+    _In_ BOOLEAN RequireLock)
+{
+    NTSTATUS Status;
+
+    Status = IopStartRequest(Request,
+                             FileHandle,
+                             DesiredAccess,
+                             EventHandle,
+                             IoStatusBlock,
+                             MajorFunction,
+                             RequireLock);
+    if (Status != STATUS_SUCCESS) return Status;
+
+    return IopAllocateRequestPacket(Request);
 }
 
 static
@@ -248,16 +288,14 @@ IopSetAsyncParameters(
     _In_opt_ PIO_APC_ROUTINE ApcRoutine,
     _In_opt_ PVOID ApcContext)
 {
-    PIRP Irp = Request->Irp;
-
     if (ApcRoutine != NULL && Request->FileObject->CompletionContext != NULL)
     {
         IopAbortRequest(Request);
         return STATUS_INVALID_PARAMETER;
     }
 
-    Irp->Overlay.AsynchronousParameters.UserApcRoutine = ApcRoutine;
-    Irp->Overlay.AsynchronousParameters.UserApcContext = ApcContext;
+    Request->ApcRoutine = ApcRoutine;
+    Request->ApcContext = ApcContext;
 
     return STATUS_SUCCESS;
 }
@@ -275,7 +313,7 @@ IopBeginRequestEitherAccess(
 {
     NTSTATUS Status;
 
-    Status = IopBeginRequest(Request,
+    Status = IopStartRequest(Request,
                              FileHandle,
                              FirstAccess,
                              EventHandle,
@@ -284,7 +322,7 @@ IopBeginRequestEitherAccess(
                              TRUE);
     if (Status != STATUS_ACCESS_DENIED) return Status;
 
-    return IopBeginRequest(Request,
+    return IopStartRequest(Request,
                            FileHandle,
                            SecondAccess,
                            EventHandle,
@@ -327,6 +365,11 @@ IopIssueRequest(
     BOOLEAN LocalWait;
     BOOLEAN Deferred;
     NTSTATUS Status;
+
+    ASSERT(Request->Irp != NULL);
+
+    Request->Irp->Overlay.AsynchronousParameters.UserApcRoutine = Request->ApcRoutine;
+    Request->Irp->Overlay.AsynchronousParameters.UserApcContext = Request->ApcContext;
 
     KeClearEvent(&Request->FileObject->Event);
 
@@ -433,6 +476,8 @@ IopTryFastIo(
     PFILE_OBJECT FileObject = Request->FileObject;
     PFAST_IO_DISPATCH FastIo;
 
+    ASSERT(Request->Irp == NULL);
+
     /* TODO: a file opened for asynchronous I/O always gets a packet */
     if (!Request->SynchIo || FileObject->PrivateCacheMap == NULL) return FALSE;
 
@@ -489,6 +534,9 @@ IopFinishFastIo(
 {
     NTSTATUS Status = IoStatus->Status;
 
+    ASSERT(Request->Irp == NULL);
+    ASSERT(Status != STATUS_PENDING);
+
     IopUpdateOperationCount(TransferType);
     IopUpdateTransferCount(TransferType, (ULONG)IoStatus->Information);
 
@@ -534,6 +582,7 @@ IopTryFastLock(
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Request->DeviceObject != NULL);
+    ASSERT(Request->Irp == NULL);
     ASSERT(!Request->SynchIo || Request->Locked);
 
     /* TODO: a request with an APC routine, or on a file bound to a completion port, always gets a packet */
@@ -615,7 +664,7 @@ NtReadFile(
         if (!NT_SUCCESS(Status)) return Status;
     }
 
-    Status = IopBeginRequest(&Request,
+    Status = IopStartRequest(&Request,
                              FileHandle,
                              FILE_READ_DATA,
                              Event,
@@ -626,8 +675,6 @@ NtReadFile(
 
     Status = IopSetAsyncParameters(&Request, ApcRoutine, ApcContext);
     if (!NT_SUCCESS(Status)) return Status;
-
-    Irp = Request.Irp;
 
     if (Request.PreviousMode != KernelMode)
     {
@@ -708,6 +755,10 @@ NtReadFile(
                                IopReadTransfer);
     }
 
+    Status = IopAllocateRequestPacket(&Request);
+    if (Status != STATUS_SUCCESS) return Status;
+
+    Irp = Request.Irp;
     Irp->Flags = IRP_READ_OPERATION | IRP_DEFER_IO_COMPLETION;
     if (Request.FileObject->Flags & FO_NO_INTERMEDIATE_BUFFERING)
     {
@@ -804,7 +855,7 @@ NtWriteFile(
 
     DesiredAccess = FILE_WRITE_DATA;
 
-    Status = IopBeginRequest(&Request,
+    Status = IopStartRequest(&Request,
                              FileHandle,
                              DesiredAccess,
                              Event,
@@ -813,7 +864,7 @@ NtWriteFile(
                              TRUE);
     if (Status == STATUS_ACCESS_DENIED)
     {
-        Status = IopBeginRequest(&Request,
+        Status = IopStartRequest(&Request,
                                  FileHandle,
                                  FILE_APPEND_DATA,
                                  Event,
@@ -826,8 +877,6 @@ NtWriteFile(
 
     Status = IopSetAsyncParameters(&Request, ApcRoutine, ApcContext);
     if (!NT_SUCCESS(Status)) return Status;
-
-    Irp = Request.Irp;
 
     if (Request.PreviousMode != KernelMode)
     {
@@ -922,6 +971,10 @@ NtWriteFile(
                                IopWriteTransfer);
     }
 
+    Status = IopAllocateRequestPacket(&Request);
+    if (Status != STATUS_SUCCESS) return Status;
+
+    Irp = Request.Irp;
     Irp->Flags = IRP_WRITE_OPERATION | IRP_DEFER_IO_COMPLETION;
     if (Request.FileObject->Flags & FO_NO_INTERMEDIATE_BUFFERING)
     {
@@ -1195,6 +1248,9 @@ NtFlushBuffersFile(
                                          IRP_MJ_FLUSH_BUFFERS);
     if (Status != STATUS_SUCCESS) return Status;
 
+    Status = IopAllocateRequestPacket(&Request);
+    if (Status != STATUS_SUCCESS) return Status;
+
     Request.Irp->Flags = IRP_SYNCHRONOUS_API | IRP_DEFER_IO_COMPLETION;
 
     return IopIssueRequest(&Request, IopOtherTransfer);
@@ -1229,6 +1285,9 @@ NtFlushBuffersFileEx(
                                          NULL,
                                          IoStatusBlock,
                                          IRP_MJ_FLUSH_BUFFERS);
+    if (Status != STATUS_SUCCESS) return Status;
+
+    Status = IopAllocateRequestPacket(&Request);
     if (Status != STATUS_SUCCESS) return Status;
 
     Request.Irp->Flags = IRP_SYNCHRONOUS_API | IRP_DEFER_IO_COMPLETION;
@@ -1304,6 +1363,9 @@ NtLockFile(
     {
         return IopFinishFastIo(&Request, &FastIoStatus, IoStatusBlock, IopOtherTransfer);
     }
+
+    Status = IopAllocateRequestPacket(&Request);
+    if (Status != STATUS_SUCCESS) return Status;
 
     PooledLength = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*PooledLength), TAG_IO);
     if (PooledLength == NULL)
@@ -1384,6 +1446,9 @@ NtUnlockFile(
         return IopFinishFastIo(&Request, &FastIoStatus, IoStatusBlock, IopOtherTransfer);
     }
 
+    Status = IopAllocateRequestPacket(&Request);
+    if (Status != STATUS_SUCCESS) return Status;
+
     Request.Irp->Flags = IRP_SYNCHRONOUS_API;
     Request.StackPtr->MinorFunction = IRP_MN_UNLOCK_SINGLE;
     Request.StackPtr->Parameters.LockControl.Length = &CapturedLength;
@@ -1410,6 +1475,7 @@ IopTryFastDeviceControl(
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     ASSERT(Request->DeviceObject != NULL);
+    ASSERT(Request->Irp == NULL);
     ASSERT(!Request->SynchIo || Request->Locked);
 
     /* TODO: a request with an APC routine, or on a file bound to a completion port, always gets a packet */
@@ -1470,7 +1536,7 @@ IopDeviceFsIoControl(
     DesiredAccess = (ACCESS_MASK)((IoControlCode >> 14) & 0x3);
     if (DesiredAccess == FILE_ANY_ACCESS) DesiredAccess = 0;
 
-    Status = IopBeginRequest(&Request,
+    Status = IopStartRequest(&Request,
                              DeviceHandle,
                              DesiredAccess,
                              Event,
@@ -1482,8 +1548,6 @@ IopDeviceFsIoControl(
 
     Status = IopSetAsyncParameters(&Request, UserApcRoutine, UserApcContext);
     if (!NT_SUCCESS(Status)) return Status;
-
-    Irp = Request.Irp;
 
     if (IsDevIoCtl &&
         IopTryFastDeviceControl(&Request,
@@ -1503,9 +1567,13 @@ IopDeviceFsIoControl(
         }
 
         /* TODO: the file's own event is not signalled when the fast routine finishes a request on a file opened for asynchronous I/O */
-        return IopFinishFastIo(&Request, &FastIoStatus, Irp->UserIosb, IopOtherTransfer);
+        return IopFinishFastIo(&Request, &FastIoStatus, Request.UserIosb, IopOtherTransfer);
     }
 
+    Status = IopAllocateRequestPacket(&Request);
+    if (Status != STATUS_SUCCESS) return Status;
+
+    Irp = Request.Irp;
     Irp->Flags = IRP_DEFER_IO_COMPLETION;
 
     Request.StackPtr->Parameters.DeviceIoControl.IoControlCode = IoControlCode;

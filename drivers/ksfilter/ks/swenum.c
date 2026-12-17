@@ -385,6 +385,9 @@ KspCreateDeviceReference(
         Entry = Entry->Flink;
     }
 
+    if (ItemExists)
+        FreeItem(DeviceName);
+
     if (!ItemExists)
     {
         /* allocate new device entry */

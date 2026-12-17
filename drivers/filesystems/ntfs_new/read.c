@@ -543,6 +543,8 @@ NtfsPostAsyncRead(
     PIO_STACK_LOCATION IrpSp = IoGetCurrentIrpStackLocation(Irp);
     PFileContextBlock FileCB;
     PIO_WORKITEM WorkItem;
+    PERESOURCE Resource;
+    NTSTATUS Status;
 
     if (VolumeDeviceObject == NtfsDiskFileSystemDeviceObject ||
         Irp->Tail.Overlay.DriverContext[0] == NTFS_POSTED_READ ||
@@ -560,6 +562,21 @@ NtfsPostAsyncRead(
     FileCB = NtfsGetFileContext(IrpSp->FileObject);
     if (!FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec)
         return FALSE;
+
+    /* Do not post a poisoned read that can never consume the stream. */
+    Resource = NtfsGetMainResource(FileCB);
+    KeEnterCriticalRegion();
+    if (!ExAcquireResourceSharedLite(Resource, FALSE))
+    {
+        KeLeaveCriticalRegion();
+        return FALSE;
+    }
+    Status = NtfsFileRecordCheckDurableState(FileCB->FileRec);
+    ExReleaseResourceLite(Resource);
+    KeLeaveCriticalRegion();
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
     if (!NT_SUCCESS(NtfsLockTransferBuffer(Irp, IrpSp->Parameters.Read.Length, IoWriteAccess)))
         return FALSE;
 
@@ -661,6 +678,14 @@ NtfsAsyncDirectRead(
     KeEnterCriticalRegion();
     if (!ExAcquireResourceSharedLite(Resource, FALSE))
     {
+        KeLeaveCriticalRegion();
+        return FALSE;
+    }
+
+    Status = NtfsFileRecordCheckDurableState(FileCB->FileRec);
+    if (!NT_SUCCESS(Status))
+    {
+        ExReleaseResourceLite(Resource);
         KeLeaveCriticalRegion();
         return FALSE;
     }
@@ -814,6 +839,10 @@ NtfsFsdRead(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         Status = STATUS_INVALID_DEVICE_REQUEST;
         goto Complete;
     }
+
+    Status = NtfsFileRecordCheckDurableState(FileCB->FileRec);
+    if (!NT_SUCCESS(Status))
+        goto Complete;
 
     /*
      * A direct or uncached read bypasses the VACB that normally shares the

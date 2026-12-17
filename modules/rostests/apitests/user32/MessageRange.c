@@ -57,12 +57,12 @@ static VOID TestMessage(HWND hWnd, UINT Msg, WPARAM wParam, BOOL Valid)
         Pump();
         if (Valid)
         {
-            ok(Result != 0, "0x%x, call %lu: returned %Id, error %lu\n", Msg, Api, Result, GetLastError());
+            ok(Result != 0, "0x%x, call %lu: returned %Id, error %lu\n", Msg, Api, (ptrdiff_t)Result, GetLastError());
             ok(s_Seen == 1, "0x%x, call %lu: seen %lu times\n", Msg, Api, s_Seen);
         }
         else
         {
-            ok(Result == 0, "0x%x, call %lu: returned %Id\n", Msg, Api, Result);
+            ok(Result == 0, "0x%x, call %lu: returned %Id\n", Msg, Api, (ptrdiff_t)Result);
             if (Api != 4)
                 ok(GetLastError() == ERROR_INVALID_PARAMETER, "0x%x, call %lu: error %lu\n", Msg, Api, GetLastError());
             ok(s_Seen == 0 && s_Callbacks == 0, "0x%x, call %lu: seen %lu times, %lu callbacks\n", Msg, Api, s_Seen, s_Callbacks);

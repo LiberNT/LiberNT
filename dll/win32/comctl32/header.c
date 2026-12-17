@@ -1692,7 +1692,7 @@ HEADER_Create (HWND hwnd, const CREATESTRUCTW *lpcs)
     infoPtr->himl = 0;
     infoPtr->iHotItem = -1;
     infoPtr->iHotDivider = -1;
-    infoPtr->iMargin = 3*GetSystemMetrics(SM_CXEDGE);
+    infoPtr->iMargin = 3 * GetSystemMetricsForDpi(SM_CXEDGE, GetDpiForWindow(hwnd));
     infoPtr->nNotifyFormat =
 	SendMessageW (infoPtr->hwndNotify, WM_NOTIFYFORMAT, (WPARAM)hwnd, NF_QUERY);
     infoPtr->filter_change_timeout = 1000;
