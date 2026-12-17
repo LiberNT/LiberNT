@@ -146,6 +146,39 @@ int main(void)
     HOST_CHECK(QueuedOn(&Pinned, 3));
     HOST_CHECK(QueuedOn(&Starved, 1));
 
+    /* A preempted thread goes back to the head of its queue with the current tick: the older thread behind it is owed the turn */
+    Reset();
+    Queue(&Starved, 3, 8, 20);
+    RtlZeroMemory(&Recent, sizeof(Recent));
+    Recent.Priority = 8;
+    Recent.BasePriority = 8;
+    AllowAll(&Recent);
+    Recent.Preempted = TRUE;
+    KiAcquirePrcbLock(&Pcr[3].Prcb);
+    KiQueueReadyThread(&Recent, &Pcr[3].Prcb);
+    HOST_CHECK(Pcr[3].Prcb.DispatcherReadyListHead[8].Flink == &Recent.WaitListEntry);
+    HOST_CHECK(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK_MSG(QueuedOn(&Starved, 1), "the thread just preempted was taken ahead of the one that waited twenty ticks");
+    HOST_CHECK(QueuedOn(&Recent, 3));
+
+    /* A thread queued on another processor after the balancing processor read the clock is the newest, not the oldest */
+    Reset();
+    Queue(&Recent, 0, 8, 0);
+    Recent.WaitTime = KeTickCount.LowPart + 1;
+    Queue(&Starved, 3, 8, 20);
+    HOST_CHECK(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK_MSG(QueuedOn(&Starved, 1), "a thread queued after the clock was read looked as if it had waited a whole wrap");
+    HOST_CHECK(QueuedOn(&Recent, 0));
+
+    /* The tick counter wraps: the thread queued before the wrap waited longer */
+    Reset();
+    KeTickCount.LowPart = 5;
+    Queue(&Recent, 0, 8, 2);
+    Queue(&Starved, 3, 8, 20);
+    HOST_CHECK(Starved.WaitTime > Recent.WaitTime);
+    HOST_CHECK(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK_MSG(QueuedOn(&Starved, 1), "the thread queued before the tick counter wrapped lost to a newer one");
+
     /* Processor 1 ends a turn with nothing queued: the thread waiting on processor 3 runs now, not after another turn */
     Reset();
     Queue(&Starved, 3, 8, 20);

@@ -1607,7 +1607,7 @@ KiBalanceReadyQueues(
     PKPRCB Source, BestSource = NULL;
     PKTHREAD Thread, BestThread = NULL;
     PLIST_ENTRY Head, Entry;
-    ULONG Processor, Summary, Now, Waited, BestWaited = 0, Own;
+    ULONG Processor, Summary, BestWaitTime = 0, Own;
     LONG Priority, BestPriority = -1;
     BOOLEAN Found;
 
@@ -1622,8 +1622,6 @@ KiBalanceReadyQueues(
             return FALSE;
         BestPriority++;
     }
-
-    Now = KeTickCount.LowPart;
 
     /* The thread that has waited longest at the best priority any queue holds is the one owed a processor */
     for (Found = KiFindProcessorInSet(KeActiveProcessors.Bitmap, 0, &Processor);
@@ -1659,15 +1657,14 @@ KiBalanceReadyQueues(
                     continue;
                 }
 
-                Waited = Now - Thread->WaitTime;
-                if ((BestThread == NULL) || (Priority > BestPriority) || (Waited > BestWaited))
+                /* A preempted thread goes back to the head with a fresh tick, so the whole list is compared */
+                if ((BestThread == NULL) || (Priority > BestPriority) || ((LONG)(Thread->WaitTime - BestWaitTime) < 0))
                 {
                     BestSource = Source;
                     BestThread = Thread;
                     BestPriority = Priority;
-                    BestWaited = Waited;
+                    BestWaitTime = Thread->WaitTime;
                 }
-                break;
             }
 
             if (Priority == BestPriority)
