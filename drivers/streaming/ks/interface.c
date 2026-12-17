@@ -52,7 +52,6 @@ typedef struct _KSAV_REMOTE
     KSAV_UNKNOWN Unknown;
     LONG References;
     PFILE_OBJECT FileObject;
-    PKSIDEFAULTCLOCK Clock;
     KSCLOCK_FUNCTIONTABLE Functions;
 } KSAV_REMOTE, *PKSAV_REMOTE;
 
@@ -295,8 +294,6 @@ KspRemoteRelease(
     ASSERT(References >= 0);
     if (References != 0)
         return References;
-    if (Remote->Clock != NULL)
-        KspReleaseClock(Remote->Clock);
     if (Remote->FileObject != NULL)
         ObDereferenceObject(Remote->FileObject);
     ExFreePoolWithTag(Remote, KSAV_INTERFACE_TAG);
@@ -426,6 +423,26 @@ KspQueryFile(
     return Status;
 }
 
+/* A sink only has an answer when its source is a pin of this driver. The control mutex keeps that pin from closing. */
+static
+NTSTATUS
+KspQuerySource(
+    _In_ PKSAV_PIN Sink,
+    _In_ BOOLEAN OfFilter,
+    _In_ const GUID *InterfaceId,
+    _Out_ PVOID *Interface)
+{
+    BOOLEAN Entered = KspEnterControl(&Sink->Filter->ControlMutex);
+    PKSAV_OBJECT Object = NULL;
+    NTSTATUS Status;
+
+    if (Sink->Source != NULL)
+        Object = OfFilter ? &Sink->Source->Filter->Object : &Sink->Source->Object;
+    Status = KspQueryFile(NULL, Object, InterfaceId, Interface);
+    KspLeaveControl(&Sink->Filter->ControlMutex, Entered);
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 KsPinGetConnectedPinInterface(
@@ -433,10 +450,13 @@ KsPinGetConnectedPinInterface(
     _In_ const GUID *InterfaceId,
     _Out_ PVOID *Interface)
 {
-    PKSAV_PIN Source = KspPin(Pin);
+    PKSAV_PIN Own = KspPin(Pin);
+    const KSAV_CONNECTION *Connection = &Own->Connection;
 
     PAGED_CODE();
-    return KspQueryFile(Source->Connection.File, Source->Connection.Pin != NULL ? &Source->Connection.Pin->Object : NULL, InterfaceId, Interface);
+    if (Connection->File == NULL)
+        return KspQuerySource(Own, FALSE, InterfaceId, Interface);
+    return KspQueryFile(Connection->File, Connection->Pin != NULL ? &Connection->Pin->Object : NULL, InterfaceId, Interface);
 }
 
 NTSTATUS
@@ -446,11 +466,13 @@ KsPinGetConnectedFilterInterface(
     _In_ const GUID *InterfaceId,
     _Out_ PVOID *Interface)
 {
-    PKSAV_PIN Source = KspPin(Pin);
-    PFILE_OBJECT FilterFile = Source->Connection.File != NULL ? Source->Connection.File->RelatedFileObject : NULL;
+    PKSAV_PIN Own = KspPin(Pin);
+    const KSAV_CONNECTION *Connection = &Own->Connection;
 
     PAGED_CODE();
-    return KspQueryFile(FilterFile, Source->Connection.Pin != NULL ? &Source->Connection.Pin->Filter->Object : NULL, InterfaceId, Interface);
+    if (Connection->File == NULL)
+        return KspQuerySource(Own, TRUE, InterfaceId, Interface);
+    return KspQueryFile(Connection->File->RelatedFileObject, Connection->Pin != NULL ? &Connection->Pin->Filter->Object : NULL, InterfaceId, Interface);
 }
 
 static
@@ -476,10 +498,7 @@ KspClockGetTime(
     _In_ PVOID This)
 {
     PKSAV_REMOTE Remote = This;
-    LONGLONG Physical;
 
-    if (Remote->Clock != NULL)
-        return KspClockTime(Remote->Clock, &Physical);
     return Remote->Functions.GetTime(Remote->FileObject);
 }
 
@@ -490,12 +509,8 @@ KspClockGetPhysicalTime(
     _In_ PVOID This)
 {
     PKSAV_REMOTE Remote = This;
-    LONGLONG Physical;
 
-    if (Remote->Clock == NULL)
-        return Remote->Functions.GetPhysicalTime(Remote->FileObject);
-    KspClockTime(Remote->Clock, &Physical);
-    return Physical;
+    return Remote->Functions.GetPhysicalTime(Remote->FileObject);
 }
 
 static
@@ -507,8 +522,6 @@ KspClockGetCorrelatedTime(
 {
     PKSAV_REMOTE Remote = This;
 
-    if (Remote->Clock != NULL)
-        return KspClockTime(Remote->Clock, SystemTime);
     return Remote->Functions.GetCorrelatedTime(Remote->FileObject, SystemTime);
 }
 
@@ -520,13 +533,8 @@ KspClockGetCorrelatedPhysicalTime(
     _Out_ PLONGLONG SystemTime)
 {
     PKSAV_REMOTE Remote = This;
-    LONGLONG Physical;
 
-    if (Remote->Clock == NULL)
-        return Remote->Functions.GetCorrelatedPhysicalTime(Remote->FileObject, SystemTime);
-    KspClockTime(Remote->Clock, &Physical);
-    *SystemTime = Physical;
-    return Physical;
+    return Remote->Functions.GetCorrelatedPhysicalTime(Remote->FileObject, SystemTime);
 }
 
 static
@@ -555,10 +563,7 @@ KspClockGetResolution(
 {
     PKSAV_REMOTE Remote = This;
 
-    if (Remote->Clock == NULL)
-        return KspQueryClock(Remote->FileObject, KSPROPERTY_CLOCK_RESOLUTION, Resolution, sizeof(*Resolution));
-    *Resolution = Remote->Clock->Resolution;
-    return STATUS_SUCCESS;
+    return KspQueryClock(Remote->FileObject, KSPROPERTY_CLOCK_RESOLUTION, Resolution, sizeof(*Resolution));
 }
 
 static
@@ -570,10 +575,7 @@ KspClockGetState(
 {
     PKSAV_REMOTE Remote = This;
 
-    if (Remote->Clock == NULL)
-        return KspQueryClock(Remote->FileObject, KSPROPERTY_CLOCK_STATE, State, sizeof(*State));
-    *State = KsGetDefaultClockState(Remote->Clock);
-    return STATUS_SUCCESS;
+    return KspQueryClock(Remote->FileObject, KSPROPERTY_CLOCK_STATE, State, sizeof(*State));
 }
 
 static const KSAV_CLOCK_TABLE KspClockTable =
@@ -593,25 +595,18 @@ KsPinGetReferenceClockInterface(
     NTSTATUS Status;
 
     PAGED_CODE();
-    *Interface = NULL;
-    if (Source->ClockFile == NULL && Source->Clock == NULL)
+    /* A pin that has made a clock gets one only when it was told that this is the master */
+    if (Source->ClockFile == NULL)
         return STATUS_DEVICE_NOT_READY;
 
     Remote = KspCreateRemote(&KspClockTable.Unknown, Source->ClockFile);
     if (Remote == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
-    if (Source->ClockFile != NULL)
+    Status = KspQueryClock(Source->ClockFile, KSPROPERTY_CLOCK_FUNCTIONTABLE, &Remote->Functions, sizeof(Remote->Functions));
+    if (!NT_SUCCESS(Status))
     {
-        Status = KspQueryClock(Source->ClockFile, KSPROPERTY_CLOCK_FUNCTIONTABLE, &Remote->Functions, sizeof(Remote->Functions));
-        if (!NT_SUCCESS(Status))
-        {
-            KspRemoteRelease(Remote);
-            return Status;
-        }
-    }
-    else
-    {
-        Remote->Clock = KspReferenceClock(Source->Clock);
+        KspRemoteRelease(Remote);
+        return Status;
     }
     *Interface = Remote;
     return STATUS_SUCCESS;
@@ -625,7 +620,6 @@ KsPinSetPinClockTime(
 {
     PKSAV_PIN Source = KspPin(Pin);
 
-    PAGED_CODE();
     if (Source->Clock != NULL)
         KsSetDefaultClockTime(Source->Clock, Time);
 }
