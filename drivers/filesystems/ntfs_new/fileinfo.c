@@ -3228,6 +3228,7 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     ULONG OldTimestampMask;
     ULONG BufferLength;
     NTSTATUS Status;
+    BOOLEAN SameSize;
     BOOLEAN AllocationRequest = FALSE;
     BOOLEAN ResourceAcquired = FALSE;
     BOOLEAN PagingResourceAcquired = FALSE;
@@ -3429,6 +3430,8 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             {
                 FileCB->AutomaticTimestampMask =
                     NewTimestampMask;
+                if (FileCB->StreamCB && BasicInformation.Fields != 0)
+                    InterlockedIncrement(&FileCB->StreamCB->BasicChanges);
             }
             else
             {
@@ -3616,6 +3619,7 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         goto Complete;
     }
 
+    SameSize = !AllocationRequest && RequestedSize.QuadPart == NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
     Status = AllocationRequest
         ? NtfsFileRecordSetFileAllocationSize(
             FileCB->FileRec,
@@ -3627,6 +3631,8 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             FileCB->RequestedType,
             FileCB->RequestedStream,
             (ULONGLONG)RequestedSize.QuadPart);
+    if (NT_SUCCESS(Status) && SameSize)
+        Status = NtfsFileRecordUpdateAutomaticTimestamps(FileCB->FileRec, NTFS_BASIC_INFO_FILE_ATTRIBUTES);
     if (NT_SUCCESS(Status))
     {
         /* Size changes also rewrite the parent index's duplicated metadata. */
