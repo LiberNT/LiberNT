@@ -60,6 +60,7 @@ extern void func_FolderReuseObserver(void);
 extern void func_FolderOptionsControlPanel(void);
 extern void func_GetDisplayNameOf(void);
 extern void func_GUIDFromString(void);
+extern void func_DesktopIconPlaces(void);
 extern void func_IconPositions(void);
 extern void func_ExplorerLabelLanguage(void);
 extern void func_FolderTileModes(void);
@@ -232,6 +233,7 @@ const struct test winetest_testlist[] =
     { "FolderOptionsControlPanel", func_FolderOptionsControlPanel },
     { "GetDisplayNameOf", func_GetDisplayNameOf },
     { "GUIDFromString", func_GUIDFromString },
+    { "DesktopIconPlaces", func_DesktopIconPlaces },
     { "IconPositions", func_IconPositions },
     { "ExplorerLabelLanguage", func_ExplorerLabelLanguage },
     { "FolderTileModes", func_FolderTileModes },

@@ -16,6 +16,7 @@ list(APPEND SOURCE
     manifest.cpp
     opqueue.cpp
     portable.cpp
+    scrollclip.cpp
     source.cpp
     source_trust.cpp
     sqlite_index.cpp

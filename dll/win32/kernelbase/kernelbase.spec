@@ -324,7 +324,7 @@
 @ stdcall FreeConsole()
 @ stdcall -thunk FreeEnvironmentStringsA(ptr) kernel32.FreeEnvironmentStringsA
 @ stdcall -thunk FreeEnvironmentStringsW(ptr) kernel32.FreeEnvironmentStringsW
-@ stdcall -thunk FreeLibrary(long) kernel32.FreeLibrary
+@ stdcall FreeLibrary(long)
 @ stdcall -thunk FreeLibraryAndExitThread(long long) kernel32.FreeLibraryAndExitThread
 @ stdcall -version=0x600+ FreeLibraryWhenCallbackReturns(ptr ptr) ntdll.TpCallbackUnloadDllOnCompletion
 @ stdcall -thunk FreeResource(long) kernel32.FreeResource
@@ -792,7 +792,7 @@
 @ stdcall LoadAppInitDlls()
 @ stdcall -thunk LoadLibraryA(str) kernel32.LoadLibraryA
 @ stdcall -thunk LoadLibraryExA(str long long) kernel32.LoadLibraryExA
-@ stdcall -thunk LoadLibraryExW(wstr long long) kernel32.LoadLibraryExW
+@ stdcall LoadLibraryExW(wstr long long)
 @ stdcall -thunk LoadLibraryW(wstr) kernel32.LoadLibraryW
 @ stdcall LoadPackagedLibrary(wstr long)
 @ stdcall -thunk LoadResource(long long) kernel32.LoadResource

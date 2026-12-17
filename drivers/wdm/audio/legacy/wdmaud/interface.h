@@ -471,3 +471,19 @@ typedef struct
              22, \
              METHOD_BUFFERED, \
              FILE_CREATE_TREE_CONNECTION | FILE_ANY_ACCESS)
+
+/// IOCTL_QUERY_WAVE_FORMAT
+///
+/// Description: This IOCTL asks the pin of a wave endpoint whether it accepts
+///              a format, without opening it.
+///
+/// Arguments:  DeviceType and DeviceIndex must identify a wave endpoint.
+///             The format is passed in u.WaveFormatExtensible.
+/// ReturnCode: STATUS_SUCCESS indicates an accepted format, STATUS_NOT_SUPPORTED
+///             a refused one.
+
+#define IOCTL_QUERY_WAVE_FORMAT \
+    CTL_CODE(FILE_DEVICE_SOUND, \
+             23, \
+             METHOD_BUFFERED, \
+             FILE_CREATE_TREE_CONNECTION | FILE_ANY_ACCESS)

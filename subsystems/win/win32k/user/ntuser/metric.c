@@ -226,7 +226,7 @@ InitMetrics(VOID)
 
             Width = ppdevPrimary->gdiinfo.ulHorzRes;
             Height = ppdevPrimary->gdiinfo.ulVertRes;
-            Monitors = gpmdev->cDev;
+            Monitors = MultiMonitorCount(gpmdev);
         }
     }
     VirtualWidth = gpmdev ? gpmdev->ppdevGlobal->gdiinfo.ulHorzRes : Width;
