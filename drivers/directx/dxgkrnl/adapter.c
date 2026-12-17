@@ -755,6 +755,8 @@ DxgkStartDeferredAdapters(VOID)
             ExAcquireRundownProtection(&Adapter->RemoveRundownRef))
         {
             Status = DxgkpStartAdapterOnOwnThread(Adapter, Resources, Translated);
+            if (NT_SUCCESS(Status))
+                IoInvalidateDeviceRelations(Adapter->PhysicalDeviceObject, BusRelations);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_ERR("DxgkStartDeferredAdapters: adapter %p did not start (0x%08lX)\n", Adapter, Status);
@@ -814,6 +816,21 @@ DxgkpReferencePostDisplayOwner(
     KeReleaseSpinLock(&g_PostDisplayOwnerLock, OldIrql);
     *OwnerDeviceObject = DeviceObject;
     return Owner;
+}
+
+VOID
+DxgkNotifyDesktopDisplaysAdded(VOID)
+{
+    PDEVICE_OBJECT OwnerDeviceObject;
+    PDXGKRNL_ADAPTER Owner;
+
+    PAGED_CODE();
+
+    Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
+    if (Owner == NULL)
+        return;
+    DxgkDisplayNotifyDisplaysAdded(Owner);
+    ObDereferenceObject(OwnerDeviceObject);
 }
 
 BOOLEAN
@@ -1125,8 +1142,8 @@ DxgkpShouldRegisterDisplayBridge(
      */
     TakeOverFromFallback = !RegisterDisplayBridge &&
                            Owner != NULL &&
-                           DxgkPostDisplayCoreOutranks(DxgkpPostDisplayRole(Claimant),
-                                                       DxgkpPostDisplayRole(Owner)) &&
+                           DxgkPostDisplayCoreTakesOverFrom(DxgkpPostDisplayRole(Claimant),
+                                                            DxgkpPostDisplayRole(Owner)) &&
                            DxgkAdapterHasMemoryResources(Claimant->TranslatedResources);
 
     if (OwnerDeviceObject != NULL)
@@ -13304,6 +13321,9 @@ DxgkpIsPostDisplayDevice(
 
     PAGED_CODE();
 
+    if (Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsBasicRenderAdapter)
+        return FALSE;
+
     if (Adapter->IsBasicDisplayFallback ||
         !InbvHasValidGopFrameBuffer() ||
         !InbvGetGopFrameBufferInfo(&Fb))
@@ -14543,6 +14563,7 @@ DxgkpDestroyAdapterVidPn(
     D3DKMDT_HVIDPN VidPn;
 
     DxgkVidPnDestroyDisplayModeCache(Adapter);
+    DxgkVidPnForgetOffDesktopModes(Adapter, D3DDDI_ID_ALL);
     (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
     VidPn = (D3DKMDT_HVIDPN)Adapter->VidPn;
     Adapter->VidPn = NULL;
@@ -16673,6 +16694,8 @@ DxgkEndKmdExclusive(
     PAGED_CODE();
     ASSERT(Adapter != NULL);
     ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+    if (InterlockedCompareExchange(&Adapter->PowerUpFailed, 0, 0) != 0)
+        ReopenAdmission = FALSE;
     Adapter->KmdExclusiveOwnerThread = NULL;
     KeMemoryBarrier();
     if (ReopenAdmission)
@@ -18254,7 +18277,7 @@ DxgkpMiniportPowerDispatch(
 
         DxgkAcquireLevel3Transition(Adapter);
         Level3TransitionHeld = TRUE;
-        if (Adapter->State != DxgkAdapterStateStarted)
+        if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->PowerUpFailed, 0, 0) != 0)
         {
             DxgkReleaseLevel3Transition(Adapter);
             Level3TransitionHeld = FALSE;
@@ -18460,8 +18483,8 @@ RetainPowerDownAdmission:
             if (!NT_SUCCESS(KmdStatus))
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-up DxgkDdiSetPowerState failed 0x%08lX; completing the lower power IRP and retaining blocked admission\n", KmdStatus);
-                DxgkEndKmdExclusive(Adapter, FALSE);
                 InterlockedExchange(&Adapter->PowerUpFailed, 1);
+                DxgkEndKmdExclusive(Adapter, FALSE);
                 IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
                 goto CompletePowerIrp;
             }
@@ -18475,8 +18498,8 @@ RetainPowerDownAdmission:
                 {
                     DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 scheduler resume failed 0x%08lX; retaining blocked admission\n", SchedulerStatus);
                     DxgkVidMmQuiesceAdapter(Adapter);
-                    DxgkEndKmdExclusive(Adapter, FALSE);
                     InterlockedExchange(&Adapter->PowerUpFailed, 1);
+                    DxgkEndKmdExclusive(Adapter, FALSE);
                     IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
                     goto CompletePowerIrp;
                 }

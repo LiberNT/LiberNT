@@ -6,6 +6,7 @@
  */
 
 #include "app.h"
+#include "small_layout.h"
 
 #define PGSENSOR_CLASS L"TM11PageSensors"
 #define ELECTRICAL_CARD_MAX 12
@@ -102,13 +103,22 @@ struct SensorsPage : Page, ITreeListOwner
         return columns;
     }
 
-    int CardSectionHeight(int count, int width)
+    int CardRows(int count, int width)
     {
         int columns = CardColumns(count, width);
-        int rowCount;
+        RECT client;
 
         if (!columns) return 0;
-        rowCount = (count + columns - 1) / columns;
+        GetClientRect(hwnd, &client);
+        return TmCardRows((count + columns - 1) / columns, client.bottom - client.top - S(140),
+                          S(12) + S(22) + S(8) + S(12), S(68), S(8));
+    }
+
+    int CardSectionHeight(int count, int width)
+    {
+        int rowCount = CardRows(count, width);
+
+        if (!rowCount) return 0;
         return S(12) + S(22) + S(8) + rowCount * S(68) + (rowCount - 1) * S(8) + S(12);
     }
 
@@ -146,7 +156,8 @@ struct SensorsPage : Page, ITreeListOwner
         DrawTextClip(dc, sectionTitle, title, g_t.fBodySemi, g_t.textMain, DT_LEFT | DT_SINGLELINE | DT_VCENTER);
         cardTop = title.bottom + S(8);
 
-        for (int index = 0; index < cards.n; index++)
+        int shown = min(cards.n, CardRows(cards.n, width) * columns);
+        for (int index = 0; index < shown; index++)
         {
             TelemetryRow* telemetry = cards[index];
             int column = index % columns;

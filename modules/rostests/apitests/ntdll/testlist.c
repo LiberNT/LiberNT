@@ -5,6 +5,7 @@
 extern void func_LdrSystemDllRelocation(void);
 extern void func_InformationClassWin11(void);
 extern void func_CurrentDirectoryBlock(void);
+extern void func_RtlCreateUserProcessCurrentDirectory(void);
 extern void func_ThreadLastSystemCall(void);
 extern void func_NtNotifyChangeKey(void);
 extern void func__i64toa(void);
@@ -46,6 +47,7 @@ extern void func_DebugRegisters(void);
 extern void func_DllLoadNotification(void);
 extern void func_DpcBehaviorRegistry(void);
 extern void func_ExFatRename(void);
+extern void func_ExFatOverwrite(void);
 extern void func_FileStatInformation(void);
 extern void func_arm64_chpe(void);
 extern void func_arm64ec_stack_probe(void);
@@ -82,6 +84,7 @@ extern void func_NtAccessCheckByTypeResultList(void);
 extern void func_NtAdjustGroupsToken(void);
 extern void func_NtAdjustPrivilegesToken(void);
 extern void func_NtAllocateVirtualMemory(void);
+extern void func_NtAllocateVirtualMemoryReset(void);
 extern void func_NtApphelpCacheControl(void);
 extern void func_NtCompareTokens(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -158,6 +161,7 @@ extern void func_QueryInformationBufferProtect(void);
 extern void func_NtQueryInformationToken(void);
 extern void func_NtQueryKey(void);
 extern void func_ObjectTypeIndex(void);
+extern void func_ObjectHandleTotal(void);
 extern void func_MemoryImageInformation(void);
 extern void func_PartialImageMap(void);
 extern void func_ObjectTypeIndex(void);
@@ -362,6 +366,7 @@ const struct test winetest_testlist[] =
     { "LdrSystemDllRelocation", func_LdrSystemDllRelocation },
     { "InformationClassWin11", func_InformationClassWin11 },
     { "CurrentDirectoryBlock", func_CurrentDirectoryBlock },
+    { "RtlCreateUserProcessCurrentDirectory", func_RtlCreateUserProcessCurrentDirectory },
     { "ThreadLastSystemCall", func_ThreadLastSystemCall },
     { "NtNotifyChangeKey", func_NtNotifyChangeKey },
     // CRT tests from ../crt
@@ -403,6 +408,7 @@ const struct test winetest_testlist[] =
     { "DllLoadNotification",            func_DllLoadNotification },
     { "DpcBehaviorRegistry",            func_DpcBehaviorRegistry },
     { "ExFatRename",                    func_ExFatRename },
+    { "ExFatOverwrite",                 func_ExFatOverwrite },
     { "FileStatInformation",            func_FileStatInformation },
     { "arm64_chpe",                     func_arm64_chpe },
     { "arm64ec_stack_probe",             func_arm64ec_stack_probe },
@@ -438,6 +444,7 @@ const struct test winetest_testlist[] =
     { "NtAdjustGroupsToken",            func_NtAdjustGroupsToken },
     { "NtAdjustPrivilegesToken",        func_NtAdjustPrivilegesToken },
     { "NtAllocateVirtualMemory",        func_NtAllocateVirtualMemory },
+    { "NtAllocateVirtualMemoryReset",   func_NtAllocateVirtualMemoryReset },
     { "NtApphelpCacheControl",          func_NtApphelpCacheControl },
     { "NtCompareTokens",                func_NtCompareTokens },
 #if defined(_M_IX86) || defined(_M_AMD64)
@@ -514,6 +521,7 @@ const struct test winetest_testlist[] =
     { "NtQueryInformationToken",        func_NtQueryInformationToken },
     { "NtQueryKey",                     func_NtQueryKey },
     { "ObjectTypeIndex",                func_ObjectTypeIndex },
+    { "ObjectHandleTotal",              func_ObjectHandleTotal },
     { "NtQueryObject",                  func_NtQueryObject },
     { "NtQueryObjectName",              func_NtQueryObjectName },
     { "MemoryImageInformation",         func_MemoryImageInformation },
