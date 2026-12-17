@@ -117,6 +117,7 @@ private:
     NTSTATUS QueryBusInterface();
     NTSTATUS RegisterEndpoint(ULONG Index, PIRP Irp, PRESOURCELIST ResourceList);
     VOID NameInterfaces(const GUID *Category, PCWSTR Reference, PCWSTR FriendlyName);
+    VOID PublishPacketSizes(PCWSTR Reference);
     VOID DescribeEndpoint(PHDA_ENDPOINT Endpoint);
     VOID NotifyJacks();
     PHDA_CALLOUT FindCallout(struct callout *Callout, BOOLEAN Create);
