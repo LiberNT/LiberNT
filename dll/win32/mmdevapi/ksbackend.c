@@ -621,6 +621,20 @@ static BOOL node_property(HANDLE filter, ULONG node, ULONG id, ULONG flags, LONG
 
 static BOOL fill_mix_format(const char *device, EDataFlow flow, WAVEFORMATEXTENSIBLE *fmt);
 
+/* A driver that does not tell the number of channels is asked for one channel after the other until it refuses */
+static UINT count_volume_channels(HANDLE filter, ULONG node)
+{
+    UINT channel;
+    LONG level;
+
+    for (channel = 1; channel < 8 * sizeof(DWORD); ++channel)
+    {
+        if (!node_property(filter, node, KSPROPERTY_AUDIO_VOLUMELEVEL, KSPROPERTY_TYPE_GET, channel, &level, sizeof(level), NULL))
+            break;
+    }
+    return channel;
+}
+
 static HRESULT query_volume_range(HANDLE filter, struct reactos_endpoint_volume_state *state)
 {
     BYTE buffer[sizeof(KSPROPERTY_DESCRIPTION) + sizeof(KSPROPERTY_MEMBERSHEADER) + 8 * sizeof(KSPROPERTY_STEPPING_LONG)];
@@ -638,7 +652,8 @@ static HRESULT query_volume_range(HANDLE filter, struct reactos_endpoint_volume_
         range->Bounds.SignedMinimum >= range->Bounds.SignedMaximum || range->SteppingDelta <= 0)
         return E_UNEXPECTED;
 
-    state->channel_count = (members->Flags & KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL) ? members->MembersCount : 1;
+    state->channel_count = (members->Flags & KSPROPERTY_MEMBER_FLAG_BASICSUPPORT_MULTICHANNEL) ? members->MembersCount :
+                           count_volume_channels(filter, state->volume_node);
     state->min_db = range->Bounds.SignedMinimum / 65536.0f;
     state->max_db = range->Bounds.SignedMaximum / 65536.0f;
     state->increment_db = range->SteppingDelta / 65536.0f;
