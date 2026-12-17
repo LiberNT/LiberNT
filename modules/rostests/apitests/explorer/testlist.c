@@ -3,6 +3,7 @@
 
 extern void func_AddressCommand(void);
 extern void func_ExplorerPin(void);
+extern void func_ExplorerStrings(void);
 extern void func_DisplayChangeInDisplayChange(void);
 extern void func_FilesChrome(void);
 extern void func_FilesClassicChrome(void);
@@ -64,6 +65,7 @@ const struct test winetest_testlist[] =
 {
     { "AddressCommand", func_AddressCommand },
     { "ExplorerPin", func_ExplorerPin },
+    { "ExplorerStrings", func_ExplorerStrings },
     { "DisplayChangeInDisplayChange", func_DisplayChangeInDisplayChange },
     { "FilesChrome", func_FilesChrome },
     { "FilesClassicChrome", func_FilesClassicChrome },
