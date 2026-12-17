@@ -113,14 +113,33 @@ static BOOL SetPinState(HANDLE Pin, KSSTATE State)
     return PinIoctl(Pin, &Property, sizeof(Property), &State, sizeof(State), NULL);
 }
 
-static void TestPosition(HANDLE Pin)
+static ULONG GetFifoSize(HANDLE Pin)
 {
+    KSPROPERTY Property;
+    KSRTAUDIO_HWLATENCY Latency;
+    ULONG Returned = 0;
+
+    Property.Set = PropsetRtAudio;
+    Property.Id = KSPROPERTY_RTAUDIO_HWLATENCY;
+    Property.Flags = KSPROPERTY_TYPE_GET;
+    ZeroMemory(&Latency, sizeof(Latency));
+    ok(PinIoctl(Pin, &Property, sizeof(Property), &Latency, sizeof(Latency), &Returned), "HWLATENCY error %lu\n", GetLastError());
+    ok(Returned == sizeof(Latency), "HWLATENCY returned %lu\n", Returned);
+    ok(Latency.FifoSize != 0, "a stream with a buffer has no FIFO\n");
+    trace("FIFO %lu chipset %lu codec %lu\n", Latency.FifoSize, Latency.ChipsetDelay, Latency.CodecDelay);
+    return Latency.FifoSize;
+}
+
+static void TestPosition(HANDLE Pin, KSPIN_DATAFLOW DataFlow, PKSDATAFORMAT_WAVEFORMATEX Format)
+{
+    const ULONG Frame = Format->WaveFormatEx.nBlockAlign;
     KSRTAUDIO_BUFFER_PROPERTY_WITH_NOTIFICATION BufferProperty;
     KSRTAUDIO_HWREGISTER_PROPERTY RegisterProperty;
     KSRTAUDIO_HWREGISTER Register;
     KSRTAUDIO_BUFFER Buffer;
     KSAUDIO_POSITION Position;
-    ULONG Returned = 0;
+    ULONG Returned = 0, FifoSize;
+    ULONGLONG Reserved;
 
     SetLastError(0xdeadbeef);
     ok(!GetPosition(Pin, &Position), "AUDIO_POSITION without a buffer succeeded\n");
@@ -140,6 +159,7 @@ static void TestPosition(HANDLE Pin)
     if (!Buffer.ActualBufferSize)
         return;
     CheckStoppedPosition(Pin, "after buffer");
+    FifoSize = GetFifoSize(Pin);
 
     ZeroMemory(&RegisterProperty, sizeof(RegisterProperty));
     RegisterProperty.Property.Set = PropsetRtAudio;
@@ -159,9 +179,25 @@ static void TestPosition(HANDLE Pin)
     ok(GetPosition(Pin, &Position), "AUDIO_POSITION in RUN error %lu\n", GetLastError());
     ok(Position.PlayOffset < Buffer.ActualBufferSize && Position.WriteOffset < Buffer.ActualBufferSize,
        "AUDIO_POSITION in RUN play %I64u write %I64u of %lu\n", Position.PlayOffset, Position.WriteOffset, Buffer.ActualBufferSize);
-    trace("RUN play %I64u write %I64u of %lu\n", Position.PlayOffset, Position.WriteOffset, Buffer.ActualBufferSize);
-    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE error %lu\n", GetLastError());
-    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE error %lu\n", GetLastError());
+    trace("RUN flow %d play %I64u write %I64u of %lu\n", DataFlow, Position.PlayOffset, Position.WriteOffset, Buffer.ActualBufferSize);
+    if (DataFlow == KSPIN_DATAFLOW_IN)
+        Reserved = Position.WriteOffset + Buffer.ActualBufferSize - Position.PlayOffset;
+    else
+        Reserved = Position.PlayOffset + Buffer.ActualBufferSize - Position.WriteOffset;
+    Reserved %= Buffer.ActualBufferSize;
+    ok(Position.PlayOffset % Frame == 0 && Position.WriteOffset % Frame == 0, "flow %d: play %I64u write %I64u split a frame\n",
+       DataFlow, Position.PlayOffset, Position.WriteOffset);
+    /* A capture reports nothing to read until the link has passed the FIFO */
+    ok((Reserved + Frame > FifoSize && Reserved < FifoSize + Frame) ||
+       (DataFlow == KSPIN_DATAFLOW_OUT && Position.WriteOffset == 0 && Position.PlayOffset <= FifoSize),
+       "flow %d: %I64u bytes between the offsets, the FIFO has %lu\n", DataFlow, Reserved, FifoSize);
+    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE after RUN error %lu\n", GetLastError());
+    CheckStoppedPosition(Pin, "in PAUSE after RUN");
+    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE after RUN error %lu\n", GetLastError());
+    CheckStoppedPosition(Pin, "in ACQUIRE after RUN");
+    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE again error %lu\n", GetLastError());
+    CheckStoppedPosition(Pin, "in PAUSE again");
+    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE again error %lu\n", GetLastError());
     ok(SetPinState(Pin, KSSTATE_STOP), "STOP error %lu\n", GetLastError());
     CheckStoppedPosition(Pin, "after STOP");
 }
@@ -204,7 +240,7 @@ static void StopPin(HANDLE Pin)
     ok(SetPinState(Pin, KSSTATE_STOP), "STOP error %lu\n", GetLastError());
 }
 
-static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, BOOL Position, HANDLE *Opened)
+static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, KSPIN_DATAFLOW DataFlow, BOOL Position, HANDLE *Opened)
 {
     struct
     {
@@ -238,7 +274,7 @@ static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, BOOL Posit
     {
         ok(Pin != NULL && Pin != INVALID_HANDLE_VALUE, "pin handle %p\n", Pin);
         if (Position)
-            TestPosition(Pin);
+            TestPosition(Pin, DataFlow, &Request.Format);
         if (Opened)
             *Opened = Pin;
         else
@@ -248,13 +284,13 @@ static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, BOOL Posit
 }
 
 /* A program that ends while it plays closes its pin with the event still registered */
-static void TestEventOfClosedPin(HANDLE Filter, ULONG PinId)
+static void TestEventOfClosedPin(HANDLE Filter, ULONG PinId, KSPIN_DATAFLOW DataFlow)
 {
     HANDLE Closed, Event, Pin = NULL;
 
     Closed = CreateEventW(NULL, TRUE, FALSE, NULL);
     Event = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, FALSE, &Pin) == ERROR_SUCCESS, "no first pin\n");
+    ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, DataFlow, FALSE, &Pin) == ERROR_SUCCESS, "no first pin\n");
     if (Pin)
     {
         ok(StartWithEvent(Pin, Closed), "the first pin's event is not signaled\n");
@@ -264,7 +300,7 @@ static void TestEventOfClosedPin(HANDLE Filter, ULONG PinId)
     ResetEvent(Closed);
 
     Pin = NULL;
-    ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, FALSE, &Pin) == ERROR_SUCCESS, "no second pin\n");
+    ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, DataFlow, FALSE, &Pin) == ERROR_SUCCESS, "no second pin\n");
     if (Pin)
     {
         ok(StartWithEvent(Pin, Event), "the second pin's event is not signaled\n");
@@ -292,6 +328,7 @@ static void TestFilter(const WCHAR *Path)
     for (PinId = 0; PinId < Pins; PinId++)
     {
         KSPIN_COMMUNICATION Communication = KSPIN_COMMUNICATION_NONE;
+        KSPIN_DATAFLOW DataFlow = 0;
         BOOL Streaming;
 
         ok(GetPinProperty(Filter, PinId, KSPROPERTY_PIN_COMMUNICATION, &Communication, sizeof(Communication), NULL),
@@ -303,11 +340,13 @@ static void TestFilter(const WCHAR *Path)
         if (!Streaming)
             continue;
         Sinks++;
-        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_STREAMING, FALSE, NULL) == ERROR_NO_MATCH,
+        ok(GetPinProperty(Filter, PinId, KSPROPERTY_PIN_DATAFLOW, &DataFlow, sizeof(DataFlow), NULL), "pin %lu DATAFLOW error %lu\n",
+           PinId, GetLastError());
+        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_STREAMING, DataFlow, FALSE, NULL) == ERROR_NO_MATCH,
            "pin %lu standard streaming did not fail with ERROR_NO_MATCH\n", PinId);
-        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, TRUE, NULL) == ERROR_SUCCESS,
+        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, DataFlow, TRUE, NULL) == ERROR_SUCCESS,
            "pin %lu looped streaming failed\n", PinId);
-        TestEventOfClosedPin(Filter, PinId);
+        TestEventOfClosedPin(Filter, PinId, DataFlow);
     }
     ok(Sinks == 1, "%ls has %lu streaming pins\n", Path, Sinks);
     CloseHandle(Filter);

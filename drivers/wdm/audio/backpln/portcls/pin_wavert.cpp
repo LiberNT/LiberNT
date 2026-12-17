@@ -32,10 +32,10 @@ protected:
     PPORTWAVERTSTREAM m_PortStream;
     KSSTATE m_State;
     PKSDATAFORMAT m_Format;
+    ULONG m_FrameSize;
     KSPIN_CONNECT * m_ConnectDetails;
     KSAUDIO_POSITION m_Position;
 
-    KSRTAUDIO_HWLATENCY m_Latency;
     PKPROCESS m_UserProcess;
     PVOID m_UserAddress;
     PKEVENT m_UserEvent;
@@ -141,21 +141,55 @@ KSPROPERTY_SET PinWaveRTPropertySet[] = {
     }
 };
 //==================================================================================================================================
+static ULONG
+GetFrameSize(IN PKSDATAFORMAT Format)
+{
+    PKSDATAFORMAT_WAVEFORMATEX WaveFormat = (PKSDATAFORMAT_WAVEFORMATEX)Format;
+
+    if (Format->FormatSize < FIELD_OFFSET(KSDATAFORMAT_WAVEFORMATEX, WaveFormatEx) + sizeof(WAVEFORMATEX) ||
+        !IsEqualGUIDAligned(Format->Specifier, KSDATAFORMAT_SPECIFIER_WAVEFORMATEX) ||
+        WaveFormat->WaveFormatEx.nBlockAlign == 0)
+    {
+        return 1;
+    }
+    return WaveFormat->WaveFormatEx.nBlockAlign;
+}
+
 NTSTATUS
 NTAPI
 PinWaveRTAudioPosition(IN PIRP Irp, IN PKSIDENTIFIER Request, IN OUT PVOID Data)
 {
     PSUBDEVICE_DESCRIPTOR Descriptor = (PSUBDEVICE_DESCRIPTOR)KSPROPERTY_ITEM_IRP_STORAGE(Irp);
     CPortPinWaveRT *Pin = (CPortPinWaveRT *)Descriptor->PortPin;
+    PKSAUDIO_POSITION Position = (PKSAUDIO_POSITION)Data;
+    ULONG BufferSize = ReadULongAcquire(&Pin->m_CommonBufferSize);
+    ULONG FrameSize;
     NTSTATUS Status;
 
-    if (!Pin->m_CommonBufferSize)
+    if (!BufferSize)
         return STATUS_INVALID_DEVICE_REQUEST;
 
-    Status = Pin->m_Stream->GetPosition((PKSAUDIO_POSITION)Data);
-    if (NT_SUCCESS(Status))
-        Irp->IoStatus.Information = sizeof(KSAUDIO_POSITION);
-    return Status;
+    Status = Pin->m_Stream->GetPosition(Position);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    /* The frame the hardware is in is not the client's: it writes from the next one on and reads up to this one */
+    FrameSize = Pin->m_FrameSize;
+    PC_ASSERT(FrameSize);
+    if (!Pin->m_Capture)
+    {
+        Position->PlayOffset += FrameSize - 1;
+        Position->WriteOffset += FrameSize - 1;
+    }
+    Position->PlayOffset -= Position->PlayOffset % FrameSize;
+    Position->WriteOffset -= Position->WriteOffset % FrameSize;
+    Position->PlayOffset %= BufferSize;
+    Position->WriteOffset %= BufferSize;
+    PC_ASSERT(Position->PlayOffset < BufferSize);
+    PC_ASSERT(Position->WriteOffset < BufferSize);
+
+    Irp->IoStatus.Information = sizeof(KSAUDIO_POSITION);
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -180,7 +214,7 @@ PinWaveRTAudioGetHwLatency(IN PIRP Irp, IN PKSIDENTIFIER Request, IN OUT PVOID D
     // Sanity check
     PC_ASSERT(Descriptor);
     PC_ASSERT(Descriptor->PortPin);
-    PC_ASSERT_IRQL(DISPATCH_LEVEL);
+    PC_ASSERT_IRQL_EQUAL(PASSIVE_LEVEL);
 
     // Cast to pin impl
     Pin = (CPortPinWaveRT *)Descriptor->PortPin;
@@ -190,7 +224,8 @@ PinWaveRTAudioGetHwLatency(IN PIRP Irp, IN PKSIDENTIFIER Request, IN OUT PVOID D
 
     if (Request->Flags & KSPROPERTY_TYPE_GET)
     {
-        RtlMoveMemory(HwLatency, &Pin->m_Latency, sizeof(KSRTAUDIO_HWLATENCY));
+        PC_ASSERT(Pin->m_Stream);
+        Pin->m_Stream->GetHWLatency(HwLatency);
         Irp->IoStatus.Information = sizeof(KSRTAUDIO_HWLATENCY);
         return STATUS_SUCCESS;
     }
@@ -597,6 +632,7 @@ CPortPinWaveRT::HandleKsProperty(
                             FreeItem(m_Format, TAG_PORTCLASS);
 
                         m_Format = NewDataFormat;
+                        m_FrameSize = GetFrameSize(NewDataFormat);
                         Irp->IoStatus.Information = DataFormat->FormatSize;
                         Irp->IoStatus.Status = STATUS_SUCCESS;
                         IoCompleteRequest(Irp, IO_NO_INCREMENT);
@@ -1023,6 +1059,7 @@ CPortPinWaveRT::Init(
         return STATUS_INSUFFICIENT_RESOURCES;
 
     RtlMoveMemory(m_Format, DataFormat, DataFormat->FormatSize);
+    m_FrameSize = GetFrameSize(m_Format);
 
     Status = NewPortWaveRTStream(&m_PortStream);
     if (!NT_SUCCESS(Status))
@@ -1095,9 +1132,6 @@ CPortPinWaveRT::Init(
 
     // Release subdevice descriptor
     Subdevice->Release();
-
-    m_Stream->GetHWLatency(&m_Latency);
-    DPRINT("Latency FifoSize %u ChipsetDelay %u CodecDelay %u\n", m_Latency.FifoSize, m_Latency.ChipsetDelay, m_Latency.CodecDelay);
 
     Status = m_Stream->QueryInterface(IID_IMiniportWaveRTStreamNotification, (PVOID*)&m_StreamNotification);
     if (!NT_SUCCESS(Status))
