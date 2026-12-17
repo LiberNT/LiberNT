@@ -275,8 +275,87 @@ Test_ShortTests(void)
     RemoveDirectory(TestDir);
 }
 
+static
+BOOL
+CreateEntry(PCWSTR Path, BOOL Directory)
+{
+    HANDLE File;
+
+    if (Directory)
+        return CreateDirectoryW(Path, NULL);
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    CloseHandle(File);
+    return TRUE;
+}
+
+static
+void
+DeleteEntry(PCWSTR Path, BOOL Directory)
+{
+    ok(Directory ? RemoveDirectoryW(Path) : DeleteFileW(Path), "got %lu\n", GetLastError());
+}
+
+static
+void
+CheckTunnel(PCWSTR Root, BOOL OldDirectory, BOOL NewDirectory, BOOL MoveOld, BOOL MoveNew)
+{
+    SYSTEMTIME Time = { 2020, 5, 0, 17, 12, 30, 0, 0 };
+    WIN32_FILE_ATTRIBUTE_DATA Information = { 0 };
+    WCHAR Path[MAX_PATH], Moved[MAX_PATH], Source[MAX_PATH];
+    FILETIME Old;
+    HANDLE File;
+    BOOL Restored;
+
+    StringCchPrintfW(Path, ARRAYSIZE(Path), L"%s\\entry with a long name %d%d%d%d", Root,
+                     OldDirectory, NewDirectory, MoveOld, MoveNew);
+    StringCchPrintfW(Moved, ARRAYSIZE(Moved), L"%s\\moved", Root);
+    StringCchPrintfW(Source, ARRAYSIZE(Source), L"%s\\source", Root);
+    SystemTimeToFileTime(&Time, &Old);
+    ok(CreateEntry(Path, OldDirectory), "got %lu\n", GetLastError());
+    File = CreateFileW(Path, FILE_WRITE_ATTRIBUTES, 0, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "got %lu\n", GetLastError());
+    ok(SetFileTime(File, &Old, NULL, NULL), "got %lu\n", GetLastError());
+    CloseHandle(File);
+    if (MoveOld)
+        ok(MoveFileW(Path, Moved), "got %lu\n", GetLastError());
+    else
+        DeleteEntry(Path, OldDirectory);
+
+    ok(CreateEntry(MoveNew ? Source : Path, NewDirectory), "got %lu\n", GetLastError());
+    if (MoveNew)
+        ok(MoveFileW(Source, Path), "got %lu\n", GetLastError());
+    ok(GetFileAttributesExW(Path, GetFileExInfoStandard, &Information), "got %lu\n", GetLastError());
+    Restored = !CompareFileTime(&Information.ftCreationTime, &Old);
+    ok(Restored == (!OldDirectory && !NewDirectory), "%s %s, %s %s: the old creation time was %s\n",
+       OldDirectory ? "folder" : "file", MoveOld ? "renamed" : "deleted",
+       NewDirectory ? "folder" : "file", MoveNew ? "renamed" : "created",
+       Restored ? "restored" : "not restored");
+    DeleteEntry(Path, NewDirectory);
+    if (MoveOld)
+        DeleteEntry(Moved, OldDirectory);
+}
+
+static
+void
+Test_Folders(void)
+{
+    WCHAR Temp[MAX_PATH], Root[MAX_PATH];
+    ULONG Index;
+
+    GetTempPathW(ARRAYSIZE(Temp), Temp);
+    GetTempFileNameW(Temp, L"tun", 0, Root);
+    DeleteFileW(Root);
+    ok(CreateDirectoryW(Root, NULL), "got %lu\n", GetLastError());
+    for (Index = 0; Index < 16; ++Index)
+        CheckTunnel(Root, !!(Index & 1), !!(Index & 2), !!(Index & 4), !!(Index & 8));
+    ok(RemoveDirectoryW(Root), "got %lu\n", GetLastError());
+}
+
 START_TEST(TunnelCache)
 {
+    Test_Folders();
     Test_ShortTests();
     Test_LongTests();
     Test_VeryLongTests();
