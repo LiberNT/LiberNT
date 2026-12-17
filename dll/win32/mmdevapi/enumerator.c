@@ -253,37 +253,49 @@ static void report_defaults(const struct defaults *old_defaults, const struct de
     }
 }
 
+static BOOL watch_key(HKEY key, HANDLE event)
+{
+    return !RegNotifyChangeKeyValue(key, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, event, TRUE);
+}
+
+/* Event 0 tells that a device came, went or has a new jack state, each other event that its key changed */
 static DWORD WINAPI report_changes(void *context)
 {
     struct endpoint_state *old_list = NULL, *new_list;
     struct defaults old_defaults, new_defaults;
-    UINT old_count = 0, new_count, waits = 1;
-    HANDLE events[2] = { devices_changed };
+    UINT old_count = 0, new_count, count = 1;
     struct device_watch *watch, *next;
-    HKEY key = NULL;
+    HANDLE events[3] = { devices_changed };
+    HKEY keys[3] = { NULL };
+    DWORD signaled;
 
-    if (!RegCreateKeyExW(HKEY_CURRENT_USER, PREFERRED_KEY, 0, NULL, 0, KEY_NOTIFY, NULL, &key, NULL) &&
-        (events[1] = CreateEventW(NULL, FALSE, FALSE, NULL)))
-        waits = 2;
-    if (waits == 2 && RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, events[1], TRUE))
-        waits = 1;
     device_watch_open(devices_changed, &watch);
     endpoints_refresh();
+    if (!RegCreateKeyExW(HKEY_CURRENT_USER, PREFERRED_KEY, 0, NULL, 0, KEY_NOTIFY, NULL, &keys[count], NULL) &&
+        (events[count] = CreateEventW(NULL, FALSE, FALSE, NULL)) && watch_key(keys[count], events[count]))
+        count++;
+    /* The audio service stores the states here, and so does a program that disables an endpoint */
+    if (!RegOpenKeyExW(HKEY_LOCAL_MACHINE, ENDPOINTS_KEY, 0, KEY_NOTIFY | KEY_WOW64_64KEY, &keys[count]) &&
+        (events[count] = CreateEventW(NULL, FALSE, FALSE, NULL)) && watch_key(keys[count], events[count]))
+        count++;
     endpoints_list(&old_list, &old_count);
     get_defaults(&old_defaults);
     SetEvent((HANDLE)context);
 
-    while (WaitForMultipleObjects(waits, events, FALSE, INFINITE) < WAIT_OBJECT_0 + waits)
+    while ((signaled = WaitForMultipleObjects(count, events, FALSE, INFINITE) - WAIT_OBJECT_0) < count)
     {
-        if (waits == 2 && RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, events[1], TRUE))
-            waits = 1;
-        /* The old watch ends after the new one began, and both before the look at the devices */
-        if (SUCCEEDED(device_watch_open(devices_changed, &next)))
+        if (signaled)
+            watch_key(keys[signaled], events[signaled]);
+        else
         {
-            device_watch_close(watch);
-            watch = next;
+            /* The old watch ends after the new one began, and both before the look at the devices */
+            if (SUCCEEDED(device_watch_open(devices_changed, &next)))
+            {
+                device_watch_close(watch);
+                watch = next;
+            }
+            endpoints_refresh();
         }
-        endpoints_refresh();
         if (FAILED(endpoints_list(&new_list, &new_count)))
             continue;
         get_defaults(&new_defaults);
@@ -357,7 +369,7 @@ static ULONG WINAPI enumerator_Release(IMMDeviceEnumerator *iface)
 static HRESULT WINAPI enumerator_EnumAudioEndpoints(IMMDeviceEnumerator *iface, EDataFlow flow, DWORD states,
                                                     IMMDeviceCollection **collection)
 {
-    endpoints_refresh();
+    endpoints_update();
     return device_collection_create(flow, states, collection);
 }
 
@@ -370,6 +382,7 @@ static HRESULT WINAPI enumerator_GetDefaultAudioEndpoint(IMMDeviceEnumerator *if
     *device = NULL;
     if ((flow != eRender && flow != eCapture) || (UINT)role >= ERole_enum_count)
         return E_INVALIDARG;
+    endpoints_update();
     if (!endpoint_get_default(flow, role, &endpoint))
         return E_NOTFOUND;
     return device_create(&endpoint, device);

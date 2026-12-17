@@ -151,10 +151,63 @@ static void describe_connector(EDataFlow flow, DWORD index, struct connector *co
     CloseHandle(filter);
 }
 
+/* What the connectors are does not change while their devices stay */
+static SRWLOCK described_lock = SRWLOCK_INIT;
+static struct described_connector
+{
+    struct described_connector *next;
+    GUID endpoint;
+    struct endpoint_traits traits;
+} *described;
+
+static void forget_connectors(void)
+{
+    struct described_connector *connector;
+
+    AcquireSRWLockExclusive(&described_lock);
+    while ((connector = described))
+    {
+        described = connector->next;
+        free(connector);
+    }
+    ReleaseSRWLockExclusive(&described_lock);
+}
+
+static void get_traits(const struct endpoint *endpoint, DWORD index, struct endpoint_traits *traits)
+{
+    struct described_connector *known;
+    struct connector connector;
+
+    AcquireSRWLockExclusive(&described_lock);
+    for (known = described; known && !IsEqualGUID(&known->endpoint, &endpoint->guid); known = known->next)
+        ;
+    if (known)
+        *traits = known->traits;
+    else
+    {
+        describe_connector(endpoint->flow, index, &connector);
+        *traits = connector.traits;
+        if ((known = malloc(sizeof(*known))))
+        {
+            known->endpoint = endpoint->guid;
+            known->traits = connector.traits;
+            known->next = described;
+            described = known;
+        }
+    }
+    ReleaseSRWLockExclusive(&described_lock);
+}
+
 static void write_string(HKEY key, const PROPERTYKEY *property, const WCHAR *text)
 {
     PROPVARIANT value;
+    BOOL same;
 
+    /* Each write wakes every process that watches the endpoints */
+    same = SUCCEEDED(property_read(key, property, &value)) && value.vt == VT_LPWSTR && !lstrcmpW(value.pwszVal, text);
+    PropVariantClear(&value);
+    if (same)
+        return;
     value.vt = VT_LPWSTR;
     value.pwszVal = (WCHAR *)text;
     property_write(key, property, &value);
@@ -163,7 +216,12 @@ static void write_string(HKEY key, const PROPERTYKEY *property, const WCHAR *tex
 static void write_number(HKEY key, const PROPERTYKEY *property, ULONG number)
 {
     PROPVARIANT value;
+    BOOL same;
 
+    same = SUCCEEDED(property_read(key, property, &value)) && value.vt == VT_UI4 && value.ulVal == number;
+    PropVariantClear(&value);
+    if (same)
+        return;
     value.vt = VT_UI4;
     value.ulVal = number;
     property_write(key, property, &value);
@@ -249,6 +307,7 @@ void endpoints_refresh(void)
     UINT i;
 
     ks_refresh_endpoints();
+    forget_connectors();
     for (i = 0; i < ARRAYSIZE(flows); i++)
     {
         endpoint.flow = flows[i];
@@ -257,6 +316,13 @@ void endpoints_refresh(void)
     }
 }
 
+void endpoints_update(void)
+{
+    if (ks_interfaces_changed())
+        endpoints_refresh();
+}
+
+/* The audio service stores what the jacks tell; the own look at the device may be older */
 DWORD endpoint_get_state(const struct endpoint *endpoint)
 {
     DWORD stored = 0, size = sizeof(stored), type, index, state;
@@ -268,9 +334,13 @@ DWORD endpoint_get_state(const struct endpoint *endpoint)
     state = ks_endpoint_state(flow, index);
     if (state == DEVICE_STATE_NOTPRESENT || FAILED(endpoint_open_key(endpoint, NULL, KEY_QUERY_VALUE, &key)))
         return state;
-    if (!RegQueryValueExW(key, L"DeviceState", NULL, &type, (BYTE *)&stored, &size) && type == REG_DWORD &&
-        (stored & DEVICE_STATE_DISABLED))
-        state = DEVICE_STATE_DISABLED;
+    if (!RegQueryValueExW(key, L"DeviceState", NULL, &type, (BYTE *)&stored, &size) && type == REG_DWORD)
+    {
+        if (stored & DEVICE_STATE_DISABLED)
+            state = DEVICE_STATE_DISABLED;
+        else if (stored == DEVICE_STATE_ACTIVE || stored == DEVICE_STATE_UNPLUGGED)
+            state = stored;
+    }
     RegCloseKey(key);
     return state;
 }
@@ -370,7 +440,7 @@ static BOOL get_claim(const struct endpoint *endpoint, DWORD index, ERole role, 
 {
     static const PROPERTYKEY never_default = { { 0xf3e80bef, 0x1723, 0x4ff2, { 0xbc, 0xc4, 0x7f, 0x83, 0xdc, 0x5e, 0x46, 0xd4 } }, 3 };
     ULONG mask = (endpoint->flow == eCapture ? 0x200 : 0x100) | 1u << role;
-    struct connector connector;
+    struct endpoint_traits traits;
     DWORD size = sizeof(claim->level), type;
     PROPVARIANT value;
     WCHAR name[16];
@@ -378,8 +448,8 @@ static BOOL get_claim(const struct endpoint *endpoint, DWORD index, ERole role, 
     HKEY key;
 
     ZeroMemory(claim, sizeof(*claim));
-    describe_connector(endpoint->flow, index, &connector);
-    claim->rank = endpoint_rank(endpoint->flow, role, &connector.traits);
+    get_traits(endpoint, index, &traits);
+    claim->rank = endpoint_rank(endpoint->flow, role, &traits);
     if (SUCCEEDED(endpoint_open_key(endpoint, NULL, KEY_QUERY_VALUE, &key)))
     {
         /* TODO: write the levels when the user chooses a default */

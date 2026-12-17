@@ -44,8 +44,9 @@ void endpoint_guid_from_device(EDataFlow flow, const char *id, GUID *guid);
 BOOL endpoint_device_guid(EDataFlow flow, DWORD index, GUID *guid);
 BOOL endpoint_find_device(const GUID *guid, EDataFlow *flow, DWORD *index);
 
-/* builder.c: which endpoints there are */
+/* builder.c: which endpoints there are. A refresh asks every device, an update does so only after a device came or went. */
 void endpoints_refresh(void);
+void endpoints_update(void);
 HRESULT endpoints_list(struct endpoint_state **list, UINT *count);
 DWORD endpoint_get_state(const struct endpoint *endpoint);
 BOOL endpoint_exists(const struct endpoint *endpoint);

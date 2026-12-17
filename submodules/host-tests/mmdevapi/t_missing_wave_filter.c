@@ -24,7 +24,7 @@ static int print_pin(unsigned short *text, size_t size, const unsigned short *fo
 #define WAVE 2
 #define EVENT 0x77
 
-static int checks, failures, open_handles;
+static int checks, failures, open_handles, opened_files;
 static BOOL wave_present, monitor;
 static DWORD last_error;
 static const WCHAR topology_path[] = L"\\\\?\\hdaudio#gpu#{audio}\\ehdmiouttopo", wave_path[] = L"\\\\?\\hdaudio#gpu#{audio}\\ehdmioutwave";
@@ -67,6 +67,7 @@ HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES attributes, BOOL manual, BOOL s
 HANDLE WINAPI CreateFileW(LPCWSTR path, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES attributes, DWORD creation, DWORD flags, HANDLE template)
 {
     open_handles++;
+    opened_files++;
     return (HANDLE)(ULONG_PTR)(!_wcsicmp(path, topology_path) ? TOPOLOGY : WAVE);
 }
 
@@ -74,6 +75,36 @@ BOOL WINAPI CloseHandle(HANDLE handle)
 {
     open_handles--;
     return TRUE;
+}
+
+static ULONG interface_list(WCHAR *list)
+{
+    const WCHAR *paths[2] = { topology_path, wave_path };
+    ULONG length = 0, i;
+
+    for (i = 0; i < (wave_present ? 2u : 1u); i++)
+    {
+        if (list)
+            wcscpy(list + length, paths[i]);
+        length += (ULONG)wcslen(paths[i]) + 1;
+    }
+    if (list)
+        list[length] = 0;
+    return length + 1;
+}
+
+CONFIGRET WINAPI CM_Get_Device_Interface_List_SizeW(PULONG length, LPGUID class, DEVINSTID_W device, ULONG flags)
+{
+    *length = interface_list(NULL);
+    return CR_SUCCESS;
+}
+
+CONFIGRET WINAPI CM_Get_Device_Interface_ListW(LPGUID class, DEVINSTID_W device, PZZWSTR list, ULONG length, ULONG flags)
+{
+    if (length < interface_list(NULL))
+        return CR_BUFFER_SMALL;
+    interface_list(list);
+    return CR_SUCCESS;
 }
 
 HDEVINFO WINAPI SetupDiGetClassDevsW(const GUID *class, PCWSTR enumerator, HWND parent, DWORD flags)
@@ -187,8 +218,11 @@ static void expect(DWORD state, BOOL streams, const char *first_id)
     char id[KS_DEVICE_NAME_SIZE] = "";
     WCHAR *path;
     ULONG pin;
+    int opened;
 
     ks_refresh_endpoints();
+    opened = opened_files;
+    CHECK(!ks_interfaces_changed() && opened_files == opened);
     CHECK(open_handles == 0);
     CHECK(ks_endpoint_count(eRender) == 1 && ks_endpoint_count(eCapture) == 0);
     CHECK(ks_endpoint_state(eRender, 0) == state);
@@ -208,10 +242,12 @@ int main(void)
     expect(DEVICE_STATE_UNPLUGGED, FALSE, id);
     ks_endpoint_id(eRender, 0, id, sizeof(id));
     wave_present = monitor = TRUE;
+    CHECK(ks_interfaces_changed());
     expect(DEVICE_STATE_ACTIVE, TRUE, id);
     monitor = FALSE;
     expect(DEVICE_STATE_UNPLUGGED, TRUE, id);
     wave_present = FALSE;
+    CHECK(ks_interfaces_changed());
     expect(DEVICE_STATE_UNPLUGGED, FALSE, id);
     /* The jack may tell of the monitor before the filter arrives */
     monitor = TRUE;

@@ -25,6 +25,7 @@
 #include "mmdeviceapi.h"
 #include "audioclient.h"
 #include "setupapi.h"
+#include "cfgmgr32.h"
 #include "ks.h"
 #include "ksmedia.h"
 
@@ -82,6 +83,9 @@ static CRITICAL_SECTION ks_lock = {&ks_lock_debug, -1, 0, 0, 0, 0};
 
 static struct ks_endpoint *endpoints;
 static UINT endpoint_total;
+/* The interfaces that were there at the last look, as a list of strings */
+static WCHAR *known_interfaces;
+static ULONG known_length;
 
 static const GUID audio_category = {STATIC_KSCATEGORY_AUDIO};
 static const GUID pin_set = {STATIC_KSPROPSETID_Pin};
@@ -543,6 +547,39 @@ static UINT load_filters(struct ks_filter **result)
     return count;
 }
 
+/* This asks no device */
+static WCHAR *list_interfaces(ULONG *length)
+{
+    CONFIGRET result;
+    WCHAR *list;
+
+    do
+    {
+        if (CM_Get_Device_Interface_List_SizeW(length, (GUID *)&audio_category, NULL, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS ||
+            !(list = malloc(*length * sizeof(*list))))
+            return NULL;
+        result = CM_Get_Device_Interface_ListW((GUID *)&audio_category, NULL, list, *length, CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+        if (result == CR_SUCCESS)
+            return list;
+        free(list);
+    } while (result == CR_BUFFER_SMALL);
+    return NULL;
+}
+
+/* TRUE when a device came or went after the last look at the devices */
+BOOL ks_interfaces_changed(void)
+{
+    ULONG length = 0;
+    WCHAR *list = list_interfaces(&length);
+    BOOL changed;
+
+    EnterCriticalSection(&ks_lock);
+    changed = !list || !known_interfaces || length != known_length || memcmp(list, known_interfaces, length * sizeof(*list));
+    LeaveCriticalSection(&ks_lock);
+    free(list);
+    return changed;
+}
+
 /* The endpoints are the connectors that no other filter continues, with the host pin that the stream starts or ends at */
 void ks_refresh_endpoints(void)
 {
@@ -552,6 +589,9 @@ void ks_refresh_endpoints(void)
     UINT count, i;
 
     EnterCriticalSection(&ks_lock);
+    /* First the list, so that a device that comes during the look is found by the next one */
+    free(known_interfaces);
+    known_interfaces = list_interfaces(&known_length);
     for (i = 0; i < endpoint_total; i++)
         endpoints[i].found = FALSE;
     count = load_filters(&filters);
