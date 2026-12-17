@@ -221,6 +221,7 @@ struct _KSAV_PIN
     KSPROCESSPIN ProcessPin;
 
     KSAV_CONNECTION Connection;
+    PKSAV_PIN Source;
     PFILE_OBJECT AllocatorFile;
     PKSIDEFAULTCLOCK Clock;
     PFILE_OBJECT ClockFile;
@@ -319,6 +320,29 @@ KspOwnsMutex(
     _In_ const FAST_MUTEX *Mutex)
 {
     return Mutex->Owner == KeGetCurrentThread();
+}
+
+/* For routines whose callers may hold a control mutex already; TRUE when KspLeaveControl has to release it */
+FORCEINLINE
+BOOLEAN
+KspEnterControl(
+    _Inout_ PFAST_MUTEX Mutex)
+{
+    if (KspOwnsMutex(Mutex))
+        return FALSE;
+    KspAcquireMutex(Mutex);
+    return TRUE;
+}
+
+FORCEINLINE
+VOID
+KspLeaveControl(
+    _Inout_ PFAST_MUTEX Mutex,
+    _In_ BOOLEAN Entered)
+{
+    ASSERT(KspOwnsMutex(Mutex));
+    if (Entered)
+        KspReleaseMutex(Mutex);
 }
 
 /* object.c */

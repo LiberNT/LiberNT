@@ -872,6 +872,90 @@ KspEditDescriptor(
     return Status;
 }
 
+static
+NTSTATUS
+KspAppendPinFactory(
+    _In_ PKSAV_FILTER Filter,
+    _In_ const KSPIN_DESCRIPTOR_EX *const PinDescriptor,
+    _Out_ PULONG PinID)
+{
+    PKSFILTER_DESCRIPTOR Descriptor;
+    NTSTATUS Status;
+
+    Status = KspEditDescriptor(Filter, &Descriptor);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Descriptor->PinDescriptorsCount == 0 && Descriptor->PinDescriptorSize < sizeof(*PinDescriptor))
+        Descriptor->PinDescriptorSize = sizeof(*PinDescriptor);
+
+    Status = KspAppend(Filter, (const VOID **)&Descriptor->PinDescriptors, &Descriptor->PinDescriptorsCount, Descriptor->PinDescriptorSize,
+                       1, sizeof(*PinDescriptor), PinDescriptor);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = KspAddPinTypes(Filter);
+    if (NT_SUCCESS(Status))
+        Status = KspBuildTopology(Filter);
+    if (!NT_SUCCESS(Status) && Filter->PinTypesCount < Descriptor->PinDescriptorsCount)
+        Descriptor->PinDescriptorsCount = Filter->PinTypesCount;
+    if (NT_SUCCESS(Status))
+        *PinID = Descriptor->PinDescriptorsCount - 1;
+    return Status;
+}
+
+static
+NTSTATUS
+KspAppendNode(
+    _In_ PKSAV_FILTER Filter,
+    _In_ const KSNODE_DESCRIPTOR *const NodeDescriptor,
+    _Out_ PULONG NodeID)
+{
+    PKSFILTER_DESCRIPTOR Descriptor;
+    NTSTATUS Status;
+
+    Status = KspEditDescriptor(Filter, &Descriptor);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Descriptor->NodeDescriptorsCount == 0 && Descriptor->NodeDescriptorSize < sizeof(*NodeDescriptor))
+        Descriptor->NodeDescriptorSize = sizeof(*NodeDescriptor);
+
+    Status = KspAppend(Filter, (const VOID **)&Descriptor->NodeDescriptors, &Descriptor->NodeDescriptorsCount, Descriptor->NodeDescriptorSize,
+                       1, sizeof(*NodeDescriptor), NodeDescriptor);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = KspBuildTopology(Filter);
+    if (!NT_SUCCESS(Status))
+    {
+        Descriptor->NodeDescriptorsCount--;
+        return Status;
+    }
+    *NodeID = Descriptor->NodeDescriptorsCount - 1;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+KspAppendConnections(
+    _In_ PKSAV_FILTER Filter,
+    _In_ ULONG NewConnectionsCount,
+    _In_reads_(NewConnectionsCount) const KSTOPOLOGY_CONNECTION *const NewTopologyConnections)
+{
+    PKSFILTER_DESCRIPTOR Descriptor;
+    NTSTATUS Status;
+
+    Status = KspEditDescriptor(Filter, &Descriptor);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = KspAppend(Filter, (const VOID **)&Descriptor->Connections, &Descriptor->ConnectionsCount, sizeof(KSTOPOLOGY_CONNECTION),
+                       NewConnectionsCount, sizeof(KSTOPOLOGY_CONNECTION), NewTopologyConnections);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = KspBuildTopology(Filter);
+    if (!NT_SUCCESS(Status))
+        Descriptor->ConnectionsCount -= NewConnectionsCount;
+    return Status;
+}
+
+/* Drivers add to a filter with its control mutex held, as they should, and without it, when they answer a request */
 NTSTATUS
 NTAPI
 KsFilterCreatePinFactory(
@@ -880,27 +964,13 @@ KsFilterCreatePinFactory(
     _Out_ PULONG PinID)
 {
     PKSAV_FILTER Target = KspFilter(Filter);
-    PKSFILTER_DESCRIPTOR Descriptor;
+    BOOLEAN Entered;
     NTSTATUS Status;
 
     PAGED_CODE();
-    Status = KspEditDescriptor(Target, &Descriptor);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if (Descriptor->PinDescriptorsCount == 0 && Descriptor->PinDescriptorSize < sizeof(*PinDescriptor))
-        Descriptor->PinDescriptorSize = sizeof(*PinDescriptor);
-
-    Status = KspAppend(Target, (const VOID **)&Descriptor->PinDescriptors, &Descriptor->PinDescriptorsCount, Descriptor->PinDescriptorSize,
-                       1, sizeof(*PinDescriptor), PinDescriptor);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Status = KspAddPinTypes(Target);
-    if (NT_SUCCESS(Status))
-        Status = KspBuildTopology(Target);
-    if (!NT_SUCCESS(Status) && Target->PinTypesCount < Descriptor->PinDescriptorsCount)
-        Descriptor->PinDescriptorsCount = Target->PinTypesCount;
-    if (NT_SUCCESS(Status))
-        *PinID = Descriptor->PinDescriptorsCount - 1;
+    Entered = KspEnterControl(&Target->ControlMutex);
+    Status = KspAppendPinFactory(Target, PinDescriptor, PinID);
+    KspLeaveControl(&Target->ControlMutex, Entered);
     return Status;
 }
 
@@ -912,28 +982,14 @@ KsFilterCreateNode(
     _Out_ PULONG NodeID)
 {
     PKSAV_FILTER Target = KspFilter(Filter);
-    PKSFILTER_DESCRIPTOR Descriptor;
+    BOOLEAN Entered;
     NTSTATUS Status;
 
     PAGED_CODE();
-    Status = KspEditDescriptor(Target, &Descriptor);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    if (Descriptor->NodeDescriptorsCount == 0 && Descriptor->NodeDescriptorSize < sizeof(*NodeDescriptor))
-        Descriptor->NodeDescriptorSize = sizeof(*NodeDescriptor);
-
-    Status = KspAppend(Target, (const VOID **)&Descriptor->NodeDescriptors, &Descriptor->NodeDescriptorsCount, Descriptor->NodeDescriptorSize,
-                       1, sizeof(*NodeDescriptor), NodeDescriptor);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Status = KspBuildTopology(Target);
-    if (!NT_SUCCESS(Status))
-    {
-        Descriptor->NodeDescriptorsCount--;
-        return Status;
-    }
-    *NodeID = Descriptor->NodeDescriptorsCount - 1;
-    return STATUS_SUCCESS;
+    Entered = KspEnterControl(&Target->ControlMutex);
+    Status = KspAppendNode(Target, NodeDescriptor, NodeID);
+    KspLeaveControl(&Target->ControlMutex, Entered);
+    return Status;
 }
 
 NTSTATUS
@@ -944,20 +1000,13 @@ KsFilterAddTopologyConnections(
     _In_reads_(NewConnectionsCount) const KSTOPOLOGY_CONNECTION *const NewTopologyConnections)
 {
     PKSAV_FILTER Target = KspFilter(Filter);
-    PKSFILTER_DESCRIPTOR Descriptor;
+    BOOLEAN Entered;
     NTSTATUS Status;
 
     PAGED_CODE();
-    Status = KspEditDescriptor(Target, &Descriptor);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Status = KspAppend(Target, (const VOID **)&Descriptor->Connections, &Descriptor->ConnectionsCount, sizeof(KSTOPOLOGY_CONNECTION),
-                       NewConnectionsCount, sizeof(KSTOPOLOGY_CONNECTION), NewTopologyConnections);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Status = KspBuildTopology(Target);
-    if (!NT_SUCCESS(Status))
-        Descriptor->ConnectionsCount -= NewConnectionsCount;
+    Entered = KspEnterControl(&Target->ControlMutex);
+    Status = KspAppendConnections(Target, NewConnectionsCount, NewTopologyConnections);
+    KspLeaveControl(&Target->ControlMutex, Entered);
     return Status;
 }
 
