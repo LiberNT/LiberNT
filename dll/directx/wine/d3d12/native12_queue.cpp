@@ -128,11 +128,17 @@ D3D12_FENCE_FLAGS STDMETHODCALLTYPE Native12Fence::GetCreationFlags()
 
 UINT64 STDMETHODCALLTYPE Native12Fence::GetCompletedValue()
 {
+    if (FAILED(device->removed_reason)) return ~(UINT64)0;
     return *value;
 }
 
 HRESULT STDMETHODCALLTYPE Native12Fence::SetEventOnCompletion(UINT64 fence_value, HANDLE event)
 {
+    if (FAILED(device->removed_reason))
+    {
+        if (event) SetEvent(event);
+        return S_OK;
+    }
     if (!device->kernel_callbacks.pfnWaitForSynchronizationObjectFromCpuCb) return E_NOINTERFACE;
     D3DDDICB_WAITFORSYNCHRONIZATIONOBJECTFROMCPU wait = {};
     wait.ObjectCount = 1;
