@@ -219,6 +219,7 @@ KMT_TESTFUNC Test_FsRtlMcb;
 KMT_TESTFUNC Test_FsRtlPerFileObjectContext;
 KMT_TESTFUNC Test_FsRtlQueryFileLock;
 KMT_TESTFUNC Test_FsRtlRemoveDotsFromPath;
+KMT_TESTFUNC Test_FsRtlSectionLock;
 KMT_TESTFUNC Test_FsRtlKernelEa;
 KMT_TESTFUNC Test_FsRtlTunnel;
 KMT_TESTFUNC Test_FsRtlVolumeNotify;
@@ -721,6 +722,7 @@ const KMT_TEST TestList[] =
     { "FsRtlPerFileObjectContext",          Test_FsRtlPerFileObjectContext },
     { "FsRtlQueryFileLock",                 Test_FsRtlQueryFileLock },
     { "FsRtlRemoveDotsFromPath",            Test_FsRtlRemoveDotsFromPath },
+    { "FsRtlSectionLock",                   Test_FsRtlSectionLock },
     { "FsRtlKernelEa",                      Test_FsRtlKernelEa },
     { "FsRtlTunnel",                        Test_FsRtlTunnel },
     { "FsRtlVolumeNotify",                  Test_FsRtlVolumeNotify },

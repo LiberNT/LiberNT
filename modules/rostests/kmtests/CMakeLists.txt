@@ -215,6 +215,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_fsrtl/FsRtlMcb.c
     ntos_fsrtl/FsRtlPerFileObjectContext.c
     ntos_fsrtl/FsRtlQueryFileLock.c
+    ntos_fsrtl/FsRtlSectionLock.c
     ntos_fsrtl/FsRtlTunnel.c
     ntos_fsrtl/FsRtlVolumeNotify.c
     ntos_io/IoDevicePropertyData.c
