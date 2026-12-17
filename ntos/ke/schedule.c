@@ -1611,7 +1611,7 @@ KiBalanceReadyQueues(
     PLIST_ENTRY Head, Entry;
     ULONG Processor, Summary, BestWaitTime = 0, Own, Scanned;
     LONG Priority, BestPriority = -1;
-    BOOLEAN Found, Offered;
+    BOOLEAN Found;
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
 
@@ -1661,7 +1661,6 @@ KiBalanceReadyQueues(
                 ASSERT(CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry)->Priority == Priority);
             }
 
-            Offered = FALSE;
             for (Entry = (Entry != NULL) ? Entry->Flink : Head->Flink;
                  (Entry != Head) && (Scanned < KI_BALANCE_SCAN_LIMIT);
                  Entry = Entry->Flink)
@@ -1676,8 +1675,6 @@ KiBalanceReadyQueues(
                     continue;
                 }
 
-                Offered = TRUE;
-
                 /* A preempted thread goes back to the head with a fresh tick, so every entry of the window is compared */
                 if ((BestThread == NULL) || (Priority > BestPriority) || ((LONG)(Thread->WaitTime - BestWaitTime) < 0))
                 {
@@ -1688,8 +1685,8 @@ KiBalanceReadyQueues(
                 }
             }
 
-            /* A window that offered nothing moves on, so successive passes reach every entry of a deep list */
-            Marks->Resume[Priority] = (Offered || (Scanned < KI_BALANCE_SCAN_LIMIT)) ? NULL : Entry->Blink;
+            /* A full window moves on, so successive passes reach every entry of a deep list */
+            Marks->Resume[Priority] = (Scanned < KI_BALANCE_SCAN_LIMIT) ? NULL : Entry->Blink;
 
             if ((Priority == BestPriority) || (Scanned == KI_BALANCE_SCAN_LIMIT))
                 break;

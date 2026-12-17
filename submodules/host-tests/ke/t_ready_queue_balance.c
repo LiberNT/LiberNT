@@ -172,6 +172,29 @@ static VOID Narrow(VOID)
     KiReleaseThreadLock(Thread);
 }
 
+/* A thread preempted on processor 3 goes back to the head of its queue through the dispatcher */
+static VOID PreemptFresh(PKTHREAD Thread)
+{
+    RtlZeroMemory(Thread, sizeof(*Thread));
+    Thread->Priority = 8;
+    Thread->BasePriority = 8;
+    AllowAll(Thread);
+    Thread->Preempted = TRUE;
+    KiAcquirePrcbLock(&Pcr[3].Prcb);
+    KiQueueReadyThread(Thread, &Pcr[3].Prcb);
+}
+
+/* The processor runs what it has queued, so its next balance pass may pull again */
+static VOID RunQueued(ULONG Cpu)
+{
+    PKTHREAD Thread;
+
+    KiAcquirePrcbLock(&Pcr[Cpu].Prcb);
+    while ((Thread = KiSelectReadyThread(0, &Pcr[Cpu].Prcb)) != NULL)
+        Thread->State = Running;
+    KiReleasePrcbLock(&Pcr[Cpu].Prcb);
+}
+
 /* The first Count entries of processor 3's queue are still Crowd[0..Count-1], in order */
 static BOOLEAN PrefixInPlace(ULONG Count, KPRIORITY Priority)
 {
@@ -201,7 +224,7 @@ static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu)
 int main(void)
 {
     static KTHREAD Recent, Starved, Background, Pinned;
-    ULONG Index;
+    ULONG Index, Passes;
 
     /* Processor 1 ran out of work; processor 0 queued a thread just now, processor 3 one twenty ticks ago */
     Reset();
@@ -317,6 +340,26 @@ int main(void)
                    "the third pass did not reach the thread behind %d pinned entries", 2 * KI_BALANCE_SCAN_LIMIT);
     HOST_CHECK(QueuedOn(&Starved, 1));
     HOST_CHECK(PrefixInPlace(2 * KI_BALANCE_SCAN_LIMIT, 8));
+
+    /* Younger threads keep being preempted onto the head of processor 3's queue: the older thread past the first window still moves */
+    Reset();
+    for (Index = 0; Index < KI_BALANCE_SCAN_LIMIT - 1; Index++)
+    {
+        Queue(&Crowd[Index], 3, 8, 40);
+        PinTo(&Crowd[Index], 3);
+    }
+    Queue(&Starved, 3, 8, 30);
+    for (Passes = 0; (Passes < 4) && (Starved.NextProcessor != 1); Passes++)
+    {
+        PreemptFresh(&Late[Passes]);
+        HOST_CHECK(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+        RunQueued(1);
+    }
+    HOST_CHECK_MSG(Starved.NextProcessor == 1,
+                   "the older thread past the first window stayed behind %u younger arrivals", (unsigned)Passes);
+    HOST_CHECK_MSG(Passes == 2, "the older thread moved on pass %u, not on the pass after the first window", (unsigned)Passes);
+    for (Index = 0; Index < KI_BALANCE_SCAN_LIMIT - 1; Index++)
+        HOST_CHECK(QueuedOn(&Crowd[Index], 3));
 
     /* The entries of a higher priority list count against the same lock hold; the next pass goes past them */
     Reset();
