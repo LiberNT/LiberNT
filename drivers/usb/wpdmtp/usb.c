@@ -31,13 +31,26 @@ static
 NTSTATUS
 WpdMtpSubmitUrb(
     _In_ PWPDMTP_DEVICE Dev,
-    _Inout_ PURB Urb)
+    _Inout_ PURB Urb,
+    _In_ ULONG TimeoutMs)
 {
     PIO_STACK_LOCATION IoStack;
-    LARGE_INTEGER Timeout;
+    ULONGLONG Deadline;
+    LARGE_INTEGER Slice;
     KEVENT Event;
     NTSTATUS Status;
+    BOOLEAN TimedOut = FALSE;
+    BOOLEAN Stopped = FALSE;
     PIRP Irp;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Dev != NULL);
+    ASSERT(Urb != NULL);
+    ASSERT(Dev->LowerDeviceObject != NULL);
+    ASSERT(TimeoutMs != 0);
+
+    if (ReadAcquire8((volatile CHAR *)&Dev->Stopping) != 0)
+        return STATUS_DEVICE_NOT_CONNECTED;
 
     Irp = IoAllocateIrp(Dev->LowerDeviceObject->StackSize, FALSE);
     if (!Irp)
@@ -51,11 +64,14 @@ WpdMtpSubmitUrb(
     Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
 
     IoCallDriver(Dev->LowerDeviceObject, Irp);
-    Timeout.QuadPart = -10LL * 1000 * 1000;
-    while (KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, &Timeout) == STATUS_TIMEOUT)
+    Deadline = KeQueryInterruptTime() + (ULONGLONG)TimeoutMs * 10000ULL;
+    Slice.QuadPart = -(LONGLONG)min(TimeoutMs, WPDMTP_POLL_SLICE_MS) * 10000LL;
+    while (KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, &Slice) == STATUS_TIMEOUT)
     {
-        if (Dev->Stopping)
+        Stopped = (ReadAcquire8((volatile CHAR *)&Dev->Stopping) != 0);
+        if (Stopped || KeQueryInterruptTime() >= Deadline)
         {
+            TimedOut = !Stopped;
             IoCancelIrp(Irp);
             KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
             break;
@@ -63,6 +79,14 @@ WpdMtpSubmitUrb(
     }
     Status = Irp->IoStatus.Status;
     IoFreeIrp(Irp);
+    if (TimedOut && Status == STATUS_CANCELLED)
+    {
+        DPRINT1("WPDMTP: %04x:%04x URB 0x%x timed out after %lu ms\n",
+                Dev->VendorId, Dev->ProductId, Urb->UrbHeader.Function, TimeoutMs);
+        return STATUS_IO_TIMEOUT;
+    }
+    if (Stopped && Status == STATUS_CANCELLED)
+        return STATUS_DEVICE_NOT_CONNECTED;
     return Status;
 }
 
@@ -81,7 +105,7 @@ WpdMtpGetDescriptor(
     RtlZeroMemory(&Urb, sizeof(Urb));
     UsbBuildGetDescriptorRequest(&Urb, sizeof(struct _URB_CONTROL_DESCRIPTOR_REQUEST),
                                  Type, 0, 0, Buffer, NULL, Length, NULL);
-    Status = WpdMtpSubmitUrb(Dev, &Urb);
+    Status = WpdMtpSubmitUrb(Dev, &Urb, WPDMTP_CONTROL_TIMEOUT_MS);
     *Returned = Urb.UrbControlDescriptorRequest.TransferBufferLength;
     return Status;
 }
@@ -122,15 +146,26 @@ WpdMtpUsbConfigure(
     Interfaces = ExAllocatePoolZero(NonPagedPool, (Count + 1) * sizeof(*Interfaces), WPDMTP_TAG);
     if (!Interfaces)
         return STATUS_INSUFFICIENT_RESOURCES;
-    for (Index = 0; Index < Count; Index++)
     {
-        Interfaces[Index].InterfaceDescriptor =
-            USBD_ParseConfigurationDescriptorEx(Config, Config, (LONG)Index, 0, -1, -1, -1);
-        if (!Interfaces[Index].InterfaceDescriptor)
+        PVOID Cursor = Config;
+        ULONG Found = 0;
+
+        while (Found < Count)
+        {
+            PUSB_INTERFACE_DESCRIPTOR Desc =
+                USBD_ParseConfigurationDescriptorEx(Config, Cursor, -1, 0, -1, -1, -1);
+
+            if (!Desc)
+                break;
+            Interfaces[Found++].InterfaceDescriptor = Desc;
+            Cursor = (PUCHAR)Desc + Desc->bLength;
+        }
+        if (Found == 0)
         {
             ExFreePoolWithTag(Interfaces, WPDMTP_TAG);
             return STATUS_DEVICE_CONFIGURATION_ERROR;
         }
+        Count = Found;
     }
 
     Urb = USBD_CreateConfigurationRequestEx(Config, Interfaces);
@@ -147,7 +182,7 @@ WpdMtpUsbConfigure(
             Info->Pipes[Pipe].MaximumTransferSize = WPDMTP_TRANSFER_CHUNK;
     }
 
-    Status = WpdMtpSubmitUrb(Dev, Urb);
+    Status = WpdMtpSubmitUrb(Dev, Urb, WPDMTP_CONTROL_TIMEOUT_MS);
     if (NT_SUCCESS(Status))
     {
         Dev->ConfigurationHandle = Urb->UrbSelectConfiguration.ConfigurationHandle;
@@ -257,7 +292,7 @@ WpdMtpUsbBulk(
                                            In ? (USBD_TRANSFER_DIRECTION_IN | USBD_SHORT_TRANSFER_OK) :
                                                 USBD_TRANSFER_DIRECTION_OUT,
                                            NULL);
-    Status = WpdMtpSubmitUrb(Dev, &Urb);
+    Status = WpdMtpSubmitUrb(Dev, &Urb, WPDMTP_BULK_TIMEOUT_MS);
     *Transferred = Urb.UrbBulkOrInterruptTransfer.TransferBufferLength;
     if (!NT_SUCCESS(Status))
     {
@@ -280,7 +315,7 @@ WpdMtpUsbResetPipe(
     Urb.UrbHeader.Length = sizeof(struct _URB_PIPE_REQUEST);
     Urb.UrbHeader.Function = URB_FUNCTION_SYNC_RESET_PIPE_AND_CLEAR_STALL;
     Urb.UrbPipeRequest.PipeHandle = Pipe;
-    return WpdMtpSubmitUrb(Dev, &Urb);
+    return WpdMtpSubmitUrb(Dev, &Urb, WPDMTP_CONTROL_TIMEOUT_MS);
 }
 
 NTSTATUS
@@ -307,7 +342,7 @@ WpdMtpUsbClassRequest(
     UsbBuildVendorRequest(&Urb, URB_FUNCTION_CLASS_INTERFACE, sizeof(struct _URB_CONTROL_VENDOR_OR_CLASS_REQUEST),
                           In ? (USBD_TRANSFER_DIRECTION_IN | USBD_SHORT_TRANSFER_OK) : USBD_TRANSFER_DIRECTION_OUT,
                           0, Request, 0, Dev->InterfaceNumber, Bounce, NULL, Length, NULL);
-    Status = WpdMtpSubmitUrb(Dev, &Urb);
+    Status = WpdMtpSubmitUrb(Dev, &Urb, WPDMTP_CONTROL_TIMEOUT_MS);
     if (Bounce)
     {
         if (In && NT_SUCCESS(Status))
@@ -353,7 +388,10 @@ WpdMtpEventComplete(
     KIRQL Irql;
 
     UNREFERENCED_PARAMETER(DeviceObject);
-    if (NT_SUCCESS(Irp->IoStatus.Status) && Length >= sizeof(*Header) && Header->Type == MTP_CONTAINER_EVENT)
+    if (NT_SUCCESS(Irp->IoStatus.Status) &&
+        Length >= sizeof(*Header) &&
+        Header->Length >= sizeof(*Header) &&
+        Header->Type == MTP_CONTAINER_EVENT)
     {
         Event = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Event), WPDMTP_TAG);
         if (Event)
@@ -407,7 +445,7 @@ WpdMtpUsbStopEvents(
     PLIST_ENTRY Entry;
     KIRQL Irql;
 
-    while (Dev->EventPending)
+    while (InterlockedCompareExchange(&Dev->EventPending, 0, 0) != 0)
     {
         LARGE_INTEGER Timeout;
 
