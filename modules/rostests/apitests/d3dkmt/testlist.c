@@ -85,6 +85,7 @@ extern void func_gpustats(void);
 extern void func_vidmm(void);
 extern void func_present(void);
 extern void func_dwm(void);
+extern void func_refused_redirected_blt(void);
 #ifdef REACTOS_D3DKMT_PRIVATE_DWM_TEST
 extern void func_dwmdxexport(void);
 extern void func_dwmdxabi(void);
@@ -194,6 +195,7 @@ const struct test winetest_testlist[] =
     { "vidmm",         func_vidmm },
     { "present",       func_present },
     { "dwm",           func_dwm },
+    { "refused_redirected_blt", func_refused_redirected_blt },
 #ifdef REACTOS_D3DKMT_PRIVATE_DWM_TEST
     { "dwmdxexport",   func_dwmdxexport },
     { "dwmdxabi",      func_dwmdxabi },

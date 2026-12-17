@@ -124,7 +124,6 @@ the selected target.
 | System | Target NT version, ALPC and ISA Plug and Play. |
 | Graphics | Display driver model, Mesa Gallium and LLVMpipe/Lavapipe. |
 | Compatibility layers | WoW64, FEX ARM64EC and validation of their build outputs. |
-| Desktop and applications | Early Winlogon background, wallpapers and rosapps. |
 | Kernel debugging | Kernel debugger and KD transport. |
 | Testing | Test suite and boot-time test automation (Debug builds only). |
 
@@ -184,10 +183,9 @@ profile. Explicit `-D` precedence remains unchanged for ordinary menu and
 image-content options. If `LNTCONFIG_PROFILE` is not provided, CMake uses the
 architecture's `generic` profile.
 
-Optional image contents are independent switches, not profiles: rosapps and
-wallpapers live in `Desktop and applications`, FEX diagnostic payloads in
-`Compatibility layers`, and the test suite with its boot-time automation in
-`Testing`. Enabling `ENABLE_ROSTESTS` builds and packages the test suite and
+Optional image contents are independent switches, not profiles: FEX
+diagnostic payloads live in `Compatibility layers`, and the test suite with its
+boot-time automation in `Testing`. Enabling `ENABLE_ROSTESTS` builds and packages the test suite and
 `rosautotest` runner, and can be combined with any target profile.
 
 ## Option definitions

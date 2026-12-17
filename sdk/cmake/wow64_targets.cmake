@@ -57,6 +57,7 @@ set(WOW64_I386_EXECUTABLES
     control
     cscript
     ctfmon
+    dfrgui
     diskpart
     dism
     dllhost
@@ -77,6 +78,7 @@ set(WOW64_I386_EXECUTABLES
     format
     fsutil
     ftp
+    getmac
     glgears
     glmark2
     glmark2_runner

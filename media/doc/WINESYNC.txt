@@ -478,13 +478,10 @@ base/applications/cmdutils/taskkill # Synced to Wine-11.14
 base/applications/cmdutils/wmic     # Synced to Wine-11.14
 base/applications/cmdutils/wscript  # Synced to Wine-11.14
 base/applications/cmdutils/xcopy    # Synced to Wine-11.14
-base/applications/games/winmine     # Synced to WineStaging-2.16 with our own resources.
 base/applications/extrac32          # Synced to Wine-11.14
 base/applications/iexplore          # Synced to Wine-11.14
 base/applications/notepad           # Forked at Wine-20041201
 base/applications/winhlp32          # Synced to Wine-11.14
-base/applications/wordpad           # Synced to Wine-11.14
-base/applications/write             # Synced to Wine-11.14
 base/services/rpcss                 # Synced to Wine-10.0
 base/shell/cmd                      # Synced to Wine-11.14
 base/services/schedsvc              # Synced to Wine-11.14

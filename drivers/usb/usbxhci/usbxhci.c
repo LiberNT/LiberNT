@@ -74,6 +74,9 @@ static inline BOOLEAN XHCI_IsLockIrql(VOID)
 #endif
 
 #define XHCI_COMMAND_TIMEOUT_MS 100
+#define XHCI_DEBUG_COMMAND_MS   1000
+#define XHCI_DEBUG_OFFER_STEP_MS 20
+#define XHCI_DEBUG_OFFER_WAIT_MS 3000
 #define XHCI_LONG_HOLD_MS 50
 #define XHCI_COMMAND_EVENT_WAIT_MS 16
 #define XHCI_COMMAND_POLL_INTERVAL_US 50
@@ -278,6 +281,7 @@ static MPSTATUS NTAPI XHCI_RH_GetStatus(PVOID MiniPortExtension, PUSHORT Status)
 static MPSTATUS NTAPI XHCI_RH_GetPortStatus(PVOID MiniPortExtension, USHORT Port, PUSB_PORT_STATUS_AND_CHANGE PortStatus);
 static MPSTATUS NTAPI XHCI_RH_GetHubStatus(PVOID MiniPortExtension, PUSB_HUB_STATUS_AND_CHANGE HubStatus);
 static VOID XHCI_HandlePortChange(PXHCI_EXTENSION Extension, USHORT PortId, BOOLEAN NotifyHub);
+static NTSTATUS NTAPI XHCI_DebuggerCommand(PVOID Host, ULONG64 Pointer, ULONG Control, PUCHAR SlotId);
 static BOOLEAN XHCI_ScanPortStatusChanges(PXHCI_EXTENSION Extension, BOOLEAN NotifyHub);
 static MPSTATUS NTAPI XHCI_RH_SetFeaturePortPower(PVOID MiniPortExtension, USHORT Port);
 static MPSTATUS NTAPI XHCI_RH_ClearFeaturePortPower(PVOID MiniPortExtension, USHORT Port);
@@ -1233,7 +1237,8 @@ XHCI_IsDebuggerPort(
     _In_ PXHCI_EXTENSION Extension,
     _In_ USHORT Port)
 {
-    return Extension && Extension->DebugShare && Port == Extension->DebugShareInfo.Port;
+    return Extension && ((Extension->DebugShare && Port == Extension->DebugShareInfo.Port) ||
+                         (Port != 0 && Port == Extension->DebugOfferPort));
 }
 
 static
@@ -1308,6 +1313,8 @@ XHCI_AckPortChangeInternal(
     if (XHCI_IsDebuggerPort(Extension, Port))
     {
         InterlockedAnd(&Extension->DebugPortChange[0], ~(LONG)(ChangeMask & XHCI_PORTSC_CHANGE_MASK));
+        if (Port == Extension->DebugOfferPort)
+            InterlockedAnd((volatile LONG *)&Extension->PortChangeMask[Port], ~(LONG)(ChangeMask & XHCI_PORTSC_CHANGE_MASK));
         return;
     }
 
@@ -7508,6 +7515,242 @@ XHCI_HandleCommandCompletion(
 }
 
 static
+BOOLEAN
+XHCI_AskDebugger(
+    _In_ PXHCI_EXTENSION Extension,
+    _In_ KD_USB_REQUEST Request,
+    _In_ ULONG Port,
+    _Out_ PKD_USB_OFFER Offer)
+{
+    RtlZeroMemory(Offer, sizeof(*Offer));
+    Offer->Signature = KD_USB_OFFER_SIGNATURE;
+    Offer->Size = sizeof(*Offer);
+    Offer->Request = Request;
+    Offer->Port = Port;
+    Offer->Registers = MmGetPhysicalAddress(Extension->CapabilityRegisters).QuadPart;
+    Offer->Dcbaa = Extension->Dcbaa;
+    Offer->Host = Extension;
+    Offer->Command = XHCI_DebuggerCommand;
+    ExNotifyCallback(Extension->DebugOffer, Offer, NULL);
+    return Offer->Accepted;
+}
+
+static
+NTSTATUS
+NTAPI
+XHCI_DebuggerCommand(
+    _In_ PVOID Host,
+    _In_ ULONG64 Pointer,
+    _In_ ULONG Control,
+    _Out_ PUCHAR SlotId)
+{
+    PXHCI_EXTENSION Extension = Host;
+    ULONG Type = (Control & XHCI_TRB_TYPE_MASK) >> XHCI_TRB_TYPE_SHIFT;
+    PXHCI_DEVICE_SLOT Slot;
+    MPSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Extension->DebugOfferPort != 0);
+
+    *SlotId = 0;
+    Status = XHCI_SendCommand(Extension, Type, Pointer, 0, Control & ~(XHCI_TRB_TYPE_MASK | XHCI_TRB_CYCLE),
+                              XHCI_DEBUG_COMMAND_MS, FALSE, SlotId, NULL);
+    if (Status != MP_STATUS_SUCCESS)
+        return STATUS_UNSUCCESSFUL;
+
+    /* The controller hands out the slot; the debugger keeps its own context for it */
+    if (Type == XHCI_TRB_TYPE_ENABLE_SLOT)
+    {
+        Slot = XHCI_GetSlot(Extension, *SlotId);
+        if (Slot)
+            Slot->InUse = FALSE;
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+XHCI_ShowPortToHub(
+    _Inout_ PXHCI_EXTENSION Extension,
+    _In_ ULONG Port)
+{
+    InterlockedOr((volatile LONG *)&Extension->PortChangeMask[Port], XHCI_PORTSC_CSC);
+    InterlockedExchange(&Extension->DebugOfferPort, 0);
+    if (XhciRegPacket.UsbPortInvalidateRootHub)
+        XhciRegPacket.UsbPortInvalidateRootHub(Extension);
+}
+
+static
+BOOLEAN
+XHCI_RootPortHasSlots(
+    _In_ PXHCI_EXTENSION Extension,
+    _In_ ULONG Port)
+{
+    ULONG Index;
+
+    for (Index = 1; Index <= Extension->MaxSlots && Index <= XHCI_MAX_SLOTS; Index++)
+    {
+        if (Extension->DeviceSlots[Index].InUse && Extension->DeviceSlots[Index].RootPortNumber == (UCHAR)Port)
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+/* The debugger lost the device on its port: take the port back, and then the port is like any other */
+static
+BOOLEAN
+XHCI_ReclaimDebugPort(
+    _Inout_ PXHCI_EXTENSION Extension,
+    _Inout_ PKD_USB_OFFER Offer)
+{
+    PKD_USB_SHARE Share = &Extension->DebugShareInfo;
+    ULONG Index;
+
+    if (!XHCI_AskDebugger(Extension, KdUsbPortLost, Share->Port, Offer))
+        return FALSE;
+
+    for (Index = Share->SlotCount; Index-- > 0;)
+    {
+        XHCI_SendCommand(Extension, XHCI_TRB_TYPE_DISABLE_SLOT, 0, 0, XHCI_COMMAND_SLOT_FIELD(Share->Slots[Index]),
+                         XHCI_DEBUG_COMMAND_MS, FALSE, NULL, NULL);
+        Extension->Dcbaa[Share->Slots[Index]] = 0;
+    }
+
+    Extension->DebugShare = FALSE;
+    DPRINT1("usbxhci: the kernel debugger gave root port %lu back\n", Share->Port);
+    return TRUE;
+}
+
+static
+VOID
+NTAPI
+XHCI_DebugOfferWorker(
+    _In_ PVOID Context)
+{
+    PXHCI_EXTENSION Extension = Context;
+    ULONG Port = (ULONG)Extension->DebugOfferPort, Waited;
+    volatile ULONG *PortScReg = &Extension->OperationalRegisters->PortRegister[Port - 1].PortStatusAndControl;
+    LARGE_INTEGER Interval;
+    KD_USB_OFFER Offer;
+
+    Interval.QuadPart = -XHCI_DEBUG_OFFER_STEP_MS * 10000LL;
+    if (Extension->DebugShare && !XHCI_ReclaimDebugPort(Extension, &Offer))
+    {
+        InterlockedExchange(&Extension->DebugOfferPort, 0);
+        XHCI_DereferenceControllerWorker(Extension);
+        return;
+    }
+
+    /* The hub driver still has to remove what was on the port: two slots cannot name one port */
+    for (Waited = 0; XHCI_RootPortHasSlots(Extension, Port) && Waited < XHCI_DEBUG_OFFER_WAIT_MS &&
+                     !Extension->StoppingOrRemoved; Waited += XHCI_DEBUG_OFFER_STEP_MS)
+    {
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    }
+
+    if (!Extension->StoppingOrRemoved && !XHCI_RootPortHasSlots(Extension, Port) &&
+        (XHCI_READ_REGISTER_ULONG(PortScReg) & XHCI_PORTSC_CCS) &&
+        XHCI_AskDebugger(Extension, KdUsbOfferPort, Port, &Offer))
+    {
+        ASSERT(Offer.Share.Port == Port && Offer.Share.SlotCount != 0);
+        Extension->DebugShareInfo = Offer.Share;
+        Extension->DebugHubShare = FALSE;
+        Extension->DebugHubCount = 0;
+        KeMemoryBarrier();
+        Extension->DebugShare = TRUE;
+        InterlockedExchange(&Extension->DebugOfferPort, 0);
+        DPRINT1("usbxhci: the kernel debugger took the network adapter on root port %lu\n", Port);
+
+        /* The device may have left while the debugger was starting it */
+        XHCI_HandlePortChange(Extension, (USHORT)Port, TRUE);
+    }
+    else
+    {
+        XHCI_ShowPortToHub(Extension, Port);
+    }
+
+    XHCI_DereferenceControllerWorker(Extension);
+}
+
+static
+BOOLEAN
+XHCI_QueueDebugOffer(
+    _Inout_ PXHCI_EXTENSION Extension,
+    _In_ ULONG Port)
+{
+    if (InterlockedCompareExchange(&Extension->DebugOfferPort, (LONG)Port, 0) != 0)
+        return FALSE;
+
+    if (!XHCI_ReferenceControllerWorker(Extension))
+    {
+        InterlockedExchange(&Extension->DebugOfferPort, 0);
+        return FALSE;
+    }
+
+    ExInitializeWorkItem(&Extension->DebugOfferItem, XHCI_DebugOfferWorker, Extension);
+    ExQueueWorkItem(&Extension->DebugOfferItem, DelayedWorkQueue);
+    return TRUE;
+}
+
+/* Returns TRUE when the port belongs to the debugger for now, and the hub driver sees it empty */
+static
+BOOLEAN
+XHCI_OfferPortToDebugger(
+    _Inout_ PXHCI_EXTENSION Extension,
+    _In_ USHORT Port)
+{
+    ULONG PortSc = XHCI_READ_REGISTER_ULONG(
+                       &Extension->OperationalRegisters->PortRegister[Port - 1].PortStatusAndControl);
+    KD_USB_OFFER Offer;
+
+    if (!Extension->DebugOffer || !(PortSc & XHCI_PORTSC_CSC) || Extension->DebugOfferPort != 0)
+        return FALSE;
+
+    if (Extension->DebugShare)
+    {
+        /* TODO: a port the debugger holds behind a hub; the hub belongs to the OS */
+        return Port == Extension->DebugShareInfo.Port && !Extension->DebugHubShare &&
+               XHCI_QueueDebugOffer(Extension, Port);
+    }
+
+    if (!(PortSc & XHCI_PORTSC_CCS))
+    {
+        Extension->DebugPortEmptied[Port] = TRUE;
+        return FALSE;
+    }
+
+    /* The debugger looked at what was there from the start, the boot disk included, before the OS started */
+    if (!Extension->DebugPortEmptied[Port] || !XHCI_AskDebugger(Extension, KdUsbAskWanted, Port, &Offer) ||
+        !XHCI_QueueDebugOffer(Extension, Port))
+    {
+        return FALSE;
+    }
+
+    InterlockedOr((volatile LONG *)&Extension->PortChangeMask[Port], XHCI_PORTSC_CSC);
+    if (XhciRegPacket.UsbPortInvalidateRootHub)
+        XhciRegPacket.UsbPortInvalidateRootHub(Extension);
+    return TRUE;
+}
+
+static
+VOID
+XHCI_OpenDebugOffer(
+    _Inout_ PXHCI_EXTENSION Extension)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(KD_USB_OFFER_CALLBACK);
+    OBJECT_ATTRIBUTES ObjectAttributes;
+
+    if (Extension->DebugOffer)
+        return;
+
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    if (!NT_SUCCESS(ExCreateCallback(&Extension->DebugOffer, &ObjectAttributes, FALSE, FALSE)))
+        Extension->DebugOffer = NULL;
+}
+
+static
 VOID
 XHCI_HandlePortChange(
     _In_ PXHCI_EXTENSION Extension,
@@ -7520,7 +7763,7 @@ XHCI_HandlePortChange(
     PXHCI_DEVICE_SLOT Slot;
 
     if (!Extension || PortId == 0 || PortId > Extension->NumberOfPorts ||
-        XHCI_IsDebuggerPort(Extension, PortId))
+        XHCI_OfferPortToDebugger(Extension, PortId) || XHCI_IsDebuggerPort(Extension, PortId))
         return;
 
     PortScReg = XHCI_GetPortStatusRegister(Extension, PortId);
@@ -14683,6 +14926,7 @@ XHCI_StartController(PVOID MiniPortExtension,
         return MP_STATUS_ERROR;
 
     XHCI_ReadDebugShare(Extension);
+    XHCI_OpenDebugOffer(Extension);
 
     /*
      * Bring the controller into a clean state before programming operational
@@ -17091,7 +17335,11 @@ XHCI_RH_GetPortStatus(
     if (XHCI_IsDebuggerPort(Extension, Port))
     {
         PortValue = XHCI_PORTSC_PP;
-        if (Extension->DebugHubShare)
+        if (Port == Extension->DebugOfferPort)
+        {
+            PortValue |= (ULONG)Extension->PortChangeMask[Port] & XHCI_PORTSC_CHANGE_MASK;
+        }
+        else if (Extension->DebugHubShare)
         {
             PortValue = XHCI_READ_REGISTER_ULONG(
                             &Extension->OperationalRegisters->PortRegister[Port - 1].PortStatusAndControl);
@@ -17128,6 +17376,9 @@ XHCI_RH_GetPortStatus(
             PoweredOn = TRUE;
         }
     }
+
+    if (!(PortValue & XHCI_PORTSC_CCS))
+        Extension->DebugPortEmptied[Port] = TRUE;
 
     RtlZeroMemory(PortStatus, sizeof(*PortStatus));
     XHCI_RH_UpdatePortStatusFields(Extension, Port, PortValue, PortStatus);
