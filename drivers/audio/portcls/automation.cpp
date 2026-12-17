@@ -125,13 +125,20 @@ PcpAddEvent(
                                                                          ALIGN_UP_BY(PcpOutputLength(Irp), FILE_QUAD_ALIGNMENT + 1));
     PPCP_EVENT_EXTRA Extra = reinterpret_cast<PPCP_EVENT_EXTRA>(EventEntry + 1);
     PPCP_FILE File = PcpFile(Irp);
+    ULONG Place;
 
     UNREFERENCED_PARAMETER(EventData);
     Extra->PinId = File->Pin != NULL ? File->Pin->PinId() : MAXULONG;
     Extra->NodeId = PcpRequestNode(Irp, Request);
     if (Extra->NodeId != MAXULONG && Extra->NodeId >= File->Port->Descriptor()->NodeCount)
         return STATUS_INVALID_PARAMETER;
-    return PcpCallEvent(File, Irp, CONTAINING_RECORD(EventEntry->EventItem, PCP_EVENT_ITEM, Item)->PcItem, EventEntry, Extra->NodeId, PCEVENT_VERB_ADD);
+
+    /* A request to the filter can name a pin, which the miniport driver gets in the place of the node */
+    if (File->Pin == NULL && Extra->NodeId == MAXULONG && IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.InputBufferLength >= sizeof(KSE_PIN))
+        Extra->PinId = Place = reinterpret_cast<const KSE_PIN *>(Request)->PinId;
+    else
+        Place = Extra->NodeId;
+    return PcpCallEvent(File, Irp, CONTAINING_RECORD(EventEntry->EventItem, PCP_EVENT_ITEM, Item)->PcItem, EventEntry, Place, PCEVENT_VERB_ADD);
 }
 
 static
