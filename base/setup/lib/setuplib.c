@@ -1134,13 +1134,6 @@ FinishSetup(
         pSetupData->ComputerList = NULL;
     }
 
-    /* Destroy the display settings list */
-    if (pSetupData->DisplayList != NULL)
-    {
-        DestroyGenericList(pSetupData->DisplayList, TRUE);
-        pSetupData->DisplayList = NULL;
-    }
-
     /* Destroy the keyboard settings list */
     if (pSetupData->KeyboardList != NULL)
     {
@@ -1331,19 +1324,6 @@ DoUpdate:
 
         PGENERIC_LIST_ENTRY Entry;
         PCWSTR LanguageId; // LocaleID;
-
-        Entry = GetCurrentListEntry(pSetupData->DisplayList);
-        ASSERT(Entry);
-        pSetupData->DisplayType = ((PGENENTRY)GetListEntryData(Entry))->Id;
-        ASSERT(pSetupData->DisplayType);
-
-        /* Update display registry settings */
-        if (StatusRoutine) StatusRoutine(DisplaySettingsUpdate);
-        if (!ProcessDisplayRegistry(pSetupData->SetupInf, pSetupData->DisplayType))
-        {
-            ErrorNumber = ERROR_UPDATE_DISPLAY_SETTINGS;
-            goto Cleanup;
-        }
 
         Entry = GetCurrentListEntry(pSetupData->LanguageList);
         ASSERT(Entry);

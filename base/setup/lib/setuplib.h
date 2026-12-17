@@ -133,7 +133,6 @@ typedef struct _USETUP_DATA
 
 /* Settings lists *****/
     PGENERIC_LIST ComputerList;
-    PGENERIC_LIST DisplayList;
     PGENERIC_LIST KeyboardList;
     PGENERIC_LIST LayoutList;
     PGENERIC_LIST LanguageList;
@@ -141,7 +140,6 @@ typedef struct _USETUP_DATA
 /* Settings *****/
     ARCHITECTURE_TYPE ArchType; //< Target architecture (MachineType)
     PCWSTR ComputerType;
-    PCWSTR DisplayType;
     // PCWSTR KeyboardDriver;
     // PCWSTR MouseDriver;
     PCWSTR LayoutId; // DefaultKBLayout
@@ -236,7 +234,6 @@ typedef enum _REGISTRY_STATUS
     Success = 0,
     RegHiveUpdate,
     ImportRegHive,
-    DisplaySettingsUpdate,
     LocaleSettingsUpdate,
     KeybLayouts,
     KeybSettingsUpdate,

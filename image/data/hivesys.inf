@@ -256,7 +256,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\{D94EE5D8-D189-4994-83D2
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\{E6F1AA1C-7F3B-4473-B2E8-C97D8AC71D53}","",0x00000000,"USB Connector Managers"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\{F2E7DD72-6468-4E36-B6F1-6488F42C1B52}","",0x00000000,"Firmware"
 
-; ReactOS specific - required to load in Safe Mode and for debugging in Safe Mode (until vga.sys and vgasave.sys are implemented)
+; ReactOS specific - required to load in Safe Mode and for debugging in Safe Mode
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\Debug","",0x00000000,"Driver Group"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\Debug","",0x00000000,"Driver Group"
