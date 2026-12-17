@@ -14,7 +14,6 @@
 
 #define WIDTH 100
 #define MAX_HEIGHT 40
-#define CLASSIC_BOX 13
 
 typedef struct _PICTURE
 {
@@ -24,25 +23,34 @@ typedef struct _PICTURE
     ULONG *Bits;
 } PICTURE;
 
+static void
+ClosePicture(PICTURE *Picture)
+{
+    if (Picture->Old)
+        SelectObject(Picture->Dc, Picture->Old);
+    if (Picture->Bitmap)
+        DeleteObject(Picture->Bitmap);
+    if (Picture->Dc)
+        DeleteDC(Picture->Dc);
+    ZeroMemory(Picture, sizeof(*Picture));
+}
+
 static BOOL
 OpenPicture(PICTURE *Picture)
 {
     BITMAPINFO Info = { { sizeof(Info.bmiHeader), WIDTH, -MAX_HEIGHT, 1, 32 } };
 
+    ZeroMemory(Picture, sizeof(*Picture));
     Picture->Dc = CreateCompatibleDC(NULL);
-    Picture->Bitmap = CreateDIBSection(Picture->Dc, &Info, DIB_RGB_COLORS, (PVOID *)&Picture->Bits, NULL, 0);
-    if (!Picture->Dc || !Picture->Bitmap)
+    if (Picture->Dc)
+        Picture->Bitmap = CreateDIBSection(Picture->Dc, &Info, DIB_RGB_COLORS, (PVOID *)&Picture->Bits, NULL, 0);
+    if (!Picture->Bitmap || !Picture->Bits)
+    {
+        ClosePicture(Picture);
         return FALSE;
+    }
     Picture->Old = SelectObject(Picture->Dc, Picture->Bitmap);
     return TRUE;
-}
-
-static void
-ClosePicture(PICTURE *Picture)
-{
-    SelectObject(Picture->Dc, Picture->Old);
-    DeleteObject(Picture->Bitmap);
-    DeleteDC(Picture->Dc);
 }
 
 static BOOL
@@ -134,22 +142,34 @@ TestBox(HWND Parent, HFONT Font, PCWSTR Text, DWORD Style, int Part)
     RECT Rect = { 0, 0, WIDTH, MAX_HEIGHT };
     PICTURE Whole, Shown;
     HTHEME Theme;
-    HWND Button;
-    SIZE Size;
-    int Height, Top;
+    HWND Button = NULL;
+    SIZE Size = { 0, 0 };
+    int Height, Top, ClassicBox, Edge = -1;
 
-    if (!OpenPicture(&Whole) || !OpenPicture(&Shown))
+    if (!OpenPicture(&Whole))
     {
-        skip("No pictures\n");
+        skip("No picture\n");
         return;
+    }
+    if (!OpenPicture(&Shown))
+    {
+        skip("No picture\n");
+        goto Cleanup;
     }
     Button = CreateWindowW(WC_BUTTONW, Text, WS_CHILD | WS_VISIBLE | Style, 0, 0, WIDTH, MAX_HEIGHT, Parent, NULL, NULL,
                            NULL);
     ok(Button != NULL, "CreateWindowW failed, error %lu\n", GetLastError());
+    if (!Button)
+        goto Cleanup;
     SendMessageW(Button, WM_SETFONT, (WPARAM)Font, FALSE);
     Theme = GetWindowTheme(Button);
     ok(Theme != NULL, "No theme\n");
+    if (!Theme)
+        goto Cleanup;
     ok(GetThemePartSize(Theme, NULL, Part, RBS_UNCHECKEDNORMAL, &Rect, TS_DRAW, &Size) == S_OK, "No part size\n");
+    ok(Size.cx > 0 && Size.cx <= WIDTH && Size.cy > 0 && Size.cy <= 24, "Part size %ldx%ld\n", Size.cx, Size.cy);
+    if (Size.cx <= 0 || Size.cx > WIDTH || Size.cy <= 0 || Size.cy > 24)
+        goto Cleanup;
 
     FillPicture(&Whole);
     SetRect(&Rect, 0, 0, Size.cx, Size.cy);
@@ -163,24 +183,33 @@ TestBox(HWND Parent, HFONT Font, PCWSTR Text, DWORD Style, int Part)
         Top = FirstInkRow(&Shown, Size.cx);
         if (Centered)
             ok(Top == (Height - Size.cy) / 2, "The %ld rows of the box start at %d\n", Size.cy, Top);
+        else if (Edge < 0)
+            Edge = Align == BS_TOP ? Top : Height - Top;
+        else if (Align == BS_TOP)
+            ok(Top == Edge, "The box starts at %d, not at %d\n", Top, Edge);
+        else
+            ok(Height - Top == Edge, "The box starts %d rows above the bottom, not %d\n", Height - Top, Edge);
         ok(MissingPixels(&Whole, &Shown, Size, Top) == 0, "The box at %d has %d missing pixels\n", Top,
            MissingPixels(&Whole, &Shown, Size, Top));
         winetest_pop_context();
     }
 
     SetWindowTheme(Button, L"", L"");
-    if (Centered)
+    ClassicBox = 12 * GetDpiForWindow(Button) / 96 + 1;
+    if (Centered && ClassicBox <= 24)
     {
-        for (Height = CLASSIC_BOX; Height <= 32; Height++)
+        for (Height = ClassicBox; Height <= 32; Height++)
         {
             ShowButton(Button, &Shown, Height);
-            Top = FirstInkRow(&Shown, CLASSIC_BOX);
-            ok(Top == (Height - CLASSIC_BOX) / 2, "style %#lx height %d: the classic box starts at %d\n", Style, Height,
+            Top = FirstInkRow(&Shown, ClassicBox);
+            ok(Top == (Height - ClassicBox) / 2, "style %#lx height %d: the classic box starts at %d\n", Style, Height,
                Top);
         }
     }
 
-    DestroyWindow(Button);
+Cleanup:
+    if (Button)
+        DestroyWindow(Button);
     ClosePicture(&Shown);
     ClosePicture(&Whole);
 }
