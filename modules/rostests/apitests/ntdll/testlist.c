@@ -67,6 +67,7 @@ extern void func_LdrLoadILonlyLegacyStamp(void);
 extern void func_LdrModuleEntry(void);
 extern void func_LdrQueryProcessModuleInformation(void);
 extern void func_load_notifications(void);
+extern void func_LegacyDisplayDrivers(void);
 extern void func_LoadAppHive(void);
 extern void func_LoadKeyTarget(void);
 extern void func_memmove(void);
@@ -431,6 +432,7 @@ const struct test winetest_testlist[] =
     { "LdrModuleEntry",                 func_LdrModuleEntry },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
     { "load_notifications",             func_load_notifications },
+    { "LegacyDisplayDrivers",           func_LegacyDisplayDrivers },
     { "LoadAppHive",                    func_LoadAppHive },
     { "LoadKeyTarget",                  func_LoadKeyTarget },
     { "memmove",                        func_memmove },
