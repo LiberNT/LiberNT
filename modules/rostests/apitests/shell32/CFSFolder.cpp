@@ -186,6 +186,91 @@ VOID TestGetUIObjectOf()
     ok(hr == E_INVALIDARG, "hr = %lx\n", hr);
 }
 
+static VOID TestSetNameOfHiddenExt(VOID)
+{
+    SHELLSTATE ss = {0};
+    SHGetSetSettings(&ss, SSF_SHOWEXTENSIONS, FALSE);
+    if (ss.fShowExtensions)
+    {
+        skip("Hide extensions for known file types is disabled; skipping LNT-74 hidden-extension rename check\n");
+        return;
+    }
+
+    WCHAR szTempDir[MAX_PATH], szDir[MAX_PATH];
+    if (!GetTempPathW(_countof(szTempDir), szTempDir) ||
+        !PathCombineW(szDir, szTempDir, L"lnt74_cfs_rename"))
+    {
+        skip("Could not build temporary directory path\n");
+        return;
+    }
+    CreateDirectoryW(szDir, NULL);
+
+    CComPtr<IShellFolder> psfDesktop, psf;
+    HRESULT hr = SHGetDesktopFolder(&psfDesktop);
+    ok(hr == S_OK && psfDesktop, "SHGetDesktopFolder failed: %#lx\n", hr);
+    if (SUCCEEDED(hr) && psfDesktop)
+    {
+        CComHeapPtr<ITEMIDLIST> pidlDir;
+        hr = psfDesktop->ParseDisplayName(NULL, NULL, szDir, NULL, &pidlDir, NULL);
+        ok(hr == S_OK && pidlDir, "ParseDisplayName(dir) failed: %#lx\n", hr);
+        if (SUCCEEDED(hr) && pidlDir)
+            hr = psfDesktop->BindToObject(pidlDir, NULL, IID_PPV_ARG(IShellFolder, &psf));
+    }
+    ok(hr == S_OK && psf, "BindToObject failed: %#lx\n", hr);
+
+    if (SUCCEEDED(hr) && psf)
+    {
+        static const struct
+        {
+            LPCWSTR orig;
+            LPCWSTR newName;
+            SHGDNF flags;
+            LPCWSTR expected;
+        } cases[] = {
+            { L"foo.bar.txt", L"foo.bar", SHGDN_INFOLDER,   L"foo.bar.txt" },
+            { L"foo.bar.txt", L"baz.qux", SHGDN_INFOLDER,   L"baz.qux.txt" },
+            { L"foo.txt",     L"bar.txt", SHGDN_INFOLDER,   L"bar.txt.txt" },
+            { L"foo.bar.txt", L"baz.qux", SHGDN_FORPARSING, L"baz.qux"     },
+        };
+
+        for (SIZE_T i = 0; i < _countof(cases); ++i)
+        {
+            WCHAR szOrig[MAX_PATH], szExpected[MAX_PATH];
+            PathCombineW(szOrig, szDir, cases[i].orig);
+            PathCombineW(szExpected, szDir, cases[i].expected);
+            DeleteFileW(szOrig);
+            DeleteFileW(szExpected);
+
+            HANDLE h = CreateFileW(szOrig, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            ok(h != INVALID_HANDLE_VALUE, "case %Iu: CreateFileW failed\n", i);
+            if (h == INVALID_HANDLE_VALUE)
+                continue;
+            CloseHandle(h);
+
+            CComHeapPtr<ITEMIDLIST_RELATIVE> pidl;
+            hr = psf->ParseDisplayName(NULL, NULL, const_cast<LPWSTR>(cases[i].orig), NULL, &pidl, NULL);
+            ok(hr == S_OK && pidl, "case %Iu: ParseDisplayName failed: %#lx\n", i, hr);
+            if (SUCCEEDED(hr) && pidl)
+            {
+                PITEMID_CHILD pidlNew = NULL;
+                hr = psf->SetNameOf(NULL, pidl, cases[i].newName, cases[i].flags, &pidlNew);
+                ok(hr == S_OK, "case %Iu: SetNameOf failed: %#lx\n", i, hr);
+                if (pidlNew)
+                    ILFree(pidlNew);
+
+                ok(GetFileAttributesW(szExpected) != INVALID_FILE_ATTRIBUTES,
+                   "case %Iu: expected %S to exist after SetNameOf(%S, 0x%x)\n",
+                   i, cases[i].expected, cases[i].newName, (unsigned)cases[i].flags);
+            }
+
+            DeleteFileW(szExpected);
+            DeleteFileW(szOrig);
+        }
+    }
+
+    RemoveDirectoryW(szDir);
+}
+
 START_TEST(CFSFolder)
 {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -193,6 +278,7 @@ START_TEST(CFSFolder)
     TestUninitialized();
     TestInitialize();
     TestGetUIObjectOf();
+    TestSetNameOfHiddenExt();
 }
 
 static void CheckPropertiesMnemonic(IShellFolder *folder, PCUITEMID_CHILD child)
