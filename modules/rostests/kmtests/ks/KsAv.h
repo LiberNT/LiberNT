@@ -7,7 +7,13 @@
 
 #pragma once
 
+
 #include "KsTest.h"
+
+#ifdef __cplusplus
+extern "C"
+{
+#endif
 
 /* What the routines of the driver were called with, in the order of the calls */
 typedef enum _KAV_EVENT
@@ -35,7 +41,24 @@ typedef enum _KAV_EVENT
     KavPinConnect,
     KavPinDisconnect,
     KavCancelClone,
-    KavFrameReturn
+    KavFrameReturn,
+    PctAdapterStart,
+    PctInit,
+    PctService,
+    PctNewStream,
+    PctStreamGone,
+    PctState,
+    PctFormat,
+    PctAllocate,
+    PctFree,
+    PctRegister,
+    PctUnregister,
+    PctPosition,
+    PctSilence,
+    PctMapping,
+    PctRevoke,
+    PctWrite,
+    PctRead
 } KAV_EVENT;
 
 #define KAV_STATES(From, To) (((ULONG)(From) << 4) | (ULONG)(To))
@@ -87,7 +110,12 @@ extern PKSFILTER KavFilter;
 extern PKSPIN KavPins[8];
 extern ULONG KavPinsCount;
 
-/* Makes a driver with these filters, and the device it drives; FALSE skips the test */
+/* Makes a driver with this entry point, and the device it drives; FALSE skips the test */
+BOOLEAN
+KavCreateDriver(
+    _In_ PDRIVER_INITIALIZE Entry);
+
+/* The same for an AVStream driver with these filters */
 BOOLEAN
 KavCreate(
     _In_ ULONG FactoriesCount,
@@ -113,6 +141,12 @@ typedef struct _KAV_FILE
     HANDLE Handle;
     PFILE_OBJECT Object;
 } KAV_FILE, *PKAV_FILE;
+
+/* Opens what has this name behind the device */
+NTSTATUS
+KavOpenName(
+    _In_ PCUNICODE_STRING Reference,
+    _Out_ PKAV_FILE File);
 
 NTSTATUS
 KavOpenFilter(
@@ -178,3 +212,7 @@ extern const PKSDATARANGE KavRanges[1];
 extern const KSDEVICE_DISPATCH KavDeviceDispatch;
 extern const KSFILTER_DISPATCH KavPlainFilter;
 extern const KSPIN_DISPATCH KavPinDispatch;
+
+#ifdef __cplusplus
+}
+#endif

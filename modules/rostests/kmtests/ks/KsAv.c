@@ -254,6 +254,9 @@ const KSPIN_DISPATCH KavPinDispatch =
     PinCreate, PinClose, PinProcess, PinReset, PinSetFormat, PinSetState, PinConnect, PinDisconnect, NULL, NULL
 };
 
+static UCHAR Asked[32];
+static ULONG AskedCount;
+
 /* Between the device under test and the system there is a device that agrees to everything */
 static
 NTSTATUS
@@ -266,6 +269,8 @@ LowerDispatch(
     NTSTATUS Status = Irp->IoStatus.Status;
 
     UNREFERENCED_PARAMETER(DeviceObject);
+    if (AskedCount < RTL_NUMBER_OF(Asked))
+        Asked[AskedCount++] = IoStack->MajorFunction == IRP_MJ_PNP ? IoStack->MinorFunction : (UCHAR)(0x80 | IoStack->MajorFunction);
     if (IoStack->MajorFunction == IRP_MJ_POWER)
         PoStartNextPowerIrp(Irp);
     switch (IoStack->MajorFunction == IRP_MJ_PNP ? IoStack->MinorFunction : IRP_MN_START_DEVICE)
@@ -319,6 +324,8 @@ NTSTATUS
 KavSendPnp(
     _In_ UCHAR MinorFunction)
 {
+    static CM_RESOURCE_LIST NoResources;
+    PIO_STACK_LOCATION IoStack;
     IO_STATUS_BLOCK IoStatus;
     NTSTATUS Status;
     KEVENT Event;
@@ -329,7 +336,19 @@ KavSendPnp(
     if (Irp == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
     Irp->IoStatus.Status = STATUS_NOT_SUPPORTED;
-    IoGetNextIrpStackLocation(Irp)->MinorFunction = MinorFunction;
+    IoStack = IoGetNextIrpStackLocation(Irp);
+    IoStack->MinorFunction = MinorFunction;
+    if (MinorFunction == IRP_MN_START_DEVICE)
+    {
+        /* The device uses nothing */
+        RtlZeroMemory(&NoResources, sizeof(NoResources));
+        NoResources.Count = 1;
+        NoResources.List[0].InterfaceType = InterfaceTypeUndefined;
+        NoResources.List[0].PartialResourceList.Version = 1;
+        NoResources.List[0].PartialResourceList.Revision = 1;
+        IoStack->Parameters.StartDevice.AllocatedResources = &NoResources;
+        IoStack->Parameters.StartDevice.AllocatedResourcesTranslated = &NoResources;
+    }
     Status = IoCallDriver(Kav.Top, Irp);
     if (Status == STATUS_PENDING)
     {
@@ -340,28 +359,14 @@ KavSendPnp(
 }
 
 BOOLEAN
-KavCreate(
-    _In_ ULONG FactoriesCount,
-    _In_reads_(FactoriesCount) const KSFILTER_DESCRIPTOR *const *Factories)
+KavCreateDriver(
+    _In_ PDRIVER_INITIALIZE Entry)
 {
-    static KSDEVICE_DESCRIPTOR Device;
     static PDEVICE_OBJECT Pdo;
     NTSTATUS Status;
 
     RtlZeroMemory(&Kav, sizeof(Kav));
     KavClear();
-    KavFilter = NULL;
-    KavPinsCount = 0;
-    KavPinProcessStatus = STATUS_PENDING;
-    KavPinStateStatus = STATUS_SUCCESS;
-    KavPinFormatStatus = STATUS_SUCCESS;
-    RtlZeroMemory(&Device, sizeof(Device));
-    Device.Dispatch = &KavDeviceDispatch;
-    Device.FilterDescriptorsCount = FactoriesCount;
-    Device.FilterDescriptors = Factories;
-    Device.Version = KSDEVICE_DESCRIPTOR_VERSION;
-    Descriptor = &Device;
-
     if (Pdo == NULL)
     {
         Status = IoReportDetectedDevice(KmtDriverObject, InterfaceTypeUndefined, (ULONG)-1, (ULONG)-1, NULL, NULL, FALSE, &Pdo);
@@ -380,7 +385,7 @@ KavCreate(
     Kav.LowerDevice->Flags |= DO_POWER_PAGABLE;
     Kav.LowerDevice->Flags &= ~DO_DEVICE_INITIALIZING;
 
-    Status = IoCreateDriver(NULL, DriverEntry_);
+    Status = IoCreateDriver(NULL, Entry);
     ok_eq_hex(Status, STATUS_SUCCESS);
     if (skip(NT_SUCCESS(Status), "There is no driver\n"))
         return FALSE;
@@ -390,14 +395,39 @@ KavCreate(
     return !skip(NT_SUCCESS(Kav.AddStatus) && Kav.Top != Kav.LowerDevice, "There is no device\n");
 }
 
+BOOLEAN
+KavCreate(
+    _In_ ULONG FactoriesCount,
+    _In_reads_(FactoriesCount) const KSFILTER_DESCRIPTOR *const *Factories)
+{
+    static KSDEVICE_DESCRIPTOR Device;
+
+    KavFilter = NULL;
+    KavPinsCount = 0;
+    KavPinProcessStatus = STATUS_PENDING;
+    KavPinStateStatus = STATUS_SUCCESS;
+    KavPinFormatStatus = STATUS_SUCCESS;
+    RtlZeroMemory(&Device, sizeof(Device));
+    Device.Dispatch = &KavDeviceDispatch;
+    Device.FilterDescriptorsCount = FactoriesCount;
+    Device.FilterDescriptors = Factories;
+    Device.Version = KSDEVICE_DESCRIPTOR_VERSION;
+    Descriptor = &Device;
+    return KavCreateDriver(DriverEntry_);
+}
+
 /* The last part of the start runs in a thread of the system; nothing can be opened before its end */
 NTSTATUS
 KavStartDevice(VOID)
 {
     NTSTATUS Status;
+    ULONG i;
 
+    AskedCount = 0;
     Status = KavSendPnp(IRP_MN_START_DEVICE);
     Kav.Started = NT_SUCCESS(Status);
+    for (i = 0; i < AskedCount && !NT_SUCCESS(Status); i++)
+        trace("The device below was asked 0x%02x\n", Asked[i]);
     return Status;
 }
 
@@ -470,13 +500,13 @@ KavReference_(
 }
 
 NTSTATUS
-KavOpenFilter(
-    _In_ const GUID *Reference,
+KavOpenName(
+    _In_ PCUNICODE_STRING Reference,
     _Out_ PKAV_FILE File)
 {
     OBJECT_ATTRIBUTES Attributes;
-    UNICODE_STRING Guid, Name;
     IO_STATUS_BLOCK IoStatus;
+    UNICODE_STRING Name;
     WCHAR Buffer[128];
     NTSTATUS Status;
     ULONG Length;
@@ -487,15 +517,28 @@ KavOpenFilter(
         return Status;
     RtlInitUnicodeString(&Name, Buffer);
     Name.MaximumLength = sizeof(Buffer);
-    Status = RtlStringFromGUID(Reference, &Guid);
-    if (!NT_SUCCESS(Status))
-        return Status;
     RtlAppendUnicodeToString(&Name, L"\\");
-    RtlAppendUnicodeStringToString(&Name, &Guid);
-    RtlFreeUnicodeString(&Guid);
+    RtlAppendUnicodeStringToString(&Name, Reference);
     InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
     Status = ZwCreateFile(&File->Handle, GENERIC_READ | GENERIC_WRITE | SYNCHRONIZE, &Attributes, &IoStatus, NULL, 0, 0, FILE_OPEN, 0, NULL, 0);
     return NT_SUCCESS(Status) ? KavReference_(File) : Status;
+}
+
+NTSTATUS
+KavOpenFilter(
+    _In_ const GUID *Reference,
+    _Out_ PKAV_FILE File)
+{
+    UNICODE_STRING Name;
+    NTSTATUS Status;
+
+    RtlZeroMemory(File, sizeof(*File));
+    Status = RtlStringFromGUID(Reference, &Name);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = KavOpenName(&Name, File);
+    RtlFreeUnicodeString(&Name);
+    return Status;
 }
 
 NTSTATUS

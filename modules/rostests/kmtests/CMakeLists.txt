@@ -145,24 +145,35 @@ list(APPEND KMTEST_DRV_SOURCE
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
     hdaudbus/HdAudBusInterface.c
+    ks/DrmContent.c
     ks/KsAutomation.c
     ks/KsAv.c
     ks/KsAvDevice.c
+    ks/KsAvFactory.c
+    ks/KsAvObject.c
     ks/KsAvPin.c
+    ks/KsBag.c
+    ks/KsBus.c
     ks/KsClock.c
     ks/KsCreate.c
-    ks/KsCreateItemSlot.c
-    ks/KsDispatchFileObject.c
     ks/KsEvent.c
+    ks/KsFile.c
     ks/KsHeader.c
     ks/KsIrpQueue.c
     ks/KsMethod.c
+    ks/KsMisc.c
     ks/KsPinProperties.c
     ks/KsProperty.c
     ks/KsRegistry.c
     ks/KsStream.c
     ks/KsTest.c
+    ks/KsUnknown.cpp
     ks/KsWorker.c
+    ks/PcAdapter.cpp
+    ks/PcGuid.cpp
+    ks/PcMidi.cpp
+    ks/PcPacket.cpp
+    ks/PcTest.cpp
     ndis/NdisIfProvider.c
     ndis/NdisRwLock.c
     ndis/NdisWdiIhvResponse.c
@@ -692,8 +703,8 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
 else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
-target_link_libraries(kmtest_drv kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
-add_importlibs(kmtest_drv battc ks ksecdd ndis smclib ntoskrnl hal)
+target_link_libraries(kmtest_drv stdunk kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
+add_importlibs(kmtest_drv battc drmk ks ksecdd ndis portcls smclib ntoskrnl hal)
 if(REACTOS_USE_WDDM)
     add_importlibs(kmtest_drv dxgkrnl dxgmms2)
 endif()
