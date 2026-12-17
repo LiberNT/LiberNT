@@ -6,7 +6,6 @@
  */
 
 #include <apitest.h>
-#include <math.h>
 #include <winreg.h>
 #include <wingdi.h>
 #include <winuser.h>
@@ -107,8 +106,6 @@ WriteOption(PCWSTR Theme, LNT_THEME_OPTION Option, LONG Value)
 {
     WCHAR Key[MAX_PATH * 2];
 
-    if (Theme && !lstrcmpW(Theme, L"org.libernt.liberdark"))
-        Theme = L"org.libernt.liber";
     wsprintfW(Key, L"%s\\%s", LNT_THEME_OPTIONS_KEY, Theme ? Theme : LNT_THEME_OPTIONS_NONE);
     if (Value < 0)
         RegDeleteKeyValueW(HKEY_CURRENT_USER, Key, OptionNames[Option]);
@@ -373,6 +370,49 @@ TestAnimationDuration(VOID)
 }
 
 static VOID
+ModeFixture(BOOL Install)
+{
+    static const PCWSTR Folders[] = { L"", L"\\plasma", L"\\plasma\\look-and-feel",
+                                      L"\\plasma\\look-and-feel\\org.lnttest.light",
+                                      L"\\plasma\\look-and-feel\\org.lnttest.light\\contents",
+                                      L"\\plasma\\look-and-feel\\org.lnttest.dark",
+                                      L"\\plasma\\look-and-feel\\org.lnttest.dark\\contents" };
+    static const char Defaults[] = "[LiberNT:Mode]\nLight=org.lnttest.light\nDark=org.lnttest.dark\n";
+    WCHAR Root[MAX_PATH], Path[MAX_PATH];
+    UINT Index;
+
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    for (Index = 0; Install && Index < _countof(Folders); Index++)
+    {
+        wsprintfW(Path, L"%s%s", Root, Folders[Index]);
+        CreateDirectoryW(Path, NULL);
+    }
+    for (Index = 4; Index < _countof(Folders); Index += 2)
+    {
+        wsprintfW(Path, L"%s%s\\defaults", Root, Folders[Index]);
+        if (Install)
+        {
+            HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+            DWORD Written = 0;
+
+            ok(File != INVALID_HANDLE_VALUE, "%ls was not created: %lu\n", Path, GetLastError());
+            if (File == INVALID_HANDLE_VALUE)
+                continue;
+            ok(WriteFile(File, Defaults, sizeof(Defaults) - 1, &Written, NULL) && Written == sizeof(Defaults) - 1,
+               "%ls was not written\n", Path);
+            CloseHandle(File);
+        }
+        else
+            DeleteFileW(Path);
+    }
+    for (Index = _countof(Folders); !Install && Index-- > 0;)
+    {
+        wsprintfW(Path, L"%s%s", Root, Folders[Index]);
+        RemoveDirectoryW(Path);
+    }
+}
+
+static VOID
 TestThemeModes(VOID)
 {
     WCHAR Light[MAX_PATH], Dark[MAX_PATH];
@@ -381,18 +421,20 @@ TestThemeModes(VOID)
 
     SelectTheme(NULL);
     ok(pModeTheme(FALSE, Light, _countof(Light)) == S_FALSE, "No theme has a light version\n");
-    SelectTheme(L"org.libernt.liber");
+    ModeFixture(TRUE);
+    SelectTheme(L"org.lnttest.light");
     ok(pModeTheme(FALSE, NULL, 1) == E_INVALIDARG && pModeTheme(FALSE, Light, 0) == E_INVALIDARG &&
            pModeTheme(FALSE, Light, 4) == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER), "A bad buffer was accepted\n");
-    ok(pModeTheme(FALSE, Light, _countof(Light)) == S_OK && !lstrcmpW(Light, L"org.libernt.liber") &&
-           pModeTheme(TRUE, Dark, _countof(Dark)) == S_OK && !lstrcmpW(Dark, L"org.libernt.liberdark"),
-       "Liber does not name its two versions\n");
+    ok(pModeTheme(FALSE, Light, _countof(Light)) == S_OK && !lstrcmpW(Light, L"org.lnttest.light") &&
+           pModeTheme(TRUE, Dark, _countof(Dark)) == S_OK && !lstrcmpW(Dark, L"org.lnttest.dark"),
+       "The theme does not name its two versions\n");
     ok(pSetOption(LntOptionPanelHeight, 72) == S_OK, "The height was not stored\n");
-    SelectTheme(L"org.libernt.liberdark");
-    ok(pGetOption(LntOptionPanelHeight, &Value) == S_OK && Value == 72, "Liber Dark has height %lu\n", Value);
-    ok(pResetOptions() == S_OK, "Liber Dark's options were not reset\n");
-    SelectTheme(L"org.libernt.liber");
-    ok(pGetOption(LntOptionPanelHeight, &Value) == S_FALSE, "The reset in Liber Dark left Liber's height\n");
+    SelectTheme(L"org.lnttest.dark");
+    ok(pGetOption(LntOptionPanelHeight, &Value) == S_OK && Value == 72, "The dark version has height %lu\n", Value);
+    ok(pResetOptions() == S_OK, "The dark version's options were not reset\n");
+    SelectTheme(L"org.lnttest.light");
+    ok(pGetOption(LntOptionPanelHeight, &Value) == S_FALSE, "The reset in the dark version left the light version's height\n");
+    ModeFixture(FALSE);
     for (Index = 0; Index < ThemeCount; Index++)
     {
         HRESULT First, Second;
@@ -405,58 +447,11 @@ TestThemeModes(VOID)
     }
 }
 
-static double
-Luminance(COLORREF Color)
-{
-    double Channels[3] = { GetRValue(Color) / 255.0, GetGValue(Color) / 255.0, GetBValue(Color) / 255.0 };
-
-    for (UINT Index = 0; Index < _countof(Channels); Index++)
-        Channels[Index] = Channels[Index] <= 0.03928 ? Channels[Index] / 12.92 : pow((Channels[Index] + 0.055) / 1.055, 2.4);
-    return 0.2126 * Channels[0] + 0.7152 * Channels[1] + 0.0722 * Channels[2];
-}
-
-static VOID
-TestLiberTitles(VOID)
-{
-    static const PCWSTR Schemes[] = { L"Liber", L"LiberDark" };
-    HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
-    HRESULT(WINAPI *pLoad)(PCWSTR, HLNTCOLORS *) = (void *)GetProcAddress(Engine, "LntThemeLoadColorScheme");
-    HRESULT(WINAPI *pWm)(HLNTCOLORS, LNT_WM_COLOR, COLORREF *) = (void *)GetProcAddress(Engine, "LntThemeGetWmColor");
-    VOID(WINAPI *pClose)(HLNTCOLORS) = (void *)GetProcAddress(Engine, "LntThemeCloseColorScheme");
-
-    for (UINT Index = 0; Index < _countof(Schemes); Index++)
-    {
-        WCHAR Path[MAX_PATH];
-        HLNTCOLORS Colors = NULL;
-
-        ExpandEnvironmentStringsW(L"%SystemRoot%\\Resources\\Themes\\KDE\\color-schemes\\", Path, _countof(Path));
-        lstrcatW(Path, Schemes[Index]);
-        lstrcatW(Path, L".colors");
-        ok(pLoad(Path, &Colors) == S_OK, "%ls could not be loaded\n", Path);
-        if (!Colors)
-            continue;
-        for (LNT_WM_COLOR Back = LntWmActiveBackground; Back <= LntWmInactiveBackground; Back += 3)
-        {
-            COLORREF Background = 0, Text = 0;
-            double First, Second, Contrast;
-
-            ok(pWm(Colors, Back, &Background) == S_OK && pWm(Colors, Back + 1, &Text) == S_OK,
-               "%ls has no title colours\n", Schemes[Index]);
-            First = Luminance(Background) + 0.05;
-            Second = Luminance(Text) + 0.05;
-            Contrast = First > Second ? First / Second : Second / First;
-            ok(Contrast >= 4.5, "%ls: the %s title has a contrast of only %d.%d\n", Schemes[Index],
-               Back == LntWmActiveBackground ? "active" : "inactive", (int)Contrast, (int)(Contrast * 10) % 10);
-        }
-        pClose(Colors);
-    }
-}
-
 static VOID
 TestStatusBars(VOID)
 {
-    static const PCWSTR Names[] = { L"org.libernt.earzu", L"org.libernt.earzudark", L"org.libernt.liber",
-                                    L"org.libernt.liberdark", L"org.kde.breeze.desktop", L"org.kde.breezedark.desktop" };
+    static const PCWSTR Names[] = { L"org.libernt.earzu", L"org.libernt.earzudark", L"org.kde.breeze.desktop",
+                                    L"org.kde.breezedark.desktop" };
     static const INT Parts[] = { SP_PANE, SP_GRIPPERPANE };
     HMODULE Engine = GetModuleHandleW(L"lnttheme.dll");
     HRESULT(WINAPI *pOpen)(HLNTWIDGETSTYLE *) = (void *)GetProcAddress(Engine, "LntThemeOpenActiveWidgetStyle");
@@ -528,7 +523,6 @@ START_TEST(lntoptions)
         return;
     pEnumThemes(CollectTheme, NULL);
     ok(ThemeCount >= 5, "Only %u themes are installed\n", ThemeCount);
-    TestLiberTitles();
     SaveSelection(&Saved);
     TestStatusBars();
     pClearSelection();

@@ -157,6 +157,22 @@ static BOOL dxgi_adapter_add_output(struct dxgi_adapter *adapter, const WCHAR *d
     return TRUE;
 }
 
+static void dxgi_adapter_move_primary_output_first(struct dxgi_adapter *adapter)
+{
+    struct dxgi_adapter_output primary;
+    unsigned int i;
+
+    for (i = 0; i < adapter->wddm_output_count; ++i)
+    {
+        if (!dxgi_wddm_display_is_primary(adapter->wddm_outputs[i].device_name))
+            continue;
+        primary = adapter->wddm_outputs[i];
+        memmove(&adapter->wddm_outputs[1], &adapter->wddm_outputs[0], i * sizeof(primary));
+        adapter->wddm_outputs[0] = primary;
+        break;
+    }
+}
+
 /* An adapter object keeps the outputs it enumerated when their displays leave the desktop */
 static HRESULT dxgi_adapter_get_output_name(struct dxgi_adapter *adapter, UINT output_idx,
         WCHAR device_name[CCHDEVICENAME])
@@ -177,6 +193,7 @@ static HRESULT dxgi_adapter_get_output_name(struct dxgi_adapter *adapter, UINT o
             break;
         }
     }
+    dxgi_adapter_move_primary_output_first(adapter);
     for (i = 0; hr == DXGI_ERROR_NOT_FOUND && i < adapter->wddm_output_count; ++i)
     {
         output = &adapter->wddm_outputs[i];

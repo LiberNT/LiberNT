@@ -2997,6 +2997,7 @@ bool sm4_register_from_semantic_name(const struct vkd3d_shader_version *version,
         {"sv_depth",            true,  VKD3D_SHADER_TYPE_PIXEL,    VKD3DSPR_DEPTHOUT,      false},
         {"sv_target",           true,  VKD3D_SHADER_TYPE_PIXEL,    VKD3DSPR_OUTPUT,        true},
         {"sv_coverage",         true,  VKD3D_SHADER_TYPE_PIXEL,    VKD3DSPR_SAMPLEMASK,    false},
+        {"sv_coverage",         false, VKD3D_SHADER_TYPE_PIXEL,    VKD3DSPR_COVERAGE,      false},
         {"sv_stencilref",       true,  VKD3D_SHADER_TYPE_PIXEL,    VKD3DSPR_OUTSTENCILREF, false},
     };
 
@@ -3142,6 +3143,7 @@ bool sm4_sysval_semantic_from_semantic_name(enum vkd3d_shader_sysval_semantic *s
         {"color",                       true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_TARGET},
         {"depth",                       true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_DEPTH},
         {"sv_coverage",                 true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_COVERAGE},
+        {"sv_coverage",                 false, VKD3D_SHADER_TYPE_PIXEL,     ~0u},
         {"sv_depth",                    true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_DEPTH},
         {"sv_stencilref",               true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_STENCIL_REF},
         {"sv_target",                   true,  VKD3D_SHADER_TYPE_PIXEL,     VKD3D_SHADER_SV_TARGET},
@@ -3180,6 +3182,10 @@ bool sm4_sysval_semantic_from_semantic_name(enum vkd3d_shader_sysval_semantic *s
             *sysval_semantic = VKD3D_SHADER_SV_NONE;
         return true;
     }
+
+    if (version->type == VKD3D_SHADER_TYPE_PIXEL && !output && !vkd3d_shader_ver_ge(version, 5, 0)
+            && !ascii_strcasecmp(semantic_name, "sv_coverage"))
+        return false;
 
     if (is_patch_constant_func)
     {
@@ -4073,6 +4079,19 @@ static void tpf_write_dcl_output_topology(struct tpf_compiler *tpf, enum vkd3d_p
     write_sm4_instruction(tpf, &instr);
 }
 
+static void tpf_write_dcl_gs_instances(struct tpf_compiler *tpf, unsigned int count)
+{
+    struct sm4_instruction instr =
+    {
+        .opcode = VKD3D_SM5_OP_DCL_GS_INSTANCES,
+
+        .idx = {count},
+        .idx_count = 1,
+    };
+
+    write_sm4_instruction(tpf, &instr);
+}
+
 static void tpf_write_dcl_vertices_out(struct tpf_compiler *tpf, unsigned int count)
 {
     struct sm4_instruction instr =
@@ -4207,6 +4226,10 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vkd3d_
             tpf_dcl_constant_buffer(tpf, ins);
             break;
 
+        case VSIR_OP_DCL_GS_INSTANCES:
+            tpf_write_dcl_gs_instances(tpf, ins->declaration.count);
+            break;
+
         case VSIR_OP_DCL_TEMPS:
             tpf_dcl_temps(tpf, ins->declaration.count);
             break;
@@ -4274,6 +4297,11 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vkd3d_
 
         case VSIR_OP_ADD:
         case VSIR_OP_ATOMIC_AND:
+        case VSIR_OP_BFREV:
+        case VSIR_OP_BUFINFO:
+        case VSIR_OP_IMM_ATOMIC_ALLOC:
+        case VSIR_OP_IMM_ATOMIC_CONSUME:
+        case VSIR_OP_MSAD:
         case VSIR_OP_ATOMIC_CMP_STORE:
         case VSIR_OP_ATOMIC_IADD:
         case VSIR_OP_ATOMIC_IMAX:
@@ -4355,6 +4383,7 @@ static void tpf_handle_instruction(struct tpf_compiler *tpf, const struct vkd3d_
         case VSIR_OP_LD_RAW:
         case VSIR_OP_LD_STRUCTURED:
         case VSIR_OP_LD_UAV_TYPED:
+        case VSIR_OP_LOD:
         case VSIR_OP_LOG:
         case VSIR_OP_LOOP:
         case VSIR_OP_LTO:

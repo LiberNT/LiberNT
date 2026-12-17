@@ -317,7 +317,8 @@ typedef enum _WMI_NODE_KIND
     WmiNodeNot,
     WmiNodeCompare,
     WmiNodeIsNull,
-    WmiNodeIsNotNull
+    WmiNodeIsNotNull,
+    WmiNodeIsA
 } WMI_NODE_KIND;
 
 typedef enum _WMI_COMPARE
@@ -337,6 +338,7 @@ typedef struct _WMI_NODE
     struct _WMI_NODE *Left;
     struct _WMI_NODE *Right;
     WCHAR *Property;
+    WCHAR *Member;
     VARIANT Value;
     BOOL ValueIsProperty;
     WCHAR *OtherProperty;
@@ -346,6 +348,8 @@ struct _WMI_QUERY
 {
     WCHAR *Class;
     WMI_NODE *Where;
+    BOOL Within;
+    double Interval;
 };
 
 static void
@@ -356,6 +360,7 @@ WmiFreeNode(WMI_NODE *Node)
     WmiFreeNode(Node->Left);
     WmiFreeNode(Node->Right);
     free(Node->Property);
+    free(Node->Member);
     free(Node->OtherProperty);
     VariantClear(&Node->Value);
     free(Node);
@@ -430,7 +435,28 @@ WmiParseFactor(const WCHAR **Text, WMI_NODE **Result)
         WmiFreeNode(Node);
         return WBEM_E_INVALID_QUERY;
     }
+    if (**Text == L'.')
+    {
+        (*Text)++;
+        if (!(Node->Member = WmiTakeName(Text)))
+        {
+            WmiFreeNode(Node);
+            return WBEM_E_INVALID_QUERY;
+        }
+    }
     WmiSkipSpace(Text);
+    if (WmiTakeKeyword(Text, L"ISA"))
+    {
+        Node->Kind = WmiNodeIsA;
+        WmiSkipSpace(Text);
+        if (FAILED(WmiTakeLiteral(Text, &Node->Value)) || V_VT(&Node->Value) != VT_BSTR)
+        {
+            WmiFreeNode(Node);
+            return WBEM_E_INVALID_QUERY;
+        }
+        *Result = Node;
+        return S_OK;
+    }
     if (WmiTakeKeyword(Text, L"IS"))
     {
         Node->Kind = WmiTakeKeyword(Text, L"NOT") ? WmiNodeIsNotNull : WmiNodeIsNull;
@@ -526,8 +552,8 @@ WmiParseOr(const WCHAR **Text, WMI_NODE **Result)
     return hr;
 }
 
-HRESULT
-WmiParseQuery(const WCHAR *Text, WMI_QUERY **Result)
+static HRESULT
+WmiParseSelect(const WCHAR *Text, BOOL Event, WMI_QUERY **Result)
 {
     WMI_QUERY *Query;
     HRESULT hr = S_OK;
@@ -549,6 +575,17 @@ WmiParseQuery(const WCHAR *Text, WMI_QUERY **Result)
     WmiSkipSpace(&Text);
     if (!(Query->Class = WmiTakeName(&Text)))
         hr = WBEM_E_INVALID_QUERY;
+    if (SUCCEEDED(hr) && Event && WmiTakeKeyword(&Text, L"WITHIN"))
+    {
+        WCHAR *End;
+
+        WmiSkipSpace(&Text);
+        Query->Interval = wcstod(Text, &End);
+        if (End == Text || Query->Interval < 0)
+            hr = WBEM_E_INVALID_QUERY;
+        Query->Within = TRUE;
+        Text = End;
+    }
     if (SUCCEEDED(hr) && WmiTakeKeyword(&Text, L"WHERE"))
         hr = WmiParseOr(&Text, &Query->Where);
     WmiSkipSpace(&Text);
@@ -561,6 +598,53 @@ WmiParseQuery(const WCHAR *Text, WMI_QUERY **Result)
     }
     *Result = Query;
     return S_OK;
+}
+
+HRESULT
+WmiParseQuery(const WCHAR *Text, WMI_QUERY **Result)
+{
+    return WmiParseSelect(Text, FALSE, Result);
+}
+
+HRESULT
+WmiParseEventQuery(const WCHAR *Text, WMI_QUERY **Result)
+{
+    return WmiParseSelect(Text, TRUE, Result);
+}
+
+BOOL
+WmiQueryInterval(const WMI_QUERY *Query, double *Seconds)
+{
+    *Seconds = Query->Interval;
+    return Query->Within;
+}
+
+static const WCHAR *
+WmiNodeTarget(const WMI_NODE *Node)
+{
+    const WCHAR *Target;
+
+    if (!Node)
+        return NULL;
+    if (Node->Kind == WmiNodeAnd)
+    {
+        Target = WmiNodeTarget(Node->Left);
+        return Target ? Target : WmiNodeTarget(Node->Right);
+    }
+    /* TODO: watch several classes named in an OR condition */
+    if (Node->Kind != WmiNodeIsA || Node->Member ||
+        (_wcsicmp(Node->Property, L"TargetInstance") && _wcsicmp(Node->Property, L"PreviousInstance")))
+    {
+        return NULL;
+    }
+    return V_BSTR(&Node->Value);
+}
+
+/* The class that every event of the query is about */
+const WCHAR *
+WmiQueryTarget(const WMI_QUERY *Query)
+{
+    return WmiNodeTarget(Query->Where);
 }
 
 const WCHAR *
@@ -577,6 +661,47 @@ WmiFreeQuery(WMI_QUERY *Query)
     WmiFreeNode(Query->Where);
     free(Query->Class);
     free(Query);
+}
+
+static HRESULT
+WmiNodeValue(const WMI_NODE *Node, IWbemClassObject *Object, VARIANT *Value)
+{
+    IWbemClassObject *Embedded;
+    VARIANT Outer;
+    HRESULT hr;
+
+    if (!Node->Member)
+        return IWbemClassObject_Get(Object, Node->Property, 0, Value, NULL, NULL);
+    VariantInit(&Outer);
+    hr = IWbemClassObject_Get(Object, Node->Property, 0, &Outer, NULL, NULL);
+    if (SUCCEEDED(hr) && (V_VT(&Outer) != VT_UNKNOWN || !V_UNKNOWN(&Outer)))
+        hr = WBEM_E_NOT_FOUND;
+    if (SUCCEEDED(hr))
+        hr = IUnknown_QueryInterface(V_UNKNOWN(&Outer), &IID_IWbemClassObject, (void **)&Embedded);
+    if (SUCCEEDED(hr))
+    {
+        hr = IWbemClassObject_Get(Embedded, Node->Member, 0, Value, NULL, NULL);
+        IWbemClassObject_Release(Embedded);
+    }
+    VariantClear(&Outer);
+    return hr;
+}
+
+static BOOL
+WmiValueIsA(const VARIANT *Value, const WCHAR *Class)
+{
+    IWbemClassObject *Object;
+    BOOL Result;
+
+    if (V_VT(Value) != VT_UNKNOWN || !V_UNKNOWN(Value) ||
+        FAILED(IUnknown_QueryInterface(V_UNKNOWN(Value), &IID_IWbemClassObject, (void **)&Object)))
+    {
+        return FALSE;
+    }
+    Result = WmiObjectIsOurs(Object) ? WmiObjectDerivesFrom(Object, Class) :
+                                       IWbemClassObject_InheritsFrom(Object, Class) == WBEM_S_NO_ERROR;
+    IWbemClassObject_Release(Object);
+    return Result;
 }
 
 static BOOL
@@ -599,8 +724,14 @@ WmiEvaluate(const WMI_NODE *Node, IWbemClassObject *Object)
     }
     VariantInit(&Left);
     VariantInit(&Right);
-    if (FAILED(IWbemClassObject_Get(Object, Node->Property, 0, &Left, NULL, NULL)))
+    if (FAILED(WmiNodeValue(Node, Object, &Left)))
         return FALSE;
+    if (Node->Kind == WmiNodeIsA)
+    {
+        Result = WmiValueIsA(&Left, V_BSTR(&Node->Value));
+        VariantClear(&Left);
+        return Result;
+    }
     if (Node->Kind == WmiNodeIsNull || Node->Kind == WmiNodeIsNotNull)
     {
         Result = (V_VT(&Left) == VT_NULL || V_VT(&Left) == VT_EMPTY) == (Node->Kind == WmiNodeIsNull);

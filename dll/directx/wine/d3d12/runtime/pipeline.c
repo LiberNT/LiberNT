@@ -318,6 +318,8 @@ static BOOL d3d12_geometry_input_matches(D3D12_PRIMITIVE_TOPOLOGY_TYPE topology,
             return primitive == D3D_PRIMITIVE_LINE || primitive == D3D_PRIMITIVE_LINE_ADJ;
         case D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE:
             return primitive == D3D_PRIMITIVE_TRIANGLE || primitive == D3D_PRIMITIVE_TRIANGLE_ADJ;
+        case D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH:
+            return primitive >= D3D_PRIMITIVE_1_CONTROL_POINT_PATCH && primitive <= D3D_PRIMITIVE_32_CONTROL_POINT_PATCH;
         default:
             return FALSE;
     }
@@ -331,7 +333,11 @@ BOOL d3d12_runtime_stages_link(const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, c
             && (desc->DepthStencilState.DepthEnable || desc->DepthStencilState.StencilEnable);
 
     if (hull->present != domain->present
-            || hull->present != (desc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH))
+            || (hull->present && desc->PrimitiveTopologyType != D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH))
+        return FALSE;
+    /* Patches that are not tessellated cannot be drawn. */
+    if (!hull->present && desc->PrimitiveTopologyType == D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH
+            && (stages->pixel.present || depth))
         return FALSE;
     if (hull->present)
     {

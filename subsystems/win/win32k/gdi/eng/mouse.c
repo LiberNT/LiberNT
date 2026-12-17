@@ -10,6 +10,7 @@
 
 #include <win32k.h>
 #include <ndk/inbvfuncs.h>
+#include "pointerrect.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -307,7 +308,6 @@ IntHideMousePointer(
     _Inout_ SURFOBJ *psoDest)
 {
     GDIPOINTER *pgp;
-    POINTL pt;
     RECTL rclDest;
     POINTL ptlSave;
 
@@ -329,17 +329,11 @@ IntHideMousePointer(
         return;
     }
 
-    /* Calculate cursor coordinates */
-    pt.x = ppdev->ptlPointer.x - pgp->HotSpot.x;
-    pt.y = ppdev->ptlPointer.y - pgp->HotSpot.y;
-
-    rclDest.left = max(pt.x, 0);
-    rclDest.top = max(pt.y, 0);
-    rclDest.right = min(pt.x + pgp->Size.cx, psoDest->sizlBitmap.cx);
-    rclDest.bottom = min(pt.y + pgp->Size.cy, psoDest->sizlBitmap.cy);
-
-    ptlSave.x = rclDest.left - pt.x;
-    ptlSave.y = rclDest.top - pt.y;
+    if (!MousePointerSurfaceRect(ppdev->ptlPointer.x, ppdev->ptlPointer.y, &pgp->HotSpot, &pgp->Size, &psoDest->sizlBitmap,
+                                 &rclDest, &ptlSave))
+    {
+        return;
+    }
 
     IntMousePointerBitBlt(ppdev, psoDest, &pgp->psurfSave->SurfObj, NULL, NULL, NULL, &rclDest, &ptlSave, &ptlSave, NULL, NULL, ROP4_FROM_INDEX(R3_OPINDEX_SRCCOPY));
 }
@@ -373,15 +367,13 @@ IntShowMousePointer(
     pt.x = ppdev->ptlPointer.x - pgp->HotSpot.x;
     pt.y = ppdev->ptlPointer.y - pgp->HotSpot.y;
 
-    /* Calculate the rect on the surface */
-    rclSurf.left = max(pt.x, 0);
-    rclSurf.top = max(pt.y, 0);
-    rclSurf.right = min(pt.x + pgp->Size.cx, psoDest->sizlBitmap.cx);
-    rclSurf.bottom = min(pt.y + pgp->Size.cy, psoDest->sizlBitmap.cy);
+    if (!MousePointerSurfaceRect(ppdev->ptlPointer.x, ppdev->ptlPointer.y, &pgp->HotSpot, &pgp->Size, &psoDest->sizlBitmap,
+                                 &rclSurf, (POINTL *)&rclPointer))
+    {
+        return;
+    }
 
     /* Calculate the rect in the pointer bitmap */
-    rclPointer.left = rclSurf.left - pt.x;
-    rclPointer.top = rclSurf.top - pt.y;
     rclPointer.right = min(pgp->Size.cx, psoDest->sizlBitmap.cx - pt.x);
     rclPointer.bottom = min(pgp->Size.cy, psoDest->sizlBitmap.cy - pt.y);
 
