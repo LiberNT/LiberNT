@@ -65,7 +65,7 @@ add_rc_deps(explorer.rc ${explorer_rc_deps}
     ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/classic/speaker.ico
     ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/classic/speaker_mute.ico)
 add_executable(explorer ${SOURCE} explorer.rc)
-target_link_libraries(explorer shellframe uuid wine cpprt atl_classes)
+target_link_libraries(explorer shellframe win32ksys uuid wine cpprt atl_classes)
 set_module_type(explorer win32gui UNICODE)
 add_importlibs(explorer setupapi advapi32 gdi32 gdiplus user32 comctl32 ole32 oleaut32 shell32 explorerframe shlwapi shdocvw version uxtheme dwmapi winmm iphlpapi powrprof msvcrt kernel32 ntdll)
 add_pch(explorer precomp.h SOURCE)

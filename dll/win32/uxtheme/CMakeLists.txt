@@ -5,6 +5,7 @@ include_directories(${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include)
 spec2def(uxtheme.dll uxtheme.spec ADD_IMPORTLIB)
 
 list(APPEND SOURCE
+    animation.c
     buffer.c
     defaultstyle.c
     dialog.c

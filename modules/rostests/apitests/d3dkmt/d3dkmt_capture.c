@@ -379,7 +379,7 @@ Test_SetVidPnSourceOwnerCaptureAndRollback(void)
     }
 
     memset(&OpenData, 0, sizeof(OpenData));
-    wcscpy(OpenData.DeviceName, L"\\\\.\\DISPLAY1");
+    (void)GetMainDisplayName(&OpenData.DeviceName);
     Status = pfnOpen(&OpenData);
     if (!NT_SUCCESS(Status) || OpenData.hAdapter == 0)
     {

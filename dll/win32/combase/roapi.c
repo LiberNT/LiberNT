@@ -863,79 +863,11 @@ HRESULT WINAPI RoRegisterActivationFactories(HSTRING *classes, PFNGETACTIVATIONF
 #endif
 
 /***********************************************************************
- *      GetRestrictedErrorInfo (combase.@)
- */
-HRESULT WINAPI GetRestrictedErrorInfo(IRestrictedErrorInfo **info)
-{
-    FIXME( "(%p)\n", info );
-    return E_NOTIMPL;
-}
-
-/***********************************************************************
- *      SetRestrictedErrorInfo (combase.@)
- */
-HRESULT WINAPI SetRestrictedErrorInfo(IRestrictedErrorInfo *info)
-{
-    FIXME( "(%p)\n", info );
-    return E_NOTIMPL;
-}
-
-/***********************************************************************
- *      RoOriginateLanguageException (combase.@)
- */
-BOOL WINAPI RoOriginateLanguageException(HRESULT error, HSTRING message, IUnknown *language_exception)
-{
-    FIXME("%#lx, %s, %p: stub\n", error, debugstr_hstring(message), language_exception);
-    return FALSE;
-}
-
-/***********************************************************************
- *      RoOriginateError (combase.@)
- */
-BOOL WINAPI RoOriginateError(HRESULT error, HSTRING message)
-{
-    FIXME("%#lx, %s: stub\n", error, debugstr_hstring(message));
-    return FALSE;
-}
-
-/***********************************************************************
- *      RoOriginateErrorW (combase.@)
- */
-BOOL WINAPI RoOriginateErrorW(HRESULT error, UINT max_len, const WCHAR *message)
-{
-    FIXME("%#lx, %u, %p: stub\n", error, max_len, message);
-    return FALSE;
-}
-
-/***********************************************************************
  *      RoReportUnhandledError (combase.@)
  */
 HRESULT WINAPI RoReportUnhandledError(IRestrictedErrorInfo *info)
 {
     FIXME("(%p): stub\n", info);
-    return S_OK;
-}
-
-/***********************************************************************
- *      RoSetErrorReportingFlags (combase.@)
- */
-HRESULT WINAPI RoSetErrorReportingFlags(UINT32 flags)
-{
-    FIXME("(%08x): stub\n", flags);
-    return S_OK;
-}
-
-/***********************************************************************
- *      RoGetErrorReportingFlags (combase.@)
- */
-HRESULT WINAPI RoGetErrorReportingFlags(UINT32 *flags)
-{
-    FIXME("(%p): stub\n", flags);
-
-    if (!flags)
-        return E_POINTER;
-
-    *flags = RO_ERROR_REPORTING_USESETERRORINFO;
     return S_OK;
 }
 
@@ -945,35 +877,11 @@ BOOL WINAPI IsErrorPropagationEnabled(void)
     return FALSE;
 }
 
-HRESULT WINAPI RoGetMatchingRestrictedErrorInfo(HRESULT error, IRestrictedErrorInfo **info)
-{
-    FIXME("(%#lx, %p): stub\n", error, info);
-
-    if (!info)
-        return E_POINTER;
-
-    *info = NULL;
-    return E_NOTIMPL;
-}
-
 HRESULT WINAPI RoReportFailedDelegate(IUnknown *delegate, IRestrictedErrorInfo *info)
 {
     FIXME("(%p, %p): stub\n", delegate, info);
     return S_OK;
 }
-
-BOOL WINAPI RoTransformError(HRESULT old_error, HRESULT new_error, HSTRING message)
-{
-    FIXME("%#lx, %#lx, %s: stub\n", old_error, new_error, debugstr_hstring(message));
-    return FALSE;
-}
-
-BOOL WINAPI RoTransformErrorW(HRESULT old_error, HRESULT new_error, UINT max_len, const WCHAR *message)
-{
-    FIXME("%#lx, %#lx, %u, %p: stub\n", old_error, new_error, max_len, message);
-    return FALSE;
-}
-
 
 /***********************************************************************
  *      CleanupTlsOleState (combase.@)

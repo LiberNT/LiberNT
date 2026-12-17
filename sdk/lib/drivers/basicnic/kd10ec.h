@@ -46,6 +46,9 @@
 #define RTL_REG_RSS_8125        0x4500
 #define RTL_REG_QUEUES_8125     0x4800
 
+#define RTL_ISR_RX_UNAVAILABLE  0x0010
+#define RTL_ISR_RX_FIFO_OVERFLOW 0x0040
+
 #define RTL_CR_TE               0x04
 #define RTL_CR_RE               0x08
 #define RTL_CR_RST              0x10
@@ -167,7 +170,7 @@ typedef struct _RTL_DESCRIPTOR
 
 C_ASSERT(sizeof(RTL_DESCRIPTOR) == 16);
 
-#define RTL_RX_COUNT            64
+#define RTL_RX_COUNT            256
 #define RTL_TX_COUNT            16
 #define RTL_BUFFER_SIZE         2048
 #define RTL_MAX_FRAME           1514

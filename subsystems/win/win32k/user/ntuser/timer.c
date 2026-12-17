@@ -136,7 +136,8 @@ FASTCALL
 FindSystemTimer(PMSG pMsg)
 {
   PLIST_ENTRY pLE;
-  PTIMER pTmr = NULL;
+  PTIMER pTmr, RetTmr = NULL;
+  PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
 
   TimerEnterExclusive();
   pLE = TimersListHead.Flink;
@@ -144,15 +145,20 @@ FindSystemTimer(PMSG pMsg)
   {
     pTmr = CONTAINING_RECORD(pLE, TIMER, ptmrList);
 
-    if ( pMsg->lParam == (LPARAM)pTmr->pfn &&
-         (pTmr->flags & TMRF_SYSTEM) )
+    if ( (pTmr->flags & (TMRF_SYSTEM|TMRF_RIT)) == TMRF_SYSTEM &&
+         pTmr->pti == pti &&
+         pTmr->nID == pMsg->wParam &&
+         (pTmr->pWnd ? UserHMGetHandle(pTmr->pWnd) : NULL) == pMsg->hwnd )
+    {
+       RetTmr = pTmr;
        break;
+    }
 
     pLE = pLE->Flink;
   }
   TimerLeave();
 
-  return pTmr;
+  return RetTmr;
 }
 
 BOOL

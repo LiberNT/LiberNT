@@ -112,8 +112,53 @@ GdiNameOpens(
     GdiNameClose(Open.hAdapter);
 }
 
+static BOOL
+GdiNameSameOutput(
+    _In_ const D3DKMT_OPENADAPTERFROMHDC *First,
+    _In_ const D3DKMT_OPENADAPTERFROMHDC *Second)
+{
+    return First->AdapterLuid.LowPart == Second->AdapterLuid.LowPart && First->AdapterLuid.HighPart == Second->AdapterLuid.HighPart &&
+           First->VidPnSourceId == Second->VidPnSourceId;
+}
+
+/* A display's name gives its DC as the device, as the driver and next to the driver DISPLAY */
+static VOID
+GdiNameDcForms(
+    _In_ PFN_KMT1 pOpenHdc,
+    _In_ PFN_CREATEDCW pCreateDCW,
+    _In_ PFN_DELETEDC pDeleteDC,
+    _In_ PCWSTR Name,
+    _In_ const D3DKMT_OPENADAPTERFROMHDC *Expected)
+{
+    const struct { PCWSTR Driver, Device; } Forms[] = { { L"DISPLAY", Name }, { Name, NULL } };
+    UINT Index;
+
+    for (Index = 0; Index < ARRAYSIZE(Forms); ++Index)
+    {
+        PCWSTR Device = Forms[Index].Device ? Forms[Index].Device : L"(null)";
+        D3DKMT_OPENADAPTERFROMHDC Open = { 0 };
+        NTSTATUS Status;
+
+        Open.hDc = pCreateDCW(Forms[Index].Driver, Forms[Index].Device, NULL, NULL);
+        ok(Open.hDc != NULL, "no DC for ('%ls', '%ls')\n", Forms[Index].Driver, Device);
+        if (Open.hDc == NULL)
+            continue;
+        Status = pOpenHdc(&Open);
+        pDeleteDC(Open.hDc);
+        ok(Status == STATUS_SUCCESS, "the DC of ('%ls', '%ls'): status 0x%08lx\n", Forms[Index].Driver, Device, Status);
+        if (!NT_SUCCESS(Status))
+            continue;
+        GdiNameClose(Open.hAdapter);
+        ok(GdiNameSameOutput(&Open, Expected), "the DC of ('%ls', '%ls') is on 0x%lx:0x%lx source %u, expected 0x%lx:0x%lx source %u\n",
+           Forms[Index].Driver, Device, Open.AdapterLuid.HighPart, Open.AdapterLuid.LowPart, Open.VidPnSourceId,
+           Expected->AdapterLuid.HighPart, Expected->AdapterLuid.LowPart, Expected->VidPnSourceId);
+    }
+}
+
 START_TEST(gdidisplayname)
 {
+    D3DKMT_OPENADAPTERFROMHDC Outputs[4];
+    UINT Other, OutputCount = 0;
     PFN_KMT1 pOpenName;
     PFN_KMT1 pOpenHdc;
     DISPLAY_DEVICEW Device;
@@ -121,7 +166,7 @@ START_TEST(gdidisplayname)
     BOOLEAN Raised;
     PVOID NoAccess;
     PWCHAR Char;
-    UINT Index;
+    UINT Index, Attached;
 
     PFN_ENUMDISPLAYDEVICESW pEnumDisplayDevicesW = (PFN_ENUMDISPLAYDEVICESW)GetProcAddress(LoadLibraryA("user32.dll"), "EnumDisplayDevicesW");
     PFN_CREATEDCW pCreateDCW = (PFN_CREATEDCW)GetProcAddress(LoadLibraryA("gdi32.dll"), "CreateDCW");
@@ -144,6 +189,26 @@ START_TEST(gdidisplayname)
     {
         Status = GdiNameGuarded(pOpenName, NoAccess, &Raised);
         ok(Status == STATUS_ACCESS_VIOLATION && Raised, "inaccessible descriptor: status 0x%08lx%s\n", Status, Raised ? " raised" : "");
+    }
+
+    for (Index = Attached = 0;; ++Index)
+    {
+        ZeroMemory(&Device, sizeof(Device));
+        Device.cb = sizeof(Device);
+        if (!pEnumDisplayDevicesW(NULL, Index, &Device, 0))
+            break;
+        if (Device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
+            ++Attached;
+    }
+    if (Attached > 1)
+    {
+        D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
+
+        Status = GdiNameOpen(pOpenName, L"DISPLAY", &Open, &Raised);
+        ok(Status == STATUS_INVALID_PARAMETER && !Raised, "'DISPLAY' over %u displays: status 0x%08lx%s\n", Attached, Status,
+           Raised ? " raised" : "");
+        if (NT_SUCCESS(Status))
+            GdiNameClose(Open.hAdapter);
     }
 
     for (Index = 0; Index < 4; ++Index)
@@ -172,9 +237,14 @@ START_TEST(gdidisplayname)
         }
         GdiNameClose(OpenHdc.hAdapter);
         GdiNameOpens(pOpenName, Device.DeviceName, OpenHdc.AdapterLuid, OpenHdc.VidPnSourceId);
+        GdiNameDcForms(pOpenHdc, pCreateDCW, pDeleteDC, Device.DeviceName, &OpenHdc);
+        for (Other = 0; Other < OutputCount; ++Other)
+            ok(!GdiNameSameOutput(&OpenHdc, &Outputs[Other]), "'%ls' is on the same output as another display\n", Device.DeviceName);
+        Outputs[OutputCount++] = OpenHdc;
         if (Index == 0)
         {
-            GdiNameOpens(pOpenName, L"DISPLAY", OpenHdc.AdapterLuid, OpenHdc.VidPnSourceId);
+            if (Attached == 1)
+                GdiNameOpens(pOpenName, L"DISPLAY", OpenHdc.AdapterLuid, OpenHdc.VidPnSourceId);
             for (Char = Device.DeviceName; *Char != L'\0'; ++Char)
             {
                 if (*Char >= L'A' && *Char <= L'Z')
