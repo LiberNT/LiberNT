@@ -187,27 +187,27 @@ VOID CHdaTopology::BuildDescriptor()
     Connector->KsPinDescriptor.Communication = KSPIN_COMMUNICATION_NONE;
     Connector->KsPinDescriptor.Category = Endpoint()->ConnectorCategory;
 
-    m_Filter.NodeCount = 0;
-    m_Filter.ConnectionCount = 0;
+    /* Every endpoint can be muted; the volume in front of that takes an amplifier */
     if (m_HasAmplifier)
     {
         m_Nodes[HDA_NODE_VOLUME].AutomationTable = &HdaVolumeAutomation;
         m_Nodes[HDA_NODE_VOLUME].Type = &KSNODETYPE_VOLUME;
         m_Nodes[HDA_NODE_VOLUME].Name = &KSAUDFNAME_MASTER_VOLUME;
-        m_Nodes[HDA_NODE_MUTE].AutomationTable = &HdaMuteAutomation;
-        m_Nodes[HDA_NODE_MUTE].Type = &KSNODETYPE_MUTE;
-        m_Nodes[HDA_NODE_MUTE].Name = &KSAUDFNAME_MASTER_MUTE;
         m_Connections[0] = { PCFILTER_NODE, Source, HDA_NODE_VOLUME, 1 };
         m_Connections[1] = { HDA_NODE_VOLUME, 0, HDA_NODE_MUTE, 1 };
         m_Connections[2] = { HDA_NODE_MUTE, 0, PCFILTER_NODE, Sink };
-        m_Filter.NodeCount = RTL_NUMBER_OF(m_Nodes);
         m_Filter.ConnectionCount = 3;
     }
     else
     {
-        m_Connections[0] = { PCFILTER_NODE, Source, PCFILTER_NODE, Sink };
-        m_Filter.ConnectionCount = 1;
+        m_Connections[0] = { PCFILTER_NODE, Source, 0, 1 };
+        m_Connections[1] = { 0, 0, PCFILTER_NODE, Sink };
+        m_Filter.ConnectionCount = 2;
     }
+    m_Filter.NodeCount = m_Filter.ConnectionCount - 1;
+    m_Nodes[m_Filter.NodeCount - 1].AutomationTable = &HdaMuteAutomation;
+    m_Nodes[m_Filter.NodeCount - 1].Type = &KSNODETYPE_MUTE;
+    m_Nodes[m_Filter.NodeCount - 1].Name = &KSAUDFNAME_MASTER_MUTE;
 
     m_Filter.Version = 0;
     m_Filter.AutomationTable = NULL;
@@ -252,8 +252,7 @@ STDMETHODIMP_(NTSTATUS) CHdaTopology::Init(PUNKNOWN UnknownAdapter, PRESOURCELIS
     Status = Port->QueryInterface(IID_IPortEvents, (PVOID *)&Events);
     if (NT_SUCCESS(Status))
         m_Adapter->SetTopologyEvents(m_Index, Events);
-    if (m_HasAmplifier)
-        m_Adapter->SetLevels(m_Index);
+    m_Adapter->SetLevels(m_Index);
     return STATUS_SUCCESS;
 }
 
@@ -266,8 +265,6 @@ static NTSTATUS HdaBasicSupport(PPCPROPERTY_REQUEST Request, ULONG Type, ULONG C
     PKSPROPERTY_STEPPING_LONG Range;
     ULONG Channel;
 
-    if (Type == VT_BOOL)
-        Full = sizeof(KSPROPERTY_DESCRIPTION);
     if (Request->ValueSize == 0)
     {
         Request->ValueSize = Full;
@@ -287,9 +284,9 @@ static NTSTATUS HdaBasicSupport(PPCPROPERTY_REQUEST Request, ULONG Type, ULONG C
     Description->PropTypeSet.Set = KSPROPTYPESETID_General;
     Description->PropTypeSet.Id = Type;
     Description->PropTypeSet.Flags = 0;
-    Description->MembersListCount = (Type == VT_BOOL) ? 0 : 1;
+    Description->MembersListCount = 1;
     Description->Reserved = 0;
-    if (Type == VT_BOOL || Request->ValueSize < Full)
+    if (Request->ValueSize < Full)
     {
         Request->ValueSize = sizeof(KSPROPERTY_DESCRIPTION);
         return STATUS_SUCCESS;
@@ -327,9 +324,17 @@ NTSTATUS NTAPI CHdaTopology::PropertyVolume(PPCPROPERTY_REQUEST Request)
     if (Request->InstanceSize < sizeof(LONG) || Request->ValueSize < sizeof(LONG))
         return STATUS_BUFFER_TOO_SMALL;
     Channel = *(PLONG)Request->Instance;
-    if (Channel != -1 && (Channel < 0 || (ULONG)Channel >= This->Channels()))
+
+    /* The channels together have no amplifier of their own */
+    if (Channel == -1 && (Request->Verb & KSPROPERTY_TYPE_GET))
+    {
+        *(PLONG)Request->Value = 0;
+        Request->ValueSize = sizeof(LONG);
+        return STATUS_SUCCESS;
+    }
+    if (Channel < 0 || (ULONG)Channel >= This->Channels())
         return STATUS_INVALID_PARAMETER;
-    Side = (Channel == -1) ? 0 : (ULONG)Channel & 1;
+    Side = (ULONG)Channel & 1;
 
     if (Request->Verb & KSPROPERTY_TYPE_GET)
     {
@@ -343,10 +348,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyVolume(PPCPROPERTY_REQUEST Request)
 
         if (Value < Minimum || Value > Maximum)
             return STATUS_INVALID_PARAMETER;
-        if (Channel == -1)
-            Endpoint->Volume[0] = Endpoint->Volume[1] = Value;
-        else
-            Endpoint->Volume[Side] = Value;
+        Endpoint->Volume[Side] = Value;
         return This->m_Adapter->SetLevels(This->m_Index);
     }
     return STATUS_INVALID_DEVICE_REQUEST;
@@ -364,9 +366,11 @@ NTSTATUS NTAPI CHdaTopology::PropertyMute(PPCPROPERTY_REQUEST Request)
     if (Request->InstanceSize < sizeof(LONG) || Request->ValueSize < sizeof(BOOL))
         return STATUS_BUFFER_TOO_SMALL;
     Channel = *(PLONG)Request->Instance;
-    if (Channel != -1 && (Channel < 0 || (ULONG)Channel >= This->Channels()))
+    if (Channel == -1 && (Request->Verb & KSPROPERTY_TYPE_SET))
+        return STATUS_NOT_SUPPORTED;
+    if (Channel < 0 || (ULONG)Channel >= This->Channels())
         return STATUS_INVALID_PARAMETER;
-    Side = (Channel == -1) ? 0 : (ULONG)Channel & 1;
+    Side = (ULONG)Channel & 1;
 
     if (Request->Verb & KSPROPERTY_TYPE_GET)
     {
@@ -376,12 +380,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyMute(PPCPROPERTY_REQUEST Request)
     }
     if (Request->Verb & KSPROPERTY_TYPE_SET)
     {
-        BOOL Mute = *(PBOOL)Request->Value ? TRUE : FALSE;
-
-        if (Channel == -1)
-            Endpoint->Mute[0] = Endpoint->Mute[1] = Mute;
-        else
-            Endpoint->Mute[Side] = Mute;
+        Endpoint->Mute[Side] = *(PBOOL)Request->Value ? TRUE : FALSE;
         return This->m_Adapter->SetLevels(This->m_Index);
     }
     return STATUS_INVALID_DEVICE_REQUEST;
