@@ -398,6 +398,59 @@ static void TestStoredEndpoint(IMMDeviceEnumerator *Enumerator)
     IMMDevice_Release(Device);
 }
 
+/* An update can leave the preferred endpoint pointing at one that is no more; sound must go to a device that is there */
+static void TestLostPreference(IMMDeviceEnumerator *Enumerator)
+{
+    static const WCHAR KeyName[] = L"Software\\Wine\\Drivers\\wdmaud.drv";
+    WCHAR Saved[128];
+    DWORD Size = sizeof(Saved), State = 0;
+    IMMDevice *Device = NULL;
+    BOOL Present;
+    LSTATUS Error;
+    WCHAR *Id;
+    HRESULT hr;
+    UINT Role;
+    HKEY Key;
+
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, KeyName, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL);
+    ok(!Error, "RegCreateKeyExW %ld\n", Error);
+    if (Error)
+        return;
+    Present = !RegQueryValueExW(Key, L"DefaultOutput", NULL, NULL, (BYTE *)Saved, &Size);
+    Error = RegSetValueExW(Key, L"DefaultOutput", 0, REG_SZ, (const BYTE *)STORED_ID, sizeof(STORED_ID));
+    ok(!Error, "RegSetValueExW %ld\n", Error);
+    for (Role = eConsole; Role < ERole_enum_count; Role++)
+    {
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, eRender, Role, &Device);
+        ok(hr == S_OK, "role %u: 0x%08lx\n", Role, hr);
+        if (FAILED(hr))
+            continue;
+        ok_hr_is(IMMDevice_GetState(Device, &State), S_OK);
+        ok(State == DEVICE_STATE_ACTIVE, "role %u: state %lx\n", Role, State);
+        ok_hr_is(IMMDevice_GetId(Device, &Id), S_OK);
+        ok(lstrcmpiW(Id, STORED_ID), "role %u: the lost endpoint is the default\n", Role);
+        CoTaskMemFree(Id);
+        IMMDevice_Release(Device);
+    }
+    if (Present)
+        RegSetValueExW(Key, L"DefaultOutput", 0, REG_SZ, (const BYTE *)Saved, Size);
+    else
+        RegDeleteValueW(Key, L"DefaultOutput");
+    RegCloseKey(Key);
+}
+
+static BOOL HasActiveOutput(IMMDeviceEnumerator *Enumerator)
+{
+    IMMDeviceCollection *Collection;
+    UINT Count = 0;
+
+    if (FAILED(IMMDeviceEnumerator_EnumAudioEndpoints(Enumerator, eRender, DEVICE_STATE_ACTIVE, &Collection)))
+        return FALSE;
+    IMMDeviceCollection_GetCount(Collection, &Count);
+    IMMDeviceCollection_Release(Collection);
+    return Count != 0;
+}
+
 static void TestActivate(IMMDevice *Device, EDataFlow Flow)
 {
     static const IID *const Audio[] = { &IID_IAudioClient, &IID_IAudioClient2, &IID_IAudioClient3, &IID_IAudioEndpointVolume,
@@ -478,7 +531,11 @@ START_TEST(deviceapi)
     TestEnumerator(Enumerator);
     TestNotificationClients(Enumerator);
     if (StoreEndpoint())
+    {
         TestStoredEndpoint(Enumerator);
+        if (HasActiveOutput(Enumerator))
+            TestLostPreference(Enumerator);
+    }
     else
         skip("no right to store an endpoint\n");
     RegDeleteTreeW(HKEY_LOCAL_MACHINE, STORED_KEY);
