@@ -53,3 +53,8 @@ host_c_test(NAME shell32.class_creation SOURCE t_class_creation.c SOURCES ../she
 host_c_test(NAME shell32.defview_strret SOURCE t_defview_strret.cpp COMPONENT shell32
     INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include OPTIONS -fno-access-control)
 
+host_c_test(NAME shell32.newmenu_results SOURCE t_newmenu_results.cpp COMPONENT shell32
+    INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include OPTIONS -fno-access-control)
+
+host_c_test(NAME shell32.brfolder_results SOURCE t_brfolder_results.cpp COMPONENT shell32
+    INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include OPTIONS -fno-access-control)
