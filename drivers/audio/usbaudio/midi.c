@@ -30,7 +30,7 @@ typedef struct _MIDI_STREAM
     /* Output: the pipe, the transfers that can be filled, the frames that end in each, and the rest of the packet that is being read */
     PUA_PIPE Pipe;
     ULONG Free;
-    LIST_ENTRY Clones[UA_TRANSFERS];
+    LIST_ENTRY Clones[TRANSFERS];
     UA_MIDI_ENCODER Encoder;
     ULONG Left;
     ULONG Padding;
@@ -132,10 +132,10 @@ ProcessOutput(
     for (;;)
     {
         KeAcquireSpinLock(&Stream->Lock, &OldIrql);
-        for (Index = 0; Index < UA_TRANSFERS && !(Stream->Running && (Stream->Free & (1UL << Index))); Index++)
+        for (Index = 0; Index < TRANSFERS && !(Stream->Running && (Stream->Free & (1UL << Index))); Index++)
             ;
         KeReleaseSpinLock(&Stream->Lock, OldIrql);
-        if (Index == UA_TRANSFERS)
+        if (Index == TRANSFERS)
             return;
         Transfer = &Stream->Pipe->Transfers[Index];
         Transfer->Bytes = FillEvents(Stream, Transfer->Buffer, Stream->Cable->MaximumPacket - Stream->Cable->MaximumPacket % UA_EVENT_BYTES, Index);
@@ -164,7 +164,7 @@ OutputCompleted(
     const ULONG Index = (ULONG)(Transfer - Stream->Pipe->Transfers);
     KIRQL OldIrql;
 
-    ASSERT(Index < UA_TRANSFERS);
+    ASSERT(Index < TRANSFERS);
     ReleaseFrames(&Stream->Clones[Index], &Stream->Lock);
     KeAcquireSpinLock(&Stream->Lock, &OldIrql);
     Stream->Failures = NT_SUCCESS(Transfer->Status) ? 0 : Stream->Failures + 1;
@@ -322,7 +322,7 @@ OpenInput(
     Input->Endpoint = Cable->Endpoint;
     KeInitializeSpinLock(&Input->Lock);
     InitializeListHead(&Input->Streams);
-    Status = UaOpenCable(Device->Usb, Cable, InputCompleted, Input, &Input->Pipe);
+    Status = UaOpenCable(Device->Usb, Cable, TRANSFERS, InputCompleted, Input, &Input->Pipe);
     if (!NT_SUCCESS(Status))
     {
         ExFreePoolWithTag(Input, UA_TAG);
@@ -373,7 +373,7 @@ Listen(
         if (Input->Listeners++ == 0)
         {
             UaStartPipe(Input->Pipe);
-            for (i = 0; i < UA_TRANSFERS; i++)
+            for (i = 0; i < TRANSFERS; i++)
                 UaSubmitTransfer(&Input->Pipe->Transfers[i]);
         }
     }
@@ -462,9 +462,9 @@ MidiCreate(
 
     UNREFERENCED_PARAMETER(Irp);
     PAGED_CODE();
-    ASSERT(Pin->Id < Device->Topology->PinCount);
-    ASSERT(Device->Topology->Pins[Pin->Id].Kind == PinMidi);
-    Size = sizeof(*Stream) + (Device->Topology->Pins[Pin->Id].Cable->Input ? WAITING_BYTES * sizeof(MIDI_BYTE) : 0);
+    ASSERT(Pin->Id < Device->Topology->Shape->PinCount);
+    ASSERT(Device->Topology->Shape->Pins[Pin->Id].Kind == UaPinMidi);
+    Size = sizeof(*Stream) + (Device->Topology->Shape->Pins[Pin->Id].Cable->Input ? WAITING_BYTES * sizeof(MIDI_BYTE) : 0);
     Stream = ExAllocatePoolZero(NonPagedPoolNx, Size, UA_TAG);
     if (Stream == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -477,16 +477,16 @@ MidiCreate(
     C_ASSERT(sizeof(MIDI_STREAM) % TYPE_ALIGNMENT(MIDI_BYTE) == 0);
     Stream->Pin = Pin;
     Stream->Usb = Device->Usb;
-    Stream->Cable = Device->Topology->Pins[Pin->Id].Cable;
+    Stream->Cable = Device->Topology->Shape->Pins[Pin->Id].Cable;
     Stream->Encoder.Cable = Stream->Cable->Number;
     Stream->Bytes = (PMIDI_BYTE)(Stream + 1);
-    Stream->Free = (1UL << UA_TRANSFERS) - 1;
+    Stream->Free = (1UL << TRANSFERS) - 1;
     KeInitializeSpinLock(&Stream->Lock);
     KeInitializeEvent(&Stream->Quiet, NotificationEvent, TRUE);
-    for (i = 0; i < UA_TRANSFERS; i++)
+    for (i = 0; i < TRANSFERS; i++)
         InitializeListHead(&Stream->Clones[i]);
     if (!Stream->Cable->Input)
-        Status = UaOpenCable(Device->Usb, Stream->Cable, OutputCompleted, Stream, &Stream->Pipe);
+        Status = UaOpenCable(Device->Usb, Stream->Cable, TRANSFERS, OutputCompleted, Stream, &Stream->Pipe);
     if (NT_SUCCESS(Status))
         Pin->Context = Stream;
     return Status;

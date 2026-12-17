@@ -71,6 +71,11 @@ typedef struct _UA_ENTITY
     /* Feature units: the controls of the master channel and of the channels behind it, and those that can only be read */
     ULONG Controls[UA_MAX_CHANNELS + 1];
     ULONG ReadOnlyControls;
+    /* The range of the volume as the device counts it, which it is asked for once */
+    volatile LONG RangeKnown;
+    LONG RangeMinimum;
+    LONG RangeMaximum;
+    LONG RangeStep;
 } UA_ENTITY, *PUA_ENTITY;
 
 typedef enum _UA_ENCODING
@@ -237,6 +242,78 @@ UaDecodeMidi(
     _In_reads_(UA_EVENT_BYTES) const UCHAR *Event,
     _Out_ PUCHAR Cable);
 
+/* What a node of a filter stands for */
+typedef enum _UA_NODE_KIND
+{
+    UaNodeConverter,
+    UaNodeSum,
+    UaNodeSelector,
+    UaNodeTone,
+    UaNodeLoudness,
+    UaNodeAutomaticGain,
+    UaNodeVolume,
+    UaNodeMute
+} UA_NODE_KIND;
+
+typedef struct _UA_NODE
+{
+    UA_NODE_KIND Kind;
+    PUA_ENTITY Entity;
+} UA_NODE, *PUA_NODE;
+
+typedef enum _UA_PIN_KIND
+{
+    /* A streaming terminal, a MIDI cable, a terminal to the outside, and the plug of a MIDI cable */
+    UaPinSound,
+    UaPinMidi,
+    UaPinBridge,
+    UaPinPlug
+} UA_PIN_KIND;
+
+typedef struct _UA_PIN
+{
+    UA_PIN_KIND Kind;
+    /* TRUE: data goes into the filter here */
+    BOOLEAN In;
+    PUA_ENTITY Terminal;
+    const UA_CABLE *Cable;
+} UA_PIN, *PUA_PIN;
+
+/* Has the layout of KSTOPOLOGY_CONNECTION and stands for the filter itself where its node number is UA_FILTER */
+#define UA_FILTER ((ULONG)-1)
+typedef struct _UA_CONNECTION
+{
+    ULONG FromNode;
+    ULONG FromNodePin;
+    ULONG ToNode;
+    ULONG ToNodePin;
+} UA_CONNECTION, *PUA_CONNECTION;
+
+typedef struct _UA_TOPOLOGY
+{
+    ULONG PinCount;
+    ULONG NodeCount;
+    ULONG ConnectionCount;
+    PUA_PIN Pins;
+    PUA_NODE Nodes;
+    PUA_CONNECTION Connections;
+} UA_TOPOLOGY, *PUA_TOPOLOGY;
+
+/* Whether a driver can offer a setting to programs */
+typedef BOOLEAN UA_SETTING_FILTER(_In_ const UA_SETTING *Setting);
+
+#define UA_TOPOLOGY_CONVERTERS 0x1
+#define UA_TOPOLOGY_MIDI 0x2
+
+/* Arranges the function as the pins and nodes of one filter; with converters, every streaming terminal has one. ExFreePoolWithTag gives it back */
+_Must_inspect_result_
+NTSTATUS
+UaCreateTopology(
+    _In_ PUA_FUNCTION Function,
+    _In_ ULONG Flags,
+    _In_ UA_SETTING_FILTER *Filter,
+    _Outptr_ PUA_TOPOLOGY *Topology);
+
 /* An interface of the function and the alternate setting it has now */
 typedef struct _UA_INTERFACE
 {
@@ -299,6 +376,19 @@ UaRequest(
     _In_ USHORT Length,
     _Out_opt_ PULONG Returned);
 
+/* Class 2: whether a terminal can tell that something is plugged into it, and whether that is the case now */
+#define UA_TERMINAL_CONNECTOR 0x02
+
+BOOLEAN
+UaHasConnector(
+    _In_ const UA_ENTITY *Terminal);
+
+_IRQL_requires_(PASSIVE_LEVEL)
+BOOLEAN
+UaIsConnected(
+    _In_ PUA_DEVICE Device,
+    _In_ const UA_ENTITY *Terminal);
+
 /* Text of the device in the language of the system, or in the first one it has; Text is always terminated */
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
@@ -346,6 +436,83 @@ UaGetControlRange(
     _In_ ULONG Size,
     _Out_ PUA_RANGE Range);
 
+/* Every channel of a node: its number in a request of a program, where one control can stand for all of them */
+#define UA_ALL_CHANNELS (-1)
+
+/* Channels that have a control of their own; one that only exists for all of them together counts as one channel */
+ULONG
+UaCountChannels(
+    _In_ const UA_ENTITY *Entity,
+    _In_ UCHAR Selector);
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+UaGetFeature(
+    _In_ PUA_DEVICE Device,
+    _In_ const UA_ENTITY *Entity,
+    _In_ UCHAR Selector,
+    _In_ LONG Channel,
+    _In_ ULONG Size,
+    _Out_ PLONG Value);
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+UaSetFeature(
+    _In_ PUA_DEVICE Device,
+    _In_ const UA_ENTITY *Entity,
+    _In_ UCHAR Selector,
+    _In_ LONG Channel,
+    _In_ ULONG Size,
+    _In_ LONG Value);
+
+/* Levels in decibels with 16 binary digits behind the point: volume, and the bass, middle and treble of the tone */
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+UaGetLevel(
+    _In_ PUA_DEVICE Device,
+    _In_ const UA_ENTITY *Entity,
+    _In_ UCHAR Selector,
+    _In_ LONG Channel,
+    _Out_ PLONG Level);
+
+/* The device gets the nearest level that it has */
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+UaSetLevel(
+    _In_ PUA_DEVICE Device,
+    _In_ PUA_ENTITY Entity,
+    _In_ UCHAR Selector,
+    _In_ LONG Channel,
+    _In_ LONG Level);
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+UaGetLevelRange(
+    _In_ PUA_DEVICE Device,
+    _In_ PUA_ENTITY Entity,
+    _In_ UCHAR Selector,
+    _Out_ PUA_RANGE Range);
+
+/* Writes the answer to a question for the basic support of a property with the same range for every channel; Returned is the full size if Length is zero */
+NTSTATUS
+UaDescribeProperty(
+    _Out_writes_bytes_to_opt_(Length, *Returned) PVOID Buffer,
+    _In_ ULONG Length,
+    _In_ ULONG Type,
+    _In_ ULONG Channels,
+    _In_ const UA_RANGE *Range,
+    _Out_ PULONG Returned);
+
+/* Gives a device and its interfaces the name of the product, if the device has one. Programs see them once the filter exists, so this comes first */
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID
+UaNameInterfaces(
+    _In_ PUA_DEVICE Device,
+    _In_ PDEVICE_OBJECT PhysicalDevice,
+    _In_ PCWSTR Reference,
+    _In_reads_(Count) const GUID *Categories,
+    _In_ ULONG Count);
+
 /* Class 2: the clock source behind the clock of a terminal, and the rates it can have */
 _IRQL_requires_(PASSIVE_LEVEL)
 PUA_ENTITY
@@ -362,9 +529,8 @@ UaReadClockRates(
     _In_ ULONG Capacity,
     _Out_ PULONG Count);
 
-/* Length of one transfer, and the number of them that the host controller has at a time */
-#define UA_TRANSFER_MILLISECONDS 5
-#define UA_TRANSFERS 4
+/* The most transfers that the host controller has at a time */
+#define UA_MAXIMUM_TRANSFERS 8
 
 typedef struct _UA_PIPE UA_PIPE, *PUA_PIPE;
 
@@ -400,6 +566,7 @@ struct _UA_PIPE
     BOOLEAN Input;
     USBD_PIPE_HANDLE Data;
     USBD_PIPE_HANDLE FeedbackPipe;
+    ULONG TransferCount;
     ULONG PacketsPerTransfer;
     /* The bytes that go into a transfer on average */
     ULONG NominalBytes;
@@ -411,7 +578,7 @@ struct _UA_PIPE
     /* Transfers under way and the stop routine share this count; the event is set when it reaches zero */
     LONG Pending;
     KEVENT Idle;
-    UA_TRANSFER Transfers[UA_TRANSFERS];
+    UA_TRANSFER Transfers[UA_MAXIMUM_TRANSFERS];
     UA_TRANSFER Feedback;
 };
 
@@ -422,7 +589,7 @@ UaSettingCarries(
     _In_ const UA_SETTING *Setting,
     _In_ ULONG Rate);
 
-/* Selects the setting and the rate; all transfers belong to the caller then. The pipe starts stopped */
+/* Selects the setting and the rate, for transfers of this length; all of them belong to the caller then. The pipe starts stopped */
 _IRQL_requires_(PASSIVE_LEVEL)
 _Must_inspect_result_
 NTSTATUS
@@ -430,6 +597,8 @@ UaOpenPipe(
     _In_ PUA_DEVICE Device,
     _In_ const UA_SETTING *Setting,
     _In_ ULONG Rate,
+    _In_ ULONG TransferCount,
+    _In_ ULONG Milliseconds,
     _In_ UA_COMPLETED *Completed,
     _In_ PVOID Context,
     _Outptr_ PUA_PIPE *Pipe);
@@ -441,6 +610,7 @@ NTSTATUS
 UaOpenCable(
     _In_ PUA_DEVICE Device,
     _In_ const UA_CABLE *Cable,
+    _In_ ULONG TransferCount,
     _In_ UA_COMPLETED *Completed,
     _In_ PVOID Context,
     _Outptr_ PUA_PIPE *Pipe);

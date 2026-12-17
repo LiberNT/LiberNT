@@ -106,6 +106,27 @@ ReadSources(
     return TRUE;
 }
 
+/* Class 2 has two bits for each control: 01 can be read, 11 can be set too */
+static
+VOID
+ReadControls(
+    _Inout_ PUA_ENTITY Entity,
+    _In_ ULONG Channel,
+    _In_ ULONG Value)
+{
+    ULONG Control, Bits;
+
+    for (Control = 0; Control < 16; Control++)
+    {
+        Bits = (Value >> (2 * Control)) & 3;
+        if (Bits == 0 || Bits == 2)
+            continue;
+        Entity->Controls[Channel] |= 1UL << Control;
+        if (Bits == 1)
+            Entity->ReadOnlyControls |= 1UL << Control;
+    }
+}
+
 static
 BOOLEAN
 ReadFeatureUnit(
@@ -113,7 +134,7 @@ ReadFeatureUnit(
     _In_ const UCHAR *Descriptor,
     _In_ BOOLEAN Class2)
 {
-    ULONG Size, Count, Channel, Control, Value, Bits;
+    ULONG Size, Count, Channel;
     const UCHAR *Controls;
 
     if (Descriptor[0] < (Class2 ? 10 : 8))
@@ -131,23 +152,10 @@ ReadFeatureUnit(
     Entity->Channels = (UCHAR)(Count - 1);
     for (Channel = 0; Channel < Count; Channel++, Controls += Size)
     {
-        if (!Class2)
-        {
+        if (Class2)
+            ReadControls(Entity, Channel, Read32(Controls));
+        else
             Entity->Controls[Channel] = Controls[0] | (Size > 1 ? Controls[1] << 8 : 0);
-            continue;
-        }
-
-        /* Two bits for each control: 01 can be read, 11 can be set too */
-        Value = Read32(Controls);
-        for (Control = 0; Control < 16; Control++)
-        {
-            Bits = (Value >> (2 * Control)) & 3;
-            if (Bits == 0 || Bits == 2)
-                continue;
-            Entity->Controls[Channel] |= 1UL << Control;
-            if (Bits == 1)
-                Entity->ReadOnlyControls |= 1UL << Control;
-        }
     }
     return TRUE;
 }
@@ -174,6 +182,8 @@ ReadEntity(
             Entity->Kind = Read16(Descriptor + 4);
             Entity->Associated = Descriptor[6];
             Entity->Clock = Class2 ? Descriptor[7] : 0;
+            if (Class2)
+                ReadControls(Entity, 0, Read16(Descriptor + 14));
             return ReadCluster(Entity, Descriptor + (Class2 ? 8 : 7), 5, Class2);
 
         case AC_OUTPUT_TERMINAL:
@@ -185,6 +195,8 @@ ReadEntity(
             Entity->SourceCount = 1;
             Entity->Sources = Descriptor + 7;
             Entity->Clock = Class2 ? Descriptor[8] : 0;
+            if (Class2)
+                ReadControls(Entity, 0, Read16(Descriptor + 9));
             return TRUE;
 
         case AC_MIXER_UNIT:
