@@ -2835,6 +2835,8 @@ DxgkpShadowResetSubmittedFenceIdentities(
                   sizeof(Adapter->NodeLastSubmittedFenceId));
     RtlZeroMemory((PVOID)Adapter->NodeLastTerminalFenceId,
                   sizeof(Adapter->NodeLastTerminalFenceId));
+    RtlZeroMemory((PVOID)Adapter->NodeResetSubmittedFenceId,
+                  sizeof(Adapter->NodeResetSubmittedFenceId));
     if (InterlockedIncrement(&Adapter->SubmittedFenceIdentityEpoch) == 0)
         InterlockedIncrement(&Adapter->SubmittedFenceIdentityEpoch);
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
