@@ -28,7 +28,6 @@
 #include <fmifs/fmifs.h>
 
 #include <fslib/vfatlib.h>
-#include <fslib/vfatxlib.h>
 #include <fslib/ntfslib.h>
 #include <fslib/cdfslib.h>
 
@@ -47,7 +46,6 @@ FILESYSTEM_CHKDSK FileSystems[] =
 {
     { L"FAT", VfatChkdsk },
     { L"FAT32", VfatChkdsk },
-    { L"FATX" , VfatxChkdsk },
     { L"NTFS", NtfsChkdsk },
     { L"CDFS", CdfsChkdsk },
 };
@@ -538,6 +536,19 @@ Quit:
     return Status;
 }
 
+static BOOLEAN
+AutochkChecksDrive(
+    IN ULONG DriveIndex,
+    IN ULONG DriveMap,
+    IN UCHAR DriveType,
+    IN WCHAR SystemDrive)
+{
+    if (DriveIndex > 'Z' - 'A' || !(DriveMap & (1 << DriveIndex)))
+        return FALSE;
+    return DriveType == DOSDEVICE_DRIVE_FIXED ||
+           RtlUpcaseUnicodeChar(SystemDrive) == (WCHAR)(L'A' + DriveIndex);
+}
+
 static VOID
 QueryTimeout(
     IN OUT PLONG TimeOut)
@@ -690,8 +701,8 @@ _main(
         /* Enumerate and check each of the available volumes */
         for (i = 0; i <= 'Z'-'A'; i++)
         {
-            if ((DeviceMap.Query.DriveMap & (1 << i)) &&
-                (DeviceMap.Query.DriveType[i] == DOSDEVICE_DRIVE_FIXED))
+            if (AutochkChecksDrive(i, DeviceMap.Query.DriveMap, DeviceMap.Query.DriveType[i],
+                                   SharedUserData->NtSystemRoot[0]))
             {
                 _swprintf(VolumePath, L"\\??\\%c:", L'A' + i);
                 CheckVolume(VolumePath, TimeOut, CheckOnlyIfDirty);
@@ -709,8 +720,8 @@ _main(
             VolumePath[5] == L':')
         {
             i = toupper(VolumePath[4]) - 'A';
-            if ((DeviceMap.Query.DriveMap & (1 << i)) &&
-                (DeviceMap.Query.DriveType[i] == DOSDEVICE_DRIVE_FIXED))
+            if (AutochkChecksDrive(i, DeviceMap.Query.DriveMap, DeviceMap.Query.DriveType[i],
+                                   SharedUserData->NtSystemRoot[0]))
             {
                 CheckVolume(VolumePath, TimeOut, CheckOnlyIfDirty);
             }

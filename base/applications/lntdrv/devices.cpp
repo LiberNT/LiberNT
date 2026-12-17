@@ -15,8 +15,8 @@
 #include <cfgmgr32.h>
 #include <newdev.h>
 #include <shlobj.h>
-#include <sddl.h>
 #include <sfc.h>
+#include <libernt/pkgqueue.h>
 
 #include <algorithm>
 #include <wctype.h>
@@ -29,7 +29,6 @@ namespace
 
 const WCHAR HistoryKey[] = L"SOFTWARE\\LiberNT\\Drivers\\History";
 const WCHAR NamesKey[] = L"SOFTWARE\\LiberNT\\Drivers\\Names";
-const WCHAR DownloadsSecurity[] = L"D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 const size_t MaximumInfSize = 16 * 1024 * 1024;
 const DWORD MsiTimeout = 10 * 60 * 1000;
 const unsigned MaximumNesting = 3;
@@ -774,11 +773,28 @@ std::vector<std::wstring> CatalogQueries(const DeviceInfo &device)
     return queries;
 }
 
+static bool PublishedDate(const std::wstring &text, FILETIME *date)
+{
+    SYSTEMTIME time = {};
+    unsigned month = 0, day = 0, year = 0;
+
+    if (swscanf(text.c_str(), L"%u/%u/%u", &month, &day, &year) != 3 || month < 1 || month > 12 || day < 1 ||
+        day > 31 || year < 1980 || year > 9999)
+    {
+        return false;
+    }
+    time.wYear = (WORD)year;
+    time.wMonth = (WORD)month;
+    time.wDay = (WORD)day;
+    return SystemTimeToFileTime(&time, date) != FALSE;
+}
+
 DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version,
-                               const std::vector<std::wstring> &offeredIds)
+                               const std::vector<std::wstring> &offeredIds, const std::wstring &published)
 {
     DWORDLONG installed, offered;
     DWORD installedRank, offeredRank;
+    FILETIME publishedDate;
 
     if (NeedsDriver(device) || device.Inf.empty() || device.DriverVersion.empty())
         return DriverOrder::Missing;
@@ -788,6 +804,12 @@ DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &ver
         return offeredRank < installedRank ? DriverOrder::Newer : DriverOrder::Older;
     if (offeredRank == MAXDWORD && GenericDriver(device))
         return DriverOrder::Newer;
+    /* At the same rank PnP prefers the later driver date, and a driver is never dated after its update was published */
+    if ((device.DriverDateData.dwLowDateTime || device.DriverDateData.dwHighDateTime) &&
+        PublishedDate(published, &publishedDate) && CompareFileTime(&publishedDate, &device.DriverDateData) < 0)
+    {
+        return DriverOrder::Older;
+    }
     installed = ParseVersion(device.DriverVersion);
     offered = ParseVersion(version);
     if (offered == installed)
@@ -1005,41 +1027,46 @@ std::wstring PackageDirectory(const std::wstring &updateId)
     return root.empty() ? root : root + L"\\" + updateId;
 }
 
+static std::wstring DownloadsParent(const std::wstring &root)
+{
+    size_t separator = root.rfind(L'\\');
+    return separator == std::wstring::npos ? std::wstring() : root.substr(0, separator);
+}
+
+bool DownloadsTrusted()
+{
+    std::wstring root = DownloadsRoot(), parent = DownloadsParent(root);
+
+    return !parent.empty() && PkgqDirectoryTrusted(parent.c_str()) && PkgqDirectoryTrusted(root.c_str());
+}
+
 DWORD PrepareDownloads()
 {
-    std::wstring root = DownloadsRoot();
-    PSECURITY_DESCRIPTOR descriptor = NULL;
-    SECURITY_ATTRIBUTES attributes = { sizeof(attributes) };
-    DWORD error = ERROR_SUCCESS;
-    int created;
+    std::wstring root = DownloadsRoot(), parent = DownloadsParent(root);
+    DWORD error;
 
-    if (root.empty())
+    if (parent.empty())
         return ERROR_PATH_NOT_FOUND;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(DownloadsSecurity, SDDL_REVISION_1, &descriptor, NULL))
-        return GetLastError();
-    attributes.lpSecurityDescriptor = descriptor;
-    created = SHCreateDirectoryExW(NULL, root.c_str(), &attributes);
-    if (created == ERROR_ALREADY_EXISTS || created == ERROR_FILE_EXISTS)
-    {
-        if (!SetFileSecurityW(root.c_str(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
-                              descriptor))
-        {
-            error = GetLastError();
-        }
-    }
-    else if (created != ERROR_SUCCESS)
-    {
-        error = (DWORD)created;
-    }
-    LocalFree(descriptor);
+    error = PkgqAdoptTrustedDirectory(parent.c_str());
+    if (!error)
+        error = PkgqCreateTrustedDirectory(root.c_str());
     return error;
 }
 
 void DeleteTree(const std::wstring &path)
 {
     WIN32_FIND_DATAW data;
-    HANDLE find = FindFirstFileW((path + L"\\*").c_str(), &data);
+    DWORD attributes = GetFileAttributesW(path.c_str());
+    HANDLE find;
 
+    if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return;
+    if (attributes & FILE_ATTRIBUTE_REPARSE_POINT)
+    {
+        RemoveDirectoryW(path.c_str());
+        return;
+    }
+    find = FindFirstFileW((path + L"\\*").c_str(), &data);
     if (find != INVALID_HANDLE_VALUE)
     {
         do
@@ -1052,7 +1079,8 @@ void DeleteTree(const std::wstring &path)
                 DeleteTree(child);
             else
             {
-                SetFileAttributesW(child.c_str(), FILE_ATTRIBUTE_NORMAL);
+                if (!(data.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+                    SetFileAttributesW(child.c_str(), FILE_ATTRIBUTE_NORMAL);
                 DeleteFileW(child.c_str());
             }
         } while (FindNextFileW(find, &data));
@@ -1069,7 +1097,7 @@ void CleanupDownloads(DWORD days)
     ULARGE_INTEGER limit;
     HANDLE find;
 
-    if (root.empty())
+    if (root.empty() || !DownloadsTrusted())
         return;
     GetSystemTimeAsFileTime(&now);
     limit.LowPart = now.dwLowDateTime;

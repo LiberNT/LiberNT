@@ -27,6 +27,12 @@ typedef struct _DWM_GPU_START
     ULONG Failures;
 } DWM_GPU_START;
 
+static __inline BOOL
+DwmGpuInitializeFailed(DWM_GPU_INITIALIZE_RESULT Result)
+{
+    return Result != DWM_GPU_INITIALIZE_READY && Result != DWM_GPU_INITIALIZE_PENDING;
+}
+
 static __inline DWORD
 DwmGpuRetryDelay(ULONG Failures)
 {

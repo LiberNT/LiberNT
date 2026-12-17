@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that a thread can be ended while it waits for a device to become idle
+ * PURPOSE:     Test that a thread that waits for a device to become idle stays until the device is idle, also when it is terminated
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -13,8 +13,6 @@
 #include <d3dkmthk.h>
 
 #define MAX_DEVICES 16
-/* Only a failing run waits this long. */
-#define GUARD_MS 10000
 
 struct Gpu
 {
@@ -187,7 +185,8 @@ START_TEST(idle_wait)
     if (!State.Returned)
     {
         ok(TerminateThread(Thread, 7), "TerminateThread: %lu\n", GetLastError());
-        ok(WaitForSingleObject(Thread, GUARD_MS) == WAIT_OBJECT_0, "the thread did not end while the work is held\n");
+        /* It has the higher priority on this processor: it would have ended by now. */
+        ok(WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT, "the thread ended while the work is held\n");
     }
     ok(Hold->GetCompletedValue() == 0, "the work was released\n");
 

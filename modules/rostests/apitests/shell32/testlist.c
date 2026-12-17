@@ -10,6 +10,7 @@ extern void func_DefaultProperties(void);
 extern void func_ILLoadFromStreamEx(void);
 extern void func_ItemPropertyStores(void);
 extern void func_KnownFolderName(void);
+extern void func_LegacyPrograms(void);
 extern void func_LocalizedName(void);
 extern void func_AssocUserChoice(void);
 extern void func_SHAssocEnumHandlers(void);
@@ -54,10 +55,12 @@ extern void func_DriveOptimizeAvailability(void);
 extern void func_ExtractIconEx(void);
 extern void func_FileTypeName(void);
 extern void func_FindExecutable(void);
+extern void func_FolderItemsEnum(void);
 extern void func_FolderReuseObserver(void);
 extern void func_FolderOptionsControlPanel(void);
 extern void func_GetDisplayNameOf(void);
 extern void func_GUIDFromString(void);
+extern void func_DesktopIconPlaces(void);
 extern void func_IconPositions(void);
 extern void func_ExplorerLabelLanguage(void);
 extern void func_FolderTileModes(void);
@@ -71,6 +74,7 @@ extern void func_ILCreateFromPath(void);
 extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
+extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
 extern void func_LockServer(void);
@@ -121,6 +125,7 @@ extern void func_SHGetComputerDisplayNameW(void);
 extern void func_SHGetFileInfo(void);
 extern void func_DesktopShortcutCaption(void);
 extern void func_ShellLinkArguments(void);
+extern void func_ShellNotifyIconData(void);
 extern void func_SHGetUnreadMailCountW(void);
 extern void func_SHGetUserDisplayName(void);
 extern void func_SHIsBadInterfacePtr(void);
@@ -178,6 +183,7 @@ const struct test winetest_testlist[] =
     { "ILLoadFromStreamEx", func_ILLoadFromStreamEx },
     { "ItemPropertyStores", func_ItemPropertyStores },
     { "KnownFolderName", func_KnownFolderName },
+    { "LegacyPrograms", func_LegacyPrograms },
     { "LocalizedName", func_LocalizedName },
     { "AssocUserChoice", func_AssocUserChoice },
     { "SHAssocEnumHandlers", func_SHAssocEnumHandlers },
@@ -222,10 +228,12 @@ const struct test winetest_testlist[] =
     { "ExtractIconEx", func_ExtractIconEx },
     { "FileTypeName", func_FileTypeName },
     { "FindExecutable", func_FindExecutable },
+    { "FolderItemsEnum", func_FolderItemsEnum },
     { "FolderReuseObserver", func_FolderReuseObserver },
     { "FolderOptionsControlPanel", func_FolderOptionsControlPanel },
     { "GetDisplayNameOf", func_GetDisplayNameOf },
     { "GUIDFromString", func_GUIDFromString },
+    { "DesktopIconPlaces", func_DesktopIconPlaces },
     { "IconPositions", func_IconPositions },
     { "ExplorerLabelLanguage", func_ExplorerLabelLanguage },
     { "FolderTileModes", func_FolderTileModes },
@@ -239,6 +247,7 @@ const struct test winetest_testlist[] =
     { "ILIsEqual", func_ILIsEqual },
     { "Int64ToString", func_Int64ToString },
     { "FolderViewClosing", func_FolderViewClosing },
+    { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },
     { "LockServer", func_LockServer },
@@ -289,6 +298,7 @@ const struct test winetest_testlist[] =
     { "SHGetFileInfo", func_SHGetFileInfo },
     { "DesktopShortcutCaption", func_DesktopShortcutCaption },
     { "ShellLinkArguments", func_ShellLinkArguments },
+    { "ShellNotifyIconData", func_ShellNotifyIconData },
     { "SHGetUnreadMailCountW", func_SHGetUnreadMailCountW },
     { "SHGetUserDisplayName", func_SHGetUserDisplayName },
     { "SHIsBadInterfacePtr", func_SHIsBadInterfacePtr },

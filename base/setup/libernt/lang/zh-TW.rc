@@ -306,6 +306,14 @@ BEGIN
     IDS_OOBE_APPS_SPACE "所選元件約需 %lu MB。磁碟機 C: 有 %I64u MB 可用空間。"
     IDS_OOBE_APPS_NOSPACE "可用空間不足，無法安裝所選元件"
     IDS_OOBE_APPS_NOSPACE_TEXT "所選元件約需 %lu MB，但磁碟機 C: 只有 %I64u MB 可用空間。請取消勾選部分元件以繼續。若要稍後安裝，請在「命令提示字元」中執行 lntexpandstorage 延伸磁碟機 C:，再執行 %%SystemRoot%%\\system32\\oobe\\oobe.exe /components。"
+    IDS_OOBE_NO_SOFTGPU "未選取軟體圖形驅動程式"
+    IDS_OOBE_NO_SOFTGPU_TEXT "如果這部電腦或虛擬機器沒有自己的圖形驅動程式，使用 Direct3D 12、Vulkan 或新版 OpenGL 的程式將無法執行。\n\n若要稍後安裝，請執行 %SystemRoot%\\system32\\oobe\\oobe.exe /components。\n\n是否不安裝並繼續？"
+    IDS_LICENSE_CAPTION "授權條款"
+    IDS_LICENSE_INTRO "%s 依其發行者的授權條款安裝。請先閱讀再繼續。"
+    IDS_LICENSE_CONFIRM "我擁有 Windows 授權並接受這些條款"
+    IDS_LICENSE_ACCEPT "接受"
+    IDS_LICENSE_DECLINE "不接受"
+    IDS_OOBE_APP_SUBSTITUTED "未安裝 %s，已改為安裝 %s。"
 END
 
 /* Progress Strings */
@@ -340,7 +348,6 @@ BEGIN
     IDS_REG_DONE "完成"
     IDS_REG_REGHIVEUPDATE "正在更新登錄 Hive"
     IDS_REG_IMPORTFILE "正在匯入 %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "正在更新顯示登錄設定"
     IDS_REG_LOCALESETTINGSUPDATE "正在更新地區設定"
     IDS_REG_ADDKBLAYOUTS "正在新增鍵盤配置"
     IDS_REG_KEYBOARDSETTINGSUPDATE "正在更新鍵盤配置設定"

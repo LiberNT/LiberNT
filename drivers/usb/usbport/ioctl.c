@@ -1359,6 +1359,17 @@ Exit:
     return Status;
 }
 
+static
+BOOLEAN
+USBPORT_IsClientDriverIoctl(IN ULONG ControlCode)
+{
+    return ControlCode == IOCTL_USB_GET_TRANSPORT_CHARACTERISTICS ||
+           ControlCode == IOCTL_USB_REGISTER_FOR_TRANSPORT_CHARACTERISTICS_CHANGE ||
+           ControlCode == IOCTL_USB_NOTIFY_ON_TRANSPORT_CHARACTERISTICS_CHANGE ||
+           ControlCode == IOCTL_USB_UNREGISTER_FOR_TRANSPORT_CHARACTERISTICS_CHANGE ||
+           ControlCode == IOCTL_USB_GET_DEVICE_CHARACTERISTICS;
+}
+
 NTSTATUS
 NTAPI
 USBPORT_FdoDeviceControl(IN PDEVICE_OBJECT FdoDevice,
@@ -1378,16 +1389,24 @@ USBPORT_FdoDeviceControl(IN PDEVICE_OBJECT FdoDevice,
     IoStack = IoGetCurrentIrpStackLocation(Irp);
     ControlCode = IoStack->Parameters.DeviceIoControl.IoControlCode;
 
+    if (Irp->RequestorMode != KernelMode && USBPORT_IsClientDriverIoctl(ControlCode))
+    {
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
     switch (ControlCode)
     {
         case IOCTL_USB_DIAGNOSTIC_MODE_ON:
             DPRINT("USBPORT_FdoDeviceControl: IOCTL_USB_DIAGNOSTIC_MODE_ON\n");
-            FdoExtension->Flags |= USBPORT_FLAG_DIAGNOSTIC_MODE;
+            InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_DIAGNOSTIC_MODE);
             break;
 
         case IOCTL_USB_DIAGNOSTIC_MODE_OFF:
             DPRINT("USBPORT_FdoDeviceControl: IOCTL_USB_DIAGNOSTIC_MODE_OFF\n");
-            FdoExtension->Flags &= ~USBPORT_FLAG_DIAGNOSTIC_MODE;
+            InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_DIAGNOSTIC_MODE));
             break;
 
         case IOCTL_USB_GET_NODE_INFORMATION:

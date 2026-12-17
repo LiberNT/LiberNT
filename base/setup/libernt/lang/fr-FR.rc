@@ -296,6 +296,14 @@ BEGIN
     IDS_OOBE_APPS_SPACE "Les composants sélectionnés nécessitent environ %lu Mo ; %I64u Mo libres sur C:."
     IDS_OOBE_APPS_NOSPACE "Espace libre insuffisant pour les composants sélectionnés"
     IDS_OOBE_APPS_NOSPACE_TEXT "Ils nécessitent environ %lu Mo, et le lecteur C: dispose de %I64u Mo libres. Décochez des cases pour continuer. Pour les installer plus tard, agrandissez le lecteur C: avec lntexpandstorage dans l'invite de commandes, puis exécutez %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_SOFTGPU "Les pilotes graphiques logiciels ne sont pas sélectionnés"
+    IDS_OOBE_NO_SOFTGPU_TEXT "Sans eux, les programmes qui utilisent Direct3D 12, Vulkan ou une version récente d'OpenGL ne fonctionneront pas, sauf si ce PC ou cette machine virtuelle a son propre pilote graphique.\n\nPour les installer plus tard, exécutez %SystemRoot%\\system32\\oobe\\oobe.exe /components.\n\nContinuer sans eux ?"
+    IDS_LICENSE_CAPTION "Termes du contrat de licence"
+    IDS_LICENSE_INTRO "%s s'installe selon les termes du contrat de licence de son éditeur. Lisez-les avant de continuer."
+    IDS_LICENSE_CONFIRM "Je possède une licence Windows et j'accepte ces termes"
+    IDS_LICENSE_ACCEPT "Accepter"
+    IDS_LICENSE_DECLINE "Refuser"
+    IDS_OOBE_APP_SUBSTITUTED "%s n'a pas été installé. %s a été installé à la place."
 END
 
 /* Progress Strings */
@@ -330,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Terminé"
     IDS_REG_REGHIVEUPDATE "Mise à jour des ruches du Registre"
     IDS_REG_IMPORTFILE "Importation de %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Mise à jour des paramètres d'affichage du Registre"
     IDS_REG_LOCALESETTINGSUPDATE "Mise à jour des paramètres régionaux"
     IDS_REG_ADDKBLAYOUTS "Ajout des dispositions de clavier"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Mise à jour des paramètres de disposition du clavier"

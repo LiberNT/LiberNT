@@ -26,6 +26,7 @@ extern void func_ddibuild(void);
 extern void func_descheap(void);
 extern void func_device(void);
 extern void func_devlevel(void);
+extern void func_evict_queued(void);
 extern void func_dred(void);
 extern void func_emptyclient(void);
 extern void func_factory(void);
@@ -44,6 +45,7 @@ extern void func_features(void);
 extern void func_formatsupport(void);
 extern void func_heapdesc(void);
 extern void func_heaps(void);
+extern void func_heaps_parallel(void);
 extern void func_interfaces(void);
 extern void func_nulloutput(void);
 extern void func_packedyuv(void);
@@ -111,6 +113,7 @@ extern void func_shading_rates(void);
 extern void func_vkswapchain(void);
 extern void func_vrs(void);
 extern void func_word_views(void);
+extern void func_warp(void);
 
 const struct test winetest_testlist[] =
 {
@@ -132,6 +135,7 @@ const struct test winetest_testlist[] =
     { "descheap", func_descheap },
     { "device", func_device },
     { "devlevel", func_devlevel },
+    { "evict_queued", func_evict_queued },
     { "dred", func_dred },
     { "emptyclient", func_emptyclient },
     { "factory", func_factory },
@@ -150,6 +154,7 @@ const struct test winetest_testlist[] =
     { "formatsupport", func_formatsupport },
     { "heapdesc", func_heapdesc },
     { "heaps", func_heaps },
+    { "heaps_parallel", func_heaps_parallel },
     { "interfaces", func_interfaces },
     { "nulloutput", func_nulloutput },
     { "packedyuv", func_packedyuv },
@@ -217,5 +222,6 @@ const struct test winetest_testlist[] =
     { "vkswapchain", func_vkswapchain },
     { "vrs", func_vrs },
     { "word_views", func_word_views },
+    { "warp", func_warp },
     { 0, 0 }
 };

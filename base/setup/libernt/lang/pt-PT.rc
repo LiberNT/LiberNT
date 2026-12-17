@@ -296,6 +296,14 @@ BEGIN
     IDS_OOBE_APPS_SPACE "Os componentes selecionados precisam de cerca de %lu MB. A unidade C: tem %I64u MB livres."
     IDS_OOBE_APPS_NOSPACE "Espaço livre insuficiente para os componentes selecionados"
     IDS_OOBE_APPS_NOSPACE_TEXT "Precisam de cerca de %lu MB e a unidade C: tem %I64u MB livres. Desmarque algumas caixas para continuar. Para os instalar mais tarde, expanda a unidade C: com lntexpandstorage na Linha de Comandos e depois execute %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_SOFTGPU "Os controladores gráficos por software não estão selecionados"
+    IDS_OOBE_NO_SOFTGPU_TEXT "Sem eles, os programas que usam Direct3D 12, Vulkan ou OpenGL moderno não funcionarão, a menos que este PC ou máquina virtual tenha o seu próprio controlador gráfico.\n\nPara os instalar mais tarde, execute %SystemRoot%\\system32\\oobe\\oobe.exe /components.\n\nContinuar sem eles?"
+    IDS_LICENSE_CAPTION "Termos de licenciamento"
+    IDS_LICENSE_INTRO "%s é instalado de acordo com os termos de licenciamento do fabricante. Leia-os antes de continuar."
+    IDS_LICENSE_CONFIRM "Tenho uma licença do Windows e aceito estes termos"
+    IDS_LICENSE_ACCEPT "Aceitar"
+    IDS_LICENSE_DECLINE "Recusar"
+    IDS_OOBE_APP_SUBSTITUTED "%s não foi instalado. Em vez disso, foi instalado %s."
 END
 
 /* Progress Strings */
@@ -330,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Concluído"
     IDS_REG_REGHIVEUPDATE "A atualizar as ramificações do registo"
     IDS_REG_IMPORTFILE "A importar %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "A atualizar as definições de ecrã do registo"
     IDS_REG_LOCALESETTINGSUPDATE "A atualizar as definições regionais"
     IDS_REG_ADDKBLAYOUTS "A adicionar esquemas de teclado"
     IDS_REG_KEYBOARDSETTINGSUPDATE "A atualizar as definições do esquema de teclado"

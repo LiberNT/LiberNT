@@ -1164,12 +1164,20 @@ NtfsFsdWrite(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                  NtfsFileRecordWriteResident(FileRec, Buffer, Length, Write.Offset, NtfsTransferResidentWrite, &Write, &Promoted);
     }
     if (NT_SUCCESS(Status) && !PagingRuns && !Promoted)
+    {
+        ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+        /* The write that filled the cache set the times; a time set since then stays */
+        if (PagingIo)
+            (void)NtfsFileRecordSetAutomaticTimestampMask(FileRec, 0);
         Status = NtfsFileRecordWriteFileData(FileRec,
                                              RequestedType,
                                              RequestedStream,
                                              Buffer,
                                              &Length,
                                              &ByteOffset);
+        if (PagingIo)
+            (void)NtfsFileRecordSetAutomaticTimestampMask(FileRec, FileCB->AutomaticTimestampMask);
+    }
 
     /* The library updates duplicated $FILE_NAME information through a
      * separate parent record. Invalidate parsed directory snapshots

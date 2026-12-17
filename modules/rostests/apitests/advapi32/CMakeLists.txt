@@ -47,6 +47,7 @@ list(APPEND SOURCE
     LogonSession.c
     LogonSessionEnd.c
     LogonUserExEx.c
+    LogonUserGroups.c
     LogonUserNetwork.c
     IsTextUnicode.c
     LocalSystemPrivileges.c
@@ -55,6 +56,7 @@ list(APPEND SOURCE
     LookupAccountSid.c
     TokenLogonSid.c
     MachineGuid.c
+    MaximumAllowedServiceAccess.c
     NotifyBootConfigStatus.c
     WindowsVersionValues.c
     OpenTrace.c
@@ -64,6 +66,7 @@ list(APPEND SOURCE
     RegCreateKeyBackupRestore.c
     RegCreateKeyEx.c
     RegCreateKeyTransacted.c
+    RegDamagedHive.c
     RegDisablePredefinedCache.c
     RegEnumKey.c
     RegEnumValueW.c
@@ -86,6 +89,7 @@ list(APPEND SOURCE
     SaferLevels.c
     SaferRules.c
     SeclogonCaller.c
+    SetSecurityClosedFolder.c
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
@@ -108,6 +112,7 @@ list(APPEND SOURCE
     svchlp.c)
 
 list(APPEND PCH_SKIP_SOURCE
+    SystemFunction004.c
     testlist.c
     ${CMAKE_CURRENT_BINARY_DIR}/seclogon_c.c)
 

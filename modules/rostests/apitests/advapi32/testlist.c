@@ -33,14 +33,18 @@ extern void func_LogonSession(void);
 extern void func_LogonSessionEnd(void);
 extern void func_TokenLogonSid(void);
 extern void func_LogonUserExEx(void);
+extern void func_LogonUserGroups(void);
 extern void func_LogonUserNetwork(void);
 extern void func_IsTextUnicode(void);
+extern void func_SystemFunction004(void);
+extern void func_SystemFunction005(void);
 extern void func_LocalSystemPrivileges(void);
 extern void func_LockServiceDatabase(void);
 extern void func_TokenDefaultDacl(void);
 extern void func_LookupAccountName(void);
 extern void func_LookupAccountSid(void);
 extern void func_MachineGuid(void);
+extern void func_MaximumAllowedServiceAccess(void);
 extern void func_NotifyBootConfigStatus(void);
 extern void func_WindowsVersionValues(void);
 extern void func_OpenTrace(void);
@@ -50,6 +54,7 @@ extern void func_QueryServiceConfig2(void);
 extern void func_RegCreateKeyBackupRestore(void);
 extern void func_RegCreateKeyEx(void);
 extern void func_RegCreateKeyTransacted(void);
+extern void func_RegDamagedHive(void);
 extern void func_RegDisablePredefinedCache(void);
 extern void func_RegEnumKey(void);
 extern void func_RegEnumValueW(void);
@@ -71,6 +76,7 @@ extern void func_SaferIdentifyLevel(void);
 extern void func_SaferLevels(void);
 extern void func_SaferRules(void);
 extern void func_SeclogonCaller(void);
+extern void func_SetSecurityClosedFolder(void);
 extern void func_SetSecurityInfoAcl(void);
 extern void func_ServiceArgs(void);
 extern void func_ServiceControlDuringStart(void);
@@ -141,14 +147,18 @@ const struct test winetest_testlist[] =
     { "LogonSessionEnd", func_LogonSessionEnd },
     { "TokenLogonSid", func_TokenLogonSid },
     { "LogonUserExEx", func_LogonUserExEx },
+    { "LogonUserGroups", func_LogonUserGroups },
     { "LogonUserNetwork", func_LogonUserNetwork },
     { "IsTextUnicode" , func_IsTextUnicode },
+    { "SystemFunction004", func_SystemFunction004 },
+    { "SystemFunction005", func_SystemFunction005 },
     { "TokenDefaultDacl", func_TokenDefaultDacl },
     { "LocalSystemPrivileges", func_LocalSystemPrivileges },
     { "LockServiceDatabase" , func_LockServiceDatabase },
     { "LookupAccountName", func_LookupAccountName },
     { "LookupAccountSid", func_LookupAccountSid },
     { "MachineGuid", func_MachineGuid },
+    { "MaximumAllowedServiceAccess", func_MaximumAllowedServiceAccess },
     { "NotifyBootConfigStatus", func_NotifyBootConfigStatus },
     { "WindowsVersionValues", func_WindowsVersionValues },
     { "OpenTrace", func_OpenTrace },
@@ -158,6 +168,7 @@ const struct test winetest_testlist[] =
     { "RegCreateKeyBackupRestore", func_RegCreateKeyBackupRestore },
     { "RegCreateKeyEx", func_RegCreateKeyEx },
     { "RegCreateKeyTransacted", func_RegCreateKeyTransacted },
+    { "RegDamagedHive", func_RegDamagedHive },
     { "RegDisablePredefinedCache", func_RegDisablePredefinedCache },
     { "RegEnumKey", func_RegEnumKey },
     { "RegEnumValueW", func_RegEnumValueW },
@@ -179,6 +190,7 @@ const struct test winetest_testlist[] =
     { "SaferLevels", func_SaferLevels },
     { "SaferRules", func_SaferRules },
     { "SeclogonCaller", func_SeclogonCaller },
+    { "SetSecurityClosedFolder", func_SetSecurityClosedFolder },
     { "SetSecurityInfoAcl", func_SetSecurityInfoAcl },
     { "ServiceArgs", func_ServiceArgs },
     { "ServiceControlDuringStart", func_ServiceControlDuringStart },

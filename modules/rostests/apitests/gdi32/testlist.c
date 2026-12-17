@@ -35,6 +35,7 @@ extern void func_FontLinkCjk(void);
 extern void func_ExcludeClipRect(void);
 extern void func_ExtCreatePen(void);
 extern void func_ExtCreateRegion(void);
+extern void func_ExtEscape(void);
 extern void func_ExtTextOut(void);
 extern void func_FrameRgn(void);
 extern void func_GdiBatch(void);
@@ -68,13 +69,17 @@ extern void func_GetTextExtentExPoint(void);
 extern void func_GetTextFace(void);
 extern void func_GetTextMetrics(void);
 extern void func_LPtoDP(void);
+extern void func_LongFamilyName(void);
 extern void func_MaskBlt(void);
 extern void func_NtGdiAddFontResource(void);
 extern void func_OffsetClipRgn(void);
 extern void func_OffsetRgn(void);
 extern void func_PaintRgn(void);
 extern void func_PatBlt(void);
+extern void func_PolyDraw(void);
 extern void func_PenDelete(void);
+extern void func_PlayDamagedMetaFile(void);
+extern void func_PlayDamagedWinMetaFile(void);
 extern void func_Rectangle(void);
 extern void func_RealizePalette(void);
 extern void func_RegionLockRace(void);
@@ -98,6 +103,7 @@ extern void func_SetWorldTransform(void);
 extern void func_StretchBlt(void);
 extern void func_StretchDIBitsLimits(void);
 extern void func_StretchDIBitsRle(void);
+extern void func_TextOutRows(void);
 extern void func_TextTransform(void);
 extern void func_TypoMetrics(void);
 
@@ -136,6 +142,7 @@ const struct test winetest_testlist[] =
     { "ExcludeClipRect", func_ExcludeClipRect },
     { "ExtCreatePen", func_ExtCreatePen },
     { "ExtCreateRegion", func_ExtCreateRegion },
+    { "ExtEscape", func_ExtEscape },
     { "ExtTextOut", func_ExtTextOut },
     { "FrameRgn", func_FrameRgn },
     { "GdiBatch", func_GdiBatch },
@@ -169,13 +176,17 @@ const struct test winetest_testlist[] =
     { "GetTextMetrics", func_GetTextMetrics },
     { "GetTextFace", func_GetTextFace },
     { "LPtoDP", func_LPtoDP },
+    { "LongFamilyName", func_LongFamilyName },
     { "MaskBlt", func_MaskBlt },
     { "NtGdiAddFontResource", func_NtGdiAddFontResource},
     { "OffsetClipRgn", func_OffsetClipRgn },
     { "OffsetRgn", func_OffsetRgn },
     { "PaintRgn", func_PaintRgn },
     { "PatBlt", func_PatBlt },
+    { "PolyDraw", func_PolyDraw },
     { "PenDelete", func_PenDelete },
+    { "PlayDamagedMetaFile", func_PlayDamagedMetaFile },
+    { "PlayDamagedWinMetaFile", func_PlayDamagedWinMetaFile },
     { "Rectangle", func_Rectangle },
     { "RealizePalette", func_RealizePalette },
     { "RegionLockRace", func_RegionLockRace },
@@ -199,6 +210,7 @@ const struct test winetest_testlist[] =
     { "StretchBlt", func_StretchBlt },
     { "StretchDIBitsLimits", func_StretchDIBitsLimits },
     { "StretchDIBitsRle", func_StretchDIBitsRle },
+    { "TextOutRows", func_TextOutRows },
     { "TextTransform", func_TextTransform },
     { "TypoMetrics", func_TypoMetrics },
 

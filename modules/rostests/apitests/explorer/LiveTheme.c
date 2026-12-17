@@ -32,13 +32,13 @@ typedef struct _PARTS
 } PARTS;
 
 static HWND ShownRoot;
-static HWND OtherRoot;
+static PCWSTR ExpectedTitle;
 
 static VOID CALLBACK
-HeaderShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+TitleChanged(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
 {
-    WCHAR Class[32];
-    HWND Root;
+    WCHAR Class[32], Title[MAX_PATH];
+    INT Length = lstrlenW(ExpectedTitle);
 
     UNREFERENCED_PARAMETER(Hook);
     UNREFERENCED_PARAMETER(Event);
@@ -46,23 +46,26 @@ HeaderShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Chil
     UNREFERENCED_PARAMETER(Thread);
     UNREFERENCED_PARAMETER(Time);
     if (ShownRoot || Object != OBJID_WINDOW || !GetClassNameW(Window, Class, _countof(Class)) ||
-        lstrcmpiW(Class, L"SysHeader32"))
+        lstrcmpW(Class, L"CabinetWClass") || !GetWindowTextW(Window, Title, _countof(Title)) ||
+        CompareStringW(LOCALE_INVARIANT, 0, Title, min(Length, lstrlenW(Title)), ExpectedTitle, Length) != CSTR_EQUAL ||
+        (Title[Length] != UNICODE_NULL && Title[Length] != L' '))
         return;
-    Root = GetAncestor(Window, GA_ROOT);
-    if (!Root || Root == OtherRoot || !GetClassNameW(Root, Class, _countof(Class)) || lstrcmpW(Class, L"CabinetWClass"))
-        return;
-    ShownRoot = Root;
+    ShownRoot = Window;
     PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
 }
 
 static HWND
-OpenFolder(PCWSTR Path, HWND Other)
+OpenFolder(PCWSTR Path, PCWSTR Name)
 {
+    INT_PTR Result;
     MSG Message;
 
     ShownRoot = NULL;
-    OtherRoot = Other;
-    ShellExecuteW(NULL, L"open", L"explorer.exe", Path, NULL, SW_SHOWNORMAL);
+    ExpectedTitle = Name;
+    Result = (INT_PTR)ShellExecuteW(NULL, L"open", L"explorer.exe", Path, NULL, SW_SHOWNORMAL);
+    ok(Result > 32, "Explorer could not be started: %Id\n", Result);
+    if (Result <= 32)
+        return NULL;
     while (!ShownRoot && GetMessageW(&Message, NULL, 0, 0))
         DispatchMessageW(&Message);
     return ShownRoot;
@@ -126,15 +129,18 @@ START_TEST(LiveTheme)
     wsprintfW(Second, L"%slntlive2", Temp);
     CreateDirectoryW(First, NULL);
     CreateDirectoryW(Second, NULL);
-    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, HeaderShown, 0, 0, WINEVENT_OUTOFCONTEXT);
+    Hook = SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, NULL, TitleChanged, 0, 0,
+                           WINEVENT_OUTOFCONTEXT);
     ok(Hook != NULL, "The folder windows could not be watched\n");
     if (!Hook)
         goto Done;
     ok(pClear() == S_OK, "The LiberNT theme could not be selected\n");
-    Live = OpenFolder(First, NULL);
+    Live = OpenFolder(First, L"lntlive1");
     ok(Live != NULL, "The first folder window did not open\n");
+    if (!Live)
+        goto Done;
     ok(pApply(L"org.libernt.earzu") == S_OK, "The Earzu global theme could not be applied\n");
-    Fresh = OpenFolder(Second, Live);
+    Fresh = OpenFolder(Second, L"lntlive2");
     ok(Fresh != NULL, "The second folder window did not open\n");
     if (!Live || !Fresh)
         goto Done;

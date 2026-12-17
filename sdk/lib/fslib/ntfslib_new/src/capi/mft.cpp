@@ -56,6 +56,7 @@ NtfsMasterFileTableGetFileRecordInDirectoryInternal(
     {
         return STATUS_INVALID_PARAMETER;
     }
+    NTFS_FILE_RECORD_OPERATION(ParentDirectory);
 
     if (NameLength >= RTL_NUMBER_OF(InlineName))
     {
@@ -254,7 +255,7 @@ NtfsMasterFileTableCreateFile(
     _In_ ULONG FileAttributes,
     _Out_ PNtfsFileRecord* File)
 {
-    return NtfsMasterFileTableCreateFileEx(Mft, Query, QueryLength, IsDirectory, FileAttributes, NULL, 0, File);
+    return NtfsMasterFileTableCreateFileEx(Mft, Query, QueryLength, IsDirectory, FileAttributes, NULL, 0, NULL, 0, File);
 }
 
 NTSTATUS
@@ -295,6 +296,8 @@ NtfsMasterFileTableCreateFileEx(
     _In_ ULONG QueryLength,
     _In_ BOOLEAN IsDirectory,
     _In_ ULONG FileAttributes,
+    _In_opt_ PCWSTR ShortName,
+    _In_ ULONG ShortNameLength,
     _In_opt_ const UCHAR* SecurityDescriptor,
     _In_ ULONG SecurityDescriptorLength,
     _Out_ PNtfsFileRecord* File)
@@ -319,8 +322,8 @@ NtfsMasterFileTableCreateFileEx(
                 IsDirectory,
                 FileAttributes,
                 reinterpret_cast<PFileRecord*>(File),
-                NULL,
-                0,
+                ShortName,
+                ShortNameLength,
                 SecurityDescriptor,
                 SecurityDescriptorLength);
     delete[] TerminatedQuery;
@@ -362,6 +365,7 @@ NtfsMasterFileTableCreateFileInDirectoryEx(
     if (!Mft || !Parent || !File)
         return STATUS_INVALID_PARAMETER;
     *File = NULL;
+    NTFS_FILE_RECORD_OPERATION(Parent);
     return reinterpret_cast<PMasterFileTable>(Mft)->
         CreateFileInDirectory(
             reinterpret_cast<PFileRecord>(Parent),
@@ -393,6 +397,7 @@ NtfsMasterFileTableCreateFileWithEas(
     if (!Mft || !Parent || !File)
         return STATUS_INVALID_PARAMETER;
     *File = NULL;
+    NTFS_FILE_RECORD_OPERATION(Parent);
     return reinterpret_cast<PMasterFileTable>(Mft)->
         CreateFileInDirectory(
             reinterpret_cast<PFileRecord>(Parent),
@@ -444,6 +449,8 @@ NtfsMasterFileTableDeleteFileEx(
         *RecordDeleted = FALSE;
     if (!Mft)
         return STATUS_INVALID_PARAMETER;
+    if (CanonicalRecord)
+        NTFS_FILE_RECORD_OPERATION(CanonicalRecord);
     Status = NtfsCopyTerminatedQuery(
         Query,
         QueryLength,
@@ -476,6 +483,8 @@ NtfsMasterFileTableUnlinkFile(
 
     if (!Mft)
         return STATUS_INVALID_PARAMETER;
+    if (CanonicalRecord)
+        NTFS_FILE_RECORD_OPERATION(CanonicalRecord);
     Status = NtfsCopyTerminatedQuery(
         Query,
         QueryLength,
@@ -516,6 +525,9 @@ NtfsMasterFileTableDeleteFileInDirectory(
         return STATUS_INVALID_PARAMETER;
     if (NameLength > NTFS_MAX_FILE_NAME_LENGTH)
         return STATUS_OBJECT_NAME_INVALID;
+    NTFS_FILE_RECORD_OPERATION(Parent);
+    if (CanonicalRecord)
+        NTFS_FILE_RECORD_OPERATION(CanonicalRecord);
     RtlCopyMemory(TerminatedName, Name, NameLength * sizeof(WCHAR));
     TerminatedName[NameLength] = 0;
     return reinterpret_cast<PMasterFileTable>(Mft)->
@@ -551,6 +563,10 @@ NtfsMasterFileTableDeleteChild(
         return STATUS_INVALID_PARAMETER;
     if (NameLength > NTFS_MAX_FILE_NAME_LENGTH)
         return STATUS_OBJECT_NAME_INVALID;
+    NTFS_FILE_RECORD_OPERATION(Parent);
+    NTFS_FILE_RECORD_OPERATION(Child);
+    if (CanonicalRecord)
+        NTFS_FILE_RECORD_OPERATION(CanonicalRecord);
     RtlCopyMemory(TerminatedName, Name, NameLength * sizeof(WCHAR));
     TerminatedName[NameLength] = 0;
     return reinterpret_cast<PMasterFileTable>(Mft)->
@@ -732,6 +748,7 @@ NtfsMasterFileTableGetLinkName(
 {
     if (!Mft || !File || !Name || !LinkName)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(File);
     return reinterpret_cast<PMasterFileTable>(Mft)->
         GetLinkName(reinterpret_cast<PFileRecord>(File), ParentReference, Name, LinkName);
 }
@@ -746,6 +763,7 @@ NtfsMasterFileTableGetLinkShortName(
 {
     if (!Mft || !File || !Name || !ShortName)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(File);
     return reinterpret_cast<PMasterFileTable>(Mft)->
         GetLinkShortName(reinterpret_cast<PFileRecord>(File), ParentReference, Name, ShortName);
 }
@@ -760,6 +778,7 @@ NtfsMasterFileTableEnumerateLinks(
 {
     if (!Mft || !File || !Context || !ParentReference || !LinkName)
         return STATUS_INVALID_PARAMETER;
+    NTFS_FILE_RECORD_OPERATION(File);
     return reinterpret_cast<PMasterFileTable>(Mft)->
         EnumerateLinks(reinterpret_cast<PFileRecord>(File), Context, ParentReference, LinkName);
 }

@@ -34,24 +34,24 @@ OnTrayInitDialog(
 {
     POINT ptCursor;
     RECT rcWindow;
-    RECT rcScreen;
+    MONITORINFO Monitor = { sizeof(Monitor) };
     LONG x, y, cx, cy;
 
     GetCursorPos(&ptCursor);
 
     GetWindowRect(hwnd, &rcWindow);
 
-    GetWindowRect(GetDesktopWindow(), &rcScreen);
+    GetMonitorInfoW(MonitorFromPoint(ptCursor, MONITOR_DEFAULTTONEAREST), &Monitor);
 
     cx = rcWindow.right - rcWindow.left;
     cy = rcWindow.bottom - rcWindow.top;
 
-    if (ptCursor.y + cy > rcScreen.bottom)
+    if (ptCursor.y + cy > Monitor.rcMonitor.bottom)
         y = ptCursor.y - cy;
     else
         y = ptCursor.y;
 
-    if (ptCursor.x + cx > rcScreen.right)
+    if (ptCursor.x + cx > Monitor.rcMonitor.right)
         x = ptCursor.x - cx;
     else
         x = ptCursor.x;

@@ -15,6 +15,7 @@
 #define OOBE_APPLANG_HOST 1
 
 #define _In_
+#define _In_reads_(x)
 #define _Inout_updates_(x)
 #define TRUE 1
 #define FALSE 0
@@ -30,6 +31,8 @@ typedef wchar_t WCHAR;
 
 typedef struct _OOBE_APP
 {
+    WCHAR Section[64];
+    WCHAR ReplacedBy[64];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
@@ -41,9 +44,11 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL SoftwareGraphics;
     DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
+    BOOL ProductsRemoved;
 } OOBE_APP, *POOBE_APP;
 
 VOID
@@ -51,5 +56,21 @@ SelectOobeAppsForLanguage(
     POOBE_APP Apps,
     ULONG Count,
     LANGID LangId);
+
+BOOL
+IsSoftwareGraphicsCleared(
+    const OOBE_APP* Apps,
+    ULONG Count);
+
+BOOL
+AreOobeAppsRivals(
+    const OOBE_APP* First,
+    const OOBE_APP* Second);
+
+POOBE_APP
+FindOobeAppSubstitute(
+    POOBE_APP Apps,
+    ULONG Count,
+    const OOBE_APP* App);
 
 #endif

@@ -113,6 +113,7 @@
      size_t FileInfoSize = sizeof(FILE_STANDARD_INFORMATION);
      ULONG Links;
      ULONG PendingLinks;
+     NTSTATUS Status;
 
      if (*Length < FileInfoSize)
          return STATUS_BUFFER_TOO_SMALL;
@@ -121,6 +122,9 @@
          return STATUS_NOT_FOUND;
 
      File = FileCB->FileRec;
+     Status = NtfsFileRecordCheckDurableState(File);
+     if (!NT_SUCCESS(Status))
+         return Status;
 
      // Information from the stream represented by this file object.
      DataAttribute = NtfsGetHandleDataAttribute(FileCB);
@@ -506,6 +510,9 @@ GetFileNetworkOpenInformation(_In_ PFileContextBlock FileCB,
     ASSERT(FileCB);
 
     File = FileCB->FileRec;
+    Status = NtfsFileRecordCheckDurableState(File);
+    if (!NT_SUCCESS(Status))
+        return Status;
 
     // Information from the stream represented by this file object.
     DataAttribute = NtfsGetHandleDataAttribute(FileCB);
@@ -2582,7 +2589,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
 
     RemainingNameLength = 0;
     NtfsCaptureTunnelName(VolCB, FileCB->FileRec, &FileCB->FileName, &OldTunnel);
-    NtfsFindTunnelName(VolCB, NewParent->FileReference, &NewLeaf, &NewTunnel);
+    NtfsFindTunnelName(VolCB, NewParent->FileReference, &NewLeaf, IsDirectory, &NewTunnel);
     Status = NtfsMasterFileTableRenameFileEx(NtfsVolumeGetMft(VolCB->DiskVolume), FileCB->FileName.Buffer, FileCB->FileName.Length / sizeof(WCHAR), NewName.Buffer, NewName.Length / sizeof(WCHAR),
                                              NewTunnel.Valid ? NewTunnel.ShortBuffer : NULL, NewTunnel.ShortName.Length / sizeof(WCHAR));
     if (!NT_SUCCESS(Status))

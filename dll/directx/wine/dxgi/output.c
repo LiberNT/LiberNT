@@ -63,27 +63,40 @@ static BOOL CALLBACK dxgi_match_monitor_proc(HMONITOR monitor, HDC hdc, LPRECT r
     return TRUE;
 }
 
+static BOOL dxgi_display_is_attached(const WCHAR *device_name)
+{
+    DISPLAY_DEVICEW display_dev;
+    DWORD i;
+
+    for (i = 0;; ++i)
+    {
+        memset(&display_dev, 0, sizeof(display_dev));
+        display_dev.cb = sizeof(display_dev);
+        if (!EnumDisplayDevicesW(NULL, i, &display_dev, 0))
+            return FALSE;
+        if (!wcsicmp(display_dev.DeviceName, device_name))
+            return !!(display_dev.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP);
+    }
+}
+
 static HRESULT dxgi_query_output_desc(struct dxgi_output *output, DXGI_OUTPUT_DESC *desc)
 {
     struct dxgi_monitor_match match;
-    DISPLAY_DEVICEW display_dev;
     DEVMODEW dm;
-    DWORD i;
 
     memset(desc, 0, sizeof(*desc));
     lstrcpynW(desc->DeviceName, output->device_name, ARRAY_SIZE(desc->DeviceName));
 
-    memset(&display_dev, 0, sizeof(display_dev));
-    display_dev.cb = sizeof(display_dev);
-    for (i = 0; EnumDisplayDevicesW(NULL, i, &display_dev, 0); ++i)
+    /* Only a detached or a duplicated display has no monitor of its own name */
+    match.device_name = output->device_name;
+    match.monitor = NULL;
+    EnumDisplayMonitors(NULL, NULL, dxgi_match_monitor_proc, (LPARAM)&match);
+    desc->AttachedToDesktop = match.monitor || dxgi_display_is_attached(output->device_name);
+    if (!desc->AttachedToDesktop)
     {
-        if (!wcsicmp(display_dev.DeviceName, output->device_name))
-        {
-            desc->AttachedToDesktop = !!(display_dev.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP);
-            break;
-        }
-        memset(&display_dev, 0, sizeof(display_dev));
-        display_dev.cb = sizeof(display_dev);
+        *desc = output->attached_desc;
+        desc->AttachedToDesktop = FALSE;
+        return S_OK;
     }
 
     memset(&dm, 0, sizeof(dm));
@@ -97,9 +110,6 @@ static HRESULT dxgi_query_output_desc(struct dxgi_output *output, DXGI_OUTPUT_DE
     desc->DesktopCoordinates.bottom = dm.dmPosition.y + (LONG)dm.dmPelsHeight;
     desc->Rotation = dxgi_rotation_from_devmode(&dm);
 
-    match.device_name = output->device_name;
-    match.monitor = NULL;
-    EnumDisplayMonitors(NULL, NULL, dxgi_match_monitor_proc, (LPARAM)&match);
     desc->Monitor = match.monitor ? match.monitor
             : MonitorFromRect(&desc->DesktopCoordinates, MONITOR_DEFAULTTOPRIMARY);
     return S_OK;
@@ -858,6 +868,7 @@ HRESULT dxgi_output_create_wddm(struct dxgi_adapter *adapter, const WCHAR *devic
         struct dxgi_output **output)
 {
     struct dxgi_output *obj;
+    DXGI_OUTPUT_DESC desc;
 
     if (!device_name || !output)
         return E_INVALIDARG;
@@ -867,6 +878,10 @@ HRESULT dxgi_output_create_wddm(struct dxgi_adapter *adapter, const WCHAR *devic
     obj->IDXGIOutput6_iface.lpVtbl = &dxgi_output_vtbl;
     obj->refcount = 1;
     lstrcpynW(obj->device_name, device_name, ARRAY_SIZE(obj->device_name));
+    lstrcpynW(obj->attached_desc.DeviceName, device_name, ARRAY_SIZE(obj->attached_desc.DeviceName));
+    obj->attached_desc.Rotation = DXGI_MODE_ROTATION_IDENTITY;
+    if (SUCCEEDED(dxgi_query_output_desc(obj, &desc)))
+        obj->attached_desc = desc;
     dxgi_private_store_init(&obj->private_store);
     obj->adapter = adapter;
     IWineDXGIAdapter_AddRef(&adapter->IWineDXGIAdapter_iface);

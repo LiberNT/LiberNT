@@ -111,6 +111,7 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkVidPnModeSet.c
     directx/DxgkFlipQueue.c
     directx/DxgkPointerShape.c
+    directx/DxgkDeviceMap.c
     directx/DxgkHandleTable.c
     directx/DxgkAdapterCaps.c
     directx/DxgkNodeAffinity.c
@@ -215,6 +216,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_fsrtl/FsRtlMcb.c
     ntos_fsrtl/FsRtlPerFileObjectContext.c
     ntos_fsrtl/FsRtlQueryFileLock.c
+    ntos_fsrtl/FsRtlSectionLock.c
     ntos_fsrtl/FsRtlTunnel.c
     ntos_fsrtl/FsRtlVolumeNotify.c
     ntos_io/IoDevicePropertyData.c
@@ -287,6 +289,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPciMaxPayload.c
     ntos_io/IoPciRom.c
     ntos_io/IoStackLimits.c
+    ntos_io/IoStartPacket.c
     ntos_io/IoVpb.c
     ntos_io/IoWdmVersion.c
     ntos_io/IoMdl.c
@@ -378,6 +381,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeWaitMultiple.c
     ntos_mm/MmAllocateContiguousNode.c
     ntos_mm/MmExtras.c
+    ntos_mm/MmMapMdlTwice.c
     ntos_mm/MmAllocatePagesReclaim.c
     ntos_mm/MmContiguousAfterBurst.c
     ntos_mm/MmContiguousCacheTypes.c
@@ -386,6 +390,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmMemoryNotification.c
     ntos_mm/MmMdl.c
     ntos_mm/MmMdlDispatch.c
+    ntos_mm/MmMdlPagingRead.c
     ntos_mm/MmLargePages.c
     ntos_mm/MmLoaderBlock.c
     ntos_mm/MmMapReserve.c
@@ -522,23 +527,19 @@ list(APPEND KMTEST_DRV_SOURCE
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/vidmm_core.c
     kmtest_drv/kmtest_drv.rc)
 
-if(REACTOS_USE_WDDM)
-    list(APPEND KMTEST_DRV_SOURCE
-        directx/DxgkWddmAbi.c
-        directx/SoftGpu2DPolicy.c
-        directx/SoftGpuVidPnPolicy.c
-        directx/SoftGpuSlabHandoff.c
-        directx/SoftGpuVsyncPolicy.c)
-    set(KMTEST_DXGK_WDDM_ABI TRUE)
-    set(KMTEST_SOFTGPU_2D_POLICY TRUE)
-    set(KMTEST_SOFTGPU_VIDPN_POLICY TRUE)
-    set(KMTEST_SOFTGPU_VSYNC_POLICY TRUE)
-endif()
+list(APPEND KMTEST_DRV_SOURCE
+    directx/DxgkWddmAbi.c
+    directx/SoftGpu2DPolicy.c
+    directx/SoftGpuVidPnPolicy.c
+    directx/SoftGpuSlabHandoff.c
+    directx/SoftGpuVsyncPolicy.c)
+set(KMTEST_DXGK_WDDM_ABI TRUE)
+set(KMTEST_SOFTGPU_2D_POLICY TRUE)
+set(KMTEST_SOFTGPU_VIDPN_POLICY TRUE)
+set(KMTEST_SOFTGPU_VSYNC_POLICY TRUE)
 
-if(REACTOS_USE_WDDM AND (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000))
-    list(APPEND KMTEST_DRV_SOURCE directx/SoftGpuGpuVaIsolation.c)
-    set(KMTEST_SOFTGPU_GPUVA_ISOLATION TRUE)
-endif()
+list(APPEND KMTEST_DRV_SOURCE directx/SoftGpuGpuVaIsolation.c)
+set(KMTEST_SOFTGPU_GPUVA_ISOLATION TRUE)
 
 if(ENABLE_KERNEL_KCSAN)
     list(APPEND KMTEST_DRV_SOURCE ksan/KernelRaceLookaside.c ksan/KernelRaceSampling.c)
@@ -673,9 +674,7 @@ else()
 endif()
 target_link_libraries(kmtest_drv kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
 add_importlibs(kmtest_drv battc ks ksecdd ndis smclib ntoskrnl hal)
-if(REACTOS_USE_WDDM)
-    add_importlibs(kmtest_drv dxgkrnl dxgmms2)
-endif()
+add_importlibs(kmtest_drv dxgkrnl dxgmms2)
 if(KMTEST_KSR_APISET)
     add_importlibs(kmtest_drv ext-ms-win-ntos-ksr-l1-1-5)
     target_compile_definitions(kmtest_drv PRIVATE KMT_KSR_APISET)
@@ -823,6 +822,7 @@ list(APPEND KMTEST_SOURCE
     ntos_po/PoShutdownTime_user.c
     ntos_po/PoInitiatePowerAction_user.c
     tcpip/TcpIp_user.c
+    netio/wskdatagram/wskdatagram_user.c
     netio/wskname/wskname_user.c
     wfp/wfp_listen/wfp_listen_user.c
     wfp/wfp_state/wfp_state_user.c

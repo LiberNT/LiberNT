@@ -8,16 +8,16 @@
 static INT
 RunGpuStatsProbe(VOID)
 {
-    typedef LONG (APIENTRY *OPEN)(D3DKMT_OPENADAPTERFROMHDC *);
+    typedef LONG (APIENTRY *OPEN)(D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *);
     typedef LONG (APIENTRY *CLOSE)(const D3DKMT_CLOSEADAPTER *);
     typedef LONG (APIENTRY *QUERY)(D3DKMT_QUERYSTATISTICS *);
     typedef LONG (APIENTRY *INFO)(const D3DKMT_QUERYADAPTERINFO *);
     HMODULE Gdi = GetModuleHandleW(L"gdi32.dll");
-    OPEN Open = (OPEN)GetProcAddress(Gdi, "D3DKMTOpenAdapterFromHdc");
+    OPEN Open = (OPEN)GetProcAddress(Gdi, "D3DKMTOpenAdapterFromGdiDisplayName");
     CLOSE Close = (CLOSE)GetProcAddress(Gdi, "D3DKMTCloseAdapter");
     QUERY Query = (QUERY)GetProcAddress(Gdi, "D3DKMTQueryStatistics");
     INFO Info = (INFO)GetProcAddress(Gdi, "D3DKMTQueryAdapterInfo");
-    D3DKMT_OPENADAPTERFROMHDC Adapter = {0};
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Adapter = {0};
     D3DKMT_CLOSEADAPTER Closing = {0};
     D3DKMT_QUERYSTATISTICS Stats = {0};
     D3DKMT_QUERYADAPTERINFO Information = {0};
@@ -29,14 +29,12 @@ RunGpuStatsProbe(VOID)
 
     if (!Open || !Close || !Query || !Info)
         return 1;
-    Adapter.hDc = GetDC(NULL);
-    if (!Adapter.hDc)
+    if (!PrimaryDisplayName(&Adapter.DeviceName))
         return 1;
     Status = Open(&Adapter);
     if (Status < 0 || !Adapter.hAdapter)
     {
         TestPrint("GPU_STATS_ERROR open=0x%08lx\n", Status);
-        ReleaseDC(NULL, Adapter.hDc);
         return 1;
     }
 
@@ -134,7 +132,6 @@ RunGpuStatsProbe(VOID)
 Cleanup:
     Closing.hAdapter = Adapter.hAdapter;
     Close(&Closing);
-    ReleaseDC(NULL, Adapter.hDc);
     TestPrint("GPU_STATS_RESULT failures=%lu\n", Failures);
     return Failures ? 1 : 0;
 }

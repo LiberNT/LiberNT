@@ -34,6 +34,7 @@ list(APPEND SOURCE
     ExcludeClipRect.c
     ExtCreatePen.c
     ExtCreateRegion.c
+    ExtEscape.c
     ExtTextOut.c
     GdiBatch.c
     FrameRgn.c
@@ -66,6 +67,7 @@ list(APPEND SOURCE
     GetTextExtentExPoint.c
     GetTextFace.c
     GetTextMetrics.c
+    LongFamilyName.c
     LPtoDP.c
     MaskBlt.c
     NtGdiAddFontResource.c
@@ -73,7 +75,10 @@ list(APPEND SOURCE
     OffsetRgn.c
     PaintRgn.c
     PatBlt.c
+    PolyDraw.c
     PenDelete.c
+    PlayDamagedMetaFile.c
+    PlayDamagedWinMetaFile.c
     Rectangle.c
     RealizePalette.c
     RegionLockRace.c
@@ -93,6 +98,7 @@ list(APPEND SOURCE
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
+    TextOutRows.c
     TextTransform.c
     TypoMetrics.c)
 
