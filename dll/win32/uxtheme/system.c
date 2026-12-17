@@ -33,11 +33,13 @@
 #include "winnls.h"
 #include "resource.h"
 #include <libernt/dwmframe.h>
+#include <libernt/uxundoc.h>
 #include <libernt/colorscheme.h>
 #include <undocuser.h>
 #include <dwmapi.h>
 #include <stdlib.h>
 #include "immersive.h"
+void UXTHEME_NotifyWin32kThemeActive(BOOL Active);
 #endif
 
 #include "uxthemedll.h"
@@ -224,6 +226,7 @@ static void UXTHEME_LoadTheme(void)
         MSSTYLES_SetActiveTheme(NULL, FALSE);
         TRACE("Theming not active\n");
     }
+    UXTHEME_NotifyWin32kThemeActive(bThemeActive);
 }
 
 /***********************************************************************/
@@ -382,8 +385,12 @@ static void UXTHEME_SaveUnthemedSystemMetrics(struct system_metrics *metrics)
             RegCloseKey(color_key);
         }
 
-        RegSetValueExW(theme_manager_key, L"NonClientMetrics", 0, REG_BINARY,
-                       (BYTE *)&metrics->non_client_metrics, sizeof(metrics->non_client_metrics));
+        {
+            NONCLIENTMETRICSW ncm = metrics->non_client_metrics;
+            ncm.iPaddedBorderWidth = 0;
+            RegSetValueExW(theme_manager_key, L"NonClientMetrics", 0, REG_BINARY,
+                           (BYTE *)&ncm, sizeof(ncm));
+        }
         RegSetValueExW(theme_manager_key, L"IconTitleFont", 0, REG_BINARY,
                        (BYTE *)&metrics->icon_title_font, sizeof(metrics->icon_title_font));
         RegSetValueExW(theme_manager_key, L"GradientCaption", 0, REG_DWORD,
@@ -419,7 +426,7 @@ static void UXTHEME_SaveSystemColors(const struct system_metrics *metrics)
     }
 }
 
-static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_syscolor_change)
+static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_syscolor_change, BOOL silent)
 {
     int i, index[NUM_SYS_COLORS];
     DPI_AWARENESS_CONTEXT old_context;
@@ -443,7 +450,7 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
     SystemParametersInfoW(SPI_SETGRADIENTCAPTIONS, 0, (void *)(INT_PTR)metrics->gradient_caption,
                           SPIF_UPDATEINIFILE);
     SystemParametersInfoW(SPI_SETFLATMENU, 0, (void *)(INT_PTR)metrics->flat_menu,
-                          SPIF_UPDATEINIFILE | SPIF_SENDCHANGE);
+                          silent ? SPIF_UPDATEINIFILE : (SPIF_UPDATEINIFILE | SPIF_SENDCHANGE));
 
     SetThreadDpiAwarenessContext(old_context);
 }
@@ -453,7 +460,7 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
  *
  * Change the current active theme
  */
-HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
+static HRESULT UXTHEME_SetActiveThemeEx(PTHEME_FILE tf, BOOL silent)
 {
     BOOL ret, loaded_before = FALSE, same_theme = FALSE;
     struct system_metrics metrics;
@@ -534,17 +541,29 @@ HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
         TRACE("Failed to open theme registry key\n");
 
     hr = MSSTYLES_SetActiveTheme(tf, TRUE);
+    UXTHEME_NotifyWin32kThemeActive(bThemeActive);
     if (bThemeActive)
     {
         if (UXTHEME_GetSystemMetrics(&metrics))
-            UXTHEME_SaveSystemMetrics(&metrics, FALSE);
+            UXTHEME_SaveSystemMetrics(&metrics, FALSE, silent);
     }
     else
     {
-        if (UXTHEME_GetUnthemedSystemMetrics(&metrics))
-            UXTHEME_SaveSystemMetrics(&metrics, TRUE);
+        if (!UXTHEME_GetUnthemedSystemMetrics(&metrics))
+            ZeroMemory(&metrics, sizeof(metrics));
+        if (metrics.non_client_metrics.cbSize == sizeof(metrics.non_client_metrics) ||
+            UXTHEME_GetSystemMetrics(&metrics))
+        {
+            metrics.non_client_metrics.iPaddedBorderWidth = 0;
+            UXTHEME_SaveSystemMetrics(&metrics, TRUE, silent);
+        }
     }
     return hr;
+}
+
+HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
+{
+    return UXTHEME_SetActiveThemeEx(tf, FALSE);
 }
 
 /***********************************************************************
@@ -667,6 +686,7 @@ HRESULT WINAPI EnableTheming(BOOL fEnable)
     if (bThemeActive && !fEnable)
     {
         bThemeActive = fEnable;
+        UXTHEME_NotifyWin32kThemeActive(FALSE);
         if(!RegOpenKeyW(HKEY_CURRENT_USER, szThemeManager, &hKey)) {
             RegSetValueExW(hKey, L"ThemeActive", 0, REG_SZ, (BYTE *)L"0", 2 * sizeof(WCHAR));
             RegCloseKey(hKey);
@@ -1461,9 +1481,10 @@ HRESULT WINAPI ApplyTheme(HTHEMEFILE hThemeFile, char *unknown, HWND hWnd)
 #else
     TRACE("(%p,%s,%p)\n", hThemeFile, unknown, hWnd);
 #endif
-    hr = UXTHEME_SetActiveTheme(hThemeFile);
+    hr = UXTHEME_SetActiveThemeEx(hThemeFile, (flags & UXTAPPLYFLAG_NOBROADCAST) != 0);
 #ifdef __REACTOS__
-    UXTHEME_broadcast_theme_changed(NULL, hThemeFile != NULL);
+    if (!(flags & UXTAPPLYFLAG_NOBROADCAST))
+        UXTHEME_broadcast_theme_changed(NULL, hThemeFile != NULL);
 #else
     UXTHEME_broadcast_msg (NULL, WM_THEMECHANGED);
 #endif

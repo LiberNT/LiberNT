@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_attrib(void);
+extern void func_block(void);
 extern void func_cd(void);
 extern void func_confirm(void);
 extern void func_ctrlc(void);
@@ -23,6 +24,7 @@ extern void func_where(void);
 const struct test winetest_testlist[] =
 {
     { "attrib", func_attrib },
+    { "block", func_block },
     { "cd", func_cd },
     { "confirm", func_confirm },
     { "ctrlc", func_ctrlc },

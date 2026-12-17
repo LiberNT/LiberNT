@@ -1698,10 +1698,92 @@ SoftGpuScanoutStart(
     return STATUS_SUCCESS;
 }
 
+NTSTATUS
+SoftGpuScanoutSetBlank(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ BOOLEAN Blank)
+{
+    PVOID Screen;
+    PVOID Copy;
+    SIZE_T FrameSize;
+    RECT Frame;
+    KIRQL OldIrql;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL && Device->Magic == SOFTGPU_DEVICE_MAGIC);
+
+    if (Device->PlatformDirectScanout)
+        return STATUS_NOT_SUPPORTED;
+    if (!ExAcquireRundownProtection(&Device->ScanoutRundown))
+        return STATUS_DELETE_PENDING;
+
+    Status = KeWaitForSingleObject(&Device->ScanoutMutex, Executive, KernelMode, FALSE, NULL);
+    if (!NT_SUCCESS(Status))
+        goto CleanupRundown;
+    Status = KeWaitForSingleObject(&Device->PointerMutex, Executive, KernelMode, FALSE, NULL);
+    if (!NT_SUCCESS(Status))
+        goto CleanupScanoutMutex;
+
+    if (Device->Scanout == NULL || Blank == (Device->BlankedScanout != NULL))
+        goto CleanupPointerMutex;
+
+    FrameSize = (SIZE_T)Device->ScanoutPitch * Device->Height;
+    ASSERT(FrameSize <= Device->ScanoutSize);
+    Frame.left = 0;
+    Frame.top = 0;
+    Frame.right = (LONG)Device->Width;
+    Frame.bottom = (LONG)Device->Height;
+
+    if (Blank)
+    {
+        Screen = Device->Scanout;
+        Copy = ExAllocatePoolWithTag(NonPagedPool, Device->ScanoutSize, SOFTGPU_POOL_TAG);
+        if (Copy == NULL)
+        {
+            DPRINT1("SOFTGPU: no memory to keep the picture, the screen stays on\n");
+            Status = STATUS_NOT_SUPPORTED;
+            goto CleanupPointerMutex;
+        }
+        RtlCopyMemory(Copy, Screen, FrameSize);
+        RtlZeroMemory((PUCHAR)Copy + FrameSize, Device->ScanoutSize - FrameSize);
+        KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
+        Device->BlankedScanout = Screen;
+        KeMemoryBarrier();
+        Device->Scanout = Copy;
+        KeReleaseSpinLock(&Device->ScanoutLock, OldIrql);
+        RtlZeroMemory(Screen, Device->ScanoutSize);
+        SoftGpuPlatformScanoutWritten(Device, &Frame);
+    }
+    else
+    {
+        Screen = Device->BlankedScanout;
+        Copy = Device->Scanout;
+        RtlCopyMemory(Screen, Copy, FrameSize);
+        KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
+        Device->Scanout = Screen;
+        KeMemoryBarrier();
+        Device->BlankedScanout = NULL;
+        KeReleaseSpinLock(&Device->ScanoutLock, OldIrql);
+        SoftGpuPlatformScanoutWritten(Device, &Frame);
+        ExFreePoolWithTag(Copy, SOFTGPU_POOL_TAG);
+    }
+    KeMemoryBarrier();
+
+CleanupPointerMutex:
+    KeReleaseMutex(&Device->PointerMutex, FALSE);
+CleanupScanoutMutex:
+    KeReleaseMutex(&Device->ScanoutMutex, FALSE);
+CleanupRundown:
+    ExReleaseRundownProtection(&Device->ScanoutRundown);
+    return Status;
+}
+
 VOID
 SoftGpuScanoutStop(
     _Inout_ PSOFTGPU_DEVICE Device)
 {
+    PVOID Copy = NULL;
     PVOID Mapping;
     SIZE_T MappingSize;
     KIRQL OldIrql;
@@ -1728,6 +1810,12 @@ SoftGpuScanoutStop(
         Device->PresentStageWidth = 0;
     }
     KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
+    if (Device->BlankedScanout != NULL)
+    {
+        Copy = Device->Scanout;
+        Device->Scanout = Device->BlankedScanout;
+        Device->BlankedScanout = NULL;
+    }
     Mapping = Device->ScanoutShadowed ? NULL : Device->Scanout;
     MappingSize = Device->ScanoutSize;
     Device->ScanoutShadowed = FALSE;
@@ -1744,6 +1832,8 @@ SoftGpuScanoutStop(
     InterlockedExchange(&Device->ScanoutVBlankAvailable, 0);
     KeReleaseSpinLock(&Device->ScanoutLock, OldIrql);
 
+    if (Copy != NULL)
+        ExFreePoolWithTag(Copy, SOFTGPU_POOL_TAG);
     if (Mapping != NULL && MappingSize != 0)
         MmUnmapIoSpace(Mapping, MappingSize);
 }
@@ -1752,8 +1842,10 @@ static PUCHAR
 SoftGpuSystemDisplayScanout(
     _In_ PSOFTGPU_DEVICE Device)
 {
-    PUCHAR Scanout = (PUCHAR)*(PVOID volatile *)&Device->Scanout;
+    PUCHAR Scanout = (PUCHAR)*(PVOID volatile *)&Device->BlankedScanout;
 
+    if (Scanout == NULL)
+        Scanout = (PUCHAR)*(PVOID volatile *)&Device->Scanout;
     if (!Device->PlatformSystemDisplay || Scanout == NULL || Device->ScanoutShadowed ||
         Device->Width == 0 || Device->Height == 0 ||
         Device->ScanoutPitch < Device->Width * SOFTGPU_DISPLAY_BYTES_PER_PIXEL ||

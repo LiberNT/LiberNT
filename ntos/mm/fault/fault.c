@@ -668,7 +668,8 @@ RetryPage:
             Status = MiMakePageValid(Space, PageVa, Slot, TableFrame, Frame, Protection,
                                      (BOOLEAN)(Access == MiFaultWrite ||
                                                ((MI_PFN_FLAGS(&System->Pfn.Pfn[Frame]) & MI_PFN_FLAG_MODIFIED) &&
-                                                Vad->WriteWatchBits == NULL)));
+                                                Vad->WriteWatchBits == NULL &&
+                                                !MiResetTestPageLocked(Space, PageVa))));
             MI_ATOMIC_ADD64(&Space->TransitionFaults, 1);
             MI_COUNT_EVENT(MmTransitionCount, 1);
             break;
@@ -832,6 +833,121 @@ Failed:
     MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
     MiPtPruneEmpty(Space, PageVa);
     MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+    return Status;
+}
+
+static
+PMI_VAD
+MiFindUntouchedRun(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 Start,
+    _In_ ULONG Pages)
+{
+    PMI_VAD Vad = MiVadLocate(Space, Start);
+    ULONG TableFrame;
+    PMI_PTE Slot;
+    ULONG i;
+
+    if (Vad == NULL || Vad->Type != MiVadPrivate || !Vad->MemCommit || Vad->WriteWatchBits != NULL ||
+        Vad->Node.EndingVpn < (Start >> PAGE_SHIFT) + Pages - 1)
+    {
+        return NULL;
+    }
+    if (!MI_PROT_IS_WRITABLE(Vad->Protection) || MI_PROT_IS_EXECUTE(Vad->Protection) ||
+        MI_PROT_IS_COPY(Vad->Protection) || MI_PROT_IS_GUARD(Vad->Protection) || MI_PROT_LEAF_CACHE(Vad->Protection) != 0)
+    {
+        return NULL;
+    }
+
+    for (i = 0; i < Pages; i++)
+    {
+        ULONG64 Va = Start + ((ULONG64)i << PAGE_SHIFT);
+
+        if (MiCloneLookup(Space, Va) != NULL)
+            return NULL;
+        Slot = MiPtLookup(Space, Va, &TableFrame);
+        if (Slot != NULL && MiArchPteRead(Slot) != 0)
+            return NULL;
+    }
+    return Vad;
+}
+
+NTSTATUS
+MiPopulateContiguous(
+    _Inout_ PMI_ADDRESS_SPACE Space,
+    _In_ ULONG64 Start,
+    _In_ ULONG Pages)
+{
+    PMI_PFN_DATABASE Db = &Space->System->Pfn;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG TableFrame;
+    ULONG First;
+    ULONG Done = 0;
+    KIRQL OldIrql;
+    PMI_PTE Slot;
+    PMI_VAD Vad;
+    ULONG i;
+
+    MI_ASSERT((Start & (PAGE_SIZE - 1)) == 0);
+    MI_ASSERT(Pages != 0 && (Pages & (Pages - 1)) == 0);
+
+    if (Space->IsSystem || Start < Space->LowestVa || Start > Space->HighestVa ||
+        ((ULONG64)Pages << PAGE_SHIFT) - 1 > Space->HighestVa - Start)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    MI_RW_ACQUIRE_SHARED(&Space->Lock);
+    Vad = MiFindUntouchedRun(Space, Start, Pages);
+    MI_RW_RELEASE_SHARED(&Space->Lock);
+    if (Vad == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    First = MiPfnAllocateContiguous(Db, Pages, 0, Db->FrameCount - 1, Pages);
+    if (First == MI_FRAME_INVALID)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    MI_ASSERT(First % Pages == 0);
+    for (i = 0; i < Pages; i++)
+    {
+        PVOID Mapping = MiPfnMapFrame(Db, First + i);
+
+        RtlZeroMemory(Mapping, PAGE_SIZE);
+        MiPfnUnmapFrame(Db, Mapping);
+    }
+
+    MI_RW_ACQUIRE_EXCLUSIVE(&Space->Lock);
+    Vad = MiFindUntouchedRun(Space, Start, Pages);
+    if (Vad == NULL)
+        Status = STATUS_NOT_SUPPORTED;
+    else if (!MI_ATOMIC_READ32(&Vad->PteTouched))
+        MI_ATOMIC_CAS32(&Vad->PteTouched, TRUE, FALSE);
+
+    while (NT_SUCCESS(Status) && Done < Pages)
+    {
+        ULONG64 Va = Start + ((ULONG64)Done << PAGE_SHIFT);
+
+        Slot = MiPtEnsure(Space, Va, &TableFrame);
+        if (Slot == NULL)
+        {
+            Status = STATUS_NO_MEMORY;
+            break;
+        }
+        OldIrql = MiPfnLock(Db, TableFrame);
+        MI_ASSERT(MiArchPteRead(Slot) == 0);
+        MiPfnInitializePage(Db, First + Done, MiPtSlotAddress(Slot, TableFrame, Va), TableFrame,
+                            MiSoftMake(MiSoftDemandZero, Vad->Protection, 0), 0);
+        Status = MiMakePageValid(Space, Va, Slot, TableFrame, First + Done, Vad->Protection, TRUE);
+        MiPfnUnlock(Db, TableFrame, OldIrql);
+        MI_ASSERT(NT_SUCCESS(Status));
+        MI_ATOMIC_ADD64(&Space->DemandZeroFaults, 1);
+        MI_COUNT_EVENT(MmDemandZeroCount, 1);
+        MI_ATOMIC_ADD64(&Space->PrivatePages, 1);
+        Done++;
+    }
+    MI_RW_RELEASE_EXCLUSIVE(&Space->Lock);
+
+    for (i = Done; i < Pages; i++)
+        MiPfnShareDecrement(Db, First + i, TRUE);
     return Status;
 }
 

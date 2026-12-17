@@ -111,6 +111,7 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkVidPnModeSet.c
     directx/DxgkFlipQueue.c
     directx/DxgkPointerShape.c
+    directx/DxgkDeviceMap.c
     directx/DxgkHandleTable.c
     directx/DxgkAdapterCaps.c
     directx/DxgkNodeAffinity.c
@@ -287,6 +288,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPciMaxPayload.c
     ntos_io/IoPciRom.c
     ntos_io/IoStackLimits.c
+    ntos_io/IoStartPacket.c
     ntos_io/IoVpb.c
     ntos_io/IoWdmVersion.c
     ntos_io/IoMdl.c

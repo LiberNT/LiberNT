@@ -517,7 +517,7 @@ static void Test_QueryVidPnExclusiveOwnership(void)
     }
 
     memset(&OpenAdapter, 0, sizeof(OpenAdapter));
-    wcscpy(OpenAdapter.DeviceName, L"\\\\.\\DISPLAY1");
+    (void)GetMainDisplayName(&OpenAdapter.DeviceName);
     Status = pfnOpenAdapter(&OpenAdapter);
     if (!NT_SUCCESS(Status) || OpenAdapter.hAdapter == 0)
     {
@@ -534,13 +534,13 @@ static void Test_QueryVidPnExclusiveOwnership(void)
     }
 
     /*
-     * Place the window on DISPLAY1 even when it is not the primary monitor.
+     * Place the window on the display whose adapter was opened.
      * The kernel path uses the window center to select the display source.
      */
     memset(&DisplayMode, 0, sizeof(DisplayMode));
     DisplayMode.dmSize = sizeof(DisplayMode);
     if (EnumDisplaySettingsW(
-            L"\\\\.\\DISPLAY1",
+            OpenAdapter.DeviceName,
             ENUM_CURRENT_SETTINGS,
             &DisplayMode))
     {
