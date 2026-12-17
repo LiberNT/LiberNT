@@ -1805,9 +1805,12 @@ DxgkpReferenceTimedOutDevice(
     _In_ ULONG FenceId)
 {
     PDXGKRNL_DEVICE Device = NULL;
+    BOOLEAN Found = FALSE;
     PLIST_ENTRY Link;
     KIRQL OldIrql;
 
+    ASSERT(Adapter != NULL);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     KeAcquireSpinLock(&Adapter->SubmitDmaLock, &OldIrql);
     for (Link = Adapter->SubmitDmaListHead.Flink; Link != &Adapter->SubmitDmaListHead; Link = Link->Flink)
     {
@@ -1815,11 +1818,14 @@ DxgkpReferenceTimedOutDevice(
 
         if (Entry->NodeOrdinal != NodeOrdinal || Entry->SubmissionFenceId != FenceId || Entry->Device == NULL)
             continue;
+        Found = TRUE;
         if (DxgkReferenceDevice(Entry->Device))
             Device = Entry->Device;
         break;
     }
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
+    if (!Found)
+        Device = VidSchReferenceDeviceOfFence(Adapter, NodeOrdinal, FenceId);
     return Device;
 }
 
