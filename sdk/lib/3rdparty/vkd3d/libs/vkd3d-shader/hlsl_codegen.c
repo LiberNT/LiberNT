@@ -4018,7 +4018,7 @@ static enum validation_result validate_component_index_range_from_deref(struct h
                 break;
 
             case HLSL_CLASS_ARRAY:
-                if (idx >= type->e.array.elements_count)
+                if (idx >= type->e.array.elements_count && !(i == 0 && deref->var->is_unbounded))
                 {
                     hlsl_error(ctx, &path_node->loc, VKD3D_SHADER_ERROR_HLSL_OFFSET_OUT_OF_BOUNDS,
                             "Array index is out of bounds. %u/%u", idx, type->e.array.elements_count);
@@ -4058,7 +4058,7 @@ static void note_non_static_deref_expressions(struct hlsl_ctx *ctx, const struct
 
 static bool object_deref_allows_dynamic_index(struct hlsl_ctx *ctx, const struct hlsl_deref *deref)
 {
-    return hlsl_version_ge(ctx, 5, 1) && deref->var->is_uniform;
+    return hlsl_version_ge(ctx, 5, 1) && deref->var->is_uniform && hlsl_type_is_resource(deref->var->data_type);
 }
 
 static bool validate_dereferences(struct hlsl_ctx *ctx, struct hlsl_ir_node *instr,
@@ -7069,6 +7069,9 @@ static void register_deref_usage(struct hlsl_ctx *ctx, const struct hlsl_deref *
 
     if (regset <= HLSL_REGSET_LAST_OBJECT)
     {
+        if (var->is_unbounded)
+            index %= var->data_type->reg_size[regset];
+        VKD3D_ASSERT(index < var->data_type->reg_size[regset]);
         var->objects_usage[regset][index].used = true;
         var->bind_count[regset] = max(var->bind_count[regset], index + 1);
         if (hlsl_version_ge(ctx, 5, 1) && var->data_type->class == HLSL_CLASS_ARRAY)
@@ -8251,10 +8254,65 @@ static const struct hlsl_ir_var *get_allocated_object(struct hlsl_ctx *ctx, enum
             continue;
         }
 
+        if (var->is_unbounded)
+            count = UINT_MAX - start;
+
         if (start <= index && index < start + count)
             return var;
     }
     return NULL;
+}
+
+static void allocate_unbounded_object(struct hlsl_ctx *ctx, struct hlsl_ir_var *var,
+        enum hlsl_regset regset, uint32_t min_index)
+{
+    char regset_name = get_regset_name(regset);
+    const struct hlsl_ir_var *other;
+    unsigned int index = min_index;
+
+    VKD3D_ASSERT(var->is_unbounded);
+    VKD3D_ASSERT(!var->regs[regset].allocated);
+
+    LIST_FOR_EACH_ENTRY(other, &ctx->extern_vars, const struct hlsl_ir_var, extern_entry)
+    {
+        unsigned int start, count;
+
+        if (other == var)
+            continue;
+
+        if (other->reg_reservation.reg_type == regset_name && other->data_type->reg_size[regset])
+        {
+            if (other->reg_reservation.reg_space)
+                continue;
+            start = other->reg_reservation.reg_index;
+            count = other->data_type->reg_size[regset];
+        }
+        else if (other->regs[regset].allocated)
+        {
+            if (other->regs[regset].space)
+                continue;
+            start = other->regs[regset].index;
+            count = other->regs[regset].allocation_size;
+        }
+        else
+        {
+            continue;
+        }
+
+        if (other->is_unbounded)
+        {
+            hlsl_error(ctx, &var->loc, VKD3D_SHADER_ERROR_HLSL_OVERLAPPING_RESERVATIONS,
+                    "Unbounded arrays '%s' and '%s' overlap in space 0.", var->name, other->name);
+            return;
+        }
+
+        index = max(index, start + count);
+    }
+
+    var->regs[regset].space = 0;
+    var->regs[regset].index = index;
+    var->regs[regset].allocated = true;
+    TRACE("Allocated unbounded variable %s to space 0, indices %c%u-.\n", var->name, regset_name, index);
 }
 
 static void allocate_objects(struct hlsl_ctx *ctx, struct list *semantic_vars, enum hlsl_regset regset)
@@ -8278,6 +8336,9 @@ static void allocate_objects(struct hlsl_ctx *ctx, struct list *semantic_vars, e
         unsigned int count = var->regs[regset].allocation_size;
 
         if (count == 0)
+            continue;
+
+        if (var->is_unbounded && !var->regs[regset].allocated)
             continue;
 
         /* The variable was already allocated if it has a reservation. */
@@ -8315,39 +8376,61 @@ static void allocate_objects(struct hlsl_ctx *ctx, struct list *semantic_vars, e
                 }
             }
 
-            if (hlsl_version_ge(ctx, 5, 1))
-                var->regs[regset].id = id++;
-            else
-                var->regs[regset].id = var->regs[regset].index;
+            var->regs[regset].id = var->regs[regset].index;
             TRACE("Allocated reserved variable %s to space %u, indices %c%u-%c%u, id %u.\n",
                     var->name, var->regs[regset].space, regset_name, var->regs[regset].index,
                     regset_name, var->regs[regset].index + count, var->regs[regset].id);
         }
         else
         {
+            const struct hlsl_ir_var *other;
             unsigned int index = min_index;
             unsigned int available = 0;
 
             while (available < count)
             {
-                if (get_allocated_object(ctx, regset, 0, index, false))
+                if ((other = get_allocated_object(ctx, regset, 0, index, false)))
+                {
+                    if (other->is_unbounded)
+                    {
+                        hlsl_error(ctx, &var->loc, VKD3D_SHADER_ERROR_HLSL_OVERLAPPING_RESERVATIONS,
+                                "No register is left for '%s' after the unbounded array '%s'.", var->name, other->name);
+                        break;
+                    }
                     available = 0;
+                }
                 else
+                {
                     ++available;
+                }
                 ++index;
             }
+            if (available < count)
+                continue;
             index -= count;
 
             var->regs[regset].space = 0;
             var->regs[regset].index = index;
-            if (hlsl_version_ge(ctx, 5, 1))
-                var->regs[regset].id = id++;
-            else
-                var->regs[regset].id = var->regs[regset].index;
+            var->regs[regset].id = var->regs[regset].index;
             var->regs[regset].allocated = true;
             TRACE("Allocated variable %s to space 0, indices %c%u-%c%u, id %u.\n", var->name,
                     regset_name, index, regset_name, index + count, var->regs[regset].id);
             ++index;
+        }
+    }
+
+    LIST_FOR_EACH_ENTRY(var, &ctx->extern_vars, struct hlsl_ir_var, extern_entry)
+    {
+        if (var->regs[regset].allocation_size && !var->regs[regset].allocated)
+            allocate_unbounded_object(ctx, var, regset, min_index);
+    }
+
+    if (hlsl_version_ge(ctx, 5, 1))
+    {
+        LIST_FOR_EACH_ENTRY(var, &ctx->extern_vars, struct hlsl_ir_var, extern_entry)
+        {
+            if (var->regs[regset].allocation_size && var->regs[regset].allocated)
+                var->regs[regset].id = id++;
         }
     }
 }
@@ -8454,7 +8537,7 @@ bool hlsl_regset_index_from_deref(struct hlsl_ctx *ctx, const struct hlsl_deref 
             switch (type->class)
             {
                 case HLSL_CLASS_ARRAY:
-                    if (idx >= type->e.array.elements_count)
+                    if (idx >= type->e.array.elements_count && !(i == 0 && deref->var->is_unbounded))
                         return false;
 
                     *index += idx * type->e.array.type->reg_size[regset];
@@ -8525,7 +8608,7 @@ bool hlsl_offset_from_deref(struct hlsl_ctx *ctx, const struct hlsl_deref *deref
     }
 
     size = deref->var->data_type->reg_size[regset];
-    if (*offset >= size)
+    if (*offset >= size && !deref->var->is_unbounded)
     {
         /* FIXME: Report a more specific location for the constant deref. */
         hlsl_error(ctx, &deref->var->loc, VKD3D_SHADER_ERROR_HLSL_OFFSET_OUT_OF_BOUNDS,
@@ -10157,6 +10240,26 @@ static bool sm4_generate_vsir_numeric_reg_from_deref(struct hlsl_ctx *ctx, struc
     return true;
 }
 
+static bool hlsl_node_is_nonuniform(const struct hlsl_ir_node *node)
+{
+    const struct hlsl_ir_expr *expr;
+    unsigned int i;
+
+    if (node->type != HLSL_IR_EXPR)
+        return false;
+
+    expr = hlsl_ir_expr(node);
+    if (expr->op == HLSL_OP1_NONUNIFORM)
+        return true;
+
+    for (i = 0; i < HLSL_MAX_OPERANDS && expr->operands[i].node; ++i)
+    {
+        if (hlsl_node_is_nonuniform(expr->operands[i].node))
+            return true;
+    }
+    return false;
+}
+
 static bool sm4_generate_vsir_object_reg_from_deref(struct hlsl_ctx *ctx, struct vsir_program *program,
         struct vsir_operand *reg, const struct hlsl_deref *deref, enum hlsl_regset regset)
 {
@@ -10173,9 +10276,10 @@ static bool sm4_generate_vsir_object_reg_from_deref(struct hlsl_ctx *ctx, struct
     if (deref->rel_offset.node && vkd3d_shader_ver_ge(version, 5, 1))
     {
         VKD3D_ASSERT(deref->rel_offset.node->type != HLSL_IR_CONSTANT);
-        VKD3D_ASSERT(deref->const_offset < var->data_type->reg_size[regset]);
+        VKD3D_ASSERT(var->is_unbounded || deref->const_offset < var->data_type->reg_size[regset]);
 
         reg->idx[1].offset += deref->const_offset;
+        reg->non_uniform = hlsl_node_is_nonuniform(deref->rel_offset.node);
         if (!(reg->idx[1].rel_addr = sm4_generate_vsir_new_idx_src(ctx, program, deref->rel_offset.node)))
             return false;
         return true;
@@ -12448,6 +12552,7 @@ static bool sm4_generate_vsir_instr_expr(struct hlsl_ctx *ctx,
                     return false;
             }
 
+        case HLSL_OP1_NONUNIFORM:
         case HLSL_OP1_REINTERPRET:
             generate_vsir_instr_expr_single_instr_op(ctx, program, expr, VSIR_OP_MOV, 0, 0, true);
             return true;
@@ -13863,6 +13968,7 @@ static struct extern_resource *sm4_get_extern_resources(struct hlsl_ctx *ctx, un
                 extern_resources[*count].space = var->regs[regset].space;
                 extern_resources[*count].index = var->regs[regset].index + regset_offset;
                 extern_resources[*count].bind_count = 1;
+                extern_resources[*count].unbounded = false;
                 extern_resources[*count].uav_counter = var->objects_usage[regset][regset_offset].uav_counter;
                 extern_resources[*count].loc = var->loc;
 
@@ -13912,6 +14018,7 @@ static struct extern_resource *sm4_get_extern_resources(struct hlsl_ctx *ctx, un
                 extern_resources[*count].space = var->regs[r].space;
                 extern_resources[*count].index = var->regs[r].index;
                 extern_resources[*count].bind_count = var->bind_count[r];
+                extern_resources[*count].unbounded = var->is_unbounded;
                 extern_resources[*count].uav_counter = false;
                 for (unsigned int i = 0; r == HLSL_REGSET_UAVS && i < var->bind_count[r]; ++i)
                     extern_resources[*count].uav_counter |= var->objects_usage[r][i].uav_counter;
@@ -13955,6 +14062,7 @@ static struct extern_resource *sm4_get_extern_resources(struct hlsl_ctx *ctx, un
         extern_resources[*count].space = buffer->reg.space;
         extern_resources[*count].index = buffer->reg.index;
         extern_resources[*count].bind_count = 1;
+        extern_resources[*count].unbounded = false;
         extern_resources[*count].uav_counter = false;
         extern_resources[*count].loc = buffer->loc;
 
@@ -14075,7 +14183,8 @@ static void sm4_generate_vsir_add_dcl_sampler(struct hlsl_ctx *ctx,
     for (i = 0; i < (hlsl_version_ge(ctx, 5, 1) ? 1 : resource->bind_count); ++i)
     {
         unsigned int array_first = resource->index + i;
-        unsigned int array_last = hlsl_version_ge(ctx, 5, 1) ? resource->index + resource->bind_count - 1 : array_first;
+        unsigned int array_last = hlsl_version_ge(ctx, 5, 1)
+                ? (resource->unbounded ? UINT_MAX : resource->index + resource->bind_count - 1) : array_first;
 
         if (hlsl_version_lt(ctx, 5, 1) && resource->var && !resource->var->objects_usage[HLSL_REGSET_SAMPLERS][i].used)
             continue;
@@ -14183,7 +14292,8 @@ static void sm4_generate_vsir_add_dcl_texture(struct hlsl_ctx *ctx,
     for (i = 0; i < (hlsl_version_ge(ctx, 5, 1) ? 1 : resource->bind_count); ++i)
     {
         unsigned int array_first = resource->index + i;
-        unsigned int array_last = hlsl_version_ge(ctx, 5, 1) ? resource->index + resource->bind_count - 1 : array_first;
+        unsigned int array_last = hlsl_version_ge(ctx, 5, 1)
+                ? (resource->unbounded ? UINT_MAX : resource->index + resource->bind_count - 1) : array_first;
         struct vkd3d_shader_resource *vsir_resource;
 
         if (hlsl_version_lt(ctx, 5, 1) && resource->var && !resource->var->objects_usage[regset][i].used)
@@ -15047,7 +15157,7 @@ static void sm4_generate_rdef(struct hlsl_ctx *ctx, struct vkd3d_shader_code *ou
             put_u32(buffer, 0);
         }
         put_u32(buffer, resource->index);
-        put_u32(buffer, resource->bind_count);
+        put_u32(buffer, resource->unbounded ? 0 : resource->bind_count);
         put_u32(buffer, flags);
 
         if (hlsl_version_ge(ctx, 5, 1))

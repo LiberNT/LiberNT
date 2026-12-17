@@ -3592,7 +3592,10 @@ static void sm4_write_src_register(struct tpf_compiler *tpf, const struct vsir_s
             break;
     }
 
-    if (src->modifiers)
+    if (src->reg.non_uniform)
+        mod_token |= VKD3D_SM4_REGISTER_NON_UNIFORM_MASK | VKD3D_SM4_EXTENDED_OPERAND_MODIFIER;
+
+    if (mod_token)
     {
         token |= VKD3D_SM4_EXTENDED_OPERAND;
         put_u32(buffer, token);
