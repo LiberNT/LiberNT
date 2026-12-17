@@ -123,6 +123,19 @@ CheckExit(HANDLE Process, PCSTR Reason)
     StopSaver(Process);
 }
 
+/* A message that could not be posted closes nothing, so there is no end to wait for */
+static VOID
+CloseSaver(HANDLE Process, HWND Window, UINT Message, WPARAM WParam, PCSTR Reason)
+{
+    BOOL Posted = PostMessageW(Window, Message, WParam, 0);
+
+    ok(Posted, "%s: posting the message failed with %lu\n", Reason, GetLastError());
+    if (Posted)
+        CheckExit(Process, Reason);
+    else
+        StopSaver(Process);
+}
+
 static VOID
 TestStrings(BOOL English)
 {
@@ -180,8 +193,7 @@ TestFullScreen(BOOL English)
                Rect.right - Rect.left == GetSystemMetrics(SM_CXVIRTUALSCREEN) &&
                Rect.bottom - Rect.top == GetSystemMetrics(SM_CYVIRTUALSCREEN), "the window does not cover the screen\n");
         }
-        PostMessageW(Window, Closing[Index].Message, Closing[Index].WParam, 0);
-        CheckExit(Process, Closing[Index].Name);
+        CloseSaver(Process, Window, Closing[Index].Message, Closing[Index].WParam, Closing[Index].Name);
     }
 }
 
@@ -190,6 +202,7 @@ TestPreview(VOID)
 {
     WCHAR Arguments[32];
     HWND Host, Window;
+    BOOL Destroyed;
     HANDLE Process;
     RECT Rect;
 
@@ -209,8 +222,12 @@ TestPreview(VOID)
     SendMessageW(Window, WM_KEYDOWN, VK_SPACE, 0);
     SendMessageW(Window, WM_NULL, 0, 0);
     ok(IsWindow(Window), "a key closed the preview\n");
-    DestroyWindow(Host);
-    CheckExit(Process, "preview");
+    Destroyed = DestroyWindow(Host);
+    ok(Destroyed, "DestroyWindow failed with %lu\n", GetLastError());
+    if (Destroyed)
+        CheckExit(Process, "preview");
+    else
+        StopSaver(Process);
 }
 
 static VOID
@@ -230,8 +247,7 @@ TestOptions(BOOL English)
         GetWindowTextW(Window, Text, ARRAYSIZE(Text));
         if (English)
             ok(!wcscmp(Text, SAVER_NAME), "'%ls' shows '%ls'\n", Arguments[Index], Text);
-        PostMessageW(Window, WM_COMMAND, IDOK, 0);
-        CheckExit(Process, "options");
+        CloseSaver(Process, Window, WM_COMMAND, IDOK, "options");
     }
 }
 

@@ -17,10 +17,13 @@
 #define CHECK(e) do { Checks++; if (!(e)) { Failures++; printf("line %d: check failed: %s\n", __LINE__, #e); } } while (0)
 #define USER ((HKEY)0x100)
 #define DESKTOP ((HKEY)0x200)
+#define SYSTEM_DIRECTORY L"C:\\Windows\\system32"
+#define RETIRED L"C:\\Windows\\system32\\logon.scr"
+#define REPLACEMENT L"C:\\Windows\\system32\\scrnsave.scr"
 
 static unsigned Checks, Failures;
 static WCHAR Chosen[MAX_PATH], Started[MAX_PATH], CommandLine[MAX_PATH + 3];
-static BOOL FileExists, KeyWritable;
+static BOOL RetiredExists, ReplacementExists, ReplacementStarts, KeyWritable;
 static LONG Writes;
 
 int ros_dbg_log(enum __wine_debug_class cls, struct __wine_debug_channel *ch, const char *file, const char *func,
@@ -77,7 +80,18 @@ LONG WINAPI RegSetValueExW(HKEY Key, LPCWSTR Name, DWORD Reserved, DWORD Type, c
     return ERROR_SUCCESS;
 }
 
-DWORD WINAPI GetFileAttributesW(LPCWSTR Path) { return FileExists ? FILE_ATTRIBUTE_ARCHIVE : INVALID_FILE_ATTRIBUTES; }
+UINT WINAPI GetSystemDirectoryW(LPWSTR Buffer, UINT Size)
+{
+    wcscpy(Buffer, SYSTEM_DIRECTORY);
+    return (UINT)wcslen(Buffer);
+}
+
+DWORD WINAPI GetFileAttributesW(LPCWSTR Path)
+{
+    BOOL Exists = !wcscmp(Path, RETIRED) ? RetiredExists : !wcscmp(Path, REPLACEMENT) ? ReplacementExists : FALSE;
+
+    return Exists ? FILE_ATTRIBUTE_ARCHIVE : INVALID_FILE_ATTRIBUTES;
+}
 
 int WINAPIV wsprintfW(LPWSTR Buffer, LPCWSTR Format, ...)
 {
@@ -97,19 +111,25 @@ BOOL WINAPI CreateProcessAsUserW(HANDLE Token, LPCWSTR Application, LPWSTR Comma
 {
     wcscpy(Started, Application);
     wcscpy(CommandLine, Command);
-    return TRUE;
+    CHECK(!Writes);
+    return !wcscmp(Application, REPLACEMENT) ? ReplacementStarts : RetiredExists;
 }
 
-static VOID Start(PCWSTR Path, BOOL Exists, BOOL Writable)
+static VOID Start(PCWSTR Path)
 {
     static WLSESSION Session;
 
     wcscpy(Chosen, Path);
-    FileExists = Exists;
-    KeyWritable = Writable;
     Started[0] = CommandLine[0] = 0;
     Writes = 0;
     StartScreenSaver(&Session);
+}
+
+/* The choice is neither replaced nor stored */
+static VOID CheckKept(PCWSTR Path)
+{
+    Start(Path);
+    CHECK(!Writes && !wcscmp(Chosen, Path) && !wcscmp(Started, Path));
 }
 
 int main(void)
@@ -118,27 +138,39 @@ int main(void)
     ULONG Index;
 
     setvbuf(stdout, NULL, _IONBF, 0);
-    Start(L"C:\\Windows\\system32\\logon.scr", FALSE, TRUE);
-    CHECK(!wcscmp(Started, L"C:\\Windows\\system32\\scrnsave.scr"));
-    CHECK(!wcscmp(CommandLine, L"C:\\Windows\\system32\\scrnsave.scr /s"));
-    CHECK(Writes == 1 && !wcscmp(Chosen, L"C:\\Windows\\system32\\scrnsave.scr"));
+    ReplacementExists = ReplacementStarts = KeyWritable = TRUE;
+    Start(RETIRED);
+    CHECK(!wcscmp(Started, REPLACEMENT));
+    CHECK(!wcscmp(CommandLine, REPLACEMENT L" /s"));
+    CHECK(Writes == 1 && !wcscmp(Chosen, REPLACEMENT));
+    Start(L"c:\\WINDOWS\\System32\\LOGON.SCR");
+    CHECK(Writes == 1 && !wcscmp(Chosen, REPLACEMENT));
+    Start(L"logon.scr");
+    CHECK(Writes == 1 && !wcscmp(Chosen, REPLACEMENT));
 
-    Start(L"LOGON.SCR", FALSE, FALSE);
-    CHECK(!wcscmp(Started, L"scrnsave.scr"));
-    CHECK(!Writes && !wcscmp(Chosen, L"LOGON.SCR"));
+    KeyWritable = FALSE;
+    Start(RETIRED);
+    CHECK(!wcscmp(Started, REPLACEMENT) && !Writes && !wcscmp(Chosen, RETIRED));
+    KeyWritable = TRUE;
 
-    Start(L"C:\\Windows\\system32\\logon.scr", TRUE, TRUE);
-    CHECK(!Writes && !wcscmp(Started, L"C:\\Windows\\system32\\logon.scr"));
+    ReplacementStarts = FALSE;
+    Start(RETIRED);
+    CHECK(!wcscmp(Started, REPLACEMENT) && !Writes && !wcscmp(Chosen, RETIRED));
+    ReplacementExists = FALSE;
+    CheckKept(RETIRED);
+    CheckKept(L"logon.scr");
+    ReplacementExists = ReplacementStarts = TRUE;
 
-    Start(L"D:\\Savers\\mylogon.scr", FALSE, TRUE);
-    CHECK(!Writes && !wcscmp(Started, L"D:\\Savers\\mylogon.scr"));
-
+    CheckKept(L"D:\\Savers\\logon.scr");
+    CheckKept(L"C:\\Windows\\logon.scr");
+    CheckKept(L"C:\\Windows\\system32\\mylogon.scr");
     for (Index = 0; Index < MAX_PATH - 12; Index++)
         Long[Index] = L'a';
     Long[Index++] = L'\\';
     wcscpy(Long + Index, L"logon.scr");
-    Start(Long, FALSE, TRUE);
-    CHECK(!Writes && !wcscmp(Started, Long));
+    CheckKept(Long);
+    RetiredExists = TRUE;
+    CheckKept(RETIRED);
 
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
