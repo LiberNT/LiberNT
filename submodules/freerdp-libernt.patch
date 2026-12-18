@@ -517,6 +517,79 @@ diff -ruN a/client/Windows/wf_event.h b/client/Windows/wf_event.h
  
  void wf_event_focus_in(wfContext* wfc);
  
+diff -ruN a/client/Windows/wf_floatbar.c b/client/Windows/wf_floatbar.c
+--- a/client/Windows/wf_floatbar.c
++++ b/client/Windows/wf_floatbar.c
+@@ -100,6 +100,7 @@
+ 	HDC hdcmem;
+ 	RECT textRect;
+ 	UINT_PTR animating;
++	WCHAR* label;
+ };
+ 
+ static BOOL floatbar_kill_timers(wfFloatBar* floatbar)
+@@ -576,8 +577,8 @@
+ 	DeleteObject(hpen);
+ 	SelectObject(hdc, orig);
+ 
+-	const size_t wlen = wcslen(floatbar->wfc->window_title);
+-	DrawText(hdc, floatbar->wfc->window_title, WINPR_ASSERTING_INT_CAST(int, wlen),
++	const size_t wlen = wcslen(floatbar->label);
++	DrawText(hdc, floatbar->label, WINPR_ASSERTING_INT_CAST(int, wlen),
+ 	         &floatbar->textRect,
+ 	         DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX | DT_SINGLELINE);
+ 
+@@ -892,6 +893,12 @@
+ 		return FALSE;
+ 
+ 	return floatbar_update_region(floatbar);
++}
++
++WCHAR* wf_floatbar_label(const rdpSettings* settings)
++{
++	const char* host = freerdp_settings_get_string(settings, FreeRDP_ServerHostname);
++	return ConvertUtf8ToWCharAlloc(host ? host : "", nullptr);
+ }
+ 
+ void wf_floatbar_free(wfFloatBar* floatbar)
+@@ -899,6 +906,7 @@
+ 	if (!floatbar)
+ 		return;
+ 
++	free(floatbar->label);
+ 	free(floatbar);
+ }
+ 
+@@ -927,7 +935,11 @@
+ 	floatbar->hwnd = nullptr;
+ 	floatbar->parent = wfc->hwnd;
+ 	floatbar->hdcmem = nullptr;
++	floatbar->label = wf_floatbar_label(wfc->common.context.settings);
+ 
++	if (!floatbar->label)
++		goto fail;
++
+ 	if (wfc->fullscreen_toggle)
+ 	{
+ 		floatbar->buttons[0] =
+diff -ruN a/client/Windows/wf_floatbar.h b/client/Windows/wf_floatbar.h
+--- a/client/Windows/wf_floatbar.h
++++ b/client/Windows/wf_floatbar.h
+@@ -21,6 +21,7 @@
+ #define FREERDP_CLIENT_WIN_FLOATBAR_H
+ 
+ #include <winpr/crt.h>
++#include <freerdp/settings.h>
+ 
+ typedef struct s_FloatBar wfFloatBar;
+ typedef struct wf_context wfContext;
+@@ -30,5 +31,6 @@
+ 
+ BOOL wf_floatbar_toggle_fullscreen(wfFloatBar* floatbar, BOOL fullscreen);
+ BOOL wf_floatbar_reset_position(wfFloatBar* floatbar);
++WCHAR* wf_floatbar_label(const rdpSettings* settings);
+ 
+ #endif /* FREERDP_CLIENT_WIN_FLOATBAR_H */
 diff -ruN a/client/common/file.c b/client/common/file.c
 --- a/client/common/file.c
 +++ b/client/common/file.c

@@ -10,6 +10,7 @@
 #include <freerdp/client/cmdline.h>
 #include <freerdp/settings.h>
 #include <wf_event.h>
+#include <wf_floatbar.h>
 #include "client.h"
 
 #define PRODUCT "Remote Desktop Connection"
@@ -105,6 +106,35 @@ static void TestConnectionBar(void)
     ExpectBar("displayconnectionbar:i:1\r\npinconnectionbar:i:1\r\n", TRUE, TRUE);
 }
 
+static void ExpectLabel(const char *text, int argc, char **argv, const WCHAR *expected)
+{
+    rdpContext *context = Parse(text, argc, argv);
+    WCHAR *label;
+
+    if (!context)
+        return;
+    ok(RdpClientSetTitle(context->settings, text ? "C:\\Users\\tester\\Documents\\t2.rdp" : NULL, PRODUCT),
+       "RdpClientSetTitle failed\n");
+    label = wf_floatbar_label(context->settings);
+    ok(label && !wcscmp(label, expected), "%s: the connection bar shows %ls, not %ls\n", argv[argc - 1],
+       label ? label : L"(none)", expected);
+    free(label);
+    freerdp_client_context_free(context);
+}
+
+static void TestBarLabel(void)
+{
+    char *host[] = { "rdpclient", "/v:alpha" };
+    char *port[] = { "rdpclient", "/v:alpha:13390" };
+    char *named[] = { "rdpclient", "/title:Named session", "/v:alpha" };
+    char *file[] = { "rdpclient", "/bpp:32" };
+
+    ExpectLabel(NULL, ARRAYSIZE(host), host, L"alpha");
+    ExpectLabel(NULL, ARRAYSIZE(port), port, L"alpha");
+    ExpectLabel(NULL, ARRAYSIZE(named), named, L"alpha");
+    ExpectLabel("full address:s:192.168.0.50:13390\r\n", ARRAYSIZE(file), file, L"192.168.0.50");
+}
+
 static void ExpectSize(const char *text, int argc, char **argv, BOOL dynamic, BOOL smart)
 {
     rdpContext *context = Parse(text, argc, argv);
@@ -178,6 +208,7 @@ START_TEST(ClientSession)
 {
     TestTitle();
     TestConnectionBar();
+    TestBarLabel();
     TestSize();
     TestKeyboard();
     TestCtrlAlt();
