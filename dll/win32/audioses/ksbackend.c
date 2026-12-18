@@ -3252,15 +3252,14 @@ HRESULT stream_get_render_buffer(struct audio_stream *stream, UINT32 frames, BYT
 static float reactos_render_peak(const struct audio_stream *stream, UINT32 frames)
 {
     const WAVEFORMATEX *fmt = &stream->format.Format;
-    UINT32 channels = fmt->nChannels ? fmt->nChannels : 1;
-    UINT32 samples = frames * channels;
-    UINT32 i;
+    SIZE_T samples = (SIZE_T)frames * fmt->nChannels;
+    SIZE_T i;
     float peak = 0.0f;
 
     if (!frames || !stream->buffer)
         return 0.0f;
-    if (samples > 8192)
-        samples = 8192;
+    assert(frames <= stream->buffer_alloc_frames);
+    assert(fmt->nChannels > 0);
     if (is_float_format(fmt) && fmt->wBitsPerSample == 32)
     {
         const float *p = (const float *)stream->buffer;
@@ -3298,7 +3297,7 @@ static float reactos_render_peak(const struct audio_stream *stream, UINT32 frame
         LONG best = 0;
         for (i = 0; i < samples; i++)
         {
-            LONG v = (LONG)((p[i * 3 + 2] << 24) | (p[i * 3 + 1] << 16) | (p[i * 3] << 8)) >> 8;
+            LONG v = read_pcm_sample(p + i * 3, 24, 24) >> 8;
             if (v < 0) v = -v;
             if (v > best) best = v;
         }
