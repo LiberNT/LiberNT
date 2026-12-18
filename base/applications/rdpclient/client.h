@@ -8,7 +8,20 @@
 #pragma once
 
 #include <freerdp/settings.h>
+#include <freerdp/client/file.h>
+
+typedef enum RDPCLIENT_MODE
+{
+    RdpClientConnect,
+    RdpClientDialog,
+    RdpClientEdit
+} RDPCLIENT_MODE;
 
 BOOL RdpClientRestrictLibraries(void);
+RDPCLIENT_MODE RdpClientMode(int *argc, char **argv, const char **file);
+BOOL RdpClientHasFile(int argc, char **argv);
+BOOL RdpClientHasDeviceService(UINT32 type);
+BOOL RdpClientHasWebAccount(void);
+BOOL RdpClientApplyFile(rdpSettings *settings, const rdpFile *file);
 BOOL RdpClientPrepareSettings(rdpSettings *settings);
 BOOL RdpClientCompleteSettings(rdpSettings *settings);

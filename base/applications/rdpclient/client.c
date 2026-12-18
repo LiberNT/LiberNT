@@ -6,12 +6,94 @@
  */
 
 #include <assert.h>
+#include <string.h>
+#include <freerdp/addin.h>
+#include <freerdp/client/channels.h>
+#include <freerdp/channels/rdpdr.h>
+#include <freerdp/config.h>
 #include "client.h"
 #include "openh264.h"
+
+static const struct
+{
+    UINT32 Type;
+    FreeRDP_Settings_Keys_Bool Setting;
+    const char *Service;
+} DeviceServices[] = {
+    { RDPDR_DTYP_FILESYSTEM, FreeRDP_RedirectDrives, "drive" },
+    { RDPDR_DTYP_PRINT, FreeRDP_RedirectPrinters, "printer" },
+    { RDPDR_DTYP_SMARTCARD, FreeRDP_RedirectSmartCards, "smartcard" },
+    { RDPDR_DTYP_SERIAL, FreeRDP_RedirectSerialPorts, "serial" },
+    { RDPDR_DTYP_PARALLEL, FreeRDP_RedirectParallelPorts, "parallel" },
+};
+
+BOOL RdpClientHasWebAccount(void)
+{
+#if defined(WITH_AAD)
+    return TRUE;
+#else
+    return FALSE;
+#endif
+}
+
+BOOL RdpClientHasDeviceService(UINT32 type)
+{
+    size_t i;
+    for (i = 0; i < ARRAYSIZE(DeviceServices); ++i)
+    {
+        if (DeviceServices[i].Type == type)
+            return freerdp_channels_load_static_addin_entry(DeviceServices[i].Service, NULL, NULL,
+                                                          FREERDP_ADDIN_CHANNEL_DEVICE) != NULL;
+    }
+    return FALSE;
+}
 
 BOOL RdpClientRestrictLibraries(void)
 {
     return SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
+}
+
+RDPCLIENT_MODE RdpClientMode(int *argc, char **argv, const char **file)
+{
+    int i;
+    assert(argc);
+    assert(argv || *argc == 0);
+    assert(file);
+    *file = NULL;
+    if (*argc <= 1)
+        return RdpClientDialog;
+    for (i = 1; i < *argc; ++i)
+    {
+        if (_stricmp(argv[i], "/edit") && _stricmp(argv[i], "-edit"))
+            continue;
+        char *option = argv[i], *name;
+        if (i + 1 >= *argc)
+            return RdpClientDialog;
+        name = argv[i + 1];
+        memmove(&argv[i], &argv[i + 2], (size_t)(*argc - i - 2) * sizeof(*argv));
+        *argc -= 2;
+        argv[*argc] = option;
+        argv[*argc + 1] = name;
+        *file = name;
+        return RdpClientEdit;
+    }
+    return RdpClientConnect;
+}
+
+BOOL RdpClientHasFile(int argc, char **argv)
+{
+    size_t length;
+    assert(argv || argc == 0);
+    if (argc < 2)
+        return FALSE;
+    length = strlen(argv[1]);
+    return length > 4 && !_stricmp(argv[1] + length - 4, ".rdp");
+}
+
+BOOL RdpClientApplyFile(rdpSettings *settings, const rdpFile *file)
+{
+    assert(settings);
+    return !file || freerdp_client_populate_settings_from_rdp_file(file, settings);
 }
 
 BOOL RdpClientPrepareSettings(rdpSettings *settings)

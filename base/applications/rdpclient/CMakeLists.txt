@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT Build System
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Build the Remote Desktop client on the FreeRDP Windows client
+# PURPOSE:     Build the Remote Desktop client and its connection dialog on the FreeRDP Windows client
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 if(RDPSERVER_FROM_SOURCE)
@@ -17,25 +17,33 @@ else()
     set(_rdpclient_openssl_license "${RDPSERVER_PAYLOAD_ROOT}/licenses/OpenSSL-LICENSE")
 endif()
 
+file(GLOB _rdpclient_rc_deps lang/*.rc ${_rdpclient_resources}/*.*)
+add_rc_deps(rdpclient.rc ${_rdpclient_rc_deps} ${CMAKE_CURRENT_SOURCE_DIR}/rdpclient.exe.manifest)
 add_executable(rdpclient
-    main.c
     client.c
+    dialog.c
+    glyph.cpp
+    main.c
+    store.c
     ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c
-    ${_rdpclient_resources}/wfreerdp.rc)
+    rdpclient.rc)
 target_include_directories(rdpclient PRIVATE ${_rdpclient_resources} ${REACTOS_SOURCE_DIR}/base/services/rdpserver)
-target_compile_definitions(rdpclient PRIVATE __STDC_NO_THREADS__=1)
+target_compile_definitions(rdpclient PRIVATE __STDC_NO_THREADS__=1 UNICODE _UNICODE)
+set_property(TARGET rdpclient PROPERTY CXX_STANDARD 17)
+set_property(TARGET rdpclient PROPERTY CXX_STANDARD_REQUIRED ON)
 if(NOT MSVC)
-    target_compile_options(rdpclient PRIVATE -std=gnu11)
+    set_source_files_properties(client.c dialog.c main.c store.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c
+        PROPERTIES COMPILE_OPTIONS -std=gnu11)
 endif()
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
     target_compile_options(rdpclient PRIVATE -fno-autolink)
 endif()
-target_link_libraries(rdpclient wfreerdp freerdp-client freerdp winpr libssl libcrypto bzip2 uuid oldnames)
+target_link_libraries(rdpclient wfreerdp freerdp-client freerdp winpr libssl libcrypto bzip2 shellframe cppstl cpprt uuid oldnames)
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_link_libraries(rdpclient libgcc_eh)
 endif()
 set_module_type(rdpclient win32cui)
-add_importlibs(rdpclient advapi32 bcrypt credui crypt32 dbghelp gdi32 msimg32 ncrypt ole32 rpcrt4 shell32 shlwapi user32 winhttp winmm ws2_32 msvcrt kernel32 ntdll)
+add_importlibs(rdpclient advapi32 bcrypt comctl32 comdlg32 credui crypt32 dbghelp dwmapi gdi32 gdiplus msimg32 ncrypt ole32 rpcrt4 shell32 shlwapi user32 uxtheme winhttp winmm ws2_32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET rdpclient DESTINATION reactos/system32 FOR all)
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/rdcl.cmd DESTINATION reactos/system32 FOR all)
 add_cd_file(FILE ${_rdpclient_freerdp_license} DESTINATION reactos/3rdParty NAME_ON_CD FreeRDP-LICENSE.txt FOR all)
