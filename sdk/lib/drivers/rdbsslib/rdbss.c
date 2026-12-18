@@ -3405,6 +3405,7 @@ RxCommonRead(
                     }
                     else
                     {
+                        RxReleaseFcb(RxContext, Fcb);
                         PostRequest = TRUE;
                         _SEH2_LEAVE;
                     }
@@ -3583,6 +3584,11 @@ RxCommonRead(
                 }
 
                 SystemBuffer = RxNewMapUserBuffer(RxContext);
+                if (SystemBuffer == NULL)
+                {
+                    Status = STATUS_INSUFFICIENT_RESOURCES;
+                    _SEH2_LEAVE;
+                }
                 RtlZeroMemory(SystemBuffer, ReadLength);
                 Irp->IoStatus.Information = ReadLength;
             }

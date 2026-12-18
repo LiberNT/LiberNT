@@ -5,25 +5,17 @@
 # PURPOSE:     Build rules for the static WDDM bridge library
 # COPYRIGHT:   Copyright 2025 ReactOS Contributors
 #
-# This library is linked statically into win32k.sys. WDDM builds own the full
-# bridge and use the selected WDDM DDI layouts. XPDM builds retain only the
-# link surface needed by the always-built win32k thunk source; those entry
-# points truthfully report that WDDM is unavailable.
+# This library is linked statically into win32k.sys.
 #
 
-if(REACTOS_USE_WDDM)
-    add_definitions(
-        -DREACTOS_WDDM_TARGET_LEVEL=${REACTOS_WDDM_TARGET_LEVEL})
+add_definitions(
+    -DREACTOS_WDDM_TARGET_LEVEL=${REACTOS_WDDM_TARGET_LEVEL})
 
-    list(APPEND SOURCE
-        wddm_bridge.c
-        dxgk_handover.c
-        d3dkmt_stubs.c
-        ntgdi_dxg.c)
-else()
-    list(APPEND SOURCE
-        xpdm_stubs.c)
-endif()
+list(APPEND SOURCE
+    wddm_bridge.c
+    dxgk_handover.c
+    d3dkmt_stubs.c
+    ntgdi_dxg.c)
 
 add_library(wddm_bridge STATIC ${SOURCE})
 add_dependencies(wddm_bridge bugcodes xdk)

@@ -755,6 +755,8 @@ DxgkStartDeferredAdapters(VOID)
             ExAcquireRundownProtection(&Adapter->RemoveRundownRef))
         {
             Status = DxgkpStartAdapterOnOwnThread(Adapter, Resources, Translated);
+            if (NT_SUCCESS(Status))
+                IoInvalidateDeviceRelations(Adapter->PhysicalDeviceObject, BusRelations);
             if (!NT_SUCCESS(Status))
             {
                 DXGKRNL_ERR("DxgkStartDeferredAdapters: adapter %p did not start (0x%08lX)\n", Adapter, Status);
@@ -814,6 +816,21 @@ DxgkpReferencePostDisplayOwner(
     KeReleaseSpinLock(&g_PostDisplayOwnerLock, OldIrql);
     *OwnerDeviceObject = DeviceObject;
     return Owner;
+}
+
+VOID
+DxgkNotifyDesktopDisplaysAdded(VOID)
+{
+    PDEVICE_OBJECT OwnerDeviceObject;
+    PDXGKRNL_ADAPTER Owner;
+
+    PAGED_CODE();
+
+    Owner = DxgkpReferencePostDisplayOwner(&OwnerDeviceObject);
+    if (Owner == NULL)
+        return;
+    DxgkDisplayNotifyDisplaysAdded(Owner);
+    ObDereferenceObject(OwnerDeviceObject);
 }
 
 BOOLEAN
@@ -1125,8 +1142,8 @@ DxgkpShouldRegisterDisplayBridge(
      */
     TakeOverFromFallback = !RegisterDisplayBridge &&
                            Owner != NULL &&
-                           DxgkPostDisplayCoreOutranks(DxgkpPostDisplayRole(Claimant),
-                                                       DxgkpPostDisplayRole(Owner)) &&
+                           DxgkPostDisplayCoreTakesOverFrom(DxgkpPostDisplayRole(Claimant),
+                                                            DxgkpPostDisplayRole(Owner)) &&
                            DxgkAdapterHasMemoryResources(Claimant->TranslatedResources);
 
     if (OwnerDeviceObject != NULL)
@@ -4066,7 +4083,16 @@ DxgkPrepareTrackedDmaBuffer(
 #endif
     if (Args->hSignalSyncObject != 0)
     {
-        Status = DxgkSyncObjectReferenceTrackedSignal(Args->hSignalSyncObject, Entry->Device, &Entry->SignalSyncObjectReference);
+        if (Args->SignalDevice != NULL)
+        {
+            if (!DxgkReferenceDevice(Args->SignalDevice))
+            {
+                DxgkCancelTrackedDmaBuffer(Entry);
+                return STATUS_DELETE_PENDING;
+            }
+            Entry->SignalDevice = Args->SignalDevice;
+        }
+        Status = DxgkSyncObjectReferenceTrackedSignal(Args->hSignalSyncObject, Entry->SignalDevice != NULL ? Entry->SignalDevice : Entry->Device, &Entry->SignalSyncObjectReference);
         if (!NT_SUCCESS(Status))
         {
             DxgkCancelTrackedDmaBuffer(Entry);
@@ -4824,7 +4850,7 @@ DxgkpFreeTrackedDmaBufferEntry(
      * park without another wakeup.
      */
     if (WakeOrderedWaits)
-        DxgkContextOrderWakeDevice(Entry->Device);
+        DxgkContextOrderWakeDevice(Entry->SignalDevice != NULL ? Entry->SignalDevice : Entry->Device);
 
     DeviceWorkOwned = DxgkTrackedWorkCoreOwnsDeviceWork(&Entry->TrackedWork);
     ExternalCleanupOwned = DxgkTrackedWorkCoreOwnsExternalCleanup(&Entry->TrackedWork);
@@ -4923,6 +4949,8 @@ DxgkpFreeTrackedDmaBufferEntry(
     if (DeviceWorkOwned)
         DxgkDeviceWorkDestroy(Entry->DeviceWork);
     Entry->DeviceWork = NULL;
+    if (Entry->SignalDevice != NULL)
+        DxgkDereferenceDevice(Entry->SignalDevice);
     if (Entry->Device != NULL)
         DxgkDereferenceDevice(Entry->Device);
     ExFreePoolWithTag(Entry, TAG_DXGK_SUBMITDMA);
@@ -9093,6 +9121,28 @@ DxgkpHandleToAdapter(
  * DxgkCb* callbacks — exported to the miniport via DXGK_INTERFACE
  * ====================================================================== */
 
+/* The interrupt lock serializes the notifications of an adapter */
+static VOID
+DxgkpPublishVsyncSample(
+    _Inout_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG SourceId,
+    _In_ LONG64 Address,
+    _In_ BOOLEAN ReportsAddress,
+    _In_ LONG64 PresentId,
+    _In_ BOOLEAN ReportsPresentId)
+{
+    PDXGKP_VSYNC_SAMPLE Sample;
+    LONG64 Sequence;
+
+    Sequence = InterlockedCompareExchange64(&Adapter->VsyncScanoutSequence[SourceId], 0, 0) + 1;
+    Sample = &Adapter->VsyncSamples[SourceId][Sequence & 1];
+    InterlockedExchange64(&Sample->Address, Address);
+    InterlockedExchange64(&Sample->PresentId, PresentId);
+    InterlockedExchange(&Sample->ReportsAddress, ReportsAddress ? 1 : 0);
+    InterlockedExchange(&Sample->ReportsPresentId, ReportsPresentId ? 1 : 0);
+    InterlockedIncrement64(&Adapter->VsyncScanoutSequence[SourceId]);
+}
+
 /*
  * DxgkCbNotifyInterrupt
  *
@@ -9239,14 +9289,10 @@ DxgkCbNotifyInterrupt(
     {
         ULONG SourceId = DxgkVidPnVsyncSourceFromTarget(Adapter, NotifyInterruptData->CrtcVsync.VidPnTargetId);
 
-        if (SourceId < RTL_NUMBER_OF(Adapter->VsyncScanoutAddress))
+        if (SourceId < RTL_NUMBER_OF(Adapter->VsyncSamples))
         {
-            InterlockedExchange64(&Adapter->VsyncScanoutAddress[SourceId],
-                                  NotifyInterruptData->CrtcVsync.PhysicalAddress.QuadPart);
-            InterlockedExchange(&Adapter->VsyncReportsAddress[SourceId],
-                                NotifyInterruptData->CrtcVsync.PhysicalAddress.QuadPart != 0);
-            InterlockedExchange(&Adapter->VsyncReportsPresentId[SourceId], 0);
-            InterlockedIncrement64(&Adapter->VsyncScanoutSequence[SourceId]);
+            DxgkpPublishVsyncSample(Adapter, SourceId, NotifyInterruptData->CrtcVsync.PhysicalAddress.QuadPart,
+                                    NotifyInterruptData->CrtcVsync.PhysicalAddress.QuadPart != 0, 0, FALSE);
             InterlockedOr(&Adapter->VsyncPending, (LONG)(1UL << SourceId));
         }
     }
@@ -9255,9 +9301,10 @@ DxgkCbNotifyInterrupt(
     {
         ULONG SourceId = DxgkVidPnVsyncSourceFromTarget(Adapter, NotifyInterruptData->CrtcVsyncWithMultiPlaneOverlay.VidPnTargetId);
         UINT PlaneIndex;
+        LONG64 PrimaryAddress = 0;
         BOOLEAN PrimaryReported = FALSE;
 
-        if (SourceId < RTL_NUMBER_OF(Adapter->VsyncScanoutAddress))
+        if (SourceId < RTL_NUMBER_OF(Adapter->VsyncSamples))
         {
             for (PlaneIndex = 0;
                  NotifyInterruptData->CrtcVsyncWithMultiPlaneOverlay.pMultiPlaneOverlayVsyncInfo != NULL &&
@@ -9269,13 +9316,11 @@ DxgkCbNotifyInterrupt(
 
                 if (Info->LayerIndex == 0 && Info->Enabled && Info->PhysicalAddress.QuadPart != 0)
                 {
-                    InterlockedExchange64(&Adapter->VsyncScanoutAddress[SourceId], Info->PhysicalAddress.QuadPart);
+                    PrimaryAddress = Info->PhysicalAddress.QuadPart;
                     PrimaryReported = TRUE;
                 }
             }
-            InterlockedExchange(&Adapter->VsyncReportsAddress[SourceId], PrimaryReported ? 1 : 0);
-            InterlockedExchange(&Adapter->VsyncReportsPresentId[SourceId], 0);
-            InterlockedIncrement64(&Adapter->VsyncScanoutSequence[SourceId]);
+            DxgkpPublishVsyncSample(Adapter, SourceId, PrimaryAddress, PrimaryReported, 0, FALSE);
             InterlockedOr(&Adapter->VsyncPending, (LONG)(1UL << SourceId));
         }
     }
@@ -9284,10 +9329,11 @@ DxgkCbNotifyInterrupt(
     {
         ULONG SourceId = DxgkVidPnVsyncSourceFromTarget(Adapter, NotifyInterruptData->CrtcVsyncWithMultiPlaneOverlay2.VidPnTargetId);
         UINT PlaneIndex;
+        LONG64 PrimaryPresentId = 0;
         BOOLEAN PrimaryReported = FALSE;
         BOOLEAN PostPresent = FALSE;
 
-        if (SourceId < RTL_NUMBER_OF(Adapter->VsyncScanoutPresentId))
+        if (SourceId < RTL_NUMBER_OF(Adapter->VsyncSamples))
         {
             for (PlaneIndex = 0;
                  NotifyInterruptData->CrtcVsyncWithMultiPlaneOverlay2.pMultiPlaneOverlayVsyncInfo != NULL &&
@@ -9299,7 +9345,7 @@ DxgkCbNotifyInterrupt(
 
                 if (Info->LayerIndex == 0)
                 {
-                    InterlockedExchange64(&Adapter->VsyncScanoutPresentId[SourceId], (LONG64)Info->PresentId);
+                    PrimaryPresentId = (LONG64)Info->PresentId;
                     PrimaryReported = TRUE;
                 }
                 /* DxgkDdiPostMultiPlaneOverlayPresent is owed once this
@@ -9320,11 +9366,9 @@ DxgkCbNotifyInterrupt(
                 InterlockedOr(&Adapter->MpoPostPresentPending, (LONG)(1UL << SourceId));
             /* This form never carries an address; it names the primary only
              * when layer 0 is in the list. */
-            InterlockedExchange(&Adapter->VsyncReportsAddress[SourceId], 0);
-            InterlockedExchange(&Adapter->VsyncReportsPresentId[SourceId], PrimaryReported ? 1 : 0);
             if (!NotifyInterruptData->Flags.HsyncFlipCompletion)
             {
-                InterlockedIncrement64(&Adapter->VsyncScanoutSequence[SourceId]);
+                DxgkpPublishVsyncSample(Adapter, SourceId, 0, FALSE, PrimaryPresentId, PrimaryReported);
                 InterlockedOr(&Adapter->VsyncPending, (LONG)(1UL << SourceId));
             }
         }
@@ -13293,6 +13337,9 @@ DxgkpIsPostDisplayDevice(
 
     PAGED_CODE();
 
+    if (Adapter->MiniportContext != NULL && Adapter->MiniportContext->IsBasicRenderAdapter)
+        return FALSE;
+
     if (Adapter->IsBasicDisplayFallback ||
         !InbvHasValidGopFrameBuffer() ||
         !InbvGetGopFrameBufferInfo(&Fb))
@@ -14498,14 +14545,18 @@ DxgkpCompleteAdapterStart(
         Adapter->AdapterStartCompletedGeneration = Generation;
         Adapter->State = NT_SUCCESS(Status) ? DxgkAdapterStateStarted : (Restartable ? DxgkAdapterStateStopped : DxgkAdapterStateStopping);
         QueueHotPlug = NT_SUCCESS(Status);
+        if (QueueHotPlug)
+            DxgkpSharedPowerArmInterfaceLocked(Adapter);
         KeSetEvent(&Adapter->AdapterStartCompletedEvent, IO_NO_INCREMENT, FALSE);
     }
     KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
     DxgkpCompletePostDisplayHandoff(Adapter, Status, Restartable);
     if (QueueHotPlug)
     {
-        DxgkpSharedPowerEnableInterface(Adapter);
-        (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
+        if (DxgkVidPnHasHotPlugWork(Adapter))
+            (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
+        else
+            DxgkpSharedPowerEnableInterface(Adapter);
     }
 }
 
@@ -14532,6 +14583,7 @@ DxgkpDestroyAdapterVidPn(
     D3DKMDT_HVIDPN VidPn;
 
     DxgkVidPnDestroyDisplayModeCache(Adapter);
+    DxgkVidPnForgetOffDesktopModes(Adapter, D3DDDI_ID_ALL);
     (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
     VidPn = (D3DKMDT_HVIDPN)Adapter->VidPn;
     Adapter->VidPn = NULL;
@@ -14902,6 +14954,23 @@ DxgkpCallVsyncControl(
 }
 
 static NTSTATUS
+DxgkpEnableVsyncLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeReadStateMutex(&Adapter->VsyncControlMutex) <= 0);
+
+    /* Recorded before the call, so that DxgkEndKmdExclusive cannot miss a request that it still blocked. */
+    InterlockedExchange(&Adapter->VsyncEnableBlocked, 1);
+    Status = DxgkpCallVsyncControl(Adapter, DXGK_VSYNC_ENABLE);
+    if (Status != STATUS_DELETE_PENDING)
+        InterlockedExchange(&Adapter->VsyncEnableBlocked, 0);
+    return Status;
+}
+
+static NTSTATUS
 DxgkpSetVsyncInterruptState(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ DXGK_CRTC_VSYNC_STATE VsyncState)
@@ -14914,7 +14983,7 @@ DxgkpSetVsyncInterruptState(
         return STATUS_INVALID_PARAMETER;
 
     KeWaitForSingleObject(&Adapter->VsyncControlMutex, Executive, KernelMode, FALSE, NULL);
-    Status = DxgkpCallVsyncControl(Adapter, VsyncState);
+    Status = VsyncState == DXGK_VSYNC_ENABLE ? DxgkpEnableVsyncLocked(Adapter) : DxgkpCallVsyncControl(Adapter, VsyncState);
     /* This is the only place the vsync interrupt is turned on or off for
      * the OS, so it is the only place that can answer whether it is on. */
     if (NT_SUCCESS(Status))
@@ -14957,7 +15026,7 @@ DxgkVsyncPowerDemand(
     else if (InterlockedCompareExchange(&Adapter->VsyncPower.Saved, 0, 0) != 0)
     {
         ASSERT(InterlockedCompareExchange(&Adapter->VsyncInterruptEnabled, 0, 0) != 0);
-        Status = DxgkpCallVsyncControl(Adapter, DXGK_VSYNC_ENABLE);
+        Status = DxgkpEnableVsyncLocked(Adapter);
         if (NT_SUCCESS(Status))
             DxgkVsyncPowerCoreSetSaved(&Adapter->VsyncPower, FALSE);
         else
@@ -15547,9 +15616,8 @@ DxgkAdapterStart(
     Adapter->SupportSurpriseRemoval = FALSE;
     Adapter->ApertureSegmentCommitLimit = 0;
     Adapter->FlipCaps.Value = 0;
-    RtlZeroMemory((PVOID)Adapter->VsyncScanoutAddress, sizeof(Adapter->VsyncScanoutAddress));
     RtlZeroMemory((PVOID)Adapter->VsyncScanoutSequence, sizeof(Adapter->VsyncScanoutSequence));
-    RtlZeroMemory((PVOID)Adapter->VsyncScanoutPresentId, sizeof(Adapter->VsyncScanoutPresentId));
+    RtlZeroMemory(Adapter->VsyncSamples, sizeof(Adapter->VsyncSamples));
 
     /*
      * Node accounting starts from zero on every start, and the clock it is
@@ -16650,7 +16718,15 @@ DxgkEndKmdExclusive(
         InterlockedExchange(&Adapter->KmdCallsBlocked, 0);
     KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
     if (ReopenAdmission)
+    {
         DxgkVidMmKickDeferredDestroyBatches(Adapter);
+        if (InterlockedCompareExchange(&Adapter->VsyncEnableBlocked, 0, 0) != 0)
+        {
+            DxgkVsyncPowerDemand(Adapter);
+            if (InterlockedCompareExchange(&Adapter->VsyncEnableBlocked, 0, 0) != 0)
+                DxgkRearmVsyncInterrupt(Adapter);
+        }
+    }
 }
 
 static VOID
@@ -16841,6 +16917,7 @@ DxgkpAdapterStopInternal(
     DxgkpStopRuntimePowerManagement(Adapter);
 
     InterlockedExchange(&Adapter->VsyncEnableDeferred, 0);
+    InterlockedExchange(&Adapter->VsyncEnableBlocked, 0);
     VsyncStatus =
         DxgkpSetVsyncInterruptState(
             Adapter,
@@ -18813,6 +18890,7 @@ DxgkpAddDeviceRegistered(
     KeInitializeEvent(&Adapter->PresentStopEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Adapter->VidMmBackingsDrainedEvent, NotificationEvent, TRUE);
     KeInitializeEvent(&Adapter->VidMmDestroyWorkersDrainedEvent, NotificationEvent, TRUE);
+    KeInitializeEvent(&Adapter->DeviceFinishersDrainedEvent, NotificationEvent, TRUE);
 
     /* Initialise linked lists. */
     InitializeListHead(&Adapter->DeviceListHead);

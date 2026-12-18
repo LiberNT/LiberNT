@@ -249,6 +249,10 @@ struct wbem_services
     CRITICAL_SECTION cs;
     enum wbm_namespace ns;
     struct async_header *async;
+#ifdef __REACTOS__
+    WMI_WATCH **watches;
+    UINT watch_count;
+#endif
     IWbemContext *context;
 };
 
@@ -281,6 +285,10 @@ static ULONG WINAPI wbem_services_Release(
             WaitForSingleObject( ws->async->wait, INFINITE );
             free_async( ws->async );
         }
+#ifdef __REACTOS__
+        while (ws->watch_count) WmiWatchClose( ws->watches[--ws->watch_count] );
+        free( ws->watches );
+#endif
         ws->cs.DebugInfo->Spare[0] = 0;
         DeleteCriticalSection( &ws->cs );
         if (ws->context)
@@ -409,6 +417,25 @@ static HRESULT WINAPI wbem_services_CancelAsyncCall(
 
     EnterCriticalSection( &services->cs );
 
+#ifdef __REACTOS__
+    {
+        WMI_WATCH *watch = NULL;
+        UINT i;
+
+        for (i = 0; i < services->watch_count && !watch; i++)
+        {
+            if (!WmiWatchReportsTo( services->watches[i], pSink )) continue;
+            watch = services->watches[i];
+            services->watches[i] = services->watches[--services->watch_count];
+        }
+        if (watch)
+        {
+            LeaveCriticalSection( &services->cs );
+            WmiWatchClose( watch );
+            return S_OK;
+        }
+    }
+#endif
     if (!(async = services->async))
     {
         LeaveCriticalSection( &services->cs );
@@ -1057,6 +1084,44 @@ done:
     return hr;
 }
 
+#ifdef __REACTOS__
+static HRESULT watch_enumerate( ULONG_PTR context, const WCHAR *class, IEnumWbemClassObject **result )
+{
+    enum wbm_namespace ns = (enum wbm_namespace)context;
+    UINT len = wcslen( class ) + ARRAY_SIZE(L"SELECT * FROM ");
+    WCHAR *query;
+    BOOL handled;
+    HRESULT hr;
+
+    if (!(query = malloc( len * sizeof(WCHAR) ))) return E_OUTOFMEMORY;
+    swprintf( query, len, L"SELECT * FROM %s", class );
+    hr = WmiBuiltinNamespaceEnum( wbemprox_namespace_name( ns ), L"ExecQuery", query, 0, result, &handled );
+    if (!handled) hr = exec_query( ns, query, result );
+    free( query );
+    return hr;
+}
+
+static HRESULT add_watch( struct wbem_services *services, const WCHAR *query, IWbemObjectSink *sink )
+{
+    WMI_WATCH *watch, **watches;
+    HRESULT hr;
+
+    hr = WmiWatchCreate( wbemprox_namespace_name( services->ns ), query, watch_enumerate, services->ns, sink, &watch );
+    if (hr != S_OK) return hr;
+
+    EnterCriticalSection( &services->cs );
+    if ((watches = realloc( services->watches, (services->watch_count + 1) * sizeof(*watches) )))
+    {
+        services->watches = watches;
+        services->watches[services->watch_count++] = watch;
+    }
+    LeaveCriticalSection( &services->cs );
+    if (watches) return S_OK;
+    WmiWatchClose( watch );
+    return E_OUTOFMEMORY;
+}
+#endif
+
 static HRESULT WINAPI wbem_services_ExecNotificationQuery(
     IWbemServices *iface,
     const BSTR strQueryLanguage,
@@ -1065,6 +1130,21 @@ static HRESULT WINAPI wbem_services_ExecNotificationQuery(
     IWbemContext *pCtx,
     IEnumWbemClassObject **ppEnum )
 {
+#ifdef __REACTOS__
+    struct wbem_services *services = impl_from_IWbemServices( iface );
+    HRESULT hr;
+
+    TRACE( "%p, %s, %s, %#lx, %p, %p\n", iface, debugstr_w(strQueryLanguage), debugstr_w(strQuery),
+           lFlags, pCtx, ppEnum );
+
+    if (!strQueryLanguage || !strQuery || !strQuery[0] || !ppEnum) return WBEM_E_INVALID_PARAMETER;
+    if (wcsicmp( strQueryLanguage, L"WQL" )) return WBEM_E_INVALID_QUERY_TYPE;
+    if (FAILED(hr = WmiCheckInstanceEventQuery( strQuery ))) return hr;
+    if (hr == S_OK)
+        return WmiEventEnumCreate( wbemprox_namespace_name( services->ns ), strQuery, watch_enumerate, services->ns,
+                                   ppEnum );
+    /* TODO: extrinsic, class and namespace events */
+#endif
     FIXME("\n");
     return WBEM_E_FAILED;
 }
@@ -1087,6 +1167,9 @@ static HRESULT WINAPI wbem_services_ExecNotificationQueryAsync(
            lFlags, pCtx, pResponseHandler );
 
     if (!pResponseHandler) return WBEM_E_INVALID_PARAMETER;
+#ifdef __REACTOS__
+    if (strQuery && WmiCheckInstanceEventQuery( strQuery ) == S_OK) return add_watch( services, strQuery, pResponseHandler );
+#endif
 
     hr = IWbemObjectSink_QueryInterface( pResponseHandler, &IID_IWbemObjectSink, (void **)&sink );
     if (FAILED(hr)) return hr;

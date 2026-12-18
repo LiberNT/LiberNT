@@ -6,7 +6,10 @@
  */
 
 #include "app.h"
+#include "small_layout.h"
 #include "wheel_scroll.h"
+
+#define TL_MAX_COLS 32
 
 #define TL_CLASS L"TM11TreeList"
 
@@ -33,6 +36,7 @@ struct TreeList
     /* header interaction */
     int  resizeCol;       /* col index being resized, -1 */
     int  resizeStartX, resizeStartW;
+    BOOL userSized;
     int  hotHeader;       /* col index hovered, -1 */
 
     /* scrollbar drag */
@@ -44,7 +48,7 @@ struct TreeList
     TreeList() : hwnd(NULL), owner(NULL), dblHeader(FALSE), rowH(0), headerH(0),
                  scrollY(0), scrollX(0), wheelRemainder(0), hotRow(-1), selKey(0), sortCol(-1),
                  sortDesc(TRUE), focus(FALSE), resizeCol(-1), resizeStartX(0),
-                 resizeStartW(0), hotHeader(-1), vDrag(FALSE), hDrag(FALSE),
+                 resizeStartW(0), userSized(FALSE), hotHeader(-1), vDrag(FALSE), hDrag(FALSE),
                  dragOff(0), vHot(FALSE), hHot(FALSE), tracking(FALSE)
     { emptyText[0] = 0; }
 };
@@ -72,12 +76,24 @@ static int VisRowsArea(TreeList* t, RECT* rcBody)
     return rcBody->bottom - rcBody->top;
 }
 
+static int FitColumns(TreeList* t, int* fitted)
+{
+    int widths[TL_MAX_COLS], minimums[TL_MAX_COLS];
+    RECT rc;
+
+    GetClientRect(t->hwnd, &rc);
+    for (int i = 0; i < t->cols.n; i++)
+    {
+        widths[i] = t->cols[i].width;
+        minimums[i] = t->userSized ? t->cols[i].width : t->cols[i].minWidth;
+    }
+    return TmFitColumns(widths, minimums, t->cols.n, rc.right - rc.left, fitted);
+}
+
 static int TotalColsWidth(TreeList* t)
 {
-    int w = 0;
-    for (int i = 0; i < t->cols.n; i++)
-        w += t->cols[i].width;
-    return w;
+    int fitted[TL_MAX_COLS];
+    return FitColumns(t, fitted);
 }
 
 /* effective x/width for each column (first column stretches) */
@@ -86,14 +102,15 @@ static void ColRects(TreeList* t, int* xs, int* ws)
     RECT rc;
     GetClientRect(t->hwnd, &rc);
     int client = rc.right - rc.left;
-    int total = TotalColsWidth(t);
+    int fitted[TL_MAX_COLS];
+    int total = FitColumns(t, fitted);
     int stretch = 0;
     if (total < client)
         stretch = client - total;
     int x = -t->scrollX;
     for (int i = 0; i < t->cols.n; i++)
     {
-        int w = t->cols[i].width + (i == 0 ? stretch : 0);
+        int w = fitted[i] + (i == 0 ? stretch : 0);
         xs[i] = x;
         ws[i] = w;
         x += w;
@@ -390,7 +407,7 @@ static void TLPaint(TreeList* t, HDC dc, const RECT& rcPaint)
     GetClientRect(t->hwnd, &rc);
     FillRect32(dc, rcPaint, g_t.listBg);
 
-    int xs[32], ws[32];
+    int xs[TL_MAX_COLS], ws[TL_MAX_COLS];
     if (t->cols.n > 32) return;
     ColRects(t, xs, ws);
 
@@ -456,7 +473,7 @@ static void TLPaint(TreeList* t, HDC dc, const RECT& rcPaint)
 static int HeaderSeparatorHit(TreeList* t, int x, int y)
 {
     if (y >= t->headerH) return -1;
-    int xs[32], ws[32];
+    int xs[TL_MAX_COLS], ws[TL_MAX_COLS];
     if (t->cols.n > 32) return -1;
     ColRects(t, xs, ws);
     for (int i = 0; i < t->cols.n; i++)
@@ -472,7 +489,7 @@ static int HeaderSeparatorHit(TreeList* t, int x, int y)
 static int HeaderColHit(TreeList* t, int x, int y)
 {
     if (y >= t->headerH) return -1;
-    int xs[32], ws[32];
+    int xs[TL_MAX_COLS], ws[TL_MAX_COLS];
     if (t->cols.n > 32) return -1;
     ColRects(t, xs, ws);
     for (int i = 0; i < t->cols.n; i++)
@@ -485,7 +502,7 @@ static BOOL ChevronHit(TreeList* t, int idx, int x)
     TLRow& row = t->rows[idx];
     if (row.kind == TLR_GROUP) return x < S(30);
     if (!row.expandable) return FALSE;
-    int xs[32], ws[32];
+    int xs[TL_MAX_COLS], ws[TL_MAX_COLS];
     ColRects(t, xs, ws);
     int cx = xs[0] + S(10) + row.depth * S(22);
     return x >= cx - S(3) && x <= cx + S(17);
@@ -726,6 +743,14 @@ static LRESULT CALLBACK TLProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         {
             t->resizeCol = sep;
             t->resizeStartX = x;
+            if (!t->userSized)
+            {
+                int fitted[TL_MAX_COLS];
+                FitColumns(t, fitted);
+                for (int i = 0; i < t->cols.n; i++)
+                    t->cols[i].width = fitted[i];
+                t->userSized = TRUE;
+            }
             t->resizeStartW = t->cols[sep].width;
             SetCapture(hwnd);
             return 0;
@@ -934,9 +959,19 @@ HWND TL_Create(HWND parent, ITreeListOwner* owner, BOOL doubleHeader)
 void TL_SetColumns(HWND h, const TLColumn* cols, int n)
 {
     TreeList* t = TL(h);
+    HDC dc = GetDC(h);
+    HGDIOBJ old = SelectObject(dc, g_t.fSmall);
     t->cols.Clear();
     for (int i = 0; i < n; i++)
-        t->cols.Push(cols[i]);
+    {
+        TLColumn column = cols[i];
+        SIZE title;
+        if (GetTextExtentPoint32W(dc, column.title, lstrlenW(column.title), &title))
+            column.minWidth = min(column.width, max(column.minWidth, (int)title.cx + S(22)));
+        t->cols.Push(column);
+    }
+    SelectObject(dc, old);
+    ReleaseDC(h, dc);
     TLMetrics(t);
     InvalidateRect(h, NULL, FALSE);
 }

@@ -3032,7 +3032,7 @@ ClasspIsMediaChangeDisabledForClass(
     // Check for the Autorun value.
     //
 
-    parameters[0].Flags         = RTL_QUERY_REGISTRY_DIRECT;
+    parameters[0].Flags         = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     parameters[0].Name          = L"Autorun";
     parameters[0].EntryContext  = &mcnRegistryValue;
     parameters[0].DefaultType   = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;

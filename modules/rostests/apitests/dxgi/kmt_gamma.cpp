@@ -9,6 +9,8 @@
 #define DXGKDDI_INTERFACE_VERSION 0x11007
 #define WIN32_NO_STATUS
 #include <apitest.h>
+#include <wingdi.h>
+#include <winuser.h>
 #include <ntstatus.h>
 #include <d3dkmthk.h>
 
@@ -32,6 +34,7 @@ START_TEST(kmt_gamma)
     LOAD(PFND3DKMT_QUERYADAPTERINFO, QueryAdapterInfo);
     static const UINT Sizes[] = {0, 1, sizeof(D3DDDI_GAMMA_RAMP_RGB256x3x16), sizeof(D3DDDI_GAMMA_RAMP_DXGI_1), 0x4000};
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open = {};
+    DISPLAY_DEVICEW Display = {sizeof(Display)};
     D3DKMT_CREATEDEVICE Create = {};
     D3DKMT_WDDM_1_2_CAPS Caps = {};
     D3DKMT_QUERYADAPTERINFO Query = {};
@@ -42,7 +45,14 @@ START_TEST(kmt_gamma)
         BYTE Bytes[0x4000];
     } Ramp;
 
-    wcscpy(Open.DeviceName, L"\\\\.\\DISPLAY1");
+    for (DWORD Index = 0; EnumDisplayDevicesW(NULL, Index, &Display, 0); ++Index)
+    {
+        if (Display.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        {
+            lstrcpynW(Open.DeviceName, Display.DeviceName, ARRAYSIZE(Open.DeviceName));
+            break;
+        }
+    }
     if (OpenAdapterFromGdiDisplayName(&Open))
     {
         skip("No display\n");

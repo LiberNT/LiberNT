@@ -722,7 +722,8 @@ CheckForUpdate(
 
     if (RegGetValueW(HKEY_LOCAL_MACHINE, UPDATE_KEY, L"Server", RRF_RT_REG_SZ, NULL, Server, &Size) != ERROR_SUCCESS)
         StringCchCopyW(Server, ARRAYSIZE(Server), DEFAULT_SERVER);
-    if (FAILED(StringCchPrintfW(Url, ARRAYSIZE(Url), L"%s?arch=%s&build=%lu", Server, GetArchitectureName(), LocalBuild)) ||
+    if (FAILED(StringCchPrintfW(Url, ARRAYSIZE(Url), L"%s?arch=%s&build=%lu&package=iso", Server,
+                                GetArchitectureName(), LocalBuild)) ||
         !GetTempPathW(ARRAYSIZE(TempPath), TempPath) ||
         FAILED(StringCchPrintfW(Response, ARRAYSIZE(Response), L"%slntupdate.json", TempPath)))
     {

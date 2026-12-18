@@ -59,6 +59,12 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
 #ifdef __REACTOS__
     if (!wcscmp( buffer, RuntimeClass_Windows_Devices_Input_PenDevice ))
         IActivationFactory_QueryInterface( pendevice_factory, &IID_IActivationFactory, (void **)factory );
+
+    if (!wcscmp( buffer, RuntimeClass_Windows_UI_Composition_Compositor ))
+        IActivationFactory_QueryInterface( compositor_factory, &IID_IActivationFactory, (void **)factory );
+
+    if (!wcscmp( buffer, RuntimeClass_Windows_ApplicationModel_DataTransfer_DragDrop_Core_CoreDragDropManager ))
+        IActivationFactory_QueryInterface( dragdropmanager_factory, &IID_IActivationFactory, (void **)factory );
 #endif
 
     if (*factory) return S_OK;

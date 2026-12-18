@@ -309,6 +309,8 @@ typedef struct _SOFTGPU_DEVICE
      * display-engine register capable of flipping the firmware GOP base.
      */
     PVOID               Scanout;
+    /* The real scanout while the display is off and Scanout is a copy in memory */
+    PVOID               BlankedScanout;
     PHYSICAL_ADDRESS    ScanoutPhys;
     SIZE_T              ScanoutSize;
     ULONG               ScanoutPitch;
@@ -540,6 +542,11 @@ NTSTATUS
 SoftGpuPlatformSetDisplayPower(
     _Inout_ PSOFTGPU_DEVICE Device,
     _In_ BOOLEAN On);
+
+NTSTATUS
+SoftGpuScanoutSetBlank(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ BOOLEAN Blank);
 
 #if defined(SOFTGPU_PLATFORM_DRIVER_ENTRY)
 VOID

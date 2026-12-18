@@ -158,7 +158,11 @@ HRESULT d3d12_runtime_validate_resource_desc(const D3D12_RESOURCE_DESC *desc)
             || (desc->Alignment && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)))
         return E_INVALIDARG;
     if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_UNDEFINED_SWIZZLE && format.planes > 1) return E_INVALIDARG;
-    if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_STANDARD_SWIZZLE) return E_INVALIDARG;
+    if (desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_STANDARD_SWIZZLE
+            && (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D || desc->SampleDesc.Count != 1
+            || (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) || format.block_bytes == 12
+            || (desc->Alignment && desc->Alignment != D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT)))
+        return E_INVALIDARG;
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE1D && format.block_height > 1) return E_INVALIDARG;
     if (desc->Alignment)
     {
@@ -341,6 +345,8 @@ HRESULT d3d12_runtime_validate_resource(const struct d3d12_runtime *runtime, D3D
     }
     if (!d3d12_valid_initial_state(runtime, heap_type, desc, state)) return E_INVALIDARG;
     if (clear_value && buffer) return E_INVALIDARG;
+    /* TODO: create textures of the standard swizzle on a driver that supports it */
+    if (!buffer && desc->Layout == D3D12_TEXTURE_LAYOUT_64KB_STANDARD_SWIZZLE) return E_INVALIDARG;
     if ((desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER) && !(heap_flags & D3D12_HEAP_FLAG_SHARED_CROSS_ADAPTER))
         return E_INVALIDARG;
     if (!buffer && desc->Layout == D3D12_TEXTURE_LAYOUT_ROW_MAJOR

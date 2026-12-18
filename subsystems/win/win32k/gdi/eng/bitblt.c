@@ -92,8 +92,9 @@ BltMask(SURFOBJ* psoDest,
 
     cx = prclDest->right - prclDest->left;
     cy = prclDest->bottom - prclDest->top;
-    if ((pptlMask->x + cx > psoMask->sizlBitmap.cx) ||
-        (pptlMask->y + cy > psoMask->sizlBitmap.cy))
+    if (pptlMask->x < 0 || pptlMask->y < 0 ||
+        (LONGLONG)pptlMask->x + cx > psoMask->sizlBitmap.cx ||
+        (LONGLONG)pptlMask->y + cy > psoMask->sizlBitmap.cy)
     {
         return FALSE;
     }

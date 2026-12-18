@@ -21,6 +21,7 @@ struct VIDEO_SETUP
 {
     ID3D11Device1 *Device;
     ID3D11DeviceContext1 *Immediate, *Deferred;
+    BOOL Emulated;
 };
 
 struct LAYOUT
@@ -166,8 +167,8 @@ static void TestContents(VIDEO_SETUP &S, const LAYOUT &Layout)
                 continue;
             memcpy(Wanted, First, sizeof(Wanted));
             Place(Wanted + LayerBytes, Second, Layout, Area, Area.left, Area.top, 0, 0, Area.bottom - Area.top);
-            /* The deferred UpdateSubresource reads at the offset of the box; step back to it, as applications do. */
-            const UINT Back = Way == 1 && Box ? Box->top * PITCH + Box->left * Layout.PixelBytes : 0;
+            /* Without command lists of the driver, the deferred UpdateSubresource reads at the offset of the box; step back to it, as applications do. */
+            const UINT Back = Way == 1 && Box && S.Emulated ? Box->top * PITCH + Box->left * Layout.PixelBytes : 0;
             if (Way & 2)
                 Context->UpdateSubresource1(Texture, 1, Box, Second, PITCH, 0, 0);
             else
@@ -528,6 +529,7 @@ START_TEST(video_textures)
     VIDEO_SETUP S = {};
     ID3D11Device *Device = NULL;
     ID3D11DeviceContext *Context = NULL;
+    D3D11_FEATURE_DATA_THREADING Threading = {};
     UINT Index, Support;
 
     TestVideoSupport(D3D_FEATURE_LEVEL_11_1);
@@ -541,6 +543,8 @@ START_TEST(video_textures)
         return;
     check_hr(Device->QueryInterface(IID_PPV_ARGS(&S.Device)), S_OK, "ID3D11Device1\n");
     check_hr(Context->QueryInterface(IID_PPV_ARGS(&S.Immediate)), S_OK, "ID3D11DeviceContext1\n");
+    check_hr(Device->CheckFeatureSupport(D3D11_FEATURE_THREADING, &Threading, sizeof(Threading)), S_OK, "threading\n");
+    S.Emulated = !Threading.DriverCommandLists;
     if (S.Device)
         check_hr(S.Device->CreateDeferredContext1(0, &S.Deferred), S_OK, "deferred context\n");
     if (S.Device && S.Immediate && S.Deferred)
