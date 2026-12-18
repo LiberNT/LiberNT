@@ -25,6 +25,8 @@
 #define INITIALIZE_PNP_STATE(x) ((void)0)
 #define ExAcquireFastMutex(m) ((void)0)
 #define ExReleaseFastMutex(m) ((void)0)
+#define KeWaitForSingleObject(m, r, w, a, t) ((void)0)
+#define KeReleaseMutex(m, w) ((void)0)
 typedef void VOID, *PVOID;
 typedef unsigned char UINT8, BOOLEAN;
 typedef unsigned int ULONG, ACPI_STATUS;

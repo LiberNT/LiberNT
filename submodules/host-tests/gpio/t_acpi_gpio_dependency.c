@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     A device whose _DEP, or whose D0 power resources' _DEP, names a GPIO controller waits for its region
+ * PURPOSE:     A device whose _DEP, or whose D0 power resources' _DEP, names a GPIO or serial bus controller waits for its regions
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -18,6 +18,7 @@
 #define ACPI_TYPE_PACKAGE 4
 #define ACPI_TYPE_LOCAL_REFERENCE 0x14
 #define ACPI_ADR_SPACE_GPIO 8
+#define ACPI_ADR_SPACE_GSBUS 9
 #define AE_OK 0
 #define AE_NOT_FOUND 5
 #define ACPI_FAILURE(s) ((s) != AE_OK)
@@ -34,7 +35,7 @@ typedef union _ACPI_OBJECT
     struct { UINT32 Type; UINT32 ActualType; ACPI_HANDLE Handle; } Reference;
 } ACPI_OBJECT;
 typedef struct _LIST_ENTRY { struct _LIST_ENTRY *Flink, *Blink; } LIST_ENTRY, *PLIST_ENTRY;
-typedef struct { LIST_ENTRY Link; ACPI_HANDLE AcpiHandle; PVOID GpioRegion; } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
+typedef struct { LIST_ENTRY Link; ACPI_HANDLE AcpiHandle; PVOID GpioRegion; PVOID GsbRegion; } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
 typedef struct { LIST_ENTRY ListOfPDOs; } FDO_DEVICE_DATA, *PFDO_DEVICE_DATA;
 #define ReadPointerAcquire(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
 
@@ -93,10 +94,12 @@ static ACPI_STATUS AcpiEvaluateObjectTyped(ACPI_HANDLE Handle, ACPI_STRING Path,
     return AE_NOT_FOUND;
 }
 
-/* \_SB.GPIO declares OperationRegion (GPWR, GeneralPurposeIo, Zero, One) */
+/* \_SB.GPIO declares OperationRegion (GPWR, GeneralPurposeIo, Zero, One); I2C1 SNOP/ACOP and I2C5 BATO are GenericSerialBus */
 static BOOLEAN BuspDeclaresRegionSpace(ACPI_HANDLE Device, UINT8 SpaceId)
 {
-    return SpaceId == ACPI_ADR_SPACE_GPIO && Device == GPIO;
+    if (SpaceId == ACPI_ADR_SPACE_GPIO)
+        return Device == GPIO;
+    return SpaceId == ACPI_ADR_SPACE_GSBUS && (Device == I2C1 || Device == I2C5);
 }
 
 #include "acpi_gpio_dependency.h"
@@ -114,7 +117,9 @@ static void Expect(PFDO_DEVICE_DATA Fdo, ACPI_HANDLE Device, BOOLEAN Want)
 int main(void)
 {
     FDO_DEVICE_DATA Fdo;
-    PDO_DEVICE_DATA Gpio = { { 0 }, GPIO, NULL };
+    PDO_DEVICE_DATA Gpio = { { 0 }, GPIO, NULL, NULL };
+    PDO_DEVICE_DATA I2c1 = { { 0 }, I2C1, NULL, NULL };
+    PDO_DEVICE_DATA I2c5 = { { 0 }, I2C5, NULL, NULL };
     int Region;
 
     Fdo.ListOfPDOs.Flink = Fdo.ListOfPDOs.Blink = &Fdo.ListOfPDOs;
@@ -132,10 +137,40 @@ int main(void)
     Expect(&Fdo, EMMC, FALSE);
     Expect(&Fdo, PLAIN, TRUE);
 
-    Scenario = "GPIO region connected";
+    Scenario = "GPIO region connected, serial bus controllers not enumerated";
     Gpio.GpioRegion = &Region;
+    Expect(&Fdo, SNMU, FALSE);
+    Expect(&Fdo, EMMC, FALSE);
+    Expect(&Fdo, PRMU, TRUE);
+
+    Fdo.ListOfPDOs.Flink = &Gpio.Link;
+    Gpio.Link.Flink = &I2c1.Link;
+    I2c1.Link.Flink = &I2c5.Link;
+    I2c5.Link.Flink = &Fdo.ListOfPDOs;
+    Fdo.ListOfPDOs.Blink = &I2c5.Link;
+    I2c5.Link.Blink = &I2c1.Link;
+    I2c1.Link.Blink = &Gpio.Link;
+    Gpio.Link.Blink = &Fdo.ListOfPDOs;
+
+    Scenario = "serial bus controllers without their GenericSerialBus regions";
+    Expect(&Fdo, SNMU, FALSE);
+    Expect(&Fdo, EMMC, FALSE);
+    Expect(&Fdo, PLAIN, TRUE);
+
+    Scenario = "I2C1 GenericSerialBus region connected";
+    I2c1.GsbRegion = &Region;
+    Expect(&Fdo, SNMU, TRUE);
+    Expect(&Fdo, EMMC, FALSE);
+
+    Scenario = "I2C5 GenericSerialBus region connected";
+    I2c5.GsbRegion = &Region;
     Expect(&Fdo, SNMU, TRUE);
     Expect(&Fdo, EMMC, TRUE);
+
+    Scenario = "GPIO region disconnected";
+    Gpio.GpioRegion = NULL;
+    Expect(&Fdo, SNMU, FALSE);
+    Expect(&Fdo, EMMC, FALSE);
 
     if (Frees != Evaluations)
     {

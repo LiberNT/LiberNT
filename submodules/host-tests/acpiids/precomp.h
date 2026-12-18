@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Host build environment for the ACPI compatible identifier formatting
+ * PURPOSE:     Host build environment for the ACPI identifier formatting
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -12,9 +12,13 @@
 #include <string.h>
 
 typedef unsigned char UCHAR, BOOLEAN;
+typedef char CHAR;
 typedef uint16_t WCHAR, *PWCHAR;
 typedef uint32_t ULONG, *PULONG;
 typedef const char *PCSTR;
+typedef size_t SIZE_T;
+#define VOID void
+#define _In_opt_
 
 #define TRUE 1
 #define FALSE 0
@@ -33,3 +37,21 @@ AcpiFormatCompatibleId(
     _Out_writes_to_(Count, return) PWCHAR Buffer,
     _In_ ULONG Count,
     _In_ PCSTR Cid);
+
+ULONG
+AcpiFormatVendorHardwareIds(
+    _Out_writes_to_(Count, return) PWCHAR Buffer,
+    _In_ ULONG Count,
+    _In_ PCSTR Hid,
+    _In_opt_ PCSTR Sub,
+    _In_ BOOLEAN HasRevision,
+    _In_ ULONG Revision);
+
+ULONG
+AcpiFormatVendorCompatibleIds(
+    _Out_writes_to_(Count, return) PWCHAR Buffer,
+    _In_ ULONG Count,
+    _In_ PCSTR Hid,
+    _In_opt_ PCSTR Sub,
+    _In_ BOOLEAN HasRevision,
+    _In_ ULONG Revision);

@@ -207,6 +207,7 @@ list(APPEND ACPI_SOURCE
     eval.c
     interface.c
     opregion.c
+    gsbregion.c
     cmos.c
     cmos_core.c
     pnp.c
@@ -215,6 +216,7 @@ list(APPEND ACPI_SOURCE
     wake.c
     buspdo.c
     compatid.c
+    vendorids.c
     procids.c
     main.c)
 

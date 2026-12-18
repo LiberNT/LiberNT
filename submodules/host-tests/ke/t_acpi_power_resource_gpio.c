@@ -41,12 +41,19 @@ typedef void VOID, *PVOID;
 typedef unsigned char UINT8, BOOLEAN;
 typedef unsigned int UINT32, ULONG, ACPI_STATUS;
 typedef struct acpi_device *ACPI_HANDLE;
-typedef int FAST_MUTEX;
+typedef int FAST_MUTEX, KMUTEX;
 typedef char acpi_bus_id[8];
-static int MutexDepth;
+static int MutexDepth, Irql;
+#define PASSIVE_LEVEL 0
+#define APC_LEVEL 1
+#define Executive 0
+#define KernelMode 0
 #define ExInitializeFastMutex(m) (*(m) = 0)
-#define ExAcquireFastMutex(m) (MutexDepth++)
-#define ExReleaseFastMutex(m) (MutexDepth--)
+#define ExAcquireFastMutex(m) (*(m) = Irql, Irql = APC_LEVEL, MutexDepth++)
+#define ExReleaseFastMutex(m) (Irql = *(m), MutexDepth--)
+#define KeInitializeMutex(m, l) (*(m) = 0)
+#define KeWaitForSingleObject(m, r, w, a, t) (MutexDepth++, 0)
+#define KeReleaseMutex(m, w) (MutexDepth--, 0)
 #define ExAllocatePoolWithTag(t, s, g) calloc(1, s)
 #define ExFreePoolWithTag(p, g) free(p)
 struct list_head { struct list_head *next, *prev; };
@@ -77,15 +84,21 @@ struct acpi_device
         struct { int explicit_get, power_resources; } flags;
         struct { struct { int valid, explicit_set; } flags; struct acpi_handle_list resources; } states[ACPI_STATE_D3_COLD + 1];
     } power;
-    FAST_MUTEX power_lock;
+    KMUTEX power_lock;
     PVOID driver_data;
     /* The firmware model: a power resource whose _STA and _ON go through one GPIO pin */
     int IsResource;
 };
 enum { PinUnused, PinInput, PinOutput };
 static int GpioAvailable, PinDirection, PinValue, PinWrites, OnCalls, OffCalls;
+/* Region handlers send synchronous IRPs, completed by a kernel APC to the caller, so they need PASSIVE_LEVEL */
 static ACPI_STATUS PinAccess(int Write, int *Value)
 {
+    if (Irql != PASSIVE_LEVEL)
+    {
+        printf("  GeneralPurposeIo region accessed at IRQL %d\n", Irql);
+        return AE_ERROR;
+    }
     if (PinDirection == PinUnused) PinDirection = Write ? PinOutput : PinInput;
     if (Write && PinDirection != PinOutput) return AE_ERROR;
     if (Write) { PinValue = *Value; PinWrites++; }

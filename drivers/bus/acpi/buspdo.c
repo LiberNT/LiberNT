@@ -57,26 +57,50 @@ BuspIsProcessorDevice(
            strcmp(Device->pnp.hardware_id, "ACPI0007") == 0;
 }
 
-static
-ULONG
-BuspFormatVendorDeviceId(
-    _Out_writes_(Count) PWCHAR Buffer,
-    _In_ ULONG Count,
-    _In_ PCSTR HardwareId)
+typedef struct _BUSP_VENDOR_IDENTIFICATION
 {
-    SIZE_T Length = strlen(HardwareId);
-    ULONG Written;
+    CHAR Sub[9];
+    BOOLEAN HasSub;
+    BOOLEAN HasRevision;
+    ULONG Revision;
+} BUSP_VENDOR_IDENTIFICATION, *PBUSP_VENDOR_IDENTIFICATION;
 
-    if (Length != 7 && Length != 8)
-        return 0;
-    Written = (ULONG)swprintf(Buffer,
-                              Count,
-                              L"ACPI\\VEN_%.*hs&DEV_%hs",
-                              (int)(Length - 4),
-                              HardwareId,
-                              HardwareId + Length - 4);
-    Buffer[Written++] = UNICODE_NULL;
-    return Written;
+/* _SUB and _HRV qualify the vendor IDs (ACPI 6.1, Device Identification Objects); _HRV may be a method that does I/O */
+static
+VOID
+BuspGetVendorIdentification(
+    _In_ ACPI_HANDLE Handle,
+    _Out_ PBUSP_VENDOR_IDENTIFICATION Identification)
+{
+    ACPI_BUFFER Buffer = {ACPI_ALLOCATE_BUFFER, NULL};
+    ACPI_OBJECT *Object;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(Identification, sizeof(*Identification));
+
+    if (ACPI_SUCCESS(AcpiEvaluateObjectTyped(Handle, "_SUB", NULL, &Buffer, ACPI_TYPE_STRING)))
+    {
+        Object = Buffer.Pointer;
+        ASSERT(Object->Type == ACPI_TYPE_STRING);
+        if (Object->String.Length < sizeof(Identification->Sub))
+        {
+            RtlCopyMemory(Identification->Sub, Object->String.Pointer, Object->String.Length);
+            Identification->HasSub = TRUE;
+        }
+        ACPI_FREE(Buffer.Pointer);
+        Buffer.Pointer = NULL;
+        Buffer.Length = ACPI_ALLOCATE_BUFFER;
+    }
+
+    if (ACPI_SUCCESS(AcpiEvaluateObjectTyped(Handle, "_HRV", NULL, &Buffer, ACPI_TYPE_INTEGER)))
+    {
+        Object = Buffer.Pointer;
+        ASSERT(Object->Type == ACPI_TYPE_INTEGER);
+        Identification->Revision = (ULONG)Object->Integer.Value;
+        Identification->HasRevision = TRUE;
+        ACPI_FREE(Buffer.Pointer);
+    }
 }
 #endif
 
@@ -735,7 +759,6 @@ BuspFindPciDevicePdo(
     return BuspLookupPciPdo(Root->Common.Self, BuspEnsurePciRootBusNumber(Root), Address);
 }
 
-static
 BOOLEAN
 BuspControllerHasInterface(
     _In_ PDEVICE_OBJECT ControllerPdo,
@@ -760,7 +783,7 @@ BuspIsControllerReady(
            BuspControllerHasInterface(ControllerPdo, &GUID_DEVINTERFACE_INTEL_I2C);
 }
 
-/* A GPIO controller named by _DEP serves its GeneralPurposeIo regions only once its driver has connected them */
+/* A controller named by _DEP serves its GeneralPurposeIo and GenericSerialBus regions only once they are connected */
 static
 BOOLEAN
 BuspIsDependencyReady(
@@ -769,11 +792,18 @@ BuspIsDependencyReady(
 {
     PPDO_DEVICE_DATA SupplierData;
 
-    if (!BuspDeclaresRegionSpace(Supplier, ACPI_ADR_SPACE_GPIO))
+    BOOLEAN Gpio = BuspDeclaresRegionSpace(Supplier, ACPI_ADR_SPACE_GPIO);
+    BOOLEAN Gsb = BuspDeclaresRegionSpace(Supplier, ACPI_ADR_SPACE_GSBUS);
+
+    if (!Gpio && !Gsb)
         return TRUE;
 
     SupplierData = BuspFindAcpiPdoByHandle(FdoData, Supplier);
-    return SupplierData != NULL && ReadPointerAcquire(&SupplierData->GpioRegion) != NULL;
+    if (SupplierData == NULL)
+        return FALSE;
+
+    return (!Gpio || ReadPointerAcquire(&SupplierData->GpioRegion) != NULL) &&
+           (!Gsb || ReadPointerAcquire(&SupplierData->GsbRegion) != NULL);
 }
 
 /* _DEP lists the devices whose operation regions the methods under Handle use (ACPI 6.5, 6.5.8) */
@@ -3733,6 +3763,7 @@ Bus_PDO_QueryDeviceId(
     ULONG                   length, i;
     NTSTATUS                status = STATUS_SUCCESS;
     struct acpi_device     *Device = NULL;
+    BUSP_VENDOR_IDENTIFICATION Identification;
 
     PAGED_CODE();
 
@@ -3841,9 +3872,13 @@ Bus_PDO_QueryDeviceId(
             DPRINT("Device name: %s\n", Device->pnp.device_name);
             DPRINT("Hardware ID: %s\n", Device->pnp.hardware_id);
 
-            length += BuspFormatVendorDeviceId(&temp[length],
-                                               RTL_NUMBER_OF(temp) - length,
-                                               Device->pnp.hardware_id);
+            BuspGetVendorIdentification(DeviceData->AcpiHandle, &Identification);
+            length += AcpiFormatVendorHardwareIds(&temp[length],
+                                                  RTL_NUMBER_OF(temp) - length,
+                                                  Device->pnp.hardware_id,
+                                                  Identification.HasSub ? Identification.Sub : NULL,
+                                                  Identification.HasRevision,
+                                                  Identification.Revision);
             length += (ULONG)swprintf(&temp[length],
                                       RTL_NUMBER_OF(temp) - length,
                                       L"ACPI\\%hs",
@@ -3918,6 +3953,14 @@ Bus_PDO_QueryDeviceId(
             }
             else
             {
+                BuspGetVendorIdentification(DeviceData->AcpiHandle, &Identification);
+                length += AcpiFormatVendorCompatibleIds(&temp[length],
+                                                        RTL_NUMBER_OF(temp) - length,
+                                                        Device->pnp.hardware_id,
+                                                        Identification.HasSub ? Identification.Sub : NULL,
+                                                        Identification.HasRevision,
+                                                        Identification.Revision);
+
                 if (Device->flags.compatible_ids && Device->pnp.cid_list)
                 {
                     for (i = 0; i < Device->pnp.cid_list->Count; i++)
