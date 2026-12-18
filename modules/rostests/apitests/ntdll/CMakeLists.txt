@@ -70,6 +70,7 @@ list(APPEND SOURCE
     RtlCreateUserProcessCurrentDirectory.c
     ApiSetMap.c
     AppendOnlyWrite.c
+    ApplicationVerifier.c
     BootLog.c
     ConDrvRelativeOpen.c
     CsrPortHeapState.c

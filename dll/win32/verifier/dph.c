@@ -1,8 +1,8 @@
 /*
- * COPYRIGHT:       See COPYING in the top level directory
- * PROJECT:         ReactOS system libraries
- * FILE:            lib/rtl/heappage.c
- * PURPOSE:         RTL Page Heap implementation
+ * PROJECT:         Application verifier
+ * LICENSE:         GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
+ * FILE:            dll/win32/verifier/dph.c
+ * PURPOSE:         Application verifier engine debug page heap implementation
  * PROGRAMMERS:     Copyright 2011 Aleksey Bragin
  */
 
@@ -13,9 +13,7 @@
 
 /* INCLUDES *****************************************************************/
 
-#include <rtl.h>
-#include <heap.h>
-#include <libernt/verifier.h>
+#include "dph.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -35,8 +33,15 @@ typedef struct _DPH_BLOCK_INFORMATION
           WORD TraceIndex;
      };
      PVOID StackTrace;
-     ULONG EndStamp;
+     UCHAR EndStampArea[sizeof(ULONG_PTR)];
 } DPH_BLOCK_INFORMATION, *PDPH_BLOCK_INFORMATION;
+
+#define DPH_BLOCK_END_STAMP(BlockInfo) \
+    (*(PULONG)((BlockInfo)->EndStampArea + sizeof(ULONG_PTR) - sizeof(ULONG)))
+
+C_ASSERT((sizeof(DPH_BLOCK_INFORMATION) % MEMORY_ALLOCATION_ALIGNMENT) == 0);
+C_ASSERT(sizeof(DPH_BLOCK_INFORMATION) == 8 * sizeof(ULONG_PTR));
+C_ASSERT(FIELD_OFFSET(DPH_BLOCK_INFORMATION, EndStampArea) == 7 * sizeof(ULONG_PTR));
 
 typedef struct _DPH_HEAP_BLOCK
 {
@@ -104,7 +109,6 @@ typedef struct _DPH_HEAP_ROOT
 
 /* GLOBALS ********************************************************************/
 
-BOOLEAN RtlpPageHeapEnabled = FALSE;
 ULONG RtlpDphGlobalFlags;
 ULONG RtlpPageHeapSizeRangeStart, RtlpPageHeapSizeRangeEnd;
 ULONG RtlpPageHeapDllRangeStart, RtlpPageHeapDllRangeEnd;
@@ -148,8 +152,9 @@ LONG RtlpDphProtectFails;
 #define DPH_DEBUG_VERBOSE           0x04
 
 /* DPH ExtraFlags */
-#define DPH_EXTRA_LOG_STACK_TRACES 0x02
-#define DPH_EXTRA_CHECK_UNDERRUN   0x10
+#define DPH_EXTRA_LOG_STACK_TRACES  0x02
+#define DPH_EXTRA_CHECK_UNDERRUN    0x10
+#define DPH_EXTRA_FULL_PAGE_HEAP    0x80000000
 
 /* Fillers */
 #define DPH_FILL 0xEEEEEEEE
@@ -159,6 +164,15 @@ LONG RtlpDphProtectFails;
 #define DPH_FILL_END_STAMP_2   0xDCBABBBA
 #define DPH_FILL_SUFFIX        0xD0
 #define DPH_FILL_INFIX         0xC0
+
+#define DPH_NORMAL_FILL_START_STAMP_1 0xABCDAAAA
+#define DPH_NORMAL_FILL_START_STAMP_2 0xABCDAAA9
+#define DPH_NORMAL_FILL_END_STAMP_1   0xDCBAAAAA
+#define DPH_NORMAL_FILL_END_STAMP_2   0xDCBAAAA9
+#define DPH_NORMAL_FILL_SUFFIX        0xA0
+#define DPH_NORMAL_FILL_ALLOCATED     0xE0
+#define DPH_NORMAL_FILL_FREE          0xF0
+#define DPH_DELAYED_FREE_CACHE_SIZE   (256 * PAGE_SIZE)
 
 /* Validation info flags */
 #define DPH_VALINFO_BAD_START_STAMP      0x01
@@ -179,6 +193,10 @@ LONG RtlpDphProtectFails;
 #define IS_BIASED_POINTER(ptr) ((ULONG_PTR)(ptr) & 1)
 #define POINTER_REMOVE_BIAS(ptr) ((ULONG_PTR)(ptr) & ~(ULONG_PTR)1)
 #define POINTER_ADD_BIAS(ptr) ((ULONG_PTR)(ptr) | 1)
+#define DPH_NODE_IS_NORMAL(Node) ((Node)->nVirtualAccessSize == 0)
+#define DPH_NORMAL_HEAP_ENCODE_MASK ((ULONG_PTR)1 << (sizeof(ULONG_PTR) * 8 - 1))
+#define DPH_NORMAL_HEAP_ENCODE(Heap) ((PVOID)((ULONG_PTR)(Heap) ^ DPH_NORMAL_HEAP_ENCODE_MASK))
+#define DPH_NORMAL_HEAP_DECODE(Heap) ((PDPH_HEAP_ROOT)((ULONG_PTR)(Heap) ^ DPH_NORMAL_HEAP_ENCODE_MASK))
 
 
 ULONG RtlpDphBreakOptions = 0;//0xFFFFFFFF;
@@ -199,8 +217,24 @@ RtlpDphReportCorruptedBlock(
     _In_ PVOID Block,
     _In_ ULONG ValidationInfo);
 
-BOOLEAN NTAPI
-RtlpDphNormalHeapValidate(PDPH_HEAP_ROOT DphRoot, ULONG Flags, PVOID BaseAddress);
+static
+PVOID
+RtlpDphNormalHeapAllocate(PDPH_HEAP_ROOT DphRoot, ULONG Flags, SIZE_T Size);
+
+static
+BOOLEAN
+RtlpDphNormalHeapFree(PDPH_HEAP_ROOT DphRoot, PDPH_HEAP_BLOCK Node, PVOID Ptr);
+
+static
+BOOLEAN
+RtlpDphIsNormalHeapBlock(PDPH_HEAP_ROOT DphRoot,
+                         PVOID Block,
+                         PULONG ValidationInformation,
+                         BOOLEAN CheckFillers);
+
+static
+SIZE_T
+RtlpDphNormalSuffixSize(SIZE_T Size);
 
 /* verifier.c */
 VOID NTAPI
@@ -250,15 +284,26 @@ ULONG NTAPI
 RtlpDphGetBlockSizeFromCorruptedBlock(PVOID Block)
 {
     PDPH_BLOCK_INFORMATION BlockInfo;
-    BlockInfo = (PDPH_BLOCK_INFORMATION)Block - 1;
+    ULONG Size = 0;
 
-    /* Check stamps */
-    if (BlockInfo->StartStamp != DPH_FILL_START_STAMP_1 && BlockInfo->StartStamp != DPH_FILL_START_STAMP_2)
+    _SEH2_TRY
     {
-        return 0;
+        BlockInfo = (PDPH_BLOCK_INFORMATION)Block - 1;
+        if (BlockInfo->StartStamp == DPH_FILL_START_STAMP_1 ||
+            BlockInfo->StartStamp == DPH_FILL_START_STAMP_2 ||
+            BlockInfo->StartStamp == DPH_NORMAL_FILL_START_STAMP_1 ||
+            BlockInfo->StartStamp == DPH_NORMAL_FILL_START_STAMP_2)
+        {
+            Size = BlockInfo->RequestedSize;
+        }
     }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Size = 0;
+    }
+    _SEH2_END;
 
-    return BlockInfo->RequestedSize;
+    return Size;
 }
 
 VOID NTAPI
@@ -455,7 +500,7 @@ RtlpDphWritePageHeapBlockInformation(PDPH_HEAP_ROOT DphRoot, PVOID UserAllocatio
     BlockInfo->ActualSize = UserSize;
     BlockInfo->RequestedSize = Size;
     BlockInfo->StartStamp = DPH_FILL_START_STAMP_1;
-    BlockInfo->EndStamp = DPH_FILL_END_STAMP_1;
+    DPH_BLOCK_END_STAMP(BlockInfo) = DPH_FILL_END_STAMP_1;
 
     /* Fill with a pattern */
     FillPtr = (PUCHAR)UserAllocation + Size;
@@ -1261,7 +1306,7 @@ RtlpDphFreeDelayedBlocksFromHeap(PDPH_HEAP_ROOT DphRoot,
 {
     PLIST_ENTRY Current, Next;
     PDPH_BLOCK_INFORMATION BlockInfo;
-    ULONG ValidationInfo;
+    ULONG ValidationInfo = 0;
 
     /* The original routine seems to use a temporary SList to put blocks to be freed,
        then it releases the lock and frees the blocks. But let's make it simple for now */
@@ -1279,13 +1324,10 @@ RtlpDphFreeDelayedBlocksFromHeap(PDPH_HEAP_ROOT DphRoot,
         BlockInfo = CONTAINING_RECORD(Current, DPH_BLOCK_INFORMATION, FreeQueue);
 
         /* Check if it belongs to the same heap */
-        if (BlockInfo->Heap == DphRoot)
+        if (BlockInfo->Heap == DPH_NORMAL_HEAP_ENCODE(DphRoot))
         {
             /* Remove it from the list */
             RemoveEntryList(Current);
-
-            /* Reset its heap to NULL */
-            BlockInfo->Heap = NULL;
 
             if (!RtlpDphIsNormalFreeHeapBlock(BlockInfo + 1, &ValidationInfo, TRUE))
             {
@@ -1311,7 +1353,7 @@ RtlpDphFreeDelayedBlocksFromHeap(PDPH_HEAP_ROOT DphRoot,
 NTSTATUS NTAPI
 RtlpDphTargetDllsLogicInitialize(VOID)
 {
-    UNIMPLEMENTED;
+    /* TODO: size-range and target-DLL page heap selection are not implemented */
     return STATUS_SUCCESS;
 }
 
@@ -1406,7 +1448,7 @@ RtlpDphReportCorruptedBlock(
     {
         VERIFIER_STOP(
             APPLICATION_VERIFIER_CORRUPTED_HEAP_BLOCK_END_STAMP, "corrupted end stamp", RtlpDphHeapFromPointer(DphRoot),
-            "Heap handle used", Block, "Heap block", Size, "Block size", (PVOID)(ULONG_PTR)SafeInfo.EndStamp,
+            "Heap handle used", Block, "Heap block", Size, "Block size", (PVOID)(ULONG_PTR)DPH_BLOCK_END_STAMP(&SafeInfo),
             "Corrupted end stamp");
     }
 
@@ -1448,7 +1490,7 @@ RtlpDphIsPageHeapBlock(PDPH_HEAP_ROOT DphRoot,
         }
     }
 
-    if (BlockInfo->EndStamp != DPH_FILL_END_STAMP_1)
+    if (DPH_BLOCK_END_STAMP(BlockInfo) != DPH_FILL_END_STAMP_1)
     {
         *ValidationInformation |= DPH_VALINFO_BAD_END_STAMP;
         SomethingWrong = TRUE;
@@ -1481,15 +1523,274 @@ RtlpDphIsPageHeapBlock(PDPH_HEAP_ROOT DphRoot,
     return (SomethingWrong == FALSE);
 }
 
+static
+SIZE_T
+RtlpDphNormalSuffixSize(SIZE_T Size)
+{
+    UNREFERENCED_PARAMETER(Size);
+    return MEMORY_ALLOCATION_ALIGNMENT;
+}
+
+static
+BOOLEAN
+RtlpDphIsNormalHeapBlock(PDPH_HEAP_ROOT DphRoot,
+                         PVOID Block,
+                         PULONG ValidationInformation,
+                         BOOLEAN CheckFillers)
+{
+    PDPH_BLOCK_INFORMATION BlockInfo;
+    BOOLEAN SomethingWrong = FALSE;
+    PUCHAR Byte, Start, End;
+
+    ASSERT(ValidationInformation != NULL);
+    *ValidationInformation = 0;
+
+    _SEH2_TRY
+    {
+        BlockInfo = (PDPH_BLOCK_INFORMATION)Block - 1;
+
+        if (BlockInfo->StartStamp != DPH_NORMAL_FILL_START_STAMP_1)
+        {
+            *ValidationInformation |= DPH_VALINFO_BAD_START_STAMP;
+            SomethingWrong = TRUE;
+
+            if (BlockInfo->StartStamp == DPH_NORMAL_FILL_START_STAMP_2)
+                *ValidationInformation |= DPH_VALINFO_ALREADY_FREED;
+        }
+
+        if (DPH_BLOCK_END_STAMP(BlockInfo) != DPH_NORMAL_FILL_END_STAMP_1)
+        {
+            *ValidationInformation |= DPH_VALINFO_BAD_END_STAMP;
+            SomethingWrong = TRUE;
+        }
+
+        if (BlockInfo->Heap != DPH_NORMAL_HEAP_ENCODE(DphRoot))
+        {
+            *ValidationInformation |= DPH_VALINFO_BAD_POINTER;
+            SomethingWrong = TRUE;
+        }
+
+        if (CheckFillers)
+        {
+            Start = (PUCHAR)Block + BlockInfo->RequestedSize;
+            End = Start + RtlpDphNormalSuffixSize(BlockInfo->RequestedSize);
+            for (Byte = Start; Byte < End; Byte++)
+            {
+                if (*Byte != DPH_NORMAL_FILL_SUFFIX)
+                {
+                    *ValidationInformation |= DPH_VALINFO_BAD_SUFFIX_PATTERN;
+                    SomethingWrong = TRUE;
+                    break;
+                }
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        *ValidationInformation |= DPH_VALINFO_EXCEPTION;
+        SomethingWrong = TRUE;
+    }
+    _SEH2_END;
+
+    return !SomethingWrong;
+}
+
 BOOLEAN NTAPI
 RtlpDphIsNormalFreeHeapBlock(PVOID Block,
                              PULONG ValidationInformation,
                              BOOLEAN CheckFillers)
 {
-    ASSERT(ValidationInformation != NULL);
+    PDPH_BLOCK_INFORMATION BlockInfo;
+    BOOLEAN SomethingWrong = FALSE;
+    PUCHAR Byte, Start, End;
 
-    UNIMPLEMENTED;
+    ASSERT(ValidationInformation != NULL);
     *ValidationInformation = 0;
+
+    _SEH2_TRY
+    {
+        BlockInfo = (PDPH_BLOCK_INFORMATION)Block - 1;
+
+        if (BlockInfo->StartStamp != DPH_NORMAL_FILL_START_STAMP_2)
+        {
+            *ValidationInformation |= DPH_VALINFO_BAD_START_STAMP;
+            SomethingWrong = TRUE;
+        }
+
+        if (DPH_BLOCK_END_STAMP(BlockInfo) != DPH_NORMAL_FILL_END_STAMP_2)
+        {
+            *ValidationInformation |= DPH_VALINFO_BAD_END_STAMP;
+            SomethingWrong = TRUE;
+        }
+
+        if (CheckFillers)
+        {
+            Start = (PUCHAR)Block;
+            End = Start + BlockInfo->RequestedSize;
+            for (Byte = Start; Byte < End; Byte++)
+            {
+                if (*Byte != DPH_NORMAL_FILL_FREE)
+                {
+                    *ValidationInformation |= DPH_VALINFO_BAD_INFIX_PATTERN;
+                    SomethingWrong = TRUE;
+                    break;
+                }
+            }
+
+            Start = (PUCHAR)Block + BlockInfo->RequestedSize;
+            End = Start + RtlpDphNormalSuffixSize(BlockInfo->RequestedSize);
+            for (Byte = Start; Byte < End; Byte++)
+            {
+                if (*Byte != DPH_NORMAL_FILL_SUFFIX)
+                {
+                    *ValidationInformation |= DPH_VALINFO_BAD_SUFFIX_PATTERN;
+                    SomethingWrong = TRUE;
+                    break;
+                }
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        *ValidationInformation |= DPH_VALINFO_EXCEPTION;
+        SomethingWrong = TRUE;
+    }
+    _SEH2_END;
+
+    return !SomethingWrong;
+}
+
+static
+VOID
+RtlpDphAddToDelayedFreeQueue(PDPH_BLOCK_INFORMATION BlockInfo)
+{
+    RtlEnterHeapLock(RtlpDphDelayedFreeQueueLock, TRUE);
+
+    InsertTailList(&RtlpDphDelayedFreeQueue, &BlockInfo->FreeQueue);
+    RtlpDphMemoryUsedByDelayedFreeBlocks += BlockInfo->ActualSize;
+    RtlpDphNumberOfDelayedFreeBlocks++;
+
+    RtlLeaveHeapLock(RtlpDphDelayedFreeQueueLock);
+}
+
+static
+VOID
+RtlpDphTrimDelayedFreeQueue(VOID)
+{
+    PLIST_ENTRY Current;
+    PDPH_BLOCK_INFORMATION BlockInfo;
+    PDPH_HEAP_ROOT BlockRoot;
+    ULONG ValidationInfo = 0;
+
+    RtlEnterHeapLock(RtlpDphDelayedFreeQueueLock, TRUE);
+
+    while (RtlpDphMemoryUsedByDelayedFreeBlocks > DPH_DELAYED_FREE_CACHE_SIZE &&
+           !IsListEmpty(&RtlpDphDelayedFreeQueue))
+    {
+        Current = RemoveHeadList(&RtlpDphDelayedFreeQueue);
+        BlockInfo = CONTAINING_RECORD(Current, DPH_BLOCK_INFORMATION, FreeQueue);
+
+        RtlpDphMemoryUsedByDelayedFreeBlocks -= BlockInfo->ActualSize;
+        RtlpDphNumberOfDelayedFreeBlocks--;
+
+        BlockRoot = DPH_NORMAL_HEAP_DECODE(BlockInfo->Heap);
+        if (!BlockRoot || BlockRoot->Signature != DPH_SIGNATURE)
+        {
+            ValidationInfo = DPH_VALINFO_BAD_POINTER;
+            RtlpDphReportCorruptedBlock(BlockRoot, 11, BlockInfo + 1, ValidationInfo);
+            continue;
+        }
+
+        if (!RtlpDphIsNormalFreeHeapBlock(BlockInfo + 1, &ValidationInfo, TRUE))
+            RtlpDphReportCorruptedBlock(BlockRoot, 11, BlockInfo + 1, ValidationInfo);
+
+        RtlFreeHeap(BlockRoot->NormalHeap, 0, BlockInfo);
+    }
+
+    RtlLeaveHeapLock(RtlpDphDelayedFreeQueueLock);
+}
+
+static
+PVOID
+RtlpDphNormalHeapAllocate(PDPH_HEAP_ROOT DphRoot, ULONG Flags, SIZE_T Size)
+{
+    PDPH_HEAP_BLOCK Node;
+    PDPH_BLOCK_INFORMATION BlockInfo;
+    PUCHAR Base, UserAllocation;
+    SIZE_T SuffixSize, AllocationSize;
+
+    if (Size > 0x7FF00000 - sizeof(DPH_BLOCK_INFORMATION) - MEMORY_ALLOCATION_ALIGNMENT)
+        return NULL;
+
+    SuffixSize = RtlpDphNormalSuffixSize(Size);
+    AllocationSize = sizeof(DPH_BLOCK_INFORMATION) + Size + SuffixSize;
+
+    Node = RtlpDphAllocateNode(DphRoot);
+    if (!Node)
+        return NULL;
+
+    Base = RtlAllocateHeap(DphRoot->NormalHeap, 0, AllocationSize);
+    if (!Base)
+    {
+        RtlpDphReturnNodeToUnusedList(DphRoot, Node);
+        return NULL;
+    }
+
+    UserAllocation = Base + sizeof(DPH_BLOCK_INFORMATION);
+    BlockInfo = (PDPH_BLOCK_INFORMATION)Base;
+    BlockInfo->StartStamp = DPH_NORMAL_FILL_START_STAMP_1;
+    BlockInfo->Heap = DPH_NORMAL_HEAP_ENCODE(DphRoot);
+    BlockInfo->RequestedSize = Size;
+    BlockInfo->ActualSize = AllocationSize;
+    BlockInfo->StackTrace = NULL;
+    DPH_BLOCK_END_STAMP(BlockInfo) = DPH_NORMAL_FILL_END_STAMP_1;
+
+    if (Flags & HEAP_ZERO_MEMORY)
+        RtlZeroMemory(UserAllocation, Size);
+    else
+        RtlFillMemory(UserAllocation, Size, DPH_NORMAL_FILL_ALLOCATED);
+
+    RtlFillMemory(UserAllocation + Size, SuffixSize, DPH_NORMAL_FILL_SUFFIX);
+
+    Node->pUserAllocation = UserAllocation;
+    Node->pVirtualBlock = Base;
+    Node->nVirtualBlockSize = AllocationSize;
+    Node->nVirtualAccessSize = 0;
+    Node->nUserRequestedSize = Size;
+    Node->nUserActualSize = Size + SuffixSize;
+    Node->UserValue = NULL;
+    Node->UserFlags = Flags & HEAP_SETTABLE_USER_FLAGS;
+    Node->StackTrace = NULL;
+
+    RtlpDphPlaceOnBusyList(DphRoot, Node);
+
+    return UserAllocation;
+}
+
+static
+BOOLEAN
+RtlpDphNormalHeapFree(PDPH_HEAP_ROOT DphRoot, PDPH_HEAP_BLOCK Node, PVOID Ptr)
+{
+    PDPH_BLOCK_INFORMATION BlockInfo = (PDPH_BLOCK_INFORMATION)Ptr - 1;
+    ULONG ValidationInfo = 0;
+
+    if (!RtlpDphIsNormalHeapBlock(DphRoot, Ptr, &ValidationInfo, TRUE))
+        RtlpDphReportCorruptedBlock(DphRoot, 1, Ptr, ValidationInfo);
+
+    AVrfInternalHeapFreeNotification(Node->pUserAllocation, Node->nUserRequestedSize);
+
+    RtlpDphRemoveFromBusyList(DphRoot, Node);
+
+    BlockInfo->StartStamp = DPH_NORMAL_FILL_START_STAMP_2;
+    DPH_BLOCK_END_STAMP(BlockInfo) = DPH_NORMAL_FILL_END_STAMP_2;
+    if (Node->nUserRequestedSize)
+        RtlFillMemory(Node->pUserAllocation, Node->nUserRequestedSize, DPH_NORMAL_FILL_FREE);
+    BlockInfo->StackTrace = NULL;
+
+    RtlpDphReturnNodeToUnusedList(DphRoot, Node);
+    RtlpDphAddToDelayedFreeQueue(BlockInfo);
+    RtlpDphTrimDelayedFreeQueue();
+
     return TRUE;
 }
 
@@ -1535,7 +1836,7 @@ RtlpDphShouldAllocateInPageHeap(PDPH_HEAP_ROOT DphRoot,
 }
 
 HANDLE NTAPI
-RtlpPageHeapCreate(ULONG Flags,
+AVrfDebugPageHeapCreate(ULONG Flags,
                    PVOID Addr,
                    SIZE_T TotalSize,
                    SIZE_T CommitSize,
@@ -1598,6 +1899,8 @@ RtlpPageHeapCreate(ULONG Flags,
     DphRoot->HeapFlags = Flags;
     DphRoot->HeapCritSect = (PHEAP_LOCK)((PCHAR)DphRoot + DPH_POOL_SIZE);
     DphRoot->ExtraFlags = RtlpDphGlobalFlags;
+    if (AVrfpShouldUsePageHeap())
+        DphRoot->ExtraFlags |= DPH_EXTRA_FULL_PAGE_HEAP;
 
     ZwQueryPerformanceCounter(&PerfCounter, NULL);
     DphRoot->Seed = PerfCounter.LowPart;
@@ -1606,7 +1909,7 @@ RtlpPageHeapCreate(ULONG Flags,
     InitializeListHead(&DphRoot->AvailableAllocationHead);
 
     /* Create a normal heap for this paged heap */
-    DphRoot->NormalHeap = RtlCreateHeap(Flags, NULL, TotalSize, CommitSize, NULL, (PRTL_HEAP_PARAMETERS)-1);
+    DphRoot->NormalHeap = RtlCreateHeap(Flags & ~HEAP_NO_SERIALIZE, NULL, TotalSize, CommitSize, NULL, (PRTL_HEAP_PARAMETERS)-1);
     if (!DphRoot->NormalHeap)
     {
         ASSERT(FALSE);
@@ -1676,7 +1979,7 @@ RtlpPageHeapCreate(ULONG Flags,
 }
 
 PVOID NTAPI
-RtlpPageHeapDestroy(HANDLE HeapPtr)
+AVrfDebugPageHeapDestroy(HANDLE HeapPtr)
 {
     PDPH_HEAP_ROOT DphRoot;
     PVOID Ptr;
@@ -1714,7 +2017,14 @@ RtlpPageHeapDestroy(HANDLE HeapPtr)
     while (Ptr)
     {
         Node = CONTAINING_RECORD(Ptr, DPH_HEAP_BLOCK, pUserAllocation);
-        if (!(DphRoot->ExtraFlags & DPH_EXTRA_CHECK_UNDERRUN))
+        if (DPH_NODE_IS_NORMAL(Node))
+        {
+            if (!RtlpDphIsNormalHeapBlock(DphRoot, Node->pUserAllocation, &Value, TRUE))
+            {
+                RtlpDphReportCorruptedBlock(DphRoot, 3, Node->pUserAllocation, Value);
+            }
+        }
+        else if (!(DphRoot->ExtraFlags & DPH_EXTRA_CHECK_UNDERRUN))
         {
             if (!RtlpDphIsPageHeapBlock(DphRoot, Node->pUserAllocation, &Value, TRUE))
             {
@@ -1764,7 +2074,7 @@ RtlpPageHeapDestroy(HANDLE HeapPtr)
 }
 
 PVOID NTAPI
-RtlpPageHeapAllocate(IN PVOID HeapPtr,
+AVrfDebugPageHeapAllocate(IN PVOID HeapPtr,
                      IN ULONG Flags,
                      IN SIZE_T Size)
 {
@@ -1810,10 +2120,17 @@ RtlpPageHeapAllocate(IN PVOID HeapPtr,
     /* Add heap flags */
     Flags |= DphRoot->HeapFlags;
 
-    if (!Biased && !RtlpDphShouldAllocateInPageHeap(DphRoot, Size))
+    if (!(DphRoot->ExtraFlags & DPH_EXTRA_FULL_PAGE_HEAP))
     {
-        /* Perform allocation from a normal heap */
-        ASSERT(FALSE);
+        Ptr = RtlpDphNormalHeapAllocate(DphRoot, Flags, Size);
+
+        /* Release the lock */
+        RtlpDphPostProcessing(DphRoot);
+
+        if (!Ptr && (Flags & HEAP_GENERATE_EXCEPTIONS))
+            RtlpDphRaiseException(STATUS_NO_MEMORY);
+
+        return Ptr;
     }
 
     /* Perform heap integrity check if specified by flags */
@@ -1929,13 +2246,13 @@ RtlpPageHeapAllocate(IN PVOID HeapPtr,
 }
 
 BOOLEAN NTAPI
-RtlpPageHeapFree(HANDLE HeapPtr,
+AVrfDebugPageHeapFree(HANDLE HeapPtr,
                  ULONG Flags,
                  PVOID Ptr)
 {
     PDPH_HEAP_ROOT DphRoot;
     PDPH_HEAP_BLOCK Node;
-    ULONG ValidationInfo;
+    ULONG ValidationInfo = 0;
     PDPH_BLOCK_INFORMATION Info;
 
     /* Check for a NULL pointer freeing */
@@ -1968,9 +2285,57 @@ RtlpPageHeapFree(HANDLE HeapPtr,
 
     if (!Node)
     {
-        /* This block was not found in page heap, try a normal heap instead */
-        //RtlpDphNormalHeapFree();
+        if (!(DphRoot->ExtraFlags & DPH_EXTRA_FULL_PAGE_HEAP))
+        {
+            BOOLEAN FreeBlock = FALSE;
+
+            ValidationInfo = 0;
+            _SEH2_TRY
+            {
+                Info = (PDPH_BLOCK_INFORMATION)Ptr - 1;
+                if (Info->Heap == DPH_NORMAL_HEAP_ENCODE(DphRoot) &&
+                    Info->StartStamp == DPH_NORMAL_FILL_START_STAMP_2 &&
+                    DPH_BLOCK_END_STAMP(Info) == DPH_NORMAL_FILL_END_STAMP_2)
+                {
+                    FreeBlock = TRUE;
+                }
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                ValidationInfo |= DPH_VALINFO_EXCEPTION;
+            }
+            _SEH2_END;
+
+            if (FreeBlock)
+            {
+                ULONG FreeValidationInfo = 0;
+
+                RtlpDphIsNormalFreeHeapBlock(Ptr, &FreeValidationInfo, TRUE);
+                RtlpDphReportCorruptedBlock(DphRoot, 1, Ptr,
+                                            FreeValidationInfo | DPH_VALINFO_ALREADY_FREED);
+            }
+            else
+            {
+                if (!ValidationInfo)
+                    ValidationInfo = DPH_VALINFO_BAD_POINTER;
+                RtlpDphReportCorruptedBlock(DphRoot, 1, Ptr, ValidationInfo);
+            }
+
+            RtlpDphPostProcessing(DphRoot);
+            return FALSE;
+        }
+
         ASSERT(FALSE);
+        RtlpDphPostProcessing(DphRoot);
+        return FALSE;
+    }
+
+    if (DPH_NODE_IS_NORMAL(Node))
+    {
+        BOOLEAN Result = RtlpDphNormalHeapFree(DphRoot, Node, Ptr);
+
+        RtlpDphPostProcessing(DphRoot);
+        return Result;
     }
 
     if (!(DphRoot->ExtraFlags & DPH_EXTRA_CHECK_UNDERRUN))
@@ -1987,7 +2352,7 @@ RtlpPageHeapFree(HANDLE HeapPtr,
             /* Set stamps */
             Info = (PDPH_BLOCK_INFORMATION)Node->pUserAllocation - 1;
             Info->StartStamp = DPH_FILL_START_STAMP_2;
-            Info->EndStamp = DPH_FILL_END_STAMP_2;
+            DPH_BLOCK_END_STAMP(Info) = DPH_FILL_END_STAMP_2;
 
             RtlpDphProtectVm(Node->pVirtualBlock, Node->nVirtualAccessSize, PAGE_NOACCESS);
         }
@@ -2021,15 +2386,15 @@ RtlpPageHeapFree(HANDLE HeapPtr,
 }
 
 PVOID NTAPI
-RtlpPageHeapReAllocate(HANDLE HeapPtr,
+AVrfDebugPageHeapReAllocate(HANDLE HeapPtr,
                        ULONG Flags,
                        PVOID Ptr,
                        SIZE_T Size)
 {
     PDPH_HEAP_ROOT DphRoot;
     PDPH_HEAP_BLOCK Node = NULL, AllocatedNode;
-    BOOLEAN Biased = FALSE, UseNormalHeap = FALSE, OldBlockPageHeap = TRUE;
-    ULONG ValidationInfo;
+    BOOLEAN Biased = FALSE, UseNormalHeap = FALSE;
+    ULONG ValidationInfo = 0;
     SIZE_T DataSize;
     PVOID NewAlloc = NULL;
 
@@ -2084,10 +2449,55 @@ RtlpPageHeapReAllocate(HANDLE HeapPtr,
 
     if (!AllocatedNode)
     {
-        /* This block was not found in page heap, try a normal heap instead */
-        //RtlpDphNormalHeapFree();
-        ASSERT(FALSE);
-        OldBlockPageHeap = FALSE;
+        RtlpDphReportCorruptedBlock(DphRoot, 3, Ptr, DPH_VALINFO_BAD_POINTER);
+        RtlpDphPostProcessing(DphRoot);
+        return NULL;
+    }
+
+    if (AllocatedNode && DPH_NODE_IS_NORMAL(AllocatedNode))
+    {
+        if (!RtlpDphIsNormalHeapBlock(DphRoot, AllocatedNode->pUserAllocation, &ValidationInfo, TRUE))
+        {
+            RtlpDphReportCorruptedBlock(DphRoot, 3, AllocatedNode->pUserAllocation, ValidationInfo);
+        }
+
+        NewAlloc = RtlpDphNormalHeapAllocate(DphRoot, Flags, Size);
+        if (!NewAlloc)
+        {
+            RtlpDphPostProcessing(DphRoot);
+
+            if (Flags & HEAP_GENERATE_EXCEPTIONS)
+                RtlpDphRaiseException(STATUS_NO_MEMORY);
+
+            return NULL;
+        }
+
+        if (AllocatedNode->nUserRequestedSize > Size)
+            DataSize = Size;
+        else
+            DataSize = AllocatedNode->nUserRequestedSize;
+
+        if (DataSize != 0)
+            RtlCopyMemory(NewAlloc, Ptr, DataSize);
+
+        Node = RtlpDphFindBusyMemory(DphRoot, NewAlloc);
+        ASSERT(Node != NULL);
+        if (Node)
+        {
+            Node->UserValue = AllocatedNode->UserValue;
+            if (Flags & HEAP_SETTABLE_USER_FLAGS)
+                Node->UserFlags = Flags & HEAP_SETTABLE_USER_FLAGS;
+            else
+                Node->UserFlags = AllocatedNode->UserFlags;
+        }
+
+        RtlpDphNormalHeapFree(DphRoot, AllocatedNode, Ptr);
+
+        if (RtlpDphDebugOptions & DPH_DEBUG_INTERNAL_VALIDATE && !Biased)
+            RtlpDphInternalValidatePageHeap(DphRoot, NULL, 0);
+
+        RtlpDphPostProcessing(DphRoot);
+        return NewAlloc;
     }
 
     /* Check the block */
@@ -2111,7 +2521,7 @@ RtlpPageHeapReAllocate(HANDLE HeapPtr,
     else
     {
         /* Now do a trick: bias the pointer and call our allocate routine */
-        NewAlloc = RtlpPageHeapAllocate((PVOID)POINTER_ADD_BIAS(HeapPtr), Flags, Size);
+        NewAlloc = AVrfDebugPageHeapAllocate((PVOID)POINTER_ADD_BIAS(HeapPtr), Flags, Size);
     }
 
     if (!NewAlloc)
@@ -2157,12 +2567,6 @@ RtlpPageHeapReAllocate(HANDLE HeapPtr,
             Node->UserFlags = AllocatedNode->UserFlags;
     }
 
-    if (!OldBlockPageHeap)
-    {
-        /* Weird scenario, investigate */
-        ASSERT(FALSE);
-    }
-
     /* Mark the old block as no access */
     if (AllocatedNode->nVirtualAccessSize != 0)
     {
@@ -2191,7 +2595,7 @@ RtlpPageHeapReAllocate(HANDLE HeapPtr,
 }
 
 BOOLEAN NTAPI
-RtlpPageHeapGetUserInfo(PVOID HeapHandle,
+AVrfDebugPageHeapGetUserInfo(PVOID HeapHandle,
                         ULONG Flags,
                         PVOID BaseAddress,
                         PVOID *UserValue,
@@ -2233,7 +2637,7 @@ RtlpPageHeapGetUserInfo(PVOID HeapHandle,
 }
 
 BOOLEAN NTAPI
-RtlpPageHeapSetUserValue(PVOID HeapHandle,
+AVrfDebugPageHeapSetUserValue(PVOID HeapHandle,
                          ULONG Flags,
                          PVOID BaseAddress,
                          PVOID UserValue)
@@ -2274,7 +2678,7 @@ RtlpPageHeapSetUserValue(PVOID HeapHandle,
 
 BOOLEAN
 NTAPI
-RtlpPageHeapSetUserFlags(PVOID HeapHandle,
+AVrfDebugPageHeapSetUserFlags(PVOID HeapHandle,
                          ULONG Flags,
                          PVOID BaseAddress,
                          ULONG UserFlagsReset,
@@ -2316,7 +2720,7 @@ RtlpPageHeapSetUserFlags(PVOID HeapHandle,
 }
 
 SIZE_T NTAPI
-RtlpPageHeapSize(HANDLE HeapHandle,
+AVrfDebugPageHeapSizeOfHeap(HANDLE HeapHandle,
                  ULONG Flags,
                  PVOID BaseAddress)
 {
@@ -2357,13 +2761,15 @@ RtlpPageHeapSize(HANDLE HeapHandle,
 
 BOOLEAN
 NTAPI
-RtlpDebugPageHeapValidate(PVOID HeapHandle,
+AVrfDebugPageHeapValidate(PVOID HeapHandle,
                           ULONG Flags,
                           PVOID BaseAddress)
 {
     PDPH_HEAP_ROOT DphRoot;
     PDPH_HEAP_BLOCK Node = NULL;
     BOOLEAN Valid = FALSE;
+    ULONG ValidationInfo = 0;
+    PVOID TableEntry;
 
     /* Get a pointer to the heap root */
     DphRoot = RtlpDphPointerFromHandle(HeapHandle);
@@ -2375,55 +2781,62 @@ RtlpDebugPageHeapValidate(PVOID HeapHandle,
     /* Acquire the heap lock */
     RtlpDphPreProcessing(DphRoot, Flags);
 
-    /* Find busy memory */
     if (BaseAddress)
-        Node = RtlpDphFindBusyMemory(DphRoot, BaseAddress);
-
-    if (!Node)
     {
-        /* This block was not found in page heap, or the request is to validate all normal heap */
-        Valid = RtlpDphNormalHeapValidate(DphRoot, Flags, BaseAddress);
+        Node = RtlpDphFindBusyMemory(DphRoot, BaseAddress);
+        if (!Node)
+        {
+            RtlpDphReportCorruptedBlock(DphRoot, 4, BaseAddress, DPH_VALINFO_BAD_POINTER);
+        }
+        else if (DPH_NODE_IS_NORMAL(Node))
+        {
+            Valid = RtlpDphIsNormalHeapBlock(DphRoot, BaseAddress, &ValidationInfo, TRUE);
+            if (!Valid)
+                RtlpDphReportCorruptedBlock(DphRoot, 4, BaseAddress, ValidationInfo);
+        }
+        else
+        {
+            Valid = RtlpDphIsPageHeapBlock(DphRoot, BaseAddress, &ValidationInfo, TRUE);
+            if (!Valid)
+                RtlpDphReportCorruptedBlock(DphRoot, 4, BaseAddress, ValidationInfo);
+        }
+    }
+    else
+    {
+        Valid = RtlValidateHeap(DphRoot->NormalHeap, Flags, NULL);
+
+        TableEntry = RtlEnumerateGenericTableAvl(&DphRoot->BusyNodesTable, TRUE);
+        while (TableEntry)
+        {
+            Node = CONTAINING_RECORD(TableEntry, DPH_HEAP_BLOCK, pUserAllocation);
+
+            if (DPH_NODE_IS_NORMAL(Node))
+            {
+                if (!RtlpDphIsNormalHeapBlock(DphRoot, Node->pUserAllocation, &ValidationInfo, TRUE))
+                {
+                    RtlpDphReportCorruptedBlock(DphRoot, 4, Node->pUserAllocation, ValidationInfo);
+                    Valid = FALSE;
+                }
+            }
+            else if (!RtlpDphIsPageHeapBlock(DphRoot, Node->pUserAllocation, &ValidationInfo, TRUE))
+            {
+                RtlpDphReportCorruptedBlock(DphRoot, 4, Node->pUserAllocation, ValidationInfo);
+                Valid = FALSE;
+            }
+
+            TableEntry = RtlEnumerateGenericTableAvl(&DphRoot->BusyNodesTable, FALSE);
+        }
     }
 
     /* Leave the heap lock */
     RtlpDphPostProcessing(DphRoot);
-
-    /* Return result of a normal heap validation */
-    if (BaseAddress && !Node)
-        return Valid;
-
-    /* Otherwise return our own result */
-    if (!BaseAddress || Node) Valid = TRUE;
 
     return Valid;
 }
 
 BOOLEAN
 NTAPI
-RtlpDphNormalHeapValidate(PDPH_HEAP_ROOT DphRoot,
-                          ULONG Flags,
-                          PVOID BaseAddress)
-{
-    PDPH_BLOCK_INFORMATION BlockInfo;
-    if (!BaseAddress)
-    {
-        /* Validate all normal heap */
-        return RtlValidateHeap(DphRoot->NormalHeap, Flags, NULL);
-    }
-
-    BlockInfo = (PDPH_BLOCK_INFORMATION)BaseAddress - 1;
-
-    // FIXME: Check is this a normal heap block
-    /*if (!RtlpDphIsNormalHeapBlock(DphRoot, BaseAddress, &ValidationInfo))
-    {
-    }*/
-
-    return RtlValidateHeap(DphRoot->NormalHeap, Flags, BlockInfo);
-}
-
-BOOLEAN
-NTAPI
-RtlpPageHeapLock(HANDLE HeapPtr)
+AVrfDebugPageHeapLock(HANDLE HeapPtr)
 {
     PDPH_HEAP_ROOT DphRoot;
 
@@ -2437,7 +2850,7 @@ RtlpPageHeapLock(HANDLE HeapPtr)
 
 BOOLEAN
 NTAPI
-RtlpPageHeapUnlock(HANDLE HeapPtr)
+AVrfDebugPageHeapUnlock(HANDLE HeapPtr)
 {
     PDPH_HEAP_ROOT DphRoot;
 
