@@ -1903,6 +1903,7 @@ static bool is_preserving_whitespace(const struct domnode *node)
 struct node_get_text_context
 {
     struct string_buffer buffer;
+    size_t last_cdata_end;
     bool first_textual_child;
     bool preserve;
     bool ignored_ws;
@@ -1943,9 +1944,11 @@ static const WCHAR *domnode_get_text_trim_leading(const WCHAR *text, UINT *lengt
     return start;
 }
 
-static void domnode_get_text_trim_trailing(struct string_buffer *buffer)
+static void domnode_get_text_trim_trailing(struct node_get_text_context *context)
 {
-    while (buffer->count && xml_is_space(buffer->data[buffer->count - 1]))
+    struct string_buffer *buffer = &context->buffer;
+
+    while (buffer->count > context->last_cdata_end && xml_is_space(buffer->data[buffer->count - 1]))
         --buffer->count;
 }
 
@@ -2025,7 +2028,10 @@ static void domnode_get_text(const struct domnode *node, struct node_get_text_co
             break;
 
         case NODE_CDATA_SECTION:
-            string_append(buffer, node->data, SysStringLen(node->data));
+            length = SysStringLen(node->data);
+            string_append(buffer, node->data, length);
+            if (length)
+                context->last_cdata_end = buffer->count;
             context->first_textual_child = false;
             context->ignored_ws = false;
             break;
@@ -2144,7 +2150,7 @@ HRESULT node_get_text(struct domnode *node, BSTR *text)
                 domnode_get_text(child, &context);
             }
             if (!context.preserve)
-                domnode_get_text_trim_trailing(&context.buffer);
+                domnode_get_text_trim_trailing(&context);
             return string_to_bstr(&context.buffer, text);
 
         case NODE_ELEMENT:
@@ -2155,7 +2161,7 @@ HRESULT node_get_text(struct domnode *node, BSTR *text)
             context.first_textual_child = true;
             domnode_get_text(node, &context);
             if (!context.preserve)
-                domnode_get_text_trim_trailing(&context.buffer);
+                domnode_get_text_trim_trailing(&context);
             return string_to_bstr(&context.buffer, text);
 
         default:

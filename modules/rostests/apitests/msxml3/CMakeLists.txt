@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     AttributeXml.c
+    CDataText.c
     ReferenceWhitespace.c
     SchemaHexEscape.c
     SchemaQName.c

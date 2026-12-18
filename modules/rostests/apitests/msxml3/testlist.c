@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_AttributeXml(void);
+extern void func_CDataText(void);
 extern void func_ReferenceWhitespace(void);
 extern void func_SchemaHexEscape(void);
 extern void func_SchemaQName(void);
@@ -10,6 +11,7 @@ extern void func_TextNodeValue(void);
 const struct test winetest_testlist[] =
 {
     { "AttributeXml", func_AttributeXml },
+    { "CDataText", func_CDataText },
     { "ReferenceWhitespace", func_ReferenceWhitespace },
     { "SchemaHexEscape", func_SchemaHexEscape },
     { "SchemaQName", func_SchemaQName },
