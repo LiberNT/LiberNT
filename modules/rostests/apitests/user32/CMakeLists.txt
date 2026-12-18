@@ -126,6 +126,7 @@ list(APPEND SOURCE
     GhostWindow.c
     GW_ENABLEDPOPUP.c
     HiddenChildWindowPos.c
+    HiddenTopmostActivation.c
     ImeWindow.c
     ImeWindowZOrder.c
     HookEntry.c

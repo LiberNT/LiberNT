@@ -1544,6 +1544,7 @@ typedef struct _WINPOS_ENTRY
    BOOL bSilent;
    BOOL bDeferActivate;
    BOOL bNoActivate;
+   BOOL bDeferred;
    BOOL bCompositedPureMove;
    BOOL bExposedParent;
    BOOL bRefreshFrame;
@@ -1563,6 +1564,7 @@ typedef struct _WINPOS_BATCH
    PWINPOS_ENTRY Entries;
    UINT Count;
    UINT Alloc;
+   BOOL bDeferred;
    WINPOS_ENTRY Inline[3];
 } WINPOS_BATCH, *PWINPOS_BATCH;
 
@@ -1572,6 +1574,7 @@ WinPosBatchInit(PWINPOS_BATCH Batch)
    Batch->Entries = Batch->Inline;
    Batch->Count = 0;
    Batch->Alloc = _countof(Batch->Inline);
+   Batch->bDeferred = FALSE;
 }
 
 static VOID FASTCALL
@@ -1636,6 +1639,7 @@ WinPosBatchAdd(PWINPOS_BATCH Batch, PWND Window)
    RtlZeroMemory(Entry, sizeof(*Entry));
    Entry->Window = Window;
    Entry->WinPos.hwnd = UserHMGetHandle(Window);
+   Entry->bDeferred = Batch->bDeferred;
    return Entry;
 }
 
@@ -1785,9 +1789,12 @@ WinPosHasTopmostOwned(PWND Window)
 }
 
 static BOOL FASTCALL
-WinPosActivatesWindow(PWND Window, UINT flags)
+WinPosActivatesWindow(PWND Window, UINT flags, BOOL bDeferred)
 {
+   ASSERT(Window != NULL);
    if (flags & SWP_NOACTIVATE)
+      return FALSE;
+   if (!bDeferred && (Window->ExStyle & WS_EX_NOACTIVATE))
       return FALSE;
    if (!(flags & SWP_HIDEWINDOW))
       return TRUE;
@@ -1893,7 +1900,7 @@ WinPosBatchAddRequest(PWINPOS_BATCH Batch, PWND Window, HWND hwndInsertAfter, IN
    }
 
    if (Window->spwndParent && UserIsDesktopWindow(Window->spwndParent) &&
-       WinPosActivatesWindow(Window, flags) &&
+       WinPosActivatesWindow(Window, flags, Batch->bDeferred) &&
        UserHMGetHandle(Window) != UserGetForegroundWindow() && !(flags & SWP_NOZORDER) &&
        hwndGroupAfter != HWND_TOPMOST && hwndGroupAfter != HWND_NOTOPMOST && hwndGroupAfter != HWND_BOTTOM)
    {
@@ -2114,7 +2121,7 @@ WinPosInternalMoveWindow(PWND Window, INT MoveX, INT MoveY)
  */
 static
 BOOL FASTCALL
-WinPosFixupFlags(WINDOWPOS *WinPos, PWND Wnd, BOOL bChained)
+WinPosFixupFlags(WINDOWPOS *WinPos, PWND Wnd, BOOL bChained, BOOL bDeferred)
 {
    PWND Parent;
    POINT pt;
@@ -2161,7 +2168,7 @@ WinPosFixupFlags(WINDOWPOS *WinPos, PWND Wnd, BOOL bChained)
    if (!bChained && WinPos->hwnd != UserGetForegroundWindow() && (Wnd->style & (WS_POPUP | WS_CHILD)) != WS_CHILD)
    {
       /* Bring to the top when activating */
-      if (WinPosActivatesWindow(Wnd, WinPos->flags) && !(WinPos->flags & SWP_NOZORDER) &&
+      if (WinPosActivatesWindow(Wnd, WinPos->flags, bDeferred) && !(WinPos->flags & SWP_NOZORDER) &&
           WinPos->hwndInsertAfter != HWND_TOPMOST && WinPos->hwndInsertAfter != HWND_NOTOPMOST &&
           WinPos->hwndInsertAfter != HWND_BOTTOM)
       {
@@ -3049,7 +3056,7 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
       if (!(WinPos.flags & (SWP_NOACTIVATE|SWP_HIDEWINDOW)))
          co_IntSendMessageNoWait(WinPos.hwnd, WM_CHILDACTIVATE, 0, 0);
    }
-   else if (WinPosActivatesWindow(Window, WinPos.flags) && !Entry->bDeferActivate && !Entry->bNoActivate)
+   else if (WinPosActivatesWindow(Window, WinPos.flags, Entry->bDeferred) && !Entry->bDeferActivate && !Entry->bNoActivate)
    {
       //ERR("SetWindowPos Set FG Window!\n");
       co_WinPosActivateEntry(Window);
@@ -3291,7 +3298,7 @@ co_WinPosBatchRun(PWINPOS_BATCH Batch)
 
       WinPosFitMaximized(Entry->Window, &Entry->WinPos, &Entry->NewWindowRect, &Entry->NewClientRect);
       hwndInsertAfter = Entry->WinPos.hwndInsertAfter;
-      WinPosFixupFlags(&Entry->WinPos, Entry->Window, Entry->bChained || Entry->bNoActivate);
+      WinPosFixupFlags(&Entry->WinPos, Entry->Window, Entry->bChained || Entry->bNoActivate, Entry->bDeferred);
       if (Entry->WinPos.hwndInsertAfter != hwndInsertAfter && !Entry->hwndChainAfter)
          Entry->hwndReportedAfter = WinPosReportedInsertAfter(Entry->Window, &Entry->WinPos);
 
@@ -3324,7 +3331,7 @@ co_WinPosBatchRun(PWINPOS_BATCH Batch)
    {
       Entry = &Batch->Entries[i];
       Entry->bDeferActivate = Batch->Count > 1 && !Entry->bNoActivate &&
-                              WinPosActivatesWindow(Entry->Window, Entry->WinPos.flags) &&
+                              WinPosActivatesWindow(Entry->Window, Entry->WinPos.flags, Entry->bDeferred) &&
                               (Entry->Window->style & (WS_CHILD | WS_POPUP)) != WS_CHILD;
       if (Entry->bActive && (!IntIsWindow(Entry->WinPos.hwnd) || !co_WinPosBatchApply(Entry)))
          Entry->bActive = FALSE;
@@ -4542,6 +4549,7 @@ BOOL FASTCALL IntEndDeferWindowPosEx(HDWP hdwp, BOOL bAsync)
     }
 
     WinPosBatchInit(&Batch);
+    Batch.bDeferred = TRUE;
 
     for (i = 0, winpos = pDWP->acvr; i < pDWP->ccvr; i++, winpos++)
     {
