@@ -15,10 +15,6 @@ if(BUILD_TESTING)
     add_subdirectory(audio)
 endif()
 
-if(BUILD_TESTING AND HOST_TEST_ATL)
-    add_subdirectory(atl)
-endif()
-
 option(HOST_TEST_MMCC "Build native memory-manager and cache-manager tests" ON)
 option(HOST_TEST_KE "Build native kernel executive tests" ON)
 option(HOST_TEST_NTDLL "Build native NT loader and runtime tests" ON)
@@ -326,6 +322,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_RTL)
     add_subdirectory(rtl)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_ATL)
+    add_subdirectory(atl)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_FSRTL)
