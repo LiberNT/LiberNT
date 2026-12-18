@@ -25,6 +25,7 @@
 #define BINARY_DOS      (7)
 #define BINARY_UNIX_EXE (8)
 #define BINARY_UNIX_LIB (9)
+#define BINARY_INVALID_PE (10)
 
 
 typedef enum _ENV_NAME_TYPE
@@ -1210,17 +1211,26 @@ InternalGetBinaryType(HANDLE hFile)
     if(!memcmp(magic, "PE\0\0", sizeof(magic)))
     {
       IMAGE_FILE_HEADER FileHeader;
-      if(!ReadFile(hFile, &FileHeader, sizeof(IMAGE_FILE_HEADER), &Read, NULL) ||
-         (Read != sizeof(IMAGE_FILE_HEADER)))
+      WORD OptionalMagic;
+      LARGE_INTEGER FileSize;
+
+      if(!ReadFile(hFile, &FileHeader, sizeof(FileHeader), &Read, NULL) ||
+         Read != sizeof(FileHeader) || FileHeader.SizeOfOptionalHeader < sizeof(OptionalMagic) ||
+         !ReadFile(hFile, &OptionalMagic, sizeof(OptionalMagic), &Read, NULL) ||
+         Read != sizeof(OptionalMagic) || !GetFileSizeEx(hFile, &FileSize) ||
+         FileSize.QuadPart < (LONGLONG)Header.mz.e_lfanew + (LONGLONG)(sizeof(magic) + sizeof(FileHeader)) +
+                             FileHeader.SizeOfOptionalHeader)
       {
         return BINARY_DOS;
       }
 
-      /* FIXME - detect 32/64 bit */
-
-      if(FileHeader.Characteristics & IMAGE_FILE_DLL)
-        return BINARY_PE_DLL32;
-      return BINARY_PE_EXE32;
+      if (!FileHeader.NumberOfSections || !(FileHeader.Characteristics & IMAGE_FILE_EXECUTABLE_IMAGE))
+        return BINARY_INVALID_PE;
+      if (OptionalMagic == IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+        return FileHeader.Characteristics & IMAGE_FILE_DLL ? BINARY_PE_DLL64 : BINARY_PE_EXE64;
+      if (OptionalMagic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
+        return FileHeader.Characteristics & IMAGE_FILE_DLL ? BINARY_PE_DLL32 : BINARY_PE_EXE32;
+      return BINARY_INVALID_PE;
     }
 
     if(!memcmp(magic, "NE", 2))
@@ -1309,17 +1319,20 @@ GetBinaryTypeW (
       return FALSE;
     }
     case BINARY_PE_EXE32:
-    case BINARY_PE_DLL32:
     {
       *lpBinaryType = SCS_32BIT_BINARY;
       return TRUE;
     }
     case BINARY_PE_EXE64:
-    case BINARY_PE_DLL64:
     {
       *lpBinaryType = SCS_64BIT_BINARY;
       return TRUE;
     }
+    case BINARY_PE_DLL32:
+    case BINARY_PE_DLL64:
+    case BINARY_INVALID_PE:
+      SetLastError(ERROR_BAD_EXE_FORMAT);
+      return FALSE;
     case BINARY_WIN16:
     {
       *lpBinaryType = SCS_WOW_BINARY;
