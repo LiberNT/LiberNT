@@ -398,8 +398,7 @@ static void Enum2ExitingChild(const char *MappingName)
     ExitProcess(0x1234);
 }
 
-/* A program's own cleanup runs after ExitProcess has ended its other threads,
- * and graphics libraries enumerate and open adapters from there. */
+/* DLL cleanup runs after ExitProcess ended the other threads, and opens adapters from there. */
 static void Test_EnumAdapters2_WhileExiting(void)
 {
     char MappingName[64];
