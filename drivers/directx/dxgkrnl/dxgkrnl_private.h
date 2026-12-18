@@ -1873,6 +1873,7 @@ struct _DXGKRNL_CONTEXT
     ULONGLONG                   TraceReadyStart;
     LONG                        TraceReadyEpoch;
     volatile LONG               StreamWorkerQueued;
+    LIST_ENTRY                  PageTableIdleEntry;
     volatile LONG               StreamWaitOperationCount;
     volatile LONG               StreamStopping;
     KEVENT                      StreamDrainedEvent;
@@ -2288,6 +2289,11 @@ struct _DXGKRNL_PROCESS
     ULONG                       PageTableFenceId;
     /* Counts the recorded page-table changes, under GpuVaLock. */
     volatile LONG               PageTableUpdateSequence;
+    KSPIN_LOCK                  PageTableIdleLock;
+    LIST_ENTRY                  PageTableIdleWaiters;
+    volatile LONG               PageTableIdleHold;
+    volatile LONG               PageTableIdleDispatching;
+    PVOID                       PageTableIdleOpenEngine;
 
     /*
      * Root page table (a DXGKRNL_GPUVA_PAGE_TABLE, dxgkrnl-managed).
@@ -4954,6 +4960,11 @@ BOOLEAN
 DxgkPagingOperationSupported(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ DXGKRNL_PAGING_OP_TYPE Type);
+
+ULONG
+DxgkpPagingNode(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG RequestedNode);
 
 NTSTATUS
 DxgkPagingExecuteBatch(

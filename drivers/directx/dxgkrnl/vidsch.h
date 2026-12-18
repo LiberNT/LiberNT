@@ -699,6 +699,22 @@ VidSchKickEngines(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 NTSTATUS
+VidSchIdleAddressSpace(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ struct _DXGKRNL_PROCESS *Process);
+
+VOID
+VidSchReleaseAddressSpace(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ struct _DXGKRNL_PROCESS *Process);
+
+VOID
+VidSchOpenAddressSpaceEngine(
+    _In_ struct _DXGKRNL_ADAPTER *Adapter,
+    _Inout_ struct _DXGKRNL_PROCESS *Process,
+    _In_ ULONG NodeOrdinal);
+
+NTSTATUS
 VidSchResetEngine(
     _In_ struct _DXGKRNL_ADAPTER *Adapter,
     _In_ ULONG                    EngineOrdinal,
