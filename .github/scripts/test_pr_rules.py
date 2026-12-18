@@ -338,14 +338,49 @@ class Comment(unittest.TestCase):
 
     def test_newcomer_gets_thanks_and_welcome(self):
         text = pr_rules.render(self.pr("FIRST_TIME_CONTRIBUTOR"), self.result(TABLE), CONFIG)
-        self.assertIn("Thank you for your contribution, @someone!", text)
+        self.assertTrue(text.startswith(pr_rules.MARKER + "\nThanks for the PR, @someone!"))
         self.assertIn("discord.gg", text)
         self.assertIn("matrix.to", text)
+        self.assertLess(text.index("Once that's sorted"), text.index("Welcome to LiberNT!"))
 
     def test_contributor_gets_thanks_only(self):
         text = pr_rules.render(self.pr("CONTRIBUTOR"), self.result(TABLE), CONFIG)
-        self.assertIn("Thank you", text)
+        self.assertIn("Thanks for the PR, @someone!", text)
         self.assertNotIn("discord.gg", text)
+
+    def test_passing_pull_request_says_everything_is_in_order(self):
+        text = pr_rules.render(self.pr("CONTRIBUTOR"), self.result(TABLE + "\nAI-assisted with Claude.\n"), CONFIG)
+        self.assertEqual(text.splitlines()[1],
+                         "Thanks a lot for the PR, @someone, really appreciate the work. Everything's in order:")
+        self.assertEqual(text.count(":white_check_mark:"), 4)
+        self.assertNotIn(":x:", text)
+        self.assertTrue(text.endswith("\nA reviewer will take it from there, they may approve it, "
+                                      "request changes, or close the PR."))
+
+    def test_failing_check_names_itself_and_says_what_to_fix(self):
+        text = pr_rules.render(self.pr("CONTRIBUTOR"), self.result(TABLE), CONFIG)
+        lines = text.splitlines()
+        self.assertIn("While waiting on a maintainer, please consider fixing the checks that need attention:", lines[1])
+        at = lines.index("- :x: AI use is declared")
+        self.assertTrue(lines[at + 1].startswith("  - End the description with an **AI assistance** section"))
+        self.assertEqual(text.count(":white_check_mark:"), 3)
+        self.assertTrue(text.endswith("\nOnce that's sorted, a reviewer will take it from there, they may approve it, "
+                                      "request changes, or close the PR."))
+
+    def test_long_problem_stays_inside_its_check(self):
+        text = pr_rules.render(self.pr("CONTRIBUTOR"), self.result("AI-assisted with Claude."), CONFIG)
+        lines = text.splitlines()
+        at = lines.index("- :x: Test table")
+        self.assertTrue(lines[at + 1].startswith("  - This change adds code"))
+        self.assertIn("    | Test | Windows 11 | LiberNT before | LiberNT after |", lines)
+        end = next(i for i in range(at + 1, len(lines)) if lines[i].startswith("- "))
+        self.assertTrue(lines[end].startswith("- :white_check_mark: Commit messages follow"))
+        self.assertTrue(all(line.startswith("  ") for line in lines[at + 1:end]))
+
+    def test_maintainer_gets_no_thanks(self):
+        text = pr_rules.render(self.pr("MEMBER"), self.result(TABLE), CONFIG)
+        self.assertEqual(text.splitlines()[1], "Please consider fixing the checks that need attention:")
+        self.assertNotIn("Thanks", text)
 
     def test_maintainer_gets_no_comment_when_all_pass(self):
         good = self.result(TABLE + "\nAI-assisted with Claude.\n")
@@ -354,7 +389,7 @@ class Comment(unittest.TestCase):
             self.assertFalse(pr_rules.wanted(self.pr(association), good, None))
             self.assertTrue(pr_rules.wanted(self.pr(association), good, {"body": ""}))
             self.assertTrue(pr_rules.wanted(self.pr(association), self.result(TABLE), None))
-            self.assertNotIn("Thank you", pr_rules.render(self.pr(association), self.result(TABLE), CONFIG))
+            self.assertNotIn("Thanks", pr_rules.render(self.pr(association), self.result(TABLE), CONFIG))
         self.assertTrue(pr_rules.wanted(self.pr("COLLABORATOR"), good, None))
 
     def test_commit_list_is_capped(self):
