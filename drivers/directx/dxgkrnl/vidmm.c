@@ -10129,7 +10129,7 @@ DxgkpCreateAllocationCaptured(
         goto Cleanup;
     }
     RtlZeroMemory(CreateRollbackAllocations, (SIZE_T)pCreateAllocation->NumAllocations * sizeof(*CreateRollbackAllocations));
-    if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+    if (!(SystemMemoryMode == UserMode ? DxgkBeginKmdTransactionAcrossReset(Adapter, Device) : DxgkBeginKmdTransactionPastMonitorPower(Adapter)))
     {
         Status = STATUS_DEVICE_NOT_READY;
         goto Cleanup;

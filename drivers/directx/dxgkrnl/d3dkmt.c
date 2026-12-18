@@ -7060,7 +7060,7 @@ DxgkpEscapeCaptured(
     }
     else
     {
-        if (!DxgkAcquireMiniportCallback(Adapter))
+        if (!DxgkAcquireMiniportCallbackAcrossReset(Adapter, EscDevice))
         {
             Status = STATUS_DELETE_PENDING;
             goto Cleanup;
@@ -11884,7 +11884,7 @@ DxgkSubmitCommand(
      * through VidMm. The scheduler pins an existing command mapping when
      * present, but an absent mapping must not reject that driver contract. */
 
-    if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+    if (!DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
     {
         DxgkDereferenceContext(Context);
         return STATUS_DELETE_PENDING;
@@ -11923,6 +11923,11 @@ DxgkSubmitCommand(
                              Context,
                              Deadline,
                              &KmdTransaction);
+                if (Status == STATUS_DELETE_PENDING && !KmdTransaction && InterlockedCompareExchange(&Context->Destroying, 0, 0) == 0 && DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
+                {
+                    KmdTransaction = TRUE;
+                    Status = STATUS_SUCCESS;
+                }
                 if (!NT_SUCCESS(Status) && Status != STATUS_DEVICE_BUSY)
                     break;
                 RoomStatus = VidSchPolicySubmitRoomStatus(DxgkpDeviceExecutionActive(Device),
@@ -11938,7 +11943,7 @@ DxgkSubmitCommand(
                     ASSERT(!KmdTransaction);
                     Deadline = KeQueryInterruptTime() +
                                (ULONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000ULL;
-                    if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                    if (!DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
                     {
                         Status = STATUS_DELETE_PENDING;
                         break;
@@ -11977,7 +11982,7 @@ DxgkSubmitCommand(
                 KmdTransaction = FALSE;
                 Slice.QuadPart = -(LONGLONG)VIDSCH_CONTEXT_BACKPRESSURE_MS * 10000LL;
                 (VOID)KeWaitForSingleObject(&Adapter->FenceProgressEvent, Executive, KernelMode, FALSE, &Slice);
-                if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+                if (!DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
                 {
                     Status = STATUS_DELETE_PENDING;
                     break;
