@@ -18,3 +18,5 @@ add_test(NAME fsrtl_expression COMMAND fsrtl_expression)
 set_tests_properties(fsrtl_expression PROPERTIES TIMEOUT 20)
 
 host_c_test(NAME fsrtl.filter_no_pool SOURCE t_filter_no_pool.c COMPONENT ntoskrnl)
+host_c_test(NAME fsrtl.notify_cancel_cleanup SOURCE t_notify_cancel_cleanup.c COMPONENT ntoskrnl
+    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/ntos/include LIBS pthread TIMEOUT 20)
