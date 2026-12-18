@@ -6634,7 +6634,7 @@ HandleTrayContextMenu:
         }
         if(!wParam)
         {
-            rc = (RECT*)wParam;
+            rc = (RECT*)lParam;
         }
         else
         {
