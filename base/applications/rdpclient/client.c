@@ -137,10 +137,25 @@ BOOL RdpClientCompleteSettings(rdpSettings *settings)
         !freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate,
                                    !freerdp_settings_get_bool(settings, FreeRDP_SmartSizing)))
         return FALSE;
-    if (OpenH264ClientEnabled() && OpenH264Load()) return TRUE;
+    if (OpenH264ClientEnabled() && OpenH264Load())
+        return TRUE;
     return freerdp_settings_set_bool(settings, FreeRDP_GfxH264, FALSE) &&
            freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE) &&
            freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, FALSE);
+}
+
+BOOL RdpClientIsAdmin(void)
+{
+    SID_IDENTIFIER_AUTHORITY authority = SECURITY_NT_AUTHORITY;
+    PSID admins = NULL;
+    BOOL member = FALSE;
+    if (!AllocateAndInitializeSid(&authority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0,
+                                  0, 0, &admins))
+        return FALSE;
+    if (!CheckTokenMembership(NULL, admins, &member))
+        member = FALSE;
+    FreeSid(admins);
+    return member;
 }
 
 BOOL RdpClientSetTitle(rdpSettings *settings, const char *file, const char *product)

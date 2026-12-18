@@ -307,8 +307,39 @@ static void TestClientInstallKeepsLibrary(void)
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, OPENH264_CLIENT_KEY);
 }
 
+static void TestAdmin(void)
+{
+    SID_IDENTIFIER_AUTHORITY authority = SECURITY_NT_AUTHORITY;
+    TOKEN_GROUPS *groups;
+    PSID admins = NULL;
+    HANDLE token;
+    DWORD size = 0, i;
+    BOOL expected = FALSE;
+
+    ok(OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token), "OpenProcessToken failed: %lu\n", GetLastError());
+    ok(AllocateAndInitializeSid(&authority, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
+                                &admins),
+       "AllocateAndInitializeSid failed: %lu\n", GetLastError());
+    GetTokenInformation(token, TokenGroups, NULL, 0, &size);
+    groups = malloc(size);
+    ok(groups && GetTokenInformation(token, TokenGroups, groups, size, &size), "TokenGroups failed: %lu\n",
+       GetLastError());
+    for (i = 0; groups && admins && i < groups->GroupCount; ++i)
+    {
+        if (EqualSid(groups->Groups[i].Sid, admins) && (groups->Groups[i].Attributes & SE_GROUP_ENABLED) &&
+            !(groups->Groups[i].Attributes & SE_GROUP_USE_FOR_DENY_ONLY))
+            expected = TRUE;
+    }
+    ok(RdpClientIsAdmin() == expected, "RdpClientIsAdmin returned %d, the token says %d\n", RdpClientIsAdmin(),
+       expected);
+    free(groups);
+    FreeSid(admins);
+    CloseHandle(token);
+}
+
 START_TEST(ClientH264)
 {
+    TestAdmin();
     TestPlantedLibrary();
     TestClientOption();
     TestClientRemoveKeepsServerLibrary();

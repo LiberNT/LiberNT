@@ -100,6 +100,9 @@ BEGIN
     AUTOCHECKBOX "視覚スタイル", IDC_THEMES, 48, 130, 178, 10
     AUTOCHECKBOX "ビットマップのキャッシュを保持する(&A)", IDC_BITMAPCACHE, 8, 170, 224, 10
     AUTOCHECKBOX "接続が切れたら再接続する(&E)", IDC_RECONNECT, 8, 184, 224, 10
+    AUTOCHECKBOX "H.264 ビデオ コーデックを使用する (OpenH264)", IDC_H264, 8, 198, 224, 10
+    LTEXT "OpenH264 Video Codec provided by Cisco Systems, Inc.", -1, 20, 210, 212, 8, SS_NOPREFIX
+    CONTROL "<a>OpenH264 のライセンス</a>", IDC_H264_LICENSE, "SysLink", WS_TABSTOP, 20, 220, 212, 10
 END
 
 IDD_ADVANCED DIALOGEX 0, 0, 236, 236
@@ -224,4 +227,7 @@ BEGIN
     IDS_GATEWAY_UNUSED "RD ゲートウェイ サーバーはリモート コンピューターへの接続に使われません。"
     IDS_GATEWAY_DETECTED "RD ゲートウェイ サーバーの設定は自動的に検出されます。"
     IDS_GATEWAY_USED "RD ゲートウェイ サーバーへの接続時に資格情報の入力を求められます。"
+    IDS_H264_CONFIRM "リモート デスクトップで、動画など動きのある部分を H.264 で受け取ります。そのために Cisco の OpenH264 バイナリを ciscobinary.openh264.org からダウンロードします。\n\nOpenH264 をダウンロードしますか?"
+    IDS_H264_FAILED "OpenH264 を変更できませんでした:\n%ls"
+    IDS_H264_LICENSE "OpenH264 のライセンス"
 END

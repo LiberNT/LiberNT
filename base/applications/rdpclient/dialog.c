@@ -18,6 +18,7 @@
 #include <freerdp/client/cmdline.h>
 #include <freerdp/channels/rdpdr.h>
 #include "client.h"
+#include "openh264.h"
 #include "dialog.h"
 #include "resource.h"
 #include "store.h"
@@ -55,6 +56,8 @@ typedef struct DIALOG
     UINT IconCount;
     SCREEN_SIZE Sizes[SIZE_COUNT];
     int SizeCount;
+    HANDLE H264Worker;
+    BOOL H264Enable;
 } DIALOG;
 
 static const struct
@@ -437,6 +440,8 @@ static void LoadPages(DIALOG *dialog)
     UpdateFeatures(dialog, experience, FALSE);
     CheckItem(experience, IDC_BITMAPCACHE, GetInt(file, "bitmapcachepersistenable", 1));
     CheckItem(experience, IDC_RECONNECT, GetInt(file, "autoreconnection enabled", 1));
+    CheckItem(experience, IDC_H264, OpenH264ClientEnabled());
+    EnableWindow(GetDlgItem(experience, IDC_H264), RdpClientIsAdmin());
 
     FillCombo(dialog, advanced, IDC_AUTHENTICATION, AuthenticationNames, ARRAYSIZE(AuthenticationNames));
     SendDlgItemMessageW(advanced, IDC_AUTHENTICATION, CB_SETCURSEL,
@@ -881,6 +886,78 @@ static INT_PTR CALLBACK GatewayProc(HWND window, UINT message, WPARAM wParam, LP
     return FALSE;
 }
 
+static DWORD WINAPI H264Worker(void *parameter)
+{
+    DIALOG *dialog = parameter;
+    DWORD error = dialog->H264Enable ? OpenH264ClientInstall() : OpenH264ClientRemove();
+    PostMessageW(dialog->Window, WM_APP + 1, error, 0);
+    return error;
+}
+
+static void ChangeH264(DIALOG *dialog, HWND page)
+{
+    BOOL enable = Checked(page, IDC_H264);
+    WCHAR text[TEXT_MAX], title[TEXT_MAX];
+    if (dialog->H264Worker)
+        return;
+    if (enable)
+    {
+        LoadStringW(dialog->Instance, IDS_H264_CONFIRM, text, ARRAYSIZE(text));
+        LoadStringW(dialog->Instance, IDS_TITLE, title, ARRAYSIZE(title));
+        if (MessageBoxW(dialog->Window, text, title, MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
+        {
+            CheckItem(page, IDC_H264, FALSE);
+            return;
+        }
+    }
+    dialog->H264Enable = enable;
+    dialog->H264Worker = CreateThread(NULL, 0, H264Worker, dialog, 0, NULL);
+    if (!dialog->H264Worker)
+    {
+        CheckItem(page, IDC_H264, OpenH264ClientEnabled());
+        return;
+    }
+    if (GetFocus() == GetDlgItem(page, IDC_H264))
+        SendMessageW(dialog->Window, WM_NEXTDLGCTL, 0, FALSE);
+    EnableWindow(GetDlgItem(page, IDC_H264), FALSE);
+}
+
+static void H264Changed(DIALOG *dialog, DWORD error)
+{
+    HWND page = dialog->Pages[3];
+    WCHAR message[TEXT_MAX];
+    assert(dialog->H264Worker);
+    WaitForSingleObject(dialog->H264Worker, INFINITE);
+    CloseHandle(dialog->H264Worker);
+    dialog->H264Worker = NULL;
+    CheckItem(page, IDC_H264, OpenH264ClientEnabled());
+    EnableWindow(GetDlgItem(page, IDC_H264), RdpClientIsAdmin());
+    if (error == ERROR_SUCCESS)
+        return;
+    if (!FormatMessageW(FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS, NULL, error, 0, message,
+                        ARRAYSIZE(message), NULL))
+        _snwprintf(message, ARRAYSIZE(message), L"%lu", error);
+    message[ARRAYSIZE(message) - 1] = L'\0';
+    ShowMessage(dialog, dialog->Window, IDS_H264_FAILED, message, MB_OK | MB_ICONERROR);
+}
+
+static void ShowH264License(DIALOG *dialog)
+{
+    HRSRC resource = FindResourceW(dialog->Instance, MAKEINTRESOURCEW(IDR_OPENH264_LICENSE), (LPCWSTR)RT_RCDATA);
+    const char *text = resource ? LockResource(LoadResource(dialog->Instance, resource)) : NULL;
+    int length = text ? (int)SizeofResource(dialog->Instance, resource) : 0;
+    WCHAR *license, title[TEXT_MAX];
+    if (!length)
+        return;
+    license = calloc((size_t)length + 1, sizeof(WCHAR));
+    if (!license)
+        return;
+    MultiByteToWideChar(CP_UTF8, 0, text, length, license, length);
+    LoadStringW(dialog->Instance, IDS_H264_LICENSE, title, ARRAYSIZE(title));
+    MessageBoxW(dialog->Window, license, title, MB_OK | MB_ICONINFORMATION);
+    free(license);
+}
+
 static INT_PTR CALLBACK PageProc(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 {
     DIALOG *dialog = GetDialog(window);
@@ -930,6 +1007,18 @@ static INT_PTR CALLBACK PageProc(HWND window, UINT message, WPARAM wParam, LPARA
         case IDC_SPEED:
             if (HIWORD(wParam) == CBN_SELCHANGE)
                 UpdateFeatures(dialog, window, TRUE);
+            return TRUE;
+        case IDC_H264:
+            if (HIWORD(wParam) == BN_CLICKED)
+                ChangeH264(dialog, window);
+            return TRUE;
+        }
+        break;
+    case WM_NOTIFY:
+        if (((NMHDR *)lParam)->idFrom == IDC_H264_LICENSE &&
+            (((NMHDR *)lParam)->code == NM_CLICK || ((NMHDR *)lParam)->code == NM_RETURN))
+        {
+            ShowH264License(dialog);
             return TRUE;
         }
         break;
@@ -1046,6 +1135,9 @@ static INT_PTR CALLBACK ConnectProc(HWND window, UINT message, WPARAM wParam, LP
     case WM_APP:
         UpdateHint(dialog);
         return TRUE;
+    case WM_APP + 1:
+        H264Changed(dialog, (DWORD)wParam);
+        return TRUE;
     case WM_NOTIFY:
         if (((NMHDR *)lParam)->idFrom == IDC_TABS && ((NMHDR *)lParam)->code == TCN_SELCHANGE)
             ShowPage(dialog);
@@ -1072,6 +1164,12 @@ static INT_PTR CALLBACK ConnectProc(HWND window, UINT message, WPARAM wParam, LP
         }
         break;
     case WM_DESTROY:
+        if (dialog->H264Worker)
+        {
+            WaitForSingleObject(dialog->H264Worker, INFINITE);
+            CloseHandle(dialog->H264Worker);
+            dialog->H264Worker = NULL;
+        }
         for (i = 0; i < dialog->IconCount; ++i)
             DestroyIcon(dialog->Icons[i]);
         dialog->IconCount = 0;
@@ -1088,7 +1186,8 @@ static INT_PTR CALLBACK ConnectProc(HWND window, UINT message, WPARAM wParam, LP
 
 INT_PTR RdpClientConnectDialog(HINSTANCE instance, rdpFile **file, WCHAR *path, size_t count)
 {
-    INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_TAB_CLASSES | ICC_BAR_CLASSES | ICC_TREEVIEW_CLASSES };
+    INITCOMMONCONTROLSEX controls = { sizeof(controls), ICC_TAB_CLASSES | ICC_BAR_CLASSES | ICC_TREEVIEW_CLASSES |
+                                                                 ICC_LINK_CLASS };
     DIALOG dialog;
     INT_PTR result;
     assert(file && *file);

@@ -100,6 +100,9 @@ BEGIN
     AUTOCHECKBOX "Visual styles", IDC_THEMES, 48, 130, 178, 10
     AUTOCHECKBOX "Persistent bitmap c&aching", IDC_BITMAPCACHE, 8, 170, 224, 10
     AUTOCHECKBOX "R&econnect if the connection is dropped", IDC_RECONNECT, 8, 184, 224, 10
+    AUTOCHECKBOX "Use the H.264 video codec (OpenH264)", IDC_H264, 8, 198, 224, 10
+    LTEXT "OpenH264 Video Codec provided by Cisco Systems, Inc.", -1, 20, 210, 212, 8, SS_NOPREFIX
+    CONTROL "<a>OpenH264 license</a>", IDC_H264_LICENSE, "SysLink", WS_TABSTOP, 20, 220, 212, 10
 END
 
 IDD_ADVANCED DIALOGEX 0, 0, 236, 236
@@ -224,4 +227,7 @@ BEGIN
     IDS_GATEWAY_UNUSED "The RD Gateway server is not used to connect to the remote computer."
     IDS_GATEWAY_DETECTED "RD Gateway server settings are detected automatically."
     IDS_GATEWAY_USED "You will be asked for credentials when you connect to the RD Gateway server."
+    IDS_H264_CONFIRM "Remote Desktop receives video and other moving content as H.264. To do that, Cisco's OpenH264 binary is downloaded from ciscobinary.openh264.org.\n\nDownload OpenH264?"
+    IDS_H264_FAILED "OpenH264 could not be changed:\n%ls"
+    IDS_H264_LICENSE "OpenH264 license"
 END

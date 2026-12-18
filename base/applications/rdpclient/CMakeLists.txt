@@ -19,6 +19,7 @@ endif()
 
 file(GLOB _rdpclient_rc_deps lang/*.rc ${_rdpclient_resources}/*.*)
 add_rc_deps(rdpclient.rc ${_rdpclient_rc_deps} ${CMAKE_CURRENT_SOURCE_DIR}/res/rdpclient.ico
+    ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/res/OpenH264License.txt
     ${CMAKE_CURRENT_SOURCE_DIR}/rdpclient.exe.manifest)
 add_executable(rdpclient
     client.c
@@ -28,7 +29,8 @@ add_executable(rdpclient
     store.c
     ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c
     rdpclient.rc)
-target_include_directories(rdpclient PRIVATE ${_rdpclient_resources} ${REACTOS_SOURCE_DIR}/base/services/rdpserver)
+target_include_directories(rdpclient PRIVATE ${_rdpclient_resources} ${REACTOS_SOURCE_DIR}/base/services/rdpserver
+    ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/res)
 target_compile_definitions(rdpclient PRIVATE __STDC_NO_THREADS__=1 UNICODE _UNICODE)
 set_property(TARGET rdpclient PROPERTY CXX_STANDARD 17)
 set_property(TARGET rdpclient PROPERTY CXX_STANDARD_REQUIRED ON)
