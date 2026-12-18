@@ -79,6 +79,69 @@ static void CheckTab(TestWindow &window, const Profile &profile, PCWSTR section,
         ok(msg.lParam == 0, "Tab after %ls returned %ld\n", section, (LONG)msg.lParam);
 }
 
+static bool EndsWith(const std::wstring &text, const std::wstring &tail)
+{
+    return text.size() >= tail.size() && !text.compare(text.size() - tail.size(), tail.size(), tail);
+}
+
+static void CheckLongPath(TestWindow &window, const Profile &profile)
+{
+    std::vector<BYTE> saved;
+    std::wstring value;
+    DWORD type = REG_SZ, size = 0, disposition;
+    HKEY key;
+
+    LSTATUS error = RegCreateKeyExW(HKEY_CURRENT_USER, L"Environment", 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE,
+                                    NULL, &key, &disposition);
+    ok(error == ERROR_SUCCESS, "Cannot open the user environment key: %ld\n", error);
+    if (error != ERROR_SUCCESS)
+        return;
+
+    error = RegQueryValueExW(key, L"Path", NULL, &type, NULL, &size);
+    bool existed = error == ERROR_SUCCESS;
+    ok(existed || error == ERROR_FILE_NOT_FOUND, "Cannot query the user Path: %ld\n", error);
+    if (existed)
+    {
+        saved.resize(size);
+        error = RegQueryValueExW(key, L"Path", NULL, &type, saved.data(), &size);
+        ok(error == ERROR_SUCCESS, "Cannot save the user Path: %ld\n", error);
+        saved.resize(size);
+    }
+    if (error != ERROR_SUCCESS && error != ERROR_FILE_NOT_FOUND)
+    {
+        RegCloseKey(key);
+        if (disposition == REG_CREATED_NEW_KEY)
+            RegDeleteKeyW(HKEY_CURRENT_USER, L"Environment");
+        return;
+    }
+
+    for (int i = 0; value.size() < 1900; i++)
+        value += L"C:\\LntTerminalLong" + std::to_wstring(i) + L";";
+    value += L"C:\\LntTerminalLongTail";
+    error = RegSetValueExW(key, L"Path", 0, REG_SZ, (const BYTE *)value.c_str(), (DWORD)((value.size() + 1) * sizeof(WCHAR)));
+    ok(error == ERROR_SUCCESS, "Cannot set a long user Path: %ld\n", error);
+    if (error == ERROR_SUCCESS)
+    {
+        std::wstring path = UserPath();
+        ok(EndsWith(path, value), "The user block dropped the %u-character user Path, its Path has %u characters\n",
+           (unsigned)value.size(), (unsigned)path.size());
+        CheckTab(window, profile, L"Environment", path.c_str());
+        ok(EndsWith(Variable(L"Path"), value), "Terminal dropped the long user Path\n");
+    }
+
+    if (existed)
+        error = RegSetValueExW(key, L"Path", 0, type, saved.data(), (DWORD)saved.size());
+    else
+        error = RegDeleteValueW(key, L"Path");
+    ok(error == ERROR_SUCCESS, "Cannot restore the user Path: %ld\n", error);
+    RegCloseKey(key);
+    if (disposition == REG_CREATED_NEW_KEY)
+    {
+        error = RegDeleteKeyW(HKEY_CURRENT_USER, L"Environment");
+        ok(error == ERROR_SUCCESS, "Cannot delete the user environment key: %ld\n", error);
+    }
+}
+
 START_TEST(Environment)
 {
     char **args;
@@ -111,6 +174,7 @@ START_TEST(Environment)
         CheckTab(window, profile, L"intl", stale);
         CheckTab(window, profile, L"Environment", path.c_str());
         CheckTab(window, profile, L"environment", path.c_str());
+        CheckLongPath(window, profile);
     }
     ok(SetEnvironmentStringsW(saved), "Cannot restore environment\n");
     FreeEnvironmentStringsW(saved);
