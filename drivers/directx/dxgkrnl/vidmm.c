@@ -3875,7 +3875,7 @@ DxgkVidMmCreateOpenResource(
         return STATUS_ACCESS_DENIED;
     if ((SIZE_T)AllocationCount > MAXULONG_PTR / sizeof(*OpenInfo) || (SIZE_T)AllocationCount > MAXULONG_PTR / sizeof(*Resource->OpenAllocations) || (SIZE_T)AllocationCount > MAXULONG_PTR / sizeof(*Resource->OpenBindingScratch))
         return STATUS_INTEGER_OVERFLOW;
-    if (!DxgkBeginKmdTransaction(Adapter))
+    if (!DxgkBeginKmdTransactionAcrossReset(Adapter, Device))
         return STATUS_DEVICE_NOT_READY;
     KmdTransactionStarted = TRUE;
     if (InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
