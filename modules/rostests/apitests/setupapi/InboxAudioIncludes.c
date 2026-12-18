@@ -72,14 +72,21 @@ CheckHardwareSection(HINF Inf, PCWSTR Section)
 
 START_TEST(InboxAudioIncludes)
 {
+    static const WCHAR InfName[] = L"\\inf\\acxhdaudiop.inf";
     WCHAR Path[MAX_PATH], Service[64];
     INFCONTEXT Line;
     ULONG Index;
+    UINT Length;
     INT Flags = 0;
+    BOOL Read;
     HINF Inf;
 
-    GetWindowsDirectoryW(Path, ARRAYSIZE(Path));
-    lstrcatW(Path, L"\\inf\\acxhdaudiop.inf");
+    Length = GetWindowsDirectoryW(Path, ARRAYSIZE(Path));
+    ok(Length != 0 && Length + ARRAYSIZE(InfName) <= ARRAYSIZE(Path),
+       "GetWindowsDirectoryW returned %u: %lu\n", Length, GetLastError());
+    if (Length == 0 || Length + ARRAYSIZE(InfName) > ARRAYSIZE(Path))
+        return;
+    lstrcatW(Path, InfName);
     Inf = SetupOpenInfFileW(Path, NULL, INF_STYLE_WIN4, NULL);
     ok(Inf != INVALID_HANDLE_VALUE, "SetupOpenInfFileW(%ls) failed: %lu\n", Path, GetLastError());
     if (Inf == INVALID_HANDLE_VALUE)
@@ -88,12 +95,15 @@ START_TEST(InboxAudioIncludes)
     for (Index = 0; Index < ARRAYSIZE(NeededSections); Index++)
         ok(SetupGetLineCountW(Inf, NeededSections[Index]) >= 0, "%ls is missing\n", NeededSections[Index]);
 
-    ok(SetupFindFirstLineW(Inf, L"Audio_Device.NT.Services", L"AddService", &Line) &&
-       SetupGetStringFieldW(&Line, 1, Service, ARRAYSIZE(Service), NULL) &&
-       SetupGetIntField(&Line, 2, &Flags),
-       "Audio_Device.NT.Services installs no service: %lu\n", GetLastError());
-    ok(Service[0] != UNICODE_NULL, "Audio_Device.NT.Services names no service\n");
-    ok(Flags & SPSVCINST_ASSOCSERVICE, "the service of Audio_Device.NT.Services is not the function driver: 0x%x\n", Flags);
+    Read = SetupFindFirstLineW(Inf, L"Audio_Device.NT.Services", L"AddService", &Line) &&
+           SetupGetStringFieldW(&Line, 1, Service, ARRAYSIZE(Service), NULL) &&
+           SetupGetIntField(&Line, 2, &Flags);
+    ok(Read, "Audio_Device.NT.Services installs no service: %lu\n", GetLastError());
+    if (Read)
+    {
+        ok(Service[0] != UNICODE_NULL, "Audio_Device.NT.Services names no service\n");
+        ok(Flags & SPSVCINST_ASSOCSERVICE, "the service of Audio_Device.NT.Services is not the function driver: 0x%x\n", Flags);
+    }
 
     CheckHardwareSection(Inf, L"Audio_Device.NT.HW");
     CheckHardwareSection(Inf, L"Audio_Child_Device.NT.HW");
