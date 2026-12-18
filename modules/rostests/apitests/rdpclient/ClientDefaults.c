@@ -94,6 +94,38 @@ static void TestAlias(void)
     ok(!lstrcmpiW(expanded, client), "rdcl.exe starts %ls\n", expanded);
 }
 
+static void TestFileType(void)
+{
+    static const WCHAR *const Verbs[] = { L"rdpfile\\shell\\open\\command", L"rdpfile\\shell\\edit\\command" };
+    static const WCHAR *const Arguments[] = { L"\"%1\"", L"/edit \"%1\"" };
+    WCHAR system[MAX_PATH], expected[MAX_PATH * 2], value[MAX_PATH * 2], expanded[MAX_PATH * 2];
+    DWORD size, i;
+    LONG error;
+
+    GetSystemDirectoryW(system, ARRAYSIZE(system));
+    _snwprintf(expected, ARRAYSIZE(expected), L"%ls\\rdpclient.exe", system);
+    if (GetFileAttributesW(expected) == INVALID_FILE_ATTRIBUTES)
+    {
+        skip("%ls is not installed\n", expected);
+        return;
+    }
+    size = sizeof(value);
+    error = RegGetValueW(HKEY_CLASSES_ROOT, L".rdp", NULL, RRF_RT_REG_SZ, NULL, value, &size);
+    ok(error == ERROR_SUCCESS && !wcscmp(value, L"rdpfile"), ".rdp is %ls (%ld)\n", error ? L"" : value, error);
+    for (i = 0; i < ARRAYSIZE(Verbs); ++i)
+    {
+        size = sizeof(value);
+        error = RegGetValueW(HKEY_CLASSES_ROOT, Verbs[i], NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                             NULL, value, &size);
+        ok(error == ERROR_SUCCESS, "%ls is missing: %ld\n", Verbs[i], error);
+        if (error)
+            continue;
+        ExpandEnvironmentStringsW(value, expanded, ARRAYSIZE(expanded));
+        _snwprintf(expected, ARRAYSIZE(expected), L"%ls\\rdpclient.exe %ls", system, Arguments[i]);
+        ok(!lstrcmpiW(expanded, expected), "%ls runs %ls\n", Verbs[i], expanded);
+    }
+}
+
 START_TEST(ClientDefaults)
 {
     TestAudioMode(NULL, TRUE, FALSE);
@@ -102,4 +134,5 @@ START_TEST(ClientDefaults)
     TestAudioMode("/audio-mode:server", FALSE, TRUE);
     TestAudioMode("/audio-mode:none", FALSE, FALSE);
     TestAlias();
+    TestFileType();
 }
