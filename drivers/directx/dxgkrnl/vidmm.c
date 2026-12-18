@@ -5013,7 +5013,8 @@ static NTSTATUS
 DxgkpVidMmDestroyResourceBehindWork(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKVMM_RESOURCE Resource,
-    _In_opt_ PDXGKRNL_DEVICE QueuedWorkDevice)
+    _In_opt_ PDXGKRNL_DEVICE QueuedWorkDevice,
+    _In_ BOOLEAN WaitOutEngineReset)
 {
     PLIST_ENTRY Bucket;
     PLIST_ENTRY Entry;
@@ -5028,7 +5029,7 @@ DxgkpVidMmDestroyResourceBehindWork(
         return STATUS_INVALID_PARAMETER;
     if (!Adapter->MiniportDeviceStopped && InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) != 0)
     {
-        if (!DxgkBeginKmdTransaction(Adapter))
+        if (!(WaitOutEngineReset ? DxgkBeginKmdTransactionPastMonitorPower(Adapter) || DxgkBeginKmdTransactionAcrossEngineReset(Adapter) : DxgkBeginKmdTransaction(Adapter)))
             return STATUS_DEVICE_NOT_READY;
         KmdTransactionStarted = TRUE;
     }
@@ -5201,7 +5202,7 @@ DxgkpVidMmDestroyResourceWrapper(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKVMM_RESOURCE Resource)
 {
-    return DxgkpVidMmDestroyResourceBehindWork(Adapter, Resource, NULL);
+    return DxgkpVidMmDestroyResourceBehindWork(Adapter, Resource, NULL, FALSE);
 }
 
 
@@ -11061,13 +11062,13 @@ DxgkDestroyAllocationWithFlags(
 
     if (Resource != NULL)
     {
-        Status = DxgkpVidMmDestroyResourceBehindWork(Adapter, Resource, QueuedWorkDevice);
+        Status = DxgkpVidMmDestroyResourceBehindWork(Adapter, Resource, QueuedWorkDevice, TRUE);
         DxgkVidMmDereferenceResource(Resource);
         Resource = NULL;
         goto Cleanup;
     }
 
-    if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+    if (!DxgkBeginKmdTransactionPastMonitorPower(Adapter) && !DxgkBeginKmdTransactionAcrossEngineReset(Adapter))
     {
         Status = STATUS_DEVICE_NOT_READY;
         goto Cleanup;
