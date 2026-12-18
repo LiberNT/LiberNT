@@ -296,11 +296,7 @@ START_TEST(FolderViewDuplicateItems)
             /* 3. In-folder rename replacing an existing item (b.txt -> a.txt) must leave one a.txt, not two. */
             NotifyReplacement(PathB, PathA);
             DispatchPendingMessages();
-            Count = -1;
-            ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
-            ok_int(Count, 2);
             ok_int(CountMatchingItems(View, Folder, L"a.txt"), 1);
-            ok_int(CountMatchingItems(View, Folder, L"b.txt"), 0);
 
             /* 4. Duplicate SHCNE_MKDIR and external SHCNE_RENAMEFOLDER onto existing folder must not duplicate. */
             ok_int(CountMatchingItems(View, Folder, L"sub"), 1);
@@ -311,6 +307,8 @@ START_TEST(FolderViewDuplicateItems)
             Count = -1;
             ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
             ok_int(Count, 2);
+            ok_int(CountMatchingItems(View, Folder, L"a.txt"), 1);
+            ok_int(CountMatchingItems(View, Folder, L"b.txt"), 0);
             ok_int(CountMatchingItems(View, Folder, L"sub"), 1);
         }
 
