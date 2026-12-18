@@ -225,6 +225,8 @@ option(HOST_TEST_PS "Build native process manager tests" ON)
 if(BUILD_TESTING AND HOST_TEST_EVENTLOG)
     add_subdirectory(eventlog)
 endif()
+option(HOST_TEST_SCM "Build service control manager host tests" ON)
+option(HOST_TEST_SC "Build service control client host tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -991,4 +993,12 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_PS)
     add_subdirectory(ps)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SCM)
+    add_subdirectory(scm)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SC)
+    add_subdirectory(sc)
 endif()
