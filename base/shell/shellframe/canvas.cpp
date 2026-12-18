@@ -547,7 +547,7 @@ CopyClip(HDC from, HDC to, const RECT &area)
 
 static void
 ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT format, UINT contrast,
-            const BITMAP &bitmap, BOOL topDown, BOOL native)
+            const BITMAP &bitmap, BOOL topDown, BOOL native, BOOL opaque)
 {
     BYTE boost[256];
     BITMAPINFO info = { };
@@ -654,7 +654,7 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
         for (LONG x = 0; x < width; x++, source += 4, pixel += 4)
         {
             UINT c = 255 - min(source[0], min(source[1], source[2]));
-            UINT alpha = pixel[3];
+            UINT alpha = opaque ? 255 : pixel[3];
 
             if (!alpha && (pixel[0] | pixel[1] | pixel[2]))
                 alpha = 255;
@@ -703,7 +703,7 @@ Canvas::Text(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT form
     BITMAP bitmap = { 0, m_Width, m_Height, m_Width * 4, 1, 32, m_Bits };
 
     m_Graphics->Flush(Gdiplus::FlushIntentionSync);
-    ComposeText(m_Dc, text, rc, font, color, format, 0, bitmap, TRUE, TRUE);
+    ComposeText(m_Dc, text, rc, font, color, format, 0, bitmap, TRUE, TRUE, !m_Transparent);
 }
 
 void
@@ -724,7 +724,7 @@ ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF col
         return;
     }
     GdiFlush();
-    ComposeText(hdc, text, rc, font, color, format, contrast, section.dsBm, DibTopDown(hdc, section), FALSE);
+    ComposeText(hdc, text, rc, font, color, format, contrast, section.dsBm, DibTopDown(hdc, section), FALSE, FALSE);
 }
 
 SIZE

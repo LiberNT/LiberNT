@@ -111,8 +111,9 @@ static VOID
 TestCanvasText(HDC Dc, const BYTE *Pixels, HFONT Font, HFONT Smooth, PCWSTR Text)
 {
     const COLORREF Ink[] = { RGB(255, 255, 255), RGB(204, 204, 204), RGB(112, 223, 176), RGB(27, 27, 27),
-                             RGB(255, 255, 255) };
-    const BYTE Back[] = { 32, 43, 43, 243, 43 };
+                             RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255) };
+    const BYTE Back[] = { 32, 43, 43, 243, 43, 0, 0 };
+    const BOOL Glass[] = { TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, FALSE };
     RECT Box = { 0, 0, 64, 24 };
     HDC Plain = CreateCompatibleDC(NULL);
     PBYTE Drawn = NULL;
@@ -141,7 +142,7 @@ TestCanvasText(HDC Dc, const BYTE *Pixels, HFONT Font, HFONT Smooth, PCWSTR Text
         {
             Canvas Frame(Dc, Box);
 
-            if (Pass != 4)
+            if (Glass[Pass])
                 Frame.Fill(Box, SHELLFRAME_TRANSPARENT);
             Frame.Fill(Box, RGB(Base, Base, Base));
             if (Pass == 1)
@@ -172,11 +173,36 @@ TestCanvasText(HDC Dc, const BYTE *Pixels, HFONT Font, HFONT Smooth, PCWSTR Text
                        (Expected[0] != GetBValue(Ink[Pass]) || Expected[1] != GetGValue(Ink[Pass]) ||
                         Expected[2] != GetRValue(Ink[Pass]));
             Wrong += Pixel[0] != Expected[0] || Pixel[1] != Expected[1] || Pixel[2] != Expected[2];
-            Clear += Pass != 4 && Pixel[3] != 255;
+            Clear += Glass[Pass] && Pixel[3] != 255;
         }
         ok(Partial && !Wrong, "Canvas ink %#lx over %u differs from DrawTextW in %lu pixels, %lu partially covered\n",
            Ink[Pass], Base, Wrong, Partial);
         ok(!Clear, "Canvas ink %#lx left %lu pixels of the opaque surface translucent\n", Ink[Pass], Clear);
+    }
+    {
+        ULONG Wrong = 0, Partial = 0;
+        RECT Line = Box;
+        {
+            Canvas Frame(Dc, Box);
+
+            Frame.Fill(Box, SHELLFRAME_TRANSPARENT);
+            Frame.Text(Text, Box, Font, RGB(255, 255, 255), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        }
+        FillRect(Plain, &Box, (HBRUSH)GetStockObject(WHITE_BRUSH));
+        SetTextColor(Plain, RGB(0, 0, 0));
+        DrawTextW(Plain, Text, -1, &Line, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        GdiFlush();
+        for (LONG Index = 0; Index < 64 * 24; Index++)
+        {
+            const BYTE *Pixel = Pixels + Index * 4, *Source = Drawn + Index * 4;
+            BYTE C = (BYTE)(255 - min(Source[0], min(Source[1], Source[2])));
+
+            Partial += C && C < 255;
+            Wrong += Pixel[0] != C || Pixel[1] != C || Pixel[2] != C || Pixel[3] != C;
+        }
+        ok(Partial && !Wrong,
+           "White canvas text on transparent black differs from its premultiplied coverage in %lu pixels, %lu partially "
+           "covered\n", Wrong, Partial);
     }
     Gdiplus::GdiplusShutdown(Token);
     SelectObject(Plain, OldFont);
