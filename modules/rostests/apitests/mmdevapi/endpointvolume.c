@@ -403,6 +403,11 @@ static BOOL node_mute(HANDLE filter, ULONG node, ULONG flags, LONG channel, BOOL
     return ks_property(filter, &prop, sizeof(prop), mute, sizeof(*mute), NULL);
 }
 
+static BOOL multiple_item_fits(const KSMULTIPLE_ITEM *item, ULONG returned, ULONG entry)
+{
+    return returned >= sizeof(*item) && item->Count <= (returned - sizeof(*item)) / entry;
+}
+
 /* The nodes of an analog codec's topology filter form one chain from pin to pin, and each of them works */
 static void test_analog_topology(HANDLE filter, const WCHAR *name)
 {
@@ -411,19 +416,25 @@ static void test_analog_topology(HANDLE filter, const WCHAR *name)
     const GUID *types = (const GUID *)(node_item + 1);
     const KSTOPOLOGY_CONNECTION *links = (const KSTOPOLOGY_CONNECTION *)(link_item + 1);
     KSPROPERTY prop = { { 0 } };
-    ULONG i, j, from, to, entries = 0, exits = 0, mutes = 0;
+    ULONG i, j, from, to, entries = 0, exits = 0, mutes = 0, node_bytes, link_bytes;
     BOOL saved, mute, ret;
     LONG level;
 
     prop.Set = TopologySet;
     prop.Flags = KSPROPERTY_TYPE_GET;
     prop.Id = KSPROPERTY_TOPOLOGY_NODES;
-    ret = ks_property(filter, &prop, sizeof(prop), nodes_buffer, sizeof(nodes_buffer), NULL);
+    ret = ks_property(filter, &prop, sizeof(prop), nodes_buffer, sizeof(nodes_buffer), &node_bytes);
     ok(ret, "%ls: nodes %lu\n", name, GetLastError());
     if (!ret) return;
+    ret = multiple_item_fits(node_item, node_bytes, sizeof(*types));
+    ok(ret, "%ls: %lu bytes of nodes\n", name, node_bytes);
+    if (!ret) return;
     prop.Id = KSPROPERTY_TOPOLOGY_CONNECTIONS;
-    ret = ks_property(filter, &prop, sizeof(prop), links_buffer, sizeof(links_buffer), NULL);
+    ret = ks_property(filter, &prop, sizeof(prop), links_buffer, sizeof(links_buffer), &link_bytes);
     ok(ret, "%ls: connections %lu\n", name, GetLastError());
+    if (!ret) return;
+    ret = multiple_item_fits(link_item, link_bytes, sizeof(*links));
+    ok(ret, "%ls: %lu bytes of connections\n", name, link_bytes);
     if (!ret) return;
     trace("%ls: %lu nodes, %lu connections\n", name, node_item->Count, link_item->Count);
 
@@ -513,8 +524,8 @@ START_TEST(topologynodes)
     if (!tested) skip("No analog HD Audio topology filter\n");
 }
 
-/* The path and the adapter of the first topology filter whose reference string is name */
-static BOOL find_analog_filter(const WCHAR *name, WCHAR *path, ULONG length, DEVINST *adapter)
+/* The path and the adapter of the first topology filter whose reference string is name, on any adapter when wanted is 0 */
+static BOOL find_analog_filter(const WCHAR *name, DEVINST wanted, WCHAR *path, ULONG length, DEVINST *adapter)
 {
     BYTE buffer[2048];
     SP_DEVICE_INTERFACE_DETAIL_DATA_W *detail = (SP_DEVICE_INTERFACE_DETAIL_DATA_W *)buffer;
@@ -534,7 +545,8 @@ static BOOL find_analog_filter(const WCHAR *name, WCHAR *path, ULONG length, DEV
         info.cbSize = sizeof(info);
         if (!SetupDiGetDeviceInterfaceDetailW(set, &iface, detail, sizeof(buffer), NULL, &info)) continue;
         reference = wcsrchr(detail->DevicePath, '\\');
-        found = !_wcsnicmp(detail->DevicePath, L"\\\\?\\hdaudio#", 12) && reference && !_wcsicmp(reference, name);
+        found = !_wcsnicmp(detail->DevicePath, L"\\\\?\\hdaudio#", 12) && reference && !_wcsicmp(reference, name) &&
+                (!wanted || info.DevInst == wanted);
         if (found)
         {
             lstrcpynW(path, detail->DevicePath, length);
@@ -552,6 +564,7 @@ static HANDLE open_filter_node(const WCHAR *path, const GUID *type, ULONG *node)
     KSMULTIPLE_ITEM *item = (KSMULTIPLE_ITEM *)buffer;
     const GUID *types = (const GUID *)(item + 1);
     KSPROPERTY prop = { { 0 } };
+    ULONG returned;
     HANDLE filter;
     BOOL ret;
 
@@ -561,8 +574,13 @@ static HANDLE open_filter_node(const WCHAR *path, const GUID *type, ULONG *node)
     prop.Set = TopologySet;
     prop.Id = KSPROPERTY_TOPOLOGY_NODES;
     prop.Flags = KSPROPERTY_TYPE_GET;
-    ret = ks_property(filter, &prop, sizeof(prop), buffer, sizeof(buffer), NULL);
+    ret = ks_property(filter, &prop, sizeof(prop), buffer, sizeof(buffer), &returned);
     ok(ret, "nodes %lu\n", GetLastError());
+    if (ret)
+    {
+        ret = multiple_item_fits(item, returned, sizeof(*types));
+        ok(ret, "%lu bytes of nodes\n", returned);
+    }
     for (*node = 0; ret && *node < item->Count && !IsEqualGUID(&types[*node], type); (*node)++);
     if (ret && *node < item->Count) return filter;
     CloseHandle(filter);
@@ -602,35 +620,59 @@ static BOOL filter_levels(const WCHAR *path, ULONG flags, LONG *levels)
     return ret;
 }
 
-/* Each analog filter keeps its mute state and its levels when its adapter is stopped and started */
-START_TEST(muterestart)
+/* The adapter MMDEVAPI_RESTART_ADAPTER names by its instance ID, which the test may stop and start */
+static DEVINST prepared_adapter(void)
 {
-    WCHAR path[ARRAY_SIZE(analog)][512], name[MAX_PATH] = L"";
-    BOOL saved[ARRAY_SIZE(analog)], found[ARRAY_SIZE(analog)], leveled[ARRAY_SIZE(analog)], mute;
-    LONG saved_levels[ARRAY_SIZE(analog)][2], levels[2], expected[ARRAY_SIZE(analog)][2];
-    PNP_VETO_TYPE veto = PNP_VetoTypeUnknown;
+    WCHAR id[MAX_DEVICE_ID_LEN], path[512];
     DEVINST adapter = 0, owner;
-    BOOL removed = FALSE;
     CONFIGRET cr;
     ULONG i;
 
+    if (!GetEnvironmentVariableW(L"MMDEVAPI_RESTART_ADAPTER", id, ARRAY_SIZE(id)))
+    {
+        for (i = 0; i < ARRAY_SIZE(analog); i++)
+            if (find_analog_filter(analog[i], 0, path, ARRAY_SIZE(path), &owner) &&
+                CM_Get_Device_IDW(owner, id, ARRAY_SIZE(id), 0) == CR_SUCCESS)
+                trace("%ls is on %ls\n", analog[i] + 1, id);
+        skip("MMDEVAPI_RESTART_ADAPTER names no HD Audio function that may be restarted\n");
+        return 0;
+    }
+    cr = CM_Locate_DevNodeW(&adapter, id, CM_LOCATE_DEVNODE_NORMAL);
+    ok(cr == CR_SUCCESS, "CM_Locate_DevNodeW %ls: %lu\n", id, cr);
+    return cr == CR_SUCCESS ? adapter : 0;
+}
+
+/* Each analog filter of the prepared adapter keeps its mute state and its levels when the adapter is stopped and started */
+START_TEST(muterestart)
+{
+    WCHAR path[ARRAY_SIZE(analog)][512], name[MAX_PATH] = L"";
+    BOOL saved[ARRAY_SIZE(analog)], found[ARRAY_SIZE(analog)], muted[ARRAY_SIZE(analog)], leveled[ARRAY_SIZE(analog)], mute;
+    LONG saved_levels[ARRAY_SIZE(analog)][2], levels[2], expected[ARRAY_SIZE(analog)][2];
+    PNP_VETO_TYPE veto = PNP_VetoTypeUnknown;
+    BOOL removed = FALSE, any = FALSE;
+    DEVINST adapter, owner;
+    CONFIGRET cr;
+    ULONG i;
+
+    adapter = prepared_adapter();
+    if (!adapter) return;
     for (i = 0; i < ARRAY_SIZE(analog); i++)
     {
-        found[i] = find_analog_filter(analog[i], path[i], ARRAY_SIZE(path[i]), &owner) && (!adapter || owner == adapter) &&
+        muted[i] = leveled[i] = FALSE;
+        found[i] = find_analog_filter(analog[i], adapter, path[i], ARRAY_SIZE(path[i]), &owner) &&
                    filter_mute(path[i], KSPROPERTY_TYPE_GET, &saved[i]);
         if (!found[i]) continue;
-        adapter = owner;
+        any = TRUE;
         mute = !saved[i];
-        filter_mute(path[i], KSPROPERTY_TYPE_SET, &mute);
-        leveled[i] = filter_levels(path[i], KSPROPERTY_TYPE_GET, saved_levels[i]);
-        if (!leveled[i]) continue;
+        muted[i] = filter_mute(path[i], KSPROPERTY_TYPE_SET, &mute);
+        if (!filter_levels(path[i], KSPROPERTY_TYPE_GET, saved_levels[i])) continue;
         expected[i][0] = (saved_levels[i][0] == -12 * 0x10000) ? -20 * 0x10000 : -12 * 0x10000;
         expected[i][1] = expected[i][0] - 3 * 0x10000;
-        filter_levels(path[i], KSPROPERTY_TYPE_SET, expected[i]);
+        leveled[i] = filter_levels(path[i], KSPROPERTY_TYPE_SET, expected[i]);
     }
-    if (!adapter)
+    if (!any)
     {
-        skip("No analog HD Audio topology filter\n");
+        skip("The prepared adapter has no analog HD Audio topology filter\n");
         return;
     }
 
@@ -643,21 +685,31 @@ START_TEST(muterestart)
     {
         ok(cr == CR_SUCCESS, "CM_Query_And_Remove_SubTreeW %lu, veto %d %ls\n", cr, veto, name);
         removed = cr == CR_SUCCESS;
+    }
+    if (removed)
+    {
         cr = CM_Setup_DevNode(adapter, CM_SETUP_DEVNODE_READY);
         ok(cr == CR_SUCCESS, "CM_Setup_DevNode %lu\n", cr);
     }
     for (i = 0; i < ARRAY_SIZE(analog); i++)
     {
         if (!found[i]) continue;
-        mute = 0x55;
-        if (removed && filter_mute(path[i], KSPROPERTY_TYPE_GET, &mute))
-            ok(mute == !saved[i], "%ls: mute reads %d after the restart, expected %d\n", analog[i] + 1, mute, !saved[i]);
-        filter_mute(path[i], KSPROPERTY_TYPE_SET, &saved[i]);
-        if (!leveled[i]) continue;
-        levels[0] = levels[1] = 0x55;
-        if (removed && filter_levels(path[i], KSPROPERTY_TYPE_GET, levels))
-            ok(levels[0] == expected[i][0] && levels[1] == expected[i][1], "%ls: levels read %#lx %#lx after the restart, expected %#lx %#lx\n",
-               analog[i] + 1, levels[0], levels[1], expected[i][0], expected[i][1]);
-        filter_levels(path[i], KSPROPERTY_TYPE_SET, saved_levels[i]);
+        if (removed)
+        {
+            found[i] = find_analog_filter(analog[i], adapter, path[i], ARRAY_SIZE(path[i]), &owner);
+            ok(found[i], "%ls is not back after the restart\n", analog[i] + 1);
+            if (!found[i]) continue;
+            mute = 0x55;
+            if (muted[i] && filter_mute(path[i], KSPROPERTY_TYPE_GET, &mute))
+                ok(mute == !saved[i], "%ls: mute reads %d after the restart, expected %d\n", analog[i] + 1, mute, !saved[i]);
+            levels[0] = levels[1] = 0x55;
+            if (leveled[i] && filter_levels(path[i], KSPROPERTY_TYPE_GET, levels))
+                ok(levels[0] == expected[i][0] && levels[1] == expected[i][1], "%ls: levels read %#lx %#lx after the restart, expected %#lx %#lx\n",
+                   analog[i] + 1, levels[0], levels[1], expected[i][0], expected[i][1]);
+        }
+        if (muted[i])
+            filter_mute(path[i], KSPROPERTY_TYPE_SET, &saved[i]);
+        if (leveled[i])
+            filter_levels(path[i], KSPROPERTY_TYPE_SET, saved_levels[i]);
     }
 }
