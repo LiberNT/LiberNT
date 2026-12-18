@@ -10,6 +10,7 @@ list(APPEND SOURCE
     guid.c
     HString.c
     HttpClient.c
+    HttpContentSignature.c
     Language.c
     MediaSessionManager.c
     NotificationData.c
