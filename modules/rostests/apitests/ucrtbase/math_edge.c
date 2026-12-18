@@ -194,4 +194,46 @@ START_TEST(math_edge)
     CHECK_F("sblnf1m150", scalblnf(1.0f,-150), 0x0, 34, 0x3);
     CHECK_D("sbnl1m1075", scalbnl(1.0L,-1075), 0x0, 34, 0x3);
     CHECK_D("sblnl1m1075", scalblnl(1.0L,-1075), 0x0, 34, 0x3);
+
+    /* fma invalid-product rows measured on Windows 11 WoW64 and amd64: z's NaN
+     * propagates over the invalid product's indefinite NaN, and errno is never
+     * set. The floating-point flags are not pinned here. */
+    {
+        static const struct { unsigned long long x, y, z, bits; } FmaRows[] = {
+            { 0x7ff0000000000000ULL, 0x0ULL, 0x3ff0000000000000ULL, 0xfff8000000000000ULL },
+            { 0xfff0000000000000ULL, 0x0ULL, 0x3ff0000000000000ULL, 0xfff8000000000000ULL },
+            { 0x7ff0000000000000ULL, 0x0ULL, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL },
+            { 0x7ff0000000000000ULL, 0x0ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL },
+            { 0x7ff0000000000000ULL, 0x0ULL, 0x7ff4000000000000ULL, 0x7ffc000000000000ULL },
+            { 0x7ff0000000000000ULL, 0x4000000000000000ULL, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL },
+            { 0x7ff8000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x7ff8000000000000ULL },
+            { 0xfff8000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0xfff8000000000000ULL },
+            { 0x7ff4000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 0x7ffc000000000000ULL },
+            { 0x0ULL, 0x0ULL, 0x8000000000000000ULL, 0x0ULL },
+        };
+        static const struct { unsigned int x, y, z, bits; } FmafRows[] = {
+            { 0x7f800000U, 0x0U, 0x3f800000U, 0xffc00000U },
+            { 0x7f800000U, 0x0U, 0x7fc00000U, 0x7fc00000U },
+            { 0x7f800000U, 0x0U, 0xffc00000U, 0xffc00000U },
+            { 0x7f800000U, 0x0U, 0x7fa00000U, 0x7fe00000U },
+            { 0x7fc00000U, 0x3f800000U, 0x3f800000U, 0x7fc00000U },
+            { 0x7fa00000U, 0x3f800000U, 0x3f800000U, 0x7fe00000U },
+            { 0x0U, 0x0U, 0x80000000U, 0x0U },
+        };
+        int Index;
+        for (Index = 0; Index < ARRAYSIZE(FmaRows); Index++)
+        {
+            errno = 7;
+            ok(DoubleBits(fma(Bits64(FmaRows[Index].x), Bits64(FmaRows[Index].y), Bits64(FmaRows[Index].z))) == FmaRows[Index].bits,
+               "fma row %d bits\n", Index);
+            ok(errno == 7, "fma row %d errno %d expected unchanged\n", Index, errno);
+        }
+        for (Index = 0; Index < ARRAYSIZE(FmafRows); Index++)
+        {
+            errno = 7;
+            ok(FloatBits(fmaf(Bits32(FmafRows[Index].x), Bits32(FmafRows[Index].y), Bits32(FmafRows[Index].z))) == FmafRows[Index].bits,
+               "fmaf row %d bits\n", Index);
+            ok(errno == 7, "fmaf row %d errno %d expected unchanged\n", Index, errno);
+        }
+    }
 }
