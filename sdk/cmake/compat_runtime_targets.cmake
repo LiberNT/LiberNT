@@ -10,6 +10,7 @@
 set(COMPAT_RUNTIME_MODULES
     aclui
     activeds
+    adsnt
     actxprxy
     advapi32
     advpack
@@ -498,6 +499,7 @@ endif()
 # Modules that another module loads at run time, where the import checks of the
 # runtimes cannot see them, as "<loading module>=<loaded module>".
 set(COMPAT_RUNTIME_DYNAMIC_MODULES
+    "activeds=adsnt"
     "uxtheme=lnttheme")
 
 if(MSVC)
