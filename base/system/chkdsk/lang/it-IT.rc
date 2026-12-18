@@ -11,12 +11,12 @@ LANGUAGE LANG_ITALIAN, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
     IDS_USAGE "\n\
-Uso: %s [drive:] [-F] [-V] [-R] [-C]\n\n\
+Uso: %s [drive:] [/F] [/V] [/R] [/C]\n\n\
 [drive:]    Specifica un disco per il controllo.\n\
--F          Risolvi gli errori del disco.\n\
--V          Visualizza il percorso del file di ogni file del disco.\n\
--R          Trova i settori danneggiati e recupera le informazioni leggibili.\n\
--C          Controlla solamente se il drive è sporco.\n\
+/F          Risolvi gli errori del disco.\n\
+/V          Visualizza il percorso del file di ogni file del disco.\n\
+/R          Trova i settori danneggiati e recupera le informazioni leggibili.\n\
+/C          Controlla solamente se il drive è sporco.\n\
 \n"
 
     IDS_PERCENT_COMPL "%d percentuale completato.\r"

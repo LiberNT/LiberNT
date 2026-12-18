@@ -1,7 +1,9 @@
 
 list(APPEND SOURCE
+    chkdsk.c
     choice.c
     forfiles.c
+    format.c
     run.c
     setx.c
     takeown.c

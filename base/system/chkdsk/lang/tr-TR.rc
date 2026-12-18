@@ -5,12 +5,12 @@ LANGUAGE LANG_TURKISH, SUBLANG_DEFAULT
 STRINGTABLE
 BEGIN
     IDS_USAGE "\n\
-Kullanım: %s [sürücü:] [-F] [-V] [-R] [-C]\n\n\
+Kullanım: %s [sürücü:] [/F] [/V] [/R] [/C]\n\n\
 [sürücü:]   Kontrol edilecek sürücüyü belirtir.\n\
--F          Disk üzerindeki hataları onarır.\n\
--V          Disk üzerindeki bütün dosyaların tam yollarını görüntüler.\n\
--R          Bozuk sektörlerin yerlerini saptar ve okunabilir bilgiyi kurtarır.\n\
--C          Yalnızca bozuksa diski denetler.\n\
+/F          Disk üzerindeki hataları onarır.\n\
+/V          Disk üzerindeki bütün dosyaların tam yollarını görüntüler.\n\
+/R          Bozuk sektörlerin yerlerini saptar ve okunabilir bilgiyi kurtarır.\n\
+/C          Yalnızca bozuksa diski denetler.\n\
 \n"
 
     IDS_PERCENT_COMPL "Yüzde %d tamamlandı.\r"
