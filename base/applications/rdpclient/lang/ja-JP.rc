@@ -37,7 +37,7 @@ BEGIN
     LTEXT "", IDC_HINT, 40, 64, 186, 26, SS_NOPREFIX
     GROUPBOX "接続設定", -1, 4, 130, 228, 70
     CONTROL "", IDI_CONNECTION, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 142, 20, 20
-    LTEXT "現在の接続設定を RDP ファイルに保存するか、保存した接続を開きます。", -1, 40, 142, 186, 18
+    LTEXT "現在の接続設定を RDP ファイルに保存するか、または保存された接続を開いてください。", -1, 40, 142, 186, 18
     PUSHBUTTON "保存(&S)", IDC_SAVE, 40, 172, 56, 14
     PUSHBUTTON "名前を付けて保存(&V)...", IDC_SAVEAS, 100, 172, 64, 14
     PUSHBUTTON "開く(&E)...", IDC_OPEN, 168, 172, 58, 14
@@ -49,17 +49,17 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX "画面の設定", -1, 4, 2, 228, 104
     CONTROL "", IDI_DISPLAY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
-    LTEXT "リモート デスクトップのサイズを選んでください(&S)。スライダーを右端まで動かすと全画面表示になります。", -1, 40, 12, 186, 24
+    LTEXT "リモート デスクトップのサイズを選んでください(&S)\nスライダーのつまみを右端に動かすと、全画面表示になります。", -1, 40, 12, 186, 24
     LTEXT "小", -1, 40, 44, 22, 8
     CONTROL "", IDC_SCREEN, "msctls_trackbar32", TBS_AUTOTICKS | WS_TABSTOP, 62, 40, 130, 16
     LTEXT "大", -1, 196, 44, 30, 8
     CTEXT "", IDC_SCREEN_TEXT, 62, 60, 130, 8, SS_NOPREFIX
-    AUTOCHECKBOX "リモート セッションですべてのモニターを使う(&U)", IDC_MULTIMON, 40, 80, 186, 10
+    AUTOCHECKBOX "リモート セッションですべてのモニターを使用する(&U)", IDC_MULTIMON, 40, 80, 186, 10
     GROUPBOX "画面の色", -1, 4, 112, 228, 52
     CONTROL "", IDI_COLORS, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 124, 20, 20
-    LTEXT "リモート セッションの色深度を選んでください(&O)", -1, 40, 122, 186, 8
+    LTEXT "リモート セッションの色の深度を選択してください(&C)", -1, 40, 122, 186, 8
     COMBOBOX IDC_COLORS, 40, 136, 120, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX "全画面表示のときに接続バーを表示する(&D)", IDC_BAR, 8, 172, 224, 10
+    AUTOCHECKBOX "全画面表示の使用時に接続バーを表示する(&B)", IDC_BAR, 8, 172, 224, 10
 END
 
 IDD_LOCAL DIALOGEX 0, 0, 236, 236
@@ -72,13 +72,13 @@ BEGIN
     PUSHBUTTON "設定(&S)...", IDC_AUDIO, 40, 28, 60, 14
     GROUPBOX "キーボード", -1, 4, 54, 228, 56
     CONTROL "", IDI_KEYBOARD, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 66, 20, 20
-    LTEXT "Windows のキーの組み合わせの送り先(&K):", -1, 40, 64, 186, 8
+    LTEXT "Windows のキーの組み合わせを割り当てます(&K):", -1, 40, 64, 186, 8
     COMBOBOX IDC_KEYBOARD, 40, 76, 186, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT "例: Alt+Tab キー", -1, 40, 94, 186, 8
     GROUPBOX "ローカル デバイスとリソース", -1, 4, 116, 228, 74
     CONTROL "", IDI_DEVICES, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 128, 20, 20
-    LTEXT "リモート セッションで使うデバイスとリソースを選んでください。", -1, 40, 126, 186, 18
-    AUTOCHECKBOX "プリンター(&P)", IDC_PRINTERS, 40, 150, 80, 10
+    LTEXT "リモート セッションで使用するデバイスとリソースを選択します。", -1, 40, 126, 186, 18
+    AUTOCHECKBOX "プリンター(&T)", IDC_PRINTERS, 40, 150, 80, 10
     AUTOCHECKBOX "クリップボード(&L)", IDC_CLIPBOARD, 130, 150, 90, 10
     PUSHBUTTON "詳細(&M)...", IDC_MORE, 40, 168, 60, 14
 END
@@ -89,17 +89,17 @@ FONT 8, "MS Shell Dlg"
 BEGIN
     GROUPBOX "パフォーマンス", -1, 4, 2, 228, 160
     CONTROL "", IDI_PERFORMANCE, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
-    LTEXT "パフォーマンスに合わせて接続速度を選んでください(&P)", -1, 40, 14, 186, 8
+    LTEXT "パフォーマンスを最適化するために接続速度を選択してください(&P)", -1, 40, 14, 186, 8
     COMBOBOX IDC_SPEED, 40, 26, 186, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
     LTEXT "", IDC_FEATURES, 40, 46, 186, 8, SS_NOPREFIX
     AUTOCHECKBOX "デスクトップの背景", IDC_WALLPAPER, 48, 60, 178, 10
     AUTOCHECKBOX "フォント スムージング", IDC_SMOOTHING, 48, 74, 178, 10
     AUTOCHECKBOX "デスクトップ コンポジション", IDC_COMPOSITION, 48, 88, 178, 10
     AUTOCHECKBOX "ドラッグ中にウィンドウの内容を表示", IDC_DRAG, 48, 102, 178, 10
-    AUTOCHECKBOX "メニューとウィンドウのアニメーション", IDC_ANIMATION, 48, 116, 178, 10
+    AUTOCHECKBOX "メニューとウィンドウ アニメーション", IDC_ANIMATION, 48, 116, 178, 10
     AUTOCHECKBOX "視覚スタイル", IDC_THEMES, 48, 130, 178, 10
-    AUTOCHECKBOX "ビットマップのキャッシュを保持する(&A)", IDC_BITMAPCACHE, 8, 170, 224, 10
-    AUTOCHECKBOX "接続が切れたら再接続する(&E)", IDC_RECONNECT, 8, 184, 224, 10
+    AUTOCHECKBOX "ビットマップのキャッシュを保持(&A)", IDC_BITMAPCACHE, 8, 170, 224, 10
+    AUTOCHECKBOX "接続が損なわれた場合は再接続する(&E)", IDC_RECONNECT, 8, 184, 224, 10
     AUTOCHECKBOX "H.264 ビデオ コーデックを使用する (OpenH264)", IDC_H264, 8, 198, 224, 10
     LTEXT "OpenH264 Video Codec provided by Cisco Systems, Inc.", -1, 20, 210, 212, 8, SS_NOPREFIX
     CONTROL "<a>OpenH264 のライセンス</a>", IDC_H264_LICENSE, "SysLink", WS_TABSTOP, 20, 220, 212, 10
@@ -112,15 +112,15 @@ BEGIN
     GROUPBOX "サーバー認証", -1, 4, 2, 228, 84
     CONTROL "", IDI_SECURITY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
     LTEXT "サーバー認証で、接続しようとしているリモート コンピューターが目的のものかを確かめます。接続に必要な検証の強さは、システムのセキュリティ ポリシーで決まります。", -1, 40, 12, 186, 34
-    LTEXT "サーバー認証に失敗した場合(&A):", -1, 40, 50, 186, 8
+    LTEXT "サーバー認証が失敗した場合(&A):", -1, 40, 50, 186, 8
     COMBOBOX IDC_AUTHENTICATION, 40, 62, 186, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    GROUPBOX "どこからでも接続する", -1, 4, 92, 228, 56
+    GROUPBOX "任意の場所から接続する", -1, 4, 92, 228, 56
     CONTROL "", IDI_GATEWAY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 104, 20, 20
-    LTEXT "離れた場所から作業するときに、リモート デスクトップ ゲートウェイを経由して接続する設定を行います。", -1, 40, 102, 186, 18
+    LTEXT "リモート作業時にリモート デスクトップ ゲートウェイ経由で接続するための設定を構成します。", -1, 40, 102, 186, 18
     PUSHBUTTON "設定(&S)...", IDC_GATEWAY, 40, 126, 60, 14
     GROUPBOX "ユーザー認証", -1, 4, 154, 228, 32
     CONTROL "", IDI_USERS, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 164, 20, 20
-    AUTOCHECKBOX "Web アカウントでリモート コンピューターにサインインする(&W)", IDC_WEBACCOUNT, 40, 166, 186, 10
+    AUTOCHECKBOX "Web アカウントを使用して、リモート コンピューターにサインインする(&W)", IDC_WEBACCOUNT, 40, 166, 186, 10
 END
 
 IDD_AUDIO DIALOGEX 0, 0, 236, 172
@@ -188,7 +188,7 @@ BEGIN
     IDS_TAB_LOCAL "ローカル リソース"
     IDS_TAB_EXPERIENCE "エクスペリエンス"
     IDS_TAB_ADVANCED "詳細設定"
-    IDS_NO_COMPUTER "コンピューター名が空です。\nリモート コンピューターの完全な名前を入力してください。"
+    IDS_NO_COMPUTER "コンピューター名フィールドが空です。\nリモート コンピューターの完全な名前を入力してください。"
     IDS_NO_USER "指定されていません"
     IDS_ASKED_LATER "接続時に資格情報の入力を求められます。"
     IDS_EXAMPLE "例: computer.fabrikam.com"
@@ -200,18 +200,18 @@ BEGIN
     IDS_COLORS_32 "最高品質 (32 ビット)"
     IDS_KEYS_LOCAL "このコンピューター"
     IDS_KEYS_REMOTE "リモート コンピューター"
-    IDS_KEYS_FULL_SCREEN "全画面表示のときだけリモート コンピューター"
+    IDS_KEYS_FULL_SCREEN "全画面表示の使用時のみ"
     IDS_SPEED_MODEM "モデム (56 Kbps)"
     IDS_SPEED_LOW "低速ブロードバンド (256 Kbps - 2 Mbps)"
     IDS_SPEED_SATELLITE "衛星 (2 Mbps - 16 Mbps、高レイテンシ)"
     IDS_SPEED_HIGH "高速ブロードバンド (2 Mbps - 10 Mbps)"
     IDS_SPEED_WAN "WAN (10 Mbps 以上、高レイテンシ)"
     IDS_SPEED_LAN "LAN (10 Mbps 以上)"
-    IDS_SPEED_AUTO "接続品質を自動的に検出する"
-    IDS_FEATURES_AUTO "接続品質に応じて使う機能:"
+    IDS_SPEED_AUTO "接続品質の自動検出"
+    IDS_FEATURES_AUTO "接続品質に依存する機能:"
     IDS_FEATURES_ALLOW "次の機能を使う:"
     IDS_AUTH_CONNECT "警告せずに接続する"
-    IDS_AUTH_WARN "警告を表示する"
+    IDS_AUTH_WARN "警告メッセージを表示する"
     IDS_AUTH_REFUSE "接続しない"
     IDS_DEVICE_SMARTCARDS "スマート カード"
     IDS_DEVICE_PORTS "ポート"
