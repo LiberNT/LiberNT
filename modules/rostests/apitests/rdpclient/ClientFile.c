@@ -32,6 +32,27 @@ static void TestDefaultFile(void)
     ok(!lstrcmpiW(path, expected), "The default file is %ls, not %ls\n", path, expected);
 }
 
+static void TestWriteToMissingFolder(void)
+{
+    WCHAR folder[MAX_PATH], path[MAX_PATH];
+    rdpFile *file = freerdp_client_rdp_file_new();
+    char *name;
+    if (!file || !TemporaryFolder(folder, ARRAYSIZE(folder), L"missing"))
+    {
+        skip("Cannot prepare the file\n");
+        freerdp_client_rdp_file_free(file);
+        return;
+    }
+    RemoveDirectoryW(folder);
+    _snwprintf(path, ARRAYSIZE(path), L"%ls\\connection.rdp", folder);
+    name = RdpClientUtf8(path);
+    ok(freerdp_client_rdp_file_set_string_option(file, "full address", "alpha") != 0, "Cannot set the address\n");
+    ok(name && !freerdp_client_write_rdp_file(file, name, TRUE), "Writing into a missing folder succeeded\n");
+    ok(GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES, "%ls exists\n", path);
+    free(name);
+    freerdp_client_rdp_file_free(file);
+}
+
 static void ExpectAddress(const WCHAR *path, const char *address, BOOL hidden)
 {
     rdpFile *file = RdpClientReadFile(path);
@@ -118,6 +139,7 @@ static void TestRecent(void)
 START_TEST(ClientFile)
 {
     TestDefaultFile();
+    TestWriteToMissingFolder();
     TestWriteFile();
     TestRecent();
 }

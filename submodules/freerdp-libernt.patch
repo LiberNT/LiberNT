@@ -249,6 +249,18 @@ diff -ruN a/channels/rdpgfx/server/rdpgfx_main.h b/channels/rdpgfx/server/rdpgfx
  };
  
  #endif /* FREERDP_CHANNEL_RDPGFX_SERVER_MAIN_H */
+diff -ruN a/client/common/file.c b/client/common/file.c
+--- a/client/common/file.c
++++ b/client/common/file.c
+@@ -1405,7 +1405,7 @@
+ 
+ BOOL freerdp_client_write_rdp_file(const rdpFile* file, const char* name, BOOL unicode)
+ {
+-	int status = 0;
++	int status = -1;
+ 	WCHAR* unicodestr = nullptr;
+ 
+ 	if (!file || !name)
 diff -ruN a/include/freerdp/api.h b/include/freerdp/api.h
 --- a/include/freerdp/api.h
 +++ b/include/freerdp/api.h
