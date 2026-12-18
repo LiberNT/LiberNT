@@ -71,6 +71,18 @@ static BOOLEAN DxgkProcessNotifyRegistered = FALSE;
 static FAST_MUTEX DxgkProcessListLock;
 static LIST_ENTRY DxgkProcessListHead;
 
+/* A process keeps running its own cleanup after ExitProcess ended its other
+ * threads; only its last thread, on its way out, is past opening anything. */
+BOOLEAN
+DxgkIsProcessExiting(
+    _In_ PEPROCESS Process)
+{
+    ASSERT(Process != NULL);
+    if (Process == IoThreadToProcess(PsGetCurrentThread()))
+        return PsIsThreadTerminating(PsGetCurrentThread());
+    return PsGetProcessExitStatus(Process) != STATUS_PENDING;
+}
+
 /* Forward declaration — defined later in this file. */
 VOID
 NTAPI
@@ -1031,7 +1043,7 @@ DxgkpAcquireProcessRecordKind(
 
     for (;;)
     {
-        if (PsGetProcessExitStatus(Process) != STATUS_PENDING)
+        if (DxgkIsProcessExiting(Process))
             return STATUS_PROCESS_IS_TERMINATING;
 
         ExAcquireFastMutex(&DxgkProcessListLock);
@@ -1128,7 +1140,7 @@ DxgkpAcquireProcessRecordKind(
          * issuing a duplicate CreateProcess callback.
          */
         ExAcquireFastMutex(&DxgkProcessListLock);
-        if (PsGetProcessExitStatus(Process) != STATUS_PENDING)
+        if (DxgkIsProcessExiting(Process))
         {
             ExReleaseFastMutex(&DxgkProcessListLock);
             ObDereferenceObject(Process);

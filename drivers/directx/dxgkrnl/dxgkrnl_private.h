@@ -3556,6 +3556,10 @@ DxgkStablePowerNotify(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ BOOLEAN Enabled);
 
+BOOLEAN
+DxgkIsProcessExiting(
+    _In_ PEPROCESS Process);
+
 NTSTATUS
 DxgkAcquireProcessRecord(
     _In_ PDXGKRNL_ADAPTER Adapter,
