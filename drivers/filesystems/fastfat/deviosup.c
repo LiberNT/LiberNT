@@ -2616,9 +2616,9 @@ Return Value:
 
             if (!FlagOn(MasterIrp->Flags, IRP_PAGING_IO)) {
 
-                SetFlag( Context->Wait.Async.FileObject->Flags,
-                         IoGetCurrentIrpStackLocation(MasterIrp)->MajorFunction == IRP_MJ_READ ?
-                         FO_FILE_FAST_IO_READ : FO_FILE_MODIFIED );
+                FatInterlockedSetFlag( Context->Wait.Async.FileObject->Flags,
+                                       IoGetCurrentIrpStackLocation(MasterIrp)->MajorFunction == IRP_MJ_READ ?
+                                       FO_FILE_FAST_IO_READ : FO_FILE_MODIFIED );
             }
 
         } else {
@@ -3186,9 +3186,9 @@ Return Value:
 
         if (!FlagOn(Irp->Flags, IRP_PAGING_IO)) {
 
-            SetFlag( Context->Wait.Async.FileObject->Flags,
-                     IoGetCurrentIrpStackLocation(Irp)->MajorFunction == IRP_MJ_READ ?
-                     FO_FILE_FAST_IO_READ : FO_FILE_MODIFIED );
+            FatInterlockedSetFlag( Context->Wait.Async.FileObject->Flags,
+                                   IoGetCurrentIrpStackLocation(Irp)->MajorFunction == IRP_MJ_READ ?
+                                   FO_FILE_FAST_IO_READ : FO_FILE_MODIFIED );
         }
 
     } else {
@@ -3540,7 +3540,6 @@ Return Value:
 
 {
     PIRP Irp;
-    KIRQL SavedIrql;
     NTSTATUS Status;
     FAT_SYNC_CONTEXT SyncContext;
     PREVENT_MEDIA_REMOVAL Prevent;
@@ -3552,20 +3551,11 @@ Return Value:
     //  no-op this call, otherwise toggle the state of the flag.
     //
 
-    KeAcquireSpinLock( &FatData.GeneralSpinLock, &SavedIrql );
-
-    if ((PreventRemoval ^
-         BooleanFlagOn(Vcb->VcbState, VCB_STATE_FLAG_REMOVAL_PREVENTED)) == 0) {
-
-        KeReleaseSpinLock( &FatData.GeneralSpinLock, SavedIrql );
+    if (PreventRemoval ?
+        FatInterlockedTestAndSetFlag( Vcb->VcbState, VCB_STATE_FLAG_REMOVAL_PREVENTED ) :
+        !FatInterlockedTestAndClearFlag( Vcb->VcbState, VCB_STATE_FLAG_REMOVAL_PREVENTED )) {
 
         return STATUS_SUCCESS;
-
-    } else {
-
-        Vcb->VcbState ^= VCB_STATE_FLAG_REMOVAL_PREVENTED;
-
-        KeReleaseSpinLock( &FatData.GeneralSpinLock, SavedIrql );
     }
 
     Prevent.PreventMediaRemoval = PreventRemoval;

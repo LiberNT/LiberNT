@@ -177,13 +177,18 @@ TestStep(const STEP *Step, HWND Parent)
     if (!Ready)
         goto Cleanup;
     HandleMessages();
+    INT CaptionDelta = GetSystemMetrics(SM_CYCAPTION) - SavedSizes[0];
+    if (Step->Caption < 0)
+        ok(CaptionDelta >= Step->Caption && CaptionDelta <= 0, "Caption height changed by %d\n", CaptionDelta);
+    else
+        ok(CaptionDelta == Step->Caption, "Caption height changed by %d, expected %d\n", CaptionDelta, Step->Caption);
     for (i = 0; i < _countof(Kinds); i++)
     {
         Expected = Before[i];
         if (Kinds[i].Border)
             InflateRect(&Expected, Step->Border, Step->Border);
         if (Kinds[i].Caption)
-            Expected.bottom += Step->Caption;
+            Expected.bottom += CaptionDelta;
         if (Kinds[i].Menu)
             Expected.bottom += Step->Menu;
         CheckRect(&Kinds[i], Step->Name, Windows[i], &Expected);
@@ -366,6 +371,7 @@ START_TEST(NcMetricsSize)
     HWND Parent;
     UINT i;
 
+    SetProcessDPIAware();
     Saved.cbSize = sizeof(Saved);
     ok(SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Saved), &Saved, 0), "The metrics could not be read: %lu\n",
        GetLastError());

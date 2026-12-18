@@ -3033,6 +3033,40 @@ BOOL WINAPI GetIconInfo(
     return NtUserGetIconInfo(hIcon, piconinfo, NULL, NULL, NULL, FALSE);
 }
 
+BOOL WINAPI GetIconInfoExW(
+  _In_     HICON hIcon,
+  _Inout_  PICONINFOEXW piconinfo
+)
+{
+    UNICODE_STRING Module, Resource;
+    ICONINFO Info;
+
+    if (piconinfo->cbSize != sizeof(*piconinfo))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    Module.Length = 0;
+    Module.MaximumLength = sizeof(piconinfo->szModName) - sizeof(WCHAR);
+    Module.Buffer = piconinfo->szModName;
+    Resource.Length = 0;
+    Resource.MaximumLength = sizeof(piconinfo->szResName) - sizeof(WCHAR);
+    Resource.Buffer = piconinfo->szResName;
+    if (!NtUserGetIconInfo(hIcon, &Info, &Module, &Resource, NULL, FALSE))
+        return FALSE;
+
+    piconinfo->fIcon = Info.fIcon;
+    piconinfo->xHotspot = Info.xHotspot;
+    piconinfo->yHotspot = Info.yHotspot;
+    piconinfo->hbmMask = Info.hbmMask;
+    piconinfo->hbmColor = Info.hbmColor;
+    piconinfo->wResID = IS_INTRESOURCE(Resource.Buffer) ? LOWORD(Resource.Buffer) : 0;
+    piconinfo->szModName[Module.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    piconinfo->szResName[IS_INTRESOURCE(Resource.Buffer) ? 0 : Resource.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    return TRUE;
+}
+
 BOOL WINAPI DestroyIcon(
   _In_  HICON hIcon
 )

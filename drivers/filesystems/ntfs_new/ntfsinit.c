@@ -51,6 +51,33 @@ NtfsFsdDispatch(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     return Status;
 }
 
+static
+NTSTATUS
+NTAPI
+NtfsPreAcquireForSectionSynchronization(
+    _In_ PFS_FILTER_CALLBACK_DATA Data,
+    _Out_ PVOID *CompletionContext)
+{
+    PVolumeContextBlock VolCB = (PVolumeContextBlock)Data->DeviceObject->DeviceExtension;
+    PFileContextBlock FileCB = NtfsGetFileContext(Data->FileObject);
+    ULONG Writers;
+
+    UNREFERENCED_PARAMETER(CompletionContext);
+    ASSERT(Data->Operation == FS_FILTER_ACQUIRE_FOR_SECTION_SYNCHRONIZATION);
+    if (!FileCB)
+        return STATUS_SUCCESS;
+
+    KeEnterCriticalRegion();
+    ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+    if (!FileCB->StreamCB || Data->Parameters.AcquireForSectionSynchronization.SyncType != SyncTypeCreateSection)
+        return STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY;
+
+    NtfsLockStreamBucket(VolCB, FileCB->StreamCB->FileReference);
+    Writers = FileCB->StreamCB->ShareAccess.Writers;
+    NtfsUnlockStreamBucket(VolCB, FileCB->StreamCB->FileReference);
+    return Writers ? STATUS_FILE_LOCKED_WITH_WRITERS : STATUS_FILE_LOCKED_WITH_ONLY_READERS;
+}
+
 NTSTATUS
 NTAPI
 DriverEntry(_In_ PDRIVER_OBJECT DriverObject,
@@ -58,6 +85,7 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject,
 {
     NTSTATUS Status;
     UNICODE_STRING UnicodeString;
+    FS_FILTER_CALLBACKS FilterCallbacks;
     ULONG Index;
     NtfsDriverObject = DriverObject;
     UNREFERENCED_PARAMETER(RegistryPath);
@@ -135,6 +163,16 @@ DriverEntry(_In_ PDRIVER_OBJECT DriverObject,
 
     // Register Fast I/O dispatch at driver level so all created FS device objects inherit it
     DriverObject->FastIoDispatch = &FastIoDispatch;
+
+    RtlZeroMemory(&FilterCallbacks, sizeof(FilterCallbacks));
+    FilterCallbacks.SizeOfFsFilterCallbacks = sizeof(FilterCallbacks);
+    FilterCallbacks.PreAcquireForSectionSynchronization = NtfsPreAcquireForSectionSynchronization;
+    Status = FsRtlRegisterFileSystemFilterCallbacks(DriverObject, &FilterCallbacks);
+    if (!NT_SUCCESS(Status))
+    {
+        IoDeleteDevice(NtfsDiskFileSystemDeviceObject);
+        return Status;
+    }
 
     // Get global driver settings from registry
     GetGlobalSettingsFromRegistry();

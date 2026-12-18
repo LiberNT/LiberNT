@@ -3,6 +3,7 @@
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Installed KDE themes: listing, global theme selection and the default selection
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ * COPYRIGHT:   Copyright 2026 Earzu Chan
  */
 
 #include "lntthemep.h"
@@ -14,6 +15,8 @@
 #include <libernt/dwmframe.h>
 #include <libernt/lntspi.h>
 #include <libernt/undocuser.h>
+#include <uxtheme.h>
+#include <libernt/uxundoc.h>
 #include <algorithm>
 #include <cmath>
 
@@ -1028,13 +1031,17 @@ TellThemeChanged(HWND Window, LPARAM Param)
     {
         SendNotifyMessageW(Window, WM_THEMECHANGED, Change->Name, 0);
     }
-    if (Window != GetDesktopWindow())
+    if (Window != GetDesktopWindow() && IsWindow(Window))
+    {
         EnumChildWindows(Window, TellChildThemeChanged, 0);
+        if (IsWindow(Window))
+            RedrawWindow(Window, NULL, NULL, RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN);
+    }
     return TRUE;
 }
 
 void
-BroadcastThemeChange(bool Hold = false)
+BroadcastThemeChange(bool Hold = false, bool UpdateThemePalette = true)
 {
     LARGE_INTEGER Now;
     UINT Fonts = 0;
@@ -1044,7 +1051,8 @@ BroadcastThemeChange(bool Hold = false)
     PublishMenuMetrics();
     PublishScrollMetrics();
 
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
+    if (UpdateThemePalette &&
+        RegOpenKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
     {
         UpdateSystemFonts(Key, Fonts);
         UpdateSystemColors(Key);
@@ -1274,8 +1282,8 @@ ApplyThemeAccent(const std::string &Accent, const std::string &DarkAccent)
     SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, 2000, NULL);
 }
 
-extern "C" HRESULT WINAPI
-LntThemeApplyGlobalTheme(PCWSTR Id)
+static HRESULT
+WriteGlobalThemeSelection(PCWSTR Id)
 {
     std::wstring Package, Style, Scheme, Found, WidgetStyle, Widgets, Font, Decoration;
     std::string Accent, DarkAccent;
@@ -1341,6 +1349,15 @@ LntThemeApplyGlobalTheme(PCWSTR Id)
     {
         return E_OUTOFMEMORY;
     }
+    return S_OK;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeApplyGlobalTheme(PCWSTR Id)
+{
+    HRESULT Hr = WriteGlobalThemeSelection(Id);
+    if (FAILED(Hr))
+        return Hr;
     {
         CompositionHold Hold;
 
@@ -1840,8 +1857,8 @@ LntThemeGetActiveLayout(LNT_LAYOUT *Layout)
     return S_OK;
 }
 
-extern "C" HRESULT WINAPI
-LntThemeClearSelection(VOID)
+static HRESULT
+ClearThemeSelection(VOID)
 {
     static const PCWSTR Values[] = { LNT_THEME_VALUE_COLORS, LNT_THEME_VALUE_STYLE, LNT_THEME_VALUE_WIDGETS,
                                      LNT_THEME_VALUE_WIDGETSTYLE, LNT_THEME_VALUE_FONT, LNT_THEME_VALUE_GLOBAL,
@@ -1871,6 +1888,85 @@ LntThemeClearSelection(VOID)
     {
         return E_OUTOFMEMORY;
     }
-    BroadcastThemeChange();
     return S_OK;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeClearSelection(VOID)
+{
+    HRESULT Hr = ClearThemeSelection();
+    if (FAILED(Hr))
+        return Hr;
+    {
+        CompositionHold Hold;
+
+        BroadcastThemeChange(true);
+    }
+    return S_OK;
+}
+
+/*
+ * Atomically switch the system theme in a single CompositionHold + single
+ * WM_THEMECHANGED broadcast:
+ *   Id == NULL       -> Classic (ThemeActive = 0, lnttheme cleared)
+ *   Id[0] == L'\0'   -> LiberNT Default (aero.msstyles, lnttheme cleared)
+ *   Id[0] != L'\0'   -> Named KDE/LiberNT global theme (aero.msstyles + lnttheme)
+ */
+extern "C" HRESULT WINAPI
+LntThemeApplySystemTheme(PCWSTR Id)
+{
+    typedef BOOL(WINAPI *PFN_IS_THEME_ACTIVE)(VOID);
+    typedef HRESULT(WINAPI *PFN_SET_SYSTEM_VISUAL_STYLE)(PCWSTR, PCWSTR, PCWSTR, UINT);
+
+    HMODULE UxTheme = LoadLibraryW(L"uxtheme.dll");
+    PFN_IS_THEME_ACTIVE pIsThemeActive =
+        UxTheme ? (PFN_IS_THEME_ACTIVE)GetProcAddress(UxTheme, "IsThemeActive") : NULL;
+    PFN_SET_SYSTEM_VISUAL_STYLE pSetVisualStyle =
+        UxTheme ? (PFN_SET_SYSTEM_VISUAL_STYLE)GetProcAddress(UxTheme, MAKEINTRESOURCEA(65)) : NULL;
+
+    bool WasThemed = pIsThemeActive ? (pIsThemeActive() != FALSE) : false;
+    bool WantThemed = (Id != NULL);
+    HRESULT Hr = S_OK;
+
+    {
+        CompositionHold Hold;
+
+        if (!WantThemed || !*Id)
+            Hr = ClearThemeSelection();
+        else
+            Hr = WriteGlobalThemeSelection(Id);
+
+        if (SUCCEEDED(Hr) && pSetVisualStyle != NULL)
+        {
+            CompositionHold::Renew();
+            if (!WantThemed && WasThemed)
+            {
+                Hr = pSetVisualStyle(NULL, NULL, NULL, UXTAPPLYFLAG_NOBROADCAST);
+            }
+            else if (WantThemed && !WasThemed)
+            {
+                WCHAR Windows[MAX_PATH];
+                if (GetWindowsDirectoryW(Windows, _countof(Windows)))
+                {
+                    std::wstring Aero = std::wstring(Windows) + L"\\Resources\\Themes\\Aero\\aero.msstyles";
+                    Hr = pSetVisualStyle(Aero.c_str(), L"Normal Color", L"Normal Size", UXTAPPLYFLAG_NOBROADCAST);
+                }
+            }
+            CompositionHold::Renew();
+        }
+
+        if (SUCCEEDED(Hr))
+        {
+            BroadcastThemeChange(true, WantThemed);
+            CompositionHold::Renew();
+            /* Allow visible top-level windows to finish painting into their
+             * redirection bitmaps behind the frozen DWM frame before unfreezing. */
+            Sleep(250);
+            CompositionHold::Renew();
+        }
+    }
+
+    if (UxTheme)
+        FreeLibrary(UxTheme);
+    return Hr;
 }

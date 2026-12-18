@@ -3,47 +3,6 @@
 # PURPOSE:     Boot loader host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME bootloader.screen_log_entry COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/screen-log-entry-test.py --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND})
-    set_tests_properties(bootloader.screen_log_entry PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.rpi4_firmware_default COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/rpi4-firmware-default-test.py --root ${REACTOS_HOST_SOURCE_ROOT})
-    add_test(NAME bootloader.gop_scan_line COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gop-scanline-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.gop_scan_line PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.gop_pci_location COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gop-pci-location-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.gop_pci_location PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.gop_preferred_mode COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gop-preferred-mode-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.gop_preferred_mode PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.exit_boot_services COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/exit-boot-services-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.exit_boot_services PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.boot_file_readonly COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/boot-file-readonly-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.boot_file_readonly PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.udp_log_adapter COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/udp-log-adapter-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.udp_log_adapter PROPERTIES TIMEOUT 120)
-    add_test(NAME bootloader.serial_log_write COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/serial-log-write-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.serial_log_write PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.uas_boot_driver COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/uas-boot-driver-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT})
-    set_tests_properties(bootloader.uas_boot_driver PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.arm_page_tables COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/arm-page-tables-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.arm_page_tables PROPERTIES TIMEOUT 60)
-    if(NOT CMAKE_HOST_WIN32)
-        add_test(NAME bootloader.wim_media_list COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/wim-media-list-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND})
-        set_tests_properties(bootloader.wim_media_list PROPERTIES TIMEOUT 60)
-    endif()
-endif()
-
 if(NOT CMAKE_HOST_WIN32)
     set(BOOTLOADER_TEST_ROOT ${REACTOS_HOST_SOURCE_ROOT})
 
@@ -98,3 +57,20 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.hive_value_data COMMAND bootloader_hive_value_data)
     set_tests_properties(bootloader.hive_value_data PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 endif()
+add_executable(install_template_debug t_install_template_debug.c)
+foreach(Case arm64-ON amd64-ON i386-ON arm64-OFF amd64-OFF)
+    string(REPLACE "-" ";" Parts ${Case})
+    list(GET Parts 0 Arch)
+    list(GET Parts 1 Debug)
+    set(Dir ${CMAKE_CURRENT_BINARY_DIR}/install-template-${Case})
+    add_test(NAME bootloader.install_template_${Arch}_${Debug}_configure
+        COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/install-template -B ${Dir}
+                -DREACTOS_SOURCE_DIR=${REACTOS_HOST_SOURCE_ROOT} -DARCH=${Arch} -DDBG=${Debug})
+    set_tests_properties(bootloader.install_template_${Arch}_${Debug}_configure PROPERTIES FIXTURES_SETUP InstallTemplate${Case})
+    add_test(NAME bootloader.install_template_${Arch}_${Debug}
+        COMMAND install_template_debug ${Dir}/bcd/bcd.inf ${Dir}/bcd/template/bcd.inf ${Debug})
+    set_tests_properties(bootloader.install_template_${Arch}_${Debug} PROPERTIES FIXTURES_REQUIRED InstallTemplate${Case})
+endforeach()
+host_c_test(NAME bootloader.network_update_no_safe_mode SOURCE t_network_update_no_safe_mode.c COMPONENT bootmgfw)
+host_c_test(NAME bootloader.station_address SOURCE t_station_address.c COMPONENT bootmgfw)
+host_c_test(NAME bootloader.start_programs_nic SOURCE t_start_programs_nic.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)

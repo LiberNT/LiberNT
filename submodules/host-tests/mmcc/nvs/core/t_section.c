@@ -894,7 +894,7 @@ SectionCopyOnWrite(void)
     MI_ADDRESS_SPACE A, B;
     MI_MEMORY_INFORMATION Info;
     PMI_SEGMENT Segment;
-    ULONG64 BaseA = 0, BaseB = 0;
+    ULONG64 BaseA = 0, BaseB = 0, BaseC = 0;
     ULONG64 Original;
     NTSTATUS Status;
 
@@ -909,7 +909,6 @@ SectionCopyOnWrite(void)
                                      &File, NULL, 0, &Segment)));
     CHECK(NT_SUCCESS(Map(&A, Segment, &BaseA, 0, 0, MI_PROT_WRITECOPY)));
     CHECK(NT_SUCCESS(Map(&B, Segment, &BaseB, 0, 0, MI_PROT_WRITECOPY)));
-    MiSegmentDereference(Segment);
 
     Original = *(ULONG64 *)(File.Data + 0x4000);
     CHECK(UserRead64(&World, 0, BaseA + 0x4000, &Status) == Original);
@@ -920,7 +919,7 @@ SectionCopyOnWrite(void)
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, BaseA + 0x4000, 0x1111)));
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, BaseA + 0x6000, 0x2222)));
     CHECK(MI_ATOMIC_READ64(&A.CopyOnWriteFaults) == 2);
-    CHECK(MI_ATOMIC_READ64(&A.CommittedPages) == 2);
+    CHECK(MI_ATOMIC_READ64(&A.CommittedPages) == 0x20);
     CHECK(UserRead64(&World, 0, BaseA + 0x4000, &Status) == 0x1111);
     CHECK(UserRead64(&World, 0, BaseA + 0x4008, &Status) == *(ULONG64 *)(File.Data + 0x4008));
     CHECK(UserRead64(&World, 1, BaseB + 0x4000, &Status) == Original);
@@ -935,9 +934,11 @@ SectionCopyOnWrite(void)
     CHECK(UserRead64(&World, 0, BaseA + 0x6000, &Status) == 0x2222);
 
     World.System.CommitLimit = MI_ATOMIC_READ64(&World.System.CommittedPages);
-    CHECK(UserWrite64(&World, 1, BaseB + 0x8000, 1) == STATUS_COMMITMENT_LIMIT);
-    World.System.CommitLimit = 100000;
+    CHECK(Map(&B, Segment, &BaseC, 0, 0, MI_PROT_WRITECOPY) == STATUS_COMMITMENT_LIMIT);
     CHECK(NT_SUCCESS(UserWrite64(&World, 1, BaseB + 0x8000, 1)));
+    CHECK(MI_ATOMIC_READ64(&B.CommittedPages) == 0x20);
+    World.System.CommitLimit = 100000;
+    MiSegmentDereference(Segment);
 
     CHECK(NT_SUCCESS(MiUnmapView(&A, BaseA)));
     CHECK(MI_ATOMIC_READ64(&A.CommittedPages) == 0);
@@ -991,7 +992,7 @@ SectionCopyOnWriteOwnerCharge(void)
     MI_ADDRESS_SPACE A;
     PMI_SEGMENT Segment;
     COW_OWNER Owner = { 0, 0, FALSE };
-    ULONG64 BaseA = 0;
+    ULONG64 BaseA = 0, BaseB = 0;
     NTSTATUS Status;
 
     WorldCreate(&World, 1024, 1, 100000);
@@ -1005,20 +1006,22 @@ SectionCopyOnWriteOwnerCharge(void)
     CHECK(NT_SUCCESS(MiSegmentCreate(&World.System, MiSegmentDataFile, 0x10000, MI_PROT_READONLY, &TestFileOps,
                                      &File, NULL, 0, &Segment)));
     CHECK(NT_SUCCESS(Map(&A, Segment, &BaseA, 0, 0, MI_PROT_WRITECOPY)));
-    MiSegmentDereference(Segment);
+    CHECK(Owner.Used == 16 && MI_ATOMIC_READ64(&A.CommittedPages) == 16);
 
     CHECK(UserRead64(&World, 0, BaseA + 0x2000, &Status) == *(ULONG64 *)(File.Data + 0x2000));
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, BaseA + 0x2000, 0x5151)));
     CHECK(MI_ATOMIC_READ64(&A.CopyOnWriteFaults) == 1);
-    CHECK(Owner.Used == 1 && MI_ATOMIC_READ64(&A.CommittedPages) == 1);
+    CHECK(Owner.Used == 16 && MI_ATOMIC_READ64(&A.CommittedPages) == 16);
     CHECK(Owner.HighestIrql <= 1);
 
     Owner.Refuse = TRUE;
     CHECK(UserRead64(&World, 0, BaseA + 0x4000, &Status) == *(ULONG64 *)(File.Data + 0x4000));
-    CHECK(UserWrite64(&World, 0, BaseA + 0x4000, 0x5252) == STATUS_COMMITMENT_LIMIT);
-    CHECK(Owner.Used == 1 && MI_ATOMIC_READ64(&A.CommittedPages) == 1);
-    CHECK(UserRead64(&World, 0, BaseA + 0x4000, &Status) == *(ULONG64 *)(File.Data + 0x4000));
+    CHECK(Map(&A, Segment, &BaseB, 0, 0, MI_PROT_WRITECOPY) == STATUS_COMMITMENT_LIMIT);
+    CHECK(NT_SUCCESS(UserWrite64(&World, 0, BaseA + 0x4000, 0x5252)));
+    CHECK(Owner.Used == 16 && MI_ATOMIC_READ64(&A.CommittedPages) == 16);
+    CHECK(UserRead64(&World, 0, BaseA + 0x4000, &Status) == 0x5252);
     Owner.Refuse = FALSE;
+    MiSegmentDereference(Segment);
 
     CHECK(NT_SUCCESS(MiUnmapView(&A, BaseA)));
     CHECK(Owner.Used == 0 && MI_ATOMIC_READ64(&A.CommittedPages) == 0);
@@ -2560,7 +2563,7 @@ SectionPurgeFlushWriterNoCycle(void)
         Write.Status = STATUS_SUCCESS;
         Write.Done = 0;
         MI_ASSERT(pthread_create(&Writer, NULL, SectionProtoWriteWorker, &Write) == 0);
-        for (Spin = 0; Spin < 200 && !__atomic_load_n(&Purge.Done, __ATOMIC_ACQUIRE); Spin++)
+        while (!__atomic_load_n(&Purge.Done, __ATOMIC_ACQUIRE) || !__atomic_load_n(&Write.Done, __ATOMIC_ACQUIRE))
             nanosleep(&Pause, NULL);
         CHECK(__atomic_load_n(&Write.Done, __ATOMIC_ACQUIRE));
         CHECK(__atomic_load_n(&Purge.Done, __ATOMIC_ACQUIRE));
@@ -3156,7 +3159,7 @@ TestImage(void)
     CHECK(NT_SUCCESS(UserWrite64(&World, 0, BaseA + 0x5000, 0xDA7A)));
     CHECK(UserRead64(&World, 1, BaseB + 0x7000, &Status) == 0);
     CHECK(UserRead64(&World, 1, BaseB + 0x5000, &Status) == *(ULONG64 *)(File.Data + 0x3E00));
-    CHECK(MI_ATOMIC_READ64(&A.CopyOnWriteFaults) == 2 && MI_ATOMIC_READ64(&A.CommittedPages) == 2);
+    CHECK(MI_ATOMIC_READ64(&A.CopyOnWriteFaults) == 2 && MI_ATOMIC_READ64(&A.CommittedPages) == 4);
 
     CHECK(NT_SUCCESS(MiProtectVirtualMemory(&A, &(ULONG64){BaseA + 0x1000}, &(ULONG64){0x1000},
                                             MI_PROT_EXECUTE_READWRITE, &Old)));

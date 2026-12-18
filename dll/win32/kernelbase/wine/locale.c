@@ -1703,6 +1703,7 @@ static BOOL get_two_digit_year_max_override( CALID id, unsigned int *value )
         if (*p < '0' || *p > '9' || val > (UINT_MAX - (*p - '0')) / 10) return FALSE;
         val = val * 10 + (*p - '0');
     }
+    if (val < 99 || val > 9999) return FALSE;
     *value = val;
     return TRUE;
 }
@@ -1724,7 +1725,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
     }
     else if (len < 0 || value) goto invalid;
 
-    if (id != CAL_GREGORIAN && type != CAL_ITWODIGITYEARMAX)
+    if (id != CAL_GREGORIAN && LOWORD(type) != CAL_ITWODIGITYEARMAX)
     {
         const USHORT *ids = locale_strings + locale->scalendartype;
         for (i = 0; i < ids[0]; i++) if (ids[1 + i] == id) break;

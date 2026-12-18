@@ -2231,6 +2231,14 @@ VidSchpConsumePageFaultInterrupt(
     VidSchpDereferencePacket(Packet);
 
 Exit:
+    if (Packet == NULL &&
+        (NotifyData.DmaPageFaulted.PageFaultFlags &
+             DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED) != 0)
+    {
+        DXGKRNL_ERR("VidSch: a page fault of fence %u on engine %lu, which is no longer running, requires an adapter reset\n",
+                    NotifyData.DmaPageFaulted.FaultedFenceId, Engine->SchedulerOrdinal);
+        DxgkpRequestAdapterTimeoutRecovery(Engine->Adapter);
+    }
     KeMemoryBarrier();
     InterlockedExchange(&Engine->PageFaultInterruptState, 0);
 }
@@ -4206,6 +4214,21 @@ VidSchSubmitCommandTracked(
     return Result;
 }
 
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+static VOID
+VidSchpLatchFaultReset(
+    _Inout_ PVIDSCH_CONTEXT Ctx,
+    _In_ CONST DXGKARGCB_NOTIFY_INTERRUPT_DATA *NotifyData)
+{
+    ASSERT(NotifyData->InterruptType == DXGK_INTERRUPT_DMA_PAGE_FAULTED);
+    if ((NotifyData->DmaPageFaulted.PageFaultFlags &
+             DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED) != 0)
+    {
+        InterlockedExchange(&Ctx->FaultResetPending, 1);
+    }
+}
+#endif
+
 /*
  * VidSchNotifyInterrupt
  *
@@ -4250,8 +4273,11 @@ VidSchNotifyInterrupt(
                 Adapter->MiniportContext->InitData.s.Version,
                 DXGK_CAPS_CORE_LEVEL_WDDM_2_0) ||
             Ctx == NULL ||
-            !Ctx->Initialized ||
-            !VidSchPolicyNodeEngineSupported(
+            !Ctx->Initialized)
+        {
+            return;
+        }
+        if (!VidSchPolicyNodeEngineSupported(
                 NodeOrdinal,
                 NotifyData->DmaPageFaulted.EngineOrdinal,
                 Adapter->NodeCount) ||
@@ -4261,6 +4287,7 @@ VidSchNotifyInterrupt(
             (NotifyData->DmaPageFaulted.PageFaultFlags &
                  DXGK_PAGE_FAULT_FENCE_INVALID) != 0)
         {
+            VidSchpLatchFaultReset(Ctx, NotifyData);
             return;
         }
 
@@ -4278,6 +4305,7 @@ VidSchNotifyInterrupt(
                 NodeOrdinal,
                 FaultedFence))
         {
+            VidSchpLatchFaultReset(Ctx, NotifyData);
             return;
         }
 
@@ -4285,6 +4313,7 @@ VidSchNotifyInterrupt(
         if (InterlockedCompareExchange(
                 &Engine->PageFaultInterruptState, 1, 0) != 0)
         {
+            VidSchpLatchFaultReset(Ctx, NotifyData);
             return;
         }
         Engine->PageFaultInterruptData = *NotifyData;
@@ -4382,6 +4411,13 @@ VidSchNotifyDpc(
     Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
     if (Ctx != NULL && Ctx->Initialized)
     {
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+        if (InterlockedExchange(&Ctx->FaultResetPending, 0) != 0)
+        {
+            DXGKRNL_ERR("VidSch: a page fault that names no running submission requires an adapter reset\n");
+            DxgkpRequestAdapterTimeoutRecovery(Adapter);
+        }
+#endif
         for (Index = 0; Index < Ctx->EngineCount; ++Index)
         {
             PVIDSCH_ENGINE Engine = &Ctx->Engines[Index];

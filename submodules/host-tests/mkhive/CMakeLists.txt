@@ -143,11 +143,11 @@ target_include_directories(mkhive_tool PRIVATE
 target_compile_options(mkhive_tool PRIVATE -g -std=gnu99 -fshort-wchar -w)
 target_link_libraries(mkhive_tool PRIVATE mkhive_cmlib mkhive_inflib mkhive_unicode)
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
 find_program(MKHIVE_VALGRIND NAMES valgrind)
-if(Python3_Interpreter_FOUND AND MKHIVE_VALGRIND)
-    add_test(NAME mkhive.delete_absent_value
-             COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/delete-absent-value-test.py
-                 --mkhive $<TARGET_FILE:mkhive_tool> --valgrind ${MKHIVE_VALGRIND})
-    set_tests_properties(mkhive.delete_absent_value PROPERTIES TIMEOUT 60)
+if(MKHIVE_VALGRIND)
+    host_c_test(NAME mkhive.delete_absent_value SOURCE t_delete_absent_value.c TIMEOUT 60
+                DEFINES "VALGRIND_PATH=\"${MKHIVE_VALGRIND}\"" "MKHIVE_PATH=\"$<TARGET_FILE:mkhive_tool>\"")
+    if(TARGET mkhive_delete_absent_value)
+        add_dependencies(mkhive_delete_absent_value mkhive_tool)
+    endif()
 endif()

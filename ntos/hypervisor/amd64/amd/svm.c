@@ -656,7 +656,9 @@ svm_init(struct vm *vm, pmap_t pmap)
 	/*
 	 * Intercept writes to make sure that the EFER_SVM bit is not cleared.
 	 */
+#ifndef __REACTOS__
 	svm_msr_rd_ok(svm_sc->msr_bitmap, MSR_EFER);
+#endif
 
 	/* Intercept access to all I/O ports. */
 	memset(svm_sc->iopm_bitmap, 0xFF, SVM_IO_BITMAP_SIZE);
@@ -1208,6 +1210,11 @@ svm_write_efer(struct svm_softc *sc, struct svm_vcpu *vcpu, uint64_t newval,
 
 	if (newval & EFER_MBZ_BITS)
 		goto gpf;
+#ifdef __REACTOS__
+	/* The guest has no SVM, so for it the bit is reserved */
+	if (newval & EFER_SVM)
+		goto gpf;
+#endif
 
 	/* APMv2 Table 14-5 "Long-Mode Consistency Checks" */
 	if (changed & EFER_LME) {
@@ -1497,6 +1504,7 @@ svm_vmexit(struct svm_softc *svm_sc, struct svm_vcpu *vcpu,
 			info1 = 0;
 			break;
 		case IDT_DB: {
+			errcode_valid = 0;
 #ifdef __REACTOS__
 			svm_set_debug(vcpu, true);
 			vmexit->inst_length = 0;
@@ -1665,6 +1673,7 @@ svm_vmexit(struct svm_softc *svm_sc, struct svm_vcpu *vcpu,
 		handled = 1;
 		break;
 	case VMCB_EXIT_HLT:
+		/* TODO: halt in place and poll for the wake as the Intel engine does (HvpHaltInPlace, HvpPollHalt) */
 		vmm_stat_incr(vcpu->vcpu, VMEXIT_HLT, 1);
 		vmexit->exitcode = VM_EXITCODE_HLT;
 		vmexit->u.hlt.rflags = state->rflags;

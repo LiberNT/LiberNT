@@ -2589,7 +2589,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
 
     RemainingNameLength = 0;
     NtfsCaptureTunnelName(VolCB, FileCB->FileRec, &FileCB->FileName, &OldTunnel);
-    NtfsFindTunnelName(VolCB, NewParent->FileReference, &NewLeaf, &NewTunnel);
+    NtfsFindTunnelName(VolCB, NewParent->FileReference, &NewLeaf, IsDirectory, &NewTunnel);
     Status = NtfsMasterFileTableRenameFileEx(NtfsVolumeGetMft(VolCB->DiskVolume), FileCB->FileName.Buffer, FileCB->FileName.Length / sizeof(WCHAR), NewName.Buffer, NewName.Length / sizeof(WCHAR),
                                              NewTunnel.Valid ? NewTunnel.ShortBuffer : NULL, NewTunnel.ShortName.Length / sizeof(WCHAR));
     if (!NT_SUCCESS(Status))

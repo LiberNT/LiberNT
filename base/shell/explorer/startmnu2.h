@@ -115,7 +115,7 @@ VOID StartMenu2_DoPowerCommand(IN HWND hwndOwner, IN INT nCmd);
 BOOL StartMenu2_IsPowerCommandAllowed(IN INT nCmd);
 
 HRESULT StartMenu2_Create(IN ITrayWindow *Tray, IN HWND hwndTray);
-HRESULT StartMenu2_Popup(IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL bFromClick);
+HRESULT StartMenu2_Popup(IN HWND hwndPanel, IN const RECT *prcStartBtn, IN UINT uPosition, IN BOOL bFromClick);
 VOID StartMenu2_Hide(VOID);
 BOOL StartMenu2_IsVisible(VOID);
 VOID StartMenu2_RecordUsage(IN HWND hWnd);
@@ -133,11 +133,12 @@ typedef struct _SM2_DATA
 BOOL StartMenu2_RefreshData(OUT SM2_DATA *pData);
 const CAtlArray<SM2ITEM*> *StartMenu2_Search(IN PCWSTR pszQuery);
 VOID StartMenu2_LaunchItem(IN SM2ITEM *pItem);
+BOOL StartMenu2_Execute(IN PCWSTR pszVerb, IN PCWSTR pszFile);
 HICON StartMenu2_LoadItemIcon(IN SM2ITEM *pItem, IN INT cxIcon);
 VOID StartMenu2_OpenPlace(IN INT nCmd);
 
-HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition,
-                      IN BOOL bFromClick);
+HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN HWND hwndPanel, IN const RECT *prcStartBtn,
+                      IN UINT uPosition, IN BOOL bFromClick);
 BOOL Kickoff_IsVisible(VOID);
 VOID Kickoff_Hide(VOID);
 VOID Kickoff_Destroy(VOID);

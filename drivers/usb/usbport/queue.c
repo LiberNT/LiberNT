@@ -1247,7 +1247,7 @@ USBPORT_QueueTransferUrb(IN PURB Urb)
     Parameters = &Transfer->TransferParameters;
 
     Endpoint = Transfer->Endpoint;
-    Endpoint->Flags &= ~ENDPOINT_FLAG_QUEUENE_EMPTY;
+    InterlockedAnd((PLONG)&Endpoint->Flags, ~(LONG)ENDPOINT_FLAG_QUEUENE_EMPTY);
 
     Parameters->TransferBufferLength = Urb->UrbControlTransfer.TransferBufferLength;
     Parameters->TransferFlags = Urb->UrbControlTransfer.TransferFlags;

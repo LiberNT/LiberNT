@@ -370,6 +370,7 @@ vmx_msr_switch(struct vmx_vcpu *vcpu, u_int num, int idx, bool to_guest)
 	uint64_t guest = vcpu->guest_msrs[idx];
 
 	KASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL, ("guest syscall MSRs switched while preemptible"));
+	/* TODO: a value that differs from the host's (SFMASK of a Linux guest) costs a WRMSR each way per run; the VMCS MSR-load lists would spare the traps under another hypervisor */
 	if (guest != host_msrs[idx])
 		wrmsr(num, to_guest ? guest : host_msrs[idx]);
 }

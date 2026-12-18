@@ -5,10 +5,6 @@
 ## COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 ##
 
-if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
-    return()
-endif()
-
 if(KDBG AND NOT _WINKD_)
     set_property(SOURCE winload/main.c APPEND PROPERTY COMPILE_DEFINITIONS OSL_HAS_LIBERNT_DEBUGGER)
 endif()
@@ -214,6 +210,13 @@ if(ARCH STREQUAL "ppc")
 else()
     bootloader_efi_application(bootmgfw EfiEntry)
     add_cd_file(TARGET bootmgfw DESTINATION reactos/Boot/EFI NO_CAB FOR all)
+    if(DBG)
+        # winload/httpsync.c needs them where the firmware has no network; Setup puts them on the system partition
+        file(GLOB _uefi_network_drivers CONFIGURE_DEPENDS "${REACTOS_SOURCE_DIR}/media/boot/uefi_drivers/${ARCH}/*.efi")
+        foreach(_uefi_network_driver ${_uefi_network_drivers})
+            add_cd_file(FILE ${_uefi_network_driver} DESTINATION reactos/Boot/EFI/drivers NO_CAB FOR all)
+        endforeach()
+    endif()
 endif()
 target_link_libraries(bootmgfw bootgui bootwim)
 if(MSVC)

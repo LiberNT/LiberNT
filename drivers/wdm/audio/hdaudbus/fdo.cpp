@@ -805,6 +805,7 @@ Fdo_EvtDevicePrepareHardware(
 
                 PHDAC_STREAM stream = &fdoCtx->streams[i];
                 stream->FdoContext = fdoCtx;
+                KeInitializeSpinLock(&stream->eventLock);
                 /* offset: SDI0=0x80, SDI1=0xa0, ... SDO3=0x160 */
                 stream->sdAddr = fdoCtx->m_BAR0.Base.baseptr + (0x20 * idx + 0x80);
                 /* int mask: SDI0=0x01, SDI1=0x02, ... SDO3=0x80 */

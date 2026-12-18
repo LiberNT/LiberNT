@@ -127,7 +127,7 @@ ArmIsRamType(
 VOID
 OslArchInitialize(VOID)
 {
-    PFREELDR_MEMORY_DESCRIPTOR Map;
+    PFW_MEMORY_DESCRIPTOR Map;
     ULONGLONG Lowest = ARM_MAX_PHYSICAL;
     ULONGLONG Limit;
     ULONG Count, Index;
@@ -422,7 +422,7 @@ static
 BOOLEAN
 ArmAllocateTables(VOID)
 {
-    PFREELDR_MEMORY_DESCRIPTOR Map;
+    PFW_MEMORY_DESCRIPTOR Map;
     ULONGLONG Highest = ArmLoader.Kseg0PhysicalBase;
     ULONG Count, Index, Tables;
 

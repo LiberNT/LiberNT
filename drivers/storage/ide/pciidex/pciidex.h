@@ -280,7 +280,6 @@ typedef struct _CHANNEL_DATA_COMMON
 #define CHANNEL_FLAG_MRES_TF                        0x00100000 // MRES_TF
 #define CHANNEL_FLAG_MRES_DMA                       0x00200000 // MRES_DMA
 #define CHANNEL_FLAG_MRES_CTRL                      0x00400000 // MRES_CTRL
-#define CHANNEL_FLAG_CBUS                           0x80000000
 
     PVOID PortContext;
     PPORT_NOTIFICATION PortNotification;
@@ -305,9 +304,6 @@ typedef struct _CHANNEL_DATA_PATA
     ULONG BytesToTransfer;
     ULONG CommandFlags;
     ULONG DrqByteCount;
-#if defined(_M_IX86)
-    UCHAR LastAtaBankId;
-#endif
     BOOLEAN IsPollingActive;
     KDPC PollingTimerDpc;
     PCHANNEL_READ_SCR ScrRead;
@@ -346,6 +342,7 @@ typedef struct _CHANNEL_DATA_AHCI
     ULONG TotalPortCount;
     KTIMER PollingTimer;
     KDPC PollingTimerDpc;
+    BOOLEAN IsPollingStopped;
     CHANNEL_INFO_AHCI Mem;
 } CHANNEL_DATA_AHCI, *PCHANNEL_DATA_AHCI;
 
@@ -629,6 +626,11 @@ CHANNEL_PREPARE_IO AtaAhciPrepareIo;
 CHANNEL_PREPARE_PRD_TABLE AtaAhciPreparePrdTable;
 CHANNEL_ALLOCATE_SLOT AtaAhciAllocateSlot;
 KDEFERRED_ROUTINE AtaAhciPollingTimerDpc;
+
+DECLSPEC_NOINLINE_FROM_PAGED
+VOID
+AtaAhciStopPollingTimer(
+    _In_ PCHANNEL_DATA_AHCI ChanData);
 KSERVICE_ROUTINE AtaAhciHbaIsr;
 
 /* pata_generic.c *************************************************************/

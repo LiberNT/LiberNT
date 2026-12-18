@@ -243,9 +243,10 @@ BuspGetDebuggerDevice(VOID)
     Value.Buffer = Buffer;
     Value.Length = 0;
     Value.MaximumLength = sizeof(Buffer);
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"Path";
     QueryTable[0].EntryContext = &Value;
+    QueryTable[0].DefaultType = (REG_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
     if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_SERVICES,
                                            L"ACPI\\Debug\\0",
                                            QueryTable,

@@ -202,7 +202,7 @@ FwDownloadFile(
     _In_opt_ PVOID Context,
     _Out_ PULONG Size);
 
-struct _FREELDR_MEMORY_DESCRIPTOR*
+struct _FW_MEMORY_DESCRIPTOR*
 FwGetMemoryMap(
     _Out_ PULONG Count);
 
@@ -250,6 +250,10 @@ FwGetAcpiRootPointer(VOID);
 
 PVOID
 FwGetSmbiosEntryPoint(VOID);
+
+/* Gives an address to the network cards the firmware left without one, for whichever driver the system has */
+VOID
+FwPrepareNetworkAdapters(VOID);
 
 struct _LOADER_FIRMWARE_RESOURCE;
 

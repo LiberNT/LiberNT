@@ -21,6 +21,8 @@
 #include <windows.system.h>
 #include <windows.system.profile.h>
 #include <windows.applicationmodel.core.h>
+#include <windows.globalization.datetimeformatting.h>
+#include <windows.globalization.numberformatting.h>
 #include <windows.web.http.h>
 #include <windows.media.h>
 #include <windows.media.control.h>

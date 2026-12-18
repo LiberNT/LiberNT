@@ -36,6 +36,8 @@ extern void func_LogonUserExEx(void);
 extern void func_LogonUserGroups(void);
 extern void func_LogonUserNetwork(void);
 extern void func_IsTextUnicode(void);
+extern void func_SystemFunction004(void);
+extern void func_SystemFunction005(void);
 extern void func_LocalSystemPrivileges(void);
 extern void func_LockServiceDatabase(void);
 extern void func_TokenDefaultDacl(void);
@@ -74,6 +76,7 @@ extern void func_SaferIdentifyLevel(void);
 extern void func_SaferLevels(void);
 extern void func_SaferRules(void);
 extern void func_SeclogonCaller(void);
+extern void func_SetSecurityClosedFolder(void);
 extern void func_SetSecurityInfoAcl(void);
 extern void func_ServiceArgs(void);
 extern void func_ServiceControlDuringStart(void);
@@ -147,6 +150,8 @@ const struct test winetest_testlist[] =
     { "LogonUserGroups", func_LogonUserGroups },
     { "LogonUserNetwork", func_LogonUserNetwork },
     { "IsTextUnicode" , func_IsTextUnicode },
+    { "SystemFunction004", func_SystemFunction004 },
+    { "SystemFunction005", func_SystemFunction005 },
     { "TokenDefaultDacl", func_TokenDefaultDacl },
     { "LocalSystemPrivileges", func_LocalSystemPrivileges },
     { "LockServiceDatabase" , func_LockServiceDatabase },
@@ -185,6 +190,7 @@ const struct test winetest_testlist[] =
     { "SaferLevels", func_SaferLevels },
     { "SaferRules", func_SaferRules },
     { "SeclogonCaller", func_SeclogonCaller },
+    { "SetSecurityClosedFolder", func_SetSecurityClosedFolder },
     { "SetSecurityInfoAcl", func_SetSecurityInfoAcl },
     { "ServiceArgs", func_ServiceArgs },
     { "ServiceControlDuringStart", func_ServiceControlDuringStart },

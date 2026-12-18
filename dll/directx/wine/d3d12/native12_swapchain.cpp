@@ -1938,7 +1938,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
     if (SUCCEEDED(hr))
     {
         first_frame = false;
-        statistics.Presented(++present_count, true);
+        statistics.Presented(++present_count, true, interval);
         current = (current + 1) % desc.BufferCount;
         if (release_values[current]) hr = queue->Wait(release_fences[current], release_values[current]);
     }

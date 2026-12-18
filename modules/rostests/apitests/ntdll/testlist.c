@@ -47,6 +47,7 @@ extern void func_DebugRegisters(void);
 extern void func_DllLoadNotification(void);
 extern void func_DpcBehaviorRegistry(void);
 extern void func_ExFatRename(void);
+extern void func_ExFatOverwrite(void);
 extern void func_FileStatInformation(void);
 extern void func_arm64_chpe(void);
 extern void func_arm64ec_stack_probe(void);
@@ -66,6 +67,7 @@ extern void func_LdrLoadILonlyLegacyStamp(void);
 extern void func_LdrModuleEntry(void);
 extern void func_LdrQueryProcessModuleInformation(void);
 extern void func_load_notifications(void);
+extern void func_LegacyDisplayDrivers(void);
 extern void func_LoadAppHive(void);
 extern void func_LoadKeyTarget(void);
 extern void func_memmove(void);
@@ -74,6 +76,10 @@ extern void func_Breakpoint(void);
 extern void func_BusyProcessorInterrupts(void);
 extern void func_ExceptionLoaderList(void);
 extern void func_FastFail(void);
+extern void func_FatXSupport(void);
+extern void func_FileSystemRecognizers(void);
+extern void func_ImageFileCache(void);
+extern void func_ImageRelocation(void);
 extern void func_IoCounters(void);
 extern void func_MemoryAccounting(void);
 extern void func_NtAcceptConnectPort(void);
@@ -160,6 +166,7 @@ extern void func_QueryInformationBufferProtect(void);
 extern void func_NtQueryInformationToken(void);
 extern void func_NtQueryKey(void);
 extern void func_ObjectTypeIndex(void);
+extern void func_ObjectHandleTotal(void);
 extern void func_MemoryImageInformation(void);
 extern void func_PartialImageMap(void);
 extern void func_ObjectTypeIndex(void);
@@ -342,6 +349,7 @@ extern void func_SehHandlerLocals(void);
 extern void func_UserHiveLinks(void);
 extern void func_UserProcessImageAccess(void);
 extern void func_WorkingSetWatch(void);
+extern void func_ViewCommitCharge(void);
 extern void func_Wow64ProcessParameters(void);
 #if defined(_M_IX86) || defined(_M_AMD64)
 extern void func_UserModeException(void);
@@ -406,6 +414,7 @@ const struct test winetest_testlist[] =
     { "DllLoadNotification",            func_DllLoadNotification },
     { "DpcBehaviorRegistry",            func_DpcBehaviorRegistry },
     { "ExFatRename",                    func_ExFatRename },
+    { "ExFatOverwrite",                 func_ExFatOverwrite },
     { "FileStatInformation",            func_FileStatInformation },
     { "arm64_chpe",                     func_arm64_chpe },
     { "arm64ec_stack_probe",             func_arm64ec_stack_probe },
@@ -423,6 +432,7 @@ const struct test winetest_testlist[] =
     { "LdrModuleEntry",                 func_LdrModuleEntry },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
     { "load_notifications",             func_load_notifications },
+    { "LegacyDisplayDrivers",           func_LegacyDisplayDrivers },
     { "LoadAppHive",                    func_LoadAppHive },
     { "LoadKeyTarget",                  func_LoadKeyTarget },
     { "memmove",                        func_memmove },
@@ -432,6 +442,10 @@ const struct test winetest_testlist[] =
     { "BusyProcessorInterrupts",        func_BusyProcessorInterrupts },
     { "ExceptionLoaderList",            func_ExceptionLoaderList },
     { "FastFail",                       func_FastFail },
+    { "FatXSupport",                    func_FatXSupport },
+    { "FileSystemRecognizers",          func_FileSystemRecognizers },
+    { "ImageFileCache",                 func_ImageFileCache },
+    { "ImageRelocation",                func_ImageRelocation },
     { "IoCounters",                     func_IoCounters },
     { "MemoryAccounting",               func_MemoryAccounting },
     { "NtAcceptConnectPort",            func_NtAcceptConnectPort },
@@ -518,6 +532,7 @@ const struct test winetest_testlist[] =
     { "NtQueryInformationToken",        func_NtQueryInformationToken },
     { "NtQueryKey",                     func_NtQueryKey },
     { "ObjectTypeIndex",                func_ObjectTypeIndex },
+    { "ObjectHandleTotal",              func_ObjectHandleTotal },
     { "NtQueryObject",                  func_NtQueryObject },
     { "NtQueryObjectName",              func_NtQueryObjectName },
     { "MemoryImageInformation",         func_MemoryImageInformation },
@@ -697,6 +712,7 @@ const struct test winetest_testlist[] =
     { "UserHiveLinks",                  func_UserHiveLinks },
     { "UserProcessImageAccess",         func_UserProcessImageAccess },
     { "WorkingSetWatch",                func_WorkingSetWatch },
+    { "ViewCommitCharge",               func_ViewCommitCharge },
     { "Wow64ProcessParameters",         func_Wow64ProcessParameters },
 #if defined(_M_IX86) || defined(_M_AMD64)
     { "UserModeException",              func_UserModeException },

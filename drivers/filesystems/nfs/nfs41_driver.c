@@ -1850,7 +1850,10 @@ NTSTATUS nfs41_downcall(
 
     tmp = RxAllocatePoolWithTag(NonPagedPool, sizeof(nfs41_updowncall_entry),
             NFS41_MM_POOLTAG_DOWN);
-    if (tmp == NULL) goto out;
+    if (tmp == NULL) {
+        status = STATUS_INSUFFICIENT_RESOURCES;
+        goto out;
+    }
 
     unmarshal_nfs41_header(tmp, &buf);
 
@@ -3732,6 +3735,11 @@ NTSTATUS check_nfs41_create_args(
     }
 
     if (ea) {
+        if (AnsiStrEq(&NfsV3Attributes, ea->EaName, ea->EaNameLength) &&
+            ea->EaValueLength < sizeof(nfs3_attrs)) {
+            status = STATUS_INVALID_PARAMETER;
+            goto out;
+        }
         /* ignore cygwin EAs when checking support and access */
         if (!AnsiStrEq(&NfsV3Attributes, ea->EaName, ea->EaNameLength) &&
             !AnsiStrEq(&NfsActOnLink, ea->EaName, ea->EaNameLength) &&

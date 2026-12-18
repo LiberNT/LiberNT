@@ -455,6 +455,13 @@ typedef struct _USBPORT_TT_CLEAR_RUNDOWN {
   BOOLEAN WorkerActive;
 } USBPORT_TT_CLEAR_RUNDOWN, *PUSBPORT_TT_CLEAR_RUNDOWN;
 
+typedef struct _USBPORT_ASYNC_CALLBACK_RUNDOWN {
+  KSPIN_LOCK Lock;
+  ULONG Count;
+  BOOLEAN Stopping;
+  KEVENT Idle;
+} USBPORT_ASYNC_CALLBACK_RUNDOWN, *PUSBPORT_ASYNC_CALLBACK_RUNDOWN;
+
 /* HcWakeState */
 #define USBPORT_HC_WAKE_IDLE       0
 #define USBPORT_HC_WAKE_ARMED      1
@@ -600,6 +607,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
       PVOID DumpContext;
       PUSBPORT_TT_CLEAR_RUNDOWN TtClearRundown;
       PVOID KeyboardContext;
+      PUSBPORT_ASYNC_CALLBACK_RUNDOWN AsyncCallbackRundown;
     } Aux;
   };
 #else
@@ -614,6 +622,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
       PVOID DumpContext;
       PUSBPORT_TT_CLEAR_RUNDOWN TtClearRundown;
       PVOID KeyboardContext;
+      PUSBPORT_ASYNC_CALLBACK_RUNDOWN AsyncCallbackRundown;
     } Aux;
   };
 #endif
@@ -984,6 +993,22 @@ USBPORT_QueueTtClear(
 
 VOID
 USBPORT_StopTtClearRundown(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+NTSTATUS
+USBPORT_StartAsyncCallbacks(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+VOID
+USBPORT_DrainAsyncCallbacks(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+VOID
+USBPORT_AllowAsyncCallbacks(
+  IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
+
+VOID
+USBPORT_StopAsyncCallbacks(
   IN PUSBPORT_DEVICE_EXTENSION FdoExtension);
 
 VOID

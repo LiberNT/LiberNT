@@ -421,6 +421,8 @@ typedef struct _VIDSCH_CONTEXT
     PETHREAD                    ContextOrderThread;
     volatile LONG               ContextOrderThreadStopping;
 
+    volatile LONG               FaultResetPending;
+
     /* TRUE once VidSchInitialize has completed successfully. */
     BOOLEAN                     Initialized;
 

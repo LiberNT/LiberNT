@@ -76,32 +76,23 @@ typedef struct _DWM_BACKDROP_CUSTOM_SLOT
     ULONG Flags;
 } DWM_BACKDROP_CUSTOM_SLOT;
 
+/* Track C legacy shell panels (e.g. Explorer floating tray) use full-window
+ * BackdropGlass until Shell moves to DirectComposition; never used for NC frames. */
 static inline BOOL
-DwmBackdropIsThemeGlass(const DWM_WIN *Window)
+DwmBackdropIsShellWindowGlass(const DWM_WIN *Window)
 {
-    return Window->BackdropGlass != 0 && Window->BackdropRegion != 0 &&
-           Window->BackdropType >= DWM_BACKDROP_MAIN && Window->BackdropType <= DWM_BACKDROP_TABBED;
-}
-
-static inline BOOL
-DwmBackdropIsKeyMaterial(const DWM_WIN *Window)
-{
-    return Window->BackdropType == DWM_BACKDROP_TRANSIENT && Window->BackdropRegion != 0 &&
-           Window->BackdropGlass == 0 && Window->BackdropOpacity < 255 &&
-           !(Window->BlurFlags & DWM_BLUR_DISABLE_FILTER) &&
-           (Window->CaptionColor == DWM_COLOR_DEFAULT || Window->BackdropRegion != DWM_BACKDROP_REGION_NONCLIENT);
-}
-
-static inline BOOL
-DwmBackdropShowsThroughKey(const DWM_WIN *Window)
-{
-    return DwmBackdropIsThemeGlass(Window) || DwmBackdropIsKeyMaterial(Window);
+    return Window->BackdropGlass != 0 &&
+           Window->BackdropRegion == DWM_BACKDROP_REGION_WINDOW &&
+           Window->BackdropType >= DWM_BACKDROP_MAIN &&
+           Window->BackdropType <= DWM_BACKDROP_TABBED;
 }
 
 static inline BOOL
 DwmBackdropWindowBlends(const DWM_WIN *Window)
 {
-    return Window->BaseUpdateId == 0 || (Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) != 0 ||
+    return Window->BaseUpdateId == 0 ||
+           (Window->ChromeFlags & (DWM_CHROME_NO_REDIRECTION | DWM_CHROME_DWM_CAPTION)) != 0 ||
+           DwmBackdropIsShellWindowGlass(Window) ||
            (Window->LayerFlags & (DWM_WINDOW_FRAME_ALPHA | DWM_WINDOW_PREMULTIPLIED_ALPHA | DWM_LWA_COLORKEY)) != 0 ||
            (Window->BlurFlags & DWM_BLUR_ENABLE) != 0;
 }
@@ -113,7 +104,7 @@ DwmBackdropWindowExposesBackdrop(const DWM_WIN *Window)
         return FALSE;
     if ((Window->LayerFlags & DWM_LWA_ALPHA) && Window->Alpha == 0)
         return FALSE;
-    return DwmBackdropWindowBlends(Window) || DwmBackdropShowsThroughKey(Window);
+    return DwmBackdropWindowBlends(Window);
 }
 
 static inline void

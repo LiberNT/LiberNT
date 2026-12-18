@@ -15,6 +15,7 @@ extern void func_ClassLoadError(void);
 extern void func_CoMisc(void);
 extern void func_CoWaitForMultipleObjects(void);
 extern void func_BitmapMarshal(void);
+extern void func_GlobalInterfaceTable(void);
 extern void func_HandleMarshal(void);
 extern void func_HStringMarshal(void);
 extern void func_ProxyThunks(void);
@@ -38,6 +39,7 @@ const struct test winetest_testlist[] =
     { "MtaCallTeardown", func_MtaCallTeardown },
     { "ObjectCollectionMta", func_ObjectCollectionMta },
     { "BitmapMarshal", func_BitmapMarshal },
+    { "GlobalInterfaceTable", func_GlobalInterfaceTable },
     { "HandleMarshal", func_HandleMarshal },
     { "HStringMarshal", func_HStringMarshal },
     { "ProxyThunks", func_ProxyThunks },
