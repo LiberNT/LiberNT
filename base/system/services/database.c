@@ -1557,6 +1557,12 @@ CreateServiceListEntry(LPCWSTR lpServiceName,
     lpService->dwErrorControl = dwErrorControl;
     lpService->dwTag = dwTagId;
 
+    dwSize = sizeof(lpService->dwServiceSidType);
+    if (RegGetValueW(hServiceKey, NULL, L"ServiceSidType", RRF_RT_REG_DWORD, NULL,
+                     &lpService->dwServiceSidType, &dwSize) != ERROR_SUCCESS ||
+        dwSize != sizeof(lpService->dwServiceSidType))
+        lpService->dwServiceSidType = SERVICE_SID_TYPE_NONE;
+
     if (lpGroup != NULL)
     {
         dwError = ScmSetServiceGroup(lpService, lpGroup);

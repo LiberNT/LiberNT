@@ -77,6 +77,7 @@ typedef struct _SERVICE
 
     SERVICE_STATUS Status;
     DWORD dwStartType;
+    DWORD dwServiceSidType;
     DWORD dwErrorControl;
     DWORD dwTag;
 

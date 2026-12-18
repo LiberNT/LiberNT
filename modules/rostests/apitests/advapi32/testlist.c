@@ -52,6 +52,7 @@ extern void func_OpenTrace(void);
 extern void func_PrivilegeNames(void);
 extern void func_QueryServiceConfig(void);
 extern void func_QueryServiceConfig2(void);
+extern void func_QueryServiceSidType(void);
 extern void func_RegCreateKeyBackupRestore(void);
 extern void func_RegCreateKeyEx(void);
 extern void func_RegCreateKeyTransacted(void);
@@ -167,6 +168,7 @@ const struct test winetest_testlist[] =
     { "PrivilegeNames", func_PrivilegeNames },
     { "QueryServiceConfig", func_QueryServiceConfig },
     { "QueryServiceConfig2", func_QueryServiceConfig2 },
+    { "QueryServiceSidType", func_QueryServiceSidType },
     { "RegCreateKeyBackupRestore", func_RegCreateKeyBackupRestore },
     { "RegCreateKeyEx", func_RegCreateKeyEx },
     { "RegCreateKeyTransacted", func_RegCreateKeyTransacted },
