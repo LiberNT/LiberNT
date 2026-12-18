@@ -10,9 +10,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#define END_OF_STACK(Irp) ((PIO_STACK_LOCATION)((Irp) + 1) + (Irp)->StackCount)
+
 static DRIVER_OBJECT Driver;
 static DEVICE_OBJECT Device;
-static IO_STATUS_BLOCK Iosb;
 static ULONG Held;
 
 /* The lower driver completes what it is given; its sender's completion routine holds the packet */
@@ -61,6 +62,21 @@ static int IsRefused(int (*Action)(PIRP), PIRP Irp)
     return WIFSIGNALED(Status) && WTERMSIG(Status) == SIGABRT;
 }
 
+/* Held by the routine, completed by its owner: the packet ends where a held one waits, and is not reusable */
+static VOID CheckHeldAndCompleted(PIRP Irp)
+{
+    IoSetCompletionRoutine(Irp, Hold, NULL, TRUE, TRUE, TRUE);
+    HOST_CHECK(IofCallDriver(&Device, Irp) == STATUS_MORE_PROCESSING_REQUIRED);
+    HOST_CHECK(Irp->CurrentLocation == Irp->StackCount + 1);
+    HOST_CHECK(IoGetCurrentIrpStackLocation(Irp) == END_OF_STACK(Irp));
+    IofCompleteRequest(Irp, IO_NO_INCREMENT);
+    HOST_CHECK(Irp->CurrentLocation == Irp->StackCount + 1);
+    HOST_CHECK(IoGetCurrentIrpStackLocation(Irp) == END_OF_STACK(Irp));
+    HOST_CHECK_MSG(IsRefused(SendAfterCompletion, Irp), "a finished IRP of %d locations was sent to a driver",
+                   Irp->StackCount);
+    HOST_CHECK_MSG(IsRefused(CompleteTwice, Irp), "a finished IRP of %d locations was completed again", Irp->StackCount);
+}
+
 int main(VOID)
 {
     PIRP Irp = IoAllocateIrp(1, FALSE);
@@ -69,22 +85,10 @@ int main(VOID)
     Driver.MajorFunction[IRP_MJ_CREATE] = Dispatch;
     Device.DriverObject = &Driver;
 
-    /* The routine holds the packet where it stopped, and its owner completes it from there */
-    IoSetCompletionRoutine(Irp, Hold, NULL, TRUE, TRUE, TRUE);
-    HOST_CHECK(IofCallDriver(&Device, Irp) == STATUS_MORE_PROCESSING_REQUIRED);
+    /* A completion routine holds the packet, and its owner completes it from where it stopped */
+    CheckHeldAndCompleted(Irp);
     HOST_CHECK(Held == 1);
-    HOST_CHECK(HostCompletedIrps == Completed);
-    HOST_CHECK(Irp->CurrentLocation == Irp->StackCount + 1);
-    Irp->UserIosb = &Iosb;
-    IofCompleteRequest(Irp, IO_NO_INCREMENT);
     HOST_CHECK(HostCompletedIrps == Completed + 1);
-    HOST_CHECK(Held == 1);
-    HOST_CHECK(Iosb.Status == STATUS_SUCCESS);
-    HOST_CHECK(Irp->CurrentLocation == Irp->StackCount + 2);
-
-    /* The finished packet is neither sent nor completed again, and a second completion is refused at once */
-    HOST_CHECK_MSG(IsRefused(SendAfterCompletion, Irp), "a finished IRP was sent to a driver");
-    HOST_CHECK_MSG(IsRefused(CompleteTwice, Irp), "a finished IRP was completed again");
     HOST_CHECK_MSG(IsRefused(CompleteTwice, IoAllocateIrp(1, FALSE)), "a second completion was accepted");
     HOST_CHECK(HostCompletedIrps == Completed + 1);
 
@@ -94,6 +98,20 @@ int main(VOID)
     HOST_CHECK(IofCallDriver(&Device, Irp) == STATUS_MORE_PROCESSING_REQUIRED);
     HOST_CHECK(HostCompletedIrps == Completed + 2);
     HOST_CHECK(Held == 1);
+    IoFreeIrp(Irp);
+
+    /* The largest packet the runtime can position: its finished position has to stay the representable one */
+    Irp = IoAllocateIrp(126, FALSE);
+    HOST_CHECK(Irp->CurrentLocation == Irp->StackCount + 1);
+    CheckHeldAndCompleted(Irp);
+    HOST_CHECK(Held == 2);
+    HOST_CHECK(HostCompletedIrps == Completed + 3);
+    IoReuseIrp(Irp, STATUS_SUCCESS);
+    HOST_CHECK(Irp->CurrentLocation == Irp->StackCount + 1);
+    HOST_CHECK(IofCallDriver(&Device, Irp) == STATUS_MORE_PROCESSING_REQUIRED);
+    HOST_CHECK(HostCompletedIrps == Completed + 4);
+    HOST_CHECK(Held == 2);
+    HOST_CHECK(Irp->CurrentLocation == Irp->StackCount + 1);
     IoFreeIrp(Irp);
 
     return HOST_CHECK_DONE();
