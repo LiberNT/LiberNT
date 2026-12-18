@@ -4261,7 +4261,7 @@ static void parse_context_node_put_data(struct parse_context *context, struct do
 static HRESULT parse_context_create_text_node(struct parse_context *c, DOMNodeType type)
 {
 #ifdef __REACTOS__
-    bool preserve = c->builder || is_preserving_whitespace(c->node), space = true;
+    bool preserve = c->builder || saxreader_take_text_reference(c->reader) || is_preserving_whitespace(c->node), space = true;
 #else
     bool preserve = is_preserving_whitespace(c->node), space = true;
 #endif

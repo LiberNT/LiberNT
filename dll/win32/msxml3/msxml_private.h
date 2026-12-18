@@ -303,6 +303,7 @@ extern HRESULT parse_stream(ISequentialStream *stream, bool utf16, const struct 
 #ifdef __REACTOS__
 extern HRESULT parse_stream_ex(ISequentialStream *stream, bool utf16, const struct domdoc_properties *properties,
         struct domnode **tree, int *line, int *column);
+extern bool saxreader_take_text_reference(ISAXXMLReader *reader);
 extern void saxreader_get_error_position(ISAXXMLReader *reader, int *line, int *column);
 #endif
 #ifdef __REACTOS__

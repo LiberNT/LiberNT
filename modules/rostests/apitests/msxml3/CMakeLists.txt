@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     AttributeXml.c
+    ReferenceWhitespace.c
     SchemaQName.c
     TextNodeValue.c
     testlist.c)
