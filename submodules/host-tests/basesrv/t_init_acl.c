@@ -1,14 +1,12 @@
-# PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Check ACL construction failure ownership during BASESRV initialization
-# COPYRIGHT:   Copyright 2026 LiberNT
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     A failed ACL is released exactly once, and the session and server initialization stop before any shared state is published
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 
-import argparse
-import subprocess
-import tempfile
-from pathlib import Path
+#include <hostcheck.h>
 
-PREFIX = r"""
 #include <stdio.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -222,9 +220,10 @@ static int set_dacl(void *descriptor, int present, void *dacl, int defaulted)
 #define NtClose(...) ((void)0)
 #define NtQuerySystemInformation(...) STATUS_UNSUCCESSFUL
 #define BaseInitializeStaticServerData(...) initialize()
-"""
 
-MIDDLE = r"""
+#include "basesrv_acl_code.h"
+
+/* The allocations BaseInitializeStaticServerData made before it asks for the ACLs, then what it does with their status */
 static int initialize(void)
 {
     void *BnoSd = track_block(malloc(16));
@@ -236,9 +235,18 @@ static int initialize(void)
     BaseStaticServerData->WindowsSystemDirectory.Buffer = track_block(malloc(1));
     BaseStaticServerData->NamedObjectDirectory.Buffer = track_block(malloc(1));
     BaseSrvIniFileMapping = track_block(malloc(1));
-"""
+#include "basesrv_init_code.inc"
+    ++PublishedSections;
+    return Status;
+}
 
-MAIN = r"""
+static int server_initialize(void)
+{
+    int Status;
+#include "basesrv_server_code.inc"
+    return Status;
+}
+
 enum
 {
     InitialAllocationFailure,
@@ -288,152 +296,60 @@ static int expected_acl_frees(int mode)
     return 0;
 }
 
-static int check_create(int mode)
+static void CheckCreate(int mode)
 {
     PACL dacl = (PACL)&Sentinel;
     PACL restricted = (PACL)&Sentinel;
-    int errors = 0;
-    int status;
-    int expect_status;
-    int expect_frees;
+    int status, expect_frees;
 
     reset_state();
     set_failure(mode);
     status = CreateBaseAcls(&dacl, &restricted);
-    expect_status = expected_status(mode);
     expect_frees = expected_acl_frees(mode);
-    if (status != expect_status || HeapFreeCalls != expect_frees ||
-        DoubleFreeCount != 0 || UnknownFreeCount != 0 ||
-        (mode == NoFailure && (!dacl || !restricted)) ||
-        (mode != NoFailure && (dacl || restricted)))
-    {
-        fprintf(stderr,
-                "%s create: status=%d expected=%d frees=%d expected=%d double=%d unknown=%d dacl=%p restricted=%p\n",
-                ModeNames[mode], status, expect_status, HeapFreeCalls, expect_frees,
-                DoubleFreeCount, UnknownFreeCount, (void *)dacl, (void *)restricted);
-        ++errors;
-    }
-    return errors;
+    HOST_CHECK_MSG(status == expected_status(mode), "%s, create: status %d, expected %d", ModeNames[mode], status, expected_status(mode));
+    HOST_CHECK_MSG(HeapFreeCalls == expect_frees, "%s, create: %d heap frees, expected %d", ModeNames[mode], HeapFreeCalls, expect_frees);
+    HOST_CHECK_MSG(DoubleFreeCount == 0 && UnknownFreeCount == 0, "%s, create: %d double frees, %d frees of unknown blocks", ModeNames[mode], DoubleFreeCount, UnknownFreeCount);
+    HOST_CHECK_MSG(mode != NoFailure ? (dacl == NULL && restricted == NULL) : (dacl != NULL && restricted != NULL),
+                   "%s, create: DACLs left as %p and %p", ModeNames[mode], (void *)dacl, (void *)restricted);
 }
 
-static int check_initialize(int mode)
+static void CheckInitialize(int mode)
 {
-    int errors = 0;
-    int status;
-    int expect_status;
-    int expect_frees;
-    int expect_descriptors;
+    int status, expect_frees, expect_descriptors = mode == NoFailure;
 
     reset_state();
     set_failure(mode);
     status = initialize();
-    expect_status = expected_status(mode);
     expect_frees = expected_acl_frees(mode) + (mode == NoFailure ? 0 : 6);
-    expect_descriptors = mode == NoFailure;
-    if (status != expect_status || HeapFreeCalls != expect_frees ||
-        DescriptorCalls != expect_descriptors ||
-        PublishedSections != expect_descriptors ||
-        UnicodeFreeCount != (mode == NoFailure ? 0 : 3) ||
-        DoubleFreeCount != 0 || UnknownFreeCount != 0)
-    {
-        fprintf(stderr,
-                "%s initialize: status=%d expected=%d frees=%d expected=%d descriptor_calls=%d expected=%d published=%d unicode_frees=%d double=%d unknown=%d\n",
-                ModeNames[mode], status, expect_status, HeapFreeCalls, expect_frees,
-                DescriptorCalls, expect_descriptors, PublishedSections, UnicodeFreeCount,
-                DoubleFreeCount, UnknownFreeCount);
-        ++errors;
-    }
-    return errors;
+    HOST_CHECK_MSG(status == expected_status(mode), "%s, initialize: status %d, expected %d", ModeNames[mode], status, expected_status(mode));
+    HOST_CHECK_MSG(HeapFreeCalls == expect_frees, "%s, initialize: %d heap frees, expected %d", ModeNames[mode], HeapFreeCalls, expect_frees);
+    HOST_CHECK_MSG(DescriptorCalls == expect_descriptors, "%s, initialize: descriptor set %d times, expected %d", ModeNames[mode], DescriptorCalls, expect_descriptors);
+    HOST_CHECK_MSG(PublishedSections == expect_descriptors, "%s, initialize: sections published %d times, expected %d", ModeNames[mode], PublishedSections, expect_descriptors);
+    HOST_CHECK_MSG(UnicodeFreeCount == (mode == NoFailure ? 0 : 3), "%s, initialize: %d unicode strings freed, expected %d", ModeNames[mode], UnicodeFreeCount, mode == NoFailure ? 0 : 3);
+    HOST_CHECK_MSG(DoubleFreeCount == 0 && UnknownFreeCount == 0, "%s, initialize: %d double frees, %d frees of unknown blocks", ModeNames[mode], DoubleFreeCount, UnknownFreeCount);
 }
 
-static int check_server_initialize(int mode)
+static void CheckServerInitialize(int mode)
 {
-    int errors = 0;
     int status;
-    int expect_status;
 
     reset_state();
     set_failure(mode);
     status = server_initialize();
-    expect_status = expected_status(mode);
-    if (status != expect_status || DoubleFreeCount != 0 || UnknownFreeCount != 0)
-    {
-        fprintf(stderr,
-                "%s server initialize: status=%d expected=%d double=%d unknown=%d\n",
-                ModeNames[mode], status, expect_status, DoubleFreeCount, UnknownFreeCount);
-        ++errors;
-    }
-    return errors;
+    HOST_CHECK_MSG(status == expected_status(mode), "%s, server initialize: status %d, expected %d", ModeNames[mode], status, expected_status(mode));
+    HOST_CHECK_MSG(DoubleFreeCount == 0 && UnknownFreeCount == 0, "%s, server initialize: %d double frees, %d frees of unknown blocks", ModeNames[mode], DoubleFreeCount, UnknownFreeCount);
 }
 
 int main(void)
 {
     int mode;
-    int errors = 0;
 
     for (mode = 0; mode <= ModeCount; ++mode)
     {
-        int mode_errors = check_create(mode) + check_initialize(mode) + check_server_initialize(mode);
-        if (!mode_errors) printf("%s: ok\n", ModeNames[mode]);
-        errors += mode_errors;
+        CheckCreate(mode);
+        CheckInitialize(mode);
+        CheckServerInitialize(mode);
     }
     reset_state();
-    return errors != 0;
+    return HOST_CHECK_DONE();
 }
-"""
-
-
-def create_base_acls_source(root):
-    source = (root / "subsystems/win/basesrv/init.c").read_text()
-    start = source.index("NTSTATUS\nNTAPI\nCreateBaseAcls")
-    boundary = source.index("BaseInitializeStaticServerData(IN PCSR_SERVER_DLL LoadedServerDll)", start)
-    end = source.rindex("\n}\n", start, boundary) + len("\n}\n")
-    return source[start:end]
-
-
-def initialization_source(root):
-    source = (root / "subsystems/win/basesrv/init.c").read_text()
-    start = source.index("    Status = CreateBaseAcls(")
-    end = source.index("\n    {\n        SID_IDENTIFIER_AUTHORITY LabelAuthority", start)
-    return source[start:end] + "\n"
-
-
-def server_initialization_source(root):
-    source = (root / "subsystems/win/basesrv/init.c").read_text()
-    try:
-        start = source.index("    Status = BaseInitializeStaticServerData(")
-        end = source.index("\n\n    /* Initialize DOS devices management */", start)
-        return source[start:end] + "\n"
-    except ValueError:
-        return "    Status = BaseInitializeStaticServerData(LoadedServerDll);\n"
-
-
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--cc", default="cc")
-    args = parser.parse_args()
-
-    code = (
-        PREFIX
-        + create_base_acls_source(args.root)
-        + MIDDLE
-        + initialization_source(args.root)
-        + "    ++PublishedSections;\n    return Status;\n}\n\nstatic int server_initialize(void)\n{\n    int Status;\n"
-        + server_initialization_source(args.root)
-        + "    return Status;\n}\n\n"
-        + MAIN
-    )
-    with tempfile.TemporaryDirectory() as directory:
-        binary = Path(directory) / "test.exe"
-        subprocess.run(
-            [args.cc, "-x", "c", "-std=c11", "-Werror", "-o", binary, "-"],
-            input=code,
-            text=True,
-            check=True,
-        )
-        raise SystemExit(subprocess.run([binary], check=False).returncode)
-
-
-if __name__ == "__main__":
-    main()
