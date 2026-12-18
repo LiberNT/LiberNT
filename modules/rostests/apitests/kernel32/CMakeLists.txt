@@ -77,6 +77,7 @@ list(APPEND SOURCE
     CopyContext.c
     CopyFile.c
     VerifyPackageNames.c
+    VerifyConsoleIoHandle.c
     ZeroFillExtend.c
     OplockCreate.c
     OplockFilter.c
