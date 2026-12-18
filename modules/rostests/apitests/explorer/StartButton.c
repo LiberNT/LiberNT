@@ -1,13 +1,18 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Tests that the taskbar shows the Start button in every theme
+ * PURPOSE:     Tests that the taskbar shows the Start button in every theme and a white logo in the LiberNT theme
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF
  */
 
 #include <apitest.h>
 #include <windows.h>
 #include <uxtheme.h>
+#include <libernt/lnttheme.h>
+
+typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
+typedef HRESULT(WINAPI *PFN_CLEAR)(VOID);
+typedef HRESULT(WINAPI *PFN_FLUSH)(VOID);
 
 START_TEST(StartButton)
 {
@@ -240,4 +245,80 @@ START_TEST(TraySizing)
           hit.x, hit.y, (ULONG)hit_type, before.left, before.top, before.right, before.bottom,
           after.left, after.top, after.right, after.bottom);
     ok(EqualRect(&before, &after), "dragging the upper edge resized the taskbar\n");
+}
+
+START_TEST(StartLogo)
+{
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    PFN_FLUSH pFlush = (PFN_FLUSH)GetProcAddress(LoadLibraryW(L"dwmapi.dll"), "DwmFlush");
+    WCHAR Previous[MAX_PATH] = L"";
+    DWORD Size = sizeof(Previous);
+    HWND Tray, Start;
+    RECT Rect;
+    POINT Cursor;
+    HDC Screen;
+    COLORREF Back;
+    LONG White = 0, Blue = 0;
+
+    if (!pApply || !pClear || !pFlush)
+    {
+        skip("The LiberNT theme engine or DWM is not available\n");
+        return;
+    }
+    if (!IsThemeActive())
+    {
+        skip("The Classic taskbar draws no Start logo\n");
+        return;
+    }
+    Tray = FindWindowW(L"Shell_TrayWnd", NULL);
+    Start = Tray ? FindWindowExW(Tray, NULL, L"Button", NULL) : NULL;
+    ok(Start != NULL, "no Start button\n");
+    if (!Start)
+        return;
+    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Previous, &Size) !=
+        ERROR_SUCCESS)
+        Previous[0] = 0;
+    GetCursorPos(&Cursor);
+    SetCursorPos(GetSystemMetrics(SM_CXSCREEN) / 2, GetSystemMetrics(SM_CYSCREEN) / 3);
+
+    ok(pClear() == S_OK, "The LiberNT theme could not be selected\n");
+    SendMessageW(Start, WM_NULL, 0, 0);
+    RedrawWindow(Start, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW);
+    SendMessageW(Start, WM_NULL, 0, 0);
+    pFlush();
+    ok(GetWindowRect(Start, &Rect), "GetWindowRect failed: %lu\n", GetLastError());
+    Screen = GetDC(NULL);
+    Back = GetPixel(Screen, Rect.left + 1, Rect.top + 1);
+    if (GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114 >= 128 * 1000)
+    {
+        ReleaseDC(NULL, Screen);
+        skip("The taskbar is light (%06lx) and keeps the blue Start logo\n", Back);
+        goto Done;
+    }
+    for (LONG Y = Rect.top; Y < Rect.bottom; Y++)
+    {
+        for (LONG X = Rect.left; X < Rect.right; X++)
+        {
+            COLORREF Pixel = GetPixel(Screen, X, Y);
+            BYTE R = GetRValue(Pixel), G = GetGValue(Pixel), B = GetBValue(Pixel);
+
+            if (Pixel == CLR_INVALID)
+                continue;
+            if (R >= 224 && G >= 224 && B >= 224)
+                White++;
+            else if (B >= R + 96)
+                Blue++;
+        }
+    }
+    ReleaseDC(NULL, Screen);
+    trace("Start logo at %s: %ld white and %ld blue pixels\n", wine_dbgstr_rect(&Rect), White, Blue);
+    ok(White > 0, "The LiberNT theme draws no white Start logo\n");
+    ok(Blue == 0, "The LiberNT theme draws %ld blue Start logo pixels instead of white ones\n", Blue);
+
+Done:
+    if (Previous[0])
+        ok(pApply(Previous) == S_OK, "The global theme %ls could not be restored\n", Previous);
+    SetCursorPos(Cursor.x, Cursor.y);
 }
