@@ -348,6 +348,29 @@ WaitForEventSafely(PRKEVENT Event)
 }
 
 void
+LibTCPInitialRto(PTCP_PCB pcb)
+{
+    PCONNECTION_ENDPOINT Connection;
+    ULONG InitialRto, Rtt, Attempts;
+
+    C_ASSERT((MAXUSHORT + TCP_SLOW_INTERVAL - 1) / TCP_SLOW_INTERVAL <= MAXSHORT);
+    ASSERT(LibTCPCoreHeld());
+    ASSERT(pcb != NULL);
+    ASSERT(pcb->state == CLOSED || pcb->state == SYN_RCVD);
+    Connection = pcb->callback_arg;
+    if (!Connection)
+        return;
+
+    InitialRto = ReadULongAcquire(&Connection->InitialRto);
+    Rtt = InitialRto & MAXUSHORT;
+    Attempts = InitialRto >> 16;
+    ASSERT(Attempts <= MAXUCHAR);
+    pcb->rto = Rtt ? (s16_t)((Rtt + TCP_SLOW_INTERVAL - 1) / TCP_SLOW_INTERVAL) : pcb->sv;
+    pcb->syn_attempts = (u8_t)Attempts;
+    ASSERT(pcb->rto > 0);
+}
+
+void
 LibTCPWfpEstablish(PCONNECTION_ENDPOINT Connection, PTCP_PCB pcb, BOOLEAN Outbound)
 {
     WFP_SHIM_FLOW Flow;

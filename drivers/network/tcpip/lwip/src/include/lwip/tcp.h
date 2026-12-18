@@ -313,6 +313,7 @@ struct tcp_pcb {
 
   s16_t rto;    /* retransmission time-out (in ticks of TCP_SLOW_INTERVAL) */
   u8_t nrtx;    /* number of retransmissions */
+  u8_t syn_attempts;
 
   /* fast retransmit/recovery */
   u8_t dupacks;

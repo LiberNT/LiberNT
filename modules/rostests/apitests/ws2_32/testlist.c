@@ -55,6 +55,7 @@ extern void func_udp_queue(void);
 extern void func_udp_quic(void);
 extern void func_WSAAsync(void);
 extern void func_WSAIoctl(void);
+extern void func_tcp_initial_rto(void);
 extern void func_WSARecv(void);
 extern void func_WSASendMsg(void);
 extern void func_WSASendMsgAutoBind(void);
@@ -116,6 +117,7 @@ const struct test winetest_testlist[] =
     { "udp_quic", func_udp_quic },
     { "WSAAsync", func_WSAAsync },
     { "WSAIoctl", func_WSAIoctl },
+    { "tcp_initial_rto", func_tcp_initial_rto },
     { "WSARecv", func_WSARecv },
     { "WSASendMsg", func_WSASendMsg },
     { "WSASendMsgAutoBind", func_WSASendMsgAutoBind },

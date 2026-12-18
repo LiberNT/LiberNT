@@ -1059,6 +1059,9 @@ tcp_enqueue_flags(struct tcp_pcb *pcb, u8_t flags)
   /* Get options for this segment. This is a special case since this is the
      only place where a SYN can be sent. */
   if (flags & TCP_SYN) {
+#ifdef LWIP_HOOK_TCP_INITIAL_RTO
+    LWIP_HOOK_TCP_INITIAL_RTO(pcb);
+#endif
     optflags = TF_SEG_OPTS_MSS;
 #if LWIP_WND_SCALE
     if ((pcb->state != SYN_RCVD) || (pcb->flags & TF_WND_SCALE)) {

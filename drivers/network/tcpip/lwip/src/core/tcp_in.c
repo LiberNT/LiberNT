@@ -942,12 +942,9 @@ tcp_process(struct tcp_pcb *pcb)
 
         /* If there's nothing left to acknowledge, stop the retransmit
            timer, otherwise reset it to start again */
-        if (pcb->unacked == NULL) {
-          pcb->rtime = -1;
-        } else {
-          pcb->rtime = 0;
-          pcb->nrtx = 0;
-        }
+        pcb->nrtx = 0;
+        pcb->rto = pcb->sv;
+        pcb->rtime = pcb->unacked == NULL ? -1 : 0;
 
         /* Call the user specified function to call when successfully
          * connected. */
@@ -965,7 +962,7 @@ tcp_process(struct tcp_pcb *pcb)
         /* Resend SYN immediately (don't wait for rto timeout) to establish
           connection faster, but do not send more SYNs than we otherwise would
           have, or we might get caught in a loop on loopback interfaces. */
-        if (pcb->nrtx < TCP_SYNMAXRTX) {
+        if (pcb->syn_attempts ? pcb->nrtx + 1 < pcb->syn_attempts : pcb->nrtx < TCP_SYNMAXRTX) {
           pcb->rtime = 0;
           tcp_rexmit_rto(pcb);
         }
@@ -973,7 +970,7 @@ tcp_process(struct tcp_pcb *pcb)
       break;
     case SYN_RCVD:
       if (flags & TCP_SYN) {
-        if (seqno == pcb->rcv_nxt - 1) {
+        if (seqno == pcb->rcv_nxt - 1 && (!pcb->syn_attempts || pcb->nrtx + 1 < pcb->syn_attempts)) {
           /* Looks like another copy of the SYN - retransmit our SYN-ACK */
           tcp_rexmit(pcb);
         }
