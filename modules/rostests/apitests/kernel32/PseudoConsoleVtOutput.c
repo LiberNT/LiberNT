@@ -8,10 +8,12 @@
 #include <windows.h>
 #include <strsafe.h>
 #include <string.h>
+#include <limits.h>
 
 static const WCHAR Sample[] =
     L"[ZH] \x7248\x672c \x7248\x6743\x6240\x6709 \x56e2\x961f\x3002 [/ZH]\r\n"
-    L"\x1b[38;2;221;123;67mProgress\x1b[48;2;42;43;44m 50%\x1b[39m done\x1b[49m!\r\n";
+    L"\x1b[38;2;221;123;67mProgress\x1b[48;2;42;43;44m 50%\x1b[39m done\x1b[49m!\r\n"
+    L"\x1b[31;44mPALETTE_BLUE\x1b[40mPALETTE_BLACK\x1b[49mPALETTE_RESET\x1b[m\r\n";
 static const CHAR Expected[] =
     "[ZH] \xe7\x89\x88\xe6\x9c\xac \xe7\x89\x88\xe6\x9d\x83\xe6\x89\x80\xe6\x9c\x89 "
     "\xe5\x9b\xa2\xe9\x98\x9f\xe3\x80\x82 [/ZH]";
@@ -38,6 +40,70 @@ ReadOutput(void *Unused)
         }
     }
     return 0;
+}
+
+#define BG_DEFAULT (-1)
+#define BG_RGB (-2)
+
+/* The background in effect where Marker is first printed: BG_DEFAULT, BG_RGB or the SGR color number */
+static int
+BackgroundAt(PCSTR Marker)
+{
+    SIZE_T length = strlen(Marker);
+    int background = BG_DEFAULT;
+
+    for (DWORD i = 0; i < Used; ++i)
+    {
+        if (Output[i] == 27 && i + 1 < Used && Output[i + 1] == '[')
+        {
+            unsigned int params[16], count = 0, value = 0;
+            BOOL digits = FALSE;
+            DWORD j;
+
+            for (j = i + 2; j < Used; ++j)
+            {
+                unsigned char ch = Output[j];
+                if (ch >= '0' && ch <= '9')
+                {
+                    value = value * 10 + (ch - '0');
+                    digits = TRUE;
+                }
+                else if (ch == ';' || ch == ':')
+                {
+                    if (count < ARRAYSIZE(params))
+                        params[count++] = value;
+                    value = 0;
+                    digits = FALSE;
+                }
+                else if (ch >= 0x40 && ch <= 0x7e)
+                    break;
+            }
+            if (j < Used && Output[j] == 'm')
+            {
+                if ((digits || !count) && count < ARRAYSIZE(params))
+                    params[count++] = value;
+                for (unsigned int k = 0; k < count; ++k)
+                {
+                    if (params[k] == 0 || params[k] == 49)
+                        background = BG_DEFAULT;
+                    else if (params[k] >= 40 && params[k] <= 47)
+                        background = params[k] - 40;
+                    else if (params[k] >= 100 && params[k] <= 107)
+                        background = params[k] - 100 + 8;
+                    else if ((params[k] == 38 || params[k] == 48) && k + 1 < count)
+                    {
+                        if (params[k] == 48)
+                            background = params[k + 1] == 5 && k + 2 < count ? (int)params[k + 2] : BG_RGB;
+                        k += params[k + 1] == 2 ? 4 : 2;
+                    }
+                }
+            }
+            i = j;
+        }
+        else if (Used - i >= length && !memcmp(&Output[i], Marker, length))
+            return background;
+    }
+    return INT_MIN;
 }
 
 static BOOL
@@ -194,5 +260,11 @@ cleanup:
         ok(ContainsSample(), "Each wide character should appear exactly once in the UTF-8 output\n");
         ok(strstr(Output, "38;2;221;123;67") != NULL, "Missing RGB foreground\n");
         ok(strstr(Output, "48;2;42;43;44") != NULL, "Missing RGB background\n");
+        int background = BackgroundAt("PALETTE_BLUE");
+        ok(background == 4, "PALETTE_BLUE background %d, expected SGR 44\n", background);
+        background = BackgroundAt("PALETTE_BLACK");
+        ok(background == 0, "PALETTE_BLACK background %d, expected SGR 40\n", background);
+        background = BackgroundAt("PALETTE_RESET");
+        ok(background == BG_DEFAULT, "PALETTE_RESET background %d, expected the default\n", background);
     }
 }
