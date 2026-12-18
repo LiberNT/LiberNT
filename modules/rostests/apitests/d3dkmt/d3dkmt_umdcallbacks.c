@@ -239,7 +239,7 @@ static void Test_RuntimeAnswersStatusEscapes(D3DKMT_HANDLE hAdapter, D3DKMT_HAND
     Escape.PrivateDriverDataSize = sizeof(ExecutionState);
     hr = Callbacks.pfnEscapeCb((HANDLE)(ULONG_PTR)hAdapter, &Escape);
     ok(hr == S_OK, "device status query escape failed 0x%08lX\n", (long)hr);
-    ok(ExecutionState.State == D3DDDI_DEVICEEXECUTION_ACTIVE,
+    ok((int)ExecutionState.State == 1,
        "device status query reported state %d\n", (int)ExecutionState.State);
 
     FrameLatency.RequestedLatency = 1;
