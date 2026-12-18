@@ -13,3 +13,4 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/live_setup_code.h SOURCE ${REACTOS_HOST
     FUNCTIONS InstallLiveCD)
 host_c_test(NAME setup.live_setup_result SOURCE t_live_setup_result.c COMPONENT syssetup INCLUDES ${CMAKE_CURRENT_BINARY_DIR}
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/live_setup_head.h ${CMAKE_CURRENT_BINARY_DIR}/live_setup_code.h)
+host_c_test(NAME setup.system_profile_owner SOURCE t_system_profile_owner.c COMPONENT userenv)
