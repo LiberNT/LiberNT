@@ -691,6 +691,7 @@ WEAK BOOLEAN ExAcquireRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Co
 WEAK VOID ExReleaseRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count < 2) HostFail("rundown %p released while not acquired", (void *)RunRef); RunRef->Count -= 2; }
 WEAK VOID ExWaitForRundownProtectionRelease(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count & ~(ULONG_PTR)1) HostFail("rundown %p wait would block", (void *)RunRef); RunRef->Count = 1; }
 WEAK VOID ExRundownCompleted(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 1; }
+WEAK VOID ExInitializeRundownProtection(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 0; }
 WEAK VOID ExReInitializeRundownProtection(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 0; }
 
 /* Lists under a lock */

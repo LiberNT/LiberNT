@@ -106,6 +106,54 @@ Bus_UpdateReportedPdos(
 }
 
 static
+VOID
+Bus_UpdateGsbRegions(
+    PFDO_DEVICE_DATA FdoData)
+{
+    PLIST_ENTRY Entry;
+    PPDO_DEVICE_DATA *Pdos;
+    ULONG Count = 0;
+    ULONG Index;
+
+    ExAcquireFastMutex(&FdoData->Mutex);
+    for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
+        Count++;
+    if (Count == 0)
+    {
+        ExReleaseFastMutex(&FdoData->Mutex);
+        return;
+    }
+    Pdos = ExAllocatePoolWithTag(NonPagedPool, Count * sizeof(*Pdos), 'GpcA');
+    if (!Pdos)
+    {
+        ExReleaseFastMutex(&FdoData->Mutex);
+        DPRINT1("ACPI: GenericSerialBus handlers not updated, out of memory\n");
+        return;
+    }
+    Index = 0;
+    for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
+    {
+        PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
+
+        ASSERT(Index < Count);
+        ObReferenceObject(PdoData->Common.Self);
+        Pdos[Index++] = PdoData;
+    }
+    ASSERT(Index == Count);
+    ExReleaseFastMutex(&FdoData->Mutex);
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        PPDO_DEVICE_DATA PdoData = Pdos[Index];
+
+        AcpiGsbRegionUpdate(PdoData, BuspControllerHasInterface(PdoData->Common.Self, &GUID_DEVINTERFACE_RESOURCE_HUB_CONTROLLER));
+        ObDereferenceObject(PdoData->Common.Self);
+    }
+
+    ExFreePoolWithTag(Pdos, 'GpcA');
+}
+
+static
 NTSTATUS
 NTAPI
 Bus_ControllerInterfaceChange(
@@ -114,6 +162,8 @@ Bus_ControllerInterfaceChange(
 {
     PDEVICE_INTERFACE_CHANGE_NOTIFICATION Notification = NotificationStructure;
     PFDO_DEVICE_DATA FdoData = Context;
+
+    Bus_UpdateGsbRegions(FdoData);
 
     if (IsEqualGUID(&Notification->Event, &GUID_DEVICE_INTERFACE_ARRIVAL))
         Bus_InvalidateUnreportedRelations(FdoData);
@@ -660,6 +710,7 @@ Bus_DestroyPdo (
     }
 
     AcpiInterfaceResetNotifications(PdoData);
+    AcpiGsbRegionClose(PdoData);
 
     DPRINT("\tDeleting PDO: 0x%p\n", Device);
     IoDeleteDevice(Device);

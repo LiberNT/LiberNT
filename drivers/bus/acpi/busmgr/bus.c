@@ -284,9 +284,9 @@ acpi_bus_get_power(
 	result = acpi_bus_get_device(handle, &device);
 	if (result)
 		return_VALUE(result);
-	ExAcquireFastMutex(&device->power_lock);
+	KeWaitForSingleObject(&device->power_lock, Executive, KernelMode, FALSE, NULL);
 	result = acpi_bus_get_power_locked(device, state);
-	ExReleaseFastMutex(&device->power_lock);
+	KeReleaseMutex(&device->power_lock, FALSE);
 	return_VALUE(result);
 }
 
@@ -311,7 +311,7 @@ acpi_bus_set_power (
 		return_VALUE(AE_BAD_PARAMETER);
 	if (device->parent && device->parent->power.state == ACPI_STATE_UNKNOWN)
 		acpi_bus_get_power(device->parent->handle, &parent_state);
-	ExAcquireFastMutex(&device->power_lock);
+	KeWaitForSingleObject(&device->power_lock, Executive, KernelMode, FALSE, NULL);
 
 	/* Make sure this is a valid target state */
 
@@ -399,7 +399,7 @@ acpi_bus_set_power (
 end:
 	if (!result)
 		device->power.state = state;
-	ExReleaseFastMutex(&device->power_lock);
+	KeReleaseMutex(&device->power_lock, FALSE);
 	if (result)
 		DPRINT( "Error transitioning device [%s] to D%d\n",
 			device->pnp.bus_id, state);
@@ -1391,7 +1391,7 @@ acpi_bus_add (
 		return_VALUE(-12);
 	}
 	memset(device, 0, sizeof(struct acpi_device));
-	ExInitializeFastMutex(&device->power_lock);
+	KeInitializeMutex(&device->power_lock, 0);
 
 	device->handle = handle;
 	device->parent = parent;

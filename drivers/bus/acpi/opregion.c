@@ -49,7 +49,6 @@ AcpiOpRegionNtStatusToAcpiStatus(
     }
 }
 
-static
 NTSTATUS
 NTAPI
 AcpiOpRegionAcpiStatusToNtStatus(
