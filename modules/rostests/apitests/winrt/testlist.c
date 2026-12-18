@@ -10,6 +10,7 @@ extern void func_DesignMode(void);
 extern void func_DispatcherQueue(void);
 extern void func_HString(void);
 extern void func_HttpClient(void);
+extern void func_HttpResponseMetadata(void);
 extern void func_Language(void);
 extern void func_MediaSessionManager(void);
 extern void func_NotificationData(void);
@@ -37,6 +38,7 @@ const struct test winetest_testlist[] =
     { "DispatcherQueue", func_DispatcherQueue },
     { "HString", func_HString },
     { "HttpClient", func_HttpClient },
+    { "HttpResponseMetadata", func_HttpResponseMetadata },
     { "Language", func_Language },
     { "MediaSessionManager", func_MediaSessionManager },
     { "NotificationData", func_NotificationData },
