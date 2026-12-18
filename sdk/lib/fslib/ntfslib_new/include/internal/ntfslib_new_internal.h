@@ -1228,8 +1228,18 @@ public:
     NTSTATUS
     TouchDirectory();
 
+    BOOLEAN
+    NamesAreOutdated();
+
     NTSTATUS
-    StampChangeTime();
+    RefreshNames();
+
+    NTSTATUS
+    StampChangeTime(
+        _In_ BOOLEAN MarkChanged);
+
+    UINT32
+    SecurityChangeFields() const;
 
     // ./write.cpp
     NTSTATUS
