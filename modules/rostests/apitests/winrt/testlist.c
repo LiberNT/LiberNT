@@ -8,6 +8,7 @@ extern void func_CoreApplication(void);
 extern void func_DateTimeFormatting(void);
 extern void func_DesignMode(void);
 extern void func_DispatcherQueue(void);
+extern void func_DisplayInformationInterop(void);
 extern void func_HString(void);
 extern void func_HttpClient(void);
 extern void func_HttpContentSignature(void);
@@ -38,6 +39,7 @@ const struct test winetest_testlist[] =
     { "DateTimeFormatting", func_DateTimeFormatting },
     { "DesignMode", func_DesignMode },
     { "DispatcherQueue", func_DispatcherQueue },
+    { "DisplayInformationInterop", func_DisplayInformationInterop },
     { "HString", func_HString },
     { "HttpClient", func_HttpClient },
     { "HttpContentSignature", func_HttpContentSignature },

@@ -7,6 +7,7 @@ list(APPEND SOURCE
     DateTimeFormatting.c
     DesignMode.c
     DispatcherQueue.c
+    DisplayInformationInterop.c
     guid.c
     HString.c
     HttpClient.c
