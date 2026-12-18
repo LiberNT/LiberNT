@@ -158,6 +158,7 @@ extern void func_MenuUI(void);
 extern void func_MenuItemData(void);
 extern void func_MenuBarBackground(void);
 extern void func_MenuWindowBarInfo(void);
+extern void func_SystemMenuBarInfo(void);
 extern void func_MessageRange(void);
 extern void func_LithuanianUserMenus(void);
 extern void func_LithuanianUserLabels(void);
@@ -264,6 +265,7 @@ extern void func_UpdateRegion(void);
 extern void func_UserHandleGrantAccess(void);
 extern void func_VirtualKey(void);
 extern void func_WaitForInputIdle(void);
+extern void func_WaitWinEvent(void);
 extern void func_WindowBand(void);
 extern void func_WindowStationErrors(void);
 extern void func_WindowStationNull(void);
@@ -433,6 +435,7 @@ const struct test winetest_testlist[] =
     { "MenuItemData", func_MenuItemData },
     { "MenuBarBackground", func_MenuBarBackground },
     { "MenuWindowBarInfo", func_MenuWindowBarInfo },
+    { "SystemMenuBarInfo", func_SystemMenuBarInfo },
     { "MessageRange", func_MessageRange },
     { "LithuanianUserMenus", func_LithuanianUserMenus },
     { "LithuanianUserLabels", func_LithuanianUserLabels },
@@ -539,6 +542,7 @@ const struct test winetest_testlist[] =
     { "UserHandleGrantAccess", func_UserHandleGrantAccess },
     { "VirtualKey", func_VirtualKey },
     { "WaitForInputIdle", func_WaitForInputIdle },
+    { "WaitWinEvent", func_WaitWinEvent },
     { "WindowBand", func_WindowBand },
     { "WindowStationErrors", func_WindowStationErrors },
     { "WindowStationNull", func_WindowStationNull },

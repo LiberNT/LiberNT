@@ -3232,8 +3232,8 @@ HKEY WINAPI SetupDiCreateDeviceInterfaceRegKeyW(
                                              hDevParamKey,
                                              NULL,
                                              0,
-                                             set->SelectedDevice->InstallParams.InstallMsgHandler,
-                                             set->SelectedDevice->InstallParams.InstallMsgHandlerContext,
+                                             DevItf->DeviceInfo->InstallParams.InstallMsgHandler,
+                                             DevItf->DeviceInfo->InstallParams.InstallMsgHandlerContext,
                                              INVALID_HANDLE_VALUE,
                                              NULL))
             {

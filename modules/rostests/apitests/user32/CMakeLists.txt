@@ -157,6 +157,7 @@ list(APPEND SOURCE
     MenuItemData.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
+    SystemMenuBarInfo.c
     MessageRange.c
     LithuanianUserMenus.c
     MessageStateAnalyzer.c
@@ -259,6 +260,7 @@ list(APPEND SOURCE
     UserHandleGrantAccess.c
     VirtualKey.c
     WaitForInputIdle.c
+    WaitWinEvent.c
     WindowBand.c
     WindowStationErrors.c
     WindowStationNull.c

@@ -166,6 +166,7 @@ extern void func_LCMapString(void);
 extern void func_LoadLibraryAlteredSearchPath(void);
 extern void func_LoadLibraryEmptyName(void);
 extern void func_LoadLibraryExW(void);
+extern void func_LoaderForwards(void);
 extern void func_LockFileClose(void);
 extern void func_LockFileEx(void);
 extern void func_QuantumRoundRobin(void);
@@ -494,6 +495,7 @@ const struct test winetest_testlist[] =
     { "LoadLibraryAlteredSearchPath", func_LoadLibraryAlteredSearchPath },
     { "LoadLibraryEmptyName",        func_LoadLibraryEmptyName },
     { "LoadLibraryExW",              func_LoadLibraryExW },
+    { "LoaderForwards",              func_LoaderForwards },
     { "LockFileClose",               func_LockFileClose },
     { "LockFileEx",                  func_LockFileEx },
     { "SignaturePolicyCatalog",         func_SignaturePolicyCatalog },

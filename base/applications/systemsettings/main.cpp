@@ -919,6 +919,10 @@ protected:
                 info->ptMinTrackSize.y = m_Theme.Scale(440);
                 return 0;
             }
+            case WM_SETTINGS_VOLUME:
+                if (m_Page == PageId::Sound || m_Page == PageId::System)
+                    SetTimer(m_hwnd, TIMER_SETTING, 100, NULL);
+                return 0;
             case WM_SETTINGS_REFRESH:
             case WM_DISPLAYCHANGE:
             case WM_DEVICECHANGE:

@@ -51,6 +51,7 @@ extern void func_TaskbarGrouping(void);
 extern void func_TaskbarPlaces(void);
 extern void func_SecondaryTaskbarFollows(void);
 extern void func_TrayChevronRestart(void);
+extern void func_TrayNotifyRegistry(void);
 extern void func_TrayContextMenu(void);
 extern void func_TrayPanelFullScreen(void);
 extern void func_TraySizing(void);
@@ -109,6 +110,7 @@ const struct test winetest_testlist[] =
     { "TaskbarPlaces", func_TaskbarPlaces },
     { "SecondaryTaskbarFollows", func_SecondaryTaskbarFollows },
     { "TrayChevronRestart", func_TrayChevronRestart },
+    { "TrayNotifyRegistry", func_TrayNotifyRegistry },
     { "TrayContextMenu", func_TrayContextMenu },
     { "TrayPanelFullScreen", func_TrayPanelFullScreen },
     { "TraySizing", func_TraySizing },

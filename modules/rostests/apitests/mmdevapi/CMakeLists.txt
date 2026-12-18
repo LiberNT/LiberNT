@@ -1,10 +1,7 @@
 # Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-include_directories(
-    ${REACTOS_SOURCE_DIR}/dll/win32/mmdevapi
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/sound
-    ${REACTOS_SOURCE_DIR}/drivers/wdm/audio/legacy/wdmaud)
+include_directories(${REACTOS_SOURCE_DIR}/dll/win32/mmdevapi)
 
 set_source_files_properties(
     sessionabi.c
@@ -27,6 +24,7 @@ add_dependencies(mmdevapi_child dxsdk)
 add_executable(mmdevapi_apitest
     capturestream.c
     deviceenum.c
+    deviceformat.c
     deviceremoval.c
     devicetopology.c
     endpointvolume.c
@@ -40,8 +38,11 @@ add_executable(mmdevapi_apitest
     sessionpublic.c
     sessionregistry.c
     sharedtiming.c
+    limiter.c
+    softwarevolume.c
+    streamstart.c
     testlist.c
-    wdmaudbroker.c
+    volumenotify.c
     ${SESSION_SOURCE})
 target_compile_definitions(mmdevapi_apitest PRIVATE _FORCENAMELESSUNION _FORCENAMELESSSTRUCT "CONST_VTABLE=")
 set_module_type(mmdevapi_apitest win32cui)

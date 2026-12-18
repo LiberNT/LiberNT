@@ -114,6 +114,7 @@ typedef void *PVOID;
 #define _mm_lfence HostIntrinsic_mm_lfence
 #define _mm_sfence HostIntrinsic_mm_sfence
 #define _mm_clflush HostIntrinsic_mm_clflush
+#define _mm_clflushopt HostIntrinsic_mm_clflushopt
 #define __halt HostIntrinsic__halt
 #define _disable HostIntrinsic_disable
 #define _enable HostIntrinsic_enable
@@ -134,7 +135,9 @@ typedef void *PVOID;
 #define __outwordstring HostIntrinsic__outwordstring
 #define __outdwordstring HostIntrinsic__outdwordstring
 
-
+#ifdef __cplusplus
+extern "C" {
+#endif
 LONG _InterlockedIncrement(LONG volatile *Addend);
 LONG _InterlockedDecrement(LONG volatile *Addend);
 LONG _InterlockedExchange(LONG volatile *Target, LONG Value);
@@ -238,6 +241,7 @@ void _mm_pause(void);
 void _mm_lfence(void);
 void _mm_sfence(void);
 void _mm_clflush(void const *Address);
+void _mm_clflushopt(void const *Address);
 VOID __halt(VOID);
 VOID _disable(VOID);
 VOID _enable(VOID);
@@ -257,6 +261,9 @@ VOID __indwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 VOID __outbytestring(USHORT Port, UCHAR *Buffer, ULONG Count);
 VOID __outwordstring(USHORT Port, USHORT *Buffer, ULONG Count);
 VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
+#ifdef __cplusplus
+}
+#endif
 
 #define __stosb(d, v, n) memset((d), (v), (n))
 #define __stosq(d, v, n) do { ULONG64 *_d = (ULONG64 *)(d); size_t _n = (n); while (_n--) *_d++ = (v); } while (0)

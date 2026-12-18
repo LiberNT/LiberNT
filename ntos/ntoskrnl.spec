@@ -1908,7 +1908,7 @@
 @ stdcall -arch=win64 ZwCreateSemaphore()
 @ stdcall ZwFlushBuffersFile(ptr ptr)
 @ stdcall -arch=win64 ZwGetWriteWatch()
-@ stdcall -arch=win64 ZwImpersonateAnonymousToken()
+@ stdcall -arch=win64,arm ZwImpersonateAnonymousToken()
 @ stdcall -arch=win64 ZwLoadKeyEx()
 @ stdcall ZwLockFile(ptr ptr ptr ptr ptr ptr ptr long long long)
 @ stdcall -arch=win64 ZwLockProductActivationKeys()

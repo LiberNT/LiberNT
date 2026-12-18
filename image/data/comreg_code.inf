@@ -3015,9 +3015,7 @@ HKCR,"SystemFileAssociations\.wdp","SetDefaultsFor",0x00000000,"prop:System.Auth
 HKCR,"SystemFileAssociations\.wdp","ImageOptionFlags",0x00010001,0x00000001
 HKCR,"SystemFileAssociations\audio",,0x00000010
 HKCR,"SystemFileAssociations\audio\DefaultIcon",,0x00000010
-HKCR,"SystemFileAssociations\audio\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\mplay32.exe,-10"
-HKCR,"SystemFileAssociations\audio\OpenWithList",,0x00000010
-HKCR,"SystemFileAssociations\audio\OpenWithList\mplay32.exe",,0x00000010
+HKCR,"SystemFileAssociations\audio\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\shell32.dll,-225"
 HKCR,"SystemFileAssociations\image\DefaultIcon",,0x00000010
 HKCR,"SystemFileAssociations\image\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\shell32.dll,-152"
 HKCR,"SystemFileAssociations\image\OpenWithList",,0x00000010
@@ -3036,9 +3034,7 @@ HKCR,"SystemFileAssociations\text\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}
 HKCR,"SystemFileAssociations\text\ShellEx\{8895b1c6-b41f-4c1c-a562-0d564250836f}","",0x00000000,"{1531d583-8375-4d3f-b5fb-d23bbd169f22}"
 HKCR,"SystemFileAssociations\video",,0x00000010
 HKCR,"SystemFileAssociations\video\DefaultIcon",,0x00000010
-HKCR,"SystemFileAssociations\video\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\mplay32.exe,-10"
-HKCR,"SystemFileAssociations\video\OpenWithList",,0x00000010
-HKCR,"SystemFileAssociations\video\OpenWithList\mplay32.exe",,0x00000010
+HKCR,"SystemFileAssociations\video\DefaultIcon","",0x00020000,"%%SystemRoot%%\system32\shell32.dll,-224"
 HKCR,"Typelib\{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}",,0x00000010
 HKCR,"Typelib\{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}\1.0",,0x00000010
 HKCR,"Typelib\{50A7E9B0-70EF-11D1-B75A-00A0C90564FE}\1.0","",0x00000000,"Microsoft Shell Controls And Automation"
