@@ -6808,7 +6808,8 @@ HandleTrayContextMenu:
 
             if (m_StartMenuBand->TranslateMenuMessage(&Msg, &lRet) == S_OK)
             {
-                return lRet;
+                lResult = lRet;
+                return TRUE;
             }
 
             wParam = Msg.wParam;
