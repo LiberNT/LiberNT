@@ -5034,6 +5034,11 @@ DxgkAcquireMiniportCallbackAcrossReset(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_opt_ PDXGKRNL_DEVICE Device);
 
+BOOLEAN
+DxgkWaitOutKmdReset(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PDXGKRNL_DEVICE Device);
+
 /* Scratch mappings in the paging process for virtual paging operations. */
 BOOLEAN
 DxgkGpuVaPagingScratchAvailable(
