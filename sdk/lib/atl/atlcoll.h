@@ -883,12 +883,10 @@ typename CAtlList<E, ETraits>::CNode* CAtlList<E, ETraits>::CreateNode(
     _In_opt_ CNode* Next
     )
 {
-    GetFreeNode();
+    CNode* NewNode = GetFreeNode();
+    CNode* NextFree = NewNode->m_Next;
 
-    CNode* NewNode = m_FreeNode;
-    CNode* NextFree = m_FreeNode->m_Next;
-
-    NewNode = new CNode(element);
+    new (NewNode) CNode(element);
 
     m_FreeNode = NextFree;
     NewNode->m_Prev = Prev;
