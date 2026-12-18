@@ -1164,7 +1164,7 @@ CmGetSystemDriverList(VOID)
 
     InitializeListHead(&DriverList);
 
-    if (!CmpFindDrivers(Hive, ControlSet, SystemLoad, NULL, &DriverList))
+    if (!CmpFindDrivers(Hive, ControlSet, SystemLoad, 0, NULL, &DriverList))
     {
         return NULL;
     }

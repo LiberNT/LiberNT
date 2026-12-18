@@ -1,12 +1,12 @@
 
 list(APPEND INF_FILES
-    audio.inf
     battery.inf
     bda.inf
     bth.inf
     c_extension.inf
     c_firmware.inf
     c_image.inf
+    c_media.inf
     c_smartcardreader.inf
     c_swcomponent.inf
     c_wpd.inf
@@ -32,8 +32,9 @@ list(APPEND INF_FILES
     shortcuts.inf
     umpass.inf
     unknown.inf
+    usbaudio2.inf
     usb.inf
-    usbaudio.inf
+    wdma_usb.inf
     usbport.inf
     volume.inf
     wdmaudio.inf

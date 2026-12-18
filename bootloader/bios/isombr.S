@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT Boot Loader
- * LICENSE:     See COPYING in the top-level directory
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Master boot record of a CD image written to a disk: starts its El Torito BIOS boot image
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */

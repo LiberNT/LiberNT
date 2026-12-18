@@ -3435,6 +3435,14 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             if (!NT_SUCCESS(Status))
                 goto Complete;
 
+            if (FileCB->StreamCB && BasicInformation.Fields != 0 &&
+                !(BasicInformation.Fields & NTFS_BASIC_INFO_FILE_ATTRIBUTES))
+            {
+                Status = NtfsApplyPendingArchive(VolCB, FileCB);
+                if (!NT_SUCCESS(Status))
+                    goto Complete;
+            }
+
             Status =
                 NtfsFileRecordSetAutomaticTimestampMask(
                     FileCB->FileRec,
@@ -3455,8 +3463,6 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                     NtfsCountBasicChange(VolCB, FileCB->StreamCB->FileReference);
                     if (BasicInformation.Fields & NTFS_BASIC_INFO_FILE_ATTRIBUTES)
                         InterlockedExchange(&FileCB->ArchivePending, FALSE);
-                    else
-                        Status = NtfsApplyPendingArchive(VolCB, FileCB);
                 }
             }
             else
