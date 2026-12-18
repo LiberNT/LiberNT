@@ -4,6 +4,8 @@
 # PURPOSE:     Tests of the pull request rules
 # COPYRIGHT:   Copyright 2026 LiberNT
 
+import contextlib
+import io
 import os
 import unittest
 import urllib.error
@@ -200,74 +202,130 @@ class FakeGitHub:
     repo = "o/r"
     dry_run = False
 
-    def __init__(self, reviews, comments=()):
-        self.lists = {"/repos/o/r/pulls/1/reviews": list(reviews), "/repos/o/r/issues/1/comments": list(comments)}
+    def __init__(self, reviews, fail=()):
+        self.reviews = {r["id"]: dict(r) for r in reviews}
+        self.fail = list(fail)
         self.calls = []
 
     def pages(self, path):
-        return iter(self.lists[path])
+        if path == "/repos/o/r/issues/1/comments":
+            return iter([{"id": 9, "user": {"login": pr_rules.BOT}, "body": pr_rules.MARKER,
+                          "html_url": "https://example/c"}])
+        return iter([dict(r) for r in self.reviews.values()])
+
+    def step(self, path, body):
+        rid = path.rsplit("/reviews/", 1)[-1].split("/")[0]
+        if path == "/graphql":
+            return "hide " + body["variables"]["id"] if "minimizeComment" in body["query"] else "read hidden"
+        if path.endswith("/dismissals"):
+            return "dismiss " + rid
+        if "/reviews/" in path:
+            return "edit " + rid
+        return "review" if path.endswith("/reviews") else "comment"
 
     def request(self, method, path, body=None):
-        self.calls.append((method, path, body))
-        return {"id": 9, "html_url": "https://example/c", "body": (body or {}).get("body"), "data": {}}
+        step = self.step(path, body)
+        self.calls.append(step)
+        if step in self.fail:
+            self.fail.remove(step)
+            raise urllib.error.HTTPError(path, 502, "bad gateway", None, None)
+        if step == "read hidden":
+            return {"data": {"nodes": [{"id": r["node_id"], "isMinimized": r.get("hidden", False)}
+                                       for r in self.reviews.values() if r["node_id"] in body["variables"]["ids"]]}}
+        if step.startswith("hide "):
+            next(r for r in self.reviews.values() if r["node_id"] == body["variables"]["id"])["hidden"] = True
+        elif step.startswith("dismiss "):
+            self.reviews[int(step.split()[1])]["state"] = "DISMISSED"
+        elif step.startswith("edit "):
+            self.reviews[int(step.split()[1])]["body"] = body["body"]
+        elif step == "review":
+            rid = max(self.reviews, default=0) + 1
+            self.reviews[rid] = bot_review("CHANGES_REQUESTED", body["body"], rid)
+        return {"id": 9, "html_url": "https://example/c", "data": {}}
 
 
-def bot_review(state, body, rid=5):
-    return {"id": rid, "node_id": "R%d" % rid, "state": state, "body": body, "user": {"login": pr_rules.BOT}}
+def bot_review(state, body, rid=5, login=pr_rules.BOT):
+    return {"id": rid, "node_id": "R%d" % rid, "state": state, "body": body, "user": {"login": login}}
 
 
 class Reviews(unittest.TestCase):
     OLD = "Please fix the points of the [pull request checks](https://example/c)."
+    RESOLVED = CONFIG["text"]["dismiss"] + "\n\n" + pr_rules.MARKER
+    PASS = TABLE + "\nAI-assisted with Claude."
 
-    def run_apply(self, reviews, body, association="CONTRIBUTOR"):
-        gh = FakeGitHub(reviews, [{"id": 9, "user": {"login": pr_rules.BOT}, "body": pr_rules.MARKER,
-                                   "html_url": "https://example/c"}])
-        pr = {"number": 1, "user": {"login": "someone"}, "author_association": association}
+    def run_apply(self, gh, body):
+        pr = {"number": 1, "user": {"login": "someone"}, "author_association": "CONTRIBUTOR"}
         result = pr_rules.evaluate({"title": "[DOC] Fix", "body": body}, CODE, [], CONFIG)
-        pr_rules.apply(gh, pr, result, pr_rules.render(pr, result, CONFIG), CONFIG)
-        return [(m, p) for m, p, b in gh.calls if "/reviews" in p or p == "/graphql"], gh.calls
+        start = len(gh.calls)
+        with contextlib.redirect_stdout(io.StringIO()):
+            pr_rules.apply(gh, pr, result, pr_rules.render(pr, result, CONFIG), CONFIG)
+        return [c for c in gh.calls[start:] if c != "comment"]
+
+    def assertResolved(self, review):
+        self.assertEqual((review["state"], review["body"], review.get("hidden")), ("DISMISSED", self.RESOLVED, True))
 
     def test_passing_pull_request_resolves_the_change_request(self):
-        calls, raw = self.run_apply([bot_review("CHANGES_REQUESTED", self.OLD)], TABLE + "\nAI-assisted with Claude.")
-        self.assertEqual(calls, [("PUT", "/repos/o/r/pulls/1/reviews/5/dismissals"),
-                                 ("PUT", "/repos/o/r/pulls/1/reviews/5"), ("POST", "/graphql")])
-        bodies = {p: b for m, p, b in raw}
-        self.assertEqual(bodies["/repos/o/r/pulls/1/reviews/5"], {"body": CONFIG["text"]["dismiss"]})
-        self.assertEqual(bodies["/graphql"]["variables"], {"id": "R5"})
-        self.assertIn("classifier: RESOLVED", bodies["/graphql"]["query"])
+        gh = FakeGitHub([bot_review("CHANGES_REQUESTED", self.OLD)])
+        self.assertEqual(self.run_apply(gh, self.PASS), ["read hidden", "dismiss 5", "edit 5", "hide R5"])
+        self.assertResolved(gh.reviews[5])
+        self.assertEqual(self.run_apply(gh, self.PASS), ["read hidden"])
 
     def test_dismissed_request_loses_its_old_text(self):
-        calls, _ = self.run_apply([bot_review("DISMISSED", self.OLD)], TABLE + "\nAI-assisted with Claude.")
-        self.assertEqual(calls, [("PUT", "/repos/o/r/pulls/1/reviews/5"), ("POST", "/graphql")])
+        gh = FakeGitHub([bot_review("DISMISSED", self.OLD)])
+        self.assertEqual(self.run_apply(gh, self.PASS), ["read hidden", "edit 5", "hide R5"])
+        self.assertResolved(gh.reviews[5])
 
-    def test_resolved_request_is_left_alone(self):
-        calls, _ = self.run_apply([bot_review("DISMISSED", CONFIG["text"]["dismiss"])],
-                                  TABLE + "\nAI-assisted with Claude.")
-        self.assertEqual(calls, [])
+    def test_failed_dismissal_is_retried(self):
+        gh = FakeGitHub([bot_review("CHANGES_REQUESTED", self.OLD)], fail=["dismiss 5"])
+        self.assertEqual(self.run_apply(gh, self.PASS), ["read hidden", "dismiss 5", "edit 5", "hide R5"])
+        self.assertEqual(gh.reviews[5]["state"], "CHANGES_REQUESTED")
+        self.assertEqual(self.run_apply(gh, self.PASS), ["read hidden", "dismiss 5"])
+        self.assertResolved(gh.reviews[5])
+
+    def test_failed_edit_is_retried(self):
+        gh = FakeGitHub([bot_review("DISMISSED", self.OLD)], fail=["edit 5"])
+        self.assertEqual(self.run_apply(gh, self.PASS), ["read hidden", "edit 5", "hide R5"])
+        self.assertEqual(self.run_apply(gh, self.PASS), ["read hidden", "edit 5"])
+        self.assertResolved(gh.reviews[5])
+
+    def test_failed_hiding_is_retried(self):
+        gh = FakeGitHub([bot_review("CHANGES_REQUESTED", self.OLD)], fail=["hide R5"])
+        self.run_apply(gh, self.PASS)
+        self.assertFalse(gh.reviews[5].get("hidden"))
+        self.assertEqual(self.run_apply(gh, self.PASS), ["read hidden", "hide R5"])
+        self.assertResolved(gh.reviews[5])
+
+    def test_failed_read_of_hidden_state_hides_again(self):
+        gh = FakeGitHub([bot_review("DISMISSED", self.RESOLVED)], fail=["read hidden"])
+        gh.reviews[5]["hidden"] = True
+        self.assertEqual(self.run_apply(gh, self.PASS), ["read hidden", "hide R5"])
+        self.assertResolved(gh.reviews[5])
+
+    def test_new_resolved_text_replaces_the_previous_one(self):
+        gh = FakeGitHub([bot_review("DISMISSED", "All checks passed.\n\n" + pr_rules.MARKER)])
+        gh.reviews[5]["hidden"] = True
+        self.assertEqual(self.run_apply(gh, self.PASS), ["read hidden", "edit 5"])
+        self.assertResolved(gh.reviews[5])
 
     def test_failing_pull_request_keeps_old_requests_and_asks_again(self):
-        calls, _ = self.run_apply([bot_review("DISMISSED", self.OLD)], "Fix.")
-        self.assertEqual(calls, [("POST", "/repos/o/r/pulls/1/reviews")])
+        gh = FakeGitHub([bot_review("DISMISSED", self.OLD)])
+        self.assertEqual(self.run_apply(gh, "Fix."), ["review"])
+        self.assertEqual(gh.reviews[5]["body"], self.OLD)
+        self.assertIn(pr_rules.MARKER, gh.reviews[6]["body"])
+        self.assertEqual(self.run_apply(gh, "Fix."), [])
+        self.assertEqual(self.run_apply(gh, self.PASS),
+                         ["read hidden", "edit 5", "hide R5", "dismiss 6", "edit 6", "hide R6"])
+        self.assertResolved(gh.reviews[6])
 
-    def test_a_refused_step_does_not_stop_the_others(self):
-        class Refusing(FakeGitHub):
-            def request(self, method, path, body=None):
-                if path == "/repos/o/r/pulls/1/reviews/5":
-                    self.calls.append((method, path, body))
-                    raise urllib.error.HTTPError(path, 422, "refused", None, None)
-                return super().request(method, path, body)
-        gh = Refusing([bot_review("CHANGES_REQUESTED", self.OLD)], [{"id": 9, "user": {"login": pr_rules.BOT},
-                                                                    "body": pr_rules.MARKER, "html_url": "x"}])
-        pr = {"number": 1, "user": {"login": "someone"}, "author_association": "CONTRIBUTOR"}
-        result = pr_rules.evaluate({"title": "[DOC] Fix", "body": TABLE + "\nAI-assisted with Claude."}, CODE, [], CONFIG)
-        pr_rules.apply(gh, pr, result, pr_rules.render(pr, result, CONFIG), CONFIG)
-        self.assertEqual([p for m, p, b in gh.calls][:3], ["/repos/o/r/pulls/1/reviews/5/dismissals",
-                                                           "/repos/o/r/pulls/1/reviews/5", "/graphql"])
+    def test_reviews_of_other_workflows_are_left_alone(self):
+        gh = FakeGitHub([bot_review("DISMISSED", "The preview build failed.", 5),
+                         bot_review("CHANGES_REQUESTED", "Please rebase.", 6)])
+        self.assertEqual(self.run_apply(gh, self.PASS), [])
+        self.assertEqual(self.run_apply(gh, "Fix."), ["review"])
 
     def test_other_reviewers_are_left_alone(self):
-        human = dict(bot_review("CHANGES_REQUESTED", "No."), user={"login": "lpi"})
-        calls, _ = self.run_apply([human], TABLE + "\nAI-assisted with Claude.")
-        self.assertEqual(calls, [])
+        gh = FakeGitHub([bot_review("CHANGES_REQUESTED", self.OLD, login="lpi")])
+        self.assertEqual(self.run_apply(gh, self.PASS), [])
 
 
 class Comment(unittest.TestCase):
