@@ -1,145 +1,120 @@
 /*
-    ReactOS Kernel Streaming
-    Digital Rights Management
+ * PROJECT:     LiberNT DDK
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Content rights of audio streams
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 
-    Author: Andrew Greenwood
-*/
-
-#ifndef DRMK_H
-#define DRMK_H
-
-typedef struct {
-  DWORD Flags;
-  PDEVICE_OBJECT DeviceObject;
-  PFILE_OBJECT FileObject;
-  PVOID Context;
-} DRMFORWARD, *PDRMFORWARD, *PCDRMFORWARD;
-
-typedef struct {
-  BOOL CopyProtect;
-  ULONG Reserved;
-  BOOL DigitalOutputDisable;
-} DRMRIGHTS, *PDRMRIGHTS;
-
-typedef const DRMRIGHTS *PCDRMRIGHTS;
-
-/* ===============================================================
-    Digital Rights Management Functions
-    TODO: Check calling convention
-*/
+#ifndef _DRMK_H_
+#define _DRMK_H_
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+typedef struct tagDRMRIGHTS
+{
+    BOOL CopyProtect;
+    ULONG Reserved;
+    BOOL DigitalOutputDisable;
+} DRMRIGHTS, *PDRMRIGHTS;
+typedef const DRMRIGHTS *PCDRMRIGHTS;
+
+#define DEFINE_DRMRIGHTS_DEFAULT(DrmRights) const DRMRIGHTS DrmRights = { FALSE, 0, FALSE }
+
+DEFINE_GUID(IID_IDrmAudioStream, 0x1915C967, 0x3299, 0x48CB, 0xA3, 0xE4, 0x69, 0xFD, 0x1D, 0x1B, 0x30, 0x6E);
+
+#undef INTERFACE
+#define INTERFACE IDrmAudioStream
+DECLARE_INTERFACE_(IDrmAudioStream, IUnknown)
+{
+    STDMETHOD_(NTSTATUS, QueryInterface)(THIS_ _In_ REFIID InterfaceId, _Out_ PVOID *Interface) PURE;
+    STDMETHOD_(ULONG, AddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, Release)(THIS) PURE;
+    STDMETHOD_(NTSTATUS, SetContentId)(THIS_ _In_ ULONG ContentId, _In_ PCDRMRIGHTS DrmRights) PURE;
+};
+#undef INTERFACE
+typedef IDrmAudioStream *PDRMAUDIOSTREAM;
+
+#define IMP_IDrmAudioStream STDMETHODIMP_(NTSTATUS) SetContentId(_In_ ULONG ContentId, _In_ PCDRMRIGHTS DrmRights);
+
+typedef struct tagDRMFORWARD
+{
+    DWORD Flags;
+    PDEVICE_OBJECT DeviceObject;
+    PFILE_OBJECT FileObject;
+    PVOID Context;
+} DRMFORWARD, *PDRMFORWARD;
+typedef const DRMFORWARD *PCDRMFORWARD;
+
+typedef NTSTATUS (NTAPI *PFNDRMADDCONTENTHANDLERS)(_In_ ULONG ContentId, _In_reads_(NumHandlers) PVOID *paHandlers, _In_ ULONG NumHandlers);
+typedef NTSTATUS (NTAPI *PFNDRMCREATECONTENTMIXED)(_In_reads_(cContentId) PULONG paContentId, _In_ ULONG cContentId, _Out_ PULONG pMixedContentId);
+typedef NTSTATUS (NTAPI *PFNDRMDESTROYCONTENT)(_In_ ULONG ContentId);
+typedef NTSTATUS (NTAPI *PFNDRMFORWARDCONTENTTODEVICEOBJECT)(_In_ ULONG ContentId, _In_opt_ PVOID Reserved, _In_ PCDRMFORWARD DrmForward);
+typedef NTSTATUS (NTAPI *PFNDRMFORWARDCONTENTTOFILEOBJECT)(_In_ ULONG ContentId, _In_ PFILE_OBJECT FileObject);
+typedef NTSTATUS (NTAPI *PFNDRMFORWARDCONTENTTOINTERFACE)(_In_ ULONG ContentId, _In_ PUNKNOWN pUnknown, _In_ ULONG NumMethods);
+typedef NTSTATUS (NTAPI *PFNDRMGETCONTENTRIGHTS)(_In_ ULONG ContentId, _Out_ PDRMRIGHTS DrmRights);
+
 _IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
 NTAPI
 DrmAddContentHandlers(
-  _In_ ULONG ContentId,
-  _In_reads_(NumHandlers) PVOID *paHandlers,
-  _In_ ULONG NumHandlers);
+    _In_ ULONG ContentId,
+    _In_reads_(NumHandlers) PVOID *paHandlers,
+    _In_ ULONG NumHandlers);
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
 NTAPI
 DrmCreateContentMixed(
-  _In_ PULONG paContentId,
-  _In_ ULONG cContentId,
-  _Out_ PULONG pMixedContentId);
+    _In_reads_(cContentId) PULONG paContentId,
+    _In_ ULONG cContentId,
+    _Out_ PULONG pMixedContentId);
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
 NTAPI
 DrmDestroyContent(
-  _In_ ULONG ContentId);
+    _In_ ULONG ContentId);
 
+_IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
 NTAPI
 DrmForwardContentToDeviceObject(
-  _In_ ULONG ContentId,
-  _In_opt_ PVOID Reserved,
-  _In_ PCDRMFORWARD DrmForward);
+    _In_ ULONG ContentId,
+    _In_opt_ PVOID Reserved,
+    _In_ PCDRMFORWARD DrmForward);
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
 NTAPI
 DrmForwardContentToFileObject(
-  _In_ ULONG ContentId,
-  _In_ PFILE_OBJECT FileObject);
+    _In_ ULONG ContentId,
+    _In_ PFILE_OBJECT FileObject);
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
 NTAPI
 DrmForwardContentToInterface(
-  _In_ ULONG ContentId,
-  _In_ PUNKNOWN pUnknown,
-  _In_ ULONG NumMethods);
+    _In_ ULONG ContentId,
+    _In_ PUNKNOWN pUnknown,
+    _In_ ULONG NumMethods);
 
 _IRQL_requires_max_(PASSIVE_LEVEL)
 NTSTATUS
 NTAPI
 DrmGetContentRights(
-  _In_ ULONG ContentId,
-  _Out_ PDRMRIGHTS DrmRights);
-
-#ifdef __cplusplus
-}
-#endif
-
-DEFINE_GUID(IID_IDrmAudioStream,
-  0x1915c967, 0x3299, 0x48cb, 0xa3, 0xe4, 0x69, 0xfd, 0x1d, 0x1b, 0x30, 0x6e);
-
-#undef INTERFACE
-#define INTERFACE IDrmAudioStream
-
-DECLARE_INTERFACE_(IDrmAudioStream, IUnknown) {
-  STDMETHOD_(NTSTATUS, QueryInterface)(THIS_
-    _In_ REFIID InterfaceId,
-    _Out_ PVOID* Interface
-  ) PURE;
-  STDMETHOD_(ULONG,AddRef)(THIS) PURE;
-  STDMETHOD_(ULONG,Release)(THIS) PURE;
-  STDMETHOD_(NTSTATUS,SetContentId)(THIS_
     _In_ ULONG ContentId,
-    _In_ PCDRMRIGHTS DrmRights
-  ) PURE;
-};
+    _Out_ PDRMRIGHTS DrmRights);
 
-typedef IDrmAudioStream *PDRMAUDIOSTREAM;
-
-#undef INTERFACE
-
-#define IMP_IDrmAudioStream             \
-  STDMETHODIMP_(NTSTATUS) SetContentId( \
-    _In_ ULONG ContentId,                 \
-    _In_ PCDRMRIGHTS DrmRights);
-
-typedef struct KSDRMAUDIOSTREAM_CONTENTID {
-  ULONG ContentId;
-  DRMRIGHTS DrmRights;
+/* KSPROPERTY_DRMAUDIOSTREAM_CONTENTID */
+typedef struct
+{
+    ULONG ContentId;
+    DRMRIGHTS DrmRights;
 } KSDRMAUDIOSTREAM_CONTENTID, *PKSDRMAUDIOSTREAM_CONTENTID;
 
-
-typedef struct IDrmAudioStreamVtbl IDrmAudioStreamVtbl;
-
-typedef NTSTATUS (NTAPI *PFNDRMADDCONTENTHANDLERS)(ULONG, PVOID *, ULONG);
-
-typedef NTSTATUS (NTAPI *PFNDRMCREATECONTENTMIXED)(PULONG, ULONG, PULONG);
-
-typedef NTSTATUS (NTAPI *PFNDRMDESTROYCONTENT)(ULONG);
-
-typedef NTSTATUS (NTAPI *PFNDRMFORWARDCONTENTTODEVICEOBJECT)(ULONG, PVOID, PCDRMFORWARD);
-
-typedef NTSTATUS (NTAPI *PFNDRMFORWARDCONTENTTOFILEOBJECT)(ULONG, PFILE_OBJECT);
-
-typedef NTSTATUS (NTAPI *PFNDRMFORWARDCONTENTTOINTERFACE)(ULONG, PUNKNOWN, ULONG);
-
-typedef NTSTATUS (NTAPI *PFNDRMGETCONTENTRIGHTS)(ULONG, PDRMRIGHTS);
-
-typedef struct KSP_DRMAUDIOSTREAM_CONTENTID KSP_DRMAUDIOSTREAM_CONTENTID;
-
-struct KSP_DRMAUDIOSTREAM_CONTENTID
+typedef struct
 {
     KSPROPERTY Property;
     PVOID Context;
@@ -150,25 +125,10 @@ struct KSP_DRMAUDIOSTREAM_CONTENTID
     PFNDRMFORWARDCONTENTTOFILEOBJECT DrmForwardContentToFileObject;
     PFNDRMFORWARDCONTENTTOINTERFACE DrmForwardContentToInterface;
     PFNDRMGETCONTENTRIGHTS DrmGetContentRights;
-};
+} KSP_DRMAUDIOSTREAM_CONTENTID, *PKSP_DRMAUDIOSTREAM_CONTENTID;
 
-typedef struct KSP_DRMAUDIOSTREAM_CONTENTID *PKSP_DRMAUDIOSTREAM_CONTENTID;
+#ifdef __cplusplus
+}
+#endif
 
-struct tagDRMFORWARD
-{
-    DWORD Flags;
-    PDEVICE_OBJECT DeviceObject;
-    PFILE_OBJECT FileObject;
-    PVOID Context;
-};
-
-struct tagDRMRIGHTS
-{
-    BOOL CopyProtect;
-    ULONG Reserved;
-    BOOL DigitalOutputDisable;
-};
-
-#define DEFINE_DRMRIGHTS_DEFAULT(DrmRights) const DRMRIGHTS DrmRights = { FALSE, 0, FALSE }
-
-#endif /* DRMK_H */
+#endif /* _DRMK_H_ */

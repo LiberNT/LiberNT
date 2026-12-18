@@ -385,7 +385,7 @@ MmMapLockedPagesSpecifyCache(
 
     if (AccessMode == KernelMode)
     {
-        ASSERT(!(Mdl->MdlFlags & (MDL_MAPPED_TO_SYSTEM_VA | MDL_PARTIAL_HAS_BEEN_MAPPED)));
+        ASSERT(!(Mdl->MdlFlags & (MDL_FREE_EXTRA_PTES | MDL_PARTIAL_HAS_BEEN_MAPPED)));
         ASSERT(Mdl->MdlFlags & (MDL_PAGES_LOCKED | MDL_PARTIAL | MDL_IO_SPACE | MDL_SOURCE_IS_NONPAGED_POOL));
 
         do
@@ -452,13 +452,12 @@ MmUnmapLockedPages(
         return;
     }
 
-    ASSERT(Mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA);
-    ASSERT(Mdl->MappedSystemVa != NULL);
-
     if (Mdl->MdlFlags & MDL_FREE_EXTRA_PTES)
     {
         ULONG Extra = (ULONG)Pages[Count];
 
+        ASSERT(Mdl->MdlFlags & MDL_MAPPED_TO_SYSTEM_VA);
+        ASSERT(Mdl->MappedSystemVa != NULL);
         ASSERT(Extra != 0);
         ASSERT(Extra <= MAXULONG - Count);
         Base -= (ULONG64)Extra << PAGE_SHIFT;

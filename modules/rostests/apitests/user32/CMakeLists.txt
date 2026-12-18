@@ -128,6 +128,7 @@ list(APPEND SOURCE
     HiddenChildWindowPos.c
     ImeWindow.c
     ImeWindowZOrder.c
+    HookEntry.c
     InitializeLpkHooks.c
     KeyboardAttachedThread.c
     InjectTouchInput.c
@@ -157,6 +158,7 @@ list(APPEND SOURCE
     MenuItemData.c
     MenuBarBackground.c
     MenuWindowBarInfo.c
+    SystemMenuBarInfo.c
     MessageRange.c
     LithuanianUserMenus.c
     MessageStateAnalyzer.c
@@ -259,6 +261,7 @@ list(APPEND SOURCE
     UserHandleGrantAccess.c
     VirtualKey.c
     WaitForInputIdle.c
+    WaitWinEvent.c
     WindowBand.c
     WindowStationErrors.c
     WindowStationNull.c

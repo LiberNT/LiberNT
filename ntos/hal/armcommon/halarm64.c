@@ -2877,6 +2877,13 @@ HalInitSystem(
          * bugcheck because the system register / GICC interface cannot operate
          * correctly without valid GIC MMIO after the identity mapping is gone.
          */
+        if (MmioRemapped && !HalpArm64TimerPhase1MapRuntimeMmio())
+        {
+            DPRINT1("[arm64][HAL] Phase1: MmMapIoSpace failed for timer MMIO; "
+                    "keeping identity mapping enabled\n");
+            MmioRemapped = FALSE;
+        }
+
         if (!MmioRemapped)
         {
             KeBugCheckEx(HAL_INITIALIZATION_FAILED, 0, 0, 0, 0);

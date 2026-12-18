@@ -358,8 +358,8 @@ static void CheckMouse(int Line, HWND Window, UINT Message, WPARAM wParam, int X
     ok_(__FILE__, Line)(Records[0].Window == Window && Records[0].Message == Message, "%s got %x\n", Name(Records[0].Window),
                         Records[0].Message);
     ok_(__FILE__, Line)(Records[0].wParam == wParam, "got wParam %Ix\n", Records[0].wParam);
-    ok_(__FILE__, Line)(Records[0].lParam == MAKELPARAM(Pt.x, Pt.y), "got lParam %Ix, not %Ix\n", Records[0].lParam,
-                        MAKELPARAM(Pt.x, Pt.y));
+    ok_(__FILE__, Line)(Records[0].lParam == MAKELPARAM(Pt.x, Pt.y), "got lParam %Ix, not %Ix\n", (UINT_PTR)Records[0].lParam,
+                        (UINT_PTR)MAKELPARAM(Pt.x, Pt.y));
 }
 
 static void Test_MouseMessages(void)
@@ -410,7 +410,7 @@ static void CheckPointer(int Line, HWND Window, UINT Message, POINTER_FLAGS Flag
     ClientToScreen(Main, &Pt);
     ok_(__FILE__, Line)(Record->Window == Window && Record->Message == Message, "%s got %x\n", Name(Record->Window),
                         Record->Message);
-    ok_(__FILE__, Line)(Record->lParam == MAKELPARAM(Pt.x, Pt.y), "got lParam %Ix\n", Record->lParam);
+    ok_(__FILE__, Line)(Record->lParam == MAKELPARAM(Pt.x, Pt.y), "got lParam %Ix\n", (UINT_PTR)Record->lParam);
     ok_(__FILE__, Line)(GET_POINTERID_WPARAM(Record->wParam) == 1, "got pointer %u\n", GET_POINTERID_WPARAM(Record->wParam));
     ok_(__FILE__, Line)((SHORT)HIWORD(Record->wParam) == (SHORT)(Data ? Data : LOWORD(Flags)), "got wParam %Ix\n", Record->wParam);
     ok_(__FILE__, Line)(Record->HasPointer, "no pointer information\n");

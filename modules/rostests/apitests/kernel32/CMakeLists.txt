@@ -171,6 +171,7 @@ list(APPEND SOURCE
     LoadLibraryAlteredSearchPath.c
     LoadLibraryEmptyName.c
     LoadLibraryExW.c
+    LoaderForwards.c
     LockFileClose.c
     LockFileEx.c
     OpenFileByIdRename.c

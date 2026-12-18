@@ -44,6 +44,9 @@
 
 #include "mmdevapi_private.h"
 #include "devpkey.h"
+#ifdef __REACTOS__
+#include <libernt/mmdevdefault.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 
@@ -260,7 +263,7 @@ static void get_fallback_device_guid( EDataFlow flow, const char *dev_name, GUID
     guid->Data4[0] = (guid->Data4[0] & 0x3f) | 0x80;
 }
 
-static void get_device_guid( EDataFlow flow, const char *dev_name, GUID *guid )
+void get_device_guid( EDataFlow flow, const char *dev_name, GUID *guid )
 {
     WCHAR name[512];
     DWORD type, size;
@@ -645,6 +648,7 @@ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DW
 
                 MMDevice_SetPropValue(id, flow, &PKEY_AudioEndpoint_FormFactor, &pv);
             }
+            set_driver_prop_value(id, flow, &PKEY_AudioEndpoint_JackSubType);
 
             if (flow != eCapture)
             {
@@ -756,6 +760,37 @@ HRESULT load_devices_from_reg(void)
     return S_OK;
 }
 
+#ifdef __REACTOS__
+BOOL reactos_user_device_format(EDataFlow flow, const char *device, WAVEFORMATEXTENSIBLE *fmt)
+{
+    WCHAR guidstr[39];
+    GUID guid;
+
+    get_device_guid(flow, device, &guid);
+    StringFromGUID2(&guid, guidstr, ARRAY_SIZE(guidstr));
+    return MMDevGetDeviceFormat(guidstr, fmt) == ERROR_SUCCESS;
+}
+
+static HRESULT set_format(MMDevice *dev)
+{
+    WAVEFORMATEXTENSIBLE fmt;
+    PROPVARIANT pv = { VT_EMPTY };
+    EDataFlow flow;
+    char *name;
+    BOOL found;
+
+    if (!get_device_name_from_guid(&dev->devguid, &name, &flow))
+        return E_FAIL;
+    found = reactos_device_format(name, flow, &fmt);
+    free(name);
+    if (!found)
+        return E_FAIL;
+    pv.vt = VT_BLOB;
+    pv.blob.cbSize = sizeof(fmt);
+    pv.blob.pBlobData = (BYTE *)&fmt;
+    return MMDevice_SetPropValue(&dev->devguid, dev->flow, &PKEY_AudioEngine_DeviceFormat, &pv);
+}
+#else
 static HRESULT set_format(MMDevice *dev)
 {
     HRESULT hr;
@@ -798,6 +833,7 @@ static HRESULT set_format(MMDevice *dev)
 
     return S_OK;
 }
+#endif
 
 HRESULT load_driver_devices(EDataFlow flow)
 {
