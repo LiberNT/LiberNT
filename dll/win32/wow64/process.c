@@ -163,6 +163,34 @@ static WCHAR *get_native_environment( const WCHAR *env32 )
     return env;
 }
 
+static UNICODE_STRING *image_path_32to64( UNICODE_STRING *image, const UNICODE_STRING32 *image32 )
+{
+    static const WCHAR prefixW[] = L"\\??\\";
+    const ULONG prefix_len = ARRAY_SIZE( prefixW ) - 1;
+    OBJECT_ATTRIBUTES attr;
+    UNICODE_STRING nt_name;
+    const WCHAR *name;
+
+    unicode_str_32to64( image, image32 );
+    name = image->Buffer;
+    if (image->Length < 3 * sizeof(WCHAR) || (image->Length & 1) || name[1] != ':' || (name[2] != '\\' && name[2] != '/'))
+        return image;
+
+    nt_name.Length = prefix_len * sizeof(WCHAR) + image->Length;
+    nt_name.MaximumLength = nt_name.Length + sizeof(WCHAR);
+    if (!(nt_name.Buffer = Wow64AllocateTemp( nt_name.MaximumLength ))) return image;
+    memcpy( nt_name.Buffer, prefixW, prefix_len * sizeof(WCHAR) );
+    memcpy( nt_name.Buffer + prefix_len, name, image->Length );
+    nt_name.Buffer[nt_name.Length / sizeof(WCHAR)] = 0;
+    InitializeObjectAttributes( &attr, &nt_name, OBJ_CASE_INSENSITIVE, 0, 0 );
+    if (!get_file_redirect( &attr )) return image;
+
+    image->Buffer = attr.ObjectName->Buffer + prefix_len;
+    image->Length = attr.ObjectName->Length - prefix_len * sizeof(WCHAR);
+    image->MaximumLength = image->Length;
+    return image;
+}
+
 #endif
 static RTL_USER_PROCESS_PARAMETERS *process_params_32to64( RTL_USER_PROCESS_PARAMETERS **params,
                                                            RTL_USER_PROCESS_PARAMETERS32 *params32 )
@@ -176,7 +204,7 @@ static RTL_USER_PROCESS_PARAMETERS *process_params_32to64( RTL_USER_PROCESS_PARA
     *params = NULL;
 #ifdef __REACTOS__
     env = get_native_environment( ULongToPtr( params32->Environment ) );
-    if (RtlCreateProcessParametersEx( &ret, unicode_str_32to64( &image, &params32->ImagePathName ), unicode_str_32to64( &dllpath, &params32->DllPath ), unicode_str_32to64( &curdir, &params32->CurrentDirectory.DosPath ), unicode_str_32to64( &cmdline, &params32->CommandLine ), env ? env : ULongToPtr( params32->Environment ), unicode_str_32to64( &title, &params32->WindowTitle ), unicode_str_32to64( &desktop, &params32->Desktop ), unicode_str_32to64( &shell, &params32->ShellInfo ), unicode_str_32to64( &runtime, &params32->RuntimeInfo ), PROCESS_PARAMS_FLAG_NORMALIZED ))
+    if (RtlCreateProcessParametersEx( &ret, image_path_32to64( &image, &params32->ImagePathName ), unicode_str_32to64( &dllpath, &params32->DllPath ), unicode_str_32to64( &curdir, &params32->CurrentDirectory.DosPath ), unicode_str_32to64( &cmdline, &params32->CommandLine ), env ? env : ULongToPtr( params32->Environment ), unicode_str_32to64( &title, &params32->WindowTitle ), unicode_str_32to64( &desktop, &params32->Desktop ), unicode_str_32to64( &shell, &params32->ShellInfo ), unicode_str_32to64( &runtime, &params32->RuntimeInfo ), PROCESS_PARAMS_FLAG_NORMALIZED ))
     {
         if (env) RtlFreeHeap( GetProcessHeap(), 0, env );
         return NULL;

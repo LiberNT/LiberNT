@@ -312,6 +312,7 @@ extern void func_WorkingSetPressure(void);
 extern void func_WinSaferRestrictions(void);
 extern void func_Wow64GetThreadContext(void);
 extern void func_Wow64ChildProcess(void);
+extern void func_Wow64NativeChild(void);
 extern void func_Wow64SuspendThread(void);
 extern void func_WriteFileBadBuffer(void);
 extern void func_WriteFileSeekBack(void);
@@ -637,6 +638,7 @@ const struct test winetest_testlist[] =
     { "WorkingSetPressure",          func_WorkingSetPressure },
     { "WinSaferRestrictions",        func_WinSaferRestrictions },
     { "Wow64ChildProcess",           func_Wow64ChildProcess },
+    { "Wow64NativeChild",            func_Wow64NativeChild },
     { "Wow64GetThreadContext",       func_Wow64GetThreadContext },
     { "Wow64SuspendThread",          func_Wow64SuspendThread },
     { "WriteFileBadBuffer",          func_WriteFileBadBuffer },
