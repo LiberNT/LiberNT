@@ -16,6 +16,7 @@ list(APPEND SOURCE
     DisabledService.c
     NewClassInstall.c
     DeviceListLowIntegrity.c
+    InterfaceKeySection.c
     InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
     KmdfServiceSection.c
@@ -36,6 +37,7 @@ list(APPEND SOURCE
     GenericButtonStart.c
     HostBridgeStart.c
     InboxClasses.c
+    InboxAudioIncludes.c
     InboxDriverDate.c
     InboxNetworkAdapters.c
     InstallCatalog.c

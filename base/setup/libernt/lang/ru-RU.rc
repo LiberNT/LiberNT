@@ -345,7 +345,6 @@ BEGIN
     IDS_REG_DONE "Готово"
     IDS_REG_REGHIVEUPDATE "Обновление кустов реестра"
     IDS_REG_IMPORTFILE "Импорт %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Обновление параметров экрана в реестре"
     IDS_REG_LOCALESETTINGSUPDATE "Обновление региональных параметров"
     IDS_REG_ADDKBLAYOUTS "Добавление раскладок клавиатуры"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Обновление параметров раскладки клавиатуры"

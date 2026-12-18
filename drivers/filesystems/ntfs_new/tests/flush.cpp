@@ -21,6 +21,7 @@ using PVolumeContextBlock = Volume*;
 struct File {
     PNtfsFileRecord FileRec;
     BOOLEAN IsVolumeOpen, RecordFlushArmed;
+    LONG ArchivePending;
     ULONGLONG FlushedAllocation;
     AttributeType RequestedType;
     PWSTR RequestedStream;
@@ -66,6 +67,8 @@ static void ExAcquireResourceExclusiveLite(File*, BOOLEAN) {}
 static void ExReleaseResourceLite(File*) {}
 static void CcFlushCache(void*, void*, ULONG, IO_STATUS_BLOCK *Io) { Io->Status = Record("pages"); }
 static NTSTATUS NtfsPersistPendingSize(Volume*, File*, BOOLEAN) { return Record("size"); }
+static LONG ReadAcquire(LONG *Value) { return *Value; }
+static NTSTATUS NtfsApplyPendingArchive(Volume*, File*) { return Record("archive"); }
 static NTSTATUS NtfsFlushVolume(Volume*, BOOLEAN) { return Record("volume"); }
 static NTSTATUS NtfsDiskFlushVolumeKm(void*) { return Record("blocks"); }
 static NTSTATUS NtfsDiskFlushMediaKm(void*) { return Record("media"); }
@@ -148,6 +151,11 @@ int main()
     Expect(F, "storage failure", "pages size map data mft media", IoError, "media");
     Expect(F, "cache failure", "pages", IoError, "pages");
     Expect(F, "pending size failure", "pages size", IoError, "size");
+    F.ArchivePending = TRUE;
+    Expect(F, "pending archive attribute", "pages size archive map data mft media");
+    Expect(F, "archive attribute failure", "pages size archive", IoError, "archive");
+    Expect(F, "pending size failure before the attribute", "pages size", IoError, "size");
+    F.ArchivePending = FALSE;
     Expect(F, "data writeback failure", "pages size map data", IoError, "data");
     Expect(F, "record writeback failure", "pages size map data mft", IoError, "mft");
     MappingStatus = STATUS_FILE_CORRUPT_ERROR;

@@ -103,11 +103,16 @@ list(APPEND SOURCE
     ExceptionLoaderList.c
     FastFail.c
     load_notifications.c
+    LegacyDisplayDrivers.c
     LoadAppHive.c
     LoadKeyTarget.c
     locale.c
     memmove.c
     memset.c
+    FatXSupport.c
+    FileSystemRecognizers.c
+    ImageFileCache.c
+    ImageRelocation.c
     IoCounters.c
     MemoryAccounting.c
     NtAcceptConnectPort.c
@@ -337,6 +342,7 @@ list(APPEND SOURCE
     Timer.c
     UserHiveLinks.c
     UserProcessImageAccess.c
+    ViewCommitCharge.c
     Wow64ProcessParameters.c
     precomp.h)
 
