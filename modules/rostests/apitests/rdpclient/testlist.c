@@ -4,6 +4,7 @@
 extern void func_ClientChannels(void);
 extern void func_ClientCommandLine(void);
 extern void func_ClientDefaults(void);
+extern void func_ClientDevices(void);
 extern void func_ClientFile(void);
 extern void func_ClientH264(void);
 
@@ -12,6 +13,7 @@ const struct test winetest_testlist[] =
     { "ClientChannels", func_ClientChannels },
     { "ClientCommandLine", func_ClientCommandLine },
     { "ClientDefaults", func_ClientDefaults },
+    { "ClientDevices", func_ClientDevices },
     { "ClientFile", func_ClientFile },
     { "ClientH264", func_ClientH264 },
     { 0, 0 }

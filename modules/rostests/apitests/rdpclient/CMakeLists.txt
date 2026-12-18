@@ -5,7 +5,7 @@ if(NOT RDPSERVER_FROM_SOURCE)
     endif()
 endif()
 
-add_executable(rdpclient_apitest ClientChannels.c ClientCommandLine.c ClientDefaults.c ClientFile.c
+add_executable(rdpclient_apitest ClientChannels.c ClientCommandLine.c ClientDefaults.c ClientDevices.c ClientFile.c
     ClientH264.c testlist.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/client.c
     ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/store.c

@@ -48,6 +48,26 @@ BOOL RdpClientHasDeviceService(UINT32 type)
     return FALSE;
 }
 
+static BOOL DropMissingDeviceServices(rdpSettings *settings)
+{
+    RDPDR_DEVICE *device;
+    size_t i;
+    for (i = 0; i < ARRAYSIZE(DeviceServices); ++i)
+    {
+        if (RdpClientHasDeviceService(DeviceServices[i].Type))
+            continue;
+        if (!freerdp_settings_set_bool(settings, DeviceServices[i].Setting, FALSE))
+            return FALSE;
+        while ((device = freerdp_device_collection_find_type(settings, DeviceServices[i].Type)))
+        {
+            if (!freerdp_device_collection_del(settings, device))
+                return FALSE;
+            freerdp_device_free(device);
+        }
+    }
+    return TRUE;
+}
+
 BOOL RdpClientRestrictLibraries(void)
 {
     return SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_DEFAULT_DIRS);
@@ -105,6 +125,8 @@ BOOL RdpClientPrepareSettings(rdpSettings *settings)
 BOOL RdpClientCompleteSettings(rdpSettings *settings)
 {
     assert(settings);
+    if (!DropMissingDeviceServices(settings))
+        return FALSE;
     if (freerdp_settings_get_bool(settings, FreeRDP_RemoteConsoleAudio) &&
         !freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE))
         return FALSE;
