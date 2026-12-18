@@ -6,6 +6,7 @@
 
 import os
 import unittest
+import urllib.error
 
 import pr_rules
 
@@ -193,6 +194,80 @@ class Commits(unittest.TestCase):
     def test_merge_commit_is_skipped(self):
         result = pr_rules.check_commits([commit("Merge branch 'master' into topic", parents=2)], CONFIG)
         self.assertEqual(result, [])
+
+
+class FakeGitHub:
+    repo = "o/r"
+    dry_run = False
+
+    def __init__(self, reviews, comments=()):
+        self.lists = {"/repos/o/r/pulls/1/reviews": list(reviews), "/repos/o/r/issues/1/comments": list(comments)}
+        self.calls = []
+
+    def pages(self, path):
+        return iter(self.lists[path])
+
+    def request(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        return {"id": 9, "html_url": "https://example/c", "body": (body or {}).get("body"), "data": {}}
+
+
+def bot_review(state, body, rid=5):
+    return {"id": rid, "node_id": "R%d" % rid, "state": state, "body": body, "user": {"login": pr_rules.BOT}}
+
+
+class Reviews(unittest.TestCase):
+    OLD = "Please fix the points of the [pull request checks](https://example/c)."
+
+    def run_apply(self, reviews, body, association="CONTRIBUTOR"):
+        gh = FakeGitHub(reviews, [{"id": 9, "user": {"login": pr_rules.BOT}, "body": pr_rules.MARKER,
+                                   "html_url": "https://example/c"}])
+        pr = {"number": 1, "user": {"login": "someone"}, "author_association": association}
+        result = pr_rules.evaluate({"title": "[DOC] Fix", "body": body}, CODE, [], CONFIG)
+        pr_rules.apply(gh, pr, result, pr_rules.render(pr, result, CONFIG), CONFIG)
+        return [(m, p) for m, p, b in gh.calls if "/reviews" in p or p == "/graphql"], gh.calls
+
+    def test_passing_pull_request_resolves_the_change_request(self):
+        calls, raw = self.run_apply([bot_review("CHANGES_REQUESTED", self.OLD)], TABLE + "\nAI-assisted with Claude.")
+        self.assertEqual(calls, [("PUT", "/repos/o/r/pulls/1/reviews/5/dismissals"),
+                                 ("PUT", "/repos/o/r/pulls/1/reviews/5"), ("POST", "/graphql")])
+        bodies = {p: b for m, p, b in raw}
+        self.assertEqual(bodies["/repos/o/r/pulls/1/reviews/5"], {"body": CONFIG["text"]["dismiss"]})
+        self.assertEqual(bodies["/graphql"]["variables"], {"id": "R5"})
+        self.assertIn("classifier: RESOLVED", bodies["/graphql"]["query"])
+
+    def test_dismissed_request_loses_its_old_text(self):
+        calls, _ = self.run_apply([bot_review("DISMISSED", self.OLD)], TABLE + "\nAI-assisted with Claude.")
+        self.assertEqual(calls, [("PUT", "/repos/o/r/pulls/1/reviews/5"), ("POST", "/graphql")])
+
+    def test_resolved_request_is_left_alone(self):
+        calls, _ = self.run_apply([bot_review("DISMISSED", CONFIG["text"]["dismiss"])],
+                                  TABLE + "\nAI-assisted with Claude.")
+        self.assertEqual(calls, [])
+
+    def test_failing_pull_request_keeps_old_requests_and_asks_again(self):
+        calls, _ = self.run_apply([bot_review("DISMISSED", self.OLD)], "Fix.")
+        self.assertEqual(calls, [("POST", "/repos/o/r/pulls/1/reviews")])
+
+    def test_a_refused_step_does_not_stop_the_others(self):
+        class Refusing(FakeGitHub):
+            def request(self, method, path, body=None):
+                if path == "/repos/o/r/pulls/1/reviews/5":
+                    self.calls.append((method, path, body))
+                    raise urllib.error.HTTPError(path, 422, "refused", None, None)
+                return super().request(method, path, body)
+        gh = Refusing([bot_review("CHANGES_REQUESTED", self.OLD)], [{"id": 9, "user": {"login": pr_rules.BOT},
+                                                                    "body": pr_rules.MARKER, "html_url": "x"}])
+        pr = {"number": 1, "user": {"login": "someone"}, "author_association": "CONTRIBUTOR"}
+        result = pr_rules.evaluate({"title": "[DOC] Fix", "body": TABLE + "\nAI-assisted with Claude."}, CODE, [], CONFIG)
+        pr_rules.apply(gh, pr, result, pr_rules.render(pr, result, CONFIG), CONFIG)
+        self.assertEqual([p for m, p, b in gh.calls][:3], ["/repos/o/r/pulls/1/reviews/5/dismissals",
+                                                           "/repos/o/r/pulls/1/reviews/5", "/graphql"])
+
+    def test_other_reviewers_are_left_alone(self):
+        human = dict(bot_review("CHANGES_REQUESTED", "No."), user={"login": "lpi"})
+        calls, _ = self.run_apply([human], TABLE + "\nAI-assisted with Claude.")
+        self.assertEqual(calls, [])
 
 
 class Comment(unittest.TestCase):

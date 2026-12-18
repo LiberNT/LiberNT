@@ -262,6 +262,26 @@ def render(pr, result, config):
     return "\n".join(out)
 
 
+MINIMIZE = "mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: RESOLVED}) { clientMutationId } }"
+
+
+def resolve_reviews(gh, number, reviews, config):
+    text = config["text"]["dismiss"]
+    for r in reviews:
+        path = f"/repos/{gh.repo}/pulls/{number}/reviews/{r['id']}"
+        steps = [("PUT", path + "/dismissals", {"message": text, "event": "DISMISS"})] \
+            if r["state"] == "CHANGES_REQUESTED" else []
+        steps += [("PUT", path, {"body": text}),
+                  ("POST", "/graphql", {"query": MINIMIZE, "variables": {"id": r["node_id"]}})]
+        for method, target, payload in steps:
+            try:
+                answer = gh.request(method, target, payload)
+            except urllib.error.HTTPError as e:
+                answer = {"errors": [e.code]}
+            if answer.get("errors"):
+                print(f"#{number}: {method} {target} failed: {answer['errors']}")
+
+
 def wanted(pr, result, comment):
     return comment is not None or failed(result) or pr.get("author_association") not in MAINTAINER
 
@@ -270,14 +290,18 @@ def apply(gh, pr, result, body, config):
     repo, number = gh.repo, pr["number"]
     comment = next((c for c in gh.pages(f"/repos/{repo}/issues/{number}/comments")
                     if c["user"]["login"] == BOT and MARKER in (c.get("body") or "")), None)
-    reviews = [r for r in gh.pages(f"/repos/{repo}/pulls/{number}/reviews")
-               if r["user"]["login"] == BOT and r["state"] == "CHANGES_REQUESTED"]
+    own = [r for r in gh.pages(f"/repos/{repo}/pulls/{number}/reviews") if r["user"]["login"] == BOT]
+    reviews = [r for r in own if r["state"] == "CHANGES_REQUESTED"]
+    stale = [r for r in own if r["state"] in ("CHANGES_REQUESTED", "DISMISSED")
+             and r.get("body") != config["text"]["dismiss"]]
     review = failed(result) and not pr.get("draft") and not reviews
     if gh.dry_run:
         print(body if wanted(pr, result, comment) else "(no comment)")
         print(f"#{number}: {'request changes' if review else 'no new review'}"
-              f"{', dismiss the change request' if not failed(result) and reviews else ''}")
+              f"{', resolve %d change requests' % len(stale) if not failed(result) and stale else ''}")
         return
+    if not failed(result):
+        resolve_reviews(gh, number, stale, config)
     if comment is None:
         if not wanted(pr, result, comment):
             return
@@ -292,12 +316,6 @@ def apply(gh, pr, result, body, config):
             })
         except urllib.error.HTTPError as e:
             print(f"#{number}: the review was refused ({e.code}); the comment stays")
-    elif not failed(result):
-        for r in reviews:
-            gh.request("PUT", f"/repos/{repo}/pulls/{number}/reviews/{r['id']}/dismissals", {
-                "message": config["text"]["dismiss"],
-                "event": "DISMISS",
-            })
 
 
 def main():
