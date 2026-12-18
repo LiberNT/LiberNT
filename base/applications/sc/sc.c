@@ -303,6 +303,17 @@ ScControl(LPCTSTR Server,       // remote machine name
     {
         SetFailureFlag(ServiceArgs, ArgCount);
     }
+    else if (!lstrcmpi(Command, _T("privs")))
+    {
+        SetPrivileges(ServiceArgs, ArgCount);
+    }
+    else if (!lstrcmpi(Command, _T("qprivs")))
+    {
+        if (ArgCount > 0)
+            QueryPrivileges(*ServiceArgs);
+        else
+            QueryPrivilegesUsage();
+    }
     else if (!lstrcmpi(Command, _T("triggerinfo")))
     {
         SetTriggerInfo(ServiceArgs, ArgCount);

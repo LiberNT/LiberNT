@@ -35,6 +35,7 @@ list(APPEND SOURCE
     GlobalMemoryStatusVirtual.c
     MessageWaitingIndicator.c
     TermsrvAppInstallMode.c
+    ConhostClientCommand.c
     ConsoleAlias.c
     ConsoleAllocHandles.c
     ConsoleAttachAccess.c
