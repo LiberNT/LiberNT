@@ -136,11 +136,62 @@ static VOID TestInvalidInput(VOID)
     HOST_CHECK(RtlCompareMemory(&Remaining, &InitialRemaining, sizeof(Remaining)) == sizeof(Remaining));
 }
 
+static BOOLEAN BytesAre(const VOID *Buffer, UCHAR Value, SIZE_T Length)
+{
+    const UCHAR *Bytes = Buffer;
+    SIZE_T Index;
+
+    for (Index = 0; Index < Length; Index++)
+    {
+        if (Bytes[Index] != Value)
+            return FALSE;
+    }
+
+    return TRUE;
+}
+
+static VOID TestFailureFlags(VOID)
+{
+    WCHAR Buffer[4];
+    UNICODE_STRING Destination;
+    UNICODE_STRING Remaining;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Remaining, sizeof(Remaining));
+    InitEmptyString(&Destination, Buffer, sizeof(Buffer));
+    CALL_PRINTFEX(Status, &Destination, &Remaining, STRSAFE_ZERO_LENGTH_ON_FAILURE, L"12345678");
+    HOST_CHECK_MSG(Status == STATUS_BUFFER_OVERFLOW, "Status=0x%08lx", (unsigned long)Status);
+    HOST_CHECK(Destination.Length == 0);
+    HOST_CHECK(Remaining.Buffer == Buffer);
+    HOST_CHECK(Remaining.Length == 0);
+    HOST_CHECK(Remaining.MaximumLength == sizeof(Buffer));
+
+    RtlZeroMemory(&Remaining, sizeof(Remaining));
+    InitEmptyString(&Destination, Buffer, sizeof(Buffer));
+    CALL_PRINTFEX(Status, &Destination, &Remaining, STRSAFE_FILL_ON_FAILURE | 0x41, L"12345678");
+    HOST_CHECK_MSG(Status == STATUS_BUFFER_OVERFLOW, "Status=0x%08lx", (unsigned long)Status);
+    HOST_CHECK(Destination.Length == 0);
+    HOST_CHECK(Remaining.Buffer == Buffer);
+    HOST_CHECK(Remaining.Length == 0);
+    HOST_CHECK(Remaining.MaximumLength == sizeof(Buffer));
+    HOST_CHECK(BytesAre(Buffer, 0x41, sizeof(Buffer)));
+
+    RtlZeroMemory(&Remaining, sizeof(Remaining));
+    InitEmptyString(&Destination, Buffer, sizeof(Buffer));
+    CALL_PRINTFEX(Status, &Destination, &Remaining, STRSAFE_NO_TRUNCATION, L"12345678");
+    HOST_CHECK_MSG(Status == STATUS_BUFFER_OVERFLOW, "Status=0x%08lx", (unsigned long)Status);
+    HOST_CHECK(Destination.Length == 0);
+    HOST_CHECK(Remaining.Buffer == Buffer);
+    HOST_CHECK(Remaining.Length == 0);
+    HOST_CHECK(Remaining.MaximumLength == sizeof(Buffer));
+}
+
 int main(void)
 {
     TestNullRemainingString();
     TestNullDestinationString();
     TestRemainingStringResult();
     TestInvalidInput();
+    TestFailureFlags();
     return HOST_CHECK_DONE();
 }
