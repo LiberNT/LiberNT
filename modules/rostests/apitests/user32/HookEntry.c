@@ -10,7 +10,7 @@
 #if defined(_M_AMD64) && !defined(_M_ARM64EC)
 static BOOL BeginsWithLongInstruction(const UCHAR *Code)
 {
-    if (Code[0] == 0x48 && Code[1] == 0x89 && (Code[2] & 0xC7) == 0x44 && Code[3] == 0x24)
+    if ((Code[0] & 0xF0) == 0x40 && Code[1] == 0x89 && (Code[2] & 0xC7) == 0x44 && Code[3] == 0x24)
         return TRUE;
     if (Code[0] == 0x48 && Code[1] == 0xFF && Code[2] == 0x25)
         return TRUE;
