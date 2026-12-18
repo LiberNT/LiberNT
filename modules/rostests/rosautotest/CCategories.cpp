@@ -480,7 +480,7 @@ static const CATEGORY_RULE Rules[] =
     { "notificationtest", "*", "shell:explorer" },
     { "shdocvw_apitest", "*", "shell:explorer" },
     { "shdocvw_winetest", "*", "shell:explorer" },
-    { "taskmgr11_apitest", "*", "shell:explorer" },
+    { "taskmgr_apitest", "*", "shell:explorer" },
     { "zipfldr_apitest", "*", "shell:explorer" },
     { "propsys_apitest", "*", "shell:shell32" },
     { "propsys_winetest", "*", "shell:shell32" },
