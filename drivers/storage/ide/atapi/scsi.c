@@ -569,8 +569,6 @@ AtaReqMapBuffer(
     PVOID BaseAddress;
     ULONG PagesNeeded;
 
-    ASSERT(Request->Mdl != NULL);
-
     BaseAddress = MmGetSystemAddressForMdlSafe(Request->Mdl, HighPagePriority);
     if (BaseAddress)
         return BaseAddress;
