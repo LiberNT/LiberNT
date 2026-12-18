@@ -37,6 +37,21 @@
 #include "windows.management.deployment.h"
 
 extern IActivationFactory *package_manager_factory;
+extern IActivationFactory *add_package_options_factory;
+
+struct vector_iids
+{
+    const GUID *iterable;
+    const GUID *iterator;
+    const GUID *vector;
+    const GUID *view;
+};
+
+HRESULT vector_hstring_create( IVector_HSTRING **out );
+HRESULT vector_hstring_create_copy( IIterable_HSTRING *iterable, IVector_HSTRING **out );
+HRESULT vector_inspectable_create( const struct vector_iids *iids, IVector_IInspectable **out );
+
+HRESULT deployment_operation_create_failed( HRESULT error, IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **out );
 
 #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
     static inline impl_type *impl_from( iface_type *iface )                                        \

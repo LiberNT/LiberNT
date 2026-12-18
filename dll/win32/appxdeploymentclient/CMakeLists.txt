@@ -2,8 +2,11 @@
 spec2def(appxdeploymentclient.dll appxdeploymentclient.spec)
 
 list(APPEND SOURCE
+    deployment.c
     main.c
+    options.c
     package.c
+    vector.c
     private.h)
 
 add_library(appxdeploymentclient MODULE ${SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/appxdeploymentclient.def ${CMAKE_CURRENT_BINARY_DIR}/appxdeploymentclient_stubs.c)

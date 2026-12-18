@@ -26,6 +26,7 @@ struct package_manager
 {
     IPackageManager IPackageManager_iface;
     IPackageManager2 IPackageManager2_iface;
+    IPackageManager9 IPackageManager9_iface;
     LONG ref;
 };
 
@@ -53,6 +54,13 @@ static HRESULT WINAPI package_manager_QueryInterface( IPackageManager *iface, RE
     if (IsEqualGUID( iid, &IID_IPackageManager2 ))
     {
         *out = &impl->IPackageManager2_iface;
+        IInspectable_AddRef( *out );
+        return S_OK;
+    }
+
+    if (IsEqualGUID( iid, &IID_IPackageManager9 ))
+    {
+        *out = &impl->IPackageManager9_iface;
         IInspectable_AddRef( *out );
         return S_OK;
     }
@@ -548,6 +556,81 @@ static const struct IPackageManager2Vtbl package_manager2_vtbl =
     package_manager2_StageUserDataAsync,
 };
 
+DEFINE_IINSPECTABLE( package_manager9, IPackageManager9, struct package_manager, IPackageManager_iface );
+
+static HRESULT WINAPI package_manager9_FindProvisionedPackages( IPackageManager9 *iface, IVector_Package **packages )
+{
+    /* TODO: provisioned packages */
+    FIXME( "iface %p, packages %p stub!\n", iface, packages );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_manager9_AddPackageByUriAsync( IPackageManager9 *iface, IUriRuntimeClass *uri, IAddPackageOptions *options,
+    IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
+{
+    TRACE( "iface %p, uri %p, options %p, operation %p.\n", iface, uri, options, operation );
+
+    if (!operation) return E_POINTER;
+    *operation = NULL;
+    /* FIXME: there is no package deployment engine, so every deployment fails with ERROR_INSTALL_FAILED */
+    return deployment_operation_create_failed( HRESULT_FROM_WIN32( ERROR_INSTALL_FAILED ), operation );
+}
+
+static HRESULT WINAPI package_manager9_StagePackageByUriAsync( IPackageManager9 *iface, IUriRuntimeClass *uri, IStagePackageOptions *options,
+    IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
+{
+    /* TODO: StagePackageOptions */
+    FIXME( "iface %p, uri %p, options %p, operation %p stub!\n", iface, uri, options, operation );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_manager9_RegisterPackageByUriAsync( IPackageManager9 *iface, IUriRuntimeClass *uri, IRegisterPackageOptions *options,
+    IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
+{
+    /* TODO: RegisterPackageOptions */
+    FIXME( "iface %p, uri %p, options %p, operation %p stub!\n", iface, uri, options, operation );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_manager9_RegisterPackagesByFullNameAsync( IPackageManager9 *iface, IIterable_HSTRING *names,
+    IRegisterPackageOptions *options, IAsyncOperationWithProgress_DeploymentResult_DeploymentProgress **operation )
+{
+    /* TODO: RegisterPackageOptions */
+    FIXME( "iface %p, names %p, options %p, operation %p stub!\n", iface, names, options, operation );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_manager9_SetPackageStubPreference( IPackageManager9 *iface, HSTRING family_name, PackageStubPreference preference )
+{
+    FIXME( "iface %p, family_name %s, preference %d stub!\n", iface, debugstr_hstring(family_name), preference );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI package_manager9_GetPackageStubPreference( IPackageManager9 *iface, HSTRING family_name, PackageStubPreference *preference )
+{
+    FIXME( "iface %p, family_name %s, preference %p stub!\n", iface, debugstr_hstring(family_name), preference );
+    return E_NOTIMPL;
+}
+
+static const struct IPackageManager9Vtbl package_manager9_vtbl =
+{
+    package_manager9_QueryInterface,
+    package_manager9_AddRef,
+    package_manager9_Release,
+    /* IInspectable methods */
+    package_manager9_GetIids,
+    package_manager9_GetRuntimeClassName,
+    package_manager9_GetTrustLevel,
+    /* IPackageManager9 methods */
+    package_manager9_FindProvisionedPackages,
+    package_manager9_AddPackageByUriAsync,
+    package_manager9_StagePackageByUriAsync,
+    package_manager9_RegisterPackageByUriAsync,
+    package_manager9_RegisterPackagesByFullNameAsync,
+    package_manager9_SetPackageStubPreference,
+    package_manager9_GetPackageStubPreference,
+};
+
 struct package_manager_statics
 {
     IActivationFactory IActivationFactory_iface;
@@ -627,6 +710,7 @@ static HRESULT WINAPI factory_ActivateInstance( IActivationFactory *iface, IInsp
 
     impl->IPackageManager_iface.lpVtbl = &package_manager_vtbl;
     impl->IPackageManager2_iface.lpVtbl = &package_manager2_vtbl;
+    impl->IPackageManager9_iface.lpVtbl = &package_manager9_vtbl;
     impl->ref = 1;
 
     *instance = (IInspectable *)&impl->IPackageManager_iface;
