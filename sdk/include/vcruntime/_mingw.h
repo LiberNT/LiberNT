@@ -244,9 +244,7 @@ allow GCC to optimize away some EH unwind code, at least in DW2 case.  */
 
 /* Define to a function attribute for Microsoft hotpatch assembly prefix. */
 #ifndef DECLSPEC_HOTPATCH
-#if defined(__clang__) && !defined(_MSC_VER) && defined(__x86_64__) && !defined(__arm64ec__)
-#define DECLSPEC_HOTPATCH __attribute__((__patchable_function_entry__(5)))
-#elif defined(_MSC_VER) || defined(__clang__)
+#if defined(_MSC_VER) || defined(__clang__)
 /* FIXME: http://llvm.org/bugs/show_bug.cgi?id=20888 */
 #define DECLSPEC_HOTPATCH
 #else
