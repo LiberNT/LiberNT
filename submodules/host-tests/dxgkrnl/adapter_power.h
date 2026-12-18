@@ -41,6 +41,7 @@ VOID DxgkVidMmResumeAdapter(PDXGKRNL_ADAPTER Adapter) { }
 VOID DxgkVidPnInitializeHotPlugWorker(PDXGKRNL_ADAPTER Adapter) { }
 NTSTATUS DxgkpMms2CreateAdapter(PDXGKRNL_ADAPTER Adapter, ULONG AdapterFlags, DXGMMS2_ADAPTER_HANDLE *Mms2Adapter)
 {
+    *Mms2Adapter = (DXGMMS2_ADAPTER_HANDLE)&Miniport;
     return STATUS_SUCCESS;
 }
 VOID DxgkpQueryDriverWddmDeviceCaps(PDXGKRNL_ADAPTER Adapter) { }
@@ -202,6 +203,7 @@ static VOID Start(VOID)
     Adapter = DXGKRNL_ADAPTER_FROM_DEVOBJ(Fdo);
     Adapter->State = DxgkAdapterStateStarted;
     Adapter->SubmitDmaStopping = 0;
+    Adapter->VidSchStopping = 0;
     Adapter->InterruptCallbacksBlocked = 0;
     HOST_CHECK(Open() && !PnpFailed());
 }
