@@ -79,10 +79,14 @@ RunOverQuotaRead(IN ULONG ReadSize)
     HOST_CHECK_MSG(Status == STATUS_SUCCESS,
                    "read %u: queue initialization returned %#x", ReadSize, (unsigned)Status);
 
+    if (!NT_SUCCESS(Status))
+        return;
+
     Irp = IoAllocateIrp(1, FALSE);
     HOST_CHECK_MSG(Irp != NULL, "read %u: the write IRP could not be allocated", ReadSize);
     if (!Irp)
         return;
+    IoSetNextIrpStackLocation(Irp);
     Irp->UserBuffer = Source;
 
     Status = NpAddDataQueueEntry(FILE_PIPE_SERVER_END,
@@ -102,6 +106,9 @@ RunOverQuotaRead(IN ULONG ReadSize)
     HOST_CHECK_MSG(Entry != NULL && Entry->QuotaInEntry == Quota,
                    "read %u: the write entry charged %u bytes",
                    ReadSize, Entry ? Entry->QuotaInEntry : 0);
+
+    if (Status != STATUS_PENDING || !Entry)
+        goto Cleanup;
 
     IoStatus = NpReadDataQueue(&Queue,
                                TRUE,
@@ -150,6 +157,13 @@ RunOverQuotaRead(IN ULONG ReadSize)
                        "read %u: the completed write returned status %#x and %llu bytes",
                        ReadSize, (unsigned)Irp->IoStatus.Status, (unsigned long long)Irp->IoStatus.Information);
     }
+
+Cleanup:
+    while (!IsListEmpty(&Queue.Queue))
+        NpRemoveDataQueueEntry(&Queue, FALSE, &Deferred);
+    if (!IsListEmpty(&Deferred))
+        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    IoFreeIrp(Irp);
 }
 
 int main(void)
