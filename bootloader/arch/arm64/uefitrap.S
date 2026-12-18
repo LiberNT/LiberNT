@@ -1,5 +1,5 @@
 /*
- * PROJECT:     FreeLoader UEFI Support
+ * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     ARM64 UEFI exception/interrupt stubs and vector helpers
  * COPYRIGHT:   Copyright 2025 Ahmed Arif (arif.ing@outlook.com)

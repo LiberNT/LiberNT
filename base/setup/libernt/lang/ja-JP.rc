@@ -345,7 +345,6 @@ BEGIN
     IDS_REG_DONE "完了"
     IDS_REG_REGHIVEUPDATE "レジストリハイブの更新"
     IDS_REG_IMPORTFILE "%s をインポートしています"
-    IDS_REG_DISPLAYSETTINGSUPDATE "ディスプレイレジストリ設定の更新"
     IDS_REG_LOCALESETTINGSUPDATE "ロケール設定の更新"
     IDS_REG_ADDKBLAYOUTS "キーボードレイアウトの追加"
     IDS_REG_KEYBOARDSETTINGSUPDATE "キーボードレイアウト設定の更新"

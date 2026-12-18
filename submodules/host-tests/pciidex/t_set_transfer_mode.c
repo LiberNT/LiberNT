@@ -8,6 +8,7 @@
 #include "drivers/storage/ide/pciidex/fdo.c"
 #include <hostrt.h>
 
+ULONG InitSafeBootMode;
 static int StmCalls, ModeCalls;
 static KIRQL StmIrql, ModeIrql;
 

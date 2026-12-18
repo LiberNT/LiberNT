@@ -998,8 +998,6 @@ FDO_HandleResetCyclePort(
         {
             KeReleaseSpinLockFromDpcLevel(&FDODeviceExtension->Lock);
             IoReleaseCancelSpinLock(CancelIrql);
-            Irp->IoStatus.Status = STATUS_CANCELLED;
-            IoCompleteRequest(Irp, IO_NO_INCREMENT);
             return STATUS_CANCELLED;
         }
 
