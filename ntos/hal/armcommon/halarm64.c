@@ -2877,6 +2877,13 @@ HalInitSystem(
          * bugcheck because the system register / GICC interface cannot operate
          * correctly without valid GIC MMIO after the identity mapping is gone.
          */
+        if (MmioRemapped && !HalpArm64TimerPhase1MapRuntimeMmio())
+        {
+            DPRINT1("[arm64][HAL] Phase1: MmMapIoSpace failed for timer MMIO; "
+                    "keeping identity mapping enabled\n");
+            MmioRemapped = FALSE;
+        }
+
         if (!MmioRemapped)
         {
             KeBugCheckEx(HAL_INITIALIZATION_FAILED, 0, 0, 0, 0);
@@ -7349,6 +7356,7 @@ HalReturnToFirmware(
             }
             else
             {
+                HalpEfiResetSystem(HALP_EFI_RESET_SHUTDOWN);
                 DPRINT1("[arm64][HAL] HalReturnToFirmware: PSCI not available, halting instead\n");
                 ARM64_DSB(SY);
                 ARM64_ISB();
@@ -7378,6 +7386,7 @@ HalReturnToFirmware(
                     DPRINT1("[arm64][HAL] HalReturnToFirmware: restarting through %s\n", HalpArm64SystemReset->Name);
                     HalpArm64SystemReset->Restart();
                 }
+                HalpEfiResetSystem(HALP_EFI_RESET_COLD);
                 DPRINT1("[arm64][HAL] HalReturnToFirmware: PSCI not available, halting instead\n");
                 ARM64_DSB(SY);
                 ARM64_ISB();

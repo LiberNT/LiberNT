@@ -1,6 +1,16 @@
 
 list(APPEND SOURCE
     AttributeXml.c
+    CDataText.c
+    ReferenceWhitespace.c
+    SchemaCategoryRanges.c
+    SchemaHexEscape.c
+    SchemaLookahead.c
+    SchemaQName.c
+    SchemaUtf16Patterns.c
+    SchemaWordBoundary.c
+    SelectionRemoveAll.c
+    TextNodeValue.c
     testlist.c)
 
 add_executable(msxml3_apitest ${SOURCE})

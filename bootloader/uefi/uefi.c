@@ -7,6 +7,7 @@
 
 #include <blefi.h>
 #include <UsbIo.h>
+#include <PciIo.h>
 
 #define FW_FILE_NAME_CHARS 260
 #define FW_MAX_USB_DEVICES 64
@@ -23,6 +24,7 @@ static EFI_GUID FwFileInfoGuid = EFI_FILE_INFO_ID;
 static EFI_GUID FwBlockIoGuid = EFI_BLOCK_IO_PROTOCOL_GUID;
 static EFI_GUID FwDevicePathGuid = EFI_DEVICE_PATH_PROTOCOL_GUID;
 static EFI_GUID FwUsbIoGuid = EFI_USB_IO_PROTOCOL_GUID;
+static EFI_GUID FwPciIoGuid = EFI_PCI_IO_PROTOCOL_GUID;
 static EFI_GUID FwVolumeLabelGuid = EFI_FILE_SYSTEM_VOLUME_LABEL_ID;
 static ULONGLONG FwUsableMemoryEnd = MAXULONGLONG;
 
@@ -742,6 +744,54 @@ FwIsUsbVolume(
     }
 
     return FALSE;
+}
+
+BOOLEAN
+FwIsUsbDisk(
+    _In_ PDK_DEVICE Device,
+    _Out_ PBOOLEAN Xhci)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_DEVICE_PATH_PROTOCOL* Path;
+    EFI_BLOCK_IO_PROTOCOL* BlockIo;
+    EFI_PCI_IO_PROTOCOL* PciIo;
+    EFI_HANDLE Handle = NULL;
+    EFI_HANDLE PciHandle;
+    EFI_HANDLE* Handles;
+    UINTN HandleCount, i;
+    UINT8 ClassCode[3];
+
+    *Xhci = FALSE;
+    if (Device->Firmware == NULL ||
+        EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &FwBlockIoGuid, NULL, &HandleCount, &Handles)))
+    {
+        return FALSE;
+    }
+
+    for (i = 0; i < HandleCount; i++)
+    {
+        if (!EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwBlockIoGuid, (VOID**)&BlockIo)) &&
+            BlockIo == Device->Firmware)
+        {
+            Handle = Handles[i];
+            break;
+        }
+    }
+    BootServices->FreePool(Handles);
+
+    if (Handle == NULL || !FwIsUsbVolume(Handle))
+        return FALSE;
+
+    /* PCI class 0C, subclass 03, interface 30: an xHCI controller */
+    if (!EFI_ERROR(BootServices->HandleProtocol(Handle, &FwDevicePathGuid, (VOID**)&Path)) &&
+        !EFI_ERROR(BootServices->LocateDevicePath(&FwPciIoGuid, &Path, &PciHandle)) &&
+        !EFI_ERROR(BootServices->HandleProtocol(PciHandle, &FwPciIoGuid, (VOID**)&PciIo)) &&
+        !EFI_ERROR(PciIo->Pci.Read(PciIo, EfiPciIoWidthUint8, 0x09, RTL_NUMBER_OF(ClassCode), ClassCode)))
+    {
+        *Xhci = (ClassCode[2] == 0x0C && ClassCode[1] == 0x03 && ClassCode[0] == 0x30);
+    }
+
+    return TRUE;
 }
 
 static

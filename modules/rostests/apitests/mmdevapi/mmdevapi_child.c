@@ -383,9 +383,11 @@ main(int argc, char **argv)
     UINT Count;
     int Result;
 
-    if (argc == 3 && !strcmp(argv[1], "sandbox-audio"))
+    if (argc == 3 && (!strcmp(argv[1], "sandbox-audio") || !strcmp(argv[1], "restricted-audio")))
     {
         ParentProcessId = (DWORD)strtoul(argv[2], NULL, 10);
+        if (!strcmp(argv[1], "restricted-audio") && !DropToLowIntegrity())
+            return SANDBOX_AUDIO_LOWER_TOKEN;
         if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED)))
             return SANDBOX_AUDIO_COM;
         if (!OpenSyncEvents(ParentProcessId))

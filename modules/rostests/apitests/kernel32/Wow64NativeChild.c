@@ -1,0 +1,199 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Tests the image path a 32-bit process gives a 64-bit child it starts through the redirected system directory
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "precomp.h"
+#include <ndk/psfuncs.h>
+
+#ifndef _WIN64
+
+typedef struct _BASIC_INFORMATION64
+{
+    NTSTATUS ExitStatus;
+    ULONG Pad1;
+    ULONG64 PebBaseAddress;
+    ULONG64 AffinityMask;
+    LONG BasePriority;
+    ULONG Pad2;
+    ULONG64 UniqueProcessId;
+    ULONG64 InheritedFromUniqueProcessId;
+} BASIC_INFORMATION64;
+
+typedef struct _STRING64_VIEW
+{
+    USHORT Length;
+    USHORT MaximumLength;
+    ULONG Pad;
+    ULONG64 Buffer;
+} STRING64_VIEW;
+
+C_ASSERT(FIELD_OFFSET(BASIC_INFORMATION64, PebBaseAddress) == 8);
+C_ASSERT(sizeof(BASIC_INFORMATION64) == 48);
+C_ASSERT(sizeof(STRING64_VIEW) == 16);
+
+/* winternl.h laid out for x64: PEB.ProcessParameters, RTL_USER_PROCESS_PARAMETERS.ImagePathName and CommandLine */
+#define PEB64_PROCESS_PARAMETERS 0x20
+#define PARAMETERS64_FLAGS 0x08
+#define PARAMETERS64_IMAGE_PATH 0x60
+#define PARAMETERS64_COMMAND_LINE 0x70
+
+typedef NTSTATUS (NTAPI *FN_ALLOCATE64)(HANDLE, PULONG64, ULONG64, PULONG64, ULONG, ULONG);
+typedef NTSTATUS (NTAPI *FN_QUERY64)(HANDLE, PROCESSINFOCLASS, PVOID, ULONG, PULONG);
+typedef NTSTATUS (NTAPI *FN_READ64)(HANDLE, ULONG64, PVOID, ULONG64, PULONG64);
+typedef NTSTATUS (NTAPI *FN_WRITE64)(HANDLE, ULONG64, const VOID *, ULONG64, PULONG64);
+
+static FN_ALLOCATE64 pNtWow64AllocateVirtualMemory64;
+static FN_QUERY64 pNtWow64QueryInformationProcess64;
+static FN_READ64 pNtWow64ReadVirtualMemory64;
+static FN_WRITE64 pNtWow64WriteVirtualMemory64;
+
+static BOOL Read64(HANDLE Process, ULONG64 Address, PVOID Buffer, ULONG Size)
+{
+    ULONG64 Done = 0;
+    NTSTATUS Status;
+
+    Status = pNtWow64ReadVirtualMemory64(Process, Address, Buffer, Size, &Done);
+    ok(Status == STATUS_SUCCESS, "NtWow64ReadVirtualMemory64(0x%I64x) returned 0x%lx\n", Address, Status);
+    return Status == STATUS_SUCCESS && Done == Size;
+}
+
+static BOOL ReadString64(HANDLE Process, ULONG64 Parameters, ULONG Flags, ULONG Offset, PWSTR Text, ULONG Chars)
+{
+    STRING64_VIEW String;
+    ULONG64 Buffer;
+
+    if (!Read64(Process, Parameters + Offset, &String, sizeof(String)))
+        return FALSE;
+    ok(String.Length < Chars * sizeof(WCHAR), "The string at 0x%lx is %u bytes long\n", Offset, String.Length);
+    if (String.Length >= Chars * sizeof(WCHAR))
+        return FALSE;
+    Buffer = String.Buffer;
+    if (!(Flags & RTL_USER_PROCESS_PARAMETERS_NORMALIZED))
+        Buffer += Parameters;
+    if (!Read64(Process, Buffer, Text, String.Length))
+        return FALSE;
+    Text[String.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    return TRUE;
+}
+
+static void TestMemory64(HANDLE Process)
+{
+    static const BYTE Pattern[16] = { 0x57, 0x6f, 0x77, 0x36, 0x34, 0x20, 0x77, 0x72, 0x69, 0x74, 0x65, 0x20, 0x74, 0x65, 0x73, 0x74 };
+    BYTE Back[sizeof(Pattern)] = { 0 };
+    ULONG64 Address = 0, Size = 0x1000, Done = 0;
+    NTSTATUS Status;
+
+    Status = pNtWow64AllocateVirtualMemory64(Process, &Address, 0, &Size, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    ok(Status == STATUS_SUCCESS, "NtWow64AllocateVirtualMemory64 returned 0x%lx\n", Status);
+    if (Status != STATUS_SUCCESS)
+        return;
+    ok(Address != 0, "NtWow64AllocateVirtualMemory64 returned no address\n");
+    ok(Size == 0x1000, "NtWow64AllocateVirtualMemory64 committed 0x%I64x bytes\n", Size);
+
+    Status = pNtWow64WriteVirtualMemory64(Process, Address, Pattern, sizeof(Pattern), &Done);
+    ok(Status == STATUS_SUCCESS, "NtWow64WriteVirtualMemory64 returned 0x%lx\n", Status);
+    ok(Done == sizeof(Pattern), "NtWow64WriteVirtualMemory64 wrote %I64u bytes\n", Done);
+    if (Read64(Process, Address, Back, sizeof(Back)))
+        ok(!memcmp(Back, Pattern, sizeof(Pattern)), "The 64-bit child memory does not hold what was written\n");
+}
+
+static void TestNativeChild(PCWSTR Directory, PCWSTR Program, PCWSTR Expected)
+{
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo;
+    WCHAR CommandLine[MAX_PATH + 16], Text[MAX_PATH + 16];
+    BASIC_INFORMATION64 Basic;
+    ULONG64 Parameters = 0;
+    ULONG Flags = 0, Size;
+    BOOL Wow64 = TRUE;
+    NTSTATUS Status;
+
+    StringCchPrintfW(CommandLine, RTL_NUMBER_OF(CommandLine), L"\"%s\" /c exit 3", Program);
+    if (!CreateProcessW(Program, CommandLine, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &StartupInfo, &ProcessInfo))
+    {
+        ok(FALSE, "CreateProcessW(%ls) failed with %lu\n", Program, GetLastError());
+        return;
+    }
+
+    ok(IsWow64Process(ProcessInfo.hProcess, &Wow64), "IsWow64Process failed with %lu\n", GetLastError());
+    ok(Wow64 == FALSE, "The child of %ls runs under WoW64\n", Directory);
+
+    Size = RTL_NUMBER_OF(Text);
+    ok(QueryFullProcessImageNameW(ProcessInfo.hProcess, 0, Text, &Size), "QueryFullProcessImageNameW failed with %lu\n", GetLastError());
+    ok(!_wcsicmp(Text, Expected), "The child image file is %ls, expected %ls\n", Text, Expected);
+
+    Status = pNtWow64QueryInformationProcess64(ProcessInfo.hProcess, ProcessBasicInformation, &Basic, sizeof(Basic), NULL);
+    ok(Status == STATUS_SUCCESS, "NtWow64QueryInformationProcess64 returned 0x%lx\n", Status);
+    if (Status == STATUS_SUCCESS &&
+        Read64(ProcessInfo.hProcess, Basic.PebBaseAddress + PEB64_PROCESS_PARAMETERS, &Parameters, sizeof(Parameters)) &&
+        Read64(ProcessInfo.hProcess, Parameters + PARAMETERS64_FLAGS, &Flags, sizeof(Flags)))
+    {
+        if (ReadString64(ProcessInfo.hProcess, Parameters, Flags, PARAMETERS64_IMAGE_PATH, Text, RTL_NUMBER_OF(Text)))
+            ok(!_wcsicmp(Text, Expected), "The child image path is %ls, expected %ls\n", Text, Expected);
+        if (ReadString64(ProcessInfo.hProcess, Parameters, Flags, PARAMETERS64_COMMAND_LINE, Text, RTL_NUMBER_OF(Text)))
+            ok(!wcscmp(Text, CommandLine), "The child command line is %ls, expected %ls\n", Text, CommandLine);
+    }
+    TestMemory64(ProcessInfo.hProcess);
+
+    TerminateProcess(ProcessInfo.hProcess, 1);
+    WaitForSingleObject(ProcessInfo.hProcess, INFINITE);
+    CloseHandle(ProcessInfo.hThread);
+    CloseHandle(ProcessInfo.hProcess);
+}
+
+#endif
+
+START_TEST(Wow64NativeChild)
+{
+#ifndef _WIN64
+    WCHAR Windows[MAX_PATH], System[MAX_PATH], Wow64Dir[MAX_PATH];
+    WCHAR Native[MAX_PATH], Directory[MAX_PATH], Program[MAX_PATH], Expected[MAX_PATH];
+    HMODULE Ntdll = GetModuleHandleW(L"ntdll.dll");
+    BOOL Wow64 = FALSE;
+
+    ok(IsWow64Process(GetCurrentProcess(), &Wow64), "IsWow64Process failed with %lu\n", GetLastError());
+    if (!Wow64)
+    {
+        skip("Only a 32-bit process under WoW64 has a redirected system directory\n");
+        return;
+    }
+    pNtWow64AllocateVirtualMemory64 = (FN_ALLOCATE64)GetProcAddress(Ntdll, "NtWow64AllocateVirtualMemory64");
+    pNtWow64QueryInformationProcess64 = (FN_QUERY64)GetProcAddress(Ntdll, "NtWow64QueryInformationProcess64");
+    pNtWow64ReadVirtualMemory64 = (FN_READ64)GetProcAddress(Ntdll, "NtWow64ReadVirtualMemory64");
+    pNtWow64WriteVirtualMemory64 = (FN_WRITE64)GetProcAddress(Ntdll, "NtWow64WriteVirtualMemory64");
+    ok(pNtWow64AllocateVirtualMemory64 != NULL, "ntdll has no NtWow64AllocateVirtualMemory64\n");
+    ok(pNtWow64QueryInformationProcess64 != NULL, "ntdll has no NtWow64QueryInformationProcess64\n");
+    ok(pNtWow64ReadVirtualMemory64 != NULL, "ntdll has no NtWow64ReadVirtualMemory64\n");
+    ok(pNtWow64WriteVirtualMemory64 != NULL, "ntdll has no NtWow64WriteVirtualMemory64\n");
+    if (!pNtWow64AllocateVirtualMemory64 || !pNtWow64QueryInformationProcess64 ||
+        !pNtWow64ReadVirtualMemory64 || !pNtWow64WriteVirtualMemory64)
+        return;
+
+    ok(GetWindowsDirectoryW(Windows, RTL_NUMBER_OF(Windows)) != 0, "GetWindowsDirectoryW failed with %lu\n", GetLastError());
+    ok(GetSystemDirectoryW(System, RTL_NUMBER_OF(System)) != 0, "GetSystemDirectoryW failed with %lu\n", GetLastError());
+    ok(GetSystemWow64DirectoryW(Wow64Dir, RTL_NUMBER_OF(Wow64Dir)) != 0, "GetSystemWow64DirectoryW failed with %lu\n", GetLastError());
+    StringCchPrintfW(Native, RTL_NUMBER_OF(Native), L"%s\\Sysnative\\cmd.exe", Windows);
+    StringCchPrintfW(Directory, RTL_NUMBER_OF(Directory), L"%s\\Wow64NativeChild", System);
+    StringCchPrintfW(Program, RTL_NUMBER_OF(Program), L"%s\\Wow64NativeChild\\cmd.exe", System);
+    StringCchPrintfW(Expected, RTL_NUMBER_OF(Expected), L"%s\\Wow64NativeChild\\cmd.exe", Wow64Dir);
+
+    /* The directory and the copy of the native cmd.exe exist only under SysWOW64 */
+    CreateDirectoryW(Directory, NULL);
+    if (!CopyFileW(Native, Program, FALSE))
+    {
+        skip("Cannot copy %ls to %ls: %lu\n", Native, Program, GetLastError());
+        RemoveDirectoryW(Directory);
+        return;
+    }
+
+    TestNativeChild(Directory, Program, Expected);
+
+    ok(DeleteFileW(Program), "DeleteFileW(%ls) failed with %lu\n", Program, GetLastError());
+    ok(RemoveDirectoryW(Directory), "RemoveDirectoryW(%ls) failed with %lu\n", Directory, GetLastError());
+#else
+    skip("Only a 32-bit process under WoW64 has a redirected system directory\n");
+#endif
+}

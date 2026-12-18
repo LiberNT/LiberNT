@@ -477,6 +477,29 @@ extern VOID __cdecl KiInterruptTemplate(VOID);
 
 #define KTHREAD_ALERTED_BY_THREAD_ID_BIT 4
 
+/*
+ * Where one processor's balance passes stand in another processor's ready
+ * lists. Only the owner sets or drops it; a thread that leaves those lists
+ * moves it back to the entry before, under that processor's lock.
+ */
+typedef struct _KI_READY_PLACE
+{
+    PLIST_ENTRY Entry;
+    KPRIORITY Priority;
+    ULONG Source;
+    BOOLEAN Held;
+} KI_READY_PLACE, *PKI_READY_PLACE;
+
+/* Entries of a processor's ready lists that a balance pass must find again after it dropped that processor's lock */
+typedef struct DECLSPEC_CACHEALIGN _KI_READY_MARKS
+{
+    PLIST_ENTRY Chosen[MAXIMUM_PRIORITY];
+    KAFFINITY Placed[KE_MAXIMUM_GROUPS];
+    KI_READY_PLACE Place;
+} KI_READY_MARKS, *PKI_READY_MARKS;
+
+extern KI_READY_MARKS KiReadyMarks[KE_MAXIMUM_PROCESSORS];
+
 typedef enum _KI_BALANCE_REASON
 {
     KiBalanceWakePlacement = 1,

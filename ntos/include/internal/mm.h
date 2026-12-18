@@ -506,6 +506,12 @@ MmCreateKernelStack(
     BOOLEAN GuiStack,
     UCHAR Node);
 
+PVOID
+NTAPI
+MmCreateKernelStackNoWait(
+    _In_ BOOLEAN GuiStack,
+    _In_ UCHAR Node);
+
 NTSTATUS
 NTAPI
 MmCreatePeb(

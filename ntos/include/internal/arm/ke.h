@@ -62,6 +62,18 @@
 extern "C" {
 #endif
 
+#define KI_ARM_FIRMWARE_ARGUMENTS 5
+
+typedef struct _KI_ARM_FIRMWARE_CALL
+{
+    ULONG_PTR RecoveryStack;
+    PVOID Function;
+    ULONG_PTR Arguments[KI_ARM_FIRMWARE_ARGUMENTS];
+    ULONG_PTR Result;
+    PKTHREAD Thread;
+    KIRQL Irql;
+} KI_ARM_FIRMWARE_CALL, *PKI_ARM_FIRMWARE_CALL;
+
 /* Trap frames are always preceded by an exception frame with R4-R10. */
 typedef struct _KI_ARM_TRAP_RECORD
 {
@@ -135,10 +147,17 @@ VOID NTAPI KiArmCallOnStack(_In_opt_ PVOID Argument0, _In_opt_ PVOID Argument1, 
 BOOLEAN NTAPI KiArmSwapStack(_Out_ PVOID *OldStack, _In_ PVOID NewStack, _In_ PVOID Context, _In_ PVOID Resume);
 DECLSPEC_NORETURN VOID NTAPI KiArmStartUserThread(VOID);
 VOID NTAPI KiArmExitToUserMode(_Inout_ PKTRAP_FRAME TrapFrame);
+BOOLEAN NTAPI KiArmCallFirmwareThunk(_Inout_ PKI_ARM_FIRMWARE_CALL Call);
+VOID NTAPI KiArmFirmwareRecover(VOID);
+BOOLEAN NTAPI KiArmCallFirmware(_In_ PVOID Function, _In_reads_(KI_ARM_FIRMWARE_ARGUMENTS) const ULONG_PTR *Arguments, _Out_ PULONG_PTR Result);
+BOOLEAN NTAPI KiArmRecoverFirmwareFault(_Inout_ PKTRAP_FRAME TrapFrame);
 
 #ifdef __cplusplus
 }
 #endif
+
+VOID NTAPI KiArmBootMark(_In_ ULONG Mark);
+#define KiArchBootMark(Mark) KiArmBootMark(Mark)
 
 /* The trap code reports a UDF breakpoint at the instruction itself. */
 #define KI_BREAKPOINT_PC_ADJUST 0

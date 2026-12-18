@@ -18,6 +18,7 @@ list(APPEND SOURCE
     SettingsEarzuText.c
     SettingsGlassBand.c
     SettingsControls.c
+    SettingsNavText.c
     SettingsRows.c
     SettingsShadow.cpp
     SystemPage.c

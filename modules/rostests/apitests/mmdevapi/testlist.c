@@ -20,12 +20,14 @@ extern void func_oemformat(void);
 extern void func_renderendpoint(void);
 extern void func_renderstream(void);
 extern void func_sandboxaudio(void);
+extern void func_sandboxfirst(void);
 extern void func_sandboxvolume(void);
 extern void func_sessionapi(void);
 extern void func_sessioncrossproc(void);
 extern void func_sessionregistry(void);
 extern void func_sessionpublic(void);
 extern void func_sharedtiming(void);
+extern void func_usbvolume(void);
 extern void func_limiter(void);
 extern void func_softwarevolume(void);
 extern void func_streamstart(void);
@@ -45,12 +47,14 @@ const struct test winetest_testlist[] =
     { "renderendpoint", func_renderendpoint },
     { "renderstream", func_renderstream },
     { "sandboxaudio", func_sandboxaudio },
+    { "sandboxfirst", func_sandboxfirst },
     { "sandboxvolume", func_sandboxvolume },
     { "sessionapi", func_sessionapi },
     { "sessioncrossproc", func_sessioncrossproc },
     { "sessionregistry", func_sessionregistry },
     { "sessionpublic", func_sessionpublic },
     { "sharedtiming", func_sharedtiming },
+    { "usbvolume", func_usbvolume },
     { "limiter", func_limiter },
     { "softwarevolume", func_softwarevolume },
     { "streamstart", func_streamstart },
