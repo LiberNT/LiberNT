@@ -435,6 +435,16 @@ Test_KmdCpuEvent_LifecycleAndKnownEscape(void)
        "known escape leaked KMD CPU-event cookie %I64x\n",
        Usage.hKmdCpuEvent);
 
+    Escape.hDevice = 0;
+    Status = pEscape(&Escape);
+    ok_succeeded(Status,
+                 "CPUEVENTUSAGE known escape without a device handle failed 0x%08lX\n",
+                 (long)Status);
+    ok(Usage.hKmdCpuEvent == 0,
+       "known escape without a device handle leaked KMD CPU-event cookie %I64x\n",
+       Usage.hKmdCpuEvent);
+    Escape.hDevice = hDevice;
+
     Usage.hKmdCpuEvent = 0x1122334455667788ULL;
     Status = pEscape(&Escape);
     ok_eq_hex(Status, STATUS_INVALID_PARAMETER);

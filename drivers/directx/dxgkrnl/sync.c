@@ -1178,14 +1178,14 @@ NTSTATUS
 DxgkSyncObjectReferenceKmdCpuEvent(
     _In_ D3DKMT_HANDLE Handle,
     _In_ PEPROCESS OwnerProcess,
-    _In_ PDXGKRNL_DEVICE Device,
+    _In_opt_ PDXGKRNL_DEVICE Device,
     _Out_ PDXGKRNL_SYNC_OBJECT *OutSyncObject,
     _Out_ PHANDLE OutKmdCpuEvent)
 {
     PDXGKRNL_SYNC_OBJECT SyncObj;
     NTSTATUS Status;
 
-    if (OwnerProcess == NULL || Device == NULL ||
+    if (OwnerProcess == NULL ||
         OutSyncObject == NULL || OutKmdCpuEvent == NULL)
     {
         return STATUS_INVALID_PARAMETER;
@@ -1197,7 +1197,8 @@ DxgkSyncObjectReferenceKmdCpuEvent(
                  Handle, OwnerProcess, &SyncObj);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (SyncObj->Device != Device ||
+    if (SyncObj->Device == NULL ||
+        (Device != NULL && SyncObj->Device != Device) ||
         SyncObj->PublicType != D3DDDI_CPU_NOTIFICATION ||
         !SyncObj->Flags.SignalByKmd ||
         !ExAcquireRundownProtection(&SyncObj->KmdCpuEventRundown))
