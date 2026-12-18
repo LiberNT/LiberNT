@@ -126,7 +126,9 @@ typedef struct FileDialogImpl {
     IShellItem *psi_folder;
 
     HWND dlg_hwnd;
+#ifdef __REACTOS__
     HHOOK key_hook;
+#endif
     IExplorerBrowser *peb;
     DWORD ebevents_cookie;
 
@@ -702,6 +704,46 @@ static BOOL shell_item_exists(IShellItem* shellitem)
     return result;
 }
 
+#ifdef __REACTOS__
+static void browse_focused_folder(FileDialogImpl *This)
+{
+    IShellView *shv;
+    IFolderView *pfv;
+    LPITEMIDLIST pidl;
+    IShellFolder *psf;
+    SFGAOF attrs = SFGAO_FOLDER;
+    int index;
+
+    if (This->options & FOS_PICKFOLDERS)
+        return;
+
+    if (!This->peb || FAILED(IExplorerBrowser_GetCurrentView(This->peb, &IID_IShellView, (void **)&shv)))
+        return;
+
+    if (FAILED(IShellView_QueryInterface(shv, &IID_IFolderView, (void **)&pfv)))
+    {
+        IShellView_Release(shv);
+        return;
+    }
+
+    if (SUCCEEDED(IFolderView_GetFocusedItem(pfv, &index)) && index >= 0 &&
+        SUCCEEDED(IFolderView_Item(pfv, index, &pidl)))
+    {
+        if (SUCCEEDED(IFolderView_GetFolder(pfv, &IID_IShellFolder, (void **)&psf)))
+        {
+            LPCITEMIDLIST child = pidl;
+            if (SUCCEEDED(IShellFolder_GetAttributesOf(psf, 1, &child, &attrs)) && (attrs & SFGAO_FOLDER))
+                IExplorerBrowser_BrowseToIDList(This->peb, pidl, SBSP_RELATIVE);
+            IShellFolder_Release(psf);
+        }
+        ILFree(pidl);
+    }
+
+    IFolderView_Release(pfv);
+    IShellView_Release(shv);
+}
+#endif
+
 static HRESULT on_default_action(FileDialogImpl *This)
 {
     IShellFolder *psf_parent, *psf_desktop;
@@ -719,7 +761,15 @@ static HRESULT on_default_action(FileDialogImpl *This)
         file_count = COMDLG32_SplitFileNames(tmp_files, len, &files, &size_used);
         CoTaskMemFree(tmp_files);
     }
+#ifdef __REACTOS__
+    if (!file_count)
+    {
+        browse_focused_folder(This);
+        return E_FAIL;
+    }
+#else
     if(!file_count) return E_FAIL;
+#endif
 
     hr = SHGetIDListFromObject((IUnknown*)This->psi_folder, &current_folder);
     if(FAILED(hr))
@@ -2329,6 +2379,7 @@ static LRESULT CALLBACK dropdown_subclass_proc(HWND hwnd, UINT umessage, WPARAM 
     return CallWindowProcW((WNDPROC)GetPropW(hwnd, L"itemdlg_oldwndproc"), hwnd, umessage, wparam, lparam);
 }
 
+#ifdef __REACTOS__
 static LRESULT on_browse_up(FileDialogImpl *This);
 
 static LRESULT CALLBACK itemdlg_msgfilter_proc(int code, WPARAM wparam, LPARAM lparam)
@@ -2344,7 +2395,7 @@ static LRESULT CALLBACK itemdlg_msgfilter_proc(int code, WPARAM wparam, LPARAM l
         This = root ? GetPropW(root, L"itemdlg_this") : NULL;
         if (This && This->peb)
         {
-            if (msg->wParam == VK_UP && msg->message == WM_SYSKEYDOWN)
+            if (msg->wParam == VK_UP && msg->message == WM_SYSKEYDOWN && (HIWORD(msg->lParam) & KF_ALTDOWN))
             {
                 on_browse_up(This);
                 return 1;
@@ -2360,6 +2411,7 @@ static LRESULT CALLBACK itemdlg_msgfilter_proc(int code, WPARAM wparam, LPARAM l
 
     return CallNextHookEx(NULL, code, wparam, lparam);
 }
+#endif
 
 static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
 {
@@ -2370,8 +2422,10 @@ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
 
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LPARAM)This);
     This->dlg_hwnd = hwnd;
-    SetPropW(hwnd, L"itemdlg_this", This);
-    This->key_hook = SetWindowsHookExW(WH_MSGFILTER, itemdlg_msgfilter_proc, NULL, GetCurrentThreadId());
+#ifdef __REACTOS__
+    if (SetPropW(hwnd, L"itemdlg_this", This))
+        This->key_hook = SetWindowsHookExW(WH_MSGFILTER, itemdlg_msgfilter_proc, NULL, GetCurrentThreadId());
+#endif
 
     hitem = GetDlgItem(This->dlg_hwnd, pshHelp);
     if(hitem) ShowWindow(hitem, SW_HIDE);
@@ -2487,12 +2541,14 @@ static LRESULT on_wm_destroy(FileDialogImpl *This)
 {
     TRACE("%p\n", This);
 
+#ifdef __REACTOS__
     if(This->key_hook)
     {
         UnhookWindowsHookEx(This->key_hook);
         This->key_hook = NULL;
     }
     RemovePropW(This->dlg_hwnd, L"itemdlg_this");
+#endif
 
     if(This->peb)
     {
@@ -2510,54 +2566,12 @@ static LRESULT on_wm_destroy(FileDialogImpl *This)
     return TRUE;
 }
 
-static BOOL browse_selected_folder(FileDialogImpl *This)
-{
-    IShellView *shv;
-    IFolderView *pfv;
-    LPITEMIDLIST pidl;
-    IShellFolder *psf;
-    SFGAOF attrs = SFGAO_FOLDER;
-    int index;
-    BOOL ret = FALSE;
-
-    if (This->options & FOS_PICKFOLDERS)
-        return FALSE;
-
-    if (!This->peb || FAILED(IExplorerBrowser_GetCurrentView(This->peb, &IID_IShellView, (void **)&shv)))
-        return FALSE;
-
-    if (FAILED(IShellView_QueryInterface(shv, &IID_IFolderView, (void **)&pfv)))
-    {
-        IShellView_Release(shv);
-        return FALSE;
-    }
-
-    if (SUCCEEDED(IFolderView_GetFocusedItem(pfv, &index)) &&
-        SUCCEEDED(IFolderView_Item(pfv, index, &pidl)))
-    {
-        if (SUCCEEDED(IFolderView_GetFolder(pfv, &IID_IShellFolder, (void **)&psf)))
-        {
-            LPCITEMIDLIST child = pidl;
-            if (SUCCEEDED(IShellFolder_GetAttributesOf(psf, 1, &child, &attrs)) && (attrs & SFGAO_FOLDER))
-                ret = SUCCEEDED(IExplorerBrowser_BrowseToIDList(This->peb, pidl, SBSP_RELATIVE));
-            IShellFolder_Release(psf);
-        }
-        ILFree(pidl);
-    }
-
-    IFolderView_Release(pfv);
-    IShellView_Release(shv);
-    return ret;
-}
-
 static LRESULT on_idok(FileDialogImpl *This)
 {
     TRACE("%p\n", This);
 
     if(SUCCEEDED(on_default_action(This)))
         EndDialog(This->dlg_hwnd, S_OK);
-    else
-        browse_selected_folder(This);
 
     return FALSE;
 }
@@ -4056,8 +4070,6 @@ static HRESULT WINAPI ICommDlgBrowser3_fnOnDefaultCommand(ICommDlgBrowser3 *ifac
 
     if(SUCCEEDED(hr))
         EndDialog(This->dlg_hwnd, S_OK);
-    else
-        browse_selected_folder(This);
 
     return S_OK;
 }
