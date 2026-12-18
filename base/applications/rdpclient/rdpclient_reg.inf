@@ -1,0 +1,5 @@
+; LiberNT Remote Desktop client: rdcl starts rdpclient.exe from Run, the Start search and ShellExecute.
+
+[AddReg]
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\rdcl.exe",,0x00020000,"%SystemRoot%\system32\rdpclient.exe"
+HKLM,"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\rdcl.exe","Path",0x00020000,"%SystemRoot%\system32"

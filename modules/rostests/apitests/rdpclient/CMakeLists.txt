@@ -1,4 +1,13 @@
-add_executable(rdpclient_apitest ClientChannels.c testlist.c)
+if(NOT RDPSERVER_FROM_SOURCE)
+    include(${REACTOS_SOURCE_DIR}/submodules/rdpserver-payload.cmake)
+    if(NOT RDPSERVER_PAYLOAD_ROOT)
+        return()
+    endif()
+endif()
+
+add_executable(rdpclient_apitest ClientChannels.c ClientDefaults.c testlist.c
+    ${REACTOS_SOURCE_DIR}/base/applications/rdpclient/client.c)
+target_include_directories(rdpclient_apitest PRIVATE ${REACTOS_SOURCE_DIR}/base/applications/rdpclient)
 target_compile_definitions(rdpclient_apitest PRIVATE __STDC_NO_THREADS__=1)
 if(NOT MSVC)
     target_compile_options(rdpclient_apitest PRIVATE -std=gnu11)

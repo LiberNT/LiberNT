@@ -1,6 +1,6 @@
 # PROJECT:     LiberNT Build System
 # LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
-# PURPOSE:     Build WinPR, FreeRDP, its server and its client from the freerdp feed
+# PURPOSE:     Build WinPR, FreeRDP, its server, its client and its Windows client from the freerdp feed
 # COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
 
 set(FREERDP_SOURCE_DIR "${REACTOS_SOURCE_DIR}/submodules/freerdp")
@@ -529,17 +529,24 @@ list(TRANSFORM WINPR_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/")
 list(TRANSFORM FREERDP_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/")
 list(TRANSFORM SERVER_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/")
 list(TRANSFORM CLIENT_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/")
+set(WFREERDP_SOURCE wf_channels.c wf_client.c wf_cliprdr.c wf_defaults.c wf_event.c wf_floatbar.c wf_gdi.c wf_graphics.c
+    wf_rail.c)
+list(TRANSFORM WFREERDP_SOURCE PREPEND "${FREERDP_SOURCE_DIR}/client/Windows/")
 
 add_library(winpr ${WINPR_SOURCE})
 add_library(freerdp ${FREERDP_SOURCE})
 add_library(freerdp-server ${SERVER_SOURCE})
 add_library(freerdp-client ${CLIENT_SOURCE} ${CMAKE_CURRENT_BINARY_DIR}/tables.c)
+add_library(wfreerdp ${WFREERDP_SOURCE})
 target_include_directories(freerdp-server PRIVATE ${FREERDP_SOURCE_DIR}/channels/rdpgfx)
 target_include_directories(freerdp PRIVATE ${OPENH264_SOURCE_DIR}/codec/api)
 target_include_directories(freerdp-client PRIVATE ${_client_channel_include_dirs})
 target_compile_definitions(freerdp-client PRIVATE [[CMAKE_EXECUTABLE_SUFFIX=".exe"]])
+target_include_directories(wfreerdp SYSTEM PUBLIC ${FREERDP_SOURCE_DIR}/client/Windows)
+target_compile_definitions(wfreerdp PRIVATE __STDC_NO_THREADS__=1 NONAMELESSUNION UNICODE _UNICODE WIN32_LEAN_AND_MEAN
+    WINPR_DEFINE_ATTR_NODISCARD WITH_PROGRESS_BAR WITH_WINDOWS_CERT_STORE WITH_WIN_CONSOLE)
 
-foreach(_target winpr freerdp freerdp-server freerdp-client)
+foreach(_target winpr freerdp freerdp-server freerdp-client wfreerdp)
     if(NOT MSVC)
         target_compile_options(${_target} PRIVATE -w -std=gnu11 -Wno-error=incompatible-pointer-types)
     endif()
@@ -559,3 +566,4 @@ target_link_libraries(winpr libssl libcrypto)
 target_link_libraries(freerdp winpr)
 target_link_libraries(freerdp-server freerdp)
 target_link_libraries(freerdp-client freerdp)
+target_link_libraries(wfreerdp freerdp-client)

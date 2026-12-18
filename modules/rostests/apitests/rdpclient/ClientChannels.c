@@ -54,7 +54,7 @@ static void TestStaticTable(void)
 
 static void TestCommandLine(void)
 {
-    char *argv[] = { "wfreerdp", "/v:localhost", "/gfx", "/sound", "/microphone", "+clipboard", "/drive:root,C:\\\\",
+    char *argv[] = { "rdpclient", "/v:localhost", "/gfx", "/sound", "/microphone", "+clipboard", "/drive:root,C:\\\\",
                      "/dynamic-resolution", "/multitouch" };
     RDP_CLIENT_ENTRY_POINTS entryPoints = { 0 };
     rdpContext *context;
