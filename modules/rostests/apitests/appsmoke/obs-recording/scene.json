@@ -1,0 +1,56 @@
+{
+  "_metadata": {
+    "PROJECT": "LiberNT API tests",
+    "LICENSE": "GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)",
+    "PURPOSE": "Describe the solid green source and recording scene.",
+    "COPYRIGHT": "Copyright 2026 LiberNT"
+  },
+  "name": "RecordingParity",
+  "current_scene": "Parity",
+  "current_program_scene": "Parity",
+  "sources": [
+    {
+      "name": "Green",
+      "uuid": "b02620fc-273b-45ee-a6cf-d79533b15bca",
+      "id": "color_source",
+      "versioned_id": "color_source_v3",
+      "settings": {
+        "width": 640,
+        "height": 360,
+        "color": 4278255360
+      }
+    },
+    {
+      "name": "Parity",
+      "uuid": "28729b60-27fb-47d8-a716-19868fd9e655",
+      "id": "scene",
+      "settings": {
+        "items": [
+          {
+            "name": "Green",
+            "source_uuid": "b02620fc-273b-45ee-a6cf-d79533b15bca",
+            "visible": true,
+            "id": 1,
+            "scale": {
+              "x": 1.0,
+              "y": 1.0
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "scene_order": [
+    {
+      "name": "Parity"
+    }
+  ],
+  "modules": {
+    "scripts-tool": [
+      {
+        "path": "PAYLOAD/finish.lua",
+        "settings": {}
+      }
+    ]
+  }
+}
