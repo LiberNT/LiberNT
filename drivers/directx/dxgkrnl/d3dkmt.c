@@ -6896,7 +6896,6 @@ DxgkpEscapeCaptured(
             if (pEscape->PrivateDriverDataSize !=
                     sizeof(D3DDDI_DRIVERESCAPE_CPUEVENTUSAGE) ||
                 (pEscape->Flags.Value & ~AllowedFlags.Value) != 0 ||
-                EscDevice == NULL ||
                 pEscape->hContext != 0)
             {
                 Status = STATUS_INVALID_PARAMETER;
@@ -6922,6 +6921,24 @@ DxgkpEscapeCaptured(
                          &KmdCpuEvent);
             if (!NT_SUCCESS(Status))
                 goto Cleanup;
+            ASSERT(CpuEventSyncObject != NULL);
+            ASSERT(CpuEventSyncObject->Device != NULL);
+            ASSERT(EscDevice == NULL || CpuEventSyncObject->Device == EscDevice);
+            if (EscDevice == NULL)
+            {
+                if (CpuEventSyncObject->Device->Adapter != Adapter ||
+                    !DxgkReferenceDevice(CpuEventSyncObject->Device))
+                {
+                    Status = STATUS_INVALID_PARAMETER;
+                    goto Cleanup;
+                }
+                EscDevice = CpuEventSyncObject->Device;
+                if (!DxgkpDeviceExecutionActive(EscDevice))
+                {
+                    Status = STATUS_DEVICE_REMOVED;
+                    goto Cleanup;
+                }
+            }
             CpuEventUsage->hKmdCpuEvent =
                 (UINT64)(ULONG_PTR)KmdCpuEvent;
         }
