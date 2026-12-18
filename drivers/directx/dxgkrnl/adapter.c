@@ -16772,6 +16772,7 @@ DxgkEndKmdExclusive(
     KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
     if (ReopenAdmission)
     {
+        DxgkQueueEngineKick(Adapter);
         DxgkVidMmKickDeferredDestroyBatches(Adapter);
         if (InterlockedCompareExchange(&Adapter->VsyncEnableBlocked, 0, 0) != 0)
         {
