@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT RDP console server
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Download, check and remove Cisco's OpenH264 binary for the RDP console server
+ * PURPOSE:     Download, check and remove Cisco's OpenH264 binary for the RDP console server and client
  * COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
  */
 
@@ -149,15 +149,30 @@ static DWORD SetEnabled(DWORD value)
     return (DWORD)error;
 }
 
-BOOL OpenH264Enabled(void)
+static BOOL Wanted(const WCHAR *keyName)
 {
     DWORD value = 0, size = sizeof(value), type;
-    WCHAR path[MAX_PATH], temporary[MAX_PATH];
     HKEY key;
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, OPENH264_PARAMETERS_KEY, 0, KEY_QUERY_VALUE, &key)) return FALSE;
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, keyName, 0, KEY_QUERY_VALUE, &key)) return FALSE;
     if (RegQueryValueExW(key, OPENH264_VALUE, NULL, &type, (BYTE *)&value, &size) || type != REG_DWORD) value = 0;
     RegCloseKey(key);
-    return value && LibraryPath(path, temporary) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+    return value != 0;
+}
+
+static BOOL Installed(void)
+{
+    WCHAR path[MAX_PATH], temporary[MAX_PATH];
+    return LibraryPath(path, temporary) && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+BOOL OpenH264Enabled(void)
+{
+    return Wanted(OPENH264_PARAMETERS_KEY) && Installed();
+}
+
+BOOL OpenH264ClientEnabled(void)
+{
+    return Wanted(OPENH264_CLIENT_KEY) && Installed();
 }
 
 static BOOL CALLBACK RunProbe(PINIT_ONCE once, PVOID parameter, PVOID *context)
@@ -238,6 +253,7 @@ DWORD OpenH264Remove(void)
     WCHAR path[MAX_PATH], temporary[MAX_PATH];
     DWORD error = SetEnabled(0);
     if (error) return error;
+    if (Wanted(OPENH264_CLIENT_KEY)) return ERROR_SUCCESS;
     if (!LibraryPath(path, temporary)) return ERROR_PATH_NOT_FOUND;
     if (!DeleteFileW(path) && GetLastError() != ERROR_FILE_NOT_FOUND &&
         !MoveFileExW(path, NULL, MOVEFILE_DELAY_UNTIL_REBOOT))

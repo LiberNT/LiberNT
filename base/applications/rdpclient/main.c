@@ -68,6 +68,7 @@ INT WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR commandLine, in
     UNREFERENCED_PARAMETER(commandLine);
     UNREFERENCED_PARAMETER(show);
 
+    if (!RdpClientRestrictLibraries()) return 1;
     RdpClientEntry(&entry);
     context = freerdp_client_context_new(&entry);
     if (!context) return 1;

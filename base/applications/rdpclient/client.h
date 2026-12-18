@@ -9,5 +9,6 @@
 
 #include <freerdp/settings.h>
 
+BOOL RdpClientRestrictLibraries(void);
 BOOL RdpClientPrepareSettings(rdpSettings *settings);
 BOOL RdpClientCompleteSettings(rdpSettings *settings);
