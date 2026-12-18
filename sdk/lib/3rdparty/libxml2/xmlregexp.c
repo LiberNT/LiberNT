@@ -245,6 +245,7 @@ typedef xmlRegParserCtxt *xmlRegParserCtxtPtr;
 #define AM_AUTOMATA_RNG 1
 #define AM_AUTOMATA_ASSERTIONS 2
 #define AM_AUTOMATA_LOOKAHEAD 4
+#define AM_AUTOMATA_UTF16 8
 
 struct _xmlAutomata {
     xmlChar *string;
@@ -480,7 +481,7 @@ xmlRegEpxFromParse(xmlRegParserCtxtPtr ctxt) {
     ret->nbCounters = ctxt->nbCounters;
     ret->counters = ctxt->counters;
     ret->determinist = ctxt->determinist;
-    ret->flags = ctxt->flags;
+    ret->flags = ctxt->flags | (ctxt->msxml6 ? AM_AUTOMATA_UTF16 : 0);
     if (ret->determinist == -1) {
         if (xmlRegexpIsDeterminist(ret) < 0) {
             xmlRegexpErrMemory(ctxt, "checking determinism");
@@ -2929,7 +2930,9 @@ xmlRegCheckCharacterRange(xmlRegAtomType type, int codepoint, int neg,
 	    ret = xmlUCSIsCatSo(codepoint);
 	    break;
         case XML_REGEXP_OTHER:
-	    ret = xmlUCSIsCatC(codepoint);
+            /* The schema's C class includes control, format and private-use
+             * characters. MSXML excludes the units of a surrogate pair. */
+            ret = !xmlUCSIsCatCs(codepoint) && xmlUCSIsCatC(codepoint);
 	    break;
         case XML_REGEXP_OTHER_CONTROL:
 	    ret = xmlUCSIsCatCc(codepoint);
@@ -2959,7 +2962,9 @@ xmlRegCheckCharacter(xmlRegAtomPtr atom, int codepoint) {
     int i, ret = 0;
     xmlRegRangePtr range;
 
-    if ((atom == NULL) || (!IS_CHAR(codepoint)))
+    /* The MSXML 6 reader returns surrogate units only after decoding a valid
+     * supplementary scalar. The XML Schema reader returns scalars. */
+    if ((atom == NULL) || (!IS_CHAR(codepoint) && !xmlUCSIsCatCs(codepoint)))
 	return(-1);
 
     switch (atom->type) {
@@ -3154,10 +3159,33 @@ xmlFARegExecRollBack(xmlRegExecCtxtPtr exec) {
  *									*
  ************************************************************************/
 
+/* For MSXML 6, the two halves of a supplementary scalar use the byte offsets
+ * of its lead byte and first continuation byte. Saved automaton positions
+ * therefore still identify a UTF-16 unit without converting the input. */
 static int
-xmlRegWordSide(const xmlChar *str) {
-    int len = 4;
-    int ch = xmlGetUTF8Char(str, &len);
+xmlRegReadChar(const xmlChar *begin, const xmlChar *cur, int utf16, int *len) {
+    int ch;
+
+    *len = 4;
+    if (utf16 && cur > begin && (*cur & 0xC0) == 0x80 && cur[-1] >= 0xF0) {
+        ch = xmlGetUTF8Char(cur - 1, len);
+        if (ch < 0x10000)
+            return -1;
+        *len = 3;
+        return 0xDC00 + ((ch - 0x10000) & 0x3FF);
+    }
+    ch = xmlGetUTF8Char(cur, len);
+    if (utf16 && ch >= 0x10000) {
+        *len = 1;
+        return 0xD800 + ((ch - 0x10000) >> 10);
+    }
+    return ch;
+}
+
+static int
+xmlRegWordSide(const xmlChar *begin, const xmlChar *cur) {
+    int len;
+    int ch = xmlRegReadChar(begin, cur, 1, &len);
 
     if (ch < 0)
         return XML_REGEXP_INVALID_UTF8;
@@ -3173,10 +3201,10 @@ xmlRegWordBoundary(const xmlChar *content, int index) {
         do {
             --start;
         } while ((start > 0) && ((content[start] & 0xC0) == 0x80));
-        previous = xmlRegWordSide(content + start);
+        previous = xmlRegWordSide(content, content + start);
     }
     if (content[index])
-        next = xmlRegWordSide(content + index);
+        next = xmlRegWordSide(content, content + index);
     if ((previous < 0) || (next < 0))
         return XML_REGEXP_INVALID_UTF8;
     return previous != next;
@@ -3316,9 +3344,8 @@ xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content, int start,
                 ret ^= atom->neg;
                 len = 0;
 	    } else if (exec->inputString[exec->index] != 0) {
-                len = 4;
-                codepoint = xmlGetUTF8Char(&exec->inputString[exec->index],
-                                           &len);
+                codepoint = xmlRegReadChar(content, content + exec->index,
+                                           comp->flags & AM_AUTOMATA_UTF16, &len);
                 if (codepoint < 0) {
                     exec->status = XML_REGEXP_INVALID_UTF8;
                     goto error;
@@ -3386,9 +3413,8 @@ xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content, int start,
 			    exec->transno = transno;
 			    exec->state = state;
 			}
-                        len = 4;
-                        codepoint = xmlGetUTF8Char(
-                                &exec->inputString[exec->index], &len);
+                        codepoint = xmlRegReadChar(content, content + exec->index,
+                                                  comp->flags & AM_AUTOMATA_UTF16, &len);
                         if (codepoint < 0) {
                             exec->status = XML_REGEXP_INVALID_UTF8;
                             goto error;
@@ -4537,12 +4563,9 @@ progress:
  * [10]   Char   ::=   [^.\?*+()|#x5B#x5D]
  */
 static int
-xmlFAIsChar(xmlRegParserCtxtPtr ctxt) {
-    int cur;
-    int len;
+xmlFAIsChar(xmlRegParserCtxtPtr ctxt, int *len) {
+    int cur = xmlRegReadChar(ctxt->string, ctxt->cur, ctxt->msxml6, len);
 
-    len = 4;
-    cur = xmlGetUTF8Char(ctxt->cur, &len);
     if (cur < 0) {
         ERROR("Invalid UTF-8");
         return(0);
@@ -4807,7 +4830,7 @@ static int parse_escaped_codeunit(xmlRegParserCtxtPtr ctxt, int digits)
 static int parse_escaped_codepoint(xmlRegParserCtxtPtr ctxt)
 {
     int val = parse_escaped_codeunit(ctxt, CUR == 'x' ? 2 : 4);
-    if (0xD800 <= val && val <= 0xDBFF) {
+    if (!ctxt->msxml6 && 0xD800 <= val && val <= 0xDBFF) {
 	NEXT;
 	if (CUR == '\\') {
 	    NEXT;
@@ -5043,9 +5066,9 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
             case 'n': start = 0xA; break;
 	    case 'r': start = 0xD; break;
 	    case 't': start = 0x9; break;
-            case 'x':
+            case 'x': case 'u':
                 if (!ctxt->msxml6) { ERROR("Invalid escape value"); return; }
-                start = parse_escaped_codeunit(ctxt, 2);
+                start = parse_escaped_codeunit(ctxt, cur == 'u' ? 4 : 2);
                 if (start < 0) return;
                 break;
 	    case '\\': case '|': case '.': case '-': case '^': case '?':
@@ -5059,8 +5082,7 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
 	end = start;
         len = 1;
     } else if ((cur != 0x5B) && (cur != 0x5D)) {
-        len = 4;
-        end = start = xmlGetUTF8Char(ctxt->cur, &len);
+        end = start = xmlRegReadChar(ctxt->string, ctxt->cur, ctxt->msxml6, &len);
         if (start < 0) {
             ERROR("Invalid UTF-8");
             return;
@@ -5097,9 +5119,9 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
             case 'n': end = 0xA; break;
 	    case 'r': end = 0xD; break;
 	    case 't': end = 0x9; break;
-            case 'x':
+            case 'x': case 'u':
                 if (!ctxt->msxml6) { ERROR("Invalid escape value"); return; }
-                end = parse_escaped_codeunit(ctxt, 2);
+                end = parse_escaped_codeunit(ctxt, cur == 'u' ? 4 : 2);
                 if (end < 0) return;
                 break;
 	    case '\\': case '|': case '.': case '-': case '^': case '?':
@@ -5112,8 +5134,7 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
 	}
         len = 1;
     } else if ((cur != '\0') && (cur != 0x5B) && (cur != 0x5D)) {
-        len = 4;
-        end = xmlGetUTF8Char(ctxt->cur, &len);
+        end = xmlRegReadChar(ctxt->string, ctxt->cur, ctxt->msxml6, &len);
         if (end < 0) {
             ERROR("Invalid UTF-8");
             return;
@@ -5143,7 +5164,7 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
 static void
 xmlFAParsePosCharGroup(xmlRegParserCtxtPtr ctxt) {
     do {
-	if (CUR == '\\' && !(ctxt->msxml6 && (NXT(1) == 'x' || NXT(1) == 'b'))) {
+	if (CUR == '\\' && !(ctxt->msxml6 && (NXT(1) == 'x' || NXT(1) == 'u' || NXT(1) == 'b'))) {
 	    xmlFAParseCharClassEsc(ctxt);
 	} else {
 	    xmlFAParseCharRange(ctxt);
@@ -5372,17 +5393,11 @@ static int
 xmlFAParseAtom(xmlRegParserCtxtPtr ctxt) {
     int codepoint, len;
 
-    codepoint = xmlFAIsChar(ctxt);
+    codepoint = xmlFAIsChar(ctxt, &len);
     if (codepoint > 0) {
 	ctxt->atom = xmlRegNewAtom(ctxt, XML_REGEXP_CHARVAL);
 	if (ctxt->atom == NULL)
 	    return(-1);
-        len = 4;
-        codepoint = xmlGetUTF8Char(ctxt->cur, &len);
-        if (codepoint < 0) {
-            ERROR("Invalid UTF-8");
-            return(-1);
-        }
 	ctxt->atom->codepoint = codepoint;
 	NEXTL(len);
 	return(1);

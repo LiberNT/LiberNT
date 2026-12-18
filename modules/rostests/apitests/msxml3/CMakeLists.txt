@@ -7,6 +7,7 @@ list(APPEND SOURCE
     SchemaHexEscape.c
     SchemaLookahead.c
     SchemaQName.c
+    SchemaUtf16Patterns.c
     SchemaWordBoundary.c
     TextNodeValue.c
     testlist.c)
