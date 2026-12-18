@@ -20,6 +20,8 @@ host_c_test(NAME dxgkrnl.source_display_surfaces SOURCE t_source_display_surface
 host_c_test(NAME dxgkrnl.primary_placement SOURCE t_primary_placement.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.softgpu_display_off SOURCE t_softgpu_display_off.c COMPONENT softgpu)
 host_c_test(NAME dxgkrnl.map_memory SOURCE t_map_memory.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.first_frame_visible SOURCE t_first_frame.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.flip_source_size SOURCE t_flip_source_size.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.detached_ownership SOURCE t_detached_ownership.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.desktop_settings SOURCE t_desktop_settings.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.segment_space SOURCE t_segment_space.c COMPONENT dxgmms2
@@ -31,3 +33,8 @@ host_c_test(NAME dxgkrnl.backing_prepare SOURCE t_backing_prepare.c COMPONENT dx
 host_c_test(NAME dxgkrnl.present_destroy SOURCE t_present_destroy.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.block_list_memory SOURCE t_block_list_memory.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.render_only_boot_screen SOURCE t_render_only_boot_screen.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.graphics_power_arrival SOURCE t_graphics_power_arrival.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.power_up_failure SOURCE t_power_up_failure.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.power_down_failure SOURCE t_power_down_failure.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.dependent_engine_reset SOURCE t_dependent_engine_reset.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.reset_suffix_terminal SOURCE t_reset_suffix_terminal.c COMPONENT dxgkrnl)

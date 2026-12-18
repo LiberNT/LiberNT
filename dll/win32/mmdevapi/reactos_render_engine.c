@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Ahmed Arif <arif.ing@outlook.com>
  */
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -16,9 +17,15 @@
 #include "wingdi.h"
 #include "mmreg.h"
 #include "audioclient.h"
+#include "ks.h"
+#include "ksmedia.h"
+
+#include "wine/debug.h"
 
 #include "reactos_capture_engine.h"
 #include "reactos_render_engine.h"
+
+WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
@@ -28,13 +35,22 @@
 #define RENDER_REGION_VERSION 4
 #define RENDER_CLIENT_CAPACITY 16
 #define RENDER_RING_FRAMES 8192
-#define RENDER_MAX_FRAME_SIZE 32
+#define RENDER_MAX_CHANNELS 16
+#define RENDER_MAX_FRAME_SIZE (RENDER_MAX_CHANNELS * sizeof(float))
+#define RENDER_MAX_SAMPLE 1.0e6f
+/* Measured on Windows 11 */
+#define RENDER_LIMITER_CEILING 0.985f
+#define RENDER_LIMITER_RELEASE_DB 19.0f
+#define RENDER_LIMITER_ATTACK_DB 20000.0f
 #define RENDER_PENDING_CHUNK_CAPACITY 64
 #define RENDER_WORKER_INTERVAL_MS 5
 #define RENDER_OWNER_RETRY_MS 100
 #define RENDER_PREEMPT_TIMEOUT_MS 2000
 #define RENDER_PREEMPT_POLL_MS 5
 #define RENDER_CLOCK_READ_ATTEMPTS 64
+#define RENDER_HOST_RETRY_MS 1000
+#define RENDER_HOST_IDLE_MS 1000
+#define RENDER_HOST_IDLE_ROUNDS 2
 
 struct shared_render_slot
 {
@@ -90,13 +106,20 @@ struct local_render_endpoint
     void *transport;
     BOOL transport_started;
     BYTE *mix_buffer;
+    float *float_buffer;
+    float *gain_buffer;
+    float *loopback_buffer;
     UINT32 mix_buffer_frames;
+    float limiter_gain;
     UINT64 completed_frames;
     UINT32 pending_chunk_head;
     UINT32 pending_chunk_count;
     struct pending_render_chunk *pending_chunks;
     HANDLE client_events[RENDER_CLIENT_CAPACITY];
     DWORD event_tokens[RENDER_CLIENT_CAPACITY];
+    /* The device refused this process: the audio service plays the endpoint for it */
+    BOOL owner_denied;
+    DWORD host_request_tick;
 };
 
 struct reactos_shared_render_client
@@ -476,10 +499,30 @@ allocate_client_slot_locked(
 }
 
 static HRESULT
+request_host(struct local_render_endpoint *endpoint, BOOL require_success)
+{
+    HRESULT hr;
+
+    if (!endpoint->transport_ops.request_host)
+        return require_success ? AUDCLNT_E_ENDPOINT_CREATE_FAILED : S_OK;
+    if (!require_success && endpoint->host_request_tick &&
+        GetTickCount() - endpoint->host_request_tick < RENDER_HOST_RETRY_MS)
+        return S_OK;
+    endpoint->host_request_tick = GetTickCount();
+    if (!endpoint->host_request_tick)
+        endpoint->host_request_tick = 1;
+
+    hr = endpoint->transport_ops.request_host(endpoint->endpoint_index, &endpoint->format);
+    if (FAILED(hr))
+        hr = AUDCLNT_E_ENDPOINT_CREATE_FAILED;
+    return require_success ? hr : S_OK;
+}
+
+static HRESULT
 create_transport(struct local_render_endpoint *endpoint, BOOL require_success)
 {
     void *transport = NULL;
-    BOOL create_here = FALSE;
+    BOOL create_here = FALSE, host_needed = FALSE;
     HRESULT hr;
 
     if (!lock_endpoint(endpoint))
@@ -497,7 +540,11 @@ create_transport(struct local_render_endpoint *endpoint, BOOL require_success)
         return require_success ? AUDCLNT_E_DEVICE_IN_USE : S_OK;
     }
 
-    if (!endpoint->region->owner_process_id)
+    if (!endpoint->region->owner_process_id && endpoint->owner_denied)
+    {
+        host_needed = TRUE;
+    }
+    else if (!endpoint->region->owner_process_id)
     {
         endpoint->region->owner_process_id = GetCurrentProcessId();
         endpoint->region->owner_process_start_time = endpoint->process_start_time;
@@ -512,6 +559,8 @@ create_transport(struct local_render_endpoint *endpoint, BOOL require_success)
     }
     unlock_endpoint(endpoint);
 
+    if (host_needed)
+        return request_host(endpoint, require_success);
     if (!create_here)
         return S_OK;
 
@@ -541,8 +590,12 @@ create_transport(struct local_render_endpoint *endpoint, BOOL require_success)
     if (FAILED(hr))
     {
         clear_owner_locked(endpoint);
+        if (hr == E_ACCESSDENIED && endpoint->transport_ops.request_host)
+            endpoint->owner_denied = TRUE;
         unlock_endpoint(endpoint);
         SetEvent(endpoint->wake_event);
+        if (endpoint->owner_denied)
+            return request_host(endpoint, require_success);
         return require_success ? hr : S_OK;
     }
 
@@ -566,38 +619,6 @@ any_started_clients_locked(const struct local_render_endpoint *endpoint)
             return TRUE;
     }
     return FALSE;
-}
-
-static INT32
-read_pcm_sample(const BYTE *data, WORD bits, WORD valid_bits)
-{
-    UINT32 raw;
-    WORD unused_bits;
-
-    if (!valid_bits || valid_bits > bits)
-        valid_bits = bits;
-    unused_bits = bits - valid_bits;
-
-    switch (bits)
-    {
-        case 8:
-            raw = data[0] & (0xffu << unused_bits);
-            return ((INT32)raw - 128) * 0x1000000;
-        case 16:
-            raw = data[0] | ((UINT32)data[1] << 8);
-            raw &= 0xffffu << unused_bits;
-            return (INT32)(raw << 16);
-        case 24:
-            raw = data[0] | ((UINT32)data[1] << 8) | ((UINT32)data[2] << 16);
-            raw &= 0xffffffu << unused_bits;
-            return (INT32)(raw << 8);
-        case 32:
-            memcpy(&raw, data, sizeof(raw));
-            raw &= 0xffffffffu << unused_bits;
-            return (INT32)raw;
-        default:
-            return 0;
-    }
 }
 
 static void
@@ -641,31 +662,139 @@ write_pcm_sample(BYTE *data, WORD bits, WORD valid_bits, INT32 value)
         data[byte_index] &= (BYTE)(0xffu << unused_bits);
 }
 
-static INT32
-saturate_sample(INT64 sample)
+static float
+finite_sample(float sample)
 {
-    if (sample > 0x7fffffffLL)
+    return sample >= -RENDER_MAX_SAMPLE && sample <= RENDER_MAX_SAMPLE ? sample : 0.0f;
+}
+
+/* Turns the mix down where it exceeds the ceiling and lets it recover at a constant rate in dB.
+ * The gain ramps down ahead of a peak as far as the chunk reaches, and no sample passes the ceiling. */
+static void
+limit_mix(float *samples, float *gains, UINT32 frames, WORD channels, UINT32 rate, float *gain)
+{
+    float release = powf(10.0f, RENDER_LIMITER_RELEASE_DB / (20.0f * rate));
+    float attack = powf(10.0f, RENDER_LIMITER_ATTACK_DB / (20.0f * rate));
+    float current = *gain;
+    BOOL limited = current < 1.0f;
+    UINT32 frame;
+    WORD channel;
+
+    for (frame = 0; frame < frames; ++frame)
+    {
+        float peak = 0.0f;
+
+        for (channel = 0; channel < channels; ++channel)
+            peak = max(peak, fabsf(samples[(SIZE_T)frame * channels + channel]));
+        current = min(current * release, 1.0f);
+        if (peak * current > RENDER_LIMITER_CEILING)
+        {
+            current = RENDER_LIMITER_CEILING / peak;
+            limited = TRUE;
+        }
+        gains[frame] = current;
+    }
+    *gain = current;
+    if (!limited)
+        return;
+
+    for (frame = frames - 1; frame-- > 0;)
+        gains[frame] = min(gains[frame], gains[frame + 1] * attack);
+    for (frame = 0; frame < frames; ++frame)
+    {
+        for (channel = 0; channel < channels; ++channel)
+            samples[(SIZE_T)frame * channels + channel] *= gains[frame];
+    }
+}
+
+static void
+apply_gains(float *samples, UINT32 frames, WORD channels, const float *volumes)
+{
+    UINT32 frame;
+    WORD channel;
+
+    for (frame = 0; frame < frames; ++frame)
+    {
+        for (channel = 0; channel < channels; ++channel)
+            samples[(SIZE_T)frame * channels + channel] *= volumes[channel];
+    }
+}
+
+/* Windows 11 limits the mix before loopback when the device has a volume control. Without one, loopback gets
+ * the mix as the streams made it, and the software volume comes before the limiter. */
+static void
+finish_mix(struct local_render_endpoint *endpoint, UINT32 frames, const float *volumes, BOOL hardware_volume,
+           float *limiter_gain)
+{
+    WORD channels = endpoint->format.Format.nChannels;
+    float *samples = endpoint->float_buffer;
+
+    if (!hardware_volume)
+    {
+        CopyMemory(endpoint->loopback_buffer, samples, (SIZE_T)frames * channels * sizeof(*samples));
+        apply_gains(samples, frames, channels, volumes);
+    }
+    limit_mix(samples, endpoint->gain_buffer, frames, channels, endpoint->format.Format.nSamplesPerSec, limiter_gain);
+    if (hardware_volume)
+    {
+        CopyMemory(endpoint->loopback_buffer, samples, (SIZE_T)frames * channels * sizeof(*samples));
+        apply_gains(samples, frames, channels, volumes);
+    }
+}
+
+static INT32
+float_to_sample(float value)
+{
+    double sample = (double)value * 2147483648.0;
+
+    if (sample >= 2147483647.0)
         return 0x7fffffff;
-    if (sample < (-0x7fffffffLL - 1))
-        return (-0x7fffffff - 1);
+    if (sample <= -2147483648.0)
+        return -0x7fffffff - 1;
     return (INT32)sample;
+}
+
+void
+reactos_render_engine_format(const WAVEFORMATEXTENSIBLE *device_format, WAVEFORMATEXTENSIBLE *format)
+{
+    *format = *device_format;
+    format->Format.wBitsPerSample = 8 * sizeof(float);
+    format->Format.nBlockAlign = format->Format.nChannels * sizeof(float);
+    format->Format.nAvgBytesPerSec = format->Format.nSamplesPerSec * format->Format.nBlockAlign;
+    format->Samples.wValidBitsPerSample = format->Format.wBitsPerSample;
+    format->SubFormat = KSDATAFORMAT_SUBTYPE_IEEE_FLOAT;
 }
 
 static BOOL
 ensure_mix_buffer(struct local_render_endpoint *endpoint, UINT32 frames)
 {
     BYTE *buffer;
+    float *samples;
 
     if (endpoint->mix_buffer_frames >= frames)
         return TRUE;
-    if ((SIZE_T)frames > ~(SIZE_T)0 / endpoint->format.Format.nBlockAlign)
+    if ((SIZE_T)frames > ~(SIZE_T)0 / RENDER_MAX_FRAME_SIZE)
         return FALSE;
 
     buffer = realloc(endpoint->mix_buffer, (SIZE_T)frames * endpoint->format.Format.nBlockAlign);
     if (!buffer)
         return FALSE;
-
     endpoint->mix_buffer = buffer;
+
+    samples = realloc(endpoint->float_buffer, (SIZE_T)frames * endpoint->format.Format.nChannels * sizeof(*samples));
+    if (!samples)
+        return FALSE;
+    endpoint->float_buffer = samples;
+
+    samples = realloc(endpoint->gain_buffer, (SIZE_T)frames * sizeof(*samples));
+    if (!samples)
+        return FALSE;
+    endpoint->gain_buffer = samples;
+
+    samples = realloc(endpoint->loopback_buffer, (SIZE_T)frames * endpoint->format.Format.nChannels * sizeof(*samples));
+    if (!samples)
+        return FALSE;
+    endpoint->loopback_buffer = samples;
     endpoint->mix_buffer_frames = frames;
     return TRUE;
 }
@@ -676,7 +805,8 @@ open_client_event(DWORD endpoint_index, DWORD process_id, DWORD slot_index, BOOL
     WCHAR name[112];
 
     /* The slot identity survives Reset, which changes the queued-data token. */
-    swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.Render.%lu.v2.Client.%lu.%lu", endpoint_index, process_id, slot_index);
+    swprintf(name, ARRAY_SIZE(name), L"%sLiberNT.CoreAudio.Render.%lu.v2.Client.%lu.%lu", reactos_audio_namespace(),
+             endpoint_index, process_id, slot_index);
     return create ? CreateEventW(reactos_shared_object_security(), FALSE, FALSE, name)
                   : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
 }
@@ -782,8 +912,9 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     UINT32 writable, period, frames;
     BOOL started = FALSE;
     UINT32 frame, client_index;
-    WORD sample_size, channel;
-    BOOL queued;
+    WORD sample_size, channel, channels;
+    float gain, volumes[RENDER_MAX_CHANNELS];
+    BOOL queued, hardware_volume;
 
     period = endpoint->transport_ops.period_frames(endpoint->transport);
     if (!period)
@@ -818,33 +949,29 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
 
     ZeroMemory(consumed, sizeof(consumed));
     sample_size = endpoint->format.Format.wBitsPerSample / 8;
+    channels = endpoint->format.Format.nChannels;
     for (frame = 0; frame < frames; ++frame)
     {
-        BYTE *destination = endpoint->mix_buffer + (SIZE_T)frame * endpoint->format.Format.nBlockAlign;
+        float *destination = endpoint->float_buffer + (SIZE_T)frame * channels;
 
-        for (channel = 0; channel < endpoint->format.Format.nChannels; ++channel)
+        for (channel = 0; channel < channels; ++channel)
         {
-            INT64 mixed_sample = 0;
+            float mixed_sample = 0.0f;
 
             for (client_index = 0; client_index < RENDER_CLIENT_CAPACITY; ++client_index)
             {
                 const struct shared_render_slot *slot = &endpoint->region->clients[client_index];
-                const BYTE *source;
                 UINT32 source_frame;
+                float sample;
 
                 if (!slot->occupied || !slot->started || frame >= slot->queued_frames)
                     continue;
 
                 source_frame = (slot->read_frame + frame) % slot->capacity_frames;
-                source =
-                    slot->data + (SIZE_T)source_frame * endpoint->format.Format.nBlockAlign + channel * sample_size;
-                mixed_sample += read_pcm_sample(
-                    source, endpoint->format.Format.wBitsPerSample, endpoint->format.Samples.wValidBitsPerSample);
+                memcpy(&sample, slot->data + ((SIZE_T)source_frame * channels + channel) * sizeof(sample), sizeof(sample));
+                mixed_sample += finite_sample(sample);
             }
-
-            write_pcm_sample(
-                destination + channel * sample_size, endpoint->format.Format.wBitsPerSample,
-                endpoint->format.Samples.wValidBitsPerSample, saturate_sample(mixed_sample));
+            destination[channel] = mixed_sample;
         }
     }
 
@@ -858,12 +985,21 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
         consumed[client_index].read_frame = slot->read_frame;
         consumed[client_index].frames = min(frames, slot->queued_frames);
     }
+    hardware_volume = endpoint->transport_ops.software_gains(endpoint->transport, volumes, channels);
+    gain = endpoint->limiter_gain;
+    finish_mix(endpoint, frames, volumes, hardware_volume, &gain);
+    for (frame = 0; frame < frames * channels; ++frame)
+    {
+        write_pcm_sample(endpoint->mix_buffer + (SIZE_T)frame * sample_size, endpoint->format.Format.wBitsPerSample,
+                         endpoint->format.Samples.wValidBitsPerSample, float_to_sample(endpoint->float_buffer[frame]));
+    }
     queued = endpoint->transport_ops.queue_frames(endpoint->transport, endpoint->mix_buffer, frames);
     if (!queued)
     {
         unlock_endpoint(endpoint);
         return FALSE;
     }
+    endpoint->limiter_gain = gain;
 
     {
         UINT32 pending_index =
@@ -893,9 +1029,41 @@ mix_one_chunk(struct local_render_endpoint *endpoint)
     }
     unlock_endpoint(endpoint);
     if (endpoint->loopback_sink)
-        reactos_shared_capture_write(endpoint->loopback_sink, endpoint->mix_buffer, frames);
+        reactos_shared_capture_write(endpoint->loopback_sink, (const BYTE *)endpoint->loopback_buffer, frames);
     SetEvent(endpoint->wake_event);
     return TRUE;
+}
+
+/* Silence belongs to no client; it only keeps its place in the order in which the device plays */
+static void
+queue_lead(struct local_render_endpoint *endpoint)
+{
+    UINT32 periods = endpoint->transport_ops.lead_periods(endpoint->transport), period, sample, i;
+    struct pending_render_chunk *chunk;
+    WORD sample_size;
+
+    period = max(endpoint->transport_ops.period_frames(endpoint->transport), 1);
+    if (!periods || !lock_endpoint(endpoint))
+        return;
+    if (ensure_mix_buffer(endpoint, period))
+    {
+        sample_size = endpoint->format.Format.wBitsPerSample / 8;
+        for (sample = 0; sample < period * endpoint->format.Format.nChannels; ++sample)
+        {
+            write_pcm_sample(endpoint->mix_buffer + (SIZE_T)sample * sample_size, endpoint->format.Format.wBitsPerSample,
+                             endpoint->format.Samples.wValidBitsPerSample, 0);
+        }
+        for (i = 0; i < periods && endpoint->pending_chunk_count < RENDER_PENDING_CHUNK_CAPACITY; ++i)
+        {
+            if (!endpoint->transport_ops.queue_frames(endpoint->transport, endpoint->mix_buffer, period))
+                break;
+            chunk = &endpoint->pending_chunks[(endpoint->pending_chunk_head + endpoint->pending_chunk_count) % RENDER_PENDING_CHUNK_CAPACITY];
+            ZeroMemory(chunk, sizeof(*chunk));
+            chunk->frames = period;
+            ++endpoint->pending_chunk_count;
+        }
+    }
+    unlock_endpoint(endpoint);
 }
 
 static void
@@ -992,6 +1160,7 @@ render_worker(void *parameter)
                 continue;
             }
             endpoint->transport_started = TRUE;
+            queue_lead(endpoint);
         }
         else if (!active && endpoint->transport_started)
         {
@@ -1057,6 +1226,9 @@ destroy_local_endpoint(struct local_render_endpoint *endpoint)
     if (endpoint->stop_event)
         CloseHandle(endpoint->stop_event);
     free(endpoint->mix_buffer);
+    free(endpoint->float_buffer);
+    free(endpoint->gain_buffer);
+    free(endpoint->loopback_buffer);
     for (i = 0; i < RENDER_CLIENT_CAPACITY; ++i)
         if (endpoint->client_events[i])
             CloseHandle(endpoint->client_events[i]);
@@ -1071,6 +1243,7 @@ create_local_endpoint(
     const struct reactos_render_transport_ops *transport_ops,
     struct local_render_endpoint **created)
 {
+    WAVEFORMATEXTENSIBLE engine_format;
     WCHAR mapping_name[96], mutex_name[104], wake_name[104];
     struct local_render_endpoint *endpoint;
     HRESULT hr = E_FAIL;
@@ -1087,11 +1260,13 @@ create_local_endpoint(
 
     endpoint->endpoint_index = endpoint_index;
     endpoint->format = *format;
+    endpoint->limiter_gain = 1.0f;
     endpoint->transport_ops = *transport_ops;
     if (!get_current_process_start_time(&endpoint->process_start_time))
         ZeroMemory(&endpoint->process_start_time, sizeof(endpoint->process_start_time));
 
-    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\LiberNT.CoreAudio.Render.%lu.v3", endpoint_index);
+    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"%sLiberNT.CoreAudio.Render.%lu.v4", reactos_audio_namespace(),
+             endpoint_index);
     swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
     swprintf(wake_name, ARRAY_SIZE(wake_name), L"%s.Wake", mapping_name);
 
@@ -1122,7 +1297,8 @@ create_local_endpoint(
     unlock_endpoint(endpoint);
     if (FAILED(hr))
         goto failed;
-    if (FAILED(reactos_shared_capture_open_loopback_sink(endpoint_index, format, &endpoint->loopback_sink)))
+    reactos_render_engine_format(format, &engine_format);
+    if (FAILED(reactos_shared_capture_open_loopback_sink(endpoint_index, &engine_format, &endpoint->loopback_sink)))
         endpoint->loopback_sink = NULL;
 
     *created = endpoint;
@@ -1146,6 +1322,103 @@ find_local_endpoint(DWORD endpoint_index, const WAVEFORMATEXTENSIBLE *format)
     return NULL;
 }
 
+static BOOL
+slot_is_alive(const struct shared_render_slot *slot, const FILETIME *current_process_start_time)
+{
+    return slot->occupied && process_record_is_alive(slot->process_id, &slot->process_start_time, current_process_start_time);
+}
+
+HRESULT
+reactos_shared_render_live_format(DWORD endpoint_index, WAVEFORMATEXTENSIBLE *format)
+{
+    WCHAR mapping_name[96], mutex_name[104];
+    struct local_render_endpoint *endpoint = NULL;
+    struct shared_render_region *region = NULL;
+    FILETIME process_start_time;
+    HANDLE mapping = NULL, mutex = NULL;
+    HRESULT hr = S_FALSE;
+    BOOL locked = FALSE, live = FALSE;
+    UINT32 i;
+
+    if (!format || FAILED(ensure_endpoint_list()))
+        return E_FAIL;
+    ZeroMemory(&process_start_time, sizeof(process_start_time));
+    get_current_process_start_time(&process_start_time);
+
+    EnterCriticalSection(&endpoint_list_lock);
+    for (endpoint = endpoint_list; endpoint; endpoint = endpoint->next)
+    {
+        if (endpoint->endpoint_index == endpoint_index)
+            break;
+    }
+    if (endpoint)
+    {
+        region = endpoint->region;
+        if (lock_endpoint(endpoint))
+        {
+            locked = TRUE;
+            remove_stale_clients_locked(endpoint);
+        }
+    }
+    else
+    {
+        LeaveCriticalSection(&endpoint_list_lock);
+    }
+
+    if (!region)
+    {
+        swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"%sLiberNT.CoreAudio.Render.%lu.v4", reactos_audio_namespace(),
+                 endpoint_index);
+        swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
+        mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, mapping_name);
+        mutex = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, mutex_name);
+        if (mapping && mutex)
+            region = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(*region));
+        if (region)
+        {
+            DWORD wait = WaitForSingleObject(mutex, 200);
+
+            locked = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+        }
+    }
+
+    if (region && locked && region->magic == RENDER_REGION_MAGIC && region->version == RENDER_REGION_VERSION)
+    {
+        for (i = 0; i < RENDER_CLIENT_CAPACITY; ++i)
+        {
+            if (slot_is_alive(&region->clients[i], &process_start_time))
+            {
+                live = TRUE;
+                break;
+            }
+        }
+        live = live || (region->owner_process_id &&
+                        process_record_is_alive(region->owner_process_id, &region->owner_process_start_time,
+                                                &process_start_time));
+        if (live)
+        {
+            *format = region->format;
+            hr = S_OK;
+        }
+    }
+
+    if (endpoint)
+    {
+        if (locked)
+            unlock_endpoint(endpoint);
+        LeaveCriticalSection(&endpoint_list_lock);
+    }
+    else if (region && locked)
+        ReleaseMutex(mutex);
+    if (region && !endpoint)
+        UnmapViewOfFile(region);
+    if (mapping)
+        CloseHandle(mapping);
+    if (mutex)
+        CloseHandle(mutex);
+    return hr;
+}
+
 HRESULT
 reactos_shared_render_create(
     DWORD endpoint_index,
@@ -1164,9 +1437,9 @@ reactos_shared_render_create(
 
     if (!format || !transport_ops || !transport_ops->create || !transport_ops->destroy || !transport_ops->start ||
         !transport_ops->stop || !transport_ops->writable_frames || !transport_ops->period_frames ||
-        !transport_ops->completed_frames || !transport_ops->queue_frames || !client || !buffer_frames ||
+        !transport_ops->completed_frames || !transport_ops->queue_frames || !transport_ops->software_gains || !client || !buffer_frames ||
         !format->Format.nBlockAlign ||
-        format->Format.nBlockAlign > RENDER_MAX_FRAME_SIZE || !requested_buffer_frames)
+        format->Format.nChannels > RENDER_MAX_CHANNELS || !requested_buffer_frames)
         return E_INVALIDARG;
 
     if (FAILED(hr = ensure_endpoint_list()))
@@ -1341,7 +1614,7 @@ reactos_shared_render_open_exclusive(
     HRESULT hr;
 
     if (!format || !transport_ops || !exclusive || !format->Format.nBlockAlign ||
-        format->Format.nBlockAlign > RENDER_MAX_FRAME_SIZE)
+        format->Format.nChannels > RENDER_MAX_CHANNELS)
         return E_INVALIDARG;
     if (FAILED(hr = ensure_endpoint_list()))
         return hr;
@@ -1540,7 +1813,7 @@ reactos_shared_render_write(struct reactos_shared_render_client *client, const B
         return AUDCLNT_E_BUFFER_TOO_LARGE;
     }
 
-    frame_size = client->endpoint->format.Format.nBlockAlign;
+    frame_size = client->endpoint->format.Format.nChannels * sizeof(float);
     first_frames = min(frames, slot->capacity_frames - slot->write_frame);
     if (first_frames)
     {
@@ -1613,4 +1886,73 @@ HANDLE
 reactos_shared_render_get_event(struct reactos_shared_render_client *client)
 {
     return client->event;
+}
+
+HRESULT
+reactos_shared_render_host(
+    DWORD endpoint_index,
+    const WAVEFORMATEXTENSIBLE *format,
+    const struct reactos_render_transport_ops *transport_ops,
+    HANDLE ready_event)
+{
+    struct local_render_endpoint *endpoint;
+    UINT32 idle_rounds = 0;
+    BOOL owner;
+    HRESULT hr;
+
+    if (!format || !transport_ops || !transport_ops->create || !transport_ops->destroy || !transport_ops->start ||
+        !transport_ops->stop || !transport_ops->writable_frames || !transport_ops->period_frames ||
+        !transport_ops->completed_frames || !transport_ops->queue_frames || !transport_ops->software_gains ||
+        transport_ops->request_host || !format->Format.nBlockAlign || format->Format.nChannels > RENDER_MAX_CHANNELS)
+        return E_INVALIDARG;
+
+    hr = create_local_endpoint(endpoint_index, format, transport_ops, &endpoint);
+    if (FAILED(hr))
+    {
+        ERR("Cannot open the shared objects of endpoint %lu: 0x%08lx\n", endpoint_index, hr);
+        return hr;
+    }
+
+    hr = create_transport(endpoint, TRUE);
+    if (FAILED(hr))
+        ERR("Cannot open endpoint %lu: 0x%08lx\n", endpoint_index, hr);
+    if (SUCCEEDED(hr) && lock_endpoint(endpoint))
+    {
+        owner = owner_is_current_process_locked(endpoint);
+        unlock_endpoint(endpoint);
+        if (!owner)
+            hr = S_FALSE;
+    }
+    if (hr == S_OK)
+    {
+        endpoint->worker_thread = CreateThread(NULL, 0, render_worker, endpoint, 0, NULL);
+        if (!endpoint->worker_thread)
+            hr = HRESULT_FROM_WIN32(GetLastError());
+    }
+    if (hr != S_OK)
+    {
+        destroy_local_endpoint(endpoint);
+        return hr;
+    }
+    SetThreadPriority(endpoint->worker_thread, THREAD_PRIORITY_TIME_CRITICAL);
+    SetEvent(endpoint->wake_event);
+    if (ready_event)
+        SetEvent(ready_event);
+
+    while (idle_rounds < RENDER_HOST_IDLE_ROUNDS &&
+           WaitForSingleObject(endpoint->worker_thread, RENDER_HOST_IDLE_MS) == WAIT_TIMEOUT)
+    {
+        BOOL clients = FALSE;
+
+        if (lock_endpoint(endpoint))
+        {
+            remove_stale_clients_locked(endpoint);
+            clients = region_has_clients(endpoint->region);
+            unlock_endpoint(endpoint);
+        }
+        idle_rounds = clients ? 0 : idle_rounds + 1;
+    }
+
+    destroy_local_endpoint(endpoint);
+    return S_OK;
 }

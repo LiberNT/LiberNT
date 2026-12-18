@@ -613,6 +613,31 @@ if(ENABLE_KERNEL_UBSAN OR ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN)
     cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL add_kernel_library_ubsan)
 endif()
 
+# NEON accesses carry a type's declared alignment as a hint; ARM32 kernel and UEFI pools only guarantee 8 bytes.
+function(add_pool_alignment_options TARGET)
+    if(ARCH STREQUAL "arm" AND NOT MSVC)
+        target_compile_options(${TARGET} PRIVATE "$<$<COMPILE_LANGUAGE:C,CXX>:-mfpu=vfpv3>")
+    endif()
+endfunction()
+
+function(add_library_pool_alignment_options)
+    get_property(_modules GLOBAL PROPERTY POOL_ALIGNMENT_MODULES)
+    foreach(_module IN LISTS _modules)
+        _kernel_ubsan_static_closure(${_module} POOL_ALIGNMENT_LIBRARIES)
+    endforeach()
+    get_property(_libraries GLOBAL PROPERTY POOL_ALIGNMENT_LIBRARIES)
+    foreach(_library IN LISTS _libraries)
+        get_target_property(_imported ${_library} IMPORTED)
+        if(NOT _imported)
+            add_pool_alignment_options(${_library})
+        endif()
+    endforeach()
+endfunction()
+
+if(ARCH STREQUAL "arm" AND NOT MSVC)
+    cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL add_library_pool_alignment_options)
+endif()
+
 set(LIBERNT_CODESIGN_CERT "" CACHE FILEPATH "Certificate that signs the built modules")
 set(LIBERNT_CODESIGN_KEY "" CACHE FILEPATH "Private key that signs the built modules")
 if(LIBERNT_CODESIGN_CERT AND LIBERNT_CODESIGN_KEY)
@@ -663,6 +688,8 @@ function(set_module_type MODULE TYPE)
         endif()
         target_compile_definitions(${MODULE} PRIVATE _GCC_SAL_CHECK_RETURN)
         set_target_properties(${MODULE} PROPERTIES RV64X_EXCLUDE ON)
+        add_pool_alignment_options(${MODULE})
+        set_property(GLOBAL APPEND PROPERTY POOL_ALIGNMENT_MODULES ${MODULE})
         # The debugger transports and boot video print the reports, so they stay uninstrumented.
         if((ENABLE_KERNEL_UBSAN OR ENABLE_KERNEL_ASAN OR ENABLE_KERNEL_KCSAN) AND NOT MODULE MATCHES "^(kd|bootvid)")
             cmake_language(EVAL CODE "cmake_language(DEFER CALL add_kernel_module_ubsan [[${MODULE}]] [[${TYPE}]])")
@@ -1135,16 +1162,8 @@ function(create_registry_hives)
         ${_registry_inf}
         ${CMAKE_SOURCE_DIR}/image/data/livecd.inf
         ${CMAKE_SOURCE_DIR}/image/data/caroots.inf)
-    if(REACTOS_USE_XPDM AND (SARCH STREQUAL "xbox"))
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_xbox.inf)
-    elseif(REACTOS_USE_XPDM AND (SARCH STREQUAL "pc98"))
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_pc98.inf)
-    else()
-        list(APPEND _livecd_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
-    endif()
+    list(APPEND _livecd_inf_files
+        ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
     foreach(_livecd_extra_registry_inf IN LISTS LIVECD_EXTRA_REGISTRY_INF)
         if(_livecd_extra_registry_inf STREQUAL "")
             continue()
@@ -1194,16 +1213,8 @@ function(create_registry_hives)
         ${CMAKE_SOURCE_DIR}/image/data/caroots.inf)
     list(APPEND _preinstall_inf_files
         ${CMAKE_SOURCE_DIR}/image/data/app_launcher.inf)
-    if(REACTOS_USE_XPDM AND (SARCH STREQUAL "xbox"))
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_xbox.inf)
-    elseif(REACTOS_USE_XPDM AND (SARCH STREQUAL "pc98"))
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst_pc98.inf)
-    else()
-        list(APPEND _preinstall_inf_files
-            ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
-    endif()
+    list(APPEND _preinstall_inf_files
+        ${CMAKE_SOURCE_DIR}/image/data/hiveinst.inf)
     list(APPEND _preinstall_inf_files ${_comreg_inf})
     if(ENABLE_WOW64)
         list(APPEND _preinstall_inf_files ${CMAKE_SOURCE_DIR}/image/data/hivewow64_live.inf)
@@ -1239,7 +1250,7 @@ function(create_registry_hives)
 
     # BCD hive (for EFI-compatible platforms)
     get_property(_bootloader_uefi GLOBAL PROPERTY BOOTLOADER_UEFI)
-    if(NOT _bootloader_uefi AND (NOT ARCH STREQUAL "i386" OR NOT (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox")))
+    if(NOT _bootloader_uefi)
         add_custom_command(
             OUTPUT ${CMAKE_BINARY_DIR}/boot/bootdata/BCD
             COMMAND native-mkhive -h:BCD -u -d:${CMAKE_BINARY_DIR}/boot/bootdata ${CMAKE_BINARY_DIR}/image/data/hivebcd_utf16.inf

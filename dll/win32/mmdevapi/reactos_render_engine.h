@@ -18,10 +18,19 @@ struct reactos_render_transport_ops
     HRESULT (*stop)(void *transport);
     UINT32 (*writable_frames)(void *transport);
     UINT32 (*period_frames)(void *transport);
+    /* Periods of silence the device gets before the first data, so that its queue does not run dry between two periods */
+    UINT32 (*lead_periods)(void *transport);
     BOOL (*completed_frames)(void *transport, UINT64 *frames, UINT64 *qpc_time);
     BOOL (*queue_frames)(void *transport, const BYTE *data, UINT32 frames);
+    /* Gets the gains the device does not apply itself. Returns TRUE if the device has a volume control. */
+    BOOL (*software_gains)(void *transport, float *gains, WORD channels);
+    /* Optional: has the audio service play the endpoint for a program that may not open the device itself */
+    HRESULT (*request_host)(DWORD endpoint_index, const WAVEFORMATEXTENSIBLE *format);
 };
 
+/* The float format the clients of a shared endpoint write and its loopback clients read */
+void
+reactos_render_engine_format(const WAVEFORMATEXTENSIBLE *device_format, WAVEFORMATEXTENSIBLE *format);
 HRESULT
 reactos_shared_render_create(
     DWORD endpoint_index,
@@ -32,6 +41,9 @@ reactos_shared_render_create(
     UINT32 *buffer_frames);
 void
 reactos_shared_render_release(struct reactos_shared_render_client *client);
+/* S_OK and the format of the running shared engine of endpoint_index, S_FALSE when none runs */
+HRESULT
+reactos_shared_render_live_format(DWORD endpoint_index, WAVEFORMATEXTENSIBLE *format);
 HRESULT
 reactos_shared_render_start(struct reactos_shared_render_client *client);
 HRESULT
@@ -56,3 +68,10 @@ reactos_shared_render_open_exclusive(
     struct reactos_shared_render_exclusive **exclusive);
 void
 reactos_shared_render_close_exclusive(struct reactos_shared_render_exclusive *exclusive);
+/* Plays endpoint_index for the clients of another process until none is left; sets ready_event once it owns the device */
+HRESULT
+reactos_shared_render_host(
+    DWORD endpoint_index,
+    const WAVEFORMATEXTENSIBLE *format,
+    const struct reactos_render_transport_ops *transport_ops,
+    HANDLE ready_event);

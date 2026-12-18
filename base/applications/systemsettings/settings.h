@@ -33,6 +33,7 @@
 #define WM_SETTINGS_REFRESH (WM_APP + 1)
 #define WM_SETTINGS_JOB     (WM_APP + 2)
 #define WM_SETTINGS_WIFI_FAILED (WM_APP + 3)
+#define WM_SETTINGS_VOLUME (WM_APP + 4)
 
 enum class PageId
 {
@@ -63,7 +64,6 @@ enum class PageId
     Personalization,
     Background,
     Taskbar,
-    Colors,
     LockScreen,
     Fonts,
     Apps,
@@ -88,12 +88,9 @@ enum class PageId
     Count
 };
 
-#define SWATCH_CONIC ((COLORREF)0xFF000000)
-
 enum class ChoiceStyle
 {
     List,
-    Swatches,
     Gallery,
     Segmented
 };
@@ -458,7 +455,6 @@ void BuildNetworkAdvanced(PageBuilder &page);
 void BuildPersonalization(PageBuilder &page);
 void BuildBackground(PageBuilder &page);
 void BuildTaskbar(PageBuilder &page);
-void BuildColors(PageBuilder &page);
 void BuildLockScreen(PageBuilder &page);
 void BuildFonts(PageBuilder &page);
 void BuildApps(PageBuilder &page);

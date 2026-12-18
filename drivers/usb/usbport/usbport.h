@@ -1390,6 +1390,16 @@ USBPORT_FlushClosedEndpointList(
 
 VOID
 NTAPI
+USBPORT_ReleaseEndpointLock(
+  IN PUSBPORT_ENDPOINT Endpoint);
+
+VOID
+NTAPI
+USBPORT_ReleaseEndpointPin(
+  IN PUSBPORT_ENDPOINT Endpoint);
+
+VOID
+NTAPI
 USBPORT_QueueEndpointStateChange(
   IN PUSBPORT_ENDPOINT Endpoint,
   IN BOOLEAN AtHead);

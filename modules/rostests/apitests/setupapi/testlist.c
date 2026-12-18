@@ -18,6 +18,7 @@ extern void func_DeviceSecurityAlias(void);
 extern void func_DisabledService(void);
 extern void func_InstallCatalog(void);
 extern void func_DeviceListLowIntegrity(void);
+extern void func_InterfaceKeySection(void);
 extern void func_InterfaceListLowIntegrity(void);
 extern void func_InterfaceNeedsSection(void);
 extern void func_KmdfServiceSection(void);
@@ -36,6 +37,7 @@ extern void func_DeviceRemoveVeto(void);
 extern void func_GenericButtonStart(void);
 extern void func_HostBridgeStart(void);
 extern void func_InboxClasses(void);
+extern void func_InboxAudioIncludes(void);
 extern void func_InboxDriverDate(void);
 extern void func_InboxNetworkAdapters(void);
 extern void func_InterruptAffinityPolicy(void);
@@ -94,6 +96,7 @@ const struct test winetest_testlist[] =
     { "DisabledService", func_DisabledService },
     { "InstallCatalog", func_InstallCatalog },
     { "DeviceListLowIntegrity", func_DeviceListLowIntegrity },
+    { "InterfaceKeySection", func_InterfaceKeySection },
     { "InterfaceListLowIntegrity", func_InterfaceListLowIntegrity },
     { "InterfaceNeedsSection", func_InterfaceNeedsSection },
     { "KmdfServiceSection", func_KmdfServiceSection },
@@ -112,6 +115,7 @@ const struct test winetest_testlist[] =
     { "GenericButtonStart", func_GenericButtonStart },
     { "HostBridgeStart", func_HostBridgeStart },
     { "InboxClasses", func_InboxClasses },
+    { "InboxAudioIncludes", func_InboxAudioIncludes },
     { "InboxDriverDate", func_InboxDriverDate },
     { "InboxNetworkAdapters", func_InboxNetworkAdapters },
     { "InterruptAffinityPolicy", func_InterruptAffinityPolicy },

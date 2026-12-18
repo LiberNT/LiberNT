@@ -397,11 +397,12 @@ static void TestGenerationParity(void)
 
     InterlockedExchange(&Session->Generation, 3);
     hr = reactos_audio_session_read(&MainId, 0, &Snapshot);
-    ok_hr(hr, HRESULT_FROM_WIN32(ERROR_RETRY));
+    ok_hr(hr, S_OK);
+    ok_eq_long(Snapshot.generation, 3);
+    ok(Snapshot.master_volume == 0.25f, "the read under the lock lost the record: %f\n", Snapshot.master_volume);
 
-    InterlockedExchange(&Session->Generation, 3);
     hr = reactos_audio_session_read(&MainId, 3, &Snapshot);
-    ok_hr(hr, HRESULT_FROM_WIN32(ERROR_RETRY));
+    ok_hr(hr, S_FALSE);
 
     InterlockedExchange(&Session->Generation, 4);
     hr = reactos_audio_session_read(&MainId, 0, &Snapshot);
