@@ -27,6 +27,10 @@ operator new(
 #define BASE_CALL __thiscall
 #define BASE_CONSTRUCT       "??0CBaseUnknown@@QAE@PAUIUnknown@@@Z"
 #define BASE_CONSTRUCT_CLASS "??0CBaseUnknown@@QAE@ABU_GUID@@PAUIUnknown@@@Z"
+#elif defined(_M_ARM)
+#define BASE_CALL
+#define BASE_CONSTRUCT       "??0CBaseUnknown@@QAA@PAUIUnknown@@@Z"
+#define BASE_CONSTRUCT_CLASS "??0CBaseUnknown@@QAA@ABU_GUID@@PAUIUnknown@@@Z"
 #else
 #define BASE_CALL
 #define BASE_CONSTRUCT       "??0CBaseUnknown@@QEAA@PEAUIUnknown@@@Z"
