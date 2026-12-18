@@ -2650,8 +2650,13 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
         FreePool(DatabaseEntry);
     }
 
-    /* Dereference ourselves */
-    DatabaseEntry->EntryReferences--;
+    /* A zero-reference entry is already stale: discard it instead of underflowing the count */
+    if (DatabaseEntry->EntryReferences != 0)
+    {
+        /* Dereference ourselves */
+        DatabaseEntry->EntryReferences--;
+    }
+
     if (DatabaseEntry->EntryReferences != 0)
     {
         /* If we're still referenced, just update the entry */
