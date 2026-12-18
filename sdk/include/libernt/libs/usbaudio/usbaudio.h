@@ -41,6 +41,13 @@ extern "C" {
 
 #define UA_MAX_CHANNELS 32
 
+typedef struct _UA_VOLUME
+{
+    BOOLEAN Known;
+    SHORT Device;
+    LONG Level;
+} UA_VOLUME, *PUA_VOLUME;
+
 typedef enum _UA_ENTITY_TYPE
 {
     UaInputTerminal = 1,
@@ -76,6 +83,8 @@ typedef struct _UA_ENTITY
     LONG RangeMinimum;
     LONG RangeMaximum;
     LONG RangeStep;
+    /* The device rounds a volume to its steps: the level set on each of its channels, kept while it reports what it took for it */
+    UA_VOLUME Volumes[UA_MAX_CHANNELS + 1];
 } UA_ENTITY, *PUA_ENTITY;
 
 typedef enum _UA_ENCODING
