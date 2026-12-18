@@ -9,6 +9,7 @@ list(APPEND SOURCE
     SchemaQName.c
     SchemaUtf16Patterns.c
     SchemaWordBoundary.c
+    SelectionRemoveAll.c
     TextNodeValue.c
     testlist.c)
 

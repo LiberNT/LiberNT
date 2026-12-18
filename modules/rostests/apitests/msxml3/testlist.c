@@ -10,6 +10,7 @@ extern void func_SchemaLookahead(void);
 extern void func_SchemaQName(void);
 extern void func_SchemaUtf16Patterns(void);
 extern void func_SchemaWordBoundary(void);
+extern void func_SelectionRemoveAll(void);
 extern void func_TextNodeValue(void);
 
 const struct test winetest_testlist[] =
@@ -23,6 +24,7 @@ const struct test winetest_testlist[] =
     { "SchemaQName", func_SchemaQName },
     { "SchemaUtf16Patterns", func_SchemaUtf16Patterns },
     { "SchemaWordBoundary", func_SchemaWordBoundary },
+    { "SelectionRemoveAll", func_SelectionRemoveAll },
     { "TextNodeValue", func_TextNodeValue },
     { 0, 0 }
 };

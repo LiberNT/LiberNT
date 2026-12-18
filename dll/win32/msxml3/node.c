@@ -1244,6 +1244,14 @@ static void domnode_unlink_attribute(struct domnode *attr)
         domnode_destroy_tree(top);
 }
 
+void domnode_detach(struct domnode *node)
+{
+    if (node->type == NODE_ATTRIBUTE)
+        domnode_unlink_attribute(node);
+    else
+        domnode_unlink_child(node);
+}
+
 HRESULT node_remove_attribute_node(struct domnode *node, IXMLDOMAttribute *attr, IXMLDOMAttribute **old_attr)
 {
     struct domnode *attr_node;
