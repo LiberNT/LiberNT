@@ -431,7 +431,6 @@ GetBcdPartitionElement(
     {
         if (!FindPartitionByTablePosition(&Drive.Layout, PartitionNumber, &Partition))
             return STATUS_OBJECT_PATH_NOT_FOUND;
-        PartitionKnown = TRUE;
     }
     else if (!PartitionKnown)
     {
