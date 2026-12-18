@@ -1,0 +1,52 @@
+name: PR rules
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, synchronize, ready_for_review]
+  pull_request:
+    paths:
+      - .github/PULL_REQUEST_TEMPLATE.md
+      - .github/pr-rules.toml
+      - .github/scripts/pr_labels.py
+      - .github/scripts/pr_rules.py
+      - .github/scripts/test_pr_rules.py
+      - .github/workflows/pr-rules.yml
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number
+        required: true
+
+permissions: {}
+
+jobs:
+  rules:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    concurrency:
+      group: pr-rules-${{ github.event.pull_request.number || inputs.pr }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+        run: python3 .github/scripts/pr_rules.py --pr "$PR"
+
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - working-directory: .github/scripts
+        run: python3 -m unittest -v test_pr_rules
