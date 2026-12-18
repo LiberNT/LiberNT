@@ -109,7 +109,13 @@ class Table(unittest.TestCase):
     def test_no_windows_column(self):
         body = "| Test | LiberNT before | LiberNT after |\n|---|---|---|\n| t | 3 / 1 | 3 / 0 |\n"
         self.assertEqual(table(body)[0], [("table_no_windows", None)])
-        self.assertEqual(table(body + "\nWindows 11 is not applicable: the test is a host test.\n")[0], [])
+        self.assertEqual(table(body + "\nWindows 11 is not applicable: the test is a host test.\n")[0],
+                         [("table_no_windows", None)])
+
+    def test_windows_cell_gives_the_reason(self):
+        body = ("| Test | Windows 11 | LiberNT before | LiberNT after |\n|---|---|---|---|\n"
+                "| host test | n/a: compiles LiberNT's own driver | 3 / 1 | 3 / 0 |\n")
+        self.assertEqual(table(body)[0], [])
 
     def test_not_run(self):
         self.assertEqual(table(TABLE.replace("12 / 0 |\n", "not run |\n"))[0], [("table_not_run", "not run")])

@@ -37,9 +37,9 @@ table_missing = """This change adds code, so it needs a table of the tests you r
 |---|---|---|---|
 | `<test>` | checks / failures | checks / failures | checks / failures |
 
-"Before" must show the bug, and the test must pass on Windows 11 (see [Testing against Windows 11]({agents}#testing-against-windows-11)). If the test cannot run on Windows 11, leave that column out and say why in one line. If no table applies, write `No test table: <reason>`."""
+"Before" must show the bug, and the test must pass on Windows 11 (see [Testing against Windows 11]({agents}#testing-against-windows-11)). The Windows 11 column is always there: when a test cannot run on Windows 11, write why in its cell, for example `n/a: compiles LiberNT's own driver`. If no table applies, write `No test table: <reason>`."""
 table_columns = "The test table needs a `LiberNT before` and a `LiberNT after` column next to Windows 11: the same test, run on LiberNT without your change and with it."
-table_no_windows = "The test table has no Windows 11 column. Add it, or say in one line why the test cannot run on Windows 11."
+table_no_windows = "The test table has no Windows 11 column. Add it even when a test cannot run on Windows 11, and write why in that test's cell, for example `n/a: compiles LiberNT's own driver`."
 table_not_run = "The test table has a cell that was not run: `{cell}`. Run it before asking for a review."
 table_placeholder = "The test table still holds the template's `checks / failures` placeholders. Put the results of your runs there."
 commits_more = "{count} more commit message problems of the same kinds."
