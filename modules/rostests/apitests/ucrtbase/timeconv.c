@@ -7,6 +7,8 @@
 #include <apitest.h>
 #include <errno.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -163,6 +165,447 @@ static const MK_ROW MkRows[] =
     { 70,  -1, 1,  0,  0,  0,   -1,         EINVAL },
 };
 
+
+/* Measured on Windows 11 build 26200 x86-64 and WoW64 (identical results) with the
+   TZ environment variable controlling the conversion. The environment path never
+   touches _dstbias, which keeps its CRT initial value of -3600 because no system
+   time zone lookup runs before these rows in the test process. */
+typedef struct
+{
+    const char *Tz;
+    long Timezone;
+    int Daylight;
+    long Dstbias;
+    const char *Name0;
+    const char *Name1;
+} TZ_ROW;
+
+static const TZ_ROW TzRows[] =
+{
+    { "CET-1CEST", -3600, 1, -3600, "CET", "CES" },
+    { "CET-1CEST,M3.5.0/2,M10.5.0/3", -3600, 1, -3600, "CET", "CES" },
+    { "EST5", 18000, 0, -3600, "EST", "" },
+    { "IST-5:30", -19800, 0, -3600, "IST", "" },
+    { "NST3:30", 12600, 0, -3600, "NST", "" },
+    { "NZST-12NZDT,M9.5.0,M4.1.0/3", 0, 1, -3600, "NZS", "T-1" },
+    { "PST8", 28800, 0, -3600, "PST", "" },
+    { "PST8PDT", 28800, 1, -3600, "PST", "PDT" },
+    { "PST8PDT,M3.2.0/2,M11.1.0/2", 28800, 1, -3600, "PST", "PDT" },
+    { "UTC0", 0, 0, -3600, "UTC", "" },
+    { "XYZ", 0, 0, -3600, "XYZ", "" },
+};
+
+typedef struct
+{
+    int Year, Mon, Mday, Hour, Min, Sec, Wday, Yday, Isdst;
+} LT_ROW;
+
+/* Row order: winter(951782400 UTC) summer(962409600) sp00-pre(954669599) sp00-at(954669600)
+   sp00-post(954669601) fa00-pre(972809999) fa00-at(972810000) fa00-post(972810001)
+   y05mar15(1110888000) y05apr15(1113566400) y08mar15(1205582400) sp08-at(1205056800) */
+static const long long LtInputs[12] =
+{
+    951782400LL, 962409600LL, 954669599LL, 954669600LL, 954669601LL,
+    972809999LL, 972810000LL, 972810001LL, 1110888000LL, 1113566400LL,
+    1205582400LL, 1205056800LL
+};
+
+static const LT_ROW LtRows[11][12] =
+{
+    /* CET-1CEST */
+    {
+        { 100, 1, 29, 1, 0, 0, 2, 59, 0 },
+        { 100, 6, 1, 2, 0, 0, 6, 182, 1 },
+        { 100, 3, 2, 11, 59, 59, 0, 92, 1 },
+        { 100, 3, 2, 12, 0, 0, 0, 92, 1 },
+        { 100, 3, 2, 12, 0, 1, 0, 92, 1 },
+        { 100, 9, 29, 9, 59, 59, 0, 302, 0 },
+        { 100, 9, 29, 10, 0, 0, 0, 302, 0 },
+        { 100, 9, 29, 10, 0, 1, 0, 302, 0 },
+        { 105, 2, 15, 13, 0, 0, 2, 73, 0 },
+        { 105, 3, 15, 14, 0, 0, 5, 104, 1 },
+        { 108, 2, 15, 14, 0, 0, 6, 74, 1 },
+        { 108, 2, 9, 12, 0, 0, 0, 68, 1 },
+    },
+    /* CET-1CEST,M3.5.0/2,M10.5.0/3 */
+    {
+        { 100, 1, 29, 1, 0, 0, 2, 59, 0 },
+        { 100, 6, 1, 2, 0, 0, 6, 182, 1 },
+        { 100, 3, 2, 11, 59, 59, 0, 92, 1 },
+        { 100, 3, 2, 12, 0, 0, 0, 92, 1 },
+        { 100, 3, 2, 12, 0, 1, 0, 92, 1 },
+        { 100, 9, 29, 9, 59, 59, 0, 302, 0 },
+        { 100, 9, 29, 10, 0, 0, 0, 302, 0 },
+        { 100, 9, 29, 10, 0, 1, 0, 302, 0 },
+        { 105, 2, 15, 13, 0, 0, 2, 73, 0 },
+        { 105, 3, 15, 14, 0, 0, 5, 104, 1 },
+        { 108, 2, 15, 14, 0, 0, 6, 74, 1 },
+        { 108, 2, 9, 12, 0, 0, 0, 68, 1 },
+    },
+    /* EST5 */
+    {
+        { 100, 1, 28, 19, 0, 0, 1, 58, 0 },
+        { 100, 5, 30, 19, 0, 0, 5, 181, 0 },
+        { 100, 3, 2, 4, 59, 59, 0, 92, 0 },
+        { 100, 3, 2, 5, 0, 0, 0, 92, 0 },
+        { 100, 3, 2, 5, 0, 1, 0, 92, 0 },
+        { 100, 9, 29, 3, 59, 59, 0, 302, 0 },
+        { 100, 9, 29, 4, 0, 0, 0, 302, 0 },
+        { 100, 9, 29, 4, 0, 1, 0, 302, 0 },
+        { 105, 2, 15, 7, 0, 0, 2, 73, 0 },
+        { 105, 3, 15, 7, 0, 0, 5, 104, 0 },
+        { 108, 2, 15, 7, 0, 0, 6, 74, 0 },
+        { 108, 2, 9, 5, 0, 0, 0, 68, 0 },
+    },
+    /* IST-5:30 */
+    {
+        { 100, 1, 29, 5, 30, 0, 2, 59, 0 },
+        { 100, 6, 1, 5, 30, 0, 6, 182, 0 },
+        { 100, 3, 2, 15, 29, 59, 0, 92, 0 },
+        { 100, 3, 2, 15, 30, 0, 0, 92, 0 },
+        { 100, 3, 2, 15, 30, 1, 0, 92, 0 },
+        { 100, 9, 29, 14, 29, 59, 0, 302, 0 },
+        { 100, 9, 29, 14, 30, 0, 0, 302, 0 },
+        { 100, 9, 29, 14, 30, 1, 0, 302, 0 },
+        { 105, 2, 15, 17, 30, 0, 2, 73, 0 },
+        { 105, 3, 15, 17, 30, 0, 5, 104, 0 },
+        { 108, 2, 15, 17, 30, 0, 6, 74, 0 },
+        { 108, 2, 9, 15, 30, 0, 0, 68, 0 },
+    },
+    /* NST3:30 */
+    {
+        { 100, 1, 28, 20, 30, 0, 1, 58, 0 },
+        { 100, 5, 30, 20, 30, 0, 5, 181, 0 },
+        { 100, 3, 2, 6, 29, 59, 0, 92, 0 },
+        { 100, 3, 2, 6, 30, 0, 0, 92, 0 },
+        { 100, 3, 2, 6, 30, 1, 0, 92, 0 },
+        { 100, 9, 29, 5, 29, 59, 0, 302, 0 },
+        { 100, 9, 29, 5, 30, 0, 0, 302, 0 },
+        { 100, 9, 29, 5, 30, 1, 0, 302, 0 },
+        { 105, 2, 15, 8, 30, 0, 2, 73, 0 },
+        { 105, 3, 15, 8, 30, 0, 5, 104, 0 },
+        { 108, 2, 15, 8, 30, 0, 6, 74, 0 },
+        { 108, 2, 9, 6, 30, 0, 0, 68, 0 },
+    },
+    /* NZST-12NZDT,M9.5.0,M4.1.0/3 */
+    {
+        { 100, 1, 29, 0, 0, 0, 2, 59, 0 },
+        { 100, 6, 1, 1, 0, 0, 6, 182, 1 },
+        { 100, 3, 2, 10, 59, 59, 0, 92, 1 },
+        { 100, 3, 2, 11, 0, 0, 0, 92, 1 },
+        { 100, 3, 2, 11, 0, 1, 0, 92, 1 },
+        { 100, 9, 29, 8, 59, 59, 0, 302, 0 },
+        { 100, 9, 29, 9, 0, 0, 0, 302, 0 },
+        { 100, 9, 29, 9, 0, 1, 0, 302, 0 },
+        { 105, 2, 15, 12, 0, 0, 2, 73, 0 },
+        { 105, 3, 15, 13, 0, 0, 5, 104, 1 },
+        { 108, 2, 15, 13, 0, 0, 6, 74, 1 },
+        { 108, 2, 9, 11, 0, 0, 0, 68, 1 },
+    },
+    /* PST8 */
+    {
+        { 100, 1, 28, 16, 0, 0, 1, 58, 0 },
+        { 100, 5, 30, 16, 0, 0, 5, 181, 0 },
+        { 100, 3, 2, 1, 59, 59, 0, 92, 0 },
+        { 100, 3, 2, 2, 0, 0, 0, 92, 0 },
+        { 100, 3, 2, 2, 0, 1, 0, 92, 0 },
+        { 100, 9, 29, 0, 59, 59, 0, 302, 0 },
+        { 100, 9, 29, 1, 0, 0, 0, 302, 0 },
+        { 100, 9, 29, 1, 0, 1, 0, 302, 0 },
+        { 105, 2, 15, 4, 0, 0, 2, 73, 0 },
+        { 105, 3, 15, 4, 0, 0, 5, 104, 0 },
+        { 108, 2, 15, 4, 0, 0, 6, 74, 0 },
+        { 108, 2, 9, 2, 0, 0, 0, 68, 0 },
+    },
+    /* PST8PDT */
+    {
+        { 100, 1, 28, 16, 0, 0, 1, 58, 0 },
+        { 100, 5, 30, 17, 0, 0, 5, 181, 1 },
+        { 100, 3, 2, 1, 59, 59, 0, 92, 0 },
+        { 100, 3, 2, 3, 0, 0, 0, 92, 1 },
+        { 100, 3, 2, 3, 0, 1, 0, 92, 1 },
+        { 100, 9, 29, 1, 59, 59, 0, 302, 1 },
+        { 100, 9, 29, 1, 0, 0, 0, 302, 0 },
+        { 100, 9, 29, 1, 0, 1, 0, 302, 0 },
+        { 105, 2, 15, 4, 0, 0, 2, 73, 0 },
+        { 105, 3, 15, 5, 0, 0, 5, 104, 1 },
+        { 108, 2, 15, 5, 0, 0, 6, 74, 1 },
+        { 108, 2, 9, 3, 0, 0, 0, 68, 1 },
+    },
+    /* PST8PDT,M3.2.0/2,M11.1.0/2 */
+    {
+        { 100, 1, 28, 16, 0, 0, 1, 58, 0 },
+        { 100, 5, 30, 17, 0, 0, 5, 181, 1 },
+        { 100, 3, 2, 1, 59, 59, 0, 92, 0 },
+        { 100, 3, 2, 3, 0, 0, 0, 92, 1 },
+        { 100, 3, 2, 3, 0, 1, 0, 92, 1 },
+        { 100, 9, 29, 1, 59, 59, 0, 302, 1 },
+        { 100, 9, 29, 1, 0, 0, 0, 302, 0 },
+        { 100, 9, 29, 1, 0, 1, 0, 302, 0 },
+        { 105, 2, 15, 4, 0, 0, 2, 73, 0 },
+        { 105, 3, 15, 5, 0, 0, 5, 104, 1 },
+        { 108, 2, 15, 5, 0, 0, 6, 74, 1 },
+        { 108, 2, 9, 3, 0, 0, 0, 68, 1 },
+    },
+    /* UTC0 */
+    {
+        { 100, 1, 29, 0, 0, 0, 2, 59, 0 },
+        { 100, 6, 1, 0, 0, 0, 6, 182, 0 },
+        { 100, 3, 2, 9, 59, 59, 0, 92, 0 },
+        { 100, 3, 2, 10, 0, 0, 0, 92, 0 },
+        { 100, 3, 2, 10, 0, 1, 0, 92, 0 },
+        { 100, 9, 29, 8, 59, 59, 0, 302, 0 },
+        { 100, 9, 29, 9, 0, 0, 0, 302, 0 },
+        { 100, 9, 29, 9, 0, 1, 0, 302, 0 },
+        { 105, 2, 15, 12, 0, 0, 2, 73, 0 },
+        { 105, 3, 15, 12, 0, 0, 5, 104, 0 },
+        { 108, 2, 15, 12, 0, 0, 6, 74, 0 },
+        { 108, 2, 9, 10, 0, 0, 0, 68, 0 },
+    },
+    /* XYZ */
+    {
+        { 100, 1, 29, 0, 0, 0, 2, 59, 0 },
+        { 100, 6, 1, 0, 0, 0, 6, 182, 0 },
+        { 100, 3, 2, 9, 59, 59, 0, 92, 0 },
+        { 100, 3, 2, 10, 0, 0, 0, 92, 0 },
+        { 100, 3, 2, 10, 0, 1, 0, 92, 0 },
+        { 100, 9, 29, 8, 59, 59, 0, 302, 0 },
+        { 100, 9, 29, 9, 0, 0, 0, 302, 0 },
+        { 100, 9, 29, 9, 0, 1, 0, 302, 0 },
+        { 105, 2, 15, 12, 0, 0, 2, 73, 0 },
+        { 105, 3, 15, 12, 0, 0, 5, 104, 0 },
+        { 108, 2, 15, 12, 0, 0, 6, 74, 0 },
+        { 108, 2, 9, 10, 0, 0, 0, 68, 0 },
+    },
+};
+
+typedef struct
+{
+    long long Result;
+    int Errno;
+    int Year, Mon, Mday, Hour, Min, Sec, Isdst;
+} MK_OUT;
+
+/* Row order: winter(2000-01-29 00:00 isdst=-1) summer(2000-07-02 00:00 isdst=-1)
+   gap(2000-04-02 02:30 isdst=-1) ambig(2000-10-29 01:30 isdst=-1)
+   fisdst1(2000-01-29 12:00 isdst=1) fisdst0(same isdst=0).
+   For fisdst rows only Hour and Isdst are pinned; other fields carry the
+   winter values. */
+static const MK_OUT MkOutRows[11][6] =
+{
+    /* CET-1CEST */
+    {
+        { 949100400LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962488800LL, 0, 100, 6, 2, 0, 0, 0, 1 },
+        { 954635400LL, 0, 100, 3, 2, 1, 30, 0, 0 },
+        { 972779400LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949140000LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949143600LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+    /* CET-1CEST,M3.5.0/2,M10.5.0/3 */
+    {
+        { 949100400LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962488800LL, 0, 100, 6, 2, 0, 0, 0, 1 },
+        { 954635400LL, 0, 100, 3, 2, 1, 30, 0, 0 },
+        { 972779400LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949140000LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949143600LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+    /* EST5 */
+    {
+        { 949122000LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962514000LL, 0, 100, 6, 2, 0, 0, 0, 0 },
+        { 954660600LL, 0, 100, 3, 2, 2, 30, 0, 0 },
+        { 972801000LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949161600LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949165200LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+    /* IST-5:30 */
+    {
+        { 949084200LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962476200LL, 0, 100, 6, 2, 0, 0, 0, 0 },
+        { 954622800LL, 0, 100, 3, 2, 2, 30, 0, 0 },
+        { 972763200LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949123800LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949127400LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+    /* NST3:30 */
+    {
+        { 949116600LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962508600LL, 0, 100, 6, 2, 0, 0, 0, 0 },
+        { 954655200LL, 0, 100, 3, 2, 2, 30, 0, 0 },
+        { 972795600LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949156200LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949159800LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+    /* NZST-12NZDT,M9.5.0,M4.1.0/3 */
+    {
+        { 949104000LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962492400LL, 0, 100, 6, 2, 0, 0, 0, 1 },
+        { 954639000LL, 0, 100, 3, 2, 1, 30, 0, 0 },
+        { 972783000LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949143600LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949147200LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+    /* PST8 */
+    {
+        { 949132800LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962524800LL, 0, 100, 6, 2, 0, 0, 0, 0 },
+        { 954671400LL, 0, 100, 3, 2, 2, 30, 0, 0 },
+        { 972811800LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949172400LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949176000LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+    /* PST8PDT */
+    {
+        { 949132800LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962521200LL, 0, 100, 6, 2, 0, 0, 0, 1 },
+        { 954667800LL, 0, 100, 3, 2, 1, 30, 0, 0 },
+        { 972811800LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949172400LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949176000LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+    /* PST8PDT,M3.2.0/2,M11.1.0/2 */
+    {
+        { 949132800LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962521200LL, 0, 100, 6, 2, 0, 0, 0, 1 },
+        { 954667800LL, 0, 100, 3, 2, 1, 30, 0, 0 },
+        { 972811800LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949172400LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949176000LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+    /* UTC0 */
+    {
+        { 949104000LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962496000LL, 0, 100, 6, 2, 0, 0, 0, 0 },
+        { 954642600LL, 0, 100, 3, 2, 2, 30, 0, 0 },
+        { 972783000LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949143600LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949147200LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+    /* XYZ */
+    {
+        { 949104000LL, 0, 100, 0, 29, 0, 0, 0, 0 },
+        { 962496000LL, 0, 100, 6, 2, 0, 0, 0, 0 },
+        { 954642600LL, 0, 100, 3, 2, 2, 30, 0, 0 },
+        { 972783000LL, 0, 100, 9, 29, 1, 30, 0, 0 },
+        { 949143600LL, 0, 100, 0, 29, 11, 0, 0, 0 },
+        { 949147200LL, 0, 100, 0, 29, 12, 0, 0, 0 },
+    },
+};
+
+static char TzEnvBuf[256];
+
+static void SetTz(const char *Tz)
+{
+    snprintf(TzEnvBuf, sizeof(TzEnvBuf), "TZ=%s", Tz);
+    _putenv(TzEnvBuf);
+    _tzset();
+}
+
+static void CheckTzGlobals(const TZ_ROW *Row, int Index)
+{
+    long Timezone = 0;
+    long Dstbias = 0;
+    int Daylight = 0;
+
+    SetTz(Row->Tz);
+    _get_timezone(&Timezone);
+    _get_daylight(&Daylight);
+    _get_dstbias(&Dstbias);
+    ok(Timezone == Row->Timezone, "tz[%d] \"%s\": timezone=%ld expected %ld\n",
+       Index, Row->Tz, Timezone, Row->Timezone);
+    ok(Daylight == Row->Daylight, "tz[%d] \"%s\": daylight=%d expected %d\n",
+       Index, Row->Tz, Daylight, Row->Daylight);
+    ok(Dstbias == Row->Dstbias, "tz[%d] \"%s\": dstbias=%ld expected %ld\n",
+       Index, Row->Tz, Dstbias, Row->Dstbias);
+    ok(strcmp(_tzname[0], Row->Name0) == 0, "tz[%d] \"%s\": tzname[0]=\"%s\" expected \"%s\"\n",
+       Index, Row->Tz, _tzname[0], Row->Name0);
+    ok(strcmp(_tzname[1], Row->Name1) == 0, "tz[%d] \"%s\": tzname[1]=\"%s\" expected \"%s\"\n",
+       Index, Row->Tz, _tzname[1], Row->Name1);
+}
+
+static void CheckLt(const TZ_ROW *TzRow, int Zone, int RowIndex, const LT_ROW *Row)
+{
+    __time64_t Value = (__time64_t)LtInputs[RowIndex];
+    struct tm *Result;
+    int ErrorAfter;
+
+    SetTz(TzRow->Tz);
+    errno = 0;
+    Result = _localtime64(&Value);
+    ErrorAfter = errno;
+    if (Result == NULL)
+    {
+        ok(0, "lt[%d][%d] \"%s\" %lld: unexpected NULL errno=%d\n",
+           Zone, RowIndex, TzRow->Tz, LtInputs[RowIndex], ErrorAfter);
+        return;
+    }
+    ok(Result->tm_year == Row->Year && Result->tm_mon == Row->Mon &&
+       Result->tm_mday == Row->Mday && Result->tm_hour == Row->Hour &&
+       Result->tm_min == Row->Min && Result->tm_sec == Row->Sec,
+       "lt[%d][%d] \"%s\" %lld: got y=%d mo=%d d=%d h=%d mi=%d s=%d expected y=%d mo=%d d=%d h=%d mi=%d s=%d\n",
+       Zone, RowIndex, TzRow->Tz, LtInputs[RowIndex],
+       Result->tm_year, Result->tm_mon, Result->tm_mday,
+       Result->tm_hour, Result->tm_min, Result->tm_sec,
+       Row->Year, Row->Mon, Row->Mday, Row->Hour, Row->Min, Row->Sec);
+    ok(Result->tm_wday == Row->Wday && Result->tm_yday == Row->Yday,
+       "lt[%d][%d] \"%s\": got wd=%d yd=%d expected wd=%d yd=%d\n",
+       Zone, RowIndex, TzRow->Tz, Result->tm_wday, Result->tm_yday, Row->Wday, Row->Yday);
+    ok(Result->tm_isdst == Row->Isdst, "lt[%d][%d] \"%s\": isdst=%d expected %d\n",
+       Zone, RowIndex, TzRow->Tz, Result->tm_isdst, Row->Isdst);
+    ok(ErrorAfter == 0, "lt[%d][%d] \"%s\": errno=%d expected 0\n",
+       Zone, RowIndex, TzRow->Tz, ErrorAfter);
+}
+
+/* Input civil times matching the probe rows: winter, summer, gap, ambig, fisdst1, fisdst0 */
+static void FillMkInput(struct tm *Input, int RowIndex)
+{
+    memset(Input, 0, sizeof(*Input));
+    Input->tm_year = 100;
+    Input->tm_isdst = -1;
+    switch (RowIndex)
+    {
+    case 0: Input->tm_mon = 0; Input->tm_mday = 29; break;
+    case 1: Input->tm_mon = 6; Input->tm_mday = 2; break;
+    case 2: Input->tm_mon = 3; Input->tm_mday = 2; Input->tm_hour = 2; Input->tm_min = 30; break;
+    case 3: Input->tm_mon = 9; Input->tm_mday = 29; Input->tm_hour = 1; Input->tm_min = 30; break;
+    case 4: Input->tm_mon = 0; Input->tm_mday = 29; Input->tm_hour = 12; Input->tm_isdst = 1; break;
+    case 5: Input->tm_mon = 0; Input->tm_mday = 29; Input->tm_hour = 12; Input->tm_isdst = 0; break;
+    }
+}
+
+static void CheckMk(const TZ_ROW *TzRow, int Zone, int RowIndex, const MK_OUT *Row)
+{
+    struct tm Input;
+    __time64_t Result;
+    int ErrorAfter;
+
+    SetTz(TzRow->Tz);
+    FillMkInput(&Input, RowIndex);
+    errno = 0;
+    Result = _mktime64(&Input);
+    ErrorAfter = errno;
+    ok(Result == Row->Result, "mkz[%d][%d] \"%s\": got %lld expected %lld\n",
+       Zone, RowIndex, TzRow->Tz, (long long)Result, (long long)Row->Result);
+    ok(ErrorAfter == Row->Errno, "mkz[%d][%d] \"%s\": errno=%d expected %d\n",
+       Zone, RowIndex, TzRow->Tz, ErrorAfter, Row->Errno);
+    if (Result != -1)
+    {
+        ok(Input.tm_hour == Row->Hour && Input.tm_isdst == Row->Isdst,
+           "mkz[%d][%d] \"%s\": normalized h=%d dst=%d expected h=%d dst=%d\n",
+           Zone, RowIndex, TzRow->Tz, Input.tm_hour, Input.tm_isdst, Row->Hour, Row->Isdst);
+        if (RowIndex < 4)
+        {
+            ok(Input.tm_year == Row->Year && Input.tm_mon == Row->Mon && Input.tm_mday == Row->Mday &&
+               Input.tm_min == Row->Min && Input.tm_sec == Row->Sec,
+               "mkz[%d][%d] \"%s\": normalized y=%d mo=%d d=%d mi=%d s=%d expected y=%d mo=%d d=%d mi=%d s=%d\n",
+               Zone, RowIndex, TzRow->Tz, Input.tm_year, Input.tm_mon, Input.tm_mday,
+               Input.tm_min, Input.tm_sec, Row->Year, Row->Mon, Row->Mday, Row->Min, Row->Sec);
+        }
+    }
+}
+
 START_TEST(timeconv)
 {
     size_t i;
@@ -196,4 +639,14 @@ START_TEST(timeconv)
     ok(difftime((time_t)100, (time_t)40) == 60.0, "difftime basic\n");
     ok(difftime((time_t)0, (time_t)2147483647) == -2147483647.0, "difftime negative\n");
     ok(difftime((time_t)1, (time_t)0) == 1.0, "difftime unit\n");
+
+    for (i = 0; i < sizeof(TzRows) / sizeof(TzRows[0]); i++)
+    {
+        size_t k;
+        CheckTzGlobals(&TzRows[i], (int)i);
+        for (k = 0; k < 12; k++)
+            CheckLt(&TzRows[i], (int)i, (int)k, &LtRows[i][k]);
+        for (k = 0; k < 6; k++)
+            CheckMk(&TzRows[i], (int)i, (int)k, &MkOutRows[i][k]);
+    }
 }
