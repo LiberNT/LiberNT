@@ -31,6 +31,7 @@ typedef struct _VEIL_THREAD
     HWND hWnd;
     BOOL Result[STEP_COUNT];
     BOOL Visible[STEP_COUNT];
+    volatile LONG Abort;
 } VEIL_THREAD, *PVEIL_THREAD;
 
 static LONG Deactivations;
@@ -76,12 +77,14 @@ WaitPumping(HANDLE Event)
     }
 }
 
-static VOID
+/* Reports a step and waits for the main thread; FALSE when the main thread stopped the test */
+static BOOL
 StepDone(PVEIL_THREAD Veil, UINT Step, BOOL Result)
 {
     Veil->Result[Step] = Result;
     Veil->Visible[Step] = Veil->hWnd ? IsWindowVisible(Veil->hWnd) : FALSE;
     SignalObjectAndWait(Veil->Done, Veil->Go, INFINITE, FALSE);
+    return !Veil->Abort;
 }
 
 static DWORD WINAPI
@@ -92,28 +95,36 @@ VeilThread(LPVOID Parameter)
 
     hWnd = CreateWindowW(VEIL_CLASS, L"", 0, 0, 0, 0, 0, NULL, NULL, GetModuleHandleW(NULL), NULL);
     Veil->hWnd = hWnd;
-    StepDone(Veil, STEP_CREATE, hWnd != NULL);
-    if (!hWnd)
-        return 0;
+    if (!StepDone(Veil, STEP_CREATE, hWnd != NULL) || !hWnd)
+        goto Stop;
 
     SetWindowLongW(hWnd, GWL_STYLE, 0);
     SetWindowLongW(hWnd, GWL_EXSTYLE, Veil->ExStyle);
     if (Veil->ShowFirst)
         ShowWindow(hWnd, SW_SHOWNA);
-    StepDone(Veil, STEP_STYLES, (DWORD)GetWindowLongW(hWnd, GWL_EXSTYLE) == Veil->ExStyle);
+    if (!StepDone(Veil, STEP_STYLES, (DWORD)GetWindowLongW(hWnd, GWL_EXSTYLE) == Veil->ExStyle))
+        goto Stop;
 
-    StepDone(Veil, STEP_POSITION,
-             SetWindowPos(hWnd, HWND_TOPMOST, 0, 0,
-                          GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), 0));
+    if (!StepDone(Veil, STEP_POSITION,
+                  SetWindowPos(hWnd, HWND_TOPMOST, 0, 0,
+                               GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN), 0)))
+        goto Stop;
 
     if (Veil->Animate)
     {
-        StepDone(Veil, STEP_ANIMATE_SHOW, AnimateWindow(hWnd, 10, AW_BLEND));
-        StepDone(Veil, STEP_ANIMATE_HIDE, AnimateWindow(hWnd, 10, AW_BLEND | AW_HIDE));
+        if (!StepDone(Veil, STEP_ANIMATE_SHOW, AnimateWindow(hWnd, 10, AW_BLEND)) ||
+            !StepDone(Veil, STEP_ANIMATE_HIDE, AnimateWindow(hWnd, 10, AW_BLEND | AW_HIDE)))
+            goto Stop;
     }
 
     Veil->hWnd = NULL;
     StepDone(Veil, STEP_DESTROY, DestroyWindow(hWnd));
+    return 0;
+
+Stop:
+    Veil->hWnd = NULL;
+    if (hWnd)
+        DestroyWindow(hWnd);
     return 0;
 }
 
@@ -130,8 +141,8 @@ RunVeil(PCSTR Name, DWORD ExStyle, BOOL ShowFirst, BOOL Animate)
     BOOL Visible, VeilActive;
     LONG Expected;
     HWND hwndVeil = NULL;
-    VEIL_THREAD Veil = { 0 };
-    HANDLE hThread;
+    PVEIL_THREAD Veil;
+    HANDLE hThread = NULL;
     HWND hWnd;
     UINT Step;
 
@@ -151,31 +162,43 @@ RunVeil(PCSTR Name, DWORD ExStyle, BOOL ShowFirst, BOOL Animate)
     }
     ok(GetActiveWindow() == hWnd, "%s: the test window is not active\n", Name);
 
-    Veil.Done = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Veil.Go = CreateEventW(NULL, FALSE, FALSE, NULL);
-    Veil.ExStyle = ExStyle;
-    Veil.ShowFirst = ShowFirst;
-    Veil.Animate = Animate;
+    /* On the heap: if the worker never exits, the fixture stays valid for it */
+    Veil = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Veil));
+    ok(Veil != NULL, "%s: no memory for the veil thread\n", Name);
+    if (!Veil)
+    {
+        DestroyWindow(hWnd);
+        return;
+    }
+    Veil->Done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Veil->Go = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(Veil->Done && Veil->Go, "%s: CreateEventW failed, error %lu\n", Name, GetLastError());
+    Veil->ExStyle = ExStyle;
+    Veil->ShowFirst = ShowFirst;
+    Veil->Animate = Animate;
     Deactivations = 0;
     AppDeactivations = 0;
-    hThread = CreateThread(NULL, 0, VeilThread, &Veil, 0, NULL);
-    ok(hThread != NULL, "%s: CreateThread failed, error %lu\n", Name, GetLastError());
+    if (Veil->Done && Veil->Go)
+    {
+        hThread = CreateThread(NULL, 0, VeilThread, Veil, 0, NULL);
+        ok(hThread != NULL, "%s: CreateThread failed, error %lu\n", Name, GetLastError());
+    }
 
     for (Step = 0; hThread && Step < STEP_COUNT; Step++)
     {
         if (!Animate && (Step == STEP_ANIMATE_SHOW || Step == STEP_ANIMATE_HIDE))
             continue;
-        if (!WaitPumping(Veil.Done))
+        if (!WaitPumping(Veil->Done))
         {
             ok(FALSE, "%s: the veil thread did not finish %s\n", Name, StepNames[Step]);
             break;
         }
-        ok(Veil.Result[Step], "%s: %s failed\n", Name, StepNames[Step]);
+        ok(Veil->Result[Step], "%s: %s failed\n", Name, StepNames[Step]);
         Visible = VisibleAfter[Step] || (ShowFirst && Step >= STEP_STYLES && Step != STEP_DESTROY);
-        ok(Veil.Visible[Step] == Visible, "%s: after %s the veil is %svisible\n",
-           Name, StepNames[Step], Veil.Visible[Step] ? "" : "not ");
+        ok(Veil->Visible[Step] == Visible, "%s: after %s the veil is %svisible\n",
+           Name, StepNames[Step], Veil->Visible[Step] ? "" : "not ");
         if (Step == STEP_CREATE)
-            hwndVeil = Veil.hWnd;
+            hwndVeil = Veil->hWnd;
         VeilActive = Activates && Step >= STEP_POSITION && Step != STEP_DESTROY;
         Expected = Activates && Step >= STEP_POSITION;
         ok(GetForegroundWindow() == (VeilActive ? hwndVeil : hWnd),
@@ -187,18 +210,32 @@ RunVeil(PCSTR Name, DWORD ExStyle, BOOL ShowFirst, BOOL Animate)
            Name, StepNames[Step], Deactivations, Expected);
         ok(AppDeactivations == Expected, "%s: after %s the test window got %ld WM_ACTIVATEAPP FALSE, not %ld\n",
            Name, StepNames[Step], AppDeactivations, Expected);
-        if (!Veil.Result[STEP_CREATE])
+        if (!Veil->Result[STEP_CREATE])
             break;
-        SetEvent(Veil.Go);
+        SetEvent(Veil->Go);
     }
 
     if (hThread)
     {
-        ok(WaitForSingleObject(hThread, 10000) == WAIT_OBJECT_0, "%s: the veil thread did not exit\n", Name);
+        /* Release a worker that still waits after an early stop; it then ends without running more steps */
+        InterlockedExchange(&Veil->Abort, TRUE);
+        SetEvent(Veil->Go);
+        while (MsgWaitForMultipleObjects(1, &hThread, FALSE, 10000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+            DrainMessages();
+        if (WaitForSingleObject(hThread, 0) != WAIT_OBJECT_0)
+        {
+            ok(FALSE, "%s: the veil thread did not exit\n", Name);
+            CloseHandle(hThread);
+            DestroyWindow(hWnd);
+            return;
+        }
         CloseHandle(hThread);
     }
-    CloseHandle(Veil.Done);
-    CloseHandle(Veil.Go);
+    if (Veil->Done)
+        CloseHandle(Veil->Done);
+    if (Veil->Go)
+        CloseHandle(Veil->Go);
+    HeapFree(GetProcessHeap(), 0, Veil);
     DestroyWindow(hWnd);
     DrainMessages();
 }
