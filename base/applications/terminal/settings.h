@@ -127,6 +127,7 @@ std::wstring FilePath();
 Settings Defaults();
 /* Loads the settings file, creating it with the defaults when it does not exist. */
 Settings Load(std::wstring *error);
+void MergePowerShellProfile(Settings &settings, const Profile &base, const std::wstring &executable);
 bool Save(const Settings &settings, std::wstring *error);
 FILETIME LastWrite();
 
