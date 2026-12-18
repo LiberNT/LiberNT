@@ -314,10 +314,13 @@ TestOtherThread(void *Param)
     if (FAILED(hr))
         return 0;
 
+    CheckWindowError(Test->Interop, Test->Parent, HRESULT_FROM_WIN32(ERROR_WINDOW_OF_OTHER_THREAD), "other thread without a queue");
     Controller = CreateThreadQueue();
     if (Controller)
     {
         CheckWindowError(Test->Interop, Test->Parent, HRESULT_FROM_WIN32(ERROR_WINDOW_OF_OTHER_THREAD), "other thread");
+        if (Test->Child)
+            CheckWindowError(Test->Interop, Test->Child, HRESULT_FROM_WIN32(ERROR_WINDOW_OF_OTHER_THREAD), "other thread's child");
         IDispatcherQueueController_Release(Controller);
     }
     RoUninitialize();
@@ -387,12 +390,9 @@ START_TEST(DisplayInformationInterop)
 
         Test.Child = CreateWindowExW(0, L"static", NULL, WS_CHILD, 0, 0, 100, 50, hWnd, NULL, NULL, NULL);
         ok(Test.Child != NULL, "Creating a child window failed, error %lu\n", GetLastError());
-        WindowInfo = (IDisplayInformation *)(ULONG_PTR)0xdeadbeef;
-        hr = IDisplayInformationStaticsInterop_GetForWindow(Interop, hWnd, &IID_IDisplayInformation, (void **)&WindowInfo);
-        ok(hr == E_NOTIMPL, "GetForWindow without a dispatcher queue returned %#lx\n", hr);
-        ok(WindowInfo == NULL, "GetForWindow without a dispatcher queue returned %p\n", WindowInfo);
-        if (SUCCEEDED(hr) && WindowInfo)
-            IDisplayInformation_Release(WindowInfo);
+        CheckWindowError(Interop, hWnd, E_NOTIMPL, "without a queue");
+        if (Test.Child)
+            CheckWindowError(Interop, Test.Child, HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_STYLE), "child without a queue");
 
         Thread = CreateThread(NULL, 0, TestOtherThread, &Test, 0, NULL);
         ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
