@@ -3108,14 +3108,12 @@ HRESULT stream_reset(struct audio_stream *stream)
         LeaveCriticalSection(&stream->lock);
         return AUDCLNT_E_BUFFER_OPERATION_PENDING;
     }
-    LeaveCriticalSection(&stream->lock);
 
     if (stream->shared_render)
     {
         hr = reactos_shared_render_reset(stream->shared_render);
         if (SUCCEEDED(hr))
         {
-            EnterCriticalSection(&stream->lock);
             stream->overflow_read_frame = 0;
             stream->overflow_frames = 0;
             stream->render_locked = FALSE;
@@ -3125,10 +3123,11 @@ HRESULT stream_reset(struct audio_stream *stream)
             stream->render_device_frames = 0;
             stream->position_floor = 0;
             stream->render_history_valid = FALSE;
-            LeaveCriticalSection(&stream->lock);
         }
+        LeaveCriticalSection(&stream->lock);
         return hr;
     }
+    LeaveCriticalSection(&stream->lock);
 
     reset_stream_pin(stream);
     if (stream->rt_client_writes &&
