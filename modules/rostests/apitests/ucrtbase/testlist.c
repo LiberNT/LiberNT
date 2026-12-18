@@ -16,6 +16,7 @@ extern void func_wsearchenv(void);
 extern void func_cwd(void);
 extern void func_directory(void);
 extern void func_environment(void);
+extern void func_timeconv(void);
 extern void func_stdio_position(void);
 extern void func_stdio_block_transfer(void);
 extern void func_stdio_character_transfer(void);
@@ -744,6 +745,7 @@ const struct test winetest_testlist[] =
     { "cwd", func_cwd },
     { "directory", func_directory },
     { "environment", func_environment },
+    { "timeconv", func_timeconv },
     { "stdio_position", func_stdio_position },
     { "stdio_block_transfer", func_stdio_block_transfer },
     { "stdio_character_transfer", func_stdio_character_transfer },
