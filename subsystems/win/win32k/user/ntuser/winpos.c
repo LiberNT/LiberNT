@@ -1787,7 +1787,10 @@ WinPosHasTopmostOwned(PWND Window)
 static BOOL FASTCALL
 WinPosActivatesWindow(PWND Window, UINT flags)
 {
+   ASSERT(Window != NULL);
    if (flags & SWP_NOACTIVATE)
+      return FALSE;
+   if (Window->ExStyle & WS_EX_NOACTIVATE)
       return FALSE;
    if (!(flags & SWP_HIDEWINDOW))
       return TRUE;
