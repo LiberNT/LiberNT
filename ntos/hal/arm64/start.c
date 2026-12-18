@@ -393,6 +393,20 @@ HalpArm64InitApTrampoline(
 }
 
 /*
+ * Prepare CPACR_EL1 for an AP: enable base FP/SIMD at EL1 and keep SVE/SME
+ * trapped, even when firmware left FPEN at its reset value of 0.
+ */
+static __inline UINT64
+HalpArm64CpacrWithBaseFpSimd(
+    _In_ UINT64 Cpacr)
+{
+    Cpacr |= (3ULL << 20);
+    Cpacr &= ~(3ULL << 16);
+    Cpacr &= ~(3ULL << 24);
+    return Cpacr;
+}
+
+/*
  * HalpArm64PrepareApData - Set up AP configuration data for a specific CPU
  */
 VOID
@@ -419,11 +433,7 @@ HalpArm64PrepareApData(
     {
         UINT64 Cpacr;
         Cpacr = ARM64_READ_SYSREG(CPACR_EL1);
-        /* Do not propagate firmware FPEN=0; the AP trampoline enables base FP/SIMD and SVE/SME stay trapped. */
-        Cpacr |= (3ULL << 20);
-        Cpacr &= ~(3ULL << 16);
-        Cpacr &= ~(3ULL << 24);
-        HalpApDataVa->CpacrEl1 = Cpacr;
+        HalpApDataVa->CpacrEl1 = HalpArm64CpacrWithBaseFpSimd(Cpacr);
     }
     HalpApDataVa->VbarEl1 = HalpArm64ReadVbarEl1();
 
