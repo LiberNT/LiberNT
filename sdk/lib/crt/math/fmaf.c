@@ -48,6 +48,11 @@ float __cdecl fmaf(float x, float y, float z)
 	int e;
 
 	xy = (double)x * y;
+	/* Windows propagates z's NaN over the invalid product's NaN on every
+	 * architecture; select it explicitly rather than depending on the
+	 * compiled operand order of xy+z. */
+	if (isnan(z) && isnan(xy))
+		return z + 0.0f;
 	result = xy + z;
 	u.f = result;
 	e = u.i>>52 & 0x7ff;
@@ -57,7 +62,6 @@ float __cdecl fmaf(float x, float y, float z)
 		(result - xy == z && result - z == xy) || /* exact */
 		fegetround() != FE_TONEAREST)       /* not round-to-nearest */
 	{
-		if (!isnan(x) && !isnan(y) && !isnan(z) && isnan(u.f)) errno = EDOM;
 		/*
 		underflow may not be raised correctly, example:
 		fmaf(0x1p-120f, 0x1p-120f, 0x1p-149f)
