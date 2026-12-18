@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <wchar.h>
 
 typedef struct { int Year, Mon, Mday, Hour, Min, Sec, Wday, Yday; int Null; int Errno; int Iph; const char *Result; } AS_ROW;
 typedef struct { long long Input; const char *Tz; int Null; int Errno; int Iph; const char *Result; } CT_ROW;
@@ -192,6 +193,187 @@ static void CheckSf(const SF_ROW *Row, int Index)
     ok(g_IphCount == Row->Iph, "sf[%d]: iph=%d expected %d\n", Index, g_IphCount, Row->Iph);
 }
 
+/* ---- wcsftime pinning (Windows 11 measured, x107) ---- */
+
+typedef struct
+{
+    const wchar_t *Fmt;
+    int Year, Mon, Mday, Hour, Min, Sec, Wday, Yday, Isdst;
+    size_t Ret;
+    int Errno;
+    int Iph;
+    const wchar_t *Out;   /* valid when Ret > 0 */
+} WF_ROW;
+
+static const WF_ROW WfRows[] =
+{
+    { L"%Y-%m-%d", 100, 0, 29, 14, 30, 45, 6, 28, 0, 10, 0, 0, L"2000-01-29" }, /* basic */
+    { L"%H:%M:%S", 100, 0, 29, 14, 30, 45, 6, 28, 0, 8, 0, 0, L"14:30:45" }, /* hms */
+    { L"%A %B", 100, 0, 29, 14, 30, 45, 6, 28, 0, 16, 0, 0, L"Saturday January" }, /* names */
+    { L"%a %b", 100, 0, 29, 14, 30, 45, 6, 28, 0, 7, 0, 0, L"Sat Jan" }, /* shortnames */
+    { L"%p", 100, 0, 29, 14, 30, 45, 6, 28, 0, 2, 0, 0, L"PM" }, /* pm */
+    { L"%p", 100, 0, 29, 9, 30, 45, 6, 28, 0, 2, 0, 0, L"AM" }, /* am */
+    { L"%I %M %S", 100, 0, 29, 14, 30, 45, 6, 28, 0, 8, 0, 0, L"02 30 45" }, /* i12 */
+    { L"%j", 100, 0, 29, 14, 30, 45, 6, 28, 0, 3, 0, 0, L"029" }, /* yday */
+    { L"%U %W", 100, 0, 29, 14, 30, 45, 6, 28, 0, 5, 0, 0, L"04 04" }, /* weekno */
+    { L"%w", 100, 0, 29, 14, 30, 45, 6, 28, 0, 1, 0, 0, L"6" }, /* wdaynum */
+    { L"%y", 100, 0, 29, 14, 30, 45, 6, 28, 0, 2, 0, 0, L"00" }, /* yy */
+    { L"%c", 100, 0, 29, 14, 30, 45, 6, 28, 0, 24, 0, 0, L"Sat Jan 29 14:30:45 2000" }, /* c-locale */
+    { L"%x %X", 100, 0, 29, 14, 30, 45, 6, 28, 0, 17, 0, 0, L"01/29/00 14:30:45" }, /* x-locale */
+    { L"%%", 100, 0, 29, 14, 30, 45, 6, 28, 0, 1, 0, 0, L"%" }, /* percent */
+    { L"%z %Z", 100, 0, 29, 14, 30, 45, 6, 28, 0, 9, 0, 0, L"+0000 UTC" }, /* z-names */
+    { L"%e", 100, 0, 5, 14, 30, 45, 4, 4, 0, 2, 0, 0, L" 5" }, /* e-spc */
+    { L"%D %F %R %T %r", 100, 0, 29, 14, 30, 45, 6, 28, 0, 46, 0, 0, L"01/29/00 2000-01-29 14:30 14:30:45 02:30:45 PM" }, /* aliases */
+    { L"%n %t", 100, 0, 29, 14, 30, 45, 6, 28, 0, 3, 0, 0, L"\x000a"" \x0009""" }, /* ws */
+    { L"%C", 100, 0, 29, 14, 30, 45, 6, 28, 0, 2, 0, 0, L"20" }, /* century */
+    { L"%u", 100, 0, 29, 14, 30, 45, 6, 28, 0, 1, 0, 0, L"6" }, /* isowday */
+    { L"%G %V %g", 100, 0, 29, 14, 30, 45, 6, 28, 0, 10, 0, 0, L"2000 04 00" }, /* isoweek */
+    { L"%q", 100, 0, 29, 14, 30, 45, 6, 28, 0, 0, 22, 1, L"" }, /* invalid-q */
+    { L"%E%O", 100, 0, 29, 14, 30, 45, 6, 28, 0, 2, 0, 0, L"%O" }, /* eo-modifiers */
+    { L"text-no-spec", 100, 0, 29, 14, 30, 45, 6, 28, 0, 12, 0, 0, L"text-no-spec" }, /* plain */
+    { L"", 100, 0, 29, 14, 30, 45, 6, 28, 0, 0, 0, 0, L"" }, /* empty */
+    { L"%Y", -1, 0, 1, 0, 0, 0, 0, 0, 0, 4, 0, 0, L"1899" }, /* yneg */
+    { L"%m", 100, -1, 29, 14, 30, 45, 6, 28, 0, 0, 22, 2, L"" }, /* monneg */
+    { L"%A", 100, 0, 29, 14, 30, 45, 7, 28, 0, 0, 22, 2, L"" }, /* wd7-invalid */
+    { L"%A", 100, 0, 29, 14, 30, 45, -1, 28, 0, 0, 22, 2, L"" }, /* wdneg */
+    { L"%B", 100, 12, 29, 14, 30, 45, 6, 28, 0, 0, 22, 2, L"" }, /* mon12-invalid */
+};
+
+/* Special rows: truncation at maxcount 8, maxcount 0, NULL format, NULL buffer */
+typedef struct
+{
+    size_t Ret;
+    int Errno;
+    int Iph;
+} WF_SPECIAL;
+
+static const WF_SPECIAL WfSpecialRows[4] =
+{
+    { 0, 34, 0 }, /* trunc8 */
+    { 0, 22, 1 }, /* maxcount0 */
+    { 0, 22, 1 }, /* nullfmt */
+    { 0, 22, 1 }, /* nullbuf */
+};
+
+/* Truncation output content for trunc8 (only when ret > 0) */
+static void CheckWftime(void)
+{
+    size_t i;
+    int IphBefore;
+
+    SetTz("UTC0");
+    for (i = 0; i < sizeof(WfRows) / sizeof(WfRows[0]); i++)
+    {
+        const WF_ROW *Row = &WfRows[i];
+        wchar_t Buf[256];
+        struct tm T;
+        size_t Ret;
+        int ErrorAfter;
+
+        memset(&T, 0, sizeof(T));
+        T.tm_year = Row->Year; T.tm_mon = Row->Mon; T.tm_mday = Row->Mday;
+        T.tm_hour = Row->Hour; T.tm_min = Row->Min; T.tm_sec = Row->Sec;
+        T.tm_wday = Row->Wday; T.tm_yday = Row->Yday; T.tm_isdst = Row->Isdst;
+        memset(Buf, 0xAA, sizeof(Buf));
+        IphBefore = g_IphCount;
+        errno = 0;
+        Ret = wcsftime(Buf, 256, Row->Fmt, &T);
+        ErrorAfter = errno;
+        ok(Ret == Row->Ret, "wf[%d]: ret=%u expected %u\n",
+           (int)i, (unsigned)Ret, (unsigned)Row->Ret);
+        ok(ErrorAfter == Row->Errno, "wf[%d]: errno=%d expected %d\n",
+           (int)i, ErrorAfter, Row->Errno);
+        ok(g_IphCount - IphBefore == Row->Iph, "wf[%d]: iph=%d expected %d\n",
+           (int)i, g_IphCount - IphBefore, Row->Iph);
+        if (Ret > 0 && Row->Out[0] != L'\0')
+            ok(wcscmp(Buf, Row->Out) == 0, "wf[%d]: out mismatch\n", (int)i);
+    }
+
+    /* trunc8: %Y-%m-%d %H:%M:%S into an 8-wide buffer */
+    {
+        wchar_t Buf8[8];
+        struct tm T;
+        size_t Ret;
+        int ErrorAfter;
+
+        memset(&T, 0, sizeof(T));
+        T.tm_year = 100; T.tm_mon = 0; T.tm_mday = 29;
+        T.tm_hour = 14; T.tm_min = 30; T.tm_sec = 45; T.tm_wday = 6; T.tm_yday = 28;
+        memset(Buf8, 0xAA, sizeof(Buf8));
+        IphBefore = g_IphCount;
+        errno = 0;
+        Ret = wcsftime(Buf8, 8, L"%Y-%m-%d %H:%M:%S", &T);
+        ErrorAfter = errno;
+        ok(Ret == WfSpecialRows[0].Ret, "wf-trunc8: ret=%u expected %u\n",
+           (unsigned)Ret, (unsigned)WfSpecialRows[0].Ret);
+        ok(ErrorAfter == WfSpecialRows[0].Errno, "wf-trunc8: errno=%d expected %d\n",
+           ErrorAfter, WfSpecialRows[0].Errno);
+    }
+
+    /* maxcount 0 */
+    {
+        wchar_t Buf4[4] = { 0 };
+        struct tm T;
+        size_t Ret;
+        int ErrorAfter;
+
+        memset(&T, 0, sizeof(T));
+        T.tm_year = 100; T.tm_wday = 6; T.tm_mon = 0; T.tm_mday = 29;
+        IphBefore = g_IphCount;
+        errno = 0;
+        Ret = wcsftime(Buf4, 0, L"%Y", &T);
+        ErrorAfter = errno;
+        ok(Ret == WfSpecialRows[1].Ret, "wf-mc0: ret=%u expected %u\n",
+           (unsigned)Ret, (unsigned)WfSpecialRows[1].Ret);
+        ok(ErrorAfter == WfSpecialRows[1].Errno, "wf-mc0: errno=%d expected %d\n",
+           ErrorAfter, WfSpecialRows[1].Errno);
+        ok(g_IphCount - IphBefore == WfSpecialRows[1].Iph, "wf-mc0: iph=%d expected %d\n",
+           g_IphCount - IphBefore, WfSpecialRows[1].Iph);
+    }
+
+    /* NULL format */
+    {
+        wchar_t Buf4[4] = { 0 };
+        struct tm T;
+        size_t Ret;
+        int ErrorAfter;
+
+        memset(&T, 0, sizeof(T));
+        T.tm_year = 100; T.tm_wday = 6; T.tm_mon = 0; T.tm_mday = 29;
+        IphBefore = g_IphCount;
+        errno = 0;
+        Ret = wcsftime(Buf4, 4, NULL, &T);
+        ErrorAfter = errno;
+        ok(Ret == WfSpecialRows[2].Ret, "wf-nullfmt: ret=%u expected %u\n",
+           (unsigned)Ret, (unsigned)WfSpecialRows[2].Ret);
+        ok(ErrorAfter == WfSpecialRows[2].Errno, "wf-nullfmt: errno=%d expected %d\n",
+           ErrorAfter, WfSpecialRows[2].Errno);
+        ok(g_IphCount - IphBefore == WfSpecialRows[2].Iph, "wf-nullfmt: iph=%d expected %d\n",
+           g_IphCount - IphBefore, WfSpecialRows[2].Iph);
+    }
+
+    /* NULL buffer */
+    {
+        struct tm T;
+        size_t Ret;
+        int ErrorAfter;
+
+        memset(&T, 0, sizeof(T));
+        T.tm_year = 100; T.tm_wday = 6; T.tm_mon = 0; T.tm_mday = 29;
+        IphBefore = g_IphCount;
+        errno = 0;
+        Ret = wcsftime(NULL, 4, L"%Y", &T);
+        ErrorAfter = errno;
+        ok(Ret == WfSpecialRows[3].Ret, "wf-nullbuf: ret=%u expected %u\n",
+           (unsigned)Ret, (unsigned)WfSpecialRows[3].Ret);
+        ok(ErrorAfter == WfSpecialRows[3].Errno, "wf-nullbuf: errno=%d expected %d\n",
+           ErrorAfter, WfSpecialRows[3].Errno);
+        ok(g_IphCount - IphBefore == WfSpecialRows[3].Iph, "wf-nullbuf: iph=%d expected %d\n",
+           g_IphCount - IphBefore, WfSpecialRows[3].Iph);
+    }
+}
+
+
 START_TEST(timefmt)
 {
     size_t i;
@@ -208,4 +390,6 @@ START_TEST(timefmt)
     SetTz("UTC0");
     for (i = 0; i < sizeof(SfRows) / sizeof(SfRows[0]); i++)
         CheckSf(&SfRows[i], (int)i);
+
+    CheckWftime();
 }
