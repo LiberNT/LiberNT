@@ -106,6 +106,7 @@ static NTSTATUS Access(KSPROPERTY_AUDIO Property, ULONG Verb, LONG Channel, PLON
 
 static struct Change Other;
 static pthread_t OtherThread;
+static BOOLEAN OtherStarted;
 
 static void *RunOther(void *Context)
 {
@@ -123,11 +124,15 @@ extern "C" int HdaCodecSetQuarterDb(HDACODEC *Codec, unsigned Index, const int Q
     if (++CodecCalls == 1)
     {
         OtherWaits = OtherDone = FALSE;
-        HOST_CHECK(pthread_create(&OtherThread, NULL, RunOther, NULL) == 0);
-        pthread_mutex_lock(&Gate);
-        while (!OtherWaits && !OtherDone)
-            pthread_cond_wait(&Changed, &Gate);
-        pthread_mutex_unlock(&Gate);
+        OtherStarted = pthread_create(&OtherThread, NULL, RunOther, NULL) == 0;
+        HOST_CHECK(OtherStarted);
+        if (OtherStarted)
+        {
+            pthread_mutex_lock(&Gate);
+            while (!OtherWaits && !OtherDone)
+                pthread_cond_wait(&Changed, &Gate);
+            pthread_mutex_unlock(&Gate);
+        }
     }
     else if (SecondError != 0)
     {
@@ -149,6 +154,7 @@ static void Run(const char *Name, KSPROPERTY_AUDIO FirstProperty, LONG FirstValu
     Endpoint->Volume[0] = Endpoint->Volume[1] = -20 * HDA_QUARTER_DB;
     Endpoint->Mute[0] = Endpoint->Mute[1] = TRUE;
     CodecCalls = 0;
+    OtherStarted = FALSE;
     StoredValid = FALSE;
     SecondError = OtherError;
     Other.Property = OtherProperty;
@@ -156,7 +162,8 @@ static void Run(const char *Name, KSPROPERTY_AUDIO FirstProperty, LONG FirstValu
     Other.Value = OtherValue;
 
     Status = Access(FirstProperty, KSPROPERTY_TYPE_SET, 0, &Value);
-    pthread_join(OtherThread, NULL);
+    if (OtherStarted)
+        pthread_join(OtherThread, NULL);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: the first change returned 0x%08X", Name, (unsigned)Status);
     HOST_CHECK_MSG(NT_SUCCESS(Other.Status) == !OtherError, "%s: the other change returned 0x%08X", Name, (unsigned)Other.Status);
     HOST_CHECK_MSG(CodecCalls == 2, "%s: %u codec writes", Name, (unsigned)CodecCalls);
