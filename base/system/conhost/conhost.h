@@ -140,6 +140,9 @@ struct console
     unsigned int           tty_cursor_x;        /* tty cursor position */
     unsigned int           tty_cursor_y;
     unsigned int           tty_attr;            /* current tty char attributes */
+#ifdef __REACTOS__
+    COLORREF               tty_fg, tty_bg;
+#endif
     int                    tty_cursor_visible;  /* tty cursor visibility flag */
 #ifdef __REACTOS__
     struct console_alias_exe *alias_exes;

@@ -10,14 +10,15 @@
 #include <string.h>
 
 static const WCHAR Sample[] =
-    L"[ZH] \x7248\x672c \x7248\x6743\x6240\x6709 \x56e2\x961f\x3002 [/ZH]\r\n";
+    L"[ZH] \x7248\x672c \x7248\x6743\x6240\x6709 \x56e2\x961f\x3002 [/ZH]\r\n"
+    L"\x1b[38;2;221;123;67mProgress\x1b[48;2;42;43;44m 50%\x1b[39m done\x1b[49m!\r\n";
 static const CHAR Expected[] =
     "[ZH] \xe7\x89\x88\xe6\x9c\xac \xe7\x89\x88\xe6\x9d\x83\xe6\x89\x80\xe6\x9c\x89 "
     "\xe5\x9b\xa2\xe9\x98\x9f\xe3\x80\x82 [/ZH]";
 
 static HANDLE OutputPipe;
 static DWORD Used;
-static CHAR Output[4096];
+static CHAR Output[4097];
 static BOOL Overflow;
 
 static DWORD WINAPI
@@ -28,7 +29,7 @@ ReadOutput(void *Unused)
     UNREFERENCED_PARAMETER(Unused);
     while (ReadFile(OutputPipe, buffer, sizeof(buffer), &size, NULL) && size)
     {
-        if (size > sizeof(Output) - Used)
+        if (size >= sizeof(Output) - Used)
             Overflow = TRUE;
         else if (!Overflow)
         {
@@ -82,12 +83,13 @@ ContainsSample(void)
 static DWORD
 WriteSample(void)
 {
-    HANDLE output = CreateFileW(L"CONOUT$", GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
+    HANDLE output = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                 NULL, OPEN_EXISTING, 0, NULL);
     if (output == INVALID_HANDLE_VALUE)
         return 1;
     DWORD written = 0;
-    BOOL success = WriteConsoleW(output, Sample, ARRAYSIZE(Sample) - 1, &written, NULL);
+    BOOL success = SetConsoleMode(output, ENABLE_PROCESSED_OUTPUT | ENABLE_WRAP_AT_EOL_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING) &&
+                   WriteConsoleW(output, Sample, ARRAYSIZE(Sample) - 1, &written, NULL);
     CloseHandle(output);
     return !success || written != ARRAYSIZE(Sample) - 1;
 }
@@ -110,10 +112,7 @@ START_TEST(PseudoConsoleVtOutput)
 
     if (winetest_get_mainargs(&args) >= 3 && !strcmp(args[2], "child"))
     {
-        DWORD result = WriteSample();
-        if (!result)
-            Sleep(500);
-        ExitProcess(result);
+        ExitProcess(WriteSample());
     }
 
     HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
@@ -191,5 +190,9 @@ cleanup:
     ok(!setup && !child && !Overflow, "Pseudoconsole setup %lu, child %lu, overflow %u\n",
        setup, child, Overflow);
     if (!setup && !child && !Overflow)
+    {
         ok(ContainsSample(), "Each wide character should appear exactly once in the UTF-8 output\n");
+        ok(strstr(Output, "38;2;221;123;67") != NULL, "Missing RGB foreground\n");
+        ok(strstr(Output, "48;2;42;43;44") != NULL, "Missing RGB background\n");
+    }
 }
