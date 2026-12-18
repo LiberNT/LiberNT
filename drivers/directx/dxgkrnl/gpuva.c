@@ -2205,6 +2205,17 @@ DxgkpWaitOutKmdReset(
 }
 
 BOOLEAN
+DxgkWaitOutKmdReset(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PDXGKRNL_DEVICE Device)
+{
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Device == NULL || Device->Adapter == Adapter);
+    return DxgkpWaitOutKmdReset(Adapter, Device);
+}
+
+BOOLEAN
 DxgkBeginKmdTransactionAcrossReset(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_opt_ PDXGKRNL_DEVICE Device)
