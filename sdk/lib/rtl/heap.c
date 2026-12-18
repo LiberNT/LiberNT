@@ -32,6 +32,27 @@
 #define HEAP_INITIAL_COMMIT_ALIGN (0x400 * sizeof(PVOID))
 #define HEAP_MAX_GROW_SIZE 0xFD0000
 
+FORCEINLINE
+UCHAR
+RtlpHeapEntryComputeChecksum(PHEAP_ENTRY Entry)
+{
+    return LOBYTE(Entry->Size) ^ HIBYTE(Entry->Size) ^ Entry->Flags;
+}
+
+FORCEINLINE
+VOID
+RtlpHeapEntrySetChecksum(PHEAP_ENTRY Entry)
+{
+    Entry->SmallTagIndex = RtlpHeapEntryComputeChecksum(Entry);
+}
+
+FORCEINLINE
+BOOLEAN
+RtlpHeapEntryChecksumIsValid(PHEAP_ENTRY Entry)
+{
+    return Entry->SmallTagIndex == RtlpHeapEntryComputeChecksum(Entry);
+}
+
 C_ASSERT(FIELD_OFFSET(HEAP, FreeHints) + HEAP_FREE_HINT_COUNT * sizeof(PLIST_ENTRY) +
          (ROUND_UP(HEAP_FREE_HINT_COUNT, RTL_BITS_OF(ULONG)) / RTL_BITS_OF(ULONG)) * sizeof(ULONG) +
          sizeof(HEAP_LOCK) + HEAP_LFH_USAGE_SLOTS * sizeof(USHORT) + 2 * HEAP_ENTRY_SIZE <= PAGE_SIZE);
@@ -217,7 +238,7 @@ RtlpCloseCommittedRun(PHEAP_SEGMENT Segment,
     {
         ClosingEntry->Size = (USHORT)ClosingSize;
         ClosingEntry->Flags = HEAP_ENTRY_BUSY | HEAP_ENTRY_LAST_ENTRY;
-        ClosingEntry->SmallTagIndex = 0;
+        RtlpHeapEntrySetChecksum(ClosingEntry);
         ClosingEntry->SegmentOffset = Segment->Entry.SegmentOffset;
         ClosingEntry->UnusedBytes = 0;
     }
@@ -249,6 +270,15 @@ RtlpCloseCommittedRun(PHEAP_SEGMENT Segment,
 
     return (PHEAP_FREE_ENTRY)FirstEntry;
 }
+
+/* GLOBALS ********************************************************************/
+
+/* Application verifier engine arbitration. When the verifier engine was
+   mini-loaded during process initialization, this table is a copy of the
+   engine heap table and all page heap heaps are dispatched through it.
+   Otherwise it stays zeroed and RtlpPageHeapEnabled is FALSE. */
+BOOLEAN RtlpPageHeapEnabled;
+RTL_VERIFIER_HEAP_TABLE RtlpVerifierHeapTable;
 
 /* FUNCTIONS *****************************************************************/
 
@@ -307,7 +337,7 @@ RtlpInitializeHeap(OUT PHEAP Heap,
     /* Initialise the Heap Entry header containing the Heap header */
     Heap->Entry.Size = (USHORT)(HeaderSize >> HEAP_ENTRY_SHIFT);
     Heap->Entry.Flags = HEAP_ENTRY_BUSY;
-    Heap->Entry.SmallTagIndex = LOBYTE(Heap->Entry.Size) ^ HIBYTE(Heap->Entry.Size) ^ Heap->Entry.Flags;
+    RtlpHeapEntrySetChecksum(&Heap->Entry);
     Heap->Entry.PreviousSize = 0;
     Heap->Entry.SegmentOffset = 0;
     Heap->Entry.UnusedBytes = 0;
@@ -415,6 +445,8 @@ RtlpInsertFreeBlockHelper(PHEAP Heap,
         /* Clear out all flags except the last entry one */
         FreeEntry->Flags &= HEAP_ENTRY_LAST_ENTRY;
     }
+
+    RtlpHeapEntrySetChecksum((PHEAP_ENTRY)FreeEntry);
 
     /* See if this should go to the dedicated list */
     if (BlockSize > Heap->FreeHintBitmap.SizeOfBitMap)
@@ -1003,7 +1035,7 @@ RtlpInitializeHeapSegment(IN OUT PHEAP Heap,
             Segment->Entry.Size++;
         }
         Segment->Entry.Flags = HEAP_ENTRY_BUSY;
-        Segment->Entry.SmallTagIndex = LOBYTE(Segment->Entry.Size) ^ HIBYTE(Segment->Entry.Size) ^ Segment->Entry.Flags;
+        RtlpHeapEntrySetChecksum(&Segment->Entry);
         Segment->Entry.PreviousSize = 0;
         Segment->Entry.SegmentOffset = SegmentIndex;
         Segment->Entry.UnusedBytes = 0;
@@ -1449,17 +1481,22 @@ RtlCreateHeap(ULONG Flags,
     NTSTATUS Status;
     ULONG MaxBlockSize;
 
-    /* Check for a special heap */
+    /*
+     * Check for a special heap. When the verifier engine is active it owns
+     * heap creation through the heap table it published to ntdll (open
+     * reference: Alex Ionescu, "Hooking Nirvana", RECON 2015 — see
+     * sdk/include/libernt/verifier.h). The fall-through to an ordinary
+     * heap when the engine declines, and the Parameters == -1 backing-heap
+     * recursion bypass, are black-box Windows 11 behavioral parity.
+     */
     if (RtlpPageHeapEnabled && !Addr && !Lock)
     {
-        Heap = RtlpPageHeapCreate(Flags, Addr, TotalSize, CommitSize, Lock, Parameters);
+        Heap = RtlpVerifierHeapTable.CreateHeap(Flags, Addr, TotalSize, CommitSize, Lock, Parameters);
         if (Heap) return Heap;
 
         /* Reset a special Parameters == -1 hack */
         if ((ULONG_PTR)Parameters == (ULONG_PTR)-1)
             Parameters = NULL;
-        else
-            DPRINT1("Enabling page heap failed\n");
     }
 
     /* TODO: HEAP_CREATE_SEGMENT_HEAP and HEAP_CREATE_HARDENED are accepted, but no segment heap exists; an NT heap is created */
@@ -1793,7 +1830,7 @@ RtlDestroyHeap(HANDLE HeapPtr) /* [in] Handle of heap */
     if (!HeapPtr) return NULL;
 
     /* Call page heap routine if required */
-    if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS) return RtlpPageHeapDestroy(HeapPtr);
+    if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS) return RtlpVerifierHeapTable.DestroyHeap(HeapPtr);
 
     /* Call special heap */
     if (RtlpHeapIsSpecial(Heap->Flags))
@@ -2012,6 +2049,8 @@ RtlpSplitEntry(PHEAP Heap,
     if (FreeFlags & HEAP_ENTRY_LAST_ENTRY)
         InUseEntry->Flags |= HEAP_ENTRY_LAST_ENTRY;
 
+    RtlpHeapEntrySetChecksum(InUseEntry);
+
     return InUseEntry;
 }
 
@@ -2061,6 +2100,7 @@ RtlpAllocateNonDedicated(PHEAP Heap,
         {
             RtlFillMemory((PCHAR)(InUseEntry + 1) + Size, sizeof(HEAP_ENTRY), HEAP_TAIL_FILL);
             InUseEntry->Flags |= HEAP_ENTRY_FILL_PATTERN;
+            RtlpHeapEntrySetChecksum(InUseEntry);
         }
 
         /* Prepare extra if it's present */
@@ -2252,6 +2292,7 @@ RtlAllocateHeap(IN PVOID HeapPtr,
         {
             RtlFillMemory((PCHAR)(InUseEntry + 1) + Size, sizeof(HEAP_ENTRY), HEAP_TAIL_FILL);
             InUseEntry->Flags |= HEAP_ENTRY_FILL_PATTERN;
+            RtlpHeapEntrySetChecksum(InUseEntry);
         }
 
         /* Prepare extra if it's present */
@@ -2305,6 +2346,7 @@ RtlAllocateHeap(IN PVOID HeapPtr,
             RtlFillMemory((PCHAR)(VirtualBlock + 1) + Size, sizeof(HEAP_ENTRY), HEAP_TAIL_FILL);
             VirtualBlock->BusyBlock.Flags |= HEAP_ENTRY_FILL_PATTERN;
         }
+        RtlpHeapEntrySetChecksum(&VirtualBlock->BusyBlock);
 
         /* Insert it into the list of virtual allocations */
         InsertTailList(&Heap->VirtualAllocdBlocks, &VirtualBlock->Entry);
@@ -2412,6 +2454,17 @@ RtlpReportInvalidFree(HANDLE HeapPtr, PVOID Ptr)
 #endif /* DBG */
 }
 
+VOID
+RtlpReportHeapCorruption(PHEAP Heap,
+                         PHEAP_ENTRY HeapEntry)
+{
+    DPRINT1("HEAP %p: corrupted entry header at %p (size %x flags %x tag %x)\n",
+            Heap, HeapEntry, HeapEntry->Size, HeapEntry->Flags, HeapEntry->SmallTagIndex);
+
+    if (RtlpGetMode() == UserMode)
+        NtTerminateProcess(NtCurrentProcess(), STATUS_HEAP_CORRUPTION);
+}
+
 static
 BOOLEAN
 RtlpIsLinkedFreeEntry(PHEAP Heap, PHEAP_ENTRY HeapEntry)
@@ -2439,6 +2492,12 @@ RtlpIsValidBusyEntry(PHEAP Heap, PHEAP_ENTRY HeapEntry)
 
     _SEH2_TRY
     {
+        if (!RtlpHeapEntryChecksumIsValid(HeapEntry))
+        {
+            RtlpReportHeapCorruption(Heap, HeapEntry);
+            _SEH2_LEAVE;
+        }
+
         if (HeapEntry->Flags & HEAP_ENTRY_VIRTUAL_ALLOC)
         {
             Valid = ((ULONG_PTR)CONTAINING_RECORD(HeapEntry, HEAP_VIRTUAL_ALLOC_ENTRY, BusyBlock) & (PAGE_SIZE - 1)) == 0;
@@ -2459,6 +2518,11 @@ RtlpIsValidBusyEntry(PHEAP Heap, PHEAP_ENTRY HeapEntry)
         if (!(HeapEntry->Flags & HEAP_ENTRY_LAST_ENTRY))
         {
             Neighbor = HeapEntry + HeapEntry->Size;
+            if (!RtlpHeapEntryChecksumIsValid(Neighbor))
+            {
+                RtlpReportHeapCorruption(Heap, Neighbor);
+                _SEH2_LEAVE;
+            }
             if (Neighbor->PreviousSize != HeapEntry->Size)
                 _SEH2_LEAVE;
             if (!(Neighbor->Flags & HEAP_ENTRY_BUSY) &&
@@ -2847,6 +2911,7 @@ RtlpGrowBlockInPlace (IN PHEAP Heap,
     /* Copy user settable flags */
     InUseEntry->Flags &= ~HEAP_ENTRY_SETTABLE_FLAGS;
     InUseEntry->Flags |= ((Flags & HEAP_SETTABLE_USER_FLAGS) >> 4);
+    RtlpHeapEntrySetChecksum(InUseEntry);
 
     /* Return success */
     return TRUE;
@@ -3199,6 +3264,8 @@ RtlReAllocateHeap(HANDLE HeapPtr,
                 }
             }
         }
+
+        RtlpHeapEntrySetChecksum(InUseEntry);
     }
     else
     {
@@ -3238,12 +3305,6 @@ RtlReAllocateHeap(HANDLE HeapPtr,
                         Flags |= OldExtra->TagIndex << HEAP_TAG_SHIFT;
                     }
                 }
-                else if (InUseEntry->SmallTagIndex)
-                {
-                    /* Take small tag index into account */
-                    Flags |= InUseEntry->SmallTagIndex << HEAP_TAG_SHIFT;
-                }
-
                 /* Allocate new block from the heap */
                 NewBaseAddress = RtlAllocateHeap(HeapPtr,
                                                  Flags & ~HEAP_ZERO_MEMORY,
@@ -3380,7 +3441,7 @@ RtlLockHeap(IN HANDLE HeapPtr)
     /* Check for page heap */
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
     {
-        return RtlpPageHeapLock(Heap);
+        return RtlpVerifierHeapTable.LockHeap(Heap);
     }
 
     /* Check if it's really a heap */
@@ -3417,7 +3478,7 @@ RtlUnlockHeap(HANDLE HeapPtr)
     /* Check for page heap */
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
     {
-        return RtlpPageHeapUnlock(Heap);
+        return RtlpVerifierHeapTable.UnlockHeap(Heap);
     }
 
     /* Check if it's really a heap */
@@ -3996,7 +4057,7 @@ BOOLEAN NTAPI RtlValidateHeap(
 
     /* Check for page heap */
     if (Heap->ForceFlags & HEAP_FLAG_PAGE_ALLOCS)
-        return RtlpDebugPageHeapValidate(HeapPtr, Flags, Block);
+        return RtlpVerifierHeapTable.ValidateHeap(HeapPtr, Flags, Block);
 
     /* Check signature */
     if (Heap->Signature != HEAP_SIGNATURE)
@@ -4156,6 +4217,7 @@ RtlSetUserFlagsHeap(IN PVOID HeapHandle,
             /* Set / reset flags */
             HeapEntry->Flags &= ~(UserFlagsReset >> 4);
             HeapEntry->Flags |= (UserFlagsSet >> 4);
+            RtlpHeapEntrySetChecksum(HeapEntry);
             FlagsSet = TRUE;
         }
     }

@@ -1,7 +1,33 @@
 #ifndef REACTOS_VERIFIER_H
 #define REACTOS_VERIFIER_H
 
+/*
+ * Application Verifier contract provenance (open sources only):
+ *
+ * - DLL_PROCESS_VERIFIER (4), the provider descriptor contract and the
+ *   thunk/dll descriptor layouts are published in:
+ *   Pavel Yosifovich, "Building a Verifier DLL",
+ *   https://scorpiosoftware.net/2024/06/01/building-a-verifier-dll/
+ *   and in the public Application Verifier custom-provider references
+ *   (kernelmode.info forum thread t=3418, ReactOS public headers).
+ *
+ * - The verifier engine handshake architecture (ntdll mini-loads
+ *   verifier.dll through AvrfMiniLoadDll before other DLLs, passes an
+ *   RTL_VERIFIER_HELPER_TABLE in, and receives an RTL_VERIFIER_HEAP_TABLE
+ *   back through which heap operations are hooked) is published in:
+ *   Alex Ionescu, "Hooking Nirvana: Stealthy Instrumentation Techniques",
+ *   RECON 2015,
+ *   https://publications.alex-ionescu.com/Recon/Recon%202015%20-%20Hooking%20Nirvana%20-%20Stealthy%20Instrumentation%20Techniques.pdf
+ *
+ * - Details not covered by the open literature (exact table population
+ *   order, stop dispatch semantics, heap arbitration) were established
+ *   by black-box observation of Windows 11 behavior only (documented in
+ *   Microsoft Learn Application Verifier stop-code references and
+ *   validated by the ApplicationVerifier apitest matrix on both OSes).
+ *   No disassembly of Microsoft binaries was used.
+ */
 #define DLL_PROCESS_VERIFIER 4
+#define DLL_PROCESS_VERIFIER_TABLE 5
 
 typedef VOID (NTAPI* RTL_VERIFIER_DLL_LOAD_CALLBACK) (PWSTR DllName, PVOID DllBase, SIZE_T DllSize, PVOID Reserved);
 typedef VOID (NTAPI* RTL_VERIFIER_DLL_UNLOAD_CALLBACK) (PWSTR DllName, PVOID DllBase, SIZE_T DllSize, PVOID Reserved);
@@ -38,6 +64,65 @@ typedef struct _RTL_VERIFIER_PROVIDER_DESCRIPTOR {
     // Provider field
     RTL_VERIFIER_NTDLLHEAPFREE_CALLBACK ProviderNtdllHeapFreeCallback;
 } RTL_VERIFIER_PROVIDER_DESCRIPTOR, *PRTL_VERIFIER_PROVIDER_DESCRIPTOR;
+
+typedef PVOID (NTAPI *RTL_VERIFIER_HEAP_ALLOCATE_ROUTINE)(PVOID HeapHandle, ULONG Flags, SIZE_T Size);
+typedef PVOID (NTAPI *RTL_VERIFIER_HEAP_REALLOCATE_ROUTINE)(PVOID HeapHandle, ULONG Flags, PVOID BaseAddress, SIZE_T Size);
+typedef BOOLEAN (NTAPI *RTL_VERIFIER_HEAP_FREE_ROUTINE)(PVOID HeapHandle, ULONG Flags, PVOID BaseAddress);
+typedef HANDLE (NTAPI *RTL_VERIFIER_HEAP_CREATE_ROUTINE)(ULONG Flags, PVOID Address, SIZE_T TotalSize, SIZE_T CommitSize, PVOID Lock, PRTL_HEAP_PARAMETERS Parameters);
+typedef PVOID (NTAPI *RTL_VERIFIER_HEAP_DESTROY_ROUTINE)(PVOID HeapHandle);
+typedef BOOLEAN (NTAPI *RTL_VERIFIER_HEAP_LOCK_ROUTINE)(PVOID HeapHandle);
+typedef BOOLEAN (NTAPI *RTL_VERIFIER_HEAP_VALIDATE_ROUTINE)(PVOID HeapHandle, ULONG Flags, PVOID BaseAddress);
+typedef SIZE_T (NTAPI *RTL_VERIFIER_HEAP_SIZE_ROUTINE)(PVOID HeapHandle, ULONG Flags, PVOID BaseAddress);
+typedef BOOLEAN (NTAPI *RTL_VERIFIER_HEAP_GETUSERINFO_ROUTINE)(PVOID HeapHandle, ULONG Flags, PVOID BaseAddress, PVOID *UserValue, PULONG UserFlags);
+typedef BOOLEAN (NTAPI *RTL_VERIFIER_HEAP_SETUSERVALUE_ROUTINE)(PVOID HeapHandle, ULONG Flags, PVOID BaseAddress, PVOID UserValue);
+typedef BOOLEAN (NTAPI *RTL_VERIFIER_HEAP_SETUSERFLAGS_ROUTINE)(PVOID HeapHandle, ULONG Flags, PVOID BaseAddress, ULONG UserFlagsMask, ULONG UserFlagsBits);
+
+typedef struct _RTL_VERIFIER_HEAP_TABLE {
+    ULONG Length;
+    RTL_VERIFIER_HEAP_ALLOCATE_ROUTINE AllocateHeap;
+    RTL_VERIFIER_HEAP_REALLOCATE_ROUTINE ReAllocateHeap;
+    RTL_VERIFIER_HEAP_FREE_ROUTINE FreeHeap;
+    RTL_VERIFIER_HEAP_CREATE_ROUTINE CreateHeap;
+    RTL_VERIFIER_HEAP_DESTROY_ROUTINE DestroyHeap;
+    PVOID ExtendHeap;
+    PVOID GetProcessHeaps;
+    PVOID WalkHeap;
+    RTL_VERIFIER_HEAP_LOCK_ROUTINE LockHeap;
+    RTL_VERIFIER_HEAP_LOCK_ROUTINE UnlockHeap;
+    PVOID IsHeapLocked;
+    RTL_VERIFIER_HEAP_VALIDATE_ROUTINE ValidateHeap;
+    RTL_VERIFIER_HEAP_SETUSERVALUE_ROUTINE SetUserValue;
+    RTL_VERIFIER_HEAP_GETUSERINFO_ROUTINE GetUserInfo;
+    RTL_VERIFIER_HEAP_SETUSERFLAGS_ROUTINE SetUserFlags;
+    PVOID SerializeHeap;
+    RTL_VERIFIER_HEAP_SIZE_ROUTINE SizeHeap;
+    PVOID CompactHeap;
+    PVOID ZeroHeap;
+    PVOID QueryVerifierOptions;
+    PVOID SetVerifierOptions;
+} RTL_VERIFIER_HEAP_TABLE, *PRTL_VERIFIER_HEAP_TABLE;
+
+typedef struct _RTL_VERIFIER_HELPER_TABLE {
+    ULONG Length;
+    PVOID RtlpGetStackTraceAddress;
+    RTL_VERIFIER_NTDLLHEAPFREE_CALLBACK AvrfInternalHeapFreeNotification;
+    PVOID RtlLogStackTrace;
+    PUNICODE_STRING ImagePathName;
+    PVOID RtlCommitDebugInfo;
+    PVOID RtlSetProcessDebugInformation;
+    PVOID RtlQueryImageFileExecutionOptions;
+    PULONG PageHeapFlags;
+    PRTL_VERIFIER_HEAP_TABLE HeapTable;
+    PRTL_VERIFIER_PROVIDER_DESCRIPTOR ProviderDescriptor;
+    HANDLE ImageFileOptionsKey;
+    PVOID NtdllBase;
+    PVOID RtlpGetStackTraceAddressEx;
+    PVOID RtlReleaseStackTrace;
+    PVOID RtlStdInitializeStackDatabase;
+    PVOID RtlStdDeleteStackDatabase;
+    PVOID RtlStdLogStackTrace;
+    PVOID RtlStdReleaseStackTrace;
+} RTL_VERIFIER_HELPER_TABLE, *PRTL_VERIFIER_HELPER_TABLE;
 
 
 // VerifierFlags
