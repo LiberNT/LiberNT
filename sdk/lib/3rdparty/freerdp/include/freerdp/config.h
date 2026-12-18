@@ -32,7 +32,7 @@
 /* #undef WITH_SWSCALE_LOADING */
 /* #undef WITH_RDPSND_DSOUND */
 
-/* #undef WITH_WINMM */
+#define WITH_WINMM
 /* #undef WITH_MACAUDIO */
 /* #undef WITH_OSS */
 /* #undef WITH_ALSA */
@@ -63,7 +63,7 @@
 /* #undef WITH_FFMPEG_HWACCEL */
 
 #define WITH_CHANNELS
-/* #undef WITH_CLIENT_CHANNELS */
+#define WITH_CLIENT_CHANNELS
 #define WITH_SERVER_CHANNELS
 
 /* #undef WITH_CHANNEL_GFXREDIR */
@@ -73,30 +73,30 @@
 /* #undef WITH_RDPDR */
 
 /* Channels */
-/* #undef CHANNEL_AINPUT */
-/* #undef CHANNEL_AINPUT_CLIENT */
+#define CHANNEL_AINPUT
+#define CHANNEL_AINPUT_CLIENT
 /* #undef CHANNEL_AINPUT_SERVER */
-/* #undef CHANNEL_AUDIN */
-/* #undef CHANNEL_AUDIN_CLIENT */
+#define CHANNEL_AUDIN
+#define CHANNEL_AUDIN_CLIENT
 /* #undef CHANNEL_AUDIN_SERVER */
-/* #undef CHANNEL_CLIPRDR */
-/* #undef CHANNEL_CLIPRDR_CLIENT */
+#define CHANNEL_CLIPRDR
+#define CHANNEL_CLIPRDR_CLIENT
 /* #undef CHANNEL_CLIPRDR_SERVER */
 #define CHANNEL_DISP
-/* #undef CHANNEL_DISP_CLIENT */
+#define CHANNEL_DISP_CLIENT
 #define CHANNEL_DISP_SERVER
 #define CHANNEL_DRDYNVC
 #define CHANNEL_DRDYNVC_CLIENT
 #define CHANNEL_DRDYNVC_SERVER
-/* #undef CHANNEL_DRIVE */
-/* #undef CHANNEL_DRIVE_CLIENT */
+#define CHANNEL_DRIVE
+#define CHANNEL_DRIVE_CLIENT
 /* #undef CHANNEL_DRIVE_SERVER */
 
 /* #undef CHANNEL_ECHO */
 /* #undef CHANNEL_ECHO_CLIENT */
 /* #undef CHANNEL_ECHO_SERVER */
-/* #undef CHANNEL_ENCOMSP */
-/* #undef CHANNEL_ENCOMSP_CLIENT */
+#define CHANNEL_ENCOMSP
+#define CHANNEL_ENCOMSP_CLIENT
 /* #undef CHANNEL_ENCOMSP_SERVER */
 /* #undef CHANNEL_GEOMETRY */
 /* #undef CHANNEL_GEOMETRY_CLIENT */
@@ -125,8 +125,8 @@
 /* #undef CHANNEL_PRINTER */
 /* #undef CHANNEL_PRINTER_CLIENT */
 /* #undef CHANNEL_PRINTER_SERVER */
-/* #undef CHANNEL_RAIL */
-/* #undef CHANNEL_RAIL_CLIENT */
+#define CHANNEL_RAIL
+#define CHANNEL_RAIL_CLIENT
 /* #undef CHANNEL_RAIL_SERVER */
 /* #undef CHANNEL_RDPAPPLIST */
 /* #undef CHANNEL_RDPAPPLIST_CLIENT */
@@ -143,11 +143,11 @@
 /* #undef CHANNEL_RDPEWA */
 /* #undef CHANNEL_RDPEWA_CLIENT */
 /* #undef CHANNEL_RDPEWA_SERVER */
-/* #undef CHANNEL_RDPEI */
-/* #undef CHANNEL_RDPEI_CLIENT */
+#define CHANNEL_RDPEI
+#define CHANNEL_RDPEI_CLIENT
 /* #undef CHANNEL_RDPEI_SERVER */
 #define CHANNEL_RDPGFX
-/* #undef CHANNEL_RDPGFX_CLIENT */
+#define CHANNEL_RDPGFX_CLIENT
 #define CHANNEL_RDPGFX_SERVER
 /** If defined mouse cursor channel support is available.
  *
@@ -166,8 +166,8 @@
  *  \since version 3.0.0
  */
 /* #undef CHANNEL_RDPEMSC_SERVER */
-/* #undef CHANNEL_RDPSND */
-/* #undef CHANNEL_RDPSND_CLIENT */
+#define CHANNEL_RDPSND
+#define CHANNEL_RDPSND_CLIENT
 /* #undef CHANNEL_RDPSND_SERVER */
 /* #undef CHANNEL_REMDESK */
 /* #undef CHANNEL_REMDESK_CLIENT */

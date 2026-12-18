@@ -263,6 +263,18 @@ diff -ruN a/include/freerdp/api.h b/include/freerdp/api.h
  #ifdef FREERDP_EXPORTS
  #ifdef __GNUC__
  #define FREERDP_API __attribute__((dllexport))
+diff -ruN a/include/freerdp/channels/rdpdr.h b/include/freerdp/channels/rdpdr.h
+--- a/include/freerdp/channels/rdpdr.h
++++ b/include/freerdp/channels/rdpdr.h
+@@ -304,7 +304,7 @@
+ 	FILE_DEVICE_SECURE_OPEN = 0x00000100
+ };
+ 
+-#ifndef __MINGW32__
++#if !defined(__MINGW32__) || defined(__REACTOS__)
+ enum FILE_FS_INFORMATION_CLASS
+ {
+ 	FileFsVolumeInformation = 1,
 diff -ruN a/include/freerdp/server/rdpdr.h b/include/freerdp/server/rdpdr.h
 --- a/include/freerdp/server/rdpdr.h
 +++ b/include/freerdp/server/rdpdr.h
