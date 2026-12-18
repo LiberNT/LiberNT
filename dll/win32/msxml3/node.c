@@ -2191,6 +2191,8 @@ HRESULT node_get_value(struct domnode *node, VARIANT *value)
     switch (node->type)
     {
         case NODE_TEXT:
+            V_VT(value) = VT_BSTR;
+            return node_get_data(node, &V_BSTR(value));
         case NODE_CDATA_SECTION:
         case NODE_ATTRIBUTE:
         case NODE_PROCESSING_INSTRUCTION:
