@@ -78,6 +78,8 @@ typedef struct _WELL_KNOWN_SID
 LIST_ENTRY WellKnownSidListHead;
 static SID_IDENTIFIER_AUTHORITY AppPackageAuthority = {SECURITY_APP_PACKAGE_AUTHORITY};
 static SID_IDENTIFIER_AUTHORITY MandatoryLabelAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
+static PSID LsapServiceDomainSid;
+static PSID LsapAllServicesSid;
 PSID LsapWorldSid = NULL;
 PSID LsapNetworkSid = NULL;
 PSID LsapBatchSid = NULL;
@@ -762,6 +764,16 @@ LsapInitSids(VOID)
                       NULL);
     }
 
+    if (!LsapLoadString(hInstance, IDS_SERVICE_AUTHORITY, szDomainName, ARRAYSIZE(szDomainName)) ||
+        !LsapLoadString(hInstance, IDS_ALL_SERVICES, szAccountName, ARRAYSIZE(szAccountName)))
+        return STATUS_RESOURCE_NAME_NOT_FOUND;
+
+    SubAuthorities[0] = SECURITY_SERVICE_ID_BASE_RID;
+    SubAuthorities[1] = 0;
+    if (!LsapCreateSid(&NtAuthority, 1, SubAuthorities, szDomainName, szDomainName, SidTypeDomain, &LsapServiceDomainSid) ||
+        !LsapCreateSid(&NtAuthority, 2, SubAuthorities, szAccountName, szDomainName, SidTypeWellKnownGroup, &LsapAllServicesSid))
+        return STATUS_INSUFFICIENT_RESOURCES;
+
     /* FIXME: Add more well known sids */
 
     return STATUS_SUCCESS;
@@ -804,7 +816,7 @@ LsapLookupIsolatedWellKnownName(PUNICODE_STRING AccountName)
         Ptr = CONTAINING_RECORD(ListEntry,
                                 WELL_KNOWN_SID,
                                 ListEntry);
-        if (RtlEqualUnicodeString(AccountName, &Ptr->AccountName, TRUE))
+        if (Ptr->Sid != LsapAllServicesSid && RtlEqualUnicodeString(AccountName, &Ptr->AccountName, TRUE))
         {
             return Ptr;
         }
@@ -829,10 +841,15 @@ LsapLookupFullyQualifiedWellKnownName(PUNICODE_STRING AccountName,
         Ptr = CONTAINING_RECORD(ListEntry,
                                 WELL_KNOWN_SID,
                                 ListEntry);
-        if (RtlEqualUnicodeString(AccountName, &Ptr->AccountName, TRUE) &&
-            RtlEqualUnicodeString(DomainName, &Ptr->DomainName, TRUE) &&
-            RtlCompareMemory(RtlIdentifierAuthoritySid(Ptr->Sid), &AppPackageAuthority,
-                             sizeof(AppPackageAuthority)) != sizeof(AppPackageAuthority))
+        if (Ptr->Sid == LsapServiceDomainSid)
+        {
+            if (!AccountName->Length && RtlEqualUnicodeString(DomainName, &Ptr->DomainName, TRUE))
+                return Ptr;
+        }
+        else if (RtlEqualUnicodeString(AccountName, &Ptr->AccountName, TRUE) &&
+                 RtlEqualUnicodeString(DomainName, &Ptr->DomainName, TRUE) &&
+                 RtlCompareMemory(RtlIdentifierAuthoritySid(Ptr->Sid), &AppPackageAuthority,
+                                  sizeof(AppPackageAuthority)) != sizeof(AppPackageAuthority))
         {
             return Ptr;
         }
@@ -1119,6 +1136,30 @@ LsapGetRelativeIdFromSid(PSID Sid_)
         return Sid->SubAuthority[Sid->SubAuthorityCount - 1];
 
     return 0;
+}
+
+
+SID_NAME_USE
+LsapTranslateRelativeId(PLSAPR_TRANSLATED_SID_EX2 Translation, PULONG Rid)
+{
+    PSID Sid = Translation->Sid;
+
+    if (Sid && *RtlSubAuthorityCountSid(Sid) &&
+        RtlEqualMemory(RtlIdentifierAuthoritySid(Sid), &NtAuthority, sizeof(NtAuthority)) &&
+        *RtlSubAuthoritySid(Sid, 0) == SECURITY_SERVICE_ID_BASE_RID)
+    {
+        if (Translation->Use == SidTypeDomain)
+        {
+            *Rid = MAXULONG;
+            return SidTypeDomain;
+        }
+
+        *Rid = 0;
+        return SidTypeUnknown;
+    }
+
+    *Rid = Sid ? LsapGetRelativeIdFromSid(Sid) : 0;
+    return Translation->Use;
 }
 
 
@@ -1618,7 +1659,7 @@ LsapLookupFullyQualifiedWellKnownNames(DWORD Count,
         {
             TRACE("Found it! (%wZ\\%wZ)\n", &ptr->DomainName, &ptr->AccountName);
 
-            SidsBuffer[i].Use = ptr->Use;
+            SidsBuffer[i].Use = ptr->Sid == LsapServiceDomainSid ? SidTypeWellKnownGroup : ptr->Use;
             SidsBuffer[i].Sid = LsapCopySid(ptr->Sid);
             if (SidsBuffer[i].Sid == NULL)
             {
