@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <ntstatus.h>
+#include <libernt/dwmframe.h>
 #include <libernt/lnttheme.h>
 
 #define PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
@@ -418,6 +419,56 @@ TestRows(HMODULE Engine)
 }
 
 static VOID
+TestLookChoices(HMODULE Engine)
+{
+    typedef HRESULT(WINAPI * PFN_GET_OPTION)(LNT_THEME_OPTION, PULONG);
+    static const struct
+    {
+        PCWSTR Name;
+        ULONG Value;
+    } Blurs[] = { { L"Off", 0 }, { L"Soft", 50 }, { L"Strong", LNT_BLUR_STRENGTH_MAX } },
+      Tints[] = { { L"Off", LntSurfaceTintOff },       { L"Azure", LntSurfaceTintAzure },
+                  { L"Indigo", LntSurfaceTintIndigo }, { L"Violet", LntSurfaceTintViolet },
+                  { L"Pink", LntSurfaceTintPink },     { L"Red", LntSurfaceTintRed },
+                  { L"Orange", LntSurfaceTintOrange }, { L"Amber", LntSurfaceTintAmber },
+                  { L"Green", LntSurfaceTintGreen },   { L"Teal", LntSurfaceTintTeal } };
+    PFN_GET_OPTION pGetOption = (PFN_GET_OPTION)GetProcAddress(Engine, "LntThemeGetOption");
+    HWND Desktop = GetDesktopWindow();
+    ULONG_PTR Scale;
+    ULONG Value;
+    UINT Index;
+    C_ASSERT(_countof(Tints) == LntSurfaceTintCount);
+
+    ok(pGetOption != NULL, "lnttheme.dll misses LntThemeGetOption\n");
+    if (!pGetOption)
+        return;
+    for (Index = 0; Index < _countof(Blurs); Index++)
+    {
+        Value = ULONG_MAX;
+        ok(Choose(L"Blur strength", Blurs[Index].Name) == 0, "Picking the %ls blur failed\n", Blurs[Index].Name);
+        ok(pGetOption(LntOptionBlurStrength, &Value) == S_OK && Value == Blurs[Index].Value,
+           "The %ls blur stored %lu instead of %lu\n", Blurs[Index].Name, Value, Blurs[Index].Value);
+        Scale = (ULONG_PTR)GetPropW(Desktop, DWM_PROP_BLUR_SCALE);
+        ok(Scale == DWM_BLUR_SCALE(Blurs[Index].Value), "The %ls blur gave the compositor %lu instead of %lu\n",
+           Blurs[Index].Name, (ULONG)Scale, (ULONG)DWM_BLUR_SCALE(Blurs[Index].Value));
+    }
+    ok(Choose(L"Blur strength", L"200%") != 0, "The blur strength is still offered as a percentage\n");
+    ok(Choose(L"Blur strength", L"Follow theme") == 0, "Following the theme's blur failed\n");
+    ok(pGetOption(LntOptionBlurStrength, &Value) == S_FALSE, "Following the theme's blur left %lu\n", Value);
+    ok(!GetPropW(Desktop, DWM_PROP_BLUR_SCALE), "Following the theme's blur still scales the compositor's blurs\n");
+    for (Index = 0; Index < _countof(Tints); Index++)
+    {
+        Value = ULONG_MAX;
+        ok(Choose(L"Surface tint", Tints[Index].Name) == 0, "Picking the %ls tint failed\n", Tints[Index].Name);
+        ok(pGetOption(LntOptionSurfaceTint, &Value) == S_OK && Value == Tints[Index].Value,
+           "The %ls tint stored %lu instead of %lu\n", Tints[Index].Name, Value, Tints[Index].Value);
+    }
+    ok(Choose(L"Surface tint", L"Strong") != 0, "The surface tint still offers a strength instead of colours\n");
+    ok(Choose(L"Surface tint", L"Follow theme") == 0, "Following the theme's surfaces failed\n");
+    ok(pGetOption(LntOptionSurfaceTint, &Value) == S_FALSE, "Following the theme's surfaces left tint %lu\n", Value);
+}
+
+static VOID
 TestPackageAccent(HMODULE Engine)
 {
     typedef HRESULT(WINAPI * PFN_SHELL)(PLNT_SHELL_COLORS);
@@ -615,6 +666,7 @@ START_TEST(ThemeParts)
         pSetPart(LntThemeKindLayout, NULL);
     TestEngine(Engine);
     TestRows(Engine);
+    TestLookChoices(Engine);
     TestPair(Engine);
     TestPackageAccent(Engine);
     TestEarzuAccent(Engine);

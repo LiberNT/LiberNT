@@ -25,7 +25,7 @@ static const struct
     { L"PanelLength", LntPanelLengthFill, LntPanelLengthFit },
     { L"PanelHeight", LNT_PANEL_HEIGHT_MIN, LNT_PANEL_HEIGHT_MAX },
     { L"TrayPlacement", LntTrayJoined, LntTrayLeftCorner },
-    { L"SurfaceTint", LntSurfaceTintOff, LntSurfaceTintStrong },
+    { L"SurfaceTint", LntSurfaceTintOff, LntSurfaceTintCount - 1 },
     { L"BlurStrength", 0, LNT_BLUR_STRENGTH_MAX },
     { L"StartColumns", LNT_START_COLUMNS_MIN, LNT_START_COLUMNS_MAX },
     { L"StartRows", LNT_START_ROWS_MIN, LNT_START_ROWS_MAX },
@@ -197,27 +197,24 @@ LntThemeResetOptions(VOID)
     }
 }
 
-static void
-SurfaceAccent(bool Dark, double Lch[3])
-{
-    static const BYTE Default[32] = LNT_DEFAULT_ACCENT_PALETTE;
-    BYTE Palette[32];
-    DWORD Size = sizeof(Palette);
-    const UINT Index = Dark ? 4 : 12;
-
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
-                     L"AccentPalette", RRF_RT_REG_BINARY, NULL, Palette, &Size) != ERROR_SUCCESS ||
-        Size != sizeof(Palette))
-        memcpy(Palette, Default, sizeof(Palette));
-    RgbToOklch(Palette[Index], Palette[Index + 1], Palette[Index + 2], Lch);
-}
-
 bool
 LntTheme::TintSurface(int &R, int &G, int &B)
 {
-    static const double Base[2] = { 0.004, 0.006 }, Step[2] = { 0.008, 0.011 }, Strength[] = { 0.0, 1.0, 2.5 };
+    static const BYTE Colors[LntSurfaceTintCount][2][3] = {
+        { { 0, 0, 0 }, { 0, 0, 0 } },
+        { { 0, 113, 224 }, { 121, 186, 255 } },
+        { { 87, 88, 223 }, { 161, 173, 255 } },
+        { { 137, 73, 208 }, { 201, 160, 255 } },
+        { { 203, 53, 134 }, { 252, 143, 193 } },
+        { { 212, 47, 52 }, { 255, 144, 136 } },
+        { { 216, 90, 0 }, { 250, 157, 107 } },
+        { { 198, 131, 0 }, { 223, 174, 100 } },
+        { { 0, 141, 60 }, { 127, 204, 144 } },
+        { { 0, 136, 131 }, { 120, 200, 194 } },
+    };
+    static const double Chroma[2] = { 0.024, 0.0335 };
     const double ChromaReference = 0.08;
-    double Surface[3], Accent[3];
+    double Surface[3], Tint[3];
     ULONG Level;
     int Rgb[3];
     bool Dark;
@@ -226,11 +223,9 @@ LntTheme::TintSurface(int &R, int &G, int &B)
         return false;
     RgbToOklch(R, G, B, Surface);
     Dark = Surface[0] < 0.5;
-    SurfaceAccent(Dark, Accent);
-    Surface[1] = Level == LntSurfaceTintOff ? 0.0
-                                            : (Base[Dark] + Step[Dark] * Strength[Level]) *
-                                                  (std::min)(1.0, Accent[1] / ChromaReference);
-    Surface[2] = Accent[2];
+    RgbToOklch(Colors[Level][Dark][0], Colors[Level][Dark][1], Colors[Level][Dark][2], Tint);
+    Surface[1] = Level == LntSurfaceTintOff ? 0.0 : Chroma[Dark] * (std::min)(1.0, Tint[1] / ChromaReference);
+    Surface[2] = Tint[2];
     OklchToRgb(Surface, Rgb);
     R = Rgb[0];
     G = Rgb[1];

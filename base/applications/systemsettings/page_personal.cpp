@@ -175,23 +175,33 @@ static void
 AddThemeLookOptions(PageBuilder &page)
 {
     static const THEME_CHOICE Tints[] = {
-        { LntSurfaceTintOff, IDS_OPT_TINT_OFF },
-        { LntSurfaceTintSoft, IDS_OPT_TINT_SOFT },
-        { LntSurfaceTintStrong, IDS_OPT_TINT_STRONG },
+        { LntSurfaceTintOff, IDS_OPT_OFF },
+        { LntSurfaceTintAzure, IDS_OPT_TINT_AZURE },
+        { LntSurfaceTintIndigo, IDS_OPT_TINT_INDIGO },
+        { LntSurfaceTintViolet, IDS_OPT_TINT_VIOLET },
+        { LntSurfaceTintPink, IDS_OPT_TINT_PINK },
+        { LntSurfaceTintRed, IDS_OPT_TINT_RED },
+        { LntSurfaceTintOrange, IDS_OPT_TINT_ORANGE },
+        { LntSurfaceTintAmber, IDS_OPT_TINT_AMBER },
+        { LntSurfaceTintGreen, IDS_OPT_TINT_GREEN },
+        { LntSurfaceTintTeal, IDS_OPT_TINT_TEAL },
+    };
+    static const THEME_CHOICE Blurs[] = {
+        { 0, IDS_OPT_OFF },
+        { 50, IDS_OPT_SOFT },
+        { LNT_BLUR_STRENGTH_MAX, IDS_OPT_STRONG },
     };
     static const THEME_CHOICE Speeds[] = {
         { 50, IDS_OPT_ANIMATION_FAST },
         { 100, IDS_OPT_ANIMATION_NORMAL },
         { 200, IDS_OPT_ANIMATION_SLOW },
     };
-    std::vector<std::pair<ULONG, std::wstring>> Levels;
+    static_assert(_countof(Tints) == LntSurfaceTintCount, "Every surface tint needs a name");
 
     AddThemeOption(page, IDS_OPT_SURFACE_TINT, IDS_OPT_SURFACE_TINT_DESC, L"color_20_regular", LntOptionSurfaceTint,
                    NamedChoices(Tints, _countof(Tints)));
-    for (ULONG Level = 0; Level <= LNT_BLUR_STRENGTH_MAX; Level += 25)
-        Levels.push_back({ Level, FormatOption(IDS_OPT_PERCENT, Level) });
     AddThemeOption(page, IDS_OPT_BLUR_STRENGTH, IDS_OPT_BLUR_STRENGTH_DESC, L"window_apps_20_regular",
-                   LntOptionBlurStrength, Levels);
+                   LntOptionBlurStrength, NamedChoices(Blurs, _countof(Blurs)));
     AddThemeOption(page, IDS_OPT_ANIMATION, IDS_OPT_ANIMATION_DESC, L"top_speed_20_regular", LntOptionAnimationDuration,
                    NamedChoices(Speeds, _countof(Speeds)));
 }

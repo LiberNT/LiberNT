@@ -376,6 +376,19 @@ DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
     return Scaled > 0xFF ? 0xFFu : Scaled == 0 && Units != 0 ? 1u : (ULONG)Scaled;
 }
 
+/* On the desktop window: DWM_BLUR_SCALE(percent) of every theme glass and material blur, absent = 100 */
+#define DWM_PROP_BLUR_SCALE           L"LiberNT.Dwm.BlurScale"
+#define DWM_BLUR_SCALE_MAX            200u
+#define DWM_BLUR_SCALE(Percent)       ((ULONG_PTR)(Percent) + 1u)
+
+static __inline ULONG
+DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
+{
+    if (Scale == 0 || Scale > DWM_BLUR_SCALE(DWM_BLUR_SCALE_MAX))
+        return Radius;
+    return (ULONG)(Radius * (Scale - 1) / 100);
+}
+
 #define DWM_PROP_WALLPAPER_DIM        L"LiberNT.Dwm.WallpaperDim"
 /* On the desktop window: theme glass blurs only the backdrop under its window, mirrored at the edges, as CSS does */
 #define DWM_PROP_GLASS_CLIP           L"LiberNT.Dwm.GlassClip"
