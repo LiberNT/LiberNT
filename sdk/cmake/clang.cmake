@@ -196,6 +196,7 @@ endif()
 if(ARCH STREQUAL "amd64")
     add_compile_options(-mcx16) # Generate CMPXCHG16
     add_definitions(-U_X86_ -UWIN32)
+    add_compile_definitions("$<$<COMPILE_LANGUAGE:C,CXX>:DECLSPEC_HOTPATCH=__attribute__((__patchable_function_entry__(5)))>")
 endif()
 
 # Fix build with GLIBCXX + our c++ headers
