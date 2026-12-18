@@ -194,4 +194,62 @@ START_TEST(math_edge)
     CHECK_F("sblnf1m150", scalblnf(1.0f,-150), 0x0, 34, 0x3);
     CHECK_D("sbnl1m1075", scalbnl(1.0L,-1075), 0x0, 34, 0x3);
     CHECK_D("sblnl1m1075", scalblnl(1.0L,-1075), 0x0, 34, 0x3);
+    /* lgamma/tgamma rows measured on Windows 11 WoW64 and amd64: poles produce
+     * positive quiet NaN with EDOM or +inf with ERANGE, nan/inf inputs leave
+     * errno untouched. Bit-exact on both arches; the floating-point flags are
+     * not pinned here. */
+    {
+        static const struct { unsigned long long x, bits; int err; } LgammaRows[] = {
+            { 0x0000000000000000ULL, 0x7ff0000000000000ULL, 34 }, /* +0 */
+            { 0x8000000000000000ULL, 0x7ff0000000000000ULL, 34 }, /* -0 */
+            { 0x3fe0000000000000ULL, 0x3fe250d048e7a1bdULL, 7 },  /* 0.5 */
+            { 0x3ff0000000000000ULL, 0x0000000000000000ULL, 7 },  /* 1 */
+            { 0x4000000000000000ULL, 0x0000000000000000ULL, 7 },  /* 2 */
+            { 0x4059000000000000ULL, 0x40767225b4879463ULL, 7 },  /* 100 */
+            { 0xbfe0000000000000ULL, 0x3ff43f89a3f0edd6ULL, 7 },  /* -0.5 */
+            { 0xbff0000000000000ULL, 0x7ff0000000000000ULL, 34 }, /* -1 pole */
+            { 0xc000000000000000ULL, 0x7ff0000000000000ULL, 34 }, /* -2 pole */
+            { 0xc008000000000000ULL, 0x7ff0000000000000ULL, 34 }, /* -3 pole */
+            { 0xc059000000000000ULL, 0x7ff0000000000000ULL, 34 }, /* -100 pole */
+            { 0x0000000000000001ULL, 0x40874385446d71c3ULL, 7 },  /* min subnormal */
+            { 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 7 },  /* +inf */
+            { 0xfff0000000000000ULL, 0x7ff0000000000000ULL, 7 },  /* -inf */
+            { 0x7ff8000000000000ULL, 0x7ff8000000000000ULL, 7 },  /* nan */
+        };
+        static const struct { unsigned long long x, bits; int err; } TgammaRows[] = {
+            { 0x0000000000000000ULL, 0x7ff0000000000000ULL, 34 }, /* +0 */
+            { 0x8000000000000000ULL, 0xfff0000000000000ULL, 34 }, /* -0 */
+            { 0x3ff0000000000000ULL, 0x3ff0000000000000ULL, 7 },  /* 1 */
+            { 0x4014000000000000ULL, 0x4038000000000000ULL, 7 },  /* 5 */
+            { 0x4059000000000000ULL, 0x605166c698cf183bULL, 7 },  /* 100 */
+            { 0x4065800000000000ULL, 0x7ff0000000000000ULL, 34 }, /* 172 overflow */
+            { 0xbfe0000000000000ULL, 0xc00c5bf891b4ef6bULL, 7 },  /* -0.5 */
+            { 0xbff0000000000000ULL, 0x7ff8000000000000ULL, 33 }, /* -1 pole */
+            { 0xc000000000000000ULL, 0x7ff8000000000000ULL, 33 }, /* -2 pole */
+            { 0xc008000000000000ULL, 0x7ff8000000000000ULL, 33 }, /* -3 pole */
+            { 0xc059000000000000ULL, 0x7ff8000000000000ULL, 33 }, /* -100 pole */
+            { 0x0000000000000001ULL, 0x7ff0000000000000ULL, 34 }, /* min subnormal */
+            { 0x7ff0000000000000ULL, 0x7ff0000000000000ULL, 7 },  /* +inf */
+            { 0xfff0000000000000ULL, 0x7ff8000000000000ULL, 33 }, /* -inf */
+            { 0x7ff8000000000000ULL, 0x7ff8000000000000ULL, 7 },  /* nan */
+        };
+        int Index;
+        for (Index = 0; Index < ARRAYSIZE(LgammaRows); Index++)
+        {
+            errno = 7;
+            ok(DoubleBits(lgamma(Bits64(LgammaRows[Index].x))) == LgammaRows[Index].bits,
+               "lgamma row %d bits\n", Index);
+            ok(errno == LgammaRows[Index].err, "lgamma row %d errno %d expected %d\n",
+               Index, errno, LgammaRows[Index].err);
+        }
+        for (Index = 0; Index < ARRAYSIZE(TgammaRows); Index++)
+        {
+            errno = 7;
+            ok(DoubleBits(tgamma(Bits64(TgammaRows[Index].x))) == TgammaRows[Index].bits,
+               "tgamma row %d bits\n", Index);
+            ok(errno == TgammaRows[Index].err, "tgamma row %d errno %d expected %d\n",
+               Index, errno, TgammaRows[Index].err);
+        }
+    }
+
 }

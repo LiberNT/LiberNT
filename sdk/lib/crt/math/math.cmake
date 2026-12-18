@@ -305,6 +305,8 @@ list(APPEND CRT_MATH_SOURCE
     math/fma.c
     math/fmaf.c
     math/frexp.c
+    math/lgamma.c
+    math/tgamma.c
     math/huge_val.c
     math/ieee754/j0_y0.c
     math/ieee754/j1_y1.c
