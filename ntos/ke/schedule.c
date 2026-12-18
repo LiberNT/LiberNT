@@ -1592,7 +1592,7 @@ KiFindIdealProcessor(
 /* Entries one balance looks at under a remote processor's lock, so the hold stays short however deep the queue */
 #define KI_BALANCE_SCAN_LIMIT 32
 
-KI_READY_MARKS KiReadyMarks[MAXIMUM_PROCESSORS];
+KI_READY_MARKS KiReadyMarks[KE_MAXIMUM_PROCESSORS];
 
 /*
  * Pulls work towards a processor that has none. Only a thread that may run on
@@ -1608,12 +1608,15 @@ KiBalanceReadyQueues(
     PKPRCB Source, BestSource = NULL;
     PKTHREAD Thread, BestThread = NULL;
     PKI_READY_MARKS Marks;
+    PKI_READY_PLACE Place;
     PLIST_ENTRY Head, Entry;
     ULONG Processor, Summary, BestWaitTime = 0, Own, Scanned;
     LONG Priority, BestPriority = -1;
-    BOOLEAN Found;
+    BOOLEAN Found, Mine;
 
     ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+    ASSERT(Target->Number < KE_MAXIMUM_PROCESSORS);
+    Place = &KiReadyMarks[Target->Number].Place;
 
     /* Only work better than anything this processor already has queued is worth pulling over */
     Own = ReadNoFence((PLONG)&Target->ReadySummary);
@@ -1640,8 +1643,9 @@ KiBalanceReadyQueues(
 
         KiAcquirePrcbLock(Source);
 
-        ASSERT(Source->Number < MAXIMUM_PROCESSORS);
+        ASSERT(Source->Number < KE_MAXIMUM_PROCESSORS);
         Marks = &KiReadyMarks[Source->Number];
+        Mine = Place->Held && (Place->Source == Source->Number);
         Scanned = 0;
         for (Summary = Source->ReadySummary; Summary != 0; Summary &= ~PRIORITY_MASK(Priority))
         {
@@ -1649,10 +1653,14 @@ KiBalanceReadyQueues(
             if (Priority < BestPriority)
                 break;
 
+            /* This processor's earlier passes went through the lists above its place: it goes on from there */
+            if (Mine && (Priority > Place->Priority))
+                continue;
+
             KiAssertReadyQueue(Source, Priority);
             Head = &Source->DispatcherReadyListHead[Priority];
-            Entry = Marks->Resume[Priority];
-            if (Entry != NULL)
+            Entry = (Mine && (Priority == Place->Priority)) ? Place->Entry : Head;
+            if (Entry != Head)
             {
                 ASSERT(Entry->Flink->Blink == Entry);
                 ASSERT(Entry->Blink->Flink == Entry);
@@ -1661,7 +1669,7 @@ KiBalanceReadyQueues(
                 ASSERT(CONTAINING_RECORD(Entry, KTHREAD, WaitListEntry)->Priority == Priority);
             }
 
-            for (Entry = (Entry != NULL) ? Entry->Flink : Head->Flink;
+            for (Entry = Entry->Flink;
                  (Entry != Head) && (Scanned < KI_BALANCE_SCAN_LIMIT);
                  Entry = Entry->Flink)
             {
@@ -1685,11 +1693,32 @@ KiBalanceReadyQueues(
                 }
             }
 
-            /* A full window moves on, so successive passes reach every entry of a deep list */
-            Marks->Resume[Priority] = (Scanned < KI_BALANCE_SCAN_LIMIT) ? NULL : Entry->Blink;
-
             if ((Priority == BestPriority) || (Scanned == KI_BALANCE_SCAN_LIMIT))
                 break;
+        }
+
+        if (Scanned == KI_BALANCE_SCAN_LIMIT)
+        {
+            /* This processor's next pass goes on after the last entry this one looked at, whatever others passed over */
+            if (!Place->Held)
+            {
+                Place->Held = TRUE;
+                Place->Source = Source->Number;
+                KiAddProcessorToSet(Marks->Placed, Target->Number);
+                Mine = TRUE;
+            }
+            if (Mine)
+            {
+                Place->Entry = Entry->Blink;
+                Place->Priority = Priority;
+            }
+        }
+        else if (Mine && (Place->Priority >= BestPriority))
+        {
+            /* It went through every list here that could give it work: its next pass starts at the top */
+            Place->Held = FALSE;
+            Place->Entry = NULL;
+            KiRemoveProcessorFromSet(Marks->Placed, Target->Number);
         }
 
         if (BestSource == Source)

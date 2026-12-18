@@ -209,6 +209,67 @@ static BOOLEAN PrefixInPlace(ULONG Count, KPRIORITY Priority)
     return TRUE;
 }
 
+static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu);
+
+/* Processors 3 and Cpu may run the thread */
+static VOID SharedWith(PKTHREAD Thread, ULONG Cpu)
+{
+    PinTo(Thread, 3);
+    KiAddProcessorToSet(KiThreadAffinity(Thread), Cpu);
+}
+
+/* Processor Cpu is the one that balances */
+static BOOLEAN Balance(ULONG Cpu)
+{
+    BOOLEAN Moved;
+
+    HostUseProcessorBlock(&Pcr[Cpu]);
+    Moved = KiBalanceReadyQueues(&Pcr[Cpu].Prcb, KiBalanceQuantum);
+    HostUseProcessorBlock(&Pcr[1]);
+    return Moved;
+}
+
+/* One list on processor 3: a full window only processor 1 may take from, then entries only processor 2 may take */
+static VOID SplitWindows(VOID)
+{
+    ULONG Index;
+
+    Reset();
+    for (Index = 0; Index < 2 * KI_BALANCE_SCAN_LIMIT - 1; Index++)
+    {
+        Queue(&Crowd[Index], 3, 8, 40);
+        SharedWith(&Crowd[Index], (Index < KI_BALANCE_SCAN_LIMIT) ? 1 : 2);
+    }
+}
+
+/* Processors First and Second balance in turn, four times each; the pass on which each first took work, 0 if none */
+static VOID Alternate(ULONG First, ULONG Second, PULONG FirstTook, PULONG SecondTook)
+{
+    ULONG Pass;
+
+    *FirstTook = *SecondTook = 0;
+    for (Pass = 1; Pass <= 4; Pass++)
+    {
+        if (Balance(First) && (*FirstTook == 0))
+            *FirstTook = Pass;
+        if (Balance(Second) && (*SecondTook == 0))
+            *SecondTook = Pass;
+    }
+}
+
+/* Each thread of the split list is still on processor 3 or was taken by the processor that may run it */
+static BOOLEAN SplitKept(VOID)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < 2 * KI_BALANCE_SCAN_LIMIT - 1; Index++)
+    {
+        if (!QueuedOn(&Crowd[Index], 3) && !QueuedOn(&Crowd[Index], (Index < KI_BALANCE_SCAN_LIMIT) ? 1 : 2))
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu)
 {
     PLIST_ENTRY Head = &Pcr[Cpu].Prcb.DispatcherReadyListHead[Thread->Priority], Entry;
@@ -224,7 +285,7 @@ static BOOLEAN QueuedOn(PKTHREAD Thread, ULONG Cpu)
 int main(void)
 {
     static KTHREAD Recent, Starved, Background, Pinned;
-    ULONG Index, Passes;
+    ULONG Index, Passes, Took1, Took2;
 
     /* Processor 1 ran out of work; processor 0 queued a thread just now, processor 3 one twenty ticks ago */
     Reset();
@@ -361,6 +422,31 @@ int main(void)
     for (Index = 0; Index < KI_BALANCE_SCAN_LIMIT - 1; Index++)
         HOST_CHECK(QueuedOn(&Crowd[Index], 3));
 
+    /* Another processor's pass leaves processor 2's place where it was */
+    SplitWindows();
+    HOST_CHECK(!Balance(2));
+    HOST_CHECK(KiReadyMarks[2].Place.Entry == &Crowd[KI_BALANCE_SCAN_LIMIT - 1].WaitListEntry);
+    HOST_CHECK(Balance(1));
+    HOST_CHECK(QueuedOn(&Crowd[0], 1));
+    HOST_CHECK_MSG(KiReadyMarks[2].Place.Held && (KiReadyMarks[2].Place.Entry == &Crowd[KI_BALANCE_SCAN_LIMIT - 1].WaitListEntry),
+                   "processor 1's pass moved processor 2's place");
+    HOST_CHECK(Balance(2));
+    HOST_CHECK(QueuedOn(&Crowd[KI_BALANCE_SCAN_LIMIT], 2));
+
+    /* Processor 2 balances, then processor 1, in turn: each reaches the entries it may take, whatever the other passed over */
+    SplitWindows();
+    Alternate(2, 1, &Took2, &Took1);
+    HOST_CHECK_MSG(Took1 == 1, "processor 1 first took work on pass %u (0: never), balancing after processor 2", (unsigned)Took1);
+    HOST_CHECK_MSG(Took2 == 2, "processor 2 first took work on pass %u (0: never), balancing before processor 1", (unsigned)Took2);
+    HOST_CHECK(SplitKept());
+
+    /* The same list, processor 1 first */
+    SplitWindows();
+    Alternate(1, 2, &Took1, &Took2);
+    HOST_CHECK_MSG(Took1 == 1, "processor 1 first took work on pass %u (0: never), balancing before processor 2", (unsigned)Took1);
+    HOST_CHECK_MSG(Took2 == 1, "processor 2 first took work on pass %u (0: never), balancing after processor 1", (unsigned)Took2);
+    HOST_CHECK(SplitKept());
+
     /* The entries of a higher priority list count against the same lock hold; the next pass goes past them */
     Reset();
     for (Index = 0; Index < KI_BALANCE_SCAN_LIMIT; Index++)
@@ -385,17 +471,48 @@ int main(void)
     }
     Queue(&Starved, 3, 8, 20);
     HOST_CHECK(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
-    HOST_CHECK(KiReadyMarks[3].Resume[8] == &Crowd[KI_BALANCE_SCAN_LIMIT - 1].WaitListEntry);
+    HOST_CHECK(KiReadyMarks[1].Place.Held && (KiReadyMarks[1].Place.Source == 3) && (KiReadyMarks[1].Place.Priority == 8));
+    HOST_CHECK(KiReadyMarks[1].Place.Entry == &Crowd[KI_BALANCE_SCAN_LIMIT - 1].WaitListEntry);
+    HOST_CHECK(KiIsProcessorInSet(KiReadyMarks[3].Placed, 1));
     KiAcquirePrcbLock(&Pcr[3].Prcb);
     KiReadyQueueRemove(&Pcr[3].Prcb, &Crowd[KI_BALANCE_SCAN_LIMIT - 1], 8);
     KiReleasePrcbLock(&Pcr[3].Prcb);
-    HOST_CHECK_MSG(KiReadyMarks[3].Resume[8] == &Crowd[KI_BALANCE_SCAN_LIMIT - 2].WaitListEntry,
-                   "the resume point still names an entry that left the queue");
+    HOST_CHECK_MSG(KiReadyMarks[1].Place.Entry == &Crowd[KI_BALANCE_SCAN_LIMIT - 2].WaitListEntry,
+                   "processor 1's place still names an entry that left the queue");
     Crowd[KI_BALANCE_SCAN_LIMIT - 1].WaitListEntry.Flink = NULL;
     Crowd[KI_BALANCE_SCAN_LIMIT - 1].WaitListEntry.Blink = NULL;
     HOST_CHECK(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
     HOST_CHECK(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
     HOST_CHECK(QueuedOn(&Starved, 1));
+    HOST_CHECK_MSG(!KiReadyMarks[1].Place.Held && !KiIsProcessorInSet(KiReadyMarks[3].Placed, 1),
+                   "processor 1 kept its place after it went through every list of processor 3");
+
+    /* The entry a pass stopped at was the first of its list and left: the next pass starts that list at its head, not the lists above */
+    Reset();
+    for (Index = 0; Index < KI_BALANCE_SCAN_LIMIT - 1; Index++)
+    {
+        Queue(&Crowd[Index], 3, 9, 40);
+        PinTo(&Crowd[Index], 3);
+    }
+    Queue(&Pinned, 3, 8, 40);
+    PinTo(&Pinned, 3);
+    Queue(&Starved, 3, 8, 20);
+    HOST_CHECK(!KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum));
+    HOST_CHECK(KiReadyMarks[1].Place.Entry == &Pinned.WaitListEntry);
+    KiAcquirePrcbLock(&Pcr[3].Prcb);
+    KiReadyQueueRemove(&Pcr[3].Prcb, &Pinned, 8);
+    KiReleasePrcbLock(&Pcr[3].Prcb);
+    HOST_CHECK(KiReadyMarks[1].Place.Entry == &Pcr[3].Prcb.DispatcherReadyListHead[8]);
+    for (Index = 0; Index < KI_BALANCE_SCAN_LIMIT; Index++)
+    {
+        Queue(&Late[Index], 3, 9, 30);
+        PinTo(&Late[Index], 3);
+    }
+    HOST_CHECK_MSG(KiBalanceReadyQueues(&Pcr[1].Prcb, KiBalanceQuantum),
+                   "the pass went back through the priority 9 list instead of going on with the list it stopped in");
+    HOST_CHECK(QueuedOn(&Starved, 1));
+    HOST_CHECK(PrefixInPlace(KI_BALANCE_SCAN_LIMIT - 1, 9));
+    HOST_CHECK(!KiReadyMarks[1].Place.Held && (KiReadyMarks[3].Placed[0] == 0));
 
     /* A thread found past the first window is taken although threads preempted meanwhile push it further back */
     Reset();
