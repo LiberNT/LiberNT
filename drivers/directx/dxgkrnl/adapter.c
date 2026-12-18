@@ -1758,6 +1758,7 @@ DxgkpTdrWorker(
     BOOLEAN SchedulerPrepared = FALSE;
     BOOLEAN ForcedReset;
     PDXGKRNL_DEVICE TimedOutDevice = NULL;
+    BOOLEAN TimedOutDeviceHung = FALSE;
     NTSTATUS Status;
 
     if (Adapter == NULL)
@@ -1889,6 +1890,16 @@ DxgkpTdrWorker(
         {
             BOOLEAN PagingAborted = FALSE;
 
+            if (TimedOutDevice != NULL &&
+                DxgkDeviceWorkCoreTryTransitionTerminal(&TimedOutDevice->WorkLedger,
+                                                       &TimedOutDevice->ExecutionState,
+                                                       D3DKMT_DEVICEEXECUTION_ACTIVE,
+                                                       D3DKMT_DEVICEEXECUTION_HUNG))
+            {
+                TimedOutDeviceHung = TRUE;
+                DXGKRNL_ERR("DxgkpTdrWorker: device %p handle 0x%X hung on node %lu\n", TimedOutDevice, TimedOutDevice->Handle, WorkNode);
+            }
+
             Status = VidSchResetEngine(Adapter, WorkNode, TRUE, &PagingAborted);
             DdiDeadlineArmed = FALSE;
             if (NT_SUCCESS(Status) && PagingAborted)
@@ -1899,8 +1910,10 @@ DxgkpTdrWorker(
             else if (NT_SUCCESS(Status))
             {
                 DXGKRNL_ERR("DxgkpTdrWorker: engine reset recovered node %lu on adapter %p\n", WorkNode, Adapter);
-                if (TimedOutDevice != NULL)
-                    DxgkDeviceSetExecutionState(TimedOutDevice, D3DKMT_DEVICEEXECUTION_HUNG);
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+                if (TimedOutDeviceHung)
+                    VidSchCancelDevicePackets(Adapter, TimedOutDevice, STATUS_DEVICE_REMOVED);
+#endif
                 Adapter->TdrStuckTicks = 0;
                 DxgkpRecordTdrRecovery(Adapter, KeQueryInterruptTime());
                 goto Exit;
