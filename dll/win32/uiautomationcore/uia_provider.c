@@ -2081,44 +2081,66 @@ static HWND base_hwnd_get_uia_parent(HWND hwnd)
     return GetAncestor(hwnd, GA_PARENT);
 }
 
+#define UIA_MAX_HWND_CHILDREN 4096
+
+struct base_hwnd_children
+{
+    HWND parent;
+    HWND *hwnds;
+    ULONG count;
+    ULONG capacity;
+    HRESULT hr;
+};
+
+static BOOL CALLBACK base_hwnd_collect_proc(HWND hwnd, LPARAM lparam)
+{
+    struct base_hwnd_children *children = (struct base_hwnd_children *)lparam;
+    HWND *tmp;
+
+    if (base_hwnd_get_uia_parent(hwnd) != children->parent || !uia_hwnd_is_visible(hwnd))
+        return TRUE;
+
+    if (children->count == UIA_MAX_HWND_CHILDREN)
+        return FALSE;
+
+    if (children->count == children->capacity)
+    {
+        ULONG new_capacity = children->capacity ? children->capacity * 2 : 8;
+
+        tmp = realloc(children->hwnds, new_capacity * sizeof(*tmp));
+        if (!tmp)
+        {
+            children->hr = E_OUTOFMEMORY;
+            return FALSE;
+        }
+        children->hwnds = tmp;
+        children->capacity = new_capacity;
+    }
+
+    children->hwnds[children->count++] = hwnd;
+    return TRUE;
+}
+
 static HRESULT base_hwnd_collect_uia_children(HWND parent, HWND **ret_children, ULONG *ret_count)
 {
-    HWND source_roots[2], child, *children = NULL, *tmp;
-    ULONG source_count = 0, count = 0, capacity = 0, i;
+    struct base_hwnd_children children = { parent };
 
     *ret_children = NULL;
     *ret_count = 0;
 
-    if (parent != GetDesktopWindow())
-        source_roots[source_count++] = GetDesktopWindow();
-    source_roots[source_count++] = parent;
+    /* Visible owned popups come first, then visible child windows, each in z-order. */
+    EnumWindows(base_hwnd_collect_proc, (LPARAM)&children);
+    if (SUCCEEDED(children.hr) && parent != GetDesktopWindow())
+        EnumChildWindows(parent, base_hwnd_collect_proc, (LPARAM)&children);
 
-    for (i = 0; i < source_count; i++)
+    if (FAILED(children.hr))
     {
-        for (child = GetWindow(source_roots[i], GW_CHILD); child; child = GetWindow(child, GW_HWNDNEXT))
-        {
-            if (base_hwnd_get_uia_parent(child) != parent || !uia_hwnd_is_visible(child))
-                continue;
-
-            if (count == capacity)
-            {
-                ULONG new_capacity = capacity ? capacity * 2 : 8;
-
-                tmp = realloc(children, new_capacity * sizeof(*children));
-                if (!tmp)
-                {
-                    free(children);
-                    return E_OUTOFMEMORY;
-                }
-                children = tmp;
-                capacity = new_capacity;
-            }
-            children[count++] = child;
-        }
+        free(children.hwnds);
+        return children.hr;
     }
 
-    *ret_children = children;
-    *ret_count = count;
+    *ret_children = children.hwnds;
+    *ret_count = children.count;
     return S_OK;
 }
 
@@ -2209,6 +2231,9 @@ static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *i
         hr = base_hwnd_get_navigation_target(base_hwnd_prov->hwnd, direction, &target);
         if (FAILED(hr))
             return hr;
+
+        if (target && (!IsWindow(target) || !uia_hwnd_is_visible(target)))
+            target = NULL;
 
         if (target)
             hr = create_base_hwnd_provider(target, &elprov);
