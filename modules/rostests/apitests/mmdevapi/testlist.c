@@ -27,6 +27,7 @@ extern void func_sessioncrossproc(void);
 extern void func_sessionregistry(void);
 extern void func_sessionpublic(void);
 extern void func_sharedtiming(void);
+extern void func_usbvolume(void);
 extern void func_limiter(void);
 extern void func_softwarevolume(void);
 extern void func_streamstart(void);
@@ -53,6 +54,7 @@ const struct test winetest_testlist[] =
     { "sessionregistry", func_sessionregistry },
     { "sessionpublic", func_sessionpublic },
     { "sharedtiming", func_sharedtiming },
+    { "usbvolume", func_usbvolume },
     { "limiter", func_limiter },
     { "softwarevolume", func_softwarevolume },
     { "streamstart", func_streamstart },

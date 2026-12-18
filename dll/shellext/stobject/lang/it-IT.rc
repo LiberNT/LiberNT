@@ -42,7 +42,6 @@ BEGIN
     IDS_VOL_VOLUME  "Volume"
     IDS_VOL_ADJUST  "&Modifica proprietà audio"
     IDS_VOL_OPEN    "&Apri controllo del Volume"
-    IDS_VOL_RUN "SNDVOL32.EXE"
     IDS_VOL_MUTED   "Volume (spento)"
     IDS_VOL_NODEVICE "No Audio Output Device is installed."
 
