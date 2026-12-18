@@ -171,6 +171,18 @@ ReleaseTopology(
 }
 
 static VOID
+DrainConnectionChanges(
+    _Inout_ PDXGKRNL_ADAPTER Adapter)
+{
+    LONG64 Generation = Adapter->HotPlugGeneration;
+
+    HOST_CHECK_MSG(NT_SUCCESS(DxgkVidPnQueueConnectionChangeDrain(Adapter)), "the connection-change drain was not queued");
+    HostRunWorkItems();
+    HOST_CHECK_MSG(Adapter->HotPlugGeneration == Generation, "a drain without a connection change published a hot-plug generation");
+    HOST_CHECK_MSG(Adapter->HotPlugWorkActive == 0, "the hot-plug worker stayed active after an idle drain");
+}
+
+static VOID
 EnumerateChildren(
     _Inout_ PDXGKRNL_ADAPTER Adapter)
 {
@@ -233,8 +245,7 @@ TestOnlyAPassThatReadsTheChildrenAnnounces(VOID)
     HOST_CHECK_MSG(EnableCalls == 0,
                    "the GRAPHICSPOWER interface arrived from a hot-plug pass that failed before reading the children");
 
-    (VOID)DxgkVidPnQueueHotPlugRebuild(&Adapter);
-    HostRunWorkItems();
+    DrainConnectionChanges(&Adapter);
     HOST_CHECK_MSG(EnableCalls == 0,
                    "the GRAPHICSPOWER interface arrived from an idle hot-plug pass after a failed one");
 
@@ -242,6 +253,9 @@ TestOnlyAPassThatReadsTheChildrenAnnounces(VOID)
     EnumerateChildren(&Adapter);
     HostRunWorkItems();
     HOST_CHECK_MSG(EnableCalls == 1, "the GRAPHICSPOWER interface did not arrive once a pass read the children");
+
+    DrainConnectionChanges(&Adapter);
+    HOST_CHECK_MSG(EnableCalls == 1, "an idle hot-plug pass announced the GRAPHICSPOWER interface again");
 
     (VOID)DxgkVidPnQueueHotPlugRebuild(&Adapter);
     HostRunWorkItems();
