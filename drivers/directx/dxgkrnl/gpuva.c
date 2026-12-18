@@ -5647,6 +5647,42 @@ DxgkGpuVaInvalidateAllocation(
     ExReleaseFastMutex(&Process->GpuVaLock);
 }
 
+BOOLEAN
+DxgkGpuVaRefreshAllocation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    BOOLEAN Rewritten = FALSE;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Process != NULL);
+    ASSERT(Allocation != NULL);
+
+    if (Process->Adapter != Adapter)
+        return FALSE;
+    ExAcquireFastMutex(&Process->GpuVaLock);
+    for (Entry = Process->GpuVaRangeList.Flink; Entry != &Process->GpuVaRangeList; Entry = Entry->Flink)
+    {
+        PDXGKRNL_GPUVA_RANGE Range = CONTAINING_RECORD(Entry, DXGKRNL_GPUVA_RANGE, RangeListEntry);
+        NTSTATUS Status;
+
+        if (Range->State != GpuVaStateMapped || Range->Binding == NULL || Range->Binding->BackingAllocation != Allocation)
+            continue;
+        Status = GpuVaRewriteSpanPtes(Adapter, Process, Range->GpuVirtualAddress, Range->SizeInBytes);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("DxgkGpuVaRefreshAllocation: PTEs of 0x%I64x+0x%I64x for allocation %p not rewritten 0x%08lx\n",
+                    Range->GpuVirtualAddress, Range->SizeInBytes, Allocation, Status);
+        }
+        Rewritten = TRUE;
+    }
+    ExReleaseFastMutex(&Process->GpuVaLock);
+    return Rewritten;
+}
+
 VOID
 DxgkGpuVaReleaseOrphans(
     _In_ PDXGKRNL_PROCESS Process,

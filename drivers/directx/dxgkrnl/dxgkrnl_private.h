@@ -3303,6 +3303,12 @@ DxgkGpuVaInvalidateAllocation(
     _In_ PDXGKRNL_PROCESS Process,
     _In_ PDXGKVMM_ALLOCATION LogicalAllocation);
 
+BOOLEAN
+DxgkGpuVaRefreshAllocation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process,
+    _In_ PDXGKVMM_ALLOCATION Allocation);
+
 VOID
 DxgkGpuVaReleaseOrphans(
     _In_ struct _DXGKRNL_PROCESS *Process,

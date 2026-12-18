@@ -11450,6 +11450,33 @@ DxgkpVidMmCommitPreparedEvictionOwned(
     DPRINT("DxgkVidMmEvict: alloc %p evicted to VA=%p PA=0x%I64x\n", Allocation, Allocation->SystemMemory, Allocation->PhysicalAddress.QuadPart);
 }
 
+static VOID
+DxgkpVidMmFollowPlacement(
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    PDXGKRNL_PROCESS Process;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Allocation != NULL);
+    ASSERT(Allocation->Adapter != NULL);
+
+    if (Allocation->Device == NULL || Allocation->Device->ProcessRecord == NULL)
+        return;
+    Process = Allocation->Device->ProcessRecord;
+    /* TODO: rewrite the mappings other processes made of a shared allocation */
+    if (!DxgkGpuVaRefreshAllocation(Allocation->Adapter, Process, Allocation))
+        return;
+    if (Allocation->Adapter->KmdTransactionOwnerThread == PsGetCurrentThread())
+    {
+        /* FIXME: the rewritten PTEs wait for the next flush of this process */
+        return;
+    }
+    Status = DxgkGpuVaFlushPageTableUpdates(Process);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("DxgkVidMm: page tables of allocation %p not flushed after its move 0x%08lx\n", Allocation, Status);
+}
+
 static NTSTATUS
 DxgkpVidMmEvictOwned(
     _In_ PDXGKVMM_ALLOCATION Allocation)
@@ -11515,6 +11542,7 @@ DxgkpVidMmEvictOwned(
      */
     if (ApertureUnmapRequired && Queued)
         DxgkPagingBeginPlacement(Allocation, 0, 0, PagingFenceId);
+    DxgkpVidMmFollowPlacement(Allocation);
     return STATUS_SUCCESS;
 }
 
@@ -13445,6 +13473,10 @@ DxgkpVidMmCompleteResidencyOwned(
         DxgkpVidMmReleaseSegmentPlacement(Allocation);
         if (Allocation->SystemMemory != NULL)
             Allocation->PhysicalAddress = MmGetPhysicalAddress(Allocation->SystemMemory);
+    }
+    else
+    {
+        DxgkpVidMmFollowPlacement(Allocation);
     }
     return Status;
 }
