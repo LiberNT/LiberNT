@@ -1,0 +1,154 @@
+/*
+ * PROJECT:     LiberNT NTFS tests
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Exercise fast cached reads with a poisoned file record
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <cstdio>
+#include <cstdlib>
+#include <ntfs_linux.h>
+
+#define _NTFSPROCS_
+#define _Function_class_(x)
+#define NTAPI
+#define DBG_UNREFERENCED_PARAMETER(x) ((void)(x))
+#define FSRTL_CACHE_TOP_LEVEL_IRP 1
+using VOID = void;
+
+struct ERESOURCE { unsigned Acquisitions; };
+using PERESOURCE = ERESOURCE*;
+struct IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; };
+using PIO_STATUS_BLOCK = IO_STATUS_BLOCK*;
+struct DEVICE_OBJECT { int Unused; };
+using PDEVICE_OBJECT = DEVICE_OBJECT*;
+struct IRP { int Unused; };
+using PIRP = IRP*;
+struct MDL { int Unused; };
+using PMDL = MDL*;
+struct FILE_BASIC_INFORMATION { int Unused; };
+struct FILE_STANDARD_INFORMATION { int Unused; };
+struct FILE_NETWORK_OPEN_INFORMATION { int Unused; };
+using PFILE_BASIC_INFORMATION = FILE_BASIC_INFORMATION*;
+using PFILE_STANDARD_INFORMATION = FILE_STANDARD_INFORMATION*;
+using PFILE_NETWORK_OPEN_INFORMATION = FILE_NETWORK_OPEN_INFORMATION*;
+using PUNICODE_STRING = UNICODE_STRING*;
+struct FILE_LOCK { int Unused; };
+using PFILE_LOCK = FILE_LOCK*;
+struct OPLOCK { int Unused; };
+struct StreamContextBlock
+{
+    FILE_LOCK FileLock;
+    OPLOCK Oplock;
+    ERESOURCE MainResource;
+};
+using PStreamContextBlock = StreamContextBlock*;
+struct FileContextBlock
+{
+    PNtfsFileRecord FileRec;
+    BOOLEAN IsVolumeOpen;
+    PStreamContextBlock StreamCB;
+};
+using PFileContextBlock = FileContextBlock*;
+struct FILE_OBJECT
+{
+    void *FsContext;
+    void *FsContext2;
+};
+using PFILE_OBJECT = FILE_OBJECT*;
+
+static int CopyReadCalls;
+static NTSTATUS DurableStatus = STATUS_SUCCESS;
+
+static PFileContextBlock NtfsGetFileContext(PFILE_OBJECT FileObject)
+{
+    return static_cast<PFileContextBlock>(FileObject->FsContext2 ? FileObject->FsContext2 : FileObject->FsContext);
+}
+
+static PERESOURCE NtfsGetMainResource(PFileContextBlock FileCB)
+{
+    return &FileCB->StreamCB->MainResource;
+}
+
+static void FsRtlEnterFileSystem() {}
+static void FsRtlExitFileSystem() {}
+static BOOLEAN ExAcquireResourceSharedLite(PERESOURCE Resource, BOOLEAN)
+{
+    ++Resource->Acquisitions;
+    return TRUE;
+}
+static BOOLEAN ExAcquireResourceExclusiveLite(PERESOURCE Resource, BOOLEAN)
+{
+    ++Resource->Acquisitions;
+    return TRUE;
+}
+static void ExReleaseResourceLite(PERESOURCE Resource)
+{
+    --Resource->Acquisitions;
+}
+static void KeEnterCriticalRegion() {}
+static void KeLeaveCriticalRegion() {}
+static void IoSetTopLevelIrp(PIRP) {}
+static BOOLEAN FsRtlAreThereCurrentFileLocks(PFILE_LOCK) { return FALSE; }
+static BOOLEAN FsRtlOplockIsFastIoPossible(OPLOCK*) { return TRUE; }
+static BOOLEAN FsRtlCopyRead(PFILE_OBJECT, PLARGE_INTEGER, ULONG Length, BOOLEAN, ULONG,
+                             void*, PIO_STATUS_BLOCK IoStatus, PDEVICE_OBJECT)
+{
+    ++CopyReadCalls;
+    IoStatus->Status = STATUS_SUCCESS;
+    IoStatus->Information = Length;
+    return TRUE;
+}
+static BOOLEAN NtfsQueryOpen(PDEVICE_OBJECT, PIRP, PFILE_NETWORK_OPEN_INFORMATION) { return FALSE; }
+
+extern "C" NTSTATUS NtfsFileRecordCheckDurableState(PNtfsFileRecord)
+{
+    return DurableStatus;
+}
+
+#include "../fastio.c"
+
+static void Check(bool Condition, const char *Message)
+{
+    if (!Condition)
+    {
+        std::fprintf(stderr, "%s\n", Message);
+        std::exit(1);
+    }
+}
+
+int main()
+{
+    StreamContextBlock Stream = {};
+    FileContextBlock File = {};
+    FILE_OBJECT Object = {};
+    LARGE_INTEGER Offset = {};
+    IO_STATUS_BLOCK IoStatus = {};
+    UCHAR Byte = 0;
+    int RecordOwner = 0;
+
+    File.FileRec = reinterpret_cast<PNtfsFileRecord>(&RecordOwner);
+    File.StreamCB = &Stream;
+    Object.FsContext = &Stream;
+    Object.FsContext2 = &File;
+
+    Check(NtfsFastIoRead(&Object, &Offset, 1, TRUE, 0, &Byte, &IoStatus, nullptr),
+          "unpoisoned fast cached read does not complete");
+    Check(CopyReadCalls == 1 && IoStatus.Status == STATUS_SUCCESS && IoStatus.Information == 1,
+          "unpoisoned fast cached read does not reach the cache");
+    Check(Stream.MainResource.Acquisitions == 0,
+          "unpoisoned fast cached read leaks its stream resource");
+
+    CopyReadCalls = 0;
+    IoStatus = {};
+    DurableStatus = STATUS_FILE_CORRUPT_ERROR;
+    Check(NtfsFastIoRead(&Object, &Offset, 1, TRUE, 0, &Byte, &IoStatus, nullptr),
+          "poisoned fast cached read does not report completion");
+    Check(CopyReadCalls == 0,
+          "poisoned fast cached read consumes the warm cache");
+    Check(IoStatus.Status == STATUS_FILE_CORRUPT_ERROR && IoStatus.Information == 0,
+          "poisoned fast cached read reports the wrong status");
+    Check(Stream.MainResource.Acquisitions == 0,
+          "poisoned fast cached read leaks its stream resource");
+    return 0;
+}

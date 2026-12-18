@@ -367,6 +367,10 @@ ULONGLONG
 NtfsFileRecordGetReference(
     _In_ NtfsFileRecord *FileRecord);
 
+NTSTATUS
+NtfsFileRecordCheckDurableState(
+    _In_ PNtfsFileRecord FileRecord);
+
 PAttribute
 NtfsFileRecordGetAttribute(
     _In_ NtfsFileRecord *FileRecord,
@@ -948,6 +952,8 @@ NtfsMasterFileTableCreateFileEx(
     _In_ ULONG QueryLength,
     _In_ BOOLEAN IsDirectory,
     _In_ ULONG FileAttributes,
+    _In_opt_ PCWSTR ShortName,
+    _In_ ULONG ShortNameLength,
     _In_opt_ const UCHAR* SecurityDescriptor,
     _In_ ULONG SecurityDescriptorLength,
     _Out_ PNtfsFileRecord* File);

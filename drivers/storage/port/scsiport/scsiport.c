@@ -2560,12 +2560,14 @@ TryNextAd:
                                        ConfigInfo,
                                        InternalConfigInfo,
                                        (PUCHAR)StrBuffer);
+                    ZwClose(Key);
 
                      InternalConfigInfo->BusNumber = 0;
                 }
                 else
                 {
                     /* Try the next adapter */
+                    ZwClose(Key);
                     InternalConfigInfo->AdapterNumber++;
                     goto TryNextAd;
                 }

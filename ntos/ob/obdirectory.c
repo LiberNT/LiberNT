@@ -482,34 +482,34 @@ NtQueryDirectoryObject(
     ObpInitializeLookupContext(&Lookup);
     ObpAcquireDirectoryLockShared(Directory, &Lookup);
 
-    Index = 0;
-    Done = FALSE;
-    for (Bucket = 0; Bucket < NUMBER_HASH_BUCKETS && !Done; Bucket++)
-    {
-        for (Entry = Directory->HashBuckets[Bucket];
-             Entry != NULL;
-             Entry = Entry->ChainLink)
-        {
-            Index++;
-            if (Index <= Skip) continue;
-
-            if (!ObpReportDirectoryEntry(&Scan, Entry->Object))
-            {
-                Index--;
-                Done = TRUE;
-                break;
-            }
-
-            if (ReturnSingleEntry && Scan.Used != 0)
-            {
-                Done = TRUE;
-                break;
-            }
-        }
-    }
-
     _SEH2_TRY
     {
+        Index = 0;
+        Done = FALSE;
+        for (Bucket = 0; Bucket < NUMBER_HASH_BUCKETS && !Done; Bucket++)
+        {
+            for (Entry = Directory->HashBuckets[Bucket];
+                 Entry != NULL;
+                 Entry = Entry->ChainLink)
+            {
+                Index++;
+                if (Index <= Skip) continue;
+
+                if (!ObpReportDirectoryEntry(&Scan, Entry->Object))
+                {
+                    Index--;
+                    Done = TRUE;
+                    break;
+                }
+
+                if (ReturnSingleEntry && Scan.Used != 0)
+                {
+                    Done = TRUE;
+                    break;
+                }
+            }
+        }
+
         if (Scan.Full && ReturnSingleEntry)
         {
             /* The one entry asked for did not fit, and the size it needs is what is reported */

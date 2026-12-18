@@ -1182,7 +1182,7 @@ WmiImportMethods(WMI_OBJECT *Object, IWbemClassObject *Source)
 }
 
 /* TODO: copy the qualifiers other than key, and the methods of objects from other modules */
-static HRESULT
+HRESULT
 WmiObjectImport(IWbemClassObject *Source, IWbemClassObject **Result)
 {
     WMI_OBJECT *Object = WmiObjectAlloc(WBEM_GENUS_INSTANCE);

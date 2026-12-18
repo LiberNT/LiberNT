@@ -282,6 +282,20 @@ RestoreDefaultVisualStyle()
 static void
 ApplyThemeChoice(int Index, const std::vector<std::wstring> &Ids)
 {
+    PFN_LNT_APPLY_GLOBAL pApplySystem =
+        ThemeEngine() ? (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplySystemTheme") : NULL;
+
+    if (pApplySystem)
+    {
+        if (Index == 1)
+            pApplySystem(NULL);
+        else if (Index == 0 || Index - 2 >= (int)Ids.size())
+            pApplySystem(L"");
+        else
+            pApplySystem(Ids[Index - 2].c_str());
+        return;
+    }
+
     PFN_LNT_APPLY_GLOBAL pApply =
         ThemeEngine() ? (PFN_LNT_APPLY_GLOBAL)GetProcAddress(ThemeEngine(), "LntThemeApplyGlobalTheme") : NULL;
     PFN_LNT_CLEAR pClear = ThemeEngine() ? (PFN_LNT_CLEAR)GetProcAddress(ThemeEngine(), "LntThemeClearSelection") : NULL;
@@ -306,12 +320,15 @@ ApplyThemeChoice(int Index, const std::vector<std::wstring> &Ids)
 }
 
 static void
-AddThemeChoice(PageBuilder &page, const ThemeList &Themes)
+AddThemeChoice(PageBuilder &page, ThemeList Themes)
 {
     std::vector<std::wstring> Options, Ids;
     std::wstring Current = ThemeSelection(LNT_THEME_VALUE_GLOBAL);
     int Selected = IsThemeActive() ? 0 : 1;
 
+    std::stable_partition(Themes.begin(), Themes.end(), [](const std::pair<std::wstring, std::wstring> &Theme) {
+        return lstrcmpiW(Theme.first.c_str(), L"org.libernt.default") != 0;
+    });
     Options.push_back(Str(IDS_THEME_LIBERNT));
     Options.push_back(Str(IDS_THEME_CLASSIC));
     for (size_t i = 0; i < Themes.size(); i++)
@@ -1186,7 +1203,9 @@ void
 BuildTaskbar(PageBuilder &page)
 {
     APPBARDATA bar = { sizeof(bar) };
+    std::vector<std::wstring> places;
     UINT_PTR state;
+    DWORD place;
 
     bar.hWnd = FindWindowW(L"Shell_TrayWnd", NULL);
     state = page.Indexing ? 0 : SHAppBarMessage(ABM_GETSTATE, &bar);
@@ -1209,6 +1228,16 @@ BuildTaskbar(PageBuilder &page)
     /* TODO: centre the taskbar buttons with the same TaskbarAl value */
     AddTaskbarToggle(page, IDS_START_CENTER, IDS_START_CENTER_DESC, L"panel_bottom_20_regular", ADVANCED_KEY,
                      L"TaskbarAl", 0, false);
+
+    AddTaskbarToggle(page, IDS_TASKBAR_ALL_DISPLAYS, IDS_TASKBAR_ALL_DISPLAYS_DESC, L"desktop_20_regular", ADVANCED_KEY,
+                     L"MMTaskbarEnabled", 1, false);
+    places.push_back(Str(IDS_TASKBAR_APPS_ALL));
+    places.push_back(Str(IDS_TASKBAR_APPS_MAIN_WINDOW));
+    places.push_back(Str(IDS_TASKBAR_APPS_WINDOW));
+    place = ReadDword(HKEY_CURRENT_USER, ADVANCED_KEY, L"MMTaskbarMode", 0);
+    page.Choice(Str(IDS_TASKBAR_APPS_ON), Str(IDS_TASKBAR_APPS_ON_DESC), L"window_multiple_20_regular", places,
+                place < places.size() ? (int)place : 0,
+                [](int index) { SetTaskbarValue(ADVANCED_KEY, L"MMTaskbarMode", index); });
 
     page.Group(Str(IDS_SYSTEM_TRAY));
     AddTaskbarToggle(page, IDS_SHOW_SECONDS, 0, L"clock_20_regular", ADVANCED_KEY, L"ShowSeconds", 0, false);

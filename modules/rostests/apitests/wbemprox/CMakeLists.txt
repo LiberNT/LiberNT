@@ -4,6 +4,7 @@ list(APPEND SOURCE
     common.c
     decoupled.c
     Firmware.c
+    InstanceEvent.c
     Marshal.c
     MarshalObject.c
     PhysicalMemory.c

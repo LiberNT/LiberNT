@@ -94,6 +94,23 @@ TestDetachedDevice(
        "Staging a detach attached %ls\n", Device->DeviceName);
 }
 
+/* Displays duplicated over each other share the monitor that covers them */
+static LONG
+FindMonitorOfMode(const MONITOR_LIST *List, const DEVMODEW *Mode)
+{
+    RECT Rect;
+    ULONG Index;
+
+    SetRect(&Rect, Mode->dmPosition.x, Mode->dmPosition.y, Mode->dmPosition.x + (LONG)Mode->dmPelsWidth,
+            Mode->dmPosition.y + (LONG)Mode->dmPelsHeight);
+    for (Index = 0; Index < List->Count; Index++)
+    {
+        if (EqualRect(&List->Rects[Index], &Rect))
+            return (LONG)Index;
+    }
+    return -1;
+}
+
 START_TEST(DisplayDeviceAttach)
 {
     DISPLAY_DEVICEW Device;
@@ -106,6 +123,7 @@ START_TEST(DisplayDeviceAttach)
     ULONG DeviceCount = 0;
     ULONG PrimaryCount = 0;
     ULONG AttachedCount = 0;
+    ULONG DuplicateCount = 0;
     ULONG DetachedCount = 0;
     BOOL Result;
 
@@ -157,6 +175,12 @@ START_TEST(DisplayDeviceAttach)
             ok(Mode.dmPelsWidth != 0 && Mode.dmPelsHeight != 0, "%ls has an empty current mode\n", Device.DeviceName);
             ok(ModeCount != 0, "%ls lists no mode\n", Device.DeviceName);
             MonitorIndex = FindMonitor(&Monitors, Device.DeviceName);
+            if (MonitorIndex < 0 && Result)
+            {
+                MonitorIndex = FindMonitorOfMode(&Monitors, &Mode);
+                if (MonitorIndex >= 0)
+                    DuplicateCount++;
+            }
             ok(MonitorIndex >= 0, "Attached %ls has no monitor\n", Device.DeviceName);
             if (MonitorIndex >= 0 && Result)
             {
@@ -181,9 +205,10 @@ START_TEST(DisplayDeviceAttach)
 
     ok(DeviceCount != 0, "No display device was enumerated\n");
     ok(PrimaryCount == 1, "%lu primary devices\n", PrimaryCount);
-    ok(AttachedCount == Monitors.Count, "%lu attached devices but %lu monitors\n", AttachedCount, Monitors.Count);
-    ok(GetSystemMetrics(SM_CMONITORS) == (INT)AttachedCount,
-       "SM_CMONITORS is %d, %lu attached devices\n", GetSystemMetrics(SM_CMONITORS), AttachedCount);
+    ok(AttachedCount - DuplicateCount == Monitors.Count, "%lu attached devices, %lu of them duplicates, but %lu monitors\n",
+       AttachedCount, DuplicateCount, Monitors.Count);
+    ok(GetSystemMetrics(SM_CMONITORS) == (INT)Monitors.Count,
+       "SM_CMONITORS is %d, %lu monitors\n", GetSystemMetrics(SM_CMONITORS), Monitors.Count);
 
     if (PrimaryCount == 1)
     {

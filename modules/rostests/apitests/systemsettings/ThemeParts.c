@@ -411,17 +411,17 @@ TestPackageAccent(HMODULE Engine)
     ok(pShell != NULL, "lnttheme.dll misses LntThemeGetShellColors\n");
     if (!pShell)
         return;
-    ok(Choose(L"Theme", L"LiberNT Dark") == 0, "Picking the LiberNT Dark global theme failed\n");
+    ok(Choose(L"Theme", L"Earzu Dark 2") == 0, "Picking the Earzu Dark 2 global theme failed\n");
     ok(DumpPersonalization(), "The Settings rows could not be listed\n");
     ok(wcsstr(Dump, L"\nColor | Accent color | ") && !AccentRowDisabled(),
-       "LiberNT Dark does not let the user pick the accent; Personalization shows:%ls\n", Dump);
-    ok(Choose(L"Accent color", L"Indigo") == 0, "Picking the indigo accent under LiberNT Dark failed\n");
+       "Earzu Dark 2 does not let the user pick the accent; Personalization shows:%ls\n", Dump);
+    ok(Choose(L"Accent color", L"Indigo") == 0, "Picking the indigo accent under Earzu Dark 2 failed\n");
     ZeroMemory(&Colors, sizeof(Colors));
     ok(RegGetValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", RRF_RT_REG_BINARY, NULL, Palette, &Size) ==
                ERROR_SUCCESS && Size == sizeof(Palette) && pShell(&Colors) == S_OK &&
            Colors.Accent == RGB(Palette[4], Palette[5], Palette[6]) && Colors.Link == RGB(Palette[0], Palette[1], Palette[2]),
        "After the indigo accent the shell accent is 0x%06lx and link 0x%06lx\n", Colors.Accent, Colors.Link);
-    ok(Choose(L"Accent color", L"Azure") == 0, "Picking the azure accent under LiberNT Dark failed\n");
+    ok(Choose(L"Accent color", L"Azure") == 0, "Picking the azure accent under Earzu Dark 2 failed\n");
     ok(Choose(L"Theme", L"Earzu Dark") == 0, "Picking the Earzu Dark global theme failed\n");
     ok(DumpPersonalization(), "The Settings rows could not be listed\n");
     ok(!AccentRowDisabled(), "Earzu Dark does not let the user pick the accent; Personalization shows:%ls\n", Dump);

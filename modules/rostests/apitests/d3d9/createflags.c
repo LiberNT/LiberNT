@@ -39,6 +39,7 @@ START_TEST(createflags)
         { "pure alone", D3DDEVTYPE_HAL, D3DCREATE_PUREDEVICE, D3DERR_INVALIDCALL },
     };
     D3DPRESENT_PARAMETERS parameters;
+    D3DCAPS9 caps = {0};
     IDirect3DDevice9 *device;
     IDirect3D9 *d3d;
     HRESULT hr;
@@ -67,6 +68,8 @@ START_TEST(createflags)
             IDirect3DDevice9_Release(device);
     }
 
+    hr = IDirect3D9_GetDeviceCaps(d3d, D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, &caps);
+    ok(hr == D3D_OK, "GetDeviceCaps returned %#lx\n", hr);
     for (i = 0; i < 32; i++)
     {
         DWORD bit = 1u << i;
@@ -74,6 +77,11 @@ START_TEST(createflags)
         if (bit & (D3DCREATE_PUREDEVICE | D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_HARDWARE_VERTEXPROCESSING
                 | D3DCREATE_MIXED_VERTEXPROCESSING))
             continue;
+        if (bit == D3DCREATE_ADAPTERGROUP_DEVICE && caps.NumberOfAdaptersInGroup > 1)
+        {
+            skip("An adapter group device needs the parameters of each of its displays\n");
+            continue;
+        }
         memset(&parameters, 0, sizeof(parameters));
         parameters.Windowed = TRUE;
         parameters.SwapEffect = D3DSWAPEFFECT_DISCARD;

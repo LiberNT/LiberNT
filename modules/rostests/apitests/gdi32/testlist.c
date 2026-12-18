@@ -35,6 +35,7 @@ extern void func_FontLinkCjk(void);
 extern void func_ExcludeClipRect(void);
 extern void func_ExtCreatePen(void);
 extern void func_ExtCreateRegion(void);
+extern void func_ExtEscape(void);
 extern void func_ExtTextOut(void);
 extern void func_FrameRgn(void);
 extern void func_GdiBatch(void);
@@ -75,6 +76,7 @@ extern void func_OffsetClipRgn(void);
 extern void func_OffsetRgn(void);
 extern void func_PaintRgn(void);
 extern void func_PatBlt(void);
+extern void func_PolyDraw(void);
 extern void func_PenDelete(void);
 extern void func_PlayDamagedMetaFile(void);
 extern void func_PlayDamagedWinMetaFile(void);
@@ -101,6 +103,7 @@ extern void func_SetWorldTransform(void);
 extern void func_StretchBlt(void);
 extern void func_StretchDIBitsLimits(void);
 extern void func_StretchDIBitsRle(void);
+extern void func_TextOutRows(void);
 extern void func_TextTransform(void);
 extern void func_TypoMetrics(void);
 
@@ -139,6 +142,7 @@ const struct test winetest_testlist[] =
     { "ExcludeClipRect", func_ExcludeClipRect },
     { "ExtCreatePen", func_ExtCreatePen },
     { "ExtCreateRegion", func_ExtCreateRegion },
+    { "ExtEscape", func_ExtEscape },
     { "ExtTextOut", func_ExtTextOut },
     { "FrameRgn", func_FrameRgn },
     { "GdiBatch", func_GdiBatch },
@@ -179,6 +183,7 @@ const struct test winetest_testlist[] =
     { "OffsetRgn", func_OffsetRgn },
     { "PaintRgn", func_PaintRgn },
     { "PatBlt", func_PatBlt },
+    { "PolyDraw", func_PolyDraw },
     { "PenDelete", func_PenDelete },
     { "PlayDamagedMetaFile", func_PlayDamagedMetaFile },
     { "PlayDamagedWinMetaFile", func_PlayDamagedWinMetaFile },
@@ -205,6 +210,7 @@ const struct test winetest_testlist[] =
     { "StretchBlt", func_StretchBlt },
     { "StretchDIBitsLimits", func_StretchDIBitsLimits },
     { "StretchDIBitsRle", func_StretchDIBitsRle },
+    { "TextOutRows", func_TextOutRows },
     { "TextTransform", func_TextTransform },
     { "TypoMetrics", func_TypoMetrics },
 

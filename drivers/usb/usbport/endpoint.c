@@ -425,7 +425,7 @@ USBPORT_NukeAllEndpoints(IN PDEVICE_OBJECT FdoDevice)
                                      EndpointLink);
 
         if (!(Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0))
-            Endpoint->Flags |= ENDPOINT_FLAG_NUKE;
+            InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_NUKE);
 
         EndpointList = Endpoint->EndpointLink.Flink;
     }
@@ -853,8 +853,8 @@ MiniportCloseEndpoint(IN PDEVICE_OBJECT FdoDevice,
         }
 
         IsDoDisablePeriodic = FdoExtension->PeriodicEndpoints == 0;
-        Endpoint->Flags &= ~ENDPOINT_FLAG_OPENED;
-        Endpoint->Flags |= ENDPOINT_FLAG_CLOSED;
+        InterlockedAnd((PLONG)&Endpoint->Flags, ~(LONG)ENDPOINT_FLAG_OPENED);
+        InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_CLOSED);
     }
 
     KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
@@ -1099,7 +1099,7 @@ MiniportOpenEndpoint(IN PDEVICE_OBJECT FdoDevice,
     Packet = &FdoExtension->MiniPortInterface->Packet;
 
     KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
-    Endpoint->Flags &= ~ENDPOINT_FLAG_CLOSED;
+    InterlockedAnd((PLONG)&Endpoint->Flags, ~(LONG)ENDPOINT_FLAG_CLOSED);
     KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
 
     USBPORT_ASSERT_PASSIVE("MiniportOpenEndpoint before Packet->OpenEndpoint");
@@ -1119,7 +1119,7 @@ MiniportOpenEndpoint(IN PDEVICE_OBJECT FdoDevice,
             ++FdoExtension->PeriodicEndpoints;
         }
 
-        Endpoint->Flags |= ENDPOINT_FLAG_OPENED;
+        InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_OPENED);
     }
 
     KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
@@ -1494,7 +1494,7 @@ USBPORT_OpenPipe(IN PDEVICE_OBJECT FdoDevice,
 
     if ((DeviceHandle->Flags & DEVICE_HANDLE_FLAG_ROOTHUB) != 0)
     {
-        Endpoint->Flags |= ENDPOINT_FLAG_ROOTHUB_EP0;
+        InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_ROOTHUB_EP0);
     }
 
     if (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB2)
@@ -1532,7 +1532,7 @@ USBPORT_OpenPipe(IN PDEVICE_OBJECT FdoDevice,
     {
         Endpoint->EndpointWorker = 0; // USBPORT_RootHubEndpointWorker;
 
-        Endpoint->Flags |= ENDPOINT_FLAG_ROOTHUB_EP0;
+        InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_ROOTHUB_EP0);
 
         Endpoint->StateLast = USBPORT_ENDPOINT_ACTIVE;
         Endpoint->StateNext = USBPORT_ENDPOINT_ACTIVE;
@@ -1590,8 +1590,8 @@ USBPORT_OpenPipe(IN PDEVICE_OBJECT FdoDevice,
 
             MpStatus = MiniportOpenEndpoint(FdoDevice, Endpoint);
 
-            Endpoint->Flags |= ENDPOINT_FLAG_DMA_TYPE;
-            Endpoint->Flags |= ENDPOINT_FLAG_QUEUENE_EMPTY;
+            InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_DMA_TYPE);
+            InterlockedOr((PLONG)&Endpoint->Flags, ENDPOINT_FLAG_QUEUENE_EMPTY);
 
             if (MpStatus == 0)
             {

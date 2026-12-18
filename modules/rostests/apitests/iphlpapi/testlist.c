@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AdapterMulticastList(void);
 extern void func_AdapterPacketFilter(void);
 extern void func_AdapterStart(void);
 extern void func_DeleteIpForwardEntry(void);
@@ -12,6 +13,7 @@ extern void func_GetIfEntry(void);
 extern void func_GetIfStackTable(void);
 extern void func_IfPacketCounters(void);
 extern void func_GetInterfaceName(void);
+extern void func_GetIpForwardTable(void);
 extern void func_GetIpNetEntry2(void);
 extern void func_GetNetworkParams(void);
 extern void func_GetOwnerModuleFromTcpEntry(void);
@@ -37,6 +39,7 @@ extern void func_UnicastIpAddressTimeChange(void);
 extern void func_PacketFilter(void);
 const struct test winetest_testlist[] =
 {
+    { "AdapterMulticastList",       func_AdapterMulticastList },
     { "AdapterPacketFilter",        func_AdapterPacketFilter },
     { "AdapterStart",               func_AdapterStart },
     { "DeleteIpForwardEntry",       func_DeleteIpForwardEntry },
@@ -47,6 +50,7 @@ const struct test winetest_testlist[] =
     { "GetIfStackTable",            func_GetIfStackTable },
     { "IfPacketCounters",           func_IfPacketCounters },
     { "GetInterfaceName",           func_GetInterfaceName },
+    { "GetIpForwardTable",          func_GetIpForwardTable },
     { "GetIpNetEntry2",             func_GetIpNetEntry2 },
     { "GetNetworkParams",           func_GetNetworkParams },
     { "GetOwnerModuleFromTcpEntry", func_GetOwnerModuleFromTcpEntry },
