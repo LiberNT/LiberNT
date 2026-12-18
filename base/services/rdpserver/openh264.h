@@ -36,6 +36,8 @@ HMODULE OpenH264Load(void);
 BOOL OpenH264Once(INIT_ONCE *once, OPENH264_PROBE probe);
 DWORD OpenH264Install(void);
 DWORD OpenH264Remove(void);
+DWORD OpenH264ClientInstall(void);
+DWORD OpenH264ClientRemove(void);
 
 #ifdef __cplusplus
 }

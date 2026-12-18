@@ -179,8 +179,138 @@ static void TestClientOption(void)
     RegDeleteKeyW(HKEY_LOCAL_MACHINE, OPENH264_CLIENT_KEY);
 }
 
+static BOOL SaveServerValue(HKEY *server, DWORD *value, BOOL *present)
+{
+    DWORD size = sizeof(*value), type;
+    LONG error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, OPENH264_PARAMETERS_KEY, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE,
+                                 NULL, server, NULL);
+    if (error == ERROR_ACCESS_DENIED)
+    {
+        skip("Cannot write %ls\n", OPENH264_PARAMETERS_KEY);
+        return FALSE;
+    }
+    ok(error == ERROR_SUCCESS, "RegCreateKeyEx failed %ld\n", error);
+    if (error)
+        return FALSE;
+    *present = !RegQueryValueExW(*server, OPENH264_VALUE, NULL, &type, (BYTE *)value, &size) && type == REG_DWORD;
+    return TRUE;
+}
+
+static void RestoreServerValue(HKEY server, DWORD value, BOOL present)
+{
+    if (present)
+        RegSetValueExW(server, OPENH264_VALUE, 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+    else
+        RegDeleteValueW(server, OPENH264_VALUE);
+    RegCloseKey(server);
+}
+
+static BOOL CreateClientKey(HKEY *client)
+{
+    DWORD disposition;
+    LONG error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, OPENH264_CLIENT_KEY, 0, NULL, REG_OPTION_VOLATILE,
+                                 KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, client, &disposition);
+    ok(error == ERROR_SUCCESS, "RegCreateKeyEx failed %ld\n", error);
+    if (error)
+        return FALSE;
+    if (disposition != REG_CREATED_NEW_KEY)
+    {
+        skip("%ls already exists: the client option is not changed\n", OPENH264_CLIENT_KEY);
+        RegCloseKey(*client);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static DWORD ClientValue(HKEY client)
+{
+    DWORD value = 0, size = sizeof(value), type;
+    if (RegQueryValueExW(client, OPENH264_VALUE, NULL, &type, (BYTE *)&value, &size) || type != REG_DWORD)
+        return MAXDWORD;
+    return value;
+}
+
+static void TestClientRemoveKeepsServerLibrary(void)
+{
+    WCHAR system[MAX_PATH], library[MAX_PATH], saved[MAX_PATH];
+    DWORD value = 0, one = 1, written;
+    BOOL present, moved;
+    HKEY server, client;
+    HANDLE file;
+
+    GetSystemDirectoryW(system, ARRAYSIZE(system));
+    _snwprintf(library, ARRAYSIZE(library), L"%ls\\rdpserver\\openh264.dll", system);
+    _snwprintf(saved, ARRAYSIZE(saved), L"%ls.test-saved", library);
+    if (!SaveServerValue(&server, &value, &present))
+        return;
+    if (!CreateClientKey(&client))
+    {
+        RestoreServerValue(server, value, present);
+        return;
+    }
+    moved = MoveFileExW(library, saved, MOVEFILE_REPLACE_EXISTING);
+    ok(moved || GetLastError() == ERROR_FILE_NOT_FOUND || GetLastError() == ERROR_PATH_NOT_FOUND,
+       "Cannot move %ls aside: %lu\n", library, GetLastError());
+    file = CreateFileW(library, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        skip("Cannot create %ls: %lu\n", library, GetLastError());
+    else
+    {
+        ok(WriteFile(file, "x", 1, &written, NULL), "WriteFile failed %lu\n", GetLastError());
+        CloseHandle(file);
+        ok(RegSetValueExW(client, OPENH264_VALUE, 0, REG_DWORD, (const BYTE *)&one, sizeof(one)) == ERROR_SUCCESS,
+           "RegSetValueEx failed\n");
+        ok(RegSetValueExW(server, OPENH264_VALUE, 0, REG_DWORD, (const BYTE *)&one, sizeof(one)) == ERROR_SUCCESS,
+           "RegSetValueEx failed\n");
+        ok(OpenH264ClientRemove() == ERROR_SUCCESS, "OpenH264ClientRemove failed\n");
+        ok(ClientValue(client) == 0, "The client option is %lu\n", ClientValue(client));
+        ok(GetFileAttributesW(library) != INVALID_FILE_ATTRIBUTES, "The library was removed while the server uses it\n");
+        ok(!OpenH264ClientEnabled(), "The client still uses OpenH264\n");
+        ok(OpenH264Enabled(), "The server no longer uses OpenH264\n");
+        RegDeleteValueW(server, OPENH264_VALUE);
+        ok(OpenH264ClientRemove() == ERROR_SUCCESS, "OpenH264ClientRemove failed\n");
+        ok(GetFileAttributesW(library) == INVALID_FILE_ATTRIBUTES, "The library was kept with no user\n");
+        DeleteFileW(library);
+    }
+    RegCloseKey(client);
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, OPENH264_CLIENT_KEY);
+    RestoreServerValue(server, value, present);
+    if (moved)
+        ok(MoveFileExW(saved, library, 0), "Cannot put %ls back: %lu\n", library, GetLastError());
+}
+
+static void TestClientInstallKeepsLibrary(void)
+{
+    WCHAR system[MAX_PATH], library[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA before, after;
+    HMODULE module = OpenH264Load();
+    DWORD error;
+    HKEY client;
+
+    GetSystemDirectoryW(system, ARRAYSIZE(system));
+    _snwprintf(library, ARRAYSIZE(library), L"%ls\\rdpserver\\openh264.dll", system);
+    if (!module)
+    {
+        skip("%ls is not Cisco's OpenH264: the installed library is not checked\n", library);
+        return;
+    }
+    if (!CreateClientKey(&client))
+        return;
+    ok(GetFileAttributesExW(library, GetFileExInfoStandard, &before), "GetFileAttributesEx failed %lu\n", GetLastError());
+    error = OpenH264ClientInstall();
+    ok(error == ERROR_SUCCESS, "OpenH264ClientInstall failed %lu with the library loaded\n", error);
+    ok(ClientValue(client) == 1, "The client option is %lu\n", ClientValue(client));
+    ok(OpenH264ClientEnabled(), "The client does not use OpenH264\n");
+    ok(GetFileAttributesExW(library, GetFileExInfoStandard, &after), "GetFileAttributesEx failed %lu\n", GetLastError());
+    ok(!memcmp(&before.ftLastWriteTime, &after.ftLastWriteTime, sizeof(FILETIME)), "The library was written again\n");
+    RegCloseKey(client);
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, OPENH264_CLIENT_KEY);
+}
+
 START_TEST(ClientH264)
 {
     TestPlantedLibrary();
     TestClientOption();
+    TestClientRemoveKeepsServerLibrary();
+    TestClientInstallKeepsLibrary();
 }
