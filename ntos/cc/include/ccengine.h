@@ -244,6 +244,7 @@ ULONG64 CcBcbBeginFlush(_Inout_ PCC_MAP Map);
 BOOLEAN CcBcbCompleteFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End, _In_ ULONG64 Generation);
 VOID CcBcbRetireWritten(_Inout_ PCC_MAP Map, _In_ ULONG64 Generation);
 BOOLEAN CcBcbRangeBusy(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End);
+BOOLEAN CcBcbTruncateDetach(_Inout_ PCC_MAP Map, _In_ ULONG64 ViewStart, _In_ ULONG64 Boundary);
 BOOLEAN CcBcbDirtyLsns(_Inout_ PCC_MAP Map, _Out_ PULONG64 OldestLsn, _Out_ PULONG64 NewestLsn,
                        _Out_ PULONG DirtyBcbs);
 
