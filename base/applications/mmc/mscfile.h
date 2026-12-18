@@ -46,6 +46,7 @@ public:
 
     HRESULT GetAttribute(IXMLDOMElement *pElement, LPWSTR pszAttributeName, VARIANT *pAttributeValue);
     HRESULT GetElement(IXMLDOMElement *pParentElement, LPWSTR pszElementName, IXMLDOMElement **ppElement);
+    HRESULT GetString(UINT StringId, BSTR *pString);
 
     VOID ReleaseNode(IXMLDOMNode *pNode);
 

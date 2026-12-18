@@ -111,6 +111,7 @@
 #define IDC_ADVANCED_CHECK            3401
 
 #define IDS_CONSOLEROOT               5010
+#define IDS_OPEN_FAILED               5011
 
 #define IDS_AUTHORMODE                5100
 #define IDS_USERMODE_FULL             5101

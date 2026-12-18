@@ -9,11 +9,99 @@
 #include "precomp.h"
 
 
+static BOOL
+GetConsoleFileName(CAtlString &FileName)
+{
+    WCHAR Path[MAX_PATH];
+    LPWSTR *Arguments;
+    DWORD Length;
+    int Count;
+    BOOL Found = FALSE;
+
+    Arguments = CommandLineToArgvW(GetCommandLineW(), &Count);
+    if (Arguments == NULL)
+        return FALSE;
+
+    if (Count > 1 && Arguments[1][0] != L'/' && Arguments[1][0] != L'-')
+    {
+        Length = GetFullPathNameW(Arguments[1], _countof(Path), Path, NULL);
+        if (Length != 0 && Length < _countof(Path))
+            FileName = Path;
+        else
+            FileName = Arguments[1];
+        Found = TRUE;
+    }
+
+    LocalFree((HLOCAL)Arguments);
+    return Found;
+}
+
+static BOOL
+LaunchConsoleTarget(const CAtlString &FileName, int nShowCmd)
+{
+    MscFile File(FileName.GetString());
+    IXMLDOMElement *pRootElement = NULL;
+    IXMLDOMElement *pLaunchElement = NULL;
+    SHELLEXECUTEINFOW Info;
+    VARIANT Target, Parameters;
+    BOOL Launched = FALSE;
+
+    VariantInit(&Target);
+    VariantInit(&Parameters);
+
+    if (File.CreateAndInitDOM() != S_OK || File.LoadDOM() != S_OK || File.CheckMscFile(&pRootElement) != S_OK)
+        goto done;
+
+    if (File.GetElement(pRootElement, (LPWSTR)L"RosLaunch", &pLaunchElement) != S_OK || pLaunchElement == NULL)
+        goto done;
+
+    if (File.GetAttribute(pLaunchElement, (LPWSTR)L"File", &Target) != S_OK ||
+        V_VT(&Target) != VT_BSTR || V_BSTR(&Target) == NULL || V_BSTR(&Target)[0] == UNICODE_NULL)
+    {
+        goto done;
+    }
+
+    if (File.GetAttribute(pLaunchElement, (LPWSTR)L"Parameters", &Parameters) != S_OK || V_VT(&Parameters) != VT_BSTR)
+        VariantClear(&Parameters);
+
+    ZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    Info.fMask = SEE_MASK_DOENVSUBST | SEE_MASK_FLAG_DDEWAIT | SEE_MASK_FLAG_NO_UI;
+    Info.lpFile = V_BSTR(&Target);
+    Info.lpParameters = (V_VT(&Parameters) == VT_BSTR) ? V_BSTR(&Parameters) : NULL;
+    Info.nShow = nShowCmd;
+    Launched = ShellExecuteExW(&Info);
+
+done:
+    VariantClear(&Parameters);
+    VariantClear(&Target);
+    SAFE_RELEASE(pLaunchElement);
+    SAFE_RELEASE(pRootElement);
+    return Launched;
+}
+
+static BOOL
+RunRosLaunch(const CAtlString &FileName, int nShowCmd)
+{
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    BOOL Launched;
+
+    if (FAILED(hr))
+        return FALSE;
+
+    Launched = LaunchConsoleTarget(FileName, nShowCmd);
+    CoUninitialize();
+    return Launched;
+}
+
 class CMMCModule : public CAtlExeModuleT<CMMCModule>
 {
 public:
     CMainWnd m_MainWnd;
     HACCEL m_hAccel;
+
+    CAtlString m_Filename;
+    BOOL m_HasFilename;
 
     HRESULT PreMessageLoop(int nShowCmd)
     {
@@ -35,17 +123,17 @@ public:
             return E_FAIL;
         }
 
-        LPCWSTR Filename = NULL;
-
         if (!m_MainWnd.Create(NULL, NULL, L"",
                                 WS_OVERLAPPEDWINDOW | WS_CLIPSIBLINGS | WS_CLIPCHILDREN, WS_EX_WINDOWEDGE,
-                                0U, (LPVOID)Filename))
+                                0U, m_HasFilename ? (LPVOID)m_Filename.GetString() : NULL))
         {
             DPRINT1("ERROR: Failed to create m_MainWnd\n");
             return E_FAIL;
         }
 
         m_MainWnd.ShowWindow(nShowCmd);
+        if (m_HasFilename)
+            m_MainWnd.OpenConsoleFile(m_Filename);
         return S_OK;
     }
 
@@ -87,6 +175,10 @@ wWinMain(HINSTANCE /*hInstance*/,
           int nCmdShow)
 {
     INITCOMMONCONTROLSEX icc = { sizeof(icc), ICC_BAR_CLASSES | ICC_COOL_CLASSES };
+
+    g_AtlModule.m_HasFilename = GetConsoleFileName(g_AtlModule.m_Filename);
+    if (g_AtlModule.m_HasFilename && RunRosLaunch(g_AtlModule.m_Filename, nCmdShow))
+        return 0;
 
     if (!InitCommonControlsEx(&icc))
     {

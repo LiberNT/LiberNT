@@ -18,7 +18,7 @@ BEGIN
     END
     POPUP "帮助(&H)"
     BEGIN
-        MENUITEM "关于 ReactOS 管理控制台(&A)", IDM_HELP_ABOUT_MMC
+        MENUITEM "关于 LiberNT 管理控制台(&A)", IDM_HELP_ABOUT_MMC
     END
 END
 
@@ -71,7 +71,7 @@ BEGIN
     BEGIN
         MENUITEM "帮助主题(&H)", IDM_HELP_TOPICS
         MENUITEM SEPARATOR
-        MENUITEM "关于 ReactOS 管理控制台(&A)", IDM_HELP_ABOUT_MMC
+        MENUITEM "关于 LiberNT 管理控制台(&A)", IDM_HELP_ABOUT_MMC
     END
 END
 
@@ -194,13 +194,14 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_APPTITLE "ReactOS 管理控制台"
+    IDS_APPTITLE "LiberNT 管理控制台"
     IDS_CONSOLETITLE "控制台%1!u!"
     IDS_MODULE "模块"
     IDS_VENDOR "供应商"
     IDS_ABOUTTITLE "关于"
 
     IDS_CONSOLEROOT "控制台根节点"
+    IDS_OPEN_FAILED "The console file %s cannot be opened. It may not exist, it may not be a console file, or it may need a later version of the console."
 
     IDS_AUTHORMODE "作者模式"
     IDS_USERMODE_FULL "用户模式 - 完全访问"

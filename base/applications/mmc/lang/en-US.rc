@@ -11,7 +11,7 @@ BEGIN
     END
     POPUP "&Help"
     BEGIN
-        MENUITEM "&About ReactOS Management Console", IDM_HELP_ABOUT_MMC
+        MENUITEM "&About LiberNT Management Console", IDM_HELP_ABOUT_MMC
     END
 END
 
@@ -64,7 +64,7 @@ BEGIN
     BEGIN
         MENUITEM "&Help Topics", IDM_HELP_TOPICS
         MENUITEM SEPARATOR
-        MENUITEM "&About ReactOS Management Console", IDM_HELP_ABOUT_MMC
+        MENUITEM "&About LiberNT Management Console", IDM_HELP_ABOUT_MMC
     END
 END
 
@@ -187,13 +187,14 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_APPTITLE "ReactOS Management Console"
+    IDS_APPTITLE "LiberNT Management Console"
     IDS_CONSOLETITLE "Console%1!u!"
     IDS_MODULE "Module"
     IDS_VENDOR "Vendor"
     IDS_ABOUTTITLE "About"
 
     IDS_CONSOLEROOT "Console Root"
+    IDS_OPEN_FAILED "The console file %s cannot be opened. It may not exist, it may not be a console file, or it may need a later version of the console."
 
     IDS_AUTHORMODE "Author mode"
     IDS_USERMODE_FULL "User mode - full access"

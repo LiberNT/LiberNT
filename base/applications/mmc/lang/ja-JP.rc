@@ -18,7 +18,7 @@ BEGIN
     END
     POPUP "ヘルプ(&H)"
     BEGIN
-        MENUITEM "ReactOS 管理コンソールのバージョン情報(&A)", IDM_HELP_ABOUT_MMC
+        MENUITEM "LiberNT 管理コンソールのバージョン情報(&A)", IDM_HELP_ABOUT_MMC
     END
 END
 
@@ -71,7 +71,7 @@ BEGIN
     BEGIN
         MENUITEM "ヘルプ トピック(&H)", IDM_HELP_TOPICS
         MENUITEM SEPARATOR
-        MENUITEM "ReactOS 管理コンソールのバージョン情報(&A)", IDM_HELP_ABOUT_MMC
+        MENUITEM "LiberNT 管理コンソールのバージョン情報(&A)", IDM_HELP_ABOUT_MMC
     END
 END
 
@@ -194,13 +194,14 @@ END
 
 STRINGTABLE
 BEGIN
-    IDS_APPTITLE "ReactOS 管理コンソール"
+    IDS_APPTITLE "LiberNT 管理コンソール"
     IDS_CONSOLETITLE "コンソール%1!u!"
     IDS_MODULE "モジュール"
     IDS_VENDOR "ベンダー"
     IDS_ABOUTTITLE "バージョン情報"
 
     IDS_CONSOLEROOT "コンソール ルート"
+    IDS_OPEN_FAILED "The console file %s cannot be opened. It may not exist, it may not be a console file, or it may need a later version of the console."
 
     IDS_AUTHORMODE "作成者モード"
     IDS_USERMODE_FULL "ユーザー モード - フル アクセス"
