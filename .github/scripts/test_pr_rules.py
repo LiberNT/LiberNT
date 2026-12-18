@@ -114,7 +114,7 @@ class Table(unittest.TestCase):
 
     def test_libernt_cells_are_checks_and_failures(self):
         self.assertEqual(table(TABLE.replace("12 / 3", "3 failures"))[0], [("table_format", "3 failures")])
-        self.assertEqual(table(TABLE.replace("| 12 / 0 |\n", "| |\n"))[0], [("table_format", "")])
+        self.assertEqual(table(TABLE.replace("| 12 / 0 |\n", "| |\n"))[0], [("table_empty_cell", None)])
         self.assertEqual(table(TABLE.replace("12 / 3", "8,819 / 202"))[0], [])
         self.assertEqual(table(TABLE.replace("12 / 3", "12/3"))[0], [])
 
@@ -122,6 +122,24 @@ class Table(unittest.TestCase):
         for blank in ("", "-", "\u2014"):
             self.assertEqual(table(TABLE.replace("| 12 / 0 | 12 / 3", "| %s | 12 / 3" % blank))[0],
                              [("table_windows_empty", "ntdll_apitest RtlFoo")])
+
+    def test_table_needs_a_row(self):
+        body = "| Test | Windows 11 | LiberNT before | LiberNT after |\n|---|---|---|---|\n"
+        self.assertEqual(table(body)[0], [("table_no_rows", None)])
+
+    def test_before_and_after_are_two_columns(self):
+        body = "| Test | Windows 11 | LiberNT before / after |\n|---|---|---|\n| t | 3 / 0 | 3 / 2 |\n"
+        self.assertEqual(table(body), ([("table_columns", None)], None))
+
+    def test_row_needs_a_test_name(self):
+        self.assertEqual(table(TABLE.replace("`ntdll_apitest RtlFoo`", ""))[0], [("table_no_name", None)])
+
+    def test_windows_cell_needs_a_reason(self):
+        for bare in ("n/a", "N/A", "na", "n/a.", "none", "skipped", "not applicable"):
+            self.assertEqual(table(TABLE.replace("| 12 / 0 | 12 / 3", "| %s | 12 / 3" % bare))[0],
+                             [("table_windows_reason", "ntdll_apitest RtlFoo")])
+        for reason in ("n/a (host-native)", "n/a: compiles LiberNT's own driver", "skipped: visual styles are off"):
+            self.assertEqual(table(TABLE.replace("| 12 / 0 | 12 / 3", "| %s | 12 / 3" % reason))[0], [])
 
     def test_template_row_reports_only_the_placeholders(self):
         body = ("| Test | Windows 11 | LiberNT before | LiberNT after |\n|---|---|---|---|\n"
