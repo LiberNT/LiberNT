@@ -2,6 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Verify CDefView does not create duplicate items on SHChangeNotify rename/move/create
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "shelltest.h"
@@ -101,19 +102,13 @@ public:
 };
 
 static void
-PumpMessages(DWORD Ms)
+DispatchPendingMessages()
 {
-    DWORD End = GetTickCount() + Ms;
-    MSG msg;
-
-    while ((LONG)(End - GetTickCount()) > 0)
+    MSG Message;
+    while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
     {
-        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
-        {
-            TranslateMessage(&msg);
-            DispatchMessageW(&msg);
-        }
-        Sleep(10);
+        TranslateMessage(&Message);
+        DispatchMessageW(&Message);
     }
 }
 
@@ -142,9 +137,41 @@ CountMatchingItems(IFolderView *View, IShellFolder *Folder, PCWSTR Name)
     return Matches;
 }
 
+static BOOL
+CreateTestDirectory(PCWSTR BaseDir, PWSTR Path)
+{
+    return GetTempFileNameW(BaseDir, L"fvd", 0, Path) && DeleteFileW(Path) && CreateDirectoryW(Path, NULL);
+}
+
+static BOOL
+CreateTestFile(PCWSTR Path)
+{
+    HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    CloseHandle(File);
+    return TRUE;
+}
+
+static void
+NotifyReplacement(PCWSTR SourcePath, PCWSTR DestinationPath, PCIDLIST_ABSOLUTE SourcePidl = NULL)
+{
+    CComHeapPtr<ITEMIDLIST> Source(SourcePidl ? ILClone(SourcePidl) : ILCreateFromPathW(SourcePath));
+    CComHeapPtr<ITEMIDLIST> Destination(ILCreateFromPathW(DestinationPath));
+    ok(Source && Destination, "Could not resolve the replacement paths before moving the source\n");
+    if (Source && Destination)
+    {
+        BOOL Moved = MoveFileExW(SourcePath, DestinationPath, MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED);
+        ok(Moved, "MoveFileExW failed: %lu\n", GetLastError());
+        if (Moved)
+            SHChangeNotify(SHCNE_RENAMEITEM, SHCNF_IDLIST | SHCNF_FLUSH, Source, Destination);
+    }
+}
+
 START_TEST(FolderViewDuplicateItems)
 {
     WCHAR BaseDir[MAX_PATH], Dir[MAX_PATH], OutsideDir[MAX_PATH];
+    WCHAR DesktopDir[MAX_PATH], Alias[MAX_PATH];
     WCHAR PathA[MAX_PATH], PathB[MAX_PATH], PathSub[MAX_PATH], OutsideSrc[MAX_PATH], OutsideSub[MAX_PATH];
     CComPtr<IShellFolder> Desktop, Folder;
     CComPtr<IShellView> ShellView;
@@ -159,28 +186,45 @@ START_TEST(FolderViewDuplicateItems)
     RECT rc = { 0, 0, 300, 200 };
     HWND ViewWindow = NULL;
     int Count = 0;
-    HRESULT hr;
-    HANDLE File;
+    DWORD Length;
+    BOOL HaveDir = FALSE, HaveOutside = FALSE, HaveA = FALSE, HaveB = FALSE;
+    BOOL HaveIncoming = FALSE, HaveSub = FALSE;
+    HRESULT hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 
-    hr = CoInitialize(NULL);
-    ok_hex(hr, S_OK);
+    ok(SUCCEEDED(hr), "CoInitializeEx failed: %#lx\n", hr);
+    if (FAILED(hr))
+        return;
 
-    GetTempPathW(_countof(BaseDir), BaseDir);
-    StringCchPrintfW(Dir, _countof(Dir), L"%sFolderViewDup_%lu", BaseDir, GetCurrentProcessId());
-    StringCchPrintfW(OutsideDir, _countof(OutsideDir), L"%sFolderViewDupOut_%lu", BaseDir, GetCurrentProcessId());
-    CreateDirectoryW(Dir, NULL);
-    CreateDirectoryW(OutsideDir, NULL);
+    Length = GetTempPathW(_countof(BaseDir), BaseDir);
+    HaveDir = Length && Length < _countof(BaseDir) && CreateTestDirectory(BaseDir, Dir);
+    HaveOutside = HaveDir &&
+                  SHGetSpecialFolderPathW(NULL, DesktopDir, CSIDL_DESKTOPDIRECTORY, FALSE) &&
+                  CreateTestDirectory(DesktopDir, OutsideDir);
+    if (!HaveOutside)
+    {
+        ok(0, "Could not create the test directories: %lu\n", GetLastError());
+        goto Cleanup;
+    }
 
-    StringCchPrintfW(PathA, _countof(PathA), L"%s\\a.txt", Dir);
-    StringCchPrintfW(PathB, _countof(PathB), L"%s\\b.txt", Dir);
-    StringCchPrintfW(PathSub, _countof(PathSub), L"%s\\sub", Dir);
-    StringCchPrintfW(OutsideSrc, _countof(OutsideSrc), L"%s\\incoming.txt", OutsideDir);
-    StringCchPrintfW(OutsideSub, _countof(OutsideSub), L"%s\\incomingsub", OutsideDir);
-
-    File = CreateFileW(PathA, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (File != INVALID_HANDLE_VALUE) CloseHandle(File);
-    File = CreateFileW(PathB, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (File != INVALID_HANDLE_VALUE) CloseHandle(File);
+    if (FAILED(StringCchPrintfW(PathA, _countof(PathA), L"%s\\a.txt", Dir)) ||
+        FAILED(StringCchPrintfW(PathB, _countof(PathB), L"%s\\b.txt", Dir)) ||
+        FAILED(StringCchPrintfW(PathSub, _countof(PathSub), L"%s\\sub", Dir)) ||
+        FAILED(StringCchPrintfW(Alias, _countof(Alias), L"%s\\incoming.txt", PathFindFileNameW(OutsideDir))) ||
+        FAILED(StringCchPrintfW(OutsideSrc, _countof(OutsideSrc), L"%s\\incoming.txt", OutsideDir)) ||
+        FAILED(StringCchPrintfW(OutsideSub, _countof(OutsideSub), L"%s\\incomingsub", OutsideDir)))
+    {
+        ok(0, "The test paths are too long\n");
+        goto Cleanup;
+    }
+    HaveA = CreateTestFile(PathA);
+    HaveB = HaveA && CreateTestFile(PathB);
+    HaveIncoming = HaveB && CreateTestFile(OutsideSrc);
+    HaveSub = HaveIncoming && CreateDirectoryW(PathSub, NULL);
+    if (!HaveSub)
+    {
+        ok(0, "Could not create the test items: %lu\n", GetLastError());
+        goto Cleanup;
+    }
 
     {
         CDupHostBrowser Browser;
@@ -213,56 +257,70 @@ START_TEST(FolderViewDuplicateItems)
                 ok_hex(hr, S_OK);
             }
         }
-        if (View && SUCCEEDED(View->ItemCount(SVGIO_ALLVIEW, &Count)) && Count < 2 && Cookie)
+        if (View && SUCCEEDED(View->ItemCount(SVGIO_ALLVIEW, &Count)) && Count < 3 && Cookie)
         {
-            DWORD End = GetTickCount() + 5000;
-            MSG msg;
-            while (!Sink.m_Done && (LONG)(End - GetTickCount()) > 0)
+            const ULONGLONG Deadline = GetTickCount64() + 10000;
+            ULONGLONG Now;
+            MSG Message;
+            while (!Sink.m_Done && (Now = GetTickCount64()) < Deadline)
             {
-                while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+                if (MsgWaitForMultipleObjectsEx(0, NULL, static_cast<DWORD>(Deadline - Now),
+                                                QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
+                    break;
+                if (!PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+                    continue;
+                if (Message.message == WM_QUIT)
                 {
-                    TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
+                    PostQuitMessage(static_cast<int>(Message.wParam));
+                    break;
                 }
-                Sleep(10);
+                TranslateMessage(&Message);
+                DispatchMessageW(&Message);
             }
-            View->ItemCount(SVGIO_ALLVIEW, &Count);
+            ok(Sink.m_Done, "The view did not signal enumeration completion\n");
+            Count = -1;
+            ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
         }
-        ok_int(Count, 2);
+        ok_int(Count, 3);
 
-        if (View && Folder && Count == 2)
+        if (View && Folder && Count == 3)
         {
             /* 1. Duplicate SHCNE_CREATE for an existing item must not duplicate it. */
             SHChangeNotify(SHCNE_CREATE, SHCNF_PATHW | SHCNF_FLUSH, PathA, NULL);
-            PumpMessages(150);
-            View->ItemCount(SVGIO_ALLVIEW, &Count);
-            ok_int(Count, 2);
+            DispatchPendingMessages();
+            Count = -1;
+            ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
+            ok_int(Count, 3);
             ok_int(CountMatchingItems(View, Folder, L"a.txt"), 1);
 
-            /* 2. Move-into-folder (SHCNE_RENAMEITEM with external source onto existing item) must not duplicate. */
-            SHChangeNotify(SHCNE_RENAMEITEM, SHCNF_PATHW | SHCNF_FLUSH, OutsideSrc, PathA);
-            PumpMessages(150);
-            View->ItemCount(SVGIO_ALLVIEW, &Count);
-            ok_int(Count, 2);
+            /* 2. Move into the folder over an existing item using the desktop-relative source PIDL. */
+            CComHeapPtr<ITEMIDLIST> SourceAlias;
+            ok_hex(Desktop->ParseDisplayName(NULL, NULL, Alias, NULL, &SourceAlias, NULL), S_OK);
+            ok(!!SourceAlias, "Could not resolve the desktop source alias\n");
+            if (SourceAlias)
+                NotifyReplacement(OutsideSrc, PathA, SourceAlias);
+            DispatchPendingMessages();
+            Count = -1;
+            ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
+            ok_int(Count, 3);
             ok_int(CountMatchingItems(View, Folder, L"a.txt"), 1);
 
             /* 3. In-folder rename replacing an existing item (b.txt -> a.txt) must leave one a.txt, not two. */
-            ok(MoveFileExW(PathB, PathA, MOVEFILE_REPLACE_EXISTING) != FALSE, "MoveFileExW failed: %lu\n", GetLastError());
-            SHChangeNotify(SHCNE_RENAMEITEM, SHCNF_PATHW | SHCNF_FLUSH, PathB, PathA);
-            PumpMessages(150);
-            View->ItemCount(SVGIO_ALLVIEW, &Count);
-            ok_int(Count, 1);
+            NotifyReplacement(PathB, PathA);
+            DispatchPendingMessages();
             ok_int(CountMatchingItems(View, Folder, L"a.txt"), 1);
-            ok_int(CountMatchingItems(View, Folder, L"b.txt"), 0);
 
             /* 4. Duplicate SHCNE_MKDIR and external SHCNE_RENAMEFOLDER onto existing folder must not duplicate. */
-            ok(CreateDirectoryW(PathSub, NULL) != FALSE, "CreateDirectoryW failed: %lu\n", GetLastError());
+            ok_int(CountMatchingItems(View, Folder, L"sub"), 1);
             SHChangeNotify(SHCNE_MKDIR, SHCNF_PATHW | SHCNF_FLUSH, PathSub, NULL);
             SHChangeNotify(SHCNE_MKDIR, SHCNF_PATHW | SHCNF_FLUSH, PathSub, NULL);
             SHChangeNotify(SHCNE_RENAMEFOLDER, SHCNF_PATHW | SHCNF_FLUSH, OutsideSub, PathSub);
-            PumpMessages(150);
-            View->ItemCount(SVGIO_ALLVIEW, &Count);
+            DispatchPendingMessages();
+            Count = -1;
+            ok_hex(View->ItemCount(SVGIO_ALLVIEW, &Count), S_OK);
             ok_int(Count, 2);
+            ok_int(CountMatchingItems(View, Folder, L"a.txt"), 1);
+            ok_int(CountMatchingItems(View, Folder, L"b.txt"), 0);
             ok_int(CountMatchingItems(View, Folder, L"sub"), 1);
         }
 
@@ -282,10 +340,18 @@ START_TEST(FolderViewDuplicateItems)
         ILFree(Pidl);
     }
 
-    RemoveDirectoryW(PathSub);
-    DeleteFileW(PathA);
-    DeleteFileW(PathB);
-    RemoveDirectoryW(Dir);
-    RemoveDirectoryW(OutsideDir);
+Cleanup:
+    if (HaveSub)
+        RemoveDirectoryW(PathSub);
+    if (HaveA)
+        DeleteFileW(PathA);
+    if (HaveB)
+        DeleteFileW(PathB);
+    if (HaveDir)
+        RemoveDirectoryW(Dir);
+    if (HaveIncoming)
+        DeleteFileW(OutsideSrc);
+    if (HaveOutside)
+        RemoveDirectoryW(OutsideDir);
     CoUninitialize();
 }
