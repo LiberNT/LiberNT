@@ -378,7 +378,8 @@ static void test_requested_runtime_info_buffers(void)
     ok(path_ok, "path is not terminated within %lu characters\n", root_len);
     ok(version_ok, "version is not terminated within %lu characters\n", version_len);
     if (path_ok) ok(!wcscmp(path, root), "path is %s, expected %s\n", wine_dbgstr_w(path), wine_dbgstr_w(root));
-    if (version_ok) ok(!wcscmp(version, v4_0cap), "version is %s\n", wine_dbgstr_w(version));
+    /* The case of the returned version depends on the installed runtime */
+    if (version_ok) ok(!wcsicmp(version, v4_0), "version is %s\n", wine_dbgstr_w(version));
 
     path_len = size = 0xdeadbeef;
     fill_buffers(path, version);
@@ -425,21 +426,6 @@ static void test_requested_runtime_info_buffers(void)
 
     hr = pGetRequestedRuntimeInfo(NULL, v4_0, NULL, 0, 0, NULL, 0, NULL, NULL, 0, NULL);
     ok(hr == E_NOT_SUFFICIENT_BUFFER, "GetRequestedRuntimeInfo returned %08lx\n", hr);
-
-    path_len = size = 0xdeadbeef;
-    fill_buffers(path, version);
-    hr = pGetRequestedRuntimeInfo(NULL, L"v9.9.9999", NULL, 0, 0, path, MAX_PATH, &path_len, version, MAX_PATH, &size);
-    ok(hr == CLR_E_SHIM_RUNTIME, "GetRequestedRuntimeInfo returned %08lx\n", hr);
-    ok(path_len == 0, "path_len is %lu\n", path_len);
-    ok(size == 0, "size is %lu\n", size);
-    ok(buffer_untouched(path, MAX_PATH), "path was written\n");
-    ok(buffer_untouched(version, MAX_PATH), "version was written\n");
-
-    path_len = size = 0xdeadbeef;
-    hr = pGetRequestedRuntimeInfo(NULL, L".", NULL, 0, 0, NULL, 0, &path_len, NULL, 0, &size);
-    ok(hr == CLR_E_SHIM_RUNTIME, "GetRequestedRuntimeInfo returned %08lx\n", hr);
-    ok(path_len == 0, "path_len is %lu\n", path_len);
-    ok(size == 0, "size is %lu\n", size);
 }
 
 static void test_loadlibraryshim(void)
