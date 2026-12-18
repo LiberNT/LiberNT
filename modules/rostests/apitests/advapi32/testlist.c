@@ -3,6 +3,7 @@
 #include <apitest.h>
 
 extern void func_TraceCallback(void);
+extern void func_TraceClassDelivery(void);
 extern void func_BcdStoreAccess(void);
 extern void func_SamHiveAccess(void);
 extern void func_AddMandatoryAce(void);
@@ -120,6 +121,7 @@ extern void func_TokenRegLsaAppMgmt(void);
 const struct test winetest_testlist[] =
 {
     { "TraceCallback", func_TraceCallback },
+    { "TraceClassDelivery", func_TraceClassDelivery },
     { "BcdStoreAccess", func_BcdStoreAccess },
     { "SamHiveAccess", func_SamHiveAccess },
     { "AddMandatoryAce", func_AddMandatoryAce },

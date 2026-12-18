@@ -329,6 +329,81 @@ static void test_classic(PCWSTR path)
     ok(ret == ERROR_SUCCESS, "CloseTrace classic returned %lu\n", ret);
 }
 
+static ULONG class_count;
+static BOOL expect_classic, remove_self;
+
+static void WINAPI class_callback(PEVENT_TRACE event)
+{
+    ULONG value = 0;
+
+    ok(IsEqualGUID(&event->Header.Guid, &test_event_guid), "Unexpected event class\n");
+    ok_long(event->Header.Class.Type, 10 + class_count);
+    if (event->MofLength >= sizeof(value) && event->MofData)
+        memcpy(&value, event->MofData, sizeof(value));
+    ok_long(value, 0x1000 + class_count);
+    ++class_count;
+    ok_long(classic_count, expect_classic ? class_count : 0);
+    if (remove_self)
+        ok_long(RemoveTraceCallback(&test_event_guid), ERROR_SUCCESS);
+}
+
+static void test_class_delivery(PCWSTR path, BOOL classic, BOOL records, BOOL unregister)
+{
+    EVENT_TRACE_LOGFILEW logfile = {0};
+    TRACEHANDLE handle;
+    ULONG ret;
+
+    class_count = classic_count = record_count = 0;
+    expect_classic = classic;
+    remove_self = unregister;
+    logfile.LogFileName = (PWSTR)path;
+    if (records)
+    {
+        logfile.ProcessTraceMode = PROCESS_TRACE_MODE_EVENT_RECORD;
+        logfile.EventRecordCallback = record_callback;
+    }
+    else if (classic)
+        logfile.EventCallback = classic_callback;
+
+    ret = SetTraceCallback(&test_event_guid, class_callback);
+    ok_long(ret, ERROR_SUCCESS);
+    if (ret)
+        return;
+    handle = OpenTraceW(&logfile);
+    ok(handle != INVALID_PROCESSTRACE_HANDLE, "OpenTraceW failed, error %lu\n", GetLastError());
+    if (handle != INVALID_PROCESSTRACE_HANDLE)
+    {
+        ok_long(ProcessTrace(&handle, 1, NULL, NULL), ERROR_SUCCESS);
+        ok_long(class_count, records ? 0 : (unregister ? 1 : TEST_EVENTS));
+        ok_long(classic_count, classic ? TEST_EVENTS : 0);
+        ok_long(record_count, records ? TEST_EVENTS : 0);
+        ok_long(CloseTrace(handle), ERROR_SUCCESS);
+    }
+    ret = RemoveTraceCallback(&test_event_guid);
+    ok_long(ret, unregister ? ERROR_WMI_GUID_NOT_FOUND : ERROR_SUCCESS);
+}
+
+START_TEST(TraceClassDelivery)
+{
+    WCHAR temp[MAX_PATH], path[MAX_PATH];
+    ULONG size, length;
+
+    length = GetTempPathW(ARRAYSIZE(temp), temp);
+    if (!length || length >= ARRAYSIZE(temp) || !GetTempFileNameW(temp, L"etc", 0, path))
+    {
+        ok(0, "Cannot create a temporary trace file, error %lu\n", GetLastError());
+        return;
+    }
+    if (write_trace(path, &size))
+    {
+        test_class_delivery(path, FALSE, FALSE, FALSE);
+        test_class_delivery(path, TRUE, FALSE, FALSE);
+        test_class_delivery(path, FALSE, TRUE, FALSE);
+        test_class_delivery(path, TRUE, FALSE, TRUE);
+    }
+    ok(DeleteFileW(path), "DeleteFileW failed, error %lu\n", GetLastError());
+}
+
 static void test_stop_early(PCWSTR path)
 {
     EVENT_TRACE_LOGFILEW logfile;

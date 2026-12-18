@@ -1,16 +1,13 @@
 /*
- * PROJECT:     LiberNT Security and Host Services
+ * PROJECT:     LiberNT Advanced API Library
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Event trace class callbacks registered by trace consumers
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
-#include <stdarg.h>
-#include "windef.h"
-#include "winbase.h"
-#include "wmistr.h"
-#define _WMI_SOURCE_
-#include "evntrace.h"
+#include <advapi32.h>
+#include <wmistr.h>
+#include <evntrace.h>
 
 typedef struct _TRACE_CLASS_CALLBACK
 {
@@ -19,7 +16,6 @@ typedef struct _TRACE_CLASS_CALLBACK
     PEVENT_CALLBACK Callback;
 } TRACE_CLASS_CALLBACK, *PTRACE_CLASS_CALLBACK;
 
-/* TODO: ProcessTrace does not deliver events yet, so no registered class callback is called */
 static SRWLOCK TraceClassLock = SRWLOCK_INIT;
 static PTRACE_CLASS_CALLBACK TraceClassCallbacks;
 
@@ -34,6 +30,22 @@ FindTraceClassLocked(const GUID *ClassGuid)
             return Link;
     }
     return Link;
+}
+
+VOID
+EtwpDispatchClassCallback(
+    _Inout_ PEVENT_TRACE Event)
+{
+    PTRACE_CLASS_CALLBACK Entry;
+    PEVENT_CALLBACK Callback;
+
+    AcquireSRWLockShared(&TraceClassLock);
+    Entry = *FindTraceClassLocked(&Event->Header.Guid);
+    Callback = Entry ? Entry->Callback : NULL;
+    ReleaseSRWLockShared(&TraceClassLock);
+
+    if (Callback)
+        Callback(Event);
 }
 
 ULONG
