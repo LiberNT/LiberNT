@@ -55,6 +55,7 @@ def load_rules(path):
             "name": label["name"],
             "color": label["color"],
             "description": label["description"],
+            "renamed_from": label.get("renamed_from", []),
             "paths": label["paths"],
             "regex": [glob_to_regex(p) for p in label["paths"]],
         })
@@ -72,6 +73,8 @@ def labels_for(rules, paths):
 def check(rules, tree):
     errors = []
     seen = set()
+    names = {rule["name"].lower() for rule in rules}
+    old_names = set()
     for rule in rules:
         key = rule["name"].lower()
         if key in seen:
@@ -81,6 +84,13 @@ def check(rules, tree):
             errors.append(f"{rule['name']}: color must be six lowercase hex digits")
         if not 0 < len(rule["description"]) <= 100:
             errors.append(f"{rule['name']}: description must be 1 to 100 characters")
+        for old in rule["renamed_from"]:
+            if not isinstance(old, str) or not old:
+                errors.append(f"{rule['name']}: renamed_from takes label names")
+            elif old.lower() in names or old.lower() in old_names:
+                errors.append(f"{rule['name']}: {old} is already another label or an old name")
+            else:
+                old_names.add(old.lower())
         if not rule["paths"]:
             errors.append(f"{rule['name']}: no paths")
         for pattern, regex in zip(rule["paths"], rule["regex"]):
@@ -126,7 +136,7 @@ class GitHub:
             page += 1
 
     def existing_labels(self):
-        return {l["name"].lower(): l["name"] for l in self.pages(f"/repos/{self.repo}/labels")}
+        return {l["name"].lower(): l for l in self.pages(f"/repos/{self.repo}/labels")}
 
     def create_label(self, rule):
         if self.dry_run:
@@ -140,6 +150,15 @@ class GitHub:
         except urllib.error.HTTPError as e:
             if e.code != 422:
                 raise
+
+    def update_label(self, name, rule):
+        if self.dry_run:
+            return
+        self.request("PATCH", f"/repos/{self.repo}/labels/{urllib.parse.quote(name, safe='')}", {
+            "new_name": rule["name"],
+            "color": rule["color"],
+            "description": rule["description"],
+        })
 
     def open_prs(self):
         return [pr["number"] for pr in self.pages(f"/repos/{self.repo}/pulls?state=open")]
@@ -187,16 +206,24 @@ def main():
 
     existing = gh.existing_labels()
     for rule in rules:
-        if rule["name"].lower() not in existing:
+        key = rule["name"].lower()
+        label = existing.get(key)
+        if label is None:
+            label = next((existing[o.lower()] for o in rule["renamed_from"] if o.lower() in existing), None)
+        if label is None:
             print(f"create label {rule['name']}")
             gh.create_label(rule)
-            existing[rule["name"].lower()] = rule["name"]
+        elif (label["name"], label["color"].lower(), label["description"] or "") != (rule["name"], rule["color"], rule["description"]):
+            print(f"update label {label['name']}" + (f" to {rule['name']}" if label["name"] != rule["name"] else ""))
+            gh.update_label(label["name"], rule)
+            existing.pop(label["name"].lower())
+        existing[key] = {"name": rule["name"], "color": rule["color"], "description": rule["description"]}
 
     numbers = gh.open_prs() if args.pr == "open" else [int(args.pr)]
     for number in numbers:
         wanted = labels_for(rules, gh.pr_paths(number))
         present = gh.pr_labels(number)
-        missing = [existing[n.lower()] for n in wanted if n.lower() not in present]
+        missing = [existing[n.lower()]["name"] for n in wanted if n.lower() not in present]
         print(f"#{number}: {', '.join(wanted) or '-'}" + (f" (adding {', '.join(missing)})" if missing else ""))
         if missing:
             gh.add_labels(number, missing)
