@@ -184,10 +184,7 @@ add_compile_options(-march=${OARCH} -mtune=${TUNE})
 
 # Warnings, errors
 if(DBG AND (NOT CMAKE_C_COMPILER_ID STREQUAL Clang))
-    # LOCAL BUILD FIX (f2fsnt work, not an upstream proposal): this host has GCC 13, which has warnings
-    # this tree did not (e.g. -Wold-style-declaration in psdk/ks.h). -Wno-error keeps -Werror's intent
-    # for the tree's own code while letting a newer compiler finish; remove it to build with -Werror.
-    add_compile_options(-Werror -Wno-error)
+    add_compile_options(-Werror)
 endif()
 
 add_compile_options(-Wall -Wpointer-arith)
