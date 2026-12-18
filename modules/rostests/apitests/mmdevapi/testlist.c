@@ -20,6 +20,7 @@ extern void func_oemformat(void);
 extern void func_renderendpoint(void);
 extern void func_renderstream(void);
 extern void func_sandboxaudio(void);
+extern void func_sandboxfirst(void);
 extern void func_sandboxvolume(void);
 extern void func_sessionapi(void);
 extern void func_sessioncrossproc(void);
@@ -45,6 +46,7 @@ const struct test winetest_testlist[] =
     { "renderendpoint", func_renderendpoint },
     { "renderstream", func_renderstream },
     { "sandboxaudio", func_sandboxaudio },
+    { "sandboxfirst", func_sandboxfirst },
     { "sandboxvolume", func_sandboxvolume },
     { "sessionapi", func_sessionapi },
     { "sessioncrossproc", func_sessioncrossproc },
