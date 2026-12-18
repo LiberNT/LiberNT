@@ -37,6 +37,7 @@
 #include <libernt/rddm/rxgkadvcolor.h>
 #include <libernt/rddm/rxgktarget.h>
 #include <libernt/rddm/rxgkmonitor.h>
+#include <libernt/drivers/directx/shared_texture.h>
 #include "caps_core.h"
 #include "paging_core.h"
 #if (REACTOS_WDDM_TARGET_LEVEL >= 3200)
@@ -2218,6 +2219,30 @@ DxgkpGetSharedResourceAdapterLuid(
     /* AdapterLuid is assigned once at adapter start and is immutable. */
     Packet->AdapterLuidLowPart = Adapter->AdapterLuid.LowPart;
     Packet->AdapterLuidHighPart = Adapter->AdapterLuid.HighPart;
+    if (Resource->PrivateRuntimeDataSize == LNT_SHARED_TEXTURE_SIZE + sizeof(LUID))
+    {
+        const UINT *Data = Resource->PrivateRuntimeData;
+
+        ASSERT(Data != NULL);
+        if (Data && Data[0] == LNT_SHARED_TEXTURE_SIGNATURE && Data[1] == 1)
+        {
+            PDXGKRNL_ADAPTER Render;
+            LUID Display;
+
+            /* Runtime data may describe a display, but only the kernel's live pair can validate it. */
+            RtlCopyMemory(&Display, (const UCHAR *)Data + LNT_SHARED_TEXTURE_SIZE, sizeof(Display));
+            Render = DxgkReferenceBasicRender(&Display);
+            if (Render)
+            {
+                if (Render == Adapter)
+                {
+                    Packet->AdapterLuidLowPart = Display.LowPart;
+                    Packet->AdapterLuidHighPart = Display.HighPart;
+                }
+                DxgkDereferenceAdapter(Render);
+            }
+        }
+    }
     Status = STATUS_SUCCESS;
 
 Cleanup:
@@ -4184,6 +4209,35 @@ DxgkpQueryAdapterOpenGlInfoDirect(
     return STATUS_SUCCESS;
 }
 
+PDXGKRNL_ADAPTER
+DxgkReferenceBasicRender(
+    _In_ const LUID *DisplayLuid)
+{
+    PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
+    PDXGKRNL_ADAPTER Render = NULL;
+    BOOLEAN DisplayFound = FALSE;
+    ULONG Count, Index;
+
+    PAGED_CODE();
+    ASSERT(DisplayLuid != NULL);
+    Count = DxgkpSnapshotAdapters(Snapshot);
+    for (Index = 0; Index < Count; ++Index)
+    {
+        PDXGKRNL_ADAPTER Candidate = Snapshot[Index];
+        if (!Candidate->MiniportContext)
+            continue;
+        if (Candidate->MiniportContext->IsBasicDisplayFallback && RtlEqualLuid(DisplayLuid, &Candidate->AdapterLuid))
+            DisplayFound = TRUE;
+        if (!Render && Candidate->MiniportContext->IsBasicRenderAdapter &&
+            DxgkpAdapterSupportsRender(Candidate))
+            Render = Candidate;
+    }
+    if (!DisplayFound || !Render || !DxgkReferenceAdapter(Render))
+        Render = NULL;
+    DxgkpDereferenceAdapterSnapshot(Snapshot, Count);
+    return Render;
+}
+
 static NTSTATUS
 NTAPI
 DxgkpQueryAdapterInfoCaptured(
@@ -4205,6 +4259,21 @@ DxgkpQueryAdapterInfoCaptured(
     }
 
 #define DXGKP_QUERY_RETURN(Result) do { NTSTATUS ReturnStatus = (Result); DxgkDereferenceAdapter(Adapter); return ReturnStatus; } while (0)
+
+    if (Adapter->MiniportContext && Adapter->MiniportContext->IsBasicDisplayFallback &&
+        (pQueryAdapterInfo->Type == KMTQAITYPE_ADAPTERTYPE_RENDER ||
+         pQueryAdapterInfo->Type == KMTQAITYPE_DRIVERVERSION_RENDER ||
+         pQueryAdapterInfo->Type == KMTQAITYPE_ADAPTERGUID_RENDER ||
+         pQueryAdapterInfo->Type == KMTQAITYPE_DRIVER_DESCRIPTION_RENDER))
+    {
+        PDXGKRNL_ADAPTER Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
+        if (Render)
+        {
+            ASSERT(Render != Adapter);
+            DxgkDereferenceAdapter(Adapter);
+            Adapter = Render;
+        }
+    }
 
     DXGKRNL_TRACE("DxgkQueryAdapterInfo: handle=0x%X Type=%d Size=%u\n",
                   pQueryAdapterInfo->hAdapter,
@@ -4358,24 +4427,16 @@ DxgkpQueryAdapterInfoCaptured(
                 Adapter->MiniportContext->IsBasicDisplayFallback)
             {
                 /* Basic Display names the software render adapter's driver. */
-                PDXGKRNL_ADAPTER Snapshot[DXGKP_MAX_ADAPTERS];
-                ULONG Count = DxgkpSnapshotAdapters(Snapshot);
-                ULONG Index;
+                PDXGKRNL_ADAPTER Render = DxgkReferenceBasicRender(&Adapter->AdapterLuid);
 
                 Status = STATUS_OBJECT_NAME_NOT_FOUND;
-                for (Index = 0; Index < Count; ++Index)
+                if (Render)
                 {
-                    if (Snapshot[Index]->State == DxgkAdapterStateStarted &&
-                        Snapshot[Index]->MiniportContext != NULL &&
-                        Snapshot[Index]->MiniportContext->IsBasicRenderAdapter)
-                    {
-                        Status = DxgkpQueryUmdDriverName(Snapshot[Index], DriverName.Version,
-                                                         DriverName.UmdFileName,
-                                                         ARRAYSIZE(DriverName.UmdFileName));
-                        break;
-                    }
+                    ASSERT(Render != Adapter);
+                    Status = DxgkpQueryUmdDriverName(Render, DriverName.Version, DriverName.UmdFileName,
+                                                    ARRAYSIZE(DriverName.UmdFileName));
+                    DxgkDereferenceAdapter(Render);
                 }
-                DxgkpDereferenceAdapterSnapshot(Snapshot, Count);
             }
             else if (Adapter->MiniportContext != NULL &&
                      Adapter->MiniportContext->IsDisplayOnlyDriver)
@@ -4561,8 +4622,7 @@ DxgkpQueryAdapterInfoCaptured(
             AdapterType.RenderSupported = DxgkpAdapterSupportsRender(Adapter);
             AdapterType.DisplaySupported = Adapter->NumberOfVideoPresentSources != 0;
             AdapterType.SoftwareDevice = Adapter->MiniportContext != NULL &&
-                                         (Adapter->MiniportContext->IsBasicDisplayFallback ||
-                                          Adapter->MiniportContext->IsBasicRenderAdapter);
+                                         Adapter->MiniportContext->IsBasicRenderAdapter;
             AdapterType.PostDevice = DxgkPostDisplayCoreReportsPostDevice(DxgkpIsPostDisplayOwner(Adapter),
                                                                           DxgkpPostDisplayRole(Adapter));
             AdapterType.HybridDiscrete = Adapter->HybridDiscrete ? 1 : 0;

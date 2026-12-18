@@ -931,10 +931,21 @@ BOOL HasNativeDriver(const LUID &Luid)
     Query.pPrivateDriverData = &Name;
     Query.PrivateDriverDataSize = sizeof(Name);
     NTSTATUS Status = D3DKMTQueryAdapterInfo(&Query);
+    BOOL Native = Status >= 0 && Name.UmdFileName[0] != 0;
+    if (Native)
+    {
+        /* A display-only adapter can name its partner's UMD without owning any render allocations. */
+        D3DKMT_ADAPTERTYPE Type = {};
+        Query.Type = KMTQAITYPE_ADAPTERTYPE;
+        Query.pPrivateDriverData = &Type;
+        Query.PrivateDriverDataSize = sizeof(Type);
+        if (D3DKMTQueryAdapterInfo(&Query) >= 0 && Type.DisplaySupported && !Type.RenderSupported)
+            Native = FALSE;
+    }
     D3DKMT_CLOSEADAPTER Close = {};
     Close.hAdapter = Open.hAdapter;
     D3DKMTCloseAdapter(&Close);
-    return Status >= 0 && Name.UmdFileName[0] != 0;
+    return Native;
 }
 
 BOOL IsSoftwareAdapter(const LUID &Luid, const DXGI_ADAPTER_DESC1 &Desc)

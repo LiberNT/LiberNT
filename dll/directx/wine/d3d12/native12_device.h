@@ -51,6 +51,7 @@ public:
     IDXGIAdapter *adapter = NULL;
     LUID luid = {};
     D3DKMT_HANDLE km_adapter = 0;
+    LUID render_luid = {};
     D3DKMT_HANDLE km_device = 0;
     HANDLE runtime_device = NULL;
     HMODULE umd = NULL;
