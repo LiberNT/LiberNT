@@ -1743,6 +1743,7 @@ WEAK VOID IoSetStartIoAttributes(PDEVICE_OBJECT DeviceObject, BOOLEAN DeferredSt
 int _vsnprintf(char *Buffer, size_t Count, const char *Format, va_list Arguments) { int n = vsnprintf(Buffer, Count, Format, Arguments); return n < 0 || (size_t)n >= Count ? -1 : n; }
 int _snprintf(char *Buffer, size_t Count, const char *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnprintf(Buffer, Count, Format, ap); va_end(ap); return n; }
 int _stricmp(const char *a, const char *b) { return strcasecmp(a, b); }
+unsigned long long _strtoui64(const char *String, char **End, int Base) { return strtoull(String, End, Base); }
 int _strnicmp(const char *a, const char *b, size_t n) { return strncasecmp(a, b, n); }
 WCHAR *_wcsupr(WCHAR *s) { WCHAR *p; for (p = s; *p; p++) *p = HostUpcase(*p); return s; }
 WCHAR *_wcslwr(WCHAR *s) { WCHAR *p; for (p = s; *p; p++) *p = HostDowncase(*p); return s; }
