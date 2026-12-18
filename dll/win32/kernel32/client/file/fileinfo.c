@@ -306,6 +306,23 @@ GetFileType(HANDLE hFile)
 }
 
 
+BOOL
+WINAPI
+VerifyConsoleIoHandle(HANDLE hIoHandle)
+{
+    FILE_FS_DEVICE_INFORMATION DeviceInfo;
+    IO_STATUS_BLOCK IoStatusBlock;
+    NTSTATUS Status;
+
+    Status = NtQueryVolumeInformationFile(hIoHandle,
+                                          &IoStatusBlock,
+                                          &DeviceInfo,
+                                          sizeof(DeviceInfo),
+                                          FileFsDeviceInformation);
+    return NT_SUCCESS(Status) && DeviceInfo.DeviceType == FILE_DEVICE_CONSOLE;
+}
+
+
 /*
  * @implemented
  */

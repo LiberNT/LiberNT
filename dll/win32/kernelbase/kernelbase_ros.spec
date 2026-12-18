@@ -1851,7 +1851,6 @@
 @ stdcall CloseConsoleHandle(long) kernelbase.CloseConsoleHandle
 @ stdcall SetConsoleLocalEUDC(long long long long) kernelbase.SetConsoleLocalEUDC
 @ stdcall GetConsoleKeyboardLayoutNameA(ptr) kernelbase.GetConsoleKeyboardLayoutNameA
-@ stdcall VerifyConsoleIoHandle(long) kernelbase.VerifyConsoleIoHandle
 @ stdcall GetConsoleKeyboardLayoutNameW(ptr) kernelbase.GetConsoleKeyboardLayoutNameW
 @ stdcall ConDllInitialize(long wstr) kernelbase.ConDllInitialize
 @ stdcall ReadConsoleInputExA(long ptr long ptr long) kernelbase.ReadConsoleInputExA

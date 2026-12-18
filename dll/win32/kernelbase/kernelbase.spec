@@ -1524,7 +1524,6 @@
 @ stdcall SetLastConsoleEventActive()
 @ stdcall ShowConsoleCursor(long long)
 @ stdcall UnregisterConsoleIME()
-@ stdcall VerifyConsoleIoHandle(long)
 @ stdcall WriteConsoleInputVDMA(long long long long)
 @ stdcall WriteConsoleInputVDMW(long long long long)
 @ stdcall ConDllInitialize(long wstr)
