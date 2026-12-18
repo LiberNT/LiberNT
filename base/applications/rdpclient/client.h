@@ -10,6 +10,8 @@
 #include <freerdp/settings.h>
 #include <freerdp/client/file.h>
 
+#define RDPCLIENT_CONNECTION_BAR 0x17
+
 typedef enum RDPCLIENT_MODE
 {
     RdpClientConnect,

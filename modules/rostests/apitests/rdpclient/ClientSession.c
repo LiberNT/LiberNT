@@ -12,6 +12,9 @@
 #include "client.h"
 
 #define PRODUCT "Remote Desktop Connection"
+#define BAR_ENABLED 0x01
+#define BAR_PINNED 0x02
+#define BAR_FULL_SCREEN 0x10
 
 static rdpContext *Parse(const char *text, int argc, char **argv)
 {
@@ -75,7 +78,34 @@ static void TestTitle(void)
     ExpectTitle(NULL, ARRAYSIZE(named), named, "Named session");
 }
 
+static void ExpectBar(const char *text, BOOL fullScreen, BOOL pinned)
+{
+    char *argv[] = { "rdpclient", "/v:alpha" };
+    rdpContext *context = Parse(text, ARRAYSIZE(argv), argv);
+    UINT32 bar;
+
+    if (!context)
+        return;
+    bar = freerdp_settings_get_uint32(context->settings, FreeRDP_Floatbar);
+    ok(((bar & BAR_ENABLED) && (bar & BAR_FULL_SCREEN)) == fullScreen, "%s: the connection bar is 0x%x\n",
+       text ? text : "no file", bar);
+    if (fullScreen)
+        ok(!!(bar & BAR_PINNED) == pinned, "%s: the connection bar is 0x%x\n", text ? text : "no file", bar);
+    freerdp_client_context_free(context);
+}
+
+static void TestConnectionBar(void)
+{
+    ExpectBar(NULL, TRUE, TRUE);
+    ExpectBar("full address:s:alpha\r\n", TRUE, TRUE);
+    ExpectBar("displayconnectionbar:i:1\r\n", TRUE, TRUE);
+    ExpectBar("displayconnectionbar:i:0\r\n", FALSE, FALSE);
+    ExpectBar("pinconnectionbar:i:0\r\n", TRUE, FALSE);
+    ExpectBar("displayconnectionbar:i:1\r\npinconnectionbar:i:1\r\n", TRUE, TRUE);
+}
+
 START_TEST(ClientSession)
 {
     TestTitle();
+    TestConnectionBar();
 }

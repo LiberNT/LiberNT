@@ -261,6 +261,33 @@ diff -ruN a/client/common/file.c b/client/common/file.c
  	WCHAR* unicodestr = nullptr;
  
  	if (!file || !name)
+@@ -2599,6 +2599,26 @@
+ 		if (!freerdp_settings_set_bool(settings, FreeRDP_SupportDisplayControl, val))
+ 			return FALSE;
+ 		if (!freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate, val))
++			return FALSE;
++	}
++
++	if (~file->DisplayConnectionBar || ~file->PinConnectionBar)
++	{
++		UINT32 bar = freerdp_settings_get_uint32(settings, FreeRDP_Floatbar);
++		if (~file->DisplayConnectionBar)
++		{
++			if (file->DisplayConnectionBar)
++				bar |= 0x15u;
++			else
++			{
++				bar &= ~0x10u;
++				if (!(bar & 0x20u))
++					bar &= ~0x01u;
++			}
++		}
++		if (~file->PinConnectionBar)
++			bar = file->PinConnectionBar ? (bar | 0x02u) : (bar & ~0x02u);
++		if (!freerdp_settings_set_uint32(settings, FreeRDP_Floatbar, bar))
+ 			return FALSE;
+ 	}
+ 
 diff -ruN a/include/freerdp/api.h b/include/freerdp/api.h
 --- a/include/freerdp/api.h
 +++ b/include/freerdp/api.h
