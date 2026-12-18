@@ -1,5 +1,5 @@
 /*
- * PROJECT:     FreeLoader
+ * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     ARM64 Generic Interrupt Controller (GIC) stubs
  * COPYRIGHT:   Copyright 2024 Ahmed ARIF (contact@eotics.com)
@@ -56,7 +56,7 @@ VOID Arm64GicEndOfInterrupt(ULONG IntId)
 
 VOID Arm64GicEnableInterrupt(ULONG IntId)
 {
-    /* Requires GIC distributor base; not configured in FreeLoader. */
+    /* Requires GIC distributor base; not configured in the boot loader. */
     (void)IntId;
 }
 

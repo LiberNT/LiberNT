@@ -950,15 +950,7 @@ E1kInitializeController(
     if (Adapter->Class == E1kClassPch || Adapter->Class == E1kClassIgc)
         E1kWrite(Adapter, E1K_REG_CTRL_EXT, E1kRead(Adapter, E1K_REG_CTRL_EXT) | E1K_CTRL_EXT_DRV_LOAD);
 
-    for (i = 0; i < 400; i++)
-    {
-        E1kUpdateLink(Adapter);
-        if (*KdNet->LinkState || KdNetLocalBroadcast)
-            break;
-
-        E1kStall(10000);
-    }
-
+    E1kUpdateLink(Adapter);
     return STATUS_SUCCESS;
 }
 

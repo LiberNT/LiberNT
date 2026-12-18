@@ -8,6 +8,9 @@
 
 #pragma once
 
+#define IDS_SERVICE_AUTHORITY                   240
+#define IDS_ALL_SERVICES                        241
+
 #define IDS_NT_AUTHORITY 100
 
 #define IDS_NULL_RID                            110

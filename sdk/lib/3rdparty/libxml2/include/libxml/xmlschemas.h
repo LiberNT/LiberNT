@@ -165,6 +165,10 @@ XMLPUBFUN int
 
 XMLPUBFUN xmlSchemaPtr
 	    xmlSchemaParse		(xmlSchemaParserCtxtPtr ctxt);
+#ifdef LIBXML_STATIC
+XMLPUBFUN xmlSchemaPtr
+            xmlSchemaParseMsxml6        (xmlSchemaParserCtxtPtr ctxt);
+#endif
 XMLPUBFUN void
 	    xmlSchemaFree		(xmlSchemaPtr schema);
 #ifdef LIBXML_OUTPUT_ENABLED

@@ -570,3 +570,102 @@ START_TEST(QueryServiceConfig2)
     Test_QueryServiceConfig2W();
     Test_QueryServiceConfig2A();
 }
+
+static void
+TestServiceSidQuery(SC_HANDLE Service, DWORD Expected)
+{
+    static BOOL (WINAPI * const Query[])(SC_HANDLE, DWORD, LPBYTE, DWORD, LPDWORD) =
+    {
+        QueryServiceConfig2A, QueryServiceConfig2W
+    };
+    DWORD i, Needed, Type;
+    BOOL Ret;
+
+    for (i = 0; i < ARRAYSIZE(Query); i++)
+    {
+        Needed = 0;
+        Ret = Query[i](Service, SERVICE_CONFIG_SERVICE_SID_INFO, NULL, 0, &Needed);
+        ok(!Ret && GetLastError() == ERROR_INSUFFICIENT_BUFFER, "size query %lu: %d, error %lu\n", i, Ret, GetLastError());
+        ok(Needed == sizeof(Type), "size query %lu: %lu bytes\n", i, Needed);
+
+        Type = 0xabababab;
+        Needed = 0;
+        Ret = Query[i](Service, SERVICE_CONFIG_SERVICE_SID_INFO, (LPBYTE)&Type, sizeof(Type) - 1, &Needed);
+        ok(!Ret && GetLastError() == ERROR_INSUFFICIENT_BUFFER, "short query %lu: %d, error %lu\n", i, Ret, GetLastError());
+        ok(Needed == sizeof(Type), "short query %lu: %lu bytes\n", i, Needed);
+
+        Needed = 0;
+        Ret = Query[i](Service, SERVICE_CONFIG_SERVICE_SID_INFO, (LPBYTE)&Type, sizeof(Type), &Needed);
+        ok(Ret, "query %lu: error %lu\n", i, GetLastError());
+        if (Ret)
+        {
+            ok(Type == Expected, "query %lu: type %lu, expected %lu\n", i, Type, Expected);
+            ok(Needed == sizeof(Type), "query %lu: %lu bytes\n", i, Needed);
+        }
+    }
+}
+
+START_TEST(QueryServiceSidType)
+{
+    WCHAR Name[64], Path[128];
+    SC_HANDLE Manager, Service, CryptSvc, Reopened;
+    DWORD Type = SERVICE_SID_TYPE_RESTRICTED;
+    HKEY Key;
+    LONG Error;
+    BOOL Ret;
+
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
+    ok(Manager != NULL, "OpenSCManagerW failed: %lu\n", GetLastError());
+    if (!Manager)
+        return;
+
+    CryptSvc = OpenServiceW(Manager, L"CryptSvc", SERVICE_QUERY_CONFIG);
+    ok(CryptSvc != NULL, "OpenServiceW(CryptSvc) failed: %lu\n", GetLastError());
+    if (CryptSvc)
+    {
+        TestServiceSidQuery(CryptSvc, SERVICE_SID_TYPE_UNRESTRICTED);
+        CloseServiceHandle(CryptSvc);
+    }
+
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"LntApiTestSidType%lu", GetCurrentProcessId());
+    Service = CreateServiceW(Manager, Name, NULL, SERVICE_QUERY_CONFIG | DELETE, SERVICE_WIN32_OWN_PROCESS,
+                             SERVICE_DEMAND_START, SERVICE_ERROR_NORMAL, L"unused.exe", NULL, NULL, NULL, NULL, NULL);
+    ok(Service != NULL, "CreateServiceW failed: %lu\n", GetLastError());
+    if (Service)
+    {
+        TestServiceSidQuery(Service, SERVICE_SID_TYPE_NONE);
+        StringCchPrintfW(Path, ARRAYSIZE(Path), L"SYSTEM\\CurrentControlSet\\Services\\%ls", Name);
+        Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, Path, 0, KEY_SET_VALUE, &Key);
+        ok(Error == ERROR_SUCCESS, "RegOpenKeyExW returned %ld\n", Error);
+        if (Error == ERROR_SUCCESS)
+        {
+            Error = RegSetValueExW(Key, L"ServiceSidType", 0, REG_DWORD, (const BYTE *)&Type, sizeof(Type));
+            ok(Error == ERROR_SUCCESS, "RegSetValueExW returned %ld\n", Error);
+            RegCloseKey(Key);
+            if (Error == ERROR_SUCCESS)
+            {
+                Reopened = OpenServiceW(Manager, Name, SERVICE_QUERY_CONFIG);
+                ok(Reopened != NULL, "OpenServiceW failed: %lu\n", GetLastError());
+                if (Reopened)
+                {
+                    TestServiceSidQuery(Reopened, SERVICE_SID_TYPE_NONE);
+                    CloseServiceHandle(Reopened);
+                }
+            }
+        }
+
+        Reopened = OpenServiceW(Manager, Name, SERVICE_QUERY_STATUS);
+        ok(Reopened != NULL, "OpenServiceW(SERVICE_QUERY_STATUS) failed: %lu\n", GetLastError());
+        if (Reopened)
+        {
+            DWORD Needed;
+            Ret = QueryServiceConfig2W(Reopened, SERVICE_CONFIG_SERVICE_SID_INFO, (LPBYTE)&Type, sizeof(Type), &Needed);
+            ok(!Ret && GetLastError() == ERROR_ACCESS_DENIED, "query without SERVICE_QUERY_CONFIG: %d, error %lu\n", Ret, GetLastError());
+            CloseServiceHandle(Reopened);
+        }
+        Ret = DeleteService(Service);
+        ok(Ret, "DeleteService failed: %lu\n", GetLastError());
+        CloseServiceHandle(Service);
+    }
+    CloseServiceHandle(Manager);
+}

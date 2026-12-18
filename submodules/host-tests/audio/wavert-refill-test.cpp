@@ -29,6 +29,7 @@ static std::vector<Action> Actions;
 static std::vector<DWORD> Timeouts;
 
 static UINT64 Clock100ns() { return (UINT64)Now * 10000; }
+static constexpr UINT32 min(UINT32 a, UINT32 b) { return a < b ? a : b; }
 static DWORD GetLastError() { return Error; }
 static void SetLastError(DWORD error) { Error = error; }
 static void LeaveCriticalSection(CRITICAL_SECTION *lock)

@@ -373,7 +373,7 @@ static HRESULT load_filter(struct topology *topology)
     HRESULT hr = S_OK;
     BOOL ret;
 
-    filter = CreateFileW(topology->path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+    filter = CreateFileW(topology->path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                          FILE_ATTRIBUTE_NORMAL, NULL);
     if (filter == INVALID_HANDLE_VALUE)
     {
@@ -1287,6 +1287,119 @@ static HRESULT create_jack_description(const struct part *part, REFIID riid, voi
     return hr;
 }
 
+struct jack_sink
+{
+    IKsJackSinkInformation IKsJackSinkInformation_iface;
+    LONG ref;
+    WCHAR *path;
+    ULONG pin;
+};
+
+static inline struct jack_sink *impl_from_IKsJackSinkInformation(IKsJackSinkInformation *iface)
+{
+    return CONTAINING_RECORD(iface, struct jack_sink, IKsJackSinkInformation_iface);
+}
+
+static HRESULT jack_sink_property(const WCHAR *path, ULONG pin, ULONG flags, void *data, ULONG data_size)
+{
+    static const GUID jack_property_set = {STATIC_KSPROPSETID_Jack};
+    KSP_PIN request;
+    HANDLE filter;
+    DWORD size = 0;
+    HRESULT hr = S_OK;
+
+    filter = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                         FILE_ATTRIBUTE_NORMAL, NULL);
+    if (filter == INVALID_HANDLE_VALUE)
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    ZeroMemory(&request, sizeof(request));
+    request.Property.Set = jack_property_set;
+    request.Property.Id = KSPROPERTY_JACK_SINK_INFO;
+    request.Property.Flags = flags;
+    request.PinId = pin;
+    if (!DeviceIoControl(filter, IOCTL_KS_PROPERTY, &request, sizeof(request), data, data_size, &size, NULL))
+        hr = HRESULT_FROM_WIN32(GetLastError());
+    else if (size != data_size)
+        hr = E_UNEXPECTED;
+    CloseHandle(filter);
+    return hr;
+}
+
+static HRESULT WINAPI jack_sink_QueryInterface(IKsJackSinkInformation *iface, REFIID riid, void **ppv)
+{
+    if (!ppv)
+        return E_POINTER;
+    *ppv = NULL;
+    if (!IsEqualIID(riid, &IID_IUnknown) && !IsEqualIID(riid, &IID_IKsJackSinkInformation))
+        return E_NOINTERFACE;
+    *ppv = iface;
+    IKsJackSinkInformation_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI jack_sink_AddRef(IKsJackSinkInformation *iface)
+{
+    ULONG ref = InterlockedIncrement(&impl_from_IKsJackSinkInformation(iface)->ref);
+
+    assert(ref > 1);
+    return ref;
+}
+
+static ULONG WINAPI jack_sink_Release(IKsJackSinkInformation *iface)
+{
+    struct jack_sink *This = impl_from_IKsJackSinkInformation(iface);
+    ULONG ref = InterlockedDecrement(&This->ref);
+
+    assert(ref != ~0u);
+    if (!ref)
+    {
+        free(This->path);
+        free(This);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI jack_sink_GetJackSinkInformation(IKsJackSinkInformation *iface,
+                                                       KSJACK_SINK_INFORMATION *information)
+{
+    struct jack_sink *This = impl_from_IKsJackSinkInformation(iface);
+
+    if (!information)
+        return E_POINTER;
+    return jack_sink_property(This->path, This->pin, KSPROPERTY_TYPE_GET, information, sizeof(*information));
+}
+
+static const IKsJackSinkInformationVtbl jack_sink_vtbl =
+{
+    jack_sink_QueryInterface,
+    jack_sink_AddRef,
+    jack_sink_Release,
+    jack_sink_GetJackSinkInformation,
+};
+
+static HRESULT create_jack_sink(const struct part *part, void **ppv)
+{
+    KSJACK_SINK_INFORMATION information;
+    struct jack_sink *sink;
+
+    if (FAILED(jack_sink_property(part->topology->path, PART_INDEX(part->local_id), KSPROPERTY_TYPE_GET,
+                                  &information, sizeof(information))))
+        return E_NOINTERFACE;
+    if (!(sink = calloc(1, sizeof(*sink))))
+        return E_OUTOFMEMORY;
+    sink->IKsJackSinkInformation_iface.lpVtbl = &jack_sink_vtbl;
+    sink->ref = 1;
+    sink->pin = PART_INDEX(part->local_id);
+    if (!(sink->path = wcsdup(part->topology->path)))
+    {
+        free(sink);
+        return E_OUTOFMEMORY;
+    }
+    *ppv = &sink->IKsJackSinkInformation_iface;
+    return S_OK;
+}
+
 static HRESULT WINAPI part_Activate(IPart *iface, DWORD clsctx, REFIID riid, void **ppv)
 {
     struct part *This = impl_from_IPart(iface);
@@ -1299,6 +1412,9 @@ static HRESULT WINAPI part_Activate(IPart *iface, DWORD clsctx, REFIID riid, voi
     if (part_is_connector(This) && !This->topology->endpoint && This->topology->path &&
         (IsEqualIID(riid, &IID_IKsJackDescription) || IsEqualIID(riid, &IID_IKsJackDescription2)))
         return create_jack_description(This, riid, ppv);
+    if (part_is_connector(This) && !This->topology->endpoint && This->topology->path &&
+        IsEqualIID(riid, &IID_IKsJackSinkInformation))
+        return create_jack_sink(This, ppv);
     /* TODO: control interfaces (IAudioVolumeLevel, IAudioMute, IAudioPeakMeter, IKsFormatSupport, ...) */
     return E_NOINTERFACE;
 }

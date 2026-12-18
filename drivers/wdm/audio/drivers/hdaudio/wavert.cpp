@@ -100,6 +100,7 @@ public:
 
 private:
     VOID ReleaseBuffer();
+    ULONG WriteOffset(ULONG PlayOffset);
 
     CHdaAdapter *m_Adapter;
     ULONG m_Index;
@@ -114,6 +115,7 @@ private:
     PULONG m_Position;
     KSSTATE m_State;
     BOOLEAN m_CodecRunning;
+    BOOLEAN m_Captured;
     union
     {
         WAVEFORMATEX Ex;
@@ -124,7 +126,7 @@ private:
 CHdaWaveRTStream::CHdaWaveRTStream(CHdaAdapter *Adapter, ULONG Index, BOOLEAN Capture, PPORTWAVERTSTREAM PortStream)
     : m_Adapter(Adapter), m_Index(Index), m_Capture(Capture), m_PortStream(PortStream), m_Engine(NULL), m_Mdl(NULL),
       m_BufferSize(0), m_Notifying(FALSE), m_StreamId(0), m_FifoSize(0), m_Position(NULL), m_State(KSSTATE_STOP),
-      m_CodecRunning(FALSE)
+      m_CodecRunning(FALSE), m_Captured(FALSE)
 {
     m_Adapter->AddRef();
     m_PortStream->AddRef();
@@ -287,8 +289,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::UnregisterNotificationEvent(PKEVENT No
 {
     PHDAUDIO_BUS_INTERFACE_V2 Bus = m_Adapter->Bus();
 
-    if (!m_Notifying)
-        return STATUS_INVALID_DEVICE_STATE;
+    /* PortCls frees the buffer of a closed pin before it unregisters the events */
     return Bus->UnregisterNotificationEvent(Bus->Context, m_Engine, NotificationEvent);
 }
 
@@ -313,6 +314,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetState(KSSTATE State)
     switch (State)
     {
     case KSSTATE_STOP:
+        m_Captured = FALSE;
         if (m_CodecRunning)
         {
             Status = Bus->SetDmaEngineState(Bus->Context, ResetState, 1, &m_Engine);
@@ -324,6 +326,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetState(KSSTATE State)
     case KSSTATE_ACQUIRE:
         if (m_State == KSSTATE_STOP && m_Mdl == NULL)
             return STATUS_INVALID_DEVICE_STATE;
+        m_Captured = FALSE;
         break;
 
     case KSSTATE_PAUSE:
@@ -357,14 +360,33 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::SetState(KSSTATE State)
     return STATUS_SUCCESS;
 }
 
+/* What the FIFO holds lies ahead of the link on render and behind it on capture */
+ULONG CHdaWaveRTStream::WriteOffset(ULONG PlayOffset)
+{
+    ULONG Size = (ULONG)m_BufferSize, Fifo;
+
+    ASSERT(PlayOffset < Size);
+    Fifo = min(m_FifoSize, Size - 1);
+    if (!m_Capture)
+        return (PlayOffset + Fifo) % Size;
+    if (PlayOffset > Fifo)
+        m_Captured = TRUE;
+    return m_Captured ? (PlayOffset + Size - Fifo) % Size : 0;
+}
+
 STDMETHODIMP_(NTSTATUS) CHdaWaveRTStream::GetPosition(PKSAUDIO_POSITION Position)
 {
-    ULONG Offset = 0;
+    ULONG Offset;
 
-    if (m_Position != NULL && m_BufferSize != 0)
-        Offset = READ_REGISTER_ULONG(m_Position) % (ULONG)m_BufferSize;
+    Position->PlayOffset = 0;
+    Position->WriteOffset = 0;
+    /* A paused stream reports 0 too, although it goes on from where it was */
+    if (m_State != KSSTATE_RUN || m_Position == NULL || m_BufferSize == 0)
+        return STATUS_SUCCESS;
+
+    Offset = READ_REGISTER_ULONG(m_Position) % (ULONG)m_BufferSize;
     Position->PlayOffset = Offset;
-    Position->WriteOffset = Offset;
+    Position->WriteOffset = WriteOffset(Offset);
     return STATUS_SUCCESS;
 }
 
@@ -448,8 +470,8 @@ VOID CHdaWaveRT::BuildDescriptor()
 {
     const HDACODEC_ENDPOINT *Info = &m_Adapter->Endpoint(m_Index)->Info;
     ULONG Rate, Container;
-    PCPIN_DESCRIPTOR *Stream = &m_Pins[HDA_WAVE_PIN_STREAM(m_Render)];
-    PCPIN_DESCRIPTOR *Bridge = &m_Pins[HDA_WAVE_PIN_BRIDGE(m_Render)];
+    PCPIN_DESCRIPTOR *Stream = &m_Pins[HDA_WAVE_PIN_STREAM];
+    PCPIN_DESCRIPTOR *Bridge = &m_Pins[HDA_WAVE_PIN_BRIDGE];
 
     for (Rate = 0; Rate < Info->RateCount; Rate++)
     {
@@ -491,8 +513,8 @@ VOID CHdaWaveRT::BuildDescriptor()
     Bridge->KsPinDescriptor.Category = &KSCATEGORY_AUDIO;
 
     m_Nodes[0].Type = m_Render ? &KSNODETYPE_DAC : &KSNODETYPE_ADC;
-    m_Connections[0] = { PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_STREAM(TRUE) : HDA_WAVE_PIN_BRIDGE(FALSE)), 0, 1 };
-    m_Connections[1] = { 0, 0, PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_BRIDGE(TRUE) : HDA_WAVE_PIN_STREAM(FALSE)) };
+    m_Connections[0] = { PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_STREAM : HDA_WAVE_PIN_BRIDGE), 0, 1 };
+    m_Connections[1] = { 0, 0, PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_BRIDGE : HDA_WAVE_PIN_STREAM) };
 
     m_Filter.Version = 0;
     m_Filter.AutomationTable = NULL;
@@ -523,7 +545,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRT::DataRangeIntersection(ULONG PinId, PKSDATARA
     PKSDATAFORMAT_WAVEFORMATEXTENSIBLE Result = (PKSDATAFORMAT_WAVEFORMATEXTENSIBLE)ResultantFormat;
     ULONG Channels, Bits, Container, Rate;
 
-    if (PinId != HDA_WAVE_PIN_STREAM(m_Render))
+    if (PinId != HDA_WAVE_PIN_STREAM)
         return STATUS_NO_MATCH;
     if (!IsEqualGUIDAligned(DataRange->MajorFormat, KSDATAFORMAT_TYPE_AUDIO) &&
         !IsEqualGUIDAligned(DataRange->MajorFormat, KSDATAFORMAT_TYPE_WILDCARD))
@@ -600,7 +622,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRT::NewStream(PMINIPORTWAVERTSTREAM *Stream, PPO
     NTSTATUS Status;
 
     *Stream = NULL;
-    if (Pin != HDA_WAVE_PIN_STREAM(m_Render) || Capture != (BOOLEAN)!m_Render)
+    if (Pin != HDA_WAVE_PIN_STREAM || Capture != (BOOLEAN)!m_Render)
         return STATUS_INVALID_PARAMETER;
     if (Format == NULL || !HdaFormatSupported(&m_Adapter->Endpoint(m_Index)->Info, Format))
         return STATUS_NO_MATCH;

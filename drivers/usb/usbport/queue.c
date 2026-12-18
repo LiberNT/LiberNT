@@ -1509,7 +1509,7 @@ USBPORT_FlushController(IN PDEVICE_OBJECT FdoDevice)
             KilledTransfers += USBPORT_KillEndpointActiveTransfers(FdoDevice,
                                                                    Endpoint);
 
-            InterlockedDecrement(&Endpoint->LockCounter);
+            USBPORT_ReleaseEndpointLock(Endpoint);
         }
 
         if (!KilledTransfers)
@@ -1645,6 +1645,6 @@ USBPORT_AbortEndpoint(IN PDEVICE_OBJECT FdoDevice,
     USBPORT_FlushPendingTransfers(Endpoint);
     USBPORT_FlushCancelList(Endpoint);
 
-    InterlockedDecrement(&Endpoint->TimeoutPin);
+    USBPORT_ReleaseEndpointPin(Endpoint);
     KeLowerIrql(OldIrql);
 }

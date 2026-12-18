@@ -37,6 +37,9 @@ void
 reactos_shared_capture_release(struct reactos_shared_capture_client *client);
 HANDLE
 reactos_shared_capture_get_event(const struct reactos_shared_capture_client *client);
+/* S_OK and the format of the running shared engine of endpoint_index, S_FALSE when none runs */
+HRESULT
+reactos_shared_capture_live_format(DWORD endpoint_index, WAVEFORMATEXTENSIBLE *format);
 HRESULT
 reactos_shared_capture_start(struct reactos_shared_capture_client *client);
 void
@@ -68,6 +71,11 @@ reactos_shared_capture_invalidate_clients(
     const struct reactos_capture_transport_ops *transport_ops);
 SECURITY_ATTRIBUTES *
 reactos_shared_object_security(void);
+/* The directory the shared audio objects are named in: Local\ of the caller, or the session an engine host serves */
+const WCHAR *
+reactos_audio_namespace(void);
+void
+reactos_audio_set_session(DWORD session_id);
 
 HRESULT
 reactos_shared_capture_open_loopback_sink(
