@@ -36,7 +36,7 @@ static unsigned Asserts;
 #define ASSERT(e) do { if (!(e)) { Asserts++; if (Asserts < 10) printf("ASSERT %s\n", #e); } } while (0)
 
 typedef enum { LoaderFree, LoaderMemoryData, LoaderLoadedProgram, LoaderReserve, LoaderBad, LoaderMaximum } TYPE_OF_MEMORY;
-typedef struct { TYPE_OF_MEMORY MemoryType; PFN_NUMBER BasePage; PFN_NUMBER PageCount; } FREELDR_MEMORY_DESCRIPTOR, *PFREELDR_MEMORY_DESCRIPTOR;
+typedef struct { TYPE_OF_MEMORY MemoryType; PFN_NUMBER BasePage; PFN_NUMBER PageCount; } FW_MEMORY_DESCRIPTOR, *PFW_MEMORY_DESCRIPTOR;
 typedef struct { TYPE_OF_MEMORY PageAllocated; } PAGE_LOOKUP_TABLE_ITEM, *PPAGE_LOOKUP_TABLE_ITEM;
 
 static ULONG GuestBase = 0x40000000UL;
@@ -74,11 +74,11 @@ static PVOID Host(ULONG Address)
     return (PVOID)(ULONG_PTR)Address;
 }
 
-static FREELDR_MEMORY_DESCRIPTOR Map[] = { { LoaderFree, 0x40000000UL >> MM_PAGE_SHIFT, RAM_PAGES } };
+static FW_MEMORY_DESCRIPTOR Map[] = { { LoaderFree, 0x40000000UL >> MM_PAGE_SHIFT, RAM_PAGES } };
 static PAGE_LOOKUP_TABLE_ITEM Lookup[RAM_PAGES];
 static PFN_NUMBER MmLowestPhysicalPage = 0x40000000UL >> MM_PAGE_SHIFT;
 
-static PFREELDR_MEMORY_DESCRIPTOR FwGetMemoryMap(ULONG *Count) { *Count = 1; return Map; }
+static PFW_MEMORY_DESCRIPTOR FwGetMemoryMap(ULONG *Count) { *Count = 1; return Map; }
 static PPAGE_LOOKUP_TABLE_ITEM MmGetMemoryMap(PFN_NUMBER *Count) { *Count = RAM_PAGES; return Lookup; }
 static PVOID ArmAllocateResident(SIZE_T Size, TYPE_OF_MEMORY Type)
 {
