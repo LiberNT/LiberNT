@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     El Torito no-emulation boot image: loads \BOOTMGR from an ISO 9660 medium and starts it
+ * PURPOSE:     El Torito no-emulation boot image: loads \BOOTPCAT from an ISO 9660 medium and starts it
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -29,8 +29,11 @@
 #define VAR_TICK            0x0518
 #define VAR_DOT             0x051C
 #define VAR_SHIFT           0x0520
+#define VAR_SPT             0x0524
+#define VAR_HEADS           0x0528
 #define MOVE_GDT            0x0530
 #define BDA_TICKS           0x046C
+#define NAME_LENGTH         (EtfsNameEnd - EtfsName)
 
     .text
     .code16
@@ -59,8 +62,9 @@ EtfsSetup:
 EtfsStart:
     movb %dl, VAR_DRIVE
     movb %cl, VAR_SHIFT
+    movl $0, VAR_SPT
     testb %cl, %cl
-    jnz EtfsFromCd
+    jnz EtfsFromDisk
     cmpb $HARD_DISK, %dl
     je EtfsFromCd
     call EtfsHardDiskBootable
@@ -125,12 +129,12 @@ EtfsRecord:
     testb $0x02, 25(%di)
     jnz EtfsNextRecord
     movzbw 32(%di), %cx
-    cmpw $7, %cx
+    cmpw $NAME_LENGTH, %cx
     jb EtfsNextRecord
     pushw %di
     leaw 33(%di), %si
     movw $A(EtfsName), %di
-    movw $7, %dx
+    movw $NAME_LENGTH, %dx
 1:
     lodsb
     cmpb $'a', %al
@@ -147,11 +151,11 @@ EtfsRecord:
 3:
     popw %di
     jnz EtfsNextRecord
-    cmpw $7, %cx
+    cmpw $NAME_LENGTH, %cx
     je EtfsFound
-    cmpb $';', 40(%di)
+    cmpb $';', 33 + NAME_LENGTH(%di)
     je EtfsFound
-    cmpb $'.', 40(%di)
+    cmpb $'.', 33 + NAME_LENGTH(%di)
     je EtfsFound
 EtfsNextRecord:
     addw %bx, %di
@@ -259,6 +263,8 @@ EtfsRead:
     movb VAR_SHIFT, %cl
     shll %cl, %eax
     shlw %cl, %dx
+    cmpl $0, VAR_SPT
+    jne EtfsReadChs
     pushl $0
     pushl %eax
     pushw %es
@@ -273,6 +279,59 @@ EtfsRead:
     addw $0x10, %sp
     popal
     ret
+
+EtfsReadChs:
+    movl %eax, %edi
+    movw %dx, %bp
+1:
+    movl %edi, %eax
+    xorl %edx, %edx
+    divl VAR_SPT
+    movw %dx, %cx
+    incw %cx
+    xorl %edx, %edx
+    divl VAR_HEADS
+    cmpl $1023, %eax
+    ja EtfsDiskError
+    movb %dl, %dh
+    movb %al, %ch
+    shlb $6, %ah
+    orb %ah, %cl
+    movb VAR_DRIVE, %dl
+    movw $0x0201, %ax
+    int $0x13
+    jc EtfsDiskError
+    incl %edi
+    addw $0x200, %bx
+    decw %bp
+    jnz 1b
+    popal
+    ret
+
+/* Started from a disk: VAR_SPT and VAR_HEADS get its CHS geometry when it lacks the INT 13h extensions. */
+EtfsFromDisk:
+    movb $0x41, %ah
+    movw $0x55AA, %bx
+    int $0x13
+    jc 1f
+    cmpw $0xAA55, %bx
+    jne 1f
+    testb $0x01, %cl
+    jnz EtfsFromCd
+1:
+    movb $0x08, %ah
+    movb VAR_DRIVE, %dl
+    int $0x13
+    jc EtfsDiskError
+    andl $0x3F, %ecx
+    jz EtfsDiskError
+    movl %ecx, VAR_SPT
+    movzbl %dh, %ecx
+    incw %cx
+    movl %ecx, VAR_HEADS
+    pushw %ds
+    popw %es
+    jmp EtfsFromCd
 
 EtfsBadMedium:
 EtfsDiskError:
@@ -343,9 +402,12 @@ EtfsMessageNewLine:
 EtfsMessageDisk:
     .asciz "CDBOOT: Couldn't read the boot medium\r\n"
 EtfsMessageMissing:
-    .asciz "CDBOOT: Couldn't find BOOTMGR\r\n"
+    .ascii "CDBOOT: Couldn't find "
+    .ascii BIOS_PCAT_IMAGE_NAME
+    .asciz "\r\n"
 EtfsName:
-    .ascii "BOOTMGR"
+    .ascii BIOS_PCAT_IMAGE_NAME
+EtfsNameEnd:
 
 /* Starts the hard disk: copies its master boot record over this image from code past the first 512 bytes. */
     .org 0x600

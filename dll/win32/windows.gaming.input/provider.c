@@ -23,7 +23,12 @@
 #include "ddk/hidsdi.h"
 #include "dinput.h"
 #include "provider.h"
+#include "weakref.h"
 #include "hidusage.h"
+#include "setupapi.h"
+#ifdef __REACTOS__
+#include "bcrypt.h"
+#endif
 
 #include "wine/debug.h"
 
@@ -46,7 +51,8 @@ struct provider
 {
     IWineGameControllerProvider IWineGameControllerProvider_iface;
     IGameControllerProvider IGameControllerProvider_iface;
-    LONG ref;
+    IHidGameControllerProvider IHidGameControllerProvider_iface;
+    struct weak_reference_source weak_reference_source;
 
     IDirectInputDevice8W *dinput_device;
     WCHAR device_path[MAX_PATH];
@@ -91,6 +97,18 @@ static HRESULT WINAPI wine_provider_QueryInterface( IWineGameControllerProvider 
         return S_OK;
     }
 
+    if (IsEqualGUID( iid, &IID_IHidGameControllerProvider ))
+    {
+        IInspectable_AddRef( (*out = &impl->IHidGameControllerProvider_iface) );
+        return S_OK;
+    }
+
+    if (IsEqualGUID( iid, &IID_IWeakReferenceSource ))
+    {
+        IWeakReferenceSource_AddRef( (*out = &impl->weak_reference_source.IWeakReferenceSource_iface) );
+        return S_OK;
+    }
+
     FIXME( "%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid( iid ) );
     *out = NULL;
     return E_NOINTERFACE;
@@ -99,7 +117,7 @@ static HRESULT WINAPI wine_provider_QueryInterface( IWineGameControllerProvider 
 static ULONG WINAPI wine_provider_AddRef( IWineGameControllerProvider *iface )
 {
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
-    ULONG ref = InterlockedIncrement( &impl->ref );
+    ULONG ref = weak_reference_strong_add_ref( &impl->weak_reference_source );
     TRACE( "iface %p increasing refcount to %lu.\n", iface, ref );
     return ref;
 }
@@ -107,7 +125,7 @@ static ULONG WINAPI wine_provider_AddRef( IWineGameControllerProvider *iface )
 static ULONG WINAPI wine_provider_Release( IWineGameControllerProvider *iface )
 {
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
-    ULONG ref = InterlockedDecrement( &impl->ref );
+    ULONG ref = weak_reference_strong_release( &impl->weak_reference_source );
 
     TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
 
@@ -143,20 +161,74 @@ static HRESULT WINAPI wine_provider_GetTrustLevel( IWineGameControllerProvider *
 
 static HRESULT WINAPI wine_provider_get_NonRoamableId( IWineGameControllerProvider *iface, HSTRING *value )
 {
+#ifdef __REACTOS__
+    struct provider *impl = impl_from_IWineGameControllerProvider( iface );
+    WCHAR path[MAX_PATH], id[64];
+    BCRYPT_ALG_HANDLE alg;
+    BCRYPT_HASH_HANDLE hash;
+    UCHAR digest[32];
+    DWORD len, i, n, carry = 0;
+    NTSTATUS status;
+
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    if (!(len = GetModuleFileNameW( NULL, path, ARRAY_SIZE(path) ))) return HRESULT_FROM_WIN32( GetLastError() );
+    if ((status = BCryptOpenAlgorithmProvider( &alg, BCRYPT_SHA256_ALGORITHM, NULL, 0 ))) return HRESULT_FROM_NT( status );
+    if (!(status = BCryptCreateHash( alg, &hash, NULL, 0, NULL, 0, 0 )))
+    {
+        /* FIXME: the system identifier is left out of the hash */
+        status = BCryptHashData( hash, (UCHAR *)path, len * sizeof(WCHAR), 0 );
+        if (!status) status = BCryptHashData( hash, (UCHAR *)impl->device_path, wcslen( impl->device_path ) * sizeof(WCHAR), 0 );
+        if (!status) status = BCryptFinishHash( hash, digest, sizeof(digest), 0 );
+        BCryptDestroyHash( hash );
+    }
+    BCryptCloseAlgorithmProvider( alg, 0 );
+    if (status) return HRESULT_FROM_NT( status );
+
+    n = swprintf( id, ARRAY_SIZE(id), L"{wgi/nrid/" );
+    for (i = 0; i < ARRAY_SIZE(digest); i++)
+    {
+        id[n++] = L'0' + (digest[i] & 0x3f);
+        carry += digest[i] >> 6;
+        if (carry > 7)
+        {
+            carry -= 8;
+            id[n++] = L'-';
+        }
+    }
+    id[n++] = L'}';
+    id[n] = 0;
+
+    return WindowsCreateString( id, n + 1, value );
+#else
     FIXME( "iface %p, value %p stub!\n", iface, value );
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI wine_provider_get_DisplayName( IWineGameControllerProvider *iface, HSTRING *value )
 {
     struct provider *impl = impl_from_IWineGameControllerProvider( iface );
-    DIDEVICEINSTANCEW instance = {.dwSize = sizeof(DIDEVICEINSTANCEW)};
-    HRESULT hr;
+    SP_DEVICE_INTERFACE_DATA iface_data = {.cbSize = sizeof(iface_data)};
+    SP_DEVINFO_DATA device_data = {.cbSize = sizeof(device_data)};
+    WCHAR description[MAX_PATH];
+    HDEVINFO set;
+    DWORD error;
+    BOOL ret;
 
     TRACE( "iface %p, value %p\n", iface, value );
 
-    if (FAILED(hr = IDirectInputDevice8_GetDeviceInfo( impl->dinput_device, &instance ))) return hr;
-    return WindowsCreateString( instance.tszProductName, wcslen( instance.tszProductName ), value );
+    set = SetupDiCreateDeviceInfoList( NULL, NULL );
+    if (set == INVALID_HANDLE_VALUE) return HRESULT_FROM_WIN32( GetLastError() );
+    ret = SetupDiOpenDeviceInterfaceW( set, impl->device_path, 0, &iface_data ) &&
+          SetupDiEnumDeviceInfo( set, 0, &device_data ) &&
+          SetupDiGetDeviceRegistryPropertyW( set, &device_data, SPDRP_DEVICEDESC, NULL, (BYTE *)description,
+                                             sizeof(description), NULL );
+    error = GetLastError();
+    SetupDiDestroyDeviceInfoList( set );
+    if (!ret) return HRESULT_FROM_WIN32( error );
+
+    return WindowsCreateString( description, wcslen( description ), value );
 }
 
 static BOOL CALLBACK count_ffb_axes( const DIDEVICEOBJECTINSTANCEW *obj, void *args )
@@ -447,6 +519,66 @@ static const struct IGameControllerProviderVtbl game_provider_vtbl =
     game_provider_get_HardwareVendorId,
     game_provider_get_HardwareVersionInfo,
     game_provider_get_IsConnected,
+};
+
+DEFINE_IINSPECTABLE( hid_provider, IHidGameControllerProvider, struct provider, IWineGameControllerProvider_iface )
+
+static HRESULT WINAPI hid_provider_get_UsageId( IHidGameControllerProvider *iface, UINT16 *value )
+{
+    struct provider *impl = impl_from_IHidGameControllerProvider( iface );
+
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    *value = impl->caps.Usage;
+    return S_OK;
+}
+
+static HRESULT WINAPI hid_provider_get_UsagePage( IHidGameControllerProvider *iface, UINT16 *value )
+{
+    struct provider *impl = impl_from_IHidGameControllerProvider( iface );
+
+    TRACE( "iface %p, value %p.\n", iface, value );
+
+    *value = impl->caps.UsagePage;
+    return S_OK;
+}
+
+static HRESULT WINAPI hid_provider_GetFeatureReport( IHidGameControllerProvider *iface, BYTE id, UINT32 report_len, BYTE *report_buf )
+{
+    /* TODO: read the feature report from the HID device */
+    FIXME( "iface %p, id %u, report_len %u, report_buf %p stub!\n", iface, id, report_len, report_buf );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI hid_provider_SendFeatureReport( IHidGameControllerProvider *iface, BYTE id, UINT32 report_len, BYTE *report_buf )
+{
+    /* TODO: write the feature report to the HID device */
+    FIXME( "iface %p, id %u, report_len %u, report_buf %p stub!\n", iface, id, report_len, report_buf );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI hid_provider_SendOutputReport( IHidGameControllerProvider *iface, BYTE id, UINT32 report_len, BYTE *report_buf )
+{
+    /* TODO: write the output report to the HID device */
+    FIXME( "iface %p, id %u, report_len %u, report_buf %p stub!\n", iface, id, report_len, report_buf );
+    return E_NOTIMPL;
+}
+
+static const struct IHidGameControllerProviderVtbl hid_provider_vtbl =
+{
+    hid_provider_QueryInterface,
+    hid_provider_AddRef,
+    hid_provider_Release,
+    /* IInspectable methods */
+    hid_provider_GetIids,
+    hid_provider_GetRuntimeClassName,
+    hid_provider_GetTrustLevel,
+    /* IHidGameControllerProvider methods */
+    hid_provider_get_UsageId,
+    hid_provider_get_UsagePage,
+    hid_provider_GetFeatureReport,
+    hid_provider_SendFeatureReport,
+    hid_provider_SendOutputReport,
 };
 
 static void check_haptics_caps( struct provider *provider, HANDLE device, PHIDP_PREPARSED_DATA preparsed,
@@ -789,9 +921,15 @@ void provider_create( const WCHAR *device_path )
     if (!(impl = calloc( 1, sizeof(*impl) ))) goto done;
     impl->IWineGameControllerProvider_iface.lpVtbl = &wine_provider_vtbl;
     impl->IGameControllerProvider_iface.lpVtbl = &game_provider_vtbl;
+    impl->IHidGameControllerProvider_iface.lpVtbl = &hid_provider_vtbl;
+    if (FAILED(weak_reference_source_init( &impl->weak_reference_source, (IUnknown *)&impl->IWineGameControllerProvider_iface )))
+    {
+        free( impl );
+        IDirectInputDevice_Release( dinput_device );
+        return;
+    }
     IDirectInputDevice_AddRef( dinput_device );
     impl->dinput_device = dinput_device;
-    impl->ref = 1;
 
     wcscpy( impl->device_path, device_path );
     list_init( &impl->entry );

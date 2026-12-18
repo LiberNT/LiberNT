@@ -274,6 +274,10 @@ struct GpGraphics{
     HDC hdc;
     HWND hwnd;
     INT hdc_refs;
+#ifdef __REACTOS__
+    HBITMAP dib_bitmap;  /* DIB section selected when the graphics was made from the DC */
+    HGDIOBJ dib_restore; /* bitmap of the DC while dib_bitmap is selected back for drawing */
+#endif
     BOOL owndc;
     BOOL alpha_hdc;
     BOOL printer_display;

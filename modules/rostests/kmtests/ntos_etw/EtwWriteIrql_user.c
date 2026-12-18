@@ -13,6 +13,9 @@
 #include "EtwWriteIrql.h"
 
 #define KMT_ETW_IRQL_SESSION L"KmtEtwWriteIrql"
+#define KMT_ETW_IRQL_MARKER_TRIES 50
+
+static const GUID KmtEtwIrqlMarkerGuid = { 0x5e0d7c42, 0x91a3, 0x4b6f, { 0xb2, 0x18, 0x3d, 0x64, 0xa9, 0x0e, 0x57, 0xc1 } };
 
 typedef struct _KMT_ETW_IRQL_PROPERTIES
 {
@@ -23,6 +26,7 @@ typedef struct _KMT_ETW_IRQL_PROPERTIES
 static volatile LONG DispatchEvents;
 static volatile LONG HighEvents;
 static volatile LONG BadPayloads;
+static HANDLE MarkerSeen;
 
 static
 VOID
@@ -32,6 +36,11 @@ KmtEtwIrqlOnEvent(
 {
     const ULONG *Payload = Record->UserData;
 
+    if (IsEqualGUID(&Record->EventHeader.ProviderId, &KmtEtwIrqlMarkerGuid))
+    {
+        SetEvent(MarkerSeen);
+        return;
+    }
     if (!IsEqualGUID(&Record->EventHeader.ProviderId, &KmtEtwIrqlProviderGuid))
         return;
     if (Record->UserDataLength != 2 * sizeof(ULONG) ||
@@ -68,6 +77,38 @@ KmtEtwIrqlInitProperties(
     Buffer->Properties.LoggerNameOffset = FIELD_OFFSET(KMT_ETW_IRQL_PROPERTIES, Name);
 }
 
+/* A real-time consumer only receives what is logged once ProcessTrace has attached it to the session */
+static
+BOOL
+KmtEtwIrqlWaitForConsumer(
+    _In_ TRACEHANDLE Session)
+{
+    KMT_ETW_IRQL_PROPERTIES Buffer;
+    EVENT_DESCRIPTOR Descriptor;
+    REGHANDLE Marker = 0;
+    ULONG Try;
+    BOOL Seen = FALSE;
+
+    if (EventRegister(&KmtEtwIrqlMarkerGuid, NULL, NULL, &Marker) != ERROR_SUCCESS)
+        return FALSE;
+    if (EnableTraceEx2(Session, &KmtEtwIrqlMarkerGuid, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
+                       TRACE_LEVEL_VERBOSE, 0, 0, 0, NULL) == ERROR_SUCCESS)
+    {
+        ZeroMemory(&Descriptor, sizeof(Descriptor));
+        Descriptor.Level = TRACE_LEVEL_INFORMATION;
+        for (Try = 0; !Seen && Try < KMT_ETW_IRQL_MARKER_TRIES; Try++)
+        {
+            EventWrite(Marker, &Descriptor, 0, NULL);
+            KmtEtwIrqlInitProperties(&Buffer);
+            ControlTraceW(Session, NULL, &Buffer.Properties, EVENT_TRACE_CONTROL_FLUSH);
+            Seen = WaitForSingleObject(MarkerSeen, 100) == WAIT_OBJECT_0;
+        }
+        EnableTraceEx2(Session, &KmtEtwIrqlMarkerGuid, EVENT_CONTROL_CODE_DISABLE_PROVIDER, 0, 0, 0, 0, NULL);
+    }
+    EventUnregister(Marker);
+    return Seen;
+}
+
 START_TEST(EtwWriteIrql)
 {
     KMT_ETW_IRQL_PROPERTIES Buffer;
@@ -95,8 +136,11 @@ START_TEST(EtwWriteIrql)
     LogFile.EventRecordCallback = KmtEtwIrqlOnEvent;
     Consumer = OpenTraceW(&LogFile);
     ok(Consumer != INVALID_PROCESSTRACE_HANDLE, "OpenTraceW failed: %lu\n", GetLastError());
-    Thread = (Consumer != INVALID_PROCESSTRACE_HANDLE) ?
+    MarkerSeen = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(MarkerSeen != NULL, "CreateEventW failed: %lu\n", GetLastError());
+    Thread = (Consumer != INVALID_PROCESSTRACE_HANDLE && MarkerSeen != NULL) ?
              CreateThread(NULL, 0, KmtEtwIrqlConsume, &Consumer, 0, NULL) : NULL;
+    ok(Thread != NULL && KmtEtwIrqlWaitForConsumer(Session), "the consumer did not attach to the session\n");
 
     KmtRunKernelTest("EtwWriteIrqlKM");
 
@@ -112,6 +156,8 @@ START_TEST(EtwWriteIrql)
     }
     if (Consumer != INVALID_PROCESSTRACE_HANDLE)
         CloseTrace(Consumer);
+    if (MarkerSeen != NULL)
+        CloseHandle(MarkerSeen);
 
     /* Both events arrive whole, the one written at HIGH_LEVEL included */
     ok_eq_long(DispatchEvents, 1L);

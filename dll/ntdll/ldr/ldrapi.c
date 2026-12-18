@@ -683,8 +683,7 @@ LdrGetDllHandleEx(
         goto Quickie;
     }
 
-    Shared = !LdrpInLdrInit && (Flags & LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT) &&
-             !ShowSnaps && !LdrpOwnsLoaderLock();
+    Shared = !LdrpInLdrInit && !ShowSnaps && !LdrpOwnsLoaderLock();
 
     /* If not initializing */
     if (!LdrpInLdrInit && !Shared)
@@ -709,7 +708,10 @@ LdrGetDllHandleEx(
 
     if (Shared)
     {
-        RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
+        if (Flags & LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT)
+            RtlAcquireSRWLockShared(&LdrpModuleDatatableLock);
+        else
+            RtlAcquireSRWLockExclusive(&LdrpModuleDatatableLock);
         SharedHeld = TRUE;
     }
 
@@ -871,15 +873,18 @@ Quickie:
     if ((LdrEntry) && (NT_SUCCESS(Status)))
     {
         if (!(Flags & LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT) &&
-            !LdrpReferenceModule(LdrEntry, (Flags & LDR_GET_DLL_HANDLE_EX_PIN) != 0))
+            !(SharedHeld ? LdrpReferenceModuleLocked(LdrEntry, (Flags & LDR_GET_DLL_HANDLE_EX_PIN) != 0) :
+                           LdrpReferenceModule(LdrEntry, (Flags & LDR_GET_DLL_HANDLE_EX_PIN) != 0)))
             Status = STATUS_DLL_NOT_FOUND;
 
         /* Check if the caller is requesting the handle */
         if (DllHandle && NT_SUCCESS(Status)) *DllHandle = LdrEntry->DllBase;
     }
 
-    if (SharedHeld)
+    if (SharedHeld && (Flags & LDR_GET_DLL_HANDLE_EX_UNCHANGED_REFCOUNT))
         RtlReleaseSRWLockShared(&LdrpModuleDatatableLock);
+    else if (SharedHeld)
+        RtlReleaseSRWLockExclusive(&LdrpModuleDatatableLock);
 
     /* Free string if needed */
     if (DynamicString.Buffer) RtlFreeUnicodeString(&DynamicString);
@@ -933,8 +938,13 @@ LdrGetProcedureAddress(
     _In_opt_ _When_(Name == NULL, _In_range_(>, 0)) ULONG Ordinal,
     _Out_ PVOID *ProcedureAddress)
 {
+    NTSTATUS Status;
+
     /* Call the internal routine and tell it to execute DllInit */
-    return LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, TRUE, NULL, NULL, BaseAddress);
+    Status = LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, TRUE, NULL, NULL, BaseAddress);
+    if (!NT_SUCCESS(Status))
+        *ProcedureAddress = NULL;
+    return Status;
 }
 
 NTSTATUS
@@ -948,7 +958,12 @@ LdrGetProcedureAddressEx(
 {
     /* Call the internal routine and execute DllInit depending of flags */
     BOOLEAN ExecuteInit = !(Flags & LDR_GET_PROCEDURE_ADDRESS_DONT_RECORD_FORWARDER);
-    return LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, ExecuteInit, NULL, NULL, BaseAddress);
+    NTSTATUS Status;
+
+    Status = LdrpGetProcedureAddress(BaseAddress, Name, Ordinal, ProcedureAddress, ExecuteInit, NULL, NULL, BaseAddress);
+    if (!NT_SUCCESS(Status))
+        *ProcedureAddress = NULL;
+    return Status;
 }
 
 PVOID
@@ -1408,10 +1423,8 @@ LdrAddRefDll(
     _In_ ULONG Flags,
     _In_ PVOID BaseAddress)
 {
-    PLDR_DATA_TABLE_ENTRY LdrEntry;
+    PLDR_DATA_TABLE_ENTRY LdrEntry = NULL;
     NTSTATUS Status = STATUS_SUCCESS;
-    ULONG_PTR Cookie;
-    BOOLEAN Locked = FALSE;
 
     /* Check for invalid flags */
     if (Flags & ~(LDR_ADDREF_DLL_PIN))
@@ -1421,33 +1434,13 @@ LdrAddRefDll(
         goto quickie;
     }
 
-    /* Acquire the loader lock if not in init phase */
-    if (!LdrpInLdrInit)
+    RtlAcquireSRWLockExclusive(&LdrpModuleDatatableLock);
+    if (!LdrpCheckForLoadedDllHandle(BaseAddress, &LdrEntry) ||
+        !LdrpReferenceModuleLocked(LdrEntry, (Flags & LDR_ADDREF_DLL_PIN) != 0))
     {
-        /* Acquire the lock */
-        Status = LdrLockLoaderLock(0, NULL, &Cookie);
-        if (!NT_SUCCESS(Status)) goto quickie;
-        Locked = TRUE;
-    }
-
-    /* Get this module's data table entry */
-    if (LdrpCheckForLoadedDllHandle(BaseAddress, &LdrEntry))
-    {
-        if (!LdrEntry)
-        {
-            /* Shouldn't happen */
-            Status = STATUS_INTERNAL_ERROR;
-            goto quickie;
-        }
-
-        if (!LdrpReferenceModule(LdrEntry, (Flags & LDR_ADDREF_DLL_PIN) != 0))
-            Status = STATUS_INVALID_PARAMETER;
-    }
-    else
-    {
-        /* There was an error getting this module's handle, return invalid param status */
         Status = STATUS_INVALID_PARAMETER;
     }
+    RtlReleaseSRWLockExclusive(&LdrpModuleDatatableLock);
 
 quickie:
     /* Check for error case */
@@ -1462,8 +1455,6 @@ quickie:
         }
     }
 
-    /* Release the lock if needed */
-    if (Locked) LdrUnlockLoaderLock(LDR_UNLOCK_LOADER_LOCK_FLAG_RAISE_ON_ERRORS, Cookie);
     return Status;
 }
 
@@ -1840,6 +1831,9 @@ LdrGetDllHandleByName(
         if (BaseDllName && !RtlEqualUnicodeString(BaseDllName, &LdrEntry->BaseDllName, TRUE))
             continue;
         if (FullDllName && !RtlEqualUnicodeString(FullDllName, &LdrEntry->FullDllName, TRUE))
+            continue;
+        if (!FullDllName && LdrpNtDllDataTableEntry && LdrEntry != LdrpNtDllDataTableEntry &&
+            RtlEqualUnicodeString(BaseDllName, &LdrpNtDllDataTableEntry->BaseDllName, TRUE))
             continue;
 
         if (!LdrpReferenceModule(LdrEntry, FALSE)) continue;

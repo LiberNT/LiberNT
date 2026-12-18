@@ -107,6 +107,7 @@ static DXGI_FORMAT dxgi_format_from_d3dx_pixel_format_id(enum d3dx_pixel_format_
     switch (format)
     {
         case D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM:          return DXGI_FORMAT_R8G8B8A8_UNORM;
+        case D3DX_PIXEL_FORMAT_R8G8B8A8_UNORM_SRGB:     return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         case D3DX_PIXEL_FORMAT_B8G8R8A8_UNORM:          return DXGI_FORMAT_B8G8R8A8_UNORM;
         case D3DX_PIXEL_FORMAT_B8G8R8X8_UNORM:          return DXGI_FORMAT_B8G8R8X8_UNORM;
         case D3DX_PIXEL_FORMAT_R10G10B10A2_UNORM:       return DXGI_FORMAT_R10G10B10A2_UNORM;
@@ -132,6 +133,9 @@ static DXGI_FORMAT dxgi_format_from_d3dx_pixel_format_id(enum d3dx_pixel_format_
         case D3DX_PIXEL_FORMAT_BC4_SNORM:               return DXGI_FORMAT_BC4_SNORM;
         case D3DX_PIXEL_FORMAT_BC5_UNORM:               return DXGI_FORMAT_BC5_UNORM;
         case D3DX_PIXEL_FORMAT_BC5_SNORM:               return DXGI_FORMAT_BC5_SNORM;
+        case D3DX_PIXEL_FORMAT_BC6H_UF16:               return DXGI_FORMAT_BC6H_UF16;
+        case D3DX_PIXEL_FORMAT_BC6H_SF16:               return DXGI_FORMAT_BC6H_SF16;
+        case D3DX_PIXEL_FORMAT_BC7_UNORM:               return DXGI_FORMAT_BC7_UNORM;
         case D3DX_PIXEL_FORMAT_R16G16B16A16_SNORM:      return DXGI_FORMAT_R16G16B16A16_SNORM;
         case D3DX_PIXEL_FORMAT_R8G8B8A8_SNORM:          return DXGI_FORMAT_R8G8B8A8_SNORM;
         case D3DX_PIXEL_FORMAT_R8G8_SNORM:              return DXGI_FORMAT_R8G8_SNORM;
@@ -168,6 +172,44 @@ static D3DX11_IMAGE_FILE_FORMAT d3dx11_image_file_format_from_d3dx_image_file_fo
             FIXME("No D3DX11_IMAGE_FILE_FORMAT for d3dx_image_file_format %d.\n", iff);
             return D3DX11_IFF_FORCE_DWORD;
     }
+}
+
+static HRESULT queue_image_info_item(ID3DX11ThreadPump *pump, ID3DX11DataLoader *loader,
+        D3DX11_IMAGE_INFO *info, HRESULT *result)
+{
+    ID3DX11DataProcessor *processor;
+    HRESULT hr;
+
+    if (FAILED((hr = D3DX11CreateAsyncTextureInfoProcessor(info, &processor))))
+    {
+        ID3DX11DataLoader_Destroy(loader);
+        return hr;
+    }
+    if (FAILED((hr = ID3DX11ThreadPump_AddWorkItem(pump, loader, processor, result, NULL))))
+    {
+        ID3DX11DataLoader_Destroy(loader);
+        ID3DX11DataProcessor_Destroy(processor);
+    }
+    return hr;
+}
+
+static HRESULT queue_texture_item(ID3DX11ThreadPump *pump, ID3DX11DataLoader *loader, ID3D11Device *device,
+        D3DX11_IMAGE_LOAD_INFO *load_info, ID3D11Resource **texture, HRESULT *result)
+{
+    ID3DX11DataProcessor *processor;
+    HRESULT hr;
+
+    if (FAILED((hr = D3DX11CreateAsyncTextureProcessor(device, load_info, &processor))))
+    {
+        ID3DX11DataLoader_Destroy(loader);
+        return hr;
+    }
+    if (FAILED((hr = ID3DX11ThreadPump_AddWorkItem(pump, loader, processor, result, (void **)texture))))
+    {
+        ID3DX11DataLoader_Destroy(loader);
+        ID3DX11DataProcessor_Destroy(processor);
+    }
+    return hr;
 }
 
 HRESULT WINAPI D3DX11GetImageInfoFromFileA(const char *src_file, ID3DX11ThreadPump *pump, D3DX11_IMAGE_INFO *info,
@@ -211,7 +253,13 @@ HRESULT WINAPI D3DX11GetImageInfoFromFileW(const WCHAR *src_file, ID3DX11ThreadP
         return E_FAIL;
 
     if (pump)
-        FIXME("D3DX11 thread pump is currently unimplemented.\n");
+    {
+        ID3DX11DataLoader *loader;
+
+        if (FAILED((hr = D3DX11CreateAsyncFileLoaderW(src_file, &loader))))
+            return hr;
+        return queue_image_info_item(pump, loader, info, result);
+    }
 
     if (SUCCEEDED((hr = load_file(src_file, &buffer, &size))))
     {
@@ -234,7 +282,13 @@ HRESULT WINAPI D3DX11GetImageInfoFromResourceA(HMODULE module, const char *resou
             module, debugstr_a(resource), pump, info, result);
 
     if (pump)
-        FIXME("D3DX11 thread pump is currently unimplemented.\n");
+    {
+        ID3DX11DataLoader *loader;
+
+        if (FAILED((hr = D3DX11CreateAsyncResourceLoaderA(module, resource, &loader))))
+            return hr;
+        return queue_image_info_item(pump, loader, info, result);
+    }
 
     if (FAILED((hr = d3dx_load_resource_a(module, resource, &buffer, &size))))
         return hr;
@@ -255,7 +309,13 @@ HRESULT WINAPI D3DX11GetImageInfoFromResourceW(HMODULE module, const WCHAR *reso
             module, debugstr_w(resource), pump, info, result);
 
     if (pump)
-        FIXME("D3DX11 thread pump is currently unimplemented.\n");
+    {
+        ID3DX11DataLoader *loader;
+
+        if (FAILED((hr = D3DX11CreateAsyncResourceLoaderW(module, resource, &loader))))
+            return hr;
+        return queue_image_info_item(pump, loader, info, result);
+    }
 
     if (FAILED((hr = d3dx_load_resource_w(module, resource, &buffer, &size))))
         return hr;
@@ -311,6 +371,16 @@ static HRESULT d3dx11_image_info_from_d3dx_image(D3DX11_IMAGE_INFO *info, struct
             info->ResourceDimension = D3D11_RESOURCE_DIMENSION_TEXTURE3D;
             break;
 
+        case D3DX_RESOURCE_TYPE_UNKNOWN:
+            /* The resource dimension of a DXT10 header is reported as it is. */
+            if (image->image_file_format == D3DX_IMAGE_FILE_FORMAT_DDS_DXT10)
+            {
+                info->ResourceDimension = image->dxt10_resource_dimension;
+                break;
+            }
+            ERR("Unhandled resource type %d.\n", image->resource_type);
+            return E_FAIL;
+
         default:
             ERR("Unhandled resource type %d.\n", image->resource_type);
             return E_FAIL;
@@ -346,7 +416,7 @@ HRESULT get_image_info(const void *data, SIZE_T size, D3DX11_IMAGE_INFO *img_inf
     return S_OK;
 }
 
-static void init_load_info(const D3DX11_IMAGE_LOAD_INFO *load_info, D3DX11_IMAGE_LOAD_INFO *out)
+void init_load_info(const D3DX11_IMAGE_LOAD_INFO *load_info, D3DX11_IMAGE_LOAD_INFO *out)
 {
     if (load_info)
     {
@@ -672,7 +742,13 @@ HRESULT WINAPI D3DX11CreateTextureFromFileW(ID3D11Device *device, const WCHAR *s
         return E_FAIL;
 
     if (pump)
-        FIXME("D3DX11 thread pump is currently unimplemented.\n");
+    {
+        ID3DX11DataLoader *loader;
+
+        if (FAILED((hr = D3DX11CreateAsyncFileLoaderW(src_file, &loader))))
+            return hr;
+        return queue_texture_item(pump, loader, device, load_info, texture, hresult);
+    }
 
     if (SUCCEEDED((hr = load_file(src_file, &buffer, &size))))
     {
@@ -698,7 +774,13 @@ HRESULT WINAPI D3DX11CreateTextureFromResourceA(ID3D11Device *device, HMODULE mo
         return E_INVALIDARG;
 
     if (pump)
-        FIXME("D3DX11 thread pump is currently unimplemented.\n");
+    {
+        ID3DX11DataLoader *loader;
+
+        if (FAILED((hr = D3DX11CreateAsyncResourceLoaderA(module, resource, &loader))))
+            return hr;
+        return queue_texture_item(pump, loader, device, load_info, texture, hresult);
+    }
 
     if (FAILED((hr = d3dx_load_resource_a(module, resource, &buffer, &size))))
         return hr;
@@ -722,7 +804,13 @@ HRESULT WINAPI D3DX11CreateTextureFromResourceW(ID3D11Device *device, HMODULE mo
         return E_INVALIDARG;
 
     if (pump)
-        FIXME("D3DX11 thread pump is currently unimplemented.\n");
+    {
+        ID3DX11DataLoader *loader;
+
+        if (FAILED((hr = D3DX11CreateAsyncResourceLoaderW(module, resource, &loader))))
+            return hr;
+        return queue_texture_item(pump, loader, device, load_info, texture, hresult);
+    }
 
     if (FAILED((hr = d3dx_load_resource_w(module, resource, &buffer, &size))))
         return hr;
@@ -757,7 +845,13 @@ HRESULT WINAPI D3DX11CreateTextureFromMemory(ID3D11Device *device, const void *d
         return E_FAIL;
 
     if (pump)
-        FIXME("D3DX11 thread pump is currently unimplemented.\n");
+    {
+        ID3DX11DataLoader *loader;
+
+        if (FAILED((hr = D3DX11CreateAsyncMemoryLoader(data, data_size, &loader))))
+            return hr;
+        return queue_texture_item(pump, loader, device, load_info, texture, hresult);
+    }
 
     hr = create_texture(device, data, data_size, load_info, texture);
     if (hresult)
@@ -812,7 +906,13 @@ HRESULT WINAPI D3DX11GetImageInfoFromMemory(const void *src_data, SIZE_T src_dat
     if (!src_data)
         return E_FAIL;
     if (pump)
-        FIXME("D3DX11 thread pump is currently unimplemented.\n");
+    {
+        ID3DX11DataLoader *loader;
+
+        if (FAILED((hr = D3DX11CreateAsyncMemoryLoader(src_data, src_data_size, &loader))))
+            return hr;
+        return queue_image_info_item(pump, loader, img_info, hresult);
+    }
 
     hr = get_image_info(src_data, src_data_size, img_info);
     if (hresult)

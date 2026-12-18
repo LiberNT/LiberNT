@@ -500,7 +500,8 @@ MasterFileTable::GetFileRecordFromQuery(_In_ PWCHAR Query,
                                         _Out_ PFileRecord* File,
                                         _In_ BOOLEAN ReturnReparse,
                                         _In_ BOOLEAN OpenFinalReparsePoint,
-                                        _Out_opt_ PULONG RemainingNameLength)
+                                        _Out_opt_ PULONG RemainingNameLength,
+                                        _In_ BOOLEAN CanonicalizeName)
 {
     NTSTATUS Status;
     PWCHAR NextElement;
@@ -554,7 +555,8 @@ MasterFileTable::GetFileRecordFromQuery(_In_ PWCHAR Query,
         // Find the directory pointed to by the path
         Status = CurrentDirectory.FindNextFile(CurrentFile,
                                                QueryElementPtr,
-                                               &CurrentFileReference);
+                                               &CurrentFileReference,
+                                               CanonicalizeName);
         if (!NT_SUCCESS(Status))
         {
             delete CurrentFile;

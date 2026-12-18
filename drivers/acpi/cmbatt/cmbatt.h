@@ -148,11 +148,26 @@ typedef struct _ACPI_BATT_STATIC_INFO
     BOOLEAN ExtendedData;
 } ACPI_BATT_STATIC_INFO, *PACPI_BATT_STATIC_INFO;
 
+typedef struct _CMBATT_QUERY_INFO_BUFFERS
+{
+    ACPI_BATT_STATIC_INFO StaticInfo;
+    WCHAR InfoBuffer[256];
+    WCHAR TempBuffer[256];
+} CMBATT_QUERY_INFO_BUFFERS, *PCMBATT_QUERY_INFO_BUFFERS;
+
 #define CMBATT_BATT_STATIC_INFO_TAG     'nItS'
 
 #define CMBATT_AR_NOTIFY            0x01
 #define CMBATT_AR_INSERT            0x02
 #define CMBATT_AR_REMOVE            0x04
+
+/* WakeState */
+#define CMBATT_WAKE_IDLE       0
+#define CMBATT_WAKE_ARMED      1 /* asked for */
+#define CMBATT_WAKE_CANCELLING 2
+#define CMBATT_WAKE_SENT       3 /* passed down, PowerIrp can be cancelled */
+#define CMBATT_WAKE_STOPPING   4 /* IoCancelIrp is called for it */
+#define CMBATT_WAKE_HELD       5 /* it ended meanwhile, whoever cancels completes it */
 
 typedef struct _CMBATT_DEVICE_EXTENSION
 {
@@ -165,6 +180,8 @@ typedef struct _CMBATT_DEVICE_EXTENSION
     KMUTEX StaticInfoMutex;
     ULONG HandleCount;
     PIRP PowerIrp;
+    volatile LONG WakeState;
+    KEVENT WakeDone;
     POWER_STATE PowerState;
     WMILIB_CONTEXT WmiLibInfo;
     BOOLEAN WaitWakeEnable;
@@ -283,6 +300,18 @@ CmBattWaitWakeLoop(
     IN POWER_STATE PowerState,
     IN PVOID Context,
     IN PIO_STATUS_BLOCK IoStatusBlock
+);
+
+VOID
+NTAPI
+CmBattArmWake(
+    IN PCMBATT_DEVICE_EXTENSION DeviceExtension
+);
+
+VOID
+NTAPI
+CmBattDisarmWake(
+    IN PCMBATT_DEVICE_EXTENSION DeviceExtension
 );
 
 NTSTATUS

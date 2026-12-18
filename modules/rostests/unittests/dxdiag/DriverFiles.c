@@ -29,13 +29,13 @@ START_TEST(DriverFiles)
     if (hQueue == INVALID_HANDLE_VALUE)
         return;
     ok(!CollectDriverFiles(hQueue, &Files), "an empty queue lists files\n");
-    ok(Files.Text == NULL && Files.Length == 0, "empty list %p %Iu\n", Files.Text, Files.Length);
+    ok(Files.Text == NULL && Files.Length == 0, "empty list %p %Iu\n", Files.Text, (size_t)Files.Length);
     ok(QueueFile(hQueue, SYSTEM_DIR, L"first.dll"), "SetupQueueCopyW failed: %lu\n", GetLastError());
     ok(QueueFile(hQueue, SYSTEM_DIR L"\\DRIVERS", L"miniport.sys"), "SetupQueueCopyW failed: %lu\n", GetLastError());
     ok(QueueFile(hQueue, SYSTEM_DIR, L"second.dll"), "SetupQueueCopyW failed: %lu\n", GetLastError());
     ok(CollectDriverFiles(hQueue, &Files), "no file listed\n");
     ok(Files.Text && !wcscmp(Files.Text, L"first.dll,second.dll"), "list %S\n", Files.Text ? Files.Text : L"(null)");
-    ok(Files.Length == wcslen(L"first.dll,second.dll"), "length %Iu\n", Files.Length);
+    ok(Files.Length == wcslen(L"first.dll,second.dll"), "length %Iu\n", (size_t)Files.Length);
     ok(!wcscmp(Files.FirstPath, SYSTEM_DIR L"\\first.dll"), "first path %S\n", Files.FirstPath);
     FreeDriverFiles(&Files);
     ok(Files.Text == NULL && Files.Length == 0 && Files.Capacity == 0, "list not released\n");
@@ -52,7 +52,7 @@ START_TEST(DriverFiles)
         Expected += wcslen(Name) + (i ? 1 : 0);
     }
     ok(CollectDriverFiles(hQueue, &Files), "no file listed\n");
-    ok(Files.Length == Expected, "length %Iu, expected %Iu\n", Files.Length, Expected);
+    ok(Files.Length == Expected, "length %Iu, expected %Iu\n", (size_t)Files.Length, (size_t)Expected);
     ok(Files.Text && Files.Text[Files.Length] == UNICODE_NULL, "list not terminated\n");
     ok(Files.Text && !wcsncmp(Files.Text, L"file000.dll,file001.dll,", 24), "list starts %S\n", Files.Text ? Files.Text : L"");
     ok(Files.Text && !wcscmp(Files.Text + Files.Length - 11, L"file299.dll"), "list ends %S\n", Files.Text ? Files.Text + Files.Length - 11 : L"");

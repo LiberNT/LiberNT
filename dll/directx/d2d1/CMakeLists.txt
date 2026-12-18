@@ -6,6 +6,7 @@ list(APPEND SOURCE
     brush.c
     color_context.c
     command_list.c
+    compositor.c
     coverage.c
     dc_render_target.c
     device.c
@@ -15,6 +16,7 @@ list(APPEND SOURCE
     effect_builtins.c
     effect_context.c
     effect_draw_info.c
+    effect_render.c
     effect_properties.c
     effect_transform.c
     factory.c
@@ -34,6 +36,7 @@ list(APPEND SOURCE
     wic_render_target.c
     d2d1_command_list.h
     d2d1_common.h
+    d2d1_compositor.h
     d2d1_device.h
     d2d1_effect.h
     d2d1_factory.h

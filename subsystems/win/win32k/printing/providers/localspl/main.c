@@ -36,7 +36,7 @@ static const PRINTPROVIDOR _PrintProviderFunctions = {
     LocalSetJob,                                // fpSetJob
     LocalGetJob,                                // fpGetJob
     LocalEnumJobs,                              // fpEnumJobs
-    NULL,                                       // fpAddPrinter
+    LocalAddPrinter,                            // fpAddPrinter
     NULL,                                       // fpDeletePrinter
     NULL,                                       // fpSetPrinter
     LocalGetPrinter,                            // fpGetPrinter
@@ -55,7 +55,7 @@ static const PRINTPROVIDOR _PrintProviderFunctions = {
     LocalStartPagePrinter,                      // fpStartPagePrinter
     LocalWritePrinter,                          // fpWritePrinter
     LocalEndPagePrinter,                        // fpEndPagePrinter
-    NULL,                                       // fpAbortPrinter
+    LocalAbortPrinter,                          // fpAbortPrinter
     LocalReadPrinter,                           // fpReadPrinter
     LocalEndDocPrinter,                         // fpEndDocPrinter
     LocalAddJob,                                // fpAddJob
@@ -84,11 +84,11 @@ static const PRINTPROVIDOR _PrintProviderFunctions = {
     LocalDeleteMonitor,                         // fpDeleteMonitor
     NULL,                                       // fpResetPrinter
     LocalGetPrinterDriverEx,                    // fpGetPrinterDriverEx
-    NULL,                                       // fpFindFirstPrinterChangeNotification
-    NULL,                                       // fpFindClosePrinterChangeNotification
+    LocalFindFirstPrinterChangeNotification,    // fpFindFirstPrinterChangeNotification
+    LocalFindClosePrinterChangeNotification,    // fpFindClosePrinterChangeNotification
     LocalAddPortEx,                             // fpAddPortEx
     NULL,                                       // fpShutDown
-    NULL,                                       // fpRefreshPrinterChangeNotification
+    LocalRefreshPrinterChangeNotification,      // fpRefreshPrinterChangeNotification
     NULL,                                       // fpOpenPrinterEx
     NULL,                                       // fpAddPrinterEx
     LocalSetPort,                               // fpSetPort
@@ -220,9 +220,6 @@ _InitializeLocalSpooler(void)
     if (!InitializeFormList())
         goto Cleanup;
 
-    if (!InitializePrinterDrivers())
-        goto Cleanup;
-
     // Local Spooler Initialization finished successfully!
     bReturnValue = TRUE;
 
@@ -240,6 +237,7 @@ DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
     {
         case DLL_PROCESS_ATTACH:
             DisableThreadLibraryCalls(hinstDLL);
+            InitializeNotifications();
             return _InitializeLocalSpooler();
 
         default:

@@ -166,4 +166,9 @@ extern LPITEMIDLIST     GetParentPidl(LPITEMIDLIST pidl);
 extern int     FILEDLG95_LOOKIN_SelectItem(HWND hwnd,LPITEMIDLIST pidl);
 extern LRESULT SendCustomDlgNotificationMessage(HWND hwndParentDlg, UINT uCode);
 
+#ifdef __REACTOS__
+BOOL FILEDLG_UseItemDialog(const OPENFILENAMEW *ofn);
+BOOL FILEDLG_ItemDialog(FileOpenDlgInfos *info, BOOL save);
+#endif
+
 #endif /*SHBROWSER_H*/

@@ -276,6 +276,9 @@ extern void COMBOLBOX_Register(void);
 extern void EDIT_Register(void);
 extern void LISTBOX_Register(void);
 extern void SYSLINK_Register(void);
+#ifdef __REACTOS__
+extern void SCROLLBAR_Register(void);
+#endif
 extern void STATIC_Register(void);
 #ifdef __REACTOS__
 int WINAPI COMCTL32_ReactOSDrawShadowText(HDC hdc, const WCHAR *text, UINT length, RECT *rect,

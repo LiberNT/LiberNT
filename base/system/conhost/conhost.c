@@ -278,6 +278,54 @@ static void set_tty_cursor_relative( struct console *console, unsigned int x, un
     set_tty_cursor( console, x, y );
 }
 
+#ifdef __REACTOS__
+static void set_tty_color( struct console *console, BOOL background, unsigned int index, COLORREF rgb, BOOL is_default )
+{
+    unsigned int code = background ? 40 : 30;
+    char buf[32];
+
+    assert( index < 16 );
+    if (rgb != CLR_INVALID)
+        sprintf( buf, "\x1b[%u;2;%u;%u;%um", code + 8, GetRValue(rgb), GetGValue(rgb), GetBValue(rgb) );
+    else
+    {
+        if (is_default && index == (background ? 0 : 7)) code += 9;
+        else
+        {
+            if (index & FOREGROUND_BLUE) code += 4;
+            if (index & FOREGROUND_GREEN) code += 2;
+            if (index & FOREGROUND_RED) code += 1;
+            if (index & FOREGROUND_INTENSITY) code += 60;
+        }
+        sprintf( buf, "\x1b[%um", code );
+    }
+    tty_write( console, buf, strlen(buf) );
+}
+
+static void set_tty_attr( struct console *console, unsigned int attr, COLORREF fg, COLORREF bg, unsigned int defaults )
+{
+    unsigned int changed = attr ^ console->tty_attr;
+    unsigned int changed_defaults;
+
+    defaults &= CELL_DEFAULT_FG | CELL_DEFAULT_BG;
+    changed_defaults = defaults ^ console->tty_defaults;
+    if (fg != console->tty_fg || (fg == CLR_INVALID && ((changed & 0x0f) || (changed_defaults & CELL_DEFAULT_FG))))
+        set_tty_color( console, FALSE, attr & 0x0f, fg, (defaults & CELL_DEFAULT_FG) != 0 );
+    if (bg != console->tty_bg || (bg == CLR_INVALID && ((changed & 0xf0) || (changed_defaults & CELL_DEFAULT_BG))))
+        set_tty_color( console, TRUE, (attr >> 4) & 0x0f, bg, (defaults & CELL_DEFAULT_BG) != 0 );
+    console->tty_attr = attr;
+    console->tty_fg = fg;
+    console->tty_bg = bg;
+    console->tty_defaults = defaults;
+}
+
+static void reset_tty_attr( struct console *console )
+{
+    console->tty_attr = empty_char_info.attr;
+    console->tty_fg = console->tty_bg = CLR_INVALID;
+    console->tty_defaults = CELL_DEFAULT_FG | CELL_DEFAULT_BG;
+}
+#else
 static void set_tty_attr( struct console *console, unsigned int attr )
 {
     char buf[8];
@@ -310,6 +358,7 @@ static void set_tty_attr( struct console *console, unsigned int attr )
 
     console->tty_attr = attr;
 }
+#endif
 
 static void tty_sync( struct console *console )
 {
@@ -331,14 +380,24 @@ static void tty_sync( struct console *console )
 
 static void init_tty_output( struct console *console )
 {
+#ifdef __REACTOS__
+    reset_tty_attr( console );
+#endif
     if (!console->is_unix)
     {
         /* initialize tty output, but don't flush */
         tty_write( console, "\x1b[2J", 4 ); /* clear screen */
+#ifdef __REACTOS__
+        tty_write( console, "\x1b[m", 3 );
+        set_tty_attr( console, console->active->attr, CLR_INVALID, CLR_INVALID, CELL_DEFAULT_FG | CELL_DEFAULT_BG );
+#else
         set_tty_attr( console, console->active->attr );
+#endif
         tty_write( console, "\x1b[H", 3 );  /* move cursor to (0,0) */
     }
+#ifndef __REACTOS__
     else console->tty_attr = empty_char_info.attr;
+#endif
     console->tty_cursor_visible = TRUE;
 }
 
@@ -390,10 +449,17 @@ static void update_output( struct screen_buffer *screen_buffer, RECT *rect )
 
     for (y = rect->top; y <= rect->bottom; y++)
     {
+#ifdef __REACTOS__
+        size_t offset = (size_t)y * screen_buffer->width;
+        const char_info_t *row = screen_buffer->data + offset;
+#else
         const char_info_t *row = screen_buffer->data + y * screen_buffer->width;
+#endif
         int left = rect->left;
 
 #ifdef __REACTOS__
+        const struct cell_color *colors = screen_buffer->colors ? screen_buffer->colors + offset : NULL;
+
         if (left > 0 && (row[left].attr & COMMON_LVB_TRAILING_BYTE) &&
             (row[left - 1].attr & COMMON_LVB_LEADING_BYTE))
             left--;
@@ -403,16 +469,34 @@ static void update_output( struct screen_buffer *screen_buffer, RECT *rect )
         {
             ch = &row[screen_buffer->width - trailing_spaces - 1];
             if (ch->ch != ' ' || ch->attr != 7) break;
+#ifdef __REACTOS__
+            if (colors && colors[ch - row].bg != CLR_INVALID) break;
+#endif
         }
         if (trailing_spaces < 4) trailing_spaces = 0;
 
         for (x = left; x <= rect->right; x++)
         {
             WCHAR text[2];
+#ifdef __REACTOS__
+            COLORREF fg = CLR_INVALID, bg = CLR_INVALID;
+            unsigned int defaults = CELL_DEFAULT_FG | CELL_DEFAULT_BG;
+#endif
             int count = 1, width = 1;
 
+#ifdef __REACTOS__
+            if (colors)
+            {
+                fg = colors[x].fg;
+                bg = colors[x].bg;
+                defaults = colors[x].defaults;
+            }
+            ch = &row[x];
+            set_tty_attr( screen_buffer->console, ch->attr, fg, bg, defaults );
+#else
             ch = &row[x];
             set_tty_attr( screen_buffer->console, ch->attr );
+#endif
             set_tty_cursor( screen_buffer->console, x, y );
 
             if (x + trailing_spaces >= screen_buffer->width)
@@ -2714,7 +2798,8 @@ static BOOL reflow_cell_blank( struct screen_buffer *screen_buffer, unsigned int
     const struct cell_color *color = screen_buffer->colors ? &screen_buffer->colors[index] : NULL;
 
     return screen_buffer->data[index].ch == ' ' && screen_buffer->data[index].attr == screen_buffer->attr &&
-           (!color || (color->fg == CLR_INVALID && color->bg == CLR_INVALID && color->underline == CLR_INVALID));
+           (!color || (color->fg == CLR_INVALID && color->bg == CLR_INVALID && color->underline == CLR_INVALID &&
+                       (color->defaults & (CELL_DEFAULT_FG | CELL_DEFAULT_BG)) == (CELL_DEFAULT_FG | CELL_DEFAULT_BG)));
 }
 
 static unsigned int reflow_row_length( struct screen_buffer *screen_buffer, unsigned int y )
@@ -3050,6 +3135,30 @@ static NTSTATUS set_output_info( struct screen_buffer *screen_buffer,
     return STATUS_SUCCESS;
 }
 
+#ifdef __REACTOS__
+static void follow_output_cursor( struct screen_buffer *screen_buffer )
+{
+    struct console *console = screen_buffer->console;
+    struct edit_line *ctx = &console->edit_line;
+    unsigned int offset, position, expected;
+
+    if (screen_buffer != console->active || !is_pending_line_read( console ) || !screen_buffer->width) return;
+    offset = edit_line_offset( console, ctx->cursor );
+    position = screen_buffer->cursor_y * screen_buffer->width + get_bounded_cursor_x( screen_buffer );
+    expected = ctx->home_y * screen_buffer->width + ctx->home_x + offset;
+    if (position == expected) return;
+    /* FIXME: the offset keeps the padding of wide characters computed for the previous home */
+    if (offset > position)
+    {
+        FIXME("Support for negative ordinates is missing\n");
+        offset = position;
+    }
+    ctx->home_x = (position - offset) % screen_buffer->width;
+    ctx->home_y = (position - offset) / screen_buffer->width;
+    assert( ctx->home_y < screen_buffer->height );
+}
+#endif
+
 static NTSTATUS write_console( struct screen_buffer *screen_buffer, const WCHAR *buffer, size_t len )
 {
     RECT update_rect;
@@ -3064,6 +3173,7 @@ static NTSTATUS write_console( struct screen_buffer *screen_buffer, const WCHAR 
         (ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING))
     {
         vt_write( screen_buffer, buffer, len, &update_rect );
+        follow_output_cursor( screen_buffer );
         scroll_to_cursor( screen_buffer );
         update_output( screen_buffer, &update_rect );
         tty_sync( screen_buffer->console );
@@ -3141,6 +3251,9 @@ static NTSTATUS write_console( struct screen_buffer *screen_buffer, const WCHAR 
         else screen_buffer->cursor_x = update_rect.left;
     }
 
+#ifdef __REACTOS__
+    follow_output_cursor( screen_buffer );
+#endif
     scroll_to_cursor( screen_buffer );
     update_output( screen_buffer, &update_rect );
     tty_sync( screen_buffer->console );
@@ -3726,7 +3839,7 @@ void tty_forward_vt_reset( struct screen_buffer *screen_buffer, BOOL hard, RECT 
         console->tty_cursor_x = console->tty_cursor_y = 0;
     }
     else tty_write( console, "\x1b[!p", 4 );
-    console->tty_attr = empty_char_info.attr;
+    reset_tty_attr( console );
     console->tty_cursor_visible = TRUE;
 }
 
@@ -3739,7 +3852,7 @@ void tty_forward_vt_alternate( struct screen_buffer *screen_buffer, unsigned int
     snprintf( sequence, sizeof(sequence), "\x1b[?%u%c\x1b[H\x1b[m", mode, enable ? 'h' : 'l' );
     tty_write( console, sequence, strlen(sequence) );
     console->tty_cursor_x = console->tty_cursor_y = 0;
-    console->tty_attr = empty_char_info.attr;
+    reset_tty_attr( console );
 }
 
 void set_vt_console_title( struct console *console, const WCHAR *title, size_t size )
@@ -4445,6 +4558,9 @@ static NTSTATUS process_console_ioctls( struct console *console )
             return status;
         }
 
+        /* FIXME: start tty input when a client attaches; condrv does not report attaches, so the first request stands in */
+        if (!console->is_unix && !ensure_tty_input_thread( console )) return STATUS_NO_MEMORY;
+
         if (code == IOCTL_CONDRV_INIT_OUTPUT)
         {
             TRACE( "initializing output %x\n", output );
@@ -4574,12 +4690,15 @@ static int main_loop( struct console *console, HANDLE signal )
 
     if (!alloc_ioctl_buffer( 4096 )) return 1;
 
-    wait_handles[wait_cnt++] = console->server;
-    if (signal) wait_handles[wait_cnt++] = signal_event;
-    if (console->input_thread) wait_handles[wait_cnt++] = console->input_thread;
-
     for (;;)
     {
+        wait_cnt = 0;
+        wait_handles[wait_cnt++] = console->server;
+        if (signal) wait_handles[wait_cnt++] = signal_event;
+        EnterCriticalSection( &console_section );
+        if (console->input_thread) wait_handles[wait_cnt++] = console->input_thread;
+        LeaveCriticalSection( &console_section );
+
         if (console->win)
             res = MsgWaitForMultipleObjects( wait_cnt, wait_handles, FALSE, INFINITE, QS_ALLINPUT );
         else
@@ -4620,6 +4739,11 @@ static int main_loop( struct console *console, HANDLE signal )
             break;
 
         case WAIT_OBJECT_0 + 1:
+            if (!signal)
+            {
+                TRACE( "input closed, quit\n" );
+                return 0;
+            }
 #ifdef __REACTOS__
             {
                 int ret = process_pty_signal( console, signal, signal_event, &signal_io, &signal_id );
@@ -4652,12 +4776,97 @@ static void teardown( struct console *console )
 {
     if (console->is_unix)
     {
+#ifdef __REACTOS__
+        set_tty_attr( console, empty_char_info.attr, CLR_INVALID, CLR_INVALID, CELL_DEFAULT_FG | CELL_DEFAULT_BG );
+#else
         set_tty_attr( console, empty_char_info.attr );
+#endif
         tty_flush( console );
     }
     if (console->win)
         teardown_window( console );
 }
+
+#ifdef __REACTOS__
+struct server_message
+{
+    LUID      identifier;
+    ULONG_PTR process;
+    ULONG_PTR object;
+    ULONG     function;
+    ULONG     input_size;
+    ULONG     output_size;
+    ULONG     reserved;
+};
+
+struct server_reply
+{
+    LUID            identifier;
+    IO_STATUS_BLOCK io;
+    void           *data;
+    ULONG           size;
+    ULONG           offset;
+};
+
+#define IOCTL_CONDRV_READ_IO      CTL_CODE(FILE_DEVICE_CONSOLE, 1, METHOD_OUT_DIRECT, FILE_ANY_ACCESS)
+#define IOCTL_CONDRV_COMPLETE_IO  CTL_CODE(FILE_DEVICE_CONSOLE, 2, METHOD_NEITHER, FILE_ANY_ACCESS)
+#define SERVER_FUNCTION_CONNECT   1
+
+static NTSTATUS server_ioctl( struct console *console, HANDLE event, ULONG code, void *in, ULONG in_size,
+                              void *out, ULONG out_size )
+{
+    IO_STATUS_BLOCK io;
+    NTSTATUS status;
+
+    status = NtDeviceIoControlFile( console->server, event, NULL, NULL, &io, code, in, in_size, out, out_size );
+    if (status != STATUS_PENDING) return status;
+    NtWaitForSingleObject( event, FALSE, NULL );
+    return io.Status;
+}
+
+static void refuse_connection( struct console *console, DWORD error )
+{
+    struct server_message message;
+    struct server_reply reply = {{ 0 }};
+    NTSTATUS status;
+    HANDLE event;
+
+    if (!(event = CreateEventW( NULL, TRUE, FALSE, NULL ))) return;
+    status = server_ioctl( console, event, IOCTL_CONDRV_READ_IO, NULL, 0, &message, sizeof(message) );
+    if (!status && message.function == SERVER_FUNCTION_CONNECT)
+    {
+        reply.identifier = message.identifier;
+        reply.io.Status = HRESULT_FROM_WIN32( error );
+        status = server_ioctl( console, event, IOCTL_CONDRV_COMPLETE_IO, &reply, sizeof(reply), NULL, 0 );
+    }
+    if (status) ERR( "failed: %#lx\n", status );
+    CloseHandle( event );
+}
+
+/* user32 does not load on a desktop that cannot be opened, the default desktop lets it tell why */
+static DWORD load_user32(void)
+{
+    RTL_USER_PROCESS_PARAMETERS *params = NtCurrentTeb()->Peb->ProcessParameters;
+    DWORD error;
+    HWINSTA station;
+    WCHAR *name, *desktop;
+
+    if (LoadLibraryW( L"user32.dll" )) return ERROR_SUCCESS;
+    error = GetLastError();
+    if (!params->Desktop.Length || !(name = calloc( 1, params->Desktop.Length + sizeof(WCHAR) ))) return error;
+    memcpy( name, params->Desktop.Buffer, params->Desktop.Length );
+    RtlInitUnicodeString( &params->Desktop, NULL );
+
+    if ((desktop = wcschr( name, '\\' ))) *desktop++ = 0;
+    if (LoadLibraryW( L"user32.dll" ) &&
+        ((desktop && (!(station = OpenWindowStationW( name, FALSE, MAXIMUM_ALLOWED )) ||
+                      !SetProcessWindowStation( station ))) ||
+         !OpenDesktopW( desktop ? desktop : name, 0, FALSE, MAXIMUM_ALLOWED )))
+        error = GetLastError();
+    free( name );
+    return error;
+}
+#endif
 
 int __cdecl wmain(int argc, WCHAR *argv[])
 {
@@ -4750,13 +4959,21 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         if (console.tty_input || console.tty_output)
         {
             init_tty_output( &console );
-            if (!console.is_unix && !ensure_tty_input_thread( &console )) return 1;
         }
         else console.no_window = TRUE;
     }
     else
     {
         STARTUPINFOW si;
+#ifdef __REACTOS__
+        DWORD error;
+
+        if ((error = load_user32()))
+        {
+            refuse_connection( &console, error );
+            return 1;
+        }
+#endif
         if (!init_window( &console )) return 1;
         GetStartupInfoW( &si );
 #ifdef __REACTOS__

@@ -432,6 +432,11 @@ co_IntCallWindowProc(WNDPROC Proc,
    {
       ERR("Error Callback to User space Status %lx Message %d\n",Status,Message);
       UserEnterCo();
+      IntRestoreTebWndCallback (Wnd, pWnd, pActCtx);
+      if (lParamBufferSize != -1)
+      {
+         IntCbFreeMemory(Arguments);
+      }
       return 0;
    }
 
@@ -494,6 +499,12 @@ co_IntCallWindowProc(WNDPROC Proc,
             SIZE_T Length = wcsnlen(CallbackLParam, MaximumChars);
             CopySize = min((Length + 1) * sizeof(WCHAR),
                            (SIZE_T)lParamBufferSize);
+            if (Message == CB_GETLBTEXT || Message == LB_GETTEXT)
+            {
+               /* A list without strings answers with the value of the item */
+               ASSERT(lParamBufferSize >= sizeof(ULONG_PTR));
+               CopySize = max(CopySize, sizeof(ULONG_PTR));
+            }
          }
 
          TRACE("Copy lParam Message %u Size %Iu lParam %p!\n",
@@ -1491,6 +1502,36 @@ co_ClientImmLoadLayout(
     _SEH2_END;
 
     return ret;
+}
+
+INT
+APIENTRY
+co_IntCallDelegateProc(
+    _In_ PVOID Proc,
+    _In_ const MSG *Msg,
+    _In_opt_ PVOID Context)
+{
+    DELEGATEPROC_CALLBACK_ARGUMENTS Common;
+    PVOID ResultPointer = NULL;
+    ULONG ResultLength = 0;
+    NTSTATUS Status;
+    INT Result = 0;
+
+    RtlZeroMemory(&Common, sizeof(Common));
+    Common.Proc = Proc;
+    Common.Context = Context;
+    Common.Msg = *Msg;
+
+    UserLeaveCo();
+    Status = KeUserModeCallback(USER32_CALLBACK_DELEGATEPROC, &Common, sizeof(Common), &ResultPointer, &ResultLength);
+    UserEnterCo();
+
+    if (!NT_SUCCESS(Status) || !ResultPointer || ResultLength != sizeof(Result) ||
+        !NT_SUCCESS(IntCaptureCallbackResult(&Result, ResultPointer, sizeof(Result))))
+    {
+        return 0;
+    }
+    return Result;
 }
 
 BOOL

@@ -729,8 +729,8 @@ BaseInitializeStaticServerData(IN PCSR_SERVER_DLL LoadedServerDll)
         ASSERT(LabelSacl);
         Status = RtlCreateAcl(LabelSacl, SaclSize, ACL_REVISION);
         ASSERT(NT_SUCCESS(Status));
-        Status = RtlAddMandatoryAce(LabelSacl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
-                                    SYSTEM_MANDATORY_LABEL_ACE_TYPE, LowSid);
+        Status = RtlAddMandatoryAce(LabelSacl, ACL_REVISION, 0, LowSid,
+                                    SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
         ASSERT(NT_SUCCESS(Status));
         Status = RtlSetSaclSecurityDescriptor(BnoSd, TRUE, LabelSacl, FALSE);
         ASSERT(NT_SUCCESS(Status));

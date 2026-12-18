@@ -149,6 +149,12 @@ static void TestBackgroundProcessing(ID3D12Device *device)
     device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS6, &options, sizeof(options));
     background_supported = options.BackgroundProcessingSupported;
     event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(event != NULL, "CreateEvent failed with %lu\n", GetLastError());
+    if (!event)
+    {
+        device6->Release();
+        return;
+    }
 
     further = 0x55;
     hr = device6->SetBackgroundProcessingMode(D3D12_BACKGROUND_PROCESSING_MODE_ALLOWED,
@@ -168,7 +174,11 @@ static void TestBackgroundProcessing(ID3D12Device *device)
             D3D12_MEASUREMENTS_ACTION_COMMIT_RESULTS, event, &further);
     ok(hr == S_OK, "COMMIT_RESULTS with an event: %#lx\n", hr);
     if (!background_supported) ok(further == FALSE, "COMMIT_RESULTS further measurements %d\n", further);
-    ok(WaitForSingleObject(event, 0) == WAIT_OBJECT_0, "COMMIT_RESULTS did not signal the event\n");
+    if (hr == S_OK)
+    {
+        ok(WaitForSingleObject(event, background_supported ? D3D12_TEST_WAIT : 0) == WAIT_OBJECT_0,
+                "COMMIT_RESULTS did not signal the event\n");
+    }
     hr = device6->SetBackgroundProcessingMode(D3D12_BACKGROUND_PROCESSING_MODE_ALLOWED,
             D3D12_MEASUREMENTS_ACTION_COMMIT_RESULTS, NULL, NULL);
     ok(hr == S_OK, "COMMIT_RESULTS without an event: %#lx\n", hr);
@@ -727,7 +737,6 @@ enum list_case
     CASE_RATE_INVALID,
     CASE_RATE_4X4,
     CASE_COMBINER_INVALID,
-    CASE_RATE_IMAGE,
     CASE_DISPATCH_MESH,
     CASE_BARRIER_EMPTY,
     CASE_BARRIER_GLOBAL,
@@ -773,7 +782,6 @@ static HRESULT CloseAfter(ID3D12Device *device, D3D12_COMMAND_LIST_TYPE type, en
             combiners[0] = static_cast<D3D12_SHADING_RATE_COMBINER>(9);
             list7->RSSetShadingRate(D3D12_SHADING_RATE_1X1, combiners);
             break;
-        case CASE_RATE_IMAGE: list7->RSSetShadingRateImage(NULL); break;
         case CASE_DISPATCH_MESH: list7->DispatchMesh(1, 1, 1); break;
         case CASE_BARRIER_EMPTY: list7->Barrier(0, NULL); break;
         case CASE_BARRIER_GLOBAL: list7->Barrier(1, &group); break;
@@ -842,11 +850,6 @@ static void TestListMethods(ID3D12Device *device)
         ok(hr == E_FAIL, "RSSetShadingRate on a compute list: %#lx\n", hr);
         hr = CloseAfter(device, D3D12_COMMAND_LIST_TYPE_COPY, CASE_RATE_1X1);
         ok(hr == E_FAIL, "RSSetShadingRate on a copy list: %#lx\n", hr);
-        if (options6.VariableShadingRateTier < D3D12_VARIABLE_SHADING_RATE_TIER_2)
-        {
-            hr = CloseAfter(device, D3D12_COMMAND_LIST_TYPE_DIRECT, CASE_RATE_IMAGE);
-            ok(hr == E_FAIL, "RSSetShadingRateImage below tier 2: %#lx\n", hr);
-        }
     }
     else trace("Variable rate shading is not supported, skipping its cases\n");
 

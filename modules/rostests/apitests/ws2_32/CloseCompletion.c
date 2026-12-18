@@ -138,7 +138,7 @@ Test_PendingAtClose(void)
     ok(!closesocket(Client), "closesocket failed, error %d\n", WSAGetLastError());
     ok(CompletionCalls == 0, "The completion routine ran %ld times inside closesocket\n", CompletionCalls);
 
-    SleepEx(100, TRUE);
+    ok(SleepEx(10000, TRUE) == WAIT_IO_COMPLETION, "No completion routine ran during an alertable wait\n");
     ok(CompletionCalls == 1, "The completion routine ran %ld times after an alertable wait\n", CompletionCalls);
     ok(CompletionError == WSAECONNABORTED, "The completion routine got error %lu\n", CompletionError);
     ok(CompletionBytes == 0, "The completion routine got %lu bytes\n", CompletionBytes);

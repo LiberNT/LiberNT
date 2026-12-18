@@ -77,9 +77,9 @@ InternalSelectEx(
         ::ReleaseDC(imcLock.get().hWnd, hDC);
 
         imcLock.get().lfFont.W = lf;
+        imcLock.get().lfFont.W.lfCharSet = GetCharsetFromLangId(LangID);
         imcLock.get().fdwInit |= INIT_LOGFONT;
     }
-    imcLock.get().lfFont.W.lfCharSet = GetCharsetFromLangId(LangID);
 
     imcLock.InitContext();
 
@@ -675,12 +675,11 @@ NotifyIME(
     {
         HRESULT hr = pTLS->m_pBridge->Notify(pTLS, pTLS->m_pThreadMgr, hIMC, dwAction, dwIndex, dwValue);
         if (hr == S_OK)
+            return TRUE;
+        if (hr == S_FALSE && dwAction == NI_COMPOSITIONSTR)
         {
-            if (dwAction == NI_COMPOSITIONSTR && (dwIndex == CPS_COMPLETE || dwIndex == CPS_CANCEL) &&
-                HasImmCompositionString(hIMC))
-            {
+            if (HasImmCompositionString(hIMC))
                 FinishImmCompositionString(hIMC, dwIndex == CPS_CANCEL);
-            }
             return TRUE;
         }
     }

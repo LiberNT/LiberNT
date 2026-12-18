@@ -346,6 +346,7 @@ NTSTATUS APIENTRY D3DKMTRegisterVailProcess(_In_ GUID *Guid);
 NTSTATUS APIENTRY D3DKMTCreateKeyedMutex2(_Inout_ struct _D3DKMT_CREATEKEYEDMUTEX2 *pData);
 NTSTATUS APIENTRY D3DKMTOpenKeyedMutex(_Inout_ D3DKMT_OPENKEYEDMUTEX *pData);
 NTSTATUS APIENTRY D3DKMTOpenKeyedMutex2(_Inout_ struct _D3DKMT_OPENKEYEDMUTEX2 *pData);
+NTSTATUS APIENTRY D3DKMTDestroySynchronizationObject(_In_ CONST D3DKMT_DESTROYSYNCHRONIZATIONOBJECT *pData);
 NTSTATUS APIENTRY D3DKMTDestroyKeyedMutex(_In_ CONST D3DKMT_DESTROYKEYEDMUTEX *pData);
 NTSTATUS APIENTRY D3DKMTAcquireKeyedMutex(_Inout_ D3DKMT_ACQUIREKEYEDMUTEX *pData);
 NTSTATUS APIENTRY D3DKMTAcquireKeyedMutex2(_Inout_ struct _D3DKMT_ACQUIREKEYEDMUTEX2 *pData);
@@ -575,12 +576,6 @@ DxStartupDxgkInt(VOID)
 
     DPRINT("DxStartupDxgkInt: Entry\n");
 
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_XPDM)
-    RtlZeroMemory(&DxgAdapterCallbacks, sizeof(DxgAdapterCallbacks));
-    DPRINT("DxStartupDxgkInt: XPDM build, dxgkrnl bridge disabled\n");
-    return;
-#endif
-
     Status = WddmBridgeInit();
     if (!NT_SUCCESS(Status))
     {
@@ -703,7 +698,6 @@ NtGdiDdDDIOpenAdapterFromHdc(_Inout_ D3DKMT_OPENADAPTERFROMHDC* unnamedParam1)
 {
     D3DKMT_OPENADAPTERFROMHDC Captured;
     WCHAR DeviceName[CCHDEVICENAME / 2];
-    BOOLEAN Desktop = FALSE;
     PDC Dc;
     NTSTATUS Status = D3dkmtValidateWddmThunk(unnamedParam1);
 
@@ -730,7 +724,7 @@ NtGdiDdDDIOpenAdapterFromHdc(_Inout_ D3DKMT_OPENADAPTERFROMHDC* unnamedParam1)
     if (Dc->dctype != DCTYPE_DIRECT || Dc->ppdev == NULL || (Dc->ppdev->flFlags & PDEV_DISPLAY) == 0)
         Status = STATUS_INVALID_HANDLE;
     else if (Dc->ppdev->pGraphicsDevice == NULL)
-        Desktop = TRUE;
+        Status = STATUS_INVALID_PARAMETER;
     else if (Dc->ppdev->pGraphicsDevice->szNtDeviceName[0] == L'\0')
         Status = STATUS_INVALID_HANDLE;
     else
@@ -741,9 +735,6 @@ NtGdiDdDDIOpenAdapterFromHdc(_Inout_ D3DKMT_OPENADAPTERFROMHDC* unnamedParam1)
     DC_UnlockDc(Dc);
     if (!NT_SUCCESS(Status))
         return Status;
-    /* TODO: INFO_NEEDED: the display Windows 11 picks for a window DC on another display of the extended desktop; this uses the primary */
-    if (Desktop && !NT_SUCCESS(EngpGetPrimaryDisplayNtName(DeviceName, RTL_NUMBER_OF(DeviceName))))
-        return STATUS_INVALID_HANDLE;
 
     Status = D3dkmtOpenAdapterByDisplayDevice(DeviceName, &Captured.hAdapter, &Captured.AdapterLuid,
                                               &Captured.VidPnSourceId);
@@ -2000,6 +1991,35 @@ NtGdiDdDDIGetSharedResourceAdapterLuid(_Inout_ struct _D3DKMT_GETSHAREDRESOURCEA
 #endif
 }
 
+static VOID
+D3dkmtCloseSharedBundle(
+    _In_ const D3DKMT_OPENRESOURCEFROMNTHANDLE *Open)
+{
+    D3DKMT_DESTROYSYNCHRONIZATIONOBJECT SyncObject;
+    D3DKMT_DESTROYKEYEDMUTEX KeyedMutex;
+    WDDM_BRIDGE_TRUSTED_BUFFER Trusted;
+    NTSTATUS Status;
+
+    if (Open->hSyncObject != 0)
+    {
+        SyncObject.hSyncObject = Open->hSyncObject;
+        WddmBridgeTrustKernelBuffer(&Trusted, &SyncObject, sizeof(SyncObject));
+        Status = D3DKMTDestroySynchronizationObject(&SyncObject);
+        WddmBridgeDistrustKernelBuffer(&Trusted);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("D3DKMT: destroying synchronization object 0x%x failed: 0x%08lx\n", SyncObject.hSyncObject, Status);
+    }
+    if (Open->hKeyedMutex != 0)
+    {
+        KeyedMutex.hKeyedMutex = Open->hKeyedMutex;
+        WddmBridgeTrustKernelBuffer(&Trusted, &KeyedMutex, sizeof(KeyedMutex));
+        Status = D3DKMTDestroyKeyedMutex(&KeyedMutex);
+        WddmBridgeDistrustKernelBuffer(&Trusted);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("D3DKMT: destroying keyed mutex 0x%x failed: 0x%08lx\n", KeyedMutex.hKeyedMutex, Status);
+    }
+}
+
 NTSTATUS
 APIENTRY
 NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHANDLE* unnamedParam1)
@@ -2019,11 +2039,6 @@ NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHAND
         return Status;
     if (Captured.hDevice == 0 || Captured.hNtHandle == NULL)
         return STATUS_INVALID_PARAMETER;
-    if (Captured.pKeyedMutexPrivateRuntimeData != NULL ||
-        Captured.KeyedMutexPrivateRuntimeDataSize != 0)
-    {
-        return STATUS_NOT_SUPPORTED;
-    }
 
     /* Probe every scalar output before creating per-device open handles. */
     _SEH2_TRY
@@ -2058,11 +2073,17 @@ NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHAND
     OpenResource.TotalPrivateDriverDataBufferSize =
         Captured.TotalPrivateDriverDataBufferSize;
 
+    Status = WddmBridgeOpenSharedBundle(&Captured);
+    if (!NT_SUCCESS(Status))
+        return Status;
     WddmBridgeTrustKernelBuffer(&Trusted, &OpenResource, sizeof(OpenResource));
     Status = D3dkmtBridgeOpenResourceEntries2(&OpenResource);
     WddmBridgeDistrustKernelBuffer(&Trusted);
     if (!NT_SUCCESS(Status))
+    {
+        D3dkmtCloseSharedBundle(&Captured);
         return Status;
+    }
 
     Captured.NumAllocations = OpenResource.NumAllocations;
     Captured.PrivateRuntimeDataSize = OpenResource.PrivateRuntimeDataSize;
@@ -2071,8 +2092,6 @@ NtGdiDdDDIOpenResourceFromNtHandle(_Inout_ struct _D3DKMT_OPENRESOURCEFROMNTHAND
     Captured.TotalPrivateDriverDataBufferSize =
         OpenResource.TotalPrivateDriverDataBufferSize;
     Captured.hResource = OpenResource.hResource;
-    Captured.hKeyedMutex = 0;
-    Captured.hSyncObject = 0;
 
     _SEH2_TRY
     {
@@ -3616,9 +3635,8 @@ NtDxgkRegisterVailProcess(_In_ GUID *unnamedParam1)
 /*
  * D3DKMTShareObjects — multi-argument NT-handle sharing entry point.
  *
- * The private bridge v1 contract carries the render-UMD case: one unnamed
- * NtSecuritySharing resource.  Capture every user pointer here before the
- * kernel-to-kernel IOCTL; dxgkrnl never dereferences the original buffers.
+ * Capture every user pointer here before the kernel-to-kernel IOCTL; dxgkrnl
+ * never dereferences the original buffers.
  */
 NTSTATUS
 APIENTRY
@@ -3649,6 +3667,12 @@ NtGdiDdDDIShareObjects(_In_ UINT cObjects,
     RtlZeroMemory(&ObjectAttributes, sizeof(ObjectAttributes));
     _SEH2_TRY
     {
+        if (ExGetPreviousMode() != KernelMode)
+        {
+            ProbeForRead(hObjects, cObjects * sizeof(*hObjects), 1);
+            ProbeForRead(pObjectAttributes, sizeof(ObjectAttributes), 1);
+            ProbeForWrite(phSharedNtHandle, sizeof(*phSharedNtHandle), 1);
+        }
         for (Index = 0; Index < cObjects; ++Index)
             Packet.ObjectHandles[Index] = hObjects[Index];
         ObjectAttributes = *(POBJECT_ATTRIBUTES)pObjectAttributes;

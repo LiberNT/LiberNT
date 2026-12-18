@@ -1,0 +1,32 @@
+Colours of the LiberNT default package and where each comes from.
+SF = base/shell/shellframe/theme.cpp Theme::BuildPalette, dark, no KDE theme
+AC = shellframe AccentFromPalette/AccentShade, default profile without an AccentPalette
+MS = media/themes/Win8/win8.msstyles/textfiles/NormalNormal.INI, dark Liquid classes
+DW = base/system/dwm/material.h, the DWM material glass
+EZ = Earzu Dark, where the default theme has no value
+
+Window, TabStrip: SF window = RGB(32, 32, 32)
+Content (pane): SF window: without a theme the Settings pane (PaneColor) and the tab band paint c.Window; c.Content (25, 25, 25) is only read under a theme palette
+TabSelected, ToolbarBand: SF RGB(43, 43, 43)
+Text, Glyph: SF white
+TextSecondary/Tertiary/Disabled: SF Blend(0xC5/0x8B/0x5D, white, window)
+SubtleHover/Pressed, Selected: SF Blend(0x0F/0x0A/0x0F, white, window)
+Card, CardHover: SF Blend(0x0D/0x15, white, window)
+CardBorder: SF Blend(0x19, black, window)
+Divider: SF Blend(0x15, white, window)
+ControlFill: SF Blend(0x0F, white, window)
+ControlFillFocus: SF RGB(0x1F, 0x1F, 0x1F)
+ControlStroke: SF Blend(0x12, white, window)
+ControlStrongStroke: SF Blend(0x8B, white, window)
+CloseHover: SF RGB(0xC4, 0x2B, 0x1C)
+Accent: AC AccentShade(1, RGB(0x4C, 0xC2, 0xFF))
+AccentText (on accent): SF black in dark
+Link, accent hover: AC AccentShade(0, RGB(0x99, 0xEB, 0xFF))
+Dock, tray, flyout, tooltip and window frame glass: MS [Taskbar::Liquid], [StartMenu::Liquid], [FlyoutDark::Liquid], [NonClient::Liquid] Opacity 0: the window shows the whole DWM material
+Glass tint: DW DWM_MATERIAL_GLASS_RED/GREEN/BLUE 20, 20, 22 at DWM_MATERIAL_COLOR_BALANCE 62 (158/256) over the blur
+Glass saturation: DW DWM_MATERIAL_SATURATION 25: 125 %
+Glass blur: DW DWM_GPU_MATERIAL_BLUR_RADIUS 20
+Caption buttons: SF window.cpp: close hover and pressed CloseHover with CloseText, other buttons SubtleHover/SubtlePressed, inactive glyphs TextDisabled; Earzu geometry
+Caption glyphs: Fluent UI System Icons ic_fluent_dismiss_16_regular, ic_fluent_subtract_16_regular, ic_fluent_square_16_regular, ic_fluent_square_multiple_16_regular (MIT, revision in base/shell/shellframe/res/icons/SOURCE.txt), path data copied unmodified
+Accent and link: AccentFromSystem=true: the engine reads the user's AccentPalette like the shell frame (dark: entry 1 accent, entry 0 link)
+Glass edges, shadows, scrollbar thumb, success/caution, visited: EZ Earzu Dark

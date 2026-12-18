@@ -35,6 +35,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 
 extern const GUID CLSID_FileSchemePlugin;
+extern const GUID CLSID_SecureHttpSchemePlugin;
 
 struct guid_def
 {
@@ -583,6 +584,13 @@ static HRESULT WINAPI activate_object_ShutdownObject(IMFActivate *iface)
 
     TRACE("%p.\n", iface);
 
+    if (activate->funcs->keep_shut_down_object)
+    {
+        if ((object = InterlockedCompareExchangePointer((void **)&activate->object, NULL, NULL)))
+            activate->funcs->shutdown_object(activate->context, object);
+        return S_OK;
+    }
+
     if ((object = InterlockedCompareExchangePointer((void **)&activate->object, NULL, activate->object)))
     {
         activate->funcs->shutdown_object(activate->context, object);
@@ -732,6 +740,9 @@ static const IClassFactoryVtbl class_factory_vtbl =
 };
 
 static struct class_factory file_scheme_handler_factory = { { &class_factory_vtbl }, file_scheme_handler_construct };
+static struct class_factory http_scheme_handler_factory = { { &class_factory_vtbl }, http_scheme_handler_construct };
+static struct class_factory secure_http_scheme_handler_factory = { { &class_factory_vtbl },
+                                                                   secure_http_scheme_handler_construct };
 static struct class_factory urlmon_scheme_handler_factory = { { &class_factory_vtbl }, urlmon_scheme_handler_construct };
 
 static const struct class_object
@@ -742,6 +753,8 @@ static const struct class_object
 class_objects[] =
 {
     { &CLSID_FileSchemePlugin, &file_scheme_handler_factory.IClassFactory_iface },
+    { &CLSID_HttpSchemePlugin, &http_scheme_handler_factory.IClassFactory_iface },
+    { &CLSID_SecureHttpSchemePlugin, &secure_http_scheme_handler_factory.IClassFactory_iface },
     { &CLSID_UrlmonSchemePlugin, &urlmon_scheme_handler_factory.IClassFactory_iface },
 };
 
@@ -835,7 +848,10 @@ static HRESULT mf_get_handler_strings(const WCHAR *path, WCHAR filter, unsigned 
         while (!RegEnumKeyExW(hkey, index++, buffW, &size, NULL, NULL, NULL, NULL))
         {
             if (filter && !wcschr(buffW, filter))
+            {
+                size = maxlen;
                 continue;
+            }
 
             if (FAILED(hr = prop_string_vector_append(dst, &capacity, i > 0, buffW)))
                 break;

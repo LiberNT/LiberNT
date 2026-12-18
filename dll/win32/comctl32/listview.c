@@ -211,6 +211,7 @@ typedef struct tagITEM_INFO
 #endif
 #ifdef __REACTOS__
   GROUP_INFO *group;
+  BOOL position_pending;
 #endif
 } ITEM_INFO;
 
@@ -296,6 +297,7 @@ typedef struct tagLISTVIEW_INFO
   /* item metrics */
   BOOL bNoItemMetrics;		/* flags if item metrics are not yet computed */
 #ifdef __REACTOS__
+  BOOL scroll_pending;
   BOOL bListWidthExplicit;
   INT nExplicitListWidth;
   BOOL bListWidthFitted;
@@ -1978,6 +1980,10 @@ static inline BOOL LISTVIEW_GetItemW(const LISTVIEW_INFO *infoPtr, LPLVITEMW lpL
 /* used to handle collapse main item column case */
 static inline BOOL LISTVIEW_DrawFocusRect(const LISTVIEW_INFO *infoPtr, HDC hdc)
 {
+#ifdef __REACTOS__
+    if (DefWindowProcW(infoPtr->hwndSelf, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS)
+        return FALSE;
+#endif
     return (infoPtr->rcFocus.left < infoPtr->rcFocus.right) ?
             DrawFocusRect(hdc, &infoPtr->rcFocus) : FALSE;
 }
@@ -2415,6 +2421,21 @@ static void LISTVIEW_UpdateScroll(LISTVIEW_INFO *infoPtr)
 {
     INT dx, dy, pass;
 
+#ifdef __REACTOS__
+    if (infoPtr->scroll_pending)
+    {
+        INT i;
+
+        infoPtr->scroll_pending = FALSE;
+        for (i = 0; i < infoPtr->nItemCount; i++)
+        {
+            HDPA hdpaSubItems = DPA_GetPtr(infoPtr->hdpaItems, i);
+            ITEM_INFO *lpItem = hdpaSubItems ? DPA_GetPtr(hdpaSubItems, 0) : NULL;
+
+            if (lpItem) lpItem->position_pending = FALSE;
+        }
+    }
+#endif
     if ((infoPtr->dwStyle & LVS_NOSCROLL) || !is_redrawing(infoPtr)) return;
 
     /* Setting the horizontal scroll can change the listview size
@@ -6156,6 +6177,31 @@ static BOOL LISTVIEW_RefreshList(LISTVIEW_INFO *infoPtr, ITERATOR *i, HDC hdc, D
  * RETURN:
  * NoneX
  */
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+static void LISTVIEW_DrawEmptyMarkup(const LISTVIEW_INFO *infoPtr, HDC hdc)
+{
+    NMLVEMPTYMARKUP markup;
+    RECT rc = infoPtr->rcList;
+    UINT format = DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
+
+    ZeroMemory(&markup, sizeof(markup));
+    /* FIXME: Windows asks once and keeps the markup; this asks on every paint */
+    if (!notify_hdr(infoPtr, LVN_GETEMPTYMARKUP, &markup.hdr))
+        return;
+    markup.szMarkup[ARRAY_SIZE(markup.szMarkup) - 1] = 0;
+    if (!markup.szMarkup[0])
+        return;
+    /* FIXME: links in the markup are drawn as plain text */
+    InflateRect(&rc, -infoPtr->ntmHeight / 2, 0);
+    rc.top += infoPtr->ntmHeight;
+    if (markup.dwFlags & EMF_CENTERED)
+        format |= DT_CENTER;
+    SetBkMode(hdc, TRANSPARENT);
+    SetTextColor(hdc, infoPtr->clrText == CLR_DEFAULT ? comctl32_color.clrWindowText : infoPtr->clrText);
+    DrawTextW(hdc, markup.szMarkup, -1, &rc, format);
+}
+#endif
+
 static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcErase)
 {
     COLORREF oldTextColor = 0, oldBkColor = 0;
@@ -6231,7 +6277,15 @@ static void LISTVIEW_Refresh(LISTVIEW_INFO *infoPtr, HDC hdc, const RECT *prcEra
     if (cdmode & CDRF_SKIPDEFAULT) goto enddraw;
 
     /* nothing to draw */
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+    if(infoPtr->nItemCount == 0)
+    {
+        LISTVIEW_DrawEmptyMarkup(infoPtr, hdc);
+        goto enddraw;
+    }
+#else
     if(infoPtr->nItemCount == 0) goto enddraw;
+#endif
 
     /* figure out what we need to draw */
     iterator_visibleitems(&i, infoPtr, hdc);
@@ -6797,6 +6851,15 @@ static void LISTVIEW_ScrollOnInsert(LISTVIEW_INFO *infoPtr, INT nItem, INT dir)
 	if (dir > 0 && nItem == infoPtr->nItemCount - 1) arrange = FALSE;
 	if (arrange) LISTVIEW_Arrange(infoPtr, LVA_DEFAULT);
     }
+
+#ifdef __REACTOS__
+    if (dir > 0 && !is_autoarrange(infoPtr) &&
+        (infoPtr->uView == LV_VIEW_ICON || infoPtr->uView == LV_VIEW_SMALLICON))
+    {
+        infoPtr->scroll_pending = TRUE;
+        return;
+    }
+#endif
 
     /* scrollbars need updating */
     LISTVIEW_UpdateScroll(infoPtr);
@@ -8133,6 +8196,15 @@ static BOOL LISTVIEW_GetItemPosition(const LISTVIEW_INFO *infoPtr, INT nItem, LP
         lpptPosition->x += (infoPtr->nItemWidth - infoPtr->iconSize.cx) / 2;
         lpptPosition->y += ICON_TOP_PADDING;
     }
+#ifdef __REACTOS__
+    else if (infoPtr->uView == LV_VIEW_DETAILS && DPA_GetPtrCount(infoPtr->hdpaColumns) > 0)
+    {
+        RECT rcHeader;
+
+        if (SendMessageW(infoPtr->hwndHeader, HDM_GETITEMRECT, 0, (LPARAM)&rcHeader))
+            lpptPosition->x = REPORT_MARGINX + rcHeader.left;
+    }
+#endif
     lpptPosition->x += Origin.x;
     lpptPosition->y += Origin.y;
     
@@ -9205,6 +9277,9 @@ static INT LISTVIEW_InsertItemT(LISTVIEW_INFO *infoPtr, const LVITEMW *lpLVItem,
 	    LISTVIEW_NextIconPosTop(infoPtr, &pt);
 
 	LISTVIEW_MoveIconTo(infoPtr, nItem, &pt, TRUE);
+#ifdef __REACTOS__
+	lpItem->position_pending = !is_autoarrange(infoPtr);
+#endif
     }
 
     /* now is the invalidation fun */
@@ -9903,20 +9978,25 @@ static HIMAGELIST LISTVIEW_CreateCheckBoxIL(const LISTVIEW_INFO *infoPtr)
         return himl;
 #endif
 
+    UINT dpi = GetDpiForWindow(infoPtr->hwndSelf);
+    INT smIconCx = GetSystemMetricsForDpi(SM_CXSMICON, dpi);
+    INT smIconCy = GetSystemMetricsForDpi(SM_CYSMICON, dpi);
+    INT padX = GetSystemMetricsForDpi(SM_CXEDGE, dpi);
+    INT padY = GetSystemMetricsForDpi(SM_CYEDGE, dpi);
+
     hbr_white = GetStockObject(WHITE_BRUSH);
     hbr_black = GetStockObject(BLACK_BRUSH);
-    himl = ImageList_Create(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
-                            ILC_COLOR | ILC_MASK, 2, 2);
+    himl = ImageList_Create(smIconCx, smIconCy, ILC_COLOR | ILC_MASK, 2, 2);
     hdc_wnd = GetDC(infoPtr->hwndSelf);
     hdc = CreateCompatibleDC(hdc_wnd);
-    hbm_im = CreateCompatibleBitmap(hdc_wnd, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-    hbm_mask = CreateBitmap(GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 1, 1, NULL);
+    hbm_im = CreateCompatibleBitmap(hdc_wnd, smIconCx, smIconCy);
+    hbm_mask = CreateBitmap(smIconCx, smIconCy, 1, 1, NULL);
     ReleaseDC(infoPtr->hwndSelf, hdc_wnd);
 
-    SetRect(&rc, 0, 0, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
+    SetRect(&rc, 0, 0, smIconCx, smIconCy);
     hbm_orig = SelectObject(hdc, hbm_mask);
     FillRect(hdc, &rc, hbr_white);
-    InflateRect(&rc, -2, -2);
+    InflateRect(&rc, -padX, -padY);
     FillRect(hdc, &rc, hbr_black);
 
     SelectObject(hdc, hbm_im);
@@ -10237,7 +10317,11 @@ static HIMAGELIST LISTVIEW_SetImageList(LISTVIEW_INFO *infoPtr, INT nType, HIMAG
     }
 
     infoPtr->nItemHeight = LISTVIEW_CalculateItemHeight(infoPtr);
+#ifdef __REACTOS__
+    if (infoPtr->nItemHeight != oldHeight && infoPtr->nItemCount > 0)
+#else
     if (infoPtr->nItemHeight != oldHeight)
+#endif
         LISTVIEW_UpdateScroll(infoPtr);
 
     return himlOld;
@@ -10367,6 +10451,15 @@ static BOOL LISTVIEW_SetItemPosition(LISTVIEW_INFO *infoPtr, INT nItem, const PO
     if (!pt || nItem < 0 || nItem >= infoPtr->nItemCount ||
 	!(infoPtr->uView == LV_VIEW_ICON || infoPtr->uView == LV_VIEW_SMALLICON)) return FALSE;
 
+#ifdef __REACTOS__
+    if (infoPtr->bNoItemMetrics)
+    {
+        infoPtr->bNoItemMetrics = FALSE;
+        LISTVIEW_UpdateItemSize(infoPtr);
+        LISTVIEW_Arrange(infoPtr, LVA_DEFAULT);
+    }
+
+#endif
     Pt = *pt;
     LISTVIEW_GetOrigin(infoPtr, &Origin);
 
@@ -10388,6 +10481,14 @@ static BOOL LISTVIEW_SetItemPosition(LISTVIEW_INFO *infoPtr, INT nItem, const PO
         LISTVIEW_SnapToGrid(infoPtr, &Pt);
 #endif
 
+#ifdef __REACTOS__
+    {
+        HDPA hdpaSubItems = DPA_GetPtr(infoPtr->hdpaItems, nItem);
+        ITEM_INFO *lpItem = hdpaSubItems ? DPA_GetPtr(hdpaSubItems, 0) : NULL;
+
+        if (lpItem) lpItem->position_pending = FALSE;
+    }
+#endif
     return LISTVIEW_MoveIconTo(infoPtr, nItem, &Pt, FALSE);
 }
 
@@ -12292,9 +12393,15 @@ static LRESULT LISTVIEW_Notify(LISTVIEW_INFO *infoPtr, NMHDR *lpnmhdr)
 		        right.right = infoPtr->rcList.right;
 
 		        LISTVIEW_InvalidateRect(infoPtr, &right);
+#ifdef __REACTOS__
+		        UpdateWindow(infoPtr->hwndSelf);
+#endif
 		    }
 
 		    LISTVIEW_InvalidateRect(infoPtr, &rcCol);
+#ifdef __REACTOS__
+		    UpdateWindow(infoPtr->hwndSelf);
+#endif
 		}
 	    }
 #ifdef __REACTOS__
@@ -13730,6 +13837,31 @@ static void LISTVIEW_DrawGroupHeaders(const LISTVIEW_INFO *infoPtr, HDC hdc)
  * Window procedure of the listview control.
  *
  */
+#ifdef __REACTOS__
+static void LISTVIEW_FlushPendingScroll(LISTVIEW_INFO *infoPtr, UINT uMsg, WPARAM wParam)
+{
+    HDPA hdpaSubItems;
+    ITEM_INFO *lpItem;
+
+    switch (uMsg)
+    {
+    case LVM_GETITEMPOSITION:
+    case LVM_GETITEMRECT:
+    case LVM_GETSUBITEMRECT:
+        if ((INT)wParam < 0 || (INT)wParam >= infoPtr->nItemCount) return;
+        hdpaSubItems = DPA_GetPtr(infoPtr->hdpaItems, (INT)wParam);
+        lpItem = hdpaSubItems ? DPA_GetPtr(hdpaSubItems, 0) : NULL;
+        if (lpItem && lpItem->position_pending) LISTVIEW_UpdateScroll(infoPtr);
+        return;
+    case WM_PAINT:
+    case WM_PRINTCLIENT:
+        /* FIXME: the scroll bars are updated at paint time instead of when the positions are assigned */
+        LISTVIEW_UpdateScroll(infoPtr);
+        return;
+    }
+}
+
+#endif
 static LRESULT WINAPI
 LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 {
@@ -13740,13 +13872,25 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   if (!infoPtr && (uMsg != WM_NCCREATE))
     return DefWindowProcW(hwnd, uMsg, wParam, lParam);
 
+#ifdef __REACTOS__
+  if (infoPtr && infoPtr->scroll_pending)
+    LISTVIEW_FlushPendingScroll(infoPtr, uMsg, wParam);
+#endif
+
   switch (uMsg)
   {
   case LVM_APPROXIMATEVIEWRECT:
     return LISTVIEW_ApproximateViewRect(infoPtr, (INT)wParam,
                                         LOWORD(lParam), HIWORD(lParam));
   case LVM_ARRANGE:
+#ifdef __REACTOS__
+    if (!LISTVIEW_Arrange(infoPtr, (INT)wParam))
+        return FALSE;
+    LISTVIEW_UpdateScroll(infoPtr);
+    return TRUE;
+#else
     return LISTVIEW_Arrange(infoPtr, (INT)wParam);
+#endif
 
   case LVM_CANCELEDITLABEL:
 #if defined(__REACTOS__) && __WINE_COMCTL32_VERSION != 6
@@ -14344,6 +14488,17 @@ LISTVIEW_WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
   case WM_SETCURSOR:
     return LISTVIEW_SetCursor(infoPtr, wParam, lParam);
 
+#ifdef __REACTOS__
+  case WM_UPDATEUISTATE:
+  {
+    LRESULT result = DefWindowProcW(hwnd, uMsg, wParam, lParam);
+
+    if (infoPtr->nFocusedItem >= 0)
+        LISTVIEW_InvalidateItem(infoPtr, infoPtr->nFocusedItem);
+    return result;
+  }
+
+#endif
   case WM_SETFOCUS:
     return LISTVIEW_SetFocus(infoPtr, (HWND)wParam);
 

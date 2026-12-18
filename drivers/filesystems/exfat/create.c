@@ -220,6 +220,7 @@ ExFatCreate(
     BOOLEAN IsDirectory;
     BOOLEAN DirectoryRequested;
     BOOLEAN DeleteOnClose;
+    BOOLEAN Overwrites;
     PWCHAR TargetLeaf = NULL;
     USHORT TargetLeafLength = 0;
     BOOLEAN OpenTargetDirectory;
@@ -399,6 +400,18 @@ ExFatCreate(
             Status = STATUS_DELETE_PENDING;
             goto Failure;
         }
+        Overwrites = (Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF);
+        if (!IsDirectory && (Overwrites || (DesiredAccess & (FILE_WRITE_DATA | FILE_APPEND_DATA))))
+        {
+            ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+            FcbResourceAcquired = TRUE;
+            if ((Overwrites || (DesiredAccess & FILE_WRITE_DATA)) &&
+                !MmFlushImageSection(&Fcb->SectionObjectPointers, MmFlushForWrite))
+            {
+                Status = STATUS_SHARING_VIOLATION;
+                goto Failure;
+            }
+        }
 
         Status = ExFatSetShareAccess(Fcb,
                                      Ccb,
@@ -517,8 +530,11 @@ ExFatCreate(
                     goto Failure;
                 }
 
-                ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
-                FcbResourceAcquired = TRUE;
+                if (!FcbResourceAcquired)
+                {
+                    ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+                    FcbResourceAcquired = TRUE;
+                }
                 if (Fcb->SectionObjectPointers.DataSectionObject)
                 {
                     CcFlushCache(&Fcb->SectionObjectPointers, NULL, 0, &CacheIoStatus);
@@ -527,8 +543,6 @@ ExFatCreate(
                     {
                         Status = NT_SUCCESS(CacheIoStatus.Status) ?
                                  STATUS_USER_MAPPED_FILE : CacheIoStatus.Status;
-                        ExReleaseResourceLite(&Fcb->MainResource);
-                        FcbResourceAcquired = FALSE;
                         goto Failure;
                     }
                 }
@@ -555,16 +569,13 @@ ExFatCreate(
                     Fcb->FatFileOpen = TRUE;
                     Fcb->FatFileWritable = TRUE;
                     NewFileOpen = FALSE;
+                    ExFatUpdateFcbFromInfo(Fcb, &Information);
+                    ExFatDirIndexUpdateFromFcb(Fcb);
                 }
             }
             ExFatReleaseFatFs(Vcb);
             if (Fcb)
                 ExReleaseResourceLite(&Fcb->PagingIoResource);
-            if (FcbResourceAcquired)
-            {
-                ExReleaseResourceLite(&Fcb->MainResource);
-                FcbResourceAcquired = FALSE;
-            }
         }
     }
 
@@ -590,10 +601,6 @@ ExFatCreate(
             goto Failure;
         ShareSet = TRUE;
     }
-    else if (CreateInformation != FILE_OPENED)
-    {
-        ExFatUpdateFcbFromInfo(Fcb, &Information);
-    }
     if (NewFileOpen)
     {
         Fcb->FatFile = NewFile;
@@ -611,11 +618,15 @@ ExFatCreate(
         if (LeafName.Length)
             ExFatDirIndexInsert(Vcb, &ParentPath, &LeafName, &Information, Fcb);
     }
-    if (DeleteOnClose)
-        Fcb->DeletePending = TRUE;
+    Ccb->DeleteOnClose = DeleteOnClose;
     ExFatAttachFileObject(Fcb, Ccb, FileObject);
     if (CreateInformation != FILE_OPENED && Fcb->SectionObjectPointers.SharedCacheMap)
         CcSetFileSizes(FileObject, (PCC_FILE_SIZES)&Fcb->Header.AllocationSize);
+    if (FcbResourceAcquired)
+    {
+        ExReleaseResourceLite(&Fcb->MainResource);
+        FcbResourceAcquired = FALSE;
+    }
     if (!Fcb->IsDirectory)
     {
         if (Options & FILE_NO_INTERMEDIATE_BUFFERING)
@@ -675,6 +686,8 @@ Failure:
     }
     if (ShareSet && Fcb)
         IoRemoveShareAccess(FileObject, &Fcb->ShareAccess);
+    if (FcbResourceAcquired)
+        ExReleaseResourceLite(&Fcb->MainResource);
     if (Fcb)
         ExFatDereferenceFcb(Fcb);
     ExReleaseResourceLite(&Vcb->Resource);
@@ -718,7 +731,9 @@ ExFatCleanup(
     ExAcquireResourceExclusiveLite(&Vcb->Resource, TRUE);
     if (Ccb->ShareAccessSet)
     {
+        ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
         IoRemoveShareAccess(FileObject, &Fcb->ShareAccess);
+        ExReleaseResourceLite(&Fcb->MainResource);
         Ccb->ShareAccessSet = FALSE;
     }
     if (Fcb->OpenHandleCount)
@@ -730,6 +745,8 @@ ExFatCleanup(
         Vcb->Locked = FALSE;
         Vcb->LockOwner = NULL;
     }
+    if (Ccb->DeleteOnClose)
+        Fcb->DeletePending = TRUE;
     if (FsRtlAreThereCurrentFileLocks(&Fcb->FileLock))
     {
         FsRtlFastUnlockAll(&Fcb->FileLock,
@@ -788,6 +805,8 @@ ExFatClose(
             Fcb->OpenHandleCount--;
         if (Vcb->OpenHandleCount)
             Vcb->OpenHandleCount--;
+        if (Ccb->DeleteOnClose)
+            Fcb->DeletePending = TRUE;
     }
 
     if (Ccb->HandleOpen)

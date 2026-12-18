@@ -37,7 +37,8 @@ IntCreateDICW(
              (!_wcsnicmp(lpwszDriver, L"\\\\.\\DISPLAY", 11))))
         {
             Display = TRUE;
-            RtlInitUnicodeString(&Device, lpwszDriver);
+            RtlInitUnicodeString(&Device, (_wcsicmp(lpwszDriver, L"DISPLAY") == 0 && lpwszDevice != NULL &&
+                                           _wcsnicmp(lpwszDevice, L"\\\\.\\DISPLAY", 11) == 0) ? lpwszDevice : lpwszDriver);
         }
         else if ((lpwszDevice) && (wcslen(lpwszDevice) != 0))
         {
@@ -55,13 +56,7 @@ IntCreateDICW(
     // Handle Print device or something else.
     if (!Display)
     {
-        if ( !ghSpooler && !LoadTheSpoolerDrv())
-        {
-            DPRINT1("WinSpooler.Drv Did not load!\n");
-        }
-        // WIP - GDI Print Commit coming in soon.
-        DPRINT1("Not a DISPLAY device! %wZ\n", &Device);
-        return NULL; // Return NULL until then.....
+        return UMPD_hCreatePrinterDC(&Device, lpwszOutput, lpInitData, iType);
     }
 
     hdc = NtGdiOpenDCW((Default ? NULL : &Device),

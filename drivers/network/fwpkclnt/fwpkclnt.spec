@@ -32,6 +32,7 @@
 @ stdcall -thunk FwpsInjectNetworkSendAsync0(ptr ptr long long ptr ptr ptr) netio.FwpsInjectNetworkSendAsync0
 @ stdcall -thunk FwpsInjectionHandleCreate0(long long ptr) netio.FwpsInjectionHandleCreate0
 @ stdcall -thunk FwpsInjectionHandleDestroy0(ptr) netio.FwpsInjectionHandleDestroy0
+@ stdcall -thunk FwpsGetPacketListSecurityInformation0(ptr long ptr) netio.FwpsGetPacketListSecurityInformation0
 @ stdcall -thunk FwpsQueryPacketInjectionState0(ptr ptr ptr) netio.FwpsQueryPacketInjectionState0
 @ stdcall -thunk FwpsVirtualIfTunnelInfoSet0(ptr ptr) netio.FwpsVirtualIfTunnelInfoSet0
 @ stdcall -thunk IPsecGetStatistics0(ptr ptr) netio.IPsecGetStatistics0
@@ -67,9 +68,9 @@
 @ stub FwpiReserveFlowLocation
 @ stub FwpiSetEndpointBindingInterface
 @ stub FwpmBfeStateSubscribeChangesWithoutDevice0
-@ stub FwpmCalloutCreateEnumHandle0
-@ stub FwpmCalloutDestroyEnumHandle0
-@ stub FwpmCalloutEnum0
+@ stdcall -thunk FwpmCalloutCreateEnumHandle0(ptr ptr ptr) netio.FwpmCalloutCreateEnumHandle0
+@ stdcall -thunk FwpmCalloutDestroyEnumHandle0(ptr ptr) netio.FwpmCalloutDestroyEnumHandle0
+@ stdcall -thunk FwpmCalloutEnum0(ptr ptr long ptr ptr) netio.FwpmCalloutEnum0
 @ stub FwpmCalloutGetById0
 @ stub FwpmCalloutGetByKey0
 @ stub FwpmCalloutGetSecurityInfoByKey0
@@ -87,9 +88,9 @@
 @ stub FwpmEngineGetSecurityInfo0
 @ stub FwpmEngineSetOption0
 @ stub FwpmEngineSetSecurityInfo0
-@ stub FwpmFilterCreateEnumHandle0
-@ stub FwpmFilterDestroyEnumHandle0
-@ stub FwpmFilterEnum0
+@ stdcall -thunk FwpmFilterCreateEnumHandle0(ptr ptr ptr) netio.FwpmFilterCreateEnumHandle0
+@ stdcall -thunk FwpmFilterDestroyEnumHandle0(ptr ptr) netio.FwpmFilterDestroyEnumHandle0
+@ stdcall -thunk FwpmFilterEnum0(ptr ptr long ptr ptr) netio.FwpmFilterEnum0
 @ stub FwpmFilterGetSecurityInfoByKey0
 @ stub FwpmFilterSetSecurityInfoByKey0
 @ stub FwpmIPsecS2STunnelAddConditions0
@@ -138,10 +139,10 @@
 @ stub FwpmSessionCreateEnumHandle0
 @ stub FwpmSessionDestroyEnumHandle0
 @ stub FwpmSessionEnum0
-@ stub FwpmSubLayerCreateEnumHandle0
+@ stdcall -thunk FwpmSubLayerCreateEnumHandle0(ptr ptr ptr) netio.FwpmSubLayerCreateEnumHandle0
 @ stdcall -thunk FwpmSubLayerDeleteByKey0(ptr ptr) netio.FwpmSubLayerDeleteByKey0
-@ stub FwpmSubLayerDestroyEnumHandle0
-@ stub FwpmSubLayerEnum0
+@ stdcall -thunk FwpmSubLayerDestroyEnumHandle0(ptr ptr) netio.FwpmSubLayerDestroyEnumHandle0
+@ stdcall -thunk FwpmSubLayerEnum0(ptr ptr long ptr ptr) netio.FwpmSubLayerEnum0
 @ stub FwpmSubLayerGetByKey0
 @ stub FwpmSubLayerGetSecurityInfoByKey0
 @ stub FwpmSubLayerSetSecurityInfoByKey0
@@ -191,20 +192,19 @@
 @ stub FwpsCalloutRegisterWithoutDevice0
 @ stub FwpsCancelEndpointDeleteNotification0
 @ stub FwpsClassifyOptionSet0
-@ stub FwpsCloneStreamData0
+@ stdcall -thunk FwpsCloneStreamData0(ptr ptr ptr long ptr) netio.FwpsCloneStreamData0
 @ stub FwpsCompleteClassify0
 @ stub FwpsCompleteOperation0
 @ stdcall -thunk FwpsConstructIpHeaderForTransportPacket0(ptr long long ptr ptr long int64 ptr long long ptr long long) netio.FwpsConstructIpHeaderForTransportPacket0
 @ stdcall -thunk FwpsCopyStreamDataToBuffer0(ptr ptr ptr ptr) netio.FwpsCopyStreamDataToBuffer0
 @ stdcall -thunk FwpsDereferenceNetBufferList0(ptr long) netio.FwpsDereferenceNetBufferList0
 @ stub FwpsDereferencevSwitchPacketContext0
-@ stub FwpsDiscardClonedStreamData0
+@ stdcall -thunk FwpsDiscardClonedStreamData0(ptr long long) netio.FwpsDiscardClonedStreamData0
 @ stub FwpsFlowAbort0
 @ stdcall -thunk FwpsFlowAssociateContext0(int64 long long int64) netio.FwpsFlowAssociateContext0
 @ stdcall -thunk FwpsFlowRemoveContext0(int64 long long) netio.FwpsFlowRemoveContext0
 @ stub FwpsForceReclassifyLayer0
 @ stub FwpsFreeMemory0
-@ stub FwpsGetPacketListSecurityInformation0
 @ stub FwpsIPSecGetPacketListSecurityInformation
 @ stub FwpsInjectForwardAsync0
 @ stub FwpsInjectMacReceiveAsync0
@@ -241,7 +241,7 @@
 @ stub FwpsRequestEndpointDeleteNotification0
 @ stub FwpsSignalIPsecDecryptCompleteIkeV20
 @ stub FwpsStreamContinue0
-@ stub FwpsStreamInjectAsync0
+@ stdcall -thunk FwpsStreamInjectAsync0(ptr ptr long int64 long long long ptr ptr ptr ptr) netio.FwpsStreamInjectAsync0
 @ stub FwpsTcpIpDispatchTableAndGlobalsSet0
 @ stub FwpsTcpIpDispatchTableClear0
 @ stub FwpsVirtualIfTunnelInfoGet0

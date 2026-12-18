@@ -170,6 +170,7 @@ InitializeDialog(HWND hwndDlg, PDISPLAY_DEVICEW pDispDevice)
     HKEY hKey;
     HWND hDlgCtrls[5];
     DWORD dwMemory;
+    UINT Value;
     DEVMODEW DevMode;
     IDirect3D9 * ppObj = NULL;
     D3DADAPTER_IDENTIFIER9 Identifier;
@@ -244,6 +245,16 @@ InitializeDialog(HWND hwndDlg, PDISPLAY_DEVICEW pDispDevice)
         wsprintfW(szText, szFormat, DevMode.dmPelsWidth, DevMode.dmPelsHeight, DevMode.dmBitsPerPel, DevMode.dmDisplayFrequency);
         SendDlgItemMessageW(hwndDlg, IDC_STATIC_ADAPTER_MODE, WM_SETTEXT, 0, (LPARAM)szText);
     }
+
+    if (QueryDisplayFeatureLevel(pDispDevice->DeviceName, &Value) &&
+        FormatFeatureLevels(Value, szText, ARRAYSIZE(szText)))
+        SendDlgItemMessageW(hwndDlg, IDC_STATIC_ADAPTER_FEATURE_LEVELS, WM_SETTEXT, 0, (LPARAM)szText);
+
+    if (QueryDisplayDriverModel(pDispDevice->DeviceName, &Value) &&
+        FormatDriverModel(Value, szText, ARRAYSIZE(szText)))
+        SendDlgItemMessageW(hwndDlg, IDC_STATIC_ADAPTER_DRIVER_MODEL, WM_SETTEXT, 0, (LPARAM)szText);
+
+    /* TODO: fill IDC_STATIC_ADAPTER_DDI with the Direct3D DDI version of the user-mode driver */
 
     /* query attached monitor */
     wcscpy(szText, pDispDevice->DeviceName);

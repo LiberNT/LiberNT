@@ -3232,8 +3232,8 @@ HKEY WINAPI SetupDiCreateDeviceInterfaceRegKeyW(
                                              hDevParamKey,
                                              NULL,
                                              0,
-                                             set->SelectedDevice->InstallParams.InstallMsgHandler,
-                                             set->SelectedDevice->InstallParams.InstallMsgHandlerContext,
+                                             DevItf->DeviceInfo->InstallParams.InstallMsgHandler,
+                                             DevItf->DeviceInfo->InstallParams.InstallMsgHandlerContext,
                                              INVALID_HANDLE_VALUE,
                                              NULL))
             {
@@ -3489,7 +3489,7 @@ BOOL WINAPI SetupDiGetDeviceInterfaceDetailA(
         return FALSE;
     }
 
-    if((DeviceInterfaceDetailDataSize != 0) &&
+    if((DeviceInterfaceDetailData || DeviceInterfaceDetailDataSize != 0) &&
         (DeviceInterfaceDetailDataSize < (FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath) + sizeof(CHAR))))
     {
         SetLastError(ERROR_INVALID_USER_BUFFER);
@@ -3505,12 +3505,18 @@ BOOL WINAPI SetupDiGetDeviceInterfaceDetailA(
 
     if (DeviceInterfaceDetailData != NULL)
     {
-        sizeW = FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath)
-            + (DeviceInterfaceDetailDataSize - FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath)) * sizeof(WCHAR);
+        struct DeviceInterface *deviceInterface = (struct DeviceInterface *)DeviceInterfaceData->Reserved;
+        DWORD pathLength = lstrlenW(deviceInterface->SymbolicLink) + 1;
+
+        if (pathLength > DeviceInterfaceDetailDataSize - FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath))
+            pathLength = DeviceInterfaceDetailDataSize - FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_A, DevicePath);
+
+        sizeW = FIELD_OFFSET(SP_DEVICE_INTERFACE_DETAIL_DATA_W, DevicePath) + pathLength * sizeof(WCHAR);
         DeviceInterfaceDetailDataW = (PSP_DEVICE_INTERFACE_DETAIL_DATA_W)MyMalloc(sizeW);
         if (!DeviceInterfaceDetailDataW)
         {
             SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return FALSE;
         }
         DeviceInterfaceDetailDataW->cbSize = sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W);
     }
@@ -5321,9 +5327,10 @@ AddOpenedDeviceInterface(
 {
     struct DeviceInfo *deviceInfo;
     struct DeviceInterface *deviceInterface;
-    DWORD Linked = 0, LinkedSize = sizeof(Linked);
+    PWSTR Present = SETUP_GetPresentInterfaces(ClassId);
+    BOOL Linked = SETUP_IsInterfacePresent(Present, SymbolicLink);
 
-    RegGetValueW(hSymKey, L"Control", L"Linked", RRF_RT_REG_DWORD, NULL, &Linked, &LinkedSize);
+    HeapFree(GetProcessHeap(), 0, Present);
     if (!CreateDeviceInfo(list, InstancePath, ClassId, &deviceInfo))
         return FALSE;
 
@@ -5695,9 +5702,15 @@ BOOL WINAPI SetupDiSetClassInstallParamsA(
         PSP_CLASSINSTALL_HEADER ClassInstallParams,
         DWORD ClassInstallParamsSize)
 {
-    FIXME("%p %p %x %u\n",DeviceInfoSet, DeviceInfoData,
+#ifdef __REACTOS__
+    /* The class install parameters supported by the wide entry point contain no strings. */
+    return SetupDiSetClassInstallParamsW(DeviceInfoSet, DeviceInfoData, ClassInstallParams,
+                                         ClassInstallParamsSize);
+#else
+    FIXME("%p %p %x %u\n", DeviceInfoSet, DeviceInfoData,
           ClassInstallParams->InstallFunction, ClassInstallParamsSize);
     return FALSE;
+#endif
 }
 
 static BOOL WINAPI
@@ -7766,6 +7779,7 @@ InstallDriverClass(
                                            ARRAYSIZE(SectionName), NULL, NULL) ||
         SetupGetLineCountW(SelectedDriver->InfFileDetails->hInf, SectionName) == -1)
     {
+        /* TODO: name the class key of a package whose class is not installed and that has no ClassInstall32 */
         return TRUE;
     }
 

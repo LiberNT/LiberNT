@@ -11,6 +11,11 @@ HKLM,"SOFTWARE\Microsoft\.NETFramework","InstallRoot",0x00000000,"C:\Windows\Mic
 HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64","Directory",,"x64"
 HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Processors",,0x00000010
 HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Processors\winprint","Driver",,"winprint.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86","Directory",,"W32X86"
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86\Drivers\Version-3","Directory",,"3"
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86\Drivers\Version-3","MajorVersion",0x00010001,3
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86\Drivers\Version-3","MinorVersion",0x00010001,0
+HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86\Print Processors",,0x00000010
 
 HKLM,"SYSTEM\CurrentControlSet\Services\vmbus","ErrorControl",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\vmbus","Group",0x00000000,"System Bus Extender"
@@ -23,3 +28,20 @@ HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","Group",0x00000000,"SCSI Minipo
 HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","ImagePath",0x00020000,"system32\drivers\storvsc.sys"
 HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","Start",0x00010001,0x00000000
 HKLM,"SYSTEM\CurrentControlSet\Services\storvsc","Type",0x00010001,0x00000001
+
+; PCI proxy driver, which holds devices that are set aside for virtual machines
+HKLM,"SYSTEM\CurrentControlSet\Services\pcip","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\pcip","ImagePath",0x00020000,"system32\drivers\pcip.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\pcip","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\pcip","Type",0x00010001,0x00000001
+
+; Virtual machines stay off until an administrator sets this to 1
+HKLM,"SYSTEM\CurrentControlSet\Control\Hypervisor","Enabled",0x00010001,0x00000000
+
+; Filter that converts the streaming requests of 32-bit programs
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","DisplayName",0x00000000,"Kernel Streaming Thunks"
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","Group",0x00000000,"PNP Filter"
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","ImagePath",0x00020000,"system32\drivers\ksthunk.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","Type",0x00010001,0x00000001

@@ -2107,7 +2107,17 @@ static BOOL notification_filter_matches( DEV_BROADCAST_HDR *filter, const WCHAR 
         return IsEqualGUID( &filter_iface->dbcc_classguid, &event_iface->dbcc_classguid );
     }
 
+#ifdef __REACTOS__
+    if (filter->dbch_devicetype == DBT_DEVTYP_HANDLE)
+    {
+        size_t length = wcslen(event_path);
+
+        /* FIXME: match the target device relation of the handle; this matches handles opened below the PDO's name */
+        return length && !_wcsnicmp(path, event_path, length) && (path[length] == '\\' || !path[length]);
+    }
+#else
     if (filter->dbch_devicetype == DBT_DEVTYP_HANDLE) return !wcscmp(path, event_path);
+#endif
 
     FIXME( "Filter dbch_devicetype %lu not implemented\n", filter->dbch_devicetype );
     return TRUE;

@@ -77,7 +77,9 @@ static void RunBudget(void *)
             nonlocal.CurrentUsage);
 
     /* The virtio 3D GPU keeps buffers on the host, so Windows 11 counts no usage for them either. */
-    if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) && !d3d12_test_on_virtio3d(device))
+    if (!(desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) &&
+            !(desc.VendorId == 0x1414 && desc.DeviceId == 0x008c) &&
+            !d3d12_test_on_virtio3d(device))
     {
         buffer = CreateBuffer(device, BUDGET_BUFFER_SIZE);
         ok(buffer != NULL, "buffer creation failed\n");

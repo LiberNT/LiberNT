@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT NTFS library
  * LICENSE:     MIT (https://spdx.org/licenses/MIT)
- * PURPOSE:     Restart recovery from an LFS 2.0 $LogFile
+ * PURPOSE:     Restart recovery from an LFS 1.1 or 2.0 $LogFile
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -11,8 +11,8 @@
 namespace
 {
 
-const ULONG LfsBufferPageCount = 32;
-const ULONG LfsBufferHalf = 16;
+const ULONG LfsMaxBufferPageCount = 32;
+const ULONG LfsV1BufferPageCount = 2;
 const ULONG LfsFirstBufferPage = 2;
 const ULONG LfsPageRecordEnd = 0x00000001;
 const ULONG LfsClientRecord = 1;
@@ -194,8 +194,9 @@ private:
     ULONGLONG MftMirrorLcn = 0;
 
     PUCHAR Buffers = NULL;
-    BOOLEAN BufferValid[LfsBufferPageCount] = {};
-    ULONGLONG BufferHome[LfsBufferPageCount] = {};
+    ULONG BufferPageCount = 0;
+    BOOLEAN BufferValid[LfsMaxBufferPageCount] = {};
+    ULONGLONG BufferHome[LfsMaxBufferPageCount] = {};
     PUCHAR HomePages = NULL;
     ULONGLONG HomeOffset[2] = { NoLsn, NoLsn };
     BOOLEAN HomeValid[2] = {};
@@ -235,6 +236,7 @@ private:
     }
 
     NTSTATUS Prepare();
+    void PlaceTailCopy(_In_ ULONG Index);
     BOOLEAN ReadLogPage(_In_ ULONGLONG Offset, _Out_writes_bytes_(PageSize) PUCHAR Page);
     PUCHAR HomePage(_In_ ULONGLONG Home);
     PUCHAR FindStartPage(_In_ ULONGLONG Lsn, _In_ ULONGLONG Home, _In_ ULONG InPage, _Out_ LONG* Source);
@@ -366,7 +368,15 @@ LogRecovery::Prepare()
     LogSize = Area->FileSize;
     CurrentLsn = Area->CurrentLsn;
     ClientRestartLsn = Client->ClientRestartLsn;
-    FirstLogPage = (ULONGLONG)(LfsFirstBufferPage + LfsBufferPageCount) * PageSize;
+    if (Restart->MajorVersion == 2 && Restart->MinorVersion == 0)
+        BufferPageCount = LfsMaxBufferPageCount;
+    else if (Restart->MajorVersion == 1 && Restart->MinorVersion == 1)
+        BufferPageCount = LfsV1BufferPageCount;
+    else
+        return STATUS_FILE_SYSTEM_LIMITATION;
+    ASSERT(BufferPageCount <= LfsMaxBufferPageCount);
+    ASSERT((BufferPageCount & 1) == 0);
+    FirstLogPage = (ULONGLONG)(LfsFirstBufferPage + BufferPageCount) * PageSize;
 
     if (SeqNumberBits < 4 || SeqNumberBits > 60 ||
         RecordHeaderLength != FIELD_OFFSET(LfsRecord, Data) ||
@@ -403,12 +413,12 @@ LogRecovery::Prepare()
     if (!NT_SUCCESS(Status))
         return Status;
 
-    Buffers = new(PagedPool, TAG_LOG_FILE_SERVICE) UCHAR[LfsBufferPageCount * PageSize];
+    Buffers = new(PagedPool, TAG_LOG_FILE_SERVICE) UCHAR[BufferPageCount * PageSize];
     HomePages = new(PagedPool, TAG_LOG_FILE_SERVICE) UCHAR[2 * PageSize];
     if (!Buffers || !HomePages)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    for (ULONG Index = 0; Index < LfsBufferPageCount; Index++)
+    for (ULONG Index = 0; Index < BufferPageCount; Index++)
     {
         PUCHAR Page = Buffers + Index * PageSize;
         PLfsRecordPage Header = reinterpret_cast<PLfsRecordPage>(Page);
@@ -419,6 +429,12 @@ LogRecovery::Prepare()
         BufferValid[Index] = ReadLogPage((ULONGLONG)(LfsFirstBufferPage + Index) * PageSize, Page);
         if (!BufferValid[Index])
             continue;
+
+        if (BufferPageCount == LfsV1BufferPageCount)
+        {
+            PlaceTailCopy(Index);
+            continue;
+        }
 
         Offset = LsnToOffset(Header->LastLsnOrFileOffset);
         InPage = (ULONG)(Offset & (PageSize - 1));
@@ -431,6 +447,28 @@ LogRecovery::Prepare()
     }
 
     return STATUS_SUCCESS;
+}
+
+/* A 1.1 tail copy names the file offset of the page it stands for where every other page carries its last LSN */
+void
+LogRecovery::PlaceTailCopy(_In_ ULONG Index)
+{
+    PLfsRecordPage Header = reinterpret_cast<PLfsRecordPage>(Buffers + Index * PageSize);
+    ULONGLONG Home = Header->LastLsnOrFileOffset;
+
+    ASSERT(BufferValid[Index]);
+    ASSERT(BufferHome[Index] == NoLsn);
+
+    if (Home < FirstLogPage || Home >= LogSize || (Home & (PageSize - 1)) != 0 ||
+        !(Header->Flags & LfsPageRecordEnd) ||
+        Header->NextRecordOffset < PageDataOffset || Header->NextRecordOffset > PageSize)
+    {
+        BufferValid[Index] = FALSE;
+        return;
+    }
+
+    BufferHome[Index] = Home;
+    Header->LastLsnOrFileOffset = Header->LastEndLsn;
 }
 
 PUCHAR
@@ -475,7 +513,7 @@ LogRecovery::FindStartPage(_In_ ULONGLONG Lsn,
         BestLsn = reinterpret_cast<PLfsRecordPage>(Page)->LastLsnOrFileOffset;
     }
 
-    for (ULONG Index = 0; Index < LfsBufferPageCount; Index++)
+    for (ULONG Index = 0; Index < BufferPageCount; Index++)
     {
         if (!BufferValid[Index] || BufferHome[Index] != Home)
             continue;
@@ -529,7 +567,7 @@ LogRecovery::FindContinuationPage(_In_ ULONGLONG Home,
     PUCHAR Best = NULL;
     ULONGLONG BestLsn = 0;
 
-    for (LONG Source = SourceHome; Source < (LONG)LfsBufferPageCount; Source++)
+    for (LONG Source = SourceHome; Source < (LONG)BufferPageCount; Source++)
     {
         PLfsRecordPage Header;
         PUCHAR Page;
@@ -572,7 +610,7 @@ LogRecovery::FindContinuationPage(_In_ ULONGLONG Home,
             if (!Placed &&
                 !(StartSource >= 0 &&
                   Source == StartSource + (LONG)Index &&
-                  (ULONG)Source / LfsBufferHalf == (ULONG)StartSource / LfsBufferHalf))
+                  (ULONG)Source / (BufferPageCount / 2) == (ULONG)StartSource / (BufferPageCount / 2)))
             {
                 continue;
             }
@@ -1059,7 +1097,7 @@ LogRecovery::Analyze()
     }
 
     Newest = CurrentLsn > ClientRestartLsn ? CurrentLsn : ClientRestartLsn;
-    for (ULONG Index = 0; Index < LfsBufferPageCount; Index++)
+    for (ULONG Index = 0; Index < BufferPageCount; Index++)
     {
         PLfsRecordPage Header = reinterpret_cast<PLfsRecordPage>(Buffers + Index * PageSize);
 
@@ -1539,9 +1577,9 @@ LogRecovery::ApplyToIndexBuffer(_In_ const LogAction& Action)
 
     if (!Valid)
         return STATUS_FILE_CORRUPT_ERROR;
-    Used = FIELD_OFFSET(IndexBuffer, IndexHeader) + Buffer->IndexHeader.TotalIndexSize;
-    if (Used > Size || Position > Size)
+    if (Buffer->IndexHeader.TotalIndexSize > Size - FIELD_OFFSET(IndexBuffer, IndexHeader) || Position > Size)
         return STATUS_FILE_CORRUPT_ERROR;
+    Used = FIELD_OFFSET(IndexBuffer, IndexHeader) + Buffer->IndexHeader.TotalIndexSize;
     Entry = reinterpret_cast<PIndexEntry>(Block + Position);
 
     switch (Action.Operation)

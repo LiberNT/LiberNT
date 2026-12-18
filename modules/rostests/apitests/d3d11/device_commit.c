@@ -76,10 +76,10 @@ START_TEST(device_commit)
     for (Index = 1; Index <= DEVICE_COUNT; Index++)
         Devices[Index] = CreateUsedDevice();
     After = GetCommit();
-    ok(After >= Before, "commit went from %Iu to %Iu bytes\n", Before, After);
+    ok(After >= Before, "commit went from %Iu to %Iu bytes\n", (size_t)Before, (size_t)After);
     ok((After - Before) / DEVICE_COUNT < DEVICE_COMMIT_LIMIT, "each WARP device commits %Iu bytes\n",
-       (After - Before) / DEVICE_COUNT);
-    trace("each WARP device commits %Iu bytes\n", (After - Before) / DEVICE_COUNT);
+       (size_t)((After - Before) / DEVICE_COUNT));
+    trace("each WARP device commits %Iu bytes\n", (size_t)((After - Before) / DEVICE_COUNT));
 
     for (Index = 0; Index <= DEVICE_COUNT; Index++)
     {

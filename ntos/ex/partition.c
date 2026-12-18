@@ -166,7 +166,7 @@ ExpQuerySystemPartitionInformation(
     Information->CommitLimit = MmTotalCommitLimit;
     Information->PeakCommitment = PeakCommitment;
     Information->TotalNumberOfPages = MmNumberOfPhysicalPages;
-    Information->AvailablePages = MmAvailablePages;
+    Information->AvailablePages = MmQueryAvailablePages();
     Information->ZeroPages = Counts.Zeroed;
     Information->FreePages = Counts.Free;
     Information->StandbyPages = Counts.Standby;

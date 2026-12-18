@@ -6,11 +6,11 @@
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 #include <ndk/iofuncs.h>
 #include <taskbarpinlock.h>
+#include <taskbarpinnotify.h>
 #include <taskbarpinicon.h>
-
-#define TASKBAR_PIN_CHANGED_MESSAGE L"TaskbarPinningChanged"
 
 enum
 {
@@ -155,29 +155,11 @@ GetTaskbarPinFolder(BOOL bCreate, CStringW &Folder)
     return S_OK;
 }
 
-static BOOL CALLBACK
-NotifyTaskbarChild(HWND hWnd, LPARAM lParam)
-{
-    WCHAR szClass[32];
-
-    if (GetClassNameW(hWnd, szClass, _countof(szClass)) &&
-        !lstrcmpW(szClass, L"MSTaskSwWClass"))
-    {
-        PostMessageW(hWnd, (UINT)lParam, 0, 0);
-        return FALSE;
-    }
-    return TRUE;
-}
-
 static VOID
 NotifyTaskbarPinChange(LONG lEvent, PCWSTR pszPath)
 {
     SHChangeNotify(lEvent, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, pszPath, NULL);
-
-    UINT uMessage = RegisterWindowMessageW(TASKBAR_PIN_CHANGED_MESSAGE);
-    HWND hwndTray = FindWindowW(L"Shell_TrayWnd", NULL);
-    if (uMessage && hwndTray)
-        EnumChildWindows(hwndTray, NotifyTaskbarChild, (LPARAM)uMessage);
+    TaskbarPin_NotifyTaskbars(NULL);
 }
 
 typedef struct _PIN_DIR_ENTRY
@@ -483,6 +465,8 @@ CStartMenuPin::QueryContextMenu(HMENU hMenu, UINT indexMenu, UINT idCmdFirst, UI
     {
         return HRESULT_FROM_WIN32(GetLastError());
     }
+    ShellFrame::SetMenuGlyph(hMenu, idCmdFirst + IDC_TASKBAR_PIN, FALSE,
+                             bPinned ? L"pin_off_16_regular" : L"pin_16_regular");
     m_HasCommand = TRUE;
     m_Unpin = bPinned;
     return MAKE_HRESULT(SEVERITY_SUCCESS, 0, 1);

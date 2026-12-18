@@ -23,6 +23,20 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3dx);
 
+struct d3dx9_animation_output
+{
+    char *name;
+    D3DXMATRIX *matrix;
+    D3DXVECTOR3 *scale;
+    D3DXQUATERNION *rotation;
+    D3DXVECTOR3 *translation;
+};
+
+struct d3dx9_animation_track
+{
+    ID3DXAnimationSet *set;
+};
+
 struct d3dx9_animation_controller
 {
     ID3DXAnimationController ID3DXAnimationController_iface;
@@ -32,6 +46,12 @@ struct d3dx9_animation_controller
     UINT max_sets;
     UINT max_tracks;
     UINT max_events;
+
+    UINT output_count;
+    struct d3dx9_animation_output *outputs;
+    UINT set_count;
+    ID3DXAnimationSet **sets;
+    struct d3dx9_animation_track *tracks;
 };
 
 static inline struct d3dx9_animation_controller *impl_from_ID3DXAnimationController(ID3DXAnimationController *iface)
@@ -70,11 +90,24 @@ static ULONG WINAPI d3dx9_animation_controller_Release(ID3DXAnimationController 
 {
     struct d3dx9_animation_controller *animation = impl_from_ID3DXAnimationController(iface);
     ULONG refcount = InterlockedDecrement(&animation->ref);
+    UINT i;
 
     TRACE("%p decreasing refcount to %lu.\n", animation, refcount);
 
     if (!refcount)
     {
+        for (i = 0; i < animation->max_tracks; ++i)
+        {
+            if (animation->tracks[i].set)
+                animation->tracks[i].set->lpVtbl->Release(animation->tracks[i].set);
+        }
+        for (i = 0; i < animation->set_count; ++i)
+            animation->sets[i]->lpVtbl->Release(animation->sets[i]);
+        for (i = 0; i < animation->output_count; ++i)
+            free(animation->outputs[i].name);
+        free(animation->tracks);
+        free(animation->sets);
+        free(animation->outputs);
         free(animation);
     }
 
@@ -120,49 +153,133 @@ static UINT WINAPI d3dx9_animation_controller_GetMaxNumEvents(ID3DXAnimationCont
 static HRESULT WINAPI d3dx9_animation_controller_RegisterAnimationOutput(ID3DXAnimationController *iface,
         const char *name, D3DXMATRIX *matrix, D3DXVECTOR3 *scale, D3DXQUATERNION *rotation, D3DXVECTOR3 *translation)
 {
-    FIXME("iface %p, name %s, matrix %p, scale %p, rotation %p, translation %p stub.\n", iface, debugstr_a(name),
+    struct d3dx9_animation_controller *animation = impl_from_ID3DXAnimationController(iface);
+    struct d3dx9_animation_output *output;
+
+    TRACE("iface %p, name %s, matrix %p, scale %p, rotation %p, translation %p.\n", iface, debugstr_a(name),
             matrix, scale, rotation, translation);
 
-    return E_NOTIMPL;
+    if (!name || animation->output_count >= animation->max_outputs)
+        return D3DERR_INVALIDCALL;
+
+    output = &animation->outputs[animation->output_count];
+    if (!(output->name = strdup(name)))
+        return E_OUTOFMEMORY;
+    output->matrix = matrix;
+    output->scale = scale;
+    output->rotation = rotation;
+    output->translation = translation;
+    ++animation->output_count;
+    /* TODO: AdvanceTime does not write the registered outputs yet. */
+
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_animation_controller_RegisterAnimationSet(ID3DXAnimationController *iface,
         ID3DXAnimationSet *anim_set)
 {
-    FIXME("iface %p, anim_set %p stub.\n", iface, anim_set);
+    struct d3dx9_animation_controller *animation = impl_from_ID3DXAnimationController(iface);
+    UINT i;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, anim_set %p.\n", iface, anim_set);
+
+    if (!anim_set)
+        return D3DERR_INVALIDCALL;
+    for (i = 0; i < animation->set_count; ++i)
+    {
+        if (animation->sets[i] == anim_set)
+            return D3DERR_INVALIDCALL;
+    }
+    if (animation->set_count >= animation->max_sets)
+        return D3DERR_INVALIDCALL;
+
+    anim_set->lpVtbl->AddRef(anim_set);
+    animation->sets[animation->set_count++] = anim_set;
+
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_animation_controller_UnregisterAnimationSet(ID3DXAnimationController *iface,
         ID3DXAnimationSet *anim_set)
 {
-    FIXME("iface %p, anim_set %p stub.\n", iface, anim_set);
+    struct d3dx9_animation_controller *animation = impl_from_ID3DXAnimationController(iface);
+    UINT i;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, anim_set %p.\n", iface, anim_set);
+
+    for (i = 0; i < animation->set_count; ++i)
+    {
+        if (animation->sets[i] == anim_set)
+            break;
+    }
+    if (i == animation->set_count)
+        return D3DERR_INVALIDCALL;
+
+    memmove(&animation->sets[i], &animation->sets[i + 1], (animation->set_count - i - 1) * sizeof(*animation->sets));
+    --animation->set_count;
+    for (i = 0; i < animation->max_tracks; ++i)
+    {
+        if (animation->tracks[i].set == anim_set)
+        {
+            anim_set->lpVtbl->Release(anim_set);
+            animation->tracks[i].set = NULL;
+        }
+    }
+    anim_set->lpVtbl->Release(anim_set);
+
+    return D3D_OK;
 }
 
 static UINT WINAPI d3dx9_animation_controller_GetNumAnimationSets(ID3DXAnimationController *iface)
 {
-    FIXME("iface %p stub.\n", iface);
+    struct d3dx9_animation_controller *animation = impl_from_ID3DXAnimationController(iface);
 
-    return 0;
+    TRACE("iface %p.\n", iface);
+
+    return animation->set_count;
 }
 
 static HRESULT WINAPI d3dx9_animation_controller_GetAnimationSet(ID3DXAnimationController *iface,
         UINT index, ID3DXAnimationSet **anim_set)
 {
-    FIXME("iface %p, index %u, anim_set %p stub.\n", iface, index, anim_set);
+    struct d3dx9_animation_controller *animation = impl_from_ID3DXAnimationController(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, index %u, anim_set %p.\n", iface, index, anim_set);
+
+    if (!anim_set || index >= animation->set_count)
+        return D3DERR_INVALIDCALL;
+
+    *anim_set = animation->sets[index];
+    (*anim_set)->lpVtbl->AddRef(*anim_set);
+
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_animation_controller_GetAnimationSetByName(ID3DXAnimationController *iface,
         const char *name, ID3DXAnimationSet **anim_set)
 {
-    FIXME("iface %p, name %s, anim_set %p stub.\n", iface, debugstr_a(name), anim_set);
+    struct d3dx9_animation_controller *animation = impl_from_ID3DXAnimationController(iface);
+    const char *set_name;
+    UINT i;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, name %s, anim_set %p.\n", iface, debugstr_a(name), anim_set);
+
+    if (!name || !anim_set)
+        return D3DERR_INVALIDCALL;
+
+    for (i = 0; i < animation->set_count; ++i)
+    {
+        set_name = animation->sets[i]->lpVtbl->GetName(animation->sets[i]);
+        if (set_name && !strcmp(set_name, name))
+        {
+            *anim_set = animation->sets[i];
+            (*anim_set)->lpVtbl->AddRef(*anim_set);
+            return D3D_OK;
+        }
+    }
+
+    /* FIXME: the result for an unknown name is not established. */
+    return D3DERR_NOTFOUND;
 }
 
 static HRESULT WINAPI d3dx9_animation_controller_AdvanceTime(ID3DXAnimationController *iface, double time_delta,
@@ -190,17 +307,37 @@ static double WINAPI d3dx9_animation_controller_GetTime(ID3DXAnimationController
 static HRESULT WINAPI d3dx9_animation_controller_SetTrackAnimationSet(ID3DXAnimationController *iface,
         UINT track, ID3DXAnimationSet *anim_set)
 {
-    FIXME("iface %p, track %u, anim_set %p stub.\n", iface, track, anim_set);
+    struct d3dx9_animation_controller *animation = impl_from_ID3DXAnimationController(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, track %u, anim_set %p.\n", iface, track, anim_set);
+
+    if (track >= animation->max_tracks)
+        return D3DERR_INVALIDCALL;
+
+    if (anim_set)
+        anim_set->lpVtbl->AddRef(anim_set);
+    if (animation->tracks[track].set)
+        animation->tracks[track].set->lpVtbl->Release(animation->tracks[track].set);
+    animation->tracks[track].set = anim_set;
+
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_animation_controller_GetTrackAnimationSet(ID3DXAnimationController *iface,
         UINT track, ID3DXAnimationSet **anim_set)
 {
-    FIXME("iface %p, track %u, anim_set %p stub.\n", iface, track, anim_set);
+    struct d3dx9_animation_controller *animation = impl_from_ID3DXAnimationController(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, track %u, anim_set %p.\n", iface, track, anim_set);
+
+    if (!anim_set || track >= animation->max_tracks)
+        return D3DERR_INVALIDCALL;
+
+    *anim_set = animation->tracks[track].set;
+    if (*anim_set)
+        (*anim_set)->lpVtbl->AddRef(*anim_set);
+
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_animation_controller_SetTrackPriority(ID3DXAnimationController *iface,
@@ -462,11 +599,34 @@ HRESULT WINAPI D3DXCreateAnimationController(UINT max_outputs, UINT max_sets,
     object->max_sets    = max_sets;
     object->max_tracks  = max_tracks;
     object->max_events  = max_events;
+    object->outputs = calloc(max_outputs, sizeof(*object->outputs));
+    object->sets = calloc(max_sets, sizeof(*object->sets));
+    object->tracks = calloc(max_tracks, sizeof(*object->tracks));
+    if (!object->outputs || !object->sets || !object->tracks)
+    {
+        free(object->outputs);
+        free(object->sets);
+        free(object->tracks);
+        free(object);
+        return E_OUTOFMEMORY;
+    }
+    /* TODO: track descriptions, events and priority blending are not implemented. */
 
     *controller = &object->ID3DXAnimationController_iface;
 
     return D3D_OK;
 }
+
+struct d3dx9_keyframed_animation
+{
+    char *name;
+    UINT scale_key_count;
+    UINT rotation_key_count;
+    UINT translation_key_count;
+    D3DXKEY_VECTOR3 *scale_keys;
+    D3DXKEY_QUATERNION *rotation_keys;
+    D3DXKEY_VECTOR3 *translation_keys;
+};
 
 struct d3dx9_keyframed_animation_set
 {
@@ -479,7 +639,23 @@ struct d3dx9_keyframed_animation_set
     unsigned int animation_count;
     unsigned int callback_key_count;
     const D3DXKEY_CALLBACK *callback_keys;
+    unsigned int registered_count;
+    struct d3dx9_keyframed_animation *animations;
 };
+
+static struct d3dx9_keyframed_animation *get_keyframed_animation(struct d3dx9_keyframed_animation_set *set,
+        UINT animation)
+{
+    return animation < set->registered_count ? &set->animations[animation] : NULL;
+}
+
+static void free_keyframed_animation(struct d3dx9_keyframed_animation *animation)
+{
+    free(animation->name);
+    free(animation->scale_keys);
+    free(animation->rotation_keys);
+    free(animation->translation_keys);
+}
 
 static inline struct d3dx9_keyframed_animation_set *impl_from_ID3DXKeyframedAnimationSet(ID3DXKeyframedAnimationSet *iface)
 {
@@ -519,11 +695,15 @@ static ULONG WINAPI d3dx9_keyframed_animation_Release(ID3DXKeyframedAnimationSet
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
     ULONG refcount = InterlockedDecrement(&set->ref);
+    unsigned int i;
 
     TRACE("%p decreasing refcount to %lu.\n", set, refcount);
 
     if (!refcount)
     {
+        for (i = 0; i < set->registered_count; ++i)
+            free_keyframed_animation(&set->animations[i]);
+        free(set->animations);
         free((char *)set->name);
         free(set);
     }
@@ -542,9 +722,24 @@ static const char * WINAPI d3dx9_keyframed_animation_GetName(ID3DXKeyframedAnima
 static double WINAPI d3dx9_keyframed_animation_GetPeriod(ID3DXKeyframedAnimationSet *iface)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    const struct d3dx9_keyframed_animation *animation;
+    float last = 0.0f;
+    unsigned int i;
 
-    FIXME("set %p stub.\n", set);
-    return 0.0;
+    TRACE("set %p.\n", set);
+
+    for (i = 0; i < set->registered_count; ++i)
+    {
+        animation = &set->animations[i];
+        if (animation->scale_key_count)
+            last = max(last, animation->scale_keys[animation->scale_key_count - 1].Time);
+        if (animation->rotation_key_count)
+            last = max(last, animation->rotation_keys[animation->rotation_key_count - 1].Time);
+        if (animation->translation_key_count)
+            last = max(last, animation->translation_keys[animation->translation_key_count - 1].Time);
+    }
+    /* TODO: callback keys do not extend the period. */
+    return set->ticks_per_second ? last / set->ticks_per_second : 0.0;
 }
 
 static double WINAPI d3dx9_keyframed_animation_GetPeriodicPosition(ID3DXKeyframedAnimationSet *iface, double position)
@@ -559,26 +754,44 @@ static UINT WINAPI d3dx9_keyframed_animation_GetNumAnimations(ID3DXKeyframedAnim
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
 
-    FIXME("set %p stub.\n", set);
-    return 0;
+    TRACE("set %p.\n", set);
+    return set->registered_count;
 }
 
 static HRESULT WINAPI d3dx9_keyframed_animation_GetAnimationNameByIndex(ID3DXKeyframedAnimationSet *iface,
         UINT index, const char **name)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *animation = get_keyframed_animation(set, index);
 
-    FIXME("set %p, index %u, name %p stub.\n", set, index, name);
-    return E_NOTIMPL;
+    TRACE("set %p, index %u, name %p.\n", set, index, name);
+
+    if (!animation || !name)
+        return D3DERR_INVALIDCALL;
+    *name = animation->name;
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_keyframed_animation_GetAnimationIndexByName(ID3DXKeyframedAnimationSet *iface,
         const char *name, UINT *index)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    unsigned int i;
 
-    FIXME("set %p, name %s, index %p stub.\n", set, debugstr_a(name), index);
-    return E_NOTIMPL;
+    TRACE("set %p, name %s, index %p.\n", set, debugstr_a(name), index);
+
+    if (!name || !index)
+        return D3DERR_INVALIDCALL;
+    for (i = 0; i < set->registered_count; ++i)
+    {
+        if (!strcmp(set->animations[i].name, name))
+        {
+            *index = i;
+            return D3D_OK;
+        }
+    }
+    /* FIXME: the result for an unknown name is not established. */
+    return D3DERR_NOTFOUND;
 }
 
 static HRESULT WINAPI d3dx9_keyframed_animation_GetSRT(ID3DXKeyframedAnimationSet *iface, double periodic_position,
@@ -617,109 +830,157 @@ static double WINAPI d3dx9_keyframed_animation_GetSourceTicksPerSecond(ID3DXKeyf
     return set->ticks_per_second;
 }
 
-static UINT WINAPI d3dx9_keyframed_animation_GetNumScaleKeys(ID3DXKeyframedAnimationSet *iface, UINT keys)
+static UINT WINAPI d3dx9_keyframed_animation_GetNumScaleKeys(ID3DXKeyframedAnimationSet *iface, UINT animation)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, keys %u stub.\n", set, keys);
-    return 0;
+    TRACE("set %p, animation %u.\n", set, animation);
+    return object ? object->scale_key_count : 0;
 }
 
 static HRESULT WINAPI d3dx9_keyframed_animation_GetScaleKeys(ID3DXKeyframedAnimationSet *iface, UINT animation,
         D3DXKEY_VECTOR3 *scale_keys)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u, scale_keys %p stub.\n", set, animation, scale_keys);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u, scale_keys %p.\n", set, animation, scale_keys);
+
+    if (!object || !scale_keys)
+        return D3DERR_INVALIDCALL;
+    memcpy(scale_keys, object->scale_keys, object->scale_key_count * sizeof(*scale_keys));
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_keyframed_animation_GetScaleKey(ID3DXKeyframedAnimationSet *iface, UINT animation,
         UINT key, D3DXKEY_VECTOR3 *scale_key)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u, key %u, scale_key %p stub.\n", set, animation, key, scale_key);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u, key %u, scale_key %p.\n", set, animation, key, scale_key);
+
+    if (!object || key >= object->scale_key_count || !scale_key)
+        return D3DERR_INVALIDCALL;
+    *scale_key = object->scale_keys[key];
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_keyframed_animation_SetScaleKey(ID3DXKeyframedAnimationSet *iface, UINT animation,
         UINT key, D3DXKEY_VECTOR3 *scale_key)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u, key %u, scale_key %p stub.\n", set, animation, key, scale_key);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u, key %u, scale_key %p.\n", set, animation, key, scale_key);
+
+    if (!object || key >= object->scale_key_count || !scale_key)
+        return D3DERR_INVALIDCALL;
+    object->scale_keys[key] = *scale_key;
+    return D3D_OK;
 }
 
 static UINT WINAPI d3dx9_keyframed_animation_GetNumRotationKeys(ID3DXKeyframedAnimationSet *iface, UINT animation)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u stub.\n", set, animation);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u.\n", set, animation);
+    return object ? object->rotation_key_count : 0;
 }
 
-static HRESULT WINAPI d3dx9_keyframed_animation_GetRotationKeys(ID3DXKeyframedAnimationSet *iface,
-        UINT animation, D3DXKEY_QUATERNION *rotation_keys)
+static HRESULT WINAPI d3dx9_keyframed_animation_GetRotationKeys(ID3DXKeyframedAnimationSet *iface, UINT animation,
+        D3DXKEY_QUATERNION *rotation_keys)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u, rotation_keys %p stub.\n", set, animation, rotation_keys);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u, rotation_keys %p.\n", set, animation, rotation_keys);
+
+    if (!object || !rotation_keys)
+        return D3DERR_INVALIDCALL;
+    memcpy(rotation_keys, object->rotation_keys, object->rotation_key_count * sizeof(*rotation_keys));
+    return D3D_OK;
 }
 
-static HRESULT WINAPI d3dx9_keyframed_animation_GetRotationKey(ID3DXKeyframedAnimationSet *iface,
-        UINT animation, UINT key, D3DXKEY_QUATERNION *rotation_key)
+static HRESULT WINAPI d3dx9_keyframed_animation_GetRotationKey(ID3DXKeyframedAnimationSet *iface, UINT animation,
+        UINT key, D3DXKEY_QUATERNION *rotation_key)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u, key %u, rotation_key %p stub.\n", set, animation, key, rotation_key);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u, key %u, rotation_key %p.\n", set, animation, key, rotation_key);
+
+    if (!object || key >= object->rotation_key_count || !rotation_key)
+        return D3DERR_INVALIDCALL;
+    *rotation_key = object->rotation_keys[key];
+    return D3D_OK;
 }
 
-static HRESULT WINAPI d3dx9_keyframed_animation_SetRotationKey(ID3DXKeyframedAnimationSet *iface,
-        UINT animation, UINT key, D3DXKEY_QUATERNION *rotation_key)
+static HRESULT WINAPI d3dx9_keyframed_animation_SetRotationKey(ID3DXKeyframedAnimationSet *iface, UINT animation,
+        UINT key, D3DXKEY_QUATERNION *rotation_key)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u, key %u, rotation_key %p stub.\n", set, animation, key, rotation_key);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u, key %u, rotation_key %p.\n", set, animation, key, rotation_key);
+
+    if (!object || key >= object->rotation_key_count || !rotation_key)
+        return D3DERR_INVALIDCALL;
+    object->rotation_keys[key] = *rotation_key;
+    return D3D_OK;
 }
 
 static UINT WINAPI d3dx9_keyframed_animation_GetNumTranslationKeys(ID3DXKeyframedAnimationSet *iface, UINT animation)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u stub.\n", set, animation);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u.\n", set, animation);
+    return object ? object->translation_key_count : 0;
 }
 
-static HRESULT WINAPI d3dx9_keyframed_animation_GetTranslationKeys(ID3DXKeyframedAnimationSet *iface,
-        UINT animation, D3DXKEY_VECTOR3 *translation_keys)
+static HRESULT WINAPI d3dx9_keyframed_animation_GetTranslationKeys(ID3DXKeyframedAnimationSet *iface, UINT animation,
+        D3DXKEY_VECTOR3 *translation_keys)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u, translation_keys %p stub.\n", set, animation, translation_keys);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u, translation_keys %p.\n", set, animation, translation_keys);
+
+    if (!object || !translation_keys)
+        return D3DERR_INVALIDCALL;
+    memcpy(translation_keys, object->translation_keys, object->translation_key_count * sizeof(*translation_keys));
+    return D3D_OK;
 }
 
-static HRESULT WINAPI d3dx9_keyframed_animation_GetTranslationKey(ID3DXKeyframedAnimationSet *iface,
-        UINT animation, UINT key, D3DXKEY_VECTOR3 *translation_key)
+static HRESULT WINAPI d3dx9_keyframed_animation_GetTranslationKey(ID3DXKeyframedAnimationSet *iface, UINT animation,
+        UINT key, D3DXKEY_VECTOR3 *translation_key)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u, key %u, translation_key %p stub.\n", set, animation, key, translation_key);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u, key %u, translation_key %p.\n", set, animation, key, translation_key);
+
+    if (!object || key >= object->translation_key_count || !translation_key)
+        return D3DERR_INVALIDCALL;
+    *translation_key = object->translation_keys[key];
+    return D3D_OK;
 }
 
-static HRESULT WINAPI d3dx9_keyframed_animation_SetTranslationKey(ID3DXKeyframedAnimationSet *iface,
-        UINT animation, UINT key, D3DXKEY_VECTOR3 *translation_key)
+static HRESULT WINAPI d3dx9_keyframed_animation_SetTranslationKey(ID3DXKeyframedAnimationSet *iface, UINT animation,
+        UINT key, D3DXKEY_VECTOR3 *translation_key)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation *object = get_keyframed_animation(set, animation);
 
-    FIXME("set %p, animation %u, key %u, translation_key %p stub.\n", set, animation, key, translation_key);
-    return E_NOTIMPL;
+    TRACE("set %p, animation %u, key %u, translation_key %p.\n", set, animation, key, translation_key);
+
+    if (!object || key >= object->translation_key_count || !translation_key)
+        return D3DERR_INVALIDCALL;
+    object->translation_keys[key] = *translation_key;
+    return D3D_OK;
 }
 
 static UINT WINAPI d3dx9_keyframed_animation_GetNumCallbackKeys(ID3DXKeyframedAnimationSet *iface)
@@ -784,18 +1045,56 @@ static HRESULT WINAPI d3dx9_keyframed_animation_UnregisterTranslationKey(ID3DXKe
     return E_NOTIMPL;
 }
 
+static void *keyframed_animation_copy_keys(const void *keys, UINT count, size_t size)
+{
+    void *copy;
+
+    if (!count)
+        return NULL;
+    if ((copy = malloc(count * size)))
+        memcpy(copy, keys, count * size);
+    return copy;
+}
+
 static HRESULT WINAPI d3dx9_keyframed_animation_RegisterAnimationSRTKeys(ID3DXKeyframedAnimationSet *iface,
         const char *name, UINT scale_keys_count, UINT rotation_keys_count, UINT translation_keys_count,
         const D3DXKEY_VECTOR3 *scale_keys, const D3DXKEY_QUATERNION *rotation_keys,
         const D3DXKEY_VECTOR3 *translation_keys, DWORD *animation_index)
 {
     struct d3dx9_keyframed_animation_set *set = impl_from_ID3DXKeyframedAnimationSet(iface);
+    struct d3dx9_keyframed_animation animation = {0};
 
-    FIXME("set %p, name %s, scale_keys_count %u, rotation_keys_count %u, translation_keys_count %u, "
-            "scale_keys %p, rotation_keys %p, translation_keys %p, animation_index %p stub.\n",
+    TRACE("set %p, name %s, scale_keys_count %u, rotation_keys_count %u, translation_keys_count %u, "
+            "scale_keys %p, rotation_keys %p, translation_keys %p, animation_index %p.\n",
             set, debugstr_a(name), scale_keys_count, rotation_keys_count, translation_keys_count,
             scale_keys, rotation_keys, translation_keys, animation_index);
-    return E_NOTIMPL;
+
+    if (!name || set->registered_count >= set->animation_count
+            || (scale_keys_count && !scale_keys) || (rotation_keys_count && !rotation_keys)
+            || (translation_keys_count && !translation_keys))
+        return D3DERR_INVALIDCALL;
+
+    animation.name = strdup(name);
+    animation.scale_keys = keyframed_animation_copy_keys(scale_keys, scale_keys_count, sizeof(*scale_keys));
+    animation.rotation_keys = keyframed_animation_copy_keys(rotation_keys, rotation_keys_count,
+            sizeof(*rotation_keys));
+    animation.translation_keys = keyframed_animation_copy_keys(translation_keys, translation_keys_count,
+            sizeof(*translation_keys));
+    if (!animation.name || (scale_keys_count && !animation.scale_keys)
+            || (rotation_keys_count && !animation.rotation_keys)
+            || (translation_keys_count && !animation.translation_keys))
+    {
+        free_keyframed_animation(&animation);
+        return E_OUTOFMEMORY;
+    }
+    animation.scale_key_count = scale_keys_count;
+    animation.rotation_key_count = rotation_keys_count;
+    animation.translation_key_count = translation_keys_count;
+
+    if (animation_index)
+        *animation_index = set->registered_count;
+    set->animations[set->registered_count++] = animation;
+    return D3D_OK;
 }
 
 static HRESULT WINAPI d3dx9_keyframed_animation_Compress(ID3DXKeyframedAnimationSet *iface,
@@ -876,6 +1175,12 @@ HRESULT WINAPI D3DXCreateKeyframedAnimationSet(const char *name, double ticks_pe
     object->ref = 1;
     if (!(object->name = strdup(name)))
     {
+        free(object);
+        return E_OUTOFMEMORY;
+    }
+    if (!(object->animations = calloc(animation_count, sizeof(*object->animations))))
+    {
+        free((char *)object->name);
         free(object);
         return E_OUTOFMEMORY;
     }

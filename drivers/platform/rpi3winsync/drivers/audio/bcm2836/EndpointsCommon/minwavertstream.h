@@ -75,6 +75,7 @@ protected:
     ULONG                       m_ulPwmDmaBufferSize;
     KSSTATE                     m_PwmState;
     BOOLEAN                     m_PwmInitialized;
+    BOOLEAN                     m_PwmAcquired;
     LIST_ENTRY                  m_NotificationList;
     ULONG                       m_RestartPacketNumber;
     BOOLEAN                     m_RestartInProgress;

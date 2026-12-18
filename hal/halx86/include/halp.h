@@ -660,57 +660,6 @@ HalpAcpiPcieInitializeExtendedConfig(
 );
 #endif
 
-#ifdef _M_AMD64
-/* MSI/MSI-X Capability Functions */
-
-UCHAR
-NTAPI
-HalpPciDetectMsiCapability(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot
-);
-
-UCHAR
-NTAPI
-HalpPciDetectMsiXCapability(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot
-);
-
-BOOLEAN
-NTAPI
-HalpPciEnableMsi(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot,
-    IN ULONG Vector,
-    IN UCHAR ProcessorNumber
-);
-
-BOOLEAN
-NTAPI
-HalpPciEnableMsiX(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot,
-    IN ULONG TableEntry,
-    IN ULONG Vector,
-    IN UCHAR ProcessorNumber
-);
-
-BOOLEAN
-NTAPI
-HalpPciDisableMsi(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot
-);
-
-BOOLEAN
-NTAPI
-HalpPciDisableMsiX(
-    IN PBUS_HANDLER BusHandler,
-    IN PCI_SLOT_NUMBER Slot
-);
-#endif /* _M_AMD64 */
-
 VOID
 NTAPI
 HalpInitProcessor(

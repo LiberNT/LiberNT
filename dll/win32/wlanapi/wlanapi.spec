@@ -31,7 +31,7 @@
 @ stub WlanSetProfileEapUserData
 @ stub WlanSetProfileEapXmlUserData
 @ stdcall WlanSetProfileList (ptr ptr long ptr ptr)
-@ stub WlanSetProfilePosition
+@ stdcall WlanSetProfilePosition (ptr ptr ptr long ptr)
 @ stub WlanSetPsdIEDataList
 @ stdcall WlanSetSecuritySettings (ptr long ptr)
 @ stdcall WlanConnect2(ptr ptr ptr ptr)

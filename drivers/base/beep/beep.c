@@ -288,6 +288,8 @@ BeepUnload(IN PDRIVER_OBJECT DriverObject)
         }
     }
 
+    KeFlushQueuedDpcs();
+
     /* Delete the object */
     IoDeleteDevice(DeviceObject);
 }
@@ -383,6 +385,8 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
                             FALSE,
                             &DeviceObject);
     if (!NT_SUCCESS(Status)) return Status;
+
+    IoSetStartIoAttributes(DeviceObject, TRUE, FALSE);
 
     /* Make it use buffered I/O */
     DeviceObject->Flags |= DO_BUFFERED_IO;

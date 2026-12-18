@@ -22,7 +22,7 @@ set(CC_ENGINE
 
 set(CC_TESTS host/ccharness.c host/t_engine.c host/t_system.c host/t_ntpin.c host/t_ntcopy.c host/t_ntlayout.c
     ${CC_ROOT}/api/ccpin.c ${CC_ROOT}/api/cccopy.c)
-set(CC_AREAS views dirty bcb ntpin ntcopy ntlayout readahead coherency smp)
+set(CC_AREAS views dirty bcb ntpin ntcopy throttle ntlayout readahead coherency smp)
 
 function(cc_test_variant NAME PAGE_SHIFT)
     add_executable(${NAME} ${CC_TESTS} ${CC_ENGINE})

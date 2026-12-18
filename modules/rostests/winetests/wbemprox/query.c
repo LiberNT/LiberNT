@@ -574,12 +574,73 @@ static void test_Win32_Service( IWbemServices *services )
     SysFreeString( class );
 }
 
+static void check_bios_registry_versions( IWbemClassObject *obj )
+{
+    WCHAR versions[1024], *expected;
+    DWORD size = sizeof(versions), reg_type;
+    VARIANT value;
+    CIMTYPE type = 0;
+    LONG status, first, last, i;
+    HRESULT hr;
+    BOOL matches;
+    BSTR entry;
+
+    status = RegGetValueW( HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System", L"SystemBiosVersion",
+                          RRF_RT_REG_SZ | RRF_RT_REG_MULTI_SZ, &reg_type, versions, &size );
+    if (status || !versions[0])
+    {
+        skip( "The system BIOS version registry value is unavailable, status %ld.\n", status );
+        return;
+    }
+
+    VariantInit( &value );
+    hr = IWbemClassObject_Get( obj, L"Version", 0, &value, &type, NULL );
+    ok( hr == S_OK && V_VT( &value ) == VT_BSTR && V_BSTR( &value ) && !lstrcmpW( V_BSTR( &value ), versions ),
+        "Version returned %#lx, type %#x, value %s. Expected %s.\n", hr, V_VT( &value ),
+        wine_dbgstr_variant( &value ), wine_dbgstr_w( versions ) );
+    VariantClear( &value );
+
+    hr = IWbemClassObject_Get( obj, L"BIOSVersion", 0, &value, &type, NULL );
+    ok( hr == S_OK && type == (CIM_STRING | CIM_FLAG_ARRAY) && V_VT( &value ) == (VT_BSTR | VT_ARRAY) &&
+        V_ARRAY( &value ), "BIOSVersion returned %#lx, variant type %#x, CIM type %#lx.\n", hr, V_VT( &value ), type );
+    if (hr == S_OK && V_VT( &value ) == (VT_BSTR | VT_ARRAY) && V_ARRAY( &value ))
+    {
+        matches = SafeArrayGetDim( V_ARRAY( &value ) ) == 1 &&
+                  SUCCEEDED( SafeArrayGetLBound( V_ARRAY( &value ), 1, &first ) ) &&
+                  SUCCEEDED( SafeArrayGetUBound( V_ARRAY( &value ), 1, &last ) );
+        if (matches)
+        {
+            expected = versions;
+            for (i = first; i <= last && *expected; ++i)
+            {
+                hr = SafeArrayGetElement( V_ARRAY( &value ), &i, &entry );
+                if (FAILED( hr ))
+                {
+                    matches = FALSE;
+                    break;
+                }
+                matches = !lstrcmpW( entry, expected );
+                SysFreeString( entry );
+                if (!matches) break;
+                expected += lstrlenW( expected ) + (reg_type == REG_MULTI_SZ);
+            }
+            matches = matches && i > last && !*expected;
+        }
+        ok( matches, "BIOSVersion did not match the registry strings in order.\n" );
+    }
+    VariantClear( &value );
+}
+
 static void test_Win32_Bios( IWbemServices *services )
 {
+    const DWORD raw_smbios_provider = ('R' << 24) | ('S' << 16) | ('M' << 8) | 'B';
     BSTR wql = SysAllocString( L"wql" ), query = SysAllocString( L"SELECT * FROM Win32_BIOS" );
     IEnumWbemClassObject *result;
     IWbemClassObject *obj;
     ULONG count;
+    VARIANT value;
+    CIMTYPE type = 0;
+    BOOL smbios_present;
     HRESULT hr;
 
     hr = IWbemServices_ExecQuery( services, wql, query, 0, NULL, &result );
@@ -599,6 +660,20 @@ static void test_Win32_Bios( IWbemServices *services )
     check_property_nullable( obj, L"SMBIOSMinorVersion", VT_I4, CIM_UINT16 );
     check_property( obj, L"Status", VT_BSTR, CIM_STRING );
     check_property( obj, L"Version", VT_BSTR, CIM_STRING );
+    check_bios_registry_versions( obj );
+
+    smbios_present = GetSystemFirmwareTable( raw_smbios_provider, 0, NULL, 0 ) > 8;
+    VariantInit( &value );
+    hr = IWbemClassObject_Get( obj, L"SMBIOSPresent", 0, &value, &type, NULL );
+    ok( hr == S_OK && type == CIM_BOOLEAN && V_VT( &value ) == VT_BOOL &&
+        V_BOOL( &value ) == (smbios_present ? VARIANT_TRUE : VARIANT_FALSE),
+        "SMBIOSPresent returned %#lx, CIM type %#lx, value %s.\n", hr, type, wine_dbgstr_variant( &value ) );
+    VariantClear( &value );
+
+    hr = IWbemClassObject_Get( obj, L"PrimaryBIOS", 0, &value, &type, NULL );
+    ok( hr == S_OK && type == CIM_BOOLEAN && V_VT( &value ) == VT_BOOL && V_BOOL( &value ) == VARIANT_TRUE,
+        "PrimaryBIOS returned %#lx, CIM type %#lx, value %s.\n", hr, type, wine_dbgstr_variant( &value ) );
+    VariantClear( &value );
 
     IWbemClassObject_Release( obj );
     IEnumWbemClassObject_Release( result );
@@ -967,6 +1042,26 @@ static void test_Win32_ComputerSystem( IWbemServices *services )
 
     check_property( obj, L"NumberOfProcessors", VT_I4, CIM_UINT32 );
     check_property( obj, L"SystemType", VT_BSTR, CIM_STRING );
+#ifdef __REACTOS__
+    {
+        VARIANT role;
+
+        VariantInit( &role );
+        hr = IWbemClassObject_Get( obj, L"DomainRole", 0, &role, NULL, NULL );
+        ok( hr == S_OK, "failed to get DomainRole %#lx\n", hr );
+        ok( V_VT( &role ) == VT_I4, "unexpected DomainRole variant type 0x%x\n", V_VT( &role ) );
+
+        type = 0xdeadbeef;
+        VariantInit( &value );
+        hr = IWbemClassObject_Get( obj, L"PartOfDomain", 0, &value, &type, NULL );
+        ok( hr == S_OK, "failed to get PartOfDomain %#lx\n", hr );
+        ok( V_VT( &value ) == VT_BOOL, "unexpected PartOfDomain variant type 0x%x\n", V_VT( &value ) );
+        ok( type == CIM_BOOLEAN, "unexpected PartOfDomain type %#lx\n", type );
+        if (V_VT( &value ) == VT_BOOL && V_VT( &role ) == VT_I4)
+            ok( V_BOOL( &value ) == ((V_I4( &role ) != 0 && V_I4( &role ) != 2) ? VARIANT_TRUE : VARIANT_FALSE),
+                "PartOfDomain %d does not match DomainRole %ld\n", V_BOOL( &value ), V_I4( &role ) );
+    }
+#endif
 
     type = 0xdeadbeef;
     VariantInit( &value );

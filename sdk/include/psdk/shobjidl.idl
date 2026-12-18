@@ -4588,6 +4588,62 @@ interface IApplicationAssociationRegistration : IUnknown
 }
 
 [
+    uuid(B92B56A9-8B55-4E14-9A89-0199BBB6F93B),
+    object
+]
+interface IDesktopWallpaper : IUnknown
+{
+    typedef [v1_enum] enum DESKTOP_SLIDESHOW_OPTIONS
+    {
+        DSO_SHUFFLEIMAGES = 0x01,
+    } DESKTOP_SLIDESHOW_OPTIONS;
+
+    cpp_quote("DEFINE_ENUM_FLAG_OPERATORS(DESKTOP_SLIDESHOW_OPTIONS)")
+
+    typedef [v1_enum] enum DESKTOP_SLIDESHOW_STATE
+    {
+        DSS_ENABLED = 0x01,
+        DSS_SLIDESHOW = 0x02,
+        DSS_DISABLED_BY_REMOTE_SESSION = 0x04
+    } DESKTOP_SLIDESHOW_STATE;
+
+    cpp_quote("DEFINE_ENUM_FLAG_OPERATORS(DESKTOP_SLIDESHOW_STATE)")
+
+    typedef [v1_enum] enum DESKTOP_SLIDESHOW_DIRECTION
+    {
+        DSD_FORWARD = 0,
+        DSD_BACKWARD = 1,
+    } DESKTOP_SLIDESHOW_DIRECTION;
+
+    typedef [v1_enum] enum DESKTOP_WALLPAPER_POSITION
+    {
+        DWPOS_CENTER = 0,
+        DWPOS_TILE = 1,
+        DWPOS_STRETCH = 2,
+        DWPOS_FIT = 3,
+        DWPOS_FILL = 4,
+        DWPOS_SPAN = 5,
+    } DESKTOP_WALLPAPER_POSITION;
+
+    HRESULT SetWallpaper([in, unique] LPCWSTR monitorID, [in] LPCWSTR wallpaper);
+    HRESULT GetWallpaper([in, unique] LPCWSTR monitorID, [out, string] LPWSTR *wallpaper);
+    HRESULT GetMonitorDevicePathAt([in] UINT monitorIndex, [out, string] LPWSTR *monitorID);
+    HRESULT GetMonitorDevicePathCount([out] UINT *count);
+    HRESULT GetMonitorRECT([in] LPCWSTR monitorID, [out] RECT *displayRect);
+    HRESULT SetBackgroundColor([in] COLORREF color);
+    HRESULT GetBackgroundColor([out] COLORREF *color);
+    HRESULT SetPosition([in] DESKTOP_WALLPAPER_POSITION position);
+    HRESULT GetPosition([out] DESKTOP_WALLPAPER_POSITION *position);
+    HRESULT SetSlideshow([in] IShellItemArray *items);
+    HRESULT GetSlideshow([out] IShellItemArray **items);
+    HRESULT SetSlideshowOptions([in] DESKTOP_SLIDESHOW_OPTIONS options, [in] UINT slideshowTick);
+    HRESULT GetSlideshowOptions([out] DESKTOP_SLIDESHOW_OPTIONS *options, [out] UINT *slideshowTick);
+    HRESULT AdvanceSlideshow([in, unique] LPCWSTR monitorID, [in] DESKTOP_SLIDESHOW_DIRECTION direction);
+    HRESULT GetStatus([out] DESKTOP_SLIDESHOW_STATE *state);
+    HRESULT Enable([in] BOOL enable);
+}
+
+[
     object,
     uuid(12337d35-94c6-48a0-bce7-6a9c69d4d600),
     pointer_default(unique)
@@ -5052,6 +5108,14 @@ library ShellObjects
     coclass FileOperation
     {
         interface IFileOperation;
+    }
+
+    [
+        uuid(C2CF3110-460E-4fc1-B9D0-8A1C0C9CC4BD)
+    ]
+    coclass DesktopWallpaper
+    {
+        interface IDesktopWallpaper;
     }
 
 #ifdef __REACTOS__

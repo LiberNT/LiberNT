@@ -151,7 +151,18 @@ static HRESULT WINAPI ApplicationAssociationRegistration_QueryCurrentDefault(IAp
         if (!(key = association_key(prefix, query, L"\\UserChoice"))) return E_OUTOFMEMORY;
         hr = read_association(HKEY_CURRENT_USER, key, L"ProgId", association);
         CoTaskMemFree(key);
-        if (SUCCEEDED(hr) || hr == E_OUTOFMEMORY) return hr;
+        if (SUCCEEDED(hr))
+        {
+            if (!RegOpenKeyExW(HKEY_CLASSES_ROOT, *association, 0, KEY_READ, &classes))
+            {
+                RegCloseKey(classes);
+                return hr;
+            }
+            CoTaskMemFree(*association);
+            *association = NULL;
+            hr = HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
+        }
+        if (hr == E_OUTOFMEMORY) return hr;
     }
 
     if (type == AT_STARTMENUCLIENT)

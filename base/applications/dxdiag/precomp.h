@@ -170,4 +170,9 @@ typedef struct
 BOOL CollectDriverFiles(HSPFILEQ hQueue, PDRIVER_FILES Files);
 VOID FreeDriverFiles(PDRIVER_FILES Files);
 
+BOOL FormatFeatureLevels(UINT MaxLevel, PWSTR Text, SIZE_T Count);
+BOOL FormatDriverModel(UINT Version, PWSTR Text, SIZE_T Count);
+BOOL QueryDisplayFeatureLevel(PCWSTR DisplayName, PUINT MaxLevel);
+BOOL QueryDisplayDriverModel(PCWSTR DisplayName, PUINT Version);
+
 #endif /* PRECOMP_H__ */

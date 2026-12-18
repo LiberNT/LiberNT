@@ -1,0 +1,75 @@
+; SPDX-License-Identifier: GPL-2.0-or-later
+; Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider=%Provider%
+DriverVer=10/01/2026,1.0.0.0
+CatalogFile=kmtest_dxgkasyncstart.cat
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTx86,NTamd64,NTarm,NTarm64,NTriscv64
+
+[Models.NTx86]
+%Device%=Adapter,ROOT\KMTESTDXGKSTART
+
+[Models.NTamd64]
+%Device%=Adapter,ROOT\KMTESTDXGKSTART
+
+[Models.NTarm]
+%Device%=Adapter,ROOT\KMTESTDXGKSTART
+
+[Models.NTarm64]
+%Device%=Adapter,ROOT\KMTESTDXGKSTART
+
+[Models.NTriscv64]
+%Device%=Adapter,ROOT\KMTESTDXGKSTART
+
+[Adapter.NT]
+CopyFiles=DriverCopy
+
+[Adapter.NT.HW]
+AddReg=Adapter.HW.AddReg
+
+[Adapter.HW.AddReg]
+HKR,,"LowerFilters",0x00010000,"KmtestDxgkStartFilter"
+
+[Adapter.NT.Services]
+AddService=KmtestDxgkStart,0x2,MiniportService
+AddService=KmtestDxgkStartFilter,,FilterService
+
+[MiniportService]
+DisplayName=%Device%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\dxgkasyncstart_mp.sys
+
+[FilterService]
+DisplayName=%Filter%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\dxgkasyncstart_filter.sys
+
+[DestinationDirs]
+DriverCopy=12
+
+[DriverCopy]
+dxgkasyncstart_mp.sys,,,0x10
+dxgkasyncstart_filter.sys,,,0x10
+
+[SourceDisksNames]
+1=%Disk%,,,
+
+[SourceDisksFiles]
+dxgkasyncstart_mp.sys=1
+dxgkasyncstart_filter.sys=1
+
+[Strings]
+Provider="LiberNT kernel tests"
+Device="Kmtest display adapter start fixture"
+Filter="Kmtest display adapter start filter"
+Disk="Kmtest driver package"

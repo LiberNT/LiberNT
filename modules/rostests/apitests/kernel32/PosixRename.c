@@ -10,6 +10,7 @@
 
 #define RENAME_REPLACE_IF_EXISTS 0x00000001
 #define RENAME_POSIX_SEMANTICS 0x00000002
+#define RENAME_IGNORE_READONLY_ATTRIBUTE 0x00000040
 
 static WCHAR TestDirectory[MAX_PATH];
 
@@ -199,6 +200,42 @@ TestReplaceLinkedTarget(VOID)
 
 static
 VOID
+TestReplaceAttributeOpenTarget(VOID)
+{
+    WCHAR Source[MAX_PATH];
+    WCHAR Target[MAX_PATH];
+    FILE_STANDARD_INFORMATION Standard;
+    IO_STATUS_BLOCK IoStatusBlock;
+    HANDLE Open;
+    NTSTATUS Status;
+
+    MakePath(Source, L"source4.bin");
+    MakePath(Target, L"attrtarget.bin");
+    if (!WriteTestFile(Source, "new") || !WriteTestFile(Target, "old"))
+        return;
+
+    /* A handle opened only for its attributes still keeps the target */
+    Open = OpenShared(Target, FILE_READ_ATTRIBUTES);
+    Status = RenameEx(Source, L"attrtarget.bin", RENAME_REPLACE_IF_EXISTS, FileRenameInformationEx);
+    ok(Status == STATUS_ACCESS_DENIED, "Replacing a target open for attributes returned 0x%lx\n", Status);
+    Status = RenameEx(Source, L"attrtarget.bin", RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS, FileRenameInformationEx);
+    ok(Status == STATUS_SUCCESS, "Replacing a target open for attributes with POSIX semantics returned 0x%lx\n", Status);
+    ok(ReadPath(Target, "new"), "The target name does not open the renamed file\n");
+    if (Open != INVALID_HANDLE_VALUE)
+    {
+        Status = NtQueryInformationFile(Open, &IoStatusBlock, &Standard, sizeof(Standard), FileStandardInformation);
+        ok(Status == STATUS_SUCCESS, "FileStandardInformation of the replaced file returned 0x%lx\n", Status);
+        ok(Status != STATUS_SUCCESS || Standard.EndOfFile.QuadPart == 3, "The replaced file has size %I64d\n",
+           Standard.EndOfFile.QuadPart);
+        CloseHandle(Open);
+    }
+    ok(ReadPath(Target, "new"), "Closing the replaced handle changed the renamed file\n");
+    DeleteFileW(Target);
+    DeleteFileW(Source);
+}
+
+static
+VOID
 TestRefusedTargets(VOID)
 {
     WCHAR Source[MAX_PATH];
@@ -225,13 +262,135 @@ TestRefusedTargets(VOID)
 
     Open = OpenShared(Directory, FILE_READ_ATTRIBUTES);
     Status = RenameEx(Source, L"dirtarget", RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS, FileRenameInformationEx);
-    ok(Status == STATUS_ACCESS_DENIED, "Replacing an open directory returned 0x%lx\n", Status);
+    ok(Status == STATUS_FILE_IS_A_DIRECTORY, "Replacing an open directory with a file returned 0x%lx\n", Status);
     if (Open != INVALID_HANDLE_VALUE)
         CloseHandle(Open);
 
     RemoveDirectoryW(Directory);
     DeleteFileW(Target);
     DeleteFileW(Source);
+}
+
+static
+VOID
+TestReplaceDirectory(VOID)
+{
+    WCHAR Source[MAX_PATH];
+    WCHAR Empty[MAX_PATH];
+    WCHAR Full[MAX_PATH];
+    WCHAR Path[MAX_PATH];
+    HANDLE Open;
+    NTSTATUS Status;
+
+    MakePath(Source, L"srcdir");
+    MakePath(Empty, L"emptydir");
+    MakePath(Full, L"fulldir");
+    ok(CreateDirectoryW(Source, NULL), "CreateDirectory(%S) failed with %lu\n", Source, GetLastError());
+    ok(CreateDirectoryW(Empty, NULL), "CreateDirectory(%S) failed with %lu\n", Empty, GetLastError());
+    ok(CreateDirectoryW(Full, NULL), "CreateDirectory(%S) failed with %lu\n", Full, GetLastError());
+    MakePath(Path, L"srcdir\\f.txt");
+    WriteTestFile(Path, "moved");
+    MakePath(Path, L"fulldir\\g.txt");
+    WriteTestFile(Path, "kept");
+
+    /* A directory is replaced only with POSIX semantics, and only when it is empty */
+    Status = RenameEx(Source, L"emptydir", RENAME_REPLACE_IF_EXISTS, FileRenameInformationEx);
+    ok(Status == STATUS_ACCESS_DENIED, "Replacing a directory without POSIX semantics returned 0x%lx\n", Status);
+    Status = RenameEx(Source, L"emptydir", RENAME_REPLACE_IF_EXISTS | RENAME_IGNORE_READONLY_ATTRIBUTE,
+                      FileRenameInformationEx);
+    ok(Status == STATUS_ACCESS_DENIED, "Replacing a directory ignoring read-only returned 0x%lx\n", Status);
+    Status = RenameEx(Source, L"emptydir", RENAME_POSIX_SEMANTICS, FileRenameInformationEx);
+    ok(Status == STATUS_OBJECT_NAME_COLLISION, "POSIX semantics onto a directory without replace returned 0x%lx\n", Status);
+    Status = RenameEx(Source, L"fulldir", RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS, FileRenameInformationEx);
+    ok(Status == STATUS_DIRECTORY_NOT_EMPTY, "Replacing a non-empty directory returned 0x%lx\n", Status);
+    Status = RenameEx(Source, L"fulldir", RENAME_REPLACE_IF_EXISTS, FileRenameInformationEx);
+    ok(Status == STATUS_ACCESS_DENIED, "Replacing a non-empty directory without POSIX semantics returned 0x%lx\n", Status);
+    ok(ReadPath(Path, "kept"), "A refused replacement changed the non-empty directory\n");
+
+    MakePath(Path, L"srcdir\\f.txt");
+    ok(ReadPath(Path, "moved"), "A refused replacement moved the source directory\n");
+
+    ok(SetFileAttributesW(Empty, FILE_ATTRIBUTE_READONLY), "SetFileAttributes failed with %lu\n", GetLastError());
+    Status = RenameEx(Source, L"emptydir", RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS, FileRenameInformationEx);
+    ok(Status == STATUS_ACCESS_DENIED, "Replacing a read-only empty directory returned 0x%lx\n", Status);
+    ok(SetFileAttributesW(Empty, FILE_ATTRIBUTE_NORMAL), "SetFileAttributes failed with %lu\n", GetLastError());
+
+    Open = OpenShared(Empty, FILE_READ_ATTRIBUTES);
+    Status = RenameEx(Source, L"emptydir", RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS, FileRenameInformationEx);
+    ok(Status == STATUS_SUCCESS, "Replacing an open empty directory with POSIX semantics returned 0x%lx\n", Status);
+    ok(GetFileAttributesW(Source) == INVALID_FILE_ATTRIBUTES, "The source directory name is still there\n");
+    MakePath(Path, L"emptydir\\f.txt");
+    ok(ReadPath(Path, "moved"), "The target name does not hold the renamed directory\n");
+    if (Open != INVALID_HANDLE_VALUE)
+    {
+        BY_HANDLE_FILE_INFORMATION Information;
+        FILE_BASIC_INFORMATION Basic;
+        FILE_INTERNAL_INFORMATION Internal;
+        FILE_STANDARD_INFORMATION Standard;
+        FILE_FS_VOLUME_INFORMATION Volume;
+        IO_STATUS_BLOCK IoStatusBlock;
+
+        Status = NtQueryInformationFile(Open, &IoStatusBlock, &Basic, sizeof(Basic), FileBasicInformation);
+        ok(Status == STATUS_SUCCESS, "FileBasicInformation of the replaced directory returned 0x%lx\n", Status);
+        Status = NtQueryInformationFile(Open, &IoStatusBlock, &Internal, sizeof(Internal), FileInternalInformation);
+        ok(Status == STATUS_SUCCESS, "FileInternalInformation of the replaced directory returned 0x%lx\n", Status);
+        Status = NtQueryInformationFile(Open, &IoStatusBlock, &Standard, sizeof(Standard), FileStandardInformation);
+        ok(Status == STATUS_SUCCESS, "FileStandardInformation of the replaced directory returned 0x%lx\n", Status);
+        Status = NtQueryVolumeInformationFile(Open, &IoStatusBlock, &Volume, sizeof(Volume), FileFsVolumeInformation);
+        ok(Status == STATUS_SUCCESS || Status == STATUS_BUFFER_OVERFLOW,
+           "FileFsVolumeInformation of the replaced directory returned 0x%lx\n", Status);
+        ok(GetFileInformationByHandle(Open, &Information), "The handle of the replaced directory failed with %lu\n",
+           GetLastError());
+        CloseHandle(Open);
+    }
+    ok(ReadPath(Path, "moved"), "Closing the replaced directory handle changed the renamed directory\n");
+
+    DeleteFileW(Path);
+    MakePath(Path, L"fulldir\\g.txt");
+    DeleteFileW(Path);
+    RemoveDirectoryW(Empty);
+    RemoveDirectoryW(Full);
+    RemoveDirectoryW(Source);
+}
+
+static
+VOID
+TestReplaceOtherKind(VOID)
+{
+    WCHAR File[MAX_PATH];
+    WCHAR Directory[MAX_PATH];
+    WCHAR Path[MAX_PATH];
+    NTSTATUS Status;
+
+    MakePath(File, L"kindfile.bin");
+    MakePath(Directory, L"kinddir");
+    if (!WriteTestFile(File, "file"))
+        return;
+    ok(CreateDirectoryW(Directory, NULL), "CreateDirectory(%S) failed with %lu\n", Directory, GetLastError());
+
+    Status = RenameEx(File, L"kinddir", RENAME_REPLACE_IF_EXISTS, FileRenameInformationEx);
+    ok(Status == STATUS_ACCESS_DENIED, "Replacing a directory with a file returned 0x%lx\n", Status);
+    Status = RenameEx(File, L"kinddir", RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS, FileRenameInformationEx);
+    ok(Status == STATUS_FILE_IS_A_DIRECTORY, "Replacing a directory with a file with POSIX semantics returned 0x%lx\n",
+       Status);
+    ok(ReadPath(File, "file"), "A refused replacement moved the file\n");
+
+    MakePath(Path, L"kinddir\\d.txt");
+    WriteTestFile(Path, "dir");
+    Status = RenameEx(Directory, L"kindfile.bin", RENAME_REPLACE_IF_EXISTS | RENAME_POSIX_SEMANTICS, FileRenameInformationEx);
+    ok(Status == STATUS_NOT_A_DIRECTORY, "Replacing a file with a directory with POSIX semantics returned 0x%lx\n", Status);
+    ok(ReadPath(File, "file"), "A refused replacement changed the file\n");
+    ok(ReadPath(Path, "dir"), "A refused replacement moved the directory\n");
+    Status = RenameEx(Directory, L"kindfile.bin", RENAME_REPLACE_IF_EXISTS, FileRenameInformationEx);
+    ok(Status == STATUS_SUCCESS, "Replacing a file with a directory returned 0x%lx\n", Status);
+    ok(GetFileAttributesW(Directory) == INVALID_FILE_ATTRIBUTES, "The source directory name is still there\n");
+    MakePath(Path, L"kindfile.bin\\d.txt");
+    ok(ReadPath(Path, "dir"), "The file name does not hold the renamed directory\n");
+
+    DeleteFileW(Path);
+    RemoveDirectoryW(File);
+    DeleteFileW(File);
+    RemoveDirectoryW(Directory);
 }
 
 START_TEST(PosixRename)
@@ -246,7 +405,10 @@ START_TEST(PosixRename)
 
     TestReplaceOpenTarget();
     TestReplaceLinkedTarget();
+    TestReplaceAttributeOpenTarget();
     TestRefusedTargets();
+    TestReplaceDirectory();
+    TestReplaceOtherKind();
 
     ok(RemoveDirectoryW(TestDirectory), "RemoveDirectory(%S) failed with %lu\n", TestDirectory, GetLastError());
 }

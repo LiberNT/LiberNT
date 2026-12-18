@@ -821,6 +821,121 @@ LDEVOBJ_bGetClosestMode(
     return pdmBest != NULL;
 }
 
+static
+PDEVMODEW
+LDEVOBJ_pdmFindExactMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdmSearch,
+    _In_ BOOL bMatchOrientation)
+{
+    PDEVMODEW pdmCurrent;
+    ULONG i;
+
+    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
+    {
+        pdmCurrent = pGraphicsDevice->pDevModeList[i].pdm;
+
+        /* For now, we only need those */
+        if (pdmCurrent->dmBitsPerPel != pdmSearch->dmBitsPerPel)
+            continue;
+        if (pdmCurrent->dmPelsWidth != pdmSearch->dmPelsWidth)
+            continue;
+        if (pdmCurrent->dmPelsHeight != pdmSearch->dmPelsHeight)
+            continue;
+        if (pdmCurrent->dmDisplayFrequency != pdmSearch->dmDisplayFrequency)
+            continue;
+        if (bMatchOrientation && pdmCurrent->dmDisplayOrientation != pdmSearch->dmDisplayOrientation)
+            continue;
+
+        return pdmCurrent;
+    }
+    return NULL;
+}
+
+static
+PDEVMODEW
+LDEVOBJ_pdmCopyMode(
+    _In_ const DEVMODEW *pdm)
+{
+    PDEVMODEW pdmCopy = ExAllocatePoolWithTag(PagedPool, pdm->dmSize + pdm->dmDriverExtra, GDITAG_DEVMODE);
+
+    if (pdmCopy != NULL)
+        RtlCopyMemory(pdmCopy, pdm, pdm->dmSize + pdm->dmDriverExtra);
+    return pdmCopy;
+}
+
+/* The mode that shows a desktop of a size the display lacks: its own one, else its largest, at the nearest refresh rate */
+static
+PDEVMODEW
+LDEVOBJ_pdmFindScreenMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm)
+{
+    PDEVMODEW pdmCurrent, pdmBest = NULL;
+    ULONGLONG Area, BestArea = 0;
+    ULONG i, Difference, BestDifference = MAXULONG;
+
+    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
+    {
+        pdmCurrent = pGraphicsDevice->pDevModeList[i].pdm;
+        if (pdmCurrent->dmBitsPerPel != pdm->dmBitsPerPel)
+            continue;
+        if (pdmCurrent->dmPelsWidth == pdm->dmPelsWidth && pdmCurrent->dmPelsHeight == pdm->dmPelsHeight)
+            return NULL;
+        if ((pdmCurrent->dmFields & DM_DISPLAYFLAGS) && (pdmCurrent->dmDisplayFlags & DM_INTERLACED))
+            continue;
+        Area = (ULONGLONG)pdmCurrent->dmPelsWidth * pdmCurrent->dmPelsHeight;
+        if ((LONG)pdmCurrent->dmPelsWidth == pGraphicsDevice->sizlOwn.cx &&
+            (LONG)pdmCurrent->dmPelsHeight == pGraphicsDevice->sizlOwn.cy)
+        {
+            Area = MAXULONGLONG;
+        }
+        Difference = pdmCurrent->dmDisplayFrequency > pdm->dmDisplayFrequency
+                         ? pdmCurrent->dmDisplayFrequency - pdm->dmDisplayFrequency
+                         : pdm->dmDisplayFrequency - pdmCurrent->dmDisplayFrequency;
+        if (Area > BestArea || (Area == BestArea && Difference < BestDifference))
+        {
+            pdmBest = pdmCurrent;
+            BestArea = Area;
+            BestDifference = Difference;
+        }
+    }
+    return pdmBest;
+}
+
+/* Returns FALSE when the display has the size, or nothing to show it with */
+BOOL
+NTAPI
+LDEVOBJ_bCaptureScreenMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _Out_ PDEVMODEW *ppdmScreen)
+{
+    PDEVMODEW pdmScreen = LDEVOBJ_pdmFindScreenMode(pGraphicsDevice, pdm);
+
+    *ppdmScreen = pdmScreen != NULL ? LDEVOBJ_pdmCopyMode(pdmScreen) : NULL;
+    return *ppdmScreen != NULL;
+}
+
+/* The mode of a display that duplicates a desktop whose size it lacks */
+BOOL
+NTAPI
+LDEVOBJ_bCaptureScaledMode(
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _Out_ PDEVMODEW *ppdmScaled)
+{
+    ASSERT(pdm->dmPelsWidth != 0 && pdm->dmPelsHeight != 0 && pdm->dmBitsPerPel != 0);
+    *ppdmScaled = NULL;
+    if (!LDEVOBJ_bBuildDevmodeList(pGraphicsDevice) || !LDEVOBJ_bCaptureScreenMode(pGraphicsDevice, pdm, ppdmScaled))
+        return FALSE;
+    (*ppdmScaled)->dmPelsWidth = pdm->dmPelsWidth;
+    (*ppdmScaled)->dmPelsHeight = pdm->dmPelsHeight;
+    (*ppdmScaled)->dmPosition = pdm->dmPosition;
+    (*ppdmScaled)->dmFields |= DM_POSITION;
+    return TRUE;
+}
+
 BOOL
 LDEVOBJ_bProbeAndCaptureDevmode(
     _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
@@ -829,10 +944,13 @@ LDEVOBJ_bProbeAndCaptureDevmode(
     _In_ BOOL bSearchClosestMode)
 {
     DEVMODEW dmSearch;
-    PDEVMODEW pdmCurrent, pdm, pdmSelected = NULL;
-    ULONG i;
+    PDEVMODEW pdm, pdmSelected = NULL;
     ULONG ulVirtualWidth = 0, ulVirtualHeight = 0;
     BOOL bResult = TRUE;
+    BOOL bOrientation = FALSE;
+    BOOL bFrequency = FALSE;
+    VIDEO_MODE_INFORMATION ModeInfo;
+    ULONG cbReturned = 0;
     NTSTATUS Status;
 
     if (!LDEVOBJ_bBuildDevmodeList(pGraphicsDevice))
@@ -861,9 +979,17 @@ LDEVOBJ_bProbeAndCaptureDevmode(
         if (RequestedMode->dmFields & DM_PELSHEIGHT && RequestedMode->dmPelsHeight != 0)
             dmSearch.dmPelsHeight = RequestedMode->dmPelsHeight;
         if (RequestedMode->dmFields & DM_DISPLAYFREQUENCY && RequestedMode->dmDisplayFrequency != 0)
+        {
             dmSearch.dmDisplayFrequency = RequestedMode->dmDisplayFrequency;
+            bFrequency = TRUE;
+        }
         if (RequestedMode->dmFields & DM_POSITION)
             dmSearch.dmPosition = RequestedMode->dmPosition;
+        if (RequestedMode->dmFields & DM_DISPLAYORIENTATION)
+        {
+            dmSearch.dmDisplayOrientation = RequestedMode->dmDisplayOrientation;
+            bOrientation = TRUE;
+        }
 
         if ((RequestedMode->dmFields & (DM_PANNINGWIDTH | DM_PANNINGHEIGHT)) == (DM_PANNINGWIDTH | DM_PANNINGHEIGHT) &&
             RequestedMode->dmPanningWidth != 0 && RequestedMode->dmPanningHeight != 0 &&
@@ -895,6 +1021,18 @@ LDEVOBJ_bProbeAndCaptureDevmode(
 
     if (!bResult)
         return FALSE;
+
+    /* A display without a size of its own keeps the one its driver laid out for the monitor */
+    if (dmSearch.dmPelsWidth == 0 && dmSearch.dmPelsHeight == 0 &&
+        EngDeviceIoControl((HANDLE)pGraphicsDevice->DeviceObject, IOCTL_VIDEO_QUERY_CURRENT_MODE, NULL, 0,
+                           &ModeInfo, sizeof(ModeInfo), &cbReturned) == ERROR_SUCCESS &&
+        cbReturned >= sizeof(ModeInfo) && ModeInfo.VisScreenWidth != 0 && ModeInfo.VisScreenHeight != 0)
+    {
+        dmSearch.dmPelsWidth = ModeInfo.VisScreenWidth;
+        dmSearch.dmPelsHeight = ModeInfo.VisScreenHeight;
+        if (ModeInfo.Frequency != 0 && !bFrequency)
+            dmSearch.dmDisplayFrequency = ModeInfo.Frequency;
+    }
 
     if (LDEVOBJ_bGetClosestMode(pGraphicsDevice, &dmSearch, &pdmSelected))
     {
@@ -932,24 +1070,9 @@ LDEVOBJ_bProbeAndCaptureDevmode(
     }
 
     /* Now, search the exact mode to return to caller */
-    pdmSelected = NULL;
-    for (i = 0; i < pGraphicsDevice->cDevModes; i++)
-    {
-        pdmCurrent = pGraphicsDevice->pDevModeList[i].pdm;
-
-        /* For now, we only need those */
-        if (pdmCurrent->dmBitsPerPel != dmSearch.dmBitsPerPel)
-            continue;
-        if (pdmCurrent->dmPelsWidth != dmSearch.dmPelsWidth)
-            continue;
-        if (pdmCurrent->dmPelsHeight != dmSearch.dmPelsHeight)
-            continue;
-        if (pdmCurrent->dmDisplayFrequency != dmSearch.dmDisplayFrequency)
-            continue;
-
-        pdmSelected = pdmCurrent;
-        break;
-    }
+    pdmSelected = LDEVOBJ_pdmFindExactMode(pGraphicsDevice, &dmSearch, TRUE);
+    if (!pdmSelected && !bOrientation)
+        pdmSelected = LDEVOBJ_pdmFindExactMode(pGraphicsDevice, &dmSearch, FALSE);
 
     if (!pdmSelected)
     {

@@ -57,7 +57,7 @@ DwmSettingsSetContentBackdrop(HWND Window, COLORREF Fill, INT Opacity)
 
     if (Frame == 0)
         Frame = (ULONG)Fill + 1;
-    if (SetPropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE,
+    if (SetPropW(Window, DWM_PROP_UXTHEME_BACKDROP_TYPE,
                  (HANDLE)(ULONG_PTR)DWM_BACKDROP_TRANSIENT) &&
         SetPropW(Window, DWM_PROP_BACKDROP_OPACITY, (HANDLE)(ULONG_PTR)(Opacity + 1)) &&
         SetPropW(Window, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)((ULONG)Fill + 1)) &&
@@ -82,5 +82,5 @@ DwmSettingsClearContentBackdrop(HWND Window)
     RemovePropW(Window, DWM_PROP_BACKDROP_COLORIZATION);
     RemovePropW(Window, DWM_PROP_BACKDROP_COLOR);
     RemovePropW(Window, DWM_PROP_BACKDROP_OPACITY);
-    RemovePropW(Window, DWM_PROP_SYSTEM_BACKDROP_TYPE);
+    RemovePropW(Window, DWM_PROP_UXTHEME_BACKDROP_TYPE);
 }

@@ -21,7 +21,56 @@ static const UNICODE_STRING IopRootInstancePath =
 static const UNICODE_STRING IopControlPnpName = RTL_CONSTANT_STRING(
     L"\\Registry\\Machine\\System\\CurrentControlSet\\Control\\Pnp");
 
+volatile ULONG PnpAsyncOptions = PNP_ASYNC_OPTIONS_DEFAULT;
+
+static WORK_QUEUE_ITEM PiAsyncOptionsWorkItem;
+static IO_STATUS_BLOCK PiAsyncOptionsIoStatusBlock;
+
 /* PRIVATE FUNCTIONS **********************************************************/
+
+/* Reads AsynchronousOptions and watches the key for the next change; the key handle is the work item's context */
+static
+VOID
+NTAPI
+PiUpdateAsyncOptions(
+    _In_ PVOID Context)
+{
+    PKEY_VALUE_FULL_INFORMATION Information;
+    HANDLE ControlKey = Context;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(ControlKey != NULL);
+
+    Status = IopGetRegistryValue(ControlKey, L"AsynchronousOptions", &Information);
+    if (NT_SUCCESS(Status))
+    {
+        if (Information->Type == REG_DWORD && Information->DataLength == sizeof(ULONG))
+            WriteULongRelease(&PnpAsyncOptions, *(PULONG)((PUCHAR)Information + Information->DataOffset));
+        ExFreePool(Information);
+    }
+    else if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
+    {
+        WriteULongRelease(&PnpAsyncOptions, PNP_ASYNC_OPTIONS_DEFAULT);
+    }
+
+    Status = ZwNotifyChangeKey(ControlKey,
+                               NULL,
+                               (PIO_APC_ROUTINE)&PiAsyncOptionsWorkItem,
+                               (PVOID)(ULONG_PTR)DelayedWorkQueue,
+                               &PiAsyncOptionsIoStatusBlock,
+                               REG_NOTIFY_CHANGE_LAST_SET,
+                               FALSE,
+                               NULL,
+                               0,
+                               TRUE);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("PnP: AsynchronousOptions is no longer watched (%lx)\n", Status);
+        ZwClose(ControlKey);
+    }
+}
 
 CODE_SEG("INIT")
 NTSTATUS
@@ -93,6 +142,7 @@ PiInitPhase0(VOID)
 
     KeInitializeSpinLock(&IopDeviceActionLock);
     InitializeListHead(&IopDeviceActionRequestList);
+    PiInitDeviceCompletionQueue();
 
     ExInitializeFastMutex(&PnpBusTypeGuidList.Lock);
     PnpBusTypeGuidList.AllocatedCount = 0;
@@ -114,6 +164,9 @@ PiInitPhase0(VOID)
 
     Status = PnpSwDeviceDriverEntry(NULL, NULL);
     if (!NT_SUCCESS(Status)) DPRINT1("PnP: the software device bus did not come up (%lx)\n", Status);
+
+    Status = PnpDevApiInitialize();
+    if (!NT_SUCCESS(Status)) DPRINT1("PnP: the device API device did not come up (%lx)\n", Status);
 
     Status = PnpRootCreateDeviceObject(&RootDevice);
     if (!NT_SUCCESS(Status))
@@ -289,7 +342,8 @@ IopInitializePlugPlayServices(VOID)
                       &Value,
                       sizeof(Value));
 
-        ZwClose(ControlKey);
+        ExInitializeWorkItem(&PiAsyncOptionsWorkItem, PiUpdateAsyncOptions, ControlKey);
+        PiUpdateAsyncOptions(ControlKey);
     }
 
     return PiPerformSyncDeviceAction(

@@ -4,6 +4,7 @@
 # run time; the second stage installs them, so the image does not carry them.
 
 set(FFMPEG_PAYLOAD_RELEASE "n8.1.3-1")
+set(FFMPEG_PAYLOAD_SHA256_amd64 "70fdb116f25187cf595cc202a5cf96b539e6c25566820f08753452d526582ac8")
 set(FFMPEG_PAYLOAD_SHA256_arm64 "c8d237f30aa51387173baf6ff20380c361f9b338b9ce8926887dd08afc8f6e62")
 set(FFMPEG_PAYLOAD "" CACHE FILEPATH "Local FFmpeg payload .zip used instead of downloading the release asset")
 

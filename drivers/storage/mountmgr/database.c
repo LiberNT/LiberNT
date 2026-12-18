@@ -1454,7 +1454,14 @@ QueryVolumeName(IN HANDLE RootDirectory,
 
     if (!NT_SUCCESS(Status))
     {
+        FreePool(FileNameInfo);
         return Status;
+    }
+
+    if (FileNameInfo->FileNameLength > UNICODE_STRING_MAX_BYTES - sizeof(UNICODE_NULL))
+    {
+        FreePool(FileNameInfo);
+        return STATUS_NAME_TOO_LONG;
     }
 
     /* Return the volume name */
@@ -1463,6 +1470,7 @@ QueryVolumeName(IN HANDLE RootDirectory,
     VolumeName->Buffer = AllocatePool(VolumeName->MaximumLength);
     if (!VolumeName->Buffer)
     {
+        FreePool(FileNameInfo);
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
@@ -1643,7 +1651,7 @@ ReconcileThisDatabaseWithMaster(IN PDEVICE_EXTENSION DeviceExtension,
     }
 
     /* Allocate a work item */
-    WorkItem = AllocatePool(sizeof(RECONCILE_WORK_ITEM));
+    WorkItem = ExAllocatePoolWithTag(NonPagedPool, sizeof(RECONCILE_WORK_ITEM), 'AtnM');
     if (!WorkItem)
     {
         return;

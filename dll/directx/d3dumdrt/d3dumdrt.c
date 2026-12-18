@@ -33,6 +33,8 @@
 #include <d3dkmthk.h>
 #include <d3dumddi.h>
 #include <pseh/pseh2.h>
+#define NDEBUG
+#include <debug.h>
 #include "d3dumdrt.h"
 
 #define D3DUMDRT_DEVICE_MAGIC 0x54524D44u   /* 'DMRT' */
@@ -392,24 +394,23 @@ D3DUmdRtSetContextSchedulingPriority(HANDLE hRuntimeDevice, INT Priority)
     PD3DUMDRT_CONTEXT Context;
     NTSTATUS Status = STATUS_SUCCESS;
 
-    if (Device == NULL || Priority < -7 || Priority > 7)
+    if (Device == NULL)
         return E_INVALIDARG;
     if (pfnSetContextSchedulingPriority == NULL)
         return E_NOTIMPL;
     EnterCriticalSection(&D3DUmdRtDeviceLock);
-    Device->SchedulingPriority = Priority;
-    for (Context = Device->Contexts; Context != NULL; Context = Context->Next)
+    for (Context = Device->Contexts; Context != NULL && Status >= 0; Context = Context->Next)
     {
-        NTSTATUS ContextStatus;
-
         if (Context->Destroying)
             continue;
         Set.hContext = Context->hContext;
         Set.Priority = Priority;
-        ContextStatus = pfnSetContextSchedulingPriority(&Set);
-        if (ContextStatus < 0 && Status >= 0)
-            Status = ContextStatus;
+        Status = pfnSetContextSchedulingPriority(&Set);
+        if (Status == STATUS_DEVICE_REMOVED)
+            Status = STATUS_SUCCESS;
     }
+    if (Status >= 0)
+        Device->SchedulingPriority = Priority;
     LeaveCriticalSection(&D3DUmdRtDeviceLock);
     return D3DUmdRtStatusToHresult(Status);
 }
@@ -521,6 +522,8 @@ static HRESULT D3DUmdRtStatusToHresult(NTSTATUS Status)
             return E_NOTIMPL;
         case STATUS_DEVICE_BUSY:
             return DXGI_DDI_ERR_WASSTILLDRAWING;
+        case STATUS_ACCESS_DENIED:
+            return (HRESULT)0x8876086AL;
         case STATUS_DEVICE_REMOVED:
             /* The DDI's own device-removed code.  A driver treats this as
              * terminal for the device and recreates rather than retrying, so it
@@ -1166,6 +1169,7 @@ static HRESULT APIENTRY D3DUmdRtLockCb(HANDLE hDevice, D3DDDICB_LOCK *pData)
     ZeroMemory(&Lock, sizeof(Lock));
     Lock.hDevice = Device->hDevice;
     Lock.hAllocation = pData->hAllocation;
+    Lock.PrivateDriverData = pData->PrivateDriverData;
     Lock.NumPages = pData->NumPages;
     Lock.pPages = (UINT *)pData->pPages;
     Lock.Flags = *(D3DDDICB_LOCKFLAGS *)&pData->Flags;
@@ -1178,6 +1182,7 @@ static HRESULT APIENTRY D3DUmdRtLockCb(HANDLE hDevice, D3DDDICB_LOCK *pData)
         return D3DUmdRtStatusToHresult(Status);
     }
 
+    pData->hAllocation = Lock.hAllocation;
     pData->pData = Lock.pData;
 #if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WIN7)
     pData->GpuVirtualAddress = Lock.GpuVirtualAddress;
@@ -3219,6 +3224,55 @@ D3DUmdRtEnqueueSetEvent(HANDLE hDevice, HANDLE Event)
 #endif
 }
 
+#if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM2_0)
+static VOID
+D3DUmdRtCountMonitoredFences(PD3DUMDRT_DEVICE Device, CONST D3DKMT_HANDLE *Handles, UINT Count, UINT *Monitored, UINT *Other);
+
+/* A fence that came with a shared resource is not monitored: it has no CPU or GPU address and takes the WDDM 1.2 calls. */
+static BOOL
+D3DUmdRtIsMonitoredFence(PD3DUMDRT_DEVICE Device, D3DKMT_HANDLE hSyncObject)
+{
+    UINT Monitored, Other;
+
+    D3DUmdRtCountMonitoredFences(Device, &hSyncObject, 1, &Monitored, &Other);
+    return Monitored != 0;
+}
+
+static HRESULT
+D3DUmdRtWaitLegacyFence(D3DKMT_HANDLE hContext, D3DKMT_HANDLE hSyncObject, UINT64 Value)
+{
+    D3DKMT_WAITFORSYNCHRONIZATIONOBJECT2 Wait;
+
+    if (pfnWaitForSynchronizationObject2 == NULL)
+        return E_NOTIMPL;
+    ZeroMemory(&Wait, sizeof(Wait));
+    Wait.hContext = hContext;
+    Wait.ObjectCount = 1;
+    Wait.ObjectHandleArray[0] = hSyncObject;
+    Wait.Fence.FenceValue = Value;
+    return D3DUmdRtStatusToHresult(pfnWaitForSynchronizationObject2(&Wait));
+}
+
+static HRESULT
+D3DUmdRtSignalLegacyFence(const D3DKMT_HANDLE *Contexts, UINT Count, D3DKMT_HANDLE hSyncObject, UINT64 Value)
+{
+    D3DKMT_SIGNALSYNCHRONIZATIONOBJECT2 Signal;
+    UINT Index;
+
+    if (pfnSignalSynchronizationObject2 == NULL || Count == 0)
+        return E_NOTIMPL;
+    ZeroMemory(&Signal, sizeof(Signal));
+    Signal.hContext = Contexts[0];
+    Signal.ObjectCount = 1;
+    Signal.ObjectHandleArray[0] = hSyncObject;
+    Signal.BroadcastContextCount = Count - 1;
+    for (Index = 1; Index < Count; ++Index)
+        Signal.BroadcastContext[Index - 1] = Contexts[Index];
+    Signal.Fence.FenceValue = Value;
+    return D3DUmdRtStatusToHresult(pfnSignalSynchronizationObject2(&Signal));
+}
+#endif
+
 static HRESULT
 D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, BOOL Wait)
 {
@@ -3227,10 +3281,12 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
     PD3DUMDRT_CONTEXT Context, Captured[D3DDDI_MAX_BROADCAST_CONTEXT];
     D3DKMT_HANDLE Contexts[D3DDDI_MAX_BROADCAST_CONTEXT];
     UINT Count = 0, Index;
+    BOOL Monitored;
     HRESULT Result = S_OK;
 
     if (Device == NULL || hSyncObject == 0)
         return E_INVALIDARG;
+    Monitored = D3DUmdRtIsMonitoredFence(Device, hSyncObject);
     EnterCriticalSection(&D3DUmdRtDeviceLock);
     for (Context = Device->Contexts; Context != NULL; Context = Context->Next)
     {
@@ -3250,9 +3306,11 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
 
     if (Wait)
     {
-        if (pfnWaitForSynchronizationObjectFromGpu == NULL)
+        for (Index = 0; !Monitored && Index < Count && SUCCEEDED(Result); ++Index)
+            Result = D3DUmdRtWaitLegacyFence(Contexts[Index], hSyncObject, Value);
+        if (Monitored && pfnWaitForSynchronizationObjectFromGpu == NULL)
             Result = E_NOTIMPL;
-        for (Index = 0; Index < Count && SUCCEEDED(Result); ++Index)
+        for (Index = 0; Monitored && Index < Count && SUCCEEDED(Result); ++Index)
         {
             D3DKMT_WAITFORSYNCHRONIZATIONOBJECTFROMGPU WaitData;
 
@@ -3264,6 +3322,10 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
             Result = D3DUmdRtStatusToHresult(
                          pfnWaitForSynchronizationObjectFromGpu(&WaitData));
         }
+    }
+    else if (!Monitored)
+    {
+        Result = D3DUmdRtSignalLegacyFence(Contexts, Count, hSyncObject, Value);
     }
     else if (Count != 0)
     {
@@ -3689,6 +3751,27 @@ D3DUmdRtCreateDeviceCallbacksEx(
     return S_OK;
 }
 
+static VOID
+D3DUmdRtReportRetainedObjects(PD3DUMDRT_DEVICE Device)
+{
+    PD3DUMDRT_RESOURCE Resource;
+    PD3DUMDRT_SYNC_OBJECT SyncObject;
+    PD3DUMDRT_CONTEXT Context;
+    PD3DUMDRT_OVERLAY Overlay;
+    ULONG Resources = 0, SyncObjects = 0, Contexts = 0, Overlays = 0;
+
+    for (Resource = Device->Resources; Resource != NULL; Resource = Resource->Next)
+        ++Resources;
+    for (SyncObject = Device->SyncObjects; SyncObject != NULL; SyncObject = SyncObject->Next)
+        ++SyncObjects;
+    for (Context = Device->Contexts; Context != NULL; Context = Context->Next)
+        ++Contexts;
+    for (Overlay = Device->Overlays; Overlay != NULL; Overlay = Overlay->Next)
+        ++Overlays;
+    DPRINT1("The driver kept %ld objects: %lu contexts, %lu resources, %lu synchronization objects, %lu overlays\n",
+            Device->LiveObjectCount, Contexts, Resources, SyncObjects, Overlays);
+}
+
 HRESULT WINAPI
 D3DUmdRtDestroyDeviceCallbacks(HANDLE hRuntimeDevice)
 {
@@ -3715,6 +3798,7 @@ D3DUmdRtDestroyDeviceCallbacks(HANDLE hRuntimeDevice)
      */
     if (Device != NULL && InterlockedCompareExchange(&Device->LiveObjectCount, 0, 0) != 0)
     {
+        D3DUmdRtReportRetainedObjects(Device);
         LeaveCriticalSection(&D3DUmdRtDeviceLock);
         return E_FAIL;
     }

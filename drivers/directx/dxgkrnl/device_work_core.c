@@ -22,7 +22,48 @@ static NTSTATUS DxgkpDeviceWorkQueryTerminalLocked(_In_ PDXGK_DEVICE_WORK_LEDGER
     return NT_SUCCESS(Status) ? STATUS_SUCCESS : Status;
 }
 
-static NTSTATUS DxgkpDeviceWorkWaitUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ ULONGLONG TargetSequence, _Inout_opt_ PKEVENT ArmedEvent, _In_opt_ PLARGE_INTEGER Deadline)
+static BOOLEAN DxgkpDeviceWorkOutstandingLocked(_In_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ ULONGLONG TargetSequence, _In_ BOOLEAN IncludeIdleOnly)
+{
+    PLIST_ENTRY Entry;
+
+    ASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL);
+    for (Entry = Ledger->OutstandingList.Flink; Entry != &Ledger->OutstandingList; Entry = Entry->Flink)
+    {
+        PDXGK_DEVICE_WORK_ITEM Item = CONTAINING_RECORD(Entry, DXGK_DEVICE_WORK_ITEM, ListEntry);
+
+        ASSERT(Item->State == DxgkDeviceWorkItemActive);
+        if (Item->Sequence > TargetSequence)
+            return FALSE;
+        if (IncludeIdleOnly || !Item->IdleOnly)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Wakes the waiters and runs every marker whose work has ended. */
+static VOID DxgkpDeviceWorkProgressLocked(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger)
+{
+    BOOLEAN Terminal;
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    KeSetEvent(&Ledger->ProgressEvent, IO_NO_INCREMENT, FALSE);
+    if (IsListEmpty(&Ledger->MarkerList))
+        return;
+    Terminal = !NT_SUCCESS(DxgkpDeviceWorkQueryTerminalLocked(Ledger));
+    while (!IsListEmpty(&Ledger->MarkerList))
+    {
+        PDXGK_DEVICE_WORK_MARKER Marker = CONTAINING_RECORD(Ledger->MarkerList.Flink, DXGK_DEVICE_WORK_MARKER, ListEntry);
+
+        ASSERT(Marker->TargetSequence <= Ledger->LastAssignedSequence);
+        if (!Terminal && DxgkpDeviceWorkOutstandingLocked(Ledger, Marker->TargetSequence, FALSE))
+            break;
+        RemoveEntryList(&Marker->ListEntry);
+        InitializeListHead(&Marker->ListEntry);
+        Marker->Reached(Marker->Context);
+    }
+}
+
+static NTSTATUS DxgkpDeviceWorkWaitUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ ULONGLONG TargetSequence, _In_ BOOLEAN IncludeIdleOnly, _Inout_opt_ PKEVENT ArmedEvent, _In_opt_ PLARGE_INTEGER Deadline)
 {
     KIRQL OldIrql;
     NTSTATUS Status;
@@ -36,17 +77,13 @@ static NTSTATUS DxgkpDeviceWorkWaitUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger
     }
     for (;;)
     {
-        PDXGK_DEVICE_WORK_ITEM HeadItem = NULL;
-
         Status = DxgkpDeviceWorkQueryTerminalLocked(Ledger);
         if (!NT_SUCCESS(Status))
         {
             KeReleaseSpinLock(&Ledger->Lock, OldIrql);
             return Status;
         }
-        if (!IsListEmpty(&Ledger->OutstandingList))
-            HeadItem = CONTAINING_RECORD(Ledger->OutstandingList.Flink, DXGK_DEVICE_WORK_ITEM, ListEntry);
-        if (HeadItem == NULL || HeadItem->Sequence > TargetSequence)
+        if (!DxgkpDeviceWorkOutstandingLocked(Ledger, TargetSequence, IncludeIdleOnly))
         {
             KeReleaseSpinLock(&Ledger->Lock, OldIrql);
             return STATUS_SUCCESS;
@@ -64,16 +101,12 @@ static NTSTATUS DxgkpDeviceWorkWaitUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger
     }
 }
 
-static NTSTATUS DxgkpDeviceWorkWait(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ ULONGLONG TargetSequence, _Inout_opt_ PKEVENT ArmedEvent)
-{
-    return DxgkpDeviceWorkWaitUntil(Ledger, TargetSequence, ArmedEvent, NULL);
-}
-
 VOID DxgkDeviceWorkCoreInitializeLedger(_Out_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_opt_ const DXGK_DEVICE_WORK_TERMINAL_STATE *Terminal)
 {
     RtlZeroMemory(Ledger, sizeof(*Ledger));
     KeInitializeSpinLock(&Ledger->Lock);
     InitializeListHead(&Ledger->OutstandingList);
+    InitializeListHead(&Ledger->MarkerList);
     KeInitializeEvent(&Ledger->ProgressEvent, NotificationEvent, FALSE);
     if (Terminal != NULL)
         Ledger->Terminal = *Terminal;
@@ -85,6 +118,12 @@ VOID DxgkDeviceWorkCoreInitializeItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PD
     InitializeListHead(&Item->ListEntry);
     Item->Ledger = Ledger;
     Item->State = DxgkDeviceWorkItemDormant;
+}
+
+VOID DxgkDeviceWorkCoreInitializeIdleItem(_Out_ PDXGK_DEVICE_WORK_ITEM Item, _In_ PDXGK_DEVICE_WORK_LEDGER Ledger)
+{
+    DxgkDeviceWorkCoreInitializeItem(Item, Ledger);
+    Item->IdleOnly = TRUE;
 }
 
 NTSTATUS DxgkDeviceWorkCoreActivate(_Inout_ PDXGK_DEVICE_WORK_ITEM Item)
@@ -139,7 +178,7 @@ VOID DxgkDeviceWorkCoreComplete(_Inout_opt_ PDXGK_DEVICE_WORK_ITEM Item)
         RemoveEntryList(&Item->ListEntry);
         InitializeListHead(&Item->ListEntry);
         Item->State = DxgkDeviceWorkItemCompleted;
-        KeSetEvent(&Ledger->ProgressEvent, IO_NO_INCREMENT, FALSE);
+        DxgkpDeviceWorkProgressLocked(Ledger);
     }
     else if (Item->State == DxgkDeviceWorkItemDormant)
     {
@@ -155,7 +194,7 @@ VOID DxgkDeviceWorkCoreNotifyStateChange(_Inout_opt_ PDXGK_DEVICE_WORK_LEDGER Le
     if (Ledger == NULL)
         return;
     KeAcquireSpinLock(&Ledger->Lock, &OldIrql);
-    KeSetEvent(&Ledger->ProgressEvent, IO_NO_INCREMENT, FALSE);
+    DxgkpDeviceWorkProgressLocked(Ledger);
     KeReleaseSpinLock(&Ledger->Lock, OldIrql);
 }
 
@@ -167,7 +206,7 @@ VOID DxgkDeviceWorkCoreTransitionTerminal(_Inout_opt_ PDXGK_DEVICE_WORK_LEDGER L
         return;
     KeAcquireSpinLock(&Ledger->Lock, &OldIrql);
     InterlockedExchange(State, Value);
-    KeSetEvent(&Ledger->ProgressEvent, IO_NO_INCREMENT, FALSE);
+    DxgkpDeviceWorkProgressLocked(Ledger);
     KeReleaseSpinLock(&Ledger->Lock, OldIrql);
 }
 
@@ -187,7 +226,7 @@ DxgkDeviceWorkCoreTryTransitionTerminal(
     if (InterlockedCompareExchange(State, NewValue, ExpectedValue) ==
         ExpectedValue)
     {
-        KeSetEvent(&Ledger->ProgressEvent, IO_NO_INCREMENT, FALSE);
+        DxgkpDeviceWorkProgressLocked(Ledger);
         Transitioned = TRUE;
     }
     KeReleaseSpinLock(&Ledger->Lock, OldIrql);
@@ -211,14 +250,14 @@ NTSTATUS DxgkDeviceWorkCoreWaitForSnapshot(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledg
 {
     if (Ledger == NULL || Snapshot == NULL || Snapshot->Ledger != Ledger)
         return STATUS_INVALID_PARAMETER;
-    return DxgkpDeviceWorkWait(Ledger, Snapshot->TargetSequence, ArmedEvent);
+    return DxgkpDeviceWorkWaitUntil(Ledger, Snapshot->TargetSequence, FALSE, ArmedEvent, NULL);
 }
 
 NTSTATUS DxgkDeviceWorkCoreWaitForSnapshotUntil(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _In_ const DXGK_DEVICE_WORK_SNAPSHOT *Snapshot, _In_opt_ PLARGE_INTEGER Deadline)
 {
     if (Ledger == NULL || Snapshot == NULL || Snapshot->Ledger != Ledger)
         return STATUS_INVALID_PARAMETER;
-    return DxgkpDeviceWorkWaitUntil(Ledger, Snapshot->TargetSequence, NULL, Deadline);
+    return DxgkpDeviceWorkWaitUntil(Ledger, Snapshot->TargetSequence, FALSE, NULL, Deadline);
 }
 
 NTSTATUS DxgkDeviceWorkCoreWaitForIdle(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _Inout_opt_ PKEVENT ArmedEvent)
@@ -233,7 +272,7 @@ NTSTATUS DxgkDeviceWorkCoreWaitForIdle(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, 
     Snapshot.Ledger = Ledger;
     Snapshot.TargetSequence = Ledger->LastAssignedSequence;
     KeReleaseSpinLock(&Ledger->Lock, OldIrql);
-    return DxgkpDeviceWorkWait(Ledger, Snapshot.TargetSequence, ArmedEvent);
+    return DxgkpDeviceWorkWaitUntil(Ledger, Snapshot.TargetSequence, TRUE, ArmedEvent, NULL);
 }
 
 NTSTATUS DxgkDeviceWorkCoreWaitForItemUntil(_Inout_ PDXGK_DEVICE_WORK_ITEM Item, _In_opt_ PLARGE_INTEGER Deadline)
@@ -269,6 +308,25 @@ NTSTATUS DxgkDeviceWorkCoreWaitForItemUntil(_Inout_ PDXGK_DEVICE_WORK_ITEM Item,
             return Status;
         KeAcquireSpinLock(&Ledger->Lock, &OldIrql);
     }
+}
+
+BOOLEAN DxgkDeviceWorkCorePlaceMarker(_Inout_ PDXGK_DEVICE_WORK_LEDGER Ledger, _Out_ PDXGK_DEVICE_WORK_MARKER Marker, _In_ PDXGK_DEVICE_WORK_REACHED Reached, _In_opt_ PVOID Context)
+{
+    KIRQL OldIrql;
+    BOOLEAN Placed;
+
+    ASSERT(Reached != NULL);
+    InitializeListHead(&Marker->ListEntry);
+    Marker->Reached = Reached;
+    Marker->Context = Context;
+    KeAcquireSpinLock(&Ledger->Lock, &OldIrql);
+    Marker->TargetSequence = Ledger->LastAssignedSequence;
+    Placed = NT_SUCCESS(DxgkpDeviceWorkQueryTerminalLocked(Ledger)) &&
+             DxgkpDeviceWorkOutstandingLocked(Ledger, Marker->TargetSequence, FALSE);
+    if (Placed)
+        InsertTailList(&Ledger->MarkerList, &Marker->ListEntry);
+    KeReleaseSpinLock(&Ledger->Lock, OldIrql);
+    return Placed;
 }
 
 BOOLEAN DxgkDeviceWorkCoreIsEmpty(_Inout_opt_ PDXGK_DEVICE_WORK_LEDGER Ledger)

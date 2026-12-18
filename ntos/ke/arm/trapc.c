@@ -10,14 +10,19 @@
 #define NDEBUG
 #include <debug.h>
 
-/* Long-descriptor fault status (ARM ARM B3.13.6, TTBCR.EAE = 1). */
-#define FSR_STATUS_MASK      0x3F
+C_ASSERT(FIELD_OFFSET(KIPCR, CurrentPrcb) == KI_PCR_CURRENT_PRCB);
+C_ASSERT(FIELD_OFFSET(KPRCB, PanicStackBase) == KI_PRCB_PANIC_STACK);
+C_ASSERT(KI_BUGCHECK_UNEXPECTED_KERNEL_MODE_TRAP == UNEXPECTED_KERNEL_MODE_TRAP);
+C_ASSERT(KI_EXCEPTION_DOUBLE_FAULT == EXCEPTION_DOUBLE_FAULT);
+
+/* Short-descriptor fault status (ARM ARM B3.13.3, TTBCR.EAE = 0): FS is FSR[10]:FSR[3:0]. */
+#define FSR_STATUS(s)        ((((s) >> 6) & 0x10) | ((s) & 0x0F))
 #define FSR_WNR              0x800
-#define FSR_TRANSLATION(s)   (((s) & 0x3C) == 0x04)
-#define FSR_ACCESS_FLAG(s)   (((s) & 0x3C) == 0x08)
-#define FSR_PERMISSION(s)    (((s) & 0x3C) == 0x0C)
-#define FSR_ALIGNMENT        0x21
-#define FSR_DEBUG            0x22
+#define FSR_TRANSLATION(s)   ((s) == 0x05 || (s) == 0x07)
+#define FSR_ACCESS_FLAG(s)   ((s) == 0x03 || (s) == 0x06)
+#define FSR_PERMISSION(s)    ((s) == 0x0D || (s) == 0x0F)
+#define FSR_ALIGNMENT        0x01
+#define FSR_DEBUG            0x02
 
 /* Thumb UDF #imm8 encodings Windows on ARM uses for its traps. */
 #define THUMB_UDF_MASK       0xFF00
@@ -59,7 +64,7 @@ KiArmHandleAbort(
     _In_ BOOLEAN Instruction)
 {
     KPROCESSOR_MODE Mode = KiIsUserModeTrap(TrapFrame) ? UserMode : KernelMode;
-    ULONG Fsr = Status & FSR_STATUS_MASK;
+    ULONG Fsr = FSR_STATUS(Status);
     BOOLEAN Write = !Instruction && (Status & FSR_WNR);
     KIRQL Irql = KeGetCurrentIrql();
     ULONG FaultCode;
@@ -90,6 +95,8 @@ KiArmHandleAbort(
 
     if (!FSR_TRANSLATION(Fsr) && !FSR_ACCESS_FLAG(Fsr) && !FSR_PERMISSION(Fsr))
     {
+        if (Mode == KernelMode && KiArmRecoverFirmwareFault(TrapFrame))
+            return;
         KeBugCheckEx(KERNEL_DATA_INPAGE_ERROR, Status, Address, TrapFrame->Pc, Instruction);
     }
 
@@ -106,6 +113,9 @@ KiArmHandleAbort(
         KeInvalidateTlbEntry((PVOID)(ULONG_PTR)Address);
         return;
     }
+
+    if (Mode == KernelMode && KiArmRecoverFirmwareFault(TrapFrame))
+        return;
 
     if (Irql > APC_LEVEL)
         KeBugCheckEx(IRQL_NOT_LESS_OR_EQUAL, Address, Irql, Write, TrapFrame->Pc);

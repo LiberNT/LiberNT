@@ -118,13 +118,13 @@ TestAdapterStartRolePolicy(VOID)
 static VOID
 TestVsyncControlDdiSelection(VOID)
 {
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, TRUE, TRUE, TRUE), DxgkVsyncControlInterrupt2);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, TRUE, TRUE, TRUE), DxgkVsyncControlInterrupt3);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, FALSE, TRUE, TRUE), DxgkVsyncControlInterrupt2);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, TRUE, FALSE, TRUE), DxgkVsyncControlInterrupt);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, FALSE, FALSE, TRUE), DxgkVsyncControlInterrupt);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, FALSE, FALSE, FALSE), DxgkVsyncControlNone);
-    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, TRUE, FALSE, FALSE), DxgkVsyncControlNone);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, TRUE, TRUE), DxgkVsyncControlInterrupt3);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, TRUE, TRUE), DxgkVsyncControlInterrupt2);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, FALSE, TRUE), DxgkVsyncControlInterrupt3);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, FALSE, TRUE), DxgkVsyncControlInterrupt);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(FALSE, FALSE, FALSE), DxgkVsyncControlNone);
+    ok_eq_int(DxgkAdapterStartVsyncControlDdi(TRUE, FALSE, FALSE), DxgkVsyncControlInterrupt3);
+    ok_eq_ulong(DxgkAdapterStartVsyncControlSourceId(), (ULONG)D3DDDI_ID_ALL);
 }
 
 static VOID
@@ -296,6 +296,26 @@ TestStartCapsValidation(VOID)
     Caps.NumberOfChildren = 2;
     Caps.HybridDiscrete = TRUE;
     ok_eq_hex(DxgkAdapterStartValidateCaps(&Caps), STATUS_INVALID_PARAMETER);
+}
+
+static VOID
+TestGpuMmuDeclaration(VOID)
+{
+    DXGK_VIDMMCAPS Caps;
+
+    Caps.Value = 0;
+    ok_bool_false(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "no capability");
+    Caps.SectionBackedPrimary = 1;
+    ok_bool_false(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "section backed primary only");
+    Caps.VirtualAddressingSupported = 1;
+    ok_bool_false(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "virtual addressing without GpuMmu");
+    Caps.IoMmuSupported = 1;
+    ok_bool_false(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "IoMmu only");
+    Caps.GpuMmuSupported = 1;
+    ok_bool_true(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "GpuMmu and IoMmu");
+    Caps.Value = 0;
+    Caps.GpuMmuSupported = 1;
+    ok_bool_true(DxgkAdapterStartDeclaresGpuMmu(Caps.Value), "GpuMmu only");
 }
 
 static VOID
@@ -569,6 +589,7 @@ START_TEST(DxgkWddmAbi)
     TestVsyncControlDdiSelection();
     TestVsyncControlStatus();
     TestNativeFenceStatus();
+    TestGpuMmuDeclaration();
     TestInitDataRequiredMembers();
     TestInitDataOracle();
 

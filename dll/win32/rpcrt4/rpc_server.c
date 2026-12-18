@@ -42,6 +42,7 @@
 #include "rpc_message.h"
 #include "rpc_defs.h"
 #include "ncastatus.h"
+#include "ndr_stubless.h"
 #include "secext.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(rpc);
@@ -157,6 +158,25 @@ static RpcServerInterface* RPCRT4_find_interface(UUID* object,
   return cif;
 }
 
+#ifdef __REACTOS__
+static void RPCRT4_release_server_interface(RpcServerInterface *sif)
+{
+  HANDLE event = NULL;
+  BOOL last;
+
+  EnterCriticalSection(&server_cs);
+  last = !InterlockedDecrement(&sif->CurrentCalls) && sif->Delete;
+  if (last)
+    event = sif->CallsCompletedEvent;
+  LeaveCriticalSection(&server_cs);
+
+  if (!last)
+    return;
+  if (event)
+    SetEvent(event);
+  free(sif);
+}
+#else
 static void RPCRT4_release_server_interface(RpcServerInterface *sif)
 {
   if (!InterlockedDecrement(&sif->CurrentCalls) &&
@@ -168,6 +188,7 @@ static void RPCRT4_release_server_interface(RpcServerInterface *sif)
     free(sif);
   }
 }
+#endif
 
 static RpcPktHdr *handle_bind_error(RpcConnection *conn, RPC_STATUS error)
 {
@@ -432,6 +453,85 @@ static RPC_STATUS process_bind_packet(RpcConnection *conn, RpcPktBindHdr *hdr,
 }
 
 
+typedef struct _RpcRequestDispatch
+{
+  RpcConnection *conn;
+  RpcServerInterface *sif;
+  RPC_ASYNC_STATE *deferred; /* the stub answers the request itself */
+} RpcRequestDispatch;
+
+static void release_thread_context_handles(RpcConnection *conn)
+{
+  NDR_SCONTEXT context_handle;
+  BOOL locked;
+
+  while ((context_handle = RPCRT4_PopThreadContextHandle(&locked)) != NULL)
+    RpcServerAssoc_ReleaseContextHandle(conn->server_binding->Assoc, context_handle, locked);
+}
+
+/* Takes the request over from the thread that dispatches it. Must be called by that thread. */
+RpcDeferredCall *RPCRT4_DeferCall(RPC_MESSAGE *msg, RPC_ASYNC_STATE *state)
+{
+  RpcRequestDispatch *dispatch = msg->ReservedForRuntime;
+  RpcDeferredCall *call;
+
+  assert(dispatch && !dispatch->deferred);
+
+  call = malloc(sizeof(*call));
+  if (!call) return NULL;
+  call->conn = RPCRT4_GrabConnection(dispatch->conn);
+  call->sif = dispatch->sif;
+  call->context_handles = RPCRT4_ExchangeThreadContextHandles(NULL);
+  call->request = msg->Buffer;
+  msg->Buffer = NULL;
+  dispatch->deferred = state;
+  return call;
+}
+
+struct context_handle_list *RPCRT4_EnterDeferredCall(RpcDeferredCall *call)
+{
+  struct context_handle_list *previous = RPCRT4_ExchangeThreadContextHandles(call->context_handles);
+
+  call->context_handles = NULL;
+  return previous;
+}
+
+void RPCRT4_LeaveDeferredCall(RpcDeferredCall *call, struct context_handle_list *previous)
+{
+  release_thread_context_handles(call->conn);
+  RPCRT4_ExchangeThreadContextHandles(previous);
+}
+
+/* Sends msg, or a fault if there is one, and frees the call. */
+RPC_STATUS RPCRT4_AnswerDeferredCall(RpcDeferredCall *call, RPC_MESSAGE *msg, RPC_STATUS fault)
+{
+  RpcPktHdr *response;
+  RPC_STATUS status = RPC_S_OK;
+
+  assert(!call->context_handles);
+
+  if (fault)
+    response = RPCRT4_BuildFaultHeader(msg->DataRepresentation, RPC2NCA_STATUS(fault));
+  else
+    response = RPCRT4_BuildResponseHeader(msg->DataRepresentation, msg->BufferLength);
+
+  if (response)
+  {
+    /* a client that has gone does not make the answer fail */
+    if (RPCRT4_Send(call->conn, response, fault ? NULL : msg->Buffer, fault ? 0 : msg->BufferLength) != RPC_S_OK)
+      WARN("the client of %p has gone\n", call);
+    free(response);
+  }
+  else
+    status = RPC_S_OUT_OF_MEMORY;
+
+  I_RpcFree(call->request);
+  RPCRT4_release_server_interface(call->sif);
+  RPCRT4_ReleaseConnection(call->conn);
+  free(call);
+  return status;
+}
+
 static RPC_STATUS process_request_packet(RpcConnection *conn, RpcPktRequestHdr *hdr, RPC_MESSAGE *msg)
 {
   RPC_STATUS status;
@@ -440,7 +540,7 @@ static RPC_STATUS process_request_packet(RpcConnection *conn, RpcPktRequestHdr *
   RPC_DISPATCH_FUNCTION func;
   BOOL exception;
   UUID *object_uuid;
-  NDR_SCONTEXT context_handle;
+  RpcRequestDispatch dispatch = { conn };
   void *buf = msg->Buffer;
 
   /* fail if the connection isn't bound with an interface */
@@ -507,6 +607,8 @@ static RPC_STATUS process_request_packet(RpcConnection *conn, RpcPktRequestHdr *
               MAKEWORD(hdr->common.drep[2], hdr->common.drep[3]));
 
   exception = FALSE;
+  dispatch.sif = sif;
+  msg->ReservedForRuntime = &dispatch;
 
   /* dispatch */
   RPCRT4_SetThreadCurrentCallHandle(msg->Handle);
@@ -523,19 +625,20 @@ static RPC_STATUS process_request_packet(RpcConnection *conn, RpcPktRequestHdr *
                                        RPC2NCA_STATUS(status));
   } __ENDTRY
     RPCRT4_SetThreadCurrentCallHandle(NULL);
+  msg->ReservedForRuntime = NULL;
 
   /* release any unmarshalled context handles */
-#ifdef __REACTOS__
-  {
-    BOOL locked;
+  release_thread_context_handles(conn);
 
-    while ((context_handle = RPCRT4_PopThreadContextHandle(&locked)) != NULL)
-      RpcServerAssoc_ReleaseContextHandle(conn->server_binding->Assoc, context_handle, locked);
+  if (dispatch.deferred)
+  {
+    if (exception)
+    {
+      free(response);
+      return NdrpAbortAsyncServerCall(dispatch.deferred, status);
+    }
+    return RPC_S_OK;
   }
-#else
-  while ((context_handle = RPCRT4_PopThreadContextHandle()) != NULL)
-    RpcServerAssoc_ReleaseContextHandle(conn->server_binding->Assoc, context_handle, TRUE);
-#endif
 
   if (!exception)
     response = RPCRT4_BuildResponseHeader(msg->DataRepresentation,
@@ -984,7 +1087,7 @@ static BOOL RPCRT4_protseq_is_endpoint_registered(RpcServerProtseq *protseq, con
   return registered;
 }
 
-static RPC_STATUS RPCRT4_use_protseq(RpcServerProtseq* ps, const char *endpoint)
+static RPC_STATUS RPCRT4_use_protseq(RpcServerProtseq* ps, const char *endpoint, void *security)
 {
   RPC_STATUS status;
 
@@ -993,7 +1096,7 @@ static RPC_STATUS RPCRT4_use_protseq(RpcServerProtseq* ps, const char *endpoint)
   if (RPCRT4_protseq_is_endpoint_registered(ps, endpoint))
     status = RPC_S_OK;
   else
-    status = ps->ops->open_endpoint(ps, endpoint);
+    status = ps->ops->open_endpoint(ps, endpoint, security);
 
   LeaveCriticalSection(&ps->cs);
 
@@ -1182,7 +1285,7 @@ RPC_STATUS WINAPI RpcServerUseProtseqEpExA( RPC_CSTR Protseq, UINT MaxCalls, RPC
   if (status != RPC_S_OK)
     return status;
 
-  return RPCRT4_use_protseq(ps, (const char *)Endpoint);
+  return RPCRT4_use_protseq(ps, (const char *)Endpoint, SecurityDescriptor);
 }
 
 /***********************************************************************
@@ -1207,7 +1310,7 @@ RPC_STATUS WINAPI RpcServerUseProtseqEpExW( RPC_WSTR Protseq, UINT MaxCalls, RPC
     return status;
 
   EndpointA = RPCRT4_strdupWtoA(Endpoint);
-  status = RPCRT4_use_protseq(ps, EndpointA);
+  status = RPCRT4_use_protseq(ps, EndpointA, SecurityDescriptor);
   free(EndpointA);
   return status;
 }
@@ -1226,7 +1329,7 @@ RPC_STATUS WINAPI RpcServerUseProtseqA(RPC_CSTR Protseq, unsigned int MaxCalls, 
   if (status != RPC_S_OK)
     return status;
 
-  return RPCRT4_use_protseq(ps, NULL);
+  return RPCRT4_use_protseq(ps, NULL, SecurityDescriptor);
 }
 
 /***********************************************************************
@@ -1246,7 +1349,7 @@ RPC_STATUS WINAPI RpcServerUseProtseqW(RPC_WSTR Protseq, unsigned int MaxCalls, 
   if (status != RPC_S_OK)
     return status;
 
-  return RPCRT4_use_protseq(ps, NULL);
+  return RPCRT4_use_protseq(ps, NULL, SecurityDescriptor);
 }
 
 void RPCRT4_destroy_all_protseqs(void)

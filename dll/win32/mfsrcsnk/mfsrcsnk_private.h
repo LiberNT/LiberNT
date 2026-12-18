@@ -30,6 +30,10 @@ extern IClassFactory *wave_sink_class_factory;
 extern IClassFactory *mp3_sink_class_factory;
 extern IClassFactory *mpeg4_sink_class_factory;
 
+HRESULT mpeg4_sink_create(IMFByteStream *bytestream, IMFMediaType *video_type, IMFMediaType *audio_type,
+        IMFMediaSink **out);
+HRESULT asf_get_stream_language(IMFByteStream *stream, UINT index, WCHAR *buffer, UINT buffer_size);
+
 static inline HRESULT WINAPI class_factory_QueryInterface(IClassFactory *iface, REFIID riid, void **out)
 {
     *out = IsEqualGUID(riid, &IID_IClassFactory) || IsEqualGUID(riid, &IID_IUnknown) ? iface : NULL;

@@ -126,8 +126,18 @@ START_TEST(KdFreezeThaw)
 
     for (Index = 0; Index < Started; Index++)
         Before[Index] = Workers[Index].Iterations;
-    Interval.QuadPart = -10 * 1000 * 20;
-    KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    Interval.QuadPart = -10 * 1000;
+    for (Round = 0; Round < 500; Round++)
+    {
+        for (Index = 0; Index < Started; Index++)
+        {
+            if (Workers[Index].Iterations == Before[Index])
+                break;
+        }
+        if (Index == Started)
+            break;
+        KeDelayExecutionThread(KernelMode, FALSE, &Interval);
+    }
     for (Index = 0; Index < Started; Index++)
     {
         ok(Workers[Index].Iterations > Before[Index], "Processor %lu did not run again after %u freezes\n",

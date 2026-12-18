@@ -1295,7 +1295,9 @@ VOID UDPReceive(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
                              &SearchContext);
   while (AddrFile != NULL) {
     if (DeliverToAll) {
-      if (!IsMulticast || IGMPIsMember(AddrFile, MemberIndex, DstAddress->Address.IPv4Address))
+      if (!IsMulticast ||
+          ((Interface != Loopback || AddrFile->MulticastLoop) &&
+           IGMPIsMember(AddrFile, MemberIndex, DstAddress->Address.IPv4Address)))
       {
           if (UDPDeliverToAddrFile(AddrFile, Interface, IPPacket, IPv4Header, UDPHeader, DataSize))
               Delivered = TRUE;
@@ -1394,7 +1396,8 @@ VOID UDPReceiveUnreachable(PIP_INTERFACE Interface, PIP_PACKET IPPacket)
 static const WFP_SHIM_DISPATCH UDPWfpDispatch =
 {
     UDPWfpInjectSend,
-    UDPWfpInjectReceive
+    UDPWfpInjectReceive,
+    LibTCPWfpInjectStream
 };
 
 VOID

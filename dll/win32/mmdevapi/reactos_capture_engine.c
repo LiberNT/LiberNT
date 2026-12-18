@@ -17,6 +17,7 @@
 #include "mmreg.h"
 #include "audioclient.h"
 
+#include "sddl.h"
 #include "reactos_capture_engine.h"
 
 #ifndef ARRAY_SIZE
@@ -24,10 +25,10 @@
 #endif
 
 #define CAPTURE_REGION_MAGIC 0x41435352 /* RSCA */
-#define CAPTURE_REGION_VERSION 1
+#define CAPTURE_REGION_VERSION 2
 #define CAPTURE_CLIENT_CAPACITY 16
 #define CAPTURE_RING_FRAMES 65536
-#define CAPTURE_MAX_FRAME_SIZE 32
+#define CAPTURE_MAX_FRAME_SIZE 64
 #define CAPTURE_OWNER_RETRY_MS 100
 #define CAPTURE_PREEMPT_TIMEOUT_MS 2000
 #define CAPTURE_PREEMPT_POLL_MS 5
@@ -217,14 +218,40 @@ close_transport(struct reactos_shared_capture_sink *endpoint)
     clear_owner(endpoint);
 }
 
+static INIT_ONCE shared_object_security_once = INIT_ONCE_STATIC_INIT;
+static SECURITY_ATTRIBUTES shared_object_security;
+
+static BOOL CALLBACK
+init_shared_object_security(INIT_ONCE *once, void *param, void **context)
+{
+    PSECURITY_DESCRIPTOR descriptor = NULL;
+
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;GA;;;WD)(A;;GA;;;RC)S:(ML;;NW;;;LW)",
+                                                              SDDL_REVISION_1, &descriptor, NULL))
+        return FALSE;
+    shared_object_security.nLength = sizeof(shared_object_security);
+    shared_object_security.lpSecurityDescriptor = descriptor;
+    shared_object_security.bInheritHandle = FALSE;
+    return TRUE;
+}
+
+SECURITY_ATTRIBUTES *
+reactos_shared_object_security(void)
+{
+    if (!InitOnceExecuteOnce(&shared_object_security_once, init_shared_object_security, NULL, NULL))
+        return NULL;
+    return &shared_object_security;
+}
+
 static HANDLE
 open_client_event(const struct reactos_shared_capture_sink *endpoint, DWORD process_id, DWORD slot_index, BOOL create)
 {
     WCHAR name[128];
 
-    swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.%s.%lu.v1.Client.%lu.%lu",
+    swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.%s.%lu.v2.Client.%lu.%lu",
              endpoint->loopback ? L"Loopback" : L"Capture", endpoint->endpoint_index, process_id, slot_index);
-    return create ? CreateEventW(NULL, FALSE, FALSE, name) : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
+    return create ? CreateEventW(reactos_shared_object_security(), FALSE, FALSE, name)
+                  : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
 }
 
 static void
@@ -300,13 +327,14 @@ create_endpoint(
         endpoint->transport_ops = *transport_ops;
     GetProcessTimes(GetCurrentProcess(), &endpoint->process_start_time, &exit_time, &kernel_time, &user_time);
 
-    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\LiberNT.CoreAudio.%s.%lu.v1",
+    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\LiberNT.CoreAudio.%s.%lu.v2",
              loopback ? L"Loopback" : L"Capture", endpoint_index);
     swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
     format_alive_event_name(alive_name, ARRAY_SIZE(alive_name), GetCurrentProcessId(), &endpoint->process_start_time);
-    endpoint->alive_event = CreateEventW(NULL, TRUE, FALSE, alive_name);
-    endpoint->mutex = CreateMutexW(NULL, FALSE, mutex_name);
-    endpoint->mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, NULL, PAGE_READWRITE, 0, sizeof(*region), mapping_name);
+    endpoint->alive_event = CreateEventW(reactos_shared_object_security(), TRUE, FALSE, alive_name);
+    endpoint->mutex = CreateMutexW(reactos_shared_object_security(), FALSE, mutex_name);
+    endpoint->mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, reactos_shared_object_security(), PAGE_READWRITE, 0,
+                                           sizeof(*region), mapping_name);
     if (endpoint->alive_event && endpoint->mutex && endpoint->mapping)
         endpoint->region = MapViewOfFile(endpoint->mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, sizeof(*region));
     if (!endpoint->region || !lock_region(endpoint))
@@ -509,6 +537,92 @@ void
 reactos_shared_capture_close_sink(struct reactos_shared_capture_sink *sink)
 {
     release_endpoint(sink);
+}
+
+HRESULT
+reactos_shared_capture_live_format(DWORD endpoint_index, WAVEFORMATEXTENSIBLE *format)
+{
+    WCHAR mapping_name[96], mutex_name[104];
+    struct reactos_shared_capture_sink *endpoint;
+    struct shared_capture_region *region = NULL;
+    HANDLE mapping = NULL, mutex = NULL;
+    HRESULT hr = S_FALSE;
+    BOOL locked = FALSE, live = FALSE;
+    UINT32 index;
+
+    if (!format || !InitOnceExecuteOnce(&endpoint_list_init_once, initialize_endpoint_list, NULL, NULL))
+        return E_FAIL;
+
+    EnterCriticalSection(&endpoint_list_lock);
+    for (endpoint = endpoint_list; endpoint; endpoint = endpoint->next)
+    {
+        if (endpoint->endpoint_index == endpoint_index && !endpoint->loopback)
+            break;
+    }
+    if (endpoint)
+    {
+        region = endpoint->region;
+        ++endpoint->reference_count;
+    }
+    LeaveCriticalSection(&endpoint_list_lock);
+
+    if (region)
+    {
+        locked = lock_region(endpoint);
+    }
+    else
+    {
+        swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\LiberNT.CoreAudio.Capture.%lu.v2", endpoint_index);
+        swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
+        mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, mapping_name);
+        mutex = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, mutex_name);
+        if (mapping && mutex)
+            region = MapViewOfFile(mapping, FILE_MAP_READ, 0, 0, sizeof(*region));
+        if (region)
+        {
+            DWORD wait = WaitForSingleObject(mutex, 200);
+
+            locked = wait == WAIT_OBJECT_0 || wait == WAIT_ABANDONED;
+        }
+    }
+
+    if (region && locked && region->magic == CAPTURE_REGION_MAGIC && region->version == CAPTURE_REGION_VERSION)
+    {
+        for (index = 0; index < CAPTURE_CLIENT_CAPACITY; ++index)
+        {
+            const struct shared_capture_slot *slot = &region->clients[index];
+
+            if (slot->occupied && process_record_is_alive(slot->process_id, &slot->process_start_time))
+            {
+                live = TRUE;
+                break;
+            }
+        }
+        live = live || (region->owner_process_id &&
+                        process_record_is_alive(region->owner_process_id, &region->owner_process_start_time));
+        if (live)
+        {
+            *format = region->format;
+            hr = S_OK;
+        }
+    }
+
+    if (region && locked)
+    {
+        if (endpoint)
+            unlock_region(endpoint);
+        else
+            ReleaseMutex(mutex);
+    }
+    if (endpoint)
+        release_endpoint(endpoint);
+    if (region && !endpoint)
+        UnmapViewOfFile(region);
+    if (mapping)
+        CloseHandle(mapping);
+    if (mutex)
+        CloseHandle(mutex);
+    return hr;
 }
 
 HRESULT

@@ -421,6 +421,23 @@ static NTSTATUS KdpWriteDumpFileChunk(_In_ HANDLE FileHandle, _In_ HANDLE EventH
     FileOffset->QuadPart += Length;
     return STATUS_SUCCESS;
 }
+
+/* Direct I/O would lock the frames behind its buffer, which a mapping of arbitrary RAM must not hand out. */
+static NTSTATUS KdpWritePhysicalPages(_In_ HANDLE FileHandle, _In_ HANDLE EventHandle, _In_ PHYSICAL_ADDRESS PhysicalAddress, _In_ ULONG Length, _Out_writes_bytes_(Length) PVOID Buffer, _Inout_ PLARGE_INTEGER FileOffset)
+{
+    MM_COPY_ADDRESS Source;
+    SIZE_T Copied = 0;
+    NTSTATUS Status;
+
+    ASSERT(Buffer != NULL);
+    ASSERT(Length != 0);
+    Source.PhysicalAddress = PhysicalAddress;
+    Status = MmCopyMemory(Buffer, Source, Length, MM_COPY_MEMORY_PHYSICAL, &Copied);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ASSERT(Copied == Length);
+    return KdpWriteDumpFileChunk(FileHandle, EventHandle, Buffer, Length, FileOffset);
+}
 #endif
 
 static VOID KdpQueryCrashControlPolicy(_Out_ PULONG DumpType, _Out_ PBOOLEAN IncludeUserPages)
@@ -432,16 +449,16 @@ static VOID KdpQueryCrashControlPolicy(_Out_ PULONG DumpType, _Out_ PBOOLEAN Inc
     ULONG DefaultFilter = 0;
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"CrashDumpEnabled";
     QueryTable[0].EntryContext = &CrashDumpEnabled;
-    QueryTable[0].DefaultType = REG_DWORD;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[0].DefaultData = &DefaultEnabled;
     QueryTable[0].DefaultLength = sizeof(DefaultEnabled);
-    QueryTable[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[1].Name = L"FilterPages";
     QueryTable[1].EntryContext = &FilterPages;
-    QueryTable[1].DefaultType = REG_DWORD;
+    QueryTable[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[1].DefaultData = &DefaultFilter;
     QueryTable[1].DefaultLength = sizeof(DefaultFilter);
 
@@ -1256,10 +1273,10 @@ BOOLEAN NTAPI KdpInitializeDedicatedCrashDump(_In_ PFILE_OBJECT BootFileObject)
     }
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"DedicatedDumpPartitionType";
     QueryTable[0].EntryContext = &PartitionType;
-    QueryTable[0].DefaultType = REG_DWORD;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[0].DefaultData = &DefaultPartitionType;
     QueryTable[0].DefaultLength = sizeof(DefaultPartitionType);
     RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, L"CrashControl", QueryTable, NULL, NULL);
@@ -1885,7 +1902,7 @@ NTSTATUS NTAPI KdpWriteLiveKernelDump(_In_ PSYSDBG_LIVEDUMP_CONTROL Control, _In
     HANDLE IoEventHandle = NULL;
     LARGE_INTEGER FileOffset;
     PHYSICAL_ADDRESS PhysicalAddress;
-    PVOID MappedAddress;
+    PVOID WriteBuffer = NULL;
     ULONG HeaderSize;
     ULONG SummarySize;
     ULONG BitmapBits;
@@ -1984,7 +2001,8 @@ NTSTATUS NTAPI KdpWriteLiveKernelDump(_In_ PSYSDBG_LIVEDUMP_CONTROL Control, _In
     SummarySize = ALIGN_UP_BY(FIELD_OFFSET(SUMMARY_DUMP64, Buffer) + BitmapBytes, PAGE_SIZE);
     Operation = "allocating the summary dump header";
     Summary = ExAllocatePoolWithTag(NonPagedPool, SummarySize, TAG_LIVE_DUMP);
-    if (!Summary)
+    WriteBuffer = ExAllocatePoolWithTag(NonPagedPool, KDP_LIVE_DUMP_WRITE_SIZE, TAG_LIVE_DUMP);
+    if (!Summary || !WriteBuffer)
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
@@ -2052,16 +2070,9 @@ NTSTATUS NTAPI KdpWriteLiveKernelDump(_In_ PSYSDBG_LIVEDUMP_CONTROL Control, _In
 
         PhysicalAddress.QuadPart = (ULONG64)Bit << PAGE_SHIFT;
         Length = BatchPages << PAGE_SHIFT;
-        MappedAddress = MmMapIoSpace(PhysicalAddress, Length, MmCached);
-        if (!MappedAddress)
-        {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Exit;
-        }
-
+        ASSERT(Length <= KDP_LIVE_DUMP_WRITE_SIZE);
         Operation = "writing physical memory";
-        Status = KdpWriteDumpFileChunk(DumpHandle, IoEventHandle, MappedAddress, Length, &FileOffset);
-        MmUnmapIoSpace(MappedAddress, Length);
+        Status = KdpWritePhysicalPages(DumpHandle, IoEventHandle, PhysicalAddress, Length, WriteBuffer, &FileOffset);
         if (!NT_SUCCESS(Status))
             goto Exit;
 
@@ -2075,6 +2086,8 @@ Exit:
     if (!NT_SUCCESS(Status))
         DPRINT1("KD: Live dump failed while %s (0x%08lx)\n", Operation, Status);
 
+    if (WriteBuffer)
+        ExFreePoolWithTag(WriteBuffer, TAG_LIVE_DUMP);
     if (Summary)
         ExFreePoolWithTag(Summary, TAG_LIVE_DUMP);
     if (BitmapBuffer)

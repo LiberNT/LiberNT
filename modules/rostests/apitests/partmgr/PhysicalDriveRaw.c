@@ -114,6 +114,7 @@ CheckDisk(
         return;
     }
 
+    CheckSeekAndRead(Disk, Number, 0, SectorSize, Buffer);
     CheckSeekAndRead(Disk, Number, SectorSize, SectorSize, Buffer);
     CheckSeekAndRead(Disk, Number, Geometry.DiskSize.QuadPart - SectorSize, SectorSize, Buffer);
 

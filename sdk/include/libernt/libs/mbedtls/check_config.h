@@ -841,6 +841,12 @@
 #error "MBEDTLS_SSL_PROTO_TLS1_3 defined without MBEDTLS_SSL_KEEP_PEER_CERTIFICATE"
 #endif
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY) &&                               \
+    (!defined(MBEDTLS_SSL_PROTO_TLS1_2) || !defined(MBEDTLS_MD5_C) ||      \
+     !defined(MBEDTLS_SHA1_C) || defined(MBEDTLS_USE_PSA_CRYPTO))
+#error "MBEDTLS_SSL_PROTO_TLS1_LEGACY defined, but not all prerequisites"
+#endif
+
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2) &&                                    \
     !(defined(MBEDTLS_KEY_EXCHANGE_RSA_ENABLED) ||                          \
       defined(MBEDTLS_KEY_EXCHANGE_DHE_RSA_ENABLED) ||                      \
