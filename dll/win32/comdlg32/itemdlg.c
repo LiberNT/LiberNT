@@ -126,6 +126,7 @@ typedef struct FileDialogImpl {
     IShellItem *psi_folder;
 
     HWND dlg_hwnd;
+    HHOOK key_hook;
     IExplorerBrowser *peb;
     DWORD ebevents_cookie;
 
@@ -2328,6 +2329,38 @@ static LRESULT CALLBACK dropdown_subclass_proc(HWND hwnd, UINT umessage, WPARAM 
     return CallWindowProcW((WNDPROC)GetPropW(hwnd, L"itemdlg_oldwndproc"), hwnd, umessage, wparam, lparam);
 }
 
+static LRESULT on_browse_up(FileDialogImpl *This);
+
+static LRESULT CALLBACK itemdlg_msgfilter_proc(int code, WPARAM wparam, LPARAM lparam)
+{
+    MSG *msg = (MSG *)lparam;
+    FileDialogImpl *This;
+    WCHAR cls[32];
+    HWND root;
+
+    if (code == MSGF_DIALOGBOX && msg->hwnd && (msg->message == WM_KEYDOWN || msg->message == WM_SYSKEYDOWN))
+    {
+        root = GetAncestor(msg->hwnd, GA_ROOT);
+        This = root ? GetPropW(root, L"itemdlg_this") : NULL;
+        if (This && This->peb)
+        {
+            if (msg->wParam == VK_UP && msg->message == WM_SYSKEYDOWN)
+            {
+                on_browse_up(This);
+                return 1;
+            }
+            if (msg->wParam == VK_BACK && msg->message == WM_KEYDOWN &&
+                GetClassNameW(msg->hwnd, cls, ARRAY_SIZE(cls)) && !lstrcmpiW(cls, L"SysListView32"))
+            {
+                on_browse_up(This);
+                return 1;
+            }
+        }
+    }
+
+    return CallNextHookEx(NULL, code, wparam, lparam);
+}
+
 static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
 {
     FileDialogImpl *This = (FileDialogImpl*)lParam;
@@ -2337,6 +2370,8 @@ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
 
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LPARAM)This);
     This->dlg_hwnd = hwnd;
+    SetPropW(hwnd, L"itemdlg_this", This);
+    This->key_hook = SetWindowsHookExW(WH_MSGFILTER, itemdlg_msgfilter_proc, NULL, GetCurrentThreadId());
 
     hitem = GetDlgItem(This->dlg_hwnd, pshHelp);
     if(hitem) ShowWindow(hitem, SW_HIDE);
@@ -2452,6 +2487,13 @@ static LRESULT on_wm_destroy(FileDialogImpl *This)
 {
     TRACE("%p\n", This);
 
+    if(This->key_hook)
+    {
+        UnhookWindowsHookEx(This->key_hook);
+        This->key_hook = NULL;
+    }
+    RemovePropW(This->dlg_hwnd, L"itemdlg_this");
+
     if(This->peb)
     {
         IExplorerBrowser_Destroy(This->peb);
@@ -2468,12 +2510,54 @@ static LRESULT on_wm_destroy(FileDialogImpl *This)
     return TRUE;
 }
 
+static BOOL browse_selected_folder(FileDialogImpl *This)
+{
+    IShellView *shv;
+    IFolderView *pfv;
+    LPITEMIDLIST pidl;
+    IShellFolder *psf;
+    SFGAOF attrs = SFGAO_FOLDER;
+    int index;
+    BOOL ret = FALSE;
+
+    if (This->options & FOS_PICKFOLDERS)
+        return FALSE;
+
+    if (!This->peb || FAILED(IExplorerBrowser_GetCurrentView(This->peb, &IID_IShellView, (void **)&shv)))
+        return FALSE;
+
+    if (FAILED(IShellView_QueryInterface(shv, &IID_IFolderView, (void **)&pfv)))
+    {
+        IShellView_Release(shv);
+        return FALSE;
+    }
+
+    if (SUCCEEDED(IFolderView_GetFocusedItem(pfv, &index)) &&
+        SUCCEEDED(IFolderView_Item(pfv, index, &pidl)))
+    {
+        if (SUCCEEDED(IFolderView_GetFolder(pfv, &IID_IShellFolder, (void **)&psf)))
+        {
+            LPCITEMIDLIST child = pidl;
+            if (SUCCEEDED(IShellFolder_GetAttributesOf(psf, 1, &child, &attrs)) && (attrs & SFGAO_FOLDER))
+                ret = SUCCEEDED(IExplorerBrowser_BrowseToIDList(This->peb, pidl, SBSP_RELATIVE));
+            IShellFolder_Release(psf);
+        }
+        ILFree(pidl);
+    }
+
+    IFolderView_Release(pfv);
+    IShellView_Release(shv);
+    return ret;
+}
+
 static LRESULT on_idok(FileDialogImpl *This)
 {
     TRACE("%p\n", This);
 
     if(SUCCEEDED(on_default_action(This)))
         EndDialog(This->dlg_hwnd, S_OK);
+    else
+        browse_selected_folder(This);
 
     return FALSE;
 }
@@ -3972,6 +4056,8 @@ static HRESULT WINAPI ICommDlgBrowser3_fnOnDefaultCommand(ICommDlgBrowser3 *ifac
 
     if(SUCCEEDED(hr))
         EndDialog(This->dlg_hwnd, S_OK);
+    else
+        browse_selected_folder(This);
 
     return S_OK;
 }
