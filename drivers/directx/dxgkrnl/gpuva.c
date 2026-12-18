@@ -2166,6 +2166,75 @@ DxgkGpuVaWaitForKmdResetBoundary(
     return AdmissionReopened;
 }
 
+static BOOLEAN
+DxgkpWaitOutKmdReset(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PDXGKRNL_DEVICE Device)
+{
+    LARGE_INTEGER Slice;
+    NTSTATUS WaitStatus;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->KmdExclusiveOwnerThread != PsGetCurrentThread());
+    ASSERT(Adapter->KmdTransactionOwnerThread != PsGetCurrentThread());
+    if (Adapter->State != DxgkAdapterStateStarted ||
+        InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0 ||
+        InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0 ||
+        InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 ||
+        InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) != 0 ||
+        InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0 ||
+        (Device != NULL && InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0) ||
+        PsIsThreadTerminating(PsGetCurrentThread()))
+    {
+        return FALSE;
+    }
+    Slice.QuadPart = -(LONGLONG)(10 * 1000 * 10);
+    WaitStatus = KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, &Slice);
+    if (WaitStatus == STATUS_SUCCESS || WaitStatus == STATUS_ABANDONED)
+    {
+        BOOLEAN StillBlocked = InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) != 0;
+
+        KeReleaseMutex(&Adapter->KmdExclusiveMutex, FALSE);
+        if (StillBlocked)
+            KeDelayExecutionThread(KernelMode, FALSE, &Slice);
+    }
+    return TRUE;
+}
+
+BOOLEAN
+DxgkBeginKmdTransactionAcrossReset(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PDXGKRNL_DEVICE Device)
+{
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Device == NULL || Device->Adapter == Adapter);
+    while (!DxgkBeginKmdTransactionPastMonitorPower(Adapter))
+    {
+        if (!DxgkpWaitOutKmdReset(Adapter, Device))
+            return FALSE;
+    }
+    ASSERT(Adapter->KmdTransactionOwnerThread == PsGetCurrentThread());
+    return TRUE;
+}
+
+BOOLEAN
+DxgkAcquireMiniportCallbackAcrossReset(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PDXGKRNL_DEVICE Device)
+{
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Device == NULL || Device->Adapter == Adapter);
+    while (!DxgkAcquireMiniportCallback(Adapter))
+    {
+        if (!DxgkpWaitOutKmdReset(Adapter, Device))
+            return FALSE;
+    }
+    return TRUE;
+}
+
 static NTSTATUS
 GpuVaExecutePageTableBatch(
     _In_ PDXGKRNL_ADAPTER Adapter,
