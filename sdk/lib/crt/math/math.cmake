@@ -9,6 +9,8 @@ list(APPEND LIBCNTPR_MATH_SOURCE
     math/_dpcomp.c
     math/_dnorm.c
     math/_dexp.c
+    math/libm_sse2/two_to_jby64_head_tail_table.c
+    math/libm_sse2/two_to_jby64_table.c
     math/_dpoly.c
     math/_dscale.c
     math/_dsin.c
@@ -78,7 +80,7 @@ if(ARCH STREQUAL "i386")
     set_source_files_properties(math/trig.c PROPERTIES COMPILE_DEFINITIONS "sin=__libm_sse2_core_sin;cos=__libm_sse2_core_cos;tan=__libm_sse2_core_tan")
     if(CMAKE_C_COMPILER_ID STREQUAL "GNU" OR CMAKE_C_COMPILER_ID STREQUAL "Clang")
         set_source_files_properties(
-            math/i386/set_statfp.c math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
+            math/_dexp.c math/i386/set_statfp.c math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
             math/libm_sse2/asin.c math/libm_sse2/atan.c math/libm_sse2/remainder_piby2.c
             math/exp.c math/log.c math/log10.c math/pow.c math/trig.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
@@ -198,8 +200,6 @@ elseif(ARCH STREQUAL "amd64")
         math/libm_sse2/tanf.c
         math/libm_sse2/tanh.c
         math/libm_sse2/tanhf.c
-        math/libm_sse2/two_to_jby64_head_tail_table.c
-        math/libm_sse2/two_to_jby64_table.c
     )
     list(APPEND LIBCNTPR_MATH_ASM_SOURCE
         math/libm_sse2/fm.inc
@@ -270,8 +270,6 @@ else()
         math/tanf.c
         math/libm_sse2/tanh.c
         math/libm_sse2/tanhf.c
-        math/libm_sse2/two_to_jby64_head_tail_table.c
-        math/libm_sse2/two_to_jby64_table.c
     )
 endif()
 

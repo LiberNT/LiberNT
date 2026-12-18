@@ -7,6 +7,15 @@
 
 #include <apitest.h>
 
+/* Signaling-NaN payload expectations. Black-box probing of Windows 11 with
+   bitwise-constructed inputs shows the reference implementation returns a
+   signaling NaN in the first argument bit-identical on both architectures
+   (0x7ff0000000000001 in, the same bits out; likewise 0x7f800001 for the
+   float helper). The construction helper in this file returns its value in
+   a floating-point register, and on the x87 32-bit ABI the round trip
+   through the register file quiets the payload before the call, so the rows
+   below observe the quieted pattern on the 32-bit build even though the CRT
+   itself propagates the payload bitwise. */
 #ifdef _M_AMD64
 #define DSNAN_BITS 0x7ff0000000000001ULL
 #define FSNAN_BITS 0x7f800001U
@@ -85,6 +94,21 @@ static const DEXP_CASE DCases[] =
     { 0x3ff0000000000000ULL, 0x7ff8000000000001ULL, 0, 0x7ff8000000000001ULL, 2, 7 },
     { 0x7ff0000000000001ULL, 0x3ff0000000000000ULL, 0, DSNAN_BITS, 2, 7 },
     { 0x3ff0000000000000ULL, 0x7ff0000000000001ULL, 0, DSNAN_BITS, 2, 7 },
+    /* range rescue: the unscaled exponential overflows or underflows the
+       representable range, but scaling or the factor brings the final
+       result back into range. Measured bit-exact on Windows 11, amd64
+       and WoW64 identical. */
+    { 0x4086300000000000ULL, 0x3ff0000000000000ULL, -100, 0x79b3e21a464507f9ULL, -1, 7 },
+    { 0x4086080000000000ULL, 0x3ff0000000000000ULL, -5, 0x7f3125fee944f2c3ULL, -1, 7 },
+    { 0x4086300000000000ULL, 0x3ff0000000000000ULL, 100, 0x7ff0000000000000ULL, 1, 34 },
+    { 0x4086300000000000ULL, 0x3ff0000000000000ULL, 0, 0x7ff0000000000000ULL, 1, 34 },
+    { 0xc087400000000000ULL, 0x3ff0000000000000ULL, 60, 0x0098d858a043f397ULL, -1, 7 },
+    { 0xc087480000000000ULL, 0x3ff0000000000000ULL, 0, 0x0000000000000001ULL, -1, 7 },
+    { 0xc087480000000000ULL, 0x3ff0000000000000ULL, -100, 0x0000000000000000ULL, 0, 34 },
+    { 0x4086300000000000ULL, 0x01a56e1fc2f8f359ULL, 0, 0x41aaa19c693b7ac7ULL, -1, 7 },
+    { 0x4086300000000000ULL, 0x3fe0000000000000ULL, -100, 0x79a3e21a464507f9ULL, -1, 7 },
+    { 0x4086300000000000ULL, 0xbff0000000000000ULL, -100, 0xf9b3e21a464507f9ULL, -1, 7 },
+    { 0x4085e00000000000ULL, 0x0000000000000000ULL, -50, 0x0000000000000000ULL, 0, 7 },
 };
 
 static const FDEXP_CASE FCases[] =
@@ -133,6 +157,16 @@ static const FDEXP_CASE FCases[] =
     { 0x3f800000U, 0x7fc00001U, 0, 0x7fc00001U, 2, 7 },
     { 0x7f800001U, 0x3f800000U, 0, FSNAN_BITS, 2, 7 },
     { 0x3f800000U, 0x7f800001U, 0, FSNAN_BITS, 2, 7 },
+    /* range rescue in double precision: the float scaling step underflows
+       or the exponential overflows the float range, but the final result
+       is representable. Measured bit-exact on Windows 11, both arches. */
+    { 0x00000000U, 0x40000000U, -150, 0x00000001U, -1, 7 },
+    { 0x00000000U, 0x3f800000U, -149, 0x00000001U, -1, 7 },
+    { 0x00000000U, 0x3f800000U, -150, 0x00000000U, 0, 34 },
+    { 0x00000000U, 0x40000000U, -151, 0x00000000U, 0, 34 },
+    { 0x42b20000U, 0x3f800000U, -10, 0x7aa8e166U, -1, 7 },
+    { 0x42b00000U, 0x3f800000U, 0, 0x7ef882b7U, -1, 7 },
+    { 0xc2b20000U, 0x3f800000U, 100, 0x314207deU, -1, 7 },
 };
 
 static double D(uint64_t Bits)
