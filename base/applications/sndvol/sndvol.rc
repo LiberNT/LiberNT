@@ -19,7 +19,7 @@
 1 RT_MANIFEST "sndvol.exe.manifest"
 
 IDI_MAIN        ICON "res/sndvol.ico"
-IDI_DEVICE      ICON "../../../dll/cpl/mmsys/resources/speaker.ico"
+IDI_DEVICE      ICON "../../../dll/cpl/sound/res/sound.ico"
 IDI_SOUND       ICON "../../../dll/shellext/stobject/resources/tray/speaker_2.ico"
 IDI_MUTED       ICON "../../../dll/shellext/stobject/resources/tray/speaker_mute.ico"
 IDI_SOUND_LIGHT ICON "../../../dll/shellext/stobject/resources/tray/speaker_2_light.ico"

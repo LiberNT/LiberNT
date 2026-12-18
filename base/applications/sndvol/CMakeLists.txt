@@ -2,7 +2,7 @@
 add_rc_deps(sndvol.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/sndvol.exe.manifest
     ${CMAKE_CURRENT_SOURCE_DIR}/res/sndvol.ico
-    ${REACTOS_SOURCE_DIR}/dll/cpl/mmsys/resources/speaker.ico
+    ${REACTOS_SOURCE_DIR}/dll/cpl/sound/res/sound.ico
     ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/speaker_2.ico
     ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/speaker_mute.ico
     ${REACTOS_SOURCE_DIR}/dll/shellext/stobject/resources/tray/speaker_2_light.ico
