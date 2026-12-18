@@ -3,6 +3,7 @@ list(APPEND SOURCE
     AttributeXml.c
     CDataText.c
     ReferenceWhitespace.c
+    SchemaCategoryRanges.c
     SchemaHexEscape.c
     SchemaQName.c
     TextNodeValue.c
