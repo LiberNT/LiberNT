@@ -19,6 +19,7 @@
  * while the fixed one completes the IRP and exits cleanly.
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <signal.h>
@@ -171,9 +172,20 @@ static void CheckControlDevice(void)
         }
         _exit(2);
     }
+    if (Pid < 0)
+    {
+        fprintf(stderr, "FAIL: the control-device child could not be started: %s\n", strerror(errno));
+        ++Failures;
+        return;
+    }
     {
         int Status = 0;
-        waitpid(Pid, &Status, 0);
+        if (waitpid(Pid, &Status, 0) != Pid)
+        {
+            fprintf(stderr, "FAIL: the control-device child was not waited for: %s\n", strerror(errno));
+            ++Failures;
+            return;
+        }
         if (WIFSIGNALED(Status))
         {
             fprintf(stderr, "FAIL: device control on the control device crashed on the NULL device extension (signal %d)\n",
