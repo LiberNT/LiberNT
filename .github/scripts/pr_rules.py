@@ -262,6 +262,55 @@ def render(pr, result, config):
     return "\n".join(out)
 
 
+MINIMIZE = "mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: RESOLVED}) { clientMutationId } }"
+
+
+HIDDEN = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequestReview { id isMinimized } } }"
+
+
+def own_reviews(gh, number, config):
+    old = config["text"]["review"].split("{comment}")[0]
+    return [r for r in gh.pages(f"/repos/{gh.repo}/pulls/{number}/reviews")
+            if r["user"]["login"] == BOT and r["state"] in ("CHANGES_REQUESTED", "DISMISSED")
+            and (MARKER in (r.get("body") or "") or (r.get("body") or "").startswith(old))]
+
+
+def hidden_reviews(gh, reviews):
+    if not reviews:
+        return set()
+    try:
+        answer = gh.request("POST", "/graphql", {"query": HIDDEN, "variables": {"ids": [r["node_id"] for r in reviews]}})
+    except urllib.error.HTTPError:
+        return set()
+    return {n["id"] for n in (answer.get("data") or {}).get("nodes") or [] if n and n.get("isMinimized")}
+
+
+def resolve_steps(gh, number, reviews, config):
+    text = config["text"]["dismiss"]
+    resolved = f"{text}\n\n{MARKER}"
+    hidden = hidden_reviews(gh, reviews)
+    steps = []
+    for r in reviews:
+        path = f"/repos/{gh.repo}/pulls/{number}/reviews/{r['id']}"
+        if r["state"] == "CHANGES_REQUESTED":
+            steps.append(("PUT", path + "/dismissals", {"message": text, "event": "DISMISS"}))
+        if r.get("body") != resolved:
+            steps.append(("PUT", path, {"body": resolved}))
+        if r["node_id"] not in hidden:
+            steps.append(("POST", "/graphql", {"query": MINIMIZE, "variables": {"id": r["node_id"]}}))
+    return steps
+
+
+def resolve_reviews(gh, number, steps):
+    for method, target, payload in steps:
+        try:
+            answer = gh.request(method, target, payload)
+        except urllib.error.HTTPError as e:
+            answer = {"errors": [e.code]}
+        if answer.get("errors"):
+            print(f"#{number}: {method} {target} failed: {answer['errors']}")
+
+
 def wanted(pr, result, comment):
     return comment is not None or failed(result) or pr.get("author_association") not in MAINTAINER
 
@@ -270,14 +319,15 @@ def apply(gh, pr, result, body, config):
     repo, number = gh.repo, pr["number"]
     comment = next((c for c in gh.pages(f"/repos/{repo}/issues/{number}/comments")
                     if c["user"]["login"] == BOT and MARKER in (c.get("body") or "")), None)
-    reviews = [r for r in gh.pages(f"/repos/{repo}/pulls/{number}/reviews")
-               if r["user"]["login"] == BOT and r["state"] == "CHANGES_REQUESTED"]
-    review = failed(result) and not pr.get("draft") and not reviews
+    reviews = own_reviews(gh, number, config)
+    review = failed(result) and not pr.get("draft") and not any(r["state"] == "CHANGES_REQUESTED" for r in reviews)
+    steps = [] if failed(result) else resolve_steps(gh, number, reviews, config)
     if gh.dry_run:
         print(body if wanted(pr, result, comment) else "(no comment)")
         print(f"#{number}: {'request changes' if review else 'no new review'}"
-              f"{', dismiss the change request' if not failed(result) and reviews else ''}")
+              f"{', %d steps to resolve the change requests' % len(steps) if steps else ''}")
         return
+    resolve_reviews(gh, number, steps)
     if comment is None:
         if not wanted(pr, result, comment):
             return
@@ -288,16 +338,10 @@ def apply(gh, pr, result, body, config):
         try:
             gh.request("POST", f"/repos/{repo}/pulls/{number}/reviews", {
                 "event": "REQUEST_CHANGES",
-                "body": config["text"]["review"].format(comment=comment["html_url"]),
+                "body": config["text"]["review"].format(comment=comment["html_url"]) + f"\n\n{MARKER}",
             })
         except urllib.error.HTTPError as e:
             print(f"#{number}: the review was refused ({e.code}); the comment stays")
-    elif not failed(result):
-        for r in reviews:
-            gh.request("PUT", f"/repos/{repo}/pulls/{number}/reviews/{r['id']}/dismissals", {
-                "message": config["text"]["dismiss"],
-                "event": "DISMISS",
-            })
 
 
 def main():
