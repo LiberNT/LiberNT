@@ -205,7 +205,6 @@ typedef struct _RTL_ADAPTER
 } RTL_ADAPTER, *PRTL_ADAPTER;
 
 extern PKDNET_EXTENSIBILITY_IMPORTS KdNetExtensibilityImports;
-extern BOOLEAN KdNetLocalBroadcast;
 
 RTL_FAMILY
 RtlIdentifyDevice(

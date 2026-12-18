@@ -5,6 +5,7 @@
 #include <devpkey.h>
 #include <poclass.h>
 #include <libernt/drivers/reshubio.h>
+#include <libernt/drivers/acpigpio.h>
 #include <libernt/drivers/inteli2c.h>
 #include <wdmguid.h>
 
@@ -759,6 +760,58 @@ BuspIsControllerReady(
            BuspControllerHasInterface(ControllerPdo, &GUID_DEVINTERFACE_INTEL_I2C);
 }
 
+/* A GPIO controller named by _DEP serves its GeneralPurposeIo regions only once its driver has connected them */
+static
+BOOLEAN
+BuspIsDependencyReady(
+    _In_ PFDO_DEVICE_DATA FdoData,
+    _In_ ACPI_HANDLE Supplier)
+{
+    PPDO_DEVICE_DATA SupplierData;
+
+    if (!BuspDeclaresRegionSpace(Supplier, ACPI_ADR_SPACE_GPIO))
+        return TRUE;
+
+    SupplierData = BuspFindAcpiPdoByHandle(FdoData, Supplier);
+    return SupplierData != NULL && ReadPointerAcquire(&SupplierData->GpioRegion) != NULL;
+}
+
+/* _DEP lists the devices whose operation regions the methods under Handle use (ACPI 6.5, 6.5.8) */
+static
+BOOLEAN
+BuspAreDependenciesReady(
+    _In_ PFDO_DEVICE_DATA FdoData,
+    _In_ ACPI_HANDLE Handle,
+    _In_ BOOLEAN PowerResources)
+{
+    ACPI_STRING Pathname = PowerResources ? "_PR0" : "_DEP";
+    ACPI_BUFFER Buffer = {ACPI_ALLOCATE_BUFFER, NULL};
+    ACPI_OBJECT *Package;
+    BOOLEAN Ready = TRUE;
+    UINT32 Index;
+
+    if (ACPI_FAILURE(AcpiEvaluateObjectTyped(Handle, Pathname, NULL, &Buffer, ACPI_TYPE_PACKAGE)))
+        return TRUE;
+
+    Package = Buffer.Pointer;
+    ASSERT(Package->Type == ACPI_TYPE_PACKAGE);
+    for (Index = 0; Ready && Index < Package->Package.Count; Index++)
+    {
+        ACPI_OBJECT *Element = &Package->Package.Elements[Index];
+
+        if (Element->Type != ACPI_TYPE_LOCAL_REFERENCE || Element->Reference.Handle == NULL)
+            continue;
+
+        if (PowerResources)
+            Ready = BuspAreDependenciesReady(FdoData, Element->Reference.Handle, FALSE);
+        else
+            Ready = BuspIsDependencyReady(FdoData, Element->Reference.Handle);
+    }
+
+    ACPI_FREE(Buffer.Pointer);
+    return Ready;
+}
+
 BOOLEAN
 BuspAreConnectionControllersReady(
     _In_ PPDO_DEVICE_DATA DeviceData)
@@ -770,10 +823,19 @@ BuspAreConnectionControllersReady(
 
     if (!DeviceData->AcpiHandle || !DeviceData->ParentFdo)
         return TRUE;
+
+    FdoData = DeviceData->ParentFdo->DeviceExtension;
+
+    /* The power resources for D0 are turned on when the device starts, by methods their own _DEP covers */
+    if (!BuspAreDependenciesReady(FdoData, DeviceData->AcpiHandle, FALSE) ||
+        !BuspAreDependenciesReady(FdoData, DeviceData->AcpiHandle, TRUE))
+    {
+        return FALSE;
+    }
+
     if (ACPI_FAILURE(BuspGetCurrentResources(DeviceData->AcpiHandle, &Buffer)))
         return TRUE;
 
-    FdoData = DeviceData->ParentFdo->DeviceExtension;
     for (Resource = Buffer.Pointer;
          Resource->Type != ACPI_RESOURCE_TYPE_END_TAG;
          Resource = ACPI_NEXT_RESOURCE(Resource))
@@ -3860,17 +3922,10 @@ Bus_PDO_QueryDeviceId(
                 {
                     for (i = 0; i < Device->pnp.cid_list->Count; i++)
                     {
-                        length += (ULONG)swprintf(&temp[length],
-                                                  RTL_NUMBER_OF(temp) - length,
-                                                  L"ACPI\\%hs",
-                                                  Device->pnp.cid_list->Ids[i].String);
-                        temp[length++] = UNICODE_NULL;
-
-                        length += (ULONG)swprintf(&temp[length],
-                                                  RTL_NUMBER_OF(temp) - length,
-                                                  L"*%hs",
-                                                  Device->pnp.cid_list->Ids[i].String);
-                        temp[length++] = UNICODE_NULL;
+                        ASSERT(length < RTL_NUMBER_OF(temp));
+                        length += AcpiFormatCompatibleId(&temp[length],
+                                                         RTL_NUMBER_OF(temp) - length - 1,
+                                                         Device->pnp.cid_list->Ids[i].String);
                     }
                 }
 

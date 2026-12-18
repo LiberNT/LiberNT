@@ -131,6 +131,7 @@ WEAK void _mm_pause(void) { __builtin_ia32_pause(); }
 WEAK void _mm_lfence(void) { __builtin_ia32_lfence(); }
 WEAK void _mm_sfence(void) { __builtin_ia32_sfence(); }
 WEAK void _mm_clflush(void const *Address) { __builtin_ia32_clflush(Address); }
+WEAK void _mm_clflushopt(void const *Address) { __asm__ __volatile__(".byte 0x66; clflush %0" : "+m"(*(volatile char *)Address)); }
 
 /* Interlocked operations */
 WEAK LONG _InterlockedIncrement(LONG volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
@@ -288,7 +289,7 @@ static void HostSehSignal(int Signal, siginfo_t *Info, void *Context)
         signal(Signal, SIG_DFL);
         return;
     }
-    HostSehRaise(Signal == SIGBUS ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
+    HostSehRaise(Signal == SIGBUS && Info->si_code == BUS_ADRALN ? STATUS_DATATYPE_MISALIGNMENT : STATUS_ACCESS_VIOLATION, Info->si_addr);
 }
 
 __attribute__((constructor)) static VOID HostSehInstall(VOID)
@@ -752,6 +753,10 @@ WEAK PSLIST_ENTRY ExpInterlockedPopEntrySList(PSLIST_HEADER ListHead)
 WEAK PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead) { PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region; ListHead->Region = 0; ListHead->Alignment = 0; return First; }
 WEAK USHORT ExQueryDepthSList(PSLIST_HEADER ListHead) { return (USHORT)ListHead->Alignment; }
 WEAK VOID NTAPI RtlInitializeSListHead(PSLIST_HEADER ListHead) { ListHead->Alignment = 0; ListHead->Region = 0; }
+#if defined(_WIN64) && !defined(_NTSYSTEM_) && (defined(_NTDRIVER_) || defined(_NTDDK_) || defined(_NTIFS_) || defined(_NTHAL_) || !defined(_NTOSP_))
+/* Outside the kernel image the 64-bit headers import this routine instead of expanding it */
+WEAK VOID InitializeSListHead(PSLIST_HEADER ListHead) { RtlInitializeSListHead(ListHead); }
+#endif
 
 /* A host thread has no processor context the kernel could use: the capture is empty */
 WEAK VOID NTAPI RtlCaptureContext(PCONTEXT ContextRecord) { RtlZeroMemory(ContextRecord, sizeof(*ContextRecord)); }
@@ -1554,10 +1559,10 @@ WCHAR *wcsrchr(const WCHAR *s, WCHAR c) { const WCHAR *r = NULL; for (;; s++) { 
 WCHAR *wcsstr(const WCHAR *s, const WCHAR *n) { size_t l = wcslen(n); if (!l) return (WCHAR *)s; for (; *s; s++) if (!wcsncmp(s, n, l)) return (WCHAR *)s; return NULL; }
 int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Arguments)
 {
-    /* Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
+    /* A result that fills the buffer has no terminator. Windows rules: %s, %c and %ws take wide arguments, %S and %hs narrow ones, %wZ a UNICODE_STRING, %Z an ANSI_STRING */
     size_t Out = 0;
     char Spec[32], Text[128];
-#define HOST_PUT(c) do { if (Out + 1 < Count) Buffer[Out] = (WCHAR)(c); Out++; } while (0)
+#define HOST_PUT(c) do { if (Out < Count) Buffer[Out] = (WCHAR)(c); Out++; } while (0)
     while (*Format)
     {
         size_t s = 0;
@@ -1706,9 +1711,9 @@ int _vsnwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, va_list Argume
         if (*Format)
             Format++;
     }
-    if (Count)
-        Buffer[Out < Count ? Out : Count - 1] = 0;
-    return Out < Count ? (int)Out : -1;
+    if (Out < Count)
+        Buffer[Out] = 0;
+    return Out <= Count ? (int)Out : -1;
 #undef HOST_PUT
 }
 int _snwprintf(WCHAR *Buffer, size_t Count, const WCHAR *Format, ...) { va_list ap; int n; va_start(ap, Format); n = _vsnwprintf(Buffer, Count, Format, ap); va_end(ap); return n; }

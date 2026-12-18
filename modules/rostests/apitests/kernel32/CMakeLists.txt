@@ -159,6 +159,7 @@ list(APPEND SOURCE
     interlck.c
     IoCompletion.c
     CancelIoEx.c
+    CreateProcessParameters.c
     IsDBCSLeadByteEx.c
     JapaneseCalendar.c
     JobObject.c
@@ -170,6 +171,7 @@ list(APPEND SOURCE
     LoadLibraryAlteredSearchPath.c
     LoadLibraryEmptyName.c
     LoadLibraryExW.c
+    LoaderForwards.c
     LockFileClose.c
     LockFileEx.c
     OpenFileByIdRename.c

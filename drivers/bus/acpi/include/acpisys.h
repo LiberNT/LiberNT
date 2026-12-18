@@ -95,6 +95,7 @@ typedef struct _PDO_DEVICE_DATA
     KSPIN_LOCK ThermalPendingIrpLock;
     EX_RUNDOWN_REF ThermalWorkRundown;
     volatile LONG ThermalStopping;
+    PVOID GpioRegion;
 
 } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
 
@@ -266,6 +267,12 @@ NTSTATUS NTAPI AcpiInterfaceNotificationsRegister(PDEVICE_OBJECT Context, PDEVIC
 VOID NTAPI AcpiInterfaceNotificationsUnregister(PDEVICE_OBJECT Context, PDEVICE_NOTIFY_CALLBACK NotificationHandler);
 
 BOOLEAN AcpiHardwareIdContains(PPDO_DEVICE_DATA DeviceData, PCWSTR HardwareId);
+
+ULONG
+AcpiFormatCompatibleId(
+    _Out_writes_to_(Count, return) PWCHAR Buffer,
+    _In_ ULONG Count,
+    _In_ PCSTR Cid);
 ACPI_STATUS BuspGetCurrentResources(_In_ ACPI_HANDLE Handle, _Inout_ ACPI_BUFFER *Buffer);
 ACPI_STATUS BuspGetPossibleResources(_In_ ACPI_HANDLE Handle, _Inout_ ACPI_BUFFER *Buffer);
 ACPI_STATUS BuspSetCurrentResources(_In_ ACPI_HANDLE Handle, _In_ ACPI_BUFFER *Buffer);
@@ -311,6 +318,15 @@ Bus_StartFdo (
 BOOLEAN
 BuspAreConnectionControllersReady(
     PPDO_DEVICE_DATA DeviceData);
+
+BOOLEAN
+BuspDeclaresRegionSpace(
+    ACPI_HANDLE Device,
+    UINT8 SpaceId);
+
+VOID
+Bus_InvalidateUnreportedRelations(
+    PFDO_DEVICE_DATA FdoData);
 
 PCHAR
 DbgDeviceIDString(
@@ -448,5 +464,17 @@ VOID
 Bus_InterfaceDereference (
     PVOID Context
    );
+
+NTSTATUS
+NTAPI
+AcpiGpioRegionConnect(
+    _In_ PVOID InterfaceContext,
+    _In_ PACPI_GPIO_REGION_ACCESS Access,
+    _In_ PVOID AccessContext);
+
+VOID
+NTAPI
+AcpiGpioRegionDisconnect(
+    _In_ PVOID InterfaceContext);
 
 /* EOF */

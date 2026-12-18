@@ -14,11 +14,13 @@ static CHAR SerialByte = (CHAR)-1, KeyboardByte = (CHAR)-1;
 
 BOOLEAN KdpNetPollBreakIn(VOID) { return FALSE; }
 
-CHAR KdbpTryGetCharSerial(ULONG Retry)
+CHAR KdbpTryGetCharSerial(ULONG Retry) { return (CHAR)-1; }
+
+BOOLEAN NTAPI KdPortGetByteEx(PCPPORT Port, PUCHAR Byte)
 {
-    (void)Retry;
     SerialReads++;
-    return SerialByte;
+    *Byte = (UCHAR)SerialByte;
+    return SerialByte != (CHAR)-1;
 }
 
 /* Reading the controller's data port takes the byte from whoever was waiting for it */

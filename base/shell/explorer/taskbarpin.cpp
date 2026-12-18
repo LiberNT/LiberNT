@@ -11,6 +11,7 @@
 #include <taskbarpinicon.h>
 #include <olectl.h>
 #include <propsys.h>
+#include <winbase_undoc.h>
 
 static const PROPERTYKEY TaskbarPinPkeyAppUserModelId =
     { { 0x9f4c2855, 0x9f79, 0x4b39, { 0xa8, 0xd0, 0xe1, 0xd4, 0x2d, 0xe1, 0xd5, 0xf3 } }, 5 };
@@ -127,7 +128,7 @@ TaskbarPin_ResolveTarget(PCWSTR pszSource, CStringW &Target)
 }
 
 HRESULT
-TaskbarPin_Launch(PCWSTR pszSource, HANDLE *phProcess)
+TaskbarPin_Launch(PCWSTR pszSource, HMONITOR hMonitor, HANDLE *phProcess)
 {
     if (!phProcess)
         return E_POINTER;
@@ -211,7 +212,8 @@ TaskbarPin_Launch(PCWSTR pszSource, HANDLE *phProcess)
         if (CommandLine.GetLength() >= 32767)
             return HRESULT_FROM_WIN32(ERROR_FILENAME_EXCED_RANGE);
         STARTUPINFOW Startup = { sizeof(Startup) };
-        Startup.dwFlags = STARTF_USESHOWWINDOW;
+        Startup.dwFlags = STARTF_USESHOWWINDOW | STARTF_SHELLPRIVATE;
+        Startup.hStdOutput = hMonitor;
         Startup.wShowWindow = (WORD)ShowCommand;
         PROCESS_INFORMATION Process = {};
         BOOL Started = CreateProcessW(Target, CommandLine.GetBuffer(), NULL, NULL, FALSE, 0, NULL, Directory.IsEmpty() ? NULL : Directory.GetString(), &Startup, &Process);
@@ -228,7 +230,8 @@ TaskbarPin_Launch(PCWSTR pszSource, HANDLE *phProcess)
     }
 
     SHELLEXECUTEINFOW Execute = { sizeof(Execute) };
-    Execute.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+    Execute.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI | SEE_MASK_HMONITOR;
+    Execute.hMonitor = hMonitor;
     Execute.lpVerb = L"runas";
     Execute.lpFile = Target;
     Execute.lpParameters = Arguments.IsEmpty() ? NULL : Arguments.GetString();
@@ -765,7 +768,7 @@ TaskbarPin_GetRelaunch(HWND hWnd, CStringW &Command, CStringW &Name, BOOL *pbPre
 }
 
 HRESULT
-TaskbarPin_LaunchCommand(PCWSTR pszCommand, HANDLE *phProcess)
+TaskbarPin_LaunchCommand(PCWSTR pszCommand, HMONITOR hMonitor, HANDLE *phProcess)
 {
     CStringW Target, Arguments, CommandLine;
 
@@ -776,6 +779,8 @@ TaskbarPin_LaunchCommand(PCWSTR pszCommand, HANDLE *phProcess)
         return HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT);
     CommandLine = pszCommand;
     STARTUPINFOW Startup = { sizeof(Startup) };
+    Startup.dwFlags = STARTF_SHELLPRIVATE;
+    Startup.hStdOutput = hMonitor;
     PROCESS_INFORMATION Process = {};
     BOOL Started = CreateProcessW(Target, CommandLine.GetBuffer(), NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process);
     DWORD Error = Started ? ERROR_SUCCESS : GetLastError();

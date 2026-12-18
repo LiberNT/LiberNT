@@ -352,13 +352,19 @@ IntSetDefaultRegion(PDC pdc)
     PSURFACE pSurface;
     PREGION prgn;
     RECTL rclWnd, rclClip;
+    SIZEL sizl;
 
     IntGdiReleaseRaoRgn(pdc);
 
+    /* A display DC takes over the size of a new mode only when it draws next */
+    sizl = pdc->dclevel.sizl;
+    if (pdc->dctype == DCTYPE_DIRECT && !(pdc->fs & DC_REDIRECTION))
+        PDEVOBJ_sizl(pdc->ppdev, &sizl);
+
     rclWnd.left   = 0;
     rclWnd.top    = 0;
-    rclWnd.right  = pdc->dclevel.sizl.cx;
-    rclWnd.bottom = pdc->dclevel.sizl.cy;
+    rclWnd.right  = sizl.cx;
+    rclWnd.bottom = sizl.cy;
     rclClip = rclWnd;
 
     //EngAcquireSemaphoreShared(pdc->ppdev->hsemDevLock);

@@ -153,6 +153,7 @@ acpi_power_get_list_state (
 {
 	int result = 0, state1;
 	UINT32 i = 0;
+	struct acpi_power_resource *resource = NULL;
 
 	if (!list || !state)
 		return_VALUE(-1);
@@ -160,14 +161,21 @@ acpi_power_get_list_state (
 	/* The state of the list is 'on' IFF all resources are 'on'. */
 
 	for (i=0; i<list->count; i++) {
-		/*
-		 * The state of the power resource can be obtained by
-		 * using the ACPI handle. In such case it is unnecessary to
-		 * get the Power resource first and then get its state again.
-		 */
-		result = acpi_power_get_state(list->handles[i], &state1);
-		if (result)
-			return result;
+		/* _STA may read a GeneralPurposeIo pin that the resource's _ON has not written yet, fixing its direction */
+		if (acpi_power_get_context(list->handles[i], &resource)) {
+			result = acpi_power_get_state(list->handles[i], &state1);
+			if (result)
+				return result;
+		} else {
+			ExAcquireFastMutex(&resource->resource_lock);
+			ASSERT(resource->device->power.state == ACPI_STATE_D0 ||
+			       resource->device->power.state == ACPI_STATE_D3_HOT ||
+			       resource->device->power.state == ACPI_STATE_UNKNOWN);
+			ASSERT(list_empty(&resource->reference) || resource->device->power.state == ACPI_STATE_D0);
+			state1 = (resource->device->power.state == ACPI_STATE_D0) ?
+				ACPI_POWER_RESOURCE_STATE_ON : ACPI_POWER_RESOURCE_STATE_OFF;
+			ExReleaseFastMutex(&resource->resource_lock);
+		}
 
 		*state = state1;
 

@@ -166,6 +166,7 @@ extern void func_LCMapString(void);
 extern void func_LoadLibraryAlteredSearchPath(void);
 extern void func_LoadLibraryEmptyName(void);
 extern void func_LoadLibraryExW(void);
+extern void func_LoaderForwards(void);
 extern void func_LockFileClose(void);
 extern void func_LockFileEx(void);
 extern void func_QuantumRoundRobin(void);
@@ -319,6 +320,7 @@ extern void func_XState(void);
 extern void func_FileSecurityCache(void);
 
 extern void func_CheckForReadOnlyResource(void);
+extern void func_CreateProcessParameters(void);
 extern void func_IsValidRelativeSecurityDescriptor(void);
 extern void func_LoadStringBase(void);
 extern void func_NamedPipeAttribute(void);
@@ -493,6 +495,7 @@ const struct test winetest_testlist[] =
     { "LoadLibraryAlteredSearchPath", func_LoadLibraryAlteredSearchPath },
     { "LoadLibraryEmptyName",        func_LoadLibraryEmptyName },
     { "LoadLibraryExW",              func_LoadLibraryExW },
+    { "LoaderForwards",              func_LoaderForwards },
     { "LockFileClose",               func_LockFileClose },
     { "LockFileEx",                  func_LockFileEx },
     { "SignaturePolicyCatalog",         func_SignaturePolicyCatalog },
@@ -642,6 +645,7 @@ const struct test winetest_testlist[] =
     { "MapViewOfFile3", func_MapViewOfFile3 },
     { "TokenExports", func_TokenExports },
     { "CheckForReadOnlyResource", func_CheckForReadOnlyResource },
+    { "CreateProcessParameters",     func_CreateProcessParameters },
     { "IsValidRelativeSecurityDescriptor", func_IsValidRelativeSecurityDescriptor },
     { "LoadStringBase", func_LoadStringBase },
     { "NamedPipeAttribute", func_NamedPipeAttribute },

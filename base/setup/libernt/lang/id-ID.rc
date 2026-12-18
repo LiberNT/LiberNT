@@ -303,6 +303,7 @@ BEGIN
     IDS_LICENSE_CONFIRM "I have a Windows license and I accept these terms"
     IDS_LICENSE_ACCEPT "Accept"
     IDS_LICENSE_DECLINE "Don't accept"
+    IDS_OOBE_APP_SUBSTITUTED "%s was not installed. %s was installed instead."
 END
 
 /* Progress Strings */
@@ -337,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Selesai"
     IDS_REG_REGHIVEUPDATE "Memperbarui kumpulan registri"
     IDS_REG_IMPORTFILE "Memasukkan %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Memperbarui pengaturan registri tampilan"
     IDS_REG_LOCALESETTINGSUPDATE "Memperbarui pengaturan lokal"
     IDS_REG_ADDKBLAYOUTS "Adding keyboard layouts"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Memperbarui pengaturan tata letak papan ketik"

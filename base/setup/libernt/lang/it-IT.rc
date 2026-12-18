@@ -303,6 +303,7 @@ BEGIN
     IDS_LICENSE_CONFIRM "Possiedo una licenza di Windows e accetto queste condizioni"
     IDS_LICENSE_ACCEPT "Accetta"
     IDS_LICENSE_DECLINE "Rifiuta"
+    IDS_OOBE_APP_SUBSTITUTED "%s non è stato installato. Al suo posto è stato installato %s."
 END
 
 /* Progress Strings */
@@ -337,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Fatto"
     IDS_REG_REGHIVEUPDATE "Aggiornamento degli hive del Registro di sistema"
     IDS_REG_IMPORTFILE "Importazione di %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Aggiornamento delle impostazioni dello schermo nel Registro di sistema"
     IDS_REG_LOCALESETTINGSUPDATE "Aggiornamento delle impostazioni internazionali"
     IDS_REG_ADDKBLAYOUTS "Aggiunta dei layout di tastiera"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Aggiornamento delle impostazioni del layout di tastiera"

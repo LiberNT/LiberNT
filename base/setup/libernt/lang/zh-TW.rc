@@ -313,6 +313,7 @@ BEGIN
     IDS_LICENSE_CONFIRM "我擁有 Windows 授權並接受這些條款"
     IDS_LICENSE_ACCEPT "接受"
     IDS_LICENSE_DECLINE "不接受"
+    IDS_OOBE_APP_SUBSTITUTED "未安裝 %s，已改為安裝 %s。"
 END
 
 /* Progress Strings */
@@ -347,7 +348,6 @@ BEGIN
     IDS_REG_DONE "完成"
     IDS_REG_REGHIVEUPDATE "正在更新登錄 Hive"
     IDS_REG_IMPORTFILE "正在匯入 %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "正在更新顯示登錄設定"
     IDS_REG_LOCALESETTINGSUPDATE "正在更新地區設定"
     IDS_REG_ADDKBLAYOUTS "正在新增鍵盤配置"
     IDS_REG_KEYBOARDSETTINGSUPDATE "正在更新鍵盤配置設定"

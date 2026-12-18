@@ -122,6 +122,7 @@ set(COMPAT_RUNTIME_MODULES
     ddraw
     devmgr
     dhcpcsvc
+    diasymreader
     dinput8
     directmanipulation
     dnsapi
@@ -184,6 +185,7 @@ set(COMPAT_RUNTIME_MODULES
     libpng
     libtiff
     libxslt
+    lntcmd
     lnttheme
     loadperf
     logoncli
@@ -213,6 +215,8 @@ set(COMPAT_RUNTIME_MODULES
     mlang
     mmcshext
     mmdevapi
+    monofusion
+    monohost
     mp3dmod
     mpr
     mprapi
@@ -291,7 +295,6 @@ set(COMPAT_RUNTIME_MODULES
     ntdsapi
     ntlanman
     ntmarta
-    ntobjshex
     objsel
     odbc32
     odbccp32
