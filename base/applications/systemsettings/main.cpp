@@ -988,7 +988,10 @@ protected:
                 m_SearchBrush = NULL;
                 m_NavButtons.Destroy();
                 if (m_NavImages)
+                {
+                    SendMessageW(m_NavTree, TVM_SETIMAGELIST, TVSIL_NORMAL, (LPARAM)NULL);
                     ImageList_Destroy(m_NavImages);
+                }
                 m_NavImages = NULL;
                 if (m_NavFilledImages)
                     ImageList_Destroy(m_NavFilledImages);
