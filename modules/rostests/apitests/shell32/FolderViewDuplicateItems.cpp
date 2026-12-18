@@ -259,9 +259,21 @@ START_TEST(FolderViewDuplicateItems)
         }
         if (View && SUCCEEDED(View->ItemCount(SVGIO_ALLVIEW, &Count)) && Count < 3 && Cookie)
         {
+            const ULONGLONG Deadline = GetTickCount64() + 10000;
+            ULONGLONG Now;
             MSG Message;
-            while (!Sink.m_Done && GetMessageW(&Message, NULL, 0, 0) > 0)
+            while (!Sink.m_Done && (Now = GetTickCount64()) < Deadline)
             {
+                if (MsgWaitForMultipleObjectsEx(0, NULL, static_cast<DWORD>(Deadline - Now),
+                                                QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
+                    break;
+                if (!PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+                    continue;
+                if (Message.message == WM_QUIT)
+                {
+                    PostQuitMessage(static_cast<int>(Message.wParam));
+                    break;
+                }
                 TranslateMessage(&Message);
                 DispatchMessageW(&Message);
             }
