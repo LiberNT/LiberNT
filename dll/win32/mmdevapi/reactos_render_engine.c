@@ -20,8 +20,12 @@
 #include "ks.h"
 #include "ksmedia.h"
 
+#include "wine/debug.h"
+
 #include "reactos_capture_engine.h"
 #include "reactos_render_engine.h"
+
+WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 
 #ifndef ARRAY_SIZE
 #define ARRAY_SIZE(array) (sizeof(array) / sizeof((array)[0]))
@@ -44,6 +48,9 @@
 #define RENDER_PREEMPT_TIMEOUT_MS 2000
 #define RENDER_PREEMPT_POLL_MS 5
 #define RENDER_CLOCK_READ_ATTEMPTS 64
+#define RENDER_HOST_RETRY_MS 1000
+#define RENDER_HOST_IDLE_MS 1000
+#define RENDER_HOST_IDLE_ROUNDS 2
 
 struct shared_render_slot
 {
@@ -110,6 +117,9 @@ struct local_render_endpoint
     struct pending_render_chunk *pending_chunks;
     HANDLE client_events[RENDER_CLIENT_CAPACITY];
     DWORD event_tokens[RENDER_CLIENT_CAPACITY];
+    /* The device refused this process: the audio service plays the endpoint for it */
+    BOOL owner_denied;
+    DWORD host_request_tick;
 };
 
 struct reactos_shared_render_client
@@ -489,10 +499,30 @@ allocate_client_slot_locked(
 }
 
 static HRESULT
+request_host(struct local_render_endpoint *endpoint, BOOL require_success)
+{
+    HRESULT hr;
+
+    if (!endpoint->transport_ops.request_host)
+        return require_success ? AUDCLNT_E_ENDPOINT_CREATE_FAILED : S_OK;
+    if (!require_success && endpoint->host_request_tick &&
+        GetTickCount() - endpoint->host_request_tick < RENDER_HOST_RETRY_MS)
+        return S_OK;
+    endpoint->host_request_tick = GetTickCount();
+    if (!endpoint->host_request_tick)
+        endpoint->host_request_tick = 1;
+
+    hr = endpoint->transport_ops.request_host(endpoint->endpoint_index, &endpoint->format);
+    if (FAILED(hr))
+        hr = AUDCLNT_E_ENDPOINT_CREATE_FAILED;
+    return require_success ? hr : S_OK;
+}
+
+static HRESULT
 create_transport(struct local_render_endpoint *endpoint, BOOL require_success)
 {
     void *transport = NULL;
-    BOOL create_here = FALSE;
+    BOOL create_here = FALSE, host_needed = FALSE;
     HRESULT hr;
 
     if (!lock_endpoint(endpoint))
@@ -510,7 +540,11 @@ create_transport(struct local_render_endpoint *endpoint, BOOL require_success)
         return require_success ? AUDCLNT_E_DEVICE_IN_USE : S_OK;
     }
 
-    if (!endpoint->region->owner_process_id)
+    if (!endpoint->region->owner_process_id && endpoint->owner_denied)
+    {
+        host_needed = TRUE;
+    }
+    else if (!endpoint->region->owner_process_id)
     {
         endpoint->region->owner_process_id = GetCurrentProcessId();
         endpoint->region->owner_process_start_time = endpoint->process_start_time;
@@ -525,6 +559,8 @@ create_transport(struct local_render_endpoint *endpoint, BOOL require_success)
     }
     unlock_endpoint(endpoint);
 
+    if (host_needed)
+        return request_host(endpoint, require_success);
     if (!create_here)
         return S_OK;
 
@@ -554,8 +590,12 @@ create_transport(struct local_render_endpoint *endpoint, BOOL require_success)
     if (FAILED(hr))
     {
         clear_owner_locked(endpoint);
+        if (hr == E_ACCESSDENIED && endpoint->transport_ops.request_host)
+            endpoint->owner_denied = TRUE;
         unlock_endpoint(endpoint);
         SetEvent(endpoint->wake_event);
+        if (endpoint->owner_denied)
+            return request_host(endpoint, require_success);
         return require_success ? hr : S_OK;
     }
 
@@ -765,7 +805,8 @@ open_client_event(DWORD endpoint_index, DWORD process_id, DWORD slot_index, BOOL
     WCHAR name[112];
 
     /* The slot identity survives Reset, which changes the queued-data token. */
-    swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.Render.%lu.v2.Client.%lu.%lu", endpoint_index, process_id, slot_index);
+    swprintf(name, ARRAY_SIZE(name), L"%sLiberNT.CoreAudio.Render.%lu.v2.Client.%lu.%lu", reactos_audio_namespace(),
+             endpoint_index, process_id, slot_index);
     return create ? CreateEventW(reactos_shared_object_security(), FALSE, FALSE, name)
                   : OpenEventW(EVENT_MODIFY_STATE, FALSE, name);
 }
@@ -1224,7 +1265,8 @@ create_local_endpoint(
     if (!get_current_process_start_time(&endpoint->process_start_time))
         ZeroMemory(&endpoint->process_start_time, sizeof(endpoint->process_start_time));
 
-    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\LiberNT.CoreAudio.Render.%lu.v4", endpoint_index);
+    swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"%sLiberNT.CoreAudio.Render.%lu.v4", reactos_audio_namespace(),
+             endpoint_index);
     swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
     swprintf(wake_name, ARRAY_SIZE(wake_name), L"%s.Wake", mapping_name);
 
@@ -1325,7 +1367,8 @@ reactos_shared_render_live_format(DWORD endpoint_index, WAVEFORMATEXTENSIBLE *fo
 
     if (!region)
     {
-        swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"Local\\LiberNT.CoreAudio.Render.%lu.v4", endpoint_index);
+        swprintf(mapping_name, ARRAY_SIZE(mapping_name), L"%sLiberNT.CoreAudio.Render.%lu.v4", reactos_audio_namespace(),
+                 endpoint_index);
         swprintf(mutex_name, ARRAY_SIZE(mutex_name), L"%s.Lock", mapping_name);
         mapping = OpenFileMappingW(FILE_MAP_READ, FALSE, mapping_name);
         mutex = OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, mutex_name);
@@ -1843,4 +1886,73 @@ HANDLE
 reactos_shared_render_get_event(struct reactos_shared_render_client *client)
 {
     return client->event;
+}
+
+HRESULT
+reactos_shared_render_host(
+    DWORD endpoint_index,
+    const WAVEFORMATEXTENSIBLE *format,
+    const struct reactos_render_transport_ops *transport_ops,
+    HANDLE ready_event)
+{
+    struct local_render_endpoint *endpoint;
+    UINT32 idle_rounds = 0;
+    BOOL owner;
+    HRESULT hr;
+
+    if (!format || !transport_ops || !transport_ops->create || !transport_ops->destroy || !transport_ops->start ||
+        !transport_ops->stop || !transport_ops->writable_frames || !transport_ops->period_frames ||
+        !transport_ops->completed_frames || !transport_ops->queue_frames || !transport_ops->software_gains ||
+        transport_ops->request_host || !format->Format.nBlockAlign || format->Format.nChannels > RENDER_MAX_CHANNELS)
+        return E_INVALIDARG;
+
+    hr = create_local_endpoint(endpoint_index, format, transport_ops, &endpoint);
+    if (FAILED(hr))
+    {
+        ERR("Cannot open the shared objects of endpoint %lu: 0x%08lx\n", endpoint_index, hr);
+        return hr;
+    }
+
+    hr = create_transport(endpoint, TRUE);
+    if (FAILED(hr))
+        ERR("Cannot open endpoint %lu: 0x%08lx\n", endpoint_index, hr);
+    if (SUCCEEDED(hr) && lock_endpoint(endpoint))
+    {
+        owner = owner_is_current_process_locked(endpoint);
+        unlock_endpoint(endpoint);
+        if (!owner)
+            hr = S_FALSE;
+    }
+    if (hr == S_OK)
+    {
+        endpoint->worker_thread = CreateThread(NULL, 0, render_worker, endpoint, 0, NULL);
+        if (!endpoint->worker_thread)
+            hr = HRESULT_FROM_WIN32(GetLastError());
+    }
+    if (hr != S_OK)
+    {
+        destroy_local_endpoint(endpoint);
+        return hr;
+    }
+    SetThreadPriority(endpoint->worker_thread, THREAD_PRIORITY_TIME_CRITICAL);
+    SetEvent(endpoint->wake_event);
+    if (ready_event)
+        SetEvent(ready_event);
+
+    while (idle_rounds < RENDER_HOST_IDLE_ROUNDS &&
+           WaitForSingleObject(endpoint->worker_thread, RENDER_HOST_IDLE_MS) == WAIT_TIMEOUT)
+    {
+        BOOL clients = FALSE;
+
+        if (lock_endpoint(endpoint))
+        {
+            remove_stale_clients_locked(endpoint);
+            clients = region_has_clients(endpoint->region);
+            unlock_endpoint(endpoint);
+        }
+        idle_rounds = clients ? 0 : idle_rounds + 1;
+    }
+
+    destroy_local_endpoint(endpoint);
+    return S_OK;
 }
