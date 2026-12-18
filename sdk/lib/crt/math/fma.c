@@ -69,14 +69,17 @@ double __cdecl fma(double x, double y, double z)
 	nz = normalize(z);
 
 	if (nx.e >= ZEROINFNAN || ny.e >= ZEROINFNAN) {
-		double r = x * y + z;
-		if (!isnan(x) && !isnan(y) && !isnan(z) && isnan(r)) errno = EDOM;
-		return r;
+		double xy = x * y;
+		/* Windows propagates z's NaN over the invalid product's NaN on every
+		 * architecture; select it explicitly rather than depending on the
+		 * compiled operand order of x*y+z. */
+		if (isnan(z) && isnan(xy))
+			return z + 0.0;
+		return xy + z;
 	}
 	if (nz.e >= ZEROINFNAN) {
 		if (nz.e > ZEROINFNAN) { /* z==0 */
 			double r = x * y;
-			if (!isnan(x) && !isnan(y) && isnan(r)) errno = EDOM;
 			if (r == 0.0 && x != 0.0 && y != 0.0 && isfinite(x) && isfinite(y))
 				return r;
 			return r + z;
