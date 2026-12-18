@@ -249,6 +249,234 @@ diff -ruN a/channels/rdpgfx/server/rdpgfx_main.h b/channels/rdpgfx/server/rdpgfx
  };
  
  #endif /* FREERDP_CHANNEL_RDPGFX_SERVER_MAIN_H */
+diff -ruN a/client/Windows/wf_client.c b/client/Windows/wf_client.c
+--- a/client/Windows/wf_client.c
++++ b/client/Windows/wf_client.c
+@@ -22,6 +22,7 @@
+ #include <freerdp/config.h>
+ 
+ #include <winpr/windows.h>
++#include <imm.h>
+ #include <winpr/library.h>
+ 
+ #include <winpr/crt.h>
+@@ -473,6 +474,7 @@
+ 			return FALSE;
+ 		}
+ 		SetWindowLongPtr(wfc->hwnd, GWLP_USERDATA, (LONG_PTR)wfc);
++		(void)ImmAssociateContext(wfc->hwnd, nullptr);
+ 	}
+ 
+ 	wf_resize_window(wfc);
+diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
+--- a/client/Windows/wf_event.c
++++ b/client/Windows/wf_event.c
+@@ -64,6 +64,90 @@
+ {
+ 	const BOOL altDown = g_keystates[VK_MENU] || g_keystates[VK_LMENU] || g_keystates[VK_RMENU];
+ 	return altDown && ctrl_down();
++}
++
++BOOL wf_event_grabs_keyboard(UINT32 keyboardHook, BOOL fullscreen)
++{
++	return keyboardHook == KEYBOARD_HOOK_REMOTE ||
++	       (keyboardHook == KEYBOARD_HOOK_FULLSCREEN_ONLY && fullscreen);
++}
++
++static BOOL wf_event_send_key(wfContext* wfc, DWORD vkCode, BYTE scanCode, BOOL extended, BOOL up,
++                              BOOL plainDown, BOOL repeat, BOOL altCtrl)
++{
++	rdpInput* input = wfc->common.context.input;
++	DWORD rdp_scancode = MAKE_RDP_SCANCODE(scanCode, extended);
++
++	if (wfc->fullscreen_toggle && (vkCode == VK_RETURN || vkCode == VK_CANCEL))
++	{
++		if (altCtrl)
++		{
++			if (plainDown)
++			{
++				wf_toggle_fullscreen(wfc);
++				return TRUE;
++			}
++		}
++	}
++
++	if (rdp_scancode == RDP_SCANCODE_NUMLOCK_EXTENDED)
++	{
++		/* Windows sends NumLock as extended - rdp doesn't */
++		DEBUG_KBD("hack: NumLock (x45) should not be extended");
++		rdp_scancode = RDP_SCANCODE_NUMLOCK;
++	}
++	else if (rdp_scancode == RDP_SCANCODE_NUMLOCK)
++	{
++		/* Windows sends Pause as if it was a RDP NumLock (handled above).
++		 * It must however be sent as a one-shot Ctrl+NumLock */
++		if (plainDown)
++		{
++			DEBUG_KBD("Pause, sent as Ctrl+NumLock");
++			freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE, RDP_SCANCODE_LCONTROL);
++			freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE, RDP_SCANCODE_NUMLOCK);
++			freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, RDP_SCANCODE_LCONTROL);
++			freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, RDP_SCANCODE_NUMLOCK);
++		}
++		else
++		{
++			DEBUG_KBD("Pause up");
++		}
++
++		return TRUE;
++	}
++	else if (rdp_scancode == RDP_SCANCODE_RSHIFT_EXTENDED)
++	{
++		DEBUG_KBD("right shift (x36) should not be extended");
++		rdp_scancode = RDP_SCANCODE_RSHIFT;
++	}
++
++	freerdp_input_send_keyboard_event_ex(input, !up, repeat, rdp_scancode);
++
++	if (vkCode == VK_NUMLOCK || vkCode == VK_CAPITAL || vkCode == VK_SCROLL || vkCode == VK_KANA)
++	{
++		DEBUG_KBD("lock keys are processed on client side too to toggle their indicators");
++		return FALSE;
++	}
++
++	return TRUE;
++}
++
++static BOOL wf_event_window_key(wfContext* wfc, UINT Msg, WPARAM wParam, LPARAM lParam)
++{
++	const UINT32 hook =
++	    freerdp_settings_get_uint32(wfc->common.context.settings, FreeRDP_KeyboardHook);
++
++	if (wf_event_grabs_keyboard(hook, wfc->fullscreen))
++		return FALSE;
++
++	if (Msg == WM_SYSCHAR)
++		return TRUE;
++
++	(void)wf_event_send_key(wfc, (DWORD)wParam, (BYTE)((lParam >> 16) & 0xFF),
++	                        (lParam & (1 << 24)) != 0, Msg == WM_KEYUP || Msg == WM_SYSKEYUP,
++	                        Msg == WM_KEYDOWN, (lParam & (1 << 30)) != 0,
++	                        GetKeyState(VK_MENU) < 0 && GetKeyState(VK_CONTROL) < 0);
++	return TRUE;
+ }
+ 
+ LRESULT CALLBACK wf_ll_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam)
+@@ -71,9 +155,7 @@
+ 	DWORD ext_proc_id = 0;
+ 
+ 	wfContext* wfc = nullptr;
+-	DWORD rdp_scancode;
+ 	BOOL keystate;
+-	rdpInput* input;
+ 	PKBDLLHOOKSTRUCT p;
+ 
+ 	DEBUG_KBD("Low-level keyboard hook, hWnd %X nCode %X wParam %X", g_focus_hWnd, nCode, wParam);
+@@ -118,8 +200,6 @@
+ 				if (!wfc || !p)
+ 					return 1;
+ 
+-				input = wfc->common.context.input;
+-				rdp_scancode = MAKE_RDP_SCANCODE((BYTE)p->scanCode, p->flags & LLKHF_EXTENDED);
+ 				keystate = g_keystates[p->scanCode & 0xFF];
+ 
+ 				switch (wParam)
+@@ -137,61 +217,15 @@
+ 				DEBUG_KBD("keydown %d scanCode 0x%08lX flags 0x%08lX vkCode 0x%08lX",
+ 				          (wParam == WM_KEYDOWN), p->scanCode, p->flags, p->vkCode);
+ 
+-				if (wfc->fullscreen_toggle && (p->vkCode == VK_RETURN || p->vkCode == VK_CANCEL))
+-				{
+-					if (alt_ctrl_down())
+-					{
+-						if (wParam == WM_KEYDOWN)
+-						{
+-							wf_toggle_fullscreen(wfc);
+-							return 1;
+-						}
+-					}
+-				}
++				if (!wf_event_grabs_keyboard(
++				        freerdp_settings_get_uint32(wfc->common.context.settings,
++				                                    FreeRDP_KeyboardHook),
++				        wfc->fullscreen))
++					break;
+ 
+-				if (rdp_scancode == RDP_SCANCODE_NUMLOCK_EXTENDED)
+-				{
+-					/* Windows sends NumLock as extended - rdp doesn't */
+-					DEBUG_KBD("hack: NumLock (x45) should not be extended");
+-					rdp_scancode = RDP_SCANCODE_NUMLOCK;
+-				}
+-				else if (rdp_scancode == RDP_SCANCODE_NUMLOCK)
+-				{
+-					/* Windows sends Pause as if it was a RDP NumLock (handled above).
+-					 * It must however be sent as a one-shot Ctrl+NumLock */
+-					if (wParam == WM_KEYDOWN)
+-					{
+-						DEBUG_KBD("Pause, sent as Ctrl+NumLock");
+-						freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE,
+-						                                     RDP_SCANCODE_LCONTROL);
+-						freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE,
+-						                                     RDP_SCANCODE_NUMLOCK);
+-						freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE,
+-						                                     RDP_SCANCODE_LCONTROL);
+-						freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE,
+-						                                     RDP_SCANCODE_NUMLOCK);
+-					}
+-					else
+-					{
+-						DEBUG_KBD("Pause up");
+-					}
+-
+-					return 1;
+-				}
+-				else if (rdp_scancode == RDP_SCANCODE_RSHIFT_EXTENDED)
+-				{
+-					DEBUG_KBD("right shift (x36) should not be extended");
+-					rdp_scancode = RDP_SCANCODE_RSHIFT;
+-				}
+-
+-				freerdp_input_send_keyboard_event_ex(input, !(p->flags & LLKHF_UP), keystate,
+-				                                     rdp_scancode);
+-
+-				if (p->vkCode == VK_NUMLOCK || p->vkCode == VK_CAPITAL || p->vkCode == VK_SCROLL ||
+-				    p->vkCode == VK_KANA)
+-					DEBUG_KBD(
+-					    "lock keys are processed on client side too to toggle their indicators");
+-				else
++				if (wf_event_send_key(wfc, p->vkCode, (BYTE)p->scanCode,
++				                      (p->flags & LLKHF_EXTENDED) != 0, (p->flags & LLKHF_UP) != 0,
++				                      wParam == WM_KEYDOWN, keystate, alt_ctrl_down()))
+ 					return 1;
+ 
+ 				break;
+@@ -722,6 +756,14 @@
+ 				SetScrollInfo(wfc->hwnd, SB_VERT, &si, TRUE);
+ 			}
+ 			break;
++
++			case WM_KEYDOWN:
++			case WM_KEYUP:
++			case WM_SYSKEYDOWN:
++			case WM_SYSKEYUP:
++			case WM_SYSCHAR:
++				processed = wf_event_window_key(wfc, Msg, wParam, lParam);
++				break;
+ 
+ 			case WM_SYSCOMMAND:
+ 			{
+diff -ruN a/client/Windows/wf_event.h b/client/Windows/wf_event.h
+--- a/client/Windows/wf_event.h
++++ b/client/Windows/wf_event.h
+@@ -27,6 +27,7 @@
+ 
+ LRESULT CALLBACK wf_ll_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam);
+ LRESULT CALLBACK wf_event_proc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
++BOOL wf_event_grabs_keyboard(UINT32 keyboardHook, BOOL fullscreen);
+ 
+ void wf_event_focus_in(wfContext* wfc);
+ 
 diff -ruN a/client/common/file.c b/client/common/file.c
 --- a/client/common/file.c
 +++ b/client/common/file.c

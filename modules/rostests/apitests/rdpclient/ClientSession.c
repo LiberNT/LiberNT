@@ -9,6 +9,7 @@
 #include <freerdp/client.h>
 #include <freerdp/client/cmdline.h>
 #include <freerdp/settings.h>
+#include <wf_event.h>
 #include "client.h"
 
 #define PRODUCT "Remote Desktop Connection"
@@ -132,9 +133,26 @@ static void TestSize(void)
     ExpectSize("smart sizing:i:1\r\n", ARRAYSIZE(host), host, FALSE, TRUE);
 }
 
+static void TestKeyboard(void)
+{
+    char *argv[] = { "rdpclient", "/v:alpha" };
+    rdpContext *context = Parse(NULL, ARRAYSIZE(argv), argv);
+
+    ok(context && freerdp_settings_get_uint32(context->settings, FreeRDP_KeyboardHook) == 2, "KeyboardHook is %u\n",
+       context ? freerdp_settings_get_uint32(context->settings, FreeRDP_KeyboardHook) : 0);
+    freerdp_client_context_free(context);
+    ok(!wf_event_grabs_keyboard(0, FALSE), "Local key combinations go to the remote computer in a window\n");
+    ok(!wf_event_grabs_keyboard(0, TRUE), "Local key combinations go to the remote computer in full screen\n");
+    ok(wf_event_grabs_keyboard(1, FALSE), "Remote key combinations stay local in a window\n");
+    ok(wf_event_grabs_keyboard(1, TRUE), "Remote key combinations stay local in full screen\n");
+    ok(!wf_event_grabs_keyboard(2, FALSE), "Full screen key combinations go to the remote computer in a window\n");
+    ok(wf_event_grabs_keyboard(2, TRUE), "Full screen key combinations stay local in full screen\n");
+}
+
 START_TEST(ClientSession)
 {
     TestTitle();
     TestConnectionBar();
     TestSize();
+    TestKeyboard();
 }
