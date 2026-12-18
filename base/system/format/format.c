@@ -140,7 +140,7 @@ static VOID PrintWin32Error(UINT Message, DWORD ErrorCode)
 // Get the switches.
 //
 //----------------------------------------------------------------------
-static int ParseCommandLine(int argc, WCHAR *argv[])
+static int ParseCommandLine(int argc, WCHAR *argv[], PBOOL ShowUsage)
 {
     int i, j;
     BOOLEAN gotFormat = FALSE;
@@ -149,21 +149,28 @@ static int ParseCommandLine(int argc, WCHAR *argv[])
     BOOLEAN gotLabel = FALSE;
     BOOLEAN gotCompressed = FALSE;
 
+    *ShowUsage = FALSE;
     for (i = 1; i < argc; i++)
     {
         switch (argv[i][0])
         {
-            case L'-': case L'/':
+            case L'/':
+
+                if (argv[i][1] == L'?' && argv[i][2] == UNICODE_NULL)
+                {
+                    *ShowUsage = TRUE;
+                    break;
+                }
 
                 if (!_wcsnicmp(&argv[i][1], L"FS:", 3))
                 {
-                    if (gotFormat) return -1;
+                    if (gotFormat) return i;
                     FileSystem = &argv[i][4];
                     gotFormat = TRUE;
                 }
                 else if (!_wcsnicmp(&argv[i][1], L"A:", 2))
                 {
-                    if (gotSize) return -1;
+                    if (gotSize) return i;
                     j = 0;
                     while (LegalSizes[j].ClusterSize &&
                            _wcsicmp(LegalSizes[j].SizeString, &argv[i][3]))
@@ -177,20 +184,20 @@ static int ParseCommandLine(int argc, WCHAR *argv[])
                 }
                 else if (!_wcsnicmp(&argv[i][1], L"V:", 2))
                 {
-                    if (gotLabel) return -1;
+                    if (gotLabel) return i;
                     Label = &argv[i][3];
                     gotLabel = TRUE;
                     GotALabel = TRUE;
                 }
                 else if (!_wcsicmp(&argv[i][1], L"Q"))
                 {
-                    if (gotQuick) return -1;
+                    if (gotQuick) return i;
                     QuickFormat = TRUE;
                     gotQuick = TRUE;
                 }
                 else if (!_wcsicmp(&argv[i][1], L"C"))
                 {
-                    if (gotCompressed) return -1;
+                    if (gotCompressed) return i;
                     CompressDrive = TRUE;
                     gotCompressed = TRUE;
                 }
@@ -211,7 +218,6 @@ static int ParseCommandLine(int argc, WCHAR *argv[])
             default:
             {
                 if (Drive) return i;
-                if (argv[i][1] != L':') return i;
 
                 Drive = argv[i];
                 break;
@@ -408,6 +414,7 @@ static VOID Usage(LPWSTR ProgramName)
 int wmain(int argc, WCHAR *argv[])
 {
     int badArg;
+    BOOL showUsage;
     DEVICE_INFORMATION DeviceInformation;
     FMIFS_MEDIA_FLAG media = FMIFS_HARDDISK;
     DWORD driveType;
@@ -437,12 +444,16 @@ int wmain(int argc, WCHAR *argv[])
     //
     // Parse command line
     //
-    badArg = ParseCommandLine(argc, argv);
+    badArg = ParseCommandLine(argc, argv, &showUsage);
     if (badArg)
     {
-        ConResPrintf(StdErr, STRING_UNKNOW_ARG, argv[badArg]);
+        ConResPrintf(StdOut, STRING_UNKNOW_ARG, argv[badArg]);
+        return 4;
+    }
+    if (showUsage)
+    {
         Usage(argv[0]);
-        return -1;
+        return 0;
     }
 
     //
@@ -450,9 +461,13 @@ int wmain(int argc, WCHAR *argv[])
     //
     if (!Drive)
     {
-        ConResPuts(StdErr, STRING_DRIVE_PARM);
-        Usage(argv[0]);
-        return -1;
+        ConResPuts(StdOut, STRING_DRIVE_PARM);
+        return 1;
+    }
+    if (wcslen(Drive) != 2 || Drive[1] != L':')
+    {
+        ConResPuts(StdOut, STRING_ERROR_DRIVE_TYPE);
+        return 1;
     }
     else
     {
