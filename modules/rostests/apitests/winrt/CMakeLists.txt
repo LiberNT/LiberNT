@@ -22,6 +22,7 @@ list(APPEND SOURCE
     StringList.c
     ToastHistory.c
     ToastNotification.c
+    TypeRefProperties.c
     ValueSet.c
     XmlDocument.c
     testlist.c)
