@@ -1179,7 +1179,8 @@ VOID VidSchDispatchClaimedContextOrderPacket(_Inout_ PVIDSCH_DMA_PACKET Packet)
     VidSchpEndAddressSpaceDispatch(AddressSpace);
 }
 
-static VOID VidSchpSubmitVirtualPacket(_In_ PVIDSCH_ENGINE Engine, _Inout_ PVIDSCH_DMA_PACKET Packet);
+static BOOLEAN VidSchpSubmitVirtualPacket(_In_ PVIDSCH_ENGINE Engine, _Inout_ PVIDSCH_DMA_PACKET Packet);
+static VOID VidSchpReturnClaim(_In_ PVIDSCH_ENGINE Engine, _In_ PVIDSCH_DMA_PACKET Packet, _In_ ULONGLONG ClaimToken);
 static BOOLEAN VidSchpAcquireKmdCallPastMonitorPower(_In_ PDXGKRNL_ADAPTER Adapter);
 static VOID NTAPI VidSchpDestroyPacketWorker(_In_ PVOID Parameter);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
@@ -2579,7 +2580,19 @@ VidSchpTdrDpcRoutine(
     ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
 }
 
-static VOID
+static BOOLEAN
+VidSchpKmdRefusalTransient(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    return Adapter->State == DxgkAdapterStateStarted &&
+           InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) != 0 &&
+           InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) == 0 &&
+           InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) == 0 &&
+           InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) == 0 &&
+           InterlockedCompareExchange(&Adapter->SubmitDmaStopping, 0, 0) == 0;
+}
+
+static BOOLEAN
 VidSchpSubmitVirtualPacket(
     _In_ PVIDSCH_ENGINE Engine,
     _Inout_ PVIDSCH_DMA_PACKET Packet)
@@ -2649,6 +2662,24 @@ VidSchpSubmitVirtualPacket(
         KmdCallAcquired = Status == STATUS_DELETE_PENDING &&
                           InterlockedCompareExchange(&Adapter->KmdMonitorPowerWindow, 0, 0) != 0 &&
                           VidSchpAcquireKmdCallPastMonitorPower(Adapter);
+    }
+
+    if (SubmissionOwned && !KmdCallAcquired && VidSchpKmdRefusalTransient(Adapter))
+    {
+        ULONGLONG ClaimToken;
+
+        KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+        ASSERT(Packet->Kicked);
+        Packet->Kicked = FALSE;
+        ClaimToken = Packet->SchedulerClaimToken;
+        Packet->SchedulerClaimToken = 0;
+        KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+        ASSERT(ClaimToken != 0);
+        VidSchpReturnClaim(Engine, Packet, ClaimToken);
+        if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+            DxgkQueueEngineKick(Adapter);
+        VidSchpDereferencePacket(Packet);
+        return FALSE;
     }
 
     if (KmdCallAcquired)
@@ -2775,6 +2806,7 @@ VidSchpSubmitVirtualPacket(
 
     if (Packet != NULL)
         VidSchpDereferencePacket(Packet);
+    return TRUE;
 }
 
 static VOID
@@ -2964,8 +2996,7 @@ VidSchpKickEngine(
             ASSERT(AuthorizedPacket == Packet);
             ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
             InterlockedIncrement(&Packet->ReferenceCount);
-            VidSchpSubmitVirtualPacket(Engine, Packet);
-            return TRUE;
+            return VidSchpSubmitVirtualPacket(Engine, Packet) || DispatchedAny;
         }
 
         PagingVirtual = (Packet->SubmitFlags & VIDSCH_SUBMITFLAG_PAGING) != 0 &&
