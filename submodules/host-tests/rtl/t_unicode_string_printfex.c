@@ -150,6 +150,52 @@ static BOOLEAN BytesAre(const VOID *Buffer, UCHAR Value, SIZE_T Length)
     return TRUE;
 }
 
+static VOID TestUnknownFlag(VOID)
+{
+    WCHAR Buffer[4];
+    UNICODE_STRING Destination;
+    UNICODE_STRING Remaining;
+    UNICODE_STRING InitialRemaining;
+    NTSTATUS Status;
+    ULONG Flags = 0x80000000u | STRSAFE_FILL_ON_FAILURE | 0x41;
+
+    RtlFillMemory(Buffer, sizeof(Buffer), 0xAA);
+    InitEmptyString(&Destination, Buffer, sizeof(Buffer));
+    Destination.Length = 1;
+    RtlFillMemory(&Remaining, sizeof(Remaining), 0xAA);
+    InitialRemaining = Remaining;
+
+    CALL_PRINTFEX(Status, &Destination, &Remaining, Flags, L"x");
+    HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER, "Status=0x%08lx", (unsigned long)Status);
+    HOST_CHECK(Destination.Length == 1);
+    HOST_CHECK(BytesAre(Buffer, 0xAA, sizeof(Buffer)));
+    HOST_CHECK(RtlCompareMemory(&Remaining, &InitialRemaining, sizeof(Remaining)) == sizeof(Remaining));
+
+    RtlFillMemory(Buffer, sizeof(Buffer), 0xAA);
+    InitEmptyString(&Destination, Buffer, sizeof(Buffer));
+    Destination.Length = 2 * sizeof(WCHAR);
+    RtlFillMemory(&Remaining, sizeof(Remaining), 0xAA);
+    InitialRemaining = Remaining;
+
+    CALL_PRINTFEX(Status, &Destination, &Remaining, Flags, L"x");
+    HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER, "Status=0x%08lx", (unsigned long)Status);
+    HOST_CHECK(Destination.Length == 0);
+    HOST_CHECK(BytesAre(Buffer, 0x41, sizeof(Buffer)));
+    HOST_CHECK(RtlCompareMemory(&Remaining, &InitialRemaining, sizeof(Remaining)) == sizeof(Remaining));
+
+    RtlFillMemory(Buffer, sizeof(Buffer), 0xAA);
+    InitEmptyString(&Destination, Buffer, sizeof(Buffer));
+    Destination.Length = 2 * sizeof(WCHAR);
+    RtlFillMemory(&Remaining, sizeof(Remaining), 0xAA);
+    InitialRemaining = Remaining;
+
+    CALL_PRINTFEX(Status, &Destination, &Remaining, 0x80000000u, L"x");
+    HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER, "Status=0x%08lx", (unsigned long)Status);
+    HOST_CHECK(Destination.Length == 0);
+    HOST_CHECK(BytesAre(Buffer, 0xAA, sizeof(Buffer)));
+    HOST_CHECK(RtlCompareMemory(&Remaining, &InitialRemaining, sizeof(Remaining)) == sizeof(Remaining));
+}
+
 static VOID TestFailureFlags(VOID)
 {
     WCHAR Buffer[4];
@@ -192,6 +238,7 @@ int main(void)
     TestNullDestinationString();
     TestRemainingStringResult();
     TestInvalidInput();
+    TestUnknownFlag();
     TestFailureFlags();
     return HOST_CHECK_DONE();
 }
