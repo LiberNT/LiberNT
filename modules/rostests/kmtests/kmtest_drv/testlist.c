@@ -166,7 +166,9 @@ KMT_TESTFUNC Test_PsPrefetching;
 KMT_TESTFUNC Test_KeDpcWatchdog;
 KMT_TESTFUNC Test_IoDevicePropertyData;
 KMT_TESTFUNC Test_KsAvCapture;
+KMT_TESTFUNC Test_KsAvClock;
 KMT_TESTFUNC Test_KsAvClones;
+KMT_TESTFUNC Test_KsAvConnected;
 KMT_TESTFUNC Test_KsAvDevice;
 KMT_TESTFUNC Test_KsAvEarlyOpen;
 KMT_TESTFUNC Test_KsAvFilter;
@@ -174,6 +176,7 @@ KMT_TESTFUNC Test_KsAvFrames;
 KMT_TESTFUNC Test_KsAvPin;
 KMT_TESTFUNC Test_KsAvPinKinds;
 KMT_TESTFUNC Test_KsAvPinStop;
+KMT_TESTFUNC Test_KsAvPower;
 KMT_TESTFUNC Test_KseShim;
 KMT_TESTFUNC Test_KseDeviceData;
 KMT_TESTFUNC Test_PsPropertyThread;
@@ -264,6 +267,7 @@ KMT_TESTFUNC Test_KsHandlers;
 KMT_TESTFUNC Test_KsIrpQueue;
 KMT_TESTFUNC Test_KsMergeTables;
 KMT_TESTFUNC Test_KsMethod;
+KMT_TESTFUNC Test_KsMethodFlags;
 KMT_TESTFUNC Test_KsQuietHandlers;
 KMT_TESTFUNC Test_KsOwnItems;
 KMT_TESTFUNC Test_KsListQuery;
@@ -278,21 +282,32 @@ KMT_TESTFUNC Test_KsProbeRead;
 KMT_TESTFUNC Test_KsProbeSizes;
 KMT_TESTFUNC Test_KsProbeWrite;
 KMT_TESTFUNC Test_KsProperty;
+KMT_TESTFUNC Test_KsPropertyFlags;
 KMT_TESTFUNC Test_KsRegistry;
+KMT_TESTFUNC Test_KsResource;
+KMT_TESTFUNC Test_KsSecurityLock;
+KMT_TESTFUNC Test_KsSpecific;
 KMT_TESTFUNC Test_KsStackDepth;
 KMT_TESTFUNC Test_KsTopologyProperties;
 KMT_TESTFUNC Test_KsWorker;
 KMT_TESTFUNC Test_KsBag;
 KMT_TESTFUNC Test_KsBusNotifyEnd;
 KMT_TESTFUNC Test_KsBusNotifyStart;
+KMT_TESTFUNC Test_KsClassObjects;
 KMT_TESTFUNC Test_KsAvFactory;
 KMT_TESTFUNC Test_KsAvEvents;
 KMT_TESTFUNC Test_KsAggregate;
 KMT_TESTFUNC Test_KsUnknown;
 KMT_TESTFUNC Test_KsFile;
+KMT_TESTFUNC Test_KsFileInformation;
+KMT_TESTFUNC Test_KsFraming;
 KMT_TESTFUNC Test_KsAvInject;
+KMT_TESTFUNC Test_KsAvIrpReturn;
+KMT_TESTFUNC Test_KsAvLock;
 KMT_TESTFUNC Test_KsAvObject;
 KMT_TESTFUNC Test_KsAvGate;
+KMT_TESTFUNC Test_KsAvGateOfPin;
+KMT_TESTFUNC Test_KsAvHandshake;
 KMT_TESTFUNC Test_KsAvProcess;
 KMT_TESTFUNC Test_KsAvSource;
 KMT_TESTFUNC Test_KsAvTimeout;
@@ -817,7 +832,9 @@ const KMT_TEST TestList[] =
     { "HalDmaAlignment",                    Test_HalDmaAlignment },
     { "HdAudBusInterface",                  Test_HdAudBusInterface },
     { "KsAvCapture",                        Test_KsAvCapture },
+    { "KsAvClock",                          Test_KsAvClock },
     { "KsAvClones",                         Test_KsAvClones },
+    { "KsAvConnected",                      Test_KsAvConnected },
     { "KsAvDevice",                         Test_KsAvDevice },
     { "KsAvEarlyOpen",                      Test_KsAvEarlyOpen },
     { "KsAvFilter",                         Test_KsAvFilter },
@@ -825,6 +842,7 @@ const KMT_TEST TestList[] =
     { "KsAvPin",                            Test_KsAvPin },
     { "KsAvPinKinds",                       Test_KsAvPinKinds },
     { "KsAvPinStop",                        Test_KsAvPinStop },
+    { "KsAvPower",                          Test_KsAvPower },
     { "KsClockFunctions",                   Test_KsClockFunctions },
     { "KsClockObject",                      Test_KsClockObject },
     { "KsClockTimes",                       Test_KsClockTimes },
@@ -842,6 +860,7 @@ const KMT_TEST TestList[] =
     { "KsIrpQueue",                         Test_KsIrpQueue },
     { "KsMergeTables",                      Test_KsMergeTables },
     { "KsMethod",                           Test_KsMethod },
+    { "KsMethodFlags",                      Test_KsMethodFlags },
     { "KsQuietHandlers",                    Test_KsQuietHandlers },
     { "KsOwnItems",                         Test_KsOwnItems },
     { "KsListQuery",                        Test_KsListQuery },
@@ -856,21 +875,32 @@ const KMT_TEST TestList[] =
     { "KsProbeSizes",                       Test_KsProbeSizes },
     { "KsProbeWrite",                       Test_KsProbeWrite },
     { "KsProperty",                         Test_KsProperty },
+    { "KsPropertyFlags",                    Test_KsPropertyFlags },
     { "KsRegistry",                         Test_KsRegistry },
+    { "KsResource",                         Test_KsResource },
+    { "KsSecurityLock",                     Test_KsSecurityLock },
+    { "KsSpecific",                         Test_KsSpecific },
     { "KsStackDepth",                       Test_KsStackDepth },
     { "KsTopologyProperties",               Test_KsTopologyProperties },
     { "KsWorker",                           Test_KsWorker },
     { "KsBag",                              Test_KsBag },
     { "-KsBusNotifyEnd",                    Test_KsBusNotifyEnd },
     { "-KsBusNotifyStart",                  Test_KsBusNotifyStart },
+    { "KsClassObjects",                     Test_KsClassObjects },
     { "KsAvFactory",                        Test_KsAvFactory },
     { "KsAvEvents",                         Test_KsAvEvents },
     { "KsAggregate",                        Test_KsAggregate },
     { "KsUnknown",                          Test_KsUnknown },
     { "KsFile",                             Test_KsFile },
+    { "KsFileInformation",                  Test_KsFileInformation },
+    { "KsFraming",                          Test_KsFraming },
     { "KsAvInject",                         Test_KsAvInject },
+    { "KsAvIrpReturn",                      Test_KsAvIrpReturn },
+    { "KsAvLock",                           Test_KsAvLock },
     { "KsAvObject",                         Test_KsAvObject },
     { "KsAvGate",                           Test_KsAvGate },
+    { "KsAvGateOfPin",                      Test_KsAvGateOfPin },
+    { "KsAvHandshake",                      Test_KsAvHandshake },
     { "KsAvProcess",                        Test_KsAvProcess },
     { "KsAvSource",                         Test_KsAvSource },
     { "KsAvTimeout",                        Test_KsAvTimeout },

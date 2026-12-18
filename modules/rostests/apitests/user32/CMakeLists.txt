@@ -91,6 +91,7 @@ list(APPEND SOURCE
     EnableScrollBar.c
     EnumDisplaySettings.c
     ForegroundAfterClick.c
+    ForegroundLockClick.c
     ForegroundAfterHide.c
     FindWindowExBadName.c
     ForegroundConsoleMessageBox.c
@@ -126,8 +127,10 @@ list(APPEND SOURCE
     GhostWindow.c
     GW_ENABLEDPOPUP.c
     HiddenChildWindowPos.c
+    HiddenTopmostActivation.c
     ImeWindow.c
     ImeWindowZOrder.c
+    HookEntry.c
     InitializeLpkHooks.c
     KeyboardAttachedThread.c
     InjectTouchInput.c
@@ -260,6 +263,7 @@ list(APPEND SOURCE
     UserHandleGrantAccess.c
     VirtualKey.c
     WaitForInputIdle.c
+    WaitWinEvent.c
     WindowBand.c
     WindowStationErrors.c
     WindowStationNull.c

@@ -400,6 +400,7 @@ static void TestGenerationParity(void)
     hr = reactos_audio_session_read(&MainId, 0, &Snapshot);
     ok_hr(hr, S_OK);
     ok_eq_long(Snapshot.generation, 3);
+    ok(Snapshot.master_volume == 0.25f, "the read under the lock lost the record: %f\n", Snapshot.master_volume);
 
     hr = reactos_audio_session_read(&MainId, 3, &Snapshot);
     ok_hr(hr, S_FALSE);

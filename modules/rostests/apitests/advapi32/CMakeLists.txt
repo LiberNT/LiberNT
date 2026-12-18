@@ -89,11 +89,13 @@ list(APPEND SOURCE
     SaferLevels.c
     SaferRules.c
     SeclogonCaller.c
+    SetSecurityClosedFolder.c
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
     ServiceControlDuringStart.c
     ServiceProcessAccess.c
+    ServiceProcessIsolation.c
     ServiceControlPipe.c
     ServiceDisplay.c
     ServiceEnv.c

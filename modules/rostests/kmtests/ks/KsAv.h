@@ -42,6 +42,12 @@ typedef enum _KAV_EVENT
     KavPinDisconnect,
     KavCancelClone,
     KavFrameReturn,
+    KavQueryPower,
+    KavSetPower,
+    KavPinSleep,
+    KavPinWake,
+    KavFilterSleep,
+    KavFilterWake,
     PctAdapterStart,
     PctInit,
     PctService,
@@ -110,6 +116,7 @@ extern VOID (*KavOnAdd)(_In_ PKSDEVICE Device);
 extern NTSTATUS KavPinProcessStatus;
 extern NTSTATUS KavPinStateStatus;
 extern NTSTATUS KavPinFormatStatus;
+extern NTSTATUS KavPowerStatus;
 extern PKSFILTER KavFilter;
 extern PKSPIN KavPins[8];
 extern ULONG KavPinsCount;

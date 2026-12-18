@@ -5646,7 +5646,6 @@ ChangePos:
         {
             RetargetDockLuma();
             ShellPublishDesktopEffects();
-            ShellRefreshWallpaperAccent();
         }
 
         if (wParam == SPI_SETNONCLIENTMETRICS)
@@ -6635,7 +6634,7 @@ HandleTrayContextMenu:
         }
         if(!wParam)
         {
-            rc = (RECT*)wParam;
+            rc = (RECT*)lParam;
         }
         else
         {

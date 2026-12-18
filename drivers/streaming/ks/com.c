@@ -206,7 +206,7 @@ KspOpenComClass(
     RtlInitUnicodeString(&Link, Links);
     Size = Link.Length + sizeof(L"\\" KSP_CREATE_OBJECT_NAME L"\\") + sizeof(*Request);
     Name.Buffer = Link.Length != 0 && Size <= MAXUSHORT ? ExAllocatePoolWithTag(PagedPool, Size, KSP_COM_TAG) : NULL;
-    Status = Link.Length == 0 ? STATUS_OBJECT_NAME_NOT_FOUND : STATUS_INSUFFICIENT_RESOURCES;
+    Status = Link.Length == 0 ? STATUS_OBJECT_PATH_SYNTAX_BAD : STATUS_INSUFFICIENT_RESOURCES;
     if (Name.Buffer != NULL)
     {
         Name.Length = 0;
@@ -238,9 +238,8 @@ KoCreateInstance(
     NTSTATUS Status;
 
     PAGED_CODE();
-    *Interface = NULL;
     if (ClsContext != KSP_CLSCTX_KERNEL_SERVER)
-        return STATUS_INVALID_PARAMETER;
+        return STATUS_INVALID_PARAMETER_3;
     Class = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Class), KSP_COM_TAG);
     if (Class == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
@@ -395,7 +394,6 @@ KspBaseIndirectedQueryInterface(
     return Base->NonDelegated->QueryInterface(Base, InterfaceId, Interface);
 }
 
-DEFINE_THISCALL_WRAPPER(KspBaseDelete, 8)
 static
 PVOID
 KSP_THISCALL
@@ -408,6 +406,8 @@ KspBaseDelete(
     return This;
 }
 
+DEFINE_THISCALL_WRAPPER(KspBaseDelete, 8)
+
 static const KSP_NONDELEGATED_TABLE KspBaseNonDelegatedTable =
 {
     KspBaseNonDelegatedQueryInterface, KspBaseNonDelegatedAddRef, KspBaseNonDelegatedRelease, THISCALL(KspBaseDelete)
@@ -418,7 +418,6 @@ static const KSAV_UNKNOWN_TABLE KspBaseIndirectedTable =
     KspBaseIndirectedQueryInterface, KspBaseIndirectedAddRef, KspBaseIndirectedRelease
 };
 
-DEFINE_THISCALL_WRAPPER(KspBaseConstruct, 8)
 PKSP_BASE_UNKNOWN
 KSP_THISCALL
 KspBaseConstruct(
@@ -434,7 +433,8 @@ KspBaseConstruct(
     return This;
 }
 
-DEFINE_THISCALL_WRAPPER(KspBaseConstructClass, 12)
+DEFINE_THISCALL_WRAPPER(KspBaseConstruct, 8)
+
 PKSP_BASE_UNKNOWN
 KSP_THISCALL
 KspBaseConstructClass(
@@ -448,7 +448,8 @@ KspBaseConstructClass(
     return This;
 }
 
-DEFINE_THISCALL_WRAPPER(KspBaseConstructDefault, 4)
+DEFINE_THISCALL_WRAPPER(KspBaseConstructClass, 12)
+
 VOID
 KSP_THISCALL
 KspBaseConstructDefault(
@@ -457,7 +458,8 @@ KspBaseConstructDefault(
     KspBaseConstruct(This, NULL);
 }
 
-DEFINE_THISCALL_WRAPPER(KspBaseDestruct, 4)
+DEFINE_THISCALL_WRAPPER(KspBaseConstructDefault, 4)
+
 VOID
 KSP_THISCALL
 KspBaseDestruct(
@@ -466,3 +468,5 @@ KspBaseDestruct(
     This->NonDelegated = &KspBaseNonDelegatedTable;
     This->Indirected = &KspBaseIndirectedTable;
 }
+
+DEFINE_THISCALL_WRAPPER(KspBaseDestruct, 4)

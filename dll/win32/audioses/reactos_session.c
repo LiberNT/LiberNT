@@ -23,15 +23,26 @@
 #include "wine/debug.h"
 
 #include "backend.h"
+#include "reactos_capture_engine.h"
 
 #define SESSION_REGISTRY_MAGIC 0x53534152 /* RASS */
 #define SESSION_REGISTRY_VERSION 2
 #define SESSION_REGISTRY_CAPACITY 128
 
-static const WCHAR session_registry_name[] =
-    L"Local\\LiberNT.CoreAudio.SessionRegistry.v2";
-static const WCHAR session_registry_mutex_name[] =
-    L"Local\\LiberNT.CoreAudio.SessionRegistry.v2.Lock";
+static WCHAR audio_namespace[24] = L"Local\\";
+
+const WCHAR *
+reactos_audio_namespace(void)
+{
+    return audio_namespace;
+}
+
+void
+reactos_audio_set_session(DWORD session_id)
+{
+    swprintf(audio_namespace, ARRAYSIZE(audio_namespace), L"Session\\%lu\\", session_id);
+}
+
 
 struct shared_audio_session
 {
@@ -118,6 +129,7 @@ static BOOL WINAPI initialize_registry(INIT_ONCE *once, void *parameter,
         L"D:(A;;GA;;;WD)(A;;GA;;;RC)S:(ML;;NW;;;LW)";
     PSECURITY_DESCRIPTOR security_descriptor = NULL;
     SECURITY_ATTRIBUTES attributes;
+    WCHAR registry_name[96], mutex_name[104];
     BOOL initialized = FALSE;
 
     UNREFERENCED_PARAMETER(once);
@@ -135,14 +147,16 @@ static BOOL WINAPI initialize_registry(INIT_ONCE *once, void *parameter,
     /* The audio service runs at low integrity.  Keep the registry local to
      * the logon session, but make its mutex and mapping writable by both the
      * sandboxed producer and the medium-integrity volume mixer. */
-    registry_mutex = CreateMutexW(&attributes, FALSE, session_registry_mutex_name);
+    swprintf(registry_name, ARRAYSIZE(registry_name), L"%sLiberNT.CoreAudio.SessionRegistry.v2", reactos_audio_namespace());
+    swprintf(mutex_name, ARRAYSIZE(mutex_name), L"%s.Lock", registry_name);
+    registry_mutex = CreateMutexW(&attributes, FALSE, mutex_name);
     if (!registry_mutex)
         goto failed;
 
     registry_mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, &attributes,
                                           PAGE_READWRITE, 0,
                                           sizeof(*registry),
-                                          session_registry_name);
+                                          registry_name);
     if (!registry_mapping)
         goto failed;
 

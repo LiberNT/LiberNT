@@ -79,6 +79,23 @@ KspCloseConnection(
     RtlZeroMemory(Connection, sizeof(*Connection));
 }
 
+/* A sink knows its source from the end of the creation to the beginning of the close, under its own control mutex */
+static
+VOID
+KspSetSource(
+    _In_ PKSAV_PIN Pin,
+    _In_ BOOLEAN Connected)
+{
+    PKSAV_PIN Sink = Pin->Connection.Pin;
+
+    if (Sink == NULL)
+        return;
+    KspAcquireMutex(&Sink->Filter->ControlMutex);
+    ASSERT(Sink->Source == NULL || Sink->Source == Pin);
+    Sink->Source = Connected ? Pin : NULL;
+    KspReleaseMutex(&Sink->Filter->ControlMutex);
+}
+
 static
 VOID
 KspReleaseRemains(
@@ -349,6 +366,7 @@ KspDestroyPin(
     PAGED_CODE();
     ASSERT(KspOwnsMutex(&Pin->Filter->ControlMutex));
     ASSERT(Pin->State == KSSTATE_STOP);
+    ASSERT(Pin->Source == NULL);
 
     if (Pin->FileObject != NULL)
         Pin->FileObject->FsContext = NULL;
@@ -614,7 +632,9 @@ KspCreatePinObject(
     if (Status == STATUS_PENDING)
         return Status;
 
-    if (!NT_SUCCESS(Status))
+    if (NT_SUCCESS(Status))
+        KspSetSource(Pin, TRUE);
+    else
         KspReleaseRemains(&Remains);
     return KspCompleteIrp(Irp, Status);
 }
@@ -642,11 +662,15 @@ KspFinishPin(
 {
     PKSAV_FILTER Filter = Pin->Filter;
 
-    KspAcquireMutex(&Filter->ControlMutex);
     if (Create && NT_SUCCESS(Status))
-        KspReleaseMutex(&Filter->ControlMutex);
+    {
+        KspSetSource(Pin, TRUE);
+    }
     else
+    {
+        KspAcquireMutex(&Filter->ControlMutex);
         KspEndPin(Pin);
+    }
     KspCompleteIrp(Irp, Status);
 }
 
@@ -666,6 +690,7 @@ KspPinClose(
     UNREFERENCED_PARAMETER(DeviceObject);
 
     KsFreeEventList(FileObject, &Pin->Object.Events, KSEVENTS_SPINLOCK, &Pin->Object.EventsLock);
+    KspSetSource(Pin, FALSE);
     KspAcquireMutex(&Filter->ControlMutex);
     KspStopPin(Pin);
     if (KspPinRoutines(Pin)->Close != NULL)
@@ -1003,6 +1028,30 @@ KspGetNoHandle(
     return STATUS_SUCCESS;
 }
 
+/* Whatever is no clock or no allocator has no function table either */
+static
+NTSTATUS
+KspCheckObject(
+    _In_ PFILE_OBJECT File,
+    _In_ ULONG Id)
+{
+    KSSTREAMALLOCATOR_FUNCTIONTABLE AllocatorTable;
+    KSCLOCK_FUNCTIONTABLE ClockTable;
+    KSPROPERTY Property;
+    ULONG Returned;
+
+    Property.Flags = KSPROPERTY_TYPE_GET;
+    if (Id == KSPROPERTY_STREAM_ALLOCATOR)
+    {
+        Property.Set = KSPROPSETID_StreamAllocator;
+        Property.Id = KSPROPERTY_STREAMALLOCATOR_FUNCTIONTABLE;
+        return KsSynchronousIoControlDevice(File, KernelMode, IOCTL_KS_PROPERTY, &Property, sizeof(Property), &AllocatorTable, sizeof(AllocatorTable), &Returned);
+    }
+    Property.Set = KSPROPSETID_Clock;
+    Property.Id = KSPROPERTY_CLOCK_FUNCTIONTABLE;
+    return KsSynchronousIoControlDevice(File, KernelMode, IOCTL_KS_PROPERTY, &Property, sizeof(Property), &ClockTable, sizeof(ClockTable), &Returned);
+}
+
 static
 NTSTATUS
 NTAPI
@@ -1017,10 +1066,19 @@ KspSetObject(
     HANDLE Handle = *(PHANDLE)Data;
     NTSTATUS Status = STATUS_SUCCESS;
 
+    /* The handle is one of user mode, even when a driver sends the request */
     if (Handle != NULL)
-        Status = ObReferenceObjectByHandle(Handle, SYNCHRONIZE, *IoFileObjectType, Irp->RequestorMode, (PVOID *)&File, NULL);
-    if (!NT_SUCCESS(Status))
-        return Status;
+    {
+        Status = ObReferenceObjectByHandle(Handle, FILE_READ_DATA | SYNCHRONIZE, *IoFileObjectType, UserMode, (PVOID *)&File, NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Status = KspCheckObject(File, Request->Id);
+        if (!NT_SUCCESS(Status))
+        {
+            ObDereferenceObject(File);
+            return Status;
+        }
+    }
 
     KspAcquireMutex(&Pin->Filter->ControlMutex);
     Old = File;
@@ -1122,22 +1180,6 @@ KsPinGetConnectedPinDeviceObject(
     _In_ PKSPIN Pin)
 {
     return KspPin(Pin)->Connection.Device;
-}
-
-NTSTATUS
-NTAPI
-KsPinHandshake(
-    _In_ PKSPIN Pin,
-    _In_ PKSHANDSHAKE In,
-    _Out_ PKSHANDSHAKE Out)
-{
-    PFILE_OBJECT File = KspPin(Pin)->Connection.File;
-    ULONG Returned;
-
-    PAGED_CODE();
-    if (File == NULL)
-        return STATUS_INVALID_DEVICE_REQUEST;
-    return KsSynchronousIoControlDevice(File, KernelMode, IOCTL_KS_HANDSHAKE, In, sizeof(*In), Out, sizeof(*Out), &Returned);
 }
 
 VOID

@@ -442,21 +442,6 @@ KsCreateDefaultAllocator(
     return KsCreateDefaultAllocatorEx(Irp, NULL, NULL, NULL, NULL, NULL);
 }
 
-static
-BOOLEAN
-KspMatchFraming(
-    _In_ const KS_FRAMING_ITEM *Wanted,
-    _In_ const KS_FRAMING_ITEM *Known)
-{
-    if (!IsEqualGUID(&Wanted->MemoryType, &Known->MemoryType) && !IsEqualGUID(&Known->MemoryType, &GUID_NULL) &&
-        !IsEqualGUID(&Wanted->MemoryType, &GUID_NULL))
-    {
-        return FALSE;
-    }
-    return Wanted->FramingRange.Range.MinFrameSize <= Known->FramingRange.Range.MaxFrameSize &&
-           Wanted->FramingRange.Range.MaxFrameSize >= Known->FramingRange.Range.MinFrameSize;
-}
-
 NTSTATUS
 NTAPI
 KsValidateAllocatorFramingEx(
@@ -464,23 +449,10 @@ KsValidateAllocatorFramingEx(
     _In_ ULONG BufferSize,
     _In_ const KSALLOCATOR_FRAMING_EX *PinFraming)
 {
-    const ULONG HeaderSize = FIELD_OFFSET(KSALLOCATOR_FRAMING_EX, FramingItem);
-    ULONG i, j;
+    UNREFERENCED_PARAMETER(Framing);
+    UNREFERENCED_PARAMETER(BufferSize);
+    UNREFERENCED_PARAMETER(PinFraming);
 
-    if (BufferSize < HeaderSize || Framing->CountItems == 0 ||
-        Framing->CountItems > (BufferSize - HeaderSize) / sizeof(KS_FRAMING_ITEM))
-    {
-        return STATUS_INVALID_PARAMETER;
-    }
-    for (i = 0; i < Framing->CountItems; i++)
-    {
-        for (j = 0; j < PinFraming->CountItems; j++)
-        {
-            if (KspMatchFraming(&Framing->FramingItem[i], &PinFraming->FramingItem[j]))
-                break;
-        }
-        if (j == PinFraming->CountItems)
-            return STATUS_INVALID_PARAMETER;
-    }
-    return STATUS_SUCCESS;
+    /* Reserved for the system; nobody gets an answer */
+    return STATUS_INVALID_DEVICE_REQUEST;
 }

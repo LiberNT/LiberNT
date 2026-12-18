@@ -326,7 +326,6 @@ static const CATEGORY_RULE Rules[] =
     { "umkm_apitest", "*", "core:syscalls" },
     { "odbc32_winetest", "*", "data:odbc" },
     { "odbccp32_winetest", "*", "data:odbc" },
-    { "isapnp_unittest", "*", "devices:other" },
     { "portabledevicetypes_winetest", "*", "devices:other" },
     { "sensorsapi_winetest", "*", "devices:other" },
     { "serialui_winetest", "*", "devices:other" },

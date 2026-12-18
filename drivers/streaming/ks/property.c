@@ -8,8 +8,9 @@
 #include "ksp.h"
 
 #define KSP_PROPERTY_MODIFIERS \
-    (KSPROPERTY_TYPE_TOPOLOGY | KSPROPERTY_TYPE_HIGHPRIORITY | KSPROPERTY_TYPE_FSFILTERSCOPE)
+    (KSPROPERTY_TYPE_TOPOLOGY | KSPROPERTY_TYPE_HIGHPRIORITY | KSPROPERTY_TYPE_COPYPAYLOAD)
 
+/* A request is of exactly one type; any other is refused before anything is captured */
 static
 NTSTATUS
 KspPropertyDirection(
@@ -19,16 +20,28 @@ KspPropertyDirection(
 {
     UNREFERENCED_PARAMETER(Context);
 
+    *Direction = KSP_DATA_TO_CALLER;
     switch (Identifier->Flags & ~KSP_PROPERTY_MODIFIERS)
     {
         case KSPROPERTY_TYPE_SET:
-        case KSPROPERTY_TYPE_UNSERIALIZESET:
         case KSPROPERTY_TYPE_UNSERIALIZERAW:
             *Direction = KSP_DATA_FROM_CALLER;
             return STATUS_SUCCESS;
-        default:
-            *Direction = KSP_DATA_TO_CALLER;
+
+        case KSPROPERTY_TYPE_GET:
+        case KSPROPERTY_TYPE_GETPAYLOADSIZE:
+        case KSPROPERTY_TYPE_SETSUPPORT:
+        case KSPROPERTY_TYPE_BASICSUPPORT:
+        case KSPROPERTY_TYPE_RELATIONS:
+        case KSPROPERTY_TYPE_SERIALIZERAW:
+        case KSPROPERTY_TYPE_SERIALIZESIZE:
+        case KSPROPERTY_TYPE_DEFAULTVALUES:
+            if ((Identifier->Flags & KSPROPERTY_TYPE_COPYPAYLOAD) != 0)
+                *Direction |= KSP_DATA_FROM_CALLER;
             return STATUS_SUCCESS;
+
+        default:
+            return STATUS_INVALID_PARAMETER;
     }
 }
 
@@ -93,14 +106,14 @@ KspDescribeProperty(
     if (Item->SetPropertyHandler != NULL)
         Access |= KSPROPERTY_TYPE_SET;
 
-    if (Request->DataLength < sizeof(ULONG))
-        return STATUS_BUFFER_TOO_SMALL;
-    if (Request->DataLength < sizeof(*Description))
+    if (Request->DataLength == sizeof(ULONG))
     {
         *(PULONG)Request->Data = Access;
         Irp->IoStatus.Information = sizeof(ULONG);
         return STATUS_SUCCESS;
     }
+    if (Request->DataLength < sizeof(*Description))
+        return STATUS_BUFFER_TOO_SMALL;
 
     RtlZeroMemory(Description, sizeof(*Description));
     Description->AccessFlags = Access;
@@ -139,6 +152,12 @@ KspListRelations(
     {
         Irp->IoStatus.Information = Needed;
         return STATUS_BUFFER_OVERFLOW;
+    }
+    if (Request->DataLength == sizeof(ULONG))
+    {
+        *(PULONG)Request->Data = Needed;
+        Irp->IoStatus.Information = sizeof(ULONG);
+        return STATUS_SUCCESS;
     }
     if (Request->DataLength < sizeof(*Header) ||
         (Request->DataLength > sizeof(*Header) && Request->DataLength < Needed))
@@ -271,6 +290,14 @@ KspHandleProperty(
     {
         case KSPROPERTY_TYPE_GET:
             /* This is the answer of a handler that does not say how much it returns */
+            return KspCallPropertyHandler(Irp, Item->GetPropertyHandler, Item, &Request, Item->MinData);
+
+        case KSPROPERTY_TYPE_GETPAYLOADSIZE:
+            if (Request.DataLength == 0 && Item->GetPropertyHandler != NULL && Item->MinData != 0)
+            {
+                Irp->IoStatus.Information = Item->MinData;
+                return STATUS_BUFFER_OVERFLOW;
+            }
             return KspCallPropertyHandler(Irp, Item->GetPropertyHandler, Item, &Request, Item->MinData);
 
         case KSPROPERTY_TYPE_SET:

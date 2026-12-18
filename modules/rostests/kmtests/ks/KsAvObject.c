@@ -213,11 +213,13 @@ START_TEST(KsAvTopology)
     PKSMULTIPLE_ITEM List = (PKSMULTIPLE_ITEM)Buffer;
     PKSTOPOLOGY_CONNECTION Links = (PKSTOPOLOGY_CONNECTION)(List + 1);
     OBJECT_TEST Test;
+    PKSFILTER First;
     ULONG Value;
 
     CreateMore = 0;
     if (!ObjectBegin(&Test, &GrowingFilter))
         return;
+    First = KavFilter;
     CreateMore = 1;
     ok_eq_hex(KavOpenFilter(&KavReference, &Test.Other), STATUS_SUCCESS);
     if (!skip(Test.Other.Object != NULL, "There is no second filter\n"))
@@ -241,6 +243,20 @@ START_TEST(KsAvTopology)
     /* The first instance of the filter has only what the description says */
     ok_eq_hex(KavProperty(&Test.Filter, &KSPROPSETID_Pin, KSPROPERTY_PIN_CTYPES, KSPROPERTY_TYPE_GET, 0, &Value, sizeof(Value), NULL), STATUS_SUCCESS);
     ok_eq_ulong(Value, 3UL);
+
+    /* It can be added to with the control mutex held and without it */
+    ok_eq_hex(KsFilterCreatePinFactory(First, &Pins[PIN_IN], &Value), STATUS_SUCCESS);
+    ok_eq_ulong(Value, 3UL);
+    KsFilterAcquireControl(First);
+    ok_eq_hex(KsFilterCreatePinFactory(First, &Pins[PIN_IN], &Value), STATUS_SUCCESS);
+    ok_eq_ulong(Value, 4UL);
+    ok_eq_hex(KsFilterCreateNode(First, &Nodes[0], &Value), STATUS_SUCCESS);
+    ok_eq_ulong(Value, 2UL);
+    KsFilterReleaseControl(First);
+    ok_eq_hex(KsFilterCreateNode(First, &Nodes[0], &Value), STATUS_SUCCESS);
+    ok_eq_ulong(Value, 3UL);
+    ok_eq_hex(KavProperty(&Test.Filter, &KSPROPSETID_Pin, KSPROPERTY_PIN_CTYPES, KSPROPERTY_TYPE_GET, 0, &Value, sizeof(Value), NULL), STATUS_SUCCESS);
+    ok_eq_ulong(Value, 5UL);
     ObjectEnd(&Test);
 }
 

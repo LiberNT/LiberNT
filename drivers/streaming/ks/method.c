@@ -7,6 +7,9 @@
 
 #include "ksp.h"
 
+/* Whatever these flags hold is a question: alone for the set when it says so, else for the item. Other flags do not matter. */
+#define KSP_METHOD_QUESTION 0x000FFF00
+
 /* A sent method moves its data the way its item says; an unknown one is refused before anything is captured,
  * so that the caller can try its other sets */
 static
@@ -22,7 +25,7 @@ KspMethodDirection(
 
     ASSERT(Sets != NULL);
     *Direction = KSP_DATA_TO_CALLER;
-    if ((Identifier->Flags & ~KSMETHOD_TYPE_TOPOLOGY) != KSMETHOD_TYPE_SEND)
+    if ((Identifier->Flags & KSP_METHOD_QUESTION) != 0)
         return STATUS_SUCCESS;
 
     Set = KspFindSet(Sets, &Identifier->Set);
@@ -118,10 +121,8 @@ KspHandleMethod(
         KSMETHOD_ITEM_IRP_STORAGE(Irp) = Item;
     KSMETHOD_TYPE_IRP_STORAGE(Irp) = Item->Flags;
 
-    if (Type == KSMETHOD_TYPE_BASICSUPPORT)
+    if ((Type & KSP_METHOD_QUESTION) != 0)
         return KspQueryMethodItem(Irp, Item, &Request);
-    if (Type != KSMETHOD_TYPE_SEND)
-        return STATUS_INVALID_PARAMETER;
 
     if (Item->MethodHandler == NULL)
         return STATUS_NOT_FOUND;

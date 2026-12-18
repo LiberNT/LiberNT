@@ -674,6 +674,8 @@ KspAttachGate(
 
     Pin->AttachedGate = Gate;
     Pin->AttachedOr = Or;
+    if (!KspIsFilterCentric(Pin->Filter))
+        return;
     if (Old != NULL && Old->NextGate == FilterGate && !KspIsGateAttached(Pin->Filter, Old))
     {
         Old->NextGate = NULL;

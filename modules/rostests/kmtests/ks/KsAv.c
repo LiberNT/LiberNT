@@ -39,6 +39,7 @@ VOID (*KavOnAdd)(_In_ PKSDEVICE Device);
 NTSTATUS KavPinProcessStatus;
 NTSTATUS KavPinStateStatus;
 NTSTATUS KavPinFormatStatus;
+NTSTATUS KavPowerStatus;
 PKSFILTER KavFilter;
 PKSPIN KavPins[8];
 ULONG KavPinsCount;
@@ -136,10 +137,45 @@ static VOID NTAPI DeviceCancelRemove(_In_ PKSDEVICE Device, _In_ PIRP Irp) { Kav
 static VOID NTAPI DeviceRemove(_In_ PKSDEVICE Device, _In_ PIRP Irp) { KavLog(KavRemove, 0); }
 static VOID NTAPI DeviceSurprise(_In_ PKSDEVICE Device, _In_ PIRP Irp) { KavLog(KavSurprise, 0); }
 
+static
+NTSTATUS
+NTAPI
+DeviceQueryPower(
+    _In_ PKSDEVICE Device,
+    _In_ PIRP Irp,
+    _In_ DEVICE_POWER_STATE To,
+    _In_ DEVICE_POWER_STATE From,
+    _In_ SYSTEM_POWER_STATE SystemTo,
+    _In_ SYSTEM_POWER_STATE SystemFrom,
+    _In_ POWER_ACTION Action)
+{
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(Irp);
+    UNREFERENCED_PARAMETER(SystemTo);
+    UNREFERENCED_PARAMETER(SystemFrom);
+    UNREFERENCED_PARAMETER(Action);
+    KavLog(KavQueryPower, KAV_STATES(From, To));
+    return KavPowerStatus;
+}
+
+static
+VOID
+NTAPI
+DeviceSetPower(
+    _In_ PKSDEVICE Device,
+    _In_ PIRP Irp,
+    _In_ DEVICE_POWER_STATE To,
+    _In_ DEVICE_POWER_STATE From)
+{
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(Irp);
+    KavLog(KavSetPower, KAV_STATES(From, To));
+}
+
 const KSDEVICE_DISPATCH KavDeviceDispatch =
 {
     DeviceAdd, DeviceStart, DevicePostStart, DeviceQueryStop, DeviceCancelStop, DeviceStop,
-    DeviceQueryRemove, DeviceCancelRemove, DeviceRemove, NULL, DeviceSurprise, NULL, NULL, NULL
+    DeviceQueryRemove, DeviceCancelRemove, DeviceRemove, NULL, DeviceSurprise, DeviceQueryPower, DeviceSetPower, NULL
 };
 
 static
@@ -868,6 +904,7 @@ KavCreate(
     KavPinProcessStatus = STATUS_PENDING;
     KavPinStateStatus = STATUS_SUCCESS;
     KavPinFormatStatus = STATUS_SUCCESS;
+    KavPowerStatus = STATUS_SUCCESS;
     RtlZeroMemory(&Device, sizeof(Device));
     Device.Dispatch = &KavDeviceDispatch;
     Device.FilterDescriptorsCount = FactoriesCount;

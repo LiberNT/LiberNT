@@ -46,6 +46,7 @@ add_executable(mmdevapi_apitest
     streamstart.c
     spatialrules.c
     testlist.c
+    usbvolume.c
     volumenotify.c
     ${SESSION_SOURCE})
 target_compile_definitions(mmdevapi_apitest PRIVATE _FORCENAMELESSUNION _FORCENAMELESSSTRUCT "CONST_VTABLE=")
