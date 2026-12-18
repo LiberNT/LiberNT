@@ -37,8 +37,6 @@ NOT_RUN = re.compile(r"^(not run\b|tbd\b|todo\b|pending\b|\?+$)", re.I)
 PLACEHOLDER = re.compile(r"^checks\s*/\s*failures$", re.I)
 EXEMPT = re.compile(r"^\W*no test table\s*:\s*(\S.*?)\s*$", re.I | re.M)
 WINDOWS = re.compile(r"\bwin(dows)?\s*11\b|\bwindows pe\b", re.I)
-WINDOWS_NA = re.compile(r"not applicable|\bn/a\b|cannot|can't|can not|no way|not possible|(does not|doesn't) run|"
-                        r"no windows 11 column|host[- ]native|host test", re.I)
 COMMITS_SHOWN = 10
 TRAILER = r"(?:co-authored-by|signed-off-by|generated-by|assisted-by)\s*:.*"
 
@@ -153,8 +151,7 @@ def check_table(body, needed):
         if not (any(BEFORE.search(h) for h in header) and any(AFTER.search(h) for h in header)):
             continue
         findings = []
-        if not any(WINDOWS.search(h) for h in header) and \
-                not any(WINDOWS.search(l) and WINDOWS_NA.search(l) for l in lines):
+        if not any(WINDOWS.search(h) for h in header):
             findings.append(("table_no_windows", None))
         cells = [re.sub(r"[`*_]", "", c).strip() for row in rows for c in row[1:]]
         placeholder = next((c for c in cells if PLACEHOLDER.match(c)), None)
