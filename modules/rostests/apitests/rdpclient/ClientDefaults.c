@@ -11,6 +11,7 @@
 #include <freerdp/client/cmdline.h>
 #include <freerdp/settings.h>
 #include "client.h"
+#include "resource.h"
 
 static rdpContext *ParseCommandLine(int argc, char **argv)
 {
@@ -127,6 +128,74 @@ static void TestFileType(void)
     }
 }
 
+#pragma pack(push, 2)
+typedef struct ICON_GROUP_ENTRY
+{
+    BYTE Width;
+    BYTE Height;
+    BYTE ColorCount;
+    BYTE Reserved;
+    WORD Planes;
+    WORD BitCount;
+    DWORD BytesInRes;
+    WORD Id;
+} ICON_GROUP_ENTRY;
+
+typedef struct ICON_GROUP
+{
+    WORD Reserved;
+    WORD Type;
+    WORD Count;
+    ICON_GROUP_ENTRY Entries[1];
+} ICON_GROUP;
+#pragma pack(pop)
+C_ASSERT(sizeof(ICON_GROUP_ENTRY) == 14);
+
+static void TestResources(void)
+{
+    static const UINT Bitmaps[] = { IDB_FLOATBAR_MINIMIZE,      IDB_FLOATBAR_MINIMIZE_ACTIVE, IDB_FLOATBAR_LOCK,
+                                    IDB_FLOATBAR_LOCK_ACTIVE,   IDB_FLOATBAR_UNLOCK,          IDB_FLOATBAR_UNLOCK_ACTIVE,
+                                    IDB_FLOATBAR_CLOSE,         IDB_FLOATBAR_CLOSE_ACTIVE,    IDB_FLOATBAR_RESTORE,
+                                    IDB_FLOATBAR_RESTORE_ACTIVE };
+    static const BYTE Sizes[] = { 16, 24, 32, 48 };
+    WCHAR system[MAX_PATH], client[MAX_PATH];
+    const ICON_GROUP *group = NULL;
+    HMODULE module;
+    HRSRC resource;
+    DWORD size = 0, i;
+
+    GetSystemDirectoryW(system, ARRAYSIZE(system));
+    _snwprintf(client, ARRAYSIZE(client), L"%ls\\rdpclient.exe", system);
+    module = LoadLibraryExW(client, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (!module)
+    {
+        skip("%ls is not installed\n", client);
+        return;
+    }
+    resource = FindResourceW(module, MAKEINTRESOURCEW(IDI_RDPCLIENT), (LPCWSTR)RT_GROUP_ICON);
+    ok(resource != NULL, "The client has no icon %u\n", IDI_RDPCLIENT);
+    if (resource)
+    {
+        group = LockResource(LoadResource(module, resource));
+        size = SizeofResource(module, resource);
+    }
+    if (group && size >= FIELD_OFFSET(ICON_GROUP, Entries))
+    {
+        ok(group->Count == ARRAYSIZE(Sizes), "The icon has %u images\n", group->Count);
+        for (i = 0; i < ARRAYSIZE(Sizes) && i < group->Count && FIELD_OFFSET(ICON_GROUP, Entries[i + 1]) <= size; ++i)
+        {
+            ok(group->Entries[i].Width == Sizes[i] && group->Entries[i].Height == Sizes[i],
+               "Image %lu is %ux%u\n", i, group->Entries[i].Width, group->Entries[i].Height);
+        }
+    }
+    for (i = 0; i < ARRAYSIZE(Bitmaps); ++i)
+    {
+        ok(FindResourceW(module, MAKEINTRESOURCEW(Bitmaps[i]), (LPCWSTR)RT_BITMAP) != NULL,
+           "The client has no bitmap %u\n", Bitmaps[i]);
+    }
+    FreeLibrary(module);
+}
+
 START_TEST(ClientDefaults)
 {
     TestAudioMode(NULL, TRUE, FALSE);
@@ -137,4 +206,5 @@ START_TEST(ClientDefaults)
     TestAlias(L"rdcl");
     TestAlias(L"mstsc");
     TestFileType();
+    TestResources();
 }

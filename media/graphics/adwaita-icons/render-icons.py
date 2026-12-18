@@ -192,6 +192,7 @@ TARGETS = (
     ("legacy:legacy/applications-system", "base/applications/mscutils/servman/res/", ("system",)),
     ("mimetypes/text-html", "base/applications/mshta/", ("mshta",)),
     ("legacy:legacy/applications-graphics", "base/applications/mspaint/img/", ("paint",)),
+    ("legacy:legacy/preferences-desktop-remote-desktop", "base/applications/rdpclient/res/", ("rdpclient",)),
     ("legacy:legacy/utilities-terminal", "base/applications/network/telnet/", ("telnet",)),
     ("legacy:legacy/accessories-text-editor", "base/applications/notepad/res/", ("notepad",)),
     ("devices/input-keyboard", "base/applications/osk/res/", ("osk",)),

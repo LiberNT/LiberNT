@@ -1024,7 +1024,7 @@ static INT_PTR CALLBACK ConnectProc(HWND window, UINT message, WPARAM wParam, LP
         dialog->Window = window;
         dialog->Tabs = GetDlgItem(window, IDC_TABS);
         SetDialog(window, dialog);
-        icon = LoadIconW(dialog->Instance, MAKEINTRESOURCEW(IDI_WFREERDP));
+        icon = LoadIconW(dialog->Instance, MAKEINTRESOURCEW(IDI_RDPCLIENT));
         if (icon)
         {
             SendMessageW(window, WM_SETICON, ICON_BIG, (LPARAM)icon);

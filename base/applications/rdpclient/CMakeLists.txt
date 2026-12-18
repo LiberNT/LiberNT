@@ -18,7 +18,8 @@ else()
 endif()
 
 file(GLOB _rdpclient_rc_deps lang/*.rc ${_rdpclient_resources}/*.*)
-add_rc_deps(rdpclient.rc ${_rdpclient_rc_deps} ${CMAKE_CURRENT_SOURCE_DIR}/rdpclient.exe.manifest)
+add_rc_deps(rdpclient.rc ${_rdpclient_rc_deps} ${CMAKE_CURRENT_SOURCE_DIR}/res/rdpclient.ico
+    ${CMAKE_CURRENT_SOURCE_DIR}/rdpclient.exe.manifest)
 add_executable(rdpclient
     client.c
     dialog.c
