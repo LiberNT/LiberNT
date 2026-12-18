@@ -158,6 +158,42 @@ Luma(COLORREF Color)
 }
 
 static VOID
+CheckGlassEdge(HWND Window, PCSTR Name, LONG Left, LONG Top, LONG Width, LONG Height)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    HDC Dc = GetDC(Window), Memory = CreateCompatibleDC(Dc);
+    ULONG *Pixels = NULL;
+    HBITMAP Bitmap = CreateDIBSection(Memory, &Info, DIB_RGB_COLORS, (void **)&Pixels, NULL, 0);
+    LONG Partial = 0, Invalid = 0;
+
+    ok(Bitmap && Pixels && Memory, "Cannot read the %s edge\n", Name);
+    if (Bitmap && Pixels && Memory)
+    {
+        HGDIOBJ Old = SelectObject(Memory, Bitmap);
+
+        ok(BitBlt(Memory, 0, 0, Width, Height, Dc, Left, Top, SRCCOPY), "Cannot copy the %s edge\n", Name);
+        GdiFlush();
+        for (LONG I = 0; I < Width * Height; I++)
+        {
+            ULONG Pixel = Pixels[I], Alpha = Pixel >> 24;
+
+            if (Alpha && Alpha < 255)
+            {
+                Partial++;
+                Invalid += GetRValue(Pixel) > Alpha || GetGValue(Pixel) > Alpha || GetBValue(Pixel) > Alpha;
+            }
+        }
+        ok(Partial && !Invalid, "The %s edge has %ld partial pixels, %ld incorrectly premultiplied\n", Name, Partial, Invalid);
+        SelectObject(Memory, Old);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Memory)
+        DeleteDC(Memory);
+    ReleaseDC(Window, Dc);
+}
+
+static VOID
 CheckGlassLabel(PCWSTR Theme, PCWSTR Mode, PFN_DWM_FLUSH pFlush)
 {
     WCHAR Path[MAX_PATH];
@@ -196,6 +232,17 @@ CheckGlassLabel(PCWSTR Theme, PCWSTR Mode, PFN_DWM_FLUSH pFlush)
         SetCursorPos(Origin.x + Client.right + MulDiv(200, Dpi, 96), Origin.y + Client.bottom);
         RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
         pFlush();
+        if (!lstrcmpW(Theme, L"Breeze"))
+        {
+            POINT Nav = Origin;
+            LONG Radius = MulDiv(8, Dpi, 96), Caption = MulDiv(48, Dpi, 96);
+
+            ScreenToClient(Window, &Nav);
+            CheckGlassEdge(Window, "avatar", MulDiv(18, Dpi, 96), Caption + Radius, MulDiv(44, Dpi, 96), Radius);
+            CheckGlassEdge(Window, "search", Nav.x, Nav.y - MulDiv(42, Dpi, 96), Radius, Radius);
+            CheckGlassEdge(Window, "pane", MulDiv(248, Dpi, 96), Caption, Radius, Radius);
+            CheckGlassEdge(Tree, "selection", 0, 0, Radius, Radius);
+        }
         Surface = GetDC(Tree);
         for (LONG Y = Row + 1; Y < 2 * Row - MulDiv(3, Dpi, 96); Y++)
         {
@@ -259,6 +306,7 @@ START_TEST(SettingsGlassText)
         return;
     SystemParametersInfoW(SPI_GETANIMATION, sizeof(Saved), &Saved, 0);
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Still), &Still, 0);
+    CheckGlassLabel(L"Breeze", NULL, pFlush);
     CheckGlassLabel(L"Oxygen Light", NULL, pFlush);
     CheckGlassLabel(L"LiberNT", L"Light", pFlush);
     SystemParametersInfoW(SPI_SETANIMATION, sizeof(Saved), &Saved, 0);

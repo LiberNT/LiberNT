@@ -354,7 +354,7 @@ Theme::CreateFonts()
     for (int i = 0; i < (int)TextStyle::Count; i++)
     {
         m_Fonts[i] = CreateFontW(-Scale(Styles[i].Height), 0, 0, 0, Styles[i].Weight, FALSE, FALSE, FALSE,
-                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                 DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, m_FontQuality,
                                  DEFAULT_PITCH | FF_SWISS, Styles[i].Face);
     }
 }

@@ -331,6 +331,7 @@ public:
                 m_User[0] = UNICODE_NULL;
         }
         m_Admin = IsAdmin();
+        m_Theme.SetFontQuality(ANTIALIASED_QUALITY);
         m_Theme.SetFollowSystemColors(!IsThemeActive());
     }
 
@@ -469,7 +470,7 @@ protected:
     {
         LOGFONTW lf;
 
-        UpdateGlassFonts();
+        MeasureAccountText();
         if (m_SearchFont)
             DeleteObject(m_SearchFont);
         m_SearchFont = NULL;
@@ -575,16 +576,15 @@ protected:
     void OnPaint(Canvas &canvas, const RECT &client) override
     {
         RECT glass = { 0, 0, GlassWidth(), client.bottom }, caption = { 0, 0, PanelLeft(), CaptionHeight() };
-        RECT band = { 0, 0, client.right, GlassTop() };
+        RECT band = { glass.right, 0, client.right, GlassTop() };
         RECT paint, part, account = AccountRect(), search = SearchRect();
 
         if (!IntersectRect(&paint, &PaintRect(), &client))
             return;
-        canvas.Fill(paint, PaneColor());
         if (IntersectRect(&part, &glass, &paint))
-            canvas.Fill(part, Glass(GlassTone::Clear));
+            canvas.Fill(part, GlassBackground());
         if (m_Theme.CaptionGlass() && IntersectRect(&part, &band, &paint))
-            canvas.Fill(part, Glass(GlassTone::Clear));
+            canvas.Fill(part, GlassBackground());
         PaintPanel(canvas, client, paint);
         if (IntersectRect(&part, &caption, &paint))
             PaintCaption(canvas);
@@ -1054,7 +1054,7 @@ private:
         return PanelLeft() - m_Theme.Scale(8 + 8 + 10 + 44 + 12 + 10);
     }
 
-    int AccountTextHeight() const
+    void MeasureAccountText()
     {
         RECT name = { 0, 0, AccountTextWidth(), 0 }, kind = name;
         HDC dc = GetDC(m_hwnd);
@@ -1066,13 +1066,14 @@ private:
                   DT_WORDBREAK | DT_CALCRECT);
         SelectObject(dc, old);
         ReleaseDC(m_hwnd, dc);
-        return (name.bottom - name.top) + (kind.bottom - kind.top);
+        m_NameHeight = name.bottom - name.top;
+        m_AccountTextHeight = m_NameHeight + kind.bottom - kind.top;
     }
 
     RECT AccountRect() const
     {
         RECT rc = { m_Theme.Scale(8), CaptionHeight(), PanelLeft() - m_Theme.Scale(8),
-                    CaptionHeight() + m_Theme.Scale(16) + max(m_Theme.Scale(44), AccountTextHeight()) };
+                    CaptionHeight() + m_Theme.Scale(16) + max(m_Theme.Scale(44), m_AccountTextHeight) };
         return rc;
     }
 
@@ -1396,7 +1397,7 @@ private:
         }
         if (!m_PanelFonts[i])
             m_PanelFonts[i] = CreateFontW(-m_Theme.Scale(Styles[i].Height), 0, 0, 0, Styles[i].Weight, FALSE, FALSE, FALSE,
-                                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                                          DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY,
                                           DEFAULT_PITCH | FF_SWISS, Styles[i].Face);
         return m_PanelFonts[i] ? m_PanelFonts[i] : m_Theme.Font(TextStyle::Body);
     }
@@ -1935,43 +1936,43 @@ private:
         const Palette &c = m_Theme.Colors();
         float radius = (pill.bottom - pill.top) / 2.0f;
         HTHEME theme = m_Theme.SchemeSelection() ? OpenThemeData(m_hwnd, L"Edit") : NULL;
+        BOOL focused = GetFocus() == m_Search, glass = SearchOnGlass();
 
-        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
         if (theme)
         {
-            DrawThemeBackground(theme, canvas.Dc(), EP_EDITTEXT, GetFocus() == m_Search ? ETS_FOCUSED : ETS_NORMAL, &pill,
-                                NULL);
+            canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+            DrawThemeBackground(theme, canvas.Dc(), EP_EDITTEXT, focused ? ETS_FOCUSED : ETS_NORMAL, &pill, NULL);
             CloseThemeData(theme);
         }
-        else if (SearchOnGlass())
+        else if (glass)
         {
             RECT inner = pill;
 
             InflateRect(&inner, -1, -1);
-            if (GetFocus() == m_Search)
-            {
-                FillRoundSmooth(canvas.Dc(), inner, radius - 1.0f, c.ControlFillFocus);
-                MarkGlassContent(canvas.Dc(), inner);
-            }
+            if (focused)
+                canvas.FillRound(inner, radius - 1.0f, c.ControlFillFocus);
             else
-            {
                 canvas.GlassFill(inner, radius - 1.0f, c.InputGlassFill, c.InputGlassFillOpacity);
-            }
-            canvas.GlassFill(pill, radius, c.InputGlassStroke, c.InputGlassStrokeOpacity);
+            canvas.GlassFill(pill, radius, c.InputGlassStroke, c.InputGlassStrokeOpacity, 1.0f);
         }
         else
         {
-            FillRoundSmooth(canvas.Dc(), pill, radius, c.ControlStroke);
+            canvas.FillRound(pill, radius, c.ControlStroke);
             InflateRect(&pill, -1, -1);
-            FillRoundSmooth(canvas.Dc(), pill, radius - 1.0f, c.ControlFill);
+            canvas.FillRound(pill, radius - 1.0f, c.ControlFill);
             InflateRect(&pill, 1, 1);
         }
-        if (!SearchOnGlass())
-            MarkGlassContent(canvas.Dc(), pill);
         SetRect(&glyph, pill.left + m_Theme.Scale(1 + 12), 0, pill.left + m_Theme.Scale(1 + 12 + 16), 0);
         glyph.top = (pill.top + pill.bottom - m_Theme.Scale(16)) / 2;
         glyph.bottom = glyph.top + m_Theme.Scale(16);
         canvas.Icon(L"search_16_regular", glyph, c.TextSecondary);
+        if (!glass || focused)
+        {
+            RECT content = { pill.left + (LONG)radius, pill.top + 1, pill.right - (LONG)radius, pill.bottom - 1 };
+
+            canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+            MarkGlassContent(canvas.Dc(), content);
+        }
     }
 
     void CenterIcon(Canvas &canvas, const RECT &box, int size, LPCWSTR name, COLORREF color)
@@ -1988,32 +1989,23 @@ private:
     {
         RECT tile = AccountRect(), avatar, name, kind;
 
-        canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
-        int text = AccountTextHeight(), top;
+        int top = (tile.top + tile.bottom - m_AccountTextHeight) / 2;
 
         if (m_HotAccount || TopLevel(m_Page) == PageId::Accounts)
-            FillRoundSmooth(canvas.Dc(), tile, m_Theme.ScaleF(8.0f),
-                            GlassTint(TopLevel(m_Page) == PageId::Accounts ? 26 : 13));
+            canvas.FillRound(tile, m_Theme.ScaleF(8.0f), GlassTint(TopLevel(m_Page) == PageId::Accounts ? 26 : 13));
         SetRect(&avatar, tile.left + m_Theme.Scale(10), (tile.top + tile.bottom - m_Theme.Scale(44)) / 2,
                 tile.left + m_Theme.Scale(54), (tile.top + tile.bottom + m_Theme.Scale(44)) / 2);
-        FillRoundSmooth(canvas.Dc(), avatar, m_Theme.ScaleF(22.0f), GlassTint(26));
+        canvas.FillRound(avatar, m_Theme.ScaleF(22.0f), GlassTint(26));
         CenterIcon(canvas, avatar, m_Theme.Scale(20), L"person_20_regular", Glass(GlassTone::Text));
-        top = (tile.top + tile.bottom - text) / 2;
-        SetRect(&name, avatar.right + m_Theme.Scale(12), top, avatar.right + m_Theme.Scale(12) + AccountTextWidth(), top);
-        {
-            RECT measure = name;
-            HDC dc = canvas.Dc();
-            HGDIOBJ old = SelectObject(dc, GlassFont(TextStyle::BodyStrong));
-
-            DrawTextW(dc, m_User, -1, &measure, DT_SINGLELINE | DT_CALCRECT);
-            SelectObject(dc, old);
-            name.bottom = top + (measure.bottom - measure.top);
-        }
+        name.left = avatar.right + m_Theme.Scale(12);
+        name.right = name.left + AccountTextWidth();
+        name.top = top;
+        name.bottom = top + m_NameHeight;
         canvas.GlassText(m_User, name, GlassFont(TextStyle::BodyStrong), Glass(GlassTone::Text),
                          DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
         kind = name;
         kind.top = name.bottom;
-        kind.bottom = top + text;
+        kind.bottom = top + m_AccountTextHeight;
         canvas.GlassText(Str(m_Admin ? IDS_ACCOUNT_ADMIN_LOCAL : IDS_ACCOUNT_STANDARD_LOCAL).c_str(), kind,
                          GlassFont(TextStyle::Caption), Glass(GlassTone::TextSecondary), DT_WORDBREAK);
     }
@@ -4166,15 +4158,15 @@ private:
             SendMessageW(m_NavTree, TVM_GETITEMW, 0, (LPARAM)&data);
             selected = (data.state & TVIS_SELECTED) != 0;
             scheme = selected && m_Theme.SchemeSelection();
-            canvas.Fill(rc, Glass(GlassTone::Clear));
+            canvas.Fill(rc, GlassBackground());
             pill = rc;
             pill.right -= m_Theme.Scale(8);
             pill.bottom -= m_Theme.Scale(2);
             if (scheme)
-                FillRoundSmooth(hdc, pill, m_Theme.ScaleF(5.0f), m_Theme.Colors().Accent);
+                canvas.FillRound(pill, m_Theme.ScaleF(5.0f), m_Theme.Colors().Accent);
             else if ((selected || hot) && !m_Theme.SpecSelection())
             {
-                FillRoundSmooth(hdc, pill, m_Theme.ScaleF(5.0f), GlassTint(selected ? 26 : 13));
+                canvas.FillRound(pill, m_Theme.ScaleF(5.0f), GlassTint(selected ? 26 : 13));
             }
             else if (selected || hot)
             {
@@ -4195,7 +4187,7 @@ private:
                 RECT bar = { pill.left, (pill.top + pill.bottom) / 2 - m_Theme.Scale(8), pill.left + m_Theme.Scale(3),
                              (pill.top + pill.bottom) / 2 + m_Theme.Scale(8) };
 
-                FillRoundSmooth(hdc, bar, m_Theme.ScaleF(1.5f), m_Theme.Colors().Accent);
+                canvas.FillRound(bar, m_Theme.ScaleF(1.5f), m_Theme.Colors().Accent);
             }
             canvas.GlassIcon(selected && m_NavFilledImages ? m_NavFilledImages : m_NavImages, data.iImage,
                              pill.left + m_Theme.Scale(10), (pill.top + pill.bottom - size) / 2);
@@ -4210,6 +4202,11 @@ private:
             return CDRF_SKIPDEFAULT;
         }
         return CDRF_DODEFAULT;
+    }
+
+    COLORREF GlassBackground() const
+    {
+        return GetPropW(m_hwnd, DWM_PROP_FRAME_ALPHA) ? SHELLFRAME_TRANSPARENT : Glass(GlassTone::Clear);
     }
 
     /* The spec composes the search field's fill and border onto the glass instead of painting them opaque */
@@ -4241,7 +4238,7 @@ private:
         {
             Canvas canvas(dc, client);
 
-            canvas.Fill(client, Glass(GlassTone::Clear));
+            canvas.Fill(client, SHELLFRAME_TRANSPARENT);
             canvas.GlassFill(client, 0.0f, m_Theme.Colors().InputGlassFill, m_Theme.Colors().InputGlassFillOpacity);
             if (text[0])
                 canvas.GlassText(text, format, (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0),
@@ -4938,6 +4935,8 @@ private:
     std::vector<RowControl> m_Controls;
     bool m_RebuildWaiting = false;
     BOOL m_Admin = FALSE;
+    int m_NameHeight = 0;
+    int m_AccountTextHeight = 0;
     HANDLE m_AddressNotify = NULL;
     HANDLE m_InterfaceNotify = NULL;
     HANDLE m_Wlan = NULL;
