@@ -1,0 +1,32 @@
+/*
+ * PROJECT:     LiberNT Volume Mixer
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <windef.h>
+#include <winuser.h>
+#include <commctrl.h>
+
+#include "resource.h"
+
+#define REACTOS_STR_FILE_DESCRIPTION  "Volume Mixer"
+#define REACTOS_STR_INTERNAL_NAME     "sndvol"
+#define REACTOS_STR_ORIGINAL_FILENAME "SndVol.exe"
+#include <libernt/version.rc>
+
+1 RT_MANIFEST "sndvol.exe.manifest"
+
+IDI_MAIN        ICON "res/sndvol.ico"
+IDI_DEVICE      ICON "../../../dll/cpl/sound/res/sound.ico"
+IDI_SOUND       ICON "../../../dll/shellext/stobject/resources/tray/speaker_2.ico"
+IDI_MUTED       ICON "../../../dll/shellext/stobject/resources/tray/speaker_mute.ico"
+IDI_SOUND_LIGHT ICON "../../../dll/shellext/stobject/resources/tray/speaker_2_light.ico"
+IDI_MUTED_LIGHT ICON "../../../dll/shellext/stobject/resources/tray/speaker_mute_light.ico"
+
+#pragma code_page(65001)
+
+#ifdef LANGUAGE_EN_US
+    #include "lang/en-US.rc"
+#endif

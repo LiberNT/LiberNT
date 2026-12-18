@@ -13,8 +13,10 @@
 #include <mmddk.h>
 #include <stdio.h>
 
-/* mmdevapi watches the key of its audio driver, and Drivers itself when no driver could be loaded */
-static const WCHAR *DriverKeys[] = { L"Software\\Wine\\Drivers\\wdmaud.drv", L"Software\\Wine\\Drivers" };
+/* mmdevapi looks for the default endpoint again when this key changes */
+static const WCHAR DriverKey[] = L"Software\\Wine\\Drivers\\wdmaud.drv";
+/* The roles for which an endpoint is never the default, with 0x100 for render endpoints */
+static const PROPERTYKEY NeverDefaultKey = { { 0xf3e80bef, 0x1723, 0x4ff2, { 0xbc, 0xc4, 0x7f, 0x83, 0xdc, 0x5e, 0x46, 0xd4 } }, 3 };
 #define MANUAL_CHANGE_TIMEOUT 120000
 
 static const WCHAR UnknownId[] = L"{0.0.0.00000000}.{6a5f0c3e-9b1d-4f6e-8c2a-3d7e1b9f0a44}";
@@ -156,50 +158,51 @@ static void restore_default(struct driver_key *key, const WCHAR *path)
     RegCloseKey(key->key);
 }
 
-static BOOL change_default(struct driver_key *keys, struct watch_client *watch, const WCHAR *id)
+static BOOL set_never_default(IMMDevice *device, BOOL never)
 {
-    LSTATUS status;
-    UINT i;
+    IPropertyStore *store;
+    PROPVARIANT value;
+    HRESULT hr;
 
-    ResetEvent(watch->changed);
-    for (i = 0; i < ARRAYSIZE(DriverKeys); i++)
-    {
-        if (id)
-            status = RegSetValueExW(keys[i].key, L"DefaultOutput", 0, REG_SZ, (const BYTE *)id,
-                                    (DWORD)((wcslen(id) + 1) * sizeof(WCHAR)));
-        else
-            status = RegDeleteValueW(keys[i].key, L"DefaultOutput");
-        ok(status == ERROR_SUCCESS, "DefaultOutput %s under %ls: %ld\n", id ? "set" : "delete", DriverKeys[i], status);
-        if (status != ERROR_SUCCESS)
-            return FALSE;
-    }
-    return WaitForSingleObject(watch->changed, 30000) == WAIT_OBJECT_0;
+    hr = IMMDevice_OpenPropertyStore(device, STGM_READWRITE, &store);
+    ok(hr == S_OK, "OpenPropertyStore %08lx\n", hr);
+    if (FAILED(hr))
+        return FALSE;
+    value.vt = never ? VT_UI4 : VT_EMPTY;
+    value.ulVal = never ? 0x107 : 0;
+    hr = IPropertyStore_SetValue(store, &NeverDefaultKey, &value);
+    ok(hr == S_OK, "SetValue %08lx\n", hr);
+    IPropertyStore_Release(store);
+    return SUCCEEDED(hr);
 }
 
-static void change_and_check(struct watch_client *watch, UINT count)
+/* The default endpoint loses its place, or gets it back */
+static BOOL change_default(struct driver_key *key, struct watch_client *watch, IMMDevice *device, BOOL never)
 {
-    struct driver_key keys[ARRAYSIZE(DriverKeys)];
-    BOOL changed;
-    UINT i, saved;
+    LSTATUS status;
 
-    for (saved = 0; saved < ARRAYSIZE(DriverKeys); saved++)
-    {
-        if (!save_default(&keys[saved], DriverKeys[saved]))
-            break;
-    }
-    if (saved == ARRAYSIZE(DriverKeys))
-    {
-        changed = change_default(keys, watch, UnknownId);
-        ok(changed, "no default device change told for DefaultOutput %ls\n", UnknownId);
-        if (changed)
-        {
-            check_wave_out(count);
-            ok(change_default(keys, watch, NULL), "no default device change told for the deleted DefaultOutput\n");
-            check_wave_out(count);
-        }
-    }
-    for (i = 0; i < saved; i++)
-        restore_default(&keys[i], DriverKeys[i]);
+    ResetEvent(watch->changed);
+    if (!set_never_default(device, never))
+        return FALSE;
+    if (never)
+        status = RegSetValueExW(key->key, L"DefaultOutput", 0, REG_SZ, (const BYTE *)UnknownId, sizeof(UnknownId));
+    else
+        status = RegDeleteValueW(key->key, L"DefaultOutput");
+    ok(status == ERROR_SUCCESS, "DefaultOutput %s: %ld\n", never ? "set" : "delete", status);
+    return status == ERROR_SUCCESS && WaitForSingleObject(watch->changed, 30000) == WAIT_OBJECT_0;
+}
+
+static void change_and_check(struct watch_client *watch, IMMDevice *device, UINT count)
+{
+    struct driver_key key;
+
+    if (!save_default(&key, DriverKey))
+        return;
+    ok(change_default(&key, watch, device, TRUE), "no default device change told for the lost default\n");
+    check_wave_out(count);
+    ok(change_default(&key, watch, device, FALSE), "no default device change told for the returned default\n");
+    check_wave_out(count);
+    restore_default(&key, DriverKey);
 }
 
 static IMMDeviceEnumerator *watch_start(struct watch_client *watch)
@@ -236,6 +239,7 @@ static void child(void)
 {
     struct watch_client watch = { { &watch_vtbl }, NULL };
     IMMDeviceEnumerator *devenum;
+    IMMDevice *device;
     HRESULT hr;
     UINT count;
 
@@ -250,7 +254,15 @@ static void child(void)
     devenum = watch_start(&watch);
     if (devenum)
     {
-        change_and_check(&watch, count);
+        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(devenum, eRender, eConsole, &device);
+        ok(hr == (count ? S_OK : E_NOTFOUND), "GetDefaultAudioEndpoint %08lx\n", hr);
+        if (SUCCEEDED(hr))
+        {
+            change_and_check(&watch, device, count);
+            IMMDevice_Release(device);
+        }
+        else
+            skip("no default output to change\n");
         watch_stop(&watch, devenum);
     }
     CoUninitialize();
@@ -364,7 +376,7 @@ START_TEST(defaultchange)
     }
     if (!is_reactos())
     {
-        skip("Windows does not take the default output from %ls\n", DriverKeys[0]);
+        skip("Windows does not take the default output from %ls\n", DriverKey);
         return;
     }
     run_child(argv[0], "child");

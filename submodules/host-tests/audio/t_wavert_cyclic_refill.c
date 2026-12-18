@@ -9,7 +9,7 @@
 #include <string.h>
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
-#include "dll/win32/mmdevapi/reactos_wavert.h"
+#include "dll/win32/audioses/reactos_wavert.h"
 
 static unsigned Checks, Failures;
 
