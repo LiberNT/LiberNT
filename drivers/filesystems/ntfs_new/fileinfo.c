@@ -1270,6 +1270,26 @@ NtfsIsFileRecordOpen(_In_ PVolumeContextBlock VolCB,
 
 static
 VOID
+NtfsCountBasicChange(_In_ PVolumeContextBlock VolCB,
+                     _In_ ULONGLONG FileReference)
+{
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Bucket = NtfsStreamHashBucket(VolCB, FileReference);
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    NtfsLockStreamBucket(VolCB, FileReference);
+    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
+    {
+        PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
+
+        if (StreamCB->FileReference == FileReference)
+            InterlockedIncrement(&StreamCB->BasicChanges);
+    }
+    NtfsUnlockStreamBucket(VolCB, FileReference);
+}
+
+static
+VOID
 NtfsMarkFileRecordStreamsDeleted(_In_ PVolumeContextBlock VolCB,
                                  _In_ ULONGLONG RecordNumber)
 {
@@ -3228,6 +3248,7 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     ULONG OldTimestampMask;
     ULONG BufferLength;
     NTSTATUS Status;
+    BOOLEAN SameSize;
     BOOLEAN AllocationRequest = FALSE;
     BOOLEAN ResourceAcquired = FALSE;
     BOOLEAN PagingResourceAcquired = FALSE;
@@ -3414,6 +3435,14 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             if (!NT_SUCCESS(Status))
                 goto Complete;
 
+            if (FileCB->StreamCB && BasicInformation.Fields != 0 &&
+                !(BasicInformation.Fields & NTFS_BASIC_INFO_FILE_ATTRIBUTES))
+            {
+                Status = NtfsApplyPendingArchive(VolCB, FileCB);
+                if (!NT_SUCCESS(Status))
+                    goto Complete;
+            }
+
             Status =
                 NtfsFileRecordSetAutomaticTimestampMask(
                     FileCB->FileRec,
@@ -3429,6 +3458,12 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             {
                 FileCB->AutomaticTimestampMask =
                     NewTimestampMask;
+                if (FileCB->StreamCB && BasicInformation.Fields != 0)
+                {
+                    NtfsCountBasicChange(VolCB, FileCB->StreamCB->FileReference);
+                    if (BasicInformation.Fields & NTFS_BASIC_INFO_FILE_ATTRIBUTES)
+                        InterlockedExchange(&FileCB->ArchivePending, FALSE);
+                }
             }
             else
             {
@@ -3616,6 +3651,7 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         goto Complete;
     }
 
+    SameSize = !AllocationRequest && RequestedSize.QuadPart == NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
     Status = AllocationRequest
         ? NtfsFileRecordSetFileAllocationSize(
             FileCB->FileRec,
@@ -3627,6 +3663,8 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             FileCB->RequestedType,
             FileCB->RequestedStream,
             (ULONGLONG)RequestedSize.QuadPart);
+    if (NT_SUCCESS(Status) && SameSize)
+        Status = NtfsFileRecordUpdateAutomaticTimestamps(FileCB->FileRec, NTFS_BASIC_INFO_FILE_ATTRIBUTES);
     if (NT_SUCCESS(Status))
     {
         /* Size changes also rewrite the parent index's duplicated metadata. */

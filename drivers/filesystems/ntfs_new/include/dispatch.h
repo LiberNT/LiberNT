@@ -291,6 +291,10 @@ NtfsPersistPendingSize(_In_ struct _VolumeContextBlock* VolCB,
                        _In_ struct _FCB* FileCB, _In_ BOOLEAN LastHandle);
 
 NTSTATUS
+NtfsApplyPendingArchive(_In_ struct _VolumeContextBlock* VolCB,
+                        _Inout_ struct _FCB* FileCB);
+
+NTSTATUS
 NtfsCommitFileRange(_In_ struct _VolumeContextBlock* VolCB,
                     _In_ struct _FCB* FileCB,
                     _In_ ULONGLONG FileOffset,
