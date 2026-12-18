@@ -1212,11 +1212,14 @@ InternalGetBinaryType(HANDLE hFile)
     {
       IMAGE_FILE_HEADER FileHeader;
       WORD OptionalMagic;
+      LARGE_INTEGER FileSize;
 
       if(!ReadFile(hFile, &FileHeader, sizeof(FileHeader), &Read, NULL) ||
          Read != sizeof(FileHeader) || FileHeader.SizeOfOptionalHeader < sizeof(OptionalMagic) ||
          !ReadFile(hFile, &OptionalMagic, sizeof(OptionalMagic), &Read, NULL) ||
-         Read != sizeof(OptionalMagic))
+         Read != sizeof(OptionalMagic) || !GetFileSizeEx(hFile, &FileSize) ||
+         FileSize.QuadPart < (LONGLONG)Header.mz.e_lfanew + (LONGLONG)(sizeof(magic) + sizeof(FileHeader)) +
+                             FileHeader.SizeOfOptionalHeader)
       {
         return BINARY_DOS;
       }
