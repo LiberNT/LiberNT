@@ -65,6 +65,14 @@ target_compile_options(io_pnp_resdb_boot_setting PRIVATE -std=gnu11 -O1 -Wall -W
 target_include_directories(io_pnp_resdb_boot_setting PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME io.pnp_resdb_boot_setting COMMAND io_pnp_resdb_boot_setting)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_cpacr_fp_simd.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/hal/arm64/start.c
+    FUNCTIONS HalpArm64CpacrWithBaseFpSimd)
+add_executable(ke_arm64_cpacr_fp_simd t_arm64_cpacr_fp_simd.c
+    ${CMAKE_CURRENT_BINARY_DIR}/arm64_cpacr_fp_simd.h)
+target_compile_options(ke_arm64_cpacr_fp_simd PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
+target_compile_definitions(ke_arm64_cpacr_fp_simd PRIVATE "LIBERNT_SOURCE_ROOT=\"${REACTOS_HOST_SOURCE_ROOT}\"")
+target_include_directories(ke_arm64_cpacr_fp_simd PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME ke.arm64_cpacr_fp_simd COMMAND ke_arm64_cpacr_fp_simd)
 host_c_test(NAME kd.break_in_keyboard SOURCE t_kd_break_in.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.break_in_network SOURCE t_kd_net_break_in.c COMPONENT ntoskrnl)
 host_c_test(NAME ps.working_set_watch_query SOURCE t_working_set_watch_query.c COMPONENT ntoskrnl)
