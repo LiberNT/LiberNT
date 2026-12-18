@@ -17,3 +17,8 @@ configure_file(connect_console.c.in connect_console.c @ONLY)
 add_executable(rdpserver_connect_console "${CMAKE_CURRENT_BINARY_DIR}/connect_console.c")
 target_compile_options(rdpserver_connect_console PRIVATE -Wall -Wextra -Werror)
 add_test(NAME rdpserver.connect_console COMMAND rdpserver_connect_console)
+
+add_executable(rdpserver_bitmap_rect rdpserver_bitmap_rect.c)
+target_include_directories(rdpserver_bitmap_rect PRIVATE "${REACTOS_HOST_SOURCE_ROOT}/base/services/rdpserver")
+target_compile_options(rdpserver_bitmap_rect PRIVATE -Wall -Wextra -Werror)
+add_test(NAME rdpserver.bitmap_rect COMMAND rdpserver_bitmap_rect)
