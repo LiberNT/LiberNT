@@ -74,6 +74,18 @@ static int RegConnect, RegDisconnect, Allocations, Frees, RundownWaits;
 static int KeGetCurrentIrql(void) { return KeIrql; }
 static int Invalidations;
 static void Bus_InvalidateUnreportedRelations(PFDO_DEVICE_DATA FdoData) { (void)FdoData; Invalidations++; }
+/* _E59 reads the lid pin through the region, so the events need the handler and run no longer than it */
+static int EventsConnected, EventsDisconnected;
+static void AcpiGpioEventsConnect(PPDO_DEVICE_DATA DeviceData)
+{
+    ASSERT(InstalledHandler != NULL && InstalledOn == DeviceData->AcpiHandle);
+    EventsConnected++;
+}
+static void AcpiGpioEventsDisconnect(PPDO_DEVICE_DATA DeviceData)
+{
+    ASSERT(InstalledHandler != NULL && InstalledOn == DeviceData->AcpiHandle);
+    EventsDisconnected++;
+}
 static PVOID ExAllocatePoolZero(int Type, size_t Size, ULONG Tag) { (void)Type; (void)Tag; Allocations++; return calloc(1, Size); }
 static void ExFreePoolWithTag(PVOID P, ULONG Tag) { (void)Tag; Frees++; free(P); }
 static void ExInitializeRundownProtection(EX_RUNDOWN_REF *R) { R->Count = 0; }
@@ -175,6 +187,7 @@ int main(void)
     Check(RegConnect == 1, "_REG(8, 1) did not run");
     Check(Pdo.GpioRegion != NULL, "registration not kept");
     Check(Invalidations == 1, "devices waiting on the controller not re-examined");
+    Check(EventsConnected == 1, "_AEI events not connected");
 
     Scenario = "PRMU._ON: ESD1 = One";
     Value = 1;
@@ -205,27 +218,33 @@ int main(void)
     Scenario = "second connect";
     Check(AcpiGpioRegionConnect(&Device, Access, &Context) == STATUS_INVALID_DEVICE_STATE, "accepted");
     Check(RegConnect == 1, "handler installed twice");
+    Check(EventsConnected == 1, "_AEI events connected twice");
     Check(Allocations - Frees == 1, "loser's registration leaked");
 
     Scenario = "disconnect";
     AcpiGpioRegionDisconnect(&Device);
     Check(RegDisconnect == 1 && InstalledHandler == NULL, "handler not removed (_REG(8, 0))");
+    Check(EventsDisconnected == 1, "_AEI events not disconnected");
     Check(RundownWaits == 1, "accesses in flight not waited for");
     Check(Pdo.GpioRegion == NULL && Allocations == Frees, "registration not freed");
     AcpiGpioRegionDisconnect(&Device);
     Check(RegDisconnect == 1, "second disconnect removed again");
+    Check(EventsDisconnected == 1, "second disconnect disconnected the events again");
 
     Scenario = "install refused";
     InstallResult = AE_NO_MEMORY;
     Check(AcpiGpioRegionConnect(&Device, Access, &Context) == STATUS_INSUFFICIENT_RESOURCES, "status");
     Check(Pdo.GpioRegion == NULL && Allocations == Frees, "registration kept");
     Check(Invalidations == 1, "re-examined without a region");
+    Check(EventsConnected == 1, "_AEI events connected without a region");
     InstallResult = AE_OK;
 
     Scenario = "reconnect after restart";
     Check(AcpiGpioRegionConnect(&Device, Access, &Context) == STATUS_SUCCESS, "connect failed");
     Check(RegConnect == 2, "_REG(8, 1) did not run again");
+    Check(EventsConnected == 2, "_AEI events not connected again");
     AcpiGpioRegionDisconnect(&Device);
+    Check(EventsDisconnected == 2, "_AEI events not disconnected again");
 
     Scenario = "FDO";
     Pdo.Common.IsFDO = 1;
