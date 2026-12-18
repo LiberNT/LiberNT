@@ -756,6 +756,7 @@ struct _DXGKRNL_ADAPTER
     KMUTEX                      KmdTransactionMutex;
     KMUTEX                      Level3TransitionMutex;
     volatile LONG               KmdCallsBlocked;
+    volatile LONG               EngineResetActive;
     volatile LONG               KmdActiveCalls;
     volatile LONG               KmdMonitorPowerWindow;
     volatile PVOID              KmdExclusiveOwnerThread;
@@ -2938,6 +2939,10 @@ DxgkBeginKmdTransactionWithin(
 
 BOOLEAN
 DxgkBeginKmdTransactionAfterReset(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+BOOLEAN
+DxgkBeginKmdTransactionAcrossEngineReset(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 BOOLEAN
