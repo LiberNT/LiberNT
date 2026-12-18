@@ -77,7 +77,7 @@ OwnerIs(HANDLE Token, PSID Sid)
 }
 
 static BOOL
-CheckAccess(HANDLE Token, PCWSTR Sddl, ACCESS_MASK Desired, PACCESS_MASK Granted)
+CheckAccessMapped(HANDLE Token, PCWSTR Sddl, PGENERIC_MAPPING Mapping, ACCESS_MASK Desired, PACCESS_MASK Granted)
 {
     PSECURITY_DESCRIPTOR Descriptor = NULL;
     UCHAR PrivilegeBuffer[sizeof(PRIVILEGE_SET) + 4 * sizeof(LUID_AND_ATTRIBUTES)];
@@ -98,13 +98,19 @@ CheckAccess(HANDLE Token, PCWSTR Sddl, ACCESS_MASK Desired, PACCESS_MASK Granted
         LocalFree(Descriptor);
         return FALSE;
     }
-    MapGenericMask(&Desired, (PGENERIC_MAPPING)&FileMapping);
-    Result = AccessCheck(Descriptor, Impersonation, Desired, (PGENERIC_MAPPING)&FileMapping,
+    MapGenericMask(&Desired, Mapping);
+    Result = AccessCheck(Descriptor, Impersonation, Desired, Mapping,
                          (PPRIVILEGE_SET)PrivilegeBuffer, &PrivilegeLength, Granted, &Status);
     ok(Result, "AccessCheck(%ls) failed with %lu\n", Sddl, GetLastError());
     CloseHandle(Impersonation);
     LocalFree(Descriptor);
     return Result && Status;
+}
+
+static BOOL
+CheckAccess(HANDLE Token, PCWSTR Sddl, ACCESS_MASK Desired, PACCESS_MASK Granted)
+{
+    return CheckAccessMapped(Token, Sddl, (PGENERIC_MAPPING)&FileMapping, Desired, Granted);
 }
 
 static BOOL
@@ -511,6 +517,87 @@ TestRestrictingSids(HANDLE Process, PSID User)
     LocalFree(Authenticated);
 }
 
+static VOID
+TestWriteRestricted(HANDLE Process)
+{
+    static const WCHAR Everyone[] = L"O:S-1-5-21-1-2-3-1000G:S-1-5-21-1-2-3-1000D:(A;;FA;;;WD)";
+    static GENERIC_MAPPING Swapped = { FILE_WRITE_DATA, FILE_READ_DATA, FILE_EXECUTE, FILE_ALL_ACCESS };
+    static const struct
+    {
+        ACCESS_MASK Desired;
+        ACCESS_MASK Granted;
+    } Allowed[] =
+    {
+        { FILE_READ_DATA, FILE_READ_DATA },
+        { FILE_EXECUTE, FILE_EXECUTE },
+        { FILE_READ_ATTRIBUTES, FILE_READ_ATTRIBUTES },
+        { FILE_READ_EA, FILE_READ_EA },
+        { FILE_GENERIC_READ, FILE_GENERIC_READ },
+        { FILE_GENERIC_EXECUTE, FILE_GENERIC_EXECUTE },
+        { READ_CONTROL, READ_CONTROL },
+        { SYNCHRONIZE, SYNCHRONIZE },
+        { FILE_DELETE_CHILD, FILE_DELETE_CHILD },
+        { GENERIC_READ, FILE_GENERIC_READ },
+        { GENERIC_EXECUTE, FILE_GENERIC_EXECUTE },
+        { MAXIMUM_ALLOWED, FILE_GENERIC_READ | FILE_GENERIC_EXECUTE | FILE_DELETE_CHILD },
+    };
+    static const ACCESS_MASK Denied[] =
+    {
+        FILE_WRITE_DATA, FILE_APPEND_DATA, FILE_WRITE_EA, FILE_WRITE_ATTRIBUTES, DELETE, WRITE_DAC,
+        WRITE_OWNER, FILE_GENERIC_WRITE, FILE_READ_DATA | FILE_WRITE_DATA, READ_CONTROL | WRITE_DAC,
+        GENERIC_WRITE, GENERIC_ALL, FILE_ALL_ACCESS,
+    };
+    TWO_GROUPS Foreign = { 1, { { StringSid(L"S-1-5-21-1-2-3-4"), 0 } } };
+    HANDLE Restricted, WriteRestricted;
+    ACCESS_MASK Granted;
+    NTSTATUS Status;
+    ULONG i;
+
+    Status = NtFilterToken(Process, 0, NULL, NULL, (PTOKEN_GROUPS)&Foreign, &Restricted);
+    ok(Status == STATUS_SUCCESS, "Restricting returned 0x%lx\n", Status);
+    Status = NtFilterToken(Process, WRITE_RESTRICTED, NULL, NULL, (PTOKEN_GROUPS)&Foreign, &WriteRestricted);
+    ok(Status == STATUS_SUCCESS, "Write restricting returned 0x%lx\n", Status);
+    if (Status != STATUS_SUCCESS)
+    {
+        LocalFree(Foreign.Groups[0].Sid);
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(Allowed); i++)
+    {
+        ok(!CheckAccess(Restricted, Everyone, Allowed[i].Desired, &Granted),
+           "0x%08lx was granted to the fully restricted token\n", Allowed[i].Desired);
+        ok(CheckAccess(WriteRestricted, Everyone, Allowed[i].Desired, &Granted),
+           "0x%08lx was denied to the write restricted token\n", Allowed[i].Desired);
+        ok(Granted == Allowed[i].Granted, "0x%08lx granted 0x%08lx, expected 0x%08lx\n",
+           Allowed[i].Desired, Granted, Allowed[i].Granted);
+    }
+    for (i = 0; i < ARRAY_SIZE(Denied); i++)
+    {
+        ok(!CheckAccess(WriteRestricted, Everyone, Denied[i], &Granted),
+           "0x%08lx was granted to the write restricted token\n", Denied[i]);
+        ok(Granted == 0, "0x%08lx denied with granted 0x%08lx\n", Denied[i], Granted);
+    }
+
+    ok(!CheckAccessMapped(WriteRestricted, Everyone, &Swapped, FILE_READ_DATA, &Granted),
+       "The write right of the object mapping was granted\n");
+    ok(CheckAccessMapped(WriteRestricted, Everyone, &Swapped, FILE_WRITE_DATA, &Granted),
+       "A right outside the write rights of the object mapping was denied\n");
+    ok(Granted == FILE_WRITE_DATA, "Granted 0x%08lx\n", Granted);
+    ok(CheckAccessMapped(WriteRestricted, Everyone, &Swapped, FILE_APPEND_DATA, &Granted),
+       "FILE_APPEND_DATA was denied when the object mapping does not write it\n");
+    ok(!CheckAccessMapped(WriteRestricted, Everyone, &Swapped, GENERIC_WRITE, &Granted),
+       "GENERIC_WRITE was granted\n");
+    ok(CheckAccessMapped(WriteRestricted, Everyone, &Swapped, MAXIMUM_ALLOWED, &Granted),
+       "MAXIMUM_ALLOWED was denied\n");
+    ok(Granted == (FILE_ALL_ACCESS & ~FILE_READ_DATA & ~DELETE & ~WRITE_DAC & ~WRITE_OWNER),
+       "MAXIMUM_ALLOWED granted 0x%08lx\n", Granted);
+
+    CloseHandle(Restricted);
+    CloseHandle(WriteRestricted);
+    LocalFree(Foreign.Groups[0].Sid);
+}
+
 START_TEST(RestrictedTokenUser)
 {
     PTOKEN_USER User;
@@ -531,6 +618,7 @@ START_TEST(RestrictedTokenUser)
         TestRestrictingSids(Process, User->User.Sid);
         LocalFree(UserString);
     }
+    TestWriteRestricted(Process);
     DisableAll(Process);
     TestCreatedToken();
     HeapFree(GetProcessHeap(), 0, User);
