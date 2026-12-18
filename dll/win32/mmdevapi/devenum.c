@@ -648,6 +648,7 @@ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DW
 
                 MMDevice_SetPropValue(id, flow, &PKEY_AudioEndpoint_FormFactor, &pv);
             }
+            set_driver_prop_value(id, flow, &PKEY_AudioEndpoint_JackSubType);
 
             if (flow != eCapture)
             {

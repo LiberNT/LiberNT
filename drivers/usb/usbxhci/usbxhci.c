@@ -97,6 +97,9 @@ static inline BOOLEAN XHCI_IsLockIrql(VOID)
 #define XHCI_IC_CONTEXT_COUNT 33
 #define XHCI_DC_CONTEXT_LENGTH(Ext) ((((SIZE_T)(Ext)->ContextSize * XHCI_DC_CONTEXT_COUNT) + 63) & ~0x3F)
 #define XHCI_IC_CONTEXT_LENGTH(Ext) ((((SIZE_T)(Ext)->ContextSize * XHCI_IC_CONTEXT_COUNT) + 63) & ~0x3F)
+#define XHCI_EVENT_RING_SEGMENT_BYTES (XHCI_EVENT_RING_SEGMENT_TRBS * sizeof(XHCI_TRB))
+#define XHCI_STATIC_EP_RING_BYTES (XHCI_STATIC_EP_RING_TRBS * sizeof(XHCI_TRB))
+#define XHCI_RING_SEGMENT_BOUNDARY 0x10000
 #define XHCI_COMMON_BUFFER_RESERVE_SLOTS      96
 #define XHCI_COMMON_BUFFER_RESERVE_SCRATCHPADS 64
 
@@ -377,7 +380,7 @@ XHCI_CalcCommonBufferFootprint(
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
 
-    Offset += (SIZE_T)EventRingTrbs * sizeof(XHCI_TRB);
+    Offset += XHCI_EVENT_RING_SEGMENT_BYTES - 64 + (SIZE_T)EventRingTrbs * sizeof(XHCI_TRB);
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
 
@@ -391,7 +394,7 @@ XHCI_CalcCommonBufferFootprint(
 
     Offset += (SIZE_T)(MaxSlots + 1) * ContextSize * XHCI_IC_CONTEXT_COUNT;
 
-    Offset = XHCI_ALIGN_UP(Offset, 64);
+    Offset = XHCI_ALIGN_UP(Offset, XHCI_STATIC_EP_RING_BYTES);
 
     Offset += (SIZE_T)(MaxSlots + 1) *
               sizeof(XHCI_TRB) *
@@ -10600,7 +10603,7 @@ XHCI_BuildCommonBufferLayout(
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
     Layout.EventRingOffset = Offset;
-    Offset += (SIZE_T)Extension->EventRingTrbCount * sizeof(XHCI_TRB);
+    Offset += XHCI_EVENT_RING_SEGMENT_BYTES - 64 + (SIZE_T)Extension->EventRingTrbCount * sizeof(XHCI_TRB);
 
     Offset = XHCI_ALIGN_UP(Offset, 64);
     Layout.ErstOffset = Offset;
@@ -10614,7 +10617,7 @@ XHCI_BuildCommonBufferLayout(
     Layout.InputContextsOffset = Offset;
     Offset += (SIZE_T)(Extension->MaxSlots + 1) * XHCI_IC_CONTEXT_LENGTH(Extension);
 
-    Offset = XHCI_ALIGN_UP(Offset, 64);
+    Offset = XHCI_ALIGN_UP(Offset, XHCI_STATIC_EP_RING_BYTES);
     Layout.Ep0RingsOffset = Offset;
     Ep0RingBytes = (SIZE_T)(Extension->MaxSlots + 1) *
                    sizeof(XHCI_TRB) *
@@ -10691,6 +10694,15 @@ XHCI_BuildCommonBufferLayout(
     }
 
     RtlZeroMemory(BaseVa, SizeToZero);
+
+    /* The buffer is only page aligned. A segment aligned to its own size never crosses a 64 KB boundary (xHCI table 6-1) */
+    C_ASSERT(XHCI_EVENT_RING_SEGMENT_BYTES <= XHCI_RING_SEGMENT_BOUNDARY &&
+             XHCI_RING_SEGMENT_BOUNDARY % XHCI_EVENT_RING_SEGMENT_BYTES == 0);
+    C_ASSERT(PAGE_SIZE % XHCI_STATIC_EP_RING_BYTES == 0);
+    ASSERT((BasePa & (PAGE_SIZE - 1)) == 0);
+    Layout.EventRingOffset =
+        (SIZE_T)(XHCI_ALIGN_UP(BasePa + Layout.EventRingOffset, (ULONGLONG)XHCI_EVENT_RING_SEGMENT_BYTES) - BasePa);
+    ASSERT(Layout.EventRingOffset + (SIZE_T)Extension->EventRingTrbCount * sizeof(XHCI_TRB) <= Layout.ErstOffset);
 
     Extension->HcResources = (PXHCI_HC_RESOURCES)BaseVa;
     Extension->HcResourcesPhysical.QuadPart = BasePa;
