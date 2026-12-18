@@ -1,3 +1,8 @@
+# PROJECT:     LiberNT API tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Console application with a Windows 10 manifest for the version checks
+# COPYRIGHT:   Copyright 2026 LiberNT
+
 add_executable(kernel32_consoleversion child.c child.rc)
 set_module_type(kernel32_consoleversion win32cui SUBSYSTEM_VERSION 6.00)
 if(MSVC)
