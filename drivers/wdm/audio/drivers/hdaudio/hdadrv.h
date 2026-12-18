@@ -111,6 +111,10 @@ public:
     NTSTATUS StartStream(ULONG Index, UCHAR StreamId, const WAVEFORMATEX *Format);
     VOID StopStream(ULONG Index);
     NTSTATUS SetLevels(ULONG Index);
+    LONG ReadVolume(ULONG Index, ULONG Side);
+    BOOL ReadMute(ULONG Index, ULONG Side);
+    NTSTATUS ChangeVolume(ULONG Index, ULONG Side, LONG Volume);
+    NTSTATUS ChangeMute(ULONG Index, ULONG Side, BOOL Mute);
     INT PinPresent(UCHAR Node);
     VOID SetTopologyEvents(ULONG Index, PPORTEVENTS Events);
 
@@ -128,7 +132,8 @@ private:
     VOID DescribeEndpoint(PHDA_ENDPOINT Endpoint);
     NTSTATUS OpenSettings(PHANDLE Key);
     VOID LoadLevels(PHDA_ENDPOINT Endpoint);
-    VOID SaveLevels(PHDA_ENDPOINT Endpoint);
+    NTSTATUS WriteLevels(ULONG Index, PHDA_SAVED_LEVELS Snapshot);
+    VOID SaveLevels(PHDA_ENDPOINT Endpoint, const HDA_SAVED_LEVELS *Snapshot);
     VOID NotifyJacks();
     PHDA_CALLOUT FindCallout(struct callout *Callout, BOOLEAN Create);
     VOID BeginWork();

@@ -463,29 +463,102 @@ VOID CHdaAdapter::StopStream(ULONG Index)
     Unlock();
 }
 
-NTSTATUS CHdaAdapter::SetLevels(ULONG Index)
+NTSTATUS CHdaAdapter::WriteLevels(ULONG Index, PHDA_SAVED_LEVELS Snapshot)
 {
     PHDA_ENDPOINT Endpoint;
     int QuarterDb[2], Mute[2];
     ULONG Channel;
     int Error;
 
+    ASSERT(IsLocked());
     ASSERT(Index < m_EndpointCount);
     Endpoint = &m_Endpoints[Index];
-    Lock();
     for (Channel = 0; Channel < 2; Channel++)
     {
         LONG Value = Endpoint->Volume[Channel];
 
+        Snapshot->Volume[Channel] = Value;
+        Snapshot->Mute[Channel] = Endpoint->Mute[Channel] ? 1 : 0;
         QuarterDb[Channel] = (int)((Value + (Value < 0 ? -HDA_QUARTER_DB / 2 : HDA_QUARTER_DB / 2)) / HDA_QUARTER_DB);
         QuarterDb[Channel] = max(min(QuarterDb[Channel], Endpoint->Info.MaximumQuarterDb), Endpoint->Info.MinimumQuarterDb);
-        Mute[Channel] = Endpoint->Mute[Channel] ? 1 : 0;
+        Mute[Channel] = (int)Snapshot->Mute[Channel];
     }
     Error = (m_Codec != NULL) ? HdaCodecSetQuarterDb(m_Codec, Index, QuarterDb, Mute) : ENODEV;
-    if (Error == 0)
-        SaveLevels(Endpoint);
-    Unlock();
     return Error == 0 ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+}
+
+NTSTATUS CHdaAdapter::SetLevels(ULONG Index)
+{
+    HDA_SAVED_LEVELS Snapshot;
+    NTSTATUS Status;
+
+    Lock();
+    Status = WriteLevels(Index, &Snapshot);
+    Unlock();
+    return Status;
+}
+
+LONG CHdaAdapter::ReadVolume(ULONG Index, ULONG Side)
+{
+    LONG Volume;
+
+    ASSERT(Side < 2);
+    Lock();
+    Volume = Endpoint(Index)->Volume[Side];
+    Unlock();
+    return Volume;
+}
+
+BOOL CHdaAdapter::ReadMute(ULONG Index, ULONG Side)
+{
+    BOOL Mute;
+
+    ASSERT(Side < 2);
+    Lock();
+    Mute = Endpoint(Index)->Mute[Side];
+    Unlock();
+    return Mute;
+}
+
+NTSTATUS CHdaAdapter::ChangeVolume(ULONG Index, ULONG Side, LONG Volume)
+{
+    PHDA_ENDPOINT Endpoint = this->Endpoint(Index);
+    HDA_SAVED_LEVELS Snapshot;
+    NTSTATUS Status;
+    LONG Old;
+
+    ASSERT(Side < 2);
+    Lock();
+    Old = Endpoint->Volume[Side];
+    Endpoint->Volume[Side] = Volume;
+    Status = WriteLevels(Index, &Snapshot);
+    if (NT_SUCCESS(Status))
+        SaveLevels(Endpoint, &Snapshot);
+    else
+        Endpoint->Volume[Side] = Old;
+    Unlock();
+    return Status;
+}
+
+NTSTATUS CHdaAdapter::ChangeMute(ULONG Index, ULONG Side, BOOL Mute)
+{
+    PHDA_ENDPOINT Endpoint = this->Endpoint(Index);
+    HDA_SAVED_LEVELS Snapshot;
+    NTSTATUS Status;
+    BOOL Old;
+
+    ASSERT(Side < 2);
+    ASSERT(Mute == TRUE || Mute == FALSE);
+    Lock();
+    Old = Endpoint->Mute[Side];
+    Endpoint->Mute[Side] = Mute;
+    Status = WriteLevels(Index, &Snapshot);
+    if (NT_SUCCESS(Status))
+        SaveLevels(Endpoint, &Snapshot);
+    else
+        Endpoint->Mute[Side] = Old;
+    Unlock();
+    return Status;
 }
 
 NTSTATUS CHdaAdapter::OpenSettings(PHANDLE Key)
@@ -544,26 +617,19 @@ VOID CHdaAdapter::LoadLevels(PHDA_ENDPOINT Endpoint)
     Unlock();
 }
 
-VOID CHdaAdapter::SaveLevels(PHDA_ENDPOINT Endpoint)
+VOID CHdaAdapter::SaveLevels(PHDA_ENDPOINT Endpoint, const HDA_SAVED_LEVELS *Snapshot)
 {
-    HDA_SAVED_LEVELS Saved;
     UNICODE_STRING Name;
     NTSTATUS Status;
-    ULONG Side;
     HANDLE Key;
 
     ASSERT(IsLocked());
     ASSERT(Endpoint->TopologyName[0] != UNICODE_NULL);
-    for (Side = 0; Side < 2; Side++)
-    {
-        Saved.Volume[Side] = Endpoint->Volume[Side];
-        Saved.Mute[Side] = Endpoint->Mute[Side] ? 1 : 0;
-    }
     Status = OpenSettings(&Key);
     if (NT_SUCCESS(Status))
     {
         RtlInitUnicodeString(&Name, Endpoint->TopologyName);
-        Status = ZwSetValueKey(Key, &Name, 0, REG_BINARY, &Saved, sizeof(Saved));
+        Status = ZwSetValueKey(Key, &Name, 0, REG_BINARY, (PVOID)Snapshot, sizeof(*Snapshot));
         ZwClose(Key);
     }
     if (!NT_SUCCESS(Status))
