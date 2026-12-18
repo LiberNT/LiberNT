@@ -19,7 +19,6 @@ classic Control Panel items whose existing icon resources they replace.
 | Keyboard | `main.cpl,-200` |
 | Mouse | `main.cpl,-100` |
 | Network Connections | `netshell.dll,-100` |
-| OpenGL Configuration | `openglcfg.cpl,-1` |
 | Personalization | `desk.cpl,-100` |
 | Phone and Modem | `telephon.cpl,-100` |
 | Power Options | `powercfg.cpl,-100` |

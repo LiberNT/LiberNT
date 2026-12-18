@@ -60,6 +60,7 @@ extern void func_FolderReuseObserver(void);
 extern void func_FolderOptionsControlPanel(void);
 extern void func_GetDisplayNameOf(void);
 extern void func_GUIDFromString(void);
+extern void func_DesktopIconPlaces(void);
 extern void func_IconPositions(void);
 extern void func_ExplorerLabelLanguage(void);
 extern void func_FolderTileModes(void);
@@ -73,6 +74,7 @@ extern void func_ILCreateFromPath(void);
 extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
+extern void func_FolderViewDriveNotifications(void);
 extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
@@ -232,6 +234,7 @@ const struct test winetest_testlist[] =
     { "FolderOptionsControlPanel", func_FolderOptionsControlPanel },
     { "GetDisplayNameOf", func_GetDisplayNameOf },
     { "GUIDFromString", func_GUIDFromString },
+    { "DesktopIconPlaces", func_DesktopIconPlaces },
     { "IconPositions", func_IconPositions },
     { "ExplorerLabelLanguage", func_ExplorerLabelLanguage },
     { "FolderTileModes", func_FolderTileModes },
@@ -245,6 +248,7 @@ const struct test winetest_testlist[] =
     { "ILIsEqual", func_ILIsEqual },
     { "Int64ToString", func_Int64ToString },
     { "FolderViewClosing", func_FolderViewClosing },
+    { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
     { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },

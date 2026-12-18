@@ -40,6 +40,7 @@ list(APPEND SOURCE
     FolderReuseObserver.c
     GetDisplayNameOf.cpp
     GUIDFromString.cpp
+    DesktopIconPlaces.cpp
     IconPositions.cpp
     ImageAssociations.cpp
     LockServer.cpp

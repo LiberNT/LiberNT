@@ -7,6 +7,7 @@
 
 #define SECURITY_WIN32
 #include "settings.h"
+#include "arrangectl.h"
 #include "shadow.h"
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -727,6 +728,13 @@ protected:
                 }
                 if (index >= 0 && HIWORD(wParam) == CBN_SELENDCANCEL)
                     SendMessageW((HWND)lParam, CB_SETCURSEL, m_Controls[index].Committed, 0);
+                if (index >= 0 && (HIWORD(wParam) == ACN_SELECT || HIWORD(wParam) == ACN_MOVED) &&
+                    TakeArrangement(index, HIWORD(wParam) == ACN_MOVED))
+                {
+                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, 0);
+                }
+                if (index >= 0 && HIWORD(wParam) == ACN_DRAGDONE && m_RebuildWaiting)
+                    SetTimer(m_hwnd, TIMER_SETTING, USER_TIMER_MINIMUM, NULL);
                 break;
             }
             case WM_NOTIFY:
@@ -911,6 +919,10 @@ protected:
                 info->ptMinTrackSize.y = m_Theme.Scale(440);
                 return 0;
             }
+            case WM_SETTINGS_VOLUME:
+                if (m_Page == PageId::Sound || m_Page == PageId::System)
+                    SetTimer(m_hwnd, TIMER_SETTING, 100, NULL);
+                return 0;
             case WM_SETTINGS_REFRESH:
             case WM_DISPLAYCHANGE:
             case WM_DEVICECHANGE:
@@ -1164,6 +1176,13 @@ private:
 
     void Rebuild(BOOL resetScroll)
     {
+        if (!resetScroll && ArrangementDragging())
+        {
+            m_RebuildWaiting = true;
+            return;
+        }
+        m_RebuildWaiting = false;
+
         const PageInfo *info = FindPage(m_Page);
         PageBuilder page(this, m_Param, false);
         int focusPlace = -1, focusAction = -1, focus = ControlIndex(GetFocus());
@@ -1275,6 +1294,8 @@ private:
                 RECT box = { 0, 0, width, 0 };
                 return HeroLayout(row, box).Height;
             }
+            case RowKind::Arrangement:
+                return m_Theme.Scale(ARRANGE_PICTURE_HEIGHT + 24);
             case RowKind::Text:
             {
                 RECT rc = { 0, 0, width - m_Theme.Scale(32), 0 };
@@ -1294,48 +1315,11 @@ private:
                     lines = (GalleryCells(row, columns) + columns - 1) / columns;
                     return lines ? lines * m_Theme.Scale(GALLERY_CELL) + (lines - 1) * m_Theme.Scale(14) : 0;
                 }
-                if (row.Style == ChoiceStyle::Swatches && !row.Options.empty())
-                {
-                    int perLine = SwatchesPerLine(row, width), lines = ((int)row.Options.size() + perLine - 1) / perLine;
-                    int height = lines * m_Theme.Scale(30) + (lines - 1) * m_Theme.Scale(10) + m_Theme.Scale(24);
-                    return max(height, m_Theme.Scale(64));
-                }
                 return m_Theme.Scale(64);
             default:
                 if (row.Bar)
                     return m_Theme.Scale(84);
                 return m_Theme.Scale(64);
-        }
-    }
-
-    int SwatchesPerLine(const SettingRow &row, int width) const
-    {
-        int size = m_Theme.Scale(30), gap = m_Theme.Scale(10), count = max(1, (int)row.Options.size());
-        int area = (width - m_Theme.Scale(16 + 20 + 16 + 16 + 16)) / 2;
-
-        return count * size + (count - 1) * gap <= area ? count : max(1, (area + gap) / (size + gap));
-    }
-
-    void LayoutSwatches(const SettingRow &row, RowPlace &place)
-    {
-        const RECT &rc = place.Box;
-        int size = m_Theme.Scale(30), gap = m_Theme.Scale(10), count = (int)row.Options.size();
-        int perLine = SwatchesPerLine(row, rc.right - rc.left), lines = (count + perLine - 1) / perLine;
-        int top = (rc.top + rc.bottom - (lines * size + (lines - 1) * gap)) / 2;
-
-        place.Options.clear();
-        SetRectEmpty(&place.Control);
-        for (int i = 0; i < count; i++)
-        {
-            int line = i / perLine, inLine = min(perLine, count - line * perLine);
-            RECT swatch;
-
-            swatch.left = rc.right - m_Theme.Scale(16) - (inLine * size + (inLine - 1) * gap) + (i % perLine) * (size + gap);
-            swatch.top = top + line * (size + gap);
-            swatch.right = swatch.left + size;
-            swatch.bottom = swatch.top + size;
-            place.Options.push_back(swatch);
-            UnionRect(&place.Control, &place.Control, &swatch);
         }
     }
 
@@ -1748,11 +1732,6 @@ private:
             {
                 int width;
 
-                if (row.Style == ChoiceStyle::Swatches)
-                {
-                    LayoutSwatches(row, place);
-                    break;
-                }
                 if (row.Style == ChoiceStyle::Gallery)
                 {
                     LayoutGallery(row, place);
@@ -1799,6 +1778,10 @@ private:
             case RowKind::Navigate:
             case RowKind::Link:
                 control = rc;
+                break;
+            case RowKind::Arrangement:
+                SetRect(&control, rc.left + m_Theme.Scale(12), rc.top + m_Theme.Scale(12), rc.right - m_Theme.Scale(12),
+                        rc.bottom - m_Theme.Scale(12));
                 break;
             default:
                 break;
@@ -2116,7 +2099,7 @@ private:
         COLORREF title = row.Enabled ? c.Text : c.TextDisabled, detail = row.Enabled ? c.TextSecondary : c.TextDisabled;
         int textLeft = rc.left + m_Theme.Scale(16), textRight;
 
-        if (row.Kind == RowKind::Navigate || row.Kind == RowKind::Link)
+        if (row.Kind == RowKind::Navigate || row.Kind == RowKind::Link || row.Kind == RowKind::Arrangement)
             return;
         if (PanelGroup(m_Groups[where.Group]))
         {
@@ -2133,20 +2116,6 @@ private:
         {
             PaintHero(canvas, row, rc);
             return;
-        }
-        if (row.Kind == RowKind::Choice && row.Style == ChoiceStyle::Swatches && row.Selected >= 0 &&
-            row.Selected < (int)where.Options.size())
-        {
-            RECT swatch = ScreenBox(where.Options[row.Selected]);
-            float ring = m_Theme.ScaleF(3.0f);
-            COLORREF accent = row.Enabled ? c.Accent : RGB((GetRValue(c.Accent) * 2 + GetRValue(c.Card) * 3) / 5,
-                                                           (GetGValue(c.Accent) * 2 + GetGValue(c.Card) * 3) / 5,
-                                                           (GetBValue(c.Accent) * 2 + GetBValue(c.Card) * 3) / 5);
-            Gdiplus::Pen pen(Opaque(accent), m_Theme.ScaleF(2.0f));
-
-            canvas.Graphics().DrawEllipse(&pen, Gdiplus::RectF(swatch.left - ring, swatch.top - ring,
-                                                                 swatch.right - swatch.left + 2.0f * ring,
-                                                                 swatch.bottom - swatch.top + 2.0f * ring));
         }
         if (row.Kind == RowKind::Toggle || (row.Kind == RowKind::Choice && row.Style == ChoiceStyle::List))
         {
@@ -2639,100 +2608,13 @@ private:
 
     void DrawOption(int index, const DRAWITEMSTRUCT *item)
     {
-        const Palette &c = m_Theme.Colors();
         const RowControl &control = m_Controls[index];
         const SettingRow &row = m_Groups[m_Places[control.Place].Group].Rows[m_Places[control.Place].Row];
+
         if (row.Style == ChoiceStyle::Gallery)
-        {
             DrawPictureOption(control, row, item);
-            return;
-        }
-        if (row.Style == ChoiceStyle::Segmented)
-        {
+        else
             DrawSegment(control, row, item);
-            return;
-        }
-        RECT rc = item->rcItem;
-        Canvas canvas(item->hDC, rc);
-        Gdiplus::Graphics &graphics = canvas.Graphics();
-        float s = m_Theme.ScaleF(1.0f), width = (float)(rc.right - rc.left), height = (float)(rc.bottom - rc.top);
-        BOOL enabled = !(item->itemState & ODS_DISABLED), checked = control.Option == row.Selected;
-        COLORREF back = c.Card, color = control.Option < (int)row.Colors.size() ? row.Colors[control.Option] : c.Accent;
-        Gdiplus::GraphicsPath circle(Gdiplus::FillModeAlternate), crescent(Gdiplus::FillModeAlternate);
-        Gdiplus::SolidBrush fill(Opaque(color)), highlight(Gdiplus::Color(0x4D, 0xFF, 0xFF, 0xFF));
-        Gdiplus::Pen edge(Gdiplus::Color(0x1F, 0, 0, 0), s);
-
-        canvas.Fill(rc, back);
-        circle.AddEllipse(Gdiplus::RectF(0.0f, 0.0f, width, height));
-        crescent.AddArc(Gdiplus::RectF(0.0f, 0.0f, width, height), 180.0f, 180.0f);
-        crescent.AddArc(Gdiplus::RectF(0.0f, s, width, height - 2.0f * s), 0.0f, -180.0f);
-        crescent.CloseFigure();
-        if (checked)
-        {
-            Gdiplus::Pen ring(Opaque(c.Accent), 2.0f * s);
-
-            graphics.DrawEllipse(&ring, Gdiplus::RectF(-3.0f * s, -3.0f * s, width + 6.0f * s, height + 6.0f * s));
-        }
-        if (color == SWATCH_CONIC)
-        {
-            static const COLORREF Stops[] = { RGB(0x4C, 0xD2, 0xFF), RGB(0x8B, 0x6C, 0xF0), RGB(0xF0, 0x62, 0x9B),
-                                              RGB(0xF5, 0xA5, 0x24), RGB(0x30, 0xB4, 0x6C), RGB(0x4C, 0xD2, 0xFF) };
-            INT side = max(1, (INT)ceil(width));
-            Gdiplus::Bitmap conic(side, side, PixelFormat32bppARGB);
-            Gdiplus::BitmapData data;
-            Gdiplus::Rect all(0, 0, side, side);
-
-            if (conic.LockBits(&all, Gdiplus::ImageLockModeWrite, PixelFormat32bppARGB, &data) == Gdiplus::Ok)
-            {
-                for (INT y = 0; y < side; y++)
-                {
-                    UINT32 *line = (UINT32 *)((BYTE *)data.Scan0 + (SIZE_T)y * data.Stride);
-
-                    for (INT x = 0; x < side; x++)
-                    {
-                        double angle = atan2(x + 0.5 - side / 2.0, side / 2.0 - y - 0.5) * 180.0 / 3.14159265358979323846;
-                        double at = fmod(angle - 210.0 + 720.0, 360.0) / 72.0, part = at - floor(at);
-                        int stop = min(4, (int)floor(at));
-                        COLORREF from = Stops[stop], to = Stops[stop + 1];
-
-                        line[x] = 0xFF000000u | ((UINT32)(GetRValue(from) + (GetRValue(to) - GetRValue(from)) * part) << 16) |
-                                  ((UINT32)(GetGValue(from) + (GetGValue(to) - GetGValue(from)) * part) << 8) |
-                                  (UINT32)(GetBValue(from) + (GetBValue(to) - GetBValue(from)) * part);
-                    }
-                }
-                conic.UnlockBits(&data);
-            }
-            {
-                Gdiplus::TextureBrush texture(&conic, Gdiplus::WrapModeClamp);
-
-                graphics.FillPath(&texture, &circle);
-            }
-        }
-        if (color != SWATCH_CONIC)
-            graphics.FillPath(&fill, &circle);
-        graphics.DrawEllipse(&edge, Gdiplus::RectF(0.5f * s, 0.5f * s, width - s, height - s));
-        graphics.FillPath(&highlight, &crescent);
-        if (checked)
-        {
-            RECT glyph = { (rc.right - m_Theme.Scale(16)) / 2, (rc.bottom - m_Theme.Scale(16)) / 2, 0, 0 };
-
-            glyph.right = glyph.left + m_Theme.Scale(16);
-            glyph.bottom = glyph.top + m_Theme.Scale(16);
-            canvas.Icon(L"checkmark_16_regular", glyph, RGB(0xFF, 0xFF, 0xFF));
-        }
-        if (!enabled)
-        {
-            Gdiplus::SolidBrush veil(Gdiplus::Color(153, GetRValue(back), GetGValue(back), GetBValue(back)));
-
-            graphics.FillRectangle(&veil, Gdiplus::RectF(0.0f, 0.0f, width, height));
-        }
-        if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
-        {
-            Gdiplus::Pen outer(Gdiplus::Color(0xE6, 0xFF, 0xFF, 0xFF), 2.0f * s), inner(Gdiplus::Color(0x99, 0, 0, 0), s);
-
-            graphics.DrawEllipse(&inner, Gdiplus::RectF(2.5f * s, 2.5f * s, width - 5.0f * s, height - 5.0f * s));
-            graphics.DrawEllipse(&outer, Gdiplus::RectF(4.0f * s, 4.0f * s, width - 8.0f * s, height - 8.0f * s));
-        }
     }
 
     static bool Hyphen(const std::wstring &text, size_t i)
@@ -4397,6 +4279,41 @@ private:
         return m_CardBrush;
     }
 
+    bool ArrangementDragging() const
+    {
+        for (const RowControl &control : m_Controls)
+        {
+            const RowPlace &where = m_Places[control.Place];
+
+            if (control.Action < 0 && m_Groups[where.Group].Rows[where.Row].Kind == RowKind::Arrangement &&
+                SendMessageW(control.Window, ACM_ISDRAGGING, 0, 0))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    bool TakeArrangement(int index, bool moved)
+    {
+        const RowPlace &where = m_Places[m_Controls[index].Place];
+        SettingRow &row = m_Groups[where.Group].Rows[where.Row];
+        ARRANGE_LAYOUT layout;
+
+        if (row.Kind != RowKind::Arrangement || !row.Draft ||
+            !SendMessageW(m_Controls[index].Window, ACM_GETLAYOUT, 0, (LPARAM)&layout) ||
+            layout.Count != row.Draft->Rects.size())
+        {
+            return false;
+        }
+        for (ULONG d = 0; d < layout.Count; d++)
+            row.Draft->Rects[d] = layout.Rects[d];
+        row.Draft->Main = layout.Main;
+        row.Draft->Selected = layout.Selected;
+        row.Draft->Moved = row.Draft->Moved || moved;
+        return true;
+    }
+
     int ControlIndex(HWND hwnd) const
     {
         for (size_t i = 0; hwnd && i < m_Controls.size(); i++)
@@ -4571,6 +4488,29 @@ private:
                         if (!row.Image && icon)
                             m_Controls.back().Image = CreateGlyphIcon(icon, m_Theme.Scale(20), c.Glyph);
                         SetWindowSubclass(hwnd, RowButtonProc, 0, (DWORD_PTR)this);
+                    }
+                    break;
+                case RowKind::Arrangement:
+                    hwnd = AddControl(ARRANGE_CONTROL_CLASS, L"", WS_TABSTOP, (int)i, -1);
+                    if (hwnd && row.Draft)
+                    {
+                        ARRANGE_STYLE style = { c.Card, c.ControlFill, c.Text, c.ControlStrongStroke, c.Accent,
+                                                c.AccentText, c.Accent, m_Theme.Font(TextStyle::Subtitle),
+                                                (UINT)m_Theme.Scale(96) };
+                        ARRANGE_LAYOUT layout = { };
+
+                        lstrcpynW(style.NameFormat, Str(IDS_DISPLAY_NUMBER).c_str(), ARRAYSIZE(style.NameFormat));
+
+                        layout.Count = (ULONG)min(row.Draft->Rects.size(), (size_t)ARRANGE_MAX_DISPLAYS);
+                        layout.Main = row.Draft->Main;
+                        layout.Selected = row.Draft->Selected;
+                        for (ULONG d = 0; d < layout.Count && d < row.Draft->Numbers.size(); d++)
+                        {
+                            layout.Numbers[d] = row.Draft->Numbers[d];
+                            layout.Rects[d] = row.Draft->Rects[d];
+                        }
+                        SendMessageW(hwnd, ACM_SETSTYLE, 0, (LPARAM)&style);
+                        SendMessageW(hwnd, ACM_SETLAYOUT, 0, (LPARAM)&layout);
                     }
                     break;
                 default:
@@ -4765,6 +4705,9 @@ private:
                         Commit(change, value);
                         return;
                     }
+                    Rebuild(FALSE);
+                    return;
+                case RowKind::Arrangement:
                     Rebuild(FALSE);
                     return;
                 default:
@@ -4993,6 +4936,7 @@ private:
     HBRUSH m_PageBrush;
     COLORREF m_PageColor;
     std::vector<RowControl> m_Controls;
+    bool m_RebuildWaiting = false;
     BOOL m_Admin = FALSE;
     HANDLE m_AddressNotify = NULL;
     HANDLE m_InterfaceNotify = NULL;
@@ -5263,6 +5207,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
 
     UNREFERENCED_PARAMETER(previous);
     Instance = instance;
+    ArrangeControlRegister(instance);
     argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argv && argc >= 3 && !lstrcmpiW(argv[1], L"/selftest"))
     {
@@ -5279,6 +5224,10 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
             CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
             failures = DumpDefaultApp(argv[3], argc >= 5 && !lstrcmpiW(argv[4], L"set"));
             CoUninitialize();
+        }
+        else if (!lstrcmpiW(argv[2], L"display-layout"))
+        {
+            failures = RunDisplayLayoutSelfTest(argc, argv);
         }
         else if (!lstrcmpiW(argv[2], L"settings-choose") && argc >= 6)
         {

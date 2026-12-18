@@ -49,6 +49,7 @@ set(WOW64_I386_EXECUTABLES
     charmap
     chcp
     chkdsk
+    choice
     cleanmgr
     clip
     cmd
@@ -57,6 +58,7 @@ set(WOW64_I386_EXECUTABLES
     control
     cscript
     ctfmon
+    dfrgui
     diskpart
     dism
     dllhost
@@ -74,6 +76,7 @@ set(WOW64_I386_EXECUTABLES
     finger
     fltmc
     fontview
+    forfiles
     format
     fsutil
     ftp
@@ -106,6 +109,7 @@ set(WOW64_I386_EXECUTABLES
     regedt32
     regsvr32
     replace
+    robocopy
     route
     runas
     rundll32
@@ -113,11 +117,13 @@ set(WOW64_I386_EXECUTABLES
     sc
     schtasks
     sdbinst
+    setx
     shutdown
     sort
     start
     subst
     svchost
+    takeown
     taskkill
     tasklist
     taskmgr

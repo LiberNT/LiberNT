@@ -140,6 +140,10 @@ struct console
     unsigned int           tty_cursor_x;        /* tty cursor position */
     unsigned int           tty_cursor_y;
     unsigned int           tty_attr;            /* current tty char attributes */
+#ifdef __REACTOS__
+    COLORREF               tty_fg, tty_bg;
+    unsigned int           tty_defaults;
+#endif
     int                    tty_cursor_visible;  /* tty cursor visibility flag */
 #ifdef __REACTOS__
     struct console_alias_exe *alias_exes;
@@ -153,11 +157,15 @@ struct console
 };
 
 #ifdef __REACTOS__
+#define CELL_DEFAULT_FG 0x01
+#define CELL_DEFAULT_BG 0x02
+
 struct cell_color
 {
     COLORREF fg;
     COLORREF bg;
     COLORREF underline;
+    unsigned char defaults;
 };
 #endif
 

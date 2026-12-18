@@ -60,6 +60,7 @@ extern void func_ConsoleCP(void);
 extern void func_ConsoleFontInfo(void);
 extern void func_ConsoleHostStart(void);
 extern void func_ConsoleInputSignal(void);
+extern void func_ConsoleManifestVersion(void);
 extern void func_ConsoleRepaintRate(void);
 extern void func_ConsoleRequestStress(void);
 extern void func_ConsoleServerProtocol(void);
@@ -131,6 +132,7 @@ extern void func_GetFinalPathNameByHandle(void);
 extern void func_GetLocaleDateFormats(void);
 extern void func_GetLocaleInfo(void);
 extern void func_GetLocaleKeyboardProfiles(void);
+extern void func_GetBinaryType(void);
 extern void func_GetModuleFileName(void);
 extern void func_GetNumberOfConsoleMouseButtons(void);
 extern void func_GetNumaNodeProcessorMaskEx(void);
@@ -166,6 +168,7 @@ extern void func_LCMapString(void);
 extern void func_LoadLibraryAlteredSearchPath(void);
 extern void func_LoadLibraryEmptyName(void);
 extern void func_LoadLibraryExW(void);
+extern void func_LoaderForwards(void);
 extern void func_LockFileClose(void);
 extern void func_LockFileEx(void);
 extern void func_QuantumRoundRobin(void);
@@ -388,6 +391,7 @@ const struct test winetest_testlist[] =
     { "ConsoleFontInfo",           func_ConsoleFontInfo },
     { "ConsoleHostStart",          func_ConsoleHostStart },
     { "ConsoleInputSignal",          func_ConsoleInputSignal },
+    { "ConsoleManifestVersion",      func_ConsoleManifestVersion },
     { "ConsoleRepaintRate",          func_ConsoleRepaintRate },
     { "ConsoleRequestStress",        func_ConsoleRequestStress },
     { "ConsoleServerProtocol",        func_ConsoleServerProtocol },
@@ -459,6 +463,7 @@ const struct test winetest_testlist[] =
     { "GetLocaleDateFormats",        func_GetLocaleDateFormats },
     { "GetLocaleInfo",               func_GetLocaleInfo },
     { "GetLocaleKeyboardProfiles",   func_GetLocaleKeyboardProfiles },
+    { "GetBinaryType",               func_GetBinaryType },
     { "GetModuleFileName",           func_GetModuleFileName },
     { "GetNumberOfConsoleMouseButtons",  func_GetNumberOfConsoleMouseButtons },
     { "GetNumaNodeProcessorMaskEx",  func_GetNumaNodeProcessorMaskEx },
@@ -494,6 +499,7 @@ const struct test winetest_testlist[] =
     { "LoadLibraryAlteredSearchPath", func_LoadLibraryAlteredSearchPath },
     { "LoadLibraryEmptyName",        func_LoadLibraryEmptyName },
     { "LoadLibraryExW",              func_LoadLibraryExW },
+    { "LoaderForwards",              func_LoaderForwards },
     { "LockFileClose",               func_LockFileClose },
     { "LockFileEx",                  func_LockFileEx },
     { "SignaturePolicyCatalog",         func_SignaturePolicyCatalog },

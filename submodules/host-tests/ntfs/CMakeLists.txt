@@ -3,6 +3,11 @@
 # PURPOSE:     NTFS driver host-test build configuration
 # COPYRIGHT:   Copyright 2026 LiberNT
 
+find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
+
+host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs)
+host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs)
+
 find_program(HOST_PYTHON3 NAMES python3 python)
 
 # ntfs_device_control compiles NtfsFsdDeviceControl extracted verbatim from the
