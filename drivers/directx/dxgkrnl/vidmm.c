@@ -11467,27 +11467,15 @@ static VOID
 DxgkpVidMmFollowPlacement(
     _In_ PDXGKVMM_ALLOCATION Allocation)
 {
-    PDXGKRNL_PROCESS Process;
-    NTSTATUS Status;
+    BOOLEAN Flush;
 
     PAGED_CODE();
     ASSERT(Allocation != NULL);
     ASSERT(Allocation->Adapter != NULL);
 
-    if (Allocation->Device == NULL || Allocation->Device->ProcessRecord == NULL)
-        return;
-    Process = Allocation->Device->ProcessRecord;
-    /* TODO: rewrite the mappings other processes made of a shared allocation */
-    if (!DxgkGpuVaRefreshAllocation(Allocation->Adapter, Process, Allocation))
-        return;
-    if (Allocation->Adapter->KmdTransactionOwnerThread == PsGetCurrentThread())
-    {
-        /* FIXME: the rewritten PTEs wait for the next flush of this process */
-        return;
-    }
-    Status = DxgkGpuVaFlushPageTableUpdates(Process);
-    if (!NT_SUCCESS(Status))
-        DPRINT1("DxgkVidMm: page tables of allocation %p not flushed after its move 0x%08lx\n", Allocation, Status);
+    /* FIXME: inside a miniport transaction the rewritten PTEs wait for the next flush of each process */
+    Flush = Allocation->Adapter->KmdTransactionOwnerThread != PsGetCurrentThread();
+    DxgkRefreshAllocationMappings(Allocation->Adapter, Allocation, Flush);
 }
 
 static NTSTATUS
