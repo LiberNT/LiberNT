@@ -6,6 +6,8 @@
  */
 
 #include "traywndhost.h"
+#include <errno.h>
+#include <string.h>
 
 static void RunNcCalcSizeChild(BOOL UseParams)
 {
@@ -39,7 +41,14 @@ static void TestNcCalcSize(BOOL UseParams, const char *Name)
 
     if (Pid == 0)
         RunNcCalcSizeChild(UseParams);
-    CHECK(waitpid(Pid, &Status, 0) == Pid);
+    BOOL Started = Pid > 0;
+    BOOL Waited = Started && waitpid(Pid, &Status, 0) == Pid;
+    CHECK(Waited);
+    if (!Waited)
+    {
+        fprintf(stderr, "%s: child %s: %s\n", Name, Started ? "not waited for" : "not started", strerror(errno));
+        return;
+    }
     if (!WIFEXITED(Status) || WEXITSTATUS(Status) != 0)
     {
         Checks++;
