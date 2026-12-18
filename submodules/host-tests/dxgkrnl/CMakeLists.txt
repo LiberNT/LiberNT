@@ -48,4 +48,6 @@ host_c_test(NAME dxgkrnl.address_space_idle SOURCE t_address_space_idle.c COMPON
 host_c_test(NAME dxgkrnl.submit_during_reset SOURCE t_submit_during_reset.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.reset_end_kick SOURCE t_reset_end_kick.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.flip_during_reset SOURCE t_flip_during_reset.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.destroy_during_reset SOURCE t_destroy_during_reset.c COMPONENT dxgkrnl)
+host_c_test(NAME dxgkrnl.engine_reset_wait SOURCE t_engine_reset_wait.c COMPONENT dxgkrnl)
 host_c_test(NAME dxgkrnl.open_resource_reset SOURCE t_open_resource_reset.c COMPONENT dxgkrnl)
