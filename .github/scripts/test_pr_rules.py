@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+# PROJECT:     LiberNT GitHub automation
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Tests of the pull request rules
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+import os
+import unittest
+
+import pr_rules
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = pr_rules.load_config(pr_rules.CONFIG)
+TEMPLATE = open(os.path.join(HERE, "..", "PULL_REQUEST_TEMPLATE.md"), encoding="utf-8").read()
+TABLE = """| Test | Windows 11 | LiberNT before | LiberNT after |
+|---|---|---|---|
+| `ntdll_apitest RtlFoo` | 12 / 0 | 12 / 3 | 12 / 0 |
+"""
+CODE = [{"filename": "ntos/mm/foo.c", "additions": 3}]
+
+
+def ai(body):
+    return pr_rules.ai_declaration(body, CONFIG)
+
+
+def table(body, files=CODE):
+    return pr_rules.check_table(body, pr_rules.needs_table(files, CONFIG))
+
+
+def commit(message, parents=1):
+    return {"sha": "0123456789abcdef", "commit": {"message": message}, "parents": [{}] * parents}
+
+
+def commits(*messages):
+    return [key for key, _ in pr_rules.check_commits([commit(m) for m in messages], CONFIG)]
+
+
+class Title(unittest.TestCase):
+    def test_component(self):
+        self.assertEqual(pr_rules.check_title("[NTOS:MM] Free the page table"), [])
+        self.assertEqual(pr_rules.check_title("[CI][SDK] Add the check"), [])
+
+    def test_no_component(self):
+        self.assertEqual(pr_rules.check_title("Fix the page table"), ["title_bad"])
+        self.assertEqual(pr_rules.check_title("[NTOS]Free"), ["title_bad"])
+        self.assertEqual(pr_rules.check_title("[] Free"), ["title_bad"])
+
+
+class Ai(unittest.TestCase):
+    def test_section_names_tool(self):
+        self.assertEqual(ai("Fix.\n\n## AI assistance\n\nAI-assisted with Claude."), ("ok", "Claude"))
+        self.assertEqual(ai("## AI use\nCodex wrote the test, Claude Code the fix."), ("ok", "Codex, Claude"))
+
+    def test_section_says_none(self):
+        self.assertEqual(ai("## AI assistance\n\nNo AI tools were used."), ("ok", "no AI tools were used"))
+        self.assertEqual(ai("## AI assistance\n\nNone"), ("ok", "no AI tools were used"))
+
+    def test_section_without_tool(self):
+        self.assertEqual(ai("## AI assistance\n\nAI tools helped with the test."), ("unnamed", None))
+
+    def test_empty_section(self):
+        self.assertEqual(ai("Fix.\n\n## AI assistance\n\n"), ("missing", None))
+
+    def test_line_at_the_end(self):
+        self.assertEqual(ai("Fix.\n\nAI-assisted with Claude."), ("ok", "Claude"))
+        self.assertEqual(ai("Fix.\n\nGenerated with Devin."), ("ok", "Devin"))
+        self.assertEqual(ai("Fix.\n\nNo AI tools were used."), ("ok", "no AI tools were used"))
+
+    def test_unnamed_line(self):
+        self.assertEqual(ai("Fix.\n\n- AI assistance was used in developing this PR."), ("unnamed", None))
+
+    def test_tool_word_without_declaration(self):
+        self.assertEqual(ai("Fix.\n\nThe cursor keeps its shape on a GPT disk."), ("missing", None))
+
+    def test_declaration_only_at_the_end(self):
+        body = "Written with Claude.\n" + "\n".join(f"Line {i}." for i in range(10))
+        self.assertEqual(ai(body), ("misplaced", "Claude"))
+        body = "AI tools helped.\n" + "\n".join(f"Line {i}." for i in range(10))
+        self.assertEqual(ai(body), ("missing", None))
+
+    def test_code_blocks_do_not_count(self):
+        self.assertEqual(ai("Fix.\n\n```\nAI-assisted with Claude.\n```\n"), ("missing", None))
+
+    def test_ci_section_is_skipped(self):
+        body = "Fix.\n\nAI-assisted with Claude.\n\n## LiberNT CI\n\n" + "\n".join(f"- [ ] {a}" for a in range(9))
+        self.assertEqual(ai(body), ("ok", "Claude"))
+
+    def test_template_hints_do_not_count(self):
+        self.assertEqual(ai(TEMPLATE), ("missing", None))
+        self.assertEqual(ai(TEMPLATE + "\nAI-assisted with Claude.\n"), ("ok", "Claude"))
+
+
+class Table(unittest.TestCase):
+    def test_complete(self):
+        self.assertEqual(table(TABLE), ([], ("table_ok", "Windows 11, LiberNT before, LiberNT after")))
+
+    def test_missing(self):
+        self.assertEqual(table("Fix."), ([("table_missing", None)], None))
+
+    def test_not_needed(self):
+        self.assertEqual(table("Fix.", [{"filename": "README.md", "additions": 3}])[0], [])
+        self.assertEqual(table("Fix.", [{"filename": "ntos/mm/foo.c", "additions": 0}])[0], [])
+        self.assertEqual(table("Fix.", [{"filename": "submodules/host-tests/mm/t.c", "additions": 9}])[0], [])
+
+    def test_exempt(self):
+        self.assertEqual(table("No test table: the change only removes a driver."),
+                         ([], ("table_exempt", "the change only removes a driver.")))
+
+    def test_no_windows_column(self):
+        body = "| Test | LiberNT before | LiberNT after |\n|---|---|---|\n| t | 3 / 1 | 3 / 0 |\n"
+        self.assertEqual(table(body)[0], [("table_no_windows", None)])
+        self.assertEqual(table(body + "\nWindows 11 is not applicable: the test is a host test.\n")[0], [])
+
+    def test_not_run(self):
+        self.assertEqual(table(TABLE.replace("12 / 0 |\n", "not run |\n"))[0], [("table_not_run", "not run")])
+        self.assertEqual(table(TABLE.replace("| 12 / 0 | 12 / 3", "| n/a (host) | 12 / 3"))[0], [])
+
+    def test_template_placeholders(self):
+        self.assertEqual(table(TEMPLATE)[0], [("table_placeholder", "checks / failures")])
+
+    def test_synonyms(self):
+        body = "| Test | Windows 11 | LiberNT master | With the fix |\n|---|---|---|---|\n| t | 3 / 0 | 3 / 1 | 3 / 0 |\n"
+        self.assertEqual(table(body)[0], [])
+
+    def test_no_before_after_columns(self):
+        body = "| Test | Windows 11 | LiberNT |\n|---|---|---|\n| t | 3 / 0 | 3 / 0 |\n"
+        self.assertEqual(table(body)[0], [("table_columns", None)])
+
+    def test_other_tables_are_skipped(self):
+        body = "| Criticality | Priority | Fix before RC1 |\n|---|---|---|\n| High | P1 | yes |\n"
+        self.assertEqual(table(body)[0], [("table_missing", None)])
+
+
+class Commits(unittest.TestCase):
+    def test_good(self):
+        self.assertEqual(commits(
+            "[NTOS:MM] Free the page table\n\nProblem: it leaked.\n\nWhy: the error path.\n\nHow: free it.",
+            "[SHELL] Add the page\n\nfeat: the page lists the adapters.",
+            "[DOC] Fix a typo"), [])
+
+    def test_bad_body(self):
+        self.assertEqual(commits("[NTOS:MM] Free the page table\n\nThe error path leaked it."), ["commit_body"])
+
+    def test_bad_subject(self):
+        self.assertEqual(commits("Address review"), ["commit_subject"])
+
+    def test_ai_trailer(self):
+        message = "[DOC] Fix a typo\n\nCo-Authored-By: Claude <noreply@anthropic.com>"
+        self.assertEqual(commits(message), ["commit_ai"])
+        self.assertEqual(commits("[DOC] Fix a typo\n\nGenerated with [Devin](https://devin.ai)"), ["commit_ai"])
+        self.assertEqual(commits("[DOC] Fix a typo\n\nSigned-off-by: A Person <a@example.org>"), ["commit_body"])
+
+    def test_merge_commit_is_skipped(self):
+        result = pr_rules.check_commits([commit("Merge branch 'master' into topic", parents=2)], CONFIG)
+        self.assertEqual(result, [])
+
+
+class Comment(unittest.TestCase):
+    def pr(self, association):
+        return {"number": 1, "title": "[DOC] Fix", "body": "", "user": {"login": "someone"},
+                "author_association": association}
+
+    def result(self, body):
+        return pr_rules.evaluate({"title": "[DOC] Fix", "body": body}, CODE, [], CONFIG)
+
+    def test_newcomer_gets_thanks_and_welcome(self):
+        text = pr_rules.render(self.pr("FIRST_TIME_CONTRIBUTOR"), self.result(TABLE), CONFIG)
+        self.assertIn("Thank you for your contribution, @someone!", text)
+        self.assertIn("discord.gg", text)
+        self.assertIn("matrix.to", text)
+
+    def test_contributor_gets_thanks_only(self):
+        text = pr_rules.render(self.pr("CONTRIBUTOR"), self.result(TABLE), CONFIG)
+        self.assertIn("Thank you", text)
+        self.assertNotIn("discord.gg", text)
+
+    def test_maintainer_gets_no_comment_when_all_pass(self):
+        good = self.result(TABLE + "\nAI-assisted with Claude.\n")
+        self.assertFalse(pr_rules.failed(good))
+        for association in ("OWNER", "MEMBER"):
+            self.assertFalse(pr_rules.wanted(self.pr(association), good, None))
+            self.assertTrue(pr_rules.wanted(self.pr(association), good, {"body": ""}))
+            self.assertTrue(pr_rules.wanted(self.pr(association), self.result(TABLE), None))
+            self.assertNotIn("Thank you", pr_rules.render(self.pr(association), self.result(TABLE), CONFIG))
+        self.assertTrue(pr_rules.wanted(self.pr("COLLABORATOR"), good, None))
+
+    def test_commit_list_is_capped(self):
+        result = pr_rules.evaluate({"title": "[DOC] Fix", "body": TABLE}, [], [commit("Fix")] * 25, CONFIG)
+        text = pr_rules.render(self.pr("CONTRIBUTOR"), result, CONFIG)
+        self.assertEqual(text.count("the title must start with the component"), pr_rules.COMMITS_SHOWN)
+        self.assertIn("15 more commit message problems", text)
+
+    def test_commit_subject_cannot_break_out_of_code(self):
+        result = pr_rules.evaluate({"title": "[DOC] Fix", "body": TABLE},
+                                   [], [commit("x` @everyone `y")], CONFIG)
+        text = pr_rules.render(self.pr("CONTRIBUTOR"), result, CONFIG)
+        self.assertIn("`x' @everyone 'y`", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
