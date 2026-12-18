@@ -23,7 +23,7 @@ static HHOOK key_hook;
 static WCHAR root[MAX_PATH], start[MAX_PATH], leaf[MAX_PATH], sibling[MAX_PATH];
 static PCWSTR expected;
 static WORD shortcut;
-static BOOL sent_key, consumed_key;
+static BOOL sent_key, consumed_key, system_key_without_alt;
 static unsigned int folder_changes;
 static BOOL drive_posted, navigation_started, checked_key;
 
@@ -86,6 +86,19 @@ static BOOL send_shortcut(HWND hwnd)
     HWND field, target, focus;
     COMBOBOXINFO combo = {sizeof(combo)};
     UINT count = 0, sent;
+
+    if (system_key_without_alt)
+    {
+        BOOL posted;
+
+        SetFocus(NULL);
+        ok(!GetFocus(), "The dialog still has keyboard focus\n");
+        if (GetFocus())
+            return FALSE;
+        posted = PostMessageW(hwnd, WM_SYSKEYDOWN, VK_UP, 1);
+        ok(posted, "Failed to post Up with the ALT context bit clear\n");
+        return posted;
+    }
 
     if (shortcut == VK_UP)
     {
@@ -150,9 +163,21 @@ static LRESULT CALLBACK key_proc(int code, WPARAM wparam, LPARAM lparam)
 {
     const MSG *message = (const MSG *)lparam;
 
-    if (code == HC_ACTION && wparam == PM_REMOVE && sent_key && !consumed_key &&
-        (message->message == WM_SYSKEYUP || message->message == WM_KEYUP) && message->wParam == (shortcut == VK_UP ? VK_MENU : shortcut) &&
-        (message->hwnd == dialog_window || IsChild(dialog_window, message->hwnd)))
+    if (code != HC_ACTION || wparam != PM_REMOVE || !sent_key || consumed_key)
+        return CallNextHookEx(key_hook, code, wparam, lparam);
+
+    if (system_key_without_alt)
+    {
+        if (message->hwnd == dialog_window && message->message == WM_SYSKEYDOWN && message->wParam == VK_UP &&
+            !(HIWORD(message->lParam) & KF_ALTDOWN))
+        {
+            consumed_key = TRUE;
+            PostMessageW(dialog_window, WM_CHECK_KEY, 0, 0);
+        }
+    }
+    else if ((message->message == WM_SYSKEYUP || message->message == WM_KEYUP) &&
+             message->wParam == (shortcut == VK_UP ? VK_MENU : shortcut) &&
+             (message->hwnd == dialog_window || IsChild(dialog_window, message->hwnd)))
     {
         consumed_key = TRUE;
         PostMessageW(dialog_window, WM_CHECK_KEY, 0, 0);
@@ -164,6 +189,10 @@ static LRESULT CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
 {
     WCHAR path[MAX_PATH] = L"";
     HRESULT hr;
+    unsigned int expected_changes = shortcut == VK_BACK ? 3 : 2;
+
+    if (system_key_without_alt)
+        expected_changes = 1;
 
     switch (message)
     {
@@ -185,14 +214,16 @@ static LRESULT CALLBACK dialog_proc(HWND hwnd, UINT message, WPARAM wparam, LPAR
                 PostMessageW(hwnd, WM_COMMAND, IDCANCEL, 0);
             return 0;
         case WM_CHECK_KEY:
-            if (checked_key || (navigation_started && folder_changes == (shortcut == VK_BACK ? 2 : 1)))
+            if (checked_key || (!system_key_without_alt && navigation_started && folder_changes < expected_changes))
                 return 0;
             checked_key = TRUE;
             hr = current_folder(path);
             ok_hex(hr, S_OK);
             ok(!lstrcmpiW(path, expected), "Key %u: current folder %ls, expected %ls\n",
                shortcut, path, expected);
-            ok_int(folder_changes, shortcut == VK_BACK ? 3 : 2);
+            ok_int(folder_changes, expected_changes);
+            if (system_key_without_alt)
+                ok(!navigation_started, "Up without Alt started navigation\n");
             PostMessageW(hwnd, WM_COMMAND, IDCANCEL, 0);
             return 0;
         default:
@@ -305,7 +336,7 @@ static IFileDialogEventsVtbl events_vtbl =
     events_OnOverwrite,
 };
 
-static void test_keyboard(WORD key, PCWSTR destination)
+static void test_keyboard(WORD key, BOOL without_alt, PCWSTR destination)
 {
     IFileDialogEvents events = {&events_vtbl};
     IShellItem *folder;
@@ -320,6 +351,7 @@ static void test_keyboard(WORD key, PCWSTR destination)
     drive_posted = sent_key = consumed_key = navigation_started = checked_key = FALSE;
     expected = destination;
     shortcut = key;
+    system_key_without_alt = without_alt;
 
     owner_class.lpfnWndProc = owner_proc;
     owner_class.hInstance = GetModuleHandleW(NULL);
@@ -435,15 +467,16 @@ START_TEST(ListKeyboard)
         ok(leaf_created, "Creating the leaf failed: %lu\n", GetLastError());
         sibling_created = CreateDirectoryW(sibling, NULL);
         ok(sibling_created, "Creating the sibling failed: %lu\n", GetLastError());
-        test_keyboard(VK_UP, root);
+        test_keyboard(VK_UP, FALSE, root);
+        test_keyboard(VK_UP, TRUE, start);
         if (leaf_created)
         {
-            test_keyboard(VK_RETURN, leaf);
+            test_keyboard(VK_RETURN, FALSE, leaf);
             ok(RemoveDirectoryW(leaf), "Removing the leaf failed: %lu\n", GetLastError());
         }
         if (sibling_created)
         {
-            test_keyboard(VK_BACK, root);
+            test_keyboard(VK_BACK, FALSE, root);
             ok(RemoveDirectoryW(sibling), "Removing the sibling failed: %lu\n", GetLastError());
         }
         ok(RemoveDirectoryW(start), "Removing the test folder failed: %lu\n", GetLastError());
