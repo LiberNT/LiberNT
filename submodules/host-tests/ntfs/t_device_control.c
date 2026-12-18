@@ -1,304 +1,205 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     NtfsFsdDeviceControl must fail requests that are not volume opens
- *              instead of dereferencing the NULL device extension of the file
- *              system control device
+ * PURPOSE:     NtfsFsdDeviceControl fails a request that is not a volume open instead of dereferencing the NULL device extension of the file system control device
  * COPYRIGHT:   Copyright 2026 LiberNT
- *
- * Contract basis: MS Learn "IRP_MJ_DEVICE_CONTROL" (file system and filter
- * drivers): the driver determines whether the request was issued on a handle
- * that is a volume open; if so it passes the IRP to the storage device, and
- * "if not, the driver should fail the IRP".
- *
- * The function under test is extracted verbatim from the real
- * drivers/filesystems/ntfs_new/ntfsinit.c by extract_devctl.py at build time;
- * this file supplies only the shim types and the kernel-service mocks around
- * it. The control-device case runs in a forked child because the unfixed
- * implementation dereferences the NULL device extension and dies with SIGSEGV,
- * while the fixed one completes the IRP and exits cleanly.
  */
 
+#include "drivers/filesystems/ntfs_new/ntfsinit.c"
+#include <hostrt.h>
+
 #include <errno.h>
-#include <stdio.h>
-#include <string.h>
 #include <signal.h>
+#include <string.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-typedef int NTSTATUS;
-typedef unsigned char BOOLEAN;
-typedef unsigned char UCHAR;
-typedef unsigned long ULONG;
-typedef void VOID;
+BOOLEAN NTAPI KeAreApcsDisabled(VOID) { return TRUE; }
+VOID FASTCALL ExfAcquirePushLockExclusive(PEX_PUSH_LOCK PushLock) { }
+VOID FASTCALL ExfReleasePushLockExclusive(PEX_PUSH_LOCK PushLock) { }
 
-#define TRUE 1
-#define FALSE 0
-#define NT_SUCCESS(Status) ((NTSTATUS)(Status) >= 0)
-#define STATUS_SUCCESS 0L
-#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000DL)
-#define STATUS_INVALID_DEVICE_REQUEST ((NTSTATUS)0xC0000010L)
-#define STATUS_UNSUCCESSFUL ((NTSTATUS)0xC0000001L)
-#define IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES 0x53C018u
-#define IO_NO_INCREMENT 0
-#define NTAPI
-#define _Function_class_(x)
-#define _In_
-#define _Inout_
+static int FlushCalls;
+static PDEVICE_OBJECT FlushedDevice;
+NTSTATUS NtfsDiskFlushVolumeKm(PDEVICE_OBJECT DeviceObject) { ++FlushCalls; FlushedDevice = DeviceObject; return STATUS_SUCCESS; }
 
-typedef struct _IO_STATUS_BLOCK
+/* The lower stack holds a forwarded packet for its caller, which completes it itself */
+static BOOLEAN ForwardResult;
+static int ForwardCalls;
+static PDEVICE_OBJECT ForwardTarget;
+BOOLEAN IoForwardIrpSynchronously(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
-    NTSTATUS Status;
-    unsigned long long Information;
-} IO_STATUS_BLOCK;
+    ++ForwardCalls;
+    ForwardTarget = DeviceObject;
+    Irp->IoStatus.Status = STATUS_SUCCESS;
+    return ForwardResult;
+}
 
-typedef struct _FILE_OBJECT { int Unused; } FILE_OBJECT, *PFILE_OBJECT;
-typedef struct _DEVICE_OBJECT
-{
-    void *DeviceExtension;
-} DEVICE_OBJECT, *PDEVICE_OBJECT;
-
-typedef struct _IO_STACK_LOCATION
-{
-    UCHAR MajorFunction;
-    PFILE_OBJECT FileObject;
-    union
-    {
-        struct { ULONG IoControlCode; } DeviceIoControl;
-    } Parameters;
-} IO_STACK_LOCATION, *PIO_STACK_LOCATION;
-
-typedef struct _IRP
-{
-    IO_STATUS_BLOCK IoStatus;
-    IO_STACK_LOCATION Current;
-} IRP, *PIRP;
-
-/* Layout mirror of the production ctxblks.h prefix the function uses:
- * the only field it reads is StorageDevice, the second pointer. */
-typedef struct _VolumeContextBlock
-{
-    void *DiskVolume;
-    PDEVICE_OBJECT StorageDevice;
-    char Rest[4096];
-} VolumeContextBlock, *PVolumeContextBlock;
-
-typedef struct _FileContextBlock
-{
-    BOOLEAN IsVolumeOpen;
-    char Rest[512];
-} FileContextBlock, *PFileContextBlock;
-
-static PDEVICE_OBJECT NtfsDiskFileSystemDeviceObject;
-
-/* ---- kernel-service mocks ---- */
-static IO_STACK_LOCATION *IoGetCurrentIrpStackLocation(PIRP Irp) { return &Irp->Current; }
-static int CompletedCount;
-static void IoCompleteRequest(PIRP Irp, int Boost) { (void)Boost; ++CompletedCount; }
-static int SkipCount;
-static void IoSkipCurrentIrpStackLocation(PIRP Irp) { (void)Irp; ++SkipCount; }
-static NTSTATUS LowerStatus = STATUS_UNSUCCESSFUL;
+static NTSTATUS LowerStatus;
 static int LowerCalls;
 static PDEVICE_OBJECT LowerTarget;
-static NTSTATUS IoCallDriver(PDEVICE_OBJECT Device, PIRP Irp)
+static PIO_STACK_LOCATION LowerStack;
+static NTSTATUS LowerDispatch(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
-    (void)Irp;
     ++LowerCalls;
-    LowerTarget = Device;
+    LowerTarget = DeviceObject;
+    LowerStack = IoGetCurrentIrpStackLocation(Irp);
+    Irp->IoStatus.Status = LowerStatus;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
     return LowerStatus;
 }
-static BOOLEAN ForwardSyncResult = TRUE;
-static int ForwardSyncCalls;
-static BOOLEAN IoForwardIrpSynchronously(PDEVICE_OBJECT Device, PIRP Irp)
-{
-    (void)Device; (void)Irp;
-    ++ForwardSyncCalls;
-    return ForwardSyncResult;
-}
-static FileContextBlock *NextFileContext;
-static FileContextBlock *NtfsGetFileContext(PFILE_OBJECT FileObject)
-{
-    (void)FileObject;
-    return NextFileContext;
-}
-static void NtfsAcquireMetadata(PVolumeContextBlock Block) { (void)Block; }
-static void NtfsReleaseMetadata(PVolumeContextBlock Block) { (void)Block; }
-static int FlushCalls;
-static void NtfsDiskFlushVolumeKm(PDEVICE_OBJECT Device) { (void)Device; ++FlushCalls; }
-static void KeEnterCriticalRegion(void) {}
-static void KeLeaveCriticalRegion(void) {}
 
-#include "devctl_extracted.inc"
-
-static int Failures;
-static void Check(int Condition, const char *Message)
+/* A request as the I/O manager hands it to the file system: one location, positioned at the top */
+static PIRP NewRequest(PDEVICE_OBJECT Device, PFILE_OBJECT File, ULONG IoControlCode)
 {
-    if (!Condition)
-    {
-        fprintf(stderr, "FAIL: %s\n", Message);
-        ++Failures;
-    }
+    PIO_STACK_LOCATION Stack;
+    PIRP Irp = IoAllocateIrp(1, FALSE);
+    if (!Irp)
+        return NULL;
+    IoSetNextIrpStackLocation(Irp);
+    Stack = IoGetCurrentIrpStackLocation(Irp);
+    Stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    Stack->DeviceObject = Device;
+    Stack->FileObject = File;
+    Stack->Parameters.DeviceIoControl.IoControlCode = IoControlCode;
+    return Irp;
 }
 
-/* The control-device case runs in a child: unfixed code dereferences the NULL
- * device extension and dies with SIGSEGV; fixed code completes the IRP. */
+/* The control-device case runs in a child: the unfixed code dereferences the NULL device extension and dies with SIGSEGV */
 static void CheckControlDevice(void)
 {
     pid_t Pid = fork();
     if (Pid == 0)
     {
-        DEVICE_OBJECT ControlDevice;
-        FILE_OBJECT FileObject;
-        IRP Irp;
-
-        memset(&ControlDevice, 0, sizeof(ControlDevice));
-        memset(&FileObject, 0, sizeof(FileObject));
-        memset(&Irp, 0, sizeof(Irp));
+        static DEVICE_OBJECT ControlDevice;
+        NTSTATUS Status;
+        PIRP Irp = NewRequest(&ControlDevice, NULL, 0x90000);
+        if (!Irp)
+            _exit(3);
         NtfsDiskFileSystemDeviceObject = &ControlDevice;
-        ControlDevice.DeviceExtension = NULL; /* control device is created with extension size 0 */
-        Irp.Current.FileObject = &FileObject;
-        Irp.Current.Parameters.DeviceIoControl.IoControlCode = 0x90000;
-        CompletedCount = LowerCalls = 0;
-
-        {
-            NTSTATUS Status = NtfsFsdDeviceControl(&ControlDevice, &Irp);
-            /* Correct behavior: the IRP is failed, never forwarded. */
-            if (CompletedCount == 1 &&
-                !NT_SUCCESS(Status) &&
-                Irp.IoStatus.Status == Status &&
-                LowerCalls == 0)
-                _exit(0);
-        }
-        _exit(2);
+        ControlDevice.DeviceExtension = NULL;
+        Status = NtfsFsdDeviceControl(&ControlDevice, Irp);
+        _exit(Status == STATUS_INVALID_DEVICE_REQUEST && Irp->IoStatus.Status == Status &&
+              Irp->IoStatus.Information == 0 && HostCompletedIrps == 1 &&
+              LowerCalls == 0 && FlushCalls == 0 && ForwardCalls == 0 ? 0 : 2);
     }
+    HOST_CHECK(Pid >= 0);
     if (Pid < 0)
     {
-        fprintf(stderr, "FAIL: the control-device child could not be started: %s\n", strerror(errno));
-        ++Failures;
+        fprintf(stderr, "the control-device child could not be started: %s\n", strerror(errno));
         return;
     }
     {
         int Status = 0;
-        if (waitpid(Pid, &Status, 0) != Pid)
+        BOOLEAN Waited = waitpid(Pid, &Status, 0) == Pid;
+        HOST_CHECK(Waited);
+        if (!Waited)
         {
-            fprintf(stderr, "FAIL: the control-device child was not waited for: %s\n", strerror(errno));
-            ++Failures;
+            fprintf(stderr, "the control-device child was not waited for: %s\n", strerror(errno));
             return;
         }
         if (WIFSIGNALED(Status))
         {
-            fprintf(stderr, "FAIL: device control on the control device crashed on the NULL device extension (signal %d)\n",
-                    WTERMSIG(Status));
-            ++Failures;
+            HOST_CHECK_MSG(!WIFSIGNALED(Status), "device control on the control device died with signal %d", WTERMSIG(Status));
         }
-        else if (!WIFEXITED(Status) || WEXITSTATUS(Status) != 0)
+        else
         {
-            fprintf(stderr, "FAIL: control-device request was not failed as required (child status 0x%x)\n", Status);
-            ++Failures;
+            HOST_CHECK(WIFEXITED(Status) && WEXITSTATUS(Status) == 0);
         }
     }
-}
-
-static void ResetDispatchState(void)
-{
-    CompletedCount = LowerCalls = SkipCount = 0;
 }
 
 int main(void)
 {
-    /* 1. Control device: must fail the IRP, not crash. */
+    static DRIVER_OBJECT LowerDriver;
+    static DEVICE_OBJECT VolumeDevice, StorageDevice;
+    static FILE_OBJECT FileObject;
+    static VolumeContextBlock Volume;
+    static FileContextBlock File;
+    ULONG Completed;
+
+    /* 1. Control device: the request is failed, not forwarded, and nothing crashes. */
     CheckControlDevice();
 
-    /* 2. Volume device, file object that is not a volume open: fail. */
+    StorageDevice.DriverObject = &LowerDriver;
+    LowerDriver.MajorFunction[IRP_MJ_DEVICE_CONTROL] = LowerDispatch;
+    ExInitializeResourceLite(&Volume.MetadataResource);
+    Volume.StorageDevice = &StorageDevice;
+    VolumeDevice.DeviceExtension = &Volume;
+    FileObject.FsContext2 = &File;
+
+    /* 2. Volume device, a file object that is not a volume open: failed. */
     {
-        DEVICE_OBJECT VolumeDevice = { 0 };
-        DEVICE_OBJECT StorageDevice = { 0 };
-        VolumeContextBlock VolCB;
-        FileContextBlock FileCB;
-        FILE_OBJECT FileObject = { 0 };
-        IRP Irp;
+        PIRP Irp = NewRequest(&VolumeDevice, &FileObject, 0x90000);
         NTSTATUS Status;
-
-        memset(&VolCB, 0, sizeof(VolCB));
-        memset(&FileCB, 0, sizeof(FileCB));
-        memset(&Irp, 0, sizeof(Irp));
-        VolCB.StorageDevice = &StorageDevice;
-        VolumeDevice.DeviceExtension = &VolCB;
-        FileCB.IsVolumeOpen = FALSE;
-        NextFileContext = &FileCB;
-        Irp.Current.FileObject = &FileObject;
-        Irp.Current.Parameters.DeviceIoControl.IoControlCode = 0x90000;
-        ResetDispatchState();
-
-        Status = NtfsFsdDeviceControl(&VolumeDevice, &Irp);
-        Check(Status == STATUS_INVALID_PARAMETER && CompletedCount == 1 && LowerCalls == 0,
-              "non-volume-open file object on the volume device must fail without forwarding");
+        HOST_CHECK(Irp != NULL);
+        if (!Irp)
+            return HOST_CHECK_DONE();
+        Completed = HostCompletedIrps;
+        Status = NtfsFsdDeviceControl(&VolumeDevice, Irp);
+        HOST_CHECK(Status == STATUS_INVALID_PARAMETER);
+        HOST_CHECK(Irp->IoStatus.Status == STATUS_INVALID_PARAMETER && Irp->IoStatus.Information == 0);
+        HOST_CHECK(HostCompletedIrps == Completed + 1);
+        HOST_CHECK(LowerCalls == 0 && ForwardCalls == 0 && FlushCalls == 0);
+        IoFreeIrp(Irp);
     }
 
-    /* 3. Volume device, volume open, ordinary IOCTL: forwarded to storage. */
+    /* 3. Volume device, volume open, an ordinary request: passed down with its parameters. */
+    File.IsVolumeOpen = TRUE;
+    LowerStatus = STATUS_SUCCESS;
     {
-        DEVICE_OBJECT VolumeDevice = { 0 };
-        DEVICE_OBJECT StorageDevice = { 0 };
-        VolumeContextBlock VolCB;
-        FileContextBlock FileCB;
-        FILE_OBJECT FileObject = { 0 };
-        IRP Irp;
+        PIO_STACK_LOCATION Stack;
+        PIRP Irp = NewRequest(&VolumeDevice, &FileObject, 0x90000);
         NTSTATUS Status;
-
-        memset(&VolCB, 0, sizeof(VolCB));
-        memset(&FileCB, 0, sizeof(FileCB));
-        memset(&Irp, 0, sizeof(Irp));
-        VolCB.StorageDevice = &StorageDevice;
-        VolumeDevice.DeviceExtension = &VolCB;
-        FileCB.IsVolumeOpen = TRUE;
-        NextFileContext = &FileCB;
-        Irp.Current.FileObject = &FileObject;
-        Irp.Current.Parameters.DeviceIoControl.IoControlCode = 0x90000;
-        ResetDispatchState();
-        LowerStatus = STATUS_SUCCESS;
-
-        Status = NtfsFsdDeviceControl(&VolumeDevice, &Irp);
-        Check(LowerCalls == 1 && LowerTarget == &StorageDevice && SkipCount == 1 &&
-              CompletedCount == 0 && Status == STATUS_SUCCESS,
-              "volume-open device control must be forwarded to the storage device");
+        HOST_CHECK(Irp != NULL);
+        if (!Irp)
+            return HOST_CHECK_DONE();
+        Stack = IoGetCurrentIrpStackLocation(Irp);
+        Completed = HostCompletedIrps;
+        Status = NtfsFsdDeviceControl(&VolumeDevice, Irp);
+        HOST_CHECK(LowerCalls == 1 && LowerTarget == &StorageDevice);
+        HOST_CHECK(LowerStack == Stack && Stack->FileObject == &FileObject &&
+                   Stack->Parameters.DeviceIoControl.IoControlCode == 0x90000);
+        HOST_CHECK(HostCompletedIrps == Completed + 1);
+        HOST_CHECK(Status == STATUS_SUCCESS && Irp->IoStatus.Status == STATUS_SUCCESS);
+        HOST_CHECK(ForwardCalls == 0 && FlushCalls == 0);
+        IoFreeIrp(Irp);
     }
 
-    /* 4. Volume device, volume open, flush-and-hold: synchronous handling. */
+    /* 4. Volume device, volume open, flush and hold: the volume is flushed and the request forwarded before completion. */
     {
-        DEVICE_OBJECT VolumeDevice = { 0 };
-        DEVICE_OBJECT StorageDevice = { 0 };
-        VolumeContextBlock VolCB;
-        FileContextBlock FileCB;
-        FILE_OBJECT FileObject = { 0 };
-        IRP Irp;
+        PIRP Irp = NewRequest(&VolumeDevice, &FileObject, IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES);
         NTSTATUS Status;
-
-        memset(&VolCB, 0, sizeof(VolCB));
-        memset(&FileCB, 0, sizeof(FileCB));
-        memset(&Irp, 0, sizeof(Irp));
-        VolCB.StorageDevice = &StorageDevice;
-        VolumeDevice.DeviceExtension = &VolCB;
-        FileCB.IsVolumeOpen = TRUE;
-        NextFileContext = &FileCB;
-        Irp.Current.FileObject = &FileObject;
-        Irp.Current.Parameters.DeviceIoControl.IoControlCode = IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES;
-        ResetDispatchState();
-        FlushCalls = ForwardSyncCalls = 0;
-        ForwardSyncResult = TRUE;
-        Irp.IoStatus.Status = STATUS_SUCCESS;
-
-        Status = NtfsFsdDeviceControl(&VolumeDevice, &Irp);
-        Check(FlushCalls == 1 && ForwardSyncCalls == 1 && CompletedCount == 1 &&
-              Status == STATUS_SUCCESS,
-              "flush-and-hold must flush, forward synchronously and complete");
+        HOST_CHECK(Irp != NULL);
+        if (!Irp)
+            return HOST_CHECK_DONE();
+        ForwardResult = TRUE;
+        Completed = HostCompletedIrps;
+        Status = NtfsFsdDeviceControl(&VolumeDevice, Irp);
+        HOST_CHECK(FlushCalls == 1 && FlushedDevice == &StorageDevice);
+        HOST_CHECK(ForwardCalls == 1 && ForwardTarget == &StorageDevice);
+        HOST_CHECK(HostCompletedIrps == Completed + 1);
+        HOST_CHECK(Status == STATUS_SUCCESS && Irp->IoStatus.Status == STATUS_SUCCESS);
+        HOST_CHECK(!ExIsResourceAcquiredExclusiveLite(&Volume.MetadataResource) && !ExIsResourceAcquiredSharedLite(&Volume.MetadataResource));
+        IoFreeIrp(Irp);
     }
 
-    if (Failures)
+    /* 5. The same request when the storage device does not take it: failed, completed once. */
     {
-        fprintf(stderr, "ntfs_device_control: %d failure(s)\n", Failures);
-        return 1;
+        PIRP Irp = NewRequest(&VolumeDevice, &FileObject, IOCTL_VOLSNAP_FLUSH_AND_HOLD_WRITES);
+        NTSTATUS Status;
+        HOST_CHECK(Irp != NULL);
+        if (!Irp)
+            return HOST_CHECK_DONE();
+        ForwardResult = FALSE;
+        Completed = HostCompletedIrps;
+        Status = NtfsFsdDeviceControl(&VolumeDevice, Irp);
+        HOST_CHECK(Status == STATUS_UNSUCCESSFUL && Irp->IoStatus.Status == STATUS_UNSUCCESSFUL);
+        HOST_CHECK(HostCompletedIrps == Completed + 1);
+        IoFreeIrp(Irp);
     }
-    printf("PASS: device control fails non-volume requests and forwards volume ones\n");
-    return 0;
+
+    HOST_CHECK(LowerCalls == 1);
+    HOST_CHECK(HostPoolAllocations == HostPoolFrees);
+    return HOST_CHECK_DONE();
 }
