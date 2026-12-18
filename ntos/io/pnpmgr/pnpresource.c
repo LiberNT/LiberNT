@@ -277,6 +277,75 @@ IopPreviousAlignedStart(
     return TRUE;
 }
 
+/*
+ * Whether a requirement has exactly one legal placement.  A single resource
+ * descriptor is not enough: a memory or port descriptor with a range larger
+ * than its length and alignment can offer several aligned placements, and
+ * must still be moved when it conflicts with another boot setting.
+ */
+static
+BOOLEAN
+IopRequirementHasSinglePlacement(
+    _In_ PIO_RESOURCE_DESCRIPTOR Requirement)
+{
+    ULONGLONG Alignment;
+    ULONGLONG Minimum;
+    ULONGLONG Maximum;
+    ULONGLONG Length;
+    ULONGLONG Start;
+    ULONGLONG Previous;
+
+    switch (Requirement->Type)
+    {
+        case CmResourceTypePort:
+            Minimum = (ULONGLONG)Requirement->u.Port.MinimumAddress.QuadPart;
+            Maximum = (ULONGLONG)Requirement->u.Port.MaximumAddress.QuadPart;
+            Length = Requirement->u.Port.Length;
+            Alignment = Requirement->u.Port.Alignment;
+            break;
+
+        case CmResourceTypeMemory:
+            Minimum = (ULONGLONG)Requirement->u.Memory.MinimumAddress.QuadPart;
+            Maximum = min((ULONGLONG)Requirement->u.Memory.MaximumAddress.QuadPart,
+                          MmGetPhysicalAddressLimit() - 1);
+            Length = Requirement->u.Memory.Length;
+            Alignment = Requirement->u.Memory.Alignment;
+            break;
+
+        case CmResourceTypeMemoryLarge:
+            Length = RtlIoDecodeMemIoResource(Requirement,
+                                              &Alignment,
+                                              &Minimum,
+                                              &Maximum);
+            if (Length == 0) return TRUE;
+            Maximum = min(Maximum, MmGetPhysicalAddressLimit() - 1);
+            break;
+
+        case CmResourceTypeInterrupt:
+            return ((ULONGLONG)Requirement->u.Interrupt.MinimumVector + 1 >
+                    (ULONGLONG)Requirement->u.Interrupt.MaximumVector);
+
+        case CmResourceTypeDma:
+            if (Requirement->Flags & CM_RESOURCE_DMA_V3) return TRUE;
+            return ((ULONGLONG)Requirement->u.Dma.MinimumChannel + 1 >
+                    (ULONGLONG)Requirement->u.Dma.MaximumChannel);
+
+        case CmResourceTypeBusNumber:
+            return ((ULONGLONG)Requirement->u.BusNumber.MinBusNumber +
+                        Requirement->u.BusNumber.Length >
+                    (ULONGLONG)Requirement->u.BusNumber.MaxBusNumber);
+
+        default:
+            return TRUE;
+    }
+
+    if (!IopLastAlignedStart(Minimum, Alignment, Length, Maximum, &Start))
+        return FALSE;
+
+    Previous = Start;
+    return !IopPreviousAlignedStart(Minimum, Alignment, &Previous);
+}
+
 static
 NTSTATUS
 IopDescribeFromRequirement(
@@ -1093,7 +1162,8 @@ IopFixupResourceListWithRequirements(
             }
 
             /* A fixed firmware setting with no alternate range keeps its boot address even when it overlaps another device's boot setting; flexible settings above move instead */
-            if (!NT_SUCCESS(Status) && Next == Index + 1)
+            if (!NT_SUCCESS(Status) && Next == Index + 1 &&
+                IopRequirementHasSinglePlacement(&List->Descriptors[Index]))
             {
                 Status = IopPickOneDescriptor(&List->Descriptors[Index],
                                               DeviceNode,
