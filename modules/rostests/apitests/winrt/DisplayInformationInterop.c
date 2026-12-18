@@ -23,7 +23,7 @@ static HRESULT (WINAPI *pGetDpiForMonitor)(HMONITOR, int, UINT *, UINT *);
 static BOOL
 GetDisplayTarget(const WCHAR *Device, DISPLAYCONFIG_PATH_TARGET_INFO *Target)
 {
-    DISPLAYCONFIG_SOURCE_DEVICE_NAME Source = {0};
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME Source = {{DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, sizeof(Source)}};
     DISPLAYCONFIG_PATH_INFO *Paths;
     DISPLAYCONFIG_MODE_INFO *Modes;
     UINT32 PathCount, ModeCount, i;
@@ -51,8 +51,6 @@ GetDisplayTarget(const WCHAR *Device, DISPLAYCONFIG_PATH_TARGET_INFO *Target)
     if (Status != ERROR_SUCCESS)
         return FALSE;
 
-    Source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
-    Source.header.size = sizeof(Source);
     for (i = 0; i < PathCount; ++i)
     {
         Source.header.adapterId = Paths[i].sourceInfo.adapterId;
@@ -72,11 +70,33 @@ GetDisplayTarget(const WCHAR *Device, DISPLAYCONFIG_PATH_TARGET_INFO *Target)
     return Found;
 }
 
+static BOOL
+GetActiveColorMode(const DISPLAYCONFIG_PATH_TARGET_INFO *Target, DISPLAYCONFIG_ADVANCED_COLOR_MODE *Mode)
+{
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 Info2 = {{DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2, sizeof(Info2)}};
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO Info = {{DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO, sizeof(Info)}};
+
+    Info2.header.adapterId = Target->adapterId;
+    Info2.header.id = Target->id;
+    if (DisplayConfigGetDeviceInfo(&Info2.header) == ERROR_SUCCESS)
+    {
+        *Mode = Info2.activeColorMode;
+        return TRUE;
+    }
+
+    Info.header.adapterId = Target->adapterId;
+    Info.header.id = Target->id;
+    if (DisplayConfigGetDeviceInfo(&Info.header) != ERROR_SUCCESS || Info.advancedColorEnabled || Info.wideColorEnforced)
+        return FALSE;
+    *Mode = DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR;
+    return TRUE;
+}
+
 static void
 TestAdvancedColor(IDisplayInformation *Info, const WCHAR *Device)
 {
-    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 Mode = {0};
-    DISPLAYCONFIG_SDR_WHITE_LEVEL White = {0};
+    DISPLAYCONFIG_SDR_WHITE_LEVEL White = {{DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL, sizeof(White)}};
+    DISPLAYCONFIG_ADVANCED_COLOR_MODE Mode;
     DISPLAYCONFIG_PATH_TARGET_INFO Target;
     IDisplayInformation5 *Info5 = NULL;
     IAdvancedColorInfo *Color = NULL;
@@ -99,18 +119,6 @@ TestAdvancedColor(IDisplayInformation *Info, const WCHAR *Device)
     if (Color)
     {
         HaveTarget = Device && GetDisplayTarget(Device, &Target);
-        if (HaveTarget)
-        {
-            Mode.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2;
-            Mode.header.size = sizeof(Mode);
-            Mode.header.adapterId = Target.adapterId;
-            Mode.header.id = Target.id;
-            White.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
-            White.header.size = sizeof(White);
-            White.header.adapterId = Target.adapterId;
-            White.header.id = Target.id;
-        }
-
         hr = IAdvancedColorInfo_GetRuntimeClassName(Color, &Name);
         ok(hr == S_OK, "AdvancedColorInfo GetRuntimeClassName returned %#lx\n", hr);
         if (hr == S_OK)
@@ -118,13 +126,13 @@ TestAdvancedColor(IDisplayInformation *Info, const WCHAR *Device)
 
         hr = IAdvancedColorInfo_get_CurrentAdvancedColorKind(Color, &Kind);
         ok(hr == S_OK, "get_CurrentAdvancedColorKind returned %#lx\n", hr);
-        if (HaveTarget && DisplayConfigGetDeviceInfo(&Mode.header) == ERROR_SUCCESS)
+        if (HaveTarget && GetActiveColorMode(&Target, &Mode))
         {
-            trace("Active color mode %d\n", Mode.activeColorMode);
-            ok((Mode.activeColorMode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR && Kind == AdvancedColorKind_StandardDynamicRange) ||
-               (Mode.activeColorMode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_WCG && Kind == AdvancedColorKind_WideColorGamut) ||
-               (Mode.activeColorMode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR && Kind == AdvancedColorKind_HighDynamicRange),
-               "CurrentAdvancedColorKind is %d, active color mode %d\n", Kind, Mode.activeColorMode);
+            trace("Active color mode %d\n", Mode);
+            ok((Mode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR && Kind == AdvancedColorKind_StandardDynamicRange) ||
+               (Mode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_WCG && Kind == AdvancedColorKind_WideColorGamut) ||
+               (Mode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR && Kind == AdvancedColorKind_HighDynamicRange),
+               "CurrentAdvancedColorKind is %d, active color mode %d\n", Kind, Mode);
         }
         else
             ok(Kind == AdvancedColorKind_StandardDynamicRange || Kind == AdvancedColorKind_WideColorGamut ||
@@ -142,6 +150,11 @@ TestAdvancedColor(IDisplayInformation *Info, const WCHAR *Device)
 
         hr = IAdvancedColorInfo_get_SdrWhiteLevelInNits(Color, &Nits);
         ok(hr == S_OK, "get_SdrWhiteLevelInNits returned %#lx\n", hr);
+        if (HaveTarget)
+        {
+            White.header.adapterId = Target.adapterId;
+            White.header.id = Target.id;
+        }
         if (HaveTarget && DisplayConfigGetDeviceInfo(&White.header) == ERROR_SUCCESS && White.SDRWhiteLevel)
         {
             FLOAT Expected = (FLOAT)White.SDRWhiteLevel / 1000 * 80;
