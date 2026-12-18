@@ -473,6 +473,9 @@ VidSchPrepareForStop(
     _In_ struct _DXGKRNL_ADAPTER *Adapter);
 
 VOID VidSchCancelContextPackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ struct _DXGKRNL_CONTEXT *Context, _In_ NTSTATUS CompletionStatus);
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+VOID VidSchCancelDevicePackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ struct _DXGKRNL_DEVICE *Device, _In_ NTSTATUS CompletionStatus);
+#endif
 VOID VidSchAbortAllPackets(_In_ struct _DXGKRNL_ADAPTER *Adapter, _In_ NTSTATUS CompletionStatus);
 
 /*

@@ -59,13 +59,23 @@
 /* A GPU page fault and a rejected virtual submission are both terminal for
  * the device: none of its later packets may run or complete successfully. */
 static BOOLEAN
-VidSchpDeviceDmaFaulted(
+VidSchpDeviceWorkMustFail(
     _In_ PDXGKRNL_DEVICE Device)
 {
     LONG State = InterlockedCompareExchange(&Device->ExecutionState, 0, 0);
 
     return VidSchPolicyCompletionMustFail(State, D3DKMT_DEVICEEXECUTION_ERROR_DMAPAGEFAULT) ||
-           VidSchPolicyCompletionMustFail(State, D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT);
+           VidSchPolicyCompletionMustFail(State, D3DKMT_DEVICEEXECUTION_ERROR_DMAFAULT) ||
+           VidSchPolicyCompletionMustFail(State, D3DKMT_DEVICEEXECUTION_HUNG);
+}
+
+static NTSTATUS
+VidSchpDeviceWorkFailStatus(
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    return InterlockedCompareExchange(&Device->ExecutionState, 0, 0) == D3DKMT_DEVICEEXECUTION_HUNG
+               ? STATUS_DEVICE_REMOVED
+               : STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE;
 }
 #endif
 
@@ -728,11 +738,11 @@ VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
             if (!Faulted &&
                 Records[Index].Reason == Dxgmms2RetireCompleted &&
                 Packet->Device != NULL &&
-                VidSchpDeviceDmaFaulted(Packet->Device))
+                VidSchpDeviceWorkMustFail(Packet->Device))
             {
                 Faulted = TRUE;
                 FaultStatus =
-                    STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE;
+                    VidSchpDeviceWorkFailStatus(Packet->Device);
             }
             if (Faulted)
             {
@@ -1866,6 +1876,38 @@ VidSchpCancelOwnerPacketsActive(
     (VOID)VidSchpDrainRetirements(Adapter);
 }
 
+VOID
+VidSchCancelDevicePackets(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ NTSTATUS CompletionStatus)
+{
+    PDXGKRNL_CONTEXT *Contexts = NULL;
+    ULONG ContextCount = 0;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Device != NULL);
+    ASSERT(Device->Adapter == Adapter);
+    ASSERT(!NT_SUCCESS(CompletionStatus));
+    ASSERT(VidSchpDeviceWorkMustFail(Device));
+    if (VidSchpAcquireCall(Adapter))
+    {
+        VidSchpCancelOwnerPacketsActive(Adapter, Device, CompletionStatus);
+        VidSchpReleaseCall(Adapter);
+    }
+    if (!VidSchpReferenceDeviceContexts(Device, &Contexts, &ContextCount))
+        return;
+    while (ContextCount != 0)
+    {
+        --ContextCount;
+        VidSchCancelContextPackets(Adapter, Contexts[ContextCount], CompletionStatus);
+        DxgkDereferenceContext(Contexts[ContextCount]);
+    }
+    if (Contexts != NULL)
+        ExFreePoolWithTag(Contexts, TAG_VIDSCH);
+}
+
 static VOID
 NTAPI
 VidSchpFaultCleanupWorker(
@@ -2615,10 +2657,10 @@ VidSchpSubmitVirtualPacket(
     {
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
         if (Packet->Device != NULL &&
-            VidSchpDeviceDmaFaulted(Packet->Device))
+            VidSchpDeviceWorkMustFail(Packet->Device))
         {
             Status =
-                STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE;
+                VidSchpDeviceWorkFailStatus(Packet->Device);
         }
         else
 #endif
@@ -2943,10 +2985,10 @@ VidSchpKickEngine(
         }
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
         if (Packet->Device != NULL &&
-            VidSchpDeviceDmaFaulted(Packet->Device))
+            VidSchpDeviceWorkMustFail(Packet->Device))
         {
             NTSTATUS FaultStatus =
-                STATUS_GRAPHICS_GPU_EXCEPTION_ON_DEVICE;
+                VidSchpDeviceWorkFailStatus(Packet->Device);
             BOOLEAN FaultOrdered = Packet->ContextOrderOperation != NULL;
 
             /*
@@ -2961,6 +3003,7 @@ VidSchpKickEngine(
                     Engine->SchedulerOrdinal,
                     ClaimToken,
                     STATUS_SUCCESS);
+                DxgkQueueEngineKick(Adapter);
                 return DispatchedAny;
             }
 
