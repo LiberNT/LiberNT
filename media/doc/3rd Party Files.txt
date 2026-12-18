@@ -526,3 +526,10 @@ Used Version: CLDR 48
 License: Unicode-3.0 (https://spdx.org/licenses/Unicode-3.0.html)
 URL: https://cldr.unicode.org
 Modifications: a table generated from the Windows zone mapping and the time zone aliases
+
+Title: Fluent UI System Icons
+Path: media/fonts/segmdl2.ttf
+Used Version: git commit b9d852d0c2
+License: MIT (https://spdx.org/licenses/MIT.html)
+URL: https://github.com/microsoft/fluentui-system-icons
+Modifications: media/fonts/segmdl2.py puts the icons listed in media/fonts/segmdl2.map at the codes of the Windows symbol font, without the padding around them
