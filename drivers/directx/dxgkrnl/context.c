@@ -876,6 +876,69 @@ DxgkMarkAdapterProcessTablesLost(
 }
 #endif
 
+VOID
+DxgkRefreshAllocationMappings(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN Flush)
+{
+    PDXGKRNL_PROCESS Previous = NULL;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Allocation != NULL);
+    ASSERT(Allocation->Adapter == Adapter);
+
+    for (;;)
+    {
+        PDXGKRNL_PROCESS ProcessRecord = NULL;
+        PLIST_ENTRY Entry;
+
+        ExAcquireFastMutex(&DxgkProcessListLock);
+        ASSERT(Previous == NULL || !IsListEmpty(&Previous->GlobalProcessListEntry));
+        for (Entry = Previous != NULL ? Previous->GlobalProcessListEntry.Flink : DxgkProcessListHead.Flink;
+             Entry != &DxgkProcessListHead;
+             Entry = Entry->Flink)
+        {
+            PDXGKRNL_PROCESS Candidate =
+                CONTAINING_RECORD(Entry,
+                                  DXGKRNL_PROCESS,
+                                  GlobalProcessListEntry);
+            DXGK_PROCESS_LIFETIME_ACQUIRE AcquireResult;
+
+            if (Candidate->Adapter != Adapter ||
+                Candidate->PagingProcess ||
+                Candidate->Lifetime.State != DxgkProcessLifetimeReady)
+            {
+                continue;
+            }
+            AcquireResult =
+                DxgkProcessLifetimeAcquire(&Candidate->Lifetime,
+                                           PsGetCurrentThread());
+            ASSERT(AcquireResult == DxgkProcessLifetimeAcquireReady);
+            UNREFERENCED_PARAMETER(AcquireResult);
+            ProcessRecord = Candidate;
+            break;
+        }
+        ExReleaseFastMutex(&DxgkProcessListLock);
+        DxgkDereferenceProcessRecord(Previous);
+        if (ProcessRecord == NULL)
+            return;
+
+        if (DxgkGpuVaRefreshAllocation(Adapter, ProcessRecord, Allocation) && Flush)
+        {
+            NTSTATUS Status = DxgkGpuVaFlushPageTableUpdates(ProcessRecord);
+
+            if (!NT_SUCCESS(Status))
+            {
+                DPRINT1("DxgkRefreshAllocationMappings: page tables of process %p not flushed after allocation %p moved 0x%08lx\n",
+                        ProcessRecord, Allocation, Status);
+            }
+        }
+        Previous = ProcessRecord;
+    }
+}
+
 /*
  * Validate the opaque hDxgkProcess token passed to the miniport without ever
  * dereferencing an untrusted pointer.  The CreateProcess owner retains the
