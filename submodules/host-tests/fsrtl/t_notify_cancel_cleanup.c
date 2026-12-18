@@ -563,12 +563,18 @@ RunChildTest(int (*Child)(VOID),
              const char* FailureMessage)
 {
     pid_t Pid = fork();
-    int Status;
+    int Status = 0;
+    BOOLEAN Waited;
 
     HOST_CHECK(Pid >= 0);
     if (Pid == 0)
         _exit(Child());
-    HOST_CHECK(waitpid(Pid, &Status, 0) == Pid);
+    if (Pid < 0)
+        return;
+    Waited = waitpid(Pid, &Status, 0) == Pid;
+    HOST_CHECK(Waited);
+    if (!Waited)
+        return;
     HOST_CHECK_MSG(WIFEXITED(Status), "%s", CrashMessage);
     if (WIFEXITED(Status))
     {
