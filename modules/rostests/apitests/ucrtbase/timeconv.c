@@ -606,6 +606,230 @@ static void CheckMk(const TZ_ROW *TzRow, int Zone, int RowIndex, const MK_OUT *R
     }
 }
 
+/* ---- 32-bit TZ-controlled conversion pinning (Windows 11 measured, x104) ---- */
+
+typedef struct
+{
+    int IsNull;
+    int Errno;
+    int Year, Mon, Mday, Hour, Min, Sec, Wday, Yday, Isdst;
+} LT32_ROW;
+
+/* Inputs in probe order. They are applied through the same (__time32_t) truncation
+   the probe used, so the last two intentionally exercise negative-after-cast inputs. */
+static const long long Lt32Inputs[9] =
+{
+    0LL, 951782400LL, 962409600LL, 2147483647LL, 2147483600LL, 2147478647LL,
+    2147452247LL, 2147480047LL, 2147487246LL
+};
+
+static const char *const Tz32Zones[4] = { "UTC0", "PST8PDT", "CET-1CEST", "EST5" };
+
+static const LT32_ROW Lt32Rows[4][9] =
+{
+    /* UTC0 */
+    {
+        { 0, 0, 70, 0, 1, 0, 0, 0, 4, 0, 0 },
+        { 0, 0, 100, 1, 29, 0, 0, 0, 2, 59, 0 },
+        { 0, 0, 100, 6, 1, 0, 0, 0, 6, 182, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 0, 0, 138, 0, 18, 18, 30, 47, 1, 17, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    },
+    /* PST8PDT */
+    {
+        { 0, 0, 69, 11, 31, 16, 0, 0, 3, 364, 0 },
+        { 0, 0, 100, 1, 28, 16, 0, 0, 1, 58, 0 },
+        { 0, 0, 100, 5, 30, 17, 0, 0, 5, 181, 1 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 0, 0, 138, 0, 18, 10, 30, 47, 1, 17, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    },
+    /* CET-1CEST */
+    {
+        { 0, 0, 70, 0, 1, 1, 0, 0, 4, 0, 0 },
+        { 0, 0, 100, 1, 29, 1, 0, 0, 2, 59, 0 },
+        { 0, 0, 100, 6, 1, 2, 0, 0, 6, 182, 1 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 0, 0, 138, 0, 18, 19, 30, 47, 1, 17, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    },
+    /* EST5 */
+    {
+        { 0, 0, 69, 11, 31, 19, 0, 0, 3, 364, 0 },
+        { 0, 0, 100, 1, 28, 19, 0, 0, 1, 58, 0 },
+        { 0, 0, 100, 5, 30, 19, 0, 0, 5, 181, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 0, 0, 138, 0, 18, 13, 30, 47, 1, 17, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        { 1, 22, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+    },
+};
+
+typedef struct
+{
+    long Result;
+    int Errno;
+    int Ndst;   /* tm_isdst after the call (-1 means untouched/failed) */
+    int Nhour;  /* tm_hour after the call */
+} MK32_ROW;
+
+/* Boundary rows: 2038-01-19 03:14:07/03:14:08/03:15:00 local, isdst=-1.
+   All zones measured -1/EINVAL with the struct untouched. */
+static const MK32_ROW Mk32BoundaryRows[3] =
+{
+    { -1, 22, -1, 3 },
+    { -1, 22, -1, 3 },
+    { -1, 22, -1, 3 },
+};
+
+/* near: 2038-01-18 19:14:07 local isdst=-1; winter: 2000-01-29 00:00 isdst=-1;
+   summer: 2000-07-02 00:00 isdst=-1. Row order: near, winter, summer. */
+static const MK32_ROW Mk32Rows[4][3] =
+{
+    /* UTC0 */
+    {
+        { 2147454847L, 0, 0, 19 },
+        { 949104000L, 0, 0, 0 },
+        { 962496000L, 0, 0, 0 },
+    },
+    /* PST8PDT */
+    {
+        { -1L, 22, -1, 19 },
+        { 949132800L, 0, 0, 0 },
+        { 962521200L, 0, 1, 0 },
+    },
+    /* CET-1CEST */
+    {
+        { 2147451247L, 0, 0, 19 },
+        { 949100400L, 0, 0, 0 },
+        { 962488800L, 0, 1, 0 },
+    },
+    /* EST5 */
+    {
+        { -1L, 22, -1, 19 },
+        { 949122000L, 0, 0, 0 },
+        { 962514000L, 0, 0, 0 },
+    },
+};
+
+static void CheckLt32(int Zone, int RowIndex, const LT32_ROW *Row)
+{
+    __time32_t Value = (__time32_t)Lt32Inputs[RowIndex];
+    struct tm *Result;
+    int ErrorAfter;
+
+    SetTz(Tz32Zones[Zone]);
+    errno = 0;
+    Result = _localtime32(&Value);
+    ErrorAfter = errno;
+    if (Row->IsNull)
+    {
+        ok(Result == NULL, "lt32[%d][%d]: expected NULL, got non-NULL\n", Zone, RowIndex);
+        ok(ErrorAfter == Row->Errno, "lt32[%d][%d]: errno=%d expected %d\n",
+           Zone, RowIndex, ErrorAfter, Row->Errno);
+        return;
+    }
+    if (Result == NULL)
+    {
+        ok(0, "lt32[%d][%d]: unexpected NULL errno=%d\n", Zone, RowIndex, ErrorAfter);
+        return;
+    }
+    ok(Result->tm_year == Row->Year && Result->tm_mon == Row->Mon &&
+       Result->tm_mday == Row->Mday && Result->tm_hour == Row->Hour &&
+       Result->tm_min == Row->Min && Result->tm_sec == Row->Sec &&
+       Result->tm_wday == Row->Wday && Result->tm_yday == Row->Yday &&
+       Result->tm_isdst == Row->Isdst,
+       "lt32[%d][%d]: got y=%d mo=%d d=%d h=%d mi=%d s=%d wd=%d yd=%d dst=%d expected y=%d mo=%d d=%d h=%d mi=%d s=%d wd=%d yd=%d dst=%d\n",
+       Zone, RowIndex,
+       Result->tm_year, Result->tm_mon, Result->tm_mday, Result->tm_hour,
+       Result->tm_min, Result->tm_sec, Result->tm_wday, Result->tm_yday, Result->tm_isdst,
+       Row->Year, Row->Mon, Row->Mday, Row->Hour, Row->Min, Row->Sec, Row->Wday, Row->Yday, Row->Isdst);
+    ok(ErrorAfter == Row->Errno, "lt32[%d][%d]: errno=%d expected %d\n",
+       Zone, RowIndex, ErrorAfter, Row->Errno);
+}
+
+/* Input civil times for the mk32 rows: near, winter, summer */
+static void FillMk32Input(struct tm *Input, int RowIndex)
+{
+    memset(Input, 0, sizeof(*Input));
+    Input->tm_isdst = -1;
+    switch (RowIndex)
+    {
+    case 0: Input->tm_year = 138; Input->tm_mon = 0; Input->tm_mday = 18;
+            Input->tm_hour = 19; Input->tm_min = 14; Input->tm_sec = 7; break;
+    case 1: Input->tm_year = 100; Input->tm_mon = 0; Input->tm_mday = 29; break;
+    case 2: Input->tm_year = 100; Input->tm_mon = 6; Input->tm_mday = 2; break;
+    }
+}
+
+static void CheckMk32(int Zone, int RowIndex, const MK32_ROW *Row)
+{
+    struct tm Input;
+    __time32_t Result;
+    int ErrorAfter;
+
+    SetTz(Tz32Zones[Zone]);
+    FillMk32Input(&Input, RowIndex);
+    errno = 0;
+    Result = _mktime32(&Input);
+    ErrorAfter = errno;
+    ok(Result == (__time32_t)Row->Result, "mk32[%d][%d]: got %ld expected %ld\n",
+       Zone, RowIndex, (long)Result, Row->Result);
+    ok(ErrorAfter == Row->Errno, "mk32[%d][%d]: errno=%d expected %d\n",
+       Zone, RowIndex, ErrorAfter, Row->Errno);
+    ok(Input.tm_isdst == Row->Ndst, "mk32[%d][%d]: normalized dst=%d expected %d\n",
+       Zone, RowIndex, Input.tm_isdst, Row->Ndst);
+    ok(Input.tm_hour == Row->Nhour, "mk32[%d][%d]: normalized h=%d expected %d\n",
+       Zone, RowIndex, Input.tm_hour, Row->Nhour);
+}
+
+static void CheckMk32Boundary(int RowIndex)
+{
+    const MK32_ROW *Row = &Mk32BoundaryRows[RowIndex];
+    struct tm Input;
+    __time32_t Result;
+    int ErrorAfter;
+    size_t z;
+
+    /* Same boundary civil times in every zone: 03:14:07, 03:14:08, 03:15:00 */
+    for (z = 0; z < sizeof(Tz32Zones) / sizeof(Tz32Zones[0]); z++)
+    {
+        SetTz(Tz32Zones[z]);
+        memset(&Input, 0, sizeof(Input));
+        Input.tm_year = 138;
+        Input.tm_mon = 0;
+        Input.tm_mday = 19;
+        Input.tm_hour = 3;
+        Input.tm_min = 14 + (RowIndex == 2 ? 1 : 0);
+        Input.tm_sec = RowIndex == 0 ? 7 : (RowIndex == 1 ? 8 : 0);
+        Input.tm_isdst = -1;
+        errno = 0;
+        Result = _mktime32(&Input);
+        ErrorAfter = errno;
+        ok(Result == (__time32_t)Row->Result, "mk32b[%d][%d]: got %ld expected %ld\n",
+           RowIndex, (int)z, (long)Result, Row->Result);
+        ok(ErrorAfter == Row->Errno, "mk32b[%d][%d]: errno=%d expected %d\n",
+           RowIndex, (int)z, ErrorAfter, Row->Errno);
+        ok(Input.tm_isdst == Row->Ndst && Input.tm_hour == Row->Nhour &&
+           Input.tm_min == (14 + (RowIndex == 2 ? 1 : 0)),
+           "mk32b[%d][%d]: struct not left untouched: h=%d mi=%d dst=%d\n",
+           RowIndex, (int)z, Input.tm_hour, Input.tm_min, Input.tm_isdst);
+    }
+}
+
+
 START_TEST(timeconv)
 {
     size_t i;
@@ -649,4 +873,15 @@ START_TEST(timeconv)
         for (k = 0; k < 6; k++)
             CheckMk(&TzRows[i], (int)i, (int)k, &MkOutRows[i][k]);
     }
+
+    for (i = 0; i < sizeof(Tz32Zones) / sizeof(Tz32Zones[0]); i++)
+    {
+        size_t k;
+        for (k = 0; k < 9; k++)
+            CheckLt32((int)i, (int)k, &Lt32Rows[i][k]);
+        for (k = 0; k < 3; k++)
+            CheckMk32((int)i, (int)k, &Mk32Rows[i][k]);
+    }
+    for (i = 0; i < 3; i++)
+        CheckMk32Boundary((int)i);
 }
