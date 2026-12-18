@@ -2184,12 +2184,13 @@ DxgkpWaitOutKmdReset(
         InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0 ||
         InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 ||
         InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) != 0 ||
-        InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0 ||
         (Device != NULL && InterlockedCompareExchange(&Device->Destroying, 0, 0) != 0) ||
         PsIsThreadTerminating(PsGetCurrentThread()))
     {
         return FALSE;
     }
+    if (InterlockedCompareExchange(&Adapter->KmdCallsBlocked, 0, 0) == 0)
+        return TRUE;
     Slice.QuadPart = -(LONGLONG)(10 * 1000 * 10);
     WaitStatus = KeWaitForSingleObject(&Adapter->KmdExclusiveMutex, Executive, KernelMode, FALSE, &Slice);
     if (WaitStatus == STATUS_SUCCESS || WaitStatus == STATUS_ABANDONED)

@@ -19,7 +19,7 @@ static DXGKRNL_ADAPTER Adapter;
 static DXGKRNL_DEVICE Device;
 static RESET_END Ends[4];
 static ULONG ResetCount, ResetIndex, Begins, MutexWaits, Delays;
-static BOOLEAN ResetOwnsMutex, CallbackHeld, RemoveWhileWaiting, Terminating;
+static BOOLEAN ResetOwnsMutex, CallbackHeld, RemoveWhileWaiting, Terminating, EndResetOnRefusal;
 
 PETHREAD NTAPI
 PsGetCurrentThread(VOID)
@@ -73,7 +73,11 @@ DxgkBeginKmdTransactionPastMonitorPower(PDXGKRNL_ADAPTER a)
     HOST_CHECK(a->KmdTransactionOwnerThread == NULL);
     Begins++;
     if (a->KmdCallsBlocked != 0)
+    {
+        if (EndResetOnRefusal && ResetOwnsMutex)
+            FinishReset();
         return FALSE;
+    }
     a->KmdTransactionOwnerThread = PsGetCurrentThread();
     a->KmdTransactionDepth = 1;
     return TRUE;
@@ -86,7 +90,11 @@ DxgkAcquireMiniportCallback(PDXGKRNL_ADAPTER a)
     HOST_CHECK(!CallbackHeld);
     Begins++;
     if (a->KmdCallsBlocked != 0 || a->MiniportCallbacksValid == 0)
+    {
+        if (EndResetOnRefusal && ResetOwnsMutex)
+            FinishReset();
         return FALSE;
+    }
     CallbackHeld = TRUE;
     return TRUE;
 }
@@ -153,6 +161,7 @@ Setup(ULONG Count, RESET_END First, RESET_END Second)
     CallbackHeld = FALSE;
     RemoveWhileWaiting = FALSE;
     Terminating = FALSE;
+    EndResetOnRefusal = FALSE;
     StartNextReset();
 }
 
@@ -189,6 +198,13 @@ TestGate(ADMIT Admit, PCSTR Name)
     HOST_CHECK_MSG(Admit(&Adapter, &Device), "%s is refused when a failed engine reset is followed by an adapter reset", Name);
     HOST_CHECK(Held());
     HOST_CHECK(Delays == 1);
+    HOST_CHECK(Adapter.KmdExclusiveMutex.Header.SignalState == 1);
+
+    Setup(1, ResetReopens, ResetReopens);
+    EndResetOnRefusal = TRUE;
+    HOST_CHECK_MSG(Admit(&Adapter, &Device), "%s is refused when the reset ends right after refusing it", Name);
+    HOST_CHECK(Held());
+    HOST_CHECK(Begins == 2);
     HOST_CHECK(Adapter.KmdExclusiveMutex.Header.SignalState == 1);
 
     Setup(1, ResetFailsAdapter, ResetReopens);
