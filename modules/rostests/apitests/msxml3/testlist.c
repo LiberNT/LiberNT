@@ -7,6 +7,7 @@ extern void func_ReferenceWhitespace(void);
 extern void func_SchemaCategoryRanges(void);
 extern void func_SchemaHexEscape(void);
 extern void func_SchemaQName(void);
+extern void func_SchemaWordBoundary(void);
 extern void func_TextNodeValue(void);
 
 const struct test winetest_testlist[] =
@@ -17,6 +18,7 @@ const struct test winetest_testlist[] =
     { "SchemaCategoryRanges", func_SchemaCategoryRanges },
     { "SchemaHexEscape", func_SchemaHexEscape },
     { "SchemaQName", func_SchemaQName },
+    { "SchemaWordBoundary", func_SchemaWordBoundary },
     { "TextNodeValue", func_TextNodeValue },
     { 0, 0 }
 };

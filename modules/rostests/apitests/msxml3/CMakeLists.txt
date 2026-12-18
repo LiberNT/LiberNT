@@ -6,6 +6,7 @@ list(APPEND SOURCE
     SchemaCategoryRanges.c
     SchemaHexEscape.c
     SchemaQName.c
+    SchemaWordBoundary.c
     TextNodeValue.c
     testlist.c)
 

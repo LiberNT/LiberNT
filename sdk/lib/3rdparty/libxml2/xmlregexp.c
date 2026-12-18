@@ -102,6 +102,7 @@ typedef enum {
     XML_REGEXP_NOTDECIMAL, /* \D */
     XML_REGEXP_REALCHAR, /* \w */
     XML_REGEXP_NOTREALCHAR, /* \W */
+    XML_REGEXP_WORD_BOUNDARY,
     XML_REGEXP_LETTER = 100,
     XML_REGEXP_LETTER_UPPERCASE,
     XML_REGEXP_LETTER_LOWERCASE,
@@ -241,6 +242,7 @@ typedef struct _xmlAutomata xmlRegParserCtxt;
 typedef xmlRegParserCtxt *xmlRegParserCtxtPtr;
 
 #define AM_AUTOMATA_RNG 1
+#define AM_AUTOMATA_ASSERTIONS 2
 
 struct _xmlAutomata {
     xmlChar *string;
@@ -953,6 +955,8 @@ xmlRegFreeParserCtxt(xmlRegParserCtxtPtr ctxt) {
 static void
 xmlRegPrintAtomType(FILE *output, xmlRegAtomType type) {
     switch (type) {
+        case XML_REGEXP_WORD_BOUNDARY:
+            fprintf(output, "word boundary "); break;
         case XML_REGEXP_EPSILON:
 	    fprintf(output, "epsilon "); break;
         case XML_REGEXP_CHARVAL:
@@ -2437,7 +2441,9 @@ xmlFACompareAtoms(xmlRegAtomPtr atom1, xmlRegAtomPtr atom2, int deep) {
     if ((atom1 == NULL) || (atom2 == NULL))
 	return(0);
 
-    if ((atom1->type == XML_REGEXP_ANYCHAR) ||
+    if ((atom1->type == XML_REGEXP_WORD_BOUNDARY) ||
+        (atom2->type == XML_REGEXP_WORD_BOUNDARY) ||
+        (atom1->type == XML_REGEXP_ANYCHAR) ||
         (atom2->type == XML_REGEXP_ANYCHAR))
 	return(1);
 
@@ -2771,6 +2777,7 @@ xmlRegCheckCharacterRange(xmlRegAtomType type, int codepoint, int neg,
         case XML_REGEXP_STRING:
         case XML_REGEXP_SUBREG:
         case XML_REGEXP_RANGES:
+        case XML_REGEXP_WORD_BOUNDARY:
         case XML_REGEXP_EPSILON:
 	    return(-1);
         case XML_REGEXP_ANYCHAR:
@@ -2947,6 +2954,7 @@ xmlRegCheckCharacter(xmlRegAtomPtr atom, int codepoint) {
 
     switch (atom->type) {
         case XML_REGEXP_SUBREG:
+        case XML_REGEXP_WORD_BOUNDARY:
         case XML_REGEXP_EPSILON:
 	    return(-1);
         case XML_REGEXP_CHARVAL:
@@ -3136,10 +3144,41 @@ xmlFARegExecRollBack(xmlRegExecCtxtPtr exec) {
  ************************************************************************/
 
 static int
+xmlRegWordSide(const xmlChar *str) {
+    int len = 4;
+    int ch = xmlGetUTF8Char(str, &len);
+
+    if (ch < 0)
+        return XML_REGEXP_INVALID_UTF8;
+    return xmlUCSIsCatL(ch) || xmlUCSIsCatNd(ch) || xmlUCSIsCatPc(ch);
+}
+
+static int
+xmlRegWordBoundary(const xmlChar *content, int index) {
+    int previous = 0, next = 0;
+    int start = index;
+
+    if (start > 0) {
+        do {
+            --start;
+        } while ((start > 0) && ((content[start] & 0xC0) == 0x80));
+        previous = xmlRegWordSide(content + start);
+    }
+    if (content[index])
+        next = xmlRegWordSide(content + index);
+    if ((previous < 0) || (next < 0))
+        return XML_REGEXP_INVALID_UTF8;
+    return previous != next;
+}
+
+static int
 xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content) {
     xmlRegExecCtxt execval;
     xmlRegExecCtxtPtr exec = &execval;
     int ret, codepoint = 0, len, deter;
+    int *visited = NULL;
+    int assertionCount = 0;
+    size_t stride = (size_t) comp->nbCounters + 1;
 
     exec->inputString = content;
     exec->index = 0;
@@ -3164,12 +3203,31 @@ xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content) {
         memset(exec->counts, 0, comp->nbCounters * sizeof(int));
     } else
 	exec->counts = NULL;
+    if (comp->flags & AM_AUTOMATA_ASSERTIONS) {
+        visited = xmlRegCalloc2(comp->nbStates, stride, sizeof(*visited));
+        if (visited == NULL) {
+            exec->status = XML_REGEXP_OUT_OF_MEMORY;
+            goto error;
+        }
+    }
     while ((exec->status == XML_REGEXP_OK) && (exec->state != NULL) &&
 	   ((exec->inputString[exec->index] != 0) ||
 	    ((exec->state != NULL) &&
 	     (exec->state->type != XML_REGEXP_FINAL_STATE)))) {
 	xmlRegTransPtr trans;
 	xmlRegAtomPtr atom;
+
+        if (visited && (exec->transno == 0)) {
+            int *last = visited + (size_t) exec->state->no * stride;
+            size_t bytes = (stride - 1) * sizeof(*last);
+
+            if ((last[0] == ~exec->index) &&
+                (!exec->counts || !memcmp(last + 1, exec->counts, bytes)))
+                goto rollback;
+            last[0] = ~exec->index;
+            if (exec->counts)
+                memcpy(last + 1, exec->counts, bytes);
+        }
 
 	/*
 	 * If end of input on non-terminal state, rollback, however we may
@@ -3179,7 +3237,7 @@ xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content) {
 	 * we don't want to break.
 	 */
 	len = 1;
-	if ((exec->inputString[exec->index] == 0) && (exec->counts == NULL)) {
+	if (!visited && (exec->inputString[exec->index] == 0) && (exec->counts == NULL)) {
 	    /*
 	     * if there is a transition, we must check if
 	     *  atom allows minOccurs of 0
@@ -3224,6 +3282,18 @@ xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content) {
 		fprintf(stderr, "epsilon transition left at runtime\n");
 		exec->status = XML_REGEXP_INTERNAL_ERROR;
 		break;
+	    } else if (atom->type == XML_REGEXP_WORD_BOUNDARY) {
+                if (++assertionCount > MAX_PUSH) {
+                    exec->status = XML_REGEXP_INTERNAL_LIMIT;
+                    goto error;
+                }
+                ret = xmlRegWordBoundary(content, exec->index);
+                if (ret < 0) {
+                    exec->status = ret;
+                    goto error;
+                }
+                ret ^= atom->neg;
+                len = 0;
 	    } else if (exec->inputString[exec->index] != 0) {
                 len = 4;
                 codepoint = xmlGetUTF8Char(&exec->inputString[exec->index],
@@ -3394,6 +3464,7 @@ progress:
 	continue;
     }
 error:
+    xmlFree(visited);
     if (exec->rollbacks != NULL) {
 	if (exec->counts != NULL) {
 	    int i;
@@ -4756,6 +4827,20 @@ xmlFAParseCharClassEsc(xmlRegParserCtxtPtr ctxt) {
     }
     NEXT;
     cur = CUR;
+    if (ctxt->msxml6 && ((cur == 'b') || (cur == 'B'))) {
+        if (ctxt->atom == NULL) {
+            ctxt->atom = xmlRegNewAtom(ctxt, XML_REGEXP_WORD_BOUNDARY);
+            if (ctxt->atom == NULL)
+                return;
+            ctxt->atom->neg = (cur == 'B');
+            ctxt->flags |= AM_AUTOMATA_ASSERTIONS;
+        } else {
+            ERROR("Invalid escape in character class");
+            return;
+        }
+        NEXT;
+        return;
+    }
     if (cur == 'p') {
 	NEXT;
 	if (CUR != '{') {
@@ -4924,7 +5009,11 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
 	NEXT;
 	cur = CUR;
 	switch (cur) {
-	    case 'n': start = 0xA; break;
+	    case 'b':
+                if (!ctxt->msxml6) { ERROR("Invalid escape value"); return; }
+                start = 8;
+                break;
+            case 'n': start = 0xA; break;
 	    case 'r': start = 0xD; break;
 	    case 't': start = 0x9; break;
             case 'x':
@@ -4974,7 +5063,11 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
 	NEXT;
 	cur = CUR;
 	switch (cur) {
-	    case 'n': end = 0xA; break;
+	    case 'b':
+                if (!ctxt->msxml6) { ERROR("Invalid escape value"); return; }
+                end = 8;
+                break;
+            case 'n': end = 0xA; break;
 	    case 'r': end = 0xD; break;
 	    case 't': end = 0x9; break;
             case 'x':
@@ -5023,7 +5116,7 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
 static void
 xmlFAParsePosCharGroup(xmlRegParserCtxtPtr ctxt) {
     do {
-	if (CUR == '\\' && !(ctxt->msxml6 && NXT(1) == 'x')) {
+	if (CUR == '\\' && !(ctxt->msxml6 && (NXT(1) == 'x' || NXT(1) == 'b'))) {
 	    xmlFAParseCharClassEsc(ctxt);
 	} else {
 	    xmlFAParseCharRange(ctxt);
