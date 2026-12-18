@@ -3337,18 +3337,18 @@ RtlUnicodeStringPrintfEx(
 
         if (NT_SUCCESS(Status))
         {
+            if (DestinationString)
+            {
+                pszDest = DestinationString->Buffer;
+                cchDest = DestinationString->MaximumLength / sizeof(WCHAR);
+            }
+
             if (dwFlags & ~STRSAFE_UNICODE_STRING_VALID_FLAGS)
             {
                 Status = STATUS_INVALID_PARAMETER;
             }
             else
             {
-                if (DestinationString)
-                {
-                    pszDest = DestinationString->Buffer;
-                    cchDest = DestinationString->MaximumLength / sizeof(WCHAR);
-                }
-
                 pszDestEnd = pszDest;
                 cchRemaining = cchDest;
 
