@@ -111,13 +111,17 @@ if(ARCH STREQUAL "amd64")
         PROPERTIES COMPILE_DEFINITIONS POW_ERRORS_UNREPORTED)
 else()
     target_sources(ucrtbase PRIVATE
-        except1.c
         fmod.c
         ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/nearbyint.c
         ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/nearbyintf.c
         ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/rint.c
         ${LIBERNT_SOURCE_DIR}/sdk/lib/crt/math/rintf.c
     )
+    if(ARCH STREQUAL "i386")
+        target_sources(ucrtbase PRIVATE except1.c)
+    else()
+        target_sources(ucrtbase PRIVATE amd64/except1.c)
+    endif()
 endif()
 
 if(NOT ARCH STREQUAL "amd64" AND NOT ARCH STREQUAL "i386")
