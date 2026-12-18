@@ -17,6 +17,9 @@ host_c_test(NAME explorer.traywnd_message SOURCE t_traywnd_message.cpp COMPONENT
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
 
+add_executable(systemsettings_network_rows t_network_rows.cpp)
+add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
+
 add_executable(explorer_tray_icon_alpha t_tray_icon_alpha.c)
 target_include_directories(explorer_tray_icon_alpha PRIVATE ${REACTOS_HOST_SOURCE_ROOT})
 target_compile_options(explorer_tray_icon_alpha PRIVATE -Wall -Wextra -Werror)

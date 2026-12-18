@@ -6,7 +6,9 @@
  */
 
 #include <apitest.h>
+#include <winsock2.h>
 #include <windows.h>
+#include <iphlpapi.h>
 #include <shlwapi.h>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -1810,4 +1812,101 @@ START_TEST(SettingsNavSelection)
     CheckNavSelection(L"org.kde.oxygen", TRUE, FALSE);
     CheckNavSelection(L"org.libernt.earzu", FALSE, FALSE);
     CheckNavSelection(L"org.libernt.earzudark", FALSE, FALSE);
+}
+
+typedef ULONG (WINAPI *PFN_GET_ADAPTERS_ADDRESSES)(ULONG, ULONG, PVOID, PIP_ADAPTER_ADDRESSES, PULONG);
+
+typedef struct _ADAPTER_ROW
+{
+    PCWSTR Name;
+    WCHAR Address[16];
+    WCHAR Gateway[16];
+    HWND Row;
+} ADAPTER_ROW;
+
+static BOOL
+Ipv4Text(const SOCKET_ADDRESS *Address, PWSTR Text)
+{
+    const BYTE *Bytes;
+
+    if (!Address->lpSockaddr || Address->lpSockaddr->sa_family != AF_INET)
+        return FALSE;
+    Bytes = (const BYTE *)&((const SOCKADDR_IN *)Address->lpSockaddr)->sin_addr;
+    wsprintfW(Text, L"%u.%u.%u.%u", Bytes[0], Bytes[1], Bytes[2], Bytes[3]);
+    return TRUE;
+}
+
+static BOOL CALLBACK
+FindAdapterRow(HWND Window, LPARAM Param)
+{
+    ADAPTER_ROW *Adapter = (ADAPTER_ROW *)Param;
+    WCHAR Class[32], Text[512];
+
+    if (GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpiW(Class, L"Button") &&
+        GetWindowTextW(Window, Text, _countof(Text)) && !StrCmpNW(Text, Adapter->Name, lstrlenW(Adapter->Name)) &&
+        StrStrW(Text, Adapter->Address) && StrStrW(Text, Adapter->Gateway))
+    {
+        Adapter->Row = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+START_TEST(SettingsNetwork)
+{
+    const ULONG Flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
+    HMODULE IpHelper = LoadLibraryW(L"iphlpapi.dll");
+    PFN_GET_ADAPTERS_ADDRESSES pGetAdaptersAddresses =
+        IpHelper ? (PFN_GET_ADAPTERS_ADDRESSES)GetProcAddress(IpHelper, "GetAdaptersAddresses") : NULL;
+    ULONG Size = 0, Result;
+    PIP_ADAPTER_ADDRESSES Table = NULL, Entry;
+    ADAPTER_ROW Adapter = { NULL };
+    SETTINGS Settings;
+
+    ok(pGetAdaptersAddresses != NULL, "GetAdaptersAddresses is missing\n");
+    if (!pGetAdaptersAddresses)
+        return;
+    Result = pGetAdaptersAddresses(AF_UNSPEC, Flags, NULL, NULL, &Size);
+    ok(Result == ERROR_BUFFER_OVERFLOW, "GetAdaptersAddresses returned %lu for its size\n", Result);
+    if (Result == ERROR_BUFFER_OVERFLOW)
+        Table = (PIP_ADAPTER_ADDRESSES)HeapAlloc(GetProcessHeap(), 0, Size);
+    Result = Table ? pGetAdaptersAddresses(AF_UNSPEC, Flags, NULL, Table, &Size) : ERROR_NOT_ENOUGH_MEMORY;
+    ok(Result == ERROR_SUCCESS, "GetAdaptersAddresses returned %lu\n", Result);
+    for (Entry = Result == ERROR_SUCCESS ? Table : NULL; Entry && !Adapter.Name; Entry = Entry->Next)
+    {
+        PIP_ADAPTER_UNICAST_ADDRESS Unicast;
+        PIP_ADAPTER_GATEWAY_ADDRESS Gateway;
+
+        if (Entry->IfType == IF_TYPE_SOFTWARE_LOOPBACK || Entry->IfType == IF_TYPE_TUNNEL ||
+            Entry->OperStatus != IfOperStatusUp || !Entry->FriendlyName || !Entry->FriendlyName[0])
+            continue;
+        for (Unicast = Entry->FirstUnicastAddress; Unicast; Unicast = Unicast->Next)
+        {
+            if (Ipv4Text(&Unicast->Address, Adapter.Address))
+                break;
+        }
+        for (Gateway = Entry->FirstGatewayAddress; Gateway; Gateway = Gateway->Next)
+        {
+            if (Ipv4Text(&Gateway->Address, Adapter.Gateway))
+                break;
+        }
+        if (Unicast && Gateway)
+            Adapter.Name = Entry->FriendlyName;
+    }
+    if (!Adapter.Name)
+    {
+        skip("No connected adapter has an IPv4 address and an IPv4 gateway\n");
+        HeapFree(GetProcessHeap(), 0, Table);
+        FreeLibrary(IpHelper);
+        return;
+    }
+    if (OpenSettings(L"ms-settings:network", &Settings) && Settings.Window)
+    {
+        EnumChildWindows(Settings.Window, FindAdapterRow, (LPARAM)&Adapter);
+        ok(Adapter.Row != NULL, "The Network page has no row for %ls with %ls through gateway %ls\n", Adapter.Name,
+           Adapter.Address, Adapter.Gateway);
+    }
+    CloseSettings(&Settings);
+    HeapFree(GetProcessHeap(), 0, Table);
+    FreeLibrary(IpHelper);
 }

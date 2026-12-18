@@ -37,6 +37,7 @@
 
 #ifdef __REACTOS__
 #include <wine/irot.h>
+#include "comlaunch_c.h"
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(ole);
@@ -411,11 +412,34 @@ static HRESULT rpcss_get_class_object(REFCLSID rclsid, PMInterfacePointer *objre
 #ifdef __REACTOS__
 static HRESULT create_local_service(REFCLSID rclsid)
 {
+    unsigned short protseq[] = COMLAUNCH_PROTSEQ;
+    unsigned short endpoint[] = COMLAUNCH_ENDPOINT;
+    RPC_BINDING_HANDLE handle;
+    HRESULT hr;
+
     TRACE("Attempting to start Local service for %s\n", debugstr_guid(rclsid));
 
-    RPCSS_CALL_START
-    hr = irpcss_start_local_service(get_irpcss_handle(), rclsid);
-    RPCSS_CALL_END
+    if (!(handle = get_rpc_handle(protseq, endpoint)))
+        return E_OUTOFMEMORY;
+
+    __TRY
+    {
+        hr = ComLaunchStartService(handle, rclsid);
+    }
+    __EXCEPT(rpc_filter)
+    {
+        hr = HRESULT_FROM_WIN32(GetExceptionCode());
+    }
+    __ENDTRY
+
+    RpcBindingFree(&handle);
+    return hr;
+}
+
+static BOOL is_local_service_missing(HRESULT hr)
+{
+    return hr == REGDB_E_CLASSNOTREG || hr == HRESULT_FROM_WIN32(ERROR_SERVICE_DOES_NOT_EXIST) ||
+           hr == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE);
 }
 #else
 static DWORD start_local_service(const WCHAR *name, DWORD num, LPCWSTR *params)
@@ -683,7 +707,13 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
 
         if (tries == 1)
         {
+#ifdef __REACTOS__
+            if ((hr = create_local_service(rclsid)) && !is_local_service_missing(hr))
+                return hr;
+            if (hr && (hr = create_server(rclsid, &process)) &&
+#else
             if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &process)) &&
+#endif
                 (hr = create_surrogate_server(rclsid, &process)) )
                 return hr;
         }

@@ -1,0 +1,24 @@
+/*
+ * PROJECT:     LiberNT DCOM Server Process Launcher
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Private activation interface between combase and dcomlaunch
+ * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+ */
+
+import "wtypes.idl";
+
+cpp_quote("#define COMLAUNCH_PROTSEQ L\"ncalrpc\"")
+cpp_quote("#define COMLAUNCH_ENDPOINT L\"comlaunch\"")
+
+[
+    uuid(6f0f3c52-8f1b-4b0e-9d0a-2f1c5b7e4a91),
+    version(1.0),
+    pointer_default(unique)
+]
+interface ComLaunch
+{
+    HRESULT
+    ComLaunchStartService(
+        [in] handle_t hBinding,
+        [in] const GUID *Clsid);
+}
