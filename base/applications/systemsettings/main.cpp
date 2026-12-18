@@ -1740,7 +1740,7 @@ private:
         for (size_t i = 0; i < count; ++i)
         {
             const auto &row = group.Rows[i];
-            RowPlace place = {};
+            RowPlace place = RowPlace();
             place.Group = g;
             place.Row = (int)i;
             int extra = row.Options.empty() ? 0 : (int)row.Options.size() - 1;

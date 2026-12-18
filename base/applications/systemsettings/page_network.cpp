@@ -309,7 +309,7 @@ SetDeviceEnabled(const std::wstring &instance, bool enable)
 struct Adapter
 {
     const IP_ADAPTER_ADDRESSES *Info = NULL;
-    NetworkConnection Device = {};
+    NetworkConnection Device;
     std::wstring Title, Description, Label, State;
     AdapterAddresses Addresses;
     LPCWSTR Icon = NULL;
@@ -812,7 +812,10 @@ JoinPage(PageBuilder &page, const Adapter &item, const WifiNetwork &network)
                                 else if (result != ERROR_CANCELLED)
                                     ShowError(host->Window(), result);
                             });
-    row.Options = {network.Signal, SecurityLabel(network), AdapterAddresses::First(network.Band)};
+    row.Options.clear();
+    row.Options.push_back(network.Signal);
+    row.Options.push_back(SecurityLabel(network));
+    row.Options.push_back(AdapterAddresses::First(network.Band));
     row.Accent = true;
     if (saved)
         row.Actions.push_back(Str(network.Connected ? IDS_WIFI_DROP_PROFILE : IDS_FORGET));
@@ -883,7 +886,8 @@ AdapterWiFi(PageBuilder &page, const Adapter &item, WlanSession &wlan, bool on, 
             for (DWORD i = 0; i < profiles->dwNumberOfItems; ++i)
             {
                 std::wstring profile = profiles->ProfileInfo[i].strProfileName;
-                if (std::any_of(networks.begin(), networks.end(), [&profile](const WifiNetwork &n) { return n.Profile == profile; }))
+                if (std::find_if(networks.begin(), networks.end(), [&profile](const WifiNetwork &n) { return n.Profile == profile; }) !=
+                    networks.end())
                     continue;
                 auto &row = page.Link(profile, Str(IDS_WIFI_SAVED), L"wifi_off_20_regular", [host, name, profile](int)
                 {
@@ -1235,7 +1239,10 @@ AdapterPage(PageBuilder &page, const Adapter &item, PageId mode)
         bool isDns = mode == PageId::AdapterDns;
         page.Title = isDns ? L"DNS" : L"IPv4";
         page.Group().Network = NetworkSection::Editor;
-        page.Choice(Str(IDS_NET_ASSIGNMENT), L"", NULL, {Str(IDS_DHCP), Str(IDS_MANUAL)}, (isDns ? autoDns : dhcp) ? 0 : 1, nullptr);
+        std::vector<std::wstring> assignments;
+        assignments.push_back(Str(IDS_DHCP));
+        assignments.push_back(Str(IDS_MANUAL));
+        page.Choice(Str(IDS_NET_ASSIGNMENT), L"", NULL, assignments, (isDns ? autoDns : dhcp) ? 0 : 1, nullptr);
         if (isDns)
         {
             page.Info(Str(IDS_PREFERRED_DNS), dns1);
