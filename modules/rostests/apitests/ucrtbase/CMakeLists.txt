@@ -31,6 +31,7 @@ list(APPEND SOURCE
     wstring_token.c
     wstring_token_legacy.c
     timeconv.c
+    timefmt.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
