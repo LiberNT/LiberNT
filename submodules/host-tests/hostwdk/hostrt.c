@@ -882,6 +882,8 @@ WEAK NTSTATUS IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     PIO_STACK_LOCATION Stack;
     if (Irp->CurrentLocation <= 1)
         HostFail("IRP %p has no stack location left", (void *)Irp);
+    if (Irp->CurrentLocation > Irp->StackCount + 1)
+        HostFail("IRP %p was sent after its completion", (void *)Irp);
     IoSetNextIrpStackLocation(Irp);
     Stack = IoGetCurrentIrpStackLocation(Irp);
     Stack->DeviceObject = DeviceObject;
@@ -920,6 +922,9 @@ WEAK VOID IofCompleteRequest(PIRP Irp, CCHAR PriorityBoost)
             IoMarkIrpPending(Irp);
         }
     }
+    /* One past the last location marks it completed; one a completion routine held stays where it stopped */
+    Irp->CurrentLocation++;
+    Irp->Tail.Overlay.CurrentStackLocation++;
     HostCompletedIrps++;
     if (Irp->UserIosb)
         *Irp->UserIosb = Irp->IoStatus;

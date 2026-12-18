@@ -10,6 +10,7 @@ project(reactos_host_tests LANGUAGES C)
 include(CTest)
 get_filename_component(REACTOS_HOST_SOURCE_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 include(hostwdk/hostwdk.cmake)
+host_c_test(NAME hostwdk.complete_twice SOURCE hostwdk/t_complete_twice.c)
 
 if(BUILD_TESTING)
     add_subdirectory(audio)

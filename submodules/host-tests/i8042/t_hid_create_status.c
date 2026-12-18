@@ -75,7 +75,7 @@ static void Run(int IsPending, NTSTATUS Lower, int Removed, int Busy)
     Result = HidCreate(&Device, Irp);
     HOST_CHECK(HostWaitCalls - Waits == (ULONG)(Removed ? 0 : IsPending));
     HOST_CHECK(Extension.Read.RemoveLock.Common.IoCount == 1);
-    HOST_CHECK(Irp->CurrentLocation == Irp->StackCount + 1);
+    HOST_CHECK(Irp->CurrentLocation == Irp->StackCount + 2);
     if (!NT_SUCCESS(Expected))
     {
 #ifndef HID_MOUSE
