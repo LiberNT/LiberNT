@@ -2011,6 +2011,10 @@ FxInterrupt::Synchronize(
 {
     struct _KINTERRUPT* kinterrupt;
     FxInterruptSyncParameters params;
+#if (FX_CORE_MODE == FX_CORE_KERNEL_MODE)
+    BOOLEAN result;
+    KIRQL irql;
+#endif
 
     params.Interrupt = this;
     params.Callback  = Callback;
@@ -2023,6 +2027,19 @@ FxInterrupt::Synchronize(
         DoTraceLevelMessage(GetDriverGlobals(), TRACE_LEVEL_WARNING, TRACINGPNP,
                             "WDFINTERRUPT %p synchronized before the interrupt is connected",
                             GetHandle());
+
+        if (m_PassiveHandling) {
+            return _InterruptSynchronizeThunk(&params);
+        }
+
+        /* The lock and the IRQL that the interrupt connects with, so the callback runs as documented */
+        ASSERT(m_SpinLock != NULL);
+        KeRaiseIrql(max(m_SynchronizeIrql, DISPATCH_LEVEL), &irql);
+        KeAcquireSpinLockAtDpcLevel(m_SpinLock);
+        result = _InterruptSynchronizeThunk(&params);
+        KeReleaseSpinLockFromDpcLevel(m_SpinLock);
+        KeLowerIrql(irql);
+        return result;
     }
 #endif
 

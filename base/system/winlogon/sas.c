@@ -845,7 +845,6 @@ PlayLogonSound(
 }
 
 /* A logon accepts the boot unless Winlogon\ReportBootOk is "0" (a boot verification program reports it instead). */
-static
 VOID
 ReportBootOk(VOID)
 {

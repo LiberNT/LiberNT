@@ -37,6 +37,7 @@ list(APPEND SOURCE
     GenericButtonStart.c
     HostBridgeStart.c
     InboxClasses.c
+    InboxAudioIncludes.c
     InboxDriverDate.c
     InboxNetworkAdapters.c
     InstallCatalog.c
