@@ -109,7 +109,7 @@ DllMain(HANDLE hDll,
             RtlSetThreadPoolStartFunc(BaseCreateThreadPoolThread, BaseExitThreadPoolThread);
 
             /* Register the manifest prober routine */
-            LdrSetDllManifestProber(BasepProbeForDllManifest);
+            LdrSetDllManifestProber(BasepProbeForDllManifest, BasepRegenerateActCtxWithLanguage, ReleaseActCtx);
 
             /* Don't bother us for each thread */
             LdrDisableThreadCalloutsForDll((PVOID)hDll);

@@ -97,6 +97,7 @@ list(APPEND SOURCE
     LdrLoadDll.c
     LdrLoadILonlyLegacyStamp.c
     LdrQueryProcessModuleInformation.c
+    LdrSetDllManifestProber.c
     ResourceFile.c
     Breakpoint.c
     BusyProcessorInterrupts.c
@@ -227,6 +228,7 @@ list(APPEND SOURCE
     NtWriteFile.c
     NtWriteFileNonCached.c
     NtWriteVirtualMemory.c
+    NtWow64Services64.c
     NtdllDefWindowProc.c
     PsAttributeProbe.c
     probelib.c
