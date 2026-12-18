@@ -63,6 +63,7 @@ option(HOST_TEST_RPCRT4 "Build native RPC runtime tests" ON)
 option(HOST_TEST_SETUP "Build native setup tests" ON)
 option(HOST_TEST_KDNET "Build native network debugger tests" ON)
 option(HOST_TEST_REDIRECTION "Build native window redirection tests" ON)
+option(HOST_TEST_MMDEVAPI "Build native audio device tests" ON)
 option(HOST_TEST_PCI "Build native PCI bus driver tests" ON)
 option(HOST_TEST_PCMCIA "Build native PCMCIA bus driver tests" ON)
 option(HOST_TEST_MOUNTMGR "Build native mount manager tests" ON)
@@ -195,6 +196,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_REDIRECTION)
     add_subdirectory(redirection)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MMDEVAPI)
+    add_subdirectory(mmdevapi)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_PCI)

@@ -18,6 +18,7 @@ set(COMPAT_RUNTIME_MODULES
     apphelp
     appxalluserstore
     atl
+    audioses
     authz
     avicap32
     avifil32
