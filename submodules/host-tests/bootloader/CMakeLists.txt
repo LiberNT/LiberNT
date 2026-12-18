@@ -24,6 +24,65 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
     set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    add_executable(bootloader_tegrafb t_tegrafb.c ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra/tegrafbcore.c)
+    target_compile_features(bootloader_tegrafb PRIVATE c_std_11)
+    target_compile_options(bootloader_tegrafb PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_tegrafb PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_tegrafb PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tegrafbenv ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra)
+    add_test(NAME bootloader.tegrafb COMMAND bootloader_tegrafb)
+    set_tests_properties(bootloader.tegrafb PROPERTIES TIMEOUT 30)
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/boot_menu_logo_key.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/uefi/console.c
+        FUNCTIONS FwGetTextInputEx? FwReadKeyStroke? FwKeyAvailable FwTranslateScanCode FwReadKey
+        BLOCKS "static EFI_GUID FwGopGuid " "static int FwPendingExtended")
+    add_executable(bootloader_boot_menu_logo_key t_boot_menu_logo_key.c ${CMAKE_CURRENT_BINARY_DIR}/boot_menu_logo_key.h)
+    target_compile_features(bootloader_boot_menu_logo_key PRIVATE c_std_11)
+    target_compile_options(bootloader_boot_menu_logo_key PRIVATE
+        -g -O1 -Wno-unused-function -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_boot_menu_logo_key PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_boot_menu_logo_key PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.boot_menu_logo_key COMMAND bootloader_boot_menu_logo_key)
+    set_tests_properties(bootloader.boot_menu_logo_key PROPERTIES TIMEOUT 30)
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/boot_flags_promote.h SOURCE ${BOOTLOADER_TEST_ROOT}/ntos/config/cmboot.c
+        FUNCTIONS CmpIsDriverServiceType CmpFindDrivers)
+    add_executable(bootloader_boot_flags_promote t_boot_flags_promote.c ${CMAKE_CURRENT_BINARY_DIR}/boot_flags_promote.h)
+    target_compile_options(bootloader_boot_flags_promote PRIVATE -std=c11 -g -Wall -Wno-unused-function)
+    target_include_directories(bootloader_boot_flags_promote PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.boot_flags_promote COMMAND bootloader_boot_flags_promote)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_kseg0.h SOURCE ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/arc/arc.h
+            BLOCKS "#define ARM_LOADER_KSEG0_BASE " "#define ARM_LOADER_KSEG0_SIZE ")
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm/archosl.c
+            BLOCKS "#define ARM_PTE_XN " "} ARM_LOADER_STATE")
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables_code.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm/archosl.c
+            FUNCTIONS VaToPa PaToVa ArmIsRamType ArmAllocateTable ArmGetLeaf ArmMapPages ArmAllocateTables ArmMapKseg0
+                      ArmMapSwitchPage? ArmMapHandoff ArmMapIdentity OslArchStartKernel)
+        add_executable(bootloader_arm_page_tables t_arm_page_tables.c ${CMAKE_CURRENT_BINARY_DIR}/arm_kseg0.h
+            ${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables.h ${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables_code.h)
+        target_compile_features(bootloader_arm_page_tables PRIVATE c_std_11)
+        target_compile_options(bootloader_arm_page_tables PRIVATE -g -O1 -Wall -Wno-unused-function)
+        target_include_directories(bootloader_arm_page_tables PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME bootloader.arm_page_tables COMMAND bootloader_arm_page_tables)
+        set_tests_properties(bootloader.arm_page_tables PROPERTIES TIMEOUT 30)
+
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_place.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm/archosl.c
+            FUNCTIONS ArmAcpiPointer? ArmAcpiAddress? ArmIsInKseg0? ArmAcpiChecksum? ArmAcpiEntry? ArmAcpiDsdt?
+                      OslArchPlaceAcpiTables?)
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_hw.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/winload/hw.c
+            FUNCTIONS OslAddAcpi)
+        add_executable(bootloader_arm_acpi_place t_arm_acpi_place.c ${CMAKE_CURRENT_BINARY_DIR}/arm_kseg0.h
+            ${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_place.h ${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_hw.h)
+        target_compile_options(bootloader_arm_acpi_place PRIVATE
+            -std=gnu11 -g -O1 -Wall -Wno-unused-function -Wno-multichar -Wno-pragma-pack -Wno-unused-variable
+            "SHELL:-iquote ${BOOTLOADER_TEST_ROOT}")
+        target_include_directories(bootloader_arm_acpi_place PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME bootloader.arm_acpi_place COMMAND bootloader_arm_acpi_place)
+        set_tests_properties(bootloader.arm_acpi_place PROPERTIES TIMEOUT 30)
+    endif()
+
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
     add_executable(bootloader_hive_value_data
         t_hive_value_data.c
@@ -74,3 +133,19 @@ endforeach()
 host_c_test(NAME bootloader.network_update_no_safe_mode SOURCE t_network_update_no_safe_mode.c COMPONENT bootmgfw)
 host_c_test(NAME bootloader.station_address SOURCE t_station_address.c COMPONENT bootmgfw)
 host_c_test(NAME bootloader.start_programs_nic SOURCE t_start_programs_nic.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
+
+find_program(BOOTLOADER_ARM_CLANG NAMES clang)
+find_program(BOOTLOADER_OBJDUMP NAMES llvm-objdump)
+if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.h
+        SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/arch/arm/stubs.c FUNCTIONS FwArmWritable)
+    add_custom_command(OUTPUT arm_par_probe.o
+        COMMAND ${BOOTLOADER_ARM_CLANG} --target=armv7-windows-msvc -mcpu=cortex-a9 -fms-extensions -O2
+                -I${CMAKE_CURRENT_BINARY_DIR} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_par_probe.c -o arm_par_probe.o
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arm_par_probe.c ${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.h
+        VERBATIM)
+    add_custom_target(bootloader_arm_par_probe ALL DEPENDS arm_par_probe.o)
+    add_executable(bootloader_arm_par_access t_arm_par_access.c)
+    target_include_directories(bootloader_arm_par_access PRIVATE ${HOSTWDK_DIR}/include)
+    add_test(NAME bootloader.arm_par_access COMMAND bootloader_arm_par_access ${BOOTLOADER_OBJDUMP} ${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.o)
+endif()

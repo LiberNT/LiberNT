@@ -1,5 +1,5 @@
 
-add_subdirectory(audiosrv)
+add_subdirectory(audio)
 add_subdirectory(bfe)
 add_subdirectory(cryptsvc)
 add_subdirectory(browser)

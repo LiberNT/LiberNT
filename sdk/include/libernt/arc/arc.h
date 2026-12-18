@@ -850,6 +850,8 @@ typedef struct _PPC_LOADER_BLOCK
 #define ARM_LOADER_TTBR_ATTRIBUTES        0x0000006AUL
 #define ARM_LOADER_PRRR                   0xFF0AAAA2UL
 #define ARM_LOADER_NMRR                   0x55015501UL
+#define ARM_LOADER_PRRR_FIXED_MASK        0x000FCFFFUL
+#define ARM_LOADER_NMRR_FIXED_MASK        0xCFFFCFFFUL
 #define ARM_LOADER_DACR                   0x55555555UL
 
 #define ARM_EARLY_UART_NONE               0
@@ -873,6 +875,7 @@ typedef struct _ARM_LOADER_BLOCK
     ULONGLONG DeviceTree;
     ULONG DeviceTreeSize;
     ULONG DeviceWindowUsed;
+    ULONG FramebufferAddress;           /* Device window view of the GOP framebuffer on a screen debug boot, 0 if none. */
 #else
     ULONG PlaceHolder;
 #endif

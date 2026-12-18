@@ -76,17 +76,22 @@ BtrfsFastIoWrite(
     return FALSE;
 }
 
-static
-VOID
+NTSTATUS
 NTAPI
-BtrfsAcquireForCreateSection(
-    _In_ PFILE_OBJECT FileObject)
+BtrfsPreAcquireForSectionSynchronization(
+    _In_ PFS_FILTER_CALLBACK_DATA Data,
+    _Out_ PVOID *CompletionContext)
 {
-    PBTRFS_FCB Fcb = FileObject->FsContext;
+    PBTRFS_FCB Fcb = Data->FileObject->FsContext;
 
+    UNREFERENCED_PARAMETER(CompletionContext);
+    ASSERT(Data->Operation == FS_FILTER_ACQUIRE_FOR_SECTION_SYNCHRONIZATION);
     ASSERT(Fcb != NULL && Fcb->Signature == BTRFS_FCB_SIGNATURE);
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+    if (Data->Parameters.AcquireForSectionSynchronization.SyncType != SyncTypeCreateSection)
+        return STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY;
+    return Fcb->ShareAccess.Writers ? STATUS_FILE_LOCKED_WITH_WRITERS : STATUS_FILE_LOCKED_WITH_ONLY_READERS;
 }
 
 static
@@ -195,7 +200,6 @@ BtrfsInitializeFastIo(
     Dispatch->FastIoCheckIfPossible = BtrfsFastIoCheckIfPossible;
     Dispatch->FastIoRead = BtrfsFastIoRead;
     Dispatch->FastIoWrite = BtrfsFastIoWrite;
-    Dispatch->AcquireFileForNtCreateSection = BtrfsAcquireForCreateSection;
     Dispatch->ReleaseFileForNtCreateSection = BtrfsReleaseForCreateSection;
     Dispatch->AcquireForCcFlush = BtrfsAcquireForCcFlush;
     Dispatch->ReleaseForCcFlush = BtrfsReleaseForCcFlush;

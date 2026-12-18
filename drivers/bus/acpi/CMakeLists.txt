@@ -207,6 +207,7 @@ list(APPEND ACPI_SOURCE
     eval.c
     interface.c
     opregion.c
+    gsbregion.c
     cmos.c
     cmos_core.c
     pnp.c
@@ -214,6 +215,8 @@ list(APPEND ACPI_SOURCE
     thermal.c
     wake.c
     buspdo.c
+    compatid.c
+    vendorids.c
     procids.c
     main.c)
 
@@ -222,6 +225,7 @@ list(APPEND ACPI_SOURCE
 
 add_library(acpi MODULE
     gpioint.c
+    regionspace.c
     ${ACPI_SOURCE}
     ${CMAKE_CURRENT_BINARY_DIR}/acpi.def
     acpi.rc)
@@ -233,7 +237,7 @@ endif()
 target_link_libraries(acpi wdmguid acpica memcmp strtol ${PSEH_LIB})
 add_importlibs(acpi ntoskrnl hal)
 add_pch(acpi precomp.h ACPI_SOURCE)
-set_source_files_properties(gpioint.c PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+set_source_files_properties(gpioint.c regionspace.c PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
 add_cd_file(TARGET acpi DESTINATION reactos/system32/drivers NO_CAB FOR all)
 add_driver_inf(acpi acpi.inf)
 

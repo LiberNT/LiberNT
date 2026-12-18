@@ -47,10 +47,7 @@ typedef struct AEVImpl {
     LONG ref;
 #ifdef __REACTOS__
     struct reactos_endpoint_volume_state endpoint;
-    GUID device;
-    CRITICAL_SECTION callback_lock;
-    struct list callbacks;
-    struct list instance;
+    struct reactos_volume_notify *notify;
 #else
     float master_vol;
     BOOL mute;
@@ -59,17 +56,8 @@ typedef struct AEVImpl {
 
 #ifdef __REACTOS__
 
-static SRWLOCK endpoint_volume_instances_lock = SRWLOCK_INIT;
-static struct list endpoint_volume_instances = LIST_INIT(endpoint_volume_instances);
-
 #define ENDPOINT_VOLUME_STEPS 51
 #define ENDPOINT_VOLUME_TAPER_DB 35.0
-
-struct endpoint_volume_callback
-{
-    IAudioEndpointVolumeCallback *callback;
-    struct list entry;
-};
 
 static HRESULT endpoint_volume_get_levels(AEVImpl *This, float **levels)
 {
@@ -123,86 +111,30 @@ static BOOL endpoint_volume_db_valid(const AEVImpl *This, float level)
     return level >= This->endpoint.min_db && level <= This->endpoint.max_db;
 }
 
+static HRESULT endpoint_volume_read_change(void *context, struct reactos_volume_change *change)
+{
+    AEVImpl *This = context;
+    float *levels;
+    HRESULT hr;
+    UINT i;
+
+    if (FAILED(hr = endpoint_volume_get_levels(This, &levels)))
+        return hr;
+    reactos_endpoint_mute_get(&This->endpoint, &change->mute);
+    change->master = endpoint_volume_scalar_from_db(This, endpoint_volume_master(levels, This->endpoint.channel_count));
+    change->channels = min(This->endpoint.channel_count, ARRAY_SIZE(change->levels));
+    for (i = 0; i < change->channels; ++i)
+        change->levels[i] = endpoint_volume_scalar_from_db(This, levels[i]);
+    free(levels);
+    return S_OK;
+}
+
 static void endpoint_volume_notify(AEVImpl *This, const GUID *ctx)
 {
-    struct endpoint_volume_callback *entry;
-    AEVImpl *other;
-    IAudioEndpointVolumeCallback **callbacks = NULL;
-    AUDIO_VOLUME_NOTIFICATION_DATA *notification = NULL;
-    float *levels = NULL;
-    BOOL mute = FALSE;
-    unsigned int callback_count, i = 0;
-    SIZE_T notification_size;
+    HRESULT hr = reactos_volume_notify_announce(This->notify, endpoint_volume_read_change, This, ctx);
 
-    if (FAILED(endpoint_volume_get_levels(This, &levels)))
-        return;
-    if (This->endpoint.mute_supported)
-        reactos_endpoint_mute_get(&This->endpoint, &mute);
-
-    notification_size = offsetof(AUDIO_VOLUME_NOTIFICATION_DATA,
-                                 afChannelVolumes) +
-                        This->endpoint.channel_count * sizeof(*levels);
-    notification = malloc(notification_size);
-    if (!notification)
-        goto done;
-
-    if (ctx)
-        notification->guidEventContext = *ctx;
-    else
-        ZeroMemory(&notification->guidEventContext,
-                   sizeof(notification->guidEventContext));
-    notification->bMuted = mute;
-    notification->fMasterVolume = endpoint_volume_scalar_from_db(This,
-        endpoint_volume_master(levels, This->endpoint.channel_count));
-    notification->nChannels = This->endpoint.channel_count;
-    for (i = 0; i < This->endpoint.channel_count; ++i)
-        notification->afChannelVolumes[i] = endpoint_volume_scalar_from_db(This, levels[i]);
-    i = 0;
-
-    AcquireSRWLockShared(&endpoint_volume_instances_lock);
-    callback_count = 0;
-    LIST_FOR_EACH_ENTRY(other, &endpoint_volume_instances, AEVImpl, instance)
-    {
-        if (!IsEqualGUID(&other->device, &This->device))
-            continue;
-        EnterCriticalSection(&other->callback_lock);
-        callback_count += list_count(&other->callbacks);
-        LeaveCriticalSection(&other->callback_lock);
-    }
-    if (callback_count)
-        callbacks = malloc(callback_count * sizeof(*callbacks));
-    if (callbacks)
-    {
-        LIST_FOR_EACH_ENTRY(other, &endpoint_volume_instances, AEVImpl, instance)
-        {
-            if (!IsEqualGUID(&other->device, &This->device))
-                continue;
-            EnterCriticalSection(&other->callback_lock);
-            LIST_FOR_EACH_ENTRY(entry, &other->callbacks,
-                                struct endpoint_volume_callback, entry)
-            {
-                if (i == callback_count)
-                    break;
-                callbacks[i] = entry->callback;
-                IAudioEndpointVolumeCallback_AddRef(callbacks[i]);
-                ++i;
-            }
-            LeaveCriticalSection(&other->callback_lock);
-        }
-    }
-    ReleaseSRWLockShared(&endpoint_volume_instances_lock);
-
-    while (i)
-    {
-        --i;
-        IAudioEndpointVolumeCallback_OnNotify(callbacks[i], notification);
-        IAudioEndpointVolumeCallback_Release(callbacks[i]);
-    }
-
-done:
-    free(callbacks);
-    free(notification);
-    free(levels);
+    if (FAILED(hr))
+        WARN("a volume change was not announced, hr %#lx\n", hr);
 }
 
 static HRESULT endpoint_volume_set_levels(AEVImpl *This, float *levels, const GUID *ctx)
@@ -250,21 +182,8 @@ static inline AEVImpl *impl_from_IAudioEndpointVolumeEx(IAudioEndpointVolumeEx *
 static void AudioEndpointVolume_Destroy(AEVImpl *This)
 {
 #ifdef __REACTOS__
-    struct endpoint_volume_callback *entry, *next;
-
-    AcquireSRWLockExclusive(&endpoint_volume_instances_lock);
-    list_remove(&This->instance);
-    ReleaseSRWLockExclusive(&endpoint_volume_instances_lock);
+    reactos_volume_notify_close(This->notify);
     reactos_endpoint_volume_release(&This->endpoint);
-
-    LIST_FOR_EACH_ENTRY_SAFE(entry, next, &This->callbacks,
-                             struct endpoint_volume_callback, entry)
-    {
-        list_remove(&entry->entry);
-        IAudioEndpointVolumeCallback_Release(entry->callback);
-        free(entry);
-    }
-    DeleteCriticalSection(&This->callback_lock);
 #endif
     free(This);
 }
@@ -307,69 +226,24 @@ static ULONG WINAPI AEV_Release(IAudioEndpointVolumeEx *iface)
 
 static HRESULT WINAPI AEV_RegisterControlChangeNotify(IAudioEndpointVolumeEx *iface, IAudioEndpointVolumeCallback *notify)
 {
-#ifdef __REACTOS__
-    AEVImpl *This = impl_from_IAudioEndpointVolumeEx(iface);
-    struct endpoint_volume_callback *entry;
-#endif
-
     TRACE("(%p)->(%p)\n", iface, notify);
     if (!notify)
         return E_POINTER;
 #ifdef __REACTOS__
-    EnterCriticalSection(&This->callback_lock);
-    LIST_FOR_EACH_ENTRY(entry, &This->callbacks,
-                        struct endpoint_volume_callback, entry)
-    {
-        if (entry->callback == notify)
-        {
-            LeaveCriticalSection(&This->callback_lock);
-            return S_OK;
-        }
-    }
-
-    entry = malloc(sizeof(*entry));
-    if (!entry)
-    {
-        LeaveCriticalSection(&This->callback_lock);
-        return E_OUTOFMEMORY;
-    }
-
-    entry->callback = notify;
-    IAudioEndpointVolumeCallback_AddRef(notify);
-    list_add_tail(&This->callbacks, &entry->entry);
-    LeaveCriticalSection(&This->callback_lock);
+    return reactos_volume_notify_register(impl_from_IAudioEndpointVolumeEx(iface)->notify, notify);
 #else
     FIXME("stub\n");
-#endif
     return S_OK;
+#endif
 }
 
 static HRESULT WINAPI AEV_UnregisterControlChangeNotify(IAudioEndpointVolumeEx *iface, IAudioEndpointVolumeCallback *notify)
 {
-#ifdef __REACTOS__
-    AEVImpl *This = impl_from_IAudioEndpointVolumeEx(iface);
-    struct endpoint_volume_callback *entry;
-#endif
-
     TRACE("(%p)->(%p)\n", iface, notify);
     if (!notify)
         return E_POINTER;
 #ifdef __REACTOS__
-    EnterCriticalSection(&This->callback_lock);
-    LIST_FOR_EACH_ENTRY(entry, &This->callbacks,
-                        struct endpoint_volume_callback, entry)
-    {
-        if (entry->callback == notify)
-        {
-            list_remove(&entry->entry);
-            LeaveCriticalSection(&This->callback_lock);
-            IAudioEndpointVolumeCallback_Release(entry->callback);
-            free(entry);
-            return S_OK;
-        }
-    }
-    LeaveCriticalSection(&This->callback_lock);
-    return E_INVALIDARG;
+    return reactos_volume_notify_unregister(impl_from_IAudioEndpointVolumeEx(iface)->notify, notify);
 #else
     FIXME("stub\n");
     return S_OK;
@@ -581,8 +455,6 @@ static HRESULT WINAPI AEV_SetMute(IAudioEndpointVolumeEx *iface, BOOL mute, cons
     {
         BOOL current;
 
-        if (!This->endpoint.mute_supported)
-            return E_NOTIMPL;
         if (FAILED(ret = reactos_endpoint_mute_get(&This->endpoint, &current)))
             return ret;
         if (current == mute)
@@ -691,7 +563,9 @@ static HRESULT WINAPI AEV_QueryHardwareSupport(IAudioEndpointVolumeEx *iface, DW
     if (!mask)
         return E_POINTER;
 #ifdef __REACTOS__
-    *mask = ENDPOINT_HARDWARE_SUPPORT_VOLUME;
+    *mask = 0;
+    if (This->endpoint.volume_supported)
+        *mask |= ENDPOINT_HARDWARE_SUPPORT_VOLUME;
     if (This->endpoint.mute_supported)
         *mask |= ENDPOINT_HARDWARE_SUPPORT_MUTE;
     return S_OK;
@@ -791,12 +665,12 @@ HRESULT AudioEndpointVolume_Create(MMDevice *parent, IAudioEndpointVolumeEx **pp
         free(This);
         return hr;
     }
-    This->device = parent->devguid;
-    InitializeCriticalSection(&This->callback_lock);
-    list_init(&This->callbacks);
-    AcquireSRWLockExclusive(&endpoint_volume_instances_lock);
-    list_add_tail(&endpoint_volume_instances, &This->instance);
-    ReleaseSRWLockExclusive(&endpoint_volume_instances_lock);
+    if (FAILED(hr = reactos_volume_notify_open(&parent->devguid, &This->notify)))
+    {
+        reactos_endpoint_volume_release(&This->endpoint);
+        free(This);
+        return hr;
+    }
 #endif
 
     *ppv = &This->IAudioEndpointVolumeEx_iface;

@@ -298,23 +298,6 @@ endmenu
 
 menu "System"
 
-config ENABLE_ALPC
-    prompt "ALPC (Advanced Local Procedure Call)"
-    type bool
-    default y
-    help
-      Build the ALPC port implementation in place of the classic LPC one.
-      Disable to keep the established LPC kernel path.
-
-config ISAPNP_ENABLE
-    prompt "ISA Plug and Play support"
-    type bool
-    default auto
-    depends ARCH=i386
-    depends PROFILE_I386!=xbox
-    help
-      Build ISA Plug and Play support. "auto" enables it on i386 PCs.
-
 config ENABLE_RT2800USB
     prompt "Ralink RT2870/RT2770 USB Wi-Fi driver"
     type bool

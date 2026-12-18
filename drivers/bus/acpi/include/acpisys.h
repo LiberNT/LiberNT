@@ -95,6 +95,9 @@ typedef struct _PDO_DEVICE_DATA
     KSPIN_LOCK ThermalPendingIrpLock;
     EX_RUNDOWN_REF ThermalWorkRundown;
     volatile LONG ThermalStopping;
+    PVOID GpioRegion;
+    PVOID GsbRegion;
+    BOOLEAN GsbRegionClosed;
 
 } PDO_DEVICE_DATA, *PPDO_DEVICE_DATA;
 
@@ -132,6 +135,8 @@ typedef struct _FDO_DEVICE_DATA
     BOOLEAN         SystemInterfaceEnabled;
 
     PVOID           ControllerNotificationEntries[2];
+
+    KMUTEX          GsbRegionLock;
 
 } FDO_DEVICE_DATA, *PFDO_DEVICE_DATA;
 
@@ -266,6 +271,30 @@ NTSTATUS NTAPI AcpiInterfaceNotificationsRegister(PDEVICE_OBJECT Context, PDEVIC
 VOID NTAPI AcpiInterfaceNotificationsUnregister(PDEVICE_OBJECT Context, PDEVICE_NOTIFY_CALLBACK NotificationHandler);
 
 BOOLEAN AcpiHardwareIdContains(PPDO_DEVICE_DATA DeviceData, PCWSTR HardwareId);
+
+ULONG
+AcpiFormatCompatibleId(
+    _Out_writes_to_(Count, return) PWCHAR Buffer,
+    _In_ ULONG Count,
+    _In_ PCSTR Cid);
+
+ULONG
+AcpiFormatVendorHardwareIds(
+    _Out_writes_to_(Count, return) PWCHAR Buffer,
+    _In_ ULONG Count,
+    _In_ PCSTR Hid,
+    _In_opt_ PCSTR Sub,
+    _In_ BOOLEAN HasRevision,
+    _In_ ULONG Revision);
+
+ULONG
+AcpiFormatVendorCompatibleIds(
+    _Out_writes_to_(Count, return) PWCHAR Buffer,
+    _In_ ULONG Count,
+    _In_ PCSTR Hid,
+    _In_opt_ PCSTR Sub,
+    _In_ BOOLEAN HasRevision,
+    _In_ ULONG Revision);
 ACPI_STATUS BuspGetCurrentResources(_In_ ACPI_HANDLE Handle, _Inout_ ACPI_BUFFER *Buffer);
 ACPI_STATUS BuspGetPossibleResources(_In_ ACPI_HANDLE Handle, _Inout_ ACPI_BUFFER *Buffer);
 ACPI_STATUS BuspSetCurrentResources(_In_ ACPI_HANDLE Handle, _In_ ACPI_BUFFER *Buffer);
@@ -311,6 +340,15 @@ Bus_StartFdo (
 BOOLEAN
 BuspAreConnectionControllersReady(
     PPDO_DEVICE_DATA DeviceData);
+
+BOOLEAN
+BuspDeclaresRegionSpace(
+    ACPI_HANDLE Device,
+    UINT8 SpaceId);
+
+VOID
+Bus_InvalidateUnreportedRelations(
+    PFDO_DEVICE_DATA FdoData);
 
 PCHAR
 DbgDeviceIDString(
@@ -448,5 +486,36 @@ VOID
 Bus_InterfaceDereference (
     PVOID Context
    );
+
+NTSTATUS
+NTAPI
+AcpiGpioRegionConnect(
+    _In_ PVOID InterfaceContext,
+    _In_ PACPI_GPIO_REGION_ACCESS Access,
+    _In_ PVOID AccessContext);
+
+VOID
+NTAPI
+AcpiGpioRegionDisconnect(
+    _In_ PVOID InterfaceContext);
+
+NTSTATUS
+NTAPI
+AcpiOpRegionAcpiStatusToNtStatus(
+    _In_ ACPI_STATUS Status);
+
+BOOLEAN
+BuspControllerHasInterface(
+    _In_ PDEVICE_OBJECT ControllerPdo,
+    _In_ const GUID *InterfaceGuid);
+
+VOID
+AcpiGsbRegionUpdate(
+    _In_ PPDO_DEVICE_DATA DeviceData,
+    _In_ BOOLEAN ControllerReady);
+
+VOID
+AcpiGsbRegionClose(
+    _In_ PPDO_DEVICE_DATA DeviceData);
 
 /* EOF */

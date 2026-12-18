@@ -53,7 +53,7 @@ BOOLEAN
 MmSynchronizeFirmwareMap(VOID)
 {
     PPAGE_LOOKUP_TABLE_ITEM Table = PageLookupTableAddress;
-    PFREELDR_MEMORY_DESCRIPTOR Map;
+    PFW_MEMORY_DESCRIPTOR Map;
     ULONG Count, i;
     PFN_NUMBER Page, End;
 
@@ -86,7 +86,7 @@ BOOLEAN
 MmInitializeMemoryManager(VOID)
 {
     PPAGE_LOOKUP_TABLE_ITEM Table;
-    PFREELDR_MEMORY_DESCRIPTOR Map;
+    PFW_MEMORY_DESCRIPTOR Map;
     ULONG Count, i;
     PFN_NUMBER Lowest = (PFN_NUMBER)-1;
     PFN_NUMBER Highest = 0;
