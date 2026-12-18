@@ -640,11 +640,10 @@ LookupAccountNameW(LPCWSTR lpSystemName,
     UNICODE_STRING AccountName;
     LSA_HANDLE PolicyHandle = NULL;
     PLSA_REFERENCED_DOMAIN_LIST ReferencedDomains = NULL;
-    PLSA_TRANSLATED_SID TranslatedSid = NULL;
-    PSID pDomainSid;
+    PLSA_TRANSLATED_SID2 TranslatedSid = NULL;
+    PLSA_UNICODE_STRING DomainName;
     DWORD dwDomainNameLength;
     DWORD dwSidLength;
-    UCHAR nSubAuthorities;
     BOOL bResult;
     NTSTATUS Status;
 
@@ -671,11 +670,7 @@ LookupAccountNameW(LPCWSTR lpSystemName,
     RtlInitUnicodeString(&AccountName,
                          lpAccountName);
 
-    Status = LsaLookupNames(PolicyHandle,
-                            1,
-                            &AccountName,
-                            &ReferencedDomains,
-                            &TranslatedSid);
+    Status = LsaLookupNames2(PolicyHandle, 0, 1, &AccountName, &ReferencedDomains, &TranslatedSid);
 
     LsaClose(PolicyHandle);
 
@@ -686,17 +681,9 @@ LookupAccountNameW(LPCWSTR lpSystemName,
     }
     else
     {
-        pDomainSid = ReferencedDomains->Domains[TranslatedSid->DomainIndex].Sid;
-        nSubAuthorities = *GetSidSubAuthorityCount(pDomainSid);
-#ifdef __REACTOS__
-        dwSidLength = GetSidLengthRequired(nSubAuthorities + (TranslatedSid->Use != SidTypeDomain));
-
-        dwDomainNameLength = ReferencedDomains->Domains[TranslatedSid->DomainIndex].Name.Length / sizeof(WCHAR);
-#else
-        dwSidLength = GetSidLengthRequired(nSubAuthorities + 1);
-
-        dwDomainNameLength = ReferencedDomains->Domains->Name.Length / sizeof(WCHAR);
-#endif
+        DomainName = TranslatedSid->DomainIndex >= 0 ? &ReferencedDomains->Domains[TranslatedSid->DomainIndex].Name : NULL;
+        dwDomainNameLength = DomainName ? DomainName->Length / sizeof(WCHAR) : 0;
+        dwSidLength = GetLengthSid(TranslatedSid->Sid);
 
         if (*cbSid < dwSidLength ||
             *cchReferencedDomainName < dwDomainNameLength + 1)
@@ -708,22 +695,9 @@ LookupAccountNameW(LPCWSTR lpSystemName,
         }
         else
         {
-            CopySid(*cbSid, Sid, pDomainSid);
-#ifdef __REACTOS__
-            if (TranslatedSid->Use != SidTypeDomain)
-            {
-                *GetSidSubAuthorityCount(Sid) = nSubAuthorities + 1;
-                *GetSidSubAuthority(Sid, (DWORD)nSubAuthorities) = TranslatedSid->RelativeId;
-            }
-
-            RtlCopyMemory(ReferencedDomainName, ReferencedDomains->Domains[TranslatedSid->DomainIndex].Name.Buffer,
-                          dwDomainNameLength * sizeof(WCHAR));
-#else
-            *GetSidSubAuthorityCount(Sid) = nSubAuthorities + 1;
-            *GetSidSubAuthority(Sid, (DWORD)nSubAuthorities) = TranslatedSid->RelativeId;
-
-            RtlCopyMemory(ReferencedDomainName, ReferencedDomains->Domains->Name.Buffer, dwDomainNameLength * sizeof(WCHAR));
-#endif
+            CopySid(*cbSid, Sid, TranslatedSid->Sid);
+            if (dwDomainNameLength)
+                RtlCopyMemory(ReferencedDomainName, DomainName->Buffer, DomainName->Length);
             ReferencedDomainName[dwDomainNameLength] = L'\0';
 
             *cchReferencedDomainName = dwDomainNameLength;

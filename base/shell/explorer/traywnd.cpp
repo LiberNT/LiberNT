@@ -5646,7 +5646,6 @@ ChangePos:
         {
             RetargetDockLuma();
             ShellPublishDesktopEffects();
-            ShellRefreshWallpaperAccent();
         }
 
         if (wParam == SPI_SETNONCLIENTMETRICS)

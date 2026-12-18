@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     choice.c
     forfiles.c
+    robocopy.c
     run.c
     setx.c
     takeown.c

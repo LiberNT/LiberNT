@@ -1480,7 +1480,7 @@ USBPORT_FlushDoneTransfers(IN PDEVICE_OBJECT FdoDevice)
             }
 
             if (Endpoint)
-                InterlockedDecrement(&Endpoint->TimeoutPin);
+                USBPORT_ReleaseEndpointPin(Endpoint);
         }
     }
 
@@ -1640,7 +1640,7 @@ USBPORT_DpcHandler(IN PDEVICE_OBJECT FdoDevice)
             LockCounter ||
             Endpoint->Flags & ENDPOINT_FLAG_ROOTHUB_EP0)
         {
-            InterlockedDecrement(&Endpoint->LockCounter);
+            USBPORT_ReleaseEndpointLock(Endpoint);
         }
         else
         {
@@ -1673,7 +1673,7 @@ USBPORT_DpcHandler(IN PDEVICE_OBJECT FdoDevice)
 
         USBPORT_EndpointWorker(Endpoint, TRUE);
         USBPORT_FlushPendingTransfers(Endpoint);
-        InterlockedDecrement(&Endpoint->TimeoutPin);
+        USBPORT_ReleaseEndpointPin(Endpoint);
     }
 
     KeAcquireSpinLockAtDpcLevel(&FdoExtension->EndpointListSpinLock);
@@ -1776,7 +1776,7 @@ USBPORT_IsrDpcHandler(IN PDEVICE_OBJECT FdoDevice,
                                               Endpoint,
                                               INVALIDATE_ENDPOINT_WORKER_THREAD);
         }
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
     }
 
     if (IsDpcHandler)
@@ -2148,7 +2148,7 @@ USBPORT_TtClearWorker(IN PDEVICE_OBJECT FdoDevice,
         USBPORT_InvalidateEndpointHandler(FdoDevice,
                                           Endpoint,
                                           INVALIDATE_ENDPOINT_WORKER_THREAD);
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
         ExFreePoolWithTag(Context, USB_PORT_TAG);
         USBPORT_ReleaseTtClearRundown(FdoExtension);
     }
@@ -2875,7 +2875,7 @@ USBPORT_TimeoutAllEndpoints(IN PDEVICE_OBJECT FdoDevice)
             USBPORT_FlushCancelList(Endpoint);
         if (Expired)
             USBPORT_InvalidateEndpointHandler(FdoDevice, Endpoint, INVALIDATE_ENDPOINT_WORKER_THREAD);
-        InterlockedDecrement(&Endpoint->TimeoutPin);
+        USBPORT_ReleaseEndpointPin(Endpoint);
     }
 }
 

@@ -338,6 +338,7 @@ struct GraphStyle
     BOOL     border;
     int      gridColumns;
     int      gridRows;
+    int      minPositiveHeight;
     BOOL     neutralGrid;
     double   yMax;        /* value mapped to top; <=0 auto  */
     const HistRing* second; /* optional dotted series       */
