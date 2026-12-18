@@ -42,3 +42,34 @@ target_compile_options(halext_madt_gicc PRIVATE -std=gnu11 -g -Wall -Wextra -Wno
 target_link_options(halext_madt_gicc PRIVATE -fsanitize=address,undefined)
 target_include_directories(halext_madt_gicc PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME halext.madt_gicc COMMAND halext_madt_gicc)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/ndk/haltypes.h
+    BLOCKS "typedef enum _FIRMWARE_REENTRY" "} FIRMWARE_REENTRY,")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_extension.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/halext.h
+    BLOCKS "typedef struct _HAL_ARM64_SYSTEM_RESET" "} HAL_ARM64_SYSTEM_RESET,")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_code.h SOURCE ${HALEXT_ARMCOMMON}/halarm64.c
+    FUNCTIONS HalReturnToFirmware)
+add_executable(halext_firmware_reset t_firmware_reset.c ${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_extension.h ${CMAKE_CURRENT_BINARY_DIR}/firmware_reset_code.h)
+target_compile_options(halext_firmware_reset PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+    -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(halext_firmware_reset PRIVATE -fsanitize=address,undefined)
+target_include_directories(halext_firmware_reset PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME halext.firmware_reset COMMAND halext_firmware_reset)
+
+set(HALEXT_EFI ${REACTOS_HOST_SOURCE_ROOT}/hal/arch/common)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/efi_reset_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/arc/arc.h
+    BLOCKS "typedef struct _VIRTUAL_EFI_RUNTIME_SERVICES" "} VIRTUAL_EFI_RUNTIME_SERVICES,")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/efi_reset_defines.h SOURCE ${HALEXT_EFI}/include/halefi.h
+    BLOCKS "#define HALP_EFI_ARGUMENTS" "#define HALP_EFI_RESET_SHUTDOWN")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/efi_reset_code.h SOURCE ${HALEXT_EFI}/generic/efi.c
+    BLOCKS "#define HALP_EFI_ERROR(Code)" "#define HALP_EFI_NOT_FOUND"
+           "static VIRTUAL_EFI_RUNTIME_SERVICES HalpEfiRuntimeServices;" "static LONG HalpEfiRuntimeFaulted;"
+    FUNCTIONS HalpEfiCall HalpEfiResetSystem)
+add_executable(halext_efi_reset t_efi_reset.c ${CMAKE_CURRENT_BINARY_DIR}/efi_reset_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/efi_reset_defines.h ${CMAKE_CURRENT_BINARY_DIR}/efi_reset_code.h)
+target_compile_options(halext_efi_reset PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+    -Wno-unused-variable -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(halext_efi_reset PRIVATE -fsanitize=address,undefined)
+target_include_directories(halext_efi_reset PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME halext.efi_reset COMMAND halext_efi_reset)
