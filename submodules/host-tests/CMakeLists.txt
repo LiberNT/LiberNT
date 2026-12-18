@@ -13,6 +13,7 @@ include(hostwdk/hostwdk.cmake)
 
 if(BUILD_TESTING)
     add_subdirectory(audio)
+    add_subdirectory(samsrv)
 endif()
 
 option(HOST_TEST_MMCC "Build native memory-manager and cache-manager tests" ON)
