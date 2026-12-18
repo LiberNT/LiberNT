@@ -178,15 +178,11 @@ RunVeil(PCSTR Name, DWORD ExStyle, BOOL ShowFirst, BOOL Animate)
             hwndVeil = Veil.hWnd;
         VeilActive = Activates && Step >= STEP_POSITION && Step != STEP_DESTROY;
         Expected = Activates && Step >= STEP_POSITION;
-        /* TODO: check the foreground and active window after an activated veil is destroyed */
-        if (!Activates || Step != STEP_DESTROY)
-        {
-            ok(GetForegroundWindow() == (VeilActive ? hwndVeil : hWnd),
-               "%s: after %s the foreground window is %p, not %p\n",
-               Name, StepNames[Step], GetForegroundWindow(), VeilActive ? hwndVeil : hWnd);
-            ok(GetActiveWindow() == (VeilActive ? NULL : hWnd), "%s: after %s the active window is %p, not %p\n",
-               Name, StepNames[Step], GetActiveWindow(), VeilActive ? NULL : hWnd);
-        }
+        ok(GetForegroundWindow() == (VeilActive ? hwndVeil : hWnd),
+           "%s: after %s the foreground window is %p, not %p\n",
+           Name, StepNames[Step], GetForegroundWindow(), VeilActive ? hwndVeil : hWnd);
+        ok(GetActiveWindow() == (VeilActive ? NULL : hWnd), "%s: after %s the active window is %p, not %p\n",
+           Name, StepNames[Step], GetActiveWindow(), VeilActive ? NULL : hWnd);
         ok(Deactivations == Expected, "%s: after %s the test window got %ld WM_ACTIVATE WA_INACTIVE, not %ld\n",
            Name, StepNames[Step], Deactivations, Expected);
         ok(AppDeactivations == Expected, "%s: after %s the test window got %ld WM_ACTIVATEAPP FALSE, not %ld\n",
