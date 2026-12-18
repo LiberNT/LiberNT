@@ -77,6 +77,7 @@ option(HOST_TEST_VIDEOPRT "Build native video port tests" ON)
 option(HOST_TEST_HDAUDIO "Build native HD Audio driver tests" ON)
 option(HOST_TEST_NETIO "Build native network I/O tests" ON)
 option(HOST_TEST_SFFDISK "Build native SD storage driver tests" ON)
+option(HOST_TEST_SDPORT "Build the SD port driver host tests" ON)
 option(HOST_TEST_NFS "Build native NFS redirector tests" ON)
 option(HOST_TEST_WIN32K "Build native win32k tests" ON)
 option(HOST_TEST_CLASSPNP "Build native storage class driver library tests" ON)
@@ -252,6 +253,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SFFDISK)
     add_subdirectory(sffdisk)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SDPORT)
+    add_subdirectory(sdport)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_NFS)
