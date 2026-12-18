@@ -8,6 +8,7 @@
 #pragma once
 
 #define IDI_SYSTEMSETTINGS             1
+#define IDI_EASEOFACCESS               2
 
 #define IDS_APP_TITLE                  100
 #define IDS_FIND_SETTING               101
