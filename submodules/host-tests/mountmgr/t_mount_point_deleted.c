@@ -261,7 +261,7 @@ typedef struct _SCENARIO_STATE {
     LONG BaselineAllocations;
 } SCENARIO_STATE;
 
-static VOID SetupScenario(SCENARIO_STATE *State, ULONG References)
+static VOID SetupScenario(SCENARIO_STATE *State, ULONG References, BOOLEAN WithReplica)
 {
     static DEVICE_EXTENSION Extension;
     RtlZeroMemory(State, sizeof(*State));
@@ -278,11 +278,14 @@ static VOID SetupScenario(SCENARIO_STATE *State, ULONG References)
     InitializeListHead(&TargetInfo->ReplicatedUniqueIdsListHead);
     InitializeListHead(&TargetInfo->AssociatedDevicesHead);
 
-    State->Replicate = Pool(sizeof(*State->Replicate));
-    State->Replicate->UniqueId = Pool(sizeof(MOUNTDEV_UNIQUE_ID) + sizeof(UniqueBytes));
-    State->Replicate->UniqueId->UniqueIdLength = sizeof(UniqueBytes);
-    memcpy(State->Replicate->UniqueId->UniqueId, UniqueBytes, sizeof(UniqueBytes));
-    InsertTailList(&HostInfo->ReplicatedUniqueIdsListHead, &State->Replicate->ReplicatedUniqueIdsListEntry);
+    if (WithReplica)
+    {
+        State->Replicate = Pool(sizeof(*State->Replicate));
+        State->Replicate->UniqueId = Pool(sizeof(MOUNTDEV_UNIQUE_ID) + sizeof(UniqueBytes));
+        State->Replicate->UniqueId->UniqueIdLength = sizeof(UniqueBytes);
+        memcpy(State->Replicate->UniqueId->UniqueId, UniqueBytes, sizeof(UniqueBytes));
+        InsertTailList(&HostInfo->ReplicatedUniqueIdsListHead, &State->Replicate->ReplicatedUniqueIdsListEntry);
+    }
 
     State->Association = Pool(sizeof(*State->Association));
     State->Association->String.Length = sizeof(JunctionText) - sizeof(WCHAR);
@@ -330,6 +333,61 @@ static NTSTATUS RunDelete(SCENARIO_STATE *State)
     return MountMgrVolumeMountPointDeleted(&Extension, &Irp, STATUS_SUCCESS);
 }
 
+static VOID TestStaleEntry(BOOLEAN WithReplica)
+{
+    static SCENARIO_STATE State;
+    NTSTATUS Status;
+    LONG After, Expected;
+
+    LiveAllocations = 0;
+    SetupScenario(&State, 0, WithReplica);
+    Expected = State.BaselineAllocations - (WithReplica ? 4 : 2);
+    Status = RunDelete(&State);
+    After = LiveAllocations;
+    HOST_CHECK(Status == STATUS_SUCCESS);
+    HOST_CHECK_MSG(DeleteCalls == 1 && WriteCalls == 0,
+                   "a stale zero-reference entry wrote %d times with refs %lu and deleted %d times",
+                   WriteCalls, (unsigned long)WrittenReferences, DeleteCalls);
+    HOST_CHECK_MSG(IsListEmpty(&State.Host.ReplicatedUniqueIdsListHead),
+                   "a stale zero-reference entry retained its replicated unique ID");
+    HOST_CHECK_MSG(IsListEmpty(&State.Target.AssociatedDevicesHead),
+                   "the deleted junction retained its associated device entry");
+    HOST_CHECK_MSG(CloseCalls == 1, "the remote database was closed %d times", CloseCalls);
+    HOST_CHECK_MSG(After == Expected,
+                   "the zero-reference case had allocation balance %ld, expected %ld",
+                   (long)After, (long)Expected);
+    if (!IsListEmpty(&State.Host.ReplicatedUniqueIdsListHead))
+    {
+        RemoveEntryList(&State.Replicate->ReplicatedUniqueIdsListEntry);
+        FreePool(State.Replicate->UniqueId);
+        FreePool(State.Replicate);
+    }
+    free(EntryTemplate);
+}
+
+static VOID TestFinalReferenceWithoutReplica(VOID)
+{
+    static SCENARIO_STATE State;
+    NTSTATUS Status;
+
+    LiveAllocations = 0;
+    SetupScenario(&State, 1, FALSE);
+    Status = RunDelete(&State);
+    HOST_CHECK(Status == STATUS_UNSUCCESSFUL);
+    HOST_CHECK_MSG(DeleteCalls == 1 && WriteCalls == 0,
+                   "the final reference wrote %d times and deleted %d times", WriteCalls, DeleteCalls);
+    HOST_CHECK_MSG(!IsListEmpty(&State.Target.AssociatedDevicesHead),
+                   "a final reference without a replicated unique ID dropped its associated device entry");
+    HOST_CHECK_MSG(CloseCalls == 1, "the remote database was closed %d times", CloseCalls);
+    HOST_CHECK_MSG(LiveAllocations == State.BaselineAllocations,
+                   "the final reference without a replica had allocation balance %ld, expected %ld",
+                   (long)LiveAllocations, (long)State.BaselineAllocations);
+    RemoveEntryList(&State.Association->AssociatedDevicesEntry);
+    FreePool(State.Association->String.Buffer);
+    FreePool(State.Association);
+    free(EntryTemplate);
+}
+
 int main(void)
 {
     {
@@ -338,7 +396,7 @@ int main(void)
         LONG After;
 
         LiveAllocations = 0;
-        SetupScenario(&State, 2);
+        SetupScenario(&State, 2, TRUE);
         Status = RunDelete(&State);
         After = LiveAllocations;
         HOST_CHECK(Status == STATUS_SUCCESS);
@@ -368,7 +426,7 @@ int main(void)
         LONG After;
 
         LiveAllocations = 0;
-        SetupScenario(&State, 1);
+        SetupScenario(&State, 1, TRUE);
         Status = RunDelete(&State);
         After = LiveAllocations;
         HOST_CHECK(Status == STATUS_SUCCESS);
@@ -391,35 +449,9 @@ int main(void)
         free(EntryTemplate);
     }
 
-    {
-        static SCENARIO_STATE State;
-        NTSTATUS Status;
-        LONG After;
-
-        LiveAllocations = 0;
-        SetupScenario(&State, 0);
-        Status = RunDelete(&State);
-        After = LiveAllocations;
-        HOST_CHECK(Status == STATUS_SUCCESS);
-        HOST_CHECK_MSG(DeleteCalls == 1 && WriteCalls == 0,
-                       "a stale zero-reference entry wrote %d times with refs %lu and deleted %d times",
-                       WriteCalls, (unsigned long)WrittenReferences, DeleteCalls);
-        HOST_CHECK_MSG(IsListEmpty(&State.Host.ReplicatedUniqueIdsListHead),
-                       "a stale zero-reference entry retained its replicated unique ID");
-        HOST_CHECK_MSG(IsListEmpty(&State.Target.AssociatedDevicesHead),
-                       "the deleted junction retained its associated device entry");
-        HOST_CHECK_MSG(CloseCalls == 1, "the remote database was closed %d times", CloseCalls);
-        HOST_CHECK_MSG(After == State.BaselineAllocations - 4,
-                       "the zero-reference case had allocation balance %ld, expected %ld",
-                       (long)After, (long)State.BaselineAllocations - 4);
-        if (!IsListEmpty(&State.Host.ReplicatedUniqueIdsListHead))
-        {
-            RemoveEntryList(&State.Replicate->ReplicatedUniqueIdsListEntry);
-            FreePool(State.Replicate->UniqueId);
-            FreePool(State.Replicate);
-        }
-        free(EntryTemplate);
-    }
+    TestStaleEntry(TRUE);
+    TestStaleEntry(FALSE);
+    TestFinalReferenceWithoutReplica();
 
     {
         int CheckResult = HOST_CHECK_DONE();
