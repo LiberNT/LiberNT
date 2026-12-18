@@ -149,10 +149,36 @@ static void TestKeyboard(void)
     ok(wf_event_grabs_keyboard(2, TRUE), "Full screen key combinations stay local in full screen\n");
 }
 
+static void TestCtrlAlt(void)
+{
+    ok(!wf_event_ctrl_alt_down(), "Ctrl+Alt is down before any key\n");
+    wf_event_track_key(VK_LCONTROL, 0x1D, TRUE);
+    ok(!wf_event_ctrl_alt_down(), "Ctrl alone is Ctrl+Alt\n");
+    ok(wf_event_track_key(VK_LMENU, 0x38, TRUE) == FALSE, "Alt was already down\n");
+    ok(wf_event_ctrl_alt_down(), "Left Ctrl+Alt is not Ctrl+Alt\n");
+    ok(wf_event_track_key(VK_LMENU, 0x38, TRUE) == TRUE, "A held Alt is not a repeat\n");
+    wf_event_track_key(VK_LMENU, 0x38, FALSE);
+    ok(!wf_event_ctrl_alt_down(), "Ctrl+Alt is still down after Alt was released\n");
+    wf_event_track_key(VK_RMENU, 0x38, TRUE);
+    ok(wf_event_ctrl_alt_down(), "Left Ctrl with right Alt is not Ctrl+Alt\n");
+    wf_event_track_key(VK_LCONTROL, 0x1D, FALSE);
+    ok(!wf_event_ctrl_alt_down(), "Right Alt alone is Ctrl+Alt\n");
+    wf_event_track_key(VK_RCONTROL, 0x1D, TRUE);
+    ok(wf_event_ctrl_alt_down(), "Right Ctrl+Alt is not Ctrl+Alt\n");
+    wf_event_track_key(VK_RCONTROL, 0x1D, FALSE);
+    wf_event_track_key(VK_RMENU, 0x38, FALSE);
+    wf_event_track_key('W', 0x11, TRUE);
+    wf_event_track_key('E', 0x12, TRUE);
+    ok(!wf_event_ctrl_alt_down(), "W and E are Ctrl+Alt\n");
+    wf_event_track_key('W', 0x11, FALSE);
+    wf_event_track_key('E', 0x12, FALSE);
+}
+
 START_TEST(ClientSession)
 {
     TestTitle();
     TestConnectionBar();
     TestSize();
     TestKeyboard();
+    TestCtrlAlt();
 }

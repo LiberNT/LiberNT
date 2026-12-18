@@ -271,10 +271,36 @@ diff -ruN a/client/Windows/wf_client.c b/client/Windows/wf_client.c
 diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
 --- a/client/Windows/wf_event.c
 +++ b/client/Windows/wf_event.c
-@@ -64,6 +64,90 @@
+@@ -54,16 +54,114 @@
+ static BOOL g_flipping_out = FALSE;
+ 
+ static BOOL g_keystates[256] = WINPR_C_ARRAY_INIT;
++static BOOL g_vkeystates[256] = WINPR_C_ARRAY_INIT;
+ 
+ static BOOL ctrl_down(void)
  {
- 	const BOOL altDown = g_keystates[VK_MENU] || g_keystates[VK_LMENU] || g_keystates[VK_RMENU];
+-	return g_keystates[VK_CONTROL] || g_keystates[VK_LCONTROL] || g_keystates[VK_RCONTROL];
++	return g_vkeystates[VK_CONTROL] || g_vkeystates[VK_LCONTROL] || g_vkeystates[VK_RCONTROL];
+ }
+ 
+ static BOOL alt_ctrl_down(void)
+ {
+-	const BOOL altDown = g_keystates[VK_MENU] || g_keystates[VK_LMENU] || g_keystates[VK_RMENU];
++	const BOOL altDown = g_vkeystates[VK_MENU] || g_vkeystates[VK_LMENU] || g_vkeystates[VK_RMENU];
  	return altDown && ctrl_down();
++}
++
++BOOL wf_event_track_key(DWORD vkCode, DWORD scanCode, BOOL down)
++{
++	const BOOL previous = g_keystates[scanCode & 0xFF];
++	g_keystates[scanCode & 0xFF] = down;
++	g_vkeystates[vkCode & 0xFF] = down;
++	return previous;
++}
++
++BOOL wf_event_ctrl_alt_down(void)
++{
++	return alt_ctrl_down();
 +}
 +
 +BOOL wf_event_grabs_keyboard(UINT32 keyboardHook, BOOL fullscreen)
@@ -362,7 +388,7 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
  }
  
  LRESULT CALLBACK wf_ll_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam)
-@@ -71,9 +155,7 @@
+@@ -71,9 +169,7 @@
  	DWORD ext_proc_id = 0;
  
  	wfContext* wfc = nullptr;
@@ -372,16 +398,28 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
  	PKBDLLHOOKSTRUCT p;
  
  	DEBUG_KBD("Low-level keyboard hook, hWnd %X nCode %X wParam %X", g_focus_hWnd, nCode, wParam);
-@@ -118,8 +200,6 @@
+@@ -118,80 +214,20 @@
  				if (!wfc || !p)
  					return 1;
  
 -				input = wfc->common.context.input;
 -				rdp_scancode = MAKE_RDP_SCANCODE((BYTE)p->scanCode, p->flags & LLKHF_EXTENDED);
- 				keystate = g_keystates[p->scanCode & 0xFF];
- 
- 				switch (wParam)
-@@ -137,61 +217,15 @@
+-				keystate = g_keystates[p->scanCode & 0xFF];
+-
+-				switch (wParam)
+-				{
+-					case WM_KEYDOWN:
+-					case WM_SYSKEYDOWN:
+-						g_keystates[p->scanCode & 0xFF] = TRUE;
+-						break;
+-					case WM_KEYUP:
+-					case WM_SYSKEYUP:
+-					default:
+-						g_keystates[p->scanCode & 0xFF] = FALSE;
+-						break;
+-				}
++				keystate = wf_event_track_key(p->vkCode, p->scanCode,
++				                              wParam == WM_KEYDOWN || wParam == WM_SYSKEYDOWN);
  				DEBUG_KBD("keydown %d scanCode 0x%08lX flags 0x%08lX vkCode 0x%08lX",
  				          (wParam == WM_KEYDOWN), p->scanCode, p->flags, p->vkCode);
  
@@ -451,7 +489,7 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
  					return 1;
  
  				break;
-@@ -722,6 +756,14 @@
+@@ -722,6 +758,14 @@
  				SetScrollInfo(wfc->hwnd, SB_VERT, &si, TRUE);
  			}
  			break;
@@ -469,11 +507,13 @@ diff -ruN a/client/Windows/wf_event.c b/client/Windows/wf_event.c
 diff -ruN a/client/Windows/wf_event.h b/client/Windows/wf_event.h
 --- a/client/Windows/wf_event.h
 +++ b/client/Windows/wf_event.h
-@@ -27,6 +27,7 @@
+@@ -27,6 +27,9 @@
  
  LRESULT CALLBACK wf_ll_kbd_proc(int nCode, WPARAM wParam, LPARAM lParam);
  LRESULT CALLBACK wf_event_proc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam);
 +BOOL wf_event_grabs_keyboard(UINT32 keyboardHook, BOOL fullscreen);
++BOOL wf_event_track_key(DWORD vkCode, DWORD scanCode, BOOL down);
++BOOL wf_event_ctrl_alt_down(void);
  
  void wf_event_focus_in(wfContext* wfc);
  
