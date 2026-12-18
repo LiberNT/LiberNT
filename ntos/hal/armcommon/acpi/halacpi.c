@@ -92,7 +92,8 @@ HalpAcpiEcamOffsetInAllocation(
 {
     ULONGLONG Offset;
 
-    Offset = ((ULONGLONG)(BusNumber - Allocation->StartBusNumber) << 20);
+    /* MCFG BaseAddress is the bus 0 ECAM base; bus N is at BaseAddress + (N << 20). */
+    Offset = ((ULONGLONG)BusNumber << 20);
     Offset += ((ULONGLONG)DeviceNumber << 15);
     Offset += ((ULONGLONG)FunctionNumber << 12);
     Offset += RegisterOffset;
@@ -1106,6 +1107,9 @@ HalpAcpiAccessConfigEcam(
                                                   Slot.u.bits.DeviceNumber,
                                                   Slot.u.bits.FunctionNumber,
                                                   Offset);
+
+    /* WindowLength covers only this allocation's bus range; AccessOffset is absolute from bus 0. */
+    AccessOffset -= ((ULONGLONG)Allocation->StartBusNumber << 20);
 
     if ((AccessOffset + Length) > WindowLength)
     {
