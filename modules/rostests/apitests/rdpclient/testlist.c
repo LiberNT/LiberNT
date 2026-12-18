@@ -1,6 +1,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ClientCertificate(void);
 extern void func_ClientChannels(void);
 extern void func_ClientCommandLine(void);
 extern void func_ClientDefaults(void);
@@ -11,6 +12,7 @@ extern void func_ClientSession(void);
 
 const struct test winetest_testlist[] =
 {
+    { "ClientCertificate", func_ClientCertificate },
     { "ClientChannels", func_ClientChannels },
     { "ClientCommandLine", func_ClientCommandLine },
     { "ClientDefaults", func_ClientDefaults },

@@ -22,6 +22,7 @@ add_rc_deps(rdpclient.rc ${_rdpclient_rc_deps} ${CMAKE_CURRENT_SOURCE_DIR}/res/r
     ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/res/OpenH264License.txt
     ${CMAKE_CURRENT_SOURCE_DIR}/rdpclient.exe.manifest)
 add_executable(rdpclient
+    certificate.c
     client.c
     dialog.c
     glyph.cpp
@@ -35,8 +36,8 @@ target_compile_definitions(rdpclient PRIVATE __STDC_NO_THREADS__=1 UNICODE _UNIC
 set_property(TARGET rdpclient PROPERTY CXX_STANDARD 17)
 set_property(TARGET rdpclient PROPERTY CXX_STANDARD_REQUIRED ON)
 if(NOT MSVC)
-    set_source_files_properties(client.c dialog.c main.c store.c ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c
-        PROPERTIES COMPILE_OPTIONS -std=gnu11)
+    set_source_files_properties(certificate.c client.c dialog.c main.c store.c
+        ${REACTOS_SOURCE_DIR}/base/services/rdpserver/openh264.c PROPERTIES COMPILE_OPTIONS -std=gnu11)
 endif()
 if(CMAKE_C_COMPILER_ID STREQUAL "Clang")
     target_compile_options(rdpclient PRIVATE -fno-autolink)
@@ -46,7 +47,7 @@ if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     target_link_libraries(rdpclient libgcc_eh)
 endif()
 set_module_type(rdpclient win32cui)
-add_importlibs(rdpclient advapi32 bcrypt comctl32 comdlg32 credui crypt32 dbghelp dwmapi gdi32 gdiplus imm32 msimg32 ncrypt ole32 rpcrt4 shell32 shlwapi user32 uxtheme winhttp winmm ws2_32 msvcrt kernel32 ntdll)
+add_importlibs(rdpclient advapi32 bcrypt comctl32 comdlg32 credui crypt32 cryptui dbghelp dwmapi gdi32 gdiplus imm32 msimg32 ncrypt ole32 rpcrt4 shell32 shlwapi user32 uxtheme winhttp winmm ws2_32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET rdpclient DESTINATION reactos/system32 FOR all)
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/rdcl.cmd DESTINATION reactos/system32 FOR all)
 add_cd_file(FILE ${CMAKE_CURRENT_SOURCE_DIR}/mstsc.cmd DESTINATION reactos/system32 FOR all)

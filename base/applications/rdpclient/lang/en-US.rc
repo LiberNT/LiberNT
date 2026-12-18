@@ -176,6 +176,33 @@ BEGIN
     PUSHBUTTON "Cancel", IDCANCEL, 180, 214, 52, 14
 END
 
+IDD_CERTIFICATE DIALOGEX 0, 0, 300, 254
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_CERT_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 5, 24, 24
+    LTEXT "The identity of the remote computer cannot be verified. Do you want to connect anyway?", IDC_CERT_HEADER, 38, 8, 254, 18, SS_NOPREFIX
+    LTEXT "The remote computer could not be authenticated due to problems with its security certificate. It may be unsafe to proceed.", -1, 8, 40, 284, 18, SS_NOPREFIX
+    GROUPBOX "Certificate name", IDC_CERT_GROUP, 8, 62, 284, 66
+    CONTROL "", IDC_CERT_HOST_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 74, 16, 16
+    LTEXT "Requested remote computer:", IDC_CERT_HOST_LABEL, 34, 74, 250, 8, SS_NOPREFIX
+    LTEXT "", IDC_CERT_HOST, 34, 84, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_CERT_NAME_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 98, 16, 16
+    LTEXT "Name in the certificate from the remote computer:", IDC_CERT_NAME_LABEL, 34, 98, 250, 8, SS_NOPREFIX
+    LTEXT "", IDC_CERT_NAME, 34, 108, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    GROUPBOX "Certificate errors", -1, 8, 134, 284, 58
+    LTEXT "The following errors were encountered while validating the remote computer's certificate:", -1, 16, 146, 268, 16, SS_NOPREFIX
+    CONTROL "", IDC_CERT_ERROR_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 166, 14, 14
+    LTEXT "", IDC_CERT_ERROR, 34, 168, 250, 18, SS_NOPREFIX
+    LTEXT "Do you want to connect despite these certificate errors?", IDC_CERT_QUESTION, 8, 198, 284, 8, SS_NOPREFIX
+    AUTOCHECKBOX "&Don't ask me again for connections to this computer", IDC_CERT_REMEMBER, 8, 212, 284, 10
+    PUSHBUTTON "&View certificate...", IDC_CERT_VIEW, 8, 232, 80, 14
+    PUSHBUTTON "&Yes", IDYES, 172, 232, 56, 14
+    DEFPUSHBUTTON "&No", IDNO, 236, 232, 56, 14
+    PUSHBUTTON "OK", IDOK, 236, 232, 56, 14
+END
+
 STRINGTABLE
 BEGIN
     IDS_TITLE "Remote Desktop Connection"
@@ -230,4 +257,9 @@ BEGIN
     IDS_H264_CONFIRM "Remote Desktop receives video and other moving content as H.264. To do that, Cisco's OpenH264 binary is downloaded from ciscobinary.openh264.org.\n\nDownload OpenH264?"
     IDS_H264_FAILED "OpenH264 could not be changed:\n%ls"
     IDS_H264_LICENSE "OpenH264 license"
+    IDS_CERT_REFUSED "Remote Desktop Connection failed because the remote computer could not be authenticated"
+    IDS_CERT_MISMATCH "Name mismatch"
+    IDS_CERT_UNTRUSTED "The certificate is not from a trusted certifying authority."
+    IDS_CERT_NAME_INVALID "The server name on the certificate is incorrect."
+    IDS_CERT_CANNOT_CONTINUE "You cannot continue without authentication."
 END

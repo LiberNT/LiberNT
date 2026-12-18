@@ -176,6 +176,33 @@ BEGIN
     PUSHBUTTON "キャンセル", IDCANCEL, 180, 214, 52, 14
 END
 
+IDD_CERTIFICATE DIALOGEX 0, 0, 300, 254
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "リモート デスクトップ接続"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_CERT_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 5, 24, 24
+    LTEXT "このリモート コンピューターの ID を識別できません。接続しますか?", IDC_CERT_HEADER, 38, 8, 254, 18, SS_NOPREFIX
+    LTEXT "リモート コンピューターは、セキュリティ証明書に問題があったため認証されませんでした。続行すると安全でない可能性があります。", -1, 8, 40, 284, 18, SS_NOPREFIX
+    GROUPBOX "証明書の名前", IDC_CERT_GROUP, 8, 62, 284, 66
+    CONTROL "", IDC_CERT_HOST_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 74, 16, 16
+    LTEXT "要求されたリモート コンピューター:", IDC_CERT_HOST_LABEL, 34, 74, 250, 8, SS_NOPREFIX
+    LTEXT "", IDC_CERT_HOST, 34, 84, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_CERT_NAME_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 98, 16, 16
+    LTEXT "リモート コンピューターからの証明書の名前:", IDC_CERT_NAME_LABEL, 34, 98, 250, 8, SS_NOPREFIX
+    LTEXT "", IDC_CERT_NAME, 34, 108, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    GROUPBOX "証明書エラー", -1, 8, 134, 284, 58
+    LTEXT "リモート コンピューターの証明書の確認中に発生したエラー:", -1, 16, 146, 268, 16, SS_NOPREFIX
+    CONTROL "", IDC_CERT_ERROR_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 166, 14, 14
+    LTEXT "", IDC_CERT_ERROR, 34, 168, 250, 18, SS_NOPREFIX
+    LTEXT "これらの証明書エラーを無視して接続しますか?", IDC_CERT_QUESTION, 8, 198, 284, 8, SS_NOPREFIX
+    AUTOCHECKBOX "このコンピューターへの接続について今後確認しない(&D)", IDC_CERT_REMEMBER, 8, 212, 284, 10
+    PUSHBUTTON "証明書の表示(&V)...", IDC_CERT_VIEW, 8, 232, 80, 14
+    PUSHBUTTON "はい(&Y)", IDYES, 172, 232, 56, 14
+    DEFPUSHBUTTON "いいえ(&N)", IDNO, 236, 232, 56, 14
+    PUSHBUTTON "OK", IDOK, 236, 232, 56, 14
+END
+
 STRINGTABLE
 BEGIN
     IDS_TITLE "リモート デスクトップ接続"
@@ -230,4 +257,9 @@ BEGIN
     IDS_H264_CONFIRM "リモート デスクトップで、動画など動きのある部分を H.264 で受け取ります。そのために Cisco の OpenH264 バイナリを ciscobinary.openh264.org からダウンロードします。\n\nOpenH264 をダウンロードしますか?"
     IDS_H264_FAILED "OpenH264 を変更できませんでした:\n%ls"
     IDS_H264_LICENSE "OpenH264 のライセンス"
+    IDS_CERT_REFUSED "リモート コンピューターを認証できないためリモート デスクトップ接続に失敗しました"
+    IDS_CERT_MISMATCH "名前が一致しません"
+    IDS_CERT_UNTRUSTED "この証明書は信頼された認証機関からのものではありません。"
+    IDS_CERT_NAME_INVALID "この証明書にあるサーバー名が正しくありません。"
+    IDS_CERT_CANNOT_CONTINUE "認証を行わないと続行できません。"
 END

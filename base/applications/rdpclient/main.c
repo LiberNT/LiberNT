@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <wf_client.h>
 #include <wf_defaults.h>
+#include "certificate.h"
 #include "client.h"
 #include "dialog.h"
 #include "resource.h"
@@ -170,7 +171,8 @@ INT WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR commandLine, in
         file = RdpClientReadFile(path);
     RdpClientEntry(&entry);
     context = freerdp_client_context_new(&entry);
-    if (!context || !RdpClientPrepareSettings(context->settings) || !RdpClientApplyFile(context->settings, file))
+    if (!context || !RdpClientUseCertificateDialog(context) || !RdpClientPrepareSettings(context->settings) ||
+        !RdpClientApplyFile(context->settings, file))
         goto done;
     if (mode == RdpClientConnect)
     {
