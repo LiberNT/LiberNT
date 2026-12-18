@@ -7,6 +7,7 @@
 
 #define SECURITY_WIN32
 #include "settings.h"
+#include "networkview.h"
 #include "arrangectl.h"
 #include "shadow.h"
 #include <winsock2.h>
@@ -50,7 +51,8 @@ enum class PanelText
     Title,
     Label,
     Button,
-    Heading
+    Heading,
+    NetworkHeading
 };
 
 struct RowPlace
@@ -783,7 +785,7 @@ protected:
                 break;
             }
             case WM_SETTINGS_NAVIGATE:
-                Navigate((PageId)wParam, std::wstring(), TRUE);
+                Navigate((PageId)wParam, (PageId)wParam == PageId::Adapter ? m_Param.substr(0, m_Param.find(L'\n')) : std::wstring(), TRUE);
                 return 0;
             case WM_DRAWITEM:
             {
@@ -831,6 +833,12 @@ protected:
                 }
                 break;
             case WM_CTLCOLOREDIT:
+                if (NetworkEditor() && ControlIndex((HWND)lParam) >= 0)
+                {
+                    SetTextColor((HDC)wParam, m_Theme.Colors().Text);
+                    SetBkColor((HDC)wParam, m_Theme.Colors().Card);
+                    return (LRESULT)CardBrush();
+                }
                 if ((HWND)lParam == m_Search)
                 {
                     SetTextColor((HDC)wParam, m_Theme.Colors().Text);
@@ -870,7 +878,8 @@ protected:
                 if (wParam == TIMER_REFRESH || wParam == TIMER_SETTING)
                 {
                     KillTimer(m_hwnd, wParam);
-                    Rebuild(FALSE);
+                    if (!NetworkEditor())
+                        Rebuild(FALSE);
                     return 0;
                 }
                 break;
@@ -1174,6 +1183,33 @@ private:
         Rebuild(FALSE);
     }
 
+    void PrepareAdapters()
+    {
+        m_AdapterSummary = {};
+        if (m_Groups.size() < 2 || m_Groups[0].Network != NetworkSection::Columns ||
+            m_Groups[1].Network != NetworkSection::Adapters)
+            return;
+
+        auto &columns = m_Groups[0].Rows;
+        auto &rows = m_Groups[1].Rows;
+        for (const auto &row : rows)
+        {
+            if (row.Kind == RowKind::Navigate)
+                m_AdapterSummary.Include(row.Status);
+        }
+        size_t active = (size_t)m_AdapterOrder.Column;
+        if (active >= columns.size())
+            return;
+        columns[active].Icon = m_AdapterOrder.Descending ? L"arrow_sort_down_16_regular" : L"arrow_sort_up_16_regular";
+        std::stable_sort(rows.begin(), rows.end(), [this](const SettingRow &a, const SettingRow &b)
+        {
+            const auto &left = m_AdapterOrder.Key(a.Title, a.Addresses, a.Value);
+            const auto &right = m_AdapterOrder.Key(b.Title, b.Addresses, b.Value);
+            int result = StrCmpLogicalW(left.c_str(), right.c_str());
+            return m_AdapterOrder.Descending ? result > 0 : result < 0;
+        });
+    }
+
     void Rebuild(BOOL resetScroll)
     {
         if (!resetScroll && ArrangementDragging())
@@ -1201,8 +1237,10 @@ private:
         if (page.Title.empty() && info)
             page.Title = Str(info->Title);
         m_Title = page.Title;
+        m_AdapterTitle = page.AdapterTitle;
         m_ContentWidth = page.Width;
         m_Groups.swap(page.Groups);
+        PrepareAdapters();
         if (resetScroll)
         {
             m_Scroll = 0;
@@ -1281,7 +1319,8 @@ private:
         if (!info || m_Page == PageId::Search)
             return parts;
         for (info = FindPage(info->Parent); info; info = FindPage(info->Parent))
-            parts.insert(parts.begin(), std::make_pair(info->Id, Str(info->Title)));
+            parts.insert(parts.begin(), std::make_pair(info->Id, info->Id == PageId::Adapter && !m_AdapterTitle.empty() ?
+                                                     m_AdapterTitle : Str(info->Title)));
         return parts;
     }
 
@@ -1386,6 +1425,7 @@ private:
             { 13, FW_NORMAL, L"Segoe UI Variable Text" },
             { 14, FW_SEMIBOLD, L"Segoe UI Semibold" },
             { 17, FW_SEMIBOLD, L"Segoe UI Semibold" },
+            { 15, FW_SEMIBOLD, L"Segoe UI Semibold" },
         };
         int i = (int)text;
 
@@ -1617,6 +1657,183 @@ private:
         return m_Theme.Scale(112);
     }
 
+    bool NetworkEditor() const
+    {
+        return !m_Groups.empty() && m_Groups.front().Network == NetworkSection::Editor;
+    }
+
+    void EditNetwork(int action, int selection)
+    {
+        auto &rows = m_Groups.front().Rows;
+        if (action < 0)
+        {
+            rows.front().Selected = selection;
+            LayoutContent();
+            PositionControls();
+            Invalidate(NULL);
+            return;
+        }
+        if (action > 0)
+        {
+            GoBack();
+            return;
+        }
+        std::vector<std::wstring> values;
+        for (const auto &control : m_Controls)
+        {
+            if (rows[m_Places[control.Place].Row].Kind != RowKind::Info)
+                continue;
+            WCHAR text[16] = {};
+            GetWindowTextW(control.Window, text, _countof(text));
+            values.push_back(text);
+        }
+        HWND apply = NULL;
+        for (const auto &control : m_Controls)
+            if (control.Action == 0)
+                apply = control.Window;
+        if (!apply || !IsWindowEnabled(apply))
+            return;
+        EnableWindow(apply, FALSE);
+        PageId page = m_Page;
+        std::wstring name = m_Param;
+        ApplyNetworkAssignment(this, name, page == PageId::AdapterDns, rows.front().Selected == 1, values,
+                               [this, apply, page, name](int result)
+                               {
+                                   bool current = m_Page == page && m_Param == name && ControlIndex(apply) >= 0;
+                                   if (FAILED(result))
+                                   {
+                                       if (current)
+                                           EnableWindow(apply, TRUE);
+                                       ShowError(m_hwnd, (DWORD)result);
+                                   }
+                                   else if (current)
+                                       GoBack();
+                                   else if (!NetworkEditor())
+                                       Refresh();
+                               });
+    }
+
+    NetworkView NetworkCanvas(Canvas &canvas)
+    {
+        return NetworkView{canvas, m_Theme, PanelFont(PanelText::Label), PanelFont(PanelText::NetworkHeading)};
+    }
+
+    int LayoutNetwork(int g, int left, int right, int previous)
+    {
+        using Section = NetworkSection;
+        const SettingGroup &group = m_Groups[g];
+        Section section = group.Network;
+        int dpi = m_Theme.Dpi();
+        NetworkLayout layout{MulDiv(right - left, 96, dpi)};
+        int y = layout.Top(section, MulDiv(previous, 96, dpi), g ? m_Groups[g - 1].Rows.size() : 0);
+        bool profiles = section == Section::Profiles;
+        int inset = section == Section::Columns || section == Section::Services || profiles ? 2 : 0;
+        RECT title = {left + m_Theme.Scale(inset), m_Theme.Scale(y), right - m_Theme.Scale(profiles ? 156 : 0),
+                      m_Theme.Scale(y + (profiles ? 36 : 18))};
+        m_GroupTitles.push_back(title);
+        if (!group.Title.empty())
+            y += layout.Header(section);
+        RECT panel = {left, m_Theme.Scale(y), right, m_Theme.Scale(y)};
+        size_t count = group.Rows.size();
+        bool pair = section == Section::Configuration && layout.Width >= 420;
+        int tab = left;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const auto &row = group.Rows[i];
+            RowPlace place = RowPlace();
+            place.Group = g;
+            place.Row = (int)i;
+            int extra = row.Options.empty() ? 0 : (int)row.Options.size() - 1;
+            int height = layout.Height(section, i, count, extra);
+            place.Box = RECT{left, m_Theme.Scale(y), right, m_Theme.Scale(y + height)};
+            if (section == Section::Columns)
+            {
+                auto cell = layout.Column(i);
+                place.Box.left = left + m_Theme.Scale(cell.Left);
+                place.Box.right = cell.Right == layout.Width ? right : left + m_Theme.Scale(cell.Right);
+                place.Box.top = m_Theme.Scale(y + cell.Top);
+                place.Box.bottom = m_Theme.Scale(y + cell.Top + (layout.Table() ? height : 32));
+            }
+            if (pair)
+            {
+                if (!i)
+                    place.Box.right = (left + right) / 2 - m_Theme.Scale(3);
+                else
+                    place.Box.left = (left + right) / 2 + m_Theme.Scale(3);
+            }
+            if (section == Section::Tabs)
+            {
+                int scan = max(m_Theme.Scale(86), MeasureWidth(group.Rows.back().Title, PanelFont(PanelText::Label)) + m_Theme.Scale(54));
+                int end = layout.SingleColumn() ? right : right - scan;
+                if (layout.SingleColumn())
+                {
+                    if (i + 1 == count)
+                        place.Box.top += m_Theme.Scale(41);
+                    else
+                        place.Box.bottom -= m_Theme.Scale(41);
+                }
+                if (i + 1 == count)
+                    place.Box.left = max(left, right - scan);
+                else
+                {
+                    int limit = end - m_Theme.Scale(i ? 8 : 74);
+                    place.Box.left = tab;
+                    place.Box.right = min(limit, tab + MeasureWidth(row.Title, PanelFont(PanelText::Label)));
+                    tab = place.Box.right + m_Theme.Scale(19);
+                }
+            }
+            if (section == Section::Device)
+            {
+                int center = (place.Box.top + place.Box.bottom) / 2;
+                place.Control = RECT{right - m_Theme.Scale(40), center - m_Theme.Scale(11),
+                                     right - m_Theme.Scale(1), center + m_Theme.Scale(11)};
+            }
+            else if (section == Section::Editor && row.Kind != RowKind::Button)
+            {
+                bool hidden = i && !group.Rows.front().Selected;
+                height = hidden ? 0 : i ? 78 : 95;
+                place.Box.bottom = m_Theme.Scale(y + height);
+                if (!hidden)
+                {
+                    int top = place.Box.bottom - m_Theme.Scale(52);
+                    place.Control = RECT{left + m_Theme.Scale(22), top, right - m_Theme.Scale(22), top + m_Theme.Scale(42)};
+                    if (i)
+                        InflateRect(&place.Control, -m_Theme.Scale(10), -m_Theme.Scale(11));
+                }
+            }
+            else if (section == Section::Editor || section == Section::Join)
+            {
+                int inset = m_Theme.Scale(section == Section::Editor ? 22 : 19);
+                int x = left + inset, top = m_Theme.Scale(y + (section == Section::Editor ? 15 : 169));
+                for (size_t a = 0; a <= row.Actions.size(); ++a)
+                {
+                    const auto &label = a ? row.Actions[a - 1] : row.Action;
+                    int width = MeasureWidth(label, PanelFont(PanelText::Label)) + m_Theme.Scale(28);
+                    if (a && x + width > right - inset)
+                    {
+                        x = left + inset;
+                        top += m_Theme.Scale(40);
+                    }
+                    int end = min(x + width, right - inset);
+                    place.Actions.push_back(RECT{x, top, end, top + m_Theme.Scale(33)});
+                    x = end + m_Theme.Scale(10);
+                }
+                place.Box.bottom = top + m_Theme.Scale(50);
+                height = MulDiv(place.Box.bottom, 96, dpi) - y;
+            }
+            else
+                LayoutControl(row, place);
+            m_Places.push_back(place);
+            if (i + 1 == count || (!pair && section != Section::Tabs && section != Section::Columns))
+                y += height;
+            if (i + 1 < count && (section == Section::Services || (section == Section::Configuration && !pair)))
+                y += section == Section::Services ? 5 : 6;
+        }
+        panel.bottom = m_Theme.Scale(y);
+        m_GroupBoxes.push_back(panel);
+        return panel.bottom;
+    }
+
     void LayoutContent()
     {
         int left = ContentLeft(), right = ContentRight(), y = HeaderBottom();
@@ -1637,6 +1854,11 @@ private:
             for (size_t r = 0; r < group.Rows.size(); r++)
                 icons = icons || ((group.Rows[r].Icon || group.Rows[r].Image) && group.Rows[r].Kind != RowKind::Hero);
             m_GroupIcons.push_back(icons);
+            if (group.Network != NetworkSection::None)
+            {
+                y = LayoutNetwork((int)g, left, right, y);
+                continue;
+            }
 
             if (g && (!group.Title.empty() || !card))
                 y += m_Theme.Scale(24) - (card ? m_Theme.Scale(4) : 0);
@@ -1694,7 +1916,7 @@ private:
             if (card)
                 y += m_Theme.Scale(4);
         }
-        m_ContentHeight = y + m_Theme.Scale(40);
+        m_ContentHeight = y + m_Theme.Scale(!m_Groups.empty() && m_Groups.back().Network != NetworkSection::None ? 20 : 40);
         {
             RECT client;
             int gutter;
@@ -2040,8 +2262,8 @@ private:
 
     RECT HeaderRect() const
     {
-        RECT rc = { ContentLeft(), m_Theme.Scale(96 - 10 - 36), ContentRight(), m_Theme.Scale(96 - 10) };
-        return rc;
+        int top = !m_Groups.empty() && m_Groups.front().Network != NetworkSection::None ? 52 : 50;
+        return {ContentLeft(), m_Theme.Scale(top), ContentRight(), m_Theme.Scale(top + 36)};
     }
 
     void PaintContent(Canvas &canvas, const RECT &client, const RECT &paint)
@@ -2065,8 +2287,35 @@ private:
             extent.bottom += m_Theme.Scale(28);
             if (!IntersectRect(&part, &extent, &view))
                 continue;
+            if (m_Groups[g].Network == NetworkSection::Columns)
+            {
+                std::wstring count = Format(IDS_NET_COUNT, m_AdapterSummary.Connected, m_AdapterSummary.Total);
+                RECT summary = title;
+                summary.right -= m_Theme.Scale(2);
+                if (NetworkLayout{MulDiv(box.right - box.left, 96, m_Theme.Dpi())}.SingleColumn())
+                    OffsetRect(&summary, 0, m_Theme.Scale(20));
+                else
+                {
+                    summary.left = max(title.left, summary.right - MeasureWidth(count, PanelFont(PanelText::Label)));
+                    title.right = summary.left - m_Theme.Scale(8);
+                }
+                canvas.Text(count.c_str(), summary, PanelFont(PanelText::Label), c.TextSecondary,
+                            DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
+            }
+            if (m_Groups[g].Network == NetworkSection::Profiles)
+            {
+                RECT button = {title.right + m_Theme.Scale(10), title.top + m_Theme.Scale(1),
+                               title.right + m_Theme.Scale(153), title.bottom - m_Theme.Scale(2)};
+                canvas.FillRound(button, m_Theme.ScaleF(6), c.ControlFill);
+                canvas.Icon(L"add_16_regular", RECT{button.left + m_Theme.Scale(9), button.top + m_Theme.Scale(8),
+                            button.left + m_Theme.Scale(25), button.top + m_Theme.Scale(24)}, c.TextDisabled);
+                button.left += m_Theme.Scale(30);
+                canvas.Text(Str(IDS_VPN_ADD).c_str(), button, PanelFont(PanelText::Label), c.TextDisabled,
+                            DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS);
+            }
             if (!m_Groups[g].Title.empty())
                 canvas.Text(m_Groups[g].Title.c_str(), title,
+                            m_Groups[g].Network != NetworkSection::None ? PanelFont(PanelText::NetworkHeading) :
                             m_Groups[g].Heading ? PanelFont(PanelText::Heading) : m_Theme.Font(TextStyle::BodyStrong), c.Text,
                             DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
             if (m_Groups[g].Rows.empty())
@@ -2101,6 +2350,17 @@ private:
 
         if (row.Kind == RowKind::Navigate || row.Kind == RowKind::Link || row.Kind == RowKind::Arrangement)
             return;
+        if (m_Groups[where.Group].Network != NetworkSection::None)
+        {
+            NetworkCanvas(canvas).Row(m_Groups[where.Group], where.Row, rc, false, false);
+            if (row.Kind == RowKind::Toggle || row.Kind == RowKind::Choice)
+            {
+                for (const auto &item : m_Controls)
+                    if (item.Place == place)
+                        PaintFocusRing(canvas, item.Window, m_Theme.ScaleF(row.Kind == RowKind::Toggle ? 11.0f : 4.0f));
+            }
+            return;
+        }
         if (PanelGroup(m_Groups[where.Group]))
         {
             PaintPanelRow(canvas, place);
@@ -3864,6 +4124,19 @@ private:
 
         int index = ControlIndex(hwnd);
 
+        if (index >= 0)
+        {
+            const auto &place = m_Places[m_Controls[index].Place];
+            if (m_Groups[place.Group].Network == NetworkSection::Device)
+            {
+                RECT rc;
+                GetClientRect(hwnd, &rc);
+                Canvas canvas(hdc, rc);
+                canvas.Fill(rc, PaneColor());
+                NetworkCanvas(canvas).Switch(rc, m_Groups[place.Group].Rows[place.Row]);
+                return;
+            }
+        }
         if (GetClassNameW(hwnd, name, _countof(name)) && !lstrcmpiW(name, WC_COMBOBOXW))
             DrawSelect(hwnd, hdc);
         else if (index >= 0 && m_Groups[m_Places[m_Controls[index].Place].Group].Rows[m_Places[m_Controls[index].Place].Row].Checkbox)
@@ -4114,6 +4387,17 @@ private:
         int middle = (rc.top + rc.bottom) / 2;
 
         canvas.Fill(rc, PaneColor());
+        if (m_Groups[where.Group].Network != NetworkSection::None)
+        {
+            NetworkCanvas(canvas).Row(m_Groups[where.Group], where.Row, rc, hot, pressed);
+            if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
+            {
+                canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
+                InflateRect(&rc, -m_Theme.Scale(2), -m_Theme.Scale(2));
+                DrawFocusRect(hdc, &rc);
+            }
+            return;
+        }
         PaintRowCard(canvas.Graphics(), where, rc, pressed ? c.SubtlePressed : hot ? c.CardHover : c.Card);
         canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
         SetBkMode(hdc, TRANSPARENT);
@@ -4423,6 +4707,17 @@ private:
             }
             switch (row.Kind)
             {
+                case RowKind::Info:
+                    if (m_Groups[where.Group].Network == NetworkSection::Editor)
+                    {
+                        hwnd = AddControl(WC_EDITW, row.Value.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, (int)i, -1);
+                        if (hwnd)
+                        {
+                            SendMessageW(hwnd, EM_SETLIMITTEXT, 15, 0);
+                            SendMessageW(hwnd, EM_SETCUEBANNER, TRUE, (LPARAM)row.Title.c_str());
+                        }
+                    }
+                    break;
                 case RowKind::Toggle:
                     hwnd = AddControl(WC_BUTTONW, row.Title.c_str(), WS_TABSTOP | BS_CHECKBOX, (int)i, -1);
                     if (hwnd)
@@ -4480,16 +4775,33 @@ private:
                     break;
                 case RowKind::Navigate:
                 case RowKind::Link:
-                    hwnd = AddControl(WC_BUTTONW, row.Title.c_str(), WS_TABSTOP | BS_OWNERDRAW, (int)i, -1);
+                {
+                    std::wstring label = row.Title;
+                    if (m_Groups[where.Group].Network != NetworkSection::None)
+                    {
+                        if (!row.Detail.empty())
+                            label += L" " + row.Detail;
+                        if (m_Groups[where.Group].Network == NetworkSection::Adapters)
+                        {
+                            const auto &a = row.Addresses;
+                            label += L" " + a.Ipv4 + L" " + a.Ipv6 + L" " + a.Gateway + L" " + a.Dns + L" " + a.AlternateDns;
+                        }
+                        if (!row.Value.empty())
+                            label += L" " + row.Value;
+                        if (!row.Action.empty())
+                            label += L" " + row.Action;
+                    }
+                    hwnd = AddControl(WC_BUTTONW, label.c_str(), WS_TABSTOP | BS_OWNERDRAW, (int)i, -1);
                     if (hwnd)
                     {
                         LPCWSTR icon = row.Icon ? row.Icon : (row.Kind == RowKind::Link ? L"open_16_regular" : NULL);
 
-                        if (!row.Image && icon)
+                        if (!row.Image && icon && m_Groups[where.Group].Network == NetworkSection::None)
                             m_Controls.back().Image = CreateGlyphIcon(icon, m_Theme.Scale(20), c.Glyph);
                         SetWindowSubclass(hwnd, RowButtonProc, 0, (DWORD_PTR)this);
                     }
                     break;
+                }
                 case RowKind::Arrangement:
                     hwnd = AddControl(ARRANGE_CONTROL_CLASS, L"", WS_TABSTOP, (int)i, -1);
                     if (hwnd && row.Draft)
@@ -4648,12 +4960,25 @@ private:
                 Navigate(target, std::wstring(), TRUE);
                 return;
             }
+            if (m_Groups[where.Group].Network == NetworkSection::Columns)
+            {
+                m_AdapterOrder.Select((AdapterColumn)where.Row);
+                Rebuild(FALSE);
+                return;
+            }
+            if (NetworkEditor())
+            {
+                EditNetwork(control.Action, value);
+                return;
+            }
             if (control.Action >= 0)
             {
+                bool joining = m_Groups[where.Group].Network == NetworkSection::Join;
                 Settings::RowCallback<void> invoke = row.Invoke;
                 if (invoke)
                     invoke(control.Action);
-                Rebuild(FALSE);
+                if (!joining)
+                    Rebuild(FALSE);
                 return;
             }
             switch (row.Kind)
@@ -4884,6 +5209,7 @@ private:
 
     PageId m_Page;
     std::wstring m_Param;
+    std::wstring m_AdapterTitle;
     std::wstring m_Title;
     int m_ContentWidth = 800;
     std::vector<std::pair<PageId, std::wstring>> m_Back;
@@ -4942,11 +5268,13 @@ private:
     HANDLE m_InterfaceNotify = NULL;
     HANDLE m_Wlan = NULL;
     HWND m_Search;
+    AdapterOrder m_AdapterOrder;
+    AdapterSummary m_AdapterSummary;
     HWND m_ScrollBar;
     HBRUSH m_CardBrush;
     COLORREF m_CardColor;
     HFONT m_SearchFont;
-    HFONT m_PanelFonts[4] = { NULL, NULL, NULL, NULL };
+    HFONT m_PanelFonts[5] = {};
     UINT m_PanelFontDpi = 0;
     HICON m_SmallIcon;
     HICON m_BigIcon;
