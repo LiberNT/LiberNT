@@ -233,32 +233,36 @@ def code(value):
 def render(pr, result, config):
     text = config["text"]
     fmt = lambda key, **kw: text[key].format(**config["links"], **kw)
-    out = [MARKER]
-    if pr.get("author_association") not in MAINTAINER:
-        out.append(fmt("thanks", author=pr["user"]["login"]))
-    if pr.get("author_association") in NEW_AUTHOR:
-        out += ["", fmt("welcome")]
-    out += ["", fmt("heading"), ""]
-    ok, bad = "- :white_check_mark: ", "- :x: "
-    out.append(bad + fmt("title_bad") if result["title"] else ok + fmt("title_ok"))
-    if result["ai"]:
-        out.append(bad + fmt(result["ai"][0], what=result["ai_what"]))
+    state = "fail" if failed(result) else "pass"
+    if pr.get("author_association") in MAINTAINER:
+        out = [MARKER, fmt("intro_" + state), ""]
     else:
-        out.append(ok + fmt("ai_ok", what=result["ai_what"]))
+        out = [MARKER, fmt("thanks_" + state, author=pr["user"]["login"]), ""]
+
+    def check(label, problems):
+        if not problems:
+            out.append("- :white_check_mark: " + label)
+            return
+        out.append("- :x: " + label)
+        out.extend("  - " + p.replace("\n", "\n    ") for p in problems)
+
+    check(fmt("title_ok"), [fmt("title_bad")] if result["title"] else [])
+    if result["ai"]:
+        check(fmt("ai_label"), [fmt(result["ai"][0], what=result["ai_what"])])
+    else:
+        check(fmt("ai_ok", what=result["ai_what"]), [])
     if result["table"]:
-        for key, value in result["table"]:
-            out.append(bad + fmt(key, cell=code(value)).replace("\n", "\n  "))
+        check(fmt("table_label"), [fmt(key, cell=code(value)) for key, value in result["table"]])
     else:
         key, value = result["table_state"]
-        out.append(ok + fmt(key, columns=value or "", reason=value or ""))
-    if result["commits"]:
-        for key, info in result["commits"][:COMMITS_SHOWN]:
-            out.append(bad + fmt(key, **{k: code(v) for k, v in info.items()}))
-        if len(result["commits"]) > COMMITS_SHOWN:
-            out.append(bad + fmt("commits_more", count=len(result["commits"]) - COMMITS_SHOWN))
-    else:
-        out.append(ok + fmt("commits_ok"))
-    out += ["", fmt("footer")]
+        check(fmt(key, columns=value or "", reason=value or ""), [])
+    problems = [fmt(key, **{k: code(v) for k, v in info.items()}) for key, info in result["commits"][:COMMITS_SHOWN]]
+    if len(result["commits"]) > COMMITS_SHOWN:
+        problems.append(fmt("commits_more", count=len(result["commits"]) - COMMITS_SHOWN))
+    check(fmt("commits_ok"), problems)
+    out += ["", fmt("next_" + state)]
+    if pr.get("author_association") in NEW_AUTHOR:
+        out += ["", fmt("welcome")]
     return "\n".join(out)
 
 
