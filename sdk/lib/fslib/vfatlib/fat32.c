@@ -504,6 +504,18 @@ Fat32Format(IN HANDLE FileHandle,
         DPRINT("BootSector.FATSectors32 incremented to %lu\n", BootSector.FATSectors32);
     }
 
+    if (BootSector.BytesPerSector < 4096 && 4096 % BootSector.BytesPerSector == 0)
+    {
+        ULONG Alignment = 4096 / BootSector.BytesPerSector;
+        ULONG Padding = (Alignment - BootSector.FATSectors32 % Alignment) % Alignment;
+        ULONGLONG AlignedFat = (ULONGLONG)BootSector.FATSectors32 + Padding;
+        ULONGLONG DataStart = BootSector.ReservedSectors + BootSector.FATCount * AlignedFat;
+
+        /* Padding must not move the volume below the FAT32 cluster-count threshold. */
+        if (DataStart + 65525ULL * BootSector.SectorsPerCluster <= BootSector.SectorsHuge)
+            BootSector.FATSectors32 = (ULONG)AlignedFat;
+    }
+
     /* Init context data */
     Context->TotalSectorCount =
         2 + (BootSector.FATSectors32 * BootSector.FATCount) + BootSector.SectorsPerCluster;

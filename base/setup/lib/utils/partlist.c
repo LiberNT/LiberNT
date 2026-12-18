@@ -22,6 +22,8 @@
 
 #include "registry.h"
 
+#include <partalign.h>
+
 #define NDEBUG
 #include <debug.h>
 
@@ -856,6 +858,8 @@ InitializePartitionEntry(
 {
     PDISKENTRY DiskEntry = PartEntry->DiskEntry;
     ULONGLONG SectorCount;
+    ULONGLONG Start = PartEntry->StartSector.QuadPart;
+    ULONGLONG Available = PartEntry->SectorCount.QuadPart;
     BOOLEAN isContainer = (DiskEntry->DiskStyle != PARTITION_STYLE_GPT) &&
                           IsContainerPartition((UCHAR)PartitionInfo);
 
@@ -870,28 +874,27 @@ InitializePartitionEntry(
      * extended partition but the entry must not be logical space */
     ASSERT(!isContainer || !PartEntry->LogicalPartition);
 
-    /* Convert the size in bytes to sector count. SizeBytes being
-     * zero means the caller wants to use all the empty space. */
-    if ((SizeBytes == 0) || (SizeBytes == GetPartEntrySizeInBytes(PartEntry)))
-    {
-        /* Use all of the unpartitioned disk space */
-        SectorCount = PartEntry->SectorCount.QuadPart;
-    }
-    else
-    {
-        SectorCount = SizeBytes / DiskEntry->BytesPerSector;
-        if (SectorCount == 0)
-        {
-            /* SizeBytes was certainly less than the minimal size, so fail */
-            DPRINT1("Partition size %I64u too small\n", SizeBytes);
-            return FALSE;
-        }
-    }
-    DPRINT1("    New sector count: %I64u\n", SectorCount);
-
-    /* Fail if we request more sectors than what the entry actually contains */
-    if (SectorCount > PartEntry->SectorCount.QuadPart)
+    if (!DiskEntry->BytesPerSector)
         return FALSE;
+    SectorCount = SizeBytes / DiskEntry->BytesPerSector;
+    if (SizeBytes && !SectorCount)
+        return FALSE;
+    if (!PartEntry->LogicalPartition &&
+        !AlignPartitionRange(DiskEntry->BytesPerSector, DiskEntry->AlignmentOffset,
+                             SectorCount, &Start, &Available))
+        return FALSE;
+    if (!SizeBytes)
+        SectorCount = Available;
+    if (SectorCount > Available || (isContainer && SectorCount <= DiskEntry->SectorAlignment))
+        return FALSE;
+
+    if (PartEntry->LogicalPartition && SectorCount < Available)
+    {
+        ULONGLONG End = AlignDown(Start + SectorCount, DiskEntry->SectorAlignment);
+        if (End <= Start)
+            return FALSE;
+        SectorCount = End - Start;
+    }
 
     if ((DiskEntry->DiskStyle == PARTITION_STYLE_GPT) &&
         !InitializeGptPartitionType(PartEntry,
@@ -901,38 +904,18 @@ InitializePartitionEntry(
         return FALSE;
     }
 
-    if ((SectorCount == 0) ||
-        (AlignDown(PartEntry->StartSector.QuadPart + SectorCount, DiskEntry->SectorAlignment) -
-                   PartEntry->StartSector.QuadPart == PartEntry->SectorCount.QuadPart))
+    if (SectorCount < Available)
     {
-        /* Reuse the whole current entry */
-    }
-    else
-    {
-        ULONGLONG StartSector;
-        ULONGLONG SectorCount2;
-        PPARTENTRY NewPartEntry;
-
-        /* Create a partition entry that represents the remaining space
-         * after the partition to be initialized */
-
-        StartSector = AlignDown(PartEntry->StartSector.QuadPart + SectorCount, DiskEntry->SectorAlignment);
-        SectorCount2 = PartEntry->StartSector.QuadPart + PartEntry->SectorCount.QuadPart - StartSector;
-
-        NewPartEntry = CreateInsertBlankRegion(DiskEntry,
-                                               PartEntry->ListEntry.Flink,
-                                               StartSector,
-                                               SectorCount2,
-                                               PartEntry->LogicalPartition);
-        if (!NewPartEntry)
-        {
-            DPRINT1("Failed to create a new empty region for disk space!\n");
+        if (!CreateInsertBlankRegion(DiskEntry,
+                                     PartEntry->ListEntry.Flink,
+                                     Start + SectorCount,
+                                     Available - SectorCount,
+                                     PartEntry->LogicalPartition))
             return FALSE;
-        }
-
-        /* Resize down the partition entry; its StartSector remains the same */
-        PartEntry->SectorCount.QuadPart = StartSector - PartEntry->StartSector.QuadPart;
     }
+
+    PartEntry->StartSector.QuadPart = Start;
+    PartEntry->SectorCount.QuadPart = SectorCount;
 
     /* Convert to a new partition entry */
     PartEntry->New = TRUE;
@@ -1301,6 +1284,62 @@ SkipVolume:;
 }
 
 static
+BOOLEAN
+ScanPrimaryGaps(_In_ PDISKENTRY DiskEntry)
+{
+    ULONGLONG StartSector, SectorCount, DiskLimit;
+    PLIST_ENTRY Entry;
+    PPARTENTRY PartEntry;
+
+    if (!DiskEntry->BytesPerSector)
+        return FALSE;
+    DiskLimit = GetUsableSectorLimit(DiskEntry);
+    StartSector = PartitionGrain(DiskEntry->BytesPerSector);
+    if (DiskEntry->DiskStyle == PARTITION_STYLE_GPT && DiskEntry->LayoutBufferEx)
+    {
+        ULONGLONG First = DiskEntry->LayoutBufferEx->Gpt.StartingUsableOffset.QuadPart /
+                          DiskEntry->BytesPerSector;
+        if (DiskEntry->LayoutBufferEx->Gpt.StartingUsableOffset.QuadPart % DiskEntry->BytesPerSector)
+            ++First;
+        if (First > StartSector)
+            StartSector = First;
+    }
+
+    for (Entry = DiskEntry->PrimaryPartListHead.Flink; ; Entry = Entry->Flink)
+    {
+        ULONGLONG Limit = DiskLimit;
+        PartEntry = NULL;
+        if (Entry != &DiskEntry->PrimaryPartListHead)
+        {
+            PartEntry = CONTAINING_RECORD(Entry, PARTENTRY, ListEntry);
+            if (!PartEntry->SectorCount.QuadPart)
+                continue;
+            if (PartEntry->StartSector.QuadPart < Limit)
+                Limit = PartEntry->StartSector.QuadPart;
+        }
+
+        if (Limit > StartSector)
+        {
+            SectorCount = Limit - StartSector;
+            if (AlignPartitionRange(DiskEntry->BytesPerSector, DiskEntry->AlignmentOffset,
+                                    PartitionGrain(DiskEntry->BytesPerSector),
+                                    &StartSector, &SectorCount) &&
+                !CreateInsertBlankRegion(DiskEntry, Entry, StartSector, SectorCount, FALSE))
+                return FALSE;
+        }
+        if (!PartEntry)
+            break;
+        if (PartEntry->StartSector.QuadPart >= DiskLimit ||
+            PartEntry->SectorCount.QuadPart > DiskLimit - PartEntry->StartSector.QuadPart)
+            return FALSE;
+        if (PartEntry->StartSector.QuadPart + PartEntry->SectorCount.QuadPart > StartSector)
+            StartSector = PartEntry->StartSector.QuadPart + PartEntry->SectorCount.QuadPart;
+    }
+
+    return TRUE;
+}
+
+static
 VOID
 ScanForUnpartitionedDiskSpace(
     IN PDISKENTRY DiskEntry)
@@ -1316,106 +1355,8 @@ ScanForUnpartitionedDiskSpace(
 
     DPRINT("ScanForUnpartitionedDiskSpace()\n");
 
-    if (IsListEmpty(&DiskEntry->PrimaryPartListHead))
-    {
-        DPRINT1("No primary partition!\n");
-
-        /* Create a partition entry that represents the empty disk */
-
-        if (DiskEntry->SectorAlignment < 2048)
-            StartSector = 2048ULL;
-        else
-            StartSector = (ULONGLONG)DiskEntry->SectorAlignment;
-        SectorCount = AlignDown(GetUsableSectorLimit(DiskEntry), DiskEntry->SectorAlignment);
-        if (SectorCount <= StartSector)
-        {
-            DPRINT1("Disk %lu has no room for a partition after sector %I64u\n", DiskEntry->DiskNumber, StartSector);
-            return;
-        }
-        SectorCount -= StartSector;
-
-        NewPartEntry = CreateInsertBlankRegion(DiskEntry,
-                                               &DiskEntry->PrimaryPartListHead,
-                                               StartSector,
-                                               SectorCount,
-                                               FALSE);
-        if (!NewPartEntry)
-            DPRINT1("Failed to create a new empty region for full disk space!\n");
-
+    if (!ScanPrimaryGaps(DiskEntry))
         return;
-    }
-
-    /* Start partition at head 1, cylinder 0 */
-    if (DiskEntry->SectorAlignment < 2048)
-        LastStartSector = 2048ULL;
-    else
-        LastStartSector = (ULONGLONG)DiskEntry->SectorAlignment;
-    LastSectorCount = 0ULL;
-    LastUnusedSectorCount = 0ULL;
-
-    for (Entry = DiskEntry->PrimaryPartListHead.Flink;
-         Entry != &DiskEntry->PrimaryPartListHead;
-         Entry = Entry->Flink)
-    {
-        PartEntry = CONTAINING_RECORD(Entry, PARTENTRY, ListEntry);
-
-        if (PartEntry->PartitionType != PARTITION_ENTRY_UNUSED ||
-            PartEntry->SectorCount.QuadPart != 0ULL)
-        {
-            LastUnusedSectorCount =
-                PartEntry->StartSector.QuadPart - (LastStartSector + LastSectorCount);
-
-            if (PartEntry->StartSector.QuadPart > (LastStartSector + LastSectorCount) &&
-                LastUnusedSectorCount >= (ULONGLONG)DiskEntry->SectorAlignment)
-            {
-                DPRINT("Unpartitioned disk space %I64u sectors\n", LastUnusedSectorCount);
-
-                StartSector = LastStartSector + LastSectorCount;
-                SectorCount = AlignDown(StartSector + LastUnusedSectorCount, DiskEntry->SectorAlignment) - StartSector;
-
-                /* Insert the table into the list */
-                NewPartEntry = CreateInsertBlankRegion(DiskEntry,
-                                                       &PartEntry->ListEntry,
-                                                       StartSector,
-                                                       SectorCount,
-                                                       FALSE);
-                if (!NewPartEntry)
-                {
-                    DPRINT1("Failed to create a new empty region for disk space!\n");
-                    return;
-                }
-            }
-
-            LastStartSector = PartEntry->StartSector.QuadPart;
-            LastSectorCount = PartEntry->SectorCount.QuadPart;
-        }
-    }
-
-    /* Check for trailing unpartitioned disk space */
-    if ((LastStartSector + LastSectorCount) < GetUsableSectorLimit(DiskEntry))
-    {
-        LastUnusedSectorCount = AlignDown(GetUsableSectorLimit(DiskEntry) - (LastStartSector + LastSectorCount), DiskEntry->SectorAlignment);
-
-        if (LastUnusedSectorCount >= (ULONGLONG)DiskEntry->SectorAlignment)
-        {
-            DPRINT("Unpartitioned disk space: %I64u sectors\n", LastUnusedSectorCount);
-
-            StartSector = LastStartSector + LastSectorCount;
-            SectorCount = AlignDown(StartSector + LastUnusedSectorCount, DiskEntry->SectorAlignment) - StartSector;
-
-            /* Append the table to the list */
-            NewPartEntry = CreateInsertBlankRegion(DiskEntry,
-                                                   &DiskEntry->PrimaryPartListHead,
-                                                   StartSector,
-                                                   SectorCount,
-                                                   FALSE);
-            if (!NewPartEntry)
-            {
-                DPRINT1("Failed to create a new empty region for trailing disk space!\n");
-                return;
-            }
-        }
-    }
 
     if (DiskEntry->ExtendedPartition != NULL)
     {
@@ -1560,7 +1501,7 @@ AddGptDiskLayout(
         return;
     }
 
-    DiskEntry->SectorAlignment = (1024 * 1024) / DiskEntry->BytesPerSector;
+    DiskEntry->SectorAlignment = PartitionGrain(DiskEntry->BytesPerSector);
 
     DPRINT1("Disk %lu: GPT, %lu partitions, usable sectors %I64u-%I64u\n",
             DiskNumber, DiskEntry->LayoutBufferEx->PartitionCount,
@@ -1626,7 +1567,7 @@ InitializeNewGptDisk(
     DiskEntry->LayoutBufferEx = Layout;
     DiskEntry->DiskStyle = PARTITION_STYLE_GPT;
     DiskEntry->NewDisk = TRUE;
-    DiskEntry->SectorAlignment = (1024 * 1024) / DiskEntry->BytesPerSector;
+    DiskEntry->SectorAlignment = PartitionGrain(DiskEntry->BytesPerSector);
 
     DPRINT1("Disk %lu has no partition: it will be initialized as GPT for UEFI\n", DiskEntry->DiskNumber);
     ScanForUnpartitionedDiskSpace(DiskEntry);
@@ -2106,6 +2047,7 @@ AddDiskToList(
     DiskEntry->TracksPerCylinder = DiskGeometry.TracksPerCylinder;
     DiskEntry->SectorsPerTrack = DiskGeometry.SectorsPerTrack;
     DiskEntry->BytesPerSector = DiskGeometry.BytesPerSector;
+    DiskEntry->AlignmentOffset = QueryPartitionAlignmentOffset(FileHandle, DiskEntry->BytesPerSector);
 
     DPRINT("Cylinders %I64u\n", DiskEntry->Cylinders);
     DPRINT("TracksPerCylinder %lu\n", DiskEntry->TracksPerCylinder);
@@ -2233,7 +2175,7 @@ AddDiskToList(
         }
         else if (DiskEntry->LayoutBuffer->PartitionEntry[0].StartingOffset.QuadPart % (1024 * 1024) == 0)
         {
-            DPRINT1("Use megabyte (%lu Sectors) alignment!\n", (1024 * 1024) / DiskEntry->BytesPerSector);
+            DPRINT1("Use megabyte (%lu Sectors) alignment!\n", PartitionGrain(DiskEntry->BytesPerSector));
         }
         else
         {
@@ -2242,7 +2184,7 @@ AddDiskToList(
     }
     else
     {
-        DPRINT1("No valid partition table found! Use megabyte (%lu Sectors) alignment!\n", (1024 * 1024) / DiskEntry->BytesPerSector);
+        DPRINT1("No valid partition table found! Use megabyte (%lu Sectors) alignment!\n", PartitionGrain(DiskEntry->BytesPerSector));
     }
 
     if ((DiskEntry->LayoutBuffer->PartitionCount == 0) &&
@@ -2255,6 +2197,7 @@ AddDiskToList(
     if (DiskEntry->LayoutBuffer->PartitionCount == 0)
     {
         DiskEntry->NewDisk = TRUE;
+        DiskEntry->SectorAlignment = PartitionGrain(DiskEntry->BytesPerSector);
         DiskEntry->LayoutBuffer->PartitionCount = 4;
 
         for (i = 0; i < 4; i++)
@@ -3729,7 +3672,7 @@ EraseDisk(
 
         DiskEntry->DiskStyle = PARTITION_STYLE_MBR;
         DiskEntry->NewDisk = TRUE;
-        DiskEntry->SectorAlignment = (1024 * 1024) / DiskEntry->BytesPerSector;
+        DiskEntry->SectorAlignment = PartitionGrain(DiskEntry->BytesPerSector);
         SetDiskSignature(List, DiskEntry);
         ScanForUnpartitionedDiskSpace(DiskEntry);
     }
