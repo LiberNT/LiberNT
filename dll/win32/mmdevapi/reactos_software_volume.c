@@ -105,14 +105,14 @@ static void save_software_values(const struct reactos_software_volume *volume, c
 HRESULT reactos_software_volume_open(const GUID *endpoint, struct reactos_software_volume **out)
 {
     struct reactos_software_volume *volume;
-    WCHAR name[96];
+    WCHAR name[128];
     HRESULT hr;
 
     *out = NULL;
     if (!(volume = calloc(1, sizeof(*volume))))
         return E_OUTOFMEMORY;
     StringFromGUID2(endpoint, volume->guid, ARRAY_SIZE(volume->guid));
-    swprintf(name, ARRAY_SIZE(name), L"Local\\LiberNT.CoreAudio.EndpointVolume.%s.v1", volume->guid);
+    swprintf(name, ARRAY_SIZE(name), L"%sLiberNT.CoreAudio.EndpointVolume.%s.v1", reactos_audio_namespace(), volume->guid);
     volume->mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, reactos_shared_object_security(), PAGE_READWRITE, 0,
                                          sizeof(*volume->shared), name);
     lstrcatW(name, L".Lock");

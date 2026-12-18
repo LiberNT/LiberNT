@@ -40,6 +40,7 @@
 #include "reactos_render_engine.h"
 #include "reactos_oem_format.h"
 #include "reactos_wavert.h"
+#include <libernt/audioenginehost.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 
@@ -2896,7 +2897,12 @@ static HRESULT create_shared_capture_transport(
         goto failed;
     }
     if (FAILED(hr = open_stream_pin(stream)))
+    {
+        /* TODO: have the audio service record for a program the device refuses, as it plays for one */
+        if (hr == E_ACCESSDENIED)
+            hr = AUDCLNT_E_ENDPOINT_CREATE_FAILED;
         goto failed;
+    }
     if (stream->rt_enabled &&
         (FAILED(hr = set_stream_state(stream, KSSTATE_ACQUIRE)) ||
          FAILED(hr = set_stream_state(stream, KSSTATE_PAUSE))))
@@ -3127,6 +3133,53 @@ static BOOL shared_render_transport_software_gains(void *transport, float *gains
     return hardware_volume;
 }
 
+static HRESULT request_shared_render_host(DWORD endpoint_index, const WAVEFORMATEXTENSIBLE *format)
+{
+    AUDIO_ENGINE_HOST_REQUEST request;
+    AUDIO_ENGINE_HOST_REPLY reply;
+    DWORD read = 0, mode;
+    HANDLE pipe;
+    char id[17];
+    char *end;
+    HRESULT hr;
+
+    if (!ks_endpoint_id(eRender, endpoint_index, id, sizeof(id)))
+        return AUDCLNT_E_DEVICE_INVALIDATED;
+    ZeroMemory(&request, sizeof(request));
+    request.Version = AUDIO_ENGINE_HOST_VERSION;
+    request.EndpointIndex = endpoint_index;
+    request.EndpointId = _strtoui64(id, &end, 16);
+    request.Format = *format;
+
+    /* Without FILE_APPEND_DATA, which would let the caller create instances of the pipe */
+    for (;;)
+    {
+        pipe = CreateFileW(AUDIO_ENGINE_HOST_PIPE_NAME,
+                           FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
+                           0, NULL, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
+        if (pipe != INVALID_HANDLE_VALUE || GetLastError() != ERROR_PIPE_BUSY ||
+            !WaitNamedPipeW(AUDIO_ENGINE_HOST_PIPE_NAME, AUDIO_ENGINE_HOST_WAIT_MS))
+            break;
+    }
+    if (pipe == INVALID_HANDLE_VALUE)
+    {
+        WARN("The audio service does not play endpoint %lu, error %lu\n", endpoint_index, GetLastError());
+        return HRESULT_FROM_WIN32(GetLastError());
+    }
+    mode = PIPE_READMODE_MESSAGE;
+    if (!SetNamedPipeHandleState(pipe, &mode, NULL, NULL) ||
+        !TransactNamedPipe(pipe, &request, sizeof(request), &reply, sizeof(reply), &read, NULL))
+    {
+        hr = HRESULT_FROM_WIN32(GetLastError());
+        CloseHandle(pipe);
+        return hr;
+    }
+    CloseHandle(pipe);
+    if (read != sizeof(reply))
+        return E_UNEXPECTED;
+    return reply.Status;
+}
+
 static const struct reactos_render_transport_ops shared_render_transport_ops =
 {
     create_shared_render_transport,
@@ -3139,7 +3192,45 @@ static const struct reactos_render_transport_ops shared_render_transport_ops =
     shared_render_transport_completed_frames,
     shared_render_transport_queue_frames,
     shared_render_transport_software_gains,
+    request_shared_render_host,
 };
+
+static const struct reactos_render_transport_ops hosted_render_transport_ops =
+{
+    create_shared_render_transport,
+    destroy_shared_render_transport,
+    start_shared_render_transport,
+    stop_shared_render_transport,
+    shared_render_transport_writable_frames,
+    shared_render_transport_period_frames,
+    shared_render_transport_lead_periods,
+    shared_render_transport_completed_frames,
+    shared_render_transport_queue_frames,
+    shared_render_transport_software_gains,
+    NULL,
+};
+
+HRESULT WINAPI ReactOSAudioEngineHost(DWORD session_id, const AUDIO_ENGINE_HOST_REQUEST *request, HANDLE ready_event)
+{
+    char id[17];
+    DWORD index;
+    HRESULT hr;
+
+    if (!request || request->Version != AUDIO_ENGINE_HOST_VERSION)
+        return E_INVALIDARG;
+    snprintf(id, sizeof(id), "%08x%08x", (UINT)(request->EndpointId >> 32), (UINT)request->EndpointId);
+    if (!ks_find_endpoint(eRender, id, &index) || index != request->EndpointIndex)
+    {
+        ERR("Endpoint %s is not endpoint %lu here\n", id, request->EndpointIndex);
+        return AUDCLNT_E_DEVICE_INVALIDATED;
+    }
+
+    reactos_audio_set_session(session_id);
+    hr = reactos_shared_render_host(request->EndpointIndex, &request->Format, &hosted_render_transport_ops, ready_event);
+    if (FAILED(hr))
+        ERR("Cannot play endpoint %lu for session %lu: 0x%08lx\n", request->EndpointIndex, session_id, hr);
+    return hr;
+}
 
 BOOL reactos_audio_driver_init(DriverFuncs *driver)
 {
@@ -3391,7 +3482,7 @@ static NTSTATUS reactos_create_stream(struct create_stream_params *params)
         }
         if (FAILED(hr = open_stream_pin(stream)))
         {
-            params->result = hr;
+            params->result = hr == E_ACCESSDENIED ? AUDCLNT_E_ENDPOINT_CREATE_FAILED : hr;
             goto failed;
         }
     }
