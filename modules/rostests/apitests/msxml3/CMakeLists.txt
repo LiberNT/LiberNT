@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     AttributeXml.c
+    SchemaQName.c
     testlist.c)
 
 add_executable(msxml3_apitest ${SOURCE})

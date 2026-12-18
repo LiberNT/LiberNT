@@ -5750,7 +5750,7 @@ xmlSchemaPValAttrNodeQNameValue(xmlSchemaParserCtxtPtr ctxt,
 				       const xmlChar **uri,
 				       const xmlChar **local)
 {
-    const xmlChar *pref;
+    const xmlChar *pref, *end;
     xmlNsPtr ns;
     int len, ret;
 
@@ -5768,7 +5768,13 @@ xmlSchemaPValAttrNodeQNameValue(xmlSchemaParserCtxtPtr ctxt,
     } else if (ret < 0)
 	return (-1);
 
-    if (!strchr((char *) value, ':')) {
+    while (IS_BLANK_CH(*value))
+        value++;
+    end = value + xmlStrlen(value);
+    while (end > value && IS_BLANK_CH(end[-1]))
+        end--;
+    *local = xmlSplitQName3(value, &len);
+    if (*local == NULL) {
 	ns = xmlSearchNs(attr->doc, attr->parent, NULL);
 	if (ns && ns->href && ns->href[0])
 	    *uri = xmlDictLookup(ctxt->dict, ns->href, -1);
@@ -5781,15 +5787,13 @@ xmlSchemaPValAttrNodeQNameValue(xmlSchemaParserCtxtPtr ctxt,
 	    */
 	    *uri = ctxt->targetNamespace;
 	}
-	*local = xmlDictLookup(ctxt->dict, value, -1);
-	return (0);
+	*local = xmlDictLookup(ctxt->dict, value, end - value);
+	return (*local == NULL ? -1 : 0);
     }
-    /*
-    * At this point xmlSplitQName3 has to return a local name.
-    */
-    *local = xmlSplitQName3(value, &len);
-    *local = xmlDictLookup(ctxt->dict, *local, -1);
+    *local = xmlDictLookup(ctxt->dict, *local, end - *local);
     pref = xmlDictLookup(ctxt->dict, value, len);
+    if (*local == NULL || pref == NULL)
+        return (-1);
     ns = xmlSearchNs(attr->doc, attr->parent, pref);
     if (ns == NULL) {
 	xmlSchemaPSimpleTypeErr(ctxt,
