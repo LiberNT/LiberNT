@@ -135,6 +135,7 @@ list(APPEND SOURCE
     GetEnvironmentVariable.c
     GetFinalPathNameByHandle.c
     GetLocaleInfo.c
+    GetBinaryType.c
     GetModuleFileName.c
     GetNumberOfConsoleMouseButtons.c
     GetNumaNodeProcessorMaskEx.c
