@@ -112,6 +112,22 @@ class Table(unittest.TestCase):
         self.assertEqual(table(body + "\nWindows 11 is not applicable: the test is a host test.\n")[0],
                          [("table_no_windows", None)])
 
+    def test_libernt_cells_are_checks_and_failures(self):
+        self.assertEqual(table(TABLE.replace("12 / 3", "3 failures"))[0], [("table_format", "3 failures")])
+        self.assertEqual(table(TABLE.replace("| 12 / 0 |\n", "| |\n"))[0], [("table_format", "")])
+        self.assertEqual(table(TABLE.replace("12 / 3", "8,819 / 202"))[0], [])
+        self.assertEqual(table(TABLE.replace("12 / 3", "12/3"))[0], [])
+
+    def test_windows_cell_is_never_empty(self):
+        for blank in ("", "-", "\u2014"):
+            self.assertEqual(table(TABLE.replace("| 12 / 0 | 12 / 3", "| %s | 12 / 3" % blank))[0],
+                             [("table_windows_empty", "ntdll_apitest RtlFoo")])
+
+    def test_template_row_reports_only_the_placeholders(self):
+        body = ("| Test | Windows 11 | LiberNT before | LiberNT after |\n|---|---|---|---|\n"
+                "| | checks / failures | checks / failures | checks / failures |\n")
+        self.assertEqual(table(body)[0], [("table_placeholder", "checks / failures")])
+
     def test_windows_cell_gives_the_reason(self):
         body = ("| Test | Windows 11 | LiberNT before | LiberNT after |\n|---|---|---|---|\n"
                 "| host test | n/a: compiles LiberNT's own driver | 3 / 1 | 3 / 0 |\n")

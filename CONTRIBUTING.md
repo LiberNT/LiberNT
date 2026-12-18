@@ -59,7 +59,7 @@ Before you open it:
 
 - Build amd64, i386 and arm64, not only the architecture you work on.
 - Boot or run the tests that cover your change, and say in the pull request what you ran.
-- Put a table of those tests in the description, from runs of the same test binary: Windows 11, LiberNT before your change and LiberNT after it, with the checks and failures of each. "Before" must show the bug. Keep the Windows 11 column even when a test cannot run there, and write why in its cell.
+- Put a table of those tests in the description, from runs of the same test binary: Windows 11, LiberNT before your change and LiberNT after it, each cell as `checks / failures`, for example `3 / 2`. "Before" must show the bug. Keep the Windows 11 column even when a test cannot run there, and write why in its cell, for example `n/a (host-native)`.
 - Keep architecture-specific code in the architecture layer. See [Architecture neutrality](AGENTS.md#architecture-neutrality).
 
 A bot checks the title, the commit messages, the test table and the AI assistance section of every pull request, and requests changes until they follow these rules.

@@ -35,6 +35,8 @@ AFTER = re.compile(r"\b(after|fixed|patched|with the (fix|change)|this (pr|pull 
 SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
 NOT_RUN = re.compile(r"^(not run\b|tbd\b|todo\b|pending\b|\?+$)", re.I)
 PLACEHOLDER = re.compile(r"^checks\s*/\s*failures$", re.I)
+RESULT = re.compile(r"^\d[\d,]*\s*/\s*\d[\d,]*$")
+EMPTY_CELL = re.compile(r"^[-\u2013\u2014\s]*$")
 EXEMPT = re.compile(r"^\W*no test table\s*:\s*(\S.*?)\s*$", re.I | re.M)
 WINDOWS = re.compile(r"\bwin(dows)?\s*11\b|\bwindows pe\b", re.I)
 COMMITS_SHOWN = 10
@@ -151,15 +153,28 @@ def check_table(body, needed):
         if not (any(BEFORE.search(h) for h in header) and any(AFTER.search(h) for h in header)):
             continue
         findings = []
-        if not any(WINDOWS.search(h) for h in header):
+        windows = next((i for i, h in enumerate(header) if WINDOWS.search(h)), None)
+        before = next((i for i, h in enumerate(header) if i != windows and BEFORE.search(h)), None)
+        after = next((i for i, h in enumerate(header) if i not in (windows, before) and AFTER.search(h)), None)
+        if windows is None:
             findings.append(("table_no_windows", None))
-        cells = [re.sub(r"[`*_]", "", c).strip() for row in rows for c in row[1:]]
+        rows = [[re.sub(r"[`*]|^_+|_+$", "", c.strip()).strip() for c in row] for row in rows]
+        cells = [c for row in rows for c in row[1:]]
         placeholder = next((c for c in cells if PLACEHOLDER.match(c)), None)
         if placeholder:
             findings.append(("table_placeholder", placeholder))
         not_run = next((c for c in cells if NOT_RUN.match(c)), None)
         if not_run:
             findings.append(("table_not_run", not_run))
+        cell = lambda row, i: row[i] if i is not None and i < len(row) else ""
+        reported = lambda c: PLACEHOLDER.match(c) or NOT_RUN.match(c)
+        wrong = next((cell(row, i) for row in rows for i in (before, after)
+                      if i is not None and not reported(cell(row, i)) and not RESULT.match(cell(row, i))), None)
+        if wrong is not None:
+            findings.append(("table_format", wrong))
+        blank = next((row[0] for row in rows if windows is not None and EMPTY_CELL.match(cell(row, windows))), None)
+        if blank is not None:
+            findings.append(("table_windows_empty", blank))
         return findings, ("table_ok", ", ".join(h for h in header[1:] if h))
     if any(WINDOWS.search(h) or "libernt" in h.lower() for header, _ in found for h in header):
         return [("table_columns", None)], None
