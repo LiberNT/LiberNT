@@ -903,12 +903,17 @@ FormatPartition(
     {
         WCHAR PartitionPath[64];
         UNICODE_STRING PartitionPathU;
+        UNICODE_STRING LabelU;
 
         RtlStringCchCopyW(PartitionPath, ARRAYSIZE(PartitionPath), PartEntry->Volume->Info.DeviceName);
         RtlInitUnicodeString(&PartitionPathU, PartitionPath);
+        if (Label)
+            RtlInitUnicodeString(&LabelU, Label);
+        else
+            RtlInitUnicodeString(&LabelU, L"");
 
         Status = FormatF2fsProvider(&PartitionPathU, PartEntry->SectorCount.QuadPart, MediaFlag,
-                                    Label, QuickFormat, ClusterSize, Callback);
+                                    &LabelU, QuickFormat, ClusterSize, Callback);
         if (!NT_SUCCESS(Status))
             return Status;
 
