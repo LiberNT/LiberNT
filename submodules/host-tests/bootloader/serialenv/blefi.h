@@ -105,6 +105,11 @@ VOID
 FwDebugPrint(
     _In_ PCSTR Text);
 
+VOID
+FwDebugAnnounce(
+    _In_ PCSTR Application,
+    _In_ BOOLEAN NewLog);
+
 ULONG
 UdpLogOpen(VOID);
 

@@ -309,6 +309,27 @@ CheckBytes(
     return 1;
 }
 
+static int
+ContainsBytes(
+    const UCHAR* Bytes,
+    SIZE_T Length,
+    const char* Needle)
+{
+    SIZE_T NeedleLength = strlen(Needle);
+    SIZE_T i;
+
+    if (Length < NeedleLength)
+        return 0;
+
+    for (i = 0; i + NeedleLength <= Length; i++)
+    {
+        if (memcmp(Bytes + i, Needle, NeedleLength) == 0)
+            return 1;
+    }
+
+    return 0;
+}
+
 static void
 WriteThroughBootPaths(VOID)
 {
@@ -411,6 +432,32 @@ main(
             fprintf(stderr, "firmware writer was not called\n");
             Failed = 1;
         }
+    }
+
+    /* The port inventory of the announcement follows the same direct-port exclusion. */
+    FirmwareWriteCalls = 0;
+    FirmwareLength = 0;
+    SecondLength = 0;
+    FwDebugAnnounce("test", FALSE);
+
+    if (!CpInitializeFails)
+    {
+        if (FirmwareWriteCalls != 0 || FirmwareLength != 0)
+        {
+            fprintf(stderr, "announcement wrote to firmware COM1: %lu calls %zu bytes want none\n",
+                    (unsigned long)FirmwareWriteCalls, FirmwareLength);
+            Failed = 1;
+        }
+        if (PortCount == 2 && Mirror && !ContainsBytes(SecondBytes, SecondLength, "Serial port"))
+        {
+            fprintf(stderr, "the mirrored firmware port did not carry the port inventory\n");
+            Failed = 1;
+        }
+    }
+    else if (!ContainsBytes(FirmwareBytes, FirmwareLength, "Serial port"))
+    {
+        fprintf(stderr, "the firmware port did not carry the port inventory\n");
+        Failed = 1;
     }
 
     if (Failed)

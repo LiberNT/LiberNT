@@ -538,6 +538,7 @@ FwDebugAnnounce(
 {
     CHAR Line[UEFI_SERIAL_LINE_CHARS], Name[UEFI_SERIAL_LINE_CHARS / 2];
     ULONG Port, Adapters, i;
+    BOOLEAN Direct;
 
     if (!FwDebugEnabled || BootServicesExitedFlag)
         return;
@@ -545,6 +546,8 @@ FwDebugAnnounce(
     BootLogStart(NewLog);
     if (!UefiSerialProbed)
         UefiSerialProbe();
+
+    Direct = FwArchHasDirectSerial();
 
     RtlStringCchPrintfA(Line,
                         RTL_NUMBER_OF(Line),
@@ -570,6 +573,10 @@ FwDebugAnnounce(
                             UefiSerialPorts[Port]->Mode ? (ULONGLONG)UefiSerialPorts[Port]->Mode->BaudRate : 0ULL);
         for (i = 0; i < UefiSerialCount; i++)
         {
+            /* Do not write through the UART owned by the direct writer. */
+            if (Direct && UefiSerialPortIsCom1[i])
+                continue;
+
             UefiSerialWritePort(i, Line);
             UefiSerialWritePort(i, i == Port ? " <- this port\n" : "\n");
         }
