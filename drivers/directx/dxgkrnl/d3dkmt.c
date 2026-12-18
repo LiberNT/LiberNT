@@ -11248,7 +11248,7 @@ DxgkSetProcessSchedulingPriorityClass(
     ExAcquireFastMutex(&DxgkProcessPriorityLock);
     /* Process cleanup takes this same lock after ExitStatus is published.
      * A racing setter must not recreate a record after that cleanup. */
-    if (PsGetProcessExitStatus(Process) != STATUS_PENDING)
+    if (DxgkIsProcessExiting(Process))
     {
         ExReleaseFastMutex(&DxgkProcessPriorityLock);
         if (Referenced)

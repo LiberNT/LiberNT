@@ -18465,8 +18465,7 @@ DxgkpVidMmEnterProcessBudgetGate(
         InsertTailList(&DxgkVidMmProcessBudgetGateListHead, &Gate->Link);
     }
 
-    ProcessAlreadyExiting =
-        PsGetProcessExitStatus(Process) != STATUS_PENDING;
+    ProcessAlreadyExiting = DxgkIsProcessExiting(Process);
     if (Gate == NULL)
     {
         *OutStatus = ProcessAlreadyExiting
