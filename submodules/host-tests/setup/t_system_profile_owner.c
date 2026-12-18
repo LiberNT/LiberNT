@@ -8,6 +8,12 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <intrin.h>
+/* rtl.h declares these as functions */
+#undef _byteswap_ushort
+#undef _byteswap_ulong
+#undef _byteswap_uint64
+
 /* The host C library has its own sockets types: keep winsock2.h out */
 #define WIN32_LEAN_AND_MEAN
 #include "dll/win32/userenv/profile.c"
