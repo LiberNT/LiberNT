@@ -10,6 +10,8 @@ extern void func_DesignMode(void);
 extern void func_DispatcherQueue(void);
 extern void func_HString(void);
 extern void func_HttpClient(void);
+extern void func_HttpContentSignature(void);
+extern void func_HttpResponseMetadata(void);
 extern void func_Language(void);
 extern void func_MediaSessionManager(void);
 extern void func_NotificationData(void);
@@ -23,6 +25,7 @@ extern void func_ToastHistory(void);
 extern void func_ToastHistoryChild(void);
 extern void func_ToastNotification(void);
 extern void func_ToastShell(void);
+extern void func_TypeRefProperties(void);
 extern void func_ValueSet(void);
 extern void func_XmlDocument(void);
 
@@ -37,6 +40,8 @@ const struct test winetest_testlist[] =
     { "DispatcherQueue", func_DispatcherQueue },
     { "HString", func_HString },
     { "HttpClient", func_HttpClient },
+    { "HttpContentSignature", func_HttpContentSignature },
+    { "HttpResponseMetadata", func_HttpResponseMetadata },
     { "Language", func_Language },
     { "MediaSessionManager", func_MediaSessionManager },
     { "NotificationData", func_NotificationData },
@@ -50,6 +55,7 @@ const struct test winetest_testlist[] =
     { "ToastHistoryChild", func_ToastHistoryChild },
     { "ToastNotification", func_ToastNotification },
     { "ToastShell", func_ToastShell },
+    { "TypeRefProperties", func_TypeRefProperties },
     { "ValueSet", func_ValueSet },
     { "XmlDocument", func_XmlDocument },
 
