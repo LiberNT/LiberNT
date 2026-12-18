@@ -3317,32 +3317,60 @@ RtlUnicodeStringPrintfEx(
     _In_ NTSTRSAFE_PCWSTR pszFormat, ...)
 {
     NTSTATUS Status;
-    size_t cchFinalLength;
-    size_t cchRemaining;
+    PWSTR pszDest = NULL;
+    PWSTR pszDestEnd = NULL;
+    size_t cchDest = 0;
+    size_t cbDest = 0;
+    size_t cchFinalLength = 0;
+    size_t cchRemaining = 0;
     va_list argList;
 
-    va_start(argList, pszFormat);
+    Status = RtlUnicodeStringValidateEx(DestinationString, dwFlags);
+    if (NT_SUCCESS(Status))
+    {
+        if (pszFormat == NULL)
+        {
+            if (dwFlags & STRSAFE_IGNORE_NULLS)
+                pszFormat = L"";
+            else
+                Status = STATUS_INVALID_PARAMETER;
+        }
+    }
 
-    Status = RtlpStringVPrintfExWorkerW(DestinationString->Buffer,
-        DestinationString->MaximumLength / sizeof(WCHAR),
-        DestinationString->MaximumLength,
-        &RemainingString->Buffer,
-        &cchRemaining,
-        dwFlags,
-        pszFormat,
-        &cchFinalLength,
-        argList);
+    if (NT_SUCCESS(Status))
+    {
+        if (DestinationString)
+        {
+            pszDest = DestinationString->Buffer;
+            cchDest = DestinationString->MaximumLength / sizeof(WCHAR);
+            cbDest = DestinationString->MaximumLength;
+        }
 
-    va_end(argList);
+        va_start(argList, pszFormat);
+
+        Status = RtlpStringVPrintfExWorkerW(pszDest,
+            cchDest,
+            cbDest,
+            &pszDestEnd,
+            &cchRemaining,
+            dwFlags,
+            pszFormat,
+            &cchFinalLength,
+            argList);
+
+        va_end(argList);
+    }
 
     if (Status == STATUS_BUFFER_OVERFLOW || NT_SUCCESS(Status))
     {
-        DestinationString->Length = (USHORT)(cchFinalLength * sizeof(WCHAR));
+        if (DestinationString)
+            DestinationString->Length = (USHORT)(cchFinalLength * sizeof(WCHAR));
 
         if (RemainingString)
         {
             RemainingString->Length = 0;
-            RemainingString->MaximumLength = (USHORT)cchRemaining * sizeof(WCHAR);
+            RemainingString->MaximumLength = (USHORT)(cchRemaining * sizeof(WCHAR));
+            RemainingString->Buffer = pszDestEnd;
         }
     }
 
