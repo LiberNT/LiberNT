@@ -193,6 +193,7 @@ WEAK UCHAR _bittest64(LONG64 const *Base, LONG64 Bit) { return (UCHAR)((Base[Bit
 WEAK UCHAR _bittestandset64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] |= (LONG64)(1ULL << (Bit & 63)); return Old; }
 WEAK UCHAR _bittestandreset64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] &= (LONG64)~(1ULL << (Bit & 63)); return Old; }
 WEAK UCHAR _bittestandcomplement64(LONG64 *Base, LONG64 Bit) { UCHAR Old = _bittest64(Base, Bit); Base[Bit >> 6] ^= (LONG64)(1ULL << (Bit & 63)); return Old; }
+WEAK ULONG64 _byteswap_uint64(ULONG64 Value) { return __builtin_bswap64(Value); }
 
 /* Debug output and checks */
 WEAK ULONG vDbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, va_list ap)
