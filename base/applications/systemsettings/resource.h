@@ -518,6 +518,10 @@
 #define IDS_DUPLICATE_FROM_DESC        1009
 #define IDS_DISPLAY_NUMBER             1010
 #define IDS_OPT_LOOK_GROUP             1011
+#define IDS_AUDIO_FORMAT               1020
+#define IDS_AUDIO_FORMAT_DESC          1021
+#define IDS_FORMAT_IN_CONTAINER        1022
+#define IDS_FORMAT_PLAIN               1023
 #define IDS_SIGNIN_EXTRA               511
 #define IDS_REQUIRE_SIGNIN             512
 #define IDS_REQUIRE_SIGNIN_DESC        513

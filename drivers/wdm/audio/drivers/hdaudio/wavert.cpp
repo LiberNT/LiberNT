@@ -470,8 +470,8 @@ VOID CHdaWaveRT::BuildDescriptor()
 {
     const HDACODEC_ENDPOINT *Info = &m_Adapter->Endpoint(m_Index)->Info;
     ULONG Rate, Container;
-    PCPIN_DESCRIPTOR *Stream = &m_Pins[HDA_WAVE_PIN_STREAM(m_Render)];
-    PCPIN_DESCRIPTOR *Bridge = &m_Pins[HDA_WAVE_PIN_BRIDGE(m_Render)];
+    PCPIN_DESCRIPTOR *Stream = &m_Pins[HDA_WAVE_PIN_STREAM];
+    PCPIN_DESCRIPTOR *Bridge = &m_Pins[HDA_WAVE_PIN_BRIDGE];
 
     for (Rate = 0; Rate < Info->RateCount; Rate++)
     {
@@ -513,8 +513,8 @@ VOID CHdaWaveRT::BuildDescriptor()
     Bridge->KsPinDescriptor.Category = &KSCATEGORY_AUDIO;
 
     m_Nodes[0].Type = m_Render ? &KSNODETYPE_DAC : &KSNODETYPE_ADC;
-    m_Connections[0] = { PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_STREAM(TRUE) : HDA_WAVE_PIN_BRIDGE(FALSE)), 0, 1 };
-    m_Connections[1] = { 0, 0, PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_BRIDGE(TRUE) : HDA_WAVE_PIN_STREAM(FALSE)) };
+    m_Connections[0] = { PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_STREAM : HDA_WAVE_PIN_BRIDGE), 0, 1 };
+    m_Connections[1] = { 0, 0, PCFILTER_NODE, static_cast<ULONG>(m_Render ? HDA_WAVE_PIN_BRIDGE : HDA_WAVE_PIN_STREAM) };
 
     m_Filter.Version = 0;
     m_Filter.AutomationTable = NULL;
@@ -545,7 +545,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRT::DataRangeIntersection(ULONG PinId, PKSDATARA
     PKSDATAFORMAT_WAVEFORMATEXTENSIBLE Result = (PKSDATAFORMAT_WAVEFORMATEXTENSIBLE)ResultantFormat;
     ULONG Channels, Bits, Container, Rate;
 
-    if (PinId != HDA_WAVE_PIN_STREAM(m_Render))
+    if (PinId != HDA_WAVE_PIN_STREAM)
         return STATUS_NO_MATCH;
     if (!IsEqualGUIDAligned(DataRange->MajorFormat, KSDATAFORMAT_TYPE_AUDIO) &&
         !IsEqualGUIDAligned(DataRange->MajorFormat, KSDATAFORMAT_TYPE_WILDCARD))
@@ -622,7 +622,7 @@ STDMETHODIMP_(NTSTATUS) CHdaWaveRT::NewStream(PMINIPORTWAVERTSTREAM *Stream, PPO
     NTSTATUS Status;
 
     *Stream = NULL;
-    if (Pin != HDA_WAVE_PIN_STREAM(m_Render) || Capture != (BOOLEAN)!m_Render)
+    if (Pin != HDA_WAVE_PIN_STREAM || Capture != (BOOLEAN)!m_Render)
         return STATUS_INVALID_PARAMETER;
     if (Format == NULL || !HdaFormatSupported(&m_Adapter->Endpoint(m_Index)->Info, Format))
         return STATUS_NO_MATCH;

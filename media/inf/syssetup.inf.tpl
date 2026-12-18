@@ -25,13 +25,13 @@ keyboard.inf
 legcydrv.inf
 machine.inf
 monitor.inf
+c_media.inf
 msmouse.inf
 NET_NIC.inf
 msports.inf
 scsi.inf
 unknown.inf
 usbport.inf
-audio.inf
 
 [RegistrationPhase2]
 RegisterDlls=OleControlDlls

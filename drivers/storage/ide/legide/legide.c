@@ -28,6 +28,8 @@
 
 #define IDE_DRIVE_SELECT        0xA0
 
+#define CHANNEL_PCAT_RESOURCE_COUNT    3
+
 #define ATA_READ(Port)          READ_PORT_UCHAR((Port))
 #define ATA_WRITE(Port, Value)  WRITE_PORT_UCHAR((Port), (Value))
 #define ATA_IO_WAIT()           KeStallExecutionProcessor(1)
@@ -282,10 +284,6 @@ AtaLegacyChannelPresent(
 {
     ULONG i;
 
-    /* Check for the PC-98 on-board IDE interface */
-    if (IsNEC_98)
-        return (ATA_READ((PUCHAR)0x432) != 0xFF);
-
     /*
      * The only reliable way to detect the legacy IDE channel
      * is to check for devices attached to the bus.
@@ -341,62 +339,25 @@ AtaLegacyChannelBuildResources(
 {
     PCONFIGURATION_INFORMATION ConfigInfo = IoGetConfigurationInformation();
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
-    ULONG i;
 
     Descriptor = &ResourceList->List[0].PartialResourceList.PartialDescriptors[0];
 
-    if (IsNEC_98)
-    {
-        if (ConfigInfo->AtDiskPrimaryAddressClaimed || ConfigInfo->AtDiskSecondaryAddressClaimed)
-            return FALSE;
+    if (LegacyChannel->IoBase == 0x1F0 && ConfigInfo->AtDiskPrimaryAddressClaimed)
+        return FALSE;
 
-#define CHANNEL_PC98_RESOURCE_COUNT    12
-        /*
-         * Make a resource list for the internal IDE interface:
-         *
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:640, Len 1
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:74C, Len 1
-         * [ShareDisposition 1, Flags 1]  INT: Lev 9 Vec 9 Aff FFFFFFFF
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:642, Len 1
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:644, Len 1
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:646, Len 1
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:648, Len 1
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:64A, Len 1
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:64C, Len 1
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:64E, Len 1
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:432, Len 2
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:435, Len 1
-         */
-        AtaLegacyMakePortResource(Descriptor++, 0x640, 1);
-        AtaLegacyMakePortResource(Descriptor++, 0x74C, 1);
-        AtaLegacyMakeInterruptResource(Descriptor++, 9);
-        for (i = 0; i < 7; ++i)
-        {
-            AtaLegacyMakePortResource(Descriptor++, 0x642 + i * 2, 1);
-        }
-        AtaLegacyMakePortResource(Descriptor++, 0x432, 2);
-        AtaLegacyMakePortResource(Descriptor++, 0x435, 1);
-    }
-    else
-    {
-        if (LegacyChannel->IoBase == 0x1F0 && ConfigInfo->AtDiskPrimaryAddressClaimed)
-            return FALSE;
+    if (LegacyChannel->IoBase == 0x170 && ConfigInfo->AtDiskSecondaryAddressClaimed)
+        return FALSE;
 
-        if (LegacyChannel->IoBase == 0x170 && ConfigInfo->AtDiskSecondaryAddressClaimed)
-            return FALSE;
-
-#define CHANNEL_PCAT_RESOURCE_COUNT    3
-        /*
-         * For example, the following resource list is created for the primary IDE channel:
-         *
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:1F0, Len 8
-         * [ShareDisposition 1, Flags 11] IO:  Start 0:3F6, Len 1
-         * [ShareDisposition 1, Flags 1]  INT: Lev A Vec A Aff FFFFFFFF
-         */
-        AtaLegacyMakePortResource(Descriptor++, LegacyChannel->IoBase, 8);
-        AtaLegacyMakePortResource(Descriptor++, LegacyChannel->IoBase + 0x206, 1);
-        AtaLegacyMakeInterruptResource(Descriptor++, LegacyChannel->Irq);
-    }
+    /*
+     * For example, the following resource list is created for the primary IDE channel:
+     *
+     * [ShareDisposition 1, Flags 11] IO:  Start 0:1F0, Len 8
+     * [ShareDisposition 1, Flags 11] IO:  Start 0:3F6, Len 1
+     * [ShareDisposition 1, Flags 1]  INT: Lev A Vec A Aff FFFFFFFF
+     */
+    AtaLegacyMakePortResource(Descriptor++, LegacyChannel->IoBase, 8);
+    AtaLegacyMakePortResource(Descriptor++, LegacyChannel->IoBase + 0x206, 1);
+    AtaLegacyMakeInterruptResource(Descriptor++, LegacyChannel->Irq);
 
     return TRUE;
 }
@@ -415,18 +376,11 @@ AtaLegacyChannelTranslateResources(
     Descriptor = &ResourceList->List[0].PartialResourceList.PartialDescriptors[0];
 
     /* Move on to the interrupt descriptor */
-    if (IsNEC_98)
-    {
-        Descriptor += 2;
-    }
-    else
-    {
-        Descriptor->u.Port.Start.QuadPart = (ULONG_PTR)CommandPortBase;
-        ++Descriptor;
+    Descriptor->u.Port.Start.QuadPart = (ULONG_PTR)CommandPortBase;
+    ++Descriptor;
 
-        Descriptor->u.Port.Start.QuadPart = (ULONG_PTR)ControlPortBase;
-        ++Descriptor;
-    }
+    Descriptor->u.Port.Start.QuadPart = (ULONG_PTR)ControlPortBase;
+    ++Descriptor;
     ASSERT(Descriptor->Type == CmResourceTypeInterrupt);
 
     Descriptor->u.Interrupt.Vector = HalGetInterruptVector(Isa,
@@ -487,10 +441,6 @@ AtaLegacyClaimHardwareResources(
                                           NULL,
                                           0,
                                           &ConflictDetected);
-    /* HACK: We really need to fix a number of resource bugs in the kernel */
-    if (IsNEC_98)
-        return TRUE;
-
     if (!NT_SUCCESS(Status) || ConflictDetected)
         return FALSE;
 
@@ -523,7 +473,6 @@ AtaLegacyDetectChannel(
     PVOID ControllerContext;
     IDE_REGISTERS Registers;
     NTSTATUS Status;
-    ULONG Spare;
 
     DPRINT("IDE Channel IO %lx, Irq %lu\n", LegacyChannel->IoBase, LegacyChannel->Irq);
 
@@ -543,47 +492,34 @@ AtaLegacyDetectChannel(
     IsAddressMmio[0] = FALSE;
     IsAddressMmio[1] = FALSE;
 
-    if (IsNEC_98)
+    Registers.Data = AtaLegacyTranslateBusAddress(LegacyChannel->IoBase,
+                                                  8,
+                                                  &IsAddressMmio[0]);
+    if (!Registers.Data)
     {
-        /* No translation required for the C-Bus I/O space */
-        Registers.Data = (PVOID)0x640;
-        Registers.Control = (PVOID)0x74C;
+        DPRINT("Failed to map command port\n");
 
-        Spare = 2;
+        Status = STATUS_UNSUCCESSFUL;
+        goto ReleaseResources;
     }
-    else
+
+    Registers.Control = AtaLegacyTranslateBusAddress(LegacyChannel->IoBase + 0x206,
+                                                     1,
+                                                     &IsAddressMmio[1]);
+    if (!Registers.Control)
     {
-        Registers.Data = AtaLegacyTranslateBusAddress(LegacyChannel->IoBase,
-                                                      8,
-                                                      &IsAddressMmio[0]);
-        if (!Registers.Data)
-        {
-            DPRINT("Failed to map command port\n");
+        DPRINT("Failed to map control port\n");
 
-            Status = STATUS_UNSUCCESSFUL;
-            goto ReleaseResources;
-        }
-
-        Registers.Control = AtaLegacyTranslateBusAddress(LegacyChannel->IoBase + 0x206,
-                                                         1,
-                                                         &IsAddressMmio[1]);
-        if (!Registers.Control)
-        {
-            DPRINT("Failed to map control port\n");
-
-            Status = STATUS_UNSUCCESSFUL;
-            goto ReleaseResources;
-        }
-
-        Spare = 1;
+        Status = STATUS_UNSUCCESSFUL;
+        goto ReleaseResources;
     }
-    Registers.Error       = (PVOID)((ULONG_PTR)Registers.Data + 1 * Spare);
-    Registers.SectorCount = (PVOID)((ULONG_PTR)Registers.Data + 2 * Spare);
-    Registers.LbaLow      = (PVOID)((ULONG_PTR)Registers.Data + 3 * Spare);
-    Registers.LbaMid      = (PVOID)((ULONG_PTR)Registers.Data + 4 * Spare);
-    Registers.LbaHigh     = (PVOID)((ULONG_PTR)Registers.Data + 5 * Spare);
-    Registers.Device      = (PVOID)((ULONG_PTR)Registers.Data + 6 * Spare);
-    Registers.Status      = (PVOID)((ULONG_PTR)Registers.Data + 7 * Spare);
+    Registers.Error       = (PVOID)((ULONG_PTR)Registers.Data + 1);
+    Registers.SectorCount = (PVOID)((ULONG_PTR)Registers.Data + 2);
+    Registers.LbaLow      = (PVOID)((ULONG_PTR)Registers.Data + 3);
+    Registers.LbaMid      = (PVOID)((ULONG_PTR)Registers.Data + 4);
+    Registers.LbaHigh     = (PVOID)((ULONG_PTR)Registers.Data + 5);
+    Registers.Device      = (PVOID)((ULONG_PTR)Registers.Data + 6);
+    Registers.Status      = (PVOID)((ULONG_PTR)Registers.Data + 7);
 
     if (!AtaLegacyChannelPresent(&Registers))
     {
@@ -780,43 +716,30 @@ DriverEntry(
     PCIIDEX_LEGACY_CONTROLLER_INTERFACE ControllerInferface = { 0 };
     ATA_LEGACY_CHANNEL LegacyChannel[4 + 1] = { 0 };
     PCM_RESOURCE_LIST ResourceList;
-    ULONG i, ListSize, ResourceCount;
+    ULONG i, ListSize;
     NTSTATUS Status;
 
     if (!AtaLegacyShouldDetectChannels(RegistryPath))
         return STATUS_CANCELLED;
 
-    if (IsNEC_98)
-    {
-        /* Internal IDE interface */
-        LegacyChannel[0].IoBase = 0x640;
-        LegacyChannel[0].Irq = 9;
+    /* Primary IDE channel */
+    LegacyChannel[0].IoBase = 0x1F0;
+    LegacyChannel[0].Irq = 14;
 
-        ResourceCount = CHANNEL_PC98_RESOURCE_COUNT;
-    }
-    else
-    {
-        /* Primary IDE channel */
-        LegacyChannel[0].IoBase = 0x1F0;
-        LegacyChannel[0].Irq = 14;
+    /* Secondary IDE channel */
+    LegacyChannel[1].IoBase = 0x170;
+    LegacyChannel[1].Irq = 15;
 
-        /* Secondary IDE channel */
-        LegacyChannel[1].IoBase = 0x170;
-        LegacyChannel[1].Irq = 15;
+    /* Tertiary IDE channel */
+    LegacyChannel[2].IoBase = 0x1E8;
+    LegacyChannel[2].Irq = 11;
 
-        /* Tertiary IDE channel */
-        LegacyChannel[2].IoBase = 0x1E8;
-        LegacyChannel[2].Irq = 11;
-
-        /* Quaternary IDE channel */
-        LegacyChannel[3].IoBase = 0x168;
-        LegacyChannel[3].Irq = 10;
-
-        ResourceCount = CHANNEL_PCAT_RESOURCE_COUNT;
-    }
+    /* Quaternary IDE channel */
+    LegacyChannel[3].IoBase = 0x168;
+    LegacyChannel[3].Irq = 10;
 
     ListSize = FIELD_OFFSET(CM_RESOURCE_LIST, List[0].PartialResourceList.PartialDescriptors) +
-               sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR) * ResourceCount;
+               sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR) * CHANNEL_PCAT_RESOURCE_COUNT;
 
     ResourceList = ExAllocatePoolZero(PagedPool, ListSize, ATAPORT_TAG);
     if (!ResourceList)
@@ -829,7 +752,7 @@ DriverEntry(
     ResourceList->List[0].BusNumber = 0;
     ResourceList->List[0].PartialResourceList.Version = 1;
     ResourceList->List[0].PartialResourceList.Revision = 1;
-    ResourceList->List[0].PartialResourceList.Count = ResourceCount;
+    ResourceList->List[0].PartialResourceList.Count = CHANNEL_PCAT_RESOURCE_COUNT;
 
     Status = STATUS_NOT_FOUND;
 

@@ -23,6 +23,8 @@ NTSTATUS NTAPI RtlWriteRegistryValue(ULONG RelativeTo, PCWSTR Path, PCWSTR Value
 {
     return STATUS_SUCCESS;
 }
+#else
+RTL_TIME_ZONE_INFORMATION ExpTimeZoneInfo;
 #endif
 
 static const WCHAR One[4] = L"1\0\0";

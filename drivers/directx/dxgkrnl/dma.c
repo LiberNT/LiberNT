@@ -21,6 +21,7 @@
 #include "vidmm.h"
 #include "vidpn.h"
 #include "vidsch.h"
+#include "display_core.h"
 #include <libernt/drivers/directx/softgpu_2d_shared.h>
 
 /* ========================================================================
@@ -1309,6 +1310,9 @@ DxgkpPresent(
     BOOLEAN                  DestinationIsInternal = FALSE;
     BOOLEAN                  WindowTargetIssued = FALSE;
     DXGKRNL_WINDOW_BLT_TARGET WindowTarget;
+    D3DDDI_VIDEO_PRESENT_SOURCE_ID PrimarySourceId = D3DDDI_ID_UNINITIALIZED;
+    ULONG                    ModeWidth;
+    ULONG                    ModeHeight;
 
     PAGED_CODE();
 
@@ -1367,15 +1371,20 @@ DxgkpPresent(
     Entry.FlipInterval   = pPresent->FlipInterval;
     Entry.DoNotWait      = pPresent->Flags.FlipDoNotWait;
 
-    /*
-     * Determine the VidPn source.  If RestrictVidPnSource is set, use the
-     * caller-specified VidPnSourceId.  Otherwise default to source 0
-     * (the primary display).
-     */
-    if (pPresent->Flags.RestrictVidPnSource)
-        Entry.VidPnSourceId = pPresent->VidPnSourceId;
-    else
-        Entry.VidPnSourceId = 0;
+    if (pPresent->Flags.Flip && Entry.hSource != 0)
+    {
+        PDXGKVMM_ALLOCATION Primary = NULL;
+
+        if (NT_SUCCESS(DxgkVidMmReferenceAllocation((HANDLE)(ULONG_PTR)Entry.hSource, Adapter, Device, &Primary)))
+        {
+            PrimarySourceId = Primary->PrimaryVidPnSourceId;
+            ASSERT(PrimarySourceId == D3DDDI_ID_UNINITIALIZED || PrimarySourceId < Adapter->NumberOfVideoPresentSources);
+            DxgkVidMmDereferenceAllocation(Primary);
+        }
+    }
+    Entry.VidPnSourceId = DxgkPresentCoreResolveSource(pPresent->Flags.Flip, pPresent->Flags.RestrictVidPnSource,
+                                                       pPresent->VidPnSourceId, PrimarySourceId != D3DDDI_ID_UNINITIALIZED,
+                                                       PrimarySourceId);
 
     Entry.Window = (ULONG_PTR)pPresent->hWindow;
     Entry.CompositorGeneration = DxgkVidPnCaptureCompositorGeneration(
@@ -1385,33 +1394,6 @@ DxgkpPresent(
     {
         DxgkpReleasePresentEntry(&Entry);
         return STATUS_GRAPHICS_PRESENT_OCCLUDED;
-    }
-
-    /* Source rectangle. */
-    if (pPresent->Flags.SrcRectValid)
-    {
-        Entry.SrcRect = pPresent->SrcRect;
-    }
-    else
-    {
-        /* Default to the full committed display resolution. */
-        Entry.SrcRect.left   = 0;
-        Entry.SrcRect.top    = 0;
-        Entry.SrcRect.right  = (LONG)Entry.SharedSurface.CommittedWidth;
-        Entry.SrcRect.bottom = (LONG)Entry.SharedSurface.CommittedHeight;
-    }
-
-    /* Destination rectangle. */
-    if (pPresent->Flags.DstRectValid)
-    {
-        Entry.DstRect = pPresent->DstRect;
-    }
-    else
-    {
-        Entry.DstRect.left   = 0;
-        Entry.DstRect.top    = 0;
-        Entry.DstRect.right  = (LONG)Entry.SharedSurface.CommittedWidth;
-        Entry.DstRect.bottom = (LONG)Entry.SharedSurface.CommittedHeight;
     }
 
     /*
@@ -1506,6 +1488,22 @@ DxgkpPresent(
         DxgkpReleasePresentEntry(&Entry);
         return STATUS_INVALID_PARAMETER;
     }
+
+    ModeWidth = Entry.SharedSurface.CommittedWidth;
+    ModeHeight = Entry.SharedSurface.CommittedHeight;
+    if (DxgkPresentCoreFlipTakesSourceMode(pPresent->Flags.Flip, Entry.VidPnSourceId == Entry.SharedSurface.VidPnSourceId,
+                                           Entry.CompositorGeneration != 0,
+                                           PrimarySourceId != D3DDDI_ID_UNINITIALIZED && PrimarySourceId == Entry.VidPnSourceId))
+    {
+        Status = DxgkpGetSourceScanoutSize(Adapter, Entry.VidPnSourceId, Entry.CompositorGeneration, &ModeWidth, &ModeHeight);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpReleasePresentEntry(&Entry);
+            return DxgkFlipCoreScanoutStatus(Status);
+        }
+    }
+    DxgkPresentCoreDefaultRect(pPresent->Flags.SrcRectValid, &pPresent->SrcRect, ModeWidth, ModeHeight, &Entry.SrcRect);
+    DxgkPresentCoreDefaultRect(pPresent->Flags.DstRectValid, &pPresent->DstRect, ModeWidth, ModeHeight, &Entry.DstRect);
 
     /*
      * User-mode present callers may omit hDestination to mean "present to the
