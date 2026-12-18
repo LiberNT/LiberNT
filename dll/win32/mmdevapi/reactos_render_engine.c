@@ -45,9 +45,9 @@
 #define RENDER_PREEMPT_POLL_MS 5
 #define RENDER_CLOCK_READ_ATTEMPTS 64
 
-/* DEBUG(webaudio-sandbox): temporary trace on the debug port */
-ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, const char *Format, ...);
-#define RTRACE(fmt, ...) DbgPrintEx(101, 0, "RENG %lu/%lu %lu " fmt "\n", GetCurrentProcessId(), GetCurrentThreadId(), GetTickCount(), ##__VA_ARGS__)
+/* DEBUG(webaudio-sandbox): temporary trace into a shared ring that a helper dumps */
+void reng_trace(const char *format, ...);
+#define RTRACE(fmt, ...) reng_trace("%lu/%lu %lu " fmt "\n", GetCurrentProcessId(), GetCurrentThreadId(), GetTickCount(), ##__VA_ARGS__)
 
 struct shared_render_slot
 {
@@ -1889,4 +1889,40 @@ HANDLE
 reactos_shared_render_get_event(struct reactos_shared_render_client *client)
 {
     return client->event;
+}
+
+/* DEBUG(webaudio-sandbox) */
+#define RENG_TRACE_SIZE (4 * 1024 * 1024)
+static LONG *reng_trace_ring;
+static BOOL CALLBACK
+reng_trace_open(INIT_ONCE *once, void *param, void **context)
+{
+    HANDLE mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, reactos_shared_object_security(), PAGE_READWRITE, 0,
+                                        RENG_TRACE_SIZE, L"Local\\LiberNT.CoreAudio.Trace");
+    if (mapping)
+        reng_trace_ring = MapViewOfFile(mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, RENG_TRACE_SIZE);
+    return TRUE;
+}
+
+void
+reng_trace(const char *format, ...)
+{
+    static INIT_ONCE once = INIT_ONCE_STATIC_INIT;
+    char line[512];
+    va_list args;
+    int length;
+    LONG at;
+
+    InitOnceExecuteOnce(&once, reng_trace_open, NULL, NULL);
+    if (!reng_trace_ring)
+        return;
+    va_start(args, format);
+    length = _vsnprintf(line, sizeof(line) - 1, format, args);
+    va_end(args);
+    if (length < 0)
+        length = sizeof(line) - 1;
+    at = InterlockedExchangeAdd(reng_trace_ring, length);
+    if (at + length + 4 > RENG_TRACE_SIZE)
+        return;
+    memcpy((char *)(reng_trace_ring + 1) + at, line, length);
 }
