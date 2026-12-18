@@ -125,6 +125,32 @@ ULONG DxgkPresentLimitCoreGetReserved(_Inout_ PDXGK_PRESENT_LIMIT_CORE State)
     return Reserved;
 }
 
+VOID DxgkDevicePresentLimitInitialize(_Out_ PDXGK_DEVICE_PRESENT_LIMIT Limit, _In_ ULONG DefaultLimit)
+{
+    ULONG Index;
+
+    ASSERT(Limit != NULL);
+    for (Index = 0; Index < RTL_NUMBER_OF(Limit->Source); ++Index)
+        DxgkPresentLimitCoreInitialize(&Limit->Source[Index], DefaultLimit);
+}
+
+NTSTATUS DxgkDevicePresentLimitSet(_Inout_ PDXGK_DEVICE_PRESENT_LIMIT Limit, _In_ ULONG RequestedLimit, _In_ ULONG DefaultLimit, _In_ ULONG MaximumLimit)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Index;
+
+    ASSERT(Limit != NULL);
+    for (Index = 0; Index < RTL_NUMBER_OF(Limit->Source) && NT_SUCCESS(Status); ++Index)
+        Status = DxgkPresentLimitCoreSet(&Limit->Source[Index], RequestedLimit, DefaultLimit, MaximumLimit);
+    return Status;
+}
+
+PDXGK_PRESENT_LIMIT_CORE DxgkDevicePresentLimitForSource(_In_ PDXGK_DEVICE_PRESENT_LIMIT Limit, _In_ ULONG SourceId)
+{
+    ASSERT(Limit != NULL);
+    return &Limit->Source[min(SourceId, RTL_NUMBER_OF(Limit->Source) - 1)];
+}
+
 BOOLEAN
 DxgkPresentQueueCoreRemove(
     _Inout_ PKSPIN_LOCK Lock,
@@ -250,4 +276,25 @@ DxgkFlipCoreWaitStatus(
     if (AdapterStopped || (PresenterGone && !Armed))
         return STATUS_DEVICE_REMOVED;
     return STATUS_SUCCESS;
+}
+
+VOID
+DxgkFlipCoreRecordFault(
+    _Inout_ PDXGK_FLIP_FAULT_CORE Fault,
+    _In_ NTSTATUS Status,
+    _In_ LONG64 ModeSetGeneration)
+{
+    ASSERT(!NT_SUCCESS(Status));
+    ASSERT(NT_SUCCESS(Fault->Status));
+    Fault->Status = Status;
+    Fault->ModeSetGeneration = ModeSetGeneration;
+}
+
+BOOLEAN
+DxgkFlipCoreFaultSuperseded(
+    _In_ const DXGK_FLIP_FAULT_CORE *Fault,
+    _In_ LONG64 ModeSetGeneration)
+{
+    ASSERT(ModeSetGeneration >= Fault->ModeSetGeneration);
+    return !NT_SUCCESS(Fault->Status) && Fault->ModeSetGeneration != ModeSetGeneration;
 }

@@ -419,11 +419,19 @@ static char *ncalrpc_pipe_name(const char *endpoint)
 {
   static const char prefix[] = "\\\\.\\pipe\\lrpc\\";
   char *pipe_name;
+  char *out;
 
   /* protseq=ncalrpc: supposed to use NT LPC ports,
    * but we'll implement it with named pipes for now */
   pipe_name = I_RpcAllocate(sizeof(prefix) + strlen(endpoint));
-  strcat(strcpy(pipe_name, prefix), endpoint);
+  if (!pipe_name)
+    return NULL;
+  out = strcpy(pipe_name, prefix) + sizeof(prefix) - 1;
+  /* WaitNamedPipe never finds a name with an empty component, though the pipe is created under the collapsed name. */
+  for (; *endpoint; endpoint++)
+    if (*endpoint != '\\' || out[-1] != '\\')
+      *out++ = *endpoint;
+  *out = 0;
   return pipe_name;
 }
 

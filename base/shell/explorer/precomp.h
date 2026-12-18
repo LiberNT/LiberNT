@@ -153,7 +153,6 @@ VOID ShellClosePlasmaStyle(HLNTSTYLE *Style);
 VOID ShellClearBackdrop(HWND hwnd);
 #define SHELL_GLASS_LUMA_PROP L"LiberNT.Shell.GlassLuma"
 VOID ShellPublishDesktopEffects(VOID);
-VOID ShellRefreshWallpaperAccent(VOID);
 BOOL ShellAdaptiveLuma(HLNTSTYLE Style, PCWSTR Image, const RECT *Screen, ULONG *Luma);
 BOOL ShellAdaptiveGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, ULONG Luma);
 BOOL ShellPlasmaGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, INT Width, INT Height, UINT Dpi,
@@ -748,6 +747,7 @@ HRESULT CSysPagerWnd_CreateInstance(HWND hwndParent, REFIID riid, void **ppv);
 #define TSWM_ACTIVATETASKINDEX  (WM_USER + 8)
 #define TSWM_GETIDEALWIDTH      (WM_USER + 9)
 #define TSWM_ICONANSWERED       (WM_USER + 10)
+#define TSWM_REFRESHPLACES      (WM_USER + 11)
 
 HRESULT CTaskSwitchWnd_CreateInstance(IN HWND hWndParent, IN OUT ITrayWindow *Tray, REFIID riid, void **ppv);
 

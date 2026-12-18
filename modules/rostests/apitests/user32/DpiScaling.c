@@ -115,11 +115,19 @@ TestMetricRulesForDpi(void)
     };
     static const INT Fixed[] =
     {
-        SM_CXSCREEN, SM_CYSCREEN, SM_CXBORDER, SM_CYBORDER, SM_CXDLGFRAME, SM_CYDLGFRAME, SM_CXEDGE, SM_CYEDGE,
+        SM_CXSCREEN, SM_CYSCREEN,
         SM_CXDOUBLECLK, SM_CYDOUBLECLK, SM_CXMINIMIZED, SM_CYMINIMIZED, SM_CXMINSPACING, SM_CYMINSPACING,
         SM_CXFULLSCREEN, SM_CYFULLSCREEN, SM_CXMAXTRACK, SM_CYMAXTRACK,
     };
+    static const INT ClassicScaledBorders[] =
+    {
+        SM_CXBORDER, SM_CYBORDER, SM_CXDLGFRAME, SM_CYDLGFRAME, SM_CXEDGE, SM_CYEDGE,
+    };
     static const INT Cursor[DPI_COUNT] = { 32, 32, 48, 48, 64, 64, 96 };
+    typedef BOOL (WINAPI *PISTHEMEACTIVE)(VOID);
+    HMODULE UxTheme = LoadLibraryW(L"uxtheme.dll");
+    PISTHEMEACTIVE pIsThemeActive = UxTheme ? (PISTHEMEACTIVE)GetProcAddress(UxTheme, "IsThemeActive") : NULL;
+    BOOL Classic = !pIsThemeActive || !pIsThemeActive();
     NONCLIENTMETRICSW Base, Ncm;
     MINIMIZEDMETRICS Mm;
     UINT Dpi, Index;
@@ -145,6 +153,14 @@ TestMetricRulesForDpi(void)
             ok(pGetSystemMetricsForDpi(Fixed[Index], Dpis[Dpi]) == pGetSystemMetricsForDpi(Fixed[Index], 96),
                "metric %d at %u DPI is %d, the 96 DPI value is %d\n", Fixed[Index], Dpis[Dpi],
                pGetSystemMetricsForDpi(Fixed[Index], Dpis[Dpi]), pGetSystemMetricsForDpi(Fixed[Index], 96));
+        for (Index = 0; Index < ARRAYSIZE(ClassicScaledBorders); ++Index)
+        {
+            INT BorderUnit = Classic ? max(1, ScaleRound(1, Dpis[Dpi])) : 1;
+            INT ExpectedBorder = pGetSystemMetricsForDpi(ClassicScaledBorders[Index], 96) * BorderUnit;
+            ok(pGetSystemMetricsForDpi(ClassicScaledBorders[Index], Dpis[Dpi]) == ExpectedBorder,
+               "border metric %d at %u DPI (classic=%d) is %d, expected %d\n", ClassicScaledBorders[Index],
+               Dpis[Dpi], Classic, pGetSystemMetricsForDpi(ClassicScaledBorders[Index], Dpis[Dpi]), ExpectedBorder);
+        }
         ok(pGetSystemMetricsForDpi(SM_CXICON, Dpis[Dpi]) == ScaleRound(32, Dpis[Dpi]), "SM_CXICON at %u DPI is %d\n",
            Dpis[Dpi], pGetSystemMetricsForDpi(SM_CXICON, Dpis[Dpi]));
         ok(pGetSystemMetricsForDpi(SM_CXSMICON, Dpis[Dpi]) == ScaleRound(16, Dpis[Dpi]),
@@ -171,8 +187,12 @@ TestMetricRulesForDpi(void)
            "caption font %ld message font %ld at %u DPI\n", Ncm.lfCaptionFont.lfHeight,
            Ncm.lfMessageFont.lfHeight, Dpis[Dpi]);
         Frame = pGetSystemMetricsForDpi(SM_CXFRAME, Dpis[Dpi]);
-        ok(Frame == 3 + Ncm.iBorderWidth, "SM_CXFRAME at %u DPI is %d, border %d\n", Dpis[Dpi], Frame,
-           Ncm.iBorderWidth);
+        {
+            INT ExpectedBaseFrame = Classic ? pGetSystemMetricsForDpi(SM_CXDLGFRAME, Dpis[Dpi]) : 3;
+            ok(Frame == ExpectedBaseFrame + Ncm.iBorderWidth,
+               "SM_CXFRAME at %u DPI is %d, expected %d (classic=%d, border=%d)\n",
+               Dpis[Dpi], Frame, ExpectedBaseFrame + Ncm.iBorderWidth, Classic, Ncm.iBorderWidth);
+        }
         ok(pGetSystemMetricsForDpi(SM_CXPADDEDBORDER, Dpis[Dpi]) == Ncm.iPaddedBorderWidth,
            "SM_CXPADDEDBORDER at %u DPI is %d, padded %d\n", Dpis[Dpi],
            pGetSystemMetricsForDpi(SM_CXPADDEDBORDER, Dpis[Dpi]), Ncm.iPaddedBorderWidth);
@@ -194,6 +214,8 @@ TestMetricRulesForDpi(void)
     SystemParametersInfoW(SPI_GETMINIMIZEDMETRICS, sizeof(Mm), &Mm, 0);
     ok(pGetSystemMetricsForDpi(SM_CXMINIMIZED, 96) == Mm.iWidth + 6, "SM_CXMINIMIZED %d, minimized width %d\n",
        pGetSystemMetricsForDpi(SM_CXMINIMIZED, 96), Mm.iWidth);
+    if (UxTheme)
+        FreeLibrary(UxTheme);
 }
 
 static void

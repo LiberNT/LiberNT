@@ -165,8 +165,6 @@ HRESULT WINAPI LntThemeGetStyleGlass(HLNTSTYLE Style, PCWSTR Image, PULONG Blur9
 HRESULT WINAPI LntThemeGetStyleRunningDots(HLNTSTYLE Style, PULONG Count);
 HRESULT WINAPI LntThemeGetWallpaperLuma(HLNTSTYLE Style, const RECT *Screen, PULONG Luma);
 ULONG WINAPI LntThemeGetBackdropReadCount(VOID);
-HRESULT WINAPI LntThemeGetWallpaperAccent(COLORREF *Accent, COLORREF *Dark);
-HRESULT WINAPI LntThemeRefreshWallpaperAccent(VOID);
 HRESULT WINAPI LntThemeGetBackdropLuma(HLNTSTYLE Style, const RECT *Screen, HWND Surface, PULONG Luma);
 HRESULT WINAPI LntThemeGetAdaptiveGlass(HLNTSTYLE Style, PCWSTR Image, ULONG Luma, COLORREF *Tint, PULONG Alpha);
 HRESULT WINAPI LntThemePublishDesktopEffects(VOID);
@@ -441,6 +439,8 @@ HRESULT WINAPI LntThemeGetMsstylesValue(HLNTMSSTYLES Theme, const LNT_MSSTYLES_P
                                         PWSTR Value, UINT Length, INT *Origin);
 HRESULT WINAPI LntThemeDrawMsstylesBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part,
                                               const RECT *Rect, const RECT *Clip, DWORD Flags);
+
+HRESULT WINAPI LntThemeApplySystemTheme(PCWSTR Id);
 
 #ifdef __cplusplus
 }

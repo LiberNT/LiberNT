@@ -4,8 +4,12 @@
 extern void func_AddAccountMembership(void);
 extern void func_DefaultAppPage(void);
 extern void func_BackgroundGallery(void);
+extern void func_BootloaderPage(void);
 extern void func_ContentScrollBar(void);
 extern void func_InputPrompt(void);
+extern void func_ArrangeControl(void);
+extern void func_ArrangeLayout(void);
+extern void func_DisplayArrangement(void);
 extern void func_RemoteDesktopPage(void);
 extern void func_SettingsCaption(void);
 extern void func_ThemeRepaint(void);
@@ -21,7 +25,9 @@ extern void func_SettingsEarzuText(void);
 extern void func_SettingsHero(void);
 extern void func_SettingsControls(void);
 extern void func_SettingsNavSelection(void);
+extern void func_SettingsNavText(void);
 extern void func_SettingsRows(void);
+extern void func_SettingsShadow(void);
 extern void func_ThemeChoice(void);
 extern void func_ThemeParts(void);
 extern void func_ThemePick(void);
@@ -34,8 +40,12 @@ const struct test winetest_testlist[] =
     { "AddAccountMembership", func_AddAccountMembership },
     { "DefaultAppPage", func_DefaultAppPage },
     { "BackgroundGallery", func_BackgroundGallery },
+    { "BootloaderPage", func_BootloaderPage },
     { "ContentScrollBar", func_ContentScrollBar },
     { "InputPrompt", func_InputPrompt },
+    { "ArrangeControl", func_ArrangeControl },
+    { "ArrangeLayout", func_ArrangeLayout },
+    { "DisplayArrangement", func_DisplayArrangement },
     { "RemoteDesktopPage", func_RemoteDesktopPage },
     { "SettingsCaption", func_SettingsCaption },
     { "ThemeRepaint", func_ThemeRepaint },
@@ -51,7 +61,9 @@ const struct test winetest_testlist[] =
     { "SettingsHero", func_SettingsHero },
     { "SettingsControls", func_SettingsControls },
     { "SettingsNavSelection", func_SettingsNavSelection },
+    { "SettingsNavText", func_SettingsNavText },
     { "SettingsRows", func_SettingsRows },
+    { "SettingsShadow", func_SettingsShadow },
     { "ThemeChoice", func_ThemeChoice },
     { "ThemeParts", func_ThemeParts },
     { "ThemePick", func_ThemePick },

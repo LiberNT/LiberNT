@@ -33,6 +33,7 @@
 #define WM_SETTINGS_REFRESH (WM_APP + 1)
 #define WM_SETTINGS_JOB     (WM_APP + 2)
 #define WM_SETTINGS_WIFI_FAILED (WM_APP + 3)
+#define WM_SETTINGS_VOLUME (WM_APP + 4)
 
 enum class PageId
 {
@@ -63,7 +64,6 @@ enum class PageId
     Personalization,
     Background,
     Taskbar,
-    Colors,
     LockScreen,
     Fonts,
     Apps,
@@ -88,12 +88,9 @@ enum class PageId
     Count
 };
 
-#define SWATCH_CONIC ((COLORREF)0xFF000000)
-
 enum class ChoiceStyle
 {
     List,
-    Swatches,
     Gallery,
     Segmented
 };
@@ -108,7 +105,8 @@ enum class RowKind
     Slider,
     Button,
     Link,
-    Text
+    Text,
+    Arrangement
 };
 
 namespace Settings
@@ -256,6 +254,16 @@ struct HeroTile
     PageId Target = PageId::None;
 };
 
+struct DisplayLayoutDraft
+{
+    std::vector<std::wstring> Names;
+    std::vector<UINT> Numbers;
+    std::vector<RECTL> Rects;
+    ULONG Main = 0;
+    LONG Selected = -1;
+    bool Moved = false;
+};
+
 struct SettingRow
 {
     RowKind Kind = RowKind::Info;
@@ -292,6 +300,7 @@ struct SettingRow
     Settings::RowCallback<std::wstring> Label;
     bool Device = false;
     std::vector<HeroTile> Tiles;
+    DisplayLayoutDraft *Draft = NULL;
 };
 
 struct SettingGroup
@@ -349,6 +358,7 @@ public:
     SettingRow &Link(const std::wstring &title, const std::wstring &detail, LPCWSTR icon,
                      Settings::RowCallback<void> invoke);
     SettingRow &Text(const std::wstring &text);
+    SettingRow &Arrangement(DisplayLayoutDraft *draft);
 
     SettingsHost *Host;
     std::wstring Param;
@@ -381,6 +391,7 @@ std::wstring Format(UINT id, ...);
 std::wstring Printf(LPCWSTR format, ...);
 std::wstring Bytes(ULONGLONG size);
 std::wstring Win32Message(DWORD error);
+#define TERMINAL_SERVER_KEY L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server"
 DWORD ReadDword(HKEY root, LPCWSTR key, LPCWSTR value, DWORD fallback);
 bool WriteDword(HKEY root, LPCWSTR key, LPCWSTR value, DWORD data);
 std::wstring ReadString(HKEY root, LPCWSTR key, LPCWSTR value);
@@ -429,6 +440,7 @@ void BuildRecovery(PageBuilder &page);
 void BuildBootLoader(PageBuilder &page);
 void BuildBootEntry(PageBuilder &page);
 int RunBootLoaderSelfTest(LPCWSTR mode, LPCWSTR log);
+int RunDisplayLayoutSelfTest(int argc, LPWSTR *argv);
 void BuildDevices(PageBuilder &page);
 void BuildBluetooth(PageBuilder &page);
 void BuildMouse(PageBuilder &page);
@@ -443,7 +455,6 @@ void BuildNetworkAdvanced(PageBuilder &page);
 void BuildPersonalization(PageBuilder &page);
 void BuildBackground(PageBuilder &page);
 void BuildTaskbar(PageBuilder &page);
-void BuildColors(PageBuilder &page);
 void BuildLockScreen(PageBuilder &page);
 void BuildFonts(PageBuilder &page);
 void BuildApps(PageBuilder &page);

@@ -675,7 +675,7 @@ VidSchDumpEngineDiagnostics(
 /* Drains retirement records and finalizes each packet exactly once.  Returns
  * how many packets reached a terminal state. */
 static ULONG
-VidSchpDrainRetirements(_In_ PDXGKRNL_ADAPTER Adapter)
+VidSchpDrainRetirementRecords(_In_ PDXGKRNL_ADAPTER Adapter)
 {
     PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched = VidSchpScheduler(Adapter);
     DXGMMS2_SCHEDULER_RETIREMENT_V1 Records[DXGMMS2_SCHEDULER_MAX_RETIREMENTS];
@@ -759,6 +759,59 @@ VidSchpDrainRetirements(_In_ PDXGKRNL_ADAPTER Adapter)
         if (Count < RTL_NUMBER_OF(Records))
             return Total;
     }
+}
+
+static VOID
+VidSchpForgetResetSuffix(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG NodeOrdinal)
+{
+    if (NodeOrdinal < DXGK_MAX_TRACKED_NODES)
+        InterlockedExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[NodeOrdinal], 0);
+}
+
+static VOID
+VidSchpRetireResetSuffixes(_In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched = VidSchpScheduler(Adapter);
+    PVIDSCH_CONTEXT Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
+    ULONG Node;
+
+    if (Sched == NULL || Ctx == NULL || !Ctx->Initialized)
+        return;
+    for (Node = 0; Node < Ctx->EngineCount && Node < DXGK_MAX_TRACKED_NODES; ++Node)
+    {
+        DXGMMS2_SCHEDULER_ENGINE_STATUS_V1 EngineStatus;
+        ULONG SuffixFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[Node], 0, 0);
+        ULONG TerminalFence;
+
+        if (SuffixFence == 0)
+            continue;
+        TerminalFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastTerminalFenceId[Node], 0, 0);
+        if (TerminalFence != 0 && VidSchpFenceReached(TerminalFence, SuffixFence))
+        {
+            (VOID)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[Node], 0, (LONG)SuffixFence);
+            continue;
+        }
+        RtlZeroMemory(&EngineStatus, sizeof(EngineStatus));
+        EngineStatus.Size = DXGMMS2_SCHEDULER_ENGINE_STATUS_V1_SIZE;
+        EngineStatus.Version = DXGMMS2_SCHEDULER_VERSION_1;
+        if (!NT_SUCCESS(Sched->QueryEngineStatus(Sched->SchedulerHandle, Ctx->Engines[Node].SchedulerOrdinal, &EngineStatus)) ||
+            EngineStatus.PendingPacketCount != 0 ||
+            EngineStatus.State != Dxgmms2EngineIdle)
+        {
+            continue;
+        }
+        if ((ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[Node], 0, (LONG)SuffixFence) == SuffixFence)
+            DxgkNotifySubmissionFenceTermination(Adapter, Node, SuffixFence);
+    }
+}
+
+static ULONG
+VidSchpDrainRetirements(_In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ULONG Total = VidSchpDrainRetirementRecords(Adapter);
+
+    VidSchpRetireResetSuffixes(Adapter);
+    return Total;
 }
 
 static VIDSCH_ENGINE_STATE
@@ -2046,6 +2099,15 @@ VidSchpConsumePageFaultInterrupt(
 
     KeMemoryBarrier();
     NotifyData = Engine->PageFaultInterruptData;
+    if ((NotifyData.DmaPageFaulted.PageFaultFlags &
+         (DXGK_PAGE_FAULT_ENGINE_RESET_REQUIRED |
+          DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED |
+          DXGK_PAGE_FAULT_FATAL_HARDWARE_ERROR)) != 0)
+    {
+        InterlockedIncrement(&Engine->ResetFaultSequence);
+        VidSchpForgetResetSuffix(Engine->Adapter, Engine->SchedulerOrdinal);
+        KeMemoryBarrier();
+    }
     Sched = VidSchpScheduler(Engine->Adapter);
     CompletedFence = (ULONG)InterlockedCompareExchange(
         (volatile LONG *)&Engine->Adapter->
@@ -2231,6 +2293,14 @@ VidSchpConsumePageFaultInterrupt(
     VidSchpDereferencePacket(Packet);
 
 Exit:
+    if (Packet == NULL &&
+        (NotifyData.DmaPageFaulted.PageFaultFlags &
+             DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED) != 0)
+    {
+        DXGKRNL_ERR("VidSch: a page fault of fence %u on engine %lu, which is no longer running, requires an adapter reset\n",
+                    NotifyData.DmaPageFaulted.FaultedFenceId, Engine->SchedulerOrdinal);
+        DxgkpRequestAdapterTimeoutRecovery(Engine->Adapter);
+    }
     KeMemoryBarrier();
     InterlockedExchange(&Engine->PageFaultInterruptState, 0);
 }
@@ -2339,6 +2409,7 @@ VidSchpProcessCompletion(
          * local reset marker and is consumed only after the provider grants a
          * new claim below.
          */
+        VidSchpForgetResetSuffix(Engine->Adapter, Engine->SchedulerOrdinal);
         do
         {
             ResetCount = 0;
@@ -4206,6 +4277,21 @@ VidSchSubmitCommandTracked(
     return Result;
 }
 
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+static VOID
+VidSchpLatchFaultReset(
+    _Inout_ PVIDSCH_CONTEXT Ctx,
+    _In_ CONST DXGKARGCB_NOTIFY_INTERRUPT_DATA *NotifyData)
+{
+    ASSERT(NotifyData->InterruptType == DXGK_INTERRUPT_DMA_PAGE_FAULTED);
+    if ((NotifyData->DmaPageFaulted.PageFaultFlags &
+             DXGK_PAGE_FAULT_ADAPTER_RESET_REQUIRED) != 0)
+    {
+        InterlockedExchange(&Ctx->FaultResetPending, 1);
+    }
+}
+#endif
+
 /*
  * VidSchNotifyInterrupt
  *
@@ -4250,8 +4336,11 @@ VidSchNotifyInterrupt(
                 Adapter->MiniportContext->InitData.s.Version,
                 DXGK_CAPS_CORE_LEVEL_WDDM_2_0) ||
             Ctx == NULL ||
-            !Ctx->Initialized ||
-            !VidSchPolicyNodeEngineSupported(
+            !Ctx->Initialized)
+        {
+            return;
+        }
+        if (!VidSchPolicyNodeEngineSupported(
                 NodeOrdinal,
                 NotifyData->DmaPageFaulted.EngineOrdinal,
                 Adapter->NodeCount) ||
@@ -4261,6 +4350,7 @@ VidSchNotifyInterrupt(
             (NotifyData->DmaPageFaulted.PageFaultFlags &
                  DXGK_PAGE_FAULT_FENCE_INVALID) != 0)
         {
+            VidSchpLatchFaultReset(Ctx, NotifyData);
             return;
         }
 
@@ -4278,6 +4368,7 @@ VidSchNotifyInterrupt(
                 NodeOrdinal,
                 FaultedFence))
         {
+            VidSchpLatchFaultReset(Ctx, NotifyData);
             return;
         }
 
@@ -4285,6 +4376,7 @@ VidSchNotifyInterrupt(
         if (InterlockedCompareExchange(
                 &Engine->PageFaultInterruptState, 1, 0) != 0)
         {
+            VidSchpLatchFaultReset(Ctx, NotifyData);
             return;
         }
         Engine->PageFaultInterruptData = *NotifyData;
@@ -4382,6 +4474,13 @@ VidSchNotifyDpc(
     Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
     if (Ctx != NULL && Ctx->Initialized)
     {
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+        if (InterlockedExchange(&Ctx->FaultResetPending, 0) != 0)
+        {
+            DXGKRNL_ERR("VidSch: a page fault that names no running submission requires an adapter reset\n");
+            DxgkpRequestAdapterTimeoutRecovery(Adapter);
+        }
+#endif
         for (Index = 0; Index < Ctx->EngineCount; ++Index)
         {
             PVIDSCH_ENGINE Engine = &Ctx->Engines[Index];
@@ -5034,6 +5133,7 @@ VidSchResumeScheduler(
 
     for (i = 0; i < Ctx->EngineCount; i++)
         (VOID)VidSchpKickEngine(&Ctx->Engines[i], NULL);
+    VidSchpRetireResetSuffixes(Adapter);
 
     VidSchpReleaseCall(Adapter);
     return STATUS_SUCCESS;
@@ -5057,7 +5157,33 @@ VidSchKickEngines(
     VidSchpReleaseCall(Adapter);
 }
 
-#define VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS 100
+#define VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS 500
+
+static ULONG
+VidSchpPendingPreemptionFence(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONG NodeOrdinal)
+{
+    PVIDSCH_ENGINE Engine;
+    KIRQL OldIrql;
+    ULONG FenceId = 0;
+
+    ASSERT(NodeOrdinal < Ctx->EngineCount);
+    Engine = &Ctx->Engines[NodeOrdinal];
+    KeAcquireSpinLock(&Engine->QueueLock, &OldIrql);
+    if (VidSchpReadState(Engine) == VidSchEnginePreempting)
+        FenceId = (ULONG)InterlockedCompareExchange(&Engine->PendingPreemptionFenceId, 0, 0);
+    KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
+    return FenceId;
+}
+
+static NTSTATUS
+VidSchpResetEngine(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG            EngineOrdinal,
+    _In_ BOOLEAN          EndTdrDdiDeadline,
+    _Out_opt_ PBOOLEAN    PagingAborted,
+    _In_ BOOLEAN          ResetDependents);
 
 /* Windows 11 stops the engines the driver ties to the one being reset, and
  * resets the adapter instead when the driver cannot name them. */
@@ -5065,12 +5191,22 @@ static NTSTATUS
 VidSchpPrepareToResetEngine(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PVIDSCH_CONTEXT Ctx,
-    _In_ ULONG NodeOrdinal)
+    _In_ ULONG NodeOrdinal,
+    _Out_ PBOOLEAN PagingAborted)
 {
     DXGKARG_QUERYDEPENDENTENGINEGROUP Query;
+    ULONG PreemptionFenceIds[64];
     ULONGLONG Nodes;
+    ULONGLONG ResetNodes = 0;
+    ULONGLONG Deadline;
     ULONG Node;
     NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Ctx != NULL);
+    ASSERT(NodeOrdinal < Ctx->EngineCount);
+    ASSERT(PagingAborted != NULL);
+    *PagingAborted = FALSE;
 
     if (DXGK_CB_FULL(Adapter, DxgkDdiQueryDependentEngineGroup) == NULL)
         return STATUS_SUCCESS;
@@ -5086,16 +5222,48 @@ VidSchpPrepareToResetEngine(
         return Status;
 
     Nodes = VidSchPolicyDependentNodes(Query.DependentNodeOrdinalMask, NodeOrdinal, Ctx->EngineCount);
-    for (Node = 0; Nodes != 0; ++Node, Nodes >>= 1)
+    RtlZeroMemory(PreemptionFenceIds, sizeof(PreemptionFenceIds));
+    for (Node = 0; Node < RTL_NUMBER_OF(PreemptionFenceIds); ++Node)
     {
-        ULONG PreemptionFenceId = 0;
-
-        if ((Nodes & 1) != 0 &&
-            NT_SUCCESS(VidSchPreemptEngine(Adapter, Node, 0, &PreemptionFenceId)) &&
-            PreemptionFenceId != 0)
+        if ((Nodes & (1ULL << Node)) == 0 ||
+            !NT_SUCCESS(VidSchPreemptEngine(Adapter, Node, 0, &PreemptionFenceIds[Node])))
         {
-            (VOID)VidSchWaitForPreemption(Adapter, Node, 0, PreemptionFenceId, VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS);
+            continue;
         }
+        if (PreemptionFenceIds[Node] == 0)
+            PreemptionFenceIds[Node] = VidSchpPendingPreemptionFence(Ctx, Node);
+        if (PreemptionFenceIds[Node] != 0)
+            ResetNodes |= 1ULL << Node;
+    }
+
+    Deadline = KeQueryInterruptTime() + (ULONGLONG)VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS * 10000;
+    for (Node = 0; Node < RTL_NUMBER_OF(PreemptionFenceIds); ++Node)
+    {
+        ULONGLONG Now;
+        ULONG RemainingMs;
+
+        if ((ResetNodes & (1ULL << Node)) == 0)
+            continue;
+        Now = KeQueryInterruptTime();
+        RemainingMs = Now < Deadline ? (ULONG)((Deadline - Now + 9999) / 10000) : 0;
+        if (VidSchWaitForPreemption(Adapter, Node, 0, PreemptionFenceIds[Node], RemainingMs) == STATUS_SUCCESS)
+            ResetNodes &= ~(1ULL << Node);
+    }
+
+    for (Node = 0; Node < RTL_NUMBER_OF(PreemptionFenceIds); ++Node)
+    {
+        BOOLEAN DependentPagingAborted = FALSE;
+
+        if ((ResetNodes & (1ULL << Node)) == 0)
+            continue;
+        ASSERT(Node != NodeOrdinal);
+        DXGKRNL_ERR("VidSch: engine %lu did not preempt within %u ms; resetting it with engine %lu\n",
+                    Node, VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS, NodeOrdinal);
+        Status = VidSchpResetEngine(Adapter, Node, FALSE, &DependentPagingAborted, FALSE);
+        if (DependentPagingAborted)
+            *PagingAborted = TRUE;
+        if (!NT_SUCCESS(Status))
+            return Status;
     }
     return STATUS_SUCCESS;
 }
@@ -5107,7 +5275,19 @@ VidSchResetEngine(
     _In_ BOOLEAN          EndTdrDdiDeadline,
     _Out_opt_ PBOOLEAN    PagingAborted)
 {
+    return VidSchpResetEngine(Adapter, EngineOrdinal, EndTdrDdiDeadline, PagingAborted, TRUE);
+}
+
+static NTSTATUS
+VidSchpResetEngine(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG            EngineOrdinal,
+    _In_ BOOLEAN          EndTdrDdiDeadline,
+    _Out_opt_ PBOOLEAN    PagingAborted,
+    _In_ BOOLEAN          ResetDependents)
+{
     PVIDSCH_CONTEXT Ctx;
+    BOOLEAN DependentPagingAborted = FALSE;
     PVIDSCH_ENGINE Engine;
     DXGKARG_RESETENGINE ResetArgs;
     PDXGMMS2_SCHEDULER_INTERFACE_V1 Sched;
@@ -5117,6 +5297,7 @@ VidSchResetEngine(
     ULONGLONG ResetCookies[DXGMMS2_SCHEDULER_MAX_RETIREMENTS];
     ULONG ResetCount;
     BOOLEAN KmdExclusive = FALSE;
+    LONG ResetFaultSequence;
     BOOLEAN KmdCallAcquired = FALSE;
     NTSTATUS Status;
 
@@ -5153,7 +5334,9 @@ VidSchResetEngine(
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_NOT_READY;
     }
-    Status = VidSchpPrepareToResetEngine(Adapter, Ctx, EngineOrdinal);
+    Status = ResetDependents ? VidSchpPrepareToResetEngine(Adapter, Ctx, EngineOrdinal, &DependentPagingAborted) : STATUS_SUCCESS;
+    if (DependentPagingAborted && PagingAborted != NULL)
+        *PagingAborted = TRUE;
     if (!NT_SUCCESS(Status))
     {
         if (EndTdrDdiDeadline)
@@ -5190,6 +5373,7 @@ VidSchResetEngine(
     DxgkBeginKmdExclusive(Adapter);
     KmdExclusive = TRUE;
     KeFlushQueuedDpcs();
+    ResetFaultSequence = InterlockedCompareExchange(&Engine->ResetFaultSequence, 0, 0);
     if (EndTdrDdiDeadline)
         DxgkpDisarmTdrDdiDeadline(Adapter);
 
@@ -5266,6 +5450,18 @@ VidSchResetEngine(
          * again. Keep successful completion and monitored fences unchanged. */
         DxgkNotifySubmissionFenceTermination(
             Adapter, EngineOrdinal, ResetArgs.LastAbortedFenceId);
+        if (EngineOrdinal < DXGK_MAX_TRACKED_NODES)
+        {
+            ULONG SuffixFence = (ULONG)InterlockedCompareExchange((volatile LONG *)&Adapter->NodeLastSubmittedFenceId[EngineOrdinal], 0, 0);
+
+            if (SuffixFence != 0 && (LONG)(SuffixFence - ResetArgs.LastAbortedFenceId) > 0)
+            {
+                InterlockedExchange((volatile LONG *)&Adapter->NodeResetSubmittedFenceId[EngineOrdinal], (LONG)SuffixFence);
+                KeMemoryBarrier();
+                if (InterlockedCompareExchange(&Engine->ResetFaultSequence, 0, 0) != ResetFaultSequence)
+                    VidSchpForgetResetSuffix(Adapter, EngineOrdinal);
+            }
+        }
         Status = Sched->NotifyCompletion(
                             Sched->SchedulerHandle,
                             EngineOrdinal,
@@ -5296,6 +5492,8 @@ VidSchResetEngine(
 
             InitializeListHead(Entry);
         }
+        InterlockedExchange(&Engine->PendingPreemptionFenceId, 0);
+        InterlockedExchange(&Engine->PreemptionDdiState, 0);
         KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
     }
 
@@ -5318,6 +5516,7 @@ VidSchResetEngine(
 
         DxgkEndKmdExclusive(Adapter, TRUE);
         KmdExclusive = FALSE;
+        VidSchpRetireResetSuffixes(Adapter);
         (VOID)VidSchpKickEngine(Engine, NULL);
         goto Exit;
     }
