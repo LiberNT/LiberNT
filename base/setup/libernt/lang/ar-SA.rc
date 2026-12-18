@@ -298,6 +298,12 @@ BEGIN
     IDS_OOBE_APPS_NOSPACE_TEXT "تحتاج إلى نحو %lu ميغابايت، ويحتوي محرك الأقراص C: على %I64u ميغابايت حرة. ألغِ تحديد بعض المربعات للمتابعة. لتثبيتها لاحقًا، وسّع محرك الأقراص C: باستخدام lntexpandstorage في موجه الأوامر، ثم شغّل %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
     IDS_OOBE_NO_SOFTGPU "لم يتم تحديد برامج تشغيل الرسومات البرمجية"
     IDS_OOBE_NO_SOFTGPU_TEXT "بدونها لن تعمل البرامج التي تستخدم Direct3D 12 أو Vulkan أو OpenGL الحديث، إلا إذا كان لهذا الكمبيوتر أو الجهاز الظاهري برنامج تشغيل رسومات خاص به.\n\nلتثبيتها لاحقًا، شغّل %SystemRoot%\\system32\\oobe\\oobe.exe /components.\n\nهل تريد المتابعة بدونها؟"
+    IDS_LICENSE_CAPTION "شروط الترخيص"
+    IDS_LICENSE_INTRO "يتم تثبيت %s وفقًا لشروط ترخيص الناشر. اقرأها قبل المتابعة."
+    IDS_LICENSE_CONFIRM "لدي ترخيص Windows وأوافق على هذه الشروط"
+    IDS_LICENSE_ACCEPT "موافق"
+    IDS_LICENSE_DECLINE "غير موافق"
+    IDS_OOBE_APP_SUBSTITUTED "لم يتم تثبيت %s. تم تثبيت %s بدلاً منه."
 END
 
 /* Progress Strings */
@@ -332,7 +338,6 @@ BEGIN
     IDS_REG_DONE "تم"
     IDS_REG_REGHIVEUPDATE "جارٍ تحديث خلايا السجل"
     IDS_REG_IMPORTFILE "جارٍ استيراد %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "جارٍ تحديث إعدادات العرض في السجل"
     IDS_REG_LOCALESETTINGSUPDATE "جارٍ تحديث الإعدادات الإقليمية"
     IDS_REG_ADDKBLAYOUTS "جارٍ إضافة تخطيطات لوحة المفاتيح"
     IDS_REG_KEYBOARDSETTINGSUPDATE "جارٍ تحديث إعدادات تخطيط لوحة المفاتيح"

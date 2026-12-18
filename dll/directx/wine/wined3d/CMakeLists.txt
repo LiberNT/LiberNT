@@ -48,12 +48,10 @@ add_library(d3dwine MODULE
     version.rc
     ${CMAKE_CURRENT_BINARY_DIR}/d3dwine.def)
 
-if(REACTOS_USE_WDDM)
-    target_compile_definitions(d3dwine PRIVATE REACTOS_WINE_WDDM)
-    target_sources(d3dwine PRIVATE reactos_wddm.c)
-    set_source_files_properties(reactos_wddm.c PROPERTIES
-        COMPILE_OPTIONS "-UDXGKDDI_INTERFACE_VERSION;-DDXGKDDI_INTERFACE_VERSION=0x11007")
-endif()
+target_compile_definitions(d3dwine PRIVATE REACTOS_WINE_WDDM)
+target_sources(d3dwine PRIVATE reactos_wddm.c)
+set_source_files_properties(reactos_wddm.c PROPERTIES
+    COMPILE_OPTIONS "-UDXGKDDI_INTERFACE_VERSION;-DDXGKDDI_INTERFACE_VERSION=0x11007")
 
 set_module_type(d3dwine win32dll)
 target_link_libraries(d3dwine wine vkd3d dxguid dx10guid uuid)

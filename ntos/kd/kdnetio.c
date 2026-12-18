@@ -10,6 +10,7 @@
 #include "kdterminal.h"
 #include <kdterm.h>
 #include "inbv/inbvgop.h"
+#include <drivers/kdassist.h>
 
 static
 VOID
@@ -30,7 +31,6 @@ static const KD_TERMINAL_HOST KdpNetHost = {KdpInfoQuery, KdpInfoState, KdpNetSh
 static KSPIN_LOCK KdpNetSpinLock;
 static volatile BOOLEAN KdpNetReady;
 static BOOLEAN KdpNetConfigured;
-static BOOLEAN KdpNetPrinted;
 static CHAR KdpNetPrompt[128];
 static KDPC KdpNetPromptDpc;
 #ifdef REMOTE_ASSISTANCE
@@ -50,10 +50,7 @@ KdpNetPrint(
 
     LockAcquired = KdbpAcquireLock(&KdpNetSpinLock, &OldIrql);
     if (LockAcquired)
-    {
         KdpNetInterface.Write(String, Length);
-        KdpNetPrinted = TRUE;
-    }
 
     KdbpReleaseLock(&KdpNetSpinLock, OldIrql, LockAcquired);
 }
@@ -83,16 +80,7 @@ KdpNetGetByte(
 BOOLEAN
 KdpNetPollBreakIn(VOID)
 {
-    if (!KdpNetReady)
-        return FALSE;
-
-    if (KdpNetPrinted)
-    {
-        KdpNetPrinted = FALSE;
-        return FALSE;
-    }
-
-    return KdpNetInterface.Poll();
+    return KdpNetReady && KdpNetInterface.Poll();
 }
 
 BOOLEAN
@@ -230,12 +218,47 @@ KdpNetPromptDpcRoutine(
     KdpNetDrawPrompt();
 }
 
+#ifdef REMOTE_ASSISTANCE
+/* No DPC runs on a crashed machine, and the log on the screen would overwrite a key drawn in its corner */
+static
+VOID
+KdpNetShowCrash(
+    _In_opt_z_ PCSTR Prompt)
+{
+    static BOOLEAN KeyShown;
+    CHAR Key[40];
+
+    if (Prompt)
+    {
+        HalDisplayString("\r\n   ");
+        HalDisplayString(Prompt);
+        HalDisplayString("\r\n");
+    }
+
+    if (KeyShown || !KdQueryTransportKey(Key, sizeof(Key)))
+        return;
+
+    KeyShown = TRUE;
+    HalDisplayString("\r\n   Remote assistance key: ");
+    HalDisplayString(Key);
+    HalDisplayString("\r\n");
+}
+#endif
+
 static
 VOID
 NTAPI
 KdpNetShowPrompt(
     _In_opt_z_ PCSTR Prompt)
 {
+#ifdef REMOTE_ASSISTANCE
+    if (KeBugCheckActive)
+    {
+        KdpNetShowCrash(Prompt);
+        return;
+    }
+#endif
+
     if (Prompt)
         RtlStringCbCopyA(KdpNetPrompt, sizeof(KdpNetPrompt), Prompt);
     else
@@ -297,9 +320,21 @@ NTAPI
 KdpNetPublishWorker(
     _In_ PVOID Context)
 {
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(KD_ASSIST_KEY_EVENT);
+    HANDLE Handle;
+    PKEVENT Event;
+
     UNREFERENCED_PARAMETER(Context);
 
     KdpNetPublishKey();
+
+    /* The desktop may have been painted without the key */
+    Event = IoCreateSynchronizationEvent(&Name, &Handle);
+    if (Event)
+    {
+        KeSetEvent(Event, IO_NO_INCREMENT, FALSE);
+        ZwClose(Handle);
+    }
 }
 #endif
 

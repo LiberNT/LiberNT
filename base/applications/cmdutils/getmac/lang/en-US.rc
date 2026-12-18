@@ -1,0 +1,38 @@
+/*
+ * PROJECT:     LiberNT GetMac
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nGETMAC [/S system [/U username [/P [password]]]] [/FO format] [/NH] [/V]\n\n\
+Lists the MAC address of each network adapter of this or another computer.\n\n\
+Options:\n\
+    /S     system           Computer to query. This computer is the default.\n\n\
+    /U     [domain\\]user    User account for the connection to /S.\n\n\
+    /P     [password]       Password of that account. Asked for when left out.\n\n\
+    /FO    format           TABLE, LIST or CSV. TABLE is the default.\n\n\
+    /NH                     Leaves the column headers out of TABLE and CSV.\n\n\
+    /V                      Adds the connection and adapter names.\n\n\
+    /?                      Shows this help.\n\n\
+Examples:\n\
+    GETMAC /FO CSV\n\
+    GETMAC /V /FO LIST\n\
+    GETMAC /S system /U domain\\user /NH\n"
+    IDS_CONNECTION_NAME     "Connection Name"
+    IDS_NETWORK_ADAPTER     "Network Adapter"
+    IDS_PHYSICAL_ADDRESS    "Physical Address"
+    IDS_TRANSPORT_NAME      "Transport Name"
+    IDS_NOT_AVAILABLE       "N/A"
+    IDS_NO_HEADER_LIST      "ERROR: Invalid syntax. /NH option is allowed only for TABLE and CSV formats.\n"
+    IDS_INVALID_SYNTAX      "ERROR: Invalid syntax\r\n"
+    IDS_NO_ADAPTERS         "INFO: No network adapters found.\n"
+    IDS_DISABLED            "Disabled"
+    IDS_DISCONNECTED        "Disconnected"
+    IDS_NOT_PRESENT         "Hardware not present"
+    IDS_MEDIA_DISCONNECTED  "Media disconnected"
+END

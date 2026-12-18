@@ -1446,10 +1446,10 @@ AccpPropagateFileDacl(HANDLE DirectoryHandle,
         Name.Length = Name.MaximumLength = (USHORT)Entry->FileNameLength;
         InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE,
                                    Directory->Handle, NULL);
-        Status = NtOpenFile(&ChildHandle, READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES |
-                                         SYNCHRONIZE, &Attributes, &IoStatus,
+        Status = NtOpenFile(&ChildHandle, READ_CONTROL | WRITE_DAC | FILE_READ_ATTRIBUTES,
+                            &Attributes, &IoStatus,
                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                            FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT);
+                            FILE_OPEN_REPARSE_POINT);
         if (Status == STATUS_ACCESS_DENIED || Status == STATUS_SHARING_VIOLATION)
             continue;
         if (!NT_SUCCESS(Status)) goto Failed;
@@ -1479,6 +1479,14 @@ AccpPropagateFileDacl(HANDLE DirectoryHandle,
                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                                 FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT |
                                 FILE_SYNCHRONOUS_IO_NONALERT);
+            if (Status == STATUS_ACCESS_DENIED)
+            {
+                NtClose(ChildHandle);
+                ChildHandle = EnumerationHandle = NULL;
+                HeapFree(GetProcessHeap(), 0, OldChild);
+                OldChild = NULL;
+                continue;
+            }
             if (!NT_SUCCESS(Status) && Status != STATUS_SHARING_VIOLATION) goto Failed;
         }
         Ret = AccpInheritFileDacl(ChildHandle, Standard.Directory, Directory->OldDescriptor,
@@ -1534,6 +1542,25 @@ Failed:
     return Ret;
 }
 
+static NTSTATUS
+AccpOpenFileEnumeration(HANDLE Handle,
+                        PHANDLE Enumeration)
+{
+    OBJECT_ATTRIBUTES Attributes;
+    UNICODE_STRING Empty = {0};
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+
+    InitializeObjectAttributes(&Attributes, &Empty, OBJ_CASE_INSENSITIVE, Handle, NULL);
+    Status = NtOpenFile(Enumeration, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES |
+                        SYNCHRONIZE, &Attributes, &IoStatus,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                        FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT |
+                        FILE_SYNCHRONOUS_IO_NONALERT);
+    if (!NT_SUCCESS(Status)) *Enumeration = NULL;
+    return Status;
+}
+
 static DWORD
 AccpSetAndPropagateFileSecurity(HANDLE Handle,
                                SECURITY_INFORMATION Information,
@@ -1543,8 +1570,6 @@ AccpSetAndPropagateFileSecurity(HANDLE Handle,
     FILE_ACCESS_INFORMATION Access;
     FILE_BASIC_INFORMATION Basic;
     FILE_STANDARD_INFORMATION Standard;
-    OBJECT_ATTRIBUTES Attributes;
-    UNICODE_STRING Empty = {0};
     IO_STATUS_BLOCK IoStatus;
     HANDLE DirectoryHandle = NULL;
     NTSTATUS Status;
@@ -1565,22 +1590,25 @@ AccpSetAndPropagateFileSecurity(HANDLE Handle,
                                   GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
                                   &OldDescriptor);
     if (!NT_SUCCESS(Status)) goto Failed;
-    InitializeObjectAttributes(&Attributes, &Empty, OBJ_CASE_INSENSITIVE, Handle, NULL);
-    Status = NtOpenFile(&DirectoryHandle, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES |
-                        SYNCHRONIZE, &Attributes, &IoStatus,
-                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                        FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT |
-                        FILE_SYNCHRONOUS_IO_NONALERT);
+    Status = AccpOpenFileEnumeration(Handle, &DirectoryHandle);
     if (Status == STATUS_SHARING_VIOLATION)
     {
         Status = AccpSetFileSecurity(Handle, Information, Descriptor);
         goto Failed;
     }
+    if (!NT_SUCCESS(Status) && Status != STATUS_ACCESS_DENIED) goto Failed;
+    Status = AccpSetFileSecurity(Handle, Information, Descriptor);
     if (!NT_SUCCESS(Status)) goto Failed;
+    if (!DirectoryHandle)
+    {
+        Status = AccpOpenFileEnumeration(Handle, &DirectoryHandle);
+        if (Status == STATUS_ACCESS_DENIED || Status == STATUS_SHARING_VIOLATION)
+            Status = STATUS_SUCCESS;
+        if (!DirectoryHandle) goto Failed;
+    }
+    ASSERT(DirectoryHandle != NULL);
     Status = NtQueryInformationFile(DirectoryHandle, &IoStatus, &Basic,
                                     sizeof(Basic), FileBasicInformation);
-    if (!NT_SUCCESS(Status)) goto Failed;
-    Status = AccpSetFileSecurity(Handle, Information, Descriptor);
     if (!NT_SUCCESS(Status)) goto Failed;
     if (Basic.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)
     {

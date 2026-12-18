@@ -11,6 +11,7 @@ list(APPEND SOURCE
     CheckForReadOnlyResource.c
     CommReadTimeout.c
     HeapGrowInPlace.c
+    IsDeveloperModeEnabled.c
     LoadStringByReference.c
     ApiSetHosts.c
     ExportForwarders.c
@@ -25,6 +26,7 @@ list(APPEND SOURCE
     ActCtxDependencyVersions.c
     AlternateComputerNames.c
     ReplacePartitionUnit.c
+    TerminateProcessOnMemoryExhaustion.c
     UniversalThunks.c
     LoadAppInitDlls.c
     ComPlusPackageInstallStatus.c
@@ -74,6 +76,7 @@ list(APPEND SOURCE
     ConsoleVirtualTerminal.c
     CopyContext.c
     CopyFile.c
+    VerifyPackageNames.c
     ZeroFillExtend.c
     OplockCreate.c
     OplockFilter.c
@@ -93,6 +96,7 @@ list(APPEND SOURCE
     ProcessImageRename.c
     PipeRelisten.c
     PipeZeroLengthRead.c
+    WaitNamedPipeName.c
     DefaultActCtx.c
     DeleteFileCase.c
     DeleteFileOpenHandle.c
@@ -155,6 +159,7 @@ list(APPEND SOURCE
     interlck.c
     IoCompletion.c
     CancelIoEx.c
+    CreateProcessParameters.c
     IsDBCSLeadByteEx.c
     JapaneseCalendar.c
     JobObject.c
@@ -166,6 +171,7 @@ list(APPEND SOURCE
     LoadLibraryAlteredSearchPath.c
     LoadLibraryEmptyName.c
     LoadLibraryExW.c
+    LoaderForwards.c
     LockFileClose.c
     LockFileEx.c
     OpenFileByIdRename.c
@@ -179,6 +185,7 @@ list(APPEND SOURCE
     SataDiskAddress.c
     SandboxLaunch.c
     SecurityBaseApis.c
+    SignaturePolicyCatalog.c
     SignaturePolicyNested.c
     SystemImageCatalog.c
     TebSegmentAfterWait.c
@@ -189,6 +196,7 @@ list(APPEND SOURCE
     SystemTimeChangeTimers.c
     TzSpecificLocalTimeEx.c
     TimeZoneKeepsTime.c
+    TimeZoneKeyNameType.c
     StdHandleInheritance.c
     StdHandleStartupFlags.c
     StreamRename.c
@@ -325,7 +333,7 @@ add_executable(kernel32_apitest
 target_link_libraries(kernel32_apitest wine ${PSEH_LIB})
 set_module_type(kernel32_apitest win32cui)
 add_delay_importlibs(kernel32_apitest advapi32 shlwapi)
-add_importlibs(kernel32_apitest advapi32 netapi32 user32 gdi32 msvcrt kernel32 ntdll)
+add_importlibs(kernel32_apitest advapi32 netapi32 user32 gdi32 wintrust msvcrt kernel32 ntdll)
 add_dependencies(kernel32_apitest FormatMessage)
 add_pch(kernel32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET kernel32_apitest)

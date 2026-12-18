@@ -103,6 +103,7 @@ extern void func_SetWorldTransform(void);
 extern void func_StretchBlt(void);
 extern void func_StretchDIBitsLimits(void);
 extern void func_StretchDIBitsRle(void);
+extern void func_TextOutRows(void);
 extern void func_TextTransform(void);
 extern void func_TypoMetrics(void);
 
@@ -209,6 +210,7 @@ const struct test winetest_testlist[] =
     { "StretchBlt", func_StretchBlt },
     { "StretchDIBitsLimits", func_StretchDIBitsLimits },
     { "StretchDIBitsRle", func_StretchDIBitsRle },
+    { "TextOutRows", func_TextOutRows },
     { "TextTransform", func_TextTransform },
     { "TypoMetrics", func_TypoMetrics },
 

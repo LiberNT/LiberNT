@@ -133,9 +133,10 @@ STATUSBAR_DrawSizeGrip (HWND hwnd, HDC hdc, LPRECT lpRect)
     }
 #endif
 
+    UINT dpi = GetDpiForWindow(hwnd);
     TRACE("draw size grip %s\n", wine_dbgstr_rect(lpRect));
-    rc.left = max( rc.left, rc.right - GetSystemMetrics(SM_CXVSCROLL) - 1 );
-    rc.top  = max( rc.top, rc.bottom - GetSystemMetrics(SM_CYHSCROLL) - 1 );
+    rc.left = max( rc.left, rc.right - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) - GetSystemMetricsForDpi(SM_CXBORDER, dpi) );
+    rc.top  = max( rc.top, rc.bottom - GetSystemMetricsForDpi(SM_CYHSCROLL, dpi) - GetSystemMetricsForDpi(SM_CYBORDER, dpi) );
     DrawFrameControl( hdc, &rc, DFC_SCROLL, DFCS_SCROLLSIZEGRIP );
 }
 

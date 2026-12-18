@@ -51,8 +51,7 @@ typedef union _ATA_SCSI_ADDRESS
 
         /**
          * PATA:
-         * The device number 0 - Master, 1 - Slave,
-         * 2 - Master (PC-98), 3 - Slave (PC-98).
+         * The device number 0 - Master, 1 - Slave.
          *
          * AHCI:
          * The device number 0-15.

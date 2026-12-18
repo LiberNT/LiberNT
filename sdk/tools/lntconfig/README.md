@@ -121,10 +121,9 @@ the selected target.
 | Code generation | CPU instruction set, tuning, LTO and stack protector (GCC and Clang only). |
 | Build options | ccache, separate debug symbol files and MSVC analysis. |
 | Boot options | UEFI HTTP boot for the boards that support it. |
-| System | Target NT version, ALPC and ISA Plug and Play. |
+| System | Target NT version. |
 | Graphics | Display driver model, Mesa Gallium and LLVMpipe/Lavapipe. |
 | Compatibility layers | WoW64, FEX ARM64EC and validation of their build outputs. |
-| Desktop and applications | Early Winlogon background, wallpapers and rosapps. |
 | Kernel debugging | Kernel debugger and KD transport. |
 | Testing | Test suite and boot-time test automation (Debug builds only). |
 
@@ -139,7 +138,7 @@ profiles/
   profiles.def
   apply.cmake
   amd64/{profiles.def,generic.cmake}
-  i386/{profiles.def,generic.cmake,pc98.cmake,xbox.cmake}
+  i386/{profiles.def,generic.cmake}
   arm/{profiles.def,generic.cmake,profile_raspberry2.cmake,profile_raspberry3.cmake}
   arm64/{profiles.def,generic.cmake,profile_raspberry.cmake,profile_raspberry4.cmake,
          profile_nintendo_switch.cmake,profile_macbook_m3.cmake}
@@ -152,12 +151,7 @@ normal ReactOS subdirectories have been configured, so an incomplete or
 incompatible profile fails during configuration instead of producing a
 partially populated image.
 
-Every supported architecture has a `generic` default profile. i386 also
-provides `pc98` (NEC PC-9800 series) and `xbox` (Original Xbox), which set the
-`SARCH` sub-architecture and with it the HAL, boot loader and display drivers.
-The generic i386 profile leaves `SARCH` alone, so an explicit `-DSARCH=` still
-works; saved caches that contain a `SARCH` selection migrate to the matching
-profile. ARM64 provides
+Every supported architecture has a `generic` default profile. ARM64 provides
 `profile_raspberry`, displayed as **Raspberry Pi 3/5**, which enables both
 boards' driver sets in one image: SD/SDIO, DWC2, SMSC95xx and RP1 Ethernet,
 CYW43xx Wi-Fi, display, OpenGL and audio, plus the pinned `rpi3winsync`
@@ -184,10 +178,9 @@ profile. Explicit `-D` precedence remains unchanged for ordinary menu and
 image-content options. If `LNTCONFIG_PROFILE` is not provided, CMake uses the
 architecture's `generic` profile.
 
-Optional image contents are independent switches, not profiles: rosapps and
-wallpapers live in `Desktop and applications`, FEX diagnostic payloads in
-`Compatibility layers`, and the test suite with its boot-time automation in
-`Testing`. Enabling `ENABLE_ROSTESTS` builds and packages the test suite and
+Optional image contents are independent switches, not profiles: FEX
+diagnostic payloads live in `Compatibility layers`, and the test suite with its
+boot-time automation in `Testing`. Enabling `ENABLE_ROSTESTS` builds and packages the test suite and
 `rosautotest` runner, and can be combined with any target profile.
 
 ## Option definitions
@@ -244,7 +237,6 @@ Visibility follows the build path that actually consumes each setting:
 | Stack protector | GCC only, matching `config.cmake`. |
 | Runtime checks and static analysis | MSVC only; runtime checks are additionally limited to Debug. |
 | UEFI HTTP boot | LattePanda Mu and Raspberry Pi profiles. |
-| ISA Plug and Play | i386, except the Xbox profile. |
 | LLVMpipe and Lavapipe | Clang AMD64 or ARM64 builds with the Mesa Gallium driver enabled. |
 | FEX ARM64EC runtime | ARM64 builds only. |
 | WoW64 subsystem | AMD64 and ARM64 builds. |

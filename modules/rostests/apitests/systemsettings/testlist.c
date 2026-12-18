@@ -7,6 +7,9 @@ extern void func_BackgroundGallery(void);
 extern void func_BootloaderPage(void);
 extern void func_ContentScrollBar(void);
 extern void func_InputPrompt(void);
+extern void func_ArrangeControl(void);
+extern void func_ArrangeLayout(void);
+extern void func_DisplayArrangement(void);
 extern void func_RemoteDesktopPage(void);
 extern void func_SettingsCaption(void);
 extern void func_ThemeRepaint(void);
@@ -39,6 +42,9 @@ const struct test winetest_testlist[] =
     { "BootloaderPage", func_BootloaderPage },
     { "ContentScrollBar", func_ContentScrollBar },
     { "InputPrompt", func_InputPrompt },
+    { "ArrangeControl", func_ArrangeControl },
+    { "ArrangeLayout", func_ArrangeLayout },
+    { "DisplayArrangement", func_DisplayArrangement },
     { "RemoteDesktopPage", func_RemoteDesktopPage },
     { "SettingsCaption", func_SettingsCaption },
     { "ThemeRepaint", func_ThemeRepaint },

@@ -286,11 +286,11 @@ static LONG get_default_glyph_size(const BUTTON_INFO *infoPtr)
         /* Size it to fit, including the left and right edges */
         int w, h;
         if (!ImageList_GetIconSize(infoPtr->glyph, &w, &h)) w = 0;
-        return w + GetSystemMetrics(SM_CXEDGE) * 2;
+        return w + GetSystemMetricsForDpi(SM_CXEDGE, GetDpiForWindow(infoPtr->hwnd)) * 2;
     }
 
     /* The glyph size relies on the default menu font's cell height */
-    return GetSystemMetrics(SM_CYMENUCHECK);
+    return GetSystemMetricsForDpi(SM_CYMENUCHECK, GetDpiForWindow(infoPtr->hwnd));
 }
 
 static BOOL is_themed_paint_supported(HTHEME theme, UINT btn_type)
@@ -1654,8 +1654,9 @@ static BOOL CB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
     /* Without a theme the label is measured inside edge margins */
     if (!GetWindowTheme(infoPtr->hwnd))
     {
-        size->cx += 2 * GetSystemMetrics(SM_CXEDGE) + 1;
-        size->cy += 3 * GetSystemMetrics(SM_CYEDGE) + 1;
+        UINT dpi = GetDpiForWindow(infoPtr->hwnd);
+        size->cx += 2 * GetSystemMetricsForDpi(SM_CXEDGE, dpi) + GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+        size->cy += 3 * GetSystemMetricsForDpi(SM_CYEDGE, dpi) + GetSystemMetricsForDpi(SM_CYBORDER, dpi);
     }
     size->cy = max(size->cy, checkboxHeight);
 #else
@@ -1803,7 +1804,8 @@ static BOOL PB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 
 static BOOL SB_GetIdealSize(BUTTON_INFO *infoPtr, SIZE *size)
 {
-    LONG extra_width = infoPtr->glyph_size.cx * 2 + GetSystemMetrics(SM_CXEDGE);
+    LONG extra_width = infoPtr->glyph_size.cx * 2 +
+                       GetSystemMetricsForDpi(SM_CXEDGE, GetDpiForWindow(infoPtr->hwnd));
     SIZE label_size;
 
     if (SendMessageW(infoPtr->hwnd, WM_GETTEXTLENGTH, 0, 0) == 0)
@@ -2242,6 +2244,10 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     HWND parent;
     HRGN hrgn;
 
+    UINT dpi = GetDpiForWindow(infoPtr->hwnd);
+    INT borderX = GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+    INT borderY = GetSystemMetricsForDpi(SM_CYBORDER, dpi);
+
     GetClientRect( infoPtr->hwnd, &rc );
 
     /* Send WM_CTLCOLOR to allow changing the font (the colors are fixed) */
@@ -2266,8 +2272,15 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     if (get_button_type(style) == BS_DEFPUSHBUTTON)
     {
         if (action != ODA_FOCUS)
-            Rectangle(hDC, rc.left, rc.top, rc.right, rc.bottom);
-	InflateRect( &rc, -1, -1 );
+        {
+            HBRUSH hFrameOld = SelectObject(hDC, GetSysColorBrush(COLOR_WINDOWFRAME));
+            PatBlt(hDC, rc.left, rc.top, rc.right - rc.left, borderY, PATCOPY);
+            PatBlt(hDC, rc.left, rc.bottom - borderY, rc.right - rc.left, borderY, PATCOPY);
+            PatBlt(hDC, rc.left, rc.top, borderX, rc.bottom - rc.top, PATCOPY);
+            PatBlt(hDC, rc.right - borderX, rc.top, borderX, rc.bottom - rc.top, PATCOPY);
+            SelectObject(hDC, hFrameOld);
+        }
+        InflateRect( &rc, -borderX, -borderY );
     }
 
     /* Skip the frame drawing if only focus has changed */
@@ -2306,13 +2319,13 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     {
         /* draw button label */
         labelRect = rc;
-        /* Shrink label rect at all sides by 2 so that the content won't touch the surrounding frame */
-        InflateRect(&labelRect, -2, -2);
+        /* Shrink label rect by scaled border margin so content won't touch the surrounding frame */
+        InflateRect(&labelRect, -2 * borderX, -2 * borderY);
         dtFlags = BUTTON_CalcLayoutRects(infoPtr, hDC, &labelRect, &imageRect, &textRect);
 
         if (dtFlags != (UINT)-1L)
         {
-            if (pushedState) OffsetRect(&labelRect, 1, 1);
+            if (pushedState) OffsetRect(&labelRect, borderX, borderY);
 
             oldTxtColor = SetTextColor( hDC, GetSysColor(COLOR_BTNTEXT) );
 
@@ -2331,7 +2344,7 @@ static void PB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
 
     if (action == ODA_FOCUS || (state & BST_FOCUS))
     {
-        InflateRect( &rc, -2, -2 );
+        InflateRect( &rc, -2 * borderX, -2 * borderY );
         DrawFocusRect( hDC, &rc );
     }
 
@@ -2354,6 +2367,9 @@ static RECT get_box_rect(LONG style, LONG ex_style, const RECT *content_rect,
 {
     RECT rect;
     int delta;
+#ifdef __REACTOS__
+    int content_height = content_rect->bottom - content_rect->top;
+#endif
 
     rect = *content_rect;
 
@@ -2368,6 +2384,15 @@ static RECT get_box_rect(LONG style, LONG ex_style, const RECT *content_rect,
         rect.top = label_rect->top;
         rect.bottom = label_rect->bottom;
     }
+
+#ifdef __REACTOS__
+    if ((style & BS_VCENTER) != BS_TOP && (style & BS_VCENTER) != BS_BOTTOM)
+    {
+        rect.top = content_rect->top + (content_height - box_size.cy) / 2;
+        rect.bottom = rect.top + box_size.cy;
+        return rect;
+    }
+#endif
 
     /* Box must have the correct height */
     delta = rect.bottom - rect.top - box_size.cy;
@@ -2399,6 +2424,13 @@ static RECT get_box_rect(LONG style, LONG ex_style, const RECT *content_rect,
         }
     }
 
+#ifdef __REACTOS__
+    if ((style & BS_VCENTER) == BS_TOP && rect.top < content_rect->top)
+        OffsetRect(&rect, 0, content_rect->top - rect.top);
+    else if ((style & BS_VCENTER) == BS_BOTTOM && rect.bottom > content_rect->bottom)
+        OffsetRect(&rect, 0, content_rect->bottom - rect.bottom);
+#endif
+
     return rect;
 }
 
@@ -2427,7 +2459,8 @@ static void CB_Paint( const BUTTON_INFO *infoPtr, HDC hDC, UINT action )
     GetClientRect(infoPtr->hwnd, &client);
     labelRect = client;
 
-    box_size.cx = 12 * GetDpiForWindow(infoPtr->hwnd) / 96 + 1;
+    UINT dpi = GetDpiForWindow(infoPtr->hwnd);
+    box_size.cx = MulDiv(12, dpi, USER_DEFAULT_SCREEN_DPI) + GetSystemMetricsForDpi(SM_CXBORDER, dpi);
     box_size.cy = box_size.cx;
 
     if ((hFont = infoPtr->font)) SelectObject( hDC, hFont );
