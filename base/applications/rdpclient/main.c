@@ -103,6 +103,38 @@ static rdpFile *EditFile(HINSTANCE instance, const char *name, WCHAR *path, size
     return file;
 }
 
+static BOOL SetTitle(HINSTANCE instance, rdpSettings *settings, RDPCLIENT_MODE mode, int argc, char **argv,
+                     const WCHAR *path)
+{
+    WCHAR product[256];
+    char *title, *file = NULL;
+    const char *name = NULL;
+    BOOL result = FALSE;
+    if (!LoadStringW(instance, IDS_TITLE, product, ARRAYSIZE(product)))
+        return FALSE;
+    title = RdpClientUtf8(product);
+    if (mode == RdpClientConnect)
+    {
+        if (RdpClientHasFile(argc, argv))
+            name = argv[1];
+    }
+    else if (path[0])
+    {
+        file = RdpClientUtf8(path);
+        if (!file)
+        {
+            free(title);
+            return FALSE;
+        }
+        name = file;
+    }
+    if (title)
+        result = RdpClientSetTitle(settings, name, title);
+    free(file);
+    free(title);
+    return result;
+}
+
 INT WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR commandLine, int show)
 {
     RDP_CLIENT_ENTRY_POINTS entry = {0};
@@ -150,7 +182,7 @@ INT WINAPI WinMain(HINSTANCE instance, HINSTANCE previous, LPSTR commandLine, in
             goto done;
         }
     }
-    if (RdpClientCompleteSettings(context->settings))
+    if (RdpClientCompleteSettings(context->settings) && SetTitle(instance, context->settings, mode, argc, argv, path))
     {
         AddDefaultSettings(context->settings);
         result = Connect(context);

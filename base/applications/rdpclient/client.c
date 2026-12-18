@@ -6,6 +6,8 @@
  */
 
 #include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <freerdp/addin.h>
 #include <freerdp/client/channels.h>
@@ -134,4 +136,51 @@ BOOL RdpClientCompleteSettings(rdpSettings *settings)
     return freerdp_settings_set_bool(settings, FreeRDP_GfxH264, FALSE) &&
            freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE) &&
            freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444v2, FALSE);
+}
+
+BOOL RdpClientSetTitle(rdpSettings *settings, const char *file, const char *product)
+{
+    const char *host, *name = NULL, *extension, *next;
+    char address[300], *title;
+    size_t length, nameLength = 0;
+    UINT32 port;
+    BOOL result;
+    assert(settings);
+    assert(product);
+    if (freerdp_settings_get_string(settings, FreeRDP_WindowTitle))
+        return TRUE;
+    host = freerdp_settings_get_string(settings, FreeRDP_ServerHostname);
+    if (!host)
+        host = "";
+    port = freerdp_settings_get_uint32(settings, FreeRDP_ServerPort);
+    if (port == 3389)
+        _snprintf(address, sizeof(address), "%s", host);
+    else if (strchr(host, ':'))
+        _snprintf(address, sizeof(address), "[%s]:%u", host, port);
+    else
+        _snprintf(address, sizeof(address), "%s:%u", host, port);
+    address[sizeof(address) - 1] = '\0';
+    if (file)
+    {
+        name = file;
+        for (next = file; *next; ++next)
+        {
+            if (*next == '\\' || *next == '/')
+                name = next + 1;
+        }
+        extension = strrchr(name, '.');
+        nameLength = extension ? (size_t)(extension - name) : strlen(name);
+    }
+    length = nameLength + strlen(address) + strlen(product) + 7;
+    title = malloc(length);
+    if (!title)
+        return FALSE;
+    if (name)
+        _snprintf(title, length, "%.*s - %s - %s", (int)nameLength, name, address, product);
+    else
+        _snprintf(title, length, "%s - %s", address, product);
+    title[length - 1] = '\0';
+    result = freerdp_settings_set_string(settings, FreeRDP_WindowTitle, title);
+    free(title);
+    return result;
 }

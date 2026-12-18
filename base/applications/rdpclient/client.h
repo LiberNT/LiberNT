@@ -25,3 +25,4 @@ BOOL RdpClientHasWebAccount(void);
 BOOL RdpClientApplyFile(rdpSettings *settings, const rdpFile *file);
 BOOL RdpClientPrepareSettings(rdpSettings *settings);
 BOOL RdpClientCompleteSettings(rdpSettings *settings);
+BOOL RdpClientSetTitle(rdpSettings *settings, const char *file, const char *product);
