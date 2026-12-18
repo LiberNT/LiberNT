@@ -1,5 +1,6 @@
 
 add_subdirectory(appinitdll)
+add_subdirectory(actctxdep)
 add_subdirectory(consoleversion)
 add_subdirectory(loaderwait)
 add_subdirectory(muitest)
@@ -57,6 +58,7 @@ list(APPEND SOURCE
     Arm64X86ProcessorFeatures.c
     ProcessorFeatures.c
     PrefetchVirtualMemory.c
+    ProcessActCtxDependency.c
     ProcessAddressSpaceIsolation.c
     ConsoleCommandHistory.c
     ConsoleCP.c
@@ -337,7 +339,7 @@ target_link_libraries(kernel32_apitest wine ${PSEH_LIB})
 set_module_type(kernel32_apitest win32cui)
 add_delay_importlibs(kernel32_apitest advapi32 shlwapi)
 add_importlibs(kernel32_apitest advapi32 netapi32 user32 gdi32 wintrust msvcrt kernel32 ntdll)
-add_dependencies(kernel32_apitest FormatMessage kernel32_consoleversion)
+add_dependencies(kernel32_apitest FormatMessage kernel32_consoleversion kernel32_actctxchild kernel32_actctxdep)
 add_pch(kernel32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET kernel32_apitest)
 
