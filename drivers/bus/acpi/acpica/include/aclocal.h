@@ -278,6 +278,7 @@ typedef struct acpi_create_field_info
     ACPI_NAMESPACE_NODE             *DataRegisterNode;
     ACPI_NAMESPACE_NODE             *ConnectionNode;
     UINT8                           *ResourceBuffer;
+    char                            *ConnectionPath;
     UINT32                          BankValue;
     UINT32                          FieldBitPosition;
     UINT32                          FieldBitLength;
