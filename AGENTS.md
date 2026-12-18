@@ -153,7 +153,7 @@ Most of the tree is still shared with ReactOS, and the components synchronised w
 ## Testing against Windows 11
 
 - Every feature and every bug fix comes with a test that pins its exact behavior, checked against Windows 11: a unit test, an API test or a kernel-mode test. The tests let the maintainer hold the level the OS has reached as it develops; a feature without one is not finished.
-- Every fix or feature pull request carries a table of its tests, from runs of the same test binary: Windows 11, LiberNT before, LiberNT after, with checks and failures. "Before" shows the bug. The Windows 11 column is always there: when there is no way to run a test on Windows 11, its cell says why.
+- Every fix or feature pull request carries a table of its tests, from runs of the same test binary: Windows 11, LiberNT before, LiberNT after, each cell as `checks / failures`. "Before" shows the bug. The Windows 11 column is always there: when there is no way to run a test on Windows 11, its cell says why, for example `n/a (host-native)`.
 - Before changing behavior to satisfy a LiberNT test, run the same test on Windows 11 and compare per-check results, not totals. Many LiberNT apitests are not Windows 11 clean.
 - If Windows 11 fails a check too, the expectation is the bug.
 - Run the Windows 11 baseline once per test binary and reuse its results. Rerun it only when the test binary changes in a way that alters results, and batch those reruns.
