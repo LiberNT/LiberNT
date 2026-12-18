@@ -1,10 +1,17 @@
 spec2def(windows.globalization.dll windows.globalization.spec)
 
 list(APPEND SOURCE
+    calendar.c
+    datetime_formatter.c
     geographic_region.c
+    globalization.h
+    language_list.c
     language_statics.c
     main.c
-    private.h)
+    number_formatter.c
+    number_rounder.c
+    private.h
+    time_zone_names.h)
 
 add_library(windows_globalization MODULE
     ${SOURCE}

@@ -1783,11 +1783,13 @@ static UINT make_type_sig( const type_t *type, BYTE *buf )
         break;
 
     case TYPE_INTERFACE:
-        buf[len++] = ELEMENT_TYPE_OBJECT;
-        break;
-
     case TYPE_DELEGATE:
     case TYPE_RUNTIMECLASS:
+        if (type_get_type( type ) == TYPE_INTERFACE && (!type->md.ref || type->winmd_short_name))
+        {
+            buf[len++] = ELEMENT_TYPE_OBJECT;
+            break;
+        }
         buf[len++] = ELEMENT_TYPE_CLASS;
         len += encode_int( typedef_or_ref(TABLE_TYPEREF, type->md.ref), buf + 1 );
         break;

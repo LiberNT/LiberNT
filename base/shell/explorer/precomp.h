@@ -153,7 +153,6 @@ VOID ShellClosePlasmaStyle(HLNTSTYLE *Style);
 VOID ShellClearBackdrop(HWND hwnd);
 #define SHELL_GLASS_LUMA_PROP L"LiberNT.Shell.GlassLuma"
 VOID ShellPublishDesktopEffects(VOID);
-VOID ShellRefreshWallpaperAccent(VOID);
 BOOL ShellAdaptiveLuma(HLNTSTYLE Style, PCWSTR Image, const RECT *Screen, ULONG *Luma);
 BOOL ShellAdaptiveGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, ULONG Luma);
 BOOL ShellPlasmaGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, INT Width, INT Height, UINT Dpi,

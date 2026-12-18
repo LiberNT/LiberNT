@@ -310,9 +310,11 @@ NtfsGetAttributeInfo(PNtfsVolume DiskVolume,
     Buffer->FileSystemAttributes = FILE_CASE_SENSITIVE_SEARCH
                                    | FILE_CASE_PRESERVED_NAMES
                                    | FILE_UNICODE_ON_DISK
+                                   | FILE_PERSISTENT_ACLS
                                    | FILE_NAMED_STREAMS
                                    | FILE_SUPPORTS_REPARSE_POINTS
                                    | FILE_SUPPORTS_EXTENDED_ATTRIBUTES
+                                   | FILE_SUPPORTS_OPEN_BY_FILE_ID
                                    | FILE_SUPPORTS_CASE_SENSITIVE_DIRS;
 
     if (NtfsVolumeIsReadOnly(DiskVolume))

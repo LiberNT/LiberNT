@@ -2835,6 +2835,8 @@ DxgkpShadowResetSubmittedFenceIdentities(
                   sizeof(Adapter->NodeLastSubmittedFenceId));
     RtlZeroMemory((PVOID)Adapter->NodeLastTerminalFenceId,
                   sizeof(Adapter->NodeLastTerminalFenceId));
+    RtlZeroMemory((PVOID)Adapter->NodeResetSubmittedFenceId,
+                  sizeof(Adapter->NodeResetSubmittedFenceId));
     if (InterlockedIncrement(&Adapter->SubmittedFenceIdentityEpoch) == 0)
         InterlockedIncrement(&Adapter->SubmittedFenceIdentityEpoch);
     KeReleaseSpinLock(&Adapter->SubmitDmaLock, OldIrql);
@@ -14545,14 +14547,18 @@ DxgkpCompleteAdapterStart(
         Adapter->AdapterStartCompletedGeneration = Generation;
         Adapter->State = NT_SUCCESS(Status) ? DxgkAdapterStateStarted : (Restartable ? DxgkAdapterStateStopped : DxgkAdapterStateStopping);
         QueueHotPlug = NT_SUCCESS(Status);
+        if (QueueHotPlug)
+            DxgkpSharedPowerArmInterfaceLocked(Adapter);
         KeSetEvent(&Adapter->AdapterStartCompletedEvent, IO_NO_INCREMENT, FALSE);
     }
     KeReleaseMutex(&Adapter->AdapterMutex, FALSE);
     DxgkpCompletePostDisplayHandoff(Adapter, Status, Restartable);
     if (QueueHotPlug)
     {
-        DxgkpSharedPowerEnableInterface(Adapter);
-        (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
+        if (DxgkVidPnHasHotPlugWork(Adapter))
+            (VOID)DxgkVidPnQueueHotPlugRebuild(Adapter);
+        else
+            DxgkpSharedPowerEnableInterface(Adapter);
     }
 }
 
@@ -15190,6 +15196,7 @@ DxgkAdapterStart(
     DXGK_BOOT_SCREEN_ACTION BootScreenAction;
     BOOLEAN         GpuMmuDeclared = FALSE;
     BOOLEAN         Restartable;
+    BOOLEAN         RestartsFailedAdapter = FALSE;
 
     PAGED_CODE();
 
@@ -15513,6 +15520,8 @@ DxgkAdapterStart(
                   Adapter->MiniportDeviceContext);
     ASSERT(PsGetCurrentProcess() == PsInitialSystemProcess);
     InterlockedExchange(&Adapter->MiniportStartFailed, 0);
+    RestartsFailedAdapter = InterlockedExchange(&Adapter->DeviceFailed, 0) != 0;
+    Adapter->DevicePowerState = PowerDeviceD0;
     StepStart100ns = DxgkpTraceNow100ns();
     Status = Adapter->MiniportContext->InitData.s.DxgkDdiStartDevice(
                  Adapter->MiniportDeviceContext,
@@ -15532,6 +15541,8 @@ DxgkAdapterStart(
                     Adapter->InterruptVector, Adapter->InterruptMessageBased,
                     Adapter->MapMemoryCallCount);
         InterlockedExchange(&Adapter->MiniportStartFailed, 1);
+        if (RestartsFailedAdapter)
+            InterlockedExchange(&Adapter->DeviceFailed, 1);
         /* Do not call another miniport DDI from this failure path.  StartDevice
          * can nevertheless leave MiniportDeviceContext-owned objects alive
          * for DxgkDdiRemoveDevice, and those objects may still own allocations
@@ -16193,6 +16204,8 @@ StartRollback:
      * pointing at an adapter that is being torn down. */
     DxgkpStopRuntimePowerManagement(Adapter);
     Status = DxgkpRollbackAdapterStart(Adapter, &Progress, Status, &Restartable);
+    if (RestartsFailedAdapter)
+        InterlockedExchange(&Adapter->DeviceFailed, 1);
     DxgkpCompleteAdapterStart(Adapter, StartGeneration, Status, Restartable);
     return Status;
 }
@@ -16281,6 +16294,9 @@ DxgkpResetMiniportForTeardown(
     BOOLEAN SchedulerPrepared = FALSE;
     NTSTATUS SchedulerStatus;
     NTSTATUS Status = STATUS_UNSUCCESSFUL;
+
+    if (InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
+        return STATUS_DEVICE_POWERED_OFF;
 
     SchedulerStatus = VidSchPrepareAdapterReset(Adapter);
     if (NT_SUCCESS(SchedulerStatus))
@@ -16708,6 +16724,8 @@ DxgkEndKmdExclusive(
     PAGED_CODE();
     ASSERT(Adapter != NULL);
     ASSERT(Adapter->KmdExclusiveOwnerThread == PsGetCurrentThread());
+    if (InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
+        ReopenAdmission = FALSE;
     Adapter->KmdExclusiveOwnerThread = NULL;
     KeMemoryBarrier();
     if (ReopenAdmission)
@@ -17746,7 +17764,8 @@ DxgkpMiniportPnpDispatch(
                     Irp->IoStatus.Information |=
                         PNP_DEVICE_DONT_DISPLAY_IN_UI;
                 }
-                if (InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0)
+                if (InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0 ||
+                    InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
                     Irp->IoStatus.Information |= PNP_DEVICE_FAILED;
                 DXGKRNL_TRACE("BASICDISPLAY_UI: query adapter %p "
                               "suppressed=%u flags=0x%Ix\n",
@@ -17763,7 +17782,8 @@ DxgkpMiniportPnpDispatch(
                 DxgkpCompleteDeferredTakeOver(Adapter);
             }
             if (InterlockedCompareExchange(&Adapter->MiniportStartFailed, 0, 0) != 0 ||
-                InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0)
+                InterlockedCompareExchange(&Adapter->PnpStartFailed, 0, 0) != 0 ||
+                InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
             {
                 Irp->IoStatus.Information |= PNP_DEVICE_FAILED;
                 Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -18287,7 +18307,7 @@ DxgkpMiniportPowerDispatch(
 
         DxgkAcquireLevel3Transition(Adapter);
         Level3TransitionHeld = TRUE;
-        if (Adapter->State != DxgkAdapterStateStarted)
+        if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->DeviceFailed, 0, 0) != 0)
         {
             DxgkReleaseLevel3Transition(Adapter);
             Level3TransitionHeld = FALSE;
@@ -18337,62 +18357,15 @@ DxgkpMiniportPowerDispatch(
             SchedulerSuspended = NT_SUCCESS(SchedulerStatus) && Adapter->VidSchContext != NULL && CurrentState == PowerDeviceD0;
             if (!NT_SUCCESS(SchedulerStatus) && SchedulerStatus != STATUS_NOT_SUPPORTED)
             {
-                if (CurrentState == PowerDeviceD0)
-                {
-                    DxgkBeginKmdExclusive(Adapter);
-                    DxgkVidMmResumeAdapter(Adapter);
-                    DxgkUnblockInterruptCallbacks(Adapter);
-                    InterlockedExchange(&Adapter->SubmitDmaStopping, 0);
-                    DxgkPresentResume(Adapter);
-                    DxgkpStartTdrWatchdog(Adapter);
-                    DxgkEndKmdExclusive(Adapter, TRUE);
-                }
-                else
-                {
-                    DxgkBeginKmdExclusive(Adapter);
-                    DxgkVidMmQuiesceAdapter(Adapter);
-                    DxgkBlockInterruptCallbacks(Adapter);
-                    DxgkEndKmdExclusive(Adapter, FALSE);
-                }
-                PoStartNextPowerIrp(Irp);
-                Status = SchedulerStatus;
-                goto CompletePowerIrp;
+                DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down scheduler suspend failed 0x%08lX\n", SchedulerStatus);
+                goto ResetFailedPowerDown;
             }
 
             TrackerStatus = DxgkpWaitForTrackedDmaIdle(Adapter, 1000);
             if (!NT_SUCCESS(TrackerStatus))
             {
-                Status = TrackerStatus;
-                DxgkBeginKmdExclusive(Adapter);
-                if (CurrentState == PowerDeviceD0)
-                {
-                    DxgkVidMmResumeAdapter(Adapter);
-                    if (SchedulerSuspended)
-                        ResumeStatus = VidSchResumeScheduler(Adapter);
-                    if (NT_SUCCESS(ResumeStatus) || ResumeStatus == STATUS_NOT_SUPPORTED)
-                    {
-                        DxgkUnblockInterruptCallbacks(Adapter);
-                        InterlockedExchange(&Adapter->SubmitDmaStopping, 0);
-                        DxgkPresentResume(Adapter);
-                        DxgkpStartTdrWatchdog(Adapter);
-                        DxgkEndKmdExclusive(Adapter, TRUE);
-                    }
-                    else
-                    {
-                        Status = ResumeStatus;
-                        DxgkVidMmQuiesceAdapter(Adapter);
-                        DxgkBlockInterruptCallbacks(Adapter);
-                        DxgkEndKmdExclusive(Adapter, FALSE);
-                    }
-                }
-                else
-                {
-                    DxgkVidMmQuiesceAdapter(Adapter);
-                    DxgkBlockInterruptCallbacks(Adapter);
-                    DxgkEndKmdExclusive(Adapter, FALSE);
-                }
-                PoStartNextPowerIrp(Irp);
-                goto CompletePowerIrp;
+                DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down DMA idle wait failed 0x%08lX\n", TrackerStatus);
+                goto ResetFailedPowerDown;
             }
 
             DxgkBeginKmdExclusive(Adapter);
@@ -18401,22 +18374,21 @@ DxgkpMiniportPowerDispatch(
             Status = DxgkVidMmPrepareForIdle(Adapter);
             if (!NT_SUCCESS(Status))
             {
-                DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down VidMm idle preparation failed 0x%08lX; restoring D%d\n", Status, CurrentState - PowerDeviceD0);
-                goto RollbackPowerDown;
+                DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down VidMm idle preparation failed 0x%08lX\n", Status);
+                DxgkEndKmdExclusive(Adapter, FALSE);
+                goto ResetFailedPowerDown;
             }
             DxgkBlockInterruptCallbacks(Adapter);
             InterruptCallbacksBlocked = TRUE;
             if (Adapter->State != DxgkAdapterStateStarted || Adapter->MiniportDeviceStopped || InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0 || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0 || InterlockedCompareExchange(&Adapter->RemoveRundownStarted, 0, 0) != 0 || Adapter->MiniportContext == NULL || Adapter->MiniportDeviceContext == NULL)
             {
-                Status = STATUS_DELETE_PENDING;
-                goto RetainPowerDownAdmission;
+                goto FailPowerDown;
             }
             KmdStatus = DxgkpCallMiniportSetPowerState(Adapter, DISPLAY_ADAPTER_HW_ID, NewState, ShutdownType);
             if (!NT_SUCCESS(KmdStatus))
             {
-                DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down DxgkDdiSetPowerState failed 0x%08lX; restoring D%d\n", KmdStatus, CurrentState - PowerDeviceD0);
-                Status = KmdStatus;
-                goto RollbackPowerDown;
+                DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-down DxgkDdiSetPowerState failed 0x%08lX\n", KmdStatus);
+                goto FailPowerDown;
             }
 
             LowerPowerIrpStarted = TRUE;
@@ -18472,6 +18444,37 @@ RetainPowerDownAdmission:
             if (!LowerPowerIrpStarted)
                 PoStartNextPowerIrp(Irp);
             goto CompletePowerIrp;
+
+ResetFailedPowerDown:
+            /* The GPU may still use memory, and it can only be reset while the bus driver keeps it powered. */
+            KmdStatus = CurrentState == PowerDeviceD0 ? DxgkpResetMiniportForTeardown(Adapter) : STATUS_DEVICE_POWERED_OFF;
+            DxgkBeginKmdExclusive(Adapter);
+            DxgkBlockInterruptCallbacks(Adapter);
+            InterruptCallbacksBlocked = TRUE;
+            if (NT_SUCCESS(KmdStatus))
+            {
+                DxgkDrainVidSchCallbacks(Adapter);
+                DxgkReleaseTrackedDmaBuffers(Adapter, TRUE);
+                DxgkResetSubmittedFenceIdentities(Adapter);
+            }
+            else
+            {
+                DXGKRNL_ERR("DxgkpMiniportPowerDispatch: GPU could not be reset 0x%08lX; retaining all owned storage for RemoveDevice\n", KmdStatus);
+            }
+
+FailPowerDown:
+            DxgkVidMmQuiesceAdapter(Adapter);
+            if (!InterruptCallbacksBlocked)
+            {
+                DxgkBlockInterruptCallbacks(Adapter);
+                InterruptCallbacksBlocked = TRUE;
+            }
+            InterlockedExchange(&Adapter->DeviceFailed, 1);
+            DxgkEndKmdExclusive(Adapter, FALSE);
+            IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
+            DxgkReleaseLevel3Transition(Adapter);
+            Level3TransitionHeld = FALSE;
+            goto ForwardPowerIrp;
         }
 
         if (PoweringUp)
@@ -18493,8 +18496,9 @@ RetainPowerDownAdmission:
             if (!NT_SUCCESS(KmdStatus))
             {
                 DXGKRNL_WARN("DxgkpMiniportPowerDispatch: power-up DxgkDdiSetPowerState failed 0x%08lX; completing the lower power IRP and retaining blocked admission\n", KmdStatus);
-                Status = KmdStatus;
+                InterlockedExchange(&Adapter->DeviceFailed, 1);
                 DxgkEndKmdExclusive(Adapter, FALSE);
+                IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
                 goto CompletePowerIrp;
             }
             Adapter->DevicePowerState = NewState;
@@ -18507,8 +18511,9 @@ RetainPowerDownAdmission:
                 {
                     DXGKRNL_ERR("DxgkpMiniportPowerDispatch: D0 scheduler resume failed 0x%08lX; retaining blocked admission\n", SchedulerStatus);
                     DxgkVidMmQuiesceAdapter(Adapter);
-                    Status = SchedulerStatus;
+                    InterlockedExchange(&Adapter->DeviceFailed, 1);
                     DxgkEndKmdExclusive(Adapter, FALSE);
+                    IoInvalidateDeviceState(Adapter->PhysicalDeviceObject);
                     goto CompletePowerIrp;
                 }
                 DxgkUnblockInterruptCallbacks(Adapter);

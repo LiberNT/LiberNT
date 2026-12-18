@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "dll/win32/mmdevapi/libernt_wdmaud.c"
+#include "dll/win32/audioses/ksbackend.c"
 #include <hostcheck.h>
 
 static struct
@@ -15,7 +15,7 @@ static struct
     BOOL mute;
     unsigned int reads;
 } volume;
-static struct reactos_stream stream;
+static struct audio_stream stream;
 
 LONG reactos_software_volume_generation(const struct reactos_software_volume *software)
 {

@@ -16,11 +16,15 @@
 #include <windows.devices.input.h>
 #include <dxgi.h>
 #include <windows.data.pdf.interop.h>
+#include <windows.graphics.display.h>
+#include <windows.graphics.display.interop.h>
 #include <windows.ui.notifications.h>
 #include <windows.applicationmodel.store.preview.installcontrol.h>
 #include <windows.system.h>
 #include <windows.system.profile.h>
 #include <windows.applicationmodel.core.h>
+#include <windows.globalization.datetimeformatting.h>
+#include <windows.globalization.numberformatting.h>
 #include <windows.web.http.h>
 #include <windows.media.h>
 #include <windows.media.control.h>

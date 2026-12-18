@@ -126,21 +126,24 @@ static void test_timeout_defaults(void)
     const GUID *schemes[3] = {&balanced_scheme, &power_saver_scheme, &high_performance_scheme};
     const GUID *subgroups[2] = {&video_subgroup, &sleep_subgroup};
     const GUID *settings[2] = {&video_powerdown_timeout, &standby_timeout};
-    DWORD ac, dc, ret;
+    DWORD ac, dc, ret, expected_ac, expected_dc;
     UINT setting, scheme;
 
     for (setting = 0; setting < 2; setting++)
     {
         for (scheme = 0; scheme < 3; scheme++)
         {
+            /* LiberNT keeps the display on and never sleeps by default */
+            expected_ac = is_reactos() ? 0 : timeout_expected[setting][scheme][0];
+            expected_dc = is_reactos() ? 0 : timeout_expected[setting][scheme][1];
             ac = dc = 0xdeadbeef;
             ret = PowerReadACValueIndex(NULL, schemes[scheme], subgroups[setting], settings[setting], &ac);
             ok(ret == ERROR_SUCCESS, "timeout %u scheme %u AC returned %lu\n", setting, scheme, ret);
             ret = PowerReadDCValueIndex(NULL, schemes[scheme], subgroups[setting], settings[setting], &dc);
             ok(ret == ERROR_SUCCESS, "timeout %u scheme %u DC returned %lu\n", setting, scheme, ret);
-            ok(ac == timeout_expected[setting][scheme][0] && dc == timeout_expected[setting][scheme][1],
+            ok(ac == expected_ac && dc == expected_dc,
                "timeout %u scheme %u is %lu/%lu, expected %lu/%lu\n", setting, scheme, ac, dc,
-               timeout_expected[setting][scheme][0], timeout_expected[setting][scheme][1]);
+               expected_ac, expected_dc);
         }
     }
 }

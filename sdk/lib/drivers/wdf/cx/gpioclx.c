@@ -11,7 +11,11 @@
 #include <acpiioct.h>
 #include <initguid.h>
 #include <libernt/drivers/reshubio.h>
+#include <libernt/drivers/acpigpio.h>
 #include <ndk/haltypes.h>
+
+#define NDEBUG
+#include <debug.h>
 
 #define GPIOCLX_MAX_CONNECTION_PINS 64
 #define GPIOCLX_CLIENT_VERSION_MAX 4
@@ -80,6 +84,10 @@ typedef struct _GPIOCLX_DEVICE_CONTEXT
     BOOLEAN Started;
     BOOLEAN StartedOnce;
     WDFQUEUE Queue;
+    ACPI_GPIO_REGION_INTERFACE RegionInterface;
+    BOOLEAN RegionConnected;
+    KMUTEX RegionLock;
+    LIST_ENTRY RegionConnections;
 } GPIOCLX_DEVICE_CONTEXT, *PGPIOCLX_DEVICE_CONTEXT;
 
 typedef struct _GPIOCLX_FILE_CONTEXT
@@ -95,6 +103,15 @@ typedef struct _GPIOCLX_FILE_CONTEXT
     USHORT DriveStrength;
     BOOLEAN Connected;
 } GPIOCLX_FILE_CONTEXT, *PGPIOCLX_FILE_CONTEXT;
+
+/* A GeneralPurposeIo Connection the firmware has used, kept connected in the direction of its first access */
+typedef struct _GPIOCLX_REGION_CONNECTION
+{
+    LIST_ENTRY Link;
+    GPIOCLX_FILE_CONTEXT File;
+    ULONG Length;
+    UCHAR Descriptor[ANYSIZE_ARRAY];
+} GPIOCLX_REGION_CONNECTION, *PGPIOCLX_REGION_CONNECTION;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(GPIOCLX_DRIVER_CONTEXT, GpioCxGetDriverContext)
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(GPIOCLX_DEVICE_CONTEXT, GpioCxGetDeviceContext)
@@ -120,6 +137,8 @@ typedef struct _GPIOCLX_ACPI_GPIO_DESCRIPTOR
     USHORT VendorDataLength;
 } GPIOCLX_ACPI_GPIO_DESCRIPTOR, *PGPIOCLX_ACPI_GPIO_DESCRIPTOR;
 
+static VOID GpioCxConnectRegion(_In_ PGPIOCLX_DEVICE_CONTEXT Device);
+static VOID GpioCxDisconnectRegion(_In_ PGPIOCLX_DEVICE_CONTEXT Device);
 static NTSTATUS GpioCxParseDescriptor(_In_ PGPIOCLX_DEVICE_CONTEXT Device,
                                       _In_ PRH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER Properties,
                                       _In_ UCHAR ExpectedType,
@@ -897,6 +916,7 @@ GpioCxEvtPreD0EntryPostHardwareEnabled(
 
     Device->LinesReady = TRUE;
     GpioCxRegisterSecondaryController(DeviceHandle, Device);
+    GpioCxConnectRegion(Device);
     return STATUS_SUCCESS;
 }
 
@@ -914,6 +934,8 @@ GpioCxEvtPreD0ExitPreHardwareDisabled(
 
     if (Device == NULL)
         return STATUS_SUCCESS;
+
+    GpioCxDisconnectRegion(Device);
 
     if (Device->WorkItem == NULL)
     {
@@ -960,6 +982,12 @@ GpioCxEvtDeviceCleanup(
         return;
 
     GpioCxFreeBanks(Device);
+    ASSERT(!Device->RegionConnected);
+    if (Device->RegionInterface.InterfaceDereference != NULL)
+    {
+        Device->RegionInterface.InterfaceDereference(Device->RegionInterface.Context);
+        RtlZeroMemory(&Device->RegionInterface, sizeof(Device->RegionInterface));
+    }
     if (Device->Controller != NULL)
     {
         ExFreePoolWithTag(Device->Controller, WDFCX_TAG);
@@ -1161,6 +1189,68 @@ GpioCxEvtFileClose(
 
 static
 NTSTATUS
+GpioCxReadPinTable(
+    _In_ PGPIOCLX_DEVICE_CONTEXT Device,
+    _In_ PGPIOCLX_FILE_CONTEXT File,
+    _Out_writes_bytes_(Length) PUCHAR Buffer,
+    _In_ size_t Length)
+{
+    GPIO_READ_PINS_PARAMETERS Parameters;
+    NTSTATUS Status;
+
+    ASSERT(!Device->Info.Flags.FormatIoRequestsAsMasks);
+    ASSERT(File->PinCount != 0);
+    if (Device->Packet->CLIENT_ReadGpioPins == NULL)
+        return STATUS_NOT_SUPPORTED;
+
+    RtlZeroMemory(Buffer, Length);
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.BankId = File->BankId;
+    Parameters.PinNumberTable = File->Pins;
+    Parameters.PinCount = File->PinCount;
+    Parameters.Buffer = Buffer;
+    Parameters.Flags.WriteConfiguredPins = File->Mode == ConnectModeOutput;
+
+    if (!Device->Info.Flags.IndependentIoHwSupported)
+        GpioCxAcquireBankLock(Device, File->BankId);
+    Status = Device->Packet->CLIENT_ReadGpioPins(Device->Controller->Context, &Parameters);
+    if (!Device->Info.Flags.IndependentIoHwSupported)
+        GpioCxReleaseBankLock(Device, File->BankId);
+    return Status;
+}
+
+static
+NTSTATUS
+GpioCxWritePinTable(
+    _In_ PGPIOCLX_DEVICE_CONTEXT Device,
+    _In_ PGPIOCLX_FILE_CONTEXT File,
+    _In_reads_bytes_(Length) PUCHAR Buffer,
+    _In_ size_t Length)
+{
+    GPIO_WRITE_PINS_PARAMETERS Parameters;
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(Length);
+    ASSERT(!Device->Info.Flags.FormatIoRequestsAsMasks);
+    ASSERT(Device->Packet->CLIENT_WriteGpioPins != NULL);
+    ASSERT(File->Mode == ConnectModeOutput);
+
+    RtlZeroMemory(&Parameters, sizeof(Parameters));
+    Parameters.BankId = File->BankId;
+    Parameters.PinNumberTable = File->Pins;
+    Parameters.PinCount = File->PinCount;
+    Parameters.Buffer = Buffer;
+
+    if (!Device->Info.Flags.IndependentIoHwSupported)
+        GpioCxAcquireBankLock(Device, File->BankId);
+    Status = Device->Packet->CLIENT_WriteGpioPins(Device->Controller->Context, &Parameters);
+    if (!Device->Info.Flags.IndependentIoHwSupported)
+        GpioCxReleaseBankLock(Device, File->BankId);
+    return Status;
+}
+
+static
+NTSTATUS
 GpioCxReadPins(
     _In_ PGPIOCLX_DEVICE_CONTEXT Device,
     _In_ PGPIOCLX_FILE_CONTEXT File,
@@ -1172,11 +1262,11 @@ GpioCxReadPins(
     ULONG Index;
     NTSTATUS Status;
 
-    if (!Device->Info.Flags.FormatIoRequestsAsMasks ||
-        Device->Packet->CLIENT_ReadGpioPinsUsingMask == NULL)
-    {
+    ASSERT(Length >= (size_t)(File->PinCount + 7) / 8);
+    if (!Device->Info.Flags.FormatIoRequestsAsMasks)
+        return GpioCxReadPinTable(Device, File, Buffer, Length);
+    if (Device->Packet->CLIENT_ReadGpioPinsUsingMask == NULL)
         return STATUS_NOT_SUPPORTED;
-    }
 
     RtlZeroMemory(&Parameters, sizeof(Parameters));
     Parameters.BankId = File->BankId;
@@ -1213,10 +1303,10 @@ GpioCxWritePins(
     ULONG Index;
     NTSTATUS Status;
 
-    UNREFERENCED_PARAMETER(Length);
-
-    if (!Device->Info.Flags.FormatIoRequestsAsMasks ||
-        Device->Packet->CLIENT_WriteGpioPinsUsingMask == NULL)
+    ASSERT(Length >= (size_t)(File->PinCount + 7) / 8);
+    if (Device->Info.Flags.FormatIoRequestsAsMasks ?
+        Device->Packet->CLIENT_WriteGpioPinsUsingMask == NULL :
+        Device->Packet->CLIENT_WriteGpioPins == NULL)
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -1231,6 +1321,9 @@ GpioCxWritePins(
         if (!NT_SUCCESS(Status))
             return Status;
     }
+
+    if (!Device->Info.Flags.FormatIoRequestsAsMasks)
+        return GpioCxWritePinTable(Device, File, Buffer, Length);
 
     RtlZeroMemory(&Parameters, sizeof(Parameters));
     Parameters.BankId = File->BankId;
@@ -1249,6 +1342,187 @@ GpioCxWritePins(
         GpioCxReleaseBankLock(Device, File->BankId);
 
     return Status;
+}
+
+static
+NTSTATUS
+GpioCxFindRegionConnection(
+    _In_ PGPIOCLX_DEVICE_CONTEXT Device,
+    _In_reads_bytes_(Length) const UCHAR *Descriptor,
+    _In_ ULONG Length,
+    _In_ BOOLEAN Write,
+    _Out_ PGPIOCLX_REGION_CONNECTION *Connection)
+{
+    PRH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER Properties;
+    PGPIOCLX_REGION_CONNECTION Entry;
+    PLIST_ENTRY Link;
+    NTSTATUS Status;
+
+    ASSERT(Device->RegionLock.OwnerThread == KeGetCurrentThread());
+    *Connection = NULL;
+
+    for (Link = Device->RegionConnections.Flink; Link != &Device->RegionConnections; Link = Link->Flink)
+    {
+        Entry = CONTAINING_RECORD(Link, GPIOCLX_REGION_CONNECTION, Link);
+        if (Entry->Length == Length && RtlEqualMemory(Entry->Descriptor, Descriptor, Length))
+        {
+            ASSERT(Entry->File.Connected);
+            *Connection = Entry;
+            return STATUS_SUCCESS;
+        }
+    }
+
+    if (Length == 0 || Length > MAXUSHORT)
+        return STATUS_INVALID_PARAMETER;
+
+    Properties = ExAllocatePoolZero(PagedPool,
+                                    FIELD_OFFSET(RH_QUERY_CONNECTION_PROPERTIES_OUTPUT_BUFFER, ConnectionProperties) + Length,
+                                    WDFCX_TAG);
+    if (Properties == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Properties->PropertiesLength = Length;
+    RtlCopyMemory(Properties->ConnectionProperties, Descriptor, Length);
+
+    Entry = ExAllocatePoolZero(PagedPool, FIELD_OFFSET(GPIOCLX_REGION_CONNECTION, Descriptor) + Length, WDFCX_TAG);
+    if (Entry == NULL)
+    {
+        ExFreePoolWithTag(Properties, WDFCX_TAG);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Status = GpioCxParseDescriptor(Device, Properties, GPIOCLX_ACPI_GPIO_CONNECTION_IO, &Entry->File);
+    ExFreePoolWithTag(Properties, WDFCX_TAG);
+    if (NT_SUCCESS(Status) && Write && Entry->File.IoRestriction == GPIOCLX_ACPI_IO_RESTRICTION_INPUT)
+        Status = STATUS_INVALID_DEVICE_REQUEST;
+
+    /* The first access fixes the direction (Microsoft GPIO bring-up, GeneralPurposeIO OpRegions) */
+    if (NT_SUCCESS(Status))
+        Status = GpioCxConnectPins(Device, &Entry->File, Write ? ConnectModeOutput : Entry->File.Mode);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Entry, WDFCX_TAG);
+        return Status;
+    }
+
+    ASSERT(Entry->File.Connected);
+    Entry->Length = Length;
+    RtlCopyMemory(Entry->Descriptor, Descriptor, Length);
+    InsertTailList(&Device->RegionConnections, &Entry->Link);
+    *Connection = Entry;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+NTAPI
+GpioCxRegionAccess(
+    _In_ PVOID Context,
+    _In_ BOOLEAN Write,
+    _In_reads_bytes_(ConnectionLength) const UCHAR *Connection,
+    _In_ ULONG ConnectionLength,
+    _In_ ULONG PinIndex,
+    _In_ ULONG PinCount,
+    _Inout_ PULONG64 Value)
+{
+    PGPIOCLX_DEVICE_CONTEXT Device = Context;
+    PGPIOCLX_REGION_CONNECTION Entry;
+    GPIOCLX_FILE_CONTEXT Pins;
+    UCHAR Buffer[sizeof(ULONG64)];
+    ULONG Index;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Device != NULL);
+    ASSERT(Connection != NULL);
+    ASSERT(Value != NULL);
+    ASSERT(Device->Started);
+
+    if (PinCount == 0 || PinCount > sizeof(ULONG64) * 8)
+        return STATUS_INVALID_PARAMETER;
+
+    KeWaitForSingleObject(&Device->RegionLock, Executive, KernelMode, FALSE, NULL);
+    Status = GpioCxFindRegionConnection(Device, Connection, ConnectionLength, Write, &Entry);
+    if (NT_SUCCESS(Status) && (PinIndex >= Entry->File.PinCount || PinCount > Entry->File.PinCount - PinIndex))
+        Status = STATUS_INVALID_PARAMETER;
+    if (NT_SUCCESS(Status) && Write && Entry->File.Mode != ConnectModeOutput)
+        Status = STATUS_INVALID_DEVICE_REQUEST;
+
+    if (NT_SUCCESS(Status))
+    {
+        Pins = Entry->File;
+        Pins.PinCount = (USHORT)PinCount;
+        RtlMoveMemory(Pins.Pins, &Entry->File.Pins[PinIndex], PinCount * sizeof(Pins.Pins[0]));
+
+        if (Write)
+        {
+            for (Index = 0; Index < sizeof(Buffer); Index++)
+                Buffer[Index] = (UCHAR)(*Value >> (Index * 8));
+            Status = GpioCxWritePins(Device, &Pins, Buffer, sizeof(Buffer));
+            ASSERT(Pins.Mode == ConnectModeOutput);
+        }
+        else
+        {
+            Status = GpioCxReadPins(Device, &Pins, Buffer, sizeof(Buffer));
+            if (NT_SUCCESS(Status))
+            {
+                *Value = 0;
+                for (Index = 0; Index < sizeof(Buffer); Index++)
+                    *Value |= (ULONG64)Buffer[Index] << (Index * 8);
+            }
+        }
+    }
+    KeReleaseMutex(&Device->RegionLock, FALSE);
+
+    return Status;
+}
+
+static
+VOID
+GpioCxConnectRegion(
+    _In_ PGPIOCLX_DEVICE_CONTEXT Device)
+{
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Device->Started);
+
+    if (Device->RegionInterface.Connect == NULL || Device->RegionConnected)
+        return;
+
+    /* The ACPI driver runs the controller's _REG here, which may already access the region */
+    Device->RegionConnected = TRUE;
+    Status = Device->RegionInterface.Connect(Device->RegionInterface.Context, GpioCxRegionAccess, Device);
+    if (!NT_SUCCESS(Status))
+    {
+        Device->RegionConnected = FALSE;
+        DPRINT1("GPIOCLX: GeneralPurposeIo region not connected: 0x%lx\n", Status);
+    }
+}
+
+static
+VOID
+GpioCxDisconnectRegion(
+    _In_ PGPIOCLX_DEVICE_CONTEXT Device)
+{
+    PGPIOCLX_REGION_CONNECTION Entry;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    if (!Device->RegionConnected)
+        return;
+
+    /* Returns once no access is left in the handler */
+    Device->RegionInterface.Disconnect(Device->RegionInterface.Context);
+    Device->RegionConnected = FALSE;
+
+    KeWaitForSingleObject(&Device->RegionLock, Executive, KernelMode, FALSE, NULL);
+    while (!IsListEmpty(&Device->RegionConnections))
+    {
+        Entry = CONTAINING_RECORD(RemoveHeadList(&Device->RegionConnections), GPIOCLX_REGION_CONNECTION, Link);
+        GpioCxDisconnectPins(Device, &Entry->File, TRUE);
+        ExFreePoolWithTag(Entry, WDFCX_TAG);
+    }
+    KeReleaseMutex(&Device->RegionLock, FALSE);
 }
 
 static
@@ -1497,6 +1771,19 @@ GpioCxDdiProcessAddDevicePostDeviceCreate(
     Device->Driver = Driver;
     Device->Packet = &DriverContext->Packet;
     KeInitializeSpinLock(&Device->FallbackLock);
+    KeInitializeMutex(&Device->RegionLock, 0);
+    InitializeListHead(&Device->RegionConnections);
+
+    /* Only an ACPI controller answers; a device tree one has no GeneralPurposeIo regions */
+    if (!NT_SUCCESS(WdfFdoQueryForInterface(DeviceHandle,
+                                            &GUID_ACPI_GPIO_REGION_INTERFACE,
+                                            (PINTERFACE)&Device->RegionInterface,
+                                            sizeof(Device->RegionInterface),
+                                            ACPI_GPIO_REGION_INTERFACE_VERSION,
+                                            NULL)))
+    {
+        RtlZeroMemory(&Device->RegionInterface, sizeof(Device->RegionInterface));
+    }
 
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(&QueueConfig, WdfIoQueueDispatchSequential);
     QueueConfig.EvtIoDeviceControl = GpioCxEvtIoDeviceControl;

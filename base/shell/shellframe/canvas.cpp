@@ -647,6 +647,8 @@ Canvas::GlassText(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT
     m_GlassTextCount++;
 }
 
+static const UINT DarkInkGlassTextContrast = 3;
+
 void
 ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format, UINT contrast)
 {
@@ -731,6 +733,8 @@ ComposeGlassText(HDC hdc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF col
     DrawTextW(memory, text, -1, &box, format | DT_NOPREFIX);
     SelectObject(memory, oldFont);
     GdiFlush();
+    if (GetRValue(color) * 299 + GetGValue(color) * 587 + GetBValue(color) * 114 < 128000)
+        contrast = min(contrast, DarkInkGlassTextContrast);
     for (UINT i = 0; i < 256; i++)
         boost[i] = (BYTE)((i * (contrast + 1) * 255 + (i * contrast + 255) / 2) / (i * contrast + 255));
     for (LONG y = area.top; y < area.bottom; y++)

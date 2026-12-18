@@ -65,6 +65,7 @@ struct hdacodec
         struct hdaa_pcm_devinfo *pdevinfo;
         int as;
         int render;
+        int silent; /* Muted although its path has no amplifier */
     } endpoints[32];
     struct snd_mixer *mixers;
     struct snd_dbuf *buffers;
@@ -501,6 +502,40 @@ hdacodec_add_endpoints(struct hdacodec *codec)
 /* The mixer device that carries an endpoint's level, or -1 when its path has no amplifier */
 static int hdacodec_level_device(const struct hdacodec_endpoint *entry);
 
+/* Without an amplifier, an endpoint is silent when its pins are off; its stream goes on */
+static void
+hdacodec_apply_silence(struct hdacodec *codec, const struct hdacodec_endpoint *entry)
+{
+    const struct hdaa_audio_as *as = &codec->devinfo.as[entry->as];
+    const struct hdaa_widget *w;
+    uint32_t control;
+    size_t i;
+
+    for (i = 0; i < nitems(as->pins); i++)
+    {
+        w = as->pins[i] > 0 ? hdaa_widget_get(&codec->devinfo, as->pins[i]) : NULL;
+        if (w == NULL || w->type != HDA_PARAM_AUDIO_WIDGET_CAP_TYPE_PIN_COMPLEX)
+            continue;
+        control = w->wclass.pin.ctrl;
+        if (entry->silent)
+            control &= ~(uint32_t)(HDA_CMD_SET_PIN_WIDGET_CTRL_OUT_ENABLE | HDA_CMD_SET_PIN_WIDGET_CTRL_IN_ENABLE);
+        hda_command(&codec->afg, HDA_CMD_SET_PIN_WIDGET_CTRL(0, w->nid, control));
+    }
+}
+
+/* The codec code turns pins on again when a stream starts, a jack changes or the power returns */
+static void
+hdacodec_keep_silence(struct hdacodec *codec)
+{
+    unsigned i;
+
+    for (i = 0; i < codec->endpointcount; i++)
+    {
+        if (codec->endpoints[i].silent)
+            hdacodec_apply_silence(codec, &codec->endpoints[i]);
+    }
+}
+
 /* Calls Visit for each amplifier control that sets the endpoint's level */
 static void
 hdacodec_each_level_control(struct hdacodec *codec, const struct hdacodec_endpoint *entry, int dev,
@@ -790,7 +825,9 @@ HdaCodecStreamStart(HDACODEC *Codec, unsigned Index, unsigned StreamId, uint32_t
 
     ch->dir = entry->render ? PCMDIR_PLAY : PCMDIR_REC;
     Codec->streamids[as->chans[0]] = (int)StreamId;
-    return hdaa_channel_trigger(NULL, ch, PCMTRIG_START);
+    error = hdaa_channel_trigger(NULL, ch, PCMTRIG_START);
+    hdacodec_keep_silence(Codec);
+    return error;
 }
 
 void
@@ -834,7 +871,17 @@ HdaCodecSetQuarterDb(HDACODEC *Codec, unsigned Index, const int QuarterDb[2], co
     pdevinfo = entry->pdevinfo;
     dev = hdacodec_level_device(entry);
     if (dev < 0)
-        return ENOENT;
+    {
+        /* A pin has no channels: the mute of one is the mute of all */
+        int silent = Mute[0] || Mute[1];
+
+        if (silent != entry->silent)
+        {
+            entry->silent = silent;
+            hdacodec_apply_silence(Codec, entry);
+        }
+        return 0;
+    }
     for (side = 0; side < 2; side++)
     {
         if (QuarterDb[side] < pdevinfo->minamp[dev] || QuarterDb[side] > pdevinfo->maxamp[dev])
@@ -870,6 +917,7 @@ HdaCodecUnsolicited(HDACODEC *Codec, uint32_t Response)
         hdacodec_display_rescan(Codec);
     else
         hdaa_unsol_intr(&Codec->afg, Response);
+    hdacodec_keep_silence(Codec);
 }
 
 void
@@ -877,9 +925,9 @@ HdaCodecRunCallout(HDACODEC *Codec, struct callout *Callout)
 {
     void (*function)(void *) = Callout->function;
 
-    (void)Codec;
     if (function != NULL)
         function(Callout->argument);
+    hdacodec_keep_silence(Codec);
 }
 
 void
@@ -898,4 +946,5 @@ HdaCodecResume(HDACODEC *Codec)
     hdaa_resume(&Codec->afg);
     for (i = 0; i < Codec->endpointcount; i++)
         hdacodec_unmute_stages(Codec, i);
+    hdacodec_keep_silence(Codec);
 }

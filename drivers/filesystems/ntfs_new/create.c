@@ -1620,6 +1620,8 @@ NtfsCaptureTunnelName(
     UNICODE_STRING ShortName;
 
     Tunnel->Valid = FALSE;
+    if (NtfsFileRecordGetHeader(File)->Flags & FR_IS_DIRECTORY)
+        return;
     if (!NT_SUCCESS(NtfsReferenceNameParent(VolCB, Name, &ParentStream, &Tunnel->LongName)))
         return;
     Tunnel->ParentReference = ParentStream->FileReference;
@@ -1662,6 +1664,7 @@ NtfsFindTunnelName(
     _In_ PVolumeContextBlock VolCB,
     _In_ ULONGLONG ParentReference,
     _In_ PUNICODE_STRING LeafName,
+    _In_ BOOLEAN IsDirectory,
     _Out_ PNTFS_TUNNEL_NAME Tunnel)
 {
     WCHAR LongBuffer[NTFS_MAX_FILE_NAME_LENGTH];
@@ -1672,6 +1675,9 @@ NtfsFindTunnelName(
     Tunnel->ShortName.Buffer = Tunnel->ShortBuffer;
     Tunnel->ShortName.Length = 0;
     Tunnel->ShortName.MaximumLength = sizeof(Tunnel->ShortBuffer);
+    Tunnel->Valid = FALSE;
+    if (IsDirectory)
+        return FALSE;
     LongName.Buffer = LongBuffer;
     LongName.Length = 0;
     LongName.MaximumLength = sizeof(LongBuffer);
@@ -3020,6 +3026,7 @@ LookupName:
                                 VolCB,
                                 NtfsFileRecordGetReference(VolCB->CachedLookupParent),
                                 &LeafString,
+                                !!(IrpSp->Parameters.Create.Options & FILE_DIRECTORY_FILE),
                                 &Tunnel);
                             Status =
                                 NtfsMasterFileTableCreateFileInDirectoryEx(
@@ -3052,6 +3059,16 @@ LookupName:
                         &NewDescriptor);
                     if (NT_SUCCESS(Status))
                     {
+                        PStreamContextBlock ParentStream;
+                        UNICODE_STRING LeafString;
+
+                        if (!TxfOpen->Staged &&
+                            !(IrpSp->Parameters.Create.Options & FILE_DIRECTORY_FILE) &&
+                            NT_SUCCESS(NtfsReferenceNameParent(VolCB, &FileObject->FileName, &ParentStream, &LeafString)))
+                        {
+                            NtfsFindTunnelName(VolCB, ParentStream->FileReference, &LeafString, FALSE, &Tunnel);
+                            NtfsDereferenceStreamContext(VolCB, ParentStream);
+                        }
                         Status = NtfsMasterFileTableCreateFileEx(
                             Mft,
                             FileObject->FileName.Buffer,
@@ -3059,6 +3076,8 @@ LookupName:
                             !!(IrpSp->Parameters.Create.Options &
                                FILE_DIRECTORY_FILE),
                             FileAttributes,
+                            Tunnel.Valid ? Tunnel.ShortBuffer : NULL,
+                            Tunnel.ShortName.Length / sizeof(WCHAR),
                             (const UCHAR*)NewDescriptor,
                             NewDescriptor ? RtlLengthSecurityDescriptor(NewDescriptor) : 0,
                             &CurrentFile);
@@ -4000,6 +4019,12 @@ NtfsQueryOpenFromRecord(
         return FALSE;
     if (!NtfsQueryOpenAnswerable(VolCB, File, Options) ||
         !NT_SUCCESS(NtfsFileRecordGetBasicInformation(File, &Information)))
+    {
+        return FALSE;
+    }
+
+    if ((NtfsFileRecordGetHeader(File)->Flags & FR_IS_DIRECTORY) && !NtfsVolumeIsReadOnly(VolCB->DiskVolume) &&
+        NtfsFileRecordNamesAreOutdated(File))
     {
         return FALSE;
     }
