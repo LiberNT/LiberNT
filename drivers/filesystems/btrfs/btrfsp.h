@@ -407,3 +407,4 @@ BTRFS_TIME BtrfsFromNtTime(_In_ LARGE_INTEGER Time);
 
 /* fastio.c */
 VOID BtrfsInitializeFastIo(_Out_ PFAST_IO_DISPATCH Dispatch, _Out_ PCACHE_MANAGER_CALLBACKS Callbacks);
+NTSTATUS NTAPI BtrfsPreAcquireForSectionSynchronization(_In_ PFS_FILTER_CALLBACK_DATA Data, _Out_ PVOID *CompletionContext);

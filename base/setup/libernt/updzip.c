@@ -47,6 +47,7 @@
 
 typedef struct _ZIP_ENTRY
 {
+    BOOL HasCrc;
     USHORT Method;
     ULONG Crc;
     ULONGLONG Compressed;
@@ -200,6 +201,7 @@ FindImageEntry(
 
         if (NameLength > 4 && _strnicmp((PCSTR)Record + ZIP_CENTRAL_SIZE + NameLength - 4, ".iso", 4) == 0)
         {
+            Entry->HasCrc = TRUE;
             Entry->Method = Le16(Record + 10);
             Entry->Crc = Le32(Record + 16);
             Entry->Compressed = Le32(Record + 20);
@@ -212,6 +214,42 @@ FindImageEntry(
         Offset += ZIP_CENTRAL_SIZE + NameLength + ExtraLength + CommentLength;
     }
     return FALSE;
+}
+
+static BOOL
+IsPlainImage(
+    _In_ HANDLE File)
+{
+    BYTE Descriptor[6];
+
+    return ReadAt(File, (ULONGLONG)ISO_DESCRIPTOR_BLOCK * ISO_BLOCK_SIZE, Descriptor, sizeof(Descriptor)) &&
+           Descriptor[0] == ISO_PRIMARY && memcmp(Descriptor + 1, "CD001", 5) == 0;
+}
+
+static BOOL
+FindPackedImage(
+    _In_ HANDLE Zip,
+    _In_ ULONGLONG FileSize,
+    _Out_ PZIP_ENTRY Entry,
+    _Out_ PULONGLONG DataOffset)
+{
+    BYTE Local[ZIP_LOCAL_SIZE];
+    ULONGLONG DirectoryOffset = 0, DirectorySize = 0;
+    PBYTE Directory = NULL;
+    BOOL Found;
+
+    Found = FindCentralDirectory(Zip, FileSize, &DirectoryOffset, &DirectorySize) &&
+            (Directory = HeapAlloc(ProcessHeap, 0, (SIZE_T)DirectorySize + 1)) != NULL &&
+            ReadAt(Zip, DirectoryOffset, Directory, (DWORD)DirectorySize) &&
+            FindImageEntry(Directory, (ULONG)DirectorySize, Entry) &&
+            (Entry->Method == ZIP_STORED || Entry->Method == ZIP_DEFLATED) &&
+            ReadAt(Zip, Entry->Offset, Local, sizeof(Local)) &&
+            Le32(Local) == ZIP_LOCAL_SIGNATURE;
+    if (Found)
+        *DataOffset = Entry->Offset + ZIP_LOCAL_SIZE + Le16(Local + 26) + Le16(Local + 28);
+    if (Directory)
+        HeapFree(ProcessHeap, 0, Directory);
+    return Found;
 }
 
 static BOOL
@@ -307,7 +345,7 @@ CopyEntryData(
         inflateEnd(&Stream);
     HeapFree(ProcessHeap, 0, Input);
 
-    if (Error == ERROR_SUCCESS && (Produced != Entry->Uncompressed || Crc != Entry->Crc))
+    if (Error == ERROR_SUCCESS && (Produced != Entry->Uncompressed || (Entry->HasCrc && Crc != Entry->Crc)))
     {
         DPRINT1("Image size %I64u crc %08lx, expected %I64u crc %08lx\n",
                 Produced, Crc, Entry->Uncompressed, Entry->Crc);
@@ -323,26 +361,33 @@ ExtractZipImage(
     _In_opt_ PUPDATE_PROGRESS Progress,
     _In_opt_ PVOID Context)
 {
-    BYTE Local[ZIP_LOCAL_SIZE];
     LARGE_INTEGER FileSize;
-    ULONGLONG DirectoryOffset = 0, DirectorySize = 0;
+    ULONGLONG DataOffset = 0;
     ZIP_ENTRY Entry;
-    PBYTE Directory = NULL;
     HANDLE Zip, Out;
+    BOOL Found = FALSE;
     DWORD Error = ERROR_INVALID_DATA;
 
     Zip = CreateFileW(ZipPath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, NULL);
     if (Zip == INVALID_HANDLE_VALUE)
         return GetLastError();
 
-    if (GetFileSizeEx(Zip, &FileSize) &&
-        FindCentralDirectory(Zip, (ULONGLONG)FileSize.QuadPart, &DirectoryOffset, &DirectorySize) &&
-        (Directory = HeapAlloc(ProcessHeap, 0, (SIZE_T)DirectorySize + 1)) != NULL &&
-        ReadAt(Zip, DirectoryOffset, Directory, (DWORD)DirectorySize) &&
-        FindImageEntry(Directory, (ULONG)DirectorySize, &Entry) &&
-        (Entry.Method == ZIP_STORED || Entry.Method == ZIP_DEFLATED) &&
-        ReadAt(Zip, Entry.Offset, Local, sizeof(Local)) &&
-        Le32(Local) == ZIP_LOCAL_SIGNATURE)
+    if (GetFileSizeEx(Zip, &FileSize))
+    {
+        if (IsPlainImage(Zip))
+        {
+            ZeroMemory(&Entry, sizeof(Entry));
+            Entry.Method = ZIP_STORED;
+            Entry.Compressed = Entry.Uncompressed = (ULONGLONG)FileSize.QuadPart;
+            Found = TRUE;
+        }
+        else
+        {
+            Found = FindPackedImage(Zip, (ULONGLONG)FileSize.QuadPart, &Entry, &DataOffset);
+        }
+    }
+
+    if (Found)
     {
         Out = HasRoomFor(OutPath, Entry.Uncompressed)
             ? CreateFileW(OutPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL)
@@ -353,9 +398,7 @@ ExtractZipImage(
         }
         else
         {
-            Error = CopyEntryData(Zip, Out, &Entry,
-                                  Entry.Offset + ZIP_LOCAL_SIZE + Le16(Local + 26) + Le16(Local + 28),
-                                  Progress, Context);
+            Error = CopyEntryData(Zip, Out, &Entry, DataOffset, Progress, Context);
             if (Error == ERROR_SUCCESS && !FlushFileBuffers(Out))
                 Error = GetLastError();
             CloseHandle(Out);
@@ -364,8 +407,6 @@ ExtractZipImage(
         }
     }
 
-    if (Directory)
-        HeapFree(ProcessHeap, 0, Directory);
     CloseHandle(Zip);
     DPRINT1("Image extracted from %S: %lu\n", ZipPath, Error);
     return Error;

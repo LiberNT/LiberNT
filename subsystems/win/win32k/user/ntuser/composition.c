@@ -18,9 +18,7 @@
 #include "captioncache.h"
 #include "flushwait.h"
 #include "screencopy.h"
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
 #include "drivers/wddm/wddm_bridge.h"
-#endif
 DBG_DEFAULT_CHANNEL(UserPainting);
 
 /* OFF until dwm.exe attaches (Windows model: no compositor -> direct draw;
@@ -708,16 +706,12 @@ IntCompositionReleaseGpuOutput(_Inout_ DWM_GPU_OUTPUT_SLOT *Slot, _In_ BOOL Forc
         OutputWindow = (HWND)(ULONG_PTR)Slot->Owner.Window;
     if (Slot->Owner.Generation != 0)
     {
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
         Status = WddmBridgeSetCompositorSourceOwner(
                      &Slot->Owner.AdapterLuid,
                      Slot->Owner.VidPnSourceId,
                      Slot->Owner.ProcessId,
                      Slot->Owner.Window,
                      Slot->Owner.Generation, 0, 0, FALSE);
-#else
-        Status = STATUS_NOT_SUPPORTED;
-#endif
         /* Device/process rundown may have retired this exact generation.
          * Ownership release never acknowledges a GPU surface read. */
         if (Status == STATUS_NOT_FOUND)
@@ -762,23 +756,18 @@ IntCompositionReleaseGpuOutputs(_In_ BOOL Force)
     return Status;
 }
 
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
 /* An output scans out on the VidPn source of the display holding its window. */
 static NTSTATUS
 IntCompositionQueryOutputSource(
     _In_ PWND Window,
+    _In_ PCWSTR Device,
     _Out_ LUID *AdapterLuid,
     _Out_ ULONG *VidPnSourceId)
 {
     PMONITOR Monitor;
     PPDEVOBJ ppdev;
-    RECTL Rect;
 
-    Rect.left = Window->rcWindow.left;
-    Rect.top = Window->rcWindow.top;
-    Rect.right = Window->rcWindow.right;
-    Rect.bottom = Window->rcWindow.bottom;
-    Monitor = UserMonitorFromRect(&Rect, MONITOR_DEFAULTTOPRIMARY);
+    Monitor = UserMonitorFromDevice(Device, &Window->rcWindow);
     if (Monitor == NULL || Monitor->hDev == NULL)
         return STATUS_NOT_FOUND;
     ppdev = (PPDEVOBJ)Monitor->hDev;
@@ -786,12 +775,10 @@ IntCompositionQueryOutputSource(
         return STATUS_NOT_FOUND;
     return D3dkmtQueryDisplayDeviceSource(ppdev->pGraphicsDevice->szNtDeviceName, AdapterLuid, VidPnSourceId);
 }
-#endif
 
 static NTSTATUS
 IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Window)
 {
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
     DWM_GPU_OUTPUT_SLOT *Slot;
     DWM_GPU_OUTPUT_OWNER Owner;
     NTSTATUS Status;
@@ -819,7 +806,7 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
         return STATUS_INTEGER_OVERFLOW;
 
     RtlZeroMemory(&Owner, sizeof(Owner));
-    Status = IntCompositionQueryOutputSource(Window, &Owner.AdapterLuid, &Owner.VidPnSourceId);
+    Status = IntCompositionQueryOutputSource(Window, Request->Device, &Owner.AdapterLuid, &Owner.VidPnSourceId);
     if (!NT_SUCCESS(Status))
         return Status;
     Owner.ProcessId = PsGetProcessId(g_DwmProcess);
@@ -842,11 +829,6 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
     InterlockedExchangePointer((PVOID volatile *)&Slot->Window,
                                (PVOID)Owner.Window);
     return STATUS_SUCCESS;
-#else
-    UNREFERENCED_PARAMETER(Request);
-    UNREFERENCED_PARAMETER(Window);
-    return STATUS_NOT_SUPPORTED;
-#endif
 }
 
 /* Native producers retain their GPU allocations until these events signal.
@@ -5367,6 +5349,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     if (UserGetDesktopWindow() != NULL && AtomDwmCloseTransitionProgress != 0)
         Frame.CloseProgress = (ULONG)(ULONG_PTR)UserGetProp(UserGetDesktopWindow(), AtomDwmCloseTransitionProgress, FALSE);
     Frame.ClosedCount = g_DwmClosedCount;
+    Frame.Displays = gpmdev != NULL ? gpmdev->cDev : 1;
     Frame.GlassClip = UserGetDesktopWindow() != NULL && AtomDwmGlassClip != 0 &&
                       UserGetProp(UserGetDesktopWindow(), AtomDwmGlassClip, FALSE) != NULL;
     C_ASSERT(sizeof(Frame.Shadow) == 2 * LNT_SHADOW_LAYERS * sizeof(DWM_SHADOW_LAYER));
@@ -5639,6 +5622,7 @@ IntCompositionDwmSetGpuOutput(_In_ PVOID pUser)
     {
         return STATUS_ACCESS_DENIED;
     }
+    Request.Device[ARRAYSIZE(Request.Device) - 1] = UNICODE_NULL;
     if (Request.Output >= DWM_MAX_GPU_OUTPUTS)
         return STATUS_INVALID_PARAMETER;
     if (Request.Window == 0)
@@ -5668,11 +5652,6 @@ IntCompositionDwmSetGpuOutput(_In_ PVOID pUser)
 NTSTATUS
 IntCompositionDwmAttach(_In_ PVOID pUser)
 {
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_XPDM)
-    /* No composition on the legacy model: XPDM drivers draw direct. */
-    UNREFERENCED_PARAMETER(pUser);
-    return STATUS_NOT_SUPPORTED;
-#else
     DWM_ATTACH req = {0};
     HANDLE hWake = NULL;
     PKEVENT WakeEvent = NULL;
@@ -5793,7 +5772,6 @@ IntCompositionDwmAttach(_In_ PVOID pUser)
     }
 
     return Status;
-#endif
 }
 
 /*
@@ -6016,6 +5994,13 @@ IntCompositionIssueGdiUpdate(
         Entry->Redirect.GdiPublishedUpdateId !=
         Entry->Redirect.GdiIssuedUpdateId)
     {
+        /* Nothing was sent for this frame, or its present was refused: Windows 11 returns the same frame */
+        if (Entry->Redirect.GdiAdmittedUpdateId != Entry->Redirect.GdiIssuedUpdateId)
+        {
+            ASSERT(Entry->Redirect.GdiAdmittedUpdateId < Entry->Redirect.GdiIssuedUpdateId);
+            *UpdateId = Entry->Redirect.GdiIssuedUpdateId;
+            return STATUS_SUCCESS;
+        }
         return STATUS_DEVICE_BUSY;
     }
 
@@ -6044,7 +6029,6 @@ IntCompositionCancelGdiUpdate(
     }
     if (Entry->Redirect.GdiAdmittedUpdateId == UpdateId)
         return STATUS_DEVICE_BUSY;
-    Entry->Redirect.GdiConsumedUpdateId = UpdateId;
     return STATUS_SUCCESS;
 }
 
@@ -6319,7 +6303,6 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             if (Publish)
             {
                 ULONG Index;
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
                 Status = WddmBridgeValidateSharedResourceOwner(&Request.AdapterLuid, Request.GlobalShare);
                 /* Without the bridge a global share handle exists only for legacy sharing, which any process may open */
                 /* TODO: validate the share owner through a graphics kernel that has no bridge */
@@ -6328,9 +6311,6 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 {
                     Status = STATUS_SUCCESS;
                 }
-#else
-                Status = STATUS_NOT_SUPPORTED;
-#endif
                 if (!NT_SUCCESS(Status))
                     return Status;
                 for (Index = 0; Index < ARRAYSIZE(g_DxPublications); ++Index)
@@ -6583,7 +6563,8 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
         case DWM_DX_SURFACE_UPDATE_GDI:
         {
             PPDEVOBJ ppdev;
-            RECT DirtyRect;
+            RECTL SurfaceBounds = {0, 0, Entry->Redirect.cx, Entry->Redirect.cy};
+            RECTL Dirty;
 
             if (IntCompositionHasNoRedirectionBitmap(TopWnd))
                 return STATUS_NOT_SUPPORTED;
@@ -6591,40 +6572,34 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 Request.UpdateId != Entry->Redirect.GdiIssuedUpdateId ||
                 Request.UpdateId <= Entry->Redirect.GdiConsumedUpdateId ||
                 Entry->Redirect.GdiAdmittedUpdateId == Request.UpdateId ||
-                Entry->Redirect.GdiPublishedUpdateId >= Request.UpdateId ||
-                Request.UpdateRect.left < Entry->Redirect.rcClient.left ||
-                Request.UpdateRect.top < Entry->Redirect.rcClient.top ||
-                Request.UpdateRect.right > Entry->Redirect.rcClient.right ||
-                Request.UpdateRect.bottom > Entry->Redirect.rcClient.bottom ||
-                Request.UpdateRect.left >= Request.UpdateRect.right ||
-                Request.UpdateRect.top >= Request.UpdateRect.bottom)
+                Entry->Redirect.GdiPublishedUpdateId >= Request.UpdateId)
             {
                 return STATUS_INVALID_PARAMETER;
             }
-            DirtyRect.left = Request.UpdateRect.left;
-            DirtyRect.top = Request.UpdateRect.top;
-            DirtyRect.right = Request.UpdateRect.right;
-            DirtyRect.bottom = Request.UpdateRect.bottom;
-            if (!DxgkEngAddRedirBitmapD3DDirtyRgn((ULONG_PTR)Entry->Redirect.hbmp,
-                                                  &DirtyRect, 1, NULL, 0))
+            /* Windows 11 accepts every rectangle, also an empty one or one outside the window */
+            if (RECTL_bIntersectRect(&Dirty, &Request.UpdateRect, &SurfaceBounds))
             {
-                return STATUS_UNSUCCESSFUL;
+                if (!DxgkEngAddRedirBitmapD3DDirtyRgn((ULONG_PTR)Entry->Redirect.hbmp,
+                                                      (const RECT *)&Dirty, 1, NULL, 0))
+                {
+                    return STATUS_UNSUCCESSFUL;
+                }
+                ppdev = IntCompositionLockDevice();
+                if (ppdev == NULL)
+                    return STATUS_DEVICE_NOT_READY;
+                IntCompositionDamageBacking(Entry->Redirect.psurf, &Dirty);
+                IntCompositionUnlockDevice(ppdev);
+                InterlockedExchange(&Entry->BackingDrawn, TRUE);
+                if (Dirty.left <= Entry->Redirect.rcClient.left &&
+                    Dirty.top <= Entry->Redirect.rcClient.top &&
+                    Dirty.right >= Entry->Redirect.rcClient.right &&
+                    Dirty.bottom >= Entry->Redirect.rcClient.bottom)
+                {
+                    InterlockedExchange(&Entry->BackComplete, TRUE);
+                }
+                Entry->Damaged = TRUE;
             }
-            ppdev = IntCompositionLockDevice();
-            if (ppdev == NULL)
-                return STATUS_DEVICE_NOT_READY;
-            IntCompositionDamageBacking(Entry->Redirect.psurf, &Request.UpdateRect);
-            IntCompositionUnlockDevice(ppdev);
             Entry->Redirect.GdiPublishedUpdateId = Request.UpdateId;
-            InterlockedExchange(&Entry->BackingDrawn, TRUE);
-            if (Request.UpdateRect.left == Entry->Redirect.rcClient.left &&
-                Request.UpdateRect.top == Entry->Redirect.rcClient.top &&
-                Request.UpdateRect.right == Entry->Redirect.rcClient.right &&
-                Request.UpdateRect.bottom == Entry->Redirect.rcClient.bottom)
-            {
-                InterlockedExchange(&Entry->BackComplete, TRUE);
-            }
-            Entry->Damaged = TRUE;
             IntCompositionMarkDamage(FALSE);
             break;
         }

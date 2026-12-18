@@ -70,10 +70,6 @@ static int ZeroedPages, ZeroedBeforeCache, ZeroedAfterCache;
 
 static MI_CACHE_TYPE MiCacheTypeFromNt(MEMORY_CACHING_TYPE Type) { return Type; }
 static int KeGetCurrentIrql(void) { return PASSIVE_LEVEL; }
-static struct { int MemoryMaker; } TestThread;
-static int MiProcessManager, Relieved;
-static __typeof__(&TestThread) PsGetCurrentThread(void) { return &TestThread; }
-static int MiRelieveFragmentation(void *System, void *Manager, ULONG *Pass) { Relieved++; ++*Pass; return FALSE; }
 static PMDL MmCreateMdl(void *Memory, void *Address, SIZE_T Bytes)
 {
     (void)Memory;

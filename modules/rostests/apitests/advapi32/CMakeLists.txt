@@ -89,6 +89,7 @@ list(APPEND SOURCE
     SaferLevels.c
     SaferRules.c
     SeclogonCaller.c
+    SetSecurityClosedFolder.c
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
@@ -111,6 +112,7 @@ list(APPEND SOURCE
     svchlp.c)
 
 list(APPEND PCH_SKIP_SOURCE
+    SystemFunction004.c
     testlist.c
     ${CMAKE_CURRENT_BINARY_DIR}/seclogon_c.c)
 

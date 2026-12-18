@@ -12,7 +12,6 @@ endif()
 
 add_subdirectory(gdi/gdi32)
 add_subdirectory(printing)
-add_subdirectory(reactx)
 add_subdirectory(user/imm32)
 add_subdirectory(user/user32)
 add_subdirectory(user/winsrv)
@@ -81,6 +80,7 @@ list(APPEND SOURCE
     gdi/eng/mouse.c
     gdi/eng/multidisp.c
     gdi/eng/pandisp.c
+    gdi/eng/scaledisp.c
     gdi/eng/paint.c
     gdi/eng/pathobj.c
     gdi/eng/pdevobj.c
@@ -281,10 +281,8 @@ if((ARCH STREQUAL "amd64" OR ARCH STREQUAL "arm64") AND CMAKE_C_COMPILER_ID STRE
 endif()
 target_link_libraries(win32k ${PSEH_LIB} dxguid libcntpr wddm_bridge)
 
-if(REACTOS_USE_WDDM)
-    target_compile_definitions(win32k PRIVATE
-        REACTOS_WDDM_TARGET_LEVEL=${REACTOS_WDDM_TARGET_LEVEL})
-endif()
+target_compile_definitions(win32k PRIVATE
+    REACTOS_WDDM_TARGET_LEVEL=${REACTOS_WDDM_TARGET_LEVEL})
 
 
 if(USE_DIBLIB)
@@ -292,9 +290,7 @@ if(USE_DIBLIB)
 endif()
 
 add_importlibs(win32k ntoskrnl hal ftfd hidparse)
-if(REACTOS_USE_WDDM)
-    add_importlibs(win32k watchdog)
-endif()
+add_importlibs(win32k watchdog)
 add_pch(win32k pch.h SOURCE)
 add_cd_file(TARGET win32k DESTINATION reactos/system32 FOR all)
 

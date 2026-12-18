@@ -119,6 +119,15 @@ int main(void)
         HOST_CHECK(FindValue(&Repaired, L"Attach.ToDesktop")->Data == 1);
     }
 
+    /* A display the firmware did not start is not stored as one that the user took off the desktop */
+    Adapter.PostDisplayWidth = Adapter.PostDisplayHeight = 0;
+    RtlZeroMemory(&Repaired, sizeof(Repaired));
+    HOST_CHECK(DxgkpDisplaySeedDesktopSettings(&Adapter, &Repaired, FALSE) == STATUS_SUCCESS);
+    HOST_CHECK(Repaired.Count == 11);
+    HOST_CHECK(FindValue(&Repaired, L"Attach.ToDesktop") == NULL);
+    Adapter.PostDisplayWidth = 1920;
+    Adapter.PostDisplayHeight = 1080;
+
     /* A key that cannot be read is left alone */
     Key.QueryError = STATUS_UNSUCCESSFUL;
     HOST_CHECK(DxgkpDisplaySeedDesktopSettings(&Adapter, &Key, TRUE) == STATUS_UNSUCCESSFUL);

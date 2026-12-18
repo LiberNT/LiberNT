@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test for the file name of the 3D Text screen saver
+ * PURPOSE:     Test for the file names of the screen savers
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -24,7 +24,9 @@ START_TEST(ScreenSaverNames)
 {
     ok(!SystemFileExists(L"3dtext.scr"), "The screen saver has the name of a known malware file\n");
 
-    if (!SystemFileExists(L"scrnsave.scr") && !SystemFileExists(L"logon.scr"))
+    ok(!SystemFileExists(L"logon.scr"), "The screen saver of old systems exists\n");
+
+    if (!SystemFileExists(L"scrnsave.scr"))
     {
         skip("This system has no screen savers\n");
         return;

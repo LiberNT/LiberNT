@@ -269,6 +269,35 @@ BuspGetDebuggerDevice(VOID)
 
 static
 BOOLEAN
+BuspIsPlugInCandidate(
+    _In_ struct acpi_device *Device,
+    _In_opt_ ACPI_HANDLE DebuggerDevice)
+{
+    return Device->status.present && Device->status.enabled &&
+           Device->flags.hardware_id &&
+           _stricmp(Device->pnp.hardware_id, ACPI_PCI_LINK_HID) != 0 &&
+           (!DebuggerDevice || Device->handle != DebuggerDevice);
+}
+
+BOOLEAN
+Bus_ShouldPlugInDevice(
+    _In_ struct acpi_device *Device)
+{
+    BUSP_PROCESSOR_UID_SET ProcessorUids;
+
+    PAGED_CODE();
+
+    if (!BuspIsPlugInCandidate(Device, BuspGetDebuggerDevice()))
+        return FALSE;
+    if (!BuspIsProcessorDevice(Device))
+        return TRUE;
+
+    BuspBuildProcessorUidSet(&ProcessorUids);
+    return BuspShouldEnumerateDevice(Device, &ProcessorUids);
+}
+
+static
+BOOLEAN
 BuspAppendHardwareId(
     _Inout_updates_(BufferLength) PWCHAR Buffer,
     _Inout_ PULONG Index,
@@ -325,6 +354,54 @@ BuspEnsureMmConfigState(VOID)
     }
 }
 
+static
+NTSTATUS
+Bus_SnapshotPdoHandles(
+    _In_ PFDO_DEVICE_DATA FdoData,
+    _Out_ ACPI_HANDLE **Handles,
+    _Out_ PULONG Count)
+{
+    PLIST_ENTRY Entry;
+    ULONG Index = 0;
+
+    *Handles = NULL;
+    *Count = 0;
+
+    ExAcquireFastMutex(&FdoData->Mutex);
+    for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
+    {
+        PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
+
+        if (PdoData->AcpiHandle != NULL && !PdoData->Missing)
+            (*Count)++;
+    }
+
+    if (*Count != 0)
+    {
+        *Handles = ExAllocatePoolWithTag(PagedPool, *Count * sizeof(**Handles), 'DpcA');
+        if (*Handles == NULL)
+        {
+            ExReleaseFastMutex(&FdoData->Mutex);
+            *Count = 0;
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+    }
+
+    for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
+    {
+        PPDO_DEVICE_DATA PdoData = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
+
+        if (PdoData->AcpiHandle == NULL || PdoData->Missing)
+            continue;
+        ASSERT(Index < *Count);
+        (*Handles)[Index++] = PdoData->AcpiHandle;
+    }
+    ASSERT(Index == *Count);
+    ExReleaseFastMutex(&FdoData->Mutex);
+
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 Bus_PlugInDevice (
     struct acpi_device *Device,
@@ -336,7 +413,8 @@ Bus_PlugInDevice (
     NTSTATUS            status;
     ULONG               index;
 	WCHAR               temp[512];
-    PLIST_ENTRY         entry;
+    ACPI_HANDLE        *handles;
+    ULONG               count;
     struct acpi_device *parent;
     BOOLEAN             multiSzBuilt = TRUE;
     BOOLEAN             hasPciExpressCid = FALSE;
@@ -349,20 +427,20 @@ Bus_PlugInDevice (
         return STATUS_SUCCESS;
 
     /* Check we didnt add this already */
-    for (entry = FdoData->ListOfPDOs.Flink;
-        entry != &FdoData->ListOfPDOs; entry = entry->Flink)
+    status = Bus_SnapshotPdoHandles(FdoData, &handles, &count);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    for (index = 0; index < count; index++)
     {
         struct acpi_device *CurrentDevice;
 
-        pdoData = CONTAINING_RECORD (entry, PDO_DEVICE_DATA, Link);
-
         //dont duplicate devices
-        if (pdoData->AcpiHandle == Device->handle)
-            return STATUS_SUCCESS;
+        if (handles[index] == Device->handle)
+            break;
 
         //check everything but fixed feature devices
-        if (!pdoData->AcpiHandle ||
-            acpi_bus_get_device(pdoData->AcpiHandle, &CurrentDevice))
+        if (acpi_bus_get_device(handles[index], &CurrentDevice))
         {
             continue;
         }
@@ -376,16 +454,21 @@ Bus_PlugInDevice (
             {
                 /* We have a UID on both but they're the same so we have to ignore it */
                 DPRINT1("Detected duplicate device: %hs %hs\n", Device->pnp.hardware_id, Device->pnp.unique_id);
-                return STATUS_SUCCESS;
+                break;
             }
             else if (!Device->flags.unique_id && !CurrentDevice->flags.unique_id)
             {
                 /* No UID so we can only legally have 1 of these devices */
                 DPRINT1("Detected duplicate device: %hs\n", Device->pnp.hardware_id);
-                return STATUS_SUCCESS;
+                break;
             }
         }
     }
+
+    if (handles != NULL)
+        ExFreePoolWithTag(handles, 'DpcA');
+    if (index < count)
+        return STATUS_SUCCESS;
 
     isPciRoot = (Device->pnp.hardware_id &&
                  strncmp(Device->pnp.hardware_id, "PNP0A", 5) == 0);
@@ -617,10 +700,7 @@ ACPIEnumerateDevices(PFDO_DEVICE_DATA DeviceExtension)
 
     while(Device)
     {
-        if (Device->status.present && Device->status.enabled &&
-            Device->flags.hardware_id &&
-            _stricmp(Device->pnp.hardware_id, ACPI_PCI_LINK_HID) != 0 &&
-            (!DebuggerDevice || Device->handle != DebuggerDevice))
+        if (BuspIsPlugInCandidate(Device, DebuggerDevice))
         {
             if (BuspShouldEnumerateDevice(Device, &ProcessorUids))
             {

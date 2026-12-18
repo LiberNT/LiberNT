@@ -338,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Fatto"
     IDS_REG_REGHIVEUPDATE "Aggiornamento degli hive del Registro di sistema"
     IDS_REG_IMPORTFILE "Importazione di %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Aggiornamento delle impostazioni dello schermo nel Registro di sistema"
     IDS_REG_LOCALESETTINGSUPDATE "Aggiornamento delle impostazioni internazionali"
     IDS_REG_ADDKBLAYOUTS "Aggiunta dei layout di tastiera"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Aggiornamento delle impostazioni del layout di tastiera"

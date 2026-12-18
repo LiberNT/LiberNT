@@ -1,0 +1,43 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Write the linker options dll/keyboard/CMakeLists.txt gives an ARM32 Clang keyboard layout as a response file
+# COPYRIGHT:   Copyright 2026 LiberNT
+#
+# cmake -DSOURCE=<dll/keyboard/CMakeLists.txt> -DOUTPUT=<response file> -P kbdlayout_options.cmake
+
+file(READ "${SOURCE}" Text)
+string(FIND "${Text}" "\n    if(MSVC)\n" Begin)
+if(Begin LESS 0)
+    message(FATAL_ERROR "${SOURCE} has no layout link option block")
+endif()
+string(SUBSTRING "${Text}" ${Begin} -1 Text)
+string(FIND "${Text}" "/MERGE:.text=.data" Merge)
+if(Merge LESS 0)
+    message(FATAL_ERROR "${SOURCE} has no layout link option block")
+endif()
+string(SUBSTRING "${Text}" ${Merge} -1 Rest)
+string(FIND "${Rest}" "\n    endif()\n" End)
+if(End LESS 0)
+    message(FATAL_ERROR "${SOURCE} has no layout link option block")
+endif()
+math(EXPR End "${Merge} + ${End} + 13")
+string(SUBSTRING "${Text}" 0 ${End} Block)
+
+set(MSVC FALSE)
+set(CMAKE_C_COMPILER_ID Clang)
+set(ARCH arm)
+set(STACK_PROTECTOR FALSE)
+set(_keyboard_layout kbdtest)
+get_filename_component(CMAKE_CURRENT_SOURCE_DIR "${SOURCE}" DIRECTORY)
+function(target_link_options Target Scope)
+    foreach(Option IN LISTS ARGN)
+        string(REGEX REPLACE "^SHELL:" "" Option "${Option}")
+        separate_arguments(Words UNIX_COMMAND "${Option}")
+        list(REMOVE_ITEM Words -Xlinker)
+        set_property(GLOBAL APPEND PROPERTY KbdLayoutOptions ${Words})
+    endforeach()
+endfunction()
+cmake_language(EVAL CODE "${Block}")
+get_property(Options GLOBAL PROPERTY KbdLayoutOptions)
+list(JOIN Options "\n" Options)
+file(WRITE "${OUTPUT}" "${Options}\n")

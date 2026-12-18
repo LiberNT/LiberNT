@@ -111,6 +111,7 @@ BasepVirtualAllocEx(IN HANDLE hProcess,
  */
 LPVOID
 NTAPI
+DECLSPEC_HOTPATCH
 VirtualAllocEx(IN HANDLE hProcess,
                IN LPVOID lpAddress,
                IN SIZE_T dwSize,
