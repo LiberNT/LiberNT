@@ -34,7 +34,6 @@ FreeSysPartDiskSpace = 450
 *PNP0A08 = pci
 *PNP0C08 = acpi
 PCI\CC_0604 = pci
-PCI\VEN_104B&CC_0100 = buslogic
 PCI\CC_010601 = storahci
 ACPI\CLS_0001&SUBCLS_0006&PI_01 = storahci
 PCI\VEN_1000&DEV_0050 = lsi_sas
@@ -124,7 +123,6 @@ pciide = pciide.sys
 atapi = atapi.sys
 
 [SCSI.Load]
-buslogic = buslogic.sys
 storahci = storahci.sys
 lsi_sas = lsi_sas.sys
 disk = disk.sys

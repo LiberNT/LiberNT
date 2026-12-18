@@ -27,6 +27,7 @@
 #include <d3d12.h>
 
 #include "directx_probe.h"
+#include "gpu_list.h"
 
 /* ------------------------------------------------------------------ */
 /*  gdi32 D3DKMT entry points                                          */
@@ -640,37 +641,11 @@ static void StartDirectXProbes(void)
 
 static void OrderGraphEngines(GpuSnapshot* gpu)
 {
-    static const ULONG preferred[] =
-    {
-        DXGK_ENGINE_TYPE_3D,
-        DXGK_ENGINE_TYPE_COPY,
-        DXGK_ENGINE_TYPE_VIDEO_ENCODE,
-        DXGK_ENGINE_TYPE_VIDEO_DECODE,
-    };
-    BOOL taken[TM_MAX_GPU_ENGINES] = { FALSE };
-    int slots = gpu->engineCount < 4 ? gpu->engineCount : 4;
-    int slot = 0;
+    ULONG engineTypes[TM_MAX_GPU_ENGINES];
 
-    for (int p = 0; p < (int)_countof(preferred) && slot < slots; p++)
-    {
-        for (int i = 0; i < gpu->engineCount; i++)
-        {
-            if (!taken[i] && gpu->engines[i].engineType == preferred[p])
-            {
-                taken[i] = TRUE;
-                gpu->graphEngines[slot++] = i;
-                break;
-            }
-        }
-    }
-    for (int i = 0; i < gpu->engineCount && slot < slots; i++)
-    {
-        if (!taken[i])
-        {
-            taken[i] = TRUE;
-            gpu->graphEngines[slot++] = i;
-        }
-    }
+    for (int i = 0; i < gpu->engineCount; i++)
+        engineTypes[i] = gpu->engines[i].engineType;
+    TmGpuGraphEngines(engineTypes, gpu->engineCount, gpu->graphEngines, _countof(gpu->graphEngines));
 }
 
 static void CollectEngines(GpuSnapshot* gpu, D3DKMT_HANDLE hAdapter,
@@ -930,6 +905,22 @@ static void CollectAdapter(GpuSnapshot* gpu, D3DKMT_HANDLE hAdapter)
     gpu->present = TRUE;
 }
 
+static BOOL IsSoftwareAdapter(D3DKMT_HANDLE hAdapter)
+{
+    D3DKMT_QUERYADAPTERINFO info;
+    D3DKMT_ADAPTERTYPE type;
+
+    ZeroMemory(&type, sizeof(type));
+    ZeroMemory(&info, sizeof(info));
+    info.hAdapter = hAdapter;
+    info.Type = KMTQAITYPE_ADAPTERTYPE;
+    info.pPrivateDriverData = &type;
+    info.PrivateDriverDataSize = sizeof(type);
+    if (!NT_SUCCESS(pQueryAdapterInfo(&info)))
+        return FALSE;
+    return type.SoftwareDevice != 0;
+}
+
 /* ------------------------------------------------------------------ */
 /*  Public entry points                                                */
 /* ------------------------------------------------------------------ */
@@ -981,9 +972,12 @@ void GpuTick(void)
 {
     D3DKMT_ENUMADAPTERS2 enumeration;
     D3DKMT_ADAPTERINFO adapters[TM_MAX_GPUS];
+    BOOL software[TM_MAX_GPUS];
+    int listed[TM_MAX_GPUS];
     LUID present[TM_MAX_GPUS];
     BOOL probesQueued = FALSE;
     UINT i;
+    int listedCount;
     int previousCount = g.gpuCount;
 
     if (!s_available)
@@ -1000,6 +994,9 @@ void GpuTick(void)
     }
     if (enumeration.NumAdapters > TM_MAX_GPUS)
         enumeration.NumAdapters = TM_MAX_GPUS;
+    for (i = 0; i < enumeration.NumAdapters; i++)
+        software[i] = IsSoftwareAdapter(adapters[i].hAdapter);
+    listedCount = TmGpuSelect(software, (int)enumeration.NumAdapters, listed);
 
     /*
      * Adapters keep their slot across ticks so their history rings and their
@@ -1007,16 +1004,16 @@ void GpuTick(void)
      * A list that changed shape drops the old history rather than carrying
      * one adapter's samples over onto another.
      */
-    if ((int)enumeration.NumAdapters != previousCount)
+    if (listedCount != previousCount)
     {
         ZeroMemory(g.gpus, sizeof(g.gpus));
         s_identityResolved = FALSE;
     }
     else
     {
-        for (i = 0; i < enumeration.NumAdapters; i++)
+        for (i = 0; i < (UINT)listedCount; i++)
         {
-            if (!SameLuid(g.gpus[i].luid, adapters[i].AdapterLuid))
+            if (!SameLuid(g.gpus[i].luid, adapters[listed[i]].AdapterLuid))
             {
                 ZeroMemory(g.gpus, sizeof(g.gpus));
                 s_identityResolved = FALSE;
@@ -1025,22 +1022,22 @@ void GpuTick(void)
         }
     }
 
-    g.gpuCount = (int)enumeration.NumAdapters;
-    for (i = 0; i < enumeration.NumAdapters; i++)
-        present[i] = adapters[i].AdapterLuid;
-    for (i = 0; i < enumeration.NumAdapters; i++)
+    g.gpuCount = listedCount;
+    for (i = 0; i < (UINT)listedCount; i++)
+        present[i] = adapters[listed[i]].AdapterLuid;
+    for (i = 0; i < (UINT)listedCount; i++)
     {
         GpuSnapshot* gpu = &g.gpus[i];
 
-        gpu->luid = adapters[i].AdapterLuid;
+        gpu->luid = adapters[listed[i]].AdapterLuid;
         gpu->index = (int)i;
-        CollectAdapter(gpu, adapters[i].hAdapter);
+        CollectAdapter(gpu, adapters[listed[i]].hAdapter);
         if (!gpu->name[0])
             StringCchPrintfW(gpu->name, _countof(gpu->name), L"GPU %u", i);
         if (!gpu->directX[0] && s_dxProbeWanted)
         {
             TM_DXPROBE* probe = TmDxProbeLookup(s_dxProbes, _countof(s_dxProbes), &gpu->luid,
-                                                present, (int)enumeration.NumAdapters);
+                                                present, listedCount);
             if (probe && !TmDxProbeResult(probe, gpu->directX, _countof(gpu->directX)))
                 probesQueued = TRUE;
         }
@@ -1057,7 +1054,7 @@ void GpuTick(void)
     {
         ResolveAdapterIdentity();
         s_identityResolved = TRUE;
-        for (i = 0; i < enumeration.NumAdapters; i++)
+        for (i = 0; i < (UINT)listedCount; i++)
         {
             if (!g.gpus[i].name[0])
                 StringCchPrintfW(g.gpus[i].name, _countof(g.gpus[i].name), L"GPU %u", i);

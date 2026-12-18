@@ -131,6 +131,7 @@ WEAK void _mm_pause(void) { __builtin_ia32_pause(); }
 WEAK void _mm_lfence(void) { __builtin_ia32_lfence(); }
 WEAK void _mm_sfence(void) { __builtin_ia32_sfence(); }
 WEAK void _mm_clflush(void const *Address) { __builtin_ia32_clflush(Address); }
+WEAK void _mm_clflushopt(void const *Address) { __asm__ __volatile__(".byte 0x66; clflush %0" : "+m"(*(volatile char *)Address)); }
 
 /* Interlocked operations */
 WEAK LONG _InterlockedIncrement(LONG volatile *a) { return __atomic_add_fetch(a, 1, __ATOMIC_SEQ_CST); }
@@ -690,6 +691,7 @@ WEAK BOOLEAN ExAcquireRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Co
 WEAK VOID ExReleaseRundownProtection(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count < 2) HostFail("rundown %p released while not acquired", (void *)RunRef); RunRef->Count -= 2; }
 WEAK VOID ExWaitForRundownProtectionRelease(PEX_RUNDOWN_REF RunRef) { if (RunRef->Count & ~(ULONG_PTR)1) HostFail("rundown %p wait would block", (void *)RunRef); RunRef->Count = 1; }
 WEAK VOID ExRundownCompleted(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 1; }
+WEAK VOID ExInitializeRundownProtection(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 0; }
 WEAK VOID ExReInitializeRundownProtection(PEX_RUNDOWN_REF RunRef) { RunRef->Count = 0; }
 
 /* Lists under a lock */
@@ -752,6 +754,10 @@ WEAK PSLIST_ENTRY ExpInterlockedPopEntrySList(PSLIST_HEADER ListHead)
 WEAK PSLIST_ENTRY ExpInterlockedFlushSList(PSLIST_HEADER ListHead) { PSLIST_ENTRY First = (PSLIST_ENTRY)(ULONG_PTR)ListHead->Region; ListHead->Region = 0; ListHead->Alignment = 0; return First; }
 WEAK USHORT ExQueryDepthSList(PSLIST_HEADER ListHead) { return (USHORT)ListHead->Alignment; }
 WEAK VOID NTAPI RtlInitializeSListHead(PSLIST_HEADER ListHead) { ListHead->Alignment = 0; ListHead->Region = 0; }
+#if defined(_WIN64) && !defined(_NTSYSTEM_) && (defined(_NTDRIVER_) || defined(_NTDDK_) || defined(_NTIFS_) || defined(_NTHAL_) || !defined(_NTOSP_))
+/* Outside the kernel image the 64-bit headers import this routine instead of expanding it */
+WEAK VOID InitializeSListHead(PSLIST_HEADER ListHead) { RtlInitializeSListHead(ListHead); }
+#endif
 
 /* A host thread has no processor context the kernel could use: the capture is empty */
 WEAK VOID NTAPI RtlCaptureContext(PCONTEXT ContextRecord) { RtlZeroMemory(ContextRecord, sizeof(*ContextRecord)); }
