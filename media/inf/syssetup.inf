@@ -300,6 +300,7 @@ mshtml.tlb
 coremessaging.dll
 appxdeploymentclient.dll
 cryptowinrt.dll
+graphicscapture.dll
 installservice.dll
 threadpoolwinrt.dll
 windows.applicationmodel.dll
