@@ -50,6 +50,7 @@ extern void func_Arm64ThreadIdRegister(void);
 extern void func_Arm64X86ProcessorFeatures(void);
 extern void func_ProcessorFeatures(void);
 extern void func_PrefetchVirtualMemory(void);
+extern void func_ProcessActCtxDependency(void);
 extern void func_ProcessAddressSpaceIsolation(void);
 extern void func_ConsoleAlias(void);
 extern void func_ConsoleAllocHandles(void);
@@ -314,6 +315,7 @@ extern void func_WorkingSetPressure(void);
 extern void func_WinSaferRestrictions(void);
 extern void func_Wow64GetThreadContext(void);
 extern void func_Wow64ChildProcess(void);
+extern void func_Wow64NativeChild(void);
 extern void func_Wow64SuspendThread(void);
 extern void func_WriteFileBadBuffer(void);
 extern void func_WriteFileSeekBack(void);
@@ -379,6 +381,7 @@ const struct test winetest_testlist[] =
     { "Arm64X86ProcessorFeatures",   func_Arm64X86ProcessorFeatures },
     { "ProcessorFeatures",           func_ProcessorFeatures },
     { "PrefetchVirtualMemory",       func_PrefetchVirtualMemory },
+    { "ProcessActCtxDependency",     func_ProcessActCtxDependency },
     { "ProcessAddressSpaceIsolation", func_ProcessAddressSpaceIsolation },
     { "ConsoleAllocHandles", func_ConsoleAllocHandles },
     { "ConsoleAttachAccess", func_ConsoleAttachAccess },
@@ -641,6 +644,7 @@ const struct test winetest_testlist[] =
     { "WorkingSetPressure",          func_WorkingSetPressure },
     { "WinSaferRestrictions",        func_WinSaferRestrictions },
     { "Wow64ChildProcess",           func_Wow64ChildProcess },
+    { "Wow64NativeChild",            func_Wow64NativeChild },
     { "Wow64GetThreadContext",       func_Wow64GetThreadContext },
     { "Wow64SuspendThread",          func_Wow64SuspendThread },
     { "WriteFileBadBuffer",          func_WriteFileBadBuffer },
