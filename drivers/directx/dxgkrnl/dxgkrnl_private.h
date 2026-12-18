@@ -3376,6 +3376,12 @@ VOID
 DxgkMarkAdapterProcessTablesLost(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkRefreshAllocationMappings(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKVMM_ALLOCATION Allocation,
+    _In_ BOOLEAN Flush);
+
 NTSTATUS
 DxgkGpuVaRestorePagingProcess(
     _In_ PDXGKRNL_ADAPTER Adapter);

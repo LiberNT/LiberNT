@@ -11,30 +11,19 @@
 #define SIZE 8192
 
 static DECLSPEC_ALIGN(4096) UCHAR Video[SIZE], System[SIZE];
-static PDXGKRNL_PROCESS RefreshedProcess;
+static PDXGKRNL_ADAPTER RefreshedAdapter;
 static PDXGKVMM_ALLOCATION RefreshedAllocation;
-static BOOLEAN ResidentAtRefresh;
-static ULONG Refreshes, Flushes, FlushesBeforeRefresh;
+static BOOLEAN ResidentAtRefresh, RefreshFlushed;
+static ULONG Refreshes;
 
-BOOLEAN
-DxgkGpuVaRefreshAllocation(PDXGKRNL_ADAPTER Adapter, PDXGKRNL_PROCESS Process, PDXGKVMM_ALLOCATION Allocation)
+VOID
+DxgkRefreshAllocationMappings(PDXGKRNL_ADAPTER Adapter, PDXGKVMM_ALLOCATION Allocation, BOOLEAN Flush)
 {
-    HOST_CHECK(Adapter != NULL);
     Refreshes++;
-    RefreshedProcess = Process;
+    RefreshedAdapter = Adapter;
     RefreshedAllocation = Allocation;
     ResidentAtRefresh = Allocation->Resident;
-    return TRUE;
-}
-
-NTSTATUS
-DxgkGpuVaFlushPageTableUpdates(PDXGKRNL_PROCESS Process)
-{
-    HOST_CHECK(Process != NULL);
-    if (Refreshes == 0)
-        FlushesBeforeRefresh++;
-    Flushes++;
-    return STATUS_SUCCESS;
+    RefreshFlushed = Flush;
 }
 
 NTSTATUS
@@ -134,8 +123,8 @@ Setup(PDXGKVMM_ALLOCATION Allocation)
     ExAcquireFastMutex(&Segment.Lock);
     DxgkpVidMmInsertSegmentEntryLocked(&Segment, Allocation);
     ExReleaseFastMutex(&Segment.Lock);
-    Refreshes = Flushes = FlushesBeforeRefresh = 0;
-    RefreshedProcess = NULL;
+    Refreshes = 0;
+    RefreshedAdapter = NULL;
     RefreshedAllocation = NULL;
     return Adapter;
 }
@@ -153,9 +142,9 @@ MadeResident(VOID)
     HOST_CHECK_MSG(NT_SUCCESS(Status), "make resident: 0x%08lx", Status);
     HOST_CHECK_MSG(Video[0] == 0x5A && Video[SIZE - 1] == 0x5A, "make resident: the contents reached video memory");
     HOST_CHECK_MSG(Refreshes == 1, "make resident: the mappings were rewritten %lu time(s), expected once", Refreshes);
-    HOST_CHECK_MSG(RefreshedProcess == &Process && RefreshedAllocation == &Allocation, "make resident: the owner's mappings of this allocation were rewritten");
+    HOST_CHECK_MSG(RefreshedAdapter == Adapter && RefreshedAllocation == &Allocation, "make resident: the mappings of this allocation on its adapter were rewritten");
     HOST_CHECK_MSG(ResidentAtRefresh, "make resident: the mappings were rewritten after the move");
-    HOST_CHECK_MSG(Flushes == 1 && FlushesBeforeRefresh == 0, "make resident: the rewritten page tables were flushed once, after the rewrite");
+    HOST_CHECK_MSG(RefreshFlushed, "make resident: the rewritten page tables are flushed outside a miniport transaction");
     ExFreePool(Adapter);
 }
 
@@ -173,9 +162,24 @@ Evicted(VOID)
     HOST_CHECK_MSG(!Allocation.Resident, "evict: the allocation left video memory");
     HOST_CHECK_MSG(System[0] == 0xA5 && System[SIZE - 1] == 0xA5, "evict: the contents reached system memory");
     HOST_CHECK_MSG(Refreshes == 1, "evict: the mappings were rewritten %lu time(s), expected once", Refreshes);
-    HOST_CHECK_MSG(RefreshedProcess == &Process && RefreshedAllocation == &Allocation, "evict: the owner's mappings of this allocation were rewritten");
+    HOST_CHECK_MSG(RefreshedAdapter == Adapter && RefreshedAllocation == &Allocation, "evict: the mappings of this allocation on its adapter were rewritten");
     HOST_CHECK_MSG(!ResidentAtRefresh, "evict: the mappings were rewritten after the placement was released");
-    HOST_CHECK_MSG(Flushes == 1 && FlushesBeforeRefresh == 0, "evict: the rewritten page tables were flushed once, after the rewrite");
+    HOST_CHECK_MSG(RefreshFlushed, "evict: the rewritten page tables are flushed outside a miniport transaction");
+    ExFreePool(Adapter);
+}
+
+static VOID
+MadeResidentInTransaction(VOID)
+{
+    DXGKVMM_ALLOCATION Allocation;
+    PDXGKRNL_ADAPTER Adapter = Setup(&Allocation);
+    NTSTATUS Status;
+
+    Adapter->KmdTransactionOwnerThread = PsGetCurrentThread();
+    Status = DxgkpVidMmCompleteResidencyOwned(&Allocation, Adapter, FALSE, NULL);
+    HOST_CHECK_MSG(NT_SUCCESS(Status), "make resident in a transaction: 0x%08lx", Status);
+    HOST_CHECK_MSG(Refreshes == 1 && RefreshedAllocation == &Allocation, "make resident in a transaction: the mappings were rewritten once");
+    HOST_CHECK_MSG(!RefreshFlushed, "make resident in a transaction: no flush is started inside the miniport transaction");
     ExFreePool(Adapter);
 }
 
@@ -183,5 +187,6 @@ int main(void)
 {
     MadeResident();
     Evicted();
+    MadeResidentInTransaction();
     return HOST_CHECK_DONE();
 }
