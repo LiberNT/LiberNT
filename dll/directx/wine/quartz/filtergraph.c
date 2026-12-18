@@ -2576,8 +2576,7 @@ static HRESULT WINAPI MediaSeeking_GetStopPosition(IMediaSeeking *iface, LONGLON
 static HRESULT WINAPI MediaSeeking_GetCurrentPosition(IMediaSeeking *iface, LONGLONG *current)
 {
     struct filter_graph *graph = impl_from_IMediaSeeking(iface);
-    LONGLONG ret = graph->current_pos;
-    LONGLONG filter_current, offset;
+    LONGLONG filter_current, offset, ret;
     struct filter *filter;
 
     TRACE("graph %p, current %p.\n", graph, current);
@@ -2586,6 +2585,8 @@ static HRESULT WINAPI MediaSeeking_GetCurrentPosition(IMediaSeeking *iface, LONG
         return E_POINTER;
 
     EnterCriticalSection(&graph->cs);
+
+    ret = graph->current_pos;
 
     if (graph->state == State_Running && !graph->needs_async_run && graph->refClock)
     {

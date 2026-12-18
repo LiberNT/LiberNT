@@ -450,11 +450,11 @@ START_TEST(FilterGraphPosition)
 {
     struct test_clock Clock = { { &clock_vtbl } };
     struct test_renderer Renderer = { { &filter_vtbl }, { &seeking_vtbl }, { &enum_pins_vtbl }, 1, State_Stopped };
-    IMediaEventSink *EventSink;
-    IMediaControl *Control;
-    IMediaSeeking *Seeking;
+    IMediaEventSink *EventSink = NULL;
+    IMediaControl *Control = NULL;
+    IMediaSeeking *Seeking = NULL;
     IFilterGraph2 *Graph;
-    IMediaFilter *Filter;
+    IMediaFilter *Filter = NULL;
     LONGLONG Time;
     HRESULT hr;
 
@@ -462,6 +462,8 @@ START_TEST(FilterGraphPosition)
 
     hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     ok(hr == S_OK, "CoInitializeEx returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
     hr = CoCreateInstance(&CLSID_FilterGraph, NULL, CLSCTX_INPROC_SERVER, &IID_IFilterGraph2, (void **)&Graph);
     ok(hr == S_OK, "CoCreateInstance returned %#lx\n", hr);
     if (FAILED(hr))
@@ -472,10 +474,25 @@ START_TEST(FilterGraphPosition)
 
     hr = IFilterGraph2_AddFilter(Graph, &Renderer.IBaseFilter_iface, L"renderer");
     ok(hr == S_OK, "AddFilter returned %#lx\n", hr);
-    IFilterGraph2_QueryInterface(Graph, &IID_IMediaControl, (void **)&Control);
-    IFilterGraph2_QueryInterface(Graph, &IID_IMediaSeeking, (void **)&Seeking);
-    IFilterGraph2_QueryInterface(Graph, &IID_IMediaFilter, (void **)&Filter);
-    IFilterGraph2_QueryInterface(Graph, &IID_IMediaEventSink, (void **)&EventSink);
+    hr = IFilterGraph2_QueryInterface(Graph, &IID_IMediaControl, (void **)&Control);
+    ok(hr == S_OK, "QueryInterface IMediaControl returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IFilterGraph2_QueryInterface(Graph, &IID_IMediaSeeking, (void **)&Seeking);
+        ok(hr == S_OK, "QueryInterface IMediaSeeking returned %#lx\n", hr);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = IFilterGraph2_QueryInterface(Graph, &IID_IMediaFilter, (void **)&Filter);
+        ok(hr == S_OK, "QueryInterface IMediaFilter returned %#lx\n", hr);
+    }
+    if (SUCCEEDED(hr))
+    {
+        hr = IFilterGraph2_QueryInterface(Graph, &IID_IMediaEventSink, (void **)&EventSink);
+        ok(hr == S_OK, "QueryInterface IMediaEventSink returned %#lx\n", hr);
+    }
+    if (FAILED(hr))
+        goto Cleanup;
 
     hr = IMediaFilter_SetSyncSource(Filter, &Clock.IReferenceClock_iface);
     ok(hr == S_OK, "SetSyncSource returned %#lx\n", hr);
@@ -544,10 +561,15 @@ START_TEST(FilterGraphPosition)
     ok(hr == S_OK, "Stop returned %#lx\n", hr);
     trace("clock advise calls %ld\n", Clock.advise_calls);
 
-    IMediaFilter_Release(Filter);
-    IMediaControl_Release(Control);
-    IMediaSeeking_Release(Seeking);
-    IMediaEventSink_Release(EventSink);
+Cleanup:
+    if (Filter)
+        IMediaFilter_Release(Filter);
+    if (Control)
+        IMediaControl_Release(Control);
+    if (Seeking)
+        IMediaSeeking_Release(Seeking);
+    if (EventSink)
+        IMediaEventSink_Release(EventSink);
     IFilterGraph2_Release(Graph);
     CoUninitialize();
 }
