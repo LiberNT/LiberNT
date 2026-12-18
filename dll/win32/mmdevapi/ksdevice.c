@@ -899,7 +899,7 @@ HRESULT ks_open_pin(EDataFlow flow, DWORD index, const WAVEFORMATEXTENSIBLE *for
         free(path);
         *pin = NULL;
         SetLastError(error);
-        return AUDCLNT_E_ENDPOINT_CREATE_FAILED;
+        return error == ERROR_ACCESS_DENIED ? E_ACCESSDENIED : AUDCLNT_E_ENDPOINT_CREATE_FAILED;
     }
     free(path);
     assert(*pin && *pin != INVALID_HANDLE_VALUE);

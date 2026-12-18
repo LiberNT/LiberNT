@@ -1246,8 +1246,7 @@ LsarLookupNames(
 
     for (i = 0; i < TranslatedSidsEx2.Entries; i++)
     {
-        TranslatedSids->Sids[i].Use = TranslatedSidsEx2.Sids[i].Use;
-        TranslatedSids->Sids[i].RelativeId = LsapGetRelativeIdFromSid(TranslatedSidsEx2.Sids[i].Sid);
+        TranslatedSids->Sids[i].Use = LsapTranslateRelativeId(&TranslatedSidsEx2.Sids[i], &TranslatedSids->Sids[i].RelativeId);
         TranslatedSids->Sids[i].DomainIndex = TranslatedSidsEx2.Sids[i].DomainIndex;
     }
 
@@ -4202,8 +4201,7 @@ LsarLookupNames2(
 
     for (i = 0; i < TranslatedSidsEx2.Entries; i++)
     {
-        TranslatedSids->Sids[i].Use = TranslatedSidsEx2.Sids[i].Use;
-        TranslatedSids->Sids[i].RelativeId = LsapGetRelativeIdFromSid(TranslatedSidsEx2.Sids[i].Sid);
+        TranslatedSids->Sids[i].Use = LsapTranslateRelativeId(&TranslatedSidsEx2.Sids[i], &TranslatedSids->Sids[i].RelativeId);
         TranslatedSids->Sids[i].DomainIndex = TranslatedSidsEx2.Sids[i].DomainIndex;
         TranslatedSids->Sids[i].Flags = TranslatedSidsEx2.Sids[i].Flags;
     }

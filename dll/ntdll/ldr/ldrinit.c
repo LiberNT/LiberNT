@@ -3254,6 +3254,9 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     }
 #endif
 
+    ASSERT(LdrpImageEntry->DllBase == Peb->ImageBaseAddress);
+    RtlpInitializeActCtx(&OldShimData);
+
     /* Check if the Application Verifier was enabled */
     if (Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
     {
@@ -3316,8 +3319,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
             Kernel32ThreadInitThunkFunction = FunctionAddress;
         }
     }
-
-    RtlpInitializeActCtx(&OldShimData);
 
     Status = LdrpArchLoadEmulation();
     if (!NT_SUCCESS(Status))

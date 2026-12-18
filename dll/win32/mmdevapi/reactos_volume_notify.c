@@ -55,7 +55,7 @@ struct notify_callback
 struct reactos_volume_notify
 {
     LONG ref;
-    WCHAR name[96];
+    WCHAR name[128];
     HANDLE mutex;
     HANDLE mapping;
     struct shared_volume_notify *shared;
@@ -274,7 +274,7 @@ failed:
 HRESULT reactos_volume_notify_open(const GUID *endpoint, struct reactos_volume_notify **out)
 {
     struct reactos_volume_notify *notify;
-    WCHAR guid[40], name[104];
+    WCHAR guid[40], name[136];
     HRESULT hr;
 
     *out = NULL;
@@ -284,7 +284,7 @@ HRESULT reactos_volume_notify_open(const GUID *endpoint, struct reactos_volume_n
     list_init(&notify->callbacks);
     InitializeCriticalSection(&notify->lock);
     StringFromGUID2(endpoint, guid, ARRAY_SIZE(guid));
-    swprintf(notify->name, ARRAY_SIZE(notify->name), L"Local\\LiberNT.CoreAudio.VolumeNotify.%s.v1", guid);
+    swprintf(notify->name, ARRAY_SIZE(notify->name), L"%sLiberNT.CoreAudio.VolumeNotify.%s.v1", reactos_audio_namespace(), guid);
     swprintf(name, ARRAY_SIZE(name), L"%s.Lock", notify->name);
     notify->mapping = CreateFileMappingW(INVALID_HANDLE_VALUE, reactos_shared_object_security(), PAGE_READWRITE, 0,
                                          sizeof(*notify->shared), notify->name);

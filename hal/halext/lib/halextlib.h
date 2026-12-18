@@ -9,6 +9,12 @@
 
 #include <libernt/hal/halext.h>
 
+PVOID
+NTAPI
+HalAcpiGetTable(
+    _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock,
+    _In_ ULONG Signature);
+
 NTSTATUS
 HalExtBindServices(
     _In_ const HAL_EXTENSION_SERVICES *Services);
