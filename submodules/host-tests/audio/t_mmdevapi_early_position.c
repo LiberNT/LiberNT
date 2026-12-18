@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "dll/win32/mmdevapi/libernt_wdmaud.c"
+#include "dll/win32/mmdevapi/ksbackend.c"
 #include <hostcheck.h>
 
 /* 192000 Hz, two channels, 32 bits, 10 ms halves, as NVIDIA's HDMI audio driver ran them on a GeForce RTX 3090 */
@@ -38,15 +38,15 @@ BOOL WINAPI CloseHandle(HANDLE handle)
     return TRUE;
 }
 
-BOOL WINAPI DeviceIoControl(HANDLE device, DWORD code, LPVOID input, DWORD input_size, LPVOID output, DWORD output_size,
-                            LPDWORD returned, LPOVERLAPPED overlapped)
+BOOL ks_ioctl(HANDLE device, DWORD code, void *input, DWORD input_size, void *output, DWORD output_size, DWORD *returned)
 {
     KSPROPERTY *property = input;
 
     if (code != IOCTL_KS_PROPERTY || property->Id != KSPROPERTY_AUDIO_POSITION || output_size != sizeof(cursor))
         abort();
     memcpy(output, &cursor, sizeof(cursor));
-    *returned = sizeof(cursor);
+    if (returned)
+        *returned = sizeof(cursor);
     return TRUE;
 }
 
@@ -290,6 +290,31 @@ static void test_early(BOOL client, BOOL lost)
     HOST_CHECK(stream.position == 16 * PERIOD);
 }
 
+/* A controller that reads far ahead signals a half when it has read it, long before its end is heard. What the engine has
+ * ready only after the signal still belongs into that half. The cursors are those of an Intel HDMI output, per 1920 bytes. */
+static void test_far_ahead(void)
+{
+    UINT32 i, half, play;
+    UINT64 time = 8480;
+
+    reset_stream(FALSE);
+    for (i = 0; i < 16; ++i, time += 10000)
+    {
+        half = i % 2;
+        play = half * HALF + 1072 * (HALF / 1920);
+        HOST_CHECK(wake(time, play, (play + 1344 * (HALF / 1920)) % (2 * HALF), REACTOS_WAVERT_WAKE_SIGNAL) == (int)half);
+        HOST_CHECK(stream.completed_render_frames == (UINT64)(i + 1) * PERIOD);
+        /* There was nothing to play yet */
+        stream.rt_period_queued_frames[half] = 0;
+        stream.render_ring_frames = 1;
+        HOST_CHECK(wake(time + 200, play, (play + 1344 * (HALF / 1920)) % (2 * HALF), REACTOS_WAVERT_WAKE_PRODUCER) == (int)half);
+        HOST_CHECK(stream.render_ring_frames == 0);
+        stream.render_ring_frames = 0;
+        stream.rt_period_queued_frames[half] = PERIOD;
+    }
+    HOST_CHECK(stream.position == 16 * PERIOD);
+}
+
 /* A card whose position is exact: the half ends when the cursor leaves it, notified or not */
 static void test_exact(BOOL client)
 {
@@ -313,6 +338,7 @@ int main(void)
         test_late(client);
         test_orders(client, 3 * STEPS);
     }
+    test_far_ahead();
     /* Behind a FIFO a signal can be for a half that is still heard, so a late one is told apart less long */
     fifo = HALF / STEPS;
     test_orders(FALSE, STEPS - 2);

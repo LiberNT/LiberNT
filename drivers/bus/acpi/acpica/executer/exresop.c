@@ -388,6 +388,10 @@ AcpiExResolveOperands (
 
             /* Need an operand of type ACPI_TYPE_DDB_HANDLE */
 
+            if (ObjDesc->Common.Type == ACPI_TYPE_INTEGER)
+            {
+                goto NextOperand;
+            }
             TypeNeeded = ACPI_TYPE_LOCAL_REFERENCE;
             break;
 

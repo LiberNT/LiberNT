@@ -7,6 +7,7 @@
 add_executable(taskmgr11_apitest
     battery.c
     button_strip.cpp
+    gpu_list.c
     hardware_text.c
     performance_layout.c
     shortcuts.c

@@ -253,6 +253,7 @@ Bus_AddDevice(
     deviceData->Common.Self = deviceObject;
 
     ExInitializeFastMutex (&deviceData->Mutex);
+    KeInitializeMutex(&deviceData->GsbRegionLock, 0);
 
     InitializeListHead (&deviceData->ListOfPDOs);
 
