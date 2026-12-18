@@ -546,6 +546,35 @@ CopyClip(HDC from, HDC to, const RECT &area)
 }
 
 static void
+NeutralInk(PBYTE pixel, const BYTE *inked, COLORREF color)
+{
+    const BYTE ink[3] = { GetBValue(color), GetGValue(color), GetRValue(color) };
+    LONG moved = 0, span = 0;
+
+    for (int k = 0; k < 3; k++)
+    {
+        LONG range = (LONG)ink[k] - pixel[k];
+
+        moved += range < 0 ? (LONG)pixel[k] - inked[k] : (LONG)inked[k] - pixel[k];
+        span += labs(range);
+    }
+    if (!span)
+    {
+        pixel[0] = inked[0];
+        pixel[1] = inked[1];
+        pixel[2] = inked[2];
+        return;
+    }
+    moved = max(0L, min(moved, span));
+    for (int k = 0; k < 3; k++)
+    {
+        LONG step = ((LONG)ink[k] - pixel[k]) * moved;
+
+        pixel[k] = (BYTE)(pixel[k] + (step >= 0 ? (step + span / 2) / span : -((span / 2 - step) / span)));
+    }
+}
+
+static void
 ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT format, UINT contrast,
             const BITMAP &bitmap, BOOL topDown, BOOL native, BOOL opaque)
 {
@@ -553,12 +582,13 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
     BITMAPINFO info = { };
     RECT area, surface = { 0, 0, bitmap.bmWidth, bitmap.bmHeight };
     LOGFONTW face;
-    HFONT smooth = NULL;
+    HFONT smooth = NULL, clear = NULL;
     HDC memory, inkDc = NULL;
     HBITMAP mask, ink = NULL;
     HGDIOBJ oldMask, oldFont, oldInk = NULL;
     PBYTE coverage = NULL, drawn = NULL;
     LONG width;
+    BOOL dark = GetRValue(color) * 299 + GetGValue(color) * 587 + GetBValue(color) * 114 < 128000;
     int region = GetClipBox(hdc, &area);
 
     if (region <= NULLREGION || (!(format & DT_NOCLIP) && !IntersectRect(&area, &area, &box)) ||
@@ -599,6 +629,11 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
         face.lfQuality = ANTIALIASED_QUALITY;
         smooth = CreateFontIndirectW(&face);
     }
+    if (native && dark && GetObjectW(font, sizeof(face), &face) == sizeof(face))
+    {
+        face.lfQuality = CLEARTYPE_QUALITY;
+        clear = CreateFontIndirectW(&face);
+    }
     oldFont = SelectObject(memory, smooth ? smooth : font);
     SetBkMode(memory, TRANSPARENT);
     SetTextColor(memory, RGB(0, 0, 0));
@@ -628,7 +663,7 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
             drawn = NULL;
         if (drawn)
         {
-            HGDIOBJ oldInkFont = SelectObject(inkDc, smooth ? smooth : font);
+            HGDIOBJ oldInkFont = SelectObject(inkDc, clear ? clear : smooth ? smooth : font);
 
             SetBkMode(inkDc, TRANSPARENT);
             SetTextColor(inkDc, color);
@@ -637,7 +672,7 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
         }
     }
     GdiFlush();
-    if (GetRValue(color) * 299 + GetGValue(color) * 587 + GetBValue(color) * 114 < 128000)
+    if (dark)
         contrast = min(contrast, DarkInkGlassTextContrast);
     if (contrast)
     {
@@ -664,9 +699,14 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
 
                 if (c || inked[0] != pixel[0] || inked[1] != pixel[1] || inked[2] != pixel[2])
                 {
-                    pixel[0] = inked[0];
-                    pixel[1] = inked[1];
-                    pixel[2] = inked[2];
+                    if (clear)
+                        NeutralInk(pixel, inked, color);
+                    else
+                    {
+                        pixel[0] = inked[0];
+                        pixel[1] = inked[1];
+                        pixel[2] = inked[2];
+                    }
                     pixel[3] = 255;
                 }
                 continue;
@@ -692,6 +732,8 @@ ComposeText(HDC hdc, LPCWSTR text, RECT box, HFONT font, COLORREF color, UINT fo
     DeleteDC(memory);
     if (smooth)
         DeleteObject(smooth);
+    if (clear)
+        DeleteObject(clear);
 }
 
 void
