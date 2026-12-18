@@ -56,6 +56,7 @@ typedef struct _SERVICE_IMAGE
     HANDLE hToken;
     HANDLE hProfile;
     ULONG ImageSerial;
+    BOOL bSharedProcess;
     BOOL bProcessWatched;
     BOOL bStopping;
     BOOL bConnecting;
