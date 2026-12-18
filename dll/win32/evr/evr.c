@@ -636,25 +636,42 @@ static ULONG WINAPI filter_get_service_Release(IMFGetService *iface)
 static HRESULT WINAPI filter_get_service_GetService(IMFGetService *iface, REFGUID service, REFIID riid, void **obj)
 {
     struct evr *filter = impl_from_IMFGetService(iface);
-    HRESULT hr = E_NOINTERFACE;
+    IUnknown *target = NULL;
     IMFGetService *gs = NULL;
+    HRESULT hr = S_OK;
 
     TRACE("iface %p, service %s, riid %s, obj %p.\n", iface, debugstr_guid(service), debugstr_guid(riid), obj);
 
     EnterCriticalSection(&filter->renderer.filter.filter_cs);
 
-    if (IsEqualGUID(service, &MR_VIDEO_RENDER_SERVICE))
-    {
-        if (!filter->presenter)
-            hr = evr_initialize(filter, NULL, NULL);
+    if (!filter->presenter)
+        hr = evr_initialize(filter, NULL, NULL);
 
-        if (filter->presenter)
-            hr = IMFVideoPresenter_QueryInterface(filter->presenter, &IID_IMFGetService, (void **)&gs);
-    }
-    else
+    if (SUCCEEDED(hr))
     {
-        FIXME("Unsupported service %s.\n", debugstr_guid(service));
+        if (IsEqualGUID(service, &MR_VIDEO_RENDER_SERVICE))
+        {
+            hr = IUnknown_QueryInterface(filter->renderer.filter.outer_unk, riid, obj);
+            if (FAILED(hr))
+                target = (IUnknown *)filter->presenter;
+        }
+        else if (IsEqualGUID(service, &MR_VIDEO_ACCELERATION_SERVICE))
+        {
+            target = (IUnknown *)filter->presenter;
+        }
+        else if (IsEqualGUID(service, &MR_VIDEO_MIXER_SERVICE))
+        {
+            target = (IUnknown *)filter->mixer;
+        }
+        else
+        {
+            WARN("Unsupported service %s.\n", debugstr_guid(service));
+            hr = MF_E_UNSUPPORTED_SERVICE;
+        }
     }
+
+    if (target)
+        hr = IUnknown_QueryInterface(target, &IID_IMFGetService, (void **)&gs);
 
     LeaveCriticalSection(&filter->renderer.filter.filter_cs);
 
