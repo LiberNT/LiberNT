@@ -1,0 +1,243 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Pin the lgamma/lgammaf/tgamma edge behavior of Windows 11
+ * COPYRIGHT:   Copyright 2026 Li Pi <lpi@outlook.com>
+ *
+ * Every value in the table below was measured black-box on Windows 11,
+ * on both amd64 and WoW64 i386 (probe rounds x267-x272): result bits,
+ * errno after the call with errno preloaded to 7, and the fp status word
+ * after the call with all exception flags cleared beforehand.
+ *
+ * The NaN rows pin the Windows pass-through: sign, payload and
+ * signaling-ness are preserved bit-exact, no exception flags are raised
+ * and errno is untouched. On i386 the x87 load of a signaling NaN quiets
+ * its payload bit like every other NaN-consuming x87 instruction, so the
+ * i386 bits of the snan rows carry the quiet bit set; amd64 passes the
+ * input payload through unmodified.
+ *
+ * Rows with Ulp = 1 are finite non-integer evaluations where the
+ * implementation-family approximation differs from Windows by one to
+ * four ULP on both architectures; only errno and the exception flags are
+ * pinned there.
+ */
+
+#include <apitest.h>
+#include <errno.h>
+#include <float.h>
+#include <math.h>
+#include <string.h>
+
+static double DoubleBits(unsigned long long Value)
+{
+    double Result;
+    memcpy(&Result, &Value, sizeof(Result));
+    return Result;
+}
+
+static unsigned long long DoubleUnbits(double Value)
+{
+    unsigned long long Result;
+    memcpy(&Result, &Value, sizeof(Result));
+    return Result;
+}
+
+static unsigned int FloatUnbits(float Value)
+{
+    unsigned int Result;
+    memcpy(&Result, &Value, sizeof(Result));
+    return Result;
+}
+
+typedef struct
+{
+    const char *Name;
+    unsigned long long Input;
+    unsigned long long LgammaBits64;
+    unsigned long long LgammaBits32;
+    int LgammaErrno;
+    unsigned int LgammaFp;
+    unsigned int LgammafBits;
+    int LgammafErrno;
+    unsigned int LgammafFp;
+    unsigned long long TgammaBits64;
+    unsigned long long TgammaBits32;
+    int TgammaErrno;
+    unsigned int TgammaFp;
+    int Ulp;
+} GAMMA_ROW;
+
+static const GAMMA_ROW Rows[] =
+{
+    { "one", 0x3ff0000000000000ull,
+      0x0000000000000000ull, 0x0000000000000000ull, 7, 0x1u,
+      0x00000000u, 7, 0x1u,
+      0x3ff0000000000000ull, 0x3ff0000000000000ull, 7, 0x1u,
+      0 },
+    { "half", 0x3fe0000000000000ull,
+      0x3fe250d048e7a1bdull, 0x3fe250d048e7a1bdull, 7, 0x1u,
+      0x3f128682u, 7, 0x1u,
+      0x3ffc5bf891b4ef6bull, 0x3ffc5bf891b4ef6bull, 7, 0x1u,
+      1 },
+    { "two", 0x4000000000000000ull,
+      0x0000000000000000ull, 0x0000000000000000ull, 7, 0x1u,
+      0x00000000u, 7, 0x1u,
+      0x3ff0000000000000ull, 0x3ff0000000000000ull, 7, 0x1u,
+      0 },
+    { "half3", 0x3ff8000000000000ull,
+      0xbfbeeb95b094c190ull, 0xbfbeeb95b094c190ull, 7, 0x1u,
+      0xbdf75cacu, 7, 0x1u,
+      0x3fec5bf891b4ef6bull, 0x3fec5bf891b4ef6bull, 7, 0x1u,
+      1 },
+    { "neghalf", 0xbfe0000000000000ull,
+      0x3ff43f89a3f0edd6ull, 0x3ff43f89a3f0edd6ull, 7, 0x1u,
+      0x3fa1fc4du, 7, 0x1u,
+      0xc00c5bf891b4ef6bull, 0xc00c5bf891b4ef6bull, 7, 0x1u,
+      0 },
+    { "neg1half", 0xbff8000000000000ull,
+      0x3feb858151820f86ull, 0x3feb858151820f86ull, 7, 0x1u,
+      0x3f5c2c0bu, 7, 0x1u,
+      0x4002e7fb0bcdf4f2ull, 0x4002e7fb0bcdf4f2ull, 7, 0x1u,
+      1 },
+    { "zero", 0x0000000000000000ull,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 34, 0x8u,
+      0x7f800000u, 34, 0x8u,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 34, 0x8u,
+      0 },
+    { "negzero", 0x8000000000000000ull,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 34, 0x8u,
+      0x7f800000u, 34, 0x8u,
+      0xfff0000000000000ull, 0xfff0000000000000ull, 34, 0x8u,
+      0 },
+    { "negone", 0xbff0000000000000ull,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 34, 0x8u,
+      0x7f800000u, 34, 0x8u,
+      0x7ff8000000000000ull, 0x7ff8000000000000ull, 33, 0x10u,
+      0 },
+    { "negtwo", 0xc000000000000000ull,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 34, 0x8u,
+      0x7f800000u, 34, 0x8u,
+      0x7ff8000000000000ull, 0x7ff8000000000000ull, 33, 0x10u,
+      0 },
+    { "negthree", 0xc008000000000000ull,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 34, 0x8u,
+      0x7f800000u, 34, 0x8u,
+      0x7ff8000000000000ull, 0x7ff8000000000000ull, 33, 0x10u,
+      0 },
+    { "big171", 0x4065700000000000ull,
+      0x4086292532a8beaaull, 0x4086292532a8beaaull, 7, 0x1u,
+      0x4431492au, 7, 0x1u,
+      0x7fe0e1863dcad789ull, 0x7fe0e1863dcad789ull, 7, 0x1u,
+      1 },
+    { "big172", 0x4065800000000000ull,
+      0x40863db7c229538bull, 0x40863db7c229538bull, 7, 0x1u,
+      0x4431edbeu, 7, 0x1u,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 34, 0x5u,
+      0 },
+    { "huge", 0x7fefffffffffffffull,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 34, 0x80007u,
+      0x7f800000u, 7, 0x0u,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 34, 0x5u,
+      0 },
+    { "inf", 0x7ff0000000000000ull,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 7, 0x0u,
+      0x7f800000u, 7, 0x0u,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 7, 0x0u,
+      0 },
+    { "neginf", 0xfff0000000000000ull,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 7, 0x0u,
+      0x7f800000u, 7, 0x0u,
+      0x7ff8000000000000ull, 0x7ff8000000000000ull, 33, 0x10u,
+      0 },
+    { "qnan", 0x7ff8000000000000ull,
+      0x7ff8000000000000ull, 0x7ff8000000000000ull, 7, 0x0u,
+      0x7fc00000u, 7, 0x0u,
+      0x7ff8000000000000ull, 0x7ff8000000000000ull, 7, 0x0u,
+      0 },
+    { "snan", 0x7ff0000000000001ull,
+      0x7ff0000000000001ull, 0x7ff8000000000001ull, 7, 0x0u,
+      0x7fc00000u, 7, 0x0u,
+      0x7ff0000000000001ull, 0x7ff8000000000001ull, 7, 0x0u,
+      0 },
+    { "snanhi", 0x7ff0000010000000ull,
+      0x7ff0000010000000ull, 0x7ff8000010000000ull, 7, 0x0u,
+      0x7fc00000u, 7, 0x0u,
+      0x7ff0000010000000ull, 0x7ff8000010000000ull, 7, 0x0u,
+      0 },
+    { "qnanpay", 0x7ff8000000000123ull,
+      0x7ff8000000000123ull, 0x7ff8000000000123ull, 7, 0x0u,
+      0x7fc00000u, 7, 0x0u,
+      0x7ff8000000000123ull, 0x7ff8000000000123ull, 7, 0x0u,
+      0 },
+    { "qnanneg", 0xfff8000000000000ull,
+      0xfff8000000000000ull, 0xfff8000000000000ull, 7, 0x0u,
+      0xffc00000u, 7, 0x0u,
+      0xfff8000000000000ull, 0xfff8000000000000ull, 7, 0x0u,
+      0 },
+    { "submin", 0x0000000000000001ull,
+      0x40874385446d71c3ull, 0x40874385446d71c3ull, 7, 0x80003u,
+      0x7f800000u, 34, 0x8u,
+      0x7ff0000000000000ull, 0x7ff0000000000000ull, 34, 0x80007u,
+      0 },
+    { "small", 0x3cb0000000000000ull,
+      0x404205966f2b4f12ull, 0x404205966f2b4f12ull, 7, 0x1u,
+      0x42102cb4u, 7, 0x1u,
+      0x432ffffffffffffeull, 0x432ffffffffffffeull, 7, 0x1u,
+      1 },
+};
+
+START_TEST(gamma_fp)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAYSIZE(Rows); i++)
+    {
+        const GAMMA_ROW *Row = &Rows[i];
+        double x = DoubleBits(Row->Input);
+        float fx = (float)x;
+        unsigned long long Bits, Expected;
+        unsigned int FBits;
+        int Error;
+        unsigned int Fp;
+
+        errno = 7;
+        _clearfp();
+        Bits = DoubleUnbits(lgamma(x));
+        Error = errno;
+        Fp = _statusfp();
+#ifdef _M_IX86
+        Expected = Row->LgammaBits32;
+#else
+        Expected = Row->LgammaBits64;
+#endif
+        if (!Row->Ulp)
+            ok(Bits == Expected, "lgamma %s returned bits 0x%I64x, expected 0x%I64x\n", Row->Name, Bits, Expected);
+        ok(Error == Row->LgammaErrno, "lgamma %s errno %d, expected %d\n", Row->Name, Error, Row->LgammaErrno);
+        ok(Fp == Row->LgammaFp, "lgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->LgammaFp);
+
+        errno = 7;
+        _clearfp();
+        FBits = FloatUnbits(lgammaf(fx));
+        Error = errno;
+        Fp = _statusfp();
+        if (!Row->Ulp)
+            ok(FBits == Row->LgammafBits, "lgammaf %s returned bits 0x%x, expected 0x%x\n", Row->Name, FBits, Row->LgammafBits);
+        ok(Error == Row->LgammafErrno, "lgammaf %s errno %d, expected %d\n", Row->Name, Error, Row->LgammafErrno);
+        ok(Fp == Row->LgammafFp, "lgammaf %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->LgammafFp);
+
+        errno = 7;
+        _clearfp();
+        Bits = DoubleUnbits(tgamma(x));
+        Error = errno;
+        Fp = _statusfp();
+#ifdef _M_IX86
+        Expected = Row->TgammaBits32;
+#else
+        Expected = Row->TgammaBits64;
+#endif
+        if (!Row->Ulp)
+            ok(Bits == Expected, "tgamma %s returned bits 0x%I64x, expected 0x%I64x\n", Row->Name, Bits, Expected);
+        ok(Error == Row->TgammaErrno, "tgamma %s errno %d, expected %d\n", Row->Name, Error, Row->TgammaErrno);
+        ok(Fp == Row->TgammaFp, "tgamma %s fp 0x%x, expected 0x%x\n", Row->Name, Fp, Row->TgammaFp);
+    }
+}
