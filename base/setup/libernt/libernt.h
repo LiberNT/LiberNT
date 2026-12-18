@@ -166,6 +166,11 @@ typedef struct _VOL_CREATE_INFO
     PCWSTR Label;
     BOOLEAN QuickFormat;
     ULONG ClusterSize;
+
+    /* TRUE when the user chose this file system in the wizard (the Format
+     * button) rather than the wizard picking a default for an install or data
+     * volume.  The install page may re-plan a default, but not this. */
+    BOOLEAN UserChosen;
 } VOL_CREATE_INFO, *PVOL_CREATE_INFO;
 
 typedef enum _SETUP_PAGE

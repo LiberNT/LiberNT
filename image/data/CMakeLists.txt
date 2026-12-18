@@ -41,6 +41,13 @@ add_registry_inf(
     hivesys.inf
     hivebcd.inf)
 
+# The F2FS driver's boot-start service is registered only when the driver itself is carried: a
+# default build does not place f2fs.sys on the medium and must not point a boot file system at a
+# missing binary.  See F2FSNT_F2FS_SYS above.
+if(F2FSNT_F2FS_SYS)
+    add_registry_inf(hivesys_f2fs.inf)
+endif()
+
 if(REACTOS_USE_XPDM)
     add_registry_inf(hivesys_xpdm.inf)
 endif()

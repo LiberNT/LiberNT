@@ -127,6 +127,17 @@ PlanVolumeFormat(
     return TRUE;
 }
 
+/* Records that the user explicitly chose the file system for this volume. */
+static VOID
+MarkVolumeFormatUser(
+    _In_ PVOLENTRY Volume)
+{
+    PVOL_CREATE_INFO Create = FindVolumeFormatPlan(Volume);
+
+    if (Create)
+        Create->UserChosen = TRUE;
+}
+
 static VOID
 ForgetVolumePlans(
     _In_opt_ PDISKENTRY DiskEntry,
@@ -1093,9 +1104,12 @@ DoFormatPartition(
          * variable lets a test medium pick one without a rebuild (LIBERNT_SYSTEM_FS=F2FS); the compile-time
          * default is FAT32 unless a build sets LIBERNT_DEFAULT_SYSTEM_FS. */
         PlanSystemVolumeFormat(PartEntry->Volume);
+        MarkVolumeFormatUser(PartEntry->Volume);
     }
-    else
-        PlanVolumeFormat(PartEntry->Volume, L"NTFS", NULL);
+    else if (PlanVolumeFormat(PartEntry->Volume, L"NTFS", NULL))
+    {
+        MarkVolumeFormatUser(PartEntry->Volume);
+    }
 
     RedrawDiskList(hwndDlg, pSetupData, PartEntry);
 }
@@ -1504,7 +1518,12 @@ ApplyInstallSelection(
      * keeps the data-volume default.  It goes through PlanSystemVolumeFormat(), so the name still comes from
      * LIBERNT_DEFAULT_SYSTEM_FS / LIBERNT_SYSTEM_FS and the unattended seed and this path agree.
      */
-    PlanSystemVolumeFormat(Volume);
+    Plan = FindVolumeFormatPlan(Volume);
+    if (!Plan || !Plan->UserChosen)
+        PlanSystemVolumeFormat(Volume);
+    else
+        DPRINT1("ApplyInstallSelection: keeping the user's file system '%S' on the install volume\n",
+                Plan->FileSystemName);
 
     InstallPartition = PartEntry;
     return TRUE;
