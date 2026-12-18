@@ -22,6 +22,9 @@ static BOOL ParentClicked;
 static BOOL ControlClicked;
 static BOOL OtherClicked;
 static BOOL ActivationVetoed;
+static BOOL UnlockInVeto;
+static BOOL UnlockedInVeto;
+static DWORD UnlockInVetoError;
 static HWND OtherWindow;
 static ULONG ChildResult;
 static HWND ChildWindow;
@@ -151,6 +154,13 @@ VetoHookProc(int Code, WPARAM wParam, LPARAM lParam)
     if (Code == HCBT_ACTIVATE && (HWND)wParam == OtherWindow)
     {
         ActivationVetoed = TRUE;
+        if (UnlockInVeto)
+        {
+            UnlockInVeto = FALSE;
+            SetLastError(0xdeadbeef);
+            UnlockedInVeto = LockSetForegroundWindow(LSFW_UNLOCK);
+            UnlockInVetoError = GetLastError();
+        }
         return 1;
     }
     return CallNextHookEx(NULL, Code, wParam, lParam);
@@ -318,6 +328,27 @@ START_TEST(ForegroundLockClick)
     ok(Unlocked, "The lock was lost on a click whose activation was vetoed: %lu\n", GetLastError());
     Locked = LockSetForegroundWindow(LSFW_LOCK);
     ok(Locked, "LockSetForegroundWindow(LSFW_LOCK) failed after the vetoed click: %lu\n", GetLastError());
+    if (!Locked)
+        goto Cleanup;
+
+    VetoHook = SetWindowsHookExW(WH_CBT, VetoHookProc, NULL, GetCurrentThreadId());
+    ok(VetoHook != NULL, "SetWindowsHookExW for WH_CBT failed again: %lu\n", GetLastError());
+    if (!VetoHook)
+        goto Cleanup;
+    ActivationVetoed = FALSE;
+    OtherClicked = FALSE;
+    UnlockInVeto = TRUE;
+    if (!ClickWindow(OtherWindow, OtherPoint, &OtherClicked))
+        goto Cleanup;
+    UnhookWindowsHookEx(VetoHook);
+    VetoHook = NULL;
+    ok(ActivationVetoed, "The second click on the background window did not try to activate it\n");
+    ok(UnlockedInVeto, "The owner could not unlock while it vetoed the activation: %lu\n", UnlockInVetoError);
+    SetLastError(0xdeadbeef);
+    Unlocked = LockSetForegroundWindow(LSFW_UNLOCK);
+    ok(!Unlocked, "The lock came back after the owner unlocked while it vetoed the activation\n");
+    Locked = LockSetForegroundWindow(LSFW_LOCK);
+    ok(Locked, "LockSetForegroundWindow(LSFW_LOCK) failed after the unlock in the veto: %lu\n", GetLastError());
     if (!Locked)
         goto Cleanup;
 
