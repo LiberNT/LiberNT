@@ -751,12 +751,15 @@ static BOOL current_thread_has_dispatcher_queue( void )
 
 HRESULT display_info_get_for_window( HWND window, REFIID riid, void **out )
 {
+    DWORD thread;
+
     TRACE( "window %p, riid %s, out %p.\n", window, debugstr_guid( riid ), out );
 
     if (!out) return E_POINTER;
-    if (!IsWindow( window )) return HRESULT_FROM_WIN32( ERROR_INVALID_WINDOW_HANDLE );
+    if (!(thread = GetWindowThreadProcessId( window, NULL ))) return HRESULT_FROM_WIN32( ERROR_INVALID_WINDOW_HANDLE );
+    if (thread != GetCurrentThreadId()) return HRESULT_FROM_WIN32( ERROR_WINDOW_OF_OTHER_THREAD );
+    if (GetWindowLongW( window, GWL_STYLE ) & WS_CHILD) return HRESULT_FROM_WIN32( ERROR_INVALID_WINDOW_STYLE );
     *out = NULL;
-    /* TODO: a child window or a window of another thread is not refused */
     if (!current_thread_has_dispatcher_queue()) return E_NOTIMPL;
     return display_info_create( window, MonitorFromWindow( window, MONITOR_DEFAULTTONEAREST ), riid, out );
 }

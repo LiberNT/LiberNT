@@ -13,20 +13,78 @@
 #define WIDL_using_Windows_System
 #include <windows.system.h>
 #include <dispatcherqueue.h>
+#include <math.h>
+#include <stdlib.h>
 
 #define MDT_EFFECTIVE_DPI 0
 
 static HRESULT (WINAPI *pGetDpiForMonitor)(HMONITOR, int, UINT *, UINT *);
 
-static void
-TestAdvancedColor(IDisplayInformation *Info)
+static BOOL
+GetDisplayTarget(const WCHAR *Device, DISPLAYCONFIG_PATH_TARGET_INFO *Target)
 {
+    DISPLAYCONFIG_SOURCE_DEVICE_NAME Source = {0};
+    DISPLAYCONFIG_PATH_INFO *Paths;
+    DISPLAYCONFIG_MODE_INFO *Modes;
+    UINT32 PathCount, ModeCount, i;
+    BOOL Found = FALSE;
+    LONG Status;
+
+    do
+    {
+        Status = GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &PathCount, &ModeCount);
+        if (Status != ERROR_SUCCESS || !PathCount || !ModeCount)
+            return FALSE;
+        Paths = calloc(PathCount, sizeof(*Paths));
+        Modes = calloc(ModeCount, sizeof(*Modes));
+        if (!Paths || !Modes)
+        {
+            free(Paths);
+            free(Modes);
+            return FALSE;
+        }
+        Status = QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS, &PathCount, Paths, &ModeCount, Modes, NULL);
+        free(Modes);
+        if (Status != ERROR_SUCCESS)
+            free(Paths);
+    } while (Status == ERROR_INSUFFICIENT_BUFFER);
+    if (Status != ERROR_SUCCESS)
+        return FALSE;
+
+    Source.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+    Source.header.size = sizeof(Source);
+    for (i = 0; i < PathCount; ++i)
+    {
+        Source.header.adapterId = Paths[i].sourceInfo.adapterId;
+        Source.header.id = Paths[i].sourceInfo.id;
+        Status = DisplayConfigGetDeviceInfo(&Source.header);
+        if (Status == ERROR_SUCCESS && lstrcmpiW(Source.viewGdiDeviceName, Device))
+            continue;
+        if (Status != ERROR_SUCCESS || Found)
+        {
+            Found = FALSE;
+            break;
+        }
+        *Target = Paths[i].targetInfo;
+        Found = TRUE;
+    }
+    free(Paths);
+    return Found;
+}
+
+static void
+TestAdvancedColor(IDisplayInformation *Info, const WCHAR *Device)
+{
+    DISPLAYCONFIG_GET_ADVANCED_COLOR_INFO_2 Mode = {0};
+    DISPLAYCONFIG_SDR_WHITE_LEVEL White = {0};
+    DISPLAYCONFIG_PATH_TARGET_INFO Target;
     IDisplayInformation5 *Info5 = NULL;
     IAdvancedColorInfo *Color = NULL;
     AdvancedColorKind Kind = -1;
     boolean Available;
     HSTRING Name = NULL;
     FLOAT Nits = -1;
+    BOOL HaveTarget;
     Point Point;
     HRESULT hr;
 
@@ -40,6 +98,19 @@ TestAdvancedColor(IDisplayInformation *Info)
     ok(Color != NULL, "GetAdvancedColorInfo returned no object\n");
     if (Color)
     {
+        HaveTarget = Device && GetDisplayTarget(Device, &Target);
+        if (HaveTarget)
+        {
+            Mode.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_ADVANCED_COLOR_INFO_2;
+            Mode.header.size = sizeof(Mode);
+            Mode.header.adapterId = Target.adapterId;
+            Mode.header.id = Target.id;
+            White.header.type = DISPLAYCONFIG_DEVICE_INFO_GET_SDR_WHITE_LEVEL;
+            White.header.size = sizeof(White);
+            White.header.adapterId = Target.adapterId;
+            White.header.id = Target.id;
+        }
+
         hr = IAdvancedColorInfo_GetRuntimeClassName(Color, &Name);
         ok(hr == S_OK, "AdvancedColorInfo GetRuntimeClassName returned %#lx\n", hr);
         if (hr == S_OK)
@@ -47,7 +118,17 @@ TestAdvancedColor(IDisplayInformation *Info)
 
         hr = IAdvancedColorInfo_get_CurrentAdvancedColorKind(Color, &Kind);
         ok(hr == S_OK, "get_CurrentAdvancedColorKind returned %#lx\n", hr);
-        ok(Kind == AdvancedColorKind_StandardDynamicRange, "CurrentAdvancedColorKind is %d\n", Kind);
+        if (HaveTarget && DisplayConfigGetDeviceInfo(&Mode.header) == ERROR_SUCCESS)
+        {
+            trace("Active color mode %d\n", Mode.activeColorMode);
+            ok((Mode.activeColorMode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_SDR && Kind == AdvancedColorKind_StandardDynamicRange) ||
+               (Mode.activeColorMode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_WCG && Kind == AdvancedColorKind_WideColorGamut) ||
+               (Mode.activeColorMode == DISPLAYCONFIG_ADVANCED_COLOR_MODE_HDR && Kind == AdvancedColorKind_HighDynamicRange),
+               "CurrentAdvancedColorKind is %d, active color mode %d\n", Kind, Mode.activeColorMode);
+        }
+        else
+            ok(Kind == AdvancedColorKind_StandardDynamicRange || Kind == AdvancedColorKind_WideColorGamut ||
+               Kind == AdvancedColorKind_HighDynamicRange, "CurrentAdvancedColorKind is %d\n", Kind);
 
         Available = FALSE;
         hr = IAdvancedColorInfo_IsAdvancedColorKindAvailable(Color, AdvancedColorKind_StandardDynamicRange, &Available);
@@ -61,7 +142,14 @@ TestAdvancedColor(IDisplayInformation *Info)
 
         hr = IAdvancedColorInfo_get_SdrWhiteLevelInNits(Color, &Nits);
         ok(hr == S_OK, "get_SdrWhiteLevelInNits returned %#lx\n", hr);
-        ok(Nits == 80.0f, "SdrWhiteLevelInNits is %f\n", Nits);
+        if (HaveTarget && DisplayConfigGetDeviceInfo(&White.header) == ERROR_SUCCESS && White.SDRWhiteLevel)
+        {
+            FLOAT Expected = (FLOAT)White.SDRWhiteLevel / 1000 * 80;
+            trace("Configured SDR white level %f nits\n", Expected);
+            ok(fabsf(Nits - Expected) < 80.0f / 1000, "SdrWhiteLevelInNits is %f, expected %f\n", Nits, Expected);
+        }
+        else
+            ok(Nits > 0, "SdrWhiteLevelInNits is %f\n", Nits);
 
         hr = IAdvancedColorInfo_get_MaxLuminanceInNits(Color, &Nits);
         ok(hr == S_OK, "get_MaxLuminanceInNits returned %#lx\n", hr);
@@ -92,7 +180,8 @@ TestInfo(IDisplayInformation *Info, HMONITOR Monitor)
     MONITORINFOEXW MonitorInfo;
     DisplayOrientations Orientation = DisplayOrientations_None;
     ResolutionScale Scale = ResolutionScale_Invalid;
-    DEVMODEW Mode;
+    DEVMODEW Mode = {0};
+    BOOL HaveMonitor, HaveMode = FALSE, Landscape;
     UINT32 Width = 0, Height = 0;
     UINT DpiX = 0, DpiY = 0;
     HSTRING Name = NULL;
@@ -107,10 +196,14 @@ TestInfo(IDisplayInformation *Info, HMONITOR Monitor)
         ok_hstring(Name, L"Windows.Graphics.Display.DisplayInformation");
 
     MonitorInfo.cbSize = sizeof(MonitorInfo);
-    ok(GetMonitorInfoW(Monitor, (MONITORINFO *)&MonitorInfo), "GetMonitorInfoW failed, error %lu\n", GetLastError());
-    ZeroMemory(&Mode, sizeof(Mode));
-    Mode.dmSize = sizeof(Mode);
-    ok(EnumDisplaySettingsW(MonitorInfo.szDevice, ENUM_CURRENT_SETTINGS, &Mode), "EnumDisplaySettingsW failed\n");
+    HaveMonitor = GetMonitorInfoW(Monitor, (MONITORINFO *)&MonitorInfo);
+    ok(HaveMonitor, "GetMonitorInfoW failed, error %lu\n", GetLastError());
+    if (HaveMonitor)
+    {
+        Mode.dmSize = sizeof(Mode);
+        HaveMode = EnumDisplaySettingsW(MonitorInfo.szDevice, ENUM_CURRENT_SETTINGS, &Mode);
+        ok(HaveMode, "EnumDisplaySettingsW failed\n");
+    }
 
     hr = IDisplayInformation_QueryInterface(Info, &IID_IDisplayInformation4, (void **)&Info4);
     ok(hr == S_OK, "QueryInterface IDisplayInformation4 returned %#lx\n", hr);
@@ -120,8 +213,9 @@ TestInfo(IDisplayInformation *Info, HMONITOR Monitor)
         ok(hr == S_OK, "get_ScreenWidthInRawPixels returned %#lx\n", hr);
         hr = IDisplayInformation4_get_ScreenHeightInRawPixels(Info4, &Height);
         ok(hr == S_OK, "get_ScreenHeightInRawPixels returned %#lx\n", hr);
-        ok(Width == Mode.dmPelsWidth && Height == Mode.dmPelsHeight, "raw size %ux%u, mode %lux%lu\n",
-           Width, Height, Mode.dmPelsWidth, Mode.dmPelsHeight);
+        if (HaveMode)
+            ok(Width == Mode.dmPelsWidth && Height == Mode.dmPelsHeight, "raw size %ux%u, mode %lux%lu\n",
+               Width, Height, Mode.dmPelsWidth, Mode.dmPelsHeight);
         IDisplayInformation4_Release(Info4);
     }
 
@@ -148,19 +242,20 @@ TestInfo(IDisplayInformation *Info, HMONITOR Monitor)
     if (pGetDpiForMonitor && DpiX == 96)
         ok(Scale == ResolutionScale_Scale100Percent, "ResolutionScale %d at 96 DPI\n", Scale);
 
+    Landscape = HaveMode && Mode.dmDisplayOrientation == DMDO_DEFAULT && Mode.dmPelsWidth >= Mode.dmPelsHeight;
     hr = IDisplayInformation_get_CurrentOrientation(Info, &Orientation);
     ok(hr == S_OK, "get_CurrentOrientation returned %#lx\n", hr);
-    if (Mode.dmDisplayOrientation == DMDO_DEFAULT && Mode.dmPelsWidth >= Mode.dmPelsHeight)
+    if (Landscape)
         ok(Orientation == DisplayOrientations_Landscape, "CurrentOrientation %d\n", Orientation);
     hr = IDisplayInformation_get_NativeOrientation(Info, &Orientation);
     ok(hr == S_OK, "get_NativeOrientation returned %#lx\n", hr);
-    if (Mode.dmDisplayOrientation == DMDO_DEFAULT && Mode.dmPelsWidth >= Mode.dmPelsHeight)
+    if (Landscape)
         ok(Orientation == DisplayOrientations_Landscape, "NativeOrientation %d\n", Orientation);
 
     hr = IDisplayInformation_get_StereoEnabled(Info, &Stereo);
     trace("get_StereoEnabled returned %#lx, %d\n", hr, Stereo);
 
-    TestAdvancedColor(Info);
+    TestAdvancedColor(Info, HaveMonitor ? MonitorInfo.szDevice : NULL);
 }
 
 static IDispatcherQueueController *
@@ -184,6 +279,49 @@ CreateThreadQueue(VOID)
     hr = pCreateDispatcherQueueController(Options, &Controller);
     ok(hr == S_OK, "CreateDispatcherQueueController returned %#lx\n", hr);
     return SUCCEEDED(hr) ? Controller : NULL;
+}
+
+static void
+CheckWindowError(IDisplayInformationStaticsInterop *Interop, HWND Window, HRESULT Expected, const char *Case)
+{
+    IDisplayInformation *Sentinel = (IDisplayInformation *)(ULONG_PTR)0xdeadbeef;
+    IDisplayInformation *Info = Sentinel;
+    HRESULT hr;
+
+    hr = IDisplayInformationStaticsInterop_GetForWindow(Interop, Window, &IID_IDisplayInformation, (void **)&Info);
+    ok(hr == Expected, "GetForWindow %s returned %#lx, expected %#lx\n", Case, hr, Expected);
+    ok(Info == Sentinel, "GetForWindow %s wrote %p\n", Case, Info);
+    if (SUCCEEDED(hr) && Info && Info != Sentinel)
+        IDisplayInformation_Release(Info);
+}
+
+struct window_test
+{
+    IDisplayInformationStaticsInterop *Interop;
+    HWND Parent;
+    HWND Child;
+};
+
+static DWORD WINAPI
+TestOtherThread(void *Param)
+{
+    const struct window_test *Test = Param;
+    IDispatcherQueueController *Controller;
+    HRESULT hr;
+
+    hr = RoInitialize(RO_INIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "RoInitialize on the other thread returned %#lx\n", hr);
+    if (FAILED(hr))
+        return 0;
+
+    Controller = CreateThreadQueue();
+    if (Controller)
+    {
+        CheckWindowError(Test->Interop, Test->Parent, HRESULT_FROM_WIN32(ERROR_WINDOW_OF_OTHER_THREAD), "other thread");
+        IDispatcherQueueController_Release(Controller);
+    }
+    RoUninitialize();
+    return 0;
 }
 
 START_TEST(DisplayInformationInterop)
@@ -244,16 +382,31 @@ START_TEST(DisplayInformationInterop)
     ok(hWnd != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
     if (hWnd)
     {
-        WindowInfo = NULL;
+        struct window_test Test = {Interop, hWnd, NULL};
+        HANDLE Thread;
+
+        Test.Child = CreateWindowExW(0, L"static", NULL, WS_CHILD, 0, 0, 100, 50, hWnd, NULL, NULL, NULL);
+        ok(Test.Child != NULL, "Creating a child window failed, error %lu\n", GetLastError());
+        WindowInfo = (IDisplayInformation *)(ULONG_PTR)0xdeadbeef;
         hr = IDisplayInformationStaticsInterop_GetForWindow(Interop, hWnd, &IID_IDisplayInformation, (void **)&WindowInfo);
         ok(hr == E_NOTIMPL, "GetForWindow without a dispatcher queue returned %#lx\n", hr);
         ok(WindowInfo == NULL, "GetForWindow without a dispatcher queue returned %p\n", WindowInfo);
-        if (WindowInfo)
+        if (SUCCEEDED(hr) && WindowInfo)
             IDisplayInformation_Release(WindowInfo);
+
+        Thread = CreateThread(NULL, 0, TestOtherThread, &Test, 0, NULL);
+        ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+        if (Thread)
+        {
+            WaitForSingleObject(Thread, INFINITE);
+            CloseHandle(Thread);
+        }
 
         Controller = CreateThreadQueue();
         if (Controller)
         {
+            if (Test.Child)
+                CheckWindowError(Interop, Test.Child, HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_STYLE), "child");
             WindowInfo = NULL;
             hr = IDisplayInformationStaticsInterop_GetForWindow(Interop, hWnd, &IID_IDisplayInformation, (void **)&WindowInfo);
             ok(hr == S_OK, "GetForWindow returned %#lx\n", hr);
@@ -268,15 +421,8 @@ START_TEST(DisplayInformationInterop)
         DestroyWindow(hWnd);
     }
 
-    WindowInfo = (IDisplayInformation *)(ULONG_PTR)0xdeadbeef;
-    hr = IDisplayInformationStaticsInterop_GetForWindow(Interop, NULL, &IID_IDisplayInformation, (void **)&WindowInfo);
-    ok(hr == HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE), "GetForWindow NULL returned %#lx\n", hr);
-    ok(WindowInfo == (IDisplayInformation *)(ULONG_PTR)0xdeadbeef, "GetForWindow NULL wrote %p\n", WindowInfo);
-    WindowInfo = (IDisplayInformation *)(ULONG_PTR)0xdeadbeef;
-    hr = IDisplayInformationStaticsInterop_GetForWindow(Interop, (HWND)(ULONG_PTR)0xdead0, &IID_IDisplayInformation,
-                                                       (void **)&WindowInfo);
-    ok(hr == HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE), "GetForWindow invalid returned %#lx\n", hr);
-    ok(WindowInfo == (IDisplayInformation *)(ULONG_PTR)0xdeadbeef, "GetForWindow invalid wrote %p\n", WindowInfo);
+    CheckWindowError(Interop, NULL, HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE), "NULL");
+    CheckWindowError(Interop, (HWND)(ULONG_PTR)0xdead0, HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE), "invalid");
     Current = (IDisplayInformation *)(ULONG_PTR)0xdeadbeef;
     hr = IDisplayInformationStaticsInterop_GetForMonitor(Interop, NULL, &IID_IDisplayInformation, (void **)&Current);
     ok(hr == HRESULT_FROM_WIN32(ERROR_INVALID_MONITOR_HANDLE), "GetForMonitor NULL returned %#lx\n", hr);
