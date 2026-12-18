@@ -133,6 +133,10 @@ BOOL RdpClientCompleteSettings(rdpSettings *settings)
     if (freerdp_settings_get_bool(settings, FreeRDP_RemoteConsoleAudio) &&
         !freerdp_settings_set_bool(settings, FreeRDP_AudioPlayback, FALSE))
         return FALSE;
+    if (freerdp_settings_get_bool(settings, FreeRDP_SupportDisplayControl) &&
+        !freerdp_settings_set_bool(settings, FreeRDP_DynamicResolutionUpdate,
+                                   !freerdp_settings_get_bool(settings, FreeRDP_SmartSizing)))
+        return FALSE;
     if (OpenH264ClientEnabled() && OpenH264Load()) return TRUE;
     return freerdp_settings_set_bool(settings, FreeRDP_GfxH264, FALSE) &&
            freerdp_settings_set_bool(settings, FreeRDP_GfxAVC444, FALSE) &&

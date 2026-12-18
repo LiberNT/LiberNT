@@ -104,8 +104,37 @@ static void TestConnectionBar(void)
     ExpectBar("displayconnectionbar:i:1\r\npinconnectionbar:i:1\r\n", TRUE, TRUE);
 }
 
+static void ExpectSize(const char *text, int argc, char **argv, BOOL dynamic, BOOL smart)
+{
+    rdpContext *context = Parse(text, argc, argv);
+
+    if (!context)
+        return;
+    ok(freerdp_settings_get_bool(context->settings, FreeRDP_DynamicResolutionUpdate) == dynamic,
+       "%s %s: DynamicResolutionUpdate is %d\n", text ? text : "", argv[argc - 1],
+       freerdp_settings_get_bool(context->settings, FreeRDP_DynamicResolutionUpdate));
+    ok(freerdp_settings_get_bool(context->settings, FreeRDP_SmartSizing) == smart, "%s %s: SmartSizing is %d\n",
+       text ? text : "", argv[argc - 1], freerdp_settings_get_bool(context->settings, FreeRDP_SmartSizing));
+    freerdp_client_context_free(context);
+}
+
+static void TestSize(void)
+{
+    char *host[] = { "rdpclient", "/v:alpha" };
+    char *fixed[] = { "rdpclient", "/v:alpha", "-dynamic-resolution" };
+    char *smart[] = { "rdpclient", "/v:alpha", "/smart-sizing" };
+
+    ExpectSize(NULL, ARRAYSIZE(host), host, TRUE, FALSE);
+    ExpectSize(NULL, ARRAYSIZE(fixed), fixed, FALSE, FALSE);
+    ExpectSize(NULL, ARRAYSIZE(smart), smart, FALSE, TRUE);
+    ExpectSize("dynamic resolution:i:1\r\n", ARRAYSIZE(host), host, TRUE, FALSE);
+    ExpectSize("dynamic resolution:i:0\r\n", ARRAYSIZE(host), host, FALSE, FALSE);
+    ExpectSize("smart sizing:i:1\r\n", ARRAYSIZE(host), host, FALSE, TRUE);
+}
+
 START_TEST(ClientSession)
 {
     TestTitle();
     TestConnectionBar();
+    TestSize();
 }
