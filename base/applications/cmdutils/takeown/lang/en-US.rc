@@ -1,0 +1,55 @@
+/*
+ * PROJECT:     LiberNT TakeOwn
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nTAKEOWN [/S system [/U [domain\\]user [/P [password]]]]\n\
+        /F name [/A] [/R [/D answer]] [/SKIPSL]\n\
+\n\
+Makes you or the administrators the owner of files and folders, so that an\n\
+administrator can get back access to them.\n\
+\n\
+Options:\n\
+    /S     system           Computer to work on. This computer is the default.\n\
+\n\
+    /U     [domain\\]user    User account for the connection to /S.\n\
+\n\
+    /P     [password]       Password of that account. Asked for when left out.\n\
+\n\
+    /F     name             File or folder. * may stand in the last part of the\n\
+                            name. With /S, write it as share\\name.\n\
+\n\
+    /A                      Makes the administrators group the owner.\n\
+\n\
+    /R                      Includes everything in and below the folder.\n\
+\n\
+    /D     answer           Y or N: answers the question that /R asks about a\n\
+                            folder that cannot be read. Y replaces the\n\
+                            permissions of the folder, N skips it.\n\
+\n\
+    /SKIPSL                 Does not follow symbolic links with /R.\n\
+\n\
+    /?                      Shows this help.\n\
+\n\
+Examples:\n\
+    TAKEOWN /F C:\\Data\\report.txt\n\
+    TAKEOWN /F C:\\Data\\*.txt /A\n\
+    TAKEOWN /F C:\\Data /R /D Y\n\
+    TAKEOWN /S system /U domain\\user /F share\\folder\n"
+    IDS_OWNER_USER   "\nSUCCESS: The file (or folder): ""%s"" now owned by user ""%s"".\n"
+    IDS_OWNER_ADMINS "\nSUCCESS: The file (or folder): ""%s"" now owned by the administrators group.\n"
+    IDS_ANSWER_ALONE "ERROR: /D should be specified only with /R.\n"
+    IDS_NOT_FOUND    "ERROR: File or Directory not found.\n"
+    IDS_NOT_FOLDER   "ERROR: The specified path is not a valid directory path.\n"
+    IDS_NO_ACLS      "ERROR: File ownership cannot be applied on insecure file systems;\n       there is no support for ACLs.\n"
+    IDS_IN_USE       "ERROR: The file ""%s"" cannot be accessed because it is being used by another application.\n"
+    IDS_NONE         "\nINFO: There are no files (or folders) found with the specified pattern.\n"
+    IDS_DENIED       "ERROR: Access is denied for ""%s"".\n"
+    IDS_ASK          "\nYou cannot read the folder ""%s"".\nReplace its permissions with full control for you (Y = yes, N = no, C = cancel)? "
+END

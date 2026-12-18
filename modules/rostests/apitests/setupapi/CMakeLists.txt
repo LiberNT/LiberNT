@@ -16,6 +16,7 @@ list(APPEND SOURCE
     DisabledService.c
     NewClassInstall.c
     DeviceListLowIntegrity.c
+    InterfaceKeySection.c
     InterfaceListLowIntegrity.c
     InterfaceNeedsSection.c
     KmdfServiceSection.c

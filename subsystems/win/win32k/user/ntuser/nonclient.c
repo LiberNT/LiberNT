@@ -156,6 +156,28 @@ NC_GetSysPopupPos(PWND Wnd, RECT *Rect)
     }
 }
 
+VOID FASTCALL
+NC_GetSysMenuButtonRect(PWND Wnd, RECT *Rect)
+{
+    LONG Size = UserGetWindowSystemMetrics(Wnd, SM_CYCAPTION) - 1;
+    SIZE Borders;
+
+    if ((Wnd->ExStyle & WS_EX_TOOLWINDOW) || !NC_IconForWindow(Wnd))
+    {
+        RECTL_vSetEmptyRect(Rect);
+        return;
+    }
+
+    UserGetWindowBorders(Wnd, Wnd->style & ~WS_MINIMIZE, Wnd->ExStyle, &Borders, FALSE);
+    *Rect = Wnd->rcWindow;
+    RECTL_vInflateRect(Rect, -Borders.cx, -Borders.cy);
+    if (Wnd->ExStyle & WS_EX_LAYOUTRTL)
+        Rect->left = Rect->right - Size;
+    else
+        Rect->right = Rect->left + Size;
+    Rect->bottom = Rect->top + Size;
+}
+
 LONG FASTCALL
 DefWndStartSizeMove(PWND Wnd, WPARAM wParam, POINT *capturePoint)
 {
