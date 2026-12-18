@@ -316,6 +316,7 @@ list(APPEND SOURCE
     WinSaferRestrictions.c
     Wow64GetThreadContext.c
     Wow64ChildProcess.c
+    Wow64NativeChild.c
     Wow64SuspendThread.c
     WriteFile.c
     WriteFileBadBuffer.c
