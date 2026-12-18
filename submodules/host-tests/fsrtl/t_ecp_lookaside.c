@@ -1,220 +1,231 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     FsRtlAllocateExtraCreateParameterFromLookasideList must fall back
- *              to system pool when the context outgrows the lookaside block
+ * PURPOSE:     An extra create parameter context too large for its lookaside list comes from system pool, charged against quota when asked
  * COPYRIGHT:   Copyright 2026 LiberNT
- *
- * Contract basis: MS Learn, ntifs.h page of
- * FsRtlAllocateExtraCreateParameterFromLookasideList (updated 2024-12-03):
- * "If the value of the SizeOfContext parameter is larger than the size, in
- * bytes, of the lookaside list that the LookasideList parameter points to,
- * FsRtlAllocateExtraCreateParameterFromLookasideList allocates the ECP context
- * structure from system pool instead of the lookaside list. In this case, if
- * the Flags parameter contains the FSRTL_ALLOCATE_ECP_FLAG_CHARGE_QUOTA bit
- * flag value, system pool allocated ... is charged against the current
- * process' memory quota. In the more typical case, when ... allocates memory
- * ... from the lookaside list, ... ignores the FSRTL_ALLOCATE_ECP_FLAG_CHARGE_QUOTA
- * bit flag."
- *
- * The function under test is extracted verbatim from the production
- * ntos/fsrtl/ecp.c by extract_ecpalloc.py at build time; this file supplies
- * only the shim types and the allocator mocks around it. The harness hands the
- * lookaside a 64-byte block with a canary immediately after it: an
- * implementation that zeroes TotalSize bytes into an undersized block either
- * corrupts the canary or crashes outright, while the documented behavior
- * leaves the lookaside block untouched and serves the request from pool.
- * The shim lookaside mirrors only the two header fields the implementation
- * legitimately reads (block size and pool type); the allocation logic under
- * test does not depend on the rest of the kernel lookaside layout.
  */
 
-#include <stdio.h>
+#include "ntos/fsrtl/ecp.c"
+#include <hostrt.h>
+
 #include <string.h>
-#include <stdlib.h>
-#include <stdint.h>
-#include <stdbool.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
-typedef int NTSTATUS;
-typedef unsigned long ULONG;
-typedef void *PVOID;
-typedef int POOL_TYPE;
-typedef ULONG FSRTL_ALLOCATE_ECP_FLAGS;
+/* The lookaside hands out blocks that hold a header and 16 bytes of context */
+#define LOOKASIDE_BLOCK (FSRTL_ECP_HEADER_SIZE + 16u)
+#define CANARY 16u
 
-#define NT_SUCCESS(S) ((NTSTATUS)(S) >= 0)
-#define STATUS_SUCCESS 0
-#define STATUS_INVALID_PARAMETER ((NTSTATUS)0xC000000DL)
-#define STATUS_INSUFFICIENT_RESOURCES ((NTSTATUS)0xC000009AL)
-#define NTAPI
-#define PAGED_CODE()
-#define _In_
-#define _Outptr_
-#define _Inout_
-#define _In_opt_
-#define MAXULONG 0xffffffffUL
-#define FSRTL_ECP_HEADER_SIZE 0x30u
-#define FSRTL_ECP_SIGNATURE 0x30545045u
-#define FSRTL_ECP_TAG 'pCEF'
-#define FSRTL_ECP_FLAG_FROM_LOOKASIDE 0x1u
-#define FSRTL_ECP_FLAG_NONPAGED 0x2u
-#define FSRTL_ECP_FLAG_QUOTA 0x4u
-#define FSRTL_ALLOCATE_ECP_FLAG_CHARGE_QUOTA 0x1u
-#define FSRTL_ALLOCATE_ECP_FLAG_NONPAGED_POOL 0x2u
-#define NonPagedPool 0
-#define PagedPool 1
+/* The one block of the lookaside ends a few bytes before a guard page, so a write past it stops at once */
+static UCHAR *LookasideBlock;
+static int LookasideAllocs, LookasideFrees, PoolAllocs, QuotaAllocs, PoolFrees;
+static POOL_TYPE PoolTypeAsked;
+static BOOLEAN PoolFails, LookasideFails;
 
-typedef struct GUID_ { uint32_t a; uint16_t b, c; uint8_t d[8]; } GUID_;
-typedef const GUID_ *LPCGUID;
-typedef void *PFSRTL_EXTRA_CREATE_PARAMETER_CLEANUP_CALLBACK;
-#define FlagOn(F, SF) ((F) & (SF))
-typedef struct LIST_ENTRY_M { struct LIST_ENTRY_M *Flink, *Blink; } LIST_ENTRY;
-#define InitializeListHead(e) do { (e)->Flink = (LIST_ENTRY*)(e); (e)->Blink = (LIST_ENTRY*)(e); } while (0)
-
-/* The lookaside shim: fixed-size blocks with a canary behind each one. */
-#define LOOKASIDE_BLOCK 64u
-typedef struct GENERAL_LOOKASIDE_SHIM
+static void FillLookasideBlock(void)
 {
-    unsigned long Type;
-    size_t Size;
-} GENERAL_LOOKASIDE_SHIM;
-typedef struct LOOKASIDE_LIST_EX_SHIM { GENERAL_LOOKASIDE_SHIM L; } LOOKASIDE_LIST_EX_SHIM;
-typedef LOOKASIDE_LIST_EX_SHIM *PLOOKASIDE_LIST_EX;
-
-typedef struct ECP_HEADER_SHIM
-{
-    LIST_ENTRY Links;
-    uint32_t Signature;
-    GUID_ EcpType;
-    uint32_t TotalSize;
-    void *CleanupCallback;
-    void *ListAllocatedFrom;
-    uint32_t PoolTag;
-    uint32_t Flags;
-    /* the context follows at FSRTL_ECP_HEADER_SIZE */
-} ECP_HEADER_SHIM;
-typedef ECP_HEADER_SHIM *PECP_HEADER;
-
-typedef char AssertHeaderFitsInBlock[(sizeof(ECP_HEADER_SHIM) <= LOOKASIDE_BLOCK) ? 1 : -1];
-
-static int LookasideAllocs;
-static int PoolAllocs;
-static int QuotaAllocs;
-static unsigned char LastBlock[LOOKASIDE_BLOCK + 16];
-
-static void ResetCanary(void)
-{
-    memset(LastBlock, 0xC5, sizeof(LastBlock));
+    memset(LookasideBlock, 0x5A, LOOKASIDE_BLOCK);
+    memset(LookasideBlock + LOOKASIDE_BLOCK, 0xC5, CANARY);
 }
 
-static bool CanaryIntact(void)
+static PVOID AllocPool(SIZE_T NumberOfBytes)
 {
-    int i;
-    for (i = LOOKASIDE_BLOCK; i < LOOKASIDE_BLOCK + 16; i++)
-        if (LastBlock[i] != 0xC5) return false;
-    return true;
-}
-
-static void *ExAllocateFromLookasideListEx(PLOOKASIDE_LIST_EX Lookaside)
-{
-    (void)Lookaside;
-    ++LookasideAllocs;
-    ResetCanary();
-    memset(LastBlock, 0, LOOKASIDE_BLOCK);
-    return LastBlock;
-}
-
-static void *PoolBlocks[8];
-static int PoolBlockCount;
-
-static void *PoolAlloc(size_t Size)
-{
-    void *Block = calloc(1, Size);
-    if (PoolBlockCount < 8)
-        PoolBlocks[PoolBlockCount++] = Block;
+    PVOID Block = malloc(NumberOfBytes ? NumberOfBytes : 1);
+    if (Block)
+        memset(Block, 0xA5, NumberOfBytes);
     return Block;
 }
 
-static void *ExAllocatePoolWithTag(int Type, size_t Size, unsigned long Tag)
+static PVOID NTAPI ExAllocateFromLookasideListEx(PLOOKASIDE_LIST_EX Lookaside)
 {
-    (void)Type; (void)Tag;
+    (void)Lookaside;
+    if (LookasideFails)
+        return NULL;
+    ++LookasideAllocs;
+    FillLookasideBlock();
+    return LookasideBlock;
+}
+
+static VOID NTAPI ExFreeToLookasideListEx(PLOOKASIDE_LIST_EX Lookaside, PVOID Entry)
+{
+    (void)Lookaside;
+    if (Entry != LookasideBlock)
+        HostFail("lookaside block %p freed though it was not handed out", Entry);
+    ++LookasideFrees;
+}
+
+static PVOID NTAPI ExAllocatePoolWithTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
+{
+    (void)Tag;
     ++PoolAllocs;
-    return PoolAlloc(Size);
+    PoolTypeAsked = PoolType;
+    return PoolFails ? NULL : AllocPool(NumberOfBytes);
 }
 
-static void *ExAllocatePoolWithQuotaTag(int Type, size_t Size, unsigned long Tag)
+static PVOID NTAPI ExAllocatePoolWithQuotaTag(POOL_TYPE PoolType, SIZE_T NumberOfBytes, ULONG Tag)
 {
-    (void)Type; (void)Tag;
+    (void)Tag;
     ++QuotaAllocs;
-    return PoolAlloc(Size);
+    PoolTypeAsked = PoolType;
+    return PoolFails ? NULL : AllocPool(NumberOfBytes);
 }
 
-static void RtlZeroMemoryShim(void *Ptr, size_t Size) { memset(Ptr, 0, Size); }
-#define RtlZeroMemory RtlZeroMemoryShim
-
-static void *FsRtlpEcpContextOf(PECP_HEADER Header)
+static VOID NTAPI ExFreePool(PVOID Block)
 {
-    return (unsigned char *)Header + FSRTL_ECP_HEADER_SIZE;
+    ++PoolFrees;
+    free(Block);
 }
 
-static const GUID_ TestGuid = { 1, 2, 3, { 4 } };
+static const GUID TestGuid = { 0x1f2568a3, 0x7b41, 0x4c2e, { 0x9d, 0x55, 0x12, 0x30, 0xaa, 0x0e, 0x5c, 0x71 } };
+static int Cleanups;
+static PVOID CleanedContext;
+static const GUID *CleanedType;
 
-#include "ecpalloc_extracted.inc"
-
-static int Failures;
-static void Check(int Condition, const char *Message)
+static VOID NTAPI Cleanup(PVOID Context, LPCGUID EcpType)
 {
-    if (!Condition)
-    {
-        fprintf(stderr, "FAIL: %s\n", Message);
-        ++Failures;
-    }
+    ++Cleanups;
+    CleanedContext = Context;
+    CleanedType = EcpType;
+}
+
+static BOOLEAN IsZero(const UCHAR *Data, size_t Size)
+{
+    size_t i;
+    for (i = 0; i < Size; i++)
+        if (Data[i])
+            return FALSE;
+    return TRUE;
+}
+
+static BOOLEAN LookasideBlockUntouched(void)
+{
+    int i;
+    for (i = 0; i < LOOKASIDE_BLOCK; i++)
+        if (LookasideBlock[i] != 0x5A)
+            return FALSE;
+    for (i = LOOKASIDE_BLOCK; i < LOOKASIDE_BLOCK + CANARY; i++)
+        if (LookasideBlock[i] != 0xC5)
+            return FALSE;
+    return TRUE;
+}
+
+static void Reset(void)
+{
+    LookasideAllocs = LookasideFrees = PoolAllocs = QuotaAllocs = PoolFrees = Cleanups = 0;
+    PoolFails = LookasideFails = FALSE;
 }
 
 int main(void)
 {
-    LOOKASIDE_LIST_EX_SHIM Lookaside = { { 0, 0 } };
-    void *Context = NULL;
-    NTSTATUS Status;
+    static LOOKASIDE_LIST_EX Lookaside;
+    PVOID Context;
+    PECP_HEADER Header;
+    NTSTATUS Status, Other;
+    UCHAR *Pages;
+    long Page = sysconf(_SC_PAGESIZE);
 
+    Pages = mmap(NULL, 2 * (size_t)Page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    HOST_CHECK(Pages != MAP_FAILED);
+    if (Pages == MAP_FAILED)
+        return HOST_CHECK_DONE();
+    HOST_CHECK(mprotect(Pages + Page, Page, PROT_NONE) == 0);
+    LookasideBlock = Pages + Page - CANARY - LOOKASIDE_BLOCK;
     Lookaside.L.Type = PagedPool;
     Lookaside.L.Size = LOOKASIDE_BLOCK;
 
-    /* 1. A small context fits the lookaside: served from it, quota flag ignored. */
-    LookasideAllocs = PoolAllocs = QuotaAllocs = 0;
-    ResetCanary();
-    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(
-        &TestGuid, 16, FSRTL_ALLOCATE_ECP_FLAG_CHARGE_QUOTA, NULL, &Lookaside, &Context);
-    Check(Status == STATUS_SUCCESS && Context != NULL, "small: success expected");
-    Check(LookasideAllocs == 1 && PoolAllocs == 0 && QuotaAllocs == 0,
-          "small: must come from the lookaside, quota flag ignored");
+    /* 1. A context that fits the lookaside block comes from it; the quota flag is ignored there. */
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 16, FSRTL_ALLOCATE_ECP_FLAG_CHARGE_QUOTA, Cleanup, &Lookaside, &Context);
+    Header = FsRtlpEcpHeaderOf(Context);
+    HOST_CHECK(Status == STATUS_SUCCESS && Context == LookasideBlock + FSRTL_ECP_HEADER_SIZE);
+    HOST_CHECK(LookasideAllocs == 1 && PoolAllocs == 0 && QuotaAllocs == 0);
+    HOST_CHECK(Header && Header->TotalSize == LOOKASIDE_BLOCK);
+    HOST_CHECK(Header && Header->Flags == FSRTL_ECP_FLAG_FROM_LOOKASIDE && Header->ListAllocatedFrom == (PVOID)&Lookaside && Header->PoolTag == FSRTL_ECP_TAG);
+    HOST_CHECK(Header && Header->CleanupCallback == Cleanup && memcmp(&Header->EcpType, &TestGuid, sizeof(GUID)) == 0);
+    HOST_CHECK(Context && IsZero(Context, 16));
+    FsRtlFreeExtraCreateParameter(Context);
+    HOST_CHECK(LookasideFrees == 1 && PoolFrees == 0);
+    HOST_CHECK(Cleanups == 1 && CleanedContext == Context && Header && CleanedType == &Header->EcpType);
 
-    /* 2. An oversized context: documented pool fallback, lookaside untouched. */
-    LookasideAllocs = PoolAllocs = QuotaAllocs = 0;
-    ResetCanary();
-    Context = NULL;
-    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(
-        &TestGuid, 4096, 0, NULL, &Lookaside, &Context);
-    Check(Status == STATUS_SUCCESS && Context != NULL, "oversize: success expected");
-    Check(PoolAllocs == 1 && LookasideAllocs == 0,
-          "oversize: must come from system pool, not the lookaside");
-    Check(CanaryIntact(), "oversize: lookaside block and canary must be untouched");
+    /* 2. A context too large for the block comes from system pool; the block is left alone. */
+    Reset();
+    FillLookasideBlock();
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 4096, 0, NULL, &Lookaside, &Context);
+    Header = FsRtlpEcpHeaderOf(Context);
+    HOST_CHECK(Status == STATUS_SUCCESS && Context != NULL && Context != LookasideBlock + FSRTL_ECP_HEADER_SIZE);
+    HOST_CHECK(PoolAllocs == 1 && QuotaAllocs == 0 && LookasideAllocs == 0 && PoolTypeAsked == PagedPool);
+    HOST_CHECK(Header && Header->TotalSize == FSRTL_ECP_HEADER_SIZE + 4096);
+    HOST_CHECK(Header && Header->Flags == 0 && Header->ListAllocatedFrom == NULL && Header->CleanupCallback == NULL);
+    HOST_CHECK(Context && IsZero(Context, 4096));
+    HOST_CHECK(LookasideBlockUntouched());
+    FsRtlFreeExtraCreateParameter(Context);
+    HOST_CHECK(PoolFrees == 1 && LookasideFrees == 0 && Cleanups == 0);
 
-    /* 3. Oversized with the quota flag: system pool charged against quota. */
-    PoolAllocs = QuotaAllocs = 0;
-    Context = NULL;
-    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(
-        &TestGuid, 4096, FSRTL_ALLOCATE_ECP_FLAG_CHARGE_QUOTA, NULL, &Lookaside, &Context);
-    Check(QuotaAllocs == 1 && PoolAllocs == 0,
-          "oversize+quota: system pool must be quota-charged");
+    /* 3. The same with the quota flag: the pool block is charged against quota. */
+    Reset();
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 4096, FSRTL_ALLOCATE_ECP_FLAG_CHARGE_QUOTA, Cleanup, &Lookaside, &Context);
+    Header = FsRtlpEcpHeaderOf(Context);
+    HOST_CHECK(Status == STATUS_SUCCESS && Context != NULL);
+    HOST_CHECK(QuotaAllocs == 1 && PoolAllocs == 0 && LookasideAllocs == 0 && PoolTypeAsked == PagedPool);
+    HOST_CHECK(Header && Header->Flags == FSRTL_ECP_FLAG_QUOTA && Header->ListAllocatedFrom == NULL);
+    FsRtlFreeExtraCreateParameter(Context);
+    HOST_CHECK(PoolFrees == 1 && LookasideFrees == 0 && Cleanups == 1);
 
-    while (PoolBlockCount > 0)
-        free(PoolBlocks[--PoolBlockCount]);
+    /* 4. One byte more than the block holds is already too much. */
+    Reset();
+    FillLookasideBlock();
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 17, 0, NULL, &Lookaside, &Context);
+    HOST_CHECK(Status == STATUS_SUCCESS && PoolAllocs == 1 && LookasideAllocs == 0);
+    FsRtlFreeExtraCreateParameter(Context);
+    HOST_CHECK(PoolFrees == 1 && LookasideBlockUntouched());
 
-    if (Failures)
-    {
-        fprintf(stderr, "fsrtl_ecp_lookaside: %d failure(s)\n", Failures);
-        return 1;
-    }
-    printf("PASS: ECP lookaside allocation honors the documented pool fallback\n");
-    return 0;
+    /* 5. The fallback takes the pool type of the lookaside list. */
+    Reset();
+    Lookaside.L.Type = NonPagedPool;
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 4096, 0, NULL, &Lookaside, &Context);
+    HOST_CHECK(Status == STATUS_SUCCESS && PoolAllocs == 1 && PoolTypeAsked == NonPagedPool);
+    FsRtlFreeExtraCreateParameter(Context);
+    Lookaside.L.Type = PagedPool;
+
+    /* 6. The non-paged request flag is kept wherever the context came from. */
+    Reset();
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 16, FSRTL_ALLOCATE_ECP_FLAG_NONPAGED_POOL, NULL, &Lookaside, &Context);
+    Header = FsRtlpEcpHeaderOf(Context);
+    HOST_CHECK(Status == STATUS_SUCCESS && Header && Header->Flags == (FSRTL_ECP_FLAG_FROM_LOOKASIDE | FSRTL_ECP_FLAG_NONPAGED));
+    FsRtlFreeExtraCreateParameter(Context);
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 4096, FSRTL_ALLOCATE_ECP_FLAG_NONPAGED_POOL, NULL, &Lookaside, &Context);
+    Header = FsRtlpEcpHeaderOf(Context);
+    HOST_CHECK(Status == STATUS_SUCCESS && Header && Header->Flags == FSRTL_ECP_FLAG_NONPAGED);
+    FsRtlFreeExtraCreateParameter(Context);
+
+    /* 7. The pool has no room: the request fails and nothing is handed out. */
+    Reset();
+    PoolFails = TRUE;
+    Context = &Lookaside;
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 4096, 0, NULL, &Lookaside, &Context);
+    HOST_CHECK(Status == STATUS_INSUFFICIENT_RESOURCES && Context == NULL && LookasideAllocs == 0);
+
+    /* 8. The lookaside has no block: the same for a context that would fit. */
+    Reset();
+    LookasideFails = TRUE;
+    Context = &Lookaside;
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 16, 0, NULL, &Lookaside, &Context);
+    HOST_CHECK(Status == STATUS_INSUFFICIENT_RESOURCES && Context == NULL && PoolAllocs == 0);
+
+    /* 9. A missing argument is refused before anything is allocated, the output as it was; a size that overflows with the output cleared. */
+    Reset();
+    Context = &Lookaside;
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 16, 0, NULL, &Lookaside, NULL);
+    Other = FsRtlAllocateExtraCreateParameterFromLookasideList(NULL, 16, 0, NULL, &Lookaside, &Context);
+    HOST_CHECK(Status == STATUS_INVALID_PARAMETER && Other == STATUS_INVALID_PARAMETER && Context == &Lookaside);
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, 16, 0, NULL, NULL, &Context);
+    HOST_CHECK(Status == STATUS_INVALID_PARAMETER && Context == &Lookaside);
+    Status = FsRtlAllocateExtraCreateParameterFromLookasideList(&TestGuid, MAXULONG, 0, NULL, &Lookaside, &Context);
+    HOST_CHECK(Status == STATUS_INVALID_PARAMETER && Context == NULL);
+    HOST_CHECK(PoolAllocs == 0 && QuotaAllocs == 0 && LookasideAllocs == 0);
+
+    /* Every block that was handed out is given back. */
+    HOST_CHECK(PoolAllocs + QuotaAllocs == PoolFrees);
+    HOST_CHECK(LookasideAllocs == LookasideFrees);
+    (void)munmap(Pages, 2 * (size_t)Page);
+    return HOST_CHECK_DONE();
 }
