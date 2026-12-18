@@ -42,6 +42,7 @@ C_ASSERT(DXGK_GPUVA_CORE_UPDATE_CPU_VIRTUAL == DXGK_PAGETABLEUPDATE_CPU_VIRTUAL)
 C_ASSERT(DXGK_GPUVA_CORE_UPDATE_GPU_VIRTUAL == DXGK_PAGETABLEUPDATE_GPU_VIRTUAL);
 C_ASSERT(DXGK_GPUVA_CORE_UPDATE_GPU_PHYSICAL == DXGK_PAGETABLEUPDATE_GPU_PHYSICAL);
 #include "vidmm.h"
+#include "vidsch.h"
 #include <ndk/psfuncs.h>
 
 #define NDEBUG
@@ -2238,6 +2239,7 @@ DxgkAcquireMiniportCallbackAcrossReset(
 static NTSTATUS
 GpuVaExecutePageTableBatch(
     _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_opt_ PDXGKRNL_PROCESS HeldProcess,
     _In_reads_(OperationCount) CONST DXGKRNL_PAGING_OP *Operations,
     _In_ ULONG OperationCount,
     _Inout_opt_ PDXGK_GPUVA_FLUSH_SIGNAL Signal,
@@ -2333,6 +2335,8 @@ GpuVaExecutePageTableBatch(
         {
             if (FenceId != 0)
             {
+                if (HeldProcess != NULL)
+                    VidSchOpenAddressSpaceEngine(Adapter, HeldProcess, DxgkpPagingNode(Adapter, Operations[0].NodeOrdinal));
                 DxgkEndKmdTransaction(Adapter);
                 *TransactionHeld = FALSE;
                 (VOID)DxgkPagingWaitForFence(Adapter, FenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS);
@@ -2341,6 +2345,8 @@ GpuVaExecutePageTableBatch(
         }
     }
 
+    if (HeldProcess != NULL)
+        VidSchOpenAddressSpaceEngine(Adapter, HeldProcess, DxgkpPagingNode(Adapter, Operations[0].NodeOrdinal));
     if (Signal != NULL && SignalQueued)
     {
         /* The caller hands out the fence value. The transaction stays held, so a
@@ -2575,6 +2581,8 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
     BOOLEAN TransactionHeld = FALSE;
     BOOLEAN ResendSpan = FALSE;
     BOOLEAN PagingProcessInit;
+    BOOLEAN AddressSpaceHeld = FALSE;
+    ULONG HeldFenceId = 0;
 
     PAGED_CODE();
     if (Process == NULL)
@@ -2686,6 +2694,17 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
         }
         TableCapacity = Process->GpuVaPageTableCount != 0 ? GpuVaSnapshotCapacity(Process) : 0;
         ExReleaseFastMutex(&Process->GpuVaLock);
+
+        if (Adapter->GpuMmuCapsValid &&
+            Adapter->GpuMmuCaps.PageTableUpdateRequireAddressSpaceIdle &&
+            !PagingProcessInit &&
+            (Adapter->PagingSystemDevice == NULL || Adapter->PagingSystemDevice->ProcessRecord != Process))
+        {
+            Status = VidSchIdleAddressSpace(Adapter, Process);
+            if (!NT_SUCCESS(Status))
+                goto Complete;
+            AddressSpaceHeld = TRUE;
+        }
 
         if (TableCapacity == 0 ||
             (SIZE_T)TableCapacity > MAXULONG_PTR / sizeof(*Tables))
@@ -3151,6 +3170,7 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
      * preserves update order, avoids one DMA allocation and fence wait per PTE
      * span, and ensures a BuildPagingBuffer failure submits none of the batch. */
     Status = GpuVaExecutePageTableBatch(Adapter,
+                                        AddressSpaceHeld ? Process : NULL,
                                           Operations,
                                           OperationCount,
                                           Signal,
@@ -3221,11 +3241,19 @@ Requeue:
     GpuVaRequeuePageTableUpdate(Process, Start, End);
 
 Complete:
+    if (AddressSpaceHeld && NT_SUCCESS(Status) && Signal != NULL && Signal->FenceValue != 0)
+        HeldFenceId = Process->PageTableFenceId;
     /* Binding/device dereferences can reenter the miniport. Release the flush
      * mutex first, including after a fence wait that dropped the transaction. */
     KeReleaseMutex(&Process->PageTableFlushMutex, FALSE);
     if (TransactionHeld)
         DxgkEndKmdTransaction(Adapter);
+    if (AddressSpaceHeld)
+    {
+        if (HeldFenceId != 0)
+            (VOID)DxgkPagingWaitForFence(Adapter, HeldFenceId, GPUVA_PAGING_SYNC_TIMEOUT_MS);
+        VidSchReleaseAddressSpace(Adapter, Process);
+    }
     if (Operations != NULL)
         ExFreePoolWithTag(Operations, TAG_DXGK_GPUVA_PT);
     if (Tables != NULL)
@@ -3960,6 +3988,8 @@ DxgkGpuVaCreateProcess(
     InitializeListHead(&Process->GpuVaPinList);
     ExInitializeFastMutex(&Process->GpuVaLock);
     KeInitializeMutex(&Process->PageTableFlushMutex, 0);
+    KeInitializeSpinLock(&Process->PageTableIdleLock);
+    InitializeListHead(&Process->PageTableIdleWaiters);
     Process->PageTableFenceId = 0;
     Process->PageTableUpdateSequence = 0;
     Process->PageTableUpdatePending = FALSE;
