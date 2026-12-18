@@ -1087,6 +1087,42 @@ Done:
 }
 
 static VOID
+CheckNeutralText(HWND Window, PCSTR Name, LONG Left, LONG Top, LONG Right, LONG Bottom)
+{
+    HDC Dc = GetDC(Window);
+    LONG Tinted = 0, Light = 0, Dark = 255;
+
+    for (LONG Y = Top; Y < Bottom; Y++)
+    {
+        for (LONG X = Left; X < Right; X++)
+        {
+            COLORREF Color = GetPixel(Dc, X, Y);
+            LONG Red = GetRValue(Color), Green = GetGValue(Color), Blue = GetBValue(Color);
+
+            Tinted += Color == CLR_INVALID || max(Red, max(Green, Blue)) - min(Red, min(Green, Blue)) > 1;
+            Light = max(Light, Green);
+            Dark = min(Dark, Green);
+        }
+    }
+    ReleaseDC(Window, Dc);
+    ok(Light - Dark > 64 && !Tinted, "The %s spans %ld to %ld with %ld tinted pixels\n", Name, Dark, Light, Tinted);
+}
+
+static VOID
+TestNetworkText(VOID)
+{
+    SETTINGS Settings;
+
+    if (OpenSettings(L"ms-settings:network", &Settings) && Settings.Window)
+    {
+        UINT Dpi = Settings.Dpi;
+
+        CheckNeutralText(Settings.Window, "Network title", Settings.Left, DIP(52), Settings.Left + DIP(120), DIP(86));
+    }
+    CloseSettings(&Settings);
+}
+
+static VOID
 TestSystemRows(VOID)
 {
     SETTINGS Settings;
@@ -1156,6 +1192,7 @@ TestSystemRows(VOID)
         ok(!ColumnsInked(First, DIP(37), DIP(52), DIP(12), Height - DIP(12), Back),
            "The row draws between its icon and its text\n");
         ok(ColumnsInked(First, DIP(52), DIP(60), DIP(12), Height - DIP(12), Back), "The row text does not start at 52\n");
+        CheckNeutralText(First, "System row", DIP(52), DIP(12), DIP(112), Height - DIP(12));
         ok(ColumnsInked(First, Width - DIP(32), Width - DIP(16), DIP(12), Height - DIP(12), Back),
            "The navigation row has no chevron before its 16 pixel padding\n");
         ok(!ColumnsInked(First, Width - DIP(16), Width - 2, DIP(12), Height - DIP(12), Back),
@@ -1570,6 +1607,9 @@ START_TEST(SettingsRows)
     TestWrappedDetail();
     TestContentGutter();
     TestWrappedTitle();
+    SetMode(L"AppsUseLightTheme", 0);
+    SetMode(L"SystemUsesLightTheme", 0);
+    TestNetworkText();
     SetMode(L"AppsUseLightTheme", Apps);
     SetMode(L"SystemUsesLightTheme", System);
     EndBuiltinTheme(Global);
