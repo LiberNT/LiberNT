@@ -16,3 +16,6 @@ host_c_test(NAME explorer.traywnd_message SOURCE t_traywnd_message.cpp COMPONENT
             INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl
             DEFINES _ATL_NO_EXCEPTIONS
             OPTIONS -fno-access-control)
+
+add_executable(systemsettings_network_rows t_network_rows.cpp)
+add_test(NAME systemsettings.network_rows COMMAND systemsettings_network_rows)
