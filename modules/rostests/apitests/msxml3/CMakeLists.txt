@@ -5,6 +5,7 @@ list(APPEND SOURCE
     ReferenceWhitespace.c
     SchemaCategoryRanges.c
     SchemaHexEscape.c
+    SchemaLookahead.c
     SchemaQName.c
     SchemaWordBoundary.c
     TextNodeValue.c

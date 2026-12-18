@@ -6,6 +6,7 @@ extern void func_CDataText(void);
 extern void func_ReferenceWhitespace(void);
 extern void func_SchemaCategoryRanges(void);
 extern void func_SchemaHexEscape(void);
+extern void func_SchemaLookahead(void);
 extern void func_SchemaQName(void);
 extern void func_SchemaWordBoundary(void);
 extern void func_TextNodeValue(void);
@@ -17,6 +18,7 @@ const struct test winetest_testlist[] =
     { "ReferenceWhitespace", func_ReferenceWhitespace },
     { "SchemaCategoryRanges", func_SchemaCategoryRanges },
     { "SchemaHexEscape", func_SchemaHexEscape },
+    { "SchemaLookahead", func_SchemaLookahead },
     { "SchemaQName", func_SchemaQName },
     { "SchemaWordBoundary", func_SchemaWordBoundary },
     { "TextNodeValue", func_TextNodeValue },

@@ -103,6 +103,7 @@ typedef enum {
     XML_REGEXP_REALCHAR, /* \w */
     XML_REGEXP_NOTREALCHAR, /* \W */
     XML_REGEXP_WORD_BOUNDARY,
+    XML_REGEXP_LOOKAHEAD,
     XML_REGEXP_LETTER = 100,
     XML_REGEXP_LETTER_UPPERCASE,
     XML_REGEXP_LETTER_LOWERCASE,
@@ -243,6 +244,7 @@ typedef xmlRegParserCtxt *xmlRegParserCtxtPtr;
 
 #define AM_AUTOMATA_RNG 1
 #define AM_AUTOMATA_ASSERTIONS 2
+#define AM_AUTOMATA_LOOKAHEAD 4
 
 struct _xmlAutomata {
     xmlChar *string;
@@ -362,6 +364,7 @@ struct _xmlRegExecCtxt {
 #define REGEXP_ALL_LAX_COUNTER	0x123457
 
 static void xmlFAParseRegExp(xmlRegParserCtxtPtr ctxt, int top);
+static xmlRegexpPtr xmlRegCompileExpression(xmlRegParserCtxtPtr ctxt, int terminator);
 static void xmlRegFreeState(xmlRegStatePtr state);
 static void xmlRegFreeAtom(xmlRegAtomPtr atom);
 static int xmlRegStrEqualWildcard(const xmlChar *expStr, const xmlChar *valStr);
@@ -835,6 +838,8 @@ xmlRegFreeAtom(xmlRegAtomPtr atom) {
 	xmlFree(atom->valuep2);
     if ((atom->type == XML_REGEXP_BLOCK_NAME) && (atom->valuep != NULL))
 	xmlFree(atom->valuep);
+    if (atom->type == XML_REGEXP_LOOKAHEAD)
+        xmlRegFreeRegexp(atom->valuep);
     xmlFree(atom);
 }
 
@@ -955,6 +960,8 @@ xmlRegFreeParserCtxt(xmlRegParserCtxtPtr ctxt) {
 static void
 xmlRegPrintAtomType(FILE *output, xmlRegAtomType type) {
     switch (type) {
+        case XML_REGEXP_LOOKAHEAD:
+            fprintf(output, "lookahead "); break;
         case XML_REGEXP_WORD_BOUNDARY:
             fprintf(output, "word boundary "); break;
         case XML_REGEXP_EPSILON:
@@ -2443,6 +2450,8 @@ xmlFACompareAtoms(xmlRegAtomPtr atom1, xmlRegAtomPtr atom2, int deep) {
 
     if ((atom1->type == XML_REGEXP_WORD_BOUNDARY) ||
         (atom2->type == XML_REGEXP_WORD_BOUNDARY) ||
+        (atom1->type == XML_REGEXP_LOOKAHEAD) ||
+        (atom2->type == XML_REGEXP_LOOKAHEAD) ||
         (atom1->type == XML_REGEXP_ANYCHAR) ||
         (atom2->type == XML_REGEXP_ANYCHAR))
 	return(1);
@@ -2778,6 +2787,7 @@ xmlRegCheckCharacterRange(xmlRegAtomType type, int codepoint, int neg,
         case XML_REGEXP_SUBREG:
         case XML_REGEXP_RANGES:
         case XML_REGEXP_WORD_BOUNDARY:
+        case XML_REGEXP_LOOKAHEAD:
         case XML_REGEXP_EPSILON:
 	    return(-1);
         case XML_REGEXP_ANYCHAR:
@@ -2955,6 +2965,7 @@ xmlRegCheckCharacter(xmlRegAtomPtr atom, int codepoint) {
     switch (atom->type) {
         case XML_REGEXP_SUBREG:
         case XML_REGEXP_WORD_BOUNDARY:
+        case XML_REGEXP_LOOKAHEAD:
         case XML_REGEXP_EPSILON:
 	    return(-1);
         case XML_REGEXP_CHARVAL:
@@ -3172,7 +3183,8 @@ xmlRegWordBoundary(const xmlChar *content, int index) {
 }
 
 static int
-xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content) {
+xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content, int start,
+             int prefix, unsigned int *remaining) {
     xmlRegExecCtxt execval;
     xmlRegExecCtxtPtr exec = &execval;
     int ret, codepoint = 0, len, deter;
@@ -3181,7 +3193,7 @@ xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content) {
     size_t stride = (size_t) comp->nbCounters + 1;
 
     exec->inputString = content;
-    exec->index = 0;
+    exec->index = start;
     exec->nbPush = 0;
     exec->determinist = 1;
     exec->maxRollbacks = 0;
@@ -3211,9 +3223,8 @@ xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content) {
         }
     }
     while ((exec->status == XML_REGEXP_OK) && (exec->state != NULL) &&
-	   ((exec->inputString[exec->index] != 0) ||
-	    ((exec->state != NULL) &&
-	     (exec->state->type != XML_REGEXP_FINAL_STATE)))) {
+           ((exec->state->type != XML_REGEXP_FINAL_STATE) ||
+            (!prefix && exec->inputString[exec->index] != 0))) {
 	xmlRegTransPtr trans;
 	xmlRegAtomPtr atom;
 
@@ -3258,6 +3269,12 @@ xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content) {
 	    trans = &exec->state->trans[exec->transno];
 	    if (trans->to < 0)
 		continue;
+            if (remaining && *remaining == 0) {
+                exec->status = XML_REGEXP_INTERNAL_LIMIT;
+                goto error;
+            }
+            if (remaining)
+                --*remaining;
 	    atom = trans->atom;
 	    ret = 0;
 	    deter = 1;
@@ -3282,12 +3299,16 @@ xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content) {
 		fprintf(stderr, "epsilon transition left at runtime\n");
 		exec->status = XML_REGEXP_INTERNAL_ERROR;
 		break;
-	    } else if (atom->type == XML_REGEXP_WORD_BOUNDARY) {
+	    } else if ((atom->type == XML_REGEXP_WORD_BOUNDARY) ||
+                       (atom->type == XML_REGEXP_LOOKAHEAD)) {
                 if (++assertionCount > MAX_PUSH) {
                     exec->status = XML_REGEXP_INTERNAL_LIMIT;
                     goto error;
                 }
-                ret = xmlRegWordBoundary(content, exec->index);
+                if (atom->type == XML_REGEXP_LOOKAHEAD)
+                    ret = xmlFARegExec(atom->valuep, content, exec->index, 1, remaining);
+                else
+                    ret = xmlRegWordBoundary(content, exec->index);
                 if (ret < 0) {
                     exec->status = ret;
                     goto error;
@@ -3374,6 +3395,12 @@ xmlFARegExec(xmlRegexpPtr comp, const xmlChar *content) {
                         }
 			ret = xmlRegCheckCharacter(atom, codepoint);
 			exec->transcount++;
+                        if (remaining && *remaining == 0) {
+                            exec->status = XML_REGEXP_INTERNAL_LIMIT;
+                            goto error;
+                        }
+                        if (remaining)
+                            --*remaining;
 		    } while (ret == 1);
 		    if (exec->transcount < atom->min)
 			ret = 0;
@@ -5290,6 +5317,51 @@ xmlFAParseQuantifier(xmlRegParserCtxtPtr ctxt) {
     return(0);
 }
 
+/* The child parses the same input up to its matching closing parenthesis.
+ * It owns its states and atoms. Only the source text is borrowed. */
+static int
+xmlFAParseLookahead(xmlRegParserCtxtPtr ctxt) {
+    xmlRegParserCtxtPtr child;
+    xmlRegexpPtr expression;
+    xmlRegAtomPtr atom;
+    xmlChar *start = ctxt->cur + 2;
+    int negative = NXT(1) == '!';
+
+    child = xmlRegNewParserCtxt(NULL);
+    if (child == NULL) {
+        xmlRegexpErrMemory(ctxt, "parsing lookahead");
+        return -1;
+    }
+    child->msxml6 = ctxt->msxml6;
+    child->depth = ctxt->depth + 1;
+    child->string = child->cur = start;
+    expression = xmlRegCompileExpression(child, ')');
+    ctxt->cur = child->cur;
+    child->string = NULL;
+    xmlRegFreeParserCtxt(child);
+    if (expression == NULL) {
+        ERROR("Invalid lookahead expression");
+        return -1;
+    }
+    expression->string = xmlStrndup(start, ctxt->cur - start);
+    if (expression->string == NULL) {
+        xmlRegFreeRegexp(expression);
+        xmlRegexpErrMemory(ctxt, "copying lookahead");
+        return -1;
+    }
+    NEXT;
+    atom = xmlRegNewAtom(ctxt, XML_REGEXP_LOOKAHEAD);
+    if (atom == NULL) {
+        xmlRegFreeRegexp(expression);
+        return -1;
+    }
+    atom->neg = negative;
+    atom->valuep = expression;
+    ctxt->atom = atom;
+    ctxt->flags |= AM_AUTOMATA_ASSERTIONS | AM_AUTOMATA_LOOKAHEAD;
+    return 1;
+}
+
 /**
  * xmlFAParseAtom:
  * @ctxt:  a regexp parser context
@@ -5328,6 +5400,8 @@ xmlFAParseAtom(xmlRegParserCtxtPtr ctxt) {
 	    ERROR("xmlFAParseAtom: maximum nesting depth exceeded");
             return(-1);
         }
+        if (ctxt->msxml6 && CUR == '?' && (NXT(1) == '=' || NXT(1) == '!'))
+            return xmlFAParseLookahead(ctxt);
 	/*
 	 * this extra Epsilon transition is needed if we count with 0 allowed
 	 * unfortunately this can't be known at that point
@@ -5524,6 +5598,35 @@ xmlRegexpCompile(const xmlChar *regexp) {
     return xmlRegexpCompileInternal(regexp, 0);
 }
 
+static xmlRegexpPtr
+xmlRegCompileExpression(xmlRegParserCtxtPtr ctxt, int terminator) {
+    /* initialize the parser */
+    ctxt->state = xmlRegStatePush(ctxt);
+    if (ctxt->state == NULL)
+        return NULL;
+    ctxt->start = ctxt->state;
+    ctxt->end = NULL;
+
+    /* parse the expression building an automata */
+    xmlFAParseRegExp(ctxt, 1);
+    if (CUR != terminator) {
+	ERROR("xmlFAParseRegExp: extra characters");
+    }
+    if (ctxt->error != 0)
+        return NULL;
+    ctxt->end = ctxt->state;
+    ctxt->start->type = XML_REGEXP_START_STATE;
+    ctxt->end->type = XML_REGEXP_FINAL_STATE;
+
+    /* remove the Epsilon except for counted transitions */
+    xmlFAEliminateEpsilonTransitions(ctxt);
+
+
+    if (ctxt->error != 0)
+        return NULL;
+    return xmlRegEpxFromParse(ctxt);
+}
+
 xmlRegexpPtr
 xmlRegexpCompileInternal(const xmlChar *regexp, int msxml6) {
     xmlRegexpPtr ret = NULL;
@@ -5537,35 +5640,10 @@ xmlRegexpCompileInternal(const xmlChar *regexp, int msxml6) {
 	return(NULL);
     ctxt->msxml6 = msxml6;
 
-    /* initialize the parser */
-    ctxt->state = xmlRegStatePush(ctxt);
-    if (ctxt->state == NULL)
-        goto error;
-    ctxt->start = ctxt->state;
-    ctxt->end = NULL;
-
-    /* parse the expression building an automata */
-    xmlFAParseRegExp(ctxt, 1);
-    if (CUR != 0) {
-	ERROR("xmlFAParseRegExp: extra characters");
-    }
-    if (ctxt->error != 0)
-        goto error;
-    ctxt->end = ctxt->state;
-    ctxt->start->type = XML_REGEXP_START_STATE;
-    ctxt->end->type = XML_REGEXP_FINAL_STATE;
-
-    /* remove the Epsilon except for counted transitions */
-    xmlFAEliminateEpsilonTransitions(ctxt);
-
-
-    if (ctxt->error != 0)
-        goto error;
-    ret = xmlRegEpxFromParse(ctxt);
-
-error:
+    if (ctxt->string != NULL)
+        ret = xmlRegCompileExpression(ctxt, 0);
     xmlRegFreeParserCtxt(ctxt);
-    return(ret);
+    return ret;
 }
 
 /**
@@ -5579,9 +5657,12 @@ error:
  */
 int
 xmlRegexpExec(xmlRegexpPtr comp, const xmlChar *content) {
+    unsigned int remaining = MAX_PUSH;
+
     if ((comp == NULL) || (content == NULL))
 	return(-1);
-    return(xmlFARegExec(comp, content));
+    return xmlFARegExec(comp, content, 0, 0,
+                        (comp->flags & AM_AUTOMATA_LOOKAHEAD) ? &remaining : NULL);
 }
 
 /**
