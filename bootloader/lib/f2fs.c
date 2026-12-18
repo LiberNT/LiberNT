@@ -159,15 +159,27 @@ static int read_block(struct f2fs_volume *vol, uint32_t blk, void *buf)
 static int try_checkpoint(struct f2fs_volume *vol, uint32_t pack_addr,
 			  uint8_t *out, uint64_t *ver_out)
 {
-	uint32_t checksum_offset, stored, calc;
+	uint32_t checksum_offset, flags, stored, calc;
 
 	if (read_block(vol, pack_addr, out)) return -1;
 	if (rd32(out) == 0 &&
 	    rd64(out) == 0) return -1;			
+	flags = rd32(out + 0x84);
 	checksum_offset = rd32(out + 0xA4);		
+	/* The large-NAT-bitmap layout relocates the checksum to 192; the kernel
+	   refuses such a volume unless checksum_offset is CP_MIN_CHKSUM_OFFSET. */
+	if ((flags & F2FS_CP_LARGE_NAT_BITMAP_FLAG) &&
+	    checksum_offset != F2FS_MIN_CHKSUM_OFFSET)
+		return -1;
 	if (checksum_offset < 4 || checksum_offset > F2FS_BLK - 4) return -1;
 	stored = rd32(out + checksum_offset);
 	calc = f2fs_crc(F2FS_MAGIC, out, checksum_offset);
+	/* When the checksum sits below the end of the block (the large-NAT
+	   layout puts it at 192), the rest of the block is a second CRC fold
+	   over everything after the checksum field (f2fs_checkpoint_chksum). */
+	if (checksum_offset < F2FS_BLK - 4)
+		calc = f2fs_crc(calc, out + checksum_offset + 4,
+				F2FS_BLK - checksum_offset - 4);
 	if (stored != calc) return -1;
 	*ver_out = rd64(out);
 	return 0;
@@ -199,6 +211,7 @@ static int f2fs_probe(struct f2fs_volume *vol, _In_ const DK_DEVICE *Device)
 		}
 	}
 
+	vol->cp_payload = rd32(sb + F2FS_CP_PAYLOAD_OFF);
 	vol->block_count = rd64(sb + 0x24);
 	vol->blocks_per_seg = 1u << rd32(sb + 0x14);
 	vol->log_blocks_per_seg = rd32(sb + 0x14);
@@ -207,12 +220,15 @@ static int f2fs_probe(struct f2fs_volume *vol, _In_ const DK_DEVICE *Device)
 	vol->main_blkaddr = rd32(sb + 0x5C);
 	vol->root_ino = rd32(sb + 0x60);
 	vol->segment_count_nat = rd32(sb + 0x3C);
-	
-	vol->feature = rd32(sb + 2180);
 	blocks_per_seg = vol->blocks_per_seg;
 
 	
 	cp_addr = vol->cp_blkaddr;
+	/* Only the first block of each checkpoint pack is validated: no
+	   cp_pack_total_block_count cross-check and no tail-version comparison.
+	   That is deliberate -- the loader reads one checkpoint block and the
+	   summary/journal block it points at, and a torn second pack is caught by
+	   the CRC on the block that is actually used. */
 	got_one = try_checkpoint(vol, cp_addr, cp_one, &ver_one) == 0;
 	got_two = try_checkpoint(vol, cp_addr + blocks_per_seg, cp_two, &ver_two) == 0;
 	if (!got_one && !got_two) return -3;
@@ -251,21 +267,52 @@ static int f2fs_probe(struct f2fs_volume *vol, _In_ const DK_DEVICE *Device)
 
 		
 		{
-			const uint8_t *bitmaps = cp + 192;	
-			uint32_t nat_off;
+			/* Version-bitmap layout in the checkpoint pack, mirroring __bitmap_ptr():
+			 *  - large NAT bitmap flag: the checksum moved to 192 and both
+			 *    bitmaps follow it (NAT at 196);
+			 *  - cp_payload > 0: NAT bitmap at 192, SIT bitmap in the payload
+			 *    blocks after the checkpoint block;
+			 *  - otherwise: SIT bitmap at 192, NAT bitmap directly after it.
+			 * nat_ver_bitmap_bytesize is derived from the NAT area size, so it
+			 * is checked against the superblock before it is trusted. */
+			uint32_t nat_off, nat_limit;
+			uint64_t expected;
 
 			if (vol->ckpt_flags & F2FS_CP_LARGE_NAT_BITMAP_FLAG)
-				nat_off = 0;
-			else if (vol->sit_bitmap_bytesize != 0)
-				nat_off = vol->sit_bitmap_bytesize;
+			{
+				nat_off = F2FS_MIN_CHKSUM_OFFSET + 4;
+				nat_limit = F2FS_BLK;
+			}
+			else if (vol->cp_payload > 0)
+			{
+				nat_off = F2FS_MIN_CHKSUM_OFFSET;
+				nat_limit = F2FS_BLK - 4;
+			}
 			else
-				nat_off = 0;
-			if (vol->nat_bitmap_bytesize > sizeof(vol->nat_bitmap))
-				vol->nat_bitmap_bytesize = sizeof(vol->nat_bitmap);
-			if (nat_off + vol->nat_bitmap_bytesize <= F2FS_BLK)
-				memcpy(vol->nat_bitmap, bitmaps + nat_off, vol->nat_bitmap_bytesize);
-			else
-				vol->nat_bitmap_bytesize = 0;
+			{
+				nat_off = F2FS_MIN_CHKSUM_OFFSET + vol->sit_bitmap_bytesize;
+				nat_limit = F2FS_BLK - 4;
+			}
+
+			expected = (((uint64_t)vol->segment_count_nat / 2) << vol->log_blocks_per_seg) / 8;
+			if (vol->nat_bitmap_bytesize != expected ||
+			    vol->nat_bitmap_bytesize > F2FS_MAX_NAT_BITMAP_BYTES ||
+			    (uint64_t)nat_off + vol->nat_bitmap_bytesize > nat_limit)
+				return -3;
+
+			if (vol->nat_bitmap_bytesize)
+			{
+				vol->nat_bitmap = FwAllocate(vol->nat_bitmap_bytesize);
+				if (!vol->nat_bitmap)
+					return -1;
+				if (read_bytes(vol, (uint64_t)use * F2FS_BLK + nat_off,
+					       vol->nat_bitmap, vol->nat_bitmap_bytesize))
+				{
+					FwFree(vol->nat_bitmap);
+					vol->nat_bitmap = NULL;
+					return -4;
+				}
+			}
 		}
 	}
 	return 0;
@@ -913,55 +960,6 @@ static int dir_find(struct f2fs_volume *vol, const struct f2fs_inode *dir, const
 	return F2FS_OK;
 }
 
-struct count_ctx {
-	uint32_t n;
-};
-
-static int count_cb(void *p, uint32_t slot, uint32_t hash, uint32_t ino, uint8_t file_type,
-		    uint32_t name_len, const uint8_t *name)
-{
-	struct count_ctx *c = (struct count_ctx *)p;
-
-	(void)slot; (void)hash; (void)ino; (void)file_type;
-	if (name_len == 1 && name[0] == '.') return 0;
-	if (name_len == 2 && name[0] == '.' && name[1] == '.') return 0;
-	c->n++;
-	return 0;
-}
-
-static int dir_entry_count(struct f2fs_volume *vol, const struct f2fs_inode *dir, uint32_t *n_out)
-{
-	struct dentry_view view;
-	struct count_ctx c;
-	uint32_t npages;
-	int rc;
-
-	c.n = 0;
-	if (dir->has_inline_dentry) {
-		rc = view_inline(&view, dir);
-		if (rc) return rc;
-		rc = view_walk(&view, count_cb, &c);
-		if (rc) return rc;
-		*n_out = c.n;
-		return F2FS_OK;
-	}
-	npages = dir_blocks(dir->size);
-	if (npages > F2FS_MAX_DIR_BLOCKS) return F2FS_EFBIG;
-	for (uint32_t b = 0; b < npages; b++) {
-		uint8_t blk[F2FS_BLK];
-		int hole = 0;
-
-		rc = block_dentry_load(vol, dir, b, blk, &hole);
-		if (rc) return rc;
-		if (hole) continue;
-		view_block(&view, blk);
-		rc = view_walk(&view, count_cb, &c);
-		if (rc) return rc;
-	}
-	*n_out = c.n;
-	return F2FS_OK;
-}
-
 static int is_sep(char c)
 {
 	return c == '/' || c == '\\';
@@ -970,7 +968,6 @@ static int is_sep(char c)
 int f2fs_lookup(struct f2fs_volume *vol, const char *path, struct f2fs_inode *out)
 {
 	const char *p;
-	uint32_t prefix_len;
 	int rc;
 
 	if (!vol || !path || !out) return F2FS_EINVAL;
@@ -992,7 +989,6 @@ int f2fs_lookup(struct f2fs_volume *vol, const char *path, struct f2fs_inode *ou
 		int allow_fold = 1;
 
 		while (*p && !is_sep(*p)) { p++; len++; }
-		prefix_len = (uint32_t)(start - path);
 		while (is_sep(*p)) p++;
 		if (len == 0) continue;
 		if (len > F2FS_NAME_LEN) {
@@ -1025,9 +1021,6 @@ int f2fs_lookup(struct f2fs_volume *vol, const char *path, struct f2fs_inode *ou
 		rc = dir_find(vol, out, (const uint8_t *)start, len, allow_fold, &ino, &how, raw,
 			      &raw_len);
 		if (rc == F2FS_ENOENT) {
-			uint32_t count = 0;
-			int crc = dir_entry_count(vol, out, &count);
-
 						return F2FS_ENOENT;
 		}
 		if (rc == F2FS_EINVAL) {
@@ -1220,6 +1213,12 @@ F2fsMount(
 {
     struct f2fs_volume *Volume;
 
+    if (F2fsVolume)
+    {
+        if (F2fsVolume->nat_bitmap)
+            FwFree(F2fsVolume->nat_bitmap);
+        FwFree(F2fsVolume);
+    }
     F2fsVolume = NULL;
     Volume = FwAllocate(sizeof(*Volume));
     if (!Volume)
@@ -1228,6 +1227,8 @@ F2fsMount(
     Volume->Device = *Device;
     if (f2fs_probe(Volume, Device) != F2FS_OK)
     {
+        if (Volume->nat_bitmap)
+            FwFree(Volume->nat_bitmap);
         FwFree(Volume);
         return FALSE;
     }
