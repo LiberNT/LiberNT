@@ -555,11 +555,6 @@ static void TestFullscreenWithLatencyObject(struct d3d12_test_context *context, 
     DestroyWindow(window);
 }
 
-static void WaitLatencyObject(void *argument)
-{
-    WaitForSingleObject(*static_cast<HANDLE *>(argument), INFINITE);
-}
-
 static void TestOccludedPresentReleasesLatency(struct d3d12_test_context *context, IDXGIFactory2 *factory)
 {
     IDXGISwapChain3 *chain;
@@ -598,8 +593,7 @@ static void TestOccludedPresentReleasesLatency(struct d3d12_test_context *contex
         ok(GetForegroundWindow() == other, "The other window did not take the foreground\n");
         hr = chain->Present(0, 0);
         ok(hr == DXGI_STATUS_OCCLUDED, "Present after losing the focus: %#lx\n", hr);
-        ok(d3d12_test_bounded("Waiting for the frame slot after an occluded present", WaitLatencyObject, &latency, 60000),
-           "The occluded present never gave its frame slot back\n");
+        ok(WaitForSingleObject(latency, 0) == WAIT_OBJECT_0, "The occluded present did not give its frame slot back\n");
         chain->SetFullscreenState(FALSE, NULL);
     }
     else
