@@ -28,8 +28,22 @@
 #include "wine/debug.h"
 
 #define WIDL_using_Windows_Foundation
+#define WIDL_using_Windows_Graphics
+#define WIDL_using_Windows_Graphics_Capture
+#define WIDL_using_Windows_Graphics_DirectX
+#define WIDL_using_Windows_Graphics_DirectX_Direct3D11
 #define WIDL_using_Windows_Graphics_Display
+#define WIDL_using_Windows_System
+#define WIDL_using_Windows_UI
+#define WIDL_using_Windows_UI_Composition
 #include "windows.graphics.display.h"
+#include "windows.graphics.capture.h"
+#include "windows.graphics.capture.interop.h"
+#include "windows.graphics.directx.direct3d11.interop.h"
+
+extern IActivationFactory *capture_item_factory;
+extern IActivationFactory *capture_frame_pool_factory;
+extern IActivationFactory *capture_session_factory;
 
 #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
     static inline impl_type *impl_from( iface_type *iface )                                        \
