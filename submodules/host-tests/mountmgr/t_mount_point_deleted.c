@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Deleting a mount point writes a live reference and deletes only the final one
+ * PURPOSE:     Deleting a mount point writes a live reference, deletes the final one and discards a stale zero-reference entry
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -392,9 +392,39 @@ int main(void)
     }
 
     {
+        static SCENARIO_STATE State;
+        NTSTATUS Status;
+        LONG After;
+
+        LiveAllocations = 0;
+        SetupScenario(&State, 0);
+        Status = RunDelete(&State);
+        After = LiveAllocations;
+        HOST_CHECK(Status == STATUS_SUCCESS);
+        HOST_CHECK_MSG(DeleteCalls == 1 && WriteCalls == 0,
+                       "a stale zero-reference entry wrote %d times with refs %lu and deleted %d times",
+                       WriteCalls, (unsigned long)WrittenReferences, DeleteCalls);
+        HOST_CHECK_MSG(IsListEmpty(&State.Host.ReplicatedUniqueIdsListHead),
+                       "a stale zero-reference entry retained its replicated unique ID");
+        HOST_CHECK_MSG(IsListEmpty(&State.Target.AssociatedDevicesHead),
+                       "the deleted junction retained its associated device entry");
+        HOST_CHECK_MSG(CloseCalls == 1, "the remote database was closed %d times", CloseCalls);
+        HOST_CHECK_MSG(After == State.BaselineAllocations - 4,
+                       "the zero-reference case had allocation balance %ld, expected %ld",
+                       (long)After, (long)State.BaselineAllocations - 4);
+        if (!IsListEmpty(&State.Host.ReplicatedUniqueIdsListHead))
+        {
+            RemoveEntryList(&State.Replicate->ReplicatedUniqueIdsListEntry);
+            FreePool(State.Replicate->UniqueId);
+            FreePool(State.Replicate);
+        }
+        free(EntryTemplate);
+    }
+
+    {
         int CheckResult = HOST_CHECK_DONE();
         if (!CheckResult)
-            puts("PASS: deleting a mount point writes a live reference and deletes only the final one");
+            puts("PASS: deleting a mount point writes a live reference, deletes the final one and discards a stale zero-reference entry");
         return CheckResult;
     }
 }
