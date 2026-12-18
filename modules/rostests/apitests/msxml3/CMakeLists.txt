@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     AttributeXml.c
     ReferenceWhitespace.c
+    SchemaHexEscape.c
     SchemaQName.c
     TextNodeValue.c
     testlist.c)

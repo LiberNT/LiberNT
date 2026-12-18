@@ -77,6 +77,7 @@
 #endif
 
 #include "private/error.h"
+#include "private/regexp.h"
 #include "private/string.h"
 
 /* #define WXS_ELEM_DECL_CONS_ENABLED */
@@ -624,6 +625,7 @@ struct _xmlSchemaParserCtxt {
     xmlSchemaValidCtxtPtr vctxt;
     int isS4S;
     int isRedefine;
+    int msxml6;
     int xsiAssemble;
     int stop; /* If the parser should stop; i.e. a critical error. */
     const xmlChar *targetNamespace;
@@ -10183,6 +10185,7 @@ xmlSchemaParseNewDoc(xmlSchemaParserCtxtPtr pctxt,
     xmlSchemaSetParserStructuredErrors(newpctxt, pctxt->serror,
 	pctxt->errCtxt);
     newpctxt->counter = pctxt->counter;
+    newpctxt->msxml6 = pctxt->msxml6;
 
 
     res = xmlSchemaParseNewDocWithContext(newpctxt, schema, bucket);
@@ -18687,7 +18690,7 @@ xmlSchemaCheckFacet(xmlSchemaFacetPtr facet,
                 break;
             }
         case XML_SCHEMA_FACET_PATTERN:
-            facet->regexp = xmlRegexpCompile(facet->value);
+            facet->regexp = xmlRegexpCompileInternal(facet->value, pctxt && pctxt->msxml6);
             if (facet->regexp == NULL) {
 		ret = XML_SCHEMAP_REGEXP_INVALID;
 		/* No error message for RelaxNG. */
@@ -21351,6 +21354,21 @@ exit_failure:
     ctxt->schema = NULL;
     return(NULL);
 }
+
+#ifdef LIBXML_STATIC
+xmlSchemaPtr
+xmlSchemaParseMsxml6(xmlSchemaParserCtxtPtr ctxt)
+{
+    xmlSchemaPtr schema;
+
+    if (ctxt == NULL)
+        return NULL;
+    ctxt->msxml6 = 1;
+    schema = xmlSchemaParse(ctxt);
+    ctxt->msxml6 = 0;
+    return schema;
+}
+#endif
 
 /**
  * xmlSchemaSetParserErrors:

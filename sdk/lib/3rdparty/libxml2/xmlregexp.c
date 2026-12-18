@@ -269,6 +269,7 @@ struct _xmlAutomata {
 
     int determinist;
     int negs;
+    int msxml6;
     int flags;
 
     int depth;
@@ -4684,10 +4685,10 @@ xmlFAParseCharProp(xmlRegParserCtxtPtr ctxt) {
     }
 }
 
-static int parse_escaped_codeunit(xmlRegParserCtxtPtr ctxt)
+static int parse_escaped_codeunit(xmlRegParserCtxtPtr ctxt, int digits)
 {
     int val = 0, i, cur;
-    for (i = 0; i < 4; i++) {
+    for (i = 0; i < digits; i++) {
 	NEXT;
 	val *= 16;
 	cur = CUR;
@@ -4707,13 +4708,13 @@ static int parse_escaped_codeunit(xmlRegParserCtxtPtr ctxt)
 
 static int parse_escaped_codepoint(xmlRegParserCtxtPtr ctxt)
 {
-    int val = parse_escaped_codeunit(ctxt);
+    int val = parse_escaped_codeunit(ctxt, CUR == 'x' ? 2 : 4);
     if (0xD800 <= val && val <= 0xDBFF) {
 	NEXT;
 	if (CUR == '\\') {
 	    NEXT;
 	    if (CUR == 'u') {
-		int low = parse_escaped_codeunit(ctxt);
+		int low = parse_escaped_codeunit(ctxt, 4);
 		if (0xDC00 <= low && low <= 0xDFFF) {
 		    return (val - 0xD800) * 0x400 + (low - 0xDC00) + 0x10000;
 		}
@@ -4805,6 +4806,7 @@ xmlFAParseCharClassEsc(xmlRegParserCtxtPtr ctxt) {
 	(cur == '@') ||     /*   +  |     +       |    +   */
 	(cur == '`') ||     /*   +  |     +       |    +   */
 	(cur == '~') ||     /*   +  |     +       |    +   */
+	((cur == 'x') && ctxt->msxml6) ||
 	(cur == 'u')) {     /*      |     +       |    +   */
 	if (ctxt->atom == NULL) {
 	    ctxt->atom = xmlRegNewAtom(ctxt, XML_REGEXP_CHARVAL);
@@ -4819,6 +4821,7 @@ xmlFAParseCharClassEsc(xmlRegParserCtxtPtr ctxt) {
 		    case 't':
 		        ctxt->atom->codepoint = '\t';
 			break;
+		    case 'x':
 		    case 'u':
 			cur = parse_escaped_codepoint(ctxt);
 			if (cur < 0) {
@@ -4924,6 +4927,11 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
 	    case 'n': start = 0xA; break;
 	    case 'r': start = 0xD; break;
 	    case 't': start = 0x9; break;
+            case 'x':
+                if (!ctxt->msxml6) { ERROR("Invalid escape value"); return; }
+                start = parse_escaped_codeunit(ctxt, 2);
+                if (start < 0) return;
+                break;
 	    case '\\': case '|': case '.': case '-': case '^': case '?':
 	    case '*': case '+': case '{': case '}': case '(': case ')':
 	    case '[': case ']':
@@ -4949,7 +4957,7 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
      * Since we are "inside" a range, we can assume ctxt->cur is past
      * the start of ctxt->string, and PREV should be safe
      */
-    if ((start == '-') && (NXT(1) != ']') && (PREV != '[') && (PREV != '^')) {
+    if ((cur == '-') && (NXT(1) != ']') && (PREV != '[') && (PREV != '^')) {
 	NEXTL(len);
 	return;
     }
@@ -4969,6 +4977,11 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
 	    case 'n': end = 0xA; break;
 	    case 'r': end = 0xD; break;
 	    case 't': end = 0x9; break;
+            case 'x':
+                if (!ctxt->msxml6) { ERROR("Invalid escape value"); return; }
+                end = parse_escaped_codeunit(ctxt, 2);
+                if (end < 0) return;
+                break;
 	    case '\\': case '|': case '.': case '-': case '^': case '?':
 	    case '*': case '+': case '{': case '}': case '(': case ')':
 	    case '[': case ']':
@@ -5010,7 +5023,7 @@ xmlFAParseCharRange(xmlRegParserCtxtPtr ctxt) {
 static void
 xmlFAParsePosCharGroup(xmlRegParserCtxtPtr ctxt) {
     do {
-	if (CUR == '\\') {
+	if (CUR == '\\' && !(ctxt->msxml6 && NXT(1) == 'x')) {
 	    xmlFAParseCharClassEsc(ctxt);
 	} else {
 	    xmlFAParseCharRange(ctxt);
@@ -5415,6 +5428,11 @@ xmlRegexpPrint(FILE *output, xmlRegexpPtr regexp) {
  */
 xmlRegexpPtr
 xmlRegexpCompile(const xmlChar *regexp) {
+    return xmlRegexpCompileInternal(regexp, 0);
+}
+
+xmlRegexpPtr
+xmlRegexpCompileInternal(const xmlChar *regexp, int msxml6) {
     xmlRegexpPtr ret = NULL;
     xmlRegParserCtxtPtr ctxt;
 
@@ -5424,6 +5442,7 @@ xmlRegexpCompile(const xmlChar *regexp) {
     ctxt = xmlRegNewParserCtxt(regexp);
     if (ctxt == NULL)
 	return(NULL);
+    ctxt->msxml6 = msxml6;
 
     /* initialize the parser */
     ctxt->state = xmlRegStatePush(ctxt);

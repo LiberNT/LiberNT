@@ -175,13 +175,13 @@ static void parser_serror(void* ctx, const xmlError* err)
     LIBXML2_CALLBACK_SERROR(Schema_parse, err);
 }
 
-static inline xmlSchemaPtr Schema_parse(xmlSchemaParserCtxtPtr spctx)
+static inline xmlSchemaPtr Schema_parse(xmlSchemaParserCtxtPtr spctx, BOOL msxml6)
 {
     TRACE("(%p)\n", spctx);
 
     xmlSchemaSetParserErrors(spctx, parser_error, parser_warning, NULL);
     xmlSchemaSetParserStructuredErrors(spctx, parser_serror, NULL);
-    return xmlSchemaParse(spctx);
+    return msxml6 ? xmlSchemaParseMsxml6(spctx) : xmlSchemaParse(spctx);
 }
 
 static void LIBXML2_LOG_CALLBACK validate_error(void* ctx, char const* msg, ...)
@@ -510,7 +510,7 @@ HRESULT dt_validate(XDR_DT dt, const WCHAR *contentW)
         xmlSchemaParserCtxtPtr spctx;
         assert(datatypes_src != NULL);
         spctx = xmlSchemaNewMemParserCtxt((char const*)datatypes_src, datatypes_len);
-        datatypes_schema = Schema_parse(spctx);
+        datatypes_schema = Schema_parse(spctx, FALSE);
         xmlSchemaFreeParserCtxt(spctx);
     }
 
@@ -784,7 +784,7 @@ static cache_entry* cache_entry_from_xsd_doc(xmlDocPtr doc, xmlChar const* nsURI
     entry->ref = 0;
     spctx = xmlSchemaNewDocParserCtxt(new_doc);
 
-    if ((entry->schema = Schema_parse(spctx)))
+    if ((entry->schema = Schema_parse(spctx, v == MSXML6)))
     {
         entry->doc = entry->schema->doc;
     }
@@ -815,7 +815,7 @@ static cache_entry* cache_entry_from_xdr_doc(xmlDocPtr doc, xmlChar const* nsURI
     entry->ref = 0;
     spctx = xmlSchemaNewDocParserCtxt(xsd_doc);
 
-    if ((entry->schema = Schema_parse(spctx)))
+    if ((entry->schema = Schema_parse(spctx, FALSE)))
     {
         entry->doc = new_doc;
     }
