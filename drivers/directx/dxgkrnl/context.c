@@ -1615,7 +1615,7 @@ DxgkpDestroyMiniportContext(
         return STATUS_SUCCESS;
     /* DestroyContext can call back to free context allocations and flush PTEs.
      * Follow the same transaction -> miniport order as paging submission. */
-    if (!DxgkBeginKmdTransaction(Adapter))
+    if (!DxgkBeginKmdTransactionAcrossEngineReset(Adapter))
         return STATUS_DEVICE_NOT_READY;
     if (!DxgkAcquireMiniportCallback(Adapter))
     {
@@ -1637,7 +1637,7 @@ DxgkpDestroyMiniportDevice(
 
     if (MiniportDevice == NULL || DXGK_CB_FULL(Adapter, DxgkDdiDestroyDevice) == NULL || Adapter->MiniportDeviceStopped || InterlockedCompareExchange(&Adapter->MiniportCallbacksValid, 0, 0) == 0)
         return STATUS_SUCCESS;
-    if (!DxgkBeginKmdTransaction(Adapter))
+    if (!DxgkBeginKmdTransactionAcrossEngineReset(Adapter))
         return STATUS_DEVICE_NOT_READY;
     if (!DxgkAcquireMiniportCallback(Adapter))
     {

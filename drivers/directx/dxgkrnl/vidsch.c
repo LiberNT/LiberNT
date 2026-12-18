@@ -5576,6 +5576,7 @@ VidSchpResetEngine(
     ULONG ResetCount;
     BOOLEAN KmdExclusive = FALSE;
     LONG ResetFaultSequence;
+    LONG WasResetActive;
     BOOLEAN KmdCallAcquired = FALSE;
     NTSTATUS Status;
 
@@ -5650,6 +5651,8 @@ VidSchpResetEngine(
      */
     DxgkBeginKmdExclusive(Adapter);
     KmdExclusive = TRUE;
+    WasResetActive = InterlockedExchange(&Adapter->EngineResetActive, 1);
+    ASSERT(WasResetActive == 0);
     KeFlushQueuedDpcs();
     ResetFaultSequence = InterlockedCompareExchange(&Engine->ResetFaultSequence, 0, 0);
     if (EndTdrDdiDeadline)
@@ -5792,6 +5795,7 @@ VidSchpResetEngine(
             goto ResetFailed;
         }
 
+        InterlockedExchange(&Adapter->EngineResetActive, 0);
         DxgkEndKmdExclusive(Adapter, TRUE);
         KmdExclusive = FALSE;
         VidSchpRetireResetSuffixes(Adapter);
@@ -5808,6 +5812,7 @@ ResetFailed:
     (VOID)VidSchpForceEngineState(Engine, VidSchEngineError);
     if (KmdExclusive)
     {
+        InterlockedExchange(&Adapter->EngineResetActive, 0);
         DxgkEndKmdExclusive(Adapter, FALSE);
         KmdExclusive = FALSE;
     }
