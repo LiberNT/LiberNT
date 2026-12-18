@@ -18873,10 +18873,12 @@ static void test_uia_string_condition(void)
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
 
     initialize_provider(&Provider, ProviderOptions_ServerSideProvider, NULL, TRUE);
+    node = NULL;
     hr = UiaNodeFromProvider(&Provider.IRawElementProviderSimple_iface, &node);
     ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(!!node, "node == NULL\n");
 
-    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    for (i = 0; node && i < ARRAY_SIZE(tests); i++)
     {
         winetest_push_context("string test %d", i);
         V_VT(&v) = VT_BSTR;
@@ -18899,9 +18901,12 @@ static void test_uia_string_condition(void)
             VariantInit(&v2);
             hr = SafeArrayGetElement(out_req, idx, &v2);
             ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+            node2 = NULL;
             hr = UiaHUiaNodeFromVariant(&v2, &node2);
             ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
-            UiaNodeRelease(node2);
+            ok(!!node2, "node2 == NULL\n");
+            if (node2)
+                UiaNodeRelease(node2);
             VariantClear(&v2);
         }
 
@@ -18911,7 +18916,8 @@ static void test_uia_string_condition(void)
         winetest_pop_context();
     }
     set_provider_prop_override(&Provider, NULL, 0);
-    UiaNodeRelease(node);
+    if (node)
+        UiaNodeRelease(node);
     flush_method_sequence();
 
     hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation,
@@ -18923,19 +18929,26 @@ static void test_uia_string_condition(void)
         V_BSTR(&v) = SysAllocStringLen(L"abc\0x", 5);
         hr = IUIAutomation_CreatePropertyCondition(uia_iface, UIA_AutomationIdPropertyId, v, &cond);
         ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(!!cond, "cond == NULL\n");
         VariantClear(&v);
-        if (SUCCEEDED(hr))
+        if (SUCCEEDED(hr) && cond)
         {
+            prop_cond_iface = NULL;
             hr = IUIAutomationCondition_QueryInterface(cond, &IID_IUIAutomationPropertyCondition,
                     (void **)&prop_cond_iface);
             ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
-            VariantInit(&v);
-            hr = IUIAutomationPropertyCondition_get_PropertyValue(prop_cond_iface, &v);
-            ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
-            ok(V_VT(&v) == VT_BSTR, "Unexpected vt %d.\n", V_VT(&v));
-            ok(SysStringLen(V_BSTR(&v)) == 5, "Unexpected length %u.\n", SysStringLen(V_BSTR(&v)));
-            VariantClear(&v);
-            IUIAutomationPropertyCondition_Release(prop_cond_iface);
+            ok(!!prop_cond_iface, "prop_cond_iface == NULL\n");
+            if (SUCCEEDED(hr) && prop_cond_iface)
+            {
+                VariantInit(&v);
+                hr = IUIAutomationPropertyCondition_get_PropertyValue(prop_cond_iface, &v);
+                ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+                ok(V_VT(&v) == VT_BSTR, "Unexpected vt %d.\n", V_VT(&v));
+                if (SUCCEEDED(hr) && V_VT(&v) == VT_BSTR)
+                    ok(SysStringLen(V_BSTR(&v)) == 5, "Unexpected length %u.\n", SysStringLen(V_BSTR(&v)));
+                VariantClear(&v);
+                IUIAutomationPropertyCondition_Release(prop_cond_iface);
+            }
             IUIAutomationCondition_Release(cond);
         }
         IUIAutomation_Release(uia_iface);
@@ -18947,14 +18960,15 @@ static void test_uia_string_condition(void)
 static void test_uia_hwnd_tree(void)
 {
     static const WCHAR child_class_nul[] = L"LiberNT_UiaTreeChild\0x";
-    struct uia_hwnd_tree_windows wnds = { 0 };
+    static struct uia_hwnd_tree_windows wnds;
     IUIAutomationElement *root = NULL, *parent = NULL;
     IUIAutomationTreeWalker *walker = NULL;
     IUIAutomationCondition *cond = NULL;
     IUIAutomation *uia_iface = NULL;
     HWND expected[4], hwnds[8], hwnd;
-    HANDLE thread;
-    DWORD tid;
+    HANDLE thread = NULL;
+    DWORD tid = 0, wait;
+    BOOL ret, windows_ok;
     int expected_count = ARRAY_SIZE(expected), max_hwnds = ARRAY_SIZE(hwnds), count, i;
     HRESULT hr;
     VARIANT v;
@@ -18970,12 +18984,25 @@ static void test_uia_hwnd_tree(void)
     }
     UiaRegisterProviderCallback(NULL);
 
+    memset(&wnds, 0, sizeof(wnds));
     wnds.ready = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(!!wnds.ready, "Failed to create the ready event, error %lu.\n", GetLastError());
+    if (!wnds.ready)
+        goto done;
     thread = CreateThread(NULL, 0, uia_hwnd_tree_window_thread, &wnds, 0, &tid);
-    ok(WaitForSingleObject(wnds.ready, 5000) == WAIT_OBJECT_0, "Window thread did not start.\n");
-    ok(wnds.parent && wnds.child_first && wnds.child_hidden && wnds.child_last &&
-            wnds.owned_first && wnds.owned_hidden && wnds.owned_last,
-            "Failed to create the test windows.\n");
+    ok(!!thread, "Failed to create the window thread, error %lu.\n", GetLastError());
+    if (!thread)
+    {
+        CloseHandle(wnds.ready);
+        goto done;
+    }
+    wait = WaitForSingleObject(wnds.ready, 5000);
+    ok(wait == WAIT_OBJECT_0, "Window thread did not start, wait %#lx.\n", wait);
+    windows_ok = wait == WAIT_OBJECT_0 && wnds.parent && wnds.child_first && wnds.child_hidden &&
+            wnds.child_last && wnds.owned_first && wnds.owned_hidden && wnds.owned_last;
+    ok(windows_ok, "Failed to create the test windows.\n");
+    if (!windows_ok)
+        goto exit;
     ok(GetWindow(wnds.parent, GW_CHILD) == wnds.child_first, "Unexpected first child.\n");
     ok(GetWindow(wnds.child_first, GW_HWNDNEXT) == wnds.child_hidden, "Unexpected second child.\n");
     ok(GetWindow(wnds.child_hidden, GW_HWNDNEXT) == wnds.child_last, "Unexpected third child.\n");
@@ -19069,12 +19096,19 @@ exit:
         IUIAutomationCondition_Release(cond);
     if (parent)
         IUIAutomationElement_Release(parent);
-    IUIAutomation_Release(uia_iface);
 
-    PostThreadMessageW(tid, WM_QUIT, 0, 0);
-    WaitForSingleObject(thread, 5000);
-    CloseHandle(thread);
-    CloseHandle(wnds.ready);
+    ret = PostThreadMessageW(tid, WM_QUIT, 0, 0);
+    ok(ret, "PostThreadMessageW failed, error %lu.\n", GetLastError());
+    wait = WaitForSingleObject(thread, 5000);
+    ok(wait == WAIT_OBJECT_0, "Window thread did not exit, wait %#lx.\n", wait);
+    if (wait == WAIT_OBJECT_0)
+    {
+        CloseHandle(thread);
+        CloseHandle(wnds.ready);
+    }
+
+done:
+    IUIAutomation_Release(uia_iface);
     CoUninitialize();
 }
 #endif
