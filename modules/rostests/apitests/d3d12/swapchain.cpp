@@ -555,6 +555,63 @@ static void TestFullscreenWithLatencyObject(struct d3d12_test_context *context, 
     DestroyWindow(window);
 }
 
+static void WaitLatencyObject(void *argument)
+{
+    WaitForSingleObject(*static_cast<HANDLE *>(argument), INFINITE);
+}
+
+static void TestOccludedPresentReleasesLatency(struct d3d12_test_context *context, IDXGIFactory2 *factory)
+{
+    IDXGISwapChain3 *chain;
+    HWND window, other;
+    BOOL fullscreen = FALSE;
+    HANDLE latency;
+    HRESULT hr;
+
+    window = CreateWindowExW(0, L"STATIC", L"d3d12 occluded", WS_POPUP | WS_VISIBLE, 0, 0, SWAPCHAIN_WIDTH, SWAPCHAIN_HEIGHT,
+                             NULL, NULL, NULL, NULL);
+    other = CreateWindowExW(0, L"STATIC", L"d3d12 focus thief", WS_POPUP | WS_VISIBLE, SWAPCHAIN_WIDTH, 0, SWAPCHAIN_WIDTH,
+                            SWAPCHAIN_HEIGHT, NULL, NULL, NULL, NULL);
+    ok(window && other, "CreateWindow: %lu\n", GetLastError());
+    if (!window || !other)
+        goto done;
+    keybd_event(VK_MENU, 0, 0, 0);
+    keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+    SetForegroundWindow(window);
+    ok(GetForegroundWindow() == window, "The test window is not in the foreground\n");
+    chain = CreateChain(context, factory, window, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+    if (!chain)
+        goto done;
+    hr = chain->SetMaximumFrameLatency(1);
+    ok(hr == S_OK, "SetMaximumFrameLatency: %#lx\n", hr);
+    latency = chain->GetFrameLatencyWaitableObject();
+    ok(latency != NULL, "No frame latency waitable object\n");
+    hr = chain->SetFullscreenState(TRUE, NULL);
+    if (hr == S_OK && latency)
+    {
+        chain->GetFullscreenState(&fullscreen, NULL);
+        ok(fullscreen, "The swap chain did not go fullscreen\n");
+        hr = chain->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+        ok(hr == S_OK, "ResizeBuffers in fullscreen: %#lx\n", hr);
+        ok(WaitForSingleObject(latency, 0) == WAIT_OBJECT_0, "The first frame slot is not free\n");
+        SetForegroundWindow(other);
+        ok(GetForegroundWindow() == other, "The other window did not take the foreground\n");
+        hr = chain->Present(0, 0);
+        ok(hr == DXGI_STATUS_OCCLUDED, "Present after losing the focus: %#lx\n", hr);
+        ok(d3d12_test_bounded("Waiting for the frame slot after an occluded present", WaitLatencyObject, &latency, 60000),
+           "The occluded present never gave its frame slot back\n");
+        chain->SetFullscreenState(FALSE, NULL);
+    }
+    else
+        skip("Fullscreen is not available: %#lx\n", hr);
+    if (latency) CloseHandle(latency);
+    d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT);
+    chain->Release();
+done:
+    if (other) DestroyWindow(other);
+    if (window) DestroyWindow(window);
+}
+
 START_TEST(swapchain)
 {
     struct d3d12_test_context context;
@@ -631,6 +688,8 @@ START_TEST(swapchain)
         TestDroppedFrameSignal(&context, factory, window);
     if (factory)
         TestFullscreenWithLatencyObject(&context, factory);
+    if (factory)
+        TestOccludedPresentReleasesLatency(&context, factory);
     if (factory && window)
         TracePresents(&context, factory, window);
     if (factory && screen)
