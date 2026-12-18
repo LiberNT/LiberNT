@@ -1,5 +1,4 @@
 #include <windef.h>
-#include <winsock2.h>   /* u_short, used by ws2def.h */
 #include <netiodef.h>
 
 #define DEFINE_NPI_MS_MODULEID(name, value) \
