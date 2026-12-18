@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -109,7 +110,7 @@ KiPassiveInterruptWorker(
             ASSERT(Previous == 0 || Previous == 1);
             if (Previous == 0 || Passive->Disconnecting)
                 break;
-            Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+            KiCallInterruptServiceRoutine(Interrupt);
             if (Interrupt->Mode == LevelSensitive)
                 HalEnableSystemInterrupt(Interrupt->Vector, PASSIVE_LEVEL, LevelSensitive);
         }

@@ -6,6 +6,23 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
+
+BOOLEAN
+NTAPI
+KiCallInterruptServiceRoutine(
+    _In_ PKINTERRUPT Interrupt)
+{
+    ETWP_KERNEL_TIMING Timing;
+    BOOLEAN Trace, Handled;
+
+    ASSERT(Interrupt->ServiceRoutine != NULL);
+    Trace = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
+    Handled = Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+    if (Trace)
+        EtwpEndInterrupt(&Timing, Interrupt, Handled);
+    return Handled;
+}
 
 VOID
 NTAPI

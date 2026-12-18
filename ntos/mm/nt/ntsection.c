@@ -233,6 +233,16 @@ MiControlImageRead(
     return Status;
 }
 
+PVOID
+MiKmSegmentFile(
+    _In_ PMI_SEGMENT Segment)
+{
+    if (Segment->FileOps.Read != MiControlRead && Segment->FileOps.Read != MiControlImageRead)
+        return NULL;
+    ASSERT(Segment->FileContext != NULL);
+    return ((PMI_CONTROL_AREA)Segment->FileContext)->FileObject;
+}
+
 /* Called only by the modified page writer threads, which run with no top-level
  * IRP of their own. */
 static

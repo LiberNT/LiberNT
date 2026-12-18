@@ -428,6 +428,114 @@ static void dump_file(PCWSTR path, ULONG buffer_size_kb)
     HeapFree(GetProcessHeap(), 0, data);
 }
 
+static const GUID kernel_logger_guid = { 0x9e814aad, 0x3204, 0x11d2, { 0x9a, 0x82, 0x00, 0x60, 0x08, 0xa8, 0x69, 0x39 } };
+static const GUID page_fault_guid = { 0x3d6fa8d3, 0xfe05, 0x11d0, { 0x9d, 0xda, 0x00, 0xc0, 0x4f, 0xd7, 0xba, 0x7c } };
+static PVOID fault_address;
+static ULONG fault_count;
+
+static void WINAPI kernel_event(PEVENT_TRACE event)
+{
+    PVOID address;
+
+    if (!IsEqualGUID(&event->Header.Guid, &page_fault_guid) ||
+        event->Header.Class.Type != EVENT_TRACE_TYPE_MM_DZF ||
+        event->MofLength < sizeof(address))
+        return;
+    memcpy(&address, event->MofData, sizeof(address));
+    if (address != fault_address || event->Header.ProcessId != GetCurrentProcessId())
+        return;
+    ok_long(event->Header.Class.Version, 2);
+    ok_long(event->MofLength, 2 * sizeof(PVOID));
+    ok_long(event->Header.ThreadId, GetCurrentThreadId());
+    ++fault_count;
+}
+
+START_TEST(KernelLogger)
+{
+    typedef struct
+    {
+        EVENT_TRACE_PROPERTIES props;
+        WCHAR logger[MAX_PATH];
+        WCHAR file[MAX_PATH];
+    } SESSION;
+    const ULONG flags = EVENT_TRACE_FLAG_DPC | EVENT_TRACE_FLAG_INTERRUPT |
+                        EVENT_TRACE_FLAG_MEMORY_PAGE_FAULTS | EVENT_TRACE_FLAG_MEMORY_HARD_FAULTS;
+    SESSION data = {0};
+    EVENT_TRACE_LOGFILEW log = {0};
+    TRACEHANDLE session = 0, reader;
+    WCHAR temp[MAX_PATH], file[MAX_PATH];
+    ULONG ret;
+
+    ret = GetTempPathW(ARRAYSIZE(temp), temp);
+    if (!ret || ret >= ARRAYSIZE(temp) || !GetTempFileNameW(temp, L"etl", 0, file))
+    {
+        ok(0, "Cannot create a temporary trace file, error %lu\n", GetLastError());
+        return;
+    }
+
+    data.props.Wnode.BufferSize = sizeof(data);
+    data.props.Wnode.Flags = WNODE_FLAG_TRACED_GUID;
+    data.props.Wnode.Guid = kernel_logger_guid;
+    data.props.Wnode.ClientContext = 3;
+    data.props.BufferSize = 16;
+    data.props.MinimumBuffers = 8;
+    data.props.MaximumBuffers = 28;
+    data.props.MaximumFileSize = 4;
+    data.props.LogFileMode = EVENT_TRACE_FILE_MODE_CIRCULAR;
+    data.props.EnableFlags = flags;
+    data.props.LoggerNameOffset = FIELD_OFFSET(SESSION, logger);
+    data.props.LogFileNameOffset = FIELD_OFFSET(SESSION, file);
+    StringCchCopyW(data.file, ARRAYSIZE(data.file), file);
+    ret = StartTraceW(&session, KERNEL_LOGGER_NAMEW, &data.props);
+    if (ret == ERROR_ACCESS_DENIED || ret == ERROR_ALREADY_EXISTS)
+    {
+        skip("Cannot take ownership of the kernel logger, error %lu\n", ret);
+        goto cleanup;
+    }
+    ok_long(ret, ERROR_SUCCESS);
+    if (ret)
+        goto cleanup;
+
+    fault_address = VirtualAlloc(NULL, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    ok(fault_address != NULL, "VirtualAlloc failed, error %lu\n", GetLastError());
+    if (fault_address)
+        *(volatile BYTE *)fault_address = 1;
+
+    ZeroMemory(&data, sizeof(data));
+    data.props.Wnode.BufferSize = sizeof(data);
+    data.props.LoggerNameOffset = FIELD_OFFSET(SESSION, logger);
+    data.props.LogFileNameOffset = FIELD_OFFSET(SESSION, file);
+    ret = ControlTraceW(session, NULL, &data.props, EVENT_TRACE_CONTROL_QUERY);
+    ok_long(ret, ERROR_SUCCESS);
+    ok_long(data.props.EnableFlags, flags);
+    ok_long(data.props.Wnode.ClientContext, 3);
+    ok_long(data.props.LogFileMode, EVENT_TRACE_FILE_MODE_CIRCULAR | EVENT_TRACE_SYSTEM_LOGGER_MODE |
+                                  EVENT_TRACE_SECURE_MODE | EVENT_TRACE_STOP_ON_HYBRID_SHUTDOWN);
+    ok(IsEqualGUID(&data.props.Wnode.Guid, &kernel_logger_guid), "Wrong kernel logger GUID\n");
+    ok(!lstrcmpW(data.logger, KERNEL_LOGGER_NAMEW), "Wrong logger name %ls\n", data.logger);
+
+    ret = ControlTraceW(session, NULL, &data.props, EVENT_TRACE_CONTROL_STOP);
+    ok_long(ret, ERROR_SUCCESS);
+    ok_long(data.props.EnableFlags, 0);
+    if (!ret)
+    {
+        log.LogFileName = file;
+        log.EventCallback = kernel_event;
+        reader = OpenTraceW(&log);
+        ok(reader != INVALID_PROCESSTRACE_HANDLE, "OpenTrace failed, error %lu\n", GetLastError());
+        if (reader != INVALID_PROCESSTRACE_HANDLE)
+        {
+            ok_long(ProcessTrace(&reader, 1, NULL, NULL), ERROR_SUCCESS);
+            ok_long(fault_count, 1);
+            ok_long(CloseTrace(reader), ERROR_SUCCESS);
+        }
+    }
+    if (fault_address)
+        VirtualFree(fault_address, 0, MEM_RELEASE);
+cleanup:
+    DeleteFileW(file);
+}
+
 START_TEST(OpenTrace)
 {
     WCHAR path[MAX_PATH];
