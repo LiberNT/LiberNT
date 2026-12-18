@@ -602,22 +602,22 @@ static BOOL filter_mute(const WCHAR *path, ULONG flags, BOOL *mute)
     return ret;
 }
 
-/* The level of both channels; fails without a message when the filter has no volume node */
-static BOOL filter_levels(const WCHAR *path, ULONG flags, LONG *levels)
+/* The level of the first count channels; done gets the channels that succeeded, 0 without a message when the filter has no volume node */
+static void filter_levels(const WCHAR *path, ULONG flags, LONG *levels, ULONG count, ULONG *done)
 {
     struct volume_node volume;
-    ULONG channel;
     BOOL ret = TRUE;
 
+    *done = 0;
     volume.filter = open_filter_node(path, &VolumeNode, &volume.node);
-    if (!volume.filter) return FALSE;
-    for (channel = 0; ret && channel < 2; channel++)
+    if (!volume.filter) return;
+    for (; *done < count; (*done)++)
     {
-        ret = node_level(&volume, flags, channel, &levels[channel]);
-        ok(ret, "%ls: volume request %#lx channel %lu: %lu\n", path, flags, channel, GetLastError());
+        ret = node_level(&volume, flags, *done, &levels[*done]);
+        ok(ret, "%ls: volume request %#lx channel %lu: %lu\n", path, flags, *done, GetLastError());
+        if (!ret) break;
     }
     CloseHandle(volume.filter);
-    return ret;
 }
 
 /* The adapter MMDEVAPI_RESTART_ADAPTER names by its instance ID, which the test may stop and start */
@@ -646,7 +646,8 @@ static DEVINST prepared_adapter(void)
 START_TEST(muterestart)
 {
     WCHAR path[ARRAY_SIZE(analog)][512], name[MAX_PATH] = L"";
-    BOOL saved[ARRAY_SIZE(analog)], found[ARRAY_SIZE(analog)], muted[ARRAY_SIZE(analog)], leveled[ARRAY_SIZE(analog)], mute;
+    BOOL saved[ARRAY_SIZE(analog)], found[ARRAY_SIZE(analog)], muted[ARRAY_SIZE(analog)], mute;
+    ULONG leveled[ARRAY_SIZE(analog)], done;
     LONG saved_levels[ARRAY_SIZE(analog)][2], levels[2], expected[ARRAY_SIZE(analog)][2];
     PNP_VETO_TYPE veto = PNP_VetoTypeUnknown;
     BOOL removed = FALSE, any = FALSE;
@@ -658,17 +659,19 @@ START_TEST(muterestart)
     if (!adapter) return;
     for (i = 0; i < ARRAY_SIZE(analog); i++)
     {
-        muted[i] = leveled[i] = FALSE;
+        muted[i] = FALSE;
+        leveled[i] = 0;
         found[i] = find_analog_filter(analog[i], adapter, path[i], ARRAY_SIZE(path[i]), &owner) &&
                    filter_mute(path[i], KSPROPERTY_TYPE_GET, &saved[i]);
         if (!found[i]) continue;
         any = TRUE;
         mute = !saved[i];
         muted[i] = filter_mute(path[i], KSPROPERTY_TYPE_SET, &mute);
-        if (!filter_levels(path[i], KSPROPERTY_TYPE_GET, saved_levels[i])) continue;
+        filter_levels(path[i], KSPROPERTY_TYPE_GET, saved_levels[i], 2, &done);
+        if (done != 2) continue;
         expected[i][0] = (saved_levels[i][0] == -12 * 0x10000) ? -20 * 0x10000 : -12 * 0x10000;
         expected[i][1] = expected[i][0] - 3 * 0x10000;
-        leveled[i] = filter_levels(path[i], KSPROPERTY_TYPE_SET, expected[i]);
+        filter_levels(path[i], KSPROPERTY_TYPE_SET, expected[i], 2, &leveled[i]);
     }
     if (!any)
     {
@@ -703,13 +706,15 @@ START_TEST(muterestart)
             if (muted[i] && filter_mute(path[i], KSPROPERTY_TYPE_GET, &mute))
                 ok(mute == !saved[i], "%ls: mute reads %d after the restart, expected %d\n", analog[i] + 1, mute, !saved[i]);
             levels[0] = levels[1] = 0x55;
-            if (leveled[i] && filter_levels(path[i], KSPROPERTY_TYPE_GET, levels))
+            if (leveled[i] == 2)
+                filter_levels(path[i], KSPROPERTY_TYPE_GET, levels, 2, &done);
+            if (leveled[i] == 2 && done == 2)
                 ok(levels[0] == expected[i][0] && levels[1] == expected[i][1], "%ls: levels read %#lx %#lx after the restart, expected %#lx %#lx\n",
                    analog[i] + 1, levels[0], levels[1], expected[i][0], expected[i][1]);
         }
         if (muted[i])
             filter_mute(path[i], KSPROPERTY_TYPE_SET, &saved[i]);
         if (leveled[i])
-            filter_levels(path[i], KSPROPERTY_TYPE_SET, saved_levels[i]);
+            filter_levels(path[i], KSPROPERTY_TYPE_SET, saved_levels[i], leveled[i], &done);
     }
 }
