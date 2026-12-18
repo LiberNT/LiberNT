@@ -1904,7 +1904,11 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         return DXGI_ERROR_INVALID_CALL;
     if (FocusLost())
     {
-        if (!(flags & DXGI_PRESENT_TEST)) SetFullscreenState(FALSE, NULL);
+        if (!(flags & DXGI_PRESENT_TEST))
+        {
+            SetFullscreenState(FALSE, NULL);
+            if (latency) ReleaseSemaphore(latency, 1, NULL);
+        }
         return DXGI_STATUS_OCCLUDED;
     }
     if (flags & DXGI_PRESENT_TEST) return S_OK;
