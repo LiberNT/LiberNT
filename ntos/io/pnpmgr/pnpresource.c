@@ -661,6 +661,7 @@ IopPickBootSetting(
     _In_opt_ PVOID Claimant,
     _In_reads_opt_(ChosenCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Chosen,
     _In_ ULONG ChosenCount,
+    _In_ BOOLEAN AllowBootConflict,
     _Inout_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
 {
     PCM_RESOURCE_LIST Boot = DeviceNode->BootResources;
@@ -703,7 +704,7 @@ IopPickBootSetting(
                 Candidate = *Descriptor;
                 Candidate.u.Generic.Start.QuadPart = (LONGLONG)Start;
 
-                if (!IopResDbCheckBootDescriptor(&Candidate, DeviceNode, Claimant) &&
+                if (!IopResDbCheckBootDescriptor(&Candidate, DeviceNode, Claimant, AllowBootConflict) &&
                     !IopResDbConflictsWithChosen(&Candidate, DeviceNode, Chosen, ChosenCount))
                 {
                     *Descriptor = Candidate;
@@ -920,6 +921,7 @@ IopPickOneDescriptor(
     _In_opt_ PVOID Claimant,
     _In_reads_opt_(ChosenCount) PCM_PARTIAL_RESOURCE_DESCRIPTOR Chosen,
     _In_ ULONG ChosenCount,
+    _In_ BOOLEAN AllowBootConflict,
     _Out_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor)
 {
     KAFFINITY LineAffinity = 0;
@@ -963,7 +965,7 @@ IopPickOneDescriptor(
 
     /* TODO: a boot setting outside the windows of the bus above the device is still taken when it is free */
     if (DeviceNode != NULL &&
-        IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, Descriptor))
+        IopPickBootSetting(Requirement, DeviceNode, Claimant, Chosen, ChosenCount, AllowBootConflict, Descriptor))
     {
         return STATUS_SUCCESS;
     }
@@ -1086,6 +1088,19 @@ IopFixupResourceListWithRequirements(
                                               Claimant,
                                               Partial,
                                               Count,
+                                              FALSE,
+                                              &Partial[Count]);
+            }
+
+            /* A fixed firmware setting with no alternate range keeps its boot address even when it overlaps another device's boot setting; flexible settings above move instead */
+            if (!NT_SUCCESS(Status) && Next == Index + 1)
+            {
+                Status = IopPickOneDescriptor(&List->Descriptors[Index],
+                                              DeviceNode,
+                                              Claimant,
+                                              Partial,
+                                              Count,
+                                              TRUE,
                                               &Partial[Count]);
             }
 

@@ -1527,7 +1527,8 @@ BOOLEAN
 IopResDbCheckBootDescriptor(
     _In_ PCM_PARTIAL_RESOURCE_DESCRIPTOR Candidate,
     _In_opt_ PDEVICE_NODE CandidateOwner,
-    _In_opt_ PVOID Claimant);
+    _In_opt_ PVOID Claimant,
+    _In_ BOOLEAN AllowBootConflict);
 
 BOOLEAN
 IopResDbGetDecodingWindows(
