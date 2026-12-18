@@ -57,7 +57,7 @@ wmain(int argc, WCHAR **argv)
     Ready = OpenEventW(EVENT_MODIFY_STATE, FALSE, argv[2]);
     if (!Ready)
         return HRESULT_FROM_WIN32(GetLastError());
-    Module = LoadLibraryW(L"mmdevapi.dll");
+    Module = LoadLibraryW(L"audioses.dll");
     Host = Module ? (PAUDIO_ENGINE_HOST_ROUTINE)GetProcAddress(Module, AUDIO_ENGINE_HOST_ENTRY) : NULL;
     if (!Host)
     {

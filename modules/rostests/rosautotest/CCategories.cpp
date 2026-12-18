@@ -265,7 +265,6 @@ static const CATEGORY_RULE Rules[] =
     { "kmtest", "*", "kernel:misc" },
     { "msacm32_winetest", "*", "audio:codecs" },
     { "mmdevapi_apitest", "*", "audio:coreaudio" },
-    { "mmdevapi_winetest", "*", "audio:coreaudio" },
     { "dmusic_winetest", "*", "audio:dsound" },
     { "dsound_winetest", "*", "audio:dsound" },
     { "winmm_winetest", "*", "audio:winmm" },

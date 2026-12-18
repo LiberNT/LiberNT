@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "dll/win32/mmdevapi/reactos_render_engine.c"
+#include "dll/win32/audioses/reactos_render_engine.c"
 #include <hostcheck.h>
 
 #define RATE 48000
