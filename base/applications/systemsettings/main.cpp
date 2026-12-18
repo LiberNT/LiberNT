@@ -2428,7 +2428,7 @@ private:
         TextColumn(row, where, rc, control, &textLeft, &textRight);
         canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
         SetBkMode(canvas.Dc(), TRANSPARENT);
-        DrawRowText(canvas.Dc(), row, where, rc, textLeft, textRight, title, detail);
+        DrawRowText(canvas, row, where, rc, textLeft, textRight, title, detail);
     }
 
     void PaintGalleryRings(Canvas &canvas, const SettingRow &row, const RowPlace &where)
@@ -2806,32 +2806,30 @@ private:
         return (int)WrapLines(text, m_Theme.Font(style), max(1, right - left)).size();
     }
 
-    int DrawLines(HDC hdc, const std::wstring &text, TextStyle style, int lineHeight, int left, int top, int right,
-                  COLORREF color)
+    int DrawLines(Canvas &canvas, const std::wstring &text, TextStyle style, int lineHeight, int left, int top,
+                  int right, COLORREF color)
     {
         std::vector<std::wstring> lines = WrapLines(text, m_Theme.Font(style), max(1, right - left));
-        HGDIOBJ old = SelectObject(hdc, m_Theme.Font(style));
 
-        SetTextColor(hdc, color);
         for (size_t i = 0; i < lines.size(); i++)
         {
             RECT line = { left, top + (int)i * lineHeight, right, top + (int)(i + 1) * lineHeight };
 
-            ::DrawTextW(hdc, lines[i].c_str(), (int)lines[i].length(), &line,
-                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS | DT_NOPREFIX);
+            canvas.Text(lines[i].c_str(), line, m_Theme.Font(style), color,
+                        DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
         }
-        SelectObject(hdc, old);
         return (int)lines.size() * lineHeight;
     }
 
-    void DrawRowText(HDC hdc, const SettingRow &row, const RowPlace &where, const RECT &rc, int left, int right,
+    void DrawRowText(Canvas &canvas, const SettingRow &row, const RowPlace &where, const RECT &rc, int left, int right,
                      COLORREF title, COLORREF detail)
     {
         int top = TextTop(rc, row, where);
 
-        top += DrawLines(hdc, row.Title, TextStyle::Body, m_Theme.Scale(20), left, top, right, title);
+        top += DrawLines(canvas, row.Title, TextStyle::Body, m_Theme.Scale(20), left, top, right, title);
         if (!row.Detail.empty())
-            DrawLines(hdc, row.Detail, TextStyle::Caption, m_Theme.Scale(16), left, top + m_Theme.Scale(1), right, detail);
+            DrawLines(canvas, row.Detail, TextStyle::Caption, m_Theme.Scale(16), left, top + m_Theme.Scale(1), right,
+                      detail);
     }
 
     void PaintRowCard(Gdiplus::Graphics &graphics, const RowPlace &where, const RECT &rc, COLORREF fill)
@@ -3066,10 +3064,10 @@ private:
         }
         canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
         SetBkMode(canvas.Dc(), TRANSPARENT);
-        top += DrawLines(canvas.Dc(), row.Title, TextStyle::Subtitle, m_Theme.Scale(28), hero.Text.left, top,
+        top += DrawLines(canvas, row.Title, TextStyle::Subtitle, m_Theme.Scale(28), hero.Text.left, top,
                          hero.Text.right, c.Text);
         if (!row.Detail.empty())
-            DrawLines(canvas.Dc(), row.Detail, TextStyle::Body, m_Theme.Scale(20), hero.Text.left, top, hero.Text.right,
+            DrawLines(canvas, row.Detail, TextStyle::Body, m_Theme.Scale(20), hero.Text.left, top, hero.Text.right,
                       c.TextSecondary);
     }
 
@@ -3098,10 +3096,10 @@ private:
             canvas.Icon(tile.Icon, glyph, c.Link);
         canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
         SetBkMode(canvas.Dc(), TRANSPARENT);
-        DrawLines(canvas.Dc(), tile.Title, TextStyle::BodyStrong, m_Theme.Scale(20), left, top,
+        DrawLines(canvas, tile.Title, TextStyle::BodyStrong, m_Theme.Scale(20), left, top,
                   rc.right - m_Theme.Scale(14), c.Text);
         if (!tile.Detail.empty())
-            DrawLines(canvas.Dc(), tile.Detail, TextStyle::Caption, m_Theme.Scale(16), left, top + title,
+            DrawLines(canvas, tile.Detail, TextStyle::Caption, m_Theme.Scale(16), left, top + title,
                       rc.right - m_Theme.Scale(14), c.TextSecondary);
         if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
         {
@@ -3364,7 +3362,7 @@ private:
             FillRoundSmooth(canvas.Dc(), rc, m_Theme.ScaleF(8.0f), PaneHover());
         SetBkMode(canvas.Dc(), TRANSPARENT);
         InflateRect(&text, -m_Theme.Scale(8), 0);
-        DrawLabel(canvas.Dc(), title, text, m_Theme.Font(TextStyle::Title), hot ? c.Text : c.TextSecondary,
+        DrawLabel(canvas, title, text, m_Theme.Font(TextStyle::Title), hot ? c.Text : c.TextSecondary,
                   DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
         if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
         {
@@ -4327,13 +4325,9 @@ private:
         return DefSubclassProc(hwnd, msg, wParam, lParam);
     }
 
-    void DrawLabel(HDC hdc, const std::wstring &text, RECT rc, HFONT font, COLORREF color, UINT format)
+    void DrawLabel(Canvas &canvas, const std::wstring &text, RECT rc, HFONT font, COLORREF color, UINT format)
     {
-        HGDIOBJ old = SelectObject(hdc, font);
-
-        SetTextColor(hdc, color);
-        ::DrawTextW(hdc, text.c_str(), (int)text.length(), &rc, format | DT_NOPREFIX);
-        SelectObject(hdc, old);
+        canvas.Text(text.c_str(), rc, font, color, format);
     }
 
     void DrawRowButton(int index, const DRAWITEMSTRUCT *item)
@@ -4409,12 +4403,12 @@ private:
         {
             int width = min(MeasureWidth(row.Value, m_Theme.Font(TextStyle::Body)), (right - left) / 2);
             SetRect(&text, right - width, rc.top, right, rc.bottom);
-            DrawLabel(hdc, row.Value, text, m_Theme.Font(TextStyle::Body), detail,
+            DrawLabel(canvas, row.Value, text, m_Theme.Font(TextStyle::Body), detail,
                      DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
             right -= width + m_Theme.Scale(16);
         }
         TextColumn(row, where, rc, RECT{ 0, 0, 0, 0 }, &left, &right);
-        DrawRowText(hdc, row, where, rc, left, right, title, detail);
+        DrawRowText(canvas, row, where, rc, left, right, title, detail);
         if ((item->itemState & ODS_FOCUS) && !(item->itemState & ODS_NOFOCUSRECT))
         {
             RECT focus = rc;

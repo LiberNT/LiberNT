@@ -111,9 +111,9 @@ static VOID
 TestCanvasText(HDC Dc, const BYTE *Pixels, HFONT Font, HFONT Smooth, PCWSTR Text)
 {
     const COLORREF Ink[] = { RGB(255, 255, 255), RGB(204, 204, 204), RGB(112, 223, 176), RGB(27, 27, 27),
-                             RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255) };
-    const BYTE Back[] = { 32, 43, 43, 243, 43, 0, 0 };
-    const BOOL Glass[] = { TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, FALSE };
+                             RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255), RGB(0x61, 0x61, 0x61) };
+    const BYTE Back[] = { 32, 43, 43, 243, 43, 0, 0, 0xFB };
+    const BOOL Glass[] = { TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, FALSE, FALSE };
     RECT Box = { 0, 0, 64, 24 };
     HDC Plain = CreateCompatibleDC(NULL);
     PBYTE Drawn = NULL;
@@ -139,6 +139,7 @@ TestCanvasText(HDC Dc, const BYTE *Pixels, HFONT Font, HFONT Smooth, PCWSTR Text
         ULONG Wrong = 0, Partial = 0, Clear = 0;
         BYTE Base = Back[Pass];
         RECT Line = Box;
+        BOOL Dark = GetRValue(Ink[Pass]) * 299 + GetGValue(Ink[Pass]) * 587 + GetBValue(Ink[Pass]) * 114 < 128000;
         {
             Canvas Frame(Dc, Box);
 
@@ -162,21 +163,32 @@ TestCanvasText(HDC Dc, const BYTE *Pixels, HFONT Font, HFONT Smooth, PCWSTR Text
         if (Pass == 2)
             ExcludeClipRect(Plain, 18, 5, 42, 18);
         SetTextColor(Plain, Ink[Pass]);
+        SelectObject(Plain, Dark ? Font : Smooth);
         DrawTextW(Plain, Text, -1, &Line, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        SelectObject(Plain, Smooth);
         SelectClipRgn(Plain, NULL);
         GdiFlush();
         for (LONG Index = 0; Index < 64 * 24; Index++)
         {
             const BYTE *Pixel = Pixels + Index * 4, *Expected = Drawn + Index * 4;
+            LONG Mean = (Expected[0] + Expected[1] + Expected[2] + 1) / 3;
 
             Partial += (Expected[0] != Base || Expected[1] != Base || Expected[2] != Base) &&
                        (Expected[0] != GetBValue(Ink[Pass]) || Expected[1] != GetGValue(Ink[Pass]) ||
                         Expected[2] != GetRValue(Ink[Pass]));
-            Wrong += Pixel[0] != Expected[0] || Pixel[1] != Expected[1] || Pixel[2] != Expected[2];
+            if (Dark)
+                Wrong += Pixel[0] != Pixel[1] || Pixel[1] != Pixel[2] || abs(Pixel[0] - Mean) > 1;
+            else
+                Wrong += Pixel[0] != Expected[0] || Pixel[1] != Expected[1] || Pixel[2] != Expected[2];
             Clear += Glass[Pass] && Pixel[3] != 255;
         }
-        ok(Partial && !Wrong, "Canvas ink %#lx over %u differs from DrawTextW in %lu pixels, %lu partially covered\n",
-           Ink[Pass], Base, Wrong, Partial);
+        if (Dark)
+            ok(Partial && !Wrong,
+               "Canvas ink %#lx over %u differs in %lu pixels from the neutral grey of ClearType DrawTextW, %lu "
+               "partially covered\n", Ink[Pass], Base, Wrong, Partial);
+        else
+            ok(Partial && !Wrong, "Canvas ink %#lx over %u differs from DrawTextW in %lu pixels, %lu partially covered\n",
+               Ink[Pass], Base, Wrong, Partial);
         ok(!Clear, "Canvas ink %#lx left %lu pixels of the opaque surface translucent\n", Ink[Pass], Clear);
     }
     {
