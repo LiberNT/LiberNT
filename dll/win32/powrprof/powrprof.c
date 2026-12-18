@@ -122,11 +122,11 @@ static const WCHAR szPersonality[] = L"Personality";
 static const WCHAR szDeleted[] = L"Deleted";
 static const POWRPROF_SCHEME_DEFAULTS PowrProfSchemes[] =
 {
-    {&GUID_TYPICAL_POWER_SAVINGS, 0, 5, 5, 100, 100, 33, 50, 600, 300, 1800, 900, 1200, 600,
+    {&GUID_TYPICAL_POWER_SAVINGS, 0, 5, 5, 100, 100, 33, 50, 0, 0, 0, 0, 1200, 600,
      L"Balanced", L"Automatically balances performance with energy consumption on capable hardware."},
-    {&GUID_MAX_POWER_SAVINGS, 5, 5, 5, 100, 100, 60, 60, 300, 120, 900, 600, 1200, 300,
+    {&GUID_MAX_POWER_SAVINGS, 5, 5, 5, 100, 100, 60, 60, 0, 0, 0, 0, 1200, 300,
      L"Power saver", L"Saves energy by reducing your computer's performance where possible."},
-    {&GUID_MIN_POWER_SAVINGS, 4, 100, 5, 100, 100, 0, 0, 900, 600, 0, 0, 1200, 1200,
+    {&GUID_MIN_POWER_SAVINGS, 4, 100, 5, 100, 100, 0, 0, 0, 0, 0, 0, 1200, 1200,
      L"High performance", L"Favors performance, but may use more energy."}
 };
 

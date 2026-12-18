@@ -1926,16 +1926,19 @@ static HRESULT graph_start(struct filter_graph *graph, REFERENCE_TIME stream_sta
 
     if (!stream_start && graph->refClock)
     {
-        IReferenceClock_GetTime(graph->refClock, &graph->stream_start);
-        stream_start = graph->stream_start - graph->stream_elapsed;
-        /* Delay presentation time by 200 ms, to give filters time to
-         * initialize. */
-        stream_start += 200 * 10000;
+        IReferenceClock_GetTime(graph->refClock, &stream_start);
+        /* The stream starts 10 ms after the clock time of Run. */
+        stream_start += 10 * 10000 - graph->stream_elapsed;
+        graph->stream_start = stream_start;
     }
     else if (!graph->refClock)
     {
         if (!stream_start)
             stream_start = 100 * 10000 - graph->stream_elapsed;
+        graph->stream_start = stream_start;
+    }
+    else
+    {
         graph->stream_start = stream_start;
     }
 
@@ -2573,8 +2576,7 @@ static HRESULT WINAPI MediaSeeking_GetStopPosition(IMediaSeeking *iface, LONGLON
 static HRESULT WINAPI MediaSeeking_GetCurrentPosition(IMediaSeeking *iface, LONGLONG *current)
 {
     struct filter_graph *graph = impl_from_IMediaSeeking(iface);
-    LONGLONG ret = graph->current_pos;
-    LONGLONG filter_current, offset;
+    LONGLONG filter_current, offset, ret;
     struct filter *filter;
 
     TRACE("graph %p, current %p.\n", graph, current);
@@ -2584,13 +2586,15 @@ static HRESULT WINAPI MediaSeeking_GetCurrentPosition(IMediaSeeking *iface, LONG
 
     EnterCriticalSection(&graph->cs);
 
+    ret = graph->current_pos;
+
     if (graph->state == State_Running && !graph->needs_async_run && graph->refClock)
     {
         REFERENCE_TIME time;
         IReferenceClock_GetTime(graph->refClock, &time);
         if (time)
         {
-            ret += time - graph->stream_start;
+            ret += max(time - graph->stream_start, 0) - graph->stream_elapsed;
             if (ret > graph->stream_stop)
                 ret = graph->stream_stop;
         }
@@ -5442,10 +5446,13 @@ static void graph_update_positions(struct filter_graph *graph)
 {
     if (graph->state == State_Running && !graph->needs_async_run && graph->refClock)
     {
-        REFERENCE_TIME time;
+        REFERENCE_TIME time, elapsed;
         IReferenceClock_GetTime(graph->refClock, &time);
-        graph->stream_elapsed += time - graph->stream_start;
-        graph->current_pos += graph->stream_elapsed;
+        elapsed = max(time - graph->stream_start, 0);
+        graph->current_pos += elapsed - graph->stream_elapsed;
+        graph->stream_elapsed = elapsed;
+        if (graph->current_pos > graph->stream_stop)
+            graph->current_pos = graph->stream_stop;
     }
 }
 

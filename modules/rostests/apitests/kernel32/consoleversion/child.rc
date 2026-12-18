@@ -1,0 +1,9 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Embed the Windows 10 manifest in the console version test application.
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <winuser.h>
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "../xmlns.manifest"

@@ -10,3 +10,14 @@ host_c_test(NAME win32k.boot_display_window SOURCE t_boot_display_window.c COMPO
 host_c_test(NAME win32k.region_count SOURCE t_region_count.c COMPONENT win32k)
 host_c_test(NAME win32k.system_menu_bar SOURCE t_system_menu_bar.c COMPONENT win32k)
 host_c_test(NAME win32k.desktop_assistance_key SOURCE t_desktop_assistance_key.c COMPONENT win32k)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/mouse.c
+    BLOCKS "#define MOUSE_CURVE_POINTS" "static LONGLONG gMouseAccelRemainder"
+    FUNCTIONS IntMouseAccelApplyGain IntApplyMouseAcceleration)
+add_executable(win32k_mouse_accel t_mouse_accel.c ${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h)
+target_compile_options(win32k_mouse_accel PRIVATE -std=gnu11 -g -O1 -Wall -fsanitize=undefined -fno-sanitize-recover=undefined
+                       -fno-omit-frame-pointer)
+target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
+target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
+set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
