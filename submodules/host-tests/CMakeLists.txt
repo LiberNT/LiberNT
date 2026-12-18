@@ -76,6 +76,7 @@ option(HOST_TEST_WDF01000 "Build the KMDF framework host tests" ON)
 option(HOST_TEST_VIDEOPRT "Build native video port tests" ON)
 option(HOST_TEST_HDAUDIO "Build native HD Audio driver tests" ON)
 option(HOST_TEST_NETIO "Build native network I/O tests" ON)
+option(HOST_TEST_MSAFD "Build native socket provider tests" ON)
 option(HOST_TEST_SFFDISK "Build native SD storage driver tests" ON)
 option(HOST_TEST_SDPORT "Build the SD port driver host tests" ON)
 option(HOST_TEST_NFS "Build native NFS redirector tests" ON)
@@ -249,6 +250,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_NETIO)
     add_subdirectory(netio)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MSAFD)
+    add_subdirectory(msafd)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SFFDISK)
