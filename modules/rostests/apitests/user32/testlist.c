@@ -91,6 +91,7 @@ extern void func_EditCreationTitle(void);
 extern void func_DisplayConfigTarget(void);
 extern void func_EnumDisplaySettings(void);
 extern void func_ForegroundAfterClick(void);
+extern void func_ForegroundLockClick(void);
 extern void func_ForegroundAfterHide(void);
 extern void func_FindWindowExBadName(void);
 extern void func_ForegroundConsoleMessageBox(void);
@@ -127,8 +128,10 @@ extern void func_GuiThreadConversion(void);
 extern void func_GhostWindow(void);
 extern void func_GW_ENABLEDPOPUP(void);
 extern void func_HiddenChildWindowPos(void);
+extern void func_HiddenTopmostActivation(void);
 extern void func_ImeWindow(void);
 extern void func_ImeWindowZOrder(void);
+extern void func_HookEntry(void);
 extern void func_InitializeLpkHooks(void);
 extern void func_KeyboardAttachedThread(void);
 extern void func_InjectTouchInput(void);
@@ -265,6 +268,7 @@ extern void func_UpdateRegion(void);
 extern void func_UserHandleGrantAccess(void);
 extern void func_VirtualKey(void);
 extern void func_WaitForInputIdle(void);
+extern void func_WaitWinEvent(void);
 extern void func_WindowBand(void);
 extern void func_WindowStationErrors(void);
 extern void func_WindowStationNull(void);
@@ -367,6 +371,7 @@ const struct test winetest_testlist[] =
     { "DisplayConfigTarget", func_DisplayConfigTarget },
     { "EnumDisplaySettings", func_EnumDisplaySettings },
     { "ForegroundAfterClick", func_ForegroundAfterClick },
+    { "ForegroundLockClick", func_ForegroundLockClick },
     { "ForegroundAfterHide", func_ForegroundAfterHide },
     { "FindWindowExBadName", func_FindWindowExBadName },
     { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },
@@ -403,8 +408,10 @@ const struct test winetest_testlist[] =
     { "GhostWindow", func_GhostWindow },
     { "GW_ENABLEDPOPUP", func_GW_ENABLEDPOPUP },
     { "HiddenChildWindowPos", func_HiddenChildWindowPos },
+    { "HiddenTopmostActivation", func_HiddenTopmostActivation },
     { "ImeWindow", func_ImeWindow },
     { "ImeWindowZOrder", func_ImeWindowZOrder },
+    { "HookEntry", func_HookEntry },
     { "InitializeLpkHooks", func_InitializeLpkHooks },
     { "KeyboardAttachedThread", func_KeyboardAttachedThread },
     { "InjectTouchInput", func_InjectTouchInput },
@@ -541,6 +548,7 @@ const struct test winetest_testlist[] =
     { "UserHandleGrantAccess", func_UserHandleGrantAccess },
     { "VirtualKey", func_VirtualKey },
     { "WaitForInputIdle", func_WaitForInputIdle },
+    { "WaitWinEvent", func_WaitWinEvent },
     { "WindowBand", func_WindowBand },
     { "WindowStationErrors", func_WindowStationErrors },
     { "WindowStationNull", func_WindowStationNull },

@@ -1,0 +1,9 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Embed the private assembly manifest.
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <winuser.h>
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "dep.manifest"

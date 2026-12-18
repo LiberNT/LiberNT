@@ -996,7 +996,7 @@ USBPORT_ClosePipe(IN PUSBPORT_DEVICE_HANDLE DeviceHandle,
 
         if (InterlockedIncrement(&Endpoint->LockCounter))
             IsReady = FALSE;
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
 
         if (IsReady == TRUE)
             break;
@@ -1805,7 +1805,7 @@ USBPORT_ReopenPipe(IN PDEVICE_OBJECT FdoDevice,
         if (!InterlockedIncrement(&Endpoint->LockCounter))
             break;
 
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
         USBPORT_Wait(FdoDevice, 1);
     }
 
@@ -1838,7 +1838,7 @@ USBPORT_ReopenPipe(IN PDEVICE_OBJECT FdoDevice,
         }
         if (State != USBPORT_ENDPOINT_REMOVE)
         {
-            InterlockedDecrement(&Endpoint->LockCounter);
+            USBPORT_ReleaseEndpointLock(Endpoint);
             return STATUS_IO_TIMEOUT;
         }
     }
@@ -1932,7 +1932,7 @@ USBPORT_ReopenPipe(IN PDEVICE_OBJECT FdoDevice,
         KeReleaseSpinLock(&Endpoint->EndpointSpinLock, Endpoint->EndpointOldIrql);
     }
 
-    InterlockedDecrement(&Endpoint->LockCounter);
+    USBPORT_ReleaseEndpointLock(Endpoint);
 
     return Status;
 }
@@ -1944,33 +1944,98 @@ USBPORT_FlushClosedEndpointList(IN PDEVICE_OBJECT FdoDevice)
     PUSBPORT_DEVICE_EXTENSION  FdoExtension;
     KIRQL OldIrql;
     PLIST_ENTRY ClosedList;
+    PLIST_ENTRY Entry;
+    LIST_ENTRY Endpoints;
     PUSBPORT_ENDPOINT Endpoint;
+    BOOLEAN IsRetry = FALSE;
 
     DPRINT_CORE("USBPORT_FlushClosedEndpointList: ... \n");
 
     FdoExtension = FdoDevice->DeviceExtension;
+    InitializeListHead(&Endpoints);
 
     KeAcquireSpinLock(&FdoExtension->EndpointClosedSpinLock, &OldIrql);
     ClosedList = &FdoExtension->EndpointClosedList;
 
     while (!IsListEmpty(ClosedList))
     {
-        Endpoint = CONTAINING_RECORD(ClosedList->Flink,
-                                     USBPORT_ENDPOINT,
-                                     CloseLink);
-
-        RemoveHeadList(ClosedList);
-        Endpoint->CloseLink.Flink = NULL;
-        Endpoint->CloseLink.Blink = NULL;
-
-        KeReleaseSpinLock(&FdoExtension->EndpointClosedSpinLock, OldIrql);
-
-        USBPORT_DeleteEndpoint(FdoDevice, Endpoint);
-
-        KeAcquireSpinLock(&FdoExtension->EndpointClosedSpinLock, &OldIrql);
+        Entry = RemoveHeadList(ClosedList);
+        InsertTailList(&Endpoints, Entry);
     }
 
     KeReleaseSpinLock(&FdoExtension->EndpointClosedSpinLock, OldIrql);
+
+    while (!IsListEmpty(&Endpoints))
+    {
+        Endpoint = CONTAINING_RECORD(RemoveHeadList(&Endpoints),
+                                     USBPORT_ENDPOINT,
+                                     CloseLink);
+
+        Endpoint->CloseLink.Flink = NULL;
+        Endpoint->CloseLink.Blink = NULL;
+
+        if (USBPORT_DeleteEndpoint(FdoDevice, Endpoint))
+            continue;
+
+        /* A refused endpoint waits for this thread to empty WorkerList, or was released before it was queued again */
+        KeAcquireSpinLock(&FdoExtension->EndpointListSpinLock, &OldIrql);
+        if ((Endpoint->WorkerLink.Flink && Endpoint->WorkerLink.Blink) ||
+            (ReadAcquire(&Endpoint->LockCounter) == -1 && ReadAcquire(&Endpoint->TimeoutPin) == 0))
+        {
+            IsRetry = TRUE;
+        }
+        KeReleaseSpinLock(&FdoExtension->EndpointListSpinLock, OldIrql);
+    }
+
+    if (IsRetry)
+        USBPORT_SignalWorkerThread(FdoDevice);
+}
+
+static
+VOID
+USBPORT_SignalClosedEndpoints(IN PDEVICE_OBJECT FdoDevice)
+{
+    PUSBPORT_DEVICE_EXTENSION FdoExtension;
+    BOOLEAN IsClosed;
+    KIRQL OldIrql;
+
+    FdoExtension = FdoDevice->DeviceExtension;
+
+    KeAcquireSpinLock(&FdoExtension->EndpointClosedSpinLock, &OldIrql);
+    IsClosed = !IsListEmpty(&FdoExtension->EndpointClosedList);
+    KeReleaseSpinLock(&FdoExtension->EndpointClosedSpinLock, OldIrql);
+
+    if (IsClosed)
+        USBPORT_SignalWorkerThread(FdoDevice);
+}
+
+VOID
+NTAPI
+USBPORT_ReleaseEndpointLock(IN PUSBPORT_ENDPOINT Endpoint)
+{
+    PDEVICE_OBJECT FdoDevice = Endpoint->FdoDevice;
+    LONG LockCounter;
+
+    LockCounter = InterlockedDecrement(&Endpoint->LockCounter);
+    ASSERT(LockCounter >= -1);
+
+    /* The endpoint can be deleted as soon as it is free, so only the controller is used from here */
+    if (LockCounter == -1)
+        USBPORT_SignalClosedEndpoints(FdoDevice);
+}
+
+VOID
+NTAPI
+USBPORT_ReleaseEndpointPin(IN PUSBPORT_ENDPOINT Endpoint)
+{
+    PDEVICE_OBJECT FdoDevice = Endpoint->FdoDevice;
+    LONG TimeoutPin;
+
+    TimeoutPin = InterlockedDecrement(&Endpoint->TimeoutPin);
+    ASSERT(TimeoutPin >= 0);
+
+    if (TimeoutPin == 0)
+        USBPORT_SignalClosedEndpoints(FdoDevice);
 }
 
 VOID
@@ -2483,7 +2548,7 @@ USBPORT_EndpointWorker(IN PUSBPORT_ENDPOINT Endpoint,
     {
         if (InterlockedIncrement(&Endpoint->LockCounter))
         {
-            InterlockedDecrement(&Endpoint->LockCounter);
+            USBPORT_ReleaseEndpointLock(Endpoint);
             DPRINT_CORE("USBPORT_EndpointWorker: LockCounter > 0\n");
             return TRUE;
         }
@@ -2496,7 +2561,7 @@ USBPORT_EndpointWorker(IN PUSBPORT_ENDPOINT Endpoint,
     if (USBPORT_GetEndpointState(Endpoint) == USBPORT_ENDPOINT_CLOSED)
     {
         KeReleaseSpinLockFromDpcLevel(&Endpoint->EndpointSpinLock);
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
         DPRINT_CORE("USBPORT_EndpointWorker: State == USBPORT_ENDPOINT_CLOSED. return FALSE\n");
         return FALSE;
     }
@@ -2551,7 +2616,7 @@ USBPORT_EndpointWorker(IN PUSBPORT_ENDPOINT Endpoint,
 
         KeReleaseSpinLockFromDpcLevel(&FdoExtension->EndpointListSpinLock);
 
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
         DPRINT_CORE("USBPORT_EndpointWorker: State == USBPORT_ENDPOINT_REMOVE. return FALSE\n");
         return FALSE;
     }
@@ -2580,7 +2645,7 @@ USBPORT_EndpointWorker(IN PUSBPORT_ENDPOINT Endpoint,
 
             USBPORT_FlushAbortList(Endpoint);
 
-            InterlockedDecrement(&Endpoint->LockCounter);
+            USBPORT_ReleaseEndpointLock(Endpoint);
             DPRINT_CORE("USBPORT_EndpointWorker: return FALSE\n");
             return FALSE;
         }
@@ -2604,7 +2669,7 @@ USBPORT_EndpointWorker(IN PUSBPORT_ENDPOINT Endpoint,
                     Endpoint, Endpoint->StateLast, Endpoint->StateNext);
             Endpoint->StateNext = Endpoint->StateLast;
             KeReleaseSpinLockFromDpcLevel(&Endpoint->StateChangeSpinLock);
-            InterlockedDecrement(&Endpoint->LockCounter);
+            USBPORT_ReleaseEndpointLock(Endpoint);
             return FALSE;
         }
 
@@ -2628,7 +2693,7 @@ USBPORT_EndpointWorker(IN PUSBPORT_ENDPOINT Endpoint,
             }
 
             USBPORT_FlushAbortList(Endpoint);
-            InterlockedDecrement(&Endpoint->LockCounter);
+            USBPORT_ReleaseEndpointLock(Endpoint);
             return FALSE;
         }
 
@@ -2636,7 +2701,7 @@ USBPORT_EndpointWorker(IN PUSBPORT_ENDPOINT Endpoint,
         DPRINT("USBPORT_EndpointWorker: Endpoint=%p state mismatch State=%lu StateNext=%lu - deferring\n",
                 Endpoint, EndpointState, Endpoint->StateNext);
         KeReleaseSpinLockFromDpcLevel(&Endpoint->StateChangeSpinLock);
-        InterlockedDecrement(&Endpoint->LockCounter);
+        USBPORT_ReleaseEndpointLock(Endpoint);
 
         DPRINT_CORE("USBPORT_EndpointWorker: return TRUE\n");
         return TRUE;
@@ -2646,7 +2711,7 @@ USBPORT_EndpointWorker(IN PUSBPORT_ENDPOINT Endpoint,
 
     USBPORT_FlushAbortList(Endpoint);
 
-    InterlockedDecrement(&Endpoint->LockCounter);
+    USBPORT_ReleaseEndpointLock(Endpoint);
     DPRINT_CORE("USBPORT_EndpointWorker: return FALSE\n");
     return FALSE;
 }

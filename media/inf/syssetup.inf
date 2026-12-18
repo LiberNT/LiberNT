@@ -24,10 +24,10 @@ scsi.inf
 unknown.inf
 usbport.inf
 volume.inf
-audio.inf
 c_extension.inf
 c_firmware.inf
 c_image.inf
+c_media.inf
 c_smartcardreader.inf
 c_swcomponent.inf
 c_wpd.inf
@@ -76,6 +76,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,mp3dmod.dll,1
 11,,msvproc.dll,1
 11,,mmdevapi.dll,1
+11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mshtml.dll,3
 11,,msisip.dll,1
@@ -150,7 +151,6 @@ RegisterDlls = Wow64RegisterDlls
 11,,inseng.dll,1
 11,,itss.dll,1
 11,,jscript.dll,1
-;11,,ksproxy.ax,1
 11,,mlang.dll,1
 11,,mmcshext.dll,1
 11,,mf.dll,1
@@ -164,6 +164,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,mfreadwrite.dll,1
 11,,mfsrcsnk.dll,1
 11,,mmdevapi.dll,1
+11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mscoree.dll,1
 11,,msdaps.dll,1
@@ -187,7 +188,6 @@ RegisterDlls = Wow64RegisterDlls
 11,,windows.networking.connectivity.dll,1
 11,,windows.networking.hostname.dll,1
 11,,netshell.dll,1
-11,,ntobjshex.dll,1
 11,,objsel.dll,1
 11,,oleacc.dll,1
 11,,opcservices.dll,1
@@ -271,6 +271,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,mp3dmod.dll,1
 11,,msvproc.dll,1
 11,,mmdevapi.dll,1
+11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mshtml.dll,3
 11,,msisip.dll,1

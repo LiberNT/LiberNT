@@ -122,11 +122,11 @@ TestWindow(HWND Dialog)
     }
     List = GetDlgItem(Dialog, 1113);
     Value = SendMessageW((HWND)SendMessageW(List, LVM_GETHEADER, 0, 0), HDM_GETITEMCOUNT, 0, 0);
-    ok(Value == 4, "the list has %Id columns\n", Value);
+    ok(Value == 4, "the list has %Id columns\n", (INT_PTR)Value);
     Value = SendMessageW(List, LVM_GETITEMCOUNT, 0, 0);
-    ok(Value >= 1, "the list has %Id drives\n", Value);
+    ok(Value >= 1, "the list has %Id drives\n", (INT_PTR)Value);
     Value = SendMessageW(List, LVM_GETSELECTEDCOUNT, 0, 0);
-    ok(Value == 1, "%Id drives are selected\n", Value);
+    ok(Value == 1, "%Id drives are selected\n", (INT_PTR)Value);
 }
 
 START_TEST(window)

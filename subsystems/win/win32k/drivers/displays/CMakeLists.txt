@@ -1,12 +1,4 @@
 
-if(REACTOS_USE_WDDM)
-    add_subdirectory(cdd)
-endif()
+add_subdirectory(cdd)
 add_subdirectory(discdd)
 add_subdirectory(framebuf)
-if((ARCH STREQUAL "arm64") AND RPI5_SUPPORT)
-    add_subdirectory(rpi5vc4)
-endif()
-if(NOT ARCH STREQUAL "riscv64" AND NOT ARCH STREQUAL "ppc")
-    add_subdirectory(vga)
-endif()

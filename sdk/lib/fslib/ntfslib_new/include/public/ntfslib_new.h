@@ -161,7 +161,8 @@ typedef NtfsVolume* PNtfsVolume;
 #define NTFS_AUTOMATIC_TIMESTAMP_FIELDS \
     (NTFS_BASIC_INFO_LAST_ACCESS_TIME | \
      NTFS_BASIC_INFO_LAST_WRITE_TIME | \
-     NTFS_BASIC_INFO_CHANGE_TIME)
+     NTFS_BASIC_INFO_CHANGE_TIME | \
+     NTFS_BASIC_INFO_FILE_ATTRIBUTES)
 
 /*
  * Platform-neutral directory result. Lengths are counts of UTF-16 code
@@ -444,6 +445,15 @@ NtfsFileRecordDeferFileNameUpdates(
 
 NTSTATUS
 NtfsFileRecordFlushFileNameUpdates(
+    _In_ NtfsFileRecord *FileRecord);
+
+/* TRUE when the times or attributes in the names of the file differ from those of the file itself. */
+BOOLEAN
+NtfsFileRecordNamesAreOutdated(
+    _In_ NtfsFileRecord *FileRecord);
+
+NTSTATUS
+NtfsFileRecordRefreshNames(
     _In_ NtfsFileRecord *FileRecord);
 
 NTSTATUS
@@ -952,6 +962,8 @@ NtfsMasterFileTableCreateFileEx(
     _In_ ULONG QueryLength,
     _In_ BOOLEAN IsDirectory,
     _In_ ULONG FileAttributes,
+    _In_opt_ PCWSTR ShortName,
+    _In_ ULONG ShortNameLength,
     _In_opt_ const UCHAR* SecurityDescriptor,
     _In_ ULONG SecurityDescriptorLength,
     _Out_ PNtfsFileRecord* File);
