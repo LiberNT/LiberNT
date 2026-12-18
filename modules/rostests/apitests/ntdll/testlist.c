@@ -115,6 +115,7 @@ extern void func_RtlVirtualUnwindEcContext(void);
 extern void func_InstructionCacheMigration(void);
 #endif
 extern void func_NtCreateFile(void);
+extern void func_NtDeleteReadOnly(void);
 extern void func_NtCreateTrailingSlash(void);
 extern void func_NtDeleteFile(void);
 extern void func_NtCreateKey(void);
@@ -481,6 +482,7 @@ const struct test winetest_testlist[] =
     { "InstructionCacheMigration",      func_InstructionCacheMigration },
 #endif
     { "NtCreateFile",                   func_NtCreateFile },
+    { "NtDeleteReadOnly",               func_NtDeleteReadOnly },
     { "NtCreateTrailingSlash",          func_NtCreateTrailingSlash },
     { "NtDeleteFile",                   func_NtDeleteFile },
     { "NtCreateKey",                    func_NtCreateKey },
