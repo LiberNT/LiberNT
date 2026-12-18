@@ -18662,6 +18662,7 @@ static void launch_test_process(const char *name, const char *test_name)
 struct uia_hwnd_tree_windows
 {
     HANDLE ready;
+    HANDLE stop;
     HWND parent;
     HWND child_first;
     HWND child_hidden;
@@ -18707,10 +18708,18 @@ static DWORD WINAPI uia_hwnd_tree_window_thread(void *arg)
 
     SetEvent(wnds->ready);
 
-    while (GetMessageW(&msg, NULL, 0, 0) > 0)
+    for (;;)
     {
-        TranslateMessage(&msg);
-        DispatchMessageW(&msg);
+        DWORD res = MsgWaitForMultipleObjects(1, &wnds->stop, FALSE, INFINITE, QS_ALLINPUT);
+
+        if (res != WAIT_OBJECT_0 + 1)
+            break;
+
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
     }
 
     DestroyWindow(wnds->owned_last);
@@ -18870,7 +18879,10 @@ static void test_uia_string_condition(void)
     HRESULT hr;
     int i;
 
-    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(hr == S_OK, "CoInitializeEx: unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
 
     initialize_provider(&Provider, ProviderOptions_ServerSideProvider, NULL, TRUE);
     node = NULL;
@@ -18967,13 +18979,17 @@ static void test_uia_hwnd_tree(void)
     IUIAutomation *uia_iface = NULL;
     HWND expected[4], hwnds[8], hwnd;
     HANDLE thread = NULL;
-    DWORD tid = 0, wait;
-    BOOL ret, windows_ok;
+    DWORD wait;
+    BOOL windows_ok;
     int expected_count = ARRAY_SIZE(expected), max_hwnds = ARRAY_SIZE(hwnds), count, i;
     HRESULT hr;
     VARIANT v;
 
-    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    ok(hr == S_OK, "CoInitializeEx: unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
     hr = CoCreateInstance(&CLSID_CUIAutomation, NULL, CLSCTX_INPROC_SERVER, &IID_IUIAutomation,
             (void **)&uia_iface);
     ok(hr == S_OK, "Failed to create IUIAutomation interface, hr %#lx\n", hr);
@@ -18987,15 +19003,14 @@ static void test_uia_hwnd_tree(void)
     memset(&wnds, 0, sizeof(wnds));
     wnds.ready = CreateEventW(NULL, FALSE, FALSE, NULL);
     ok(!!wnds.ready, "Failed to create the ready event, error %lu.\n", GetLastError());
-    if (!wnds.ready)
-        goto done;
-    thread = CreateThread(NULL, 0, uia_hwnd_tree_window_thread, &wnds, 0, &tid);
+    wnds.stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(!!wnds.stop, "Failed to create the stop event, error %lu.\n", GetLastError());
+    if (!wnds.ready || !wnds.stop)
+        goto close_events;
+    thread = CreateThread(NULL, 0, uia_hwnd_tree_window_thread, &wnds, 0, NULL);
     ok(!!thread, "Failed to create the window thread, error %lu.\n", GetLastError());
     if (!thread)
-    {
-        CloseHandle(wnds.ready);
-        goto done;
-    }
+        goto close_events;
     wait = WaitForSingleObject(wnds.ready, 5000);
     ok(wait == WAIT_OBJECT_0, "Window thread did not start, wait %#lx.\n", wait);
     windows_ok = wait == WAIT_OBJECT_0 && wnds.parent && wnds.child_first && wnds.child_hidden &&
@@ -19097,15 +19112,18 @@ exit:
     if (parent)
         IUIAutomationElement_Release(parent);
 
-    ret = PostThreadMessageW(tid, WM_QUIT, 0, 0);
-    ok(ret, "PostThreadMessageW failed, error %lu.\n", GetLastError());
+    SetEvent(wnds.stop);
     wait = WaitForSingleObject(thread, 5000);
     ok(wait == WAIT_OBJECT_0, "Window thread did not exit, wait %#lx.\n", wait);
-    if (wait == WAIT_OBJECT_0)
-    {
-        CloseHandle(thread);
+    if (wait != WAIT_OBJECT_0)
+        goto done;
+    CloseHandle(thread);
+
+close_events:
+    if (wnds.ready)
         CloseHandle(wnds.ready);
-    }
+    if (wnds.stop)
+        CloseHandle(wnds.stop);
 
 done:
     IUIAutomation_Release(uia_iface);
