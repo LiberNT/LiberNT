@@ -11,14 +11,13 @@
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <cmdtool.h>
+#include <libernt/lntcmd.h>
 #include <winreg.h>
 #include <iphlpapi.h>
 #include <initguid.h>
 #include <devguid.h>
 #include <cfgmgr32.h>
 #include <setupapi.h>
-#include <winnetwk.h>
 #include <lmcons.h>
 #include <lmapibuf.h>
 #include <lmerr.h>
@@ -311,7 +310,6 @@ ListRemoteAdapters(_In_ PCWSTR System, _In_opt_ PCWSTR User, _In_opt_ PCWSTR Pas
 {
     WCHAR Server[CNLEN + DNLEN + 260], Share[CNLEN + DNLEN + 270];
     PWKSTA_TRANSPORT_INFO_0 Info;
-    NETRESOURCEW Resource = { 0 };
     DWORD Error = ERROR_SUCCESS, Read, Total, Resume = 0, Index;
     BOOL Connected = FALSE;
 
@@ -321,11 +319,7 @@ ListRemoteAdapters(_In_ PCWSTR System, _In_opt_ PCWSTR User, _In_opt_ PCWSTR Pas
     Server[ARRAYSIZE(Server) - 1] = UNICODE_NULL;
     if (User)
     {
-        _snwprintf(Share, ARRAYSIZE(Share), L"%s\\IPC$", Server);
-        Share[ARRAYSIZE(Share) - 1] = UNICODE_NULL;
-        Resource.dwType = RESOURCETYPE_ANY;
-        Resource.lpRemoteName = Share;
-        Error = WNetAddConnection2W(&Resource, Password, User, 0);
+        Error = CmdConnect(System, L"IPC$", User, Password, Share, ARRAYSIZE(Share));
         Connected = Error == ERROR_SUCCESS;
     }
     while (Error == ERROR_SUCCESS)
@@ -342,7 +336,7 @@ ListRemoteAdapters(_In_ PCWSTR System, _In_opt_ PCWSTR User, _In_opt_ PCWSTR Pas
         Error = ERROR_SUCCESS;
     }
     if (Connected)
-        WNetCancelConnection2W(Share, 0, FALSE);
+        CmdDisconnect(Share);
     if (Error == ERROR_BAD_NETPATH || Error == ERROR_BAD_NET_NAME || Error == ERROR_NETWORK_UNREACHABLE ||
         Error == ERROR_HOST_UNREACHABLE || Error == ERROR_NO_NETWORK || Error == ERROR_NO_NET_OR_BAD_PATH)
         Error = RPC_S_SERVER_UNAVAILABLE;
@@ -350,56 +344,34 @@ ListRemoteAdapters(_In_ PCWSTR System, _In_opt_ PCWSTR User, _In_opt_ PCWSTR Pas
 }
 
 static BOOL
-IsLocalSystem(_In_ PCWSTR System)
-{
-    static const COMPUTER_NAME_FORMAT Names[] = { ComputerNameNetBIOS, ComputerNameDnsHostname, ComputerNameDnsFullyQualified };
-    WCHAR Name[256];
-    DWORD Size;
-    ULONG Index;
-
-    if (!_wcsicmp(System, L"localhost") || !wcscmp(System, L"127.0.0.1") || !wcscmp(System, L"::1") || !wcscmp(System, L"."))
-        return TRUE;
-    for (Index = 0; Index < ARRAYSIZE(Names); ++Index)
-    {
-        Size = ARRAYSIZE(Name);
-        if (GetComputerNameExW(Names[Index], Name, &Size) && !_wcsicmp(System, Name))
-            return TRUE;
-    }
-    return FALSE;
-}
-
-static BOOL
 CheckOptions(_In_ int Count)
 {
-    UINT Message = 0;
-
     if (Options[OptionHelp].Present && Count > 2)
     {
-        CmdPrintResource(STD_ERROR_HANDLE, IDS_CMD_INVALID_SYNTAX);
-        CmdPrintResource(STD_ERROR_HANDLE, IDS_CMD_USAGE_HINT, GETMAC_TOOL);
+        CmdPrintResource(STD_ERROR_HANDLE, IDS_INVALID_SYNTAX);
+        CmdPrintUsageHint(GETMAC_TOOL);
         return FALSE;
     }
-    if (Options[OptionUser].Present && !Options[OptionSystem].Present)
-        Message = IDS_USER_NEEDS_SYSTEM;
-    else if (Options[OptionPassword].Present && !Options[OptionUser].Present)
-        Message = IDS_PASSWORD_NEEDS_USER;
-    else if (Options[OptionNoHeader].Present && Options[OptionFormat].Choice == CmdFormatList)
-        Message = IDS_NO_HEADER_LIST;
-    if (Message)
-        CmdPrintResource(STD_ERROR_HANDLE, Message);
-    return !Message;
+    if (!CmdCheckLogon(GETMAC_TOOL, &Options[OptionSystem], &Options[OptionUser], &Options[OptionPassword]))
+        return FALSE;
+    if (Options[OptionNoHeader].Present && Options[OptionFormat].Choice == CmdFormatList)
+    {
+        CmdPrintResource(STD_ERROR_HANDLE, IDS_NO_HEADER_LIST);
+        CmdPrintUsageHint(GETMAC_TOOL);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 int
 wmain(int Count, WCHAR **Arguments)
 {
     static const UINT Titles[] = { IDS_CONNECTION_NAME, IDS_NETWORK_ADAPTER, IDS_PHYSICAL_ADDRESS, IDS_TRANSPORT_NAME };
-    WCHAR Typed[PWLEN + 1], Prompt[320];
-    PCWSTR System, User, Password, PromptFormat;
+    PCWSTR System, User;
     DWORD Error;
     ULONG Index;
 
-    if (!CmdParseOptions(GETMAC_TOOL, Count, Arguments, Options, OptionCount) || !CheckOptions(Count))
+    if (!CmdParseOptions(GETMAC_TOOL, Count, Arguments, Options, OptionCount, NULL) || !CheckOptions(Count))
         return 1;
     if (Options[OptionHelp].Present)
     {
@@ -411,31 +383,22 @@ wmain(int Count, WCHAR **Arguments)
 
     System = Options[OptionSystem].Value;
     User = Options[OptionUser].Value;
-    Password = Options[OptionPassword].Value;
     if (System)
         System += wcsspn(System, L"\\");
-    if (!System || IsLocalSystem(System))
+    if (!System || CmdIsLocalSystem(System))
     {
         if (User)
-            CmdPrintResource(STD_ERROR_HANDLE, IDS_LOCAL_CREDENTIALS);
+            CmdWarnLocalLogon();
         Error = ListLocalAdapters();
     }
     else
     {
-        if (User && (!Password || !wcscmp(Password, L"*")))
-        {
-            PromptFormat = CmdLoadString(IDS_PASSWORD_PROMPT);
-            _snwprintf(Prompt, ARRAYSIZE(Prompt), PromptFormat, User);
-            Prompt[ARRAYSIZE(Prompt) - 1] = UNICODE_NULL;
-            CmdReadPassword(Prompt, Typed, ARRAYSIZE(Typed));
-            Password = Typed;
-        }
-        Error = ListRemoteAdapters(System, User, Password);
-        SecureZeroMemory(Typed, sizeof(Typed));
+        Error = ListRemoteAdapters(System, User, Options[OptionPassword].Value);
     }
     if (Error != ERROR_SUCCESS)
     {
         CmdPrintSystemError(Error);
+        CmdWrite(STD_ERROR_HANDLE, L"\n");
         return 1;
     }
     if (!RowCount)
