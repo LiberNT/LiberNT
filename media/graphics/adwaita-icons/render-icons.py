@@ -204,7 +204,7 @@ TARGETS = (
     ("mimetypes/text-x-script", "base/applications/regedit/res/", ("regfile",)),
     ("legacy:legacy/applications-system", "base/applications/regedt32/res/", ("regedt32",)),
     ("legacy:legacy/preferences-desktop-screensaver", "base/applications/screensavers/3dtext/res/", ("icon_3dtext",)),
-    ("legacy:legacy/preferences-desktop-screensaver", "base/applications/screensavers/logon/res/", ("icon_logon",)),
+    ("legacy:legacy/preferences-desktop-screensaver", "base/applications/screensavers/scrnsave/res/", ("scrnsave",)),
     ("legacy:legacy/multimedia-volume-control", "base/applications/sndvol32/resources/", ("sndvol32",)),
     ("mimetypes/application-x-executable", "base/applications/taskmgr/res/", ("window", "windowsm")),
     ("legacy:legacy/preferences-desktop-accessibility", "base/applications/utilman/res/", ("utilman",)),
