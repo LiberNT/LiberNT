@@ -69,29 +69,30 @@ static void TestAudioMode(const char *option, BOOL playback, BOOL remote)
     freerdp_client_context_free(context);
 }
 
-static void TestAlias(void)
+static void TestAlias(const WCHAR *name)
 {
-    WCHAR system[MAX_PATH], client[MAX_PATH], script[MAX_PATH], value[MAX_PATH], expanded[MAX_PATH];
+    WCHAR system[MAX_PATH], client[MAX_PATH], script[MAX_PATH], key[MAX_PATH], value[MAX_PATH], expanded[MAX_PATH];
     DWORD size = sizeof(value), type;
     LONG error;
 
     GetSystemDirectoryW(system, ARRAYSIZE(system));
     _snwprintf(client, ARRAYSIZE(client), L"%ls\\rdpclient.exe", system);
-    _snwprintf(script, ARRAYSIZE(script), L"%ls\\rdcl.cmd", system);
+    _snwprintf(script, ARRAYSIZE(script), L"%ls\\%ls.cmd", system, name);
+    _snwprintf(key, ARRAYSIZE(key), L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\%ls.exe", name);
     if (GetFileAttributesW(client) == INVALID_FILE_ATTRIBUTES)
     {
         skip("%ls is not installed\n", client);
         return;
     }
     ok(GetFileAttributesW(script) != INVALID_FILE_ATTRIBUTES, "%ls is missing\n", script);
-    error = RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\rdcl.exe", NULL,
-                         RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, &type, value, &size);
-    ok(error == ERROR_SUCCESS, "App Paths has no rdcl.exe: %ld\n", error);
+    error = RegGetValueW(HKEY_LOCAL_MACHINE, key, NULL, RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, &type, value,
+                         &size);
+    ok(error == ERROR_SUCCESS, "App Paths has no %ls.exe: %ld\n", name, error);
     if (error != ERROR_SUCCESS)
         return;
-    ok(type == REG_EXPAND_SZ, "rdcl.exe has type %lu\n", type);
+    ok(type == REG_EXPAND_SZ, "%ls.exe has type %lu\n", name, type);
     ExpandEnvironmentStringsW(value, expanded, ARRAYSIZE(expanded));
-    ok(!lstrcmpiW(expanded, client), "rdcl.exe starts %ls\n", expanded);
+    ok(!lstrcmpiW(expanded, client), "%ls.exe starts %ls\n", name, expanded);
 }
 
 static void TestFileType(void)
@@ -133,6 +134,7 @@ START_TEST(ClientDefaults)
     TestAudioMode("/audio-mode:redirect", TRUE, FALSE);
     TestAudioMode("/audio-mode:server", FALSE, TRUE);
     TestAudioMode("/audio-mode:none", FALSE, FALSE);
-    TestAlias();
+    TestAlias(L"rdcl");
+    TestAlias(L"mstsc");
     TestFileType();
 }

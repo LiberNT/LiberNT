@@ -217,7 +217,7 @@ BEGIN
     IDS_FILTER "Remote Desktop files (*.rdp)|*.rdp|All files (*.*)|*.*|"
     IDS_READ_FAILED "The file %ls could not be read as a Remote Desktop connection file."
     IDS_WRITE_FAILED "The connection settings could not be saved to %ls."
-    IDS_USAGE "Usage: rdpclient [connection file] [/v:computer[:port]] [/f] [/w:width /h:height] [/admin] [/edit connection file]\n\nThe client also takes the FreeRDP command line; run rdpclient /help in a console for every option.\nrdcl is a short name for rdpclient."
+    IDS_USAGE "Usage: rdpclient [connection file] [/v:computer[:port]] [/f] [/w:width /h:height] [/admin] [/edit connection file]\n\nThe client also takes the FreeRDP command line; run rdpclient /help in a console for every option.\nrdcl and mstsc also start rdpclient."
     IDS_GATEWAY_ASK "Ask for password (NTLM)"
     IDS_GATEWAY_SMARTCARD "Smart card"
     IDS_GATEWAY_LATER "Allow me to select later"

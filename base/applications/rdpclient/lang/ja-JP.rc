@@ -217,7 +217,7 @@ BEGIN
     IDS_FILTER "リモート デスクトップ ファイル (*.rdp)|*.rdp|すべてのファイル (*.*)|*.*|"
     IDS_READ_FAILED "%ls をリモート デスクトップの接続ファイルとして読み込めませんでした。"
     IDS_WRITE_FAILED "接続設定を %ls に保存できませんでした。"
-    IDS_USAGE "使い方: rdpclient [接続ファイル] [/v:コンピューター[:ポート]] [/f] [/w:幅 /h:高さ] [/admin] [/edit 接続ファイル]\n\nFreeRDP のコマンド ラインも使えます。すべてのオプションはコンソールで rdpclient /help を実行すると表示されます。\nrdcl は rdpclient の短い名前です。"
+    IDS_USAGE "使い方: rdpclient [接続ファイル] [/v:コンピューター[:ポート]] [/f] [/w:幅 /h:高さ] [/admin] [/edit 接続ファイル]\n\nFreeRDP のコマンド ラインも使えます。すべてのオプションはコンソールで rdpclient /help を実行すると表示されます。\nrdcl と mstsc でも rdpclient を起動できます。"
     IDS_GATEWAY_ASK "パスワードを要求する (NTLM)"
     IDS_GATEWAY_SMARTCARD "スマート カード"
     IDS_GATEWAY_LATER "後で選択できるようにする"
