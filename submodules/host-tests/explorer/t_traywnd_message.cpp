@@ -276,9 +276,9 @@ static void TestNcCalcSize(BOOL UseParams, const char *Name)
 
 static void TestTranslatedResult(LRESULT Translated)
 {
+    CTestMenuBand Band;
     CComObject<CTrayWindow> TrayObject;
     CTrayWindow *Tray = &TrayObject;
-    CTestMenuBand Band;
     LRESULT Result = (LRESULT)0x5555555555555555ll;
     BOOL Handled;
 
