@@ -50,6 +50,8 @@ enum param_direction
 #define COL_FLAG_NULLABLE 0x00080000
 #define WBEMPROX_NULL_BOOLEAN 0x7fffffff
 #define WBEMPROX_NULL_UINT32  0xffffffff
+#define WBEMPROX_NULL_UINT16  0xffff
+#define WBEMPROX_NULL_UINT8   0xff
 #endif
 
 typedef HRESULT (class_method)(IWbemClassObject *object, IWbemContext *context, IWbemClassObject *in_params,
@@ -283,6 +285,9 @@ HRESULT WbemServices_create(const WCHAR *, IWbemContext *, LPVOID *);
 HRESULT WbemContext_create(void **, REFIID);
 HRESULT create_class_object(enum wbm_namespace ns, const WCHAR *, IEnumWbemClassObject *, UINT,
                             struct record *, IWbemClassObject **);
+#ifdef __REACTOS__
+HRESULT create_class_definition( enum wbm_namespace, const WCHAR *, IEnumWbemClassObject *, IWbemClassObject ** );
+#endif
 HRESULT EnumWbemClassObject_create(struct query *, LPVOID *);
 HRESULT WbemQualifierSet_create(enum wbm_namespace, const WCHAR *, const WCHAR *, LPVOID *);
 

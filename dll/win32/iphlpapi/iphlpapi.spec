@@ -91,14 +91,14 @@
 @ stdcall GetIfEntry2( ptr )
 @ stdcall GetIfEntry2Ex( long ptr )
 @ stub GetIfEntryFromStack
-#@ stub GetIfStackTable
+@ stdcall GetIfStackTable( ptr )
 @ stdcall GetIfTable( ptr ptr long )
 @ stdcall GetIfTable2( ptr )
 @ stdcall GetIfTable2Ex( long ptr )
 @ stub GetIfTableFromStack
 @ stub GetIgmpList
 @ stdcall GetInterfaceInfo( ptr ptr )
-#@ stub GetInvertedIfStackTable
+@ stdcall GetInvertedIfStackTable( ptr )
 @ stdcall GetIpAddrTable( ptr ptr long )
 @ stub GetIpAddrTableFromStack
 #@ stub GetIpErrorString

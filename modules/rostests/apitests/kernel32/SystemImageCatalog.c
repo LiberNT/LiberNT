@@ -9,7 +9,8 @@ typedef BOOL (WINAPI *SET_POLICY)(PROCESS_MITIGATION_POLICY, PVOID, SIZE_T);
 
 static void test_catalog_child(void)
 {
-    static const WCHAR *images[] = { L"version.dll", L"rpi5vc4d3d.dll", L"mesa_gallium.dll" };
+    static const WCHAR *images[] = { L"version.dll", L"rpi5vc4d3d.dll", L"mesa_gallium.dll",
+                                     L"avutil-60.dll", L"swresample-6.dll", L"avcodec-62.dll", L"avformat-62.dll" };
     WCHAR system[MAX_PATH], temp[MAX_PATH], source[MAX_PATH];
     WCHAR copies[sizeof(images) / sizeof(images[0])][MAX_PATH] = {{0}}, changed[MAX_PATH] = {0};
     WCHAR application[MAX_PATH], program[MAX_PATH] = {0}, command[MAX_PATH + 80];

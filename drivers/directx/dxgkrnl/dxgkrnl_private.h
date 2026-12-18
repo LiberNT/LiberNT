@@ -46,6 +46,7 @@
 #include <wdm.h>
 #include "device_work_core.h"
 #include "fence_core.h"
+#include "hotplug_work_core.h"
 #include "present_queue_core.h"
 #include "present_contract_core.h"
 #include "submit_reservation_core.h"
@@ -108,6 +109,10 @@ struct _DXGKRNL_CDD_CAPTURE;
 #ifndef MmSystemRangeStart
 extern NTKERNELAPI PVOID MmSystemRangeStart;
 #endif
+
+NTSYSAPI VOID NTAPI RtlRbInsertNodeEx(_Inout_ PRTL_RB_TREE Tree, _In_opt_ PRTL_BALANCED_NODE Parent,
+                                      _In_ BOOLEAN Right, _Out_ PRTL_BALANCED_NODE Node);
+NTSYSAPI VOID NTAPI RtlRbRemoveNode(_Inout_ PRTL_RB_TREE Tree, _Inout_ PRTL_BALANCED_NODE Node);
 
 /* adapter.c flushes the TLB/store buffer after (re)mapping framebuffer pages
  * using the x86 intrinsics __invlpg/_mm_mfence. Provide ARM64 equivalents:
@@ -188,8 +193,8 @@ NTSTATUS NTAPI DxgkpCopyToUserBuffer(_Out_writes_bytes_(BufferSize) PVOID Destin
 NTSTATUS NTAPI DxgkpProbeOutputBuffer(_Out_writes_bytes_(BufferSize) PVOID DestinationBuffer, _In_ SIZE_T BufferSize, _In_ KPROCESSOR_MODE AccessMode);
 NTSTATUS NTAPI DxgkpCaptureUserBuffer(_In_reads_bytes_opt_(BufferSize) CONST VOID *SourceBuffer, _In_ SIZE_T BufferSize, _In_ KPROCESSOR_MODE AccessMode, _In_ ULONG PoolTag, _Outptr_result_bytebuffer_maybenull_(BufferSize) PVOID *CapturedBuffer);
 NTSTATUS NTAPI DxgkpCreateContextWithAccessMode(_Inout_ D3DKMT_CREATECONTEXT *CreateContext, _In_ KPROCESSOR_MODE EmbeddedBufferMode);
-NTSTATUS NTAPI DxgkpCreateAllocationWithAccessMode(_Inout_ D3DKMT_CREATEALLOCATION *CreateAllocation, _In_ KPROCESSOR_MODE EmbeddedBufferMode);
-NTSTATUS NTAPI DxgkpCreateAllocation2WithAccessMode(_Inout_ D3DKMT_CREATEALLOCATION *CreateAllocation, _In_ KPROCESSOR_MODE EmbeddedBufferMode);
+NTSTATUS NTAPI DxgkpCreateAllocationWithAccessMode(_Inout_ D3DKMT_CREATEALLOCATION *CreateAllocation, _In_ KPROCESSOR_MODE EmbeddedBufferMode, _In_ KPROCESSOR_MODE SystemMemoryMode);
+NTSTATUS NTAPI DxgkpCreateAllocation2WithAccessMode(_Inout_ D3DKMT_CREATEALLOCATION *CreateAllocation, _In_ KPROCESSOR_MODE EmbeddedBufferMode, _In_ KPROCESSOR_MODE SystemMemoryMode);
 NTSTATUS NTAPI DxgkpSetVidPnSourceOwnerWithAccessMode(_In_ D3DKMT_SETVIDPNSOURCEOWNER *SetVidPnSourceOwner, _In_ KPROCESSOR_MODE EmbeddedBufferMode);
 
 /* ========================================================================
@@ -385,6 +390,7 @@ struct _DXGKRNL_MINIPORT_CONTEXT
      * miniport-visible contract is attached to it. */
     BOOLEAN                     IsBasicDisplayFallback;
     BOOLEAN                     BasicDisplayNegotiatesModes;
+    BOOLEAN                     IsBasicRenderAdapter;
 
     /*
      * Copy of the miniport's RegistryPath (NUL-terminated buffer
@@ -448,6 +454,7 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
     PDXGKVMM_ALLOCATION        *OpenBindingReferenceList;
     UINT                        OpenBindingReferenceCount;
     PDXGKVMM_ALLOCATION        *AllocationReferenceList;
+    PBOOLEAN                    AllocationWriteList;
     UINT                        AllocationReferenceCount;
     /* Paging packets need object lifetime without pretending the allocation
      * is render-admitted at its not-yet-committed placement. */
@@ -473,6 +480,8 @@ typedef struct _DXGKRNL_SUBMIT_DMA_BUFFER
      * hardware without GPU-writable fence values). */
     PVOID                       SignalSyncObjectReference;
     ULONG64                     SignalFenceValue;
+    /* Owner of the fence when the packet itself belongs to no device. */
+    PDXGKRNL_DEVICE             SignalDevice;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
     /* The DMA stream writes the value; retirement retains lifetime only. */
     BOOLEAN                     SignalWrittenByGpu;
@@ -645,6 +654,24 @@ typedef struct _DXGKRNL_SOURCE_POINTER
     BOOLEAN                     ShapeValid;
 } DXGKRNL_SOURCE_POINTER, *PDXGKRNL_SOURCE_POINTER;
 
+typedef struct _DXGKP_RETIRED_SHADOW_FB
+{
+    struct _DXGKP_RETIRED_SHADOW_FB *Next;
+    PVOID                       Fb;
+    LONG                        MapCount;
+} DXGKP_RETIRED_SHADOW_FB, *PDXGKP_RETIRED_SHADOW_FB;
+
+/* How a v-sync notification identified the flip it latched: by address
+ * (DXGK_INTERRUPT_CRTC_VSYNC) or by present id (..._WITH_MULTIPLANE_OVERLAY2).
+ * Flip completion checks whichever the hardware actually reports. */
+typedef struct _DXGKP_VSYNC_SAMPLE
+{
+    DECLSPEC_ALIGN(8) volatile LONG64 Address;
+    DECLSPEC_ALIGN(8) volatile LONG64 PresentId;
+    volatile LONG               ReportsAddress;
+    volatile LONG               ReportsPresentId;
+} DXGKP_VSYNC_SAMPLE, *PDXGKP_VSYNC_SAMPLE;
+
 struct _DXGKRNL_ADAPTER
 {
     /* Back-pointer to the per-miniport driver context. */
@@ -676,11 +703,19 @@ struct _DXGKRNL_ADAPTER
     ULONG                       PowerMemoryRefreshComponent;
     BOOLEAN                     PowerD3TransitionTwoStates;
     volatile LONG               PowerManagementStarted;
+    BOOLEAN                     RuntimePowerManagement;
+    UNICODE_STRING              GraphicsPowerInterfaceName;
+    BOOLEAN                     GraphicsPowerInterfaceEnabled;
+    BOOLEAN                     GraphicsPowerInterfacePending;
+    BOOLEAN                     SharedPowerOpen;
+    KSPIN_LOCK                  SharedPowerLock;
+    LIST_ENTRY                  SharedPowerRegistrations;
     WORK_QUEUE_ITEM             PowerFStateWorkItem;
     volatile LONG               PowerFStateWorkQueued;
     /* Held by a queued F-state worker until its final component-table access,
      * which follows the release of the queue slot. */
     EX_RUNDOWN_REF              PowerFStateRundownRef;
+    EX_RUNDOWN_REF              PowerHandleRundownRef;  /* Miniport calls that use PoFxHandle */
 
     /*
      * Full registry path of the display adapter's PnP software key
@@ -735,6 +770,9 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               VidMmDestroyWorkerCount;
     volatile LONG               VidMmDestroyQueuesBlocked;
     KEVENT                      VidMmDestroyWorkersDrainedEvent;
+    /* Devices that a worker is finishing, and the event that tells there are none. Protected by AdapterMutex. */
+    ULONG                       DeviceFinisherCount;
+    KEVENT                      DeviceFinishersDrainedEvent;
 
     /* Current adapter lifecycle state. */
     DXGKRNL_ADAPTER_STATE       State;
@@ -771,6 +809,8 @@ struct _DXGKRNL_ADAPTER
     ULONG                       AdapterStartGeneration;
     ULONG                       AdapterStartCompletedGeneration;
     NTSTATUS                    AdapterStartStatus;
+    KEVENT                      PnpStartIdleEvent;
+    volatile LONG               PnpStartFailed;
 
     /*
      * A real miniport can stop BasicDisplay while acquiring the firmware
@@ -782,6 +822,7 @@ struct _DXGKRNL_ADAPTER
     PDXGKRNL_ADAPTER           PostDisplayFallbackAdapter;
     PDEVICE_OBJECT             PostDisplayFallbackDeviceObject;
     BOOLEAN                    PostDisplayFallbackRemoveRundownHeld;
+    volatile LONG              PostDisplayTakeOverDeferred;
 
     /*
      * Native dxgkrnl disables its Basic Display fallback while a real
@@ -792,6 +833,7 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               BasicDisplayUiSuppressed;
     BOOLEAN                     IsBasicDisplayFallback;
     volatile LONG               MiniportStartFailed;
+    volatile LONG               DeviceFailed;
     BOOLEAN                     StartDeferred;
     PCM_RESOURCE_LIST           DeferredResources;
     PCM_RESOURCE_LIST           DeferredTranslatedResources;
@@ -879,6 +921,9 @@ struct _DXGKRNL_ADAPTER
     ULONG                       ChildConnectionRecordCount;
     DECLSPEC_ALIGN(8) volatile LONG64 ChildEnumerationEpoch;
     volatile LONG               ChildRelationsEnumerated;
+    ULONG                       IntegratedDisplayCount;
+    ULONG                       IntegratedDisplayUids[DXGK_MAX_INTEGRATED_DISPLAYS];
+    UINT                        IntegratedDisplayOrientations[DXGK_MAX_INTEGRATED_DISPLAYS];
 
     /*
      * Runtime segment array (PDXGKRNL_SEGMENT), Pool-allocated with
@@ -927,6 +972,7 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               VsyncInterruptEnabled;
     volatile LONG               VsyncEnableDeferred;
     DXGK_VSYNC_POWER_CORE       VsyncPower;
+    volatile LONG               VsyncEnableBlocked;
     KMUTEX                      VsyncControlMutex;
     WORK_QUEUE_ITEM             VsyncPowerWorkItem;
 
@@ -1054,6 +1100,7 @@ struct _DXGKRNL_ADAPTER
      * it is started and the query is on the ICD's per-present path. */
     D3DKMT_OPENGLINFO           CachedOpenGlInfo[2];
     volatile LONG               OpenGlInfoCached[2];
+    DECLSPEC_ALIGN(8) volatile LONG64 UserModeDriverState;
     /* TDR diagnostics: paging-buffer build accounting per operation type. */
     volatile LONG               PagingBuildCount[16];
     volatile LONG               PagingZeroByteBuildCount[16];
@@ -1132,10 +1179,8 @@ struct _DXGKRNL_ADAPTER
      * DxgkDdiQueryChildRelations.  Entries are DXGK_CHILD_PDO_EXTENSION
      * nodes linked via their ListEntry field.
      *
-     * Protected by ChildListLock.  Must be acquired at PASSIVE_LEVEL only
-     * (the lock is used with KeAcquireInStackQueuedSpinLock, which means
-     * callers must not be at DISPATCH_LEVEL unless they hold no other
-     * spinlocks that conflict with the IRQL ordering).
+     * Protected by ChildListLock, an ordinary spin lock: take it only with
+     * KeAcquireSpinLock, never as a queued spin lock.
      */
     KSPIN_LOCK                  ChildListLock;
     LIST_ENTRY                  ChildListHead;
@@ -1192,7 +1237,7 @@ struct _DXGKRNL_ADAPTER
     ULONG                       ShadowFbSize;
     BOOLEAN                     ShadowFbPoolOwned;
     volatile LONG               ShadowFbMapCount;
-    PVOID                       RetiredShadowFb;
+    PDXGKP_RETIRED_SHADOW_FB    RetiredShadowFbs;
     HANDLE                      RetiredShadowAllocationHandle;
     D3DKMT_HANDLE               RetiredShadowResourceHandle;
     PVOID                       RetiredShadowAllocationFb;
@@ -1210,7 +1255,10 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     MonitorEventValid;
     ULONG                       MonitorEventChildUid;
     ULONG64                     MonitorEventConnectSequence;
+    DXGK_HOTPLUG_OUTPUT_ORDER   OutputOrders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
     struct _DXGKP_DISPLAY_MODE_CACHE *DisplayModeCache;
+    struct _DXGKP_DISPLAY_MODE_CACHE *SourceModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
     ULONG                       DisplayModeGeneration;
     DECLSPEC_ALIGN(8) volatile LONG64 HotPlugGeneration;
     LONG64                      HotPlugRebuiltGeneration;
@@ -1245,6 +1293,7 @@ struct _DXGKRNL_ADAPTER
     PVOID                       SourceGammaBuffer[DXGKP_GAMMA_SOURCES];
     D3DDDI_GAMMARAMP_TYPE       SourceGammaType[DXGKP_GAMMA_SOURCES];
     SIZE_T                      SourceGammaSize[DXGKP_GAMMA_SOURCES];
+    PDXGKRNL_DEVICE             SourceGammaDevice[DXGKP_GAMMA_SOURCES];
 
     /*
      * Advanced colour (HDR), per target.  Requested is what the user asked
@@ -1362,20 +1411,20 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               VsyncPending;
     volatile LONG               ScanoutModeChangePending;
     volatile LONG               DeferredVisibleSourceMask;
+    volatile LONG               OffDesktopSourceMask;
+    DECLSPEC_ALIGN(8) volatile LONG64 OffDesktopSourceSize[32];
     ULONG                       ScanoutModeChangeWidth[32];
     ULONG                       ScanoutModeChangeHeight[32];
     /* The ISR records the effective scan address independently of the
      * dynamically allocated present queues. Queue teardown can therefore
      * close admission without racing a DIRQL callback. */
-    DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutAddress[32];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutSequence[32];
-    DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutPresentId[32];
-    /* How the latest v-sync notification on each source identified the flip
-     * it latched: by address (DXGK_INTERRUPT_CRTC_VSYNC) or by present id
-     * (..._WITH_MULTIPLANE_OVERLAY2).  Flip completion checks whichever the
-     * hardware actually reports.  Written before the sequence advances. */
-    volatile LONG               VsyncReportsAddress[32];
-    volatile LONG               VsyncReportsPresentId[32];
+    /* Mode sets the miniport accepted for each source. */
+    DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
+    /* What each v-sync notification reported.  The sequence selects the
+     * sample of the latest v-sync with its low bit; the ISR writes the other
+     * one before the sequence advances. */
+    DXGKP_VSYNC_SAMPLE          VsyncSamples[32][2];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncTargetSourceMap[32];
 
     /*
@@ -1431,6 +1480,9 @@ struct _DXGKRNL_ADAPTER
     LIST_ENTRY                  SubmitDmaListHead;
     LIST_ENTRY                  SubmitDmaRetireListHead;
     LIST_ENTRY                  DmaBufferDestroyListHead;
+    FAST_MUTEX                  RetiredBackingLock;
+    LIST_ENTRY                  RetiredBackingListHead;
+    SIZE_T                      RetiredBackingBytes;
     KSPIN_LOCK                  DmaBufferCacheLock;
     LIST_ENTRY                  DmaBufferCacheListHead;
     ULONG                       DmaBufferCacheCount;
@@ -1474,6 +1526,7 @@ struct _DXGKRNL_ADAPTER
     struct _DXGKRNL_CDD_CAPTURE *CddCapture;
     BOOLEAN CddCaptureUnsupported;
     BOOLEAN                     GdiHardwareAcceleration;
+    BOOLEAN                     SupportSoftwareDeviceBitmaps;
     KMUTEX                      GdiBltTextureMutex;
     LIST_ENTRY                  GdiBltTextureList;
     /* Set by an adapter reset and by a miniport Present that rejects the
@@ -1524,6 +1577,8 @@ struct _DXGKRNL_ADAPTER
     KEVENT                      PagingBufferPoolEvent;
     /* Set by the completion DPC after it retires a node fence; waiters clear it before checking. */
     KEVENT                      FenceProgressEvent;
+    /* Newest page-table packet that was queued without a wait. */
+    volatile LONG               QueuedPageTableFenceId;
 
     /*
      * GUID_DISPLAY_DEVICE_ARRIVAL device interface.
@@ -1551,15 +1606,25 @@ struct _DXGKRNL_ADAPTER
 
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, SubmittedFenceIdentities) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VBlankResetGeneration) & (sizeof(LONG64) - 1)) == 0);
-C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncScanoutAddress) & (sizeof(LONG64) - 1)) == 0);
+C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncSamples) & (sizeof(LONG64) - 1)) == 0);
+C_ASSERT((sizeof(DXGKP_VSYNC_SAMPLE) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncScanoutSequence) & (sizeof(LONG64) - 1)) == 0);
-C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncScanoutPresentId) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncTargetSourceMap) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY & (DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY - 1)) == 0);
 
 /* Convenience macro: cast a PDEVICE_OBJECT to its DXGKRNL_ADAPTER extension. */
 #define DXGKRNL_ADAPTER_FROM_DEVOBJ(DevObj) \
     ((PDXGKRNL_ADAPTER)((DevObj)->DeviceExtension))
+
+/* A destroyed allocation goes through these before its memory is given back. */
+typedef enum _DXGKVMM_RETIREMENT_STATE
+{
+    DxgkVmmRetirementNone = 0,
+    DxgkVmmRetirementHeld,     /* behind work that was queued before the request */
+    DxgkVmmRetirementDeferred, /* the work has ended, but the adapter admits no destroy worker */
+    DxgkVmmRetirementCounted,  /* admitted: draining the workers waits for it */
+    DxgkVmmRetirementStates
+} DXGKVMM_RETIREMENT_STATE;
 
 /* ========================================================================
  * DXGKRNL_DEVICE — Per-D3D logical device
@@ -1632,7 +1697,7 @@ struct _DXGKRNL_DEVICE
 
     /* SetQueuedLimit and every queued-present admission/release use this one
      * lock-backed state so limit changes cannot race a reservation. */
-    DXGK_PRESENT_LIMIT_CORE      PresentLimit;
+    DXGK_DEVICE_PRESENT_LIMIT    PresentLimit;
 
     /*
      * Vista-era contextless presents use the obsolete pInfo output from
@@ -1689,6 +1754,14 @@ struct _DXGKRNL_DEVICE
     ULONG                       WindowBltShare;
     D3DKMT_HANDLE               WindowBltResource;
     D3DKMT_HANDLE               WindowBltAllocation;
+
+    /* Destroy batches of this device in each retirement state, under the lock of the destroy batches.
+     * The event is set on every change; the device stays until no batch is admitted. */
+    ULONG                       RetirementCounts[DxgkVmmRetirementStates];
+    KEVENT                      RetirementEvent;
+    /* Destroyed, but its memory stands behind queued work: the last destroy batch finishes it. Protected by AdapterMutex. */
+    BOOLEAN                     LeftToDestroyBatches;
+    WORK_QUEUE_ITEM             FinishWorkItem;
 };
 
 /* A published overlay owns its device and displayed-allocation references. */
@@ -1731,6 +1804,7 @@ struct _DXGKRNL_CONTEXT
     UINT                        NodeOrdinal;
     UINT                        EngineAffinity;
     volatile LONG               SchedulingPriority;
+    volatile LONG               AbsoluteSchedulingPriority;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1300)
     volatile LONG               InProcessSchedulingPriority;
 #endif
@@ -1897,6 +1971,18 @@ typedef struct _DXGKRNL_GPUVA_BINDING
     PDXGKVMM_ALLOCATION         BackingAllocation;
 } DXGKRNL_GPUVA_BINDING, *PDXGKRNL_GPUVA_BINDING;
 
+/* Tree n holds the gaps with 4096 << n bytes, but not twice as many, from their first reservation boundary on. */
+#define DXGKRNL_GPUVA_GAP_CLASSES   52
+
+typedef struct _DXGKRNL_GPUVA_GAP
+{
+    RTL_BALANCED_NODE           TreeNode;
+    D3DGPU_VIRTUAL_ADDRESS      Start;
+    D3DGPU_VIRTUAL_ADDRESS      End;
+    ULONG                       Class;
+    BOOLEAN                     Linked;
+} DXGKRNL_GPUVA_GAP, *PDXGKRNL_GPUVA_GAP;
+
 typedef struct _DXGKRNL_GPUVA_RANGE
 {
     /* GPU virtual address of the start of this range. */
@@ -1946,6 +2032,11 @@ typedef struct _DXGKRNL_GPUVA_RANGE
      */
     LIST_ENTRY                  RangeListEntry;
 
+    /* Linkage in DXGKRNL_PROCESS->GpuVaRangeTree while on that list. */
+    RTL_BALANCED_NODE           RangeTreeNode;
+
+    DXGKRNL_GPUVA_GAP           Gap;
+
 } DXGKRNL_GPUVA_RANGE, *PDXGKRNL_GPUVA_RANGE;
 
 /* Pool tag for GPU VA range objects. */
@@ -1957,9 +2048,9 @@ typedef struct _DXGKRNL_GPUVA_RANGE
  * still executing out of it.
  *
  * The pin deliberately does NOT live on DXGKRNL_GPUVA_RANGE.  Every mapping
- * transaction rebuilds the range list from clones (GpuVaCloneList /
+ * transaction rebuilds the ranges it touches from clones (GpuVaCloneSpan /
  * GpuVaReplaceSpan), so a count stored on a range object is silently reset
- * by the next unrelated map, which both loses the protection and makes the
+ * by the next map next to it, which both loses the protection and makes the
  * matching unpin underflow.  Pins are a property of the submission, so they
  * are tracked separately and survive any reshaping of the range list.
  *
@@ -2000,6 +2091,12 @@ typedef struct _DXGKVMM_HOST_APERTURE_RUN
 typedef struct _DXGKRNL_GPUVA_PAGE_TABLE
 {
     LIST_ENTRY                  PageTableListEntry;
+
+    LIST_ENTRY                  ChangedListEntry;
+    BOOLEAN                     Changed;
+
+    /* Position in GpuVaPageTableList, which only grows before teardown. */
+    ULONG                       Index;
 
     /* 0 = leaf (maps 4KB pages), PageTableLevelCount-1 = root. */
     ULONG                       Level;
@@ -2167,6 +2264,10 @@ struct _DXGKRNL_PROCESS
      * submission below it runs at PASSIVE_LEVEL.
      */
     KMUTEX                      PageTableFlushMutex;
+    /* Last page-table packet nobody waited for, under PageTableFlushMutex. */
+    ULONG                       PageTableFenceId;
+    /* Counts the recorded page-table changes, under GpuVaLock. */
+    volatile LONG               PageTableUpdateSequence;
 
     /*
      * Root page table (a DXGKRNL_GPUVA_PAGE_TABLE, dxgkrnl-managed).
@@ -2195,6 +2296,8 @@ struct _DXGKRNL_PROCESS
      * Protected by GpuVaLock.
      */
     LIST_ENTRY                  GpuVaPageTableList;
+    LIST_ENTRY                  GpuVaChangedTableList;
+    ULONG                       GpuVaChangedTableCount;
     ULONG                       GpuVaPageTableCount;
     ULONGLONG                   GpuVaPageTableBytes;
     ULONGLONG                   GpuVaPageTableBudget;
@@ -2204,6 +2307,10 @@ struct _DXGKRNL_PROCESS
      * Protected by GpuVaLock.
      */
     LIST_ENTRY                  GpuVaRangeList;
+    /* The same ranges, indexed by address. */
+    RTL_RB_TREE                 GpuVaRangeTree;
+    DXGKRNL_GPUVA_GAP           GpuVaLowestGap;
+    RTL_RB_TREE                 GpuVaGapTrees[DXGKRNL_GPUVA_GAP_CLASSES];
     /*
      * Live submission pins (DXGKRNL_GPUVA_PIN), unordered.
      * Protected by GpuVaLock.
@@ -2268,6 +2375,8 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     /* Direct destroy and device cleanup race for this final-owner claim. */
     volatile LONG               TeardownClaimed;
     volatile LONG64             FenceValue;
+    /* The highest monitored fence value a context signal was admitted for. */
+    volatile LONG64             FenceQueuedValue;
     volatile LONG               TdrAffected;
     volatile LONG               MutexOwned;
     volatile LONG64             SemaphoreCount;
@@ -2329,10 +2438,11 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     LIST_ENTRY                  ViewListHead;
     LIST_ENTRY                  ViewListEntry;
     volatile LONG               ViewCount;
+    LIST_ENTRY                  StreamWaiterListHead;
     /* A shared object's state lives in a core that belongs to no device; every holder, the creator included, holds a view of it. */
     PDXGKRNL_ADAPTER            CoreAdapter;
     LUID                        CoreAdapterLuid;
-    DXGK_SYNC_WAIT_CORE_REGISTRY CoreWaitRegistry;
+    PDXGK_SYNC_WAIT_CORE_REGISTRY CoreWaitRegistry;
     struct _DXGKRNL_SYNC_OBJECT *HomeView;
     volatile LONG               MonitoredPageQuarantined;
 
@@ -2349,6 +2459,13 @@ typedef struct _DXGKRNL_SYNC_OBJECT
     KSPIN_LOCK                  PeriodicSignalLock;
     LIST_ENTRY                  PeriodicListEntry;
 } DXGKRNL_SYNC_OBJECT, *PDXGKRNL_SYNC_OBJECT;
+
+/* A context stream that waits for a shared fence, on whichever device. */
+typedef struct _DXGKRNL_SYNC_STREAM_WAITER
+{
+    LIST_ENTRY Link;
+    PDXGKRNL_DEVICE Device;
+} DXGKRNL_SYNC_STREAM_WAITER, *PDXGKRNL_SYNC_STREAM_WAITER;
 
 #include "context_sync.h"
 
@@ -2374,6 +2491,10 @@ DxgkStartDeferredAdapters(VOID);
 BOOLEAN
 DxgkpIsPostDisplayOwner(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+/* Display devices of another adapter were published: win32k extends the desktop to the ones with a monitor */
+VOID
+DxgkNotifyDesktopDisplaysAdded(VOID);
 
 DXGK_POST_DISPLAY_ROLE
 DxgkpPostDisplayRole(
@@ -2663,6 +2784,24 @@ DxgkTargetInfoEscape(
     _In_ ULONG Size);
 
 NTSTATUS
+DxgkTargetEnumEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size);
+
+NTSTATUS
+DxgkTargetMonitorEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size);
+
+NTSTATUS
+DxgkSourceDeviceEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size);
+
+NTSTATUS
 DxgkCollectAdapterDiagnosticInfo(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ DXGK_DIAGNOSTICINFO_TYPE Type);
@@ -2763,6 +2902,13 @@ DxgkEndKmdExclusive(
 BOOLEAN
 DxgkBeginKmdTransaction(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+NTSTATUS
+DxgkBeginKmdTransactionWithin(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ ULONG TimeoutMs);
+
+#define DXGKP_CHILD_IO_LEVEL_TWO_WAIT_MS 5000
 
 BOOLEAN
 DxgkBeginKmdTransactionAfterReset(
@@ -2971,6 +3117,7 @@ DxgkVidMmMapAllocationCpu(
 NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION Allocation,
+    _In_  D3DKMT_HANDLE       DeviceHandle,
     _Out_ PVOID              *OutVa);
 
 VOID
@@ -3028,9 +3175,6 @@ DxgkGpuVaDestroyProcess(
  * GPU VA range management — core operations.
  */
 NTSTATUS
-DxgkGpuVaPlanReserve(_In_ PDXGKRNL_PROCESS Process, _In_ D3DGPU_VIRTUAL_ADDRESS BaseAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MinAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MaxAddress, _In_ ULONGLONG SizeInBytes, _In_ D3DDDIGPUVIRTUALADDRESS_RESERVATION_TYPE ReservationType, _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
-
-NTSTATUS
 DxgkGpuVaReserve(
     _In_  PDXGKRNL_PROCESS         Process,
     _In_  D3DGPU_VIRTUAL_ADDRESS   BaseAddress,
@@ -3056,9 +3200,6 @@ DxgkGpuVaFree(
     _In_ PDXGKRNL_PROCESS       Process,
     _In_ D3DGPU_VIRTUAL_ADDRESS BaseAddress,
     _In_ ULONGLONG              SizeInBytes);
-
-NTSTATUS
-DxgkGpuVaPlanMap(_In_ PDXGKRNL_ADAPTER Adapter, _In_ PDXGKRNL_PROCESS Process, _In_opt_ PDXGKVMM_ALLOCATION Allocation, _In_ ULONGLONG AllocationOffset, _In_ D3DGPU_VIRTUAL_ADDRESS BaseAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MinAddress, _In_ D3DGPU_VIRTUAL_ADDRESS MaxAddress, _In_ ULONGLONG SizeInBytes, _In_ D3DDDIGPUVIRTUALADDRESS_PROTECTION_TYPE Protection, _Out_ D3DGPU_VIRTUAL_ADDRESS *OutAddress);
 
 NTSTATUS
 DxgkGpuVaMap(
@@ -3205,6 +3346,15 @@ DxgkGpuVaRootPageTableNeedsUpdate(
 
 NTSTATUS
 DxgkGpuVaInitializePageTablePool(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkGpuVaMarkProcessTablesLost(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_PROCESS Process);
+
+VOID
+DxgkMarkAdapterProcessTablesLost(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 NTSTATUS
@@ -3579,6 +3729,24 @@ DxgkpReferenceSyncObjectView(
     _Out_opt_ PDXGKRNL_DEVICE *ViewDevice,
     _Out_opt_ D3DDDI_SYNCHRONIZATIONOBJECT_FLAGS *ViewFlags);
 
+BOOLEAN
+DxgkSyncObjectIsSharedFence(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj);
+
+VOID
+DxgkSyncLinkStreamWaiter(
+    _Inout_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ PDXGKRNL_DEVICE Device,
+    _Out_ PDXGKRNL_SYNC_STREAM_WAITER Waiter);
+
+VOID
+DxgkSyncUnlinkStreamWaiter(
+    _Inout_ PDXGKRNL_SYNC_STREAM_WAITER Waiter);
+
+VOID
+DxgkSyncWakeStreamWaiters(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj);
+
 VOID
 DxgkSyncWakeViews(
     _In_opt_ PDXGKRNL_SYNC_OBJECT SyncObj);
@@ -3630,6 +3798,17 @@ DxgkSyncShareNtObject(
     _In_ ACCESS_MASK DesiredAccess,
     _In_ POBJECT_ATTRIBUTES ObjectAttributes,
     _Out_ PHANDLE NtHandle);
+
+NTSTATUS
+DxgkSyncReferenceNtShared(
+    _In_ D3DKMT_HANDLE hSyncObject,
+    _Out_ PDXGKRNL_SYNC_OBJECT *SyncObj);
+
+NTSTATUS
+DxgkSyncOpenNtShared(
+    _In_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ D3DKMT_HANDLE hDevice,
+    _Out_ D3DKMT_HANDLE *hSyncObject);
 
 NTSTATUS
 DxgkSyncOpenFromNtHandle(
@@ -3808,6 +3987,10 @@ VOID
 DxgkpDisarmTdrDdiDeadline(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkpRequestAdapterTimeoutRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 BOOLEAN
 DxgkTdrIsTestMode(VOID);
 
@@ -3862,6 +4045,10 @@ DxgkVidPnRebuildForHotPlug(
 
 NTSTATUS
 DxgkVidPnQueueHotPlugRebuild(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+BOOLEAN
+DxgkVidPnHasHotPlugWork(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 NTSTATUS
@@ -3951,6 +4138,10 @@ NTSTATUS
 NTAPI
 DxgkGetShadowSurface(
     _Inout_ DXGKMT_GETSHADOWSURFACE *pGetShadowSurface);
+
+BOOLEAN
+DxgkAdapterHasUserModeDriver(
+    _In_ PDXGKRNL_ADAPTER Adapter);
 
 BOOLEAN
 DxgkIsDisplayAdapter(
@@ -4152,6 +4343,10 @@ VOID
 DxgkDisplayRegisterSourceDisplays(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkDisplayUnregisterSourceDisplays(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkDisplayResolveVideoDevice(
     _In_ PCUNICODE_STRING DeviceName,
@@ -4212,6 +4407,10 @@ DxgkpDisplayPublishInitialMode(
 VOID
 DxgkDisplayNotifyMonitorEvent(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkDisplayNotifyDisplaysAdded(
+    _In_ PDXGKRNL_ADAPTER DesktopAdapter);
 
 VOID
 DxgkDisplayWin32kProcessCleanup(
@@ -4307,6 +4506,25 @@ VOID
 DxgkVidPnDestroyDisplayModeCache(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkVidPnForgetDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkVidPnKeepOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
+VOID
+DxgkVidPnForgetOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
+BOOLEAN
+DxgkVidPnListsOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
 NTSTATUS
 DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4361,26 +4579,54 @@ DxgkDisplayPresentRect(
     _In_opt_ const RECT *DirtyRect);
 
 NTSTATUS
+DxgkDisplayPresentCrossAdapter(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ PVOID Source,
+    _In_ ULONG SourcePitch,
+    _In_ SIZE_T SourceSize,
+    _In_reads_opt_(RectCount) const RECT *Rects,
+    _In_ ULONG RectCount,
+    _In_ ULONG64 CompositorGeneration);
+
+NTSTATUS
 DxgkPresentQueryVidPnSourceStats(
     _In_  PDXGKRNL_ADAPTER               Adapter,
     _In_  D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
     _Out_ PULONG                         Frame,
     _Out_ PULONG                         QueuedPresent);
 
+LONG
+DxgkPresentGetSourceEpoch(
+    _In_ PDXGKRNL_ADAPTER               Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
 VOID
 DxgkPresentAccountFrame(
     _In_ PDXGKRNL_ADAPTER               Adapter,
-    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ LONG                           Epoch);
 
 LONG
 DxgkPresentGetFrameCount(
     _In_ PDXGKRNL_ADAPTER               Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
 
+BOOLEAN
+DxgkPresentDeferVisibility(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
+VOID
+DxgkPresentHideSource(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
 VOID
 DxgkPresentSetVisibilityIfDeferred(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ LONG Epoch);
 
 VOID
 DxgkPresentBeginStop(
@@ -4419,6 +4665,15 @@ DxgkPresentCancelAllStopped(
 /* ========================================================================
  * Function prototypes — d3dkmt.c  (D3DKMT IOCTL dispatch table)
  * ====================================================================== */
+/* sharedpower.c */
+VOID DxgkpSharedPowerRegisterInterface(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerArmInterfaceLocked(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerEnableInterface(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerShutdown(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerNotifyFState(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Component,
+                                  _In_ ULONG FState, _In_ BOOLEAN PreNotification);
+NTSTATUS DxgkpSharedPowerRegister(_In_ PDXGKRNL_ADAPTER Adapter, _Inout_ PIRP Irp);
+
 
 NTSTATUS
 NTAPI
@@ -4519,6 +4774,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     ULONG                           EngineOrdinal;
     D3DKMT_HANDLE                   hSignalSyncObject;
     ULONG64                         SignalFenceValue;
+    PDXGKRNL_DEVICE                 SignalDevice;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
     /* Borrowed pre-reference while an op16 signal is built. */
     PVOID                           SignalSyncObjectReference;
@@ -4560,6 +4816,7 @@ typedef struct _DXGKRNL_TRACK_DMA_ARGS
     PDXGKVMM_ALLOCATION const      *AllocationReferences;
     UINT                            AllocationReferenceCount;
     const BOOLEAN                  *AllocationCpuDirty;
+    const BOOLEAN                  *AllocationWriteOperations;
     PDXGKVMM_ALLOCATION const      *LifetimeAllocationReferences;
     UINT                            LifetimeAllocationReferenceCount;
 } DXGKRNL_TRACK_DMA_ARGS, *PDXGKRNL_TRACK_DMA_ARGS;
@@ -4684,6 +4941,7 @@ DxgkPagingExecuteBatch(
     _In_ UINT LifetimeAllocationReferenceCount,
     _In_ D3DKMT_HANDLE hSignalSyncObject,
     _In_ ULONG64 SignalFenceValue,
+    _In_opt_ PDXGKRNL_DEVICE SignalDevice,
     _Out_opt_ PULONG OutPagingFenceId,
     _Out_opt_ PBOOLEAN OutQueued);
 
@@ -4699,6 +4957,20 @@ DxgkPagingExecute(
 NTSTATUS
 DxgkGpuVaFlushPageTableUpdates(
     _In_ PDXGKRNL_PROCESS Process);
+
+/* A paging queue fence value the flush may issue instead of waiting for the GPU. */
+typedef struct _DXGK_GPUVA_FLUSH_SIGNAL
+{
+    PDXGKRNL_DEVICE Device;
+    D3DKMT_HANDLE SyncObject;
+    volatile LONG64 *Counter;
+    ULONGLONG FenceValue;
+} DXGK_GPUVA_FLUSH_SIGNAL, *PDXGK_GPUVA_FLUSH_SIGNAL;
+
+NTSTATUS
+DxgkGpuVaQueuePageTableUpdates(
+    _In_ PDXGKRNL_PROCESS Process,
+    _Inout_ PDXGK_GPUVA_FLUSH_SIGNAL Signal);
 
 NTSTATUS
 DxgkGpuVaFlushPageTableUpdatesForDevice(
@@ -4878,6 +5150,25 @@ DxgkProcessWaitForQueuedWork(
     _In_ PDXGKRNL_PROCESS ProcessRecord,
     _In_ ULONG TimeoutMs);
 
+/* AdapterMutex is held and the device is off the adapter's list. */
+VOID
+DxgkQueueDeviceFinisher(
+    _Inout_ PDXGKRNL_DEVICE Device);
+
+ULONG
+DxgkProcessDeviceCount(
+    _In_ PDXGKRNL_PROCESS ProcessRecord);
+
+/* Counts in Pending every marker that is placed; Reached takes it off again. */
+VOID
+DxgkProcessPlaceWorkMarkers(
+    _In_ PDXGKRNL_PROCESS ProcessRecord,
+    _Out_writes_(Capacity) PDXGK_DEVICE_WORK_MARKER Markers,
+    _In_ ULONG Capacity,
+    _In_ PDXGK_DEVICE_WORK_REACHED Reached,
+    _In_ PVOID Context,
+    _Inout_ volatile LONG *Pending);
+
 VOID
 DxgkDeviceBeginDestroy(
     _In_ PDXGKRNL_DEVICE Device);
@@ -4926,6 +5217,12 @@ DxgkCreatePagingSystemContext(
 NTSTATUS
 DxgkDestroyPagingSystemContext(
     _In_ PDXGKRNL_ADAPTER Adapter);
+
+#if DBG
+VOID
+DxgkAssertNoAdapterProcesses(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+#endif
 
 NTSTATUS
 NTAPI

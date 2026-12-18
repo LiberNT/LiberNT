@@ -46,7 +46,7 @@ struct mpeg_video_format
     BYTE sequence_header[];
 };
 
-C_ASSERT(sizeof(struct mpeg_video_format) == offsetof(struct mpeg_video_format, sequence_header[0]));
+C_ASSERT(sizeof(struct mpeg_video_format) == offsetof(struct mpeg_video_format, sequence_header));
 
 struct wg_media_type
 {
@@ -340,6 +340,9 @@ struct wg_transform_attrs
     BOOL allow_format_change;
     BOOL low_latency;
     BOOL preserve_timestamps;
+    IUnknown *dxgi_manager;
+    UINT32 output_sample_count;
+    UINT32 output_bind_flags;
 };
 
 struct wg_transform_create_params

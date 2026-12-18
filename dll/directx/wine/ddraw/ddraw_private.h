@@ -58,6 +58,10 @@ struct FvfToDecl
 #define DDRAW_SCL_RECURSIVE     0x00000020
 #define DDRAW_SWAPPED           0x00000040
 #define DDRAW_DESTROYING        0x00000080
+#ifdef __REACTOS__
+#define DDRAW_CREATED_LEGACY    0x00000100
+#define DDRAW_CREATED_EX        0x00000200
+#endif
 
 #define DDRAW_STRIDE_ALIGNMENT  8
 

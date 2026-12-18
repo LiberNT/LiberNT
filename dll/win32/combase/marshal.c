@@ -282,6 +282,43 @@ union ftmarshaler_data
     IUnknown *object;
 };
 
+static INIT_ONCE ftmarshaler_secret_once = INIT_ONCE_STATIC_INIT;
+static GUID ftmarshaler_secret;
+
+static BOOL WINAPI ftmarshaler_create_secret(INIT_ONCE *once, void *param, void **context)
+{
+    return SUCCEEDED(CoCreateGuid(&ftmarshaler_secret));
+}
+
+static const GUID *ftmarshaler_get_secret(void)
+{
+    if (!InitOnceExecuteOnce(&ftmarshaler_secret_once, ftmarshaler_create_secret, NULL, NULL))
+        return NULL;
+    return &ftmarshaler_secret;
+}
+
+static HRESULT ftmarshaler_read_data(IStream *stream, DWORD *mshlflags, union ftmarshaler_data *data, BOOL *trusted)
+{
+    const GUID *secret;
+    GUID guid;
+    HRESULT hr;
+
+    *trusted = FALSE;
+
+    hr = IStream_Read(stream, mshlflags, sizeof(*mshlflags), NULL);
+    if (hr != S_OK) return STG_E_READFAULT;
+
+    hr = IStream_Read(stream, data, sizeof(*data), NULL);
+    if (hr != S_OK) return STG_E_READFAULT;
+
+    hr = IStream_Read(stream, &guid, sizeof(guid), NULL);
+    if (hr != S_OK) return STG_E_READFAULT;
+
+    secret = ftmarshaler_get_secret();
+    *trusted = secret && IsEqualGUID(&guid, secret);
+    return S_OK;
+}
+
 static HRESULT WINAPI ftmarshaler_GetMarshalSizeMax(IMarshal *iface, REFIID riid, void *pv,
         DWORD dest_context, void *pvDestContext, DWORD mshlflags, DWORD *size)
 {
@@ -319,7 +356,9 @@ static HRESULT WINAPI ftmarshaler_MarshalInterface(IMarshal *iface, IStream *str
     if (dest_context == MSHCTX_INPROC || dest_context == MSHCTX_CROSSCTX)
     {
         union ftmarshaler_data data;
-        GUID unknown_guid = { 0 };
+        const GUID *secret = ftmarshaler_get_secret();
+
+        if (!secret) return E_UNEXPECTED;
 
         data.value = 0;
         hr = IUnknown_QueryInterface((IUnknown *)pv, riid, (void **)&data.object);
@@ -336,7 +375,7 @@ static HRESULT WINAPI ftmarshaler_MarshalInterface(IMarshal *iface, IStream *str
         hr = IStream_Write(stream, &data, sizeof(data), NULL);
         if (hr != S_OK) return STG_E_MEDIUMFULL;
 
-        hr = IStream_Write(stream, &unknown_guid, sizeof(unknown_guid), NULL);
+        hr = IStream_Write(stream, secret, sizeof(*secret), NULL);
         if (hr != S_OK) return STG_E_MEDIUMFULL;
 
         return S_OK;
@@ -353,19 +392,16 @@ static HRESULT WINAPI ftmarshaler_UnmarshalInterface(IMarshal *iface, IStream *s
 {
     union ftmarshaler_data data;
     DWORD mshlflags;
-    GUID unknown_guid;
+    BOOL trusted;
     HRESULT hr;
 
     TRACE("%p, %s, %p\n", stream, debugstr_guid(riid), ppv);
 
-    hr = IStream_Read(stream, &mshlflags, sizeof(mshlflags), NULL);
-    if (hr != S_OK) return STG_E_READFAULT;
-
-    hr = IStream_Read(stream, &data, sizeof(data), NULL);
-    if (hr != S_OK) return STG_E_READFAULT;
-
-    hr = IStream_Read(stream, &unknown_guid, sizeof(unknown_guid), NULL);
-    if (hr != S_OK) return STG_E_READFAULT;
+    *ppv = NULL;
+    hr = ftmarshaler_read_data(stream, &mshlflags, &data, &trusted);
+    if (hr != S_OK) return hr;
+    if (!trusted) return E_UNEXPECTED;
+    assert(data.object);
 
     hr = IUnknown_QueryInterface(data.object, riid, ppv);
     if (!(mshlflags & (MSHLFLAGS_TABLEWEAK | MSHLFLAGS_TABLESTRONG)))
@@ -378,19 +414,14 @@ static HRESULT WINAPI ftmarshaler_ReleaseMarshalData(IMarshal *iface, IStream *s
 {
     union ftmarshaler_data data;
     DWORD mshlflags;
-    GUID unknown_guid;
+    BOOL trusted;
     HRESULT hr;
 
     TRACE("%p\n", stream);
 
-    hr = IStream_Read(stream, &mshlflags, sizeof(mshlflags), NULL);
-    if (hr != S_OK) return STG_E_READFAULT;
-
-    hr = IStream_Read(stream, &data, sizeof(data), NULL);
-    if (hr != S_OK) return STG_E_READFAULT;
-
-    hr = IStream_Read(stream, &unknown_guid, sizeof(unknown_guid), NULL);
-    if (hr != S_OK) return STG_E_READFAULT;
+    hr = ftmarshaler_read_data(stream, &mshlflags, &data, &trusted);
+    if (hr != S_OK) return hr;
+    if (!trusted) return S_OK;
 
 #ifdef __REACTOS__
     if (!(mshlflags & MSHLFLAGS_TABLEWEAK))

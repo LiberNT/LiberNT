@@ -96,7 +96,7 @@ START_TEST(NoService)
     TestLocalCluster(Module);
     {
         DWORD (WINAPI *Function)(HRESOURCE, HRESOURCE) = (PVOID)GetProcAddress(Module, "AddClusterResourceDependency");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL);
@@ -104,7 +104,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE, HNODE) = (PVOID)GetProcAddress(Module, "AddClusterResourceNode");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL);
@@ -112,7 +112,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCLUSTER, LPCWSTR) = (PVOID)GetProcAddress(Module, "BackupClusterDatabase");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -120,7 +120,7 @@ START_TEST(NoService)
     }
     {
         BOOL (WINAPI *Function)(HRESOURCE, HRESOURCE) = (PVOID)GetProcAddress(Module, "CanResourceBeDependent");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL);
@@ -128,7 +128,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE, HGROUP) = (PVOID)GetProcAddress(Module, "ChangeClusterResourceGroup");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL);
@@ -136,7 +136,7 @@ START_TEST(NoService)
     }
     {
         BOOL (WINAPI *Function)(HGROUP) = (PVOID)GetProcAddress(Module, "CloseClusterGroup");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -144,7 +144,7 @@ START_TEST(NoService)
     }
     {
         BOOL (WINAPI *Function)(HNETINTERFACE) = (PVOID)GetProcAddress(Module, "CloseClusterNetInterface");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -152,7 +152,7 @@ START_TEST(NoService)
     }
     {
         BOOL (WINAPI *Function)(HNETWORK) = (PVOID)GetProcAddress(Module, "CloseClusterNetwork");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -160,7 +160,7 @@ START_TEST(NoService)
     }
     {
         BOOL (WINAPI *Function)(HNODE) = (PVOID)GetProcAddress(Module, "CloseClusterNode");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -168,7 +168,7 @@ START_TEST(NoService)
     }
     {
         BOOL (WINAPI *Function)(HCHANGE) = (PVOID)GetProcAddress(Module, "CloseClusterNotifyPort");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -176,7 +176,7 @@ START_TEST(NoService)
     }
     {
         BOOL (WINAPI *Function)(HRESOURCE) = (PVOID)GetProcAddress(Module, "CloseClusterResource");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -184,7 +184,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCLUSTER, HNODE, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterControl");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL, 0, (PVOID)Scratch[0], 0, (PVOID)Scratch[1], 0, &Sizes[2]);
@@ -192,7 +192,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCLUSENUM) = (PVOID)GetProcAddress(Module, "ClusterGetEnumCount");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -200,7 +200,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HGROUPENUM) = (PVOID)GetProcAddress(Module, "ClusterGroupCloseEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -208,7 +208,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HGROUP, HNODE, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterGroupControl");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL, 0, (PVOID)Scratch[0], 0, (PVOID)Scratch[1], 0, &Sizes[2]);
@@ -216,7 +216,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HGROUPENUM, DWORD, LPDWORD, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterGroupEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, &Sizes[0], (PVOID)Scratch[1], &Sizes[2]);
@@ -224,7 +224,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HGROUPENUM) = (PVOID)GetProcAddress(Module, "ClusterGroupGetEnumCount");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -232,7 +232,7 @@ START_TEST(NoService)
     }
     {
         HGROUPENUM (WINAPI *Function)(HGROUP, DWORD) = (PVOID)GetProcAddress(Module, "ClusterGroupOpenEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0);
@@ -240,7 +240,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNETINTERFACE, HNODE, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterNetInterfaceControl");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL, 0, (PVOID)Scratch[0], 0, (PVOID)Scratch[1], 0, &Sizes[2]);
@@ -248,7 +248,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNETWORKENUM) = (PVOID)GetProcAddress(Module, "ClusterNetworkCloseEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -256,7 +256,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNETWORK, HNODE, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterNetworkControl");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL, 0, (PVOID)Scratch[0], 0, (PVOID)Scratch[1], 0, &Sizes[2]);
@@ -264,7 +264,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNETWORKENUM, DWORD, LPDWORD, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterNetworkEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, &Sizes[0], (PVOID)Scratch[1], &Sizes[2]);
@@ -272,7 +272,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNETWORKENUM) = (PVOID)GetProcAddress(Module, "ClusterNetworkGetEnumCount");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -280,7 +280,7 @@ START_TEST(NoService)
     }
     {
         HNETWORKENUM (WINAPI *Function)(HNETWORK, DWORD) = (PVOID)GetProcAddress(Module, "ClusterNetworkOpenEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0);
@@ -288,7 +288,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNODEENUM) = (PVOID)GetProcAddress(Module, "ClusterNodeCloseEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -296,7 +296,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNODE, HNODE, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterNodeControl");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL, 0, (PVOID)Scratch[0], 0, (PVOID)Scratch[1], 0, &Sizes[2]);
@@ -304,7 +304,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNODEENUM, DWORD, LPDWORD, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterNodeEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, &Sizes[0], (PVOID)Scratch[1], &Sizes[2]);
@@ -312,7 +312,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNODEENUM) = (PVOID)GetProcAddress(Module, "ClusterNodeGetEnumCount");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -320,7 +320,7 @@ START_TEST(NoService)
     }
     {
         HNODEENUM (WINAPI *Function)(HNODE, DWORD) = (PVOID)GetProcAddress(Module, "ClusterNodeOpenEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0);
@@ -328,7 +328,7 @@ START_TEST(NoService)
     }
     {
         LONG (WINAPI *Function)(HKEY) = (PVOID)GetProcAddress(Module, "ClusterRegCloseKey");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -336,7 +336,7 @@ START_TEST(NoService)
     }
     {
         LONG (WINAPI *Function)(HKEY, LPCWSTR) = (PVOID)GetProcAddress(Module, "ClusterRegDeleteKey");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -344,7 +344,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HKEY, LPCWSTR) = (PVOID)GetProcAddress(Module, "ClusterRegDeleteValue");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -352,7 +352,7 @@ START_TEST(NoService)
     }
     {
         LONG (WINAPI *Function)(HKEY, DWORD, LPWSTR, LPDWORD, PFILETIME) = (PVOID)GetProcAddress(Module, "ClusterRegEnumKey");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, (PVOID)Scratch[0], &Sizes[1], (PVOID)Scratch[2]);
@@ -360,7 +360,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HKEY, DWORD, LPWSTR, LPDWORD, LPDWORD, LPBYTE, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterRegEnumValue");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, (PVOID)Scratch[0], &Sizes[1], &Sizes[2], (PVOID)Scratch[3], &Sizes[4]);
@@ -368,7 +368,7 @@ START_TEST(NoService)
     }
     {
         LONG (WINAPI *Function)(HKEY, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterRegGetKeySecurity");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, (PVOID)Scratch[0], &Sizes[1]);
@@ -376,7 +376,7 @@ START_TEST(NoService)
     }
     {
         LONG (WINAPI *Function)(HKEY, LPDWORD, LPDWORD, LPDWORD, LPDWORD, LPDWORD, LPDWORD, PFILETIME) = (PVOID)GetProcAddress(Module, "ClusterRegQueryInfoKey");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, &Sizes[0], &Sizes[1], &Sizes[2], &Sizes[3], &Sizes[4], &Sizes[5], (PVOID)Scratch[6]);
@@ -384,7 +384,7 @@ START_TEST(NoService)
     }
     {
         LONG (WINAPI *Function)(HKEY, LPCWSTR, LPDWORD, LPBYTE, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterRegQueryValue");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x", &Sizes[0], (PVOID)Scratch[1], &Sizes[2]);
@@ -392,7 +392,7 @@ START_TEST(NoService)
     }
     {
         LONG (WINAPI *Function)(HKEY, SECURITY_INFORMATION, PSECURITY_DESCRIPTOR) = (PVOID)GetProcAddress(Module, "ClusterRegSetKeySecurity");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, (PVOID)Scratch[0]);
@@ -400,7 +400,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HKEY, LPCWSTR, DWORD, CONST BYTE*, DWORD) = (PVOID)GetProcAddress(Module, "ClusterRegSetValue");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x", 0, (PVOID)Scratch[0], 0);
@@ -408,7 +408,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESENUM) = (PVOID)GetProcAddress(Module, "ClusterResourceCloseEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -416,7 +416,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE, HNODE, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterResourceControl");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL, 0, (PVOID)Scratch[0], 0, (PVOID)Scratch[1], 0, &Sizes[2]);
@@ -424,7 +424,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESENUM, DWORD, LPDWORD, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterResourceEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, &Sizes[0], (PVOID)Scratch[1], &Sizes[2]);
@@ -432,7 +432,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESENUM) = (PVOID)GetProcAddress(Module, "ClusterResourceGetEnumCount");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -440,7 +440,7 @@ START_TEST(NoService)
     }
     {
         HRESENUM (WINAPI *Function)(HRESOURCE, DWORD) = (PVOID)GetProcAddress(Module, "ClusterResourceOpenEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0);
@@ -448,7 +448,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESTYPEENUM) = (PVOID)GetProcAddress(Module, "ClusterResourceTypeCloseEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -456,7 +456,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCLUSTER, LPCWSTR, HNODE, DWORD, LPVOID, DWORD, LPVOID, DWORD, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterResourceTypeControl");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x", NULL, 0, (PVOID)Scratch[0], 0, (PVOID)Scratch[1], 0, &Sizes[2]);
@@ -464,7 +464,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESTYPEENUM, DWORD, LPDWORD, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "ClusterResourceTypeEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, &Sizes[0], (PVOID)Scratch[1], &Sizes[2]);
@@ -472,7 +472,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESTYPEENUM) = (PVOID)GetProcAddress(Module, "ClusterResourceTypeGetEnumCount");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -480,7 +480,7 @@ START_TEST(NoService)
     }
     {
         HRESTYPEENUM (WINAPI *Function)(HCLUSTER, LPCWSTR, DWORD) = (PVOID)GetProcAddress(Module, "ClusterResourceTypeOpenEnum");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x", 0);
@@ -488,7 +488,7 @@ START_TEST(NoService)
     }
     {
         HGROUP (WINAPI *Function)(HCLUSTER, LPCWSTR) = (PVOID)GetProcAddress(Module, "CreateClusterGroup");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -496,7 +496,7 @@ START_TEST(NoService)
     }
     {
         HCHANGE (WINAPI *Function)(HCHANGE, HCLUSTER, DWORD, DWORD_PTR) = (PVOID)GetProcAddress(Module, "CreateClusterNotifyPort");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL, 0, 0);
@@ -504,7 +504,7 @@ START_TEST(NoService)
     }
     {
         HRESOURCE (WINAPI *Function)(HGROUP, LPCWSTR, LPCWSTR, DWORD) = (PVOID)GetProcAddress(Module, "CreateClusterResource");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x", L"x", 0);
@@ -512,7 +512,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCLUSTER, LPCWSTR, LPCWSTR, LPCWSTR, DWORD, DWORD) = (PVOID)GetProcAddress(Module, "CreateClusterResourceType");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x", L"x", L"x", 0, 0);
@@ -520,7 +520,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HGROUP) = (PVOID)GetProcAddress(Module, "DeleteClusterGroup");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -528,7 +528,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE) = (PVOID)GetProcAddress(Module, "DeleteClusterResource");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -536,7 +536,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCLUSTER, LPCWSTR) = (PVOID)GetProcAddress(Module, "DeleteClusterResourceType");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -544,7 +544,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNODE) = (PVOID)GetProcAddress(Module, "EvictClusterNode");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -552,7 +552,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNODE, DWORD, HRESULT *) = (PVOID)GetProcAddress(Module, "EvictClusterNodeEx");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, (PVOID)Scratch[0]);
@@ -560,7 +560,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE) = (PVOID)GetProcAddress(Module, "FailClusterResource");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -568,7 +568,7 @@ START_TEST(NoService)
     }
     {
         HCLUSTER (WINAPI *Function)(HGROUP) = (PVOID)GetProcAddress(Module, "GetClusterFromGroup");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -576,7 +576,7 @@ START_TEST(NoService)
     }
     {
         HCLUSTER (WINAPI *Function)(HNETINTERFACE) = (PVOID)GetProcAddress(Module, "GetClusterFromNetInterface");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -584,7 +584,7 @@ START_TEST(NoService)
     }
     {
         HCLUSTER (WINAPI *Function)(HNODE) = (PVOID)GetProcAddress(Module, "GetClusterFromNode");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -592,7 +592,7 @@ START_TEST(NoService)
     }
     {
         HCLUSTER (WINAPI *Function)(HRESOURCE) = (PVOID)GetProcAddress(Module, "GetClusterFromResource");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -600,7 +600,7 @@ START_TEST(NoService)
     }
     {
         HKEY (WINAPI *Function)(HGROUP, REGSAM) = (PVOID)GetProcAddress(Module, "GetClusterGroupKey");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0);
@@ -608,7 +608,7 @@ START_TEST(NoService)
     }
     {
         CLUSTER_GROUP_STATE (WINAPI *Function)(HGROUP, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "GetClusterGroupState");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, (PVOID)Scratch[0], &Sizes[1]);
@@ -616,7 +616,7 @@ START_TEST(NoService)
     }
     {
         HKEY (WINAPI *Function)(HCLUSTER, REGSAM) = (PVOID)GetProcAddress(Module, "GetClusterKey");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0);
@@ -624,7 +624,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCLUSTER, LPCWSTR, LPCWSTR, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "GetClusterNetInterface");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x", L"x", (PVOID)Scratch[0], &Sizes[1]);
@@ -632,7 +632,7 @@ START_TEST(NoService)
     }
     {
         HKEY (WINAPI *Function)(HNETINTERFACE, REGSAM) = (PVOID)GetProcAddress(Module, "GetClusterNetInterfaceKey");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0);
@@ -640,7 +640,7 @@ START_TEST(NoService)
     }
     {
         CLUSTER_NETINTERFACE_STATE (WINAPI *Function)(HNETINTERFACE) = (PVOID)GetProcAddress(Module, "GetClusterNetInterfaceState");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -648,7 +648,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNETWORK, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "GetClusterNetworkId");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, (PVOID)Scratch[0], &Sizes[1]);
@@ -656,7 +656,7 @@ START_TEST(NoService)
     }
     {
         CLUSTER_NETWORK_STATE (WINAPI *Function)(HNETWORK) = (PVOID)GetProcAddress(Module, "GetClusterNetworkState");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -664,7 +664,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNODE, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "GetClusterNodeId");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, (PVOID)Scratch[0], &Sizes[1]);
@@ -672,7 +672,7 @@ START_TEST(NoService)
     }
     {
         HKEY (WINAPI *Function)(HNODE, REGSAM) = (PVOID)GetProcAddress(Module, "GetClusterNodeKey");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0);
@@ -680,7 +680,7 @@ START_TEST(NoService)
     }
     {
         CLUSTER_NODE_STATE (WINAPI *Function)(HNODE) = (PVOID)GetProcAddress(Module, "GetClusterNodeState");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -688,7 +688,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCHANGE, DWORD_PTR *, LPDWORD, LPWSTR, LPDWORD, DWORD) = (PVOID)GetProcAddress(Module, "GetClusterNotify");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, (PVOID)Scratch[0], &Sizes[1], (PVOID)Scratch[2], &Sizes[3], 0);
@@ -696,7 +696,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCLUSTER, LPWSTR, LPDWORD, LPWSTR, LPDWORD, LPDWORD) = (PVOID)GetProcAddress(Module, "GetClusterQuorumResource");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, (PVOID)Scratch[0], &Sizes[1], (PVOID)Scratch[2], &Sizes[3], &Sizes[4]);
@@ -704,7 +704,7 @@ START_TEST(NoService)
     }
     {
         HKEY (WINAPI *Function)(HRESOURCE, REGSAM) = (PVOID)GetProcAddress(Module, "GetClusterResourceKey");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0);
@@ -712,7 +712,7 @@ START_TEST(NoService)
     }
     {
         BOOL (WINAPI *Function)(HRESOURCE, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "GetClusterResourceNetworkName");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, (PVOID)Scratch[0], &Sizes[1]);
@@ -720,7 +720,7 @@ START_TEST(NoService)
     }
     {
         CLUSTER_RESOURCE_STATE (WINAPI *Function)(HRESOURCE, LPWSTR, LPDWORD, LPWSTR, LPDWORD) = (PVOID)GetProcAddress(Module, "GetClusterResourceState");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, (PVOID)Scratch[0], &Sizes[1], (PVOID)Scratch[2], &Sizes[3]);
@@ -728,7 +728,7 @@ START_TEST(NoService)
     }
     {
         HKEY (WINAPI *Function)(HCLUSTER, LPCWSTR, REGSAM) = (PVOID)GetProcAddress(Module, "GetClusterResourceTypeKey");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x", 0);
@@ -736,7 +736,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HGROUP, HNODE) = (PVOID)GetProcAddress(Module, "MoveClusterGroup");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL);
@@ -744,7 +744,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HGROUP) = (PVOID)GetProcAddress(Module, "OfflineClusterGroup");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -752,7 +752,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE) = (PVOID)GetProcAddress(Module, "OfflineClusterResource");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -760,7 +760,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HGROUP, HNODE) = (PVOID)GetProcAddress(Module, "OnlineClusterGroup");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL);
@@ -768,7 +768,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE) = (PVOID)GetProcAddress(Module, "OnlineClusterResource");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -776,7 +776,7 @@ START_TEST(NoService)
     }
     {
         HGROUP (WINAPI *Function)(HCLUSTER, LPCWSTR) = (PVOID)GetProcAddress(Module, "OpenClusterGroup");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -784,7 +784,7 @@ START_TEST(NoService)
     }
     {
         HNETINTERFACE (WINAPI *Function)(HCLUSTER, LPCWSTR) = (PVOID)GetProcAddress(Module, "OpenClusterNetInterface");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -792,7 +792,7 @@ START_TEST(NoService)
     }
     {
         HNETWORK (WINAPI *Function)(HCLUSTER, LPCWSTR) = (PVOID)GetProcAddress(Module, "OpenClusterNetwork");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -800,7 +800,7 @@ START_TEST(NoService)
     }
     {
         HNODE (WINAPI *Function)(HCLUSTER, LPCWSTR) = (PVOID)GetProcAddress(Module, "OpenClusterNode");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -808,7 +808,7 @@ START_TEST(NoService)
     }
     {
         HRESOURCE (WINAPI *Function)(HCLUSTER, LPCWSTR) = (PVOID)GetProcAddress(Module, "OpenClusterResource");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -816,7 +816,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNODE) = (PVOID)GetProcAddress(Module, "PauseClusterNode");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -824,7 +824,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCHANGE, DWORD, HANDLE, DWORD_PTR) = (PVOID)GetProcAddress(Module, "RegisterClusterNotify");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, NULL, 0);
@@ -832,7 +832,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE, HRESOURCE) = (PVOID)GetProcAddress(Module, "RemoveClusterResourceDependency");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL);
@@ -840,7 +840,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE, HNODE) = (PVOID)GetProcAddress(Module, "RemoveClusterResourceNode");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, NULL);
@@ -848,7 +848,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(LPCWSTR, BOOL, LPCWSTR) = (PVOID)GetProcAddress(Module, "RestoreClusterDatabase");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(L"x", 0, L"x");
@@ -856,7 +856,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNODE) = (PVOID)GetProcAddress(Module, "ResumeClusterNode");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL);
@@ -864,7 +864,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HGROUP, LPCWSTR) = (PVOID)GetProcAddress(Module, "SetClusterGroupName");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -872,7 +872,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HGROUP, DWORD, HNODE *) = (PVOID)GetProcAddress(Module, "SetClusterGroupNodeList");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, (PVOID)Scratch[0]);
@@ -880,7 +880,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCLUSTER, LPCWSTR) = (PVOID)GetProcAddress(Module, "SetClusterName");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -888,7 +888,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HNETWORK, LPCWSTR) = (PVOID)GetProcAddress(Module, "SetClusterNetworkName");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -896,7 +896,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HCLUSTER, DWORD, HNETWORK *) = (PVOID)GetProcAddress(Module, "SetClusterNetworkPriorityOrder");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, 0, (PVOID)Scratch[0]);
@@ -904,7 +904,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE, LPCWSTR, DWORD) = (PVOID)GetProcAddress(Module, "SetClusterQuorumResource");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x", 0);
@@ -912,7 +912,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(HRESOURCE, LPCWSTR) = (PVOID)GetProcAddress(Module, "SetClusterResourceName");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(NULL, L"x");
@@ -920,7 +920,7 @@ START_TEST(NoService)
     }
     {
         DWORD (WINAPI *Function)(LPCWSTR, LPCWSTR, DWORD, PCLUSTER_SET_PASSWORD_STATUS, LPDWORD) = (PVOID)GetProcAddress(Module, "SetClusterServiceAccountPassword");
-        ULONG_PTR Result;
+        size_t Result;
 
         Reset();
         Result = (ULONG_PTR)Function(L"x", L"x", 0, (PVOID)Scratch[0], &Sizes[1]);

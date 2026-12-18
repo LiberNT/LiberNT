@@ -1911,7 +1911,7 @@
 @ stdcall -arch=win64 ZwCreateSemaphore()
 @ stdcall ZwFlushBuffersFile(ptr ptr)
 @ stdcall -arch=win64 ZwGetWriteWatch()
-@ stdcall -arch=win64 ZwImpersonateAnonymousToken()
+@ stdcall -arch=win64,arm ZwImpersonateAnonymousToken()
 @ stdcall -arch=win64 ZwLoadKeyEx()
 @ stdcall ZwLockFile(ptr ptr ptr ptr ptr ptr ptr long long long)
 @ stdcall -arch=win64 ZwLockProductActivationKeys()
@@ -1978,7 +1978,7 @@
 # --- Data exports (ARM64 parity stubs and forwarded variables) ---
 @ extern CmKeyObjectType
 @ extern -arch=win64 ExActivationObjectType
-@ extern -arch=win64 ExCompositionObjectType
+@ extern ExCompositionObjectType
 @ extern -arch=win64 ExCoreMessagingObjectType
 @ extern -arch=win64 ExRawInputManagerObjectType
 @ extern ExTimerObjectType
@@ -2357,12 +2357,13 @@
 @ stdcall -arch=win64 HvlUnregisterWheaErrorNotification(ptr)
 @ stub -arch=win64 HvlUpdatePerformanceStateCountersForLp
 @ stdcall InbvNotifyDisplayOwnershipChange(long)
+@ stdcall InbvSetResetDisplayRoutine(ptr)
 @ stdcall InbvSetVirtualFrameBuffer(ptr)
 @ stdcall InbvSetDisplayWriteRoutine(ptr)
 @ stdcall InbvQueryBootScreen(ptr long ptr ptr)
 @ stdcall InbvDiscardBootScreen()
 @ stdcall InbvCopyBootScreen(ptr long long long)
-@ stdcall -arch=win64 InterlockedPushListSList(ptr ptr ptr long) RtlInterlockedPushListSList
+@ stdcall -arch=arm,win64 InterlockedPushListSList(ptr ptr ptr long) RtlInterlockedPushListSList
 @ fastcall -arch=i386 InterlockedPushListSList(ptr ptr ptr long) RtlInterlockedPushListSList
 @ stdcall IoAcquireKsrPersistentMemory(ptr ptr ptr ptr)
 @ stdcall -arch=win64 IoAcquireKsrPersistentMemoryEx(ptr ptr ptr ptr ptr ptr ptr)
@@ -2940,7 +2941,7 @@
 @ stdcall -arch=arm64 ReadTimeStampCounter() KiReadTimeStampCounter
 @ stub -arch=win64 RtlAddAccessFilterAce
 @ stdcall RtlAddAtomToAtomTableEx(ptr wstr ptr long)
-@ stdcall RtlAddMandatoryAce(ptr long long long long ptr)
+@ stdcall RtlAddMandatoryAce(ptr long long ptr long long)
 @ stub -arch=win64 RtlAddProcessTrustLabelAce
 @ stub -arch=win64 RtlAddResourceAttributeAce
 @ stdcall -arch=win64 RtlAreBitsClearEx(ptr int64 int64) RtlAreBitsClear64

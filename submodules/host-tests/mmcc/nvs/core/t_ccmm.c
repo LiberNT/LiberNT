@@ -32,6 +32,7 @@ typedef struct _CCMM_FILE
     ULONG ReadCount;
     ULONG ClusterReads;
     ULONG ClusterPages;
+    ULONG64 DataSize;
 } CCMM_FILE;
 
 typedef struct _CCMM_MOVE
@@ -202,6 +203,8 @@ CachedWrite(CCMM_FILE *File, ULONG Cpu, ULONG64 Offset, PVOID Buffer, ULONG Leng
     return CcmmCopy(File, Offset, Length, TRUE, &Move);
 }
 
+static PSECTION_OBJECT_POINTERS CcmmPointersFreedOnRelease;
+
 static
 void
 CcmmFileRelease(PVOID Context)
@@ -209,6 +212,8 @@ CcmmFileRelease(PVOID Context)
     CCMM_FILE *File = CONTAINING_RECORD(Context, CCMM_FILE, File);
 
     MI_ATOMIC_ADD32(&File->Released, 1);
+    if (CcmmPointersFreedOnRelease != NULL)
+        memset(CcmmPointersFreedOnRelease, 0xC0, sizeof(*CcmmPointersFreedOnRelease));
 }
 
 static NTSTATUS
@@ -310,18 +315,28 @@ NTSTATUS
 CcmmReadPages(PVOID Context, ULONG64 Offset, const ULONG *Frames, ULONG Count, PULONG Transferred)
 {
     CCMM_FILE *File = CONTAINING_RECORD(Context, CCMM_FILE, File);
+    ULONG64 End = File->DataSize != 0 ? File->DataSize : File->File.Size;
+    ULONG Bytes = Count * PAGE_SIZE;
     ULONG i;
 
+    if (Offset >= End)
+        Bytes = 0;
+    else if (End - Offset < Bytes)
+        Bytes = (ULONG)(End - Offset);
     File->ClusterReads++;
     File->ClusterPages += Count;
     for (i = 0; i < Count; i++)
     {
         PVOID Buffer = MiArchMapFrame(Frames[i]);
+        ULONG Done = Bytes > i * PAGE_SIZE ? Bytes - i * PAGE_SIZE : 0;
 
-        memcpy(Buffer, File->File.Data + Offset + i * PAGE_SIZE, PAGE_SIZE);
+        if (Done > PAGE_SIZE)
+            Done = PAGE_SIZE;
+        memcpy(Buffer, File->File.Data + Offset + i * PAGE_SIZE, Done);
+        memset((PUCHAR)Buffer + Done, 0xEE, PAGE_SIZE - Done);
         MiArchUnmapFrame(Buffer);
     }
-    *Transferred = Count * PAGE_SIZE;
+    *Transferred = Bytes;
     return STATUS_SUCCESS;
 }
 
@@ -355,6 +370,41 @@ CcmmCopyReadsSpannedPages(void)
     CHECK(File.File.Reads == 2 && File.ClusterReads == 1 && File.ClusterPages == 3);
     CHECK(memcmp(Buffer, File.File.Data + 4 * PAGE_SIZE + 100, 2 * PAGE_SIZE) == 0);
     CHECK(!MiSegmentIsResident(File.Segment, 7 * PAGE_SIZE, PAGE_SIZE));
+
+    CcmmFileDestroy(&File);
+    CcCacheUninitialize(&Cache);
+    WorldExpectClean(&World, 256);
+    WorldDestroy(&World);
+    free(Buffer);
+}
+
+/* A cluster reaching the end of the file is read once, and what lies past the end reads as zeros. */
+static
+void
+CcmmCopyReadsTailCluster(void)
+{
+    TEST_WORLD World;
+    CCMM_FILE File;
+    CC_CACHE Cache;
+    PUCHAR Buffer = malloc(2 * PAGE_SIZE);
+    ULONG i;
+
+    WorldCreate(&World, 256, 1, 100000);
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(CcCacheInitialize(&Cache, CC_MIN_VIEWS, 1024)));
+    CcmmFileCreate(&File, &World, &Cache, 5 * PAGE_SIZE);
+    File.Segment->FileOps.ReadPages = CcmmReadPages;
+    File.DataSize = 3 * PAGE_SIZE + 1000;
+
+    CHECK(NT_SUCCESS(CachedRead(&File, 0, 2 * PAGE_SIZE, Buffer, PAGE_SIZE + 1000)));
+    CHECK(File.File.Reads == 0 && File.ClusterReads == 1 && File.ClusterPages == 2);
+    CHECK(memcmp(Buffer, File.File.Data + 2 * PAGE_SIZE, PAGE_SIZE + 1000) == 0);
+
+    CHECK(NT_SUCCESS(CachedRead(&File, 0, 3 * PAGE_SIZE, Buffer, PAGE_SIZE)));
+    CHECK(File.File.Reads == 0 && File.ClusterReads == 1);
+    CHECK(memcmp(Buffer, File.File.Data + 3 * PAGE_SIZE, 1000) == 0);
+    for (i = 1000; i < PAGE_SIZE && Buffer[i] == 0; i++);
+    CHECK(i == PAGE_SIZE);
 
     CcmmFileDestroy(&File);
     CcCacheUninitialize(&Cache);
@@ -497,7 +547,7 @@ CcmmBasic(void)
     CHECK(MI_ATOMIC_READ64(&World.System.SystemSpace.PageTablePages) == World.WindowTables);
     MiPfnDrainCaches(&World.System.Pfn);
     CHECK(WorldCheck(&World) == 0);
-    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 4096 - 2 - World.WindowPages);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 4096 - WORLD_RESERVED_FRAMES - World.WindowPages);
     free(Buffer);
     free(Shadow);
     WorldDestroy(&World);
@@ -722,7 +772,7 @@ CcmmSmp(void)
     MiPfnDrainCaches(&World.System.Pfn);
     CHECK(WorldCheck(&World) == 0);
     CHECK(MiPfnListCount(&World.System.Pfn, MiPageModified) == 0);
-    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1536 - 2 - World.WindowPages);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == 1536 - WORLD_RESERVED_FRAMES - World.WindowPages);
     WorldDestroy(&World);
 }
 
@@ -1329,10 +1379,18 @@ MiDereferenceControlArea(PMI_CONTROL_AREA Control)
     MiSegmentDereference(Control->Segment);
 }
 
+static
+BOOLEAN
+CcmmPointersIntact(PSECTION_OBJECT_POINTERS Pointers)
+{
+    return (ULONG_PTR)Pointers->ImageSectionObject != (ULONG_PTR)0xC0C0C0C0C0C0C0C0ULL;
+}
+
 BOOLEAN
 MmFlushImageSection(PSECTION_OBJECT_POINTERS Pointers, ULONG Type)
 {
     CHECK(Type == MmFlushForWrite);
+    CHECK(Pointers != CcmmPointersFreedOnRelease || CcmmPointersIntact(Pointers));
     return Pointers->ImageSectionObject == NULL;
 }
 
@@ -1399,6 +1457,43 @@ CcmmCachedReopen(BOOLEAN Purge)
     CHECK(Object.References == 0 && File.Released == Purge);
     MiSegmentPurgeUnused(&World.System, ~0u);
     CHECK(File.Released == 1);
+    CcCacheUninitialize(&Cache);
+    WorldExpectClean(&World, 256);
+    FileDestroy(&File.File);
+    WorldDestroy(&World);
+}
+
+static
+void
+CcmmClosedWithoutFrames(void)
+{
+    TEST_WORLD World;
+    CCMM_FILE File;
+    CC_CACHE Cache;
+    FILE_OBJECT Object = { .References = 1, .FsContext = &File };
+    MI_CONTROL_AREA Control;
+    PCC_NT_MAP NtMap = calloc(1, sizeof(*NtMap));
+    SECTION_OBJECT_POINTERS Pointers = { .DataSectionObject = &Control, .SharedCacheMap = NtMap };
+
+    WorldCreate(&World, 256, 1, 10000);
+    World.System.UnusedSegmentLimit = 4;
+    WorldAttach(&World, 0, NULL);
+    CHECK(NT_SUCCESS(CcCacheInitialize(&Cache, CC_MIN_VIEWS, 1024)));
+    CcmmFileCreate(&File, &World, &Cache, PAGE_SIZE);
+    CHECK(CcMapUninitialize(&File.Map));
+    Control.Segment = File.Segment;
+    NtMap->Control = &Control;
+    NtMap->Pointers = &Pointers;
+    NtMap->FileObject = &Object;
+    NtMap->ReferenceCount = 1;
+    CcNtLinkMap(NtMap);
+    CcMapInitialize(&NtMap->Map, &Cache, &CcNtBackingOps, NtMap, PAGE_SIZE, PAGE_SIZE, PAGE_SIZE);
+    NtMap->Map.Ops.MakeViewResident = CcmmNtMakeViewResident;
+    CHECK(!MiSegmentHoldsFrames(File.Segment));
+    CcNtDereferenceMap(NtMap);
+    CHECK(Pointers.SharedCacheMap == NULL && CcNtIsMapTableEmpty());
+    CHECK(Object.References == 0 && File.Released == 1);
+    CHECK(World.System.UnusedSegmentCount == 0);
     CcCacheUninitialize(&Cache);
     WorldExpectClean(&World, 256);
     FileDestroy(&File.File);
@@ -1534,7 +1629,9 @@ CcmmPurgeWithoutCache(void)
     CHECK(World.System.UnusedSegmentCount == 1);
     CHECK(CcPurgeCacheSection(&Pointers, &Offset, PAGE_SIZE, 0));
     CHECK(File.Released == 0 && World.System.UnusedSegmentCount == 1);
+    CcmmPointersFreedOnRelease = &Pointers;
     CHECK(CcPurgeCacheSection(&Pointers, NULL, 0, 0));
+    CcmmPointersFreedOnRelease = NULL;
     CHECK(File.Released == 1 && World.System.UnusedSegmentCount == 0);
     if (File.Released == 0)
         CHECK(MiSegmentPurgeUnused(&World.System, 1) == 1);
@@ -1565,6 +1662,7 @@ TestCcOnMm(void)
     CcmmFaultableCopy();
     CcmmExtendingCopy();
     CcmmCopyReadsSpannedPages();
+    CcmmCopyReadsTailCluster();
     CcmmTruncation();
     CcmmNtCloseReclaim(FALSE);
     CcmmNtCloseReclaim(TRUE);
@@ -1575,6 +1673,7 @@ TestCcOnMm(void)
     CcmmPurgeCached(0, FALSE);
     CcmmCachedReopen(FALSE);
     CcmmCachedReopen(TRUE);
+    CcmmClosedWithoutFrames();
     CcmmBasic();
     CcmmGrow();
     CcmmNtClose(0, FALSE, FALSE);

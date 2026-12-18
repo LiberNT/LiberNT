@@ -16,6 +16,8 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
+
 #include "uia_private.h"
 #include "ocidl.h"
 
@@ -206,6 +208,10 @@ static BOOL msaa_acc_compare(IAccessible *acc, IAccessible *acc2)
     BSTR name[2];
     VARIANT cid;
     HRESULT hr;
+#ifdef __REACTOS__
+    /* Properties are read through the objects as given, so that a Dynamic Annotation wrapper serves them. */
+    IAccessible *prop_acc[2] = { acc, acc2 };
+#endif
 
     acc = msaa_acc_da_unwrap(acc);
     acc2 = msaa_acc_da_unwrap(acc2);
@@ -237,17 +243,29 @@ static BOOL msaa_acc_compare(IAccessible *acc, IAccessible *acc2)
         }
     }
 
+#ifdef __REACTOS__
+    hr = msaa_acc_prop_match(prop_acc[0], prop_acc[1]);
+#else
     hr = msaa_acc_prop_match(acc, acc2);
+#endif
     if (FAILED(hr))
         goto exit;
     if (hr == S_OK)
         matched = TRUE;
 
     variant_init_i4(&cid, CHILDID_SELF);
+#ifdef __REACTOS__
+    hr = IAccessible_get_accName(prop_acc[0], cid, &name[0]);
+#else
     hr = IAccessible_get_accName(acc, cid, &name[0]);
+#endif
     if (SUCCEEDED(hr))
     {
+#ifdef __REACTOS__
+        hr = IAccessible_get_accName(prop_acc[1], cid, &name[1]);
+#else
         hr = IAccessible_get_accName(acc2, cid, &name[1]);
+#endif
         if (SUCCEEDED(hr))
         {
             if (!name[0] && !name[1])
@@ -531,6 +549,9 @@ struct msaa_provider {
     IRawElementProviderFragmentRoot IRawElementProviderFragmentRoot_iface;
     ILegacyIAccessibleProvider ILegacyIAccessibleProvider_iface;
     IProxyProviderWinEventHandler IProxyProviderWinEventHandler_iface;
+#ifdef __REACTOS__
+    IAccIdentity IAccIdentity_iface;
+#endif
     LONG refcount;
 
     IAccessible *acc;
@@ -589,6 +610,10 @@ HRESULT WINAPI msaa_provider_QueryInterface(IRawElementProviderSimple *iface, RE
         *ppv = &msaa_prov->ILegacyIAccessibleProvider_iface;
     else if (IsEqualIID(riid, &IID_IProxyProviderWinEventHandler))
         *ppv = &msaa_prov->IProxyProviderWinEventHandler_iface;
+#ifdef __REACTOS__
+    else if (IsEqualIID(riid, &IID_IAccIdentity))
+        *ppv = &msaa_prov->IAccIdentity_iface;
+#endif
     else
         return E_NOINTERFACE;
 
@@ -1417,9 +1442,48 @@ static HRESULT WINAPI msaa_winevent_handler_RespondToWinEvent(IProxyProviderWinE
             WARN("AddAutomationEvent failed with hr %#lx\n", hr);
         break;
 
-    case EVENT_OBJECT_REORDER:
-    case EVENT_OBJECT_SELECTION:
+#ifdef __REACTOS__
     case EVENT_OBJECT_NAMECHANGE:
+    {
+        VARIANT v;
+
+        hr = IRawElementProviderSimple_GetPropertyValue(&msaa_prov->IRawElementProviderSimple_iface,
+                UIA_NamePropertyId, &v);
+        if (FAILED(hr))
+            return hr;
+
+        hr = IProxyProviderWinEventSink_AddAutomationPropertyChangedEvent(event_sink,
+                &msaa_prov->IRawElementProviderSimple_iface, UIA_NamePropertyId, v);
+        VariantClear(&v);
+        if (FAILED(hr))
+            WARN("AddAutomationPropertyChangedEvent failed with hr %#lx\n", hr);
+        break;
+    }
+
+    case EVENT_OBJECT_REORDER:
+    {
+        IAccessible *acc = NULL;
+
+        /* FIXME: the children of a child element named by the event are not invalidated */
+        hr = AccessibleObjectFromWindow(hwnd, objid, &IID_IAccessible, (void **)&acc);
+        if (FAILED(hr))
+            return hr;
+        if (!acc)
+            return E_FAIL;
+        IAccessible_Release(acc);
+
+        hr = IProxyProviderWinEventSink_AddStructureChangedEvent(event_sink,
+                &msaa_prov->IRawElementProviderSimple_iface, StructureChangeType_ChildrenInvalidated, NULL);
+        if (FAILED(hr))
+            WARN("AddStructureChangedEvent failed with hr %#lx\n", hr);
+        break;
+    }
+
+#else
+    case EVENT_OBJECT_REORDER:
+    case EVENT_OBJECT_NAMECHANGE:
+#endif
+    case EVENT_OBJECT_SELECTION:
     case EVENT_OBJECT_VALUECHANGE:
     case EVENT_OBJECT_HELPCHANGE:
     case EVENT_OBJECT_INVOKED:
@@ -1440,6 +1504,216 @@ static const IProxyProviderWinEventHandlerVtbl msaa_winevent_handler_vtbl = {
     msaa_winevent_handler_RespondToWinEvent,
 };
 
+#ifdef __REACTOS__
+static inline struct msaa_provider *impl_from_msaa_identity(IAccIdentity *iface)
+{
+    return CONTAINING_RECORD(iface, struct msaa_provider, IAccIdentity_iface);
+}
+
+static HRESULT WINAPI msaa_identity_QueryInterface(IAccIdentity *iface, REFIID riid, void **ppv)
+{
+    struct msaa_provider *msaa_prov = impl_from_msaa_identity(iface);
+    return IRawElementProviderSimple_QueryInterface(&msaa_prov->IRawElementProviderSimple_iface, riid, ppv);
+}
+
+static ULONG WINAPI msaa_identity_AddRef(IAccIdentity *iface)
+{
+    struct msaa_provider *msaa_prov = impl_from_msaa_identity(iface);
+    return IRawElementProviderSimple_AddRef(&msaa_prov->IRawElementProviderSimple_iface);
+}
+
+static ULONG WINAPI msaa_identity_Release(IAccIdentity *iface)
+{
+    struct msaa_provider *msaa_prov = impl_from_msaa_identity(iface);
+    return IRawElementProviderSimple_Release(&msaa_prov->IRawElementProviderSimple_iface);
+}
+
+/* The identity of the proxy is the identity of the IAccessible it wraps, for its own child ID. */
+static HRESULT WINAPI msaa_identity_GetIdentityString(IAccIdentity *iface, DWORD child_id, BYTE **str, DWORD *len)
+{
+    struct msaa_provider *msaa_prov = impl_from_msaa_identity(iface);
+    IAccIdentity *identity = NULL;
+    HRESULT hr;
+
+    TRACE("%p, %lu, %p, %p\n", iface, child_id, str, len);
+
+    *str = NULL;
+    *len = 0;
+    hr = IAccessible_QueryInterface(msaa_prov->acc, &IID_IAccIdentity, (void **)&identity);
+    if (hr != S_OK || !identity)
+        return S_OK;
+
+    hr = IAccIdentity_GetIdentityString(identity, V_I4(&msaa_prov->cid), str, len);
+    IAccIdentity_Release(identity);
+    if (FAILED(hr))
+    {
+        WARN("GetIdentityString failed with hr %#lx\n", hr);
+        *str = NULL;
+        *len = 0;
+    }
+
+    return S_OK;
+}
+
+static const IAccIdentityVtbl msaa_identity_vtbl = {
+    msaa_identity_QueryInterface,
+    msaa_identity_AddRef,
+    msaa_identity_Release,
+    msaa_identity_GetIdentityString,
+};
+
+HRESULT uia_get_provider_identity(IRawElementProviderSimple *elprov, BYTE **identity, DWORD *identity_len)
+{
+    IAccIdentity *acc_identity = NULL;
+    HRESULT hr;
+
+    *identity = NULL;
+    *identity_len = 0;
+    hr = IRawElementProviderSimple_QueryInterface(elprov, &IID_IAccIdentity, (void **)&acc_identity);
+    if (FAILED(hr) || !acc_identity)
+        return S_OK;
+
+    hr = IAccIdentity_GetIdentityString(acc_identity, CHILDID_SELF, identity, identity_len);
+    IAccIdentity_Release(acc_identity);
+    if (FAILED(hr))
+        return hr;
+
+    if (!*identity_len)
+    {
+        CoTaskMemFree(*identity);
+        *identity = NULL;
+    }
+
+    return S_OK;
+}
+
+/*
+ * Annotation provider: the provider placed in front of the main provider when
+ * that one has an IAccIdentity, serving the properties annotated for that identity.
+ */
+struct annotation_provider {
+    IRawElementProviderSimple IRawElementProviderSimple_iface;
+    LONG refcount;
+
+    BYTE *identity;
+    DWORD identity_len;
+};
+
+static inline struct annotation_provider *impl_from_annotation_provider(IRawElementProviderSimple *iface)
+{
+    return CONTAINING_RECORD(iface, struct annotation_provider, IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI annotation_provider_QueryInterface(IRawElementProviderSimple *iface, REFIID riid, void **ppv)
+{
+    *ppv = NULL;
+    if (!IsEqualIID(riid, &IID_IRawElementProviderSimple) && !IsEqualIID(riid, &IID_IUnknown))
+        return E_NOINTERFACE;
+
+    *ppv = iface;
+    IRawElementProviderSimple_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI annotation_provider_AddRef(IRawElementProviderSimple *iface)
+{
+    struct annotation_provider *prov = impl_from_annotation_provider(iface);
+    ULONG refcount = InterlockedIncrement(&prov->refcount);
+
+    TRACE("%p, refcount %ld\n", iface, refcount);
+    assert(refcount > 1);
+    return refcount;
+}
+
+static ULONG WINAPI annotation_provider_Release(IRawElementProviderSimple *iface)
+{
+    struct annotation_provider *prov = impl_from_annotation_provider(iface);
+    ULONG refcount = InterlockedDecrement(&prov->refcount);
+
+    TRACE("%p, refcount %ld\n", iface, refcount);
+    assert(refcount != (ULONG)-1);
+    if (!refcount)
+    {
+        CoTaskMemFree(prov->identity);
+        free(prov);
+    }
+
+    return refcount;
+}
+
+static HRESULT WINAPI annotation_provider_get_ProviderOptions(IRawElementProviderSimple *iface,
+        enum ProviderOptions *ret_val)
+{
+    TRACE("%p, %p\n", iface, ret_val);
+    *ret_val = ProviderOptions_ClientSideProvider;
+    return S_OK;
+}
+
+static HRESULT WINAPI annotation_provider_GetPatternProvider(IRawElementProviderSimple *iface,
+        PATTERNID pattern_id, IUnknown **ret_val)
+{
+    TRACE("%p, %d, %p\n", iface, pattern_id, ret_val);
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static HRESULT WINAPI annotation_provider_GetPropertyValue(IRawElementProviderSimple *iface,
+        PROPERTYID prop_id, VARIANT *ret_val)
+{
+    TRACE("%p, %d, %p\n", iface, prop_id, ret_val);
+
+    VariantInit(ret_val);
+    if (prop_id == UIA_ProviderDescriptionPropertyId)
+    {
+        V_BSTR(ret_val) = SysAllocString(L"Microsoft: Annotation Proxy");
+        if (!V_BSTR(ret_val))
+            return E_OUTOFMEMORY;
+        V_VT(ret_val) = VT_BSTR;
+        return S_OK;
+    }
+
+    /* FIXME: the values annotated for the identity are not looked up, every property is left to the other providers */
+    return S_OK;
+}
+
+static HRESULT WINAPI annotation_provider_get_HostRawElementProvider(IRawElementProviderSimple *iface,
+        IRawElementProviderSimple **ret_val)
+{
+    TRACE("%p, %p\n", iface, ret_val);
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static const IRawElementProviderSimpleVtbl annotation_provider_vtbl = {
+    annotation_provider_QueryInterface,
+    annotation_provider_AddRef,
+    annotation_provider_Release,
+    annotation_provider_get_ProviderOptions,
+    annotation_provider_GetPatternProvider,
+    annotation_provider_GetPropertyValue,
+    annotation_provider_get_HostRawElementProvider,
+};
+
+HRESULT create_annotation_provider(BYTE *identity, DWORD identity_len, IRawElementProviderSimple **elprov)
+{
+    struct annotation_provider *prov;
+
+    assert(identity);
+    assert(identity_len);
+    *elprov = NULL;
+    if (!(prov = calloc(1, sizeof(*prov))))
+        return E_OUTOFMEMORY;
+
+    prov->IRawElementProviderSimple_iface.lpVtbl = &annotation_provider_vtbl;
+    prov->refcount = 1;
+    prov->identity = identity;
+    prov->identity_len = identity_len;
+
+    *elprov = &prov->IRawElementProviderSimple_iface;
+    return S_OK;
+}
+
+#endif
 HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL root_acc_known,
         BOOL is_root_acc, IRawElementProviderSimple **elprov)
 {
@@ -1453,6 +1727,9 @@ HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL ro
     msaa_prov->IRawElementProviderFragmentRoot_iface.lpVtbl = &msaa_fragment_root_vtbl;
     msaa_prov->ILegacyIAccessibleProvider_iface.lpVtbl = &msaa_acc_provider_vtbl;
     msaa_prov->IProxyProviderWinEventHandler_iface.lpVtbl = &msaa_winevent_handler_vtbl;
+#ifdef __REACTOS__
+    msaa_prov->IAccIdentity_iface.lpVtbl = &msaa_identity_vtbl;
+#endif
     msaa_prov->refcount = 1;
     variant_init_i4(&msaa_prov->cid, child_id);
     msaa_prov->acc = acc;
@@ -1936,6 +2213,139 @@ HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov)
     return S_OK;
 }
 
+#ifdef __REACTOS__
+/*
+ * Default ProviderType_NonClientArea IRawElementProviderSimple interface.
+ */
+struct nonclient_provider {
+    IRawElementProviderSimple IRawElementProviderSimple_iface;
+    LONG refcount;
+
+    HWND hwnd;
+};
+
+static inline struct nonclient_provider *impl_from_nonclient_provider(IRawElementProviderSimple *iface)
+{
+    return CONTAINING_RECORD(iface, struct nonclient_provider, IRawElementProviderSimple_iface);
+}
+
+static HRESULT WINAPI nonclient_provider_QueryInterface(IRawElementProviderSimple *iface, REFIID riid, void **ppv)
+{
+    *ppv = NULL;
+    if (!IsEqualIID(riid, &IID_IRawElementProviderSimple) && !IsEqualIID(riid, &IID_IUnknown))
+        return E_NOINTERFACE;
+
+    *ppv = iface;
+    IRawElementProviderSimple_AddRef(iface);
+    return S_OK;
+}
+
+static ULONG WINAPI nonclient_provider_AddRef(IRawElementProviderSimple *iface)
+{
+    struct nonclient_provider *nc_prov = impl_from_nonclient_provider(iface);
+    ULONG refcount = InterlockedIncrement(&nc_prov->refcount);
+
+    TRACE("%p, refcount %ld\n", iface, refcount);
+    return refcount;
+}
+
+static ULONG WINAPI nonclient_provider_Release(IRawElementProviderSimple *iface)
+{
+    struct nonclient_provider *nc_prov = impl_from_nonclient_provider(iface);
+    ULONG refcount = InterlockedDecrement(&nc_prov->refcount);
+
+    TRACE("%p, refcount %ld\n", iface, refcount);
+    if (!refcount)
+        free(nc_prov);
+
+    return refcount;
+}
+
+static HRESULT WINAPI nonclient_provider_get_ProviderOptions(IRawElementProviderSimple *iface,
+        enum ProviderOptions *ret_val)
+{
+    TRACE("%p, %p\n", iface, ret_val);
+    *ret_val = ProviderOptions_ClientSideProvider | ProviderOptions_NonClientAreaProvider;
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_provider_GetPatternProvider(IRawElementProviderSimple *iface,
+        PATTERNID pattern_id, IUnknown **ret_val)
+{
+    TRACE("%p, %d, %p\n", iface, pattern_id, ret_val);
+    /* TODO: Window and Transform patterns of the window frame */
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_provider_GetPropertyValue(IRawElementProviderSimple *iface,
+        PROPERTYID prop_id, VARIANT *ret_val)
+{
+    struct nonclient_provider *nc_prov = impl_from_nonclient_provider(iface);
+
+    TRACE("%p, %d, %p\n", iface, prop_id, ret_val);
+
+    VariantInit(ret_val);
+    if (!IsWindow(nc_prov->hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    /* TODO: title bar, menu bar and scroll bar elements of the non-client area */
+    if (prop_id == UIA_ProviderDescriptionPropertyId)
+    {
+        V_VT(ret_val) = VT_BSTR;
+        V_BSTR(ret_val) = SysAllocString(L"Wine: Non-Client Proxy");
+        if (!V_BSTR(ret_val))
+        {
+            V_VT(ret_val) = VT_EMPTY;
+            return E_OUTOFMEMORY;
+        }
+    }
+
+    return S_OK;
+}
+
+static HRESULT WINAPI nonclient_provider_get_HostRawElementProvider(IRawElementProviderSimple *iface,
+        IRawElementProviderSimple **ret_val)
+{
+    TRACE("%p, %p\n", iface, ret_val);
+    *ret_val = NULL;
+    return S_OK;
+}
+
+static const IRawElementProviderSimpleVtbl nonclient_provider_vtbl = {
+    nonclient_provider_QueryInterface,
+    nonclient_provider_AddRef,
+    nonclient_provider_Release,
+    nonclient_provider_get_ProviderOptions,
+    nonclient_provider_GetPatternProvider,
+    nonclient_provider_GetPropertyValue,
+    nonclient_provider_get_HostRawElementProvider,
+};
+
+HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov)
+{
+    struct nonclient_provider *nc_prov;
+
+    *elprov = NULL;
+
+    if (!hwnd)
+        return E_INVALIDARG;
+
+    if (!IsWindow(hwnd))
+        return UIA_E_ELEMENTNOTAVAILABLE;
+
+    if (!(nc_prov = calloc(1, sizeof(*nc_prov))))
+        return E_OUTOFMEMORY;
+
+    nc_prov->IRawElementProviderSimple_iface.lpVtbl = &nonclient_provider_vtbl;
+    nc_prov->refcount = 1;
+    nc_prov->hwnd = hwnd;
+    *elprov = &nc_prov->IRawElementProviderSimple_iface;
+
+    return S_OK;
+}
+
+#endif
 /*
  * UI Automation provider thread functions.
  */
@@ -2092,6 +2502,108 @@ exit:
 
 #define WM_GET_OBJECT_UIA_NODE (WM_USER + 1)
 #define WM_UIA_PROVIDER_THREAD_STOP (WM_USER + 2)
+#define WM_UIA_SERVER_THREAD_REGISTER_NODE (WM_USER + 3)
+
+static INIT_ONCE server_thread_once = INIT_ONCE_STATIC_INIT;
+static HWND server_thread_hwnd;
+
+struct uia_server_thread_start
+{
+    HANDLE ready_event;
+    HWND hwnd;
+};
+
+static LRESULT CALLBACK uia_server_thread_msg_proc(HWND hwnd, UINT msg, WPARAM wparam,
+        LPARAM lparam)
+{
+    if (msg == WM_UIA_SERVER_THREAD_REGISTER_NODE)
+        return uia_node_register_server_providers((HUIANODE)lparam);
+
+    return DefWindowProcW(hwnd, msg, wparam, lparam);
+}
+
+static DWORD WINAPI uia_server_thread_proc(void *arg)
+{
+    struct uia_server_thread_start *start = arg;
+    HRESULT hr;
+    HWND hwnd;
+    MSG msg;
+
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr))
+    {
+        WARN("CoInitializeEx failed with hr %#lx\n", hr);
+        FreeLibraryAndExitThread(huia_module, 1);
+    }
+
+    hwnd = CreateWindowW(L"Message", NULL, 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    if (!hwnd)
+    {
+        WARN("CreateWindow failed: %ld\n", GetLastError());
+        CoUninitialize();
+        FreeLibraryAndExitThread(huia_module, 1);
+    }
+
+    SetWindowLongPtrW(hwnd, GWLP_WNDPROC, (LONG_PTR)uia_server_thread_msg_proc);
+    start->hwnd = hwnd;
+    SetEvent(start->ready_event);
+    while (GetMessageW(&msg, NULL, 0, 0))
+    {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+
+    DestroyWindow(hwnd);
+    CoUninitialize();
+    FreeLibraryAndExitThread(huia_module, 0);
+}
+
+static BOOL CALLBACK uia_start_server_thread(INIT_ONCE *once, void *param, void **ctx)
+{
+    struct uia_server_thread_start start = { 0 };
+    HANDLE events[2];
+    HMODULE hmodule;
+    HANDLE hthread;
+    DWORD wait_obj;
+
+    start.ready_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!start.ready_event)
+        return FALSE;
+
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, (const WCHAR *)uia_start_server_thread, &hmodule);
+    hthread = CreateThread(NULL, 0, uia_server_thread_proc, &start, 0, NULL);
+    if (!hthread)
+    {
+        FreeLibrary(hmodule);
+        CloseHandle(start.ready_event);
+        return FALSE;
+    }
+
+    events[0] = start.ready_event;
+    events[1] = hthread;
+    wait_obj = WaitForMultipleObjects(2, events, FALSE, INFINITE);
+    CloseHandle(start.ready_event);
+    CloseHandle(hthread);
+    if (wait_obj != WAIT_OBJECT_0)
+    {
+        WARN("Failed to start the provider call thread\n");
+        return FALSE;
+    }
+
+    assert(start.hwnd);
+    server_thread_hwnd = start.hwnd;
+    return TRUE;
+}
+
+static HRESULT uia_register_server_node(HUIANODE node)
+{
+    if (!InitOnceExecuteOnce(&server_thread_once, uia_start_server_thread, NULL, NULL))
+        return E_FAIL;
+
+    assert(server_thread_hwnd);
+    return (HRESULT)SendMessageW(server_thread_hwnd, WM_UIA_SERVER_THREAD_REGISTER_NODE, 0, (LPARAM)node);
+}
+
 static LRESULT CALLBACK uia_provider_thread_msg_proc(HWND hwnd, UINT msg, WPARAM wparam,
         LPARAM lparam)
 {
@@ -2102,6 +2614,14 @@ static LRESULT CALLBACK uia_provider_thread_msg_proc(HWND hwnd, UINT msg, WPARAM
         SAFEARRAY *rt_id = (SAFEARRAY *)wparam;
         HUIANODE node = (HUIANODE)lparam;
         LRESULT lr;
+        HRESULT hr;
+
+        hr = uia_register_server_node(node);
+        if (FAILED(hr))
+        {
+            WARN("Failed to register the providers of node %p with hr %#lx\n", node, hr);
+            return 0;
+        }
 
         if (FAILED(uia_provider_thread_add_node(node, rt_id)))
         {

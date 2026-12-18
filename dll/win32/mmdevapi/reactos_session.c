@@ -28,9 +28,9 @@
 #define SESSION_REGISTRY_CAPACITY 128
 
 static const WCHAR session_registry_name[] =
-    L"Local\\ReactOS.CoreAudio.SessionRegistry.v2";
+    L"Local\\LiberNT.CoreAudio.SessionRegistry.v2";
 static const WCHAR session_registry_mutex_name[] =
-    L"Local\\ReactOS.CoreAudio.SessionRegistry.v2.Lock";
+    L"Local\\LiberNT.CoreAudio.SessionRegistry.v2.Lock";
 
 struct shared_audio_session
 {
@@ -718,7 +718,22 @@ HRESULT reactos_audio_session_read(
         }
     }
 
-    return HRESULT_FROM_WIN32(ERROR_RETRY);
+    /* A writer that is held up in its update keeps the lock */
+    if (!lock_registry())
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (!(session = find_record_locked(id)))
+        hr = AUDCLNT_E_DEVICE_INVALIDATED;
+    else if (known_generation && session->generation == known_generation)
+        hr = S_FALSE;
+    else
+    {
+        ZeroMemory(snapshot, sizeof(*snapshot));
+        copy_record_snapshot(session, snapshot);
+        snapshot->generation = session->generation;
+        hr = S_OK;
+    }
+    unlock_registry();
+    return hr;
 }
 
 HRESULT reactos_audio_session_set_master(

@@ -520,6 +520,13 @@ error:
 }
 
 #ifdef __REACTOS__
+static BOOL SOFTPUB_IsCatalogSubject(CRYPT_PROVIDER_DATA *data)
+{
+    static const GUID catalogSubject = { 0xDE351A43, 0x8E59, 0x11D0, { 0x8C,0x47,0x00,0xC0,0x4F,0xC2,0x95,0xEE } };
+
+    return IsEqualGUID(&data->pPDSip->gSubject, &catalogSubject);
+}
+
 static BOOL SOFTPUB_HasIndirectData(CRYPT_PROVIDER_DATA *data)
 {
     char oid[sizeof(SPC_INDIRECT_DATA_OBJID)];
@@ -621,6 +628,8 @@ static DWORD SOFTPUB_LoadFileMessage(CRYPT_PROVIDER_DATA *data)
 #ifdef __REACTOS__
     if (SOFTPUB_HasIndirectData(data))
         err = SOFTPUB_VerifyImageHash(data, data->pWintrustData->pFile->hFile);
+    else if (!SOFTPUB_IsCatalogSubject(data))
+        err = TRUST_E_BAD_DIGEST;
 #else
     err = SOFTPUB_VerifyImageHash(data, data->pWintrustData->pFile->hFile);
 #endif
@@ -1648,7 +1657,11 @@ BOOL WINAPI SoftpubCheckCert(CRYPT_PROVIDER_DATA *data, DWORD idxSigner,
         DWORD i;
 
         ret = TRUE;
+#ifdef __REACTOS__
+        for (i = 0; !(data->dwProvFlags & WTD_NO_IE4_CHAIN_FLAG) && i < simpleChain->cElement && i < sgnr->csCertChain; i++)
+#else
         for (i = 0; i < simpleChain->cElement && i < sgnr->csCertChain; i++)
+#endif
         {
             sgnr->pasCertChain[i].dwConfidence =
              WINTRUST_TrustStatusToConfidence(simpleChain->rgpElement[i]->TrustStatus.dwErrorStatus);
@@ -1748,6 +1761,10 @@ static DWORD WINTRUST_CopyChain(CRYPT_PROVIDER_DATA *data, DWORD signerIdx)
     PCERT_SIMPLE_CHAIN simpleChain =
      data->pasSigners[signerIdx].pChainContext->rgpChain[0];
 
+#ifdef __REACTOS__
+    if (data->dwProvFlags & WTD_NO_IE4_CHAIN_FLAG)
+        return ERROR_SUCCESS;
+#endif
     data->pasSigners[signerIdx].pasCertChain[0].dwConfidence =
      WINTRUST_TrustStatusToConfidence(
      simpleChain->rgpElement[0]->TrustStatus.dwErrorStatus);
@@ -1848,6 +1865,21 @@ static DWORD SOFTPUB_CreateChainForCounterSigner(CRYPT_PROVIDER_DATA *data, DWOR
         return GetLastError();
 
     simpleChain = counter->pChainContext->rgpChain[0];
+#ifdef __REACTOS__
+    if (!(data->dwProvFlags & WTD_NO_IE4_CHAIN_FLAG))
+    {
+        counter->pasCertChain[0].pChainElement = simpleChain->rgpElement[0];
+        for (i = 1; i < simpleChain->cElement; i++)
+        {
+            if (!data->psPfns->pfnAddCert2Chain(data, signerIdx, TRUE, counterIdx,
+             simpleChain->rgpElement[i]->pCertContext))
+                return GetLastError();
+            counter->pasCertChain[i].pChainElement = simpleChain->rgpElement[i];
+        }
+        counter->pasCertChain[simpleChain->cElement - 1].dwError =
+         WINTRUST_TrustStatusToError(simpleChain->rgpElement[simpleChain->cElement - 1]->TrustStatus.dwErrorStatus);
+    }
+#else
     counter->pasCertChain[0].pChainElement = simpleChain->rgpElement[0];
     for (i = 1; i < simpleChain->cElement; i++)
     {
@@ -1858,6 +1890,7 @@ static DWORD SOFTPUB_CreateChainForCounterSigner(CRYPT_PROVIDER_DATA *data, DWOR
     }
     counter->pasCertChain[simpleChain->cElement - 1].dwError =
      WINTRUST_TrustStatusToError(simpleChain->rgpElement[simpleChain->cElement - 1]->TrustStatus.dwErrorStatus);
+#endif
     if (data->psPfns->pfnCertCheckPolicy &&
      !data->psPfns->pfnCertCheckPolicy(data, signerIdx, TRUE, counterIdx))
         return GetLastError();

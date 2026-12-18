@@ -91,6 +91,7 @@ CmpOpenOneHiveFile(
     _In_ BOOLEAN MarkAsSystemHive,
     _In_ BOOLEAN NoBuffering,
     _In_ BOOLEAN Shared,
+    _In_ BOOLEAN ForceAccessCheck,
     _In_ ULONG FileAttributes,
     _Out_ PHANDLE Handle,
     _Out_ PULONG Disposition,
@@ -115,7 +116,7 @@ CmpOpenOneHiveFile(
     CreateOptions = FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE;
     if (NoBuffering) CreateOptions |= FILE_NO_INTERMEDIATE_BUFFERING;
 
-    Status = ZwCreateFile(Handle,
+    Status = IoCreateFile(Handle,
                           FILE_READ_DATA | FILE_WRITE_DATA | SYNCHRONIZE,
                           &ObjectAttributes,
                           &IoStatus,
@@ -125,7 +126,11 @@ CmpOpenOneHiveFile(
                           CreateAllowed ? FILE_OPEN_IF : FILE_OPEN,
                           CreateOptions,
                           NULL,
-                          0);
+                          0,
+                          CreateFileTypeNone,
+                          NULL,
+                          IO_NO_PARAMETER_CHECKING |
+                          (ForceAccessCheck ? IO_FORCE_ACCESS_CHECK : 0));
     if (!NT_SUCCESS(Status)) return Status;
 
     *Disposition = (ULONG)IoStatus.Information;
@@ -193,6 +198,7 @@ CmpOpenHiveFiles(
     _In_ BOOLEAN CreateAllowed,
     _In_ BOOLEAN MarkAsSystemHive,
     _In_ BOOLEAN NoBuffering,
+    _In_ BOOLEAN ForceAccessCheck,
     _Out_opt_ PULONG ClusterSize)
 {
     UNICODE_STRING ExtensionName;
@@ -221,6 +227,7 @@ CmpOpenHiveFiles(
                                 MarkAsSystemHive,
                                 NoBuffering,
                                 FALSE,
+                                ForceAccessCheck,
                                 FILE_ATTRIBUTE_NORMAL | FILE_ATTRIBUTE_SYSTEM,
                                 Primary,
                                 PrimaryDisposition,
@@ -237,6 +244,7 @@ CmpOpenHiveFiles(
                        MarkAsSystemHive,
                        NoBuffering,
                        FALSE,
+                       ForceAccessCheck,
                        FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM,
                        Log,
                        LogDisposition,
@@ -541,7 +549,8 @@ CmpInitHiveFromFile(
     _In_ ULONG HiveFlags,
     _Out_ PCMHIVE *Hive,
     _Inout_ PBOOLEAN New,
-    _In_ ULONG CheckFlags)
+    _In_ ULONG CheckFlags,
+    _In_ BOOLEAN ForceAccessCheck)
 {
     ULONG PrimaryDisposition = 0;
     ULONG LogDisposition = 0;
@@ -577,6 +586,7 @@ CmpInitHiveFromFile(
                               TRUE,
                               FALSE,
                               FALSE,
+                              ForceAccessCheck,
                               &ClusterSize);
     if (!NT_SUCCESS(Status)) return Status;
 

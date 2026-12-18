@@ -25,6 +25,8 @@
 
 const WCHAR ShellNewKey[] = L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Discardable\\PostSetup\\ShellNew";
 
+HBITMAP CreateMenuItemBitmap(HICON hIcon);
+
 class CNewMenu :
     public CComCoClass<CNewMenu, &CLSID_NewMenu>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,

@@ -1439,6 +1439,18 @@ FatUnicodeRestoreShortNameCase(
 #define FatSetVcbCondition( V, X)       (V)->VcbCondition = (X)
 #endif
 
+#define FatInterlockedSetFlag(F, SF) \
+    ((VOID)InterlockedOr((LONG volatile *)&(F), (LONG)(SF)))
+
+#define FatInterlockedClearFlag(F, SF) \
+    ((VOID)InterlockedAnd((LONG volatile *)&(F), ~(LONG)(SF)))
+
+#define FatInterlockedTestAndSetFlag(F, SF) \
+    BooleanFlagOn(InterlockedOr((LONG volatile *)&(F), (LONG)(SF)), (SF))
+
+#define FatInterlockedTestAndClearFlag(F, SF) \
+    BooleanFlagOn(InterlockedAnd((LONG volatile *)&(F), ~(LONG)(SF)), (SF))
+
 //
 //  These macros can be used to determine what kind of FAT we have for an
 //  initialized Vcb.  It is somewhat more elegant to use these (visually).

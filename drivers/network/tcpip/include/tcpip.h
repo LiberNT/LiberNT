@@ -176,6 +176,8 @@ extern TDIEntityInfo *EntityList;
 extern ULONG EntityCount;
 extern ULONG EntityMax;
 
+ULONGLONG TiPhysicalMemorySize(VOID);
+
 extern NTSTATUS TiGetProtocolNumber( PUNICODE_STRING FileName,
 				     PULONG Protocol );
 

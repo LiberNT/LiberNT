@@ -2117,11 +2117,12 @@ static unsigned int write_conf_or_var_desc(FILE *file, const type_t *cont_type,
 
         LIST_FOR_EACH_ENTRY(eval, &expr_eval_routines, struct expr_eval_routine, entry)
         {
-            if (eval->cont_type == cont_type ||
-                (type_get_type( eval->cont_type ) == type_get_type( cont_type ) &&
-                 eval->iface == iface &&
-                 eval->name && name && !strcmp(eval->name, name) &&
-                 !compare_expr(eval->expr, expr)))
+            if ((eval->cont_type == cont_type ||
+                 (type_get_type( eval->cont_type ) == type_get_type( cont_type ) &&
+                  eval->iface == iface &&
+                  eval->name && name && !strcmp(eval->name, name))) &&
+                eval->baseoff == baseoff &&
+                !compare_expr(eval->expr, expr))
             {
                 found = 1;
                 break;

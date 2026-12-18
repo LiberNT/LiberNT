@@ -181,9 +181,124 @@ static void CheckSgrMouseReports()
     }
 }
 
+static void CheckWideCellSpans()
+{
+    static const char output[] = "A\xe6\xbc\xa2\xe5\x9c\x8b\x1b[4m\xe4\xb8\xad\x1b[0mZ";
+    static const char overwrite[] = "\x1b[1;3HX";
+    Vt::Screen screen(COLS, ROWS, 100);
+    screen.Write(output, sizeof(output) - 1);
+    const Vt::Line &line = screen.LineAt(0);
+
+    ok(line.CellSpan(0) == 1, "Latin text should occupy one cell.\n");
+    ok(line.Cells[1].Ch == 0x6f22 && line.CellSpan(1) == 2, "First Han glyph should occupy two cells.\n");
+    ok(line.Cells[3].Ch == 0x570b && line.CellSpan(3) == 2, "Second Han glyph should occupy two cells.\n");
+    ok(line.Cells[5].Ch == 0x4e2d && line.CellSpan(5) == 2, "Underlined Han glyph should occupy two cells.\n");
+    ok(line.Cells[6].Attr.Flags & Vt::CellUnderline, "The trailing cell lost its underline.\n");
+    ok(line.Cells[7].Ch == U'Z' && line.CellSpan(7) == 1, "Latin text after Han should occupy one cell.\n");
+
+    screen.Write(overwrite, sizeof(overwrite) - 1);
+    ok(line.CellSpan(1) == 1 && line.Cells[1].Ch == U' ', "Overwriting the tail should clear the leading cell.\n");
+    ok(line.Cells[2].Ch == U'X' && line.CellSpan(2) == 1, "The replacement should occupy one cell.\n");
+    ok(line.Cells[3].Ch == 0x570b && line.CellSpan(3) == 2, "The adjacent Han glyph should keep its full span.\n");
+}
+
+static const Vt::PaintRun *RunAt(const std::vector<Vt::PaintRun> &runs, int column)
+{
+    for (const Vt::PaintRun &run : runs)
+    {
+        if (column >= run.Start && column < run.End)
+            return &run;
+    }
+    return NULL;
+}
+
+static void CheckRunsKeepWideGlyphs(const char *label, const Vt::Line &line, const std::vector<Vt::PaintRun> &runs)
+{
+    int next = 0;
+
+    for (const Vt::PaintRun &run : runs)
+    {
+        int cells = 0;
+
+        ok(run.Start == next, "%s: run starts at %d, expected %d.\n", label, run.Start, next);
+        ok(!(line.Cells[run.Start].Attr.Flags & Vt::CellWideTail),
+           "%s: run starts in the second cell of a wide glyph at %d.\n", label, run.Start);
+        ok(run.Text.size() == run.Spans.size(), "%s: run at %d has %u code units and %u spans.\n", label,
+           run.Start, (unsigned)run.Text.size(), (unsigned)run.Spans.size());
+        for (int span : run.Spans)
+            cells += span;
+        ok(cells == run.End - run.Start, "%s: run at %d spans %d cells, covers %d.\n", label, run.Start, cells,
+           run.End - run.Start);
+        next = run.End;
+    }
+    ok(next == (int)line.Cells.size(), "%s: runs end at %d of %u cells.\n", label, next,
+       (unsigned)line.Cells.size());
+}
+
+static void CheckGlyph(const char *label, const std::vector<Vt::PaintRun> &runs, int column, char16_t ch)
+{
+    const Vt::PaintRun *run = RunAt(runs, column);
+    size_t index = 0;
+    int cell;
+
+    ok(run != NULL, "%s: no run covers column %d.\n", label, column);
+    if (!run)
+        return;
+    for (cell = run->Start; index < run->Spans.size() && cell < column; index++)
+        cell += run->Spans[index];
+    ok(cell == column && index < run->Text.size(), "%s: column %d is not the start of a glyph.\n", label, column);
+    if (cell != column || index >= run->Text.size())
+        return;
+    ok(run->Text[index] == ch, "%s: column %d paints 0x%04x, expected 0x%04x.\n", label, column,
+       (unsigned)run->Text[index], (unsigned)ch);
+    ok(run->Spans[index] == 2, "%s: glyph at column %d spans %d cells.\n", label, column, run->Spans[index]);
+}
+
+static void CheckPaintRuns()
+{
+    static const char output[] = "A\xe6\xbc\xa2\xe5\x9c\x8b\x1b[4m\xe4\xb8\xad\x1b[0mZ\xf0\x9f\x98\x80";
+    Vt::Screen screen(COLS, ROWS, 100);
+    screen.Write(output, sizeof(output) - 1);
+    const Vt::Line &line = screen.LineAt(0);
+    const auto none = [](int) { return false; };
+    const auto noMatch = [](int, bool *) { return false; };
+    std::vector<Vt::PaintRun> runs;
+    const Vt::PaintRun *run;
+
+    runs = Vt::SplitPaintRuns(line, none, noMatch);
+    CheckRunsKeepWideGlyphs("plain", line, runs);
+    CheckGlyph("plain", runs, 1, 0x6f22);
+    CheckGlyph("plain", runs, 3, 0x570b);
+    CheckGlyph("attribute change", runs, 5, 0x4e2d);
+    run = RunAt(runs, 5);
+    ok(run && (run->Attr.Flags & Vt::CellUnderline), "attribute change: the wide glyph lost its underline.\n");
+    run = RunAt(runs, 8);
+    ok(run && run->Text.size() >= 2 && run->Text[0] == 0xD83D && run->Text[1] == 0xDE00,
+       "surrogate pair: U+1F600 is not painted as one pair.\n");
+    ok(run && run->Spans.size() >= 2 && run->Spans[0] == 2 && run->Spans[1] == 0,
+       "surrogate pair: U+1F600 does not span two cells.\n");
+
+    runs = Vt::SplitPaintRuns(line, [](int column) { return column >= 2; }, noMatch);
+    CheckRunsKeepWideGlyphs("selection", line, runs);
+    CheckGlyph("selection", runs, 1, 0x6f22);
+    run = RunAt(runs, 1);
+    ok(run && run->Selected, "selection: the wide glyph under the selection edge is not selected.\n");
+
+    runs = Vt::SplitPaintRuns(line, none, [](int column, bool *current) {
+        *current = true;
+        return column == 4;
+    });
+    CheckRunsKeepWideGlyphs("search", line, runs);
+    CheckGlyph("search", runs, 3, 0x570b);
+    run = RunAt(runs, 3);
+    ok(run && run->Match && run->CurrentMatch, "search: the wide glyph under the current match is not highlighted.\n");
+}
+
 START_TEST(VtScreen)
 {
     CheckSgrMouseReports();
+    CheckWideCellSpans();
+    CheckPaintRuns();
     if (!GetConsoleWindow() && !AllocConsole())
         trace("AllocConsole failed with %lu\n", GetLastError());
     for (size_t i = 0; i < ARRAYSIZE(Cases); i++)

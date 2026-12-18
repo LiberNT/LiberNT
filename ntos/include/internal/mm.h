@@ -506,6 +506,12 @@ MmCreateKernelStack(
     BOOLEAN GuiStack,
     UCHAR Node);
 
+PVOID
+NTAPI
+MmCreateKernelStackNoWait(
+    _In_ BOOLEAN GuiStack,
+    _In_ UCHAR Node);
+
 NTSTATUS
 NTAPI
 MmCreatePeb(
@@ -776,6 +782,10 @@ NTAPI
 MmQuerySystemCommitCharge(
     _Out_opt_ PSIZE_T PeakCommitment);
 
+PFN_NUMBER
+NTAPI
+MmQueryAvailablePages(VOID);
+
 VOID
 NTAPI
 MmZeroPageThread(VOID);
@@ -805,5 +815,11 @@ MmMapViewInSystemSpaceEx(
     _Inout_ PSIZE_T ViewSize,
     _Inout_ PLARGE_INTEGER SectionOffset,
     _In_ ULONG_PTR Flags);
+
+NTSTATUS
+NTAPI
+MmPopulateContiguousUserPages(
+    _In_ PVOID Address,
+    _In_ ULONG Pages);
 
 #include <internal/arch/mm.h>

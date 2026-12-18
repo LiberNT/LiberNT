@@ -2479,12 +2479,43 @@ void wined3d_context_gl_bind_bo(struct wined3d_context_gl *context_gl, GLenum bi
     GL_EXTCALL(glBindBuffer(binding, name));
 }
 
+static GLuint wined3d_dummy_texture_gl_name(const struct wined3d_dummy_textures *textures, GLenum target)
+{
+    switch (target)
+    {
+        case GL_TEXTURE_1D:
+            return textures->tex_1d;
+        case GL_TEXTURE_1D_ARRAY:
+            return textures->tex_1d_array;
+        case GL_TEXTURE_2D:
+            return textures->tex_2d;
+        case GL_TEXTURE_2D_ARRAY:
+            return textures->tex_2d_array;
+        case GL_TEXTURE_CUBE_MAP:
+            return textures->tex_cube;
+        case GL_TEXTURE_CUBE_MAP_ARRAY:
+            return textures->tex_cube_array;
+        case GL_TEXTURE_3D:
+            return textures->tex_3d;
+        case GL_TEXTURE_BUFFER:
+            return textures->tex_buffer;
+        case GL_TEXTURE_2D_MULTISAMPLE:
+            return textures->tex_2d_ms;
+        case GL_TEXTURE_2D_MULTISAMPLE_ARRAY:
+            return textures->tex_2d_ms_array;
+        default:
+            ERR("Unexpected texture target %#x.\n", target);
+            return 0;
+    }
+}
+
 void wined3d_context_gl_bind_texture(struct wined3d_context_gl *context_gl, GLenum target, GLuint name)
 {
     const struct wined3d_dummy_textures *textures = &wined3d_device_gl(context_gl->c.device)->dummy_textures;
     const struct wined3d_gl_info *gl_info = context_gl->gl_info;
     GLenum old_texture_type;
     unsigned int unit;
+    GLuint dummy_name;
 
     if (name)
         gl_info->gl_ops.gl.p_glBindTexture(target, name);
@@ -2495,49 +2526,20 @@ void wined3d_context_gl_bind_texture(struct wined3d_context_gl *context_gl, GLen
     old_texture_type = context_gl->texture_type[unit];
     if (old_texture_type != target)
     {
-        switch (old_texture_type)
-        {
-            case GL_NONE:
-                /* nothing to do */
-                break;
-            case GL_TEXTURE_1D:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_1D, textures->tex_1d);
-                break;
-            case GL_TEXTURE_1D_ARRAY:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_1D_ARRAY, textures->tex_1d_array);
-                break;
-            case GL_TEXTURE_2D:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D, textures->tex_2d);
-                break;
-            case GL_TEXTURE_2D_ARRAY:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_ARRAY, textures->tex_2d_array);
-                break;
-            case GL_TEXTURE_CUBE_MAP:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_CUBE_MAP, textures->tex_cube);
-                break;
-            case GL_TEXTURE_CUBE_MAP_ARRAY:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_CUBE_MAP_ARRAY, textures->tex_cube_array);
-                break;
-            case GL_TEXTURE_3D:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_3D, textures->tex_3d);
-                break;
-            case GL_TEXTURE_BUFFER:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_BUFFER, textures->tex_buffer);
-                break;
-            case GL_TEXTURE_2D_MULTISAMPLE:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, textures->tex_2d_ms);
-                break;
-            case GL_TEXTURE_2D_MULTISAMPLE_ARRAY:
-                gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, textures->tex_2d_ms_array);
-                break;
-            default:
-                ERR("Unexpected texture target %#x.\n", old_texture_type);
-        }
+        if (old_texture_type != GL_NONE && (dummy_name = wined3d_dummy_texture_gl_name(textures, old_texture_type)))
+            gl_info->gl_ops.gl.p_glBindTexture(old_texture_type, dummy_name);
 
         context_gl->texture_type[unit] = target;
     }
 
     checkGLcall("bind texture");
+}
+
+void wined3d_context_gl_bind_dummy_texture(struct wined3d_context_gl *context_gl, GLenum target)
+{
+    const struct wined3d_dummy_textures *textures = &wined3d_device_gl(context_gl->c.device)->dummy_textures;
+
+    wined3d_context_gl_bind_texture(context_gl, target, wined3d_dummy_texture_gl_name(textures, target));
 }
 
 static void wined3d_context_gl_poll_fences(struct wined3d_context_gl *context_gl)

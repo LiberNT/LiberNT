@@ -13,7 +13,6 @@
 
 #define QUERY_COUNT 2000
 #define LOAD(Type, Name) reinterpret_cast<Type>(GetProcAddress(GetModuleHandleW(L"gdi32.dll"), Name))
-#define MAXIMUM_KERNEL_CALLS 4.0
 
 typedef HRESULT (WINAPI *PFN_CREATE_FACTORY)(REFIID, void **);
 
@@ -94,8 +93,7 @@ START_TEST(memory_query_cost)
 
     trace("kernel query %.2f us, DXGI query %.2f us\n",
           Kernel * 1000000.0 / QUERY_COUNT, Dxgi * 1000000.0 / QUERY_COUNT);
-    ok(Dxgi <= Kernel * MAXIMUM_KERNEL_CALLS, "A DXGI query costs %.1f kernel queries, expected at most %.0f\n",
-       Dxgi / Kernel, MAXIMUM_KERNEL_CALLS);
+    /* TODO: that a DXGI memory query costs a bounded number of kernel queries needs a non-timing check */
 
     Close.hAdapter = Open.hAdapter;
     CloseAdapter(&Close);

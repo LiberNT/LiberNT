@@ -234,6 +234,8 @@ UserProcessDestroy(PEPROCESS Process)
         gpwlCache = NULL;
     }
 
+    DceFreeProcessCreateDCs(ppiCurrent);
+
     /* Destroy user objects */
     UserDestroyObjectsForOwner(gHandleTable, ppiCurrent);
     IntUipiFreeProcessFilters(ppiCurrent);
@@ -272,10 +274,14 @@ UserProcessDestroy(PEPROCESS Process)
 
     if (ppiCurrent->hdeskStartup)
     {
-        /* A process that created its startup desktop holds it protected from close, as CreateDesktop returned it */
-        IntSetDesktopHandleProtection(ppiCurrent->hdeskStartup, FALSE);
-        ZwClose(ppiCurrent->hdeskStartup);
+        HDESK hdeskStartup = ppiCurrent->hdeskStartup;
+
+        IntLockDesktopHandles();
         ppiCurrent->hdeskStartup = NULL;
+        IntUnlockDesktopHandles();
+        /* A process that created its startup desktop holds it protected from close, as CreateDesktop returned it */
+        IntSetDesktopHandleProtection(hdeskStartup, FALSE);
+        ZwClose(hdeskStartup);
     }
 
     /* Clean up the process icon cache */
@@ -718,13 +724,17 @@ InitThreadCallback(PETHREAD Thread)
     InitializeListHead(&ptiCurrent->W32CallbackListHead);
     InitializeListHead(&ptiCurrent->PostedMessagesListHead);
     InitializeListHead(&ptiCurrent->SentMessagesListHead);
+    CoreMsgInitThread(ptiCurrent);
     InitializeListHead(&ptiCurrent->PtiLink);
     for (i = 0; i < NB_HOOKS; i++)
     {
         InitializeListHead(&ptiCurrent->aphkStart[i]);
     }
+    ASSERT(ptiCurrent->hdesk == NULL);
+    IntLockDesktopHandles();
     ptiCurrent->ptiSibling = ptiCurrent->ppi->ptiList;
     ptiCurrent->ppi->ptiList = ptiCurrent;
+    IntUnlockDesktopHandles();
     ptiCurrent->ppi->cThreads++;
 
     ptiCurrent->hEventQueueClient = NULL;
@@ -901,7 +911,9 @@ InitThreadCallback(PETHREAD Thread)
         /* Store the parsed desktop as the initial desktop */
         ASSERT(ptiCurrent->ppi->hdeskStartup == NULL);
         ASSERT(!UserIsLogonProcess(PsGetProcessId(Process)));
+        IntLockDesktopHandles();
         ptiCurrent->ppi->hdeskStartup = hDesk;
+        IntUnlockDesktopHandles();
         ptiCurrent->ppi->rpdeskStartup = pdesk;
     }
 
@@ -1114,7 +1126,9 @@ ExitThreadCallback(PETHREAD Thread)
     ASSERT(*ppti == ptiCurrent);
 
     /* Remove it from the list */
+    IntLockDesktopHandles();
     *ppti = ptiCurrent->ptiSibling;
+    IntUnlockDesktopHandles();
 
     if (!UserAssignmentUnlock((PVOID*)&(ptiCurrent->KeyboardLayout)))
         ptiCurrent->pClientInfo->hKL = NULL;
@@ -1145,6 +1159,9 @@ ExitThreadCallback(PETHREAD Thread)
     TRACE_CH(UserThread, "Freeing pti 0x%p\n", ptiCurrent);
 
     IntSetThreadDesktop(NULL, TRUE);
+
+    CoreMsgCleanupThread(ptiCurrent);
+    DelegateThreadExit(ptiCurrent);
 
     if (ptiCurrent->hEventQueueClient != NULL)
     {

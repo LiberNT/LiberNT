@@ -1832,7 +1832,8 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
         }
         else if (Attribute->IsNonResident &&
                  Attribute->AttributeType == TypeData &&
-                 Attribute->Flags == 0 &&
+                 (Attribute->Flags == 0 ||
+                  Attribute->Flags == ATTR_SPARSE) &&
                  Attribute->NonResident.FirstVCN == 0 &&
                  (GrowingData
                       ? Attribute == GrowingData
@@ -2061,10 +2062,15 @@ FileRecord::CreateInitialAttributeList(_In_opt_ PAttribute GrowingData)
             if (CandidateRuns[Index])
             {
                 Status = Extension->BuildNonResidentMappingSegment(
-                    MovedAttributes[Index], CandidateRuns[Index], 0, 0, 0,
+                    MovedAttributes[Index], CandidateRuns[Index], 0,
+                    Candidates[Index]->Flags,
+                    Candidates[Index]->NonResident.CompressionUnitSize,
                     Candidates[Index]->NonResident.AllocatedSize,
                     Candidates[Index]->NonResident.DataSize,
-                    Candidates[Index]->NonResident.InitalizedDataSize, 0);
+                    Candidates[Index]->NonResident.InitalizedDataSize,
+                    Candidates[Index]->Flags != 0
+                        ? Candidates[Index]->NonResident.CompressedDataSize
+                        : 0);
             }
             else
             {

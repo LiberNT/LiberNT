@@ -1943,8 +1943,13 @@ int CDECL _ecvt_s( char *buffer, size_t length, double number, int ndigits, int 
     if (!MSVCRT_CHECK_PMT(decpt != NULL)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(sign != NULL)) return EINVAL;
 #ifdef __REACTOS__
-    if (!MSVCRT_CHECK_PMT_ERR((size_t)(ndigits > 0 ? ndigits : 0) + 2 <= length, ERANGE))
-        return ERANGE;
+    if ((size_t)(ndigits > 0 ? ndigits : 0) + 2 > length)
+    {
+        if (length >= 2)
+            buffer[length - 2] = '\0';
+        if (!MSVCRT_CHECK_PMT_ERR(0, ERANGE))
+            return ERANGE;
+    }
 #else
     if (!MSVCRT_CHECK_PMT_ERR( length > 2, ERANGE )) return ERANGE;
     if (!MSVCRT_CHECK_PMT_ERR(ndigits < (int)length - 1, ERANGE )) return ERANGE;
@@ -2045,6 +2050,27 @@ static int fcvt_mantissa(double number, char mantissa[FCVT_SIGNIFICANT_DIGITS + 
 
     *decpt = (int)strtol(exponent_pos + 1, NULL, 10) + 1;
     return 0;
+}
+
+static int fcvt_copy_digits(double number, int ndigits)
+{
+    char mantissa[FCVT_SIGNIFICANT_DIGITS + 1];
+    long long digit_count;
+    int decpt;
+
+    if (number == 0.0)
+        return ndigits > 0 ? min(ndigits, FCVT_MAX_DIGITS) : 0;
+
+    if (isnan(number) || isinf(number))
+        decpt = 1;
+    else if (fcvt_mantissa(number, mantissa, &decpt) < 0)
+        return 0;
+
+    ndigits = min(ndigits, FCVT_MAX_DIGITS - decpt);
+    digit_count = (long long)decpt + ndigits;
+    if (digit_count > FCVT_MAX_DIGITS)
+        digit_count = FCVT_MAX_DIGITS;
+    return digit_count > 0 ? (int)digit_count : 0;
 }
 
 char * CDECL _fcvt( double number, int ndigits, int *decpt, int *sign )
@@ -2201,85 +2227,50 @@ char * CDECL _fcvt( double number, int ndigits, int *decpt, int *sign )
  */
 int CDECL _fcvt_s(char* outbuffer, size_t size, double number, int ndigits, int *decpt, int *sign)
 {
-    int stop, dec1, dec2;
-    char *ptr1, *ptr2, *first;
-    char buf[80]; /* ought to be enough */
-    char decimal_separator = get_locinfo()->lconv->decimal_point[0];
+    const char *converted;
+    size_t len;
+    int conversion_decpt;
+    int conversion_sign;
+    int copy_digits;
 
-    if (!outbuffer || !decpt || !sign || size == 0)
+    if (!outbuffer || size == 0)
     {
         *_errno() = EINVAL;
         return EINVAL;
     }
 
-    stop = _snprintf(buf, 80, "%.*f", ndigits < 0 ? 0 : ndigits, number);
-    ptr1 = buf;
-    ptr2 = outbuffer;
-    first = NULL;
-    dec1 = 0;
-    dec2 = 0;
-
-    if (*ptr1 == '-') {
-        *sign = 1;
-        ptr1++;
-    } else *sign = 0;
-
-    /* For numbers below the requested resolution, work out where
-       the decimal point will be rather than finding it in the string */
-    if (number < 1.0 && number > 0.0) {
-	dec2 = log10(number + 1e-10);
-	if (-dec2 <= ndigits) dec2 = 0;
+    outbuffer[0] = '\0';
+    if (!decpt || !sign)
+    {
+        *_errno() = EINVAL;
+        return EINVAL;
     }
 
-    /* If requested digits is zero or less, we will need to truncate
-     * the returned string */
-    if (ndigits < 1) {
-	stop += ndigits;
+    converted = _fcvt(number, ndigits, &conversion_decpt, &conversion_sign);
+    if (!converted)
+    {
+        *_errno() = ENOMEM;
+        return ENOMEM;
     }
 
-    while (*ptr1 == '0') ptr1++; /* Skip leading zeroes */
-    while (*ptr1 != '\0' && *ptr1 != decimal_separator) {
-	if (!first) first = ptr2;
-	if ((ptr1 - buf) < stop) {
-	    if (size > 1) {
-                *ptr2++ = *ptr1++;
-                size--;
-            }
-	} else {
-	    ptr1++;
-	}
-	dec1++;
+    len = strlen(converted);
+#ifdef __REACTOS__
+    copy_digits = fcvt_copy_digits(number, ndigits);
+#else
+    copy_digits = (int)len;
+#endif
+    if ((size_t)copy_digits + 2 > size)
+    {
+        *_errno() = ERANGE;
+        return ERANGE;
     }
 
-    if (ndigits > 0) {
-	ptr1++;
-	if (!first) {
-	    while (*ptr1 == '0') { /* Process leading zeroes */
-                if (number == 0.0 && size > 1) {
-                    *ptr2++ = '0';
-                    size--;
-                }
-                ptr1++;
-		dec1--;
-	    }
-	}
-	while (*ptr1 != '\0') {
-	    if (!first) first = ptr2;
-	    if (size > 1) {
-                *ptr2++ = *ptr1++;
-                size--;
-            }
-	}
-    }
-
-    *ptr2 = '\0';
-
-    /* We never found a non-zero digit, then our number is either
-     * smaller than the requested precision, or 0.0 */
-    if (!first && (number <= 0.0))
-        dec1 = 0;
-
-    *decpt = dec2 ? dec2 : dec1;
+    outbuffer[copy_digits] = '\0';
+    outbuffer[copy_digits + 1] = '\0';
+    memcpy(outbuffer, converted, len);
+    outbuffer[len] = '\0';
+    *decpt = conversion_decpt;
+    *sign = conversion_sign;
     return 0;
 }
 
@@ -2397,29 +2388,40 @@ char * CDECL _gcvt( double number, int ndigit, char *buff )
  */
 int CDECL _gcvt_s(char *buff, size_t size, double number, int digits)
 {
-    int len;
+    char result[EFCVT_BUFFER_SIZE];
+    size_t len;
 
-    if(!buff) {
+    if (!buff || size == 0)
+    {
         *_errno() = EINVAL;
         return EINVAL;
     }
 
-    if( digits<0 || digits>=size) {
-        if(size)
-            buff[0] = '\0';
-
-        *_errno() = ERANGE;
-        return ERANGE;
-    }
-
-    len = _scprintf("%.*g", digits, number);
-    if(len > size) {
+    if (digits < 0 || (size_t)digits + 2 > size)
+    {
         buff[0] = '\0';
         *_errno() = ERANGE;
         return ERANGE;
     }
 
-    sprintf(buff, "%.*g", digits, number);
+    if (!_gcvt(number, digits, result))
+    {
+        buff[0] = '\0';
+        *_errno() = ERANGE;
+        return ERANGE;
+    }
+
+    len = strlen(result);
+    if (len + (strchr(result, 'e') ? 3 : 1) > size)
+    {
+        buff[0] = '\0';
+        if (size > 1)
+            buff[1] = '\0';
+        *_errno() = ERANGE;
+        return ERANGE;
+    }
+
+    memcpy(buff, result, len + 1);
     return 0;
 }
 

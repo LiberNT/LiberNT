@@ -27,6 +27,9 @@
  */
 
 #include <stdarg.h>
+#ifdef __REACTOS__
+#include <assert.h>
+#endif
 
 #define COBJMACROS
 
@@ -1216,14 +1219,117 @@ static HRESULT WINAPI DdsDecoder_CopyPalette(IWICBitmapDecoder *iface,
     return WINCODEC_ERR_PALETTEUNAVAILABLE;
 }
 
+#ifdef __REACTOS__
+typedef struct DdsEmptyBlockReader {
+    IWICMetadataBlockReader IWICMetadataBlockReader_iface;
+    LONG ref;
+} DdsEmptyBlockReader;
+
+static inline DdsEmptyBlockReader *impl_from_IWICMetadataBlockReader(IWICMetadataBlockReader *iface)
+{
+    return CONTAINING_RECORD(iface, DdsEmptyBlockReader, IWICMetadataBlockReader_iface);
+}
+
+static HRESULT WINAPI DdsEmptyBlockReader_QueryInterface(IWICMetadataBlockReader *iface, REFIID iid, void **ppv)
+{
+    if (!ppv) return E_INVALIDARG;
+
+    if (IsEqualIID(&IID_IUnknown, iid) || IsEqualIID(&IID_IWICMetadataBlockReader, iid))
+    {
+        *ppv = iface;
+        IWICMetadataBlockReader_AddRef(iface);
+        return S_OK;
+    }
+
+    *ppv = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI DdsEmptyBlockReader_AddRef(IWICMetadataBlockReader *iface)
+{
+    DdsEmptyBlockReader *This = impl_from_IWICMetadataBlockReader(iface);
+    ULONG ref = InterlockedIncrement(&This->ref);
+
+    assert(ref > 1);
+    return ref;
+}
+
+static ULONG WINAPI DdsEmptyBlockReader_Release(IWICMetadataBlockReader *iface)
+{
+    DdsEmptyBlockReader *This = impl_from_IWICMetadataBlockReader(iface);
+    ULONG ref = InterlockedDecrement(&This->ref);
+
+    assert(ref != ~0u);
+    if (!ref) free(This);
+    return ref;
+}
+
+static HRESULT WINAPI DdsEmptyBlockReader_GetContainerFormat(IWICMetadataBlockReader *iface, GUID *format)
+{
+    if (!format) return E_INVALIDARG;
+    *format = GUID_ContainerFormatDds;
+    return S_OK;
+}
+
+static HRESULT WINAPI DdsEmptyBlockReader_GetCount(IWICMetadataBlockReader *iface, UINT *count)
+{
+    if (!count) return E_INVALIDARG;
+    *count = 0;
+    return S_OK;
+}
+
+static HRESULT WINAPI DdsEmptyBlockReader_GetReaderByIndex(IWICMetadataBlockReader *iface,
+    UINT index, IWICMetadataReader **reader)
+{
+    if (!reader) return E_INVALIDARG;
+    *reader = NULL;
+    return E_INVALIDARG;
+}
+
+static HRESULT WINAPI DdsEmptyBlockReader_GetEnumerator(IWICMetadataBlockReader *iface, IEnumUnknown **enumerator)
+{
+    return create_metadata_writer_enumerator(NULL, 0, enumerator);
+}
+
+static const IWICMetadataBlockReaderVtbl DdsEmptyBlockReader_Vtbl = {
+    DdsEmptyBlockReader_QueryInterface,
+    DdsEmptyBlockReader_AddRef,
+    DdsEmptyBlockReader_Release,
+    DdsEmptyBlockReader_GetContainerFormat,
+    DdsEmptyBlockReader_GetCount,
+    DdsEmptyBlockReader_GetReaderByIndex,
+    DdsEmptyBlockReader_GetEnumerator,
+};
+#endif
+
 static HRESULT WINAPI DdsDecoder_GetMetadataQueryReader(IWICBitmapDecoder *iface,
                                                         IWICMetadataQueryReader **ppIMetadataQueryReader)
 {
+#ifdef __REACTOS__
+    DdsEmptyBlockReader *block_reader;
+    HRESULT hr;
+#endif
+
     if (!ppIMetadataQueryReader) return E_INVALIDARG;
 
+#ifdef __REACTOS__
+    *ppIMetadataQueryReader = NULL;
+
+    block_reader = malloc(sizeof(*block_reader));
+    if (!block_reader) return E_OUTOFMEMORY;
+
+    block_reader->IWICMetadataBlockReader_iface.lpVtbl = &DdsEmptyBlockReader_Vtbl;
+    block_reader->ref = 1;
+
+    hr = MetadataQueryReader_CreateInstanceFromBlockReader(&block_reader->IWICMetadataBlockReader_iface,
+        ppIMetadataQueryReader);
+    IWICMetadataBlockReader_Release(&block_reader->IWICMetadataBlockReader_iface);
+    return hr;
+#else
     FIXME("(%p,%p)\n", iface, ppIMetadataQueryReader);
 
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI DdsDecoder_GetPreview(IWICBitmapDecoder *iface,

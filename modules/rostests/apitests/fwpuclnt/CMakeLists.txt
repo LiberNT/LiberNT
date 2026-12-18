@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     ale.c
+    DriverOrder.c
     FilterGet.c
     mpssvc.c)
 

@@ -1087,6 +1087,25 @@ static const MSSTYLES_CLASS_MAP classTaskbar[] = {
     {0, 0, L""}
 };
 
+static const MSSTYLES_CLASS_MAP classTextstyle[] = {
+    {TEXT_MAININSTRUCTION, 0, L"MAININSTRUCTION"},
+    {TEXT_INSTRUCTION, 0, L"INSTRUCTION"},
+    {TEXT_BODYTITLE, 0, L"BODYTITLE"},
+    {TEXT_BODYTEXT, 0, L"BODYTEXT"},
+    {TEXT_SECONDARYTEXT, 0, L"SECONDARYTEXT"},
+    {TEXT_HYPERLINKTEXT, 0, L"HYPERLINKTEXT"},
+    {TEXT_HYPERLINKTEXT, TS_HYPERLINK_NORMAL, L"NORMAL"},
+    {TEXT_HYPERLINKTEXT, TS_HYPERLINK_HOT, L"HOT"},
+    {TEXT_HYPERLINKTEXT, TS_HYPERLINK_PRESSED, L"PRESSED"},
+    {TEXT_HYPERLINKTEXT, TS_HYPERLINK_DISABLED, L"DISABLED"},
+    {TEXT_EXPANDED, 0, L"EXPANDED"},
+    {TEXT_LABEL, 0, L"LABEL"},
+    {TEXT_CONTROLLABEL, 0, L"CONTROLLABEL"},
+    {TEXT_CONTROLLABEL, TS_CONTROLLABEL_NORMAL, L"NORMAL"},
+    {TEXT_CONTROLLABEL, TS_CONTROLLABEL_DISABLED, L"DISABLED"},
+    {0, 0, L""}
+};
+
 static const MSSTYLES_CLASS_MAP classTaskdialog[] = {
     {TDLG_PRIMARYPANEL, 0, L"PRIMARYPANEL"},
     {TDLG_MAININSTRUCTIONPANE, 0, L"MAININSTRUCTIONPANE"},
@@ -1453,6 +1472,7 @@ static const MSSTYLES_CLASS_NAME mapClass[] = {
     {classTaskband, L"TASKBAND"},
     {classTaskbar, L"TASKBAR"},
     {classTaskdialog, L"TASKDIALOG"},
+    {classTextstyle, L"TEXTSTYLE"},
     {classToolbar, L"TOOLBAR"},
     {classTooltip, L"TOOLTIP"},
     {classTrackbar, L"TRACKBAR"},
@@ -1460,6 +1480,59 @@ static const MSSTYLES_CLASS_NAME mapClass[] = {
     {classTreeview, L"TREEVIEW"},
     {classWindow, L"WINDOW"}
 };
+
+#ifdef __REACTOS__
+BOOL MSSTYLES_LookupPartStateNames(LPCWSTR pszClass, int iPartId, int iStateId, LPCWSTR *ppszPart, LPCWSTR *ppszState)
+{
+    unsigned int i;
+    const MSSTYLES_CLASS_MAP *map;
+
+    *ppszPart = NULL;
+    *ppszState = NULL;
+    if (!iPartId)
+    {
+        if (!iStateId)
+            return TRUE;
+        for (i = 0; i < ARRAY_SIZE(mapClass); i++)
+        {
+            if (lstrcmpiW(mapClass[i].pszClass, pszClass))
+                continue;
+            for (map = mapClass[i].lpMap; *map->szName && !*ppszState; map++)
+            {
+                const MSSTYLES_CLASS_MAP *first;
+
+                if (map->dwStateID != iStateId)
+                    continue;
+                for (first = mapClass[i].lpMap; *first->szName; first++)
+                {
+                    if (!lstrcmpiW(first->szName, map->szName))
+                        break;
+                }
+                if (first->dwStateID == iStateId)
+                    *ppszState = map->szName;
+            }
+            break;
+        }
+        return *ppszState != NULL;
+    }
+    for (i = 0; i < ARRAY_SIZE(mapClass); i++)
+    {
+        if (lstrcmpiW(mapClass[i].pszClass, pszClass))
+            continue;
+        for (map = mapClass[i].lpMap; *map->szName; map++)
+        {
+            if (map->dwPartID != iPartId)
+                continue;
+            if (map->dwStateID == 0 && !*ppszPart)
+                *ppszPart = map->szName;
+            else if (iStateId && map->dwStateID == iStateId && !*ppszState)
+                *ppszState = map->szName;
+        }
+        break;
+    }
+    return *ppszPart && (!iStateId || *ppszState);
+}
+#endif
 
 BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszState, int *iPartId, int *iStateId)
 {
@@ -1550,6 +1623,23 @@ BOOL MSSTYLES_LookupProperty(LPCWSTR pszPropertyName, int *dwPrimitive, int *dwI
     if (dwId) *dwId = found->dwPropertyID;
     return TRUE;
 }
+
+#ifdef __REACTOS__
+LPCWSTR MSSTYLES_LookupPropertyName(int *dwPrimitive, int dwId)
+{
+    SIZE_T i;
+
+    for (i = 0; i < ARRAY_SIZE(mapProperty); i++)
+    {
+        if ((!*dwPrimitive || mapProperty[i].dwPrimitiveType == *dwPrimitive) && mapProperty[i].dwPropertyID == dwId)
+        {
+            *dwPrimitive = mapProperty[i].dwPrimitiveType;
+            return mapProperty[i].szPropertyName;
+        }
+    }
+    return NULL;
+}
+#endif
 
 /**********************************************************************
  *      MSSTYLES_LookupEnum

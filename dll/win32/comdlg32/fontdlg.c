@@ -216,8 +216,24 @@ BOOL WINAPI ChooseFontW(LPCHOOSEFONTW lpChFont)
     if (lpChFont->Flags & CF_SELECTSCRIPT)
         FIXME(": unimplemented flag (ignored)\n");
 
+#ifdef __REACTOS__
+    {
+        LPLOGFONTW logfont = lpChFont->lpLogFont;
+        LOGFONTW saved;
+        BOOL ret;
+
+        if (logfont)
+            saved = *logfont;
+        ret = DialogBoxIndirectParamW(COMDLG32_hInstance, template,
+                lpChFont->hwndOwner, FormatCharDlgProcW, (LPARAM)lpChFont );
+        if (!ret && logfont)
+            *logfont = saved;
+        return ret;
+    }
+#else
     return DialogBoxIndirectParamW(COMDLG32_hInstance, template,
             lpChFont->hwndOwner, FormatCharDlgProcW, (LPARAM)lpChFont );
+#endif
 }
 
 /***********************************************************************
@@ -705,6 +721,17 @@ static LRESULT CFn_WMInitDialog(HWND hDlg, LPARAM lParam, LPCHOOSEFONTW lpcf)
     {
         /* look for fitting font name in combobox1 */
         j=SendDlgItemMessageW(hDlg,cmb1,CB_FINDSTRING,-1,(LPARAM)lpxx->lfFaceName);
+#ifdef __REACTOS__
+        if (j==CB_ERR)
+        {
+            WCHAR substitute[LF_FACESIZE];
+            DWORD size = sizeof(substitute);
+
+            if (RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes",
+                             lpxx->lfFaceName, RRF_RT_REG_SZ, NULL, substitute, &size) == ERROR_SUCCESS)
+                j=SendDlgItemMessageW(hDlg,cmb1,CB_FINDSTRINGEXACT,-1,(LPARAM)substitute);
+        }
+#endif
         if (j!=CB_ERR)
         {
             INT height = lpxx->lfHeight < 0 ? -lpxx->lfHeight :
@@ -722,6 +749,26 @@ static LRESULT CFn_WMInitDialog(HWND hDlg, LPARAM lParam, LPCHOOSEFONTW lpcf)
             CFn_FitFontSize(hDlg, points);
             CFn_FitCharSet( hDlg, charset );
         }
+#ifdef __REACTOS__
+        else
+        {
+            INT height = lpxx->lfHeight < 0 ? -lpxx->lfHeight : lpxx->lfHeight;
+
+            /* An unknown face leaves the face and script empty and keeps the requested style and size */
+            pstyle = MAKELONG(lpxx->lfWeight > FW_MEDIUM ? FW_BOLD : FW_NORMAL, lpxx->lfItalic != 0);
+            SetFontStylesToCombo2(GetDlgItem(hDlg, cmb2), hdc, lpxx);
+            for (i = 0; i < SendDlgItemMessageW(hDlg, cmb2, CB_GETCOUNT, 0, 0); i++)
+            {
+                if (SendDlgItemMessageW(hDlg, cmb2, CB_GETITEMDATA, i, 0) == pstyle)
+                {
+                    SendDlgItemMessageW(hDlg, cmb2, CB_SETCURSEL, i, 0);
+                    break;
+                }
+            }
+            SetDlgItemInt(hDlg, cmb3, MulDiv(height, 72, GetScreenDPI()), TRUE);
+            init = TRUE;
+        }
+#endif
     }
     if (!init)
     {

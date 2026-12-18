@@ -95,3 +95,26 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 #ifdef LANGUAGE_ZH_CN
     #include "lang/oleacc_Zh.rc"
 #endif
+
+#ifdef __REACTOS__
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+STRINGTABLE
+{
+    IDS_CURSOR_UNKNOWN          "Unknown"
+    IDS_CURSOR_NORMAL           "Normal"
+    IDS_CURSOR_EDIT             "Edit"
+    IDS_CURSOR_WAIT             "Wait"
+    IDS_CURSOR_GRAPHIC          "Graphic"
+    IDS_CURSOR_UP               "Up"
+    IDS_CURSOR_NWSE_SIZE        "NWSE size"
+    IDS_CURSOR_NESW_SIZE        "NESW size"
+    IDS_CURSOR_HORIZONTAL_SIZE  "Horizontal size"
+    IDS_CURSOR_VERTICAL_SIZE    "Vertical size"
+    IDS_CURSOR_MOVE             "Move"
+    IDS_CURSOR_FORBIDDEN        "Forbidden"
+    IDS_CURSOR_APP_START        "App start"
+    IDS_CURSOR_HELP             "Help"
+    IDS_CURSOR_PEN              "Pen"
+}
+#endif

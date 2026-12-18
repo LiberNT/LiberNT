@@ -209,6 +209,8 @@ struct topo_node
         {
             IMFMediaSource *source;
             DWORD stream_id;
+            /* Requests made before the source sent the streams. */
+            unsigned int requests;
         } source;
         struct
         {
@@ -286,6 +288,7 @@ struct media_session
     struct list topologies;
     struct list removed_topologies;
     struct list commands;
+    struct list subscriptions;
     enum session_state state;
     enum command_state command_state;
     DWORD caps;
@@ -295,6 +298,130 @@ struct media_session
 static inline struct media_session *impl_from_IMFMediaSession(IMFMediaSession *iface)
 {
     return CONTAINING_RECORD(iface, struct media_session, IMFMediaSession_iface);
+}
+
+struct event_subscription
+{
+    IUnknown IUnknown_iface;
+    LONG refcount;
+    struct list entry;
+    IUnknown *object;
+};
+
+static struct event_subscription *impl_from_event_subscription_IUnknown(IUnknown *iface)
+{
+    return CONTAINING_RECORD(iface, struct event_subscription, IUnknown_iface);
+}
+
+static HRESULT WINAPI event_subscription_QueryInterface(IUnknown *iface, REFIID riid, void **obj)
+{
+    if (IsEqualIID(riid, &IID_IUnknown))
+    {
+        *obj = iface;
+        IUnknown_AddRef(iface);
+        return S_OK;
+    }
+
+    *obj = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI event_subscription_AddRef(IUnknown *iface)
+{
+    struct event_subscription *subscription = impl_from_event_subscription_IUnknown(iface);
+    ULONG refcount = InterlockedIncrement(&subscription->refcount);
+
+    assert(refcount > 1);
+    return refcount;
+}
+
+static ULONG WINAPI event_subscription_Release(IUnknown *iface)
+{
+    struct event_subscription *subscription = impl_from_event_subscription_IUnknown(iface);
+    ULONG refcount = InterlockedDecrement(&subscription->refcount);
+
+    assert(refcount != ~0u);
+    if (!refcount)
+    {
+        assert(!subscription->object);
+        free(subscription);
+    }
+
+    return refcount;
+}
+
+static const IUnknownVtbl event_subscription_vtbl =
+{
+    event_subscription_QueryInterface,
+    event_subscription_AddRef,
+    event_subscription_Release,
+};
+
+static IUnknown *event_subscription_detach(struct event_subscription *subscription)
+{
+    IUnknown *object = subscription->object;
+
+    if (object)
+    {
+        subscription->object = NULL;
+        list_remove(&subscription->entry);
+        IUnknown_Release(&subscription->IUnknown_iface);
+    }
+
+    return object;
+}
+
+static HRESULT session_begin_get_event(struct media_session *session, IMFMediaEventGenerator *generator,
+        IUnknown *object)
+{
+    struct event_subscription *subscription;
+    HRESULT hr;
+
+    EnterCriticalSection(&session->cs);
+    LIST_FOR_EACH_ENTRY(subscription, &session->subscriptions, struct event_subscription, entry)
+    {
+        if (subscription->object == object)
+        {
+            hr = IMFMediaEventGenerator_BeginGetEvent(generator, &session->events_callback, &subscription->IUnknown_iface);
+            LeaveCriticalSection(&session->cs);
+            return hr;
+        }
+    }
+    LeaveCriticalSection(&session->cs);
+
+    if (!(subscription = calloc(1, sizeof(*subscription))))
+        return E_OUTOFMEMORY;
+
+    subscription->IUnknown_iface.lpVtbl = &event_subscription_vtbl;
+    subscription->refcount = 1;
+    subscription->object = object;
+    IUnknown_AddRef(subscription->object);
+
+    EnterCriticalSection(&session->cs);
+    list_add_tail(&session->subscriptions, &subscription->entry);
+    if (FAILED(hr = IMFMediaEventGenerator_BeginGetEvent(generator, &session->events_callback,
+            &subscription->IUnknown_iface)))
+    {
+        object = event_subscription_detach(subscription);
+        assert(object);
+        IUnknown_Release(object);
+    }
+    LeaveCriticalSection(&session->cs);
+
+    return hr;
+}
+
+static void session_detach_subscriptions(struct media_session *session)
+{
+    struct event_subscription *subscription, *next;
+    IUnknown *object;
+
+    LIST_FOR_EACH_ENTRY_SAFE(subscription, next, &session->subscriptions, struct event_subscription, entry)
+    {
+        object = event_subscription_detach(subscription);
+        assert(object);
+        IUnknown_Release(object);
+    }
 }
 
 static struct media_session *impl_from_commands_callback_IMFAsyncCallback(IMFAsyncCallback *iface)
@@ -826,7 +953,49 @@ static void release_topo_node(struct topo_node *node)
     free(node);
 }
 
-static void topology_shutdown(IMFTopology *topology)
+struct shut_down_sinks
+{
+    IMFMediaSink **sinks;
+    SIZE_T count;
+    SIZE_T capacity;
+};
+
+static BOOL shut_down_sinks_add(struct shut_down_sinks *done, IMFMediaSink *sink)
+{
+    IMFMediaSink **sinks;
+    SIZE_T i, capacity;
+
+    for (i = 0; i < done->count; ++i)
+    {
+        if (done->sinks[i] == sink)
+            return FALSE;
+    }
+
+    if (done->count == done->capacity)
+    {
+        capacity = done->capacity ? done->capacity * 2 : 4;
+        if (!(sinks = realloc(done->sinks, capacity * sizeof(*sinks))))
+            return TRUE;
+        done->sinks = sinks;
+        done->capacity = capacity;
+    }
+
+    IMFMediaSink_AddRef(sink);
+    done->sinks[done->count++] = sink;
+    assert(done->count <= done->capacity);
+    return TRUE;
+}
+
+static void shut_down_sinks_release(struct shut_down_sinks *done)
+{
+    SIZE_T i;
+
+    for (i = 0; i < done->count; ++i)
+        IMFMediaSink_Release(done->sinks[i]);
+    free(done->sinks);
+}
+
+static void topology_shutdown(IMFTopology *topology, struct shut_down_sinks *done)
 {
     IMFStreamSink *stream_sink;
     IMFAttributes *attributes;
@@ -855,7 +1024,8 @@ static void topology_shutdown(IMFTopology *topology)
             {
                 if (SUCCEEDED(IMFStreamSink_GetMediaSink(stream_sink, &sink)))
                 {
-                    IMFMediaSink_Shutdown(sink);
+                    if (shut_down_sinks_add(done, sink))
+                        IMFMediaSink_Shutdown(sink);
                     IMFMediaSink_Release(sink);
                 }
 
@@ -884,15 +1054,18 @@ static void topology_shutdown(IMFTopology *topology)
 
 static void session_clear_removed_topologies(struct media_session *session)
 {
+    struct shut_down_sinks done = {0};
     struct queued_topology *ptr, *next;
 
     LIST_FOR_EACH_ENTRY_SAFE(ptr, next, &session->removed_topologies, struct queued_topology, entry)
     {
         list_remove(&ptr->entry);
-        topology_shutdown(ptr->topology);
+        topology_shutdown(ptr->topology, &done);
         IMFTopology_Release(ptr->topology);
         free(ptr);
     }
+
+    shut_down_sinks_release(&done);
 }
 
 static void session_clear_command_list(struct media_session *session)
@@ -1027,7 +1200,7 @@ static HRESULT session_subscribe_sources(struct media_session *session)
 
     LIST_FOR_EACH_ENTRY(source, &session->presentation.sources, struct media_source, entry)
     {
-        if (FAILED(hr = IMFMediaSource_BeginGetEvent(source->source, &session->events_callback,
+        if (FAILED(hr = session_begin_get_event(session, (IMFMediaEventGenerator *)source->source,
                 source->object)))
         {
             WARN("Failed to subscribe to source events, hr %#lx.\n", hr);
@@ -1052,7 +1225,7 @@ static void session_subscribe_sinks(struct media_session *session)
         if (node->type != MF_TOPOLOGY_OUTPUT_NODE)
             continue;
 
-        if (FAILED(hr = IMFStreamSink_BeginGetEvent(node->object.sink_stream, &session->events_callback,
+        if (FAILED(hr = session_begin_get_event(session, (IMFMediaEventGenerator *)node->object.sink_stream,
                         node->object.object)))
         {
             WARN("Failed to subscribe to stream sink events, hr %#lx.\n", hr);
@@ -1130,6 +1303,64 @@ static void session_flush_nodes(struct media_session *session)
 
 static void session_handle_source_shutdown(struct media_session *session);
 
+static void session_select_topo_streams(struct media_session *session)
+{
+    struct media_source *source;
+    struct topo_node *node;
+    DWORD count;
+    UINT i;
+
+    /* deselect all source streams */
+    LIST_FOR_EACH_ENTRY(source, &session->presentation.sources, struct media_source, entry)
+    {
+        if (FAILED(IMFPresentationDescriptor_GetStreamDescriptorCount(source->pd, &count))) continue;
+
+        for (i = 0; i < count; ++i)
+        {
+            IMFPresentationDescriptor_DeselectStream(source->pd, i);
+        }
+    }
+
+    /* only select source streams that exist in the topology */
+    LIST_FOR_EACH_ENTRY(node, &session->presentation.nodes, struct topo_node, entry)
+    {
+        IMFStreamDescriptor *sd;
+        DWORD id;
+        BOOL selected;
+
+        if (node->type != MF_TOPOLOGY_SOURCESTREAM_NODE)
+            continue;
+
+        LIST_FOR_EACH_ENTRY(source, &session->presentation.sources, struct media_source, entry)
+        {
+            if (source->source != node->u.source.source)
+                continue;
+
+            count = 0;
+            IMFPresentationDescriptor_GetStreamDescriptorCount(source->pd, &count);
+            for (i = 0; i < count; ++i)
+            {
+                if (FAILED(IMFPresentationDescriptor_GetStreamDescriptorByIndex(source->pd, i, &selected, &sd)))
+                    continue;
+
+                if (SUCCEEDED(IMFStreamDescriptor_GetStreamIdentifier(sd, &id)) && id == node->u.source.stream_id)
+                {
+                    if (FAILED(IMFPresentationDescriptor_SelectStream(source->pd, i)))
+                        WARN("failed to select stream index %u.\n", i);
+
+                    IMFStreamDescriptor_Release(sd);
+                    break;
+                }
+
+                IMFStreamDescriptor_Release(sd);
+            }
+        }
+    }
+}
+
+static void session_set_presentation_clock(struct media_session *session);
+static void session_query_sink_streams(struct media_session *session);
+
 static void session_start(struct media_session *session, const GUID *time_format, const PROPVARIANT *start_position)
 {
     struct media_source *source;
@@ -1144,6 +1375,8 @@ static void session_start(struct media_session *session, const GUID *time_format
     /* No position change - nothing to do. */
     if (session->state == SESSION_STATE_STARTED && keep_position)
     {
+        session_set_presentation_clock(session);
+        session_query_sink_streams(session);
         session_command_complete_with_event(session, MESessionStarted, S_OK, NULL);
         return;
     }
@@ -1201,6 +1434,8 @@ static void session_start(struct media_session *session, const GUID *time_format
             session->presentation.time_format = *time_format;
             session->presentation.start_position.vt = VT_EMPTY;
             PropVariantCopy(&session->presentation.start_position, start_position);
+
+            session_select_topo_streams(session);
 
             if (FAILED(hr = session_subscribe_sources(session)))
             {
@@ -1310,7 +1545,8 @@ static void session_pause(struct media_session *session)
 
             break;
         case SESSION_STATE_STOPPED:
-            session_command_complete_with_event(session, MESessionPaused, MF_E_SESSION_PAUSEWHILESTOPPED, NULL);
+            hr = session->presentation.topo_status == MF_TOPOSTATUS_INVALID ? MF_E_INVALIDREQUEST : MF_E_SESSION_PAUSEWHILESTOPPED;
+            session_command_complete_with_event(session, MESessionPaused, hr, NULL);
             break;
         case SESSION_STATE_PAUSED:
         case SESSION_STATE_CLOSED:
@@ -1371,7 +1607,8 @@ static void session_stop(struct media_session *session)
 
             break;
         case SESSION_STATE_STOPPED:
-            hr = S_OK;
+            if (session->presentation.topo_status != MF_TOPOSTATUS_INVALID)
+                hr = S_OK;
             /* fallthrough */
         case SESSION_STATE_CLOSED:
         case SESSION_STATE_SHUT_DOWN:
@@ -1530,10 +1767,17 @@ static void session_set_consumed_clock(IUnknown *object, IMFPresentationClock *c
 static void session_set_presentation_clock(struct media_session *session)
 {
     IMFPresentationTimeSource *time_source = NULL;
+    IMFPresentationClock *sink_clock;
     struct media_source *source;
     struct media_sink *sink;
     struct topo_node *node;
     HRESULT hr;
+
+    LIST_FOR_EACH_ENTRY(sink, &session->presentation.sinks, struct media_sink, entry)
+    {
+        if (SUCCEEDED(IMFMediaSink_GetPresentationClock(sink->sink, &sink_clock)))
+            IMFPresentationClock_Release(sink_clock);
+    }
 
     if (!(session->presentation.flags & SESSION_FLAG_PRESENTATION_CLOCK_SET))
     {
@@ -1564,8 +1808,8 @@ static void session_set_presentation_clock(struct media_session *session)
 
         LIST_FOR_EACH_ENTRY(sink, &session->presentation.sinks, struct media_sink, entry)
         {
-            if (sink->event_generator && FAILED(hr = IMFMediaEventGenerator_BeginGetEvent(sink->event_generator,
-                    &session->events_callback, (IUnknown *)sink->event_generator)))
+            if (sink->event_generator && FAILED(hr = session_begin_get_event(session, sink->event_generator,
+                    (IUnknown *)sink->event_generator)))
             {
                 WARN("Failed to subscribe to sink events, hr %#lx.\n", hr);
             }
@@ -1598,6 +1842,9 @@ static void session_set_rate(struct media_session *session, BOOL thin, float rat
 
     if (SUCCEEDED(hr))
         hr = IMFRateControl_GetRate(session->clock_rate_control, NULL, &clock_rate);
+
+    if (SUCCEEDED(hr) && session->state == SESSION_STATE_STARTED && (rate == 0.0f) != (clock_rate == 0.0f))
+        hr = MF_E_UNSUPPORTED_RATE_TRANSITION;
 
     if (SUCCEEDED(hr) && (rate != clock_rate || thin != session->presentation.thin_committed) && SUCCEEDED(hr = session_subscribe_sources(session)))
     {
@@ -2292,6 +2539,7 @@ static ULONG WINAPI mfsession_Release(IMFMediaSession *iface)
             IMFTopoLoader_Release(session->topo_loader);
         if (session->quality_manager)
             IMFQualityManager_Release(session->quality_manager);
+        assert(list_empty(&session->subscriptions));
         DeleteCriticalSection(&session->cs);
         free(session);
     }
@@ -2550,6 +2798,7 @@ static HRESULT WINAPI mfsession_Shutdown(IMFMediaSession *iface)
         session_clear_presentation(session);
         session_clear_queued_topologies(session);
         session_clear_removed_topologies(session);
+        session_detach_subscriptions(session);
         session_submit_simple_command(session, SESSION_CMD_SHUTDOWN);
     }
     LeaveCriticalSection(&session->cs);
@@ -3099,6 +3348,12 @@ static HRESULT session_add_media_stream(struct media_session *session, IMFMediaS
 
             node->object.source_stream = stream;
             IMFMediaStream_AddRef(node->object.source_stream);
+            while (node->u.source.requests)
+            {
+                if (FAILED(hr = IMFMediaStream_RequestSample(stream, NULL)))
+                    WARN("Sample request failed, hr %#lx.\n", hr);
+                node->u.source.requests--;
+            }
             break;
         }
     }
@@ -3139,7 +3394,7 @@ static BOOL session_is_output_nodes_state(struct media_session *session, enum ob
     return TRUE;
 }
 
-static enum object_state session_get_object_state_for_event(MediaEventType event)
+static enum object_state session_get_object_state_for_event(struct media_session *session, MediaEventType event)
 {
     switch (event)
     {
@@ -3153,9 +3408,15 @@ static enum object_state session_get_object_state_for_event(MediaEventType event
         case MEStreamPaused:
         case MEStreamSinkPaused:
             return OBJ_STATE_PAUSED;
+        case MEStreamSinkStopped:
+            /* MEStreamSinkStopped may be sent when starting a new topology because of the sequence (which occurs in native):
+             * media sink SetPresentationClock() -> AddClockStateSink() -> callback Invoke() -> OnClockStop().
+             * Callback notification is suppressed for the first topology because the clock state is MFCLOCK_STATE_INVALID. */
+            if (session->command_state == COMMAND_STATE_PREROLLING_SINKS || session->command_state == COMMAND_STATE_STARTING_SINKS)
+                return OBJ_STATE_INVALID;
+            /* fall through */
         case MESourceStopped:
         case MEStreamStopped:
-        case MEStreamSinkStopped:
             return OBJ_STATE_STOPPED;
         case MEStreamSinkPrerolled:
             return OBJ_STATE_PREROLLED;
@@ -3164,10 +3425,27 @@ static enum object_state session_get_object_state_for_event(MediaEventType event
     }
 }
 
+static void session_query_sink_streams(struct media_session *session)
+{
+    struct media_sink *sink;
+    DWORD count;
+    HRESULT hr;
+
+    LIST_FOR_EACH_ENTRY(sink, &session->presentation.sinks, struct media_sink, entry)
+    {
+        if (session->command_state == COMMAND_STATE_PREROLLING_SINKS && !sink->preroll)
+            continue;
+        if (FAILED(hr = IMFMediaSink_GetStreamSinkCount(sink->sink, &count)))
+            WARN("Failed to get stream sink count, hr %#lx.\n", hr);
+    }
+}
+
 static HRESULT session_start_clock(struct media_session *session)
 {
     LONGLONG start_offset = 0;
     HRESULT hr;
+
+    session_query_sink_streams(session);
 
     if (IsEqualGUID(&session->presentation.time_format, &GUID_NULL))
     {
@@ -3229,7 +3507,7 @@ static void session_set_source_object_state(struct media_session *session, IUnkn
     DWORD i, count;
     HRESULT hr;
 
-    if ((state = session_get_object_state_for_event(event_type)) == OBJ_STATE_INVALID)
+    if ((state = session_get_object_state_for_event(session, event_type)) == OBJ_STATE_INVALID)
         return;
 
     switch (event_type)
@@ -3270,14 +3548,15 @@ static void session_set_source_object_state(struct media_session *session, IUnkn
 
             session_set_topo_status(session, S_OK, MF_TOPOSTATUS_STARTED_SOURCE);
 
-            if (event_type == MESourceStarted || event_type == MEStreamStarted)
+            if (event_type == MESourceStarted || event_type == MEStreamStarted
+                    || session_is_output_nodes_state(session, OBJ_STATE_STOPPED))
             {
                 LIST_FOR_EACH_ENTRY(node, &session->presentation.nodes, struct topo_node, entry)
                 {
                     if (node->type == MF_TOPOLOGY_TRANSFORM_NODE)
                     {
-                        if (node->u.transform.async && FAILED(hr = IMFMediaEventGenerator_BeginGetEvent(node->u.transform.event_source,
-                                &session->events_callback, (IUnknown *)node->u.transform.event_source)))
+                        if (node->u.transform.async && FAILED(hr = session_begin_get_event(session, node->u.transform.event_source,
+                                (IUnknown *)node->u.transform.event_source)))
                             WARN("Failed to subscribe to transform events, hr %#lx.\n", hr);
                         IMFTransform_ProcessMessage(node->object.transform, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
                     }
@@ -3416,7 +3695,7 @@ static void session_set_sink_stream_state(struct media_session *session, IMFStre
     HRESULT hr = S_OK;
     BOOL changed;
 
-    if ((state = session_get_object_state_for_event(event_type)) == OBJ_STATE_INVALID)
+    if ((state = session_get_object_state_for_event(session, event_type)) == OBJ_STATE_INVALID)
         return;
 
     if (!(changed = session_set_node_object_state(session, (IUnknown *)stream, MF_TOPOLOGY_OUTPUT_NODE, state)))
@@ -4148,7 +4427,9 @@ static HRESULT session_request_sample_from_node(struct media_session *session, s
     switch (topo_node->type)
     {
         case MF_TOPOLOGY_SOURCESTREAM_NODE:
-            if (FAILED(hr = IMFMediaStream_RequestSample(topo_node->object.source_stream, NULL)))
+            if (!topo_node->object.source_stream)
+                topo_node->u.source.requests++;
+            else if (FAILED(hr = IMFMediaStream_RequestSample(topo_node->object.source_stream, NULL)))
                 WARN("Sample request failed, hr %#lx.\n", hr);
             break;
         case MF_TOPOLOGY_TRANSFORM_NODE:
@@ -4448,17 +4729,29 @@ static struct topo_node *session_get_async_transform_node(const struct media_ses
 static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
 {
     struct media_session *session = impl_from_events_callback_IMFAsyncCallback(iface);
+    struct event_subscription *subscription;
     IMFMediaEventGenerator *event_source;
     IMFMediaEvent *event = NULL;
     MediaEventType event_type;
     IUnknown *object = NULL;
+    IUnknown *state;
     IMFMediaSource *source;
     IMFMediaStream *stream;
     PROPVARIANT value;
     HRESULT hr;
 
-    if (FAILED(hr = IMFAsyncResult_GetState(result, (IUnknown **)&event_source)))
+    if (FAILED(hr = IMFAsyncResult_GetState(result, &state)))
         return hr;
+
+    subscription = impl_from_event_subscription_IUnknown(state);
+    assert(subscription->IUnknown_iface.lpVtbl == &event_subscription_vtbl);
+    EnterCriticalSection(&session->cs);
+    event_source = (IMFMediaEventGenerator *)event_subscription_detach(subscription);
+    LeaveCriticalSection(&session->cs);
+    IUnknown_Release(state);
+
+    if (!event_source)
+        return S_OK;
 
     if (FAILED(hr = IMFMediaEventGenerator_EndGetEvent(event_source, result, &event)))
     {
@@ -4548,6 +4841,7 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
             break;
 
         case MENewStream:
+        case MEUpdatedStream:
             stream = (IMFMediaStream *)value.punkVal;
 
             if (value.vt != VT_UNKNOWN || !stream)
@@ -4561,7 +4855,7 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
 
             EnterCriticalSection(&session->cs);
             if (SUCCEEDED(hr = session_add_media_stream(session, source, stream)))
-                hr = IMFMediaStream_BeginGetEvent(stream, &session->events_callback, (IUnknown *)stream);
+                hr = session_begin_get_event(session, (IMFMediaEventGenerator *)stream, (IUnknown *)stream);
             LeaveCriticalSection(&session->cs);
 
             IMFMediaSource_Release(source);
@@ -4668,6 +4962,9 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
             BOOL is_sample;
             DWORD output;
 
+            if (!topo_node)
+                break;
+
             if (FAILED(hr = IMFMediaEvent_GetUINT32(event, &MF_EVENT_MFT_INPUT_STREAM_ID, &input)))
                 WARN("Failed to get input id, hr %#lx.\n", hr);
 
@@ -4724,7 +5021,7 @@ static HRESULT WINAPI session_events_callback_Invoke(IMFAsyncCallback *iface, IM
 
 failed:
 
-    if (FAILED(hr = IMFMediaEventGenerator_BeginGetEvent(event_source, iface, (IUnknown *)event_source)))
+    if (FAILED(hr = session_begin_get_event(session, event_source, (IUnknown *)event_source)))
     {
         if (hr == MF_E_SHUTDOWN && session_get_media_source(session, (IMFMediaSource *)event_source))
         {
@@ -5110,6 +5407,7 @@ HRESULT WINAPI MFCreateMediaSession(IMFAttributes *config, IMFMediaSession **ses
     object->refcount = 1;
     list_init(&object->topologies);
     list_init(&object->removed_topologies);
+    list_init(&object->subscriptions);
     list_init(&object->commands);
     list_init(&object->presentation.sources);
     list_init(&object->presentation.sinks);

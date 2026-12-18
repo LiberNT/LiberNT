@@ -26,6 +26,7 @@
 #include "winuser.h"
 #include "ole2.h"
 #include "netfw.h"
+#include "netlistmgr.h"
 
 #include "wine/debug.h"
 #include "hnetcfg_private.h"
@@ -53,901 +54,6 @@ typedef struct fw_policy2
 static inline fw_policy2 *impl_from_INetFwPolicy2( INetFwPolicy2 *iface )
 {
     return CONTAINING_RECORD(iface, fw_policy2, INetFwPolicy2_iface);
-}
-
-typedef struct fw_rule
-{
-    INetFwRule INetFwRule_iface;
-    LONG refs;
-} fw_rule;
-
-static inline fw_rule *impl_from_INetFwRule( INetFwRule *iface )
-{
-    return CONTAINING_RECORD(iface, fw_rule, INetFwRule_iface);
-}
-
-static HRESULT WINAPI netfw_rule_QueryInterface(
-    INetFwRule *iface,
-    REFIID riid,
-    void **object)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    TRACE("%p %s %p\n", This, debugstr_guid( riid ), object );
-
-    if ( IsEqualGUID( riid, &IID_INetFwRule ) ||
-         IsEqualGUID( riid, &IID_IDispatch ) ||
-         IsEqualGUID( riid, &IID_IUnknown ) )
-    {
-        *object = iface;
-    }
-    else
-    {
-        FIXME("interface %s not implemented\n", debugstr_guid(riid));
-        return E_NOINTERFACE;
-    }
-    INetFwRule_AddRef( iface );
-    return S_OK;
-}
-
-static ULONG WINAPI netfw_rule_AddRef(
-    INetFwRule *iface )
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-    return InterlockedIncrement( &This->refs );
-}
-
-static ULONG WINAPI netfw_rule_Release(
-    INetFwRule *iface )
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-    LONG refs = InterlockedDecrement( &This->refs );
-    if (!refs)
-    {
-        TRACE("destroying %p\n", This);
-        free( This );
-    }
-    return refs;
-}
-
-static HRESULT WINAPI netfw_rule_GetTypeInfoCount(
-    INetFwRule *iface,
-    UINT *pctinfo )
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    TRACE("%p %p\n", This, pctinfo);
-    *pctinfo = 1;
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_GetTypeInfo(
-    INetFwRule *iface,
-    UINT iTInfo,
-    LCID lcid,
-    ITypeInfo **ppTInfo)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    TRACE("%p %u %lu %p\n", This, iTInfo, lcid, ppTInfo);
-    return get_typeinfo( INetFwRule_tid, ppTInfo );
-}
-
-static HRESULT WINAPI netfw_rule_GetIDsOfNames(
-    INetFwRule *iface,
-    REFIID riid,
-    LPOLESTR *rgszNames,
-    UINT cNames,
-    LCID lcid,
-    DISPID *rgDispId)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-    ITypeInfo *typeinfo;
-    HRESULT hr;
-
-    TRACE("%p %s %p %u %lu %p\n", This, debugstr_guid(riid), rgszNames, cNames, lcid, rgDispId);
-
-    hr = get_typeinfo( INetFwRule_tid, &typeinfo );
-    if (SUCCEEDED(hr))
-    {
-        hr = ITypeInfo_GetIDsOfNames( typeinfo, rgszNames, cNames, rgDispId );
-        ITypeInfo_Release( typeinfo );
-    }
-    return hr;
-}
-
-static HRESULT WINAPI netfw_rule_Invoke(
-    INetFwRule *iface,
-    DISPID dispIdMember,
-    REFIID riid,
-    LCID lcid,
-    WORD wFlags,
-    DISPPARAMS *pDispParams,
-    VARIANT *pVarResult,
-    EXCEPINFO *pExcepInfo,
-    UINT *puArgErr)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-    ITypeInfo *typeinfo;
-    HRESULT hr;
-
-    TRACE("%p %ld %s %ld %d %p %p %p %p\n", This, dispIdMember, debugstr_guid(riid),
-          lcid, wFlags, pDispParams, pVarResult, pExcepInfo, puArgErr);
-
-    hr = get_typeinfo( INetFwRule_tid, &typeinfo );
-    if (SUCCEEDED(hr))
-    {
-        hr = ITypeInfo_Invoke( typeinfo, &This->INetFwRule_iface, dispIdMember,
-                               wFlags, pDispParams, pVarResult, pExcepInfo, puArgErr );
-        ITypeInfo_Release( typeinfo );
-    }
-    return hr;
-}
-
-static HRESULT WINAPI netfw_rule_get_Name(
-    INetFwRule *iface,
-    BSTR *name)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, name);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_Name(
-    INetFwRule *iface,
-    BSTR name)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(name));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_Description(
-    INetFwRule *iface,
-    BSTR *desc)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, desc);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_Description(
-    INetFwRule *iface,
-    BSTR desc)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(desc));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_ApplicationName(
-    INetFwRule *iface,
-    BSTR *app)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, app);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_ApplicationName(
-    INetFwRule *iface,
-    BSTR app)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(app));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_ServiceName(
-    INetFwRule *iface,
-    BSTR *service)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, service);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_ServiceName(
-    INetFwRule *iface,
-    BSTR service)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(service));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_Protocol(
-    INetFwRule *iface,
-    LONG *protocol)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, protocol);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_Protocol(
-    INetFwRule *iface,
-    LONG protocol)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %ld\n", This, protocol);
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_LocalPorts(
-    INetFwRule *iface,
-    BSTR *ports)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, ports);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_LocalPorts(
-    INetFwRule *iface,
-    BSTR ports)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(ports));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_RemotePorts(
-    INetFwRule *iface,
-    BSTR *ports)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, ports);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_RemotePorts(
-    INetFwRule *iface,
-    BSTR ports)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(ports));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_LocalAddresses(
-    INetFwRule *iface,
-    BSTR *addresses)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, addresses);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_LocalAddresses(
-    INetFwRule *iface,
-    BSTR addresses)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(addresses));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_RemoteAddresses(
-    INetFwRule *iface,
-    BSTR *addresses)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, addresses);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_RemoteAddresses(
-    INetFwRule *iface,
-    BSTR addresses)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(addresses));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_IcmpTypesAndCodes(
-    INetFwRule *iface,
-    BSTR *codes)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, codes);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_IcmpTypesAndCodes(
-    INetFwRule *iface,
-    BSTR codes)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(codes));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_Direction(
-    INetFwRule *iface,
-    NET_FW_RULE_DIRECTION *dir)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, dir);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_Direction(
-    INetFwRule *iface,
-    NET_FW_RULE_DIRECTION dir)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %u\n", This, dir);
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_Interfaces(
-    INetFwRule *iface,
-    VARIANT *interfaces)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, interfaces);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_Interfaces(
-    INetFwRule *iface,
-    VARIANT interfaces)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_variant(&interfaces));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_InterfaceTypes(
-    INetFwRule *iface,
-    BSTR *types)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, types);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_InterfaceTypes(
-    INetFwRule *iface,
-    BSTR types)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(types));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_Enabled(
-    INetFwRule *iface,
-    VARIANT_BOOL *enabled)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, enabled);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_Enabled(
-    INetFwRule *iface,
-    VARIANT_BOOL enabled)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %#x\n", This, enabled);
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_Grouping(
-    INetFwRule *iface,
-    BSTR *grouping)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, grouping);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_Grouping(
-    INetFwRule *iface,
-    BSTR grouping)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(grouping));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_Profiles(
-    INetFwRule *iface,
-    LONG *profiles)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, profiles);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_Profiles(
-    INetFwRule *iface,
-    LONG profiles)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %#lx\n", This, profiles);
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_EdgeTraversal(
-    INetFwRule *iface,
-    VARIANT_BOOL *enabled)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, enabled);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_EdgeTraversal(
-    INetFwRule *iface,
-    VARIANT_BOOL enabled)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %#x\n", This, enabled);
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rule_get_Action(
-    INetFwRule *iface,
-    NET_FW_ACTION *action)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %p\n", This, action);
-    return E_NOTIMPL;
-}
-
-static HRESULT WINAPI netfw_rule_put_Action(
-    INetFwRule *iface,
-    NET_FW_ACTION action)
-{
-    fw_rule *This = impl_from_INetFwRule( iface );
-
-    FIXME("%p, %u\n", This, action);
-    return S_OK;
-}
-
-static const struct INetFwRuleVtbl fw_rule_vtbl =
-{
-    netfw_rule_QueryInterface,
-    netfw_rule_AddRef,
-    netfw_rule_Release,
-    netfw_rule_GetTypeInfoCount,
-    netfw_rule_GetTypeInfo,
-    netfw_rule_GetIDsOfNames,
-    netfw_rule_Invoke,
-    netfw_rule_get_Name,
-    netfw_rule_put_Name,
-    netfw_rule_get_Description,
-    netfw_rule_put_Description,
-    netfw_rule_get_ApplicationName,
-    netfw_rule_put_ApplicationName,
-    netfw_rule_get_ServiceName,
-    netfw_rule_put_ServiceName,
-    netfw_rule_get_Protocol,
-    netfw_rule_put_Protocol,
-    netfw_rule_get_LocalPorts,
-    netfw_rule_put_LocalPorts,
-    netfw_rule_get_RemotePorts,
-    netfw_rule_put_RemotePorts,
-    netfw_rule_get_LocalAddresses,
-    netfw_rule_put_LocalAddresses,
-    netfw_rule_get_RemoteAddresses,
-    netfw_rule_put_RemoteAddresses,
-    netfw_rule_get_IcmpTypesAndCodes,
-    netfw_rule_put_IcmpTypesAndCodes,
-    netfw_rule_get_Direction,
-    netfw_rule_put_Direction,
-    netfw_rule_get_Interfaces,
-    netfw_rule_put_Interfaces,
-    netfw_rule_get_InterfaceTypes,
-    netfw_rule_put_InterfaceTypes,
-    netfw_rule_get_Enabled,
-    netfw_rule_put_Enabled,
-    netfw_rule_get_Grouping,
-    netfw_rule_put_Grouping,
-    netfw_rule_get_Profiles,
-    netfw_rule_put_Profiles,
-    netfw_rule_get_EdgeTraversal,
-    netfw_rule_put_EdgeTraversal,
-    netfw_rule_get_Action,
-    netfw_rule_put_Action,
-};
-
-HRESULT NetFwRule_create( IUnknown *outer, void **obj )
-{
-    fw_rule *rule;
-
-    TRACE("(%p)\n", obj);
-
-    rule = malloc( sizeof(*rule) );
-    if (!rule) return E_OUTOFMEMORY;
-
-    rule->INetFwRule_iface.lpVtbl = &fw_rule_vtbl;
-    rule->refs = 1;
-
-    *obj = &rule->INetFwRule_iface;
-
-    TRACE("returning iface %p\n", *obj);
-    return S_OK;
-}
-
-typedef struct fw_rules
-{
-    INetFwRules INetFwRules_iface;
-    LONG refs;
-} fw_rules;
-
-static inline fw_rules *impl_from_INetFwRules( INetFwRules *iface )
-{
-    return CONTAINING_RECORD(iface, fw_rules, INetFwRules_iface);
-}
-
-static HRESULT WINAPI netfw_rules_QueryInterface(
-    INetFwRules *iface,
-    REFIID riid,
-    void **object)
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-
-    TRACE("%p %s %p\n", This, debugstr_guid( riid ), object );
-
-    if ( IsEqualGUID( riid, &IID_INetFwRules ) ||
-         IsEqualGUID( riid, &IID_IDispatch ) ||
-         IsEqualGUID( riid, &IID_IUnknown ) )
-    {
-        *object = iface;
-    }
-    else
-    {
-        FIXME("interface %s not implemented\n", debugstr_guid(riid));
-        return E_NOINTERFACE;
-    }
-    INetFwRules_AddRef( iface );
-    return S_OK;
-}
-
-static ULONG WINAPI netfw_rules_AddRef(
-    INetFwRules *iface )
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-    return InterlockedIncrement( &This->refs );
-}
-
-static ULONG WINAPI netfw_rules_Release(
-    INetFwRules *iface )
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-    LONG refs = InterlockedDecrement( &This->refs );
-    if (!refs)
-    {
-        TRACE("destroying %p\n", This);
-        free( This );
-    }
-    return refs;
-}
-
-static HRESULT WINAPI netfw_rules_GetTypeInfoCount(
-    INetFwRules *iface,
-    UINT *pctinfo )
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-
-    TRACE("%p %p\n", This, pctinfo);
-    *pctinfo = 1;
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rules_GetTypeInfo(
-    INetFwRules *iface,
-    UINT iTInfo,
-    LCID lcid,
-    ITypeInfo **ppTInfo)
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-
-    TRACE("%p %u %lu %p\n", This, iTInfo, lcid, ppTInfo);
-    return get_typeinfo( INetFwRules_tid, ppTInfo );
-}
-
-static HRESULT WINAPI netfw_rules_GetIDsOfNames(
-    INetFwRules *iface,
-    REFIID riid,
-    LPOLESTR *rgszNames,
-    UINT cNames,
-    LCID lcid,
-    DISPID *rgDispId)
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-    ITypeInfo *typeinfo;
-    HRESULT hr;
-
-    TRACE("%p %s %p %u %lu %p\n", This, debugstr_guid(riid), rgszNames, cNames, lcid, rgDispId);
-
-    hr = get_typeinfo( INetFwRules_tid, &typeinfo );
-    if (SUCCEEDED(hr))
-    {
-        hr = ITypeInfo_GetIDsOfNames( typeinfo, rgszNames, cNames, rgDispId );
-        ITypeInfo_Release( typeinfo );
-    }
-    return hr;
-}
-
-static HRESULT WINAPI netfw_rules_Invoke(
-    INetFwRules *iface,
-    DISPID dispIdMember,
-    REFIID riid,
-    LCID lcid,
-    WORD wFlags,
-    DISPPARAMS *pDispParams,
-    VARIANT *pVarResult,
-    EXCEPINFO *pExcepInfo,
-    UINT *puArgErr)
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-    ITypeInfo *typeinfo;
-    HRESULT hr;
-
-    TRACE("%p %ld %s %ld %d %p %p %p %p\n", This, dispIdMember, debugstr_guid(riid),
-          lcid, wFlags, pDispParams, pVarResult, pExcepInfo, puArgErr);
-
-    hr = get_typeinfo( INetFwRules_tid, &typeinfo );
-    if (SUCCEEDED(hr))
-    {
-        hr = ITypeInfo_Invoke( typeinfo, &This->INetFwRules_iface, dispIdMember,
-                               wFlags, pDispParams, pVarResult, pExcepInfo, puArgErr );
-        ITypeInfo_Release( typeinfo );
-    }
-    return hr;
-}
-
-static HRESULT WINAPI netfw_rules_get_Count(
-    INetFwRules *iface,
-    LONG *count)
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-
-    FIXME("%p, %p\n", This, count);
-
-    if (count)
-        *count = 0;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rules_Add(
-    INetFwRules *iface,
-    INetFwRule *rule)
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-
-    FIXME("%p, %p\n", This, rule);
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rules_Remove(
-    INetFwRules *iface,
-    BSTR name)
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-
-    FIXME("%p, %s\n", This, debugstr_w(name));
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rules_Item(
-    INetFwRules *iface,
-    BSTR name,
-    INetFwRule **rule)
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-
-    FIXME("%p, %s, %p\n", This, debugstr_w(name), rule);
-    return E_NOTIMPL;
-}
-
-static HRESULT NewEnum_create(fw_rules *rules, IUnknown **obj);
-
-typedef struct
-{
-    IEnumVARIANT IEnumVARIANT_iface;
-    LONG ref, pos;
-    fw_rules *rules;
-} EnumVARIANT;
-
-static inline EnumVARIANT *impl_from_IEnumVARIANT(IEnumVARIANT *iface)
-{
-    return CONTAINING_RECORD(iface, EnumVARIANT, IEnumVARIANT_iface);
-}
-
-static HRESULT WINAPI enumvar_QueryInterface(IEnumVARIANT *iface, REFIID riid, void **obj)
-{
-    if (!riid || !obj) return E_INVALIDARG;
-
-    TRACE("%p,%s,%p\n", iface, debugstr_guid(riid), obj);
-
-    if (IsEqualGUID(riid, &IID_IEnumVARIANT) ||
-        IsEqualGUID(riid, &IID_IUnknown))
-    {
-        IEnumVARIANT_AddRef(iface);
-        *obj = iface;
-        return S_OK;
-    }
-
-    FIXME("interface %s is not implemented\n", debugstr_guid(riid));
-    *obj = NULL;
-    return E_NOINTERFACE;
-}
-
-static ULONG WINAPI enumvar_AddRef(IEnumVARIANT *iface)
-{
-    EnumVARIANT *enumvar = impl_from_IEnumVARIANT(iface);
-    return InterlockedIncrement(&enumvar->ref);
-}
-
-static ULONG WINAPI enumvar_Release(IEnumVARIANT *iface)
-{
-    EnumVARIANT *enumvar = impl_from_IEnumVARIANT(iface);
-    LONG ref = InterlockedDecrement(&enumvar->ref);
-
-    if (!ref)
-    {
-        TRACE("destroying %p\n", iface);
-        INetFwRules_Release(&enumvar->rules->INetFwRules_iface);
-        free(enumvar);
-    }
-
-    return ref;
-}
-
-static HRESULT WINAPI enumvar_Next(IEnumVARIANT *iface, ULONG celt, VARIANT *var, ULONG *fetched)
-{
-    FIXME("%p,%lu,%p,%p\n", iface, celt, var, fetched);
-
-    if (fetched) *fetched = 0;
-    return  S_FALSE;
-}
-
-static HRESULT WINAPI enumvar_Skip(IEnumVARIANT *iface, ULONG celt)
-{
-    FIXME("%p,%lu\n", iface, celt);
-
-    return S_FALSE;
-}
-
-static HRESULT WINAPI enumvar_Reset(IEnumVARIANT *iface)
-{
-    EnumVARIANT *enumvar = impl_from_IEnumVARIANT(iface);
-
-    TRACE("%p\n", iface);
-
-    enumvar->pos = 0;
-
-    return S_OK;
-}
-
-static HRESULT WINAPI enumvar_Clone(IEnumVARIANT *iface, IEnumVARIANT **penum)
-{
-    EnumVARIANT *enumvar = impl_from_IEnumVARIANT(iface);
-
-    FIXME("%p,%p\n", iface, penum);
-
-    return NewEnum_create(enumvar->rules, (IUnknown **)penum);
-}
-
-static const struct IEnumVARIANTVtbl EnumVARIANT_vtbl =
-{
-    enumvar_QueryInterface,
-    enumvar_AddRef,
-    enumvar_Release,
-    enumvar_Next,
-    enumvar_Skip,
-    enumvar_Reset,
-    enumvar_Clone
-};
-
-static HRESULT NewEnum_create(fw_rules *rules, IUnknown **obj)
-{
-    EnumVARIANT *enumvar;
-
-    enumvar = malloc(sizeof(*enumvar));
-    if (!enumvar) return E_OUTOFMEMORY;
-
-    enumvar->IEnumVARIANT_iface.lpVtbl = &EnumVARIANT_vtbl;
-    enumvar->ref = 1;
-    enumvar->pos = 0;
-    enumvar->rules = rules;
-    INetFwRules_AddRef(&rules->INetFwRules_iface);
-
-    *obj = (IUnknown *)&enumvar->IEnumVARIANT_iface;
-
-    TRACE("created %p\n", *obj);
-
-    return S_OK;
-}
-
-static HRESULT WINAPI netfw_rules_get__NewEnum(
-    INetFwRules *iface,
-    IUnknown **newEnum)
-{
-    fw_rules *This = impl_from_INetFwRules( iface );
-
-    TRACE("%p, %p\n", This, newEnum);
-
-    if (!newEnum) return E_POINTER;
-
-    return NewEnum_create(This, newEnum);
-}
-
-static const struct INetFwRulesVtbl fw_rules_vtbl =
-{
-    netfw_rules_QueryInterface,
-    netfw_rules_AddRef,
-    netfw_rules_Release,
-    netfw_rules_GetTypeInfoCount,
-    netfw_rules_GetTypeInfo,
-    netfw_rules_GetIDsOfNames,
-    netfw_rules_Invoke,
-    netfw_rules_get_Count,
-    netfw_rules_Add,
-    netfw_rules_Remove,
-    netfw_rules_Item,
-    netfw_rules_get__NewEnum
-};
-
-static HRESULT create_INetFwRules(INetFwRules **object)
-{
-    fw_rules *rules;
-
-    TRACE("(%p)\n", object);
-
-    rules = malloc( sizeof(*rules) );
-    if (!rules) return E_OUTOFMEMORY;
-
-    rules->INetFwRules_iface.lpVtbl = &fw_rules_vtbl;
-    rules->refs = 1;
-
-    *object = &rules->INetFwRules_iface;
-
-    TRACE("returning iface %p\n", *object);
-    return S_OK;
 }
 
 static ULONG WINAPI fw_policy_AddRef(
@@ -1220,28 +326,62 @@ static HRESULT WINAPI fwpolicy2_Invoke(INetFwPolicy2 *iface, DISPID dispIdMember
     return hr;
 }
 
+/* The profiles of the connected networks. A system without a network is in the public one. */
+static LONG get_current_profiles(void)
+{
+    INetworkListManager *manager;
+    NLM_NETWORK_CATEGORY category;
+    IEnumNetworks *networks;
+    INetwork *network;
+    LONG profiles = 0;
+
+    if (FAILED(CoCreateInstance( &CLSID_NetworkListManager, NULL, CLSCTX_ALL, &IID_INetworkListManager, (void **)&manager )))
+        return NET_FW_PROFILE2_PUBLIC;
+    if (INetworkListManager_GetNetworks( manager, NLM_ENUM_NETWORK_CONNECTED, &networks ) == S_OK)
+    {
+        while (IEnumNetworks_Next( networks, 1, &network, NULL ) == S_OK)
+        {
+            if (FAILED(INetwork_GetCategory( network, &category )) || category == NLM_NETWORK_CATEGORY_PUBLIC)
+                profiles |= NET_FW_PROFILE2_PUBLIC;
+            else if (category == NLM_NETWORK_CATEGORY_PRIVATE)
+                profiles |= NET_FW_PROFILE2_PRIVATE;
+            else
+                profiles |= NET_FW_PROFILE2_DOMAIN;
+            INetwork_Release( network );
+        }
+        IEnumNetworks_Release( networks );
+    }
+    INetworkListManager_Release( manager );
+    return profiles ? profiles : NET_FW_PROFILE2_PUBLIC;
+}
+
 static HRESULT WINAPI fwpolicy2_get_CurrentProfileTypes(INetFwPolicy2 *iface, LONG *profile)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p %p\n", iface, profile);
 
-    FIXME("%p %p\n", This, profile);
-    return E_NOTIMPL;
+    if (!profile) return E_POINTER;
+    *profile = get_current_profiles();
+    return S_OK;
 }
 
 static HRESULT WINAPI fwpolicy2_get_FirewallEnabled(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT_BOOL *enabled)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    DWORD value;
+    HRESULT hr;
 
-    FIXME("%p %d %p\n", This, profileType, enabled);
-    return E_NOTIMPL;
+    TRACE("%p %d %p\n", iface, profileType, enabled);
+
+    if (!enabled) return E_POINTER;
+    hr = GetProfileSetting( profileType, L"EnableFirewall", TRUE, &value );
+    if (SUCCEEDED(hr)) *enabled = value ? VARIANT_TRUE : VARIANT_FALSE;
+    return hr;
 }
 
 static HRESULT WINAPI fwpolicy2_put_FirewallEnabled(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT_BOOL enabled)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p %d %d\n", iface, profileType, enabled);
 
-    FIXME("%p %d %d\n", This, profileType, enabled);
-    return E_NOTIMPL;
+    return PutProfileSetting( profileType, L"EnableFirewall", enabled != VARIANT_FALSE );
 }
 
 static HRESULT WINAPI fwpolicy2_get_ExcludedInterfaces(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT *interfaces)
@@ -1261,50 +401,62 @@ static HRESULT WINAPI fwpolicy2_put_ExcludedInterfaces(INetFwPolicy2 *iface, NET
 
 static HRESULT WINAPI fwpolicy2_get_BlockAllInboundTraffic(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT_BOOL *block)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    DWORD value;
+    HRESULT hr;
 
-    FIXME("%p %d %p\n", This, profileType, block);
-    return E_NOTIMPL;
+    TRACE("%p %d %p\n", iface, profileType, block);
+
+    if (!block) return E_POINTER;
+    hr = GetProfileSetting( profileType, L"DoNotAllowExceptions", FALSE, &value );
+    if (SUCCEEDED(hr)) *block = value ? VARIANT_TRUE : VARIANT_FALSE;
+    return hr;
 }
 
 static HRESULT WINAPI fwpolicy2_put_BlockAllInboundTraffic(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT_BOOL block)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p %d %d\n", iface, profileType, block);
 
-    FIXME("%p %d %d\n", This, profileType, block);
-    return E_NOTIMPL;
+    return PutProfileSetting( profileType, L"DoNotAllowExceptions", block != VARIANT_FALSE );
 }
 
 static HRESULT WINAPI fwpolicy2_get_NotificationsDisabled(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT_BOOL *disabled)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    DWORD value;
+    HRESULT hr;
 
-    FIXME("%p %d %p\n", This, profileType, disabled);
-    return E_NOTIMPL;
+    TRACE("%p %d %p\n", iface, profileType, disabled);
+
+    if (!disabled) return E_POINTER;
+    hr = GetProfileSetting( profileType, L"DisableNotifications", FALSE, &value );
+    if (SUCCEEDED(hr)) *disabled = value ? VARIANT_TRUE : VARIANT_FALSE;
+    return hr;
 }
 
 static HRESULT WINAPI fwpolicy2_put_NotificationsDisabled(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT_BOOL disabled)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p %d %d\n", iface, profileType, disabled);
 
-    FIXME("%p %d %d\n", This, profileType, disabled);
-    return E_NOTIMPL;
+    return PutProfileSetting( profileType, L"DisableNotifications", disabled != VARIANT_FALSE );
 }
 
 static HRESULT WINAPI fwpolicy2_get_UnicastResponsesToMulticastBroadcastDisabled(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT_BOOL *disabled)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    DWORD value;
+    HRESULT hr;
 
-    FIXME("%p %d %p\n", This, profileType, disabled);
-    return E_NOTIMPL;
+    TRACE("%p %d %p\n", iface, profileType, disabled);
+
+    if (!disabled) return E_POINTER;
+    hr = GetProfileSetting( profileType, L"DisableUnicastResponsesToMulticastBroadcast", FALSE, &value );
+    if (SUCCEEDED(hr)) *disabled = value ? VARIANT_TRUE : VARIANT_FALSE;
+    return hr;
 }
 
 static HRESULT WINAPI fwpolicy2_put_UnicastResponsesToMulticastBroadcastDisabled(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, VARIANT_BOOL disabled)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p %d %d\n", iface, profileType, disabled);
 
-    FIXME("%p %d %d\n", This, profileType, disabled);
-    return E_NOTIMPL;
+    return PutProfileSetting( profileType, L"DisableUnicastResponsesToMulticastBroadcast", disabled != VARIANT_FALSE );
 }
 
 static HRESULT WINAPI fwpolicy2_get_Rules(INetFwPolicy2 *iface, INetFwRules **rules)
@@ -1477,7 +629,7 @@ static HRESULT WINAPI fwpolicy2_get_ServiceRestriction(INetFwPolicy2 *iface, INe
     if (!(restriction = malloc( sizeof(*restriction) )))
         return E_OUTOFMEMORY;
 
-    if (FAILED(create_INetFwRules( &restriction->rules )))
+    if (FAILED(NetFwRules_create( ServiceRulesKey, &restriction->rules )))
     {
         free( restriction );
         return E_OUTOFMEMORY;
@@ -1496,18 +648,16 @@ static HRESULT WINAPI fwpolicy2_get_ServiceRestriction(INetFwPolicy2 *iface, INe
 
 static HRESULT WINAPI fwpolicy2_EnableRuleGroup(INetFwPolicy2 *iface, LONG bitmask, BSTR group, VARIANT_BOOL enable)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p %ld %s %d\n", iface, bitmask, debugstr_w(group), enable);
 
-    FIXME("%p %ld %s %d\n", This, bitmask, debugstr_w(group), enable);
-    return E_NOTIMPL;
+    return EnableRuleGroup( bitmask, group, enable );
 }
 
 static HRESULT WINAPI fwpolicy2_IsRuleGroupEnabled(INetFwPolicy2 *iface, LONG bitmask, BSTR group, VARIANT_BOOL *enabled)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p %ld %s %p\n", iface, bitmask, debugstr_w(group), enabled);
 
-    FIXME("%p %ld %s %p\n", This, bitmask, debugstr_w(group), enabled);
-    return E_NOTIMPL;
+    return QueryRuleGroup( bitmask, group, enabled );
 }
 
 static HRESULT WINAPI fwpolicy2_RestoreLocalFirewallDefaults(INetFwPolicy2 *iface)
@@ -1520,42 +670,52 @@ static HRESULT WINAPI fwpolicy2_RestoreLocalFirewallDefaults(INetFwPolicy2 *ifac
 
 static HRESULT WINAPI fwpolicy2_get_DefaultInboundAction(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, NET_FW_ACTION *action)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    DWORD value;
+    HRESULT hr;
 
-    FIXME("%p %d %p\n", This, profileType, action);
-    return E_NOTIMPL;
+    TRACE("%p %d %p\n", iface, profileType, action);
+
+    if (!action) return E_POINTER;
+    /* FIXME: the default is to block, the firewall service allows what no rule names */
+    hr = GetProfileSetting( profileType, L"DefaultInboundAction", FALSE, &value );
+    if (SUCCEEDED(hr)) *action = value ? NET_FW_ACTION_BLOCK : NET_FW_ACTION_ALLOW;
+    return hr;
 }
 
 static HRESULT WINAPI fwpolicy2_put_DefaultInboundAction(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, NET_FW_ACTION action)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p %d %d\n", iface, profileType, action);
 
-    FIXME("%p %d %d\n", This, profileType, action);
-    return E_NOTIMPL;
+    if (action != NET_FW_ACTION_BLOCK && action != NET_FW_ACTION_ALLOW) return E_INVALIDARG;
+    return PutProfileSetting( profileType, L"DefaultInboundAction", action == NET_FW_ACTION_BLOCK );
 }
 
 static HRESULT WINAPI fwpolicy2_get_DefaultOutboundAction(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, NET_FW_ACTION *action)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    DWORD value;
+    HRESULT hr;
 
-    FIXME("%p %d %p\n", This, profileType, action);
-    return E_NOTIMPL;
+    TRACE("%p %d %p\n", iface, profileType, action);
+
+    if (!action) return E_POINTER;
+    hr = GetProfileSetting( profileType, L"DefaultOutboundAction", FALSE, &value );
+    if (SUCCEEDED(hr)) *action = value ? NET_FW_ACTION_BLOCK : NET_FW_ACTION_ALLOW;
+    return hr;
 }
 
 static HRESULT WINAPI fwpolicy2_put_DefaultOutboundAction(INetFwPolicy2 *iface, NET_FW_PROFILE_TYPE2 profileType, NET_FW_ACTION action)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p %d %d\n", iface, profileType, action);
 
-    FIXME("%p %d %d\n", This, profileType, action);
-    return E_NOTIMPL;
+    if (action != NET_FW_ACTION_BLOCK && action != NET_FW_ACTION_ALLOW) return E_INVALIDARG;
+    return PutProfileSetting( profileType, L"DefaultOutboundAction", action == NET_FW_ACTION_BLOCK );
 }
 
 static HRESULT WINAPI fwpolicy2_get_IsRuleGroupCurrentlyEnabled(INetFwPolicy2 *iface, BSTR group, VARIANT_BOOL *enabled)
 {
-    fw_policy2 *This = impl_from_INetFwPolicy2( iface );
+    TRACE("%p %s %p\n", iface, debugstr_w(group), enabled);
 
-    FIXME("%p %s %p\n", This, debugstr_w(group), enabled);
-    return E_NOTIMPL;
+    return QueryRuleGroup( get_current_profiles(), group, enabled );
 }
 
 static HRESULT WINAPI fwpolicy2_get_LocalPolicyModifyState(INetFwPolicy2 *iface, NET_FW_MODIFY_STATE *modifyState)
@@ -1613,7 +773,7 @@ HRESULT NetFwPolicy2_create( IUnknown *outer, void **obj )
 
     *obj = &fp->INetFwPolicy2_iface;
 
-    if (FAILED(create_INetFwRules(&fp->fw_policy2_rules)))
+    if (FAILED(NetFwRules_create( FirewallRulesKey, &fp->fw_policy2_rules )))
     {
         free( fp );
         return E_OUTOFMEMORY;

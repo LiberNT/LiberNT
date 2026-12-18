@@ -1467,6 +1467,108 @@ static void test_encoder_formats(void)
     IWICImagingFactory_Release(factory);
 }
 
+/* 1x1 bitmaps with two palette entries and one padded row. */
+static const BYTE testbmp_1x1_1bpp[] =
+{
+    0x42,0x4d,0x42,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x3e,0x00,0x00,0x00,0x28,0x00,
+    0x00,0x00,0x01,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x01,0x00,0x01,0x00,0x00,0x00,
+    0x00,0x00,0x04,0x00,0x00,0x00,0x12,0x0b,0x00,0x00,0x12,0x0b,0x00,0x00,0x02,0x00,
+    0x00,0x00,0x02,0x00,0x00,0x00,0xf1,0xf2,0xf3,0x80,0xf4,0xf5,0xf6,0x81,0x00,0x00,
+    0x00,0x00
+};
+static const BYTE testbmp_1x1_2bpp[] =
+{
+    0x42,0x4d,0x42,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x3e,0x00,0x00,0x00,0x28,0x00,
+    0x00,0x00,0x01,0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x01,0x00,0x02,0x00,0x00,0x00,
+    0x00,0x00,0x04,0x00,0x00,0x00,0x12,0x0b,0x00,0x00,0x12,0x0b,0x00,0x00,0x02,0x00,
+    0x00,0x00,0x02,0x00,0x00,0x00,0xf1,0xf2,0xf3,0x80,0xf4,0xf5,0xf6,0x81,0x00,0x00,
+    0x00,0x00
+};
+
+static void test_decode_invalid(void)
+{
+    static const struct
+    {
+        const BYTE *data;
+        UINT size;
+        DWORD file_size;
+        HRESULT hr;
+        HRESULT create_hr;
+    }
+    tests[] =
+    {
+        {testbmp_1x1_1bpp, sizeof(testbmp_1x1_1bpp), 0x42, S_OK, S_OK},
+        /* The pixels end before the last row does. */
+        {testbmp_1x1_1bpp, sizeof(testbmp_1x1_1bpp) - 1, 0x42, WINCODEC_ERR_BADIMAGE, WINCODEC_ERR_BADIMAGE},
+        {testbmp_1x1_1bpp, sizeof(testbmp_1x1_1bpp) - 1, 0x41, WINCODEC_ERR_BADIMAGE, WINCODEC_ERR_BADIMAGE},
+        {testbmp_1x1_1bpp, sizeof(testbmp_1x1_1bpp) - 4, 0x42, WINCODEC_ERR_BADIMAGE, WINCODEC_ERR_BADIMAGE},
+        /* The palette ends early. */
+        {testbmp_1x1_1bpp, sizeof(testbmp_1x1_1bpp) - 5, 0x42, WINCODEC_ERR_STREAMREAD, WINCODEC_ERR_STREAMREAD},
+        /* The file size field is not checked. */
+        {testbmp_1x1_1bpp, sizeof(testbmp_1x1_1bpp), 0x43, S_OK, S_OK},
+        {testbmp_1x1_1bpp, sizeof(testbmp_1x1_1bpp), 0x10, S_OK, S_OK},
+        /* 2 bpp is not a BMP bit count. */
+        {testbmp_1x1_2bpp, sizeof(testbmp_1x1_2bpp), 0x42, WINCODEC_ERR_COMPONENTNOTFOUND, WINCODEC_ERR_COMPONENTNOTFOUND},
+    };
+    LARGE_INTEGER zero = {{0}};
+    IWICImagingFactory *factory;
+    IWICBitmapDecoder *decoder;
+    BYTE data[sizeof(testbmp_1x1_1bpp)];
+    DWORD capability;
+    IStream *stream;
+    HGLOBAL hmem;
+    HRESULT hr;
+    UINT i;
+
+    hr = CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER,
+            &IID_IWICImagingFactory, (void **)&factory);
+    ok(hr == S_OK, "CoCreateInstance failed, hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+
+    for (i = 0; i < ARRAY_SIZE(tests); ++i)
+    {
+        winetest_push_context("Test %u", i);
+
+        memcpy(data, tests[i].data, tests[i].size);
+        memcpy(data + 2, &tests[i].file_size, sizeof(tests[i].file_size));
+        hmem = GlobalAlloc(GMEM_MOVEABLE, tests[i].size);
+        memcpy(GlobalLock(hmem), data, tests[i].size);
+        GlobalUnlock(hmem);
+        hr = CreateStreamOnHGlobal(hmem, TRUE, &stream);
+        ok(hr == S_OK, "CreateStreamOnHGlobal failed, hr %#lx.\n", hr);
+
+        hr = CoCreateInstance(&CLSID_WICBmpDecoder, NULL, CLSCTX_INPROC_SERVER,
+                &IID_IWICBitmapDecoder, (void **)&decoder);
+        ok(hr == S_OK, "CoCreateInstance failed, hr %#lx.\n", hr);
+        capability = 0xdeadbeef;
+        hr = IWICBitmapDecoder_QueryCapability(decoder, stream, &capability);
+        ok(hr == tests[i].hr, "QueryCapability returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            ok(capability == WICBitmapDecoderCapabilityCanDecodeAllImages, "Got capability %#lx.\n", capability);
+        IWICBitmapDecoder_Release(decoder);
+
+        hr = CoCreateInstance(&CLSID_WICBmpDecoder, NULL, CLSCTX_INPROC_SERVER,
+                &IID_IWICBitmapDecoder, (void **)&decoder);
+        ok(hr == S_OK, "CoCreateInstance failed, hr %#lx.\n", hr);
+        IStream_Seek(stream, zero, STREAM_SEEK_SET, NULL);
+        hr = IWICBitmapDecoder_Initialize(decoder, stream, WICDecodeMetadataCacheOnLoad);
+        ok(hr == tests[i].hr, "Initialize returned %#lx.\n", hr);
+        IWICBitmapDecoder_Release(decoder);
+
+        IStream_Seek(stream, zero, STREAM_SEEK_SET, NULL);
+        hr = IWICImagingFactory_CreateDecoderFromStream(factory, stream, NULL, WICDecodeMetadataCacheOnLoad, &decoder);
+        ok(hr == tests[i].create_hr, "CreateDecoderFromStream returned %#lx.\n", hr);
+        if (SUCCEEDED(hr))
+            IWICBitmapDecoder_Release(decoder);
+        IStream_Release(stream);
+
+        winetest_pop_context();
+    }
+
+    IWICImagingFactory_Release(factory);
+}
+
 START_TEST(bmpformat)
 {
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
@@ -1482,6 +1584,7 @@ START_TEST(bmpformat)
     test_create_decoder();
     test_writesource_palette();
     test_encoder_formats();
+    test_decode_invalid();
 
     CoUninitialize();
 }

@@ -4070,6 +4070,11 @@ BOOL wined3d_adapter_no3d_init_format_info(struct wined3d_adapter *adapter)
     };
 
 #ifdef __REACTOS__
+    static const enum wined3d_format_id srgb_render_targets[] =
+    {
+        WINED3DFMT_B8G8R8A8_UNORM_SRGB,
+        WINED3DFMT_R8G8B8A8_UNORM_SRGB,
+    };
     static const enum wined3d_format_id vertex_formats[] =
     {
         WINED3DFMT_R32G32B32A32_FLOAT,
@@ -4102,6 +4107,15 @@ BOOL wined3d_adapter_no3d_init_format_info(struct wined3d_adapter *adapter)
     }
 
 #ifdef __REACTOS__
+    for (i = 0; i < ARRAY_SIZE(srgb_render_targets); ++i)
+    {
+        if (!(format = get_format_internal(adapter, srgb_render_targets[i])))
+            return FALSE;
+
+        format->caps[WINED3D_GL_RES_TYPE_TEX_2D] |= WINED3D_FORMAT_CAP_BLIT | WINED3D_FORMAT_CAP_RENDERTARGET;
+        format->caps[WINED3D_GL_RES_TYPE_RB] |= WINED3D_FORMAT_CAP_BLIT | WINED3D_FORMAT_CAP_RENDERTARGET;
+    }
+
     for (i = 0; i < ARRAY_SIZE(vertex_formats); ++i)
     {
         if (!(format = get_format_internal(adapter, vertex_formats[i])))
@@ -6262,6 +6276,10 @@ void wined3d_ffp_get_fs_settings(const struct wined3d_state *state,
         }
         else
         {
+#ifdef __REACTOS__
+            /* The vertex shader computes the EXP and EXP2 vertex fog factors. */
+            settings->fog = WINED3D_FFP_PS_FOG_LINEAR;
+#else
             switch (state->render_states[WINED3D_RS_FOGVERTEXMODE])
             {
                 case WINED3D_FOG_NONE:
@@ -6275,6 +6293,7 @@ void wined3d_ffp_get_fs_settings(const struct wined3d_state *state,
                     settings->fog = WINED3D_FFP_PS_FOG_EXP2;
                     break;
             }
+#endif
         }
     }
     else
@@ -6505,6 +6524,15 @@ void wined3d_ffp_get_vs_settings(const struct wined3d_state *state, const struct
         settings->fog_mode = WINED3D_FFP_VS_FOG_RANGE;
     else
         settings->fog_mode = WINED3D_FFP_VS_FOG_DEPTH;
+#ifdef __REACTOS__
+    if (settings->fog_mode == WINED3D_FFP_VS_FOG_RANGE || (settings->fog_mode == WINED3D_FFP_VS_FOG_DEPTH && !settings->pixel_fog))
+    {
+        if (state->render_states[WINED3D_RS_FOGVERTEXMODE] == WINED3D_FOG_EXP)
+            settings->vertex_fog = WINED3D_FFP_PS_FOG_EXP;
+        else if (state->render_states[WINED3D_RS_FOGVERTEXMODE] == WINED3D_FOG_EXP2)
+            settings->vertex_fog = WINED3D_FFP_PS_FOG_EXP2;
+    }
+#endif
 
     if (d3d_info->emulated_flatshading)
         settings->flatshading = state->extra_vs_args.flat_shading;

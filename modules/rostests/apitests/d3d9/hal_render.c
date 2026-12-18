@@ -755,7 +755,7 @@ static void Test_ScreenPresent(HWND window)
     IDirect3DSurface9 *backBuffer = NULL;
     HDC screen = GetDC(NULL);
     COLORREF corner = CLR_INVALID, center = CLR_INVALID;
-    unsigned int attempt;
+    DWORD start;
     HRESULT hr;
 
     hr = IDirect3DDevice9_GetBackBuffer(Device, 0, 0, D3DBACKBUFFER_TYPE_MONO, &backBuffer);
@@ -771,11 +771,14 @@ static void Test_ScreenPresent(HWND window)
     IDirect3DDevice9_SetRenderTarget(Device, 0, RenderTarget);
     IDirect3DSurface9_Release(backBuffer);
 
-    for (attempt = 0; attempt < 50; attempt++)
+    start = GetTickCount();
+    for (;;)
     {
         corner = GetPixel(screen, 8, 8);
         center = GetPixel(screen, SIZE / 2, SIZE / 2);
         if (corner == RGB(0x00, 0x80, 0xFF) && center == RGB(0xFF, 0x80, 0x00))
+            break;
+        if (GetTickCount() - start >= 10000)
             break;
         Sleep(20);
     }

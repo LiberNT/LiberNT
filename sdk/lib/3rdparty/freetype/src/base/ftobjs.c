@@ -1105,7 +1105,11 @@
           goto Exit;
 
 #ifdef GRID_FIT_METRICS
-        if ( !( load_flags & FT_LOAD_NO_HINTING ) )
+        if ( !( load_flags & FT_LOAD_NO_HINTING )
+#ifdef __REACTOS__
+             && !( load_flags & FT_LOAD_TT_HINT_ADVANCE_DELTA )
+#endif
+           )
           ft_glyphslot_grid_fit_metrics(
             slot,
             FT_BOOL( load_flags & FT_LOAD_VERTICAL_LAYOUT ) );

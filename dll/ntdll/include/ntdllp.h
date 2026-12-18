@@ -84,6 +84,7 @@ extern UNICODE_STRING LdrApiDefaultExtension;
 extern BOOLEAN LdrpLdrDatabaseIsSetup;
 extern ULONG LdrpActiveUnloadCount;
 extern BOOLEAN LdrpShutdownInProgress;
+extern HANDLE LdrpShutdownThreadId;
 extern UNICODE_STRING LdrpKnownDllPath;
 extern PLDR_DATA_TABLE_ENTRY LdrpGetModuleHandleCache, LdrpLoadedDllHandleCache;
 extern BOOLEAN RtlpPageHeapEnabled;
@@ -278,6 +279,7 @@ BOOLEAN LdrpInitializeNode(PLDR_DATA_TABLE_ENTRY Entry);
 VOID LdrpDestroyNode(PLDR_DATA_TABLE_ENTRY Entry);
 BOOLEAN LdrpAdjustReference(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Release, BOOLEAN AllowLast);
 BOOLEAN LdrpReferenceModule(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin);
+BOOLEAN LdrpReferenceModuleLocked(PLDR_DATA_TABLE_ENTRY Entry, BOOLEAN Pin);
 BOOLEAN LdrpHasDependency(PLDR_DATA_TABLE_ENTRY Owner, PLDR_DATA_TABLE_ENTRY Target);
 NTSTATUS LdrpAddDependency(PLDR_DATA_TABLE_ENTRY Owner, PLDR_DATA_TABLE_ENTRY Target, LDR_DLL_LOAD_REASON Reason);
 

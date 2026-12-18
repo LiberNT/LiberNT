@@ -945,6 +945,13 @@ KiQueryTimeAdjustment(
 
 VOID
 NTAPI
+KiQueryClockCatchUpBaseline(
+    _Out_ PLARGE_INTEGER Counter,
+    _Out_ PULONGLONG Remainder,
+    _Out_ PLONGLONG Stopped);
+
+VOID
+NTAPI
 KiResumeClockTime(
     ULONGLONG SleepTime);
 
@@ -990,7 +997,8 @@ ULONGLONG
 NTAPI
 KiUpdateSharedTime(
     ULONG Increment,
-    BOOLEAN UpdateSystem);
+    BOOLEAN UpdateSystem,
+    PLARGE_INTEGER TickCounter);
 
 VOID
 FASTCALL
@@ -1111,6 +1119,14 @@ CODE_SEG("INIT")
 VOID
 NTAPI
 KiInitializeBugCheck(VOID);
+
+#define KE_BOOT_CRASH_DRIVER_CHARS 64
+
+BOOLEAN
+NTAPI
+KeTakeBootCrashDriver(
+    _Out_writes_z_(KE_BOOT_CRASH_DRIVER_CHARS) PWSTR Driver,
+    _Out_ PULONG BugCheckCode);
 
 BOOLEAN
 KiIsBugCheckEntryOwner(

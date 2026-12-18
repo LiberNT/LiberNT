@@ -73,6 +73,7 @@ RtlNtStatusToDosErrorNoTeb(IN NTSTATUS Status)
     /* now some special cases */
     if (HIWORD(Status) == 0xc001) return LOWORD(Status);
     if (HIWORD(Status) == 0x8007) return LOWORD(Status);
+    if (HIWORD(Status) == 0xc007) return LOWORD(Status);
 
 no_mapping:
     DPRINT1( "no mapping for %08x\n", Status );

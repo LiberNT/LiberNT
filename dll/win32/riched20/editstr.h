@@ -410,6 +410,9 @@ typedef struct tagME_TextEditor
   int total_rows;
   int nEventMask;
   int nModifyStep;
+#ifdef __REACTOS__
+  BOOL has_char_format_runs;
+#endif
   struct list undo_stack;
   struct list redo_stack;
   int nUndoStackSize;

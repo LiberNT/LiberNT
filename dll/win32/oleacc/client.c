@@ -32,6 +32,9 @@ typedef struct {
     IOleWindow IOleWindow_iface;
     IEnumVARIANT IEnumVARIANT_iface;
     IServiceProvider IServiceProvider_iface;
+#ifdef __REACTOS__
+    IAccIdentity IAccIdentity_iface;
+#endif
 
     LONG ref;
 
@@ -116,6 +119,10 @@ static HRESULT WINAPI Client_QueryInterface(IAccessible *iface, REFIID riid, voi
         *ppv = &This->IEnumVARIANT_iface;
     }else if(IsEqualIID(riid, &IID_IServiceProvider)) {
         *ppv = &This->IServiceProvider_iface;
+#ifdef __REACTOS__
+    }else if(IsEqualIID(riid, &IID_IAccIdentity)) {
+        *ppv = &This->IAccIdentity_iface;
+#endif
     }else {
         WARN("no interface: %s\n", debugstr_guid(riid));
         *ppv = NULL;
@@ -900,6 +907,46 @@ static const struct win_class_data classes[] = {
     {NULL}
 };
 
+#ifdef __REACTOS__
+static inline Client* impl_from_Client_AccIdentity(IAccIdentity *iface)
+{
+    return CONTAINING_RECORD(iface, Client, IAccIdentity_iface);
+}
+
+static HRESULT WINAPI ClientAccIdentity_QueryInterface(IAccIdentity *iface, REFIID riid, void **ppv)
+{
+    Client *This = impl_from_Client_AccIdentity(iface);
+    return IAccessible_QueryInterface(&This->IAccessible_iface, riid, ppv);
+}
+
+static ULONG WINAPI ClientAccIdentity_AddRef(IAccIdentity *iface)
+{
+    Client *This = impl_from_Client_AccIdentity(iface);
+    return IAccessible_AddRef(&This->IAccessible_iface);
+}
+
+static ULONG WINAPI ClientAccIdentity_Release(IAccIdentity *iface)
+{
+    Client *This = impl_from_Client_AccIdentity(iface);
+    return IAccessible_Release(&This->IAccessible_iface);
+}
+
+static HRESULT WINAPI ClientAccIdentity_GetIdentityString(IAccIdentity *iface, DWORD child_id, BYTE **str, DWORD *len)
+{
+    Client *This = impl_from_Client_AccIdentity(iface);
+
+    TRACE("(%p)->(%lu %p %p)\n", This, child_id, str, len);
+    return acc_compose_hwnd_identity(This->hwnd, OBJID_CLIENT, child_id, str, len);
+}
+
+static const IAccIdentityVtbl ClientAccIdentityVtbl = {
+    ClientAccIdentity_QueryInterface,
+    ClientAccIdentity_AddRef,
+    ClientAccIdentity_Release,
+    ClientAccIdentity_GetIdentityString
+};
+
+#endif
 HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
 {
     const struct win_class_data *data;
@@ -919,6 +966,9 @@ HRESULT create_client_object(HWND hwnd, const IID *iid, void **obj)
     client->IOleWindow_iface.lpVtbl = &ClientOleWindowVtbl;
     client->IEnumVARIANT_iface.lpVtbl = &ClientEnumVARIANTVtbl;
     client->IServiceProvider_iface.lpVtbl = &ClientServiceProviderVtbl;
+#ifdef __REACTOS__
+    client->IAccIdentity_iface.lpVtbl = &ClientAccIdentityVtbl;
+#endif
     client->ref = 1;
     client->hwnd = hwnd;
     client->enum_pos = 0;

@@ -1959,7 +1959,9 @@ NxAdapter::RegisterRingExtensions(
             RegisterExtension(netMemoryIdExtension));
     }
 
-    if (m_txCapabilities.DmaCapabilities != nullptr || m_rxCapabilities.DmaCapabilities != nullptr)
+    if (m_txCapabilities.DmaCapabilities != nullptr ||
+        (m_rxCapabilities.AllocationMode == NetRxFragmentBufferAllocationModeSystem &&
+         m_rxCapabilities.DmaCapabilities != nullptr))
     {
         NET_EXTENSION_PRIVATE const logicalExtension = {
             NET_FRAGMENT_EXTENSION_LOGICAL_ADDRESS_NAME,
@@ -2142,6 +2144,8 @@ NxAdapter::GetDatapathCapabilities(
 
     if (rxCap.AllocationMode == NetRxFragmentBufferAllocationModeSystem)
     {
+        DatapathCapabilities->RxMemoryConstraints.AlignmentRequirement = rxCap.FragmentBufferAlignment;
+
         if (rxCap.MappingRequirement == NetMemoryMappingRequirementNone)
         {
             DatapathCapabilities->RxMemoryConstraints.MappingRequirement = NET_CLIENT_MEMORY_MAPPING_REQUIREMENT_NONE;
@@ -2154,6 +2158,8 @@ NxAdapter::GetDatapathCapabilities(
         {
             NT_FRE_ASSERT(false);
         }
+
+        DatapathCapabilities->RxMemoryConstraints.AlignmentRequirement = rxCap.FragmentBufferAlignment;
     }
 
     DatapathCapabilities->TxMemoryConstraints.MappingRequirement = static_cast<NET_CLIENT_MEMORY_MAPPING_REQUIREMENT>(txCap.MappingRequirement);
@@ -2164,9 +2170,6 @@ NxAdapter::GetDatapathCapabilities(
     DatapathCapabilities->NominalMtu = m_mtuSize;
     DatapathCapabilities->MtuWithGso = m_mtuSize;
     DatapathCapabilities->MtuWithRsc = m_mtuSize;
-
-    DatapathCapabilities->RxMemoryConstraints.MappingRequirement = static_cast<NET_CLIENT_MEMORY_MAPPING_REQUIREMENT> (rxCap.MappingRequirement);
-    DatapathCapabilities->RxMemoryConstraints.AlignmentRequirement = rxCap.FragmentBufferAlignment;
 
 #ifdef NETCX_KMDF
     DEVICE_OBJECT* physicalDeviceObject = nullptr;
@@ -3033,7 +3036,8 @@ NxAdapter::SetDatapathCapabilities(
         m_rxMemoryCollection = m_rxCapabilities.MemoryCollection;
     }
 
-    if (RxCapabilities->DmaCapabilities != nullptr)
+    if (RxCapabilities->AllocationMode == NetRxFragmentBufferAllocationModeSystem &&
+        RxCapabilities->DmaCapabilities != nullptr)
     {
         RtlCopyMemory(
             &m_rxDmaCapabilities,

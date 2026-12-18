@@ -613,6 +613,8 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetThreadInformation( HANDLE thread, THREAD_INFORM
     {
         case ThreadMemoryPriority:
             return set_ntstatus( NtQueryInformationThread( thread, ThreadPagePriority, info, size, NULL ));
+        case ThreadAbsoluteCpuPriority:
+            return set_ntstatus( NtQueryInformationThread( thread, ThreadActualBasePriority, info, size, NULL ));
         default:
             FIXME("Unsupported class %u.\n", info_class);
             SetLastError( ERROR_INVALID_PARAMETER );

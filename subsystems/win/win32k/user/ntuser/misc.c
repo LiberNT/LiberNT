@@ -33,30 +33,29 @@ _scwprintf(
 }
 
 
-/*
- * Test the Thread to verify and validate it. Hard to the core tests are required.
- */
-PTHREADINFO
+BOOLEAN
 FASTCALL
-IntTID2PTI(HANDLE id)
+IntIsThreadInCurrentSession(PETHREAD Thread)
 {
-   NTSTATUS Status;
-   PETHREAD Thread;
+   ASSERT(Thread != NULL);
+   return PsGetProcessSessionIdEx(PsGetThreadProcess(Thread)) ==
+          PsGetProcessSessionIdEx(PsGetCurrentProcess());
+}
+
+static
+PTHREADINFO
+IntValidateThreadInfo(PETHREAD Thread, HANDLE id)
+{
    PTHREADINFO pti;
-   Status = PsLookupThreadByThreadId(id, &Thread);
-   if (!NT_SUCCESS(Status))
-   {
-      return NULL;
-   }
+
+   ASSERT(Thread != NULL);
    if (PsIsThreadTerminating(Thread))
    {
-      ObDereferenceObject(Thread);
       return NULL;
    }
    pti = PsGetThreadWin32Thread(Thread);
    if (!pti)
    {
-      ObDereferenceObject(Thread);
       return NULL;
    }
    // Validate and verify!
@@ -71,8 +70,48 @@ IntTID2PTI(HANDLE id)
       pti = NULL;
    }
    _SEH2_END
+   return pti;
+}
+
+/*
+ * Test the Thread to verify and validate it. Hard to the core tests are required.
+ */
+PTHREADINFO
+FASTCALL
+IntTID2PTI(HANDLE id)
+{
+   NTSTATUS Status;
+   PETHREAD Thread;
+   PTHREADINFO pti = NULL;
+   Status = PsLookupThreadByThreadId(id, &Thread);
+   if (!NT_SUCCESS(Status))
+   {
+      return NULL;
+   }
+   if (IntIsThreadInCurrentSession(Thread))
+   {
+      pti = IntValidateThreadInfo(Thread, id);
+   }
    ObDereferenceObject(Thread);
    return pti;
+}
+
+BOOLEAN
+FASTCALL
+IntIsGuiThreadIdInOtherSession(HANDLE id)
+{
+   NTSTATUS Status;
+   PETHREAD Thread;
+   BOOLEAN Ret;
+   Status = PsLookupThreadByThreadId(id, &Thread);
+   if (!NT_SUCCESS(Status))
+   {
+      return FALSE;
+   }
+   Ret = !IntIsThreadInCurrentSession(Thread) &&
+         IntValidateThreadInfo(Thread, id) != NULL;
+   ObDereferenceObject(Thread);
+   return Ret;
 }
 
 /**

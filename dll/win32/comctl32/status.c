@@ -133,9 +133,10 @@ STATUSBAR_DrawSizeGrip (HWND hwnd, HDC hdc, LPRECT lpRect)
     }
 #endif
 
+    UINT dpi = GetDpiForWindow(hwnd);
     TRACE("draw size grip %s\n", wine_dbgstr_rect(lpRect));
-    rc.left = max( rc.left, rc.right - GetSystemMetrics(SM_CXVSCROLL) - 1 );
-    rc.top  = max( rc.top, rc.bottom - GetSystemMetrics(SM_CYHSCROLL) - 1 );
+    rc.left = max( rc.left, rc.right - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi) - GetSystemMetricsForDpi(SM_CXBORDER, dpi) );
+    rc.top  = max( rc.top, rc.bottom - GetSystemMetricsForDpi(SM_CYHSCROLL, dpi) - GetSystemMetricsForDpi(SM_CYBORDER, dpi) );
     DrawFrameControl( hdc, &rc, DFC_SCROLL, DFCS_SCROLLSIZEGRIP );
 }
 
@@ -598,11 +599,28 @@ STATUSBAR_SetIcon (STATUS_INFO *infoPtr, INT nPart, HICON hIcon)
 }
 
 
+#ifdef __REACTOS__
+static DWORD
+STATUSBAR_GetMinHeight (VOID)
+{
+    HDC hdc = GetDC(NULL);
+    DWORD ysize = MulDiv(18, hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96, 96);
+
+    if (hdc) ReleaseDC(NULL, hdc);
+    if (ysize & 1) ysize--;
+    return ysize;
+}
+#endif
+
 static BOOL
 STATUSBAR_SetMinHeight (STATUS_INFO *infoPtr, INT height)
 {
+#ifdef __REACTOS__
+    DWORD ysize = STATUSBAR_GetMinHeight();
+#else
     DWORD ysize = GetSystemMetrics(SM_CYSIZE);
     if (ysize & 1) ysize--;
+#endif
     infoPtr->minHeight = max(height, ysize);
     infoPtr->height = STATUSBAR_ComputeHeight(infoPtr);
     /* like native, don't resize the control */
@@ -896,8 +914,12 @@ STATUSBAR_WMCreate (HWND hwnd, const CREATESTRUCTA *lpCreate)
     infoPtr->horizontalBorder = HORZ_BORDER;
     infoPtr->verticalBorder = VERT_BORDER;
     infoPtr->horizontalGap = HORZ_GAP;
+#ifdef __REACTOS__
+    infoPtr->minHeight = STATUSBAR_GetMinHeight();
+#else
     infoPtr->minHeight = GetSystemMetrics(SM_CYSIZE);
     if (infoPtr->minHeight & 1) infoPtr->minHeight--;
+#endif
 
     STATUSBAR_NotifyFormat(infoPtr, infoPtr->Notify, NF_REQUERY);
 

@@ -150,6 +150,7 @@
 @ cdecl wined3d_device_context_set_index_buffer(ptr ptr long long)
 @ cdecl wined3d_device_context_set_predication(ptr ptr long)
 @ cdecl wined3d_device_context_set_primitive_type(ptr long long)
+@ cdecl wined3d_device_context_set_resource_min_lod(ptr ptr float)
 @ cdecl wined3d_device_context_set_rasterizer_state(ptr ptr)
 @ cdecl wined3d_device_context_set_render_targets_and_unordered_access_views(ptr long ptr ptr long ptr ptr)
 @ cdecl wined3d_device_context_set_rendertarget_views(ptr long long ptr long)

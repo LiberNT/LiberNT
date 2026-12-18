@@ -18,13 +18,76 @@
 #include "register.h"
 #include "ioctl.h"
 #include "device.h"
-#include "interrupt.h"
 #include "mailbox.h"
 #include "init.h"
+#include <libernt/rpiq_mailbox.h>
+#include <debug.h>
 
 const int RpiqTag = 'QipR';
 
 RPIQ_PAGED_SEGMENT_BEGIN
+
+static NTSTATUS NTAPI
+RpiqFilterResourceRequirements(
+    WDFDEVICE Device,
+    WDFIORESREQLIST Requirements
+    )
+{
+    ULONG alternative;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Device);
+
+    for (alternative = 0;
+         alternative < WdfIoResourceRequirementsListGetCount(Requirements);
+         ++alternative) {
+        WDFIORESLIST list;
+        ULONG index;
+
+        list = WdfIoResourceRequirementsListGetIoResList(Requirements, alternative);
+        for (index = 0; index < WdfIoResourceListGetCount(list); ++index) {
+            PIO_RESOURCE_DESCRIPTOR descriptor;
+            IO_RESOURCE_DESCRIPTOR adjusted;
+            LONGLONG start;
+
+            descriptor = WdfIoResourceListGetDescriptor(list, index);
+            if (descriptor->Type != CmResourceTypeMemory ||
+                descriptor->u.Memory.Length != 0x24) {
+                continue;
+            }
+
+            start = descriptor->u.Memory.MinimumAddress.QuadPart;
+            if (start < 0 || start > MAXLONGLONG - 0x3f ||
+                descriptor->u.Memory.MaximumAddress.QuadPart != start + 0x23) {
+                DPRINT1("RPIQ: invalid mailbox requirement range\n");
+                return STATUS_DEVICE_CONFIGURATION_ERROR;
+            }
+
+            adjusted = *descriptor;
+            adjusted.u.Memory.Length = 0x40;
+            adjusted.u.Memory.MaximumAddress.QuadPart = start + 0x3f;
+            WdfIoResourceListUpdateDescriptor(list, &adjusted, index);
+        }
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS NTAPI
+RpiqRemoveAddedResources(
+    WDFDEVICE Device,
+    WDFCMRESLIST ResourcesRaw,
+    WDFCMRESLIST ResourcesTranslated
+    )
+{
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Device);
+    UNREFERENCED_PARAMETER(ResourcesRaw);
+    UNREFERENCED_PARAMETER(ResourcesTranslated);
+
+    /* Only the existing bank's extent changed; no descriptors were added. */
+    return STATUS_SUCCESS;
+}
 
 /*++
 
@@ -49,6 +112,7 @@ NTSTATUS RpiqCreateDevice (
     PWDFDEVICE_INIT DeviceInit
     )
 {
+    WDF_FDO_EVENT_CALLBACKS fdoCallbacks;
     WDF_PNPPOWER_EVENT_CALLBACKS pnpPowerCallbacks;
     WDF_OBJECT_ATTRIBUTES deviceAttributes;
     DEVICE_CONTEXT* deviceContextPtr;
@@ -58,6 +122,11 @@ NTSTATUS RpiqCreateDevice (
     DECLARE_CONST_UNICODE_STRING(rpiqSymbolicLink, RPIQ_SYMBOLIC_NAME);
 
     PAGED_CODE();
+
+    WDF_FDO_EVENT_CALLBACKS_INIT(&fdoCallbacks);
+    fdoCallbacks.EvtDeviceFilterAddResourceRequirements = RpiqFilterResourceRequirements;
+    fdoCallbacks.EvtDeviceRemoveAddedResources = RpiqRemoveAddedResources;
+    WdfFdoInitSetEventCallbacks(DeviceInit, &fdoCallbacks);
 
     WDF_IO_TYPE_CONFIG_INIT(&ioConfig);
     ioConfig.DeviceControlIoType = WdfDeviceIoDirect;
@@ -72,6 +141,8 @@ NTSTATUS RpiqCreateDevice (
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpPowerCallbacks);
 
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&deviceAttributes, DEVICE_CONTEXT);
+    deviceAttributes.ExecutionLevel = WdfExecutionLevelPassive;
+    deviceAttributes.SynchronizationScope = WdfSynchronizationScopeDevice;
 
     status = WdfDeviceCreate(
         &DeviceInit, 
@@ -148,6 +219,11 @@ NTSTATUS RpiqCreateDevice (
         goto End;
     }
 
+    status = RpiqCreateHdmiChild(device);
+    if (!NT_SUCCESS(status)) {
+        goto End;
+    }
+
     // Register notification for Ndis device interface
     status = IoRegisterPlugPlayNotification(
         EventCategoryDeviceInterfaceChange,
@@ -162,35 +238,6 @@ NTSTATUS RpiqCreateDevice (
             "Registrating Ndis interface notification fails %!STATUS!",
             status);
         goto End;
-    }
-
-    // Initialize a queuefor each channel. It seem like the VC is able
-    // to process multiple channel request simultaneously.
-    {
-        WDF_IO_QUEUE_CONFIG ioQueueConfig;
-        WDF_OBJECT_ATTRIBUTES ioQueueConfigAttributes;
-        WDF_IO_QUEUE_CONFIG_INIT(
-            &ioQueueConfig,
-            WdfIoQueueDispatchManual);
-
-        WDF_OBJECT_ATTRIBUTES_INIT(&ioQueueConfigAttributes);
-        ioQueueConfigAttributes.ParentObject = device;
-
-        for (ULONG queueCount = 0; queueCount < MAILBOX_CHANNEL_MAX; ++queueCount) {
-
-            status = WdfIoQueueCreate(
-                device,
-                &ioQueueConfig,
-                &ioQueueConfigAttributes,
-                &deviceContextPtr->ChannelQueue[queueCount]);
-            if (!NT_SUCCESS(status)) {
-                RPIQ_LOG_ERROR(
-                    "WdfIoQueueCreate (%d) failed %!STATUS!)",
-                    queueCount,
-                    status);
-                goto End;
-            }
-        }
     }
 
 End:
@@ -233,9 +280,9 @@ NTSTATUS RpiqPrepareHardware (
     DEVICE_CONTEXT *deviceContextPtr;
     ULONG resourceCount;
     ULONG MemoryResourceCount = 0;
-    ULONG InterruptResourceCount = 0;
     
     PAGED_CODE();
+    UNREFERENCED_PARAMETER(ResourcesRaw);
 
     deviceContextPtr = RpiqGetContext(Device);
     resourceCount = WdfCmResourceListGetCount(ResourcesTranslated);
@@ -253,25 +300,17 @@ NTSTATUS RpiqPrepareHardware (
                     res->u.Memory.Start.LowPart,
                     res->u.Memory.Length);
 
-                deviceContextPtr->Mailbox =
-                    MmMapIoSpaceEx(
-                        res->u.Memory.Start,
-                        res->u.Memory.Length,
-                        PAGE_READWRITE | PAGE_NOCACHE);
-                if (deviceContextPtr->Mailbox == NULL) {
-                    RPIQ_LOG_ERROR( "Failed to map mailbox register");
-                    status = STATUS_UNSUCCESSFUL;
+                if (deviceContextPtr->FirmwareMailbox || res->u.Memory.Length < 0x40) {
+                    DPRINT1("RPIQ: invalid mailbox resource length %lx or duplicate assignment\n",
+                            res->u.Memory.Length);
+                    status = STATUS_DEVICE_CONFIGURATION_ERROR;
                     goto End;
                 }
-
-                deviceContextPtr->MailboxMmioLength = res->u.Memory.Length;
-
-                status = RpiqMailboxInit(Device);
+                status = RpiqFirmwareOpen(res->u.Memory.Start, &deviceContextPtr->FirmwareMailbox);
                 if (!NT_SUCCESS(status)) {
                     RPIQ_LOG_ERROR(
                     "Failed to initiliaze mailbox module %!STATUS!",
                     status);
-                    status = STATUS_INSUFFICIENT_RESOURCES;
                     goto End;
                 }
                 ++MemoryResourceCount;
@@ -284,28 +323,6 @@ NTSTATUS RpiqPrepareHardware (
                     res->u.Interrupt.Level,
                     res->u.Interrupt.Vector);
 
-                WDF_INTERRUPT_CONFIG interruptConfig;
-
-                // First interrupt resource belongs to mailbox
-                WDF_INTERRUPT_CONFIG_INIT(
-                    &interruptConfig,
-                    RpiqMailboxIsr,
-                    RpiqMailboxDpc);
-
-                interruptConfig.InterruptRaw =
-                    WdfCmResourceListGetDescriptor (ResourcesRaw, i);
-                    interruptConfig.InterruptTranslated = res;
-
-                status = WdfInterruptCreate(
-                    Device,
-                    &interruptConfig,
-                    WDF_NO_OBJECT_ATTRIBUTES,
-                    &deviceContextPtr->MailboxIntObj);
-                if (!NT_SUCCESS (status)) {
-                    RPIQ_LOG_ERROR ("Fail to initialize mailbox interrupt object");
-                    goto End;
-                }
-                ++InterruptResourceCount;
             }
             break;
         default:
@@ -314,14 +331,9 @@ NTSTATUS RpiqPrepareHardware (
             }
             break;
         }
-        // Only one memory and irq resource
-        // Break so that we can work with both old and new firmware
-        if(MemoryResourceCount && InterruptResourceCount)
-            break;
     }
 
-    if (MemoryResourceCount != RPIQ_MEMORY_RESOURCE_TOTAL &&
-        InterruptResourceCount != RPIQ_INT_RESOURCE_TOTAL) {
+    if (MemoryResourceCount != RPIQ_MEMORY_RESOURCE_TOTAL) {
         status = STATUS_UNSUCCESSFUL;
         RPIQ_LOG_ERROR("Unknown resource assignment");
         goto End;
@@ -333,6 +345,10 @@ End:
 
     if (!NT_SUCCESS(status)) {
         RPIQ_LOG_ERROR("RpiqPrepareHardware failed %!STATUS!", status);
+        if (deviceContextPtr->FirmwareMailbox) {
+            RpiqFirmwareClose(deviceContextPtr->FirmwareMailbox);
+            deviceContextPtr->FirmwareMailbox = NULL;
+        }
     }
 
     return status;
@@ -372,16 +388,9 @@ NTSTATUS RpiqReleaseHardware (
 
     deviceContextPtr = RpiqGetContext(Device);
 
-    if (deviceContextPtr->Mailbox != NULL) {
-        status = RpiqDisableInterrupts(deviceContextPtr);
-        if (!NT_SUCCESS(status)) {
-            RPIQ_LOG_ERROR("Fail to disable interrupts %!STATUS!", status);
-        }
-
-        MmUnmapIoSpace(deviceContextPtr->Mailbox,
-            deviceContextPtr->MailboxMmioLength);
-        deviceContextPtr->Mailbox = NULL;
-        deviceContextPtr->MailboxMmioLength = 0;
+    if (deviceContextPtr->FirmwareMailbox != NULL) {
+        RpiqFirmwareClose(deviceContextPtr->FirmwareMailbox);
+        deviceContextPtr->FirmwareMailbox = NULL;
     }
 
     if (deviceContextPtr->NdisNotificationHandle != NULL) {
@@ -394,15 +403,6 @@ NTSTATUS RpiqReleaseHardware (
                 status);
         }
         deviceContextPtr->NdisNotificationHandle = NULL;
-    }
-
-    for (ULONG queueCount = 0; queueCount < MAILBOX_CHANNEL_MAX; ++queueCount) {
-        if (deviceContextPtr->ChannelQueue[queueCount]) {
-            WdfIoQueuePurgeSynchronously(
-                deviceContextPtr->ChannelQueue[queueCount]);
-
-            deviceContextPtr->ChannelQueue[queueCount] = NULL;
-        }
     }
 
     return STATUS_SUCCESS;

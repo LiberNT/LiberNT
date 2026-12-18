@@ -20,7 +20,7 @@ target_compile_options(rtl_rbtree_asan PRIVATE -O1 -fsanitize=address,undefined 
 target_link_options(rtl_rbtree_asan PRIVATE -fsanitize=address,undefined)
 
 function(rtl_srw_variant NAME)
-    add_executable(${NAME} t_srw.c ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/rtl/srw.c)
+    add_executable(${NAME} t_srw.c)
     target_include_directories(${NAME} PRIVATE srw)
     target_compile_features(${NAME} PRIVATE c_std_11)
     target_compile_options(${NAME} PRIVATE -Wall -Wextra -Werror -Wno-unused-parameter -g)

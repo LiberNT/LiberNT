@@ -226,6 +226,10 @@ LsapLookupSids(PLSAPR_SID_ENUM_BUFFER SidEnumBuffer,
                DWORD ClientRevision);
 
 /* lsarpc.c */
+extern GENERIC_MAPPING LsapPolicyMapping;
+extern GENERIC_MAPPING LsapAccountMapping;
+extern GENERIC_MAPPING LsapSecretMapping;
+
 NTSTATUS
 LsarStartRpcServer(VOID);
 
@@ -242,6 +246,10 @@ LsapNotifyPolicyChange(
     POLICY_NOTIFICATION_INFORMATION_CLASS InformationClass);
 
 /* policy.c */
+NTSTATUS
+WINAPI
+LsaIOpenPolicyTrusted(OUT LSAPR_HANDLE *PolicyHandle);
+
 NTSTATUS
 LsarQueryAuditLog(PLSA_DB_OBJECT PolicyObject,
                   PLSAPR_POLICY_INFORMATION *PolicyInformation);

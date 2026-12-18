@@ -734,6 +734,9 @@ static HRESULT WINAPI ImagingFactory_CreateBitmapFromHBITMAP(IWICImagingFactory2
     IWICBitmapLock *lock;
     UINT size, num_palette_entries = 0;
     PALETTEENTRY entry[256];
+#ifdef __REACTOS__
+    UINT stride, bpp = 0;
+#endif
 
     TRACE("(%p,%p,%p,%u,%p)\n", iface, hbm, hpal, option, bitmap);
 
@@ -747,8 +750,22 @@ static HRESULT WINAPI ImagingFactory_CreateBitmapFromHBITMAP(IWICImagingFactory2
         num_palette_entries = GetPaletteEntries(hpal, 0, 256, entry);
         if (!num_palette_entries)
             return WINCODEC_ERR_WIN32ERROR;
+#ifdef __REACTOS__
+        if (num_palette_entries <= 2)
+            return E_INVALIDARG;
+#endif
     }
 
+#ifdef __REACTOS__
+    stride = bm.bmWidthBytes;
+    if (hpal)
+    {
+        bpp = num_palette_entries <= 16 ? 4 : 8;
+        format = bpp == 4 ? GUID_WICPixelFormat4bppIndexed : GUID_WICPixelFormat8bppIndexed;
+        stride = ((bm.bmWidth * bpp + 31) / 32) * 4;
+    }
+    else
+#endif
     /* TODO: Figure out the correct format for 16, 32, 64 bpp */
     switch(bm.bmBitsPixel)
     {
@@ -792,8 +809,13 @@ static HRESULT WINAPI ImagingFactory_CreateBitmapFromHBITMAP(IWICImagingFactory2
         return E_INVALIDARG;
     }
 
+#ifdef __REACTOS__
+    hr = BitmapImpl_Create(bm.bmWidth, bm.bmHeight, stride, 0, NULL, 0, &format,
+                           WICBitmapCacheOnLoad, bitmap);
+#else
     hr = BitmapImpl_Create(bm.bmWidth, bm.bmHeight, bm.bmWidthBytes, 0, NULL, 0, &format,
                            WICBitmapCacheOnLoad, bitmap);
+#endif
     if (hr != S_OK) return hr;
 
     hr = IWICBitmap_Lock(*bitmap, NULL, WICBitmapLockWrite, &lock);
@@ -808,18 +830,64 @@ static HRESULT WINAPI ImagingFactory_CreateBitmapFromHBITMAP(IWICImagingFactory2
 
         hdc = CreateCompatibleDC(0);
 
+#ifdef __REACTOS__
+        memset(bmibuf, 0, sizeof(bmibuf));
+#endif
         bmi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
         bmi->bmiHeader.biBitCount = 0;
         GetDIBits(hdc, hbm, 0, 0, NULL, bmi, DIB_RGB_COLORS);
         bmi->bmiHeader.biHeight = -bm.bmHeight;
+#ifdef __REACTOS__
+        if (hpal)
+        {
+            WICColor *colors = (WICColor *)bmi->bmiColors;
+            IWICPalette *palette;
+            UINT i;
+
+            /* The palette is the DIB_PAL_COLORS index table read back as RGBQUADs. */
+            /* FIXME: a 32bpp bitmap given with a palette keeps different bits and palette colors. */
+            bmi->bmiHeader.biBitCount = bpp;
+            bmi->bmiHeader.biCompression = BI_RGB;
+            bmi->bmiHeader.biSizeImage = 0;
+            bmi->bmiHeader.biClrUsed = 0;
+            bmi->bmiHeader.biClrImportant = 0;
+            if (!GetDIBits(hdc, hbm, 0, bm.bmHeight, buffer, bmi, DIB_PAL_COLORS))
+                hr = WINCODEC_ERR_WIN32ERROR;
+
+            num_palette_entries = 0;
+            if (hr == S_OK)
+                hr = PaletteImpl_Create(&palette);
+            if (hr == S_OK)
+            {
+                for (i = 0; i < (1u << bpp); i++)
+                    colors[i] |= 0xff000000;
+
+                hr = IWICPalette_InitializeCustom(palette, colors, 1u << bpp);
+                if (hr == S_OK)
+                    hr = IWICBitmap_SetPalette(*bitmap, palette);
+
+                IWICPalette_Release(palette);
+            }
+        }
+        else
+        {
+            bmi->bmiHeader.biClrUsed = 0;
+            GetDIBits(hdc, hbm, 0, bm.bmHeight, buffer, bmi, DIB_RGB_COLORS);
+        }
+#else
         GetDIBits(hdc, hbm, 0, bm.bmHeight, buffer, bmi, DIB_RGB_COLORS);
+#endif
 
         if (!hpal &&
             (IsEqualGUID(&format, &GUID_WICPixelFormat1bppIndexed) ||
             IsEqualGUID(&format, &GUID_WICPixelFormat4bppIndexed) ||
             IsEqualGUID(&format, &GUID_WICPixelFormat8bppIndexed)))
         {
+#ifdef __REACTOS__
+            num_palette_entries = 1u << bmi->bmiHeader.biBitCount;
+#else
             num_palette_entries = bmi->bmiHeader.biClrUsed ? bmi->bmiHeader.biClrUsed : (UINT)(1 << bmi->bmiHeader.biBitCount);
+#endif
             for (UINT i = 0; i < num_palette_entries; i++)
             {
                 entry[i].peRed = bmi->bmiColors[i].rgbRed;

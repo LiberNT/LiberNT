@@ -157,6 +157,175 @@ TestDuplicate(
     }
 }
 
+static KEVENT OkayToCloseEntered;
+static KEVENT OkayToCloseRelease;
+static KEVENT OkayToCloseReferenced;
+static POBJECT_TYPE OkayToCloseType;
+static HANDLE OkayToCloseHandle;
+static NTSTATUS OkayToCloseCloseStatus;
+static NTSTATUS OkayToCloseReferenceStatus;
+static volatile LONG OkayToCloseCalls;
+
+static
+BOOLEAN
+NTAPI
+OkayToCloseBlocking(
+    _In_opt_ PEPROCESS Process,
+    _In_ PVOID Object,
+    _In_ HANDLE Handle,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    LARGE_INTEGER Timeout;
+
+    UNREFERENCED_PARAMETER(Process);
+    UNREFERENCED_PARAMETER(Object);
+    UNREFERENCED_PARAMETER(Handle);
+    UNREFERENCED_PARAMETER(PreviousMode);
+
+    InterlockedIncrement(&OkayToCloseCalls);
+    KeSetEvent(&OkayToCloseEntered, IO_NO_INCREMENT, FALSE);
+    Timeout.QuadPart = -50000000LL;
+    KeWaitForSingleObject(&OkayToCloseRelease, Executive, KernelMode, FALSE, &Timeout);
+    return TRUE;
+}
+
+static
+VOID
+NTAPI
+OkayToCloseCloser(
+    _In_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+    OkayToCloseCloseStatus = ObCloseHandle(OkayToCloseHandle, KernelMode);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static
+VOID
+NTAPI
+OkayToCloseReferencer(
+    _In_ PVOID Context)
+{
+    PVOID Object;
+
+    UNREFERENCED_PARAMETER(Context);
+    OkayToCloseReferenceStatus = ObReferenceObjectByHandle(OkayToCloseHandle, 0, OkayToCloseType,
+                                                           KernelMode, &Object, NULL);
+    if (NT_SUCCESS(OkayToCloseReferenceStatus))
+        ObDereferenceObject(Object);
+    KeSetEvent(&OkayToCloseReferenced, IO_NO_INCREMENT, FALSE);
+    PsTerminateSystemThread(STATUS_SUCCESS);
+}
+
+static
+NTSTATUS
+StartOkayToCloseThread(
+    _In_ PKSTART_ROUTINE Routine,
+    _Out_ PKTHREAD *Thread)
+{
+    HANDLE ThreadHandle;
+    NTSTATUS Status;
+
+    *Thread = NULL;
+    Status = PsCreateSystemThread(&ThreadHandle, THREAD_ALL_ACCESS, NULL, NULL, NULL, Routine, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = ObReferenceObjectByHandle(ThreadHandle, SYNCHRONIZE, *PsThreadType, KernelMode, (PVOID *)Thread, NULL);
+    ObCloseHandle(ThreadHandle, KernelMode);
+    return Status;
+}
+
+/* A close holds the handle's entry while its type's OkayToClose procedure runs; a lookup waits, then finds it gone */
+static
+VOID
+TestOkayToCloseLookup(VOID)
+{
+    OBJECT_TYPE_INITIALIZER Initializer;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING TypeName;
+    WCHAR TypeNameBuffer[64];
+    LARGE_INTEGER Timeout, Tick;
+    PKTHREAD Closer, Referencer;
+    PVOID Body;
+    NTSTATUS Status;
+
+    KeQueryTickCount(&Tick);
+    RtlStringCbPrintfW(TypeNameBuffer, sizeof(TypeNameBuffer), L"KmtOkayToClose%I64x", Tick.QuadPart);
+    RtlInitUnicodeString(&TypeName, TypeNameBuffer);
+    RtlZeroMemory(&Initializer, sizeof(Initializer));
+    Initializer.Length = sizeof(Initializer);
+    Initializer.PoolType = NonPagedPool;
+    Initializer.ValidAccessMask = GENERIC_ALL;
+    Initializer.GenericMapping.GenericAll = STANDARD_RIGHTS_ALL;
+    Initializer.OkayToCloseProcedure = OkayToCloseBlocking;
+    Status = ObCreateObjectType(&TypeName, &Initializer, NULL, &OkayToCloseType);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (skip(NT_SUCCESS(Status), "No object type\n"))
+        return;
+
+    InitializeObjectAttributes(&ObjectAttributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ObCreateObject(KernelMode, OkayToCloseType, &ObjectAttributes, KernelMode, NULL, sizeof(ULONG), 0, 0,
+                            &Body);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (skip(NT_SUCCESS(Status), "No object\n"))
+        return;
+    Status = ObInsertObject(Body, NULL, GENERIC_ALL, 0, NULL, &OkayToCloseHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (skip(NT_SUCCESS(Status), "No handle\n"))
+        return;
+
+    KeInitializeEvent(&OkayToCloseEntered, NotificationEvent, FALSE);
+    KeInitializeEvent(&OkayToCloseRelease, NotificationEvent, FALSE);
+    KeInitializeEvent(&OkayToCloseReferenced, NotificationEvent, FALSE);
+    OkayToCloseCalls = 0;
+    OkayToCloseCloseStatus = STATUS_PENDING;
+    OkayToCloseReferenceStatus = STATUS_PENDING;
+
+    Status = StartOkayToCloseThread(OkayToCloseCloser, &Closer);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (skip(NT_SUCCESS(Status), "No closing thread\n"))
+    {
+        ObCloseHandle(OkayToCloseHandle, KernelMode);
+        return;
+    }
+
+    Timeout.QuadPart = -50000000LL;
+    Status = KeWaitForSingleObject(&OkayToCloseEntered, Executive, KernelMode, FALSE, &Timeout);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    Referencer = NULL;
+    if (Status == STATUS_SUCCESS)
+    {
+        Status = StartOkayToCloseThread(OkayToCloseReferencer, &Referencer);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            Timeout.QuadPart = -2000000LL;
+            Status = KeWaitForSingleObject(&OkayToCloseReferenced, Executive, KernelMode, FALSE, &Timeout);
+            ok(Status == STATUS_TIMEOUT, "The lookup did not wait for the OkayToClose procedure: 0x%lx\n", Status);
+        }
+    }
+
+    KeSetEvent(&OkayToCloseRelease, IO_NO_INCREMENT, FALSE);
+    Timeout.QuadPart = -50000000LL;
+    Status = KeWaitForSingleObject(Closer, Executive, KernelMode, FALSE, &Timeout);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ObDereferenceObject(Closer);
+    if (Referencer)
+    {
+        Status = KeWaitForSingleObject(Referencer, Executive, KernelMode, FALSE, &Timeout);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        ObDereferenceObject(Referencer);
+    }
+
+    ok_eq_hex(OkayToCloseCloseStatus, STATUS_SUCCESS);
+    if (Referencer)
+        ok_eq_hex(OkayToCloseReferenceStatus, STATUS_INVALID_HANDLE);
+    ok_eq_long(OkayToCloseCalls, 1L);
+    Status = ObReferenceObjectByHandle(OkayToCloseHandle, 0, OkayToCloseType, KernelMode, &Body, NULL);
+    ok_eq_hex(Status, STATUS_INVALID_HANDLE);
+}
+
 START_TEST(ObHandle)
 {
     NTSTATUS Status;
@@ -382,6 +551,8 @@ START_TEST(ObHandle)
         Status = ObCloseHandle(LongToHandle(123 | 0x80000000), KernelMode);*/
         KmtEndSeh(STATUS_SUCCESS);
     }
+
+    TestOkayToCloseLookup();
 
     if (SystemProcessHandle)
     {

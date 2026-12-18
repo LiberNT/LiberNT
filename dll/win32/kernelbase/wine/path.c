@@ -3309,6 +3309,23 @@ HRESULT WINAPI PathCreateFromUrlW(const WCHAR *url, WCHAR *path, DWORD *pcchPath
     len += lstrlenW(src);
     lstrcpyW(dst, src);
 
+    if (unescape)
+    {
+        WCHAR *query = wcschr(tpath, '?');
+
+        if (query)
+        {
+            *query = 0;
+            len = lstrlenW(tpath);
+        }
+        if (wcsstr(tpath, L"%00"))
+        {
+            if (tpath != path)
+                heap_free(tpath);
+            return E_INVALIDARG;
+        }
+    }
+
      /* First do the Windows-specific path conversions */
     for (dst = tpath; *dst; dst++)
         if (*dst == '/') *dst = '\\';

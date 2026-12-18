@@ -179,11 +179,8 @@ BOOL FASTCALL IntCheckFullscreen(PWND Window)
         return FALSE;
 
     hWnd = UserHMGetHandle(Window);
-    if (ghwndOldFullscreen != hWnd)
-    {
-        co_IntShellHookNotify(HSHELL_RUDEAPPACTIVATED, (WPARAM)hWnd, TRUE);
-        ghwndOldFullscreen = hWnd;
-    }
+    co_IntShellHookNotify(HSHELL_RUDEAPPACTIVATED, (WPARAM)hWnd, TRUE);
+    ghwndOldFullscreen = hWnd;
     return TRUE;
 }
 
@@ -208,6 +205,9 @@ co_IntUpdateFullscreenState(PWND Window)
 VOID FASTCALL
 UpdateShellHook(PWND Window)
 {
+   /* The shell reads the layout of a window it is told was activated */
+   ghKLSentToShell = Window->head.pti->KeyboardLayout ? Window->head.pti->KeyboardLayout->hkl : NULL;
+
    if (IntCheckFullscreen(Window))
        return;
 
@@ -878,7 +878,7 @@ CanActivateForeground(PTHREADINFO pti)
    PPROCESSINFO ppi = pti->ppi;
 
    return pti->MessageQueue == gpqForeground ||
-          (ptiLastInput && ptiLastInput->ppi == ppi) ||
+          gppiLastInput == ppi ||
           ppi == ppiScrnSaver ||
           (pti->TIF_flags & (TIF_SYSTEMTHREAD | TIF_CSRSSTHREAD | TIF_ALLOWFOREGROUNDACTIVATE)) ||
           (ppi->W32PF_flags & W32PF_ALLOWFOREGROUNDACTIVATE);
@@ -1274,6 +1274,13 @@ co_IntSetActiveWindow(
 
    /* set the current thread active window */
    ThreadQueue->spwndActive = Wnd;
+   if (ThreadQueue == gpqForeground && WndPrev != Wnd)
+   {
+      if (WndPrev)
+         IntCompositionDamageWindowMetadata(WndPrev);
+      if (Wnd)
+         IntCompositionDamageWindowMetadata(Wnd);
+   }
 
    if (ThreadQueue == gpqForeground && hWnd != ghwndForeground)
    {

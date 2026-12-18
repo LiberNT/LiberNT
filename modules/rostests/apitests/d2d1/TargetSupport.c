@@ -29,14 +29,15 @@ static BOOL Supported(ID2D1RenderTarget *Target, D2D1_RENDER_TARGET_TYPE Type, D
     return ID2D1RenderTarget_IsSupported(Target, &Props);
 }
 
-static void TestTypes(ID2D1RenderTarget *Target, const char *Name)
+/* A target on a Direct3D device is a hardware target, even on a software (WARP) adapter */
+static void TestTypes(ID2D1RenderTarget *Target, const char *Name, BOOL Hardware)
 {
     ok(Supported(Target, D2D1_RENDER_TARGET_TYPE_DEFAULT, DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_UNKNOWN,
                  D2D1_RENDER_TARGET_USAGE_NONE), "%s: the default properties are not supported\n", Name);
     ok(Supported(Target, D2D1_RENDER_TARGET_TYPE_SOFTWARE, DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_UNKNOWN,
-                 D2D1_RENDER_TARGET_USAGE_NONE), "%s: software rendering is not supported\n", Name);
-    ok(!Supported(Target, D2D1_RENDER_TARGET_TYPE_HARDWARE, DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_UNKNOWN,
-                  D2D1_RENDER_TARGET_USAGE_NONE), "%s: hardware rendering is supported\n", Name);
+                 D2D1_RENDER_TARGET_USAGE_NONE) == !Hardware, "%s: software rendering support is wrong\n", Name);
+    ok(Supported(Target, D2D1_RENDER_TARGET_TYPE_HARDWARE, DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_UNKNOWN,
+                 D2D1_RENDER_TARGET_USAGE_NONE) == Hardware, "%s: hardware rendering support is wrong\n", Name);
 }
 
 static void TestFormats(ID2D1RenderTarget *Target, const char *Name)
@@ -71,7 +72,7 @@ static void TestDeviceContext(ID2D1Factory1 *Factory, IDXGIDevice *DxgiDevice)
     ok_hr(hr, S_OK);
     if (SUCCEEDED(hr))
     {
-        TestTypes((ID2D1RenderTarget *)Context, "device context");
+        TestTypes((ID2D1RenderTarget *)Context, "device context", TRUE);
         ok(!Supported((ID2D1RenderTarget *)Context, D2D1_RENDER_TARGET_TYPE_DEFAULT, DXGI_FORMAT_UNKNOWN,
                       D2D1_ALPHA_MODE_UNKNOWN, D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE),
            "device context: GDI compatibility is supported\n");
@@ -114,7 +115,7 @@ static void TestSurfaceTarget(ID2D1Factory1 *Factory, ID3D11Device *D3dDevice)
     ok_hr(hr, S_OK);
     if (SUCCEEDED(hr))
     {
-        TestTypes(Target, "surface target");
+        TestTypes(Target, "surface target", TRUE);
         TestFormats(Target, "surface target");
         ok(Supported(Target, D2D1_RENDER_TARGET_TYPE_DEFAULT, DXGI_FORMAT_UNKNOWN, D2D1_ALPHA_MODE_UNKNOWN,
                      D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE), "surface target: GDI compatibility is not supported\n");
@@ -146,7 +147,7 @@ static void TestWicTarget(ID2D1Factory1 *Factory)
     ok_hr(hr, S_OK);
     if (SUCCEEDED(hr))
     {
-        TestTypes(Target, "software WIC target");
+        TestTypes(Target, "software WIC target", FALSE);
         TestFormats(Target, "software WIC target");
         ID2D1RenderTarget_Release(Target);
     }

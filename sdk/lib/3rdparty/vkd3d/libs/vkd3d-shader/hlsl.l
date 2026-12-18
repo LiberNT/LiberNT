@@ -84,7 +84,9 @@ ANY                     (.)
                                     "Reserved keyword \"%s\" used.", yytext);
                         }
 
+AppendStructuredBuffer  {return KW_APPENDSTRUCTUREDBUFFER; }
 BlendState              {return KW_BLENDSTATE;          }
+ConsumeStructuredBuffer {return KW_CONSUMESTRUCTUREDBUFFER; }
 break                   {return KW_BREAK;               }
 Buffer                  {return KW_BUFFER;              }
 ByteAddressBuffer       {return KW_BYTEADDRESSBUFFER;   }

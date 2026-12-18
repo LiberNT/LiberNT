@@ -39,6 +39,7 @@
 #include "wine/list.h"
 #include "netprofm_private.h"
 #ifdef __REACTOS__
+#include <libernt/netlist.h>
 #include <libernt/nlaprobe.h>
 #endif
 
@@ -59,6 +60,7 @@ struct network
     IPropertyBag         IPropertyBag_iface;
     DWORD                internet_flags_v4;
     DWORD                internet_flags_v6;
+    SYSTEMTIME           first_seen;
 #endif
 };
 
@@ -115,6 +117,7 @@ struct list_manager
     HANDLE              nla_quit;
     HANDLE              nla_thread;
     DWORD               nla_thread_id;
+    LONG                service_started;
 #endif
 };
 
@@ -124,6 +127,34 @@ struct sink_entry
     DWORD cookie;
     IUnknown *unk;
 };
+
+#ifdef __REACTOS__
+static BOOL is_setup_in_progress(void)
+{
+    DWORD value = 0, size = sizeof(value);
+
+    return !RegGetValueW( HKEY_LOCAL_MACHINE, L"SYSTEM\\Setup", L"SystemSetupInProgress", RRF_RT_REG_DWORD, NULL,
+                          &value, &size ) && value;
+}
+
+static void start_list_service( struct list_manager *mgr )
+{
+    IUnknown *unk;
+    HRESULT hr;
+
+    if (InterlockedCompareExchange( &mgr->service_started, 1, 0 )) return;
+    if (is_setup_in_progress()) return;
+
+    hr = CoCreateInstance( &CLSID_NetworkListService, NULL, CLSCTX_LOCAL_SERVER, &IID_IUnknown, (void **)&unk );
+    if (hr == S_OK)
+    {
+        IUnknown_Release( unk );
+        return;
+    }
+    if (hr == CO_E_NOTINITIALIZED) InterlockedExchange( &mgr->service_started, 0 );
+    WARN( "failed to start the network list service, hr %#lx\n", hr );
+}
+#endif
 
 static ULONG network_release_internal( struct network *network );
 static ULONG connection_release_internal( struct connection *connection );
@@ -249,6 +280,10 @@ static HRESULT WINAPI connection_point_Advise(
 
     if (!sink || !cookie)
         return E_POINTER;
+
+#ifdef __REACTOS__
+    start_list_service( mgr );
+#endif
 
     hr = IUnknown_QueryInterface( sink, &cp->iid, (void**)&unk );
     if (FAILED(hr))
@@ -460,7 +495,7 @@ static HRESULT WINAPI network_Invoke(
     return E_NOTIMPL;
 }
 
-static const WCHAR profiles_keyW[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\NetworkList\\Profiles";
+static const WCHAR profiles_keyW[] = NETLIST_PROFILES_KEY;
 
 static LONG open_profile_key( const GUID *id, REGSAM access, BOOL create, HKEY *key )
 {
@@ -469,8 +504,8 @@ static LONG open_profile_key( const GUID *id, REGSAM access, BOOL create, HKEY *
               id->Data1, id->Data2, id->Data3, id->Data4[0], id->Data4[1], id->Data4[2], id->Data4[3],
               id->Data4[4], id->Data4[5], id->Data4[6], id->Data4[7] );
     if (create)
-        return RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, access, NULL, key, NULL );
-    return RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, access, key );
+        return RegCreateKeyExW( HKEY_LOCAL_MACHINE, path, 0, NULL, 0, access | KEY_WOW64_64KEY, NULL, key, NULL );
+    return RegOpenKeyExW( HKEY_LOCAL_MACHINE, path, 0, access | KEY_WOW64_64KEY, key );
 }
 
 static HRESULT read_profile_string( const GUID *id, const WCHAR *value, const WCHAR *fallback, BSTR *ret )
@@ -489,6 +524,27 @@ static HRESULT read_profile_string( const GUID *id, const WCHAR *value, const WC
     if (!buf[0] && fallback) lstrcpynW( buf, fallback, sizeof(buf) / sizeof(buf[0]) );
     if (!(*ret = SysAllocString( buf ))) return E_OUTOFMEMORY;
     return S_OK;
+}
+
+static BOOL read_profile_date( HKEY key, const WCHAR *value, FILETIME *date )
+{
+    SYSTEMTIME time;
+    DWORD type, size = sizeof(time);
+
+    if (RegQueryValueExW( key, value, NULL, &type, (BYTE *)&time, &size ) || type != REG_BINARY || size != sizeof(time))
+        return FALSE;
+    return SystemTimeToFileTime( &time, date );
+}
+
+static BOOL read_profile_dates( const GUID *id, FILETIME *created, FILETIME *connected )
+{
+    BOOL ret;
+    HKEY key;
+
+    if (open_profile_key( id, KEY_QUERY_VALUE, FALSE, &key )) return FALSE;
+    ret = read_profile_date( key, NETLIST_CREATED, created ) && read_profile_date( key, NETLIST_LAST_CONNECTED, connected );
+    RegCloseKey( key );
+    return ret;
 }
 
 static HRESULT write_profile_string( const GUID *id, const WCHAR *value, const WCHAR *str )
@@ -512,7 +568,7 @@ static HRESULT WINAPI network_GetName(
     TRACE( "%p, %p\n", iface, pszNetworkName );
 
     if (!pszNetworkName) return E_POINTER;
-    return read_profile_string( &network->id, L"ProfileName", L"Network", pszNetworkName );
+    return read_profile_string( &network->id, L"ProfileName", NETLIST_DEFAULT_NAME, pszNetworkName );
 }
 
 static HRESULT WINAPI network_SetName(
@@ -599,9 +655,24 @@ static HRESULT WINAPI network_GetTimeCreatedAndConnected(
     DWORD *pdwLowDateTimeConnected,
     DWORD *pdwHighDateTimeConnected )
 {
-    FIXME( "%p, %p, %p, %p, %p\n", iface, pdwLowDateTimeCreated, pdwHighDateTimeCreated,
+    struct network *network = impl_from_INetwork( iface );
+    FILETIME created, connected;
+
+    TRACE( "%p, %p, %p, %p, %p\n", iface, pdwLowDateTimeCreated, pdwHighDateTimeCreated,
         pdwLowDateTimeConnected, pdwHighDateTimeConnected );
-    return E_NOTIMPL;
+
+    if (!pdwLowDateTimeCreated || !pdwHighDateTimeCreated || !pdwLowDateTimeConnected || !pdwHighDateTimeConnected)
+        return E_POINTER;
+    if (!read_profile_dates( &network->id, &created, &connected ))
+    {
+        if (!SystemTimeToFileTime( &network->first_seen, &created )) return HRESULT_FROM_WIN32( GetLastError() );
+        connected = created;
+    }
+    *pdwLowDateTimeCreated = created.dwLowDateTime;
+    *pdwHighDateTimeCreated = created.dwHighDateTime;
+    *pdwLowDateTimeConnected = connected.dwLowDateTime;
+    *pdwHighDateTimeConnected = connected.dwHighDateTime;
+    return S_OK;
 }
 
 static HRESULT WINAPI network_get_IsConnectedToInternet(
@@ -783,6 +854,7 @@ static struct network *create_network( struct list_manager *mgr, const GUID *id 
     ret->INetwork_iface.lpVtbl = &network_vtbl;
 #ifdef __REACTOS__
     ret->IPropertyBag_iface.lpVtbl = &network_bag_vtbl;
+    GetLocalTime( &ret->first_seen );
 #endif
     ret->refs = 1;
     ret->id   = *id;
@@ -1617,6 +1689,9 @@ static HRESULT WINAPI list_manager_GetNetworks(
     struct list_manager *mgr = impl_from_INetworkListManager( iface );
 
     TRACE( "%p, %x, %p\n", iface, Flags, ppEnumNetwork );
+#ifdef __REACTOS__
+    start_list_service( mgr );
+#endif
 
     return create_networks_enum( mgr, Flags, ppEnumNetwork );
 }
@@ -1630,6 +1705,9 @@ static HRESULT WINAPI list_manager_GetNetwork(
     struct network *network;
 
     TRACE( "%p, %s, %p\n", iface, debugstr_guid(&gdNetworkId), ppNetwork );
+#ifdef __REACTOS__
+    start_list_service( mgr );
+#endif
 
     EnterCriticalSection( &mgr->cs );
     LIST_FOR_EACH_ENTRY( network, &mgr->networks, struct network, entry )
@@ -1654,6 +1732,9 @@ static HRESULT WINAPI list_manager_GetNetworkConnections(
     struct list_manager *mgr = impl_from_INetworkListManager( iface );
 
     TRACE( "%p, %p\n", iface, ppEnum );
+#ifdef __REACTOS__
+    start_list_service( mgr );
+#endif
     return create_connections_enum( mgr, ppEnum );
 }
 
@@ -1667,6 +1748,9 @@ static HRESULT WINAPI list_manager_GetNetworkConnection(
 
     TRACE( "%p, %s, %p\n", iface, debugstr_guid(&gdNetworkConnectionId),
             ppNetworkConnection );
+#ifdef __REACTOS__
+    start_list_service( mgr );
+#endif
 
     EnterCriticalSection( &mgr->cs );
     LIST_FOR_EACH_ENTRY( connection, &mgr->connections, struct connection, entry )
@@ -1692,6 +1776,9 @@ static HRESULT WINAPI list_manager_IsConnectedToInternet(
     struct network *network;
 
     TRACE( "%p, %p\n", iface, pbIsConnected );
+#ifdef __REACTOS__
+    start_list_service( mgr );
+#endif
 
     EnterCriticalSection( &mgr->cs );
     LIST_FOR_EACH_ENTRY( network, &mgr->networks, struct network, entry )
@@ -1717,6 +1804,9 @@ static HRESULT WINAPI list_manager_IsConnected(
     struct network *network;
 
     TRACE( "%p, %p\n", iface, pbIsConnected );
+#ifdef __REACTOS__
+    start_list_service( mgr );
+#endif
 
     EnterCriticalSection( &mgr->cs );
     LIST_FOR_EACH_ENTRY( network, &mgr->networks, struct network, entry )
@@ -1742,6 +1832,9 @@ static HRESULT WINAPI list_manager_GetConnectivity(
     struct network *network;
 
     TRACE( "%p, %p\n", iface, pConnectivity );
+#ifdef __REACTOS__
+    start_list_service( mgr );
+#endif
 
     *pConnectivity = NLM_CONNECTIVITY_DISCONNECTED;
 

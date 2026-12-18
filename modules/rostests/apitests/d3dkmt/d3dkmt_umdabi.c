@@ -39,7 +39,8 @@ static void Test_TableSlotCounts(void)
      * exactly like d3dumdrt and the in-tree UMDs.  Windows 11 build 26100 and
      * the 0x6003 SDK layout expose these complete table lengths.
      */
-    ok_eq_ulong((ULONG)UMD_DEVICEFUNC_SLOTS, 142UL);
+    ok_eq_ulong((ULONG)UMD_DEVICEFUNC_SLOTS, 143UL);
+    ok_eq_ulong((ULONG)(FIELD_OFFSET(D3DDDI_DEVICEFUNCS, pfnFlush1) / sizeof(void *)), 132UL);
     ok_eq_ulong((ULONG)UMD_DEVICECALLBACK_SLOTS, 55UL);
     /* These are the slice the *effective* version selects, traced below. */
     ok_eq_ulong((ULONG)(sizeof(D3DDDI_ADAPTERFUNCS) / sizeof(void *)), 3UL);

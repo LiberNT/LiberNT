@@ -72,6 +72,32 @@ static void vkd3d_resource_list_clear(struct vkd3d_resource_list *list)
     list->count = 0;
 }
 
+#ifdef _WIN32
+void vkd3d_null_event_wait(struct vkd3d_null_event *e)
+{
+    WaitForSingleObject(e->event, INFINITE);
+}
+
+void vkd3d_null_event_cleanup(struct vkd3d_null_event *e)
+{
+    CloseHandle(e->event);
+}
+
+bool vkd3d_null_event_init(struct vkd3d_null_event *e)
+{
+    return !!(e->event = CreateEventW(NULL, FALSE, FALSE, NULL));
+}
+
+HANDLE vkd3d_null_event_handle(struct vkd3d_null_event *e)
+{
+    return e->event;
+}
+
+HRESULT vkd3d_signal_null_event(HANDLE h)
+{
+    return SetEvent(h) ? S_OK : E_FAIL;
+}
+#else
 static void vkd3d_null_event_signal(struct vkd3d_null_event *e)
 {
     vkd3d_mutex_lock(&e->mutex);
@@ -95,11 +121,17 @@ void vkd3d_null_event_cleanup(struct vkd3d_null_event *e)
     vkd3d_mutex_destroy(&e->mutex);
 }
 
-void vkd3d_null_event_init(struct vkd3d_null_event *e)
+bool vkd3d_null_event_init(struct vkd3d_null_event *e)
 {
     vkd3d_mutex_init(&e->mutex);
     vkd3d_cond_init(&e->cond);
     e->signalled = false;
+    return true;
+}
+
+HANDLE vkd3d_null_event_handle(struct vkd3d_null_event *e)
+{
+    return e;
 }
 
 HRESULT vkd3d_signal_null_event(HANDLE h)
@@ -108,6 +140,7 @@ HRESULT vkd3d_signal_null_event(HANDLE h)
 
     return S_OK;
 }
+#endif
 
 HRESULT vkd3d_queue_create(struct d3d12_device *device,
         uint32_t family_index, const VkQueueFamilyProperties *properties, struct vkd3d_queue **queue)
@@ -1154,6 +1187,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_fence_SetEventOnCompletion(ID3D12Fence1 *
     struct d3d12_fence *fence = impl_from_ID3D12Fence1(iface);
     struct vkd3d_null_event null_event;
     PFN_vkd3d_signal_event signal;
+    bool null_wait = false;
     unsigned int i;
 
     TRACE("iface %p, value %#"PRIx64", event %p.\n", iface, value, event);
@@ -1183,21 +1217,28 @@ static HRESULT STDMETHODCALLTYPE d3d12_fence_SetEventOnCompletion(ID3D12Fence1 *
     signal = fence->device->signal_event;
     if (!event)
     {
-        vkd3d_null_event_init(&null_event);
-        event = &null_event;
+        if (!vkd3d_null_event_init(&null_event))
+        {
+            vkd3d_mutex_unlock(&fence->mutex);
+            return E_OUTOFMEMORY;
+        }
+        event = vkd3d_null_event_handle(&null_event);
         signal = vkd3d_signal_null_event;
+        null_wait = true;
     }
 
     if (!d3d12_fence_add_waiting_event(fence, event, signal, value))
     {
         WARN("Failed to add event.\n");
         vkd3d_mutex_unlock(&fence->mutex);
+        if (null_wait)
+            vkd3d_null_event_cleanup(&null_event);
         return E_OUTOFMEMORY;
     }
 
     vkd3d_mutex_unlock(&fence->mutex);
 
-    if (event == &null_event)
+    if (null_wait)
     {
         vkd3d_null_event_wait(&null_event);
         vkd3d_null_event_cleanup(&null_event);

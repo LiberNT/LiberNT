@@ -196,6 +196,54 @@ HalpReadUnalignedU64(
     return Value;
 }
 
+static
+VOID
+HalpArm64ParseMadtGicc(
+    _In_ const ARM64_ACPI_MADT *Madt,
+    _In_ const ARM64_ACPI_MADT_GENERIC_INTERRUPT *Gicc)
+{
+    ULONGLONG Base;
+
+    if (Gicc->Header.Length >= FIELD_OFFSET(ARM64_ACPI_MADT_GENERIC_INTERRUPT, Mpidr) +
+        sizeof(ULONGLONG))
+    {
+        ULONG Index = HalpArm64GicInfo.GiccEntryCount;
+        if (Index < RTL_NUMBER_OF(HalpArm64GicInfo.GiccEntries))
+        {
+            HALP_ARM64_GICC_ENTRY *Out =
+                &HalpArm64GicInfo.GiccEntries[Index];
+            Out->Mpidr = HalpReadUnalignedU64(&Gicc->Mpidr);
+            Out->GicrBase = HalpReadUnalignedU64(&Gicc->GicrBaseAddress);
+            Out->GiccBase = HalpReadUnalignedU64(&Gicc->BaseAddress);
+            Out->Flags = Gicc->Flags;
+            Out->ParkingVersion = Gicc->ParkingProtocolVersion;
+            Out->ParkedAddress = HalpReadUnalignedU64(&Gicc->ParkedAddress);
+            HalpArm64GicInfo.GiccEntryCount++;
+            DPRINT1("[arm64][ACPI] MADT GICC[%lu]: MPIDR=0x%llx Flags=0x%lx GicrBase=0x%llx GiccBase=0x%llx\n",
+                    Index, Out->Mpidr, Out->Flags, Out->GicrBase, Out->GiccBase);
+        }
+
+        if (HalpReadUnalignedU64(&Gicc->BaseAddress))
+        {
+            HalpArm64GicInfo.GiccBase =
+                HalpReadUnalignedU64(&Gicc->BaseAddress);
+            HalpArm64GicInfo.Present = TRUE;
+        }
+    }
+    else if (Gicc->Header.Length >= RTL_SIZEOF_THROUGH_FIELD(ARM64_ACPI_MADT_GENERIC_INTERRUPT, BaseAddress))
+    {
+        /* ACPI 5.0 GICC entries end at the base and carry no MPIDR: a zero base is the MADT's local controller address. */
+        Base = HalpReadUnalignedU64(&Gicc->BaseAddress);
+        if (!Base)
+            Base = Madt->LocalInterruptControllerAddress;
+        if (Base)
+        {
+            HalpArm64GicInfo.GiccBase = Base;
+            HalpArm64GicInfo.Present = TRUE;
+        }
+    }
+}
+
 CODE_SEG("INIT")
 VOID
 NTAPI
@@ -411,37 +459,8 @@ HalpAcpiDiscoverArm64Tables(
                     break;
                 }
                 case ARM64_ACPI_MADT_TYPE_GENERIC_INTERRUPT:
-                {
-                    PARM64_ACPI_MADT_GENERIC_INTERRUPT Gicc =
-                        (PARM64_ACPI_MADT_GENERIC_INTERRUPT)Entry;
-                    if (Entry->Length >= FIELD_OFFSET(ARM64_ACPI_MADT_GENERIC_INTERRUPT, Mpidr) +
-                        sizeof(ULONGLONG))
-                    {
-                        ULONG Index = HalpArm64GicInfo.GiccEntryCount;
-                        if (Index < RTL_NUMBER_OF(HalpArm64GicInfo.GiccEntries))
-                        {
-                            HALP_ARM64_GICC_ENTRY *Out =
-                                &HalpArm64GicInfo.GiccEntries[Index];
-                            Out->Mpidr = HalpReadUnalignedU64(&Gicc->Mpidr);
-                            Out->GicrBase = HalpReadUnalignedU64(&Gicc->GicrBaseAddress);
-                            Out->GiccBase = HalpReadUnalignedU64(&Gicc->BaseAddress);
-                            Out->Flags = Gicc->Flags;
-                            Out->ParkingVersion = Gicc->ParkingProtocolVersion;
-                            Out->ParkedAddress = HalpReadUnalignedU64(&Gicc->ParkedAddress);
-                            HalpArm64GicInfo.GiccEntryCount++;
-                            DPRINT1("[arm64][ACPI] MADT GICC[%lu]: MPIDR=0x%llx Flags=0x%lx GicrBase=0x%llx GiccBase=0x%llx\n",
-                                    Index, Out->Mpidr, Out->Flags, Out->GicrBase, Out->GiccBase);
-                        }
-
-                        if (HalpReadUnalignedU64(&Gicc->BaseAddress))
-                        {
-                            HalpArm64GicInfo.GiccBase =
-                                HalpReadUnalignedU64(&Gicc->BaseAddress);
-                            HalpArm64GicInfo.Present = TRUE;
-                        }
-                    }
+                    HalpArm64ParseMadtGicc(Madt, (PARM64_ACPI_MADT_GENERIC_INTERRUPT)Entry);
                     break;
-                }
                 default:
                     break;
             }

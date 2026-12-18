@@ -898,6 +898,10 @@ static LRESULT WINAPI ANIMATE_WindowProc(HWND hWnd, UINT uMsg, WPARAM wParam, LP
 	return ANIMATE_Destroy(infoPtr);
 
     case WM_ERASEBKGND:
+#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+        if (!infoPtr->hMMio)
+            return TRUE;
+#endif
 	return ANIMATE_EraseBackground(infoPtr, (HDC)wParam);
 
     case WM_GETOBJECT:

@@ -267,11 +267,6 @@ static const struct
     {250, NULL, FALSE},
 };
 
-static BOOL OwnEntryMissing(WORD Ordinal)
-{
-    return Ordinal == 95 || Ordinal == 96 || Ordinal == 135 || Ordinal == 136 || Ordinal == 218;
-}
-
 START_TEST(Exports)
 {
     HMODULE DXCore = GetModuleHandleW(L"dxcore.dll");
@@ -307,7 +302,6 @@ START_TEST(Exports)
             if (Entry)
                 GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                    (LPCWSTR)Entry, &Owner);
-            todo_ros_if(OwnEntryMissing(Exports[i].Ordinal))
             ok(Entry != NULL && Owner == DXCore, "ordinal %u: %p in module %p, expected dxcore.dll %p\n",
                Exports[i].Ordinal, Entry, Owner, DXCore);
         }

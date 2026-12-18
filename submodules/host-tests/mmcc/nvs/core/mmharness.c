@@ -82,6 +82,21 @@ WorldEnableFaults(TEST_WORLD *World)
 
 BOOLEAN WorldRegionRotation;
 
+ULONG
+TestNewTables(ULONG64 Mapped, ULONG64 Va)
+{
+    const MI_ARCH_DESCRIPTOR *Arch = MiArchDescribe();
+    ULONG Level, Tables = 0;
+
+    for (Level = 0; Level + 1 < Arch->PagingLevels; Level++)
+    {
+        ULONG Span = Arch->Level[Level].Shift + Arch->Level[Level].IndexBits;
+
+        Tables += (Mapped >> Span) != (Va >> Span);
+    }
+    return Tables;
+}
+
 void
 WorldCreate(TEST_WORLD *World, ULONG Frames, ULONG Cpus, LONG64 CommitLimit)
 {
@@ -118,7 +133,7 @@ WorldCreateZoned(TEST_WORLD *World, ULONG Frames, ULONG DirectFrames, ULONG Cpus
         if (!NT_SUCCESS(MiSystemAttachFrameWindow(&World->System, Base)))
             abort();
         MiPfnDrainCaches(&World->System.Pfn);
-        World->WindowPages = Frames - 2 - (ULONG)MiPfnAvailablePages(&World->System.Pfn);
+        World->WindowPages = Frames - WORLD_RESERVED_FRAMES - (ULONG)MiPfnAvailablePages(&World->System.Pfn);
         World->WindowTables = MI_ATOMIC_READ64(&World->System.SystemSpace.PageTablePages);
         World->WindowVads = (ULONG)World->System.SystemSpace.VadRoot.NodeCount;
     }
@@ -182,10 +197,32 @@ PagingWriteFrames(PVOID Context, ULONG64 Slot, const ULONG *Frames, ULONG PageCo
     return STATUS_SUCCESS;
 }
 
+static
+NTSTATUS
+PagingReadFrames(PVOID Context, ULONG64 Slot, const ULONG *Frames, ULONG PageCount)
+{
+    TEST_PAGEFILE *Paging = Context;
+    ULONG i;
+
+    MI_ASSERT(MiHostIrql <= 1);
+    __sync_fetch_and_add(&Paging->ReadFramesCalls, 1);
+    __sync_fetch_and_add(&Paging->ReadFramesPages, (LONG)PageCount);
+    if (Paging->FailReads || Paging->FailClusterReads || Slot == 0 || PageCount == 0 ||
+        PageCount > MI_MAX_FILE_IO_PAGES || Slot + PageCount > Paging->Slots)
+        return STATUS_UNEXPECTED_IO_ERROR;
+
+    for (i = 0; i < PageCount; i++)
+        MachineCopyToRam(MachineCurrent, MachineFrame(MachineCurrent, Frames[i]), Paging->Store + (Slot + i) * PAGE_SIZE,
+                         PAGE_SIZE);
+    if (Paging->AfterReadFrames != NULL)
+        Paging->AfterReadFrames(Paging->AfterReadFramesContext);
+    return STATUS_SUCCESS;
+}
+
 void
 WorldAttachPageFile(TEST_WORLD *World, ULONG64 Slots)
 {
-    MI_PAGEFILE_OPS Ops = { PagingRead, PagingWrite, PagingWriteFrames };
+    MI_PAGEFILE_OPS Ops = { PagingRead, PagingWrite, PagingWriteFrames, PagingReadFrames };
 
     World->Paging.Slots = Slots;
     World->Paging.Store = calloc(Slots, PAGE_SIZE);
@@ -303,6 +340,7 @@ WorldDestroy(TEST_WORLD *World)
         free(World->Paging.Store);
     }
 
+    MiFlushStaleViews(&World->System.SystemSpace);
     MiVadFlushCache(&World->System.SystemSpace);
 
     MachineDestroy(&World->Machine);
@@ -352,6 +390,10 @@ static const TEST_ENTRY Tests[] =
     { "paging", TestPaging, 0 },
     { "section", TestSection, 0 },
     { "image", TestImage, 0 },
+    { "fixup", TestFixup, 0 },
+    { "viewcharge", TestViewCharge, 0 },
+    { "imagecache", TestImageCache, 0 },
+    { "noexec", TestNoExecImage, 0 },
     { "stress", TestStress, 0 },
     { "ccmm", TestCcOnMm, 0 },
     { "ntfile", TestNtFile, 0 },

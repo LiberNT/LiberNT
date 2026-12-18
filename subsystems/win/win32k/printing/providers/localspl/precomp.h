@@ -41,6 +41,12 @@ WINE_DEFAULT_DEBUG_CHANNEL(localspl);
 // Constants
 #define SHD_WIN2003_SIGNATURE   0x4968
 
+#define NOTIFY_FIELD(Field)     (1u << (Field))
+#define NOTIFY_ALL_FIELDS       0xFFFFFFFF
+#define NOTIFY_JOB_COUNT        NOTIFY_FIELD(PRINTER_NOTIFY_FIELD_CJOBS)
+#define NOTIFY_JOB_STATUS       NOTIFY_FIELD(JOB_NOTIFY_FIELD_STATUS)
+#define NOTIFY_JOB_SIZE         (NOTIFY_FIELD(JOB_NOTIFY_FIELD_TOTAL_PAGES) | NOTIFY_FIELD(JOB_NOTIFY_FIELD_TOTAL_BYTES))
+
 // Function pointers
 typedef BOOL (WINAPI *PClosePrintProcessor)(HANDLE);
 typedef BOOL (WINAPI *PControlPrintProcessor)(HANDLE, DWORD);
@@ -128,6 +134,7 @@ struct _LOCAL_PRINTER
     PLOCAL_PRINT_PROCESSOR pPrintProcessor;
     PLOCAL_PORT pPort;
     SKIPLIST JobList;
+    DWORD dwNotifyID;                           /** Identifies this printer in the change notifications of a Print Server handle. */
 };
 
 /**
@@ -257,6 +264,7 @@ BOOL WINAPI LocalSetForm(HANDLE hPrinter, PWSTR pFormName, DWORD Level, PBYTE pF
 extern SKIPLIST GlobalJobList;
 DWORD WINAPI CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle);
 void FreeJob(PLOCAL_JOB pJob);
+void DeleteSpooledJob(PLOCAL_JOB pJob);
 DWORD GetJobFilePath(PCWSTR pwszExtension, DWORD dwJobID, PWSTR pwszOutput);
 BOOL InitializeGlobalJobList(VOID);
 void InitializePrinterJobList(PLOCAL_PRINTER pPrinter);
@@ -264,6 +272,7 @@ BOOL WINAPI LocalAddJob(HANDLE hPrinter, DWORD Level, LPBYTE pData, DWORD cbBuf,
 BOOL WINAPI LocalEnumJobs(HANDLE hPrinter, DWORD FirstJob, DWORD NoJobs, DWORD Level, PBYTE pStart, DWORD cbBuf, LPDWORD pcbNeeded, LPDWORD pcReturned);
 BOOL WINAPI LocalGetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pStart, DWORD cbBuf, LPDWORD pcbNeeded);
 BOOL WINAPI LocalScheduleJob(HANDLE hPrinter, DWORD dwJobID);
+DWORD ScheduleSpooledJob(PLOCAL_JOB pJob);
 BOOL WINAPI LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Command);
 PLOCAL_JOB ReadJobShadowFile(PCWSTR pwszFilePath);
 BOOL WriteJobShadowFile(PWSTR pwszFilePath, const PLOCAL_JOB pJob);
@@ -290,6 +299,13 @@ BOOL WINAPI LocalEnumMonitors(PWSTR pName, DWORD Level, PBYTE pMonitors, DWORD c
 BOOL WINAPI LocalAddMonitor(PWSTR pName, DWORD Level, PBYTE pMonitors);
 BOOL WINAPI LocalDeleteMonitor(PWSTR pName, PWSTR pEnvironment, PWSTR pMonitorName);
 
+// notifications.c
+void InitializeNotifications(void);
+void NotifyChange(DWORD fdwChange, PLOCAL_PRINTER pPrinter, DWORD dwPrinterFields, PLOCAL_JOB pJob, DWORD dwJobFields);
+BOOL WINAPI LocalFindFirstPrinterChangeNotification(HANDLE hPrinter, DWORD fdwFlags, DWORD fdwOptions, HANDLE hNotify, PDWORD pfdwStatus, PVOID pPrinterNotifyOptions, PVOID pPrinterNotifyInit);
+BOOL WINAPI LocalFindClosePrinterChangeNotification(HANDLE hPrinter);
+BOOL WINAPI LocalRefreshPrinterChangeNotification(HANDLE hPrinter, DWORD Reserved, PVOID pvReserved, PVOID pPrinterNotifyInfo);
+
 // ports.c
 PLOCAL_PORT FindPort(PCWSTR pwszName);
 BOOL InitializePortList(void);
@@ -308,7 +324,9 @@ DWORD WINAPI LocalSetPrinterData(HANDLE hPrinter, PWSTR pValueName, DWORD Type, 
 DWORD WINAPI LocalSetPrinterDataEx(HANDLE hPrinter, LPCWSTR pKeyName, LPCWSTR pValueName, DWORD Type, LPBYTE pData, DWORD cbData);
 
 // printerdrivers.c
-BOOL InitializePrinterDrivers(VOID);
+HKEY open_driver_reg(LPCWSTR pEnvironment);
+PDEVMODEW GetPrinterDriverDefaultDevMode(PCWSTR pwszPrinterName, PCWSTR pwszDriverName);
+BOOL IsPrinterDriverInstalled(PCWSTR pwszDriverName);
 BOOL WINAPI LocalAddPrinterDriver(LPWSTR pName, DWORD level, LPBYTE pDriverInfo);
 BOOL WINAPI LocalAddPrinterDriverEx(LPWSTR pName, DWORD level, LPBYTE pDriverInfo, DWORD dwFileCopyFlags);
 BOOL WINAPI LocalGetPrinterDriver(HANDLE hPrinter, LPWSTR pEnvironment, DWORD Level, LPBYTE pDriverInfo, DWORD cbBuf, LPDWORD pcbNeeded);
@@ -331,10 +349,12 @@ PPRINTENV_T validate_envW(LPCWSTR env);
 // printers.c
 extern SKIPLIST PrinterList;
 BOOL InitializePrinterList(void);
+HANDLE WINAPI LocalAddPrinter(LPWSTR pName, DWORD Level, LPBYTE pPrinter);
 BOOL WINAPI LocalEnumPrinters(DWORD Flags, LPWSTR Name, DWORD Level, LPBYTE pPrinterEnum, DWORD cbBuf, LPDWORD pcbNeeded, LPDWORD pcReturned);
 BOOL WINAPI LocalGetPrinter(HANDLE hPrinter, DWORD Level, LPBYTE pPrinter, DWORD cbBuf, LPDWORD pcbNeeded);
 BOOL WINAPI LocalOpenPrinter(PWSTR lpPrinterName, HANDLE* phPrinter, PPRINTER_DEFAULTSW pDefault);
 DWORD WINAPI LocalPrinterMessageBox(HANDLE hPrinter, DWORD Error, HWND hWnd, LPWSTR pText, LPWSTR pCaption, DWORD dwType);
+BOOL WINAPI LocalAbortPrinter(HANDLE hPrinter);
 BOOL WINAPI LocalReadPrinter(HANDLE hPrinter, PVOID pBuf, DWORD cbBuf, PDWORD pNoBytesRead);
 DWORD WINAPI LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, LPBYTE pDocInfo);
 BOOL WINAPI LocalStartPagePrinter(HANDLE hPrinter);

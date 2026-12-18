@@ -988,6 +988,9 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
     BOOL pushedState = (state & BST_PUSHED);
     HWND parent;
     HRGN hrgn;
+    UINT dpi = GetDpiForWindow(hwnd);
+    INT borderX = GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+    INT borderY = GetSystemMetricsForDpi(SM_CYBORDER, dpi);
 
     GetClientRect( hwnd, &rc );
 
@@ -1014,8 +1017,15 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
     if (get_button_type(style) == BS_DEFPUSHBUTTON)
     {
         if (action != ODA_FOCUS)
-            Rectangle(hDC, rc.left, rc.top, rc.right, rc.bottom);
-	InflateRect( &rc, -1, -1 );
+        {
+            HBRUSH hFrameOld = SelectObject(hDC, GetSysColorBrush(COLOR_WINDOWFRAME));
+            PatBlt(hDC, rc.left, rc.top, rc.right - rc.left, borderY, PATCOPY);
+            PatBlt(hDC, rc.left, rc.bottom - borderY, rc.right - rc.left, borderY, PATCOPY);
+            PatBlt(hDC, rc.left, rc.top, borderX, rc.bottom - rc.top, PATCOPY);
+            PatBlt(hDC, rc.right - borderX, rc.top, borderX, rc.bottom - rc.top, PATCOPY);
+            SelectObject(hDC, hFrameOld);
+        }
+        InflateRect( &rc, -borderX, -borderY );
     }
 
     /* completely skip the drawing if only focus has changed */
@@ -1046,7 +1056,7 @@ static void PB_Paint( HWND hwnd, HDC hDC, UINT action )
        goto cleanup;
 
     if (pushedState)
-       OffsetRect(&r, 1, 1);
+       OffsetRect(&r, borderX, borderY);
 
     oldTxtColor = SetTextColor( hDC, GetSysColor(COLOR_BTNTEXT) );
 
@@ -1061,7 +1071,7 @@ draw_focus:
         if (!(get_ui_state(hwnd) & UISF_HIDEFOCUS))
         {
 #endif
-            InflateRect( &rc, -2, -2 );
+            InflateRect( &rc, -2 * borderX, -2 * borderY );
             DrawFocusRect( hDC, &rc );
 #ifdef __REACTOS__
         }
@@ -1099,11 +1109,15 @@ static void CB_Paint( HWND hwnd, HDC hDC, UINT action )
 	return;
     }
 
+    UINT dpi = GetDpiForWindow(hwnd);
+    INT borderX = GetSystemMetricsForDpi(SM_CXBORDER, dpi);
+    INT borderY = GetSystemMetricsForDpi(SM_CYBORDER, dpi);
+
     GetClientRect(hwnd, &client);
     rbox = rtext = client;
 
-    checkBoxWidth  = 12 * GetDeviceCaps( hDC, LOGPIXELSX ) / 96 + 1;
-    checkBoxHeight = 12 * GetDeviceCaps( hDC, LOGPIXELSY ) / 96 + 1;
+    checkBoxWidth  = MulDiv(12, dpi, USER_DEFAULT_SCREEN_DPI) + borderX;
+    checkBoxHeight = MulDiv(12, dpi, USER_DEFAULT_SCREEN_DPI) + borderY;
 
     if ((hFont = get_button_font( hwnd ))) SelectObject( hDC, hFont );
     GetCharWidthW( hDC, '0', '0', &text_offset );
@@ -1210,8 +1224,8 @@ static void CB_Paint( HWND hwnd, HDC hDC, UINT action )
         if (!(get_ui_state(hwnd) & UISF_HIDEFOCUS))
         {
 #endif
-            rtext.left--;
-            rtext.right++;
+            rtext.left -= borderX;
+            rtext.right += borderX;
             IntersectRect(&rtext, &rtext, &client);
             DrawFocusRect( hDC, &rtext );
 #ifdef __REACTOS__

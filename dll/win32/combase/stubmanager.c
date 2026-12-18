@@ -136,7 +136,7 @@ static void stub_manager_delete_ifstub(struct stub_manager *m, struct ifstub *if
     list_remove(&ifstub->entry);
 
     if (!m->disconnected)
-        rpc_unregister_interface(&ifstub->iid, TRUE);
+        rpc_unregister_interface(&ifstub->iid);
 
 #ifdef __REACTOS__
     if (ifstub->stubbuffer)
@@ -268,7 +268,7 @@ void stub_manager_disconnect(struct stub_manager *m)
     if (!m->disconnected)
     {
         LIST_FOR_EACH_ENTRY(ifstub, &m->ifstubs, struct ifstub, entry)
-            rpc_unregister_interface(&ifstub->iid, FALSE);
+            rpc_unregister_interface(&ifstub->iid);
 
         m->disconnected = TRUE;
     }

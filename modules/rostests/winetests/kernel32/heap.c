@@ -181,10 +181,13 @@ struct rtl_heap_entry
 #define RTL_HEAP_ENTRY_LFH          0x8000
 
 
+#define HEAP_THREAD_WAIT 5000
+
 struct heap_thread_params
 {
     HANDLE ready_event;
     HANDLE start_event;
+    HANDLE entered_event;
     BOOL done;
 
     HANDLE heap;
@@ -203,6 +206,7 @@ DWORD WINAPI heap_thread_proc( void *arg )
 
     while (!(res = WaitForSingleObject( params->start_event, INFINITE )) && !params->done)
     {
+        SetEvent( params->entered_event );
         if (params->lock)
         {
             ret = HeapLock( params->heap );
@@ -247,6 +251,8 @@ static void test_HeapCreate(void)
     ok( !!thread_params.ready_event, "CreateEventW failed, error %lu\n", GetLastError() );
     thread_params.start_event = CreateEventW( NULL, FALSE, FALSE, NULL );
     ok( !!thread_params.start_event, "CreateEventW failed, error %lu\n", GetLastError() );
+    thread_params.entered_event = CreateEventW( NULL, TRUE, FALSE, NULL );
+    ok( !!thread_params.entered_event, "CreateEventW failed, error %lu\n", GetLastError() );
     thread = CreateThread( NULL, 0, heap_thread_proc, &thread_params, 0, NULL );
     ok( !!thread, "CreateThread failed, error %lu\n", GetLastError() );
     res = WaitForSingleObject( thread_params.ready_event, INFINITE );
@@ -1358,7 +1364,7 @@ static void test_HeapCreate(void)
     thread_params.lock = TRUE;
     thread_params.flags = 0;
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
@@ -1369,7 +1375,7 @@ static void test_HeapCreate(void)
     thread_params.lock = FALSE;
     thread_params.flags = 0;
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
@@ -1389,12 +1395,15 @@ static void test_HeapCreate(void)
     thread_params.heap = heap;
     thread_params.lock = TRUE;
     thread_params.flags = 0;
+    ResetEvent( thread_params.entered_event );
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.entered_event, HEAP_THREAD_WAIT );
+    ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
+    res = WaitForSingleObject( thread_params.ready_event, 0 );
     ok( res == WAIT_TIMEOUT, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
 
     ret = HeapLock( heap );
@@ -1402,12 +1411,15 @@ static void test_HeapCreate(void)
     thread_params.heap = heap;
     thread_params.lock = FALSE;
     thread_params.flags = 0;
+    ResetEvent( thread_params.entered_event );
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.entered_event, HEAP_THREAD_WAIT );
+    ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
+    res = WaitForSingleObject( thread_params.ready_event, 0 );
     ok( res == WAIT_TIMEOUT, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
 
     ret = HeapLock( heap );
@@ -1416,7 +1428,7 @@ static void test_HeapCreate(void)
     thread_params.lock = FALSE;
     thread_params.flags = HEAP_NO_SERIALIZE;
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
@@ -1457,12 +1469,15 @@ static void test_HeapCreate(void)
     thread_params.heap = heap;
     thread_params.lock = TRUE;
     thread_params.flags = 0;
+    ResetEvent( thread_params.entered_event );
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.entered_event, HEAP_THREAD_WAIT );
+    ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
+    res = WaitForSingleObject( thread_params.ready_event, 0 );
     ok( res == WAIT_TIMEOUT, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
 
     /* but allocation is not */
@@ -1473,14 +1488,14 @@ static void test_HeapCreate(void)
     thread_params.lock = FALSE;
     thread_params.flags = 0;
     SetEvent( thread_params.start_event );
-    res = WaitForSingleObject( thread_params.ready_event, 100 );
+    res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
 #ifdef __REACTOS__
     if (GetNTVersion() >= _WIN32_WINNT_VISTA)
 #endif
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     ret = HeapUnlock( heap );
     ok( ret, "HeapUnlock failed, error %lu\n", GetLastError() );
-    if (res) res = WaitForSingleObject( thread_params.ready_event, 100 );
+    if (res) res = WaitForSingleObject( thread_params.ready_event, HEAP_THREAD_WAIT );
 
     ret = HeapDestroy( heap );
     ok( ret, "HeapDestroy failed, error %lu\n", GetLastError() );
@@ -1492,6 +1507,7 @@ static void test_HeapCreate(void)
     ok( !res, "WaitForSingleObject returned %#lx, error %lu\n", res, GetLastError() );
     CloseHandle( thread_params.start_event );
     CloseHandle( thread_params.ready_event );
+    CloseHandle( thread_params.entered_event );
     CloseHandle( thread );
 }
 

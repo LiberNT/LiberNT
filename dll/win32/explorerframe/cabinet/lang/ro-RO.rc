@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Afișează Acces rapid"
     IDS_CAB_TITLE "Explorator fișiere"
     IDS_CAB_TITLE_FORMAT "%s - Explorator fișiere"
+    IDS_CAB_HOME "Pornire"
+    IDS_CAB_PINNED "Fixate"
+    IDS_CAB_LOCATION "Locație"
+    IDS_CAB_NEW_FOLDER "Folder nou"
 END

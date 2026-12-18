@@ -35,6 +35,11 @@
 
 #include "wine/test.h"
 
+#ifdef __REACTOS__
+#include "winuser.h"
+#include <libernt/mediasession.h>
+#endif
+
 #define check_interface( obj, iid ) check_interface_( __LINE__, obj, iid )
 static void check_interface_( unsigned int line, void *obj, const IID *iid )
 {
@@ -56,6 +61,238 @@ static void check_interface_GetForWindow( void *media_control_interop_statics, H
     ok( hr == S_OK || broken(hr == 0x80070578) /* Win8 */, "got hr %#lx.\n", hr );
     if (media_control_statics) ISystemMediaTransportControls_Release( media_control_statics );
 }
+
+#ifdef __REACTOS__
+struct request_handler_test
+{
+    ITypedEventHandler_SystemMediaTransportControls_ShuffleEnabledChangeRequestedEventArgs iface;
+    LONG ref;
+    MEDIA_SESSION_REQUEST kind;
+    LONG calls;
+    ISystemMediaTransportControls *sender;
+    HRESULT args_hr;
+    boolean shuffle;
+    MediaPlaybackAutoRepeatMode repeat;
+    TimeSpan position;
+};
+
+static struct request_handler_test *impl_from_request_handler( ITypedEventHandler_SystemMediaTransportControls_ShuffleEnabledChangeRequestedEventArgs *iface )
+{
+    return CONTAINING_RECORD( iface, struct request_handler_test, iface );
+}
+
+static HRESULT WINAPI request_handler_QueryInterface( ITypedEventHandler_SystemMediaTransportControls_ShuffleEnabledChangeRequestedEventArgs *iface,
+                                                      REFIID iid, void **out )
+{
+    if (IsEqualGUID( iid, &IID_IUnknown ) || IsEqualGUID( iid, &IID_IAgileObject ))
+    {
+        *out = iface;
+        InterlockedIncrement( &impl_from_request_handler( iface )->ref );
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI request_handler_AddRef( ITypedEventHandler_SystemMediaTransportControls_ShuffleEnabledChangeRequestedEventArgs *iface )
+{
+    return InterlockedIncrement( &impl_from_request_handler( iface )->ref );
+}
+
+static ULONG WINAPI request_handler_Release( ITypedEventHandler_SystemMediaTransportControls_ShuffleEnabledChangeRequestedEventArgs *iface )
+{
+    return InterlockedDecrement( &impl_from_request_handler( iface )->ref );
+}
+
+static HRESULT WINAPI request_handler_Invoke( ITypedEventHandler_SystemMediaTransportControls_ShuffleEnabledChangeRequestedEventArgs *iface,
+                                              ISystemMediaTransportControls *sender, IShuffleEnabledChangeRequestedEventArgs *args )
+{
+    struct request_handler_test *impl = impl_from_request_handler( iface );
+    IInspectable *typed = NULL;
+
+    impl->calls++;
+    impl->sender = sender;
+    switch (impl->kind)
+    {
+    case MEDIA_SESSION_REQUEST_POSITION:
+        impl->args_hr = IInspectable_QueryInterface( (IInspectable *)args, &IID_IPlaybackPositionChangeRequestedEventArgs, (void **)&typed );
+        if (typed) impl->args_hr = IPlaybackPositionChangeRequestedEventArgs_get_RequestedPlaybackPosition( (IPlaybackPositionChangeRequestedEventArgs *)typed, &impl->position );
+        break;
+    case MEDIA_SESSION_REQUEST_SHUFFLE:
+        impl->args_hr = IInspectable_QueryInterface( (IInspectable *)args, &IID_IShuffleEnabledChangeRequestedEventArgs, (void **)&typed );
+        if (typed) impl->args_hr = IShuffleEnabledChangeRequestedEventArgs_get_RequestedShuffleEnabled( (IShuffleEnabledChangeRequestedEventArgs *)typed, &impl->shuffle );
+        break;
+    default:
+        impl->args_hr = IInspectable_QueryInterface( (IInspectable *)args, &IID_IAutoRepeatModeChangeRequestedEventArgs, (void **)&typed );
+        if (typed) impl->args_hr = IAutoRepeatModeChangeRequestedEventArgs_get_RequestedAutoRepeatMode( (IAutoRepeatModeChangeRequestedEventArgs *)typed, &impl->repeat );
+        break;
+    }
+    if (typed) IInspectable_Release( typed );
+    return S_OK;
+}
+
+static const ITypedEventHandler_SystemMediaTransportControls_ShuffleEnabledChangeRequestedEventArgsVtbl request_handler_vtbl =
+{
+    request_handler_QueryInterface,
+    request_handler_AddRef,
+    request_handler_Release,
+    request_handler_Invoke,
+};
+
+static HWND find_media_session(void)
+{
+    HWND session = NULL;
+    DWORD pid;
+
+    while ((session = FindWindowExW( HWND_MESSAGE, session, L"LiberNTMediaSession", NULL )))
+    {
+        GetWindowThreadProcessId( session, &pid );
+        if (pid == GetCurrentProcessId()) break;
+    }
+    return session;
+}
+
+static void test_TransportControlsRequests( ISystemMediaTransportControls *media_control, ISystemMediaTransportControls2 *media_control2 )
+{
+    struct request_handler_test position = {{&request_handler_vtbl}, 1, MEDIA_SESSION_REQUEST_POSITION};
+    struct request_handler_test shuffle = {{&request_handler_vtbl}, 1, MEDIA_SESSION_REQUEST_SHUFFLE};
+    struct request_handler_test repeat = {{&request_handler_vtbl}, 1, MEDIA_SESSION_REQUEST_REPEAT};
+    EventRegistrationToken position_token, shuffle_token, repeat_token;
+    UINT request = RegisterWindowMessageW( MEDIA_SESSION_REQUEST_MESSAGE );
+    HWND session = find_media_session();
+    boolean value;
+    HRESULT hr;
+
+    ok( session != NULL, "no media session window.\n" );
+    if (!session) return;
+    ok( GetPropW( session, L"LiberNTMediaShuffle" ) == (HANDLE)2, "got shuffle prop %p.\n", GetPropW( session, L"LiberNTMediaShuffle" ) );
+    ok( GetPropW( session, L"LiberNTMediaRepeat" ) == (HANDLE)3, "got repeat prop %p.\n", GetPropW( session, L"LiberNTMediaRepeat" ) );
+    ok( GetPropW( session, L"LiberNTMediaLength" ) == (HANDLE)225000, "got length prop %p.\n", GetPropW( session, L"LiberNTMediaLength" ) );
+    ok( GetPropW( session, L"LiberNTMediaPosition" ) == (HANDLE)120000, "got position prop %p.\n", GetPropW( session, L"LiberNTMediaPosition" ) );
+
+    hr = ISystemMediaTransportControls2_add_PlaybackPositionChangeRequested( media_control2,
+        (ITypedEventHandler_SystemMediaTransportControls_PlaybackPositionChangeRequestedEventArgs *)&position.iface, &position_token );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = ISystemMediaTransportControls2_add_ShuffleEnabledChangeRequested( media_control2, &shuffle.iface, &shuffle_token );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = ISystemMediaTransportControls2_add_AutoRepeatModeChangeRequested( media_control2,
+        (ITypedEventHandler_SystemMediaTransportControls_AutoRepeatModeChangeRequestedEventArgs *)&repeat.iface, &repeat_token );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    ok( shuffle.ref == 2, "got ref %ld.\n", shuffle.ref );
+
+    shuffle.shuffle = TRUE;
+    SendMessageW( session, request, MEDIA_SESSION_REQUEST_SHUFFLE, FALSE );
+    ok( shuffle.calls == 1, "got %ld shuffle calls.\n", shuffle.calls );
+    ok( shuffle.args_hr == S_OK, "got hr %#lx.\n", shuffle.args_hr );
+    ok( shuffle.shuffle == FALSE, "got requested shuffle %d.\n", shuffle.shuffle );
+    ok( shuffle.sender == media_control, "got sender %p.\n", shuffle.sender );
+    ok( repeat.calls == 0 && position.calls == 0, "got %ld repeat and %ld position calls.\n", repeat.calls, position.calls );
+    value = FALSE;
+    hr = ISystemMediaTransportControls2_get_ShuffleEnabled( media_control2, &value );
+    ok( hr == S_OK && value == TRUE, "a request changed ShuffleEnabled to %d.\n", value );
+
+    SendMessageW( session, request, MEDIA_SESSION_REQUEST_REPEAT, MediaPlaybackAutoRepeatMode_Track );
+    ok( repeat.calls == 1, "got %ld repeat calls.\n", repeat.calls );
+    ok( repeat.args_hr == S_OK, "got hr %#lx.\n", repeat.args_hr );
+    ok( repeat.repeat == MediaPlaybackAutoRepeatMode_Track, "got requested repeat %d.\n", repeat.repeat );
+    ok( shuffle.calls == 1 && position.calls == 0, "got %ld shuffle and %ld position calls.\n", shuffle.calls, position.calls );
+
+    SendMessageW( session, request, MEDIA_SESSION_REQUEST_POSITION, 90000 );
+    ok( position.calls == 1, "got %ld position calls.\n", position.calls );
+    ok( position.args_hr == S_OK, "got hr %#lx.\n", position.args_hr );
+    ok( position.position.Duration == 900000000, "got requested position %I64d.\n", position.position.Duration );
+    ok( shuffle.calls == 1 && repeat.calls == 1, "got %ld shuffle and %ld repeat calls.\n", shuffle.calls, repeat.calls );
+
+    hr = ISystemMediaTransportControls2_remove_PlaybackPositionChangeRequested( media_control2, position_token );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = ISystemMediaTransportControls2_remove_ShuffleEnabledChangeRequested( media_control2, shuffle_token );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = ISystemMediaTransportControls2_remove_AutoRepeatModeChangeRequested( media_control2, repeat_token );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    ok( shuffle.ref == 1 && repeat.ref == 1 && position.ref == 1, "got refs %ld %ld %ld.\n", shuffle.ref, repeat.ref, position.ref );
+    SendMessageW( session, request, MEDIA_SESSION_REQUEST_SHUFFLE, TRUE );
+    ok( shuffle.calls == 1, "a removed handler was called, %ld calls.\n", shuffle.calls );
+}
+
+static void test_TransportControls2( ISystemMediaTransportControls *media_control )
+{
+    ISystemMediaTransportControlsTimelineProperties *timeline = NULL;
+    ISystemMediaTransportControls2 *media_control2 = NULL;
+    MediaPlaybackAutoRepeatMode repeat_mode;
+    IInspectable *inspectable;
+    TimeSpan span;
+    boolean value;
+    HSTRING str;
+    DOUBLE rate;
+    HRESULT hr;
+
+    hr = ISystemMediaTransportControls_QueryInterface( media_control, &IID_ISystemMediaTransportControls2, (void **)&media_control2 );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    if (FAILED(hr)) return;
+
+    hr = ISystemMediaTransportControls2_put_AutoRepeatMode( media_control2, MediaPlaybackAutoRepeatMode_List );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    repeat_mode = -1;
+    hr = ISystemMediaTransportControls2_get_AutoRepeatMode( media_control2, &repeat_mode );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    ok( repeat_mode == MediaPlaybackAutoRepeatMode_List, "got repeat_mode %d.\n", repeat_mode );
+
+    hr = ISystemMediaTransportControls2_put_ShuffleEnabled( media_control2, TRUE );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    value = FALSE;
+    hr = ISystemMediaTransportControls2_get_ShuffleEnabled( media_control2, &value );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    ok( value == TRUE, "got value %d.\n", value );
+
+    hr = ISystemMediaTransportControls2_put_PlaybackRate( media_control2, 1.5 );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    rate = 0.0;
+    hr = ISystemMediaTransportControls2_get_PlaybackRate( media_control2, &rate );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    ok( rate == 1.5, "got rate %f.\n", rate );
+
+    hr = WindowsCreateString( RuntimeClass_Windows_Media_SystemMediaTransportControlsTimelineProperties,
+                              wcslen( RuntimeClass_Windows_Media_SystemMediaTransportControlsTimelineProperties ), &str );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = RoActivateInstance( str, &inspectable );
+    WindowsDeleteString( str );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    if (SUCCEEDED(hr))
+    {
+        hr = IInspectable_QueryInterface( inspectable, &IID_ISystemMediaTransportControlsTimelineProperties, (void **)&timeline );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        IInspectable_Release( inspectable );
+    }
+    if (timeline)
+    {
+        span.Duration = -1;
+        hr = ISystemMediaTransportControlsTimelineProperties_get_EndTime( timeline, &span );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        ok( span.Duration == 0, "got EndTime %I64d.\n", span.Duration );
+        span.Duration = 2250000000;
+        hr = ISystemMediaTransportControlsTimelineProperties_put_EndTime( timeline, span );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        span.Duration = 1200000000;
+        hr = ISystemMediaTransportControlsTimelineProperties_put_Position( timeline, span );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        span.Duration = 0;
+        hr = ISystemMediaTransportControlsTimelineProperties_get_Position( timeline, &span );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        ok( span.Duration == 1200000000, "got Position %I64d.\n", span.Duration );
+        span.Duration = 0;
+        hr = ISystemMediaTransportControlsTimelineProperties_get_EndTime( timeline, &span );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        ok( span.Duration == 2250000000, "got EndTime %I64d.\n", span.Duration );
+        hr = ISystemMediaTransportControls2_UpdateTimelineProperties( media_control2, timeline );
+        ok( hr == S_OK, "got hr %#lx.\n", hr );
+        ISystemMediaTransportControlsTimelineProperties_Release( timeline );
+    }
+
+    test_TransportControlsRequests( media_control, media_control2 );
+
+    ISystemMediaTransportControls2_Release( media_control2 );
+}
+#endif
 
 static void test_MediaControlStatics(void)
 {
@@ -248,6 +485,9 @@ static void test_MediaControlStatics(void)
     IMusicDisplayProperties2_Release( music_properties2 );
     IMusicDisplayProperties_Release( music_properties );
     ISystemMediaTransportControlsDisplayUpdater_Release( display_updater );
+#ifdef __REACTOS__
+    test_TransportControls2( media_control_statics );
+#endif
     ISystemMediaTransportControls_Release( media_control_statics );
 done:
     DestroyWindow( window );

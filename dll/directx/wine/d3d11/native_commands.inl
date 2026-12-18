@@ -354,6 +354,12 @@ static bool NativeUploadFormat(DXGI_FORMAT format, UINT width, UINT height, UINT
     else if (format == DXGI_FORMAT_AYUV || format == DXGI_FORMAT_Y410) bytes = 4;
     else if (format == DXGI_FORMAT_Y416) bytes = 8;
     else if (format == DXGI_FORMAT_Y210 || format == DXGI_FORMAT_Y216) { bytes = 8; block_width = 2; }
+    else if (format == DXGI_FORMAT_NV12)
+    {
+        if ((width | height) & 1) return false;
+        bytes = 1;
+        height += height / 2;
+    }
     else return false;
     ULONGLONG row = ((static_cast<ULONGLONG>(width) + block_width - 1) / block_width) * bytes;
     if (!width || !height || row > ~0u) return false;
@@ -409,21 +415,24 @@ HRESULT NativeContext::MapDeferred(ID3D11Resource *resource, UINT subresource,
     if (!mapped) return E_INVALIDARG;
     mapped->pData = NULL;
     if (type != D3D11_MAP_WRITE_DISCARD && type != D3D11_MAP_WRITE_NO_OVERWRITE) return E_INVALIDARG;
-    if (flags & ~D3D11_MAP_FLAG_DO_NOT_WAIT) return E_INVALIDARG;
     UINT row_bytes, rows, depth, cpu_access;
     D3D11_USAGE usage;
-    if (!NativeUploadLayout(device, resource, subresource, NULL, &row_bytes, &rows, &depth, &usage, &cpu_access)
+    if (!NativeUploadLayout(device, resource, 0, NULL, &row_bytes, &rows, &depth, &usage, &cpu_access)
             || usage != D3D11_USAGE_DYNAMIC || !(cpu_access & D3D11_CPU_ACCESS_WRITE)) return E_INVALIDARG;
-    if (type == D3D11_MAP_WRITE_NO_OVERWRITE)
-    {
-        NativeBuffer *buffer = GetNativeBuffer(resource, device);
-        if (!buffer || !(buffer->desc.BindFlags & (D3D11_BIND_VERTEX_BUFFER | D3D11_BIND_INDEX_BUFFER))) return E_INVALIDARG;
-    }
+    const HRESULT refused = type == D3D11_MAP_WRITE_NO_OVERWRITE
+            ? D3D11_ERROR_DEFERRED_CONTEXT_MAP_WITHOUT_INITIAL_DISCARD : E_INVALIDARG;
+    /* A dynamic resource has one subresource. */
+    if (subresource || flags) return refused;
     NativeLock guard(device);
     NativeDeferredMapping *mapping = mappings;
     while (mapping && (mapping->resource.Get() != resource || mapping->subresource != subresource)) mapping = mapping->next;
-    if (mapping && mapping->mapped) return E_INVALIDARG;
-    if (!mapping && type == D3D11_MAP_WRITE_NO_OVERWRITE) return D3D11_ERROR_DEFERRED_CONTEXT_MAP_WITHOUT_INITIAL_DISCARD;
+    if (type == D3D11_MAP_WRITE_NO_OVERWRITE)
+    {
+        NativeBuffer *buffer = GetNativeBuffer(resource, device);
+
+        if (!mapping || !buffer || !NativeNoOverwriteAllowed(device, buffer)) return refused;
+    }
+    if (mapping && mapping->mapped) UnmapDeferred(resource, subresource);
     NativeCommandArray<BYTE> bytes(static_cast<SIZE_T>(row_bytes) * rows * depth,
             type == D3D11_MAP_WRITE_NO_OVERWRITE ? mapping->bytes.Data() : NULL);
     if (!bytes.Valid()) return E_OUTOFMEMORY;
@@ -470,7 +479,7 @@ void NativeContext::UnmapDeferred(ID3D11Resource *resource, UINT subresource)
 }
 
 void NativeContext::UpdateDeferred(ID3D11Resource *resource, UINT subresource,
-        const D3D11_BOX *box, const void *data, UINT row_pitch, UINT depth_pitch)
+        const D3D11_BOX *box, const void *data, UINT row_pitch, UINT depth_pitch, UINT flags)
 {
     UINT row_bytes, rows, depth, cpu_access;
     D3D11_USAGE usage;
@@ -489,7 +498,7 @@ void NativeContext::UpdateDeferred(ID3D11Resource *resource, UINT subresource,
     NativeCommandRef<ID3D11Resource> retained(resource);
     Record([=](NativeContext *context)
     {
-        context->UpdateSubresource(retained.Get(), subresource, region.Data(), bytes.Data(), row_bytes, row_bytes * rows);
+        context->Update(retained.Get(), subresource, region.Data(), bytes.Data(), row_bytes, row_bytes * rows, flags);
     });
 }
 

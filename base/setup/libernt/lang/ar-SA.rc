@@ -255,6 +255,7 @@ BEGIN
     IDS_FORMAT_FAILED "تعذّر على برنامج الإعداد تهيئة %s بنظام %s.\n%s"
     IDS_CHECK_FAILED "عثر برنامج الإعداد على أخطاء في %s تعذّر إصلاحها (الحالة 0x%08lx). يستمر الإعداد."
     IDS_SETUPLIB_MISSING "لا يستطيع برنامج الإعداد تحميل %s. شغّل libernt.exe من المجلد الذي يحتوي على مجلد system32 الخاص به وعلى txtsetup.sif."
+    IDS_SETUP_ON_LIBERNT "LiberNT is running on this computer. To install LiberNT, start the computer from the LiberNT image. To upgrade this installation, use LiberNT Update."
 END
 
 STRINGTABLE
@@ -266,6 +267,16 @@ BEGIN
     IDS_APPS_COL_NAME "المكوّن"
     IDS_APPS_COL_SOURCE "مصدر التنزيل"
     IDS_APPS_INSTALLED "%s (مثبت)"
+    IDS_PKGQ_QUEUED "Waiting"
+    IDS_PKGQ_DOWNLOADING "Downloading"
+    IDS_PKGQ_PERCENT "Downloading %lu%%"
+    IDS_PKGQ_DOWNLOADED "Waiting to install"
+    IDS_PKGQ_INSTALLING "Installing..."
+    IDS_PKGQ_INSTALLED "Installed"
+    IDS_PKGQ_FAILED "Could not install"
+    IDS_PKGQ_CANCELLED "Skipped"
+    IDS_PKGQ_SUMMARY "%lu of %lu installed"
+    IDS_PKGQ_ACTIVE "%lu in progress"
     IDS_OOBE_FINISHTITLE "جارٍ تجهيز LiberNT"
     IDS_OOBE_FINISHSUBTITLE "قد يستغرق ذلك بضع دقائق. أبقِ الكمبيوتر قيد التشغيل."
     IDS_OOBE_APPLY_REGION "جارٍ تطبيق اللغة ولوحة المفاتيح..."
@@ -285,6 +296,14 @@ BEGIN
     IDS_OOBE_APPS_SPACE "تحتاج المكونات المحددة إلى نحو %lu ميغابايت. يحتوي محرك الأقراص C: على %I64u ميغابايت حرة."
     IDS_OOBE_APPS_NOSPACE "لا توجد مساحة حرة كافية للمكونات المحددة"
     IDS_OOBE_APPS_NOSPACE_TEXT "تحتاج إلى نحو %lu ميغابايت، ويحتوي محرك الأقراص C: على %I64u ميغابايت حرة. ألغِ تحديد بعض المربعات للمتابعة. لتثبيتها لاحقًا، وسّع محرك الأقراص C: باستخدام lntexpandstorage في موجه الأوامر، ثم شغّل %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
+    IDS_OOBE_NO_SOFTGPU "لم يتم تحديد برامج تشغيل الرسومات البرمجية"
+    IDS_OOBE_NO_SOFTGPU_TEXT "بدونها لن تعمل البرامج التي تستخدم Direct3D 12 أو Vulkan أو OpenGL الحديث، إلا إذا كان لهذا الكمبيوتر أو الجهاز الظاهري برنامج تشغيل رسومات خاص به.\n\nلتثبيتها لاحقًا، شغّل %SystemRoot%\\system32\\oobe\\oobe.exe /components.\n\nهل تريد المتابعة بدونها؟"
+    IDS_LICENSE_CAPTION "شروط الترخيص"
+    IDS_LICENSE_INTRO "يتم تثبيت %s وفقًا لشروط ترخيص الناشر. اقرأها قبل المتابعة."
+    IDS_LICENSE_CONFIRM "لدي ترخيص Windows وأوافق على هذه الشروط"
+    IDS_LICENSE_ACCEPT "موافق"
+    IDS_LICENSE_DECLINE "غير موافق"
+    IDS_OOBE_APP_SUBSTITUTED "لم يتم تثبيت %s. تم تثبيت %s بدلاً منه."
 END
 
 /* Progress Strings */
@@ -319,7 +338,6 @@ BEGIN
     IDS_REG_DONE "تم"
     IDS_REG_REGHIVEUPDATE "جارٍ تحديث خلايا السجل"
     IDS_REG_IMPORTFILE "جارٍ استيراد %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "جارٍ تحديث إعدادات العرض في السجل"
     IDS_REG_LOCALESETTINGSUPDATE "جارٍ تحديث الإعدادات الإقليمية"
     IDS_REG_ADDKBLAYOUTS "جارٍ إضافة تخطيطات لوحة المفاتيح"
     IDS_REG_KEYBOARDSETTINGSUPDATE "جارٍ تحديث إعدادات تخطيط لوحة المفاتيح"

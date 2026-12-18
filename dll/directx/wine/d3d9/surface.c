@@ -498,6 +498,7 @@ static HRESULT WINAPI d3d9_surface_LockRect(IDirect3DSurface9 *iface,
 static HRESULT WINAPI d3d9_surface_UnlockRect(IDirect3DSurface9 *iface)
 {
     struct d3d9_surface *surface = impl_from_IDirect3DSurface9(iface);
+    struct wined3d_resource_desc desc;
     HRESULT hr;
 
     TRACE("iface %p.\n", iface);
@@ -506,6 +507,7 @@ static HRESULT WINAPI d3d9_surface_UnlockRect(IDirect3DSurface9 *iface)
     hr = wined3d_resource_unmap(wined3d_texture_get_resource(surface->wined3d_texture), surface->sub_resource_idx);
     if (SUCCEEDED(hr) && surface->texture)
         d3d9_texture_flag_auto_gen_mipmap(surface->texture);
+    wined3d_resource_get_desc(wined3d_texture_get_resource(surface->wined3d_texture), &desc);
     wined3d_mutex_unlock();
 
     if (hr == WINEDDERR_NOTLOCKED)
@@ -515,7 +517,8 @@ static HRESULT WINAPI d3d9_surface_UnlockRect(IDirect3DSurface9 *iface)
             type = IDirect3DBaseTexture9_GetType(&surface->texture->IDirect3DBaseTexture9_iface);
         else
             type = D3DRTYPE_SURFACE;
-        hr = type == D3DRTYPE_TEXTURE ? D3D_OK : D3DERR_INVALIDCALL;
+        hr = type == D3DRTYPE_TEXTURE && (desc.access & (WINED3D_RESOURCE_ACCESS_MAP_R | WINED3D_RESOURCE_ACCESS_MAP_W))
+                ? D3D_OK : D3DERR_INVALIDCALL;
     }
     return hr;
 }

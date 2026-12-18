@@ -2750,6 +2750,7 @@ BOOL WINAPI ConvertSidToStringSidA(PSID pSid, LPSTR *pstr)
     return TRUE;
 }
 
+#ifndef __REACTOS__
 /******************************************************************************
  * CreateProcessWithLogonW [ADVAPI32.@]
  */
@@ -2789,7 +2790,6 @@ BOOL WINAPI CreateProcessWithLogonW( LPCWSTR user_name, LPCWSTR domain, LPCWSTR 
     return FALSE;
 }
 
-#ifndef __REACTOS__
 /******************************************************************************
  * CreateProcessWithTokenW [ADVAPI32.@]
  */

@@ -22,6 +22,7 @@
 #include "wine/list.h"
 #include "wine/debug.h"
 #include "wine/winedmo.h"
+#include "uuids.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 
@@ -244,6 +245,7 @@ struct media_stream
     struct list tokens;
 
     BOOL active;
+    BOOL started;
     BOOL eos;
     BOOL thin;
     BOOL pending_thin;
@@ -269,6 +271,7 @@ struct media_source
     WCHAR *url;
     float rate;
     BOOL thin;
+    BOOL seekable;
 
     struct winedmo_demuxer winedmo_demuxer;
     struct winedmo_stream winedmo_stream;
@@ -399,7 +402,6 @@ static void media_stream_start(struct media_stream *stream, UINT index, const PR
 {
     struct media_source *source = media_source_from_IMFMediaSource(stream->source);
     BOOL starting = source->state == SOURCE_STOPPED, seeking = !starting && position->vt != VT_EMPTY;
-    BOOL was_active = !starting && stream->active;
 
     TRACE("stream %p, index %u, position %s\n", stream, index, debugstr_propvar(position));
 
@@ -411,8 +413,9 @@ static void media_stream_start(struct media_stream *stream, UINT index, const PR
 
     if (stream->active)
     {
-        queue_media_event_object(source->queue, was_active ? MEUpdatedStream : MENewStream,
+        queue_media_event_object(source->queue, stream->started ? MEUpdatedStream : MENewStream,
                 (IUnknown *)&stream->IMFMediaStream_iface);
+        stream->started = TRUE;
         queue_media_event_value(stream->queue, seeking ? MEStreamSeeked : MEStreamStarted, position);
     }
 
@@ -478,7 +481,7 @@ static HRESULT media_source_start(struct media_source *source, IMFPresentationDe
 
         if (FAILED(hr = IMFStreamDescriptor_GetStreamIdentifier(stream_descriptor, &id)))
             WARN("Failed to get stream descriptor id, hr %#lx\n", hr);
-        else if (id > source->stream_count)
+        else if (!id || id > source->stream_count)
             WARN("Invalid stream descriptor id %lu, hr %#lx\n", id, hr);
         else
         {
@@ -1145,6 +1148,7 @@ static ULONG WINAPI media_source_IMFRateControl_Release(IMFRateControl *iface)
 static HRESULT media_source_async_set_rate(struct media_source *source, IMFAsyncResult *result)
 {
     struct async_set_rate_params *params;
+    PROPVARIANT value;
     IUnknown *state;
 
     if (!(state = IMFAsyncResult_GetStateNoAddRef(result))) return E_INVALIDARG;
@@ -1155,7 +1159,9 @@ static HRESULT media_source_async_set_rate(struct media_source *source, IMFAsync
     source->thin = params->thin;
     LeaveCriticalSection(&source->cs);
 
-    queue_media_event_value(source->queue, MESourceRateChanged, NULL);
+    value.vt = VT_R4;
+    value.fltVal = params->rate;
+    queue_media_event_value(source->queue, MESourceRateChanged, &value);
     return S_OK;
 }
 
@@ -1313,7 +1319,7 @@ static HRESULT WINAPI media_source_GetCharacteristics(IMFMediaSource *iface, DWO
         hr = MF_E_SHUTDOWN;
     else
     {
-        *characteristics = MFMEDIASOURCE_CAN_SEEK | MFMEDIASOURCE_CAN_PAUSE;
+        *characteristics = (source->seekable ? MFMEDIASOURCE_CAN_SEEK : 0) | MFMEDIASOURCE_CAN_PAUSE;
         hr = S_OK;
     }
     LeaveCriticalSection(&source->cs);
@@ -1523,6 +1529,62 @@ static HRESULT media_type_from_winedmo_format( GUID major, union winedmo_format 
     return E_NOTIMPL;
 }
 
+static BOOL h264_get_profile_level(const BYTE *data, UINT32 size, UINT32 *profile, UINT32 *level)
+{
+    UINT32 i;
+
+    if (size >= 4 && data[0] == 1)
+    {
+        *profile = data[1];
+        *level = data[3];
+        return TRUE;
+    }
+
+    for (i = 0; i + 6 < size; i++)
+    {
+        if (data[i] || data[i + 1] || data[i + 2] != 1 || (data[i + 3] & 0x1f) != 7)
+            continue;
+        *profile = data[i + 4];
+        *level = data[i + 6];
+        return TRUE;
+    }
+
+    return FALSE;
+}
+
+static void mp4_media_type_init(IMFMediaType *media_type)
+{
+    UINT32 value, size, profile, level;
+    GUID major, subtype;
+    BYTE *data;
+
+    if (FAILED(IMFMediaType_GetMajorType(media_type, &major))
+            || FAILED(IMFMediaType_GetGUID(media_type, &MF_MT_SUBTYPE, &subtype)))
+        return;
+
+    if (IsEqualGUID(&major, &MFMediaType_Audio))
+    {
+        IMFMediaType_SetGUID(media_type, &MF_MT_AM_FORMAT_TYPE, &FORMAT_WaveFormatEx);
+        IMFMediaType_SetUINT32(media_type, &MF_MT_FIXED_SIZE_SAMPLES, 1);
+        IMFMediaType_SetUINT32(media_type, &MF_MT_ALL_SAMPLES_INDEPENDENT, 1);
+        if (IsEqualGUID(&subtype, &MFAudioFormat_AAC)
+                && SUCCEEDED(IMFMediaType_GetUINT32(media_type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, &value)) && value)
+            IMFMediaType_SetUINT32(media_type, &MF_MT_AVG_BITRATE, value * 8);
+    }
+    else if (IsEqualGUID(&major, &MFMediaType_Video) && IsEqualGUID(&subtype, &MFVideoFormat_H264))
+    {
+        IMFMediaType_SetGUID(media_type, &MF_MT_AM_FORMAT_TYPE, &FORMAT_MPEG2Video);
+        if (FAILED(IMFMediaType_GetAllocatedBlob(media_type, &MF_MT_USER_DATA, &data, &size)))
+            return;
+        if (h264_get_profile_level(data, size, &profile, &level))
+        {
+            IMFMediaType_SetUINT32(media_type, &MF_MT_MPEG2_PROFILE, profile);
+            IMFMediaType_SetUINT32(media_type, &MF_MT_MPEG2_LEVEL, level);
+        }
+        CoTaskMemFree(data);
+    }
+}
+
 static HRESULT get_stream_media_type(struct winedmo_demuxer demuxer, UINT index, GUID *major, IMFMediaType **media_type)
 {
     union winedmo_format *format;
@@ -1637,6 +1699,8 @@ static HRESULT normalize_mp4_language_code(struct media_source *source, WCHAR *b
 static void media_source_init_descriptors(struct media_source *source)
 {
     UINT i, last_audio = -1, last_video = -1, first_audio = -1, first_video = -1;
+    BOOL is_asf = !wcscmp(source->mime_type, L"video/x-ms-asf") || !wcscmp(source->mime_type, L"audio/x-ms-wma")
+            || !wcscmp(source->mime_type, L"video/x-ms-wmv");
 
     TRACE("source %p\n", source);
 
@@ -1648,7 +1712,9 @@ static void media_source_init_descriptors(struct media_source *source)
         NTSTATUS status;
         GUID major;
 
-        if ((status = winedmo_demuxer_stream_lang(source->winedmo_demuxer, source->stream_map[i], buffer, ARRAY_SIZE(buffer)))
+        if (is_asf && SUCCEEDED(asf_get_stream_language(source->stream, source->stream_map[i], buffer, ARRAY_SIZE(buffer))))
+            IMFStreamDescriptor_SetString(stream->descriptor, &MF_SD_LANGUAGE, buffer);
+        else if ((status = winedmo_demuxer_stream_lang(source->winedmo_demuxer, source->stream_map[i], buffer, ARRAY_SIZE(buffer)))
                 || (!wcscmp(source->mime_type, L"video/mp4") && FAILED(normalize_mp4_language_code(source, buffer)))
                 || FAILED(IMFStreamDescriptor_SetString(stream->descriptor, &MF_SD_LANGUAGE, buffer)))
             WARN("Failed to set stream descriptor language, status %#lx\n", status);
@@ -1793,6 +1859,8 @@ static HRESULT media_source_async_create(struct media_source *source, IMFAsyncRe
 
         if (FAILED(hr = get_stream_media_type(source->winedmo_demuxer, source->stream_map[i], &major, &media_type)))
             continue;
+        if (!wcscmp(source->mime_type, L"video/mp4"))
+            mp4_media_type_init(media_type);
         if (SUCCEEDED(hr = stream_descriptor_create(i + 1, media_type, &descriptor)))
         {
             if (SUCCEEDED(hr = media_stream_create(&source->IMFMediaSource_iface, descriptor, &source->streams[i])))
@@ -1836,6 +1904,7 @@ static WCHAR *get_byte_stream_url(IMFByteStream *stream, const WCHAR *url)
 static HRESULT media_source_create(const WCHAR *url, IMFByteStream *stream, IMFMediaSource **out)
 {
     struct media_source *source;
+    DWORD caps;
     HRESULT hr;
 
     TRACE("url %s, stream %p, out %p\n", debugstr_w(url), stream, out);
@@ -1862,6 +1931,7 @@ static HRESULT media_source_create(const WCHAR *url, IMFByteStream *stream, IMFM
 
     source->url = get_byte_stream_url(stream, url);
     IMFByteStream_AddRef((source->stream = stream));
+    source->seekable = SUCCEEDED(IMFByteStream_GetCapabilities(stream, &caps)) && (caps & MFBYTESTREAM_IS_SEEKABLE);
 
     source->rate = 1.0f;
     InitializeCriticalSectionEx(&source->cs, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);
@@ -1927,7 +1997,6 @@ static HRESULT WINAPI byte_stream_handler_BeginCreateObject(IMFByteStreamHandler
     IMFAsyncResult *result;
     IMFMediaSource *source;
     HRESULT hr;
-    DWORD caps;
 
     TRACE("handler %p, stream %p, url %s, flags %#lx, props %p, cookie %p, callback %p, state %p\n",
             handler, stream, debugstr_w(url), flags, props, cookie, callback, state);
@@ -1939,13 +2008,7 @@ static HRESULT WINAPI byte_stream_handler_BeginCreateObject(IMFByteStreamHandler
     if (flags != MF_RESOLUTION_MEDIASOURCE)
         FIXME("Unimplemented flags %#lx\n", flags);
 
-    if (FAILED(hr = IMFByteStream_GetCapabilities(stream, &caps)))
-        return hr;
-    if (!(caps & MFBYTESTREAM_IS_SEEKABLE))
-    {
-        FIXME("Non-seekable bytestreams not supported\n");
-        return MF_E_BYTESTREAM_NOT_SEEKABLE;
-    }
+    /* FIXME: the demuxer still repositions non-seekable byte streams while probing and reading */
 
     if (FAILED(hr = media_source_create(url, stream, &source)))
         return hr;

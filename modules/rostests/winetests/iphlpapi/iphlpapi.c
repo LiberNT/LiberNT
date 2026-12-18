@@ -1430,8 +1430,13 @@ static void testIcmpSendEcho(void)
     icmp = IcmpCreateFile();
     ok (icmp != INVALID_HANDLE_VALUE, "IcmpCreateFile failed unexpectedly with error %ld\n", GetLastError());
 
+#ifdef __REACTOS__
+    while (icmp_send_echo_test_apc_expect && SleepEx(10000, TRUE) == WAIT_IO_COMPLETION)
+        ;
+#else
     SleepEx(200, TRUE);
     SleepEx(0, TRUE);
+#endif
     ok(icmp_send_echo_test_apc_expect == FALSE, "APC was not executed!\n");
     ok(!icmp_send_echo_io.Status, "got %#lx.\n", icmp_send_echo_io.Status);
     ok(icmp_send_echo_io.Information == sizeof(replydata), "got %Iu.\n", (size_t)icmp_send_echo_io.Information);

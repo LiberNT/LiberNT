@@ -703,9 +703,15 @@ struct dump_module
 struct dump_thread
 {
     ULONG                               tid;
-    ULONG                               prio_class;
-    ULONG                               curr_prio;
     DWORD                               write_flags;
+};
+
+struct dump_captured_thread
+{
+    ULONG64                             teb;
+    LONG                                priority;
+    ULONG                               suspend_count;
+    CONTEXT                             context;
 };
 
 struct dump_context
@@ -718,12 +724,14 @@ struct dump_context
     ULONG64                             snapshot_create_time;
     ULONG64                             snapshot_kernel_time;
     ULONG64                             snapshot_user_time;
+    struct dump_captured_thread        *captured_threads;
+    DWORD                               priority_class;
     DWORD                               secondary_flags;
     BOOL                              (*saved_read_memory)(void *, ULONG64, void *, SIZE_T);
     void                               *saved_read_memory_user;
     DWORD                               pid;
     DWORD                               writer_tid;
-    HANDLE                              impersonation_token;
+    CONTEXT                             writer_context;
     unsigned                            flags_out;
     /* thread information */
     struct dump_thread*                 threads;

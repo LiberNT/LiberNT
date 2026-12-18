@@ -101,6 +101,45 @@ static const PERF_COUNTER_EXPECT ProcessorExpect[] =
     { 1758, 1759, 0, PERF_DETAIL_WIZARD, PERF_COUNTER_BULK_COUNT, 8, 112 },
 };
 
+static const PERF_COUNTER_EXPECT ProcessorInformationExpect[] =
+{
+    { 2740, 2741, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER_INV, 8, 4 },
+    { 2742, 2743, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 12 },
+    { 2744, 2745, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 20 },
+    { 2746, 2747, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_COUNTER, 4, 28 },
+    { 2748, 2749, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 36 },
+    { 2750, 2751, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 44 },
+    { 2752, 2753, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_COUNTER, 4, 52 },
+    { 2754, 2755, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 60 },
+    { 2756, 2757, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 68 },
+    { 2758, 2759, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 76 },
+    { 2760, 2761, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 84 },
+    { 2762, 2763, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 92 },
+    { 2764, 2765, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_BULK_COUNT, 8, 100 },
+    { 2766, 2767, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_BULK_COUNT, 8, 108 },
+    { 2768, 2769, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_BULK_COUNT, 8, 116 },
+    { 2770, 2771, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER_INV, 8, 124 },
+    { 2772, 2773, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 132 },
+    { 2774, 2775, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 140 },
+    { 2776, 2777, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 148 },
+    { 2778, 2779, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 156 },
+    { 2780, 2781, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_COUNTER, 4, 164 },
+    { 2782, 2783, 0, PERF_DETAIL_NOVICE, PERF_PRECISION_100NS_TIMER, 8, 172 },
+    { 0, 0, 0, PERF_DETAIL_NOVICE, PERF_PRECISION_TIMESTAMP, 8, 180 },
+    { 2786, 2787, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_BULK_COUNT, 8, 188 },
+    { 2788, 2789, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BULK, 8, 196 },
+    { 0, 0, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BASE, 4, 204 },
+    { 2792, 2793, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BULK, 8, 212 },
+    { 0, 0, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BASE, 4, 220 },
+    { 2796, 2797, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BULK, 8, 228 },
+    { 0, 0, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BASE, 4, 236 },
+    { 2800, 2801, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 244 },
+    { 2802, 2803, 0, PERF_DETAIL_NOVICE, PERF_COUNTER_RAWCOUNT, 4, 252 },
+    { 2804, 2805, 0, PERF_DETAIL_NOVICE, PERF_100NSEC_TIMER, 8, 260 },
+    { 2806, 2807, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BULK, 8, 268 },
+    { 0, 0, 0, PERF_DETAIL_NOVICE, PERF_AVERAGE_BASE, 4, 276 },
+};
+
 static
 BOOL
 NameTableHas(const WCHAR *Table, DWORD Index, const WCHAR *Name)
@@ -157,6 +196,57 @@ CheckObject(const PERF_OBJECT_TYPE *Object, DWORD DataLength, const PERF_COUNTER
     }
 }
 
+static
+VOID
+CheckProcessorInformation(DWORD Processors)
+{
+    DWORD Size = 1024 * 1024, Type, Err;
+    BYTE *Buffer = HeapAlloc(GetProcessHeap(), 0, Size);
+    const PERF_DATA_BLOCK *Block;
+    const PERF_OBJECT_TYPE *Object;
+    const PERF_INSTANCE_DEFINITION *Instance;
+    WCHAR Expected[32];
+    LONG n;
+
+    Err = RegQueryValueExW(HKEY_PERFORMANCE_DATA, L"2738", NULL, &Type, Buffer, &Size);
+    RegCloseKey(HKEY_PERFORMANCE_DATA);
+    ok_long(Err, ERROR_SUCCESS);
+    if (Err != ERROR_SUCCESS)
+    {
+        HeapFree(GetProcessHeap(), 0, Buffer);
+        return;
+    }
+    Block = (const PERF_DATA_BLOCK *)Buffer;
+    ok_long(Block->NumObjectTypes, 1);
+    Object = (const PERF_OBJECT_TYPE *)(Buffer + Block->HeaderLength);
+    ok_long(Object->ObjectNameTitleIndex, 2738);
+    CheckObject(Object, 288, ProcessorInformationExpect, ARRAYSIZE(ProcessorInformationExpect), 0);
+    ok_long(Object->NumInstances, Processors + 2);
+    Instance = (const PERF_INSTANCE_DEFINITION *)((const BYTE *)Object + Object->DefinitionLength);
+    for (n = 0; n < Object->NumInstances && n < (LONG)Processors + 2; n++)
+    {
+        const PERF_COUNTER_BLOCK *Data = (const PERF_COUNTER_BLOCK *)((const BYTE *)Instance + Instance->ByteLength);
+        const WCHAR *Name = (const WCHAR *)((const BYTE *)Instance + Instance->NameOffset);
+
+        if (n == 0)
+            wcscpy(Expected, L"_Total");
+        else if (n == 1)
+            wcscpy(Expected, L"0,_Total");
+        else
+            _snwprintf(Expected, ARRAYSIZE(Expected), L"0,%lu", Processors + 1 - n);
+        ok(!wcscmp(Name, Expected), "instance %ld: got %ls, expected %ls\n", n, Name, Expected);
+        ok_long(Instance->NameOffset, sizeof(PERF_INSTANCE_DEFINITION));
+        ok_long(Instance->NameLength, (wcslen(Expected) + 1) * sizeof(WCHAR));
+        ok_long(Instance->ByteLength, sizeof(PERF_INSTANCE_DEFINITION) + ((Instance->NameLength + 7) & ~7));
+        ok_long(Instance->ParentObjectTitleIndex, 0);
+        ok_long(Instance->UniqueID, PERF_NO_UNIQUE_ID);
+        ok_long(Data->ByteLength, 288);
+        Instance = (const PERF_INSTANCE_DEFINITION *)((const BYTE *)Data + Data->ByteLength);
+    }
+    ok_long((LONG)((const BYTE *)Instance - (const BYTE *)Object), Object->TotalByteLength);
+    HeapFree(GetProcessHeap(), 0, Buffer);
+}
+
 START_TEST(PerfData)
 {
     SYSTEM_INFO Info;
@@ -181,6 +271,8 @@ START_TEST(PerfData)
         ok(NameTableHas((WCHAR *)Buffer, 238, L"Processor"), "no Processor name\n");
         ok(NameTableHas((WCHAR *)Buffer, 6, L"% Processor Time"), "no %% Processor Time name\n");
         ok(NameTableHas((WCHAR *)Buffer, 674, L"System Up Time"), "no System Up Time name\n");
+        ok(NameTableHas((WCHAR *)Buffer, 2738, L"Processor Information"), "no Processor Information name\n");
+        ok(NameTableHas((WCHAR *)Buffer, 2788, L"% Processor Performance"), "no %% Processor Performance name\n");
     }
     HeapFree(GetProcessHeap(), 0, Buffer);
 
@@ -242,4 +334,6 @@ START_TEST(PerfData)
     }
     ok_long(Found, 7);
     HeapFree(GetProcessHeap(), 0, Buffer);
+
+    CheckProcessorInformation(Info.dwNumberOfProcessors);
 }

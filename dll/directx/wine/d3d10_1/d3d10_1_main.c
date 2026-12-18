@@ -27,6 +27,10 @@ WINE_DEFAULT_DEBUG_CHANNEL(d3d10);
 
 HRESULT WINAPI D3D10CoreCreateDevice(IDXGIFactory *factory, IDXGIAdapter *adapter,
         unsigned int flags, D3D_FEATURE_LEVEL feature_level, ID3D10Device **device);
+#ifdef __REACTOS__
+HRESULT WINAPI RosD3D10CoreCreateDevice(IDXGIAdapter *adapter, unsigned int flags, D3D_FEATURE_LEVEL feature_level,
+        ID3D10Device **device);
+#endif
 
 #define WINE_D3D10_TO_STR(x) case x: return #x
 
@@ -82,7 +86,7 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
 
     *device = NULL;
 
-    if (!hw_level)
+    if (!hw_level || sdk_version != D3D10_1_SDK_VERSION)
         return E_INVALIDARG;
 
 #ifdef __REACTOS__
@@ -128,7 +132,6 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
                     WARN("Failed to obtain the WARP adapter, hr %#lx.\n", hr);
                     return hr;
                 }
-
                 hr = IDXGIAdapter_GetParent(adapter, &IID_IDXGIFactory, (void **)&factory);
                 if (FAILED(hr))
                 {
@@ -150,8 +153,24 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
             }
 
             case D3D10_DRIVER_TYPE_NULL:
+#ifdef __REACTOS__
+            {
+                HRESULT (WINAPI *create_null_adapter)(REFIID iid, void **adapter);
+
+                create_null_adapter = (void *)GetProcAddress(GetModuleHandleW(L"dxgi.dll"), "RosDxgiCreateNullAdapter");
+                hr = create_null_adapter ? create_null_adapter(&IID_IDXGIAdapter, (void **)&adapter) : E_FAIL;
+                if (FAILED(hr))
+                {
+                    WARN("Failed to create a null adapter, hr %#lx.\n", hr);
+                    IDXGIFactory_Release(factory);
+                    return hr;
+                }
+                break;
+            }
+#else
                 FIXME("NULL device not implemented, falling back to refrast.\n");
                 /* Fall through, for now. */
+#endif
             case D3D10_DRIVER_TYPE_REFERENCE:
             {
                 HMODULE refrast;
@@ -203,8 +222,12 @@ static HRESULT d3d10_create_device1(IDXGIAdapter *adapter, D3D10_DRIVER_TYPE dri
         }
     }
 
+#ifdef __REACTOS__
+    hr = RosD3D10CoreCreateDevice(adapter, flags, d3d_feature_level_from_d3d10_1(hw_level), (ID3D10Device **)device);
+#else
     hr = D3D10CoreCreateDevice(factory, adapter, flags,
             d3d_feature_level_from_d3d10_1(hw_level), (ID3D10Device **)device);
+#endif
     IDXGIAdapter_Release(adapter);
     IDXGIFactory_Release(factory);
     if (FAILED(hr))

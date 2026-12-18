@@ -70,6 +70,7 @@ struct d3d9
     unsigned int wined3d_output_count;
     BOOL extended;
     BOOL d3d9on12;
+    IUnknown *d3d12_device;
 };
 
 void d3d9_caps_from_wined3dcaps(const struct d3d9 *d3d9, unsigned int adapter_ordinal,
@@ -95,6 +96,7 @@ struct d3d9_device
     IDirect3DDevice9On12 IDirect3DDevice9On12_iface;
     struct wined3d_device_parent device_parent;
     LONG refcount;
+    LONG d3d9on12_refcount;
     struct wined3d_device *wined3d_device;
     struct wined3d_device_context *immediate_context;
     unsigned int adapter_ordinal;

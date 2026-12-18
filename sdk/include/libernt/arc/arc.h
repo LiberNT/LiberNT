@@ -845,6 +845,15 @@ typedef struct _PPC_LOADER_BLOCK
 #define ARM_LOADER_DEVICE_WINDOW_BASE     0xBC000000UL
 #define ARM_LOADER_DEVICE_WINDOW_SIZE     0x04000000UL
 
+/* Short-descriptor translation (ARM ARM B3.5) with TEX remap: index TEX[0]:C:B 0 = Normal write-back,
+ * 1 = Strongly-ordered, 2 and 3 = Normal non-cacheable; every domain is a client. */
+#define ARM_LOADER_TTBR_ATTRIBUTES        0x0000006AUL
+#define ARM_LOADER_PRRR                   0xFF0AAAA2UL
+#define ARM_LOADER_NMRR                   0x55015501UL
+#define ARM_LOADER_PRRR_FIXED_MASK        0x000FCFFFUL
+#define ARM_LOADER_NMRR_FIXED_MASK        0xCFFFCFFFUL
+#define ARM_LOADER_DACR                   0x55555555UL
+
 #define ARM_EARLY_UART_NONE               0
 #define ARM_EARLY_UART_PL011              1
 
@@ -866,6 +875,7 @@ typedef struct _ARM_LOADER_BLOCK
     ULONGLONG DeviceTree;
     ULONG DeviceTreeSize;
     ULONG DeviceWindowUsed;
+    ULONG FramebufferAddress;           /* Device window view of the GOP framebuffer on a screen debug boot, 0 if none. */
 #else
     ULONG PlaceHolder;
 #endif

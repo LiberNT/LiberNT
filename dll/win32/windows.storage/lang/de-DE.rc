@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Trennen nicht möglich (Fehlercode: %lu)."
     IDS_SHV_COLUMN_NAME "Name"
     IDS_SHV_COLUMN_TYPE "Typ"
+    IDS_SHV_COLUMN_ITEMTYPE "Typ"
     IDS_SHV_COLUMN_DISK_CAPACITY "Gesamtgröße"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Freier Speicher"
     IDS_SHV_COLUMN_COMMENTS "Kommentare"

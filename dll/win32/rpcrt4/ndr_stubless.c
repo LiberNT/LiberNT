@@ -42,6 +42,7 @@
 #include "cpsf.h"
 #include "ndr_misc.h"
 #include "ndr_stubless.h"
+#include "rpc_server.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(rpc);
 
@@ -1697,6 +1698,7 @@ static void do_ndr_async_client_call( const MIDL_STUB_DESC *pStubDesc, PFORMAT_S
     async_call_data = I_RpcAllocate(sizeof(*async_call_data) + sizeof(MIDL_STUB_MESSAGE) + sizeof(RPC_MESSAGE));
     if (!async_call_data) RpcRaiseException(RPC_X_NO_MEMORY);
     async_call_data->pProcHeader = pProcHeader;
+    async_call_data->cancelled = FALSE;
 
     async_call_data->pStubMsg = pStubMsg = (PMIDL_STUB_MESSAGE)(async_call_data + 1);
     pRpcMsg = (PRPC_MESSAGE)(pStubMsg + 1);
@@ -1910,6 +1912,15 @@ RPC_STATUS NdrpCompleteAsyncClientCall(RPC_ASYNC_STATE *pAsync, void *Reply)
     pStubMsg = async_call_data->pStubMsg;
     pProcHeader = async_call_data->pProcHeader;
 
+    if (RPCRT4_GetAsyncCallStatus(async_call_data) == RPC_S_ASYNC_CALL_PENDING)
+        return RPC_S_ASYNC_CALL_PENDING;
+    pAsync->StubInfo = NULL;
+    if (async_call_data->cancelled)
+    {
+        status = RPC_S_CALL_CANCELLED;
+        goto cleanup;
+    }
+
     /* order of phases:
      * 1. CALCSIZE - calculate the buffer size
      * 2. GETBUFFER - allocate the buffer
@@ -1966,6 +1977,8 @@ cleanup:
 
     /* free marshalling buffer */
     NdrFreeBuffer(pStubMsg);
+    if (async_call_data->cancelled)
+        RPCRT4_ReleaseBinding(pStubMsg->RpcMsg->Handle);
     client_free_handle(pStubMsg, pProcHeader, async_call_data->pHandleFormat, async_call_data->hBinding);
 
     I_RpcFree(pStubMsg->StackTop);
@@ -2117,6 +2130,7 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
     const NDR_PROC_PARTIAL_OIF_HEADER *pOIFHeader = NULL;
     struct async_call_data *async_call_data;
     PRPC_ASYNC_STATE pAsync;
+    PRPC_MESSAGE pCallMsg;
     RPC_STATUS status;
 
     TRACE("%p\n", pRpcMsg);
@@ -2134,7 +2148,9 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
     async_call_data->pProcHeader = pProcHeader;
 
     async_call_data->pStubMsg = (PMIDL_STUB_MESSAGE)(async_call_data + 1);
-    *(PRPC_MESSAGE)(async_call_data->pStubMsg + 1) = *pRpcMsg;
+    pCallMsg = (PRPC_MESSAGE)(async_call_data->pStubMsg + 1);
+    *pCallMsg = *pRpcMsg;
+    pCallMsg->ReservedForRuntime = NULL;
 
     if (pProcHeader->Oi_flags & Oi_HAS_RPCFLAGS)
     {
@@ -2188,7 +2204,7 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
         RpcRaiseException(RPC_X_BAD_STUB_DATA);
     }
 
-    NdrServerInitializeNew(pRpcMsg, async_call_data->pStubMsg, pStubDesc);
+    NdrServerInitializeNew(pCallMsg, async_call_data->pStubMsg, pStubDesc);
 
     /* create the full pointer translation tables, if requested */
     if (pProcHeader->Oi_flags & Oi_FULL_PTR_USED)
@@ -2215,6 +2231,7 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
         RpcRaiseException(status);
 
     pAsync->StubInfo = async_call_data;
+    pAsync->RuntimeInfo = pRpcMsg->Handle;
     TRACE("pAsync %p, pAsync->StubInfo %p, pFormat %p\n", pAsync, pAsync->StubInfo, async_call_data->pHandleFormat);
 
     /* add the implicit pAsync pointer as the first arg to the function */
@@ -2276,7 +2293,10 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
     TRACE("INITOUT\n");
     async_call_data->retval_ptr = stub_do_args(async_call_data->pStubMsg, pFormat, STUBLESS_INITOUT, async_call_data->number_of_params);
 
-    /* 3. CALLSERVER */
+    async_call_data->deferred_call = RPCRT4_DeferCall(pRpcMsg, pAsync);
+    if (!async_call_data->deferred_call) RpcRaiseException(RPC_X_NO_MEMORY);
+
+    /* 3. CALLSERVER: the call can be answered, and freed, before this returns */
     TRACE("CALLSERVER\n");
     if (pServerInfo->ThunkTable && pServerInfo->ThunkTable[pRpcMsg->ProcNum])
         pServerInfo->ThunkTable[pRpcMsg->ProcNum](async_call_data->pStubMsg);
@@ -2285,95 +2305,86 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
                          pOIFHeader);
 }
 
+static void marshal_async_server_call(struct async_call_data *data)
+{
+    MIDL_STUB_MESSAGE *pStubMsg = data->pStubMsg;
+    RPC_STATUS status;
+
+    stub_do_args(pStubMsg, data->pHandleFormat, STUBLESS_CALCSIZE, data->number_of_params);
+
+    pStubMsg->RpcMsg->BufferLength = pStubMsg->BufferLength;
+    status = I_RpcGetBuffer(pStubMsg->RpcMsg);
+    if (status != RPC_S_OK)
+    {
+        pStubMsg->RpcMsg->Buffer = NULL;
+        RpcRaiseException(status);
+    }
+    pStubMsg->Buffer = pStubMsg->RpcMsg->Buffer;
+
+    stub_do_args(pStubMsg, data->pHandleFormat, STUBLESS_MARSHAL, data->number_of_params);
+    pStubMsg->RpcMsg->BufferLength = pStubMsg->Buffer - (unsigned char *)pStubMsg->RpcMsg->Buffer;
+}
+
+static RPC_STATUS finish_async_server_call(RPC_ASYNC_STATE *pAsync, RPC_STATUS fault)
+{
+    struct async_call_data *data = pAsync->StubInfo;
+    MIDL_STUB_MESSAGE *pStubMsg = data->pStubMsg;
+    struct context_handle_list *previous;
+    RPC_STATUS status;
+
+    pStubMsg->RpcMsg->Buffer = NULL;
+    previous = RPCRT4_EnterDeferredCall(data->deferred_call);
+    if (!fault)
+    {
+        __TRY
+        {
+            marshal_async_server_call(data);
+        }
+        __EXCEPT_ALL
+        {
+            fault = GetExceptionCode();
+        }
+        __ENDTRY
+    }
+    stub_do_args(pStubMsg, data->pHandleFormat, STUBLESS_MUSTFREE, data->number_of_params);
+    stub_do_args(pStubMsg, data->pHandleFormat, STUBLESS_FREE, data->number_of_params);
+    RPCRT4_LeaveDeferredCall(data->deferred_call, previous);
+
+    status = RPCRT4_AnswerDeferredCall(data->deferred_call, pStubMsg->RpcMsg, fault);
+
+    /* FIXME: the correlation package and the full pointer tables are not freed */
+#ifdef __REACTOS__
+    if (data->pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
+        NdrRpcSsDisableAllocate(pStubMsg);
+#endif
+    I_RpcFree(pStubMsg->RpcMsg->Buffer);
+    free(pStubMsg->StackTop);
+    I_RpcFree(data);
+    I_RpcFree(pAsync);
+    return status;
+}
+
 RPC_STATUS NdrpCompleteAsyncServerCall(RPC_ASYNC_STATE *pAsync, void *Reply)
 {
-    /* pointer to start of stack where arguments start */
-    PMIDL_STUB_MESSAGE pStubMsg;
-    struct async_call_data *async_call_data;
-    /* the type of pass we are currently doing */
-    enum stubless_phase phase;
-    RPC_STATUS status = RPC_S_OK;
+    struct async_call_data *data = pAsync->StubInfo;
+
+    TRACE("pAsync %p, pAsync->StubInfo %p\n", pAsync, data);
+
+    if (!data)
+        return RPC_S_INVALID_ASYNC_HANDLE;
+
+    if (data->retval_ptr)
+        *data->retval_ptr = *(LONG_PTR *)Reply;
+    return finish_async_server_call(pAsync, RPC_S_OK);
+}
+
+RPC_STATUS NdrpAbortAsyncServerCall(RPC_ASYNC_STATE *pAsync, RPC_STATUS fault)
+{
+    TRACE("pAsync %p, fault 0x%lx\n", pAsync, fault);
 
     if (!pAsync->StubInfo)
         return RPC_S_INVALID_ASYNC_HANDLE;
-
-    async_call_data = pAsync->StubInfo;
-    pStubMsg = async_call_data->pStubMsg;
-
-    TRACE("pAsync %p, pAsync->StubInfo %p, pFormat %p\n", pAsync, pAsync->StubInfo, async_call_data->pHandleFormat);
-
-    if (async_call_data->retval_ptr)
-    {
-        TRACE("stub implementation returned 0x%Ix\n", *(LONG_PTR *)Reply);
-        *async_call_data->retval_ptr = *(LONG_PTR *)Reply;
-    }
-    else
-        TRACE("void stub implementation\n");
-
-    for (phase = STUBLESS_CALCSIZE; phase <= STUBLESS_FREE; phase++)
-    {
-        TRACE("phase = %d\n", phase);
-        switch (phase)
-        {
-        case STUBLESS_GETBUFFER:
-            if (async_call_data->pProcHeader->Oi_flags & Oi_OBJECT_PROC)
-            {
-                ERR("objects not supported\n");
-                free(async_call_data->pStubMsg->StackTop);
-                I_RpcFree(async_call_data);
-                I_RpcFree(pAsync);
-                RpcRaiseException(RPC_X_BAD_STUB_DATA);
-            }
-            else
-            {
-                pStubMsg->RpcMsg->BufferLength = pStubMsg->BufferLength;
-                /* allocate buffer for [out] and [ret] params */
-                status = I_RpcGetBuffer(pStubMsg->RpcMsg);
-                if (status)
-                    RpcRaiseException(status);
-                pStubMsg->Buffer = pStubMsg->RpcMsg->Buffer;
-            }
-            break;
-
-        case STUBLESS_CALCSIZE:
-        case STUBLESS_MARSHAL:
-        case STUBLESS_MUSTFREE:
-        case STUBLESS_FREE:
-            stub_do_args(pStubMsg, async_call_data->pHandleFormat, phase, async_call_data->number_of_params);
-            break;
-        default:
-            ERR("shouldn't reach here. phase %d\n", phase);
-            break;
-        }
-    }
-
-#if 0 /* FIXME */
-    if (ext_flags.HasNewCorrDesc)
-    {
-        /* free extra correlation package */
-        NdrCorrelationFree(pStubMsg);
-    }
-
-    if (Oif_flags.HasPipes)
-    {
-        /* NdrPipesDone(...) */
-    }
-
-    /* free the full pointer translation tables */
-    if (async_call_data->pProcHeader->Oi_flags & Oi_FULL_PTR_USED)
-        NdrFullPointerXlatFree(pStubMsg->FullPtrXlatTables);
-#endif
-
-#ifdef __REACTOS__
-    if (async_call_data->pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
-        NdrRpcSsDisableAllocate(async_call_data->pStubMsg);
-#endif
-    /* free server function stack */
-    free(async_call_data->pStubMsg->StackTop);
-    I_RpcFree(async_call_data);
-    I_RpcFree(pAsync);
-
-    return S_OK;
+    return finish_async_server_call(pAsync, fault);
 }
 
 static const RPC_SYNTAX_IDENTIFIER ndr_syntax_id =

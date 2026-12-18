@@ -994,7 +994,8 @@ HRESULT node_put_data(struct domnode *node, const WCHAR *data)
     while (p && *p)
     {
 #ifdef __REACTOS__
-        if (*p == '\r' && !(node->type == NODE_ATTRIBUTE && node_get_doc(node)->properties->version >= MSXML6))
+        if (*p == '\r' && !(node->type == NODE_ATTRIBUTE && (node_get_doc(node)->properties->version >= MSXML6 ||
+                                                         node_get_doc(node)->properties->runtime)))
 #else
         if (*p == '\r')
 #endif
@@ -1725,6 +1726,7 @@ static struct domdoc_properties* domdoc_properties_clone(struct domdoc_propertie
             IUri_AddRef(pcopy->uri);
 #ifdef __REACTOS__
         pcopy->free_threaded = properties->free_threaded;
+        pcopy->runtime = properties->runtime;
 #endif
     }
 
@@ -2067,7 +2069,7 @@ static void domnode_get_attribute_value(struct domnode *attr, struct string_buff
         }
     }
 #ifdef __REACTOS__
-    else if (!properties->normalize_attribute_values && properties->version >= MSXML6)
+    else if (!properties->normalize_attribute_values && properties->version >= MSXML6 && !properties->runtime)
     {
         LIST_FOR_EACH_ENTRY(child, &attr->children, struct domnode, entry)
         {
@@ -2224,6 +2226,11 @@ static void node_dump_xml_text(struct domnode *node, struct node_dump_context *c
 static void node_dump_xml_attr(struct domnode *node, struct node_dump_context *context)
 {
     BSTR p = node->data;
+#ifdef __REACTOS__
+    const struct domdoc_properties *properties = node_get_doc(node)->properties;
+    bool runtime = properties && properties->runtime;
+    bool version6 = properties && properties->version >= MSXML6;
+#endif
 
     while (p && *p)
     {
@@ -2235,6 +2242,23 @@ static void node_dump_xml_attr(struct domnode *node, struct node_dump_context *c
             node_dump_append(context, L"&amp;", 5);
         else if (*p == '"')
             node_dump_append(context, L"&quot;", 6);
+#ifdef __REACTOS__
+        else if (runtime && *p == '\n')
+            node_dump_append(context, L"&#xA;", 5);
+        else if (runtime && *p == '\r')
+            node_dump_append(context, L"&#xD;", 5);
+        else if (runtime && *p == '\t')
+            node_dump_append(context, L"&#x9;", 5);
+        else if (*p == '\r' || *p == '\n')
+        {
+            if (*p == '\r' && p[1] == '\n')
+                ++p;
+            if (version6)
+                node_dump_append(context, L"&#xA;", 5);
+            else
+                node_dump_append(context, L"\r\n", 2);
+        }
+#endif
         else
             node_dump_append(context, p, 1);
         ++p;
@@ -4909,6 +4933,9 @@ static HRESULT parse_context_init(struct parse_context *c, const struct domdoc_p
     domnode_create(NODE_DOCUMENT, NULL, 0, NULL, 0, NULL, &c->root);
     c->root->properties = domdoc_create_properties(MSXML_DEFAULT);
     c->root->properties->preserving = properties->preserving;
+#ifdef __REACTOS__
+    c->root->properties->runtime = properties->runtime;
+#endif
     c->node = c->root;
 
     return hr;

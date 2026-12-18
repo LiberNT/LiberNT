@@ -553,6 +553,14 @@ static const struct {
     {"foo/bar", NULL, E_INVALIDARG, 0},
     {"http://foo/bar", NULL, E_INVALIDARG, 0},
 
+    /* query and NUL escape */
+    {"file:///c:/a.txt?x", "c:\\a.txt", S_OK, 0},
+    {"file:///c:/a.txt?x=%41", "c:\\a.txt", S_OK, 0},
+    {"file:///c:/a.txt?%00", "c:\\a.txt", S_OK, 0},
+    {"file:///c:/a.txt#f", "c:\\a.txt#f", S_OK, 0},
+    {"file://host/a?b", "\\\\host\\a", S_OK, 0},
+    {"file:///a?b?c", "\\a", S_OK, 0},
+    {"file:///c:/a%00b.txt", NULL, E_INVALIDARG, 0},
 };
 
 

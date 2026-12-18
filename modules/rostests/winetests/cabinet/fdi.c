@@ -934,6 +934,81 @@ static void test_FDICopy(void)
     FDIDestroy(hfdi);
 }
 
+static UINT target_write_result;
+static int target_write_count, target_close_count, target_info_count;
+
+/* Windows skips the file of cab_data, whose folder does not exist */
+static INT_PTR CDECL fdi_target_open(char *name, int oflag, int pmode)
+{
+    static char valid_cab[sizeof(cab_data)];
+    struct mem_data *data = (struct mem_data *)fdi_mem_open(name, oflag, pmode);
+
+    if (data == (struct mem_data *)-1) return -1;
+    memcpy(valid_cab, &cab_data, sizeof(cab_data));
+    memset(valid_cab + FIELD_OFFSET(struct CFFILE, iFolder) + sizeof(cab_data.header) + sizeof(cab_data.folder), 0,
+           sizeof(cab_data.file.iFolder));
+    data->base = valid_cab;
+    return (INT_PTR)data;
+}
+
+static UINT CDECL fdi_target_write(INT_PTR hf, void *pv, UINT cb)
+{
+    target_write_count++;
+    return target_write_result;
+}
+
+static int CDECL fdi_target_close(INT_PTR hf)
+{
+    if (hf != 0x12345678) return fdi_mem_close(hf);
+    target_close_count++;
+    return 0;
+}
+
+static INT_PTR CDECL fdi_target_notify(FDINOTIFICATIONTYPE fdint, FDINOTIFICATION *info)
+{
+    if (fdint == fdintCOPY_FILE) return 0x12345678;
+    if (fdint == fdintCLOSE_FILE_INFO) target_info_count++;
+    return fdint == fdintCLOSE_FILE_INFO;
+}
+
+static void test_FDICopy_write_result(void)
+{
+    static const struct { UINT written; BOOL success; } tests[] =
+    {
+        { 12, TRUE }, { 0, FALSE }, { 11, FALSE }, { 13, FALSE }, { ~0u, FALSE },
+    };
+    char memory[] = "memory\\";
+    char block[] = "block";
+    unsigned int i;
+    HFDI hfdi;
+    ERF erf;
+    BOOL ret;
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        winetest_push_context("written %d", (int)tests[i].written);
+        memset(&erf, 0, sizeof(erf));
+        hfdi = FDICreate(fdi_alloc, fdi_free, fdi_target_open, fdi_mem_read,
+                         fdi_target_write, fdi_target_close, fdi_mem_seek, cpuUNKNOWN, &erf);
+        ok(hfdi != NULL, "FDICreate error %d\n", erf.erfOper);
+
+        target_write_result = tests[i].written;
+        target_write_count = target_close_count = target_info_count = 0;
+        SetLastError(0xdeadbeef);
+        ret = FDICopy(hfdi, block, memory, 0, fdi_target_notify, NULL, 0);
+        ok(ret == tests[i].success, "got %d\n", ret);
+        ok(erf.erfOper == (tests[i].success ? FDIERROR_NONE : FDIERROR_TARGET_FILE), "got error %d\n", erf.erfOper);
+        ok(erf.erfType == 0, "got type %d\n", erf.erfType);
+        ok(GetLastError() == 0xdeadbeef, "got last error %lu\n", GetLastError());
+        ok(erf.fError == !tests[i].success, "got fError %d\n", erf.fError);
+        ok(target_write_count == 1, "got %d writes\n", target_write_count);
+        ok(target_close_count == !tests[i].success, "got %d closes of the target\n", target_close_count);
+        ok(target_info_count == tests[i].success, "got %d fdintCLOSE_FILE_INFO\n", target_info_count);
+
+        FDIDestroy(hfdi);
+        winetest_pop_context();
+    }
+}
 
 START_TEST(fdi)
 {
@@ -947,4 +1022,5 @@ START_TEST(fdi)
     test_FDIDestroy();
     test_FDIIsCabinet();
     test_FDICopy();
+    test_FDICopy_write_result();
 }

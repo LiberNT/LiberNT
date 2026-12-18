@@ -232,6 +232,12 @@ C_ASSERT(FIELD_OFFSET(E1000_ADV_TRANSMIT_DESCRIPTOR, OffloadStatus) == FIELD_OFF
 #define E1000_IGC_DCTL_THRESHOLD_MASK   0x001F1F1F
 #define E1000_IGC_RXDCTL_THRESHOLDS     (8 | (8 << 8) | (4 << 16))
 #define E1000_IGC_TXDCTL_THRESHOLDS     (8 | (1 << 8))
+#define E1000_IGB_RXDCTL_THRESHOLDS     (8 | (8 << 8) | (1 << 16))
+
+#define E1000_IGB_PHY_CONTROL                   0
+#define E1000_IGB_PHY_CONTROL_RESTART           0x0200
+#define E1000_IGB_PHY_CONTROL_POWER_DOWN        0x0800
+#define E1000_IGB_PHY_CONTROL_AUTONEG           0x1000
 
 
 /* Descriptor ring sizes - increased from 128 for better performance

@@ -434,6 +434,7 @@ IcmpSendEcho2(
     PIO_STATUS_BLOCK IoStatusBlock;
     HANDLE hEvent = NULL;
     PVOID InputBuffer;
+    ULONG InputBufferLength;
     PICMP_ECHO_REQUEST Request;
     DWORD nReplies;
     NTSTATUS Status;
@@ -456,7 +457,14 @@ IcmpSendEcho2(
         return 0;
     }
 
-    InputBuffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, ReplySize);
+    InputBufferLength = sizeof(ICMP_ECHO_REQUEST) + RequestSize;
+    if (RequestOptions != NULL)
+        InputBufferLength += RequestOptions->OptionsSize;
+
+    if (InputBufferLength < ReplySize)
+        InputBufferLength = ReplySize;
+
+    InputBuffer = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, InputBufferLength);
     if (InputBuffer == NULL)
     {
         SetLastError(ERROR_NOT_ENOUGH_MEMORY);
@@ -524,7 +532,7 @@ IcmpSendEcho2(
         IoStatusBlock,
         IOCTL_ICMP_ECHO_REQUEST,
         InputBuffer,
-        ReplySize,
+        InputBufferLength,
         ReplyBuffer,
         ReplySize);         // TODO: Determine how Windows calculates OutputBufferLength.
 

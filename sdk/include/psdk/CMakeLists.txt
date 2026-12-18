@@ -32,6 +32,7 @@ list(APPEND SOURCE
     control.idl
     cor.idl
     cordebug.idl
+    corsym.idl
 #   crtrow.idl
     ctffunc.idl
     ctxtcall.idl
@@ -211,6 +212,7 @@ list(APPEND SOURCE
     windows.applicationmodel.idl
     windows.applicationmodel.store.preview.installcontrol.idl
     windows.data.json.idl
+    windows.data.pdf.interop.idl
     windows.data.xml.dom.idl
     windows.devices.bluetooth.advertisement.idl
     windows.devices.bluetooth.genericattributeprofile.idl
@@ -231,7 +233,9 @@ list(APPEND SOURCE
     windows.gaming.input.forcefeedback.idl
     windows.gaming.input.idl
     windows.gaming.ui.idl
+    windows.globalization.datetimeformatting.idl
     windows.globalization.idl
+    windows.globalization.numberformatting.idl
     windows.graphics.capture.idl
     windows.graphics.capture.interop.idl
     windows.graphics.directx.direct3d11.idl
@@ -245,6 +249,7 @@ list(APPEND SOURCE
     windows.management.deployment.idl
     windows.media.capture.idl
     windows.media.closedcaptioning.idl
+    windows.media.control.idl
     windows.media.core.idl
     windows.media.devices.idl
     windows.media.effects.idl

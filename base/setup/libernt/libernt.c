@@ -116,6 +116,8 @@ FormatCallback(
         SendMessageW(UiContext.hWndProgress, PBM_SETPOS, *(PULONG)Argument, 0);
     else if (Command == OUTPUT)
         StringCchPrintfW(FormatOutput, ARRAYSIZE(FormatOutput), L"%S", ((PTEXTOUTPUT)Argument)->Output);
+    else if (Command == VOLUMEINUSE)
+        StringCchPrintfW(FormatOutput, ARRAYSIZE(FormatOutput), L"0x%08lx", STATUS_SHARING_VIOLATION);
     return TRUE;
 }
 
@@ -350,7 +352,6 @@ RegistryStatus(IN REGISTRY_STATUS RegStatus, ...)
         IDS_REG_DONE,
         IDS_REG_REGHIVEUPDATE,
         IDS_REG_IMPORTFILE,
-        IDS_REG_DISPLAYSETTINGSUPDATE,
         IDS_REG_LOCALESETTINGSUPDATE,
         IDS_REG_ADDKBLAYOUTS,
         IDS_REG_KEYBOARDSETTINGSUPDATE,
@@ -1186,7 +1187,6 @@ LoadSetupData(
     }
 
     pSetupData->USetupData.ComputerList = CreateComputerTypeList(pSetupData->USetupData.SetupInf);
-    pSetupData->USetupData.DisplayList = CreateDisplayDriverList(pSetupData->USetupData.SetupInf);
     pSetupData->USetupData.KeyboardList = CreateKeyboardDriverList(pSetupData->USetupData.SetupInf);
     pSetupData->USetupData.LanguageList = CreateLanguageList(pSetupData->USetupData.SetupInf,
                                                              pSetupData->DefaultLanguage);
@@ -1393,6 +1393,18 @@ SetupDelayHook(
 
 PfnDliHook __pfnDliNotifyHook2 = SetupDelayHook;
 PfnDliHook __pfnDliFailureHook2 = SetupDelayHook;
+
+static BOOL
+IsStartedFromImageRoot(VOID)
+{
+    WCHAR Path[MAX_PATH];
+    PWCHAR Name;
+    DWORD Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+
+    return Length && Length < ARRAYSIZE(Path) && (Name = wcsrchr(Path, L'\\')) != NULL &&
+           SUCCEEDED(StringCchCopyW(Name, ARRAYSIZE(Path) - (Name - Path), L"\\loader\\media.bcd")) &&
+           GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+}
 
 static BOOL
 IsSetupAlreadyRunning(
@@ -1630,6 +1642,14 @@ wWinMain(
         if (SetupData.bMustReboot)
             RestartComputer();
         return (int)Error;
+    }
+
+    /* TODO: upgrade the running installation from the image instead of sending the user to LiberNT Update */
+    if (IsStartedFromImageRoot())
+    {
+        SetupMessage(NULL, TD_INFORMATION_ICON, TDCBF_CLOSE_BUTTON, IDCLOSE, NULL,
+                     MAKEINTRESOURCEW(IDS_SETUP_ON_LIBERNT));
+        return ERROR_NOT_SUPPORTED;
     }
 
     Error = InitializeSetup(&SetupData.USetupData, NULL, &SpFileExports, &SpInfExports);

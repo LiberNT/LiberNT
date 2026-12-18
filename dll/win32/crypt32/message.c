@@ -221,7 +221,7 @@ BOOL WINAPI CryptVerifyMessageSignature(PCRYPT_VERIFY_MESSAGE_PARA pVerifyPara,
             ret = CryptMsgGetParam(msg, CMSG_CONTENT_PARAM, 0, pbDecoded,
              pcbDecoded);
 #ifdef __REACTOS__
-        if (ret && pcbDecoded && !pbDecoded)
+        if (ret && pcbDecoded && !pbDecoded && !ppSignerCert)
         {
             DWORD type = 0, size = sizeof(type);
 

@@ -124,6 +124,7 @@ typedef struct tagWINE_MCIDRIVER {
         DWORD                   CreatorThread;
         UINT			uTypeCmdTable;
         UINT			uSpecificCmdTable;
+        BOOL			bAutoOpen;
         struct tagWINE_MCIDRIVER*lpNext;
 } WINE_MCIDRIVER, *LPWINE_MCIDRIVER;
 

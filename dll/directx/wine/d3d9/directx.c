@@ -83,6 +83,8 @@ static ULONG WINAPI d3d9_Release(IDirect3D9Ex *iface)
     {
         wined3d_decref(d3d9->wined3d);
 
+        if (d3d9->d3d12_device)
+            IUnknown_Release(d3d9->d3d12_device);
         free(d3d9->wined3d_outputs);
         free(d3d9);
     }
@@ -297,6 +299,12 @@ static HRESULT WINAPI d3d9_CheckDeviceFormat(IDirect3D9Ex *iface, UINT adapter, 
         return adapter_format ? D3DERR_NOTAVAILABLE : D3DERR_INVALIDCALL;
     }
 
+    if (format == MAKEFOURCC('A','T','I','2') && resource_type == D3DRTYPE_SURFACE)
+    {
+        WARN("ATI2 has no surface support.\n");
+        return D3DERR_NOTAVAILABLE;
+    }
+
     bind_flags = wined3d_bind_flags_from_d3d9_usage(usage);
     usage = usage & (WINED3DUSAGE_MASK | WINED3DUSAGE_QUERY_MASK);
     switch (resource_type)
@@ -317,8 +325,8 @@ static HRESULT WINAPI d3d9_CheckDeviceFormat(IDirect3D9Ex *iface, UINT adapter, 
 
         case D3DRTYPE_VERTEXBUFFER:
         case D3DRTYPE_INDEXBUFFER:
-            wined3d_rtype = WINED3D_RTYPE_BUFFER;
-            break;
+            WARN("Buffer resource type %#x has no format support.\n", resource_type);
+            return D3DERR_INVALIDCALL;
 
         default:
             FIXME("Unhandled resource type %#x.\n", resource_type);

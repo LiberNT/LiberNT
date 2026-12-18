@@ -56,6 +56,8 @@ AddKeyToBothDirInfo(_In_     PBTreeKey Key,
     if (ShortNameKey)
     {
         ShortNameData = GetFileName(ShortNameKey);
+        if (ShortNameData->NameLength > MAX_SHORTNAME_LENGTH)
+            return STATUS_FILE_CORRUPT_ERROR;
         Info.ShortNameLength = (UCHAR)GetWStrLength(ShortNameData->NameLength);
         RtlCopyMemory(Info.ShortName,
                       ShortNameData->Name,

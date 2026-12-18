@@ -918,7 +918,7 @@ static struct fpnum fpnum_parse_bnum(wchar_t (*get)(void *ctx), void (*unget)(vo
         return fpnum(0, 0, 0, 0);
     }
 
-    if(nch=='e' || nch=='E' || nch=='d' || nch=='D') {
+    if(nch=='e' || nch=='E' || (!scan_mode && (nch=='d' || nch=='D'))) {
         int e=0, s=1;
 
         nch = get(ctx);
@@ -1333,7 +1333,10 @@ int __cdecl strncpy_s( char *dst, size_t elem, const char *src, size_t count )
 
     if (!count)
     {
-        if (dst && elem) *dst = 0;
+        if (!dst && !MSVCRT_CHECK_PMT(elem == 0)) return EINVAL;
+        if (!dst) return 0;
+        if (!MSVCRT_CHECK_PMT(elem != 0)) return EINVAL;
+        *dst = 0;
         return 0;
     }
 
@@ -1416,14 +1419,18 @@ int CDECL strcat_s( char* dst, size_t elem, const char* src )
     }
 
     for(i = 0; i < elem; i++)
+        if(dst[i] == '\0') break;
+
+    if(i == elem)
     {
-        if(dst[i] == '\0')
-        {
-            for(j = 0; (j + i) < elem; j++)
-            {
-                if((dst[j + i] = src[j]) == '\0') return 0;
-            }
-        }
+        MSVCRT_INVALID_PMT("dst[elem] is not NULL terminated", EINVAL);
+        dst[0] = '\0';
+        return EINVAL;
+    }
+
+    for(j = 0; (j + i) < elem; j++)
+    {
+        if((dst[j + i] = src[j]) == '\0') return 0;
     }
     /* Set the first element to 0, not the first element after the skipped part */
     MSVCRT_INVALID_PMT("dst[elem] is too small", ERANGE);
@@ -1451,13 +1458,6 @@ int CDECL strncat_s( char* dst, size_t elem, const char* src, size_t count )
 
     if (!MSVCRT_CHECK_PMT(dst != 0)) return EINVAL;
     if (!MSVCRT_CHECK_PMT(elem != 0)) return EINVAL;
-    if (count == 0) return 0;
-
-    if (!MSVCRT_CHECK_PMT(src != NULL))
-    {
-        *dst = 0;
-        return EINVAL;
-    }
 
     for (i = 0; i < elem; i++) if (!dst[i]) break;
 
@@ -1468,12 +1468,19 @@ int CDECL strncat_s( char* dst, size_t elem, const char* src, size_t count )
         return EINVAL;
     }
 
+    if (count == 0) return 0;
+    if (!MSVCRT_CHECK_PMT(src != NULL))
+    {
+        *dst = 0;
+        return EINVAL;
+    }
+
     for (j = 0; (j + i) < elem; j++)
     {
         if(count == _TRUNCATE && j + i == elem - 1)
         {
             dst[j + i] = '\0';
-            return STRUNCATE;
+            return src[j] == '\0' ? 0 : STRUNCATE;
         }
         if(j == count || (dst[j + i] = src[j]) == '\0')
         {
@@ -3532,7 +3539,13 @@ int __cdecl _strnicmp_l(const char *s1, const char *s2,
                 c2 -= 'A' - 'a';
         }while(--count && c1 && c1==c2);
 
-        return (unsigned char)c1 - (unsigned char)c2;
+        c1 = (unsigned char)c1 - (unsigned char)c2;
+#if _MSVCR_VER == 0
+        /* The 32-bit msvcrt.dll gives only the sign of the difference in the C locale */
+        if (sizeof(void *) == sizeof(ULONG) && c1)
+            return c1 > 0 ? 1 : -1;
+#endif
+        return c1;
     }
 
     do {

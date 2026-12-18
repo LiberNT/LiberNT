@@ -140,6 +140,7 @@ enum wined3d_cs_op
     WINED3D_CS_OP_CLEAR_UNORDERED_ACCESS_VIEW,
     WINED3D_CS_OP_COPY_UAV_COUNTER,
     WINED3D_CS_OP_GENERATE_MIPMAPS,
+    WINED3D_CS_OP_SET_RESOURCE_MIN_LOD,
     WINED3D_CS_OP_DECODE,
     WINED3D_CS_OP_EXECUTE_COMMAND_LIST,
     WINED3D_CS_OP_STOP,
@@ -538,6 +539,13 @@ struct wined3d_cs_generate_mipmaps
     struct wined3d_shader_resource_view *view;
 };
 
+struct wined3d_cs_set_resource_min_lod
+{
+    enum wined3d_cs_op opcode;
+    struct wined3d_resource *resource;
+    float min_lod;
+};
+
 struct wined3d_cs_decode
 {
     enum wined3d_cs_op opcode;
@@ -640,6 +648,7 @@ static const char *debug_cs_op(enum wined3d_cs_op op)
         WINED3D_TO_STR(WINED3D_CS_OP_CLEAR_UNORDERED_ACCESS_VIEW);
         WINED3D_TO_STR(WINED3D_CS_OP_COPY_UAV_COUNTER);
         WINED3D_TO_STR(WINED3D_CS_OP_GENERATE_MIPMAPS);
+        WINED3D_TO_STR(WINED3D_CS_OP_SET_RESOURCE_MIN_LOD);
         WINED3D_TO_STR(WINED3D_CS_OP_DECODE);
         WINED3D_TO_STR(WINED3D_CS_OP_EXECUTE_COMMAND_LIST);
         WINED3D_TO_STR(WINED3D_CS_OP_STOP);
@@ -3009,6 +3018,32 @@ void wined3d_device_context_emit_generate_mipmaps(struct wined3d_device_context 
     wined3d_device_context_submit(context, WINED3D_CS_QUEUE_DEFAULT);
 }
 
+static void wined3d_cs_exec_set_resource_min_lod(struct wined3d_cs *cs, const void *data)
+{
+    const struct wined3d_cs_set_resource_min_lod *op = data;
+
+    assert(op->resource->type != WINED3D_RTYPE_BUFFER);
+    texture_from_resource(op->resource)->min_lod = op->min_lod;
+    device_invalidate_state(cs->c.device, STATE_GRAPHICS_SHADER_RESOURCE_BINDING);
+    device_invalidate_state(cs->c.device, STATE_COMPUTE_SHADER_RESOURCE_BINDING);
+}
+
+void wined3d_device_context_emit_set_resource_min_lod(struct wined3d_device_context *context,
+        struct wined3d_resource *resource, float min_lod)
+{
+    struct wined3d_cs_set_resource_min_lod *op;
+
+    assert(resource->type != WINED3D_RTYPE_BUFFER);
+    op = wined3d_device_context_require_space(context, sizeof(*op), WINED3D_CS_QUEUE_DEFAULT);
+    op->opcode = WINED3D_CS_OP_SET_RESOURCE_MIN_LOD;
+    op->resource = resource;
+    op->min_lod = min_lod;
+
+    wined3d_device_context_reference_resource(context, resource);
+
+    wined3d_device_context_submit(context, WINED3D_CS_QUEUE_DEFAULT);
+}
+
 static void wined3d_cs_exec_decode(struct wined3d_cs *cs, const void *data)
 {
     const struct wined3d_cs_decode *op = data;
@@ -3115,6 +3150,7 @@ static void (* const wined3d_cs_op_handlers[])(struct wined3d_cs *cs, const void
     /* WINED3D_CS_OP_CLEAR_UNORDERED_ACCESS_VIEW */ wined3d_cs_exec_clear_unordered_access_view,
     /* WINED3D_CS_OP_COPY_UAV_COUNTER            */ wined3d_cs_exec_copy_uav_counter,
     /* WINED3D_CS_OP_GENERATE_MIPMAPS            */ wined3d_cs_exec_generate_mipmaps,
+    /* WINED3D_CS_OP_SET_RESOURCE_MIN_LOD        */ wined3d_cs_exec_set_resource_min_lod,
     /* WINED3D_CS_OP_DECODE                      */ wined3d_cs_exec_decode,
     /* WINED3D_CS_OP_EXECUTE_COMMAND_LIST        */ wined3d_cs_exec_execute_command_list,
 };
@@ -4066,6 +4102,15 @@ static void wined3d_cs_packet_decref_objects(const struct wined3d_cs_packet *pac
             break;
         }
 
+        case WINED3D_CS_OP_SET_RESOURCE_MIN_LOD:
+        {
+            struct wined3d_cs_set_resource_min_lod *op;
+
+            op = (struct wined3d_cs_set_resource_min_lod *)packet->data;
+            wined3d_resource_decref(op->resource);
+            break;
+        }
+
         default:
             break;
     }
@@ -4312,6 +4357,15 @@ static void wined3d_cs_packet_incref_objects(struct wined3d_cs_packet *packet)
 
             op = (struct wined3d_cs_generate_mipmaps *)packet->data;
             wined3d_shader_resource_view_incref(op->view);
+            break;
+        }
+
+        case WINED3D_CS_OP_SET_RESOURCE_MIN_LOD:
+        {
+            struct wined3d_cs_set_resource_min_lod *op;
+
+            op = (struct wined3d_cs_set_resource_min_lod *)packet->data;
+            wined3d_resource_incref(op->resource);
             break;
         }
 

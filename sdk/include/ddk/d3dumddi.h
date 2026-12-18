@@ -3685,6 +3685,7 @@ typedef struct _D3DDDI_DEVICEFUNCS
     PFND3DDDI_PRESENTMULTIPLANEOVERLAY                  pfnPresentMultiPlaneOverlay;
 #endif // D3D_UMD_INTERFACE_VERSION
 #if (D3D_UMD_INTERFACE_VERSION >= D3D_UMD_INTERFACE_VERSION_WDDM1_3) // M1
+    void*                                               pfnReserved1;
     PFND3DDDI_FLUSH1                                    pfnFlush1;
     PFND3DDDI_CHECKCOUNTERINFO                          pfnCheckCounterInfo;
     PFND3DDDI_CHECKCOUNTER                              pfnCheckCounter;

@@ -621,16 +621,44 @@ GpStatus WINGDIPAPI GdipGetFontHeightGivenDPI(GDIPCONST GpFont *font, REAL dpi, 
 static INT CALLBACK is_font_installed_proc(const LOGFONTW *elf,
                             const TEXTMETRICW *ntm, DWORD type, LPARAM lParam)
 {
-    const ENUMLOGFONTW *elfW = (const ENUMLOGFONTW *)elf;
     LOGFONTW *lf = (LOGFONTW *)lParam;
 
     if (type & RASTER_FONTTYPE)
         return 1;
 
     *lf = *elf;
-    /* replace substituted font name by a real one */
-    lstrcpynW(lf->lfFaceName, elfW->elfFullName, LF_FACESIZE);
     return 0;
+}
+
+static GpFontFamily *find_installed_family(GpFontCollection *collection, const WCHAR *name)
+{
+    int i;
+
+    for (i = 0; i < collection->count; i++)
+        if (!wcsicmp(name, collection->FontFamilies[i]->FamilyName))
+            return collection->FontFamilies[i];
+    return NULL;
+}
+
+/* the name of a substituted font is not an installed family, its outline metrics name the real one */
+static GpFontFamily *find_substituted_family(GpFontCollection *collection, HDC hdc, const LOGFONTW *lf)
+{
+    HFONT hfont = CreateFontIndirectW(lf), oldfont;
+    GpFontFamily *found = NULL;
+    OUTLINETEXTMETRICW *otm;
+    UINT size;
+
+    if (!hfont)
+        return NULL;
+    oldfont = SelectObject(hdc, hfont);
+    size = GetOutlineTextMetricsW(hdc, 0, NULL);
+    otm = size ? malloc(size) : NULL;
+    if (otm && GetOutlineTextMetricsW(hdc, size, otm))
+        found = find_installed_family(collection, (WCHAR *)((BYTE *)otm + (ULONG_PTR)otm->otmpFamilyName));
+    free(otm);
+    SelectObject(hdc, oldfont);
+    DeleteObject(hfont);
+    return found;
 }
 
 struct font_metrics
@@ -715,8 +743,8 @@ GpStatus WINGDIPAPI GdipCreateFontFamilyFromName(GDIPCONST WCHAR *name,
 {
     HDC hdc;
     LOGFONTW lf;
+    GpFontFamily *found;
     GpStatus status;
-    int i;
 
     TRACE("%s, %p %p\n", debugstr_w(name), collection, family);
 
@@ -735,14 +763,13 @@ GpStatus WINGDIPAPI GdipCreateFontFamilyFromName(GDIPCONST WCHAR *name,
 
     if (!EnumFontFamiliesW(hdc, name, is_font_installed_proc, (LPARAM)&lf))
     {
-        for (i = 0; i < collection->count; i++)
+        found = find_installed_family(collection, lf.lfFaceName);
+        if (!found)
+            found = find_substituted_family(collection, hdc, &lf);
+        if (found)
         {
-            if (!wcsicmp(lf.lfFaceName, collection->FontFamilies[i]->FamilyName))
-            {
-                status = GdipCloneFontFamily(collection->FontFamilies[i], family);
-                TRACE("<-- %p\n", *family);
-                break;
-            }
+            status = GdipCloneFontFamily(found, family);
+            TRACE("<-- %p\n", *family);
         }
     }
 

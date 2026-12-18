@@ -421,6 +421,17 @@ enum vkd3d_shader_compile_option_name
      * \since 2.0
      */
     VKD3D_SHADER_COMPILE_OPTION_DENORMAL_MODE_F64 = 0x00000010,
+    /**
+     * The geometry shader output stream that is sent to the rasteriser.
+     * System values written to any other stream are passed through like
+     * ordinary values. The default is stream 0.
+     */
+    VKD3D_SHADER_COMPILE_OPTION_RASTERISED_STREAM = 0x00000011,
+    /**
+     * If nonzero, clip and cull distances that a shader reads are ordinary
+     * inputs, at the location of their register.
+     */
+    VKD3D_SHADER_COMPILE_OPTION_ORDINARY_DISTANCE_INPUTS = 0x00000012,
 
     VKD3D_FORCE_32_BIT_ENUM(VKD3D_SHADER_COMPILE_OPTION_NAME),
 };

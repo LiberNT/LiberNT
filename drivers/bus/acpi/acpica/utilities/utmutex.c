@@ -89,6 +89,12 @@ AcpiUtMutexInitialize (
         return_ACPI_STATUS (Status);
     }
 
+    Status = AcpiOsCreateSemaphore (ACPI_UINT32_MAX, 0, &AcpiGbl_NotifyDrainSemaphore);
+    if (ACPI_FAILURE (Status))
+    {
+        return_ACPI_STATUS (Status);
+    }
+
     /* Mutex for _OSI support */
 
     Status = AcpiOsCreateMutex (&AcpiGbl_OsiMutex);
@@ -147,6 +153,7 @@ AcpiUtMutexTerminate (
     AcpiOsDeleteLock (AcpiGbl_HardwareLock);
     AcpiOsDeleteLock (AcpiGbl_ReferenceCountLock);
     AcpiOsDeleteLock (AcpiGbl_NotifyLock);
+    (void) AcpiOsDeleteSemaphore (AcpiGbl_NotifyDrainSemaphore);
 
     /* Delete the reader/writer lock */
 

@@ -1109,14 +1109,13 @@ static BSTR build_relpath( const struct view *view, UINT table_index, UINT resul
 {
     BSTR class, proplist, ret = NULL;
     struct table *table = view->table[table_index];
-    UINT row = view->result[result_index];
     UINT num_keys, len;
 
     if (view->proplist) return NULL;
 
     if (!(class = SysAllocString( view->table[table_index]->name ))) return NULL;
-    if (!(num_keys = count_key_columns( table ))) return class;
-    if (!(proplist = build_proplist( table, row, num_keys, &len ))) goto done;
+    if (!view->result_count || !(num_keys = count_key_columns( table ))) return class;
+    if (!(proplist = build_proplist( table, view->result[result_index], num_keys, &len ))) goto done;
 
     len += lstrlenW( L"%s.%s" ) + SysStringLen( class );
     if (!(ret = SysAllocStringLen( NULL, len ))) goto done;
@@ -1198,7 +1197,7 @@ static HRESULT get_system_propval( const struct view *view, UINT table_index, UI
         if (ret)
         {
             V_VT( ret ) = VT_I4;
-            V_I4( ret ) = WBEM_GENUS_INSTANCE; /* FIXME */
+            V_I4( ret ) = view->result_count ? WBEM_GENUS_INSTANCE : WBEM_GENUS_CLASS;
         }
         if (type) *type = CIM_SINT32;
         return S_OK;
@@ -1507,10 +1506,16 @@ HRESULT get_propval( const struct view *view, UINT index, const WCHAR *name, VAR
         if ((table->columns[column].type & COL_FLAG_NULLABLE) && val == WBEMPROX_NULL_UINT32)
             vartype = VT_NULL;
         break;
-    case CIM_SINT8:
-    case CIM_UINT8:
-    case CIM_SINT16:
     case CIM_UINT16:
+        if ((table->columns[column].type & COL_FLAG_NULLABLE) && val == WBEMPROX_NULL_UINT16)
+            vartype = VT_NULL;
+        break;
+    case CIM_UINT8:
+        if ((table->columns[column].type & COL_FLAG_NULLABLE) && val == WBEMPROX_NULL_UINT8)
+            vartype = VT_NULL;
+        break;
+    case CIM_SINT8:
+    case CIM_SINT16:
     case CIM_SINT32:
     case CIM_REAL32:
         break;

@@ -30,6 +30,9 @@ typedef struct {
     IOleWindow IOleWindow_iface;
     IEnumVARIANT IEnumVARIANT_iface;
     IServiceProvider IServiceProvider_iface;
+#ifdef __REACTOS__
+    IAccIdentity IAccIdentity_iface;
+#endif
 
     LONG ref;
 
@@ -57,6 +60,10 @@ static HRESULT WINAPI Window_QueryInterface(IAccessible *iface, REFIID riid, voi
         *ppv = &This->IEnumVARIANT_iface;
     }else if(IsEqualIID(riid, &IID_IServiceProvider)) {
         *ppv = &This->IServiceProvider_iface;
+#ifdef __REACTOS__
+    }else if(IsEqualIID(riid, &IID_IAccIdentity)) {
+        *ppv = &This->IAccIdentity_iface;
+#endif
     }else {
         WARN("no interface: %s\n", debugstr_guid(riid));
         *ppv = NULL;
@@ -512,6 +519,46 @@ static const struct win_class_data classes[] = {
     {NULL}
 };
 
+#ifdef __REACTOS__
+static inline Window* impl_from_Window_AccIdentity(IAccIdentity *iface)
+{
+    return CONTAINING_RECORD(iface, Window, IAccIdentity_iface);
+}
+
+static HRESULT WINAPI WindowAccIdentity_QueryInterface(IAccIdentity *iface, REFIID riid, void **ppv)
+{
+    Window *This = impl_from_Window_AccIdentity(iface);
+    return IAccessible_QueryInterface(&This->IAccessible_iface, riid, ppv);
+}
+
+static ULONG WINAPI WindowAccIdentity_AddRef(IAccIdentity *iface)
+{
+    Window *This = impl_from_Window_AccIdentity(iface);
+    return IAccessible_AddRef(&This->IAccessible_iface);
+}
+
+static ULONG WINAPI WindowAccIdentity_Release(IAccIdentity *iface)
+{
+    Window *This = impl_from_Window_AccIdentity(iface);
+    return IAccessible_Release(&This->IAccessible_iface);
+}
+
+static HRESULT WINAPI WindowAccIdentity_GetIdentityString(IAccIdentity *iface, DWORD child_id, BYTE **str, DWORD *len)
+{
+    Window *This = impl_from_Window_AccIdentity(iface);
+
+    TRACE("(%p)->(%lu %p %p)\n", This, child_id, str, len);
+    return acc_compose_hwnd_identity(This->hwnd, OBJID_WINDOW, child_id, str, len);
+}
+
+static const IAccIdentityVtbl WindowAccIdentityVtbl = {
+    WindowAccIdentity_QueryInterface,
+    WindowAccIdentity_AddRef,
+    WindowAccIdentity_Release,
+    WindowAccIdentity_GetIdentityString
+};
+
+#endif
 HRESULT create_window_object(HWND hwnd, const IID *iid, void **obj)
 {
     Window *window;
@@ -530,6 +577,9 @@ HRESULT create_window_object(HWND hwnd, const IID *iid, void **obj)
     window->IOleWindow_iface.lpVtbl = &WindowOleWindowVtbl;
     window->IEnumVARIANT_iface.lpVtbl = &WindowEnumVARIANTVtbl;
     window->IServiceProvider_iface.lpVtbl = &WindowServiceProviderVtbl;
+#ifdef __REACTOS__
+    window->IAccIdentity_iface.lpVtbl = &WindowAccIdentityVtbl;
+#endif
     window->ref = 1;
     window->hwnd = hwnd;
 

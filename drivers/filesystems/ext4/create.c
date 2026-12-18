@@ -478,7 +478,7 @@ Ext4CreateWorker(
     BOOLEAN ById = BooleanFlagOn(Options, FILE_OPEN_BY_FILE_ID);
     UNICODE_STRING Prefix = RTL_CONSTANT_STRING(L"");
     UNICODE_STRING OpenedName, LeafName = RTL_CONSTANT_STRING(L"");
-    BOOLEAN TrailingSlash = FALSE, Created = FALSE;
+    BOOLEAN TrailingSlash = FALSE, Created = FALSE, Replaced, WriterLocked = FALSE;
     ULONG_PTR Result = FILE_OPENED;
     PEXT4_FCB Fcb = NULL;
     PEXT4_CCB Ccb;
@@ -644,13 +644,22 @@ Ext4CreateWorker(
         }
     }
 
+    Replaced = (Result == FILE_OVERWRITTEN || Result == FILE_SUPERSEDED);
+    if (NT_SUCCESS(Status) && !Fcb->Directory && (Replaced || (Access & (FILE_WRITE_DATA | FILE_APPEND_DATA))))
+    {
+        ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+        WriterLocked = TRUE;
+        if ((Result == FILE_OVERWRITTEN || (Access & FILE_WRITE_DATA)) &&
+            !MmFlushImageSection(&Fcb->SectionObjectPointers, MmFlushForWrite))
+            Status = STATUS_SHARING_VIOLATION;
+    }
     if (NT_SUCCESS(Status) && Fcb->OpenHandles != 0)
     {
-        ACCESS_MASK ShareCheck = Access | ((Result == FILE_OVERWRITTEN || Result == FILE_SUPERSEDED) ? FILE_WRITE_DATA : 0);
+        ACCESS_MASK ShareCheck = Access | (Replaced ? FILE_WRITE_DATA : 0);
 
         Status = IoCheckShareAccess(ShareCheck, Stack->Parameters.Create.ShareAccess, FileObject, &Fcb->ShareAccess, FALSE);
     }
-    if (NT_SUCCESS(Status) && (Result == FILE_OVERWRITTEN || Result == FILE_SUPERSEDED))
+    if (NT_SUCCESS(Status) && Replaced)
         Status = Ext4Overwrite(Fcb, FileObject);
 
     Ccb = NULL;
@@ -676,6 +685,7 @@ Ext4CreateWorker(
 
     if (!NT_SUCCESS(Status))
     {
+        if (WriterLocked) ExReleaseResourceLite(&Fcb->MainResource);
         if (Walk.Expanded != NULL) ExFreePoolWithTag(Walk.Expanded, TAG_EXT4);
         Ext4DropFcb(Vcb, Fcb);
         return Status;
@@ -685,6 +695,7 @@ Ext4CreateWorker(
         IoUpdateShareAccess(FileObject, &Fcb->ShareAccess);
     else
         IoSetShareAccess(Access, Stack->Parameters.Create.ShareAccess, FileObject, &Fcb->ShareAccess);
+    if (WriterLocked) ExReleaseResourceLite(&Fcb->MainResource);
 
     if (!TargetDirectory && !ById)
     {

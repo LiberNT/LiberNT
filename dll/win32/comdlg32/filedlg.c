@@ -629,6 +629,88 @@ static void init_filedlg_infoA(OPENFILENAMEA *ofn, FileOpenDlgInfos *info)
     free(ofnW.lpstrFile);
 }
 
+#ifdef __REACTOS__
+/* The initial file name must end in a name, without an empty component, an invalid character or a wildcard folder */
+static BOOL FILEDLG95_IsValidInitialFile(const WCHAR *path)
+{
+    const WCHAR *p = path;
+    const WCHAR *next;
+    BOOL unc = FALSE, wildcard = FALSE;
+    int separators = 0, length = 0;
+
+    if (!*p)
+        return TRUE;
+
+    if (p[1] == ':')
+    {
+        if (!((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')))
+            return FALSE;
+        p += 2;
+    }
+
+    if (*p == '\\')
+    {
+        if (p[1] == '.')
+        {
+            if (!p[2])
+                return FALSE;
+            p += (p[2] == '\\') ? 3 : 1;
+        }
+        else if (p[1] == '\\')
+        {
+            p += 2;
+            unc = TRUE;
+            separators = -1;
+        }
+        else
+        {
+            p++;
+        }
+    }
+    else if (*p == '.')
+    {
+        next = p + 1;
+        if (*next == '.')
+            next++;
+        if (!*next)
+            return FALSE;
+        if (*next != '\\')
+            return TRUE;
+        p = next + 1;
+    }
+
+    if (!*p)
+        return FALSE;
+
+    while (*p)
+    {
+        if (*p < 0x20 || *p == '"' || *p == ':' || *p == '<' || *p == '|' || *p == '/')
+            return FALSE;
+
+        if (*p == '\\')
+        {
+            separators++;
+            if (wildcard || !length)
+                return FALSE;
+            p++;
+            if (!separators && !*p)
+                return FALSE;
+            length = 0;
+            continue;
+        }
+
+        if (*p == '*' || *p == '?')
+            wildcard = TRUE;
+        length++;
+        p = CharNextW(p);
+    }
+
+    if (separators < 0 || (unc && !separators))
+        return FALSE;
+    return length != 0;
+}
+#endif
+
 /***********************************************************************
  *      GetFileDialog95
  *
@@ -639,6 +721,17 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
     WCHAR *current_dir = NULL;
     unsigned int i;
     BOOL ret;
+#ifdef __REACTOS__
+    BOOL valid = TRUE;
+
+    if (!(info->ofnInfos->Flags & OFN_NOVALIDATE) && info->filename && *info->filename)
+    {
+        PathRemoveBlanksW(info->filename);
+        valid = FILEDLG95_IsValidInitialFile(info->filename);
+        if (!valid)
+            COMDLG32_SetCommDlgExtendedError(FNERR_INVALIDFILENAME);
+    }
+#endif
 
     /* save current directory */
     if (info->ofnInfos->Flags & OFN_NOCHANGEDIR)
@@ -647,6 +740,15 @@ static BOOL GetFileDialog95(FileOpenDlgInfos *info, UINT dlg_type)
         GetCurrentDirectoryW(MAX_PATH, current_dir);
     }
 
+#ifdef __REACTOS__
+    if (!valid)
+        dlg_type = 0;
+#endif
+#ifdef __REACTOS__
+    if ((dlg_type == OPEN_DIALOG || dlg_type == SAVE_DIALOG) && FILEDLG_UseItemDialog(info->ofnInfos))
+        ret = FILEDLG_ItemDialog(info, dlg_type == SAVE_DIALOG);
+    else
+#endif
     switch (dlg_type)
     {
     case OPEN_DIALOG:
@@ -1392,6 +1494,7 @@ static LRESULT FILEDLG95_OnWMSize(HWND hwnd, WPARAM wParam)
                             SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER);
                     break;
 #endif
+#ifndef __REACTOS__
                 /* not resized in windows. Since wine uses this invisible control
                  * to size the browser view it needs to be resized */
                 case IDC_SHELLSTATIC:
@@ -1400,6 +1503,7 @@ static LRESULT FILEDLG95_OnWMSize(HWND hwnd, WPARAM wParam)
                             rc.bottom - rc.top + chgy,
                             SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
                     break;
+#endif
                 case IDC_TOOLBARPLACES:
                     DeferWindowPos( hdwp, ctrl, NULL, 0, 0, rc.right - rc.left, rc.bottom - rc.top + chgy,
                                     SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER);
@@ -3369,8 +3473,14 @@ BOOL FILEDLG95_OnOpen(HWND hwnd)
 
         /* Check that the size of the file does not exceed buffer size.
              (Allow for extra \0 if OFN_MULTISELECT is set.) */
+#ifdef __REACTOS__
+        if(!fodInfos->ofnInfos->lpstrFile ||
+           lstrlenW(lpstrPathAndFile) < fodInfos->ofnInfos->nMaxFile -
+            ((fodInfos->ofnInfos->Flags & OFN_ALLOWMULTISELECT) ? 1 : 0))
+#else
         if(lstrlenW(lpstrPathAndFile) < fodInfos->ofnInfos->nMaxFile -
             ((fodInfos->ofnInfos->Flags & OFN_ALLOWMULTISELECT) ? 1 : 0))
+#endif
         {
 
           /* fill destination buffer */

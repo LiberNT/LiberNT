@@ -43,6 +43,9 @@
 #define PLUGPLAY_REGKEY_DRIVER              2
 #endif
 
+/* Whether a member of a descriptor lies in front of the end of the buffer */
+#define IS_FIELD_PRESENT(Descriptor, Field, End) ((ULONG_PTR)&(Descriptor)->Field + sizeof((Descriptor)->Field) <= (End))
+
 NTSTATUS NTAPI
 DriverEntry(PDRIVER_OBJECT DriverObject,
             PUNICODE_STRING RegistryPath)
@@ -498,6 +501,10 @@ USBD_GetInterfaceLength(
     {
         CurrentDescriptor = (PUSB_INTERFACE_DESCRIPTOR)Current;
 
+        /* Windows gives no length at all for these */
+        if (!IS_FIELD_PRESENT(CurrentDescriptor, bDescriptorType, (ULONG_PTR)BufferEnd) || CurrentDescriptor->bLength == 0)
+            return 0;
+
         if ((CurrentDescriptor->bDescriptorType == USB_INTERFACE_DESCRIPTOR_TYPE) && (InterfaceFound))
             break;
         else if (CurrentDescriptor->bDescriptorType == USB_INTERFACE_DESCRIPTOR_TYPE)
@@ -727,7 +734,7 @@ USBD_ParseDescriptors(
     /* find next available descriptor */
     while(CommonDescriptor)
     {
-       if ((ULONG_PTR)CommonDescriptor >= ((ULONG_PTR)DescriptorBuffer + TotalLength))
+       if ((ULONG_PTR)CommonDescriptor + sizeof(*CommonDescriptor) > ((ULONG_PTR)DescriptorBuffer + TotalLength))
        {
            /* end reached */
            DPRINT("End reached %p\n", CommonDescriptor);
@@ -773,6 +780,7 @@ USBD_ParseConfigurationDescriptorEx(
     )
 {
     BOOLEAN Found;
+    ULONG_PTR End = (ULONG_PTR)ConfigurationDescriptor + ConfigurationDescriptor->wTotalLength;
     PUSB_INTERFACE_DESCRIPTOR InterfaceDescriptor;
 
     /* set to start position */
@@ -800,7 +808,7 @@ USBD_ParseConfigurationDescriptorEx(
        /* is there an interface number provided */
        if(InterfaceNumber != -1)
        {
-          if(InterfaceNumber != InterfaceDescriptor->bInterfaceNumber)
+          if(!IS_FIELD_PRESENT(InterfaceDescriptor, bInterfaceNumber, End) || InterfaceNumber != InterfaceDescriptor->bInterfaceNumber)
           {
               /* interface number does not match */
               Found = FALSE;
@@ -810,7 +818,7 @@ USBD_ParseConfigurationDescriptorEx(
        /* is there an alternate setting provided */
        if(AlternateSetting != -1)
        {
-          if(AlternateSetting != InterfaceDescriptor->bAlternateSetting)
+          if(!IS_FIELD_PRESENT(InterfaceDescriptor, bAlternateSetting, End) || AlternateSetting != InterfaceDescriptor->bAlternateSetting)
           {
               /* alternate setting does not match */
               Found = FALSE;
@@ -820,7 +828,7 @@ USBD_ParseConfigurationDescriptorEx(
        /* match on interface class */
        if(InterfaceClass != -1)
        {
-          if(InterfaceClass != InterfaceDescriptor->bInterfaceClass)
+          if(!IS_FIELD_PRESENT(InterfaceDescriptor, bInterfaceClass, End) || InterfaceClass != InterfaceDescriptor->bInterfaceClass)
           {
               /* no match with interface class criteria */
               Found = FALSE;
@@ -830,7 +838,7 @@ USBD_ParseConfigurationDescriptorEx(
        /* match on interface sub class */
        if(InterfaceSubClass != -1)
        {
-          if(InterfaceSubClass != InterfaceDescriptor->bInterfaceSubClass)
+          if(!IS_FIELD_PRESENT(InterfaceDescriptor, bInterfaceSubClass, End) || InterfaceSubClass != InterfaceDescriptor->bInterfaceSubClass)
           {
               /* no interface sub class match */
               Found = FALSE;
@@ -840,7 +848,7 @@ USBD_ParseConfigurationDescriptorEx(
        /* interface protocol criteria */
        if(InterfaceProtocol != -1)
        {
-          if(InterfaceProtocol != InterfaceDescriptor->bInterfaceProtocol)
+          if(!IS_FIELD_PRESENT(InterfaceDescriptor, bInterfaceProtocol, End) || InterfaceProtocol != InterfaceDescriptor->bInterfaceProtocol)
           {
               /* no interface protocol match */
               Found = FALSE;
@@ -853,8 +861,11 @@ USBD_ParseConfigurationDescriptorEx(
            return InterfaceDescriptor;
        }
 
-       /* sanity check */
-       ASSERT(InterfaceDescriptor->bLength);
+       if (InterfaceDescriptor->bLength == 0)
+       {
+           /* invalid usb descriptor */
+           break;
+       }
 
        /* move to next descriptor */
        InterfaceDescriptor = (PUSB_INTERFACE_DESCRIPTOR)((ULONG_PTR)InterfaceDescriptor + InterfaceDescriptor->bLength);

@@ -22,6 +22,7 @@
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -342,7 +343,7 @@ CNewMenu::LoadAllItems()
     return (m_pItems != NULL);
 }
 
-static HBITMAP
+HBITMAP
 CreateMenuItemBitmap(HICON hIcon)
 {
     const INT cx = GetSystemMetrics(SM_CXSMICON), cy = GetSystemMetrics(SM_CYSMICON);
@@ -768,6 +769,7 @@ CNewMenu::QueryContextMenu(HMENU hMenu,
 
     if (!InsertMenuItemW(hMenu, indexMenu, TRUE, &mii))
         return E_FAIL;
+    ShellFrame::SetMenuGlyph(hMenu, min(indexMenu, (UINT)GetMenuItemCount(hMenu) - 1), TRUE, L"add_circle_16_regular");
 
     return MAKE_HRESULT(SEVERITY_SUCCESS, 0, m_idCmdLast - idCmdFirst + 1);
 }
@@ -778,6 +780,8 @@ CNewMenu::InvokeCommand(LPCMINVOKECOMMANDINFO lpici)
 {
     HRESULT hr = E_FAIL;
 
+    if (!IS_INTRESOURCE(lpici->lpVerb))
+        return lstrcmpiA(lpici->lpVerb, CMDSTR_NEWFOLDERA) ? E_INVALIDARG : CreateNewFolder(lpici);
     if (m_idCmdFirst + LOWORD(lpici->lpVerb) == m_idCmdFolder)
     {
         hr = CreateNewFolder(lpici);
@@ -801,10 +805,20 @@ CNewMenu::GetCommandString(UINT_PTR idCmd,
                            LPSTR pszName,
                            UINT cchMax)
 {
-    FIXME("%p %lu %u %p %p %u\n", this,
-          idCmd, uType, pwReserved, pszName, cchMax );
-
-    return E_NOTIMPL;
+    if (idCmd != 0 || !m_hSubMenu)
+        return E_NOTIMPL;
+    switch (uType)
+    {
+    case GCS_VALIDATEA:
+    case GCS_VALIDATEW:
+        return S_OK;
+    case GCS_VERBA:
+        return StringCchCopyA(pszName, cchMax, "New");
+    case GCS_VERBW:
+        return StringCchCopyW((LPWSTR)pszName, cchMax, L"New");
+    default:
+        return E_NOTIMPL;
+    }
 }
 
 HRESULT
