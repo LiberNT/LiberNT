@@ -91,6 +91,12 @@ F2fsReadFile(
 #define F2FS_CP_COMPACT_SUM_FLAG	0x00000004u
 #define F2FS_CP_LARGE_NAT_BITMAP_FLAG	0x00000400u
 
+#define F2FS_MIN_CHKSUM_OFFSET		192u
+#define F2FS_CP_PAYLOAD_OFF		1664u
+/* The NAT version bitmap is one bit per NAT block; this bounds the copy the
+   probe will allocate (1 MiB covers volumes well beyond any boot device). */
+#define F2FS_MAX_NAT_BITMAP_BYTES	(1024u * 1024u)
+
 #define F2FS_FT_UNKNOWN			0u
 #define F2FS_FT_REG_FILE		1u
 #define F2FS_FT_DIR			2u
@@ -129,6 +135,7 @@ struct f2fs_volume {
 	uint32_t segment_count_nat;
 	uint32_t sit_bitmap_bytesize;
 	uint32_t nat_bitmap_bytesize;
+	uint32_t cp_payload;
 	uint64_t block_count;
 	uint64_t checkpoint_ver;
 	uint32_t ckpt_flags;		
@@ -137,7 +144,10 @@ struct f2fs_volume {
 	uint32_t feature;
 
 	
-	uint8_t nat_bitmap[64];
+	/* nat_bitmap_bytesize bytes, allocated by f2fs_probe; NULL when the
+	   volume has no NAT blocks.  Sized from the checkpoint, not a fixed
+	   buffer: real volumes need hundreds of bytes to several KiB. */
+	uint8_t *nat_bitmap;
 
 	
 	struct {
