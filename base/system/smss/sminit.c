@@ -35,7 +35,6 @@ PVOID SmpInitLastCall;
 
 SECURITY_DESCRIPTOR SmpPrimarySDBody, SmpLiberalSDBody, SmpKnownDllsSDBody;
 SECURITY_DESCRIPTOR SmpApiPortSDBody;
-PACL SmpApiPortSacl;
 PISECURITY_DESCRIPTOR SmpPrimarySecurityDescriptor, SmpLiberalSecurityDescriptor;
 PISECURITY_DESCRIPTOR SmpKnownDllsSecurityDescriptor, SmpApiPortSecurityDescriptor;
 
@@ -1132,21 +1131,36 @@ SmpCreateSecurityDescriptors(IN BOOLEAN InitialCall)
                                               FALSE);
         ASSERT(NT_SUCCESS(Status));
         {
-            SID_IDENTIFIER_AUTHORITY LabelAuthority = {SECURITY_MANDATORY_LABEL_AUTHORITY};
-            PSID UntrustedSid = NULL;
-            ULONG SaclSize;
+            SID UntrustedSid = {SID_REVISION, 1, {SECURITY_MANDATORY_LABEL_AUTHORITY},
+                                {SECURITY_MANDATORY_UNTRUSTED_RID}};
+            ULONG SaclSize = sizeof(ACL) + FIELD_OFFSET(SYSTEM_MANDATORY_LABEL_ACE, SidStart) + sizeof(SID);
+            PACL Sacl = RtlAllocateHeap(SmpHeap, 0, SaclSize);
 
-            Status = RtlAllocateAndInitializeSid(&LabelAuthority, 1, SECURITY_MANDATORY_UNTRUSTED_RID,
-                                                 0, 0, 0, 0, 0, 0, 0, &UntrustedSid);
-            ASSERT(NT_SUCCESS(Status));
-            SaclSize = sizeof(ACL) + sizeof(SYSTEM_MANDATORY_LABEL_ACE) + RtlLengthSid(UntrustedSid);
-            SmpApiPortSacl = RtlAllocateHeap(SmpHeap, 0, SaclSize);
-            ASSERT(SmpApiPortSacl);
-            RtlCreateAcl(SmpApiPortSacl, SaclSize, ACL_REVISION);
-            RtlAddMandatoryAce(SmpApiPortSacl, ACL_REVISION, 0, UntrustedSid,
-                               SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
-            Status = RtlSetSaclSecurityDescriptor(SmpApiPortSecurityDescriptor, TRUE, SmpApiPortSacl, FALSE);
-            ASSERT(NT_SUCCESS(Status));
+            if (!Sacl)
+                return STATUS_NO_MEMORY;
+            Status = RtlCreateAcl(Sacl, SaclSize, ACL_REVISION);
+            if (NT_SUCCESS(Status))
+            {
+                Status = RtlAddMandatoryAce(Sacl,
+                                            ACL_REVISION,
+                                            0,
+                                            &UntrustedSid,
+                                            SYSTEM_MANDATORY_LABEL_ACE_TYPE,
+                                            SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
+            }
+            if (NT_SUCCESS(Status))
+            {
+                Status = RtlSetSaclSecurityDescriptor(SmpApiPortSecurityDescriptor,
+                                                      TRUE,
+                                                      Sacl,
+                                                      FALSE);
+            }
+            if (!NT_SUCCESS(Status))
+            {
+                RtlFreeHeap(SmpHeap, 0, Sacl);
+                return Status;
+            }
+            ASSERT(Sacl->AceCount == 1);
         }
     }
 

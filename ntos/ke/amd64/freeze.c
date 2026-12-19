@@ -341,6 +341,8 @@ KiFreezeIfRequested(VOID)
 
         KiFreezeWaitForThaw(CurrentPrcb);
 
+        KiRestoreProcessorControlState(&CurrentPrcb->ProcessorState);
+
         CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_RUNNING;
     }
     KeRestoreInterrupts(Enable);
@@ -506,6 +508,8 @@ KxFreezeExecution(VOID)
 
     KiNoteFreezeEpoch();
 
+    KiSaveProcessorControlState(&CurrentPrcb->ProcessorState);
+
     CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_OWNER | IPI_FROZEN_FLAG_ACTIVE;
 
     /* No processor becomes active between the snapshot and the thaw */
@@ -637,6 +641,8 @@ KxThawExecution(VOID)
 
     if (KiFreezeFailureRequiresReturn(CurrentPrcb))
         return;
+
+    KiRestoreProcessorControlState(&CurrentPrcb->ProcessorState);
 
     CurrentPrcb->IpiFrozen = IPI_FROZEN_STATE_RUNNING;
 

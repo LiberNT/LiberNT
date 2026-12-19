@@ -11,6 +11,7 @@
 #include <winsvc.h>
 #include <setupapi.h>
 #include <cfgmgr32.h>
+#include <d3dkmthk.h>
 #include "DxgkPowerStart.h"
 
 static const GUID TestClass = {0x4d36e968, 0xe325, 0x11ce, {0xbf, 0xc1, 0x08, 0x00, 0x2b, 0xe1, 0x03, 0x18}};
@@ -197,6 +198,184 @@ static BOOL TestRequest(SC_HANDLE Manager, DWORD Request)
         CloseHandle(Shared);
     DeleteMiniportService(Manager);
     return Removed;
+}
+
+typedef NTSTATUS (APIENTRY *PFN_OPEN_ADAPTER)(D3DKMT_OPENADAPTERFROMDEVICENAME *);
+typedef NTSTATUS (APIENTRY *PFN_QUERY_ADAPTER_INFO)(const D3DKMT_QUERYADAPTERINFO *);
+typedef NTSTATUS (APIENTRY *PFN_CLOSE_ADAPTER)(const D3DKMT_CLOSEADAPTER *);
+
+static const GUID DisplayAdapterInterface = {0x5b45201d, 0xf2f2, 0x4f3b, {0x85, 0xbb, 0x30, 0xff, 0x1f, 0x95, 0x35, 0x99}};
+static const GUID DisplayArrivalInterface = {0x1ca05180, 0xa699, 0x450a, {0x9a, 0x0c, 0xde, 0x4f, 0xbe, 0x3d, 0xdd, 0x89}};
+
+static PWSTR GetAdapterInterface(DEVINST Adapter, const GUID *Class)
+{
+    WCHAR InstanceId[MAX_DEVICE_ID_LEN];
+    ULONG Length = 0;
+    PWSTR List;
+    CONFIGRET Result;
+
+    Result = CM_Get_Device_IDW(Adapter, InstanceId, RTL_NUMBER_OF(InstanceId), 0);
+    ok_eq_ulong(Result, (CONFIGRET)CR_SUCCESS);
+    if (Result != CR_SUCCESS)
+        return NULL;
+
+    ok_eq_ulong(CM_Get_Device_Interface_List_SizeW(&Length, (LPGUID)Class, InstanceId,
+                                                   CM_GET_DEVICE_INTERFACE_LIST_PRESENT), CR_SUCCESS);
+    ok(Length > 1, "The adapter has no interface of the class\n");
+    if (Length <= 1)
+        return NULL;
+    List = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Length * sizeof(WCHAR));
+    if (!List)
+        return NULL;
+    if (CM_Get_Device_Interface_ListW((LPGUID)Class, InstanceId, List, Length,
+                                      CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS)
+    {
+        HeapFree(GetProcessHeap(), 0, List);
+        return NULL;
+    }
+    return List;
+}
+
+static VOID QueryLeavesDriverCaps(PFN_QUERY_ADAPTER_INFO QueryAdapterInfo, D3DKMT_HANDLE Adapter,
+                                  KMTQUERYADAPTERINFOTYPE Type, PVOID Data, UINT Size)
+{
+    D3DKMT_QUERYADAPTERINFO Query;
+    DWORD Before, After;
+    NTSTATUS Status;
+
+    RtlZeroMemory(&Query, sizeof(Query));
+    Query.hAdapter = Adapter;
+    Query.Type = Type;
+    Query.pPrivateDriverData = Data;
+    Query.PrivateDriverDataSize = Size;
+    Before = QueryStep(CAPS_VALUE_QUERIES);
+    Status = QueryAdapterInfo(&Query);
+    After = QueryStep(CAPS_VALUE_QUERIES);
+    ok(Status == STATUS_SUCCESS, "Query type %d returned 0x%08lx\n", Type, Status);
+    ok(After == Before, "Query type %d asked the miniport for its caps again: %lu queries before, %lu after\n",
+       Type, Before, After);
+}
+
+static VOID TestDriverCapsQueries(DEVINST Device)
+{
+    HMODULE Gdi = LoadLibraryW(L"win32u.dll");
+    PFN_OPEN_ADAPTER OpenAdapter;
+    PFN_QUERY_ADAPTER_INFO QueryAdapterInfo;
+    PFN_CLOSE_ADAPTER CloseAdapter;
+    D3DKMT_OPENADAPTERFROMDEVICENAME Open;
+    D3DKMT_CLOSEADAPTER Close;
+    D3DKMT_WDDM_1_2_CAPS Caps12;
+    D3DKMT_WDDM_1_3_CAPS Caps13;
+    PWSTR Interface;
+    NTSTATUS Status;
+
+    ok_eq_ulong(QueryStep(CAPS_VALUE_QUERIES), 1UL);
+    ok(Gdi != NULL, "Loading win32u failed: %lu\n", GetLastError());
+    if (!Gdi)
+        return;
+    OpenAdapter = (PFN_OPEN_ADAPTER)GetProcAddress(Gdi, "NtGdiDdDDIOpenAdapterFromDeviceName");
+    QueryAdapterInfo = (PFN_QUERY_ADAPTER_INFO)GetProcAddress(Gdi, "NtGdiDdDDIQueryAdapterInfo");
+    CloseAdapter = (PFN_CLOSE_ADAPTER)GetProcAddress(Gdi, "NtGdiDdDDICloseAdapter");
+    ok(OpenAdapter && QueryAdapterInfo && CloseAdapter, "win32u lacks the adapter functions\n");
+    Interface = GetAdapterInterface(Device, &DisplayAdapterInterface);
+    if (OpenAdapter && CloseAdapter && Interface)
+    {
+        RtlZeroMemory(&Open, sizeof(Open));
+        Open.pDeviceName = Interface;
+        Status = OpenAdapter(&Open);
+        ok_eq_hex(Status, STATUS_INVALID_PARAMETER);
+        if (NT_SUCCESS(Status))
+        {
+            Close.hAdapter = Open.hAdapter;
+            CloseAdapter(&Close);
+        }
+    }
+    if (Interface)
+        HeapFree(GetProcessHeap(), 0, Interface);
+    Interface = GetAdapterInterface(Device, &DisplayArrivalInterface);
+    if (OpenAdapter && QueryAdapterInfo && CloseAdapter && Interface)
+    {
+        RtlZeroMemory(&Open, sizeof(Open));
+        Open.pDeviceName = Interface;
+        Status = OpenAdapter(&Open);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status))
+        {
+            QueryLeavesDriverCaps(QueryAdapterInfo, Open.hAdapter, KMTQAITYPE_WDDM_1_2_CAPS, &Caps12, sizeof(Caps12));
+            QueryLeavesDriverCaps(QueryAdapterInfo, Open.hAdapter, KMTQAITYPE_WDDM_1_3_CAPS, &Caps13, sizeof(Caps13));
+            Close.hAdapter = Open.hAdapter;
+            Status = CloseAdapter(&Close);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+        }
+    }
+    if (Interface)
+        HeapFree(GetProcessHeap(), 0, Interface);
+    FreeLibrary(Gdi);
+}
+
+static VOID TestDriverCapsRestart(DEVINST Adapter)
+{
+    ULONG Status = 0, Problem = 0;
+    CONFIGRET Result;
+    LONG Error;
+
+    Result = CM_Disable_DevNode(Adapter, CM_DISABLE_UI_NOT_OK);
+    ok_eq_ulong(Result, (CONFIGRET)CR_SUCCESS);
+    if (Result != CR_SUCCESS)
+        return;
+
+    Result = CM_Get_DevNode_Status(&Status, &Problem, Adapter, 0);
+    ok_eq_ulong(Result, (CONFIGRET)CR_SUCCESS);
+    if (Result == CR_SUCCESS)
+    {
+        ok(!(Status & DN_STARTED), "Disabled adapter still started, status %lx\n", Status);
+        ok_eq_ulong(Problem, (ULONG)CM_PROB_DISABLED);
+    }
+    ok_eq_ulong(QueryStep(CAPS_VALUE_QUERIES), 1UL);
+    Error = RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, ServiceKey, CAPS_VALUE_QUERIES);
+    ok_eq_long(Error, ERROR_SUCCESS);
+
+    Result = CM_Enable_DevNode(Adapter, 0);
+    ok_eq_ulong(Result, (CONFIGRET)CR_SUCCESS);
+    if (Result != CR_SUCCESS)
+        return;
+
+    CheckStarted(Adapter);
+    TestDriverCapsQueries(Adapter);
+}
+
+START_TEST(DxgkDriverCapsOnce)
+{
+    static SP_DEVINFO_DATA Device;
+    static REMOVE_CONTEXT Remove;
+    BOOL Removed = TRUE;
+    SC_HANDLE Manager;
+    HDEVINFO Devices;
+
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_ALL_ACCESS);
+    ok(Manager != NULL, "OpenSCManager failed: %lu\n", GetLastError());
+    if (!Manager)
+        return;
+    Device.cbSize = sizeof(Device);
+    DeleteMiniportService(Manager);
+    Devices = SetupDiCreateDeviceInfoList(&TestClass, NULL);
+    ok(Devices != INVALID_HANDLE_VALUE, "SetupDiCreateDeviceInfoList failed: %lu\n", GetLastError());
+    if (Devices != INVALID_HANDLE_VALUE && CreateMiniportService(Manager, 0) && RegisterAdapter(Devices, &Device))
+    {
+        if (BindAndStart(Devices, &Device))
+        {
+            CheckStarted(Device.DevInst);
+            TestDriverCapsQueries(Device.DevInst);
+            TestDriverCapsRestart(Device.DevInst);
+        }
+        Remove.Devices = Devices;
+        Remove.Device = &Device;
+        Removed = RemoveAdapter(&Remove);
+    }
+    if (Devices != INVALID_HANDLE_VALUE && Removed)
+        SetupDiDestroyDeviceInfoList(Devices);
+    DeleteMiniportService(Manager);
+    CloseServiceHandle(Manager);
 }
 
 START_TEST(DxgkPowerStart)
