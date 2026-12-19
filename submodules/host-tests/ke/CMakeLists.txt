@@ -16,6 +16,14 @@ host_c_test(NAME ke.nx_policy SOURCE t_nx_policy.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.group_affinity_index SOURCE t_group_affinity_index.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.process_flags SOURCE t_process_flags.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.pnp_stack_drivers SOURCE t_pnp_stack_drivers.c COMPONENT ntoskrnl)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_placement.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/io/pnpmgr/pnpresource.c
+    FUNCTIONS IopRangeFits IopLastAlignedStart IopPreviousAlignedStart IopRequirementHasSinglePlacement)
+add_executable(io_pnp_boot_setting_placement t_pnp_boot_setting_placement.c
+    ${CMAKE_CURRENT_BINARY_DIR}/pnp_boot_placement.h)
+target_compile_options(io_pnp_boot_setting_placement PRIVATE -std=gnu11 -O1 -Wall -Wextra -Wno-unused-function)
+target_include_directories(io_pnp_boot_setting_placement PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME io.pnp_boot_setting_placement COMMAND io_pnp_boot_setting_placement)
 host_c_test(NAME kd.break_in_keyboard SOURCE t_kd_break_in.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.break_in_network SOURCE t_kd_net_break_in.c COMPONENT ntoskrnl)
 host_c_test(NAME ps.working_set_watch_query SOURCE t_working_set_watch_query.c COMPONENT ntoskrnl)
