@@ -12,14 +12,31 @@
 #define INTL_KEY L"Control Panel\\International"
 #define LIMIT 30000
 
-static void CheckFormats(PCWSTR Name, GEOID Country, LANGID Language)
+static void CheckFormats(PCWSTR Name, GEOID Country, LANGID Language, BOOL Initial)
 {
     WCHAR Current[LOCALE_NAME_MAX_LENGTH], Expected[128], Actual[128];
     SYSTEMTIME Date = { 2026, 12, 0, 19 };
     DWORD Size = sizeof(Current);
+    LONG Status = RegGetValueW(HKEY_CURRENT_USER, INTL_KEY, L"LocaleName", RRF_RT_REG_SZ, NULL, Current, &Size);
 
-    ok(RegGetValueW(HKEY_CURRENT_USER, INTL_KEY, L"LocaleName", RRF_RT_REG_SZ, NULL, Current, &Size) == ERROR_SUCCESS &&
-       !lstrcmpiW(Current, Name), "Saved locale does not match %ls\n", Name);
+    /* A new profile can have only the hexadecimal Locale. After a change require LocaleName. */
+    if (Initial && Status == ERROR_FILE_NOT_FOUND)
+    {
+        WCHAR Id[9], ExpectedId[9];
+        LCID Locale = LocaleNameToLCID(Name, 0);
+
+        wsprintfW(ExpectedId, L"%08lx", Locale);
+        Size = sizeof(Id);
+        Status = RegGetValueW(HKEY_CURRENT_USER, INTL_KEY, L"Locale", RRF_RT_REG_SZ, NULL, Id, &Size);
+        trace("Initial LocaleName absent, Locale %ls\n", Status ? L"(unavailable)" : Id);
+        ok(!Status && Locale && !lstrcmpiW(Id, ExpectedId),
+           "Initial Locale does not match %ls (status %ld)\n", Name, Status);
+    }
+    else
+    {
+        ok(!Status && !lstrcmpiW(Current, Name), "Saved LocaleName does not match %ls (status %ld)\n",
+           Name, Status);
+    }
     ok(GetUserGeoID(GEOCLASS_NATION) == Country, "Country changed\n");
     ok(GetUserDefaultUILanguage() == Language, "Display language changed\n");
     ok(GetDateFormatEx(Name, DATE_SHORTDATE, &Date, NULL, Expected, _countof(Expected), NULL) &&
@@ -34,7 +51,7 @@ static void CheckFormats(PCWSTR Name, GEOID Country, LANGID Language)
     trace("Profile %ls, current API LCID %lx\n", Name, GetUserDefaultLCID());
 }
 
-static void FreshProcess(PCWSTR Name, GEOID Country, LANGID Language)
+static void FreshProcess(PCWSTR Name, GEOID Country, LANGID Language, BOOL Initial)
 {
     WCHAR Path[MAX_PATH], Command[2 * MAX_PATH];
     STARTUPINFOW Startup = { sizeof(Startup) };
@@ -42,7 +59,8 @@ static void FreshProcess(PCWSTR Name, GEOID Country, LANGID Language)
     DWORD Exit = 1;
 
     GetModuleFileNameW(NULL, Path, _countof(Path));
-    wsprintfW(Command, L"\"%s\" RegionalFormat read %s %ld %u", Path, Name, Country, Language);
+    wsprintfW(Command, L"\"%s\" RegionalFormat %s %s %ld %u", Path,
+              Initial ? L"initial" : L"read", Name, Country, Language);
     if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
     {
         ok(FALSE, "Could not launch probe: %lu\n", GetLastError());
@@ -169,7 +187,7 @@ static void ExercisePicker(void)
     PROCESS_INFORMATION Info;
     HWND Window = NULL, Combo, Menu;
     HWINEVENTHOOK Hook = NULL;
-    int Initial, Target, Count, Paged;
+    int Initial, Target, Count, Paged, Restored;
     RECT Bounds;
     MONITORINFO Monitor = { sizeof(Monitor) };
     GEOID Country = GetUserGeoID(GEOCLASS_NATION);
@@ -249,12 +267,14 @@ static void ExercisePicker(void)
         ok(FALSE, "Missing selector after failed write\n");
         goto done;
     }
-    ok(SendMessageW(Combo, CB_GETCURSEL, 0, 0) == Initial, "Saved choice was not restored\n");
+    Restored = SendMessageW(Combo, CB_GETCURSEL, 0, 0);
+    ok(Restored == Initial, "Saved choice was not restored: initial %d, restored %d, target %d\n",
+       Initial, Restored, Target);
     Pick(Combo, Target);
     ok(WaitForEvent(FALSE), "Retry did not rebuild Settings\n");
     Combo = FindFormat(Window, Label);
     ok(Combo && SendMessageW(Combo, CB_GETCURSEL, 0, 0) == Target, "Retry did not select en-MY\n");
-    FreshProcess(L"en-MY", Country, Language);
+    FreshProcess(L"en-MY", Country, Language, FALSE);
 done:
     if (Hook)
         UnhookWinEvent(Hook);
@@ -271,10 +291,10 @@ START_TEST(RegionalFormat)
     int Count = winetest_get_mainargs(&Args);
     WCHAR Name[LOCALE_NAME_MAX_LENGTH];
 
-    if (Count == 6 && !strcmp(Args[2], "read"))
+    if (Count == 6 && (!strcmp(Args[2], "read") || !strcmp(Args[2], "initial")))
     {
         if (MultiByteToWideChar(CP_ACP, 0, Args[3], -1, Name, _countof(Name)))
-            CheckFormats(Name, atol(Args[4]), (LANGID)atoi(Args[5]));
+            CheckFormats(Name, atol(Args[4]), (LANGID)atoi(Args[5]), !strcmp(Args[2], "initial"));
         else
             ok(FALSE, "Invalid locale argument\n");
         return;
@@ -285,7 +305,7 @@ START_TEST(RegionalFormat)
         return;
     }
     if (GetUserDefaultLocaleName(Name, _countof(Name)))
-        FreshProcess(Name, GetUserGeoID(GEOCLASS_NATION), GetUserDefaultUILanguage());
+        FreshProcess(Name, GetUserGeoID(GEOCLASS_NATION), GetUserDefaultUILanguage(), TRUE);
     else
         ok(FALSE, "Cannot read the current locale\n");
 }
