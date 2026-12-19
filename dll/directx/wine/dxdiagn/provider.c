@@ -36,6 +36,8 @@
 #include "psapi.h"
 #include "wbemcli.h"
 #include "dsound.h"
+#include "winternl.h"
+#include "d3dkmthk.h"
 
 #include "wine/debug.h"
 
@@ -833,6 +835,42 @@ static const WCHAR *vendor_id_to_manufacturer_string(DWORD vendor_id)
     return L"Unknown";
 }
 
+static HRESULT add_display_driver_model(IDxDiagContainerImpl_Container *adapter, const WCHAR *device_name)
+{
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open = {0};
+    D3DKMT_QUERYADAPTERINFO query = {0};
+    D3DKMT_CLOSEADAPTER close;
+    D3DKMT_DRIVERVERSION version = 0;
+    WCHAR model[32];
+    UINT number;
+    NTSTATUS status;
+
+    if (!*device_name || lstrlenW(device_name) >= ARRAY_SIZE(open.DeviceName))
+        return S_OK;
+    lstrcpynW(open.DeviceName, device_name, ARRAY_SIZE(open.DeviceName));
+    if (D3DKMTOpenAdapterFromGdiDisplayName(&open) < 0)
+        return S_OK;
+
+    query.hAdapter = open.hAdapter;
+    query.Type = KMTQAITYPE_DRIVERVERSION;
+    query.pPrivateDriverData = &version;
+    query.PrivateDriverDataSize = sizeof(version);
+    status = D3DKMTQueryAdapterInfo(&query);
+    close.hAdapter = open.hAdapter;
+    if (D3DKMTCloseAdapter(&close) < 0 || status < 0)
+        return S_OK;
+
+    number = version;
+    if (version == KMT_DRIVERVERSION_WDDM_1_1_PRERELEASE || version == KMT_DRIVERVERSION_WDDM_1_1)
+        number = 1100;
+    if (number % 100
+            || !((number >= KMT_DRIVERVERSION_WDDM_1_0 && number <= KMT_DRIVERVERSION_WDDM_1_3)
+            || (number >= KMT_DRIVERVERSION_WDDM_2_0 && number <= KMT_DRIVERVERSION_WDDM_3_2)))
+        return S_OK;
+    swprintf(model, ARRAY_SIZE(model), L"WDDM %u.%u", number / 1000, number % 1000 / 100);
+    return add_bstr_property(adapter, L"szDriverModelEnglish", model);
+}
+
 static HRESULT fill_display_information_d3d(IDxDiagContainerImpl_Container *node)
 {
     IDxDiagContainerImpl_Container *display_adapter;
@@ -886,6 +924,10 @@ static HRESULT fill_display_information_d3d(IDxDiagContainerImpl_Container *node
                 goto cleanup;
 
             hr = add_bstr_property(display_adapter, L"szDeviceName", devicenameW);
+            if (FAILED(hr))
+                goto cleanup;
+
+            hr = add_display_driver_model(display_adapter, devicenameW);
             if (FAILED(hr))
                 goto cleanup;
 
@@ -1155,6 +1197,10 @@ static HRESULT fill_display_information_fallback(IDxDiagContainerImpl_Container 
     if (EnumDisplayDevicesW( NULL, 0, &disp_dev, 0 ))
     {
         hr = add_bstr_property(display_adapter, L"szDeviceName", disp_dev.DeviceName);
+        if (FAILED(hr))
+            return hr;
+
+        hr = add_display_driver_model(display_adapter, disp_dev.DeviceName);
         if (FAILED(hr))
             return hr;
 
