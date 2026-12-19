@@ -451,12 +451,20 @@ START_TEST(TrayIconSecondClick)
     SetCursorPos(Original.x, Original.y);
 }
 
-static BOOL
-QueueHas(HWND Window, UINT Message)
+/* The windows that the queued messages of a type are for, in queue order. The messages are taken out. */
+static UINT
+DrainQueue(UINT Message, HWND *Windows, UINT Limit)
 {
+    UINT Count = 0;
     MSG Msg;
 
-    return PeekMessageW(&Msg, Window, Message, Message, PM_NOREMOVE | PM_NOYIELD) != 0;
+    while (PeekMessageW(&Msg, NULL, Message, Message, PM_REMOVE | PM_NOYIELD))
+    {
+        if (Count < Limit)
+            Windows[Count] = Msg.hwnd;
+        Count++;
+    }
+    return Count;
 }
 
 static VOID
@@ -469,7 +477,8 @@ EmptyQueue(VOID)
         ;
 }
 
-/* Two windows of the thread: only the release of the window that got the press may be taken out of the queue */
+/* Another window of the thread, or a child window of the button's own, has a release queued before the button's: only the
+   release of the button's own window is the one that belongs to the press */
 START_TEST(SecondClickQueue)
 {
     static const struct
@@ -486,9 +495,9 @@ START_TEST(SecondClickQueue)
     const RECT Button = { 100, 100, 200, 140 };
     const POINT Inside = { 150, 120 };
     WNDCLASSW Class = { 0 };
-    HWND Menu, Other;
+    HWND Menu, Other, Child;
     POINT Original;
-    UINT i;
+    UINT i, j;
 
     if (!GetCursorPos(&Original))
     {
@@ -503,21 +512,35 @@ START_TEST(SecondClickQueue)
                            Class.hInstance, NULL);
     Other = CreateWindowExW(0, Class.lpszClassName, L"", WS_POPUP, 400, 400, 100, 40, NULL, NULL, Class.hInstance,
                             NULL);
-    ok(Menu && Other, "The windows were not created: %lu\n", GetLastError());
-    for (i = 0; Menu && Other && i < ARRAYSIZE(Cases); i++)
+    Child = Menu ? CreateWindowExW(0, Class.lpszClassName, L"", WS_CHILD, 10, 10, 40, 20, Menu, NULL, Class.hInstance,
+                                   NULL) : NULL;
+    ok(Menu && Other && Child, "The windows were not created: %lu\n", GetLastError());
+    for (i = 0; Menu && Other && Child && i < ARRAYSIZE(Cases); i++)
     {
-        EmptyQueue();
-        ok(SetCursorPos(Inside.x, Inside.y), "The pointer did not move: %lu\n", GetLastError());
-        ok(PostMessageW(Menu, Cases[i].Press, 0, 0), "%s: the press was not posted\n", Cases[i].Name);
-        /* The release of the other window is at the button too: only the window tells them apart */
-        ok(PostMessageW(Other, Cases[i].Release, 0, 0), "%s: the other release was not posted\n", Cases[i].Name);
-        ok(PostMessageW(Menu, Cases[i].Release, 0, 0), "%s: the release was not posted\n", Cases[i].Name);
+        for (j = 0; j < 2; j++)
+        {
+            /* The release of the other window is at the button too: only the window tells them apart */
+            HWND Unrelated = j ? Child : Other, Left[4];
+            const char *Kind = j ? "child window" : "other window";
+            UINT Count;
+            MSG Msg;
 
-        LntSkipButtonPress(&Button);
+            EmptyQueue();
+            ok(SetCursorPos(Inside.x, Inside.y), "The pointer did not move: %lu\n", GetLastError());
+            ok(PostMessageW(Menu, Cases[i].Press, 0, 0), "%s: the press was not posted\n", Cases[i].Name);
+            ok(PostMessageW(Unrelated, Cases[i].Release, 0, 0), "%s: the release was not posted\n", Cases[i].Name);
+            ok(PostMessageW(Menu, Cases[i].Release, 0, 0), "%s: the release was not posted\n", Cases[i].Name);
 
-        ok(!QueueHas(Menu, Cases[i].Press), "%s: the press of the button is still queued\n", Cases[i].Name);
-        ok(!QueueHas(Menu, Cases[i].Release), "%s: the release of the button is still queued\n", Cases[i].Name);
-        ok(QueueHas(Other, Cases[i].Release), "%s: the release of the other window was removed\n", Cases[i].Name);
+            LntSkipButtonPress(&Button);
+
+            ok(!PeekMessageW(&Msg, NULL, Cases[i].Press, Cases[i].Press, PM_NOREMOVE),
+               "%s, %s: the press of the button is still queued for %p (at %ld,%ld)\n", Cases[i].Name, Kind, Msg.hwnd,
+               Msg.pt.x, Msg.pt.y);
+            Count = DrainQueue(Cases[i].Release, Left, ARRAYSIZE(Left));
+            ok(Count == 1 && Left[0] == Unrelated,
+               "%s, %s: %u releases are left, the first for %p instead of %p only\n", Cases[i].Name, Kind, Count,
+               Count ? Left[0] : NULL, Unrelated);
+        }
     }
     EmptyQueue();
     if (Menu)
