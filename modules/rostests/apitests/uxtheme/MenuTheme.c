@@ -222,7 +222,12 @@ START_TEST(MenuPopup)
             UINT Rows = 0, Changed = 0, Uneven = 0;
             BOOL Hot = Part == MENU_POPUPITEM && (State == MPI_HOT || State == MPI_DISABLEDHOT);
             DWORD Background = 0x00389abd;
+            BOOL Transparent, ExpectedTransparent = Part == MENU_POPUPITEM || Part == MENU_POPUPSEPARATOR;
             HRESULT hr;
+
+            Transparent = !!IsThemeBackgroundPartiallyTransparent(Theme, Part, State);
+            ok(Transparent == ExpectedTransparent, "Part %d state %d reports partial transparency %d, expected %d\n",
+               Part, State, Transparent, ExpectedTransparent);
 
             for (x = 0; x < TEXT_WIDTH * TEXT_HEIGHT; ++x)
                 Bits[x] = Background;
