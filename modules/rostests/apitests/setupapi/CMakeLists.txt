@@ -36,6 +36,7 @@ list(APPEND SOURCE
     DeviceRemoveVeto.c
     GenericButtonStart.c
     HostBridgeStart.c
+    IncludedClassInstall.c
     InboxClasses.c
     InboxAudioIncludes.c
     InboxDriverDate.c

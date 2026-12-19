@@ -37,6 +37,7 @@ extern void func_DevicePowerOnDisable(void);
 extern void func_DeviceRemoveVeto(void);
 extern void func_GenericButtonStart(void);
 extern void func_HostBridgeStart(void);
+extern void func_IncludedClassInstall(void);
 extern void func_InboxClasses(void);
 extern void func_InboxAudioIncludes(void);
 extern void func_InboxDriverDate(void);
@@ -117,6 +118,7 @@ const struct test winetest_testlist[] =
     { "DeviceRemoveVeto", func_DeviceRemoveVeto },
     { "GenericButtonStart", func_GenericButtonStart },
     { "HostBridgeStart", func_HostBridgeStart },
+    { "IncludedClassInstall", func_IncludedClassInstall },
     { "InboxClasses", func_InboxClasses },
     { "InboxAudioIncludes", func_InboxAudioIncludes },
     { "InboxDriverDate", func_InboxDriverDate },
