@@ -46,6 +46,14 @@ WINE_DEFAULT_DEBUG_CHANNEL(ippmon);
 #define IPPMON_RESPONSE_MAX_BYTES (1024 * 1024)
 #define IPPMON_JOB_BYTES_MAX (256ull * 1024ull * 1024ull)
 
+/* RFC 8011 appendix B.1.5.8: server-error-busy is a temporary rejection and
+ * the client is expected to resubmit the unmodified request. The resubmission
+ * budget stays bounded so a printer that never clears its busy state still
+ * produces a visible error instead of a job stuck in printing. */
+#define IPP_STATUS_SERVER_ERROR_BUSY 0x0507
+#define IPPMON_BUSY_RETRY_COUNT 8
+#define IPPMON_BUSY_RETRY_DELAY_MS 2000
+
 typedef struct _IPPMON_APPORT_DATA_1
 {
     DWORD Version;
