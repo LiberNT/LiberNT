@@ -74,6 +74,11 @@ if(ARCH STREQUAL "i386")
             math/exp.c math/log.c math/log10.c math/pow.c math/trig.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
     endif()
+    # The 32-bit Windows ucrtbase computes these through x87-flavored
+    # semantics; the amd64 build keeps exact SSE2 behavior.
+    set_source_files_properties(
+        math/exp2.c math/exp2f.c
+        PROPERTIES COMPILE_DEFINITIONS UCRT_X87_MATH=1)
     list(APPEND LIBCNTPR_MATH_ASM_SOURCE
         math/i386/alldiv_asm.s
         math/i386/alldvrm_asm.s
