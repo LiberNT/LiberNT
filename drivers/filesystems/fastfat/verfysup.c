@@ -520,6 +520,36 @@ Return Value:
 }
 
 
+static
+VOID
+FatUnpinRepinnedBcbsSafe (
+    IN PIRP_CONTEXT IrpContext
+    )
+{
+    _SEH2_TRY {
+
+        FatUnpinRepinnedBcbs( IrpContext );
+
+    } _SEH2_EXCEPT( FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
+              EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH ) {
+
+          NOTHING;
+    } _SEH2_END;
+}
+
+
+static
+VOID
+FatRetryCleanVolume (
+    IN PVCB Vcb
+    )
+{
+    LARGE_INTEGER Interval;
+    Interval.QuadPart = -2LL * 1000 * 1000 * 10;
+    KeSetTimer( &Vcb->CleanVolumeTimer, Interval, &Vcb->CleanVolumeDpc );
+}
+
+
 VOID
 NTAPI
 FatDeferredCleanVolume (
@@ -588,87 +618,115 @@ Return Value:
 #pragma prefast( pop )
 #endif
 
-    for (Links = FatData.VcbQueue.Flink;
-         Links != &FatData.VcbQueue;
-         Links = Links->Flink) {
+    _SEH2_TRY {
 
-        PVCB ExistingVcb;
+        for (Links = FatData.VcbQueue.Flink;
+             Links != &FatData.VcbQueue;
+             Links = Links->Flink) {
 
-        ExistingVcb = CONTAINING_RECORD(Links, VCB, VcbLinks);
+            PVCB ExistingVcb;
 
-        if ( Vcb == ExistingVcb ) {
+            ExistingVcb = CONTAINING_RECORD(Links, VCB, VcbLinks);
 
-            VcbExists = TRUE;
-            break;
+            if ( Vcb == ExistingVcb ) {
+
+                VcbExists = TRUE;
+                break;
+            }
         }
-    }
 
-    //
-    //  If the vcb is good then mark it clean.  Ignore any problems.
-    //
+        //
+        //  If the vcb is good then mark it clean.  Ignore any problems.
+        //
 
-    if ( VcbExists &&
-         (Vcb->VcbCondition == VcbGood) &&
-         !FlagOn(Vcb->VcbState, VCB_STATE_FLAG_SHUTDOWN) ) {
+        if (VcbExists && !FatData.ShutdownStarted) {
+            (VOID)FatAcquireExclusiveVcb( &IrpContext, Vcb );
+
+            _SEH2_TRY {
+                _SEH2_TRY {
+                if (FatData.ShutdownStarted || Vcb->VcbCondition != VcbGood ||
+                    FlagOn(Vcb->VcbState, VCB_STATE_FLAG_SHUTDOWN) ||
+                    !FlagOn(Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY) ||
+                    CcIsThereDirtyData(Vcb->Vpb)) {
+                    _SEH2_LEAVE;
+                }
+
+                FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+                if (!NT_SUCCESS(FatFlushDevice( NULL, Vcb->TargetDeviceObject )) ||
+                    FatData.ShutdownStarted ||
+                    FlagOn(Vcb->VcbState, VCB_STATE_FLAG_SHUTDOWN)) {
+                    FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+                    _SEH2_LEAVE;
+                }
+
+                if (!FlagOn(Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY)) {
+
+                    FatMarkVolume( &IrpContext, Vcb, VolumeClean );
+                }
+
+                //
+                //  Check for a pathological race condition, and fix it.
+                //
+
+                if (FlagOn(Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY)) {
+
+                    FatMarkVolume( &IrpContext, Vcb, VolumeDirty );
+
+                } else {
+
+                    //
+                    //  Unlock the volume if it is removable.
+                    //
+
+                    if (FlagOn(Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA) &&
+                        !FlagOn(Vcb->VcbState, VCB_STATE_FLAG_BOOT_OR_PAGING_FILE)) {
+
+                        FatToggleMediaEjectDisable( &IrpContext, Vcb, FALSE );
+                    }
+                }
+
+            } _SEH2_EXCEPT( FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
+                      EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH ) {
+
+                  FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+            } _SEH2_END;
+
+            if (!FatData.ShutdownStarted && Vcb->VcbCondition == VcbGood &&
+                !FlagOn(Vcb->VcbState, VCB_STATE_FLAG_SHUTDOWN) &&
+                FlagOn(Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY)) {
+                FatRetryCleanVolume( Vcb );
+            }
+            } _SEH2_FINALLY {
+                if (_SEH2_AbnormalTermination()) {
+                    FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+                }
+                FatReleaseVcb( &IrpContext, Vcb );
+            } _SEH2_END;
+        }
+
+    } _SEH2_FINALLY {
+
+        //
+        //  Release the global resource, unpin and repinned Bcbs and return.
+        //
+
+        FatReleaseGlobal( &IrpContext );
 
         _SEH2_TRY {
 
-            if (!FlagOn(Vcb->VcbState, VCB_STATE_FLAG_MOUNTED_DIRTY)) {
+            FatUnpinRepinnedBcbsSafe( &IrpContext );
 
-                FatMarkVolume( &IrpContext, Vcb, VolumeClean );
-            }
+        } _SEH2_FINALLY {
+
+            IoSetTopLevelIrp( NULL );
 
             //
-            //  Check for a pathological race condition, and fix it.
+            //  and finally free the packet.
             //
 
-            if (FlagOn(Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY)) {
-
-                FatMarkVolume( &IrpContext, Vcb, VolumeDirty );
-
-            } else {
-
-                //
-                //  Unlock the volume if it is removable.
-                //
-
-                if (FlagOn(Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA) &&
-                    !FlagOn(Vcb->VcbState, VCB_STATE_FLAG_BOOT_OR_PAGING_FILE)) {
-
-                    FatToggleMediaEjectDisable( &IrpContext, Vcb, FALSE );
-                }
-            }
-
-        } _SEH2_EXCEPT( FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
-                  EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH ) {
-
-              NOTHING;
+            ExFreePool( Packet );
         } _SEH2_END;
-    }
-
-    //
-    //  Release the global resource, unpin and repinned Bcbs and return.
-    //
-
-    FatReleaseGlobal( &IrpContext );
-
-    _SEH2_TRY {
-
-        FatUnpinRepinnedBcbs( &IrpContext );
-
-    } _SEH2_EXCEPT( FsRtlIsNtstatusExpected(_SEH2_GetExceptionCode()) ?
-              EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH ) {
-
-          NOTHING;
     } _SEH2_END;
-
-    IoSetTopLevelIrp( NULL );
-
-    //
-    //  and finally free the packet.
-    //
-
-    ExFreePool( Packet );
 
     return;
 }
@@ -710,6 +768,9 @@ Return Value:
     UNREFERENCED_PARAMETER( SystemArgument2 );
     UNREFERENCED_PARAMETER( Dpc );
 
+    if (FatData.ShutdownStarted)
+        return;
+
     Vcb = (PVCB)DeferredContext;
 
 
@@ -720,13 +781,7 @@ Return Value:
 
     if (CcIsThereDirtyData(Vcb->Vpb)) {
 
-        LARGE_INTEGER TwoSecondsFromNow;
-
-        TwoSecondsFromNow.QuadPart = (LONG)-2*1000*1000*10;
-
-        KeSetTimer( &Vcb->CleanVolumeTimer,
-                    TwoSecondsFromNow,
-                    &Vcb->CleanVolumeDpc );
+        FatRetryCleanVolume( Vcb );
 
         return;
     }
@@ -741,12 +796,6 @@ Return Value:
 
         Packet->Vcb = Vcb;
         Packet->Irp = NULL;
-
-        //
-        //  Clear the dirty flag now since we cannot synchronize after this point.
-        //
-
-        FatInterlockedClearFlag( Packet->Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
 
         ExInitializeWorkItem( &Packet->Item, &FatDeferredCleanVolume, Packet );
 
