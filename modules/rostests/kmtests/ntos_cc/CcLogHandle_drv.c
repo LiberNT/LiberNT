@@ -75,6 +75,8 @@ static ULONG PageData[TEST_PAGES];
 static volatile LONG FailWrites;
 static volatile LONG AllowLazyWrite;
 static volatile LONG LazyWriteHeld;
+static volatile LONG PinInWrite;
+static volatile BOOLEAN PinInWriteResult;
 
 static CC_FILE_SIZES FileSizes = {
     RTL_CONSTANT_LARGE_INTEGER((LONGLONG)TEST_PAGES * PAGE_SIZE),
@@ -607,6 +609,131 @@ TestUnalignedBcb(VOID)
     CheckUnalignedPin("i", "i-flush", "i-clean", 2 * PAGE_SIZE - 32, 64, 800, PAGE_SIZE, 2 * PAGE_SIZE);
 }
 
+typedef struct _FLUSH_WORK
+{
+    KEVENT Done;
+    IO_STATUS_BLOCK IoStatus;
+} FLUSH_WORK, *PFLUSH_WORK;
+
+static KSTART_ROUTINE FlushWorker;
+
+static
+VOID
+NTAPI
+FlushWorker(
+    _In_ PVOID Context)
+{
+    PFLUSH_WORK Work = Context;
+
+    CcFlushCache(&TestFcb->SectionObjectPointers, NULL, 0, &Work->IoStatus);
+    KeSetEvent(&Work->Done, IO_NO_INCREMENT, FALSE);
+}
+
+static
+VOID
+CheckPinnedFlush(
+    _In_ PCSTR Label,
+    _In_ PCSTR CleanLabel,
+    _In_ ULONG PinFlags)
+{
+    static const LONGLONG Lsn[TEST_PAGES] = { 900, 1000, 0, 0 };
+    static const LONGLONG NoLsn[TEST_PAGES] = { 0 };
+    LARGE_INTEGER Offset;
+    LARGE_INTEGER BcbLsn;
+    LARGE_INTEGER Timeout;
+    PVOID Bcb = NULL;
+    PULONG Buffer = NULL;
+    BOOLEAN Ret = FALSE;
+    FLUSH_WORK Work;
+    PKTHREAD Thread;
+    NTSTATUS Status;
+    LONG First;
+
+    DirtyPage(1, Lsn[1]);
+
+    Offset.QuadPart = 0;
+    KmtStartSeh();
+    Ret = CcPinRead(TestFileObject, &Offset, PAGE_SIZE, PIN_WAIT | PinFlags, &Bcb, (PVOID *)&Buffer);
+    KmtEndSeh(STATUS_SUCCESS);
+    if (!ok(Ret, "%s: CcPinRead of page 0 failed\n", Label))
+        return;
+
+    PageData[0] = 0xC0DE0000 | (ULONG)Lsn[0];
+    Buffer[0] = PageData[0];
+    BcbLsn.QuadPart = Lsn[0];
+    CcSetDirtyPinnedData(Bcb, &BcbLsn);
+
+    First = EventCount;
+    KeInitializeEvent(&Work.Done, NotificationEvent, FALSE);
+    Work.IoStatus.Status = STATUS_PENDING;
+    Work.IoStatus.Information = (ULONG_PTR)-1;
+    Thread = KmtStartThread(FlushWorker, &Work);
+    if (skip(Thread != NULL, "%s: no flush thread\n", Label))
+    {
+        CcUnpinData(Bcb);
+        return;
+    }
+
+    Timeout.QuadPart = -10 * 1000 * 1000;
+    Status = KeWaitForSingleObject(&Work.Done, Executive, KernelMode, FALSE, &Timeout);
+    ok(Status == STATUS_TIMEOUT, "%s: CcFlushCache returned while page 0 was pinned (0x%lx, status 0x%lx)\n",
+       Label, Status, Work.IoStatus.Status);
+    ok(EventCount == First, "%s: %ld event(s) while page 0 was pinned\n", Label, EventCount - First);
+    CheckDirtyPages(Label, Lsn[0], Lsn, 3);
+
+    CcUnpinData(Bcb);
+    Status = KeWaitForSingleObject(&Work.Done, Executive, KernelMode, FALSE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    KmtFinishThread(Thread, NULL);
+
+    ok(Work.IoStatus.Status == STATUS_SUCCESS, "%s: CcFlushCache status 0x%lx, expected 0x0\n",
+       Label, Work.IoStatus.Status);
+    ok(Work.IoStatus.Information == 2 * PAGE_SIZE, "%s: CcFlushCache information 0x%Ix, expected 0x%x\n",
+       Label, Work.IoStatus.Information, 2 * PAGE_SIZE);
+    ok(EventCount - First == 2, "%s: %ld event(s), expected 2\n", Label, EventCount - First);
+    CheckFlushEvent(Label, First, Lsn[1]);
+    CheckWriteEvent(Label, First + 1, STATUS_SUCCESS);
+
+    CheckDirtyPages(CleanLabel, 0, NoLsn, 0);
+}
+
+static
+VOID
+TestPinnedFlush(VOID)
+{
+    CheckPinnedFlush("j", "j-clean", 0);
+    CheckPinnedFlush("k", "k-clean", PIN_EXCLUSIVE);
+}
+
+static
+VOID
+TestPinInWrite(VOID)
+{
+    static const LONGLONG NoLsn[TEST_PAGES] = { 0 };
+    LONG First;
+
+    DirtyPage(0, 1100);
+    PinInWriteResult = FALSE;
+    InterlockedExchange(&PinInWrite, 1);
+    First = EventCount;
+    FlushFile("l-flush", STATUS_SUCCESS, PAGE_SIZE);
+    ok_eq_long(PinInWrite, 0L);
+    ok(PinInWriteResult, "l-flush: CcPinRead with PIN_WAIT inside the paging write failed\n");
+    ok(EventCount - First == 2, "l-flush: %ld event(s), expected 2\n", EventCount - First);
+    CheckFlushEvent("l-flush", First, 1100);
+    if (ok(First + 1 < MAX_EVENTS && First + 1 < EventCount, "l-flush: missing write event\n"))
+    {
+        ok(Events[First + 1].Type == EventWrite, "l-flush: event %ld has type %d instead of a write\n",
+           First + 1, Events[First + 1].Type);
+        ok(Events[First + 1].Offset == 0, "l-flush: write at offset 0x%I64x\n", Events[First + 1].Offset);
+        ok(Events[First + 1].Length == PAGE_SIZE, "l-flush: write of length 0x%lx\n", Events[First + 1].Length);
+        ok(Events[First + 1].PageData[0] == PageData[0], "l-flush: page 0 was written as %08lx instead of %08lx\n",
+           Events[First + 1].PageData[0], PageData[0]);
+    }
+
+    CheckDirtyPages("l-clean", 0, NoLsn, 0);
+}
+
 static
 VOID
 PerformTest(
@@ -623,6 +750,7 @@ PerformTest(
     FailWrites = 0;
     AllowLazyWrite = 0;
     LazyWriteHeld = 0;
+    PinInWrite = 0;
     RtlZeroMemory(PageData, sizeof(PageData));
 
     TestFileObject = IoCreateStreamFileObject(NULL, DeviceObject);
@@ -667,6 +795,12 @@ PerformTest(
             break;
         case 4:
             TestUnalignedBcb();
+            break;
+        case 5:
+            TestPinnedFlush();
+            break;
+        case 6:
+            TestPinInWrite();
             break;
         default:
             ok(FALSE, "Unknown test %lu\n", TestId);
@@ -803,6 +937,20 @@ TestIrpHandler(
 
         Offset = IoStack->Parameters.Write.ByteOffset;
         Length = IoStack->Parameters.Write.Length;
+
+        if (InterlockedExchange(&PinInWrite, 0))
+        {
+            PVOID PinBcb = NULL;
+            PVOID PinBuffer = NULL;
+
+            PinInWriteResult = FALSE;
+            KmtStartSeh();
+            PinInWriteResult = CcPinRead(TestFileObject, &IoStack->Parameters.Write.ByteOffset, sizeof(ULONG),
+                                         PIN_WAIT, &PinBcb, &PinBuffer);
+            KmtEndSeh(STATUS_SUCCESS);
+            if (PinInWriteResult)
+                CcUnpinData(PinBcb);
+        }
 
         if (InterlockedDecrement(&FailWrites) >= 0)
             Status = STATUS_IO_DEVICE_ERROR;
