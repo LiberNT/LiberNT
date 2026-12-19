@@ -523,7 +523,10 @@ AddRegionalFormat(PageBuilder &page)
                         return;
                     DWORD error = SetRegionalFormat(names[index]);
                     if (error)
+                    {
+                        host->Refresh();
                         ShowError(host->Window(), error);
+                    }
                     else
                         BroadcastSetting(L"intl");
                 });

@@ -13,6 +13,7 @@ list(APPEND SOURCE
     EaseOfAccessLink.c
     RemoteDesktopPage.c
     SettingsBroadcast.c
+    RegionalFormat.c
     SettingsChoiceCommit.c
     SettingsChrome.c
     SettingsColdFocus.c
