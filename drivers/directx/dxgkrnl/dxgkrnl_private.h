@@ -46,6 +46,7 @@
 #include <wdm.h>
 #include "device_work_core.h"
 #include "fence_core.h"
+#include "hotplug_work_core.h"
 #include "present_queue_core.h"
 #include "present_contract_core.h"
 #include "submit_reservation_core.h"
@@ -660,6 +661,29 @@ typedef struct _DXGKP_RETIRED_SHADOW_FB
     LONG                        MapCount;
 } DXGKP_RETIRED_SHADOW_FB, *PDXGKP_RETIRED_SHADOW_FB;
 
+/* How a v-sync notification identified the flip it latched: by address
+ * (DXGK_INTERRUPT_CRTC_VSYNC) or by present id (..._WITH_MULTIPLANE_OVERLAY2).
+ * Flip completion checks whichever the hardware actually reports. */
+typedef struct _DXGKP_VSYNC_SAMPLE
+{
+    DECLSPEC_ALIGN(8) volatile LONG64 Address;
+    DECLSPEC_ALIGN(8) volatile LONG64 PresentId;
+    volatile LONG               ReportsAddress;
+    volatile LONG               ReportsPresentId;
+} DXGKP_VSYNC_SAMPLE, *PDXGKP_VSYNC_SAMPLE;
+
+/*
+ * DxgkpQueryDriverCaps
+ *
+ * DXGKQAITYPE_DRIVERCAPS query into a caller buffer of
+ * DXGKP_DRIVERCAPS_QUERY_SIZE bytes.  The generous size absorbs
+ * WDK-size DXGK_DRIVERCAPS writes from miniports built against newer
+ * headers (WDDM 2.x/3.x additions); only the head of the structure —
+ * stable since Vista and mirrored exactly by our DXGK_DRIVERCAPS — may
+ * be interpreted.
+ */
+#define DXGKP_DRIVERCAPS_QUERY_SIZE 1024
+
 struct _DXGKRNL_ADAPTER
 {
     /* Back-pointer to the per-miniport driver context. */
@@ -694,6 +718,7 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     RuntimePowerManagement;
     UNICODE_STRING              GraphicsPowerInterfaceName;
     BOOLEAN                     GraphicsPowerInterfaceEnabled;
+    BOOLEAN                     GraphicsPowerInterfacePending;
     BOOLEAN                     SharedPowerOpen;
     KSPIN_LOCK                  SharedPowerLock;
     LIST_ENTRY                  SharedPowerRegistrations;
@@ -820,6 +845,7 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               BasicDisplayUiSuppressed;
     BOOLEAN                     IsBasicDisplayFallback;
     volatile LONG               MiniportStartFailed;
+    volatile LONG               DeviceFailed;
     BOOLEAN                     StartDeferred;
     PCM_RESOURCE_LIST           DeferredResources;
     PCM_RESOURCE_LIST           DeferredTranslatedResources;
@@ -991,6 +1017,13 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     SupportContextlessPresent;
     BOOLEAN                     DisplayableSupport;
     ULONG                       DriverCapsWddmVersion;
+    FAST_MUTEX                  DriverCapsLock;
+    NTSTATUS                    DriverCapsStatus;
+    union
+    {
+        DXGK_DRIVERCAPS         Caps;
+        UCHAR                   Buffer[DXGKP_DRIVERCAPS_QUERY_SIZE];
+    } DriverCaps;
     BOOLEAN                     SurpriseRemovalHandled;
 
     /*
@@ -1241,7 +1274,10 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     MonitorEventValid;
     ULONG                       MonitorEventChildUid;
     ULONG64                     MonitorEventConnectSequence;
+    DXGK_HOTPLUG_OUTPUT_ORDER   OutputOrders[DXGK_HOTPLUG_MAX_OUTPUT_ORDERS];
     struct _DXGKP_DISPLAY_MODE_CACHE *DisplayModeCache;
+    struct _DXGKP_DISPLAY_MODE_CACHE *SourceModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
+    struct _DXGKP_DISPLAY_MODE_CACHE *OffDesktopModeCaches[DXGKRNL_MAX_SOURCE_PRIMARIES];
     ULONG                       DisplayModeGeneration;
     DECLSPEC_ALIGN(8) volatile LONG64 HotPlugGeneration;
     LONG64                      HotPlugRebuiltGeneration;
@@ -1394,22 +1430,20 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               VsyncPending;
     volatile LONG               ScanoutModeChangePending;
     volatile LONG               DeferredVisibleSourceMask;
+    volatile LONG               OffDesktopSourceMask;
+    DECLSPEC_ALIGN(8) volatile LONG64 OffDesktopSourceSize[32];
     ULONG                       ScanoutModeChangeWidth[32];
     ULONG                       ScanoutModeChangeHeight[32];
     /* The ISR records the effective scan address independently of the
      * dynamically allocated present queues. Queue teardown can therefore
      * close admission without racing a DIRQL callback. */
-    DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutAddress[32];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutSequence[32];
     /* Mode sets the miniport accepted for each source. */
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
-    DECLSPEC_ALIGN(8) volatile LONG64 VsyncScanoutPresentId[32];
-    /* How the latest v-sync notification on each source identified the flip
-     * it latched: by address (DXGK_INTERRUPT_CRTC_VSYNC) or by present id
-     * (..._WITH_MULTIPLANE_OVERLAY2).  Flip completion checks whichever the
-     * hardware actually reports.  Written before the sequence advances. */
-    volatile LONG               VsyncReportsAddress[32];
-    volatile LONG               VsyncReportsPresentId[32];
+    /* What each v-sync notification reported.  The sequence selects the
+     * sample of the latest v-sync with its low bit; the ISR writes the other
+     * one before the sequence advances. */
+    DXGKP_VSYNC_SAMPLE          VsyncSamples[32][2];
     DECLSPEC_ALIGN(8) volatile LONG64 VsyncTargetSourceMap[32];
 
     /*
@@ -1488,6 +1522,7 @@ struct _DXGKRNL_ADAPTER
     /* Memory-lifetime boundary: successful completion or confirmed abort.
      * Never use this to signal a client fence or report successful execution. */
     volatile ULONG              NodeLastTerminalFenceId[DXGK_MAX_TRACKED_NODES];
+    volatile ULONG              NodeResetSubmittedFenceId[DXGK_MAX_TRACKED_NODES];
     volatile LONG64             NextRedirectionFenceId;
     volatile LONG64             SubmittedFenceIdentities[DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY];
 
@@ -1591,9 +1626,9 @@ struct _DXGKRNL_ADAPTER
 
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, SubmittedFenceIdentities) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VBlankResetGeneration) & (sizeof(LONG64) - 1)) == 0);
-C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncScanoutAddress) & (sizeof(LONG64) - 1)) == 0);
+C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncSamples) & (sizeof(LONG64) - 1)) == 0);
+C_ASSERT((sizeof(DXGKP_VSYNC_SAMPLE) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncScanoutSequence) & (sizeof(LONG64) - 1)) == 0);
-C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncScanoutPresentId) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((FIELD_OFFSET(DXGKRNL_ADAPTER, VsyncTargetSourceMap) & (sizeof(LONG64) - 1)) == 0);
 C_ASSERT((DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY & (DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY - 1)) == 0);
 
@@ -1682,7 +1717,7 @@ struct _DXGKRNL_DEVICE
 
     /* SetQueuedLimit and every queued-present admission/release use this one
      * lock-backed state so limit changes cannot race a reservation. */
-    DXGK_PRESENT_LIMIT_CORE      PresentLimit;
+    DXGK_DEVICE_PRESENT_LIMIT    PresentLimit;
 
     /*
      * Vista-era contextless presents use the obsolete pInfo output from
@@ -2477,6 +2512,10 @@ BOOLEAN
 DxgkpIsPostDisplayOwner(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+/* Display devices of another adapter were published: win32k extends the desktop to the ones with a monitor */
+VOID
+DxgkNotifyDesktopDisplaysAdded(VOID);
+
 DXGK_POST_DISPLAY_ROLE
 DxgkpPostDisplayRole(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -2765,6 +2804,24 @@ DxgkTargetInfoEscape(
     _In_ ULONG Size);
 
 NTSTATUS
+DxgkTargetEnumEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size);
+
+NTSTATUS
+DxgkTargetMonitorEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Buffer,
+    _In_ ULONG Size);
+
+NTSTATUS
+DxgkSourceDeviceEscape(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_updates_bytes_(Size) PVOID Packet,
+    _In_ ULONG Size);
+
+NTSTATUS
 DxgkCollectAdapterDiagnosticInfo(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ DXGK_DIAGNOSTICINFO_TYPE Type);
@@ -2938,18 +2995,6 @@ VOID
 DxgkUnblockInterruptCallbacks(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
-/*
- * DxgkpQueryDriverCaps
- *
- * DXGKQAITYPE_DRIVERCAPS query into a caller buffer of
- * DXGKP_DRIVERCAPS_QUERY_SIZE bytes.  The generous size absorbs
- * WDK-size DXGK_DRIVERCAPS writes from miniports built against newer
- * headers (WDDM 2.x/3.x additions); only the head of the structure —
- * stable since Vista and mirrored exactly by our DXGK_DRIVERCAPS — may
- * be interpreted.
- */
-#define DXGKP_DRIVERCAPS_QUERY_SIZE 1024
-
 NTSTATUS
 DxgkpQueryPageTableLevelDesc(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -2979,6 +3024,11 @@ DxgkSyncPublishFenceBatch(
 
 NTSTATUS
 DxgkpQueryDriverCaps(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_writes_bytes_(DXGKP_DRIVERCAPS_QUERY_SIZE) PDXGK_DRIVERCAPS Caps);
+
+NTSTATUS
+DxgkpGetDriverCaps(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Out_writes_bytes_(DXGKP_DRIVERCAPS_QUERY_SIZE) PDXGK_DRIVERCAPS Caps);
 
@@ -4010,6 +4060,10 @@ NTSTATUS
 DxgkVidPnQueueHotPlugRebuild(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+BOOLEAN
+DxgkVidPnHasHotPlugWork(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkVidPnQueueConnectionChangeDrain(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4368,6 +4422,10 @@ DxgkDisplayNotifyMonitorEvent(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
 VOID
+DxgkDisplayNotifyDisplaysAdded(
+    _In_ PDXGKRNL_ADAPTER DesktopAdapter);
+
+VOID
 DxgkDisplayWin32kProcessCleanup(
     _In_ PEPROCESS Process);
 
@@ -4461,6 +4519,25 @@ VOID
 DxgkVidPnDestroyDisplayModeCache(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+VOID
+DxgkVidPnForgetDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
+VOID
+DxgkVidPnKeepOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
+VOID
+DxgkVidPnForgetOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
+BOOLEAN
+DxgkVidPnListsOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
 NTSTATUS
 DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4532,10 +4609,16 @@ DxgkPresentQueryVidPnSourceStats(
     _Out_ PULONG                         Frame,
     _Out_ PULONG                         QueuedPresent);
 
+LONG
+DxgkPresentGetSourceEpoch(
+    _In_ PDXGKRNL_ADAPTER               Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
 VOID
 DxgkPresentAccountFrame(
     _In_ PDXGKRNL_ADAPTER               Adapter,
-    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ LONG                           Epoch);
 
 LONG
 DxgkPresentGetFrameCount(
@@ -4548,9 +4631,15 @@ DxgkPresentDeferVisibility(
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
 
 VOID
-DxgkPresentSetVisibilityIfDeferred(
+DxgkPresentHideSource(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId);
+
+VOID
+DxgkPresentSetVisibilityIfDeferred(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ LONG Epoch);
 
 VOID
 DxgkPresentBeginStop(
@@ -4591,6 +4680,7 @@ DxgkPresentCancelAllStopped(
  * ====================================================================== */
 /* sharedpower.c */
 VOID DxgkpSharedPowerRegisterInterface(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerArmInterfaceLocked(_In_ PDXGKRNL_ADAPTER Adapter);
 VOID DxgkpSharedPowerEnableInterface(_In_ PDXGKRNL_ADAPTER Adapter);
 VOID DxgkpSharedPowerShutdown(_In_ PDXGKRNL_ADAPTER Adapter);
 VOID DxgkpSharedPowerNotifyFState(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Component,

@@ -1270,6 +1270,26 @@ NtfsIsFileRecordOpen(_In_ PVolumeContextBlock VolCB,
 
 static
 VOID
+NtfsCountBasicChange(_In_ PVolumeContextBlock VolCB,
+                     _In_ ULONGLONG FileReference)
+{
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Bucket = NtfsStreamHashBucket(VolCB, FileReference);
+
+    ASSERT(ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    NtfsLockStreamBucket(VolCB, FileReference);
+    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
+    {
+        PStreamContextBlock StreamCB = CONTAINING_RECORD(Entry, StreamContextBlock, HashEntry);
+
+        if (StreamCB->FileReference == FileReference)
+            InterlockedIncrement(&StreamCB->BasicChanges);
+    }
+    NtfsUnlockStreamBucket(VolCB, FileReference);
+}
+
+static
+VOID
 NtfsMarkFileRecordStreamsDeleted(_In_ PVolumeContextBlock VolCB,
                                  _In_ ULONGLONG RecordNumber)
 {
@@ -1357,6 +1377,27 @@ Done:
 }
 
 static
+VOID
+NtfsTargetLeaf(_Inout_ PUNICODE_STRING Name)
+{
+    USHORT End, Start;
+
+    ASSERT(Name->Buffer != NULL);
+    ASSERT(Name->Length != 0);
+    ASSERT(Name->Length % sizeof(WCHAR) == 0);
+    ASSERT(Name->Length <= Name->MaximumLength);
+
+    End = Name->Length / sizeof(WCHAR);
+    if (Name->Buffer[End - 1] == L'\\')
+        --End;
+    Start = End;
+    while (Start && Name->Buffer[Start - 1] != L'\\')
+        --Start;
+    Name->Buffer += Start;
+    Name->Length = Name->MaximumLength = (End - Start) * sizeof(WCHAR);
+}
+
+static
 NTSTATUS
 NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
                        _In_ PFileContextBlock FileCB,
@@ -1400,7 +1441,7 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
     ReplaceIfExists = IrpSp->Parameters.SetFile.ReplaceIfExists || LinkInfo->ReplaceIfExists;
 
     LeafName.Buffer = LinkInfo->FileName;
-    LeafName.Length = (USHORT)LinkInfo->FileNameLength;
+    LeafName.Length = LeafName.MaximumLength = (USHORT)LinkInfo->FileNameLength;
     TargetFileObject = IrpSp->Parameters.SetFile.FileObject;
     if (TargetFileObject)
     {
@@ -1411,13 +1452,7 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
             return STATUS_INVALID_PARAMETER;
         }
         ParentName = TargetFileCB->FileName;
-        for (Index = LeafName.Length / sizeof(WCHAR); Index != 0; --Index)
-        {
-            if (LeafName.Buffer[Index - 1] == L'\\')
-                break;
-        }
-        LeafName.Buffer += Index;
-        LeafName.Length -= Index * sizeof(WCHAR);
+        NtfsTargetLeaf(&LeafName);
     }
     else
     {
@@ -1430,7 +1465,6 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
         ParentName.Buffer = FileCB->FileName.Buffer;
         ParentName.Length = ParentLength * sizeof(WCHAR);
     }
-    LeafName.MaximumLength = LeafName.Length;
     ParentName.MaximumLength = ParentName.Length;
 
     if (LeafName.Length == 0 || ParentName.Length == 0)
@@ -1519,6 +1553,7 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
         if (RecordDeleted)
             NtfsMarkFileRecordStreamsDeleted(VolCB, ExistingRecordNumber);
         NtfsEvictCachedRecord(VolCB, NewName.Buffer, (USHORT)(NewName.Length / sizeof(WCHAR)), RecordDeleted);
+        NtfsEvictCachedRecordsOfFile(VolCB, ExistingRecordNumber);
         InterlockedIncrement(&VolCB->DirGeneration);
         if (!NT_SUCCESS(Status))
         {
@@ -2243,6 +2278,7 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
     }
     NtfsFileRecordDestroy(Target);
     NtfsEvictCachedRecord(VolCB, Name->Buffer, (USHORT)(Name->Length / sizeof(WCHAR)), FALSE);
+    NtfsEvictCachedRecordsOfFile(VolCB, TargetReference);
     InterlockedIncrement(&VolCB->DirGeneration);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -2383,8 +2419,6 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
     TargetFileObject = IrpSp->Parameters.SetFile.FileObject;
     if (TargetFileObject)
     {
-        USHORT NameOffset;
-
         TargetFileCB = NtfsGetFileContext(TargetFileObject);
         if (!TargetFileCB || !TargetFileCB->FileRec || !(NtfsFileRecordGetHeader(TargetFileCB->FileRec)->Flags & FR_IS_DIRECTORY))
             return STATUS_INVALID_PARAMETER;
@@ -2392,15 +2426,8 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
         /* The target object describes the opened parent directory. The
          * destination's final component remains in the rename request. */
         LeafName.Buffer = RenameInfo->FileName;
-        LeafName.Length = (USHORT)RenameInfo->FileNameLength;
-        for (NameOffset = LeafName.Length / sizeof(WCHAR); NameOffset != 0; --NameOffset)
-        {
-            if (LeafName.Buffer[NameOffset - 1] == L'\\')
-                break;
-        }
-        LeafName.Buffer += NameOffset;
-        LeafName.Length -= NameOffset * sizeof(WCHAR);
-        LeafName.MaximumLength = LeafName.Length;
+        LeafName.Length = LeafName.MaximumLength = (USHORT)RenameInfo->FileNameLength;
+        NtfsTargetLeaf(&LeafName);
     }
     else
     {
@@ -2574,6 +2601,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
             if (RecordDeleted)
                 NtfsMarkFileRecordStreamsDeleted(VolCB, ExistingRecordNumber);
             NtfsEvictCachedRecord(VolCB, NewName.Buffer, (USHORT)(NewName.Length / sizeof(WCHAR)), RecordDeleted);
+            NtfsEvictCachedRecordsOfFile(VolCB, ExistingRecordNumber);
             InterlockedIncrement(&VolCB->DirGeneration);
             if (!NT_SUCCESS(Status))
             {
@@ -2589,7 +2617,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
 
     RemainingNameLength = 0;
     NtfsCaptureTunnelName(VolCB, FileCB->FileRec, &FileCB->FileName, &OldTunnel);
-    NtfsFindTunnelName(VolCB, NewParent->FileReference, &NewLeaf, &NewTunnel);
+    NtfsFindTunnelName(VolCB, NewParent->FileReference, &NewLeaf, IsDirectory, &NewTunnel);
     Status = NtfsMasterFileTableRenameFileEx(NtfsVolumeGetMft(VolCB->DiskVolume), FileCB->FileName.Buffer, FileCB->FileName.Length / sizeof(WCHAR), NewName.Buffer, NewName.Length / sizeof(WCHAR),
                                              NewTunnel.Valid ? NewTunnel.ShortBuffer : NULL, NewTunnel.ShortName.Length / sizeof(WCHAR));
     if (!NT_SUCCESS(Status))
@@ -3228,6 +3256,7 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     ULONG OldTimestampMask;
     ULONG BufferLength;
     NTSTATUS Status;
+    BOOLEAN SameSize;
     BOOLEAN AllocationRequest = FALSE;
     BOOLEAN ResourceAcquired = FALSE;
     BOOLEAN PagingResourceAcquired = FALSE;
@@ -3414,6 +3443,14 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             if (!NT_SUCCESS(Status))
                 goto Complete;
 
+            if (FileCB->StreamCB && BasicInformation.Fields != 0 &&
+                !(BasicInformation.Fields & NTFS_BASIC_INFO_FILE_ATTRIBUTES))
+            {
+                Status = NtfsApplyPendingArchive(VolCB, FileCB);
+                if (!NT_SUCCESS(Status))
+                    goto Complete;
+            }
+
             Status =
                 NtfsFileRecordSetAutomaticTimestampMask(
                     FileCB->FileRec,
@@ -3429,6 +3466,12 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             {
                 FileCB->AutomaticTimestampMask =
                     NewTimestampMask;
+                if (FileCB->StreamCB && BasicInformation.Fields != 0)
+                {
+                    NtfsCountBasicChange(VolCB, FileCB->StreamCB->FileReference);
+                    if (BasicInformation.Fields & NTFS_BASIC_INFO_FILE_ATTRIBUTES)
+                        InterlockedExchange(&FileCB->ArchivePending, FALSE);
+                }
             }
             else
             {
@@ -3616,6 +3659,7 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         goto Complete;
     }
 
+    SameSize = !AllocationRequest && RequestedSize.QuadPart == NtfsGetCommonFcbHeader(FileCB)->FileSize.QuadPart;
     Status = AllocationRequest
         ? NtfsFileRecordSetFileAllocationSize(
             FileCB->FileRec,
@@ -3627,6 +3671,8 @@ NtfsFsdSetInformation(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             FileCB->RequestedType,
             FileCB->RequestedStream,
             (ULONGLONG)RequestedSize.QuadPart);
+    if (NT_SUCCESS(Status) && SameSize)
+        Status = NtfsFileRecordUpdateAutomaticTimestamps(FileCB->FileRec, NTFS_BASIC_INFO_FILE_ATTRIBUTES);
     if (NT_SUCCESS(Status))
     {
         /* Size changes also rewrite the parent index's duplicated metadata. */

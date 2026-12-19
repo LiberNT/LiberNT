@@ -1081,12 +1081,9 @@ GetClientRect(HWND hWnd, LPRECT lpRect)
     else
     {
         lpRect->left = lpRect->top = 0;
-        lpRect->right = Wnd->rcClient.right;
-        lpRect->bottom = Wnd->rcClient.bottom;
-/* Do this until Init bug is fixed. This sets 640x480, see InitMetrics.
         lpRect->right = GetSystemMetrics(SM_CXSCREEN);
         lpRect->bottom = GetSystemMetrics(SM_CYSCREEN);
-*/    }
+    }
     return TRUE;
 #endif
 }
@@ -1436,12 +1433,9 @@ GetWindowRect(HWND hWnd,
     else
     {
         lpRect->left = lpRect->top = 0;
-        lpRect->right = Wnd->rcWindow.right;
-        lpRect->bottom = Wnd->rcWindow.bottom;
-/* Do this until Init bug is fixed. This sets 640x480, see InitMetrics.
         lpRect->right = GetSystemMetrics(SM_CXSCREEN);
         lpRect->bottom = GetSystemMetrics(SM_CYSCREEN);
-*/    }
+    }
     return TRUE;
 #endif
 }

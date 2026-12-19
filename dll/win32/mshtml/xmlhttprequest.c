@@ -890,7 +890,7 @@ static HRESULT WINAPI xhr_send(struct xhr *xhr, VARIANT *varBody)
         return map_nsresult(nsres);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!xhr->synchronous && xhr->ready_state == READYSTATE_LOADING) {
         DOMEvent *event;
 

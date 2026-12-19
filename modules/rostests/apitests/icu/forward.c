@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <stdint.h>
 
+typedef void (__cdecl *PFN_U_GETVERSION)(uint8_t *);
 typedef int32_t (__cdecl *PFN_U_STRTOUPPER)(WCHAR *, int32_t, const WCHAR *, int32_t, const char *, int *);
 typedef void *(__cdecl *PFN_UCOL_OPEN)(const char *, int *);
 typedef void (__cdecl *PFN_UCOL_CLOSE)(void *);
@@ -48,6 +49,39 @@ CheckForwarders(PCSTR DllName, HMODULE Dll, HMODULE Icu, const char *const *Name
         Resolved++;
     }
     return Resolved;
+}
+
+START_TEST(version)
+{
+    HMODULE Icu = LoadLibraryW(L"icu.dll");
+    HMODULE IcuUc = LoadLibraryW(L"icuuc.dll");
+    PFN_U_GETVERSION Direct, Forward;
+    uint8_t Version[6] = { 0xa5, 0xff, 0xff, 0xff, 0xff, 0x5a };
+    uint8_t Other[4] = { 0 };
+
+    ok(Icu != NULL, "Could not load icu.dll\n");
+    ok(IcuUc != NULL, "Could not load icuuc.dll\n");
+    if (Icu && IcuUc)
+    {
+        Direct = (PFN_U_GETVERSION)GetProcAddress(Icu, "u_getVersion");
+        ok(Direct != NULL, "icu.dll!u_getVersion failed: %lu\n", GetLastError());
+        Forward = (PFN_U_GETVERSION)GetProcAddress(IcuUc, "u_getVersion");
+        ok(Forward != NULL, "icuuc.dll!u_getVersion failed: %lu\n", GetLastError());
+        if (Direct && Forward)
+        {
+            Forward(&Version[1]);
+            Direct(Other);
+            trace("ICU version = %u.%u.%u.%u\n", Version[1], Version[2], Version[3], Version[4]);
+            ok(Version[0] == 0xa5 && Version[5] == 0x5a, "u_getVersion wrote outside UVersionInfo\n");
+            ok(Version[1] != 0, "Invalid ICU major version\n");
+            ok(!memcmp(&Version[1], Other, sizeof(Other)), "Direct version is %u.%u.%u.%u\n",
+               Other[0], Other[1], Other[2], Other[3]);
+        }
+    }
+    if (IcuUc)
+        FreeLibrary(IcuUc);
+    if (Icu)
+        FreeLibrary(Icu);
 }
 
 START_TEST(forward)

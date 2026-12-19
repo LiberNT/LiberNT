@@ -21,6 +21,7 @@ typedef void *PVOID;
 typedef const char *PCSTR;
 typedef char CHAR;
 typedef unsigned char UCHAR, BOOLEAN, KIRQL;
+typedef short SHORT;
 typedef unsigned short USHORT;
 typedef unsigned int ULONG;
 typedef int LONG;
@@ -49,6 +50,7 @@ typedef struct _LOADER_PARAMETER_BLOCK_HOST *PLOADER_PARAMETER_BLOCK;
 #define STATUS_SUCCESS                   0
 #define STATUS_PENDING                   ((NTSTATUS)0x00000103)
 #define STATUS_CANT_WAIT                 ((NTSTATUS)0xC00000D8)
+#define STATUS_INVALID_IMAGE_FORMAT      ((NTSTATUS)0xC000007B)
 #define STATUS_NOT_SUPPORTED             ((NTSTATUS)0xC00000BB)
 #define STATUS_GUARD_PAGE_VIOLATION      ((NTSTATUS)0x80000001)
 #define STATUS_PARTIAL_COPY              ((NTSTATUS)0x8000000D)
@@ -91,6 +93,9 @@ typedef struct _LOADER_PARAMETER_BLOCK_HOST *PLOADER_PARAMETER_BLOCK;
 #define _In_opt_
 #define _Out_opt_
 #define _Inout_opt_
+#define _In_reads_bytes_(x)
+#define _Out_writes_bytes_(x)
+#define _Inout_updates_bytes_(x)
 #define _In_reads_(x)
 #define _Out_writes_(x)
 #define _Inout_updates_(x)
@@ -152,6 +157,10 @@ extern _Thread_local KIRQL MiHostIrql;
 extern _Thread_local ULONG MiHostReadClusterSize;
 
 typedef VOID (*MI_HOST_DPC_ROUTINE)(PVOID Context);
+typedef VOID (*MI_HOST_PAUSE_HOOK)(PVOID Context);
+
+extern _Thread_local MI_HOST_PAUSE_HOOK MiHostPauseHook;
+extern _Thread_local PVOID MiHostPauseHookContext;
 
 KIRQL MiHostRaiseIrql(KIRQL NewIrql);
 VOID MiHostLowerIrql(KIRQL NewIrql);
@@ -194,6 +203,7 @@ static inline PVOID MiHostAllocate(SIZE_T Bytes)
 #else
 #define MI_ALLOCATE(b)                  malloc(b)
 #endif
+#define MI_ALLOCATE_PAGED(b)            MI_ALLOCATE(b)
 #define MI_FREE(p)                      free(p)
 #define MI_ATOMIC_ADD32(v, d)           __sync_fetch_and_add((v), (d))
 #define MI_ATOMIC_ADD64(v, d)           __sync_fetch_and_add((v), (d))
@@ -219,7 +229,14 @@ static inline __attribute__((no_sanitize("thread"))) ULONG64 MiHostPeek(const vo
 #define MI_PEEK(v)                      MiHostPeek(&(v), sizeof(v))
 #define MI_ATOMIC_READ_POINTER(v)        __atomic_load_n((v), __ATOMIC_SEQ_CST)
 #define MI_ATOMIC_WRITE_POINTER(v, n)    __atomic_store_n((v), (n), __ATOMIC_SEQ_CST)
-#define MI_PAUSE()                      sched_yield()
+static inline void MiHostPause(void)
+{
+    if (MiHostPauseHook != NULL)
+        MiHostPauseHook(MiHostPauseHookContext);
+    else
+        sched_yield();
+}
+#define MI_PAUSE()                      MiHostPause()
 PVOID MiHostWindowPointer(PVOID Window, ULONG Slot);
 ULONG64 MiHostWindowSlot(PVOID Window, PVOID Mapping);
 VOID MiHostWindowRelease(PVOID Window, ULONG Slot);
@@ -230,6 +247,8 @@ VOID MiHostWindowRelease(PVOID Window, ULONG Slot);
 #define ASSERT(e)                       MI_ASSERT(e)
 #define MI_FAULT_READ_AHEAD()           MiHostReadClusterSize
 #define MI_COUNT_EVENT(f, n)            ((VOID)(n))
+#define MiKmSegmentFile(s)             ((s)->FileContext)
+#define MiKmPagingFile(p)              ((p)->Context)
 
 static inline void MiHostAcquireShared(PMI_RWLOCK Lock)
 {

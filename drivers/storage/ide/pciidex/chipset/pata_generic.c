@@ -456,18 +456,7 @@ PataClaimLegacyAddressRanges(
 
     PAGED_CODE();
 
-    if (IsNEC_98)
-    {
-        if (ChanData->ChanInfo & CHANNEL_FLAG_CBUS)
-        {
-            ConfigInfo->AtDiskPrimaryAddressClaimed = TRUE;
-            ConfigInfo->AtDiskSecondaryAddressClaimed = TRUE;
-
-            ChanData->ChanInfo |= CHANNEL_FLAG_PRIMARY_ADDRESS_CLAIMED |
-                                  CHANNEL_FLAG_SECONDARY_ADDRESS_CLAIMED;
-        }
-    }
-    else if (ChanData->Regs.Data == UlongToPtr(PCIIDE_LEGACY_PRIMARY_COMMAND_BASE))
+    if (ChanData->Regs.Data == UlongToPtr(PCIIDE_LEGACY_PRIMARY_COMMAND_BASE))
     {
         ConfigInfo->AtDiskPrimaryAddressClaimed = TRUE;
         ChanData->ChanInfo |= CHANNEL_FLAG_PRIMARY_ADDRESS_CLAIMED;
@@ -727,7 +716,7 @@ PciIdeAssignLegacyResources(
     PCM_PARTIAL_RESOURCE_DESCRIPTOR CommandPortDesc = NULL;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR ControlPortDesc = NULL;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR InterruptDesc = NULL;
-    ULONG i, Spare;
+    ULONG i;
 
     PAGED_CODE();
 
@@ -744,20 +733,7 @@ PciIdeAssignLegacyResources(
             case CmResourceTypePort:
             case CmResourceTypeMemory:
             {
-                if (IsNEC_98 && (ResourcesTranslated->List[0].PartialResourceList.Count >= 12))
-                {
-                    if (Desc->u.Port.Start.QuadPart == 0x640)
-                    {
-                        CommandPortDesc = Desc;
-                        ChanData->ChanInfo |= CHANNEL_FLAG_CBUS;
-                    }
-                    else if (Desc->u.Port.Start.QuadPart == 0x74C)
-                    {
-                        ControlPortDesc = Desc;
-                        ChanData->ChanInfo |= CHANNEL_FLAG_CBUS;
-                    }
-                }
-                else if (Desc->u.Port.Length == PCIIDE_LEGACY_CONTROL_IO_RANGE_LENGTH)
+                if (Desc->u.Port.Length == PCIIDE_LEGACY_CONTROL_IO_RANGE_LENGTH)
                 {
                     if (!ControlPortDesc)
                         ControlPortDesc = Desc;
@@ -794,20 +770,10 @@ PciIdeAssignLegacyResources(
 
     RtlCopyMemory(&ChanData->InterruptDesc, InterruptDesc, sizeof(*InterruptDesc));
 
-#if defined(_M_IX86)
-    if (ChanData->ChanInfo & CHANNEL_FLAG_CBUS)
-    {
-        Spare = 2;
-    }
-    else
-#endif
-    {
-        Spare = 1;
-    }
     PciIdeInitTaskFileIoResources(ChanData,
                                   (ULONG_PTR)CommandPortDesc->u.Port.Start.QuadPart,
                                   (ULONG_PTR)ControlPortDesc->u.Port.Start.QuadPart,
-                                  Spare);
+                                  1);
 
     return STATUS_SUCCESS;
 }
@@ -977,21 +943,6 @@ PataEnableInterrupts(
     else
         Control |= IDE_DC_DISABLE_INTERRUPTS;
 
-#if defined(_M_IX86)
-    if (ChanData->ChanInfo & CHANNEL_FLAG_CBUS)
-    {
-        WRITE_PORT_UCHAR((PUCHAR)PC98_ATA_BANK, 1);
-        ATA_WRITE(ChanData->Regs.Control, Control, ChanData, MRES_CTRL);
-
-        /* Clear interrupts */
-        if (ChanData->CheckInterrupt)
-            ChanData->CheckInterrupt(ChanData);
-        ChanData->ReadStatus(ChanData);
-
-        WRITE_PORT_UCHAR((PUCHAR)PC98_ATA_BANK, 0);
-        ChanData->LastAtaBankId = 0xFF;
-    }
-#endif
     ATA_WRITE(ChanData->Regs.Control, Control, ChanData, MRES_CTRL);
 
     /* Clear interrupts */

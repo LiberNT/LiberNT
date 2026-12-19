@@ -221,6 +221,50 @@ AcpiExAddTable (
 }
 
 
+/* Windows 11 lets Unload take back ToInteger of a LoadTable result: name the table in 32 bits, never zero */
+
+static UINT64
+AcpiExTableToInteger (
+    UINT32                  TableIndex,
+    ACPI_OWNER_ID           OwnerId)
+{
+
+    if (TableIndex >= ACPI_UINT16_MAX)
+    {
+        return (ACPI_UINT64_MAX);
+    }
+
+    return (((UINT64) OwnerId << 16) | (TableIndex + 1));
+}
+
+
+static ACPI_STATUS
+AcpiExTableFromInteger (
+    UINT64                  Value,
+    UINT32                  *TableIndex)
+{
+    ACPI_OWNER_ID           OwnerId;
+    UINT32                  Index;
+
+
+    if (!(Value & ACPI_UINT16_MAX) || !(Value >> 16) || (Value >> 16) > ACPI_UINT16_MAX)
+    {
+        return (AE_AML_OPERAND_VALUE);
+    }
+
+    Index = (UINT32) (Value & ACPI_UINT16_MAX) - 1;
+    if (Index == AcpiGbl_DsdtIndex ||
+        ACPI_FAILURE (AcpiTbGetOwnerId (Index, &OwnerId)) ||
+        OwnerId != (ACPI_OWNER_ID) (Value >> 16))
+    {
+        return (AE_AML_OPERAND_VALUE);
+    }
+
+    *TableIndex = Index;
+    return (AE_OK);
+}
+
+
 /*******************************************************************************
  *
  * FUNCTION:    AcpiExLoadTableOp
@@ -247,6 +291,7 @@ AcpiExLoadTableOp (
     ACPI_OPERAND_OBJECT     *ReturnObj;
     ACPI_OPERAND_OBJECT     *DdbHandle;
     UINT32                  TableIndex;
+    ACPI_OWNER_ID           OwnerId = 0;
     char                    OemId[ACPI_OEM_ID_SIZE + 1];
     char                    OemTableId[ACPI_OEM_TABLE_ID_SIZE + 1];
 
@@ -357,6 +402,10 @@ AcpiExLoadTableOp (
     ACPI_INFO (("Dynamic OEM Table Load:"));
     AcpiExExitInterpreter ();
     Status = AcpiTbLoadTable (TableIndex, ParentNode);
+    if (ACPI_SUCCESS (Status))
+    {
+        Status = AcpiTbGetOwnerId (TableIndex, &OwnerId);
+    }
     AcpiExEnterInterpreter ();
     if (ACPI_FAILURE (Status))
     {
@@ -396,9 +445,7 @@ AcpiExLoadTableOp (
 
     AcpiUtRemoveReference (DdbHandle);
 
-    /* Return -1 (non-zero) indicates success */
-
-    ReturnObj->Integer.Value = 0xFFFFFFFFFFFFFFFF;
+    ReturnObj->Integer.Value = AcpiExTableToInteger (TableIndex, OwnerId);
     return_ACPI_STATUS (Status);
 }
 
@@ -716,16 +763,19 @@ AcpiExUnloadTable (
     ACPI_WARNING ((AE_INFO,
         "Received request to unload an ACPI table"));
 
-    /*
-     * May 2018: Unload is no longer supported for the following reasons:
-     * 1) A correct implementation on some hosts may not be possible.
-     * 2) Other ACPI implementations do not correctly/fully support it.
-     * 3) It requires host device driver support which does not exist.
-     *    (To properly support namespace unload out from underneath.)
-     * 4) This AML operator has never been seen in the field.
-     */
-    ACPI_EXCEPTION ((AE_INFO, AE_NOT_IMPLEMENTED,
-        "AML Unload operator is not supported"));
+    if (DdbHandle &&
+        (ACPI_GET_DESCRIPTOR_TYPE (DdbHandle) == ACPI_DESC_TYPE_OPERAND) &&
+        (DdbHandle->Common.Type == ACPI_TYPE_INTEGER))
+    {
+        AcpiExExitInterpreter ();
+        Status = AcpiExTableFromInteger (DdbHandle->Integer.Value, &TableIndex);
+        if (ACPI_SUCCESS (Status))
+        {
+            Status = AcpiTbUnloadTable (TableIndex);
+        }
+        AcpiExEnterInterpreter ();
+        return_ACPI_STATUS (Status);
+    }
 
     /*
      * Validate the handle

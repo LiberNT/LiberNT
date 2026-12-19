@@ -58,8 +58,7 @@ KiRelieveStarvedThread(
 {
     /* Take it out of the queue it is stuck in */
     KiAssertReadyQueue(Prcb, Priority);
-    if (RemoveEntryList(&Thread->WaitListEntry))
-        Prcb->ReadySummary ^= PRIORITY_MASK(Priority);
+    KiReadyQueueRemove(Prcb, Thread, Priority);
 
     /* Off the queue, so no longer ready, before anyone else can look at it */
     Thread->State = DeferredReady;
