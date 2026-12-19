@@ -246,6 +246,29 @@ static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, int *Errno, unsigne
         *Status |= _SW_UNDERFLOW;
         *Errno = ERRNO_KEPT;
     }
+
+    /* Measured on Windows 11 WoW64: the x87 paths diverge from the SSE2 behavior the rows pin.
+       exp2 with a subnormal double result raises only the denormal load exception. */
+    if (Row->Function == Exp2 && (Row->X == D_M1074 || Row->X == D_M1030))
+        *Status &= ~(_SW_UNDERFLOW | _SW_INEXACT);
+    /* exp2f with a subnormal float result raises denormal and inexact but not underflow */
+    if (Row->Function == Exp2F && Row->X == F_M1405)
+        *Status &= ~_SW_UNDERFLOW;
+    /* A hard underflow to zero raises underflow and inexact and sets ERANGE */
+    if ((Row->Function == Exp2 && Row->X == D_M1080) ||
+        (Row->Function == Exp2F && (Row->X == F_M150 || Row->X == F_M160)))
+    {
+        *Status |= _SW_UNDERFLOW | _SW_INEXACT;
+        *Errno = ERANGE;
+    }
+    /* The x87 f2xm1 path signals invalid for a signaling NaN input */
+    if (Row->Function == Exp && Row->X == D_SNAN)
+        *Status |= _SW_INVALID;
+    /* The x87 fyl2x/frndint pow sequence leaves inexact raised even for quiet NaN inputs */
+    if (Row->Function == Pow &&
+        ((Row->X == D_QNAN && (Row->Y == D_ZERO || Row->Y == D_TWO)) ||
+         (Row->X == D_SNAN && Row->Y == D_TWO)))
+        *Status |= _SW_INEXACT;
 #endif
 
     *Status &= STATUS_MASK;
