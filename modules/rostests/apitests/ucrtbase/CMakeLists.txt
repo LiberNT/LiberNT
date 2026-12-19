@@ -25,6 +25,24 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    misc_getpid.c
+    misc_perror.c
+    runtime_signal.c
+    runtime_fpecode.c
+    runtime_global_state.c
+    runtime_process_state.c
+    runtime_seh_filter.c
+    runtime_os_environment.c
+    runtime_lconv_init.c
+    runtime_drive.c
+    runtime_systime.c
+    runtime_exec.c
+    runtime_sleep.c
+    runtime_popen.c
+    runtime_spawn.c
+    runtime_onexit.c
+    runtime_initterm.c
+    runtime_initterm_e.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
