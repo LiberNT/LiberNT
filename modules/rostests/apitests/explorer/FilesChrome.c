@@ -10,6 +10,7 @@
 #include <shellapi.h>
 #include <dwmapi.h>
 #include <libernt/lnttheme.h>
+#include <libernt/colorscheme.h>
 #include <shlobj.h>
 #include <commctrl.h>
 #include <uxtheme.h>
@@ -304,6 +305,47 @@ ExplorerSysColor(INT Index)
     return pGet && pGet(FALSE, _countof(Colors), Colors) ? Colors[Index] : GetSysColor(Index);
 }
 
+typedef struct _COLOR_MODE
+{
+    PCWSTR Key;
+    PCWSTR Value;
+    BOOL Present;
+    DWORD Data;
+} COLOR_MODE;
+
+static COLOR_MODE ColorModes[] = {
+    { REACTOS_PERSONALIZE_KEY, L"AppsUseLightTheme" },
+    { REACTOS_PERSONALIZE_KEY, L"SystemUsesLightTheme" },
+    { REACTOS_DWM_SETTINGS_KEY, REACTOS_DWM_COLOR_SCHEME },
+};
+
+static VOID
+BroadcastColorMode(VOID)
+{
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, 10000,
+                        NULL);
+}
+
+static VOID
+SaveColorMode(VOID)
+{
+    for (UINT i = 0; i < _countof(ColorModes); i++)
+        ColorModes[i].Present = DwmSettingsQueryDword(ColorModes[i].Key, ColorModes[i].Value, &ColorModes[i].Data);
+}
+
+static VOID
+RestoreColorMode(VOID)
+{
+    for (UINT i = 0; i < _countof(ColorModes); i++)
+    {
+        if (ColorModes[i].Present)
+            DwmSettingsSetDword(ColorModes[i].Key, ColorModes[i].Value, ColorModes[i].Data);
+        else
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, ColorModes[i].Key, ColorModes[i].Value);
+    }
+    BroadcastColorMode();
+}
+
 static VOID
 CheckPixel(PCSTR Name, HDC Dc, LONG X, LONG Y, INT Index)
 {
@@ -346,8 +388,18 @@ START_TEST(FilesClassicChrome)
     GetTempPathW(_countof(Temp), Temp);
     wsprintfW(Folder, L"%slntclassic", Temp);
     CreateDirectoryW(Folder, NULL);
+    SaveColorMode();
     ok(pClear() == S_OK, "The theme selection could not be cleared\n");
+    ok(DwmSettingsWriteColorScheme(DWM_COLOR_SCHEME_LIGHT) == ERROR_SUCCESS, "Light mode could not be set\n");
+    BroadcastColorMode();
     ok(pSetStyle(NULL, NULL, NULL, 0) == S_OK, "The visual style could not be turned off\n");
+    for (INT Index = COLOR_SCROLLBAR; Index <= COLOR_MENUBAR; Index++)
+    {
+        COLORREF Read = GetSysColor(Index);
+        COLORREF Expected = ExplorerSysColor(Index);
+
+        ok(Read == Expected, "This process reads color %d as %06lx instead of %06lx\n", Index, Read, Expected);
+    }
     Hook = SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, NULL, TitleChanged, 0, 0,
                            WINEVENT_OUTOFCONTEXT);
     ok(Hook != NULL, "The folder window could not be watched\n");
@@ -398,6 +450,7 @@ Done:
         ok(pSetStyle(Style, Color, Scheme, 0) == S_OK, "The visual style could not be restored\n");
     if (Previous[0])
         pApply(Previous);
+    RestoreColorMode();
     RemoveDirectoryW(Folder);
 }
 
