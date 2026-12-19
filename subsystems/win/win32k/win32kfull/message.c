@@ -242,6 +242,8 @@ W32kRefreshQueueBits(
     if (Queue->PaintCount == 0)
         Queue->WakeBits &= ~QS_PAINT;
     Queue->WakeBits &= ~((QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON) & ~W32kInputMessageBits(Queue));
+    if (IsListEmpty(&Queue->Events))
+        Queue->WakeBits &= ~W32K_QS_EVENT;
 }
 
 static
@@ -928,6 +930,7 @@ W32kCreateQueue(
     InitializeListHead(&Queue->Results);
     InitializeListHead(&Queue->Timers);
     InitializeListHead(&Queue->Windows);
+    InitializeListHead(&Queue->Events);
     Queue->NextTimerId = W32K_FIRST_THREAD_TIMER;
     W32Thread->FullState = Queue;
     return STATUS_SUCCESS;
@@ -991,6 +994,7 @@ W32kDestroyQueue(
     }
     W32kRemoveInputMessages(Queue, NULL);
     ASSERT(!W32kHasInputMessages(Queue));
+    W32kFreeQueueEvents(Queue);
     while (!IsListEmpty(&Queue->Timers))
     {
         Timer = CONTAINING_RECORD(RemoveHeadList(&Queue->Timers), W32K_TIMER, Link);
@@ -1220,6 +1224,7 @@ W32kPeekMessageLocked(
         Types = QS_ALLINPUT;
 
     W32kDispatchSentMessages(Queue);
+    W32kProcessQueueEvents(Queue);
     Queue->ChangedBits = 0;
 
     if ((Types & QS_POSTMESSAGE) && W32kPeekPosted(Queue, Filter, Message))
@@ -1309,7 +1314,7 @@ W32kGetMessageLocked(
         if (!Wait)
             return 0;
 
-        Queue->WakeMask = QS_ALLINPUT | QS_ALLPOSTMESSAGE;
+        Queue->WakeMask = QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT;
         Delay = W32kNextTimerDelay(Queue);
         if (Delay >= 0)
         {
@@ -1469,10 +1474,10 @@ NtUserWaitMessage(VOID)
         KeClearEvent(Queue->Event);
         W32kDispatchSentMessages(Queue);
         W32kRefreshQueueBits(Queue);
-        if (Queue->ChangedBits & (QS_ALLINPUT | QS_ALLPOSTMESSAGE))
+        if (Queue->ChangedBits & (QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT))
             break;
 
-        Queue->ChangedMask = QS_ALLINPUT | QS_ALLPOSTMESSAGE;
+        Queue->ChangedMask = QS_ALLINPUT | QS_ALLPOSTMESSAGE | W32K_QS_EVENT;
         Delay = W32kNextTimerDelay(Queue);
         Timeout.QuadPart = -Delay * 10000;
         Status = W32kWaitQueue(Queue, NULL, Delay >= 0 ? &Timeout : NULL);
@@ -1567,7 +1572,7 @@ NtUserMsgWaitForMultipleObjectsEx(
     }
     Queue = W32kThreadQueue(W32Thread);
     Handles[Count] = Queue->EventHandle;
-    Mask |= QS_SENDMESSAGE;
+    Mask |= QS_SENDMESSAGE | W32K_QS_EVENT;
     if (Milliseconds != INFINITE)
         Deadline = W32kGetTickCount64() + Milliseconds;
 

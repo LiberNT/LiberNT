@@ -151,6 +151,7 @@ list(APPEND SOURCE
     EnableWindowState.c
     MessageBoxDialog.c
     MouseInput.c
+    ForegroundSwitch.c
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c

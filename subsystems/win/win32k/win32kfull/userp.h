@@ -40,6 +40,7 @@
 #define W32K_TAG_HOTKEY 'hK3W'
 #define W32K_TAG_DEFERPOS 'wK3W'
 #define W32K_TAG_HWND_LIST 'lK3W'
+#define W32K_TAG_QUEUE_EVENT 'eK3W'
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
@@ -254,6 +255,7 @@ struct _W32K_QUEUE
     LIST_ENTRY Results;
     LIST_ENTRY Timers;
     LIST_ENTRY Windows;
+    LIST_ENTRY Events;
     ULONG WakeBits;
     ULONG ChangedBits;
     ULONG WakeMask;
@@ -270,6 +272,22 @@ struct _W32K_QUEUE
     WCHAR PacketChar;
     MSG LastClick;
 };
+
+#define W32K_QS_EVENT 0x2000UL
+
+typedef enum _W32K_QUEUE_EVENT_TYPE
+{
+    W32kQueueEventDeactivate,
+    W32kQueueEventActivate
+} W32K_QUEUE_EVENT_TYPE;
+
+typedef struct _W32K_QUEUE_EVENT
+{
+    LIST_ENTRY Link;
+    W32K_QUEUE_EVENT_TYPE Type;
+    HWND Window;
+    DWORD OtherThreadId;
+} W32K_QUEUE_EVENT, *PW32K_QUEUE_EVENT;
 
 typedef struct _W32K_FULL_DESKTOP
 {
@@ -453,6 +471,8 @@ VOID W32kActivateShownWindow(_In_ PW32K_WINDOW Window);
 VOID W32kRevertFocus(_In_ PW32K_WINDOW Window);
 VOID W32kReleaseWindowInput(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kActivateForMouse(_In_ PW32K_WINDOW Top);
+VOID W32kProcessQueueEvents(_Inout_ PW32K_QUEUE Queue);
+VOID W32kFreeQueueEvents(_Inout_ PW32K_QUEUE Queue);
 BOOLEAN W32kWindowAlive(_In_opt_ PW32K_WINDOW Window);
 PW32K_WINDOW W32kRootWindow(_In_ PW32K_WINDOW Window);
 

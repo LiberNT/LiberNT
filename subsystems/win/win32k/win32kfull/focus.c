@@ -464,6 +464,122 @@ W32kActivateLocked(
 
 static
 BOOLEAN
+W32kPostQueueEvent(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ W32K_QUEUE_EVENT_TYPE Type,
+    _In_opt_ HWND Window,
+    _In_ DWORD OtherThreadId)
+{
+    PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
+    PW32K_QUEUE_EVENT Event;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Type == W32kQueueEventDeactivate || Window != NULL);
+
+    if (Queue == NULL || Queue->Exiting)
+        return FALSE;
+    Event = ExAllocatePoolZero(PagedPool, sizeof(*Event), W32K_TAG_QUEUE_EVENT);
+    if (Event == NULL)
+        return FALSE;
+    Event->Type = Type;
+    Event->Window = Window;
+    Event->OtherThreadId = OtherThreadId;
+    InsertTailList(&Queue->Events, &Event->Link);
+    W32kWakeQueue(Queue, W32K_QS_EVENT);
+    return TRUE;
+}
+
+static
+VOID
+W32kDeactivateQueue(
+    _Inout_ PW32K_INPUT_QUEUE Input,
+    _In_ DWORD OtherThreadId)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_WINDOW Active = (PW32K_WINDOW)Input->Active;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Input != W32kGetForegroundInputQueue());
+
+    if (Active == NULL)
+        return;
+    if (W32Thread != NULL && W32kThreadInput(W32Thread) == Input)
+        W32kActivateLocked(Input, NULL, FALSE, TRUE, OtherThreadId, NULL);
+    else
+        W32kPostQueueEvent(Active->Thread, W32kQueueEventDeactivate, NULL, OtherThreadId);
+}
+
+VOID
+W32kProcessQueueEvents(
+    _Inout_ PW32K_QUEUE Queue)
+{
+    PW32K_INPUT_QUEUE Input = Queue->Input;
+    PW32K_QUEUE_EVENT Event;
+    PW32K_WINDOW Window;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue->Thread == W32kGetCurrentThread());
+    ASSERT(Input != NULL);
+
+    while (!IsListEmpty(&Queue->Events))
+    {
+        Event = CONTAINING_RECORD(RemoveHeadList(&Queue->Events), W32K_QUEUE_EVENT, Link);
+        if (Event->Type == W32kQueueEventDeactivate)
+        {
+            if (Input != W32kGetForegroundInputQueue() && Input->Active != NULL)
+                W32kActivateLocked(Input, NULL, FALSE, TRUE, Event->OtherThreadId, NULL);
+        }
+        else
+        {
+            ASSERT(Event->Type == W32kQueueEventActivate);
+            Window = W32kValidateWindow(Event->Window);
+            if (W32kWindowAlive(Window) && Window->Thread == Queue->Thread && W32kWindowInput(Window) == Input &&
+                Input == W32kGetForegroundInputQueue() && (Window->Style & (WS_POPUP | WS_CHILD)) != WS_CHILD)
+                W32kActivateLocked(Input, Window, FALSE, TRUE, Event->OtherThreadId, NULL);
+        }
+        ExFreePoolWithTag(Event, W32K_TAG_QUEUE_EVENT);
+    }
+    Queue->WakeBits &= ~W32K_QS_EVENT;
+}
+
+VOID
+W32kFreeQueueEvents(
+    _Inout_ PW32K_QUEUE Queue)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    while (!IsListEmpty(&Queue->Events))
+        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&Queue->Events), W32K_QUEUE_EVENT, Link),
+                          W32K_TAG_QUEUE_EVENT);
+    Queue->WakeBits &= ~W32K_QS_EVENT;
+}
+
+static
+BOOLEAN
+W32kSetForegroundOtherQueue(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_INPUT_QUEUE Input = W32kWindowInput(Window);
+    PW32K_INPUT_QUEUE Previous = W32kGetForegroundInputQueue();
+    DWORD PreviousThreadId = 0;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Input != NULL);
+    ASSERT(W32kWindowAlive(Window));
+    ASSERT((Window->Style & (WS_POPUP | WS_CHILD)) != WS_CHILD);
+
+    if (Previous != NULL && Previous != Input && Previous->Active != NULL)
+        PreviousThreadId = W32kThreadId(((PW32K_WINDOW)Previous->Active)->Thread);
+    W32kSetForegroundInputQueue(Input);
+    if (Previous != NULL && Previous != Input)
+        W32kDeactivateQueue(Previous, W32kThreadId(Window->Thread));
+    if (!W32kWindowAlive(Window))
+        return FALSE;
+    return W32kPostQueueEvent(Window->Thread, W32kQueueEventActivate, W32kWindowHandle(Window), PreviousThreadId);
+}
+
+static
+BOOLEAN
 W32kSetForegroundLocked(
     _In_ PW32K_THREAD W32Thread,
     _In_opt_ PW32K_WINDOW Window,
@@ -478,11 +594,10 @@ W32kSetForegroundLocked(
     ASSERT(Window == NULL || W32kWindowInput(Window) == Input);
 
     if (Previous != Input && Previous != NULL && Previous->Active != NULL)
-    {
         PreviousThreadId = W32kThreadId(((PW32K_WINDOW)Previous->Active)->Thread);
-        /* FIXME: the active window of the queue that loses the foreground is not deactivated */
-    }
     W32kSetForegroundInputQueue(Window != NULL ? Input : NULL);
+    if (Previous != Input && Previous != NULL)
+        W32kDeactivateQueue(Previous, W32kThreadId(W32Thread));
     return W32kActivateLocked(Input, Window, Mouse, TRUE, PreviousThreadId, NULL);
 }
 
@@ -924,9 +1039,9 @@ NtUserSetForegroundWindow(
         if ((Window->Style & (WS_POPUP | WS_CHILD)) != WS_CHILD)
             Result = W32kSetForegroundLocked(W32Thread, Window, FALSE);
     }
-    else
+    else if ((Window->Style & (WS_POPUP | WS_CHILD)) != WS_CHILD)
     {
-        /* TODO: the foreground moves to another input queue through an activation event of that queue */
+        Result = W32kSetForegroundOtherQueue(Window);
     }
     W32kLeaveUser();
     return Result;

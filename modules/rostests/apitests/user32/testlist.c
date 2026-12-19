@@ -152,6 +152,7 @@ extern void func_WindowEnumeration(void);
 extern void func_EnableWindowState(void);
 extern void func_MessageBoxDialog(void);
 extern void func_MouseInput(void);
+extern void func_ForegroundSwitch(void);
 extern void func_LargeMessageBuffers(void);
 extern void func_keybd_event(void);
 extern void func_ListBoxSort(void);
@@ -442,6 +443,7 @@ const struct test winetest_testlist[] =
     { "EnableWindowState", func_EnableWindowState },
     { "MessageBoxDialog", func_MessageBoxDialog },
     { "MouseInput", func_MouseInput },
+    { "ForegroundSwitch", func_ForegroundSwitch },
     { "LargeMessageBuffers", func_LargeMessageBuffers },
     { "keybd_event", func_keybd_event },
     { "ListBoxSort", func_ListBoxSort },
