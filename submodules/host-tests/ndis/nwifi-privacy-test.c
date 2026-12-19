@@ -209,8 +209,8 @@ static NDIS_STATUS NwifiProgramCipherAlgorithm(PNWIFI_ADAPTER Adapter, NDIS_OID 
 
 #define PRODUCTION_UNDER_TEST 1
 
-static int Failures;
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); Failures++; } } while (0)
+static int Checks, Failures;
+#define CHECK(x) do { Checks++; if (!(x)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); Failures++; } } while (0)
 
 static long FindRequest(NDIS_OID Oid)
 {
@@ -280,10 +280,6 @@ int main(void)
     TestConnect(FALSE);
     TestGroupKeyRsc(DOT11_CIPHER_ALGO_CCMP, 16);
     TestGroupKeyRsc(DOT11_CIPHER_ALGO_TKIP, 32);
-    if (Failures)
-    {
-        fprintf(stderr, "%d check(s) failed\n", Failures);
-        return 1;
-    }
-    return 0;
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
 }

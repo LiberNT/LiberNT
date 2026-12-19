@@ -51,7 +51,7 @@ typedef struct { ULONG LowPart; LONG HighPart; } NDIS_PHYSICAL_ADDRESS;
 #define InterlockedIncrement(p) (++*(p))
 #define C_ASSERT(e) _Static_assert(e, #e)
 
-static int Failures;
+static int Checks, Failures;
 #define ASSERT(x) do { if (!(x)) { fprintf(stderr, "ASSERT %s line %d\n", #x, __LINE__); abort(); } } while (0)
 
 #define STATUS_SUCCESS 0
@@ -338,7 +338,7 @@ static void AthnStartTxQueue(PATHN_ADAPTER Adapter, struct ar_tx_desc* Previous,
 
 #define PRODUCTION_UNDER_TEST 1
 
-#define CHECK(x) do { if (!(x)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); Failures++; } } while (0)
+#define CHECK(x) do { Checks++; if (!(x)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); Failures++; } } while (0)
 
 static const UCHAR Bssid[6] = { 0x02, 0x11, 0x22, 0x33, 0x44, 0x55 };
 static const UCHAR Station[6] = { 0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee };
@@ -788,10 +788,6 @@ int main(void)
     TestHardwareCrypto();
     TestAssociationCrypto();
 #endif
-    if (Failures)
-    {
-        fprintf(stderr, "%d check(s) failed\n", Failures);
-        return 1;
-    }
-    return 0;
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
 }

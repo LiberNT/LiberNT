@@ -30,3 +30,37 @@ host_c_test(NAME ndis.adapter_name.im_name SOURCE t_adapter_name_im.c COMPONENT 
 host_c_test(NAME ndis.e1000_rx_return SOURCE t_e1000_rx_return.c COMPONENT e1000e)
 enable_language(CXX)
 host_c_test(NAME ndis.netcx_address_type SOURCE t_netcx_address_type.cpp COMPONENT netadaptercx)
+
+set(RSNA_DIR ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/drivers/rsna_supplicant)
+set(WIFI_DRIVER_DIR ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/dd)
+set(ar928x_SOURCES ar928x/ar928x.h ar928x/ar928x.c ar928x/pci.c ar928x/oid.c)
+set(rt2800usb_SOURCES rt2800usb/rt2800usb.h rt2800usb/usb.c rt2800usb/mlme.c rt2800usb/oid.c)
+foreach(Driver ar928x rt2800usb)
+    list(TRANSFORM ${Driver}_SOURCES PREPEND ${WIFI_DRIVER_DIR}/)
+    add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${Driver}_crypto.c
+        COMMAND ${CMAKE_COMMAND} -DKIND=${Driver} -DROOT=${REACTOS_HOST_SOURCE_ROOT}
+                -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/ar928x-crypto-test.c
+                -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/${Driver}_crypto.c -P ${CMAKE_CURRENT_SOURCE_DIR}/wificrypto.cmake
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/ar928x-crypto-test.c ${CMAKE_CURRENT_SOURCE_DIR}/wificrypto.cmake
+                ${${Driver}_SOURCES}
+        VERBATIM)
+    add_executable(ndis_${Driver}_crypto ${CMAKE_CURRENT_BINARY_DIR}/${Driver}_crypto.c
+        ${RSNA_DIR}/rsna_ccmp.c ${RSNA_DIR}/rsna_aes.c ${RSNA_DIR}/rsna_cmac.c)
+    target_compile_definitions(ndis_${Driver}_crypto PRIVATE _RSNA_HOST_TEST)
+    target_compile_options(ndis_${Driver}_crypto PRIVATE -std=gnu11 -Wno-multichar -Wno-unused-function)
+    target_include_directories(ndis_${Driver}_crypto PRIVATE ${RSNA_DIR})
+    add_test(NAME ndis.${Driver}_crypto COMMAND ndis_${Driver}_crypto)
+endforeach()
+target_compile_definitions(ndis_rt2800usb_crypto PRIVATE DRIVER_RT2800USB)
+
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/nwifi_privacy.c
+    COMMAND ${CMAKE_COMMAND} -DKIND=nwifi -DROOT=${REACTOS_HOST_SOURCE_ROOT}
+            -DFIXTURE=${CMAKE_CURRENT_SOURCE_DIR}/nwifi-privacy-test.c
+            -DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/nwifi_privacy.c -P ${CMAKE_CURRENT_SOURCE_DIR}/wificrypto.cmake
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/nwifi-privacy-test.c ${CMAKE_CURRENT_SOURCE_DIR}/wificrypto.cmake
+            ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/nwifi/msm.c
+            ${REACTOS_HOST_SOURCE_ROOT}/drivers/network/nwifi/supplicant.c
+    VERBATIM)
+add_executable(ndis_nwifi_privacy ${CMAKE_CURRENT_BINARY_DIR}/nwifi_privacy.c)
+target_compile_options(ndis_nwifi_privacy PRIVATE -std=gnu11 -Wno-unused-function)
+add_test(NAME ndis.nwifi_privacy COMMAND ndis_nwifi_privacy)
