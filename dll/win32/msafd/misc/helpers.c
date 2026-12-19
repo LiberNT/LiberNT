@@ -145,9 +145,7 @@ SockGetTdiName(
 
             /* Return the Helper Pointers */
             *HelperDllData = HelperData;
-            /* We actually cache these ... the can't be freed yet */
-            /*HeapFree(GlobalHeap, 0, Transports);*/
-            /*HeapFree(GlobalHeap, 0, Mapping);*/
+            HeapFree(GlobalHeap, 0, Transports);
             return NO_ERROR;
         }
 
