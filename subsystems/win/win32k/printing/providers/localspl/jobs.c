@@ -1749,7 +1749,7 @@ WriteJobShadowFile(PWSTR pwszFilePath, const PLOCAL_JOB pJob)
 
     // Determine the file size of the .SPL file
     wcscpy(wcsrchr(pwszFilePath, L'.'), L".SPL");
-    hSPLFile = CreateFileW(pwszFilePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    hSPLFile = CreateFileW(pwszFilePath, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, NULL);
     if (hSPLFile != INVALID_HANDLE_VALUE)
         pShadowFile->dwSPLSize = GetFileSize(hSPLFile, NULL);
 
