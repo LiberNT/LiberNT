@@ -677,6 +677,41 @@ Test_LogicalProcessorRelationships(void)
     CheckSetSizes("Package", &Packages, Sockets, DiesPerSocket * CoresPerDie * Threads);
 }
 
+static
+void
+Test_GdiDriver(void)
+{
+    UNICODE_STRING Missing = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\drivers\\lntmissing.sys");
+    SYSTEM_GDI_DRIVER_INFORMATION Info;
+    PVOID Section = (PVOID)(ULONG_PTR)0x1000;
+    BOOLEAN WasEnabled;
+    NTSTATUS Status;
+    ULONG Pass;
+
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        Status = RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, Pass != 0, FALSE, &WasEnabled);
+        if (!NT_SUCCESS(Status))
+        {
+            skip("SeLoadDriverPrivilege is not held: 0x%lx\n", Status);
+            return;
+        }
+
+        RtlZeroMemory(&Info, sizeof(Info));
+        Info.DriverName = Missing;
+        Status = NtSetSystemInformation(SystemLoadGdiDriverInformation, &Info, sizeof(Info));
+        ok_hex(Status, STATUS_PRIVILEGE_NOT_HELD);
+        Status = NtSetSystemInformation(SystemLoadGdiDriverInSystemSpace, &Info, sizeof(Info));
+        ok_hex(Status, STATUS_PRIVILEGE_NOT_HELD);
+        Status = NtSetSystemInformation(SystemUnloadGdiDriverInformation, &Section, sizeof(Section) - 1);
+        ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
+        Status = NtSetSystemInformation(SystemUnloadGdiDriverInformation, &Section, sizeof(Section));
+        ok_hex(Status, STATUS_PRIVILEGE_NOT_HELD);
+
+        RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, WasEnabled, FALSE, &WasEnabled);
+    }
+}
+
 START_TEST(NtSystemInformation)
 {
     NTSTATUS Status;
@@ -717,6 +752,7 @@ START_TEST(NtSystemInformation)
 
     Test_Flags();
     Test_TimeAdjustment();
+    Test_GdiDriver();
     Test_KernelDebugger();
     Test_LogicalProcessorRelationships();
 }
