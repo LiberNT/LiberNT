@@ -163,6 +163,7 @@ list(APPEND SOURCE
     QueryDirectoryBufferProtect.c
     NtDuplicateTokenQos.c
     NtWaitForObjects.c
+    PendingRenameMutex.c
     NtMutant.c
     NtNotifyChangeMultipleKeys.c
     NtOpenKey.c
