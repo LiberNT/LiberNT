@@ -736,6 +736,82 @@ TestPinInWrite(VOID)
 
 static
 VOID
+TestFlushWhilePinned(VOID)
+{
+    static const LONGLONG Lsn[TEST_PAGES] = { 900, 1000, 0, 0 };
+    static const LONGLONG NoLsn[TEST_PAGES] = { 0 };
+    IO_STATUS_BLOCK IoStatus;
+    LARGE_INTEGER Offset;
+    LARGE_INTEGER BcbLsn;
+    LARGE_INTEGER Timeout;
+    PVOID Bcb = NULL;
+    PULONG Buffer = NULL;
+    BOOLEAN Ret = FALSE;
+    FLUSH_WORK Work;
+    PKTHREAD Thread;
+    NTSTATUS Status;
+    LONG First;
+
+    DirtyPage(1, Lsn[1]);
+
+    Offset.QuadPart = 0;
+    KmtStartSeh();
+    Ret = CcPinRead(TestFileObject, &Offset, PAGE_SIZE, PIN_WAIT, &Bcb, (PVOID *)&Buffer);
+    KmtEndSeh(STATUS_SUCCESS);
+    if (!ok(Ret, "m: CcPinRead of page 0 failed\n"))
+        return;
+
+    PageData[0] = 0xC0DE0000 | (ULONG)Lsn[0];
+    Buffer[0] = PageData[0];
+    BcbLsn.QuadPart = Lsn[0];
+    CcSetDirtyPinnedData(Bcb, &BcbLsn);
+
+    First = EventCount;
+    KeInitializeEvent(&Work.Done, NotificationEvent, FALSE);
+    Work.IoStatus.Status = STATUS_PENDING;
+    Work.IoStatus.Information = (ULONG_PTR)-1;
+    Thread = KmtStartThread(FlushWorker, &Work);
+    if (skip(Thread != NULL, "m: no flush thread\n"))
+    {
+        CcUnpinData(Bcb);
+        return;
+    }
+
+    Timeout.QuadPart = -10 * 1000 * 1000;
+    Status = KeWaitForSingleObject(&Work.Done, Executive, KernelMode, FALSE, &Timeout);
+    ok(Status == STATUS_TIMEOUT, "m: CcFlushCache returned while page 0 was pinned (0x%lx, status 0x%lx)\n",
+       Status, Work.IoStatus.Status);
+
+    Offset.QuadPart = 3 * PAGE_SIZE;
+    IoStatus.Status = STATUS_PENDING;
+    IoStatus.Information = (ULONG_PTR)-1;
+    CcFlushCache(&TestFcb->SectionObjectPointers, &Offset, PAGE_SIZE, &IoStatus);
+    trace("m-own: CcFlushCache of page 3 returned 0x%lx information 0x%Ix, %ld event(s)\n",
+          IoStatus.Status, IoStatus.Information, EventCount - First);
+    ok(IoStatus.Status == STATUS_SUCCESS, "m-own: CcFlushCache status 0x%lx, expected 0x0\n", IoStatus.Status);
+    ok(EventCount == First, "m-own: %ld event(s) while page 0 was pinned\n", EventCount - First);
+    Timeout.QuadPart = 0;
+    Status = KeWaitForSingleObject(&Work.Done, Executive, KernelMode, FALSE, &Timeout);
+    ok(Status == STATUS_TIMEOUT, "m-own: the full flush returned while page 0 was pinned (0x%lx)\n", Status);
+    CheckDirtyPages("m-own", Lsn[0], Lsn, 3);
+
+    CcUnpinData(Bcb);
+    Status = KeWaitForSingleObject(&Work.Done, Executive, KernelMode, FALSE, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    KmtFinishThread(Thread, NULL);
+
+    ok(Work.IoStatus.Status == STATUS_SUCCESS, "m: CcFlushCache status 0x%lx, expected 0x0\n", Work.IoStatus.Status);
+    ok(Work.IoStatus.Information == 2 * PAGE_SIZE, "m: CcFlushCache information 0x%Ix, expected 0x%x\n",
+       Work.IoStatus.Information, 2 * PAGE_SIZE);
+    ok(EventCount - First == 2, "m: %ld event(s), expected 2\n", EventCount - First);
+    CheckFlushEvent("m", First, Lsn[1]);
+    CheckWriteEvent("m", First + 1, STATUS_SUCCESS);
+
+    CheckDirtyPages("m-clean", 0, NoLsn, 0);
+}
+
+static
+VOID
 PerformTest(
     ULONG TestId,
     PDEVICE_OBJECT DeviceObject)
@@ -801,6 +877,9 @@ PerformTest(
             break;
         case 6:
             TestPinInWrite();
+            break;
+        case 7:
+            TestFlushWhilePinned();
             break;
         default:
             ok(FALSE, "Unknown test %lu\n", TestId);
