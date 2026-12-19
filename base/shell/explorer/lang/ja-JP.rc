@@ -377,3 +377,29 @@ BEGIN
     IDS_TB_SIDEBYSIDE "ウィンドウを左右に並べて表示"
     IDS_TB_MINIMIZEALL "すべてのウィンドウを最小化"
 END
+
+STRINGTABLE
+BEGIN
+    IDS_QL_INSTALLED_APPS "インストールされているアプリ(&P)"
+    IDS_QL_POWER_OPTIONS "電源オプション(&O)"
+    IDS_QL_EVENT_VIEWER "イベント ビューアー(&V)"
+    IDS_QL_SYSTEM "システム(&Y)"
+    IDS_QL_DEVICE_MANAGER "デバイス マネージャー(&M)"
+    IDS_QL_NETWORK_CONNECTIONS "ネットワーク接続(&W)"
+    IDS_QL_DISK_MANAGEMENT "ディスクの管理(&K)"
+    IDS_QL_COMPUTER_MANAGEMENT "コンピューターの管理(&G)"
+    IDS_QL_TERMINAL "ターミナル(&I)"
+    IDS_QL_TERMINAL_ADMIN "ターミナル (管理者)(&A)"
+    IDS_QL_TASK_MANAGER "タスク マネージャー(&T)"
+    IDS_QL_SETTINGS "設定(&N)"
+    IDS_QL_FILE_EXPLORER "エクスプローラー(&E)"
+    IDS_QL_SEARCH "検索(&S)"
+    IDS_QL_RUN "ファイル名を指定して実行(&R)"
+    IDS_QL_POWER "シャットダウンまたはサインアウト(&U)"
+    IDS_QL_SIGN_OUT "サインアウト(&I)"
+    IDS_QL_SLEEP "スリープ(&S)"
+    IDS_QL_HIBERNATE "休止状態(&H)"
+    IDS_QL_SHUT_DOWN "シャットダウン(&U)"
+    IDS_QL_RESTART "再起動(&R)"
+    IDS_QL_DESKTOP "デスクトップ(&D)"
+END
