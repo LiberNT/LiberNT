@@ -11,12 +11,12 @@ LANGUAGE LANG_ROMANIAN, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
     IDS_USAGE "\n\
-Uz: %s [disc:] [-F] [-V] [-R] [-C]\n\n\
+Uz: %s [disc:] [/F] [/V] [/R] [/C]\n\n\
 [disc:]     Specifică unitatea de stocare pentru control.\n\
--F          Rezolvă erorile discului.\n\
--V          Vizualizează calea tuturor fișierelor de pe disc.\n\
--R          Găsește sectoarele defecte și recuperează informațiile care pot fi citite.\n\
--C          Controlează unitatea de stocare doar dacă este necesar.\n\
+/F          Rezolvă erorile discului.\n\
+/V          Vizualizează calea tuturor fișierelor de pe disc.\n\
+/R          Găsește sectoarele defecte și recuperează informațiile care pot fi citite.\n\
+/C          Controlează unitatea de stocare doar dacă este necesar.\n\
 \n"
 
     IDS_PERCENT_COMPL "%d completat.\r"

@@ -1,7 +1,9 @@
 
 list(APPEND SOURCE
+    chkdsk.c
     choice.c
     forfiles.c
+    format.c
     robocopy.c
     run.c
     setx.c

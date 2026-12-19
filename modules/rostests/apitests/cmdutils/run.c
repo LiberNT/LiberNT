@@ -57,7 +57,10 @@ StartTool(PCWSTR Tool, PCWSTR Arguments, HANDLE Input, HANDLE Out, HANDLE Error,
     WCHAR System[MAX_PATH], Command[4096];
 
     GetSystemDirectoryW(System, ARRAYSIZE(System));
-    _snwprintf(Command, ARRAYSIZE(Command), L"\"%ls\\%ls.exe\" %ls", System, Tool, Arguments);
+    if (wcschr(Tool, L'.'))
+        _snwprintf(Command, ARRAYSIZE(Command), L"\"%ls\\%ls\" %ls", System, Tool, Arguments);
+    else
+        _snwprintf(Command, ARRAYSIZE(Command), L"\"%ls\\%ls.exe\" %ls", System, Tool, Arguments);
     Command[ARRAYSIZE(Command) - 1] = 0;
     Startup.dwFlags = STARTF_USESTDHANDLES;
     Startup.hStdInput = Input;

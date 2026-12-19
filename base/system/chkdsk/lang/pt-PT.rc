@@ -10,12 +10,12 @@ LANGUAGE LANG_PORTUGUESE, SUBLANG_NEUTRAL
 STRINGTABLE
 BEGIN
     IDS_USAGE "\n\
-Uso: %s [unidade:] [-F] [-V] [-R] [-C]\n\n\
+Uso: %s [unidade:] [/F] [/V] [/R] [/C]\n\n\
 [unidade:]  Especifica a unidade a verificar.\n\
--F          Corrige os erros no disco.\n\
--V          Mostra o caminho completo de cada ficheiro no disco.\n\
--R          Localiza sectores danificados e recupera informações legíveis.\n\
--C          Verifica a unidade sómente se existirem alterações desde a\n\
+/F          Corrige os erros no disco.\n\
+/V          Mostra o caminho completo de cada ficheiro no disco.\n\
+/R          Localiza sectores danificados e recupera informações legíveis.\n\
+/C          Verifica a unidade sómente se existirem alterações desde a\n\
             ultima verificação.\n\
 \n"
 
