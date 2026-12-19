@@ -630,6 +630,7 @@ typedef struct _USBPORT_DEVICE_EXTENSION {
 } USBPORT_DEVICE_EXTENSION, *PUSBPORT_DEVICE_EXTENSION;
 
 #define USBPORT_DUMP_CONTEXT_TAG 'pDsU'
+#define USBPORT_DUMP_MAX_TRANSFER 0x100000
 
 typedef struct _USBPORT_DUMP_CONTEXT {
   PUSBPORT_DEVICE_EXTENSION FdoExtension;
@@ -646,6 +647,7 @@ typedef struct _USBPORT_DUMP_CONTEXT {
   SIZE_T TransferAllocationSize;
   PVOID BounceBuffer;
   PHYSICAL_ADDRESS BouncePhysicalAddress;
+  ULONG BounceLength;
   UCHAR InterfaceNumber;
   UCHAR BulkInEndpointAddress;
   UCHAR BulkOutEndpointAddress;

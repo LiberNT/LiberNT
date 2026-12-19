@@ -104,6 +104,7 @@ typedef struct _UAS_DUMP
     struct _UAS_ADAPTER *Adapter;
     ROS_USB_DUMP_INTERFACE Usb;
     ULONG BytesPerSector;
+    ULONG MaximumTransferLength;
     USHORT Tag;
     UCHAR Lun;
     UCHAR SenseKey;
