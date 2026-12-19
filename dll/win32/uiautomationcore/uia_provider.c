@@ -2070,6 +2070,125 @@ static ULONG WINAPI base_hwnd_fragment_Release(IRawElementProviderFragment *ifac
     return IRawElementProviderSimple_Release(&base_hwnd_prov->IRawElementProviderSimple_iface);
 }
 
+#ifdef __LIBERNT__
+static HWND base_hwnd_get_uia_parent(HWND hwnd)
+{
+    HWND owner;
+
+    if (uia_is_top_level_hwnd(hwnd) && (owner = GetWindow(hwnd, GW_OWNER)))
+        return owner;
+
+    return GetAncestor(hwnd, GA_PARENT);
+}
+
+#define UIA_MAX_HWND_CHILDREN 4096
+
+struct base_hwnd_children
+{
+    HWND parent;
+    HWND *hwnds;
+    ULONG count;
+    ULONG capacity;
+    HRESULT hr;
+};
+
+static BOOL CALLBACK base_hwnd_collect_proc(HWND hwnd, LPARAM lparam)
+{
+    struct base_hwnd_children *children = (struct base_hwnd_children *)lparam;
+    HWND *tmp;
+
+    if (base_hwnd_get_uia_parent(hwnd) != children->parent || !uia_hwnd_is_visible(hwnd))
+        return TRUE;
+
+    if (children->count == UIA_MAX_HWND_CHILDREN)
+        return FALSE;
+
+    if (children->count == children->capacity)
+    {
+        ULONG new_capacity = children->capacity ? children->capacity * 2 : 8;
+
+        tmp = realloc(children->hwnds, new_capacity * sizeof(*tmp));
+        if (!tmp)
+        {
+            children->hr = E_OUTOFMEMORY;
+            return FALSE;
+        }
+        children->hwnds = tmp;
+        children->capacity = new_capacity;
+    }
+
+    children->hwnds[children->count++] = hwnd;
+    return TRUE;
+}
+
+static HRESULT base_hwnd_collect_uia_children(HWND parent, HWND **ret_children, ULONG *ret_count)
+{
+    struct base_hwnd_children children = { parent };
+
+    *ret_children = NULL;
+    *ret_count = 0;
+
+    /* Visible owned popups come first, then visible child windows, each in z-order. */
+    EnumWindows(base_hwnd_collect_proc, (LPARAM)&children);
+    if (SUCCEEDED(children.hr) && parent != GetDesktopWindow())
+        EnumChildWindows(parent, base_hwnd_collect_proc, (LPARAM)&children);
+
+    if (FAILED(children.hr))
+    {
+        free(children.hwnds);
+        return children.hr;
+    }
+
+    *ret_children = children.hwnds;
+    *ret_count = children.count;
+    return S_OK;
+}
+
+static HRESULT base_hwnd_get_navigation_target(HWND hwnd, enum NavigateDirection direction, HWND *ret_hwnd)
+{
+    HWND *children = NULL, parent;
+    ULONG count = 0, i;
+    HRESULT hr;
+
+    *ret_hwnd = NULL;
+
+    if (direction == NavigateDirection_FirstChild || direction == NavigateDirection_LastChild)
+    {
+        hr = base_hwnd_collect_uia_children(hwnd, &children, &count);
+        if (FAILED(hr))
+            return hr;
+
+        if (count)
+            *ret_hwnd = (direction == NavigateDirection_FirstChild) ? children[0] : children[count - 1];
+
+        free(children);
+        return S_OK;
+    }
+
+    parent = base_hwnd_get_uia_parent(hwnd);
+    if (!parent)
+        return S_OK;
+
+    hr = base_hwnd_collect_uia_children(parent, &children, &count);
+    if (FAILED(hr))
+        return hr;
+
+    for (i = 0; i < count && children[i] != hwnd; i++)
+        ;
+
+    if (i < count)
+    {
+        if (direction == NavigateDirection_NextSibling && i + 1 < count)
+            *ret_hwnd = children[i + 1];
+        else if (direction == NavigateDirection_PreviousSibling && i > 0)
+            *ret_hwnd = children[i - 1];
+    }
+
+    free(children);
+    return S_OK;
+}
+#endif
+
 static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *iface,
         enum NavigateDirection direction, IRawElementProviderFragment **ret_val)
 {
@@ -2105,8 +2224,25 @@ static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *i
     case NavigateDirection_LastChild:
     case NavigateDirection_PreviousSibling:
     case NavigateDirection_NextSibling:
+#ifdef __LIBERNT__
+    {
+        HWND target = NULL;
+
+        hr = base_hwnd_get_navigation_target(base_hwnd_prov->hwnd, direction, &target);
+        if (FAILED(hr))
+            return hr;
+
+        if (target && (!IsWindow(target) || !uia_hwnd_is_visible(target)))
+            target = NULL;
+
+        if (target)
+            hr = create_base_hwnd_provider(target, &elprov);
+        break;
+    }
+#else
         FIXME("Unimplemented NavigateDirection %d\n", direction);
         return E_NOTIMPL;
+#endif
 
     default:
         FIXME("Invalid NavigateDirection %d\n", direction);
