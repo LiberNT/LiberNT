@@ -39,6 +39,7 @@
 #define W32K_TAG_FULL 'fK3W'
 #define W32K_TAG_HOTKEY 'hK3W'
 #define W32K_TAG_DEFERPOS 'wK3W'
+#define W32K_TAG_HWND_LIST 'lK3W'
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
@@ -131,6 +132,7 @@ struct _W32K_WINDOW
     PW32K_SERVER_PROC ServerProc;
     ULONG_PTR UserData;
     ULONG_PTR Id;
+    ULONG_PTR DialogInfo;
     RECT WindowRect;
     RECT ClientRect;
     UNICODE_STRING Text;

@@ -791,6 +791,58 @@ NtUserSetFocus(
     return Previous;
 }
 
+BOOL
+NTAPI
+NtUserEnableWindow(
+    _In_ HWND Handle,
+    _In_ BOOL Enable)
+{
+    W32K_THREAD_LOCK WindowLock;
+    PW32K_INPUT_QUEUE Input;
+    PW32K_WINDOW Window;
+    BOOL WasDisabled;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    W32kThreadLock(Window, &WindowLock);
+    if (Enable)
+    {
+        WasDisabled = (Window->Style & WS_DISABLED) != 0;
+        if (WasDisabled)
+        {
+            Window->Style &= ~WS_DISABLED;
+            W32kUpdateWindowView(Window);
+            W32kSendMessage(Window, WM_ENABLE, TRUE, 0, FALSE);
+        }
+    }
+    else
+    {
+        W32kSendMessage(Window, WM_CANCELMODE, 0, 0, FALSE);
+        WasDisabled = (Window->Style & WS_DISABLED) != 0;
+        if (!WasDisabled && W32kWindowAlive(Window))
+        {
+            Window->Style |= WS_DISABLED;
+            W32kUpdateWindowView(Window);
+            Input = W32kThreadInput(W32kGetCurrentThread());
+            if (Input != NULL && (PW32K_WINDOW)Input->Focus == Window)
+                W32kSetFocus(NULL);
+            if (W32kWindowAlive(Window))
+                W32kSendMessage(Window, WM_ENABLE, FALSE, 0, FALSE);
+        }
+    }
+    W32kThreadUnlock(&WindowLock);
+    W32kLeaveUser();
+    return WasDisabled;
+}
+
 HWND
 APIENTRY
 NtUserSetActiveWindow(

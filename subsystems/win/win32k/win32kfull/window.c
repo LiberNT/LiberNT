@@ -133,6 +133,7 @@ W32kUpdateWindowView(
     View->Fnid = Window->Fnid;
     View->UserData = Window->UserData;
     View->Id = Window->Id;
+    View->DialogInfo = Window->DialogInfo;
     View->Parent = HandleToULong(W32kWindowHandle(Window->Parent));
     View->Owner = HandleToULong(W32kWindowHandle(Window->Owner));
     View->FirstChild = HandleToULong(W32kViewHandle(Window->Children.Flink, &Window->Children));
@@ -1623,6 +1624,292 @@ W32kPropertyAtom(
     if (Add)
         return RtlAddAtomToAtomTable(W32kUserAtomTable, Buffer, Atom);
     return RtlLookupAtomInAtomTable(W32kUserAtomTable, Buffer, Atom);
+}
+
+#define W32K_HWND_LIST_MAX 0x10000UL
+
+typedef struct _W32K_HWND_LIST
+{
+    HWND *Handles;
+    ULONG Capacity;
+    ULONG Count;
+    PW32K_THREAD Thread;
+} W32K_HWND_LIST, *PW32K_HWND_LIST;
+
+static
+VOID
+W32kAppendHwnd(
+    _Inout_ PW32K_HWND_LIST List,
+    _In_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLocked());
+    ASSERT(List->Count < W32K_HWND_LIST_MAX);
+
+    if (List->Thread != NULL && Window->Thread != List->Thread)
+        return;
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        return;
+    if (List->Count < List->Capacity)
+        List->Handles[List->Count] = W32kWindowHandle(Window);
+    List->Count++;
+}
+
+static
+PW32K_WINDOW
+W32kFirstChildWindow(
+    _In_ PW32K_WINDOW Window)
+{
+    if (IsListEmpty(&Window->Children))
+        return NULL;
+    return CONTAINING_RECORD(Window->Children.Flink, W32K_WINDOW, SiblingLink);
+}
+
+static
+PW32K_WINDOW
+W32kNextSiblingWindow(
+    _In_ PW32K_WINDOW Window)
+{
+    if (Window->Parent == NULL || Window->SiblingLink.Flink == &Window->Parent->Children)
+        return NULL;
+    return CONTAINING_RECORD(Window->SiblingLink.Flink, W32K_WINDOW, SiblingLink);
+}
+
+static
+VOID
+W32kListDescendants(
+    _Inout_ PW32K_HWND_LIST List,
+    _In_ PW32K_WINDOW Root)
+{
+    PW32K_WINDOW Window = W32kFirstChildWindow(Root);
+    PW32K_WINDOW Next;
+
+    while (Window != NULL)
+    {
+        ASSERT(Window != Root);
+        W32kAppendHwnd(List, Window);
+        Next = W32kFirstChildWindow(Window);
+        while (Next == NULL && Window != Root)
+        {
+            Next = W32kNextSiblingWindow(Window);
+            if (Next == NULL)
+            {
+                Window = Window->Parent;
+                ASSERT(Window != NULL);
+            }
+        }
+        Window = Next;
+    }
+}
+
+static
+VOID
+W32kListSiblings(
+    _Inout_ PW32K_HWND_LIST List,
+    _In_ PW32K_WINDOW Window)
+{
+    for (; Window != NULL; Window = W32kNextSiblingWindow(Window))
+        W32kAppendHwnd(List, Window);
+}
+
+static
+NTSTATUS
+W32kBuildHwndListLocked(
+    _Inout_ PW32K_HWND_LIST List,
+    _In_opt_ PW32K_DESKTOP Desktop,
+    _In_opt_ HWND Handle,
+    _In_ BOOL Children)
+{
+    PW32K_FULL_DESKTOP FullDesktop;
+    PW32K_THREAD W32Thread;
+    PW32K_WINDOW Window;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Desktop != NULL)
+    {
+        Window = W32kGetDesktopWindow(Desktop);
+        if (!Children && Window != NULL)
+            W32kListSiblings(List, W32kFirstChildWindow(Window));
+        return STATUS_SUCCESS;
+    }
+
+    if (Handle == NULL)
+    {
+        W32Thread = W32kGetCurrentThread();
+        Window = (W32Thread != NULL && W32Thread->Desktop != NULL) ? W32kGetDesktopWindow(W32Thread->Desktop) : NULL;
+        if (Window != NULL)
+            W32kListSiblings(List, W32kFirstChildWindow(Window));
+        return STATUS_SUCCESS;
+    }
+
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return STATUS_INVALID_HANDLE;
+    }
+    if (Children)
+    {
+        W32kListDescendants(List, Window);
+        return STATUS_SUCCESS;
+    }
+    if (Window->Parent != NULL)
+    {
+        W32kListSiblings(List, Window);
+        return STATUS_SUCCESS;
+    }
+
+    W32kAppendHwnd(List, Window);
+    FullDesktop = (Window->Flags & W32K_WINDOW_DESKTOP) ? W32kFullDesktop(Window->Desktop) : NULL;
+    if (FullDesktop != NULL && FullDesktop->MessageWindow != NULL)
+        W32kAppendHwnd(List, FullDesktop->MessageWindow);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+NtUserBuildHwndList(
+    _In_opt_ HDESK DesktopHandle,
+    _In_opt_ HWND Handle,
+    _In_ BOOL Children,
+    _In_ BOOL NonImmersive,
+    _In_ ULONG ThreadId,
+    _In_ ULONG Count,
+    _Out_writes_opt_(Count) HWND *Buffer,
+    _Out_ ULONG *Size)
+{
+    PW32K_DESKTOP Desktop = NULL;
+    PETHREAD Thread = NULL;
+    W32K_HWND_LIST List = { 0 };
+    NTSTATUS Status;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    UNREFERENCED_PARAMETER(NonImmersive);
+
+    if (Count > W32K_HWND_LIST_MAX + 1)
+        Count = W32K_HWND_LIST_MAX + 1;
+    _SEH2_TRY
+    {
+        ProbeForWrite(Size, sizeof(*Size), sizeof(ULONG));
+        if (Count != 0)
+            ProbeForWrite(Buffer, Count * sizeof(HWND), sizeof(HWND));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (ThreadId != 0 && !NT_SUCCESS(PsLookupThreadByThreadId(ULongToHandle(ThreadId), &Thread)))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return STATUS_INVALID_PARAMETER;
+    }
+    if (DesktopHandle != NULL)
+    {
+        Status = ObReferenceObjectByHandle(DesktopHandle, DESKTOP_READOBJECTS, ExDesktopObjectType, UserMode,
+                                           (PVOID *)&Desktop, NULL);
+        if (!NT_SUCCESS(Status))
+        {
+            if (Thread != NULL)
+                ObDereferenceObject(Thread);
+            W32kSetLastNtError(Status);
+            return Status;
+        }
+    }
+
+    List.Capacity = (Count != 0) ? Count - 1 : 0;
+    if (List.Capacity != 0)
+    {
+        List.Handles = ExAllocatePoolWithTag(PagedPool, List.Capacity * sizeof(HWND), W32K_TAG_HWND_LIST);
+        if (List.Handles == NULL)
+        {
+            if (Desktop != NULL)
+                ObDereferenceObject(Desktop);
+            if (Thread != NULL)
+                ObDereferenceObject(Thread);
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return STATUS_NO_MEMORY;
+        }
+    }
+
+    W32kEnterUserShared();
+    List.Thread = NULL;
+    Status = STATUS_SUCCESS;
+    if (Thread != NULL)
+    {
+        List.Thread = PsIsThreadTerminating(Thread) ? NULL : PsGetThreadWin32Thread(Thread);
+        if (List.Thread == NULL)
+            Status = STATUS_NOT_FOUND;
+    }
+    if (Status == STATUS_SUCCESS)
+        Status = W32kBuildHwndListLocked(&List, Desktop, Handle, Children);
+    W32kLeaveUser();
+    if (Status == STATUS_NOT_FOUND)
+        Status = STATUS_SUCCESS;
+
+    if (Desktop != NULL)
+        ObDereferenceObject(Desktop);
+    if (Thread != NULL)
+        ObDereferenceObject(Thread);
+
+    if (NT_SUCCESS(Status) && List.Count > List.Capacity)
+        Status = STATUS_BUFFER_TOO_SMALL;
+    _SEH2_TRY
+    {
+        if (NT_SUCCESS(Status) || Status == STATUS_BUFFER_TOO_SMALL)
+            *Size = List.Count + 1;
+        if (NT_SUCCESS(Status))
+        {
+            ASSERT(List.Count < Count);
+            for (Index = 0; Index < List.Count; Index++)
+                Buffer[Index] = List.Handles[Index];
+            Buffer[List.Count] = HWND_BOTTOM;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (List.Handles != NULL)
+        ExFreePoolWithTag(List.Handles, W32K_TAG_HWND_LIST);
+    return Status;
+}
+
+BOOL
+NTAPI
+NtUserSetDialogPointer(
+    _In_ HWND Handle,
+    _In_opt_ PVOID DialogInfo)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (Window->Thread == NULL || Window->Thread->Process != W32kGetCurrentProcess() ||
+        (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    Window->DialogInfo = (ULONG_PTR)DialogInfo;
+    W32kUpdateWindowView(Window);
+    ASSERT(Window->View == NULL || Window->View->DialogInfo == (ULONG_PTR)DialogInfo);
+    W32kLeaveUser();
+    return TRUE;
 }
 
 BOOL

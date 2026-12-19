@@ -2702,6 +2702,14 @@ NTSTATUS WINAPI wow64_NtUserGetKeyboardLayoutList( UINT *args )
     return ret;
 }
 
+NTSTATUS WINAPI wow64_NtUserSetDialogPointer( UINT *args )
+{
+    HWND hwnd = get_handle( &args );
+    void *info = get_ptr( &args );
+
+    return NtUserSetDialogPointer( hwnd, info );
+}
+
 NTSTATUS WINAPI wow64_NtUserLoadKeyboardLayoutEx( UINT *args )
 {
     HANDLE file = get_handle( &args );

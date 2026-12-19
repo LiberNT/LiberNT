@@ -147,6 +147,9 @@ list(APPEND SOURCE
     KbdLayout.c
     KeyboardInput.c
     KeyboardLayout.c
+    WindowEnumeration.c
+    EnableWindowState.c
+    MessageBoxDialog.c
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c

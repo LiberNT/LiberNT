@@ -314,8 +314,11 @@ NtUserCallTwoParam(
         return W32kClientGetMonitorInfo((ULONG)Argument1, (MONITORINFO *)Argument2);
     case NtUserCallTwoParam_MonitorFromRect:
         return W32kClientMonitorFromRect((const RECT *)Argument1, (DWORD)Argument2);
-    case NtUserCallTwoParam_AdjustWindowRect:
     case NtUserCallTwoParam_GetDialogProc:
+    case NtUserAllocWinProc:
+        /* FIXME: dialog procedures are kept as set, without the thunks that call them in the other character set */
+        return Argument1;
+    case NtUserCallTwoParam_AdjustWindowRect:
     case NtUserCallTwoParam_GetMenuInfo:
     case NtUserCallTwoParam_SetIconParam:
     case NtUserCallTwoParam_SetIMECompositionRect:
@@ -408,6 +411,7 @@ NtUserCallHwndParam(
     case NtUserCallHwndParam_ScreenToClient:
     case NtUserCallHwndParam_SendHardwareInput:
     case NtUserCallHwndParam_SetDialogInfo:
+        return NtUserSetDialogPointer(Window, (void *)Parameter);
     case NtUserCallHwndParam_SetMDIClientInfo:
     case NtUserCallHwndParam_SetRawWindowPos:
         /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
