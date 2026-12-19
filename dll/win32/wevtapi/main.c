@@ -21,6 +21,7 @@
 
 #include "windef.h"
 #include "winbase.h"
+#include "winreg.h"
 #include "winevt.h"
 #include "wine/debug.h"
 
@@ -92,22 +93,160 @@ EVT_HANDLE WINAPI EvtSubscribe(EVT_HANDLE Session, HANDLE SignalEvent, LPCWSTR C
     return NULL;
 }
 
+struct channel_path
+{
+    struct channel_path *next;
+    DWORD length;
+    WCHAR name[1];
+};
+
+struct channel_enum
+{
+    struct channel_enum *next;
+    EVT_HANDLE handle;
+    struct channel_path *paths;
+};
+
+static SRWLOCK channel_lock = SRWLOCK_INIT;
+static struct channel_enum *channel_enums;
+static ULONG_PTR next_handle;
+static const EVT_HANDLE config_stub = (EVT_HANDLE)0xdeadbeef;
+
+static struct channel_enum **find_enum_locked( EVT_HANDLE handle )
+{
+    struct channel_enum **entry;
+
+    for (entry = &channel_enums; *entry && (*entry)->handle != handle; entry = &(*entry)->next)
+        ;
+    return entry;
+}
+
+static void free_enum( struct channel_enum *enumerator )
+{
+    struct channel_path *path;
+
+    while ((path = enumerator->paths))
+    {
+        enumerator->paths = path->next;
+        HeapFree( GetProcessHeap(), 0, path );
+    }
+    HeapFree( GetProcessHeap(), 0, enumerator );
+}
+
+static DWORD collect_channels( struct channel_enum *enumerator )
+{
+    static const WCHAR eventlog[] = L"SYSTEM\\CurrentControlSet\\Services\\EventLog";
+    struct channel_path **tail = &enumerator->paths, *path;
+    WCHAR name[256];
+    DWORD index, len, error;
+    HKEY key;
+
+    error = RegOpenKeyExW( HKEY_LOCAL_MACHINE, eventlog, 0, KEY_ENUMERATE_SUB_KEYS | KEY_QUERY_VALUE, &key );
+    if (error) return error;
+    for (index = 0; ; ++index)
+    {
+        len = ARRAY_SIZE(name);
+        error = RegEnumKeyExW( key, index, name, &len, NULL, NULL, NULL, NULL );
+        if (error == ERROR_NO_MORE_ITEMS)
+        {
+            error = ERROR_SUCCESS;
+            break;
+        }
+        if (error) break;
+        if (!wcsicmp( name, L"Parameters" )) continue;
+        error = RegGetValueW( key, name, L"File", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND, NULL, NULL, NULL );
+        if (error == ERROR_FILE_NOT_FOUND || error == ERROR_UNSUPPORTED_TYPE) continue;
+        if (error) break;
+
+        path = HeapAlloc( GetProcessHeap(), 0, sizeof(*path) + len * sizeof(WCHAR) );
+        if (!path)
+        {
+            error = ERROR_OUTOFMEMORY;
+            break;
+        }
+        path->next = NULL;
+        path->length = len + 1;
+        memcpy( path->name, name, path->length * sizeof(WCHAR) );
+        *tail = path;
+        tail = &path->next;
+    }
+    RegCloseKey( key );
+    return error;
+}
+
 EVT_HANDLE WINAPI EvtOpenChannelEnum(EVT_HANDLE session, DWORD flags)
 {
-    FIXME("(%p %lu) stub\n", session, flags);
-    return NULL;
+    struct channel_enum *enumerator;
+    EVT_HANDLE handle;
+    DWORD error;
+
+    if (flags || session)
+    {
+        SetLastError( flags ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE );
+        return NULL;
+    }
+    if (!(enumerator = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*enumerator) )))
+    {
+        SetLastError( ERROR_OUTOFMEMORY );
+        return NULL;
+    }
+    if ((error = collect_channels( enumerator )))
+    {
+        free_enum( enumerator );
+        SetLastError( error );
+        return NULL;
+    }
+
+    AcquireSRWLockExclusive( &channel_lock );
+    do
+        handle = (EVT_HANDLE)++next_handle;
+    while (!handle || handle == config_stub || *find_enum_locked( handle ));
+    enumerator->handle = handle;
+    enumerator->next = channel_enums;
+    channel_enums = enumerator;
+    ReleaseSRWLockExclusive( &channel_lock );
+    SetLastError( ERROR_SUCCESS );
+    return handle;
 }
 
 BOOL WINAPI EvtNextChannelPath(EVT_HANDLE channel_enum, DWORD buffer_len, WCHAR *buffer, DWORD *used)
 {
-    FIXME("(%p %lu %p %p) stub\n", channel_enum, buffer_len, buffer, used);
-    return FALSE;
+    struct channel_enum *enumerator;
+    struct channel_path *path = NULL;
+    DWORD length = 0, error;
+
+    AcquireSRWLockExclusive( &channel_lock );
+    enumerator = *find_enum_locked( channel_enum );
+    if (!enumerator) error = ERROR_INVALID_HANDLE;
+    else if (!used || (buffer_len && !buffer)) error = ERROR_INVALID_PARAMETER;
+    else if (!enumerator->paths) error = ERROR_NO_MORE_ITEMS;
+    else
+    {
+        length = enumerator->paths->length;
+        if (buffer_len < length) error = ERROR_INSUFFICIENT_BUFFER;
+        else
+        {
+            path = enumerator->paths;
+            enumerator->paths = path->next;
+            error = ERROR_SUCCESS;
+        }
+    }
+    ReleaseSRWLockExclusive( &channel_lock );
+
+    if (path)
+    {
+        memcpy( buffer, path->name, length * sizeof(WCHAR) );
+        HeapFree( GetProcessHeap(), 0, path );
+    }
+    if (length) *used = length;
+    SetLastError( error );
+    return !error;
 }
 
 EVT_HANDLE WINAPI EvtOpenChannelConfig(EVT_HANDLE Session, LPCWSTR ChannelPath, DWORD Flags)
 {
     FIXME("(%p %s %lu) stub\n", Session, debugstr_w(ChannelPath), Flags);
-    return (EVT_HANDLE)0xdeadbeef;
+    return config_stub;
 }
 
 EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *query, DWORD flags)
@@ -124,7 +263,20 @@ BOOL WINAPI EvtSaveChannelConfig(EVT_HANDLE channel, DWORD flags)
 
 BOOL WINAPI EvtClose(EVT_HANDLE handle)
 {
-    FIXME("(%p) stub\n", handle);
+    struct channel_enum **entry, *enumerator;
+
+    if (handle == config_stub) return TRUE;
+    AcquireSRWLockExclusive( &channel_lock );
+    entry = find_enum_locked( handle );
+    if ((enumerator = *entry)) *entry = enumerator->next;
+    ReleaseSRWLockExclusive( &channel_lock );
+    if (!enumerator)
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
+    free_enum( enumerator );
+    SetLastError( ERROR_SUCCESS );
     return TRUE;
 }
 
