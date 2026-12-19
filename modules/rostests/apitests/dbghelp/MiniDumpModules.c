@@ -152,17 +152,17 @@ CheckModules(const BYTE *Base, MODULE_STATE *State)
 }
 
 static void
-WriteModules(const char *Name, MODULE_STATE *State, HMODULE Drop, MINIDUMP_CALLBACK_TYPE DropAt)
+WriteModules(const char *Name, MODULE_STATE *State, const MODULE_CASE *Drop, MINIDUMP_CALLBACK_TYPE DropAt)
 {
     MINIDUMP_CALLBACK_INFORMATION Callback = { RecordCallback, State };
     WCHAR Directory[MAX_PATH], Path[MAX_PATH];
     HANDLE File, Mapping;
     PVOID Base;
     BOOL Result;
-    ULONG i;
+    ULONG i, Length;
 
-    winetest_push_context("%s", Name);
-    State->Drop = Drop;
+    winetest_push_context("%s%s%s", Drop ? Drop->Name : "", Drop ? " " : "", Name);
+    State->Drop = Drop ? Drop->Module : NULL;
     State->DropAt = DropAt;
     for (i = 0; i < State->Count; i++)
     {
@@ -171,12 +171,25 @@ WriteModules(const char *Name, MODULE_STATE *State, HMODULE Drop, MINIDUMP_CALLB
         State->Cases[i].OfferedMatch = FALSE;
     }
 
-    GetTempPathW(ARRAYSIZE(Directory), Directory);
-    GetTempFileNameW(Directory, L"mdm", 0, Path);
-    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    Length = GetTempPathW(ARRAYSIZE(Directory), Directory);
+    ok(Length != 0 && Length < ARRAYSIZE(Directory), "GetTempPathW returned %lu, error %lu\n", Length, GetLastError());
+    if (Length == 0 || Length >= ARRAYSIZE(Directory))
+    {
+        winetest_pop_context();
+        return;
+    }
+    Result = GetTempFileNameW(Directory, L"mdm", 0, Path) != 0;
+    ok(Result, "GetTempFileNameW failed with %lu\n", GetLastError());
+    if (!Result)
+    {
+        winetest_pop_context();
+        return;
+    }
+    File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, TRUNCATE_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed with %lu\n", GetLastError());
     if (File == INVALID_HANDLE_VALUE)
     {
+        DeleteFileW(Path);
         winetest_pop_context();
         return;
     }
@@ -210,7 +223,7 @@ START_TEST(MiniDumpModules)
         { "dbghelp", L"dbghelp.dll" },
     };
     MODULE_STATE State = { 0 };
-    MODULE_CASE *Case;
+    MODULE_CASE *Case, *Refused;
     ULONG i;
 
     for (i = 0; i < ARRAYSIZE(Modules); i++)
@@ -231,10 +244,15 @@ START_TEST(MiniDumpModules)
     ok(State.Count != 0, "No module has a CodeView record\n");
     if (State.Count == 0) return;
 
+    Refused = &State.Cases[0];
+    for (i = 0; i < State.Count; i++)
+    {
+        if (strcmp(State.Cases[i].Name, "kernel32") == 0)
+            Refused = &State.Cases[i];
+    }
+
     WriteModules("all records", &State, NULL, ModuleCallback);
-    WriteModules("kernel32 record refused when included", &State, GetModuleHandleW(L"kernel32.dll"),
-                 IncludeModuleCallback);
+    WriteModules("record refused when included", &State, Refused, IncludeModuleCallback);
     /* A record the module callback refuses keeps its size but is not written */
-    WriteModules("kernel32 record refused when written", &State, GetModuleHandleW(L"kernel32.dll"),
-                 ModuleCallback);
+    WriteModules("record refused when written", &State, Refused, ModuleCallback);
 }
