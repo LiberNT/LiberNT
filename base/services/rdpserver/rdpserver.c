@@ -425,7 +425,7 @@ static UINT32 AttachAgent(DESKTOP_CONTEXT *ctx, BOOL askIfBusy, UINT32 dropInfo)
         Log("Session %lu is busy for %s; its client is asked in a session of its own", AgentSession(ctx->Agent),
             ctx->NlaUser);
         BrokerDisconnect(ctx->Agent);
-        ctx->Agent = BrokerConnectQuestion(ctx->NlaSid, user, LOGON_MSG_SESSION_BUSY_OPTIONS, LOGON_WARNING);
+        ctx->Agent = BrokerConnectQuestion(ctx->NlaSid, user, LOGON_MSG_SESSION_BUSY_OPTIONS);
         ctx->Asking = ctx->Agent != NULL;
     }
     if (!ctx->Agent)
@@ -470,23 +470,23 @@ static void SendLogonInfo(DESKTOP_CONTEXT *ctx, logon_info_ex *info);
 static BOOL AnswerBusySession(DESKTOP_CONTEXT *ctx)
 {
     ULONG answer = ctx->Frame.BusyAnswer;
-    UINT32 error;
+    UINT32 error, question;
     if (answer == AGENT_BUSY_ASKING) return TRUE;
     ctx->Asking = FALSE;
     Log("Peer %s answered the busy session question: %lu", ctx->rdp.peer->hostname, answer);
     if (answer != AGENT_BUSY_YES)
     {
-        AgentEndQuestion(ctx->Agent, answer == AGENT_BUSY_NO ? LOGON_MSG_SESSION_TERMINATE : 0, LOGON_WARNING,
-                         ERRINFO_LOGOFF_BY_USER);
+        AgentEndQuestion(ctx->Agent, answer == AGENT_BUSY_NO ? LOGON_MSG_SESSION_TERMINATE : 0, ERRINFO_LOGOFF_BY_USER);
         return TRUE;
     }
+    question = AgentSession(ctx->Agent);
     DetachAgent(ctx);
     error = AttachAgent(ctx, FALSE, ERRINFO_LOGOFF_BY_USER);
     if (!error)
     {
         logon_info_ex info = {0};
         info.ErrorNotificationType = LOGON_MSG_SESSION_CONTINUE;
-        info.ErrorNotificationData = LOGON_WARNING;
+        info.ErrorNotificationData = question;
         SendLogonInfo(ctx, &info);
         ctx->Refresh = TRUE;
         ctx->PointerSent = FALSE;
