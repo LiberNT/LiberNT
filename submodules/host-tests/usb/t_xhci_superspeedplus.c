@@ -84,7 +84,6 @@ static VOID CheckRootHubSpeed(ULONG PortSpeed, ULONG ExpectedNegotiated)
     ULONG Actual;
 
     RtlZeroMemory(&PortStatus, sizeof(PortStatus));
-    Extension.PortProtocol[2] = 3;
     XHCI_RH_UpdatePortStatusFields(&Extension, 2, MakePortSc(PortSpeed), &PortStatus);
 
     Actual = PortStatus.PortStatus.Usb30PortStatus.NegotiatedDeviceSpeed;
@@ -97,7 +96,7 @@ static VOID CheckRootHubSpeed(ULONG PortSpeed, ULONG ExpectedNegotiated)
 
 int main(void)
 {
-    static const ULONG SuperSpeedPlusCodes[] = { 5, 6, 7, 8, 15 };
+    static const ULONG ExtendedSpeedIds[] = { 5, 6, 7, 8, 15 };
     ULONG Index;
 
     RtlZeroMemory(&Extension, sizeof(Extension));
@@ -112,22 +111,27 @@ int main(void)
     CheckPortIsSuperSpeed(XHCI_PORTSC_SPEED_LOW, FALSE);
     CheckPortIsSuperSpeed(XHCI_PORTSC_SPEED_HIGH, FALSE);
     CheckPortIsSuperSpeed(XHCI_PORTSC_SPEED_SUPER, TRUE);
-    for (Index = 0; Index < RTL_NUMBER_OF(SuperSpeedPlusCodes); Index++)
-        CheckPortIsSuperSpeed(SuperSpeedPlusCodes[Index], TRUE);
+    for (Index = 0; Index < RTL_NUMBER_OF(ExtendedSpeedIds); Index++)
+        CheckPortIsSuperSpeed(ExtendedSpeedIds[Index], TRUE);
 
     CheckDefaultControlContext(XHCI_PORTSC_SPEED_FULL, 8);
     CheckDefaultControlContext(XHCI_PORTSC_SPEED_HIGH, USB_DEFAULT_MAX_PACKET);
     CheckDefaultControlContext(XHCI_PORTSC_SPEED_SUPER, 512);
-    for (Index = 0; Index < RTL_NUMBER_OF(SuperSpeedPlusCodes); Index++)
-        CheckDefaultControlContext(SuperSpeedPlusCodes[Index], 512);
+    for (Index = 0; Index < RTL_NUMBER_OF(ExtendedSpeedIds); Index++)
+        CheckDefaultControlContext(ExtendedSpeedIds[Index], 512);
 
     CheckRootHubSpeed(0, 0);
     CheckRootHubSpeed(XHCI_PORTSC_SPEED_FULL, 1);
     CheckRootHubSpeed(XHCI_PORTSC_SPEED_LOW, 2);
     CheckRootHubSpeed(XHCI_PORTSC_SPEED_HIGH, 3);
     CheckRootHubSpeed(XHCI_PORTSC_SPEED_SUPER, 4);
-    for (Index = 0; Index < RTL_NUMBER_OF(SuperSpeedPlusCodes); Index++)
-        CheckRootHubSpeed(SuperSpeedPlusCodes[Index], 5);
+    for (Index = 0; Index < RTL_NUMBER_OF(ExtendedSpeedIds); Index++)
+        CheckRootHubSpeed(ExtendedSpeedIds[Index], 4);
+
+    Extension.PortProtocol[2] = 2;
+    CheckPortIsSuperSpeed(ExtendedSpeedIds[0], FALSE);
+    CheckDefaultControlContext(ExtendedSpeedIds[0], 8);
+    CheckRootHubSpeed(ExtendedSpeedIds[0], 0);
 
     return HOST_CHECK_DONE();
 }
