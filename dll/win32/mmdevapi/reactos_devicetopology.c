@@ -5,6 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Ostap Brehin <osbre@protonmail.com>
  */
 
+#include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,7 +28,8 @@
 #include "ksmedia.h"
 #include "wine/debug.h"
 
-#include "mmdevapi_private.h"
+#include "endpoint.h"
+#include "activate.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mmdevapi);
 
@@ -621,7 +623,7 @@ static HRESULT find_endpoint(const struct topology *topology, ULONG pin, MMDevic
     HRESULT hr;
 
     *out = NULL;
-    if (FAILED(hr = MMDevEnum_Create(&IID_IMMDeviceEnumerator, (void **)&enumerator)))
+    if (FAILED(hr = enumerator_create(&IID_IMMDeviceEnumerator, (void **)&enumerator)))
         return hr;
     hr = IMMDeviceEnumerator_EnumAudioEndpoints(enumerator, eAll, DEVICE_STATEMASK_ALL, &collection);
     IMMDeviceEnumerator_Release(enumerator);
@@ -2064,7 +2066,7 @@ static HRESULT filter_store_fill(struct filter_store *store, const WCHAR *path)
     has_instance = SetupDiGetDeviceInterfaceDetailW(set, &data, NULL, 0, NULL, &device) ||
                    GetLastError() == ERROR_INSUFFICIENT_BUFFER;
     has_instance = has_instance &&
-                   SetupDiGetDeviceInstanceIdW(set, &device, instance_id, ARRAY_SIZE(instance_id), NULL);
+                   SetupDiGetDeviceInstanceIdW(set, &device, instance_id, ARRAYSIZE(instance_id), NULL);
 
     if ((class_part = wcsstr(path, L"#{")) && (reference = wcschr(class_part, '}')) && reference[1] == '\\')
         reference += 2;

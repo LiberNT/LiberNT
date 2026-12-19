@@ -395,6 +395,7 @@ static void TestGenerationParity(void)
         ok_eq_long(Snapshot.generation, Generation);
     }
 
+    /* An odd number that nobody holds the lock for: the writer ended in its update */
     InterlockedExchange(&Session->Generation, 3);
     hr = reactos_audio_session_read(&MainId, 0, &Snapshot);
     ok_hr(hr, S_OK);

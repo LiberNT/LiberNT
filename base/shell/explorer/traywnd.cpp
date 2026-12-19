@@ -240,6 +240,7 @@ class CStartButton
     BOOL m_bOrbIcon;
     BOOL m_bMaterial;
     BOOL m_bModernTaskbar;
+    BOOL m_bWhiteLogo;
     BOOL m_bInitialized;
     COLORREF m_crMaterial;
 
@@ -262,6 +263,7 @@ public:
           m_bOrbIcon(FALSE),
           m_bMaterial(FALSE),
           m_bModernTaskbar(FALSE),
+          m_bWhiteLogo(FALSE),
           m_bInitialized(FALSE),
           m_crMaterial(0),
           m_OrbSize(0),
@@ -315,7 +317,7 @@ public:
         ClearOrbSources();
         for (UINT i = 0; i < _countof(Resources); ++i)
         {
-            m_OrbSource[i] = CreateStartOrbBitmap(Size * 4, Resources[i]);
+            m_OrbSource[i] = CreateStartOrbBitmap(Size * 4, Resources[i], m_bWhiteLogo);
             Extent[i] = GetStartOrbExtent(m_OrbSource[i]);
         }
         if (!Extent[0])
@@ -441,12 +443,19 @@ public:
 
     VOID UpdateThemeAppearance()
     {
+        const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
+        HLNTSTYLE ActiveStyle = NULL;
         COLORREF crMaterial = 0;
         BOOL bModernTaskbar = ShellGetTaskbarMaterial(&crMaterial);
-        BOOL bRebuildImages = (bModernTaskbar != m_bModernTaskbar || !m_ImageList);
+        BOOL bThemeStyle = Engine && Engine->OpenActiveStyle(0, &ActiveStyle) == S_OK && ActiveStyle;
+        BOOL bWhiteLogo = bModernTaskbar && !bThemeStyle && !ShellColorIsLight(crMaterial);
+        BOOL bRebuildImages = (bModernTaskbar != m_bModernTaskbar || bWhiteLogo != m_bWhiteLogo || !m_ImageList);
         WCHAR szStartCaption[32];
 
+        if (ActiveStyle)
+            Engine->CloseStyle(ActiveStyle);
         m_bModernTaskbar = bModernTaskbar;
+        m_bWhiteLogo = bWhiteLogo;
         m_crMaterial = crMaterial;
         ClosePlasmaStyle();
         if (ShellOpenTaskbarStyle(0, &m_PlasmaStyle) != S_OK)
@@ -455,7 +464,7 @@ public:
         if (bRebuildImages)
         {
             ClearImageList();
-            m_ImageList = CreateStartOrbImageList(ShellScaleForDpi(m_bModernTaskbar ? 42 : 20));
+            m_ImageList = CreateStartOrbImageList(ShellScaleForDpi(m_bModernTaskbar ? 42 : 20), m_bWhiteLogo);
             if (m_ImageList)
             {
                 const INT Margin = ShellScaleForDpi(1);
@@ -5646,7 +5655,6 @@ ChangePos:
         {
             RetargetDockLuma();
             ShellPublishDesktopEffects();
-            ShellRefreshWallpaperAccent();
         }
 
         if (wParam == SPI_SETNONCLIENTMETRICS)
@@ -6635,7 +6643,7 @@ HandleTrayContextMenu:
         }
         if(!wParam)
         {
-            rc = (RECT*)wParam;
+            rc = (RECT*)lParam;
         }
         else
         {
@@ -6809,7 +6817,8 @@ HandleTrayContextMenu:
 
             if (m_StartMenuBand->TranslateMenuMessage(&Msg, &lRet) == S_OK)
             {
-                return lRet;
+                lResult = lRet;
+                return TRUE;
             }
 
             wParam = Msg.wParam;
