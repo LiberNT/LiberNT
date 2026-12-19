@@ -43,6 +43,7 @@ KMT_TESTFUNC Test_IoAddDeviceUnload;
 KMT_TESTFUNC Test_IoStartStateOrder;
 KMT_TESTFUNC Test_DxgkAsyncStart;
 KMT_TESTFUNC Test_DxgkBootDisplayOwner;
+KMT_TESTFUNC Test_DxgkDriverCapsOnce;
 KMT_TESTFUNC Test_DxgkEnumHeldRelations;
 KMT_TESTFUNC Test_DxgkPowerStart;
 KMT_TESTFUNC Test_DisplayClassInstall;
@@ -74,6 +75,7 @@ KMT_TESTFUNC Test_IoAffinityPolicy;
 KMT_TESTFUNC Test_IoAffinityPolicyXhci;
 KMT_TESTFUNC Test_IoRemoveChildren;
 KMT_TESTFUNC Test_IoReadWrite;
+KMT_TESTFUNC Test_IoSecureOpen;
 KMT_TESTFUNC Test_ExCpuSetInformation;
 KMT_TESTFUNC Test_ExHandleInformation;
 KMT_TESTFUNC Test_ExHandleListChurn;
@@ -188,6 +190,7 @@ const KMT_TEST TestList[] =
     { "IoStartStateOrder",            Test_IoStartStateOrder },
     { "DxgkAsyncStart",               Test_DxgkAsyncStart },
     { "DxgkBootDisplayOwner",         Test_DxgkBootDisplayOwner },
+    { "DxgkDriverCapsOnce",           Test_DxgkDriverCapsOnce },
     { "DxgkEnumHeldRelations",        Test_DxgkEnumHeldRelations },
     { "DxgkPowerStart",               Test_DxgkPowerStart },
     { "DisplayClassInstall",          Test_DisplayClassInstall },
@@ -219,6 +222,7 @@ const KMT_TEST TestList[] =
     { "-IoAffinityPolicyXhci",        Test_IoAffinityPolicyXhci },
     { "-IoRemoveChildren",            Test_IoRemoveChildren },
     { "IoReadWrite",                  Test_IoReadWrite },
+    { "IoSecureOpen",                 Test_IoSecureOpen },
     { "ExCpuSetInformation",          Test_ExCpuSetInformation },
     { "ExHandleInformation",          Test_ExHandleInformation },
     { "ExHandleListChurn",            Test_ExHandleListChurn },

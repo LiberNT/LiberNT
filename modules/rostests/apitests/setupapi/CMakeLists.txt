@@ -57,6 +57,7 @@ list(APPEND SOURCE
     ProcessorDeviceIds.c
     SoftwareBusRestart.c
     SetupCommitFileQueue.c
+    UsbCyclePort.c
     SetupDiInstallClassExA.c
     SetupDiInterfaceSubkeys.c
     SetupDiOpenDeviceInterface.c
