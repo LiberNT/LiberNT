@@ -3573,6 +3573,7 @@ LxMmReset(
     ULONG64 Cursor = 0;
 
     LxMmLock(Process);
+    InterlockedIncrement(&Process->ExecSequence);
     for (Entry = Process->Vmas.Flink; Entry != &Process->Vmas; Entry = Entry->Flink)
     {
         PLX_VMA Vma = CONTAINING_RECORD(Entry, LX_VMA, Link);
@@ -3797,10 +3798,12 @@ LxMmForceAccess(
     _In_ ULONG64 Address,
     _Inout_updates_bytes_(Length) PVOID Buffer,
     _In_ ULONG Length,
-    _In_ BOOLEAN Write)
+    _In_ BOOLEAN Write,
+    _In_opt_ PLONG ExecSequence)
 {
     MEMORY_BASIC_INFORMATION Information;
     KAPC_STATE ApcState;
+    PLX_PROCESS Owner = Process;
     PUCHAR Data = Buffer;
     ULONG Done = 0;
     LONG Error = 0;
@@ -3808,6 +3811,8 @@ LxMmForceAccess(
     Process = Process->Mm;
     KeStackAttachProcess((PKPROCESS)EProcess, &ApcState);
     LxMmLock(Process);
+    if ((ExecSequence != NULL) && (ReadNoFence(&Owner->ExecSequence) != *ExecSequence))
+        Error = 1;
     while ((Error == 0) && (Done < Length))
     {
         ULONG64 Cursor = Address + Done, Page = LX_ALIGN_DOWN(Cursor, LX_PAGE_SIZE);

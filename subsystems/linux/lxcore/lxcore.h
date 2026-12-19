@@ -314,6 +314,7 @@ struct _LX_FILE
     PLX_EVENT_SOURCE EventSource;
     LONG64 EventSeen;
     PLX_PROCESS PidProcess;
+    LONG PidExecSequence;
     struct _LX_FILE_ASYNC *Async;
     LONG PathGeneration;
     PLX_NS MountsNs;
@@ -652,6 +653,7 @@ struct _LX_PROCESS
     BOOLEAN OwnerGone;
     volatile LONG VmUsers;
     PVOID ExeDeny;
+    volatile LONG ExecSequence;
     ULONG CoreFilter;
     LX_SIGACTION SigAction[LX_NSIG];
     LIST_ENTRY Children;
@@ -1282,7 +1284,7 @@ LONG LxNtOpenHandle(_In_ PCUNICODE_STRING NtPath, _In_ ACCESS_MASK Access, _In_ 
 LONG LxVfsOpen(_In_ PLX_PROCESS Process, _In_ LONG DirFd, _In_ PCSTR Path, _In_ ULONG Flags, _In_ ULONG Mode, _Out_ PLX_FILE *File);
 LONG LxVfsOpenResolve(_In_ PLX_PROCESS Process, _In_ LONG DirFd, _In_ PCSTR Path, _In_ ULONG Flags, _In_ ULONG Mode, _In_ ULONG Resolve, _Out_ PLX_FILE *File);
 LONG LxVfsOpenNode(_In_ PLX_PROCESS Process, _Inout_ PLX_NODE Node, _In_ ULONG Flags, _In_ ULONG Mode, _Out_ PLX_FILE *File);
-LONG LxVfsReopen(_In_ PLX_PROCESS Process, _In_ PLX_FILE Source, _In_ ULONG Flags, _Out_ PLX_FILE *File);
+LONG LxVfsReopen(_In_ PLX_PROCESS Process, _In_ PLX_FILE Source, _In_ ULONG Flags, _In_ ULONG Mask, _Out_ PLX_FILE *File);
 PSTR LxSynthFollowPath(_In_ PLX_PROCESS Process, _In_ PLX_MOUNT Mount, _In_ PCSTR Relative);
 PSTR LxSynthFdPath(_In_ PLX_PROCESS Process, _In_ PLX_NODE Node);
 LONG LxVfsStatNode(_In_ PLX_PROCESS Process, _In_ PLX_NODE Node, _Out_ PLX_STAT Stat);
@@ -1533,6 +1535,7 @@ LONG LxPermission(_In_ PLX_PROCESS Process, _In_ ULONG Mode, _In_ ULONG Uid, _In
 BOOLEAN LxOwnerOrCapable(_In_ PLX_PROCESS Process, _In_ ULONG Uid, _In_ ULONG Gid);
 BOOLEAN LxIdsMapped(_In_ PLX_PROCESS Process, _In_ ULONG Uid, _In_ ULONG Gid);
 LONG LxVfsNodePermission(_In_ PLX_PROCESS Process, _In_ PLX_NODE Node, _In_ ULONG Mask);
+LONG LxVfsFilePermission(_In_ PLX_PROCESS Process, _In_ PLX_FILE File, _In_ ULONG Mask);
 LONG LxVfsParentPermission(_In_ PLX_PROCESS Process, _In_ PCSTR Path, _In_ ULONG Mask, _Out_opt_ PLX_STAT Parent);
 LONG LxVfsMayDelete(_In_ PLX_PROCESS Process, _In_ PLX_NODE Node);
 PLX_NS LxCredUserNs(_In_ PLX_PROCESS Process);
@@ -1562,7 +1565,8 @@ PLX_CRED LxProcessCred(_In_ PLX_PROCESS Process);
 VOID LxCredSave(_In_ PLX_PROCESS Process, _Out_ PLX_CRED_SAVE Save);
 VOID LxCredFixSetuid(_Inout_ PLX_PROCESS Process, _In_ PLX_CRED_SAVE Old, _In_ BOOLEAN FileSystem);
 VOID LxCredCommit(_Inout_ PLX_PROCESS Process, _Inout_ PLX_THREAD Thread, _In_ PLX_CRED_SAVE Old);
-ULONG LxCredExec(_Inout_ PLX_PROCESS Process, _Inout_ PLX_THREAD Thread, _In_ PLX_CRED_SAVE Old, _In_ PLX_FILE_CAPS FileCaps);
+ULONG LxCredExec(_Inout_ PLX_PROCESS Process, _Inout_ PLX_THREAD Thread, _In_ PLX_CRED_SAVE Old, _In_ PLX_FILE_CAPS FileCaps,
+                 _In_ BOOLEAN PtraceUnsafe);
 BOOLEAN LxCredRootOwnsNs(_In_ PLX_PROCESS Process, _In_ ULONG RootId);
 LONG LxCredSetCapabilities(_Inout_ PLX_PROCESS Process, _In_ ULONG64 Effective, _In_ ULONG64 Permitted,
                            _In_ ULONG64 Inheritable);
@@ -1641,7 +1645,8 @@ LONG64 LxMmMapHugeSection(_In_ PLX_PROCESS Process, _In_ PLX_FILE File, _In_ ULO
 LONG LxMmDetachSection(_In_ PLX_PROCESS Process, _In_ ULONG64 Address);
 LONG LxMmPrepareRemote(_In_ PLX_PROCESS Process, _In_ PEPROCESS EProcess, _In_ ULONG64 Address, _In_ ULONG64 Length, _In_ BOOLEAN Write);
 LONG LxMmForceAccess(_In_ PLX_PROCESS Process, _In_ PEPROCESS EProcess, _In_ ULONG64 Address,
-                     _Inout_updates_bytes_(Length) PVOID Buffer, _In_ ULONG Length, _In_ BOOLEAN Write);
+                     _Inout_updates_bytes_(Length) PVOID Buffer, _In_ ULONG Length, _In_ BOOLEAN Write,
+                     _In_opt_ PLONG ExecSequence);
 VOID LxIpcShmVmaOpen(_In_ PVOID Section);
 VOID LxIpcShmVmaClose(_In_ PVOID Section);
 VOID LxIpcProcessExit(_In_ PLX_PROCESS Process);
@@ -1715,6 +1720,7 @@ BOOLEAN LxPtraceSeccompSuspended(_In_ PLX_THREAD Thread);
 VOID LxPtraceThreadExit(_In_ PLX_THREAD Thread);
 VOID LxPtraceTracerExit(_In_ PLX_PROCESS Tracer);
 BOOLEAN LxPtraceTracedBy(_In_ PLX_PROCESS Process, _In_ PLX_PROCESS Tracer);
+BOOLEAN LxPtraceExecUnsafe(_In_ PLX_PROCESS Process, _In_ PLX_THREAD Thread);
 BOOLEAN LxPtraceWaitFind(_In_ PLX_PROCESS Tracer, _In_ ULONG Type, _In_ ULONG Id, _In_opt_ PLX_PROCESS PidfdTarget,
                          _In_ ULONG Options, _In_ BOOLEAN Consume, _Out_ PULONG Tid, _Out_ PLONG Status, _Out_ PULONG Uid,
                          _Out_ PBOOLEAN Trapped, _Inout_ PBOOLEAN Any);

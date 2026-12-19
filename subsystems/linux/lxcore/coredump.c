@@ -317,17 +317,31 @@ LxCoreDump(
     PUCHAR Bounce = NULL;
     CHAR Name[LX_PATH_MAX];
     ULONG64 DataOffset;
-    BOOLEAN Dumped = FALSE;
+    BOOLEAN Dumped = FALSE, SuidSafe = (Process->Dumpable != 1);
+    LX_STAT Stat;
+    LX_NODE Node;
 
     if ((Limit < LX_PAGE_SIZE) || (Process->Dumpable == 0) || (Mm != Process) ||
         !LxCoreExpandPattern(Process, Thread, Signal, Name, sizeof(Name)))
     {
         return FALSE;
     }
-    if (LxVfsOpen(Process, LX_AT_FDCWD, Name, LX_O_WRONLY | LX_O_CREAT | LX_O_TRUNC, 0600, &File) != 0)
+    if (SuidSafe && (Name[0] != '/'))
         return FALSE;
-    if ((File->Handle == NULL) || File->Directory)
+    if (!SuidSafe && (LxLookup(Process, LX_AT_FDCWD, Name, 0, &Node) == 0))
+    {
+        if (Node.Exists)
+            LxVfsUnlink(Process, &Node, FALSE);
+        LxNodeFree(&Node);
+    }
+    if (LxVfsOpen(Process, LX_AT_FDCWD, Name, LX_O_WRONLY | LX_O_CREAT | LX_O_EXCL | LX_O_NOFOLLOW, 0600, &File) != 0)
+        return FALSE;
+    if ((File->Handle == NULL) || File->Directory || (LxFileStat(File, &Stat) != 0) ||
+        ((Stat.Mode & LX_S_IFMT) != LX_S_IFREG) || (Stat.Nlink != 1) || (Stat.Uid != Cred->Fsuid) ||
+        ((Stat.Mode & 0677) != 0600))
+    {
         goto Exit;
+    }
 
     Bounce = LxAllocPaged(LX_CORE_CHUNK);
     if (Bounce == NULL)

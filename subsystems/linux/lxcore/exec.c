@@ -49,7 +49,7 @@ LxElfOpen(
     if (Shebang != NULL)
         Shebang[0] = '\0';
 
-    Error = (Source != NULL) ? LxVfsReopen(Process, Source, LX_O_RDONLY, &Image->File) : 1;
+    Error = (Source != NULL) ? LxVfsReopen(Process, Source, LX_O_RDONLY, 0, &Image->File) : 1;
     if (Error == 1)
         Error = LxVfsOpen(Process, LX_AT_FDCWD, Path, LX_O_RDONLY, 0, &Image->File);
     if (Error != 0)
@@ -820,7 +820,7 @@ LxExecImage(
     CHAR Shebang[LX_SHEBANG_MAX];
     ULONG64 StackPointer, Entry, Device;
     ULONG Depth, Mode, FileUid, FileGid;
-    BOOLEAN SetUid = FALSE, SetGid = FALSE, Randomize = FALSE, MaySuid = FALSE;
+    BOOLEAN SetUid = FALSE, SetGid = FALSE, Randomize = FALSE, MaySuid = FALSE, PtraceUnsafe = FALSE;
     LX_FILE_CAPS FileCaps = { 0 };
     ULONG CredFlags;
     PVOID Deny = NULL;
@@ -886,7 +886,10 @@ LxExecImage(
         LxTmpfsInodeAttributes(LxTmpfsFileInode(Main.File), &Mode, &FileUid, &FileGid, &Device);
     if (Error == 0)
         MaySuid = (Main.File->Mount == NULL) || !(Main.File->Mount->Flags & LX_MS_NOSUID);
+    if (Error == 0)
+        PtraceUnsafe = LxPtraceExecUnsafe(Process, Thread);
     if ((Error == 0) && MaySuid && !Thread->NoNewPrivs &&
+        !(PtraceUnsafe && !LxNsCapable(Process, LxCredUserNs(Process), LX_CAP_SETUID)) &&
         ((LxTmpfsFileInode(Main.File) != NULL) ||
          (LxNtReadLxAttributes(Main.File->Handle, &Mode, &FileUid, &FileGid, &Device) == 0)) && (Mode != MAXULONG) &&
         LxIdsMapped(Process, FileUid, FileGid))
@@ -933,7 +936,7 @@ LxExecImage(
         LxProcessCred(Process)->Uid[1] = FileUid;
     if (SetGid)
         LxProcessCred(Process)->Gid[1] = FileGid;
-    CredFlags = LxCredExec(Process, Thread, &Old, &FileCaps);
+    CredFlags = LxCredExec(Process, Thread, &Old, &FileCaps, PtraceUnsafe);
     if (SetUid || SetGid || (CredFlags & LX_CRED_EXEC_GAINED))
         Process->Personality &= ~LX_PER_CLEAR_ON_SETID;
     Process->Personality = LxArchExecPersonality(Process->Personality);

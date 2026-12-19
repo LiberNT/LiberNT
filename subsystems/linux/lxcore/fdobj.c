@@ -1317,6 +1317,11 @@ LX_SYSCALL(LxSysPidfdGetfd)
         LxFileDereference(File);
         return -LX_EBADF;
     }
+    if (LxPtraceAccessCheck(Call->Process, Target) != 0)
+    {
+        LxFileDereference(File);
+        return -LX_EPERM;
+    }
     Remote = LxFdGet(Target, (LONG)Call->Args[1]);
     LxFileDereference(File);
     if (Remote == NULL)

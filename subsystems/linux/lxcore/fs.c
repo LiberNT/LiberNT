@@ -254,6 +254,8 @@ LxOpenCommon(
     LONG64 Result;
     LONG Error;
 
+    if (Flags & LX_O_PATH)
+        Flags &= LX_O_PATH_FLAGS;
     if ((Flags & LX_O_TMPFILE) == LX_O_TMPFILE)
         return -LX_EOPNOTSUPP;
 
@@ -323,6 +325,8 @@ LX_SYSCALL(LxSysOpenat2)
     }
 
     if ((How.Flags >> 32) != 0)
+        return -LX_EINVAL;
+    if ((How.Flags & LX_O_PATH) && (How.Flags & ~(ULONG64)LX_O_PATH_FLAGS))
         return -LX_EINVAL;
     if (How.Resolve & ~(ULONG64)(LX_RESOLVE_NO_XDEV | LX_RESOLVE_NO_MAGICLINKS | LX_RESOLVE_NO_SYMLINKS |
                                  LX_RESOLVE_BENEATH | LX_RESOLVE_IN_ROOT | LX_RESOLVE_CACHED))
@@ -1444,7 +1448,9 @@ LX_SYSCALL(LxSysFtruncate)
 
     if (File == NULL)
         return -LX_EBADF;
-    if ((LONG64)Call->Args[1] < 0)
+    if (File->Flags & LX_O_PATH)
+        Result = -LX_EBADF;
+    else if ((LONG64)Call->Args[1] < 0)
         Result = -LX_EINVAL;
     else if ((File->Flags & LX_O_ACCMODE) == LX_O_RDONLY)
         Result = -LX_EINVAL;

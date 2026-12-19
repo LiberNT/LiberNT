@@ -418,7 +418,8 @@ LxCredExec(
     _Inout_ PLX_PROCESS Process,
     _Inout_ PLX_THREAD Thread,
     _In_ PLX_CRED_SAVE Old,
-    _In_ PLX_FILE_CAPS FileCaps)
+    _In_ PLX_FILE_CAPS FileCaps,
+    _In_ BOOLEAN PtraceUnsafe)
 {
     PLX_CRED Cred = LxProcessCred(Process);
     ULONG Root = LxCredMakeId(Process, FALSE, 0);
@@ -443,7 +444,7 @@ LxCredExec(
     if (Gained)
         Result |= LX_CRED_EXEC_GAINED;
     IdChanged = (Cred->Uid[1] != Old->Uid[1]) || !LxInGroup(Process, Cred->Gid[1]);
-    if ((IdChanged || Gained) && Thread->NoNewPrivs)
+    if ((IdChanged || Gained) && (Thread->NoNewPrivs || PtraceUnsafe))
         Permitted &= Old->CapPermitted;
 
     Cred->Uid[2] = Cred->Fsuid = Cred->Uid[1];

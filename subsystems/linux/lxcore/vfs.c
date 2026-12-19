@@ -1698,6 +1698,12 @@ LxMountAdd(
         LX_TMPFS_OPTIONS Options;
         BOOLEAN Tmpfs = (strcmp(FsType, "tmpfs") == 0);
 
+        if (!Tmpfs && (strcmp(FsType, "ramfs") != 0) && (strcmp(FsType, "binfmt_misc") != 0) &&
+            !LxCapable(Process, LX_CAP_SYS_ADMIN))
+        {
+            return -LX_EPERM;
+        }
+
         RtlZeroMemory(&Options, sizeof(Options));
         Options.Mode = 01777;
         Options.Uid = Cred->Fsuid;
@@ -1723,11 +1729,15 @@ LxMountAdd(
         Error = LxInstanceMountDevpts(Process, Ns, Target, Source, Flags, Data, &Mount);
     else if (strcmp(FsType, "mqueue") == 0)
         Error = LxInstanceMountSynthetic(Ns, Target, Source, "mqueue", Flags, LxFsMqueue, LX_MAGIC_MQUEUE, &Mount);
-    else if (strcmp(FsType, "squashfs") == 0)
-        Error = LxInstanceSquashfs(Process, Ns, Target, Source, Flags, &Mount);
-    else if ((strcmp(FsType, "drvfs") == 0) || (strcmp(FsType, "ext4") == 0) || (strcmp(FsType, "ext3") == 0) ||
-             (strcmp(FsType, "ext2") == 0) || (strcmp(FsType, "btrfs") == 0) || (strcmp(FsType, "ntfs") == 0))
-        Error = LxInstanceMountDrive(Ns, Target, Source, FsType, Flags, &Mount);
+    else if ((strcmp(FsType, "squashfs") == 0) || (strcmp(FsType, "drvfs") == 0) || (strcmp(FsType, "ext4") == 0) ||
+             (strcmp(FsType, "ext3") == 0) || (strcmp(FsType, "ext2") == 0) || (strcmp(FsType, "btrfs") == 0) ||
+             (strcmp(FsType, "ntfs") == 0))
+    {
+        if (!LxCapable(Process, LX_CAP_SYS_ADMIN))
+            return -LX_EPERM;
+        Error = (FsType[0] == 's') ? LxInstanceSquashfs(Process, Ns, Target, Source, Flags, &Mount) :
+                                     LxInstanceMountDrive(Ns, Target, Source, FsType, Flags, &Mount);
+    }
     else
         return -LX_ENODEV;
     if (Error == 0)
@@ -1897,6 +1907,12 @@ LxMountCreateDetached(
     *Mount = NULL;
     if (Target == NULL)
         return -LX_ENOMEM;
+    if (((strcmp(FsType, "devtmpfs") == 0) || (strcmp(FsType, "squashfs") == 0)) &&
+        !LxCapable(Process, LX_CAP_SYS_ADMIN))
+    {
+        LxFree(Target);
+        return -LX_EPERM;
+    }
 
     if ((strcmp(FsType, "proc") == 0))
         Error = LxInstanceMountSynthetic(Ns, Target, Source, "proc", Flags, LxFsProc, LX_MAGIC_PROC, Mount);
@@ -5065,6 +5081,7 @@ LxVfsReopen(
     _In_ PLX_PROCESS Process,
     _In_ PLX_FILE Source,
     _In_ ULONG Flags,
+    _In_ ULONG Mask,
     _Out_ PLX_FILE *File)
 {
     ULONG Size = sizeof(OBJECT_NAME_INFORMATION) + LX_PATH_MAX * sizeof(WCHAR), Returned = 0;
@@ -5074,6 +5091,14 @@ LxVfsReopen(
     LONG Error;
 
     *File = NULL;
+    if ((LxTmpfsFileInode(Source) == NULL) && ((Source->Memfd == NULL) || (Source->Handle == NULL)) &&
+        ((Source->Mount == NULL) || (Source->Mount->Kind != LxFsNt) || (Source->Handle == NULL) || (Source->Path == NULL)))
+    {
+        return 1;
+    }
+    Error = LxVfsFilePermission(Process, Source, Mask);
+    if (Error != 0)
+        return Error;
     if (LxTmpfsFileInode(Source) != NULL)
     {
         PLX_TMPFS_INODE Inode = LxTmpfsFileInode(Source);
@@ -5247,6 +5272,23 @@ LxVfsNodePermission(
     if ((!(Mask & LX_MAY_EXEC) || (Node->Type == LX_S_IFDIR)) && LxVfsDacBypass(Process))
         return 0;
     Error = LxVfsStatNode(Process, Node, &Stat);
+    if (Error != 0)
+        return Error;
+    return LxPermission(Process, Stat.Mode, Stat.Uid, Stat.Gid, Mask);
+}
+
+LONG
+LxVfsFilePermission(
+    _In_ PLX_PROCESS Process,
+    _In_ PLX_FILE File,
+    _In_ ULONG Mask)
+{
+    LX_STAT Stat;
+    LONG Error;
+
+    if ((Mask == 0) || LxVfsDacBypass(Process))
+        return 0;
+    Error = LxFileStat(File, &Stat);
     if (Error != 0)
         return Error;
     return LxPermission(Process, Stat.Mode, Stat.Uid, Stat.Gid, Mask);

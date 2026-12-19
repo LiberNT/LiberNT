@@ -103,6 +103,7 @@
 #define LX_O_NONBLOCK       04000
 #define LX_O_CLOEXEC        02000000
 #define LX_O_PATH           010000000
+#define LX_O_PATH_FLAGS     (LX_O_DIRECTORY | LX_O_NOFOLLOW | LX_O_PATH | LX_O_CLOEXEC)
 #define LX_O_DSYNC          010000
 #define LX_O_ASYNC          020000
 #define LX_O_NOATIME        01000000
