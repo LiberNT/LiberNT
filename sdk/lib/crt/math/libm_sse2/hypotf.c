@@ -32,12 +32,14 @@ THE SOFTWARE.
 #endif
 #define USE_INFINITYF_WITH_FLAGS
 #define USE_HANDLE_ERRORF
+#define USE_RAISE_FPSW_FLAGS
 #include "libm_inlines.h"
 #ifdef USE_SOFTWARE_SQRT
 #undef USE_SQRTF_AMD_INLINE
 #endif
 #undef USE_INFINITYF_WITH_FLAGS
 #undef USE_HANDLE_ERRORF
+#undef USE_RAISE_FPSW_FLAGS
 
 #include "libm_errno.h"
 
@@ -91,8 +93,19 @@ float FN_PROTOTYPE(_hypotf)(float x, float y)
 #endif
 
     if (retval > large)
+#ifdef UCRT_X87_MATH
+      {
+        /* The result overflowed float range. The 32-bit Windows 11 ucrtbase
+           raises the overflow and inexact exception flags but, unlike the
+           double version, does not set errno. */
+        unsigned int infbits = PINFBITPATT_SP32;
+        raise_fpsw_flags(AMD_F_OVERFLOW | AMD_F_INEXACT);
+        return *(float*)&infbits;
+      }
+#else
       return _handle_errorf("_hypotf", OP_HYPOT, PINFBITPATT_SP32, _OVERFLOW,
                            AMD_F_OVERFLOW | AMD_F_INEXACT, ERANGE, x, y, 2);
+#endif
     else
       return (float)retval;
 }

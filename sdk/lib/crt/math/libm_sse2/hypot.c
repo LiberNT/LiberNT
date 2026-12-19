@@ -50,14 +50,12 @@ double FN_PROTOTYPE(_hypot)(double x, double y)
 
   const double large = 1.79769313486231570815e+308; /* 0x7fefffffffffffff */
 
-#ifdef FAST_BUT_GREATER_THAN_ONE_ULP
   double r, retval;
   unsigned long long xexp, yexp, ux, uy;
-#else  
-  double u, r, retval, hx, tx, x2, hy, ty, y2, hs, ts;
-  unsigned long long xexp, yexp, ux, uy, ut;
+  int dexp;
+#ifndef UCRT_X87_MATH
+  int expadjust = 0;
 #endif
-  int dexp, expadjust;
 
   GET_BITS_DP64(x, ux);
   ux &= ~SIGNBIT_DP64;
@@ -90,7 +88,6 @@ double FN_PROTOTYPE(_hypot)(double x, double y)
 
   /* The difference in exponents between x and y */
   dexp = (int)(xexp - yexp);
-  expadjust = 0;
 
   if (ux == 0)
     /* x is zero */
@@ -101,7 +98,25 @@ double FN_PROTOTYPE(_hypot)(double x, double y)
   else if (dexp > MANTLENGTH_DP64 + 1 || dexp < -MANTLENGTH_DP64 - 1)
     /* One of x and y is insignificant compared to the other */
     return x + y; /* Raise inexact */
-  else if (xexp > EXPBIAS_DP64 + 500 || yexp > EXPBIAS_DP64 + 500)
+
+
+#ifdef UCRT_X87_MATH
+  /* Max-scaling core: divide both inputs by the larger magnitude, which
+     keeps the squared terms in [0, 2] with no overflow or underflow for
+     inputs within MANTLENGTH+1 of each other, then rescale the root. The
+     final multiplication rounds a second time; this double-rounding is
+     the behavior the 32-bit Windows 11 ucrtbase exhibits bit-for-bit. */
+  {
+    double h = (x > y) ? x : y;
+    double xs = x / h;
+    double ys = y / h;
+
+    r = xs * xs + ys * ys;
+    retval = sqrt(r);
+    retval = h * retval;
+  }
+#else
+  if (xexp > EXPBIAS_DP64 + 500 || yexp > EXPBIAS_DP64 + 500)
     {
       /* Danger of overflow; scale down by 2**600. */
       expadjust = 600;
@@ -141,48 +156,7 @@ double FN_PROTOTYPE(_hypot)(double x, double y)
         }
     }
 
-
-#ifdef FAST_BUT_GREATER_THAN_ONE_ULP
-  /* Not awful, but results in accuracy loss larger than 1 ulp */
   r = x*x + y*y;
-#else
-  /* Slower but more accurate */
-
-  /* Sort so that x is greater than y */
-  if (x < y)
-    {
-      u = y;
-      y = x;
-      x = u;
-      ut = ux;
-      ux = uy;
-      uy = ut;
-    }
-
-  /* Split x into hx and tx, head and tail */
-  PUT_BITS_DP64(ux & 0xfffffffff8000000, hx);
-  tx = x - hx;
-
-  PUT_BITS_DP64(uy & 0xfffffffff8000000, hy);
-  ty = y - hy;
-
-  /* Compute r = x*x + y*y with extra precision */
-  x2 = x*x;
-  y2 = y*y;
-  hs = x2 + y2;
-
-  if (dexp == 0)
-    /* We take most care when x and y have equal exponents,
-       i.e. are almost the same size */
-    ts = (((x2 - hs) + y2) +
-          ((hx * hx - x2) + 2 * hx * tx) + tx * tx) +
-      ((hy * hy - y2) + 2 * hy * ty) + ty * ty;
-  else
-    ts = (((x2 - hs) + y2) +
-          ((hx * hx - x2) + 2 * hx * tx) + tx * tx);
-
-  r = hs + ts;
-#endif
 
   /* The sqrt can introduce another half ulp error. */
   retval = sqrt(r);
@@ -190,6 +164,7 @@ double FN_PROTOTYPE(_hypot)(double x, double y)
   /* If necessary scale the result back. This may lead to
      overflow but if so that's the correct result. */
   retval = scaleDouble_1(retval, expadjust);
+#endif
 
   if (retval > large)
     /* The result overflowed. Deal with errno. */

@@ -72,8 +72,14 @@ if(ARCH STREQUAL "i386")
             math/amd64/_set_statfp.c math/libm_sse2/_handle_error.c math/libm_sse2/acos.c
             math/libm_sse2/asin.c math/libm_sse2/atan.c math/libm_sse2/remainder_piby2.c
             math/exp.c math/log.c math/log10.c math/pow.c math/trig.c
+            math/libm_sse2/hypot.c math/libm_sse2/hypotf.c
             PROPERTIES COMPILE_OPTIONS "-msse2;-mfpmath=sse")
     endif()
+    # The 32-bit Windows ucrtbase computes these through x87-flavored
+    # semantics; the amd64 build keeps exact SSE2 behavior.
+    set_source_files_properties(
+        math/libm_sse2/hypot.c math/libm_sse2/hypotf.c
+        PROPERTIES COMPILE_DEFINITIONS UCRT_X87_MATH=1)
     list(APPEND LIBCNTPR_MATH_ASM_SOURCE
         math/i386/alldiv_asm.s
         math/i386/alldvrm_asm.s
@@ -107,7 +113,8 @@ if(ARCH STREQUAL "i386")
         math/i386/floorf.S
     )
     list(APPEND CRT_MATH_SOURCE
-        math/_hypotf.c
+        math/libm_sse2/hypot.c
+        math/libm_sse2/hypotf.c
         math/fmod.c
         math/fmodf.c
         math/i386/libm_crt.c
@@ -291,7 +298,6 @@ endif()
 if(ARCH STREQUAL "i386")
     list(APPEND CRT_MATH_SOURCE
         math/cosh.c
-        math/hypot.c
         math/sinh.c
         math/tanh.c
     )
