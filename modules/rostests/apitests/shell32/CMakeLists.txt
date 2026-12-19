@@ -33,6 +33,7 @@ list(APPEND SOURCE
     Control_RunDLLW.cpp
     DragDrop.cpp
     DriveOptimizeAvailability.cpp
+    ExplorerCommandVerb.cpp
     ExtractIconEx.cpp
     FileTypeName.cpp
     FindExecutable.cpp
