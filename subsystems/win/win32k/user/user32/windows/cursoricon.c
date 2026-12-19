@@ -1176,6 +1176,7 @@ static BOOL CURSORICON_GetImageSizes(
     return TRUE;
 }
 
+#ifdef __REACTOS__
 /* Both input and output are bottom-up, straight BGRA. Resource loading
  * and CopyImage must filter the same samples before premultiplication. */
 static void
@@ -1251,6 +1252,7 @@ CURSORICON_ResizePixels(const BYTE *source, INT srcWidth, INT srcHeight, BYTE *d
     }
 }
 
+#endif
 static BOOL CURSORICON_GetCursorDataFromBMI(
     _Inout_ CURSORDATA* pdata,
     _In_    const BITMAPINFO *pbmi,
@@ -1258,7 +1260,11 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
 )
 {
     DWORD ubmiSize, cbColor, cbMask;
+#ifdef __REACTOS__
     PVOID pvNoMask = NULL, scaled = NULL;
+#else
+    PVOID pvNoMask = NULL;
+#endif
     BOOL monochrome;
     LONG width, height;
     WORD bpp;
@@ -1355,10 +1361,12 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
     }
     else
     {
+#ifdef __REACTOS__
         BITMAPINFO resized = {0};
         BITMAPINFO *colorInfo = pbmiCopy;
         LONG colorWidth = width, colorHeight = height;
 
+#endif
         /* Create the bitmap. It has to be compatible with the screen surface */
         pdata->hbmColor = CreateCompatibleBitmap(hdcScreen, pdata->cx, pdata->cy);
         if(!pdata->hbmColor)
@@ -1370,6 +1378,7 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
         hbmpOld = SelectObject(hdc, pdata->hbmColor);
         if(!hbmpOld)
             goto done;
+#ifdef __REACTOS__
         /* Filter straight BGRA once. The color bitmap and the premultiplied
          * alpha bitmap must describe the same pixels. Keep the original DIB
          * dimensions for the separate 1-bpp AND mask. */
@@ -1392,10 +1401,20 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
         }
         if (!StretchDIBits(hdc, 0, 0, pdata->cx, pdata->cy, 0, 0, colorWidth, colorHeight, pvColor, colorInfo, DIB_RGB_COLORS, SRCCOPY))
             goto done;
+#else
+        if(!StretchDIBits(hdc, 0, 0, pdata->cx, pdata->cy,
+                  0, 0, width, height,
+                  pvColor, pbmiCopy, DIB_RGB_COLORS, SRCCOPY))
+            goto done;
+#endif
         pdata->bpp = GetDeviceCaps(hdcScreen, BITSPIXEL);
+#ifdef __REACTOS__
         pdata->hbmAlpha = create_alpha_bitmap(NULL, colorInfo, pvColor, pdata->cx, pdata->cy);
         if (scaled && !pdata->hbmAlpha && bmi_has_alpha(colorInfo, scaled))
             goto done;
+#else
+        pdata->hbmAlpha = create_alpha_bitmap(NULL, pbmiCopy, pvColor, pdata->cx, pdata->cy);
+#endif
 
         /* Now convert the info to monochrome for the mask bits */
         if (pbmiCopy->bmiHeader.biSize != sizeof(BITMAPCOREHEADER))
@@ -1428,7 +1447,9 @@ done:
     DeleteDC(hdcScreen);
     if(hbmpOld) SelectObject(hdc, hbmpOld);
     DeleteDC(hdc);
+#ifdef __REACTOS__
     if (scaled) HeapFree(GetProcessHeap(), 0, scaled);
+#endif
     if(pbmiCopy) HeapFree(GetProcessHeap(), 0, pbmiCopy);
     if(pvNoMask) HeapFree(GetProcessHeap(), 0, pvNoMask);
     /* Clean up in case of failure */
@@ -2751,6 +2772,10 @@ CURSORICON_ResizeColorBitmap(HBITMAP Bitmap, INT Width, INT Height)
     HBITMAP result = NULL;
     BYTE *source = NULL, *dest;
     SIZE_T size;
+#ifndef __REACTOS__
+    ULONGLONG stepX, stepY;
+    INT x, y, c;
+#endif
 
     if (!GetObjectW(Bitmap, sizeof(bm), &bm) || bm.bmWidth <= 0 || bm.bmHeight <= 0)
         return NULL;
@@ -2765,20 +2790,57 @@ CURSORICON_ResizeColorBitmap(HBITMAP Bitmap, INT Width, INT Height)
         goto done;
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
     info.bmiHeader.biWidth = bm.bmWidth;
+#ifdef __REACTOS__
     info.bmiHeader.biHeight = bm.bmHeight;
+#else
+    info.bmiHeader.biHeight = -bm.bmHeight;
+#endif
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     if (GetDIBits(dc, Bitmap, 0, bm.bmHeight, source, &info, DIB_RGB_COLORS) != bm.bmHeight)
         goto done;
 
     info.bmiHeader.biWidth = Width;
+#ifdef __REACTOS__
     info.bmiHeader.biHeight = Height;
+#else
+    info.bmiHeader.biHeight = -Height;
+#endif
     info.bmiHeader.biSizeImage = 0;
     result = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void **)&dest, NULL, 0);
     if (!result)
         goto done;
 
+#ifdef __REACTOS__
     CURSORICON_ResizePixels(source, bm.bmWidth, bm.bmHeight, dest, Width, Height);
+#else
+    stepX = Width > 1 ? ((ULONGLONG)(bm.bmWidth - 1) << 16) / (Width - 1) : 0;
+    stepY = Height > 1 ? ((ULONGLONG)(bm.bmHeight - 1) << 16) / (Height - 1) : 0;
+    for (y = 0; y < Height; ++y)
+    {
+        /* Native half-size copies average pairs; other sizes interpolate
+           between the endpoints. A one-pixel axis samples the first pixel. */
+        ULONGLONG py = (ULONGLONG)Height * 2 == bm.bmHeight ? ((ULONGLONG)y * 2 << 16) + 0x8000 : y * stepY;
+        INT sy = py >> 16, sy1 = min(sy + 1, bm.bmHeight - 1);
+        ULONG fy = py & 0xffff;
+        for (x = 0; x < Width; ++x)
+        {
+            ULONGLONG px = (ULONGLONG)Width * 2 == bm.bmWidth ? ((ULONGLONG)x * 2 << 16) + 0x8000 : x * stepX;
+            INT sx = px >> 16, sx1 = min(sx + 1, bm.bmWidth - 1);
+            ULONG fx = px & 0xffff;
+            const BYTE *p00 = source + ((SIZE_T)sy * bm.bmWidth + sx) * 4;
+            const BYTE *p01 = source + ((SIZE_T)sy * bm.bmWidth + sx1) * 4;
+            const BYTE *p10 = source + ((SIZE_T)sy1 * bm.bmWidth + sx) * 4;
+            const BYTE *p11 = source + ((SIZE_T)sy1 * bm.bmWidth + sx1) * 4;
+            ULONGLONG w00 = (ULONGLONG)(0x10000 - fx) * (0x10000 - fy);
+            ULONGLONG w01 = (ULONGLONG)fx * (0x10000 - fy);
+            ULONGLONG w10 = (ULONGLONG)(0x10000 - fx) * fy;
+            ULONGLONG w11 = (ULONGLONG)fx * fy;
+            for (c = 0; c < 4; ++c)
+                dest[((SIZE_T)y * Width + x) * 4 + c] = (BYTE)((p00[c] * w00 + p01[c] * w01 + p10[c] * w10 + p11[c] * w11) >> 32);
+        }
+    }
+#endif
 
 done:
     HeapFree(GetProcessHeap(), 0, source);
