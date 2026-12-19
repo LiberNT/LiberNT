@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_AddressCommand(void);
+extern void func_AutostartUser(void);
 extern void func_ExplorerPin(void);
 extern void func_ExplorerStrings(void);
 extern void func_DisplayChangeInDisplayChange(void);
@@ -32,6 +33,7 @@ extern void func_OpenFolderHotkey(void);
 extern void func_PowerFlyoutStrings(void);
 extern void func_LaunchMonitor(void);
 extern void func_LiveTheme(void);
+extern void func_QuickLinks(void);
 extern void func_RoundShapes(void);
 extern void func_RunOnceCommand(void);
 extern void func_RunOnceEntries(void);
@@ -94,6 +96,7 @@ const struct test winetest_testlist[] =
     { "PowerFlyoutStrings", func_PowerFlyoutStrings },
     { "LaunchMonitor", func_LaunchMonitor },
     { "LiveTheme", func_LiveTheme },
+    { "QuickLinks", func_QuickLinks },
     { "RoundShapes", func_RoundShapes },
     { "RunOnceCommand", func_RunOnceCommand },
     { "RunOnceEntries", func_RunOnceEntries },
@@ -122,5 +125,6 @@ const struct test winetest_testlist[] =
     { "TraySizing", func_TraySizing },
     { "VolumeOsd", func_VolumeOsd },
     { "ZoomedWorkArea", func_ZoomedWorkArea },
+    { "AutostartUser", func_AutostartUser },
     { 0, 0 }
 };

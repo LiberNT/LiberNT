@@ -1205,6 +1205,9 @@ TOOLBAR_DrawButton (const TOOLBAR_INFO *infoPtr, TBUTTON_INFO *btnPtr, HDC hdc, 
         InflateRect(&rcText, -GetSystemMetrics(SM_CXEDGE), 0);
         if (dwStyle & TBSTYLE_LIST)
         {
+#ifdef __LIBERNT__
+            if (btnPtr->iBitmap != I_IMAGENONE)
+#endif
             rcText.left += infoPtr->nBitmapWidth + infoPtr->iListGap + 2;
         }
         else
