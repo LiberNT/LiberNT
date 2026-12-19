@@ -6,6 +6,7 @@
  */
 
 #include "drivers/directx/dxgkrnl/vidmm.c"
+#include "drivers/directx/dxgkrnl/host_aperture_core.c"
 #include <hostrt.h>
 
 #define SIZE 0x4000
@@ -37,6 +38,29 @@ VOID NTAPI
 MmBuildMdlForNonPagedPool(PMDL Mdl)
 {
     HOST_CHECK(Mdl != NULL);
+}
+
+NTSTATUS
+DxgkDetachBootScreen(PHYSICAL_ADDRESS ApertureBase, ULONG AperturePageSize, ULONG FirstPage, ULONG PageCount)
+{
+    (void)ApertureBase; (void)AperturePageSize; (void)FirstPage; (void)PageCount;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+DxgkGpuVaMapCpuHostAperture(PDXGKRNL_ADAPTER Adapter, HANDLE hAllocation, WORD SegmentId, UINT64 NumberOfPages,
+                            UINT32 *pCpuHostAperturePages, UINT64 *pMemorySegmentPages)
+{
+    (void)Adapter; (void)hAllocation; (void)SegmentId; (void)pCpuHostAperturePages; (void)pMemorySegmentPages;
+    HOST_CHECK(NumberOfPages == SIZE / PAGE_SIZE);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+DxgkGpuVaUnmapCpuHostAperture(PDXGKRNL_ADAPTER Adapter, UINT64 NumberOfPages, UINT32 *pCpuHostAperturePages, WORD SegmentId)
+{
+    (void)Adapter; (void)NumberOfPages; (void)pCpuHostAperturePages; (void)SegmentId;
+    return STATUS_SUCCESS;
 }
 
 static DXGKRNL_SEGMENT Segment;
@@ -156,6 +180,37 @@ KernelMappingOfCoherentClaimedVideoMemory(VOID)
     HOST_CHECK_MSG(MappedType == MmWriteCombined, "kernel mapping: video memory is mapped write-combined, not cached (%d)", (int)MappedType);
 }
 
+static VOID
+HostApertureViews(PCSTR What, BOOLEAN SupportsCached, BOOLEAN AllocationCached)
+{
+    static ULONG Bits[1];
+    MEMORY_CACHING_TYPE Want = SupportsCached ? MmCached : MmWriteCombined;
+    MEMORY_CACHING_TYPE First, Again;
+
+    Setup(FALSE, FALSE, AllocationCached);
+    Segment.Flags.SupportsCpuHostAperture = 1;
+    Segment.Flags.SupportsCachedCpuHostAperture = SupportsCached;
+    Segment.HostAperture = TRUE;
+    Segment.HostApertureBase.QuadPart = WINDOW;
+    Segment.HostAperturePages = sizeof(Window) / PAGE_SIZE;
+    Segment.HostAperturePageSize = PAGE_SIZE;
+    Bits[0] = 0;
+    RtlInitializeBitMap(&Segment.HostApertureMap, Bits, Segment.HostAperturePages);
+    KeInitializeMutex(&Segment.HostApertureLock, 0);
+    DxgkHostApertureCoreInitialize(&Segment.HostApertureRuns);
+
+    First = UserMapping(What, (PFN_NUMBER)(WINDOW >> PAGE_SHIFT));
+    HOST_CHECK_MSG(Maps == 1, "%s: the kernel mapped the window run once, %u time(s)", What, (unsigned)Maps);
+    HOST_CHECK_MSG(Allocation.HostAperturePageCount == SIZE / PAGE_SIZE, "%s: the allocation holds its window run", What);
+    HOST_CHECK_MSG(MappedType == Want, "%s: kernel view %d, expected %d", What, (int)MappedType, (int)Want);
+    HOST_CHECK_MSG(First == Want, "%s: process view %d, expected %d", What, (int)First, (int)Want);
+    HOST_CHECK_MSG(First == MappedType, "%s: the process and the kernel see the run with one cache type", What);
+
+    Again = UserMapping(What, (PFN_NUMBER)(WINDOW >> PAGE_SHIFT));
+    HOST_CHECK_MSG(Maps == 1, "%s: a second lock reuses the run, %u kernel mapping(s)", What, (unsigned)Maps);
+    HOST_CHECK_MSG(Again == MappedType, "%s: a lock of the held run %d, kernel view %d", What, (int)Again, (int)MappedType);
+}
+
 int main(void)
 {
     LockedCachedAllocationInVideoMemory();
@@ -164,5 +219,9 @@ int main(void)
     LockedSwizzledCachedAllocation();
     LockedCachedAllocationInAperture();
     KernelMappingOfCoherentClaimedVideoMemory();
+    HostApertureViews("cached allocation, window without cached CPU access", FALSE, TRUE);
+    HostApertureViews("uncached allocation, window without cached CPU access", FALSE, FALSE);
+    HostApertureViews("cached allocation, window with cached CPU access", TRUE, TRUE);
+    HostApertureViews("uncached allocation, window with cached CPU access", TRUE, FALSE);
     return HOST_CHECK_DONE();
 }
