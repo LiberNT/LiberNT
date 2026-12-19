@@ -96,7 +96,8 @@ InitializePrintMonitor2(PMONITORINIT pMonitorInit, PHANDLE phMonitor)
         goto Failure;
 
     Monitor->HttpSession = WinHttpOpen(L"LiberNT IPP Port Monitor", WINHTTP_ACCESS_TYPE_NO_PROXY,
-                                       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+                                       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS,
+                                       WINHTTP_FLAG_ASYNC);
     if (!Monitor->HttpSession)
     {
         Error = GetLastError();

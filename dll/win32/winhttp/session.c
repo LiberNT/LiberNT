@@ -1492,9 +1492,28 @@ static BOOL request_set_option( struct object_header *hdr, DWORD option, void *b
     }
 }
 
+#ifdef __LIBERNT__
+static void request_handle_closing( struct object_header *hdr )
+{
+    struct request *request = (struct request *)hdr;
+
+    /* Closing an asynchronous request cancels its outstanding operation. The
+     * operation may be blocked in synchronous socket I/O on its queue thread,
+     * so preventing further queued work is not sufficient on its own. Closing
+     * the connection socket makes that thread observe the cancellation instead
+     * of waiting for the peer or for the much longer send timeout. */
+    if (cancel_queue( &request->queue ) && request->netconn)
+        netconn_cancel_io( request->netconn );
+}
+#endif
+
 static const struct object_vtbl request_vtbl =
 {
+#ifdef __LIBERNT__
+    request_handle_closing,
+#else
     NULL,
+#endif
     request_destroy,
     request_query_option,
     request_set_option

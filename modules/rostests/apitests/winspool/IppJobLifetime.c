@@ -25,6 +25,7 @@
 #define IPP4_DRIVER_NAME L"LiberNT Print to File"
 #define IPP4_JOB_WAIT_MS 20000
 #define IPP4_SERVICE_WAIT_MS 15000
+#define IPP4_LARGE_JOB_BYTES (32 * 1024 * 1024)
 
 typedef struct _IPP4_APPORT_DATA_1
 {
@@ -290,6 +291,58 @@ Ipp4_SubmitPdfJob(HANDLE hPrinter, PCWSTR pwszDocumentName)
     return dwJobId;
 }
 
+static BOOL
+Ipp4_WaitJobStatus(HANDLE hPrinter, DWORD dwJobId, DWORD dwStatusMask, DWORD dwTimeoutMs)
+{
+    DWORD dwStart = GetTickCount();
+
+    for (;;)
+    {
+        BYTE abJob[2048];
+        DWORD cbNeeded = 0;
+
+        if (GetJobW(hPrinter, dwJobId, 1, abJob, sizeof(abJob), &cbNeeded))
+        {
+            PJOB_INFO_1W pJobInfo = (PJOB_INFO_1W)abJob;
+            if (pJobInfo->Status & dwStatusMask)
+                return TRUE;
+        }
+        if ((long)(GetTickCount() - dwStart) > (long)dwTimeoutMs)
+            return FALSE;
+        Sleep(100);
+    }
+}
+
+static PBYTE
+Ipp4_BuildLargePayload(DWORD cbData)
+{
+    static const BYTE abHeader[] = "%PDF-1.4\n% LiberNT P4 transfer fixture\n";
+    PBYTE pbData;
+    DWORD i;
+
+    pbData = HeapAlloc(GetProcessHeap(), 0, cbData);
+    if (!pbData)
+        return NULL;
+
+    CopyMemory(pbData, abHeader, sizeof(abHeader) - 1);
+    for (i = sizeof(abHeader) - 1; i < cbData; i++)
+        pbData[i] = (BYTE)('A' + ((i / 64) % 26));
+    if (cbData > 8)
+        CopyMemory(pbData + cbData - 8, "\n%%EOF\n", 7);
+    return pbData;
+}
+
+static DWORD
+Ipp4_SubmitBufferJob(HANDLE hPrinter, PCWSTR pwszDocumentName, const BYTE* pbData, DWORD cbData)
+{
+    DWORD dwJobId;
+
+    dwJobId = Ipp4_StartRawJob(hPrinter, pwszDocumentName, pbData, cbData);
+    if (dwJobId && !EndDocPrinter(hPrinter))
+        dwJobId = 0;
+    return dwJobId;
+}
+
 static DWORD
 Ipp4_CountJobs(HANDLE hPrinter)
 {
@@ -520,6 +573,202 @@ Ipp4_TestDisconnectedHandle(PCWSTR pwszQueue, DWORD dwNonce)
 }
 
 static VOID
+Ipp4_TestCancelBeforeTransfer(PCWSTR pwszGoodUri, DWORD dwNonce)
+{
+    HANDLE hPrinter = NULL;
+    PBYTE pbPdf = NULL;
+    DWORD cbPdf;
+    DWORD dwJobCancelled = 0;
+    DWORD dwJobIndependent = 0;
+    DWORD dwLastStatus = 0;
+    DWORD cbNeeded = 0;
+    IPP4_WATCH_RESULT Watch;
+    WCHAR wszDocument[128];
+
+    ok(Ipp4_ConfigurePort(IPP4_PORT_A, pwszGoodUri) == ERROR_SUCCESS,
+       "cancel-before configure good endpoint failed with %lu\n", GetLastError());
+
+    cbPdf = RawPdf_Build(&pbPdf);
+    ok(cbPdf != 0, "cancel-before RawPdf_Build failed\n");
+    if (!cbPdf)
+        return;
+
+    if (!OpenPrinterW((PWSTR)IPP4_QUEUE_A, &hPrinter, NULL))
+    {
+        ok(0, "cancel-before OpenPrinterW failed with %lu\n", GetLastError());
+        goto Cleanup;
+    }
+
+    StringCchPrintfW(wszDocument, ARRAYSIZE(wszDocument), L"P4 cancel before %06lx", (unsigned long)dwNonce);
+    dwJobCancelled = Ipp4_StartRawJob(hPrinter, wszDocument, pbPdf, cbPdf);
+    ok(dwJobCancelled != 0, "cancel-before StartRawJob failed\n");
+    if (!dwJobCancelled)
+        goto Cleanup;
+
+    ok(SetJobW(hPrinter, dwJobCancelled, 0, NULL, JOB_CONTROL_PAUSE),
+       "cancel-before pause failed with %lu\n", GetLastError());
+    ok(EndDocPrinter(hPrinter), "cancel-before EndDocPrinter failed with %lu\n", GetLastError());
+
+    {
+        BYTE abJob[2048];
+        PJOB_INFO_1W pJobInfo = (PJOB_INFO_1W)abJob;
+
+        cbNeeded = 0;
+        ok(GetJobW(hPrinter, dwJobCancelled, 1, abJob, sizeof(abJob), &cbNeeded) &&
+           (pJobInfo->Status & JOB_STATUS_PAUSED),
+           "cancel-before job did not remain paused\n");
+    }
+
+    StringCchPrintfW(wszDocument, ARRAYSIZE(wszDocument), L"P4 cancel sibling %06lx", (unsigned long)dwNonce);
+    dwJobIndependent = Ipp4_SubmitPdfJob(hPrinter, wszDocument);
+    ok(dwJobIndependent != 0, "cancel-before independent job submission failed\n");
+
+    ok(SetJobW(hPrinter, dwJobCancelled, 0, NULL, JOB_CONTROL_DELETE),
+       "cancel-before delete failed with %lu\n", GetLastError());
+    ok(Ipp4_WaitJobGone(hPrinter, dwJobCancelled, 5000),
+       "cancel-before cancelled job was not reclaimed\n");
+
+    if (dwJobIndependent)
+    {
+        Watch = Ipp4_WatchJob(hPrinter, dwJobIndependent, IPP4_JOB_WAIT_MS, &dwLastStatus);
+        ok(Watch == Ipp4WatchVanished,
+           "cancel-before independent job did not finish, watch %d status 0x%lx\n",
+           (int)Watch, dwLastStatus);
+    }
+
+Cleanup:
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+    if (pbPdf)
+        HeapFree(GetProcessHeap(), 0, pbPdf);
+}
+
+static VOID
+Ipp4_TestCancelDuringTransfer(PCWSTR pwszSlowUri, PCWSTR pwszGoodUri, DWORD dwNonce)
+{
+    HANDLE hPrinter = NULL;
+    PBYTE pbPayload = NULL;
+    DWORD dwJobId = 0;
+    DWORD dwRecoveryJob = 0;
+    DWORD dwLastStatus = 0;
+    IPP4_WATCH_RESULT Watch;
+    WCHAR wszDocument[128];
+
+    ok(Ipp4_ConfigurePort(IPP4_PORT_B, pwszSlowUri) == ERROR_SUCCESS,
+       "cancel-transfer configure slow endpoint failed with %lu\n", GetLastError());
+
+    pbPayload = Ipp4_BuildLargePayload(IPP4_LARGE_JOB_BYTES);
+    ok(pbPayload != NULL, "cancel-transfer payload allocation failed\n");
+    if (!pbPayload)
+        return;
+
+    if (!OpenPrinterW((PWSTR)IPP4_QUEUE_B, &hPrinter, NULL))
+    {
+        ok(0, "cancel-transfer OpenPrinterW failed with %lu\n", GetLastError());
+        goto Cleanup;
+    }
+
+    StringCchPrintfW(wszDocument, ARRAYSIZE(wszDocument), L"P4 cancel transfer %06lx", (unsigned long)dwNonce);
+    trace("cancel-transfer submit bytes=%lu name=%ls\n", (unsigned long)IPP4_LARGE_JOB_BYTES, wszDocument);
+    dwJobId = Ipp4_SubmitBufferJob(hPrinter, wszDocument, pbPayload, IPP4_LARGE_JOB_BYTES);
+    ok(dwJobId != 0, "cancel-transfer large job submission failed\n");
+    if (!dwJobId)
+        goto Cleanup;
+
+    ok(Ipp4_WaitJobStatus(hPrinter, dwJobId, JOB_STATUS_PRINTING, 5000),
+       "cancel-transfer job never entered PRINTING\n");
+
+    /* The throttled fixture keeps the network request body in transfer here. */
+    Sleep(3000);
+    ok(SetJobW(hPrinter, dwJobId, 0, NULL, JOB_CONTROL_DELETE),
+       "cancel-transfer delete failed with %lu\n", GetLastError());
+    ok(Ipp4_WaitJobGone(hPrinter, dwJobId, 7000),
+       "cancel-transfer job was not reclaimed before the upload could complete\n");
+
+    ok(Ipp4_ConfigurePort(IPP4_PORT_B, pwszGoodUri) == ERROR_SUCCESS,
+       "cancel-transfer restore good endpoint failed with %lu\n", GetLastError());
+    StringCchPrintfW(wszDocument, ARRAYSIZE(wszDocument), L"P4 transfer recovery %06lx", (unsigned long)dwNonce);
+    dwRecoveryJob = Ipp4_SubmitPdfJob(hPrinter, wszDocument);
+    ok(dwRecoveryJob != 0, "cancel-transfer recovery job submission failed\n");
+    if (dwRecoveryJob)
+    {
+        Watch = Ipp4_WatchJob(hPrinter, dwRecoveryJob, IPP4_JOB_WAIT_MS, &dwLastStatus);
+        ok(Watch == Ipp4WatchVanished,
+           "cancel-transfer next valid job did not finish, watch %d status 0x%lx\n",
+           (int)Watch, dwLastStatus);
+        if (Watch != Ipp4WatchVanished)
+        {
+            SetJobW(hPrinter, dwRecoveryJob, 0, NULL, JOB_CONTROL_DELETE);
+            Ipp4_WaitJobGone(hPrinter, dwRecoveryJob, 3000);
+        }
+    }
+
+Cleanup:
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+    if (pbPayload)
+        HeapFree(GetProcessHeap(), 0, pbPayload);
+}
+
+static VOID
+Ipp4_TestCancelAfterAcceptance(PCWSTR pwszAcceptDelayUri, DWORD dwNonce)
+{
+    HANDLE hPrinter = NULL;
+    DWORD dwJobId = 0;
+    DWORD dwSecondJob = 0;
+    DWORD dwLastStatus = 0;
+    IPP4_WATCH_RESULT Watch;
+    WCHAR wszDocument[128];
+
+    ok(Ipp4_ConfigurePort(IPP4_PORT_A, pwszAcceptDelayUri) == ERROR_SUCCESS,
+       "cancel-accept configure endpoint failed with %lu\n", GetLastError());
+
+    if (!OpenPrinterW((PWSTR)IPP4_QUEUE_A, &hPrinter, NULL))
+    {
+        ok(0, "cancel-accept OpenPrinterW failed with %lu\n", GetLastError());
+        return;
+    }
+
+    StringCchPrintfW(wszDocument, ARRAYSIZE(wszDocument), L"P4 cancel accepted %06lx", (unsigned long)dwNonce);
+    trace("cancel-accept submit name=%ls\n", wszDocument);
+    dwJobId = Ipp4_SubmitPdfJob(hPrinter, wszDocument);
+    ok(dwJobId != 0, "cancel-accept first job submission failed\n");
+    if (!dwJobId)
+        goto Cleanup;
+
+    ok(Ipp4_WaitJobStatus(hPrinter, dwJobId, JOB_STATUS_PRINTING, 5000),
+       "cancel-accept job never entered PRINTING\n");
+
+    /* The endpoint is inside its delayed successful Print-Job response here. */
+    Sleep(700);
+    ok(SetJobW(hPrinter, dwJobId, 0, NULL, JOB_CONTROL_DELETE),
+       "cancel-accept delete failed with %lu\n", GetLastError());
+    ok(Ipp4_WaitJobGone(hPrinter, dwJobId, 7000),
+       "cancel-accept job was not reclaimed\n");
+
+    /* The fixture rejects the second job unless the first remote job was cancelled. */
+    StringCchPrintfW(wszDocument, ARRAYSIZE(wszDocument), L"P4 accept sibling %06lx", (unsigned long)dwNonce);
+    dwSecondJob = Ipp4_SubmitPdfJob(hPrinter, wszDocument);
+    ok(dwSecondJob != 0, "cancel-accept second job submission failed\n");
+    if (dwSecondJob)
+    {
+        Watch = Ipp4_WatchJob(hPrinter, dwSecondJob, IPP4_JOB_WAIT_MS, &dwLastStatus);
+        ok(Watch == Ipp4WatchVanished,
+           "cancel-accept second job did not finish; remote Cancel-Job was not observed, watch %d status 0x%lx\n",
+           (int)Watch, dwLastStatus);
+        if (Watch != Ipp4WatchVanished)
+        {
+            SetJobW(hPrinter, dwSecondJob, 0, NULL, JOB_CONTROL_DELETE);
+            Ipp4_WaitJobGone(hPrinter, dwSecondJob, 3000);
+        }
+    }
+
+Cleanup:
+    if (hPrinter)
+        ClosePrinter(hPrinter);
+}
+
+static VOID
 Ipp4_TestCrossQueueIsolation(PCWSTR pwszOfflineUri, PCWSTR pwszGoodUri, DWORD dwNonce)
 {
     HANDLE hPrinterA = NULL;
@@ -664,6 +913,8 @@ START_TEST(IppJobLifetime)
     HANDLE hMonitorXcv = NULL;
     WCHAR wszGoodUri[256];
     WCHAR wszOfflineUri[256] = {0};
+    WCHAR wszSlowUri[256] = {0};
+    WCHAR wszAcceptDelayUri[256] = {0};
     DWORD dwNonce = (GetTickCount() ^ (GetCurrentProcessId() << 16)) & 0xFFFFFF;
     DWORD dwNeeded;
     DWORD dwStatus;
@@ -680,6 +931,8 @@ START_TEST(IppJobLifetime)
         return;
     }
     Ipp4_GetEnvironment(L"IPPTEST_OFFLINE_URI", wszOfflineUri, ARRAYSIZE(wszOfflineUri));
+    Ipp4_GetEnvironment(L"IPPTEST_SLOW_URI", wszSlowUri, ARRAYSIZE(wszSlowUri));
+    Ipp4_GetEnvironment(L"IPPTEST_ACCEPTDELAY_URI", wszAcceptDelayUri, ARRAYSIZE(wszAcceptDelayUri));
 
     if (!Ipp4_MonitorPresent())
     {
@@ -722,7 +975,16 @@ START_TEST(IppJobLifetime)
     else
         skip("IPPTEST_OFFLINE_URI is not set\n");
 
+    Ipp4_TestCancelBeforeTransfer(wszGoodUri, dwNonce);
     Ipp4_TestDisconnectedHandle(IPP4_QUEUE_A, dwNonce);
+    if (wszSlowUri[0])
+        Ipp4_TestCancelDuringTransfer(wszSlowUri, wszGoodUri, dwNonce);
+    else
+        skip("IPPTEST_SLOW_URI is not set\n");
+    if (wszAcceptDelayUri[0])
+        Ipp4_TestCancelAfterAcceptance(wszAcceptDelayUri, dwNonce);
+    else
+        skip("IPPTEST_ACCEPTDELAY_URI is not set\n");
     Ipp4_TestPausedRestart(wszGoodUri, dwNonce);
 
 Cleanup:

@@ -433,7 +433,7 @@ IppMonEndDocPort(HANDLE hPort)
 
     if (Error == ERROR_SUCCESS)
     {
-        Error = IppMonSubmitDocument(Port->Monitor, &Port->Address, Port->JobName,
+        Error = IppMonSubmitDocument(Port->Monitor, &Port->Address, Port, Port->JobName,
                                      Port->DocumentFile, Port->DocumentSize, &Response);
     }
 

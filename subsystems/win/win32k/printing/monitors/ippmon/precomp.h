@@ -188,7 +188,9 @@ VOID IppMonFreeString(PWSTR String);
 
 DWORD IppMonParseUri(PCWSTR Uri, PIPPMON_ENDPOINT_ADDRESS Address);
 DWORD IppMonProbeEndpoint(PIPPMON_HANDLE Monitor, PCWSTR PrinterUri, PIPPMON_RESPONSE Response);
-DWORD IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address, PCWSTR JobName, HANDLE DocumentFile, ULONGLONG DocumentSize, PIPPMON_RESPONSE Response);
+DWORD IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address, PIPPMON_PORT Port, PCWSTR JobName, HANDLE DocumentFile, ULONGLONG DocumentSize, PIPPMON_RESPONSE Response);
+DWORD IppMonCancelJob(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address, DWORD JobId);
+DWORD IppMonGetJobAttributes(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address, DWORD JobId, PIPPMON_RESPONSE Response);
 VOID IppMonFreeResponse(PIPPMON_RESPONSE Response);
 DWORD IppMonAsciiListToMultiSz(PCSTR Values, DWORD Count, PWSTR *MultiSz);
 BOOL IppMonAsciiListContains(PCSTR Values, DWORD Count, PCSTR Value);

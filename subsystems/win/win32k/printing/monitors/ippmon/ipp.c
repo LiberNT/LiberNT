@@ -22,6 +22,8 @@
 #define IPP_TAG_MIME_MEDIA_TYPE 0x49
 
 #define IPP_OP_PRINT_JOB 0x0002
+#define IPP_OP_CANCEL_JOB 0x0008
+#define IPP_OP_GET_JOB_ATTRIBUTES 0x0009
 #define IPP_OP_GET_PRINTER_ATTRIBUTES 0x000b
 
 typedef struct _IPP_WRITER
@@ -171,6 +173,18 @@ IppWriteBooleanAttribute(PIPP_WRITER Writer, PCSTR Name, BOOL Value)
     IppWriteBytes(Writer, &BooleanValue, 1);
 }
 
+static VOID
+IppWriteIntegerAttribute(PIPP_WRITER Writer, PCSTR Name, DWORD Value)
+{
+    DWORD NameLength = IppAsciiLength(Name);
+
+    IppWriteU8(Writer, IPP_TAG_INTEGER);
+    IppWriteU16(Writer, (WORD)NameLength);
+    IppWriteBytes(Writer, Name, NameLength);
+    IppWriteU16(Writer, 4);
+    IppWriteU32(Writer, Value);
+}
+
 static DWORD
 IppMonWideToUtf8(PCWSTR Wide, PSTR *Utf8)
 {
@@ -269,6 +283,39 @@ IppMonBuildPrintJobRequest(PCSTR PrinterUri, DWORD RequestId, PCSTR JobNameUtf8,
     IppWriteStringAttribute(&Writer, IPP_TAG_NAME_WITHOUT_LANGUAGE, "job-name", JobNameUtf8);
     IppWriteStringAttribute(&Writer, IPP_TAG_MIME_MEDIA_TYPE, "document-format", "application/pdf");
     IppWriteBooleanAttribute(&Writer, "ipp-attribute-fidelity", TRUE);
+
+    return IppMonFinishRequest(&Writer, Data, Length);
+}
+
+static DWORD
+IppMonBuildJobOperationRequest(WORD OperationId, PCSTR PrinterUri, DWORD JobId,
+                               DWORD RequestId, PBYTE *Data, PDWORD Length)
+{
+    static PCSTR const Requested[] =
+    {
+        "job-id",
+        "job-state",
+        "job-uri"
+    };
+    IPP_WRITER Writer;
+    DWORD Error;
+    DWORD i;
+
+    Error = IppMonBeginRequest(&Writer, OperationId, RequestId);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+
+    /* Target the already configured endpoint because a device-supplied job-uri host need not resolve here. */
+    IppWriteStringAttribute(&Writer, IPP_TAG_URI, "printer-uri", PrinterUri);
+    IppWriteIntegerAttribute(&Writer, "job-id", JobId);
+    IppWriteStringAttribute(&Writer, IPP_TAG_NAME_WITHOUT_LANGUAGE, "requesting-user-name", "SYSTEM");
+
+    if (OperationId == IPP_OP_GET_JOB_ATTRIBUTES)
+    {
+        IppWriteStringAttribute(&Writer, IPP_TAG_KEYWORD, "requested-attributes", Requested[0]);
+        for (i = 1; i < ARRAYSIZE(Requested); i++)
+            IppWriteAdditionalString(&Writer, IPP_TAG_KEYWORD, Requested[i]);
+    }
 
     return IppMonFinishRequest(&Writer, Data, Length);
 }
@@ -685,22 +732,22 @@ IppMonParseUri(PCWSTR Uri, PIPPMON_ENDPOINT_ADDRESS Address)
     return ERROR_SUCCESS;
 }
 
-static DWORD
-IppMonWriteAll(HINTERNET Request, const BYTE *Data, DWORD Length, PDWORD WrittenTotal)
+static BOOL
+IppMonJobStopRequested(PIPPMON_PORT Port)
 {
-    DWORD Written;
+    BYTE JobBuffer[2048];
+    DWORD Needed = 0;
+    PJOB_INFO_1W JobInfo = (PJOB_INFO_1W)JobBuffer;
 
-    *WrittenTotal = 0;
-    while (*WrittenTotal < Length)
-    {
-        if (!WinHttpWriteData(Request, Data + *WrittenTotal, Length - *WrittenTotal, &Written))
-            return GetLastError();
-        if (!Written)
-            return ERROR_WRITE_FAULT;
-        *WrittenTotal += Written;
-    }
+    if (!Port || !Port->Printer || !Port->JobId)
+        return FALSE;
 
-    return ERROR_SUCCESS;
+    /* JOB_STATUS_PRINTED is the legacy JOB_CONTROL_CANCEL form in the local spooler. */
+    if (!GetJobW(Port->Printer, Port->JobId, 1, JobBuffer, sizeof(JobBuffer), &Needed))
+        return FALSE;
+
+    return (JobInfo->Status & (JOB_STATUS_DELETING | JOB_STATUS_DELETED |
+                               JOB_STATUS_PRINTED)) != 0;
 }
 
 static BOOL
@@ -715,17 +762,287 @@ IppMonValidIppContentType(PCWSTR ContentType)
            ContentType[Length] == L' ' || ContentType[Length] == L'\t';
 }
 
+typedef struct _IPPMON_ASYNC_HTTP
+{
+    CRITICAL_SECTION Section;
+    HANDLE CompletionEvent;
+    HANDLE ClosingEvent;
+    HINTERNET Request;
+    BOOL OperationPending;
+    BOOL CancelCloseRequested;
+    BOOL RequestCloseIssued;
+    BOOL CallbackArmed;
+    DWORD OperationError;
+    DWORD OperationBytes;
+    DWORD IoResult;
+} IPPMON_ASYNC_HTTP, *PIPPMON_ASYNC_HTTP;
+
+static VOID
+IppMonAsyncComplete(PIPPMON_ASYNC_HTTP Async, DWORD Error, DWORD Bytes)
+{
+    BOOL Signal = FALSE;
+
+    EnterCriticalSection(&Async->Section);
+    if (Async->OperationPending)
+    {
+        Async->OperationPending = FALSE;
+        Async->OperationError = Error;
+        Async->OperationBytes = Bytes;
+        Signal = TRUE;
+    }
+    LeaveCriticalSection(&Async->Section);
+
+    if (Signal)
+        SetEvent(Async->CompletionEvent);
+}
+
+static VOID CALLBACK
+IppMonHttpCallback(HINTERNET Internet, DWORD_PTR Context, DWORD InternetStatus,
+                   PVOID StatusInformation, DWORD StatusInformationLength)
+{
+    PIPPMON_ASYNC_HTTP Async = (PIPPMON_ASYNC_HTTP)Context;
+
+    UNREFERENCED_PARAMETER(Internet);
+
+    switch (InternetStatus)
+    {
+        case WINHTTP_CALLBACK_STATUS_SENDREQUEST_COMPLETE:
+        case WINHTTP_CALLBACK_STATUS_HEADERS_AVAILABLE:
+            IppMonAsyncComplete(Async, ERROR_SUCCESS, 0);
+            break;
+
+        case WINHTTP_CALLBACK_STATUS_WRITE_COMPLETE:
+            IppMonAsyncComplete(Async, ERROR_SUCCESS,
+                                StatusInformation && StatusInformationLength >= sizeof(DWORD) ?
+                                *(PDWORD)StatusInformation : 0);
+            break;
+
+        case WINHTTP_CALLBACK_STATUS_READ_COMPLETE:
+            IppMonAsyncComplete(Async, ERROR_SUCCESS, StatusInformationLength);
+            break;
+
+        case WINHTTP_CALLBACK_STATUS_REQUEST_ERROR:
+        {
+            PWINHTTP_ASYNC_RESULT Result = (PWINHTTP_ASYNC_RESULT)StatusInformation;
+            DWORD Error = ERROR_WINHTTP_CONNECTION_ERROR;
+
+            if (Result && StatusInformationLength >= sizeof(*Result) && Result->dwError)
+                Error = Result->dwError;
+            IppMonAsyncComplete(Async, Error, 0);
+            break;
+        }
+
+        case WINHTTP_CALLBACK_STATUS_HANDLE_CLOSING:
+            SetEvent(Async->ClosingEvent);
+            break;
+
+        default:
+            break;
+    }
+}
+
+static DWORD
+IppMonAsyncInitialize(PIPPMON_ASYNC_HTTP Async)
+{
+    DWORD Error = ERROR_SUCCESS;
+
+    ZeroMemory(Async, sizeof(*Async));
+    InitializeCriticalSection(&Async->Section);
+    Async->CompletionEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Async->ClosingEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!Async->CompletionEvent || !Async->ClosingEvent)
+    {
+        Error = GetLastError();
+        if (Async->CompletionEvent)
+            CloseHandle(Async->CompletionEvent);
+        if (Async->ClosingEvent)
+            CloseHandle(Async->ClosingEvent);
+        DeleteCriticalSection(&Async->Section);
+    }
+    return Error;
+}
+
+static VOID
+IppMonAsyncUninitialize(PIPPMON_ASYNC_HTTP Async)
+{
+    CloseHandle(Async->CompletionEvent);
+    CloseHandle(Async->ClosingEvent);
+    DeleteCriticalSection(&Async->Section);
+}
+
+static VOID
+IppMonAsyncBeginOperation(PIPPMON_ASYNC_HTTP Async)
+{
+    ResetEvent(Async->CompletionEvent);
+
+    EnterCriticalSection(&Async->Section);
+    Async->OperationPending = TRUE;
+    Async->OperationError = ERROR_SUCCESS;
+    Async->OperationBytes = 0;
+    Async->IoResult = 0;
+    LeaveCriticalSection(&Async->Section);
+}
+
+static DWORD
+IppMonAsyncFailOperation(PIPPMON_ASYNC_HTTP Async, DWORD Error)
+{
+    EnterCriticalSection(&Async->Section);
+    Async->OperationPending = FALSE;
+    LeaveCriticalSection(&Async->Section);
+    return Error;
+}
+
+static DWORD
+IppMonAsyncWaitOperation(PIPPMON_ASYNC_HTTP Async, PIPPMON_PORT Port,
+                         BOOL AbortOnStop, PDWORD BytesTransferred)
+{
+    for (;;)
+    {
+        DWORD Error;
+        DWORD Bytes;
+        BOOL Pending;
+
+        EnterCriticalSection(&Async->Section);
+        Pending = Async->OperationPending;
+        Error = Async->OperationError;
+        Bytes = Async->OperationBytes;
+        LeaveCriticalSection(&Async->Section);
+
+        if (!Pending)
+        {
+            if (Async->CancelCloseRequested)
+                return ERROR_PRINT_CANCELLED;
+            if (BytesTransferred)
+                *BytesTransferred = Bytes;
+            return Error;
+        }
+
+        if (AbortOnStop && Port && !Async->CancelCloseRequested && IppMonJobStopRequested(Port))
+        {
+            Async->CancelCloseRequested = TRUE;
+            if (!Async->RequestCloseIssued)
+            {
+                if (WinHttpCloseHandle(Async->Request))
+                    Async->RequestCloseIssued = TRUE;
+                else
+                    ERR("Failed to close cancelled HTTP request, error %lu\n", GetLastError());
+            }
+        }
+
+        WaitForSingleObject(Async->CompletionEvent, 20);
+    }
+}
+
+static DWORD
+IppMonAsyncSendRequest(PIPPMON_ASYNC_HTTP Async, HINTERNET Request, PCWSTR Headers,
+                       DWORD HeadersLength, DWORD TotalLength, PIPPMON_PORT Port)
+{
+    IppMonAsyncBeginOperation(Async);
+    if (!WinHttpSendRequest(Request, Headers, HeadersLength, WINHTTP_NO_REQUEST_DATA, 0,
+                            TotalLength, 0))
+    {
+        return IppMonAsyncFailOperation(Async, GetLastError());
+    }
+    return IppMonAsyncWaitOperation(Async, Port, TRUE, NULL);
+}
+
+static DWORD
+IppMonAsyncWriteData(PIPPMON_ASYNC_HTTP Async, HINTERNET Request, const BYTE *Data,
+                     DWORD Length, PIPPMON_PORT Port, PDWORD Written)
+{
+    *Written = 0;
+    IppMonAsyncBeginOperation(Async);
+    if (!WinHttpWriteData(Request, Data, Length, &Async->IoResult))
+    {
+        return IppMonAsyncFailOperation(Async, GetLastError());
+    }
+    return IppMonAsyncWaitOperation(Async, Port, TRUE, Written);
+}
+
+static DWORD
+IppMonAsyncWriteAll(PIPPMON_ASYNC_HTTP Async, HINTERNET Request, const BYTE *Data,
+                    DWORD Length, PIPPMON_PORT Port, PDWORD WrittenTotal)
+{
+    DWORD Written;
+
+    *WrittenTotal = 0;
+    while (*WrittenTotal < Length)
+    {
+        DWORD Error = IppMonAsyncWriteData(Async, Request, Data + *WrittenTotal,
+                                           Length - *WrittenTotal, Port, &Written);
+        if (Error != ERROR_SUCCESS)
+            return Error;
+        if (!Written)
+            return ERROR_WRITE_FAULT;
+        *WrittenTotal += Written;
+    }
+
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+IppMonAsyncReceiveResponse(PIPPMON_ASYNC_HTTP Async, HINTERNET Request)
+{
+    IppMonAsyncBeginOperation(Async);
+    if (!WinHttpReceiveResponse(Request, NULL))
+    {
+        return IppMonAsyncFailOperation(Async, GetLastError());
+    }
+
+    /* Once the complete body has been written, the response is the only way to
+     * learn the remote job identity. Keep waiting for it even if the local job
+     * is cancelled here; the caller uses the returned job-id to send Cancel-Job. */
+    return IppMonAsyncWaitOperation(Async, NULL, FALSE, NULL);
+}
+
+static DWORD
+IppMonAsyncReadData(PIPPMON_ASYNC_HTTP Async, HINTERNET Request, PBYTE Buffer,
+                    DWORD Length, PDWORD Read)
+{
+    *Read = 0;
+    IppMonAsyncBeginOperation(Async);
+    if (!WinHttpReadData(Request, Buffer, Length, &Async->IoResult))
+    {
+        return IppMonAsyncFailOperation(Async, GetLastError());
+    }
+    return IppMonAsyncWaitOperation(Async, NULL, FALSE, Read);
+}
+
+static VOID
+IppMonAsyncCloseRequest(PIPPMON_ASYNC_HTTP Async)
+{
+    BOOL CloseResult = TRUE;
+
+    if (!Async->Request)
+        return;
+
+    if (!Async->RequestCloseIssued)
+    {
+        CloseResult = WinHttpCloseHandle(Async->Request);
+        if (CloseResult)
+            Async->RequestCloseIssued = TRUE;
+        else
+            ERR("Failed to close HTTP request, error %lu\n", GetLastError());
+    }
+
+    if (Async->RequestCloseIssued && CloseResult && Async->CallbackArmed)
+        WaitForSingleObject(Async->ClosingEvent, INFINITE);
+    Async->Request = NULL;
+}
+
 static DWORD
 IppMonSendRequest(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
                   DWORD Timeout, const BYTE *Prefix, DWORD PrefixLength,
                   HANDLE DocumentFile, ULONGLONG DocumentSize,
-                  PBYTE *ResponseData, PDWORD ResponseLength)
+                  PIPPMON_PORT Port, PBYTE *ResponseData, PDWORD ResponseLength)
 {
     static PCWSTR AcceptTypes[] = { L"application/ipp", NULL };
     static WCHAR Headers[] = L"Content-Type: application/ipp\r\n";
     HINTERNET Connect = NULL;
     HINTERNET Request = NULL;
-    DWORD Error = ERROR_SUCCESS;
+    IPPMON_ASYNC_HTTP Async;
+    DWORD_PTR Context;
+    DWORD Error;
     DWORD TotalLength;
     DWORD Written;
     DWORD Status = 0;
@@ -746,6 +1063,13 @@ IppMonSendRequest(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
         return ERROR_INSUFFICIENT_BUFFER;
     TotalLength = (DWORD)TotalSize;
 
+    if (Port && IppMonJobStopRequested(Port))
+        return ERROR_PRINT_CANCELLED;
+
+    Error = IppMonAsyncInitialize(&Async);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+
     Connect = WinHttpConnect(Monitor->HttpSession, Address->HostName, Address->Port, 0);
     if (!Connect)
     {
@@ -761,6 +1085,22 @@ IppMonSendRequest(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
         Error = GetLastError();
         goto Done;
     }
+    Async.Request = Request;
+
+    Context = (DWORD_PTR)&Async;
+    if (!WinHttpSetOption(Request, WINHTTP_OPTION_CONTEXT_VALUE, &Context, sizeof(Context)))
+    {
+        Error = GetLastError();
+        goto Done;
+    }
+    if (WinHttpSetStatusCallback(Request, IppMonHttpCallback,
+                                 WINHTTP_CALLBACK_FLAG_ALL_COMPLETIONS |
+                                 WINHTTP_CALLBACK_FLAG_HANDLES, 0) == WINHTTP_INVALID_STATUS_CALLBACK)
+    {
+        Error = GetLastError();
+        goto Done;
+    }
+    Async.CallbackArmed = TRUE;
 
     if (!WinHttpSetTimeouts(Request, Timeout, Timeout, Timeout, Timeout))
     {
@@ -768,14 +1108,11 @@ IppMonSendRequest(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
         goto Done;
     }
 
-    if (!WinHttpSendRequest(Request, Headers, (DWORD)-1, WINHTTP_NO_REQUEST_DATA, 0,
-                            TotalLength, 0))
-    {
-        Error = GetLastError();
+    Error = IppMonAsyncSendRequest(&Async, Request, Headers, (DWORD)-1, TotalLength, Port);
+    if (Error != ERROR_SUCCESS)
         goto Done;
-    }
 
-    Error = IppMonWriteAll(Request, Prefix, PrefixLength, &Written);
+    Error = IppMonAsyncWriteAll(&Async, Request, Prefix, PrefixLength, Port, &Written);
     if (Error != ERROR_SUCCESS)
         goto Done;
 
@@ -797,6 +1134,12 @@ IppMonSendRequest(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
             DWORD Read;
             DWORD WrittenTotal;
 
+            if (Port && IppMonJobStopRequested(Port))
+            {
+                Error = ERROR_PRINT_CANCELLED;
+                goto Done;
+            }
+
             if (!ReadFile(DocumentFile, Buffer, ToRead, &Read, NULL))
             {
                 Error = GetLastError();
@@ -807,18 +1150,16 @@ IppMonSendRequest(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
                 Error = ERROR_READ_FAULT;
                 goto Done;
             }
-            Error = IppMonWriteAll(Request, Buffer, Read, &WrittenTotal);
+            Error = IppMonAsyncWriteAll(&Async, Request, Buffer, Read, Port, &WrittenTotal);
             if (Error != ERROR_SUCCESS)
                 goto Done;
             Remaining -= Read;
         }
     }
 
-    if (!WinHttpReceiveResponse(Request, NULL))
-    {
-        Error = GetLastError();
+    Error = IppMonAsyncReceiveResponse(&Async, Request);
+    if (Error != ERROR_SUCCESS)
         goto Done;
-    }
 
     if (!WinHttpQueryHeaders(Request, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
                              NULL, &Status, &StatusSize, NULL))
@@ -879,11 +1220,9 @@ IppMonSendRequest(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
         }
 
         Available = min(Capacity - Length, 16384);
-        if (!WinHttpReadData(Request, Response + Length, Available, &Read))
-        {
-            Error = GetLastError();
+        Error = IppMonAsyncReadData(&Async, Request, Response + Length, Available, &Read);
+        if (Error != ERROR_SUCCESS)
             goto Done;
-        }
         if (!Read)
             break;
         Length += Read;
@@ -896,10 +1235,10 @@ IppMonSendRequest(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
 Done:
     if (Response)
         DllFreeSplMem(Response);
-    if (Request)
-        WinHttpCloseHandle(Request);
+    IppMonAsyncCloseRequest(&Async);
     if (Connect)
         WinHttpCloseHandle(Connect);
+    IppMonAsyncUninitialize(&Async);
     return Error;
 }
 
@@ -950,14 +1289,14 @@ static DWORD
 IppMonExchange(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
                PBYTE Request, DWORD RequestLength, DWORD RequestId,
                DWORD Timeout, HANDLE DocumentFile, ULONGLONG DocumentSize,
-               PIPPMON_RESPONSE Response)
+               PIPPMON_PORT Port, PIPPMON_RESPONSE Response)
 {
     PBYTE ResponseData = NULL;
     DWORD ResponseLength = 0;
     DWORD Error;
 
     Error = IppMonSendRequest(Monitor, Address, Timeout, Request, RequestLength,
-                              DocumentFile, DocumentSize, &ResponseData, &ResponseLength);
+                              DocumentFile, DocumentSize, Port, &ResponseData, &ResponseLength);
     if (Error == ERROR_SUCCESS)
     {
         Error = IppMonParseResponse(ResponseData, ResponseLength, Response);
@@ -990,7 +1329,35 @@ IppMonProbeEndpoint(PIPPMON_HANDLE Monitor, PCWSTR PrinterUri, PIPPMON_RESPONSE 
     Error = IppMonBuildGetAttributesRequest(Address.PrinterUriA, RequestId, &Request, &RequestLength);
     if (Error == ERROR_SUCCESS)
         Error = IppMonExchange(Monitor, &Address, Request, RequestLength, RequestId,
-                               IPPMON_PROBE_TIMEOUT_MS, INVALID_HANDLE_VALUE, 0, Response);
+                               IPPMON_PROBE_TIMEOUT_MS, INVALID_HANDLE_VALUE, 0, NULL, Response);
+
+    if (Request)
+        DllFreeSplMem(Request);
+    if (Error == ERROR_SUCCESS)
+        Error = IppStatusToError(Response->StatusCode);
+    return Error;
+}
+
+static DWORD
+IppMonJobOperation(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
+                   WORD OperationId, DWORD JobId, PIPPMON_RESPONSE Response)
+{
+    PBYTE Request = NULL;
+    DWORD RequestLength = 0;
+    DWORD RequestId;
+    DWORD Error;
+
+    if (!JobId)
+        return ERROR_INVALID_PARAMETER;
+
+    RequestId = IppMonNextRequestId(Monitor);
+    Error = IppMonBuildJobOperationRequest(OperationId, Address->PrinterUriA, JobId,
+                                           RequestId, &Request, &RequestLength);
+    if (Error == ERROR_SUCCESS)
+    {
+        Error = IppMonExchange(Monitor, Address, Request, RequestLength, RequestId,
+                               IPPMON_JOB_TIMEOUT_MS, INVALID_HANDLE_VALUE, 0, NULL, Response);
+    }
 
     if (Request)
         DllFreeSplMem(Request);
@@ -1000,9 +1367,28 @@ IppMonProbeEndpoint(PIPPMON_HANDLE Monitor, PCWSTR PrinterUri, PIPPMON_RESPONSE 
 }
 
 DWORD
+IppMonCancelJob(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address, DWORD JobId)
+{
+    IPPMON_RESPONSE Response;
+    DWORD Error;
+
+    ZeroMemory(&Response, sizeof(Response));
+    Error = IppMonJobOperation(Monitor, Address, IPP_OP_CANCEL_JOB, JobId, &Response);
+    IppMonFreeResponse(&Response);
+    return Error;
+}
+
+DWORD
+IppMonGetJobAttributes(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
+                       DWORD JobId, PIPPMON_RESPONSE Response)
+{
+    return IppMonJobOperation(Monitor, Address, IPP_OP_GET_JOB_ATTRIBUTES, JobId, Response);
+}
+
+DWORD
 IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
-                     PCWSTR JobName, HANDLE DocumentFile, ULONGLONG DocumentSize,
-                     PIPPMON_RESPONSE Response)
+                     PIPPMON_PORT Port, PCWSTR JobName, HANDLE DocumentFile,
+                     ULONGLONG DocumentSize, PIPPMON_RESPONSE Response)
 {
     PSTR JobNameUtf8 = NULL;
     PBYTE Request = NULL;
@@ -1023,8 +1409,14 @@ IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
 
         for (Attempt = 0; ; Attempt++)
         {
+            if (IppMonJobStopRequested(Port))
+            {
+                Error = ERROR_PRINT_CANCELLED;
+                break;
+            }
+
             Error = IppMonExchange(Monitor, Address, Request, RequestLength, RequestId,
-                                   IPPMON_JOB_TIMEOUT_MS, DocumentFile, DocumentSize, Response);
+                                   IPPMON_JOB_TIMEOUT_MS, DocumentFile, DocumentSize, Port, Response);
             if (Error != ERROR_SUCCESS)
             {
                 /* A transport failure leaves delivery ambiguous: the device may
@@ -1032,6 +1424,22 @@ IppMonSubmitDocument(PIPPMON_HANDLE Monitor, PIPPMON_ENDPOINT_ADDRESS Address,
                  * it twice. Never retry without a definitive answer. */
                 break;
             }
+
+            if (Response->StatusCode < 0x0100 && IppMonJobStopRequested(Port))
+            {
+                DWORD CancelError = ERROR_SUCCESS;
+
+                /* The accepted remote job can no longer be uncreated by aborting the upload. */
+                if (Response->JobId)
+                    CancelError = IppMonCancelJob(Monitor, Address, Response->JobId);
+                if (CancelError != ERROR_SUCCESS)
+                    ERR("Cancel-Job for remote job %lu failed with error %lu\n",
+                        Response->JobId, CancelError);
+
+                Error = ERROR_PRINT_CANCELLED;
+                break;
+            }
+
             if (Response->StatusCode != IPP_STATUS_SERVER_ERROR_BUSY)
                 break;
             if (Attempt >= IPPMON_BUSY_RETRY_COUNT)
