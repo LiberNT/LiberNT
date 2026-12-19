@@ -18658,7 +18658,7 @@ static void launch_test_process(const char *name, const char *test_name)
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct uia_hwnd_tree_windows
 {
     HANDLE ready;
@@ -19163,7 +19163,7 @@ START_TEST(uiautomation)
             test_UiaRegisterProviderCallback();
         else if (!strcmp(argv[2], "UiaAddEvent_client_proc"))
             test_UiaAddEvent_client_proc();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (!strcmp(argv[2], "HwndTree"))
             test_uia_hwnd_tree();
         else if (!strcmp(argv[2], "StringCondition"))
@@ -19188,7 +19188,7 @@ START_TEST(uiautomation)
     test_UiaNavigate();
     test_UiaFind();
     test_CUIAutomation();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_uia_hwnd_tree();
     test_uia_string_condition();
 #endif

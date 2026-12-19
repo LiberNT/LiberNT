@@ -3666,7 +3666,7 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
     switch (prop_info->type)
     {
     case UIAutomationType_Bool:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case UIAutomationType_Int:
     case UIAutomationType_String:
 #endif
@@ -3693,7 +3693,7 @@ static HRESULT uia_property_condition_check(HUIANODE node, struct UiaPropertyCon
                 hr = S_FALSE;
             break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case UIAutomationType_Int:
             if (V_I4(&v) == V_I4(&prop_cond->Value))
                 hr = S_OK;

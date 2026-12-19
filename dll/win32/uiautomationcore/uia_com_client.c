@@ -435,7 +435,7 @@ static HRESULT create_uia_property_condition_iface(IUIAutomationCondition **out_
             return E_INVALIDARG;
         break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case UIAutomationType_Int:
         if (V_VT(&val) != VT_I4)
             return E_INVALIDARG;
@@ -1614,7 +1614,7 @@ static HRESULT create_uia_element_array_iface(IUIAutomationElementArray **iface,
     element_arr->IUIAutomationElementArray_iface.lpVtbl = &uia_element_array_vtbl;
     element_arr->ref = 1;
     element_arr->elements_count = elements_count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(element_arr->elements = calloc(elements_count ? elements_count : 1, sizeof(*element_arr->elements))))
 #else
     if (!(element_arr->elements = calloc(elements_count, sizeof(*element_arr->elements))))
@@ -1892,7 +1892,7 @@ static HRESULT WINAPI uia_element_FindAllBuildCache(IUIAutomationElement9 *iface
 
     sa = offsets = tree_structs = NULL;
     hr = UiaFind(element->node, &find_params, cache_req_struct, &sa, &offsets, &tree_structs);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr))
         goto exit;
 
