@@ -425,13 +425,21 @@ HdgfxStartBacklight(
     _In_ const HDGFX_DISPLAY_STATE *State)
 {
     ULONG Minimum = 0;
+    ULONG Floor;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(State != NULL);
 
     Adapter->BacklightMaximum = 0;
-    if (!State->Backlight.CpuEnabled || !State->Backlight.PchEnabled || State->Backlight.Period == 0)
+    Adapter->BacklightMinimum = 0;
+    Adapter->BacklightPchOnly = FALSE;
+    if (!State->Backlight.PchEnabled || State->Backlight.Period == 0)
     {
         DPRINT1("The panel backlight PWM is not enabled\n");
         return;
     }
+
+    Adapter->BacklightPchOnly = !State->Backlight.CpuEnabled;
 
     if (Adapter->VbtPresent &&
         Adapter->Vbt.Panel.BacklightPresent &&
@@ -442,8 +450,13 @@ HdgfxStartBacklight(
     Adapter->BacklightMaximum = State->Backlight.Period;
     Adapter->BacklightMinimum = (ULONG)(((ULONGLONG)Minimum * Adapter->BacklightMaximum +
                                          HDGFX_VBT_MINIMUM_SCALE / 2) / HDGFX_VBT_MINIMUM_SCALE);
-    DPRINT1("Panel backlight period %lu, minimum %lu\n",
-            Adapter->BacklightMaximum, Adapter->BacklightMinimum);
+    Floor = max(1UL, Adapter->BacklightMaximum / 100UL);
+    if (Adapter->BacklightMinimum < Floor)
+        Adapter->BacklightMinimum = min(Floor, Adapter->BacklightMaximum);
+    ASSERT(Adapter->BacklightMinimum >= 1 && Adapter->BacklightMinimum <= Adapter->BacklightMaximum);
+    DPRINT1("Panel backlight period %lu, minimum %lu (%s PWM)\n",
+            Adapter->BacklightMaximum, Adapter->BacklightMinimum,
+            Adapter->BacklightPchOnly ? "PCH" : "CPU+PCH");
     HdgfxDisableFirmwareBrightness(Adapter);
 }
 
@@ -459,7 +472,9 @@ static PULONG
 HdgfxBacklightDutyRegister(
     _In_ PHDGFX_ADAPTER Adapter)
 {
-    return (PULONG)(Adapter->Registers + HDGFX_REG(BLC_PWM_CPU_CTL, 0));
+    ULONG Offset = Adapter->BacklightPchOnly ? HDGFX_REG(BLC_PWM_PCH_CTL2, 0) : HDGFX_REG(BLC_PWM_CPU_CTL, 0);
+
+    return (PULONG)(Adapter->Registers + Offset);
 }
 
 static VOID
@@ -469,11 +484,26 @@ HdgfxBacklightWrite(
     _In_ ULONG Scale)
 {
     ULONG Duty;
+    ULONG Value;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(Scale != 0);
+    ASSERT(Adapter->BacklightMaximum >= Adapter->BacklightMinimum);
+    ASSERT(Adapter->BacklightMinimum >= 1);
+
+    if (Level > Scale)
+        Level = Scale;
 
     Duty = Adapter->BacklightMinimum +
            (ULONG)(((ULONGLONG)(Adapter->BacklightMaximum - Adapter->BacklightMinimum) * Level +
                     Scale / 2) / Scale);
-    WRITE_REGISTER_ULONG(HdgfxBacklightDutyRegister(Adapter), Duty);
+    if (Duty < Adapter->BacklightMinimum)
+        Duty = Adapter->BacklightMinimum;
+    if (Duty > Adapter->BacklightMaximum)
+        Duty = Adapter->BacklightMaximum;
+
+    Value = Adapter->BacklightPchOnly ? ((Adapter->BacklightMaximum << 16) | (Duty & 0xFFFFUL)) : Duty;
+    WRITE_REGISTER_ULONG(HdgfxBacklightDutyRegister(Adapter), Value);
 }
 
 static UCHAR
@@ -482,6 +512,9 @@ HdgfxBacklightRead(
 {
     ULONGLONG Level;
     ULONG Range;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(Adapter->BacklightMaximum >= Adapter->BacklightMinimum);
 
     Level = HDGFX_GET(READ_REGISTER_ULONG(HdgfxBacklightDutyRegister(Adapter)), BLC_CPU_DUTY);
     Range = Adapter->BacklightMaximum - Adapter->BacklightMinimum;
