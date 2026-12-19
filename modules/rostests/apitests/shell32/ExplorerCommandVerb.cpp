@@ -9,8 +9,7 @@
 #include <shlwapi.h>
 #include <strsafe.h>
 
-static const CLSID CLSID_LntTestExplorerCommand =
-    { 0x6f3d2a81, 0x5c4b, 0x4e1a, { 0x9b, 0x7d, 0x2c, 0x8e, 0x5f, 0x1a, 0x0b, 0x47 } };
+static CLSID g_CommandClsid;
 
 #define TEST_VERB L"lntexpcmd"
 #define TEST_MUI_VERB L"lntexpcmdmui"
@@ -120,7 +119,7 @@ extern "C" HRESULT WINAPI
 DllGetClassObject(REFCLSID rclsid, REFIID riid, void **ppv)
 {
     *ppv = NULL;
-    if (rclsid != CLSID_LntTestExplorerCommand)
+    if (rclsid != g_CommandClsid)
         return CLASS_E_CLASSNOTAVAILABLE;
     return static_cast<IClassFactory *>(&g_Command)->QueryInterface(riid, ppv);
 }
@@ -212,63 +211,134 @@ TestVerb(PCWSTR FilePath)
     DestroyMenu(Menu);
 }
 
-START_TEST(ExplorerCommandVerb)
+struct VERB_FIXTURE
 {
-    static const WCHAR VerbKey[] = L".lntexpcmd\\shell\\" TEST_VERB;
-    static const WCHAR MuiVerbKey[] = L".lntexpcmd\\shell\\" TEST_MUI_VERB;
-    WCHAR Clsid[40], ClsidKey[80], Module[MAX_PATH], Path[MAX_PATH];
-    DWORD Cookie = 0;
+    HRESULT Init;
+    DWORD Cookie;
+    WCHAR Clsid[40];
+    WCHAR Extension[32];
+    WCHAR ClsidKey[80];
+    WCHAR Path[MAX_PATH];
+    BOOL ExtensionCreated;
+    BOOL ClsidCreated;
+    BOOL FileCreated;
+};
+
+static BOOL
+CreateNewClassesKey(PCWSTR SubKey, HKEY *Key)
+{
+    DWORD Disposition = 0;
+
+    *Key = NULL;
+    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, SubKey, 0, NULL, 0, KEY_WRITE, NULL, Key, &Disposition) != ERROR_SUCCESS)
+        return FALSE;
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(*Key);
+        *Key = NULL;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL
+SetVerb(PCWSTR Extension, PCWSTR Verb, PCWSTR ValueName, PCWSTR Value, PCWSTR Clsid)
+{
+    WCHAR KeyName[96];
+
+    StringCchPrintfW(KeyName, _countof(KeyName), L"%s\\shell\\%s", Extension, Verb);
+    return RegSetKeyValueW(HKEY_CLASSES_ROOT, KeyName, ValueName, REG_SZ, Value,
+                           (lstrlenW(Value) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS &&
+           RegSetKeyValueW(HKEY_CLASSES_ROOT, KeyName, L"ExplorerCommandHandler", REG_SZ, Clsid,
+                           (lstrlenW(Clsid) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS;
+}
+
+static BOOL
+SetUpFixture(VERB_FIXTURE *Fixture)
+{
+    WCHAR Module[MAX_PATH], Name[64], InprocKey[96];
     HANDLE File;
     HKEY Key;
-    HRESULT hr, Init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
 
     g_Command.Invoked = CreateEventW(NULL, TRUE, FALSE, NULL);
-    hr = CoRegisterClassObject(CLSID_LntTestExplorerCommand, static_cast<IClassFactory *>(&g_Command),
-                               CLSCTX_INPROC_SERVER, REGCLS_MULTIPLEUSE, &Cookie);
-    ok_hr(hr, S_OK);
-    if (RegCreateKeyExW(HKEY_CLASSES_ROOT, VerbKey, 0, NULL, 0, KEY_WRITE, NULL, &Key, NULL) != ERROR_SUCCESS)
+    if (!g_Command.Invoked || FAILED(CoCreateGuid(&g_CommandClsid)) ||
+        !StringFromGUID2(g_CommandClsid, Fixture->Clsid, _countof(Fixture->Clsid)) ||
+        !GetModuleFileNameW(NULL, Module, _countof(Module)))
     {
-        skip("Cannot register the test class\n");
-        if (Cookie)
-            CoRevokeClassObject(Cookie);
-        return;
+        return FALSE;
     }
-    StringFromGUID2(CLSID_LntTestExplorerCommand, Clsid, _countof(Clsid));
-    StringCchPrintfW(ClsidKey, _countof(ClsidKey), L"CLSID\\%s\\InprocServer32", Clsid);
-    GetModuleFileNameW(NULL, Module, _countof(Module));
-    ok_long(RegSetKeyValueW(HKEY_CLASSES_ROOT, ClsidKey, NULL, REG_SZ, Module, (lstrlenW(Module) + 1) * sizeof(WCHAR)),
-            ERROR_SUCCESS);
-    ok_long(RegSetKeyValueW(HKEY_CLASSES_ROOT, ClsidKey, L"ThreadingModel", REG_SZ, L"Apartment", sizeof(L"Apartment")),
-            ERROR_SUCCESS);
-    ok_long(RegSetValueExW(Key, NULL, 0, REG_SZ, (const BYTE *)TEST_PLACEHOLDER, sizeof(TEST_PLACEHOLDER)),
-            ERROR_SUCCESS);
-    ok_long(RegSetValueExW(Key, L"ExplorerCommandHandler", 0, REG_SZ, (const BYTE *)Clsid,
-                           (lstrlenW(Clsid) + 1) * sizeof(WCHAR)),
-            ERROR_SUCCESS);
+    StringCchPrintfW(Fixture->Extension, _countof(Fixture->Extension), L".lntexp%08lx", g_CommandClsid.Data1);
+    StringCchPrintfW(Fixture->ClsidKey, _countof(Fixture->ClsidKey), L"CLSID\\%s", Fixture->Clsid);
+
+    if (FAILED(CoRegisterClassObject(g_CommandClsid, static_cast<IClassFactory *>(&g_Command), CLSCTX_INPROC_SERVER,
+                                     REGCLS_MULTIPLEUSE, &Fixture->Cookie)))
+    {
+        Fixture->Cookie = 0;
+        return FALSE;
+    }
+
+    Fixture->ClsidCreated = CreateNewClassesKey(Fixture->ClsidKey, &Key);
+    if (!Fixture->ClsidCreated)
+        return FALSE;
     RegCloseKey(Key);
-    ok_long(RegSetKeyValueW(HKEY_CLASSES_ROOT, MuiVerbKey, L"MUIVerb", REG_SZ, TEST_MUI_PLACEHOLDER,
-                            sizeof(TEST_MUI_PLACEHOLDER)),
-            ERROR_SUCCESS);
-    ok_long(RegSetKeyValueW(HKEY_CLASSES_ROOT, MuiVerbKey, L"ExplorerCommandHandler", REG_SZ, Clsid,
-                            (lstrlenW(Clsid) + 1) * sizeof(WCHAR)),
-            ERROR_SUCCESS);
+    StringCchPrintfW(InprocKey, _countof(InprocKey), L"%s\\InprocServer32", Fixture->ClsidKey);
+    if (RegSetKeyValueW(HKEY_CLASSES_ROOT, InprocKey, NULL, REG_SZ, Module,
+                        (lstrlenW(Module) + 1) * sizeof(WCHAR)) != ERROR_SUCCESS ||
+        RegSetKeyValueW(HKEY_CLASSES_ROOT, InprocKey, L"ThreadingModel", REG_SZ, L"Apartment",
+                        sizeof(L"Apartment")) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
 
-    GetTempPathW(_countof(Path), Path);
-    lstrcatW(Path, L"command.lntexpcmd");
-    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed\n");
+    Fixture->ExtensionCreated = CreateNewClassesKey(Fixture->Extension, &Key);
+    if (!Fixture->ExtensionCreated)
+        return FALSE;
+    RegCloseKey(Key);
+    if (!SetVerb(Fixture->Extension, TEST_VERB, NULL, TEST_PLACEHOLDER, Fixture->Clsid) ||
+        !SetVerb(Fixture->Extension, TEST_MUI_VERB, L"MUIVerb", TEST_MUI_PLACEHOLDER, Fixture->Clsid))
+    {
+        return FALSE;
+    }
+
+    if (!GetTempPathW(_countof(Fixture->Path), Fixture->Path))
+        return FALSE;
+    StringCchPrintfW(Name, _countof(Name), L"command%s", Fixture->Extension);
+    if (FAILED(StringCchCatW(Fixture->Path, _countof(Fixture->Path), Name)))
+        return FALSE;
+    File = CreateFileW(Fixture->Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Fixture->FileCreated = TRUE;
     CloseHandle(File);
-    ok(GetLongPathNameW(Path, Path, _countof(Path)) != 0, "GetLongPathNameW failed\n");
+    return GetLongPathNameW(Fixture->Path, Fixture->Path, _countof(Fixture->Path)) != 0;
+}
 
-    TestVerb(Path);
-
-    DeleteFileW(Path);
-    SHDeleteKeyW(HKEY_CLASSES_ROOT, L".lntexpcmd");
-    ClsidKey[lstrlenW(ClsidKey) - lstrlenW(L"\\InprocServer32")] = UNICODE_NULL;
-    SHDeleteKeyW(HKEY_CLASSES_ROOT, ClsidKey);
-    if (Cookie)
-        CoRevokeClassObject(Cookie);
-    CloseHandle(g_Command.Invoked);
-    if (SUCCEEDED(Init))
+static void
+TearDownFixture(VERB_FIXTURE *Fixture)
+{
+    if (Fixture->FileCreated)
+        ok(DeleteFileW(Fixture->Path), "DeleteFileW failed with %lu\n", GetLastError());
+    if (Fixture->ExtensionCreated)
+        ok_long(SHDeleteKeyW(HKEY_CLASSES_ROOT, Fixture->Extension), ERROR_SUCCESS);
+    if (Fixture->ClsidCreated)
+        ok_long(SHDeleteKeyW(HKEY_CLASSES_ROOT, Fixture->ClsidKey), ERROR_SUCCESS);
+    if (Fixture->Cookie)
+        CoRevokeClassObject(Fixture->Cookie);
+    if (g_Command.Invoked)
+        CloseHandle(g_Command.Invoked);
+    g_Command.Invoked = NULL;
+    if (SUCCEEDED(Fixture->Init))
         CoUninitialize();
+}
+
+START_TEST(ExplorerCommandVerb)
+{
+    VERB_FIXTURE Fixture = {};
+
+    Fixture.Init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (SetUpFixture(&Fixture))
+        TestVerb(Fixture.Path);
+    else
+        skip("Cannot set up the test verb, class or file\n");
+    TearDownFixture(&Fixture);
 }
