@@ -48,7 +48,7 @@
  */
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct FileOpenDlgInfos
 #else
 typedef struct
@@ -98,7 +98,7 @@ typedef struct
 
     BOOL ole_initialized;
     LPITEMIDLIST places[5];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPVOID pvCWD; /* ICurrentWorkingDirectory */
     LPVOID pvDropDown; /* IAutoCompleteDropDown */
     LPVOID pvACList; /* IACList2 */
@@ -166,7 +166,7 @@ extern LPITEMIDLIST     GetParentPidl(LPITEMIDLIST pidl);
 extern int     FILEDLG95_LOOKIN_SelectItem(HWND hwnd,LPITEMIDLIST pidl);
 extern LRESULT SendCustomDlgNotificationMessage(HWND hwndParentDlg, UINT uCode);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL FILEDLG_UseItemDialog(const OPENFILENAMEW *ofn);
 BOOL FILEDLG_ItemDialog(FileOpenDlgInfos *info, BOOL save);
 #endif

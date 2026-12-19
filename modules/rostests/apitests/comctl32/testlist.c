@@ -53,6 +53,7 @@ extern void func_TreeViewItemOffset(void);
 extern void func_TreeViewItemRect(void);
 extern void func_TreeViewLabelEdit(void);
 extern void func_ThemeChangeColors(void);
+extern void func_ToolbarAutoSizeText(void);
 extern void func_themestate(void);
 extern void func_toolbarv6(void);
 extern void func_ToolbarExtras(void);
@@ -114,6 +115,7 @@ const struct test winetest_testlist[] =
     { "TreeViewItemRect", func_TreeViewItemRect },
     { "TreeViewLabelEdit", func_TreeViewLabelEdit },
     { "ThemeChangeColors", func_ThemeChangeColors },
+    { "ToolbarAutoSizeText", func_ToolbarAutoSizeText },
     { "themestate", func_themestate },
     { "toolbarv6", func_toolbarv6 },
     { "ToolbarExtras", func_ToolbarExtras },
