@@ -153,6 +153,7 @@ InbvGetGopFrameBufferInfo(
 #define SOFTGPU_PRESENT_CHUNK_ROWS      SOFTGPU_POINTER_MAX_HEIGHT
 #define SOFTGPU_MAX_DISPLAY_MODES       32UL
 #define SOFTGPU_EDID_SIZE               128UL
+#define SOFTGPU_DESKTOP_WORKING_SURFACE_COUNT 12UL
 #define SOFTGPU_ACPI_OUTPUT_SIZE        512UL
 #define SOFTGPU_ACPI_BCL_OUTPUT_SIZE    1024UL
 #define SOFTGPU_ACPI_DOD_ID_SCHEME      0x80000000UL
@@ -642,6 +643,11 @@ BOOLEAN
 SoftGpuValidatePostDisplayInfo(
     _In_ const DXGK_DISPLAY_INFORMATION *DisplayInfo,
     _Out_ PULONGLONG VisibleLength);
+
+ULONG
+SoftGpuWorkingSurfaceCount(
+    _In_ ULONG Width,
+    _In_ ULONG Height);
 
 NTSTATUS
 SoftGpuAcquirePostDisplay(
