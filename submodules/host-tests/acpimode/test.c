@@ -18,6 +18,7 @@ BOOLEAN NTAPI HalpAcpiEnterAcpiModeFromFadt(PFADT Fadt);
 #define SCI_EN      0x0001
 #define NEVER       0xFFFFFFFFu
 
+static int Checks;
 static int Failures;
 static USHORT Pm1aControl;
 static ULONG StallsBeforeSci;
@@ -33,6 +34,7 @@ static ULONG Pm1aPort = PM1A_CNT;
 
 #define CHECK(condition) \
     do { \
+        Checks++; \
         if (!(condition)) { \
             printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
             Failures++; \
@@ -94,6 +96,8 @@ MakeFadt(PFADT Fadt, ULONG Length)
     Fadt->acpi_on_value = 0xA0;
     Fadt->acpi_off_value = 0xA1;
     Fadt->pm1a_ctrl_blk_io_port = PM1A_CNT;
+    if (Length >= RTL_SIZEOF_THROUGH_FIELD(FADT, pm1_ctrl_len))
+        Fadt->pm1_ctrl_len = 2;
 }
 
 static
@@ -282,8 +286,38 @@ main(void)
     CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
     CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
 
-    if (Failures)
-        return 1;
-    printf("acpimode: all checks passed\n");
-    return 0;
+    /* PM1_CNT_LEN must cover the word read of the PM1a control register (ACPI 6.5, 5.2.9) */
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    Fadt.pm1_ctrl_len = 1;
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    Fadt.pm1_ctrl_len = 0;
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    SetXPm1aControl(&Fadt, 1, X_PM1A_CNT);
+    Fadt.pm1_ctrl_len = 1;
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, RTL_SIZEOF_THROUGH_FIELD(FADT, pm1_evt_len));
+    CHECK(!HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 0 && Reads == 0 && Stalls == 0);
+
+    Reset(0, 0xA0, 0);
+    MakeFadt(&Fadt, sizeof(Fadt));
+    Fadt.pm1_ctrl_len = 4;
+    CHECK(HalpAcpiEnterAcpiModeFromFadt(&Fadt));
+    CHECK(Writes == 1 && Reads != 0);
+    CHECK(BadAccesses == 0);
+
+    printf("acpimode: %d checks, %d failures\n", Checks, Failures);
+    return Failures ? 1 : 0;
 }

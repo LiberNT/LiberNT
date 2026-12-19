@@ -94,6 +94,12 @@ HalpAcpiEnterAcpiModeFromFadt(
         Pm1aControlPort = (ULONG)Fadt->x_pm1a_ctrl_blk.Address.QuadPart;
     }
 
+    if (Fadt->Header.Length < RTL_SIZEOF_THROUGH_FIELD(FADT, pm1_ctrl_len) || Fadt->pm1_ctrl_len < sizeof(USHORT))
+    {
+        DPRINT1("HAL: PM1_CNT_LEN does not cover the PM1a control register\n");
+        return FALSE;
+    }
+
     if (Pm1aControlPort > HALP_ACPI_LAST_PORT - 1 || Fadt->smi_cmd_io_port > HALP_ACPI_LAST_PORT)
     {
         DPRINT1("HAL: unusable PM1a_CNT port %lx or SMI_CMD port %lx\n", Pm1aControlPort, Fadt->smi_cmd_io_port);
