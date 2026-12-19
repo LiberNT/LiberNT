@@ -28,6 +28,7 @@
 #include <conutils.h>
 
 #include "resource.h"
+#include "adaptersort.h"
 
 #ifndef NT_SUCCESS
 #define NT_SUCCESS(Status) (((NTSTATUS)(Status)) >= 0)
@@ -348,13 +349,7 @@ CompareAdapters(
     _In_ const void *elem1,
     _In_ const void *elem2)
 {
-    PIP_ADAPTER_ADDRESSES Adapter1 = *(const PIP_ADAPTER_ADDRESSES *)elem1;
-    PIP_ADAPTER_ADDRESSES Adapter2 = *(const PIP_ADAPTER_ADDRESSES *)elem2;
-
-    if (Adapter1->IfIndex == Adapter2->IfIndex)
-        return 0;
-
-    return Adapter1->IfIndex < Adapter2->IfIndex ? 1 : -1;
+    return CompareAdapterAddressesForSort(elem1, elem2);
 }
 
 static
