@@ -42,6 +42,7 @@ option(HOST_TEST_BUILDSYS "Build native build system tests" ON)
 option(HOST_TEST_SPB "Build native SPB controller driver tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
+option(HOST_TEST_MSADO15 "Build native ADO tests" ON)
 option(HOST_TEST_MSCOREE "Build native .NET runtime shim tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
 option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
@@ -311,6 +312,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_RDBSS)
     add_subdirectory(rdbss)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_MSADO15)
+    add_subdirectory(msado15)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSCOREE)

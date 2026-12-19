@@ -1203,6 +1203,13 @@ static HRESULT WINAPI field_props_get_Item(Properties *iface, VARIANT index, Pro
         if(!wcscmp(L"Optimize", V_BSTR(&index)))
         {
             prop = malloc (sizeof(struct field_property));
+#ifdef __LIBERNT__
+            if (!prop)
+            {
+                *object = NULL;
+                return E_OUTOFMEMORY;
+            }
+#endif
             prop->Property_iface.lpVtbl = &field_property_vtbl;
             prop->refs = 1;
             prop->value = &field->optimize;
