@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test cmd.exe batch scripts: echo-on display, %*, syntax errors, IF redirections, FOR /F code pages, start arguments and NUL bytes
+ * PURPOSE:     Test cmd.exe batch scripts: echo-on display, %*, syntax errors, IF redirections, FOR /F code pages, start arguments, NUL bytes and FOR variables in pipes
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -633,6 +633,45 @@ static void test_start_passes_arguments_verbatim(void)
            tail + strlen(" script cmdline "), arguments);
 }
 
+static void check_pipe_for_variable(int line, const char *pipeline)
+{
+    char self[MAX_PATH], command[MAX_PATH + 32], script[3 * MAX_PATH], path[MAX_PATH], recorded[1024];
+    const char *tail;
+    HANDLE file;
+    DWORD got = 0;
+
+    GetModuleFileNameA(NULL, self, sizeof(self));
+    StringCbPrintfA(command, sizeof(command), "\"%s\" script cmdline %%%%t", self);
+    StringCbPrintfA(script, sizeof(script), "@echo off\r\nfor %%%%t in (a) do ");
+    StringCbPrintfA(script + strlen(script), sizeof(script) - strlen(script), pipeline, command);
+    StringCbCatA(script, sizeof(script), "\r\n");
+    write_file("pipefor.cmd", script);
+    check_cmd(line, "cmd /c pipefor.cmd", NULL, 0, "script: 0 tests executed", FALSE);
+    delete_file("pipefor.cmd");
+
+    StringCbPrintfA(path, sizeof(path), "%s\\cmdline.txt", s_dir);
+    file = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok_(__FILE__, line)(file != INVALID_HANDLE_VALUE, "The piped program did not run, error %lu\n", GetLastError());
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    ReadFile(file, recorded, sizeof(recorded) - 1, &got, NULL);
+    recorded[got] = 0;
+    CloseHandle(file);
+    DeleteFileA(path);
+
+    tail = strstr(recorded, " script cmdline ");
+    ok_(__FILE__, line)(tail != NULL, "Unexpected command line '%s'\n", recorded);
+    if (tail)
+        ok_(__FILE__, line)(!strcmp(tail + strlen(" script cmdline "), "a"), "The piped program got '%s', expected 'a'\n",
+                            tail + strlen(" script cmdline "));
+}
+
+static void test_pipe_for_variable(void)
+{
+    check_pipe_for_variable(__LINE__, "%s| sort");
+    check_pipe_for_variable(__LINE__, "echo x| %s");
+}
+
 static BOOL run_cmd_bounded(const char *cmdline, DWORD *exit_code, char *output, DWORD size)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
@@ -768,6 +807,7 @@ START_TEST(script)
     test_dir_double_backslash();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
+    test_pipe_for_variable();
     test_nul_bytes();
     test_set_p_prompt();
 
