@@ -19,7 +19,6 @@
 #include <debug.h>
 
 #define AAC_HNS_PER_SECOND 10000000
-#define AAC_DEFAULT_PROFILE 0x29
 #define AAC_INPUT_ATTRIBUTES 13
 #define AAC_OUTPUT_ATTRIBUTES 15
 
@@ -122,6 +121,13 @@ AacReadAudioType(
     return S_OK;
 }
 
+static UINT32
+AacDefaultProfile(
+    _In_ UINT32 Channels)
+{
+    return Channels == 6 ? 0x2a : 0x29;
+}
+
 static HRESULT
 AacReadOutputType(
     _In_ IMFMediaType *Type,
@@ -141,9 +147,13 @@ AacReadOutputType(
     if (Format->PayloadType != AAC_PAYLOAD_RAW && Format->PayloadType != AAC_PAYLOAD_ADTS)
         return MF_E_INVALIDMEDIATYPE;
     if (FAILED(IMFMediaType_GetUINT32(Type, &MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, &Format->Profile)))
-        Format->Profile = AAC_DEFAULT_PROFILE;
-    if (Format->Profile < 0x28 || Format->Profile > 0x2b)
+        Format->Profile = AacDefaultProfile(Format->Channels);
+    if (Format->Profile != AacDefaultProfile(Format->Channels) &&
+        !(Format->Profile == 0x2c && Format->Channels == 2 && Format->BytesPerSecond == 12000 &&
+          Format->PayloadType == AAC_PAYLOAD_RAW))
+    {
         return MF_E_INVALIDMEDIATYPE;
+    }
     return S_OK;
 }
 
@@ -490,7 +500,7 @@ AacTransform_GetOutputAvailableType(
 
     Format.BytesPerSecond = AacBytesPerSecond[Index] * ((Format.Channels > 2) ? Format.Channels : 1);
     Format.PayloadType = AAC_PAYLOAD_RAW;
-    Format.Profile = AAC_DEFAULT_PROFILE;
+    Format.Profile = AacDefaultProfile(Format.Channels);
     return AacCreateOutputType(&Format, Type);
 }
 

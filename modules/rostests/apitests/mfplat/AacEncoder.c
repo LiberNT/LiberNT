@@ -514,6 +514,67 @@ CheckDecode(IMFMediaType *EncodedType, const ENCODED_FRAME *Frames, UINT FrameCo
     IMFTransform_Release(Decoder);
 }
 
+static void
+CheckOutputProfiles(UINT32 Rate, UINT32 Channels)
+{
+    static const UINT32 Profiles[] = {0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33};
+    UINT32 Default = Channels == 6 ? 0x2a : 0x29;
+    IMFMediaType *Input, *Output;
+    IMFTransform *Transform;
+    HRESULT hr, Expected;
+    UINT i;
+
+    hr = CoCreateInstance(&CLSID_AACMFTEncoder, NULL, CLSCTX_INPROC_SERVER, &IID_IMFTransform, (void **)&Transform);
+    ok(hr == S_OK, "Creating the AAC encoder returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    Input = CreateAudioType(&MFAudioFormat_PCM, 0);
+    Output = CreateAudioType(&MFAudioFormat_AAC, Channels == 6 ? 72000 : 12000);
+    if (!Input || !Output)
+        goto Done;
+    IMFMediaType_SetUINT32(Input, &MF_MT_AUDIO_SAMPLES_PER_SECOND, Rate);
+    IMFMediaType_SetUINT32(Input, &MF_MT_AUDIO_NUM_CHANNELS, Channels);
+    IMFMediaType_SetUINT32(Output, &MF_MT_AUDIO_SAMPLES_PER_SECOND, Rate);
+    IMFMediaType_SetUINT32(Output, &MF_MT_AUDIO_NUM_CHANNELS, Channels);
+    hr = IMFTransform_SetInputType(Transform, 0, Input, 0);
+    ok(hr == S_OK, "%u Hz, %u channels: SetInputType returned %#lx\n", Rate, Channels, hr);
+    if (FAILED(hr))
+        goto Done;
+
+    for (i = 0; i < ARRAYSIZE(Profiles); i++)
+    {
+        Expected = Profiles[i] == Default || (Channels == 2 && Profiles[i] == 0x2c) ? S_OK : MF_E_INVALIDMEDIATYPE;
+        IMFMediaType_SetUINT32(Output, &MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, Profiles[i]);
+        hr = IMFTransform_SetOutputType(Transform, 0, Output, MFT_SET_TYPE_TEST_ONLY);
+        ok(hr == Expected, "%u Hz, %u channels, profile %#x: got %#lx, expected %#lx\n", Rate, Channels, Profiles[i], hr, Expected);
+    }
+    if (Channels == 2)
+    {
+        IMFMediaType_SetUINT32(Output, &MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x2c);
+        IMFMediaType_SetUINT32(Output, &MF_MT_AAC_PAYLOAD_TYPE, 1);
+        hr = IMFTransform_SetOutputType(Transform, 0, Output, MFT_SET_TYPE_TEST_ONLY);
+        ok(hr == MF_E_INVALIDMEDIATYPE, "%u Hz ADTS profile 0x2c returned %#lx\n", Rate, hr);
+        IMFMediaType_SetUINT32(Output, &MF_MT_AAC_PAYLOAD_TYPE, 0);
+        IMFMediaType_SetUINT32(Output, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, 16000);
+        hr = IMFTransform_SetOutputType(Transform, 0, Output, MFT_SET_TYPE_TEST_ONLY);
+        ok(hr == MF_E_INVALIDMEDIATYPE, "%u Hz, 16000 bytes/s, profile 0x2c returned %#lx\n", Rate, hr);
+    }
+
+    IMFMediaType_DeleteItem(Output, &MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION);
+    hr = IMFTransform_SetOutputType(Transform, 0, Output, 0);
+    ok(hr == S_OK, "%u Hz, %u channels: default profile returned %#lx\n", Rate, Channels, hr);
+    if (SUCCEEDED(hr))
+        CheckUInt32((IMFAttributes *)Output, &MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, "default profile", Default);
+
+Done:
+    if (Output)
+        IMFMediaType_Release(Output);
+    if (Input)
+        IMFMediaType_Release(Input);
+    IMFTransform_Release(Transform);
+}
+
 START_TEST(AacEncoder)
 {
     ENCODED_FRAME Frames[MAX_OUTPUT_FRAMES + 1];
@@ -536,6 +597,15 @@ START_TEST(AacEncoder)
             MFShutdown();
         CoUninitialize();
         return;
+    }
+
+    for (Index = 0; Index < 2; Index++)
+    {
+        UINT32 Rate = Index ? 48000 : 44100;
+
+        CheckOutputProfiles(Rate, 1);
+        CheckOutputProfiles(Rate, 2);
+        CheckOutputProfiles(Rate, 6);
     }
 
     CheckStreamInfo(Transform, 0);
