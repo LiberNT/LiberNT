@@ -12,6 +12,7 @@
 /* GLOBALS *****************************************************************/
 
 static RTL_CRITICAL_SECTION PolicyHandleTableLock;
+static RTL_CRITICAL_SECTION SidMappingLock;
 
 GENERIC_MAPPING
 LsapPolicyMapping = {POLICY_READ,
@@ -42,6 +43,7 @@ LsarStartRpcServer(VOID)
     PSECURITY_DESCRIPTOR PipeSecurity = NULL;
 
     RtlInitializeCriticalSection(&PolicyHandleTableLock);
+    RtlInitializeCriticalSection(&SidMappingLock);
 
     TRACE("LsarStartRpcServer() called\n");
 
@@ -1058,7 +1060,7 @@ LsarEnumerateAccounts(
     TRACE("RequiredLength: %lu\n", RequiredLength);
 
     EnumBuffer.EntriesRead = EnumCount;
-    EnumBuffer.Information = midl_user_allocate(EnumCount * sizeof(LSAPR_ACCOUNT_INFORMATION));
+    EnumBuffer.Information = MIDL_user_allocate(EnumCount * sizeof(LSAPR_ACCOUNT_INFORMATION));
     if (EnumBuffer.Information == NULL)
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -1101,7 +1103,7 @@ LsarEnumerateAccounts(
                 TRACE("LsapRegQueryValue returned %08lX\n", Status);
                 if (NT_SUCCESS(Status))
                 {
-                    EnumBuffer.Information[i].Sid = midl_user_allocate(DataLength);
+                    EnumBuffer.Information[i].Sid = MIDL_user_allocate(DataLength);
                     if (EnumBuffer.Information[i].Sid == NULL)
                     {
                         LsapRegCloseKey(AccountKeyHandle);
@@ -2326,7 +2328,7 @@ LsarQuerySecret(
             goto done;
 
         /* Allocate a buffer for the current value */
-        CurrentValue = midl_user_allocate(CurrentValueLength);
+        CurrentValue = MIDL_user_allocate(CurrentValueLength);
         if (CurrentValue == NULL)
         {
             Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -2342,7 +2344,7 @@ LsarQuerySecret(
             goto done;
 
         /* Allocate a buffer for the encrypted current value */
-        EncCurrentValue = midl_user_allocate(sizeof(LSAPR_CR_CIPHER_VALUE));
+        EncCurrentValue = MIDL_user_allocate(sizeof(LSAPR_CR_CIPHER_VALUE));
         if (EncCurrentValue == NULL)
         {
             Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -2381,7 +2383,7 @@ LsarQuerySecret(
             goto done;
 
         /* Allocate a buffer for the old value */
-        OldValue = midl_user_allocate(OldValueLength);
+        OldValue = MIDL_user_allocate(OldValueLength);
         if (OldValue == NULL)
         {
             Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -2397,7 +2399,7 @@ LsarQuerySecret(
             goto done;
 
         /* Allocate a buffer for the encrypted old value */
-        EncOldValue = midl_user_allocate(sizeof(LSAPR_CR_CIPHER_VALUE) + OldValueLength);
+        EncOldValue = MIDL_user_allocate(sizeof(LSAPR_CR_CIPHER_VALUE) + OldValueLength);
         if (EncOldValue == NULL)
         {
             Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -2810,7 +2812,7 @@ LsarEnumerateAccountsWithUserRight(
                                       &Size);
                     if (Size != 0)
                     {
-                        EnumBuffer[EnumCount].Sid = midl_user_allocate(Size);
+                        EnumBuffer[EnumCount].Sid = MIDL_user_allocate(Size);
                         if (EnumBuffer[EnumCount].Sid != NULL)
                         {
                             Status = LsapRegQueryValue(AttributeKeyHandle,
@@ -2845,7 +2847,7 @@ LsarEnumerateAccountsWithUserRight(
 
     if (NT_SUCCESS(Status) && EnumCount != 0)
     {
-        ReturnBuffer = midl_user_allocate(EnumCount * sizeof(LSAPR_ACCOUNT_INFORMATION));
+        ReturnBuffer = MIDL_user_allocate(EnumCount * sizeof(LSAPR_ACCOUNT_INFORMATION));
         if (ReturnBuffer == NULL)
         {
             Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -3723,7 +3725,7 @@ LsarRetrievePrivateData(
         goto done;
 
     /* Allocate a buffer for the current value */
-    CurrentValue = midl_user_allocate(CurrentValueLength);
+    CurrentValue = MIDL_user_allocate(CurrentValueLength);
     if (CurrentValue == NULL)
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -3739,7 +3741,7 @@ LsarRetrievePrivateData(
         goto done;
 
     /* Allocate a buffer for the encrypted current value */
-    EncCurrentValue = midl_user_allocate(sizeof(LSAPR_CR_CIPHER_VALUE) + CurrentValueLength);
+    EncCurrentValue = MIDL_user_allocate(sizeof(LSAPR_CR_CIPHER_VALUE) + CurrentValueLength);
     if (EncCurrentValue == NULL)
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
@@ -4580,3 +4582,259 @@ LsarAdtReportSecurityEvent(
 }
 
 /* EOF */
+
+#define SID_MAPPING_KEY L"SECURITY\\Policy\\SidNameMapping"
+
+static NTSTATUS
+LsapRequireTcbPrivilege(VOID)
+{
+    PRIVILEGE_SET Privileges = {1, PRIVILEGE_SET_ALL_NECESSARY};
+    HANDLE Token;
+    BOOLEAN Allowed = FALSE;
+    NTSTATUS Status, RevertStatus;
+
+    Status = I_RpcMapWin32Status(RpcImpersonateClient(NULL));
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = NtOpenThreadToken(NtCurrentThread(), TOKEN_QUERY, TRUE, &Token);
+    RevertStatus = I_RpcMapWin32Status(RpcRevertToSelf());
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    if (NT_SUCCESS(RevertStatus))
+    {
+        Privileges.Privilege[0].Luid = RtlConvertUlongToLuid(SE_TCB_PRIVILEGE);
+        Status = NtPrivilegeCheck(Token, &Privileges, &Allowed);
+        if (NT_SUCCESS(Status) && !Allowed)
+            Status = STATUS_PRIVILEGE_NOT_HELD;
+    }
+    else
+        Status = RevertStatus;
+
+    NtClose(Token);
+    return Status;
+}
+
+static NTSTATUS
+LsapMappingErrorStatus(LONG Error)
+{
+    switch (Error)
+    {
+        case ERROR_SUCCESS: return STATUS_SUCCESS;
+        case ERROR_FILE_NOT_FOUND: return STATUS_OBJECT_NAME_NOT_FOUND;
+        case ERROR_ACCESS_DENIED: return STATUS_ACCESS_DENIED;
+        case ERROR_OUTOFMEMORY:
+        case ERROR_NOT_ENOUGH_MEMORY: return STATUS_NO_MEMORY;
+        default: return STATUS_UNSUCCESSFUL;
+    }
+}
+
+static BOOLEAN
+LsapValidMappingName(const UNICODE_STRING *Name)
+{
+    ULONG Index;
+
+    if ((Name->Length & 1) || Name->Length > Name->MaximumLength ||
+        (Name->Length && !Name->Buffer))
+        return FALSE;
+    for (Index = 0; Index < Name->Length / sizeof(WCHAR); Index++)
+        if (!Name->Buffer[Index] || Name->Buffer[Index] == L'\\')
+            return FALSE;
+    return TRUE;
+}
+
+static BOOLEAN
+LsapSidInDomain(PSID Sid, PSID DomainSid)
+{
+    UCHAR DomainCount;
+    UCHAR Index;
+
+    if (!RtlValidSid(DomainSid))
+        return FALSE;
+    DomainCount = *RtlSubAuthorityCountSid(DomainSid);
+    if (*RtlSubAuthorityCountSid(Sid) <= DomainCount ||
+        !RtlEqualMemory(RtlIdentifierAuthoritySid(Sid), RtlIdentifierAuthoritySid(DomainSid),
+                        sizeof(SID_IDENTIFIER_AUTHORITY)))
+        return FALSE;
+    for (Index = 0; Index < DomainCount; Index++)
+        if (*RtlSubAuthoritySid(Sid, Index) != *RtlSubAuthoritySid(DomainSid, Index))
+            return FALSE;
+    return TRUE;
+}
+
+NTSTATUS
+LsapFindSidMapping(const UNICODE_STRING *Domain, const UNICODE_STRING *Account,
+                   PSID Sid, PULONG Size)
+{
+    WCHAR Name[256];
+    ULONG DomainChars = Domain->Length / sizeof(WCHAR);
+    ULONG AccountChars = Account->Length / sizeof(WCHAR);
+    DWORD Type;
+    LONG Error;
+    HKEY Key;
+
+    if (!DomainChars || DomainChars + AccountChars + 2 > ARRAYSIZE(Name) ||
+        !LsapValidMappingName(Domain) || !LsapValidMappingName(Account))
+        return STATUS_INVALID_PARAMETER;
+
+    RtlCopyMemory(Name, Domain->Buffer, Domain->Length);
+    if (AccountChars)
+    {
+        Name[DomainChars++] = L'\\';
+        RtlCopyMemory(Name + DomainChars, Account->Buffer, Account->Length);
+    }
+    Name[DomainChars + AccountChars] = UNICODE_NULL;
+    Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, SID_MAPPING_KEY, 0, KEY_QUERY_VALUE, &Key);
+    if (Error != ERROR_SUCCESS)
+        return LsapMappingErrorStatus(Error);
+
+    Error = RegQueryValueExW(Key, Name, NULL, &Type, Sid, Size);
+    RegCloseKey(Key);
+    if (Error != ERROR_SUCCESS)
+        return LsapMappingErrorStatus(Error);
+    if (Type != REG_BINARY || *Size < FIELD_OFFSET(SID, SubAuthority) ||
+        !RtlValidSid(Sid) || RtlLengthSid(Sid) != *Size)
+        return STATUS_INVALID_SID;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS __stdcall
+LntLsarSidNameMapping(PLSAPR_SERVER_NAME SystemName, ULONG Operation,
+                      RPC_UNICODE_STRING *RpcDomain, RPC_UNICODE_STRING *RpcAccount,
+                      PRPC_SID Sid, ULONG *Result, PRPC_SID *MappedSid)
+{
+    const UNICODE_STRING *Domain = (const UNICODE_STRING *)RpcDomain;
+    const UNICODE_STRING *Account = (const UNICODE_STRING *)RpcAccount;
+    WCHAR Name[256], Value[256];
+    ULONG DomainChars = Domain->Length / sizeof(WCHAR);
+    ULONG AccountChars = Account->Length / sizeof(WCHAR);
+    BYTE Existing[SECURITY_MAX_SID_SIZE];
+    DWORD Size, Chars, Type, Index;
+    SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+    HKEY Key;
+    LONG Error;
+    NTSTATUS Status;
+
+    *Result = LsaSidNameMappingOperation_NonMappingError;
+    *MappedSid = NULL;
+    Status = LsapRequireTcbPrivilege();
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (!DomainChars || DomainChars + AccountChars + 2 > ARRAYSIZE(Name) ||
+        !LsapValidMappingName(Domain) || !LsapValidMappingName(Account))
+        return STATUS_INVALID_PARAMETER;
+
+    RtlEnterCriticalSection(&SidMappingLock);
+    if (Operation == 3)
+    {
+        Size = sizeof(Existing);
+        Status = LsapFindSidMapping(Domain, Account, Existing, &Size);
+        if (NT_SUCCESS(Status))
+        {
+            *MappedSid = MIDL_user_allocate(Size);
+            if (*MappedSid)
+                RtlCopyMemory(*MappedSid, Existing, Size);
+            else
+                Status = STATUS_NO_MEMORY;
+        }
+        goto unlock;
+    }
+
+    if (Operation != LsaSidNameMappingOperation_Add &&
+        Operation != LsaSidNameMappingOperation_Remove)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto unlock;
+    }
+
+    RtlCopyMemory(Name, Domain->Buffer, Domain->Length);
+    Name[DomainChars] = UNICODE_NULL;
+    if (Operation == LsaSidNameMappingOperation_Add)
+        Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, SID_MAPPING_KEY, 0, NULL, 0,
+                                KEY_QUERY_VALUE | KEY_SET_VALUE, NULL, &Key, NULL);
+    else
+        Error = RegOpenKeyExW(HKEY_LOCAL_MACHINE, SID_MAPPING_KEY, 0, KEY_SET_VALUE, &Key);
+    if (Error != ERROR_SUCCESS)
+        goto registry_result;
+
+    if (Operation == LsaSidNameMappingOperation_Add && AccountChars)
+    {
+        if (!_wcsicmp(Name, L"NT SERVICE"))
+        {
+            RtlInitializeSid((PSID)Existing, &NtAuthority, 1);
+            *RtlSubAuthoritySid((PSID)Existing, 0) = SECURITY_SERVICE_ID_BASE_RID;
+        }
+        else
+        {
+            Size = sizeof(Existing);
+            Error = RegQueryValueExW(Key, Name, NULL, &Type, Existing, &Size);
+            if (Error != ERROR_SUCCESS)
+            {
+                *Result = LsaSidNameMappingOperation_DomainNotFound;
+                Status = STATUS_INVALID_PARAMETER;
+                goto close;
+            }
+        }
+        if (Sid && RtlValidSid(Sid) && !LsapSidInDomain(Sid, (PSID)Existing))
+        {
+            *Result = LsaSidNameMappingOperation_DomainSidPrefixMismatch;
+            Status = STATUS_INVALID_PARAMETER;
+            goto close;
+        }
+    }
+    if (AccountChars)
+    {
+        Name[DomainChars++] = L'\\';
+        RtlCopyMemory(Name + DomainChars, Account->Buffer, Account->Length);
+        Name[DomainChars + AccountChars] = UNICODE_NULL;
+    }
+
+    if (Operation == LsaSidNameMappingOperation_Remove)
+        Error = RegDeleteValueW(Key, Name);
+    else
+    {
+        if (!Sid || !RtlValidSid(Sid))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            goto close;
+        }
+        for (Index = 0; ; Index++)
+        {
+            Chars = ARRAYSIZE(Value);
+            Size = sizeof(Existing);
+            Error = RegEnumValueW(Key, Index, Value, &Chars, NULL, &Type, Existing, &Size);
+            if (Error != ERROR_SUCCESS)
+                break;
+            if (Type == REG_BINARY && Size == RtlLengthSid(Sid) &&
+                RtlCompareMemory(Sid, Existing, Size) == Size)
+                *Result = LsaSidNameMappingOperation_SidCollision;
+            else if (!_wcsicmp(Name, Value))
+                *Result = LsaSidNameMappingOperation_NameCollision;
+            else
+                continue;
+            Status = STATUS_INVALID_PARAMETER;
+            goto close;
+        }
+        if (Error == ERROR_NO_MORE_ITEMS)
+            Error = RegSetValueExW(Key, Name, 0, REG_BINARY, (const BYTE *)Sid, RtlLengthSid(Sid));
+    }
+    RegCloseKey(Key);
+
+registry_result:
+    Status = LsapMappingErrorStatus(Error);
+    if (Error == ERROR_SUCCESS)
+        *Result = LsaSidNameMappingOperation_Success;
+    else if (Error == ERROR_FILE_NOT_FOUND && Operation == LsaSidNameMappingOperation_Remove)
+    {
+        *Result = LsaSidNameMappingOperation_MappingNotFound;
+        Status = STATUS_NOT_FOUND;
+    }
+    goto unlock;
+
+close:
+    RegCloseKey(Key);
+unlock:
+    RtlLeaveCriticalSection(&SidMappingLock);
+    return Status;
+}
