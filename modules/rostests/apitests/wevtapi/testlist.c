@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
  * PURPOSE:     Windows Event Log test list
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
