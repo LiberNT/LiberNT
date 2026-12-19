@@ -176,7 +176,7 @@ TAB_SendSimpleNotify (const TAB_INFO *infoPtr, UINT code)
             nmhdr.idFrom, (LPARAM) &nmhdr);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL
 TAB_SendParentNotify (const TAB_INFO *infoPtr, UINT code)
 {
@@ -272,7 +272,7 @@ static inline LRESULT TAB_SetCurSel (TAB_INFO *infoPtr, INT iItem)
       {
           TAB_GetItem(infoPtr, iItem)->dwState |= TCIS_BUTTONPRESSED;
           infoPtr->iSelected = iItem;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           if (!(infoPtr->dwStyle & TCS_BUTTONS))
 #endif
           infoPtr->uFocus = iItem;
@@ -295,18 +295,18 @@ static LRESULT TAB_SetCurFocus (TAB_INFO *infoPtr, INT iItem)
 {
   TRACE("(%p %d)\n", infoPtr, iItem);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (iItem < 0 && (infoPtr->dwStyle & TCS_BUTTONS))
       return 0;
 #endif
   if (iItem < 0) {
       infoPtr->uFocus = -1;
       if (infoPtr->iSelected != -1) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           TAB_GetItem(infoPtr, infoPtr->iSelected)->dwState &= ~TCIS_BUTTONPRESSED;
 #endif
           infoPtr->iSelected = -1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           TAB_SendParentNotify(infoPtr, TCN_SELCHANGE);
 #else
           TAB_SendSimpleNotify(infoPtr, TCN_SELCHANGE);
@@ -337,7 +337,7 @@ static LRESULT TAB_SetCurFocus (TAB_INFO *infoPtr, INT iItem)
         NotifyWinEvent(EVENT_OBJECT_FOCUS, infoPtr->hwnd, OBJID_CLIENT, iItem + 1);
       }
     } else {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       INT oldItem = infoPtr->iSelected;
       if (infoPtr->iSelected != iItem || infoPtr->uFocus == -1) {
         if (TAB_SendParentNotify(infoPtr, TCN_SELCHANGING))
@@ -1287,7 +1287,7 @@ static INT TAB_SetItemBounds (TAB_INFO *infoPtr)
       SIZE size;
       HRESULT hr = E_FAIL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!(infoPtr->dwStyle & TCS_BUTTONS))
       {
         HTHEME theme = GetWindowTheme(infoPtr->hwnd);
@@ -1634,7 +1634,7 @@ TAB_DrawItemInterior(const TAB_INFO *infoPtr, HDC hdc, INT iItem, RECT *drawRect
   HPEN   holdPen;
   INT    oldBkMode;
   HFONT  hOldFont;
-#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
 HTHEME    theme = GetWindowTheme (infoPtr->hwnd);
 #endif
   
@@ -1853,7 +1853,7 @@ HTHEME    theme = GetWindowTheme (infoPtr->hwnd);
     /* get the rectangle that the text fits in */
     if (item->pszText)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       HRESULT hr = E_FAIL;
       HTHEME textTheme = GetWindowTheme(infoPtr->hwnd);
 
@@ -2028,7 +2028,7 @@ HTHEME    theme = GetWindowTheme (infoPtr->hwnd);
       TRACE("for <%s>, c_o_h=%d, c_o_v=%d, draw=(%s), textlen=%ld\n",
 	  debugstr_w(item->pszText), center_offset_h, center_offset_v,
           wine_dbgstr_rect(drawRect), (rcText.right-rcText.left));
-#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
       if (theme && item->pszText)
       {
           int partIndex = iItem == infoPtr->iSelected ? TABP_TABITEM : TABP_TOPTABITEM;
@@ -2110,7 +2110,7 @@ static void TAB_DrawItemThemeBackground(const TAB_INFO *infoPtr, HDC hdc, INT iI
     if (selectedRect->right == rect.right)
         partIndex += 2;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!IsWindowEnabled(infoPtr->hwnd))
         stateId = TIS_DISABLED;
     else
@@ -2804,7 +2804,7 @@ TAB_InsertItemT (TAB_INFO *infoPtr, INT iItem, const TCITEMW *pti, BOOL bUnicode
 
   /* If we haven't set the current focus yet, set it now. */
   if (infoPtr->uFocus == -1)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     infoPtr->uFocus = iItem;
 #else
     TAB_SetCurFocus(infoPtr, iItem);
@@ -2926,7 +2926,7 @@ TAB_SetItemT (TAB_INFO *infoPtr, INT iItem, LPTCITEMW tabItem, BOOL bUnicode)
 
   /* Update and repaint tabs */
   TAB_SetItemBounds(infoPtr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   InvalidateRect(infoPtr->hwnd, NULL, TRUE);
 #else
   TAB_InvalidateTabArea(infoPtr);
@@ -3023,7 +3023,7 @@ static LRESULT TAB_DeleteItem (TAB_INFO *infoPtr, INT iItem)
     }
 
     /* adjust the selected index */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (iItem == infoPtr->uFocus && !(infoPtr->dwStyle & TCS_BUTTONS))
         infoPtr->uFocus = -1;
 #endif
@@ -3170,7 +3170,7 @@ static LRESULT TAB_Create (HWND hwnd, LPARAM lParam)
   infoPtr->hwndUpDown      = 0;
   infoPtr->leftmostVisible = 0;
   infoPtr->fHeightSet      = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   infoPtr->bUnicode        = SendMessageW (infoPtr->hwndNotify, WM_NOTIFYFORMAT, (WPARAM)hwnd, NF_QUERY) == NFR_UNICODE;
 #else
   infoPtr->bUnicode        = IsWindowUnicode (hwnd);
@@ -3339,7 +3339,7 @@ TAB_SetExtendedStyle (TAB_INFO *infoPtr, DWORD exMask, DWORD exStyle)
   if (exMask & TCS_EX_REGISTERDROP)
   {
     FIXME("TCS_EX_REGISTERDROP style unimplemented\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     infoPtr->exStyle = (infoPtr->exStyle & ~TCS_EX_REGISTERDROP) | (exStyle & TCS_EX_REGISTERDROP);
 #else
     exMask  &= ~TCS_EX_REGISTERDROP;

@@ -85,6 +85,73 @@ GetEfiRemovableMediaFileName(
     return NULL;
 }
 
+/* The boot loader loads these where the firmware has no network support of its own */
+static
+NTSTATUS
+InstallEfiNetworkDrivers(
+    _In_ PCUNICODE_STRING SourceRootPath,
+    _In_ PCWSTR BootDirectory)
+{
+    union
+    {
+        FILE_DIRECTORY_INFORMATION Info;
+        UCHAR Buffer[FIELD_OFFSET(FILE_DIRECTORY_INFORMATION, FileName) + MAX_PATH * sizeof(WCHAR)];
+    } Entry;
+    WCHAR SrcDir[MAX_PATH], DstDir[MAX_PATH];
+    WCHAR SrcPath[MAX_PATH], DstPath[MAX_PATH];
+    WCHAR FileName[MAX_PATH];
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    IO_STATUS_BLOCK IoStatusBlock;
+    UNICODE_STRING Name;
+    HANDLE Directory;
+    BOOLEAN Restart = TRUE;
+    NTSTATUS Status;
+
+    CombinePaths(SrcDir, ARRAYSIZE(SrcDir), 2, SourceRootPath->Buffer, EFI_BOOT_SOURCE_DRIVERS);
+    CombinePaths(DstDir, ARRAYSIZE(DstDir), 2, BootDirectory, L"drivers");
+
+    RtlInitUnicodeString(&Name, SrcDir);
+    InitializeObjectAttributes(&ObjectAttributes, &Name, OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = NtOpenFile(&Directory,
+                        FILE_LIST_DIRECTORY | SYNCHRONIZE,
+                        &ObjectAttributes,
+                        &IoStatusBlock,
+                        FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        FILE_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT);
+    if (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND)
+        return STATUS_SUCCESS;
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Status = SetupCreateDirectory(DstDir);
+    while (NT_SUCCESS(Status))
+    {
+        Status = NtQueryDirectoryFile(Directory, NULL, NULL, NULL, &IoStatusBlock, &Entry, sizeof(Entry),
+                                      FileDirectoryInformation, TRUE, NULL, Restart);
+        if (Status == STATUS_NO_MORE_FILES)
+        {
+            Status = STATUS_SUCCESS;
+            break;
+        }
+        Restart = FALSE;
+        if (!NT_SUCCESS(Status) || (Entry.Info.FileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+            continue;
+
+        Status = RtlStringCchCopyNW(FileName, ARRAYSIZE(FileName), Entry.Info.FileName,
+                                    Entry.Info.FileNameLength / sizeof(WCHAR));
+        if (!NT_SUCCESS(Status))
+            break;
+
+        CombinePaths(SrcPath, ARRAYSIZE(SrcPath), 2, SrcDir, FileName);
+        CombinePaths(DstPath, ARRAYSIZE(DstPath), 2, DstDir, FileName);
+        DPRINT1("Copy: %S ==> %S\n", SrcPath, DstPath);
+        Status = SetupCopyFile(SrcPath, DstPath, FALSE);
+    }
+
+    NtClose(Directory);
+    return Status;
+}
+
 NTSTATUS
 NTAPI
 InstallEfiLoaderFiles(
@@ -133,5 +200,9 @@ InstallEfiLoaderFiles(
         return Status;
 
     DPRINT1("Copy: %S ==> %S\n", SrcPath, DstPath);
-    return SetupCopyFile(SrcPath, DstPath, FALSE);
+    Status = SetupCopyFile(SrcPath, DstPath, FALSE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    return InstallEfiNetworkDrivers(SourceRootPath, DstDir);
 }

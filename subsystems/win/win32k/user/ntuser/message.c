@@ -162,6 +162,7 @@ static MSGMEMORY g_MsgMemory[] =
     { WM_COPYGLOBALDATA, MMS_SIZE_WPARAM, MMS_FLAG_READ },
     { WM_WINDOWPOSCHANGED, sizeof(WINDOWPOS), MMS_FLAG_READ },
     { WM_WINDOWPOSCHANGING, sizeof(WINDOWPOS), MMS_FLAG_READWRITE },
+    { WM_DPICHANGED, sizeof(RECT), MMS_FLAG_READ },
     { WM_SIZING, sizeof(RECT), MMS_FLAG_READWRITE },
     { WM_MOVING, sizeof(RECT), MMS_FLAG_READWRITE },
     { WM_MEASUREITEM, sizeof(MEASUREITEMSTRUCT), MMS_FLAG_READWRITE },
@@ -1411,9 +1412,16 @@ static LRESULT handle_internal_message( PWND pWnd, UINT msg, WPARAM wparam, LPAR
           return lRes;
        }
        case WM_ASYNC_UPDATEMAXIMIZED:
-          return co_WinPosUpdateMaximized(pWnd);
+          return wparam ? co_WinPosMoveOntoMonitor(pWnd) : co_WinPosUpdateMaximized(pWnd, 0);
        case WM_ASYNC_UPDATEFRAME:
           return co_WinPosUpdateFrame(pWnd, (SHORT)LOWORD(wparam), (SHORT)HIWORD(wparam), (INT)lparam);
+       case WM_ASYNC_UPDATEDPI:
+          co_UserDpiFollowMonitor(pWnd);
+          return 0;
+       case WM_ASYNC_FOLLOWMONITOR:
+          return co_WinPosFollowMonitor(pWnd, (LONG)wparam, (LONG)lparam);
+       case WM_ASYNC_RETURNTOMONITOR:
+          return co_UserReturnWindowToMonitor(pWnd);
        case WM_ASYNC_DESTROYWINDOW:
        {
           TRACE("WM_ASYNC_DESTROYWINDOW\n");
@@ -1618,6 +1626,9 @@ co_IntPeekMessage( PMSG Msg,
     BOOL RemoveMessages;
     UINT ProcessMask;
     BOOL Hit = FALSE;
+    BOOL RunEvents;
+    PUSER_MESSAGE Delegated;
+    BOOLEAN Passed;
 
     pti = PsGetCurrentThreadWin32Thread();
 
@@ -1629,6 +1640,9 @@ co_IntPeekMessage( PMSG Msg,
  /* Hint, "If wMsgFilterMin and wMsgFilterMax are both zero, PeekMessage returns
     all available messages (that is, no range filtering is performed)".        */
     if (!ProcessMask) ProcessMask = (QS_ALLPOSTMESSAGE|QS_ALLINPUT);
+
+    RunEvents = Window != PWND_BOTTOM &&
+                (bGMSG || ((ProcessMask & QS_SENDMESSAGE) && (ProcessMask & QS_INPUT)));
 
     IdlePong();
 
@@ -1650,6 +1664,9 @@ co_IntPeekMessage( PMSG Msg,
            if (HIWORD(RemoveMsg) && !bGMSG) Hit = TRUE; // wine does this; ProcessMask = QS_SENDMESSAGE;
         }
         if (Hit) return FALSE;
+
+        if (bGMSG ? RemoveMessages : (Window || pti->pcti->fsWakeBits != 0 || CoreMsgHasRecord()))
+            co_CoreMsgDrainCompletions(pti);
 
         /* Clear changed bits so we can wait on them if we don't find a message */
         if (ProcessMask & QS_POSTMESSAGE)
@@ -1676,14 +1693,18 @@ co_IntPeekMessage( PMSG Msg,
                                Window,
                                0,
                                0,
-                               QS_EVENT,
+                               RunEvents ? QS_EVENT | QS_SENDMESSAGE : QS_EVENT,
                               &eExtraInfo,
                               &dwQEvent,
-                              &eMsg ))
+                              &eMsg,
+                              &Delegated,
+                              &Passed ))
            {
               handle_internal_events( pti, Window, dwQEvent, eExtraInfo, &eMsg);
               continue;
            }
+           if (!RunEvents && (Window || (ProcessMask & (QS_INPUT | QS_SENDMESSAGE))))
+              MsqForgetEvents(pti);
         }
 
         /* Now check for normal messages. */
@@ -1698,9 +1719,21 @@ co_IntPeekMessage( PMSG Msg,
                             ProcessMask,
                             ExtraInfo,
                             0,
-                            Msg ))
+                            Msg,
+                            &Delegated,
+                            &Passed ))
         {
+            if (Delegated)
+            {
+                if (co_DelegateRetrieve(pti, Delegated, RemoveMessages))
+                    goto GotMessage;
+                continue;
+            }
+            if (Passed && !PointerSeenByWindow(pti, Msg, *ExtraInfo, RemoveMessages))
+                continue;
             co_PointerRouteMessage(pti, Msg, *ExtraInfo);
+            if (RemoveMessages)
+                co_CoreMsgPostedRetrieved(pti, Msg);
             goto GotMessage;
         }
 
@@ -1744,6 +1777,11 @@ co_IntPeekMessage( PMSG Msg,
            if (HIWORD(RemoveMsg) && !bGMSG) Hit = TRUE;
         }
         if (Hit) return FALSE;
+
+        if ((bGMSG || !HIWORD(RemoveMsg)) && Window != (PWND)HWND_BOTTOM)
+            co_CoreMsgDispatchNotifications(pti);
+        else if (Window == (PWND)HWND_BOTTOM && IsListEmpty(&pti->SentMessagesListHead))
+            pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE, pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
 
         /* Check for paint messages. */
         if ((ProcessMask & QS_PAINT) &&

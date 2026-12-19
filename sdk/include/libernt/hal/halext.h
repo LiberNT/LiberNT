@@ -108,6 +108,24 @@ typedef struct _HAL_ARM64_PROCESSOR_START
     BOOLEAN (*Start)(_In_ ULONG64 Mpidr, _In_ ULONG64 EntryPoint);
 } HAL_ARM64_PROCESSOR_START, *PHAL_ARM64_PROCESSOR_START;
 
+/*
+ * For processors without the generic timer. The counter never wraps and is monotonic across processors; StartClock and
+ * SetClockDeadline act on the calling processor's clock, and AcknowledgeClock quiets it, FALSE when it had not fired.
+ */
+typedef struct _HAL_ARM64_TIMER
+{
+    PCSTR Name;
+    ULONG64 (*QueryFrequency)(VOID);
+    ULONG64 (*ReadCounter)(VOID);
+    BOOLEAN (*StartClock)(_In_ ULONG ProcessorNumber, _Out_ PULONG ClockVector);
+    VOID (*SetClockDeadline)(_In_ ULONG64 Deadline);
+    BOOLEAN (*AcknowledgeClock)(VOID);
+    BOOLEAN (*Phase1MapRuntimeMmio)(VOID);
+} HAL_ARM64_TIMER, *PHAL_ARM64_TIMER;
+
+/* HAL_INITIALIZATION_FAILED parameter 1: the processor has no generic timer and no extension registered a timer. */
+#define HAL_ARM64_BUGCHECK_NO_TIMER 0x41524D05
+
 typedef struct _HAL_ACPI_MCFG_RANGE
 {
     USHORT PciSegment;
@@ -150,6 +168,7 @@ typedef struct _HAL_EXTENSION_SERVICES
     ULONG (NTAPI *GetMcfgRangeCount)(VOID);
     BOOLEAN (NTAPI *GetMcfgRange)(_In_ ULONG Index, _Out_ PHAL_ACPI_MCFG_RANGE Range);
     NTSTATUS (NTAPI *RegisterProcessorStart)(_In_ const HAL_ARM64_PROCESSOR_START *Start);
+    NTSTATUS (NTAPI *RegisterTimer)(_In_ const HAL_ARM64_TIMER *Timer);
 } HAL_EXTENSION_SERVICES, *PHAL_EXTENSION_SERVICES;
 
 typedef
@@ -192,6 +211,14 @@ HalpArm64RegisterProcessorIdle(
 NTSTATUS
 HalpArm64RegisterProcessorStart(
     _In_ const HAL_ARM64_PROCESSOR_START *Start);
+
+NTSTATUS
+HalpArm64RegisterTimer(
+    _In_ const HAL_ARM64_TIMER *Timer);
+
+const HAL_ARM64_TIMER *
+NTAPI
+HalArm64GetTimer(VOID);
 
 BOOLEAN
 HalpArm64OpenDeviceTree(

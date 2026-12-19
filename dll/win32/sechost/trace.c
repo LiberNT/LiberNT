@@ -26,7 +26,7 @@
 #include "wmistr.h"
 #define _WMI_SOURCE_
 #include "evntrace.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winternl.h"
 #include <ntwmi.h>
 #endif
@@ -35,7 +35,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(eventlog);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /******************************************************************************
  *     ControlTraceA   (sechost.@)
  */
@@ -58,7 +58,7 @@ ULONG WINAPI ControlTraceW( TRACEHANDLE handle, const WCHAR *session,
 
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /******************************************************************************
  *     EnableTraceEx2   (sechost.@)
  */
@@ -74,7 +74,7 @@ ULONG WINAPI EnableTraceEx2( TRACEHANDLE handle, const GUID *provider, ULONG con
 }
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /******************************************************************************
  *     QueryAllTracesA   (sechost.@)
  */
@@ -161,7 +161,7 @@ ULONG WINAPI CloseTrace( TRACEHANDLE handle )
 /******************************************************************************
  *     TraceSetInformation   (sechost.@)
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 ULONG WINAPI TraceSetInformation( TRACEHANDLE handle, TRACE_INFO_CLASS class, void *info, ULONG len )
 {
     FIXME("%s %d %p %ld: stub\n", wine_dbgstr_longlong(handle), class, info, len);
@@ -202,7 +202,7 @@ ULONG WINAPI TraceSetInformation( TRACEHANDLE handle, TRACE_INFO_CLASS class, vo
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /******************************************************************************
  *     EnumerateTraceGuidsEx   (sechost.@)
  */

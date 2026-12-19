@@ -18,7 +18,7 @@ HANDLE Secur32Heap;
 
 /* FUNCTIONS *****************************************************************/
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 // See sspi.c
 extern void SECUR32_freeProviders(void);
 #endif
@@ -41,7 +41,7 @@ DllMain(HINSTANCE hInstance,
             break;
 
         case DLL_PROCESS_DETACH:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             SECUR32_freeProviders();
 #endif
             LsapCloseLsaPort();

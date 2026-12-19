@@ -91,6 +91,13 @@ CcNtAcquireBcb(
     {
         BOOLEAN Acquired;
 
+        if (!(Wait ? CcBcbPin(Bcb) : CcBcbTryPin(Bcb)))
+        {
+            CcBcbDereference(Bcb);
+            CcNtDereferenceMap(NtMap);
+            return FALSE;
+        }
+
         if (Wait && (Flags & PIN_EXCLUSIVE))
             Acquired = ExAcquireResourceExclusiveLite(&NtBcb->Engine.Resource, TRUE);
         else
@@ -98,12 +105,11 @@ CcNtAcquireBcb(
 
         if (!Acquired)
         {
+            CcBcbUnpin(Bcb);
             CcBcbDereference(Bcb);
             CcNtDereferenceMap(NtMap);
             return FALSE;
         }
-
-        CcBcbPin(Bcb);
     }
 
     InterlockedIncrement(&NtMap->ReferenceCount);
@@ -152,9 +158,9 @@ CcMapData(
     *Bcb = NULL;
 
     if (Flags & MAP_WAIT)
-        CcMapDataWait++;
+        InterlockedIncrement((volatile LONG *)&CcMapDataWait);
     else
-        CcMapDataNoWait++;
+        InterlockedIncrement((volatile LONG *)&CcMapDataNoWait);
 
     if (FileOffset != NULL && ((ULONG64)FileOffset->QuadPart & CC_VIEW_MASK) + Length > CC_VIEW_SIZE)
     {
@@ -183,7 +189,7 @@ CcPinRead(
     *Bcb = NULL;
 
     if (Flags & PIN_WAIT)
-        CcPinReadWait++;
+        InterlockedIncrement((volatile LONG *)&CcPinReadWait);
     else
         CcPinReadNoWait++;
 
@@ -207,7 +213,7 @@ CcPinMappedData(
     PCC_NT_BCB NtBcb;
     PVOID Buffer;
 
-    CcPinMappedDataCount++;
+    InterlockedIncrement((volatile LONG *)&CcPinMappedDataCount);
 
     if (Mapped->Engine.Pinned)
         return TRUE;

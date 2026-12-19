@@ -3,6 +3,7 @@ add_idl_headers(windows_storage_private_idl async_private.idl)
 
 list(APPEND SOURCE
     async.c
+    filestream.c
     inetfolder.c
     main.c
     streams.c)
