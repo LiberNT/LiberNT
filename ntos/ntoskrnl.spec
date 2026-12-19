@@ -2357,6 +2357,7 @@
 @ stdcall InbvSetResetDisplayRoutine(ptr)
 @ stdcall InbvSetVirtualFrameBuffer(ptr)
 @ stdcall InbvSetDisplayWriteRoutine(ptr)
+@ stdcall InbvStartMemoryDisplay(long long)
 @ stdcall InbvQueryBootScreen(ptr long ptr ptr)
 @ stdcall InbvDiscardBootScreen()
 @ stdcall InbvCopyBootScreen(ptr long long long)
