@@ -624,7 +624,7 @@ END
 /* Velocities */
 STRINGTABLE
 BEGIN
-    IDS_VELOCITY_CMS_SECOND "сантиметр в час"
+    IDS_VELOCITY_CMS_SECOND "сантиметр в секунду"
     IDS_VELOCITY_FEET_HOUR "фут в час"
     IDS_VELOCITY_FEET_SECOND "фут в секунду"
     IDS_VELOCITY_KILOMETERS_HOUR "километр в час"

@@ -624,7 +624,7 @@ END
 /* Velocities */
 STRINGTABLE
 BEGIN
-    IDS_VELOCITY_CMS_SECOND "Εκατοστά/ώρα"
+    IDS_VELOCITY_CMS_SECOND "Εκατοστά/δευτερόλεπτο"
     IDS_VELOCITY_FEET_HOUR "Πόδια/ώρα"
     IDS_VELOCITY_FEET_SECOND "Πόδια/δευτερόλεπτο"
     IDS_VELOCITY_KILOMETERS_HOUR "Χιλιόμετρα/ώρα"

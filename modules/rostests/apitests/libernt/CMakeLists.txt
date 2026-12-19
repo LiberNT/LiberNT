@@ -7,6 +7,7 @@ include_directories(
     ${REACTOS_SOURCE_DIR}/sdk/lib/tzlib)
 
 list(APPEND SOURCE
+    calcunits.c
     imageroot.c
     package.c
     setupfont.c

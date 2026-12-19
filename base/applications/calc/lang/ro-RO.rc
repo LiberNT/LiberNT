@@ -633,7 +633,7 @@ END
 /* Velocities */
 STRINGTABLE
 BEGIN
-    IDS_VELOCITY_CMS_SECOND "Centimetri/oră"
+    IDS_VELOCITY_CMS_SECOND "Centimetri/secundă"
     IDS_VELOCITY_FEET_HOUR "Picioare/oră"
     IDS_VELOCITY_FEET_SECOND "Picioare/secundă"
     IDS_VELOCITY_KILOMETERS_HOUR "Kilometri/oră"
