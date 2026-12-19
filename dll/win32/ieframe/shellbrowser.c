@@ -750,7 +750,7 @@ static HRESULT WINAPI DocObjectService_FireBeforeNavigate2(
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_top_window(IHTMLWindow2 *window)
 {
     IUnknown *top_unk, *window_unk;
@@ -790,7 +790,7 @@ static HRESULT WINAPI DocObjectService_FireNavigateComplete2(
 
     TRACE("%p %p %lx\n", This, pHTMLWindow2, dwFlags);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: a frame's navigation fires its events on the frame's own browser object */
     if(!is_top_window(pHTMLWindow2))
         return S_OK;
@@ -877,7 +877,7 @@ static HRESULT WINAPI DocObjectService_FireDocumentComplete(
 
     TRACE("%p %p %lx\n", This, pHTMLWindow, dwFlags);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: a frame's navigation fires its events on the frame's own browser object */
     if(!is_top_window(pHTMLWindow))
         return S_OK;

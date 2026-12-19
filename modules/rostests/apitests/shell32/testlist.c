@@ -30,6 +30,7 @@ extern void func_ControlPanelItem(void);
 extern void func_CShellDesktop(void);
 extern void func_DesktopWallpaper(void);
 extern void func_DesktopBackgroundMenu(void);
+extern void func_NewMenuRegistration(void);
 extern void func_BackgroundStaticVerb(void);
 extern void func_DesktopHideThisPC(void);
 extern void func_DesktopHideNetwork(void);
@@ -74,6 +75,7 @@ extern void func_ILCreateFromPath(void);
 extern void func_ILIsEqual(void);
 extern void func_Int64ToString(void);
 extern void func_FolderViewClosing(void);
+extern void func_FolderViewDriveNotifications(void);
 extern void func_FolderViewResize(void);
 extern void func_FolderViewSelectItem(void);
 extern void func_IShellFolderViewCB(void);
@@ -203,6 +205,7 @@ const struct test winetest_testlist[] =
     { "CShellDesktop", func_CShellDesktop },
     { "DesktopWallpaper", func_DesktopWallpaper },
     { "DesktopBackgroundMenu", func_DesktopBackgroundMenu },
+    { "NewMenuRegistration", func_NewMenuRegistration },
     { "BackgroundStaticVerb", func_BackgroundStaticVerb },
     { "DesktopHideThisPC", func_DesktopHideThisPC },
     { "DesktopHideNetwork", func_DesktopHideNetwork },
@@ -247,6 +250,7 @@ const struct test winetest_testlist[] =
     { "ILIsEqual", func_ILIsEqual },
     { "Int64ToString", func_Int64ToString },
     { "FolderViewClosing", func_FolderViewClosing },
+    { "FolderViewDriveNotifications", func_FolderViewDriveNotifications },
     { "FolderViewResize", func_FolderViewResize },
     { "FolderViewSelectItem", func_FolderViewSelectItem },
     { "IShellFolderViewCB", func_IShellFolderViewCB },

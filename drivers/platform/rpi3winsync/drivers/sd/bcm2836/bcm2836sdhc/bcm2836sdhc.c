@@ -18,7 +18,7 @@ Environment:
 
 --*/
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <ntddk.h>
 #else
 #include <Ntddk.h>

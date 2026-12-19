@@ -856,6 +856,60 @@ NtfsCleanupFailedCreate(_In_ PVolumeContextBlock VolCB,
     }
 }
 
+static
+VOID
+NtfsRefreshNames(_In_ PVolumeContextBlock VolCB,
+                 _In_ PFileContextBlock FileCB)
+{
+    const ACCESS_MASK ChangeAccess = FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES |
+                                     DELETE | WRITE_DAC | WRITE_OWNER | ACCESS_SYSTEM_SECURITY;
+    BOOLEAN IsDirectory;
+    BOOLEAN Acquired;
+    BOOLEAN Outdated;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(FileCB->FileRec != NULL);
+    ASSERT(FileCB->StreamCB != NULL);
+    if (FileCB->Txf || !VolCB->DiskVolume || NtfsVolumeIsReadOnly(VolCB->DiskVolume) ||
+        NtfsFileRecordGetNumber(FileCB->FileRec) == _Root)
+    {
+        return;
+    }
+    IsDirectory = !!(NtfsFileRecordGetHeader(FileCB->FileRec)->Flags & FR_IS_DIRECTORY);
+    if (!IsDirectory && !(FileCB->DesiredAccess & ChangeAccess))
+        return;
+
+    KeEnterCriticalRegion();
+    Acquired = NtfsAcquireMetadataSharedUnlessHeld(VolCB);
+    Outdated = (IsDirectory && FileCB->OpenGeneration != ReadAcquire(&VolCB->DirGeneration)) ||
+               NtfsFileRecordNamesAreOutdated(FileCB->FileRec);
+    if (Acquired)
+        NtfsReleaseMetadataShared(VolCB);
+    if (!Outdated)
+    {
+        KeLeaveCriticalRegion();
+        return;
+    }
+
+    ASSERT(Acquired || ExIsResourceAcquiredExclusiveLite(&VolCB->MetadataResource));
+    NtfsAcquireMetadata(VolCB);
+    if (!VolCB->Dismounted && !FileCB->StreamCB->DeletePending && !FileCB->StreamCB->Deleted &&
+        !FileCB->StreamCB->Unlinked)
+    {
+        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+        if (NT_SUCCESS(Status) && NtfsFileRecordNamesAreOutdated(FileCB->FileRec))
+        {
+            Status = NtfsFileRecordRefreshNames(FileCB->FileRec);
+            InterlockedIncrement(&VolCB->DirGeneration);
+        }
+        if (!NT_SUCCESS(Status))
+            DPRINT1("The listed times of a file were not updated: 0x%08lx\n", Status);
+    }
+    NtfsReleaseMetadata(VolCB);
+    KeLeaveCriticalRegion();
+}
+
 _Function_class_(IRP_MJ_CLEANUP)
 _Function_class_(DRIVER_DISPATCH)
 NTSTATUS
@@ -1049,6 +1103,20 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             NtfsPersistPendingSize(VolCB, FileCB, LastHandle);
             ExReleaseResourceLite(NtfsGetMainResource(FileCB));
             KeLeaveCriticalRegion();
+        }
+
+        if (FirstCleanup && FileCB->StreamCB && FileCB->FileRec && !FileCB->DeletePending &&
+            !(FileCB->CreateOptions & FILE_DELETE_ON_CLOSE))
+        {
+            if (ReadAcquire(&FileCB->ArchivePending))
+            {
+                KeEnterCriticalRegion();
+                ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+                NtfsApplyPendingArchive(VolCB, FileCB);
+                ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+                KeLeaveCriticalRegion();
+            }
+            NtfsRefreshNames(VolCB, FileCB);
         }
 
         /* The handle is going away, so a requested delete happens now. */

@@ -79,6 +79,7 @@ typedef struct
     LONG refcount;
     struct domnode *node;
 
+    SRWLOCK result_lock;
     struct selected_list result;
 
     IEnumVARIANT *enumvariant;
@@ -217,6 +218,8 @@ static HRESULT WINAPI domselection_get_item(IXMLDOMSelection *iface, LONG index,
 {
     domselection *selection = impl_from_IXMLDOMSelection(iface);
 
+    HRESULT hr = S_FALSE;
+
     TRACE("%p, %ld, %p.\n", iface, index, item);
 
     if (!item)
@@ -224,12 +227,14 @@ static HRESULT WINAPI domselection_get_item(IXMLDOMSelection *iface, LONG index,
 
     *item = NULL;
 
-    if (index < 0 || index >= selection->result.count)
-        return S_FALSE;
-
-    selection->result.pos = index + 1;
-
-    return create_node(selection->result.nodes[index], item);
+    AcquireSRWLockExclusive(&selection->result_lock);
+    if (index >= 0 && index < selection->result.count)
+    {
+        selection->result.pos = index + 1;
+        hr = create_node(selection->result.nodes[index], item);
+    }
+    ReleaseSRWLockExclusive(&selection->result_lock);
+    return hr;
 }
 
 static HRESULT WINAPI domselection_get_length(IXMLDOMSelection *iface, LONG *length)
@@ -241,13 +246,17 @@ static HRESULT WINAPI domselection_get_length(IXMLDOMSelection *iface, LONG *len
     if (!length)
         return E_INVALIDARG;
 
+    AcquireSRWLockShared(&selection->result_lock);
     *length = selection->result.count;
+    ReleaseSRWLockShared(&selection->result_lock);
     return S_OK;
 }
 
 static HRESULT WINAPI domselection_nextNode(IXMLDOMSelection *iface, IXMLDOMNode **node)
 {
     domselection *selection = impl_from_IXMLDOMSelection(iface);
+
+    HRESULT hr = S_FALSE;
 
     TRACE("%p, %p.\n", iface, node);
 
@@ -256,10 +265,11 @@ static HRESULT WINAPI domselection_nextNode(IXMLDOMSelection *iface, IXMLDOMNode
 
     *node = NULL;
 
-    if (selection->result.pos >= selection->result.count)
-        return S_FALSE;
-
-    return create_node(selection->result.nodes[selection->result.pos++], node);
+    AcquireSRWLockExclusive(&selection->result_lock);
+    if (selection->result.pos < selection->result.count)
+        hr = create_node(selection->result.nodes[selection->result.pos++], node);
+    ReleaseSRWLockExclusive(&selection->result_lock);
+    return hr;
 }
 
 static HRESULT WINAPI domselection_reset(IXMLDOMSelection *iface)
@@ -268,7 +278,9 @@ static HRESULT WINAPI domselection_reset(IXMLDOMSelection *iface)
 
     TRACE("%p.\n", iface);
 
+    AcquireSRWLockExclusive(&selection->result_lock);
     selection->result.pos = 0;
+    ReleaseSRWLockExclusive(&selection->result_lock);
     return S_OK;
 }
 
@@ -330,9 +342,37 @@ static HRESULT WINAPI domselection_removeNext(IXMLDOMSelection *iface, IXMLDOMNo
 
 static HRESULT WINAPI domselection_removeAll(IXMLDOMSelection *iface)
 {
-    FIXME("%p.\n", iface);
+    domselection *selection = impl_from_IXMLDOMSelection(iface);
+    struct selected_list removed;
+    LONG i;
 
-    return E_NOTIMPL;
+    TRACE("%p.\n", iface);
+    AcquireSRWLockExclusive(&selection->result_lock);
+    removed = selection->result;
+    for (i = 0; i < removed.count; ++i)
+    {
+        if (!removed.nodes[i])
+        {
+            ReleaseSRWLockExclusive(&selection->result_lock);
+            return E_UNEXPECTED;
+        }
+        if (domnode_is_sax_building(removed.nodes[i]))
+        {
+            ReleaseSRWLockExclusive(&selection->result_lock);
+            return E_PENDING;
+        }
+    }
+
+    /* Each selected node holds a reference independent of its parent. */
+    for (i = removed.count; i > 0; --i)
+        domnode_detach(removed.nodes[i - 1]);
+    memset(&selection->result, 0, sizeof(selection->result));
+    ReleaseSRWLockExclusive(&selection->result_lock);
+
+    for (i = 0; i < removed.count; ++i)
+        domnode_release(removed.nodes[i]);
+    free(removed.nodes);
+    return S_OK;
 }
 
 static HRESULT WINAPI domselection_clone(IXMLDOMSelection *iface, IXMLDOMSelection **node)
@@ -645,6 +685,7 @@ HRESULT create_selection(struct domnode *node, BSTR query, bool xpath, IXMLDOMNo
         return hr;
     }
 
+    InitializeSRWLock(&object->result_lock);
     object->IXMLDOMSelection_iface.lpVtbl = &domselection_vtbl;
     object->refcount = 1;
     init_dispex(&object->dispex, (IUnknown *)&object->IXMLDOMSelection_iface, &domselection_dispex);
@@ -667,6 +708,7 @@ HRESULT create_selection_from_nodeset(xmlXPathObjectPtr result, IXMLDOMNodeList 
     if (!(obj = calloc(1, sizeof(*obj))))
         return E_OUTOFMEMORY;
 
+    InitializeSRWLock(&obj->result_lock);
     obj->IXMLDOMSelection_iface.lpVtbl = &domselection_vtbl;
     obj->refcount = 1;
     init_dispex(&obj->dispex, (IUnknown *)&obj->IXMLDOMSelection_iface, &domselection_dispex);

@@ -731,6 +731,19 @@ static NTSTATUS KdpBootLogOpen(VOID)
     return STATUS_SUCCESS;
 }
 
+/* A RAM disk is gone at power-off; the system partition its image came from keeps the log once its file system mounts */
+static VOID KdpBootLogUseSystemPartition(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    if ((LoaderBlock->ArcBootDeviceName == NULL) || (_strnicmp(LoaderBlock->ArcBootDeviceName, "ramdisk(", 8) != 0) ||
+        (LoaderBlock->ArcHalDeviceName == NULL) || (_strnicmp(LoaderBlock->ArcHalDeviceName, "ramdisk(", 8) == 0))
+    {
+        return;
+    }
+
+    if (!NT_SUCCESS(RtlStringCbPrintfA(KdpBootLogPath, sizeof(KdpBootLogPath), "\\ArcName\\%s\\lastboot.log", LoaderBlock->ArcHalDeviceName)))
+        KdpBootLogPath[0] = ANSI_NULL;
+}
+
 VOID NTAPI KdInitializeBootLog(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
     HANDLE ThreadHandle;
@@ -743,6 +756,8 @@ VOID NTAPI KdInitializeBootLog(_In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
         DPRINT1("KD: The boot device name %s leaves no room for the log path, the boot log is not started\n", LoaderBlock->ArcBootDeviceName);
         return;
     }
+    if (!KdpBootLogPath[0])
+        KdpBootLogUseSystemPartition(LoaderBlock);
     if (KdpBootLogPath[0])
         RtlStringCbCopyA(KdpBootLogName, sizeof(KdpBootLogName), KdpBootLogPath);
     else

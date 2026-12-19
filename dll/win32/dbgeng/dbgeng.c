@@ -569,7 +569,7 @@ static HRESULT STDMETHODCALLTYPE debugclient_DetachProcesses(IDebugClient7 *ifac
 
 static HRESULT STDMETHODCALLTYPE debugclient_EndSession(IDebugClient7 *iface, ULONG flags)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags == DEBUG_END_ACTIVE_DETACH)
         return debugclient_DetachProcesses(iface);
 #endif
@@ -3047,7 +3047,7 @@ static HRESULT STDMETHODCALLTYPE debugcontrol_IsPointer64Bit(IDebugControl4 *ifa
         case IMAGE_FILE_MACHINE_IA64:
         case IMAGE_FILE_MACHINE_AMD64:
         case IMAGE_FILE_MACHINE_ARM64:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case IMAGE_FILE_MACHINE_RISCV64:
 #endif
             hr = S_OK;
