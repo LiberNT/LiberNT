@@ -2514,6 +2514,7 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
                                 IN PIRP Irp,
                                 IN NTSTATUS LockStatus)
 {
+    BOOLEAN StaleEntry;
     LONG Offset;
     NTSTATUS Status;
     PLIST_ENTRY Entry;
@@ -2638,9 +2639,15 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
         FreePool(DatabaseEntry);
     }
 
-    /* Dereference ourselves */
-    DatabaseEntry->EntryReferences--;
-    if (DatabaseEntry->EntryReferences == 0)
+    /* A zero-reference entry is already stale: discard it instead of underflowing the count */
+    StaleEntry = (DatabaseEntry->EntryReferences == 0);
+    if (!StaleEntry)
+    {
+        /* Dereference ourselves */
+        DatabaseEntry->EntryReferences--;
+    }
+
+    if (DatabaseEntry->EntryReferences != 0)
     {
         /* If we're still referenced, just update the entry */
         Status = WriteRemoteDatabaseEntry(RemoteDatabase, Offset, DatabaseEntry);
@@ -2673,19 +2680,16 @@ MountMgrVolumeMountPointDeleted(IN PDEVICE_EXTENSION DeviceExtension,
             }
         }
 
-        /* It has to exist! */
-        if (Entry == &DeviceInformation->ReplicatedUniqueIdsListHead)
+        if (Entry != &DeviceInformation->ReplicatedUniqueIdsListHead)
         {
-            FreePool(DatabaseEntry);
-            FreePool(SourceSymbolicName.Buffer);
-            CloseRemoteDatabase(RemoteDatabase);
-            return STATUS_UNSUCCESSFUL;
+            RemoveEntryList(&UniqueIdReplicate->ReplicatedUniqueIdsListEntry);
+            FreePool(UniqueIdReplicate->UniqueId);
+            FreePool(UniqueIdReplicate);
         }
-
-        /* Remove it and free it */
-        RemoveEntryList(&UniqueIdReplicate->ReplicatedUniqueIdsListEntry);
-        FreePool(UniqueIdReplicate->UniqueId);
-        FreePool(UniqueIdReplicate);
+        else if (!StaleEntry)
+        {
+            Status = STATUS_UNSUCCESSFUL;
+        }
     }
 
     /* We're done with the remote database */
