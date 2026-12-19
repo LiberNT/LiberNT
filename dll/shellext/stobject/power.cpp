@@ -9,6 +9,7 @@
  */
 
 #include "precomp.h"
+#include <libernt/buttonmenu.h>
 
 #include <devguid.h>
 #include <winioctl.h>
@@ -224,9 +225,7 @@ static void _ShowContextMenu(CSysTray * pSysTray)
     POINT pt;
     GetCursorPos(&pt);
 
-    DWORD id = TrackPopupMenuEx(hPopup, flags,
-        pt.x, pt.y,
-        pSysTray->GetHWnd(), NULL);
+    DWORD id = LntTrackButtonMenu(hPopup, flags, pt.x, pt.y, pSysTray->GetHWnd(), NULL, NULL);
 
     switch (id)
     {
@@ -287,12 +286,8 @@ ShowPowerSchemesPopupMenu(
     SetForegroundWindow(pSysTray->GetHWnd());
     GetCursorPos(&pt);
 
-    id = TrackPopupMenuEx(PowerSchemeContext.hPopup,
-                          TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN | TPM_BOTTOMALIGN,
-                          pt.x,
-                          pt.y,
-                          pSysTray->GetHWnd(),
-                          NULL);
+    id = LntTrackButtonMenu(PowerSchemeContext.hPopup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN | TPM_BOTTOMALIGN,
+                            pt.x, pt.y, pSysTray->GetHWnd(), NULL, NULL);
 
     DestroyMenu(PowerSchemeContext.hPopup);
 

@@ -8,6 +8,7 @@
 #include "cabinet.h"
 #include "reuse.h"
 #include "../resource.h"
+#include <libernt/buttonmenu.h>
 #include <commoncontrols.h>
 #include <propvarutil.h>
 #include <exdisp.h>
@@ -4299,8 +4300,8 @@ CCabinetWindow::ShowNewMenu()
             }
             source = mii.hSubMenu;
         }
-        command = TrackPopupMenuEx(source, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom,
-                                   m_hwnd, NULL);
+        command = LntTrackButtonMenu(source, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left,
+                                     anchor.bottom, m_hwnd, NULL, &anchor);
         if (command)
         {
             CMINVOKECOMMANDINFO info = { sizeof(info) };
@@ -4354,8 +4355,8 @@ CCabinetWindow::ShowSortMenu()
     AppendMenuW(popup, MF_STRING | (current.direction == SORT_DESCENDING ? MF_CHECKED : 0), 101, text);
     ShellFrame::SetMenuGlyph(popup, 100, FALSE, L"arrow_sort_up_16_regular");
     ShellFrame::SetMenuGlyph(popup, 101, FALSE, L"arrow_sort_down_16_regular");
-    command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom,
-                               m_hwnd, NULL);
+    command = LntTrackButtonMenu(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left,
+                                 anchor.bottom, m_hwnd, NULL, &anchor);
     DestroyMenu(popup);
     if (command >= 1 && command <= _countof(Columns))
         current.propkey = *Columns[command - 1].Key;
@@ -4466,8 +4467,8 @@ CCabinetWindow::ShowViewMenu()
             ShellFrame::SetMenuGlyph(popup, 60, FALSE, L"settings_16_regular");
         }
     }
-    command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom,
-                               m_hwnd, NULL);
+    command = LntTrackButtonMenu(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left,
+                                 anchor.bottom, m_hwnd, NULL, &anchor);
     DestroyMenu(popup);
     if (command >= 1 && command <= _countof(CabinetViewModes))
         SelectViewMode(command - 1);
@@ -4555,8 +4556,8 @@ CCabinetWindow::ShowMoreMenu()
     ShellFrame::SetMenuGlyph(popup, 3, FALSE, L"arrow_swap_16_regular");
     ShellFrame::SetMenuGlyph(popup, 4, FALSE, L"wrench_16_regular");
     ShellFrame::SetMenuGlyph(popup, 5, FALSE, L"settings_16_regular");
-    command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom,
-                               m_hwnd, NULL);
+    command = LntTrackButtonMenu(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left,
+                                 anchor.bottom, m_hwnd, NULL, &anchor);
     DestroyMenu(popup);
     if (view)
         view->QueryInterface(IID_PPV_ARG(IFolderView2, &folderView));

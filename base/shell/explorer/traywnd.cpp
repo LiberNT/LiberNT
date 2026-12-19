@@ -3005,11 +3005,11 @@ public:
             ZeroMemory(&params, sizeof(params));
             params.cbSize = sizeof(params);
             params.rcExclude = rc;
-            uCommand = ::TrackPopupMenuEx(popup, TPM_RETURNCMD, pt.x, pt.y, m_hWnd, &params);
+            uCommand = LntTrackButtonMenu(popup, TPM_RETURNCMD, pt.x, pt.y, m_hWnd, &params, NULL);
         }
         else
         {
-            uCommand = ::TrackPopupMenuEx(popup, TPM_RETURNCMD, pt.x, pt.y, m_hWnd, NULL);
+            uCommand = LntTrackButtonMenu(popup, TPM_RETURNCMD, pt.x, pt.y, m_hWnd, NULL, NULL);
         }
         ::PostMessage(m_hWnd, WM_NULL, 0, 0);
 
@@ -6902,6 +6902,7 @@ HandleTrayContextMenu:
         {
             if (Msg.message == WM_QUIT)
                 break;
+            ShellNotePress(&Msg);
 
             if (m_StartMenuBand == NULL ||
                 m_StartMenuBand->IsMenuMessage(&Msg) != S_OK)
@@ -6925,6 +6926,7 @@ HandleTrayContextMenu:
 
             if (!Ret || Ret == -1)
                 break;
+            ShellNotePress(&Msg);
 
             if (m_StartMenuBand == NULL ||
                 m_StartMenuBand->IsMenuMessage(&Msg) != S_OK)
