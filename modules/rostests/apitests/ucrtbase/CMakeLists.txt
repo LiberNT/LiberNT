@@ -25,6 +25,10 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    stdio_gets.c
+    stdio_gets_secure.c
+    stdio_getws.c
+    stdio_getws_secure.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
