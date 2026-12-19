@@ -28,6 +28,7 @@ static PKEVENT SharedReached;
 static HANDLE SharedReachedHandle;
 static volatile LONG PowerSteps;
 static volatile LONG SharedRequested;
+static volatile LONG DriverCapsQueries;
 static PIO_WORKITEM ActivateWork;
 static KEVENT ActivateDone;
 
@@ -290,6 +291,8 @@ static NTSTATUS APIENTRY MpQueryAdapterInfo(IN_CONST_HANDLE hAdapter,
         case DXGKQAITYPE_DRIVERCAPS:
             if (pQueryAdapterInfo->OutputDataSize < FIELD_OFFSET(DXGK_DRIVERCAPS, HybridDiscrete))
                 return STATUS_BUFFER_TOO_SMALL;
+            ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+            RecordValue(CAPS_VALUE_QUERIES, (ULONG)InterlockedIncrement(&DriverCapsQueries));
             Caps = pQueryAdapterInfo->pOutputData;
             RtlZeroMemory(Caps, min(pQueryAdapterInfo->OutputDataSize, sizeof(*Caps)));
             Caps->HighestAcceptableAddress.QuadPart = -1;
