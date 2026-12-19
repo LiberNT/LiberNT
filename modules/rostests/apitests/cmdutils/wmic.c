@@ -141,7 +141,19 @@ START_TEST(wmic)
     static const PCWSTR Os[] = { L"BuildNumber", L"Caption" };
     static const PCWSTR Processor[] = { L"Name" };
     static const PCWSTR Process[] = { L"ProcessId", L"ThreadCount" };
-    WCHAR Arguments[128], Id[16];
+    WCHAR Arguments[128], Id[16], Tool[MAX_PATH];
+    UINT Length;
+
+    Length = GetSystemDirectoryW(Tool, ARRAYSIZE(Tool));
+    ok(Length && Length < ARRAYSIZE(Tool) - 16, "GetSystemDirectoryW returned %u, error %lu\n", Length, GetLastError());
+    if (!Length || Length >= ARRAYSIZE(Tool) - 16)
+        return;
+    wcscat(Tool, L"\\wbem\\wmic.exe");
+    if (GetFileAttributesW(Tool) == INVALID_FILE_ATTRIBUTES)
+    {
+        skip("%ls is not installed\n", Tool);
+        return;
+    }
 
     CheckTable(L"os get Caption,BuildNumber", Os, ARRAYSIZE(Os), NULL);
     CheckTable(L"cpu get Name", Processor, ARRAYSIZE(Processor), NULL);
