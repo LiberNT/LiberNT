@@ -448,6 +448,13 @@ IppMonEndDocPort(HANDLE hPort)
         Port->SubmissionError = ERROR_SUCCESS;
         Port->State = IppPortComplete;
 
+        /* The completion signal removes the job from the queue, so the
+         * temporary document has to be gone first: an observer that sees
+         * the job leave the queue must not find its spool artifact behind.
+         * The close is idempotent and the shared cleanup below becomes a
+         * no-op. */
+        IppMonCloseDocument(Port);
+
         if (!SetJobW(Port->Printer, Port->JobId, 0, NULL, JOB_CONTROL_SENT_TO_PRINTER))
         {
             ReturnError = GetLastError();
