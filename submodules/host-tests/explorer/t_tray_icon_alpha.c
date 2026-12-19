@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
  * PURPOSE:     Verify non-alpha tray icons receive opaque alpha from their mask and existing alpha is preserved
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
