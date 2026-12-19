@@ -33,12 +33,6 @@ EVT_HANDLE WINAPI EvtOpenSession(EVT_LOGIN_CLASS login_class, void *login, DWORD
     return NULL;
 }
 
-EVT_HANDLE WINAPI EvtOpenLog(EVT_HANDLE session, const WCHAR *path, DWORD flags)
-{
-    FIXME("(%p %s %lu) stub\n", session, debugstr_w(path), flags);
-    return NULL;
-}
-
 BOOL WINAPI EvtSetChannelConfigProperty(EVT_HANDLE ChannelConfig,
                                         EVT_CHANNEL_CONFIG_PROPERTY_ID PropertyId,
                                         DWORD Flags,
@@ -76,7 +70,8 @@ struct channel_config
 enum channel_kind
 {
     CHANNEL_ENUM,
-    CHANNEL_CONFIG
+    CHANNEL_CONFIG,
+    CHANNEL_LOG
 };
 
 struct channel_handle
@@ -87,6 +82,7 @@ struct channel_handle
     EVT_HANDLE handle;
     struct channel_path *paths;
     struct channel_config *config;
+    HANDLE log;
 };
 
 static SRWLOCK channel_lock = SRWLOCK_INIT;
@@ -152,6 +148,7 @@ static void release_channel( struct channel_handle *channel )
     struct channel_path *path;
 
     if (InterlockedDecrement( &channel->refs )) return;
+    if (channel->log) CloseEventLog( channel->log );
     if (channel->config) HeapFree( GetProcessHeap(), 0, channel->config );
     while ((path = channel->paths))
     {
@@ -274,10 +271,11 @@ static DWORD read_log_dword( HKEY key, const WCHAR *name, DWORD fallback, DWORD 
 
 static DWORD read_channel_config( HKEY key, const WCHAR *name, struct channel_handle *channel )
 {
-    const DWORD flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
+    DWORD flags = RRF_RT_REG_SZ;
     struct channel_config *config;
     DWORD size, error;
 
+    if (channel->kind == CHANNEL_CONFIG) flags |= RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND;
     error = RegGetValueW( key, NULL, L"File", flags, NULL, NULL, &size );
     if (error) return error;
     if (size > MAXDWORD - sizeof(*config)) return ERROR_INVALID_DATA;
@@ -289,6 +287,7 @@ static DWORD read_channel_config( HKEY key, const WCHAR *name, struct channel_ha
     if (error) return error;
     if (size % sizeof(WCHAR)) return ERROR_INVALID_DATA;
     config->file[size / sizeof(WCHAR)] = 0;
+    if (channel->kind == CHANNEL_LOG) return ERROR_SUCCESS;
 
     if (!wcsicmp( name, L"Security" )) config->isolation = EvtChannelIsolationTypeCustom;
     else if (!wcsicmp( name, L"System" )) config->isolation = EvtChannelIsolationTypeSystem;
@@ -315,25 +314,20 @@ static DWORD validate_channel_path( const WCHAR *path )
     return ERROR_SUCCESS;
 }
 
-EVT_HANDLE WINAPI EvtOpenChannelConfig(EVT_HANDLE session, const WCHAR *path, DWORD flags)
+static EVT_HANDLE open_local_channel( const WCHAR *path, enum channel_kind kind )
 {
     struct channel_handle *channel;
     HKEY root, key;
     DWORD error;
 
-    if (flags || session)
-    {
-        SetLastError( flags ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE );
-        return NULL;
-    }
     error = validate_channel_path( path );
     if (error)
     {
-        if (error == ERROR_EVT_INVALID_CHANNEL_PATH && wcsnlen( path, 512 ) == 512) error = RPC_X_BAD_STUB_DATA;
+        if (kind == CHANNEL_CONFIG && error == ERROR_EVT_INVALID_CHANNEL_PATH && wcsnlen( path, 512 ) == 512) error = RPC_X_BAD_STUB_DATA;
         SetLastError( error );
         return NULL;
     }
-    channel = alloc_channel( CHANNEL_CONFIG );
+    channel = alloc_channel( kind );
     if (!channel) return NULL;
     error = RegOpenKeyExW( HKEY_LOCAL_MACHINE, eventlog, 0, KEY_ENUMERATE_SUB_KEYS, &root );
     if (!error)
@@ -353,7 +347,131 @@ EVT_HANDLE WINAPI EvtOpenChannelConfig(EVT_HANDLE session, const WCHAR *path, DW
         SetLastError( error );
         return NULL;
     }
+    if (kind == CHANNEL_LOG)
+    {
+        channel->log = OpenEventLogW( NULL, path );
+        if (!channel->log)
+        {
+            error = GetLastError();
+            release_channel( channel );
+            SetLastError( error );
+            return NULL;
+        }
+    }
     return register_channel( channel );
+}
+
+EVT_HANDLE WINAPI EvtOpenChannelConfig(EVT_HANDLE session, const WCHAR *path, DWORD flags)
+{
+    if (flags || session)
+    {
+        SetLastError( flags ? ERROR_INVALID_PARAMETER : ERROR_INVALID_HANDLE );
+        return NULL;
+    }
+    return open_local_channel( path, CHANNEL_CONFIG );
+}
+
+EVT_HANDLE WINAPI EvtOpenLog(EVT_HANDLE session, const WCHAR *path, DWORD flags)
+{
+    if (session || !path || flags != EvtOpenChannelPath)
+    {
+        if (session) SetLastError( ERROR_INVALID_HANDLE );
+        else if (path && flags == EvtOpenFilePath) SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+        else SetLastError( ERROR_INVALID_PARAMETER );
+        return NULL;
+    }
+    return open_local_channel( path, CHANNEL_LOG );
+}
+
+static DWORD get_log_file_info( const WCHAR *file, WIN32_FILE_ATTRIBUTE_DATA *data )
+{
+    void *previous;
+    DWORD error = ERROR_SUCCESS;
+    BOOL redirected;
+
+    redirected = Wow64DisableWow64FsRedirection( &previous );
+    if (!GetFileAttributesExW( file, GetFileExInfoStandard, data )) error = GetLastError();
+    if (redirected && !Wow64RevertWow64FsRedirection( previous )) return GetLastError();
+    return error;
+}
+
+static DWORD get_log_property( const struct channel_handle *channel, EVT_LOG_PROPERTY_ID id, EVT_VARIANT *buffer )
+{
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    EVENTLOG_FULL_INFORMATION full;
+    DWORD value, needed, error;
+    FILETIME time;
+
+    if (id <= EvtLogAttributes)
+    {
+        error = get_log_file_info( channel->config->file, &data );
+        if (error) return error;
+    }
+
+    switch (id)
+    {
+    case EvtLogCreationTime:
+    case EvtLogLastAccessTime:
+    case EvtLogLastWriteTime:
+        if (id == EvtLogCreationTime) time = data.ftCreationTime;
+        else if (id == EvtLogLastAccessTime) time = data.ftLastAccessTime;
+        else time = data.ftLastWriteTime;
+        buffer->FileTimeVal = ((ULONGLONG)time.dwHighDateTime << 32) | time.dwLowDateTime;
+        buffer->Type = EvtVarTypeFileTime;
+        break;
+    case EvtLogAttributes:
+        buffer->UInt32Val = data.dwFileAttributes;
+        buffer->Type = EvtVarTypeUInt32;
+        break;
+    case EvtLogFileSize:
+        buffer->UInt64Val = ((ULONGLONG)data.nFileSizeHigh << 32) | data.nFileSizeLow;
+        buffer->Type = EvtVarTypeUInt64;
+        break;
+    case EvtLogNumberOfLogRecords:
+        if (!GetNumberOfEventLogRecords( channel->log, &value )) return GetLastError();
+        buffer->UInt64Val = value;
+        buffer->Type = EvtVarTypeUInt64;
+        break;
+    case EvtLogOldestRecordNumber:
+        if (!GetOldestEventLogRecord( channel->log, &value )) return GetLastError();
+        buffer->UInt64Val = value;
+        buffer->Type = EvtVarTypeUInt64;
+        break;
+    case EvtLogFull:
+        if (!GetEventLogInformation( channel->log, EVENTLOG_FULL_INFO, &full, sizeof(full), &needed )) return GetLastError();
+        buffer->BooleanVal = !!full.dwFull;
+        buffer->Type = EvtVarTypeBoolean;
+        break;
+    default:
+        return ERROR_INVALID_PARAMETER;
+    }
+    buffer->Count = MAXDWORD;
+    return ERROR_SUCCESS;
+}
+
+BOOL WINAPI EvtGetLogInfo(EVT_HANDLE handle, EVT_LOG_PROPERTY_ID id, DWORD size, EVT_VARIANT *buffer, DWORD *used)
+{
+    struct channel_handle *channel;
+    DWORD error;
+
+    if (!used || (size && !buffer) || (!size && buffer))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    channel = acquire_channel( handle, CHANNEL_LOG );
+    if (!channel) return FALSE;
+
+    if (size) memset( buffer, 0, size );
+    *used = 0;
+    if ((unsigned int)id > EvtLogFull) error = ERROR_INVALID_PARAMETER;
+    else if (size < sizeof(*buffer)) error = ERROR_INSUFFICIENT_BUFFER;
+    else error = get_log_property( channel, id, buffer );
+    if (!error || error == ERROR_INSUFFICIENT_BUFFER) *used = sizeof(*buffer);
+
+    release_channel( channel );
+    SetLastError( error );
+    return !error;
 }
 
 static DWORD get_config_property( const struct channel_config *config, EVT_CHANNEL_CONFIG_PROPERTY_ID id,

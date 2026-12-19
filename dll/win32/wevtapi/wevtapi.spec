@@ -10,7 +10,7 @@
 @ stub EvtGetEventInfo
 @ stub EvtGetEventMetadataProperty
 @ stub EvtGetExtendedStatus
-@ stub EvtGetLogInfo
+@ stdcall EvtGetLogInfo(ptr long long ptr ptr)
 @ stub EvtGetObjectArrayProperty
 @ stub EvtGetObjectArraySize
 @ stub EvtGetPublisherMetadataProperty
