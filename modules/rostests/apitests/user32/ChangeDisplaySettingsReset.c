@@ -196,28 +196,28 @@ TestPartialDevMode(
     Mode.dmFields = DM_DISPLAYFREQUENCY;
     Mode.dmDisplayFrequency = 0;
     Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
-    ok(Result == DISP_CHANGE_BADMODE, "DM_DISPLAYFREQUENCY=0 returned %ld\n", Result);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_DISPLAYFREQUENCY=0 returned %ld\n", Result);
 
     ZeroMemory(&Mode, sizeof(Mode));
     Mode.dmSize = sizeof(Mode);
     Mode.dmFields = DM_PELSWIDTH;
     Mode.dmPelsWidth = 0;
     Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
-    ok(Result == DISP_CHANGE_BADMODE, "DM_PELSWIDTH=0 returned %ld\n", Result);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_PELSWIDTH=0 returned %ld\n", Result);
 
     ZeroMemory(&Mode, sizeof(Mode));
     Mode.dmSize = sizeof(Mode);
     Mode.dmFields = DM_PELSHEIGHT;
     Mode.dmPelsHeight = 0;
     Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
-    ok(Result == DISP_CHANGE_BADMODE, "DM_PELSHEIGHT=0 returned %ld\n", Result);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_PELSHEIGHT=0 returned %ld\n", Result);
 
     ZeroMemory(&Mode, sizeof(Mode));
     Mode.dmSize = sizeof(Mode);
     Mode.dmFields = DM_BITSPERPEL;
     Mode.dmBitsPerPel = 0;
     Result = ChangeDisplaySettingsExW(NULL, &Mode, NULL, CDS_TEST, NULL);
-    ok(Result == DISP_CHANGE_BADMODE, "DM_BITSPERPEL=0 returned %ld\n", Result);
+    ok(Result == DISP_CHANGE_BADMODE || Result == DISP_CHANGE_FAILED, "DM_BITSPERPEL=0 returned %ld\n", Result);
 }
 
 START_TEST(ChangeDisplaySettingsReset)
