@@ -473,7 +473,9 @@ static int output_table( IEnumWbemClassObject *result, const WCHAR *proplist )
         if (!count) break;
         for (i = 0; i < columns; i++)
         {
-            widths[i] = max( widths[i], wcslen( column_value( obj, names[i], &v ) ) );
+            ULONG width = wcslen( column_value( obj, names[i], &v ) );
+
+            widths[i] = max( widths[i], width );
             VariantClear( &v );
         }
         IWbemClassObject_Release( obj );
