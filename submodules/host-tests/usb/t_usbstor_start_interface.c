@@ -1,14 +1,9 @@
-# PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Check that the USB storage driver starts a device only from an interface its configuration holds
-# COPYRIGHT:   Copyright 2026 LiberNT
-import argparse
-from pathlib import Path
-import re
-import subprocess
-import tempfile
-
-PREFIX = r'''
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Check that the USB storage driver starts a device only from an interface its configuration holds
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -74,9 +69,10 @@ static NTSTATUS USBSTOR_SelectConfigurationAndInterface(PDEVICE_OBJECT d, PFDO_D
 static NTSTATUS USBSTOR_GetPipeHandles(PFDO_DEVICE_EXTENSION e) { return STATUS_SUCCESS; }
 static NTSTATUS USBSTOR_GetMaxLUN(PDEVICE_OBJECT d, PFDO_DEVICE_EXTENSION e) { e->MaxLUN = 1; return STATUS_SUCCESS; }
 static NTSTATUS USBSTOR_CreatePDO(PDEVICE_OBJECT d, UCHAR i) { return STATUS_SUCCESS; }
-'''
 
-MAIN = r'''
+#include "usbstor_start_interface_code.h"
+#include "usbstor_start_device_code.h"
+
 /* The descriptor ends where the page ends, and the next page cannot be touched */
 static PUCHAR Place(const UCHAR *Bytes, size_t Size)
 {
@@ -155,28 +151,3 @@ int main(void)
     printf("%d cases, %d failed\n", Cases, Failures);
     return Failures != 0;
 }
-'''
-
-
-def function(source, name, kind):
-    match = re.search(r'\n' + kind + name + r'\(', source)
-    if not match:
-        raise SystemExit(f'{name} not found')
-    start = match.start() + 1
-    end = source.index('\n}\n', start) + 3
-    return source[start:end]
-
-
-parser = argparse.ArgumentParser()
-parser.add_argument('--root', required=True)
-parser.add_argument('--cc', required=True)
-args = parser.parse_args()
-root = Path(args.root)
-scan = function((root / 'drivers/usb/usbstor/descriptor.c').read_text(), 'USBSTOR_ScanConfigurationDescriptor', r'NTSTATUS\nNTAPI\n')
-start = function((root / 'drivers/usb/usbstor/fdo.c').read_text(), 'USBSTOR_FdoHandleStartDevice', r'NTSTATUS\n')
-
-with tempfile.TemporaryDirectory() as work:
-    work = Path(work)
-    (work / 'test.c').write_text(PREFIX + scan + start + MAIN)
-    subprocess.run([args.cc, '-std=gnu11', '-O1', '-g', '-w', '-o', str(work / 'test'), str(work / 'test.c')], check=True)
-    raise SystemExit(subprocess.run([str(work / 'test')]).returncode)

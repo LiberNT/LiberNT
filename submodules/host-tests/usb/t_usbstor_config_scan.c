@@ -1,14 +1,9 @@
-# PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Check that the USB storage driver reads a configuration descriptor only inside its total length
-# COPYRIGHT:   Copyright 2026 LiberNT
-import argparse
-from pathlib import Path
-import re
-import subprocess
-import tempfile
-
-PREFIX = r'''
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Check that the USB storage driver reads a configuration descriptor only inside its total length
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -50,9 +45,14 @@ typedef struct { UCHAR bLength, bDescriptorType, bEndpointAddress, bmAttributes;
 #pragma pack(pop)
 static void Fail(const char *Why) { printf("  %s\n", Why); fflush(stdout); _exit(1); }
 static int Steps;
-'''
 
-MAIN = r'''
+static void Step(void) { if (++Steps > 64) Fail("the scan never ends"); }
+#undef USB_INTERFACE_DESCRIPTOR_TYPE
+#define USB_INTERFACE_DESCRIPTOR_TYPE (Step(), 4)
+#include "usbstor_config_scan_code.h"
+#undef USB_INTERFACE_DESCRIPTOR_TYPE
+#define USB_INTERFACE_DESCRIPTOR_TYPE 4
+
 /* The descriptor ends where the page ends, and the next page cannot be touched */
 static PUCHAR Place(const UCHAR *Bytes, size_t Size)
 {
@@ -155,30 +155,3 @@ int main(void)
     printf("%d cases, %d failed\n", Cases, Failures);
     return Failures != 0;
 }
-'''
-
-
-def function(source, name):
-    match = re.search(r'\nNTSTATUS\nNTAPI\n' + name + r'\(', source)
-    if not match:
-        raise SystemExit(f'{name} not found')
-    start = match.start() + 1
-    end = source.index('\n}\n', start) + 3
-    return source[start:end]
-
-
-parser = argparse.ArgumentParser()
-parser.add_argument('--root', required=True)
-parser.add_argument('--cc', required=True)
-args = parser.parse_args()
-source = (Path(args.root) / 'drivers/usb/usbstor/descriptor.c').read_text()
-scan = function(source, 'USBSTOR_ScanConfigurationDescriptor')
-# Each step of the scan reads the type of a descriptor: a scan that does not move ends the case instead of the test
-scan = scan.replace('CurrentDescriptor->bDescriptorType == USB_INTERFACE_DESCRIPTOR_TYPE',
-                    '(++Steps > 64 ? (Fail("the scan never ends"), 0) : CurrentDescriptor->bDescriptorType) == USB_INTERFACE_DESCRIPTOR_TYPE', 1)
-
-with tempfile.TemporaryDirectory() as work:
-    work = Path(work)
-    (work / 'test.c').write_text(PREFIX + scan + MAIN)
-    subprocess.run([args.cc, '-std=gnu11', '-O1', '-g', '-w', '-o', str(work / 'test'), str(work / 'test.c')], check=True)
-    raise SystemExit(subprocess.run([str(work / 'test')]).returncode)
