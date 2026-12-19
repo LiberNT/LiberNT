@@ -48,11 +48,24 @@ static VOID
 CheckNoAccessCpl(VOID)
 {
     WCHAR Path[MAX_PATH];
+    DWORD Attributes, Error;
+    HRESULT hr;
     UINT Length = GetSystemDirectoryW(Path, _countof(Path));
 
-    ok(Length != 0 && Length < _countof(Path), "GetSystemDirectory failed, error %lu\n", GetLastError());
-    StringCchCatW(Path, _countof(Path), L"\\access.cpl");
-    ok(GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES, "%ls is installed\n", Path);
+    ok(Length != 0 && Length < _countof(Path), "GetSystemDirectoryW returned %u\n", Length);
+    if (!Length || Length >= _countof(Path))
+        return;
+
+    hr = StringCchCatW(Path, _countof(Path), L"\\access.cpl");
+    ok(SUCCEEDED(hr), "Cannot build the access.cpl path, hr %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    Attributes = GetFileAttributesW(Path);
+    Error = GetLastError();
+    ok(Attributes == INVALID_FILE_ATTRIBUTES, "%ls is installed\n", Path);
+    if (Attributes == INVALID_FILE_ATTRIBUTES)
+        ok(Error == ERROR_FILE_NOT_FOUND, "GetFileAttributesW(%ls) failed with error %lu\n", Path, Error);
 }
 
 static VOID
