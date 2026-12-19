@@ -484,7 +484,7 @@ static HRESULT WINAPI Client_get_accDefaultAction(IAccessible *iface,
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pszDefaultAction);
 
     *pszDefaultAction = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (client_is_split_child(This, &varID))
         return acc_load_string(IDS_ACTION_OPEN, pszDefaultAction);
 #endif
@@ -595,7 +595,7 @@ static HRESULT WINAPI Client_accDoDefaultAction(IAccessible *iface, VARIANT varI
 {
     Client *This = impl_from_Client(iface);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (client_is_split_child(This, &varID))
     {
         BUTTON_SPLITINFO info = {BCSIF_STYLE};
@@ -1122,7 +1122,7 @@ static HRESULT static_proxy_state(Client *client, VARIANT id, VARIANT *state)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT button_get_default_action(Client *client, BSTR *action)
 {
     LONG style = GetWindowLongW(client->hwnd, GWL_STYLE) & BS_TYPEMASK;
@@ -1189,7 +1189,7 @@ static const win_class_vtbl button_proxy_vtbl =
 {
     .get_state = button_proxy_state,
     .get_role = button_proxy_role,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     .get_default_action = button_get_default_action,
     .do_default_action = button_do_default_action,
 #endif
@@ -1199,7 +1199,7 @@ static const win_class_vtbl static_proxy_vtbl =
 {
     .get_state = static_proxy_state,
     .get_role = static_proxy_role,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     .do_default_action = static_do_default_action,
 #endif
 };
