@@ -275,7 +275,7 @@ static INT_PTR security_on_destroy(secdlg_data * sd)
     free(sd->zone_attr);
     free(sd->zones);
     /* the zones listview is not share-styled, so it owns the image list and destroys it */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (sd->himages) {
         SendMessageW(sd->hlv, LVM_SETIMAGELIST, LVSIL_NORMAL, 0);
         ImageList_Destroy(sd->himages);

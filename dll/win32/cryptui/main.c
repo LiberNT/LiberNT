@@ -791,13 +791,13 @@ static INT_PTR CALLBACK cert_mgr_advanced_dlg_proc(HWND hwnd, UINT msg,
         {
         case IDOK:
             save_cert_mgr_usages(hwnd);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             ImageList_Destroy((HIMAGELIST)GetWindowLongPtrW(hwnd, DWLP_USER));
 #endif
             EndDialog(hwnd, IDOK);
             break;
         case IDCANCEL:
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             ImageList_Destroy((HIMAGELIST)GetWindowLongPtrW(hwnd, DWLP_USER));
 #endif
             EndDialog(hwnd, IDCANCEL);
@@ -1285,7 +1285,7 @@ static INT_PTR CALLBACK cert_mgr_dlg_proc(HWND hwnd, UINT msg, WPARAM wp,
             free_certs(GetDlgItem(hwnd, IDC_MGR_CERTS));
             close_stores(GetDlgItem(hwnd, IDC_MGR_STORES));
             data = (struct CertMgrData *)GetWindowLongPtrW(hwnd, DWLP_USER);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             ImageList_Destroy(data->imageList);
 #endif
             free(data);
@@ -3732,7 +3732,7 @@ static UINT CALLBACK cert_properties_general_callback(HWND hwnd, UINT msg,
         data = (struct edit_cert_data *)GetWindowLongPtrW(hwnd, DWLP_USER);
         if (data)
         {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             ImageList_Destroy(data->imageList);
 #endif
             free(data);
@@ -7353,7 +7353,7 @@ static INT_PTR CALLBACK select_cert_dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPA
             }
             *data->cert = CertDuplicateCertificateContext(cert);
             free_certs(GetDlgItem(hwnd, IDC_SELECT_CERTS));
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             ImageList_Destroy(data->imageList);
 #endif
             free(data);
@@ -7363,7 +7363,7 @@ static INT_PTR CALLBACK select_cert_dlg_proc(HWND hwnd, UINT msg, WPARAM wp, LPA
         case IDCANCEL:
             data = (struct SelectCertData *)GetWindowLongPtrW(hwnd, DWLP_USER);
             free_certs(GetDlgItem(hwnd, IDC_SELECT_CERTS));
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             ImageList_Destroy(data->imageList);
 #endif
             free(data);
