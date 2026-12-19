@@ -115,25 +115,40 @@ BOOL SessionStateUserSid(DWORD session, BYTE *sid);
 
 @implementation@
 
+static int Checks, Failures;
+static void Check(int passed, const char *what)
+{
+    Checks++;
+    if (passed)
+        return;
+    Failures++;
+    printf("FAIL %s\n", what);
+}
+
 int main(void)
 {
     BYTE sid[SECURITY_MAX_SID_SIZE];
+    BOOL found;
 
     Owner = &ServiceSid;
+    Queries = 0;
     memset(sid, 0, sizeof(sid));
-    if (SessionStateUserSid(2, sid) || Queries)
-    {
-        printf("FAIL the RDP server takes the user of a session from a pipe that a service made\n");
-        return 1;
-    }
-    assert(sid[0] == 0);
+    found = SessionStateUserSid(2, sid);
+    Check(!found, "the RDP server takes the user of a session from a pipe that a service made");
+    Check(Queries == 0, "the RDP server asks a pipe that a service made for the user of a session");
+    Check(sid[0] == 0, "the RDP server copies a user from a pipe that a service made");
     Owner = NULL;
-    assert(!SessionStateUserSid(2, sid));
-    assert(Queries == 0);
+    Queries = 0;
+    found = SessionStateUserSid(2, sid);
+    Check(!found, "the RDP server takes the user of a session from a pipe with no owner");
+    Check(Queries == 0, "the RDP server asks a pipe with no owner for the user of a session");
     Owner = &SystemSid;
-    assert(SessionStateUserSid(2, sid));
-    assert(Queries == 1);
-    assert(sid[0] == 0x55);
-    printf("session state client: only a pipe owned by SYSTEM is asked for the user of a session\n");
-    return 0;
+    Queries = 0;
+    memset(sid, 0, sizeof(sid));
+    found = SessionStateUserSid(2, sid);
+    Check(found, "the RDP server does not take the user of a session from a pipe that SYSTEM made");
+    Check(Queries == 1, "the RDP server does not ask a pipe that SYSTEM made once");
+    Check(sid[0] == 0x55, "the RDP server does not copy the user that SYSTEM's pipe returned");
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
 }

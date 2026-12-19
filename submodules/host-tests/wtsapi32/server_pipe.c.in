@@ -115,51 +115,41 @@ static BOOL ReadFile(HANDLE pipe, void *buffer, DWORD size, DWORD *done, void *o
 
 @implementation@
 
-static int Run(PSID owner, BOOL expected)
+static int Checks, Failures;
+static void Check(int passed, const char *what, const char *who)
+{
+    Checks++;
+    if (passed)
+        return;
+    Failures++;
+    printf("FAIL %s %s\n", what, who);
+}
+
+static void Run(PSID owner, BOOL expected)
 {
     SESSION_CONTROL_MESSAGE control = { 1 };
     SESSION_STATE_MESSAGE state = { 4 };
-    const char *who = owner == &SystemSid ? "SYSTEM" : "a service account";
-    int failed = 0;
+    const char *who = owner == &SystemSid ? "with a pipe in session 0 made by SYSTEM" : "with a pipe in session 0 made by a service account";
     BOOL done;
 
     Owner = owner;
     Writes = 0;
     control.Password[0] = 'p';
     done = wts_session_control(&control);
-    if (done != expected || Writes != (expected ? 1 : 0))
-    {
-        printf("FAIL the session control request %s a pipe in session 0 made by %s\n",
-               Writes ? "was sent to" : "was not sent to", who);
-        failed = 1;
-    }
-    if (control.Password[0])
-    {
-        printf("FAIL the password stays in the message after the call\n");
-        failed = 1;
-    }
+    Check(done == expected, "the session control call returns the wrong result", who);
+    Check(Writes == (expected ? 1 : 0), "the session control request goes to the wrong pipe", who);
+    Check(!control.Password[0], "the password stays in the message after the call", who);
     Writes = 0;
     done = wts_session_state_call(&state);
-    if (done != expected || Writes != (expected ? 1 : 0))
-    {
-        printf("FAIL the session state query %s a pipe in session 0 made by %s\n",
-               Writes ? "was sent to" : "was not sent to", who);
-        failed = 1;
-    }
-    return failed;
+    Check(done == expected, "the session state call returns the wrong result", who);
+    Check(Writes == (expected ? 1 : 0), "the session state query goes to the wrong pipe", who);
 }
 
 int main(void)
 {
-    int failed = 0;
-    failed |= Run(&ServiceSid, FALSE);
-    failed |= Run(&SystemSid, TRUE);
-    if (BadLevel)
-    {
-        printf("FAIL the pipes are opened with impersonation level 0x%x, not identification\n",
-               OpenFlags & SECURITY_LEVEL_MASK);
-        failed = 1;
-    }
-    if (!failed) printf("wtsapi32: only a SYSTEM pipe gets the request, at identification level\n");
-    return failed;
+    Run(&ServiceSid, FALSE);
+    Run(&SystemSid, TRUE);
+    Check(!BadLevel, "the pipes are not opened at identification level", "");
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
 }

@@ -117,24 +117,39 @@ static BOOL ReadFile(HANDLE pipe, void *buffer, DWORD size, DWORD *done, void *o
 
 @implementation@
 
+static int Checks, Failures;
+static void Check(int passed, const char *what)
+{
+    Checks++;
+    if (passed)
+        return;
+    Failures++;
+    printf("FAIL %s\n", what);
+}
+
 int main(void)
 {
     SESSION_STATE_MESSAGE message;
+    BOOL found;
 
     OwnerRid = SECURITY_LOCAL_SERVICE_RID;
-    if (GetSessionCounters(&message) || Queries)
-    {
-        printf("FAIL winsta takes the session counters from a pipe that a service made\n");
-        return 1;
-    }
+    Queries = 0;
+    found = GetSessionCounters(&message);
+    Check(!found, "winsta takes the session counters from a pipe that a service made");
+    Check(Queries == 0, "winsta asks a pipe that a service made for the session counters");
     OwnerRid = 0;
-    assert(!GetSessionCounters(&message));
-    assert(Queries == 0);
+    Queries = 0;
+    found = GetSessionCounters(&message);
+    Check(!found, "winsta takes the session counters from a pipe whose owner is not SYSTEM");
+    Check(Queries == 0, "winsta asks a pipe whose owner is not SYSTEM for the session counters");
     OwnerRid = SECURITY_LOCAL_SYSTEM_RID;
-    assert(GetSessionCounters(&message));
-    assert(Queries == 1);
-    assert(message.Total == 4);
-    assert(Sids == 0);
-    printf("session state client: winsta asks only a pipe owned by SYSTEM for the counters\n");
-    return 0;
+    Queries = 0;
+    memset(&message, 0, sizeof(message));
+    found = GetSessionCounters(&message);
+    Check(found, "winsta does not take the session counters from a pipe that SYSTEM made");
+    Check(Queries == 1, "winsta does not ask a pipe that SYSTEM made once");
+    Check(message.Total == 4, "winsta does not return the counters that SYSTEM's pipe sent");
+    Check(Sids == 0, "winsta leaks a SID");
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
 }
