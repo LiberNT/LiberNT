@@ -14,6 +14,8 @@ SKIPLIST GlobalJobList;
 /* FIXME: IDs are handed out atomically, but the reserve-then-insert window and GlobalJobList itself stay unserialised; localspl has no critical section. */
 static DWORD _dwLastJobID;
 
+static VOID _DeleteJobFiles(DWORD dwJobID);
+
 // Local Constants
 static DWORD dwJobInfo1Offsets[] = {
     FIELD_OFFSET(JOB_INFO_1W, pPrinterName),
@@ -155,13 +157,18 @@ GetJobFilePath(PCWSTR pwszExtension, DWORD dwJobID, PWSTR pwszOutput)
 BOOL
 InitializeGlobalJobList(void)
 {
-    const WCHAR wszPath[] = L"\\?????.SHD";
-    const DWORD cchPath = _countof(wszPath) - 1;
+    const WCHAR wszShdPath[] = L"\\?????.SHD";
+    const WCHAR wszSplPath[] = L"\\?????.SPL";
+    const DWORD cchPath = _countof(wszShdPath) - 1;
 
-    DWORD dwErrorCode;
+    DWORD dwErrorCode = ERROR_SUCCESS;
     DWORD dwJobID;
-    HANDLE hFind;
+    DWORD cJobs = 0;
+    DWORD cAllocated = 0;
+    DWORD i;
+    HANDLE hFind = INVALID_HANDLE_VALUE;
     PLOCAL_JOB pJob = NULL;
+    PLOCAL_JOB* ppJobs = NULL;
     PWSTR p;
     WCHAR wszFullPath[MAX_PATH];
     WIN32_FIND_DATAW FindData;
@@ -175,71 +182,167 @@ InitializeGlobalJobList(void)
     // We will search it by Job ID (supply a pointer to a DWORD in LookupElementSkiplist).
     InitializeSkiplist(&GlobalJobList, DllAllocSplMem, _GlobalJobListCompareRoutine, (PSKIPLIST_FREE_ROUTINE)DllFreeSplMem);
 
-    // Construct the full path search pattern.
+    /* A partially spooled job cannot be continued after a service restart: its
+     * client-side document handle is gone with the old spooler. Such jobs often
+     * have no shadow file yet, so reclaim every orphaned spool file before
+     * loading the completely submitted jobs. */
     CopyMemory(wszFullPath, wszJobDirectory, cchJobDirectory * sizeof(WCHAR));
-    CopyMemory(&wszFullPath[cchJobDirectory], wszPath, (cchPath + 1) * sizeof(WCHAR));
+    CopyMemory(&wszFullPath[cchJobDirectory], wszSplPath, (cchPath + 1) * sizeof(WCHAR));
 
-    // Use the search pattern to look for unfinished jobs serialized in shadow files (.SHD)
     hFind = FindFirstFileW(wszFullPath, &FindData);
-    if (hFind == INVALID_HANDLE_VALUE)
+    if (hFind != INVALID_HANDLE_VALUE)
     {
-        // No unfinished jobs found.
-        dwErrorCode = ERROR_SUCCESS;
-        goto Cleanup;
+        do
+        {
+            if (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                continue;
+
+            dwJobID = wcstoul(FindData.cFileName, &p, 10);
+            if (!IS_VALID_JOB_ID(dwJobID) || _wcsicmp(p, L".SPL") != 0)
+                continue;
+
+            GetJobFilePath(L"SHD", dwJobID, wszFullPath);
+            if (GetFileAttributesW(wszFullPath) == INVALID_FILE_ATTRIBUTES)
+            {
+                wcscpy(wcsrchr(wszFullPath, L'.'), L".SPL");
+                DeleteFileW(wszFullPath);
+            }
+        } while (FindNextFileW(hFind, &FindData));
+        FindClose(hFind);
+        hFind = INVALID_HANDLE_VALUE;
     }
 
-    do
+    // Construct the full path search pattern.
+    CopyMemory(wszFullPath, wszJobDirectory, cchJobDirectory * sizeof(WCHAR));
+    CopyMemory(&wszFullPath[cchJobDirectory], wszShdPath, (cchPath + 1) * sizeof(WCHAR));
+
+    // Use the search pattern to look for completely submitted jobs serialized in shadow files (.SHD)
+    hFind = FindFirstFileW(wszFullPath, &FindData);
+    if (hFind != INVALID_HANDLE_VALUE)
     {
-        // Skip possible subdirectories.
-        if (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
-            continue;
-
-        // Extract the Job ID and verify the file name format at the same time.
-        // This includes all valid names (like "00005.SHD") and excludes invalid ones (like "10ABC.SHD").
-        dwJobID = wcstoul(FindData.cFileName, &p, 10);
-        if (!IS_VALID_JOB_ID(dwJobID))
-            continue;
-
-        if (_wcsicmp(p, L".SHD") != 0)
-            continue;
-
-        // This shadow file has a valid name. Construct the full path and try to load it.
-        GetJobFilePath(L"SHD", dwJobID, wszFullPath);
-        pJob = ReadJobShadowFile(wszFullPath);
-        if (!pJob)
-            continue;
-
-        EnterCriticalSection(&PrinterListLock);
-
-        // Add it to the Global Job List.
-        if (!InsertElementSkiplist(&GlobalJobList, pJob))
+        do
         {
-            dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
-            ERR("InsertElementSkiplist failed for job %lu for the GlobalJobList!\n", pJob->dwJobID);
+            DWORD dwStatus;
+
+            // Skip possible subdirectories.
+            if (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                continue;
+
+            // Extract the Job ID and verify the file name format at the same time.
+            // This includes all valid names (like "00005.SHD") and excludes invalid ones (like "10ABC.SHD").
+            dwJobID = wcstoul(FindData.cFileName, &p, 10);
+            if (!IS_VALID_JOB_ID(dwJobID))
+                continue;
+
+            if (_wcsicmp(p, L".SHD") != 0)
+                continue;
+
+            // This shadow file has a valid name. Construct the full path and try to load it.
+            GetJobFilePath(L"SHD", dwJobID, wszFullPath);
+            pJob = ReadJobShadowFile(wszFullPath);
+            if (!pJob)
+                continue;
+
+            dwStatus = pJob->dwStatus;
+            if ((dwStatus & JOB_STATUS_SPOOLING) ||
+                (dwStatus & (JOB_STATUS_DELETING | JOB_STATUS_DELETED | JOB_STATUS_PRINTED | JOB_STATUS_COMPLETE)))
+            {
+                _DeleteJobFiles(dwJobID);
+                ReleaseJob(pJob);
+                pJob = NULL;
+                continue;
+            }
+
+            EnterCriticalSection(&PrinterListLock);
+
+            // Add it to the Global Job List.
+            if (!InsertElementSkiplist(&GlobalJobList, pJob))
+            {
+                dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+                ERR("InsertElementSkiplist failed for job %lu for the GlobalJobList!\n", pJob->dwJobID);
+                LeaveCriticalSection(&PrinterListLock);
+                goto Cleanup;
+            }
+
+            // Add it to the Printer's Job List.
+            if (!InsertElementSkiplist(&pJob->pPrinter->JobList, pJob))
+            {
+                dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+                ERR("InsertElementSkiplist failed for job %lu for the Printer's Job List!\n", pJob->dwJobID);
+                DeleteElementSkiplist(&GlobalJobList, pJob);
+                LeaveCriticalSection(&PrinterListLock);
+                goto Cleanup;
+            }
+
+            // Membership in the two job lists owns one reference. The reference
+            // owned by the caller of ReadJobShadowFile moves to the startup array.
+            ReferenceJob(pJob);
+            pJob->bInJobLists = TRUE;
             LeaveCriticalSection(&PrinterListLock);
-            goto Cleanup;
+
+            if (cJobs == cAllocated)
+            {
+                DWORD cNewAllocated = cAllocated ? cAllocated * 2 : 8;
+                PLOCAL_JOB* ppNewJobs;
+
+                ppNewJobs = ReallocSplMem(ppJobs, cAllocated * sizeof(*ppJobs),
+                                          cNewAllocated * sizeof(*ppJobs));
+                if (!ppNewJobs)
+                {
+                    dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+                    goto Cleanup;
+                }
+                ppJobs = ppNewJobs;
+                cAllocated = cNewAllocated;
+            }
+
+            ppJobs[cJobs++] = pJob;
+            pJob = NULL;
+        } while (FindNextFileW(hFind, &FindData));
+
+        FindClose(hFind);
+        hFind = INVALID_HANDLE_VALUE;
+    }
+
+    for (i = 0; i < cJobs; i++)
+    {
+        DWORD dwStatus;
+        DWORD dwScheduleError;
+
+        pJob = ppJobs[i];
+        ppJobs[i] = NULL;
+        dwStatus = InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0);
+
+        if (dwStatus & JOB_STATUS_PRINTING)
+        {
+            InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PRINTING);
+            InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_RESTART);
+            PersistJobShadowFile(pJob);
+            dwStatus = InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0);
         }
 
-        // Add it to the Printer's Job List.
-        if (!InsertElementSkiplist(&pJob->pPrinter->JobList, pJob))
+        if (!(dwStatus & JOB_STATUS_ERROR) || (dwStatus & JOB_STATUS_RESTART))
         {
-            dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
-            ERR("InsertElementSkiplist failed for job %lu for the Printer's Job List!\n", pJob->dwJobID);
-            DeleteElementSkiplist(&GlobalJobList, pJob);
-            LeaveCriticalSection(&PrinterListLock);
-            goto Cleanup;
+            dwScheduleError = ScheduleSpooledJob(pJob);
+            if (dwScheduleError != ERROR_SUCCESS)
+            {
+                EnterCriticalSection(&PrinterListLock);
+                if (pJob->bInJobLists)
+                {
+                    InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
+                    LeaveCriticalSection(&PrinterListLock);
+                    PersistJobShadowFile(pJob);
+                }
+                else
+                {
+                    LeaveCriticalSection(&PrinterListLock);
+                }
+            }
         }
-
-        // Membership in the two job lists owns one reference. The reference
-        // owned by the caller of ReadJobShadowFile is released below.
-        ReferenceJob(pJob);
-        pJob->bInJobLists = TRUE;
-        LeaveCriticalSection(&PrinterListLock);
 
         ReleaseJob(pJob);
         pJob = NULL;
     }
-    while (FindNextFileW(hFind, &FindData));
 
     dwErrorCode = ERROR_SUCCESS;
 
@@ -247,8 +350,17 @@ Cleanup:
     if (pJob)
         ReleaseJob(pJob);
 
-    // Outside the loop
-    if (hFind)
+    if (ppJobs)
+    {
+        for (i = 0; i < cJobs; i++)
+        {
+            if (ppJobs[i])
+                ReleaseJob(ppJobs[i]);
+        }
+        DllFreeSplMem(ppJobs);
+    }
+
+    if (hFind != INVALID_HANDLE_VALUE)
         FindClose(hFind);
 
     SetLastError(dwErrorCode);
@@ -1057,7 +1169,6 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
     PLOCAL_HANDLE pHandle;
     PLOCAL_JOB pJob = NULL;
     PLOCAL_PRINTER_HANDLE pPrinterHandle;
-    WCHAR wszFullPath[MAX_PATH];
 
     TRACE("LocalSetJob(%p, %lu, %lu, %p, %lu)\n", hPrinter, JobId, Level, pJobInfo, Command);
 
@@ -1097,14 +1208,6 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
 
     if (Level == 1 || Level == 2)
         NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, dwFields);
-
-    // If we do spooled printing, the job information is written down into a shadow file.
-    if (!(pPrinterHandle->pPrinter->dwAttributes & PRINTER_ATTRIBUTE_DIRECT))
-    {
-        // Write the job data into the shadow file.
-        GetJobFilePath(L"SHD", JobId, wszFullPath);
-        WriteJobShadowFile(wszFullPath, pJob);
-    }
 
     // Perform an additional command if desired.
     if (Command)
@@ -1177,6 +1280,9 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
             ERR("Unimplemented SetJob Command: %lu!\n", Command);
         }
     }
+
+    if (pJob->bInJobLists)
+        PersistJobShadowFile(pJob);
 
 Cleanup:
     if (bLockHeld)
@@ -1528,6 +1634,7 @@ ReadJobShadowFile(PCWSTR pwszFilePath)
     pJob->dwJobID = pShadowFile->dwJobID;
     pJob->dwPriority = pShadowFile->dwPriority;
     pJob->dwStartTime = pShadowFile->dwStartTime;
+    pJob->dwStatus = pShadowFile->wStatus;
     pJob->dwTotalPages = pShadowFile->dwTotalPages;
     pJob->dwUntilTime = pShadowFile->dwUntilTime;
     pJob->pPrinter = pPrinter;
@@ -1634,6 +1741,7 @@ WriteJobShadowFile(PWSTR pwszFilePath, const PLOCAL_JOB pJob)
     // Copy the values.
     pShadowFile->dwJobID = pJob->dwJobID;
     pShadowFile->dwPriority = pJob->dwPriority;
+    pShadowFile->wStatus = (WORD)InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0);
     pShadowFile->dwStartTime = pJob->dwStartTime;
     pShadowFile->dwTotalPages = pJob->dwTotalPages;
     pShadowFile->dwUntilTime = pJob->dwUntilTime;
@@ -1723,6 +1831,18 @@ Cleanup:
         CloseHandle(hSPLFile);
 
     return bReturnValue;
+}
+
+VOID
+PersistJobShadowFile(PLOCAL_JOB pJob)
+{
+    WCHAR wszFullPath[MAX_PATH];
+
+    if (pJob->pPrinter->dwAttributes & PRINTER_ATTRIBUTE_DIRECT)
+        return;
+
+    GetJobFilePath(L"SHD", pJob->dwJobID, wszFullPath);
+    WriteJobShadowFile(wszFullPath, pJob);
 }
 
 static VOID

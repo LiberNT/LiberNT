@@ -32,6 +32,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     DWORD cchPortName;
     DWORD cchPrinterName;
     DWORD dwErrorCode;
+    BOOL bPersistError = FALSE;
     HANDLE hPrintProcessor = NULL;
     PLOCAL_PRINT_PROCESSOR pPrintProcessor = pJob->pPrintProcessor;
     PRINTPROCESSOROPENDATA OpenData;
@@ -128,6 +129,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 
     // Printing starts here.
     InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PRINTING);
+    PersistJobShadowFile(pJob);
     NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
 
     // Print the document. The port monitor may complete and remove the job
@@ -148,8 +150,11 @@ PrintingThreadProc(PLOCAL_JOB pJob)
             {
                 InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PRINTING);
                 InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_ERROR);
+                bPersistError = TRUE;
             }
             LeaveCriticalSection(&PrinterListLock);
+            if (bPersistError)
+                PersistJobShadowFile(pJob);
         }
 
         goto Cleanup;
