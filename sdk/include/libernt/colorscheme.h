@@ -91,11 +91,36 @@ DwmSettingsNotifyThemeChange(void)
         SendMessageTimeoutW(Dwm, WM_THEMECHANGED, 0, 0, SMTO_ABORTIFHUNG, 2000, NULL);
 }
 
+/* Every program keeps its old mode until it gets WM_SETTINGCHANGE, and SendNotifyMessage refuses messages with a pointer.
+   A program that does not answer holds the caller up, so a window gets at most DWM_BROADCAST_WINDOW_MS, and the whole
+   broadcast at most DWM_BROADCAST_TOTAL_MS: windows that are still busy then keep their old mode. */
+#define DWM_BROADCAST_WINDOW_MS 500
+#define DWM_BROADCAST_TOTAL_MS  2000
+
+static __inline BOOL CALLBACK
+DwmSettingsTellWindow(HWND Window, LPARAM Deadline)
+{
+    const ULONGLONG Now = GetTickCount64();
+    DWORD_PTR Result;
+    DWORD Wait;
+
+    if (Now >= *(const ULONGLONG *)Deadline)
+        return FALSE;
+    Wait = (DWORD)(*(const ULONGLONG *)Deadline - Now);
+    if (Wait > DWM_BROADCAST_WINDOW_MS)
+        Wait = DWM_BROADCAST_WINDOW_MS;
+    if (SendMessageTimeoutW(Window, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, Wait, &Result))
+    {
+        SendMessageTimeoutW(Window, WM_SETTINGCHANGE, 0, (LPARAM)REACTOS_DWM_SETTINGS_KEY, SMTO_ABORTIFHUNG, Wait,
+                            &Result);
+    }
+    return TRUE;
+}
+
 static __inline void
 DwmSettingsBroadcastColorScheme(void)
 {
-    /* SendNotifyMessage refuses messages with a pointer, and every process keeps its old mode until it gets this one */
-    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, 2000, NULL);
-    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)REACTOS_DWM_SETTINGS_KEY, SMTO_ABORTIFHUNG, 2000,
-                        NULL);
+    ULONGLONG Deadline = GetTickCount64() + DWM_BROADCAST_TOTAL_MS;
+
+    EnumWindows(DwmSettingsTellWindow, (LPARAM)&Deadline);
 }

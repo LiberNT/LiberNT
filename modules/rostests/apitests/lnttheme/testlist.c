@@ -22,6 +22,8 @@ extern void func_lntcaptionwidth(void);
 extern void func_lntholdlasts(void);
 extern void func_lntreload(void);
 extern void func_lntscheme(void);
+extern void func_lntschemebusy(void);
+extern void func_lntschemereceiver(void);
 
 const struct test winetest_testlist[] =
 {
@@ -46,5 +48,7 @@ const struct test winetest_testlist[] =
     { "lntholdlasts", func_lntholdlasts },
     { "lntreload", func_lntreload },
     { "lntscheme", func_lntscheme },
+    { "lntschemebusy", func_lntschemebusy },
+    { "lntschemereceiver", func_lntschemereceiver },
     { 0, 0 }
 };
