@@ -76,6 +76,9 @@ struct object_property
     WCHAR *key;
     DWORD value_size;
     void *value;
+#ifdef __REACTOS__
+    BOOL custom;
+#endif
 };
 
 #ifdef __REACTOS__
