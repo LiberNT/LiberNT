@@ -25,6 +25,21 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    runtime_error_mode.c
+    runtime_abort_behavior.c
+    runtime_assert.c
+    runtime_controlfp_secure.c
+    runtime_handler_state.c
+    runtime_terminate.c
+    runtime_purecall.c
+    runtime_terminate_invoke.c
+    runtime_watson.c
+    runtime_se_translator.c
+    runtime_handlers.c
+    runtime_onexit.c
+    runtime_resetstkoflw.c
+    runtime_fpieee.c
+    runtime_fpreset.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
