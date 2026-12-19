@@ -3,6 +3,7 @@
 
 extern void func_ChooseFont(void);
 extern void func_DialogTitle(void);
+extern void func_ExpandIcons(void);
 extern void func_FileNameDialog(void);
 extern void func_PickFolders(void);
 extern void func_SaveExtension(void);
@@ -11,6 +12,7 @@ const struct test winetest_testlist[] =
 {
     { "ChooseFont", func_ChooseFont },
     { "DialogTitle", func_DialogTitle },
+    { "ExpandIcons", func_ExpandIcons },
     { "FileNameDialog", func_FileNameDialog },
     { "PickFolders", func_PickFolders },
     { "SaveExtension", func_SaveExtension },
