@@ -126,7 +126,7 @@ typedef struct FileDialogImpl {
     IShellItem *psi_folder;
 
     HWND dlg_hwnd;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HHOOK key_hook;
 #endif
     IExplorerBrowser *peb;
@@ -704,7 +704,7 @@ static BOOL shell_item_exists(IShellItem* shellitem)
     return result;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void browse_focused_folder(FileDialogImpl *This)
 {
     IShellView *shv;
@@ -761,7 +761,7 @@ static HRESULT on_default_action(FileDialogImpl *This)
         file_count = COMDLG32_SplitFileNames(tmp_files, len, &files, &size_used);
         CoTaskMemFree(tmp_files);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!file_count)
     {
         browse_focused_folder(This);
@@ -2379,7 +2379,7 @@ static LRESULT CALLBACK dropdown_subclass_proc(HWND hwnd, UINT umessage, WPARAM 
     return CallWindowProcW((WNDPROC)GetPropW(hwnd, L"itemdlg_oldwndproc"), hwnd, umessage, wparam, lparam);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LRESULT on_browse_up(FileDialogImpl *This);
 
 static LRESULT CALLBACK itemdlg_msgfilter_proc(int code, WPARAM wparam, LPARAM lparam)
@@ -2422,7 +2422,7 @@ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
 
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LPARAM)This);
     This->dlg_hwnd = hwnd;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SetPropW(hwnd, L"itemdlg_this", This))
         This->key_hook = SetWindowsHookExW(WH_MSGFILTER, itemdlg_msgfilter_proc, NULL, GetCurrentThreadId());
 #endif
@@ -2541,7 +2541,7 @@ static LRESULT on_wm_destroy(FileDialogImpl *This)
 {
     TRACE("%p\n", This);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(This->key_hook)
     {
         UnhookWindowsHookEx(This->key_hook);
