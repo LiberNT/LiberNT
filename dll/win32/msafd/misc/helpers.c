@@ -93,16 +93,16 @@ SockGetTdiName(
 
     /* Loop through each transport until we find one that can satisfy us */
     for (Transport = Transports;
-         *Transports != 0;
+         *Transport != 0;
          Transport += wcslen(Transport) + 1) {
-        TRACE("Transport: %S\n", Transports);
+        TRACE("Transport: %S\n", Transport);
 
         /* See what mapping this Transport supports */
         Status = SockLoadTransportMapping(Transport, &Mapping);
 
         /* Check for error */
         if (Status) {
-            ERR("Can't get mapping for %S\n", Transports);
+            ERR("Can't get mapping for %S\n", Transport);
             HeapFree(GlobalHeap, 0, Transports);
             return Status;
         }
