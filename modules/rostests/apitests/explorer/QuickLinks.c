@@ -25,6 +25,7 @@ struct quick_links
 static HWND QuickLinkPopup;
 static BOOL QuickLinkWin32;
 static BOOL QuickLinkSelected;
+static HWND RunDialog;
 
 static VOID CALLBACK
 QuickLinkEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
@@ -67,22 +68,23 @@ SendKeys(const WORD *Keys, UINT Count)
 }
 
 static HWND
-WaitForQuickLinks(BOOL Selected)
+WaitForShellWindow(HWND *Window, BOOL Selected)
 {
     DWORD Start = GetTickCount();
     MSG Msg;
 
-    while (!QuickLinkPopup || (Selected && QuickLinkWin32 && !QuickLinkSelected))
+    while (!*Window || (Selected && QuickLinkWin32 && !QuickLinkSelected))
     {
         DWORD Elapsed = GetTickCount() - Start;
 
         if (Elapsed >= 10000)
             break;
-        MsgWaitForMultipleObjects(0, NULL, FALSE, 10000 - Elapsed, QS_ALLINPUT);
+        if (MsgWaitForMultipleObjects(0, NULL, FALSE, 10000 - Elapsed, QS_ALLINPUT) != WAIT_OBJECT_0)
+            break;
         while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Msg);
     }
-    return QuickLinkPopup;
+    return *Window;
 }
 
 static VOID
@@ -222,7 +224,7 @@ MenuHasLabel(HMENU Menu, const WCHAR *Expected)
     return FALSE;
 }
 
-static VOID
+static BOOL
 CheckQuickLinks(HWND Popup, const char *How, BOOL FromKeyboard)
 {
     static const WCHAR *Ordered[] =
@@ -268,6 +270,7 @@ CheckQuickLinks(HWND Popup, const char *How, BOOL FromKeyboard)
     }
     if (FromKeyboard)
         ok(!lstrcmpiW(Links.Focused, L"Installed apps"), "%s: \"%ls\" has the focus\n", How, Links.Focused);
+    return FindLink(&Links, L"Run") >= 0;
 }
 
 static BOOL
@@ -318,7 +321,7 @@ OpenQuickLinks(DWORD Process, BOOL (*Trigger)(PVOID), PVOID Context, BOOL Select
     ok(Hook != NULL, "SetWinEventHook failed: %lu\n", GetLastError());
     if (!Hook)
         return NULL;
-    Popup = Trigger(Context) ? WaitForQuickLinks(Selected) : NULL;
+    Popup = Trigger(Context) ? WaitForShellWindow(&QuickLinkPopup, Selected) : NULL;
     UnhookWinEvent(Hook);
     return Popup;
 }
@@ -329,6 +332,56 @@ CloseQuickLinks(VOID)
     static const WORD Escape[] = { VK_ESCAPE };
 
     ok(SendKeys(Escape, ARRAYSIZE(Escape)), "Escape was not sent: %lu\n", GetLastError());
+}
+
+static VOID CALLBACK
+RunDialogEvent(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    WCHAR Class[32], Title[32];
+
+    if (!RunDialog && Object == OBJID_WINDOW && Child == CHILDID_SELF &&
+        GetClassNameW(Window, Class, ARRAYSIZE(Class)) && !lstrcmpW(Class, L"#32770") &&
+        GetWindowTextW(Window, Title, ARRAYSIZE(Title)) && !lstrcmpW(Title, L"Run"))
+    {
+        RunDialog = Window;
+    }
+}
+
+static VOID
+CheckRunLink(HWND Popup, DWORD Process)
+{
+    static const WORD Run[] = { 'R' };
+    HWINEVENTHOOK Hook;
+    BOOL Sent;
+
+    if (FindWindowW(L"#32770", L"Run"))
+    {
+        skip("a Run dialog is already open\n");
+        CloseQuickLinks();
+        return;
+    }
+
+    RunDialog = NULL;
+    Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, RunDialogEvent, Process, 0,
+                           WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "cannot observe the Run dialog: %lu\n", GetLastError());
+    if (Hook)
+    {
+        Sent = IsWindowVisible(Popup) && SendKeys(Run, ARRAYSIZE(Run));
+        ok(Sent, "could not select Run from the Win+X menu\n");
+        if (Sent)
+            WaitForShellWindow(&RunDialog, FALSE);
+        ok(UnhookWinEvent(Hook), "UnhookWinEvent failed: %lu\n", GetLastError());
+        ok(RunDialog && IsWindowVisible(RunDialog), "Win+X did not open the Run dialog\n");
+    }
+    if (RunDialog)
+    {
+        ok(FindWindowExW(RunDialog, NULL, L"ComboBox", NULL) != NULL, "Run has no command field\n");
+        ok(GetDlgItem(RunDialog, IDCANCEL) != NULL, "Run has no Cancel button\n");
+        ok(PostMessageW(RunDialog, WM_CLOSE, 0, 0), "cannot close Run: %lu\n", GetLastError());
+    }
+    else if (IsWindowVisible(Popup))
+        CloseQuickLinks();
 }
 
 static BOOL
@@ -366,16 +419,24 @@ START_TEST(QuickLinks)
         skip("an English (United States) taskbar is required\n");
         return;
     }
-    GetWindowThreadProcessId(Tray, &Process);
+    if (!GetWindowThreadProcessId(Tray, &Process) || !Process)
+    {
+        ok(0, "cannot identify the taskbar process: %lu\n", GetLastError());
+        return;
+    }
     CoInitialize(NULL);
 
     Popup = OpenQuickLinks(Process, PressWinX, NULL, TRUE);
     ok(Popup != NULL, "Win+X opened no menu\n");
     if (Popup)
     {
-        CheckQuickLinks(Popup, "Win+X", TRUE);
+        BOOL HasRun = CheckQuickLinks(Popup, "Win+X", TRUE);
+
         CheckCentered(Popup, Tray);
-        CloseQuickLinks();
+        if (HasRun)
+            CheckRunLink(Popup, Process);
+        else
+            CloseQuickLinks();
     }
 
     Start = FindWindowExW(Tray, NULL, L"Button", NULL);
