@@ -45,7 +45,7 @@ Return Value:
     PHYSICAL_ADDRESS highAddress = { 0, 0 };
     PHYSICAL_ADDRESS boundaryAddress = { 0, 0 };
     highAddress.LowPart = 0xffffffff;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     highAddress.LowPart -= DeviceContext->memUncachedOffset;
 #endif
     if (NULL == (DeviceContext->dmaBuffer = (PUINT8)MmAllocateContiguousNodeMemory(DMA_BUFFER_SIZE, lowAddress, highAddress, boundaryAddress, PAGE_READWRITE | PAGE_NOCACHE, MM_ANY_NODE_OK)))
@@ -281,7 +281,7 @@ Return Value:
 
         deviceContext = GetContext(Device);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ULONG packetSize;
         status = RpiPwmValidateAudioConfig(deviceContext, bufferConfigIn, &packetSize);
         if (!NT_SUCCESS(status))
@@ -314,7 +314,7 @@ Return Value:
 
         if (NT_SUCCESS(status))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (deviceContext->bcm2711)
             {
                 if (deviceContext->pwmMode != PWM_MODE_AUDIO ||
@@ -345,7 +345,7 @@ Return Value:
                 // Set audio clock configuration to use a 100 MHz PWM clock.
                 //
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!deviceContext->bcm2711)
                 {
                     // PLLC follows the core clock; use the fixed 500 MHz PLLD source.
@@ -366,7 +366,7 @@ Return Value:
                 
                 NT_ASSERT(bufferConfigIn->PwmRange == 2268);
                 ULONG pwmRange = bufferConfigIn->PwmRange;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 C_ASSERT(2835ull * 100000000 == 2268ull * 125000000);
                 if (deviceContext->bcm2711)
                     pwmRange = 2835;
@@ -390,7 +390,7 @@ Return Value:
 
             WdfSpinLockRelease(deviceContext->pwmLock);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!NT_SUCCESS(status) && deviceContext->bcm2711)
             {
                 NTSTATUS restoreStatus = Rpi4PwmAudioClock(deviceContext, FALSE);
@@ -412,7 +412,7 @@ Return Value:
                 // Note: We do not calculate at runtime to prevent usage of floating point operations.
                 //
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 NT_ASSERT(deviceContext->bcm2711 || deviceContext->pwmClockConfig.ClockSource == BCM_PWM_CLOCKSOURCE_PLLD);
                 NT_ASSERT(deviceContext->bcm2711 || deviceContext->pwmClockConfig.Divisor == 5);
 #else
@@ -434,7 +434,7 @@ Return Value:
                 // Create control blocks for DMA operation.
                 //
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                 deviceContext->dmaPacketsToPrimePreset = deviceContext->dmaNumPackets / 4;
 #endif
                 deviceContext->dmaPacketsToPrime = deviceContext->dmaPacketsToPrimePreset;
@@ -505,7 +505,7 @@ Return Value:
                     // Finally we set all NEXTCONBK values in the packet list to 0.
                     //
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     deviceContext->dmaPacketLinkInfo[packetIndex].LinkValue =
                         deviceContext->dmaCbPa.LowPart +
                         packetIndex * 2 * sizeof(DMA_CB) +
