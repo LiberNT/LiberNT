@@ -69,8 +69,6 @@ WsaRecvThread(PVOID Parameter)
     Call->Bytes = 0xdeadbeef;
     Call->Flags = Call->InitialFlags;
     Start = GetTickCount64();
-    if (Call->Ready)
-        SetEvent(Call->Ready);
     Call->Result = WSARecv(Call->Socket, &Buffer, 1, &Call->Bytes, &Call->Flags, NULL, NULL);
     Call->Error = Call->Result == SOCKET_ERROR ? WSAGetLastError() : 0;
     Call->Elapsed = GetTickCount64() - Start;
@@ -91,8 +89,6 @@ WsaRecvTwoBufferThread(PVOID Parameter)
     Call->Bytes = 0xdeadbeef;
     Call->Flags = Call->InitialFlags;
     Start = GetTickCount64();
-    if (Call->Ready)
-        SetEvent(Call->Ready);
     Call->Result = WSARecv(Call->Socket, Buffers, 2, &Call->Bytes, &Call->Flags, NULL, NULL);
     Call->Error = Call->Result == SOCKET_ERROR ? WSAGetLastError() : 0;
     Call->Elapsed = GetTickCount64() - Start;
@@ -106,8 +102,6 @@ RecvThread(PVOID Parameter)
     ULONGLONG Start;
 
     Start = GetTickCount64();
-    if (Call->Ready)
-        SetEvent(Call->Ready);
     Call->Result = recv(Call->Socket, Call->Data, sizeof(Call->Data), Call->Flags);
     Call->Error = Call->Result == SOCKET_ERROR ? WSAGetLastError() : 0;
     Call->Elapsed = GetTickCount64() - Start;
@@ -121,8 +115,6 @@ RecvFromThread(PVOID Parameter)
     ULONGLONG Start;
 
     Start = GetTickCount64();
-    if (Call->Ready)
-        SetEvent(Call->Ready);
     Call->Result = recvfrom(Call->Socket, Call->Data, sizeof(Call->Data), Call->Flags, NULL, NULL);
     Call->Error = Call->Result == SOCKET_ERROR ? WSAGetLastError() : 0;
     Call->Elapsed = GetTickCount64() - Start;
@@ -151,12 +143,26 @@ AcceptThread(PVOID Parameter)
     ULONGLONG Start;
 
     Start = GetTickCount64();
-    if (Call->Ready)
-        SetEvent(Call->Ready);
     Call->Accepted = accept(Call->Listener, NULL, NULL);
     Call->Error = Call->Accepted == INVALID_SOCKET ? WSAGetLastError() : 0;
     Call->Elapsed = GetTickCount64() - Start;
     return 0;
+}
+
+static VOID CALLBACK
+PendingCallApc(ULONG_PTR Parameter)
+{
+    SetEvent((HANDLE)Parameter);
+}
+
+static DWORD
+WaitForAlertableWinsockCall(HANDLE Thread, HANDLE Ready)
+{
+    if (!Thread || !Ready)
+        return WAIT_FAILED;
+    if (!QueueUserAPC(PendingCallApc, Thread, (ULONG_PTR)Ready))
+        return WAIT_FAILED;
+    return WaitForSingleObject(Ready, 1000);
 }
 
 static HANDLE
@@ -256,6 +262,11 @@ FinishPendingCall(HANDLE Thread, SOCKET *Socket)
         *Socket = INVALID_SOCKET;
         Wait = WaitForSingleObject(Thread, 1000);
     }
+    if (Wait != WAIT_OBJECT_0)
+    {
+        ok(0, "pending worker did not finish after closing its socket\n");
+        Wait = WaitForSingleObject(Thread, INFINITE);
+    }
     ok(Wait == WAIT_OBJECT_0, "pending worker cleanup wait returned %lu\n", Wait);
 }
 
@@ -270,6 +281,11 @@ FinishPendingDatagramCall(HANDLE Thread, SOCKET *Socket)
         *Socket = INVALID_SOCKET;
     }
     Wait = WaitForSingleObject(Thread, 1000);
+    if (Wait != WAIT_OBJECT_0)
+    {
+        ok(0, "pending datagram worker did not finish after closing its socket\n");
+        Wait = WaitForSingleObject(Thread, INFINITE);
+    }
     ok(Wait == WAIT_OBJECT_0, "pending datagram worker cleanup wait returned %lu\n", Wait);
 }
 
@@ -344,7 +360,7 @@ TestZeroReceiveTimeout(void)
     Thread = StartCall(RecvThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
     if (Thread && Call.Ready)
-        ReadyWait = WaitForSingleObject(Call.Ready, 1000);
+        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Ready);
     ok(ReadyWait == WAIT_OBJECT_0, "zero-timeout recv readiness wait returned %lu\n", ReadyWait);
     if (ReadyWait == WAIT_OBJECT_0)
     {
@@ -397,7 +413,7 @@ TestSynchronousSocketIgnoresReceiveTimeout(void)
     Thread = StartCall(RecvThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
     if (Thread && Call.Ready)
-        ReadyWait = WaitForSingleObject(Call.Ready, 1000);
+        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Ready);
     ok(ReadyWait == WAIT_OBJECT_0, "synchronous recv readiness wait returned %lu\n", ReadyWait);
     if (ReadyWait == WAIT_OBJECT_0)
     {
@@ -591,7 +607,7 @@ TestWsaMsgWaitAllAccumulatesPartialData(void)
     Thread = StartCall(WsaRecvTwoBufferThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
     if (Thread && Call.Ready)
-        ReadyWait = WaitForSingleObject(Call.Ready, 1000);
+        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Ready);
     ok(ReadyWait == WAIT_OBJECT_0, "accumulating MSG_WAITALL readiness wait returned %lu\n", ReadyWait);
     if (ReadyWait == WAIT_OBJECT_0)
     {
@@ -1260,7 +1276,7 @@ TestAcceptIgnoresTimeouts(void)
     Thread = StartCall(AcceptThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
     if (Thread && Call.Ready)
-        ReadyWait = WaitForSingleObject(Call.Ready, 1000);
+        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Ready);
     ok(ReadyWait == WAIT_OBJECT_0, "accept readiness wait returned %lu\n", ReadyWait);
     if (ReadyWait == WAIT_OBJECT_0)
     {
