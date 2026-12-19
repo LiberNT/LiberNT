@@ -354,6 +354,8 @@ LibTCPInitialRto(PTCP_PCB pcb)
     ULONG InitialRto, Rtt, Attempts;
 
     C_ASSERT((MAXUSHORT + TCP_SLOW_INTERVAL - 1) / TCP_SLOW_INTERVAL <= MAXSHORT);
+    C_ASSERT(TCP_SYNMAXRTX < MAXUCHAR);
+    C_ASSERT(TCP_MAXRTX < MAXUCHAR);
     ASSERT(LibTCPCoreHeld());
     ASSERT(pcb != NULL);
     ASSERT(pcb->state == CLOSED || pcb->state == SYN_RCVD);
@@ -364,6 +366,8 @@ LibTCPInitialRto(PTCP_PCB pcb)
     InitialRto = ReadULongAcquire(&Connection->InitialRto);
     Rtt = InitialRto & MAXUSHORT;
     Attempts = InitialRto >> 16;
+    if (Rtt && !Attempts)
+        Attempts = (pcb->state == SYN_RCVD ? TCP_MAXRTX : TCP_SYNMAXRTX) + 1;
     ASSERT(Attempts <= MAXUCHAR);
     pcb->rto = Rtt ? (s16_t)((Rtt + TCP_SLOW_INTERVAL - 1) / TCP_SLOW_INTERVAL) : pcb->sv;
     pcb->syn_attempts = (u8_t)Attempts;

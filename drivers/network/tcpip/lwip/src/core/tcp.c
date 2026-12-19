@@ -1377,7 +1377,8 @@ tcp_slowtmr_start:
 #endif /* TCP_QUEUE_OOSEQ */
 
     /* Check if this PCB has stayed too long in SYN-RCVD */
-    if (pcb->state == SYN_RCVD) {
+    if (pcb->state == SYN_RCVD &&
+        (!pcb->syn_attempts || pcb->rtime < 0 || pcb->rtime >= pcb->rto)) {
       if ((u32_t)(tcp_ticks - pcb->tmr) >
           TCP_SYN_RCVD_TIMEOUT / TCP_SLOW_INTERVAL) {
         ++pcb_remove;
