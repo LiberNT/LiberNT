@@ -9,6 +9,7 @@
 #include <windows.h>
 #include "resource.h"
 
+#define STAGE_TIMEOUT 5000
 #define UNINSTALL L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
 
 static int
@@ -31,29 +32,39 @@ OnFocus(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, D
         Tabbed = TRUE;
 }
 
-static BOOL
+static DWORD
 DispatchTab(HWND Window, const PROCESS_INFORMATION *Info)
 {
     HWINEVENTHOOK Hook;
     MSG Message;
+    DWORD Start, Elapsed, Result = WAIT_FAILED;
 
     Hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, NULL, OnFocus,
                            Info->dwProcessId, Info->dwThreadId, WINEVENT_OUTOFCONTEXT);
     if (!Hook)
-        return FALSE;
+        return WAIT_FAILED;
     Tabbed = FALSE;
+    Start = GetTickCount();
     if (PostMessageW(Window, WM_KEYDOWN, VK_TAB, 1))
     {
         while (!Tabbed)
         {
-            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-                DispatchMessageW(&Message);
-            if (!Tabbed && MsgWaitForMultipleObjects(1, &Info->hProcess, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0 + 1)
+            Elapsed = GetTickCount() - Start;
+            if (Elapsed >= STAGE_TIMEOUT)
+            {
+                Result = WAIT_TIMEOUT;
                 break;
+            }
+            Result = MsgWaitForMultipleObjectsEx(1, &Info->hProcess, STAGE_TIMEOUT - Elapsed,
+                                                 QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (Result != WAIT_OBJECT_0 + 1)
+                break;
+            if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+                DispatchMessageW(&Message);
         }
     }
     UnhookWinEvent(Hook);
-    return Tabbed;
+    return Tabbed ? WAIT_OBJECT_0 + 1 : Result;
 }
 
 START_TEST(InstalledApps)
@@ -66,7 +77,7 @@ START_TEST(InstalledApps)
     HKEY Parent, App;
     HWND Window = NULL;
     HMODULE Module;
-    DWORD Disposition, ParentDisposition, Pid = 0;
+    DWORD Disposition, ParentDisposition, Result, Pid = 0;
     HANDLE Change;
     LONG Error;
     int Before = 0;
@@ -83,26 +94,29 @@ START_TEST(InstalledApps)
            "Cannot start Settings: %lu\n", GetLastError());
         if (Info.hProcess)
         {
-            WaitForInputIdle(Info.hProcess, INFINITE);
+            Result = WaitForInputIdle(Info.hProcess, STAGE_TIMEOUT);
+            ok(!Result, "Settings input idle wait returned %lu (timeout %u)\n", Result, WAIT_TIMEOUT);
+            if (Result)
+                goto cleanup;
             Window = FindWindowW(L"LiberNTSettingsWindow", NULL);
             GetWindowThreadProcessId(Window, &Pid);
             ok(Pid == Info.dwProcessId, "No Settings window for %lu\n", Info.dwProcessId);
             if (Pid != Info.dwProcessId)
+            {
                 Window = NULL;
+                goto cleanup;
+            }
         }
     }
     else
         skip("Requires an available LiberNT Settings window\n");
-    if (Module)
-        FreeLibrary(Module);
-
     if (Window)
         Before = CountButtons(Window, Caption);
     Error = RegCreateKeyExW(HKEY_CURRENT_USER, UNINSTALL, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &Parent, &ParentDisposition);
     ok_long(Error, ERROR_SUCCESS);
     if (Error)
         goto cleanup;
-    trace("Uninstall root created after launch: %d\n", ParentDisposition == REG_CREATED_NEW_KEY);
+    trace("Uninstall root after launch: %s\n", ParentDisposition == REG_CREATED_NEW_KEY ? "REG_CREATED_NEW_KEY" : "REG_OPENED_EXISTING_KEY");
     Error = RegCreateKeyExW(Parent, Key, 0, NULL, 0, KEY_WRITE, NULL, &App, &Disposition);
     ok_long(Error, ERROR_SUCCESS);
     if (Error || Disposition != REG_CREATED_NEW_KEY)
@@ -112,15 +126,20 @@ START_TEST(InstalledApps)
             RegCloseKey(App);
             skip("The private application key already exists\n");
         }
-        RegCloseKey(Parent);
-        goto cleanup;
+        goto close_parent;
     }
     ok_long(RegSetValueExW(App, L"DisplayName", 0, REG_SZ, (const BYTE *)Name, sizeof(Name)), ERROR_SUCCESS);
     ok_long(RegSetValueExW(App, L"UninstallString", 0, REG_SZ, (const BYTE *)Command, sizeof(Command)), ERROR_SUCCESS);
     RegCloseKey(App);
     if (Window)
     {
-        ok(DispatchTab(Window, &Info), "Could not move focus after installation\n");
+        Result = DispatchTab(Window, &Info);
+        ok(Result == WAIT_OBJECT_0 + 1, "Focus wait after installation returned %lu (timeout %u)\n", Result, WAIT_TIMEOUT);
+        if (Result != WAIT_OBJECT_0 + 1)
+        {
+            RegDeleteKeyW(Parent, Key);
+            goto close_parent;
+        }
         ok_int(CountButtons(Window, Caption), Before + 1);
     }
     Change = CreateEventW(NULL, FALSE, FALSE, NULL);
@@ -135,23 +154,29 @@ START_TEST(InstalledApps)
         RegCloseKey(App);
     if (Window)
     {
-        ok(DispatchTab(Window, &Info), "Could not move focus after removal\n");
+        Result = DispatchTab(Window, &Info);
+        ok(Result == WAIT_OBJECT_0 + 1, "Focus wait after removal returned %lu (timeout %u)\n", Result, WAIT_TIMEOUT);
         ok_int(CountButtons(Window, Caption), Before);
     }
-    RegCloseKey(Parent);
     if (Change)
         CloseHandle(Change);
+close_parent:
+    RegCloseKey(Parent);
     if (ParentDisposition == REG_CREATED_NEW_KEY)
         RegDeleteKeyW(HKEY_CURRENT_USER, UNINSTALL);
 
 cleanup:
-    if (Window)
-    {
-        SendMessageW(Window, WM_CLOSE, 0, 0);
-        WaitForSingleObject(Info.hProcess, INFINITE);
-    }
+    if (Module)
+        FreeLibrary(Module);
     if (Info.hProcess)
     {
+        if (Window)
+            PostMessageW(Window, WM_CLOSE, 0, 0);
+        Result = WaitForSingleObject(Info.hProcess, Window ? STAGE_TIMEOUT : 0);
+        if (Window)
+            ok(Result == WAIT_OBJECT_0, "Settings close wait returned %lu (timeout %u)\n", Result, WAIT_TIMEOUT);
+        if (Result != WAIT_OBJECT_0)
+            ok(TerminateProcess(Info.hProcess, 1), "TerminateProcess failed: %lu\n", GetLastError());
         CloseHandle(Info.hThread);
         CloseHandle(Info.hProcess);
     }
