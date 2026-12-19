@@ -12,9 +12,10 @@ typedef struct _HAL_ARM64_REAL_TIME_CLOCK
 {
     PCSTR Name;
     NTSTATUS (NTAPI *Query)(_Out_ PTIME_FIELDS TimeFields);
+    NTSTATUS (NTAPI *Set)(_In_ PTIME_FIELDS TimeFields);
 } HAL_ARM64_REAL_TIME_CLOCK, *PHAL_ARM64_REAL_TIME_CLOCK;
 
-/* Query runs at PASSIVE_LEVEL. STATUS_TOO_LATE when a clock is registered already. */
+/* Query and Set run at PASSIVE_LEVEL; Set may be NULL. STATUS_TOO_LATE when a clock is registered already. */
 NTSTATUS
 NTAPI
 HalArm64RegisterRealTimeClock(

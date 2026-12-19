@@ -720,7 +720,38 @@ AcpiTimeQueryPlatformClock(
     return STATUS_SUCCESS;
 }
 
-static const HAL_ARM64_REAL_TIME_CLOCK AcpiTimePlatformClock = { "ACPI time and alarm device", AcpiTimeQueryPlatformClock };
+static
+NTSTATUS
+NTAPI
+AcpiTimeSetPlatformClock(
+    _In_ PTIME_FIELDS TimeFields)
+{
+    PACPITIME_DEVICE_EXTENSION DeviceExtension = AcpiTimeClockDevice;
+    ACPITIME_TIME_INFORMATION Time;
+    BOOLEAN Written;
+
+    ASSERT(DeviceExtension);
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STATUS_UNSUCCESSFUL;
+
+    RtlZeroMemory(&Time, sizeof(Time));
+    Time.Year = (USHORT)TimeFields->Year;
+    Time.Month = (UCHAR)TimeFields->Month;
+    Time.Day = (UCHAR)TimeFields->Day;
+    Time.Hour = (UCHAR)TimeFields->Hour;
+    Time.Minute = (UCHAR)TimeFields->Minute;
+    Time.Second = (UCHAR)TimeFields->Second;
+    Time.Valid = 1;
+    Time.Milliseconds = (USHORT)TimeFields->Milliseconds;
+    Time.Timezone = 2047;
+
+    KeWaitForSingleObject(&DeviceExtension->MethodMutex, Executive, KernelMode, FALSE, NULL);
+    Written = AcpiTimeWriteClock(DeviceExtension, &Time);
+    KeReleaseMutex(&DeviceExtension->MethodMutex, FALSE);
+    return Written ? STATUS_SUCCESS : STATUS_IO_DEVICE_ERROR;
+}
+
+static const HAL_ARM64_REAL_TIME_CLOCK AcpiTimePlatformClock = { "ACPI time and alarm device", AcpiTimeQueryPlatformClock, AcpiTimeSetPlatformClock };
 
 static
 VOID
