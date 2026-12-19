@@ -333,7 +333,7 @@ NTSTATUS WINAPI wow64_NtCreateFile( UINT *args )
     HANDLE handle = 0;
     NTSTATUS status;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct
     {
         LONGLONG flags;
@@ -351,7 +351,7 @@ NTSTATUS WINAPI wow64_NtCreateFile( UINT *args )
 #endif
 
     *handle_ptr = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (options & FILE_CONTAINS_EXTENDED_CREATE_INFORMATION)
     {
         if (!extended32 || ea_length < offsetof(struct extended_create_info32, oplock_keys)) return STATUS_INVALID_PARAMETER;
