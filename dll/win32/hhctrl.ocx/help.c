@@ -183,7 +183,7 @@ static LPWSTR HH_LoadString(DWORD dwID)
     iSize = LoadStringW(hhctrl_hinstance, dwID, (LPWSTR)&stringresource, 0);
 
     string = malloc((iSize + 2) * sizeof(WCHAR)); /* some strings (tab text) needs double-null termination */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!string)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -399,7 +399,7 @@ static void hook_WebBrowserEvents2(HHInfo *info, BOOL init)
     if (init)
     {
         info->web_browser->WebBrowser_events_sink = malloc(sizeof(*(info->web_browser->WebBrowser_events_sink)));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!info->web_browser->WebBrowser_events_sink)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1990,7 +1990,7 @@ HHInfo *CreateHelpViewer(HHInfo *info, LPCWSTR filename, HWND caller)
     if(!info)
     {
         info = calloc(1, sizeof(HHInfo));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!info)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

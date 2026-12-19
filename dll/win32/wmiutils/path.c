@@ -36,7 +36,7 @@ struct keylist
     IWbemPathKeyList IWbemPathKeyList_iface;
     IWbemPath       *parent;
     LONG             refs;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IUnknown        *marshal;
 #endif
 };
@@ -53,7 +53,7 @@ struct path
 {
     IWbemPath        IWbemPath_iface;
     LONG             refs;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IUnknown        *marshal;
 #endif
     CRITICAL_SECTION cs;
@@ -97,7 +97,7 @@ static ULONG WINAPI keylist_Release(
     {
         TRACE("destroying %p\n", keylist);
         IWbemPath_Release( keylist->parent );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IUnknown_Release( keylist->marshal );
 #endif
         free( keylist );
@@ -119,7 +119,7 @@ static HRESULT WINAPI keylist_QueryInterface(
     {
         *ppvObject = iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID( riid, &IID_IMarshal ))
         return IUnknown_QueryInterface( keylist->marshal, riid, ppvObject );
 #endif
@@ -291,7 +291,7 @@ static const struct IWbemPathKeyListVtbl keylist_vtbl =
 static HRESULT WbemPathKeyList_create( IWbemPath *parent, LPVOID *ppObj )
 {
     struct keylist *keylist;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT hr;
 #endif
 
@@ -301,7 +301,7 @@ static HRESULT WbemPathKeyList_create( IWbemPath *parent, LPVOID *ppObj )
 
     keylist->IWbemPathKeyList_iface.lpVtbl = &keylist_vtbl;
     keylist->refs = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = CoCreateFreeThreadedMarshaler( (IUnknown *)&keylist->IWbemPathKeyList_iface, &keylist->marshal );
     if (FAILED(hr))
     {
@@ -364,7 +364,7 @@ static ULONG WINAPI path_Release(
     {
         TRACE("destroying %p\n", path);
         clear_path( path );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IUnknown_Release( path->marshal );
 #endif
         path->cs.DebugInfo->Spare[0] = 0;
@@ -388,7 +388,7 @@ static HRESULT WINAPI path_QueryInterface(
     {
         *ppvObject = iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID( riid, &IID_IMarshal ))
         return IUnknown_QueryInterface( path->marshal, riid, ppvObject );
 #endif
@@ -558,7 +558,7 @@ static HRESULT WINAPI path_SetText(
     TRACE("%p, %lu, %s\n", iface, uMode, debugstr_w(pszPath));
 
     if (!uMode || !pszPath) return WBEM_E_INVALID_PARAMETER;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(uMode & (WBEMPATH_CREATE_ACCEPT_RELATIVE | WBEMPATH_CREATE_ACCEPT_ABSOLUTE | WBEMPATH_CREATE_ACCEPT_ALL)))
         return WBEM_E_INVALID_PARAMETER;
 #endif
@@ -568,7 +568,7 @@ static HRESULT WINAPI path_SetText(
     clear_path( path );
     if (!pszPath[0]) goto done;
     if ((hr = parse_text( path, uMode, pszPath )) != S_OK) goto done;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(uMode & (WBEMPATH_CREATE_ACCEPT_RELATIVE | WBEMPATH_CREATE_ACCEPT_ALL)) &&
         !(path->flags & WBEMPATH_INFO_PATH_HAD_SERVER))
     {
@@ -736,7 +736,7 @@ static WCHAR *build_path( struct path *path, LONG flags, int *len )
         return ret;
     }
     case WBEMPATH_GET_SERVER_TOO:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!path->len_server && !path->num_namespaces && !path->len_class)
         {
             *len = 0;
@@ -1344,7 +1344,7 @@ static const struct IWbemPathVtbl path_vtbl =
 HRESULT WbemPath_create( LPVOID *ppObj )
 {
     struct path *path;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT hr;
 #endif
 
@@ -1354,7 +1354,7 @@ HRESULT WbemPath_create( LPVOID *ppObj )
 
     path->IWbemPath_iface.lpVtbl = &path_vtbl;
     path->refs = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = CoCreateFreeThreadedMarshaler( (IUnknown *)&path->IWbemPath_iface, &path->marshal );
     if (FAILED(hr))
     {

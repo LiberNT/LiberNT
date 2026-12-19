@@ -7,6 +7,7 @@
 
 #include "terminal.h"
 
+#include <userenv.h>
 #include <vssym32.h>
 
 #define WINDOW_CLASS L"LiberNT.Terminal"
@@ -956,11 +957,43 @@ TerminalWindow::PreTranslate(MSG *msg)
     return false;
 }
 
+static void
+RefreshPath()
+{
+    HANDLE token;
+    LPVOID environment;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &token))
+        return;
+    BOOL created = CreateEnvironmentBlock(&environment, token, FALSE);
+    CloseHandle(token);
+    if (!created)
+        return;
+
+    for (PCWSTR entry = (PCWSTR)environment; *entry; entry += wcslen(entry) + 1)
+    {
+        if (!_wcsnicmp(entry, L"Path=", 5))
+        {
+            SetEnvironmentVariableW(L"Path", entry + 5);
+            break;
+        }
+    }
+    DestroyEnvironmentBlock(environment);
+}
+
 LRESULT
 TerminalWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg)
     {
+        case WM_SETTINGCHANGE:
+            if (lParam && !lstrcmpiW((PCWSTR)lParam, L"Environment"))
+            {
+                RefreshPath();
+                return 0;
+            }
+            break;
+
         case WM_SESSION_OUTPUT:
             OnSessionOutput((UINT)wParam);
             return 0;

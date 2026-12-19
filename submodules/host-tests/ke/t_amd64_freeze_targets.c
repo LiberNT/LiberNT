@@ -43,6 +43,9 @@ VOID KiSetFreezeFailure(VOID)
     HOST_CHECK_MSG(FALSE, "a freeze failed");
 }
 
+VOID NTAPI KiSaveProcessorControlState(PKPROCESSOR_STATE ProcessorState) { (void)ProcessorState; }
+VOID NTAPI KiRestoreProcessorControlState(PKPROCESSOR_STATE ProcessorState) { (void)ProcessorState; }
+
 /* The watchdog never fires here: the clock does not move */
 LARGE_INTEGER NTAPI KeQueryPerformanceCounter(PLARGE_INTEGER PerformanceFrequency)
 {

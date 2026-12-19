@@ -1,0 +1,23 @@
+/*
+ * PROJECT:     LiberNT SDK
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Desktop interop interface of Windows.Graphics.Display.DisplayInformation
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#ifdef __WIDL__
+#pragma winrt ns_prefix
+#endif
+
+import "inspectable.idl";
+import "windows.graphics.display.idl";
+
+[
+    object,
+    uuid(7449121c-382b-4705-8da7-a795ba482013)
+]
+interface IDisplayInformationStaticsInterop : IInspectable
+{
+    HRESULT GetForWindow([in] HWND window, [in] REFIID riid, [out, retval, iid_is(riid)] void **displayInfo);
+    HRESULT GetForMonitor([in] HMONITOR monitor, [in] REFIID riid, [out, retval, iid_is(riid)] void **displayInfo);
+}

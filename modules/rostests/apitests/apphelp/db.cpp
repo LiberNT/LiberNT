@@ -12,7 +12,7 @@
 #include <windows.h>
 #include <shlwapi.h>
 #include <winnt.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <ntndk.h>
 #else
 #include <winternl.h>

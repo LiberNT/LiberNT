@@ -94,12 +94,12 @@ static BOOL compile_cs_to_dll(char *source_path, char *dest_path)
     ret = CreateProcessA(path_csc, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     ok(ret, "Could not create process: %lu\n", GetLastError());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     wait_child_process(pi.hProcess);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     wait_child_process(&pi);
 #endif
 
@@ -379,12 +379,12 @@ static void run_child_process(const char *dll_source, run_type run)
     ret = CreateProcessA(exe, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     ok(ret, "Could not create process: %lu\n", GetLastError());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     wait_child_process(pi.hProcess);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     wait_child_process(&pi);
 #endif
 

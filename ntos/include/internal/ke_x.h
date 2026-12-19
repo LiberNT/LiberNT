@@ -1611,8 +1611,33 @@ KiReadyQueueRemove(
     _Inout_ PKTHREAD Thread,
     _In_ KPRIORITY Priority)
 {
+    PKI_READY_MARKS Marks;
+    PKI_READY_PLACE Place;
+    ULONG Number;
+    BOOLEAN Found;
+
+    ASSERT(Prcb->PrcbLock != 0);
+    ASSERT(Prcb->Number < KE_MAXIMUM_PROCESSORS);
+    ASSERT(Priority >= 0 && Priority <= HIGH_PRIORITY);
     ASSERT(Thread->WaitListEntry.Flink->Blink == &Thread->WaitListEntry);
     ASSERT(Thread->WaitListEntry.Blink->Flink == &Thread->WaitListEntry);
+
+    /* A balancing processor whose place is this entry goes on from the one before, or from the list head */
+    Marks = &KiReadyMarks[Prcb->Number];
+    for (Found = KiFindProcessorInSet(Marks->Placed, 0, &Number);
+         Found;
+         Found = KiFindProcessorInSet(Marks->Placed, Number + 1, &Number))
+    {
+        Place = &KiReadyMarks[Number].Place;
+        ASSERT(Place->Held && (Place->Source == Prcb->Number));
+        if (Place->Entry == &Thread->WaitListEntry)
+        {
+            ASSERT(Place->Priority == Priority);
+            Place->Entry = Thread->WaitListEntry.Blink;
+        }
+    }
+    if (Marks->Chosen[Priority] == &Thread->WaitListEntry)
+        Marks->Chosen[Priority] = NULL;
 
     if (RemoveEntryList(&Thread->WaitListEntry))
         Prcb->ReadySummary &= ~PRIORITY_MASK(Priority);

@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_AddressCommand(void);
+extern void func_AutostartUser(void);
 extern void func_ExplorerPin(void);
 extern void func_DisplayChangeInDisplayChange(void);
 extern void func_FilesChrome(void);
@@ -13,6 +14,8 @@ extern void func_FilesRows(void);
 extern void func_FilesFirstOpen(void);
 extern void func_FilesNavigationScroll(void);
 extern void func_FilesNavLane(void);
+extern void func_FilesNavButtons(void);
+extern void func_FilesQuickAccessPane(void);
 extern void func_FilesSavedColumns(void);
 extern void func_FilesComputerLayout(void);
 extern void func_FilesEmptyLayout(void);
@@ -30,6 +33,7 @@ extern void func_OpenFolderCalls(void);
 extern void func_OpenFolderHotkey(void);
 extern void func_LaunchMonitor(void);
 extern void func_LiveTheme(void);
+extern void func_QuickLinks(void);
 extern void func_RoundShapes(void);
 extern void func_RunOnceCommand(void);
 extern void func_RunOnceEntries(void);
@@ -40,6 +44,7 @@ extern void func_SecondaryTaskbarStays(void);
 extern void func_SecondaryTaskbars(void);
 extern void func_ShowDesktopHotkey(void);
 extern void func_StartButton(void);
+extern void func_StartLogo(void);
 extern void func_StartOnSecondaryTaskbar(void);
 extern void func_StartSearchCommand(void);
 extern void func_StartSearchField(void);
@@ -72,6 +77,8 @@ const struct test winetest_testlist[] =
     { "FilesFirstOpen", func_FilesFirstOpen },
     { "FilesNavigationScroll", func_FilesNavigationScroll },
     { "FilesNavLane", func_FilesNavLane },
+    { "FilesNavButtons", func_FilesNavButtons },
+    { "FilesQuickAccessPane", func_FilesQuickAccessPane },
     { "FilesSavedColumns", func_FilesSavedColumns },
     { "FilesComputerLayout", func_FilesComputerLayout },
     { "FilesEmptyLayout", func_FilesEmptyLayout },
@@ -89,6 +96,7 @@ const struct test winetest_testlist[] =
     { "OpenFolderHotkey", func_OpenFolderHotkey },
     { "LaunchMonitor", func_LaunchMonitor },
     { "LiveTheme", func_LiveTheme },
+    { "QuickLinks", func_QuickLinks },
     { "RoundShapes", func_RoundShapes },
     { "RunOnceCommand", func_RunOnceCommand },
     { "RunOnceEntries", func_RunOnceEntries },
@@ -99,6 +107,7 @@ const struct test winetest_testlist[] =
     { "SecondaryTaskbars", func_SecondaryTaskbars },
     { "ShowDesktopHotkey", func_ShowDesktopHotkey },
     { "StartButton", func_StartButton },
+    { "StartLogo", func_StartLogo },
     { "StartOnSecondaryTaskbar", func_StartOnSecondaryTaskbar },
     { "StartSearchCommand", func_StartSearchCommand },
     { "StartSearchField", func_StartSearchField },
@@ -116,5 +125,6 @@ const struct test winetest_testlist[] =
     { "TraySizing", func_TraySizing },
     { "VolumeOsd", func_VolumeOsd },
     { "ZoomedWorkArea", func_ZoomedWorkArea },
+    { "AutostartUser", func_AutostartUser },
     { 0, 0 }
 };
