@@ -9,7 +9,6 @@ list(APPEND SOURCE
     desktop.cpp
     explorer.cpp
     kickoff.cpp
-    notifyiconscust.cpp
     plasmaaudio.cpp
     plasmabluetooth.cpp
     plasmaclock.cpp
@@ -20,16 +19,12 @@ list(APPEND SOURCE
     plasmastyle.cpp
     plasmatoast.cpp
     plasmatray.cpp
-    rshell.cpp
+    quicklinks.cpp
     settings.cpp
     shellservice.cpp
     startbutton.cpp
     taskicon.cpp
-    startctxmnu.cpp
-    startmnu.cpp
     startmnu2.cpp
-    startmnucust.cpp
-    startmnusite.cpp
     startup.cpp
     syspager.cpp
     taskband.cpp
@@ -40,7 +35,6 @@ list(APPEND SOURCE
     traydeskbtn.cpp
     trayflyouts.cpp
     trayntfy.cpp
-    trayprop.cpp
     traywnd.cpp
     util.cpp
     precomp.h)
