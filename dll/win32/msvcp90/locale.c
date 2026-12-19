@@ -11174,6 +11174,7 @@ istreambuf_iterator_char* __thiscall time_get_char_get_fmt(const time_get_char *
 /* ?id@?$time_get@_WV?$istreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@2V0locale@2@A */
 locale_id time_get_wchar_id = {0};
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
 locale_id moneypunct_char_id = {0};
 locale_id moneypunct_char_intl_id = {0};
 locale_id moneypunct_wchar_id = {0};
@@ -11182,6 +11183,7 @@ locale_id money_get_char_id = {0};
 locale_id money_get_wchar_id = {0};
 locale_id money_put_char_id = {0};
 locale_id money_put_wchar_id = {0};
+#endif
 
 /* ??_7?$time_get@_WV?$istreambuf_iterator@_WU?$char_traits@_W@std@@@std@@@std@@6B@ */
 extern const vtable_ptr time_get_wchar_vtable;

@@ -1,3 +1,7 @@
+# PROJECT:     LiberNT API tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Build the msvcp140 API tests
+# COPYRIGHT:   Copyright 2026 LiberNT
 
 list(APPEND SOURCE
     LocaleIds.c

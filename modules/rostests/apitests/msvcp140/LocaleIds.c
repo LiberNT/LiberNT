@@ -35,6 +35,20 @@ static BOOL IsWritableData(HMODULE Module, const void *Address)
     return (Info.Protect & (PAGE_READWRITE | PAGE_WRITECOPY)) != 0;
 }
 
+static size_t *GetLocaleId(HMODULE Module, const char *Name)
+{
+    size_t *Id = (size_t *)GetProcAddress(Module, Name);
+    BOOL Writable;
+
+    ok(Id != NULL, "%s is not exported\n", Name);
+    if (!Id)
+        return NULL;
+
+    Writable = IsWritableData(Module, Id);
+    ok(Writable, "%s is not writable data of the module\n", Name);
+    return Writable ? Id : NULL;
+}
+
 START_TEST(LocaleIds)
 {
     HMODULE Module;
@@ -54,16 +68,9 @@ START_TEST(LocaleIds)
         sizeof(void *) == 8 ? "??Bid@locale@std@@QEAA_KXZ" : "??Bid@locale@std@@QAEIXZ");
     ok(IdOperator != NULL, "locale::id::operator size_t is not exported\n");
 
-    NumpunctId = (size_t *)GetProcAddress(Module, NumpunctIdName);
-    ok(NumpunctId != NULL, "%s is not exported\n", NumpunctIdName);
-
+    NumpunctId = GetLocaleId(Module, NumpunctIdName);
     for (i = 0; i < ARRAYSIZE(MoneyIdNames); i++)
-    {
-        MoneyIds[i] = (size_t *)GetProcAddress(Module, MoneyIdNames[i]);
-        ok(MoneyIds[i] != NULL, "%s is not exported\n", MoneyIdNames[i]);
-        if (MoneyIds[i])
-            ok(IsWritableData(Module, MoneyIds[i]), "%s is not writable data of the module\n", MoneyIdNames[i]);
-    }
+        MoneyIds[i] = GetLocaleId(Module, MoneyIdNames[i]);
 
     if (!IdOperator || !NumpunctId)
     {
