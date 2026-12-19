@@ -185,6 +185,7 @@ extern void func_SignaturePolicyNested(void);
 extern void func_SystemImageCatalog(void);
 extern void func_SystemTimeChangeTimers(void);
 extern void func_InvalidFatDateTime(void);
+extern void func_GetTimeZoneInformationForYear(void);
 extern void func_TzSpecificLocalTimeEx(void);
 extern void func_TebSegmentAfterWait(void);
 extern void func_SharedMemorySecurity(void);
@@ -510,6 +511,7 @@ const struct test winetest_testlist[] =
     { "SystemImageCatalog",            func_SystemImageCatalog },
     { "SystemTimeChangeTimers",      func_SystemTimeChangeTimers },
     { "InvalidFatDateTime",           func_InvalidFatDateTime },
+    { "GetTimeZoneInformationForYear", func_GetTimeZoneInformationForYear },
     { "TzSpecificLocalTimeEx",       func_TzSpecificLocalTimeEx },
     { "TebSegmentAfterWait",           func_TebSegmentAfterWait },
     { "QuantumRoundRobin",           func_QuantumRoundRobin },

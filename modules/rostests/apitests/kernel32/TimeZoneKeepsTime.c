@@ -79,14 +79,197 @@ CheckTimeAfterZone(
        SystemTimeValue(&Universal1) / SECOND_100NS, SystemTimeValue(&Universal2) / SECOND_100NS, ExpectedBias);
 }
 
+static VOID
+CheckDynamicZone(
+    _In_ PCWSTR KeyName,
+    _In_ LONG Bias,
+    _In_ BOOLEAN Disabled)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Zone = {0}, Current;
+    TIME_ZONE_INFORMATION Rule;
+    SYSTEMTIME Now;
+    FILETIME Before;
+    ULONGLONG InterruptBefore;
+    DWORD Id;
+
+    Zone.Bias = Bias;
+    Zone.DynamicDaylightTimeDisabled = Disabled;
+    lstrcpyW(Zone.StandardName, L"LiberNT Test Standard Time");
+    lstrcpyW(Zone.DaylightName, L"LiberNT Test Daylight Time");
+    lstrcpyW(Zone.TimeZoneKeyName, KeyName);
+
+    QueryUnbiasedInterruptTime(&InterruptBefore);
+    GetSystemTimeAsFileTime(&Before);
+    SetLastError(0xdeadbeef);
+    ok(SetDynamicTimeZoneInformation(&Zone), "SetDynamicTimeZoneInformation(%s) failed: %lu\n",
+       wine_dbgstr_w(KeyName), GetLastError());
+    ok(GetLastError() == 0xdeadbeef, "SetDynamicTimeZoneInformation changed last error to %lu\n", GetLastError());
+    CheckTimeAfterZone(Bias, FileTimeValue(&Before), InterruptBefore);
+
+    Id = GetDynamicTimeZoneInformation(&Current);
+    ok(Id == TIME_ZONE_ID_UNKNOWN, "Dynamic zone ID is %lu\n", Id);
+    if (Id == TIME_ZONE_ID_INVALID)
+        return;
+
+    ok(Current.Bias == Bias, "Dynamic zone bias is %ld, expected %ld\n", Current.Bias, Bias);
+    ok(!lstrcmpW(Current.TimeZoneKeyName, KeyName), "Dynamic zone key is %s, expected %s\n",
+       wine_dbgstr_w(Current.TimeZoneKeyName), wine_dbgstr_w(KeyName));
+    ok(Current.DynamicDaylightTimeDisabled == Disabled, "Dynamic daylight disabled is %u, expected %u\n",
+       Current.DynamicDaylightTimeDisabled, Disabled);
+
+    GetSystemTime(&Now);
+    ZeroMemory(&Rule, sizeof(Rule));
+    SetLastError(0xdeadbeef);
+    ok(GetTimeZoneInformationForYear(Now.wYear, NULL, &Rule),
+       "Getting the active rule failed: %lu\n", GetLastError());
+    ok(GetLastError() == 0xdeadbeef, "Getting the active rule changed last error to %lu\n", GetLastError());
+    ok(Rule.Bias == Bias, "Active rule bias is %ld, expected %ld\n", Rule.Bias, Bias);
+
+    SetLastError(0xdeadbeef);
+    ok(!GetTimeZoneInformationForYear(Now.wYear, &Current, &Rule),
+       "Lookup accepted the explicit key %s\n", wine_dbgstr_w(KeyName));
+    ok(GetLastError() == ERROR_FILE_NOT_FOUND, "Explicit lookup returned error %lu\n", GetLastError());
+}
+
+static VOID
+CheckRegisteredRuleLookups(VOID)
+{
+    static const WCHAR StandardName[] = L"LiberNT Test Current Standard";
+    static const WCHAR DaylightName[] = L"LiberNT Test Current Daylight";
+    static const WORD Years[] = { 2005, 2099 };
+    static const struct
+    {
+        PCWSTR Key;
+        BOOLEAN Fixed;
+    }
+    Cases[] =
+    {
+        { NULL, FALSE },
+        { L"UTC", FALSE },
+        { L"utc", FALSE },
+        { L"UTC", TRUE },
+    };
+    DYNAMIC_TIME_ZONE_INFORMATION Zone = {0}, Request;
+    TIME_ZONE_INFORMATION Rule;
+    SYSTEMTIME Input = {0}, Local, Utc;
+    BOOLEAN Fixed;
+    BOOL Applied, UseActive;
+    ULONG Index, YearIndex;
+
+    Zone.Bias = 73;
+    lstrcpyW(Zone.TimeZoneKeyName, L"UTC");
+    lstrcpyW(Zone.StandardName, StandardName);
+    lstrcpyW(Zone.DaylightName, DaylightName);
+
+    Input.wMonth = 7;
+    Input.wDay = 1;
+    Input.wHour = 12;
+    for (Fixed = FALSE; Fixed <= TRUE; Fixed++)
+    {
+        Zone.DynamicDaylightTimeDisabled = Fixed;
+        Applied = SetDynamicTimeZoneInformation(&Zone);
+        ok(Applied, "Setting the current UTC rule with fixed rules %u failed: %lu\n", Fixed, GetLastError());
+        if (!Applied)
+            continue;
+
+        for (Index = 0; Index < ARRAYSIZE(Cases); Index++)
+        {
+            BOOL Explicit = Cases[Index].Key != NULL;
+
+            Request = Zone;
+            Request.Bias = 11;
+            Request.DynamicDaylightTimeDisabled = Cases[Index].Fixed;
+            if (Explicit)
+                lstrcpyW(Request.TimeZoneKeyName, Cases[Index].Key);
+            UseActive = !Explicit || (!Cases[Index].Fixed && !wcscmp(Cases[Index].Key, Zone.TimeZoneKeyName));
+
+            for (YearIndex = 0; YearIndex < ARRAYSIZE(Years); YearIndex++)
+            {
+                Input.wYear = Years[YearIndex];
+                ZeroMemory(&Rule, sizeof(Rule));
+                ok(GetTimeZoneInformationForYear(Input.wYear, Explicit ? &Request : NULL, &Rule),
+                   "Case %lu fixed %u year %u: rule lookup failed: %lu\n", Index, Fixed, Input.wYear, GetLastError());
+                ok(Rule.Bias == (UseActive ? Zone.Bias : 0),
+                   "Case %lu fixed %u year %u: returned bias %ld\n", Index, Fixed, Input.wYear, Rule.Bias);
+                ok((!lstrcmpW(Rule.StandardName, StandardName) && !lstrcmpW(Rule.DaylightName, DaylightName)) == UseActive,
+                   "Case %lu fixed %u year %u: unexpected rule names\n", Index, Fixed, Input.wYear);
+
+                ZeroMemory(&Local, sizeof(Local));
+                ok(SystemTimeToTzSpecificLocalTimeEx(Explicit ? &Request : NULL, &Input, &Local) &&
+                   Local.wHour == (UseActive ? 10 : 12) && Local.wMinute == (UseActive ? 47 : 0),
+                   "Case %lu fixed %u year %u: local time %02u:%02u\n", Index, Fixed, Input.wYear, Local.wHour, Local.wMinute);
+                ZeroMemory(&Utc, sizeof(Utc));
+                ok(TzSpecificLocalTimeToSystemTimeEx(Explicit ? &Request : NULL, &Input, &Utc) &&
+                   Utc.wHour == (UseActive ? 13 : 12) && Utc.wMinute == (UseActive ? 13 : 0),
+                   "Case %lu fixed %u year %u: UTC time %02u:%02u\n", Index, Fixed, Input.wYear, Utc.wHour, Utc.wMinute);
+            }
+        }
+    }
+}
+
+static VOID
+CheckRegisteredSetter(VOID)
+{
+    DYNAMIC_TIME_ZONE_INFORMATION Zone = {0}, Current;
+    TIME_ZONE_INFORMATION Annual, Legacy;
+    SYSTEMTIME Now;
+    FILETIME Before;
+    ULONGLONG InterruptBefore;
+    DWORD Id;
+    BOOL Result;
+
+    lstrcpyW(Zone.TimeZoneKeyName, L"Pacific Standard Time");
+    GetLocalTime(&Now);
+    Result = GetTimeZoneInformationForYear(Now.wYear, &Zone, &Annual);
+    ok(Result, "Pacific time-zone rule for %u failed: %lu\n", Now.wYear, GetLastError());
+    if (!Result)
+        return;
+
+    Zone.Bias = 37;
+    lstrcpyW(Zone.StandardName, L"LiberNT Test Current Standard");
+    lstrcpyW(Zone.DaylightName, L"LiberNT Test Current Daylight");
+    QueryUnbiasedInterruptTime(&InterruptBefore);
+    GetSystemTimeAsFileTime(&Before);
+    Result = SetDynamicTimeZoneInformation(&Zone);
+    ok(Result, "Setting automatic Pacific time failed: %lu\n", GetLastError());
+    if (!Result)
+        return;
+
+    Id = GetTimeZoneInformation(&Legacy);
+    ok(Id != TIME_ZONE_ID_INVALID, "Getting Pacific time failed: %lu\n", GetLastError());
+    if (Id == TIME_ZONE_ID_INVALID)
+        return;
+
+    ok(Legacy.Bias == Annual.Bias && Legacy.StandardBias == Annual.StandardBias &&
+       Legacy.DaylightBias == Annual.DaylightBias,
+       "Pacific time biases were %ld / %ld / %ld\n", Legacy.Bias, Legacy.StandardBias, Legacy.DaylightBias);
+    ok(!memcmp(&Legacy.StandardDate, &Annual.StandardDate, sizeof(Legacy.StandardDate)) &&
+       !memcmp(&Legacy.DaylightDate, &Annual.DaylightDate, sizeof(Legacy.DaylightDate)),
+       "Pacific time transition dates differ from the annual rule\n");
+    CheckTimeAfterZone(Annual.Bias + (Id == TIME_ZONE_ID_DAYLIGHT ? Annual.DaylightBias : Annual.StandardBias),
+                       FileTimeValue(&Before), InterruptBefore);
+
+    Id = GetDynamicTimeZoneInformation(&Current);
+    ok(Id != TIME_ZONE_ID_INVALID, "Getting dynamic Pacific time failed: %lu\n", GetLastError());
+    if (Id == TIME_ZONE_ID_INVALID)
+        return;
+
+    ok(Current.Bias == Annual.Bias, "Dynamic Pacific bias was %ld, expected %ld\n", Current.Bias, Annual.Bias);
+    ok(!lstrcmpW(Current.TimeZoneKeyName, Zone.TimeZoneKeyName), "Dynamic Pacific zone key changed\n");
+    ok(!lstrcmpW(Current.StandardName, Zone.StandardName) &&
+       !lstrcmpW(Current.DaylightName, Zone.DaylightName), "Dynamic Pacific zone names changed\n");
+    ok(!Current.DynamicDaylightTimeDisabled, "Dynamic daylight adjustments were disabled\n");
+}
+
 START_TEST(TimeZoneKeepsTime)
 {
-    DYNAMIC_TIME_ZONE_INFORMATION Original;
+    DYNAMIC_TIME_ZONE_INFORMATION Original, Current;
     TIME_ZONE_INFORMATION Zone;
     FILETIME Before;
     ULONGLONG InterruptBefore;
     LONG Bias;
-    DWORD Id;
+    WCHAR FullKey[ARRAYSIZE(Original.TimeZoneKeyName)];
+    DWORD Id, Index;
 
     if (!EnableTimeZonePrivilege())
     {
@@ -109,6 +292,23 @@ START_TEST(TimeZoneKeepsTime)
     GetSystemTimeAsFileTime(&Before);
     ok(SetTimeZoneInformation(&Zone), "SetTimeZoneInformation failed: %lu\n", GetLastError());
     CheckTimeAfterZone(Bias, FileTimeValue(&Before), InterruptBefore);
+    Id = GetDynamicTimeZoneInformation(&Current);
+    ok(Id == TIME_ZONE_ID_UNKNOWN, "Legacy zone ID is %lu\n", Id);
+    if (Id != TIME_ZONE_ID_INVALID)
+    {
+        ok(!Current.TimeZoneKeyName[0], "Legacy zone key is %s\n", wine_dbgstr_w(Current.TimeZoneKeyName));
+        ok(Current.DynamicDaylightTimeDisabled, "Legacy zone left dynamic daylight enabled\n");
+    }
+
+    CheckDynamicZone(L"LiberNT Test Zone Missing", Bias - 30, FALSE);
+    CheckDynamicZone(L"", Bias + 30, TRUE);
+
+    for (Index = 0; Index < ARRAYSIZE(FullKey) - 1; ++Index)
+        FullKey[Index] = L'x';
+    FullKey[Index] = L'\0';
+    CheckDynamicZone(FullKey, Bias + 60, FALSE);
+    CheckRegisteredRuleLookups();
+    CheckRegisteredSetter();
 
     QueryUnbiasedInterruptTime(&InterruptBefore);
     GetSystemTimeAsFileTime(&Before);
