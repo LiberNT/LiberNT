@@ -236,6 +236,8 @@ VOID MiHostWindowRelease(PVOID Window, ULONG Slot);
 #define ASSERT(e)                       MI_ASSERT(e)
 #define MI_FAULT_READ_AHEAD()           MiHostReadClusterSize
 #define MI_COUNT_EVENT(f, n)            ((VOID)(n))
+#define MiKmSegmentFile(s)             ((s)->FileContext)
+#define MiKmPagingFile(p)              ((p)->Context)
 
 static inline void MiHostAcquireShared(PMI_RWLOCK Lock)
 {
