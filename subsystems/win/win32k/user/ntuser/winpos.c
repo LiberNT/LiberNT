@@ -4382,12 +4382,7 @@ co_WinPosSearchChildren(
     }
 
     /* transparent */
-    if ((ScopeWin->ExStyle & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) == (WS_EX_LAYERED|WS_EX_TRANSPARENT))
-    {
-        return NULL;
-    }
-
-    if (IntLayeredIsInputTransparent(ScopeWin))
+    if (IntLayeredIsInputTransparent(ScopeWin, Point->x, Point->y))
     {
         return NULL;
     }
