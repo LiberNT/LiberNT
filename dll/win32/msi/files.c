@@ -1575,7 +1575,7 @@ static void remove_folder( MSIFOLDER *folder )
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL remove_loaded_file( MSIPACKAGE *package, const WCHAR *path, DWORD error )
 {
     WCHAR dir[MAX_PATH], temp[MAX_PATH];
@@ -1674,7 +1674,7 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
         if (!msi_delete_file( package, file->TargetPath ))
         {
             DWORD error = GetLastError();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND &&
                 !remove_loaded_file( package, file->TargetPath, error ))
             {
