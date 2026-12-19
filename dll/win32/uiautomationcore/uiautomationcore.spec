@@ -78,7 +78,7 @@
 @ stdcall UiaNavigate(ptr long ptr ptr ptr ptr)
 @ stdcall UiaNodeFromFocus(ptr ptr ptr)
 @ stdcall UiaNodeFromHandle(long ptr)
-@ stub UiaNodeFromPoint
+@ stdcall UiaNodeFromPoint(double double ptr ptr ptr)
 @ stdcall UiaNodeFromProvider(ptr ptr)
 @ stdcall UiaNodeRelease(ptr)
 @ stub UiaPatternRelease
@@ -94,7 +94,7 @@
 @ stdcall UiaRegisterProviderCallback(ptr)
 @ stdcall UiaRemoveEvent(ptr)
 @ stdcall UiaReturnRawElementProvider(long long long ptr)
-@ stub UiaSetFocus
+@ stdcall UiaSetFocus(ptr)
 @ stub UiaTextRangeRelease
 #@ stub UpdateErrorLoggingCallback
 @ stub ValuePattern_SetValue
