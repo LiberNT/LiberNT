@@ -4889,7 +4889,7 @@ int __cdecl wmain(int argc, WCHAR *argv[])
     int headless = 0, i, width = 0, height = 0, ret;
     HANDLE signal = NULL;
     WCHAR *end;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR *client_cmdline = NULL;
     BOOL own_server = FALSE;
 #endif
@@ -4933,7 +4933,7 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         {
             if (++i == argc) return 1;
             width = wcstol( argv[i], &end, 0 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (width < 0 || width > 0xffff || *end) return 1;
 #else
             if ((!width && !console.is_unix) || width > 0xffff || *end) return 1;
@@ -4944,7 +4944,7 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         {
             if (++i == argc) return 1;
             height = wcstol( argv[i], &end, 0 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (height < 0 || height > 0xffff || *end) return 1;
 #else
             if ((!height && !console.is_unix) || height > 0xffff || *end) return 1;
@@ -4965,7 +4965,7 @@ int __cdecl wmain(int argc, WCHAR *argv[])
             if (*end) return 1;
             continue;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!wcscmp( argv[i], L"--" ))
         {
             client_cmdline = skip_cmdline_args( GetCommandLineW(), i + 1 );
@@ -4976,7 +4976,7 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         return 1;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!console.server)
     {
         if (!(console.server = create_host_server()))
@@ -5042,7 +5042,7 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         ShowWindow( console.win, (si.dwFlags & STARTF_USESHOWWINDOW) ? si.wShowWindow : SW_SHOW );
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (own_server && !start_client( console.server, client_cmdline )) return 1;
 #endif
     ret = main_loop( &console, signal );
