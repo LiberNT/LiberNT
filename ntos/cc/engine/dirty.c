@@ -311,6 +311,8 @@ typedef struct _CC_FLUSH_BATCH
     PCC_FLUSH_LOG_ROUTINE LogRoutine;
     PVOID LogContext;
     ULONG64 LoggedLsn;
+    ULONG64 WaitStart;
+    ULONG64 WaitEnd;
     BOOLEAN WaitForPins;
 } CC_FLUSH_BATCH, *PCC_FLUSH_BATCH;
 
@@ -347,12 +349,18 @@ CcDirtyFlushBatch(
 
         if (Status == STATUS_CANT_WAIT && Batch->WaitForPins)
         {
-            for (i = Batch->Count; i-- > 0;)
-                CC_RESOURCE_RELEASE(&Batch->Range[i].View->IoResource);
-            CcBcbWaitUnpinned(Map, Start, End);
             for (i = 0; i < Batch->Count; i++)
-                CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Batch->Range[i].View->IoResource);
-            continue;
+            {
+                ULONG64 Bits = Batch->Bits[i] & CcDirtySlotBits(Batch->Number[i], Start, Batch->End);
+
+                if (Bits != 0)
+                    CcDirtyRestore(Map, Batch->Number[i], Bits);
+            }
+            if (Batch->WaitEnd == 0 || Start < Batch->WaitStart)
+                Batch->WaitStart = Start;
+            if (Batch->End > Batch->WaitEnd)
+                Batch->WaitEnd = Batch->End;
+            break;
         }
 
         CC_ASSERT(Start < End && End <= Batch->End && (End & (PAGE_SIZE - 1)) == 0);
@@ -404,8 +412,10 @@ CcDirtyFlushHeld(
     _In_ ULONG MaximumPages,
     _In_opt_ PCC_FLUSH_LOG_ROUTINE LogRoutine,
     _In_opt_ PVOID LogContext,
-    _Out_opt_ PULONG64 LoggedLsn,
-    _Out_opt_ PULONG PagesFlushed)
+    _Inout_opt_ PULONG64 LoggedLsn,
+    _Out_opt_ PULONG PagesFlushed,
+    _Out_opt_ PULONG64 WaitStart,
+    _Out_opt_ PULONG64 WaitEnd)
 {
     PCC_CACHE Cache = Map->Cache;
     ULONG64 End = (Length == (ULONG64)-1 || FileOffset + Length < FileOffset) ? (ULONG64)-1
@@ -421,7 +431,9 @@ CcDirtyFlushHeld(
     Batch.End = 0;
     Batch.LogRoutine = LogRoutine;
     Batch.LogContext = LogContext;
-    Batch.LoggedLsn = 0;
+    Batch.LoggedLsn = (LoggedLsn != NULL) ? *LoggedLsn : 0;
+    Batch.WaitStart = 0;
+    Batch.WaitEnd = 0;
     Batch.WaitForPins = (MaximumPages == ~0u);
 
     CC_ATOMIC_ADD32(&Map->FlushesInProgress, 1);
@@ -512,6 +524,10 @@ CcDirtyFlushHeld(
 
     if (LoggedLsn != NULL)
         *LoggedLsn = Batch.LoggedLsn;
+    if (WaitStart != NULL)
+        *WaitStart = Batch.WaitStart;
+    if (WaitEnd != NULL)
+        *WaitEnd = Batch.WaitEnd;
     return FirstError;
 }
 
@@ -526,7 +542,7 @@ CcDirtyFlush(
     NTSTATUS Status;
 
     CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Map->FlushResource);
-    Status = CcDirtyFlushHeld(Map, FileOffset, Length, MaximumPages, NULL, NULL, NULL, PagesFlushed);
+    Status = CcDirtyFlushHeld(Map, FileOffset, Length, MaximumPages, NULL, NULL, NULL, PagesFlushed, NULL, NULL);
     CC_RESOURCE_RELEASE(&Map->FlushResource);
     return Status;
 }
@@ -544,13 +560,29 @@ CcMapFlush(
     ULONG64 End = (Length == (ULONG64)-1 || FileOffset + Length < FileOffset) ? (ULONG64)-1
                                                                               : FileOffset + Length;
     ULONG64 Generation;
-    ULONG64 LoggedLsn;
+    ULONG64 LoggedLsn = 0;
+    ULONG64 WaitStart;
+    ULONG64 WaitEnd;
     ULONG Flushed = 0;
+    ULONG Pass;
     NTSTATUS Status;
 
     CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Map->FlushResource);
-    Generation = CcBcbBeginFlush(Map);
-    Status = CcDirtyFlushHeld(Map, FileOffset, Length, MaximumPages, LogRoutine, LogContext, &LoggedLsn, &Flushed);
+    for (;;)
+    {
+        Generation = CcBcbBeginFlush(Map);
+        Status = CcDirtyFlushHeld(Map, FileOffset, Length, MaximumPages, LogRoutine, LogContext, &LoggedLsn, &Pass,
+                                  &WaitStart, &WaitEnd);
+        Flushed += Pass;
+        if (WaitEnd == 0 || !NT_SUCCESS(Status))
+            break;
+
+        if (Pass != 0)
+            CcBcbRetireWritten(Map, Generation);
+        CC_RESOURCE_RELEASE(&Map->FlushResource);
+        CcBcbWaitUnpinned(Map, WaitStart, WaitEnd);
+        CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Map->FlushResource);
+    }
 
     if (NT_SUCCESS(Status) && MaximumPages == ~0u)
     {
