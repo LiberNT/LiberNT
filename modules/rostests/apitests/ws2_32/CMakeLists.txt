@@ -17,6 +17,7 @@ list(APPEND SOURCE
     AcceptNullAddress.c
     Wsock32Options.c
     SocketCreateFails.c
+    SocketTimeouts.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
