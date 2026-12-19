@@ -13,7 +13,7 @@
 #include <stdio.h>
 #include <string.h>
 
-static DWORD RunNetsh(PCWSTR Arguments, PCSTR Input, PSTR Output, DWORD OutputSize)
+DWORD RunNetsh(PCWSTR Arguments, PCSTR Input, PSTR Output, DWORD OutputSize)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     STARTUPINFOW Startup = { sizeof(Startup) };

@@ -12,6 +12,19 @@ BEGIN
     IDS_HLP_INTERFACE_SHOW "情報を表示します。\n"
     IDS_HLP_INTERFACE_SHOW_INTERFACE "インターフェイスを表示します。\n"
     IDS_HLP_INTERFACE_SHOW_INTERFACE_EX "\n使用法:\n"
+    IDS_INTERFACE_HEADER "\nAdmin State    State          Type             Interface Name\n\
+-------------------------------------------------------------------------\n"
+    IDS_INTERFACE_ROW "%1!-14s! %2!-14s! %3!-16s! %4!s!\n"
+    IDS_INTERFACE_DETAILS "\n%4!s!                                      \n\
+   Type:                 %3!s!             \n\
+   Administrative state: %1!s!             \n\
+   Connect state:        %2!s!             \n\n"
+    IDS_INTERFACE_NOT_REGISTERED "An interface with this name is not registered with the router.\n\n"
+    IDS_INTERFACE_ENABLED "Enabled"
+    IDS_INTERFACE_DISABLED "Disabled"
+    IDS_INTERFACE_CONNECTED "Connected"
+    IDS_INTERFACE_DISCONNECTED "Disconnected"
+    IDS_INTERFACE_DEDICATED "Dedicated"
 
     IDS_HLP_IP_ADD "テーブルに構成エントリを追加します。\n"
     IDS_HLP_IP_ADD_ADDRESS     "指定されたインターフェイスに IP アドレスを追加します。\n"

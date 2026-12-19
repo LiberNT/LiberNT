@@ -2,6 +2,15 @@
 #define IDS_HLP_INTERFACE_SHOW              100
 #define IDS_HLP_INTERFACE_SHOW_INTERFACE    101
 #define IDS_HLP_INTERFACE_SHOW_INTERFACE_EX 102
+#define IDS_INTERFACE_HEADER                103
+#define IDS_INTERFACE_ROW                   104
+#define IDS_INTERFACE_DETAILS               105
+#define IDS_INTERFACE_NOT_REGISTERED        106
+#define IDS_INTERFACE_ENABLED               107
+#define IDS_INTERFACE_DISABLED              108
+#define IDS_INTERFACE_CONNECTED             109
+#define IDS_INTERFACE_DISCONNECTED          110
+#define IDS_INTERFACE_DEDICATED             111
 
 #define IDS_HLP_IP_ADD                      200
 #define IDS_HLP_IP_ADD_ADDRESS              201
