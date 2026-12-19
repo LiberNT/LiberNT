@@ -106,7 +106,6 @@ ULONG W32kGetSystemDpi(VOID);
 NTSTATUS W32kCreateMonitors(VOID);
 ULONG W32kGetMonitorCountLocked(VOID);
 BOOLEAN W32kGetPrimaryMonitorLocked(_Out_ PRECT Monitor, _Out_ PRECT Work);
-VOID W32kGetVirtualScreenLocked(_Out_ PRECT Rect);
 BOOLEAN W32kSetMonitorWorkAreaLocked(_In_ const RECT *Work);
 VOID W32kPublishMonitorsLocked(_Inout_ PW32K_USER_SYSTEM_INFO System);
 NTKERNELAPI PPEB NTAPI PsGetProcessPeb(_In_ PEPROCESS Process);

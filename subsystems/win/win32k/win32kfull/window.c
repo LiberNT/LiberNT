@@ -382,31 +382,6 @@ W32kFreeWindowTreeSilently(
 }
 
 static
-ULONG
-W32kSnapshotChildren(
-    _In_ PW32K_WINDOW Window,
-    _Out_ HWND **Handles)
-{
-    PLIST_ENTRY Entry;
-    ULONG Count = 0;
-    ULONG Index = 0;
-
-    *Handles = NULL;
-    for (Entry = Window->Children.Flink; Entry != &Window->Children; Entry = Entry->Flink)
-        Count++;
-    if (Count == 0)
-        return 0;
-
-    *Handles = ExAllocatePoolWithTag(PagedPool, Count * sizeof(HWND), W32K_TAG_TEXT);
-    if (*Handles == NULL)
-        return 0;
-    for (Entry = Window->Children.Flink; Entry != &Window->Children; Entry = Entry->Flink)
-        (*Handles)[Index++] = W32kWindowHandle(CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink));
-    ASSERT(Index == Count);
-    return Count;
-}
-
-static
 VOID
 W32kSendDestroyMessages(
     _Inout_ PW32K_WINDOW Window)
@@ -435,7 +410,7 @@ W32kSendDestroyMessages(
         }
     }
     if (Children != NULL)
-        ExFreePoolWithTag(Children, W32K_TAG_TEXT);
+        ExFreePoolWithTag(Children, W32K_TAG_MESSAGE);
 }
 
 static
@@ -532,7 +507,7 @@ W32kDestroyWindow(
             }
         }
         if (Count != 0)
-            ExFreePoolWithTag(Owned, W32K_TAG_TEXT);
+            ExFreePoolWithTag(Owned, W32K_TAG_MESSAGE);
     }
 
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
@@ -816,7 +791,10 @@ W32kCreateSequence(
 {
     CREATESTRUCTW *Create = &Context->Create;
     HWND Handle = W32kWindowHandle(Window);
+    MINMAXINFO MinMax;
     LRESULT Result;
+    ULONG StateStyle;
+    UINT Flags;
     RECT Rect;
     INT Width;
     INT Height;
@@ -828,7 +806,14 @@ W32kCreateSequence(
     Width = Create->cx;
     Height = Create->cy;
 
-    /* TODO: WM_GETMINMAXINFO and its track sizes for thick-frame and overlapped windows */
+    if ((Create->style & WS_THICKFRAME) || !(Create->style & (WS_POPUP | WS_CHILD)))
+    {
+        MinMax = W32kGetMinMaxInfo(Window);
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            return FALSE;
+        Width = max(min(Width, MinMax.ptMaxTrackSize.x), MinMax.ptMinTrackSize.x);
+        Height = max(min(Height, MinMax.ptMaxTrackSize.y), MinMax.ptMinTrackSize.y);
+    }
     if (Width < 0)
         Width = 0;
     if (Height < 0)
@@ -869,7 +854,23 @@ W32kCreateSequence(
         if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
             return FALSE;
     }
-    /* TODO: WS_MINIMIZE and WS_MAXIMIZE at creation */
+
+    StateStyle = Window->Style & (WS_MINIMIZE | WS_MAXIMIZE);
+    if (StateStyle != 0)
+    {
+        Window->Style &= ~(WS_MINIMIZE | WS_MAXIMIZE);
+        W32kUpdateWindowView(Window);
+        Flags = W32kMinMaximize(Window, (StateStyle & WS_MINIMIZE) ? SW_MINIMIZE : SW_MAXIMIZE, &Rect);
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            return FALSE;
+        Flags |= SWP_FRAMECHANGED;
+        if (!(Create->style & WS_VISIBLE) || (Window->Style & WS_CHILD) || W32kThreadInput(Window->Thread) == NULL ||
+            W32kThreadInput(Window->Thread)->Active != NULL)
+            Flags |= SWP_NOACTIVATE;
+        W32kSetWindowPos(Window, NULL, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top, Flags);
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            return FALSE;
+    }
 
     if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY))
     {
@@ -1010,6 +1011,12 @@ W32kCreateWindowLocked(
     Window->Style = Create->style & ~WS_VISIBLE;
     Window->ExStyle = Create->dwExStyle & ~WS_EX_LAYERED;
     Window->Instance = (ULONG_PTR)Create->hInstance;
+    Window->MinPosition.x = Window->MinPosition.y = -1;
+    Window->MaxPosition.x = Window->MaxPosition.y = -1;
+    Window->NormalRect.left = Create->x;
+    Window->NormalRect.top = Create->y;
+    Window->NormalRect.right = Create->x + Create->cx;
+    Window->NormalRect.bottom = Create->y + Create->cy;
     if ((Window->Style & (WS_CHILD | WS_POPUP)) != WS_CHILD)
     {
         Window->Style |= WS_CLIPSIBLINGS;

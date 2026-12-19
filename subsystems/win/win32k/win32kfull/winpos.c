@@ -297,12 +297,26 @@ W32kSetWindowPos(
 
     if (!(Pos.flags & SWP_NOSIZE))
     {
-        /* TODO: the minimized size of a WS_MINIMIZE window */
-        NewWindow.right = NewWindow.left + Pos.cx;
-        NewWindow.bottom = NewWindow.top + Pos.cy;
+        if (Window->Style & WS_MINIMIZE)
+        {
+            NewWindow.right = NewWindow.left + W32kGetSystemMetric(SM_CXMINIMIZED);
+            NewWindow.bottom = NewWindow.top + W32kGetSystemMetric(SM_CYMINIMIZED);
+        }
+        else
+        {
+            NewWindow.right = NewWindow.left + Pos.cx;
+            NewWindow.bottom = NewWindow.top + Pos.cy;
+        }
     }
     if (!(Pos.flags & SWP_NOMOVE))
     {
+        /* A minimized top-level window parked off screen stays there */
+        if ((Window->Style & WS_MINIMIZE) && OldWindow.left <= -32000 && OldWindow.top <= -32000 &&
+            (Window->Parent == NULL || (Window->Parent->Flags & W32K_WINDOW_DESKTOP)))
+        {
+            Pos.x = -32000;
+            Pos.y = -32000;
+        }
         NewWindow.left = Pos.x;
         NewWindow.top = Pos.y;
         NewWindow.right += Pos.x - OldWindow.left;
@@ -402,27 +416,693 @@ W32kSetWindowPos(
     return TRUE;
 }
 
+#define W32K_PLACE_MIN 0x0001
+#define W32K_PLACE_MAX 0x0002
+#define W32K_PLACE_RECT 0x0004
+#define W32K_MINIMIZED_PARK (-32000)
+
 static
 BOOLEAN
-W32kShowCommandChangesState(
-    _In_ PW32K_WINDOW Window,
-    _In_ INT Command)
+W32kIsTopLevelPlacement(
+    _In_ PW32K_WINDOW Window)
 {
+    return Window->Parent == NULL || (Window->Parent->Flags & W32K_WINDOW_DESKTOP);
+}
+
+static
+BOOLEAN
+W32kIsEmptyPoint(
+    _In_ POINT Point)
+{
+    return Point.x == -1 && Point.y == -1;
+}
+
+static
+BOOLEAN
+W32kRectsOverlap(
+    _In_ const RECT *First,
+    _In_ const RECT *Second)
+{
+    return First->left < Second->right && Second->left < First->right && First->top < Second->bottom &&
+           Second->top < First->bottom;
+}
+
+BOOLEAN
+W32kIsWindowShown(
+    _In_ PW32K_WINDOW Window)
+{
+    for (; Window != NULL; Window = Window->Parent)
+    {
+        if (!(Window->Style & WS_VISIBLE))
+            return FALSE;
+        if (Window->Flags & W32K_WINDOW_DESKTOP)
+            return TRUE;
+    }
+    return TRUE;
+}
+
+VOID
+W32kGetWindowParentRect(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PRECT Rect)
+{
+    LONG OriginX;
+    LONG OriginY;
+
+    W32kParentOrigin(Window, &OriginX, &OriginY);
+    *Rect = Window->WindowRect;
+    W32kOffsetRect(Rect, -OriginX, -OriginY);
+}
+
+static
+VOID
+W32kGetWindowMonitorRects(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PRECT Monitor,
+    _Out_ PRECT Work)
+{
+    RECT Rect = Window->WindowRect;
+    LONG OriginX;
+    LONG OriginY;
+
+    /* A minimized window belongs to the monitor of its restored rectangle */
+    if (Window->Style & WS_MINIMIZE)
+    {
+        Rect = Window->NormalRect;
+        W32kParentOrigin(Window, &OriginX, &OriginY);
+        W32kOffsetRect(&Rect, OriginX, OriginY);
+    }
+    W32kGetMonitorRectsLocked(&Rect, MONITOR_DEFAULTTOPRIMARY, Monitor, Work);
+}
+
+static
+VOID
+W32kGetPrimaryMonitorRect(
+    _Out_ PRECT Monitor)
+{
+    static const RECT Origin = {0, 0, 1, 1};
+    RECT Work;
+
+    /* The primary monitor is the one at the origin of the virtual screen */
+    W32kGetMonitorRectsLocked(&Origin, MONITOR_DEFAULTTOPRIMARY, Monitor, &Work);
+}
+
+static
+VOID
+W32kGetMaximizedRect(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PRECT Rect)
+{
+    RECT Work;
+
+    W32kGetWindowMonitorRects(Window, Rect, &Work);
+    if ((Window->Style & WS_MAXIMIZEBOX) && (Window->Style & WS_CAPTION) == WS_CAPTION &&
+        !(Window->Style & WS_CHILD))
+        *Rect = Work;
+}
+
+static
+VOID
+W32kUpdateMaximizedPosition(
+    _Inout_ PW32K_WINDOW Window)
+{
+    RECT Monitor;
+    RECT Work = {0, 0, 0, 0};
+
+    if (!W32kIsTopLevelPlacement(Window))
+        return;
+    if (!(Window->Style & WS_MAXIMIZE))
+    {
+        Window->MaxPosition.x = Window->MaxPosition.y = -1;
+        return;
+    }
+    if (!(Window->Style & WS_MINIMIZE))
+        W32kGetWindowMonitorRects(Window, &Monitor, &Work);
+    /* A maximized top-level window that covers the work area of its monitor forgets its maximized position */
+    if (Window->WindowRect.left <= Work.left && Window->WindowRect.top <= Work.top &&
+        Window->WindowRect.right >= Work.right && Window->WindowRect.bottom >= Work.bottom)
+        Window->MaxPosition.x = Window->MaxPosition.y = -1;
+}
+
+MINMAXINFO
+W32kGetMinMaxInfo(
+    _Inout_ PW32K_WINDOW Window)
+{
+    W32K_THREAD_LOCK Lock;
+    MINMAXINFO MinMax;
+    RECT Rect;
+    RECT Maximized;
+    RECT Primary;
+    ULONG Style = Window->Style;
+    ULONG AdjustedStyle;
+    LONG XInc;
+    LONG YInc;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&MinMax, sizeof(MinMax));
+    MinMax.ptReserved.x = Window->WindowRect.left;
+    MinMax.ptReserved.y = Window->WindowRect.top;
+
+    AdjustedStyle = ((Style & WS_CAPTION) == WS_CAPTION) ? (Style & ~WS_BORDER) : Style;
+    Rect.left = Rect.top = 0;
+    Rect.right = (Window->Parent != NULL) ? Window->Parent->ClientRect.right - Window->Parent->ClientRect.left : 0;
+    Rect.bottom = (Window->Parent != NULL) ? Window->Parent->ClientRect.bottom - Window->Parent->ClientRect.top : 0;
+    W32kAdjustWindowRect(&Rect, AdjustedStyle, (Style & WS_POPUP) && W32kWindowMenuHandle(Window) != NULL,
+                         Window->ExStyle);
+    XInc = -Rect.left;
+    YInc = -Rect.top;
+
+    MinMax.ptMaxSize.x = Rect.right - Rect.left;
+    MinMax.ptMaxSize.y = Rect.bottom - Rect.top;
+    if (Style & (WS_DLGFRAME | WS_BORDER))
+    {
+        MinMax.ptMinTrackSize.x = W32kGetSystemMetric(SM_CXMINTRACK);
+        MinMax.ptMinTrackSize.y = W32kGetSystemMetric(SM_CYMINTRACK);
+    }
+    else
+    {
+        MinMax.ptMinTrackSize.x = 2 * XInc;
+        MinMax.ptMinTrackSize.y = 2 * YInc;
+    }
+    MinMax.ptMaxTrackSize.x = W32kGetSystemMetric(SM_CXMAXTRACK);
+    MinMax.ptMaxTrackSize.y = W32kGetSystemMetric(SM_CYMAXTRACK);
+    MinMax.ptMaxPosition.x = -XInc;
+    MinMax.ptMaxPosition.y = -YInc;
+    if (!W32kIsEmptyPoint(Window->MaxPosition))
+        MinMax.ptMaxPosition = Window->MaxPosition;
+
+    W32kThreadLock(Window, &Lock);
+    W32kSendMessage(Window, WM_GETMINMAXINFO, 0, (LPARAM)&MinMax, TRUE);
+    W32kThreadUnlock(&Lock);
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        return MinMax;
+
+    /* Values the application left alone follow the monitor of the window */
+    W32kGetMaximizedRect(Window, &Maximized);
+    W32kGetPrimaryMonitorRect(&Primary);
+    if (MinMax.ptMaxSize.x == (Primary.right - Primary.left) + 2 * XInc &&
+        MinMax.ptMaxSize.y == (Primary.bottom - Primary.top) + 2 * YInc)
+    {
+        MinMax.ptMaxSize.x = (Maximized.right - Maximized.left) + 2 * XInc;
+        MinMax.ptMaxSize.y = (Maximized.bottom - Maximized.top) + 2 * YInc;
+    }
+    if (MinMax.ptMaxPosition.x == -XInc && MinMax.ptMaxPosition.y == -YInc)
+    {
+        MinMax.ptMaxPosition.x = Maximized.left - XInc;
+        MinMax.ptMaxPosition.y = Maximized.top - YInc;
+    }
+    MinMax.ptMaxTrackSize.x = max(MinMax.ptMaxTrackSize.x, MinMax.ptMinTrackSize.x);
+    MinMax.ptMaxTrackSize.y = max(MinMax.ptMaxTrackSize.y, MinMax.ptMinTrackSize.y);
+    ASSERT(MinMax.ptMaxTrackSize.x >= MinMax.ptMinTrackSize.x);
+    ASSERT(MinMax.ptMaxTrackSize.y >= MinMax.ptMinTrackSize.y);
+    return MinMax;
+}
+
+typedef struct _W32K_ICON_ARRANGE
+{
+    RECT Parent;
+    LONG Width;
+    LONG Height;
+    LONG HorzGap;
+    LONG VertGap;
+    ULONG Arrange;
+} W32K_ICON_ARRANGE, *PW32K_ICON_ARRANGE;
+
+static
+VOID
+W32kInitIconArrange(
+    _In_ PW32K_WINDOW Parent,
+    _In_opt_ PW32K_WINDOW Window,
+    _Out_ PW32K_ICON_ARRANGE Arrange)
+{
+    RECT Monitor;
+    RECT Origin = {0, 0, 1, 1};
+
+    Arrange->Width = W32kGetSystemMetric(SM_CXMINIMIZED);
+    Arrange->Height = W32kGetSystemMetric(SM_CYMINIMIZED);
+    Arrange->HorzGap = W32kGetSystemMetric(SM_CXMINSPACING) - Arrange->Width;
+    Arrange->VertGap = W32kGetSystemMetric(SM_CYMINSPACING) - Arrange->Height;
+    Arrange->Arrange = (ULONG)W32kGetSystemMetric(SM_ARRANGE);
+    if (Parent->Flags & W32K_WINDOW_DESKTOP)
+    {
+        if (Window != NULL)
+            W32kGetWindowMonitorRects(Window, &Monitor, &Arrange->Parent);
+        else
+            W32kGetMonitorRectsLocked(&Origin, MONITOR_DEFAULTTOPRIMARY, &Monitor, &Arrange->Parent);
+    }
+    else
+    {
+        Arrange->Parent.left = Arrange->Parent.top = 0;
+        Arrange->Parent.right = Parent->ClientRect.right - Parent->ClientRect.left;
+        Arrange->Parent.bottom = Parent->ClientRect.bottom - Parent->ClientRect.top;
+    }
+}
+
+static
+POINT
+W32kFirstIconPosition(
+    _In_ PW32K_ICON_ARRANGE Arrange)
+{
+    POINT Point;
+
+    if (Arrange->Arrange & ARW_STARTRIGHT)
+        Point.x = Arrange->Parent.right - Arrange->HorzGap - Arrange->Width;
+    else
+        Point.x = Arrange->Parent.left + Arrange->HorzGap;
+    if (Arrange->Arrange & ARW_STARTTOP)
+        Point.y = Arrange->Parent.top + Arrange->VertGap;
+    else
+        Point.y = Arrange->Parent.bottom - Arrange->VertGap - Arrange->Height;
+    return Point;
+}
+
+static
+VOID
+W32kNextIconPosition(
+    _In_ PW32K_ICON_ARRANGE Arrange,
+    _Inout_ PPOINT Point)
+{
+    const RECT *Parent = &Arrange->Parent;
+    BOOLEAN Next;
+
+    if (Arrange->Arrange & ARW_UP)
+    {
+        if (Arrange->Arrange & ARW_STARTTOP)
+        {
+            Point->y += Arrange->Height + Arrange->VertGap;
+            Next = Point->y + Arrange->Height > Parent->bottom;
+            if (Next)
+                Point->y = Parent->top + Arrange->VertGap;
+        }
+        else
+        {
+            Point->y -= Arrange->Height + Arrange->VertGap;
+            Next = Point->y < Parent->top;
+            if (Next)
+                Point->y = Parent->bottom - Arrange->VertGap - Arrange->Height;
+        }
+        if (Next)
+        {
+            if (Arrange->Arrange & ARW_STARTRIGHT)
+                Point->x -= Arrange->Width + Arrange->HorzGap;
+            else
+                Point->x += Arrange->Width + Arrange->HorzGap;
+        }
+        return;
+    }
+
+    if (Arrange->Arrange & ARW_STARTRIGHT)
+    {
+        Point->x -= Arrange->Width + Arrange->HorzGap;
+        Next = Point->x < Parent->left;
+        if (Next)
+            Point->x = Parent->right - Arrange->HorzGap - Arrange->Width;
+    }
+    else
+    {
+        Point->x += Arrange->Width + Arrange->HorzGap;
+        Next = Point->x + Arrange->Width > Parent->right;
+        if (Next)
+            Point->x = Parent->left + Arrange->HorzGap;
+    }
+    if (Next)
+    {
+        if (Arrange->Arrange & ARW_STARTTOP)
+            Point->y += Arrange->Height + Arrange->VertGap;
+        else
+            Point->y -= Arrange->Height + Arrange->VertGap;
+    }
+}
+
+static
+BOOLEAN
+W32kIconSlotTaken(
+    _In_ PW32K_WINDOW Parent,
+    _In_ PW32K_WINDOW Window,
+    _In_ const RECT *Slot)
+{
+    PW32K_WINDOW Child;
+    PLIST_ENTRY Entry;
+    RECT Rect;
+
+    for (Entry = Parent->Children.Flink; Entry != &Parent->Children; Entry = Entry->Flink)
+    {
+        Child = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
+        if (Child == Window || (Child->Style & (WS_VISIBLE | WS_MINIMIZE)) != (WS_VISIBLE | WS_MINIMIZE))
+            continue;
+        W32kGetWindowParentRect(Child, &Rect);
+        if (W32kRectsOverlap(&Rect, Slot))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+POINT
+W32kGetMinimizedPosition(
+    _In_ PW32K_WINDOW Window,
+    _In_ POINT Point)
+{
+    W32K_ICON_ARRANGE Arrange;
+    PW32K_WINDOW Parent = Window->Parent;
+    PLIST_ENTRY Entry;
+    ULONG Icons = 0;
+    ULONG Attempt;
+    RECT Slot;
+
+    if (Parent == NULL)
+        return Point;
+    W32kInitIconArrange(Parent, Window, &Arrange);
+    if (Point.x >= Arrange.Parent.left && Point.x + Arrange.Width < Arrange.Parent.right &&
+        Point.y >= Arrange.Parent.top && Point.y + Arrange.Height < Arrange.Parent.bottom)
+        return Point;
+
+    for (Entry = Parent->Children.Flink; Entry != &Parent->Children; Entry = Entry->Flink)
+        Icons++;
+    Point = W32kFirstIconPosition(&Arrange);
+    /* An icon covers at most four slots, so a free slot turns up within four tries per icon */
+    for (Attempt = 0; Attempt <= 4 * Icons; Attempt++)
+    {
+        Slot.left = Point.x;
+        Slot.top = Point.y;
+        Slot.right = Point.x + Arrange.Width;
+        Slot.bottom = Point.y + Arrange.Height;
+        if (!W32kIconSlotTaken(Parent, Window, &Slot))
+            break;
+        W32kNextIconPosition(&Arrange, &Point);
+    }
+    return Point;
+}
+
+static
+VOID
+W32kSetWindowStateStyle(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ ULONG Set,
+    _In_ ULONG Clear)
+{
+    ASSERT((Set & Clear) == 0);
+    ASSERT(((Set | Clear) & ~(WS_MINIMIZE | WS_MAXIMIZE)) == 0);
+
+    Window->Style = (Window->Style & ~Clear) | Set;
+    W32kUpdateWindowView(Window);
+}
+
+static
+VOID
+W32kMaximizedRect(
+    _In_ const MINMAXINFO *MinMax,
+    _Out_ PRECT Rect)
+{
+    Rect->left = MinMax->ptMaxPosition.x;
+    Rect->top = MinMax->ptMaxPosition.y;
+    Rect->right = MinMax->ptMaxPosition.x + MinMax->ptMaxSize.x;
+    Rect->bottom = MinMax->ptMaxPosition.y + MinMax->ptMaxSize.y;
+}
+
+static
+VOID
+W32kIconRect(
+    _In_ POINT Position,
+    _Out_ PRECT Rect)
+{
+    Rect->left = Position.x;
+    Rect->top = Position.y;
+    Rect->right = Position.x + W32kGetSystemMetric(SM_CXMINIMIZED);
+    Rect->bottom = Position.y + W32kGetSystemMetric(SM_CYMINIMIZED);
+}
+
+UINT
+W32kMinMaximize(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ UINT Command,
+    _Out_ PRECT Rect)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_INPUT_QUEUE Input;
+    PW32K_WINDOW Parent;
+    WINDOWPLACEMENT Placement;
+    MINMAXINFO MinMax;
+    ULONG OldStyle;
+    UINT Flags = 0;
+    BOOLEAN Minimize;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(Rect, sizeof(*Rect));
+    W32kGetWindowPlacementLocked(Window, &Placement);
+
+    if (W32kIsHooked(WH_CBT) &&
+        (W32kCallHooks(WH_CBT, HCBT_MINMAX, (WPARAM)W32kWindowHandle(Window), Command, NULL, 0, NULL, 0) != 0 ||
+         (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)))
+        return SWP_NOSIZE | SWP_NOMOVE;
+
+    Minimize = Command == SW_SHOWMINNOACTIVE || Command == SW_SHOWMINIMIZED || Command == SW_FORCEMINIMIZE ||
+               Command == SW_MINIMIZE;
+    if (Window->Style & WS_MINIMIZE)
+    {
+        if (Minimize)
+        {
+            W32kIconRect(W32kGetMinimizedPosition(Window, Placement.ptMinPosition), Rect);
+            return SWP_NOSIZE | SWP_NOMOVE;
+        }
+        W32kThreadLock(Window, &Lock);
+        if (!W32kSendMessage(Window, WM_QUERYOPEN, 0, 0, FALSE) || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        {
+            W32kThreadUnlock(&Lock);
+            return SWP_NOSIZE | SWP_NOMOVE;
+        }
+        W32kThreadUnlock(&Lock);
+        Flags |= SWP_NOCOPYBITS;
+    }
+
+    if (Minimize)
+    {
+        if (Window->Style & WS_MAXIMIZE)
+            Window->Flags |= W32K_WINDOW_RESTORE_MAX;
+        else
+            Window->Flags &= ~W32K_WINDOW_RESTORE_MAX;
+        Input = W32kWindowInput(Window);
+        if (Input != NULL && Input == W32kThreadInput(W32kGetCurrentThread()) && (PW32K_WINDOW)Input->Focus == Window)
+        {
+            Parent = Window->Parent;
+            if (!(Window->Style & WS_CHILD) || Parent == NULL || (Parent->Flags & W32K_WINDOW_DESKTOP))
+                Parent = NULL;
+            W32kSetFocus(Parent);
+            if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+                return SWP_NOSIZE | SWP_NOMOVE;
+        }
+        OldStyle = Window->Style;
+        W32kSetWindowStateStyle(Window, WS_MINIMIZE, WS_MAXIMIZE);
+        if (!(OldStyle & WS_MINIMIZE))
+            Flags |= W32K_SWP_STATECHANGED;
+        W32kIconRect(W32kGetMinimizedPosition(Window, Placement.ptMinPosition), Rect);
+        return Flags | SWP_NOCOPYBITS;
+    }
+
     switch (Command)
     {
-        case SW_SHOWMINNOACTIVE:
-        case SW_MINIMIZE:
-        case SW_FORCEMINIMIZE:
-        case SW_SHOWMINIMIZED:
-        case SW_SHOWMAXIMIZED:
-            return TRUE;
-        case SW_RESTORE:
+        case SW_MAXIMIZE:
+            if ((Window->Style & WS_MAXIMIZE) && (Window->Style & WS_VISIBLE))
+                return SWP_NOSIZE | SWP_NOMOVE;
+            MinMax = W32kGetMinMaxInfo(Window);
+            if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+                return SWP_NOSIZE | SWP_NOMOVE;
+            OldStyle = Window->Style;
+            W32kSetWindowStateStyle(Window, WS_MAXIMIZE, WS_MINIMIZE);
+            if (OldStyle & WS_MINIMIZE)
+                Window->Flags |= W32K_WINDOW_RESTORE_MAX;
+            if (!(OldStyle & WS_MAXIMIZE))
+                Flags |= W32K_SWP_STATECHANGED;
+            W32kMaximizedRect(&MinMax, Rect);
+            return Flags;
+
+        case SW_SHOWNOACTIVATE:
         case SW_SHOWNORMAL:
+        case SW_RESTORE:
         case SW_SHOWDEFAULT:
-            return (Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)) != 0;
+            if (Command == SW_SHOWNOACTIVATE)
+                Window->Flags &= ~W32K_WINDOW_RESTORE_MAX;
+            OldStyle = Window->Style;
+            W32kSetWindowStateStyle(Window, 0, WS_MINIMIZE | WS_MAXIMIZE);
+            if ((OldStyle & WS_MINIMIZE) && (Window->Flags & W32K_WINDOW_RESTORE_MAX))
+            {
+                MinMax = W32kGetMinMaxInfo(Window);
+                if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+                    return SWP_NOSIZE | SWP_NOMOVE;
+                W32kSetWindowStateStyle(Window, WS_MAXIMIZE, 0);
+                W32kMaximizedRect(&MinMax, Rect);
+                return Flags | W32K_SWP_STATECHANGED;
+            }
+            if (!(OldStyle & (WS_MINIMIZE | WS_MAXIMIZE)))
+                return Flags;
+            *Rect = Placement.rcNormalPosition;
+            return Flags | W32K_SWP_STATECHANGED;
+
         default:
-            return FALSE;
+            return Flags;
     }
+}
+
+VOID
+W32kGetWindowPlacementLocked(
+    _Inout_ PW32K_WINDOW Window,
+    _Out_ PWINDOWPLACEMENT Placement)
+{
+    RECT Rect;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(Placement, sizeof(*Placement));
+    Placement->length = sizeof(*Placement);
+    if (Window->Flags & W32K_WINDOW_DESKTOP)
+    {
+        Placement->showCmd = SW_SHOWNORMAL;
+        Placement->ptMinPosition.x = Placement->ptMinPosition.y = -1;
+        Placement->ptMaxPosition.x = Placement->ptMaxPosition.y = -1;
+        Placement->rcNormalPosition = Window->WindowRect;
+        return;
+    }
+
+    W32kGetWindowParentRect(Window, &Rect);
+    if (Window->Style & WS_MINIMIZE)
+    {
+        Window->MinPosition.x = Rect.left;
+        Window->MinPosition.y = Rect.top;
+    }
+    else if (Window->Style & WS_MAXIMIZE)
+    {
+        Window->MaxPosition.x = Rect.left;
+        Window->MaxPosition.y = Rect.top;
+    }
+    else
+    {
+        Window->NormalRect = Rect;
+    }
+    W32kUpdateMaximizedPosition(Window);
+
+    if (Window->Style & WS_MINIMIZE)
+        Placement->showCmd = SW_SHOWMINIMIZED;
+    else
+        Placement->showCmd = (Window->Style & WS_MAXIMIZE) ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL;
+    if (Window->Flags & W32K_WINDOW_RESTORE_MAX)
+        Placement->flags = WPF_RESTORETOMAXIMIZED;
+    /* TODO: map the placement between the window DPI and the thread DPI */
+    Placement->ptMinPosition = Window->MinPosition;
+    Placement->ptMaxPosition = Window->MaxPosition;
+    Placement->rcNormalPosition = Window->NormalRect;
+}
+
+static
+VOID
+W32kMakeRectOnScreen(
+    _Inout_ PRECT Rect)
+{
+    RECT Monitor;
+    RECT Work;
+
+    W32kGetMonitorRectsLocked(Rect, MONITOR_DEFAULTTONEAREST, &Monitor, &Work);
+    if (Rect->right <= Work.left)
+    {
+        Rect->right += Work.left - Rect->left;
+        Rect->left = Work.left;
+    }
+    else if (Rect->left >= Work.right)
+    {
+        Rect->left += Work.right - Rect->right;
+        Rect->right = Work.right;
+    }
+    if (Rect->bottom <= Work.top)
+    {
+        Rect->bottom += Work.top - Rect->top;
+        Rect->top = Work.top;
+    }
+    else if (Rect->top >= Work.bottom)
+    {
+        Rect->top += Work.bottom - Rect->bottom;
+        Rect->bottom = Work.bottom;
+    }
+}
+
+static
+VOID
+W32kMakePointOnScreen(
+    _Inout_ PPOINT Point)
+{
+    RECT Rect;
+
+    Rect.left = Point->x;
+    Rect.top = Point->y;
+    Rect.right = Point->x + 1;
+    Rect.bottom = Point->y + 1;
+    W32kMakeRectOnScreen(&Rect);
+    Point->x = Rect.left;
+    Point->y = Rect.top;
+}
+
+static
+BOOLEAN
+W32kSetWindowPlacementLocked(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ const WINDOWPLACEMENT *Requested,
+    _In_ UINT Place)
+{
+    WINDOWPLACEMENT Placement = *Requested;
+    W32K_THREAD_LOCK Lock;
+    ULONG Style;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
+        return FALSE;
+    if (Place & W32K_PLACE_MIN)
+        W32kMakePointOnScreen(&Placement.ptMinPosition);
+    if (Place & W32K_PLACE_MAX)
+        W32kMakePointOnScreen(&Placement.ptMaxPosition);
+    if (Place & W32K_PLACE_RECT)
+        W32kMakeRectOnScreen(&Placement.rcNormalPosition);
+
+    if (Place & W32K_PLACE_MIN)
+        Window->MinPosition = Placement.ptMinPosition;
+    if (Place & W32K_PLACE_MAX)
+    {
+        Window->MaxPosition = Placement.ptMaxPosition;
+        W32kUpdateMaximizedPosition(Window);
+    }
+    if (Place & W32K_PLACE_RECT)
+        Window->NormalRect = Placement.rcNormalPosition;
+
+    W32kThreadLock(Window, &Lock);
+    Style = Window->Style;
+    if (Style & WS_MINIMIZE)
+    {
+        if (Place & W32K_PLACE_MIN)
+            W32kSetWindowPos(Window, NULL, Placement.ptMinPosition.x, Placement.ptMinPosition.y, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    else if (Style & WS_MAXIMIZE)
+    {
+        if (Place & W32K_PLACE_MAX)
+            W32kSetWindowPos(Window, NULL, Placement.ptMaxPosition.x, Placement.ptMaxPosition.y, 0, 0,
+                             SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    else if (Place & W32K_PLACE_RECT)
+    {
+        W32kSetWindowPos(Window, NULL, Placement.rcNormalPosition.left, Placement.rcNormalPosition.top,
+                         Placement.rcNormalPosition.right - Placement.rcNormalPosition.left,
+                         Placement.rcNormalPosition.bottom - Placement.rcNormalPosition.top,
+                         SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    if (W32kWindowAlive(Window))
+        W32kShowWindow(Window, Requested->showCmd);
+    if (W32kWindowAlive(Window) && (Window->Style & WS_MINIMIZE) && (Requested->flags & WPF_RESTORETOMAXIMIZED))
+        Window->Flags |= W32K_WINDOW_RESTORE_MAX;
+    W32kThreadUnlock(&Lock);
+    return TRUE;
 }
 
 BOOLEAN
@@ -430,8 +1110,10 @@ W32kShowWindow(
     _Inout_ PW32K_WINDOW Window,
     _In_ INT Command)
 {
-    BOOLEAN WasVisible = (Window->Style & WS_VISIBLE) != 0;
-    BOOLEAN Show = (Command != SW_HIDE);
+    ULONG Style = Window->Style;
+    BOOLEAN WasVisible = (Style & WS_VISIBLE) != 0;
+    BOOLEAN Show = TRUE;
+    RECT NewPos = {0, 0, 0, 0};
     UINT Flags = 0;
     RECT Client;
     LONG OriginX;
@@ -441,65 +1123,107 @@ W32kShowWindow(
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (W32kShowCommandChangesState(Window, Command) && W32kIsHooked(WH_CBT) &&
-        (W32kCallHooks(WH_CBT, HCBT_MINMAX, (WPARAM)W32kWindowHandle(Window), Command, NULL, 0, NULL, 0) != 0 ||
-         (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)))
-        return WasVisible;
-
+    /* TODO: the first ShowWindow of a top-level window takes the STARTF_USESHOWWINDOW command of the process */
     switch (Command)
     {
         case SW_HIDE:
             if (!WasVisible)
                 return FALSE;
-            /* TODO: activation: only a window other than the active one keeps SWP_NOACTIVATE and SWP_NOZORDER */
-            Flags |= SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE | SWP_NOACTIVATE | SWP_NOZORDER;
+            Show = FALSE;
+            Flags |= SWP_HIDEWINDOW | SWP_NOSIZE | SWP_NOMOVE;
+            if (Style & WS_CHILD)
+                Flags |= SWP_NOACTIVATE | SWP_NOZORDER;
             break;
+
         case SW_SHOWMINNOACTIVE:
         case SW_MINIMIZE:
         case SW_FORCEMINIMIZE:
         case SW_SHOWMINIMIZED:
-        case SW_SHOWMAXIMIZED:
-            /* FIXME: minimizing and maximizing only show the window; the placement state machine is not done */
-            Flags |= SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE;
-            if (Command == SW_SHOWMINNOACTIVE || Command == SW_MINIMIZE || Command == SW_FORCEMINIMIZE)
+            /* TODO: SW_FORCEMINIMIZE of a window whose thread does not respond */
+            if (Command != SW_SHOWMINIMIZED)
                 Flags |= SWP_NOACTIVATE | SWP_NOZORDER;
+            Flags |= SWP_SHOWWINDOW | SWP_FRAMECHANGED;
+            Flags |= W32kMinMaximize(Window, Command, &NewPos);
+            if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+                return WasVisible;
+            if ((Style & WS_MINIMIZE) && WasVisible)
+                return WasVisible;
             break;
+
+        case SW_SHOWMAXIMIZED:
+            if (!WasVisible)
+                Flags |= SWP_SHOWWINDOW;
+            Flags |= SWP_FRAMECHANGED;
+            Flags |= W32kMinMaximize(Window, SW_MAXIMIZE, &NewPos);
+            if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+                return WasVisible;
+            if ((Style & WS_MAXIMIZE) && WasVisible)
+                return WasVisible;
+            break;
+
         case SW_SHOWNA:
             Flags |= SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE;
-            if (Window->Style & WS_CHILD)
+            if (Style & WS_CHILD)
                 Flags |= SWP_NOZORDER;
             break;
+
         case SW_SHOW:
             if (WasVisible)
                 return TRUE;
             Flags |= SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE;
+            if (Style & WS_CHILD)
+                Flags |= SWP_NOACTIVATE | SWP_NOZORDER;
             break;
+
         case SW_SHOWNOACTIVATE:
-            Flags |= SWP_NOACTIVATE | SWP_NOZORDER;
-            Flags |= SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE;
-            break;
         case SW_RESTORE:
         case SW_SHOWNORMAL:
         case SW_SHOWDEFAULT:
-            /* TODO: restoring a minimized or maximized window to its normal placement */
-            Flags |= SWP_SHOWWINDOW | SWP_NOSIZE | SWP_NOMOVE;
+            /* TODO: SW_SHOWDEFAULT takes the show command of the process startup information */
+            if (Command == SW_SHOWNOACTIVATE)
+                Flags |= SWP_NOACTIVATE | SWP_NOZORDER;
+            if (!WasVisible)
+                Flags |= SWP_SHOWWINDOW;
+            if (Style & (WS_MINIMIZE | WS_MAXIMIZE))
+            {
+                Flags |= SWP_FRAMECHANGED;
+                Flags |= W32kMinMaximize(Window, Command, &NewPos);
+                if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+                    return WasVisible;
+            }
+            else
+            {
+                if (WasVisible)
+                    return TRUE;
+                Flags |= SWP_NOSIZE | SWP_NOMOVE;
+            }
+            if ((Style & WS_CHILD) && !(Flags & W32K_SWP_STATECHANGED))
+                Flags |= SWP_NOACTIVATE | SWP_NOZORDER;
             break;
+
         default:
             return WasVisible;
     }
 
-    if ((Show != WasVisible || Command == SW_SHOWNA) && Command != SW_SHOWMAXIMIZED)
+    if ((Show != WasVisible || Command == SW_SHOWNA) && Command != SW_SHOWMAXIMIZED &&
+        !(Flags & W32K_SWP_STATECHANGED))
     {
         W32kSendMessage(Window, WM_SHOWWINDOW, Show, 0, FALSE);
         if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
             return WasVisible;
     }
 
-    if (Window->Style & WS_CHILD)
-        Flags |= SWP_NOACTIVATE | SWP_NOZORDER;
+    /* With ARW_HIDE, a minimized top-level window is parked off screen */
+    if (!(NewPos.left == 0 && NewPos.top == 0 && NewPos.right == 0 && NewPos.bottom == 0) &&
+        !(Window->Style & WS_CHILD) && (Window->Style & WS_MINIMIZE) &&
+        (W32kGetSystemMetric(SM_ARRANGE) & ARW_HIDE) &&
+        (NewPos.left != W32K_MINIMIZED_PARK || NewPos.top != W32K_MINIMIZED_PARK))
+    {
+        W32kOffsetRect(&NewPos, W32K_MINIMIZED_PARK - NewPos.left, W32K_MINIMIZED_PARK - NewPos.top);
+        Flags &= ~(SWP_NOMOVE | W32K_SWP_NOCLIENTMOVE);
+    }
 
-    if ((Window->Style & WS_CHILD) && Window->Parent != NULL && !(Window->Parent->Style & WS_VISIBLE) &&
-        (Flags & SWP_NOSIZE) && (Flags & SWP_NOMOVE))
+    if (Window->Parent != NULL && !W32kIsWindowShown(Window->Parent) && !(Flags & W32K_SWP_STATECHANGED))
     {
         if (Show)
             Window->Style |= WS_VISIBLE;
@@ -512,14 +1236,18 @@ W32kShowWindow(
     }
     else
     {
-        W32kSetWindowPos(Window, HWND_TOP, 0, 0, 0, 0, Flags);
+        W32kSetWindowPos(Window, HWND_TOP, NewPos.left, NewPos.top, NewPos.right - NewPos.left,
+                         NewPos.bottom - NewPos.top, Flags);
     }
     if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return WasVisible;
+    /* TODO: EVENT_SYSTEM_MINIMIZESTART and EVENT_SYSTEM_MINIMIZEEND once win events are delivered */
+
     if (Command == SW_HIDE)
+    {
         W32kRevertFocus(Window);
-    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
         return WasVisible;
+    }
 
     if (Window->Flags & W32K_WINDOW_NEED_SIZE)
     {
@@ -535,6 +1263,18 @@ W32kShowWindow(
                             FALSE);
         if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
             W32kSendMessage(Window, WM_MOVE, 0, MAKELONG(Client.left, Client.top), FALSE);
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            return WasVisible;
+    }
+
+    /* A window restored from minimized takes the focus */
+    if ((Style & WS_MINIMIZE) && W32kWindowInput(Window) == W32kThreadInput(W32kGetCurrentThread()))
+    {
+        W32kSetFocus(Window);
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            return WasVisible;
+        if (W32kIsTopLevelPlacement(Window) && !(Flags & SWP_NOACTIVATE))
+            W32kSendMessage(Window, WM_ACTIVATE, WA_ACTIVE, 0, FALSE);
     }
     return WasVisible;
 }
@@ -911,4 +1651,318 @@ NtUserEndDeferWindowPosEx(
     W32kLeaveUser();
     ExFreePoolWithTag(Positions, W32K_TAG_DEFERPOS);
     return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserShowWindowAsync(
+    _In_ HWND Handle,
+    _In_ INT Command)
+{
+    W32K_THREAD_LOCK WindowLock;
+    PW32K_WINDOW Window;
+    BOOL Result;
+
+    PAGED_CODE();
+
+    if (Handle == (HWND)(ULONG_PTR)0xFFFF || Command < 0 || Command > SW_MAX)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
+    {
+        Result = (Window->Style & WS_VISIBLE) != 0;
+    }
+    else if (Window->Thread == W32kGetCurrentThread())
+    {
+        W32kThreadLock(Window, &WindowLock);
+        Result = W32kShowWindow(Window, Command);
+        W32kThreadUnlock(&WindowLock);
+    }
+    else
+    {
+        Result = W32kPostShowWindowEvent(Window, Command);
+    }
+    W32kLeaveUser();
+    return Result;
+}
+
+BOOL
+NTAPI
+NtUserGetWindowPlacement(
+    _In_ HWND Handle,
+    _Out_ WINDOWPLACEMENT *UserPlacement)
+{
+    WINDOWPLACEMENT Placement;
+    PW32K_WINDOW Window;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    W32kGetWindowPlacementLocked(Window, &Placement);
+    W32kLeaveUser();
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserPlacement, sizeof(*UserPlacement), sizeof(ULONG));
+        *UserPlacement = Placement;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static
+BOOL
+W32kSetWindowPlacementService(
+    _In_ HWND Handle,
+    _In_ const WINDOWPLACEMENT *Placement,
+    _In_ UINT Place)
+{
+    W32K_THREAD_LOCK WindowLock;
+    PW32K_WINDOW Window;
+    BOOLEAN Done;
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    W32kThreadLock(Window, &WindowLock);
+    Done = W32kSetWindowPlacementLocked(Window, Placement, Place);
+    W32kThreadUnlock(&WindowLock);
+    W32kLeaveUser();
+    return Done;
+}
+
+BOOL
+NTAPI
+NtUserSetWindowPlacement(
+    _In_ HWND Handle,
+    _In_ const WINDOWPLACEMENT *UserPlacement)
+{
+    WINDOWPLACEMENT Placement;
+    NTSTATUS Status = STATUS_SUCCESS;
+    UINT Place = W32K_PLACE_MAX | W32K_PLACE_RECT;
+
+    PAGED_CODE();
+
+    if (UserPlacement == NULL)
+        return FALSE;
+    _SEH2_TRY
+    {
+        ProbeForRead(UserPlacement, sizeof(*UserPlacement), sizeof(ULONG));
+        Placement = *UserPlacement;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    if (Placement.length != sizeof(Placement))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Placement.flags & WPF_SETMINPOSITION)
+        Place |= W32K_PLACE_MIN;
+    return W32kSetWindowPlacementService(Handle, &Placement, Place);
+}
+
+BOOL
+NTAPI
+NtUserSetInternalWindowPos(
+    _In_ HWND Handle,
+    _In_ UINT Command,
+    _In_opt_ PRECT UserRect,
+    _In_opt_ PPOINT UserPoint)
+{
+    WINDOWPLACEMENT Placement;
+    NTSTATUS Status = STATUS_SUCCESS;
+    UINT Place = 0;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&Placement, sizeof(Placement));
+    Placement.length = sizeof(Placement);
+    Placement.showCmd = Command;
+    _SEH2_TRY
+    {
+        if (UserPoint != NULL)
+        {
+            ProbeForRead(UserPoint, sizeof(*UserPoint), sizeof(ULONG));
+            Placement.ptMinPosition = *UserPoint;
+            Placement.flags |= WPF_SETMINPOSITION;
+            Place |= W32K_PLACE_MIN;
+        }
+        if (UserRect != NULL)
+        {
+            ProbeForRead(UserRect, sizeof(*UserRect), sizeof(ULONG));
+            Placement.rcNormalPosition = *UserRect;
+            Place |= W32K_PLACE_RECT;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return W32kSetWindowPlacementService(Handle, &Placement, Place);
+}
+
+VOID
+W32kShowOwnedPopupsLocked(
+    _In_ PW32K_DESKTOP Desktop,
+    _In_opt_ PW32K_WINDOW Owner,
+    _In_ BOOLEAN Show)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    HWND *List;
+    ULONG Count;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Count = W32kSnapshotChildren(W32kGetDesktopWindow(Desktop), &List);
+    /* From the bottom of the z-order up */
+    while (Count-- > 0)
+    {
+        Window = W32kValidateWindow(List[Count]);
+        if (!W32kWindowAlive(Window) || Window->Owner != Owner)
+            continue;
+        W32kThreadLock(Window, &Lock);
+        if (Show)
+        {
+            /* ShowOwnedPopups(TRUE) sends SW_PARENTOPENING whatever the state of the owner */
+            if (Window->Flags & W32K_WINDOW_HIDDEN_OWNED_POPUP)
+                W32kSendMessage(Window, WM_SHOWWINDOW, SW_SHOWNORMAL, SW_PARENTOPENING, FALSE);
+        }
+        else if (Window->Style & WS_VISIBLE)
+        {
+            W32kSendMessage(Window, WM_SHOWWINDOW, SW_HIDE, SW_PARENTCLOSING, FALSE);
+        }
+        W32kThreadUnlock(&Lock);
+    }
+    if (List != NULL)
+        ExFreePoolWithTag(List, W32K_TAG_MESSAGE);
+}
+
+BOOL
+NTAPI
+NtUserShowOwnedPopups(
+    _In_opt_ HWND OwnerHandle,
+    _In_ BOOL Show)
+{
+    PW32K_THREAD W32Thread;
+    PW32K_WINDOW Owner = NULL;
+
+    PAGED_CODE();
+
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread == NULL)
+        return TRUE;
+    W32kEnterUserExclusive();
+    if (W32Thread->Desktop == NULL || W32kFullDesktop(W32Thread->Desktop) == NULL)
+    {
+        W32kLeaveUser();
+        return TRUE;
+    }
+    if (OwnerHandle != NULL)
+    {
+        Owner = W32kValidateWindow(OwnerHandle);
+        if (Owner == NULL)
+        {
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return FALSE;
+        }
+    }
+    W32kShowOwnedPopupsLocked(W32Thread->Desktop, Owner, Show != FALSE);
+    W32kLeaveUser();
+    return TRUE;
+}
+
+UINT
+NTAPI
+NtUserArrangeIconicWindows(
+    _In_ HWND ParentHandle)
+{
+    W32K_ICON_ARRANGE Arrange;
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Parent;
+    PW32K_WINDOW Window;
+    HWND *List;
+    ULONG Count;
+    ULONG Index;
+    UINT Arranged = 0;
+    POINT Point;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Parent = W32kValidateWindow(ParentHandle);
+    if (Parent == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    W32kInitIconArrange(Parent, NULL, &Arrange);
+    Point = W32kFirstIconPosition(&Arrange);
+    Count = W32kSnapshotChildren(Parent, &List);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Window = W32kValidateWindow(List[Index]);
+        if (!W32kWindowAlive(Window) || !(Window->Style & WS_MINIMIZE) || Window->Parent != Parent)
+            continue;
+        W32kThreadLock(Window, &Lock);
+        W32kSetWindowPos(Window, NULL, Point.x, Point.y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        W32kThreadUnlock(&Lock);
+        W32kNextIconPosition(&Arrange, &Point);
+        Arranged++;
+    }
+    if (List != NULL)
+        ExFreePoolWithTag(List, W32K_TAG_MESSAGE);
+    W32kLeaveUser();
+    return Arranged;
 }

@@ -588,25 +588,35 @@ W32kTranslateMouseInput(
     return Result;
 }
 
+VOID
+W32kSetCursorPosLocked(
+    _In_ INT X,
+    _In_ INT Y)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    POINT Point;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kSetCursorPosition(X, Y))
+    {
+        W32kGetCursorPosition(&Point);
+        W32kPostMouseMove((W32Thread != NULL) ? W32Thread->Desktop : NULL, Point, W32kGetTickCount(), 0, TRUE);
+    }
+}
+
 BOOL
 APIENTRY
 NtUserSetCursorPos(
     _In_ INT X,
     _In_ INT Y)
 {
-    PW32K_THREAD W32Thread;
-    POINT Point;
-
     PAGED_CODE();
 
     /* TODO: refuse a caller without WINSTA_WRITEATTRIBUTES or whose desktop is not the input desktop */
     W32kEnterUserExclusive();
-    W32Thread = W32kGetCurrentThread();
-    if (W32kSetCursorPosition(X, Y))
-    {
-        W32kGetCursorPosition(&Point);
-        W32kPostMouseMove((W32Thread != NULL) ? W32Thread->Desktop : NULL, Point, W32kGetTickCount(), 0, TRUE);
-    }
+    W32kSetCursorPosLocked(X, Y);
     W32kLeaveUser();
     return TRUE;
 }

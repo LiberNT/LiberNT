@@ -77,6 +77,22 @@ W32kEnterInputQueue(
     return W32kThreadQueue(*W32Thread)->Input;
 }
 
+VOID
+W32kSetCursorObjectLocked(
+    _Inout_ PW32K_INPUT_QUEUE Input,
+    _In_opt_ PVOID Cursor)
+{
+    PW32K_USER_OBJECT Previous;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Previous = W32kSetQueueCursor(Input, Cursor);
+    ASSERT(Input->Cursor == Cursor);
+    if (Previous != NULL)
+        W32kDereferenceUserObject(Previous);
+}
+
 HCURSOR
 APIENTRY
 NtUserSetCursor(

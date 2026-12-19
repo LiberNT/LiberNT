@@ -843,29 +843,38 @@ W32kSendMessage(
 }
 
 ULONG
-W32kSnapshotTopLevel(
-    _In_ PW32K_DESKTOP Desktop,
+W32kSnapshotChildren(
+    _In_opt_ PW32K_WINDOW Parent,
     _Out_ HWND **Handles)
 {
-    PW32K_WINDOW Root = W32kGetDesktopWindow(Desktop);
     PLIST_ENTRY Entry;
     ULONG Count = 0;
     ULONG Index = 0;
 
+    ASSERT(W32kIsUserLocked());
+
     *Handles = NULL;
-    if (Root == NULL)
+    if (Parent == NULL)
         return 0;
-    for (Entry = Root->Children.Flink; Entry != &Root->Children; Entry = Entry->Flink)
+    for (Entry = Parent->Children.Flink; Entry != &Parent->Children; Entry = Entry->Flink)
         Count++;
     if (Count == 0)
         return 0;
     *Handles = ExAllocatePoolWithTag(PagedPool, Count * sizeof(HWND), W32K_TAG_MESSAGE);
     if (*Handles == NULL)
         return 0;
-    for (Entry = Root->Children.Flink; Entry != &Root->Children; Entry = Entry->Flink)
+    for (Entry = Parent->Children.Flink; Entry != &Parent->Children; Entry = Entry->Flink)
         (*Handles)[Index++] = W32kWindowHandle(CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink));
     ASSERT(Index == Count);
     return Count;
+}
+
+ULONG
+W32kSnapshotTopLevel(
+    _In_ PW32K_DESKTOP Desktop,
+    _Out_ HWND **Handles)
+{
+    return W32kSnapshotChildren(W32kGetDesktopWindow(Desktop), Handles);
 }
 
 static

@@ -144,6 +144,9 @@ struct _W32K_WINDOW
     HMENU SystemMenu;
     RECT WindowRect;
     RECT ClientRect;
+    RECT NormalRect;
+    POINT MinPosition;
+    POINT MaxPosition;
     UNICODE_STRING Text;
     PW32K_WINDOW_VIEW View;
     LIST_ENTRY Properties;
@@ -159,6 +162,11 @@ struct _W32K_WINDOW
 #define W32K_WINDOW_DESKTOP_REFERENCED 0x00040000UL
 #define W32K_WINDOW_NEED_SIZE 0x00080000UL
 #define W32K_WINDOW_NCACTIVATED 0x00100000UL
+#define W32K_WINDOW_RESTORE_MAX 0x00200000UL
+#define W32K_WINDOW_HIDDEN_OWNED_POPUP 0x00400000UL
+
+/* Not in the SDK: sent at the end of a move or size loop, wParam TRUE unless the window is minimized */
+#define W32K_WM_SETVISIBLE 0x0009
 
 /* Not in the SDK: the taskbar sends it to show the system menu of a window of another process */
 #define W32K_WM_POPUPSYSTEMMENU 0x0313
@@ -307,7 +315,8 @@ struct _W32K_QUEUE
 typedef enum _W32K_QUEUE_EVENT_TYPE
 {
     W32kQueueEventDeactivate,
-    W32kQueueEventActivate
+    W32kQueueEventActivate,
+    W32kQueueEventShowWindow
 } W32K_QUEUE_EVENT_TYPE;
 
 typedef struct _W32K_QUEUE_EVENT
@@ -316,6 +325,7 @@ typedef struct _W32K_QUEUE_EVENT
     W32K_QUEUE_EVENT_TYPE Type;
     HWND Window;
     DWORD OtherThreadId;
+    INT ShowCommand;
 } W32K_QUEUE_EVENT, *PW32K_QUEUE_EVENT;
 
 typedef struct _W32K_FULL_DESKTOP
@@ -471,6 +481,15 @@ BOOLEAN W32kSetWindowText(_Inout_ PW32K_WINDOW Window, _In_opt_ PCUNICODE_STRING
 /* winpos.c */
 BOOLEAN W32kSetWindowPos(_Inout_ PW32K_WINDOW Window, _In_opt_ HWND InsertAfter, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height, _In_ UINT Flags);
 BOOLEAN W32kShowWindow(_Inout_ PW32K_WINDOW Window, _In_ INT Command);
+MINMAXINFO W32kGetMinMaxInfo(_Inout_ PW32K_WINDOW Window);
+UINT W32kMinMaximize(_Inout_ PW32K_WINDOW Window, _In_ UINT Command, _Out_ PRECT Rect);
+VOID W32kGetWindowPlacementLocked(_Inout_ PW32K_WINDOW Window, _Out_ PWINDOWPLACEMENT Placement);
+VOID W32kGetWindowParentRect(_In_ PW32K_WINDOW Window, _Out_ PRECT Rect);
+BOOLEAN W32kIsWindowShown(_In_ PW32K_WINDOW Window);
+VOID W32kShowOwnedPopupsLocked(_In_ PW32K_DESKTOP Desktop, _In_opt_ PW32K_WINDOW Owner, _In_ BOOLEAN Show);
+VOID W32kSetCursorPosLocked(_In_ INT X, _In_ INT Y);
+VOID W32kSetCursorObjectLocked(_Inout_ PW32K_INPUT_QUEUE Input, _In_opt_ PVOID Cursor);
+BOOL APIENTRY NtUserClipCursor(_In_opt_ const RECT *UserRect);
 VOID W32kOffsetWindowTree(_Inout_ PW32K_WINDOW Window, _In_ LONG Dx, _In_ LONG Dy);
 VOID W32kAdjustWindowRect(_Inout_ PRECT Rect, _In_ ULONG Style, _In_ BOOLEAN Menu, _In_ ULONG ExStyle);
 VOID W32kInitializeDces(VOID);
@@ -518,6 +537,7 @@ BOOLEAN W32kTranslateKeyMessage(_In_ const MSG *Message);
 BOOLEAN W32kIsPointerMessage(_In_ UINT Message, _In_ WPARAM WParam);
 ULONGLONG W32kGetTickCount64(VOID);
 ULONG W32kSnapshotTopLevel(_In_ PW32K_DESKTOP Desktop, _Out_ HWND **Handles);
+ULONG W32kSnapshotChildren(_In_opt_ PW32K_WINDOW Parent, _Out_ HWND **Handles);
 NTSTATUS W32kSendHookRequest(_Inout_ PW32K_QUEUE Receiver, _In_ PVOID Hook, _In_ INT Code, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size, _In_ ULONG Timeout, _Out_ LRESULT *Result);
 
 /* hook.c */
@@ -569,6 +589,7 @@ VOID W32kPostRawDeviceArrivals(_In_ PW32K_WINDOW Target, _In_ const RAWINPUTDEVI
 VOID W32kDetachExitingThread(_In_ PW32K_THREAD W32Thread);
 
 /* focus.c */
+PW32K_INPUT_QUEUE W32kThreadInput(_In_opt_ PW32K_THREAD W32Thread);
 PW32K_INPUT_QUEUE W32kWindowInput(_In_ PW32K_WINDOW Window);
 HWND W32kSetCaptureLocked(_Inout_ PW32K_INPUT_QUEUE Input, _In_opt_ PW32K_WINDOW Window);
 HWND W32kSetCaptureModeLocked(_Inout_ PW32K_INPUT_QUEUE Input, _In_opt_ PW32K_WINDOW Window, _In_ ULONG Mode);
@@ -579,6 +600,8 @@ PW32K_WINDOW W32kGetForegroundWindow(VOID);
 HWND W32kSetFocus(_In_opt_ PW32K_WINDOW Window);
 VOID W32kActivateOtherWindow(_In_ PW32K_WINDOW Window);
 VOID W32kActivateShownWindow(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kSetForegroundWindowLocked(_In_ PW32K_WINDOW Window, _In_ BOOLEAN Mouse);
+BOOLEAN W32kPostShowWindowEvent(_In_ PW32K_WINDOW Window, _In_ INT Command);
 VOID W32kRevertFocus(_In_ PW32K_WINDOW Window);
 VOID W32kReleaseWindowInput(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kActivateForMouse(_In_ PW32K_WINDOW Top);

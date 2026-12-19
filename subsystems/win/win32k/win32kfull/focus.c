@@ -32,7 +32,6 @@ typedef struct _W32K_FOREGROUND_GRANT
 static LIST_ENTRY W32kConsoleForegroundGrants = { &W32kConsoleForegroundGrants, &W32kConsoleForegroundGrants };
 static LIST_ENTRY W32kLaunchForegroundGrants = { &W32kLaunchForegroundGrants, &W32kLaunchForegroundGrants };
 
-static
 PW32K_INPUT_QUEUE
 W32kThreadInput(
     _In_opt_ PW32K_THREAD W32Thread)
@@ -557,6 +556,7 @@ W32kPostQueueEvent(
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Type == W32kQueueEventDeactivate || Window != NULL);
+    ASSERT(Type != W32kQueueEventShowWindow);
 
     if (Queue == NULL || Queue->Exiting)
         return FALSE;
@@ -595,6 +595,7 @@ VOID
 W32kProcessQueueEvents(
     _Inout_ PW32K_QUEUE Queue)
 {
+    W32K_THREAD_LOCK Lock;
     PW32K_INPUT_QUEUE Input;
     PW32K_QUEUE_EVENT Event;
     PW32K_WINDOW Window;
@@ -611,6 +612,17 @@ W32kProcessQueueEvents(
         {
             if (Input != W32kGetForegroundInputQueue() && Input->Active != NULL)
                 W32kActivateLocked(Input, NULL, FALSE, TRUE, Event->OtherThreadId, NULL);
+        }
+        else if (Event->Type == W32kQueueEventShowWindow)
+        {
+            Window = W32kValidateWindow(Event->Window);
+            if (W32kWindowAlive(Window) && Window->Thread == Queue->Thread &&
+                !(Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+            {
+                W32kThreadLock(Window, &Lock);
+                W32kShowWindow(Window, Event->ShowCommand);
+                W32kThreadUnlock(&Lock);
+            }
         }
         else
         {
@@ -799,6 +811,51 @@ W32kActivateShownWindow(
     }
     if (!(Window->Style & WS_MINIMIZE))
         W32kActivateTopLevel(W32Thread, Window, FALSE);
+}
+
+BOOLEAN
+W32kPostShowWindowEvent(
+    _In_ PW32K_WINDOW Window,
+    _In_ INT Command)
+{
+    PW32K_QUEUE Queue;
+    PW32K_QUEUE_EVENT Event;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kWindowAlive(Window) || Window->Thread == NULL)
+        return FALSE;
+    Queue = W32kThreadQueue(Window->Thread);
+    if (Queue == NULL || Queue->Exiting)
+        return FALSE;
+    Event = ExAllocatePoolZero(PagedPool, sizeof(*Event), W32K_TAG_QUEUE_EVENT);
+    if (Event == NULL)
+        return FALSE;
+    Event->Type = W32kQueueEventShowWindow;
+    Event->Window = W32kWindowHandle(Window);
+    Event->ShowCommand = Command;
+    InsertTailList(&Queue->Events, &Event->Link);
+    W32kWakeQueue(Queue, W32K_QS_EVENT);
+    return TRUE;
+}
+
+BOOLEAN
+W32kSetForegroundWindowLocked(
+    _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Mouse)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kWindowAlive(Window) || (Window->Style & (WS_POPUP | WS_CHILD)) == WS_CHILD)
+        return FALSE;
+    if (W32Thread == NULL || W32kThreadInput(W32Thread) == NULL)
+        return FALSE;
+    if (W32kWindowInput(Window) != W32kThreadInput(W32Thread))
+        return W32kCanSetForeground(W32Thread) && W32kSetForegroundOtherQueue(Window);
+    return W32kActivateTopLevel(W32Thread, Window, Mouse);
 }
 
 static

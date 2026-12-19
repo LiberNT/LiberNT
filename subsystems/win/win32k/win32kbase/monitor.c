@@ -205,6 +205,7 @@ W32kGetMonitorRectsLocked(
 }
 
 VOID
+NTAPI
 W32kGetVirtualScreenLocked(
     _Out_ PRECT Rect)
 {
