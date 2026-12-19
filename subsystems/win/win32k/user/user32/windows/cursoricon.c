@@ -3279,7 +3279,7 @@ int WINAPI LookupIconIdFromDirectory(
            fIcon ? GetSystemMetrics(SM_CYICON) : GetSystemMetrics(SM_CYCURSOR), fIcon ? 0 : LR_MONOCHROME );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Upscaling costs twice as much as downscaling. */
 static LONGLONG
 CURSORICON_SizePenalty(WORD size, INT desired)
@@ -3300,7 +3300,7 @@ int WINAPI LookupIconIdFromDirectoryEx(
 {
     WORD bppDesired;
     CURSORICONDIR* dir = (CURSORICONDIR*)presbits;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int i, best = -1;
     WORD bestDepth = 0;
     LONGLONG bestScore = 0;
@@ -3334,7 +3334,7 @@ int WINAPI LookupIconIdFromDirectoryEx(
         if(!cyDesired)
             cyDesired = Flags & LR_DEFAULTSIZE ? GetSystemMetrics(fIcon ? SM_CYICON : SM_CYCURSOR) : 256;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Windows 11 weighs depth together with dimensions. Cursor
          * selection uses the width alone for the size component. */
         for (i = 0; i < dir->idCount; ++i)
