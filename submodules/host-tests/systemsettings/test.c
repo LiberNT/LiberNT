@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
  * PURPOSE:     Verify Settings defers timer refreshes while a dropdown menu is open and flushes after close
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
