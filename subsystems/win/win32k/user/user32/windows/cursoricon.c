@@ -3279,6 +3279,16 @@ int WINAPI LookupIconIdFromDirectory(
            fIcon ? GetSystemMetrics(SM_CYICON) : GetSystemMetrics(SM_CYCURSOR), fIcon ? 0 : LR_MONOCHROME );
 }
 
+/* Upscaling costs twice as much as downscaling. Compare only the
+ * completed scores, including when resolving ties by color depth. */
+static LONGLONG
+CURSORICON_SizePenalty(WORD size, INT desired)
+{
+    LONGLONG delta = (LONGLONG)size - desired;
+
+    return delta < 0 ? -2 * delta : delta;
+}
+
 int WINAPI LookupIconIdFromDirectoryEx(
   _In_  PBYTE presbits,
   _In_  BOOL fIcon,
@@ -3293,7 +3303,7 @@ int WINAPI LookupIconIdFromDirectoryEx(
     int i, numMatch = 0, iIndex = -1;
     WORD width, height, BitCount = 0;
     BOOL notPaletted = FALSE;
-    ULONG bestScore = 0xFFFFFFFF, score;
+    LONGLONG bestScore = 0, score;
 
     TRACE("%p, %x, %i, %i, %x.\n", presbits, fIcon, cxDesired, cyDesired, Flags);
 
@@ -3328,17 +3338,10 @@ int WINAPI LookupIconIdFromDirectoryEx(
             if(!width) width = 256;
             if(!height) height = 256;
             /* Calculate the "score" (lower is better) */
-            score = 2*(abs(width - cxDesired) + abs(height - cyDesired));
-            if( score > bestScore)
+            score = CURSORICON_SizePenalty(width, cxDesired) + CURSORICON_SizePenalty(height, cyDesired);
+            if (numMatch && score > bestScore)
                 continue;
-            /* Bigger than requested lowers the score */
-            if(width > cxDesired)
-                score -= width - cxDesired;
-            if(height > cyDesired)
-                score -= height - cyDesired;
-            if(score > bestScore)
-                continue;
-            if(score == bestScore)
+            if (numMatch && score == bestScore)
             {
                 if(entry->wBitCount > BitCount)
                     BitCount = entry->wBitCount;
@@ -3373,11 +3376,7 @@ int WINAPI LookupIconIdFromDirectoryEx(
             if(!width) width = 256;
             if(!height) height = 256;
             /* Check if this is the best match we had */
-            score = 2*(abs(width - cxDesired) + abs(height - cyDesired));
-            if(width > cxDesired)
-                score -= width - cxDesired;
-            if(height > cyDesired)
-                score -= height - cyDesired;
+            score = CURSORICON_SizePenalty(width, cxDesired) + CURSORICON_SizePenalty(height, cyDesired);
             if(score != bestScore)
                 continue;
             /* Exact match? */
@@ -3409,11 +3408,7 @@ int WINAPI LookupIconIdFromDirectoryEx(
             if(!width) width = 256;
             if(!height) height = 256;
             /* Check if this is the best match we had */
-            score = 2*(abs(width - cxDesired) + abs(height - cyDesired));
-            if(width > cxDesired)
-                score -= width - cxDesired;
-            if(height > cyDesired)
-                score -= height - cyDesired;
+            score = CURSORICON_SizePenalty(width, cxDesired) + CURSORICON_SizePenalty(height, cyDesired);
             if(score != bestScore)
                 continue;
             /* Check the bit depth */

@@ -135,3 +135,38 @@ START_TEST(LookupIconIdFromDirectoryEx)
         ok_eq_ulong(GetLastError(), 0xdeadbeef);
     EndSeh(STATUS_SUCCESS);
 }
+
+START_TEST(LookupIconSize)
+{
+    /* RT_GROUP_ICON with two 32-bpp images. The first word of each entry
+     * contains its width and height in bytes, the last its resource ID. */
+    WORD group[] =
+    {
+        0, 1, 2,
+        MAKEWORD(32, 32), 0, 1, 32, 4264, 0, 1,
+        MAKEWORD(48, 48), 0, 1, 32, 9640, 0, 2
+    };
+    static const struct { INT size, id; } cases[] =
+    {
+        {32, 1}, {37, 1}, {38, 2}, {39, 2}, {40, 2}, {48, 2}
+    };
+    WORD entry[7];
+    UINT order, i;
+
+    for (order = 0; order < 2; ++order)
+    {
+        if (order)
+        {
+            CopyMemory(entry, group + 3, sizeof(entry));
+            CopyMemory(group + 3, group + 10, sizeof(entry));
+            CopyMemory(group + 10, entry, sizeof(entry));
+        }
+        for (i = 0; i < _countof(cases); ++i)
+        {
+            INT size = cases[i].size;
+            INT id = LookupIconIdFromDirectoryEx((PBYTE)group, TRUE, size, size, LR_COPYFROMRESOURCE);
+
+            ok(id == cases[i].id, "Order %u, %d pixels: got %d, expected %d\n", order, size, id, cases[i].id);
+        }
+    }
+}
