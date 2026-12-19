@@ -12,6 +12,7 @@
  */
 
 #include <msafd.h>
+#include <mstcpip.h>
 #include <ntsecapi.h>
 
 #include <winuser.h>
@@ -3335,6 +3336,35 @@ WSPIoctl(IN  SOCKET Handle,
                             &Errno);
             break;
         }
+        case SIO_LOOPBACK_FAST_PATH:
+        {
+            SOCKET_STATE State = Socket->SharedData->State;
+            BOOLEAN Enable;
+
+            /* AFD may already have completed a connect on a bound socket. */
+            if ((Socket->SharedData->AddressFamily != AF_INET && Socket->SharedData->AddressFamily != AF_INET6) ||
+                Socket->SharedData->SocketType != SOCK_STREAM ||
+                Socket->SharedData->Protocol != IPPROTO_TCP ||
+                State == SocketConnected || (State == SocketBound && MsafdAfdReportsConnected(Socket)))
+            {
+                NeedsCompletion = FALSE;
+                Errno = WSAEOPNOTSUPP;
+                break;
+            }
+
+            /* Windows 11 accepts a single byte for this deprecated hint. */
+            if (!cbInBuffer || !ReadProcessMemory(GetCurrentProcess(), lpvInBuffer, &Enable, sizeof(Enable), NULL))
+            {
+                NeedsCompletion = FALSE;
+                Errno = WSAEFAULT;
+                break;
+            }
+
+            /* Both settings use the normal TCP path so WFP can inspect loopback traffic. */
+            Ret = NO_ERROR;
+            break;
+        }
+
         case SIO_BASE_HANDLE:
             /*
              * This provider is the base service provider, so its socket is
