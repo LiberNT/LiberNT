@@ -33,7 +33,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(oleacc);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT assistive_utility_unavailable(void)
 {
     TOKEN_ELEVATION elevation;
