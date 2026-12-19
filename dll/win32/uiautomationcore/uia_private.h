@@ -33,7 +33,7 @@ enum uia_prop_type {
     PROP_TYPE_PATTERN_PROP,
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 enum uia_pattern_action {
     PATTERN_ACTION_VALUE_SET_VALUE,
     PATTERN_ACTION_SCROLL_SCROLL,
@@ -110,7 +110,7 @@ struct uia_provider {
     BOOL parent_check_ran;
     BOOL has_parent;
     HWND hwnd;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct list pattern_provs;
 #endif
 };
@@ -242,7 +242,7 @@ HRESULT create_uia_node_from_elprov(IRawElementProviderSimple *elprov, HUIANODE 
 HRESULT uia_node_from_lresult(LRESULT lr, HUIANODE *huianode, int node_flags);
 void uia_node_lresult_release(LRESULT lr);
 HRESULT create_uia_node_from_hwnd(HWND hwnd, HUIANODE *out_node, int node_flags);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT uia_node_get_pattern(HUIANODE huianode, PATTERNID pattern_id, IWineUiaPatternProvider **out_prov,
         DWORD *out_git_cookie);
 #endif

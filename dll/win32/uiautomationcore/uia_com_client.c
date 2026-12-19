@@ -2111,7 +2111,7 @@ static HRESULT WINAPI uia_element_GetCachedPropertyValueEx(IUIAutomationElement9
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct uia_pattern
 {
     HUIANODE node;
@@ -2790,7 +2790,7 @@ static HRESULT WINAPI uia_element_GetCachedPatternAs(IUIAutomationElement9 *ifac
     return E_NOTIMPL;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface, PATTERNID pattern_id,
         IUnknown **out_pattern)
 {

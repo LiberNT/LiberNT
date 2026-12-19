@@ -62,7 +62,7 @@ static const struct uia_prop_info default_uia_properties[] = {
     { &IsExpandCollapsePatternAvailable_Property_GUID,   UIA_IsExpandCollapsePatternAvailablePropertyId, },
     { &CenterPoint_Property_GUID,                        UIA_CenterPointPropertyId, },
     { &IsTableItemPatternAvailable_Property_GUID,        UIA_IsTableItemPatternAvailablePropertyId, },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &Scroll_HorizontalScrollPercent_Property_GUID,     UIA_ScrollHorizontalScrollPercentPropertyId,
       PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Double,
       UIA_ScrollPatternId, },
@@ -88,7 +88,7 @@ static const struct uia_prop_info default_uia_properties[] = {
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_ElementArray, },
     { &ItemStatus_Property_GUID,                         UIA_ItemStatusPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_String, },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &Scroll_VerticalViewSize_Property_GUID,            UIA_ScrollVerticalViewSizePropertyId,
       PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Double,
       UIA_ScrollPatternId, },
@@ -133,7 +133,7 @@ static const struct uia_prop_info default_uia_properties[] = {
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_Int, },
     { &LegacyIAccessible_Name_Property_GUID,             UIA_LegacyIAccessibleNamePropertyId, },
     { &Window_CanMaximize_Property_GUID,                 UIA_WindowCanMaximizePropertyId, },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &Scroll_HorizontallyScrollable_Property_GUID,      UIA_ScrollHorizontallyScrollablePropertyId,
       PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Bool,
       UIA_ScrollPatternId, },
@@ -175,7 +175,7 @@ static const struct uia_prop_info default_uia_properties[] = {
       UIA_LegacyIAccessiblePatternId, },
     { &Annotation_DateTime_Property_GUID,                UIA_AnnotationDateTimePropertyId, },
     { &IsTablePatternAvailable_Property_GUID,            UIA_IsTablePatternAvailablePropertyId, },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &SelectionItem_IsSelected_Property_GUID,           UIA_SelectionItemIsSelectedPropertyId,
       PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Bool,
       UIA_SelectionItemPatternId, },
@@ -188,7 +188,7 @@ static const struct uia_prop_info default_uia_properties[] = {
     { &Annotation_Author_Property_GUID,                  UIA_AnnotationAuthorPropertyId, },
     { &Orientation_Property_GUID,                        UIA_OrientationPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_Int, },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &Value_Value_Property_GUID,                        UIA_ValueValuePropertyId,
       PROP_TYPE_PATTERN_PROP,                            UIAutomationType_String,
       UIA_ValuePatternId, },
@@ -240,7 +240,7 @@ static const struct uia_prop_info default_uia_properties[] = {
     { &Annotation_AnnotationTypeName_Property_GUID,      UIA_AnnotationAnnotationTypeNamePropertyId, },
     { &AriaRole_Property_GUID,                           UIA_AriaRolePropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_String, },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &Scroll_VerticallyScrollable_Property_GUID,        UIA_ScrollVerticallyScrollablePropertyId,
       PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Bool,
       UIA_ScrollPatternId, },
@@ -250,7 +250,7 @@ static const struct uia_prop_info default_uia_properties[] = {
     { &RangeValue_Value_Property_GUID,                   UIA_RangeValueValuePropertyId, },
     { &ProcessId_Property_GUID,                          UIA_ProcessIdPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_Int, },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &Scroll_VerticalScrollPercent_Property_GUID,       UIA_ScrollVerticalScrollPercentPropertyId,
       PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Double,
       UIA_ScrollPatternId, },
@@ -307,7 +307,7 @@ static const struct uia_prop_info default_uia_properties[] = {
     { &IsStylesPatternAvailable_Property_GUID,           UIA_IsStylesPatternAvailablePropertyId, },
     { &Window_IsTopmost_Property_GUID,                   UIA_WindowIsTopmostPropertyId, },
     { &IsCustomNavigationPatternAvailable_Property_GUID, UIA_IsCustomNavigationPatternAvailablePropertyId, },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &Scroll_HorizontalViewSize_Property_GUID,          UIA_ScrollHorizontalViewSizePropertyId,
       PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Double,
       UIA_ScrollPatternId, },

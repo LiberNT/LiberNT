@@ -539,7 +539,7 @@ static HRESULT WINAPI uia_node_get_prop_val(IWineUiaNode *iface, const GUID *pro
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_nested_node_provider(IWineUiaProvider *iface);
 static void uia_provider_disconnect_patterns(struct uia_provider *prov);
 #endif
@@ -565,7 +565,7 @@ static HRESULT WINAPI uia_node_disconnect(IWineUiaNode *iface)
         node->git_cookie[prov_type] = 0;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!is_nested_node_provider(node->prov[prov_type]))
         uia_provider_disconnect_patterns(impl_from_IWineUiaProvider(node->prov[prov_type]));
 #endif
@@ -628,7 +628,7 @@ static HRESULT WINAPI uia_node_attach_event(IWineUiaNode *iface, LONG proc_id, L
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT get_pattern_prov_from_node(struct uia_node *node, PATTERNID pattern_id,
         IWineUiaPatternProvider **out_prov, int *out_idx)
 {
@@ -682,7 +682,7 @@ static const IWineUiaNodeVtbl uia_node_vtbl = {
     uia_node_disconnect,
     uia_node_get_hwnd,
     uia_node_attach_event,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     uia_node_get_pattern_prov,
 #endif
 };
@@ -1441,7 +1441,7 @@ static ULONG WINAPI uia_provider_AddRef(IWineUiaProvider *iface)
 }
 
 static void uia_stop_client_thread(void);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* pattern_prov is released when the provider is disconnected, even if a client still holds this object. */
 struct uia_pattern_provider {
     IWineUiaPatternProvider IWineUiaPatternProvider_iface;
@@ -1599,7 +1599,7 @@ static ULONG WINAPI uia_provider_Release(IWineUiaProvider *iface)
     TRACE("%p, refcount %ld\n", prov, ref);
     if (!ref)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         uia_provider_disconnect_patterns(prov);
 #endif
         IRawElementProviderSimple_Release(prov->elprov);
@@ -1912,7 +1912,7 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
 
     switch (prop_info->prop_id)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case UIA_ValueValuePropertyId:
     {
         BSTR val;
@@ -1957,7 +1957,7 @@ static HRESULT uia_provider_get_pattern_prop_val(struct uia_provider *prov,
         break;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case UIA_ScrollHorizontalScrollPercentPropertyId:
     {
         double val;
@@ -2329,7 +2329,7 @@ static HRESULT WINAPI uia_provider_create_node_from_prov(IWineUiaProvider *iface
     return get_variant_for_elprov_node(elprov, prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI uia_provider_get_pattern_prov(IWineUiaProvider *iface, int pattern_id,
         IWineUiaPatternProvider **out_prov)
 {
@@ -2390,7 +2390,7 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_attach_event,
     uia_provider_respond_to_win_event,
     uia_provider_create_node_from_prov,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     uia_provider_get_pattern_prov,
 #endif
 };
@@ -2407,7 +2407,7 @@ static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProvid
     prov->elprov = elprov;
     prov->ref = 1;
     prov->hwnd = node->hwnd;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     list_init(&prov->pattern_provs);
 #endif
     node->prov[prov_type] = &prov->IWineUiaProvider_iface;
@@ -2880,7 +2880,7 @@ static HRESULT WINAPI uia_nested_node_provider_create_node_from_prov(IWineUiaPro
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI uia_nested_node_provider_get_pattern_prov(IWineUiaProvider *iface, int pattern_id,
         IWineUiaPatternProvider **out_prov)
 {
@@ -2904,7 +2904,7 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_attach_event,
     uia_nested_node_provider_respond_to_win_event,
     uia_nested_node_provider_create_node_from_prov,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     uia_nested_node_provider_get_pattern_prov,
 #endif
 };
@@ -3292,7 +3292,7 @@ static HRESULT get_prop_val_from_node(struct uia_node *node,
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* An interface that is only valid in the current apartment is returned as a GIT cookie instead. */
 HRESULT uia_node_get_pattern(HUIANODE huianode, PATTERNID pattern_id, IWineUiaPatternProvider **out_prov,
         DWORD *out_git_cookie)
