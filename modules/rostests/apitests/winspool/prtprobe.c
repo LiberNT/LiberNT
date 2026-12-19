@@ -84,7 +84,6 @@ prtp_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs, char* pszChain,
 {
     DWORD dwStart = GetTickCount();
     DWORD dwLastReported = 0xFFFFFFFF;
-    BOOL bSeen = FALSE;
     char* pszEnd = pszChain;
     size_t cbLeft = cbChain;
 
@@ -102,7 +101,6 @@ prtp_WatchJob(HANDLE hPrinter, DWORD dwJobId, DWORD dwTimeoutMs, char* pszChain,
         {
             PJOB_INFO_1W pji = (PJOB_INFO_1W)abJob;
             bThere = TRUE;
-            bSeen = TRUE;
             dwStatus = pji->Status;
         }
 
