@@ -2355,6 +2355,9 @@ static FRESULT load_xdir (	/* FR_INT_ERR: invalid entry block */
 	if (i <= MAXDIRB(FF_MAX_LFN)) {
 		if (xdir_sum(dirb) != ld_16(dirb + XDIR_SetSum)) return FR_INT_ERR;
 	}
+#ifdef __LIBERNT__
+	if (ld_64(dirb + XDIR_FileSize) > (QWORD)(dp->obj.fs->n_fatent - 2) * dp->obj.fs->csize * SS(dp->obj.fs)) return FR_INT_ERR;	/* Larger than the volume? */
+#endif
 
 	return FR_OK;
 }
