@@ -673,7 +673,6 @@ MmAllocatePagesForMdlEx(
         ASSERT(Got <= Wanted);
         if (!MiMdlAllocationFails(Got, Wanted, Chunk, (ULONG64)SkipBytes.QuadPart, Flags) ||
             !MiMdlAllocationMayWait(Flags) ||
-            !(Flags & MM_ALLOCATE_TRIM_IF_NECESSARY) ||
             !MiRelieveFragmentation(&MiSystem, &MiProcessManager, &FragmentationPass))
         {
             break;

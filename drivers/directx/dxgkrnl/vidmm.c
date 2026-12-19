@@ -497,12 +497,12 @@ DxgkpVidMmAllocateBacking(
         Bytes <= MAXULONG - DXGKP_GPU_PAGE_64K)
     {
         PHYSICAL_ADDRESS ChunkBytes;
+        SIZE_T RoundedBytes = (Bytes + DXGKP_GPU_PAGE_64K - 1) & ~(SIZE_T)(DXGKP_GPU_PAGE_64K - 1);
 
         ChunkBytes.QuadPart = DXGKP_GPU_PAGE_64K;
-        Mdl = MmAllocatePagesForMdlEx(Low, High, ChunkBytes,
-                                      (Bytes + DXGKP_GPU_PAGE_64K - 1) & ~(SIZE_T)(DXGKP_GPU_PAGE_64K - 1),
-                                      CacheType,
-                                      MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS | MM_ALLOCATE_FULLY_REQUIRED);
+        Mdl = MmAllocatePagesForMdlEx(Low, High, ChunkBytes, RoundedBytes, CacheType,
+                                      MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS | MM_ALLOCATE_FULLY_REQUIRED | MM_ALLOCATE_NO_WAIT);
+        ASSERT(Mdl == NULL || MmGetMdlByteCount(Mdl) == RoundedBytes);
         Chunked = Mdl != NULL;
     }
     if (Mdl == NULL)
