@@ -219,8 +219,7 @@ private:
 
     DWORD GetTreeStyle() const
     {
-        DWORD Style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN |
-                      TVS_DISABLEDRAGDROP;
+        DWORD Style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
 
         if (m_Style & NSTCS_HASEXPANDOS)
             Style |= TVS_HASBUTTONS;
@@ -244,6 +243,8 @@ private:
             Style |= WS_TABSTOP;
         if (m_Style & NSTCS_BORDER)
             Style |= WS_BORDER;
+        if (m_Style & NSTCS_DISABLEDRAGDROP)
+            Style |= TVS_DISABLEDRAGDROP;
 
         return Style;
     }
@@ -1061,6 +1062,23 @@ private:
         return CDRF_DODEFAULT;
     }
 
+    void BeginItemDrag(TreeItemData *Data)
+    {
+        CComPtr<IDataObject> DataObject;
+        SFGAOF Attributes = 0;
+        DWORD Effect = DROPEFFECT_NONE;
+
+        ASSERT(Data->Item);
+        if (FAILED(Data->Item->GetAttributes(SFGAO_CANCOPY | SFGAO_CANMOVE | SFGAO_CANLINK, &Attributes)))
+            return;
+        Attributes &= SFGAO_CANCOPY | SFGAO_CANMOVE | SFGAO_CANLINK;
+        if (!Attributes)
+            return;
+        if (FAILED(Data->Item->BindToHandler(NULL, BHID_DataObject, IID_PPV_ARG(IDataObject, &DataObject))))
+            return;
+        SHDoDragDrop(m_hWnd, DataObject, NULL, Attributes, &Effect);
+    }
+
     LRESULT OnNotify(UINT, WPARAM, LPARAM lParam, BOOL&)
     {
         NMHDR *Header = reinterpret_cast<NMHDR *>(lParam);
@@ -1108,6 +1126,16 @@ private:
                         NotifyItemDeleted(Data->Item, Data->IsRoot);
                     delete Data;
                 }
+                break;
+            }
+
+            case TVN_BEGINDRAGW:
+            case TVN_BEGINRDRAGW:
+            {
+                NMTREEVIEWW *Notify = reinterpret_cast<NMTREEVIEWW *>(lParam);
+                TreeItemData *Data = GetTreeItemData(Notify->itemNew.hItem);
+                if (Data && !(m_Style & NSTCS_DISABLEDRAGDROP))
+                    BeginItemDrag(Data);
                 break;
             }
 

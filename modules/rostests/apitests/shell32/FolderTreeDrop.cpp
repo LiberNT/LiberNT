@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that a file dropped on a folder of the namespace tree control lands in that folder
+ * PURPOSE:     Test dropping a file on a folder of the namespace tree control, and dragging a folder out of it
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -105,6 +105,16 @@ public:
 static LRESULT CALLBACK
 HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
+    return DefWindowProcW(hwnd, msg, wParam, lParam);
+}
+
+static BOOL s_ButtonDownSeen;
+
+static LRESULT CALLBACK
+DragTargetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN)
+        s_ButtonDownSeen = TRUE;
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
@@ -247,6 +257,90 @@ public:
     STDMETHODIMP GetIDList(PIDLIST_ABSOLUTE *ppidl) override
     {
         return SHGetIDListFromObject(m_Item, ppidl);
+    }
+};
+
+class CRecordingDropTarget : public IDropTarget
+{
+public:
+    ULONG m_DropCount;
+    DWORD m_Allowed;
+    DWORD m_ReleaseFlags;
+    WCHAR m_Path[MAX_PATH];
+
+    CRecordingDropTarget() : m_DropCount(0), m_Allowed(DROPEFFECT_NONE), m_ReleaseFlags(0)
+    {
+        m_Path[0] = UNICODE_NULL;
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (riid == IID_IUnknown || riid == IID_IDropTarget)
+        {
+            *ppv = static_cast<IDropTarget *>(this);
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+
+    STDMETHODIMP_(ULONG) AddRef() override
+    {
+        return 2;
+    }
+
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        return 1;
+    }
+
+    STDMETHODIMP DragEnter(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) override
+    {
+        m_Allowed = *pdwEffect;
+        *pdwEffect &= DROPEFFECT_COPY;
+        ReleaseButton();
+        return S_OK;
+    }
+
+    STDMETHODIMP DragOver(DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) override
+    {
+        *pdwEffect &= DROPEFFECT_COPY;
+        return S_OK;
+    }
+
+    STDMETHODIMP DragLeave() override
+    {
+        return S_OK;
+    }
+
+    void ReleaseButton()
+    {
+        INPUT Input = {};
+
+        if (!m_ReleaseFlags)
+            return;
+        Input.type = INPUT_MOUSE;
+        Input.mi.dwFlags = m_ReleaseFlags;
+        m_ReleaseFlags = 0;
+        ok(SendInput(1, &Input, sizeof(Input)) == 1, "SendInput failed: %lu\n", GetLastError());
+    }
+
+    STDMETHODIMP Drop(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) override
+    {
+        CComPtr<IShellItemArray> Items;
+        CComPtr<IShellItem> Item;
+        CComHeapPtr<WCHAR> Path;
+        DWORD Count = 0;
+
+        m_DropCount++;
+        if (SUCCEEDED(SHCreateShellItemArrayFromDataObject(pDataObj, IID_PPV_ARG(IShellItemArray, &Items))) &&
+            SUCCEEDED(Items->GetCount(&Count)) && Count == 1 && SUCCEEDED(Items->GetItemAt(0, &Item)) &&
+            SUCCEEDED(Item->GetDisplayName(SIGDN_FILESYSPATH, &Path)))
+        {
+            StringCchCopyW(m_Path, _countof(m_Path), Path);
+        }
+        *pdwEffect &= DROPEFFECT_COPY;
+        return S_OK;
     }
 };
 
@@ -672,14 +766,116 @@ Cleanup:
         DestroyWindow(View);
 }
 
+static void
+TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
+{
+    CComPtr<INameSpaceTreeControl> Control;
+    CComPtr<IOleWindow> Window;
+    CComPtr<IShellItem> RootItem;
+    CRecordingDropTarget Target;
+    NMTREEVIEWW Notify = {};
+    INPUT Press = {};
+    MSG Msg;
+    WCHAR LongDir[MAX_PATH];
+    RECT rc = { 0, 0, 300, 200 };
+    HWND View = NULL, Tree = NULL;
+    HTREEITEM Root;
+    POINT Point;
+    BOOL Disabled = (Style & NSTCS_DISABLEDRAGDROP) != 0;
+    HRESULT hr;
+
+    hr = SHCreateItemFromParsingName(Dir, NULL, IID_PPV_ARG(IShellItem, &RootItem));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER,
+                          IID_PPV_ARG(INameSpaceTreeControl, &Control));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = Control->Initialize(Host, &rc, Style);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = Control->AppendRoot(RootItem, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL);
+    ok_hex(hr, S_OK);
+    if (SUCCEEDED(hr))
+        hr = Control->QueryInterface(IID_PPV_ARG(IOleWindow, &Window));
+    ok_hex(hr, S_OK);
+    if (Window)
+        hr = Window->GetWindow(&View);
+    ok_hex(hr, S_OK);
+    if (View)
+        Tree = FindWindowExW(View, NULL, WC_TREEVIEWW, NULL);
+    ok(Tree != NULL, "The folder tree has no tree view control\n");
+    if (!Tree)
+        goto Cleanup;
+
+    ok_long(GetWindowLongPtrW(Tree, GWL_STYLE) & TVS_DISABLEDRAGDROP, Disabled ? TVS_DISABLEDRAGDROP : 0);
+    if (Disabled)
+        goto Cleanup;
+
+    Root = TreeView_GetRoot(Tree);
+    ok(Root != NULL, "The folder tree has no root item\n");
+    if (!Root || !TreeView_GetItemRect(Tree, Root, &rc, TRUE))
+    {
+        skip("The root item has no rectangle\n");
+        goto Cleanup;
+    }
+
+    hr = RegisterDragDrop(TargetWindow, &Target);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
+    GetWindowRect(TargetWindow, &rc);
+    Point.x = (rc.left + rc.right) / 2;
+    Point.y = (rc.top + rc.bottom) / 2;
+    ok(SetCursorPos(Point.x, Point.y), "SetCursorPos failed: %lu\n", GetLastError());
+    ok(WindowFromPoint(Point) == TargetWindow, "The drop window is not under the cursor\n");
+
+    Notify.hdr.hwndFrom = Tree;
+    Notify.hdr.idFrom = GetDlgCtrlID(Tree);
+    Notify.hdr.code = Code;
+    Notify.itemNew.mask = TVIF_HANDLE | TVIF_PARAM | TVIF_STATE;
+    Notify.itemNew.hItem = Root;
+    TreeView_GetItem(Tree, &Notify.itemNew);
+    TreeView_GetItemRect(Tree, Root, &rc, TRUE);
+    Notify.ptDrag.x = (rc.left + rc.right) / 2;
+    Notify.ptDrag.y = (rc.top + rc.bottom) / 2;
+    Press.type = INPUT_MOUSE;
+    Press.mi.dwFlags = Code == TVN_BEGINRDRAGW ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN;
+    Target.m_ReleaseFlags = Code == TVN_BEGINRDRAGW ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP;
+    s_ButtonDownSeen = FALSE;
+    ok(SendInput(1, &Press, sizeof(Press)) == 1, "SendInput failed: %lu\n", GetLastError());
+    while (!s_ButtonDownSeen && GetMessageW(&Msg, NULL, 0, 0) > 0)
+    {
+        TranslateMessage(&Msg);
+        DispatchMessageW(&Msg);
+    }
+    SendMessageW(View, WM_NOTIFY, Notify.hdr.idFrom, (LPARAM)&Notify);
+    Target.ReleaseButton();
+    RevokeDragDrop(TargetWindow);
+
+    ok_long(Target.m_DropCount, 1);
+    ok_long(Target.m_Allowed, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+    if (!GetLongPathNameW(Dir, LongDir, _countof(LongDir)))
+        StringCchCopyW(LongDir, _countof(LongDir), Dir);
+    ok(!lstrcmpiW(Target.m_Path, LongDir), "The dragged item is '%S', expected '%S'\n", Target.m_Path, LongDir);
+    ok(GetFileAttributesW(Dir) != INVALID_FILE_ATTRIBUTES, "The dragged folder is gone\n");
+
+Cleanup:
+    if (View)
+        DestroyWindow(View);
+}
+
 START_TEST(FolderTreeDrop)
 {
     WCHAR Base[MAX_PATH], Dir[MAX_PATH], Desktop[MAX_PATH];
     WCHAR Name[64], Source[MAX_PATH], DesktopTarget[MAX_PATH];
     CComPtr<IShellItem> DesktopItem;
-    WNDCLASSW wc = { 0 };
+    WNDCLASSW wc = { 0 }, DragWc;
     HANDLE File;
-    HWND Host;
+    HWND Host, DragTarget;
     HRESULT hr;
 
     GetTempPathW(_countof(Base), Base);
@@ -706,6 +902,13 @@ START_TEST(FolderTreeDrop)
     Host = CreateWindowExW(WS_EX_TOPMOST, wc.lpszClassName, L"FolderTreeDrop", WS_POPUP | WS_VISIBLE,
                            100, 100, 300, 200, NULL, NULL, wc.hInstance, NULL);
     ok(Host != NULL, "The host window could not be created: %lu\n", GetLastError());
+    DragWc = wc;
+    DragWc.lpfnWndProc = DragTargetWndProc;
+    DragWc.lpszClassName = L"FolderTreeDragTarget";
+    RegisterClassW(&DragWc);
+    DragTarget = CreateWindowExW(WS_EX_TOPMOST, DragWc.lpszClassName, L"FolderTreeDrag", WS_POPUP | WS_VISIBLE,
+                                 450, 100, 200, 200, NULL, NULL, wc.hInstance, NULL);
+    ok(DragTarget != NULL, "The drag target window could not be created: %lu\n", GetLastError());
     if (SUCCEEDED(hr) && Host && File != INVALID_HANDLE_VALUE)
     {
         SetForegroundWindow(Host);
@@ -724,7 +927,20 @@ START_TEST(FolderTreeDrop)
             TestDrop(Host, NSTCS_HASEXPANDOS, DesktopItem, Source, DesktopTarget);
         }
         DesktopItem.Release();
+
+        if (DragTarget)
+        {
+            trace("Drag\n");
+            TestDrag(Host, DragTarget, NSTCS_HASEXPANDOS, TVN_BEGINDRAGW, Dir);
+            trace("Right drag\n");
+            TestDrag(Host, DragTarget, NSTCS_HASEXPANDOS, TVN_BEGINRDRAGW, Dir);
+            trace("Drag, NSTCS_DISABLEDRAGDROP\n");
+            TestDrag(Host, DragTarget, NSTCS_HASEXPANDOS | NSTCS_DISABLEDRAGDROP, TVN_BEGINDRAGW, Dir);
+        }
     }
+    if (DragTarget)
+        DestroyWindow(DragTarget);
+    UnregisterClassW(DragWc.lpszClassName, DragWc.hInstance);
     if (Host)
         DestroyWindow(Host);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
