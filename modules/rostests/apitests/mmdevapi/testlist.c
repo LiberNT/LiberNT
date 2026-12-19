@@ -10,6 +10,7 @@
 
 extern void func_capturestream(void);
 extern void func_clientrules(void);
+extern void func_defaultswitch(void);
 extern void func_deviceapi(void);
 extern void func_deviceenum(void);
 extern void func_deviceformat(void);
@@ -43,6 +44,7 @@ const struct test winetest_testlist[] =
 {
     { "capturestream", func_capturestream },
     { "clientrules", func_clientrules },
+    { "defaultswitch", func_defaultswitch },
     { "deviceapi", func_deviceapi },
     { "deviceenum", func_deviceenum },
     { "deviceformat", func_deviceformat },
