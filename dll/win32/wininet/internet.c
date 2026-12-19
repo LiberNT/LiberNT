@@ -5469,7 +5469,7 @@ void *alloc_async_task(object_header_t *hdr, async_task_proc_t proc, size_t size
 
     task->hdr = WININET_AddRef(hdr);
     task->proc = proc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (hdr->lpfnStatusCB)
     {
         DWORD error = GetLastError();

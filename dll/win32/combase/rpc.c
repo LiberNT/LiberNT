@@ -2037,7 +2037,7 @@ static HRESULT unmarshal_ORPCTHAT(RPC_MESSAGE *msg, ORPCTHAT *orpcthat,
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct server_call_security
 {
     IServerSecurity IServerSecurity_iface;
@@ -2156,7 +2156,7 @@ static const IServerSecurityVtbl server_security_vtbl =
 void rpc_execute_call(struct dispatch_params *params)
 {
     struct message_state *message_state = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct server_call_security *security = NULL;
     IUnknown *old_call_state;
 #endif
@@ -2260,7 +2260,7 @@ void rpc_execute_call(struct dispatch_params *params)
      * this call - this should be checked with what Windows does */
     old_causality_id = tlsdata->causality_id;
     tlsdata->causality_id = orpcthis.cid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!params->bypass_rpcrt && message_state->binding_handle)
     {
         if (!(security = calloc(1, sizeof(*security))))
@@ -2291,7 +2291,7 @@ void rpc_execute_call(struct dispatch_params *params)
 #else
     params->hr = IRpcStubBuffer_Invoke(params->stub, params->msg, params->chan);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (security)
     {
         HRESULT hr;
