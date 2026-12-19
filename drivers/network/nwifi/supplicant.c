@@ -231,7 +231,8 @@ NwifiEncodeCipherKey(
     _In_ ULONG KeyLength,
     _Out_writes_bytes_(EncodedCapacity) PUCHAR Encoded,
     _In_ ULONG EncodedCapacity,
-    _Out_ PULONG EncodedLength)
+    _Out_ PULONG EncodedLength,
+    _In_reads_bytes_opt_(6) const UCHAR *Rsc)
 {
     ULONG HeaderLength;
 
@@ -255,6 +256,8 @@ NwifiEncodeCipherKey(
                 return NDIS_STATUS_INVALID_LENGTH;
             }
             Ccmp->ulCCMPKeyLength = KeyLength;
+            if (Rsc != NULL)
+                RtlCopyMemory(Ccmp->ucIV48Counter, Rsc, sizeof(Ccmp->ucIV48Counter));
             RtlCopyMemory(Ccmp->ucCCMPKey, Key, KeyLength);
             *EncodedLength = HeaderLength + KeyLength;
             return NDIS_STATUS_SUCCESS;
@@ -274,6 +277,8 @@ NwifiEncodeCipherKey(
             }
             Tkip->ulTKIPKeyLength = 16;
             Tkip->ulMICKeyLength = 16;
+            if (Rsc != NULL)
+                RtlCopyMemory(Tkip->ucIV48Counter, Rsc, sizeof(Tkip->ucIV48Counter));
             RtlCopyMemory(Tkip->ucTKIPMICKeys, Key, KeyLength);
             *EncodedLength = HeaderLength + KeyLength;
             return NDIS_STATUS_SUCCESS;
@@ -323,7 +328,8 @@ NwifiInstallPairwiseKey(
                                   KeyLength,
                                   EncodedKey,
                                   sizeof(EncodedKey),
-                                  &EncodedLength);
+                                  &EncodedLength,
+                                  NULL);
     if (Status != NDIS_STATUS_SUCCESS)
     {
         return Status;
@@ -374,7 +380,8 @@ NwifiInstallGroupKey(
     _In_ DOT11_CIPHER_ALGORITHM Algorithm,
     _In_ UCHAR KeyId,
     _In_reads_bytes_(KeyLength) PUCHAR Key,
-    _In_ ULONG KeyLength)
+    _In_ ULONG KeyLength,
+    _In_reads_bytes_opt_(6) const UCHAR *Rsc)
 {
     PDOT11_CIPHER_DEFAULT_KEY_VALUE Value;
     UCHAR EncodedKey[64];
@@ -388,7 +395,8 @@ NwifiInstallGroupKey(
                                   KeyLength,
                                   EncodedKey,
                                   sizeof(EncodedKey),
-                                  &EncodedLength);
+                                  &EncodedLength,
+                                  Rsc);
     if (Status != NDIS_STATUS_SUCCESS)
     {
         return Status;
@@ -1348,7 +1356,7 @@ NwifiSupplicantInstallKeysWorker(
     if (Status == NDIS_STATUS_SUCCESS && Keys.gtkLen != 0)
     {
         Status = NwifiInstallGroupKey(Adapter, NwifiGroupCipherFromKeys(&Keys), Keys.gtkKeyId,
-                                      (PUCHAR)Keys.gtk, (ULONG)Keys.gtkLen);
+                                      (PUCHAR)Keys.gtk, (ULONG)Keys.gtkLen, Keys.gtkRsc);
     }
     if (Status == NDIS_STATUS_SUCCESS && Keys.igtkLen != 0)
     {
@@ -1428,7 +1436,7 @@ NwifiSupplicantInstallGroupKeysWorker(
     NdisReleaseSpinLock(&Msm->Lock);
 
     Status = NwifiInstallGroupKey(Msm->Adapter, NwifiGroupCipherFromKeys(&Keys), Keys.gtkKeyId,
-                                  (PUCHAR)Keys.gtk, (ULONG)Keys.gtkLen);
+                                  (PUCHAR)Keys.gtk, (ULONG)Keys.gtkLen, Keys.gtkRsc);
     if (Status == NDIS_STATUS_SUCCESS && Keys.igtkLen != 0)
         NwifiInstallIgtk(Msm->Adapter, &Keys);
 

@@ -1,0 +1,81 @@
+; PROJECT:     LiberNT Atheros AR928X PCIe Native 802.11 Miniport
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     AR928X PCIe Native Wi-Fi miniport installation file
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+;              Copyright 2026 LiberNT
+
+[Version]
+Signature   = "$Windows NT$"
+Class       = Net
+ClassGUID   = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider    = %LiberNT%
+DriverVer   = 10/15/2026,1.0.0.0
+CatalogFile = netar928x.cat
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%LiberNT% = Models,NTx86,NTamd64,NTarm64,NTRISCV64
+
+[Models.NTx86]
+%ath.DeviceDesc% = ath.ndi, PCI\VEN_168C&DEV_002A
+
+[Models.NTamd64]
+%ath.DeviceDesc% = ath.ndi, PCI\VEN_168C&DEV_002A
+
+[Models.NTarm64]
+%ath.DeviceDesc% = ath.ndi, PCI\VEN_168C&DEV_002A
+
+[Models.NTRISCV64]
+%ath.DeviceDesc% = ath.ndi, PCI\VEN_168C&DEV_002A
+
+[ath.ndi]
+Characteristics = 0x84
+*IfType = 71
+*MediaType = 16
+*PhysicalMediaType = 9
+BusType         = 5
+AddReg          = ath.reg
+CopyFiles       = ath.CopyFiles
+
+[ath.ndi.Services]
+AddService = ar928x, 2, ath.Service, ath.EventLog
+
+[ath.reg]
+HKR, ,                   *IfType,    0x00010001, 71
+HKR, ,                   *MediaType, 0x00010001, 16
+HKR, ,                   *PhysicalMediaType, 0x00010001, 9
+HKR, Ndi,               Service,    0, "ar928x"
+HKR, Ndi\Interfaces,    UpperRange, 0, "ndis5"
+HKR, Ndi\Interfaces,    LowerRange, 0, "nativewifi"
+
+[ath.CopyFiles]
+ar928x.sys
+
+[ath.Service]
+DisplayName    = %ath.ServiceDesc%
+ServiceType    = 1
+StartType      = 3
+ErrorControl   = 1
+ServiceBinary  = %12%\ar928x.sys
+LoadOrderGroup = NDIS
+
+[ath.EventLog]
+AddReg = ath.EventLog.Reg
+
+[ath.EventLog.Reg]
+HKR, , EventMessageFile, 0x00020000, "%%SystemRoot%%\System32\netevent.dll"
+HKR, , TypesSupported,   0x00010001, 7
+
+[SourceDisksNames]
+1 = %DiskName%
+
+[SourceDisksFiles]
+ar928x.sys = 1
+
+[Strings]
+LiberNT        = "LiberNT Team"
+ath.DeviceDesc  = "Atheros AR928X Wireless Network Adapter"
+ath.ServiceDesc = "LiberNT Atheros AR928X PCIe WiFi Driver"
+DiskName       = "LiberNT Atheros AR928X PCIe WiFi Driver Installation Disk"

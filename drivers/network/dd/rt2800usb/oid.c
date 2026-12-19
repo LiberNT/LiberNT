@@ -72,6 +72,8 @@ NDIS_OID RtSupportedOids[] =
     OID_DOT11_CIPHER_DEFAULT_KEY,
     OID_DOT11_CIPHER_DEFAULT_KEY_ID,
     OID_DOT11_CIPHER_KEY_MAPPING_KEY,
+    OID_DOT11_EXCLUDE_UNENCRYPTED,
+    OID_DOT11_PRIVACY_EXEMPTION_LIST,
     OID_WDI_SET_SAE_AUTH_PARAMS,
 };
 
@@ -141,6 +143,36 @@ RtQueryStatistics(
     Stats.ifHCOutUcastPkts = Adapter->TxOk;
     Stats.ifOutErrors = Adapter->TxError;
     return RtQueryBuffer(Request, &Stats, sizeof(Stats));
+}
+
+static
+NDIS_STATUS
+RtQueryPrivacyExemptionList(
+    _In_ PRT_ADAPTER Adapter,
+    _In_ PNDIS_OID_REQUEST Request)
+{
+    UCHAR Buffer[FIELD_OFFSET(DOT11_PRIVACY_EXEMPTION_LIST, PrivacyExemptionEntries) +
+                 RT_MAX_PRIVACY_EXEMPTIONS * sizeof(DOT11_PRIVACY_EXEMPTION)];
+    PDOT11_PRIVACY_EXEMPTION_LIST List = (PDOT11_PRIVACY_EXEMPTION_LIST)Buffer;
+    ULONG Count;
+
+    RtlZeroMemory(Buffer, sizeof(Buffer));
+    List->Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+    List->Header.Revision = DOT11_PRIVACY_EXEMPTION_LIST_REVISION_1;
+    List->Header.Size = sizeof(DOT11_PRIVACY_EXEMPTION_LIST);
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Count = Adapter->PrivacyExemptionCount;
+    ASSERT(Count <= RT_MAX_PRIVACY_EXEMPTIONS);
+    RtlCopyMemory(List->PrivacyExemptionEntries, Adapter->PrivacyExemptions, Count * sizeof(DOT11_PRIVACY_EXEMPTION));
+    NdisReleaseSpinLock(&Adapter->Lock);
+
+    List->uNumOfEntries = Count;
+    List->uTotalNumOfEntries = Count;
+    return RtQueryBuffer(Request,
+                         Buffer,
+                         FIELD_OFFSET(DOT11_PRIVACY_EXEMPTION_LIST, PrivacyExemptionEntries) +
+                         Count * sizeof(DOT11_PRIVACY_EXEMPTION));
 }
 
 static
@@ -265,6 +297,12 @@ RtDot11Query(
 
         case OID_DOT11_DESIRED_BSS_TYPE:
             return RtQueryUlong(Request, (ULONG)Adapter->DesiredBssType);
+
+        case OID_DOT11_EXCLUDE_UNENCRYPTED:
+            return RtQueryBuffer(Request, &Adapter->ExcludeUnencrypted, sizeof(Adapter->ExcludeUnencrypted));
+
+        case OID_DOT11_PRIVACY_EXEMPTION_LIST:
+            return RtQueryPrivacyExemptionList(Adapter, Request);
 
         case OID_DOT11_ENUM_BSS_LIST:
         {
@@ -410,8 +448,12 @@ RtDecodeKey(
     _In_reads_bytes_(Length) const UCHAR* Encoded,
     _In_ ULONG Length,
     _Out_writes_bytes_(32) PUCHAR Key,
-    _Out_ PULONG KeyLength)
+    _Out_ PULONG KeyLength,
+    _Out_ PULONGLONG Rsc)
 {
+    ULONG i;
+
+    *Rsc = 0;
     if (Algorithm == DOT11_CIPHER_ALGO_CCMP)
     {
         PDOT11_KEY_ALGO_CCMP Ccmp = (PDOT11_KEY_ALGO_CCMP)Encoded;
@@ -419,6 +461,8 @@ RtDecodeKey(
         if (Length < FIELD_OFFSET(DOT11_KEY_ALGO_CCMP, ucCCMPKey) + 16 || Ccmp->ulCCMPKeyLength != 16)
             return FALSE;
         RtlCopyMemory(Key, Ccmp->ucCCMPKey, 16);
+        for (i = 0; i < sizeof(Ccmp->ucIV48Counter); i++)
+            *Rsc |= (ULONGLONG)Ccmp->ucIV48Counter[i] << (8 * i);
         *KeyLength = 16;
         return TRUE;
     }
@@ -458,7 +502,8 @@ RtSetDefaultKey(
 {
     PDOT11_CIPHER_DEFAULT_KEY_VALUE Value = Buffer;
     UCHAR Key[32];
-    ULONG KeyLength, Cipher;
+    ULONG KeyLength, Cipher, i;
+    ULONGLONG Rsc;
     NTSTATUS Status;
 
     if (Length < FIELD_OFFSET(DOT11_CIPHER_DEFAULT_KEY_VALUE, ucKey) ||
@@ -476,7 +521,6 @@ RtSetDefaultKey(
     if (Value->AlgorithmId == DOT11_CIPHER_ALGO_BIP)
     {
         PDOT11_KEY_ALGO_BIP Bip = (PDOT11_KEY_ALGO_BIP)Value->ucKey;
-        ULONG i;
 
         if ((Value->uKeyIndex != 4 && Value->uKeyIndex != 5) ||
             Value->usKeyLength < FIELD_OFFSET(DOT11_KEY_ALGO_BIP, ucBIPKey) + 16 ||
@@ -499,7 +543,7 @@ RtSetDefaultKey(
 
     Cipher = RtCipherFromAlgorithm(Value->AlgorithmId, Value->usKeyLength);
     if (Cipher == RT_CIPHER_NONE ||
-        !RtDecodeKey(Value->AlgorithmId, Value->ucKey, Value->usKeyLength, Key, &KeyLength))
+        !RtDecodeKey(Value->AlgorithmId, Value->ucKey, Value->usKeyLength, Key, &KeyLength, &Rsc))
     {
         return NDIS_STATUS_NOT_SUPPORTED;
     }
@@ -512,9 +556,14 @@ RtSetDefaultKey(
             return NDIS_STATUS_NOT_SUPPORTED;
         }
         NdisAcquireSpinLock(&Adapter->Lock);
-        RtlCopyMemory(Adapter->GroupKey[Value->uKeyIndex], Key, 16);
-        Adapter->GroupRxPn[Value->uKeyIndex] = 0;
-        Adapter->GroupKeyValid[Value->uKeyIndex] = TRUE;
+        if (!Adapter->GroupKeyValid[Value->uKeyIndex] ||
+            !RtlEqualMemory(Adapter->GroupKey[Value->uKeyIndex], Key, 16))
+        {
+            RtlCopyMemory(Adapter->GroupKey[Value->uKeyIndex], Key, 16);
+            for (i = 0; i < RT_REPLAY_COUNTERS; i++)
+                Adapter->GroupRxPn[Value->uKeyIndex][i] = Rsc;
+            Adapter->GroupKeyValid[Value->uKeyIndex] = TRUE;
+        }
         NdisReleaseSpinLock(&Adapter->Lock);
         RtlSecureZeroMemory(Key, sizeof(Key));
         DPRINT1("RT2800USB: software group key %lu installed\n", Value->uKeyIndex);
@@ -538,6 +587,8 @@ RtSetKeyMappingKey(
     PDOT11_CIPHER_KEY_MAPPING_KEY_VALUE Value;
     UCHAR Key[32];
     ULONG KeyLength, Cipher;
+    ULONGLONG Rsc;
+    BOOLEAN Reinstall;
     NTSTATUS Status;
 
     if (Length < FIELD_OFFSET(DOT11_BYTE_ARRAY, ucBuffer) ||
@@ -559,28 +610,82 @@ RtSetKeyMappingKey(
 
     Cipher = RtCipherFromAlgorithm(Value->AlgorithmId, Value->usKeyLength);
     if (Cipher == RT_CIPHER_NONE ||
-        !RtDecodeKey(Value->AlgorithmId, Value->ucKey, Value->usKeyLength, Key, &KeyLength))
+        !RtDecodeKey(Value->AlgorithmId, Value->ucKey, Value->usKeyLength, Key, &KeyLength, &Rsc))
     {
         return NDIS_STATUS_NOT_SUPPORTED;
     }
 
-    if (Adapter->SoftwareCrypto)
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Reinstall = Cipher == RT_CIPHER_AES && KeyLength == 16 &&
+                Adapter->MgmtKeyValid && RtlEqualMemory(Adapter->MgmtTk, Key, 16);
+    NdisReleaseSpinLock(&Adapter->Lock);
+
+    if (Adapter->SoftwareCrypto || Reinstall)
         Status = (Cipher == RT_CIPHER_AES && KeyLength == 16) ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
     else
         Status = RtInstallKey(Adapter, TRUE, 0, Cipher, Key, KeyLength, Value->PeerMacAddr);
     if (NT_SUCCESS(Status) && Cipher == RT_CIPHER_AES && KeyLength == 16)
     {
         NdisAcquireSpinLock(&Adapter->Lock);
-        RtlCopyMemory(Adapter->MgmtTk, Key, 16);
-        Adapter->MgmtTxPn = 0;
-        Adapter->MgmtRxPn = 0;
-        Adapter->DataRxPn = 0;
-        Adapter->MgmtKeyValid = TRUE;
+        if (!Adapter->MgmtKeyValid || !RtlEqualMemory(Adapter->MgmtTk, Key, 16))
+        {
+            RtlCopyMemory(Adapter->MgmtTk, Key, 16);
+            Adapter->MgmtTxPn = 0;
+            Adapter->MgmtRxPn = 0;
+            RtlZeroMemory(Adapter->DataRxPn, sizeof(Adapter->DataRxPn));
+            Adapter->MgmtKeyValid = TRUE;
+        }
         NdisReleaseSpinLock(&Adapter->Lock);
     }
     RtlSecureZeroMemory(Key, sizeof(Key));
     DPRINT1("RT2800USB: pairwise key cipher %lu -> 0x%08lx\n", Cipher, Status);
     return NT_SUCCESS(Status) ? NDIS_STATUS_SUCCESS : NDIS_STATUS_FAILURE;
+}
+
+static
+NDIS_STATUS
+RtSetExcludeUnencrypted(
+    _In_ PRT_ADAPTER Adapter,
+    _In_reads_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    if (Length < sizeof(BOOLEAN))
+        return NDIS_STATUS_INVALID_LENGTH;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    Adapter->ExcludeUnencrypted = *(PBOOLEAN)Buffer != FALSE;
+    NdisReleaseSpinLock(&Adapter->Lock);
+    return NDIS_STATUS_SUCCESS;
+}
+
+static
+NDIS_STATUS
+RtSetPrivacyExemptionList(
+    _In_ PRT_ADAPTER Adapter,
+    _In_reads_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    PDOT11_PRIVACY_EXEMPTION_LIST List = Buffer;
+    ULONG Header = FIELD_OFFSET(DOT11_PRIVACY_EXEMPTION_LIST, PrivacyExemptionEntries);
+
+    if (Length < Header)
+        return NDIS_STATUS_INVALID_LENGTH;
+    if (List->Header.Type != NDIS_OBJECT_TYPE_DEFAULT ||
+        List->Header.Revision != DOT11_PRIVACY_EXEMPTION_LIST_REVISION_1 ||
+        List->uNumOfEntries > (Length - Header) / sizeof(DOT11_PRIVACY_EXEMPTION))
+    {
+        return NDIS_STATUS_INVALID_DATA;
+    }
+    if (List->uNumOfEntries > RT_MAX_PRIVACY_EXEMPTIONS)
+        return NDIS_STATUS_RESOURCES;
+
+    NdisAcquireSpinLock(&Adapter->Lock);
+    RtlCopyMemory(Adapter->PrivacyExemptions,
+                  (PUCHAR)Buffer + Header,
+                  List->uNumOfEntries * sizeof(DOT11_PRIVACY_EXEMPTION));
+    Adapter->PrivacyExemptionCount = List->uNumOfEntries;
+    NdisReleaseSpinLock(&Adapter->Lock);
+    return NDIS_STATUS_SUCCESS;
 }
 
 static
@@ -824,6 +929,12 @@ RtDot11Set(
             NdisAcquireSpinLock(&Adapter->Lock);
             Adapter->HaveDesiredSsid = FALSE;
             Adapter->HaveDesiredBssid = FALSE;
+            Adapter->ExcludeUnencrypted = FALSE;
+            if (Length >= RTL_SIZEOF_THROUGH_FIELD(DOT11_RESET_REQUEST, bSetDefaultMIB) &&
+                ((PDOT11_RESET_REQUEST)Buffer)->bSetDefaultMIB)
+            {
+                Adapter->PrivacyExemptionCount = 0;
+            }
             NdisReleaseSpinLock(&Adapter->Lock);
             RtQueueCommand(Adapter, RtCommandDisconnect);
             break;
@@ -839,6 +950,14 @@ RtDot11Set(
 
         case OID_DOT11_CIPHER_KEY_MAPPING_KEY:
             Status = RtSetKeyMappingKey(Adapter, Buffer, Length);
+            break;
+
+        case OID_DOT11_EXCLUDE_UNENCRYPTED:
+            Status = RtSetExcludeUnencrypted(Adapter, Buffer, Length);
+            break;
+
+        case OID_DOT11_PRIVACY_EXEMPTION_LIST:
+            Status = RtSetPrivacyExemptionList(Adapter, Buffer, Length);
             break;
 
         default:
