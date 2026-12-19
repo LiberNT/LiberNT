@@ -95,6 +95,7 @@ extern void func_ForegroundLockClick(void);
 extern void func_ForegroundAfterHide(void);
 extern void func_FindWindowExBadName(void);
 extern void func_ForegroundConsoleMessageBox(void);
+extern void func_ForegroundEventWake(void);
 extern void func_ForegroundHideLaunch(void);
 extern void func_ForegroundRetake(void);
 extern void func_ForegroundRight(void);
@@ -262,6 +263,8 @@ extern void func_TrackMouseEvent(void);
 extern void func_TrackPopupMenuEx(void);
 extern void func_TrackPopupMenuPlacement(void);
 extern void func_UiStateDefault(void);
+extern void func_UipiHooks(void);
+extern void func_UipiLowIntegrity(void);
 extern void func_UncoveredWindow(void);
 extern void func_UnpumpedWindow(void);
 extern void func_UpdateRegion(void);
@@ -375,6 +378,7 @@ const struct test winetest_testlist[] =
     { "ForegroundAfterHide", func_ForegroundAfterHide },
     { "FindWindowExBadName", func_FindWindowExBadName },
     { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },
+    { "ForegroundEventWake", func_ForegroundEventWake },
     { "ForegroundHideLaunch", func_ForegroundHideLaunch },
     { "ForegroundRetake", func_ForegroundRetake },
     { "ForegroundRight", func_ForegroundRight },
@@ -542,6 +546,8 @@ const struct test winetest_testlist[] =
     { "TrackPopupMenuEx", func_TrackPopupMenuEx },
     { "TrackPopupMenuPlacement", func_TrackPopupMenuPlacement },
     { "UiStateDefault", func_UiStateDefault },
+    { "UipiHooks", func_UipiHooks },
+    { "UipiLowIntegrity", func_UipiLowIntegrity },
     { "UncoveredWindow", func_UncoveredWindow },
     { "UnpumpedWindow", func_UnpumpedWindow },
     { "UpdateRegion", func_UpdateRegion },

@@ -521,6 +521,11 @@ MsqWakeQueue(PTHREADINFO pti, DWORD MessageBits, BOOL KeyEvent)
    BOOLEAN bDom0 = UserDomainLockExclusive(DLT_QUEUE);
    pti->pcti->fsWakeBits |= MessageBits;
    pti->pcti->fsChangeBits |= MessageBits;
+   if (MessageBits & QS_EVENT)
+   {
+      pti->pcti->fsWakeBits |= QS_SENDMESSAGE;
+      pti->pcti->fsChangeBits |= QS_SENDMESSAGE;
+   }
 
    // Start bit accounting to help clear the main set of bits.
    if (MessageBits & QS_KEY)
@@ -605,7 +610,8 @@ ClearMsgBitsMask(PTHREADINFO pti, UINT MessageBits)
    }
    if (MessageBits & QS_SENDMESSAGE)
    {
-      if (--pti->nCntsQBits[QSRosSendMessage] == 0) ClrMask |= QS_SENDMESSAGE;
+      ASSERT(pti->nCntsQBits[QSRosSendMessage] != 0);
+      if (--pti->nCntsQBits[QSRosSendMessage] == 0 && pti->nCntsQBits[QSRosEvent] == 0) ClrMask |= QS_SENDMESSAGE;
    }
    if (MessageBits & QS_HOTKEY)
    {
@@ -613,7 +619,12 @@ ClearMsgBitsMask(PTHREADINFO pti, UINT MessageBits)
    }
    if (MessageBits & QS_EVENT)
    {
-      if (--pti->nCntsQBits[QSRosEvent] == 0) ClrMask |= QS_EVENT;
+      ASSERT(pti->nCntsQBits[QSRosEvent] != 0);
+      if (--pti->nCntsQBits[QSRosEvent] == 0)
+      {
+         ClrMask |= QS_EVENT;
+         if (pti->nCntsQBits[QSRosSendMessage] == 0) ClrMask |= QS_SENDMESSAGE;
+      }
    }
    if (MessageBits & QS_RAWINPUT)
    {
@@ -805,6 +816,30 @@ MsqCancelMouseTrackingForMove(PDESKTOP pDesk, PUSER_MESSAGE_QUEUE MessageQueue)
 }
 
 BOOL FASTCALL
+MsqUipiPointerHookAllowed(PPROCESSINFO ppiHook, INT x, INT y)
+{
+    PWND pwnd, pwndDesktop;
+    HWND hwndCapture;
+
+    ASSERT(ppiHook);
+    pwndDesktop = UserGetInputDesktopWindow();
+    if (!pwndDesktop)
+        return TRUE;
+    hwndCapture = IntGetCaptureWindow();
+    if (hwndCapture)
+    {
+        pwnd = UserGetWindowObject(hwndCapture);
+    }
+    else
+    {
+        pwnd = IntTopLevelWindowFromPoint(x, y);
+        if (pwnd && pwnd != pwndDesktop)
+            pwnd = IntInputWindowFromPoint(pwnd, x, y);
+    }
+    return !pwnd || pwnd == pwndDesktop || IntUipiPointerAllowed(ppiHook, pwnd);
+}
+
+BOOL FASTCALL
 co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook)
 {
    MSLLHOOKSTRUCT MouseHookData;
@@ -867,6 +902,12 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
        if (pwnd && pwnd != pwndDesktop)
            pwnd = IntInputWindowFromPoint(pwnd, Msg->pt.x, Msg->pt.y);
        if (pwnd) Msg->hwnd = UserHMGetHandle(pwnd);
+   }
+
+   if (pwnd && (flags & LLMHF_INJECTED) && Msg->message != WM_MOUSEMOVE &&
+       !IntUipiPointerAllowed(PsGetCurrentProcessWin32Process(), pwnd))
+   {
+      return TRUE;
    }
 
    ToSink = co_PointerMouseToSink(pwndTop, pwnd, Msg, dwExtraInfo);
