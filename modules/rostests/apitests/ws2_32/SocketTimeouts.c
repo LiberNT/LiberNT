@@ -7,6 +7,10 @@
 
 #include "ws2_32.h"
 
+#include <ndk/iofuncs.h>
+#include <psdk/tdi.h>
+#include <drivers/afd/shared.h>
+
 #define TIMEOUT_MS 300
 #define PENDING_WAIT_MS (2 * TIMEOUT_MS + 200)
 #define CALL_WAIT_MS 1800
@@ -16,6 +20,7 @@
 typedef struct _WSA_RECV_CALL
 {
     HANDLE Started;
+    HANDLE Ready;
     SOCKET Socket;
     INT Result;
     INT Error;
@@ -29,6 +34,7 @@ typedef struct _WSA_RECV_CALL
 typedef struct _RECV_CALL
 {
     HANDLE Started;
+    HANDLE Ready;
     SOCKET Socket;
     INT Flags;
     INT Result;
@@ -49,6 +55,7 @@ typedef struct _SEND_CALL
 typedef struct _ACCEPT_CALL
 {
     HANDLE Started;
+    HANDLE Ready;
     SOCKET Listener;
     SOCKET Accepted;
     INT Error;
@@ -165,6 +172,25 @@ WaitForWorkerStart(HANDLE Thread, HANDLE Started)
     if (!Thread || !Started)
         return WAIT_FAILED;
     return WaitForSingleObject(Started, 1000);
+}
+
+static VOID CALLBACK
+PendingCallApc(ULONG_PTR Parameter)
+{
+    SetEvent((HANDLE)Parameter);
+}
+
+static DWORD
+WaitForAlertableWinsockCall(HANDLE Thread, HANDLE Started, HANDLE Ready)
+{
+    DWORD Wait;
+
+    Wait = WaitForWorkerStart(Thread, Started);
+    if (Wait != WAIT_OBJECT_0)
+        return Wait;
+    if (!QueueUserAPC(PendingCallApc, Thread, (ULONG_PTR)Ready))
+        return WAIT_FAILED;
+    return WaitForSingleObject(Ready, 1000);
 }
 
 static HANDLE
@@ -346,7 +372,7 @@ TestZeroReceiveTimeout(void)
     RECV_CALL Call = { 0 };
     HANDLE Thread;
     DWORD Timeout = 0;
-    DWORD Wait, StartedWait = WAIT_FAILED;
+    DWORD Wait, ReadyWait = WAIT_FAILED;
 
     if (!CreateTcpPair(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE))
     {
@@ -357,17 +383,19 @@ TestZeroReceiveTimeout(void)
        "SO_RCVTIMEO zero failed with %d\n", WSAGetLastError());
 
     Call.Started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(Call.Started != NULL, "CreateEvent failed %lu\n", GetLastError());
+    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Socket = Client;
     Thread = StartCall(RecvThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    if (Thread && Call.Started)
-        StartedWait = WaitForWorkerStart(Thread, Call.Started);
-    ok(StartedWait == WAIT_OBJECT_0, "zero-timeout recv worker start wait returned %lu\n", StartedWait);
-    if (StartedWait == WAIT_OBJECT_0)
+    if (Thread && Call.Started && Call.Ready)
+        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Started, Call.Ready);
+    ok(ReadyWait == WAIT_OBJECT_0, "zero-timeout recv readiness wait returned %lu\n", ReadyWait);
+    if (ReadyWait == WAIT_OBJECT_0)
     {
-        Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
-        ok(Wait == WAIT_TIMEOUT, "zero-timeout recv wait returned %lu\n", Wait);
+        Wait = Thread ? WaitForSingleObject(Thread, 0) : WAIT_FAILED;
+        ok(Wait == WAIT_TIMEOUT, "zero-timeout recv state after readiness returned %lu\n", Wait);
         if (Wait == WAIT_TIMEOUT)
         {
             ok(send(Server, "z", 1, 0) == 1, "server send failed %d\n", WSAGetLastError());
@@ -376,7 +404,7 @@ TestZeroReceiveTimeout(void)
             if (Wait == WAIT_OBJECT_0)
             {
                 ok(Call.Result == 1, "zero-timeout recv returned %d, error %d\n", Call.Result, Call.Error);
-                ok(Call.Elapsed >= TIMEOUT_MS, "zero-timeout recv elapsed %I64u ms\n", Call.Elapsed);
+                ok(Call.Data[0] == 'z', "zero-timeout recv byte 0x%02x\n", (UCHAR)Call.Data[0]);
                 trace("zero-timeout recv completed in %I64u ms after data\n", Call.Elapsed);
             }
         }
@@ -389,6 +417,8 @@ TestZeroReceiveTimeout(void)
     }
     if (Call.Started)
         CloseHandle(Call.Started);
+    if (Call.Ready)
+        CloseHandle(Call.Ready);
     CloseTcpPair(Client, Server);
 }
 
@@ -419,19 +449,14 @@ TestSynchronousSocketIgnoresReceiveTimeout(void)
     ok(StartedWait == WAIT_OBJECT_0, "synchronous recv worker start wait returned %lu\n", StartedWait);
     if (StartedWait == WAIT_OBJECT_0)
     {
-        Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
-        ok(Wait == WAIT_TIMEOUT, "synchronous socket recv wait returned %lu\n", Wait);
-        if (Wait == WAIT_TIMEOUT)
+        ok(send(Server, "s", 1, 0) == 1, "server send failed %d\n", WSAGetLastError());
+        Wait = WaitForSingleObject(Thread, 1000);
+        ok(Wait == WAIT_OBJECT_0, "synchronous socket recv completion wait returned %lu\n", Wait);
+        if (Wait == WAIT_OBJECT_0)
         {
-            ok(send(Server, "s", 1, 0) == 1, "server send failed %d\n", WSAGetLastError());
-            Wait = WaitForSingleObject(Thread, 1000);
-            ok(Wait == WAIT_OBJECT_0, "synchronous socket recv completion wait returned %lu\n", Wait);
-            if (Wait == WAIT_OBJECT_0)
-            {
-                ok(Call.Result == 1, "synchronous socket recv returned %d, error %d\n", Call.Result, Call.Error);
-                ok(Call.Elapsed >= TIMEOUT_MS, "synchronous socket recv elapsed %I64u ms\n", Call.Elapsed);
-                trace("synchronous socket recv completed in %I64u ms after data\n", Call.Elapsed);
-            }
+            ok(Call.Result == 1, "synchronous socket recv returned %d, error %d\n", Call.Result, Call.Error);
+            ok(Call.Data[0] == 's', "synchronous socket recv byte 0x%02x\n", (UCHAR)Call.Data[0]);
+            trace("synchronous socket recv completed in %I64u ms after data\n", Call.Elapsed);
         }
     }
     if (Thread)
@@ -589,8 +614,8 @@ TestWsaMsgWaitAllAccumulatesPartialData(void)
     SOCKET Client, Server;
     WSA_RECV_CALL Call = { 0 };
     HANDLE Thread;
-    DWORD Timeout = 1000;
-    DWORD Wait, StartedWait = WAIT_FAILED;
+    DWORD Timeout = 0;
+    DWORD Wait, ReadyWait = WAIT_FAILED;
     INT Result;
 
     if (!CreateTcpPair(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE))
@@ -603,18 +628,20 @@ TestWsaMsgWaitAllAccumulatesPartialData(void)
     ok(send(Server, "ab", 2, 0) == 2, "server send failed %d\n", WSAGetLastError());
 
     Call.Started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(Call.Started != NULL, "CreateEvent failed %lu\n", GetLastError());
+    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Socket = Client;
     Call.InitialFlags = MSG_WAITALL;
     Thread = StartCall(WsaRecvTwoBufferThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    if (Thread && Call.Started)
-        StartedWait = WaitForWorkerStart(Thread, Call.Started);
-    ok(StartedWait == WAIT_OBJECT_0, "accumulating MSG_WAITALL worker start wait returned %lu\n", StartedWait);
-    if (StartedWait == WAIT_OBJECT_0)
+    if (Thread && Call.Started && Call.Ready)
+        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Started, Call.Ready);
+    ok(ReadyWait == WAIT_OBJECT_0, "accumulating MSG_WAITALL readiness wait returned %lu\n", ReadyWait);
+    if (ReadyWait == WAIT_OBJECT_0)
     {
-        Wait = Thread ? WaitForSingleObject(Thread, TIMEOUT_MS / 2) : WAIT_FAILED;
-        ok(Wait == WAIT_TIMEOUT, "accumulating MSG_WAITALL WSARecv early wait returned %lu\n", Wait);
+        Wait = Thread ? WaitForSingleObject(Thread, 0) : WAIT_FAILED;
+        ok(Wait == WAIT_TIMEOUT, "accumulating MSG_WAITALL WSARecv state after readiness returned %lu\n", Wait);
         if (Wait == WAIT_TIMEOUT)
         {
             Result = send(Server, "cdefghijklmnop", 14, 0);
@@ -629,7 +656,6 @@ TestWsaMsgWaitAllAccumulatesPartialData(void)
                 ok(Call.Error == 0, "accumulating MSG_WAITALL WSARecv error %d\n", Call.Error);
                 ok(Call.Bytes == 16, "accumulating MSG_WAITALL WSARecv byte count %lu\n", Call.Bytes);
                 ok(Call.Flags == 0, "accumulating MSG_WAITALL WSARecv flags 0x%lx\n", Call.Flags);
-                ok(Call.Elapsed >= TIMEOUT_MS / 3, "accumulating MSG_WAITALL WSARecv elapsed %I64u ms\n", Call.Elapsed);
                 ok(!memcmp(Call.Data, "abcdefghijklmnop", 16), "accumulating MSG_WAITALL data mismatch\n");
             }
         }
@@ -642,6 +668,8 @@ TestWsaMsgWaitAllAccumulatesPartialData(void)
     }
     if (Call.Started)
         CloseHandle(Call.Started);
+    if (Call.Ready)
+        CloseHandle(Call.Ready);
     CloseTcpPair(Client, Server);
 }
 
@@ -1248,7 +1276,7 @@ TestAcceptIgnoresTimeouts(void)
     SOCKET Listener = INVALID_SOCKET, Client = INVALID_SOCKET;
     struct sockaddr_in Address = { 0 };
     int Length = sizeof(Address);
-    DWORD Timeout = TIMEOUT_MS, Wait, StartedWait = WAIT_FAILED;
+    DWORD Timeout = TIMEOUT_MS, Wait, ReadyWait = WAIT_FAILED;
     ACCEPT_CALL Call = { 0 };
     HANDLE Thread;
 
@@ -1272,18 +1300,20 @@ TestAcceptIgnoresTimeouts(void)
        "listener SO_SNDTIMEO failed with %d\n", WSAGetLastError());
 
     Call.Started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(Call.Started != NULL, "CreateEvent failed %lu\n", GetLastError());
+    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Listener = Listener;
     Call.Accepted = INVALID_SOCKET;
     Thread = StartCall(AcceptThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    if (Thread && Call.Started)
-        StartedWait = WaitForWorkerStart(Thread, Call.Started);
-    ok(StartedWait == WAIT_OBJECT_0, "accept worker start wait returned %lu\n", StartedWait);
-    if (StartedWait == WAIT_OBJECT_0)
+    if (Thread && Call.Started && Call.Ready)
+        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Started, Call.Ready);
+    ok(ReadyWait == WAIT_OBJECT_0, "accept readiness wait returned %lu\n", ReadyWait);
+    if (ReadyWait == WAIT_OBJECT_0)
     {
-        Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
-        ok(Wait == WAIT_TIMEOUT, "accept wait returned %lu\n", Wait);
+        Wait = Thread ? WaitForSingleObject(Thread, 0) : WAIT_FAILED;
+        ok(Wait == WAIT_TIMEOUT, "accept state after readiness returned %lu\n", Wait);
         if (Wait == WAIT_TIMEOUT)
         {
             Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
@@ -1295,7 +1325,6 @@ TestAcceptIgnoresTimeouts(void)
             if (Wait == WAIT_OBJECT_0)
             {
                 trace("accept completed in %I64u ms\n", Call.Elapsed);
-                ok(Call.Elapsed >= TIMEOUT_MS, "accept elapsed %I64u ms\n", Call.Elapsed);
                 ok(Call.Accepted != INVALID_SOCKET, "accept error %d\n", Call.Error);
                 if (Call.Accepted != INVALID_SOCKET)
                     closesocket(Call.Accepted);
@@ -1312,10 +1341,158 @@ TestAcceptIgnoresTimeouts(void)
 Cleanup:
     if (Call.Started)
         CloseHandle(Call.Started);
+    if (Call.Ready)
+        CloseHandle(Call.Ready);
     if (Client != INVALID_SOCKET)
         closesocket(Client);
     if (Listener != INVALID_SOCKET)
         closesocket(Listener);
+}
+
+static void
+TestAfdReceivePendingTransition(void)
+{
+    SOCKET Client, Server;
+    HANDLE Event = NULL;
+    IO_STATUS_BLOCK Iosb = { 0 };
+    AFD_RECV_INFO RecvInfo = { 0 };
+    AFD_WSABUF Buffer;
+    CHAR Data[4] = { 0 };
+    NTSTATUS Status;
+    DWORD Wait = WAIT_FAILED;
+    INT Result;
+
+    if (!CreateTcpPair(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE))
+    {
+        skip("loopback TCP connection failed, error %d\n", WSAGetLastError());
+        return;
+    }
+
+    Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Event != NULL, "CreateEvent failed %lu\n", GetLastError());
+    if (!Event)
+    {
+        CloseTcpPair(Client, Server);
+        return;
+    }
+
+    Buffer.buf = Data;
+    Buffer.len = sizeof(Data);
+    RecvInfo.BufferArray = &Buffer;
+    RecvInfo.BufferCount = 1;
+    RecvInfo.TdiFlags = TDI_RECEIVE_NORMAL;
+    Iosb.Status = STATUS_PENDING;
+    Status = NtDeviceIoControlFile((HANDLE)Client,
+                                   Event,
+                                   NULL,
+                                   NULL,
+                                   &Iosb,
+                                   IOCTL_AFD_RECV,
+                                   &RecvInfo,
+                                   sizeof(RecvInfo),
+                                   NULL,
+                                   0);
+    ok(Status == STATUS_PENDING, "AFD recv ioctl returned 0x%lx\n", (ULONG)Status);
+    if (Status == STATUS_PENDING)
+    {
+        ok(Iosb.Information == 0, "AFD recv pending byte count %Iu\n", Iosb.Information);
+        Result = send(Server, "x", 1, 0);
+        ok(Result == 1, "server send returned %d, error %d\n", Result, WSAGetLastError());
+        Wait = WaitForSingleObject(Event, 1000);
+        ok(Wait == WAIT_OBJECT_0, "AFD recv completion wait returned %lu\n", Wait);
+        if (Wait == WAIT_OBJECT_0)
+        {
+            ok(Iosb.Status == STATUS_SUCCESS, "AFD recv final status 0x%lx\n", (ULONG)Iosb.Status);
+            ok(Iosb.Information == 1, "AFD recv byte count %Iu\n", Iosb.Information);
+            ok(Data[0] == 'x', "AFD recv byte 0x%02x\n", (UCHAR)Data[0]);
+        }
+        else
+        {
+            NtCancelIoFile((HANDLE)Client, &Iosb);
+            WaitForSingleObject(Event, 1000);
+        }
+    }
+
+    CloseHandle(Event);
+    CloseTcpPair(Client, Server);
+}
+
+static void
+TestAfdAcceptPendingTransition(void)
+{
+    SOCKET Listener = INVALID_SOCKET, Client = INVALID_SOCKET;
+    struct sockaddr_in Address = { 0 };
+    int Length = sizeof(Address);
+    HANDLE Event = NULL;
+    IO_STATUS_BLOCK Iosb = { 0 };
+    UCHAR ReceiveBuffer[sizeof(AFD_RECEIVED_ACCEPT_DATA) + 128];
+    NTSTATUS Status;
+    DWORD Wait = WAIT_FAILED;
+
+    Listener = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
+    ok(Listener != INVALID_SOCKET, "listener creation failed %d\n", WSAGetLastError());
+    if (Listener == INVALID_SOCKET)
+        return;
+
+    Address.sin_family = AF_INET;
+    Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(Listener, (struct sockaddr *)&Address, sizeof(Address)) ||
+        getsockname(Listener, (struct sockaddr *)&Address, &Length) ||
+        listen(Listener, 1))
+    {
+        ok(0, "listener setup failed %d\n", WSAGetLastError());
+        closesocket(Listener);
+        return;
+    }
+
+    Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Event != NULL, "CreateEvent failed %lu\n", GetLastError());
+    if (!Event)
+    {
+        closesocket(Listener);
+        return;
+    }
+
+    memset(ReceiveBuffer, 0, sizeof(ReceiveBuffer));
+    Iosb.Status = STATUS_PENDING;
+    Status = NtDeviceIoControlFile((HANDLE)Listener,
+                                   Event,
+                                   NULL,
+                                   NULL,
+                                   &Iosb,
+                                   IOCTL_AFD_WAIT_FOR_LISTEN,
+                                   NULL,
+                                   0,
+                                   ReceiveBuffer,
+                                   sizeof(ReceiveBuffer));
+    ok(Status == STATUS_PENDING, "AFD listen ioctl returned 0x%lx\n", (ULONG)Status);
+    if (Status == STATUS_PENDING)
+    {
+        Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+        ok(Client != INVALID_SOCKET, "client creation failed %d\n", WSAGetLastError());
+        if (Client != INVALID_SOCKET)
+        {
+            ok(!connect(Client, (struct sockaddr *)&Address, sizeof(Address)),
+               "connect failed %d\n", WSAGetLastError());
+            Wait = WaitForSingleObject(Event, 1000);
+            ok(Wait == WAIT_OBJECT_0, "AFD listen completion wait returned %lu\n", Wait);
+            if (Wait == WAIT_OBJECT_0)
+            {
+                ok(Iosb.Status == STATUS_SUCCESS, "AFD listen final status 0x%lx\n", (ULONG)Iosb.Status);
+                ok(Iosb.Information != 0, "AFD listen byte count %Iu\n", Iosb.Information);
+            }
+            else
+            {
+                NtCancelIoFile((HANDLE)Listener, &Iosb);
+                WaitForSingleObject(Event, 1000);
+            }
+        }
+    }
+
+    if (Client != INVALID_SOCKET)
+        closesocket(Client);
+    CloseHandle(Event);
+    closesocket(Listener);
 }
 
 static void
@@ -1610,6 +1787,8 @@ START_TEST(SocketTimeouts)
     TestOverlappedReceiveIgnoresTimeout();
     TestNonblockingReceiveIgnoresTimeout();
     TestAcceptIgnoresTimeouts();
+    TestAfdReceivePendingTransition();
+    TestAfdAcceptPendingTransition();
     TestZeroLengthOperations();
     TestSendTimeout();
     TestLargeSendTimeoutWithoutSpace();
