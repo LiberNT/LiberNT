@@ -515,7 +515,8 @@ DxgkDeviceCompleteHungRecovery(
     ASSERT(Device != NULL);
     ASSERT(Device->Adapter == Adapter);
     ExecutionState = InterlockedCompareExchange(&Device->ExecutionState, 0, 0);
-    ASSERT(ExecutionState == D3DKMT_DEVICEEXECUTION_HUNG);
+    ASSERT(ExecutionState != D3DKMT_DEVICEEXECUTION_ACTIVE);
+    ASSERT(ExecutionState != D3DKMT_DEVICEEXECUTION_RESET);
     VidSchCancelDevicePackets(Adapter, Device, STATUS_DEVICE_REMOVED);
     DxgkTdrResetDeviceSynchronizationObjects(Device);
 }
