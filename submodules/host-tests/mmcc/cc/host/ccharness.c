@@ -153,6 +153,9 @@ FileFlush(PVOID Context, ULONG64 Offset, ULONG Length)
             sched_yield();
     }
 
+    if (File->FlushHook != NULL)
+        File->FlushHook(File->FlushHookContext);
+
     if (__atomic_load_n(&File->FlushFailuresLeft, __ATOMIC_SEQ_CST) > 0)
     {
         __sync_fetch_and_add(&File->FlushFailuresLeft, -1);

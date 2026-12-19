@@ -386,7 +386,8 @@ CcBcbTryPin(
     CC_ASSERT(Bcb->Pinned);
     CC_ASSERT(Bcb->ReferenceCount > 0);
     CC_ASSERT(Bcb->PinCount < (ULONG)Bcb->ReferenceCount);
-    if (Bcb->FileOffset < Bcb->Map->WriteEnd && Bcb->BeyondLastByte > Bcb->Map->WriteStart)
+    if (Bcb->FileOffset < Bcb->Map->WriteEnd && Bcb->BeyondLastByte > Bcb->Map->WriteStart &&
+        Bcb->Map->WriteOwner != CC_CURRENT_THREAD())
     {
         CC_LOCK_RELEASE(&Bcb->Map->BcbLock, OldIrql);
         return FALSE;
@@ -738,7 +739,8 @@ CcBcbBeginWrite(
     _Inout_ PULONG64 WriteEnd,
     _In_ PCC_FLUSH_LOG_ROUTINE LogRoutine,
     _In_opt_ PVOID LogContext,
-    _Inout_ PULONG64 LoggedLsn)
+    _Inout_ PULONG64 LoggedLsn,
+    _In_ BOOLEAN Wait)
 {
     ULONG64 End = *WriteEnd;
     PLIST_ENTRY Entry;
@@ -763,6 +765,11 @@ CcBcbBeginWrite(
             {
                 ULONG64 First = Bcb->FileOffset & ~((ULONG64)PAGE_SIZE - 1);
 
+                if (Wait)
+                {
+                    CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+                    return STATUS_CANT_WAIT;
+                }
                 if (First <= Start)
                 {
                     ULONG64 Last = (Bcb->BeyondLastByte - 1) & ~((ULONG64)PAGE_SIZE - 1);
@@ -788,6 +795,7 @@ CcBcbBeginWrite(
             *WriteEnd = End;
             Map->WriteStart = Start;
             Map->WriteEnd = End;
+            Map->WriteOwner = CC_CURRENT_THREAD();
             CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
             return STATUS_SUCCESS;
         }
@@ -804,10 +812,42 @@ CcBcbEndWrite(
     KIRQL OldIrql;
 
     CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
-    CC_ASSERT(Map->WriteStart < Map->WriteEnd);
+    CC_ASSERT(Map->WriteStart < Map->WriteEnd && Map->WriteOwner == CC_CURRENT_THREAD());
     Map->WriteStart = 0;
     Map->WriteEnd = 0;
+    Map->WriteOwner = NULL;
     CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+}
+
+VOID
+CcBcbWaitUnpinned(
+    _Inout_ PCC_MAP Map,
+    _In_ ULONG64 Start,
+    _In_ ULONG64 End)
+{
+    for (;;)
+    {
+        BOOLEAN Pinned = FALSE;
+        PLIST_ENTRY Entry;
+        KIRQL OldIrql;
+
+        CC_LOCK_ACQUIRE(&Map->BcbLock, &OldIrql);
+        for (Entry = Map->BcbList.Flink; Entry != &Map->BcbList; Entry = Entry->Flink)
+        {
+            PCC_BCB Bcb = CONTAINING_RECORD(Entry, CC_BCB, Link);
+
+            if (Bcb->FileOffset < End && Bcb->BeyondLastByte > Start && Bcb->PinCount != 0)
+            {
+                Pinned = TRUE;
+                break;
+            }
+        }
+        CC_LOCK_RELEASE(&Map->BcbLock, OldIrql);
+
+        if (!Pinned)
+            return;
+        CC_WAIT_BRIEFLY();
+    }
 }
 
 ULONG64

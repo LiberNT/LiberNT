@@ -311,6 +311,7 @@ typedef struct _CC_FLUSH_BATCH
     PCC_FLUSH_LOG_ROUTINE LogRoutine;
     PVOID LogContext;
     ULONG64 LoggedLsn;
+    BOOLEAN WaitForPins;
 } CC_FLUSH_BATCH, *PCC_FLUSH_BATCH;
 
 static
@@ -341,7 +342,18 @@ CcDirtyFlushBatch(
 
         Status = STATUS_SUCCESS;
         if (Batch->LogRoutine != NULL)
-            Status = CcBcbBeginWrite(Map, Start, &End, Batch->LogRoutine, Batch->LogContext, &Batch->LoggedLsn);
+            Status = CcBcbBeginWrite(Map, Start, &End, Batch->LogRoutine, Batch->LogContext, &Batch->LoggedLsn,
+                                     Batch->WaitForPins);
+
+        if (Status == STATUS_CANT_WAIT && Batch->WaitForPins)
+        {
+            for (i = Batch->Count; i-- > 0;)
+                CC_RESOURCE_RELEASE(&Batch->Range[i].View->IoResource);
+            CcBcbWaitUnpinned(Map, Start, End);
+            for (i = 0; i < Batch->Count; i++)
+                CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Batch->Range[i].View->IoResource);
+            continue;
+        }
 
         CC_ASSERT(Start < End && End <= Batch->End && (End & (PAGE_SIZE - 1)) == 0);
         Pages = (ULONG)((End - Start) >> PAGE_SHIFT);
@@ -410,6 +422,7 @@ CcDirtyFlushHeld(
     Batch.LogRoutine = LogRoutine;
     Batch.LogContext = LogContext;
     Batch.LoggedLsn = 0;
+    Batch.WaitForPins = (MaximumPages == ~0u);
 
     CC_ATOMIC_ADD32(&Map->FlushesInProgress, 1);
 

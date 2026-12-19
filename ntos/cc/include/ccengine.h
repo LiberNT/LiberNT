@@ -110,6 +110,7 @@ typedef struct _CC_MAP
     ULONG64 BcbGeneration;
     ULONG64 WriteStart;
     ULONG64 WriteEnd;
+    PVOID WriteOwner;
 
     LIST_ENTRY DirtyLink;
     BOOLEAN OnDirtyList;
@@ -261,7 +262,9 @@ VOID CcBcbFailFlush(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End, _
 VOID CcBcbDiscard(_Inout_ PCC_MAP Map);
 BOOLEAN CcBcbRangeBusy(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End);
 NTSTATUS CcBcbBeginWrite(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _Inout_ PULONG64 WriteEnd,
-                         _In_ PCC_FLUSH_LOG_ROUTINE LogRoutine, _In_opt_ PVOID LogContext, _Inout_ PULONG64 LoggedLsn);
+                         _In_ PCC_FLUSH_LOG_ROUTINE LogRoutine, _In_opt_ PVOID LogContext, _Inout_ PULONG64 LoggedLsn,
+                         _In_ BOOLEAN Wait);
+VOID CcBcbWaitUnpinned(_Inout_ PCC_MAP Map, _In_ ULONG64 Start, _In_ ULONG64 End);
 VOID CcBcbEndWrite(_Inout_ PCC_MAP Map);
 typedef VOID (*PCC_DIRTY_BCB_ROUTINE)(_In_opt_ PVOID Context, _In_ ULONG64 FileOffset, _In_ ULONG Length,
                                       _In_ ULONG64 OldestLsn, _In_ ULONG64 NewestLsn);

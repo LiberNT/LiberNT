@@ -184,6 +184,8 @@ extern _Thread_local ULONG CcHostProcessor;
 
 #define CC_CACHE_ALIGNED                __attribute__((aligned(64)))
 #define CC_CURRENT_PROCESSOR()          CcHostProcessor
+#define CC_CURRENT_THREAD()             ((PVOID)&CcHostProcessor)
+#define CC_WAIT_BRIEFLY()               sched_yield()
 #define CC_LOCK_INIT(l)                 ((l)->Held = 0)
 #define CC_LOCK_ACQUIRE(l, i)           do { CcHostLockAcquire(l); *(i) = 0; } while (0)
 #define CC_LOCK_RELEASE(l, i)           do { __sync_lock_release(&(l)->Held); (void)(i); } while (0)

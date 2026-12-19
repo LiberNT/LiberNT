@@ -37,6 +37,8 @@ typedef struct _TEST_FILE
     NTSTATUS PrefetchStatus;
     BOOLEAN DeferPrefetch;
     volatile LONG Errors;
+    void (*FlushHook)(void *Context);
+    void *FlushHookContext;
     CC_BACKING_OPS Ops;
 } TEST_FILE;
 
