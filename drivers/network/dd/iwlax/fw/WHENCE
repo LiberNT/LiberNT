@@ -1,0 +1,19 @@
+Firmware for the Intel Wi-Fi 6 AX201 (Qu MAC with HR RF). Installed to
+\SystemRoot\system32\drivers\intel\ and loaded by the iwlax driver during
+device bring-up. The driver picks the file from the MAC step in CSR_HW_REV.
+
+File: iwlwifi-Qu-b0-hr-b0-77.ucode
+  Qu B-step MAC with HR B-step RF, firmware API 77, distributed by
+  linux-firmware as intel/iwlwifi/iwlwifi-Qu-b0-hr-b0-77.ucode (linux-firmware
+  commit 45a6ea8a2bf17b5e02fb13c5e0e4ba975e21f5da, SHA-256
+  5e53c77a19f0cfabe039541bad814f90f47a6fec75ca6e3274610167c25897de).
+
+File: iwlwifi-Qu-c0-hr-b0-77.ucode
+  Qu C-step MAC with HR B-step RF, firmware API 77, distributed by
+  linux-firmware as intel/iwlwifi/iwlwifi-Qu-c0-hr-b0-77.ucode (linux-firmware
+  commit 45a6ea8a2bf17b5e02fb13c5e0e4ba975e21f5da, SHA-256
+  71bfd1f64299dcc32a6b3ff068a3b7c189f56a78d9d90add4b79cd463506700e).
+
+Copyright (c) 2006-2021, Intel Corporation. Redistributable in binary form,
+without modification, under the terms in LICENCE.iwlwifi_firmware (this
+directory).
