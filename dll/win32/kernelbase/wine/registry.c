@@ -1581,7 +1581,11 @@ static LSTATUS RegSetValueExW_root( HKEY hkey, HKEY root, LPCWSTR name, DWORD re
     {
         LPCWSTR str = (LPCWSTR)data;
         /* if user forgot to count terminating null, add it (yes NT does this) */
+#ifdef __LIBERNT__
+        if (!(count % sizeof(WCHAR)) && str[count / sizeof(WCHAR) - 1] && !str[count / sizeof(WCHAR)])
+#else
         if (str[count / sizeof(WCHAR) - 1] && !str[count / sizeof(WCHAR)])
+#endif
             count += sizeof(WCHAR);
     }
 #ifdef __LIBERNT__
