@@ -46,6 +46,7 @@
 @ stdcall W32kGetCursorPosition(ptr)
 @ stdcall W32kLockInputQueue(ptr)
 @ stdcall W32kUnlockInputQueue(ptr)
+@ stdcall W32kClampCursorPosition(ptr)
 @ stdcall W32kSetCursorPosition(long long)
 @ stdcall W32kGetDoubleClickTime()
 @ stdcall NtUserClipCursor(ptr)

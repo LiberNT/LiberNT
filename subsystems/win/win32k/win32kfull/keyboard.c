@@ -80,15 +80,71 @@ W32kPostInputMessage(
 }
 
 static
+PW32K_WINDOW
+W32kKeyTarget(
+    _Out_ PBOOLEAN System)
+{
+    PW32K_INPUT_QUEUE Foreground = W32kGetForegroundInputQueue();
+    PW32K_WINDOW Target = (Foreground != NULL) ? (PW32K_WINDOW)Foreground->Focus : NULL;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    *System = FALSE;
+    if (Foreground != NULL && Target == NULL)
+    {
+        Target = (PW32K_WINDOW)Foreground->Active;
+        *System = TRUE;
+    }
+    ASSERT(Target == NULL || W32kWindowInput(Target) == Foreground);
+    return Target;
+}
+
+static
+BOOLEAN
+W32kKeyboardHookBlocks(
+    _In_ const KEYBDINPUT *Key,
+    _In_ UCHAR Vk,
+    _In_ BOOLEAN Up,
+    _In_ BOOLEAN Extended,
+    _In_ DWORD Time)
+{
+    BOOLEAN AltDown = (Vk == VK_MENU) ? !Up : W32kIsAsyncKeyDown(VK_MENU);
+    BOOLEAN ControlDown = (Vk == VK_CONTROL) ? !Up : W32kIsAsyncKeyDown(VK_CONTROL);
+    KBDLLHOOKSTRUCT Info;
+    UINT Message;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Info.vkCode = Vk;
+    Info.scanCode = Key->wScan;
+    /* TODO: LLKHF_LOWER_IL_INJECTED for input from a process of a lower integrity level */
+    Info.flags = LLKHF_INJECTED;
+    if (Extended)
+        Info.flags |= LLKHF_EXTENDED;
+    if (AltDown)
+        Info.flags |= LLKHF_ALTDOWN;
+    if (Up)
+        Info.flags |= LLKHF_UP;
+    Info.time = Time;
+    Info.dwExtraInfo = Key->dwExtraInfo;
+    if (AltDown && !ControlDown)
+        Message = Up ? WM_SYSKEYUP : WM_SYSKEYDOWN;
+    else
+        Message = Up ? WM_KEYUP : WM_KEYDOWN;
+    return W32kCallLowLevelHook(WH_KEYBOARD_LL, Message, &Info, sizeof(Info)) != 0;
+}
+
+static
 VOID
 W32kKeyEvent(
     _In_ const KEYBDINPUT *Key)
 {
-    PW32K_INPUT_QUEUE Foreground;
     PW32K_WINDOW Target;
     BOOLEAN Up = (Key->dwFlags & KEYEVENTF_KEYUP) != 0;
     BOOLEAN Extended = (Key->dwFlags & KEYEVENTF_EXTENDEDKEY) != 0;
-    BOOLEAN System = FALSE;
+    BOOLEAN Unicode = (Key->dwFlags & KEYEVENTF_UNICODE) != 0;
+    DWORD Time = Key->time ? Key->time : W32kGetTickCount();
+    BOOLEAN System;
     BOOLEAN Previous = FALSE;
     BOOLEAN AltDown;
     BOOLEAN ControlDown;
@@ -102,16 +158,9 @@ W32kKeyEvent(
 
     ASSERT(W32kIsUserLockedExclusive());
 
-    Foreground = W32kGetForegroundInputQueue();
-    Target = (Foreground != NULL) ? (PW32K_WINDOW)Foreground->Focus : NULL;
-    if (Foreground != NULL && Target == NULL)
-    {
-        Target = (PW32K_WINDOW)Foreground->Active;
-        System = TRUE;
-    }
-    ASSERT(Target == NULL || W32kWindowInput(Target) == Foreground);
+    Target = W32kKeyTarget(&System);
 
-    if (Key->dwFlags & KEYEVENTF_UNICODE)
+    if (Unicode)
     {
         Vk = VK_PACKET;
         Packet = Key->wScan;
@@ -127,11 +176,18 @@ W32kKeyEvent(
         if (Vk == 0)
             return;
         Specific = W32kSpecificKey(Vk, Scan, Extended);
+    }
+    if (W32kKeyboardHookBlocks(Key, Vk, Up, Extended, Time))
+        return;
+    if (!Unicode)
+    {
         Previous = W32kIsAsyncKeyDown(Vk);
         W32kUpdateAsyncKeyState(Vk, Specific, !Up);
     }
-    /* TODO: the WH_KEYBOARD_LL hook, hot keys and the secure attention sequence see the event first */
+    /* TODO: hot keys and the secure attention sequence see the event first */
     /* TODO: the last input time for GetLastInputInfo */
+
+    Target = W32kKeyTarget(&System);
 
     AltDown = W32kIsAsyncKeyDown(VK_MENU);
     ControlDown = W32kIsAsyncKeyDown(VK_CONTROL);
@@ -172,8 +228,7 @@ W32kKeyEvent(
     if (Up)
         LParam |= W32K_KEY_TRANSITION;
     W32kGetCursorPosition(&Point);
-    W32kPostInputMessage(Target, Message, Vk, (LPARAM)(ULONG)LParam, Key->time ? Key->time : W32kGetTickCount(),
-                         Point, Key->dwExtraInfo, Packet, QS_KEY);
+    W32kPostInputMessage(Target, Message, Vk, (LPARAM)(ULONG)LParam, Time, Point, Key->dwExtraInfo, Packet, QS_KEY);
 }
 
 ULONG

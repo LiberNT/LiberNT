@@ -172,6 +172,22 @@ typedef struct _W32K_WIN_PROC_PARAMS
     ULONG_PTR ProcW;
 } W32K_WIN_PROC_PARAMS, *PW32K_WIN_PROC_PARAMS;
 
+/* Wine's struct win_hook_params: the CallWindowsHook callback block, followed by the module path and the hook data */
+typedef struct _W32K_HOOK_PARAMS
+{
+    ULONG_PTR Proc;
+    HANDLE Handle;
+    DWORD ProcessId;
+    DWORD ThreadId;
+    INT Id;
+    INT Code;
+    WPARAM WParam;
+    LPARAM LParam;
+    BOOL PrevUnicode;
+    BOOL NextUnicode;
+    WCHAR Module[1];
+} W32K_HOOK_PARAMS, *PW32K_HOOK_PARAMS;
+
 /* Wine's struct send_message_timeout_params and send_message_callback_params */
 typedef struct _W32K_SEND_TIMEOUT_PARAMS
 {

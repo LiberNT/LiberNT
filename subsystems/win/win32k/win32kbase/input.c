@@ -283,6 +283,24 @@ W32kGetCursorPosition(
     Position->y = W32kGetSystemMetric(SM_CYSCREEN) / 2;
 }
 
+VOID
+NTAPI
+W32kClampCursorPosition(
+    _Inout_ PPOINT Point)
+{
+    RECT Bounds;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kGetCursorBounds(&Bounds);
+    if (Bounds.right <= Bounds.left || Bounds.bottom <= Bounds.top)
+        return;
+    Point->x = max(Point->x, Bounds.left);
+    Point->x = min(Point->x, Bounds.right - 1);
+    Point->y = max(Point->y, Bounds.top);
+    Point->y = min(Point->y, Bounds.bottom - 1);
+}
+
 BOOLEAN
 NTAPI
 W32kSetCursorPosition(

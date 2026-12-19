@@ -257,6 +257,8 @@ W32kReleaseSent(
     if (--Sent->References != 0)
         return;
     ASSERT(Sent->Sender == NULL || Sent->Kind == W32kSentNotify || IsListEmpty(&Sent->SenderLink));
+    if (Sent->Hook != NULL)
+        W32kReleaseHookRequest(Sent->Hook);
     if (Sent->Copy != NULL)
         ExFreePoolWithTag(Sent->Copy, W32K_TAG_MESSAGE);
     ExFreePoolWithTag(Sent, W32K_TAG_MESSAGE);
@@ -403,15 +405,22 @@ W32kDispatchOneSentMessage(
     }
     PreviousFlags = W32kExchangeReceiveFlags(Flags);
 
-    Window = W32kValidateWindow(Sent->Window);
-    if (Window != NULL && W32kWindowQueue(Window) == Queue)
+    if (Sent->Hook != NULL)
     {
-        W32kThreadLock(Window, &WindowLock);
-        Result = W32kCallWindowProc(Window, Sent->Message, Sent->WParam,
-                                    Sent->Copy != NULL ? (LPARAM)Sent->Copy : Sent->LParam,
-                                    Sent->Copy != NULL ? FALSE : Sent->Ansi, Sent->Copy != NULL,
-                                    W32K_WMCHAR_MAP_RECVMESSAGE);
-        W32kThreadUnlock(&WindowLock);
+        Result = W32kRunHookRequest(Sent->Hook, (INT)Sent->Message, Sent->WParam, Sent->Copy, (ULONG)Sent->CopySize);
+    }
+    else
+    {
+        Window = W32kValidateWindow(Sent->Window);
+        if (Window != NULL && W32kWindowQueue(Window) == Queue)
+        {
+            W32kThreadLock(Window, &WindowLock);
+            Result = W32kCallWindowProc(Window, Sent->Message, Sent->WParam,
+                                        Sent->Copy != NULL ? (LPARAM)Sent->Copy : Sent->LParam,
+                                        Sent->Copy != NULL ? FALSE : Sent->Ansi, Sent->Copy != NULL,
+                                        W32K_WMCHAR_MAP_RECVMESSAGE);
+            W32kThreadUnlock(&WindowLock);
+        }
     }
 
     W32kExchangeReceiveFlags(PreviousFlags);
@@ -484,6 +493,131 @@ W32kNextTimerDelay(
     return (Next <= Now) ? 0 : (LONGLONG)(Next - Now);
 }
 
+/* Waits for the receiver to answer; any status but STATUS_SUCCESS means the message was given up and released */
+static
+NTSTATUS
+W32kAwaitSentReply(
+    _Inout_ PW32K_QUEUE Sender,
+    _Inout_ PW32K_SENT_MESSAGE Sent,
+    _In_ ULONG Flags,
+    _In_ ULONG Timeout)
+{
+    LARGE_INTEGER Deadline;
+    LARGE_INTEGER Wait;
+    LONGLONG Remaining;
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Sent->Kind == W32kSentSync);
+    ASSERT(Sent->Sender == Sender);
+
+    Deadline.QuadPart = 0;
+    if (Timeout != 0)
+        Deadline.QuadPart = (LONGLONG)W32kGetTickCount64() + Timeout;
+
+    while (!Sent->Replied)
+    {
+        if (!(Flags & SMTO_BLOCK) && W32kDispatchOneSentMessage(Sender))
+            continue;
+
+        KeClearEvent(Sender->Event);
+        if (Sent->Replied)
+            break;
+        Sender->WakeMask |= QS_SENDMESSAGE;
+
+        if (Timeout != 0)
+        {
+            Remaining = Deadline.QuadPart - (LONGLONG)W32kGetTickCount64();
+            if (Remaining <= 0)
+            {
+                Status = STATUS_TIMEOUT;
+            }
+            else
+            {
+                Wait.QuadPart = -Remaining * 10000;
+                Status = W32kWaitQueue(Sender, &Sent->Done, &Wait);
+            }
+        }
+        else
+        {
+            Status = W32kWaitQueue(Sender, &Sent->Done, NULL);
+        }
+        Sender->WakeMask &= ~QS_SENDMESSAGE;
+
+        if ((Status == STATUS_TIMEOUT || !NT_SUCCESS(Status)) && !Sent->Replied)
+        {
+            if (Sent->State == W32kSentQueued)
+            {
+                RemoveEntryList(&Sent->Link);
+                InitializeListHead(&Sent->Link);
+                W32kReleaseSent(Sent);
+            }
+            W32kDetachSender(Sent);
+            W32kReleaseSent(Sent);
+            return (Status == STATUS_TIMEOUT) ? STATUS_TIMEOUT : Status;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+W32kSendHookRequest(
+    _Inout_ PW32K_QUEUE Receiver,
+    _In_ PVOID Hook,
+    _In_ INT Code,
+    _In_ WPARAM WParam,
+    _In_reads_bytes_(Size) PVOID Data,
+    _In_ ULONG Size,
+    _In_ ULONG Timeout,
+    _Out_ LRESULT *Result)
+{
+    PW32K_QUEUE Sender = W32kCurrentQueue();
+    PW32K_SENT_MESSAGE Sent;
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Sender != NULL);
+    ASSERT(Receiver != Sender);
+    ASSERT(!Receiver->Exiting);
+    ASSERT(Size != 0);
+
+    *Result = 0;
+    Sent = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Sent), W32K_TAG_MESSAGE);
+    if (Sent == NULL)
+        return STATUS_NO_MEMORY;
+    Sent->Copy = ExAllocatePoolWithTag(PagedPool, Size, W32K_TAG_MESSAGE);
+    if (Sent->Copy == NULL)
+    {
+        ExFreePoolWithTag(Sent, W32K_TAG_MESSAGE);
+        return STATUS_NO_MEMORY;
+    }
+    RtlCopyMemory(Sent->Copy, Data, Size);
+    Sent->CopySize = Size;
+
+    InitializeListHead(&Sent->SenderLink);
+    KeInitializeEvent(&Sent->Done, NotificationEvent, FALSE);
+    Sent->Kind = W32kSentSync;
+    Sent->State = W32kSentQueued;
+    Sent->References = 2;
+    Sent->Receiver = Receiver;
+    Sent->Message = (UINT)Code;
+    Sent->WParam = WParam;
+    W32kReferenceUserObject(Hook);
+    Sent->Hook = Hook;
+    Sent->Sender = Sender;
+    InsertTailList(&Sender->Outstanding, &Sent->SenderLink);
+    InsertTailList(&Receiver->Sent, &Sent->Link);
+    W32kWakeQueue(Receiver, QS_SENDMESSAGE);
+
+    Status = W32kAwaitSentReply(Sender, Sent, SMTO_NORMAL, Timeout);
+    if (Status != STATUS_SUCCESS)
+        return Status;
+    *Result = Sent->Result;
+    W32kDetachSender(Sent);
+    W32kReleaseSent(Sent);
+    return STATUS_SUCCESS;
+}
+
 static
 LRESULT
 W32kSendToOtherThread(
@@ -496,9 +630,6 @@ W32kSendToOtherThread(
     PW32K_QUEUE Receiver = W32kWindowQueue(Window);
     PW32K_QUEUE Sender = W32kCurrentQueue();
     PW32K_SENT_MESSAGE Sent;
-    LARGE_INTEGER Deadline;
-    LARGE_INTEGER Wait;
-    LONGLONG Remaining;
     LRESULT Result;
     NTSTATUS Status;
 
@@ -571,56 +702,15 @@ W32kSendToOtherThread(
     if (Request->Kind != W32kSentSync)
         return TRUE;
 
-    Deadline.QuadPart = 0;
-    if (Request->Timeout != 0)
-        Deadline.QuadPart = (LONGLONG)W32kGetTickCount64() + Request->Timeout;
-
-    while (!Sent->Replied)
+    Status = W32kAwaitSentReply(Sender, Sent, Request->Flags, Request->Timeout);
+    if (Status != STATUS_SUCCESS)
     {
-        if (!(Request->Flags & SMTO_BLOCK) && W32kDispatchOneSentMessage(Sender))
-            continue;
-
-        KeClearEvent(Sender->Event);
-        if (Sent->Replied)
-            break;
-        Sender->WakeMask |= QS_SENDMESSAGE;
-
-        if (Request->Timeout != 0)
-        {
-            Remaining = Deadline.QuadPart - (LONGLONG)W32kGetTickCount64();
-            if (Remaining <= 0)
-            {
-                Status = STATUS_TIMEOUT;
-            }
-            else
-            {
-                Wait.QuadPart = -Remaining * 10000;
-                Status = W32kWaitQueue(Sender, &Sent->Done, &Wait);
-            }
-        }
+        Request->Success = FALSE;
+        if (Status == STATUS_TIMEOUT)
+            W32kSetLastError(ERROR_TIMEOUT);
         else
-        {
-            Status = W32kWaitQueue(Sender, &Sent->Done, NULL);
-        }
-        Sender->WakeMask &= ~QS_SENDMESSAGE;
-
-        if ((Status == STATUS_TIMEOUT || !NT_SUCCESS(Status)) && !Sent->Replied)
-        {
-            if (Sent->State == W32kSentQueued)
-            {
-                RemoveEntryList(&Sent->Link);
-                InitializeListHead(&Sent->Link);
-                W32kReleaseSent(Sent);
-            }
-            W32kDetachSender(Sent);
-            W32kReleaseSent(Sent);
-            Request->Success = FALSE;
-            if (Status == STATUS_TIMEOUT)
-                W32kSetLastError(ERROR_TIMEOUT);
-            else
-                W32kSetLastNtError(Status);
-            return 0;
-        }
+            W32kSetLastNtError(Status);
+        return 0;
     }
 
     Result = Sent->Result;

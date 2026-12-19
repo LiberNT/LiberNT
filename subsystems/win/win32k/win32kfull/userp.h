@@ -42,6 +42,7 @@
 #define W32K_TAG_HWND_LIST 'lK3W'
 #define W32K_TAG_QUEUE_EVENT 'eK3W'
 #define W32K_TAG_ATTACH 'aK3W'
+#define W32K_TAG_HOOK 'kK3W'
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
@@ -229,6 +230,7 @@ typedef struct _W32K_SENT_MESSAGE
     ULONG_PTR CallbackData;
     PVOID Copy;
     SIZE_T CopySize;
+    PVOID Hook;
     KEVENT Done;
 } W32K_SENT_MESSAGE, *PW32K_SENT_MESSAGE;
 
@@ -272,6 +274,7 @@ struct _W32K_QUEUE
     LPARAM MessageExtra;
     WCHAR PacketChar;
     MSG LastClick;
+    struct _W32K_HOOK *CurrentHook;
 };
 
 #define W32K_QS_EVENT 0x2000UL
@@ -462,6 +465,14 @@ BOOLEAN W32kTranslateKeyMessage(_In_ const MSG *Message);
 BOOLEAN W32kIsPointerMessage(_In_ UINT Message, _In_ WPARAM WParam);
 ULONGLONG W32kGetTickCount64(VOID);
 ULONG W32kSnapshotTopLevel(_In_ PW32K_DESKTOP Desktop, _Out_ HWND **Handles);
+NTSTATUS W32kSendHookRequest(_Inout_ PW32K_QUEUE Receiver, _In_ PVOID Hook, _In_ INT Code, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size, _In_ ULONG Timeout, _Out_ LRESULT *Result);
+
+/* hook.c */
+VOID W32kInitializeHooks(VOID);
+VOID W32kFreeThreadHooks(_In_ PW32K_THREAD W32Thread);
+LRESULT W32kCallLowLevelHook(_In_ INT Id, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
+LRESULT W32kRunHookRequest(_In_ PVOID Object, _In_ INT Code, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
+VOID W32kReleaseHookRequest(_In_ PVOID Object);
 
 /* attach.c */
 VOID W32kDetachExitingThread(_In_ PW32K_THREAD W32Thread);

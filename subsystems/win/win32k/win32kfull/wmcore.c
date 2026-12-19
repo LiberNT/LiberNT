@@ -180,6 +180,7 @@ W32kFullThreadExit(
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kUmfdThreadExit(W32Thread->Thread);
+    W32kFreeThreadHooks(W32Thread);
     if (W32Thread->FullState == NULL)
         return;
 
@@ -285,6 +286,8 @@ W32kFullInitialize(VOID)
     Status = W32kInitializeClasses();
     if (NT_SUCCESS(Status))
         Status = W32kInitializeWindows();
+    if (NT_SUCCESS(Status))
+        W32kInitializeHooks();
     if (NT_SUCCESS(Status))
         Status = W32kInitializeCursors();
     if (NT_SUCCESS(Status))
