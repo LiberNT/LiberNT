@@ -2706,6 +2706,8 @@ CCabinetWindow::CreateNavigationPane()
     LoadNavigationRoots();
     WatchPins();
     WatchDrives();
+    if (m_DriveNotify)
+        ReloadNavigationDrives();
     if (SUCCEEDED(CabinetNavigation_Create(this, &events)))
     {
         m_Navigation->TreeAdvise(events, &cookie);
