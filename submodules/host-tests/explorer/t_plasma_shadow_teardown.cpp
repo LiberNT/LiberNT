@@ -19,6 +19,8 @@ static SUBCLASSPROC OwnerSubclass;
 static UINT_PTR OwnerSubclassId;
 static DWORD_PTR OwnerRefData;
 static BOOL OwnerSubclassed;
+static BOOL RejectSubclass;
+static UINT DestroyCalls;
 static void *FreedBlock;
 static size_t FreedSize;
 
@@ -53,6 +55,7 @@ extern "C" BOOL WINAPI IsWindow(HWND Window)
 
 extern "C" BOOL WINAPI DestroyWindow(HWND Window)
 {
+    DestroyCalls++;
     if (Window != ShadowWindow || Shadow == NULL || FreedBlock != NULL)
         return FALSE;
     Shadow->OnFinalMessage(Window);
@@ -63,6 +66,15 @@ extern "C" BOOL WINAPI SetWindowSubclass(HWND Window, SUBCLASSPROC Procedure, UI
 {
     if (Window != OwnerWindow)
         return FALSE;
+    if (RejectSubclass)
+    {
+        CHECK(Procedure == ShellPlasmaShadowOwnerProc);
+        CHECK(Id == SHELL_PLASMA_SHADOW_SUBCLASS);
+        CHECK(RefData == (DWORD_PTR)Shadow);
+        CHECK(IsWindow(Shadow->m_hWnd));
+        RejectSubclass = FALSE;
+        return FALSE;
+    }
     OwnerSubclass = Procedure;
     OwnerSubclassId = Id;
     OwnerRefData = RefData;
@@ -96,14 +108,19 @@ extern "C" LRESULT WINAPI DefSubclassProc(HWND Window, UINT Message, WPARAM wPar
     return 0;
 }
 
-static void AttachShadow(void)
+static void AttachShadow(BOOL Reject)
 {
+    CPlasmaShadow *Attached;
+
     Shadow = new CPlasmaShadow();
     Shadow->m_hWnd = ShadowWindow;
     FreedBlock = NULL;
     FreedSize = 0;
-    CHECK(SetWindowSubclass(OwnerWindow, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS,
-                            (DWORD_PTR)Shadow));
+    DestroyCalls = 0;
+    RejectSubclass = Reject;
+    Attached = ShellPlasmaShadowAttach(OwnerWindow, Shadow);
+    CHECK(Attached == (Reject ? NULL : Shadow));
+    CHECK(!RejectSubclass);
 }
 
 static void CheckFreedUntouched(const char *Path)
@@ -111,6 +128,8 @@ static void CheckFreedUntouched(const char *Path)
     size_t Index;
     size_t Written = 0;
 
+    CHECK(DestroyCalls == 1);
+    CHECK(!OwnerSubclassed);
     CHECK(FreedBlock == (void *)Shadow);
     CHECK(FreedSize >= sizeof(CPlasmaShadow));
     if (FreedBlock == NULL)
@@ -123,7 +142,6 @@ static void CheckFreedUntouched(const char *Path)
     CHECK(Written == 0);
     if (Written != 0)
         fprintf(stderr, "%s: %zu bytes of the freed shadow were written after its final message\n", Path, Written);
-    CHECK(!OwnerSubclassed);
 }
 
 static void ReleaseShadow(void)
@@ -136,7 +154,7 @@ static void ReleaseShadow(void)
 
 static void TestRemove(void)
 {
-    AttachShadow();
+    AttachShadow(FALSE);
     ShellPlasmaShadowRemove(OwnerWindow);
     CheckFreedUntouched("remove");
     ReleaseShadow();
@@ -144,14 +162,22 @@ static void TestRemove(void)
 
 static void TestOwnerDestroyed(void)
 {
-    AttachShadow();
+    AttachShadow(FALSE);
     OwnerSubclass(OwnerWindow, WM_NCDESTROY, 0, 0, OwnerSubclassId, OwnerRefData);
     CheckFreedUntouched("owner destroyed");
     ReleaseShadow();
 }
 
+static void TestRegistrationFailure(void)
+{
+    AttachShadow(TRUE);
+    CheckFreedUntouched("registration failed");
+    ReleaseShadow();
+}
+
 int main()
 {
+    TestRegistrationFailure();
     TestRemove();
     TestOwnerDestroyed();
     printf("%u checks, %u failures\n", Checks, Failures);

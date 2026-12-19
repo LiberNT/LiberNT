@@ -907,6 +907,15 @@ ShellPlasmaShadowOwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, U
 }
 
 static CPlasmaShadow *
+ShellPlasmaShadowAttach(HWND hwnd, CPlasmaShadow *pShadow)
+{
+    if (SetWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS, (DWORD_PTR)pShadow))
+        return pShadow;
+    ::DestroyWindow(pShadow->m_hWnd);
+    return NULL;
+}
+
+static CPlasmaShadow *
 ShellPlasmaShadowOf(HWND hwnd)
 {
     DWORD_PTR RefData = 0;
@@ -1090,11 +1099,7 @@ ShellPlasmaShadowRender(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, INT Width, INT
         if (pShadow)
         {
             pShadow->m_Transition = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_TRANSITION);
-            if (!SetWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS, (DWORD_PTR)pShadow))
-            {
-                ::DestroyWindow(pShadow->m_hWnd);
-                pShadow = NULL;
-            }
+            pShadow = ShellPlasmaShadowAttach(hwnd, pShadow);
         }
     }
     if (pShadow && GetWindowRect(hwnd, &rcWindow))
