@@ -660,6 +660,28 @@ static PROFILEKEY *PROFILE_Find( PROFILESECTION **section, LPCWSTR section_name,
         section = &(*section)->next;
     }
     if (!create) return NULL;
+#ifdef __LIBERNT__
+    {
+        PROFILESECTION *new_section = HeapAlloc( GetProcessHeap(), 0, sizeof(PROFILESECTION) + lstrlenW(section_name) * sizeof(WCHAR) );
+
+        if (new_section == NULL) return NULL;
+        new_section->has_header = TRUE;
+        lstrcpyW( new_section->name, section_name );
+        new_section->next = NULL;
+        if (!(new_section->key = HeapAlloc( GetProcessHeap(), 0,
+                                            sizeof(PROFILEKEY) + lstrlenW(key_name) * sizeof(WCHAR) )))
+        {
+            HeapFree(GetProcessHeap(), 0, new_section);
+            return NULL;
+        }
+        new_section->key->name_len = lstrlenW(key_name);
+        lstrcpyW( new_section->key->name, key_name );
+        new_section->key->value = NULL;
+        new_section->key->next  = NULL;
+        *section = new_section;
+        return new_section->key;
+    }
+#else
     *section = HeapAlloc( GetProcessHeap(), 0, sizeof(PROFILESECTION) + lstrlenW(section_name) * sizeof(WCHAR) );
     if(*section == NULL) return NULL;
     (*section)->has_header = TRUE;
@@ -676,6 +698,7 @@ static PROFILEKEY *PROFILE_Find( PROFILESECTION **section, LPCWSTR section_name,
     (*section)->key->value = NULL;
     (*section)->key->next  = NULL;
     return (*section)->key;
+#endif
 }
 
 
