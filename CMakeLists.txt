@@ -99,7 +99,7 @@ include(sdk/cmake/compilerflags.cmake)
 include(sdk/cmake/set_wine_module.cmake)
 
 add_definitions(
-    -D__REACTOS__
+    -D__LIBERNT__
 )
 
 # There doesn't seem to be a standard for __FILE__ being relative or absolute, so detect it at runtime.

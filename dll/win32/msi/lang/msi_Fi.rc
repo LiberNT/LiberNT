@@ -31,7 +31,7 @@ STRINGTABLE
     13 "Ominaisuuden verkkolevy puuttuu."
     14 "Ominaisuus:"
     15 "Valitse kansio, jossa on %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

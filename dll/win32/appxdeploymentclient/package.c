@@ -107,7 +107,7 @@ static HRESULT WINAPI package_manager_GetTrustLevel( IPackageManager *iface, Tru
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct package_iterator
 {
     IIterator_Package IIterator_Package_iface;
@@ -351,7 +351,7 @@ static HRESULT WINAPI package_manager_RegisterPackageAsync( IPackageManager *ifa
 
 static HRESULT WINAPI package_manager_FindPackages( IPackageManager *iface, IIterable_Package **packages )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "iface %p, packages %p.\n", iface, packages );
     return find_packages_of_all_users( packages );
 #else
@@ -371,7 +371,7 @@ static HRESULT WINAPI package_manager_FindPackagesByNamePublisher( IPackageManag
     FIXME( "iface %p, name %s, publisher %s, packages %p stub!\n", iface, debugstr_hstring(name), debugstr_hstring(publisher), packages );
 
     if (!name || !publisher) return E_INVALIDARG;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return find_packages_of_all_users( packages );
 #else
     return E_NOTIMPL;
@@ -483,7 +483,7 @@ static HRESULT WINAPI package_manager2_RegisterPackageByFullNameAsync( IPackageM
 
 static HRESULT WINAPI package_manager2_FindPackagesWithPackageTypes( IPackageManager2 *iface, PackageTypes types, IIterable_Package **packages )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "iface %p, types %d, packages %p.\n", iface, types, packages );
     return find_packages_of_all_users( packages );
 #else

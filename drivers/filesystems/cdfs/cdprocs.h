@@ -30,7 +30,7 @@ Abstract:
 #include <ntddcdrm.h>
 #include <ntdddisk.h>
 #include <ntddscsi.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <pseh/pseh2.h>
 #endif
 
@@ -55,7 +55,7 @@ Abstract:
 #pragma warning( pop )
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 // Downgrade unsupported NT6.2+ features.
 #undef MdlMappingNoExecute
 #define MdlMappingNoExecute 0
@@ -1826,7 +1826,7 @@ CdRaiseStatusEx (
 
 #else
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static //  make windows gcc release build compile
 #endif
 INLINE
@@ -2175,7 +2175,7 @@ CdCommonShutdown (                         //  Implemented in Shutdown.c
 //      #define try_return(S)  { S; goto try_exit; }
 //
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #define try_return(S) { S; goto try_exit; }
 #define try_leave(S) { S; leave; }
 #else

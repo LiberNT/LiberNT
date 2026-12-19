@@ -65,7 +65,7 @@ static const ULONG OFFSET_PS_LEFTCHILD       = 0x00000044;
 static const ULONG OFFSET_PS_RIGHTCHILD      = 0x00000048;
 static const ULONG OFFSET_PS_DIRROOT	     = 0x0000004C;
 static const ULONG OFFSET_PS_GUID            = 0x00000050;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const ULONG OFFSET_PS_STATEBITS       = 0x00000060;
 #endif
 static const ULONG OFFSET_PS_CTIMELOW        = 0x00000064;
@@ -154,7 +154,7 @@ struct DirEntry
   DirRef         rightChild;
   DirRef         dirRootEntry;
   GUID           clsid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   DWORD          stateBits;
 #endif
   FILETIME       ctime;
@@ -194,7 +194,7 @@ struct StorageBaseImpl
   IPropertySetStorage IPropertySetStorage_iface; /* interface for adding a properties stream */
   IDirectWriterLock IDirectWriterLock_iface;
   LONG ref;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   LONG enumRef;
 #endif
 
