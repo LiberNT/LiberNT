@@ -6,6 +6,7 @@
  */
 
 #include <ntoskrnl.h>
+#include <internal/etw.h>
 #include <libernt/hal/halext.h>
 #define NDEBUG
 #include <debug.h>
@@ -103,7 +104,7 @@ KiArmServiceInterruptVector(
     do
     {
         KeAcquireSpinLockAtDpcLevel(Interrupt->ActualLock);
-        Handled = Interrupt->ServiceRoutine(Interrupt, Interrupt->ServiceContext);
+        Handled = KiCallInterruptServiceRoutine(Interrupt);
         KeReleaseSpinLockFromDpcLevel(Interrupt->ActualLock);
         Interrupt->ServiceCount++;
         if (Handled && (Interrupt->Mode == Latched))
