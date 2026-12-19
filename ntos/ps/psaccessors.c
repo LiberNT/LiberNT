@@ -1226,6 +1226,14 @@ PspSetExtendedMitigationPolicy(
         return STATUS_ACCESS_DENIED;
     }
 
+    /* A process that already has win32k state can no longer have its win32k calls disallowed or audited */
+    if (Policy == PSP_SYSTEM_CALL_DISABLE_POLICY && ((Flags & ~Current) & 0x3) &&
+        ReadPointerAcquire((PVOID volatile *)&Process->Win32Process) != NULL)
+    {
+        PspUnlockMitigationPolicy();
+        return STATUS_TOO_LATE;
+    }
+
     /* Core sharing cannot be restricted here, which a caller is told rather than given a policy that does nothing */
     if (Policy == PSP_SIDE_CHANNEL_ISOLATION_POLICY && ((Flags & ~Current) & 0x10))
     {
