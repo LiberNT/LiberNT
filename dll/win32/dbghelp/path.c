@@ -149,7 +149,7 @@ HANDLE WINAPI FindExecutableImage(PCSTR FileName, PCSTR SymbolPath, PSTR ImageFi
     return FindExecutableImageEx(FileName, SymbolPath, ImageFilePath, NULL, NULL);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* LiberNT: SymGetSymbolFile is implemented here while upstream Wine keeps it
  * a stub.  dbghelp consumers such as DynamoRIO drsyms call it to locate the
  * PDB of a module (drsym_module_has_symbols); with the stub the call raises
@@ -324,7 +324,7 @@ BOOL WINAPI SymGetSymbolFile(HANDLE hProcess, PCSTR SymPath, PCSTR ImageFile, DW
     }
     return ret;
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 /***********************************************************************
  *           MakeSureDirectoryPathExists (DBGHELP.@)
