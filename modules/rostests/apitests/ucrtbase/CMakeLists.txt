@@ -151,6 +151,7 @@ search_lfind.c
     _mblen_l.c
     iswalpha.c
     copysign_special.c
+    sign_nan.c
     _ismbbkalnum_l.c
     wctob.c
     ../crt/cos.c
