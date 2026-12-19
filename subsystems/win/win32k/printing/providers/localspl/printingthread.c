@@ -7,30 +7,6 @@
 
 #include "precomp.h"
 
-static BOOL
-_JobDeleteRequested(PLOCAL_JOB pJob)
-{
-    BOOL bPinnedForPrinterDeletion;
-
-    if (!InterlockedCompareExchange(&pJob->dwDeleteRequested, 0, 0) &&
-        !(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_DELETED))
-    {
-        return FALSE;
-    }
-
-    /* A delete-pending printer keeps jobs visible while a job handle pins
-     * them.  Outside printer deletion, an explicit cancellation is not
-     * delayed by job handles.  Read the pinning state under PrinterListLock:
-     * the lock is the memory-ordering primitive for these fields on weakly
-     * ordered architectures. */
-    EnterCriticalSection(&PrinterListLock);
-    bPinnedForPrinterDeletion = pJob->pPrinter->bDeletePending &&
-                                InterlockedCompareExchange(&pJob->dwJobHandleCount, 0, 0);
-    LeaveCriticalSection(&PrinterListLock);
-
-    return !bPinnedForPrinterDeletion;
-}
-
 static VOID
 _ClosePrintProcessorHandle(PLOCAL_JOB pJob, PLOCAL_PRINT_PROCESSOR pPrintProcessor, HANDLE hPrintProcessor)
 {
@@ -114,7 +90,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
     InterlockedExchangePointer((PVOID*)&pJob->hPrintProcessor, hPrintProcessor);
     LeaveCriticalSection(&PrinterListLock);
 
-    if (_JobDeleteRequested(pJob))
+    if (JobDeleteRequested(pJob))
     {
         dwErrorCode = ERROR_PRINT_CANCELLED;
         goto Cleanup;
@@ -125,12 +101,12 @@ PrintingThreadProc(PLOCAL_JOB pJob)
      * interlocked operation: writers update it interlocked, and a plain load
      * has no ordering guarantees on weakly ordered architectures. */
     while ((InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_PAUSED) &&
-           !_JobDeleteRequested(pJob))
+           !JobDeleteRequested(pJob))
     {
         Sleep(100);
     }
 
-    if (_JobDeleteRequested(pJob))
+    if (JobDeleteRequested(pJob))
     {
         dwErrorCode = ERROR_PRINT_CANCELLED;
         goto Cleanup;
@@ -162,7 +138,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
         dwErrorCode = GetLastError();
         ERR("PrintDocumentOnPrintProcessor failed with error %lu!\n", dwErrorCode);
 
-        if (!_JobDeleteRequested(pJob))
+        if (!JobDeleteRequested(pJob))
         {
             /* When the document never reached the port, no completion is
              * signalled and the job is still ours. Leave it in the queue in
@@ -211,7 +187,7 @@ Cleanup:
     /* A cancelled job receives no completion notification when cancellation
      * happens before the port is reached, and some monitors do not report one
      * for an incomplete document. Reclaim those jobs here. */
-    if (_JobDeleteRequested(pJob))
+    if (JobDeleteRequested(pJob))
         RemoveJob(pJob);
 
     if (pwszPrinterPort)

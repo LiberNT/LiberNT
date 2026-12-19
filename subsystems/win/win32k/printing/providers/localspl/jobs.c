@@ -1298,6 +1298,30 @@ Cleanup:
     return (dwErrorCode == ERROR_SUCCESS);
 }
 
+BOOL
+JobDeleteRequested(PLOCAL_JOB pJob)
+{
+    BOOL bPinnedForPrinterDeletion;
+
+    if (!InterlockedCompareExchange(&pJob->dwDeleteRequested, 0, 0) &&
+        !(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_DELETED))
+    {
+        return FALSE;
+    }
+
+    /* A delete-pending printer keeps jobs visible while a job handle pins
+     * them.  Outside printer deletion, an explicit cancellation is not
+     * delayed by job handles.  Read the pinning state under PrinterListLock:
+     * the lock is the memory-ordering primitive for these fields on weakly
+     * ordered architectures. */
+    EnterCriticalSection(&PrinterListLock);
+    bPinnedForPrinterDeletion = pJob->pPrinter->bDeletePending &&
+                                InterlockedCompareExchange(&pJob->dwJobHandleCount, 0, 0);
+    LeaveCriticalSection(&PrinterListLock);
+
+    return !bPinnedForPrinterDeletion;
+}
+
 DWORD
 ScheduleSpooledJob(PLOCAL_JOB pJob)
 {
@@ -1307,6 +1331,17 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
     WCHAR wszFullPath[MAX_PATH];
 
     ASSERT(pJob);
+
+    /* A job whose deletion was requested before its printing started has
+     * nothing to cancel: no print processor, no port and no thread exist for
+     * it yet.  Reclaim it here instead of spawning a printing thread only to
+     * have it tear everything down asynchronously.  This keeps the removal
+     * of an aborted spooled job synchronous for the caller of ScheduleJob. */
+    if (JobDeleteRequested(pJob))
+    {
+        RemoveJob(pJob);
+        return ERROR_SUCCESS;
+    }
 
     GetJobFilePath(L"SPL", pJob->dwJobID, wszFullPath);
 
