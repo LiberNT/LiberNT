@@ -13,10 +13,15 @@ list(APPEND SOURCE
     ColdDirectory.c
     OverwriteFlush.c
     SparseWriteGrowth.c
+    WriteTime.c
+    DirectoryTime.c
+    ArchiveAttribute.c
+    ShortName.c
+    StreamAfterChange.c
     testlist.c)
 
 add_executable(ntfs_apitest ${SOURCE})
 target_link_libraries(ntfs_apitest wine)
 set_module_type(ntfs_apitest win32cui)
-add_importlibs(ntfs_apitest advapi32 msvcrt kernel32 ntdll)
+add_importlibs(ntfs_apitest advapi32 user32 msvcrt kernel32 ntdll)
 add_rostests_file(TARGET ntfs_apitest)

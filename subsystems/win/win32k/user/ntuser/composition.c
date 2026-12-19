@@ -18,9 +18,7 @@
 #include "captioncache.h"
 #include "flushwait.h"
 #include "screencopy.h"
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
 #include "drivers/wddm/wddm_bridge.h"
-#endif
 DBG_DEFAULT_CHANNEL(UserPainting);
 
 /* OFF until dwm.exe attaches (Windows model: no compositor -> direct draw;
@@ -708,16 +706,12 @@ IntCompositionReleaseGpuOutput(_Inout_ DWM_GPU_OUTPUT_SLOT *Slot, _In_ BOOL Forc
         OutputWindow = (HWND)(ULONG_PTR)Slot->Owner.Window;
     if (Slot->Owner.Generation != 0)
     {
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
         Status = WddmBridgeSetCompositorSourceOwner(
                      &Slot->Owner.AdapterLuid,
                      Slot->Owner.VidPnSourceId,
                      Slot->Owner.ProcessId,
                      Slot->Owner.Window,
                      Slot->Owner.Generation, 0, 0, FALSE);
-#else
-        Status = STATUS_NOT_SUPPORTED;
-#endif
         /* Device/process rundown may have retired this exact generation.
          * Ownership release never acknowledges a GPU surface read. */
         if (Status == STATUS_NOT_FOUND)
@@ -762,7 +756,6 @@ IntCompositionReleaseGpuOutputs(_In_ BOOL Force)
     return Status;
 }
 
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
 /* An output scans out on the VidPn source of the display holding its window. */
 static NTSTATUS
 IntCompositionQueryOutputSource(
@@ -782,12 +775,10 @@ IntCompositionQueryOutputSource(
         return STATUS_NOT_FOUND;
     return D3dkmtQueryDisplayDeviceSource(ppdev->pGraphicsDevice->szNtDeviceName, AdapterLuid, VidPnSourceId);
 }
-#endif
 
 static NTSTATUS
 IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Window)
 {
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
     DWM_GPU_OUTPUT_SLOT *Slot;
     DWM_GPU_OUTPUT_OWNER Owner;
     NTSTATUS Status;
@@ -838,11 +829,6 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
     InterlockedExchangePointer((PVOID volatile *)&Slot->Window,
                                (PVOID)Owner.Window);
     return STATUS_SUCCESS;
-#else
-    UNREFERENCED_PARAMETER(Request);
-    UNREFERENCED_PARAMETER(Window);
-    return STATUS_NOT_SUPPORTED;
-#endif
 }
 
 /* Native producers retain their GPU allocations until these events signal.
@@ -5666,11 +5652,6 @@ IntCompositionDwmSetGpuOutput(_In_ PVOID pUser)
 NTSTATUS
 IntCompositionDwmAttach(_In_ PVOID pUser)
 {
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_XPDM)
-    /* No composition on the legacy model: XPDM drivers draw direct. */
-    UNREFERENCED_PARAMETER(pUser);
-    return STATUS_NOT_SUPPORTED;
-#else
     DWM_ATTACH req = {0};
     HANDLE hWake = NULL;
     PKEVENT WakeEvent = NULL;
@@ -5791,7 +5772,6 @@ IntCompositionDwmAttach(_In_ PVOID pUser)
     }
 
     return Status;
-#endif
 }
 
 /*
@@ -6323,7 +6303,6 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
             if (Publish)
             {
                 ULONG Index;
-#if defined(REACTOS_GRAPHICS_DRIVER_MODEL_WDDM)
                 Status = WddmBridgeValidateSharedResourceOwner(&Request.AdapterLuid, Request.GlobalShare);
                 /* Without the bridge a global share handle exists only for legacy sharing, which any process may open */
                 /* TODO: validate the share owner through a graphics kernel that has no bridge */
@@ -6332,9 +6311,6 @@ IntCompositionDwmDxSurface(_In_ PVOID pUser)
                 {
                     Status = STATUS_SUCCESS;
                 }
-#else
-                Status = STATUS_NOT_SUPPORTED;
-#endif
                 if (!NT_SUCCESS(Status))
                     return Status;
                 for (Index = 0; Index < ARRAYSIZE(g_DxPublications); ++Index)

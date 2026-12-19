@@ -338,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Hecho"
     IDS_REG_REGHIVEUPDATE "Actualizando los subárboles del registro"
     IDS_REG_IMPORTFILE "Importando %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Actualizando la configuración de pantalla del registro"
     IDS_REG_LOCALESETTINGSUPDATE "Actualizando la configuración regional"
     IDS_REG_ADDKBLAYOUTS "Agregando distribuciones de teclado"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Actualizando la configuración de la distribución del teclado"

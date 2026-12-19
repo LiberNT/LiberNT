@@ -254,7 +254,7 @@ static unsigned get_machine_bitness(USHORT machine)
         return 32;
     case IMAGE_FILE_MACHINE_AMD64:
     case IMAGE_FILE_MACHINE_ARM64:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case IMAGE_FILE_MACHINE_RISCV64:
 #endif
         return 64;
@@ -483,14 +483,14 @@ static BOOL test_modules(void)
     IMAGEHLP_MODULEW64 im;
     USHORT machine_wow, machine2;
     HANDLE dummy = (HANDLE)(ULONG_PTR)0xcafef00d;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char target_dll[MAX_PATH];
 #else
     const char* target_dll = "c:\\windows\\system32\\kernel32.dll";
 #endif
     unsigned count;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetSystemDirectoryA(target_dll, MAX_PATH);
     strcat(target_dll, "\\kernel32.dll");
 #endif
@@ -610,7 +610,7 @@ static void test_modules_overlap(void)
     DWORD64 base[2];
     const DWORD64 base1 = 0x00010000;
     HANDLE dummy = (HANDLE)(ULONG_PTR)0xcafef00d;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char target1_dll[MAX_PATH], target2_dll[MAX_PATH], target3_dll[MAX_PATH];
 #else
     const char* target1_dll = "c:\\windows\\system32\\kernel32.dll";
@@ -621,7 +621,7 @@ static void test_modules_overlap(void)
     IMAGEHLP_SYMBOL64* sym = (void*)buffer;
 
     int i, j;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct test_module target1_dflt;
     DWORD64 base0, imsize0;
 
@@ -910,7 +910,7 @@ static void test_loaded_modules(void)
     ret = CreateProcessA(NULL, buffer, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     ok(ret, "CreateProcess failed: %lu\n", GetLastError());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 120000);
 #else
     ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 5000);
@@ -996,7 +996,7 @@ static void test_loaded_modules(void)
         ret = CreateProcessA(NULL, buffer, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
         if (ret)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 120000);
 #else
             ret = wait_process_window_visible(pi.hProcess, pi.dwProcessId, 5000);
@@ -1062,7 +1062,7 @@ static void test_loaded_modules(void)
         {
             struct loaded_module_aggregation aggregation2 = {0};
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ret = WaitForInputIdle(pi.hProcess, 120000);
 #else
             ret = WaitForInputIdle(pi.hProcess, 5000);
@@ -1305,7 +1305,7 @@ static void test_live_modules_proc(WCHAR* exename, BOOL with_32)
 
     memset(&aggregation_event, 0, sizeof(aggregation_event));
     aggregation_event.proc = pi.hProcess;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     while (WaitForDebugEvent(&de, 120000))
 #else
     while (WaitForDebugEvent(&de, 2000))

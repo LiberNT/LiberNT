@@ -14,18 +14,55 @@ static
 BOOLEAN
 QueryCounters(
     _Out_ PSYSTEM_PERFORMANCE_INFORMATION System,
-    _Out_ PIO_COUNTERS Process)
+    _Out_opt_ PIO_COUNTERS Process)
 {
     NTSTATUS Status;
 
     Status = NtQuerySystemInformation(SystemPerformanceInformation, System, sizeof(*System), NULL);
     ok_ntstatus(Status, STATUS_SUCCESS);
-    if (!NT_SUCCESS(Status))
-        return FALSE;
+    if (!NT_SUCCESS(Status) || Process == NULL)
+        return NT_SUCCESS(Status);
 
     Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessIoCounters, Process, sizeof(*Process), NULL);
     ok_ntstatus(Status, STATUS_SUCCESS);
     return NT_SUCCESS(Status);
+}
+
+static
+VOID
+TestDirectoryMap(
+    _In_ PCWSTR Directory)
+{
+    SYSTEM_PERFORMANCE_INFORMATION Before, After;
+    IO_STATUS_BLOCK IoStatus;
+    ULONG Buffer[256];
+    NTSTATUS Status;
+    HANDLE Handle;
+
+    Handle = CreateFileW(Directory, FILE_LIST_DIRECTORY | SYNCHRONIZE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                         NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OVERLAPPED, NULL);
+    ok(Handle != INVALID_HANDLE_VALUE, "Opening directory failed with %lu\n", GetLastError());
+    if (Handle == INVALID_HANDLE_VALUE)
+        return;
+
+    if (QueryCounters(&Before, NULL))
+    {
+        Status = NtQueryDirectoryFile(Handle, NULL, NULL, NULL, &IoStatus, Buffer, sizeof(Buffer), FileNamesInformation, TRUE, NULL, TRUE);
+        if (Status == STATUS_PENDING)
+        {
+            Status = NtWaitForSingleObject(Handle, FALSE, NULL);
+            if (Status == STATUS_SUCCESS)
+                Status = IoStatus.Status;
+        }
+        ok_ntstatus(Status, STATUS_SUCCESS);
+        if (NT_SUCCESS(Status) && QueryCounters(&After, NULL))
+        {
+            ok(After.CcMapDataNoWait != Before.CcMapDataNoWait,
+               "Asynchronous FAT directory maps stayed at %lu\n", After.CcMapDataNoWait);
+        }
+    }
+
+    CloseHandle(Handle);
 }
 
 #define IO_COUNTERS_PORT_CHUNK 262144
@@ -205,15 +242,17 @@ Cleanup:
 
 START_TEST(IoCounters)
 {
-    SYSTEM_PERFORMANCE_INFORMATION SystemBefore, SystemAfter;
+    SYSTEM_PERFORMANCE_INFORMATION BeforeCreate, SystemBefore, SystemAfter;
     IO_COUNTERS ProcessBefore, ProcessAfter;
     UCHAR Buffer[IO_COUNTERS_CHUNK];
-    WCHAR Directory[MAX_PATH], Path[MAX_PATH];
+    WCHAR Directory[MAX_PATH], Path[MAX_PATH], FileSystem[MAX_PATH];
     ULONG Index;
     DWORD Done;
     HANDLE File;
 
     ok(GetTempPathW(RTL_NUMBER_OF(Directory), Directory) != 0, "GetTempPathW failed with %lu\n", GetLastError());
+    if (!QueryCounters(&BeforeCreate, NULL))
+        return;
     ok(GetTempFileNameW(Directory, L"ioc", 0, Path) != 0, "GetTempFileNameW failed with %lu\n", GetLastError());
 
     File = CreateFileW(Path, GENERIC_READ | GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_FLAG_DELETE_ON_CLOSE, NULL);
@@ -244,6 +283,21 @@ START_TEST(IoCounters)
 
     if (QueryCounters(&SystemAfter, &ProcessAfter))
     {
+        ok(SystemAfter.CcCopyReadWait - SystemBefore.CcCopyReadWait >= IO_COUNTERS_CALLS,
+           "Synchronous cache copy reads went from %lu to %lu\n", SystemBefore.CcCopyReadWait, SystemAfter.CcCopyReadWait);
+        FileSystem[0] = UNICODE_NULL;
+        ok(GetVolumeInformationByHandleW(File, NULL, 0, NULL, NULL, NULL, FileSystem, RTL_NUMBER_OF(FileSystem)),
+           "GetVolumeInformationByHandleW failed with %lu\n", GetLastError());
+        if (!wcscmp(FileSystem, L"FAT32") || !wcscmp(FileSystem, L"FAT"))
+        {
+            ok(SystemAfter.CcMapDataWait != BeforeCreate.CcMapDataWait,
+               "FAT cache maps stayed at %lu\n", SystemAfter.CcMapDataWait);
+            ok(SystemAfter.CcPinReadWait != BeforeCreate.CcPinReadWait,
+               "FAT cache pins stayed at %lu\n", SystemAfter.CcPinReadWait);
+            ok(SystemAfter.CcFastReadWait - SystemBefore.CcFastReadWait >= IO_COUNTERS_CALLS,
+               "Synchronous fast reads went from %lu to %lu\n", SystemBefore.CcFastReadWait, SystemAfter.CcFastReadWait);
+            TestDirectoryMap(Directory);
+        }
         ok(SystemAfter.IoReadOperationCount - SystemBefore.IoReadOperationCount >= IO_COUNTERS_CALLS,
            "System reads went from %lu to %lu\n", SystemBefore.IoReadOperationCount, SystemAfter.IoReadOperationCount);
         ok(SystemAfter.IoWriteOperationCount - SystemBefore.IoWriteOperationCount >= IO_COUNTERS_CALLS,

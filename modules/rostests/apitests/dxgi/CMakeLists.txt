@@ -58,6 +58,7 @@ add_executable(dxgi_apitest
     swapchain_upload.cpp
     tearing_present.cpp
     factory_media.cpp
+    present_interval.cpp
     detached_output.cpp
     duplicated_outputs.cpp
     testlist.c)

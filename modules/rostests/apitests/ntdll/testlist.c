@@ -67,6 +67,7 @@ extern void func_LdrLoadILonlyLegacyStamp(void);
 extern void func_LdrModuleEntry(void);
 extern void func_LdrQueryProcessModuleInformation(void);
 extern void func_load_notifications(void);
+extern void func_LegacyDisplayDrivers(void);
 extern void func_LoadAppHive(void);
 extern void func_LoadKeyTarget(void);
 extern void func_memmove(void);
@@ -75,6 +76,8 @@ extern void func_Breakpoint(void);
 extern void func_BusyProcessorInterrupts(void);
 extern void func_ExceptionLoaderList(void);
 extern void func_FastFail(void);
+extern void func_FatXSupport(void);
+extern void func_FileSystemRecognizers(void);
 extern void func_ImageFileCache(void);
 extern void func_ImageRelocation(void);
 extern void func_IoCounters(void);
@@ -97,6 +100,7 @@ extern void func_NtCopyFileChunk(void);
 #ifdef _M_AMD64
 extern void func_LdrScp(void);
 extern void func_NullGsSelector(void);
+extern void func_RtlAceHelpers(void);
 extern void func_RtlRestoreContextConsolidate(void);
 extern void func_RtlLookupFunctionEntryIndirect(void);
 extern void func_RtlVirtualUnwindFragment(void);
@@ -112,6 +116,7 @@ extern void func_RtlVirtualUnwindEcContext(void);
 extern void func_InstructionCacheMigration(void);
 #endif
 extern void func_NtCreateFile(void);
+extern void func_NtDeleteReadOnly(void);
 extern void func_NtCreateTrailingSlash(void);
 extern void func_NtDeleteFile(void);
 extern void func_NtCreateKey(void);
@@ -173,6 +178,7 @@ extern void func_NtQueryOpenSubKeys(void);
 extern void func_NtQuerySection(void);
 extern void func_NtQuerySectionImageNoExecute(void);
 extern void func_NtQuerySecurityAttributesToken(void);
+extern void func_NtSectionAndSigningServices(void);
 extern void func_NtQuerySecurityObject(void);
 extern void func_NtSetSecurityObjectOwner(void);
 extern void func_NtSetSecurityObjectStatus(void);
@@ -429,6 +435,7 @@ const struct test winetest_testlist[] =
     { "LdrModuleEntry",                 func_LdrModuleEntry },
     { "LdrQueryProcessModuleInformation", func_LdrQueryProcessModuleInformation },
     { "load_notifications",             func_load_notifications },
+    { "LegacyDisplayDrivers",           func_LegacyDisplayDrivers },
     { "LoadAppHive",                    func_LoadAppHive },
     { "LoadKeyTarget",                  func_LoadKeyTarget },
     { "memmove",                        func_memmove },
@@ -438,6 +445,8 @@ const struct test winetest_testlist[] =
     { "BusyProcessorInterrupts",        func_BusyProcessorInterrupts },
     { "ExceptionLoaderList",            func_ExceptionLoaderList },
     { "FastFail",                       func_FastFail },
+    { "FatXSupport",                    func_FatXSupport },
+    { "FileSystemRecognizers",          func_FileSystemRecognizers },
     { "ImageFileCache",                 func_ImageFileCache },
     { "ImageRelocation",                func_ImageRelocation },
     { "IoCounters",                     func_IoCounters },
@@ -460,6 +469,7 @@ const struct test winetest_testlist[] =
 #ifdef _M_AMD64
     { "LdrScp",                         func_LdrScp },
     { "NullGsSelector",                 func_NullGsSelector },
+    { "RtlAceHelpers", func_RtlAceHelpers },
     { "RtlRestoreContextConsolidate",   func_RtlRestoreContextConsolidate },
     { "RtlLookupFunctionEntryIndirect", func_RtlLookupFunctionEntryIndirect },
     { "RtlVirtualUnwindFragment",       func_RtlVirtualUnwindFragment },
@@ -475,6 +485,7 @@ const struct test winetest_testlist[] =
     { "InstructionCacheMigration",      func_InstructionCacheMigration },
 #endif
     { "NtCreateFile",                   func_NtCreateFile },
+    { "NtDeleteReadOnly",               func_NtDeleteReadOnly },
     { "NtCreateTrailingSlash",          func_NtCreateTrailingSlash },
     { "NtDeleteFile",                   func_NtDeleteFile },
     { "NtCreateKey",                    func_NtCreateKey },
@@ -535,6 +546,7 @@ const struct test winetest_testlist[] =
     { "NtQuerySection",                 func_NtQuerySection },
     { "NtQuerySectionImageNoExecute",   func_NtQuerySectionImageNoExecute },
     { "NtQuerySecurityAttributesToken", func_NtQuerySecurityAttributesToken },
+    { "NtSectionAndSigningServices", func_NtSectionAndSigningServices },
     { "NtQuerySecurityObject",          func_NtQuerySecurityObject },
     { "NtSetSecurityObjectOwner",       func_NtSetSecurityObjectOwner },
     { "NtSetSecurityObjectStatus",      func_NtSetSecurityObjectStatus },

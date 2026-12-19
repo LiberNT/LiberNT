@@ -184,7 +184,7 @@ static void test_formats(void)
     ok(!ret, "Got %Id.\n", (ptrdiff_t)ret);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* One 8 x 4 key frame: two V1 codebook entries (gray 0x20 and 0xc0) and one V1 index per 4 x 4 block. */
 static const BYTE cvid_gray_frame[] =
 {
@@ -387,7 +387,7 @@ START_TEST(iccvid)
     ICClose(hic);
 
     test_formats();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_decompress_rgb8();
 #endif
 }

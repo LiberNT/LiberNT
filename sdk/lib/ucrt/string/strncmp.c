@@ -15,7 +15,7 @@
     #pragma function(strncmp)
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define STRNCMP_RESULT(a, b) (((a) > (b)) - ((a) < (b)))
 #else
 #define STRNCMP_RESULT(a, b) ((a) - (b))

@@ -234,6 +234,50 @@ AddAccessFlag(PageBuilder &page, UINT title, UINT detail, LPCWSTR icon, UINT get
 }
 
 static void
+AddAccessTimeout(PageBuilder &page)
+{
+    ACCESSTIMEOUT timeout = { sizeof(timeout) };
+    bool supported = page.Indexing || SystemParametersInfoW(SPI_GETACCESSTIMEOUT, sizeof(timeout), &timeout, 0);
+    std::vector<DWORD> periods;
+    std::vector<std::wstring> options;
+    int selected = 0;
+
+    periods.push_back(0);
+    options.push_back(Str(IDS_OFF));
+    for (DWORD minutes = 5; minutes <= 30; minutes += 5)
+    {
+        periods.push_back(minutes * 60000);
+        options.push_back(Format(IDS_MINUTES, minutes));
+        if ((timeout.dwFlags & ATF_TIMEOUTON) && timeout.iTimeOutMSec == periods.back())
+            selected = (int)periods.size() - 1;
+    }
+    if ((timeout.dwFlags & ATF_TIMEOUTON) && !selected)
+    {
+        selected = (int)periods.size();
+        periods.push_back(timeout.iTimeOutMSec);
+        options.push_back(Format(IDS_ACCESS_TIMEOUT_MS, timeout.iTimeOutMSec));
+    }
+
+    page.Choice(Str(IDS_ACCESS_TIMEOUT), std::wstring(), NULL, options, selected,
+                [periods](int index)
+                {
+                    ACCESSTIMEOUT current = { sizeof(current) };
+
+                    if (index < 0 || (size_t)index >= periods.size() ||
+                        !SystemParametersInfoW(SPI_GETACCESSTIMEOUT, sizeof(current), &current, 0))
+                        return;
+                    if (index == 0)
+                        current.dwFlags &= ~ATF_TIMEOUTON;
+                    else
+                    {
+                        current.dwFlags |= ATF_TIMEOUTON;
+                        current.iTimeOutMSec = periods[index];
+                    }
+                    SetAccess(SPI_SETACCESSTIMEOUT, current);
+                }).Enabled = supported;
+}
+
+static void
 AddStickyKeys(PageBuilder &page)
 {
     STICKYKEYS sticky = page.Indexing ? STICKYKEYS() : GetAccess<STICKYKEYS>(SPI_GETSTICKYKEYS);
@@ -734,6 +778,8 @@ void
 BuildAccessibility(PageBuilder &page)
 {
     DWORD caret = 1;
+    BOOL showSounds = FALSE;
+    bool soundsSupported = page.Indexing || SystemParametersInfoW(SPI_GETSHOWSOUNDS, 0, &showSounds, 0);
     bool caretSupported;
 
     caretSupported = page.Indexing || SystemParametersInfoW(SPI_GETCARETWIDTH, 0, &caret, 0);
@@ -753,6 +799,9 @@ BuildAccessibility(PageBuilder &page)
     AddBoolToggle(page, IDS_CLIENT_ANIMATIONS, IDS_CLIENT_ANIMATIONS_DESC, L"slide_text_20_regular",
                   SPI_GETCLIENTAREAANIMATION, SPI_SETCLIENTAREAANIMATION);
 
+    page.Toggle(Str(IDS_SHOW_SOUNDS), Str(IDS_SHOW_SOUNDS_DESC), NULL, showSounds != FALSE,
+                [](int on) { ApplySpi(SPI_SETSHOWSOUNDS, on != 0, NULL); }).Enabled = soundsSupported;
+
     page.Group(Str(IDS_INTERACTION_KEYBOARD));
     AddBoolToggle(page, IDS_KEYBOARD_CUES, IDS_KEYBOARD_CUES_DESC, L"keyboard_20_regular", SPI_GETKEYBOARDCUES,
                   SPI_SETKEYBOARDCUES);
@@ -764,6 +813,7 @@ BuildAccessibility(PageBuilder &page)
 
     page.Group(Str(IDS_INTERACTION_MOUSE));
     AddMouseKeys(page);
+    AddAccessTimeout(page);
 }
 
 void
