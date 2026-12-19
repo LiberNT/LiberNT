@@ -202,6 +202,7 @@ VOID ShellPlasmaSlideLayered(HWND hwnd, HBITMAP hbm, HWND hwndPanel, UINT uEdge,
 VOID ShellPlasmaSlideOutLayered(HBITMAP hbmComposed, HLNTSTYLE Style, UINT Dpi, DWORD Borders, HWND hwndPanel,
                                 UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen);
 #include <libernt/colorscheme.h>
+#include <libernt/buttonmenu.h>
 
 #include "tmschema.h"
 #include "resource.h"
@@ -215,6 +216,7 @@ HIMAGELIST CreateStartOrbImageList(INT Size, BOOL White);
 HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId, BOOL White);
 HICON CreateTaskIcon(HICON Icon, INT Size);
 HICON LoadTaskIcon(PCWSTR Path, INT Size);
+HICON LoadThemeTaskIcon(PCWSTR Path, HWND hWnd, INT Size);
 INT GetStartOrbExtent(HBITMAP Bitmap);
 BOOL DrawStartOrbBitmap(HDC hdc, HBITMAP Source, INT x, INT y, INT Size, double Scale);
 
@@ -295,6 +297,7 @@ ShellTaskbarIsLight(VOID)
 
 #define SHELL_TRAY_PANEL_CLASS L"PlasmaTrayPanel"
 #define SHELL_TRAY_PANEL_SOLID L"LiberNT.Shell.TrayPanelSolid"
+#define SHELL_FLAT_BAR         L"LiberNT.Shell.FlatBar"
 
 static inline BOOL
 ShellTrayOnPanel(HWND hwnd)
@@ -303,6 +306,13 @@ ShellTrayOnPanel(HWND hwnd)
     HWND hwndRoot = GetAncestor(hwnd, GA_ROOT);
 
     return hwndRoot && GetClassNameW(hwndRoot, szClass, _countof(szClass)) && !wcscmp(szClass, SHELL_TRAY_PANEL_CLASS);
+}
+
+/* A bar over the whole width of the display, of a theme with the flat look: 40 px buttons in a 48 px bar */
+static inline BOOL
+ShellOnFlatBar(HWND hwnd)
+{
+    return GetPropW(GetAncestor(hwnd, GA_ROOT), SHELL_FLAT_BAR) != NULL;
 }
 
 static inline BOOL
@@ -390,6 +400,11 @@ VOID ShellDrawTrayPill(IN HDC hdc, IN const RECT *prc, IN INT iState);
 VOID ShellGetTrayPillRect(IN const RECT *prcClient, OUT RECT *prcPill);
 VOID ShellDrawTrayGlyph(IN HDC hdc, IN const RECT *prc, IN UINT nIconId);
 VOID ShellDrawTrayGlyphEx(IN HDC hdc, IN const RECT *prc, IN UINT nIconId, IN BOOL bLight, IN BOOL bShadow);
+VOID ShellDrawFlatTrayGlyph(IN HDC hdc, IN const RECT *prc, IN LPCWSTR pszIcon, IN LPCWSTR pszGlyph, IN BOOL bLight);
+HICON ShellCopyThemeIcon(IN LPCWSTR pszName, IN INT Size);
+VOID ShellResetThemeIcons(VOID);
+BOOL ShellThemeIsFlat(VOID);
+VOID ShellMarkFlatBar(IN HWND hwndBar, IN HWND hwndStart, IN BOOL bWasFlat, IN BOOL bFlat);
 VOID ShellDrawIconTinted(IN HDC hdc, IN INT x, IN INT y, IN HICON hIcon, IN INT cx, IN INT cy, IN COLORREF crInk);
 VOID ShellDrawIconShadowed(IN HDC hdc, IN INT x, IN INT y, IN HICON hIcon, IN INT cx, IN INT cy);
 VOID ShellDrawTextLayer(IN HDC hdc, IN INT x, IN INT y, IN INT cx, IN INT cy, IN const ULONG *pLayer, IN BOOL bShadow);
@@ -515,6 +530,12 @@ DECLARE_INTERFACE_(ITrayBandSite, IUnknown)
 
 HRESULT CTrayBandSite_CreateInstance(IN ITrayWindow *tray, IN IDeskBand* pTaskBand, OUT ITrayBandSite** pBandSite);
 
+/* The last press of a mouse button that the taskbar took out of its queue */
+VOID ShellNotePress(const MSG *Msg);
+ULONGLONG ShellPressTick(VOID);
+/* A pop-up closed at Dismissed, and now its button was clicked: was it the press of this click that closed it? */
+BOOL ShellClosedByPress(ULONGLONG Dismissed, UINT Guard);
+
 #include "startmnu2.h"
 #include "trayflyouts.h"
 
@@ -546,6 +567,12 @@ static inline BOOL GetHideClock()
 #define SHELL_PANEL_TRAY_PAD       10
 #define SHELL_PANEL_TRAY_CELL      20
 #define SHELL_PANEL_TRAY_ICON_GAP  10
+
+#define SHELL_FLAT_BAR_MARGIN      8
+#define SHELL_FLAT_BAR_GAP         4
+#define SHELL_FLAT_TRAY_EDGE       16
+#define SHELL_FLAT_TRAY_BUTTON     32
+#define SHELL_FLAT_TRAY_GLYPH      20
 
 #define TNWM_MINSIZE_MODERN 2
 

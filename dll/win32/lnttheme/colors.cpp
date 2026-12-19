@@ -516,6 +516,14 @@ CreateColorScheme(const Config &Source)
     HLNTCOLORS Scheme = new _LNT_COLOR_SCHEME();
     static const char *const WmKeys[LntWmColorCount] = { "activeBackground",   "activeForeground",   "activeBlend",
                                                          "inactiveBackground", "inactiveForeground", "inactiveBlend" };
+    static const struct { const char *Name; ULONG _LNT_COLOR_SCHEME::*Field; } MenuKeys[] =
+    {
+        { "MenuBackground", &_LNT_COLOR_SCHEME::MenuBackground },
+        { "MenuBorder", &_LNT_COLOR_SCHEME::MenuBorder },
+        { "MenuSeparator", &_LNT_COLOR_SCHEME::MenuSeparator },
+        { "MenuShortcut", &_LNT_COLOR_SCHEME::MenuShortcut },
+        { "MenuIcon", &_LNT_COLOR_SCHEME::MenuIcon },
+    };
 
     Scheme->Name = Source.String("General", "Name", Source.String("General", "ColorScheme", std::string()));
     Scheme->Contrast = 0.1 * Source.Number("KDE", "contrast", 7);
@@ -533,6 +541,13 @@ CreateColorScheme(const Config &Source)
     Scheme->Wm[LntWmInactiveBlend] = Scheme->Wm[LntWmInactiveBackground];
     for (int i = 0; i < LntWmColorCount; i++)
         Source.ColorValue("WM", WmKeys[i], Scheme->Wm[i]);
+    for (const auto &Entry : MenuKeys)
+    {
+        Color Value;
+
+        if (Source.ColorValue("LiberNT:Shell", Entry.Name, Value))
+            Scheme->*Entry.Field = LNT_MENU_COLOR(ToColorRef(Value));
+    }
     return Scheme;
 }
 

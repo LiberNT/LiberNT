@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "KWin/Decoration",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "The LiberNT Project"
+            }
+        ],
+        "Category": "",
+        "Description": "Flat title bar with full-height buttons",
+        "Id": "sab-dark",
+        "License": "GPL-2.0-or-later",
+        "Name": "Sab Dark",
+        "Version": "1.0"
+    }
+}

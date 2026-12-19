@@ -9,6 +9,7 @@
 #include <shellframe.h>
 #include <commoncontrols.h>
 #include <libernt/dwmframe.h>
+#include <libernt/themeicons.h>
 #include <vssym32.h>
 
 #define IDC_CRUMB_OVERFLOW 0x100
@@ -617,12 +618,13 @@ CCabinetAddressBand::Layout()
         if (SUCCEEDED(SHGetKnownFolderIDList(FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, NULL, &computer)) &&
             ILIsEqual(computer, m_Crumbs[m_CrumbCount - 1]))
         {
+            int size = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(m_hwnd));
             CabinetPalette palette;
 
             CabinetGetPalette(&palette);
-            root = ShellFrame::CreateGlyphIcon(L"desktop_16_regular",
-                                               GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(m_hwnd)),
-                                               FieldInk(palette, palette.Glyph));
+            root = ShellLoadThemeIcon(L"shell-computer", size);
+            if (!root)
+                root = ShellFrame::CreateGlyphIcon(L"desktop_16_regular", size, FieldInk(palette, palette.Glyph));
         }
         else
             root = ImageList_GetIcon(SmallSystemImages(), SmallIconIndex(m_Crumbs[m_CrumbCount - 1]), ILD_TRANSPARENT);

@@ -17,6 +17,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Alert/SVG/ic_fluent_alert_16_regular.svg
 - assets/Alert/SVG/ic_fluent_alert_20_regular.svg
 - assets/Alert/SVG/ic_fluent_alert_32_regular.svg
+- assets/Alert Badge/SVG/ic_fluent_alert_badge_20_regular.svg
 - assets/Alert Off/SVG/ic_fluent_alert_off_16_regular.svg
 - assets/Alert Snooze/SVG/ic_fluent_alert_snooze_16_regular.svg
 - assets/Apps/SVG/ic_fluent_apps_16_regular.svg

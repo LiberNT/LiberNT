@@ -68,6 +68,7 @@ enum class PageId
     Proxy,
     NetworkAdvanced,
     Personalization,
+    Themes,
     Background,
     Taskbar,
     LockScreen,
@@ -287,6 +288,8 @@ struct SettingRow
     bool Bar = false;
     bool Checkbox = false;
     bool Flow = false;
+    /* Hero of a panel: Picture shows a whole desktop and the Info rows after it are its facts */
+    bool Preview = false;
     int Lines = 0;
     int Padding = 0;
     std::vector<std::wstring> Options;
@@ -470,6 +473,7 @@ void BuildVpn(PageBuilder &page);
 void BuildProxy(PageBuilder &page);
 void BuildNetworkAdvanced(PageBuilder &page);
 void BuildPersonalization(PageBuilder &page);
+void BuildThemes(PageBuilder &page);
 void BuildBackground(PageBuilder &page);
 void BuildTaskbar(PageBuilder &page);
 void BuildLockScreen(PageBuilder &page);

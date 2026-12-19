@@ -6,6 +6,7 @@
  */
 
 #include "shellframe.h"
+#include <libernt/lntspi.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -367,6 +368,8 @@ struct MENU_GLYPH
     LPCWSTR Name;
     int Size;
     COLORREF Color;
+    BOOL Themed;
+    BOOL Disabled;
     HBITMAP Bitmap;
 };
 
@@ -412,8 +415,87 @@ CreateGlyphBitmap(LPCWSTR name, int size, COLORREF color)
     return result;
 }
 
+HBITMAP
+IconColors(HICON icon, int size, void **bits)
+{
+    BITMAPINFO info = {};
+    ICONINFO parts = {};
+    HBITMAP result;
+    HDC screen;
+
+    if (!GetIconInfo(icon, &parts))
+        return NULL;
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = size;
+    info.bmiHeader.biHeight = -size;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    result = CreateDIBSection(NULL, &info, DIB_RGB_COLORS, bits, NULL, 0);
+    screen = GetDC(NULL);
+    if (result && (!parts.hbmColor || GetDIBits(screen, parts.hbmColor, 0, size, *bits, &info, DIB_RGB_COLORS) != size))
+    {
+        DeleteObject(result);
+        result = NULL;
+    }
+    ReleaseDC(NULL, screen);
+    if (parts.hbmColor)
+        DeleteObject(parts.hbmColor);
+    DeleteObject(parts.hbmMask);
+    return result;
+}
+
+/* The selected theme's own drawing, icons\menu-cut.svg for cut_16_regular; NULL when it has none */
 static HBITMAP
-MenuGlyphBitmap(LPCWSTR name, int size, COLORREF color)
+CreateThemeGlyphBitmap(LPCWSTR name, int size, BOOL disabled)
+{
+    typedef HICON (WINAPI *LOAD_ICON)(PCWSTR, INT);
+    /* uxtheme links this library too, so the engine cannot be imported */
+    HMODULE module = LoadLibraryW(L"lnttheme.dll");
+    LOAD_ICON loadIcon = module ? (LOAD_ICON)GetProcAddress(module, "LntThemeLoadIcon") : NULL;
+    WCHAR file[80] = L"menu-";
+    int length = lstrlenW(name), digits;
+    HBITMAP result = NULL;
+    void *bits = NULL;
+    HICON icon = NULL;
+
+    if (length > 8 && !lstrcmpW(name + length - 8, L"_regular"))
+    {
+        length -= 8;
+        for (digits = length; digits > 0 && name[digits - 1] >= L'0' && name[digits - 1] <= L'9'; digits--)
+            ;
+        if (digits > 1 && digits < length && name[digits - 1] == L'_')
+            length = digits - 1;
+    }
+    if (loadIcon && length + 5 < (int)_countof(file))
+    {
+        CopyMemory(file + 5, name, length * sizeof(WCHAR));
+        file[5 + length] = 0;
+        icon = loadIcon(file, size);
+    }
+    if (icon)
+    {
+        result = IconColors(icon, size, &bits);
+        DestroyIcon(icon);
+    }
+    /* Icons keep the colour apart from the alpha, menu bitmaps are premultiplied */
+    for (int i = 0; result && i < size * size; i++)
+    {
+        PBYTE pixel = (PBYTE)bits + i * 4;
+
+        if (disabled)
+            pixel[3] = (BYTE)(pixel[3] * 115 / 255);
+        for (int channel = 0; channel < 3; channel++)
+            pixel[channel] = (BYTE)((pixel[channel] * pixel[3] + 127) / 255);
+    }
+    if (module)
+        FreeLibrary(module);
+    return result;
+}
+
+/* themed: the theme has its own menu icons, and color is its colour for the ones it does not draw */
+static HBITMAP
+MenuGlyphBitmap(LPCWSTR name, int size, COLORREF color, BOOL themed, BOOL disabled)
 {
     HBITMAP bitmap = NULL;
     MENU_GLYPH *glyphs;
@@ -422,7 +504,8 @@ MenuGlyphBitmap(LPCWSTR name, int size, COLORREF color)
     AcquireSRWLockExclusive(&MenuGlyphLock);
     for (unsigned i = 0; i < MenuGlyphCount; i++)
     {
-        if (MenuGlyphs[i].Size == size && MenuGlyphs[i].Color == color && !lstrcmpW(MenuGlyphs[i].Name, name))
+        if (MenuGlyphs[i].Size == size && MenuGlyphs[i].Color == color &&
+            MenuGlyphs[i].Themed == themed && MenuGlyphs[i].Disabled == disabled && !lstrcmpW(MenuGlyphs[i].Name, name))
         {
             bitmap = MenuGlyphs[i].Bitmap;
             break;
@@ -439,12 +522,16 @@ MenuGlyphBitmap(LPCWSTR name, int size, COLORREF color)
             if (!glyphs)
                 break;
             MenuGlyphs = glyphs;
-            bitmap = CreateGlyphBitmap(name, size, color);
+            bitmap = themed ? CreateThemeGlyphBitmap(name, size, disabled) : NULL;
+            if (!bitmap)
+                bitmap = CreateGlyphBitmap(name, size, color);
             if (bitmap)
             {
                 glyphs[MenuGlyphCount].Name = IconSources[i].Name;
                 glyphs[MenuGlyphCount].Size = size;
                 glyphs[MenuGlyphCount].Color = color;
+                glyphs[MenuGlyphCount].Themed = themed;
+                glyphs[MenuGlyphCount].Disabled = disabled;
                 glyphs[MenuGlyphCount].Bitmap = bitmap;
                 MenuGlyphCount++;
             }
@@ -483,6 +570,9 @@ BOOL
 SetMenuGlyph(HMENU menu, UINT item, BOOL byPosition, LPCWSTR name)
 {
     MENUITEMINFOW info = { sizeof(info) };
+    LNTMENUMETRICS metrics = { sizeof(metrics) };
+    BOOL disabled, themed;
+    COLORREF color;
 
     info.fMask = MIIM_FTYPE | MIIM_STATE | MIIM_BITMAP;
     if (!name || !GetMenuItemInfoW(menu, item, byPosition, &info) || (info.fType & MFT_SEPARATOR) ||
@@ -498,8 +588,10 @@ SetMenuGlyph(HMENU menu, UINT item, BOOL byPosition, LPCWSTR name)
         }
         return FALSE;
     }
-    info.hbmpItem = MenuGlyphBitmap(name, GetSystemMetrics(SM_CXSMICON),
-                                    GetSysColor((info.fState & MFS_GRAYED) ? COLOR_GRAYTEXT : COLOR_MENUTEXT));
+    disabled = (info.fState & MFS_GRAYED) != 0;
+    themed = SystemParametersInfoW(SPI_GETLNTMENUMETRICS, 0, &metrics, 0) && metrics.ulIcon != 0;
+    color = disabled ? GetSysColor(COLOR_GRAYTEXT) : themed ? (metrics.ulIcon & 0x00FFFFFF) : GetSysColor(COLOR_MENUTEXT);
+    info.hbmpItem = MenuGlyphBitmap(name, GetSystemMetrics(SM_CXSMICON), color, themed, disabled);
     return info.hbmpItem && SetMenuItemInfoW(menu, item, byPosition, &info);
 }
 

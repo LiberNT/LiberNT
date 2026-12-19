@@ -147,6 +147,8 @@ typedef struct _LNT_FRAME_MARGINS
 
 HRESULT WINAPI LntThemeLoadColorScheme(PCWSTR Path, HLNTCOLORS *Colors);
 HRESULT WINAPI LntThemeLoadActiveColorScheme(HLNTCOLORS *Colors);
+/* The colour scheme a global theme would apply, for a preview of it. Id: as LntThemeEnumThemes reports it. */
+HRESULT WINAPI LntThemeLoadGlobalColorScheme(PCWSTR Id, HLNTCOLORS *Colors);
 VOID WINAPI LntThemeCloseColorScheme(HLNTCOLORS Colors);
 HRESULT WINAPI LntThemeGetSchemeColor(HLNTCOLORS Colors, LNT_COLOR_SET Set, LNT_COLOR_STATE State, LNT_COLOR_ROLE Role,
                                       COLORREF *Color);
@@ -326,6 +328,22 @@ typedef struct _LNT_SHELL_COLORS
 } LNT_SHELL_COLORS, *PLNT_SHELL_COLORS;
 
 HRESULT WINAPI LntThemeGetShellColors(PLNT_SHELL_COLORS Colors);
+/* [LiberNT:Shell] PanelBackground, PanelTile, PanelLine and PanelHover: the surface, cards, lines and highlights in the pop-ups of the taskbar.
+   S_FALSE when the scheme does not set all four. */
+typedef struct _LNT_PANEL_COLORS
+{
+    COLORREF Back;
+    COLORREF Tile;
+    COLORREF Line;
+    COLORREF Hover;
+} LNT_PANEL_COLORS, *PLNT_PANEL_COLORS;
+
+HRESULT WINAPI LntThemeGetPanelColors(PLNT_PANEL_COLORS Colors);
+/* [LiberNT:Shell] SidebarInset: pixels at 96 DPI from a File Explorer sidebar row to its icon, 0 for the standard rows */
+LONG WINAPI LntThemeGetSidebarInset(VOID);
+/* icons\<Name>.svg of the selected Plasma style at Size x Size pixels, NULL when the style has no such icon;
+   from 28 pixels on icons\large\<Name>.svg is preferred */
+HICON WINAPI LntThemeLoadIcon(PCWSTR Name, INT Size);
 
 typedef enum _LNT_PANEL_LOCATION
 {
@@ -365,8 +383,10 @@ typedef struct _LNT_PANEL_LAYOUT
 static inline BOOL
 LntPanelIsDock(const LNT_PANEL_LAYOUT *Layout)
 {
+    /* A full-width bottom panel with its own height is a dock too: the taskbar is that height, not the Start button's */
     return Layout->Location == LntPanelBottom && Layout->Height > 0 &&
-           (Layout->LengthMode == LntPanelLengthFit || (Layout->Flags & LNT_PANEL_CUSTOMIZED));
+           (Layout->LengthMode == LntPanelLengthFit || Layout->LengthMode == LntPanelLengthFill ||
+            (Layout->Flags & LNT_PANEL_CUSTOMIZED));
 }
 
 typedef enum _LNT_TRAY_PLACEMENT
@@ -426,6 +446,29 @@ HRESULT WINAPI LntThemeGetModeTheme(BOOL Dark, PWSTR Id, UINT Length);
 
 HRESULT WINAPI LntThemeGetActivePanelLayout(PLNT_PANEL_LAYOUT Layout);
 HRESULT WINAPI LntThemeGetActiveWidgetPanel(PCWSTR Widget, PLNT_PANEL_LAYOUT Layout, PUINT Index);
+
+typedef enum _LNT_CAPTION_STYLE
+{
+    LntCaptionPlain,
+    LntCaptionBreeze,
+    LntCaptionOxygen
+} LNT_CAPTION_STYLE;
+
+/* What a small drawing of a theme needs to know; the theme does not have to be in use */
+typedef struct _LNT_THEME_PREVIEW
+{
+    LNT_PANEL_LAYOUT Panel;
+    LNT_CAPTION_STYLE Caption;
+    LONG CornerRadius; /* at 96 DPI, 0 when the theme does not set it */
+    LONG RunningDots;
+    BOOL Shadow;
+    BOOL Glass;
+    BOOL HasShellColors; /* Window and Selected are set */
+    COLORREF Window;
+    COLORREF Selected;
+} LNT_THEME_PREVIEW, *PLNT_THEME_PREVIEW;
+
+HRESULT WINAPI LntThemeGetGlobalPreview(PCWSTR Id, PLNT_THEME_PREVIEW Preview);
 
 HRESULT WINAPI LntThemeOpenMsstyles(PCWSTR Path, PCWSTR ColorName, PCWSTR SizeName, HLNTMSSTYLES *Theme);
 VOID WINAPI LntThemeCloseMsstyles(HLNTMSSTYLES Theme);

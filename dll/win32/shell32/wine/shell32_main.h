@@ -93,6 +93,8 @@ INT SIC_GetIconIndex (LPCWSTR sSourceFile, INT dwSourceIndex, DWORD dwFlags ) DE
 VOID SIC_ThemeChanged(VOID);
 BOOL SHELL32_UsesClassicIcons(VOID);
 INT SHELL32_ClassicIconIndex(LPCWSTR file, INT index);
+BOOL SHELL32_ThemeIconName(LPCWSTR file, INT index, LPWSTR name, SIZE_T count);
+HICON SHELL32_LoadThemeIcon(LPCWSTR file, INT index, INT size);
 #endif
 extern INT ShellLargeIconSize;
 extern INT ShellSmallIconSize;

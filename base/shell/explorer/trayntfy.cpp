@@ -86,6 +86,13 @@ class CTrayChevronButton :
             iState = TRAY_PILL_HOT;
         ShellGetTrayPillRect(prc, &rcPill);
         ShellDrawTrayPill(hdc, &rcPill, iState);
+        if (ShellOnFlatBar(hWnd))
+        {
+            ShellDrawFlatTrayGlyph(hdc, &rcPill, bOpen ? L"tray-collapse" : L"tray-expand",
+                                   bOpen ? L"chevron_down_16_regular" : L"chevron_up_16_regular",
+                                   ShellTrayIsLight(hWnd));
+            return;
+        }
         ShellDrawTrayGlyphEx(hdc, &rcPill, bOpen ? IDI_FLU_TRAYCHEVDOWN : IDI_FLU_TRAYCHEVUP, ShellTrayIsLight(hWnd),
                              ShellTrayOnWallpaper(hWnd));
     }
@@ -274,6 +281,11 @@ class CTrayQuickSettingsButton :
         }
         if (!pThis->m_bFrameStarted)
             return;
+        if (ShellOnFlatBar(hWnd))
+        {
+            ShellDrawFlatTrayGlyph(hdc, &rcPill, L"tray-settings", L"options_16_regular", ShellTrayIsLight(hWnd));
+            return;
+        }
         hIcon = ShellFrame::CreateGlyphIcon(L"toggle_multiple_20_regular", cx,
                                             ShellTrayIsLight(hWnd) ? RGB(25, 25, 25) : RGB(255, 255, 255));
         if (!hIcon)
@@ -432,7 +444,9 @@ public:
         for (UINT i = 0; i < _countof(Messages); i++)
         {
             Event.uMsg = Messages[i];
-            ::SendMessageW(m_hwndPager, TNWM_TRAYICONEVENT, 0, (LPARAM)&Event);
+            /* The click only closed the menu of this icon */
+            if (!::SendMessageW(m_hwndPager, TNWM_TRAYICONEVENT, 0, (LPARAM)&Event))
+                break;
         }
         return 0;
     }
@@ -478,6 +492,7 @@ class CTrayNotifyWnd :
     BOOL IsHorizontal;
     BOOL m_bModern;
     BOOL m_bChevron;
+    BOOL m_bFlat;
     INT m_cxQuickSettings;
 
 public:
@@ -488,6 +503,7 @@ public:
         IsHorizontal(FALSE),
         m_bModern(FALSE),
         m_bChevron(FALSE),
+        m_bFlat(FALSE),
         m_cxQuickSettings(0)
     {
         ZeroMemory(&trayClockMinSize, sizeof(trayClockMinSize));
@@ -587,6 +603,7 @@ public:
         SIZE clockSize = { 0, pSize->cy };
         SIZE traySize = { 0, pSize->cy };
 
+        m_bFlat = ShellOnFlatBar(m_hWnd);
         ZeroMemory(&trayClockMinSize, sizeof(trayClockMinSize));
         if (!GetHideClock() && pSize->cy > 0)
         {
@@ -607,14 +624,20 @@ public:
         m_cxQuickSettings = m_QuickSettings.Width();
         pSize->cx = (m_bChevron ? TRAY_CHEVRON_WIDTH : 0) + trayNotifySize.cx +
                     m_cxQuickSettings + trayClockMinSize.cx + trayShowDesktopSize.cx;
-        if (ShellTrayOnPanel(m_hWnd))
-            pSize->cx += PanelGap() * ((m_bChevron ? 1 : 0) + (trayNotifySize.cx > 0 ? 1 : 0) + (trayClockMinSize.cx > 0 ? 1 : 0));
+        pSize->cx += PanelGap() * ((m_bChevron ? 1 : 0) + (trayNotifySize.cx > 0 ? 1 : 0) + (trayClockMinSize.cx > 0 ? 1 : 0));
+        pSize->cx += FlatEdge();
         return TRUE;
     }
 
     INT PanelGap()
     {
-        return ShellTrayOnPanel(m_hWnd) ? ShellScaleForDpi(SHELL_PANEL_TRAY_GAP) : 0;
+        return (m_bFlat || ShellTrayOnPanel(m_hWnd)) ? ShellScaleForDpi(SHELL_PANEL_TRAY_GAP) : 0;
+    }
+
+    /* On a flat bar the last button keeps its distance from the display's edge with and without the show desktop strip */
+    INT FlatEdge()
+    {
+        return m_bFlat ? max(0, ShellScaleForDpi(SHELL_FLAT_TRAY_EDGE) - trayShowDesktopSize.cx) : 0;
     }
 
     VOID AlignModernControls(IN CONST RECT *prcClient)
@@ -628,6 +651,7 @@ public:
             x -= trayShowDesktopSize.cx;
             ::SetWindowPos(m_hwndShowDesktop, NULL, x, prcClient->top, trayShowDesktopSize.cx, cy, swpFlags);
         }
+        x -= FlatEdge();
 
         if (!GetHideClock())
         {

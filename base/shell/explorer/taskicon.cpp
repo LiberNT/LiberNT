@@ -108,3 +108,20 @@ HICON LoadTaskIcon(PCWSTR Path, INT Size)
     }
     return Icon;
 }
+
+/* The theme's own drawing of a program that comes with the system, or NULL; hWnd is NULL for a pinned program */
+HICON LoadThemeTaskIcon(PCWSTR Path, HWND hWnd, INT Size)
+{
+    WCHAR Name[64], Class[32];
+
+    if (!ShellThemeProgramName(Path, Name, _countof(Name)))
+        return NULL;
+    /* The folder stands for File Explorer windows, not for the shell's dialogs */
+    if (hWnd && !lstrcmpiW(Name, L"app-explorer") &&
+        (!GetClassNameW(hWnd, Class, _countof(Class)) ||
+         (lstrcmpiW(Class, L"CabinetWClass") && lstrcmpiW(Class, L"ExploreWClass"))))
+    {
+        return NULL;
+    }
+    return ShellCopyThemeIcon(Name, Size);
+}

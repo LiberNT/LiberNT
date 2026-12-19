@@ -13,6 +13,7 @@
 #include <wingdi.h>
 #include <winuser.h>
 #include <libernt/lnttheme.h>
+#include <libernt/lntspi.h>
 
 #include <map>
 #include <memory>
@@ -132,6 +133,12 @@ struct _LNT_COLOR_SCHEME
     double FrameContrast;
     LntTheme::ColorSetData Sets[LntColorStateCount][LntColorSetCount];
     LntTheme::Color Wm[LntWmColorCount];
+    /* [LiberNT:Shell] Menu*: LNT_MENU_COLOR() values, 0 when the scheme does not set them */
+    ULONG MenuBackground;
+    ULONG MenuBorder;
+    ULONG MenuSeparator;
+    ULONG MenuShortcut;
+    ULONG MenuIcon;
 };
 
 namespace LntTheme
@@ -170,6 +177,7 @@ public:
     std::string FitElement(const std::string &Id, INT Width, INT Height) const;
     std::string FitElementWithin(const std::string &Id, INT Limit, INT &Width, INT &Height) const;
     void RenderElement(const std::string &Id, Pixels &Target, double X, double Y, double Width, double Height) const;
+    bool RenderDocument(Pixels &Target) const;
 
 private:
     void CollectSizeHints();

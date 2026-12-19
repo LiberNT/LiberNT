@@ -117,6 +117,7 @@ public:
     HRESULT OnDefaultCommand(IShellView *view);
     void OnNavigationItem(IShellItem *item, BOOL newTab);
     BOOL DrawNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    BOOL DrawInsetNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
     void ShowNavigationMenu(IShellItem *item);
     void NavigationText(HDC dc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
     void OnViewEvent(DISPID dispid);
@@ -240,6 +241,8 @@ private:
                                                 DWORD_PTR data);
     void SizeToolbarButtons();
     void ApplyNavigationTitles();
+    /* One level of places without arrows, as opposed to the tree with Quick access */
+    BOOL FlatNavigation() const { return m_Spec || m_SidebarInset; }
     BOOL NavigationDivider(UINT index) const { return index && (index == m_PinStart || index == m_LocationStart); }
     BOOL DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
     BOOL NavigationMouse(HWND tree, UINT msg, LPARAM lParam);
@@ -258,6 +261,7 @@ private:
     int m_ActiveTab;
     BOOL m_Styled;
     BOOL m_Spec;
+    int m_SidebarInset;
     CCabinetTabBand *m_TabBand;
     CCabinetAddressBand *m_AddressBand;
     CCabinetSearchBox *m_SearchBox;
@@ -314,7 +318,7 @@ private:
     UINT m_PinnedCount;
     UINT m_LocationStart;
     BOOL m_QuickAccess;
-    BOOL m_NavigationSpec;
+    BOOL m_NavigationFlat;
     HTREEITEM m_NavigationHot;
     IContextMenu3 *m_NavigationMenu;
     HWND m_FocusSave;

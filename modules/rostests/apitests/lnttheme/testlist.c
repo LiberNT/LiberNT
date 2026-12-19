@@ -21,6 +21,15 @@ extern void func_lntchildwindow(void);
 extern void func_lntcaptionwidth(void);
 extern void func_lntholdlasts(void);
 extern void func_lntreload(void);
+extern void func_lntsab(void);
+extern void func_lntsabbar(void);
+extern void func_lntsabicons(void);
+extern void func_lntsabmenu(void);
+extern void func_lntsabpanels(void);
+extern void func_lntsabpower(void);
+extern void func_lntsabshell(void);
+extern void func_lntsidebar(void);
+extern void func_lntwindow(void);
 
 const struct test winetest_testlist[] =
 {
@@ -44,5 +53,14 @@ const struct test winetest_testlist[] =
     { "lntcaptionwidth", func_lntcaptionwidth },
     { "lntholdlasts", func_lntholdlasts },
     { "lntreload", func_lntreload },
+    { "lntsab", func_lntsab },
+    { "lntsabbar", func_lntsabbar },
+    { "lntsabicons", func_lntsabicons },
+    { "lntsabmenu", func_lntsabmenu },
+    { "lntsabpanels", func_lntsabpanels },
+    { "lntsabpower", func_lntsabpower },
+    { "lntsabshell", func_lntsabshell },
+    { "lntsidebar", func_lntsidebar },
+    { "lntwindow", func_lntwindow },
     { 0, 0 }
 };

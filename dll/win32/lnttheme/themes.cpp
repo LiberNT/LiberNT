@@ -818,6 +818,7 @@ PublishMenuMetrics(VOID)
 {
     LNTMENUMETRICS Metrics = { sizeof(Metrics) };
     HLNTWIDGETS Widgets = NULL;
+    HLNTCOLORS Colors = NULL;
     INT *Values = &Metrics.iItemHeight;
 
     if (LntThemeOpenActiveWidgets(&Widgets) == S_OK)
@@ -831,13 +832,22 @@ PublishMenuMetrics(VOID)
             KvantumSectionInt(Widgets, "MenuItem", "min_width", Metrics.iMinWidth);
             KvantumGeneralInt(Widgets, "menu_blur_radius", Metrics.iRadius);
             KvantumSectionInt(Widgets, "LiberNT:Menu", "item-radius", Metrics.iItemRadius);
+            KvantumSectionInt(Widgets, "LiberNT:Menu", "item-tint", Metrics.iItemTint);
+            if (LntThemeLoadActiveColorScheme(&Colors) == S_OK)
+            {
+                Metrics.ulBorder = Colors->MenuBorder;
+                Metrics.ulSeparator = Colors->MenuSeparator;
+                Metrics.ulShortcut = Colors->MenuShortcut;
+                Metrics.ulIcon = Colors->MenuIcon;
+                LntThemeCloseColorScheme(Colors);
+            }
         }
         PublishMenuArrow(Widgets);
         LntThemeCloseWidgets(Widgets);
     }
     else
         PublishMenuArrow(NULL);
-    for (UINT Index = 0; Index < (sizeof(Metrics) - FIELD_OFFSET(LNTMENUMETRICS, iItemHeight)) / sizeof(INT); Index++)
+    for (UINT Index = 0; Index < (FIELD_OFFSET(LNTMENUMETRICS, ulBorder) - FIELD_OFFSET(LNTMENUMETRICS, iItemHeight)) / sizeof(INT); Index++)
         Values[Index] = (std::min)(LNT_MENU_METRIC_MAX, (std::max)(0, Values[Index]));
     if (Metrics.iItemHeight == 0)
         ZeroMemory(Values, sizeof(Metrics) - FIELD_OFFSET(LNTMENUMETRICS, iItemHeight));
@@ -892,7 +902,7 @@ PublishWindowTransition(HWND Desktop, Config &Settings, const char *Prefix, PCWS
     SetPropW(Desktop, Prop, (HANDLE)(ULONG_PTR)DWM_OPEN_TRANSITION_PACK(lround(Scale * 1000.0), lround(Duration)));
 }
 
-/* A CSS box-shadow list of black layers "0 <y>px <blur>px #rgba|#rrggbbaa", the only form a window shadow takes */
+/* A window shadow is "none" or a CSS box-shadow list of black layers "0 <y>px <blur>px #rgba|#rrggbbaa" */
 BOOL
 ParseBoxShadow(const std::string &Text, LNTSHADOWLAYER Layers[LNT_SHADOW_LAYERS])
 {
@@ -900,6 +910,8 @@ ParseBoxShadow(const std::string &Text, LNTSHADOWLAYER Layers[LNT_SHADOW_LAYERS]
     UINT Count = 0;
 
     ZeroMemory(Layers, sizeof(LNTSHADOWLAYER) * LNT_SHADOW_LAYERS);
+    if (Text == "none")
+        return TRUE;
     while (Start < Text.size())
     {
         size_t End = Text.find(',', Start), Unit;
@@ -935,14 +947,27 @@ void
 PublishWindowShadow(Config &Settings)
 {
     LNTWINDOWSHADOW Shadow = { sizeof(Shadow) };
+    std::string Active = Settings.String("LiberNT:Shadow", "active", std::string());
 
-    if (!ParseBoxShadow(Settings.String("LiberNT:Shadow", "active", std::string()), Shadow.Active))
+    Shadow.bNone = Active == "none";
+    if (!ParseBoxShadow(Active, Shadow.Active))
         ZeroMemory(Shadow.Active, sizeof(Shadow.Active));
     else if (!ParseBoxShadow(Settings.String("LiberNT:Shadow", "inactive", std::string()), Shadow.Inactive))
         CopyMemory(Shadow.Inactive, Shadow.Active, sizeof(Shadow.Active));
     if (Shadow.Active[0].uAlpha == 0 && Shadow.Active[1].uAlpha == 0)
         ZeroMemory(Shadow.Inactive, sizeof(Shadow.Inactive));
     SystemParametersInfoW(SPI_SETLNTWINDOWSHADOW, 0, &Shadow, 0);
+}
+
+void
+PublishWindowCorners(HWND Desktop, Config &Settings)
+{
+    double Radius = Settings.Number("LiberNT:Window", "corner-radius", 0.0);
+
+    if (Radius >= 1.0 && Radius <= DWM_CORNER_RADIUS_MAX)
+        SetPropW(Desktop, DWM_PROP_THEME_CORNER_RADIUS, (HANDLE)(ULONG_PTR)lround(Radius));
+    else
+        RemovePropW(Desktop, DWM_PROP_THEME_CORNER_RADIUS);
 }
 
 void
@@ -987,6 +1012,7 @@ PublishDesktopEffects(VOID)
     PublishWindowTransition(Desktop, Settings, "window-open", DWM_PROP_OPEN_TRANSITION, DWM_PROP_OPEN_TRANSITION_CURVE);
     PublishWindowTransition(Desktop, Settings, "window-close", DWM_PROP_CLOSE_TRANSITION, DWM_PROP_CLOSE_TRANSITION_CURVE);
     PublishWindowShadow(Settings);
+    PublishWindowCorners(Desktop, Settings);
 }
 
 BOOL CALLBACK
@@ -1357,6 +1383,42 @@ WriteGlobalThemeSelection(PCWSTR Id)
     return S_OK;
 }
 
+/* A name of one folder, so that it cannot lead out of the theme folders */
+static bool
+IsPackageId(PCWSTR Id)
+{
+    return Id && *Id && !wcspbrk(Id, L"\\/:") && wcscmp(Id, L".") && wcscmp(Id, L"..");
+}
+
+extern "C" HRESULT WINAPI
+LntThemeLoadGlobalColorScheme(PCWSTR Id, HLNTCOLORS *Colors)
+{
+    std::wstring Package, Scheme, Path;
+    Config Defaults, Source;
+
+    if (!Colors)
+        return E_INVALIDARG;
+    *Colors = NULL;
+    if (!IsPackageId(Id))
+        return E_INVALIDARG;
+    try
+    {
+        if (!FindPackage(std::wstring(L"plasma\\look-and-feel\\") + Id, Package) ||
+            !Defaults.LoadFile(Package + L"\\contents\\defaults"))
+            return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        Scheme = Utf8ToWide(Defaults.String("kdeglobals][General", "ColorScheme", std::string()));
+        if (Scheme.empty() || !FindPackage(L"color-schemes\\" + Scheme + L".colors", Path) || !Source.LoadFile(Path))
+            return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        /* The theme sets its own accent when it is applied, so the colours are not shifted to the current one */
+        *Colors = CreateColorScheme(Source);
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
+    return S_OK;
+}
+
 extern "C" HRESULT WINAPI
 LntThemeApplyGlobalTheme(PCWSTR Id)
 {
@@ -1689,6 +1751,64 @@ ActivePanel(std::vector<LayoutPanel> &Panels, LNT_PANEL_LAYOUT &Layout)
         return false;
     }
     return ApplyPanelOptions(Layout) || Described;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetGlobalPreview(PCWSTR Id, PLNT_THEME_PREVIEW Preview)
+{
+    LNT_THEME_PREVIEW Result = { { LntPanelBottom, LntPanelLengthFill, LntPanelAlignLeft, 0, 0 } };
+
+    if (!Preview || !IsPackageId(Id))
+        return E_INVALIDARG;
+    try
+    {
+        std::wstring Package, Style, Scheme, Path;
+        std::vector<LayoutPanel> Panels;
+        std::string Script, Library;
+        Config Defaults, Settings, Colors;
+        Color Window, Selected;
+
+        if (!FindPackage(std::wstring(L"plasma\\look-and-feel\\") + Id, Package) ||
+            !Defaults.LoadFile(Package + L"\\contents\\defaults"))
+            return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+        if (ReadLayoutScript(Id, Script))
+        {
+            LayoutPanels(Script, Panels);
+            if (!Panels.empty())
+                Result.Panel = Panels[0].Layout;
+        }
+        Library = Defaults.String("kwinrc][org.kde.kdecoration2", "library", std::string());
+        Result.Caption = Library == "org.kde.breeze" ? LntCaptionBreeze :
+                         Library == "org.kde.oxygen" ? LntCaptionOxygen : LntCaptionPlain;
+        Result.Shadow = TRUE;
+        Style = Utf8ToWide(Defaults.String("plasmarc][Theme", "name", std::string()));
+        if (!Style.empty() && FindPackage(L"plasma\\desktoptheme\\" + Style, Path) &&
+            Settings.LoadFile(Path + L"\\plasmarc"))
+        {
+            double Radius = Settings.Number("LiberNT:Window", "corner-radius", 0.0);
+
+            if (Radius >= 1.0 && Radius <= DWM_CORNER_RADIUS_MAX)
+                Result.CornerRadius = (LONG)lround(Radius);
+            Result.RunningDots = (LONG)lround(Settings.Number("LiberNT:Tasks", "running-dots", 0.0));
+            Result.Shadow = Settings.String("LiberNT:Shadow", "active", std::string()) != "none";
+            Result.Glass = Settings.HasGroup("LiberNT:Glass");
+        }
+        Scheme = Utf8ToWide(Defaults.String("kdeglobals][General", "ColorScheme", std::string()));
+        if (!Scheme.empty() && FindPackage(L"color-schemes\\" + Scheme + L".colors", Path) && Colors.LoadFile(Path) &&
+            Colors.ColorValue("LiberNT:Shell", "Window", Window) &&
+            Colors.ColorValue("LiberNT:Shell", "Selected", Selected))
+        {
+            Result.HasShellColors = TRUE;
+            Result.Window = ToColorRef(Window);
+            Result.Selected = ToColorRef(Selected);
+        }
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
+    *Preview = Result;
+    return S_OK;
 }
 
 extern "C" HRESULT WINAPI

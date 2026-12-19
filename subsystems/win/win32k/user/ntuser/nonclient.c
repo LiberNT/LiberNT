@@ -1321,7 +1321,7 @@ NC_DoPhysicalNCPaint(PWND pWnd, HDC hDC, INT Flags)
       {
          COLORREF crMenu = IntGetSysColor(COLOR_MENU);
          COLORREF crText = IntGetSysColor(COLOR_MENUTEXT);
-         HBRUSH hbrFrame = IntGdiCreateSolidBrush(
+         HBRUSH hbrFrame = IntGdiCreateSolidBrush(gspv.lntmenu.ulBorder ? (gspv.lntmenu.ulBorder & 0x00FFFFFFu) :
             RGB(GetRValue(crMenu) + ((INT)GetRValue(crText) - (INT)GetRValue(crMenu)) * 95 / 255,
                 GetGValue(crMenu) + ((INT)GetGValue(crText) - (INT)GetGValue(crMenu)) * 95 / 255,
                 GetBValue(crMenu) + ((INT)GetBValue(crText) - (INT)GetBValue(crMenu)) * 95 / 255));

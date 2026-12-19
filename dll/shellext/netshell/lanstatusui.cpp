@@ -315,6 +315,36 @@ NetShellTrayIcon(DWORD dwType, DWORD dwOperStatus, NLM_CONNECTIVITY Conn, int nQ
     return IDI_NET_TRAY_WIFI4;
 }
 
+static HICON
+NetShellLoadTrayIcon(int nIcon)
+{
+    static const struct
+    {
+        int nIcon;
+        LPCWSTR pszName;
+    } Names[] =
+    {
+        { IDI_NET_TRAY_WIRED, L"tray-wired" },
+        { IDI_NET_TRAY_WIRED_WARN, L"tray-wired-limited" },
+        { IDI_NET_TRAY_WIRED_X, L"tray-wired-off" },
+        { IDI_NET_TRAY_OFF, L"tray-wired-off" },
+        { IDI_NET_TRAY_WIFI1, L"tray-wifi-4" },
+        { IDI_NET_TRAY_WIFI2, L"tray-wifi-3" },
+        { IDI_NET_TRAY_WIFI3, L"tray-wifi-2" },
+        { IDI_NET_TRAY_WIFI4, L"tray-wifi-1" },
+        { IDI_NET_TRAY_WIFI_WARN, L"tray-wifi-limited" },
+        { IDI_NET_TRAY_WIFIOFF, L"tray-wifi-off" },
+    };
+    LPCWSTR pszName = NULL;
+
+    for (UINT i = 0; i < _countof(Names) && !pszName; i++)
+    {
+        if (Names[i].nIcon == nIcon)
+            pszName = Names[i].pszName;
+    }
+    return ShellLoadTrayIcon(netshell_hInstance, nIcon, pszName);
+}
+
 #define NETTIMERID 0xFABC
 
 #define NETSHELL_RETRY_TIMER   1
@@ -645,11 +675,7 @@ UpdateLanStatus(HWND hwndDlg, LANSTATUSUI_CONTEXT * pContext)
 
         if (nid.uFlags & NIF_ICON)
         {
-            nid.hIcon = (HICON)LoadImageW(netshell_hInstance,
-                                          MAKEINTRESOURCEW(ShellTrayIconId(netshell_hInstance, pContext->Status)),
-                                          IMAGE_ICON,
-                                          ShellTrayIconRenderSize(),
-                                          ShellTrayIconRenderSize(), 0);
+            nid.hIcon = NetShellLoadTrayIcon(pContext->Status);
             if (!nid.hIcon)
                 nid.uFlags &= ~NIF_ICON;
         }
@@ -1735,17 +1761,10 @@ CLanStatus::EnumerateTrayConnections()
             nid.dwState = NIS_HIDDEN;
             nid.dwStateMask = NIS_HIDDEN;
             nid.uFlags |= NIF_STATE;
-            nid.hIcon = (HICON)LoadImage(netshell_hInstance,
-                                         MAKEINTRESOURCE(ShellTrayIconId(netshell_hInstance, NetShellTrayIcon(
-                                             IF_TYPE_ETHERNET_CSMACD,
-                                             pProps->Status == NCS_CONNECTED ?
-                                                 MIB_IF_OPER_STATUS_CONNECTED :
-                                                 MIB_IF_OPER_STATUS_DISCONNECTED,
-                                             NetShellGetConnectivity(pContext, &pProps->guidId),
-                                             NS_WIFI_NOINFO))),
-                                         IMAGE_ICON,
-                                         ShellTrayIconRenderSize(),
-                                         ShellTrayIconRenderSize(), 0);
+            nid.hIcon = NetShellLoadTrayIcon(NetShellTrayIcon(
+                IF_TYPE_ETHERNET_CSMACD,
+                pProps->Status == NCS_CONNECTED ? MIB_IF_OPER_STATUS_CONNECTED : MIB_IF_OPER_STATUS_DISCONNECTED,
+                NetShellGetConnectivity(pContext, &pProps->guidId), NS_WIFI_NOINFO));
 
             if (nid.hIcon)
                 nid.uFlags |= NIF_ICON;

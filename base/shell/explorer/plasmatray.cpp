@@ -13,6 +13,7 @@
 enum PTHIT
 {
     PTH_NONE,
+    PTH_SWITCH,
     PTH_CONFIGURE,
     PTH_PIN,
     PTH_ITEM,
@@ -107,6 +108,9 @@ public:
     PTHIT m_PressKind;
     INT m_PressIndex;
     BOOL m_bPinned;
+    BOOL m_bFromGrid;
+    RECT m_rcSwitch;
+    HFONT m_hFontLink;
     BOOL m_bTracking;
     UINT m_uEdge;
     POINT m_ptFinal;
@@ -128,7 +132,7 @@ public:
         m_hwndPanel(NULL), m_hFont(NULL), m_hTitle(NULL),
         m_FontH(0), m_TitleH(0), m_ToolHover(NULL), m_ToolPressed(NULL), m_Borders(LNT_FRAME_BORDER_ALL), m_RowH(0),
         m_ToolW(0), m_ToolH(0), m_CellW(0), m_CellH(0), m_Current(0), m_cItems(0), m_HotKind(PTH_NONE), m_HotIndex(-1),
-        m_PressKind(PTH_NONE), m_PressIndex(-1), m_bPinned(FALSE), m_bTracking(FALSE), m_uEdge(ABE_BOTTOM),
+        m_PressKind(PTH_NONE), m_PressIndex(-1), m_bPinned(FALSE), m_bFromGrid(FALSE), m_hFontLink(NULL), m_bTracking(FALSE), m_uEdge(ABE_BOTTOM),
         m_SlideLen(0), m_AnimT0(0), m_LastDismiss(0), m_hbmFrame(NULL), m_SlideValue(1.0), m_Part(PT_PART_ALL),
         m_VisualIndex(-1), m_bPagePush(TRUE), m_HeadingFrom(0), m_PageT0(0),
         m_PageElapsed(0)
@@ -146,6 +150,7 @@ public:
         SetRectEmpty(&m_rcPin);
         SetRectEmpty(&m_rcGrid);
         SetRectEmpty(&m_rcBack);
+        SetRectEmpty(&m_rcSwitch);
         SetRectEmpty(&m_rcAppletHeader);
         SetRectEmpty(&m_rcView);
         SetRectEmpty(&m_rcFooter);
@@ -214,7 +219,9 @@ public:
                 DeleteObject(*Fonts[i]);
             *Fonts[i] = NULL;
         }
-        m_hFont = m_hTitle = NULL;
+        if (m_hFontLink)
+            DeleteObject(m_hFontLink);
+        m_hFont = m_hTitle = m_hFontLink = NULL;
     }
 
     static HFONT ScaledFont(const LOGFONTW &Base, INT Percent, LONG Weight)
@@ -232,12 +239,29 @@ public:
 
         DeleteFonts();
         MessageFont(&Base);
+        if (m_bFlat)
+            Base.lfHeight = -Sc(14);
         m_Fonts.Normal = CreateFontIndirectW(&Base);
         m_Fonts.Small = ScaledFont(Base, 80, Base.lfWeight);
         m_Fonts.Bold = ScaledFont(Base, 100, FW_BOLD);
         m_Fonts.Heading1 = ScaledFont(Base, 135, FW_NORMAL);
         m_Fonts.Heading1Demi = ScaledFont(Base, 135, FW_SEMIBOLD);
         m_Fonts.Heading4Demi = ScaledFont(Base, 110, FW_SEMIBOLD);
+        if (m_bFlat)
+        {
+            HFONT *Titles[] = { &m_Fonts.Bold, &m_Fonts.Heading1, &m_Fonts.Heading1Demi, &m_Fonts.Heading4Demi };
+
+            for (UINT i = 0; i < _countof(Titles); i++)
+            {
+                DeleteObject(*Titles[i]);
+                *Titles[i] = ScaledFont(Base, 100, FW_SEMIBOLD);
+            }
+            DeleteObject(m_Fonts.Small);
+            Base.lfHeight = -Sc(12);
+            m_Fonts.Small = CreateFontIndirectW(&Base);
+            Base.lfHeight = -Sc(13);
+            m_hFontLink = CreateFontIndirectW(&Base);
+        }
         m_Fonts.NormalH = LineHeight(m_Fonts.Normal);
         m_Fonts.SmallH = LineHeight(m_Fonts.Small);
         m_Fonts.Heading1H = LineHeight(m_Fonts.Heading1);
@@ -263,6 +287,11 @@ public:
             FrameMargins(L"widgets/button", m_ToolHover, &m_Tool);
         m_ToolW = max(Grid, IconSm) + m_Tool.Left + m_Tool.Right;
         m_ToolH = max(Grid, IconSm) + m_Tool.Top + m_Tool.Bottom;
+        if (m_bFlat)
+        {
+            LayoutFlat();
+            return;
+        }
         m_RowH = max(m_ToolH, m_TitleH);
         m_Size.cx = Content + m_Dialog.Left + m_Dialog.Right;
         m_Size.cy = Content + m_Dialog.Top + m_Dialog.Bottom;
@@ -318,6 +347,122 @@ public:
         ReleaseDC(hdc);
     }
 
+    /* A panel of 360 px, as high as its list: a title row, the list and a link to the settings */
+    VOID LayoutFlat()
+    {
+        CPlasmaApplet *pApplet = Applet();
+        INT X0 = m_Dialog.Left, Content = Sc(360) - m_Dialog.Left - m_Dialog.Right, Right = X0 + Content;
+        INT Top = m_Dialog.Top, HeaderH, FooterH, LinkH, View = Sc(352), Title = X0 + Sc(4), Height;
+        SIZE Old = m_Size;
+        HDC hdc = GetDC();
+
+        m_RowH = Sc(32);
+        HeaderH = pApplet ? pApplet->HeaderHeight(hdc) : 0;
+        FooterH = pApplet ? pApplet->FooterHeight(hdc) : 0;
+        LinkH = pApplet && pApplet->FlatLinkId() ? Sc(8) + Sc(35) : 0;
+        SetRect(&m_rcHeading, 0, 0, Sc(360), Top + m_RowH + Sc(8) + HeaderH);
+        SetRectEmpty(&m_rcPin);
+        SetRectEmpty(&m_rcBack);
+        SetRectEmpty(&m_rcSwitch);
+        if (pApplet && m_bFromGrid)
+        {
+            SetRect(&m_rcBack, X0, Top, X0 + m_RowH, Top + m_RowH);
+            Title = m_rcBack.right + Sc(8);
+        }
+        if (pApplet && pApplet->FlatSwitch() >= 0)
+        {
+            SetRect(&m_rcSwitch, Right - Sc(38), Top + Sc(5), Right, Top + Sc(5) + Sc(22));
+            Right = m_rcSwitch.left - Sc(8);
+        }
+        m_cActions = pApplet ? pApplet->Actions(m_Actions, PT_MAX_ACTIONS) : 0;
+        for (UINT i = m_cActions; i-- > 0; Right = m_rcActions[i].left - Sc(4))
+            SetRect(&m_rcActions[i], Right - m_RowH, Top, Right, Top + m_RowH);
+        SetRect(&m_rcTitle, Title, Top, Right, Top + m_RowH);
+        SetRect(&m_rcAppletHeader, X0, Top + m_RowH + Sc(8), X0 + Content, m_rcHeading.bottom);
+        m_CellW = Content / 2;
+        m_CellH = Sc(44);
+        for (INT Pass = 0; Pass < 2; Pass++)
+        {
+            SetRect(&m_rcView, 0, m_rcHeading.bottom, Sc(360), m_rcHeading.bottom + View);
+            SetRect(&m_rcGrid, X0, m_rcView.top, X0 + Content, m_rcView.bottom);
+            SetRectEmpty(&m_rcFooter);
+            if (FooterH)
+                SetRect(&m_rcFooter, 0, m_rcView.bottom, Sc(360), m_rcView.bottom + FooterH);
+            if (pApplet)
+                pApplet->Layout(hdc, m_rcAppletHeader, m_rcView, m_rcFooter);
+            else
+                ListItems();
+            Height = pApplet ? pApplet->ContentHeight() : (m_cItems + 1) / 2 * m_CellH;
+            if (Height < 0 || Height >= View)
+                break;
+            View = Height ? Height : Sc(96);
+        }
+        ReleaseDC(hdc);
+        m_Size.cx = Sc(360);
+        m_Size.cy = m_rcView.bottom + FooterH + LinkH + m_Dialog.Bottom;
+        SetRectEmpty(&m_rcConfigure);
+        if (LinkH)
+            SetRect(&m_rcConfigure, X0, m_Size.cy - m_Dialog.Bottom - Sc(34), X0 + Content, m_Size.cy - m_Dialog.Bottom);
+        if (IsWindowVisible() && (Old.cx != m_Size.cx || Old.cy != m_Size.cy))
+        {
+            Place();
+            ShellPlasmaShadow(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders);
+            ShellPlasmaBlurBehind(m_hWnd, m_Style, m_Size.cx, m_Size.cy, m_Dpi, m_Borders);
+        }
+    }
+
+    VOID PaintFlatChrome(HDC hdc)
+    {
+        CPlasmaApplet *pApplet = Applet();
+        RECT rcText = m_rcTitle, rcLine;
+        WCHAR szText[96];
+        HBRUSH hbr;
+
+        if (pApplet)
+        {
+            pApplet->FlatStatus(szText, _countof(szText));
+            if (szText[0])
+            {
+                DrawText2(hdc, szText, rcText, m_Flat.Text2, m_Fonts.Small, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
+                rcText.right -= TextWidth(hdc, m_Fonts.Small, szText) + Sc(8);
+            }
+            if (!IsRectEmpty(&m_rcBack))
+                DrawToolButton(hdc, m_rcBack, PTH_BACK, L"arrow_left", FALSE, m_Flat.Text1);
+            if (!IsRectEmpty(&m_rcSwitch))
+            {
+                DrawSwitch(hdc, m_rcSwitch.left, m_rcSwitch.top, pApplet->FlatSwitch() > 0, m_HotKind == PTH_SWITCH, TRUE,
+                           NULL, NULL, m_hFont);
+            }
+            for (UINT i = 0; i < m_cActions; i++)
+            {
+                BOOL bHot = m_HotKind == PTH_ACTION && m_HotIndex == (INT)i;
+
+                DrawToolIcon(hdc, m_rcActions[i], m_Actions[i].Icon, bHot, bHot && m_PressKind == PTH_ACTION,
+                             m_Actions[i].bChecked, Sc(20));
+            }
+        }
+        LoadStringW(hExplorerInstance, pApplet ? pApplet->FlatTitleId() : IDS_KO_STATUS, szText, _countof(szText));
+        DrawText2(hdc, szText, rcText, m_Flat.Text1, m_hTitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (!pApplet || IsRectEmpty(&m_rcConfigure))
+            return;
+        SetRect(&rcLine, m_rcConfigure.left, m_rcConfigure.top - max(1, Sc(1)), m_rcConfigure.right, m_rcConfigure.top);
+        hbr = CreateSolidBrush(m_Flat.Line);
+        FillRect(hdc, &rcLine, hbr);
+        DeleteObject(hbr);
+        rcText = m_rcConfigure;
+        if (m_HotKind == PTH_CONFIGURE)
+        {
+            rcText.top += Sc(4);
+            FlatFill(hdc, rcText, Sc(4), m_Flat.Hover);
+            rcText.top -= Sc(4);
+        }
+        rcText.left += Sc(12);
+        rcText.top += Sc(8);
+        LoadStringW(hExplorerInstance, pApplet->FlatLinkId(), szText, _countof(szText));
+        DrawText2(hdc, szText, rcText, Color(LntColorSetView, LntForegroundLink), m_hFontLink,
+                  DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+    }
+
     LONG PageWidth()
     {
         return m_Size.cx - m_Dialog.Left - m_Dialog.Right;
@@ -368,7 +513,7 @@ public:
 
     VOID EnterPage(INT Page, LONG VisualIndex)
     {
-        BOOL bAnimate = Page >= 0 && IsWindowVisible() && m_Style && m_Engine && ShellPlasmaAnimations();
+        BOOL bAnimate = !m_bFlat && Page >= 0 && IsWindowVisible() && m_Style && m_Engine && ShellPlasmaAnimations();
         SHELL_PLASMA_LAYER Old = {};
         LONG HeadingFrom = HeadingBottom();
         /* TODO: reverse the page direction for right-to-left layouts */
@@ -459,7 +604,9 @@ public:
         INT Icon = Sc(32), Inner = Sc(4);
 
         SetBkMode(hdc, TRANSPARENT);
-        if (m_Part != PT_PART_PAGE)
+        if (m_bFlat)
+            PaintFlatChrome(hdc);
+        else if (m_Part != PT_PART_PAGE)
         {
             RECT rcHeading = m_rcHeading;
 
@@ -595,6 +742,8 @@ public:
             *Kind = PTH_CONFIGURE;
         else if (PtInRect(&m_rcPin, pt))
             *Kind = PTH_PIN;
+        else if (PtInRect(&m_rcSwitch, pt))
+            *Kind = PTH_SWITCH;
         else if (PtInRect(&m_rcBack, pt))
             *Kind = PTH_BACK;
         else if (Applet())
@@ -643,6 +792,10 @@ public:
                 m_bPinned = !m_bPinned;
                 InvalidateRect(NULL, FALSE);
                 break;
+            case PTH_SWITCH:
+                if (Applet())
+                    Applet()->OnFlatSwitch();
+                break;
             case PTH_BACK:
                 if (!Applet() || !Applet()->Back())
                     EnterPage(-1, -1);
@@ -656,6 +809,7 @@ public:
                 }
                 break;
             case PTH_ITEM:
+                m_bFromGrid = TRUE;
                 if (Index >= 0 && Index < m_cItems)
                     EnterPage(m_Items[Index], Index);
                 break;
@@ -931,6 +1085,16 @@ public:
                 y = rcPanel.top - m_Size.cy;
                 break;
         }
+        if (m_bFlat)
+        {
+            INT Gap = Sc(12);
+
+            /* Beside the clock, apart from the bar and from the edge of the display */
+            x = m_uEdge == ABE_LEFT ? rcPanel.right + Gap :
+                (m_uEdge == ABE_RIGHT ? rcPanel.left : Monitor.rcMonitor.right) - Gap - m_Size.cx;
+            y = m_uEdge == ABE_TOP ? rcPanel.bottom + Gap :
+                (m_uEdge == ABE_BOTTOM ? rcPanel.top : Monitor.rcMonitor.bottom) - Gap - m_Size.cy;
+        }
         x = max(Monitor.rcMonitor.left, min(x, Monitor.rcMonitor.right - m_Size.cx));
         y = max(Monitor.rcMonitor.top, min(y, Monitor.rcMonitor.bottom - m_Size.cy));
         m_ptFinal.x = x;
@@ -941,6 +1105,8 @@ public:
 
     HRESULT Popup(HLNTSTYLE Style, const RECT *prcAnchor, INT Page)
     {
+        BOOL bFlat;
+
         if (IsWindowVisible())
         {
             ShellClosePlasmaStyle(&Style);
@@ -950,7 +1116,7 @@ public:
                 Hide();
             return S_FALSE;
         }
-        if (GetTickCount64() - m_LastDismiss < 300)
+        if (ShellClosedByPress(m_LastDismiss, 300))
         {
             ShellClosePlasmaStyle(&Style);
             return S_FALSE;
@@ -958,9 +1124,22 @@ public:
         TakeStyle(Style);
         m_hwndPanel = FindWindowW(L"Shell_TrayWnd", NULL);
         m_rcAnchor = *prcAnchor;
-        CreateFonts();
         if (m_Page >= 0 && m_Applets[m_Page])
             m_Applets[m_Page]->Close();
+        bFlat = m_bFlat;
+        TakeFlatPalette();
+        if (m_bFlat != bFlat)
+        {
+            /* The flat panels have applets of their own */
+            for (UINT i = 0; i < _countof(m_Applets); i++)
+            {
+                delete m_Applets[i];
+                m_Applets[i] = NULL;
+            }
+        }
+        m_bFromGrid = FALSE;
+        SetRectEmpty(&m_rcSwitch);
+        CreateFonts();
         m_Page = -1;
         m_VisualIndex = -1;
         Layout();

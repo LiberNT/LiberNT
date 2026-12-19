@@ -74,6 +74,7 @@ Theme::Theme() :
     m_ThemeDark(FALSE),
     m_SchemeSelection(FALSE),
     m_SpecSelection(FALSE),
+    m_Flat(FALSE),
     m_SidebarWidth(248),
     m_CaptionHeight(48),
     m_PaneRadius(0),
@@ -146,6 +147,32 @@ ThemeShellColors(LNT_SHELL_COLORS *Colors)
         Loaded = TRUE;
     }
     return pShellColors && pShellColors(Colors) == S_OK;
+}
+
+int
+ThemeSidebarInset()
+{
+    typedef LONG(WINAPI * PFN_SIDEBAR_INSET)(VOID);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_SIDEBAR_INSET pInset = Engine ? (PFN_SIDEBAR_INSET)GetProcAddress(Engine, "LntThemeGetSidebarInset") : NULL;
+    int Inset = pInset ? pInset() : 0;
+
+    if (Engine)
+        FreeLibrary(Engine);
+    return Inset;
+}
+
+bool
+ThemePanelColors(struct ::_LNT_PANEL_COLORS *Colors)
+{
+    typedef HRESULT(WINAPI * PFN_PANEL_COLORS)(PLNT_PANEL_COLORS);
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_PANEL_COLORS pColors = Engine ? (PFN_PANEL_COLORS)GetProcAddress(Engine, "LntThemeGetPanelColors") : NULL;
+    bool Set = pColors && pColors(Colors) == S_OK;
+
+    if (Engine)
+        FreeLibrary(Engine);
+    return Set;
 }
 
 UINT
@@ -248,6 +275,7 @@ Theme::BuildPalette()
         m_ThemeDark = Shell.Dark;
         m_SchemeSelection = Shell.SchemeSelection;
         m_SpecSelection = Shell.SpecSelection;
+        m_Flat = ThemeSidebarInset() > 0;
         m_ThemePalette = TRUE;
         return;
     }

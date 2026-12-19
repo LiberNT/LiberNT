@@ -392,7 +392,7 @@ public:
 
 protected:
     int CaptionHeight() const override { return m_Theme.CaptionHeight(); }
-    int GlassWidth() const override { return PanelLeft() + PanelRadius(); }
+    int GlassWidth() const override { return m_Theme.IsFlat() ? 0 : PanelLeft() + PanelRadius(); }
     int GlassTop() const override { return CaptionHeight() + PanelRadius(); }
 
     BOOL IsCaptionClient(POINT pt) override
@@ -519,6 +519,7 @@ protected:
             if (old)
                 ImageList_Destroy(old);
             SendMessageW(m_NavTree, TVM_SETBKCOLOR, 0,
+                         m_Theme.IsFlat() ? PaneColor() :
                          GetPropW(m_hwnd, DWM_PROP_BACKDROP_COLOR) ? RGB(0, 0, 0) : Glass(GlassTone::Clear));
             SendMessageW(m_NavTree, TVM_SETTEXTCOLOR, 0, Glass(GlassTone::Text));
             SendMessageW(m_NavTree, WM_SETFONT, (WPARAM)m_Theme.Font(TextStyle::Body), TRUE);
@@ -568,7 +569,8 @@ protected:
             SelectObject(dc, old);
             ReleaseDC(m_Search, dc);
             height = tm.tmHeight;
-            MoveWindow(m_Search, box.left + m_Theme.Scale(1 + 12 + 16 + 8), box.top + (box.bottom - box.top - height) / 2,
+            MoveWindow(m_Search, box.left + m_Theme.Scale(m_Theme.IsFlat() ? 8 : 1 + 12 + 16 + 8),
+                       box.top + (box.bottom - box.top - height) / 2,
                        box.right - box.left - m_Theme.Scale(1 + 12 + 16 + 8 + 12 + 1), height, TRUE);
         }
         LayoutChrome(client);
@@ -634,8 +636,32 @@ protected:
 
     COLORREF PaneColor() const
     {
-        return m_Theme.HasThemePalette() ? m_Theme.Colors().Content : m_Theme.Colors().Window;
+        return m_Theme.HasThemePalette() && !m_Theme.IsFlat() ? m_Theme.Colors().Content : m_Theme.Colors().Window;
     }
+
+    COLORREF SideColor() const
+    {
+        return m_Theme.IsFlat() ? PaneColor() : Glass(GlassTone::Clear);
+    }
+
+    COLORREF SideTint(BOOL selected) const
+    {
+        if (m_Theme.IsFlat())
+        {
+            const Palette &c = m_Theme.Colors();
+
+            /* A little of the accent keeps the selected row from looking grey */
+            if (selected)
+                return Over(Over(PaneColor(), c.Accent, m_Theme.IsDark() ? 13 : 3), c.TextSecondary, m_Theme.IsDark() ? 21 : 18);
+            return Over(PaneColor(), c.Text, 10);
+        }
+        return GlassTint(selected ? 26 : 13);
+    }
+
+    /* A flat theme has wider cards with the text further in */
+    int CardInset() const { return m_Theme.Scale(m_Theme.IsFlat() ? 20 : 16); }
+    int CardText() const { return m_Theme.Scale(m_Theme.IsFlat() ? 60 : 52); }
+    int CardHeight() const { return m_Theme.Scale(m_Theme.IsFlat() ? 69 : 64); }
 
     LRESULT HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam) override
     {
@@ -743,7 +769,7 @@ protected:
             {
                 NMHDR *header = (NMHDR *)lParam;
                 LRESULT result;
-                if (m_NavButtons.OnNotify(header, &result, Glass(GlassTone::Clear)))
+                if (m_NavButtons.OnNotify(header, &result, SideColor()))
                     return result;
                 if (header->hwndFrom == m_NavTree && header->code == NM_CUSTOMDRAW)
                     return DrawNavItem((NMTVCUSTOMDRAW *)lParam);
@@ -1038,6 +1064,13 @@ private:
                 window->PaintSearchOnGlass(hwnd);
             return msg == WM_ERASEBKGND;
         }
+        if (msg == WM_PAINT && window->m_Theme.IsFlat() && !GetWindowTextLengthW(hwnd))
+        {
+            LRESULT result = DefSubclassProc(hwnd, msg, wParam, lParam);
+
+            window->PaintSearchHint(hwnd);
+            return result;
+        }
         if (msg == WM_SETFOCUS || msg == WM_KILLFOCUS)
         {
             LRESULT result = DefSubclassProc(hwnd, msg, wParam, lParam);
@@ -1050,17 +1083,51 @@ private:
         return DefSubclassProc(hwnd, msg, wParam, lParam);
     }
 
+    /* The edit control draws its hint in the colour of disabled text, which is hard to read in a flat theme */
+    void PaintSearchHint(HWND hwnd)
+    {
+        RECT client, text;
+        HDC dc;
+        HGDIOBJ old;
+
+        HideCaret(hwnd);
+        dc = GetDC(hwnd);
+        GetClientRect(hwnd, &client);
+        SendMessageW(hwnd, EM_GETRECT, 0, (LPARAM)&text);
+        FillRect(dc, &client, SearchBrush());
+        old = SelectObject(dc, (HFONT)SendMessageW(hwnd, WM_GETFONT, 0, 0));
+        SetBkMode(dc, TRANSPARENT);
+        SetTextColor(dc, m_Theme.Colors().TextSecondary);
+        DrawTextW(dc, Str(IDS_FIND_SETTING).c_str(), -1, &text, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+        SelectObject(dc, old);
+        ReleaseDC(hwnd, dc);
+        ShowCaret(hwnd);
+    }
+
     RECT SearchRect() const
     {
         RECT account = AccountRect();
-        RECT rc = { m_Theme.Scale(8), account.bottom + m_Theme.Scale(10), PanelLeft() - m_Theme.Scale(8),
-                    account.bottom + m_Theme.Scale(42) };
+        int gap = m_Theme.Scale(m_Theme.IsFlat() ? 12 : 10);
+        RECT rc = { m_Theme.Scale(8), account.bottom + gap, PanelLeft() - SideMargin(),
+                    account.bottom + gap + m_Theme.Scale(32) };
         return rc;
     }
 
     int AccountTextWidth() const
     {
-        return PanelLeft() - m_Theme.Scale(8 + 8 + 10 + 44 + 12 + 10);
+        return m_Theme.IsFlat() ? PanelLeft() - m_Theme.Scale(8 + 8 + 48 + 12 + 4)
+                                : PanelLeft() - m_Theme.Scale(8 + 8 + 10 + 44 + 12 + 10);
+    }
+
+    int SideMargin() const { return m_Theme.Scale(m_Theme.IsFlat() ? 4 : 8); }
+
+    std::wstring AccountKind() const
+    {
+        std::wstring kind = Str(m_Admin ? IDS_ACCOUNT_ADMIN_LOCAL : IDS_ACCOUNT_STANDARD_LOCAL);
+        size_t dot = kind.find(L" \x00B7");
+
+        /* The narrow sidebar of a flat theme has room for the first part only */
+        return m_Theme.IsFlat() && dot != std::wstring::npos ? kind.substr(0, dot) : kind;
     }
 
     void MeasureAccountText()
@@ -1071,7 +1138,7 @@ private:
 
         DrawTextW(dc, m_User, -1, &name, DT_SINGLELINE | DT_CALCRECT);
         SelectObject(dc, GlassFont(TextStyle::Caption));
-        DrawTextW(dc, Str(m_Admin ? IDS_ACCOUNT_ADMIN_LOCAL : IDS_ACCOUNT_STANDARD_LOCAL).c_str(), -1, &kind,
+        DrawTextW(dc, AccountKind().c_str(), -1, &kind,
                   DT_WORDBREAK | DT_CALCRECT);
         SelectObject(dc, old);
         ReleaseDC(m_hwnd, dc);
@@ -1081,23 +1148,30 @@ private:
 
     RECT AccountRect() const
     {
-        RECT rc = { m_Theme.Scale(8), CaptionHeight(), PanelLeft() - m_Theme.Scale(8),
+        RECT rc = { m_Theme.Scale(8), CaptionHeight(), PanelLeft() - SideMargin(),
                     CaptionHeight() + m_Theme.Scale(16) + max(m_Theme.Scale(44), m_AccountTextHeight) };
+
+        if (m_Theme.IsFlat())
+            rc.bottom = rc.top + m_Theme.Scale(8) + max(m_Theme.Scale(48), m_AccountTextHeight);
         return rc;
     }
 
-    int NavTop() const { return SearchRect().bottom + m_Theme.Scale(10); }
+    int NavTop() const { return SearchRect().bottom + m_Theme.Scale(m_Theme.IsFlat() ? 16 : 10); }
+    int NavRow() const { return m_Theme.Scale(m_Theme.IsFlat() ? 38 : 40); }
 
     int ContentSpace() const
     {
         RECT client;
 
         GetClientRect(m_hwnd, &client);
-        return max(0, (int)client.right - PanelLeft() - 2 * m_Theme.Scale(44) - m_Gutter);
+        return max(0, (int)client.right - PanelLeft() - m_Gutter -
+                          (m_Theme.IsFlat() ? m_Theme.Scale(20 + 32) : 2 * m_Theme.Scale(44)));
     }
 
     int ContentLeft() const
     {
+        if (m_Theme.IsFlat())
+            return PanelLeft() + m_Theme.Scale(20);
         return PanelLeft() + m_Theme.Scale(44) + (ContentSpace() - min(ContentSpace(), m_Theme.Scale(m_ContentWidth))) / 2;
     }
 
@@ -1106,7 +1180,7 @@ private:
 
     int ContentRight() const
     {
-        return ContentLeft() + min(ContentSpace(), m_Theme.Scale(m_ContentWidth));
+        return ContentLeft() + min(ContentSpace(), m_Theme.Scale(m_Theme.IsFlat() ? max(1000, m_ContentWidth) : m_ContentWidth));
     }
 
 
@@ -1355,11 +1429,11 @@ private:
                     lines = (GalleryCells(row, columns) + columns - 1) / columns;
                     return lines ? lines * m_Theme.Scale(GALLERY_CELL) + (lines - 1) * m_Theme.Scale(14) : 0;
                 }
-                return m_Theme.Scale(64);
+                return CardHeight();
             default:
                 if (row.Bar)
                     return m_Theme.Scale(84);
-                return m_Theme.Scale(64);
+                return CardHeight();
         }
     }
 
@@ -1558,6 +1632,76 @@ private:
         }
     }
 
+    /* A small screen with a picture of the desktop, and its facts in two columns beside it, or under it when narrow */
+    int LayoutPreview(int g, int left, int right, int top)
+    {
+        const SettingGroup &group = m_Groups[g];
+        int width = min(m_Theme.Scale(256), right - left), height = width * 156 / 256, gap = m_Theme.Scale(16);
+        int facts = (int)group.Rows.size() - 1, lines = (facts + 1) / 2, row = m_Theme.Scale(40), space = m_Theme.Scale(20);
+        bool stacked = right - left < width + m_Theme.Scale(24 + 2 * 130) + gap;
+        int x = stacked ? left : left + width + m_Theme.Scale(24), column = min((right - x - gap) / 2, m_Theme.Scale(220));
+        int block = lines ? lines * row + (lines - 1) * space : 0, y, bottom;
+
+        y = stacked ? top + height + space : top + max(0, height - block) / 2;
+        bottom = stacked ? y + block : top + max(height, block);
+        for (int r = 0; r <= facts; r++)
+        {
+            RowPlace place = RowPlace();
+
+            place.Group = g;
+            place.Row = r;
+            if (!r)
+            {
+                SetRect(&place.Box, left, top, right, bottom);
+                SetRect(&place.Control, left, top, left + width, top + height);
+            }
+            else
+            {
+                int cell = x + ((r - 1) % 2) * (column + gap), line = y + ((r - 1) / 2) * (row + space);
+
+                SetRect(&place.Box, cell, line, cell + column, line + row);
+            }
+            m_Places.push_back(place);
+        }
+        return bottom;
+    }
+
+    void PaintPreviewRow(Canvas &canvas, int place)
+    {
+        const Palette &c = m_Theme.Colors();
+        const RowPlace &where = m_Places[place];
+        const SettingRow &row = m_Groups[where.Group].Rows[where.Row];
+        RECT box = ScreenBox(where.Box), line;
+        int size = m_Theme.Scale(20);
+
+        if (row.Kind == RowKind::Hero)
+        {
+            RECT screen = ScreenBox(where.Control);
+            Gdiplus::RectF frame((float)screen.left, (float)screen.top, (float)(screen.right - screen.left),
+                                 (float)(screen.bottom - screen.top));
+            float bezel = m_Theme.ScaleF(5.0f);
+
+            FillRoundF(canvas.Graphics(), frame, m_Theme.ScaleF(8.0f), Gdiplus::Color(0x15, 0x19, 0x1E));
+            if (row.Picture)
+                FillCover(canvas.Graphics(), row.Picture,
+                          Gdiplus::RectF(frame.X + bezel, frame.Y + bezel, frame.Width - 2.0f * bezel,
+                                         frame.Height - 2.0f * bezel), m_Theme.ScaleF(3.0f));
+            return;
+        }
+        if (row.Icon)
+        {
+            SetRect(&line, box.left, (box.top + box.bottom - size) / 2, box.left + size, (box.top + box.bottom + size) / 2);
+            canvas.Icon(row.Icon, line, c.Accent);
+        }
+        SetRect(&line, box.left + size + m_Theme.Scale(12), box.top + m_Theme.Scale(2), box.right, box.top + m_Theme.Scale(22));
+        canvas.Text(row.Title.c_str(), line, m_Theme.Font(TextStyle::Body), c.Text,
+                    DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+        line.top = line.bottom;
+        line.bottom += m_Theme.Scale(16);
+        canvas.Text(row.Value.c_str(), line, m_Theme.Font(TextStyle::Caption), c.TextSecondary,
+                    DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    }
+
     int LayoutPanel(int g, int left, int right, int top)
     {
         SettingGroup &group = m_Groups[g];
@@ -1655,7 +1799,7 @@ private:
 
     int HeaderBottom() const
     {
-        return m_Theme.Scale(112);
+        return m_Theme.Scale(m_Theme.IsFlat() ? 92 : 112);
     }
 
     bool NetworkEditor() const
@@ -1879,7 +2023,9 @@ private:
             box.left = left;
             box.right = right;
             box.top = y;
-            if (PanelGroup(group))
+            if (PreviewGroup(group))
+                y = LayoutPreview((int)g, left, right, y);
+            else if (PanelGroup(group))
                 y = LayoutPanel((int)g, left, right, y);
             for (size_t r = 0; !PanelGroup(group) && r < group.Rows.size(); r++)
             {
@@ -1905,7 +2051,7 @@ private:
                     LayoutControl(row, place);
                 }
                 if (row.Bar)
-                    SetRect(&place.Bar, left + m_Theme.Scale(icons ? 52 : 16), y + height - m_Theme.Scale(24),
+                    SetRect(&place.Bar, left + (icons ? CardText() : CardInset()), y + height - m_Theme.Scale(24),
                             right - m_Theme.Scale(16), y + height - m_Theme.Scale(12));
                 m_Places.push_back(place);
                 y += height;
@@ -2142,12 +2288,17 @@ private:
         HICON icon = (HICON)LoadImageW(Instance, MAKEINTRESOURCEW(IDI_SYSTEMSETTINGS), IMAGE_ICON, size, size, 0);
 
         canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
-        if (icon)
+        if (m_Theme.IsFlat())
         {
-            DrawIconEx(canvas.Dc(), m_Theme.Scale(18), (CaptionHeight() - size) / 2, icon, size, size, 0, NULL, DI_NORMAL);
-            DestroyIcon(icon);
+            title.left = m_Theme.Scale(46);
+            title.bottom = m_Theme.Scale(36);
         }
-        canvas.GlassText(Str(IDS_APP_TITLE).c_str(), title, GlassFont(TextStyle::BodyStrong),
+        else if (icon)
+            DrawIconEx(canvas.Dc(), m_Theme.Scale(18), (CaptionHeight() - size) / 2, icon, size, size, 0, NULL, DI_NORMAL);
+        if (icon)
+            DestroyIcon(icon);
+        canvas.GlassText(Str(IDS_APP_TITLE).c_str(), title,
+                         GlassFont(m_Theme.IsFlat() ? TextStyle::Caption : TextStyle::BodyStrong),
                          IsActive() ? Glass(GlassTone::Text) : Glass(GlassTone::TextSecondary),
                          DT_SINGLELINE | DT_VCENTER | DT_LEFT);
     }
@@ -2165,6 +2316,22 @@ private:
             canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
             DrawThemeBackground(theme, canvas.Dc(), EP_EDITTEXT, focused ? ETS_FOCUSED : ETS_NORMAL, &pill, NULL);
             CloseThemeData(theme);
+        }
+        else if (m_Theme.IsFlat())
+        {
+            RECT inner = pill, line = pill;
+
+            InflateRect(&inner, -1, -1);
+            canvas.FillRound(pill, m_Theme.ScaleF(4.0f), c.CardBorder);
+            if (focused)
+            {
+                /* The accent line keeps the box's bottom corners */
+                canvas.FillRound(pill, m_Theme.ScaleF(4.0f), c.Accent);
+                line.bottom -= m_Theme.Scale(2);
+                canvas.FillRound(line, m_Theme.ScaleF(4.0f), c.CardBorder);
+                inner.bottom = line.bottom;
+            }
+            canvas.FillRound(inner, m_Theme.ScaleF(3.0f), c.Card);
         }
         else if (glass)
         {
@@ -2185,6 +2352,8 @@ private:
             InflateRect(&pill, 1, 1);
         }
         SetRect(&glyph, pill.left + m_Theme.Scale(1 + 12), 0, pill.left + m_Theme.Scale(1 + 12 + 16), 0);
+        if (m_Theme.IsFlat())
+            SetRect(&glyph, pill.right - m_Theme.Scale(10 + 16), 0, pill.right - m_Theme.Scale(10), 0);
         glyph.top = (pill.top + pill.bottom - m_Theme.Scale(16)) / 2;
         glyph.bottom = glyph.top + m_Theme.Scale(16);
         canvas.Icon(L"search_16_regular", glyph, c.TextSecondary);
@@ -2214,11 +2383,21 @@ private:
         int top = (tile.top + tile.bottom - m_AccountTextHeight) / 2;
 
         if (m_HotAccount || TopLevel(m_Page) == PageId::Accounts)
-            canvas.FillRound(tile, m_Theme.ScaleF(8.0f), GlassTint(TopLevel(m_Page) == PageId::Accounts ? 26 : 13));
+            canvas.FillRound(tile, m_Theme.ScaleF(m_Theme.IsFlat() ? 4.0f : 8.0f), SideTint(TopLevel(m_Page) == PageId::Accounts));
         SetRect(&avatar, tile.left + m_Theme.Scale(10), (tile.top + tile.bottom - m_Theme.Scale(44)) / 2,
                 tile.left + m_Theme.Scale(54), (tile.top + tile.bottom + m_Theme.Scale(44)) / 2);
-        canvas.FillRound(avatar, m_Theme.ScaleF(22.0f), GlassTint(26));
-        CenterIcon(canvas, avatar, m_Theme.Scale(20), L"person_20_regular", Glass(GlassTone::Text));
+        if (m_Theme.IsFlat())
+        {
+            SetRect(&avatar, tile.left + m_Theme.Scale(8), (tile.top + tile.bottom - m_Theme.Scale(48)) / 2,
+                    tile.left + m_Theme.Scale(56), (tile.top + tile.bottom + m_Theme.Scale(48)) / 2);
+            canvas.FillRound(avatar, m_Theme.ScaleF(24.0f), Over(PaneColor(), m_Theme.Colors().Accent, 26));
+            CenterIcon(canvas, avatar, m_Theme.Scale(20), L"person_20_regular", m_Theme.Colors().Accent);
+        }
+        else
+        {
+            canvas.FillRound(avatar, m_Theme.ScaleF(22.0f), GlassTint(26));
+            CenterIcon(canvas, avatar, m_Theme.Scale(20), L"person_20_regular", Glass(GlassTone::Text));
+        }
         name.left = avatar.right + m_Theme.Scale(12);
         name.right = name.left + AccountTextWidth();
         name.top = top;
@@ -2228,8 +2407,7 @@ private:
         kind = name;
         kind.top = name.bottom;
         kind.bottom = top + m_AccountTextHeight;
-        canvas.GlassText(Str(m_Admin ? IDS_ACCOUNT_ADMIN_LOCAL : IDS_ACCOUNT_STANDARD_LOCAL).c_str(), kind,
-                         GlassFont(TextStyle::Caption), Glass(GlassTone::TextSecondary), DT_WORDBREAK);
+        canvas.GlassText(AccountKind().c_str(), kind, GlassFont(TextStyle::Caption), Glass(GlassTone::TextSecondary), DT_WORDBREAK);
     }
 
     void PaintHeader(Canvas &canvas)
@@ -2255,6 +2433,9 @@ private:
     RECT HeaderRect() const
     {
         int top = !m_Groups.empty() && m_Groups.front().Network != NetworkSection::None ? 52 : 50;
+
+        if (m_Theme.IsFlat())
+            top -= 10;
         return {ContentLeft(), m_Theme.Scale(top), ContentRight(), m_Theme.Scale(top + 36)};
     }
 
@@ -2338,7 +2519,7 @@ private:
         SettingRow &row = m_Groups[where.Group].Rows[where.Row];
         RECT rc = ScreenBox(where.Box), control = ScreenBox(where.Control), text;
         COLORREF title = row.Enabled ? c.Text : c.TextDisabled, detail = row.Enabled ? c.TextSecondary : c.TextDisabled;
-        int textLeft = rc.left + m_Theme.Scale(16), textRight;
+        int textLeft = rc.left + CardInset(), textRight;
 
         if (row.Kind == RowKind::Navigate || row.Kind == RowKind::Link || row.Kind == RowKind::Arrangement)
             return;
@@ -2351,6 +2532,11 @@ private:
                     if (item.Place == place)
                         PaintFocusRing(canvas, item.Window, m_Theme.ScaleF(row.Kind == RowKind::Toggle ? 11.0f : 4.0f));
             }
+            return;
+        }
+        if (PreviewGroup(m_Groups[where.Group]))
+        {
+            PaintPreviewRow(canvas, place);
             return;
         }
         if (PanelGroup(m_Groups[where.Group]))
@@ -2388,7 +2574,7 @@ private:
         {
             RECT glyph;
             int size = m_Theme.Scale(20);
-            glyph.left = rc.left + m_Theme.Scale(16);
+            glyph.left = rc.left + CardInset();
             glyph.top = rc.top + (rc.bottom - rc.top - size) / 2;
             glyph.right = glyph.left + size;
             glyph.bottom = glyph.top + size;
@@ -2400,10 +2586,10 @@ private:
             }
             else
                 canvas.Icon(row.Icon, glyph, row.Enabled ? c.Glyph : c.TextDisabled);
-            textLeft = rc.left + m_Theme.Scale(52);
+            textLeft = rc.left + CardText();
         }
         if (m_GroupIcons[where.Group])
-            textLeft = rc.left + m_Theme.Scale(52);
+            textLeft = rc.left + CardText();
         if (row.Kind == RowKind::Info)
         {
             int valueWidth = row.Value.empty() ? 0 : min(MeasureWidth(row.Value, m_Theme.Font(TextStyle::Body)),
@@ -2431,20 +2617,28 @@ private:
         DrawRowText(canvas, row, where, rc, textLeft, textRight, title, detail);
     }
 
+    /* Around a tile whose picture starts at x, y. The ring of a flat theme stands 2 px off the picture. */
+    void DrawGalleryRing(Gdiplus::Graphics &graphics, float x, float y, float width)
+    {
+        bool flat = m_Theme.IsFlat();
+        float ring = m_Theme.ScaleF(flat ? 2.0f : 3.0f), radius = m_Theme.ScaleF(flat ? 4.0f : 8.0f);
+        float out = (flat ? m_Theme.ScaleF(2.0f) : 0.0f) + ring / 2.0f;
+        Gdiplus::Pen pen(Opaque(m_Theme.Colors().Accent), ring);
+        Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
+
+        RoundPath(path, Gdiplus::RectF(x - out, y - out, width + 2.0f * out, (float)m_Theme.Scale(100) + 2.0f * out),
+                  radius + out);
+        graphics.DrawPath(&pen, &path);
+    }
+
     void PaintGalleryRings(Canvas &canvas, const SettingRow &row, const RowPlace &where)
     {
-        const Palette &c = m_Theme.Colors();
-        float ring = m_Theme.ScaleF(3.0f), radius = m_Theme.ScaleF(8.0f);
-        Gdiplus::Pen pen(Opaque(c.Accent), ring);
-        Gdiplus::GraphicsPath path(Gdiplus::FillModeAlternate);
         RECT tile;
 
         if (row.Selected < 0 || row.Selected >= (int)where.Options.size())
             return;
         tile = ScreenBox(where.Options[row.Selected]);
-        RoundPath(path, Gdiplus::RectF(tile.left - ring / 2.0f, tile.top - ring / 2.0f, tile.right - tile.left + ring,
-                                       (float)m_Theme.Scale(100) + ring), radius + ring / 2.0f);
-        canvas.Graphics().DrawPath(&pen, &path);
+        DrawGalleryRing(canvas.Graphics(), (float)tile.left, (float)tile.top, (float)(tile.right - tile.left));
     }
 
     void DrawTileFocus(Gdiplus::Graphics &graphics, const DRAWITEMSTRUCT *item, float width, float height, float radius)
@@ -2467,7 +2661,8 @@ private:
         RECT rc = item->rcItem, caption;
         Canvas canvas(item->hDC, rc);
         Gdiplus::Graphics &graphics = canvas.Graphics();
-        float width = (float)(rc.right - rc.left), height = (float)m_Theme.Scale(100), radius = m_Theme.ScaleF(8.0f);
+        float width = (float)(rc.right - rc.left), height = (float)m_Theme.Scale(100);
+        float radius = m_Theme.ScaleF(m_Theme.IsFlat() ? 4.0f : 8.0f);
         Gdiplus::RectF box(0.0f, 0.0f, width, height);
 
         canvas.Fill(rc, PaneColor());
@@ -2475,7 +2670,10 @@ private:
             FillCover(graphics, row.Pictures[control.Option], box, radius);
         else
             FillRoundF(graphics, box, radius, Opaque(c.ControlFill));
-        if (control.Option == row.Selected)
+        /* The tile also covers the space below its picture, where the bottom of the ring is */
+        if (control.Option == row.Selected && m_Theme.IsFlat())
+            DrawGalleryRing(graphics, 0.0f, 0.0f, width);
+        else if (control.Option == row.Selected)
         {
             int size = m_Theme.Scale(22), glyph = m_Theme.Scale(12);
             RECT badge = { rc.right - m_Theme.Scale(6) - size, m_Theme.Scale(6), rc.right - m_Theme.Scale(6), m_Theme.Scale(6) + size };
@@ -2696,6 +2894,11 @@ private:
         return group.Panel && !group.Rows.empty() && group.Rows[0].Kind == RowKind::Hero;
     }
 
+    static bool PreviewGroup(const SettingGroup &group)
+    {
+        return PanelGroup(group) && group.Rows[0].Preview;
+    }
+
     static bool CardGroup(const SettingGroup &group)
     {
         return PanelGroup(group) || (group.Rows.size() == 1 && group.Rows[0].Kind == RowKind::Hero);
@@ -2763,10 +2966,10 @@ private:
                     int *right)
     {
         bool button = row.Kind == RowKind::Navigate || row.Kind == RowKind::Link;
-        int l = rc.left + m_Theme.Scale(16), r = rc.right - m_Theme.Scale(16);
+        int l = rc.left + CardInset(), r = rc.right - m_Theme.Scale(16);
 
         if (row.Image || row.Icon || row.Kind == RowKind::Link || m_GroupIcons[where.Group])
-            l = rc.left + m_Theme.Scale(52);
+            l = rc.left + CardText();
         if (button)
         {
             if (row.Kind == RowKind::Navigate && row.Target != PageId::None)
@@ -2846,9 +3049,14 @@ private:
             bool dark = m_Theme.IsDark() != FALSE;
 
             top = bottom = m_Theme.ScaleF(8.0f);
-            FillShadow(graphics, box, top, s, 2.0f * s, dark ? 0x38 : 0x12);
-            FillShadow(graphics, box, top, 0.0f, s, dark ? 0x33 : 0x12);
+            if (!m_Theme.IsFlat())
+            {
+                FillShadow(graphics, box, top, s, 2.0f * s, dark ? 0x38 : 0x12);
+                FillShadow(graphics, box, top, 0.0f, s, dark ? 0x33 : 0x12);
+            }
         }
+        if (m_Theme.IsFlat())
+            top = bottom = m_Theme.ScaleF(4.0f);
         RoundPath(edge, box, top, bottom);
         RoundPath(inside, Gdiplus::RectF(box.X + s, box.Y + s, box.Width - 2.0f * s, box.Height - 2.0f * s), top - s,
                   bottom - s);
@@ -3170,7 +3378,7 @@ private:
         if (m_NavTree)
         {
             SendMessageW(m_NavTree, WM_SETFONT, (WPARAM)m_Theme.Font(TextStyle::Body), FALSE);
-            SendMessageW(m_NavTree, TVM_SETITEMHEIGHT, m_Theme.Scale(40), 0);
+            SendMessageW(m_NavTree, TVM_SETITEMHEIGHT, NavRow(), 0);
             for (size_t i = 0; i < pages.size(); i++)
             {
                 TVINSERTSTRUCTW insert = { };
@@ -3189,6 +3397,14 @@ private:
 
     void LayoutChrome(const RECT &client)
     {
+        if (m_NavButtons.Window())
+        {
+            if (m_Theme.IsFlat())
+                m_NavButtons.Place(m_Theme.Scale(10), m_Theme.Scale(18), TRUE);
+            ShowWindow(m_NavButtons.Window(), m_Theme.IsFlat() ? SW_SHOWNA : SW_HIDE);
+        }
+        if (m_NavTree && SendMessageW(m_NavTree, TVM_GETITEMHEIGHT, 0, 0) != NavRow())
+            SendMessageW(m_NavTree, TVM_SETITEMHEIGHT, NavRow(), 0);
         if (m_NavTree)
             SetWindowPos(m_NavTree, NULL, m_Theme.Scale(8), NavTop(), PanelLeft() - m_Theme.Scale(8),
                          max(0, (int)client.bottom - NavTop() - m_Theme.Scale(8)), SWP_NOZORDER | SWP_NOACTIVATE);
@@ -3387,7 +3603,7 @@ private:
         }
         if (box.left < PanelLeft())
         {
-            glass = CreateSolidBrush(Glass(GlassTone::Clear));
+            glass = CreateSolidBrush(SideColor());
             FillRect(hdc, &box, glass);
             DeleteObject(glass);
             return TRUE;
@@ -4369,7 +4585,7 @@ private:
         BOOL pressed = enabled && (item->itemState & ODS_SELECTED), hot = enabled && item->hwndItem == m_HotRow;
         HICON icon = row.Image ? row.Image : control.Image;
         COLORREF title = enabled ? c.Text : c.TextDisabled, detail = enabled ? c.TextSecondary : c.TextDisabled;
-        int left = rc.left + m_Theme.Scale(16), right = rc.right - m_Theme.Scale(16), size = m_Theme.Scale(20);
+        int left = rc.left + CardInset(), right = rc.right - m_Theme.Scale(16), size = m_Theme.Scale(20);
         int middle = (rc.top + rc.bottom) / 2;
 
         canvas.Fill(rc, PaneColor());
@@ -4391,7 +4607,7 @@ private:
             DrawIconEx(hdc, left - (row.Image ? m_Theme.Scale(2) : 0), middle - size / 2, icon, size, size, 0, NULL,
                        DI_NORMAL);
         if (icon || m_GroupIcons[where.Group])
-            left += size + m_Theme.Scale(16);
+            left = rc.left + CardText();
         if (row.Kind == RowKind::Navigate && row.Target != PageId::None)
         {
             RECT chevron = { right - m_Theme.Scale(16), middle - m_Theme.Scale(8), right, middle + m_Theme.Scale(8) };
@@ -4438,13 +4654,13 @@ private:
             scheme = selected && m_Theme.SchemeSelection();
             canvas.Fill(rc, GlassBackground());
             pill = rc;
-            pill.right -= m_Theme.Scale(8);
+            pill.right -= SideMargin();
             pill.bottom -= m_Theme.Scale(2);
             if (scheme)
                 canvas.FillRound(pill, m_Theme.ScaleF(5.0f), m_Theme.Colors().Accent);
             else if ((selected || hot) && !m_Theme.SpecSelection())
             {
-                canvas.FillRound(pill, m_Theme.ScaleF(5.0f), GlassTint(selected ? 26 : 13));
+                canvas.FillRound(pill, m_Theme.ScaleF(m_Theme.IsFlat() ? 4.0f : 5.0f), SideTint(selected));
             }
             else if (selected || hot)
             {
@@ -4470,7 +4686,7 @@ private:
             canvas.GlassIcon(selected && m_NavFilledImages ? m_NavFilledImages : m_NavImages, data.iImage,
                              pill.left + m_Theme.Scale(10), (pill.top + pill.bottom - size) / 2);
             label = pill;
-            label.left += m_Theme.Scale(42);
+            label.left += m_Theme.Scale(m_Theme.IsFlat() ? 44 : 42);
             canvas.GlassText(title, label, GlassFont(TextStyle::Body),
                              scheme ? m_Theme.Colors().AccentText : Glass(GlassTone::Text),
                              DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
@@ -4484,19 +4700,21 @@ private:
 
     COLORREF GlassBackground() const
     {
+        if (m_Theme.IsFlat())
+            return PaneColor();
         return GetPropW(m_hwnd, DWM_PROP_FRAME_ALPHA) ? SHELLFRAME_TRANSPARENT : Glass(GlassTone::Clear);
     }
 
     /* The spec composes the search field's fill and border onto the glass instead of painting them opaque */
     BOOL SearchOnGlass() const
     {
-        return !m_Theme.SchemeSelection() && m_Theme.Colors().InputGlassFillOpacity &&
+        return !m_Theme.SchemeSelection() && !m_Theme.IsFlat() && m_Theme.Colors().InputGlassFillOpacity &&
                m_Theme.Colors().InputGlassStrokeOpacity && GetPropW(m_hwnd, DWM_PROP_FRAME_ALPHA);
     }
 
     COLORREF SearchFill() const
     {
-        if (m_Theme.SchemeSelection())
+        if (m_Theme.SchemeSelection() || m_Theme.IsFlat())
             return m_Theme.Colors().Card;
         return SearchOnGlass() && GetFocus() == m_Search ? m_Theme.Colors().ControlFillFocus : m_Theme.Colors().ControlFill;
     }

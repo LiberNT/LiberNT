@@ -13,7 +13,8 @@
 static HMENU s_hMenu;
 static RECT s_Window, s_Items[3];
 static UINT_PTR s_Props[5], s_Glass[6];
-static COLORREF s_Corner, s_Padding;
+static COLORREF s_Corner, s_Padding, s_Separator, s_SeparatorSide;
+static UINT_PTR s_Border;
 static POINT s_At = { 100, 100 };
 static BOOL s_Seen;
 static INT s_ArrowSize, s_ArrowPadding;
@@ -51,6 +52,15 @@ MetricsOwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
                 GetClientRect(hwndMenu, &Rect);
                 s_Corner = GetPixel(Window, 0, 0);
                 s_Padding = GetPixel(Client, Rect.right / 2, 0);
+                s_Border = (UINT_PTR)GetPropW(hwndMenu, DWM_PROP_BORDER_COLOR);
+                {
+                    RECT Line = s_Items[1];
+
+                    MapWindowPoints(NULL, hwndMenu, (POINT *)&Line, 2);
+                    s_Separator = GetPixel(Client, (Line.left + Line.right) / 2, Line.top + (Line.bottom - Line.top) / 2);
+                    s_SeparatorSide = Line.left > 0 ? GetPixel(Client, Line.left - 1, Line.top + (Line.bottom - Line.top) / 2)
+                                                    : CLR_INVALID;
+                }
                 if (s_ArrowSize)
                 {
                     RECT Item = s_Items[0];
@@ -248,7 +258,31 @@ START_TEST(LntMenuMetrics)
        2 * Inset + MulDiv(32 + 9 + 32, Dpi, 96));
     ok(s_Props[0] == (UINT_PTR)MulDiv(8, Dpi, 96), "The menu corner radius is %Iu instead of the theme's 8\n",
        s_Props[0]);
+    ok(s_Border == 0, "Without a theme border colour the menu has border colour 0x%08Ix\n", s_Border);
     CheckMenuArrow(hwnd, Dpi);
+
+    Metrics.iPadding = 5;
+    Metrics.iItemTint = 23;
+    Metrics.ulBorder = LNT_MENU_COLOR(RGB(0xCB, 0xD3, 0xDE));
+    Metrics.ulSeparator = LNT_MENU_COLOR(RGB(0xE1, 0xE7, 0xEE));
+    Metrics.ulShortcut = LNT_MENU_COLOR(RGB(0x5A, 0x61, 0x6B));
+    Metrics.ulIcon = LNT_MENU_COLOR(RGB(0, 0, 0));
+    ok(SystemParametersInfoW(SPI_SETLNTMENUMETRICS, 0, &Metrics, 0) && SystemParametersInfoW(SPI_GETLNTMENUMETRICS, 0, &Read, 0) &&
+           !memcmp(&Read, &Metrics, sizeof(Read)), "The menu colours were not kept, error %lu\n", GetLastError());
+    ok(OpenMenu(hwnd), "The menu with theme colours did not open\n");
+    ok(s_Border == (DWM_COLOR_PROP_RGB_BIT | RGB(0xCB, 0xD3, 0xDE)), "The menu asks for border colour 0x%08Ix\n", s_Border);
+    ok(s_Corner == RGB(0xCB, 0xD3, 0xDE), "The menu frame is 0x%06lx\n", (ULONG)s_Corner);
+    ok(s_Separator == RGB(0xE1, 0xE7, 0xEE), "The separator is 0x%06lx\n", (ULONG)s_Separator);
+    ok(s_SeparatorSide == GetSysColor(COLOR_MENU), "Beside its separator the menu is 0x%06lx instead of 0x%06lx\n",
+       (ULONG)s_SeparatorSide, GetSysColor(COLOR_MENU));
+    Metrics.ulBorder = RGB(1, 2, 3);
+    SetLastError(0xdeadbeef);
+    ok(!SystemParametersInfoW(SPI_SETLNTMENUMETRICS, 0, &Metrics, 0) && GetLastError() == ERROR_INVALID_PARAMETER,
+       "A colour without LNT_MENU_COLOR_SET was accepted, error %lu\n", GetLastError());
+    Metrics.iPadding = 4;
+    Metrics.iItemTint = 0;
+    Metrics.ulBorder = Metrics.ulSeparator = Metrics.ulShortcut = Metrics.ulIcon = 0;
+    ok(SystemParametersInfoW(SPI_SETLNTMENUMETRICS, 0, &Metrics, 0), "Clearing the menu colours failed, error %lu\n", GetLastError());
 
     SavedMotion = GetPropW(Desktop, DWM_PROP_MENU_TRANSITION);
     SavedCurve = GetPropW(Desktop, DWM_PROP_MENU_TRANSITION_CURVE);

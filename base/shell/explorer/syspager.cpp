@@ -337,11 +337,14 @@ class CNotifyToolbar :
     int m_VisibleButtonCount;
     BOOL m_bModern;
     BOOL m_bPanel;
+    INT m_cxGap;
     INT m_cyModern;
     UINT m_NextCommand;
     INT m_iPressed;
     POINT m_ptPressed;
     BOOL m_bDragging;
+    HWND m_hwndMenuIcon; /* the icon that got the last right click */
+    UINT m_uMenuIcon;
 
     CBalloonQueue * m_BalloonQueue;
 
@@ -370,7 +373,7 @@ public:
     LONG GetPanelRow(INT Kind);
     BOOL ForwardIconEvent(CONST TRAYICONEVENT *pEvent);
     VOID GetSystemIcons(PTRAYICONLIST pList);
-    VOID SetPanel(BOOL bPanel);
+    VOID SetPanel(BOOL bPanel, INT cxGap);
     BOOL SetPromoted(HWND hWnd, UINT uID, BOOL bPromoted);
     POINT GetIconAnchor(INT iBtn);
     LRESULT DrawModernItem(NMCUSTOMDRAW *pcd);
@@ -380,6 +383,7 @@ private:
     BOOL IsItemVisible(InternalIconData *pItem);
     VOID ApplyButtonSize();
     VOID NotifyParentRealign();
+    BOOL RightClickClosesMenu(InternalIconData *pItem);
 
 private:
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
@@ -1092,10 +1096,13 @@ CNotifyToolbar::CNotifyToolbar() :
     m_VisibleButtonCount(0),
     m_bModern(FALSE),
     m_bPanel(FALSE),
+    m_cxGap(0),
     m_cyModern(0),
     m_NextCommand(0),
     m_iPressed(-1),
     m_bDragging(FALSE),
+    m_hwndMenuIcon(NULL),
+    m_uMenuIcon(0),
     m_BalloonQueue(NULL)
 {
     m_ptPressed.x = m_ptPressed.y = 0;
@@ -1598,14 +1605,15 @@ VOID CNotifyToolbar::GetSystemIcons(PTRAYICONLIST pList)
     }
 }
 
-VOID CNotifyToolbar::SetPanel(BOOL bPanel)
+VOID CNotifyToolbar::SetPanel(BOOL bPanel, INT cxGap)
 {
     TBMETRICS tbm = { sizeof(tbm), TBMF_BUTTONSPACING };
 
-    if (bPanel == m_bPanel)
+    if (bPanel == m_bPanel && cxGap == m_cxGap)
         return;
     m_bPanel = bPanel;
-    tbm.cxButtonSpacing = bPanel ? ShellScaleForDpi(SHELL_PANEL_TRAY_GAP) : 0;
+    m_cxGap = cxGap;
+    tbm.cxButtonSpacing = cxGap;
     SetMetrics(&tbm);
     ApplyButtonSize();
     UpdateVisibility();
@@ -1636,6 +1644,9 @@ BOOL CNotifyToolbar::ForwardIconEvent(CONST TRAYICONEVENT *pEvent)
     InternalIconData *pItem;
 
     if (FindItem(pEvent->hWnd, pEvent->uID, &pItem) < 0)
+        return FALSE;
+
+    if (pEvent->uMsg == WM_RBUTTONUP && RightClickClosesMenu(pItem))
         return FALSE;
 
     if (pEvent->uMsg == WM_CONTEXTMENU || pEvent->uMsg == NIN_SELECT)
@@ -1933,6 +1944,36 @@ LRESULT CNotifyToolbar::OnMouseActivate(UINT uMsg, WPARAM wParam, LPARAM lParam,
     return 0;
 }
 
+static DWORD g_MenuClosedThread;
+static ULONGLONG g_MenuClosedTick;
+
+static VOID CALLBACK
+TrayMenuClosed(HWINEVENTHOOK Hook, DWORD Event, HWND hwnd, LONG idObject, LONG idChild, DWORD Thread, DWORD Time)
+{
+    g_MenuClosedThread = Thread;
+    g_MenuClosedTick = GetTickCount64();
+}
+
+/* The menu of an icon belongs to the program that owns the icon. A right click on the icon closes it; the program must
+   not hear of that click, or it would open the menu again. */
+BOOL CNotifyToolbar::RightClickClosesMenu(InternalIconData *pItem)
+{
+    static HWINEVENTHOOK s_Hook;
+    BOOL bCloses;
+
+    if (!pItem)
+        return FALSE;
+    if (!s_Hook)
+        s_Hook = SetWinEventHook(EVENT_SYSTEM_MENUPOPUPEND, EVENT_SYSTEM_MENUPOPUPEND, NULL, TrayMenuClosed, 0, 0,
+                                 WINEVENT_OUTOFCONTEXT);
+    bCloses = pItem->hWnd == m_hwndMenuIcon && pItem->uID == m_uMenuIcon &&
+              g_MenuClosedTick + 150 >= ShellPressTick() &&
+              g_MenuClosedThread == GetWindowThreadProcessId(pItem->hWnd, NULL);
+    m_hwndMenuIcon = bCloses ? NULL : pItem->hWnd;
+    m_uMenuIcon = pItem->uID;
+    return bCloses;
+}
+
 LRESULT CNotifyToolbar::OnMouseEvent(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
     POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
@@ -1983,6 +2024,9 @@ LRESULT CNotifyToolbar::OnMouseEvent(UINT uMsg, WPARAM wParam, LPARAM lParam, BO
             return FALSE;
         }
     }
+
+    if (uMsg == WM_RBUTTONUP && iBtn >= 0 && RightClickClosesMenu(GetItemData(iBtn)))
+        return 0;
 
     if (iBtn >= 0)
     {
@@ -2098,6 +2142,7 @@ void CNotifyToolbar::RefreshToolbarMetrics(BOOL bForceRefresh = FALSE)
         {
             TBMETRICS tbm = {sizeof(tbm)};
             tbm.dwMask = TBMF_BARPAD | TBMF_BUTTONSPACING | TBMF_PAD;
+            tbm.cxButtonSpacing = m_cxGap;
             SetMetrics(&tbm);
         }
         return;
@@ -2284,14 +2329,15 @@ void CSysPagerWnd::GetSize(IN BOOL IsHorizontal, IN PSIZE size)
     if (IsHorizontal == TNWM_MINSIZE_MODERN)
     {
         BOOL bPanel = ShellTrayOnPanel(m_hWnd);
-        INT Count;
+        INT Gap = (bPanel || ShellOnFlatBar(m_hWnd)) ? ShellScaleForDpi(SHELL_PANEL_TRAY_GAP) : 0, Count;
 
+        Toolbar.ResizeImagelist();
         Toolbar.SetModern(TRUE, size->cy);
-        Toolbar.SetPanel(bPanel);
+        Toolbar.SetPanel(bPanel, Gap);
         Count = Toolbar.GetVisibleButtonCount();
         size->cx = Count * ShellScaleForDpi(32);
-        if (bPanel && Count > 1)
-            size->cx += (Count - 1) * ShellScaleForDpi(SHELL_PANEL_TRAY_GAP);
+        if (Count > 1)
+            size->cx += (Count - 1) * Gap;
         return;
     }
     Toolbar.SetModern(FALSE, 0);

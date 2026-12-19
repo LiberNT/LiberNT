@@ -41,15 +41,20 @@ struct SM2ITEM
         Clear();
     }
 
+    VOID FreeIcons()
+    {
+        if (hSmallIcon) { DestroyIcon(hSmallIcon); hSmallIcon = NULL; }
+        if (hLargeIcon) { DestroyIcon(hLargeIcon); hLargeIcon = NULL; }
+        if (hTileIcon) { DestroyIcon(hTileIcon); hTileIcon = NULL; }
+        bSmallTried = FALSE;
+    }
+
     VOID Clear()
     {
         for (SIZE_T i = 0; i < Children.GetCount(); i++)
             delete Children[i];
         Children.SetCount(0);
-        if (hSmallIcon) { DestroyIcon(hSmallIcon); hSmallIcon = NULL; }
-        if (hLargeIcon) { DestroyIcon(hLargeIcon); hLargeIcon = NULL; }
-        if (hTileIcon) { DestroyIcon(hTileIcon); hTileIcon = NULL; }
-        bSmallTried = FALSE;
+        FreeIcons();
         bTargetTried = FALSE;
         szTargetPath.Empty();
         bExpanded = FALSE;
@@ -93,6 +98,11 @@ typedef struct _SM2_EARZU_PALETTE
     COLORREF Accent;
     COLORREF OnAccent;
     COLORREF AccentRing;
+    /* Set by the taskbar's pop-ups for a flat theme */
+    BOOL Flat;
+    COLORREF Line;
+    COLORREF Hover;
+    COLORREF Border;
 } SM2_EARZU_PALETTE;
 
 #define SM2_EARZU_FLYOUT_CURVE DWM_TRANSITION_CURVE(26, 230, 51, 255)

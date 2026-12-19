@@ -71,6 +71,8 @@ class CTrayClockWnd :
     DWORD LineSpacing;
     SIZE CurrentSize;
     BOOL m_bModern;
+    BOOL m_bFlat;
+    BOOL m_bOverBell;
     HBITMAP m_hbmShadow;
     INT m_ShadowPad;
     BOOL m_bHot;
@@ -185,6 +187,8 @@ public:
 #define TRAY_CLOCK_WND_SPACING_Y    ShellScaleForDpi(0)
 #define TRAY_CLOCK_MODERN_PAD       ShellScaleForDpi(8)
 #define TRAY_CLOCK_MODERN_BELL      ShellScaleForDpi(16)
+#define TRAY_CLOCK_FLAT_BELL        ShellScaleForDpi(SHELL_FLAT_TRAY_BUTTON)
+#define TRAY_CLOCK_FLAT_GAP         ShellScaleForDpi(SHELL_PANEL_TRAY_GAP)
 #define TRAY_CLOCK_PANEL_PAD        ShellScaleForDpi(SHELL_PANEL_TRAY_PAD)
 
 CTrayClockWnd::CTrayClockWnd() :
@@ -194,6 +198,8 @@ CTrayClockWnd::CTrayClockWnd() :
         dwFlags(0),
         LineSpacing(0),
         m_bModern(FALSE),
+        m_bFlat(FALSE),
+        m_bOverBell(FALSE),
         m_hbmShadow(NULL),
         m_ShadowPad(0),
         m_bHot(FALSE),
@@ -231,7 +237,8 @@ PULONG CTrayClockWnd::BuildTextLayer(IN const RECT *prcClient, IN ULONG Opacity,
     HDC hdcText;
     HGDIOBJ hbmOld, hFontOld;
     INT xRight = ShellTrayOnPanel(m_hWnd) ? prcClient->right - TRAY_CLOCK_PANEL_PAD
-                                          : prcClient->right - 2 * TRAY_CLOCK_MODERN_PAD - TRAY_CLOCK_MODERN_BELL;
+                 : m_bFlat ? prcClient->right - TRAY_CLOCK_FLAT_BELL - TRAY_CLOCK_FLAT_GAP - TRAY_CLOCK_MODERN_PAD
+                           : prcClient->right - 2 * TRAY_CLOCK_MODERN_PAD - TRAY_CLOCK_MODERN_BELL;
     INT y = (prcClient->bottom - CurrentSize.cy) / 2;
 
     *phbm = NULL;
@@ -452,6 +459,8 @@ WORD CTrayClockWnd::GetMinimumSize(IN BOOL Horizontal, IN OUT PSIZE pSize)
 
     if (m_bModern && ShellTrayOnPanel(m_hWnd))
         szMax.cx += 2 * TRAY_CLOCK_PANEL_PAD;
+    else if (m_bModern && m_bFlat)
+        szMax.cx += 2 * TRAY_CLOCK_MODERN_PAD + TRAY_CLOCK_FLAT_GAP + TRAY_CLOCK_FLAT_BELL;
     else if (m_bModern)
         szMax.cx += 3 * TRAY_CLOCK_MODERN_PAD + TRAY_CLOCK_MODERN_BELL;
     else
@@ -807,12 +816,28 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
     else if (m_bHot)
         iState = TRAY_PILL_HOT;
     ShellGetTrayPillRect(&rcClient, &rcPill);
-    ShellDrawTrayPill(hdcMem, &rcPill, iState);
-
     rcBell = rcPill;
-    rcBell.right = rcClient.right - TRAY_CLOCK_MODERN_PAD;
-    rcBell.left = rcBell.right - TRAY_CLOCK_MODERN_BELL;
-    if (!ShellTrayOnPanel(m_hWnd))
+    if (m_bFlat)
+    {
+        /* The time and the bell are two buttons; both show the open calendar */
+        BOOL bBoth = iState == TRAY_PILL_CHECKED;
+
+        rcBell.left = rcBell.right - TRAY_CLOCK_FLAT_BELL;
+        rcPill.right = rcBell.left - TRAY_CLOCK_FLAT_GAP;
+        ShellDrawTrayPill(hdcMem, &rcPill, (bBoth || !m_bOverBell) ? iState : 0);
+        ShellDrawTrayPill(hdcMem, &rcBell, (bBoth || m_bOverBell) ? iState : 0);
+        ShellDrawFlatTrayGlyph(hdcMem, &rcBell, TrayNotifications_GetUnread() ? L"tray-bell-unread" : L"tray-bell",
+                               TrayNotifications_GetUnread() ? L"alert_badge_20_regular" : L"alert_20_regular",
+                               ShellTrayIsLight(m_hWnd));
+        rcBell.left = rcPill.right;
+    }
+    else
+    {
+        ShellDrawTrayPill(hdcMem, &rcPill, iState);
+        rcBell.right = rcClient.right - TRAY_CLOCK_MODERN_PAD;
+        rcBell.left = rcBell.right - TRAY_CLOCK_MODERN_BELL;
+    }
+    if (!m_bFlat && !ShellTrayOnPanel(m_hWnd))
         ShellDrawTrayGlyphEx(hdcMem, &rcBell, TrayNotifications_GetUnread() ? IDI_FLU_BELLUNREAD : IDI_FLU_BELL,
                              ShellTrayIsLight(m_hWnd), ShellTrayOnWallpaper(m_hWnd));
 
@@ -822,7 +847,7 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
 
     xRight = rcBell.left - TRAY_CLOCK_MODERN_PAD;
     y = (rcClient.bottom - CurrentSize.cy) / 2;
-    if (ShellTrayOnPanel(m_hWnd))
+    if (m_bFlat || ShellTrayOnPanel(m_hWnd))
     {
         BOOL bDark = !ShellTrayOnWallpaper(m_hWnd) && ShellTrayIsLight(m_hWnd);
 
@@ -871,7 +896,7 @@ HFONT CTrayClockWnd::GetClockFont()
     {
         if (!hThemedFont)
         {
-            hThemedFont = CreateFontW(-ShellScaleForDpi(12), 0, 0, 0, FW_NORMAL,
+            hThemedFont = CreateFontW(-ShellScaleForDpi(m_bFlat ? 13 : 12), 0, 0, 0, FW_NORMAL,
                                       FALSE, FALSE, FALSE, DEFAULT_CHARSET,
                                       OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
                                       ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
@@ -935,10 +960,20 @@ LRESULT CTrayClockWnd::OnGetMinimumSize(UINT uMsg, WPARAM wParam, LPARAM lParam,
 {
     BOOL bModern = ((INT)wParam == TNWM_MINSIZE_MODERN);
 
+    BOOL bFlat = bModern && ShellOnFlatBar(m_hWnd);
+
     IsHorizontal = (wParam != 0);
-    if (bModern != m_bModern)
+    if (bModern != m_bModern || bFlat != m_bFlat)
     {
         m_bModern = bModern;
+        if (bFlat != m_bFlat)
+        {
+            m_bFlat = bFlat;
+            if (hThemedFont)
+                DeleteObject(hThemedFont);
+            hThemedFont = NULL;
+            LinesMeasured = MeasureLines();
+        }
         UpdateTooltip();
         InvalidateRect(NULL, TRUE);
     }
@@ -1076,9 +1111,19 @@ LRESULT CTrayClockWnd::OnMouseMove(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
         TrackMouseEvent(&tme);
         m_bTracking = TRUE;
     }
-    if (!m_bHot)
+    BOOL bOverBell = FALSE;
+
+    if (m_bFlat)
+    {
+        RECT rcClient;
+
+        GetClientRect(&rcClient);
+        bOverBell = GET_X_LPARAM(lParam) >= rcClient.right - TRAY_CLOCK_FLAT_BELL;
+    }
+    if (!m_bHot || bOverBell != m_bOverBell)
     {
         m_bHot = TRUE;
+        m_bOverBell = bOverBell;
         InvalidateRect(NULL, FALSE);
     }
     return 0;

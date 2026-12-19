@@ -839,8 +839,9 @@ public:
         LoadStringW(hExplorerInstance, m_Entries[i].bCapture ? IDS_PA_RECORDVIA : IDS_PA_PLAYVIA, szText, _countof(szText));
         AppendMenuW(hMenu, MF_STRING | (m_Entries[i].bDefault ? MF_CHECKED : 0), PA_MENU_DEFAULT, szText);
         ClientToScreen(hwnd, &pt);
-        if (TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, hwnd, NULL) ==
-            PA_MENU_DEFAULT)
+        MapWindowPoints(hwnd, NULL, (POINT *)&rc, 2);
+        if (LntTrackButtonMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, hwnd, NULL,
+                               &rc) == PA_MENU_DEFAULT)
         {
             MakeDefault(i);
         }
@@ -991,8 +992,9 @@ public:
         AppendMenuW(hMenu, MF_STRING | (bIn ? MF_CHECKED : 0), PA_MENU_MUTEIN, szText);
         /* TODO: "Show virtual devices": the endpoint list has no virtual devices to reveal */
         ClientToScreen(hwnd, &pt);
-        Choice = (UINT)TrackPopupMenuEx(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y,
-                                        hwnd, NULL);
+        MapWindowPoints(hwnd, NULL, (POINT *)&rcButton, 2);
+        Choice = (UINT)LntTrackButtonMenu(hMenu, TPM_LEFTALIGN | TPM_TOPALIGN | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y,
+                                          hwnd, NULL, &rcButton);
         DestroyMenu(hMenu);
         if (Choice == PA_MENU_MUTEOUT)
             MuteAll(FALSE, !bOut);
@@ -1003,8 +1005,212 @@ public:
     }
 };
 
+/* The flat panel: the volume of the default output device, then the output devices to choose from */
+class CFlatAudio : public CPlasmaAudio
+{
+public:
+    UINT FlatTitleId() override
+    {
+        return IDS_FP_VOLUME;
+    }
+
+    UINT FlatLinkId() override
+    {
+        return IDS_FP_SOUNDSETTINGS;
+    }
+
+    UINT Actions(PLASMA_APPLET_ACTION *Actions, UINT Max) override
+    {
+        return 0;
+    }
+
+    INT HeaderHeight(HDC hdc) override
+    {
+        return 0;
+    }
+
+    INT ContentHeight() override
+    {
+        return m_ContentH;
+    }
+
+    INT Default()
+    {
+        INT First = -1;
+
+        for (SIZE_T i = 0; i < m_Entries.GetCount(); i++)
+        {
+            if (m_Entries[i].bCapture)
+                continue;
+            if (m_Entries[i].bDefault)
+                return (INT)i;
+            if (First < 0)
+                First = (INT)i;
+        }
+        return First;
+    }
+
+    VOID FlatStatus(PWSTR Text, INT Length) override
+    {
+        INT i = Default();
+
+        Text[0] = 0;
+        if (i >= 0)
+            StringCchPrintfW(Text, Length, L"%d%%", m_Entries[i].Percent);
+    }
+
+    RECT FlatRect(INT Y, INT Height)
+    {
+        RECT rc = { m_rcView.left + Sc(12), m_rcView.top + Y - m_Scroll, m_rcView.right - Sc(12),
+                    m_rcView.top + Y - m_Scroll + Height };
+
+        return rc;
+    }
+
+    VOID Layout(HDC hdc, const RECT &rcHeader, const RECT &rcView, const RECT &rcFooter) override
+    {
+        INT Y = Sc(40);
+
+        m_rcView = m_rcList = rcView;
+        for (SIZE_T i = 0; i < m_Entries.GetCount(); i++)
+        {
+            if (m_Entries[i].bCapture)
+                continue;
+            m_Entries[i].Y = Y;
+            Y += Sc(44);
+        }
+        m_ContentH = Count(FALSE) ? Y : 0;
+        SetScroll(m_Scroll);
+    }
+
+    VOID Paint(HDC hdc) override
+    {
+        INT Current = Default();
+        WCHAR szText[96], szName[256];
+        HRGN hClip;
+
+        if (Current < 0)
+        {
+            LoadStringW(hExplorerInstance, IDS_PA_NODEVICES, szText, _countof(szText));
+            m_P->DrawPlaceholder(hdc, m_rcView, m_rcView.right - m_rcView.left - 4 * Sc(12), NULL, szText, NULL, NULL, NULL,
+                                 FALSE, m_F->Heading1Demi, m_F->Heading1H, m_F->Normal, m_F->NormalH, NULL);
+            return;
+        }
+        hClip = CreateRectRgnIndirect(&m_rcView);
+        ExtSelectClipRgn(hdc, hClip, RGN_AND);
+        m_P->FlatSlider(hdc, FlatRect(0, Sc(32)), m_Entries[Current].Percent, m_Entries[Current].bMute,
+                        m_Entries[Current].bMute || !m_Entries[Current].Percent ? L"speaker_mute_20_regular" :
+                                                                                  L"speaker_2_20_regular");
+        for (SIZE_T i = 0; i < m_Entries.GetCount(); i++)
+        {
+            PWSTR Detail;
+
+            if (m_Entries[i].bCapture)
+                continue;
+            /* A full name is the name of the device with that of its adapter in brackets */
+            StringCchCopyW(szName, _countof(szName), m_Entries[i].szFull);
+            Detail = StrStrW(szName, L" (");
+            if (Detail)
+            {
+                *Detail = 0;
+                Detail += 2;
+                if (Detail[0])
+                    Detail[lstrlenW(Detail) - 1] = 0;
+            }
+            m_P->FlatRow(hdc, FlatRect(m_Entries[i].Y, Sc(44)), Hot(PAH_RADIO, i), (INT)i == Current, L"panel-speaker",
+                         szName, Detail, m_F->Normal, m_F->Small);
+        }
+        SelectClipRgn(hdc, NULL);
+        DeleteObject(hClip);
+    }
+
+    VOID FlatHit(POINT pt, PAHIT *Kind, INT *Index)
+    {
+        RECT rc = FlatRect(0, Sc(32));
+
+        *Kind = PAH_NONE;
+        *Index = -1;
+        if (!PtInRect(&m_rcView, pt) || Default() < 0)
+            return;
+        if (PtInRect(&rc, pt))
+        {
+            *Kind = pt.x < rc.left + Sc(32) ? PAH_MUTE : PAH_SLIDER;
+            *Index = Default();
+            return;
+        }
+        for (SIZE_T i = 0; i < m_Entries.GetCount(); i++)
+        {
+            rc = FlatRect(m_Entries[i].Y, Sc(44));
+            if (!m_Entries[i].bCapture && PtInRect(&rc, pt))
+            {
+                *Kind = PAH_RADIO;
+                *Index = (INT)i;
+                return;
+            }
+        }
+    }
+
+    VOID MouseMove(POINT pt, BOOL bPressed) override
+    {
+        PAHIT Kind;
+        INT Index;
+
+        if (bPressed && m_PressKind == PAH_SLIDER && m_PressIndex >= 0)
+        {
+            ApplyVolume(m_PressIndex, CPlasmaPainter::FlatSliderValue(FlatRect(0, Sc(32)), pt.x));
+            return;
+        }
+        FlatHit(pt, &Kind, &Index);
+        if (Kind != m_HotKind || Index != m_HotIndex)
+        {
+            m_HotKind = Kind;
+            m_HotIndex = Index;
+            m_Host->AppletChanged(FALSE);
+        }
+    }
+
+    VOID LButtonDown(POINT pt) override
+    {
+        FlatHit(pt, &m_PressKind, &m_PressIndex);
+        m_HotKind = m_PressKind;
+        m_HotIndex = m_PressIndex;
+        if (m_PressKind == PAH_SLIDER)
+            ApplyVolume(m_PressIndex, CPlasmaPainter::FlatSliderValue(FlatRect(0, Sc(32)), pt.x));
+        m_Host->AppletChanged(FALSE);
+    }
+
+    VOID LButtonUp(POINT pt) override
+    {
+        PAHIT Kind, Pressed = m_PressKind;
+        INT Index, PressedIndex = m_PressIndex;
+
+        FlatHit(pt, &Kind, &Index);
+        m_PressKind = PAH_NONE;
+        m_PressIndex = -1;
+        if (Kind == Pressed && Index == PressedIndex && Kind == PAH_MUTE)
+            ToggleMute(Index);
+        else if (Kind == Pressed && Index == PressedIndex && Kind == PAH_RADIO && !m_Entries[Index].bDefault)
+            MakeDefault(Index);
+        m_Host->AppletChanged(FALSE);
+    }
+
+    VOID Wheel(POINT pt, INT Delta) override
+    {
+        PAHIT Kind;
+        INT Index;
+
+        FlatHit(pt, &Kind, &Index);
+        if (Kind == PAH_SLIDER || Kind == PAH_MUTE)
+            ApplyVolume(Index, m_Entries[Index].Percent + (Delta > 0 ? PA_WHEEL_STEP : -PA_WHEEL_STEP));
+        else
+            SetScroll(m_Scroll - Delta * Sc(44) / WHEEL_DELTA);
+    }
+};
+
 CPlasmaApplet *PlasmaAudio_Create(VOID)
 {
+    if (ShellThemeIsFlat())
+        return new CFlatAudio();
     /* TODO: the "Raise maximum volume" footer: endpoint volumes stop at 100 % */
     /* TODO: the microphone test page behind the "Test…" button of input devices */
     return new CPlasmaAudio();

@@ -7,6 +7,7 @@
  */
 
 #include "precomp.h"
+#include <libernt/buttonmenu.h>
 
 #include <mmddk.h>
 #include <mmreg.h>
@@ -466,9 +467,7 @@ static void _ShowContextMenu(CSysTray * pSysTray)
     SetForegroundWindow(pSysTray->GetHWnd());
     GetCursorPos(&pt);
 
-    DWORD id = TrackPopupMenuEx(hPopup, flags,
-        pt.x, pt.y,
-        pSysTray->GetHWnd(), NULL);
+    DWORD id = LntTrackButtonMenu(hPopup, flags, pt.x, pt.y, pSysTray->GetHWnd(), NULL, NULL);
 
     DestroyMenu(hPopup);
 

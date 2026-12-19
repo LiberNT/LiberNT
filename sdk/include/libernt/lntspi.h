@@ -21,6 +21,8 @@
 #define SPI_LNT_LAST            0x4CFF
 
 #define LNT_MENU_METRIC_MAX     512
+#define LNT_MENU_COLOR_SET      0x01000000u
+#define LNT_MENU_COLOR(cr)      (LNT_MENU_COLOR_SET | ((ULONG)(cr) & 0x00FFFFFFu))
 
 typedef struct _LNTMENUMETRICS
 {
@@ -33,6 +35,13 @@ typedef struct _LNTMENUMETRICS
     INT iMinWidth;
     INT iRadius;
     INT iItemRadius;
+    /* How much of the text colour the highlighted item gets, of 255; 0 keeps the system's tint */
+    INT iItemTint;
+    /* LNT_MENU_COLOR() values; 0 keeps the system's colour */
+    ULONG ulBorder;
+    ULONG ulSeparator;
+    ULONG ulShortcut;
+    ULONG ulIcon;
 } LNTMENUMETRICS, *PLNTMENUMETRICS;
 
 #define LNT_SCROLL_THUMB_MAX    256
@@ -74,12 +83,13 @@ typedef struct _LNTSHADOWLAYER
     UINT uAlpha;
 } LNTSHADOWLAYER, *PLNTSHADOWLAYER;
 
-/* Every layer 0 keeps the system window shadow */
+/* Every layer 0 keeps the system window shadow, unless bNone asks for windows without one */
 typedef struct _LNTWINDOWSHADOW
 {
     UINT cbSize;
     LNTSHADOWLAYER Active[LNT_SHADOW_LAYERS];
     LNTSHADOWLAYER Inactive[LNT_SHADOW_LAYERS];
+    BOOL bNone;
 } LNTWINDOWSHADOW, *PLNTWINDOWSHADOW;
 
 #define LNT_MENU_ARROW_MAX      48

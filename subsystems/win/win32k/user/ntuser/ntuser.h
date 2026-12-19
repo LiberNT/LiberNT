@@ -87,6 +87,7 @@ extern ATOM AtomDwmShellHold;
 extern ATOM AtomDwmAnimationScale;
 extern ATOM AtomDwmWallpaperDim;
 extern ATOM AtomDwmGlassClip;
+extern ATOM AtomDwmThemeCornerRadius;
 extern ATOM AtomDwmCloseTransition;
 extern ATOM AtomDwmCloseTransitionCurve;
 extern ATOM AtomDwmCloseTransitionProgress;

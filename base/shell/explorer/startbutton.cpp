@@ -5,13 +5,32 @@
  */
 
 #include "precomp.h"
+#include <shellframe.h>
 #include <wincodec.h>
+
+/* The logo of a theme that brings its own, the same in every state */
+static HBITMAP CreateThemeLogoBitmap(INT Size)
+{
+    HICON Icon = ShellCopyThemeIcon(L"start-logo", Size);
+    HBITMAP Bitmap;
+    void *Bits;
+
+    if (!Icon)
+        return NULL;
+    Bitmap = ShellFrame::IconColors(Icon, Size, &Bits);
+    DestroyIcon(Icon);
+    return Bitmap;
+}
 
 HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId, BOOL White)
 {
     /* Bound the destination DIB allocation. */
     if (Size <= 0 || Size > 4096)
         return NULL;
+
+    HBITMAP ThemeLogo = White ? NULL : CreateThemeLogoBitmap(Size);
+    if (ThemeLogo)
+        return ThemeLogo;
 
     HRSRC hResource = FindResourceW(hExplorerInstance, MAKEINTRESOURCEW(ResourceId), RT_RCDATA);
     if (!hResource)

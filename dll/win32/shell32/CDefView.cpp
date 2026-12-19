@@ -315,6 +315,16 @@ static inline COLORREF GetViewColor(COLORREF Clr, UINT SysFallback)
 
 static const INT HostLabelPadding = 5;
 
+enum HOST_ROWS
+{
+    HostRowsNone,
+    HostRowsPadded, /* 36 px high */
+    HostRowsFlat    /* 32 px high */
+};
+
+/* The details view of a flat theme, in 96 dpi pixels: the rows start 7 px inside the pane, a cell's text 8 px further */
+static const INT FlatRowLeft = 7, FlatRowRight = 16, FlatCellPadding = 8, FlatIconLeft = 13;
+
 static COLORREF BlendHeaderColor(COLORREF Back, COLORREF Ink, INT Alpha)
 {
     return RGB((GetRValue(Back) * (255 - Alpha) + GetRValue(Ink) * Alpha) / 255,
@@ -359,7 +369,7 @@ private:
     HFONT                     m_ListFont;
     COLORREF                  m_VisualColors[VPCF_TEXTBACKGROUND + 1];
     BOOL                      m_HeaderStyled;
-    BOOL                      m_HostRowImages;
+    HOST_ROWS                 m_HostRowImages;
     BOOL                      m_HostGrid;
     BOOL                      m_HostGridTracking;
     LPARAM                    m_HostGridHot;
@@ -531,8 +541,12 @@ public:
     void UpdateHostRows();
     void UpdateHostGrid();
     void ApplyHostColumnWidths();
+    INT FlatRowsWidth(const RECT &Client);
+    void ApplyFlatColumnWidths(INT Visible, UINT Dpi);
     COLORREF HostSecondaryText();
     BOOL HostSpecLook();
+    BOOL HostFlat();
+    COLORREF FlatSelection(COLORREF Back, BOOL Dark) { return BlendHeaderColor(Back, m_HostAccent, Dark ? 0x2B : 0x1A); }
     BOOL DrawHostThemedItem(HDC hdc, const RECT &Cell, UINT ItemState, BOOL Hot, COLORREF *Text);
     void DrawHostRowSelection(NMLVCUSTOMDRAW *pDraw);
     void DrawHostGridItem(NMLVCUSTOMDRAW *pDraw);
@@ -541,6 +555,8 @@ public:
     static LRESULT CALLBACK HostGridProc(HWND List, UINT Msg, WPARAM wParam, LPARAM lParam, UINT_PTR Id,
                                          DWORD_PTR Data);
     void PaintHostHeader(HWND Header, HDC Target);
+    void PaintFlatHeaderItem(HDC Dc, const RECT &Box, const HDITEMW &Item, BOOL First, BOOL Hot, COLORREF Hover,
+                             UINT Dpi);
     void PaintHostEmptyState(HDC Target, const RECT &Client);
     static LRESULT CALLBACK HostHeaderProc(HWND Header, UINT Msg, WPARAM wParam, LPARAM lParam, UINT_PTR Id,
                                            DWORD_PTR Data);
@@ -561,6 +577,10 @@ public:
     COLORREF                  m_HostSelectedText = CLR_INVALID;
     HFONT                     m_HostNameFont = NULL;
     INT                       m_HostSpecLook = -1;
+    INT                       m_HostFlat = -1;
+    COLORREF                  m_HostAccent = 0;
+    COLORREF                  m_HostMuted = 0;
+    COLORREF                  m_HostLine = 0;
     HFONT                     m_HostNameBase = NULL;
     void ColumnListChanged();
     SFGAOF GetItemAttributes(PCUITEMID_CHILD pidl, UINT Query);
@@ -906,7 +926,7 @@ CDefView::CDefView() :
     m_ListView(),
     m_ListFont(NULL),
     m_HeaderStyled(FALSE),
-    m_HostRowImages(FALSE),
+    m_HostRowImages(HostRowsNone),
     m_HostGrid(FALSE),
     m_HostGridTracking(FALSE),
     m_HostGridHot(0),
@@ -2091,6 +2111,8 @@ BOOL CDefView::InitList()
     }
     else if (!pColumns)
         ColumnCount = 0;
+    else if (TemplateCount == _countof(Template) && ColumnCount == TemplateCount)
+        m_TemplateColumns = !memcmp(pColumns, Template, sizeof(Template)); /* saved without widths */
     m_HostColumnWidths = m_TemplateColumns;
     LoadColumns(pColumns, ColumnCount);
     if (m_FolderSettings.ViewMode == FVM_CONTENT)
@@ -3410,7 +3432,7 @@ LRESULT CDefView::OnSysColorChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL
 
 LRESULT CDefView::OnThemeChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
-    m_HostSpecLook = -1;
+    m_HostSpecLook = m_HostFlat = -1;
     SIC_ThemeChanged();
     if (m_ListView.m_hWnd)
         m_ListView.InvalidateRect(NULL, TRUE);
@@ -5062,7 +5084,7 @@ LRESULT CDefView::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL 
     if (!m_ListView)
         return S_OK;
 
-    m_HostSpecLook = -1;
+    m_HostSpecLook = m_HostFlat = -1;
     ClearComputerTiles();
 
     if (wParam == SPI_SETWORKAREA)
@@ -5495,6 +5517,9 @@ HRESULT CDefView::SaveViewState(IStream *pStream)
     PERSISTCOLUMNS cols;
     cols.Signature = PERSISTCOLUMNS::SIG;
     cols.Count = 0;
+    /* Widths that follow the window are not the user's choice and are saved as 0, the default width */
+    const BOOL Automatic = m_HostColumnWidths && m_TemplateColumns &&
+                           Header_GetItemCount(ListView_GetHeader(m_ListView.m_hWnd)) == 4;
     LVCOLUMN lvc;
     lvc.mask = LVCF_WIDTH;
     for (UINT i = 0, j = 0; i < PERSISTCOLUMNS::MAXCOUNT && ListView_GetColumn(m_ListView, j, &lvc); ++j)
@@ -5502,7 +5527,7 @@ HRESULT CDefView::SaveViewState(IStream *pStream)
         HRESULT hr = MapListColumnToFolderColumn(j);
         if (SUCCEEDED(hr))
         {
-            cols.Columns[i] = MAKELONG(hr, lvc.cx);
+            cols.Columns[i] = MAKELONG(hr, Automatic ? 0 : lvc.cx);
             cols.Count = ++i;
         }
     }
@@ -5796,7 +5821,7 @@ void CDefView::SetViewImageList(INT slot, HIMAGELIST icons, BOOL acquired)
         SIC_ReleaseViewImageList(m_ViewImageList);
     m_ViewImageList = acquired ? icons : NULL;
     m_ViewImageListSlot = slot;
-    m_HostRowImages = FALSE;
+    m_HostRowImages = HostRowsNone;
 }
 
 HRESULT STDMETHODCALLTYPE CDefView::SetCurrentViewMode(UINT ViewMode)
@@ -6069,6 +6094,7 @@ HRESULT STDMETHODCALLTYPE CDefView::SetColor(VPCOLORFLAGS vpcf, COLORREF cr)
         return E_INVALIDARG;
 
     m_VisualColors[vpcf] = cr == CLR_DEFAULT || cr == CLR_NONE ? CLR_INVALID : cr;
+    m_HostFlat = -1;
     if (m_ListView.IsWindow())
     {
         RefreshExplorerContentAppearance();
@@ -6085,26 +6111,31 @@ void CDefView::UpdateHostRows()
 {
     const BOOL host = m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID && m_FolderSettings.ViewMode == FVM_DETAILS &&
                       !(m_FolderSettings.fFlags & FWF_DESKTOP);
-    const BOOL padded = m_ViewImageList && m_ViewImageListSlot == LVSIL_SMALL && m_HostRowImages;
+    const BOOL padded = m_ViewImageList && m_ViewImageListSlot == LVSIL_SMALL && m_HostRowImages != HostRowsNone;
+    const BOOL flat = HostFlat();
 
     if (!m_ListView.IsWindow())
         return;
-    if (host && !padded)
+    if (host && (!padded || m_HostRowImages != (flat ? HostRowsFlat : HostRowsPadded)))
     {
         const UINT dpi = GetDpiForWindow(m_ListView) ? GetDpiForWindow(m_ListView) : 96;
-        HIMAGELIST rows = SIC_AcquirePaddedViewImageList(MulDiv(54, dpi, 96), MulDiv(35, dpi, 96), MulDiv(26, dpi, 96),
-                                                         MulDiv(8, dpi, 96), MulDiv(20, dpi, 96));
+        /* A flat theme has rows of 32 with an icon of 18, the others rows of 36 with an icon of 20 */
+        HIMAGELIST rows = flat ? SIC_AcquirePaddedViewImageList(MulDiv(FlatIconLeft + 18, dpi, 96), MulDiv(32, dpi, 96) - 1,
+                                                                MulDiv(FlatIconLeft, dpi, 96), MulDiv(7, dpi, 96),
+                                                                MulDiv(18, dpi, 96))
+                               : SIC_AcquirePaddedViewImageList(MulDiv(54, dpi, 96), MulDiv(35, dpi, 96), MulDiv(26, dpi, 96),
+                                                                MulDiv(8, dpi, 96), MulDiv(20, dpi, 96));
 
         if (rows)
         {
             SetViewImageList(LVSIL_SMALL, rows, TRUE);
-            m_HostRowImages = TRUE;
+            m_HostRowImages = flat ? HostRowsFlat : HostRowsPadded;
         }
     }
     else if (!host && padded)
     {
         SetViewImageList(LVSIL_SMALL, SIC_GetImageList(SHIL_SMALL), FALSE);
-        m_HostRowImages = FALSE;
+        m_HostRowImages = HostRowsNone;
     }
 }
 
@@ -6253,7 +6284,7 @@ void CDefView::DrawHostGridItem(NMLVCUSTOMDRAW *pDraw)
     const BOOL dark = GetRValue(back) * 299 + GetGValue(back) * 587 + GetBValue(back) * 114 < 128000;
     const BOOL selected = !!(pDraw->nmcd.uItemState & CDIS_SELECTED);
     const BOOL hot = m_HostGridHot && pDraw->nmcd.lItemlParam == m_HostGridHot;
-    const BOOL spec = HostSpecLook();
+    const BOOL flat = HostFlat(), spec = HostSpecLook() || flat;
     COLORREF themedText = CLR_INVALID;
     HIMAGELIST icons = ListView_GetImageList(m_ListView, LVSIL_NORMAL);
     HDC hdc = pDraw->nmcd.hdc;
@@ -6275,7 +6306,7 @@ void CDefView::DrawHostGridItem(NMLVCUSTOMDRAW *pDraw)
     cell.bottom = cell.top + HIWORD(spacing) - MulDiv(4, dpi, 96);
     if (spec && (selected || hot))
     {
-        COLORREF fill = selected ? ShellFrame::AccentSubtle(back, dark, hot)
+        COLORREF fill = selected ? (flat ? FlatSelection(back, dark) : ShellFrame::AccentSubtle(back, dark, hot))
                                  : BlendHeaderColor(back, dark ? RGB(255, 255, 255) : RGB(0, 0, 0), dark ? 0x11 : 0x0B);
         ShellFrame::FillRoundSmooth(hdc, cell, (float)MulDiv(4, dpi, 96), fill);
     }
@@ -6331,6 +6362,9 @@ COLORREF CDefView::HostSecondaryText()
 {
     const COLORREF Back = m_VisualColors[VPCF_BACKGROUND], Text = ExplorerContentTextColor();
     const BOOL Dark = GetRValue(Back) * 299 + GetGValue(Back) * 587 + GetBValue(Back) * 114 < 128000;
+    if (HostFlat())
+        return m_HostMuted;
+
     HWND Header = ListView_GetHeader(m_ListView.m_hWnd);
     HTHEME Theme = Header ? OpenThemeData(Header, L"HEADER") : NULL;
     COLORREF Secondary = BlendHeaderColor(Back, Text, Dark ? 0xB8 : 0x9E), Themed;
@@ -6353,6 +6387,21 @@ BOOL CDefView::HostSpecLook()
         m_HostSpecLook = ShellFrame::ThemeShellColors(&Shell) && Shell.SpecSelection;
     }
     return m_HostSpecLook > 0;
+}
+
+/* A theme that insets the sidebar of File Explorer has the same flat look in its file list */
+BOOL CDefView::HostFlat()
+{
+    if (m_HostFlat < 0)
+    {
+        LNT_SHELL_COLORS Shell = {};
+
+        m_HostFlat = ShellFrame::ThemeSidebarInset() > 0 && ShellFrame::ThemeShellColors(&Shell) && !Shell.SpecSelection;
+        m_HostAccent = Shell.Accent;
+        m_HostMuted = Shell.TextSecondary;
+        m_HostLine = Shell.Divider;
+    }
+    return m_HostFlat > 0 && m_VisualColors[VPCF_BACKGROUND] != CLR_INVALID;
 }
 
 BOOL CDefView::DrawHostThemedItem(HDC hdc, const RECT &Cell, UINT ItemState, BOOL Hot, COLORREF *Text)
@@ -6391,7 +6440,15 @@ void CDefView::DrawHostRowSelection(NMLVCUSTOMDRAW *pDraw)
     ::GetClientRect(m_ListView, &Client);
     SetRect(&Row, MulDiv(16, Dpi, 96), pDraw->nmcd.rc.top, Client.right - MulDiv(2 + 14, Dpi, 96),
             pDraw->nmcd.rc.bottom);
-    if (Row.right > Row.left && HostSpecLook())
+    if (HostFlat())
+    {
+        Row.left = MulDiv(FlatRowLeft, Dpi, 96);
+        Row.right = FlatRowsWidth(Client) - MulDiv(FlatRowRight, Dpi, 96);
+    }
+    if (Row.right > Row.left && HostFlat())
+        ShellFrame::FillRoundSmooth(pDraw->nmcd.hdc, Row, (float)MulDiv(4, Dpi, 96),
+                                    FlatSelection(Back, Dark));
+    else if (Row.right > Row.left && HostSpecLook())
         ShellFrame::FillRoundSmooth(pDraw->nmcd.hdc, Row, (float)MulDiv(4, Dpi, 96),
                                     ShellFrame::AccentSubtle(Back, Dark, !!(pDraw->nmcd.uItemState & CDIS_HOT)));
     else if (Row.right > Row.left)
@@ -6415,6 +6472,12 @@ void CDefView::ApplyHostColumnWidths()
     RECT Client;
 
     ::GetClientRect(m_ListView, &Client);
+    if (HostFlat())
+    {
+        /* The thin scroll bar fits in the space at the right of the rows, so the columns stay when it comes and goes */
+        ApplyFlatColumnWidths(FlatRowsWidth(Client), Dpi);
+        return;
+    }
 
     const INT Visible = Client.right;
     const INT Stable = Visible + ((m_ListView.GetStyle() & WS_VSCROLL) ? GetSystemMetrics(SM_CXVSCROLL) : 0);
@@ -6429,6 +6492,78 @@ void CDefView::ApplyHostColumnWidths()
         if (m_ListView.GetColumnWidth(Column) != Width)
             ListView_SetColumnWidth(m_ListView.m_hWnd, Column, Width);
         Used += Width;
+    }
+}
+
+INT CDefView::FlatRowsWidth(const RECT &Client)
+{
+    return Client.right + ((m_ListView.GetStyle() & WS_VSCROLL) ? GetSystemMetrics(SM_CXVSCROLL) : 0);
+}
+
+/* The name column takes the space that is left; in a narrow window the date and type columns shrink first */
+void CDefView::ApplyFlatColumnWidths(INT Visible, UINT Dpi)
+{
+    const INT Left = MulDiv(FlatRowLeft, Dpi, 96), Shift = MulDiv(FlatCellPadding, Dpi, 96) - HostLabelPadding;
+    const INT Size = MulDiv(97, Dpi, 96), Least = MulDiv(177, Dpi, 96);
+    const INT Space = Visible - Left - MulDiv(FlatRowRight, Dpi, 96);
+    INT Date = MulDiv(238, Dpi, 96), Type = MulDiv(175, Dpi, 96);
+    INT Missing = max(0, Least + Date + Type + Size - Space), Cut;
+
+    Cut = min(Missing, Date - MulDiv(150, Dpi, 96));
+    Date -= Cut;
+    Missing -= Cut;
+    Type -= min(Missing, Type - MulDiv(100, Dpi, 96));
+
+    const INT Name = max(MulDiv(100, Dpi, 96), Space - Date - Type - Size);
+    /* The list draws a label HostLabelPadding inside its column, so each column starts a little inside its cell */
+    const INT Widths[4] = {Left + Name + Shift, Date, Type, Size - 2 * Shift};
+
+    for (INT Column = 0; Column < 4; Column++)
+    {
+        if (m_ListView.GetColumnWidth(Column) != Widths[Column])
+            ListView_SetColumnWidth(m_ListView.m_hWnd, Column, Widths[Column]);
+    }
+}
+
+void CDefView::PaintFlatHeaderItem(HDC Dc, const RECT &Box, const HDITEMW &Item, BOOL First, BOOL Hot, COLORREF Hover,
+                                   UINT Dpi)
+{
+    const INT Shift = MulDiv(FlatCellPadding, Dpi, 96) - HostLabelPadding;
+    const BOOL Right = (Item.fmt & HDF_JUSTIFYMASK) == HDF_RIGHT;
+    RECT Cell = {First ? Box.left + MulDiv(FlatRowLeft, Dpi, 96) : Box.left - Shift, Box.top,
+                 Right ? Box.right + Shift : Box.right - Shift, Box.bottom};
+    RECT Title = Cell;
+
+    if (Hot)
+    {
+        HBRUSH Brush = CreateSolidBrush(Hover);
+        FillRect(Dc, &Cell, Brush);
+        DeleteObject(Brush);
+    }
+    if (!First)
+    {
+        RECT Line = {Cell.left, Cell.top + MulDiv(8, Dpi, 96), Cell.left + max(1, MulDiv(1, Dpi, 96)),
+                     Cell.bottom - MulDiv(8, Dpi, 96)};
+        HBRUSH Brush = CreateSolidBrush(m_HostLine);
+        FillRect(Dc, &Line, Brush);
+        DeleteObject(Brush);
+    }
+    InflateRect(&Title, -MulDiv(FlatCellPadding, Dpi, 96), 0);
+    SetTextColor(Dc, m_HostMuted);
+    DrawTextW(Dc, Item.pszText, -1, &Title,
+              DT_SINGLELINE | DT_VCENTER | (Right ? DT_RIGHT : DT_LEFT) | DT_NOPREFIX | DT_END_ELLIPSIS);
+    if (Item.fmt & (HDF_SORTUP | HDF_SORTDOWN))
+    {
+        const INT Size = MulDiv(12, Dpi, 96);
+        HICON Icon = ShellFrame::CreateGlyphIcon((Item.fmt & HDF_SORTUP) ? L"chevron_up_12_regular"
+                                                                          : L"chevron_down_12_regular", Size, m_HostMuted);
+
+        if (Icon)
+        {
+            DrawIconEx(Dc, (Cell.left + Cell.right - Size) / 2, Cell.top - MulDiv(2, Dpi, 96), Icon, Size, Size, 0, NULL,
+                       DI_NORMAL);
+            DestroyIcon(Icon);
+        }
     }
 }
 
@@ -6485,6 +6620,11 @@ void CDefView::PaintHostHeader(HWND Header, HDC Target)
         if (!Header_GetItemRect(Header, Index, &Box) || !Header_GetItem(Header, Index, &Item))
             continue;
         Box.bottom = min(Box.bottom, Box.top + MulDiv(32, Dpi, 96));
+        if (HostFlat())
+        {
+            PaintFlatHeaderItem(Dc, Box, Item, Index == First, Index == m_HeaderHot, Hover, Dpi);
+            continue;
+        }
         Left = Box.left + (Index == First ? MulDiv(28, Dpi, 96) : HostLabelPadding);
         Middle = (Box.top + Box.bottom) / 2;
         Glyph = (Item.fmt & (HDF_SORTUP | HDF_SORTDOWN)) ? MulDiv(4 + 16, Dpi, 96) : 0;
@@ -6602,7 +6742,7 @@ LRESULT CALLBACK CDefView::HostHeaderProc(HWND Header, UINT Msg, WPARAM wParam, 
 
             if (Result && Layout && Layout->prc && Layout->pwpos && Layout->pwpos->cy > 0)
             {
-                const INT Height = MulDiv(32 + 6, Dpi, 96);
+                const INT Height = MulDiv(View->HostFlat() ? 32 : 32 + 6, Dpi, 96);
 
                 Layout->prc->top += Height - Layout->pwpos->cy;
                 Layout->pwpos->cy = Height;

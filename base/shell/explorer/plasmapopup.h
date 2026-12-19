@@ -8,6 +8,7 @@
 #pragma once
 
 #include <shellframe.h>
+#include <libernt/themeicons.h>
 
 class CPlasmaPainter
 {
@@ -15,9 +16,14 @@ public:
     HLNTSTYLE m_Style;
     const SHELL_THEME_ENGINE *m_Engine;
     INT m_Dpi;
+    /* A flat theme lays the pop-ups out as narrow panels with one kind of row and a wide slider */
+    BOOL m_bFlat;
+    SM2_EARZU_PALETTE m_Flat;
+    COLORREF m_FlatSelected;
 
-    CPlasmaPainter() : m_Style(NULL), m_Engine(NULL), m_Dpi(96)
+    CPlasmaPainter() : m_Style(NULL), m_Engine(NULL), m_Dpi(96), m_bFlat(FALSE), m_FlatSelected(0)
     {
+        ZeroMemory(&m_Flat, sizeof(m_Flat));
     }
 
     ~CPlasmaPainter()
@@ -55,6 +61,93 @@ public:
         return RGB((GetRValue(Over) * Alpha + GetRValue(Under) * (255 - Alpha) + 127) / 255,
                    (GetGValue(Over) * Alpha + GetGValue(Under) * (255 - Alpha) + 127) / 255,
                    (GetBValue(Over) * Alpha + GetBValue(Under) * (255 - Alpha) + 127) / 255);
+    }
+
+    VOID TakeFlatPalette()
+    {
+        LNT_SHELL_COLORS Shell;
+
+        m_bFlat = ShellThemeIsFlat();
+        if (!m_bFlat)
+            return;
+        ShellFrame::Startup();
+        TrayFlyout_GetPalette(&m_Flat);
+        m_FlatSelected = ShellFrame::ThemeShellColors(&Shell) ? Shell.Selected : m_Flat.Hover;
+    }
+
+    static VOID FlatFill(HDC hdc, const RECT &rc, INT Radius, COLORREF Fill)
+    {
+        Gdiplus::Graphics Graphics(hdc);
+        Gdiplus::GraphicsPath Path(Gdiplus::FillModeAlternate);
+        Gdiplus::SolidBrush Brush(Gdiplus::Color(255, GetRValue(Fill), GetGValue(Fill), GetBValue(Fill)));
+        INT D = 2 * Radius, Right = rc.right - D, Bottom = rc.bottom - D;
+
+        Path.AddArc((INT)rc.left, (INT)rc.top, D, D, 180.0f, 90.0f);
+        Path.AddArc(Right, (INT)rc.top, D, D, 270.0f, 90.0f);
+        Path.AddArc(Right, Bottom, D, D, 0.0f, 90.0f);
+        Path.AddArc((INT)rc.left, Bottom, D, D, 90.0f, 90.0f);
+        Path.CloseFigure();
+        Graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        Graphics.FillPath(&Brush, &Path);
+    }
+
+    static VOID FlatIcon(HDC hdc, PCWSTR Name, INT X, INT Y, INT Size)
+    {
+        HICON hIcon = ShellLoadThemeIcon(Name, Size);
+
+        if (hIcon)
+        {
+            DrawIconEx(hdc, X, Y, hIcon, Size, Size, 0, NULL, DI_NORMAL);
+            DestroyIcon(hIcon);
+        }
+    }
+
+    VOID FlatRow(HDC hdc, const RECT &rc, BOOL bHot, BOOL bSelected, PCWSTR Icon, PCWSTR Title, PCWSTR Subtitle,
+                 HFONT hTitle, HFONT hSmall) const
+    {
+        BOOL bTwo = Subtitle && Subtitle[0];
+        INT Mid = (rc.top + rc.bottom) / 2, Right = rc.right - Sc(12);
+        RECT rcText = { rc.left + Sc(44), rc.top, Right, rc.bottom };
+
+        if (bSelected || bHot)
+            FlatFill(hdc, rc, Sc(4), bSelected ? m_FlatSelected : m_Flat.Hover);
+        FlatIcon(hdc, Icon, rc.left + Sc(12), Mid - Sc(10), Sc(20));
+        if (bSelected)
+        {
+            FlatIcon(hdc, L"panel-check", Right - Sc(20), Mid - Sc(10), Sc(20));
+            rcText.right -= Sc(32);
+        }
+        if (bTwo)
+        {
+            rcText.top = Mid - Sc(18);
+            rcText.bottom = Mid + Sc(2);
+        }
+        DrawText2(hdc, Title, rcText, m_Flat.Text1, hTitle, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (bTwo)
+        {
+            rcText.top = rcText.bottom;
+            rcText.bottom += Sc(16);
+            DrawText2(hdc, Subtitle, rcText, m_Flat.Text2, hSmall, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        }
+    }
+
+    VOID FlatSlider(HDC hdc, const RECT &rc, INT Percent, BOOL bOff, PCWSTR Glyph) const
+    {
+        INT H = rc.bottom - rc.top;
+        RECT rcFill = rc;
+
+        rcFill.right = rc.left + H + MulDiv(rc.right - rc.left - H, max(0, min(Percent, 100)), 100);
+        FlatFill(hdc, rc, H / 2, m_Flat.Hover);
+        FlatFill(hdc, rcFill, H / 2, bOff ? m_Flat.Text2 : m_Flat.Accent);
+        DrawGlyph(hdc, Glyph, rc.left + Sc(7), rc.top + (H - Sc(18)) / 2, Sc(18), m_Flat.OnAccent);
+    }
+
+    static INT FlatSliderValue(const RECT &rc, INT X)
+    {
+        INT H = rc.bottom - rc.top;
+
+        return max(0, min(100, MulDiv(X - rc.left - H / 2, 100, max(1, (INT)(rc.right - rc.left) - H))));
     }
 
     BOOL FrameMargins(PCWSTR Image, PCWSTR Prefix, LNT_FRAME_MARGINS *Margins) const
@@ -506,6 +599,28 @@ public:
 
         if (prcButton)
             SetRectEmpty(prcButton);
+        if (m_bFlat)
+        {
+            SIZE Size = { 0, 0 };
+            INT TextH = WrappedHeight(hdc, hFont, Text, Width, 0, FontH);
+
+            if (hdcIcon)
+                EndLayer(hdc, hdcIcon, hbm, rc, 0);
+            if (Button)
+                Size = TextButtonSize(hdc, hFont, ButtonIcon, Button, TRUE);
+            Y = (rcView.top + rcView.bottom - TextH - (Button ? Sc(12) + Size.cy : 0)) / 2;
+            SetRect(&rc, Left, Y, Left + Width, Y + TextH);
+            DrawText2(hdc, Text, rc, m_Flat.Text2, hFont, DT_CENTER | DT_WORDBREAK | DT_EDITCONTROL);
+            if (Button)
+            {
+                SetRect(&rc, (rcView.left + rcView.right - Size.cx) / 2, rc.bottom + Sc(12),
+                        (rcView.left + rcView.right + Size.cx) / 2, rc.bottom + Sc(12) + Size.cy);
+                DrawTextButton(hdc, rc, hFont, ButtonIcon, Button, TRUE, FALSE, bButtonPressed);
+                if (prcButton)
+                    *prcButton = rc;
+            }
+            return;
+        }
         DrawIcon(hdcIcon ? hdcIcon : hdc, Icon, rc, Ink);
         if (hdcIcon)
             EndLayer(hdc, hdcIcon, hbm, rc, 191);
@@ -683,6 +798,31 @@ public:
         return 0;
     }
     virtual INT FooterHeight(HDC hdc)
+    {
+        return 0;
+    }
+    /* The flat panels: the height of the list after Layout (0 when empty, -1 for the tallest panel), the text or the
+     * switch at the right of the title, and the link at the bottom */
+    virtual INT ContentHeight()
+    {
+        return -1;
+    }
+    virtual UINT FlatTitleId()
+    {
+        return TitleId();
+    }
+    virtual VOID FlatStatus(PWSTR Text, INT Length)
+    {
+        Text[0] = 0;
+    }
+    virtual INT FlatSwitch()
+    {
+        return -1;
+    }
+    virtual VOID OnFlatSwitch()
+    {
+    }
+    virtual UINT FlatLinkId()
     {
         return 0;
     }

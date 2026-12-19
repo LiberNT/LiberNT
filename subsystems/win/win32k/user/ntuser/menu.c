@@ -2625,6 +2625,12 @@ static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc
     {
         INT y = prcItem->top + cyItem / 2;
 
+        if (Metrics->ulSeparator)
+        {
+            RECTL_vSetRect(&rc, prcItem->left, y, prcItem->right, y + 1);
+            MENU_FillColor(hdc, &rc, Metrics->ulSeparator & 0x00FFFFFFu);
+            return;
+        }
         RECTL_vSetRect(&rc, prcItem->left - MENU_PopupPadX(), y, prcItem->right + MENU_PopupPadX(), y + 1);
         MENU_FillColor(hdc, &rc, MENU_MixColor(back, text, 0x14));
         return;
@@ -2646,7 +2652,7 @@ static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc
         HGDIOBJ OldPen = NtGdiSelectPen(hdc, NtGdiGetStockObject(NULL_PEN));
         HGDIOBJ OldBrush = NtGdiSelectBrush(hdc, NtGdiGetStockObject(DC_BRUSH));
 
-        IntSetDCBrushColor(hdc, MENU_MixColor(back, text, 0x0B));
+        IntSetDCBrushColor(hdc, MENU_MixColor(back, text, Metrics->iItemTint ? min(Metrics->iItemTint, 255) : 0x0B));
         NtGdiRoundRect(hdc, prcItem->left, prcItem->top, prcItem->right + 1, prcItem->bottom + 1, Diameter, Diameter);
         NtGdiSelectBrush(hdc, OldBrush);
         NtGdiSelectPen(hdc, OldPen);
@@ -2787,6 +2793,8 @@ static VOID FASTCALL MENU_DrawThemedPopupItem(PMENU Menu, PWND WndOwner, HDC hdc
                 rc.right = lpitem->dxTab;
                 uFormat = DT_RIGHT | DT_VCENTER | DT_SINGLELINE | MENU_PrefixFormat(Menu);
             }
+            if (Metrics && Metrics->ulShortcut && !grayed)
+                IntGdiSetTextColor(hdc, Metrics->ulShortcut & 0x00FFFFFFu);
             DrawTextW(hdc, Text + i + 1, -1, &rc, uFormat);
         }
 
@@ -3791,6 +3799,9 @@ static BOOL FASTCALL MENU_ShowPopup(PWND pwndOwner, PMENU menu, UINT id, UINT fl
     UserRefObjectCo(pWnd, &Ref);
     if (MENU_LntMetrics() && MENU_LntMetrics()->iRadius > 0 && MENU_Themed(menu) && AtomDwmCornerRadius != 0)
         UserSetProp(pWnd, AtomDwmCornerRadius, (HANDLE)(ULONG_PTR)MENU_Scale(MENU_LntMetrics()->iRadius), FALSE);
+    if (MENU_LntMetrics() && MENU_LntMetrics()->ulBorder && AtomDwmBorderColor != 0)
+        UserSetProp(pWnd, AtomDwmBorderColor,
+                    (HANDLE)(ULONG_PTR)(DWM_COLOR_PROP_RGB_BIT | (MENU_LntMetrics()->ulBorder & 0x00FFFFFFu)), FALSE);
     if (MENU_LntMetrics() && MENU_Themed(menu) && !menu->hbrBack && gspv.lntmenuglass.ulGlass != 0 &&
         AtomDwmSystemBackdropType != 0 && AtomDwmBackdropRegion != 0 && AtomDwmBackdropColor != 0 &&
         AtomDwmBackdropColorization != 0 && AtomDwmBackdropOpacity != 0 && AtomDwmBackdropGlass != 0)

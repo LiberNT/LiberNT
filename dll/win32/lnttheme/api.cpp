@@ -129,6 +129,8 @@ LntThemeGetSysColors(HLNTCOLORS Colors, COLORREF *SysColors, UINT Count)
     Table[COLOR_MENUBAR] = Window[LntBackgroundNormal];
     for (UINT i = 0; i < Count; i++)
         SysColors[i] = ToColorRef(Table[i]);
+    if (Colors->MenuBackground && Count > COLOR_MENU)
+        SysColors[COLOR_MENU] = Colors->MenuBackground & 0x00FFFFFFu;
     return S_OK;
 }
 

@@ -33,6 +33,7 @@ extern void func_SettingsShadow(void);
 extern void func_ThemeChoice(void);
 extern void func_ThemeParts(void);
 extern void func_ThemePick(void);
+extern void func_ThemesPage(void);
 extern void func_ThemeSysColors(void);
 extern void func_ThemeAccent(void);
 extern void func_SystemPage(void);
@@ -71,6 +72,7 @@ const struct test winetest_testlist[] =
     { "ThemeChoice", func_ThemeChoice },
     { "ThemeParts", func_ThemeParts },
     { "ThemePick", func_ThemePick },
+    { "ThemesPage", func_ThemesPage },
     { "ThemeSysColors", func_ThemeSysColors },
     { "ThemeAccent", func_ThemeAccent },
     { "SystemPage", func_SystemPage },

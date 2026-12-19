@@ -413,6 +413,7 @@ static LONG g_shadowMarginBottom;
 static DWM_SHADOW_STYLE g_shadowStyle[2][2];
 static DWM_SHADOW_LAYER g_shadowParams[4];
 static BOOL g_shadowTheme;
+static BOOL g_shadowNone;
 static BOOL g_glassClip;
 
 static void
@@ -433,7 +434,12 @@ DwmShadowInit(HDC hdcScreen)
         return;
 
     RtlZeroMemory(Style, sizeof(Style));
-    if (!g_shadowTheme)
+    if (g_shadowNone)
+    {
+        /* The window outline still takes the pixel around the window */
+        Left = Top = Bottom = 1;
+    }
+    else if (!g_shadowTheme)
     {
         LONG wideExtent = MulDiv(DWM_SHADOW_WIDE_EXTENT_96, dpi, 96);
         LONG support = MulDiv(DWM_SHADOW_BOTTOM_MARGIN_96, dpi, 96);
@@ -486,17 +492,18 @@ DwmShadowInit(HDC hdcScreen)
 
 /* Takes the window shadow the theme published; TRUE when it changed and every shadow must be drawn again */
 static BOOL
-DwmShadowConfigure(HDC hdcScreen, const DWM_SHADOW_LAYER Params[4])
+DwmShadowConfigure(HDC hdcScreen, const DWM_SHADOW_LAYER Params[4], BOOL None)
 {
     ULONG Index;
     BOOL Theme = FALSE;
 
-    if (RtlEqualMemory(g_shadowParams, Params, sizeof(g_shadowParams)))
+    if (g_shadowNone == None && RtlEqualMemory(g_shadowParams, Params, sizeof(g_shadowParams)))
         return FALSE;
     for (Index = 0; Index < 4; ++Index)
         Theme = Theme || Params[Index].Blur != 0 || Params[Index].Alpha != 0 || Params[Index].OffsetY != 0;
     RtlCopyMemory(g_shadowParams, Params, sizeof(g_shadowParams));
     g_shadowTheme = Theme;
+    g_shadowNone = None;
     g_shadowDpi = 0;
     DwmShadowInit(hdcScreen);
     return TRUE;
@@ -740,7 +747,7 @@ DwmComposeWindowShadow(LONG scrW, LONG scrH, const DWM_WIN *w)
         w = &AnimatedWindow;
     }
 
-    if (w->cx <= 0 || w->cy <= 0 || !(w->LayerFlags & DWM_WINDOW_NC_SHADOW))
+    if (g_shadowNone || w->cx <= 0 || w->cy <= 0 || !(w->LayerFlags & DWM_WINDOW_NC_SHADOW))
         return TRUE;
 
     ownerX = (LONGLONG)w->x - g_originX;
@@ -1442,7 +1449,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         if (DwmGhostFrame(wins, &hdr->Count, hdr->CloseProgress))
             forceFull = TRUE;
         DwmRememberStack(wins, hdr->Count);
-        if (DwmShadowConfigure(hdcScreen, hdr->Shadow))
+        if (DwmShadowConfigure(hdcScreen, hdr->Shadow, hdr->ShadowNone != 0))
             forceFull = TRUE;
         if ((hdr->GlassClip != 0) != g_glassClip)
         {

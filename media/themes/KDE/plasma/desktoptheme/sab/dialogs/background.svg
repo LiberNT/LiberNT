@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="122" viewBox="0 0 400 122">
+<g id="topleft"><path d="M26,16 L10,16 A16,16 0 0 1 26,0 Z" fill="#cbd3de"/><path d="M26,16 L11,16 A15,15 0 0 1 26,1 Z" fill="#f7f9fc"/></g>
+<g id="topright"><path d="M30,16 L46,16 A16,16 0 0 0 30,0 Z" fill="#cbd3de"/><path d="M30,16 L45,16 A15,15 0 0 0 30,1 Z" fill="#f7f9fc"/></g>
+<g id="bottomleft"><path d="M26,20 L10,20 A16,16 0 0 0 26,36 Z" fill="#cbd3de"/><path d="M26,20 L11,20 A15,15 0 0 0 26,35 Z" fill="#f7f9fc"/></g>
+<g id="bottomright"><path d="M30,20 L46,20 A16,16 0 0 1 30,36 Z" fill="#cbd3de"/><path d="M30,20 L45,20 A15,15 0 0 1 30,35 Z" fill="#f7f9fc"/></g>
+<g id="top"><rect x="26" y="0" width="4" height="16" fill="#f7f9fc"/><rect x="26" y="0" width="4" height="1" fill="#cbd3de"/></g>
+<g id="bottom"><rect x="26" y="20" width="4" height="16" fill="#f7f9fc"/><rect x="26" y="35" width="4" height="1" fill="#cbd3de"/></g>
+<g id="left"><rect x="10" y="16" width="16" height="4" fill="#f7f9fc"/><rect x="10" y="16" width="1" height="4" fill="#cbd3de"/></g>
+<g id="right"><rect x="30" y="16" width="16" height="4" fill="#f7f9fc"/><rect x="45" y="16" width="1" height="4" fill="#cbd3de"/></g>
+<g id="center"><rect x="26" y="16" width="4" height="4" fill="#f7f9fc"/></g>
+<rect id="hint-top-margin" x="300" y="40" width="1" height="12" fill="none"/>
+<rect id="hint-bottom-margin" x="300" y="56" width="1" height="12" fill="none"/>
+<rect id="hint-left-margin" x="300" y="72" width="12" height="1" fill="none"/>
+<rect id="hint-right-margin" x="300" y="77" width="12" height="1" fill="none"/>
+<g id="mask-topleft"><path d="M26,98 L10,98 A16,16 0 0 1 26,82 Z" fill="#000000"/></g>
+<g id="mask-topright"><path d="M30,98 L46,98 A16,16 0 0 0 30,82 Z" fill="#000000"/></g>
+<g id="mask-bottomleft"><path d="M26,102 L10,102 A16,16 0 0 0 26,118 Z" fill="#000000"/></g>
+<g id="mask-bottomright"><path d="M30,102 L46,102 A16,16 0 0 1 30,118 Z" fill="#000000"/></g>
+<g id="mask-top"><rect x="26" y="82" width="4" height="16" fill="#000000"/></g>
+<g id="mask-bottom"><rect x="26" y="102" width="4" height="16" fill="#000000"/></g>
+<g id="mask-left"><rect x="10" y="98" width="16" height="4" fill="#000000"/></g>
+<g id="mask-right"><rect x="30" y="98" width="16" height="4" fill="#000000"/></g>
+<g id="mask-center"><rect x="26" y="98" width="4" height="4" fill="#000000"/></g>
+</svg>

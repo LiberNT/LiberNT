@@ -269,9 +269,9 @@ HRESULT STDMETHODCALLTYPE CExtractIcon::Extract(
     {
         UINT cxLarge = LOWORD(nIconSize), cxSmall = HIWORD(nIconSize);
 
-        if (phiconLarge)
+        if (phiconLarge && !(*phiconLarge = SHELL32_LoadThemeIcon(pszFile, nIconIndex, cxLarge)))
             PrivateExtractIconsW(pszFile, nIconIndex, cxLarge, cxLarge, phiconLarge, NULL, 1, LR_COPYFROMRESOURCE);
-        if (phiconSmall)
+        if (phiconSmall && !(*phiconSmall = SHELL32_LoadThemeIcon(pszFile, nIconIndex, cxSmall)))
             PrivateExtractIconsW(pszFile, nIconIndex, cxSmall, cxSmall, phiconSmall, NULL, 1, LR_COPYFROMRESOURCE);
     }
 

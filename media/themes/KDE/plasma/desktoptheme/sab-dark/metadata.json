@@ -1,0 +1,16 @@
+{
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "The LiberNT Project"
+            }
+        ],
+        "Category": "",
+        "Description": "Flat surfaces, thin outlines and no shadows",
+        "Id": "sab-dark",
+        "License": "GPL-2.0-or-later",
+        "Name": "Sab Dark",
+        "Version": "1.0"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
