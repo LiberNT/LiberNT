@@ -53,18 +53,22 @@ static int scale_overflowed(double value, int scale, double result, double maxim
 /* The overflow result is built from its bits: INFINITY is computed at run time and rounds to the largest finite value toward zero */
 static double scale_overflow_result(double value)
 {
-    uint64_t bits = value < 0.0 ? 0xfff0000000000000ULL : 0x7ff0000000000000ULL;
+    uint64_t bits;
     double result;
 
+    memcpy(&bits, &value, sizeof(bits));
+    bits = (bits & 0x8000000000000000ULL) | 0x7ff0000000000000ULL;
     memcpy(&result, &bits, sizeof(result));
     return result;
 }
 
 static float scale_overflow_resultf(float value)
 {
-    uint32_t bits = value < 0.0f ? 0xff800000U : 0x7f800000U;
+    uint32_t bits;
     float result;
 
+    memcpy(&bits, &value, sizeof(bits));
+    bits = (bits & 0x80000000U) | 0x7f800000U;
     memcpy(&result, &bits, sizeof(result));
     return result;
 }
@@ -124,6 +128,7 @@ float __cdecl ucrt_scalbnf(float value, int scale)
     return result;
 }
 
+#ifndef UCRT_X87_MATH
 static double scalb_truncated_subnormal(double value, long scale)
 {
     uint64_t bits;
@@ -146,66 +151,167 @@ static double scalb_truncated_subnormal(double value, long scale)
     memcpy(&value, &bits, sizeof(value));
     return value;
 }
-
-static float scalb_truncated_subnormalf(float value, long scale)
-{
-    uint32_t bits;
-    uint32_t significand;
-    int64_t shift;
-    uint32_t units;
-
-    memcpy(&bits, &value, sizeof(bits));
-    if ((bits & 0x7f800000U) == 0)
-        units = 0;
-    else
-    {
-        significand = (bits & 0x007fffffU) | 0x00800000U;
-        shift = 1 - (int64_t)((bits >> 23) & 0xff) - scale;
-        if (shift <= 0)
-            return scalbnf(value, scale);
-        units = shift >= 32 ? 0 : significand >> shift;
-    }
-    bits = (bits & 0x80000000U) | units;
-    memcpy(&value, &bits, sizeof(value));
-    return value;
-}
+#endif
 
 double __cdecl _scalb(double value, long scale)
 {
-    fenv_t env;
     double result;
+#ifndef UCRT_X87_MATH
+    fenv_t env;
 
     fegetenv(&env);
+#endif
     result = scalbn(value, scale);
     if (scale_overflowed(value, scale, result, DBL_MAX, DBL_MAX_EXP))
     {
         errno = ERANGE;
         return scale_overflow_result(value);
     }
+#ifdef UCRT_X87_MATH
+    /* 32-bit Windows 11 behavior measured in math_edge: whenever the result of
+       scaling a finite nonzero input lands in the subnormal range or on zero,
+       _scalb reports underflow and inexact even when the scaled result is
+       exact and even when scaling up (scalb(denormal, 0) and
+       scalb(denormal, 1) included). The denormal status bit is raised by the
+       hardware because the computation itself consumes or produces the
+       subnormal. */
+    if (value != 0.0 && _finite(value) && fabs(result) < DBL_MIN)
+        (void)feraiseexcept(FE_UNDERFLOW | FE_INEXACT);
+    return result;
+#else
     if (scale < 0 && value != 0.0 && _finite(value) && fabs(result) < DBL_MIN)
         result = scalb_truncated_subnormal(value, scale);
     fesetenv(&env);
     return result;
+#endif
+}
+
+static void RaiseFloatOverflow(void)
+{
+    volatile float maximum = FLT_MAX;
+    volatile float two = 2.0f;
+    volatile float overflow = maximum * two;
+
+    (void)overflow;
+}
+
+static void RaiseFloatInexact(void)
+{
+    volatile float one = 1.0f;
+    volatile float three = 3.0f;
+    volatile float inexact = one / three;
+
+    (void)inexact;
 }
 
 float __cdecl _scalbf(float value, long scale)
 {
-    fenv_t env;
-    float result;
+    uint32_t bits;
+    uint32_t sign;
+    uint32_t exponent;
+    uint32_t mantissa;
+    int64_t scaled_exponent;
 
-    fegetenv(&env);
-    if (_isnan(value))
-        errno = EDOM;
-    result = scalbnf(value, scale);
-    if (scale_overflowed(value, scale, result, FLT_MAX, FLT_MAX_EXP))
+    memcpy(&bits, &value, sizeof(bits));
+    sign = bits & 0x80000000U;
+    exponent = (bits >> 23) & 0xffU;
+    mantissa = bits & 0x007fffffU;
+
+    if (exponent == 0xffU)
     {
+        if (mantissa != 0)
+        {
+            uint32_t quieted_bits = bits | 0x00400000U;
+            float quieted;
+
+            errno = EDOM;
+            if (scale < 0)
+                RaiseFloatInexact();
+            memcpy(&quieted, &quieted_bits, sizeof(quieted));
+            return quieted;
+        }
+        return value;
+    }
+
+    if ((bits & 0x7fffffffU) == 0 || scale == 0)
+        return value;
+
+    if (exponent == 0 && scale > 0)
+    {
+        unsigned int leading_bit = 0;
+        uint32_t remaining = mantissa;
+        int64_t result_exponent;
+
+        while (remaining >>= 1)
+            leading_bit++;
+        result_exponent = (int64_t)leading_bit - 149 + scale;
+        if (result_exponent > 127)
+        {
+            RaiseFloatOverflow();
+            errno = ERANGE;
+            return scale_overflow_resultf(value);
+        }
+        if (result_exponent >= -126)
+        {
+            unsigned int shift = 23 - leading_bit;
+            uint32_t significand = mantissa << shift;
+            uint32_t result_bits = sign | ((uint32_t)(result_exponent + 127) << 23) |
+                                   (significand & 0x007fffffU);
+            float result;
+
+            memcpy(&result, &result_bits, sizeof(result));
+            return result;
+        }
+        else
+        {
+            uint32_t result_bits = sign | (mantissa << scale);
+            float result;
+
+            memcpy(&result, &result_bits, sizeof(result));
+            return result;
+        }
+    }
+
+    scaled_exponent = (int64_t)exponent + scale;
+    if (scaled_exponent >= 0xff)
+    {
+        RaiseFloatOverflow();
         errno = ERANGE;
         return scale_overflow_resultf(value);
     }
-    if (scale < 0 && value != 0.0f && _finite(value) && fabsf(result) < FLT_MIN)
-        result = scalb_truncated_subnormalf(value, scale);
-    fesetenv(&env);
-    return result;
+    if (scaled_exponent == 0)
+    {
+        uint32_t result_bits = sign | mantissa;
+        float result;
+
+        memcpy(&result, &result_bits, sizeof(result));
+        return result;
+    }
+    if (scaled_exponent < 0)
+    {
+        int64_t shift = 1 - scaled_exponent;
+        uint32_t significand = mantissa;
+        uint32_t result_bits;
+        float result;
+
+        if (exponent != 0)
+            significand |= 0x00800000U;
+        if (shift < 24)
+            significand >>= shift;
+        else
+            significand = 0;
+        result_bits = sign | significand;
+        memcpy(&result, &result_bits, sizeof(result));
+        return result;
+    }
+    else
+    {
+        uint32_t result_bits = sign | ((uint32_t)scaled_exponent << 23) | mantissa;
+        float result;
+
+        memcpy(&result, &result_bits, sizeof(result));
+        return result;
+    }
 }
 
 static void RaiseIntegerRoundingDomain(void)

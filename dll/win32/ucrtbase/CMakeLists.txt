@@ -59,6 +59,13 @@ set_source_files_properties(${REACTOS_SOURCE_DIR}/sdk/lib/crt/math/remainderf.c
     PROPERTIES COMPILE_DEFINITIONS "REMAINDERF_DOMAIN_NAN=${remainderf_domain_nan}")
 
 set_source_files_properties(complex.c PROPERTIES COMPILE_OPTIONS "-fno-builtin")
+
+# The 32-bit Windows ucrtbase computes _scalb through x87-flavored semantics
+# (correctly rounded subnormals, merged underflow/inexact flags); amd64
+# truncates and reports nothing. Select the behavior in the shared implementation.
+if(ARCH STREQUAL "i386")
+    set_source_files_properties(stubs.c PROPERTIES COMPILE_DEFINITIONS UCRT_X87_MATH=1)
+endif()
 if(ARCH STREQUAL "amd64")
     target_sources(ucrtbase PRIVATE
         amd64/fabs.c
