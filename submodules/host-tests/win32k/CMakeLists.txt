@@ -21,3 +21,24 @@ target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
 target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
 set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+
+set(WIN32K_DIR ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k)
+set(WIN32K_MODE_OPTIONS -std=gnu99 -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable
+    -Wno-unused-local-typedefs -fsanitize=address,undefined)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/failed_mode_registry_code.h SOURCE ${WIN32K_DIR}/user/ntuser/display.c
+    FUNCTIONS IntStoreDisplaySettings? IntChangeDisplaySettings UserChangeDisplaySettings)
+add_executable(win32k_failed_mode_registry t_failed_mode_registry.c ${CMAKE_CURRENT_BINARY_DIR}/failed_mode_registry_code.h)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/display_settings_writer_code.h SOURCE ${WIN32K_DIR}/user/ntuser/display.c
+    FUNCTIONS RegWriteDisplaySettings)
+add_executable(win32k_display_settings_writer t_display_settings_writer.c
+    ${CMAKE_CURRENT_BINARY_DIR}/display_settings_writer_code.h)
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/stored_mode_fallback_code.h SOURCE ${WIN32K_DIR}/gdi/eng/mdevobj.c
+    FUNCTIONS MDEVOBJ_CreateFallbackPdev? MDEVOBJ_Create)
+add_executable(win32k_stored_mode_fallback t_stored_mode_fallback.c ${CMAKE_CURRENT_BINARY_DIR}/stored_mode_fallback_code.h)
+foreach(Test failed_mode_registry display_settings_writer stored_mode_fallback)
+    target_compile_options(win32k_${Test} PRIVATE ${WIN32K_MODE_OPTIONS})
+    target_link_options(win32k_${Test} PRIVATE -fsanitize=address,undefined)
+    target_include_directories(win32k_${Test} PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME win32k.${Test} COMMAND win32k_${Test})
+endforeach()
