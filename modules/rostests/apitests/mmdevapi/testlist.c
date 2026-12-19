@@ -27,6 +27,7 @@ extern void func_sandboxfirst(void);
 extern void func_sandboxvolume(void);
 extern void func_sessionapi(void);
 extern void func_sessioncrossproc(void);
+extern void func_sessionpersist(void);
 extern void func_sessionregistry(void);
 extern void func_sessionpublic(void);
 extern void func_sharedtiming(void);
@@ -58,6 +59,7 @@ const struct test winetest_testlist[] =
     { "sandboxvolume", func_sandboxvolume },
     { "sessionapi", func_sessionapi },
     { "sessioncrossproc", func_sessioncrossproc },
+    { "sessionpersist", func_sessionpersist },
     { "sessionregistry", func_sessionregistry },
     { "sessionpublic", func_sessionpublic },
     { "sharedtiming", func_sharedtiming },
