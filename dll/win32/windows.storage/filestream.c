@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT Windows.Storage
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Random access streams over files and COM streams, and COM streams over them
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */

@@ -6,7 +6,9 @@
  */
 
 #include <apitest.h>
+#include <winsock2.h>
 #include <windows.h>
+#include <iphlpapi.h>
 #include <shlwapi.h>
 #include <commctrl.h>
 #include <dwmapi.h>
@@ -1085,6 +1087,178 @@ Done:
 }
 
 static VOID
+CheckNeutralText(HWND Window, PCSTR Name, LONG Left, LONG Top, LONG Right, LONG Bottom)
+{
+    HDC Dc = GetDC(Window);
+    LONG Tinted = 0, Light = 0, Dark = 255;
+
+    for (LONG Y = Top; Y < Bottom; Y++)
+    {
+        for (LONG X = Left; X < Right; X++)
+        {
+            COLORREF Color = GetPixel(Dc, X, Y);
+            LONG Red = GetRValue(Color), Green = GetGValue(Color), Blue = GetBValue(Color);
+
+            Tinted += Color == CLR_INVALID || max(Red, max(Green, Blue)) - min(Red, min(Green, Blue)) > 1;
+            Light = max(Light, Green);
+            Dark = min(Dark, Green);
+        }
+    }
+    ReleaseDC(Window, Dc);
+    ok(Light - Dark > 64 && !Tinted, "The %s spans %ld to %ld with %ld tinted pixels\n", Name, Dark, Light, Tinted);
+}
+
+static PBYTE
+TextBitmap(HDC *Dc, HBITMAP *Bitmap, HGDIOBJ *Old, LONG Width, LONG Height)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    PVOID Bits = NULL;
+
+    *Dc = CreateCompatibleDC(NULL);
+    *Bitmap = CreateDIBSection(*Dc, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
+    *Old = SelectObject(*Dc, *Bitmap);
+    return Bits;
+}
+
+static LONG
+NeutralAt(const BYTE *Bits, LONG Width, LONG Height, LONG X, LONG Y, COLORREF Back)
+{
+    const BYTE *Pixel;
+
+    if (X < 0 || Y < 0 || X >= Width || Y >= Height)
+        return GetGValue(Back);
+    Pixel = Bits + ((SIZE_T)Y * Width + X) * 4;
+    return (Pixel[0] + Pixel[1] + Pixel[2] + 1) / 3;
+}
+
+static BOOL
+InkBox(const BYTE *Bits, LONG Width, LONG Height, LONG Top, LONG Bottom, COLORREF Back, RECT *Box)
+{
+    SetRect(Box, Width, Bottom, -1, -1);
+    for (LONG Y = Top; Y < Bottom; Y++)
+    {
+        for (LONG X = 0; X < Width; X++)
+        {
+            if (labs(NeutralAt(Bits, Width, Height, X, Y, Back) - GetGValue(Back)) <= 1)
+                continue;
+            Box->left = min(Box->left, X);
+            Box->top = min(Box->top, Y);
+            Box->right = max(Box->right, X + 1);
+            Box->bottom = max(Box->bottom, Y + 1);
+        }
+    }
+    return Box->right > Box->left;
+}
+
+static LONG
+TextMismatch(const BYTE *Seen, LONG Top, LONG Bottom, const BYTE *Drawn, LONG ShiftX, LONG ShiftY, LONG Width,
+             LONG Height, COLORREF Back)
+{
+    LONG Mismatch = 0;
+
+    for (LONG Y = Top; Y < Bottom; Y++)
+    {
+        for (LONG X = 0; X < Width; X++)
+        {
+            const BYTE *Pixel = Seen + ((SIZE_T)Y * Width + X) * 4;
+            LONG Mean = NeutralAt(Drawn, Width, Height, X - ShiftX, Y - ShiftY, Back);
+
+            Mismatch += labs(Pixel[0] - Mean) > 1 || labs(Pixel[1] - Mean) > 1 || labs(Pixel[2] - Mean) > 1;
+        }
+    }
+    return Mismatch;
+}
+
+static VOID
+CheckClearTypeTitle(HWND Row, UINT Dpi, LONG Left, LONG Right, LONG Height, COLORREF Back)
+{
+    static const BYTE Qualities[] = { CLEARTYPE_QUALITY, ANTIALIASED_QUALITY };
+    WCHAR Title[128] = L"";
+    LONG Width = Right - Left, Top = -1, Bottom = -1, Best[2] = { MAXLONG, MAXLONG };
+    HDC Window, Shot, Plain;
+    HBITMAP ShotMap, PlainMap;
+    HGDIOBJ OldShot, OldPlain;
+    PBYTE Seen, Drawn;
+    RECT Shown;
+
+    GetWindowTextW(Row, Title, _countof(Title));
+    Seen = TextBitmap(&Shot, &ShotMap, &OldShot, Width, Height);
+    Drawn = TextBitmap(&Plain, &PlainMap, &OldPlain, Width, Height);
+    if (!Seen || !Drawn || !Title[0])
+    {
+        ok(FALSE, "The row title '%ls' could not be compared with GDI text\n", Title);
+        goto Done;
+    }
+    Window = GetDC(Row);
+    BitBlt(Shot, 0, 0, Width, Height, Window, Left, 0, SRCCOPY);
+    ReleaseDC(Row, Window);
+    GdiFlush();
+    for (LONG Y = DIP(4); Y < Height - DIP(4) && Bottom < 0; Y++)
+    {
+        RECT Line;
+
+        if (InkBox(Seen, Width, Height, Y, Y + 1, Back, &Line))
+            Top = Top < 0 ? Y : Top;
+        else if (Top >= 0)
+            Bottom = Y;
+    }
+    if (Bottom < 0 || !InkBox(Seen, Width, Height, Top, Bottom, Back, &Shown))
+    {
+        ok(FALSE, "The row title '%ls' has no line of its own above the description\n", Title);
+        goto Done;
+    }
+    for (UINT q = 0; q < _countof(Qualities); q++)
+    {
+        HFONT Font = CreateFontW(-DIP(14), 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                 CLIP_DEFAULT_PRECIS, Qualities[q], DEFAULT_PITCH | FF_SWISS, L"Segoe UI Variable Text");
+        HGDIOBJ OldFont = SelectObject(Plain, Font);
+        HBRUSH Brush = CreateSolidBrush(Back);
+
+        SetBkMode(Plain, TRANSPARENT);
+        for (LONG Grey = 0; Grey < 128 && Best[q]; Grey++)
+        {
+            RECT Fill = { 0, 0, Width, Height }, Expected;
+
+            FillRect(Plain, &Fill, Brush);
+            SetTextColor(Plain, RGB(Grey, Grey, Grey));
+            DrawTextW(Plain, Title, -1, &Fill, DT_SINGLELINE | DT_LEFT | DT_TOP | DT_NOPREFIX);
+            GdiFlush();
+            if (!InkBox(Drawn, Width, Height, 0, Height, Back, &Expected))
+                continue;
+            for (LONG Shift = 0; Shift < 9; Shift++)
+                Best[q] = min(Best[q], TextMismatch(Seen, Top, Bottom, Drawn, Shown.left - Expected.left + Shift % 3 - 1,
+                                                    Shown.top - Expected.top + Shift / 3 - 1, Width, Height, Back));
+        }
+        DeleteObject(Brush);
+        SelectObject(Plain, OldFont);
+        DeleteObject(Font);
+    }
+    ok(Best[0] == 0, "The row title '%ls' differs in %ld pixels from the neutral grey of ClearType text, and in %ld "
+       "from grayscale text\n", Title, Best[0], Best[1]);
+Done:
+    SelectObject(Shot, OldShot);
+    DeleteObject(ShotMap);
+    DeleteDC(Shot);
+    SelectObject(Plain, OldPlain);
+    DeleteObject(PlainMap);
+    DeleteDC(Plain);
+}
+
+static VOID
+TestNetworkText(VOID)
+{
+    SETTINGS Settings;
+
+    if (OpenSettings(L"ms-settings:network", &Settings) && Settings.Window)
+    {
+        UINT Dpi = Settings.Dpi;
+
+        CheckNeutralText(Settings.Window, "Network title", Settings.Left, DIP(52), Settings.Left + DIP(120), DIP(86));
+    }
+    CloseSettings(&Settings);
+}
+
+static VOID
 TestSystemRows(VOID)
 {
     SETTINGS Settings;
@@ -1154,6 +1328,8 @@ TestSystemRows(VOID)
         ok(!ColumnsInked(First, DIP(37), DIP(52), DIP(12), Height - DIP(12), Back),
            "The row draws between its icon and its text\n");
         ok(ColumnsInked(First, DIP(52), DIP(60), DIP(12), Height - DIP(12), Back), "The row text does not start at 52\n");
+        CheckNeutralText(First, "System row", DIP(52), DIP(12), DIP(112), Height - DIP(12));
+        CheckClearTypeTitle(First, Dpi, DIP(52), Width - DIP(40), Height, Back);
         ok(ColumnsInked(First, Width - DIP(32), Width - DIP(16), DIP(12), Height - DIP(12), Back),
            "The navigation row has no chevron before its 16 pixel padding\n");
         ok(!ColumnsInked(First, Width - DIP(16), Width - 2, DIP(12), Height - DIP(12), Back),
@@ -1568,6 +1744,9 @@ START_TEST(SettingsRows)
     TestWrappedDetail();
     TestContentGutter();
     TestWrappedTitle();
+    SetMode(L"AppsUseLightTheme", 0);
+    SetMode(L"SystemUsesLightTheme", 0);
+    TestNetworkText();
     SetMode(L"AppsUseLightTheme", Apps);
     SetMode(L"SystemUsesLightTheme", System);
     EndBuiltinTheme(Global);
@@ -1810,4 +1989,101 @@ START_TEST(SettingsNavSelection)
     CheckNavSelection(L"org.kde.oxygen", TRUE, FALSE);
     CheckNavSelection(L"org.libernt.earzu", FALSE, FALSE);
     CheckNavSelection(L"org.libernt.earzudark", FALSE, FALSE);
+}
+
+typedef ULONG (WINAPI *PFN_GET_ADAPTERS_ADDRESSES)(ULONG, ULONG, PVOID, PIP_ADAPTER_ADDRESSES, PULONG);
+
+typedef struct _ADAPTER_ROW
+{
+    PCWSTR Name;
+    WCHAR Address[16];
+    WCHAR Gateway[16];
+    HWND Row;
+} ADAPTER_ROW;
+
+static BOOL
+Ipv4Text(const SOCKET_ADDRESS *Address, PWSTR Text)
+{
+    const BYTE *Bytes;
+
+    if (!Address->lpSockaddr || Address->lpSockaddr->sa_family != AF_INET)
+        return FALSE;
+    Bytes = (const BYTE *)&((const SOCKADDR_IN *)Address->lpSockaddr)->sin_addr;
+    wsprintfW(Text, L"%u.%u.%u.%u", Bytes[0], Bytes[1], Bytes[2], Bytes[3]);
+    return TRUE;
+}
+
+static BOOL CALLBACK
+FindAdapterRow(HWND Window, LPARAM Param)
+{
+    ADAPTER_ROW *Adapter = (ADAPTER_ROW *)Param;
+    WCHAR Class[32], Text[512];
+
+    if (GetClassNameW(Window, Class, _countof(Class)) && !lstrcmpiW(Class, L"Button") &&
+        GetWindowTextW(Window, Text, _countof(Text)) && !StrCmpNW(Text, Adapter->Name, lstrlenW(Adapter->Name)) &&
+        StrStrW(Text, Adapter->Address) && StrStrW(Text, Adapter->Gateway))
+    {
+        Adapter->Row = Window;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+START_TEST(SettingsNetwork)
+{
+    const ULONG Flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
+    HMODULE IpHelper = LoadLibraryW(L"iphlpapi.dll");
+    PFN_GET_ADAPTERS_ADDRESSES pGetAdaptersAddresses =
+        IpHelper ? (PFN_GET_ADAPTERS_ADDRESSES)GetProcAddress(IpHelper, "GetAdaptersAddresses") : NULL;
+    ULONG Size = 0, Result;
+    PIP_ADAPTER_ADDRESSES Table = NULL, Entry;
+    ADAPTER_ROW Adapter = { NULL };
+    SETTINGS Settings;
+
+    ok(pGetAdaptersAddresses != NULL, "GetAdaptersAddresses is missing\n");
+    if (!pGetAdaptersAddresses)
+        return;
+    Result = pGetAdaptersAddresses(AF_UNSPEC, Flags, NULL, NULL, &Size);
+    ok(Result == ERROR_BUFFER_OVERFLOW, "GetAdaptersAddresses returned %lu for its size\n", Result);
+    if (Result == ERROR_BUFFER_OVERFLOW)
+        Table = (PIP_ADAPTER_ADDRESSES)HeapAlloc(GetProcessHeap(), 0, Size);
+    Result = Table ? pGetAdaptersAddresses(AF_UNSPEC, Flags, NULL, Table, &Size) : ERROR_NOT_ENOUGH_MEMORY;
+    ok(Result == ERROR_SUCCESS, "GetAdaptersAddresses returned %lu\n", Result);
+    for (Entry = Result == ERROR_SUCCESS ? Table : NULL; Entry && !Adapter.Name; Entry = Entry->Next)
+    {
+        PIP_ADAPTER_UNICAST_ADDRESS Unicast;
+        PIP_ADAPTER_GATEWAY_ADDRESS Gateway;
+
+        if (Entry->IfType == IF_TYPE_SOFTWARE_LOOPBACK || Entry->IfType == IF_TYPE_TUNNEL ||
+            Entry->OperStatus != IfOperStatusUp || !Entry->FriendlyName || !Entry->FriendlyName[0])
+            continue;
+        for (Unicast = Entry->FirstUnicastAddress; Unicast; Unicast = Unicast->Next)
+        {
+            if (Ipv4Text(&Unicast->Address, Adapter.Address))
+                break;
+        }
+        for (Gateway = Entry->FirstGatewayAddress; Gateway; Gateway = Gateway->Next)
+        {
+            if (Ipv4Text(&Gateway->Address, Adapter.Gateway))
+                break;
+        }
+        if (Unicast && Gateway)
+            Adapter.Name = Entry->FriendlyName;
+    }
+    if (!Adapter.Name)
+    {
+        skip("No connected adapter has an IPv4 address and an IPv4 gateway\n");
+        HeapFree(GetProcessHeap(), 0, Table);
+        FreeLibrary(IpHelper);
+        return;
+    }
+    if (OpenSettings(L"ms-settings:network", &Settings) && Settings.Window)
+    {
+        EnumChildWindows(Settings.Window, FindAdapterRow, (LPARAM)&Adapter);
+        ok(Adapter.Row != NULL, "The Network page has no row for %ls with %ls through gateway %ls\n", Adapter.Name,
+           Adapter.Address, Adapter.Gateway);
+    }
+    CloseSettings(&Settings);
+    HeapFree(GetProcessHeap(), 0, Table);
+    FreeLibrary(IpHelper);
 }

@@ -51,6 +51,7 @@ list(APPEND OOBE_SOURCE
     apps.c
     frame.c
     langpage.c
+    license.c
     oobe.c
     libernt.h)
 

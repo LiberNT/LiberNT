@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
- * PURPOSE:     Tests what composition surfaces keep over partial updates and a new size
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Tests what composition surfaces keep over partial updates and a new size, and drawing on them with GDI
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -227,6 +227,78 @@ static void Test_Resize(void *Surface)
     Check("a smaller size", 2, 3);
 }
 
+/* The title bar of the Windows App SDK is drawn this way */
+static HRESULT FillWithGdi(void *Surface, int X, int Y, int Width, int Height, DWORD Color)
+{
+    RECT Rect = { X, Y, X + Width, Y + Height };
+    BITMAPINFO Info = { { sizeof(Info.bmiHeader), Width, -Height, 1, 32, BI_RGB } };
+    static DWORD Pixels[CELL * CELL];
+    IDXGISurface1 *Dxgi;
+    HRESULT hr, hrEnd;
+    HDC Dc = NULL;
+    POINT Offset;
+    int i;
+
+    for (i = 0; i < Width * Height; i++)
+        Pixels[i] = 0xff000000 | Color;
+    hr = CALL(Surface, SurfaceBeginDraw, &Rect, &IID_IDXGISurface1, &Dxgi, &Offset);
+    ok(hr == S_OK, "got 0x%08lx\n", hr);
+    if (FAILED(hr))
+        return hr;
+    hr = IDXGISurface1_GetDC(Dxgi, FALSE, &Dc);
+    if (SUCCEEDED(hr))
+    {
+        ok(Dc != NULL, "no DC\n");
+        i = SetDIBitsToDevice(Dc, Offset.x, Offset.y, Width, Height, 0, 0, 0, Height, Pixels, &Info, DIB_RGB_COLORS);
+        ok(i == Height, "got %d\n", i);
+        hr = IDXGISurface1_ReleaseDC(Dxgi, NULL);
+        ok(hr == S_OK, "got 0x%08lx\n", hr);
+    }
+    IDXGISurface1_Release(Dxgi);
+    hrEnd = CALL(Surface, SurfaceEndDraw);
+    ok(hrEnd == S_OK, "got 0x%08lx\n", hrEnd);
+    return hr;
+}
+
+static void Test_Gdi(void *Surface)
+{
+    static const struct
+    {
+        DXGI_FORMAT Format;
+        HRESULT Result;
+    } Formats[] =
+    {
+        { DXGI_FORMAT_B8G8R8A8_UNORM, S_OK },
+        { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_ERROR_INVALID_CALL },
+        { DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_ERROR_INVALID_CALL },
+    };
+    void *Other;
+    HRESULT hr;
+    UINT i;
+
+    FillAll(Surface, CELLS, CELLS, 0x305070);
+    Commit();
+    for (i = 0; i < CELLS; i++)
+    {
+        Expected[i][CELLS - 1 - i] = NextColor();
+        hr = FillWithGdi(Surface, (CELLS - 1 - i) * CELL, i * CELL, CELL, CELL, Expected[i][CELLS - 1 - i]);
+        ok(hr == S_OK, "cell %u: got 0x%08lx\n", i, hr);
+        Commit();
+    }
+    Check("cells drawn with GDI", CELLS, CELLS);
+
+    for (i = 0; i < ARRAYSIZE(Formats); i++)
+    {
+        hr = CALL(Device, DeviceCreateSurface, (UINT)CELL, (UINT)CELL, (UINT)Formats[i].Format, (UINT)1, &Other);
+        ok(hr == S_OK, "format %d: got 0x%08lx\n", Formats[i].Format, hr);
+        if (FAILED(hr))
+            continue;
+        hr = FillWithGdi(Other, 0, 0, CELL, CELL, 0x102030);
+        ok(hr == Formats[i].Result, "format %d: got 0x%08lx\n", Formats[i].Format, hr);
+        IUnknown_Release((IUnknown *)Other);
+    }
+}
+
 START_TEST(surface_update)
 {
     HRESULT (WINAPI *pCreateDevice)(IDXGIDevice *, REFIID, void **);
@@ -265,6 +337,7 @@ START_TEST(surface_update)
     CALL(Target, TargetSetRoot, Visual);
 
     Test_PartialUpdates(Surface);
+    Test_Gdi(Surface);
     Test_Resize(Surface);
 
     IUnknown_Release((IUnknown *)Surface);

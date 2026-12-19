@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Tests TF_Notify
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
@@ -25,7 +25,7 @@ static void CheckNotify(FN_TF_NOTIFY pNotify, HWND hWnd, const char *State)
     {
         SetLastError(0xdeadbeef);
         Result = pNotify(NOTIFY_MOUSE, Message, (LPARAM)&Hook);
-        ok(Result == 0, "%s, message %x: got %Ix\n", State, Message, (ULONG_PTR)Result);
+        ok(Result == 0, "%s, message %x: got %Ix\n", State, Message, (UINT_PTR)Result);
         ok(!memcmp(&Hook, &Copy, sizeof(Hook)), "%s, message %x: the record changed\n", State, Message);
     }
 }

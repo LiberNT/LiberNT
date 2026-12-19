@@ -217,6 +217,12 @@ PkgqViewAddItem(
     _In_ PCWSTR Title);
 
 VOID
+PkgqViewSetTitle(
+    _In_ HWND View,
+    _In_ int Item,
+    _In_ PCWSTR Title);
+
+VOID
 PkgqViewSetState(
     _In_ HWND View,
     _In_ int Item,

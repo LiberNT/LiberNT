@@ -32,6 +32,8 @@
 #define WM_CABINET_STATUS (WM_APP + 1)
 #define WM_CABINET_CHANGED (WM_APP + 2)
 #define WM_CABINET_FOCUSVIEW (WM_APP + 3)
+#define WM_CABINET_PINS (WM_APP + 5)
+#define CABINET_QUICK_ACCESS L"shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}"
 #define IDT_CABINET_STATUS 1
 #define IDT_CABINET_SEARCH 2
 #define IDT_CABINET_SELECTION 3
@@ -175,9 +177,13 @@ CCabinetWindow::CCabinetWindow() :
     m_NavigationGlassText(),
     m_NavigationGlassTextCount(0),
     m_NavigationGlassPrinting(FALSE),
+    m_PinStart(0),
     m_PinnedCount(0),
     m_LocationStart(0),
     m_QuickAccess(TRUE),
+    m_NavigationSpec(FALSE),
+    m_NavigationHot(NULL),
+    m_NavigationMenu(NULL),
     m_FocusSave(NULL),
     m_ViewWheelDelta(0),
     m_DetailsPane(FALSE),
@@ -192,6 +198,7 @@ CCabinetWindow::CCabinetWindow() :
     m_NavigationDepth(0),
     m_ClosePending(FALSE),
     m_ChangeNotify(0),
+    m_PinNotify(0),
     m_NavigationVisible(TRUE),
     m_SearchBrowser(NULL),
     m_SearchPathCount(0),
@@ -335,6 +342,7 @@ CCabinetWindow::RefreshGlyphs()
     static const LPCWSTR ViewGlyphs[] = { L"text_bullet_list_ltr_16_regular", L"grid_16_regular" };
     static const LPCWSTR DropGlyphs[] = { L"chevron_down_12_regular" };
     static const LPCWSTR PinGlyphs[] = { L"pin_16_regular" };
+    static const LPCWSTR ChevronGlyphs[] = { L"chevron_right_16_regular", L"chevron_down_16_regular" };
     static const struct { int Image; ShellFrame::GlyphTone Accent; } Tones[] =
     {
         { 0, { 0x1 } },
@@ -380,6 +388,7 @@ CCabinetWindow::RefreshGlyphs()
     m_Images[5] = CabinetGlyphImages(DropGlyphs, _countof(DropGlyphs), Scale(12), palette.Glyph);
     m_Images[6] = CabinetGlyphImages(DropGlyphs, _countof(DropGlyphs), Scale(12), palette.GlyphDisabled);
     m_Images[7] = CabinetGlyphImages(PinGlyphs, _countof(PinGlyphs), glyph, palette.GlyphDisabled);
+    m_Images[8] = CabinetGlyphImages(ChevronGlyphs, _countof(ChevronGlyphs), glyph, palette.Glyph);
     if (m_NavBar)
     {
         SendMessageW(m_NavBar, TB_SETIMAGELIST, 0, (LPARAM)m_Images[0]);
@@ -1002,8 +1011,9 @@ CCabinetWindow::OnSize()
                TRUE);
     m_TabBand->SetShadeBottom(AddressBottom() - 1);
     size = ToolbarSize(m_NavBar);
-    MoveWindow(m_NavBar, Scale(3), TabStripHeight() + Scale(8) + (Scale(32) - size.cy) / 2, size.cx, size.cy, TRUE);
-    left = Scale(3) + size.cx + Scale(6);
+    left = Scale(m_Styled ? 11 : 3);
+    MoveWindow(m_NavBar, left, TabStripHeight() + Scale(8) + (Scale(32) - size.cy) / 2, size.cx, size.cy, TRUE);
+    left += size.cx + Scale(m_Styled ? 14 : 6);
     search = min(Scale(300), max(Scale(140), (int)(client.right - Scale(214)) / 3));
     if (m_SearchBox->Window())
         MoveWindow(m_SearchBox->Window(), client.right - Scale(13) - search, TabStripHeight() + Scale(8), search,
@@ -1137,9 +1147,17 @@ CCabinetWindow::SizeToolbarButtons()
     info.cx = (WORD)(m_Spec ? Scale(32) : 0);
     SendMessageW(m_DetailsBar, TB_SETBUTTONINFOW, IDC_COMMAND(CabinetCommand::Details), (LPARAM)&info);
     info.dwMask = TBIF_SIZE;
-    info.cx = (WORD)(m_Spec ? Scale(34) : 0);
+    info.cx = (WORD)(m_Spec ? Scale(34) : m_Styled ? Scale(32) : 0);
     for (UINT i = 0; i < _countof(Navigation); i++)
         SendMessageW(m_NavBar, TB_SETBUTTONINFOW, IDC_COMMAND(Navigation[i]), (LPARAM)&info);
+    if (!m_Spec)
+    {
+        TBMETRICS metrics = { sizeof(metrics), TBMF_BUTTONSPACING };
+
+        metrics.cxButtonSpacing = m_Styled ? Scale(16) : 0;
+        SendMessageW(m_NavBar, TB_SETMETRICS, 0, (LPARAM)&metrics);
+    }
+    info.cx = (WORD)(m_Spec ? Scale(34) : 0);
     for (UINT i = (UINT)CabinetCommand::Cut; i <= (UINT)CabinetCommand::Delete; i++)
         SendMessageW(m_CommandBar, TB_SETBUTTONINFOW, IDC_COMMAND(i), (LPARAM)&info);
     SendMessageW(m_CommandBar, TB_SETBUTTONINFOW, IDC_COMMAND(CabinetCommand::More), (LPARAM)&info);
@@ -1147,7 +1165,11 @@ CCabinetWindow::SizeToolbarButtons()
     for (int i = 0; i < 3; i++)
         SendMessageW(m_CommandBar, TB_SETBUTTONINFOW, IDC_SEPARATOR(i), (LPARAM)&info);
     if (!m_Spec)
+    {
+        if (m_Styled)
+            SendMessageW(m_NavBar, TB_SETBUTTONSIZE, 0, MAKELPARAM(Scale(32), Scale(32)));
         return;
+    }
     SendMessageW(m_NavBar, TB_SETBUTTONSIZE, 0, MAKELPARAM(Scale(34), Scale(32)));
     SendMessageW(m_CommandBar, TB_SETBUTTONSIZE, 0, MAKELPARAM(Scale(34), Scale(32)));
     SendMessageW(m_DetailsBar, TB_SETBUTTONSIZE, 0, MAKELPARAM(Scale(32), Scale(32)));
@@ -2406,45 +2428,75 @@ QuickAccessEnabled()
     return hubMode != 1;
 }
 
+static NSTCSTYLE
+CabinetNavigationStyle(BOOL spec)
+{
+    return (spec ? NSTCS_SINGLECLICKEXPAND : 0) | NSTCS_FULLROWSELECT | NSTCS_SHOWSELECTIONALWAYS | NSTCS_AUTOHSCROLL;
+}
+
+BOOL
+CCabinetWindow::AppendNavigationRoot(IShellItem *item, SHCONTF flags)
+{
+    if (m_NavigationRootCount >= _countof(m_NavigationRoots) ||
+        FAILED(m_Navigation->AppendRoot(item, flags, NSTCRS_VISIBLE, NULL)))
+    {
+        item->Release();
+        return FALSE;
+    }
+    m_NavigationRoots[m_NavigationRootCount++] = item;
+    return TRUE;
+}
+
+UINT
+CCabinetWindow::QueryNavigationPins(IShellItem **pins, UINT limit)
+{
+    IShellItem *home = NULL, *item;
+    IEnumShellItems *items = NULL;
+    UINT count = 0;
+
+    if (!m_QuickAccess ||
+        FAILED(SHCreateItemFromParsingName(CABINET_QUICK_ACCESS, NULL, IID_PPV_ARG(IShellItem, &home))))
+        return 0;
+    if (SUCCEEDED(home->BindToHandler(NULL, BHID_EnumItems, IID_PPV_ARG(IEnumShellItems, &items))))
+    {
+        while (count < limit && items->Next(1, &item, NULL) == S_OK)
+            pins[count++] = item;
+        items->Release();
+    }
+    home->Release();
+    return count;
+}
+
 void
 CCabinetWindow::LoadNavigationRoots()
 {
-    static const KNOWNFOLDERID *QuickAccess[] =
-    {
-        &FOLDERID_Desktop, &FOLDERID_Downloads, &FOLDERID_Documents, &FOLDERID_Pictures, &FOLDERID_Music,
-        &FOLDERID_Videos
-    };
-    IShellItem *item;
+    IShellItem *item, *pins[_countof(m_NavigationRoots)];
+    SHCONTF expand = m_Spec ? 0 : SHCONTF_FOLDERS;
     WCHAR root[] = L"A:\\";
     DWORD drives;
+    UINT count;
 
     m_QuickAccess = QuickAccessEnabled();
-    if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_Profile, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
+    m_NavigationSpec = m_Spec;
+    m_NavigationHot = NULL;
+    if (m_Spec)
     {
-        if (SUCCEEDED(m_Navigation->AppendRoot(item, 0, NSTCRS_VISIBLE, NULL)))
-            m_NavigationRoots[m_NavigationRootCount++] = item;
-        else
-            item->Release();
+        if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_Profile, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
+            AppendNavigationRoot(item, 0);
     }
-    for (UINT i = 0; m_QuickAccess && i < _countof(QuickAccess); i++)
+    else if (m_QuickAccess &&
+             SUCCEEDED(SHCreateItemFromParsingName(CABINET_QUICK_ACCESS, NULL, IID_PPV_ARG(IShellItem, &item))))
     {
-        if (SUCCEEDED(SHGetKnownFolderItem(*QuickAccess[i], KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
-        {
-            if (SUCCEEDED(m_Navigation->AppendRoot(item, 0, NSTCRS_VISIBLE, NULL)))
-                m_NavigationRoots[m_NavigationRootCount++] = item;
-            else
-                item->Release();
-        }
+        AppendNavigationRoot(item, 0);
     }
+    m_PinStart = m_NavigationRootCount;
+    count = QueryNavigationPins(pins, _countof(m_NavigationRoots) - m_NavigationRootCount - 8);
+    for (UINT i = 0; i < count; i++)
+        AppendNavigationRoot(pins[i], expand);
     m_PinnedCount = m_NavigationRootCount;
     m_LocationStart = m_NavigationRootCount;
     if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_ComputerFolder, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
-    {
-        if (SUCCEEDED(m_Navigation->AppendRoot(item, 0, NSTCRS_VISIBLE, NULL)))
-            m_NavigationRoots[m_NavigationRootCount++] = item;
-        else
-            item->Release();
-    }
+        AppendNavigationRoot(item, expand);
     for (drives = GetLogicalDrives(); drives && m_NavigationRootCount + 2 < _countof(m_NavigationRoots);
          drives &= drives - 1)
     {
@@ -2458,45 +2510,94 @@ CCabinetWindow::LoadNavigationRoots()
             bit >>= 1;
         }
         type = GetDriveTypeW(root);
-        if ((type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_CDROM) ||
-            FAILED(SHCreateItemFromParsingName(root, NULL, IID_PPV_ARG(IShellItem, &item))))
+        if (m_Spec ? type != DRIVE_FIXED && type != DRIVE_REMOVABLE && type != DRIVE_CDROM : type != DRIVE_REMOVABLE)
             continue;
-        if (SUCCEEDED(m_Navigation->AppendRoot(item, 0, NSTCRS_VISIBLE, NULL)))
-            m_NavigationRoots[m_NavigationRootCount++] = item;
-        else
-            item->Release();
+        if (SUCCEEDED(SHCreateItemFromParsingName(root, NULL, IID_PPV_ARG(IShellItem, &item))))
+            AppendNavigationRoot(item, expand);
     }
     if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_NetworkFolder, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
-    {
-        if (SUCCEEDED(m_Navigation->AppendRoot(item, 0, NSTCRS_VISIBLE, NULL)))
-            m_NavigationRoots[m_NavigationRootCount++] = item;
-        else
-            item->Release();
-    }
-    if (SUCCEEDED(SHGetKnownFolderItem(FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
-    {
-        if (SUCCEEDED(m_Navigation->AppendRoot(item, 0, NSTCRS_VISIBLE, NULL)))
-            m_NavigationRoots[m_NavigationRootCount++] = item;
-        else
-            item->Release();
-    }
+        AppendNavigationRoot(item, expand);
+    if (m_Spec &&
+        SUCCEEDED(SHGetKnownFolderItem(FOLDERID_RecycleBinFolder, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &item))))
+        AppendNavigationRoot(item, 0);
     ApplyNavigationTitles();
 }
 
 void
 CCabinetWindow::ReloadNavigationRoots()
 {
-    if (!m_Navigation || m_QuickAccess == QuickAccessEnabled())
+    INameSpaceTreeControl2 *control;
+
+    if (!m_Navigation || (m_QuickAccess == QuickAccessEnabled() && m_NavigationSpec == m_Spec))
         return;
     m_Navigation->RemoveAllRoots();
     for (UINT i = 0; i < m_NavigationRootCount; i++)
         m_NavigationRoots[i]->Release();
     m_NavigationRootCount = 0;
     ClearNavigationIcons();
+    m_PinStart = 0;
     m_PinnedCount = 0;
     m_LocationStart = 0;
+    if (SUCCEEDED(m_Navigation->QueryInterface(IID_PPV_ARG(INameSpaceTreeControl2, &control))))
+    {
+        control->SetControlStyle(NSTCS_SINGLECLICKEXPAND, CabinetNavigationStyle(m_Spec));
+        control->Release();
+    }
     LoadNavigationRoots();
     SyncNavigationPane();
+}
+
+void
+CCabinetWindow::ReloadNavigationPins()
+{
+    IShellItem *pins[_countof(m_NavigationRoots)];
+    SHCONTF expand = m_NavigationSpec ? 0 : SHCONTF_FOLDERS;
+    UINT count, removed = m_PinnedCount - m_PinStart;
+
+    if (!m_Navigation)
+        return;
+    for (UINT i = m_PinStart; i < m_PinnedCount; i++)
+    {
+        m_Navigation->RemoveRoot(m_NavigationRoots[i]);
+        m_NavigationRoots[i]->Release();
+    }
+    MoveMemory(&m_NavigationRoots[m_PinStart], &m_NavigationRoots[m_PinnedCount],
+               (m_NavigationRootCount - m_PinnedCount) * sizeof(m_NavigationRoots[0]));
+    m_NavigationRootCount -= removed;
+    m_PinnedCount = m_PinStart;
+    m_NavigationHot = NULL;
+    count = QueryNavigationPins(pins, _countof(m_NavigationRoots) - m_NavigationRootCount);
+    for (UINT i = 0; i < count; i++)
+    {
+        if (FAILED(m_Navigation->InsertRoot((int)m_PinnedCount, pins[i], expand, NSTCRS_VISIBLE, NULL)))
+        {
+            pins[i]->Release();
+            continue;
+        }
+        MoveMemory(&m_NavigationRoots[m_PinnedCount + 1], &m_NavigationRoots[m_PinnedCount],
+                   (m_NavigationRootCount - m_PinnedCount) * sizeof(m_NavigationRoots[0]));
+        m_NavigationRoots[m_PinnedCount++] = pins[i];
+        m_NavigationRootCount++;
+    }
+    m_LocationStart = m_PinnedCount;
+    ClearNavigationIcons();
+    ApplyNavigationTitles();
+    SyncNavigationPane();
+}
+
+void
+CCabinetWindow::WatchPins()
+{
+    SHChangeNotifyEntry entry;
+    PIDLIST_ABSOLUTE pidl = NULL;
+
+    if (m_PinNotify || FAILED(SHParseDisplayName(CABINET_QUICK_ACCESS, NULL, &pidl, 0, NULL)))
+        return;
+    entry.pidl = pidl;
+    entry.fRecursive = FALSE;
+    m_PinNotify = SHChangeNotifyRegister(m_hwnd, SHCNRF_ShellLevel | SHCNRF_InterruptLevel, SHCNE_UPDATEDIR,
+                                         WM_CABINET_PINS, 1, &entry);
+    ILFree(pidl);
 }
 
 void
@@ -2510,8 +2611,7 @@ CCabinetWindow::CreateNavigationPane()
     if (FAILED(CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER,
                                 IID_PPV_ARG(INameSpaceTreeControl, &m_Navigation))))
         return;
-    if (FAILED(m_Navigation->Initialize(m_hwnd, &rc, NSTCS_SINGLECLICKEXPAND | NSTCS_FULLROWSELECT |
-                                        NSTCS_SHOWSELECTIONALWAYS | NSTCS_AUTOHSCROLL)))
+    if (FAILED(m_Navigation->Initialize(m_hwnd, &rc, CabinetNavigationStyle(m_Spec))))
     {
         m_Navigation->Release();
         m_Navigation = NULL;
@@ -2519,6 +2619,7 @@ CCabinetWindow::CreateNavigationPane()
     }
     m_Navigation->SetTheme(L"Explorer");
     LoadNavigationRoots();
+    WatchPins();
     if (SUCCEEDED(CabinetNavigation_Create(this, &events)))
     {
         m_Navigation->TreeAdvise(events, &cookie);
@@ -2563,6 +2664,8 @@ CCabinetWindow::NavigationGlassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM l
     CCabinetWindow *window = (CCabinetWindow *)data;
 
     UNREFERENCED_PARAMETER(id);
+    if (!window->m_Spec && window->NavigationMouse(hwnd, msg, lParam))
+        return 0;
     if (msg == WM_ERASEBKGND && window->GlassNavigation())
         return 1;
     if (msg == WM_PAINT && window->GlassNavigation())
@@ -3537,13 +3640,16 @@ CCabinetWindow::ApplyNavigationTitles()
     HTREEITEM item = tree ? TreeView_GetRoot(tree) : NULL;
 
     if (tree)
-        TreeView_SetItemHeight(tree, m_Spec ? Scale(36) : max(Scale(26), TreeView_GetItemHeight(tree)));
+        TreeView_SetItemHeight(tree, Scale(m_Spec ? 36 : 32));
     for (UINT index = 0; item; index++, item = TreeView_GetNextSibling(tree, item))
     {
         TVITEMEXW data = { TVIF_INTEGRAL };
 
         data.hItem = item;
-        data.iIntegral = m_Spec && ((index == 1 && m_PinnedCount > 1) || index == m_LocationStart) ? 2 : 1;
+        if (m_Spec)
+            data.iIntegral = (index == 1 && m_PinnedCount > 1) || index == m_LocationStart ? 2 : 1;
+        else
+            data.iIntegral = NavigationDivider(index) ? 2 : 1;
         SendMessageW(tree, TVM_SETITEMW, 0, (LPARAM)&data);
     }
 }
@@ -3560,7 +3666,9 @@ CCabinetWindow::DrawNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW 
     BOOL scheme;
     HICON icon;
 
-    if (!m_Spec || !item || item->iLevel)
+    if (!m_Spec)
+        return DrawPlainNavigationItem(dc, rc, item);
+    if (!item || item->iLevel)
         return FALSE;
     index = NavigationRoot(item->psi);
     tree = m_NavigationWindow ? FindWindowExW(m_NavigationWindow, NULL, WC_TREEVIEWW, NULL) : NULL;
@@ -3649,49 +3757,208 @@ CCabinetWindow::NavigationText(HDC dc, LPCWSTR text, const RECT &rc, HFONT font,
     SelectObject(dc, old);
 }
 
-void
-CCabinetWindow::PaintNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item)
+BOOL
+CCabinetWindow::DrawPlainNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item)
 {
+    HWND tree = m_NavigationWindow ? FindWindowExW(m_NavigationWindow, NULL, WC_TREEVIEWW, NULL) : NULL;
+    TVHITTESTINFO hit = { { 0, rc.bottom - 1 } };
+    TVITEMEXW data = { TVIF_CHILDREN | TVIF_INTEGRAL };
     CabinetPalette palette;
-    UINT index;
-    int order;
+    COLORREF back, ink, fill;
+    RECT client, row, label;
+    HBRUSH brush;
+    int x, cx, cy, height, index, size = Scale(16);
+    UINT amount;
+    BOOL selected, hot, scheme;
 
-    if (m_Spec || !item || !item->psi || item->iLevel)
-        return;
-    for (index = 0; index < m_NavigationRootCount; index++)
+    if (!tree || !item)
+        return FALSE;
+    data.hItem = TreeView_HitTest(tree, &hit);
+    if (!data.hItem || !TreeView_GetItem(tree, &data))
+        return FALSE;
+    CabinetGetPalette(&palette);
+    back = TreeView_GetBkColor(tree);
+    if (back == CLR_NONE)
+        back = GetSysColor(COLOR_WINDOW);
+    ink = TreeView_GetTextColor(tree);
+    if (ink == CLR_NONE)
+        ink = GetSysColor(COLOR_WINDOWTEXT);
+    GetClientRect(tree, &client);
+    SetRect(&row, client.left, rc.top, client.right, rc.bottom);
+    brush = CreateSolidBrush(back);
+    FillRect(dc, &row, brush);
+    DeleteObject(brush);
+    height = TreeView_GetItemHeight(tree);
+    if (data.iIntegral > 1)
     {
-        if (m_NavigationRoots[index] == item->psi ||
-            (SUCCEEDED(m_NavigationRoots[index]->Compare(item->psi, SICHINT_CANONICAL, &order)) && !order))
-            break;
-    }
-    if (index >= m_NavigationRootCount)
-        return;
-    if (index < m_PinnedCount && m_Images[7])
-    {
-        int size = Scale(16);
+        RECT line = { row.left + Scale(8), row.top + height / 2, row.right - Scale(8),
+                      row.top + height / 2 + max(1, Scale(1)) };
 
-        ImageList_Draw(m_Images[7], 0, dc, rc.right - Scale(10) - size, (rc.top + rc.bottom - size) / 2,
-                       ILD_TRANSPARENT);
-    }
-    if (index == m_PinnedCount && index)
-    {
-        RECT line = { rc.left + Scale(12), rc.top, rc.right - Scale(12), rc.top + 1 };
-        HBRUSH brush;
-
-        CabinetGetPalette(&palette);
         brush = CreateSolidBrush(palette.BandLine);
         FillRect(dc, &line, brush);
         DeleteObject(brush);
+        row.top = row.bottom - height;
     }
+    selected = (item->uItemState & CDIS_SELECTED) || (item->nstcis & NSTCIS_SELECTED);
+    hot = data.hItem == m_NavigationHot;
+    amount = selected && hot ? 0x2C : selected ? (GetFocus() == tree ? 0x24 : 0x1C) : hot ? 0x14 : 0;
+    scheme = selected && palette.SchemeSelection;
+    fill = scheme ? palette.Selection :
+           RGB(GetRValue(back) + ((int)GetRValue(ink) - (int)GetRValue(back)) * (int)amount / 255,
+               GetGValue(back) + ((int)GetGValue(ink) - (int)GetGValue(back)) * (int)amount / 255,
+               GetBValue(back) + ((int)GetBValue(ink) - (int)GetBValue(back)) * (int)amount / 255);
+    if (amount)
+        CabinetFillRound(dc, row, Scale(4), fill);
+    if (scheme)
+        ink = palette.SelectionText;
+    SetBkMode(dc, TRANSPARENT);
+    x = row.left + item->iLevel * Scale(16);
+    if (data.cChildren && m_Images[8])
+        ImageList_Draw(m_Images[8], (item->nstcis & NSTCIS_EXPANDED) ? 1 : 0, dc, x + Scale(6),
+                       (row.top + row.bottom - size) / 2, ILD_TRANSPARENT);
+    if (item->himl && item->iImage >= 0 && ImageList_GetIconSize(item->himl, &cx, &cy))
+        ImageList_Draw(item->himl, item->iImage, dc, x + Scale(32) + (size - cx) / 2, (row.top + row.bottom - cy) / 2,
+                       ILD_TRANSPARENT);
+    SetRect(&label, x + Scale(53), row.top, row.right - Scale(8), row.bottom);
+    index = item->iLevel ? -1 : NavigationRoot(item->psi);
+    if (index >= (int)m_PinStart && index < (int)m_PinnedCount && m_Images[7])
+    {
+        ImageList_Draw(m_Images[7], 0, dc, row.right - size, (row.top + row.bottom - size) / 2, ILD_TRANSPARENT);
+        label.right = row.right - size - Scale(4);
+    }
+    NavigationText(dc, item->pszText ? item->pszText : L"", label, (HFONT)SendMessageW(tree, WM_GETFONT, 0, 0), ink,
+                   DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    if ((item->uItemState & CDIS_FOCUS) && GetFocus() == tree &&
+        !(SendMessageW(m_hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+        DrawFocusRect(dc, &row);
+    return TRUE;
+}
+
+void
+CCabinetWindow::SetNavigationHot(HWND tree, HTREEITEM item)
+{
+    RECT rc;
+
+    if (item == m_NavigationHot)
+        return;
+    if (m_NavigationHot && TreeView_GetItemRect(tree, m_NavigationHot, &rc, FALSE))
+        InvalidateRect(tree, &rc, FALSE);
+    m_NavigationHot = item;
+    if (item && TreeView_GetItemRect(tree, item, &rc, FALSE))
+        InvalidateRect(tree, &rc, FALSE);
+}
+
+BOOL
+CCabinetWindow::NavigationMouse(HWND tree, UINT msg, LPARAM lParam)
+{
+    TVHITTESTINFO hit = { { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) } };
+    TVITEMEXW data = { TVIF_CHILDREN | TVIF_INTEGRAL };
+    HTREEITEM parent;
+    RECT row;
+    int left;
+
+    if (msg == WM_MOUSELEAVE)
+        SetNavigationHot(tree, NULL);
+    if (msg != WM_MOUSEMOVE && msg != WM_LBUTTONDOWN && msg != WM_LBUTTONDBLCLK && msg != WM_RBUTTONDOWN)
+        return FALSE;
+    data.hItem = TreeView_HitTest(tree, &hit);
+    if (!data.hItem || !TreeView_GetItemRect(tree, data.hItem, &row, FALSE) || !TreeView_GetItem(tree, &data))
+    {
+        if (msg == WM_MOUSEMOVE)
+            SetNavigationHot(tree, NULL);
+        return FALSE;
+    }
+    if (data.iIntegral > 1)
+        row.top = row.bottom - TreeView_GetItemHeight(tree);
+    if (msg == WM_MOUSEMOVE)
+    {
+        TRACKMOUSEEVENT track = { sizeof(track), TME_LEAVE, tree, 0 };
+
+        SetNavigationHot(tree, hit.pt.y >= row.top ? data.hItem : NULL);
+        TrackMouseEvent(&track);
+        return FALSE;
+    }
+    if (hit.pt.y < row.top)
+        return TRUE;
+    if (msg == WM_RBUTTONDOWN)
+        return FALSE;
+    left = 0;
+    for (parent = TreeView_GetParent(tree, data.hItem); parent; parent = TreeView_GetParent(tree, parent))
+        left += Scale(16);
+    if (data.cChildren && hit.pt.x >= left && hit.pt.x < left + Scale(28))
+    {
+        TreeView_Expand(tree, data.hItem, TVE_TOGGLE);
+        return TRUE;
+    }
+    return FALSE;
+}
+
+void
+CCabinetWindow::ShowNavigationMenu(IShellItem *item)
+{
+    IContextMenu *menu = NULL;
+    HMENU popup;
+    POINT point;
+    UINT command = 0;
+    WCHAR verb[32];
+
+    if (!item || FAILED(item->BindToHandler(NULL, BHID_SFUIObject, IID_PPV_ARG(IContextMenu, &menu))))
+        return;
+    popup = CreatePopupMenu();
+    GetCursorPos(&point);
+    if (popup && SUCCEEDED(menu->QueryContextMenu(popup, 0, 1, 0x7FFF, CMF_NORMAL)))
+    {
+        if (FAILED(menu->QueryInterface(IID_PPV_ARG(IContextMenu3, &m_NavigationMenu))))
+            m_NavigationMenu = NULL;
+        command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_RIGHTBUTTON, point.x, point.y, m_hwnd, NULL);
+        if (m_NavigationMenu)
+            m_NavigationMenu->Release();
+        m_NavigationMenu = NULL;
+    }
+    if (command)
+    {
+        verb[0] = UNICODE_NULL;
+        if (FAILED(menu->GetCommandString(command - 1, GCS_VERBW, NULL, (LPSTR)verb, _countof(verb))))
+            verb[0] = UNICODE_NULL;
+        if (!lstrcmpiW(verb, L"open") || !lstrcmpiW(verb, L"explore"))
+        {
+            OnNavigationItem(item, FALSE);
+        }
+        else
+        {
+            CMINVOKECOMMANDINFOEX info = { sizeof(info) };
+
+            info.fMask = CMIC_MASK_UNICODE | CMIC_MASK_PTINVOKE;
+            info.hwnd = m_hwnd;
+            info.lpVerb = MAKEINTRESOURCEA(command - 1);
+            info.lpVerbW = MAKEINTRESOURCEW(command - 1);
+            info.nShow = SW_SHOWNORMAL;
+            info.ptInvoke = point;
+            menu->InvokeCommand((LPCMINVOKECOMMANDINFO)&info);
+        }
+    }
+    if (popup)
+        DestroyMenu(popup);
+    menu->Release();
 }
 
 void
 CCabinetWindow::OnNavigationItem(IShellItem *item, BOOL newTab)
 {
-    PIDLIST_ABSOLUTE pidl = NULL;
+    PIDLIST_ABSOLUTE pidl = NULL, home = NULL, target = NULL;
+    PWSTR name = NULL;
 
     if (FAILED(SHGetIDListFromObject(item, &pidl)))
         return;
+    if (SUCCEEDED(SHParseDisplayName(CABINET_QUICK_ACCESS, NULL, &home, 0, NULL)) && ILIsParent(home, pidl, FALSE) &&
+        SUCCEEDED(item->GetDisplayName(SIGDN_DESKTOPABSOLUTEPARSING, &name)) &&
+        SUCCEEDED(SHParseDisplayName(name, NULL, &target, 0, NULL)))
+    {
+        ILFree(pidl);
+        pidl = target;
+    }
+    CoTaskMemFree(name);
+    ILFree(home);
     if (newTab && m_Styled)
         AddTab(pidl, FALSE);
     else if (newTab)
@@ -5194,6 +5461,18 @@ CCabinetWindow::OnNotify(NMHDR *header)
                     PaintDropButton(draw, palette);
                     return CDRF_SKIPDEFAULT;
                 }
+                if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && header->hwndFrom == m_NavBar && m_Styled)
+                {
+                    TBBUTTONINFOW info = { sizeof(info), TBIF_IMAGE };
+                    const RECT &rc = draw->nmcd.rc;
+                    int icon = Scale(16);
+
+                    CabinetToolbarCustomDraw(draw, palette.Band);
+                    SendMessageW(m_NavBar, TB_GETBUTTONINFOW, id, (LPARAM)&info);
+                    ImageList_Draw(m_Images[(draw->nmcd.uItemState & CDIS_DISABLED) ? 1 : 0], info.iImage, draw->nmcd.hdc,
+                                   (rc.left + rc.right - icon) / 2, (rc.top + rc.bottom - icon) / 2, ILD_TRANSPARENT);
+                    return CDRF_SKIPDEFAULT;
+                }
                 if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && header->hwndFrom == m_NavBar)
                 {
                     NMTBCUSTOMDRAW inset = *draw;
@@ -5246,6 +5525,10 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
     LRESULT result = 0;
 
     if (DwmDefWindowProc(m_hwnd, msg, wParam, lParam, &result))
+        return result;
+    if (m_NavigationMenu && (msg == WM_INITMENUPOPUP || msg == WM_MENUCHAR ||
+                             ((msg == WM_DRAWITEM || msg == WM_MEASUREITEM) && !wParam)) &&
+        SUCCEEDED(m_NavigationMenu->HandleMenuMsg2(msg, wParam, lParam, &result)))
         return result;
     switch (msg)
     {
@@ -5381,6 +5664,9 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_CABINET_FOCUSVIEW:
             FocusView();
             return 0;
+        case WM_CABINET_PINS:
+            ReloadNavigationPins();
+            return 0;
         case WM_TIMER:
             if (wParam == IDT_CABINET_SELECTION_SIZE)
             {
@@ -5456,6 +5742,7 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             UpdateWindowIcon();
             UpdateFonts();
             RefreshGlyphs();
+            ReloadNavigationRoots();
             for (int i = 0; i < m_TabCount; i++)
             {
                 IShellView *view = NULL;
@@ -5507,6 +5794,9 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             if (m_ChangeNotify)
                 SHChangeNotifyDeregister(m_ChangeNotify);
             m_ChangeNotify = 0;
+            if (m_PinNotify)
+                SHChangeNotifyDeregister(m_PinNotify);
+            m_PinNotify = 0;
             if (m_Navigation)
             {
                 m_Navigation->Release();

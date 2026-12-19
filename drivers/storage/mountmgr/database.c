@@ -374,7 +374,7 @@ WaitForRemoteDatabaseSemaphore(IN PDEVICE_EXTENSION DeviceExtension)
     LARGE_INTEGER Timeout;
 
     /* Wait for 7 minutes */
-    Timeout.QuadPart = 0xFA0A1F00;
+    Timeout.QuadPart = -4200000000LL;
     Status = KeWaitForSingleObject(&(DeviceExtension->RemoteDatabaseLock), Executive, KernelMode, FALSE, &Timeout);
     if (Status != STATUS_TIMEOUT)
     {
@@ -1456,6 +1456,12 @@ QueryVolumeName(IN HANDLE RootDirectory,
     {
         FreePool(FileNameInfo);
         return Status;
+    }
+
+    if (FileNameInfo->FileNameLength > UNICODE_STRING_MAX_BYTES - sizeof(UNICODE_NULL))
+    {
+        FreePool(FileNameInfo);
+        return STATUS_NAME_TOO_LONG;
     }
 
     /* Return the volume name */

@@ -25,7 +25,7 @@
  * SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #pragma GCC system_header
 #endif
 
@@ -121,7 +121,7 @@
  */
 
 #ifndef LOCORE
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <sys/types.h>
 #endif
 

@@ -5,12 +5,8 @@ option(REACTOS_D3DKMT_PRIVATE_DWM_TEST
 # in-tree UMDs.  A lower private test selector changes D3DDDI_DEVICECALLBACKS
 # itself, so handing that shorter buffer to the current runtime corrupts the
 # caller rather than testing an older contract in isolation.
-if(REACTOS_USE_WDDM)
-    set(REACTOS_EXPECTED_UMD_INTERFACE_VERSION
-        ${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
-else()
-    set(REACTOS_EXPECTED_UMD_INTERFACE_VERSION 0x000C)
-endif()
+set(REACTOS_EXPECTED_UMD_INTERFACE_VERSION
+    ${REACTOS_WDDM_EFFECTIVE_UMD_INTERFACE_VERSION})
 
 list(APPEND SOURCE
     eventcancel.c
@@ -80,6 +76,7 @@ list(APPEND SOURCE
     d3dkmt_gpustats.c
     vidmm_test.c
     present_test.c
+    refused_redirected_blt.c
     dwm_test.c
     cursor_test.c
     display_test.c
@@ -89,9 +86,7 @@ if(REACTOS_D3DKMT_PRIVATE_DWM_TEST)
     list(APPEND SOURCE dwmdx_test.c)
 endif()
 
-if(REACTOS_USE_WDDM AND (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000))
-    list(APPEND SOURCE d3dkmt_vc4kmt_smoke.c)
-endif()
+list(APPEND SOURCE d3dkmt_vc4kmt_smoke.c)
 
 list(APPEND PCH_SKIP_SOURCE
     ../advapi32/svchlp.c
@@ -108,10 +103,8 @@ if(REACTOS_D3DKMT_PRIVATE_DWM_TEST)
         REACTOS_D3DKMT_PRIVATE_DWM_TEST)
 endif()
 target_link_libraries(d3dkmt_apitest wine ${PSEH_LIB})
-if(REACTOS_USE_WDDM AND (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000))
-    target_link_libraries(d3dkmt_apitest vc4kmt)
-    target_compile_definitions(d3dkmt_apitest PRIVATE REACTOS_D3DKMT_VC4KMT_TEST)
-endif()
+target_link_libraries(d3dkmt_apitest vc4kmt)
+target_compile_definitions(d3dkmt_apitest PRIVATE REACTOS_D3DKMT_VC4KMT_TEST)
 set_module_type(d3dkmt_apitest win32cui)
 add_importlibs(d3dkmt_apitest user32 advapi32 msvcrt kernel32 ntdll)
 add_delay_importlibs(d3dkmt_apitest gdi32)

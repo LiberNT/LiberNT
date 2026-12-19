@@ -26,7 +26,7 @@
 #include "dispex.h"
 
 #include "wine/list.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winnls.h"
 #endif
 
@@ -51,7 +51,7 @@ enum error_codes
     E_SAX_BADNAMECHAR = 0xc00ce505,
     E_SAX_BADCHARINSTRING = 0xc00ce506,
     E_SAX_XMLDECLSYNTAX = 0xc00ce507,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     E_SAX_BADCHARDATA = 0xc00ce508,
 #endif
     E_SAX_MISSINGWHITESPACE = 0xc00ce509,
@@ -69,11 +69,11 @@ enum error_codes
     E_SAX_INVALID_UNICODE = 0xc00ce51f,
     E_SAX_WHITESPACEORQUESTIONMARK = 0xc00ce520,
     E_SAX_UNEXPECTEDENDTAG = 0xc00ce552,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     E_SAX_UNCLOSEDTAG = 0xc00ce553,
 #endif
     E_SAX_DUPLICATEATTRIBUTE = 0xc00ce554,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     E_SAX_MULTIPLEROOTS = 0xc00ce555,
 #endif
     E_SAX_INVALIDATROOTLEVEL = 0xc00ce556,
@@ -82,11 +82,11 @@ enum error_codes
     E_SAX_UNEXPECTED_EOF = 0xc00ce559,
     E_SAX_INVALID_CDATACLOSINGTAG = 0xc00ce55c,
     E_SAX_UNCLOSEDPI = 0xc00ce55d,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     E_SAX_UNCLOSEDSTARTTAG = 0xc00ce55e,
 #endif
     E_SAX_UNCLOSEDENDTAG = 0xc00ce55f,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     E_SAX_UNCLOSEDSTRING = 0xc00ce560,
     E_SAX_UNCLOSEDCOMMENT = 0xc00ce561,
 #endif
@@ -101,7 +101,7 @@ enum error_codes
     E_SAX_INVALID_TYPE = 0xc00ce572,
     E_SAX_BADXMLCASE = 0xc00ce576,
     E_SAX_INVALID_STANDALONE = 0xc00ce579,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     E_SAX_DOCTYPE_OUTSIDE_PROLOG = 0xc00ce57e,
 #endif
     E_SAX_INVALID_VERSION = 0xc00ce57f,
@@ -216,7 +216,7 @@ enum domnode_flags
     DOMNODE_PARSED_VALUE = 0x8,
     DOMNODE_NS_DECL = 0x10,
     DOMNODE_NO_PARENT = 0x20,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DOMNODE_EXPLICIT_END_TAG = 0x40,
     DOMNODE_SAX_BUILD = 0x80,
 #endif
@@ -240,7 +240,7 @@ struct domdoc_properties
     bool normalize_attribute_values;
     int max_element_depth;
     IUri *uri;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     bool free_threaded;
     bool runtime;
 #endif
@@ -272,7 +272,7 @@ struct domnode
     struct list children;
     struct list attributes;
     struct list owned;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IUnknown *identity;
 #endif
 };
@@ -288,6 +288,7 @@ extern HRESULT domnode_create(DOMNodeType type, const WCHAR *name, int name_len,
 extern void domnode_destroy_tree(struct domnode *tree);
 extern struct domnode *domnode_addref(struct domnode *node);
 extern void domnode_release(struct domnode *node);
+extern void domnode_detach(struct domnode *node);
 extern struct domnode *domnode_get_root_element(struct domnode *doc);
 extern struct domnode *domnode_get_first_attribute(struct domnode *node);
 extern struct domnode *domnode_get_next_attribute_sibling(struct domnode *node);
@@ -300,12 +301,13 @@ extern bool domnode_is_namespace_declaration(const struct domnode *node);
 extern HRESULT node_clone_domnode(struct domnode *, bool, struct domnode **);
 extern HRESULT parse_stream(ISequentialStream *stream, bool utf16, const struct domdoc_properties *properties,
         struct domnode **tree);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT parse_stream_ex(ISequentialStream *stream, bool utf16, const struct domdoc_properties *properties,
         struct domnode **tree, int *line, int *column);
+extern bool saxreader_take_text_reference(ISAXXMLReader *reader);
 extern void saxreader_get_error_position(ISAXXMLReader *reader, int *line, int *column);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern bool domnode_is_sax_building(const struct domnode *node);
 #endif
 extern void dump_doc_refcounts(struct domnode *node);
@@ -342,7 +344,7 @@ struct nodemap_funcs
     HRESULT (*next_node)(const struct domnode *,LONG *,IXMLDOMNode **);
 };
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /* used by IEnumVARIANT to access outer object items */
 struct enumvariant_funcs
 {
@@ -370,7 +372,7 @@ extern HRESULT create_entity_ref(struct domnode *, IUnknown **);
 extern HRESULT create_doc_type(struct domnode *, IUnknown **);
 extern HRESULT create_selection(struct domnode *, BSTR, bool xpath, IXMLDOMNodeList** );
 extern HRESULT create_selection_from_nodeset( xmlXPathObjectPtr, IXMLDOMNodeList ** );
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 extern HRESULT create_enumvariant( IUnknown*, BOOL, const struct enumvariant_funcs*, IEnumVARIANT**);
 #endif
 extern HRESULT create_dom_implementation(IXMLDOMImplementation **obj);
@@ -431,7 +433,7 @@ extern HRESULT node_get_xml(struct domnode *, BSTR*);
 extern HRESULT node_clone(struct domnode*,VARIANT_BOOL,IXMLDOMNode**);
 extern HRESULT node_get_prefix(struct domnode*,BSTR*);
 extern HRESULT node_get_base_name(struct domnode*,BSTR*);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT node_get_declaration_xml(const struct domnode *node, BSTR *p);
 #endif
 extern HRESULT node_get_namespaceURI(struct domnode*, BSTR *);
@@ -447,7 +449,7 @@ extern HRESULT node_transform_node(struct domnode*,IXMLDOMNode*,BSTR*);
 extern HRESULT node_transform_node_params(struct domnode*,IXMLDOMNode*,BSTR*,ISequentialStream*,
     const struct xslprocessor_params*);
 extern HRESULT node_create_supporterrorinfo(const tid_t*,void**);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 enum node_tearoff_kind
 {
     NODE_TEAROFF_NONE = 0,
@@ -489,7 +491,7 @@ extern HRESULT node_replace_data(struct domnode *, LONG, LONG, BSTR);
 
 extern UINT get_codepage_for_encoding(const WCHAR *encoding);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT SchemaCache_validate_tree(IXMLDOMSchemaCollection2*, xmlNodePtr, BSTR*);
 #else
 extern HRESULT SchemaCache_validate_tree(IXMLDOMSchemaCollection2*, xmlNodePtr);
@@ -526,7 +528,7 @@ static inline BSTR bstr_from_xmlChar(const xmlChar *str)
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline BSTR bstr_from_xml_error(const xmlError *error)
 {
     const char *message;
@@ -576,7 +578,7 @@ static inline xmlChar *strdupxmlChar(const xmlChar *str)
 
         size = (xmlStrlen(str)+1)*sizeof(xmlChar);
         ret = malloc(size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ret)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -635,13 +637,13 @@ extern IXMLDOMParseError *create_parseError( LONG code, BSTR url, BSTR reason, B
 extern HRESULT SchemaCache_create(MSXML_VERSION, void**);
 extern HRESULT XMLDocument_create(void**);
 extern HRESULT SAXXMLReader_create(MSXML_VERSION, void**);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT SAXXMLReader_create_iid(MSXML_VERSION, REFIID, void**);
 #endif
 extern HRESULT SAXAttributes_create(MSXML_VERSION, void**);
 extern HRESULT XMLHTTPRequest_create(void **);
 extern HRESULT ServerXMLHTTP_create(void **);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT XMLHTTPRequest_create_version(MSXML_VERSION, void **);
 extern HRESULT ServerXMLHTTP_create_version(MSXML_VERSION, void **);
 #endif

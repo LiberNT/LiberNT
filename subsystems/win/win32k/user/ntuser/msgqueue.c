@@ -627,6 +627,66 @@ ClearMsgBitsMask(PTHREADINFO pti, UINT MessageBits)
       UserDomainUnlockExclusive(DLT_POST, bDom1);
 }
 
+/*
+ * Threads that share an input queue take hardware messages from it for each other.
+ * A thread whose key and mouse bits have no message left on the list has nothing pending.
+ */
+static VOID FASTCALL
+MsqClearTakenInputBits(PTHREADINFO pti)
+{
+   PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
+   UINT Pending = 0, ClrMask;
+   PLIST_ENTRY Entry;
+   BOOLEAN bDom0;
+
+   bDom0 = UserDomainLockExclusive(DLT_QUEUE);
+   for (Entry = MessageQueue->HardwareMessagesListHead.Flink;
+        Entry != &MessageQueue->HardwareMessagesListHead;
+        Entry = Entry->Flink)
+   {
+      Pending |= CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry)->QS_Flags;
+   }
+   if (MessageQueue->QF_flags & QF_MOUSEMOVED)
+      Pending |= QS_MOUSEMOVE;
+
+   ClrMask = (QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON) & ~Pending;
+   if (ClrMask & QS_KEY)         pti->nCntsQBits[QSRosKey] = 0;
+   if (ClrMask & QS_MOUSEMOVE)   pti->nCntsQBits[QSRosMouseMove] = 0;
+   if (ClrMask & QS_MOUSEBUTTON) pti->nCntsQBits[QSRosMouseButton] = 0;
+   pti->pcti->fsWakeBits &= ~ClrMask;
+   pti->pcti->fsChangeBits &= ~ClrMask;
+   UserDomainUnlockExclusive(DLT_QUEUE, bDom0);
+}
+
+/* A peek that cannot deliver the queued events still stops them from waking the thread */
+VOID FASTCALL
+MsqForgetEvents(PTHREADINFO pti)
+{
+   BOOLEAN bDomPost, bDomQueue;
+   PLIST_ENTRY Entry;
+
+   ASSERT(pti == PsGetCurrentThreadWin32Thread());
+
+   bDomPost = UserDomainLockExclusive(DLT_POST);
+   Entry = pti->PostedMessagesListHead.Flink;
+   while (Entry != &pti->PostedMessagesListHead &&
+          CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry)->dwQEvent != POSTEVENT_NWE)
+   {
+      Entry = Entry->Flink;
+   }
+   if (Entry != &pti->PostedMessagesListHead)
+   {
+      bDomQueue = UserDomainLockExclusive(DLT_QUEUE);
+      if (IsListEmpty(&pti->SentMessagesListHead))
+      {
+         pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE;
+         pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
+      }
+      UserDomainUnlockExclusive(DLT_QUEUE, bDomQueue);
+   }
+   UserDomainUnlockExclusive(DLT_POST, bDomPost);
+}
+
 VOID FASTCALL
 MsqIncPaintCountQueue(PTHREADINFO pti)
 {
@@ -1753,8 +1813,8 @@ static void MsqSendParentNotify( PWND pwnd, WORD event, WORD idChild, POINT pt )
     PWND pwndDesktop = UserGetInputDesktopWindow();
 
     /* pt has to be in the client coordinates of the parent window */
-    pt.x += pwndDesktop->rcClient.left - pwnd->rcClient.left;
-    pt.y += pwndDesktop->rcClient.top - pwnd->rcClient.top;
+    pt.x -= pwnd->rcClient.left;
+    pt.y -= pwnd->rcClient.top;
 
     for (;;)
     {
@@ -1934,8 +1994,8 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
             /* FIXME: should differentiate popups and top-level menus */
             if (!(MessageQueue->MenuOwner))
             {
-                pt.x += pwndDesktop->rcClient.left - pwndMsg->rcClient.left;
-                pt.y += pwndDesktop->rcClient.top - pwndMsg->rcClient.top;
+                pt.x -= pwndMsg->rcClient.left;
+                pt.y -= pwndMsg->rcClient.top;
             }
         }
     }
@@ -2343,6 +2403,8 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
 
    if (!filter_contains_hw_range( MsgFilterLow, MsgFilterHigh )) return FALSE;
 
+   MsqClearTakenInputBits(pti);
+
    ListHead = MessageQueue->HardwareMessagesListHead.Flink;
 
    if (IsListEmpty(ListHead)) return FALSE;
@@ -2567,8 +2629,13 @@ MsqPeekMessage(IN PTHREADINFO pti,
  */
       if (!(QSflags & QS_POSTMESSAGE) && !(CurrentMessage->QS_Flags & QSflags))
          continue;
+      if ((CurrentMessage->QS_Flags & QS_EVENT) && !(QSflags & QS_EVENT))
+         continue;
+      if (CurrentMessage->dwQEvent == POSTEVENT_NWE && !(QSflags & QS_SENDMESSAGE))
+         continue;
 
       if ( ( !Window || // 1
+            ( Window != PWND_BOTTOM && CurrentMessage->dwQEvent == POSTEVENT_NWE ) ||
             ( Window == PWND_BOTTOM && CurrentMessage->Msg.hwnd == NULL ) || // 2
             ( Window != PWND_BOTTOM && UserHMGetHandle(Window) == CurrentMessage->Msg.hwnd ) ) && // 3
             ( ( ( MsgFilterLow == 0 && MsgFilterHigh == 0 ) && CurrentMessage->QS_Flags & QSflags ) ||

@@ -237,6 +237,7 @@ typedef struct _USBHUB_FDO_EXTENSION {
   PUSB_CONFIGURATION_DESCRIPTOR HubConfigDescriptor;
   PUSB_HUB_DESCRIPTOR HubDescriptor;
   PUSBHUB_PORT_DATA PortData;
+  ULONG PortDataCount;
   USBD_CONFIGURATION_HANDLE ConfigHandle;
   USBD_PIPE_INFORMATION PipeInfo;
   PIRP SCEIrp;
@@ -869,6 +870,12 @@ USBH_ResetDevice(
   IN USHORT Port,
   IN BOOLEAN IsKeepDeviceData,
   IN BOOLEAN IsWait);
+
+NTSTATUS
+NTAPI
+USBH_CyclePort(
+  _In_ PUSBHUB_FDO_EXTENSION HubExtension,
+  _In_ USHORT Port);
 
 NTSTATUS
 NTAPI

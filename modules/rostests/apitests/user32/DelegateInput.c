@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Tests for the input that a window delegates to another thread
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
@@ -186,13 +186,13 @@ static void CheckMessage(const MSG *Msg)
     ok(Msg->hwnd == Window, "got window %p, expected %p\n", Msg->hwnd, Window);
     ok(GetCurrentThreadId() == TargetId, "the callback is on another thread\n");
     ok(InSendMessageEx(NULL) == ISMEX_NOSEND, "got 0x%lx\n", InSendMessageEx(NULL));
-    ok(GetMessageExtraInfo() == 0, "got 0x%Ix\n", (ULONG_PTR)GetMessageExtraInfo());
+    ok(GetMessageExtraInfo() == 0, "got 0x%Ix\n", (UINT_PTR)GetMessageExtraInfo());
     ok(GET_X_LPARAM(Position) == Msg->pt.x && GET_Y_LPARAM(Position) == Msg->pt.y, "got position 0x%lx\n", Position);
     if (!IsPointerMessage(Msg->message))
         return;
 
     /* The contact is in the parameter, and the mouse is where it was */
-    ok(GET_X_LPARAM(Msg->lParam) == 150 && GET_Y_LPARAM(Msg->lParam) == 140, "0x%x: got 0x%Ix\n", Msg->message, (ULONG_PTR)Msg->lParam);
+    ok(GET_X_LPARAM(Msg->lParam) == 150 && GET_Y_LPARAM(Msg->lParam) == 140, "0x%x: got 0x%Ix\n", Msg->message, (UINT_PTR)Msg->lParam);
     ok(GetCursorPos(&Cursor), "error %lu\n", GetLastError());
     ok(Msg->pt.x == Cursor.x && Msg->pt.y == Cursor.y, "0x%x: got %ld,%ld, the mouse is at %ld,%ld\n", Msg->message, Msg->pt.x,
        Msg->pt.y, Cursor.x, Cursor.y);
