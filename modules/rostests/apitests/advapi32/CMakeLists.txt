@@ -71,6 +71,7 @@ list(APPEND SOURCE
     RegEnumKey.c
     RegEnumValueW.c
     RegFlushKey.c
+    RegGetValue.c
     RegCreateKeyLink.c
     RegNotifyThreadAgnostic.c
     RegNotifyThreadExit.c
