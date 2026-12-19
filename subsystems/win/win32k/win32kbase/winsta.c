@@ -158,6 +158,9 @@ W32kWindowStationDelete(
     ASSERT(IsListEmpty(&WindowStation->Desktops));
     if (W32kSession.InteractiveWindowStation == WindowStation)
         W32kSession.InteractiveWindowStation = NULL;
+    if (W32kFullCallbacks.WindowStationDelete != NULL)
+        W32kFullCallbacks.WindowStationDelete(WindowStation);
+    ASSERT(WindowStation->FullState == NULL);
     W32kLeaveUser();
 
     if (WindowStation->AtomTable != NULL)
@@ -1140,4 +1143,15 @@ W32kGlobalAtomTableCallout(VOID)
     W32kLeaveUser();
 
     return Table;
+}
+
+PVOID *
+NTAPI
+W32kWindowStationFullState(
+    _In_ PW32K_WINSTA WindowStation)
+{
+    ASSERT(W32kIsUserLocked());
+    ASSERT(WindowStation != NULL);
+
+    return &WindowStation->FullState;
 }

@@ -45,6 +45,7 @@
 #define W32K_TAG_HOOK 'kK3W'
 #define W32K_TAG_RAW_INPUT 'rI3W'
 #define W32K_TAG_RAW_DEVICE 'dI3W'
+#define W32K_TAG_CLIPBOARD 'bC3W'
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
@@ -321,6 +322,8 @@ typedef struct _W32K_FULL_PROCESS
     LIST_ENTRY RawInputLink;
     PRAWINPUTDEVICE RawInputDevices;
     ULONG RawInputCount;
+    LIST_ENTRY ClipboardCache;
+    LIST_ENTRY ClipboardStale;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
 
 typedef struct _W32K_RAW_INPUT
@@ -474,6 +477,8 @@ NTSTATUS W32kCreateQueue(_Inout_ PW32K_THREAD W32Thread);
 VOID W32kDestroyQueue(_Inout_ PW32K_THREAD W32Thread);
 LRESULT W32kSendMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
 BOOLEAN W32kPostMessage(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+BOOLEAN W32kSendNotifyMessage(_In_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+LRESULT W32kSendMessageTimeout(_In_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ UINT Flags, _In_ UINT Timeout, _Out_opt_ PBOOLEAN Success);
 VOID W32kWakeQueue(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
 VOID W32kClearQueueBits(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
 VOID W32kRemoveWindowMessages(_In_ PW32K_WINDOW Window);
@@ -509,6 +514,16 @@ VOID W32kReleaseRawInput(_In_opt_ PVOID RawInput);
 VOID W32kSetCurrentRawInput(_Inout_ PW32K_QUEUE Queue, _In_opt_ PVOID RawInput);
 VOID W32kRawInputProcessExit(_Inout_ PW32K_FULL_PROCESS FullProcess);
 VOID W32kNotifyRawDevice(_In_ HANDLE Device, _In_ USHORT Usage, _In_ WPARAM Change);
+
+/* class.c */
+ULONG W32kCopyAtomNameToUser(_In_ RTL_ATOM Atom, _Out_writes_(MaxCount) PWSTR UserBuffer, _In_ ULONG MaxCount);
+
+/* clipboard.c */
+VOID NTAPI W32kClipboardWindowStationDelete(_Inout_ PW32K_WINSTA WindowStation);
+VOID W32kClipboardThreadExit(_In_ PW32K_THREAD W32Thread);
+VOID W32kClipboardProcessExit(_Inout_ PW32K_FULL_PROCESS FullProcess);
+VOID W32kReleaseClipboardOwner(_In_ PW32K_WINDOW Window);
+VOID W32kClipboardWindowGone(_In_ PW32K_WINDOW Window);
 
 /* rit.c */
 VOID W32kInitializeRawDevices(_In_ PDRIVER_OBJECT DriverObject);

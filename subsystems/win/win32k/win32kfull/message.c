@@ -936,6 +936,55 @@ W32kSendMessageService(
 }
 
 BOOLEAN
+W32kSendNotifyMessage(
+    _In_ HWND Handle,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    W32K_SEND_REQUEST Request;
+    LRESULT Result;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Kind = W32kSentNotify;
+    Request.KernelLParam = TRUE;
+    Request.Mapping = W32K_WMCHAR_MAP_SENDMESSAGETIMEOUT;
+    Result = W32kSendMessageService(Handle, Message, WParam, LParam, &Request);
+    return Result != 0;
+}
+
+LRESULT
+W32kSendMessageTimeout(
+    _In_ HWND Handle,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ UINT Flags,
+    _In_ UINT Timeout,
+    _Out_opt_ PBOOLEAN Success)
+{
+    W32K_SEND_REQUEST Request;
+    LRESULT Result;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Request, sizeof(Request));
+    Request.Kind = W32kSentSync;
+    Request.KernelLParam = TRUE;
+    Request.Mapping = W32K_WMCHAR_MAP_SENDMESSAGETIMEOUT;
+    Request.Flags = Flags;
+    Request.Timeout = Timeout;
+    Result = W32kSendMessageService(Handle, Message, WParam, LParam, &Request);
+    if (Success != NULL)
+        *Success = Request.Success;
+    return Result;
+}
+
+BOOLEAN
 W32kPostMessage(
     _In_ PW32K_QUEUE Queue,
     _In_opt_ HWND Window,

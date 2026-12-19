@@ -157,6 +157,8 @@ W32kEnsureThreadState(
         FullProcess->Process = W32Thread->Process;
         InitializeListHead(&FullProcess->Classes);
         InitializeListHead(&FullProcess->RawInputLink);
+        InitializeListHead(&FullProcess->ClipboardCache);
+        InitializeListHead(&FullProcess->ClipboardStale);
         W32Thread->Process->FullState = FullProcess;
     }
 
@@ -183,6 +185,7 @@ W32kFullThreadExit(
 
     W32kUmfdThreadExit(W32Thread->Thread);
     W32kFreeThreadHooks(W32Thread);
+    W32kClipboardThreadExit(W32Thread);
     if (W32Thread->FullState == NULL)
         return;
 
@@ -211,6 +214,9 @@ W32kFullProcessExit(
     ASSERT(IsListEmpty(&FullProcess->Classes));
     W32kRawInputProcessExit(FullProcess);
     ASSERT(IsListEmpty(&FullProcess->RawInputLink));
+    W32kClipboardProcessExit(FullProcess);
+    ASSERT(IsListEmpty(&FullProcess->ClipboardCache));
+    ASSERT(IsListEmpty(&FullProcess->ClipboardStale));
     W32Process->FullState = NULL;
     ExFreePoolWithTag(FullProcess, W32K_TAG_FULL);
 }
@@ -270,7 +276,8 @@ static const W32K_FULL_CALLBACKS W32kCallbacks =
     W32kFullGdiProcessExit,
     W32kUpdateSystemColorObjects,
     W32kGetDcEnumClip,
-    W32kDeleteDce
+    W32kDeleteDce,
+    W32kClipboardWindowStationDelete
 };
 
 NTSTATUS

@@ -843,6 +843,48 @@ W32kReturnName(
 }
 
 ULONG
+W32kCopyAtomNameToUser(
+    _In_ RTL_ATOM Atom,
+    _Out_writes_(MaxCount) PWSTR UserBuffer,
+    _In_ ULONG MaxCount)
+{
+    WCHAR Buffer[W32K_MAX_ATOM_LENGTH + 1];
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Length;
+    ULONG Copy;
+
+    PAGED_CODE();
+
+    if (MaxCount == 0)
+    {
+        W32kSetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    Length = W32kQueryAtomName(Atom, Buffer);
+    if (Length == 0)
+        return 0;
+    ASSERT(Length <= W32K_MAX_ATOM_LENGTH);
+    Copy = min(Length, MaxCount - 1);
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserBuffer, (Copy + 1) * sizeof(WCHAR), sizeof(WCHAR));
+        RtlCopyMemory(UserBuffer, Buffer, Copy * sizeof(WCHAR));
+        UserBuffer[Copy] = UNICODE_NULL;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+    return Copy;
+}
+
+ULONG
 NTAPI
 NtUserGetAtomName(
     _In_ ATOM Atom,

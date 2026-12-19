@@ -337,6 +337,7 @@ W32kFreeWindowObject(
     ASSERT(!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED));
 
     W32kFreeWindowHotKeys(Window);
+    W32kClipboardWindowGone(Window);
 
     if (Parent != NULL)
     {
@@ -534,6 +535,8 @@ W32kDestroyWindow(
 
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
         W32kActivateOtherWindow(Window);
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        W32kReleaseClipboardOwner(Window);
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
         W32kSendDestroyMessages(Window);
     if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))

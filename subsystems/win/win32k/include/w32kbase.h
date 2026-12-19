@@ -126,12 +126,14 @@ typedef struct _W32K_FULL_CALLBACKS
     VOID (NTAPI *SysColorsChanged)(_In_reads_(Count) const COLORREF *Colors, _In_ ULONG Count);
     BOOLEAN (NTAPI *GetDcEnumClip)(_In_ HDC Dc, _Out_ PPOINT Origin, _Out_ PRECT Clip);
     BOOLEAN (NTAPI *DeleteDc)(_In_ HDC Dc);
+    VOID (NTAPI *WindowStationDelete)(_Inout_ PW32K_WINSTA WindowStation);
 } W32K_FULL_CALLBACKS, *PW32K_FULL_CALLBACKS;
 
 W32KBASEAPI NTSTATUS NTAPI W32kBaseInitialize(VOID);
 W32KBASEAPI VOID NTAPI W32kRegisterFullCallbacks(_In_ const W32K_FULL_CALLBACKS *Callbacks);
 W32KBASEAPI VOID NTAPI W32kRegisterUserCleanup(_In_ W32K_USER_TYPE Type, _In_ PW32K_USER_CLEANUP Cleanup);
 W32KBASEAPI PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID);
+W32KBASEAPI PVOID *NTAPI W32kWindowStationFullState(_In_ PW32K_WINSTA WindowStation);
 W32KBASEAPI VOID NTAPI W32kBaseGetCallouts(_Out_ struct _WIN32_CALLOUTS_FPNS *Callouts);
 W32KBASEAPI VOID NTAPI W32kBaseSetServiceTable(_In_reads_(Count) PULONG_PTR Services, _In_reads_(Count) PUCHAR Arguments, _In_reads_(Count) const PCSTR *Names, _In_ ULONG Count);
 

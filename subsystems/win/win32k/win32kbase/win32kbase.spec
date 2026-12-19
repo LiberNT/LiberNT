@@ -346,3 +346,4 @@
 @ stdcall NtUserUnloadKeyboardLayout(ptr)
 @ stdcall NtUserGetKeyboardLayout(long)
 @ stdcall NtUserGetKeyboardLayoutList(long ptr)
+@ stdcall W32kWindowStationFullState(ptr)

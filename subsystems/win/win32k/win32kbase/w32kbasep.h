@@ -47,6 +47,7 @@ struct _W32K_WINSTA
     LIST_ENTRY Desktops;
     PVOID AtomTable;
     UNICODE_STRING Name;
+    PVOID FullState;
 };
 
 #define W32K_WINSTA_INTERACTIVE 0x00000001UL

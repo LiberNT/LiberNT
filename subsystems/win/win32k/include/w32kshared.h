@@ -249,6 +249,37 @@ typedef struct _W32K_ENUM_MONITOR_PARAMS
     LPARAM LParam;
 } W32K_ENUM_MONITOR_PARAMS, *PW32K_ENUM_MONITOR_PARAMS;
 
+/* Wine's struct get_clipboard_params and set_clipboard_params */
+typedef struct _W32K_GET_CLIPBOARD_PARAMS
+{
+    PVOID Data;
+    SIZE_T Size;
+    SIZE_T DataSize;
+    UINT Seqno;
+    BOOL DataOnly;
+} W32K_GET_CLIPBOARD_PARAMS, *PW32K_GET_CLIPBOARD_PARAMS;
+
+typedef struct _W32K_SET_CLIPBOARD_PARAMS
+{
+    PVOID Data;
+    SIZE_T Size;
+    BOOL CacheOnly;
+    UINT Seqno;
+} W32K_SET_CLIPBOARD_PARAMS, *PW32K_SET_CLIPBOARD_PARAMS;
+
+/* Wine's struct free_cached_data_params and render_synthesized_format_params: the clipboard callback blocks */
+typedef struct _W32K_FREE_CACHED_DATA_PARAMS
+{
+    UINT Format;
+    HANDLE Handle;
+} W32K_FREE_CACHED_DATA_PARAMS, *PW32K_FREE_CACHED_DATA_PARAMS;
+
+typedef struct _W32K_RENDER_SYNTHESIZED_PARAMS
+{
+    UINT Format;
+    UINT From;
+} W32K_RENDER_SYNTHESIZED_PARAMS, *PW32K_RENDER_SYNTHESIZED_PARAMS;
+
 /* Wine's struct client_menu_name */
 typedef struct _W32K_CLIENT_MENU_NAME
 {
