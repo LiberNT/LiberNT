@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Test that the registered software OpenGL driver serves a display without a driver of its own
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
