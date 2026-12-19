@@ -553,7 +553,7 @@
   }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   FT_EXPORT_DEF( FT_Bool )
   FT_Get_CFF_Standard_Vertical_Width( FT_Face   face,
                                      FT_UInt   glyph_index,

@@ -1,5 +1,5 @@
 /*
- * PROJECT:     FreeLoader
+ * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     ARM64 architecture definitions
  * COPYRIGHT:   Copyright 2025 Ahmed ARIF (contact@eotics.com)
@@ -10,10 +10,6 @@
 /* ARM64 specific definitions */
 #define ARM64_PAGE_SIZE     4096
 #define ARM64_PAGE_SHIFT    12
-
-#define FREELDR_BASE        0x0ULL
-#define FREELDR_PE_BASE     0x0ULL
-#define MAX_FREELDR_PE_SIZE 0x02000000ULL
 
 /* Function and type declarations not needed by assembler */
 #ifndef __ASM__

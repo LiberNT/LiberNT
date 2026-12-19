@@ -74,6 +74,8 @@
 @ stdcall HalArm64DbgGicState(long ptr ptr ptr ptr) ntoskrnl.HalArm64DbgGicState
 @ stdcall HalArm64DbgPendInterrupt(long) ntoskrnl.HalArm64DbgPendInterrupt
 @ stdcall HalArm64ProfileSample(long) ntoskrnl.HalArm64ProfileSample
+@ stdcall HalArm64RegisterRealTimeClock(ptr) ntoskrnl.HalArm64RegisterRealTimeClock
+@ stdcall HalArm64UnregisterRealTimeClock(ptr) ntoskrnl.HalArm64UnregisterRealTimeClock
 @ stdcall HalArm64ConnectInterrupt(long) ntoskrnl.HalArm64ConnectInterrupt
 @ stdcall HalArm64TranslateDeviceTreeInterrupt(ptr long ptr long ptr ptr) ntoskrnl.HalArm64TranslateDeviceTreeInterrupt
 @ stdcall HalArm64DisconnectInterrupt(long) ntoskrnl.HalArm64DisconnectInterrupt

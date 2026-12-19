@@ -31,7 +31,7 @@ STRINGTABLE
     13 "drive jatingan untuk fitur hilang"
     14 "fitur dari:"
     15 "pilih folder yang berisi %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

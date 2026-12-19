@@ -80,6 +80,7 @@ typedef void *PVOID;
 #define _bittestandset64 HostIntrinsic_bittestandset64
 #define _bittestandreset64 HostIntrinsic_bittestandreset64
 #define _bittestandcomplement64 HostIntrinsic_bittestandcomplement64
+#define _byteswap_uint64 HostIntrinsic_byteswap_uint64
 #define __readgsbyte HostIntrinsic__readgsbyte
 #define __readgsword HostIntrinsic__readgsword
 #define __readgsdword HostIntrinsic__readgsdword
@@ -114,6 +115,7 @@ typedef void *PVOID;
 #define _mm_lfence HostIntrinsic_mm_lfence
 #define _mm_sfence HostIntrinsic_mm_sfence
 #define _mm_clflush HostIntrinsic_mm_clflush
+#define _mm_clflushopt HostIntrinsic_mm_clflushopt
 #define __halt HostIntrinsic__halt
 #define _disable HostIntrinsic_disable
 #define _enable HostIntrinsic_enable
@@ -195,6 +197,7 @@ UCHAR _bittest64(LONG64 const *Base, LONG64 Bit);
 UCHAR _bittestandset64(LONG64 *Base, LONG64 Bit);
 UCHAR _bittestandreset64(LONG64 *Base, LONG64 Bit);
 UCHAR _bittestandcomplement64(LONG64 *Base, LONG64 Bit);
+ULONG64 _byteswap_uint64(ULONG64 Value);
 
 /* Barriers and plain volatile accesses */
 #define _ReadWriteBarrier() __atomic_signal_fence(__ATOMIC_SEQ_CST)
@@ -240,6 +243,7 @@ void _mm_pause(void);
 void _mm_lfence(void);
 void _mm_sfence(void);
 void _mm_clflush(void const *Address);
+void _mm_clflushopt(void const *Address);
 VOID __halt(VOID);
 VOID _disable(VOID);
 VOID _enable(VOID);
@@ -279,7 +283,6 @@ VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 #define __lzcnt64(x) ((x) ? (ULONG64)__builtin_clzll(x) : 64ULL)
 #define _byteswap_ushort(x) __builtin_bswap16(x)
 #define _byteswap_ulong(x) __builtin_bswap32(x)
-#define _byteswap_uint64(x) __builtin_bswap64(x)
 #define __umulh(a, b) ((ULONG64)(((unsigned __int128)(a) * (b)) >> 64))
 #define __mulh(a, b) ((LONG64)(((__int128)(a) * (b)) >> 64))
 #define _umul128(a, b, h) ({ unsigned __int128 _r = (unsigned __int128)(a) * (b); *(h) = (ULONG64)(_r >> 64); (ULONG64)_r; })

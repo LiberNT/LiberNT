@@ -706,6 +706,7 @@ struct _DXGKRNL_ADAPTER
     BOOLEAN                     RuntimePowerManagement;
     UNICODE_STRING              GraphicsPowerInterfaceName;
     BOOLEAN                     GraphicsPowerInterfaceEnabled;
+    BOOLEAN                     GraphicsPowerInterfacePending;
     BOOLEAN                     SharedPowerOpen;
     KSPIN_LOCK                  SharedPowerLock;
     LIST_ENTRY                  SharedPowerRegistrations;
@@ -832,6 +833,7 @@ struct _DXGKRNL_ADAPTER
     volatile LONG               BasicDisplayUiSuppressed;
     BOOLEAN                     IsBasicDisplayFallback;
     volatile LONG               MiniportStartFailed;
+    volatile LONG               DeviceFailed;
     BOOLEAN                     StartDeferred;
     PCM_RESOURCE_LIST           DeferredResources;
     PCM_RESOURCE_LIST           DeferredTranslatedResources;
@@ -1501,6 +1503,7 @@ struct _DXGKRNL_ADAPTER
     /* Memory-lifetime boundary: successful completion or confirmed abort.
      * Never use this to signal a client fence or report successful execution. */
     volatile ULONG              NodeLastTerminalFenceId[DXGK_MAX_TRACKED_NODES];
+    volatile ULONG              NodeResetSubmittedFenceId[DXGK_MAX_TRACKED_NODES];
     volatile LONG64             NextRedirectionFenceId;
     volatile LONG64             SubmittedFenceIdentities[DXGK_SUBMITTED_FENCE_IDENTITY_CAPACITY];
 
@@ -4045,6 +4048,10 @@ NTSTATUS
 DxgkVidPnQueueHotPlugRebuild(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+BOOLEAN
+DxgkVidPnHasHotPlugWork(
+    _In_ PDXGKRNL_ADAPTER Adapter);
+
 NTSTATUS
 DxgkVidPnQueueConnectionChangeDrain(
     _In_ PDXGKRNL_ADAPTER Adapter);
@@ -4661,6 +4668,7 @@ DxgkPresentCancelAllStopped(
  * ====================================================================== */
 /* sharedpower.c */
 VOID DxgkpSharedPowerRegisterInterface(_In_ PDXGKRNL_ADAPTER Adapter);
+VOID DxgkpSharedPowerArmInterfaceLocked(_In_ PDXGKRNL_ADAPTER Adapter);
 VOID DxgkpSharedPowerEnableInterface(_In_ PDXGKRNL_ADAPTER Adapter);
 VOID DxgkpSharedPowerShutdown(_In_ PDXGKRNL_ADAPTER Adapter);
 VOID DxgkpSharedPowerNotifyFState(_In_ PDXGKRNL_ADAPTER Adapter, _In_ ULONG Component,

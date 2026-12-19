@@ -235,7 +235,7 @@ system_fallback_config[] =
     { "0000-007F, 0080-00FF, 0100-017F, 0180-024F, "
       "0250-02AF, 02B0-02FF, 0300-036F", L"Tahoma" },
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "03E2-03EF",              L"Noto Sans Coptic, Arial" },
     { "0370-03E1, 03F0-03FF",   L"Noto Sans, Tahoma, FreeSans" },
 #endif
@@ -243,13 +243,13 @@ system_fallback_config[] =
     /* Cyrillic, Cyrillic Supplement */
     { "0400-052F",              L"Tahoma" },
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian, FreeSans" },
 #else
     { "0530-058F, FB10-FB1C",   L"Noto Sans Armenian" },
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0590-05FF, FB1D-FB4F",   L"Noto Sans Hebrew, Tahoma, FreeSans" },
 #else
     { "0590-05FF, FB1D-FB4F",   L"Noto Sans Hebrew" },
@@ -257,23 +257,23 @@ system_fallback_config[] =
 
     { "0600-06FF, 0750-077F, "
       "08A0-08FF, FB50-FDCF, "
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       "FDF0-FDFF, FE70-FEFE",   L"Noto Sans Arabic, Tahoma" },
 #else
       "FDF0-FDFF, FE70-FEFE",   L"Noto Sans Arabic" },
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0700-074F",              L"Noto Sans Syriac, FreeSans" },
 #else
     { "0700-074F",              L"Noto Sans Syriac" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0780-07BF",              L"Noto Sans Thaana, Fixedsys Excelsior 3.01" },
 #else
     { "0780-07BF",              L"Noto Sans Thaana" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "07C0-07FF",              L"Noto Sans NKo, Verdana" },
 #else
     { "07C0-07FF",              L"Noto Sans NKo" },
@@ -281,43 +281,43 @@ system_fallback_config[] =
     { "0800-083F",              L"Noto Sans Samaritan" },
     { "0840-085F",              L"Noto Sans Mandaic" },
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0900-097F",              L"Noto Sans Devanagari, FreeSans" },
 #else
     { "0900-097F",              L"Noto Sans Devanagari" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0980-09FF",              L"Noto Sans Bengali, FreeSans" },
 #else
     { "0980-09FF",              L"Noto Sans Bengali" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0A00-0A7F",              L"Noto Sans Gurmukhi, FreeSans" },
 #else
     { "0A00-0A7F",              L"Noto Sans Gurmukhi" },
 #endif
     { "0A80-0AFF",              L"Noto Sans Gujarati" },
     { "0B00-0B7F",              L"Noto Sans Oriya" },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0B80-0BFF",              L"Noto Sans Tamil, Fixedsys Excelsior 3.01" },
 #else
     { "0B80-0BFF",              L"Noto Sans Tamil" },
 #endif
     { "0C00-0C7F",              L"Noto Sans Telugu" },
     { "0C80-0CFF",              L"Noto Sans Kannada" },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0D00-0D7F",              L"Noto Sans Malayalam, FreeSans" },
 #else
     { "0D00-0D7F",              L"Noto Sans Malayalam" },
 #endif
     { "0D80-0DFF",              L"Noto Sans Sinhala" },
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0E00-0E7F",              L"Noto Sans Thai, Fixedsys Excelsior 3.01" },
 #else
     { "0E00-0E7F",              L"Noto Sans Thai" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "0E80-0EFF",              L"Noto Sans Lao, Verdana" },
 #else
     { "0E80-0EFF",              L"Noto Sans Lao" },
@@ -325,13 +325,13 @@ system_fallback_config[] =
 
     { "0F00-0FFF",              L"Noto Serif Tibetan" },
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Noto Sans Myanmar, Fixedsys Excelsior 3.01" },
 #else
     { "1000-109F, A9E0-A9FF, AA60-AA7F", L"Noto Sans Myanmar" },
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian, FreeSans" },
 #else
     { "10A0-10FF, 2D00-2D2F",   L"Noto Sans Georgian" },
@@ -348,31 +348,31 @@ system_fallback_config[] =
     { "1100-11FF, 3130-318F, "
       "3200-321F, 3260-327F, "
       "A960-A97F, AC00-D7FF, "
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       "D7B0-D7FF",              L"Noto Sans CJK KR, Noto Sans KR" },
 #else
       "D7B0-D7FF",              L"Noto Sans CJK KR" },
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "1200-137F",              L"Fixedsys Excelsior 3.01" },
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "13A0-13FF, AB70-ABBF",   L"FreeSans" },
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "1400-167F, 18B0-18FF",   L"FreeSans" },
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "1680-169F",              L"Noto Sans Ogham, Verdana" },
 #else
     { "1680-169F",              L"Noto Sans Ogham" },
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "16A0-16FF",              L"Noto Sans Runic, Courier New" },
 #else
     { "16A0-16FF",              L"Noto Sans Runic" },
@@ -386,7 +386,7 @@ system_fallback_config[] =
     { "1800-18AF, 202F, 11660-1167F", L"Noto Sans Mongolian" },
 
     { "1900-194F",              L"Noto Sans Limbu" },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "1950-197F",              L"Noto Sans Tai Le, Fixedsys Excelsior 3.01" },
 #else
     { "1950-197F",              L"Noto Sans Tai Le" },
@@ -406,7 +406,7 @@ system_fallback_config[] =
     { "1D00-1D7F, 1D80-1DBF, "
       "1E00-1EFF",              L"Noto Sans" },
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "1F00-1FFF",              L"Noto Sans, FreeSans, Arial" },
 #endif
 
@@ -415,20 +415,20 @@ system_fallback_config[] =
     { "2049, 20E3, 2195-2196, 2198, 21A9-21AA, 24C2, 25B6, 25C0, 25FB-25FC, 261D, 26F9, 270D, 2934-2935, "
       "2B05-2B07, 3297, 3299",  L"Segoe UI Symbol, Noto Color Emoji" },
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "2070-209F",              L"Noto Sans, FreeSans, Courier New" },
     { "20A0-20CF",              L"Noto Sans, FreeSans, Courier New" },
     { "2150-218F",              L"Noto Sans, FreeSans, Courier New" },
 #endif
 
     /* Arrows - 2190-21FF */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "2190-21FF",              L"Noto Sans Symbols, FreeSans, Arial" },
 #else
     { "2190-21FF",              L"Noto Sans Symbols" },
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "2200-22FF",              L"Noto Sans Math, Segoe UI Symbol, FreeSans, Courier New" },
     { "2300-23FF",              L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Arial, Courier New" },
     { "25A0-25FF",              L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, FreeSans, Courier New" },
@@ -440,7 +440,7 @@ system_fallback_config[] =
     /* Dingbats - 2700-27BF */
     { "2700-27BF",              L"Segoe UI Emoji, Noto Color Emoji, Noto Sans Symbols2, Noto Sans Symbols 2" },
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "2800-283F",              L"Segoe UI Symbol, Noto Sans Symbols2, Noto Sans Symbols 2, Fixedsys Excelsior 3.01" },
 #endif
 
@@ -449,26 +449,26 @@ system_fallback_config[] =
     { "2B00-2BFF, 1F800-1F8FF", L"Noto Sans Symbols2, Noto Sans Symbols 2" },
 
     { "2C80-2CFF",              L"Noto Sans Coptic" },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "2D30-2D7F",              L"Noto Sans Tifinagh, FreeSans" },
 #else
     { "2D30-2D7F",              L"Noto Sans Tifinagh" },
 #endif
 
     /* CJK Radicals Supplement - 2E80-2EFF */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
     { "2E80-2EFF",              L"Noto Sans CJK SC, Noto Sans SC", L"zh-Hans" },
 #else
 
     { "2E80-2EFF",              L"Noto Sans CJK SC", L"zh-Hans" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "2E80-2EFF",              L"Noto Sans CJK TC, Noto Sans TC, Noto Sans SC, Noto Sans JP", L"zh-Hant" },
 #else
     { "2E80-2EFF",              L"Noto Sans CJK TC", L"zh-Hant" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "2E80-2EFF",              L"Noto Sans CJK KR, Noto Sans KR, Noto Sans JP, Noto Sans SC", L"ko" },
 #else
     { "2E80-2EFF",              L"Noto Sans CJK KR", L"ko" },
@@ -478,24 +478,24 @@ system_fallback_config[] =
        Hiragana                    - 3040-309F
        Katakana                    - 30A0-30FF
        Katakana Phonetic Ext.      - 31F0-31FF */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
     { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK SC, Noto Sans SC", L"zh-Hans" },
 #else
 
     { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK SC", L"zh-Hans" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK TC, Noto Sans TC, Noto Sans SC, Noto Sans JP", L"zh-Hant" },
 #else
     { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK TC", L"zh-Hant" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK KR, Noto Sans KR, Noto Sans JP, Noto Sans SC", L"ko" },
 #else
     { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK KR", L"ko" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK JP, Noto Sans JP, Noto Sans SC" },
 #else
     { "3000-30FF, 31F0-31FF",   L"Noto Sans CJK JP" },
@@ -503,24 +503,24 @@ system_fallback_config[] =
 
     /* CJK Unified Ext A - 3400-4DBF
        CJK Unified       - 4E00-9FFF */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
     { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK SC, Noto Sans SC", L"zh-Hans" },
 #else
 
     { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK SC", L"zh-Hans" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK TC, Noto Sans TC, Noto Sans SC, Noto Sans JP", L"zh-Hant" },
 #else
     { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK TC", L"zh-Hant" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK KR, Noto Sans KR, Noto Sans JP, Noto Sans SC", L"ko" },
 #else
     { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK KR", L"ko" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK JP, Noto Sans JP, Noto Sans SC" },
 #else
     { "3400-4DBF, 4E00-9FFF",   L"Noto Sans CJK JP" },
@@ -528,7 +528,7 @@ system_fallback_config[] =
 
     { "A000-A4CF",              L"Noto Sans Yi" },
     { "A4D0-A4FF",              L"Noto Sans Lisu" },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "A500-A63F",              L"Noto Sans Vai, FreeSans" },
 #else
     { "A500-A63F",              L"Noto Sans Vai" },
@@ -543,43 +543,43 @@ system_fallback_config[] =
     { "AA00-AA5F",              L"Noto Sans Cham" },
 
     /* CJK Compatibility Ideographs - F900-FAFF */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
     { "F900-FAFF",              L"Noto Sans CJK SC, Noto Sans SC", L"zh-Hans" },
 #else
 
     { "F900-FAFF",              L"Noto Sans CJK SC", L"zh-Hans" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "F900-FAFF",              L"Noto Sans CJK TC, Noto Sans TC, Noto Sans SC, Noto Sans JP", L"zh-Hant" },
 #else
     { "F900-FAFF",              L"Noto Sans CJK TC", L"zh-Hant" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "F900-FAFF",              L"Noto Sans CJK KR, Noto Sans KR, Noto Sans JP, Noto Sans SC", L"ko" },
 #else
     { "F900-FAFF",              L"Noto Sans CJK KR", L"ko" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "F900-FAFF",              L"Noto Sans CJK JP, Noto Sans JP, Noto Sans SC" },
 #else
     { "F900-FAFF",              L"Noto Sans CJK JP" },
 #endif
 
     /* Vertical Forms - FE10-FE1F */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
     { "FE10-FE1F",              L"Noto Sans CJK SC, Noto Sans SC", L"zh-Hans" },
 #else
 
     { "FE10-FE1F",              L"Noto Sans CJK SC", L"zh-Hans" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "FE10-FE1F",              L"Noto Sans CJK KR, Noto Sans KR, Noto Sans JP, Noto Sans SC", L"ko" },
 #else
     { "FE10-FE1F",              L"Noto Sans CJK KR", L"ko" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "FE10-FE1F",              L"Noto Sans CJK TC, Noto Sans TC" },
 #else
     { "FE10-FE1F",              L"Noto Sans CJK TC" },
@@ -587,43 +587,43 @@ system_fallback_config[] =
 
     /* CJK Compatibility Forms - FE30-FE4F
        Small Form Variants     - FE50-FE6F */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
     { "FE30-FE6F",              L"Noto Sans CJK SC, Noto Sans SC", L"zh-Hans" },
 #else
 
     { "FE30-FE6F",              L"Noto Sans CJK SC", L"zh-Hans" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "FE30-FE6F",              L"Noto Sans CJK KR, Noto Sans KR, Noto Sans JP, Noto Sans SC", L"ko" },
 #else
     { "FE30-FE6F",              L"Noto Sans CJK KR", L"ko" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "FE30-FE6F",              L"Noto Sans CJK JP, Noto Sans JP", L"ja" },
 #else
     { "FE30-FE6F",              L"Noto Sans CJK JP", L"ja" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "FE30-FE6F",              L"Noto Sans CJK TC, Noto Sans TC" },
 #else
     { "FE30-FE6F",              L"Noto Sans CJK TC" },
 #endif
 
     /* Halfwidth and Fullwidth Forms */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "FF00-FFEF",              L"Noto Sans CJK SC, Noto Sans SC", L"zh-Hans" },
 #else
     { "FF00-FFEF",              L"Noto Sans CJK SC", L"zh-Hans" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "FF00-FFEF",              L"Noto Sans CJK TC, Noto Sans TC", L"zh-Hant" },
     { "FF00-FFEF",              L"Noto Sans CJK KR, Noto Sans KR", L"ko" },
 #else
     { "FF00-FFEF",              L"Noto Sans CJK TC", L"zh-Hant" },
     { "FF00-FFEF",              L"Noto Sans CJK KR", L"ko" },
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "FF00-FFEF",              L"Noto Sans CJK JP, Noto Sans JP, Noto Sans SC" },
 #else
     { "FF00-FFEF",              L"Noto Sans CJK JP" },
@@ -631,7 +631,7 @@ system_fallback_config[] =
 
     { "1F800-1F8FF",            L"Noto Sans Symbols2, Noto Sans Symbols 2" },
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { "10380-1039F",            L"FreeSans" },
     { "103A0-103DF",            L"FreeSans" },
     { "10480-104AF",              L"FreeSans" },
@@ -2840,7 +2840,7 @@ static UINT32 fallback_font_get_supported_length(IDWriteFont3 *font, IDWriteText
     return mapped;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static UINT32 fallback_font_get_unsupported_length(IDWriteFont3 *font, IDWriteTextAnalysisSource *source,
         UINT32 position, UINT32 length)
 {
@@ -2916,7 +2916,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     struct text_source_context context;
     IDWriteFont3 *font;
     HRESULT hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR user_locale[LOCALE_NAME_MAX_LENGTH];
     UINT32 unmapped = 0, cluster_end = 0, partial_length = 0;
     IDWriteFont3 *partial_font = NULL;
@@ -2934,7 +2934,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     length = length ? min(length, text_length) : text_length;
     if (!locale_name) locale_name = L"";
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (data == &system_fallback && !*locale_name && GetUserDefaultLocaleName(user_locale, ARRAY_SIZE(user_locale)))
         locale_name = user_locale;
 #endif
@@ -2945,7 +2945,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     text_source_get_next_u32_char(&context);
     mapping = find_fallback_mapping(data, &locale, context.ch);
     mapped = text_source_get_char_length(&context);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (mapping)
     {
         greek_basic = context.ch >= 0x0370 && context.ch <= 0x03ff;
@@ -2958,7 +2958,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
     {
         if (!fallback_is_uvs(&context) && find_fallback_mapping(data, &locale, context.ch) != mapping)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!greek_marks || context.ch < 0x0300 || context.ch > 0x036f) break;
             if (!unmapped) unmapped = mapped;
             if (data == &system_fallback && greek_basic && (!cluster_end || cluster_end == mapped))
@@ -2978,7 +2978,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
         return S_OK;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!unmapped) unmapped = mapped;
 #endif
     /* Go through families in the mapping, use first family that supports some of the input. */
@@ -2989,7 +2989,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
         {
             if (!(*ret_length = fallback_font_get_supported_length(font, source, position, mapped)))
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 UINT32 count = fallback_font_get_unsupported_length(font, source, position, unmapped);
 
                 if (count && count < unmapped)
@@ -3002,7 +3002,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
                 continue;
             }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (*ret_length < cluster_end)
             {
                 if (!partial_font)
@@ -3025,7 +3025,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (partial_font)
     {
         *ret_font = (IDWriteFont *)partial_font;
@@ -3037,7 +3037,7 @@ static HRESULT fallback_map_characters(const struct dwrite_fontfallback *fallbac
 
     /* Mapping was found, but either font couldn't be created or there's no font that supports given input. */
     *ret_font = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *ret_length = unmapped;
 #else
     *ret_length = length;
@@ -3197,7 +3197,7 @@ static HRESULT WINAPI fontfallback1_MapCharacters(IDWriteFontFallback1 *iface, I
     IDWriteFontCollection *collection;
     UINT32 i, span, unmapped, locale_length = 0;
     HRESULT hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR user_locale[LOCALE_NAME_MAX_LENGTH];
 #endif
 
@@ -3220,7 +3220,7 @@ static HRESULT WINAPI fontfallback1_MapCharacters(IDWriteFontFallback1 *iface, I
     if (FAILED(hr = IDWriteTextAnalysisSource_GetLocaleName(source, position, &locale_length, &locale_name)))
         return hr;
     if (!locale_name) locale_name = L"";
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (data == &system_fallback && !*locale_name && GetUserDefaultLocaleName(user_locale, ARRAY_SIZE(user_locale)))
         locale_name = user_locale;
 #endif
@@ -3283,7 +3283,7 @@ static ULONG WINAPI customfontfallback_Release(IDWriteFontFallback1 *iface)
 
     if (!refcount)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (fallback->systemcollection)
             IDWriteFontCollection_Release(fallback->systemcollection);
         factory_internal_release(fallback->factory);
@@ -3560,7 +3560,7 @@ static HRESULT fallbackbuilder_create_fallback(struct dwrite_fontfallback_builde
     fallback->IDWriteFontFallback1_iface.lpVtbl = &customfontfallbackvtbl;
     fallback->refcount = 1;
     fallback->factory = builder->factory;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The fallback keeps the factory alive through its system collection's reference */
     factory_internal_addref(fallback->factory);
 #else

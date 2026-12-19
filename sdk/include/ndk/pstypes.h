@@ -1805,7 +1805,7 @@ typedef struct _ETHREAD
            UCHAR PasidMsrValid:1;
            UCHAR SlabReplenishInProgress:1;
            UCHAR Spare2:7;
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
            UCHAR LpcExitThreadCalled:1;
 #endif
         };
@@ -1867,7 +1867,7 @@ typedef struct _ETHREAD
     ULONG PowerThrottlingControlMask;
     ULONG PowerThrottlingStateMask;
     volatile LONG ExecutableWriteAllowed;
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
     CHAR Win32kPriorityFloor;
     /* TODO: unused since the opt-out moved to CrossThreadFlags.DisableDynamicCodeOptOut; remove with the next pstypes.h change */
     volatile LONG DynamicCodeOptOut;

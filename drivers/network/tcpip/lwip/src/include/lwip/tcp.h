@@ -278,7 +278,7 @@ struct tcp_pcb {
   u8_t polltmr, pollinterval;
   u8_t last_timer;
   u32_t tmr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   u8_t quickack;
   u8_t urg_valid;
   u8_t urg_in_data;

@@ -3104,7 +3104,7 @@ RtlCreateUserProcess(
  * The Win7+ variant has a completely different parameter layout that
  * ReactOS does not implement.
  */
-#if !defined(__REACTOS__)
+#if !defined(__LIBERNT__)
 NTSYSAPI
 NTSTATUS
 NTAPI
@@ -4019,7 +4019,7 @@ RtlFindSetBitsAndClear(
     _In_ ULONG HintIndex
 );
 
-#ifdef __REACTOS__ // ReactOS improvement
+#ifdef __LIBERNT__ // ReactOS improvement
 _At_(BitMapHeader->SizeOfBitMap, _Post_equal_to_(SizeOfBitMap))
 _At_(BitMapHeader->Buffer, _Post_equal_to_(BitMapBuffer))
 #endif

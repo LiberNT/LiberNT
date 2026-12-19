@@ -45,7 +45,7 @@ LiberNT はクリーンルームで開発されています。Windows SDK と WD
 
 ### サードパーティのコード
 
-Wine と同期しているコンポーネントは [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt) に、その他のサードパーティのコードは [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt) に記載されています。それらのコードに LiberNT の変更を加えるときは `#ifdef __REACTOS__` の中に入れ、元のコードを `#else` 側に残してください。そうすれば、次の同期でも変更が保たれます。
+Wine と同期しているコンポーネントは [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt) に、その他のサードパーティのコードは [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt) に記載されています。それらのコードに LiberNT の変更を加えるときは `#ifdef __LIBERNT__` の中に入れ、元のコードを `#else` 側に残してください。そうすれば、次の同期でも変更が保たれます。
 
 ## 貢献の方法
 

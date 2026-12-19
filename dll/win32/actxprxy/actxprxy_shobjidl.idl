@@ -21,7 +21,7 @@
 #pragma makedep proxy
 #pragma makedep register
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define BUILD_ICONTEXTMENU_ISHELLEXTINIT_REMOTE_INTERFACE
 #endif
 #include "shobjidl.idl"
