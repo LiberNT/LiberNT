@@ -805,11 +805,14 @@ NTSTATUS WINAPI BCryptOpenAlgorithmProvider( BCRYPT_ALG_HANDLE *handle, const WC
     TRACE( "%p, %s, %s, %#lx\n", handle, wine_dbgstr_w(id), wine_dbgstr_w(implementation), flags );
 
     if (!handle || !id) return STATUS_INVALID_PARAMETER;
+
+    /*
+     * Windows 11 black-box: unknown flag bits - including
+     * BCRYPT_PROV_DISPATCH, which is valid for kernel-mode opens only -
+     * fail with STATUS_INVALID_PARAMETER, not STATUS_NOT_IMPLEMENTED.
+     */
     if (flags & ~supported_flags)
-    {
-        FIXME( "unsupported flags %#lx\n", flags & ~supported_flags );
-        return STATUS_NOT_IMPLEMENTED;
-    }
+        return STATUS_INVALID_PARAMETER;
 
     for (i = 0; i < ARRAY_SIZE( builtin_algorithms ); i++)
     {
@@ -830,6 +833,13 @@ NTSTATUS WINAPI BCryptOpenAlgorithmProvider( BCRYPT_ALG_HANDLE *handle, const WC
         FIXME( "implementation %s not supported\n", debugstr_w(implementation) );
         return STATUS_NOT_IMPLEMENTED;
     }
+
+    /* Windows 11 black-box: the HMAC and reusable flags are valid for hash
+     * algorithms only; passing them for anything else (e.g. RNG) fails with
+     * STATUS_INVALID_PARAMETER. */
+    if ((flags & supported_flags) &&
+        builtin_algorithms[alg_id].class != BCRYPT_HASH_INTERFACE)
+        return STATUS_INVALID_PARAMETER;
 
     if (!(alg = create_algorithm( alg_id, flags ))) return STATUS_NO_MEMORY;
     *handle = alg;
