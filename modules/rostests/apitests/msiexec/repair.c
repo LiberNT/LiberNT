@@ -18,10 +18,12 @@
 
 static const CHAR Contents[] = "repair";
 static const CHAR Modified[] = "zzzzzz";
+static const CHAR Modes[] = "poeda";
 
 typedef struct _FIXTURE
 {
     PCWSTR Version;
+    DWORD FileSize;
     WCHAR Product[GUID_CHARS];
     WCHAR Revision[GUID_CHARS];
     WCHAR Component[GUID_CHARS];
@@ -103,7 +105,7 @@ static BOOL create_package(const FIXTURE *fixture)
         L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('PublishProduct', 6400)",
         L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('InstallFinalize', 6600)",
     };
-    WCHAR target[MAX_PATH];
+    WCHAR target[MAX_PATH], file_row[2 * MAX_PATH];
     MSIHANDLE db, summary;
     BOOL res;
     UINT i;
@@ -117,8 +119,10 @@ static BOOL create_package(const FIXTURE *fixture)
     res = res &&
           run_queryf(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '%ls')", fixture->Product) &&
           run_queryf(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', '%ls')", target) &&
-          run_queryf(db, L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('repair_txt', 'repair', 'repair.txt', 6, '%ls', '', 0, 1)",
-                     fixture->Version) &&
+          SUCCEEDED(StringCbPrintfW(file_row, sizeof(file_row),
+                                    L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('repair_txt', 'repair', 'repair.txt', %lu, '%ls', '', 0, 1)",
+                                    fixture->FileSize, fixture->Version)) &&
+          run_query(db, file_row) &&
           run_queryf(db, L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('repair', '%ls', 'REPAIRDIR', 0, '', 'repair_txt')",
                      fixture->Component);
     if (res && MsiGetSummaryInformationW(db, NULL, 5, &summary) == ERROR_SUCCESS)
@@ -166,7 +170,7 @@ static BOOL overwrite_file(PCWSTR path, PCSTR data, BOOL modified)
     if (file == INVALID_HANDLE_VALUE)
         return FALSE;
     res = WriteFile(file, data, (DWORD)strlen(data), &written, NULL) && written == strlen(data) &&
-          GetFileTime(file, &created, NULL, NULL);
+          SetEndOfFile(file) && GetFileTime(file, &created, NULL, NULL);
     if (res)
     {
         time.LowPart = created.dwLowDateTime;
@@ -201,8 +205,45 @@ static BOOL file_exists(PCWSTR path)
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
-static BOOL setup_fixture(FIXTURE *fixture, PCWSTR version)
+/* Give a private copy of the test executable a VS_VERSIONINFO resource. */
+static BOOL write_versioned_file(PCWSTR path, WORD major, BOOL installed)
 {
+    struct
+    {
+        WORD Length, ValueLength, Type;
+        WCHAR Key[16];
+        WORD Padding;
+        VS_FIXEDFILEINFO Info;
+    } version = { sizeof(version), sizeof(VS_FIXEDFILEINFO), 0, L"VS_VERSION_INFO" };
+    WCHAR module[MAX_PATH];
+    DWORD length;
+    HANDLE update;
+    BOOL ret;
+
+    length = GetModuleFileNameW(NULL, module, ARRAYSIZE(module));
+    if (!length || length >= ARRAYSIZE(module) || !CopyFileW(module, path, !installed))
+        return FALSE;
+    version.Info.dwSignature = VS_FFI_SIGNATURE;
+    version.Info.dwStrucVersion = VS_FFI_STRUCVERSION;
+    version.Info.dwFileVersionMS = MAKELONG(0, major);
+    /* Distinguish files even when their file versions match. */
+    version.Info.dwProductVersionMS = MAKELONG(0, installed ? 1 : 2);
+    update = BeginUpdateResourceW(path, TRUE);
+    ret = FALSE;
+    if (update)
+    {
+        ret = UpdateResourceW(update, (LPCWSTR)RT_VERSION, MAKEINTRESOURCEW(VS_VERSION_INFO),
+                              MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), &version, sizeof(version));
+        ret = EndUpdateResourceW(update, !ret) && ret;
+    }
+    if (!ret && !installed)
+        DeleteFileW(path);
+    return ret;
+}
+
+static BOOL setup_fixture(FIXTURE *fixture, PCWSTR version, BOOL binary)
+{
+    WIN32_FILE_ATTRIBUTE_DATA data;
     WCHAR temp[MAX_PATH], run[GUID_CHARS];
 
     ZeroMemory(fixture, sizeof(*fixture));
@@ -223,8 +264,15 @@ static BOOL setup_fixture(FIXTURE *fixture, PCWSTR version)
     fixture->RootMade = CreateDirectoryW(fixture->Root, NULL);
     fixture->PackageDirMade = fixture->RootMade && CreateDirectoryW(fixture->PackageDir, NULL);
     fixture->SourceDirMade = fixture->PackageDirMade && CreateDirectoryW(fixture->SourceDir, NULL);
-    fixture->SourceFileMade = fixture->SourceDirMade && write_new_file(fixture->SourceFile, Contents);
-    if (!fixture->SourceFileMade || file_exists(fixture->Package))
+    if (!fixture->SourceDirMade)
+        return FALSE;
+    fixture->SourceFileMade = binary ? write_versioned_file(fixture->SourceFile, 2, FALSE)
+                                     : write_new_file(fixture->SourceFile, Contents);
+    if (!fixture->SourceFileMade || file_exists(fixture->Package) ||
+        !GetFileAttributesExW(fixture->SourceFile, GetFileExInfoStandard, &data))
+        return FALSE;
+    fixture->FileSize = data.nFileSizeLow;
+    if (!fixture->FileSize || data.nFileSizeHigh)
         return FALSE;
     fixture->PackageMade = TRUE;
     return create_package(fixture);
@@ -297,42 +345,44 @@ static void test_repair(const FIXTURE *fixture, PCWSTR format, PCWSTR argument)
     ok_int(MsiQueryProductStateW(fixture->Product), INSTALLSTATE_DEFAULT);
 }
 
-/* The installed file keeps its size but not its contents; restored_by lists the modes that put the contents back */
-static void test_reinstall_modes(const FIXTURE *fixture, BOOL modified, PCSTR restored_by)
+/* restored_by lists the modes that put the contents back */
+static void test_reinstall_modes(const FIXTURE *fixture, PCSTR replacement, BOOL modified, PCSTR restored_by)
 {
-    static const CHAR Modes[] = "poeda";
     WCHAR arguments[2 * MAX_PATH];
     DWORD code;
     UINT i;
 
     for (i = 0; Modes[i]; i++)
     {
-        ok(overwrite_file(fixture->TargetFile, Modified, modified), "Cannot change %ls: %lu\n", fixture->TargetFile,
-           GetLastError());
+        BOOL written = overwrite_file(fixture->TargetFile, replacement, modified);
+
+        ok(written, "Cannot change %ls: %lu\n", fixture->TargetFile, GetLastError());
+        if (!written)
+            return;
         StringCbPrintfW(arguments, sizeof(arguments), L"/qn /f%hc \"%ls\"", Modes[i], fixture->Package);
         code = run_msiexec(arguments);
-        ok(code == ERROR_SUCCESS, "msiexec /f%c, file version '%ls', modified %d: expected 0, got %lu\n", Modes[i],
-           fixture->Version, modified, code);
+        ok(code == ERROR_SUCCESS, "msiexec /f%c, version '%ls', modified %d, size %u: expected 0, got %lu\n", Modes[i],
+           fixture->Version, modified, (UINT)strlen(replacement), code);
         if (strchr(restored_by, Modes[i]))
         {
             ok(file_has_contents(fixture->TargetFile, Contents),
-               "msiexec /f%c, file version '%ls', modified %d: the changed contents stayed\n", Modes[i], fixture->Version,
-               modified);
+               "msiexec /f%c, version '%ls', modified %d, size %u: the changed contents stayed\n", Modes[i], fixture->Version,
+               modified, (UINT)strlen(replacement));
         }
         else
         {
-            ok(file_has_contents(fixture->TargetFile, Modified),
-               "msiexec /f%c, file version '%ls', modified %d: the changed contents were replaced\n", Modes[i],
-               fixture->Version, modified);
+            ok(file_has_contents(fixture->TargetFile, replacement),
+               "msiexec /f%c, version '%ls', modified %d, size %u: the changed contents were replaced\n", Modes[i],
+               fixture->Version, modified, (UINT)strlen(replacement));
         }
     }
 }
 
-static void test_versioned_file(void)
+static void test_versioned_row(void)
 {
     FIXTURE fixture;
 
-    if (!setup_fixture(&fixture, L"1.0.0.0"))
+    if (!setup_fixture(&fixture, L"1.0.0.0", FALSE))
     {
         skip("Cannot create the versioned test package\n");
         cleanup_fixture(&fixture);
@@ -343,9 +393,82 @@ static void test_versioned_file(void)
     ok(file_has_contents(fixture.TargetFile, Contents), "%ls was not installed with its contents\n", fixture.TargetFile);
     if (file_exists(fixture.TargetFile))
     {
-        test_reinstall_modes(&fixture, TRUE, "oeda");
-        test_reinstall_modes(&fixture, FALSE, "oeda");
+        test_reinstall_modes(&fixture, Modified, TRUE, "oeda");
+        test_reinstall_modes(&fixture, Modified, FALSE, "oeda");
     }
+    test_msiexec(L"/qn /x %ls", fixture.Product, ERROR_SUCCESS);
+    ok(!file_exists(fixture.TargetFile), "%ls is still there after the uninstall\n", fixture.TargetFile);
+    cleanup_fixture(&fixture);
+}
+
+static BOOL read_versioned_file(PCWSTR path, PCWSTR expected, MSIFILEHASHINFO *hash)
+{
+    WCHAR version[32];
+    DWORD length = ARRAYSIZE(version);
+
+    hash->dwFileHashInfoSize = sizeof(*hash);
+    return MsiGetFileVersionW(path, version, &length, NULL, NULL) == ERROR_SUCCESS &&
+           !lstrcmpW(version, expected) && MsiGetFileHashW(path, 0, hash) == ERROR_SUCCESS;
+}
+
+START_TEST(repair_versions)
+{
+    static const struct
+    {
+        WORD Major;
+        PCWSTR Version;
+        PCSTR RestoredBy;
+    } cases[] =
+    {
+        { 1, L"1.0.0.0", "oeda" },
+        { 2, L"2.0.0.0", "ea" },
+        { 3, L"3.0.0.0", "da" }
+    };
+    FIXTURE fixture;
+    MSIFILEHASHINFO source, disk, result;
+    WCHAR arguments[2 * MAX_PATH];
+    UINT i, j;
+    BOOL replace;
+    DWORD code;
+
+    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+    if (!setup_fixture(&fixture, L"2.0.0.0", TRUE) ||
+        !read_versioned_file(fixture.SourceFile, fixture.Version, &source))
+    {
+        ok(0, "Cannot create a package with a readable file version\n");
+        cleanup_fixture(&fixture);
+        return;
+    }
+    test_msiexec(L"/qn /i \"%ls\"", fixture.Package, ERROR_SUCCESS);
+    if (!read_versioned_file(fixture.TargetFile, fixture.Version, &result) ||
+        memcmp(&source, &result, sizeof(source)))
+    {
+        ok(0, "The installed versioned file does not match the source\n");
+        goto uninstall;
+    }
+
+    for (i = 0; i < ARRAYSIZE(cases); ++i)
+    {
+        for (j = 0; Modes[j]; ++j)
+        {
+            if (!write_versioned_file(fixture.TargetFile, cases[i].Major, TRUE) ||
+                !read_versioned_file(fixture.TargetFile, cases[i].Version, &disk) ||
+                !memcmp(&source, &disk, sizeof(source)))
+            {
+                ok(0, "Cannot prepare distinct disk version %ls\n", cases[i].Version);
+                goto uninstall;
+            }
+            StringCbPrintfW(arguments, sizeof(arguments), L"/qn /f%hc \"%ls\"", Modes[j], fixture.Package);
+            code = run_msiexec(arguments);
+            ok(code == ERROR_SUCCESS, "msiexec /f%c, disk version %ls returned %lu\n", Modes[j], cases[i].Version, code);
+            replace = strchr(cases[i].RestoredBy, Modes[j]) != NULL;
+            ok(read_versioned_file(fixture.TargetFile, replace ? fixture.Version : cases[i].Version, &result) &&
+               !memcmp(&result, replace ? &source : &disk, sizeof(result)),
+               "msiexec /f%c should %s disk version %ls\n", Modes[j], replace ? "replace" : "keep", cases[i].Version);
+        }
+    }
+
+uninstall:
     test_msiexec(L"/qn /x %ls", fixture.Product, ERROR_SUCCESS);
     ok(!file_exists(fixture.TargetFile), "%ls is still there after the uninstall\n", fixture.TargetFile);
     cleanup_fixture(&fixture);
@@ -357,7 +480,7 @@ START_TEST(repair)
     BOOL ready;
 
     MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-    ready = setup_fixture(&fixture, L"");
+    ready = setup_fixture(&fixture, L"", FALSE);
     if (!ready)
     {
         skip("Cannot create the test package\n");
@@ -379,8 +502,10 @@ START_TEST(repair)
         test_repair(&fixture, L"/qn /fa \"%ls\"", fixture.Package);
         test_repair(&fixture, L"/qn /fp %ls", fixture.Product);
         test_repair(&fixture, L"/qn /fa %ls", fixture.Product);
-        test_reinstall_modes(&fixture, TRUE, "da");
-        test_reinstall_modes(&fixture, FALSE, "oeda");
+        test_reinstall_modes(&fixture, Modified, TRUE, "da");
+        test_reinstall_modes(&fixture, Modified, FALSE, "oeda");
+        test_reinstall_modes(&fixture, "different size", TRUE, "da");
+        test_reinstall_modes(&fixture, "different size", FALSE, "oeda");
     }
 
     test_msiexec(L"/qn /x %ls", fixture.Product, ERROR_SUCCESS);
@@ -389,5 +514,5 @@ START_TEST(repair)
 
     cleanup_fixture(&fixture);
 
-    test_versioned_file();
+    test_versioned_row();
 }

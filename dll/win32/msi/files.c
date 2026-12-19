@@ -332,6 +332,13 @@ static BOOL is_user_modified( MSIPACKAGE *package, const WCHAR *path )
     return ret && CompareFileTime( &data.ftLastWriteTime, &data.ftCreationTime ) > 0;
 }
 
+static BOOL reinstall_file_version( int comparison, const WCHAR *mode )
+{
+    if (comparison < 0) return has_reinstall_mode( mode, L"oed" );
+    if (comparison > 0) return has_reinstall_mode( mode, L"d" );
+    return has_reinstall_mode( mode, L"e" );
+}
+
 static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *file, const WCHAR *mode )
 #else
 static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *file )
@@ -370,8 +377,11 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
     {
         if ((file_version = msi_get_disk_file_version( package, file->TargetPath )))
         {
-            /* TODO: REINSTALLMODE p, e and d against a file that has a version on disk */
+#ifdef __LIBERNT__
+            if (reinstall_file_version( msi_compare_file_versions( file_version, file->Version ), mode ))
+#else
             if (msi_compare_file_versions( file_version, file->Version ) < 0)
+#endif
             {
                 TRACE("overwriting %s (new version %s old version %u.%u.%u.%u)\n",
                       debugstr_w(file->File), debugstr_w(file->Version),
@@ -420,6 +430,20 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
         }
 #endif
     }
+#ifdef __LIBERNT__
+    /* A size difference alone does not override the repair mode or the file dates. */
+    if (!file->hash.dwFileHashInfoSize && has_reinstall_mode( mode, L"poed" ))
+    {
+        if (has_reinstall_mode( mode, L"d" ) ||
+            (has_reinstall_mode( mode, L"oe" ) && !is_user_modified( package, file->TargetPath )))
+        {
+            TRACE("overwriting %s (unversioned, reinstall mode %s)\n", debugstr_w(file->File), debugstr_w(mode));
+            return msifs_overwrite;
+        }
+        TRACE("keeping %s (unversioned, reinstall mode %s)\n", debugstr_w(file->File), debugstr_w(mode));
+        return msifs_present;
+    }
+#endif
     if ((size = msi_get_disk_file_size( package, file->TargetPath )) != file->FileSize)
     {
         TRACE("overwriting %s (old size %lu new size %d)\n", debugstr_w(file->File), size, file->FileSize);
@@ -438,14 +462,6 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
             return msifs_overwrite;
         }
     }
-#ifdef __LIBERNT__
-    if (has_reinstall_mode( mode, L"d" ) ||
-        (has_reinstall_mode( mode, L"oe" ) && !is_user_modified( package, file->TargetPath )))
-    {
-        TRACE("overwriting %s (unversioned, reinstall mode %s)\n", debugstr_w(file->File), debugstr_w(mode));
-        return msifs_overwrite;
-    }
-#endif
     /* assume present */
     TRACE("keeping %s\n", debugstr_w(file->File));
     return msifs_present;
