@@ -403,18 +403,6 @@ VOID ShellBlendShadow(IN HDC hdc, IN INT x, IN INT y, IN HBITMAP hbm, IN INT Pad
 #define SHELL_TEXT_SHADOW_SPREAD 38
 
 /*
- *  rshell.c
- */
-
-VOID InitRSHELL(VOID);
-HRESULT WINAPI _CStartMenu_CreateInstance(REFIID riid, void **ppv);
-HANDLE WINAPI _SHCreateDesktop(IShellDesktopTray *ShellDesk);
-BOOL WINAPI _SHDesktopMessageLoop(HANDLE hDesktop);
-void WINAPI _ShellDDEInit(BOOL bInit);
-HRESULT WINAPI _CBandSiteMenu_CreateInstance(REFIID riid, void **ppv);
-HRESULT WINAPI _CBandSite_CreateInstance(LPUNKNOWN pUnkOuter, REFIID riid, void **ppv);
-
-/*
  * traywnd.c
  */
 
@@ -558,13 +546,6 @@ INT ProcessStartupItems();
 static inline VOID DoFinishStartupItems() { ReleaseStartupMutex(); }
 
 /*
- * trayprop.h
- */
-
-VOID
-DisplayTrayProperties(IN HWND hwndOwner, IN HWND hwndTaskbar);
-
-/*
  * desktop.cpp
  */
 HANDLE
@@ -573,12 +554,6 @@ DesktopCreateWindow(IN OUT ITrayWindow *Tray);
 VOID
 DesktopDestroyShellWindow(IN HANDLE hDesktop);
 
-
-/*
- * notifyiconscust.cpp
- */
-VOID
-ShowCustomizeNotifyIcons(HINSTANCE, HWND);
 
 /*
  * taskband.cpp
@@ -626,41 +601,8 @@ DECLARE_INTERFACE_(ITrayBandSite, IUnknown)
 
 HRESULT CTrayBandSite_CreateInstance(IN ITrayWindow *tray, IN IDeskBand* pTaskBand, OUT ITrayBandSite** pBandSite);
 
-/*
- * startctxmnu.cpp
- */
-HRESULT CStartMenuBtnCtxMenu_CreateInstance(ITrayWindow * TrayWnd, IN HWND hWndOwner, IContextMenu ** ppCtxMenu);
-
-/*
- * startmnu.cpp
- */
-IMenuPopup*
-CreateStartMenu(IN ITrayWindow *Tray,
-                OUT IMenuBand **ppMenuBand,
-                IN HBITMAP hbmBanner OPTIONAL,
-                IN BOOL bSmallIcons);
-HRESULT
-UpdateStartMenu(IN OUT IMenuPopup *pMenuPopup,
-                IN HBITMAP hbmBanner  OPTIONAL,
-                IN BOOL bSmallIcons,
-                IN BOOL bRefresh);
-
 #include "startmnu2.h"
 #include "trayflyouts.h"
-
-/*
- * startmnucust.cpp
- */
-VOID
-ShowCustomizeClassic(HINSTANCE, HWND);
-VOID
-ClearRecentAndMru();
-
-/*
-* startmnusite.cpp
-*/
-HRESULT
-CStartMenuSite_CreateInstance(IN OUT ITrayWindow *Tray, const IID & riid, PVOID * ppv);
 
 /*
  * trayntfy.c

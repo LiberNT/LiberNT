@@ -791,7 +791,7 @@ MMRESULT WINAPI acmFormatSuggest(HACMDRIVER had, PWAVEFORMATEX pwfxSrc,
 
     if (had == NULL) {
 	PWINE_ACMDRIVERID	padid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	BOOL			tags_supported = FALSE;
 #endif
 
@@ -804,7 +804,7 @@ MMRESULT WINAPI acmFormatSuggest(HACMDRIVER had, PWAVEFORMATEX pwfxSrc,
 	    if ((padid->fdwSupport & ACMDRIVERDETAILS_SUPPORTF_DISABLED) ||
 		acmDriverOpen(&had, (HACMDRIVERID)padid, 0) != MMSYSERR_NOERROR)
 		continue;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	    if (MSACM_FindFormatTagInCache(padid, pwfxSrc->wFormatTag, NULL) &&
 		(!(fdwSuggest & ACM_FORMATSUGGESTF_WFORMATTAG) ||
 		 MSACM_FindFormatTagInCache(padid, pwfxDst->wFormatTag, NULL)))
@@ -817,7 +817,7 @@ MMRESULT WINAPI acmFormatSuggest(HACMDRIVER had, PWAVEFORMATEX pwfxSrc,
 	    }
 	    acmDriverClose(had, 0);
 	}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (mmr != MMSYSERR_NOERROR && !tags_supported)
 	    mmr = MMSYSERR_NODRIVER;
 #endif

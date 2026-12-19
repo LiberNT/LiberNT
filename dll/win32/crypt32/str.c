@@ -376,7 +376,7 @@ DWORD cert_name_to_str_with_indent(DWORD dwCertEncodingType, DWORD indentLevel,
             {
                 LPCSTR prefixA = NULL;
                 LPCWSTR prefixW = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 BOOL oidPrefix = FALSE;
 #endif
 
@@ -396,7 +396,7 @@ DWORD cert_name_to_str_with_indent(DWORD dwCertEncodingType, DWORD indentLevel,
                     else
                     {
                         prefixA = rdn->rgRDNAttr[j].pszObjId;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         oidPrefix = TRUE;
 #endif
                     }
@@ -418,7 +418,7 @@ DWORD cert_name_to_str_with_indent(DWORD dwCertEncodingType, DWORD indentLevel,
                     }
                     if (psz && ret + 1 == csz) break;
                 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (oidPrefix)
                 {
                     if (psz)

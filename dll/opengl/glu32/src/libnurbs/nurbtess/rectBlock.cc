@@ -55,13 +55,13 @@ rectBlock::rectBlock(gridBoundaryChain* left, gridBoundaryChain* right, Int begi
 
   Int n = upGridLineIndex-lowGridLineIndex+1; //number of grid lines
   leftIndices = (Int*) malloc(sizeof(Int) * n);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!leftIndices)
     abort();
 #endif
   assert(leftIndices);
   rightIndices = (Int*) malloc(sizeof(Int) * n);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!rightIndices)
     abort();
 #endif
@@ -139,7 +139,7 @@ rectBlockArray::rectBlockArray(Int s)
   n_elements = 0;
   size = s;
   array = (rectBlock**) malloc(sizeof(rectBlock*) * s);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!array)
     abort();
 #endif
@@ -167,7 +167,7 @@ void rectBlockArray::insert(rectBlock* newBlock)
   if(n_elements == size) //full
     {
       rectBlock** temp = (rectBlock**) malloc(sizeof(rectBlock) * (2*size+1));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!temp)
         abort();
 #endif

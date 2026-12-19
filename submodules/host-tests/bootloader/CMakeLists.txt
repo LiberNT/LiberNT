@@ -29,7 +29,8 @@ if(NOT CMAKE_HOST_WIN32)
     target_compile_options(bootloader_tegrafb PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(bootloader_tegrafb PRIVATE -fsanitize=address,undefined)
     target_include_directories(bootloader_tegrafb PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/tegrafbenv ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra)
+        ${CMAKE_CURRENT_SOURCE_DIR}/tegrafbenv ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra
+        ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt)
     add_test(NAME bootloader.tegrafb COMMAND bootloader_tegrafb)
     set_tests_properties(bootloader.tegrafb PROPERTIES TIMEOUT 30)
 
@@ -101,7 +102,7 @@ if(NOT CMAKE_HOST_WIN32)
         ${BOOTLOADER_CMLIB}/hivewrt.c
         ${BOOTLOADER_TEST_ROOT}/sdk/tools/mkhive/rtl.c)
     target_compile_definitions(bootloader_test_cmlib PUBLIC
-        CMLIB_HOST MKHIVE_HOST NASSERT _NTSYSTEM_ _BLDR_ __NO_CTYPE_INLINES __REACTOS__ TARGET_amd64 NTDDI_VERSION=0x0A000010)
+        CMLIB_HOST MKHIVE_HOST NASSERT _NTSYSTEM_ _BLDR_ __NO_CTYPE_INLINES __LIBERNT__ NTDDI_VERSION=0x0A000010)
     target_compile_options(bootloader_test_cmlib PUBLIC
         -g -O1 -std=gnu99 -fshort-wchar -Wno-multichar -Wno-implicit-function-declaration -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(bootloader_test_cmlib PUBLIC -fsanitize=address,undefined)

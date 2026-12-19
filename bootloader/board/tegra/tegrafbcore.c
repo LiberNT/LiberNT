@@ -88,42 +88,21 @@ TegraFbDecodeWindow(
     _In_ const TEGRA_DC_WINDOW* Window,
     _Out_ PTEGRA_FB Fb)
 {
-    ULONG Width = Window->Size & TEGRA_DC_SIZE_MASK;
-    ULONG Height = (Window->Size >> 16) & TEGRA_DC_SIZE_MASK;
-    ULONG Stride = Window->LineStride & TEGRA_DC_LINE_STRIDE_MASK;
-    ULONGLONG Size = (ULONGLONG)Stride * Height;
+    TEGRA_DC_SCANOUT Scanout;
 
     RtlZeroMemory(Fb, sizeof(*Fb));
 
-    if (!(Window->Options & TEGRA_DC_WIN_ENABLE) ||
-        Window->ColorDepth != TEGRA_DC_COLOR_DEPTH_B8G8R8A8 ||
-        Window->ByteSwap != 0 ||
-        Window->Position != 0 ||
-        Window->HorizontalOffset != 0 ||
-        Window->VerticalOffset != 0 ||
-        Window->DdaIncrement != ((TEGRA_DC_DDA_UNITY << 16) | TEGRA_DC_DDA_UNITY) ||
-        Width == 0 ||
-        Height == 0 ||
-        Window->Size != Window->DisplayActive ||
-        (Window->PrescaledSize & TEGRA_DC_PRESCALED_WIDTH_MASK) != Width * sizeof(ULONG) ||
-        ((Window->PrescaledSize >> 16) & TEGRA_DC_SIZE_MASK) != Height ||
-        Stride < Width * sizeof(ULONG) ||
-        (Stride % sizeof(ULONG)) != 0 ||
-        Window->StartAddress == 0 ||
-        (Window->StartAddress % sizeof(ULONG)) != 0 ||
-        Size > (ULONGLONG)MAXULONG - Window->StartAddress + 1)
-    {
+    if (!TegraDcDecodeWindow(Window, &Scanout))
         return FALSE;
-    }
 
     Fb->Info.Version = 0;
-    Fb->Info.HorizontalResolution = Width;
-    Fb->Info.VerticalResolution = Height;
+    Fb->Info.HorizontalResolution = Scanout.Width;
+    Fb->Info.VerticalResolution = Scanout.Height;
     Fb->Info.PixelFormat = PixelBlueGreenRedReserved8BitPerColor;
-    Fb->Info.PixelsPerScanLine = Stride / sizeof(ULONG);
-    Fb->Base = Window->StartAddress;
-    Fb->Size = (ULONG)Size;
-    Fb->Stride = Stride;
+    Fb->Info.PixelsPerScanLine = Scanout.Stride / sizeof(ULONG);
+    Fb->Base = Scanout.Base;
+    Fb->Size = Scanout.Size;
+    Fb->Stride = Scanout.Stride;
     return TRUE;
 }
 

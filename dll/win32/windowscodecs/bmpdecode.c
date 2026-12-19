@@ -799,7 +799,7 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
     HRESULT hr;
     ULONG bytestoread, bytesread;
     LARGE_INTEGER seek;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT read_error = This->packed ? E_FAIL : WINCODEC_ERR_STREAMREAD;
     HRESULT format_error = This->packed ? E_FAIL : WINCODEC_ERR_UNKNOWNIMAGEFORMAT;
 #endif
@@ -815,7 +815,7 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
         BITMAPFILEHEADER bfh;
         hr = IStream_Read(stream, &bfh, sizeof(BITMAPFILEHEADER), &bytesread);
         if (FAILED(hr)) return hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Windows 11 does not check the "BM" signature */
         if (bytesread != sizeof(BITMAPFILEHEADER)) return read_error;
 #else
@@ -827,7 +827,7 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
 
     hr = IStream_Read(stream, &This->bih.bV5Size, sizeof(DWORD), &bytesread);
     if (FAILED(hr)) return hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (bytesread != sizeof(DWORD)) return read_error;
     /* FIXME: Windows 11 refuses the 64-byte header */
     if (This->bih.bV5Size != sizeof(BITMAPCOREHEADER) &&
@@ -848,7 +848,7 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
     bytestoread = This->bih.bV5Size-sizeof(DWORD);
     hr = IStream_Read(stream, &This->bih.bV5Width, bytestoread, &bytesread);
     if (FAILED(hr)) return hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (bytestoread != bytesread) return read_error;
 
     if (!This->packed)
@@ -903,7 +903,7 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
     {
         hr = IStream_Read(stream, &This->bih.bV5RedMask, 12, &bytesread);
         if (FAILED(hr)) return hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (bytesread != 12) return read_error;
 #else
         if (bytesread != 12) return E_FAIL;
@@ -936,7 +936,7 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
         case 24:
             This->pixelformat = &GUID_WICPixelFormat24bppBGR;
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case 16:
             This->pixelformat = &GUID_WICPixelFormat16bppBGR555;
             break;
@@ -1022,7 +1022,7 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
                     break;
                 }
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* The masks mean nothing at these depths: Windows 11 reads such a bitmap as an uncompressed one */
             if (!format->bitcount && This->bih.bV5BitCount == 1)
             {
@@ -1064,7 +1064,7 @@ static HRESULT BmpDecoder_ReadHeaders(BmpDecoder* This, IStream *stream)
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         ULONGLONG width, height, rowbytes;
 

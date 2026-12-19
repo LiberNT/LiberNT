@@ -2481,8 +2481,14 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     {
         PWCHAR TargetLeafName;
 
+        if (FileObject->FileName.Length > sizeof(WCHAR) &&
+            FileObject->FileName.Buffer[FileObject->FileName.Length / sizeof(WCHAR) - 1] == L'\\')
+        {
+            FileObject->FileName.Length -= sizeof(WCHAR);
+        }
         if (!NtfsSplitParentName(&FileObject->FileName, &TargetParentLength, &TargetLeafName, &TargetLeafLength))
             return NtfsCompleteCreate(Irp, STATUS_OBJECT_NAME_INVALID, 0);
+        ASSERT(TargetLeafLength != 0);
     }
     KeEnterCriticalRegion();
     NtfsAcquireCreateMetadata(VolCB, SharedOpen);
