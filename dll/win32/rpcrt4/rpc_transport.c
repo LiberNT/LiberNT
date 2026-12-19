@@ -89,7 +89,7 @@ static void release_np_event(RpcConnection_np *connection, HANDLE event)
         CloseHandle(event);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /**
  * @brief
  * Creates a security descriptor for RPC4 pipe
@@ -298,7 +298,7 @@ static PSECURITY_DESCRIPTOR rpcrt4_copy_security(void *security)
 static RPC_STATUS rpcrt4_conn_create_pipe(RpcConnection *conn)
 {
     RpcConnection_np *connection = (RpcConnection_np *) conn;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD ErrCode;
     SECURITY_ATTRIBUTES SecurityAttributes;
     PSECURITY_DESCRIPTOR PipeSecDesc = NULL;
@@ -306,7 +306,7 @@ static RPC_STATUS rpcrt4_conn_create_pipe(RpcConnection *conn)
 
     TRACE("listening on %s\n", connection->listen_pipe);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!connection->security)
     {
         ErrCode = rpcrt4_create_pipe_security(&PipeSecDesc);
@@ -393,7 +393,7 @@ static RPC_STATUS rpcrt4_conn_open_pipe(RpcConnection *Connection, LPCSTR pname,
       }
       TRACE("connection failed, error=%lx\n", err);
       return RPC_S_SERVER_TOO_BUSY;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     } else if (err == ERROR_BAD_NETPATH) {
       TRACE("connection failed, error=%x\n", err);
       return RPC_S_SERVER_UNAVAILABLE;
@@ -485,13 +485,13 @@ static RPC_STATUS rpcrt4_protseq_ncalrpc_open_endpoint(RpcServerProtseq* protseq
   return r;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static char *ncacn_pipe_name(const char *server, const char *endpoint)
 #else
 static char *ncacn_pipe_name(const char *endpoint)
 #endif
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   static const char prefix[] = "\\\\";
   static const char local[] = ".";
   char ComputerName[MAX_COMPUTERNAME_LENGTH + 1];
@@ -501,7 +501,7 @@ static char *ncacn_pipe_name(const char *endpoint)
 #endif
   char *pipe_name;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (server != NULL && *server != 0)
   {
     /* Trim any leading UNC server prefix. */
@@ -523,7 +523,7 @@ static char *ncacn_pipe_name(const char *endpoint)
 #endif
 
   /* protseq=ncacn_np: named pipes */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   pipe_name = I_RpcAllocate(sizeof(prefix) + strlen(server) + strlen(endpoint));
   strcpy(pipe_name, prefix);
   strcat(pipe_name, server);
@@ -545,7 +545,7 @@ static RPC_STATUS rpcrt4_ncacn_np_open(RpcConnection* Connection)
   if (npc->pipe)
     return RPC_S_OK;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   pname = ncacn_pipe_name(Connection->NetworkAddr, Connection->Endpoint);
 #else
   pname = ncacn_pipe_name(Connection->Endpoint);
@@ -577,7 +577,7 @@ static RPC_STATUS rpcrt4_protseq_ncacn_np_open_endpoint(RpcServerProtseq *protse
   if (r != RPC_S_OK)
     return r;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   ((RpcConnection_np*)Connection)->listen_pipe = ncacn_pipe_name(NULL, Connection->Endpoint);
 #else
   ((RpcConnection_np*)Connection)->listen_pipe = ncacn_pipe_name(Connection->Endpoint);
@@ -633,7 +633,7 @@ static RPC_STATUS rpcrt4_ncacn_np_is_server_listening(const char *endpoint)
   char *pipe_name;
   RPC_STATUS status;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   pipe_name = ncacn_pipe_name(NULL, endpoint);
 #else
   pipe_name = ncacn_pipe_name(endpoint);
@@ -885,7 +885,7 @@ static RPC_STATUS rpcrt4_ncacn_np_parse_top_of_tower(const unsigned char *tower_
     return RPC_S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL RPCRT4_IsClientLocal(RpcConnection *Connection)
 {
   WCHAR name[MAX_COMPUTERNAME_LENGTH + 1];
@@ -1276,7 +1276,7 @@ static size_t rpcrt4_ip_tcp_get_top_of_tower(unsigned char *tower_data,
     hints.ai_canonname      = NULL;
     hints.ai_next           = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static BOOL wsa_inited;
     if (!wsa_inited)
     {
@@ -1619,7 +1619,7 @@ static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *pr
             continue;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (ai_cur->ai_family == AF_INET6)
         {
             int v6only = 0;
@@ -1720,7 +1720,7 @@ static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *pr
 static RPC_STATUS rpcrt4_conn_tcp_handoff(RpcConnection *old_conn, RpcConnection *new_conn)
 {
   int ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   /* The dual-stack listener reports IPv4 clients as IPv4-mapped IPv6 addresses */
   struct sockaddr_storage address;
 #else

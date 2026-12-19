@@ -101,7 +101,7 @@ function(hostwdk_flags TARGET)
         list(APPEND After "SHELL:-idirafter ${Dir}")
     endforeach()
     target_include_directories(${TARGET} BEFORE PRIVATE ${HOSTWDK_DIR}/include ${HOSTWDK_MIRROR})
-    target_compile_definitions(${TARGET} PRIVATE __REACTOS__ _M_AMD64 _WIN64 _AMD64_ DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
+    target_compile_definitions(${TARGET} PRIVATE __LIBERNT__ _M_AMD64 _WIN64 _AMD64_ DBG=1 NTDDI_VERSION=${HOSTWDK_TARGET_NTDDI})
     # -O0: a guarded block returns through sigsetjmp, so every local its handler reads must live in memory
     target_compile_options(${TARGET} PRIVATE
         $<$<COMPILE_LANGUAGE:C>:-std=gnu11> "$<$<COMPILE_LANGUAGE:CXX>:-std=gnu++17;-fno-exceptions;-fno-rtti;-fpermissive>"

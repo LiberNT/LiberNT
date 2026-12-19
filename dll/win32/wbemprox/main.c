@@ -29,7 +29,7 @@
 #include "rpcproxy.h"
 
 #include "wbemprox_private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wmirepo.h"
 #endif
 #include "wine/debug.h"
@@ -107,7 +107,7 @@ static const struct IClassFactoryVtbl wbemprox_cf_vtbl =
 static wbemprox_cf wbem_locator_cf = { { &wbemprox_cf_vtbl }, WbemLocator_create };
 static wbemprox_cf wbem_context_cf = { { &wbemprox_cf_vtbl }, WbemContext_create };
 static wbemprox_cf wbem_refresher_cf = { { &wbemprox_cf_vtbl }, WbemRefresher_create };
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static wbemprox_cf wbem_decoupled_registrar_cf = { { &wbemprox_cf_vtbl }, WmiDecoupledRegistrarCreate };
 static wbemprox_cf wbem_decoupled_event_provider_cf = { { &wbemprox_cf_vtbl }, WmiDecoupledEventProviderCreate };
 static wbemprox_cf wbem_object_proxy_cf = { { &wbemprox_cf_vtbl }, WmiObjectProxyCreate };
@@ -169,7 +169,7 @@ HRESULT WINAPI DllGetClassObject( REFCLSID rclsid, REFIID iid, LPVOID *ppv )
     {
        cf = &wbem_refresher_cf.IClassFactory_iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID( rclsid, &CLSID_WbemDecoupledRegistrar ))
     {
        cf = &wbem_decoupled_registrar_cf.IClassFactory_iface;
