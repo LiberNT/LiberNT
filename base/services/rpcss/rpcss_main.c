@@ -60,7 +60,7 @@ struct registered_class
 static CRITICAL_SECTION registered_classes_cs = { NULL, -1, 0, 0, 0, 0 };
 static struct list registered_classes = LIST_INIT(registered_classes);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void scm_prune_dead_classes(void);
 static BOOL scm_class_spans_sessions(handle_t h, const GUID *clsid, ULONG pid);
 DWORD irot_client_session(handle_t h);
@@ -144,7 +144,7 @@ HRESULT __cdecl irpcss_server_register(handle_t h, const GUID *clsid, unsigned i
 #endif
 
     EnterCriticalSection(&registered_classes_cs);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     scm_prune_dead_classes();
     scm_watch_registrant(entry->process);
 #endif
@@ -164,7 +164,7 @@ static void scm_revoke_class(struct registered_class *_class)
     free(_class);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void scm_prune_dead_classes(void)
 {
     struct registered_class *cur, *next;
@@ -215,7 +215,7 @@ HRESULT __cdecl irpcss_get_class_object(handle_t h, const GUID *clsid,
 
     LIST_FOR_EACH_ENTRY(cur, &registered_classes, struct registered_class, entry)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!cur->any_session && (session == ~0u || cur->session != session)) continue;
 #endif
         if (!memcmp(clsid, &cur->clsid, sizeof(*clsid)))

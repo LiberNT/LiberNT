@@ -611,7 +611,7 @@ static HRESULT create_surrogate_server(REFCLSID rclsid, HANDLE *process)
     size = (MAX_PATH + 1) * sizeof(WCHAR);
     ret = RegQueryValueExW(key, L"DllSurrogate", NULL, NULL, (LPBYTE)command, &size);
     RegCloseKey(key);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret == ERROR_FILE_NOT_FOUND)
     {
         TRACE("No DllSurrogate value, %s is not configured for a surrogate\n", debugstr_guid(rclsid));
