@@ -11,6 +11,7 @@ list(APPEND SOURCE
     GetPrinterData.c
     GetPrintProcessorDirectory.c
     IsValidDevmode.c
+    IppJobLifetime.c
     IppPortMonitor.c
     IppSubmitDocument.c
     OpenPrinter.c
