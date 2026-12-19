@@ -2,6 +2,8 @@
  * PROJECT:     LiberNT Windows Runtime
  * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
  * PURPOSE:     Publish a single free-threaded marshaler for a property value
+ * SOURCE:     IMarshal branch of property_value_QueryInterface in
+ *             dll/win32/wintypes/main.c at e3cafa44a8d
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
