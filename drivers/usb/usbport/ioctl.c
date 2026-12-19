@@ -41,7 +41,8 @@ static NTSTATUS USBPORT_DumpStart(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ P
     MPSTATUS MpStatus;
     ULONG Retry;
 
-    if ((Endpoint == NULL) || (Length > PAGE_SIZE) || ((Length != 0) && !UsePhysicalAddress && (Buffer == NULL)) || (UsePhysicalAddress && DirectionIn))
+    ASSERT(DumpContext->BounceLength >= PAGE_SIZE);
+    if ((Endpoint == NULL) || (Length > DumpContext->BounceLength) || ((Length != 0) && !UsePhysicalAddress && (Buffer == NULL)) || (UsePhysicalAddress && DirectionIn))
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -61,12 +62,22 @@ static NTSTATUS USBPORT_DumpStart(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ P
 
     if ((Length != 0) && UsePhysicalAddress)
     {
-        Buffer = MmGetVirtualForPhysical(PhysicalAddress);
-        if (Buffer == NULL)
-            return STATUS_INVALID_ADDRESS;
-    }
+        PHYSICAL_ADDRESS Page;
+        PVOID Virtual;
+        ULONG Copied;
+        ULONG Chunk;
 
-    if (Length != 0)
+        for (Copied = 0; Copied < Length; Copied += Chunk)
+        {
+            Page.QuadPart = PhysicalAddress.QuadPart + Copied;
+            Chunk = min(Length - Copied, PAGE_SIZE - BYTE_OFFSET(Page.QuadPart));
+            Virtual = MmGetVirtualForPhysical(Page);
+            if (Virtual == NULL)
+                return STATUS_INVALID_ADDRESS;
+            RtlCopyMemory((PUCHAR)DumpContext->BounceBuffer + Copied, Virtual, Chunk);
+        }
+    }
+    else if (Length != 0)
     {
         if (DirectionIn)
             RtlZeroMemory(DumpContext->BounceBuffer, Length);
@@ -530,7 +541,7 @@ VOID USBPORT_FreeDumpContext(_In_opt_ PUSBPORT_DUMP_CONTEXT DumpContext)
     USBPORT_FreeDumpContext(DumpContext->StatusContext);
     if (DumpContext->BounceBuffer != NULL)
     {
-        MmFreeContiguousMemorySpecifyCache(DumpContext->BounceBuffer, PAGE_SIZE, MmNonCached);
+        MmFreeContiguousMemorySpecifyCache(DumpContext->BounceBuffer, DumpContext->BounceLength, MmNonCached);
     }
     if (DumpContext->Transfer != NULL)
     {
@@ -539,7 +550,7 @@ VOID USBPORT_FreeDumpContext(_In_opt_ PUSBPORT_DUMP_CONTEXT DumpContext)
     ExFreePoolWithTag(DumpContext, USBPORT_DUMP_CONTEXT_TAG);
 }
 
-static PUSBPORT_DUMP_CONTEXT USBPORT_AllocateDumpContext(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension)
+static PUSBPORT_DUMP_CONTEXT USBPORT_AllocateDumpContext(_In_ PUSBPORT_DEVICE_EXTENSION FdoExtension, _In_ ULONG BounceLength)
 {
     PUSBPORT_DUMP_CONTEXT DumpContext;
     PHYSICAL_ADDRESS LowestAddress;
@@ -559,10 +570,14 @@ static PUSBPORT_DUMP_CONTEXT USBPORT_AllocateDumpContext(_In_ PUSBPORT_DEVICE_EX
 
     LowestAddress.QuadPart = 0;
     HighestAddress.QuadPart = MAXULONG;
-    BoundaryAddress.QuadPart = 0;
-    DumpContext->BounceBuffer = MmAllocateContiguousMemorySpecifyCache(PAGE_SIZE, LowestAddress, HighestAddress, BoundaryAddress, MmNonCached);
+    BoundaryAddress.QuadPart = BounceLength;
+    ASSERT(BounceLength >= PAGE_SIZE);
+    ASSERT(BounceLength <= USBPORT_DUMP_MAX_TRANSFER);
+    ASSERT((BounceLength & (BounceLength - 1)) == 0);
+    DumpContext->BounceBuffer = MmAllocateContiguousMemorySpecifyCache(BounceLength, LowestAddress, HighestAddress, BoundaryAddress, MmNonCached);
     if (DumpContext->BounceBuffer == NULL)
         goto Failure;
+    DumpContext->BounceLength = BounceLength;
 
     DumpContext->FdoExtension = FdoExtension;
     DumpContext->TransferAllocationSize = TransferSize;
@@ -572,6 +587,17 @@ static PUSBPORT_DUMP_CONTEXT USBPORT_AllocateDumpContext(_In_ PUSBPORT_DEVICE_EX
 Failure:
     USBPORT_FreeDumpContext(DumpContext);
     return NULL;
+}
+
+static ULONG USBPORT_DumpMaximumTransfer(_In_ PUSBPORT_DUMP_CONTEXT DumpContext, _In_ PUSBPORT_ENDPOINT DataEndpoint)
+{
+    ULONG Length = DumpContext->BounceLength;
+
+    ASSERT(Length >= PAGE_SIZE);
+    if (DataEndpoint->EndpointProperties.MaxTransferSize != 0)
+        Length = min(Length, DataEndpoint->EndpointProperties.MaxTransferSize);
+    ASSERT(Length <= DumpContext->BounceLength);
+    return Length;
 }
 
 static NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interface)
@@ -630,14 +656,14 @@ static NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interfa
     DumpContext = FdoExtension->Aux.DumpContext;
     if (DumpContext == NULL)
     {
-        DumpContext = USBPORT_AllocateDumpContext(FdoExtension);
+        DumpContext = USBPORT_AllocateDumpContext(FdoExtension, USBPORT_DUMP_MAX_TRANSFER);
         if (DumpContext == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
         FdoExtension->Aux.DumpContext = DumpContext;
     }
     if (DataOutPipe != NULL)
     {
-        StatusContext = USBPORT_AllocateDumpContext(FdoExtension);
+        StatusContext = USBPORT_AllocateDumpContext(FdoExtension, PAGE_SIZE);
         if (StatusContext == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -683,6 +709,7 @@ static NTSTATUS USBPORT_GetDumpInterface(_Inout_ PROS_USB_DUMP_INTERFACE Interfa
     Interface->TransferPhysical = USBPORT_DumpTransferPhysical;
     Interface->StartStatusRead = (DataOutPipe != NULL) ? USBPORT_DumpStartStatusRead : NULL;
     Interface->FinishStatusRead = (DataOutPipe != NULL) ? USBPORT_DumpFinishStatusRead : NULL;
+    Interface->MaximumTransferLength = USBPORT_DumpMaximumTransfer(DumpContext, (DataOutEndpoint != NULL) ? DataOutEndpoint : BulkOutEndpoint);
     return STATUS_SUCCESS;
 }
 
@@ -712,7 +739,7 @@ static NTSTATUS USBPORT_GetKeyboardInterface(_Inout_ PROS_USB_KEYBOARD_INTERFACE
     if (!(FdoExtension->MiniPortInterface->Packet.MiniPortFlags & USB_MINIPORT_FLAGS_DUMP_POLLING))
         return STATUS_NOT_SUPPORTED;
 
-    KeyboardContext = USBPORT_AllocateDumpContext(FdoExtension);
+    KeyboardContext = USBPORT_AllocateDumpContext(FdoExtension, PAGE_SIZE);
     if (KeyboardContext == NULL)
         return STATUS_INSUFFICIENT_RESOURCES;
 

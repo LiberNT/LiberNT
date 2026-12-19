@@ -10,6 +10,58 @@
 
 static USBPORT_ENDPOINT OldControl, NewControl, BulkIn, BulkOut, DataOut;
 static USBPORT_DEVICE_HANDLE Old, New;
+static UCHAR Ram[USBPORT_DUMP_MAX_TRANSFER + 2 * PAGE_SIZE];
+static UCHAR Bounce[USBPORT_DUMP_MAX_TRANSFER];
+static ULONG Submitted, SubmittedLength;
+
+PVOID NTAPI
+MmGetVirtualForPhysical(PHYSICAL_ADDRESS PhysicalAddress)
+{
+    return (PhysicalAddress.QuadPart < (LONGLONG)sizeof(Ram)) ? Ram + PhysicalAddress.QuadPart : NULL;
+}
+
+static MPSTATUS NTAPI
+Submit(PVOID MiniPortExtension, PVOID Endpoint, PUSBPORT_TRANSFER_PARAMETERS Parameters, PVOID Transfer, PUSBPORT_SCATTER_GATHER_LIST SgList)
+{
+    Submitted++;
+    SubmittedLength = SgList->SgElement[0].SgTransferLength;
+    return MP_STATUS_SUCCESS;
+}
+
+static VOID
+LargeWrites(VOID)
+{
+    static UCHAR TransferBuffer[sizeof(USBPORT_TRANSFER) + sizeof(USBPORT_MINIPORT_TRANSFER_HEADER) + 64];
+    static USBPORT_MINIPORT_INTERFACE MiniPort;
+    static USBPORT_DEVICE_EXTENSION Fdo;
+    static USBPORT_DUMP_CONTEXT Context;
+    PHYSICAL_ADDRESS Address;
+    NTSTATUS Status;
+    ULONG i;
+
+    for (i = 0; i < sizeof(Ram); i++)
+        Ram[i] = (UCHAR)(i * 13 + i / PAGE_SIZE);
+    MiniPort.Packet.SubmitTransfer = Submit;
+    Fdo.MiniPortInterface = &MiniPort;
+    Context.FdoExtension = &Fdo;
+    Context.Transfer = (PUSBPORT_TRANSFER)TransferBuffer;
+    Context.TransferAllocationSize = sizeof(TransferBuffer);
+    Context.BounceBuffer = Bounce;
+    Context.BounceLength = USBPORT_DUMP_MAX_TRANSFER;
+
+    BulkOut.EndpointProperties.MaxTransferSize = 0x400000;
+    HOST_CHECK_MSG(USBPORT_DumpMaximumTransfer(&Context, &BulkOut) == USBPORT_DUMP_MAX_TRANSFER, "a large endpoint is held to the bounce buffer");
+    BulkOut.EndpointProperties.MaxTransferSize = 0x8000;
+    HOST_CHECK_MSG(USBPORT_DumpMaximumTransfer(&Context, &BulkOut) == 0x8000, "a small endpoint keeps its own transfer size");
+
+    Address.QuadPart = PAGE_SIZE + 0x200;
+    Status = USBPORT_DumpStart(&Context, &BulkOut, NULL, FALSE, NULL, Address, TRUE, USBPORT_DUMP_MAX_TRANSFER);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "a %u-byte write: status %#x", USBPORT_DUMP_MAX_TRANSFER, (ULONG)Status);
+    HOST_CHECK_MSG(Submitted == 1 && SubmittedLength == USBPORT_DUMP_MAX_TRANSFER, "%u transfers, the last of %u bytes", Submitted, SubmittedLength);
+    HOST_CHECK_MSG(!memcmp(Bounce, Ram + Address.QuadPart, USBPORT_DUMP_MAX_TRANSFER), "the transfer does not carry the bytes of every page");
+    Status = USBPORT_DumpStart(&Context, &BulkOut, NULL, FALSE, NULL, Address, TRUE, USBPORT_DUMP_MAX_TRANSFER + 512);
+    HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER && Submitted == 1, "a write above the bounce buffer: status %#x", (ULONG)Status);
+}
 
 static VOID
 Open(PUSBPORT_DUMP_CONTEXT Context)
@@ -75,5 +127,6 @@ main(void)
     Context.StatusContext = &Reading;
     Context.DataOutEndpoint = NULL;
     HOST_CHECK_MSG(USBPORT_DumpPrepare(&Context) == STATUS_DEVICE_NOT_CONNECTED && !Context.DumpMode, "a USB Attached SCSI context without its data pipe refuses a dump");
+    LargeWrites();
     return HOST_CHECK_DONE();
 }
