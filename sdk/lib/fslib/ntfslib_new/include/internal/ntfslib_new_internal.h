@@ -2002,7 +2002,8 @@ private:
     NTSTATUS
     CreateNode(_Inout_ PUCHAR BitmapData,
                _In_ ULONG BitmapLength,
-               _Inout_ PBTreeKey ParentNodeKey);
+               _Inout_ PBTreeKey ParentNodeKey,
+               _In_ ULONG Depth);
     NTSTATUS
     CreateRootNode(_In_  PFileRecord File,
                    _Out_ PBTreeNode *NewRootNode);
