@@ -11,4 +11,5 @@ set(HOSTWDK_COMPONENTS
     softgpu_engine storport tcpip tpadhid usbasix usbaudio usbccgp usbhub usbohci usbport usbstor usbxhci user32
     uxtheme vc4kmt vhdmp wddm_bridge wdf01000 win32k winload wlansvc bcmgenet btrfs d3d12_apitest e1000e exfat ext4
     kdnet kd_usbnet lsasrv samsrv scsiport stornvme usbrndis videoprt vmbus rpcrt4 pcmcia fastfat wdfldr syssetup
-    winlogon netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib setuplib_static mscoree ks userenv hdaudio)
+    winlogon netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib setuplib_static mscoree ks userenv hdaudio
+    dbghelp)

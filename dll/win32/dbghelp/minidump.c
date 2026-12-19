@@ -498,6 +498,7 @@ static BOOL fetch_thread_info(struct dump_context* dc, int thd_idx,
     return TRUE;
 }
 
+#ifdef __LIBERNT__
 static void free_modules(struct dump_context* dc)
 {
     unsigned i;
@@ -508,6 +509,7 @@ static void free_modules(struct dump_context* dc)
     dc->modules = NULL;
     dc->alloc_modules = dc->num_modules = 0;
 }
+#endif
 
 /******************************************************************
  *		add_module
@@ -526,14 +528,17 @@ static BOOL add_module(struct dump_context* dc, const WCHAR* name,
     }
     else if(dc->num_modules >= dc->alloc_modules)
     {
+#ifdef __LIBERNT__
         struct dump_module* modules = HeapReAlloc(GetProcessHeap(), 0, dc->modules,
                                                   sizeof(*dc->modules) * 2 * dc->alloc_modules);
-        if (!modules) free_modules(dc);
-        else
-        {
-            dc->modules = modules;
-            dc->alloc_modules *= 2;
-        }
+        if (!modules) return FALSE;
+        dc->modules = modules;
+        dc->alloc_modules *= 2;
+#else
+        dc->alloc_modules *= 2;
+        dc->modules = HeapReAlloc(GetProcessHeap(), 0, dc->modules,
+                                  dc->alloc_modules * sizeof(*dc->modules));
+#endif
     }
     if (!dc->modules)
     {
@@ -548,13 +553,16 @@ static BOOL add_module(struct dump_context* dc, const WCHAR* name,
     dc->modules[dc->num_modules].checksum = checksum;
     dc->modules[dc->num_modules].is_elf = is_elf;
     dc->modules[dc->num_modules].write_flags = flags;
+#ifdef __LIBERNT__
     dc->modules[dc->num_modules].cv_record = NULL;
     dc->modules[dc->num_modules].cv_size = 0;
+#endif
     dc->num_modules++;
 
     return TRUE;
 }
 
+#ifdef __LIBERNT__
 /******************************************************************
  *		fetch_module_cv_record
  *
@@ -617,6 +625,7 @@ static void fetch_module_cv_record(struct dump_context* dc, struct dump_module* 
         return;
     }
 }
+#endif
 
 /******************************************************************
  *		fetch_pe_module_info_cb
@@ -645,12 +654,19 @@ static BOOL WINAPI fetch_pe_module_info_cb(PCWSTR name, DWORD64 base, ULONG size
         flags &= output.ModuleWriteFlags;
     }
 
+#ifdef __LIBERNT__
     if (pe_load_nt_header(dc->process, base, &nth, NULL) &&
         add_module(user, name, base, size,
                    nth.FileHeader.TimeDateStamp, nth.OptionalHeader.CheckSum,
                    FALSE, flags) &&
         (flags & ModuleWriteCvRecord))
         fetch_module_cv_record(dc, &dc->modules[dc->num_modules - 1]);
+#else
+    if (pe_load_nt_header(dc->process, base, &nth, NULL))
+        add_module(user, name, base, size,
+                   nth.FileHeader.TimeDateStamp, nth.OptionalHeader.CheckSum,
+                   FALSE, flags);
+#endif
     return TRUE;
 }
 
@@ -1116,8 +1132,13 @@ static  unsigned        dump_modules(struct dump_context* dc, BOOL dump_elf)
             cbin.Module.CheckSum = dc->modules[i].checksum;
             cbin.Module.TimeDateStamp = dc->modules[i].timestamp;
             memset(&cbin.Module.VersionInfo, 0, sizeof(cbin.Module.VersionInfo));
+#ifdef __LIBERNT__
             cbin.Module.CvRecord = dc->modules[i].cv_record;
             cbin.Module.SizeOfCvRecord = dc->modules[i].cv_size;
+#else
+            cbin.Module.CvRecord = NULL;
+            cbin.Module.SizeOfCvRecord = 0;
+#endif
             cbin.Module.MiscRecord = NULL;
             cbin.Module.SizeOfMiscRecord = 0;
 
@@ -1141,6 +1162,7 @@ static  unsigned        dump_modules(struct dump_context* dc, BOOL dump_elf)
             append(dc, ms, sizeof(ULONG) + ms->Length + sizeof(WCHAR));
             if (!dump_elf) fetch_module_versioninfo(ms->Buffer, &mdModule.VersionInfo);
             else memset(&mdModule.VersionInfo, 0, sizeof(mdModule.VersionInfo));
+#ifdef __LIBERNT__
             mdModule.CvRecord.DataSize = dc->modules[i].cv_size;
             mdModule.CvRecord.Rva = 0;
             if ((flags_out & ModuleWriteCvRecord) && dc->modules[i].cv_size)
@@ -1149,6 +1171,10 @@ static  unsigned        dump_modules(struct dump_context* dc, BOOL dump_elf)
                 append(dc, dc->modules[i].cv_record, dc->modules[i].cv_size);
             }
             /* TODO: write the IMAGE_DEBUG_TYPE_MISC record for ModuleWriteMiscRecord */
+#else
+            mdModule.CvRecord.DataSize = 0; /* FIXME */
+            mdModule.CvRecord.Rva = 0; /* FIXME */
+#endif
             mdModule.MiscRecord.DataSize = 0; /* FIXME */
             mdModule.MiscRecord.Rva = 0; /* FIXME */
             mdModule.Reserved0 = 0; /* FIXME */
@@ -2147,7 +2173,11 @@ BOOL WINAPI MiniDumpWriteDump(HANDLE hProcess, DWORD pid, HANDLE hFile,
     if (dc.clone_handle) CloseHandle(dc.clone_handle);
 
     HeapFree(GetProcessHeap(), 0, dc.mem);
+#ifdef __LIBERNT__
     free_modules(&dc);
+#else
+    HeapFree(GetProcessHeap(), 0, dc.modules);
+#endif
     HeapFree(GetProcessHeap(), 0, dc.threads);
     HeapFree(GetProcessHeap(), 0, dc.thread_info);
     HeapFree(GetProcessHeap(), 0, dc.captured_threads);
