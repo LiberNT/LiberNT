@@ -24,7 +24,7 @@ function(wtsapi32_extract variable first_text last_text)
 endfunction()
 
 set(implementation "")
-wtsapi32_extract(implementation " *                WTSConnectSessionW  (WTSAPI32.@)\n */\n#ifdef __REACTOS__\n"
+wtsapi32_extract(implementation " *                WTSConnectSessionW  (WTSAPI32.@)\n */\n#ifdef __LIBERNT__\n"
                  "BOOL WINAPI WTSConnectSessionW(")
 wtsapi32_extract(implementation "/* The local session manager in session 0 keeps the user and the remote connection of each session */\n"
                  "static BOOL wts_query_session_state(")
