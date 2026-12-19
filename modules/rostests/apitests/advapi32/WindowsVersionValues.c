@@ -90,23 +90,28 @@ GetKernelRevision(VOID)
 {
     VS_FIXEDFILEINFO *Info;
     WCHAR Path[MAX_PATH];
-    PVOID Redirection = NULL;
-    BOOL Wow64 = FALSE;
+    BOOL Wow64, Success;
     ULONG Revision = MAXULONG;
     DWORD Size, Handle;
     PVOID Block;
     UINT Length;
 
-    Size = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
-    ok(Size != 0 && Size < ARRAYSIZE(Path), "GetSystemDirectoryW returned %lu\n", Size);
-    if (Size == 0 || Size >= ARRAYSIZE(Path) ||
-        FAILED(StringCchCatW(Path, ARRAYSIZE(Path), L"\\ntoskrnl.exe")))
+    Success = IsWow64Process(GetCurrentProcess(), &Wow64);
+    ok(Success, "IsWow64Process failed, error %lu\n", GetLastError());
+    if (!Success)
+        return MAXULONG;
+
+    Size = Wow64 ? GetWindowsDirectoryW(Path, ARRAYSIZE(Path)) : GetSystemDirectoryW(Path, ARRAYSIZE(Path));
+    ok(Size != 0 && Size < ARRAYSIZE(Path), "System path length is %lu\n", Size);
+    if (Size == 0 || Size >= ARRAYSIZE(Path))
+        return MAXULONG;
+
+    if (FAILED(StringCchCatW(Path, ARRAYSIZE(Path), Wow64 ? L"\\Sysnative\\ntoskrnl.exe" : L"\\ntoskrnl.exe")))
     {
+        ok(FALSE, "The kernel image path is too long\n");
         return MAXULONG;
     }
 
-    if (IsWow64Process(GetCurrentProcess(), &Wow64) && Wow64)
-        Wow64DisableWow64FsRedirection(&Redirection);
     Size = GetFileVersionInfoSizeW(Path, &Handle);
     ok(Size != 0, "GetFileVersionInfoSizeW failed, error %lu\n", GetLastError());
     Block = Size ? HeapAlloc(GetProcessHeap(), 0, Size) : NULL;
@@ -117,8 +122,6 @@ GetKernelRevision(VOID)
     }
     ok(Revision != MAXULONG, "The kernel image has no file version\n");
     HeapFree(GetProcessHeap(), 0, Block);
-    if (Wow64)
-        Wow64RevertWow64FsRedirection(Redirection);
     return Revision;
 }
 
