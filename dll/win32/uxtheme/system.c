@@ -938,38 +938,24 @@ static const struct
     { L"UISubsetFooter", L"ControlPanel" },
 };
 
-static BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassList)
+BOOL UXTHEME_IsDarkModeClass(LPCWSTR App, LPCWSTR ClassName)
 {
-    LPCWSTR Start = ClassList, End;
-    SIZE_T Length;
     UINT i;
 
-    for (;;)
+    for (i = 0; i < ARRAY_SIZE(UXTHEME_DarkModeClasses); i++)
     {
-        End = wcschr(Start, L';');
-        Length = End ? (SIZE_T)(End - Start) : lstrlenW(Start);
-        for (i = 0; i < ARRAY_SIZE(UXTHEME_DarkModeClasses); i++)
-        {
-            if (!lstrcmpiW(App, UXTHEME_DarkModeClasses[i].App) &&
-                lstrlenW(UXTHEME_DarkModeClasses[i].Class) == Length &&
-                !_wcsnicmp(Start, UXTHEME_DarkModeClasses[i].Class, Length))
-                return TRUE;
-        }
-        if (!End)
-            return FALSE;
-        Start = End + 1;
+        if (!lstrcmpiW(App, UXTHEME_DarkModeClasses[i].App) && !lstrcmpiW(ClassName, UXTHEME_DarkModeClasses[i].Class))
+            return TRUE;
     }
+    return FALSE;
 }
 
-static LPCWSTR UXTHEME_DefaultAppName(HWND hwnd, LPCWSTR AppName, LPCWSTR ClassList, DWORD flags)
+static LPCWSTR UXTHEME_DarkModeAppName(LPCWSTR AppName)
 {
     static const WCHAR DarkModePrefix[] = L"DarkMode_";
     const SIZE_T PrefixLength = ARRAY_SIZE(DarkModePrefix) - 1;
 
-    if (AppName && !_wcsnicmp(AppName, DarkModePrefix, PrefixLength) &&
-        UXTHEME_IsDarkModeClass(AppName + PrefixLength, ClassList))
-        return AppName + PrefixLength;
-    return UXTHEME_UseLightClasses(hwnd, ClassList, flags) ? L"ContentLight" : NULL;
+    return AppName && !_wcsnicmp(AppName, DarkModePrefix, PrefixLength) ? AppName + PrefixLength : NULL;
 }
 
 static PTHEME_CLASS UXTHEME_OpenShellMaterial(DWORD scheme, UINT dpi)
@@ -1171,7 +1157,9 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
 #ifdef __LIBERNT__
         if (pszUseClassList)
             hTheme = MSSTYLES_OpenThemeClassForApp(pszAppName,
-                                                   UXTHEME_DefaultAppName(hwnd, pszAppName, pszUseClassList, flags),
+                                                   UXTHEME_UseLightClasses(hwnd, pszUseClassList, flags) ?
+                                                   L"ContentLight" : NULL,
+                                                   UXTHEME_DarkModeAppName(pszAppName),
                                                    pszUseClassList, dpi);
 #else
         if (pszUseClassList)

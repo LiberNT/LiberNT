@@ -110,13 +110,66 @@ static LONG HeaderLuma(HWND Parent, LPCWSTR SubApp)
     return Luma;
 }
 
+static LONG ButtonLuma(HWND Window, LPCWSTR ClassList)
+{
+    BITMAPINFO Info = { 0 };
+    RECT Rect = { 0, 0, HEADER_WIDTH, HEADER_HEIGHT };
+    HBITMAP Bitmap;
+    HTHEME Theme;
+    DWORD *Bits;
+    HDC Screen, Memory;
+    HRESULT Hr;
+    LONGLONG Sum = 0;
+    LONG Count = 0, Luma = -1;
+    int X, Y;
+
+    Theme = OpenThemeData(Window, ClassList);
+    ok(Theme != NULL, "%ls: OpenThemeData failed, error %lu\n", ClassList, GetLastError());
+    if (!Theme)
+        return -1;
+
+    Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
+    Info.bmiHeader.biWidth = HEADER_WIDTH;
+    Info.bmiHeader.biHeight = -HEADER_HEIGHT;
+    Info.bmiHeader.biPlanes = 1;
+    Info.bmiHeader.biBitCount = 32;
+    Screen = GetDC(NULL);
+    Memory = CreateCompatibleDC(Screen);
+    Bitmap = CreateDIBSection(Screen, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    ok(Bitmap != NULL, "CreateDIBSection failed\n");
+    if (Bitmap)
+    {
+        SelectObject(Memory, Bitmap);
+        memset(Bits, 0x80, HEADER_WIDTH * HEADER_HEIGHT * sizeof(DWORD));
+        Hr = DrawThemeBackground(Theme, Memory, BP_PUSHBUTTON, PBS_NORMAL, &Rect, NULL);
+        ok(Hr == S_OK, "%ls: DrawThemeBackground hr 0x%08lx\n", ClassList, Hr);
+        GdiFlush();
+        for (Y = 4; Y < HEADER_HEIGHT - 4; Y++)
+        {
+            for (X = 4; X < HEADER_WIDTH - 4; X++)
+            {
+                DWORD Pixel = Bits[Y * HEADER_WIDTH + X];
+
+                Sum += (((Pixel >> 16) & 0xFF) * 299 + ((Pixel >> 8) & 0xFF) * 587 + (Pixel & 0xFF) * 114) / 1000;
+                Count++;
+            }
+        }
+        Luma = (LONG)(Sum / Count);
+        DeleteObject(Bitmap);
+    }
+    DeleteDC(Memory);
+    ReleaseDC(NULL, Screen);
+    CloseThemeData(Theme);
+    return Luma;
+}
+
 START_TEST(DarkModeSubApp)
 {
     INITCOMMONCONTROLSEX Controls = { sizeof(Controls), ICC_LISTVIEW_CLASSES };
     ULONG_PTR Cookie;
     HANDLE ActCtx;
-    HWND Parent;
-    LONG Light, Dark, Explorer;
+    HWND Parent, Child;
+    LONG Light, Dark, Explorer, Button, ButtonHeader, UnknownButton;
 
     if (!IsThemeActive())
     {
@@ -141,6 +194,23 @@ START_TEST(DarkModeSubApp)
         ok(Light > 160, "the ItemsView header is not light: luma %ld\n", Light);
         ok(Dark >= 0 && Dark < 96, "the DarkMode_ItemsView header is not dark: luma %ld\n", Dark);
         ok(Explorer > 160, "the DarkMode_Explorer header is not light: luma %ld\n", Explorer);
+
+        Child = CreateWindowExW(0, L"STATIC", NULL, WS_CHILD | WS_VISIBLE, 0, 0, HEADER_WIDTH, HEADER_HEIGHT,
+                                Parent, NULL, NULL, NULL);
+        ok(Child != NULL, "CreateWindowExW failed, error %lu\n", GetLastError());
+        if (Child)
+        {
+            ok(SetWindowTheme(Child, L"DarkMode_ItemsView", NULL) == S_OK, "SetWindowTheme failed\n");
+            Button = ButtonLuma(Child, L"Button");
+            ButtonHeader = ButtonLuma(Child, L"Button;Header");
+            UnknownButton = ButtonLuma(Child, L"NoSuchClass;Button");
+            trace("DarkMode_ItemsView button luma: Button %ld, Button;Header %ld, NoSuchClass;Button %ld\n",
+                  Button, ButtonHeader, UnknownButton);
+            ok(Button > 160, "the DarkMode_ItemsView button is not light: luma %ld\n", Button);
+            ok(ButtonHeader == Button, "Button;Header drew luma %ld, Button drew %ld\n", ButtonHeader, Button);
+            ok(UnknownButton == Button, "NoSuchClass;Button drew luma %ld, Button drew %ld\n", UnknownButton, Button);
+            DestroyWindow(Child);
+        }
         DestroyWindow(Parent);
     }
 
