@@ -11,6 +11,7 @@ extern void func_wgl_fence_readback(void);
 extern void func_wgl_hidden_present(void);
 extern void func_wgl_context_rebind(void);
 extern void func_wgl_icd_adapter(void);
+extern void func_wgl_registered_icd(void);
 extern void func_wgl_flat_shading(void);
 extern void func_wgl_font_bitmaps(void);
 extern void func_wgl_font_outlines(void);
@@ -41,6 +42,7 @@ const struct test winetest_testlist[] =
     { "wgl_hidden_present", func_wgl_hidden_present },
     { "wgl_context_rebind", func_wgl_context_rebind },
     { "wgl_icd_adapter", func_wgl_icd_adapter },
+    { "wgl_registered_icd", func_wgl_registered_icd },
     { "wgl_flat_shading", func_wgl_flat_shading },
     { "wgl_font_bitmaps", func_wgl_font_bitmaps },
     { "wgl_font_outlines", func_wgl_font_outlines },
