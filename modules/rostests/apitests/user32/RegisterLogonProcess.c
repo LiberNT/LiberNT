@@ -6,28 +6,46 @@
  */
 
 #include "precomp.h"
-#include <tlhelp32.h>
+#include <ndk/exfuncs.h>
+#include <ndk/rtlfuncs.h>
 
 typedef BOOL (WINAPI *REGISTER_LOGON_PROCESS)(DWORD, BOOL);
 
 static DWORD FindWinlogon(DWORD Session)
 {
-    PROCESSENTRY32W Entry = { sizeof(Entry) };
-    HANDLE Snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    DWORD Found = 0, ProcessSession;
+    static const UNICODE_STRING Name = RTL_CONSTANT_STRING(L"winlogon.exe");
+    PSYSTEM_PROCESS_INFORMATION Process;
+    PVOID Buffer = NULL;
+    ULONG Size = 0x40000;
+    DWORD Found = 0;
+    NTSTATUS Status;
 
-    if (Snapshot == INVALID_HANDLE_VALUE)
-        return 0;
-    if (Process32FirstW(Snapshot, &Entry))
+    do
     {
-        do
+        if (Buffer)
+            HeapFree(GetProcessHeap(), 0, Buffer);
+        Size *= 2;
+        Buffer = HeapAlloc(GetProcessHeap(), 0, Size);
+        if (!Buffer)
+            return 0;
+        Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Size, NULL);
+    } while (Status == STATUS_INFO_LENGTH_MISMATCH);
+    if (NT_SUCCESS(Status))
+    {
+        Process = Buffer;
+        for (;;)
         {
-            if (!_wcsicmp(Entry.szExeFile, L"winlogon.exe") &&
-                ProcessIdToSessionId(Entry.th32ProcessID, &ProcessSession) && ProcessSession == Session)
-                Found = Entry.th32ProcessID;
-        } while (!Found && Process32NextW(Snapshot, &Entry));
+            if (Process->SessionId == Session && RtlEqualUnicodeString(&Process->ImageName, &Name, TRUE))
+            {
+                Found = HandleToUlong(Process->UniqueProcessId);
+                break;
+            }
+            if (!Process->NextEntryOffset)
+                break;
+            Process = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Process + Process->NextEntryOffset);
+        }
     }
-    CloseHandle(Snapshot);
+    HeapFree(GetProcessHeap(), 0, Buffer);
     return Found;
 }
 
