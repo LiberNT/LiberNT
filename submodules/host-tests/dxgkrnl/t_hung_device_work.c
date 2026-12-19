@@ -68,8 +68,10 @@ DxgkDeviceSetExecutionState(PDXGKRNL_DEVICE Device, D3DKMT_DEVICEEXECUTION_STATE
 }
 
 VOID
-VidSchCancelDevicePackets(PDXGKRNL_ADAPTER CallAdapter, PDXGKRNL_DEVICE Device, NTSTATUS CompletionStatus)
+DxgkDeviceCompleteHungRecovery(PDXGKRNL_ADAPTER CallAdapter, PDXGKRNL_DEVICE Device)
 {
+    NTSTATUS CompletionStatus = STATUS_DEVICE_REMOVED;
+
     HOST_CHECK(CallAdapter == &Adapter);
     HOST_CHECK_MSG(DeviceReferences > 0, "%s: the hung device is not held while its work is cancelled", Case);
     HOST_CHECK_MSG(HungDevice.ExecutionState == ExpectedState, "%s: the work is cancelled in state %ld", Case, HungDevice.ExecutionState);
