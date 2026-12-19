@@ -1050,7 +1050,7 @@ SmpTranslateSystemPartitionInformation(VOID)
     }
     if (!NT_SUCCESS(Status))
     {
-#if (NTDDI_VERSION > NTDDI_WIN7SP1) || defined(__REACTOS__)
+#if (NTDDI_VERSION > NTDDI_WIN7SP1) || defined(__LIBERNT__)
         /* If we failed because no drive letter associated to the system
          * volume was found (none was assigned to it), fall back to using
          * the OS boot drive letter instead. Otherwise, fail altogether.

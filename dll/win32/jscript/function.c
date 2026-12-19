@@ -511,7 +511,7 @@ static HRESULT Function_apply(script_ctx_t *ctx, jsval_t vthis, WORD flags, unsi
             hres = function->vtbl->call(ctx, function, this_val, flags, cnt, args, r);
         }else {
             jsval_t res;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             hres = disp_call_value(ctx, get_object(vthis), this_val, ctx->version < SCRIPTLANGUAGEVERSION_ES5
                     ? DISPATCH_METHOD | DISPATCH_JSCRIPT_NOPROPERTYGET : DISPATCH_METHOD, cnt, args, &res);
 #else
@@ -1058,7 +1058,7 @@ static HRESULT HostFunction_call(script_ctx_t *ctx, FunctionInstance *func, jsva
                                                 r ? &retv : NULL, &ei, &ctx->jscaller->IServiceProvider_iface);
         if(hres == DISP_E_EXCEPTION)
             handle_dispatch_exception(ctx, &ei);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if(FAILED(hres))
             hres = throw_host_object_error(ctx, obj, hres);
 #endif
@@ -1186,7 +1186,7 @@ static HRESULT HostConstructor_call(script_ctx_t *ctx, FunctionInstance *func, j
                                              &ctx->jscaller->IServiceProvider_iface);
         if(hres == DISP_E_EXCEPTION)
             handle_dispatch_exception(ctx, &ei);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if(FAILED(hres))
             hres = throw_host_object_error(ctx, function->host_iface, hres);
 #endif

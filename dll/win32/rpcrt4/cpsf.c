@@ -168,7 +168,7 @@ static void init_psfactory( CStdPSFactoryBuffer *psfac, const ProxyFileInfo **fi
                 if (file_list[i]->TableVersion > 1) vtbl++;
                 if (delegated)
                     fill_delegated_proxy_table( (IUnknownVtbl *)vtbl, stubs[j]->header.DispatchTableCount );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 else
                     fill_stubless_null_entries( (IUnknownVtbl *)vtbl, stubs[j]->header.DispatchTableCount );
 #endif

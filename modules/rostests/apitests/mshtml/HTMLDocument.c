@@ -22,7 +22,7 @@
 #include <shlwapi.h>
 #include <strsafe.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define APITEST_RECT LPRECT
 #else
 #define APITEST_RECT LPCRECT
@@ -2230,7 +2230,7 @@ static HRESULT OpenDocumentForWrite(IHTMLDocument2 *Document)
     HRESULT hr;
 
     memset(&Empty, 0, sizeof(Empty));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         IDispatch *Opened = NULL;
         hr = IHTMLDocument2_open(Document, L"text/html", Empty, Empty, Empty, &Opened);

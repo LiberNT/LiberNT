@@ -187,7 +187,7 @@ typedef ptrdiff_t  FT_PtrDist;
 
 #ifdef FT_DEBUG_LEVEL_TRACE
 
-#ifndef __REACTOS__ /* win32ss/drivers/font/ftfd/rosglue.c defines this */
+#ifndef __LIBERNT__ /* win32ss/drivers/font/ftfd/rosglue.c defines this */
   void
   FT_Message( const char*  fmt,
               ... )
@@ -347,7 +347,7 @@ typedef ptrdiff_t  FT_PtrDist;
 #define DOWNSCALE( x )  ( (x) * ( 64 >> PIXEL_BITS ) )
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #if PIXEL_BITS >= FT_OUTLINE_LIBERNT_COVERAGE_Y_BITS
 #define UPSCALE_COVERAGE_Y( y )  ( (y) * ( ONE_PIXEL >> FT_OUTLINE_LIBERNT_COVERAGE_Y_BITS ) )
 #else
@@ -1768,7 +1768,7 @@ typedef ptrdiff_t  FT_PtrDist;
     int  coverage;
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ( ras.outline.flags & FT_OUTLINE_LIBERNT_BINARY_COVERAGE )
     {
       if ( fill != INT_MIN )
@@ -2077,7 +2077,7 @@ typedef ptrdiff_t  FT_PtrDist;
 
     /* allocate memory based on empirical estimate from CJK fonts */
     estimate = ( ras.max_ex - ras.min_ex + ras.max_ey - ras.min_ey ) * 10UL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ( estimate < FT_MAX_GRAY_POOL )
       estimate = FT_MAX_GRAY_POOL;
 #else
@@ -2097,7 +2097,7 @@ typedef ptrdiff_t  FT_PtrDist;
         FT_FREE( ras.buffer );
       }
     }
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     else
     {
       TCell  buffer[FT_MAX_GRAY_POOL];  /* stack allocation */
