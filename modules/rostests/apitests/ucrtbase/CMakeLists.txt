@@ -332,6 +332,11 @@ list(APPEND SOURCE
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
+    time_asctime.c
+    time_ctime.c
+    time_strdate.c
+    time_strftime_locale.c
+    time_strtime.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c
