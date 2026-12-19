@@ -4144,6 +4144,10 @@ BOOLEAN
 DxgkAdapterHasUserModeDriver(
     _In_ PDXGKRNL_ADAPTER Adapter);
 
+PDXGKRNL_ADAPTER
+DxgkReferenceBasicRender(
+    _In_ const LUID *DisplayLuid);
+
 BOOLEAN
 DxgkIsDisplayAdapter(
     _In_ PDXGKRNL_ADAPTER Adapter);
