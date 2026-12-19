@@ -548,8 +548,14 @@ AacTransform_SetInputType(
         Transform->InputType = Stored;
         Transform->Input = Format;
         AacConfigureLocked(Transform);
+        IMFMediaType_AddRef(Stored);
     }
     LeaveCriticalSection(&Transform->Lock);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IMFMediaType_CopyAllItems(Stored, (IMFAttributes *)Type);
+    IMFMediaType_Release(Stored);
     return hr;
 }
 
@@ -607,8 +613,14 @@ AacTransform_SetOutputType(
         Transform->OutputType = Stored;
         Transform->Output = Format;
         AacConfigureLocked(Transform);
+        IMFMediaType_AddRef(Stored);
     }
     LeaveCriticalSection(&Transform->Lock);
+    if (FAILED(hr))
+        return hr;
+
+    hr = IMFMediaType_CopyAllItems(Stored, (IMFAttributes *)Type);
+    IMFMediaType_Release(Stored);
     return hr;
 }
 

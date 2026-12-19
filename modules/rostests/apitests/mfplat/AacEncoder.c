@@ -210,36 +210,29 @@ CreateEncoderByEnumeration(void)
 }
 
 static void
-CheckCurrentTypes(IMFTransform *Transform, IMFMediaType **OutputType)
+CheckInputTypeAttributes(IMFMediaType *Type)
+{
+    UINT32 Count = 0;
+
+    IMFMediaType_GetCount(Type, &Count);
+    ok(Count == 13, "input type has %u attributes\n", Count);
+    CheckFormatType((IMFAttributes *)Type);
+    CheckUInt32((IMFAttributes *)Type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, "input block alignment", TEST_CHANNELS * 2);
+    CheckUInt32((IMFAttributes *)Type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, "input bytes per second", TEST_RATE * TEST_CHANNELS * 2);
+    CheckUInt32((IMFAttributes *)Type, &MF_MT_AVG_BITRATE, "input bitrate", TEST_RATE * TEST_CHANNELS * 16);
+    CheckUInt32((IMFAttributes *)Type, &MF_MT_COMPRESSED, "input compressed", 0);
+    CheckUInt32((IMFAttributes *)Type, &MF_MT_FIXED_SIZE_SAMPLES, "input fixed size", 1);
+    CheckUInt32((IMFAttributes *)Type, &MF_MT_ALL_SAMPLES_INDEPENDENT, "input independent", 1);
+    CheckUInt32((IMFAttributes *)Type, &MF_MT_AUDIO_PREFER_WAVEFORMATEX, "input prefer waveformatex", 1);
+}
+
+static void
+CheckOutputTypeAttributes(IMFMediaType *Type)
 {
     BYTE UserData[64];
     UINT32 Size = 0, Count = 0;
-    IMFMediaType *Type;
     HRESULT hr;
 
-    *OutputType = NULL;
-
-    hr = IMFTransform_GetInputCurrentType(Transform, 0, &Type);
-    ok(hr == S_OK, "GetInputCurrentType returned %#lx\n", hr);
-    if (SUCCEEDED(hr))
-    {
-        IMFMediaType_GetCount(Type, &Count);
-        ok(Count == 13, "input type has %u attributes\n", Count);
-        CheckFormatType((IMFAttributes *)Type);
-        CheckUInt32((IMFAttributes *)Type, &MF_MT_AUDIO_BLOCK_ALIGNMENT, "input block alignment", TEST_CHANNELS * 2);
-        CheckUInt32((IMFAttributes *)Type, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, "input bytes per second", TEST_RATE * TEST_CHANNELS * 2);
-        CheckUInt32((IMFAttributes *)Type, &MF_MT_AVG_BITRATE, "input bitrate", TEST_RATE * TEST_CHANNELS * 16);
-        CheckUInt32((IMFAttributes *)Type, &MF_MT_COMPRESSED, "input compressed", 0);
-        CheckUInt32((IMFAttributes *)Type, &MF_MT_FIXED_SIZE_SAMPLES, "input fixed size", 1);
-        CheckUInt32((IMFAttributes *)Type, &MF_MT_ALL_SAMPLES_INDEPENDENT, "input independent", 1);
-        CheckUInt32((IMFAttributes *)Type, &MF_MT_AUDIO_PREFER_WAVEFORMATEX, "input prefer waveformatex", 1);
-        IMFMediaType_Release(Type);
-    }
-
-    hr = IMFTransform_GetOutputCurrentType(Transform, 0, &Type);
-    ok(hr == S_OK, "GetOutputCurrentType returned %#lx\n", hr);
-    if (FAILED(hr))
-        return;
     IMFMediaType_GetCount(Type, &Count);
     ok(Count == 15, "output type has %u attributes\n", Count);
     CheckFormatType((IMFAttributes *)Type);
@@ -256,6 +249,33 @@ CheckCurrentTypes(IMFTransform *Transform, IMFMediaType **OutputType)
     ok(Size == sizeof(ExpectedUserData), "MF_MT_USER_DATA: got %u bytes\n", Size);
     if (Size == sizeof(ExpectedUserData))
         ok(!memcmp(UserData, ExpectedUserData, Size), "MF_MT_USER_DATA: unexpected AudioSpecificConfig %02x %02x\n", UserData[12], UserData[13]);
+}
+
+static void
+CheckCurrentTypes(IMFTransform *Transform, IMFMediaType **OutputType)
+{
+    IMFMediaType *Type;
+    HRESULT hr;
+
+    *OutputType = NULL;
+
+    hr = IMFTransform_GetInputCurrentType(Transform, 0, &Type);
+    ok(hr == S_OK, "GetInputCurrentType returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        winetest_push_context("current");
+        CheckInputTypeAttributes(Type);
+        winetest_pop_context();
+        IMFMediaType_Release(Type);
+    }
+
+    hr = IMFTransform_GetOutputCurrentType(Transform, 0, &Type);
+    ok(hr == S_OK, "GetOutputCurrentType returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    winetest_push_context("current");
+    CheckOutputTypeAttributes(Type);
+    winetest_pop_context();
     *OutputType = Type;
 }
 
@@ -528,6 +548,12 @@ START_TEST(AacEncoder)
     ok(hr == S_OK, "SetInputType returned %#lx\n", hr);
     hr = OutputType ? IMFTransform_SetOutputType(Transform, 0, OutputType, 0) : E_FAIL;
     ok(hr == S_OK, "SetOutputType returned %#lx\n", hr);
+    winetest_push_context("caller");
+    if (InputType)
+        CheckInputTypeAttributes(InputType);
+    if (OutputType)
+        CheckOutputTypeAttributes(OutputType);
+    winetest_pop_context();
     if (InputType)
         IMFMediaType_Release(InputType);
     if (OutputType)
