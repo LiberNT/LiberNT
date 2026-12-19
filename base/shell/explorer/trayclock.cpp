@@ -51,6 +51,7 @@ class CTrayClockWnd :
     public IOleWindow
 {
     HFONT hFont;
+    HFONT hClockFont;
     HFONT hThemedFont;
     COLORREF textColor;
     RECT rcText;
@@ -189,6 +190,7 @@ public:
 
 CTrayClockWnd::CTrayClockWnd() :
         hFont(NULL),
+        hClockFont(NULL),
         hThemedFont(NULL),
         textColor(0),
         dwFlags(0),
@@ -212,6 +214,8 @@ CTrayClockWnd::~CTrayClockWnd()
 {
     if (hThemedFont)
         DeleteObject(hThemedFont);
+    if (hClockFont)
+        DeleteObject(hClockFont);
     DropTextShadow();
 }
 
@@ -318,10 +322,10 @@ LRESULT CTrayClockWnd::OnThemeChanged()
         if (ShellTaskbarIsLight())
             textColor = RGB(25, 25, 25);
 
-        if (this->hFont != NULL)
-            DeleteObject(this->hFont);
-
         SetFont(hFont, FALSE);
+        if (hClockFont)
+            DeleteObject(hClockFont);
+        hClockFont = hFont;
 
         CloseThemeData(clockTheme);
     }

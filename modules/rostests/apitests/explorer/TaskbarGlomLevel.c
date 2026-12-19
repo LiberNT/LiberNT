@@ -11,6 +11,10 @@
 #include <shlwapi.h>
 #include <strsafe.h>
 #include <uxtheme.h>
+#include <winddi.h>
+#include <include/ntgdityp.h>
+#include <include/ntgdihdl.h>
+#include "gditools.h"
 
 #define ADVANCED_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced"
 #define MAX_WINDOWS 64
@@ -276,6 +280,48 @@ static VOID TestLevel(HWND Toolbar, DWORD Level, PCWSTR Name, BOOL Modern)
        Level, ButtonCount(Toolbar), Initial);
 }
 
+typedef HRESULT (WINAPI *PSET_SYSTEM_VISUAL_STYLE)(PCWSTR, PCWSTR, PCWSTR, UINT);
+
+static VOID TestClassicRoundTrip(HWND Toolbar, PCWSTR Name)
+{
+    PSET_SYSTEM_VISUAL_STYLE SetSystemVisualStyle;
+    WCHAR Path[MAX_PATH], Color[64], Size[64];
+    DWORD_PTR Done;
+    HFONT Font;
+    HRESULT Result;
+
+    if (!IsThemeActive())
+    {
+        skip("No visual style is active\n");
+        return;
+    }
+    SetSystemVisualStyle = (PSET_SYSTEM_VISUAL_STYLE)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), MAKEINTRESOURCEA(65));
+    if (!SetSystemVisualStyle)
+    {
+        win_skip("SetSystemVisualStyle is not exported\n");
+        return;
+    }
+    Result = GetCurrentThemeName(Path, ARRAYSIZE(Path), Color, ARRAYSIZE(Color), Size, ARRAYSIZE(Size));
+    ok(Result == S_OK, "GetCurrentThemeName returned 0x%08lx\n", Result);
+    if (FAILED(Result))
+        return;
+
+    Result = SetSystemVisualStyle(NULL, NULL, NULL, 0);
+    ok(Result == S_OK, "Turning the visual style off returned 0x%08lx\n", Result);
+    ok(SendMessageTimeoutW(GetAncestor(Toolbar, GA_ROOT), WM_SETTINGCHANGE, SPI_SETNONCLIENTMETRICS, 0,
+                           SMTO_ABORTIFHUNG, 30000, &Done) != 0,
+       "The taskbar did not take the classic metrics\n");
+    FinishTaskbarUpdates(Toolbar);
+    Result = SetSystemVisualStyle(Path, Color, Size, 0);
+    ok(Result == S_OK, "Turning %s back on returned 0x%08lx\n", wine_dbgstr_w(Path), Result);
+    FinishTaskbarUpdates(Toolbar);
+    ok(IsThemeActive(), "The visual style did not come back\n");
+    Font = (HFONT)SendMessageW(Toolbar, WM_GETFONT, 0, 0);
+    ok(GdiIsHandleValid(Font), "The taskbar buttons use the deleted font %p\n", Font);
+    if (IsThemeActive())
+        TestLevel(Toolbar, 2, Name, TRUE);
+}
+
 START_TEST(TaskbarGlomLevel)
 {
     HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL), Toolbar = NULL;
@@ -311,6 +357,7 @@ START_TEST(TaskbarGlomLevel)
     TestLevel(Toolbar, 0, Name, IsThemeActive());
     TestLevel(Toolbar, 2, Name, IsThemeActive());
     TestLevel(Toolbar, 1, Name, IsThemeActive());
+    TestClassicRoundTrip(Toolbar, Name);
 
     if (Present)
         Status = RegSetKeyValueW(HKEY_CURRENT_USER, ADVANCED_KEY, L"TaskbarGlomLevel", REG_DWORD, &Saved, sizeof(Saved));
