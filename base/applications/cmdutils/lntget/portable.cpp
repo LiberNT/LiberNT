@@ -9,6 +9,8 @@
 #include <windows.h>
 #include <shlobj.h>
 
+#include <zlib.h>
+
 #include "portable.hpp"
 #include "installer.hpp"
 #include "manifest.hpp"
@@ -67,6 +69,12 @@ std::wstring FileNamePart(const std::wstring &path)
 {
     const std::size_t slash = path.find_last_of(L"\\/");
     return slash == std::wstring::npos ? path : path.substr(slash + 1);
+}
+
+bool ContainsPath(const std::vector<std::wstring> &paths, const std::wstring &path)
+{
+    return std::find_if(paths.begin(), paths.end(),
+                        [&path](const std::wstring &entry) { return _wcsicmp(entry.c_str(), path.c_str()) == 0; }) != paths.end();
 }
 
 bool SafeAlias(const std::wstring &alias)
@@ -339,6 +347,7 @@ Status InstallPortable(const PackageRecord &package, const InstallerEntry &insta
         links.push_back(link);
     }
 
+    const bool binariesDependOnPath = AsciiEquals(installer.type, "zip") && installer.archiveBinariesDependOnPath;
     std::vector<std::wstring> pathEntries;
     std::vector<std::wstring> symlinks;
     std::wstring firstTarget;
@@ -352,25 +361,44 @@ Status InstallPortable(const PackageRecord &package, const InstallerEntry &insta
         if (_wcsicmp(aliasPath.c_str(), link.target.c_str()) != 0)
             AddTrackedEntry(trackedFiles, aliasPath);
         if (firstTarget.empty()) firstTarget = link.target;
-        const std::wstring symlink = JoinPath(linksDirectory, link.alias);
-        DeleteFileW(symlink.c_str());
-        if (CreateSymbolicLinkW(symlink.c_str(), link.target.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE))
+        if (!binariesDependOnPath)
         {
-            symlinks.push_back(symlink);
-            continue;
+            const std::wstring symlink = JoinPath(linksDirectory, link.alias);
+            DeleteFileW(symlink.c_str());
+            if (CreateSymbolicLinkW(symlink.c_str(), link.target.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE))
+            {
+                symlinks.push_back(symlink);
+                continue;
+            }
+            TracePortable("symbolic link " + Utf8FromWide(symlink) + " failed with " + DecimalString(GetLastError()) +
+                          "; adding the package directory to PATH");
         }
-        TracePortable("symbolic link " + Utf8FromWide(symlink) + " failed with " + DecimalString(GetLastError()) +
-                      "; adding the package directory to PATH");
         const std::wstring directory = ParentPath(link.target);
+        if (ContainsPath(pathEntries, directory))
+            continue;
         status = AppendPathVariable(machineScope, directory);
         if (!status) return status;
-        if (std::find_if(pathEntries.begin(), pathEntries.end(),
-                         [&directory](const std::wstring &entry) { return _wcsicmp(entry.c_str(), directory.c_str()) == 0; }) == pathEntries.end())
-            pathEntries.push_back(directory);
+        pathEntries.push_back(directory);
     }
     if (!symlinks.empty())
     {
         status = AppendPathVariable(machineScope, linksDirectory);
+        if (!status) return status;
+    }
+    for (const std::wstring &symlink : previous.symlinks)
+    {
+        if (!ContainsPath(symlinks, symlink) && !DeleteFileW(symlink.c_str()) && GetLastError() != ERROR_FILE_NOT_FOUND &&
+            GetLastError() != ERROR_PATH_NOT_FOUND)
+        {
+            const DWORD error = GetLastError();
+            return Status::Fail(error, "cannot remove " + Utf8FromWide(symlink) + ": " + WindowsErrorMessage(error));
+        }
+    }
+    for (const std::wstring &directory : previous.pathEntries)
+    {
+        if (ContainsPath(pathEntries, directory))
+            continue;
+        status = RemovePathVariable(machineScope, directory);
         if (!status) return status;
     }
 
@@ -391,7 +419,20 @@ Status InstallPortable(const PackageRecord &package, const InstallerEntry &insta
     if (status) status = SetString(key, L"WinGetSourceIdentifier", WideFromUtf8(WinGetSourceIdentifier));
     if (status) status = SetString(key, L"InstallLocation", installDirectory);
     if (status) status = SetString(key, L"TargetFullPath", firstTarget);
-    if (status && !symlinks.empty()) status = SetString(key, L"SymlinkFullPath", symlinks[0]);
+    if (status)
+    {
+        if (!symlinks.empty())
+        {
+            status = SetString(key, L"SymlinkFullPath", symlinks[0]);
+        }
+        else
+        {
+            const LONG deleted = RegDeleteValueW(key, L"SymlinkFullPath");
+            if (deleted != ERROR_SUCCESS && deleted != ERROR_FILE_NOT_FOUND)
+                status = Status::Fail(static_cast<DWORD>(deleted),
+                                      "cannot update the portable registration: " + WindowsErrorMessage(static_cast<DWORD>(deleted)));
+        }
+    }
     if (status) status = SetMultiString(key, L"LntGetSymlinks", symlinks);
     if (status) status = SetMultiString(key, L"LntGetPathEntries", pathEntries);
     if (status) status = SetMultiString(key, L"LntGetFiles", trackedFiles);
@@ -451,6 +492,327 @@ Status UninstallPortable(const ArpEntry &entry)
     return Status::Ok();
 }
 
+static void AppendLittleEndian(std::vector<uint8_t> &bytes, uint32_t value, unsigned size)
+{
+    for (unsigned index = 0; index < size; ++index)
+        bytes.push_back(static_cast<uint8_t>(value >> (index * 8)));
+}
+
+static std::vector<uint8_t> BuildSingleFileZip(const std::string &name, const std::string &content)
+{
+    const uint32_t crc = static_cast<uint32_t>(
+        crc32(0, reinterpret_cast<const Bytef *>(content.data()), static_cast<uInt>(content.size())));
+    std::vector<uint8_t> zip;
+    AppendLittleEndian(zip, 0x04034b50, 4);
+    AppendLittleEndian(zip, 20, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0x21, 2);
+    AppendLittleEndian(zip, crc, 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(content.size()), 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(content.size()), 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(name.size()), 2);
+    AppendLittleEndian(zip, 0, 2);
+    zip.insert(zip.end(), name.begin(), name.end());
+    zip.insert(zip.end(), content.begin(), content.end());
+    const uint32_t centralOffset = static_cast<uint32_t>(zip.size());
+    AppendLittleEndian(zip, 0x02014b50, 4);
+    AppendLittleEndian(zip, 20, 2);
+    AppendLittleEndian(zip, 20, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0x21, 2);
+    AppendLittleEndian(zip, crc, 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(content.size()), 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(content.size()), 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(name.size()), 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 4);
+    AppendLittleEndian(zip, 0, 4);
+    zip.insert(zip.end(), name.begin(), name.end());
+    const uint32_t centralSize = static_cast<uint32_t>(zip.size()) - centralOffset;
+    AppendLittleEndian(zip, 0x06054b50, 4);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 1, 2);
+    AppendLittleEndian(zip, 1, 2);
+    AppendLittleEndian(zip, centralSize, 4);
+    AppendLittleEndian(zip, centralOffset, 4);
+    AppendLittleEndian(zip, 0, 2);
+    return zip;
+}
+
+static bool HasArpValue(const std::string &productCode, const wchar_t *name)
+{
+    HKEY key = nullptr;
+    const std::wstring subKey = std::wstring(ArpUninstallKey) + L"\\" + WideFromUtf8(productCode);
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, subKey.c_str(), 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return false;
+    const LONG result = RegQueryValueExW(key, name, nullptr, nullptr, nullptr, nullptr);
+    RegCloseKey(key);
+    return result == ERROR_SUCCESS;
+}
+
+struct UserPathSnapshot
+{
+    bool existed = false;
+    DWORD type = REG_NONE;
+    std::vector<BYTE> data;
+};
+
+static Status ReadUserPathSnapshot(UserPathSnapshot &snapshot)
+{
+    snapshot = UserPathSnapshot{};
+    HKEY key = nullptr;
+    LONG result = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_QUERY_VALUE, &key);
+    if (result == ERROR_FILE_NOT_FOUND)
+        return Status::Ok();
+    if (result != ERROR_SUCCESS)
+        return Status::Fail(static_cast<DWORD>(result), "cannot read the user PATH: " + WindowsErrorMessage(static_cast<DWORD>(result)));
+    DWORD type = REG_NONE;
+    DWORD bytes = 0;
+    result = RegQueryValueExW(key, L"Path", nullptr, &type, nullptr, &bytes);
+    if (result == ERROR_FILE_NOT_FOUND)
+    {
+        RegCloseKey(key);
+        return Status::Ok();
+    }
+    if (result != ERROR_SUCCESS)
+    {
+        RegCloseKey(key);
+        return Status::Fail(static_cast<DWORD>(result), "cannot query the user PATH: " + WindowsErrorMessage(static_cast<DWORD>(result)));
+    }
+    std::vector<BYTE> data(bytes);
+    if (bytes > 0)
+    {
+        result = RegQueryValueExW(key, L"Path", nullptr, &type, data.data(), &bytes);
+        if (result != ERROR_SUCCESS)
+        {
+            RegCloseKey(key);
+            return Status::Fail(static_cast<DWORD>(result), "cannot read the user PATH data: " + WindowsErrorMessage(static_cast<DWORD>(result)));
+        }
+        data.resize(bytes);
+    }
+    RegCloseKey(key);
+    snapshot.existed = true;
+    snapshot.type = type;
+    snapshot.data = std::move(data);
+    return Status::Ok();
+}
+
+static Status RestoreUserPathSnapshot(const UserPathSnapshot &snapshot)
+{
+    HKEY key = nullptr;
+    LONG result = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_SET_VALUE, &key);
+    if (result == ERROR_FILE_NOT_FOUND && !snapshot.existed)
+        return Status::Ok();
+    if (result == ERROR_FILE_NOT_FOUND)
+        result = RegCreateKeyExW(HKEY_CURRENT_USER, L"Environment", 0, nullptr, 0, KEY_SET_VALUE, nullptr, &key, nullptr);
+    if (result != ERROR_SUCCESS)
+        return Status::Fail(static_cast<DWORD>(result), "cannot open the user PATH for restoration: " + WindowsErrorMessage(static_cast<DWORD>(result)));
+    if (!snapshot.existed)
+    {
+        result = RegDeleteValueW(key, L"Path");
+        if (result == ERROR_FILE_NOT_FOUND)
+            result = ERROR_SUCCESS;
+    }
+    else
+    {
+        const BYTE empty = 0;
+        result = RegSetValueExW(key, L"Path", 0, snapshot.type,
+                                snapshot.data.empty() ? &empty : snapshot.data.data(),
+                                static_cast<DWORD>(snapshot.data.size()));
+    }
+    RegCloseKey(key);
+    if (result != ERROR_SUCCESS)
+        return Status::Fail(static_cast<DWORD>(result), "cannot restore the user PATH: " + WindowsErrorMessage(static_cast<DWORD>(result)));
+    DWORD_PTR ignored = 0;
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, reinterpret_cast<LPARAM>(L"Environment"),
+                        SMTO_ABORTIFHUNG, 5000, &ignored);
+    return Status::Ok();
+}
+
+static bool UserPathMatchesSnapshot(const UserPathSnapshot &expected)
+{
+    UserPathSnapshot actual;
+    if (!ReadUserPathSnapshot(actual))
+        return false;
+    return actual.existed == expected.existed &&
+           (!expected.existed || (actual.type == expected.type && actual.data == expected.data));
+}
+
+static bool SamePathDirectory(std::wstring left, std::wstring right)
+{
+    while (left.size() > 3 && (left[left.size() - 1] == L'\\' || left[left.size() - 1] == L'/'))
+        left.pop_back();
+    while (right.size() > 3 && (right[right.size() - 1] == L'\\' || right[right.size() - 1] == L'/'))
+        right.pop_back();
+    return _wcsicmp(left.c_str(), right.c_str()) == 0;
+}
+
+static bool UserPathContainsDirectory(const std::wstring &directory)
+{
+    UserPathSnapshot snapshot;
+    if (!ReadUserPathSnapshot(snapshot) || !snapshot.existed ||
+        (snapshot.type != REG_SZ && snapshot.type != REG_EXPAND_SZ) || snapshot.data.size() < sizeof(wchar_t))
+        return false;
+    std::wstring value(snapshot.data.size() / sizeof(wchar_t), L'\0');
+    std::memcpy(&value[0], snapshot.data.data(), value.size() * sizeof(wchar_t));
+    const std::size_t nul = value.find(L'\0');
+    if (nul != std::wstring::npos)
+        value.resize(nul);
+    std::size_t start = 0;
+    for (;;)
+    {
+        const std::size_t end = value.find(L';', start);
+        const std::wstring entry = value.substr(start, end == std::wstring::npos ? std::wstring::npos : end - start);
+        if (!entry.empty())
+        {
+            if (SamePathDirectory(entry, directory))
+                return true;
+            if (snapshot.type == REG_EXPAND_SZ)
+            {
+                const DWORD needed = ExpandEnvironmentStringsW(entry.c_str(), nullptr, 0);
+                if (needed > 1)
+                {
+                    std::wstring expanded(needed, L'\0');
+                    const DWORD written = ExpandEnvironmentStringsW(entry.c_str(), &expanded[0], needed);
+                    if (written > 0 && written <= needed)
+                    {
+                        expanded.resize(written - 1);
+                        if (SamePathDirectory(expanded, directory))
+                            return true;
+                    }
+                }
+            }
+        }
+        if (end == std::wstring::npos)
+            break;
+        start = end + 1;
+    }
+    return false;
+}
+
+static Status RunPortablePathTransitionSelfTest()
+{
+    UserPathSnapshot originalPath;
+    Status status = ReadUserPathSnapshot(originalPath);
+    if (!status)
+        return status;
+
+    const std::wstring tempRoot = TemporaryDirectory();
+    std::wstring tempDir;
+    const DWORD pid = GetCurrentProcessId();
+    const DWORD tick = GetTickCount();
+    for (unsigned attempt = 0; attempt < 64; ++attempt)
+    {
+        const std::wstring candidate = JoinPath(
+            tempRoot, L"lntget-pathtransition-" + DecimalWideString(pid) + L"-" + DecimalWideString(tick) + L"-" +
+                          DecimalWideString(attempt));
+        if (CreateDirectoryW(candidate.c_str(), nullptr))
+        {
+            tempDir = candidate;
+            break;
+        }
+    }
+    if (tempDir.empty())
+        return Status::Fail(GetLastError(), "portable path transition self-test could not create a temporary directory");
+
+    const std::wstring archivePath = JoinPath(tempDir, L"pkg.zip");
+    const std::vector<uint8_t> zip = BuildSingleFileZip("bin/tool.exe", "lntget portable transition payload");
+    status = WriteFileBytes(archivePath, zip);
+    if (!status)
+    {
+        RemoveDirectoryW(tempDir.c_str());
+        return status;
+    }
+
+    PackageRecord package;
+    package.id = "LntGet.SelfTest.PathTransition." + DecimalString(pid) + "." + DecimalString(tick);
+    package.name = "LntGet SelfTest PathTransition";
+    package.version = "1.0";
+    const std::string productCode = PortableProductCode(package.id);
+
+    InstallerEntry installer;
+    installer.type = "zip";
+    installer.nestedType = "portable";
+    NestedInstallerFile nested;
+    nested.relativePath = "bin/tool.exe";
+    nested.portableCommandAlias = "lntget-selftest-" + DecimalString(pid) + ".exe";
+    installer.nestedFiles.push_back(nested);
+
+    std::wstring expectedPathEntry;
+    bool uninstalledRemovedPath = true;
+    Status restoreStatus = Status::Ok();
+    auto cleanup = [&]()
+    {
+        ArpEntry installed;
+        if (PreviousInstallation(false, productCode, installed))
+            UninstallPortable(installed);
+        if (!expectedPathEntry.empty())
+            uninstalledRemovedPath = !UserPathContainsDirectory(expectedPathEntry);
+        restoreStatus = RestoreUserPathSnapshot(originalPath);
+        DeleteFileW(archivePath.c_str());
+        RemoveDirectoryW(tempDir.c_str());
+    };
+
+    status = InstallPortable(package, installer, archivePath, false);
+    if (!status)
+    {
+        cleanup();
+        return Status::Fail(status.code, "portable symlink install self-test failed: " + status.message);
+    }
+
+    ArpEntry before;
+    if (!PreviousInstallation(false, productCode, before) || before.symlinks.size() != 1 || !before.pathEntries.empty() ||
+        !PathExists(before.symlinks[0]) || !HasArpValue(productCode, L"SymlinkFullPath") ||
+        !UserPathContainsDirectory(LinksDirectory(false)))
+    {
+        cleanup();
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "portable symlink registration self-test failed");
+    }
+    expectedPathEntry = JoinPath(before.location, L"bin");
+    if (UserPathContainsDirectory(expectedPathEntry))
+    {
+        cleanup();
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "portable symlink install unexpectedly added package directory to user PATH");
+    }
+    const std::wstring oldSymlink = before.symlinks[0];
+
+    package.version = "2.0";
+    installer.archiveBinariesDependOnPath = true;
+    status = InstallPortable(package, installer, archivePath, false);
+    if (!status)
+    {
+        cleanup();
+        return Status::Fail(status.code, "portable path transition reinstall self-test failed: " + status.message);
+    }
+
+    ArpEntry after;
+    const bool transitioned = PreviousInstallation(false, productCode, after) && !PathExists(oldSymlink) &&
+                              !HasArpValue(productCode, L"SymlinkFullPath") && after.symlinks.empty() &&
+                              after.pathEntries.size() == 1 && SamePathDirectory(after.pathEntries[0], expectedPathEntry) &&
+                              UserPathContainsDirectory(expectedPathEntry) &&
+                              PathExists(JoinPath(after.pathEntries[0], WideFromUtf8(nested.portableCommandAlias)));
+    cleanup();
+    if (!transitioned)
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "portable symlink-to-PATH transition left stale link or missing PATH entry");
+    if (!uninstalledRemovedPath)
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "portable path transition uninstall left package directory in user PATH");
+    if (PreviousInstallation(false, productCode, after))
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "portable path transition self-test left registration behind");
+    if (!restoreStatus)
+        return restoreStatus;
+    if (!UserPathMatchesSnapshot(originalPath))
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "portable path transition self-test did not restore original user PATH");
+    return Status::Ok();
+}
+
 Status RunPortableSelfTests()
 {
     if (PortableProductCode("Rufus.Rufus") != "Rufus.Rufus_Microsoft.Winget.Source_8wekyb3d8bbwe")
@@ -466,7 +828,7 @@ Status RunPortableSelfTests()
     if (RelativeNestedPath(".\\bin/tool.exe") != L"bin\\tool.exe" || !RelativeNestedPath("..\\tool.exe").empty() ||
         !RelativeNestedPath("C:\\tool.exe").empty() || SafeAlias(L"..\\x.exe") || !SafeAlias(L"tool.exe"))
         return Status::Fail(ERROR_ASSERTION_FAILURE, "portable path validation self-test failed");
-    return Status::Ok();
+    return RunPortablePathTransitionSelfTest();
 }
 
 } // namespace lntget

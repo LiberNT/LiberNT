@@ -5,11 +5,19 @@
  * COPYRIGHT:   Copyright 2026 Ostap Brehin <osbre@protonmail.com>
  */
 
+#define WIN32_LEAN_AND_MEAN
+#include <winsock2.h>
 #include <apitest.h>
 #include <windows.h>
+#include <bcrypt.h>
 #include <strsafe.h>
+#include <stdlib.h>
 #include <string.h>
 #include <tlhelp32.h>
+
+#ifndef SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE
+#define SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE 0x2
+#endif
 
 #define TOOL_TIMEOUT (15 * 60 * 1000)
 #define REMOVAL_TIMEOUT (20 * 1000)
@@ -958,4 +966,785 @@ START_TEST(installlock)
         ok(WaitForRemoval(&WixPackage), "%ls is still installed after uninstall\n", WixPackage.Id);
     }
     CloseHandle(Lock);
+}
+
+static BOOL
+UserPathEntry(PCWSTR Name, PWSTR Entry, DWORD EntrySize)
+{
+    static WCHAR Value[32767];
+    DWORD Size = sizeof(Value);
+    PWSTR Part, Next;
+    SIZE_T NameLength = wcslen(Name), Index;
+
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Environment", L"Path", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND,
+                     NULL, Value, &Size) != ERROR_SUCCESS)
+        return FALSE;
+    for (Part = Value; Part; Part = Next)
+    {
+        Next = wcschr(Part, L';');
+        if (Next)
+            *Next++ = L'\0';
+        for (Index = 0; Part[Index]; Index++)
+        {
+            if (!_wcsnicmp(Part + Index, Name, NameLength))
+                return ExpandEnvironmentStringsW(Part, Entry, EntrySize) != 0;
+        }
+    }
+    return FALSE;
+}
+
+START_TEST(portablepath)
+{
+    static const WCHAR Id[] = L"MartinStorsjo.LLVM-MinGW.UCRT";
+    static const WCHAR DisplayName[] = L"LLVM MinGW";
+    WCHAR Arguments[512], Directory[MAX_PATH], Path[MAX_PATH];
+    DWORD ExitCode;
+
+    if (ArpHasDisplayName(DisplayName))
+    {
+        skip("%ls is already installed\n", Id);
+        return;
+    }
+    if (!SourceAvailable(Id))
+        return;
+    StringCchPrintfW(Arguments, _countof(Arguments),
+                     L"install --id %s -e --source winget --silent --accept-package-agreements --disable-interactivity", Id);
+    if (!RunTool(Arguments, &ExitCode))
+        return;
+    ok(ExitCode == 0, "install %ls returned 0x%08lx:\n%s\n", Id, ExitCode, Output);
+    ok(ArpHasDisplayName(DisplayName), "no installed application named %ls\n", DisplayName);
+    Directory[0] = L'\0';
+    ok(UserPathEntry(L"\\MartinStorsjo.LLVM-MinGW.UCRT_", Directory, _countof(Directory)),
+       "the user PATH has no directory of %ls\n", Id);
+    StringCchPrintfW(Path, _countof(Path), L"%s\\aarch64-w64-mingw32-clang.exe", Directory);
+    ok(GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES, "%ls is missing\n", Path);
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\Microsoft\\WinGet\\Links\\aarch64-w64-mingw32-clang.exe", Path, _countof(Path));
+    ok(GetFileAttributesW(Path) == INVALID_FILE_ATTRIBUTES, "%ls was created\n", Path);
+
+    UninstallPackage(Id);
+    ok(!ArpHasDisplayName(DisplayName), "%ls is still installed\n", Id);
+    ok(!UserPathEntry(L"\\MartinStorsjo.LLVM-MinGW.UCRT_", Directory, _countof(Directory)),
+       "the user PATH still has %ls\n", Directory);
+}
+
+typedef struct _USER_PATH_SNAPSHOT
+{
+    BOOL Existed;
+    DWORD Type;
+    BYTE *Data;
+    DWORD Size;
+} USER_PATH_SNAPSHOT;
+
+static BOOL
+ReadUserPathSnapshot(USER_PATH_SNAPSHOT *Snapshot)
+{
+    HKEY Key = NULL;
+    LONG Result;
+    DWORD Type = REG_NONE;
+    DWORD Size = 0;
+
+    ZeroMemory(Snapshot, sizeof(*Snapshot));
+    Result = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_QUERY_VALUE, &Key);
+    if (Result == ERROR_FILE_NOT_FOUND)
+        return TRUE;
+    if (Result != ERROR_SUCCESS)
+        return FALSE;
+    Result = RegQueryValueExW(Key, L"Path", NULL, &Type, NULL, &Size);
+    if (Result == ERROR_FILE_NOT_FOUND)
+    {
+        RegCloseKey(Key);
+        return TRUE;
+    }
+    if (Result != ERROR_SUCCESS)
+    {
+        RegCloseKey(Key);
+        return FALSE;
+    }
+    if (Size > 0)
+    {
+        Snapshot->Data = HeapAlloc(GetProcessHeap(), 0, Size);
+        if (!Snapshot->Data)
+        {
+            RegCloseKey(Key);
+            return FALSE;
+        }
+        Result = RegQueryValueExW(Key, L"Path", NULL, &Type, Snapshot->Data, &Size);
+        if (Result != ERROR_SUCCESS)
+        {
+            HeapFree(GetProcessHeap(), 0, Snapshot->Data);
+            Snapshot->Data = NULL;
+            RegCloseKey(Key);
+            return FALSE;
+        }
+    }
+    RegCloseKey(Key);
+    Snapshot->Existed = TRUE;
+    Snapshot->Type = Type;
+    Snapshot->Size = Size;
+    return TRUE;
+}
+
+static void
+FreeUserPathSnapshot(USER_PATH_SNAPSHOT *Snapshot)
+{
+    if (Snapshot->Data)
+        HeapFree(GetProcessHeap(), 0, Snapshot->Data);
+    ZeroMemory(Snapshot, sizeof(*Snapshot));
+}
+
+static BOOL
+RestoreUserPathSnapshot(const USER_PATH_SNAPSHOT *Snapshot)
+{
+    HKEY Key = NULL;
+    LONG Result;
+    DWORD_PTR Ignored = 0;
+
+    Result = RegOpenKeyExW(HKEY_CURRENT_USER, L"Environment", 0, KEY_SET_VALUE, &Key);
+    if (Result == ERROR_FILE_NOT_FOUND && !Snapshot->Existed)
+        return TRUE;
+    if (Result == ERROR_FILE_NOT_FOUND)
+        Result = RegCreateKeyExW(HKEY_CURRENT_USER, L"Environment", 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL);
+    if (Result != ERROR_SUCCESS)
+        return FALSE;
+    if (!Snapshot->Existed)
+    {
+        Result = RegDeleteValueW(Key, L"Path");
+        if (Result == ERROR_FILE_NOT_FOUND)
+            Result = ERROR_SUCCESS;
+    }
+    else
+    {
+        static const BYTE Empty = 0;
+        Result = RegSetValueExW(Key, L"Path", 0, Snapshot->Type,
+                                Snapshot->Data ? Snapshot->Data : &Empty, Snapshot->Size);
+    }
+    RegCloseKey(Key);
+    if (Result != ERROR_SUCCESS)
+        return FALSE;
+    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"Environment",
+                        SMTO_ABORTIFHUNG, 5000, &Ignored);
+    return TRUE;
+}
+
+static BOOL
+UserPathMatchesSnapshot(const USER_PATH_SNAPSHOT *Expected)
+{
+    USER_PATH_SNAPSHOT Actual;
+    BOOL Matches = FALSE;
+
+    if (!ReadUserPathSnapshot(&Actual))
+        return FALSE;
+    if (Actual.Existed == Expected->Existed)
+    {
+        if (!Expected->Existed)
+            Matches = TRUE;
+        else if (Actual.Type == Expected->Type && Actual.Size == Expected->Size &&
+                 (Expected->Size == 0 || memcmp(Actual.Data, Expected->Data, Expected->Size) == 0))
+            Matches = TRUE;
+    }
+    FreeUserPathSnapshot(&Actual);
+    return Matches;
+}
+
+static BOOL
+FindUserArpByPackageId(PCWSTR PackageId, PWSTR ProductCode, DWORD ProductCodeChars,
+                       PWSTR Version, DWORD VersionSize, DWORD *AddedToPath)
+{
+    WCHAR SubKey[256], Value[256];
+    DWORD Index, SubKeyLength, ValueSize, DwordValue, DwordSize;
+    HKEY Uninstall;
+    BOOL Found = FALSE;
+
+    if (ProductCode && ProductCodeChars)
+        ProductCode[0] = L'\0';
+    if (Version && VersionSize >= sizeof(WCHAR))
+        Version[0] = L'\0';
+    if (AddedToPath)
+        *AddedToPath = 0;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall", 0,
+                      KEY_READ, &Uninstall) != ERROR_SUCCESS)
+        return FALSE;
+    for (Index = 0; !Found; Index++)
+    {
+        SubKeyLength = _countof(SubKey);
+        if (RegEnumKeyExW(Uninstall, Index, SubKey, &SubKeyLength, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        ValueSize = sizeof(Value);
+        if (RegGetValueW(Uninstall, SubKey, L"WinGetPackageIdentifier", RRF_RT_REG_SZ, NULL, Value, &ValueSize) != ERROR_SUCCESS)
+            continue;
+        if (_wcsicmp(Value, PackageId) != 0)
+            continue;
+        Found = TRUE;
+        if (ProductCode && ProductCodeChars)
+            StringCchCopyW(ProductCode, ProductCodeChars, SubKey);
+        if (Version && VersionSize)
+        {
+            DWORD LocalSize = VersionSize;
+            if (RegGetValueW(Uninstall, SubKey, L"DisplayVersion", RRF_RT_REG_SZ, NULL, Version, &LocalSize) != ERROR_SUCCESS)
+                Version[0] = L'\0';
+        }
+        if (AddedToPath)
+        {
+            DwordValue = 0;
+            DwordSize = sizeof(DwordValue);
+            if (RegGetValueW(Uninstall, SubKey, L"InstallDirectoryAddedToPath", RRF_RT_REG_DWORD, NULL, &DwordValue, &DwordSize) == ERROR_SUCCESS)
+                *AddedToPath = DwordValue;
+        }
+    }
+    RegCloseKey(Uninstall);
+    return Found;
+}
+
+static BOOL
+UserArpHasValue(PCWSTR ProductCode, PCWSTR ValueName)
+{
+    WCHAR SubKey[384];
+    HKEY Key;
+    LONG Result;
+
+    if (FAILED(StringCchPrintfW(SubKey, _countof(SubKey),
+                                L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%s", ProductCode)))
+        return FALSE;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, SubKey, 0, KEY_READ, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    Result = RegQueryValueExW(Key, ValueName, NULL, NULL, NULL, NULL);
+    RegCloseKey(Key);
+    return Result == ERROR_SUCCESS;
+}
+
+static BOOL
+CanCreateSymlink(PCWSTR Directory)
+{
+    WCHAR Target[MAX_PATH], Link[MAX_PATH];
+    HANDLE File;
+    BOOL Created;
+
+    StringCchPrintfW(Target, _countof(Target), L"%s\\probe-target.tmp", Directory);
+    StringCchPrintfW(Link, _countof(Link), L"%s\\probe-link.tmp", Directory);
+    File = CreateFileW(Target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    CloseHandle(File);
+    Created = CreateSymbolicLinkW(Link, Target, SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+    DeleteFileW(Link);
+    DeleteFileW(Target);
+    return Created;
+}
+
+static DWORD
+ComputeCrc32(const BYTE *Data, DWORD Size)
+{
+    DWORD Crc = 0xFFFFFFFF;
+    DWORD Index, Bit;
+
+    for (Index = 0; Index < Size; Index++)
+    {
+        Crc ^= Data[Index];
+        for (Bit = 0; Bit < 8; Bit++)
+            Crc = (Crc >> 1) ^ (0xEDB88320u & (DWORD)(-(LONG)(Crc & 1)));
+    }
+    return ~Crc;
+}
+
+static void
+WriteLe16(BYTE *Out, WORD Value)
+{
+    Out[0] = (BYTE)(Value & 0xFF);
+    Out[1] = (BYTE)((Value >> 8) & 0xFF);
+}
+
+static void
+WriteLe32(BYTE *Out, DWORD Value)
+{
+    Out[0] = (BYTE)(Value & 0xFF);
+    Out[1] = (BYTE)((Value >> 8) & 0xFF);
+    Out[2] = (BYTE)((Value >> 16) & 0xFF);
+    Out[3] = (BYTE)((Value >> 24) & 0xFF);
+}
+
+static BOOL
+BuildStoredZip(PCSTR EntryName, const BYTE *Content, DWORD ContentSize, BYTE **OutBytes, DWORD *OutSize)
+{
+    DWORD NameLen = (DWORD)strlen(EntryName);
+    DWORD LocalSize = 30 + NameLen + ContentSize;
+    DWORD CentralSize = 46 + NameLen;
+    DWORD TotalSize = LocalSize + CentralSize + 22;
+    DWORD Crc = ComputeCrc32(Content, ContentSize);
+    BYTE *Zip;
+    BYTE *Cursor;
+
+    Zip = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, TotalSize);
+    if (!Zip)
+        return FALSE;
+
+    Cursor = Zip;
+    WriteLe32(Cursor + 0, 0x04034B50);
+    WriteLe16(Cursor + 4, 20);
+    WriteLe16(Cursor + 12, 0x21);
+    WriteLe32(Cursor + 14, Crc);
+    WriteLe32(Cursor + 18, ContentSize);
+    WriteLe32(Cursor + 22, ContentSize);
+    WriteLe16(Cursor + 26, (WORD)NameLen);
+    memcpy(Cursor + 30, EntryName, NameLen);
+    memcpy(Cursor + 30 + NameLen, Content, ContentSize);
+
+    Cursor = Zip + LocalSize;
+    WriteLe32(Cursor + 0, 0x02014B50);
+    WriteLe16(Cursor + 4, 20);
+    WriteLe16(Cursor + 6, 20);
+    WriteLe16(Cursor + 14, 0x21);
+    WriteLe32(Cursor + 16, Crc);
+    WriteLe32(Cursor + 20, ContentSize);
+    WriteLe32(Cursor + 24, ContentSize);
+    WriteLe16(Cursor + 28, (WORD)NameLen);
+    memcpy(Cursor + 46, EntryName, NameLen);
+
+    Cursor = Zip + LocalSize + CentralSize;
+    WriteLe32(Cursor + 0, 0x06054B50);
+    WriteLe16(Cursor + 8, 1);
+    WriteLe16(Cursor + 10, 1);
+    WriteLe32(Cursor + 12, CentralSize);
+    WriteLe32(Cursor + 16, LocalSize);
+
+    *OutBytes = Zip;
+    *OutSize = TotalSize;
+    return TRUE;
+}
+
+static BOOL
+ComputeSha256Hex(const BYTE *Data, DWORD Size, char Hex[65])
+{
+    static const char Digits[] = "0123456789abcdef";
+    BCRYPT_ALG_HANDLE Algorithm = NULL;
+    BCRYPT_HASH_HANDLE Hash = NULL;
+    BYTE *Object = NULL;
+    BYTE Digest[32];
+    DWORD ObjectSize = 0, Returned = 0, Index;
+    NTSTATUS Status;
+    BOOL Ok = FALSE;
+
+    Status = BCryptOpenAlgorithmProvider(&Algorithm, BCRYPT_SHA256_ALGORITHM, NULL, 0);
+    if (!BCRYPT_SUCCESS(Status))
+        return FALSE;
+    Status = BCryptGetProperty(Algorithm, BCRYPT_OBJECT_LENGTH, (PUCHAR)&ObjectSize, sizeof(ObjectSize), &Returned, 0);
+    if (BCRYPT_SUCCESS(Status))
+    {
+        Object = HeapAlloc(GetProcessHeap(), 0, ObjectSize);
+        if (Object)
+            Status = BCryptCreateHash(Algorithm, &Hash, Object, ObjectSize, NULL, 0, 0);
+        else
+            Status = (NTSTATUS)0xC0000017;
+    }
+    if (BCRYPT_SUCCESS(Status))
+        Status = BCryptHashData(Hash, (PUCHAR)Data, Size, 0);
+    if (BCRYPT_SUCCESS(Status))
+        Status = BCryptFinishHash(Hash, Digest, sizeof(Digest), 0);
+    if (BCRYPT_SUCCESS(Status))
+    {
+        for (Index = 0; Index < sizeof(Digest); Index++)
+        {
+            Hex[Index * 2] = Digits[Digest[Index] >> 4];
+            Hex[Index * 2 + 1] = Digits[Digest[Index] & 0xF];
+        }
+        Hex[64] = '\0';
+        Ok = TRUE;
+    }
+    if (Hash)
+        BCryptDestroyHash(Hash);
+    if (Object)
+        HeapFree(GetProcessHeap(), 0, Object);
+    BCryptCloseAlgorithmProvider(Algorithm, 0);
+    return Ok;
+}
+
+static BOOL
+WriteUtf8File(PCWSTR Path, PCSTR Text)
+{
+    HANDLE File;
+    DWORD Length = (DWORD)strlen(Text), Written = 0;
+    BOOL Ok;
+
+    File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Ok = WriteFile(File, Text, Length, &Written, NULL) && Written == Length;
+    CloseHandle(File);
+    return Ok;
+}
+
+typedef struct _ZIP_HTTP_SERVER
+{
+    SOCKET ListenSocket;
+    HANDLE Thread;
+    BYTE *Data;
+    DWORD Size;
+    USHORT Port;
+    BOOL WsaStarted;
+    volatile LONG Stop;
+} ZIP_HTTP_SERVER;
+
+static void
+SendAllBytes(SOCKET Socket, const BYTE *Data, DWORD Size, volatile LONG *Stop)
+{
+    DWORD Sent = 0;
+
+    while (Sent < Size && !InterlockedCompareExchange(Stop, 0, 0))
+    {
+        int Chunk = send(Socket, (const char *)(Data + Sent), (int)(Size - Sent), 0);
+        if (Chunk <= 0)
+            break;
+        Sent += (DWORD)Chunk;
+    }
+}
+
+static DWORD WINAPI
+ZipHttpServerProc(LPVOID Parameter)
+{
+    ZIP_HTTP_SERVER *Server = (ZIP_HTTP_SERVER *)Parameter;
+    char Request[1024], Header[256];
+
+    while (!InterlockedCompareExchange(&Server->Stop, 0, 0))
+    {
+        fd_set ReadSet;
+        struct timeval WaitTime;
+        int Ready;
+        SOCKET Client;
+        DWORD Timeout = 5000;
+        int HeaderLength;
+
+        FD_ZERO(&ReadSet);
+        FD_SET(Server->ListenSocket, &ReadSet);
+        WaitTime.tv_sec = 0;
+        WaitTime.tv_usec = 100000;
+        Ready = select(0, &ReadSet, NULL, NULL, &WaitTime);
+        if (Ready < 0)
+            break;
+        if (Ready == 0)
+            continue;
+        if (InterlockedCompareExchange(&Server->Stop, 0, 0))
+            break;
+
+        Client = accept(Server->ListenSocket, NULL, NULL);
+        if (Client == INVALID_SOCKET)
+            break;
+        if (setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout)) == SOCKET_ERROR ||
+            setsockopt(Client, SOL_SOCKET, SO_SNDTIMEO, (const char *)&Timeout, sizeof(Timeout)) == SOCKET_ERROR)
+        {
+            closesocket(Client);
+            continue;
+        }
+        recv(Client, Request, sizeof(Request), 0);
+        HeaderLength = 0;
+        if (SUCCEEDED(StringCchPrintfA(Header, sizeof(Header),
+                                       "HTTP/1.1 200 OK\r\n"
+                                       "Content-Type: application/zip\r\n"
+                                       "Content-Length: %lu\r\n"
+                                       "Connection: close\r\n\r\n",
+                                       Server->Size)))
+            HeaderLength = (int)strlen(Header);
+        if (HeaderLength > 0)
+        {
+            SendAllBytes(Client, (const BYTE *)Header, (DWORD)HeaderLength, &Server->Stop);
+            SendAllBytes(Client, Server->Data, Server->Size, &Server->Stop);
+        }
+        shutdown(Client, SD_SEND);
+        closesocket(Client);
+    }
+    closesocket(Server->ListenSocket);
+    Server->ListenSocket = INVALID_SOCKET;
+    return 0;
+}
+
+static BOOL
+StartZipHttpServer(ZIP_HTTP_SERVER **OutServer, BYTE **Data, DWORD Size)
+{
+    ZIP_HTTP_SERVER *Server;
+    WSADATA Wsa;
+    struct sockaddr_in Address;
+    int AddressLength = sizeof(Address);
+
+    *OutServer = NULL;
+    Server = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Server));
+    if (!Server)
+        return FALSE;
+    Server->ListenSocket = INVALID_SOCKET;
+    Server->Data = *Data;
+    Server->Size = Size;
+    if (WSAStartup(MAKEWORD(2, 2), &Wsa) != 0)
+        goto Fail;
+    Server->WsaStarted = TRUE;
+    Server->ListenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (Server->ListenSocket == INVALID_SOCKET)
+        goto Fail;
+    ZeroMemory(&Address, sizeof(Address));
+    Address.sin_family = AF_INET;
+    Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    Address.sin_port = 0;
+    if (bind(Server->ListenSocket, (struct sockaddr *)&Address, sizeof(Address)) == SOCKET_ERROR ||
+        getsockname(Server->ListenSocket, (struct sockaddr *)&Address, &AddressLength) == SOCKET_ERROR ||
+        listen(Server->ListenSocket, 8) == SOCKET_ERROR)
+        goto Fail;
+    Server->Port = ntohs(Address.sin_port);
+    Server->Thread = CreateThread(NULL, 0, ZipHttpServerProc, Server, 0, NULL);
+    if (!Server->Thread)
+        goto Fail;
+    *Data = NULL;
+    *OutServer = Server;
+    return TRUE;
+
+Fail:
+    if (Server->ListenSocket != INVALID_SOCKET)
+    {
+        closesocket(Server->ListenSocket);
+        Server->ListenSocket = INVALID_SOCKET;
+    }
+    if (Server->WsaStarted)
+    {
+        WSACleanup();
+        Server->WsaStarted = FALSE;
+    }
+    HeapFree(GetProcessHeap(), 0, Server);
+    return FALSE;
+}
+
+static void
+StopZipHttpServer(ZIP_HTTP_SERVER **ServerPtr)
+{
+    ZIP_HTTP_SERVER *Server = *ServerPtr;
+    DWORD Wait;
+
+    if (!Server)
+        return;
+    InterlockedExchange(&Server->Stop, 1);
+    if (Server->Thread)
+    {
+        Wait = WaitForSingleObject(Server->Thread, 15000);
+        ok(Wait == WAIT_OBJECT_0, "HTTP server thread wait returned %lu\n", Wait);
+        if (Wait != WAIT_OBJECT_0)
+            return;
+        CloseHandle(Server->Thread);
+        Server->Thread = NULL;
+    }
+    if (Server->WsaStarted)
+    {
+        WSACleanup();
+        Server->WsaStarted = FALSE;
+    }
+    if (Server->Data)
+    {
+        HeapFree(GetProcessHeap(), 0, Server->Data);
+        Server->Data = NULL;
+    }
+    HeapFree(GetProcessHeap(), 0, Server);
+    *ServerPtr = NULL;
+}
+
+START_TEST(portablepathtransition)
+{
+    static const char Payload[] = "lntget portable transition payload";
+    USER_PATH_SNAPSHOT OriginalPath;
+    WCHAR TempRoot[MAX_PATH], TempDir[MAX_PATH], V1Path[MAX_PATH], V2Path[MAX_PATH];
+    WCHAR PackageId[128], Alias[64], LinkPath[MAX_PATH], PackageMarker[160];
+    WCHAR ProductCode[256], Version[64], Directory[MAX_PATH], BinPath[MAX_PATH], Arguments[1024];
+    char EntryName[96], PackageIdA[128], AliasA[64], Sha256[65], Manifest[2048];
+    BYTE *ZipBytes = NULL;
+    DWORD ZipSize = 0, ExitCode = 0, AddedToPath = 0, Pid, Tick;
+    ZIP_HTTP_SERVER *Server = NULL;
+    BOOL IsWinget, HasOriginalPath;
+    SIZE_T DirLength;
+
+    IsWinget = wcsstr(GetTool(), L"winget") != NULL;
+    HasOriginalPath = ReadUserPathSnapshot(&OriginalPath);
+    ok(HasOriginalPath, "cannot read the user PATH before the test\n");
+
+    ProductCode[0] = L'\0';
+    TempDir[0] = L'\0';
+    V1Path[0] = L'\0';
+    V2Path[0] = L'\0';
+
+    if (IsWinget)
+    {
+        if (!RunTool(L"settings export", &ExitCode) || ExitCode != 0)
+        {
+            skip("winget settings export failed: 0x%08lx\n%s\n", ExitCode, Output);
+            goto Cleanup;
+        }
+        if (!strstr(Output, "\"LocalManifestFiles\":true"))
+        {
+            skip("winget LocalManifestFiles setting is disabled\n");
+            goto Cleanup;
+        }
+    }
+
+    Pid = GetCurrentProcessId();
+    Tick = GetTickCount();
+    GetTempPathW(_countof(TempRoot), TempRoot);
+    StringCchPrintfW(TempDir, _countof(TempDir), L"%slntpt-%lu-%lu", TempRoot, Pid, Tick);
+    if (!CreateDirectoryW(TempDir, NULL))
+    {
+        ok(FALSE, "cannot create %ls: %lu\n", TempDir, GetLastError());
+        TempDir[0] = L'\0';
+        goto Cleanup;
+    }
+    if (!CanCreateSymlink(TempDir))
+    {
+        skip("creating symbolic links requires Developer Mode or elevation\n");
+        goto Cleanup;
+    }
+
+    StringCchPrintfW(PackageId, _countof(PackageId), L"LiberNT.ApiTest.PathTransition.%lu.%lu", Pid, Tick);
+    StringCchPrintfW(Alias, _countof(Alias), L"lntget-trans-%lu.exe", Pid);
+    StringCchPrintfA(PackageIdA, sizeof(PackageIdA), "LiberNT.ApiTest.PathTransition.%lu.%lu", Pid, Tick);
+    StringCchPrintfA(AliasA, sizeof(AliasA), "lntget-trans-%lu.exe", Pid);
+    StringCchPrintfA(EntryName, sizeof(EntryName), "bin/%s", AliasA);
+
+    if (!BuildStoredZip(EntryName, (const BYTE *)Payload, sizeof(Payload) - 1, &ZipBytes, &ZipSize))
+    {
+        ok(FALSE, "cannot build the portable fixture zip\n");
+        goto Cleanup;
+    }
+    if (!ComputeSha256Hex(ZipBytes, ZipSize, Sha256))
+    {
+        ok(FALSE, "cannot hash the portable fixture zip\n");
+        goto Cleanup;
+    }
+    if (!StartZipHttpServer(&Server, &ZipBytes, ZipSize))
+    {
+        ok(FALSE, "cannot start the local fixture HTTP server\n");
+        goto Cleanup;
+    }
+
+    StringCchPrintfW(V1Path, _countof(V1Path), L"%s\\v1.yaml", TempDir);
+    StringCchPrintfW(V2Path, _countof(V2Path), L"%s\\v2.yaml", TempDir);
+    StringCchPrintfA(Manifest, sizeof(Manifest),
+                     "PackageIdentifier: %s\n"
+                     "PackageVersion: 1.0.0\n"
+                     "PackageLocale: en-US\n"
+                     "Publisher: LiberNT Test\n"
+                     "PackageName: LiberNT PathTransition Test\n"
+                     "License: MIT\n"
+                     "ShortDescription: Portable transition test v1\n"
+                     "InstallerType: zip\n"
+                     "NestedInstallerType: portable\n"
+                     "NestedInstallerFiles:\n"
+                     "  - RelativeFilePath: bin\\%s\n"
+                     "Installers:\n"
+                     "  - Architecture: neutral\n"
+                     "    InstallerUrl: http://127.0.0.1:%u/pkg.zip\n"
+                     "    InstallerSha256: %s\n"
+                     "ManifestType: singleton\n"
+                     "ManifestVersion: 1.10.0\n",
+                     PackageIdA, AliasA, Server->Port, Sha256);
+    if (!WriteUtf8File(V1Path, Manifest))
+    {
+        ok(FALSE, "cannot write %ls\n", V1Path);
+        goto Cleanup;
+    }
+    StringCchPrintfA(Manifest, sizeof(Manifest),
+                     "PackageIdentifier: %s\n"
+                     "PackageVersion: 2.0.0\n"
+                     "PackageLocale: en-US\n"
+                     "Publisher: LiberNT Test\n"
+                     "PackageName: LiberNT PathTransition Test\n"
+                     "License: MIT\n"
+                     "ShortDescription: Portable transition test v2\n"
+                     "InstallerType: zip\n"
+                     "NestedInstallerType: portable\n"
+                     "ArchiveBinariesDependOnPath: true\n"
+                     "NestedInstallerFiles:\n"
+                     "  - RelativeFilePath: bin\\%s\n"
+                     "Installers:\n"
+                     "  - Architecture: neutral\n"
+                     "    InstallerUrl: http://127.0.0.1:%u/pkg.zip\n"
+                     "    InstallerSha256: %s\n"
+                     "ManifestType: singleton\n"
+                     "ManifestVersion: 1.10.0\n",
+                     PackageIdA, AliasA, Server->Port, Sha256);
+    if (!WriteUtf8File(V2Path, Manifest))
+    {
+        ok(FALSE, "cannot write %ls\n", V2Path);
+        goto Cleanup;
+    }
+
+    StringCchPrintfW(Arguments, _countof(Arguments), L"%%LOCALAPPDATA%%\\Microsoft\\WinGet\\Links\\%s", Alias);
+    ExpandEnvironmentStringsW(Arguments, LinkPath, _countof(LinkPath));
+    StringCchPrintfW(PackageMarker, _countof(PackageMarker), L"\\%s_", PackageId);
+
+    StringCchPrintfW(Arguments, _countof(Arguments),
+                     L"install -m \"%s\" --silent --accept-package-agreements --accept-source-agreements --disable-interactivity",
+                     V1Path);
+    if (!RunTool(Arguments, &ExitCode))
+        goto Cleanup;
+    if (ExitCode != 0 && strstr(Output, "--ignore-local-archive-malware-scan"))
+    {
+        skip("winget archive malware scan rejected the fixture\n");
+        goto Cleanup;
+    }
+
+    ok(ExitCode == 0, "v1 install returned 0x%08lx:\n%s\n", ExitCode, Output);
+    ok(FindUserArpByPackageId(PackageId, ProductCode, _countof(ProductCode), Version, sizeof(Version), &AddedToPath) &&
+       wcscmp(Version, L"1.0.0") == 0,
+       "v1 ARP registration mismatch (product='%ls', version='%ls')\n", ProductCode, Version);
+    ok(GetFileAttributesW(LinkPath) != INVALID_FILE_ATTRIBUTES, "v1 command link %ls was not created\n", LinkPath);
+    Directory[0] = L'\0';
+    ok(!UserPathEntry(PackageMarker, Directory, _countof(Directory)),
+       "v1 symlink install unexpectedly added %ls to user PATH\n", Directory);
+    if (ExitCode != 0 || !ProductCode[0])
+        goto Cleanup;
+
+    StringCchPrintfW(Arguments, _countof(Arguments),
+                     L"upgrade -m \"%s\" --silent --accept-package-agreements --accept-source-agreements --disable-interactivity",
+                     V2Path);
+    if (!RunTool(Arguments, &ExitCode))
+        goto Cleanup;
+    ok(ExitCode == 0, "v2 upgrade returned 0x%08lx:\n%s\n", ExitCode, Output);
+    ok(FindUserArpByPackageId(PackageId, ProductCode, _countof(ProductCode), Version, sizeof(Version), &AddedToPath) &&
+       wcscmp(Version, L"2.0.0") == 0,
+       "v2 ARP registration mismatch (product='%ls', version='%ls')\n", ProductCode, Version);
+    ok(AddedToPath == 1, "InstallDirectoryAddedToPath was %lu after v2 upgrade\n", AddedToPath);
+    ok(!UserArpHasValue(ProductCode, L"SymlinkFullPath"),
+       "SymlinkFullPath remained in ARP for %ls after v2 upgrade\n", ProductCode);
+    ok(GetFileAttributesW(LinkPath) == INVALID_FILE_ATTRIBUTES, "old command link %ls remained after v2 upgrade\n", LinkPath);
+    Directory[0] = L'\0';
+    ok(UserPathEntry(PackageMarker, Directory, _countof(Directory)),
+       "user PATH has no package directory for %ls after v2 upgrade\n", PackageId);
+    DirLength = wcslen(Directory);
+    while (DirLength > 3 && Directory[DirLength - 1] == L'\\')
+        Directory[--DirLength] = L'\0';
+    StringCchPrintfW(BinPath, _countof(BinPath), L"%s\\%s", Directory, Alias);
+    ok(GetFileAttributesW(BinPath) != INVALID_FILE_ATTRIBUTES, "%ls is missing after v2 upgrade\n", BinPath);
+
+    StringCchPrintfW(Arguments, _countof(Arguments),
+                     L"uninstall --product-code \"%s\" --silent --disable-interactivity", ProductCode);
+    if (RunTool(Arguments, &ExitCode))
+        ok(ExitCode == 0, "uninstall %ls returned 0x%08lx:\n%s\n", ProductCode, ExitCode, Output);
+    ok(!FindUserArpByPackageId(PackageId, ProductCode, _countof(ProductCode), Version, sizeof(Version), NULL),
+       "%ls is still registered after uninstall\n", PackageId);
+    ok(GetFileAttributesW(LinkPath) == INVALID_FILE_ATTRIBUTES, "%ls remained after uninstall\n", LinkPath);
+    ProductCode[0] = L'\0';
+
+Cleanup:
+    if (ProductCode[0])
+    {
+        StringCchPrintfW(Arguments, _countof(Arguments),
+                         L"uninstall --product-code \"%s\" --silent --disable-interactivity", ProductCode);
+        RunTool(Arguments, &ExitCode);
+    }
+    if (Server)
+        StopZipHttpServer(&Server);
+    if (ZipBytes)
+        HeapFree(GetProcessHeap(), 0, ZipBytes);
+    if (V1Path[0])
+        DeleteFileW(V1Path);
+    if (V2Path[0])
+        DeleteFileW(V2Path);
+    if (TempDir[0])
+        RemoveDirectoryW(TempDir);
+    if (HasOriginalPath)
+    {
+        if (!UserPathMatchesSnapshot(&OriginalPath))
+            ok(RestoreUserPathSnapshot(&OriginalPath), "cannot restore the user PATH after cleanup\n");
+        ok(UserPathMatchesSnapshot(&OriginalPath), "user PATH was not restored after cleanup\n");
+    }
+    FreeUserPathSnapshot(&OriginalPath);
 }

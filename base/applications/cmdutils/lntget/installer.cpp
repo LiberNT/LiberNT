@@ -286,7 +286,8 @@ std::wstring InstallerService::DefaultPackageDirectory(const PackageRecord &pack
 }
 
 Status InstallerService::Download(const PackageRecord &package, const InstallerEntry &installer, const std::wstring *directory,
-                                  std::wstring &path, DownloadProgressCallback *progress, InstallerStageCallback *stage)
+                                  std::wstring &path, DownloadProgressCallback *progress, InstallerStageCallback *stage,
+                                  bool allowLoopbackHttp)
 {
     const std::wstring targetDirectory = directory ? *directory : DefaultPackageDirectory(package);
     Status status = EnsureDirectory(targetDirectory);
@@ -303,7 +304,7 @@ Status InstallerService::Download(const PackageRecord &package, const InstallerE
     {
         std::printf("Downloading %s %s [%s]\n", package.name.c_str(), package.version.c_str(), installer.architecture.c_str());
         if (stage) stage->Stage(InstallerDownloadStage::Downloading);
-        status = http_.Download(WideFromUtf8(installer.url), path, std::wstring(), ~0ull, progress);
+        status = http_.Download(WideFromUtf8(installer.url), path, std::wstring(), ~0ull, progress, allowLoopbackHttp);
         if (!status)
             return status;
         std::printf("Verifying installer SHA-256...\n");

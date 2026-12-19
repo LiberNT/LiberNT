@@ -43,6 +43,8 @@ struct CommandOptions
     std::wstring downloadDirectory;
     bool hasVersion = false;
     std::string version;
+    bool hasManifest = false;
+    std::wstring manifestPath;
 };
 
 void PrintHelp()
@@ -213,6 +215,13 @@ Status ParseOptions(const std::vector<std::string> &arguments, std::size_t first
             options.hasDownloadDirectory = true;
             options.downloadDirectory = WideFromUtf8(*value);
         }
+        else if (argument == "-m" || argument == "--manifest")
+        {
+            const std::string *value = next();
+            if (!value || value->empty()) return Status::Fail(ERROR_INVALID_PARAMETER, argument + " requires a value");
+            options.hasManifest = true;
+            options.manifestPath = WideFromUtf8(*value);
+        }
         else if (argument == "-h" || argument == "--silent")
         {
             if (modeSpecified) return Status::Fail(ERROR_INVALID_PARAMETER, "--silent and --interactive cannot be combined");
@@ -266,8 +275,35 @@ int Report(const Status &status)
     return status.code ? static_cast<int>(status.code) : 1;
 }
 
+Status ResolveLocalManifest(const std::wstring &path, PackageRecord &package, Manifest &manifest)
+{
+    std::vector<uint8_t> bytes;
+    Status status = ReadFileBytes(path, bytes, 4 * 1024 * 1024);
+    if (!status)
+        return status;
+    const std::string yaml(reinterpret_cast<const char *>(bytes.data()), bytes.size());
+    status = ParseInstallerManifest(yaml, manifest);
+    if (!status)
+        return status;
+    if (manifest.id.empty() || manifest.version.empty())
+        return Status::Fail(ERROR_BAD_FORMAT, "local manifest must declare PackageIdentifier and PackageVersion");
+    PackageDetails details;
+    ParseLocaleManifest(yaml, details);
+    package = PackageRecord();
+    package.id = manifest.id;
+    package.version = manifest.version;
+    package.name = details.packageName.empty() ? manifest.id : details.packageName;
+    return Status::Ok();
+}
+
 Status ResolveManifest(SourceManager &source, const CommandOptions &options, PackageRecord &package, Manifest &manifest)
 {
+    if (options.hasManifest)
+    {
+        if (!options.query.empty())
+            return Status::Fail(ERROR_INVALID_PARAMETER, "--manifest cannot be combined with a package query");
+        return ResolveLocalManifest(options.manifestPath, package, manifest);
+    }
     if (options.query.empty())
         return Status::Fail(ERROR_INVALID_PARAMETER, "a package query or --id is required");
     PackageQuery query;
@@ -401,7 +437,8 @@ Status DownloadOrInstallCommand(SourceManager &source, const CommandOptions &opt
 
     InstallerService service;
     std::wstring path;
-    status = service.Download(package, installer, options.hasDownloadDirectory ? &options.downloadDirectory : nullptr, path);
+    status = service.Download(package, installer, options.hasDownloadDirectory ? &options.downloadDirectory : nullptr, path,
+                              nullptr, nullptr, options.hasManifest);
     if (!status)
         return status;
     std::printf("Installer downloaded to: %s\n", Utf8FromWide(path).c_str());
@@ -608,6 +645,16 @@ Status UpgradeCommand(SourceManager &source, const CommandOptions &options)
 {
     if (options.all && options.hasVersion)
         return Status::Fail(ERROR_INVALID_PARAMETER, "--version cannot be combined with --all");
+    if (options.hasManifest)
+    {
+        if (options.all || !options.query.empty())
+            return Status::Fail(ERROR_INVALID_PARAMETER, "--manifest cannot be combined with --all or a package query");
+        Status status = DownloadOrInstallCommand(source, options, true);
+        if (!status)
+            return status;
+        std::printf("LNTGET_UPGRADE_DONE count=1\n");
+        return Status::Ok();
+    }
     if (options.query.empty() && !options.all)
         return ListCommand(source, options, true);
     Status status = ValidateInstalledField(options);

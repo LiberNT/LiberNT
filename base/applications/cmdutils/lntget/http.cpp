@@ -69,20 +69,32 @@ private:
     HINTERNET handle_ = nullptr;
 };
 
-Status ValidateHttpsUrl(const std::wstring &url)
+Status ValidateDownloadUrl(const std::wstring &url, bool allowLoopbackHttp, bool &isHttps)
 {
-    if (url.size() < 8 || _wcsnicmp(url.c_str(), L"https://", 8) != 0)
-        return Status::Fail(ERROR_INTERNET_INVALID_URL, "lntget only downloads HTTPS URLs");
-    return Status::Ok();
+    if (url.size() >= 8 && _wcsnicmp(url.c_str(), L"https://", 8) == 0)
+    {
+        isHttps = true;
+        return Status::Ok();
+    }
+    if (allowLoopbackHttp && url.size() >= 17 &&
+        (_wcsnicmp(url.c_str(), L"http://127.0.0.1:", 17) == 0 ||
+         _wcsnicmp(url.c_str(), L"http://127.0.0.1/", 17) == 0))
+    {
+        isHttps = false;
+        return Status::Ok();
+    }
+    return Status::Fail(ERROR_INTERNET_INVALID_URL, "lntget only downloads HTTPS URLs");
 }
 
-Status OpenRequest(HINTERNET session, const std::wstring &url, const std::wstring &headers, InternetRequest &request)
+Status OpenRequest(HINTERNET session, const std::wstring &url, const std::wstring &headers, InternetRequest &request,
+                   bool allowLoopbackHttp = false)
 {
-    Status status = ValidateHttpsUrl(url);
+    bool isHttps = true;
+    Status status = ValidateDownloadUrl(url, allowLoopbackHttp, isHttps);
     if (!status) return status;
     TraceHttp("opening " + Utf8FromWide(url));
     const DWORD flags = INTERNET_FLAG_RELOAD | INTERNET_FLAG_NO_CACHE_WRITE | INTERNET_FLAG_NO_COOKIES |
-                        INTERNET_FLAG_SECURE | INTERNET_FLAG_NO_UI;
+                        (isHttps ? INTERNET_FLAG_SECURE : 0) | INTERNET_FLAG_NO_UI;
     HINTERNET handle = InternetOpenUrlW(session, url.c_str(), headers.empty() ? nullptr : headers.c_str(),
                                         headers.empty() ? 0 : static_cast<DWORD>(headers.size()), flags, 0);
     if (!handle)
@@ -447,7 +459,8 @@ Status HttpClient::Get(const std::wstring &url, const std::wstring &headers, Htt
 }
 
 Status HttpClient::Download(const std::wstring &url, const std::wstring &destination, const std::wstring &headers,
-                            unsigned long long maximumBytes, DownloadProgressCallback *progress) const
+                            unsigned long long maximumBytes, DownloadProgressCallback *progress,
+                            bool allowLoopbackHttp) const
 {
     if (!session_)
     {
@@ -471,7 +484,7 @@ Status HttpClient::Download(const std::wstring &url, const std::wstring &destina
         if (partial.length)
             requestHeaders += L"Range: bytes=" + DecimalWideString(partial.length) + L"-\r\n";
         InternetRequest request;
-        last = OpenRequest(static_cast<HINTERNET>(session_), url, requestHeaders, request);
+        last = OpenRequest(static_cast<HINTERNET>(session_), url, requestHeaders, request, allowLoopbackHttp);
         if (!last)
         {
             if (attempt + 1 < MaximumAttempts && IsTransientInternetError(last.code))
