@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    AntialiasPixelOffset.c
     EncoderParameters.c
     FontFamilyName.c
     testlist.c)

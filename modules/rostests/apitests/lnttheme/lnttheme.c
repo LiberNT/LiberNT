@@ -8137,6 +8137,104 @@ CheckTileTranslucency(HWND Backdrop, HWND Surface, POINT Glass, POINT Tile, PCST
        "--fill-tile (0x%06lx over black, 0x%06lx over white)\n", Name, TileMove, GlassMove, Black[1], White[1]);
 }
 
+#define CONTROL_CENTER_MEDIA_TIMER 0x59
+
+static ULONG *
+PrintControlCenterMediaButton(HWND Flyout, UINT Dpi, LONG *pSize)
+{
+    RECT Client;
+    HBITMAP Bitmap = NULL;
+    ULONG *Bits, *Button;
+    LONG Left, Top, Size = MulDiv(32, Dpi, 96);
+
+    *pSize = 0;
+    UpdateWindow(Flyout);
+    if (!GetClientRect(Flyout, &Client))
+        return NULL;
+    Left = Client.right - MulDiv(12 + 12 + 34 + 32, Dpi, 96);
+    Top = Client.bottom - MulDiv(12 + 32 + 8 + 76 - 22, Dpi, 96);
+    if (Left < 0 || Top < 0 || Left + Size > Client.right || Top + Size > Client.bottom)
+        return NULL;
+    Bits = PrintLauncher(Flyout, &Client, &Bitmap);
+    Button = Bits ? (ULONG *)HeapAlloc(GetProcessHeap(), 0, Size * Size * sizeof(ULONG)) : NULL;
+    for (LONG Y = 0; Button && Y < Size; Y++)
+    {
+        for (LONG X = 0; X < Size; X++)
+            Button[Y * Size + X] = Bits[(Top + Y) * Client.right + Left + X] & 0xFFFFFF;
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Button)
+        *pSize = Size;
+    return Button;
+}
+
+static VOID
+TestDockControlCenterMediaState(HWND Flyout, HWND Session, UINT Dpi)
+{
+    ULONG *Playing, *Paused;
+    LONG PlayingSize, PausedSize, Changed = 0;
+
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    Playing = PrintControlCenterMediaButton(Flyout, Dpi, &PlayingSize);
+    SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)5);
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    Paused = PrintControlCenterMediaButton(Flyout, Dpi, &PausedSize);
+    ok(Playing && Paused, "The control centre could not be printed\n");
+    ok(PlayingSize == PausedSize, "The play button of the control centre was %ld pixels wide while playing and %ld "
+       "once paused\n", PlayingSize, PausedSize);
+    for (LONG i = 0; Playing && Paused && PlayingSize == PausedSize && i < PausedSize * PausedSize; i++)
+        Changed += Playing[i] != Paused[i];
+    ok(Changed > 0, "The play button of the control centre's media card still shows pause after the session paused\n");
+    SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)4);
+    if (Playing)
+        HeapFree(GetProcessHeap(), 0, Playing);
+    if (Paused)
+        HeapFree(GetProcessHeap(), 0, Paused);
+}
+
+static HWND
+CreateDockMediaSession(VOID)
+{
+    HWND Session = CreateWindowExW(0, L"LiberNTMediaSession", L"Blue Hour\nLiber Ensemble", 0, 0, 0, 0, 0, HWND_MESSAGE,
+                                   NULL, GetModuleHandleW(NULL), NULL);
+
+    if (Session)
+    {
+        SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)4);
+        SetPropW(Session, L"LiberNTMediaTick", (HANDLE)(ULONG_PTR)GetTickCount());
+    }
+    return Session;
+}
+
+static VOID
+TestDockControlCenterMediaRelayout(HWND Flyout, HWND *pSession, UINT Dpi)
+{
+    RECT Open, Gone, Back;
+    LONG Card = MulDiv(76 + 8, Dpi, 96);
+
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    GetWindowRect(Flyout, &Open);
+    DestroyWindow(*pSession);
+    *pSession = NULL;
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    GetWindowRect(Flyout, &Gone);
+    ok(Gone.bottom - Gone.top == Open.bottom - Open.top - Card,
+       "Once its media session ended the control centre is %ld pixels high instead of %ld without the media card\n",
+       Gone.bottom - Gone.top, Open.bottom - Open.top - Card);
+    ok(Gone.bottom == Open.bottom, "The bottom of the control centre moved from %ld to %ld when its media card went "
+       "away\n", Open.bottom, Gone.bottom);
+    *pSession = CreateDockMediaSession();
+    ok(*pSession != NULL, "The media session could not be created again\n");
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    GetWindowRect(Flyout, &Back);
+    ok(Back.bottom - Back.top == Open.bottom - Open.top,
+       "Once a media session started again the control centre is %ld pixels high instead of %ld with the media card\n",
+       Back.bottom - Back.top, Open.bottom - Open.top);
+    ok(Back.bottom == Open.bottom, "The bottom of the control centre moved from %ld to %ld when its media card came "
+       "back\n", Open.bottom, Back.bottom);
+}
+
 static VOID
 TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
 {
@@ -8188,6 +8286,8 @@ TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
             ok(g_cMediaCommands == 1 && g_MediaCommands[0] == APPCOMMAND_MEDIA_PLAY_PAUSE,
                "The play button of the control centre's media card sent %u commands, the first %u\n", g_cMediaCommands,
                g_cMediaCommands ? g_MediaCommands[0] : 0);
+            TestDockControlCenterMediaState(Flyout, Session, Dpi);
+            TestDockControlCenterMediaRelayout(Flyout, &Session, Dpi);
         }
     }
     SendMessageW(Tray, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));

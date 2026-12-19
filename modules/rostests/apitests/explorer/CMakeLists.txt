@@ -1,10 +1,12 @@
 
 list(APPEND SOURCE
     AddressCommand.c
+    Autostart.c
     ExplorerPin.c
     DockRunningDots.c
     FilesChrome.c
     FilesNavLane.c
+    FilesQuickAccess.c
     FilesRows.c
     FolderNavigation.c
     LaunchMonitor.c

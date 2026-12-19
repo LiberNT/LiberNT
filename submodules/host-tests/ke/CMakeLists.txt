@@ -30,6 +30,7 @@ host_c_test(NAME ke.kd_boot_log_system_partition SOURCE t_kd_boot_log_system_par
 host_c_test(NAME ke.user_name_capture.object_by_name SOURCE t_user_name_capture_object.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.user_name_capture.paging_file_name SOURCE t_user_name_capture_paging.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.live_dump_copy SOURCE t_live_dump_copy.c COMPONENT ntoskrnl)
+host_c_test(NAME kd.crash_dump_transfers SOURCE t_crash_dump_transfers.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_cache_range_flush SOURCE t_amd64_cache_range_flush.c COMPONENT ntoskrnl)
 host_c_test(NAME kd.file_io_silent SOURCE t_kd_file_io_silent.c COMPONENT ntoskrnl)
 host_c_test(NAME ex.workqueue_dynamic_exit SOURCE t_workqueue_dynamic_exit.c COMPONENT ntoskrnl)
@@ -39,6 +40,7 @@ host_c_test(NAME io.boot_driver_up_only SOURCE t_io_boot_driver_up.c COMPONENT n
 host_c_test(NAME ke.amd64_freeze_targets SOURCE t_amd64_freeze_targets.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_timeout SOURCE t_amd64_freeze_timeout.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.amd64_freeze_publication SOURCE t_amd64_freeze_publication.c COMPONENT ntoskrnl LIBS pthread TIMEOUT 30)
+host_c_test(NAME ke.amd64_freeze_debug_registers SOURCE t_amd64_freeze_debug_registers.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.freeze_owner SOURCE t_freeze_owner.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.ready_queue_balance SOURCE t_ready_queue_balance.c COMPONENT ntoskrnl)
 host_c_test(NAME ke.bugcheck_freeze_failure SOURCE t_bugcheck_freeze_failure.c COMPONENT ntoskrnl)
@@ -251,6 +253,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_mm.h SOURCE ${REAC
     FUNCTIONS MiAllocateKernelStack? MmCreateKernelStack MmCreateKernelStackNoWait? MmDeleteKernelStack)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_ke.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/kernmain.c
     BLOCKS "typedef struct _KI_STACK_CALLOUT" "} KI_STACK_CALLOUT"
+           "#define KI_CALLOUT_STACK_SIGNATURE" "} KI_CALLOUT_STACK"
     FUNCTIONS KiRunStackCallout KiCalloutOnNewStack KeExpandKernelStackAndCalloutEx)
 add_executable(ke_stack_expansion_wait t_stack_expansion_wait.c ${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_mm.h
     ${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_ke.h)

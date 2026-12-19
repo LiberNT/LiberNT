@@ -40,6 +40,7 @@ add_executable(mmdevapi_apitest
     sessioncrossproc.c
     sessionpublic.c
     sessionregistry.c
+    sessionpersist.c
     sharedtiming.c
     limiter.c
     softwarevolume.c

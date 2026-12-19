@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_AddressCommand(void);
+extern void func_AutostartUser(void);
 extern void func_ExplorerPin(void);
 extern void func_DisplayChangeInDisplayChange(void);
 extern void func_FilesChrome(void);
@@ -13,6 +14,8 @@ extern void func_FilesRows(void);
 extern void func_FilesFirstOpen(void);
 extern void func_FilesNavigationScroll(void);
 extern void func_FilesNavLane(void);
+extern void func_FilesNavButtons(void);
+extern void func_FilesQuickAccessPane(void);
 extern void func_FilesSavedColumns(void);
 extern void func_FilesComputerLayout(void);
 extern void func_FilesEmptyLayout(void);
@@ -74,6 +77,8 @@ const struct test winetest_testlist[] =
     { "FilesFirstOpen", func_FilesFirstOpen },
     { "FilesNavigationScroll", func_FilesNavigationScroll },
     { "FilesNavLane", func_FilesNavLane },
+    { "FilesNavButtons", func_FilesNavButtons },
+    { "FilesQuickAccessPane", func_FilesQuickAccessPane },
     { "FilesSavedColumns", func_FilesSavedColumns },
     { "FilesComputerLayout", func_FilesComputerLayout },
     { "FilesEmptyLayout", func_FilesEmptyLayout },
@@ -120,5 +125,6 @@ const struct test winetest_testlist[] =
     { "TraySizing", func_TraySizing },
     { "VolumeOsd", func_VolumeOsd },
     { "ZoomedWorkArea", func_ZoomedWorkArea },
+    { "AutostartUser", func_AutostartUser },
     { 0, 0 }
 };

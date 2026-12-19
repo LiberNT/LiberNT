@@ -38,6 +38,7 @@ list(APPEND SOURCE
     TraceEnable.c
     TraceQueryInformation.c
     TraceCallback.c
+    EventLogDefaults.c
     eventlog.c
     Hash.c
     HKEY_CLASSES_ROOT.c
@@ -71,6 +72,7 @@ list(APPEND SOURCE
     RegEnumKey.c
     RegEnumValueW.c
     RegFlushKey.c
+    RegGetValue.c
     RegCreateKeyLink.c
     RegNotifyThreadAgnostic.c
     RegNotifyThreadExit.c
@@ -82,6 +84,7 @@ list(APPEND SOURCE
     RegQueryInfoKey.c
     PerfData.c
     RegQueryValueExW.c
+    RegSetValueEx.c
     RestrictedTokenUser.c
     RtlEncryptMemory.c
     SaferIdentifyLevel.c
