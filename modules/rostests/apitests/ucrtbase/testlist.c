@@ -239,6 +239,9 @@ extern void func__ismbbpunct_l(void);
 extern void func_mbrtoc32split(void);
 extern void func_round(void);
 extern void func_memcmp(void);
+extern void func_stdlib_abs(void);
+extern void func_stdlib_div(void);
+extern void func_stdlib_rand(void);
 extern void func_ordinal_compare(void);
 extern void func_strftime_week(void);
 extern void func_scalbn(void);
@@ -589,6 +592,9 @@ const struct test winetest_testlist[] =
     { "mbrtoc32split", func_mbrtoc32split },
     { "round", func_round },
     { "memcmp", func_memcmp },
+    { "stdlib_abs", func_stdlib_abs },
+    { "stdlib_div", func_stdlib_div },
+    { "stdlib_rand", func_stdlib_rand },
     { "ordinal_compare", func_ordinal_compare },
     { "strftime_week", func_strftime_week },
     { "scalbn", func_scalbn },

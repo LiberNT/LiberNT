@@ -202,6 +202,9 @@ list(APPEND SOURCE
     mbrtoc32split.c
     ../crt/round.c
     memcmp.c
+    stdlib_abs.c
+    stdlib_div.c
+    stdlib_rand.c
     ordinal_compare.c
     strftime_week.c
     scalbn.c
