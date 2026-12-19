@@ -3012,7 +3012,6 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                         {
                             HRGN DcRgn = NtGdiCreateRectRgn(0, 0, 0, 0);
                             PREGION DcRgnObj = REGION_LockRgn(DcRgn);
-                            PREGION ChildRgn;
                             TRACE("SWP_FRAMECHANGED win %p hRgn %p\n",pwnd, DcRgn);
                             IntGdiCombineRgn(DcRgnObj, VisBefore, NULL, RGN_COPY);
                             REGION_bOffsetRgn(DcRgnObj, Window->rcWindow.left, Window->rcWindow.top);
@@ -3025,21 +3024,28 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                                     REGION_Delete(ClientRgn);
                                 }
                             }
-                            ChildRgn = NULL;
-                            if (pwnd != Window)
-                            {
-                                ChildRgn = IntSysCreateRectpRgn(0, 0, 0, 0);
-                                if (ChildRgn)
-                                    IntGdiCombineRgn(ChildRgn, DcRgnObj, NULL, RGN_COPY);
-                            }
                             REGION_UnlockRgn(DcRgnObj);
                             ForceNCPaintErase(pwnd, DcRgn, DcRgnObj);
-                            if (ChildRgn)
-                            {
-                                IntInvalidateWindows(pwnd, ChildRgn, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
-                                REGION_Delete(ChildRgn);
-                            }
                             GreDeleteObject(DcRgn);
+                        }
+
+                        if (pwnd != Window && VisBefore != NULL)
+                        {
+                            PREGION FrameRgn = IntSysCreateRectpRgn(0, 0, 0, 0);
+                            PREGION ClientRgn = IntSysCreateRectpRgnIndirect(&Window->rcClient);
+
+                            ASSERT(pwnd == Window->spwndParent);
+                            if (FrameRgn && ClientRgn &&
+                                IntGdiCombineRgn(FrameRgn, VisBefore, NULL, RGN_COPY) != ERROR)
+                            {
+                                REGION_bOffsetRgn(FrameRgn, Window->rcWindow.left, Window->rcWindow.top);
+                                if (IntGdiCombineRgn(FrameRgn, FrameRgn, ClientRgn, RGN_DIFF) != ERROR)
+                                    IntInvalidateWindows(pwnd, FrameRgn, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN);
+                            }
+                            if (ClientRgn)
+                                REGION_Delete(ClientRgn);
+                            if (FrameRgn)
+                                REGION_Delete(FrameRgn);
                         }
                     }
                 }

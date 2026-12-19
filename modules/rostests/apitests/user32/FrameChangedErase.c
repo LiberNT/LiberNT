@@ -7,9 +7,9 @@
 
 #include "precomp.h"
 
-static HWND Host, Line;
-static LONG HostErase, HostNcPaint, HostPaint, LineNcPaint;
-static RECT HostEraseBox;
+static HWND Host, Line, First, Second;
+static LONG HostErase, HostNcPaint, HostPaint, LineNcPaint, FirstNcPaint;
+static RECT HostEraseBox, FirstEraseBox, SecondEraseBox;
 
 static void PumpMessages(void)
 {
@@ -38,13 +38,104 @@ static LRESULT CALLBACK WndProc(HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lPar
         HostPaint++;
     else if (hWnd == Line && uMsg == WM_NCPAINT)
         LineNcPaint++;
+    else if (hWnd == First && uMsg == WM_NCPAINT)
+        FirstNcPaint++;
+    else if ((hWnd == First || hWnd == Second) && uMsg == WM_ERASEBKGND)
+    {
+        RECT Box;
+
+        GetClipBox((HDC)wParam, &Box);
+        UnionRect(hWnd == First ? &FirstEraseBox : &SecondEraseBox, hWnd == First ? &FirstEraseBox : &SecondEraseBox,
+                  &Box);
+    }
     return DefWindowProcW(hWnd, uMsg, wParam, lParam);
 }
 
 static void Reset(void)
 {
-    HostErase = HostNcPaint = HostPaint = LineNcPaint = 0;
+    HostErase = HostNcPaint = HostPaint = LineNcPaint = FirstNcPaint = 0;
     SetRectEmpty(&HostEraseBox);
+    SetRectEmpty(&FirstEraseBox);
+    SetRectEmpty(&SecondEraseBox);
+}
+
+static void GetFrameInSibling(RECT *Box)
+{
+    RECT Window, Client, SiblingClient;
+    HRGN Frame, Inner, Sibling;
+
+    SetRectEmpty(Box);
+    GetWindowRect(First, &Window);
+    GetClientRect(First, &Client);
+    MapWindowPoints(First, NULL, (POINT *)&Client, 2);
+    GetClientRect(Second, &SiblingClient);
+    MapWindowPoints(Second, NULL, (POINT *)&SiblingClient, 2);
+    Frame = CreateRectRgnIndirect(&Window);
+    Inner = CreateRectRgnIndirect(&Client);
+    Sibling = CreateRectRgnIndirect(&SiblingClient);
+    ok(Frame && Inner && Sibling, "CreateRectRgnIndirect failed\n");
+    if (Frame && Inner && Sibling &&
+        CombineRgn(Frame, Frame, Inner, RGN_DIFF) != ERROR &&
+        CombineRgn(Frame, Frame, Sibling, RGN_AND) != ERROR &&
+        GetRgnBox(Frame, Box) != ERROR)
+    {
+        OffsetRect(Box, -SiblingClient.left, -SiblingClient.top);
+    }
+    if (Frame)
+        DeleteObject(Frame);
+    if (Inner)
+        DeleteObject(Inner);
+    if (Sibling)
+        DeleteObject(Sibling);
+}
+
+static void TestSiblings(PCSTR Name, DWORD HostStyle, DWORD ChildStyle, int SecondLeft, BOOL SiblingSeesFrame)
+{
+    HINSTANCE Instance = GetModuleHandleW(NULL);
+    RECT Expected;
+
+    Host = CreateWindowExW(0, L"FrameChangedErase", L"FrameChangedErase",
+                           WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE | HostStyle, 200, 150, 300, 200, NULL, NULL,
+                           Instance, NULL);
+    ok(Host != NULL, "%s: the parent was not created: %lu\n", Name, GetLastError());
+    if (!Host)
+        return;
+    First = CreateWindowExW(0, L"FrameChangedErase", NULL, WS_CHILD | WS_VISIBLE | WS_BORDER | ChildStyle,
+                            10, 60, 120, 24, Host, NULL, Instance, NULL);
+    Second = CreateWindowExW(0, L"FrameChangedErase", NULL, WS_CHILD | WS_VISIBLE | WS_BORDER | ChildStyle,
+                             SecondLeft, 60, 120, 24, Host, NULL, Instance, NULL);
+    ok(First != NULL && Second != NULL, "%s: the children were not created: %lu\n", Name, GetLastError());
+    if (First && Second)
+    {
+        UpdateWindow(Host);
+        RedrawWindow(Host, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+        PumpMessages();
+        if (SiblingSeesFrame)
+        {
+            GetFrameInSibling(&Expected);
+            ok(!IsRectEmpty(&Expected), "%s: the child's frame does not reach the sibling's client area\n", Name);
+        }
+        else
+        {
+            SetRectEmpty(&Expected);
+        }
+
+        Reset();
+        ok(SetWindowPos(First, NULL, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED),
+           "%s: SetWindowPos failed: %lu\n", Name, GetLastError());
+        RedrawWindow(Host, NULL, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+        PumpMessages();
+        ok(FirstNcPaint == 1, "%s: the child got %ld WM_NCPAINT after its frame changed\n", Name, FirstNcPaint);
+        ok(IsRectEmpty(&FirstEraseBox), "%s: the child's client area (%ld,%ld)-(%ld,%ld) was erased\n", Name,
+           FirstEraseBox.left, FirstEraseBox.top, FirstEraseBox.right, FirstEraseBox.bottom);
+        ok(EqualRect(&SecondEraseBox, &Expected),
+           "%s: the sibling's client area (%ld,%ld)-(%ld,%ld) was erased, expected (%ld,%ld)-(%ld,%ld)\n", Name,
+           SecondEraseBox.left, SecondEraseBox.top, SecondEraseBox.right, SecondEraseBox.bottom,
+           Expected.left, Expected.top, Expected.right, Expected.bottom);
+    }
+    DestroyWindow(Host);
+    Host = First = Second = NULL;
 }
 
 START_TEST(FrameChangedErase)
@@ -103,5 +194,12 @@ START_TEST(FrameChangedErase)
     ok(LineNcPaint == 1, "the child got %ld WM_NCPAINT after its frame changed\n", LineNcPaint);
 
     DestroyWindow(Host);
+    Host = Line = NULL;
+
+    TestSiblings("overlapping", 0, 0, 75, TRUE);
+    TestSiblings("separate", 0, 0, 150, FALSE);
+    TestSiblings("clipped parent", WS_CLIPCHILDREN, 0, 75, TRUE);
+    TestSiblings("clipped children", 0, WS_CLIPSIBLINGS, 75, FALSE);
+
     UnregisterClassW(L"FrameChangedErase", Class.hInstance);
 }
