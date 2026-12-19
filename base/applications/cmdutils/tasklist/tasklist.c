@@ -67,7 +67,7 @@ VOID PrintSpace(UINT Length)
 // MaxWidth is the width for printing.
 VOID PrintString(LPCWSTR String, UINT MaxWidth, BOOL bAlignLeft)
 {
-    UINT CodePage = GetConsoleOutputCP();
+    UINT CodePage = GetOEMCP();
     CPINFO CpInfo;
     BOOL DoubleByte = GetCPInfo(CodePage, &CpInfo) && CpInfo.MaxCharSize == 2;
     UINT Width = 0, Length = 0;

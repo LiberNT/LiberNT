@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that tasklist keeps its columns aligned in display columns
+ * PURPOSE:     Test that tasklist pads its columns by the width of the system OEM code page
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -24,8 +24,15 @@ typedef struct _TABLE
 {
     COLUMN Columns[MAX_COLUMNS];
     UINT ColumnCount;
-    CHAR Fields[2][MAX_COLUMNS][MAX_FIELD];
+    CHAR Fields[MAX_COLUMNS][MAX_FIELD];
 } TABLE;
+
+typedef struct _CHILD_NAME
+{
+    CHAR Text[64];
+    SIZE_T Length;
+    SIZE_T Columns;
+} CHILD_NAME;
 
 static BOOL
 RunTasklist(PCWSTR Arguments, PSTR Output, DWORD OutputSize, PDWORD OutputLength, PDWORD ExitCode)
@@ -116,7 +123,7 @@ NextLine(PSTR *Cursor)
 }
 
 static void
-SplitLine(PCSTR What, PCSTR Line, TABLE *Table, UINT Row)
+SplitLine(PCSTR What, PCSTR Line, TABLE *Table)
 {
     SIZE_T Length = strlen(Line);
     SIZE_T i, Start, End;
@@ -144,17 +151,20 @@ SplitLine(PCSTR What, PCSTR Line, TABLE *Table, UINT Row)
             Start++;
         while (End > Start && Line[End - 1] == ' ')
             End--;
-        StringCchCopyNA(Table->Fields[Row][c], MAX_FIELD, Line + Start, End - Start);
+        StringCchCopyNA(Table->Fields[c], MAX_FIELD, Line + Start, End - Start);
     }
 }
 
 static BOOL
-ReadTable(PCWSTR Arguments, PCSTR What, TABLE *Table)
+ReadTable(PCWSTR Arguments, PCSTR What, const CHILD_NAME *Name, DWORD Pid, BOOL CheckHeader, TABLE *Table)
 {
     static CHAR Output[16384];
+    CHAR Normalized[512];
+    CHAR Text[32];
     DWORD Length, ExitCode = 1;
     PSTR Cursor, Line, Header = NULL, Separator = NULL, Data = NULL, Extra = NULL;
-    SIZE_T i;
+    SIZE_T i, NameWidth, Pad, PidWidth;
+    BOOL NameMatches, Aligned;
 
     if (!RunTasklist(Arguments, Output, sizeof(Output), &Length, &ExitCode))
     {
@@ -177,8 +187,7 @@ ReadTable(PCWSTR Arguments, PCSTR What, TABLE *Table)
         else if (!Extra)
             Extra = Line;
     }
-    ok(Header && Separator && Data, "%s: expected a header, a separator and a process line, got '%s'\n", What,
-       Output);
+    ok(Header && Separator && Data, "%s: expected a header, a separator and a process line\n", What);
     ok(!Extra, "%s: unexpected line '%s'\n", What, Extra ? Extra : "");
     if (!Header || !Separator || !Data)
         return FALSE;
@@ -204,92 +213,207 @@ ReadTable(PCWSTR Arguments, PCSTR What, TABLE *Table)
     ok(Table->ColumnCount >= 3, "%s: only %u columns in '%s'\n", What, Table->ColumnCount, Separator);
     if (Table->ColumnCount < 3)
         return FALSE;
+    ok(Table->Columns[0].Start == 0, "%s: unexpected separator line '%s'\n", What, Separator);
+    if (Table->Columns[0].Start != 0)
+        return FALSE;
 
-    SplitLine(What, Header, Table, 0);
-    SplitLine(What, Data, Table, 1);
-    for (i = 0; i < Table->ColumnCount; i++)
-        ok(Table->Fields[0][i][0] != '\0', "%s: column %Iu has no heading: '%s'\n", What, i, Header);
+    if (CheckHeader)
+    {
+        SplitLine(What, Header, Table);
+        for (i = 0; i < Table->ColumnCount; i++)
+            ok(Table->Fields[i][0] != '\0', "%s: column %Iu has no heading\n", What, i);
+    }
+
+    NameWidth = Table->Columns[0].End;
+    Pad = NameWidth > Name->Columns ? NameWidth - Name->Columns : 0;
+    NameMatches = strncmp(Data, Name->Text, Name->Length) == 0;
+    ok(NameMatches, "%s: the process line does not start with the image name\n", What);
+    for (i = 0; i < Pad; i++)
+    {
+        if (Data[Name->Length + i] != ' ')
+            break;
+    }
+    ok(i == Pad, "%s: %Iu spaces after the image name, expected %Iu\n", What, i, Pad);
+    if (i != Pad || !NameMatches)
+        return FALSE;
+    if (FAILED(StringCchPrintfA(Normalized, ARRAYSIZE(Normalized), "%*s%s", (INT)NameWidth, "",
+                                Data + Name->Length + Pad)))
+    {
+        ok(0, "%s: process line too long\n", What);
+        return FALSE;
+    }
+    for (i = 0; i < NameWidth; i++)
+        Normalized[i] = 'x';
+
+    PidWidth = Table->Columns[1].End - Table->Columns[1].Start;
+    StringCchPrintfA(Text, ARRAYSIZE(Text), "%*lu", (INT)PidWidth, Pid);
+    Aligned = strlen(Normalized) >= Table->Columns[1].End && Normalized[NameWidth] == ' ' &&
+              !strncmp(Normalized + Table->Columns[1].Start, Text, PidWidth);
+    ok(Aligned, "%s: PID %lu is not right-aligned in its column: '%s'\n", What, Pid, Normalized);
+    if (!Aligned)
+        return FALSE;
+    SplitLine(What, Normalized, Table);
     return TRUE;
 }
 
 static void
-TestChild(DWORD Pid, PCSTR Name, DWORD Session)
+TestChild(DWORD Pid, const CHILD_NAME *Name, DWORD Session, UINT CodePage)
 {
     WCHAR Arguments[64];
+    CHAR What[32];
     CHAR Text[32];
     TABLE Table;
     UINT Last;
     SIZE_T Length;
 
+    StringCchPrintfA(What, ARRAYSIZE(What), "default, code page %u", CodePage);
     StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"/fi \"PID eq %lu\"", Pid);
-    if (ReadTable(Arguments, "default", &Table))
+    if (ReadTable(Arguments, What, Name, Pid, CodePage == 932, &Table))
     {
         Last = Table.ColumnCount - 1;
-        ok(!strcmp(Table.Fields[1][0], Name), "default: image name '%s', not '%s'\n", Table.Fields[1][0], Name);
-        StringCchPrintfA(Text, ARRAYSIZE(Text), "%lu", Pid);
-        ok(!strcmp(Table.Fields[1][1], Text), "default: PID '%s', not '%s'\n", Table.Fields[1][1], Text);
         StringCchPrintfA(Text, ARRAYSIZE(Text), "%lu", Session);
-        ok(!strcmp(Table.Fields[1][Last - 1], Text), "default: session '%s', not '%s'\n",
-           Table.Fields[1][Last - 1], Text);
-        Length = strlen(Table.Fields[1][Last]);
-        ok(Length > 2 && !strcmp(Table.Fields[1][Last] + Length - 2, " K"), "default: memory usage '%s'\n",
-           Table.Fields[1][Last]);
+        ok(!strcmp(Table.Fields[Last - 1], Text), "%s: session '%s', not '%s'\n", What, Table.Fields[Last - 1],
+           Text);
+        Length = strlen(Table.Fields[Last]);
+        ok(Length > 2 && !strcmp(Table.Fields[Last] + Length - 2, " K"), "%s: memory usage '%s'\n", What,
+           Table.Fields[Last]);
     }
 
+    StringCchPrintfA(What, ARRAYSIZE(What), "/svc, code page %u", CodePage);
     StringCchPrintfW(Arguments, ARRAYSIZE(Arguments), L"/svc /fi \"PID eq %lu\"", Pid);
-    if (ReadTable(Arguments, "/svc", &Table))
+    if (ReadTable(Arguments, What, Name, Pid, CodePage == 932, &Table))
     {
-        ok(Table.ColumnCount == 3, "/svc: %u columns\n", Table.ColumnCount);
-        ok(!strcmp(Table.Fields[1][0], Name), "/svc: image name '%s', not '%s'\n", Table.Fields[1][0], Name);
-        StringCchPrintfA(Text, ARRAYSIZE(Text), "%lu", Pid);
-        ok(!strcmp(Table.Fields[1][1], Text), "/svc: PID '%s', not '%s'\n", Table.Fields[1][1], Text);
-        ok(Table.Fields[1][2][0] != '\0', "/svc: no services field\n");
+        ok(Table.ColumnCount == 3, "%s: %u columns\n", What, Table.ColumnCount);
+        ok(Table.Fields[2][0] != '\0', "%s: no services field\n", What);
     }
+}
+
+static BOOL
+GetChildName(UINT CodePage, CHILD_NAME *Name)
+{
+    INT Length;
+    SIZE_T i;
+
+    Length = WideCharToMultiByte(CodePage, 0, ChildName, -1, Name->Text, sizeof(Name->Text), NULL, NULL);
+    ok(Length > 1, "The child name cannot be converted to code page %u: %lu\n", CodePage, GetLastError());
+    if (Length <= 1)
+        return FALSE;
+    Name->Length = Length - 1;
+
+    Name->Columns = 0;
+    for (i = 0; ChildName[i]; i++)
+    {
+        Length = WideCharToMultiByte(CP_OEMCP, 0, &ChildName[i], 1, NULL, 0, NULL, NULL);
+        ok(Length > 0, "Character %Iu of the child name cannot be converted to the OEM code page: %lu\n", i,
+           GetLastError());
+        if (Length <= 0)
+            return FALSE;
+        Name->Columns += Length;
+    }
+    return TRUE;
+}
+
+static BOOL
+MakeChildImage(PWSTR Directory, SIZE_T DirectorySize, PWSTR Child, SIZE_T ChildSize)
+{
+    WCHAR TempPath[MAX_PATH], Self[MAX_PATH];
+    DWORD Length;
+    UINT Attempt;
+
+    Length = GetTempPathW(ARRAYSIZE(TempPath), TempPath);
+    ok(Length != 0 && Length < ARRAYSIZE(TempPath), "GetTempPathW failed: %lu\n", GetLastError());
+    if (Length == 0 || Length >= ARRAYSIZE(TempPath))
+        return FALSE;
+    Length = GetModuleFileNameW(NULL, Self, ARRAYSIZE(Self));
+    ok(Length != 0 && Length < ARRAYSIZE(Self), "GetModuleFileNameW failed: %lu\n", GetLastError());
+    if (Length == 0 || Length >= ARRAYSIZE(Self))
+        return FALSE;
+
+    for (Attempt = 0; Attempt < 100; Attempt++)
+    {
+        if (FAILED(StringCchPrintfW(Directory, DirectorySize, L"%stasklist%lu.%u", TempPath, GetCurrentProcessId(),
+                                    Attempt)))
+        {
+            ok(0, "The temporary directory name is too long\n");
+            return FALSE;
+        }
+        if (CreateDirectoryW(Directory, NULL))
+            break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+        {
+            ok(0, "CreateDirectoryW failed: %lu\n", GetLastError());
+            return FALSE;
+        }
+    }
+    ok(Attempt < 100, "No free temporary directory name\n");
+    if (Attempt == 100)
+        return FALSE;
+
+    if (FAILED(StringCchPrintfW(Child, ChildSize, L"%s\\%s", Directory, ChildName)))
+    {
+        ok(0, "The child path is too long\n");
+        RemoveDirectoryW(Directory);
+        return FALSE;
+    }
+    if (!CopyFileW(Self, Child, TRUE))
+    {
+        ok(0, "The child image could not be made: %lu\n", GetLastError());
+        RemoveDirectoryW(Directory);
+        return FALSE;
+    }
+    return TRUE;
 }
 
 START_TEST(tasklist)
 {
-    WCHAR Self[MAX_PATH], Child[MAX_PATH];
-    CHAR Name[64];
+    static const UINT CodePages[] = { 932, 437 };
+    WCHAR Directory[MAX_PATH], Child[MAX_PATH];
     STARTUPINFOW Si = { sizeof(Si) };
     PROCESS_INFORMATION Pi;
+    CHILD_NAME Name;
     DWORD Session = 0;
     UINT OldCodePage = GetConsoleOutputCP();
-    DWORD Length;
+    UINT i;
 
-    if (!OldCodePage || !SetConsoleOutputCP(932))
+    if (!OldCodePage)
     {
-        skip("Code page 932 cannot be set on the console: %lu\n", GetLastError());
+        skip("No console: %lu\n", GetLastError());
         return;
     }
-    ok(WideCharToMultiByte(932, 0, ChildName, -1, Name, sizeof(Name), NULL, NULL) == 26,
-       "The child name does not take 25 bytes in code page 932\n");
-
-    Length = GetTempPathW(ARRAYSIZE(Child), Child);
-    ok(Length != 0 && Length < ARRAYSIZE(Child), "GetTempPathW failed: %lu\n", GetLastError());
-    ok(GetModuleFileNameW(NULL, Self, ARRAYSIZE(Self)) != 0, "GetModuleFileNameW failed: %lu\n", GetLastError());
-    if (!Length || Length >= ARRAYSIZE(Child) || FAILED(StringCchCatW(Child, ARRAYSIZE(Child), ChildName)) ||
-        !CopyFileW(Self, Child, FALSE))
+    if (!IsValidCodePage(932) || !IsValidCodePage(437))
     {
-        ok(0, "The child image could not be made: %lu\n", GetLastError());
-        SetConsoleOutputCP(OldCodePage);
+        skip("Code page 932 or 437 is not installed\n");
         return;
     }
+
+    if (!MakeChildImage(Directory, ARRAYSIZE(Directory), Child, ARRAYSIZE(Child)))
+        return;
     if (!CreateProcessW(Child, NULL, NULL, NULL, FALSE, CREATE_SUSPENDED, NULL, NULL, &Si, &Pi))
     {
         ok(0, "The child could not be started: %lu\n", GetLastError());
-        DeleteFileW(Child);
-        SetConsoleOutputCP(OldCodePage);
+        ok(DeleteFileW(Child), "DeleteFileW failed: %lu\n", GetLastError());
+        ok(RemoveDirectoryW(Directory), "RemoveDirectoryW failed: %lu\n", GetLastError());
         return;
     }
     ok(ProcessIdToSessionId(Pi.dwProcessId, &Session), "ProcessIdToSessionId failed: %lu\n", GetLastError());
 
-    TestChild(Pi.dwProcessId, Name, Session);
+    for (i = 0; i < ARRAYSIZE(CodePages); i++)
+    {
+        if (!SetConsoleOutputCP(CodePages[i]))
+        {
+            ok(0, "SetConsoleOutputCP(%u) failed: %lu\n", CodePages[i], GetLastError());
+            continue;
+        }
+        if (!GetChildName(CodePages[i], &Name))
+            break;
+        TestChild(Pi.dwProcessId, &Name, Session, CodePages[i]);
+    }
+    ok(SetConsoleOutputCP(OldCodePage), "SetConsoleOutputCP(%u) failed: %lu\n", OldCodePage, GetLastError());
 
     ok(TerminateProcess(Pi.hProcess, 0), "TerminateProcess failed: %lu\n", GetLastError());
     ok(WaitForSingleObject(Pi.hProcess, INFINITE) == WAIT_OBJECT_0, "Waiting for the child failed\n");
     CloseHandle(Pi.hThread);
     CloseHandle(Pi.hProcess);
     ok(DeleteFileW(Child), "DeleteFileW failed: %lu\n", GetLastError());
-    SetConsoleOutputCP(OldCodePage);
+    ok(RemoveDirectoryW(Directory), "RemoveDirectoryW failed: %lu\n", GetLastError());
 }
