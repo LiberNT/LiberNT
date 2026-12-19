@@ -131,7 +131,7 @@ KiContinueService(
     if (DeliverApc)
         Thread->ApcState.UserApcPending = TRUE;
 
-    KiLeaveServiceException(Thread, TrapFrame);
+    KiLeaveServiceException(Thread, TrapFrame, &ServiceState);
     KiExceptionExit(TrapFrame, ExceptionFrame);
 }
 
@@ -341,7 +341,7 @@ NtRaiseException(
         return Status;
     }
 
-    KiLeaveServiceException(Thread, TrapFrame);
+    KiLeaveServiceException(Thread, TrapFrame, &ServiceState);
     KiExceptionExit(TrapFrame, ExceptionFrame);
 }
 
