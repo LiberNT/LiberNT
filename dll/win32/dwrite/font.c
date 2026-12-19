@@ -6279,7 +6279,7 @@ static void fontcollection_add_replacements(struct dwrite_fontcollection *collec
     RegCloseKey(hkey);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const IDWriteFontFileStreamVtbl localfontfilestreamvtbl;
 static const IDWriteFontFileStreamVtbl inmemoryfilestreamvtbl;
 DWORD WINAPI K32GetMappedFileNameW(HANDLE, void *, WCHAR *, DWORD);
@@ -6438,7 +6438,7 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
         hr = create_font_collection_from_set(factory, fontset, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, FALSE,
                  &IID_IDWriteFontCollection3, (void **)ret);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr) && keyless)
         inherit_system_alias(*ret);
 #endif
@@ -6601,7 +6601,7 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
     if (set->is_system)
     {
         fontcollection_add_replacements(collection);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Keep the original lookup key. Only the system fallback presents
          * Selawik as Segoe UI, and a real Segoe UI family takes precedence. */
         if (collection_find_family(collection, L"Segoe UI") == ~0u)
