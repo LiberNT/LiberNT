@@ -16,6 +16,8 @@ list(APPEND SOURCE
     WriteTime.c
     DirectoryTime.c
     ArchiveAttribute.c
+    ShortName.c
+    StreamAfterChange.c
     testlist.c)
 
 add_executable(ntfs_apitest ${SOURCE})

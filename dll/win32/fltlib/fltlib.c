@@ -17,14 +17,16 @@
 #include <ndk/iofuncs.h>
 #include <ndk/obfuncs.h>
 #include <ndk/rtlfuncs.h>
+#include <fltuser.h>
 #include <fltmgr_shared.h>
 
 /* DATA ****************************************************************************/
 
 static
 HRESULT
-FilterLoadUnload(_In_z_ LPCWSTR lpFilterName,
-                 _In_ BOOL Load);
+FilterCommand(_In_z_ LPCWSTR lpFilterName,
+              _In_ DWORD Code,
+              _Out_opt_ HFILTER *hFilter);
 
 static
 DWORD
@@ -41,7 +43,7 @@ HRESULT
 WINAPI
 FilterLoad(_In_ LPCWSTR lpFilterName)
 {
-    return FilterLoadUnload(lpFilterName, TRUE);
+    return FilterCommand(lpFilterName, IOCTL_FILTER_LOAD, NULL);
 }
 
 _Must_inspect_result_
@@ -49,7 +51,56 @@ HRESULT
 WINAPI
 FilterUnload(_In_ LPCWSTR lpFilterName)
 {
-    return FilterLoadUnload(lpFilterName, FALSE);
+    return FilterCommand(lpFilterName, IOCTL_FILTER_UNLOAD, NULL);
+}
+
+HRESULT
+WINAPI
+FilterCreate(_In_ LPCWSTR lpFilterName,
+             _Outptr_ HFILTER *hFilter)
+{
+    if (!hFilter)
+        return E_INVALIDARG;
+    *hFilter = INVALID_HANDLE_VALUE;
+    return FilterCommand(lpFilterName, IOCTL_FILTER_CREATE, hFilter);
+}
+
+HRESULT
+WINAPI
+FilterClose(_In_ HFILTER hFilter)
+{
+    return CloseHandle(hFilter) ? S_OK : HRESULT_FROM_WIN32(GetLastError());
+}
+
+HRESULT
+WINAPI
+FilterGetInformation(_In_ HFILTER hFilter,
+                     _In_ FILTER_INFORMATION_CLASS dwInformationClass,
+                     _Out_writes_bytes_to_(dwBufferSize, *lpBytesReturned) LPVOID lpBuffer,
+                     _In_ DWORD dwBufferSize,
+                     _Out_ LPDWORD lpBytesReturned)
+{
+    DWORD Needed, Bytes;
+
+    if (!lpBytesReturned)
+        return E_INVALIDARG;
+    *lpBytesReturned = 0;
+    if (!DeviceIoControl(hFilter, IOCTL_FILTER_GET_INFO, &dwInformationClass, sizeof(dwInformationClass),
+                         &Needed, sizeof(Needed), &Bytes, NULL))
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (Bytes != sizeof(Needed) || Needed <= sizeof(Needed))
+        return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    if (dwBufferSize < Needed)
+    {
+        *lpBytesReturned = Needed;
+        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    }
+    if (!lpBuffer)
+        return E_INVALIDARG;
+    if (!DeviceIoControl(hFilter, IOCTL_FILTER_GET_INFO, &dwInformationClass, sizeof(dwInformationClass),
+                         lpBuffer, Needed, lpBytesReturned, NULL))
+        return HRESULT_FROM_WIN32(GetLastError());
+    return S_OK;
 }
 
 
@@ -69,8 +120,9 @@ NtStatusToHResult(_In_ NTSTATUS Status)
 
 static
 HRESULT
-FilterLoadUnload(_In_z_ LPCWSTR lpFilterName,
-                 _In_ BOOL Load)
+FilterCommand(_In_z_ LPCWSTR lpFilterName,
+              _In_ DWORD Code,
+              _Out_opt_ HFILTER *hFilter)
 {
     PFILTER_NAME FilterName;
     HANDLE hFltMgr;
@@ -78,10 +130,17 @@ FilterLoadUnload(_In_z_ LPCWSTR lpFilterName,
     SIZE_T BufferLength;
     DWORD dwError;
 
+    if (!lpFilterName)
+        return E_INVALIDARG;
+    StringLength = wcslen(lpFilterName);
+    if (StringLength > MAXUSHORT / sizeof(WCHAR))
+        return E_INVALIDARG;
+    StringLength *= sizeof(WCHAR);
+
     /* Get a handle to the filter manager */
     hFltMgr = CreateFileW(L"\\\\.\\fltmgr",
-                          GENERIC_WRITE,
-                          FILE_SHARE_WRITE,
+                          hFilter ? GENERIC_READ : GENERIC_WRITE,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE,
                           NULL,
                           OPEN_EXISTING,
                           FILE_ATTRIBUTE_NORMAL,
@@ -93,8 +152,7 @@ FilterLoadUnload(_In_z_ LPCWSTR lpFilterName,
     }
 
     /* Calc and allocate a buffer to hold our filter name */
-    StringLength = wcslen(lpFilterName) * sizeof(WCHAR);
-    BufferLength = StringLength + sizeof(FILTER_NAME);
+    BufferLength = FIELD_OFFSET(FILTER_NAME, FilterName) + StringLength;
     FilterName = RtlAllocateHeap(GetProcessHeap(),
                                  0,
                                  BufferLength);
@@ -105,18 +163,15 @@ FilterLoadUnload(_In_z_ LPCWSTR lpFilterName,
     }
 
     /* Build up the filter name */
-    FilterName->Length = StringLength;
+    FilterName->Length = (USHORT)StringLength;
     CopyMemory(FilterName->FilterName, lpFilterName, StringLength);
 
-    /* Tell the filter manager to load the filter for us */
-    dwError = SendIoctl(hFltMgr,
-                        Load ? IOCTL_FILTER_LOAD : IOCTL_FILTER_UNLOAD,
-                        FilterName,
-                        BufferLength);
-
-    /* Cleanup and bail*/
+    dwError = SendIoctl(hFltMgr, Code, FilterName, (DWORD)BufferLength);
     RtlFreeHeap(GetProcessHeap(), 0, FilterName);
-    CloseHandle(hFltMgr);
+    if (dwError == ERROR_SUCCESS && hFilter)
+        *hFilter = hFltMgr;
+    else
+        CloseHandle(hFltMgr);
 
     return HRESULT_FROM_WIN32(dwError);
 }

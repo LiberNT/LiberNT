@@ -1553,6 +1553,7 @@ NtfsSetLinkInformation(_In_ PVolumeContextBlock VolCB,
         if (RecordDeleted)
             NtfsMarkFileRecordStreamsDeleted(VolCB, ExistingRecordNumber);
         NtfsEvictCachedRecord(VolCB, NewName.Buffer, (USHORT)(NewName.Length / sizeof(WCHAR)), RecordDeleted);
+        NtfsEvictCachedRecordsOfFile(VolCB, ExistingRecordNumber);
         InterlockedIncrement(&VolCB->DirGeneration);
         if (!NT_SUCCESS(Status))
         {
@@ -2277,6 +2278,7 @@ NtfsUnlinkReplacedTarget(_In_ PVolumeContextBlock VolCB,
     }
     NtfsFileRecordDestroy(Target);
     NtfsEvictCachedRecord(VolCB, Name->Buffer, (USHORT)(Name->Length / sizeof(WCHAR)), FALSE);
+    NtfsEvictCachedRecordsOfFile(VolCB, TargetReference);
     InterlockedIncrement(&VolCB->DirGeneration);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -2599,6 +2601,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
             if (RecordDeleted)
                 NtfsMarkFileRecordStreamsDeleted(VolCB, ExistingRecordNumber);
             NtfsEvictCachedRecord(VolCB, NewName.Buffer, (USHORT)(NewName.Length / sizeof(WCHAR)), RecordDeleted);
+            NtfsEvictCachedRecordsOfFile(VolCB, ExistingRecordNumber);
             InterlockedIncrement(&VolCB->DirGeneration);
             if (!NT_SUCCESS(Status))
             {
