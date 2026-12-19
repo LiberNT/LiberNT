@@ -15,7 +15,13 @@
 #include <windows.data.xml.dom.h>
 #include <windows.devices.input.h>
 #include <dxgi.h>
+#include <d3d11.h>
+#include <windows.graphics.capture.h>
+#include <windows.graphics.capture.interop.h>
+#include <windows.graphics.directx.direct3d11.interop.h>
 #include <windows.data.pdf.interop.h>
+#include <windows.graphics.display.h>
+#include <windows.graphics.display.interop.h>
 #include <windows.ui.notifications.h>
 #include <windows.applicationmodel.store.preview.installcontrol.h>
 #include <windows.system.h>

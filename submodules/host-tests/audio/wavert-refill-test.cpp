@@ -73,7 +73,7 @@ static DWORD WaitForMultipleObjects(DWORD count, const HANDLE *events, BOOL all,
     return WAIT_FAILED;
 }
 
-#include "../../../dll/win32/mmdevapi/reactos_wavert.h"
+#include "../../../dll/win32/audioses/reactos_wavert.h"
 
 static DWORD Run(UINT32 initial, std::initializer_list<Action> actions)
 {
