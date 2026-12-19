@@ -790,8 +790,47 @@ static HRESULT STDMETHODCALLTYPE property_value_GetIids(IPropertyValue *iface, U
 
 static HRESULT STDMETHODCALLTYPE property_value_GetRuntimeClassName(IPropertyValue *iface, HSTRING *class_name)
 {
+#ifdef __LIBERNT__
+    struct property_value *impl = impl_from_IPropertyValue(iface);
+    const WCHAR *name;
+
+    if (!class_name)
+        return E_POINTER;
+
+    switch (impl->type)
+    {
+#define PROPERTY_NAME(type, text) \
+    case PropertyType_##type: name = L"Windows.Foundation.IReference`1<" text L">"; break; \
+    case PropertyType_##type##Array: name = L"Windows.Foundation.IReferenceArray`1<" text L">"; break
+    PROPERTY_NAME(UInt8, L"UInt8");
+    PROPERTY_NAME(Int16, L"Int16");
+    PROPERTY_NAME(UInt16, L"UInt16");
+    PROPERTY_NAME(Int32, L"Int32");
+    PROPERTY_NAME(UInt32, L"UInt32");
+    PROPERTY_NAME(Int64, L"Int64");
+    PROPERTY_NAME(UInt64, L"UInt64");
+    PROPERTY_NAME(Single, L"Single");
+    PROPERTY_NAME(Double, L"Double");
+    PROPERTY_NAME(Char16, L"Char16");
+    PROPERTY_NAME(Boolean, L"Boolean");
+    PROPERTY_NAME(String, L"String");
+    PROPERTY_NAME(DateTime, L"Windows.Foundation.DateTime");
+    PROPERTY_NAME(TimeSpan, L"Windows.Foundation.TimeSpan");
+    PROPERTY_NAME(Guid, L"Guid");
+    PROPERTY_NAME(Point, L"Windows.Foundation.Point");
+    PROPERTY_NAME(Size, L"Windows.Foundation.Size");
+    PROPERTY_NAME(Rect, L"Windows.Foundation.Rect");
+#undef PROPERTY_NAME
+    default:
+        *class_name = NULL;
+        return E_NOTIMPL;
+    }
+
+    return WindowsCreateString(name, wcslen(name), class_name);
+#else
     FIXME("iface %p, class_name %p stub!\n", iface, class_name);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT STDMETHODCALLTYPE property_value_GetTrustLevel(IPropertyValue *iface, TrustLevel *trust_level)
