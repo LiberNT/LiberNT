@@ -442,6 +442,17 @@ WSPRecvMsg(
     IN LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine);
 
 INT
+MsafdSendMsg(
+    IN SOCKET Handle,
+    IN LPWSAMSG lpMsg,
+    IN DWORD dwFlags,
+    OUT LPDWORD lpNumberOfBytesSent,
+    IN LPWSAOVERLAPPED lpOverlapped,
+    IN LPWSAOVERLAPPED_COMPLETION_ROUTINE lpCompletionRoutine,
+    IN LPWSATHREADID lpThreadId,
+    OUT LPINT lpErrno);
+
+INT
 PASCAL
 WSPSendMsg(
     IN SOCKET Handle,
