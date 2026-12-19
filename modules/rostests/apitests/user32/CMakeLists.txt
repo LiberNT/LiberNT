@@ -6,6 +6,7 @@ list(APPEND SOURCE
     FrameworkExports.c
     LayeredHitTest.c
     LayeredWindowAlpha.c
+    RegisterLogonProcess.c
     PointerData.c
     ThreadCompletions.c
     TouchProximity.c
