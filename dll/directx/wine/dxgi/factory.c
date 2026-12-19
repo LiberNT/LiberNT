@@ -377,15 +377,25 @@ static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSwapChain(IWineDXGIFactory *
             (IDXGISwapChain1 **)swapchain);
 }
 
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+static HRESULT dxgi_create_software_module_adapter(HMODULE swrast, IDXGIAdapter **adapter);
+#endif
+
 static HRESULT STDMETHODCALLTYPE dxgi_factory_CreateSoftwareAdapter(IWineDXGIFactory *iface,
         HMODULE swrast, IDXGIAdapter **adapter)
 {
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    TRACE("iface %p, swrast %p, adapter %p.\n", iface, swrast, adapter);
+
+    return dxgi_create_software_module_adapter(swrast, adapter);
+#else
     if (!swrast || !adapter)
         return DXGI_ERROR_INVALID_CALL;
 
     FIXME("iface %p, swrast %p, adapter %p stub!\n", iface, swrast, adapter);
 
     return E_NOTIMPL;
+#endif
 }
 
 static BOOL STDMETHODCALLTYPE dxgi_factory_IsCurrent(IWineDXGIFactory *iface)
@@ -1016,6 +1026,54 @@ HRESULT WINAPI RosDxgiCreateNullAdapter(REFIID iid, void **adapter)
 
     return dxgi_factory_create_warp_adapter(0, iid, adapter);
 }
+
+static HRESULT dxgi_create_software_module_adapter(HMODULE swrast, IDXGIAdapter **adapter)
+{
+    struct dxgi_adapter *adapter_object;
+    struct dxgi_factory *factory;
+    HMODULE owned;
+    HRESULT hr;
+
+    if (!adapter)
+        return DXGI_ERROR_INVALID_CALL;
+    *adapter = NULL;
+    if (!swrast)
+        return E_INVALIDARG;
+
+    /* the adapter keeps the module loaded: device creation resolves the user-mode driver entry points from it */
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+            (const WCHAR *)swrast, &owned))
+        return HRESULT_FROM_WIN32(GetLastError());
+
+    /* no kernel adapter of its own: same shape as the null software-rendering adapter, no LUID */
+    if (!(factory = calloc(1, sizeof(*factory))))
+    {
+        FreeLibrary(owned);
+        return E_OUTOFMEMORY;
+    }
+    factory->IWineDXGIFactory_iface.lpVtbl = &dxgi_factory_vtbl;
+    factory->IDXGIFactoryMedia_iface.lpVtbl = &dxgi_factory_media_vtbl;
+    factory->refcount = 1;
+    dxgi_private_store_init(&factory->private_store);
+    factory->extended = TRUE;
+    factory->software = TRUE;
+    /* A caller-supplied module is a real UMD, not the null driver's no-op path. */
+    dxgi_factory_read_uniqueness(factory);
+
+    if (FAILED(hr = dxgi_adapter_create(factory, 0, &adapter_object)))
+    {
+        IWineDXGIFactory_Release(&factory->IWineDXGIFactory_iface);
+        FreeLibrary(owned);
+        return hr;
+    }
+    adapter_object->software_module = owned;
+
+    hr = IWineDXGIAdapter_QueryInterface(&adapter_object->IWineDXGIAdapter_iface,
+            &IID_IDXGIAdapter, (void **)adapter);
+    IWineDXGIAdapter_Release(&adapter_object->IWineDXGIAdapter_iface);
+    IWineDXGIFactory_Release(&factory->IWineDXGIFactory_iface);
+    return hr;
+}
 #else
 #ifdef __LIBERNT__
 static struct wined3d *dxgi_cached_wined3d;
@@ -1187,7 +1245,30 @@ BOOL WINAPI RosDxgiIsNullAdapter(IDXGIAdapter *iface)
         return FALSE;
     adapter = CONTAINING_RECORD(wine_adapter, struct dxgi_adapter, IWineDXGIAdapter_iface);
     IWineDXGIAdapter_Release(wine_adapter);
+#if defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    if (adapter->software_module)
+        return FALSE;
+#endif
     return adapter->factory && adapter->factory->null_driver;
+}
+
+HMODULE WINAPI RosDxgiGetSoftwareModule(IDXGIAdapter *iface)
+{
+#if defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    IWineDXGIAdapter *wine_adapter;
+    struct dxgi_adapter *adapter;
+
+    if (!iface)
+        return NULL;
+    if (FAILED(IDXGIAdapter_QueryInterface(iface, &IID_IWineDXGIAdapter, (void **)&wine_adapter)))
+        return NULL;
+    adapter = CONTAINING_RECORD(wine_adapter, struct dxgi_adapter, IWineDXGIAdapter_iface);
+    IWineDXGIAdapter_Release(wine_adapter);
+    return adapter->software_module;
+#else
+    (void)iface;
+    return NULL;
+#endif
 }
 #endif
 

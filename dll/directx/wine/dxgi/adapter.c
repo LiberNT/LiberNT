@@ -81,6 +81,8 @@ static ULONG STDMETHODCALLTYPE dxgi_adapter_Release(IWineDXGIAdapter *iface)
     if (!refcount)
     {
 #if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+        if (adapter->software_module)
+            FreeLibrary(adapter->software_module);
         if (adapter->wddm_memory_adapter)
             dxgi_close_wddm_adapter(adapter->wddm_memory_adapter);
         dxgi_status_list_cleanup(&adapter->budget_changed);

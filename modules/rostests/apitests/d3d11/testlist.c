@@ -15,6 +15,8 @@ extern void func_composition_queue(void);
 extern void func_clear_view(void);
 extern void func_fence_flags(void);
 extern void func_fence_order(void);
+extern void func_d3d10_ddi(void);
+extern void func_software_present(void);
 extern void func_format_rules(void);
 extern void func_device_commit(void);
 extern void func_coverage(void);
@@ -117,6 +119,8 @@ const struct test winetest_testlist[] =
     { "clear_view", func_clear_view },
     { "fence_flags", func_fence_flags },
     { "fence_order", func_fence_order },
+    { "d3d10_ddi", func_d3d10_ddi },
+    { "software_present", func_software_present },
     { "format_rules", func_format_rules },
     { "device_commit", func_device_commit },
     { "coverage", func_coverage },

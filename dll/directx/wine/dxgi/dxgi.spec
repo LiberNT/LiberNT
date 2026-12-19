@@ -9,3 +9,4 @@
 @ stdcall -private RosDxgiSetOutputOwned(ptr long)
 @ stdcall -private RosDxgiCreateNullAdapter(ptr ptr)
 @ stdcall -private RosDxgiIsNullAdapter(ptr)
+@ stdcall -private RosDxgiGetSoftwareModule(ptr)
