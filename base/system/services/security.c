@@ -19,6 +19,8 @@ static PSID pLocalSystemSid = NULL;
 static PSID pAuthenticatedUserSid = NULL;
 static PSID pAliasAdminsSid = NULL;
 
+static SECURITY_DESCRIPTOR ManagerSD;
+static PACL pManagerDacl = NULL;
 static PACL pDefaultDacl = NULL;
 static PACL pDefaultSacl = NULL;
 static PACL pPipeDacl = NULL;
@@ -316,6 +318,66 @@ ScmFreePipeSD(VOID)
 }
 
 
+static DWORD
+ScmCreateManagerSD(VOID)
+{
+    static const WELL_KNOWN_SID_TYPE LocalCallers[] =
+    {
+        WinInteractiveSid, WinServiceSid, WinLocalServiceSid, WinNetworkServiceSid
+    };
+    BYTE Sid[SECURITY_MAX_SID_SIZE];
+    DWORD i, Size;
+    NTSTATUS Status;
+    ULONG Length = sizeof(ACL) + (3 + ARRAYSIZE(LocalCallers)) *
+                   (sizeof(ACCESS_ALLOWED_ACE) + SECURITY_MAX_SID_SIZE);
+
+    pManagerDacl = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (!pManagerDacl)
+        return ERROR_OUTOFMEMORY;
+
+    Status = RtlCreateAcl(pManagerDacl, Length, ACL_REVISION);
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAccessAllowedAce(pManagerDacl, ACL_REVISION,
+                                        SC_MANAGER_ALL_ACCESS, pLocalSystemSid);
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAccessAllowedAce(pManagerDacl, ACL_REVISION,
+                                        SC_MANAGER_ALL_ACCESS, pAliasAdminsSid);
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAccessAllowedAce(pManagerDacl, ACL_REVISION,
+                                        SC_MANAGER_CONNECT, pAuthenticatedUserSid);
+
+    for (i = 0; NT_SUCCESS(Status) && i < ARRAYSIZE(LocalCallers); ++i)
+    {
+        Size = sizeof(Sid);
+        if (!CreateWellKnownSid(LocalCallers[i], NULL, Sid, &Size))
+            return GetLastError();
+
+        Status = RtlAddAccessAllowedAce(pManagerDacl, ACL_REVISION,
+                                        READ_CONTROL | SC_MANAGER_CONNECT |
+                                        SC_MANAGER_ENUMERATE_SERVICE |
+                                        SC_MANAGER_QUERY_LOCK_STATUS, Sid);
+    }
+
+    if (NT_SUCCESS(Status))
+        Status = RtlCreateSecurityDescriptor(&ManagerSD, SECURITY_DESCRIPTOR_REVISION);
+    if (NT_SUCCESS(Status))
+        Status = RtlSetOwnerSecurityDescriptor(&ManagerSD, pLocalSystemSid, FALSE);
+    if (NT_SUCCESS(Status))
+        Status = RtlSetGroupSecurityDescriptor(&ManagerSD, pLocalSystemSid, FALSE);
+    if (NT_SUCCESS(Status))
+        Status = RtlSetDaclSecurityDescriptor(&ManagerSD, TRUE, pManagerDacl, FALSE);
+
+    return RtlNtStatusToDosError(Status);
+}
+
+
+PSECURITY_DESCRIPTOR
+ScmGetManagerSD(VOID)
+{
+    return &ManagerSD;
+}
+
+
 DWORD
 ScmCreateDefaultServiceSD(
     PSECURITY_DESCRIPTOR *ppSecurityDescriptor)
@@ -386,6 +448,10 @@ ScmInitializeSecurity(VOID)
     if (dwError != ERROR_SUCCESS)
         return dwError;
 
+    dwError = ScmCreateManagerSD();
+    if (dwError != ERROR_SUCCESS)
+        return dwError;
+
     dwError = ScmCreatePipeSD();
     if (dwError != ERROR_SUCCESS)
         return dwError;
@@ -398,6 +464,8 @@ VOID
 ScmShutdownSecurity(VOID)
 {
     ScmFreePipeSD();
+    if (pManagerDacl)
+        RtlFreeHeap(RtlGetProcessHeap(), 0, pManagerDacl);
     ScmFreeDefaultSD();
     ScmFreeAcls();
     ScmFreeSids();

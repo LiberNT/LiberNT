@@ -141,6 +141,17 @@ User32IsDpiVirtualizationActive(VOID)
 #endif
 }
 
+BOOL
+WINAPI
+User32IsClassicMode(VOID)
+{
+#ifdef WOW64_I386_RUNTIME
+  return !(UserGetServerInfo(dwSRVIFlags, ROS_SERVERINFO_SRVIFLAGS) & SRVINFO_THEMEACTIVE);
+#else
+  return gpsi && !(gpsi->dwSRVIFlags & SRVINFO_THEMEACTIVE);
+#endif
+}
+
 UINT
 WINAPI
 User32GetSystemDpi(VOID)

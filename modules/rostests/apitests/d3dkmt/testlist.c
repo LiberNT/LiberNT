@@ -13,6 +13,7 @@ extern void func_residency(void);
 extern void func_gpummu_caps(void);
 extern void func_gpuva(void);
 extern void func_gpuva_parallel(void);
+extern void func_gpuva_reserve_parallel(void);
 extern void func_gpuva_fence(void);
 extern void func_gpuva_fence_place(void);
 extern void func_basicrender(void);
@@ -84,6 +85,7 @@ extern void func_gpustats(void);
 extern void func_vidmm(void);
 extern void func_present(void);
 extern void func_dwm(void);
+extern void func_refused_redirected_blt(void);
 #ifdef REACTOS_D3DKMT_PRIVATE_DWM_TEST
 extern void func_dwmdxexport(void);
 extern void func_dwmdxabi(void);
@@ -121,6 +123,7 @@ const struct test winetest_testlist[] =
     { "gpummu_caps",   func_gpummu_caps },
     { "gpuva",         func_gpuva },
     { "gpuva_parallel", func_gpuva_parallel },
+    { "gpuva_reserve_parallel", func_gpuva_reserve_parallel },
     { "gpuva_fence", func_gpuva_fence },
     { "gpuva_fence_place", func_gpuva_fence_place },
     { "basicrender", func_basicrender },
@@ -192,6 +195,7 @@ const struct test winetest_testlist[] =
     { "vidmm",         func_vidmm },
     { "present",       func_present },
     { "dwm",           func_dwm },
+    { "refused_redirected_blt", func_refused_redirected_blt },
 #ifdef REACTOS_D3DKMT_PRIVATE_DWM_TEST
     { "dwmdxexport",   func_dwmdxexport },
     { "dwmdxabi",      func_dwmdxabi },

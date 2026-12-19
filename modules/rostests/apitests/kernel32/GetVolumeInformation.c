@@ -116,8 +116,37 @@ TestGetVolumeInformationW(VOID)
     ok(i >= Len, "Buffer has not been overrun\n");
 }
 
+static VOID
+TestSecurityFlag(VOID)
+{
+    WCHAR System[MAX_PATH], Root[MAX_PATH], FileSystem[MAX_PATH + 1];
+    DWORD Flags = 0;
+    UINT Length;
+    BOOL Ret;
+
+    Length = GetSystemDirectoryW(System, ARRAYSIZE(System));
+    ok(Length != 0 && Length < ARRAYSIZE(System), "GetSystemDirectoryW returned %u: %ld\n", Length, GetLastError());
+    if (Length == 0 || Length >= ARRAYSIZE(System))
+        return;
+    Ret = GetVolumePathNameW(System, Root, ARRAYSIZE(Root));
+    ok(Ret != FALSE, "GetVolumePathNameW failed: %ld\n", GetLastError());
+    if (!Ret)
+        return;
+    Ret = GetVolumeInformationW(Root, NULL, 0, NULL, NULL, &Flags, FileSystem, ARRAYSIZE(FileSystem));
+    ok(Ret != FALSE, "GetVolumeInformationW failed: %ld\n", GetLastError());
+    if (!Ret)
+        return;
+    if (wcscmp(FileSystem, L"NTFS"))
+    {
+        skip("the system volume is %ls\n", FileSystem);
+        return;
+    }
+    ok((Flags & FILE_PERSISTENT_ACLS) != 0, "got flags 0x%lx\n", Flags);
+}
+
 START_TEST(GetVolumeInformation)
 {
+    TestSecurityFlag();
     TestGetVolumeInformationW();
     TestGetVolumeInformationA();
 }

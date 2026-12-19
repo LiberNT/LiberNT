@@ -73,6 +73,7 @@
 #define GDITAG_DWMSTATE                  'scDG'
 #define GDITAG_DEVMODE                   'vedG'
 #define GDITAG_MDEV                      'vdmG'
+#define GDITAG_SURFACE_REDIRECTION       'drsG'
 #define GDITAG_PDEV                      'veDG'
 #define GDITAG_HGLYPH_ARRAY              'mfdG'
 #define GDITAG_DRVSUP                    'srdG'

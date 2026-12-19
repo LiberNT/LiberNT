@@ -51,6 +51,10 @@ typedef struct _WND_REDIRECT
     BOOL      FrontScaled;
     POINTL    FrontOffset;
     RECTL     rcFrontClient;
+    LONG      ClientLogCx;
+    LONG      ClientLogCy;
+    LONG      FrontClientLogCx;
+    LONG      FrontClientLogCy;
     LONGLONG  HeldTime;
     LONGLONG  AllocFailTime;/* last backing-alloc failure (backoff, 100ns)    */
     /* Full WDDM adapters provide CDD-owned shared allocations. Display-only
@@ -128,6 +132,8 @@ VOID IntCompositionUnload(VOID);
  * pixels. See sdk/include/libernt/dwmframe.h for the layout. */
 NTSTATUS IntCompositionDwmGetFrame(_In_ PVOID pUser);
 NTSTATUS IntCompositionDwmFlush(VOID);
+NTSTATUS IntCompositionDwmChrome(_In_ PVOID Buffer);
+PSURFACE IntCompositionReadChrome(_In_ HDC Source, _Out_ PSURFACE *Backing);
 NTSTATUS IntCompositionDwmPresented(_In_ DWORD_PTR Param);
 
 /* Open a window FRONT section into dwm's process (ONEPARAM_ROUTINE_

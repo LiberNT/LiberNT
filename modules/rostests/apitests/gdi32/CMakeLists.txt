@@ -34,6 +34,7 @@ list(APPEND SOURCE
     ExcludeClipRect.c
     ExtCreatePen.c
     ExtCreateRegion.c
+    ExtEscape.c
     ExtTextOut.c
     GdiBatch.c
     FrameRgn.c
@@ -97,6 +98,8 @@ list(APPEND SOURCE
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
+    TextOutRows.c
+    SymbolFont.c
     TextTransform.c
     TypoMetrics.c)
 

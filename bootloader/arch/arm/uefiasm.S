@@ -52,6 +52,9 @@ ArmEnterKernel:
     mov     r6, r2
     mov     r7, r3
     ldr     r8, [sp]
+    ldr     r9, [sp, #4]
+    ldr     r10, [sp, #8]
+    sub     r10, r10, r8
     mrs     r0, cpsr
     and     r0, r0, #0x1F
     cmp     r0, #0x1A
@@ -105,7 +108,7 @@ ArmEnterKernelStub:
     mcr     p15, 0, r0, c3, c0, 0
     mov     r1, #0
     mcr     p15, 0, r1, c2, c0, 2
-    orr     r0, r7, #0x6A
+    orr     r0, r9, #0x6A
     mcr     p15, 0, r0, c2, c0, 0
     mcr     p15, 0, r1, c2, c0, 1
     mcr     p15, 0, r1, c8, c7, 0
@@ -119,6 +122,21 @@ ArmEnterKernelStub:
     bic     r0, r0, #0x2
     orr     r0, r0, #0x30000000
     mcr     p15, 0, r0, c1, c0, 0
+    isb
+    /* r10 is the KSEG0 alias less the physical address of this page */
+    adr     r0, ArmEnterKernelAlias
+    add     r0, r0, r10
+    orr     r0, r0, #1
+    bx      r0
+    .balign 4
+ArmEnterKernelAlias:
+    orr     r0, r7, #0x6A
+    mcr     p15, 0, r0, c2, c0, 0
+    isb
+    mov     r1, #0
+    mcr     p15, 0, r1, c8, c7, 0
+    mcr     p15, 0, r1, c7, c5, 6
+    dsb     sy
     isb
     mov     sp, r6
     orr     r4, r4, #1

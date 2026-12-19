@@ -108,6 +108,7 @@ typedef struct _DXGKRNL_SEGMENT
      * Protected by Lock.
      */
     LIST_ENTRY          AllocationList;
+    RTL_RB_TREE         AllocationTree;
 
     /*
      * FAST_MUTEX serialising all segment-level operations.
@@ -282,6 +283,7 @@ typedef struct _DXGKVMM_USER_MAPPING
     PVOID               Address;
     PMDL                Mdl;
     PEPROCESS           Process;
+    D3DKMT_HANDLE       DeviceHandle;
     ULONG               LockCount;
 
     /*
@@ -597,6 +599,7 @@ typedef struct _DXGKVMM_ALLOCATION
      * Head == ListHead when not resident in any segment.
      */
     LIST_ENTRY          SegmentEntry;
+    RTL_BALANCED_NODE   SegmentTreeNode;
 
     /*
      * Linkage in DXGKRNL_DEVICE.AllocationListHead (or similar).
@@ -834,6 +837,7 @@ DxgkVidMmMapAllocationCpu(
 NTSTATUS
 DxgkVidMmMapAllocationUser(
     _In_  PDXGKVMM_ALLOCATION   Allocation,
+    _In_  D3DKMT_HANDLE         DeviceHandle,
     _Out_ PVOID                *OutVa);
 
 VOID
@@ -852,6 +856,11 @@ DxgkVidMmProcessCleanup(
 BOOLEAN
 DxgkVidMmLeaveDeviceToBatches(
     _Inout_ PDXGKRNL_DEVICE Device);
+
+VOID
+DxgkVidMmReleaseKeptMappings(
+    _In_ PEPROCESS Process,
+    _In_ D3DKMT_HANDLE DeviceHandle);
 
 NTSTATUS
 DxgkVidMmCleanupDeviceAllocations(
@@ -1101,6 +1110,15 @@ typedef struct _DXGKVMM_RETIRED_BACKING
     LONG        RefEpoch;
     ULONG       LastRefFenceId[DXGK_MAX_TRACKED_NODES];
 } DXGKVMM_RETIRED_BACKING, *PDXGKVMM_RETIRED_BACKING;
+
+typedef struct _DXGKVMM_KEPT_MAPPINGS
+{
+    LIST_ENTRY                  ListEntry;
+    LIST_ENTRY                  MappingList;
+    DXGKVMM_RETIRED_BACKING     *Backing;
+    PMDL                        SysMemMdl;
+    BOOLEAN                     BackingAttached;
+} DXGKVMM_KEPT_MAPPINGS, *PDXGKVMM_KEPT_MAPPINGS;
 
 VOID
 DxgkVidMmReapRetiredBackings(

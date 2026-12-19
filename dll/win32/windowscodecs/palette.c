@@ -423,7 +423,7 @@ static HRESULT WINAPI PaletteImpl_InitializeCustom(IWICPalette *iface,
 
     TRACE("(%p,%p,%u)\n", iface, pColors, colorCount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (colorCount > 256)
         return E_INVALIDARG;
 #endif

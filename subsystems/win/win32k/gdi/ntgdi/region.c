@@ -2203,6 +2203,11 @@ REGION_AllocRgnWithHandle(
     //HRGN hReg;
     PREGION pReg;
 
+    if ((nReg < 0) || ((ULONG)nReg > MAXULONG / sizeof(RECT)))
+    {
+        return NULL;
+    }
+
     pReg = (PREGION)GDIOBJ_AllocateObject(GDIObjType_RGN_TYPE,
                                           sizeof(REGION),
                                           BASEFLAG_LOOKASIDE);
@@ -3855,7 +3860,8 @@ NtGdiExtCreateRegion(
     }
 
     /* Check parameters, but don't set last error here */
-    if ((Count < sizeof(RGNDATAHEADER) + nCount * sizeof(RECT)) ||
+    if ((Count < sizeof(RGNDATAHEADER)) ||
+        (nCount > (Count - sizeof(RGNDATAHEADER)) / sizeof(RECT)) ||
         (iType != RDH_RECTANGLES) ||
         (dwSize != sizeof(RGNDATAHEADER)))
     {

@@ -60,7 +60,6 @@ public:
     HRESULT (WINAPI *register_resource)(HANDLE, HANDLE, D3DKMT_CREATEALLOCATIONFLAGS, const void *, UINT) = NULL;
     HRESULT (WINAPI *get_resource_handles)(HANDLE, HANDLE, D3DKMT_HANDLE *, D3DKMT_HANDLE *) = NULL;
     HRESULT (WINAPI *adopt_resource)(HANDLE, HANDLE, D3DKMT_HANDLE, D3DKMT_HANDLE, D3DKMT_HANDLE) = NULL;
-    HRESULT (WINAPI *enqueue_set_event)(HANDLE, HANDLE) = NULL;
     HRESULT (WINAPI *open_sync_from_nt_handle)(HANDLE, HANDLE, D3DKMT_HANDLE *, PVOID *, D3DGPU_VIRTUAL_ADDRESS *) = NULL;
     ROS_UMD_ADAPTER_CALLBACKS adapter_callbacks = {};
     D3D12DDI_ADAPTERFUNCS_0109 adapter_functions = {};

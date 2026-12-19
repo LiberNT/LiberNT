@@ -38,6 +38,16 @@
 #define DWM_ROUTINE_FLUSH        0xfffe001b
 #define DWM_ROUTINE_PRESENTED    0xfffe001c
 #define DWM_ROUTINE_DCOMP        0xfffe0022
+#define DWM_ROUTINE_CHROME       0xfffe0024
+
+typedef struct _DWM_CHROME_COPY
+{
+    ULONGLONG Request;
+    ULONGLONG Pixels;
+    ULONG Pitch;
+    ULONG Width;
+    ULONG Height;
+} DWM_CHROME_COPY;
 
 #define DWM_DCOMP_TARGET_NORMAL  0x00000001u
 #define DWM_DCOMP_TARGET_TOPMOST 0x00000002u
@@ -139,6 +149,13 @@ typedef struct _CDD_PRESENT_SOURCE
     CTL_CODE(FILE_DEVICE_VIDEO, 0x929, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_VIDEO_DXGK_CAPTURE_DESKTOP \
     CTL_CODE(FILE_DEVICE_VIDEO, 0x92b, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, nonzero when a monitor is connected to an output the source drives, or to an output
+ * no source drives that pairs with this source by order among the sources the committed VidPN does not use */
+#define IOCTL_VIDEO_DXGK_QUERY_SOURCE_MONITOR \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92c, METHOD_BUFFERED, FILE_ANY_ACCESS)
+/* Kernel-only: a ULONG, zero when the source left the desktop and its outputs turn off, nonzero when it rejoins */
+#define IOCTL_VIDEO_DXGK_SET_SOURCE_ON_DESKTOP \
+    CTL_CODE(FILE_DEVICE_VIDEO, 0x92d, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #pragma pack(push, 4)
 
 /* Kernel-only CDD readback. Destination is a caller-owned kernel bitmap,
@@ -337,7 +354,7 @@ typedef struct _DXGK_REDIRECTION_SURFACES_SYNC
 #define DWM_PROP_COMPOSITION_HOLD     L"LiberNT.Dwm.CompositionHold"
 /* The taskbar's own hold: ending it leaves the hold of a theme change in place */
 #define DWM_PROP_SHELL_HOLD           L"LiberNT.Dwm.ShellHold"
-#define DWM_COMPOSITION_HOLD_MS       1000u
+#define DWM_COMPOSITION_HOLD_MS       5000u
 /* On the desktop window: how long window, menu and flyout animations take, in percent of their own duration */
 #define DWM_PROP_ANIMATION_SCALE      L"LiberNT.Dwm.AnimationScale"
 #define DWM_ANIMATION_SCALE_MIN       25u
@@ -357,6 +374,19 @@ DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
     LONGLONG Scaled = DwmScaleAnimation(Units, Percent);
 
     return Scaled > 0xFF ? 0xFFu : Scaled == 0 && Units != 0 ? 1u : (ULONG)Scaled;
+}
+
+/* On the desktop window: DWM_BLUR_SCALE(percent) of every theme glass and material blur, absent = 100 */
+#define DWM_PROP_BLUR_SCALE           L"LiberNT.Dwm.BlurScale"
+#define DWM_BLUR_SCALE_MAX            200u
+#define DWM_BLUR_SCALE(Percent)       ((ULONG_PTR)(Percent) + 1u)
+
+static __inline ULONG
+DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
+{
+    if (Scale == 0 || Scale > DWM_BLUR_SCALE(DWM_BLUR_SCALE_MAX))
+        return Radius;
+    return (ULONG)(Radius * (Scale - 1) / 100);
 }
 
 #define DWM_PROP_WALLPAPER_DIM        L"LiberNT.Dwm.WallpaperDim"
@@ -433,6 +463,9 @@ DwmScaleTransitionUnits(ULONG Units, ULONG_PTR Percent)
 #define DWM_CHROME_MAXIMIZED      0x00000040u
 #define DWM_CHROME_THEMED         0x00000080u
 #define DWM_CHROME_KEEP_RESIZE_BORDERS 0x00000100u
+#define DWM_CHROME_DWM_CAPTION    0x00000200u
+#define DWM_CHROME_CLASSIC        0x00000400u
+#define DWM_CHROME_DWM_FRAME      0x00000800u
 
 #define DWM_ANIM_MINIMIZE 1u
 #define DWM_ANIM_RESTORE  2u
@@ -539,6 +572,11 @@ typedef struct _DWM_WIN
     ULONG ShapeRectCount;
     ULONG BackdropGlass;  /* DWM_BACKDROP_GLASS, or 0 for the system material */
     ULONG ProgressiveBlur; /* DWM_BACKGROUND_EFFECT_PROGRESSIVE with DWM_BLUR_PROGRESSIVE */
+    ULONG BaseClientWidth; /* logical client pixels in backing when DPI-virtualized, or 0 */
+    ULONG BaseClientHeight;
+    LONG  CaptionHeight;   /* top frame + caption bar height in physical px (excludes menu bar) */
+    LONG  FrameBorderX;    /* outer left/right frame border thickness in physical px */
+    LONG  FrameBorderY;    /* outer top/bottom frame border thickness in physical px */
 } DWM_WIN, *PDWM_WIN;
 
 #define DWM_MAX_CLOSED_WINDOWS 4u
@@ -592,6 +630,9 @@ typedef struct _DWM_FRAME_HEADER
     DWM_CLOSED_WINDOW Closed[DWM_MAX_CLOSED_WINDOWS];
     DWM_SHADOW_LAYER Shadow[4]; /* out: SPI_SETLNTWINDOWSHADOW active then inactive layers, all 0 = system shadow */
     ULONG GlassClip;          /* out: DWM_PROP_GLASS_CLIP is set on the desktop window */
+    ULONGLONG ChromeRequest;
+    ULONGLONG ChromeWindow;
+    ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
 } DWM_FRAME_HEADER, *PDWM_FRAME_HEADER;
 
 #define DWM_DEFERRED_RETRY_MS 200
@@ -640,6 +681,7 @@ typedef struct _DWM_GPU_OUTPUT
     ULONGLONG Window;
     ULONG Width;
     ULONG Height;
+    WCHAR Device[32];
 } DWM_GPU_OUTPUT, *PDWM_GPU_OUTPUT;
 
 /* Version 1 also serves as runtime-private metadata for a linear D3DKMT
@@ -745,6 +787,7 @@ typedef struct _DWM_DX_SURFACE_EXCHANGE
 #define DWM_DCOMP_OP_PULL_BATCHES     8u
 #define DWM_DCOMP_OP_COMPLETE_BATCHES 9u
 #define DWM_DCOMP_OP_SURFACE_OPEN     10u
+#define DWM_DCOMP_OP_SET_INPUT_REGIONS 11u
 
 #define DWM_DCOMP_SURFACE_PREMULTIPLIED  0x00000001u
 #define DWM_DCOMP_SURFACE_RETAINED       0x00000002u
@@ -777,6 +820,24 @@ typedef struct _DWM_DCOMP_EXCHANGE
     ULONG SourceWidth; /* top-left texels the surface shows, 0 for all */
     ULONG SourceHeight;
 } DWM_DCOMP_EXCHANGE, *PDWM_DCOMP_EXCHANGE;
+
+#define DWM_DCOMP_INPUT_MAX_REGIONS 4096u
+#define DWM_DCOMP_INPUT_MAX_POINTS  32u
+#define DWM_DCOMP_INPUT_SCALE       256
+
+/* A convex polygon, clockwise, in 1/256 pixels of the client area of Window. SET_INPUT_REGIONS
+ * passes all of them in Buffer, topmost first. Sink is the value of DCompMilSetInputSink, 0 for
+ * a visual that takes no input but hides what is below it. Transform holds the bits of a 4x4
+ * float matrix from the visual with the sink to the client area. */
+typedef struct _DWM_DCOMP_INPUT_REGION
+{
+    ULONGLONG Window;
+    ULONGLONG Sink;
+    ULONG Topmost;
+    ULONG PointCount;
+    POINTL Points[DWM_DCOMP_INPUT_MAX_POINTS];
+    ULONG Transform[16];
+} DWM_DCOMP_INPUT_REGION, *PDWM_DCOMP_INPUT_REGION;
 
 #define DWM_DCOMP_RECORD_BATCH_OPEN      1u
 #define DWM_DCOMP_RECORD_BATCH_CLOSE     2u

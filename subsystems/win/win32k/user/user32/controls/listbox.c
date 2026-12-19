@@ -501,7 +501,7 @@ static void LISTBOX_UpdateSize( LB_DESCR *descr )
          * where the horizontal scrollbar is repeatedly toggled (which could
          * unnecessarily shrink the scrollbar every time it happens). */
         if (GetWindowLongW( descr->self, GWL_STYLE ) & WS_HSCROLL)
-            height += GetSystemMetrics( SM_CYHSCROLL );
+            height += GetSystemMetricsForDpi(SM_CYHSCROLL, GetDpiForWindow(descr->self));
 
         GetWindowRect( descr->self, &rect );
         if(descr->item_height != 0)
@@ -947,7 +947,7 @@ static inline INT LISTBOX_lstrcmpiW( LCID lcid, LPCWSTR str1, LPCWSTR str2, int 
     return -1;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Windows 11 sorts an entry that starts with '[' after any entry that starts with a letter or a digit */
 static INT LISTBOX_CompareSortedW( LCID lcid, LPCWSTR item, LPCWSTR str )
 {
@@ -978,7 +978,7 @@ static INT LISTBOX_FindStringPos( LB_DESCR *descr, LPCWSTR str, BOOL exact )
     {
         index = (min + max) / 2;
         if (HAS_STRINGS(descr))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             res = LISTBOX_CompareSortedW( descr->locale, get_item_string(descr, index), str );
 #else
             res = LISTBOX_lstrcmpiW( descr->locale, get_item_string(descr, index), str, -1 );
@@ -2304,17 +2304,18 @@ static LRESULT LISTBOX_HandleLButtonDownCombo( LB_DESCR *descr, UINT msg, DWORD 
             /* Check to see the NC is a scrollbar */
             INT nHitTestType=0;
             LONG style = GetWindowLongW( descr->self, GWL_STYLE );
+            UINT dpi = GetDpiForWindow(descr->self);
             /* Check Vertical scroll bar */
             if (style & WS_VSCROLL)
             {
-                clientRect.right += GetSystemMetrics(SM_CXVSCROLL);
+                clientRect.right += GetSystemMetricsForDpi(SM_CXVSCROLL, dpi);
                 if (PtInRect( &clientRect, mousePos ))
                     nHitTestType = HTVSCROLL;
             }
               /* Check horizontal scroll bar */
             if (style & WS_HSCROLL)
             {
-                clientRect.bottom += GetSystemMetrics(SM_CYHSCROLL);
+                clientRect.bottom += GetSystemMetricsForDpi(SM_CYHSCROLL, dpi);
                 if (PtInRect( &clientRect, mousePos ))
                     nHitTestType = HTHSCROLL;
             }
@@ -3190,7 +3191,7 @@ LRESULT WINAPI ListBoxWndProc_common( HWND hwnd, UINT msg, WPARAM wParam, LPARAM
     case WM_DESTROY:
         return LISTBOX_Destroy( descr );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WM_STYLECHANGED:
         if (wParam == GWL_STYLE)
             InvalidateRect( descr->self, NULL, TRUE );
