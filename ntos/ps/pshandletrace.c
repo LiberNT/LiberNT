@@ -124,12 +124,12 @@ PspSetHandleTracing(
      */
     if (!Enable)
     {
-        Process->RefTraceEnabled = FALSE;
+        PspClearProcessFlag2(Process, PSF2_REF_TRACE_ENABLED_BIT);
         ExReleaseRundownProtection(&Process->RundownProtect);
         return STATUS_SUCCESS;
     }
 
-    Process->RefTraceEnabled = TRUE;
+    PspSetProcessFlag2(Process, PSF2_REF_TRACE_ENABLED_BIT);
     ExReleaseRundownProtection(&Process->RundownProtect);
 
     /*

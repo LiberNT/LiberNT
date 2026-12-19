@@ -84,11 +84,11 @@ static const PRINTPROVIDOR _PrintProviderFunctions = {
     LocalDeleteMonitor,                         // fpDeleteMonitor
     NULL,                                       // fpResetPrinter
     LocalGetPrinterDriverEx,                    // fpGetPrinterDriverEx
-    NULL,                                       // fpFindFirstPrinterChangeNotification
-    NULL,                                       // fpFindClosePrinterChangeNotification
+    LocalFindFirstPrinterChangeNotification,    // fpFindFirstPrinterChangeNotification
+    LocalFindClosePrinterChangeNotification,    // fpFindClosePrinterChangeNotification
     LocalAddPortEx,                             // fpAddPortEx
     NULL,                                       // fpShutDown
-    NULL,                                       // fpRefreshPrinterChangeNotification
+    LocalRefreshPrinterChangeNotification,      // fpRefreshPrinterChangeNotification
     NULL,                                       // fpOpenPrinterEx
     NULL,                                       // fpAddPrinterEx
     LocalSetPort,                               // fpSetPort
@@ -237,6 +237,7 @@ DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved)
     {
         case DLL_PROCESS_ATTACH:
             DisableThreadLibraryCalls(hinstDLL);
+            InitializeNotifications();
             return _InitializeLocalSpooler();
 
         default:

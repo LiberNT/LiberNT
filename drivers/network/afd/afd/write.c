@@ -123,6 +123,7 @@ AfdFailSendQueue(PAFD_FCB FCB, NTSTATUS Status)
     {
         FCB->Send.BytesUsed = 0;
         FCB->SendUrgentEnd = 0;
+        AfdApplySendWindow(FCB);
     }
     FCB->PollState &= ~AFD_EVENT_SEND;
     FCB->PollState |= AFD_EVENT_ABORT;
@@ -219,6 +220,7 @@ static NTSTATUS NTAPI SendComplete
     FCB->Send.BytesUsed -= SendLength;
     FCB->SendUrgentEnd = (FCB->SendUrgentEnd > SendLength) ? FCB->SendUrgentEnd - SendLength : 0;
     RtlMoveMemory(FCB->Send.Window, FCB->Send.Window + SendLength, FCB->Send.BytesUsed);
+    AfdApplySendWindow(FCB);
 
     /* DriverContext[3] is the end of this IRP's data relative to the start
      * of the send window, or zero if it has not been buffered yet. Update
@@ -413,6 +415,7 @@ static NTSTATUS NTAPI PacketSocketSendComplete
 
     ASSERT(FCB->SendIrp.InFlightRequest == Irp);
     FCB->SendIrp.InFlightRequest = NULL;
+    AfdApplySendWindow(FCB);
     /* Request is not in flight any longer */
 
     if (FCB->SendDatagramBuffer)

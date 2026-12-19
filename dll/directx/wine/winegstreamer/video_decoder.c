@@ -326,7 +326,7 @@ static HRESULT try_create_wg_transform(struct video_decoder *decoder, IMFMediaTy
      * transform to be able to queue its input buffers. We need to use a buffer list
      * to match its expectations.
      */
-    UINT32 low_latency;
+    UINT32 low_latency, count;
 
     if (decoder->wg_transform)
     {
@@ -336,6 +336,15 @@ static HRESULT try_create_wg_transform(struct video_decoder *decoder, IMFMediaTy
 
     if (SUCCEEDED(IMFAttributes_GetUINT32(decoder->attributes, &MF_LOW_LATENCY, &low_latency)))
         decoder->wg_transform_attrs.low_latency = !!low_latency;
+
+    if (FAILED(IMFAttributes_GetUINT32(decoder->attributes, &MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT_PROGRESSIVE, &count))
+            && FAILED(IMFAttributes_GetUINT32(decoder->attributes, &MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT, &count))
+            && FAILED(IMFAttributes_GetUINT32(decoder->output_attributes, &MF_SA_MINIMUM_OUTPUT_SAMPLE_COUNT, &count)))
+        count = 10;
+    decoder->wg_transform_attrs.output_sample_count = max(3, min(count, 32));
+    if (FAILED(IMFAttributes_GetUINT32(decoder->output_attributes, &MF_SA_D3D11_BINDFLAGS, &count)))
+        count = 0;
+    decoder->wg_transform_attrs.output_bind_flags = count;
 
     return wg_transform_create_mf(decoder->input_type, output_type, &decoder->wg_transform_attrs, &decoder->wg_transform);
 }
@@ -980,6 +989,8 @@ static HRESULT read_d3d11_sample(struct video_decoder *decoder, IMFSample **out,
     HRESULT hr;
 
     *out = NULL;
+    if ((hr = wg_transform_get_d3d11_sample(decoder->wg_transform, out, preserve_timestamps)) != MF_E_SAMPLEALLOCATOR_EMPTY)
+        return hr;
     if (FAILED(hr = init_allocator(decoder)))
     {
         ERR("Failed to initialize allocator, hr %#lx.\n", hr);
@@ -1845,7 +1856,7 @@ HRESULT h264_decoder_create(REFIID riid, void **out)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* TODO: VP8 input, once the FFmpeg payload carries a VP8 decoder */
 static const GUID *const vpx_decoder_input_types[] =
 {

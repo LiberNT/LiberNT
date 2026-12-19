@@ -378,7 +378,7 @@ KdpInitTerminal(VOID)
 BOOLEAN
 KdpTerminalPollBreakIn(VOID)
 {
-    CHAR Char;
+    UCHAR Byte;
 
     /* The network terminal keeps its own count of what the host sent */
     if (KdpDebugMode.Net && KdpNetPollBreakIn())
@@ -391,15 +391,14 @@ KdpTerminalPollBreakIn(VOID)
     if (!KdTermSerial && !KdpDebugMode.Net)
         return FALSE;
 
-    Char = KdbpTryGetCharSerial(0);
-
-    if (Char == (CHAR)-1)
+    /* Only a stopped system reads the network terminal, which tells the host so */
+    if (!KdpDebugMode.Serial || !KdPortGetByteEx(&SerialPortInfo, &Byte))
         return FALSE;
 
     KdpTerminalAnswered = TRUE;
 
     /* Ctrl-C, and nothing else: a terminal is also where people type */
-    return (Char == 0x03);
+    return (Byte == 0x03);
 }
 
 BOOLEAN

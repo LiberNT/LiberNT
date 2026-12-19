@@ -93,6 +93,217 @@ Dxgmms2VidMmPlacementLimit(
     return Segment->Size;
 }
 
+static PLIST_ENTRY
+Dxgmms2VidMmOwnerBucket(
+    _In_ PDXGMMS2_VIDMM_CORE Core,
+    _In_ ULONGLONG OwnerCookie)
+{
+    return &Core->OwnerBuckets[(ULONG)((OwnerCookie >> 4) ^ (OwnerCookie >> 12)) & (DXGMMS2_VIDMM_OWNER_BUCKETS - 1)];
+}
+
+static PDXGMMS2_VIDMM_RANGE
+Dxgmms2VidMmFindOwner(
+    _In_ PDXGMMS2_VIDMM_CORE Core,
+    _In_ ULONG SegmentIndex,
+    _In_ ULONGLONG OwnerCookie)
+{
+    PLIST_ENTRY Bucket = Dxgmms2VidMmOwnerBucket(Core, OwnerCookie);
+    PDXGMMS2_VIDMM_RANGE Lowest = NULL;
+    PLIST_ENTRY Entry;
+
+    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Entry->Flink)
+    {
+        PDXGMMS2_VIDMM_RANGE Range = CONTAINING_RECORD(Entry, DXGMMS2_VIDMM_RANGE, OwnerEntry);
+
+        if (Range->OwnerCookie == OwnerCookie && Range->SegmentIndex == SegmentIndex &&
+            (Lowest == NULL || Range->Offset < Lowest->Offset))
+        {
+            Lowest = Range;
+        }
+    }
+    return Lowest;
+}
+
+static VOID
+Dxgmms2VidMmUnlinkGap(
+    _Inout_ PDXGMMS2_VIDMM_SEGMENT Segment,
+    _Inout_ PDXGMMS2_VIDMM_GAP Gap)
+{
+    if (!Gap->Linked)
+        return;
+    ASSERT(Gap->Class < DXGMMS2_VIDMM_GAP_CLASSES);
+    RtlRbRemoveNode(&Segment->GapTrees[Gap->Class], &Gap->TreeNode);
+    Gap->Linked = FALSE;
+}
+
+static VOID
+Dxgmms2VidMmSetGap(
+    _Inout_ PDXGMMS2_VIDMM_SEGMENT Segment,
+    _Inout_ PDXGMMS2_VIDMM_GAP Gap,
+    _In_ ULONGLONG Start,
+    _In_ ULONGLONG End)
+{
+    PRTL_BALANCED_NODE Node;
+    PRTL_BALANCED_NODE Parent = NULL;
+    BOOLEAN Right = FALSE;
+
+    ASSERT(Start <= End);
+    Dxgmms2VidMmUnlinkGap(Segment, Gap);
+    Gap->Start = Start;
+    Gap->End = End;
+    if (Start == End)
+        return;
+
+    Gap->Class = (ULONG)RtlFindMostSignificantBit(End - Start);
+    ASSERT(Gap->Class < DXGMMS2_VIDMM_GAP_CLASSES);
+    Node = Segment->GapTrees[Gap->Class].Root;
+    while (Node != NULL)
+    {
+        PDXGMMS2_VIDMM_GAP Existing = CONTAINING_RECORD(Node, DXGMMS2_VIDMM_GAP, TreeNode);
+
+        ASSERT(Existing->End <= Start || End <= Existing->Start);
+        Parent = Node;
+        Right = Existing->Start < Start;
+        Node = Right ? Node->Right : Node->Left;
+    }
+    RtlRbInsertNodeEx(&Segment->GapTrees[Gap->Class], Parent, Right, &Gap->TreeNode);
+    Gap->Linked = TRUE;
+}
+
+static VOID
+Dxgmms2VidMmJoinGap(
+    _Inout_ PDXGMMS2_VIDMM_SEGMENT Segment,
+    _In_ PLIST_ENTRY Before,
+    _In_ PLIST_ENTRY After)
+{
+    PDXGMMS2_VIDMM_GAP Gap = &Segment->LowestGap;
+    ULONGLONG Start = 0;
+    ULONGLONG End = Dxgmms2VidMmPlacementLimit(Segment);
+
+    ASSERT(Before->Flink == After);
+    ASSERT(After->Blink == Before);
+    if (Before != &Segment->RangeList)
+    {
+        PDXGMMS2_VIDMM_RANGE Range = CONTAINING_RECORD(Before, DXGMMS2_VIDMM_RANGE, Entry);
+
+        ASSERT(Range->Offset <= MAXULONGLONG - Range->AlignedSize);
+        Start = Range->Offset + Range->AlignedSize;
+        Gap = &Range->Gap;
+    }
+    if (After != &Segment->RangeList)
+        End = CONTAINING_RECORD(After, DXGMMS2_VIDMM_RANGE, Entry)->Offset;
+    Dxgmms2VidMmSetGap(Segment, Gap, Start, End);
+}
+
+static VOID
+Dxgmms2VidMmLinkRange(
+    _Inout_ PDXGMMS2_VIDMM_CORE Core,
+    _Inout_ PDXGMMS2_VIDMM_SEGMENT Segment,
+    _In_ PLIST_ENTRY InsertBefore,
+    _Inout_ PDXGMMS2_VIDMM_RANGE Range)
+{
+    ASSERT(Range->OwnerCookie != 0);
+    ASSERT(Range->AlignedSize != 0);
+    ASSERT(!Range->Gap.Linked);
+    ASSERT(Segment == &Core->Segments[Range->SegmentIndex]);
+
+    InsertTailList(InsertBefore, &Range->Entry);
+    InsertTailList(Dxgmms2VidMmOwnerBucket(Core, Range->OwnerCookie), &Range->OwnerEntry);
+    Dxgmms2VidMmJoinGap(Segment, Range->Entry.Blink, &Range->Entry);
+    Dxgmms2VidMmJoinGap(Segment, &Range->Entry, Range->Entry.Flink);
+}
+
+static VOID
+Dxgmms2VidMmUnlinkRange(
+    _Inout_ PDXGMMS2_VIDMM_SEGMENT Segment,
+    _Inout_ PDXGMMS2_VIDMM_RANGE Range)
+{
+    PLIST_ENTRY Before = Range->Entry.Blink;
+    PLIST_ENTRY After = Range->Entry.Flink;
+
+    Dxgmms2VidMmUnlinkGap(Segment, &Range->Gap);
+    RemoveEntryList(&Range->OwnerEntry);
+    RemoveEntryList(&Range->Entry);
+    Dxgmms2VidMmJoinGap(Segment, Before, After);
+}
+
+static PDXGMMS2_VIDMM_GAP
+Dxgmms2VidMmFirstGap(
+    _In_ PDXGMMS2_VIDMM_SEGMENT Segment,
+    _In_ ULONG Class)
+{
+    PRTL_BALANCED_NODE Node = Segment->GapTrees[Class].Root;
+
+    if (Node == NULL)
+        return NULL;
+    while (Node->Left != NULL)
+        Node = Node->Left;
+    return CONTAINING_RECORD(Node, DXGMMS2_VIDMM_GAP, TreeNode);
+}
+
+static PDXGMMS2_VIDMM_GAP
+Dxgmms2VidMmNextGap(
+    _In_ PDXGMMS2_VIDMM_GAP Gap)
+{
+    PRTL_BALANCED_NODE Node = &Gap->TreeNode;
+    PRTL_BALANCED_NODE Child;
+    PDXGMMS2_VIDMM_GAP Next;
+
+    ASSERT(Gap->Linked);
+    if (Node->Right != NULL)
+    {
+        Node = Node->Right;
+        while (Node->Left != NULL)
+            Node = Node->Left;
+    }
+    else
+    {
+        do
+        {
+            Child = Node;
+            Node = RTL_BALANCED_NODE_GET_PARENT_POINTER(Node);
+        } while (Node != NULL && Node->Right == Child);
+        if (Node == NULL)
+            return NULL;
+    }
+    Next = CONTAINING_RECORD(Node, DXGMMS2_VIDMM_GAP, TreeNode);
+    ASSERT(Next->Linked);
+    ASSERT(Next->Start >= Gap->End);
+    return Next;
+}
+
+static PDXGMMS2_VIDMM_GAP
+Dxgmms2VidMmFindLowestFit(
+    _In_ PDXGMMS2_VIDMM_SEGMENT Segment,
+    _In_ ULONGLONG AlignedSize,
+    _In_ ULONGLONG Alignment,
+    _Out_ PULONGLONG OutOffset)
+{
+    PDXGMMS2_VIDMM_GAP Lowest = NULL;
+    ULONGLONG Aligned;
+    ULONG Class;
+
+    *OutOffset = 0;
+    ASSERT(AlignedSize != 0);
+    for (Class = (ULONG)RtlFindMostSignificantBit(AlignedSize); Class < DXGMMS2_VIDMM_GAP_CLASSES; ++Class)
+    {
+        PDXGMMS2_VIDMM_GAP Gap = Dxgmms2VidMmFirstGap(Segment, Class);
+
+        while (Gap != NULL && (Lowest == NULL || Gap->Start < Lowest->Start))
+        {
+            if (Dxgmms2VidMmAlignUp(Gap->Start, Alignment, &Aligned) &&
+                Aligned <= Gap->End && AlignedSize <= Gap->End - Aligned)
+            {
+                Lowest = Gap;
+                *OutOffset = Aligned;
+                break;
+            }
+            Gap = Dxgmms2VidMmNextGap(Gap);
+        }
+    }
+    return Lowest;
+}
+
 VOID
 Dxgmms2VidMmCoreInitialize(
     _Out_ PDXGMMS2_VIDMM_CORE Core,
@@ -103,6 +314,8 @@ Dxgmms2VidMmCoreInitialize(
 
     RtlZeroMemory(Core, sizeof(*Core));
     InitializeListHead(&Core->FreeRangeList);
+    for (Index = 0; Index < DXGMMS2_VIDMM_OWNER_BUCKETS; ++Index)
+        InitializeListHead(&Core->OwnerBuckets[Index]);
     Core->RangePool = RangePool;
     Core->RangePoolCount = PoolCount;
     if (RangePool == NULL)
@@ -157,9 +370,9 @@ Dxgmms2VidMmCoreStop(
 
         while (!IsListEmpty(&Segment->RangeList))
         {
-            PLIST_ENTRY Entry = RemoveHeadList(&Segment->RangeList);
-            PDXGMMS2_VIDMM_RANGE Range = CONTAINING_RECORD(Entry, DXGMMS2_VIDMM_RANGE, Entry);
+            PDXGMMS2_VIDMM_RANGE Range = CONTAINING_RECORD(Segment->RangeList.Flink, DXGMMS2_VIDMM_RANGE, Entry);
 
+            Dxgmms2VidMmUnlinkRange(Segment, Range);
             Dxgmms2VidMmReleaseRange(Core, Range);
         }
         Segment->UsedSize = 0;
@@ -197,6 +410,8 @@ Dxgmms2VidMmCoreSetSegment(
     Segment->UsedSize = 0;
     Segment->BumpOffset = 0;
     Segment->Valid = TRUE;
+    ASSERT(IsListEmpty(&Segment->RangeList));
+    Dxgmms2VidMmJoinGap(Segment, &Segment->RangeList, &Segment->RangeList);
     return STATUS_SUCCESS;
 }
 
@@ -215,12 +430,11 @@ Dxgmms2VidMmCoreReserve(
 {
     PDXGMMS2_VIDMM_SEGMENT Segment;
     PDXGMMS2_VIDMM_RANGE Range;
-    PLIST_ENTRY Entry;
+    PDXGMMS2_VIDMM_GAP Gap;
+    PLIST_ENTRY InsertBefore;
     ULONGLONG Limit;
     ULONGLONG AlignedSize;
-    ULONGLONG Candidate = 0;
-    ULONGLONG Aligned;
-    BOOLEAN Found = FALSE;
+    ULONGLONG Candidate;
 
     *OutOffset = 0;
     Segment = Dxgmms2VidMmSegment(Core, SegmentIndex);
@@ -236,36 +450,11 @@ Dxgmms2VidMmCoreReserve(
         return STATUS_NO_MEMORY;
     if (Segment->UsedSize > Limit || AlignedSize > Limit - Segment->UsedSize)
         return STATUS_NO_MEMORY;
-    for (Entry = Segment->RangeList.Flink; Entry != &Segment->RangeList; Entry = Entry->Flink)
-    {
-        PDXGMMS2_VIDMM_RANGE Existing = CONTAINING_RECORD(Entry, DXGMMS2_VIDMM_RANGE, Entry);
-
-        if (!Dxgmms2VidMmAlignUp(Candidate, Info->Alignment, &Aligned))
-            return STATUS_INTEGER_OVERFLOW;
-        if (Aligned <= Existing->Offset && AlignedSize <= Existing->Offset - Aligned)
-        {
-            Candidate = Aligned;
-            Found = TRUE;
-            break;
-        }
-        if (Existing->Offset > Limit || Existing->AlignedSize > Limit - Existing->Offset)
-            return STATUS_DATA_ERROR;
-        if (Existing->Offset + Existing->AlignedSize > Candidate)
-            Candidate = Existing->Offset + Existing->AlignedSize;
-    }
-
-    if (!Found)
-    {
-        if (Dxgmms2VidMmAlignUp(Candidate, Info->Alignment, &Aligned) &&
-            Aligned <= Limit && AlignedSize <= Limit - Aligned)
-        {
-            Candidate = Aligned;
-            Found = TRUE;
-        }
-    }
-
-    if (!Found)
+    Gap = Dxgmms2VidMmFindLowestFit(Segment, AlignedSize, Info->Alignment, &Candidate);
+    if (Gap == NULL)
         return STATUS_NO_MEMORY;
+    ASSERT(Candidate <= Limit && AlignedSize <= Limit - Candidate);
+    InsertBefore = (Gap == &Segment->LowestGap) ? Segment->RangeList.Flink : CONTAINING_RECORD(Gap, DXGMMS2_VIDMM_RANGE, Gap)->Entry.Flink;
     if (Candidate + AlignedSize > Segment->BumpOffset)
         Segment->BumpOffset = Candidate + AlignedSize;
 
@@ -285,25 +474,7 @@ Dxgmms2VidMmCoreReserve(
     Range->Priority = Info->Priority;
     Range->Flags = Info->Flags;
 
-    /* Keep the list sorted; append is the common case so scan from the tail. */
-    {
-        /* No predecessor means the new lowest range goes before the first
-         * entry. Appending it at the sentinel would hide it from first-fit
-         * and allow the next request to overlap the live allocation. */
-        PLIST_ENTRY InsertBefore = Segment->RangeList.Flink;
-
-        for (Entry = Segment->RangeList.Blink; Entry != &Segment->RangeList; Entry = Entry->Blink)
-        {
-            PDXGMMS2_VIDMM_RANGE Existing = CONTAINING_RECORD(Entry, DXGMMS2_VIDMM_RANGE, Entry);
-
-            if (Existing->Offset <= Candidate)
-            {
-                InsertBefore = Entry->Flink;
-                break;
-            }
-        }
-        InsertTailList(InsertBefore, &Range->Entry);
-    }
+    Dxgmms2VidMmLinkRange(Core, Segment, InsertBefore, Range);
 
     Segment->UsedSize += AlignedSize;
     Segment->RangeCount++;
@@ -371,7 +542,7 @@ Dxgmms2VidMmCoreReserveFixed(
     Range->SegmentIndex = SegmentIndex;
     Range->Priority = Info->Priority;
     Range->Flags = Info->Flags;
-    InsertTailList(InsertBefore, &Range->Entry);
+    Dxgmms2VidMmLinkRange(Core, Segment, InsertBefore, Range);
 
     if (Segment->BumpOffset < End)
         Segment->BumpOffset = End;
@@ -388,26 +559,21 @@ Dxgmms2VidMmCoreRelease(
     _In_ ULONGLONG OwnerCookie)
 {
     PDXGMMS2_VIDMM_SEGMENT Segment;
-    PLIST_ENTRY Entry;
+    PDXGMMS2_VIDMM_RANGE Range;
 
     Segment = Dxgmms2VidMmSegment(Core, SegmentIndex);
     if (Segment == NULL || OwnerCookie == 0)
         return STATUS_INVALID_PARAMETER;
-    for (Entry = Segment->RangeList.Flink; Entry != &Segment->RangeList; Entry = Entry->Flink)
-    {
-        PDXGMMS2_VIDMM_RANGE Range = CONTAINING_RECORD(Entry, DXGMMS2_VIDMM_RANGE, Entry);
-
-        if (Range->OwnerCookie != OwnerCookie)
-            continue;
-        RemoveEntryList(&Range->Entry);
-        ASSERT(Segment->UsedSize >= Range->AlignedSize);
-        Segment->UsedSize -= Range->AlignedSize;
-        Segment->RangeCount--;
-        Core->LiveRangeCount--;
-        Dxgmms2VidMmReleaseRange(Core, Range);
-        return STATUS_SUCCESS;
-    }
-    return STATUS_NOT_FOUND;
+    Range = Dxgmms2VidMmFindOwner(Core, SegmentIndex, OwnerCookie);
+    if (Range == NULL)
+        return STATUS_NOT_FOUND;
+    Dxgmms2VidMmUnlinkRange(Segment, Range);
+    ASSERT(Segment->UsedSize >= Range->AlignedSize);
+    Segment->UsedSize -= Range->AlignedSize;
+    Segment->RangeCount--;
+    Core->LiveRangeCount--;
+    Dxgmms2VidMmReleaseRange(Core, Range);
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -419,22 +585,17 @@ Dxgmms2VidMmCoreSetRangeState(
     _In_ ULONG Flags)
 {
     PDXGMMS2_VIDMM_SEGMENT Segment;
-    PLIST_ENTRY Entry;
+    PDXGMMS2_VIDMM_RANGE Range;
 
     Segment = Dxgmms2VidMmSegment(Core, SegmentIndex);
     if (Segment == NULL || OwnerCookie == 0)
         return STATUS_INVALID_PARAMETER;
-    for (Entry = Segment->RangeList.Flink; Entry != &Segment->RangeList; Entry = Entry->Flink)
-    {
-        PDXGMMS2_VIDMM_RANGE Range = CONTAINING_RECORD(Entry, DXGMMS2_VIDMM_RANGE, Entry);
-
-        if (Range->OwnerCookie != OwnerCookie)
-            continue;
-        Range->Priority = Priority;
-        Range->Flags = Flags;
-        return STATUS_SUCCESS;
-    }
-    return STATUS_NOT_FOUND;
+    Range = Dxgmms2VidMmFindOwner(Core, SegmentIndex, OwnerCookie);
+    if (Range == NULL)
+        return STATUS_NOT_FOUND;
+    Range->Priority = Priority;
+    Range->Flags = Flags;
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -613,7 +774,7 @@ Dxgmms2VidMmCoreRelocate(
     _Out_ PULONGLONG OutOffset)
 {
     PDXGMMS2_VIDMM_SEGMENT Segment = Dxgmms2VidMmSegment(Core, SegmentIndex);
-    PDXGMMS2_VIDMM_RANGE Range = NULL;
+    PDXGMMS2_VIDMM_RANGE Range;
     PLIST_ENTRY Entry;
     PLIST_ENTRY InsertBefore;
     ULONGLONG Limit;
@@ -624,14 +785,7 @@ Dxgmms2VidMmCoreRelocate(
     *OutOffset = 0;
     if (Segment == NULL || OwnerCookie == 0 || AvoidOffset > MAXULONGLONG - AvoidSize)
         return STATUS_INVALID_PARAMETER;
-    for (Entry = Segment->RangeList.Flink; Entry != &Segment->RangeList; Entry = Entry->Flink)
-    {
-        if (CONTAINING_RECORD(Entry, DXGMMS2_VIDMM_RANGE, Entry)->OwnerCookie == OwnerCookie)
-        {
-            Range = CONTAINING_RECORD(Entry, DXGMMS2_VIDMM_RANGE, Entry);
-            break;
-        }
-    }
+    Range = Dxgmms2VidMmFindOwner(Core, SegmentIndex, OwnerCookie);
     if (Range == NULL)
         return STATUS_NOT_FOUND;
 
@@ -656,7 +810,7 @@ Dxgmms2VidMmCoreRelocate(
     if (!Found)
         return STATUS_NO_MEMORY;
 
-    RemoveEntryList(&Range->Entry);
+    Dxgmms2VidMmUnlinkRange(Segment, Range);
     Range->Offset = Candidate;
     InsertBefore = Segment->RangeList.Flink;
     for (Entry = Segment->RangeList.Blink; Entry != &Segment->RangeList; Entry = Entry->Blink)
@@ -667,7 +821,7 @@ Dxgmms2VidMmCoreRelocate(
             break;
         }
     }
-    InsertTailList(InsertBefore, &Range->Entry);
+    Dxgmms2VidMmLinkRange(Core, Segment, InsertBefore, Range);
     if (Candidate + Range->AlignedSize > Segment->BumpOffset)
         Segment->BumpOffset = Candidate + Range->AlignedSize;
     *OutOffset = Candidate;
@@ -691,9 +845,9 @@ Dxgmms2VidMmCoreReleaseAll(
 
         while (Count < Capacity && !IsListEmpty(&Segment->RangeList))
         {
-            PLIST_ENTRY Entry = RemoveHeadList(&Segment->RangeList);
-            PDXGMMS2_VIDMM_RANGE Range = CONTAINING_RECORD(Entry, DXGMMS2_VIDMM_RANGE, Entry);
+            PDXGMMS2_VIDMM_RANGE Range = CONTAINING_RECORD(Segment->RangeList.Flink, DXGMMS2_VIDMM_RANGE, Entry);
 
+            Dxgmms2VidMmUnlinkRange(Segment, Range);
             OwnerCookies[Count++] = Range->OwnerCookie;
             ASSERT(Segment->UsedSize >= Range->AlignedSize);
             Segment->UsedSize -= Range->AlignedSize;

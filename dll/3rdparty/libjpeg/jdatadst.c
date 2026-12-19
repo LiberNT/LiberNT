@@ -128,7 +128,7 @@ empty_mem_output_buffer (j_compress_ptr cinfo)
   /* Try to allocate new buffer with double size */
   nextsize = dest->bufsize * 2;
   nextbuffer = (JOCTET *) malloc(nextsize);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!nextbuffer)
       abort();
 #endif

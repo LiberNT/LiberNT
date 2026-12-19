@@ -33,7 +33,7 @@
 #define IDS_INCORRECTPASSWORD       303
 #define IDS_CAPSLOCKON      304
 #define IDS_CAPSLOCKONTITLE 305
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define IDS_CMDLINE_USERNAME        310
 #define IDS_CMDLINE_EXISTING        311
 #define IDS_CMDLINE_PASSWORD        312

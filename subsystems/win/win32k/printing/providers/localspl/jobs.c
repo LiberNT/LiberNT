@@ -512,6 +512,8 @@ LocalAddJob(HANDLE hPrinter, DWORD Level, PBYTE pData, DWORD cbBuf, PDWORD pcbNe
     CopyMemory(pData, &AddJobInfo1, sizeof(ADDJOB_INFO_1W));
     GetJobFilePath(L"SPL", AddJobInfo1.JobId, AddJobInfo1.Path);
 
+    NotifyChange(PRINTER_CHANGE_ADD_JOB | PRINTER_CHANGE_SET_PRINTER, pPrinterHandle->pPrinter, NOTIFY_JOB_COUNT, pPrinterHandle->pJob, NOTIFY_ALL_FIELDS);
+
 Cleanup:
     SetLastError(dwErrorCode);
     return (dwErrorCode == ERROR_SUCCESS);
@@ -796,7 +798,7 @@ Cleanup:
 }
 
 static DWORD
-_LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_INFO_1W pJobInfo)
+_LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_INFO_1W pJobInfo, PDWORD pdwFields)
 {
     DWORD dwErrorCode;
 
@@ -817,6 +819,7 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_DATATYPE);
     }
 
     // Check if the document name has changed. An empty string is permitted here!
@@ -829,6 +832,7 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_DOCUMENT);
     }
 
     // Check if the status message has changed. An empty string is permitted here!
@@ -841,6 +845,7 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_STATUS_STRING);
     }
 
     // Check if the user name has changed. An empty string is permitted here!
@@ -855,6 +860,7 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_USER_NAME);
     }
 
     // Check if the priority has changed.
@@ -862,6 +868,7 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
     {
         // Set the new priority.
         pJob->dwPriority = pJobInfo->Priority;
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_PRIORITY) | NOTIFY_FIELD(JOB_NOTIFY_FIELD_POSITION);
 
         // Remove and reinsert the job in the Printer's Job List.
         // The Compare function will be used to find the right position now considering the new priority.
@@ -887,6 +894,8 @@ _LocalSetJobLevel1(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
 
         if (pJobInfo->Status & JOB_STATUS_PAPEROUT)
             pJob->dwStatus |= JOB_STATUS_PAPEROUT;
+
+        *pdwFields |= NOTIFY_JOB_STATUS;
     }
 
     dwErrorCode = ERROR_SUCCESS;
@@ -896,7 +905,7 @@ Cleanup:
 }
 
 static DWORD
-_LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_INFO_2W pJobInfo)
+_LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_INFO_2W pJobInfo, PDWORD pdwFields)
 {
     DWORD dwErrorCode;
     PLOCAL_PRINT_PROCESSOR pPrintProcessor;
@@ -925,6 +934,7 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_DATATYPE);
     }
 
     // Check if the document name has changed. An empty string is permitted here!
@@ -937,6 +947,7 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_DOCUMENT);
     }
 
     // Check if the notify name has changed. An empty string is permitted here!
@@ -951,6 +962,7 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_NOTIFY_NAME);
     }
 
     // Check if the Print Processor Parameters have changed. An empty string is permitted here!
@@ -963,6 +975,7 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_PARAMETERS);
     }
 
     // Check if the Status Message has changed. An empty string is permitted here!
@@ -975,6 +988,7 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_STATUS_STRING);
     }
 
     // Check if the user name has changed. An empty string is permitted here!
@@ -989,6 +1003,7 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
             ERR("ReallocSplStr failed, last error is %lu!\n", GetLastError());
             goto Cleanup;
         }
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_USER_NAME);
     }
 
     // Check if the priority has changed.
@@ -996,6 +1011,7 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
     {
         // Set the new priority.
         pJob->dwPriority = pJobInfo->Priority;
+        *pdwFields |= NOTIFY_FIELD(JOB_NOTIFY_FIELD_PRIORITY) | NOTIFY_FIELD(JOB_NOTIFY_FIELD_POSITION);
 
         // Remove and reinsert the job in the Printer's Job List.
         // The Compare function will be used to find the right position now considering the new priority.
@@ -1021,6 +1037,8 @@ _LocalSetJobLevel2(PLOCAL_PRINTER_HANDLE pPrinterHandle, PLOCAL_JOB pJob, PJOB_I
 
         if (pJobInfo->Status & JOB_STATUS_PAPEROUT)
             pJob->dwStatus |= JOB_STATUS_PAPEROUT;
+
+        *pdwFields |= NOTIFY_JOB_STATUS;
     }
 
     dwErrorCode = ERROR_SUCCESS;
@@ -1035,6 +1053,7 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
     BOOL bJobReferenced = FALSE;
     BOOL bLockHeld = FALSE;
     DWORD dwErrorCode = ERROR_SUCCESS;
+    DWORD dwFields = 0;
     PLOCAL_HANDLE pHandle;
     PLOCAL_JOB pJob = NULL;
     PLOCAL_PRINTER_HANDLE pPrinterHandle;
@@ -1069,12 +1088,15 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
 
     // Set new job information if a valid level was given.
     if (Level == 1)
-        dwErrorCode = _LocalSetJobLevel1(pPrinterHandle, pJob, (PJOB_INFO_1W)pJobInfo);
+        dwErrorCode = _LocalSetJobLevel1(pPrinterHandle, pJob, (PJOB_INFO_1W)pJobInfo, &dwFields);
     else if (Level == 2)
-        dwErrorCode = _LocalSetJobLevel2(pPrinterHandle, pJob, (PJOB_INFO_2W)pJobInfo);
+        dwErrorCode = _LocalSetJobLevel2(pPrinterHandle, pJob, (PJOB_INFO_2W)pJobInfo, &dwFields);
 
     if (dwErrorCode != ERROR_SUCCESS)
         goto Cleanup;
+
+    if (Level == 1 || Level == 2)
+        NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, dwFields);
 
     // If we do spooled printing, the job information is written down into a shadow file.
     if (!(pPrinterHandle->pPrinter->dwAttributes & PRINTER_ATTRIBUTE_DIRECT))
@@ -1100,16 +1122,25 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
         else if (Command == JOB_CONTROL_CANCEL || Command == JOB_CONTROL_DELETE)
         {
             HANDLE hPrintProcessor;
+            LONG lDeleteRequested;
+            LONG lPreviousStatus;
 
             /* JOB_CONTROL_CANCEL is the legacy completion-like cancellation
              * command and is reported with JOB_STATUS_PRINTED by Windows.
              * JOB_CONTROL_DELETE is the deleting form.  In either case, signal
              * an active print processor so the copy loop unwinds. */
             if (Command == JOB_CONTROL_CANCEL)
-                InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PRINTED);
+                lPreviousStatus = InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PRINTED);
             else
-                InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETED);
-            InterlockedOr(&pJob->dwDeleteRequested, 1);
+                lPreviousStatus = InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETED);
+            lDeleteRequested = InterlockedOr(&pJob->dwDeleteRequested, 1);
+
+            if (!lDeleteRequested ||
+                (Command == JOB_CONTROL_CANCEL && !(lPreviousStatus & JOB_STATUS_PRINTED)) ||
+                (Command == JOB_CONTROL_DELETE && !(lPreviousStatus & JOB_STATUS_DELETED)))
+            {
+                NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
+            }
 
             hPrintProcessor = pJob->hPrintProcessor;
             if (hPrintProcessor)
@@ -1118,11 +1149,18 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
         else if (Command == JOB_CONTROL_PAUSE || Command == JOB_CONTROL_RESUME)
         {
             HANDLE hPrintProcessor;
+            LONG lPreviousStatus;
 
             if (Command == JOB_CONTROL_PAUSE)
-                InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAUSED);
+                lPreviousStatus = InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PAUSED);
             else
-                InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PAUSED);
+                lPreviousStatus = InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_PAUSED);
+
+            if ((Command == JOB_CONTROL_PAUSE && !(lPreviousStatus & JOB_STATUS_PAUSED)) ||
+                (Command == JOB_CONTROL_RESUME && (lPreviousStatus & JOB_STATUS_PAUSED)))
+            {
+                NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
+            }
 
             hPrintProcessor = pJob->hPrintProcessor;
             if (hPrintProcessor)
@@ -1280,6 +1318,8 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
 
     wcscpy(wcsrchr(wszFullPath, L'.'), L".SHD");
     WriteJobShadowFile(wszFullPath, pJob);
+
+    NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
 
     // The printing thread owns this reference until its procedure exits.
     ReferenceJob(pJob);
@@ -1703,6 +1743,8 @@ RemoveJob(PLOCAL_JOB pJob)
 
     if (bRemoved)
     {
+        InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETED);
+        NotifyChange(PRINTER_CHANGE_DELETE_JOB | PRINTER_CHANGE_SET_PRINTER, pJob->pPrinter, NOTIFY_JOB_COUNT, pJob, NOTIFY_JOB_STATUS);
         _DeleteJobFiles(dwJobID);
         ReleaseJob(pJob);
     }

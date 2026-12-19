@@ -303,6 +303,14 @@ BEGIN
     IDS_OOBE_APPS_SPACE "所选组件大约需要 %lu MB。驱动器 C: 有 %I64u MB 可用空间。"
     IDS_OOBE_APPS_NOSPACE "可用空间不足，无法安装所选组件"
     IDS_OOBE_APPS_NOSPACE_TEXT "它们大约需要 %lu MB，而驱动器 C: 有 %I64u MB 可用空间。请取消勾选部分组件以继续。若要稍后安装，请在命令提示符中使用 lntexpandstorage 扩展驱动器 C:，然后运行 %%SystemRoot%%\\system32\\oobe\\oobe.exe /components。"
+    IDS_OOBE_NO_SOFTGPU "未选择软件图形驱动程序"
+    IDS_OOBE_NO_SOFTGPU_TEXT "如果此电脑或虚拟机没有自己的图形驱动程序，使用 Direct3D 12、Vulkan 或新版 OpenGL 的程序将无法运行。\n\n若要稍后安装，请运行 %SystemRoot%\\system32\\oobe\\oobe.exe /components。\n\n是否不安装并继续？"
+    IDS_LICENSE_CAPTION "许可条款"
+    IDS_LICENSE_INTRO "%s 依据其发布者的许可条款安装。请在继续之前阅读。"
+    IDS_LICENSE_CONFIRM "我拥有 Windows 许可证并接受这些条款"
+    IDS_LICENSE_ACCEPT "接受"
+    IDS_LICENSE_DECLINE "不接受"
+    IDS_OOBE_APP_SUBSTITUTED "未安装 %s，已改为安装 %s。"
 END
 
 /* Progress Strings */
@@ -337,7 +345,6 @@ BEGIN
     IDS_REG_DONE "完成"
     IDS_REG_REGHIVEUPDATE "正在更新注册表配置单元"
     IDS_REG_IMPORTFILE "正在导入 %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "正在更新注册表中的显示设置"
     IDS_REG_LOCALESETTINGSUPDATE "正在更新区域设置"
     IDS_REG_ADDKBLAYOUTS "正在添加键盘布局"
     IDS_REG_KEYBOARDSETTINGSUPDATE "正在更新键盘布局设置"

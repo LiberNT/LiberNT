@@ -63,6 +63,10 @@
 
 #define TAG_IO_INTERRUPT        'nioI'
 
+#define TAG_IO_DIRECTORY_PATTERN 'iDoI'
+
+#define TAG_IO_EA_NAME_LIST     'aEoI'
+
 #define TAG_MDL                 ' LDM'
 
 #define TAG_IO_DEVNODE          'donD'
@@ -126,6 +130,7 @@
 
 #define TAG_PS_PROCESS_PARAMETERS 'pPsP'
 #define TAG_PS_HANDLE_LIST      'lHsP'
+#define TAG_PS_IMAGE_NAME       'mIsP'
 
 #define TAG_PS_API_SET          'sApP'
 

@@ -22,6 +22,7 @@ typedef struct { int Unused; } MI_CONTROL_AREA, *PMI_CONTROL_AREA;
 #define TRUE 1
 #define PASSIVE_LEVEL 0
 #define APC_LEVEL 1
+#define PAGE_EXECUTE_READ 0x20
 #define STATUS_SUCCESS ((NTSTATUS)0)
 #define STATUS_NO_MEMORY ((NTSTATUS)0xC0000017)
 #define STATUS_INVALID_IMAGE_FORMAT ((NTSTATUS)0xC000007B)
@@ -37,9 +38,10 @@ static int Shortage, CreateCalls, WaitCalls;
 static KIRQL KeGetCurrentIrql(void) { return PASSIVE_LEVEL; }
 
 static NTSTATUS
-MiCreateImageControlArea(PFILE_OBJECT FileObject, BOOLEAN SystemDll, PMI_CONTROL_AREA *ControlOut)
+MiCreateImageControlArea(PFILE_OBJECT FileObject, ULONG SectionPageProtection, BOOLEAN SystemDll, PMI_CONTROL_AREA *ControlOut)
 {
     assert(FileObject == &File);
+    assert(SectionPageProtection == PAGE_EXECUTE_READ);
     assert(SystemDll == ExpectedSystemDll);
     CreateCalls++;
     *ControlOut = NULL;
@@ -70,7 +72,7 @@ Create(int Failures, BOOLEAN SystemDll, NTSTATUS Status, PMI_CONTROL_AREA *Contr
     Failure = Status;
     ExpectedSystemDll = SystemDll;
     CreateCalls = WaitCalls = 0;
-    return MiCreateImageControlAreaWaiting(&File, SystemDll, ControlOut);
+    return MiCreateImageControlAreaWaiting(&File, PAGE_EXECUTE_READ, SystemDll, ControlOut);
 }
 
 int

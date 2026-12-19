@@ -31,7 +31,7 @@ STRINGTABLE
     13 "periferica di rete per la funzionalità mancante"
     14 "funzionalità da:"
     15 "selezionare la cartella che contiene %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "Pacchetto di installazione di LiberNT"
     35 "LiberNT Installer Patch"
     36 "Installa" //FIXME: add accel

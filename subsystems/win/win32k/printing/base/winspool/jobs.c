@@ -531,15 +531,22 @@ SetJobW(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Command
         goto Cleanup;
     }
 
-    /* MS-RPRN: the job container is optional and is only marshalled when job
-     * information is given. Sending Level 0 with no info would not marshall at
-     * all (the union has no arm for it), so pass NULL instead. */
-    if (pJobInfo)
+    if (Level > 4)
     {
-        // pJobContainer->JobInfo is a union of pointers, so we can just set any element to our BYTE pointer.
-        JobContainer.Level = Level;
-        JobContainer.JobInfo.Level1 = (WINSPOOL_JOB_INFO_1*)pJobInfo;
+        dwErrorCode = ERROR_INVALID_LEVEL;
+        goto Cleanup;
     }
+
+    // Only level 0 carries no job information.
+    if (Level != 0 && !pJobInfo)
+    {
+        dwErrorCode = ERROR_INVALID_PARAMETER;
+        goto Cleanup;
+    }
+
+    // pJobContainer->JobInfo is a union of pointers, so we can just set any element to our BYTE pointer.
+    JobContainer.Level = Level;
+    JobContainer.JobInfo.Level1 = (WINSPOOL_JOB_INFO_1*)pJobInfo;
 
     // Do the RPC call
     RpcTryExcept

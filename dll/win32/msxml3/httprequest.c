@@ -42,7 +42,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(msxml);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define IServerXMLHTTPRequest IServerXMLHTTPRequest2
 #define IServerXMLHTTPRequestVtbl IServerXMLHTTPRequest2Vtbl
 #define ERROR_WINHTTP_CANNOT_CALL_BEFORE_OPEN 12100
@@ -103,12 +103,12 @@ typedef struct
 
     /* IObjectSafety */
     DWORD safeopt;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     MSXML_VERSION version;
 #endif
 } httprequest;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define XHR_E_NOT_OPENED   ((HRESULT)0xc00c023e)
 #define XHR_E_NO_DATA      ((HRESULT)0xc00c023f)
 #define XHR_E_ALREADY_SENT ((HRESULT)0xc00c0240)
@@ -123,7 +123,7 @@ typedef struct
 {
     httprequest req;
     IServerXMLHTTPRequest IServerXMLHTTPRequest_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DispatchEx dispex;
     SXH_PROXY_SETTING proxy_setting;
     BSTR proxy_server;
@@ -585,7 +585,7 @@ static void add_response_header(httprequest *This, const WCHAR *data, int len)
     TRACE("got header %s:%s\n", debugstr_w(header), debugstr_w(value));
 
     entry = malloc(sizeof(*entry));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!entry)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1007,7 +1007,7 @@ static HRESULT httprequest_setRequestHeader(httprequest *This, BSTR header, BSTR
     struct httpheader *entry;
 
     if (!header || !*header) return E_INVALIDARG;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->state == READYSTATE_UNINITIALIZED) return httprequest_state_error(This, XHR_E_NOT_OPENED, E_FAIL);
 #endif
     if (This->state != READYSTATE_LOADING) return E_FAIL;
@@ -1097,7 +1097,7 @@ static HRESULT httprequest_send(httprequest *This, VARIANT body)
     BindStatusCallback *bsc = NULL;
     HRESULT hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->state == READYSTATE_UNINITIALIZED) return httprequest_state_error(This, XHR_E_NOT_OPENED, E_FAIL);
     if (This->state == READYSTATE_COMPLETE) return httprequest_state_error(This, XHR_E_ALREADY_SENT, E_FAIL);
 #endif
@@ -1126,7 +1126,7 @@ static HRESULT httprequest_get_status(httprequest *This, LONG *status)
 
     *status = This->status;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return This->state == READYSTATE_COMPLETE ? S_OK : httprequest_state_error(This, XHR_E_NO_DATA, E_FAIL);
 #else
     return This->state == READYSTATE_COMPLETE ? S_OK : E_FAIL;
@@ -1136,7 +1136,7 @@ static HRESULT httprequest_get_status(httprequest *This, LONG *status)
 static HRESULT httprequest_get_statusText(httprequest *This, BSTR *status)
 {
     if (!status) return E_POINTER;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->state != READYSTATE_COMPLETE) return httprequest_state_error(This, XHR_E_NO_DATA, E_FAIL);
 #endif
     if (This->state != READYSTATE_COMPLETE) return E_FAIL;
@@ -1283,7 +1283,7 @@ static HRESULT httprequest_get_responseBody(httprequest *This, VARIANT *body)
     if (!body) return E_INVALIDARG;
     V_VT(body) = VT_EMPTY;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->state != READYSTATE_COMPLETE) return httprequest_state_error(This, XHR_E_NO_DATA, E_PENDING);
 #endif
     if (This->state != READYSTATE_COMPLETE) return E_PENDING;
@@ -1337,7 +1337,7 @@ static HRESULT httprequest_get_responseStream(httprequest *This, VARIANT *body)
     if (!body) return E_INVALIDARG;
     V_VT(body) = VT_EMPTY;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->state != READYSTATE_COMPLETE) return httprequest_state_error(This, XHR_E_NO_DATA, E_PENDING);
 #endif
     if (This->state != READYSTATE_COMPLETE) return E_PENDING;
@@ -1544,7 +1544,7 @@ static HRESULT WINAPI XMLHTTPRequest_getAllResponseHeaders(IXMLHTTPRequest *ifac
 static HRESULT WINAPI XMLHTTPRequest_send(IXMLHTTPRequest *iface, VARIANT body)
 {
     httprequest *This = impl_from_IXMLHTTPRequest( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT hr;
 
     TRACE("(%p)->(%s)\n", This, debugstr_variant(&body));
@@ -1710,7 +1710,7 @@ IUri *get_base_uri(IUnknown *site)
     return uri;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static IUri *httprequest_get_site_uri(httprequest *This)
 {
     IHTMLElementCollection *elements;
@@ -1786,7 +1786,7 @@ static HRESULT WINAPI httprequest_ObjectWithSite_SetSite( IObjectWithSite *iface
     if (punk)
     {
         IUnknown_AddRef( punk );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         This->base_uri = httprequest_get_site_uri(This);
 #else
         This->base_uri = get_base_uri(This->site);
@@ -1905,7 +1905,7 @@ static HRESULT WINAPI ServerXMLHTTPRequest_QueryInterface(IServerXMLHTTPRequest 
     TRACE("(%p)->(%s %p)\n", This, debugstr_guid(riid), obj);
 
     if ( IsEqualGUID( riid, &IID_IServerXMLHTTPRequest) ||
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
          IsEqualGUID( riid, &IID_IServerXMLHTTPRequest2) ||
 #endif
          IsEqualGUID( riid, &IID_IXMLHTTPRequest) ||
@@ -1918,7 +1918,7 @@ static HRESULT WINAPI ServerXMLHTTPRequest_QueryInterface(IServerXMLHTTPRequest 
     {
         *obj = &This->req.ISupportErrorInfo_iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (This->req.version == MSXML6 && dispex_query_interface(&This->dispex, riid, obj))
     {
         return *obj ? S_OK : E_NOINTERFACE;
@@ -1954,7 +1954,7 @@ static ULONG WINAPI ServerXMLHTTPRequest_Release(IServerXMLHTTPRequest *iface)
     if (!ref)
     {
         httprequest_release(&request->req);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SysFreeString(request->proxy_server);
         SysFreeString(request->proxy_bypass);
         SysFreeString(request->proxy_user);
@@ -1981,7 +1981,7 @@ static HRESULT WINAPI ServerXMLHTTPRequest_GetTypeInfo(IServerXMLHTTPRequest *if
 {
     TRACE("%p, %u, %lx, %p.\n", iface, iTInfo, lcid, ppTInfo);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return get_typeinfo(IServerXMLHTTPRequest2_tid, ppTInfo);
 #else
     return get_typeinfo(IServerXMLHTTPRequest_tid, ppTInfo);
@@ -2000,7 +2000,7 @@ static HRESULT WINAPI ServerXMLHTTPRequest_GetIDsOfNames(IServerXMLHTTPRequest *
     if(!rgszNames || cNames == 0 || !rgDispId)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = get_typeinfo(IServerXMLHTTPRequest2_tid, &typeinfo);
 #else
     hr = get_typeinfo(IServerXMLHTTPRequest_tid, &typeinfo);
@@ -2024,7 +2024,7 @@ static HRESULT WINAPI ServerXMLHTTPRequest_Invoke(IServerXMLHTTPRequest *iface, 
     TRACE("%p, %ld, %s %lx, %d, %p, %p, %p, %p.\n", iface, dispIdMember, debugstr_guid(riid),
           lcid, wFlags, pDispParams, pVarResult, pExcepInfo, puArgErr);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = get_typeinfo(IServerXMLHTTPRequest2_tid, &typeinfo);
 #else
     hr = get_typeinfo(IServerXMLHTTPRequest_tid, &typeinfo);
@@ -2166,7 +2166,7 @@ static HRESULT WINAPI ServerXMLHTTPRequest_setOption(IServerXMLHTTPRequest *ifac
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BSTR serverhttp_variant_string(const VARIANT *value)
 {
     return V_VT(value) == VT_BSTR ? SysAllocString(V_BSTR(value)) : NULL;
@@ -2238,7 +2238,7 @@ static const struct IServerXMLHTTPRequestVtbl ServerXMLHTTPRequestVtbl =
     ServerXMLHTTPRequest_waitForResponse,
     ServerXMLHTTPRequest_getOption,
     ServerXMLHTTPRequest_setOption
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     , ServerXMLHTTPRequest_setProxy,
     ServerXMLHTTPRequest_setProxyCredentials
 #endif
@@ -2273,7 +2273,7 @@ static void init_httprequest(httprequest *req)
 
     req->site = NULL;
     req->safeopt = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     req->version = MSXML_DEFAULT;
 #endif
 }
@@ -2308,7 +2308,7 @@ HRESULT ServerXMLHTTP_create(void **obj)
 
     init_httprequest(&req->req);
     req->IServerXMLHTTPRequest_iface.lpVtbl = &ServerXMLHTTPRequestVtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     req->proxy_setting = SXH_PROXY_SET_DEFAULT;
     req->proxy_server = NULL;
     req->proxy_bypass = NULL;
@@ -2323,7 +2323,7 @@ HRESULT ServerXMLHTTP_create(void **obj)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const tid_t serverhttp_iface_tids[] =
 {
     IServerXMLHTTPRequest2_tid,

@@ -7,6 +7,7 @@ extern void func_Audio(void);
 extern void func_Network(void);
 extern void func_SmartCard(void);
 extern void func_Hid(void);
+extern void func_UsbdDescriptors(void);
 
 const struct test winetest_testlist[] =
 {
@@ -16,5 +17,6 @@ const struct test winetest_testlist[] =
     { "Network", func_Network },
     { "SmartCard", func_SmartCard },
     { "Hid", func_Hid },
+    { "UsbdDescriptors", func_UsbdDescriptors },
     { 0, 0 }
 };

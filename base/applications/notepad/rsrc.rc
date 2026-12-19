@@ -21,6 +21,34 @@ IDI_NPICON ICON "res/notepad.ico"
 
 #include <libernt/manifest_exe.rc>
 
+MENUGLYPHS RCDATA
+BEGIN
+    CMD_NEW, "document_add_16_regular\0",
+    CMD_NEW_WINDOW, "window_new_16_regular\0",
+    CMD_OPEN, "folder_open_16_regular\0",
+    CMD_SAVE, "save_16_regular\0",
+    CMD_SAVE_AS, "save_edit_20_regular\0",
+    CMD_PAGE_SETUP, "document_settings_16_regular\0",
+    CMD_PRINT, "print_16_regular\0",
+    CMD_EXIT, "arrow_exit_20_regular\0",
+    CMD_UNDO, "arrow_undo_16_regular\0",
+    CMD_CUT, "cut_16_regular\0",
+    CMD_COPY, "copy_16_regular\0",
+    CMD_PASTE, "clipboard_paste_16_regular\0",
+    CMD_DELETE, "delete_16_regular\0",
+    CMD_SEARCH, "search_16_regular\0",
+    CMD_SEARCH_NEXT, "document_search_16_regular\0",
+    CMD_REPLACE, "arrow_swap_16_regular\0",
+    CMD_GOTO, "arrow_step_in_16_regular\0",
+    CMD_SELECT_ALL, "select_all_on_16_regular\0",
+    CMD_TIME_DATE, "calendar_clock_16_regular\0",
+    CMD_WRAP, "text_wrap_16_regular\0",
+    CMD_FONT, "text_font_16_regular\0",
+    CMD_STATUSBAR, "panel_bottom_20_regular\0",
+    CMD_HELP_CONTENTS, "question_circle_16_regular\0",
+    CMD_HELP_ABOUT_NOTEPAD, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

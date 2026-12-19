@@ -152,6 +152,7 @@ PrintingThreadProc(PLOCAL_JOB pJob)
 
     // Printing starts here.
     InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PRINTING);
+    NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
 
     // Print the document. The port monitor may complete and remove the job
     // from the queue inside this call; the printing thread reference keeps the

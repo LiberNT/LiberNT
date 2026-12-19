@@ -301,6 +301,73 @@ FltPerformAsynchronousIo(
     return FltpPerformIo(IrpCtrl, CallbackRoutine, CallbackContext, FALSE);
 }
 
+static
+NTSTATUS
+NTAPI
+FltpVolumeQueryCompletion(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_ PVOID Context)
+{
+    UNREFERENCED_PARAMETER(DeviceObject);
+    UNREFERENCED_PARAMETER(Irp);
+
+    KeSetEvent(Context, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+NTSTATUS
+FltpQueryVolumeFile(
+    _In_ PFLT_VOLUME Volume,
+    _In_ PFILE_OBJECT FileObject,
+    _Out_writes_bytes_to_(Length, *LengthReturned) PVOID FileInformation,
+    _In_ ULONG Length,
+    _In_ FILE_INFORMATION_CLASS FileInformationClass,
+    _Out_ PULONG LengthReturned)
+{
+    PDEVICE_OBJECT Lower = Volume->AttachedToDeviceObject;
+    PIO_STACK_LOCATION Stack;
+    KEVENT Event;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Lower != NULL);
+
+    *LengthReturned = 0;
+
+    Irp = IoAllocateIrp(Lower->StackSize, FALSE);
+    if (Irp == NULL)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    KeInitializeEvent(&Event, NotificationEvent, FALSE);
+    Irp->Tail.Overlay.Thread = PsGetCurrentThread();
+    Irp->Tail.Overlay.OriginalFileObject = FileObject;
+    Irp->RequestorMode = KernelMode;
+    Irp->Flags = IRP_SYNCHRONOUS_API;
+    Irp->AssociatedIrp.SystemBuffer = FileInformation;
+
+    Stack = IoGetNextIrpStackLocation(Irp);
+    Stack->MajorFunction = IRP_MJ_QUERY_INFORMATION;
+    Stack->FileObject = FileObject;
+    Stack->Parameters.QueryFile.Length = Length;
+    Stack->Parameters.QueryFile.FileInformationClass = FileInformationClass;
+    IoSetCompletionRoutine(Irp, FltpVolumeQueryCompletion, &Event, TRUE, TRUE, TRUE);
+
+    (VOID)IoCallDriver(Lower, Irp);
+    KeWaitForSingleObject(&Event, Executive, KernelMode, FALSE, NULL);
+
+    Status = Irp->IoStatus.Status;
+    if (!NT_ERROR(Status))
+    {
+        *LengthReturned = (ULONG)Irp->IoStatus.Information;
+    }
+    IoFreeIrp(Irp);
+    return Status;
+}
+
 NTSTATUS
 FltpGeneratedIo(
     _In_ PFLT_INSTANCE Instance,

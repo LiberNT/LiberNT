@@ -258,7 +258,7 @@ static LRESULT CALLBACK SysParamsTestWndProc( HWND hWnd, UINT msg, WPARAM wParam
             /* ignore these messages when caused by other actions */
             case SPI_ICONVERTICALSPACING:
             case SPI_SETWORKAREA:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             case SPI_SETBORDER: /* WS03 */
             case SPI_SETNONCLIENTMETRICS: /* WS03 */
 #endif
@@ -295,7 +295,7 @@ static void test_change_message( int action, int optional )
         return;
     ok( change_counter >= 1, "Missed a message: change_counter=%d\n", change_counter );
     change_counter = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( action == change_last_param || broken(action == SPI_SETBORDER) || broken(action == SPI_SETNONCLIENTMETRICS), "Wrong action got %d expected %d\n", change_last_param, action );
 #else
     ok( action == change_last_param, "Wrong action got %d expected %d\n", change_last_param, action );
@@ -2509,7 +2509,7 @@ static void test_WM_DISPLAYCHANGE(void)
     ok( ret, "EnumDisplaySettingsW failed, error %#lx\n", GetLastError() );
 
     ok( settings.dmFields & DM_BITSPERPEL, "got dmFields %#lx\n", settings.dmFields );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( settings.dmBitsPerPel == 32 || settings.dmBitsPerPel == 24 /* ROS testbot */, "got dmBitsPerPel %lu\n", settings.dmBitsPerPel );
 #else
     ok( settings.dmBitsPerPel == 32, "got dmBitsPerPel %lu\n", settings.dmBitsPerPel );
@@ -2548,7 +2548,7 @@ static void test_WM_DISPLAYCHANGE(void)
         {
             /* Wait quite long for the message, screen setting changes can take some time */
             res = WaitForSingleObject( displaychange_sem, 10000 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ok( !res || broken(res == WAIT_TIMEOUT), "WaitForSingleObject returned %#lx\n", res );
             ok( last_bpp == bpp || broken(last_bpp == -1), "got WM_DISPLAYCHANGE bpp %d\n", last_bpp );
 #else
@@ -2560,7 +2560,7 @@ static void test_WM_DISPLAYCHANGE(void)
         {
             todo_wine
             win_skip( "ChangeDisplaySettingsExW returned %ld\n", res );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ok( res == DISP_CHANGE_BADMODE || broken( res == DISP_CHANGE_FAILED ),
                 "ChangeDisplaySettingsExW returned %ld\n", res );
 #else
@@ -2782,7 +2782,7 @@ static void test_GetSystemMetrics( void)
     ncm.iPaddedBorderWidth = 0xcccc;
     rc = SystemParametersInfoA(SPI_GETNONCLIENTMETRICS, 0, &ncm, 0);
     ok(rc || broken(!rc) /* before Vista */, "SystemParametersInfoA failed\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (rc) ok( ncm.iPaddedBorderWidth == 0 || broken(ncm.iPaddedBorderWidth == GetSystemMetrics( SM_CXPADDEDBORDER )),
                 "wrong iPaddedBorderWidth %u\n", ncm.iPaddedBorderWidth );
 #else
@@ -2837,7 +2837,7 @@ static void test_GetSystemMetrics( void)
     ok_gsm( SM_CXCURSOR, get_cursor_size( MulDiv( 32, dpi, USER_DEFAULT_SCREEN_DPI )));
     ok_gsm( SM_CYCURSOR, get_cursor_size( MulDiv( 32, dpi, USER_DEFAULT_SCREEN_DPI )));
     ok_gsm( SM_CYMENU, ncm.iMenuHeight + 1);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok_gsm_2( SM_CXFULLSCREEN,
             GetSystemMetrics( SM_CXMAXIMIZED) - 2 * GetSystemMetrics( SM_CXFRAME),
             GetSystemMetrics( SM_CXMAXIMIZED) - 2 * (GetSystemMetrics( SM_CXFRAME) + GetSystemMetrics( SM_CXPADDEDBORDER)));
@@ -2857,7 +2857,7 @@ static void test_GetSystemMetrics( void)
     /* SM_RESERVED2 */
     /* SM_RESERVED3 */
     /* SM_RESERVED4 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok_gsm_2( SM_CXMIN, 3 * max( CaptionWidthfromreg >= 0 ? CaptionWidthfromreg : ncm.iCaptionWidth, 8) +
             GetSystemMetrics( SM_CYSIZE) + 4 + 4 * avcwCaption + 2 * GetSystemMetrics( SM_CXFRAME),
             3 * max( CaptionWidthfromreg >= 0 ? CaptionWidthfromreg : ncm.iCaptionWidth, 8) +
@@ -2938,7 +2938,7 @@ static void test_GetSystemMetrics( void)
         screen.cx = GetSystemMetrics( SM_CXSCREEN );
         screen.cy = GetSystemMetrics( SM_CYSCREEN );
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok_gsm_3( SM_CXMAXTRACK, screen.cx + 4 + 2 * GetSystemMetrics(SM_CXFRAME),
               screen.cx + 4 + 2 * (GetSystemMetrics(SM_CXFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER)),
               screen.cx + 2 * GetSystemMetrics(SM_CXFRAME)); /* Win8 */
@@ -3926,7 +3926,7 @@ static void test_SetProcessDpiAwarenessContext( ULONG arg )
     SetLastError( 0xdeadbeef );
     ret = pSetProcessDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)0x1ff11 );
     ok( !ret, "SetProcessDpiAwarenessContext succeeded\n" );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( GetLastError() == ERROR_ACCESS_DENIED || broken(GetLastError() == ERROR_INVALID_PARAMETER), "got %#lx\n", GetLastError() );
 #else
     todo_wine ok( GetLastError() == ERROR_ACCESS_DENIED, "got %#lx\n", GetLastError() );
@@ -4120,7 +4120,7 @@ static void test_IsValidDpiAwarenessContext(void)
         if (i == 0x60) ok( ret, "IsValidDpiAwarenessContext %#Ix failed\n", ((i << 8) | 0x10) );
         else ok( !ret, "IsValidDpiAwarenessContext %#Ix succeeded\n", ((i << 8) | 0x10) );
         ret = pIsValidDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)((i << 8) | 0x11) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (i != 0xff) ok( ret || broken(!ret), "IsValidDpiAwarenessContext %#Ix failed\n", ((i << 8) | 0x11) );
 #else
         if (i != 0xff) ok( ret, "IsValidDpiAwarenessContext %#Ix failed\n", ((i << 8) | 0x11) );
@@ -4134,7 +4134,7 @@ static void test_IsValidDpiAwarenessContext(void)
         ret = pIsValidDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)((i << 16) | 0x6010) );
         ok( !ret, "IsValidDpiAwarenessContext %#Ix succeeded\n", ((i << 16) | 0x6010) );
         ret = pIsValidDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)((i << 16) | (real_dpi << 8) | 0x11) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (i == 1) ok( ret || broken(!ret), "IsValidDpiAwarenessContext %#Ix succeeded\n", ((i << 16) | (real_dpi << 8) | 0x11) );
 #else
         if (i == 1) ok( ret, "IsValidDpiAwarenessContext %#Ix succeeded\n", ((i << 16) | (real_dpi << 8) | 0x11) );
@@ -4188,7 +4188,7 @@ static void test_GetDpiFromDpiAwarenessContext(void)
     ret = pGetDpiFromDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)0x6011 );
     ok( ret == 96, "GetDpiFromDpiAwarenessContext returned %u\n", ret );
     ret = pGetDpiFromDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)0x6111 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( ret == 97 || broken(ret == 0), "GetDpiFromDpiAwarenessContext returned %u\n", ret );
 #else
     ok( ret == 97, "GetDpiFromDpiAwarenessContext returned %u\n", ret );
@@ -4196,7 +4196,7 @@ static void test_GetDpiFromDpiAwarenessContext(void)
     ret = pGetDpiFromDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)0x7811 );
     ok( ret == 120, "GetDpiFromDpiAwarenessContext returned %u\n", ret );
     ret = pGetDpiFromDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)0x10011 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( ret == 256 || broken(ret == 0), "GetDpiFromDpiAwarenessContext returned %u\n", ret );
 #else
     ok( ret == 256, "GetDpiFromDpiAwarenessContext returned %u\n", ret );
@@ -4238,7 +4238,7 @@ static void test_AreDpiAwarenessContextsEqual(void)
     ret = pAreDpiAwarenessContextsEqual( (DPI_AWARENESS_CONTEXT)0x6011, (DPI_AWARENESS_CONTEXT)0x6011 );
     ok( ret, "AreDpiAwarenessContextsEqual returned %u\n", ret );
     ret = pAreDpiAwarenessContextsEqual( (DPI_AWARENESS_CONTEXT)0x6111, (DPI_AWARENESS_CONTEXT)0x6111 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( ret || broken(!ret), "AreDpiAwarenessContextsEqual returned %u\n", ret );
 #else
     ok( ret, "AreDpiAwarenessContextsEqual returned %u\n", ret );
@@ -4326,7 +4326,7 @@ static void test_GetAwarenessFromDpiAwarenessContext(void)
     ret = pGetAwarenessFromDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)0x6011 );
     ok( ret == DPI_AWARENESS_SYSTEM_AWARE, "got %u\n", ret );
     ret = pGetAwarenessFromDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)0x6111 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( ret == DPI_AWARENESS_SYSTEM_AWARE || broken(ret == DPI_AWARENESS_INVALID), "got %u\n", ret );
 #else
     ok( ret == DPI_AWARENESS_SYSTEM_AWARE, "got %u\n", ret );
@@ -4334,7 +4334,7 @@ static void test_GetAwarenessFromDpiAwarenessContext(void)
     ret = pGetAwarenessFromDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)0x7811 );
     ok( ret == DPI_AWARENESS_SYSTEM_AWARE, "got %u\n", ret );
     ret = pGetAwarenessFromDpiAwarenessContext( (DPI_AWARENESS_CONTEXT)0x10011 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( ret == DPI_AWARENESS_SYSTEM_AWARE || broken(ret == DPI_AWARENESS_INVALID), "got %u\n", ret );
 #else
     ok( ret == DPI_AWARENESS_SYSTEM_AWARE, "got %u\n", ret );

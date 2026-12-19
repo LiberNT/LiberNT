@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="111" viewBox="0 0 400 111">
+<g id="groove-topleft"><path d="M12,2 L10,2 A2,2 0 0 1 12,0 Z" fill="#ffffff" fill-opacity="0.2"/></g>
+<g id="groove-topright"><path d="M16,2 L18,2 A2,2 0 0 0 16,0 Z" fill="#ffffff" fill-opacity="0.2"/></g>
+<g id="groove-bottomleft"><path d="M12,6 L10,6 A2,2 0 0 0 12,8 Z" fill="#ffffff" fill-opacity="0.2"/></g>
+<g id="groove-bottomright"><path d="M16,6 L18,6 A2,2 0 0 1 16,8 Z" fill="#ffffff" fill-opacity="0.2"/></g>
+<g id="groove-top"><rect x="12" y="0" width="4" height="2" fill="#ffffff" fill-opacity="0.2"/></g>
+<g id="groove-bottom"><rect x="12" y="6" width="4" height="2" fill="#ffffff" fill-opacity="0.2"/></g>
+<g id="groove-left"><rect x="10" y="2" width="2" height="4" fill="#ffffff" fill-opacity="0.2"/></g>
+<g id="groove-right"><rect x="16" y="2" width="2" height="4" fill="#ffffff" fill-opacity="0.2"/></g>
+<g id="groove-center"><rect x="12" y="2" width="4" height="4" fill="#ffffff" fill-opacity="0.2"/></g>
+<g id="groove-highlight-topleft"><path d="M12,16 L10,16 A2,2 0 0 1 12,14 Z" fill="#79baff"/></g>
+<g id="groove-highlight-topright"><path d="M16,16 L18,16 A2,2 0 0 0 16,14 Z" fill="#79baff"/></g>
+<g id="groove-highlight-bottomleft"><path d="M12,20 L10,20 A2,2 0 0 0 12,22 Z" fill="#79baff"/></g>
+<g id="groove-highlight-bottomright"><path d="M16,20 L18,20 A2,2 0 0 1 16,22 Z" fill="#79baff"/></g>
+<g id="groove-highlight-top"><rect x="12" y="14" width="4" height="2" fill="#79baff"/></g>
+<g id="groove-highlight-bottom"><rect x="12" y="20" width="4" height="2" fill="#79baff"/></g>
+<g id="groove-highlight-left"><rect x="10" y="16" width="2" height="4" fill="#79baff"/></g>
+<g id="groove-highlight-right"><rect x="16" y="16" width="2" height="4" fill="#79baff"/></g>
+<g id="groove-highlight-center"><rect x="12" y="16" width="4" height="4" fill="#79baff"/></g>
+<g id="horizontal-slider-handle"><rect x="10" y="28" width="24" height="14" rx="7" fill="#f4f5f7"/><rect x="10.5" y="28.5" width="23" height="13" rx="6.5" fill="none" stroke="#ffffff" stroke-opacity="0.0745"/></g>
+<g id="horizontal-slider-hover"><rect x="10" y="46" width="24" height="14" rx="7" fill="#f4f5f7"/><rect x="10.5" y="46.5" width="23" height="13" rx="6.5" fill="none" stroke="#79baff" stroke-opacity="1"/></g>
+<g id="horizontal-slider-shadow"><rect x="10" y="64" width="24" height="15" rx="7.5" fill="#000" fill-opacity="0.1211"/></g>
+<rect id="hint-handle-size" x="300" y="83" width="24" height="14" fill="none"/>
+</svg>

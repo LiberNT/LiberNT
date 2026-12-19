@@ -237,3 +237,86 @@ START_TEST(SettingsFrameSteady)
     RemovePropW(window, UXTHEME_PROP_STABLE_DARK_FRAME);
     DestroyWindow(window);
 }
+
+struct TaskManagerFrame
+{
+    DWORD ProcessId;
+    HWND Window;
+};
+
+static BOOL CALLBACK FindTaskManagerFrame(HWND Window, LPARAM Param)
+{
+    struct TaskManagerFrame *Frame = (void *)Param;
+    WCHAR ClassName[32];
+    DWORD ProcessId = 0;
+
+    GetWindowThreadProcessId(Window, &ProcessId);
+    if (ProcessId != Frame->ProcessId || !GetClassNameW(Window, ClassName, ARRAYSIZE(ClassName)) ||
+        lstrcmpW(ClassName, L"TaskManager11Frame"))
+        return TRUE;
+    Frame->Window = Window;
+    return FALSE;
+}
+
+START_TEST(TaskManagerFrameOptIn)
+{
+    static const WCHAR AppName[] = L"\\taskmgr11.exe";
+    STARTUPINFOW Startup = {sizeof(Startup)};
+    PROCESS_INFORMATION Process;
+    struct TaskManagerFrame Frame = {0};
+    WCHAR AppPath[MAX_PATH];
+    char **Args;
+    int Argc;
+    UINT Length;
+    DWORD Status;
+    HANDLE Property;
+
+    Argc = winetest_get_mainargs(&Args);
+    if (Argc > 2)
+    {
+        Length = MultiByteToWideChar(CP_ACP, 0, Args[2], -1, AppPath, ARRAYSIZE(AppPath));
+        ok(Length != 0, "Invalid Task Manager executable path.\n");
+        if (!Length)
+            return;
+    }
+    else
+    {
+        Length = GetSystemDirectoryW(AppPath, ARRAYSIZE(AppPath));
+        ok(Length && Length + ARRAYSIZE(AppName) <= ARRAYSIZE(AppPath),
+           "GetSystemDirectoryW returned %u.\n", Length);
+        if (!Length || Length + ARRAYSIZE(AppName) > ARRAYSIZE(AppPath))
+            return;
+        memcpy(AppPath + Length, AppName, sizeof(AppName));
+        if (GetFileAttributesW(AppPath) == INVALID_FILE_ATTRIBUTES)
+        {
+            skip("The LiberNT Task Manager is unavailable.\n");
+            return;
+        }
+    }
+
+    if (!CreateProcessW(AppPath, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+    {
+        ok(FALSE, "Could not start Task Manager, error %lu.\n", GetLastError());
+        return;
+    }
+
+    Status = WaitForInputIdle(Process.hProcess, 10000);
+    ok(Status == WAIT_OBJECT_0, "Task Manager did not reach input-idle state, status %lu.\n", Status);
+    if (Status == WAIT_OBJECT_0)
+    {
+        Frame.ProcessId = Process.dwProcessId;
+        EnumWindows(FindTaskManagerFrame, (LPARAM)&Frame);
+        ok(!!Frame.Window, "Could not find the launched Task Manager frame.\n");
+        if (Frame.Window)
+        {
+            Property = GetPropW(Frame.Window, UXTHEME_PROP_STABLE_DARK_FRAME);
+            ok(Property == (HANDLE)1, "Stable dark frame property was %p.\n", Property);
+            PostMessageW(Frame.Window, WM_CLOSE, 0, 0);
+        }
+    }
+
+    if (!Frame.Window || WaitForSingleObject(Process.hProcess, 5000) != WAIT_OBJECT_0)
+        TerminateProcess(Process.hProcess, 0);
+    CloseHandle(Process.hThread);
+    CloseHandle(Process.hProcess);
+}

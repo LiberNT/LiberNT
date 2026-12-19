@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ChangeNotification.c
     ClosePrinter.c
     DeletePrinter.c
     XcvData.c
@@ -12,7 +13,9 @@ list(APPEND SOURCE
     IsValidDevmode.c
     IppPortMonitor.c
     OpenPrinter.c
+    OpenPrinter2.c
     PrintJobOutput.c
+    PrinterHandle.c
     prtcontract.c
     prtfixture.c
     rawpdf.c

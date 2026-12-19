@@ -723,18 +723,20 @@ Volume::QueryInformation(
 }
 
 ULONGLONG
-Volume::GetReservedClusters()
+Volume::GetReservedClusters(_Out_opt_ PULONGLONG StorageReserve)
 {
     if (!ReservedClustersKnown)
     {
-        ReservedClusters = ComputeReservedClusters();
+        ReservedClusters = ComputeReservedClusters(&StorageReserveClusters);
         ReservedClustersKnown = TRUE;
     }
+    if (StorageReserve)
+        *StorageReserve = StorageReserveClusters < ClustersInVolume ? StorageReserveClusters : ClustersInVolume;
     return ReservedClusters < ClustersInVolume ? ReservedClusters : ClustersInVolume;
 }
 
 ULONGLONG
-Volume::ComputeReservedClusters()
+Volume::ComputeReservedClusters(_Out_ PULONGLONG StorageReserve)
 {
     WCHAR Name[] = L"$SRAT";
     PFileRecord File = NULL;
@@ -743,6 +745,7 @@ Volume::ComputeReservedClusters()
     ULONGLONG Reserved = 0;
     ULONG Length, Count, EntryOffset, EntrySize, UsedCount, UsedOffset, Index;
 
+    *StorageReserve = 0;
     if (!MFT || !NT_SUCCESS(MFT->GetFileRecord(_Bitmap, &File)))
         return 0;
 
@@ -778,6 +781,7 @@ Volume::ComputeReservedClusters()
 
     delete File;
 
+    *StorageReserve = Reserved;
     Reserved += GetJournalReserveClusters();
     Reserved += NTFS_BASELINE_RESERVE_BYTES / ((ULONG)BytesPerSector * SectorsPerCluster);
     return Reserved;

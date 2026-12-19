@@ -18,6 +18,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include <stdarg.h>
 
 #define COBJMACROS
@@ -34,8 +35,9 @@
 
 #include "irpcss.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <wine/irot.h>
+#include "comlaunch_c.h"
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(ole);
@@ -81,7 +83,7 @@ static inline void get_rpc_endpoint(LPWSTR endpoint, const OXID *oxid)
 {
     /* FIXME: should get endpoint from rpcss */
     /* One endpoint per process: RPC endpoints are never unregistered, calls are routed to the apartment by IPID. */
-    wsprintfW(endpoint, L"\\pipe\\OLE_%08lx", (DWORD)(*oxid >> 32));
+    wsprintfW(endpoint, L"OLE%08lX", (DWORD)(*oxid >> 32));
 }
 
 typedef struct
@@ -127,7 +129,7 @@ struct message_state
     /* client only */
     HWND target_hwnd;
     DWORD target_tid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     OXID target_oxid;
 #endif
     struct dispatch_params params;
@@ -383,7 +385,7 @@ HRESULT rpc_revoke_local_server(unsigned int cookie)
     RPCSS_CALL_END
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LONG CALLBACK server_invoke_filter(EXCEPTION_POINTERS *eptr)
 {
     ULONG_PTR mode = get_global_option(COMGLB_EXCEPTION_HANDLING);
@@ -407,14 +409,37 @@ static HRESULT rpcss_get_class_object(REFCLSID rclsid, PMInterfacePointer *objre
     RPCSS_CALL_END
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT create_local_service(REFCLSID rclsid)
 {
+    unsigned short protseq[] = COMLAUNCH_PROTSEQ;
+    unsigned short endpoint[] = COMLAUNCH_ENDPOINT;
+    RPC_BINDING_HANDLE handle;
+    HRESULT hr;
+
     TRACE("Attempting to start Local service for %s\n", debugstr_guid(rclsid));
 
-    RPCSS_CALL_START
-    hr = irpcss_start_local_service(get_irpcss_handle(), rclsid);
-    RPCSS_CALL_END
+    if (!(handle = get_rpc_handle(protseq, endpoint)))
+        return E_OUTOFMEMORY;
+
+    __TRY
+    {
+        hr = ComLaunchStartService(handle, rclsid);
+    }
+    __EXCEPT(rpc_filter)
+    {
+        hr = HRESULT_FROM_WIN32(GetExceptionCode());
+    }
+    __ENDTRY
+
+    RpcBindingFree(&handle);
+    return hr;
+}
+
+static BOOL is_local_service_missing(HRESULT hr)
+{
+    return hr == REGDB_E_CLASSNOTREG || hr == HRESULT_FROM_WIN32(ERROR_SERVICE_DOES_NOT_EXIST) ||
+           hr == HRESULT_FROM_WIN32(RPC_S_SERVER_UNAVAILABLE);
 }
 #else
 static DWORD start_local_service(const WCHAR *name, DWORD num, LPCWSTR *params)
@@ -682,12 +707,18 @@ HRESULT rpc_get_local_class_object(REFCLSID rclsid, REFIID riid, void **obj)
 
         if (tries == 1)
         {
+#ifdef __LIBERNT__
+            if ((hr = create_local_service(rclsid)) && !is_local_service_missing(hr))
+                return hr;
+            if (hr && (hr = create_server(rclsid, &process)) &&
+#else
             if ((hr = create_local_service(rclsid)) && (hr = create_server(rclsid, &process)) &&
+#endif
                 (hr = create_surrogate_server(rclsid, &process)) )
                 return hr;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Ask again as soon as the server may have registered instead of after a whole second */
         wait_handle = process ? process : CreateEventW(NULL, TRUE, FALSE, NULL);
         start_ticks = GetTickCount();
@@ -785,7 +816,7 @@ static HRESULT unmarshal_ORPCTHAT(RPC_MESSAGE *msg, ORPCTHAT *orpcthat, ORPC_EXT
 static ULONG ChannelHooks_ClientGetSize(SChannelHookCallInfo *info, struct channel_hook_buffer_data **data,
         unsigned int *hook_count, ULONG *extension_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
@@ -795,7 +826,7 @@ static ULONG ChannelHooks_ClientGetSize(SChannelHookCallInfo *info, struct chann
     *hook_count = 0;
     *extension_count = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -814,7 +845,7 @@ static ULONG ChannelHooks_ClientGetSize(SChannelHookCallInfo *info, struct chann
     {
         ULONG extension_size = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ClientGetSize(entry->hook, &entry->id, &hook_iid.iid, &extension_size);
 #else
         IChannelHook_ClientGetSize(entry->hook, &entry->id, &info->iid, &extension_size);
@@ -845,12 +876,12 @@ static unsigned char * ChannelHooks_ClientFillBuffer(SChannelHookCallInfo *info,
     unsigned char *buffer, struct channel_hook_buffer_data *data,
     unsigned int hook_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -871,7 +902,7 @@ static unsigned char * ChannelHooks_ClientFillBuffer(SChannelHookCallInfo *info,
         if (!extension_size)
             continue;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ClientFillBuffer(entry->hook, &entry->id, &hook_iid.iid,
             &extension_size, buffer + FIELD_OFFSET(WIRE_ORPC_EXTENT, data[0]));
 #else
@@ -898,13 +929,13 @@ static void ChannelHooks_ServerNotify(SChannelHookCallInfo *info,
     DWORD lDataRep, WIRE_ORPC_EXTENT *first_wire_orpc_extent,
     ULONG extension_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
     ULONG i;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -923,7 +954,7 @@ static void ChannelHooks_ServerNotify(SChannelHookCallInfo *info,
         }
         if (i == extension_count) wire_orpc_extent = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ServerNotify(entry->hook, &entry->id, &hook_iid.iid,
 #else
         IChannelHook_ServerNotify(entry->hook, &entry->id, &info->iid,
@@ -940,7 +971,7 @@ static ULONG ChannelHooks_ServerGetSize(SChannelHookCallInfo *info,
                                         struct channel_hook_buffer_data **data, unsigned int *hook_count,
                                         ULONG *extension_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
@@ -950,7 +981,7 @@ static ULONG ChannelHooks_ServerGetSize(SChannelHookCallInfo *info,
     *hook_count = 0;
     *extension_count = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -969,7 +1000,7 @@ static ULONG ChannelHooks_ServerGetSize(SChannelHookCallInfo *info,
     {
         ULONG extension_size = 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ServerGetSize(entry->hook, &entry->id, &hook_iid.iid, S_OK,
                                    &extension_size);
 #else
@@ -1002,12 +1033,12 @@ static unsigned char * ChannelHooks_ServerFillBuffer(SChannelHookCallInfo *info,
                                                      unsigned char *buffer, struct channel_hook_buffer_data *data,
                                                      unsigned int hook_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -1028,7 +1059,7 @@ static unsigned char * ChannelHooks_ServerFillBuffer(SChannelHookCallInfo *info,
         if (!extension_size)
             continue;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ServerFillBuffer(entry->hook, &entry->id, &hook_iid.iid,
                                       &extension_size, buffer + FIELD_OFFSET(WIRE_ORPC_EXTENT, data[0]),
                                       S_OK);
@@ -1057,13 +1088,13 @@ static void ChannelHooks_ClientNotify(SChannelHookCallInfo *info,
                                       DWORD lDataRep, WIRE_ORPC_EXTENT *first_wire_orpc_extent,
                                       ULONG extension_count, HRESULT hrFault)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SChannelHookCallInfo hook_iid;
 #endif
     struct channel_hook_entry *entry;
     ULONG i;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset(&hook_iid, 0, sizeof(hook_iid));
     hook_iid.iid = info->iid;
 #endif
@@ -1082,7 +1113,7 @@ static void ChannelHooks_ClientNotify(SChannelHookCallInfo *info,
         }
         if (i == extension_count) wire_orpc_extent = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IChannelHook_ClientNotify(entry->hook, &entry->id, &hook_iid.iid,
                                   wire_orpc_extent ? wire_orpc_extent->size : 0,
                                   wire_orpc_extent ? wire_orpc_extent->data : NULL,
@@ -1340,7 +1371,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
     message_state->channel_hook_info.pObject = NULL; /* only present on server-side */
     message_state->target_hwnd = NULL;
     message_state->target_tid = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     message_state->target_oxid = 0;
 #endif
     memset(&message_state->params, 0, sizeof(message_state->params));
@@ -1378,7 +1409,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
             message_state->params.bypass_rpcrt = TRUE;
             message_state->target_hwnd = apartment_getwindow(apt);
             message_state->target_tid = apt->tid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             message_state->target_oxid = apartment_getoxid(apt);
 #endif
             /* we assume later on that this being non-NULL is the indicator that
@@ -1459,7 +1490,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_GetBuffer(LPRPCCHANNELBUFFER iface,
 
     TRACE("-- %ld\n", status);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (status == RPC_S_UNKNOWN_IF)
         return RPC_E_DISCONNECTED;
 #endif
@@ -1514,7 +1545,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_SendReceive(LPRPCCHANNELBUFFER ifac
 
     TRACE("%p, iMethod %ld\n", olemsg, olemsg->iMethod);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!apt)
         return CO_E_NOTINITIALIZED;
 #endif
@@ -1560,7 +1591,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_SendReceive(LPRPCCHANNELBUFFER ifac
     message_state->params.msg = olemsg;
     if (message_state->params.bypass_rpcrt)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         struct apartment *target_apt;
         BOOL posted = FALSE;
 #endif
@@ -1568,7 +1599,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_SendReceive(LPRPCCHANNELBUFFER ifac
 
         msg->ProcNum &= ~RPC_FLAGS_VALID_BIT;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         target_apt = apartment_findfromoxid(message_state->target_oxid);
         if (target_apt)
         {
@@ -1631,7 +1662,7 @@ static HRESULT WINAPI ClientRpcChannelBuffer_SendReceive(LPRPCCHANNELBUFFER ifac
     orpcthat.extensions = NULL;
 
     TRACE("RPC call status: %#lx\n", status);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (status == RPC_S_UNKNOWN_IF)
         hr = RPC_E_DISCONNECTED;
     else
@@ -2142,7 +2173,7 @@ void rpc_execute_call(struct dispatch_params *params)
     old_causality_id = tlsdata->causality_id;
     tlsdata->causality_id = orpcthis.cid;
     tlsdata->pending_call_count_server++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     __TRY
     {
         params->hr = IRpcStubBuffer_Invoke(params->stub, params->msg, params->chan);
@@ -2178,6 +2209,8 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
     struct dispatch_params *params;
     struct stub_manager *stub_manager;
     struct apartment *apt;
+    struct tlsdata *tlsdata;
+    BOOL attached = FALSE;
     IPID ipid;
     HRESULT hr;
 
@@ -2202,6 +2235,17 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
         return;
     }
 
+    if (!apartment_enter_call(apt))
+    {
+        IRpcChannelBuffer_Release(params->chan);
+        IRpcStubBuffer_Release(params->stub);
+        free(params);
+        stub_manager_int_release(stub_manager);
+        apartment_release(apt);
+        RpcRaiseException(RPC_E_DISCONNECTED);
+        return;
+    }
+
     params->msg = (RPCOLEMESSAGE *)msg;
     params->status = RPC_S_OK;
     params->hr = S_OK;
@@ -2213,14 +2257,14 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
      * apartment (i.e. the one that pumps messages to the window) */
     if (!apt->multi_threaded)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         BOOL posted;
 #endif
         params->handle = CreateEventW(NULL, FALSE, FALSE, NULL);
 
         TRACE("Calling apartment thread %#lx...\n", apt->tid);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         EnterCriticalSection(&apt->cs);
         posted = !apt->leaving && PostMessageW(apartment_getwindow(apt), DM_EXECUTERPC, 0, (LPARAM)params);
         LeaveCriticalSection(&apt->cs);
@@ -2242,21 +2286,9 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
     }
     else
     {
-        BOOL joined = FALSE;
-        struct tlsdata *tlsdata;
-
         com_get_tlsdata(&tlsdata);
-
-        if (!tlsdata->apt)
-        {
-            enter_apartment(tlsdata, COINIT_MULTITHREADED);
-            joined = TRUE;
-        }
+        attached = apartment_attach_call_thread(tlsdata, apt);
         rpc_execute_call(params);
-        if (joined)
-        {
-            leave_apartment(tlsdata);
-        }
     }
 
     hr = params->hr;
@@ -2267,7 +2299,9 @@ static void __RPC_STUB dispatch_rpc(RPC_MESSAGE *msg)
     free(params);
 
     stub_manager_int_release(stub_manager);
-    apartment_release(apt);
+    if (attached)
+        apartment_detach_call_thread(tlsdata);
+    apartment_leave_call(apt);
 
     /* if IRpcStubBuffer_Invoke fails, we should raise an exception to tell
      * the RPC runtime that the call failed */
@@ -2288,21 +2322,24 @@ HRESULT rpc_register_interface(REFIID riid)
     {
         if (IsEqualGUID(&rif->If.InterfaceId.SyntaxGUID, riid))
         {
-            rif->refs++;
             found = TRUE;
             break;
         }
     }
-    if (!found)
+    if (found && rif->refs)
     {
-        TRACE("Creating new interface\n");
+        rif->refs++;
+    }
+    else
+    {
+        TRACE("Registering interface\n");
 
-        rif = calloc(1, sizeof(*rif));
+        if (!found)
+            rif = calloc(1, sizeof(*rif));
         if (rif)
         {
             RPC_STATUS status;
 
-            rif->refs = 1;
             rif->If.Length = sizeof(RPC_SERVER_INTERFACE);
             /* RPC interface ID = COM interface ID */
             rif->If.InterfaceId.SyntaxGUID = *riid;
@@ -2316,11 +2353,16 @@ HRESULT rpc_register_interface(REFIID riid)
                 RPC_C_LISTEN_MAX_CALLS_DEFAULT,
                 NULL);
             if (status == RPC_S_OK)
-                list_add_tail(&registered_interfaces, &rif->entry);
+            {
+                rif->refs = 1;
+                if (!found)
+                    list_add_tail(&registered_interfaces, &rif->entry);
+            }
             else
             {
                 ERR("RpcServerRegisterIfEx failed with error %ld\n", status);
-                free(rif);
+                if (!found)
+                    free(rif);
                 hr = HRESULT_FROM_WIN32(status);
             }
         }
@@ -2332,7 +2374,7 @@ HRESULT rpc_register_interface(REFIID riid)
 }
 
 /* stub unregistration */
-void rpc_unregister_interface(REFIID riid, BOOL wait)
+void rpc_unregister_interface(REFIID riid)
 {
     struct registered_if *rif;
     EnterCriticalSection(&csRegIf);
@@ -2340,12 +2382,10 @@ void rpc_unregister_interface(REFIID riid, BOOL wait)
     {
         if (IsEqualGUID(&rif->If.InterfaceId.SyntaxGUID, riid))
         {
+            assert(rif->refs > 0);
+            /* a running call still uses the description, so it stays for the next registration */
             if (!--rif->refs)
-            {
-                RpcServerUnregisterIf((RPC_IF_HANDLE)&rif->If, NULL, wait);
-                list_remove(&rif->entry);
-                free(rif);
-            }
+                RpcServerUnregisterIf((RPC_IF_HANDLE)&rif->If, NULL, FALSE);
             break;
         }
     }

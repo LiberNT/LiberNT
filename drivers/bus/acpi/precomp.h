@@ -9,6 +9,7 @@
 // redefined in bugcodes.h included from the DDK.
 #undef ACPI_BIOS_ERROR
 
+#include <libernt/drivers/acpigpio.h>
 #include <acpisys.h>
 #include <acpi_bus.h>
 #include <acpi_drivers.h>

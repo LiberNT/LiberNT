@@ -8,6 +8,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_ChangeNotification(void);
 extern void func_ClosePrinter(void);
 extern void func_DeletePrinter(void);
 extern void func_XcvData(void);
@@ -23,15 +24,18 @@ extern void func_IsValidDevmodeA(void);
 extern void func_IsValidDevmodeW(void);
 extern void func_IppPortMonitor(void);
 extern void func_OpenPrinter(void);
+extern void func_OpenPrinter2(void);
 extern void func_OutputContractCancel(void);
 extern void func_OutputContractDevmode(void);
 extern void func_OutputContractGdi(void);
 extern void func_OutputContractRaw(void);
 extern void func_OutputContractRefusal(void);
+extern void func_PrinterHandle(void);
 extern void func_StartDocPrinter(void);
 
 const struct test winetest_testlist[] =
 {
+    { "ChangeNotification", func_ChangeNotification },
     { "ClosePrinter", func_ClosePrinter },
     { "DeletePrinter", func_DeletePrinter },
     { "XcvData", func_XcvData },
@@ -47,11 +51,13 @@ const struct test winetest_testlist[] =
     { "IsValidDevmodeW", func_IsValidDevmodeW },
     { "IppPortMonitor", func_IppPortMonitor },
     { "OpenPrinter", func_OpenPrinter },
+    { "OpenPrinter2", func_OpenPrinter2 },
     { "OutputContractCancel", func_OutputContractCancel },
     { "OutputContractDevmode", func_OutputContractDevmode },
     { "OutputContractGdi", func_OutputContractGdi },
     { "OutputContractRaw", func_OutputContractRaw },
     { "OutputContractRefusal", func_OutputContractRefusal },
+    { "PrinterHandle", func_PrinterHandle },
     { "StartDocPrinter", func_StartDocPrinter },
 
     { 0, 0 }

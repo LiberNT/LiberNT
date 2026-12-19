@@ -294,7 +294,7 @@ HRESULT WINAPI AtlModuleAddTermFunc(_ATL_MODULE *pM, _ATL_TERMFUNC *pFunc, DWORD
 
     if (_ATL_VER > _ATL_VER_30 || pM->cbSize > ATLVer1Size) {
         termfunc_elem = malloc(sizeof(*termfunc_elem));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!termfunc_elem)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -535,7 +535,7 @@ HRESULT WINAPI AtlComModuleRegisterClassObjects(_ATL_COM_MODULE *module, DWORD c
     _ATL_OBJMAP_ENTRY **iter;
     IUnknown *unk;
     HRESULT hres;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT ret = S_FALSE;
 #endif
 
@@ -556,12 +556,12 @@ HRESULT WINAPI AtlComModuleRegisterClassObjects(_ATL_COM_MODULE *module, DWORD c
         IUnknown_Release(unk);
         if(FAILED(hres))
             return hres;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = hres;
 #endif
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
    return ret;
 #else
    return S_OK;
@@ -573,7 +573,7 @@ HRESULT WINAPI AtlComModuleRegisterClassObjects(_ATL_COM_MODULE *module, DWORD c
     _ATL_OBJMAP_ENTRY_EX **iter;
     IUnknown *unk;
     HRESULT hres;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT ret = S_FALSE;
 #endif
 
@@ -594,12 +594,12 @@ HRESULT WINAPI AtlComModuleRegisterClassObjects(_ATL_COM_MODULE *module, DWORD c
         IUnknown_Release(unk);
         if(FAILED(hres))
             return hres;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = hres;
 #endif
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
    return ret;
 #else
    return S_OK;

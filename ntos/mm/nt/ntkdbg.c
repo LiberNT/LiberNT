@@ -93,7 +93,7 @@ ExpKdbgExtPte(
     for (Level = Arch->PagingLevels - 1; Level >= 0; Level--)
     {
         ULONG Index = (ULONG)((Address >> Arch->Level[Level].Shift) & Arch->Level[Level].IndexMask);
-        MI_PTE Pte = MiArchPteRead((PMI_PTE)MiArchMapFrame(Frame) + Index);
+        MI_PTE Pte = MiArchPteRead(MiPtSlot(Arch, MiArchMapFrame(Frame), (ULONG)Level, Index));
 
         KdbpPrint("L%ld table %I64x index %lu entry %016I64x", Level, Frame, Index, Pte);
 
@@ -226,7 +226,7 @@ ExpKdbgExtVm(
     ULONG Argc,
     PCHAR Argv[])
 {
-    ULONG64 Counts[MiPageListCount] = { 0 };
+    ULONG64 Counts[MI_PFN_LIST_COUNT] = { 0 };
     ULONG Shard, List;
 
     UNREFERENCED_PARAMETER(Argc);
@@ -234,13 +234,14 @@ ExpKdbgExtVm(
 
     for (Shard = 0; Shard < MI_PFN_ZONES * MI_PFN_SHARDS; Shard++)
     {
-        for (List = 0; List < MiPageListCount; List++)
+        for (List = 0; List < MI_PFN_LIST_COUNT; List++)
             Counts[List] += MI_ATOMIC_READ64(&MiSystem.Pfn.Shard[Shard].List[List].Count);
     }
 
     KdbpPrint("physical pages %lu frames %lu\n", (ULONG)MmNumberOfPhysicalPages, MiSystem.Pfn.FrameCount);
     KdbpPrint("zeroed %I64u free %I64u standby %I64u modified %I64u bad %I64u\n", Counts[MiPageZeroed],
-              Counts[MiPageFree], Counts[MiPageStandby], Counts[MiPageModified], Counts[MiPageBad]);
+              Counts[MiPageFree], Counts[MiPageStandby],
+              Counts[MiPageModified] + Counts[MI_PFN_LIST_MODIFIED_FILE], Counts[MiPageBad]);
     KdbpPrint("committed %I64d limit %I64d repurposed %I64d processes %lu\n", MiSystem.CommittedPages,
               MiSystem.CommitLimit, MiSystem.Pfn.Repurposed, MiProcessManager.ProcessCount);
     KdbpPrint("system space: resident %I64d page tables %I64d faults %I64d\n", MiSystem.SystemSpace.ResidentPages,

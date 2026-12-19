@@ -23,6 +23,16 @@
 #define WM_LANG_CHANGED    (WM_USER + 10200)
 #define WM_WINDOW_ACTIVATE (WM_USER + 10300)
 
+typedef struct tagSPECIAL_ID
+{
+    DWORD dwLayoutId;
+    HKL hKL;
+    TCHAR szKLID[CCH_LAYOUT_ID + 1];
+} SPECIAL_ID, *PSPECIAL_ID;
+
+VOID
+GetKLIDFromHKLAndIds(HKL hKL, const SPECIAL_ID *pSpecialIds, INT cSpecialIds, LPTSTR szKLID, SIZE_T KLIDLength);
+
 #define IME_STATUS_NO_IME 0
 #define IME_STATUS_IME_CLOSED 1
 #define IME_STATUS_IME_OPEN 2

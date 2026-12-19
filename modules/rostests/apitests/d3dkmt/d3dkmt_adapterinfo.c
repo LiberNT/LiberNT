@@ -1029,6 +1029,51 @@ static void Test_PostDevice(PFND3DKMT_QUERYADAPTERINFO pfn)
     ok(PostCount <= 1, "%lu full display adapters, %lu report PostDevice\n", FullDisplayCount, PostCount);
 }
 
+/* An adapter renders only through the user-mode or OpenGL driver that it names */
+static void Test_RenderDriver(PFND3DKMT_QUERYADAPTERINFO pfn)
+{
+    D3DKMT_ENUMADAPTERS2 Enum;
+    D3DKMT_ADAPTERINFO Adapters[16];
+    D3DKMT_CLOSEADAPTER Close;
+    D3DKMT_ADAPTERTYPE Type;
+    D3DKMT_UMDFILENAMEINFO Name;
+    D3DKMT_OPENGLINFO OpenGl;
+    BOOL Named;
+    UINT i, Version;
+    NTSTATUS Status;
+    LOAD_D3DKMT(D3DKMTCloseAdapter);
+    LOADFN(PFND3DKMT_ENUMADAPTERS2, pEnum, "D3DKMTEnumAdapters2");
+
+    memset(&Enum, 0, sizeof(Enum));
+    Enum.NumAdapters = ARRAYSIZE(Adapters);
+    Enum.pAdapters = Adapters;
+    Status = pEnum(&Enum);
+    ok(NT_SUCCESS(Status), "D3DKMTEnumAdapters2 failed 0x%08lX\n", (long)Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    for (i = 0; i < Enum.NumAdapters; i++)
+    {
+        Named = FALSE;
+        for (Version = KMTUMDVERSION_DX9; Version < NUM_KMTUMDVERSIONS && !Named; Version++)
+        {
+            memset(&Name, 0, sizeof(Name));
+            Name.Version = (KMTUMDVERSION)Version;
+            Named = NT_SUCCESS(QueryAI(pfn, Adapters[i].hAdapter, KMTQAITYPE_UMDRIVERNAME, &Name, sizeof(Name))) &&
+                    Name.UmdFileName[0] != 0;
+        }
+        memset(&OpenGl, 0, sizeof(OpenGl));
+        if (!Named)
+            Named = NT_SUCCESS(QueryAI(pfn, Adapters[i].hAdapter, KMTQAITYPE_UMOPENGLINFO, &OpenGl, sizeof(OpenGl))) &&
+                    OpenGl.UmdOpenGlIcdFileName[0] != 0;
+        memset(&Type, 0, sizeof(Type));
+        Status = QueryAI(pfn, Adapters[i].hAdapter, KMTQAITYPE_ADAPTERTYPE, &Type, sizeof(Type));
+        ok(NT_SUCCESS(Status), "ADAPTERTYPE of adapter %u failed 0x%08lX\n", i, (long)Status);
+        ok(!Type.RenderSupported || Named, "Adapter %u supports rendering without a user-mode driver\n", i);
+        Close.hAdapter = Adapters[i].hAdapter;
+        pfnD3DKMTCloseAdapter(&Close);
+    }
+}
+
 START_TEST(D3dkmtAdapterInfo)
 {
     PFND3DKMT_QUERYADAPTERINFO pfn;
@@ -1045,6 +1090,7 @@ START_TEST(D3dkmtAdapterInfo)
     }
 
     Test_PostDevice(pfn);
+    Test_RenderDriver(pfn);
 
     hAdapter = OpenAdapterFromDisplay1();
     if (!hAdapter)

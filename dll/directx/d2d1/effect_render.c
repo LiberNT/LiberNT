@@ -498,11 +498,7 @@ static HRESULT d2d_effect_pass(struct d2d_device_context *context, struct d2d_bi
     if (context->cs)
         EnterCriticalSection(context->cs);
     ID3D11Device1_GetImmediateContext1(context->d3d_device, &d3d_context);
-    if (!context->state_in)
-    {
-        ID3D11DeviceContext1_SwapDeviceContextState(d3d_context, context->d3d_state, &context->prev_state);
-        context->state_in = TRUE;
-    }
+    d2d_device_context_state_in(context, d3d_context);
     ID3D11DeviceContext1_UpdateSubresource(d3d_context, (ID3D11Resource *)renderer->cb, 0, NULL, cb, 0, 0);
     ID3D11DeviceContext1_IASetPrimitiveTopology(d3d_context, D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ID3D11DeviceContext1_IASetInputLayout(d3d_context, NULL);

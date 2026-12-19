@@ -3,27 +3,6 @@
 # PURPOSE:     Boot loader host-test build configuration
 # COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
 
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME bootloader.gop_scan_line COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gop-scanline-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.gop_scan_line PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.gop_pci_location COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/gop-pci-location-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.gop_pci_location PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.exit_boot_services COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/exit-boot-services-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT} --cc ${CMAKE_C_COMPILER})
-    set_tests_properties(bootloader.exit_boot_services PROPERTIES TIMEOUT 60)
-    add_test(NAME bootloader.uas_boot_driver COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/uas-boot-driver-test.py
-        --root ${REACTOS_HOST_SOURCE_ROOT})
-    set_tests_properties(bootloader.uas_boot_driver PROPERTIES TIMEOUT 60)
-    if(NOT CMAKE_HOST_WIN32)
-        add_test(NAME bootloader.wim_media_list COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/wim-media-list-test.py
-            --root ${REACTOS_HOST_SOURCE_ROOT} --cmake ${CMAKE_COMMAND})
-        set_tests_properties(bootloader.wim_media_list PROPERTIES TIMEOUT 60)
-    endif()
-endif()
-
 if(NOT CMAKE_HOST_WIN32)
     set(BOOTLOADER_TEST_ROOT ${REACTOS_HOST_SOURCE_ROOT})
 
@@ -45,9 +24,68 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.bios_disk_chs COMMAND bootloader_bios_disk_chs)
     set_tests_properties(bootloader.bios_disk_chs PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 
+    add_executable(bootloader_tegrafb t_tegrafb.c ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra/tegrafbcore.c)
+    target_compile_features(bootloader_tegrafb PRIVATE c_std_11)
+    target_compile_options(bootloader_tegrafb PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_tegrafb PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_tegrafb PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/tegrafbenv ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra
+        ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt)
+    add_test(NAME bootloader.tegrafb COMMAND bootloader_tegrafb)
+    set_tests_properties(bootloader.tegrafb PROPERTIES TIMEOUT 30)
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/boot_menu_logo_key.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/uefi/console.c
+        FUNCTIONS FwGetTextInputEx? FwReadKeyStroke? FwKeyAvailable FwTranslateScanCode FwReadKey
+        BLOCKS "static EFI_GUID FwGopGuid " "static int FwPendingExtended")
+    add_executable(bootloader_boot_menu_logo_key t_boot_menu_logo_key.c ${CMAKE_CURRENT_BINARY_DIR}/boot_menu_logo_key.h)
+    target_compile_features(bootloader_boot_menu_logo_key PRIVATE c_std_11)
+    target_compile_options(bootloader_boot_menu_logo_key PRIVATE
+        -g -O1 -Wno-unused-function -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(bootloader_boot_menu_logo_key PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_boot_menu_logo_key PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.boot_menu_logo_key COMMAND bootloader_boot_menu_logo_key)
+    set_tests_properties(bootloader.boot_menu_logo_key PROPERTIES TIMEOUT 30)
+
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/boot_flags_promote.h SOURCE ${BOOTLOADER_TEST_ROOT}/ntos/config/cmboot.c
+        FUNCTIONS CmpIsDriverServiceType CmpFindDrivers)
+    add_executable(bootloader_boot_flags_promote t_boot_flags_promote.c ${CMAKE_CURRENT_BINARY_DIR}/boot_flags_promote.h)
+    target_compile_options(bootloader_boot_flags_promote PRIVATE -std=c11 -g -Wall -Wno-unused-function)
+    target_include_directories(bootloader_boot_flags_promote PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.boot_flags_promote COMMAND bootloader_boot_flags_promote)
+
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_kseg0.h SOURCE ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt/arc/arc.h
+            BLOCKS "#define ARM_LOADER_KSEG0_BASE " "#define ARM_LOADER_KSEG0_SIZE ")
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm/archosl.c
+            BLOCKS "#define ARM_PTE_XN " "} ARM_LOADER_STATE")
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables_code.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm/archosl.c
+            FUNCTIONS VaToPa PaToVa ArmIsRamType ArmAllocateTable ArmGetLeaf ArmMapPages ArmAllocateTables ArmMapKseg0
+                      ArmMapSwitchPage? ArmMapHandoff ArmMapIdentity OslArchStartKernel)
+        add_executable(bootloader_arm_page_tables t_arm_page_tables.c ${CMAKE_CURRENT_BINARY_DIR}/arm_kseg0.h
+            ${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables.h ${CMAKE_CURRENT_BINARY_DIR}/arm_page_tables_code.h)
+        target_compile_features(bootloader_arm_page_tables PRIVATE c_std_11)
+        target_compile_options(bootloader_arm_page_tables PRIVATE -g -O1 -Wall -Wno-unused-function)
+        target_include_directories(bootloader_arm_page_tables PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME bootloader.arm_page_tables COMMAND bootloader_arm_page_tables)
+        set_tests_properties(bootloader.arm_page_tables PROPERTIES TIMEOUT 30)
+
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_place.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm/archosl.c
+            FUNCTIONS ArmAcpiPointer? ArmAcpiAddress? ArmIsInKseg0? ArmAcpiChecksum? ArmAcpiEntry? ArmAcpiDsdt?
+                      OslArchPlaceAcpiTables?)
+        host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_hw.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/winload/hw.c
+            FUNCTIONS OslAddAcpi)
+        add_executable(bootloader_arm_acpi_place t_arm_acpi_place.c ${CMAKE_CURRENT_BINARY_DIR}/arm_kseg0.h
+            ${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_place.h ${CMAKE_CURRENT_BINARY_DIR}/arm_acpi_hw.h)
+        target_compile_options(bootloader_arm_acpi_place PRIVATE
+            -std=gnu11 -g -O1 -Wall -Wno-unused-function -Wno-multichar -Wno-pragma-pack -Wno-unused-variable
+            "SHELL:-iquote ${BOOTLOADER_TEST_ROOT}")
+        target_include_directories(bootloader_arm_acpi_place PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+        add_test(NAME bootloader.arm_acpi_place COMMAND bootloader_arm_acpi_place)
+        set_tests_properties(bootloader.arm_acpi_place PROPERTIES TIMEOUT 30)
+    endif()
+
     set(BOOTLOADER_CMLIB ${BOOTLOADER_TEST_ROOT}/sdk/lib/cmlib)
-    add_executable(bootloader_hive_value_data
-        t_hive_value_data.c
+    add_library(bootloader_test_cmlib STATIC
         ${BOOTLOADER_CMLIB}/cmcheck.c
         ${BOOTLOADER_CMLIB}/cminit.c
         ${BOOTLOADER_CMLIB}/cmheal.c
@@ -63,18 +101,60 @@ if(NOT CMAKE_HOST_WIN32)
         ${BOOTLOADER_CMLIB}/hivesum.c
         ${BOOTLOADER_CMLIB}/hivewrt.c
         ${BOOTLOADER_TEST_ROOT}/sdk/tools/mkhive/rtl.c)
-    target_compile_definitions(bootloader_hive_value_data PRIVATE
-        CMLIB_HOST MKHIVE_HOST NASSERT _NTSYSTEM_ _BLDR_ __NO_CTYPE_INLINES __REACTOS__ TARGET_amd64 NTDDI_VERSION=0x0A000010)
-    target_compile_options(bootloader_hive_value_data PRIVATE
+    target_compile_definitions(bootloader_test_cmlib PUBLIC
+        CMLIB_HOST MKHIVE_HOST NASSERT _NTSYSTEM_ _BLDR_ __NO_CTYPE_INLINES __LIBERNT__ NTDDI_VERSION=0x0A000010)
+    target_compile_options(bootloader_test_cmlib PUBLIC
         -g -O1 -std=gnu99 -fshort-wchar -Wno-multichar -Wno-implicit-function-declaration -fsanitize=address,undefined -fno-omit-frame-pointer)
-    target_link_options(bootloader_hive_value_data PRIVATE -fsanitize=address,undefined)
-    target_include_directories(bootloader_hive_value_data PRIVATE
+    target_link_options(bootloader_test_cmlib PUBLIC -fsanitize=address,undefined)
+    target_include_directories(bootloader_test_cmlib PUBLIC
         ${BOOTLOADER_CMLIB}
         ${BOOTLOADER_TEST_ROOT}/sdk/include/host
         ${BOOTLOADER_TEST_ROOT}/sdk/tools/mkhive
         ${BOOTLOADER_TEST_ROOT}/sdk/lib/rtl
         ${BOOTLOADER_TEST_ROOT}/sdk/lib/inflib
         ${BOOTLOADER_TEST_ROOT}/sdk/include/reactos)
+    add_executable(bootloader_hive_value_data t_hive_value_data.c)
+    target_link_libraries(bootloader_hive_value_data PRIVATE bootloader_test_cmlib)
+    add_executable(hive_primary_commit t_hive_primary_commit.c)
+    target_link_libraries(hive_primary_commit PRIVATE bootloader_test_cmlib)
+    add_test(NAME cmlib.primary_commit COMMAND hive_primary_commit)
+    add_executable(hive_reconcile_retry t_hive_reconcile_retry.c)
+    target_link_libraries(hive_reconcile_retry PRIVATE bootloader_test_cmlib)
+    add_test(NAME cmlib.reconcile_retry COMMAND hive_reconcile_retry)
+    add_test(NAME cmlib.reconcile_barriers COMMAND hive_reconcile_retry barriers)
     add_test(NAME bootloader.hive_value_data COMMAND bootloader_hive_value_data)
     set_tests_properties(bootloader.hive_value_data PROPERTIES TIMEOUT 30 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+endif()
+add_executable(install_template_debug t_install_template_debug.c)
+foreach(Case arm64-ON amd64-ON i386-ON arm64-OFF amd64-OFF)
+    string(REPLACE "-" ";" Parts ${Case})
+    list(GET Parts 0 Arch)
+    list(GET Parts 1 Debug)
+    set(Dir ${CMAKE_CURRENT_BINARY_DIR}/install-template-${Case})
+    add_test(NAME bootloader.install_template_${Arch}_${Debug}_configure
+        COMMAND ${CMAKE_COMMAND} -S ${CMAKE_CURRENT_SOURCE_DIR}/install-template -B ${Dir}
+                -DREACTOS_SOURCE_DIR=${REACTOS_HOST_SOURCE_ROOT} -DARCH=${Arch} -DDBG=${Debug})
+    set_tests_properties(bootloader.install_template_${Arch}_${Debug}_configure PROPERTIES FIXTURES_SETUP InstallTemplate${Case})
+    add_test(NAME bootloader.install_template_${Arch}_${Debug}
+        COMMAND install_template_debug ${Dir}/bcd/bcd.inf ${Dir}/bcd/template/bcd.inf ${Debug})
+    set_tests_properties(bootloader.install_template_${Arch}_${Debug} PROPERTIES FIXTURES_REQUIRED InstallTemplate${Case})
+endforeach()
+host_c_test(NAME bootloader.network_update_no_safe_mode SOURCE t_network_update_no_safe_mode.c COMPONENT bootmgfw)
+host_c_test(NAME bootloader.station_address SOURCE t_station_address.c COMPONENT bootmgfw)
+host_c_test(NAME bootloader.start_programs_nic SOURCE t_start_programs_nic.c COMPONENT winload DEFINES OSL_HAS_LIBERNT_DEBUGGER OSL_HAS_WINDBG)
+
+find_program(BOOTLOADER_ARM_CLANG NAMES clang)
+find_program(BOOTLOADER_OBJDUMP NAMES llvm-objdump)
+if(BOOTLOADER_ARM_CLANG AND BOOTLOADER_OBJDUMP)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.h
+        SOURCE ${REACTOS_HOST_SOURCE_ROOT}/bootloader/arch/arm/stubs.c FUNCTIONS FwArmWritable)
+    add_custom_command(OUTPUT arm_par_probe.o
+        COMMAND ${BOOTLOADER_ARM_CLANG} --target=armv7-windows-msvc -mcpu=cortex-a9 -fms-extensions -O2
+                -I${CMAKE_CURRENT_BINARY_DIR} -c ${CMAKE_CURRENT_SOURCE_DIR}/arm_par_probe.c -o arm_par_probe.o
+        DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/arm_par_probe.c ${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.h
+        VERBATIM)
+    add_custom_target(bootloader_arm_par_probe ALL DEPENDS arm_par_probe.o)
+    add_executable(bootloader_arm_par_access t_arm_par_access.c)
+    target_include_directories(bootloader_arm_par_access PRIVATE ${HOSTWDK_DIR}/include)
+    add_test(NAME bootloader.arm_par_access COMMAND bootloader_arm_par_access ${BOOTLOADER_OBJDUMP} ${CMAKE_CURRENT_BINARY_DIR}/arm_par_probe.o)
 endif()

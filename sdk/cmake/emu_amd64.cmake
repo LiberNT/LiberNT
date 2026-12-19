@@ -58,6 +58,8 @@ foreach(_target IN LISTS EMU_AMD64_TARGETS)
     _emu_amd64_collect_linked_modules("${_target}")
 endforeach()
 
+compat_runtime_check_dynamic_modules("AMD64 guest" ${EMU_AMD64_TARGETS})
+
 get_property(_emu_amd64_linked_modules GLOBAL PROPERTY EMU_AMD64_LINKED_MODULES)
 set(_emu_amd64_missing_modules)
 foreach(_module IN LISTS _emu_amd64_linked_modules)
@@ -155,7 +157,6 @@ set(_emu_amd64_cmake_args
     -DOPTIMIZE:STRING=${OPTIMIZE}
     -DPCH:BOOL=${PCH}
     -DREACTOS_CLANG_LLVM_MINGW_ROOT:PATH=${REACTOS_CLANG_LLVM_MINGW_ROOT}
-    -DREACTOS_GRAPHICS_DRIVER_MODEL:STRING=${REACTOS_GRAPHICS_DRIVER_MODEL}
     -DREACTOS_TARGET_NT:STRING=${REACTOS_TARGET_NT}
     -DREACTOS_WDDM_LEVEL:STRING=${REACTOS_WDDM_LEVEL}
     -DLNTCONFIG_PROFILE:STRING=generic

@@ -592,7 +592,7 @@ static HRESULT CDECL png_encoder_get_supported_format(struct encoder* iface, GUI
 {
     int i;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A PNG has no 32-bit format without alpha: Windows 11 takes such a frame as 24bppBGR */
     if (IsEqualGUID(pixel_format, &GUID_WICPixelFormat32bppBGR))
         *pixel_format = GUID_WICPixelFormat24bppBGR;

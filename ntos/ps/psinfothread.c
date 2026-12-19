@@ -283,6 +283,7 @@ NtQueryInformationThread(
     Status = PspCheckInformationClass(&PspQueryThreadClasses[ThreadInformationClass],
                                       ThreadInformation,
                                       ThreadInformationLength,
+                                      NULL,
                                       PreviousMode);
     if (!NT_SUCCESS(Status)) return Status;
 
