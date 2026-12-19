@@ -38,7 +38,7 @@
 #include "shlguid.h"
 #include "servprov.h"
 #include "wine/debug.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 EXTERN_C HRESULT DoUpdateAutoCompleteWithCWD(const FileOpenDlgInfos *info, LPCITEMIDLIST pidl);
 #endif
 
@@ -143,7 +143,7 @@ static void COMDLG32_UpdateCurrentDir(const FileOpenDlgInfos *fodInfos)
         if (SUCCEEDED(res))
             SetCurrentDirectoryW(wszCurrentDir);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DoUpdateAutoCompleteWithCWD(fodInfos, fodInfos->ShellInfos.pidlAbsCurrent);
 #endif
     
@@ -163,7 +163,7 @@ IShellBrowser * IShellBrowserImpl_Construct(HWND hwndOwner)
     IShellBrowserImpl *sb;
 
     sb = malloc(sizeof(*sb));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!sb)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -389,7 +389,7 @@ static HRESULT WINAPI IShellBrowserImpl_BrowseObject(IShellBrowser *iface,
     if(fodInfos->Shell.FOIShellView)
       IShellView_GetCurrentInfo(fodInfos->Shell.FOIShellView, &fodInfos->ShellInfos.folderSettings);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (fodInfos->ShellInfos.hwndView && IsWindow(fodInfos->ShellInfos.hwndView))
         GetWindowRect(fodInfos->ShellInfos.hwndView, &rectView);
     else
@@ -417,7 +417,7 @@ static HRESULT WINAPI IShellBrowserImpl_BrowseObject(IShellBrowser *iface,
 
     COMDLG32_UpdateCurrentDir(fodInfos);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     GetWindowRect(GetDlgItem(This->hwndOwner, IDC_SHELLSTATIC), &rectView);
 #endif
     MapWindowPoints(0, This->hwndOwner, (LPPOINT)&rectView, 2);
@@ -754,13 +754,13 @@ static HRESULT WINAPI IShellBrowserImpl_ICommDlgBrowser_OnDefaultCommand(ICommDl
     {
         HRESULT hRes;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ULONG  ulAttr = SFGAO_FOLDER | SFGAO_HASSUBFOLDER | SFGAO_FILESYSANCESTOR;
 #else
         ULONG  ulAttr = SFGAO_FOLDER | SFGAO_HASSUBFOLDER;
 #endif
         IShellFolder_GetAttributesOf(fodInfos->Shell.FOIShellFolder, 1, (LPCITEMIDLIST *)&pidl, &ulAttr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if ((ulAttr & (SFGAO_FOLDER | SFGAO_HASSUBFOLDER)) && (ulAttr & SFGAO_FILESYSANCESTOR))
 #else
 	if (ulAttr & (SFGAO_FOLDER | SFGAO_HASSUBFOLDER) )

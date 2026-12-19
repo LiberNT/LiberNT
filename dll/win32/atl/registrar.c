@@ -465,7 +465,7 @@ static HRESULT resource_register(Registrar *This, LPCOLESTR resFileName,
             if(regstra) {
                 len = MultiByteToWideChar(CP_ACP, 0, regstra, reslen, NULL, 0)+1;
                 regstrw = calloc(len, sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!regstrw)
                     RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -504,14 +504,14 @@ static HRESULT file_register(Registrar *This, LPCOLESTR fileName, BOOL do_regist
     if(file != INVALID_HANDLE_VALUE) {
         filelen = GetFileSize(file, NULL);
         regstra = malloc(filelen);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!regstra)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
         if(ReadFile(file, regstra, filelen, NULL, NULL)) {
             len = MultiByteToWideChar(CP_ACP, 0, regstra, filelen, NULL, 0)+1;
             regstrw = calloc(len, sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!regstrw)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -579,7 +579,7 @@ static HRESULT WINAPI Registrar_AddReplacement(IRegistrar *iface, LPCOLESTR Key,
     TRACE("(%p)->(%s %s)\n", This, debugstr_w(Key), debugstr_w(item));
 
     new_rep = malloc(sizeof(*new_rep));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!new_rep)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

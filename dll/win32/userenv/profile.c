@@ -689,9 +689,7 @@ CopySystemProfile(
     WCHAR szRawProfilePath[MAX_PATH];
     WCHAR szProfilePath[MAX_PATH];
     WCHAR szDefaultProfilePath[MAX_PATH];
-    UNICODE_STRING SidString = {0, 0, NULL};
-    HANDLE hToken = NULL;
-    PSID pUserSid = NULL;
+    PSID pSystemSid = NULL;
     HKEY hProfileKey = NULL;
     HANDLE hProfileMutex;
     WCHAR szSystemSid[] = L"S-1-5-18";
@@ -702,42 +700,21 @@ CopySystemProfile(
 
     DPRINT1("CopySystemProfile()\n");
 
-    if (!OpenProcessToken(GetCurrentProcess(),
-                          TOKEN_QUERY | TOKEN_IMPERSONATE,
-                          &hToken))
-    {
-        DPRINT1("Failed to open the process token (Error %lu)\n", GetLastError());
-        return FALSE;
-    }
-
     /* Made under the lock a load of the system profile takes, so a profile loaded first is never written over */
     hProfileMutex = CreateProfileMutex(szSystemSid);
     if (hProfileMutex == NULL)
-    {
-        CloseHandle(hToken);
         return FALSE;
-    }
     WaitForSingleObject(hProfileMutex, INFINITE);
 
-    pUserSid = GetUserSid(hToken);
-    if (pUserSid == NULL)
+    if (!ConvertStringSidToSidW(szSystemSid, &pSystemSid))
     {
-        DPRINT1("Failed to get the users SID (Error %lu)\n", GetLastError());
-        goto done;
-    }
-
-    /* Get the user SID string */
-    if (!GetUserSidStringFromToken(hToken, &SidString))
-    {
-        DPRINT1("GetUserSidStringFromToken() failed\n");
+        DPRINT1("Failed to build the system SID (Error %lu)\n", GetLastError());
         goto done;
     }
 
     StringCbCopyW(szKeyName, sizeof(szKeyName),
                   L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\");
-    StringCbCatW(szKeyName, sizeof(szKeyName), SidString.Buffer);
-
-    RtlFreeUnicodeString(&SidString);
+    StringCbCatW(szKeyName, sizeof(szKeyName), szSystemSid);
 
     dwError = RegCreateKeyExW(HKEY_LOCAL_MACHINE,
                               szKeyName,
@@ -748,8 +725,8 @@ CopySystemProfile(
                               &dwDisposition);
     if (dwError != ERROR_SUCCESS)
     {
-        DPRINT1("Failed to create the profile key for the %s profile (Error %lu)\n",
-                SidString.Buffer, dwError);
+        DPRINT1("Failed to create the profile key for the %S profile (Error %lu)\n",
+                szSystemSid, dwError);
         goto done;
     }
 
@@ -757,8 +734,8 @@ CopySystemProfile(
                              L"Sid",
                              0,
                              REG_BINARY,
-                             (PBYTE)pUserSid,
-                             RtlLengthSid(pUserSid));
+                             (PBYTE)pSystemSid,
+                             GetLengthSid(pSystemSid));
     if (dwError != ERROR_SUCCESS)
     {
         DPRINT1("Failed to set the SID value (Error %lu)\n", dwError);
@@ -838,13 +815,8 @@ done:
     if (hProfileKey != NULL)
         RegCloseKey(hProfileKey);
 
-    RtlFreeUnicodeString(&SidString);
-
-    if (pUserSid != NULL)
-        LocalFree(pUserSid);
-
-    if (hToken != NULL)
-        CloseHandle(hToken);
+    if (pSystemSid != NULL)
+        LocalFree(pSystemSid);
 
     ReleaseMutex(hProfileMutex);
     CloseHandle(hProfileMutex);

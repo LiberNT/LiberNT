@@ -37,3 +37,6 @@ host_c_test(NAME input.mouclass_failed_add SOURCE t_class_failed_add.c DEFINES C
 host_c_test(NAME input.class_cancelled_read SOURCE t_class_cancelled_read.c)
 host_c_test(NAME input.class_cancelled_read_mouse SOURCE t_class_cancelled_read.c DEFINES CLASS_MOUSE)
 host_c_test(NAME input.hid_wake SOURCE t_hidclass_wake.c)
+host_c_test(NAME input.mouclass_registry_type SOURCE t_class_registry_type.c DEFINES CLASS_MOUSE)
+host_c_test(NAME input.kbdclass_registry_type SOURCE t_class_registry_type.c)
+host_c_test(NAME i8042.registry_type SOURCE t_i8042prt_registry_type.c)

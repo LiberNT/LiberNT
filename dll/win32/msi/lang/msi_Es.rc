@@ -31,7 +31,7 @@ STRINGTABLE
     13 "unidad de red para característica ausente"
     14 "característica de:"
     15 "elija qué carpeta contiene %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "Paquete de instalación de LiberNT"
     35 "LiberNT Installer Patch"
     36 "Instalar" //FIXME: add accel

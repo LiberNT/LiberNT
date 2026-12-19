@@ -13,6 +13,21 @@
 #define _INTRIN_H_
 #include <x86intrin.h>
 
+/* winnt.h includes this file before it defines the base types the declarations below use */
+typedef char CHAR;
+typedef unsigned char UCHAR;
+typedef short SHORT;
+typedef unsigned short USHORT;
+typedef int LONG;
+typedef unsigned int ULONG;
+typedef long long LONG64;
+typedef unsigned long long ULONG64;
+typedef void *PVOID;
+#ifndef VOID
+#define VOID void
+#define _HOST_INTRIN_VOID
+#endif
+
 /* Host names, so neither the headers nor a test reach a compiler builtin of the same name, and a test can replace any of them */
 #define _InterlockedIncrement HostIntrinsic_InterlockedIncrement
 #define _InterlockedDecrement HostIntrinsic_InterlockedDecrement
@@ -65,6 +80,7 @@
 #define _bittestandset64 HostIntrinsic_bittestandset64
 #define _bittestandreset64 HostIntrinsic_bittestandreset64
 #define _bittestandcomplement64 HostIntrinsic_bittestandcomplement64
+#define _byteswap_uint64 HostIntrinsic_byteswap_uint64
 #define __readgsbyte HostIntrinsic__readgsbyte
 #define __readgsword HostIntrinsic__readgsword
 #define __readgsdword HostIntrinsic__readgsdword
@@ -99,6 +115,7 @@
 #define _mm_lfence HostIntrinsic_mm_lfence
 #define _mm_sfence HostIntrinsic_mm_sfence
 #define _mm_clflush HostIntrinsic_mm_clflush
+#define _mm_clflushopt HostIntrinsic_mm_clflushopt
 #define __halt HostIntrinsic__halt
 #define _disable HostIntrinsic_disable
 #define _enable HostIntrinsic_enable
@@ -119,7 +136,9 @@
 #define __outwordstring HostIntrinsic__outwordstring
 #define __outdwordstring HostIntrinsic__outdwordstring
 
-
+#ifdef __cplusplus
+extern "C" {
+#endif
 LONG _InterlockedIncrement(LONG volatile *Addend);
 LONG _InterlockedDecrement(LONG volatile *Addend);
 LONG _InterlockedExchange(LONG volatile *Target, LONG Value);
@@ -178,6 +197,7 @@ UCHAR _bittest64(LONG64 const *Base, LONG64 Bit);
 UCHAR _bittestandset64(LONG64 *Base, LONG64 Bit);
 UCHAR _bittestandreset64(LONG64 *Base, LONG64 Bit);
 UCHAR _bittestandcomplement64(LONG64 *Base, LONG64 Bit);
+ULONG64 _byteswap_uint64(ULONG64 Value);
 
 /* Barriers and plain volatile accesses */
 #define _ReadWriteBarrier() __atomic_signal_fence(__ATOMIC_SEQ_CST)
@@ -223,6 +243,7 @@ void _mm_pause(void);
 void _mm_lfence(void);
 void _mm_sfence(void);
 void _mm_clflush(void const *Address);
+void _mm_clflushopt(void const *Address);
 VOID __halt(VOID);
 VOID _disable(VOID);
 VOID _enable(VOID);
@@ -242,6 +263,9 @@ VOID __indwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 VOID __outbytestring(USHORT Port, UCHAR *Buffer, ULONG Count);
 VOID __outwordstring(USHORT Port, USHORT *Buffer, ULONG Count);
 VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
+#ifdef __cplusplus
+}
+#endif
 
 #define __stosb(d, v, n) memset((d), (v), (n))
 #define __stosq(d, v, n) do { ULONG64 *_d = (ULONG64 *)(d); size_t _n = (n); while (_n--) *_d++ = (v); } while (0)
@@ -259,14 +283,21 @@ VOID __outdwordstring(USHORT Port, ULONG *Buffer, ULONG Count);
 #define __lzcnt64(x) ((x) ? (ULONG64)__builtin_clzll(x) : 64ULL)
 #define _byteswap_ushort(x) __builtin_bswap16(x)
 #define _byteswap_ulong(x) __builtin_bswap32(x)
-#define _byteswap_uint64(x) __builtin_bswap64(x)
 #define __umulh(a, b) ((ULONG64)(((unsigned __int128)(a) * (b)) >> 64))
 #define __mulh(a, b) ((LONG64)(((__int128)(a) * (b)) >> 64))
 #define _umul128(a, b, h) ({ unsigned __int128 _r = (unsigned __int128)(a) * (b); *(h) = (ULONG64)(_r >> 64); (ULONG64)_r; })
 #define _mul128(a, b, h) ({ __int128 _r = (__int128)(a) * (b); *(h) = (LONG64)(_r >> 64); (LONG64)_r; })
 #define __shiftleft128(lo, hi, s) ((ULONG64)((((((unsigned __int128)(hi)) << 64) | (lo)) << ((s) & 63)) >> 64))
 #define __shiftright128(lo, hi, s) ((ULONG64)(((((unsigned __int128)(hi)) << 64) | (lo)) >> ((s) & 63)))
+#define __ll_lshift(Mask, Bit) ((ULONG64)(Mask) << ((Bit) & 63))
+#define __ll_rshift(Mask, Bit) ((LONG64)(Mask) >> ((Bit) & 63))
+#define __ull_rshift(Mask, Bit) ((ULONG64)(Mask) >> ((Bit) & 63))
 #define _AddressOfReturnAddress() __builtin_frame_address(0)
 #define _ReturnAddress() __builtin_return_address(0)
+
+#ifdef _HOST_INTRIN_VOID
+#undef VOID
+#undef _HOST_INTRIN_VOID
+#endif
 
 #endif

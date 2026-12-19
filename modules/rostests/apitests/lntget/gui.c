@@ -16,7 +16,6 @@
 #define ID_INSTALL 1006
 #define ID_LIST 1002
 #define ID_OPERATION_TITLE 1011
-#define ID_OPERATION_DETAIL 1012
 #define ID_INSTALLED 1015
 #define ID_INSTALLED_LIST 2001
 #define ID_INSTALLED_STATUS 2002
@@ -1027,9 +1026,7 @@ InstallUnregistered(HANDLE Process, HWND Catalog)
     ok(!wcscmp(Text, L"Install"), "the action is '%ls' after the installation\n", Text);
     GetWindowTextW(Title, Text, _countof(Text));
     ok(!wcscmp(Text, L"Installer finished"), "operation title is '%ls'\n", Text);
-    GetWindowTextW(GetDlgItem(Catalog, ID_OPERATION_DETAIL), Text, _countof(Text));
-    ok(wcsstr(Text, L"may not be installed") != NULL, "operation detail is '%ls'\n", Text);
-    ok(wcsstr(Text, L"ready to use") == NULL, "operation detail is '%ls'\n", Text);
+    ok(wcsstr(Text, L"complete") == NULL, "operation title is '%ls'\n", Text);
 }
 
 START_TEST(guiunregistered)

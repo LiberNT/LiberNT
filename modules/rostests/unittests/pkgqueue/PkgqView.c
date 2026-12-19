@@ -71,6 +71,23 @@ FindRows(const DWORD *Bits, ROW_SPAN *Rows, int MaxRows)
     return Count;
 }
 
+/* Whether the row holds other pixels than in an earlier drawing. */
+static BOOL
+RowChanged(const DWORD *Bits, const DWORD *Before, const ROW_SPAN *Row)
+{
+    SIZE_T First = (SIZE_T)Row->Top * VIEW_WIDTH;
+
+    return memcmp(Bits + First, Before + First, (Row->Bottom - Row->Top) * VIEW_WIDTH * sizeof(*Bits)) != 0;
+}
+
+static VOID
+Draw(HWND View, HDC Dc, DWORD *Bits)
+{
+    FillMemory(Bits, VIEW_WIDTH * VIEW_HEIGHT * sizeof(DWORD), 0xFF);
+    SendMessageW(View, WM_PRINTCLIENT, (WPARAM)Dc, PRF_CLIENT);
+    GdiFlush();
+}
+
 /* The first column, from the left, where the row's top line changes color; the width if it never does. */
 static int
 FillEnd(const DWORD *Bits, const ROW_SPAN *Row)
@@ -97,7 +114,7 @@ START_TEST(PkgqView)
     HWND Parent, View;
     HBITMAP Bitmap;
     HGDIOBJ Old;
-    DWORD *Bits = NULL;
+    DWORD *Bits = NULL, *Before;
     HDC Dc;
     int Count, Item, End, Width;
     DWORD Base, Busy, Download;
@@ -142,9 +159,7 @@ START_TEST(PkgqView)
         return;
     }
     Old = SelectObject(Dc, Bitmap);
-    FillMemory(Bits, VIEW_WIDTH * VIEW_HEIGHT * sizeof(DWORD), 0xFF);
-    SendMessageW(View, WM_PRINTCLIENT, (WPARAM)Dc, PRF_CLIENT);
-    GdiFlush();
+    Draw(View, Dc, Bits);
 
     Width = VIEW_WIDTH;
     {
@@ -182,6 +197,21 @@ START_TEST(PkgqView)
         {
             ok(Rows[Item].Bottom - Rows[Item].Top == Rows[0].Bottom - Rows[0].Top, "row %d is %d high, row 0 %d\n",
                Item, Rows[Item].Bottom - Rows[Item].Top, Rows[0].Bottom - Rows[0].Top);
+        }
+
+        Before = HeapAlloc(GetProcessHeap(), 0, VIEW_WIDTH * VIEW_HEIGHT * sizeof(*Before));
+        ok(Before != NULL, "no memory\n");
+        if (Before)
+        {
+            CopyMemory(Before, Bits, VIEW_WIDTH * VIEW_HEIGHT * sizeof(*Before));
+            PkgqViewSetTitle(View, 4, L"Another title");
+            Draw(View, Dc, Bits);
+            for (Item = 0; Item < Count; Item++)
+                ok(RowChanged(Bits, Before, &Rows[Item]) == (Item == 4), "row %d after the title of row 4\n", Item);
+            PkgqViewSetTitle(View, 4, Titles[4]);
+            Draw(View, Dc, Bits);
+            ok(!RowChanged(Bits, Before, &Rows[4]), "row 4 differs with its first title\n");
+            HeapFree(GetProcessHeap(), 0, Before);
         }
     }
 

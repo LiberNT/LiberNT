@@ -11,3 +11,4 @@ target_include_directories(acpi_pci_routing BEFORE PRIVATE
 target_compile_options(acpi_pci_routing PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-multichar)
 add_test(NAME acpi.pci_bridge_prt COMMAND acpi_pci_routing)
 
+host_c_test(NAME acpi.debugger_path_type SOURCE t_debugger_path_type.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)
