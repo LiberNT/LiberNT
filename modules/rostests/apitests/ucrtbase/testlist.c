@@ -108,6 +108,10 @@ extern void func_wstring_collate(void);
 extern void func_string_xfrm(void);
 extern void func_wstring_xfrm(void);
 extern void func_mbstring_search(void);
+extern void func_mbstring_count(void);
+extern void func_mbstring_plaincount(void);
+extern void func_mbstring_plainlength(void);
+extern void func_mbstring_plainnlength(void);
 extern void func_wcsupr_s(void);
 extern void func_cbrt(void);
 extern void func__wcslwr_s_l(void);
@@ -458,6 +462,10 @@ const struct test winetest_testlist[] =
     { "string_xfrm", func_string_xfrm },
     { "wstring_xfrm", func_wstring_xfrm },
     { "mbstring_search", func_mbstring_search },
+    { "mbstring_count", func_mbstring_count },
+    { "mbstring_plaincount", func_mbstring_plaincount },
+    { "mbstring_plainlength", func_mbstring_plainlength },
+    { "mbstring_plainnlength", func_mbstring_plainnlength },
     { "wcsupr_s", func_wcsupr_s },
     { "cbrt", func_cbrt },
     { "_wcslwr_s_l", func__wcslwr_s_l },
