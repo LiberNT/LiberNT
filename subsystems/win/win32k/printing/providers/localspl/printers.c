@@ -9,6 +9,7 @@
 
 // Global Variables
 SKIPLIST PrinterList;
+CRITICAL_SECTION PrinterListLock;
 
 // Local Variables
 static LONG _lNextNotifyID = 0;
@@ -83,6 +84,10 @@ static DWORD dwPrinterInfo5Offsets[] = {
 static const DWORD dwDeviceNotSelectedTimeout = 15000;
 static const DWORD dwTransmissionRetryTimeout = 45000;
 
+static const WCHAR wszDeletedPrintersKeyPath[] =
+    L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Print\\DeletedPrinters";
+static ULONG ulNextDeletedPrinterKey;
+
 
 /**
  * @name _PrinterListCompareRoutine
@@ -125,7 +130,12 @@ InitializePrinterList(VOID)
     TRACE("InitializePrinterList()\n");
 
     // Initialize an empty list for our printers.
+    InitializeCriticalSection(&PrinterListLock);
     InitializeSkiplist(&PrinterList, DllAllocSplMem, _PrinterListCompareRoutine, (PSKIPLIST_FREE_ROUTINE)DllFreeSplMem);
+
+    /* Zombie printer data only lives as long as a spooler object.  No object
+     * survives a spooler restart, so remove any tree left by an abnormal exit. */
+    RegDeleteTreeW(HKEY_LOCAL_MACHINE, wszDeletedPrintersKeyPath);
 
     // Get the number of subkeys of the printers registry key. Each subkey is a local printer there.
     dwErrorCode = (DWORD)RegQueryInfoKeyW(hPrintersKey, NULL, NULL, NULL, &dwSubKeys, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
@@ -187,7 +197,7 @@ InitializePrinterList(VOID)
         }
 
         // Open this Printer's registry key.
-        dwErrorCode = (DWORD)RegOpenKeyExW(hPrintersKey, wszPrinterName, 0, KEY_READ, &hSubKey);
+        dwErrorCode = (DWORD)RegOpenKeyExW(hPrintersKey, wszPrinterName, 0, KEY_READ | KEY_WRITE, &hSubKey);
         if (dwErrorCode != ERROR_SUCCESS)
         {
             ERR("RegOpenKeyExW failed for Printer \"%S\" with status %lu!\n", wszPrinterName, dwErrorCode);
@@ -229,6 +239,7 @@ InitializePrinterList(VOID)
             goto Cleanup;
         }
 
+        pPrinter->dwReferences = 1;
         pPrinter->pwszPrinterName = AllocSplStr(wszPrinterName);
         pPrinter->pPrintProcessor = pPrintProcessor;
         pPrinter->pPort = pPort;
@@ -311,6 +322,13 @@ InitializePrinterList(VOID)
             ERR("InsertElementSkiplist failed for Printer \"%S\"!\n", pPrinter->pwszPrinterName);
             goto Cleanup;
         }
+        pPrinter->bInPrinterList = TRUE;
+
+        /* Keep the registry key object open for the printer lifetime.  When
+         * the printer is deleted, the key is removed from the namespace while
+         * existing printer handles continue to use this isolated key object. */
+        pPrinter->hPrinterKey = hSubKey;
+        hSubKey = NULL;
 
         // Don't let the cleanup routines free this.
         pPrinter = NULL;
@@ -351,10 +369,37 @@ Cleanup:
 }
 
 static VOID
+_DeleteZombiePrinterTree(PCWSTR pwszKeyName)
+{
+    DWORD dwErrorCode;
+    HKEY hParentKey;
+
+    if (!pwszKeyName)
+        return;
+
+    dwErrorCode = (DWORD)RegOpenKeyExW(HKEY_LOCAL_MACHINE, wszDeletedPrintersKeyPath, 0,
+                                       KEY_READ | KEY_WRITE, &hParentKey);
+    if (dwErrorCode == ERROR_SUCCESS)
+    {
+        RegDeleteTreeW(hParentKey, pwszKeyName);
+        RegCloseKey(hParentKey);
+    }
+}
+
+static VOID
 _FreeLocalPrinter(PLOCAL_PRINTER pPrinter)
 {
     if (!pPrinter)
         return;
+
+    if (pPrinter->pwszZombieKeyName)
+    {
+        _DeleteZombiePrinterTree(pPrinter->pwszZombieKeyName);
+        DllFreeSplStr(pPrinter->pwszZombieKeyName);
+    }
+
+    if (pPrinter->hPrinterKey)
+        RegCloseKey(pPrinter->hPrinterKey);
 
     DllFreeSplMem(pPrinter->pDefaultDevMode);
     DllFreeSplStr(pPrinter->pwszDefaultDatatype);
@@ -363,6 +408,19 @@ _FreeLocalPrinter(PLOCAL_PRINTER pPrinter)
     DllFreeSplStr(pPrinter->pwszLocation);
     DllFreeSplStr(pPrinter->pwszPrinterName);
     DllFreeSplMem(pPrinter);
+}
+
+VOID
+ReferencePrinter(PLOCAL_PRINTER pPrinter)
+{
+    InterlockedIncrement(&pPrinter->dwReferences);
+}
+
+VOID
+ReleasePrinter(PLOCAL_PRINTER pPrinter)
+{
+    if (!InterlockedDecrement(&pPrinter->dwReferences))
+        _FreeLocalPrinter(pPrinter);
 }
 
 static LONG
@@ -471,6 +529,9 @@ _ValidateAddPrinterInfo(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT* ppPort, PLOCAL_PRI
         return ERROR_INVALID_PRINTER_NAME;
     }
 
+    /* A printer stays in the visible list while job handles pin its pending
+     * deletion.  Once deletion is finalized it is removed from the list, so
+     * any object found here conflicts with the new printer. */
     if (LookupElementSkiplist(&PrinterList, &pwszName, NULL))
         return ERROR_PRINTER_ALREADY_EXISTS;
 
@@ -498,16 +559,17 @@ _ValidateAddPrinterInfo(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT* ppPort, PLOCAL_PRI
 }
 
 static DWORD
-_CreateLocalPrinter(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT pPort, PLOCAL_PRINT_PROCESSOR pPrintProcessor, PCWSTR pwszDatatype)
+_AllocateLocalPrinter(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT pPort, PLOCAL_PRINT_PROCESSOR pPrintProcessor, PCWSTR pwszDatatype, PLOCAL_PRINTER* ppPrinter)
 {
-    DWORD dwErrorCode;
-    HKEY hKey;
     PLOCAL_PRINTER pPrinter;
 
     pPrinter = DllAllocSplMem(sizeof(LOCAL_PRINTER));
     if (!pPrinter)
         return ERROR_NOT_ENOUGH_MEMORY;
 
+    pPrinter->dwReferences = 1;
+    InitializePrinterJobList(pPrinter);
+    pPrinter->dwNotifyID = (DWORD)InterlockedIncrement(&_lNextNotifyID) - 1;
     pPrinter->pwszPrinterName = AllocSplStr(pInfo2->pPrinterName);
     pPrinter->pwszLocation = AllocSplStr(pInfo2->pLocation ? pInfo2->pLocation : L"");
     pPrinter->pwszPrinterDriver = AllocSplStr(pInfo2->pDriverName);
@@ -526,33 +588,219 @@ _CreateLocalPrinter(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT pPort, PLOCAL_PRINT_PRO
         return ERROR_NOT_ENOUGH_MEMORY;
     }
 
-    dwErrorCode = (DWORD)RegCreateKeyExW(hPrintersKey, pPrinter->pwszPrinterName, 0, NULL, REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &hKey, NULL);
+    *ppPrinter = pPrinter;
+    return ERROR_SUCCESS;
+}
+
+static DWORD
+_CreatePrinterKey(PLOCAL_PRINTER pPrinter, PPRINTER_INFO_2W pInfo2, PCWSTR pwszDatatype)
+{
+    DWORD dwErrorCode;
+
+    ASSERT(!pPrinter->hPrinterKey);
+
+    dwErrorCode = (DWORD)RegCreateKeyExW(hPrintersKey, pPrinter->pwszPrinterName, 0, NULL,
+                                         REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &pPrinter->hPrinterKey, NULL);
     if (dwErrorCode != ERROR_SUCCESS)
-    {
-        _FreeLocalPrinter(pPrinter);
         return dwErrorCode;
-    }
 
-    dwErrorCode = _WritePrinterKey(hKey, pInfo2, pwszDatatype, pPrinter->pDefaultDevMode);
-    RegCloseKey(hKey);
+    dwErrorCode = _WritePrinterKey(pPrinter->hPrinterKey, pInfo2, pwszDatatype, pPrinter->pDefaultDevMode);
 
+    if (dwErrorCode != ERROR_SUCCESS)
+        RegDeleteTreeW(hPrintersKey, pPrinter->pwszPrinterName);
+
+    return dwErrorCode;
+}
+
+static DWORD
+_CreateLocalPrinter(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT pPort, PLOCAL_PRINT_PROCESSOR pPrintProcessor, PCWSTR pwszDatatype)
+{
+    DWORD dwErrorCode;
+    PLOCAL_PRINTER pPrinter;
+
+    dwErrorCode = _AllocateLocalPrinter(pInfo2, pPort, pPrintProcessor, pwszDatatype, &pPrinter);
+    if (dwErrorCode != ERROR_SUCCESS)
+        return dwErrorCode;
+
+    dwErrorCode = _CreatePrinterKey(pPrinter, pInfo2, pwszDatatype);
     if (dwErrorCode == ERROR_SUCCESS)
     {
-        InitializePrinterJobList(pPrinter);
-        pPrinter->dwNotifyID = (DWORD)InterlockedIncrement(&_lNextNotifyID) - 1;
-        /* FIXME: the printer list has no lock, so this insertion races with concurrent lookups */
-        if (!InsertElementSkiplist(&PrinterList, pPrinter))
+        if (InsertElementSkiplist(&PrinterList, pPrinter))
+        {
+            pPrinter->bInPrinterList = TRUE;
+        }
+        else
+        {
+            RegDeleteTreeW(hPrintersKey, pPrinter->pwszPrinterName);
             dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+        }
     }
 
     if (dwErrorCode != ERROR_SUCCESS)
     {
-        RegDeleteKeyW(hPrintersKey, pPrinter->pwszPrinterName);
         _FreeLocalPrinter(pPrinter);
-        return dwErrorCode;
+    }
+    else
+    {
+        NotifyChange(PRINTER_CHANGE_ADD_PRINTER, pPrinter, NOTIFY_ALL_FIELDS, NULL, 0);
     }
 
-    NotifyChange(PRINTER_CHANGE_ADD_PRINTER, pPrinter, NOTIFY_ALL_FIELDS, NULL, 0);
+    return dwErrorCode;
+}
+
+/**
+ * Copies a printer registry tree into private zombie storage.  The copy lets
+ * handles to a finalized printer retain private printer data after the same
+ * printer name has been recreated.  PrinterListLock serializes the counter.
+ */
+static DWORD
+_CreateZombiePrinterKeyCopy(PLOCAL_PRINTER pPrinter, PHKEY phZombieKey, PWSTR* ppwszKeyName)
+{
+    DWORD dwDisposition;
+    DWORD dwErrorCode;
+    DWORD i;
+    HKEY hParentKey = NULL;
+    HKEY hZombieKey = NULL;
+    PWSTR pwszKeyNameCopy = NULL;
+    WCHAR wszKeyName[32];
+
+    *phZombieKey = NULL;
+    *ppwszKeyName = NULL;
+
+    dwErrorCode = (DWORD)RegCreateKeyExW(HKEY_LOCAL_MACHINE, wszDeletedPrintersKeyPath, 0, NULL,
+                                         REG_OPTION_NON_VOLATILE, KEY_READ | KEY_WRITE, NULL, &hParentKey, NULL);
+    if (dwErrorCode != ERROR_SUCCESS)
+        return dwErrorCode;
+
+    for (i = 0; i < 100; i++)
+    {
+        StringCchPrintfW(wszKeyName, _countof(wszKeyName), L"DeletedPrinter%08lx", ulNextDeletedPrinterKey++);
+        dwErrorCode = (DWORD)RegCreateKeyExW(hParentKey, wszKeyName, 0, NULL,
+                                             REG_OPTION_NON_VOLATILE, KEY_ALL_ACCESS, NULL, &hZombieKey, &dwDisposition);
+        if (dwErrorCode != ERROR_SUCCESS)
+            goto Cleanup;
+
+        if (dwDisposition == REG_CREATED_NEW_KEY)
+            break;
+
+        RegCloseKey(hZombieKey);
+        hZombieKey = NULL;
+    }
+
+    if (!hZombieKey)
+    {
+        dwErrorCode = ERROR_ALREADY_EXISTS;
+        goto Cleanup;
+    }
+
+    dwErrorCode = (DWORD)RegCopyTreeW(pPrinter->hPrinterKey, NULL, hZombieKey);
+    if (dwErrorCode != ERROR_SUCCESS)
+        goto DeleteCopiedKey;
+
+    pwszKeyNameCopy = AllocSplStr(wszKeyName);
+    if (!pwszKeyNameCopy)
+    {
+        dwErrorCode = ERROR_NOT_ENOUGH_MEMORY;
+        goto DeleteCopiedKey;
+    }
+
+    *phZombieKey = hZombieKey;
+    *ppwszKeyName = pwszKeyNameCopy;
+    RegCloseKey(hParentKey);
+    return ERROR_SUCCESS;
+
+DeleteCopiedKey:
+    RegDeleteTreeW(hParentKey, wszKeyName);
+
+Cleanup:
+    if (hZombieKey)
+        RegCloseKey(hZombieKey);
+    RegCloseKey(hParentKey);
+    return dwErrorCode;
+}
+
+/**
+ * Marks all jobs of a delete-pending printer and requests deletion of the
+ * jobs that have no open job handle.  PrinterListLock must be held.  The
+ * printing thread reclaims those jobs so that it never loses its job object
+ * while it is still using it.
+ */
+static VOID
+_RequestUnreferencedJobDeletionLocked(PLOCAL_PRINTER pPrinter)
+{
+    PLOCAL_JOB pJob;
+    PSKIPLIST_NODE pNode;
+
+    ASSERT(pPrinter->bDeletePending);
+
+    for (pNode = pPrinter->JobList.Head.Next[0]; pNode; pNode = pNode->Next[0])
+    {
+        pJob = (PLOCAL_JOB)pNode->Element;
+        InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETING);
+        if (!InterlockedCompareExchange(&pJob->dwJobHandleCount, 0, 0))
+            InterlockedOr(&pJob->dwDeleteRequested, 1);
+    }
+}
+
+/**
+ * Finalizes a pending printer deletion while PrinterListLock is held.
+ *
+ * A printer whose deletion has been finalized disappears from the printer
+ * namespace.  The object itself can stay alive as a zombie for handles that
+ * were already open when the deletion completed.
+ */
+DWORD
+FinalizeDeletePendingPrinterLocked(PLOCAL_PRINTER pPrinter, PBOOL pbReleaseListReference)
+{
+    DWORD dwErrorCode;
+    HKEY hZombieKey = NULL;
+    LONG lStatus;
+    PVOID pRemoved;
+    PWSTR pwszZombieKeyName = NULL;
+
+    ASSERT(pPrinter->bDeletePending);
+    ASSERT(!pPrinter->bDeleteFinalized);
+    ASSERT(!pPrinter->pwszZombieKeyName);
+    ASSERT(pbReleaseListReference);
+
+    *pbReleaseListReference = FALSE;
+
+    /* Copy the printer key before removing it.  Unlike the original key,
+     * the copied key remains usable after the visible key is deleted and
+     * does not become visible again through a same-named replacement. */
+    dwErrorCode = _CreateZombiePrinterKeyCopy(pPrinter, &hZombieKey, &pwszZombieKeyName);
+    if (dwErrorCode != ERROR_SUCCESS)
+        return dwErrorCode;
+
+    lStatus = RegDeleteTreeW(hPrintersKey, pPrinter->pwszPrinterName);
+    if (lStatus != ERROR_SUCCESS && lStatus != ERROR_FILE_NOT_FOUND)
+    {
+        _DeleteZombiePrinterTree(pwszZombieKeyName);
+        RegCloseKey(hZombieKey);
+        DllFreeSplStr(pwszZombieKeyName);
+        return (DWORD)lStatus;
+    }
+
+    RegCloseKey(pPrinter->hPrinterKey);
+    pPrinter->hPrinterKey = hZombieKey;
+    pPrinter->pwszZombieKeyName = pwszZombieKeyName;
+    pPrinter->bDeleteFinalized = TRUE;
+
+    if (pPrinter->bInPrinterList)
+    {
+        /* Hidden jobs may still be present while their printing threads are
+         * being cancelled, but they no longer need the printer namespace.
+         * Remove the object unconditionally; existing handles and jobs keep
+         * the object itself alive through their references. */
+        pRemoved = DeleteElementSkiplist(&PrinterList, pPrinter);
+        ASSERT(pRemoved == pPrinter);
+        if (pRemoved != pPrinter)
+            return ERROR_INVALID_DATA;
+
+        pPrinter->bInPrinterList = FALSE;
+        *pbReleaseListReference = TRUE;
+    }
+
     return ERROR_SUCCESS;
 }
 
@@ -586,6 +834,7 @@ LocalAddPrinter(LPWSTR pName, DWORD Level, LPBYTE pPrinter)
         return NULL;
     }
 
+    EnterCriticalSection(&PrinterListLock);
     dwErrorCode = _ValidateAddPrinterInfo(pInfo2, &pPort, &pPrintProcessor, &pwszDatatype);
     if (dwErrorCode == ERROR_SUCCESS)
     {
@@ -594,12 +843,79 @@ LocalAddPrinter(LPWSTR pName, DWORD Level, LPBYTE pPrinter)
         ASSERT(pwszDatatype);
         dwErrorCode = _CreateLocalPrinter(pInfo2, pPort, pPrintProcessor, pwszDatatype);
     }
+    LeaveCriticalSection(&PrinterListLock);
 
     if (dwErrorCode == ERROR_SUCCESS && !LocalOpenPrinter(pInfo2->pPrinterName, &hPrinter, NULL))
         dwErrorCode = GetLastError();
 
     SetLastError(dwErrorCode);
     return hPrinter;
+}
+
+BOOL WINAPI
+LocalDeletePrinter(HANDLE hPrinter)
+{
+    DWORD dwErrorCode;
+    DWORD dwOldStatus;
+    PLOCAL_HANDLE pHandle = (PLOCAL_HANDLE)hPrinter;
+    PLOCAL_PRINTER pPrinter;
+    PLOCAL_PRINTER_HANDLE pPrinterHandle;
+    BOOL bReleaseListReference = FALSE;
+
+    TRACE("LocalDeletePrinter(%p)\n", hPrinter);
+
+    if (!pHandle || pHandle->HandleType != HandleType_Printer)
+    {
+        dwErrorCode = ERROR_INVALID_HANDLE;
+        goto Cleanup;
+    }
+
+    pPrinterHandle = (PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle;
+    pPrinter = pPrinterHandle->pPrinter;
+
+    EnterCriticalSection(&PrinterListLock);
+    if (!pPrinter->bDeletePending)
+    {
+        dwOldStatus = pPrinter->dwStatus;
+        pPrinter->bDeletePending = TRUE;
+        pPrinter->dwStatus |= PRINTER_STATUS_PENDING_DELETION;
+
+        /* Jobs without an open job handle disappear from the deleting
+         * printer immediately.  Their printing threads reclaim the job
+         * objects asynchronously, so the printer namespace never has to wait
+         * for a thread that is still inside a print monitor. */
+        _RequestUnreferencedJobDeletionLocked(pPrinter);
+
+        if (!CountVisibleJobs(pPrinter))
+        {
+            dwErrorCode = FinalizeDeletePendingPrinterLocked(pPrinter, &bReleaseListReference);
+            if (dwErrorCode != ERROR_SUCCESS)
+            {
+                pPrinter->bDeletePending = FALSE;
+                pPrinter->dwStatus = dwOldStatus;
+            }
+        }
+        else
+        {
+            dwErrorCode = ERROR_SUCCESS;
+        }
+    }
+    else if (!pPrinter->bDeleteFinalized && !CountVisibleJobs(pPrinter))
+    {
+        dwErrorCode = FinalizeDeletePendingPrinterLocked(pPrinter, &bReleaseListReference);
+    }
+    else
+    {
+        dwErrorCode = ERROR_SUCCESS;
+    }
+    LeaveCriticalSection(&PrinterListLock);
+
+    if (bReleaseListReference)
+        ReleasePrinter(pPrinter);
+
+Cleanup:
+    SetLastError(dwErrorCode);
+    return (dwErrorCode == ERROR_SUCCESS);
 }
 
 VOID
@@ -610,14 +926,18 @@ BroadcastChange(PLOCAL_HANDLE pHandle)
     DWORD cchMachineName = 0;
     WCHAR wszMachineName[MAX_PATH] = {0}; // if not local, use Machine Name then Printer Name... pPrinter->pJob->pwszMachineName?
 
+    EnterCriticalSection(&PrinterListLock);
     for (pNode = PrinterList.Head.Next[0]; pNode; pNode = pNode->Next[0])
     {
         pPrinter = (PLOCAL_PRINTER)pNode->Element;
+        if (pPrinter->bDeleteFinalized)
+            continue;
 
         StringCchCopyW( &wszMachineName[cchMachineName], sizeof(wszMachineName), pPrinter->pwszPrinterName );
 
         PostMessageW( HWND_BROADCAST, WM_DEVMODECHANGE, 0, (LPARAM)&wszMachineName );
     }
+    LeaveCriticalSection(&PrinterListLock);
 }
 
 /**
@@ -780,7 +1100,7 @@ _LocalGetPrinterLevel0(PLOCAL_PRINTER pPrinter, PPRINTER_INFO_STRESS* ppPrinterI
 
     // Set the general fields.
     ZeroMemory(*ppPrinterInfo, sizeof(PRINTER_INFO_STRESS));
-    (*ppPrinterInfo)->cJobs = pPrinter->JobList.NodeCount;
+    (*ppPrinterInfo)->cJobs = CountVisibleJobs(pPrinter);
     (*ppPrinterInfo)->dwGetVersion = GetVersion();
     (*ppPrinterInfo)->Status = pPrinter->dwStatus;
 
@@ -907,7 +1227,7 @@ _LocalGetPrinterLevel2(PLOCAL_PRINTER pPrinter, PPRINTER_INFO_2W* ppPrinterInfo,
     // Set the general fields.
     ZeroMemory(*ppPrinterInfo, sizeof(PRINTER_INFO_2W));
     (*ppPrinterInfo)->Attributes = pPrinter->dwAttributes;
-    (*ppPrinterInfo)->cJobs = pPrinter->JobList.NodeCount;
+    (*ppPrinterInfo)->cJobs = CountVisibleJobs(pPrinter);
     (*ppPrinterInfo)->Status = pPrinter->dwStatus;
 
     // Set the pDevMode field (and copy the DevMode).
@@ -1199,10 +1519,14 @@ LocalEnumPrinters(DWORD Flags, LPWSTR Name, DWORD Level, LPBYTE pPrinterEnum, DW
     if (dwErrorCode != ERROR_SUCCESS)
         goto Cleanup;
 
+    EnterCriticalSection(&PrinterListLock);
+
     // Count the required buffer size and the number of printers.
     for (pNode = PrinterList.Head.Next[0]; pNode; pNode = pNode->Next[0])
     {
         pPrinter = (PLOCAL_PRINTER)pNode->Element;
+        if (pPrinter->bDeleteFinalized)
+            continue;
 
         // TODO: If PRINTER_ENUM_SHARED is given, add this Printer if it's shared instead of just ignoring it.
         if (Flags & PRINTER_ENUM_SHARED)
@@ -1217,6 +1541,7 @@ LocalEnumPrinters(DWORD Flags, LPWSTR Name, DWORD Level, LPBYTE pPrinterEnum, DW
     // Check if the supplied buffer is large enough.
     if (cbBuf < *pcbNeeded)
     {
+        LeaveCriticalSection(&PrinterListLock);
         dwErrorCode = ERROR_INSUFFICIENT_BUFFER;
         goto Cleanup;
     }
@@ -1228,6 +1553,8 @@ LocalEnumPrinters(DWORD Flags, LPWSTR Name, DWORD Level, LPBYTE pPrinterEnum, DW
     for (pNode = PrinterList.Head.Next[0]; pNode; pNode = pNode->Next[0])
     {
         pPrinter = (PLOCAL_PRINTER)pNode->Element;
+        if (pPrinter->bDeleteFinalized)
+            continue;
 
         // TODO: If PRINTER_ENUM_SHARED is given, add this Printer if it's shared instead of just ignoring it.
         if (Flags & PRINTER_ENUM_SHARED)
@@ -1237,6 +1564,7 @@ LocalEnumPrinters(DWORD Flags, LPWSTR Name, DWORD Level, LPBYTE pPrinterEnum, DW
         (*pcReturned)++;
     }
 
+    LeaveCriticalSection(&PrinterListLock);
     return TRUE;
 
 Cleanup:
@@ -1281,6 +1609,8 @@ LocalGetPrinter(HANDLE hPrinter, DWORD Level, LPBYTE pPrinter, DWORD cbBuf, LPDW
         goto Cleanup;
     }
 
+    EnterCriticalSection(&PrinterListLock);
+
     // Count the required buffer size.
     *pcbNeeded = 0;
     pfnGetPrinterLevels[Level](pPrinterHandle->pPrinter, NULL, NULL, pcbNeeded, 0, wszDummyComputerName);
@@ -1288,6 +1618,7 @@ LocalGetPrinter(HANDLE hPrinter, DWORD Level, LPBYTE pPrinter, DWORD cbBuf, LPDW
     // Check if the supplied buffer is large enough.
     if (cbBuf < *pcbNeeded)
     {
+        LeaveCriticalSection(&PrinterListLock);
         dwErrorCode = ERROR_INSUFFICIENT_BUFFER;
         goto Cleanup;
     }
@@ -1296,6 +1627,7 @@ LocalGetPrinter(HANDLE hPrinter, DWORD Level, LPBYTE pPrinter, DWORD cbBuf, LPDW
     pPrinterEnd = &pPrinter[*pcbNeeded];
     pfnGetPrinterLevels[Level](pPrinterHandle->pPrinter, &pPrinter, &pPrinterEnd, NULL, 0, wszDummyComputerName);
     dwErrorCode = ERROR_SUCCESS;
+    LeaveCriticalSection(&PrinterListLock);
 
 Cleanup:
     SetLastError(dwErrorCode);
@@ -1383,12 +1715,26 @@ _LocalOpenPrinterHandle(PWSTR pwszPrinterName, PWSTR pwszJobParameter, PHANDLE p
     DWORD dwJobID;
     PLOCAL_HANDLE pHandle = NULL;
     PLOCAL_JOB pJob;
-    PLOCAL_PRINTER pPrinter;
+    PLOCAL_PRINTER pPrinter = NULL;
     PLOCAL_PRINTER_HANDLE pPrinterHandle = NULL;
     WCHAR wszFullPath[MAX_PATH];
+    BOOL bPrinterReferenced = FALSE;
 
-    // Retrieve the printer from the list.
+    EnterCriticalSection(&PrinterListLock);
     pPrinter = LookupElementSkiplist(&PrinterList, &pwszPrinterName, NULL);
+    if (pPrinter)
+    {
+        if (!pPrinter->bDeleteFinalized)
+        {
+            ReferencePrinter(pPrinter);
+            bPrinterReferenced = TRUE;
+        }
+        else
+        {
+            pPrinter = NULL;
+        }
+    }
+
     if (!pPrinter)
     {
         // The printer does not exist.
@@ -1469,9 +1815,10 @@ _LocalOpenPrinterHandle(PWSTR pwszPrinterName, PWSTR pwszJobParameter, PHANDLE p
 
         // Look for this job in the Global Job List.
         pJob = LookupElementSkiplist(&GlobalJobList, &dwJobID, NULL);
-        if (!pJob || pJob->pPrinter != pPrinter)
+        if (!pJob || pJob->pPrinter != pPrinter || IsJobHiddenForDeletion(pJob))
         {
-            // The user supplied a non-existing Job ID or the Job ID does not belong to the supplied printer name.
+            // The user supplied a non-existing Job ID, a hidden deleting job,
+            // or a Job ID that does not belong to the supplied printer name.
             dwErrorCode = ERROR_INVALID_PRINTER_NAME;
             goto Failure;
         }
@@ -1489,6 +1836,19 @@ _LocalOpenPrinterHandle(PWSTR pwszPrinterName, PWSTR pwszJobParameter, PHANDLE p
         // Associate the job to our Printer Handle, but don't set bStartedDoc.
         // This prevents the caller from doing further StartDocPrinter, WritePrinter, etc. calls on it.
         pPrinterHandle->pJob = pJob;
+
+        /* PrinterListLock is held for the whole open operation, so a
+         * concurrent DeletePrinter either sees this handle or finalizes the
+         * printer before the lookup above. */
+        if (pPrinter->bDeleteFinalized)
+        {
+            dwErrorCode = ERROR_INVALID_NAME;
+            goto Failure;
+        }
+        pPrinter->dwOpenJobHandles++;
+        InterlockedIncrement(&pJob->dwJobHandleCount);
+        ReferenceJob(pJob);
+        pPrinterHandle->bJobHandle = TRUE;
     }
 
     // Make the generic handle a Printer handle.
@@ -1497,14 +1857,20 @@ _LocalOpenPrinterHandle(PWSTR pwszPrinterName, PWSTR pwszJobParameter, PHANDLE p
 
     // Return it.
     *phPrinter = (HANDLE)pHandle;
+    LeaveCriticalSection(&PrinterListLock);
     return ERROR_SUCCESS;
 
 Failure:
+    LeaveCriticalSection(&PrinterListLock);
+
     if (pHandle)
         DllFreeSplMem(pHandle);
 
     if (pPrinterHandle)
     {
+        if (pPrinterHandle->hSPLFile != INVALID_HANDLE_VALUE)
+            CloseHandle(pPrinterHandle->hSPLFile);
+
         if (pPrinterHandle->pwszDatatype)
             DllFreeSplStr(pPrinterHandle->pwszDatatype);
 
@@ -1513,6 +1879,9 @@ Failure:
 
         DllFreeSplMem(pPrinterHandle);
     }
+
+    if (bPrinterReferenced)
+        ReleasePrinter(pPrinter);
 
     return dwErrorCode;
 }
@@ -1540,7 +1909,7 @@ _LocalOpenPrintServerHandle(PHANDLE phPrinter)
 }
 
 static DWORD
-_LocalOpenXcvHandle(PWSTR pwszParameter, PHANDLE phPrinter)
+_LocalOpenXcvHandle(PWSTR pwszParameter, PHANDLE phPrinter, PPRINTER_DEFAULTSW pDefault)
 {
     BOOL bReturnValue;
     DWORD dwErrorCode;
@@ -1549,6 +1918,7 @@ _LocalOpenXcvHandle(PWSTR pwszParameter, PHANDLE phPrinter)
     PLOCAL_PORT pPort;
     PLOCAL_PRINT_MONITOR pPrintMonitor;
     PLOCAL_XCV_HANDLE pXcvHandle = NULL;
+    ACCESS_MASK GrantedAccess;
 
     // Skip the "Xcv" string.
     pwszParameter += 3;
@@ -1593,11 +1963,13 @@ _LocalOpenXcvHandle(PWSTR pwszParameter, PHANDLE phPrinter)
         goto Failure;
     }
 
+    GrantedAccess = pDefault ? pDefault->DesiredAccess : SERVER_EXECUTE;
+
     // Call the monitor's XcvOpenPort function.
     if (pPrintMonitor->bIsLevel2)
-        bReturnValue = ((PMONITOR2)pPrintMonitor->pMonitor)->pfnXcvOpenPort(pPrintMonitor->hMonitor, pwszParameter, SERVER_EXECUTE, &hXcv);
+        bReturnValue = ((PMONITOR2)pPrintMonitor->pMonitor)->pfnXcvOpenPort(pPrintMonitor->hMonitor, pwszParameter, GrantedAccess, &hXcv);
     else
-        bReturnValue = ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnXcvOpenPort(pwszParameter, SERVER_EXECUTE, &hXcv);
+        bReturnValue = ((LPMONITOREX)pPrintMonitor->pMonitor)->Monitor.pfnXcvOpenPort(pwszParameter, GrantedAccess, &hXcv);
 
     if (!bReturnValue)
     {
@@ -1773,7 +2145,7 @@ LocalOpenPrinter(PWSTR lpPrinterName, HANDLE* phPrinter, PPRINTER_DEFAULTSW pDef
         //    ", XcvPort LPT1:"
         //    "\\COMPUTERNAME\, XcvPort LPT1:"
         FIXME("OpenXcvHandle : %S\n",pwszSecondParameter);
-        dwErrorCode = _LocalOpenXcvHandle(pwszSecondParameter, phPrinter);
+        dwErrorCode = _LocalOpenXcvHandle(pwszSecondParameter, phPrinter, pDefault);
     }
     else
     {
@@ -1878,7 +2250,8 @@ _LocalDiscardStartedDoc(PLOCAL_PRINTER_HANDLE pPrinterHandle)
         pPrinterHandle->hSPLFile = INVALID_HANDLE_VALUE;
     }
 
-    DeleteSpooledJob(pPrinterHandle->pJob);
+    RemoveJob(pPrinterHandle->pJob);
+    ReleaseJob(pPrinterHandle->pJob);
     pPrinterHandle->pJob = NULL;
     pPrinterHandle->bStartedDoc = FALSE;
 }
@@ -1913,8 +2286,10 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
 
         // This call should come from a Print Processor and the job this port is going to print was assigned to us before opening the Print Processor.
         // Claim it exclusively for this port handle.
+        EnterCriticalSection(&PrinterListLock);
         pJob = pPortHandle->pPort->pNextJobToProcess;
         pPortHandle->pPort->pNextJobToProcess = NULL;
+        LeaveCriticalSection(&PrinterListLock);
         ASSERT(pJob);
 
         // Call the monitor's StartDocPort function.
@@ -1970,6 +2345,42 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
     {
         dwErrorCode = ERROR_INVALID_LEVEL;
         goto Cleanup;
+    }
+
+    /* An explicit output file is validated now, not when the job reaches the
+     * port: Windows 11 refuses a job to an unwritable destination right here
+     * with ERROR_PATH_NOT_FOUND, and the caller must not be left believing in
+     * a print that can never appear. The destination is unwritable when its
+     * parent directory does not exist or when the target itself is a
+     * directory. */
+    if (pDocInfo1->pOutputFile)
+    {
+        DWORD dwAttr;
+        WCHAR wszParent[MAX_PATH];
+        PWSTR pwszSlash;
+
+        if (wcslen(pDocInfo1->pOutputFile) < MAX_PATH)
+        {
+            wcscpy(wszParent, pDocInfo1->pOutputFile);
+            pwszSlash = wcsrchr(wszParent, L'\\');
+            if (pwszSlash && pwszSlash != wszParent)
+            {
+                *pwszSlash = 0;
+                dwAttr = GetFileAttributesW(wszParent);
+                if (dwAttr == INVALID_FILE_ATTRIBUTES || !(dwAttr & FILE_ATTRIBUTE_DIRECTORY))
+                {
+                    dwErrorCode = ERROR_PATH_NOT_FOUND;
+                    goto Cleanup;
+                }
+            }
+
+            dwAttr = GetFileAttributesW(pDocInfo1->pOutputFile);
+            if (dwAttr != INVALID_FILE_ATTRIBUTES && (dwAttr & FILE_ATTRIBUTE_DIRECTORY))
+            {
+                dwErrorCode = ERROR_PATH_NOT_FOUND;
+                goto Cleanup;
+            }
+        }
     }
 
     // All requirements are met - create a new job.
@@ -2235,7 +2646,8 @@ LocalEndDocPrinter(HANDLE hPrinter)
         goto Cleanup;
     }
 
-    // The printing thread owns the job now.
+    // The started-document reference moves to the printing thread.
+    ReleaseJob(pPrinterHandle->pJob);
     pPrinterHandle->bStartedDoc = FALSE;
     pPrinterHandle->pJob = NULL;
 
@@ -2284,17 +2696,59 @@ _LocalClosePortHandle(PLOCAL_PORT_HANDLE pPortHandle)
 static void
 _LocalClosePrinterHandle(PLOCAL_PRINTER_HANDLE pPrinterHandle)
 {
+    BOOL bReleaseListReference = FALSE;
+    DWORD dwErrorCode;
+    PLOCAL_JOB pJob;
+    PLOCAL_PRINTER pPrinter = pPrinterHandle->pPrinter;
+
     FIXME("LocalClosePrinterHandle\n");
     // Terminate any started job.
     if (pPrinterHandle->bStartedDoc)
         _LocalDiscardStartedDoc(pPrinterHandle);
 
+    pJob = pPrinterHandle->pJob;
+
     if (pPrinterHandle->hSPLFile != INVALID_HANDLE_VALUE)
         CloseHandle(pPrinterHandle->hSPLFile);
+
+    if (pPrinterHandle->bJobHandle)
+    {
+        ASSERT(pJob);
+
+        EnterCriticalSection(&PrinterListLock);
+        ASSERT(pPrinter->dwOpenJobHandles > 0);
+        ASSERT(pJob->dwJobHandleCount > 0);
+        if (pPrinter->dwOpenJobHandles > 0)
+            pPrinter->dwOpenJobHandles--;
+        if (pJob->dwJobHandleCount > 0)
+            InterlockedDecrement(&pJob->dwJobHandleCount);
+
+        /* A job surviving a printer deletion only remains visible while a job
+         * handle references it.  Hide it synchronously when the last handle
+         * closes and let its printing thread reclaim the object. */
+        if (!InterlockedCompareExchange(&pJob->dwJobHandleCount, 0, 0) && pPrinter->bDeletePending)
+        {
+            InterlockedOr(&pJob->dwDeleteRequested, 1);
+
+            if (!pPrinter->bDeleteFinalized && !CountVisibleJobs(pPrinter))
+            {
+                dwErrorCode = FinalizeDeletePendingPrinterLocked(pPrinter, &bReleaseListReference);
+                if (dwErrorCode != ERROR_SUCCESS)
+                    ERR("Failed to finalize deletion of printer \"%S\" with error %lu!\n",
+                        pPrinter->pwszPrinterName, dwErrorCode);
+            }
+        }
+        LeaveCriticalSection(&PrinterListLock);
+        ReleaseJob(pJob);
+    }
 
     // Free memory for the fields.
     DllFreeSplMem(pPrinterHandle->pDevMode);
     DllFreeSplStr(pPrinterHandle->pwszDatatype);
+
+    if (bReleaseListReference)
+        ReleasePrinter(pPrinter);
+    ReleasePrinter(pPrinter);
 }
 
 static void

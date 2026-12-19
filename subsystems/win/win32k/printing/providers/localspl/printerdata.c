@@ -19,61 +19,47 @@ LocalGetPrinterData(HANDLE hPrinter, PWSTR pValueName, PDWORD pType, PBYTE pData
 }
 
 static DWORD
-_MakePrinterSubKey(PLOCAL_PRINTER_HANDLE pPrinterHandle, PCWSTR pKeyName, PWSTR* ppwszSubKey)
-{
-    const WCHAR wszBackslash[] = L"\\";
-
-    size_t cbSubKey;
-    PWSTR p;
-
-    // Sanity check
-    if (!pKeyName || !*pKeyName)
-        return ERROR_INVALID_PARAMETER;
-
-    // Allocate a buffer for the subkey "PrinterName\KeyName".
-    cbSubKey = (wcslen(pPrinterHandle->pPrinter->pwszPrinterName) + 1 + wcslen(pKeyName) + 1) * sizeof(WCHAR);
-    *ppwszSubKey = DllAllocSplMem(cbSubKey);
-    if (!*ppwszSubKey)
-        return ERROR_NOT_ENOUGH_MEMORY;
-
-    // Concatenate the subkey.
-    p = *ppwszSubKey;
-    StringCbCopyExW(p, cbSubKey, pPrinterHandle->pPrinter->pwszPrinterName, &p, &cbSubKey, 0);
-    StringCbCopyExW(p, cbSubKey, wszBackslash, &p, &cbSubKey, 0);
-    StringCbCopyExW(p, cbSubKey, pKeyName, &p, &cbSubKey, 0);
-
-    return ERROR_SUCCESS;
-}
-
-static DWORD
 _LocalGetPrinterHandleData(PLOCAL_PRINTER_HANDLE pPrinterHandle, PCWSTR pKeyName, PCWSTR pValueName, PDWORD pType, PBYTE pData, DWORD nSize, PDWORD pcbNeeded)
 {
     DWORD dwErrorCode;
     HKEY hKey = NULL;
-    PWSTR pwszSubKey = NULL;
 
-    dwErrorCode = _MakePrinterSubKey(pPrinterHandle, pKeyName, &pwszSubKey);
-    if (dwErrorCode != ERROR_SUCCESS)
+    /* Windows reports the caller-supplied buffer size in pcbNeeded even
+     * when opening the printer-data key itself fails. */
+    *pcbNeeded = nSize;
+
+    if (!pKeyName || !*pKeyName)
+        return ERROR_INVALID_PARAMETER;
+
+    /* Use the registry key object captured when the printer was opened or
+     * created.  It deliberately does not follow a same-named replacement
+     * printer after this printer has been deleted.  hPrinterKey is replaced
+     * when deletion is finalized, so serialize the whole registry operation
+     * with finalization. */
+    EnterCriticalSection(&PrinterListLock);
+    if (wcscmp(pKeyName, L"\\") == 0)
+    {
+        /* L"\\" addresses the printer's root key itself rather than a subkey
+         * below it; the matching write protection is in
+         * _LocalSetPrinterHandleData. */
+        dwErrorCode = (DWORD)RegQueryValueExW(pPrinterHandle->pPrinter->hPrinterKey, pValueName, NULL, pType, pData, pcbNeeded);
         goto Cleanup;
+    }
 
-    // Open the subkey.
-    dwErrorCode = (DWORD)RegOpenKeyExW(hPrintersKey, pwszSubKey, 0, KEY_READ, &hKey);
+    dwErrorCode = (DWORD)RegOpenKeyExW(pPrinterHandle->pPrinter->hPrinterKey, pKeyName, 0, KEY_READ, &hKey);
     if (dwErrorCode != ERROR_SUCCESS)
     {
-        ERR("RegOpenKeyExW failed for \"%S\" with error %lu!\n", pwszSubKey, dwErrorCode);
+        ERR("RegOpenKeyExW failed for \"%S\" with error %lu!\n", pKeyName, dwErrorCode);
         goto Cleanup;
     }
 
     // Query the desired value.
-    *pcbNeeded = nSize;
     dwErrorCode = (DWORD)RegQueryValueExW(hKey, pValueName, NULL, pType, pData, pcbNeeded);
 
 Cleanup:
     if (hKey)
         RegCloseKey(hKey);
-
-    if (pwszSubKey)
-        DllFreeSplMem(pwszSubKey);
+    LeaveCriticalSection(&PrinterListLock);
 
     return dwErrorCode;
 }
@@ -373,20 +359,22 @@ _LocalSetPrinterHandleData(PLOCAL_PRINTER_HANDLE pPrinterHandle, PCWSTR pKeyName
 {
     DWORD dwErrorCode;
     HKEY hKey = NULL;
-    PWSTR pwszSubKey = NULL;
 
-    if (pKeyName && wcscmp(pKeyName, L"\\") == 0 && pValueName && _wcsicmp(pValueName, L"Name") == 0)
+    if (!pKeyName || !*pKeyName)
+        return ERROR_INVALID_PARAMETER;
+
+    if (wcscmp(pKeyName, L"\\") == 0 && pValueName && _wcsicmp(pValueName, L"Name") == 0)
         return ERROR_ACCESS_DENIED;
 
-    dwErrorCode = _MakePrinterSubKey(pPrinterHandle, pKeyName, &pwszSubKey);
-    if (dwErrorCode != ERROR_SUCCESS)
-        goto Cleanup;
-
-    // Open the subkey.
-    dwErrorCode = (DWORD)RegOpenKeyExW(hPrintersKey, pwszSubKey, 0, KEY_SET_VALUE, &hKey);
+    /* Writes to a deleted printer go to its private key object and must never
+     * reappear on a same-named replacement printer.  Serialize with deletion
+     * finalization as in _LocalGetPrinterHandleData. */
+    EnterCriticalSection(&PrinterListLock);
+    dwErrorCode = (DWORD)RegCreateKeyExW(pPrinterHandle->pPrinter->hPrinterKey, pKeyName, 0, NULL,
+                                         REG_OPTION_NON_VOLATILE, KEY_SET_VALUE, NULL, &hKey, NULL);
     if (dwErrorCode != ERROR_SUCCESS)
     {
-        ERR("RegOpenKeyExW failed for \"%S\" with error %lu!\n", pwszSubKey, dwErrorCode);
+        ERR("RegCreateKeyExW failed for \"%S\" with error %lu!\n", pKeyName, dwErrorCode);
         goto Cleanup;
     }
 
@@ -396,9 +384,7 @@ _LocalSetPrinterHandleData(PLOCAL_PRINTER_HANDLE pPrinterHandle, PCWSTR pKeyName
 Cleanup:
     if (hKey)
         RegCloseKey(hKey);
-
-    if (pwszSubKey)
-        DllFreeSplMem(pwszSubKey);
+    LeaveCriticalSection(&PrinterListLock);
 
     return dwErrorCode;
 }

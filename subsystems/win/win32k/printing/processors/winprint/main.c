@@ -65,12 +65,53 @@ Cleanup:
     return (dwErrorCode == ERROR_SUCCESS);
 }
 
+/**
+ * @name ControlPrintProcessor
+ *
+ * Controls the job currently printed through this Print Processor handle.
+ *
+ * @param hPrintProcessor
+ * The return value of a previous successful OpenPrintProcessor call.
+ *
+ * @param Command
+ * JOB_CONTROL_CANCEL cancels the job: the copy loop of PrintRawJob stops at
+ * the next chunk boundary and the job ends without completing the document.
+ *
+ * @return
+ * TRUE if the command was accepted, FALSE otherwise.
+ */
 BOOL WINAPI
 ControlPrintProcessor(HANDLE hPrintProcessor, DWORD Command)
 {
+    PWINPRINT_HANDLE pHandle = (PWINPRINT_HANDLE)hPrintProcessor;
+
     TRACE("ControlPrintProcessor(%p, %lu)\n", hPrintProcessor, Command);
 
-    UNIMPLEMENTED;
+    if (!pHandle)
+    {
+        SetLastError(ERROR_INVALID_HANDLE);
+        return FALSE;
+    }
+
+    if (Command == JOB_CONTROL_CANCEL || Command == JOB_CONTROL_DELETE)
+    {
+        InterlockedExchange(&pHandle->lCancelled, 1);
+        return TRUE;
+    }
+
+    if (Command == JOB_CONTROL_PAUSE)
+    {
+        InterlockedExchange(&pHandle->lPaused, 1);
+        return TRUE;
+    }
+
+    if (Command == JOB_CONTROL_RESUME)
+    {
+        InterlockedExchange(&pHandle->lPaused, 0);
+        return TRUE;
+    }
+
+    SetLastError(ERROR_INVALID_PARAMETER);
     return FALSE;
 }
 
