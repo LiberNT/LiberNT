@@ -206,8 +206,9 @@ CMainWnd::OnFileNew(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled)
         return 0;
     }
 
-    if (CreateView(m_RootNode))
-        m_ConsoleNumber++;
+    m_ConsoleNumber++;
+    if (!CreateView(m_RootNode))
+        m_ConsoleNumber--;
 
     return 1;
 }
@@ -231,29 +232,42 @@ CMainWnd::OnFileOpen(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled)
     openas.lpstrDefExt = L"msc";
 
     if (GetOpenFileNameW(&openas))
-    {
-        /* Close all views */
-        POSITION pos = m_ViewList.GetHeadPosition();
-        while (pos)
-        {
-            CConsoleWnd *console = (CConsoleWnd*)m_ViewList.GetNext(pos);
-            console->SendMessage(WM_CLOSE, 0, 0);
-        }
-
-        InitMain();
-
-        m_Filename = szPath;
-        LRESULT ret = LoadMscFile(m_Filename);
-        if (ret == ERROR_SUCCESS)
-        {
-            AddToRecentFiles(m_Filename);
-
-            if (CreateView(m_RootNode))
-                m_ConsoleNumber++;
-        }
-    }
+        OpenConsoleFile(szPath);
 
     return 0;
+}
+
+BOOL
+CMainWnd::OpenConsoleFile(const CAtlString &FileName)
+{
+    POSITION pos = m_ViewList.GetHeadPosition();
+    while (pos)
+    {
+        CConsoleWnd *console = (CConsoleWnd*)m_ViewList.GetNext(pos);
+        console->SendMessage(WM_CLOSE, 0, 0);
+    }
+
+    InitMain();
+
+    if (LoadMscFile(FileName) != ERROR_SUCCESS)
+    {
+        CAtlString Title(MAKEINTRESOURCE(IDS_APPTITLE));
+        CAtlString Message;
+
+        InitMain();
+        Message.Format(IDS_OPEN_FAILED, FileName.GetString());
+        ::MessageBoxW(m_hWnd, Message.GetString(), Title.GetString(), MB_OK | MB_ICONERROR);
+        PostMessage(WM_COMMAND, IDM_FILE_NEW, 0);
+        return FALSE;
+    }
+
+    m_Filename = FileName;
+    AddToRecentFiles(m_Filename);
+
+    if (CreateView(m_RootNode))
+        m_ConsoleNumber++;
+
+    return TRUE;
 }
 
 LRESULT
@@ -348,25 +362,9 @@ CMainWnd::OnFileRecent(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled)
     if (GetMenuItemInfoW(GetMenu(), wID, FALSE, &mi))
     {
         CRecentFileEntry *FileEntry = (CRecentFileEntry *)mi.dwItemData;
+        CAtlString FileName = FileEntry->FileName();
 
-        /* Close all views */
-        POSITION pos = m_ViewList.GetHeadPosition();
-        while (pos)
-        {
-            CConsoleWnd *console = (CConsoleWnd*)m_ViewList.GetNext(pos);
-            console->SendMessage(WM_CLOSE, 0, 0);
-        }
-
-        InitMain();
-
-        LRESULT ret = LoadMscFile(FileEntry->FileName());
-        if (ret == ERROR_SUCCESS)
-        {
-            AddToRecentFiles(FileEntry->FileName());
-
-            if (CreateView(m_RootNode))
-                m_ConsoleNumber++;
-        }
+        OpenConsoleFile(FileName);
     }
 
     return 0;
@@ -1082,7 +1080,7 @@ CMainWnd::LoadMscFile(const CAtlString &FileName)
         goto done;
 
     hr = mscFile->LoadDOM();
-    if (FAILED(hr))
+    if (hr != S_OK)
         goto done;
 
     hr = mscFile->CheckMscFile(&pRootElement);
@@ -1153,7 +1151,7 @@ done:
 //        ::MessageBox(NULL, L"Failure!", FileName.GetString(), MB_OK);
     }
 
-    return ERROR_SUCCESS;
+    return (hr == S_OK) ? ERROR_SUCCESS : ERROR_BAD_FORMAT;
 }
 
 HRESULT

@@ -399,7 +399,7 @@ MscFile::LoadDOM()
 {
     IXMLDOMParseError *pXMLErr = NULL;
     BSTR bstrErr = NULL;
-    VARIANT_BOOL varStatus;
+    VARIANT_BOOL varStatus = VARIANT_FALSE;
     HRESULT hr = S_OK;
 
     hr = m_pDocument->load(m_varFileName, &varStatus);
@@ -408,6 +408,7 @@ MscFile::LoadDOM()
         // Failed to load xml, get last parsing error
         CHK_HR(m_pDocument->get_parseError(&pXMLErr));
         CHK_HR(pXMLErr->get_reason(&bstrErr));
+        hr = S_FALSE;
     }
 
 CleanUp:
@@ -558,6 +559,46 @@ done:
 
     if (pChildList)
         pChildList->Release();
+
+    return hr;
+}
+
+HRESULT
+MscFile::GetString(UINT StringId, BSTR *pString)
+{
+    IXMLDOMDocument2 *pDocument2 = NULL;
+    IXMLDOMNode *pStringNode = NULL;
+    BSTR bstrProperty = NULL;
+    BSTR bstrQuery = NULL;
+    VARIANT varLanguage;
+    CAtlString Query;
+    HRESULT hr = S_OK;
+
+    *pString = NULL;
+    VariantInit(&varLanguage);
+
+    CHK_HR(m_pDocument->QueryInterface(__uuidof(IXMLDOMDocument2), (void **)&pDocument2));
+    bstrProperty = SysAllocString(L"SelectionLanguage");
+    CHK_ALLOC(bstrProperty);
+    CHK_HR(VariantFromString(L"XPath", varLanguage));
+    CHK_HR(pDocument2->setProperty(bstrProperty, varLanguage));
+
+    Query.Format(L"/MMC_ConsoleFile/StringTables/StringTable/Strings/String[@ID='%u']", StringId);
+    bstrQuery = SysAllocString(Query.GetString());
+    CHK_ALLOC(bstrQuery);
+
+    CHK_HR(m_pDocument->selectSingleNode(bstrQuery, &pStringNode));
+    if (hr != S_OK)
+        goto CleanUp;
+
+    CHK_HR(pStringNode->get_text(pString));
+
+CleanUp:
+    SAFE_RELEASE(pStringNode);
+    SAFE_RELEASE(pDocument2);
+    SysFreeString(bstrQuery);
+    SysFreeString(bstrProperty);
+    VariantClear(&varLanguage);
 
     return hr;
 }

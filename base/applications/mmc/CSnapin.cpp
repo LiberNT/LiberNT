@@ -187,7 +187,7 @@ CleanUp:
 HRESULT
 CSnapin::ParseSnapin(CMainWnd *pMainWnd, MscFile *mscFile, IXMLDOMElement *pSnapinNode, CSnapin **ppSnapin)
 {
-    VARIANT SnapinID, SnapinCLSID, SnapinDisplayName;
+    VARIANT SnapinID, SnapinCLSID, SnapinDisplayName, StringID;
     IXMLDOMElement *pStringElement = NULL;
     IXMLDOMElement *pNodesElement = NULL;
     IXMLDOMNodeList *pChildList = NULL;
@@ -200,6 +200,7 @@ CSnapin::ParseSnapin(CMainWnd *pMainWnd, MscFile *mscFile, IXMLDOMElement *pSnap
     VariantInit(&SnapinID);
     VariantInit(&SnapinCLSID);
     VariantInit(&SnapinDisplayName);
+    VariantInit(&StringID);
 
     /* Read the ID attribute */
     hr = mscFile->GetAttribute(pSnapinNode, (LPWSTR)L"ID", &SnapinID);
@@ -224,7 +225,20 @@ CSnapin::ParseSnapin(CMainWnd *pMainWnd, MscFile *mscFile, IXMLDOMElement *pSnap
     if (hr != S_OK)
         goto done;
 
-    /* FIXME: Use a string cache and the ID attribute instead of Name later */
+    hr = mscFile->GetAttribute(pStringElement, (LPWSTR)L"ID", &StringID);
+    if (hr == S_OK && V_VT(&StringID) == VT_BSTR && V_BSTR(&StringID) != NULL && V_BSTR(&StringID)[0] != UNICODE_NULL)
+    {
+        UINT StringId = (UINT)wcstoul(V_BSTR(&StringID), &pwstr, 10);
+        BSTR StringText = NULL;
+
+        if (*pwstr == UNICODE_NULL && mscFile->GetString(StringId, &StringText) == S_OK)
+        {
+            VariantClear(&SnapinDisplayName);
+            V_VT(&SnapinDisplayName) = VT_BSTR;
+            V_BSTR(&SnapinDisplayName) = StringText;
+        }
+    }
+    VariantClear(&StringID);
 
     /* Create the Snap-in */
     pCacheEntry = pMainWnd->GetSnapinCacheEntryByGuid(V_BSTR(&SnapinCLSID));

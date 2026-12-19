@@ -149,6 +149,7 @@ private:
         m_bToolBarVisible = TRUE;
         m_NextViewId = 1;
         m_NextNodeId = 1;
+        m_Filename.Empty();
     }
 
     void UpdateMenu()
@@ -164,6 +165,8 @@ private:
     {
         if (m_ViewList.IsEmpty())
             m_ConsoleTitle.LoadString(IDS_APPTITLE);
+        else if (!m_Filename.IsEmpty())
+            CreateFileConsoleTitle(m_ConsoleTitle);
         else
             CreateNewConsoleTitle(m_ConsoleTitle);
         SetWindowTextW(m_ConsoleTitle.GetString());
@@ -178,6 +181,12 @@ private:
             return NULL;
 
         return (CConsoleWnd*)::GetWindowLongPtr(hWndMDIChild, 0);
+    }
+
+    void CreateFileConsoleTitle(CAtlString& str)
+    {
+        LPCWSTR Name = PathFindFileNameW(m_Filename.GetString());
+        str.SetString(Name, (int)(PathFindExtensionW(Name) - Name));
     }
 
     void CreateNewConsoleTitle(CAtlString& str)
@@ -232,6 +241,8 @@ public:
     LRESULT OnToolbarScopePane(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
     LRESULT OnToolbarActionsPane(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
     LRESULT OnMDIForward(WORD wNotifyCode, WORD wID, HWND hWndCtl, BOOL& bHandled);
+
+    BOOL OpenConsoleFile(const CAtlString &FileName);
 
 private:
     BOOL CreateView(CSnapin *RootNode, CSnapin *SelectedNode = NULL);
