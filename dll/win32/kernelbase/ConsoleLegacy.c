@@ -18,12 +18,6 @@
 #include <winternl.h>
 #include "wine/kernelbase.h"
 
-typedef struct _CONSOLE_FS_DEVICE_INFORMATION
-{
-    DEVICE_TYPE DeviceType;
-    ULONG Characteristics;
-} CONSOLE_FS_DEVICE_INFORMATION;
-
 static
 VOID
 ConsoleSetLastNtError(
@@ -201,20 +195,6 @@ OpenConsoleW(
         return INVALID_HANDLE_VALUE;
     }
     return Handle;
-}
-
-BOOL
-WINAPI
-VerifyConsoleIoHandle(
-    _In_ HANDLE hIoHandle)
-{
-    CONSOLE_FS_DEVICE_INFORMATION DeviceInfo;
-    IO_STATUS_BLOCK IoStatusBlock;
-    NTSTATUS Status;
-
-    Status = NtQueryVolumeInformationFile(hIoHandle, &IoStatusBlock, &DeviceInfo,
-                                          sizeof(DeviceInfo), FileFsDeviceInformation);
-    return NT_SUCCESS(Status) && DeviceInfo.DeviceType == FILE_DEVICE_CONSOLE;
 }
 
 BOOL

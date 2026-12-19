@@ -1524,6 +1524,8 @@
 @ stdcall SetLastConsoleEventActive()
 @ stdcall ShowConsoleCursor(long long)
 @ stdcall UnregisterConsoleIME()
+# TODO: Remove this temporary compatibility forwarder after RC1; it exists for binaries built against pre-change LiberNT.
+@ stdcall VerifyConsoleIoHandle(long) kernel32.VerifyConsoleIoHandle
 @ stdcall WriteConsoleInputVDMA(long long long long)
 @ stdcall WriteConsoleInputVDMW(long long long long)
 @ stdcall ConDllInitialize(long wstr)

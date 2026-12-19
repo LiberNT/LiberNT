@@ -3243,22 +3243,9 @@ static BOOL is_tty_handle( HANDLE handle )
     return ((UINT_PTR)handle & 3) == 1;
 }
 
-#ifdef __REACTOS__
-BOOL WINAPI VerifyConsoleIoHandle( HANDLE handle );
-#endif
-
 void init_console( void )
 {
     RTL_USER_PROCESS_PARAMETERS *params = RtlGetCurrentPeb()->ProcessParameters;
-
-#ifdef __REACTOS__
-    if (RtlImageNtHeader( GetModuleHandleW( NULL ) )->OptionalHeader.Subsystem != IMAGE_SUBSYSTEM_WINDOWS_CUI)
-    {
-        if (params->hStdInput && VerifyConsoleIoHandle( params->hStdInput )) params->hStdInput = NULL;
-        if (params->hStdOutput && VerifyConsoleIoHandle( params->hStdOutput )) params->hStdOutput = NULL;
-        if (params->hStdError && VerifyConsoleIoHandle( params->hStdError )) params->hStdError = NULL;
-    }
-#endif
 
     if (params->ConsoleHandle == CONSOLE_HANDLE_SHELL)
     {
