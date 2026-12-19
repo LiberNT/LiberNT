@@ -35,7 +35,7 @@
 #include "oleauto.h"
 
 #include "msipriv.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winemsi_s.h"
 #else
 #include "winemsi.h"

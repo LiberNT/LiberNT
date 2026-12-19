@@ -41,7 +41,7 @@
 struct wined3d_resource;
 struct wined3d_texture;
 #include "wine/winedxgi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "libernt/dxgi_dcomp.h"
 #endif
 
@@ -89,7 +89,7 @@ const char *debug_dxgi_mode1(const DXGI_MODE_DESC1 *desc);
 void dump_feature_levels(const D3D_FEATURE_LEVEL *feature_levels, unsigned int level_count);
 HRESULT dxgi_get_output_from_window(IWineDXGIFactory *factory, HWND window, IDXGIOutput **dxgi_output);
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 struct dxgi_private_store
 {
     struct list entries;
@@ -136,7 +136,7 @@ HRESULT dxgi_set_private_data_interface(struct wined3d_private_store *store,
         REFGUID guid, const IUnknown *object);
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct dxgi_window_association
 {
     HWND window;
@@ -181,11 +181,11 @@ struct dxgi_factory
     IWineDXGIFactory IWineDXGIFactory_iface;
     LONG refcount;
     struct dxgi_private_store private_store;
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     struct wined3d *wined3d;
 #endif
     BOOL extended;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IDXGIFactoryMedia IDXGIFactoryMedia_iface;
     BOOL software;
     BOOL null_driver;
@@ -213,7 +213,7 @@ HRESULT dxgi_factory_create(REFIID riid, void **factory, BOOL extended, UINT fla
 HWND dxgi_factory_get_device_window(struct dxgi_factory *factory);
 struct dxgi_factory *unsafe_impl_from_IDXGIFactory(IDXGIFactory *iface);
 
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 /* IDXGIDevice */
 struct dxgi_device
 {
@@ -227,7 +227,7 @@ struct dxgi_device
     IWineDXGIAdapter *adapter;
     UINT max_frame_latency;
     UINT creation_flags;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     INT gpu_thread_priority;
 #endif
 };
@@ -250,7 +250,7 @@ struct dxgi_output
 {
     IDXGIOutput6 IDXGIOutput6_iface;
     LONG refcount;
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     WCHAR device_name[CCHDEVICENAME];
     LONG owned;
     struct dxgi_output_gamma *gamma;
@@ -262,21 +262,21 @@ struct dxgi_output
     struct dxgi_adapter *adapter;
 };
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 HRESULT dxgi_output_create_wddm(struct dxgi_adapter *adapter, const WCHAR *device_name,
         struct dxgi_output **output);
 #else
 HRESULT dxgi_output_create(struct dxgi_adapter *adapter, unsigned int output_idx,
         struct dxgi_output **output);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT dxgi_output_duplication_create(IDXGIOutput *output, IUnknown *device,
         IDXGIOutputDuplication **duplication);
 #endif
 struct dxgi_output *unsafe_impl_from_IDXGIOutput(IDXGIOutput *iface);
 
 /* IDXGIAdapter */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct dxgi_adapter_output
 {
     WCHAR device_name[CCHDEVICENAME];
@@ -288,13 +288,13 @@ struct dxgi_adapter
 {
     IWineDXGIAdapter IWineDXGIAdapter_iface;
     LONG refcount;
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     struct wined3d_adapter *wined3d_adapter;
 #endif
     struct dxgi_private_store private_store;
     UINT ordinal;
     struct dxgi_factory *factory;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LUID wddm_luid;
     BOOL wddm_foreign;
     BOOL wddm_warp_view;
@@ -311,7 +311,7 @@ HRESULT dxgi_adapter_create(struct dxgi_factory *factory, UINT ordinal,
         struct dxgi_adapter **adapter);
 struct dxgi_adapter *unsafe_impl_from_IDXGIAdapter(IDXGIAdapter *iface);
 
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 /* IDXGISwapChain */
 struct d3d11_swapchain
 {
@@ -324,7 +324,7 @@ struct d3d11_swapchain
     IWineDXGIFactory *factory;
 
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC fullscreen_desc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DXGI_ALPHA_MODE alpha_mode;
     UINT flags;
     DXGI_USAGE usage;
@@ -351,7 +351,7 @@ HRESULT d3d12_swapchain_create(IWineDXGIFactory *factory, ID3D12CommandQueue *qu
         const DXGI_SWAP_CHAIN_DESC1 *swapchain_desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc,
         IDXGISwapChain1 **swapchain);
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc);
 BOOL dxgi_wddm_adapters_mix_fences(void);
 LONG dxgi_open_wddm_adapter(LUID luid);
@@ -384,7 +384,7 @@ void dxgi_get_wddm_output_color(const WCHAR *device_name, DXGI_OUTPUT_DESC1 *des
 BOOL dxgi_validate_swapchain_desc(const DXGI_SWAP_CHAIN_DESC1 *desc);
 BOOL dxgi_validate_swapchain_fullscreen_desc(const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *desc);
 
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 /* IDXGISurface/IDXGIResource */
 struct dxgi_resource
 {

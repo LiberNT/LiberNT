@@ -531,7 +531,7 @@ FdoRemoveAdapter(
     }
 
     // remove the dos device link
-    WCHAR dosNameBuffer[12];
+    WCHAR dosNameBuffer[20];
     UNICODE_STRING dosDeviceName;
 
     _swprintf(dosNameBuffer, L"\\??\\Scsi%lu:", DeviceExtension->PortNumber);
@@ -624,7 +624,7 @@ NTSTATUS
 FdoStartAdapter(
     _In_ PSCSI_PORT_DEVICE_EXTENSION PortExtension)
 {
-    WCHAR dosNameBuffer[12];
+    WCHAR dosNameBuffer[20];
     UNICODE_STRING dosDeviceName;
     NTSTATUS status;
 

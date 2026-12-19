@@ -31,6 +31,11 @@ static const char CiTimestampOid[] = "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x10\x02\x
 static const char CiMicrosoftTimestampOid[] = "\x2b\x06\x01\x04\x01\x82\x37\x03\x03\x01";
 static const char CiTstInfoOid[] = "\x2a\x86\x48\x86\xf7\x0d\x01\x09\x10\x01\x04";
 static const char CiNestedSignatureOid[] = "\x2b\x06\x01\x04\x01\x82\x37\x02\x04\x01";
+static const char CiCtlOid[] = "\x2b\x06\x01\x04\x01\x82\x37\x0a\x01";
+
+#define CI_CONTENT_INDIRECT  0
+#define CI_CONTENT_TIMESTAMP 1
+#define CI_CONTENT_CTL       2
 
 typedef struct _CI_DER
 {
@@ -152,7 +157,7 @@ CiReadAlgorithm(CI_CURSOR *Cursor, mbedtls_md_type_t *Type)
 }
 
 static int
-CiParseSignedData(CI_DER Input, int Timestamp, CI_SIGNED_DATA *Signed)
+CiParseSignedData(CI_DER Input, int Kind, CI_SIGNED_DATA *Signed)
 {
     CI_CURSOR Cursor = CiContents(Input), Inner, Fields;
     CI_DER Value, Oid, Wrapped, Sequence, Version, Signer;
@@ -165,7 +170,7 @@ CiParseSignedData(CI_DER Input, int Timestamp, CI_SIGNED_DATA *Signed)
     if (!CiReadDer(&Cursor, 0x30, &Sequence) || Cursor.Size)
         return 0;
     Cursor = CiContents(Sequence);
-    if (!CiReadDer(&Cursor, 2, &Version) || Version.Size != 1 || Version.Data[0] != (Timestamp ? 3 : 1))
+    if (!CiReadDer(&Cursor, 2, &Version) || Version.Size != 1 || Version.Data[0] != (Kind == CI_CONTENT_TIMESTAMP ? 3 : 1))
         return 0;
     if (!CiReadDer(&Cursor, 0x31, &Value))
         return 0;
@@ -177,10 +182,12 @@ CiParseSignedData(CI_DER Input, int Timestamp, CI_SIGNED_DATA *Signed)
     Inner = CiContents(Sequence);
     if (!CiReadDer(&Inner, 6, &Signed->ContentType) || !CiReadDer(&Inner, 0xa0, &Wrapped) || Inner.Size)
         return 0;
-    if (Timestamp ? !CI_OID_EQUAL(Signed->ContentType, CiTstInfoOid) : !CI_OID_EQUAL(Signed->ContentType, CiSpcIndirectDataOid))
+    if (Kind == CI_CONTENT_TIMESTAMP ? !CI_OID_EQUAL(Signed->ContentType, CiTstInfoOid) :
+        Kind == CI_CONTENT_CTL ? !CI_OID_EQUAL(Signed->ContentType, CiCtlOid) :
+        !CI_OID_EQUAL(Signed->ContentType, CiSpcIndirectDataOid))
         return 0;
     Inner = CiContents(Wrapped);
-    if (!CiReadDer(&Inner, Timestamp ? 4 : 0x30, &Signed->Content) || Inner.Size)
+    if (!CiReadDer(&Inner, Kind == CI_CONTENT_TIMESTAMP ? 4 : 0x30, &Signed->Content) || Inner.Size)
         return 0;
     if (!CiReadDer(&Cursor, 0xa0, &Value))
         return 0;
@@ -629,77 +636,208 @@ CiVerifyNestedSignatures(const CI_IMAGE *Image, const CI_SIGNED_DATA *Primary, u
     return Result;
 }
 
+/* The PE layout Authenticode hashes; for a digest alone an unsigned image is hashed to its end. */
+static int
+CiLoadImage(CI_READ_FILE Read, void *Context, uint64_t Size, int DigestOnly, CI_IMAGE *Image, uint32_t *CertificateSize)
+{
+    unsigned char Header[264], Section[40];
+    uint32_t OptionalSize, Index, Other;
+    uint64_t SectionTable, PreviousEnd;
+    CI_SECTION Swap;
+
+    memset(Image, 0, sizeof(*Image));
+    Image->Read = Read;
+    Image->Context = Context;
+    *CertificateSize = 0;
+    if (Size < sizeof(Header) || !Read(Context, 0, Header, 64) || CiU16(Header) != 0x5a4d)
+        return 0;
+    Image->NtOffset = CiU32(Header + 60);
+    if (Image->NtOffset > Size - sizeof(Header) || !Read(Context, Image->NtOffset, Header, sizeof(Header)) || CiU32(Header) != 0x4550)
+        return 0;
+    Image->Count = CiU16(Header + 6);
+    OptionalSize = CiU16(Header + 20);
+    if (!Image->Count || Image->Count > CI_MAX_SECTIONS)
+        return 0;
+    if (CiU16(Header + 24) == 0x20b)
+        Image->DirectoryOffset = 24 + 112;
+    else if (CiU16(Header + 24) == 0x10b)
+        Image->DirectoryOffset = 24 + 96;
+    else
+        return 0;
+    if (OptionalSize < Image->DirectoryOffset - 24 + 40 || CiU32(Header + Image->DirectoryOffset - 4) < 5)
+        return 0;
+    Image->HeaderSize = CiU32(Header + 24 + 60);
+    Image->CertificateOffset = CiU32(Header + Image->DirectoryOffset + 32);
+    *CertificateSize = CiU32(Header + Image->DirectoryOffset + 36);
+    if (!*CertificateSize && DigestOnly)
+    {
+        if (Size > 0xffffffffULL)
+            return 0;
+        Image->CertificateOffset = (uint32_t)Size;
+    }
+    else if (*CertificateSize < 8 || (!DigestOnly && *CertificateSize > CI_MAX_CERTIFICATE_BYTES) || Image->CertificateOffset > Size || *CertificateSize != Size - Image->CertificateOffset || (Image->CertificateOffset & 7))
+    {
+        return 0;
+    }
+    SectionTable = (uint64_t)Image->NtOffset + 24 + OptionalSize;
+    if (Image->HeaderSize > Image->CertificateOffset || SectionTable + Image->Count * 40 > Image->HeaderSize)
+        return 0;
+    PreviousEnd = Image->HeaderSize;
+    Image->Sum = Image->HeaderSize;
+    for (Index = 0; Index < Image->Count; ++Index)
+    {
+        if (!Read(Context, SectionTable + Index * 40, Section, sizeof(Section)))
+            return 0;
+        Image->Sections[Index].Size = CiU32(Section + 16);
+        Image->Sections[Index].Offset = CiU32(Section + 20);
+        Image->Sum += Image->Sections[Index].Size;
+    }
+    for (Index = 1; Index < Image->Count; ++Index)
+    {
+        Swap = Image->Sections[Index];
+        Other = Index;
+        while (Other && Image->Sections[Other - 1].Offset > Swap.Offset)
+        {
+            Image->Sections[Other] = Image->Sections[Other - 1];
+            --Other;
+        }
+        Image->Sections[Other] = Swap;
+    }
+    for (Index = 0; Index < Image->Count; ++Index)
+    {
+        if (!Image->Sections[Index].Size)
+            continue;
+        if (Image->Sections[Index].Offset < PreviousEnd || Image->Sections[Index].Offset > Image->CertificateOffset || Image->Sections[Index].Size > Image->CertificateOffset - Image->Sections[Index].Offset)
+            return 0;
+        PreviousEnd = (uint64_t)Image->Sections[Index].Offset + Image->Sections[Index].Size;
+    }
+    return Image->Sum <= Image->CertificateOffset;
+}
+
+int
+CiImageDigest(CI_READ_FILE Read, void *Context, uint64_t Size, int Sha1, unsigned char Digest[64])
+{
+    uint32_t CertificateSize;
+    CI_IMAGE Image;
+    int Result;
+
+    if (!CiLoadImage(Read, Context, Size, 1, &Image, &CertificateSize))
+        return 0;
+    Image.Buffer = CiAllocate(1, CI_HASH_BUFFER_SIZE);
+    if (!Image.Buffer)
+        return 0;
+    Result = CiHashImage(&Image, Sha1 ? MBEDTLS_MD_SHA1 : MBEDTLS_MD_SHA256, Digest);
+    CiFree(Image.Buffer);
+    return Result;
+}
+
+static int
+CiMemberDigest(CI_DER Attributes, mbedtls_md_type_t *Type, CI_DER *Digest)
+{
+    CI_DER Indirect, Sequence, Value, Algorithm, Oid;
+    CI_CURSOR Cursor, Inner;
+    mbedtls_asn1_buf Buffer;
+
+    if (!CiFindAttribute(Attributes, CiSpcIndirectDataOid, sizeof(CiSpcIndirectDataOid) - 1, &Indirect) || Indirect.Tag != 0x30)
+        return 0;
+    Cursor = CiContents(Indirect);
+    if (!CiReadDer(&Cursor, 0x30, &Sequence))
+        return 0;
+    Inner = CiContents(Sequence);
+    if (!CiReadDer(&Inner, 6, &Value) || !CI_OID_EQUAL(Value, CiSpcPeImageOid))
+        return 0;
+    if (!CiReadDer(&Cursor, 0x30, &Sequence) || Cursor.Size)
+        return 0;
+    Inner = CiContents(Sequence);
+    if (!CiReadDer(&Inner, 0x30, &Algorithm) || !CiReadDer(&Inner, 4, Digest) || Inner.Size)
+        return 0;
+    Cursor = CiContents(Algorithm);
+    if (!CiReadDer(&Cursor, 6, &Oid))
+        return 0;
+    Buffer.tag = 6;
+    Buffer.p = (unsigned char *)Oid.Data;
+    Buffer.len = Oid.Size;
+    if (mbedtls_oid_get_md_alg(&Buffer, Type) || (*Type != MBEDTLS_MD_SHA1 && *Type != MBEDTLS_MD_SHA256))
+        return 0;
+    return Digest->Size == mbedtls_md_get_size(mbedtls_md_info_from_type(*Type));
+}
+
+static int
+CiCatalogMember(CI_DER List, const unsigned char Sha256[32], const unsigned char Sha1[20])
+{
+    CI_CURSOR Cursor = CiContents(List), Subjects, Subject;
+    CI_DER Value, Algorithm, Entry, Identifier, Attributes, Digest;
+    mbedtls_md_type_t Type;
+
+    if (Cursor.Size && Cursor.Data[0] == 2 && !CiReadDer(&Cursor, 2, &Value))
+        return 0;
+    if (!CiReadDer(&Cursor, 0x30, &Value))
+        return 0;
+    if (Cursor.Size && Cursor.Data[0] == 4 && !CiReadDer(&Cursor, 4, &Value))
+        return 0;
+    if (Cursor.Size && Cursor.Data[0] == 2 && !CiReadDer(&Cursor, 2, &Value))
+        return 0;
+    if (!CiReadDer(&Cursor, 0x17, &Value) && !CiReadDer(&Cursor, 0x18, &Value))
+        return 0;
+    if (Cursor.Size && (Cursor.Data[0] == 0x17 || Cursor.Data[0] == 0x18) && !CiReadDer(&Cursor, Cursor.Data[0], &Value))
+        return 0;
+    if (!CiReadDer(&Cursor, 0x30, &Algorithm) || !CiReadDer(&Cursor, 0x30, &Value))
+        return 0;
+    Subjects = CiContents(Value);
+    while (Subjects.Size)
+    {
+        if (!CiReadDer(&Subjects, 0x30, &Entry))
+            return 0;
+        Subject = CiContents(Entry);
+        if (!CiReadDer(&Subject, 4, &Identifier) || !Subject.Size || !CiReadDer(&Subject, 0x31, &Attributes))
+            continue;
+        if (!CiMemberDigest(Attributes, &Type, &Digest))
+            continue;
+        if (Type == MBEDTLS_MD_SHA256 ? !memcmp(Digest.Data, Sha256, 32) : !memcmp(Digest.Data, Sha1, 20))
+            return 1;
+    }
+    return 0;
+}
+
+int
+CiCatalogListsImage(const unsigned char *Catalog, size_t CatalogSize, const unsigned char Sha256[32], const unsigned char Sha1[20], uint64_t Now)
+{
+    CI_CURSOR Cursor;
+    CI_DER ContentInfo;
+    CI_SIGNED_DATA *Signed;
+    uint64_t SigningTime = Now;
+    int Result = 0;
+
+    Cursor.Data = Catalog;
+    Cursor.Size = CatalogSize;
+    if (!CiReadDer(&Cursor, 0x30, &ContentInfo))
+        return 0;
+    Signed = CiAllocate(1, sizeof(*Signed));
+    if (!Signed)
+        return 0;
+    if (CiParseSignedData(ContentInfo, CI_CONTENT_CTL, Signed) && CiCatalogMember(Signed->Content, Sha256, Sha1))
+    {
+        if (!CiVerifyTimestamp(Signed, Now, &SigningTime))
+            SigningTime = Now;
+        Result = CiVerifySigner(Signed, SigningTime, 0);
+    }
+    CiFree(Signed);
+    return Result;
+}
+
 int
 CiVerifyMicrosoftImage(CI_READ_FILE Read, void *Context, uint64_t Size, uint64_t Now)
 {
-    unsigned char Header[264], Section[40];
-    uint32_t OptionalSize, CertificateSize, Index, Other;
-    CI_SECTION Swap;
+    uint32_t CertificateSize;
     CI_IMAGE Image;
-    uint64_t SectionTable, PreviousEnd;
     unsigned char *Certificates = NULL;
     CI_SIGNED_DATA Signed;
     CI_DER ContentInfo;
     CI_CURSOR Cursor;
     int Result = 0;
 
-    memset(&Image, 0, sizeof(Image));
-    Image.Read = Read;
-    Image.Context = Context;
-    if (Size < sizeof(Header) || !Read(Context, 0, Header, 64) || CiU16(Header) != 0x5a4d)
-        goto Exit;
-    Image.NtOffset = CiU32(Header + 60);
-    if (Image.NtOffset > Size - sizeof(Header) || !Read(Context, Image.NtOffset, Header, sizeof(Header)) || CiU32(Header) != 0x4550)
-        goto Exit;
-    Image.Count = CiU16(Header + 6);
-    OptionalSize = CiU16(Header + 20);
-    if (!Image.Count || Image.Count > CI_MAX_SECTIONS)
-        goto Exit;
-    if (CiU16(Header + 24) == 0x20b)
-        Image.DirectoryOffset = 24 + 112;
-    else if (CiU16(Header + 24) == 0x10b)
-        Image.DirectoryOffset = 24 + 96;
-    else
-        goto Exit;
-    if (OptionalSize < Image.DirectoryOffset - 24 + 40 || CiU32(Header + Image.DirectoryOffset - 4) < 5)
-        goto Exit;
-    Image.HeaderSize = CiU32(Header + 24 + 60);
-    Image.CertificateOffset = CiU32(Header + Image.DirectoryOffset + 32);
-    CertificateSize = CiU32(Header + Image.DirectoryOffset + 36);
-    SectionTable = (uint64_t)Image.NtOffset + 24 + OptionalSize;
-    if (CertificateSize < 8 || CertificateSize > CI_MAX_CERTIFICATE_BYTES || Image.CertificateOffset > Size || CertificateSize != Size - Image.CertificateOffset || (Image.CertificateOffset & 7) || Image.HeaderSize > Image.CertificateOffset || SectionTable + Image.Count * 40 > Image.HeaderSize)
-        goto Exit;
-    PreviousEnd = Image.HeaderSize;
-    Image.Sum = Image.HeaderSize;
-    for (Index = 0; Index < Image.Count; ++Index)
-    {
-        if (!Read(Context, SectionTable + Index * 40, Section, sizeof(Section)))
-            goto Exit;
-        Image.Sections[Index].Size = CiU32(Section + 16);
-        Image.Sections[Index].Offset = CiU32(Section + 20);
-        Image.Sum += Image.Sections[Index].Size;
-    }
-    for (Index = 1; Index < Image.Count; ++Index)
-    {
-        Swap = Image.Sections[Index];
-        Other = Index;
-        while (Other && Image.Sections[Other - 1].Offset > Swap.Offset)
-        {
-            Image.Sections[Other] = Image.Sections[Other - 1];
-            --Other;
-        }
-        Image.Sections[Other] = Swap;
-    }
-    for (Index = 0; Index < Image.Count; ++Index)
-    {
-        if (!Image.Sections[Index].Size)
-            continue;
-        if (Image.Sections[Index].Offset < PreviousEnd || Image.Sections[Index].Offset > Image.CertificateOffset || Image.Sections[Index].Size > Image.CertificateOffset - Image.Sections[Index].Offset)
-            goto Exit;
-        PreviousEnd = (uint64_t)Image.Sections[Index].Offset + Image.Sections[Index].Size;
-    }
-    if (Image.Sum > Image.CertificateOffset)
-        goto Exit;
+    if (!CiLoadImage(Read, Context, Size, 0, &Image, &CertificateSize))
+        return 0;
     Certificates = CiAllocate(1, CertificateSize);
     Image.Buffer = CiAllocate(1, CI_HASH_BUFFER_SIZE);
     if (!Certificates || !Image.Buffer || !Read(Context, Image.CertificateOffset, Certificates, CertificateSize))

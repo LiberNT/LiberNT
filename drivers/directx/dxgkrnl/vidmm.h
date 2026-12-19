@@ -108,6 +108,7 @@ typedef struct _DXGKRNL_SEGMENT
      * Protected by Lock.
      */
     LIST_ENTRY          AllocationList;
+    RTL_RB_TREE         AllocationTree;
 
     /*
      * FAST_MUTEX serialising all segment-level operations.
@@ -598,6 +599,7 @@ typedef struct _DXGKVMM_ALLOCATION
      * Head == ListHead when not resident in any segment.
      */
     LIST_ENTRY          SegmentEntry;
+    RTL_BALANCED_NODE   SegmentTreeNode;
 
     /*
      * Linkage in DXGKRNL_DEVICE.AllocationListHead (or similar).

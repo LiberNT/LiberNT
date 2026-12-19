@@ -2161,6 +2161,7 @@ DxgkVidPnClone(
     /* Copy paths. */
     RtlCopyMemory(Clone->Paths, Source->Paths,
                    Source->NumPaths * sizeof(D3DKMDT_VIDPN_PRESENT_PATH));
+    RtlCopyMemory(Clone->PathConnectSequence, Source->PathConnectSequence, sizeof(Clone->PathConnectSequence));
 
     /* Deep-copy source mode sets. */
     for (i = 0; i < Source->NumSources; i++)
@@ -2263,11 +2264,14 @@ DxgkVidPnDestroy(
  * Hot-plug detection support
  * ====================================================================== */
 
+C_ASSERT(DXGK_HOTPLUG_MAX_ORDER_OUTPUTS >= DXGKP_MAX_PATHS);
+
 /* A further connected output: the desktop is cloned to it. */
 typedef struct _DXGKP_HOTPLUG_EXTRA_TARGET
 {
     ULONG ChildUid;
     ULONG64 ChildStateGeneration;
+    ULONG64 ChildConnectSequence;
     BOOLEAN EdidValid;
     UCHAR Edid[128];
 } DXGKP_HOTPLUG_EXTRA_TARGET;
@@ -2284,6 +2288,7 @@ typedef struct _DXGKP_HOTPLUG_MONITOR_SNAPSHOT
     ULONG ChildUid;
     ULONG64 ChildStateGeneration;
     ULONG64 ChildConnectSequence;
+    ULONG64 NewestConnectSequence;
     LONG64 ChildEnumerationEpoch;
     D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId;
     UCHAR Edid[128];
@@ -2458,6 +2463,8 @@ DxgkpSnapshotHotPlugMonitor(
     ULONG ConnectedCount = 0;
     BOOLEAN ConnectedDriven = FALSE;
     BOOLEAN Driven;
+    DXGK_HOTPLUG_OUTPUT_ORDER Outputs;
+    const DXGK_HOTPLUG_OUTPUT_ORDER *Order;
 
     ASSERT(VidPn != NULL);
     RtlZeroMemory(Snapshot, sizeof(*Snapshot));
@@ -2473,6 +2480,20 @@ DxgkpSnapshotHotPlugMonitor(
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
         return STATUS_DEVICE_NOT_READY;
     }
+    Outputs.Count = 0;
+    for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
+    {
+        PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
+
+        if (Outputs.Count < RTL_NUMBER_OF(Outputs.Target) && Child->Present && Child->Connected && !Child->Joined &&
+            Child->EnumerationEpoch == Snapshot->ChildEnumerationEpoch &&
+            Child->Descriptor.ChildDeviceType == TypeVideoOutput &&
+            DxgkVidPnTargetIndexFromId(VidPn, Child->Descriptor.ChildUid) != MAXULONG)
+        {
+            Outputs.Target[Outputs.Count++] = Child->Descriptor.ChildUid;
+        }
+    }
+    Order = DxgkHotPlugWorkCoreFindOutputOrder(Adapter->OutputOrders, &Outputs);
     for (Entry = Adapter->ChildListHead.Flink; Entry != &Adapter->ChildListHead; Entry = Entry->Flink)
     {
         PDXGK_CHILD_PDO_EXTENSION Child = CONTAINING_RECORD(Entry, DXGK_CHILD_PDO_EXTENSION, ListEntry);
@@ -2483,6 +2504,7 @@ DxgkpSnapshotHotPlugMonitor(
         if (!Child->Connected || Child->Joined)
             continue;
         ConnectedCount++;
+        Snapshot->NewestConnectSequence = max(Snapshot->NewestConnectSequence, Child->ConnectSequence);
         /*
          * Prefer an output that reported an EDID: on a part with several
          * connectors the one with a monitor behind it is the one whose modes
@@ -2490,6 +2512,12 @@ DxgkpSnapshotHotPlugMonitor(
          * connected output rather than the last, so the choice is stable
          * across rebuilds instead of depending on child list order.
          */
+        if (Order != NULL)
+        {
+            if (Child->Descriptor.ChildUid == Order->Target[0])
+                ConnectedChild = Child;
+            continue;
+        }
         Driven = DxgkpVidPnDrivesTarget(VidPn, Child->Descriptor.ChildUid);
         if (ConnectedChild == NULL ||
             DxgkHotPlugWorkCorePrefersOutput(Driven, Child->EdidValid, Child->ConnectSequence,
@@ -2502,6 +2530,7 @@ DxgkpSnapshotHotPlugMonitor(
     }
     if (ConnectedCount >= 1)
     {
+        ASSERT(ConnectedChild != NULL);
         Snapshot->Connected = TRUE;
         Snapshot->ChildUid = ConnectedChild->Descriptor.ChildUid;
         Snapshot->ChildStateGeneration = ConnectedChild->StateGeneration;
@@ -2540,13 +2569,19 @@ DxgkpSnapshotHotPlugMonitor(
                 }
                 if (Taken != Snapshot->ExtraCount)
                     continue;
-                if (Next == NULL || Child->ConnectSequence < Next->ConnectSequence)
+                if (Next == NULL ||
+                    (Order != NULL ? DxgkHotPlugWorkCoreOutputRank(Order, Child->Descriptor.ChildUid) <
+                                         DxgkHotPlugWorkCoreOutputRank(Order, Next->Descriptor.ChildUid) :
+                                     Child->ConnectSequence < Next->ConnectSequence))
+                {
                     Next = Child;
+                }
             }
             if (Next == NULL)
                 break;
             Snapshot->Extra[Snapshot->ExtraCount].ChildUid = Next->Descriptor.ChildUid;
             Snapshot->Extra[Snapshot->ExtraCount].ChildStateGeneration = Next->StateGeneration;
+            Snapshot->Extra[Snapshot->ExtraCount].ChildConnectSequence = Next->ConnectSequence;
             Snapshot->Extra[Snapshot->ExtraCount].EdidValid = Next->EdidValid;
             if (Next->EdidValid)
                 RtlCopyMemory(Snapshot->Extra[Snapshot->ExtraCount].Edid, Next->Edid, 128);
@@ -2794,7 +2829,7 @@ DxgkVidPnRefreshConnectedChildEdids(
     }
 }
 
-static NTSTATUS DxgkpVidPnRebuildForHotPlugGeneration(_In_ PDXGKRNL_ADAPTER Adapter, _In_ LONG64 ExpectedGeneration);
+static NTSTATUS DxgkpVidPnRebuildForHotPlugGeneration(_In_ PDXGKRNL_ADAPTER Adapter, _In_ LONG64 ExpectedGeneration, _Out_opt_ PBOOLEAN ChildrenRead);
 
 
 /* Marks or clears a target's source as mid link-configuration. */
@@ -2982,6 +3017,8 @@ DxgkpHotPlugRebuildWorker(
     LONG64 RetryGeneration = 0;
     ULONG RetryCount = 0;
     BOOLEAN AwaitsEnumeration;
+    BOOLEAN ChildrenRead = FALSE;
+    BOOLEAN PassReadChildren;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -3019,7 +3056,10 @@ DxgkpHotPlugRebuildWorker(
         }
         AwaitsEnumeration = DxgkHotPlugWorkCoreAwaitsEnumerationLocked(&Adapter->ChildRelationsEnumerated);
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
-        Status = AwaitsEnumeration ? STATUS_SUCCESS : DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ObservedGeneration);
+        PassReadChildren = FALSE;
+        Status = AwaitsEnumeration ? STATUS_SUCCESS : DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ObservedGeneration, &PassReadChildren);
+        ASSERT(!PassReadChildren || !AwaitsEnumeration);
+        ChildrenRead = ChildrenRead || PassReadChildren;
         KeAcquireSpinLock(&Adapter->ChildListLock, &OldIrql);
         if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0)
         {
@@ -3063,6 +3103,8 @@ DxgkpHotPlugRebuildWorker(
         KeReleaseSpinLock(&Adapter->ChildListLock, OldIrql);
         break;
     }
+    if (ChildrenRead)
+        DxgkpSharedPowerEnableInterface(Adapter);
     ExReleaseRundownProtection(&Adapter->RundownRef);
 }
 
@@ -3083,7 +3125,7 @@ DxgkpQueueHotPlugWork(
 
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
-    if (Adapter->NumberOfVideoPresentSources == 0 && Adapter->NumberOfChildren == 0)
+    if (!DxgkVidPnHasHotPlugWork(Adapter))
         return STATUS_SUCCESS;
     if (Adapter->State != DxgkAdapterStateStarted || InterlockedCompareExchange(&Adapter->RundownStarted, 0, 0) != 0)
         return STATUS_DELETE_PENDING;
@@ -3123,6 +3165,13 @@ DxgkVidPnQueueHotPlugRebuild(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     return DxgkpQueueHotPlugWork(Adapter, TRUE);
+}
+
+BOOLEAN
+DxgkVidPnHasHotPlugWork(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    return Adapter->NumberOfVideoPresentSources != 0 || Adapter->NumberOfChildren != 0;
 }
 
 NTSTATUS
@@ -3383,6 +3432,141 @@ DxgkpUnpinHotPlugCandidateModes(
         }
     }
     return Unpinned;
+}
+
+/* The path of Old that drives TargetId for the same connection of the same monitor in a pinned mode, or MAXULONG */
+static ULONG
+DxgkpFindUnchangedPath(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKP_VIDPN Old,
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _In_ ULONG64 ConnectSequence)
+{
+    CONST D3DKMDT_VIDEO_SIGNAL_INFO *Before = DxgkVidPnQueryTargetMonitorPreferredTiming(Old, TargetId);
+    CONST D3DKMDT_VIDEO_SIGNAL_INFO *Now = DxgkVidPnQueryTargetMonitorPreferredTiming(VidPn, TargetId);
+    ULONG Index;
+
+    if (!Adapter->VidPnCommitted || Adapter->MiniportContext == NULL ||
+        Adapter->MiniportContext->IsDisplayOnlyDriver || Adapter->MiniportContext->IsBasicDisplayFallback ||
+        DXGK_CB(Adapter, DxgkDdiEnumVidPnCofuncModality) == NULL)
+    {
+        return MAXULONG;
+    }
+    if ((Before == NULL) != (Now == NULL) ||
+        (Now != NULL && (Before->ActiveSize.cx != Now->ActiveSize.cx || Before->ActiveSize.cy != Now->ActiveSize.cy ||
+                         Before->PixelRate != Now->PixelRate)))
+    {
+        return MAXULONG;
+    }
+    for (Index = 0; Index < Old->NumPaths; Index++)
+    {
+        if (Old->Paths[Index].VidPnTargetId == TargetId)
+            return Old->PathConnectSequence[Index] == ConnectSequence + 1 ? Index : MAXULONG;
+    }
+    return MAXULONG;
+}
+
+/* A monitor that stays connected keeps its mode when another one comes or goes */
+static VOID
+DxgkpKeepUnchangedModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKP_VIDPN Old,
+    _Inout_ PDXGKP_VIDPN VidPn,
+    _In_ PDXGKP_HOTPLUG_MONITOR_SNAPSHOT Snapshot)
+{
+    ULONG Sources = 0;
+    SIZE_T Index;
+
+    PAGED_CODE();
+    C_ASSERT(DXGKP_MAX_SOURCES <= 32);
+    ASSERT(Old != VidPn);
+    ASSERT(Snapshot->ExtraCount <= RTL_NUMBER_OF(Snapshot->Extra));
+    ASSERT(VidPn->NumPaths <= DXGKP_MAX_PATHS);
+    RtlZeroMemory(VidPn->PathConnectSequence, sizeof(VidPn->PathConnectSequence));
+    RtlZeroMemory(VidPn->KeepsMode, sizeof(VidPn->KeepsMode));
+    for (Index = 0; Index < VidPn->NumPaths; Index++)
+    {
+        D3DKMDT_VIDPN_PRESENT_PATH *Path = &VidPn->Paths[Index];
+        PDXGKP_VIDPN_SOURCE_MODESET OldSources, Set;
+        PDXGKP_VIDPN_TARGET_MODESET OldTargets;
+        SIZE_T Source, Target, Mode;
+        ULONG64 ConnectSequence = 0;
+        ULONG OldIndex, Slot, Extra;
+        BOOLEAN Found = FALSE;
+
+        ASSERT(Path->VidPnSourceId < DXGKP_MAX_SOURCES);
+        if (Path->VidPnTargetId == Snapshot->TargetId)
+        {
+            ConnectSequence = Snapshot->ChildConnectSequence;
+            Found = TRUE;
+        }
+        for (Extra = 0; Extra < Snapshot->ExtraCount; Extra++)
+        {
+            if (Snapshot->Extra[Extra].ChildUid == Path->VidPnTargetId)
+            {
+                ConnectSequence = Snapshot->Extra[Extra].ChildConnectSequence;
+                Found = TRUE;
+            }
+        }
+        VidPn->PathConnectSequence[Index] = Found ? ConnectSequence + 1 : 0;
+        OldIndex = Found ? DxgkpFindUnchangedPath(Adapter, Old, VidPn, Path->VidPnTargetId, ConnectSequence) : MAXULONG;
+        /* Outputs that share a source take the mode of the first one */
+        if ((Sources & (1UL << Path->VidPnSourceId)) != 0)
+            continue;
+        Sources |= 1UL << Path->VidPnSourceId;
+        if (OldIndex == MAXULONG)
+            continue;
+
+        Slot = DxgkVidPnTargetIndexFromId(Old, Path->VidPnTargetId);
+        OldSources = Old->SourceModeSets[Old->Paths[OldIndex].VidPnSourceId];
+        OldTargets = Slot != MAXULONG ? Old->TargetModeSets[Slot] : NULL;
+        Set = VidPn->SourceModeSets[Path->VidPnSourceId];
+        if (OldSources == NULL || OldTargets == NULL || Set == NULL)
+            continue;
+        for (Source = 0; Source < OldSources->NumModes && OldSources->Modes[Source].Id != OldSources->PinnedModeId; Source++);
+        for (Target = 0; Target < OldTargets->NumModes && OldTargets->Modes[Target].Id != OldTargets->PinnedModeId; Target++);
+        if (Source == OldSources->NumModes || Target == OldTargets->NumModes)
+            continue;
+        for (Mode = 0; Mode < Set->NumModes && !DxgkpAreEquivalentSourceModes(&Set->Modes[Mode], &OldSources->Modes[Source]); Mode++);
+        if (Mode == Set->NumModes)
+        {
+            if (Set->NumModes >= DXGKP_MAX_MODES)
+                continue;
+            Set->Modes[Mode] = OldSources->Modes[Source];
+            Set->Modes[Mode].Id = Set->NextModeId++;
+            Set->NumModes++;
+        }
+        Set->PinnedModeId = Set->Modes[Mode].Id;
+        Path->ContentTransformation = Old->Paths[OldIndex].ContentTransformation;
+        VidPn->KeptTiming[Index] = OldTargets->Modes[Target].VideoSignalInfo;
+        VidPn->KeepsMode[Index] = TRUE;
+    }
+}
+
+static BOOLEAN
+DxgkpDropKeptModes(
+    _Inout_ PDXGKP_VIDPN VidPn)
+{
+    BOOLEAN Dropped = FALSE;
+    SIZE_T Index;
+
+    for (Index = 0; Index < VidPn->NumPaths; Index++)
+    {
+        if (!VidPn->KeepsMode[Index])
+            continue;
+        VidPn->KeepsMode[Index] = FALSE;
+        Dropped = TRUE;
+    }
+    if (!Dropped)
+        return FALSE;
+    (VOID)DxgkpUnpinHotPlugCandidateModes(VidPn);
+    for (Index = 0; Index < VidPn->NumPaths; Index++)
+    {
+        VidPn->Paths[Index].ContentTransformation.Scaling = D3DKMDT_VPPS_UNPINNED;
+        VidPn->Paths[Index].ContentTransformation.Rotation = D3DKMDT_VPPR_UNPINNED;
+    }
+    return TRUE;
 }
 
 /*
@@ -3672,7 +3856,8 @@ static NTSTATUS
 DxgkpRecommendHotPlugCandidate(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PDXGKP_VIDPN VidPn,
-    _In_ PDXGKP_HOTPLUG_MONITOR_SNAPSHOT Snapshot)
+    _In_ PDXGKP_HOTPLUG_MONITOR_SNAPSHOT Snapshot,
+    _In_ BOOLEAN KeepsMode)
 {
     PDXGKDDI_RECOMMEND_FUNCTIONAL_VIDPN RecommendFunctionalVidPn = DXGK_CB(Adapter, DxgkDdiRecommendFunctionalVidPn);
     DXGKARG_RECOMMENDFUNCTIONALVIDPN RecommendArgs;
@@ -3718,6 +3903,8 @@ DxgkpRecommendHotPlugCandidate(
                           MonitorStatus, Targets[Extra]);
     }
 
+    if (!DxgkHotPlugWorkCoreDriverChoosesTopology(TargetCount, KeepsMode))
+        return STATUS_SUCCESS;
     if (RecommendFunctionalVidPn == NULL)
         return DxgkpRecommendTopologyFallback(Adapter, VidPn, Snapshot,
                                               DXGK_RVT_INITIALIZATION_NOLKG);
@@ -3874,10 +4061,50 @@ DxgkpRecoverFailedHotPlugRollback(
     return STATUS_NOT_SUPPORTED;
 }
 
+/* The candidate with the modes in use, else with the modes of the monitors, else the desktop output alone */
+static NTSTATUS
+DxgkpCommitHotPlugCandidate(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKP_VIDPN VidPn,
+    _Out_ PDXGKP_DISPLAY_COMMIT_RESULT CommitResult)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    Status = DxgkpDisplayCommitVidPnCandidate(Adapter, (D3DKMDT_HVIDPN)VidPn, CommitResult);
+    if (!NT_SUCCESS(Status) && Status != STATUS_DELETE_PENDING && Status != STATUS_DEVICE_REMOVED &&
+        DxgkpDropKeptModes(VidPn))
+    {
+        DXGKRNL_WARN("DxgkVidPnRebuildForHotPlug: the modes in use do not fit the new topology (0x%08lX)\n", Status);
+        Status = DxgkpDisplayCommitVidPnCandidate(Adapter, (D3DKMDT_HVIDPN)VidPn, CommitResult);
+    }
+    if (!NT_SUCCESS(Status) && VidPn->NumPaths > 1 &&
+        Status != STATUS_DELETE_PENDING && Status != STATUS_DEVICE_REMOVED)
+    {
+        /* The miniport cannot drive every output this way (a clone needs
+         * cofunctional timings on all of them).  The desktop output alone
+         * is still a correct configuration. */
+        DXGKRNL_WARN("DxgkVidPnRebuildForHotPlug: %Iu-path topology refused 0x%08lX; "
+                     "driving the desktop output alone\n", VidPn->NumPaths, Status);
+        VidPn->NumPaths = 1;
+        (VOID)DxgkpUnpinHotPlugCandidateModes(VidPn);
+        Status = DxgkpDisplayCommitVidPnCandidate(Adapter, (D3DKMDT_HVIDPN)VidPn, CommitResult);
+    }
+    if (Status == STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY &&
+        DxgkpUnpinHotPlugCandidateModes(VidPn))
+    {
+        DXGKRNL_WARN("DxgkVidPnRebuildForHotPlug: the adapter refused the pinned modes; "
+                     "committing a mode the adapter offers\n");
+        Status = DxgkpDisplayCommitVidPnCandidate(Adapter, (D3DKMDT_HVIDPN)VidPn, CommitResult);
+    }
+    return Status;
+}
+
 static NTSTATUS
 DxgkpVidPnRebuildForHotPlugGeneration(
     _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_ LONG64 ExpectedGeneration)
+    _In_ LONG64 ExpectedGeneration,
+    _Out_opt_ PBOOLEAN ChildrenRead)
 {
     PDXGKP_HOTPLUG_MONITOR_SNAPSHOT Snapshot = NULL;
     D3DKMDT_HVIDPN OldVidPn = NULL;
@@ -3898,10 +4125,15 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     BOOLEAN NotifyMonitorEvent = FALSE;
     BOOLEAN PathsChanged = FALSE;
     BOOLEAN MonitorArrived = FALSE;
+    BOOLEAN MonitorDeparted = FALSE;
+    BOOLEAN OutputDriven = FALSE;
+    BOOLEAN PathHeldOff = FALSE;
     NTSTATUS Status;
 
     PAGED_CODE();
 
+    if (ChildrenRead != NULL)
+        *ChildrenRead = FALSE;
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
     if (KeGetCurrentIrql() != PASSIVE_LEVEL)
@@ -3948,6 +4180,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     Status = DxgkpSnapshotHotPlugMonitor(Adapter, (PDXGKP_VIDPN)OldVidPn, ExpectedGeneration, Snapshot);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
+    if (ChildrenRead != NULL)
+        *ChildrenRead = TRUE;
     Status = DxgkpRefreshHotPlugEdid(Adapter, Snapshot);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
@@ -3958,7 +4192,9 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     Status = DxgkpBuildHotPlugCandidate(CandidateObject, Snapshot);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
-    Status = DxgkpRecommendHotPlugCandidate(Adapter, CandidateObject, Snapshot);
+    Status = DxgkpRecommendHotPlugCandidate(Adapter, CandidateObject, Snapshot,
+                                            DxgkpFindUnchangedPath(Adapter, (PDXGKP_VIDPN)OldVidPn, CandidateObject, Snapshot->TargetId,
+                                                                   Snapshot->ChildConnectSequence) != MAXULONG);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
     /* Only now, once the driver has had the empty topology it is entitled to
@@ -3966,6 +4202,20 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     Status = DxgkpSeedDefaultHotPlugPath(Adapter, CandidateObject, Snapshot);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
+    {
+        ULONG OffDesktop = (ULONG)InterlockedCompareExchange(&Adapter->OffDesktopSourceMask, 0, 0);
+        SIZE_T Index, Kept = 0;
+
+        for (Index = 0; Index < CandidateObject->NumPaths; Index++)
+        {
+            if (DxgkHotPlugWorkCoreKeepsSourcePath(CandidateObject->Paths[Index].VidPnSourceId, OffDesktop))
+                CandidateObject->Paths[Kept++] = CandidateObject->Paths[Index];
+        }
+        ASSERT(Kept <= CandidateObject->NumPaths);
+        PathHeldOff = Kept != CandidateObject->NumPaths;
+        CandidateObject->NumPaths = Kept;
+    }
+    DxgkpKeepUnchangedModes(Adapter, (PDXGKP_VIDPN)OldVidPn, CandidateObject, Snapshot);
     KeAcquireSpinLock(&Adapter->ChildListLock, &ChildOldIrql);
     if (!DxgkpHotPlugSnapshotCurrentLocked(Adapter, Snapshot, ExpectedGeneration, &MatchingChild))
     {
@@ -3976,25 +4226,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         goto Cleanup;
     }
     KeReleaseSpinLock(&Adapter->ChildListLock, ChildOldIrql);
-    Status = DxgkpDisplayCommitVidPnCandidate(Adapter, Candidate, &CommitResult);
-    if (!NT_SUCCESS(Status) && CandidateObject->NumPaths > 1 &&
-        Status != STATUS_DELETE_PENDING && Status != STATUS_DEVICE_REMOVED)
-    {
-        /* The miniport cannot drive every output this way (a clone needs
-         * cofunctional timings on all of them).  The desktop output alone
-         * is still a correct configuration. */
-        DXGKRNL_WARN("DxgkVidPnRebuildForHotPlug: %Iu-path topology refused 0x%08lX; "
-                     "driving the desktop output alone\n", CandidateObject->NumPaths, Status);
-        CandidateObject->NumPaths = 1;
-        Status = DxgkpDisplayCommitVidPnCandidate(Adapter, Candidate, &CommitResult);
-    }
-    if (Status == STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY &&
-        DxgkpUnpinHotPlugCandidateModes(CandidateObject))
-    {
-        DXGKRNL_WARN("DxgkVidPnRebuildForHotPlug: the adapter refused the pinned modes; "
-                     "committing a mode the adapter offers\n");
-        Status = DxgkpDisplayCommitVidPnCandidate(Adapter, Candidate, &CommitResult);
-    }
+    Status = DxgkpCommitHotPlugCandidate(Adapter, CandidateObject, &CommitResult);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
     (VOID)KeWaitForSingleObject(&Adapter->VidPnMutex, Executive, KernelMode, FALSE, NULL);
@@ -4029,6 +4261,7 @@ DxgkpVidPnRebuildForHotPlugGeneration(
         SIZE_T OldIndex, NewIndex;
 
         /* An output joining or leaving the desktop changes the display devices win32k attaches */
+        OutputDriven = Adapter->VidPnCommitted && OutgoingVidPn != NULL && OutgoingVidPn->NumPaths != 0;
         PathsChanged = OutgoingVidPn == NULL || CandidateObject == NULL ||
                        OutgoingVidPn->NumPaths != CandidateObject->NumPaths;
 
@@ -4055,14 +4288,31 @@ DxgkpVidPnRebuildForHotPlugGeneration(
     Adapter->CommittedHeight = CommitResult.CommittedHeight;
     Adapter->VidPnCommitted = CommitResult.VidPnCommitted;
     Adapter->HeadlessDesktop = CommitResult.HeadlessDesktop;
-    MonitorArrived = Snapshot->Connected &&
-                     (!Adapter->MonitorEventValid || Adapter->MonitorEventChildUid != Snapshot->ChildUid ||
-                      Adapter->MonitorEventConnectSequence != Snapshot->ChildConnectSequence);
+    MonitorArrived = DxgkHotPlugWorkCoreMonitorArrived(Snapshot->Connected, Adapter->MonitorEventValid,
+                                                       Adapter->MonitorEventChildUid, Adapter->MonitorEventConnectSequence,
+                                                       Snapshot->ChildUid, Snapshot->ChildConnectSequence,
+                                                       Snapshot->NewestConnectSequence);
     if (MonitorArrived && CommitResult.VidPnCommitted)
     {
         Adapter->MonitorEventValid = TRUE;
         Adapter->MonitorEventChildUid = Snapshot->ChildUid;
-        Adapter->MonitorEventConnectSequence = Snapshot->ChildConnectSequence;
+        Adapter->MonitorEventConnectSequence = Snapshot->NewestConnectSequence;
+    }
+    MonitorDeparted = DxgkHotPlugWorkCoreMonitorDeparted(Adapter->MonitorEventValid, OutputDriven, Snapshot->Connected);
+    if (MonitorDeparted)
+        Adapter->MonitorEventValid = FALSE;
+    if (CommitResult.VidPnCommitted && Snapshot->ExtraCount != 0 && !PathHeldOff &&
+        CandidateObject->NumPaths == Snapshot->ExtraCount + 1)
+    {
+        DXGK_HOTPLUG_OUTPUT_ORDER Order;
+        ULONG Extra;
+
+        Order.Count = Snapshot->ExtraCount + 1;
+        ASSERT(Order.Count <= RTL_NUMBER_OF(Order.Target));
+        Order.Target[0] = Snapshot->ChildUid;
+        for (Extra = 0; Extra < Snapshot->ExtraCount; Extra++)
+            Order.Target[1 + Extra] = Snapshot->Extra[Extra].ChildUid;
+        DxgkHotPlugWorkCoreRememberOutputOrder(Adapter->OutputOrders, &Order);
     }
     DxgkVidPnPublishVsyncTargetMap(Adapter, CommitResult.VidPnCommitted ? Candidate : NULL);
     if (Snapshot->Connected && Snapshot->EdidValid && MatchingChild != NULL)
@@ -4083,7 +4333,8 @@ DxgkpVidPnRebuildForHotPlugGeneration(
                              MonitorArrived,
                              CommitResult.CommittedWidth != 0 && CommitResult.CommittedHeight != 0,
                              PathsChanged,
-                             CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight);
+                             CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight) ||
+                         MonitorDeparted || DxgkHotPlugWorkCoreAnnouncesHeldOffMonitor(MonitorArrived, PathHeldOff);
     if (CommitResult.CommittedWidth != OldCommittedWidth || CommitResult.CommittedHeight != OldCommittedHeight ||
         (!Snapshot->Connected && !CommitResult.HeadlessDesktop))
         DxgkpDestroySharedPrimaryLocked(Adapter);
@@ -4137,7 +4388,7 @@ DxgkVidPnRebuildForHotPlug(
     if (Adapter == NULL)
         return STATUS_INVALID_PARAMETER;
     ExpectedGeneration = InterlockedCompareExchange64(&Adapter->HotPlugGeneration, 0, 0);
-    Status = DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ExpectedGeneration);
+    Status = DxgkpVidPnRebuildForHotPlugGeneration(Adapter, ExpectedGeneration, NULL);
     if (Status == STATUS_RETRY)
         Status = DxgkVidPnQueueHotPlugRebuild(Adapter);
     return Status;
@@ -7841,7 +8092,8 @@ DxgkpEnsureSourcePrimaryLocked(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
     _In_ ULONG Width,
-    _In_ ULONG Height)
+    _In_ ULONG Height,
+    _In_ D3DDDIFORMAT Format)
 {
     DXGKARG_GETSTANDARDALLOCATIONDRIVERDATA QueryArgs;
     D3DKMDT_SHAREDPRIMARYSURFACEDATA SurfaceData;
@@ -7858,7 +8110,8 @@ DxgkpEnsureSourcePrimaryLocked(
     ASSERT(Width != 0);
     ASSERT(Height != 0);
     Primary = &Adapter->SourcePrimaries[VidPnSourceId];
-    if (Primary->AllocationHandle != NULL && Primary->Width == Width && Primary->Height == Height)
+    ASSERT(Format == D3DDDIFMT_X8R8G8B8 || Format == D3DDDIFMT_A8R8G8B8);
+    if (Primary->AllocationHandle != NULL && Primary->Width == Width && Primary->Height == Height && Primary->Format == Format)
         return STATUS_SUCCESS;
     RtlZeroMemory(&NewPrimary, sizeof(NewPrimary));
     if (DXGK_CB_FULL(Adapter, DxgkDdiGetStandardAllocationDriverData) == NULL)
@@ -7867,7 +8120,7 @@ DxgkpEnsureSourcePrimaryLocked(
     RtlZeroMemory(&SurfaceData, sizeof(SurfaceData));
     SurfaceData.Width = Width;
     SurfaceData.Height = Height;
-    SurfaceData.Format = DxgkpDesktopSurfaceFormat(Adapter, VidPnSourceId);
+    SurfaceData.Format = Format;
     SurfaceData.RefreshRate.Numerator = 60;
     SurfaceData.RefreshRate.Denominator = 1;
     SurfaceData.VidPnSourceId = VidPnSourceId;
@@ -8008,7 +8261,7 @@ DxgkpSyncSourcePrimariesLocked(
                 DxgkpDestroySourcePrimaryLocked(Adapter, SourceId);
             continue;
         }
-        Status = DxgkpEnsureSourcePrimaryLocked(Adapter, SourceId, Width, Height);
+        Status = DxgkpEnsureSourcePrimaryLocked(Adapter, SourceId, Width, Height, DxgkpDesktopSurfaceFormat(Adapter, SourceId));
         if (NT_SUCCESS(Status) && !Adapter->SourcePrimaries[SourceId].ScannedOut)
             Status = DxgkpScanOutSourcePrimaryLocked(Adapter, SourceId);
         if (!NT_SUCCESS(Status))
@@ -8440,18 +8693,15 @@ DxgkpIsRefreshRateSpecified(
            Rate->Numerator >= Rate->Denominator;
 }
 
-BOOLEAN
-DxgkVidPnQueryTargetMonitorPreferredSize(
+CONST D3DKMDT_VIDEO_SIGNAL_INFO *
+DxgkVidPnQueryTargetMonitorPreferredTiming(
     _In_ PDXGKP_VIDPN VidPn,
-    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
-    _Out_ PUINT Width,
-    _Out_ PUINT Height)
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId)
 {
     PDXGKP_MONITOR_SOURCE_MODESET MonitorSet;
     ULONG TargetIndex;
     SIZE_T Index;
 
-    *Width = *Height = 0;
     ASSERT(VidPn != NULL);
     ASSERT(VidPn->Signature == DXGKP_VIDPN_SIGNATURE);
     TargetIndex = DxgkVidPnTargetIndexFromId(VidPn, TargetId);
@@ -8460,16 +8710,29 @@ DxgkVidPnQueryTargetMonitorPreferredSize(
     {
         CONST D3DKMDT_MONITOR_SOURCE_MODE *Mode = &MonitorSet->Modes[Index];
 
-        if (Mode->Preference != D3DKMDT_MP_PREFERRED ||
-            Mode->Origin != D3DKMDT_MCO_MONITORDESCRIPTOR ||
-            Mode->VideoSignalInfo.ActiveSize.cx == 0 ||
-            Mode->VideoSignalInfo.ActiveSize.cy == 0)
-            continue;
-        *Width = Mode->VideoSignalInfo.ActiveSize.cx;
-        *Height = Mode->VideoSignalInfo.ActiveSize.cy;
-        return TRUE;
+        if (Mode->Preference == D3DKMDT_MP_PREFERRED &&
+            Mode->Origin == D3DKMDT_MCO_MONITORDESCRIPTOR &&
+            Mode->VideoSignalInfo.ActiveSize.cx != 0 &&
+            Mode->VideoSignalInfo.ActiveSize.cy != 0)
+        {
+            return &Mode->VideoSignalInfo;
+        }
     }
-    return FALSE;
+    return NULL;
+}
+
+BOOLEAN
+DxgkVidPnQueryTargetMonitorPreferredSize(
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId,
+    _Out_ PUINT Width,
+    _Out_ PUINT Height)
+{
+    CONST D3DKMDT_VIDEO_SIGNAL_INFO *Timing = DxgkVidPnQueryTargetMonitorPreferredTiming(VidPn, TargetId);
+
+    *Width = Timing != NULL ? Timing->ActiveSize.cx : 0;
+    *Height = Timing != NULL ? Timing->ActiveSize.cy : 0;
+    return Timing != NULL;
 }
 
 BOOLEAN
@@ -8705,6 +8968,21 @@ DxgkpFreeDisplayModeCache(
     }
 }
 
+/* The modes of the sources other than the desktop one */
+static VOID
+DxgkpFreeSourceModeCachesLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    ULONG Index;
+
+    ASSERT(Adapter->SharedPrimaryMutex.OwnerThread == KeGetCurrentThread());
+    for (Index = 0; Index < RTL_NUMBER_OF(Adapter->SourceModeCaches); Index++)
+    {
+        DxgkpFreeDisplayModeCache(Adapter->SourceModeCaches[Index]);
+        Adapter->SourceModeCaches[Index] = NULL;
+    }
+}
+
 VOID
 DxgkVidPnDestroyDisplayModeCache(
     _In_ PDXGKRNL_ADAPTER Adapter)
@@ -8712,7 +8990,110 @@ DxgkVidPnDestroyDisplayModeCache(
     (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
     DxgkpFreeDisplayModeCache(Adapter->DisplayModeCache);
     Adapter->DisplayModeCache = NULL;
+    DxgkpFreeSourceModeCachesLocked(Adapter);
     KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
+}
+
+VOID
+DxgkVidPnForgetDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    DxgkpFreeDisplayModeCache(Adapter->DisplayModeCache);
+    Adapter->DisplayModeCache = NULL;
+    KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
+}
+
+static NTSTATUS
+DxgkpEnsureDisplayModeCacheLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _Out_ DXGKP_DISPLAY_MODE_CACHE **OutCache);
+
+/* A source leaving the desktop loses its path, and with it the modes it lists; it keeps listing those it had */
+VOID
+DxgkVidPnKeepOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    DXGKP_DISPLAY_MODE_CACHE *Cache;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(VidPnSourceId < RTL_NUMBER_OF(Adapter->OffDesktopModeCaches));
+    (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    if (NT_SUCCESS(DxgkpEnsureDisplayModeCacheLocked(Adapter, VidPnSourceId, &Cache)))
+    {
+        ASSERT(Cache->SourceId == VidPnSourceId);
+        ASSERT(Cache != Adapter->OffDesktopModeCaches[VidPnSourceId]);
+        if (Cache == Adapter->DisplayModeCache)
+            Adapter->DisplayModeCache = NULL;
+        else
+            Adapter->SourceModeCaches[VidPnSourceId] = NULL;
+        DxgkpFreeDisplayModeCache(Adapter->OffDesktopModeCaches[VidPnSourceId]);
+        Adapter->OffDesktopModeCaches[VidPnSourceId] = Cache;
+    }
+    KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
+}
+
+VOID
+DxgkVidPnForgetOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    for (Index = 0; Index < RTL_NUMBER_OF(Adapter->OffDesktopModeCaches); Index++)
+    {
+        if (VidPnSourceId != D3DDDI_ID_ALL && Index != VidPnSourceId)
+            continue;
+        DxgkpFreeDisplayModeCache(Adapter->OffDesktopModeCaches[Index]);
+        Adapter->OffDesktopModeCaches[Index] = NULL;
+    }
+    KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
+}
+
+/* The modes kept for a source that is off the desktop, for D3DDDI_ID_ALL those of the first such source */
+static DXGKP_DISPLAY_MODE_CACHE *
+DxgkpFindOffDesktopModesLocked(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    ULONG OffDesktop = (ULONG)InterlockedCompareExchange(&Adapter->OffDesktopSourceMask, 0, 0);
+    ULONG Index;
+
+    ASSERT(Adapter->SharedPrimaryMutex.OwnerThread == KeGetCurrentThread());
+    for (Index = 0; Index < RTL_NUMBER_OF(Adapter->OffDesktopModeCaches); Index++)
+    {
+        if ((VidPnSourceId == D3DDDI_ID_ALL || Index == VidPnSourceId) && Adapter->OffDesktopModeCaches[Index] != NULL &&
+            !DxgkHotPlugWorkCoreKeepsSourcePath(Index, OffDesktop))
+        {
+            ASSERT(Adapter->OffDesktopModeCaches[Index]->SourceId == Index);
+            return Adapter->OffDesktopModeCaches[Index];
+        }
+    }
+    return NULL;
+}
+
+BOOLEAN
+DxgkVidPnListsOffDesktopModes(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId)
+{
+    BOOLEAN Lists;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(VidPnSourceId != D3DDDI_ID_ALL);
+    (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
+    Lists = DxgkpFindOffDesktopModesLocked(Adapter, VidPnSourceId) != NULL;
+    KeReleaseMutex(&Adapter->SharedPrimaryMutex, FALSE);
+    return Lists;
 }
 
 static VOID
@@ -8840,32 +9221,64 @@ DxgkpResetCloneTargetModeSets(
     }
 }
 
+/* The path a list of modes is made for comes first, as the desktop path does in every other VidPN */
+static VOID
+DxgkpMovePathFirst(
+    _Inout_ PDXGKP_VIDPN VidPn,
+    _In_ SIZE_T PathIndex)
+{
+    D3DKMDT_VIDPN_PRESENT_PATH First;
+
+    ASSERT(PathIndex < VidPn->NumPaths);
+    if (PathIndex == 0)
+        return;
+    First = VidPn->Paths[0];
+    VidPn->Paths[0] = VidPn->Paths[PathIndex];
+    VidPn->Paths[PathIndex] = First;
+}
+
 /* SharedPrimaryMutex keeps the published mode indices stable across a normal
  * switch. A monitor change invalidates them rather than reusing an old index
  * for a different resolution. Enumeration never mutates the live VidPN. */
 static NTSTATUS
 DxgkpEnsureDisplayModeCacheLocked(
-    _In_ PDXGKRNL_ADAPTER Adapter)
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _Out_ DXGKP_DISPLAY_MODE_CACHE **OutCache)
 {
-    DXGKP_DISPLAY_MODE_CACHE *Cache = NULL;
+    DXGKP_DISPLAY_MODE_CACHE *Cache = NULL, **Slot = &Adapter->DisplayModeCache;
     PDXGKP_VIDPN Current = NULL, Candidate = NULL;
     PDXGKP_VIDPN_SOURCE_MODESET Sources;
     PDXGKP_VIDPN_TARGET_MODESET Targets;
     D3DKMDT_VIDPN_SOURCE_MODE *SourceModes = NULL;
 
     ASSERT(Adapter != NULL);
+    ASSERT(Adapter->SharedPrimaryMutex.OwnerThread == KeGetCurrentThread());
 
     CONST D3DKMDT_VIDPN_SOURCE_MODE *PinnedSource = NULL;
     CONST D3DKMDT_VIDPN_TARGET_MODE *PinnedTarget = NULL;
     LONG64 Generation = InterlockedCompareExchange64(&Adapter->HotPlugGeneration, 0, 0);
     ULONG SourceId, TargetIndex;
     D3DKMDT_VIDPN_PRESENT_PATH_ROTATION_SUPPORT RotationSupport;
-    SIZE_T SourceCount, SourceIndex, TargetModeIndex, EntryIndex;
+    SIZE_T SourceCount, SourceIndex, TargetModeIndex, EntryIndex, PathIndex = 0;
     BOOLEAN Transaction = FALSE;
     NTSTATUS Status;
 
-    if (Adapter->DisplayModeCache != NULL && Adapter->DisplayModeCache->HotPlugGeneration == Generation)
+    *OutCache = NULL;
+    if (VidPnSourceId != D3DDDI_ID_ALL && VidPnSourceId >= RTL_NUMBER_OF(Adapter->SourceModeCaches))
+        return STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE;
+    if (Adapter->DisplayModeCache != NULL && Adapter->DisplayModeCache->HotPlugGeneration == Generation &&
+        (VidPnSourceId == D3DDDI_ID_ALL || Adapter->DisplayModeCache->SourceId == VidPnSourceId))
+    {
+        *OutCache = Adapter->DisplayModeCache;
         return STATUS_SUCCESS;
+    }
+    if (VidPnSourceId != D3DDDI_ID_ALL && Adapter->SourceModeCaches[VidPnSourceId] != NULL &&
+        Adapter->SourceModeCaches[VidPnSourceId]->HotPlugGeneration == Generation)
+    {
+        *OutCache = Adapter->SourceModeCaches[VidPnSourceId];
+        return STATUS_SUCCESS;
+    }
     if (!DxgkBeginKmdTransaction(Adapter))
         return STATUS_DELETE_PENDING;
     Transaction = TRUE;
@@ -8878,6 +9291,11 @@ DxgkpEnsureDisplayModeCacheLocked(
     {
         D3DKMDT_VIDEO_SIGNAL_INFO Timing;
 
+        if (VidPnSourceId != D3DDDI_ID_ALL && VidPnSourceId != 0)
+        {
+            Status = STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE;
+            goto Cleanup;
+        }
         Sources = Current->SourceModeSets[0];
         if (Sources != NULL)
         {
@@ -8911,8 +9329,15 @@ DxgkpEnsureDisplayModeCacheLocked(
         Status = STATUS_GRAPHICS_INVALID_VIDPN_TOPOLOGY;
         goto Cleanup;
     }
-    SourceId = Current->Paths[0].VidPnSourceId;
-    TargetIndex = DxgkVidPnTargetIndexFromId(Current, Current->Paths[0].VidPnTargetId);
+    while (VidPnSourceId != D3DDDI_ID_ALL && PathIndex < Current->NumPaths && Current->Paths[PathIndex].VidPnSourceId != VidPnSourceId)
+        PathIndex++;
+    if (PathIndex == Current->NumPaths)
+    {
+        Status = STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE;
+        goto Cleanup;
+    }
+    SourceId = Current->Paths[PathIndex].VidPnSourceId;
+    TargetIndex = DxgkVidPnTargetIndexFromId(Current, Current->Paths[PathIndex].VidPnTargetId);
     if (SourceId >= DXGKP_MAX_SOURCES || TargetIndex == MAXULONG ||
         Current->SourceModeSets[SourceId] == NULL || Current->TargetModeSets[TargetIndex] == NULL)
     {
@@ -8927,7 +9352,9 @@ DxgkpEnsureDisplayModeCacheLocked(
     }
     Cache->HotPlugGeneration = Generation;
     Cache->SourceId = SourceId;
-    Cache->TargetId = Current->Paths[0].VidPnTargetId;
+    Cache->TargetId = Current->Paths[PathIndex].VidPnTargetId;
+    if (PathIndex != 0)
+        Slot = &Adapter->SourceModeCaches[SourceId];
     Sources = Current->SourceModeSets[SourceId];
     Targets = Current->TargetModeSets[TargetIndex];
     for (SourceIndex = 0; SourceIndex < Sources->NumModes; ++SourceIndex)
@@ -8945,7 +9372,7 @@ DxgkpEnsureDisplayModeCacheLocked(
     if (PinnedSource != NULL && PinnedTarget != NULL)
     {
         Status = DxgkpAppendDisplayMode(Cache, PinnedSource, &PinnedTarget->VideoSignalInfo,
-                                        Current->Paths[0].ContentTransformation.Rotation == D3DKMDT_VPPR_ROTATE180 ?
+                                        Current->Paths[PathIndex].ContentTransformation.Rotation == D3DKMDT_VPPR_ROTATE180 ?
                                             D3DKMDT_VPPR_ROTATE180 : D3DKMDT_VPPR_IDENTITY);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
@@ -8959,6 +9386,7 @@ DxgkpEnsureDisplayModeCacheLocked(
         Status = DxgkVidPnClone((D3DKMDT_HVIDPN)Current, (D3DKMDT_HVIDPN *)&Candidate);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
+        DxgkpMovePathFirst(Candidate, PathIndex);
         Sources = Candidate->SourceModeSets[SourceId];
         Targets = Candidate->TargetModeSets[TargetIndex];
         Sources->NumModes = Targets->NumModes = 0;
@@ -8971,6 +9399,14 @@ DxgkpEnsureDisplayModeCacheLocked(
         Status = DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
+        /* A driver may list nothing for several outputs at once; the output then lists its modes as the only path */
+        if (Candidate->NumPaths > 1 && Candidate->SourceModeSets[SourceId]->NumModes == 0)
+        {
+            Candidate->NumPaths = 1;
+            Status = DxgkpEnumerateDisplayModeCandidate(Adapter, Candidate, FALSE);
+            if (!NT_SUCCESS(Status))
+                goto Cleanup;
+        }
         RotationSupport = Candidate->Paths[0].ContentTransformation.RotationSupport;
         for (EntryIndex = 0; EntryIndex < Cache->Count; ++EntryIndex)
             Cache->Entries[EntryIndex].Rotate180 = RotationSupport.Rotate180 != 0;
@@ -9028,6 +9464,7 @@ DxgkpEnsureDisplayModeCacheLocked(
         Status = DxgkVidPnClone((D3DKMDT_HVIDPN)Current, (D3DKMDT_HVIDPN *)&Candidate);
         if (!NT_SUCCESS(Status))
             goto Cleanup;
+        DxgkpMovePathFirst(Candidate, PathIndex);
         Candidate->Paths[0].ContentTransformation.Rotation = D3DKMDT_VPPR_UNPINNED;
         RtlZeroMemory(&Candidate->Paths[0].ContentTransformation.RotationSupport,
                       sizeof(Candidate->Paths[0].ContentTransformation.RotationSupport));
@@ -9064,8 +9501,10 @@ PublishCache:
     if (Adapter->DisplayModeGeneration == 0)
         Adapter->DisplayModeGeneration = 1;
     Cache->Generation = Adapter->DisplayModeGeneration;
-    DxgkpFreeDisplayModeCache(Adapter->DisplayModeCache);
-    Adapter->DisplayModeCache = Cache;
+    ASSERT(VidPnSourceId == D3DDDI_ID_ALL || Cache->SourceId == VidPnSourceId);
+    DxgkpFreeDisplayModeCache(*Slot);
+    *Slot = Cache;
+    *OutCache = Cache;
     Cache = NULL;
     Status = STATUS_SUCCESS;
 
@@ -9160,7 +9599,7 @@ DxgkVidPnQueryVideoModes(
     _Out_ PULONG Count,
     _In_ BOOLEAN CurrentOnly)
 {
-    DXGKP_DISPLAY_MODE_CACHE *Cache;
+    DXGKP_DISPLAY_MODE_CACHE *Cache, *OffCache;
     D3DKMT_CURRENTDISPLAYMODE Current;
     ULONG Index, Required = 0, Output = 0, Alias;
     NTSTATUS Status;
@@ -9170,15 +9609,24 @@ DxgkVidPnQueryVideoModes(
         return STATUS_INVALID_PARAMETER;
     *Count = 0;
     (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
-    Status = DxgkpEnsureDisplayModeCacheLocked(Adapter);
-    if (!NT_SUCCESS(Status))
-        goto Cleanup;
-    Cache = Adapter->DisplayModeCache;
-    if (VidPnSourceId != D3DDDI_ID_ALL && Cache->SourceId != VidPnSourceId)
+    OffCache = !CurrentOnly ? DxgkpFindOffDesktopModesLocked(Adapter, VidPnSourceId) : NULL;
+    if (DxgkHotPlugWorkCoreListsKeptModes(OffCache != NULL, OffCache != NULL && OffCache->SourceId == VidPnSourceId, FALSE, FALSE, FALSE))
     {
-        Status = STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE;
-        goto Cleanup;
+        Cache = OffCache;
+        Status = STATUS_SUCCESS;
     }
+    else
+    {
+        Status = DxgkpEnsureDisplayModeCacheLocked(Adapter, VidPnSourceId, &Cache);
+        if (DxgkHotPlugWorkCoreListsKeptModes(OffCache != NULL, FALSE, VidPnSourceId == D3DDDI_ID_ALL, NT_SUCCESS(Status),
+                                              NT_SUCCESS(Status) && Cache->TargetId != D3DDDI_ID_UNINITIALIZED))
+            Cache = OffCache;
+        else if (!NT_SUCCESS(Status))
+            goto Cleanup;
+        Status = STATUS_SUCCESS;
+    }
+    ASSERT(Cache != NULL);
+    ASSERT(VidPnSourceId == D3DDDI_ID_ALL || Cache->SourceId == VidPnSourceId);
     if (CurrentOnly)
     {
         RtlZeroMemory(&Current, sizeof(Current));
@@ -9217,7 +9665,7 @@ DxgkVidPnQueryVideoModes(
         {
             DxgkpVideoModeFromDisplayMode(&Modes[Output], &Cache->Entries[Index],
                                           (Cache->Generation << DXGKP_DISPLAY_MODE_INDEX_BITS) | Index);
-            if (CurrentOnly && Adapter->ShadowFb != NULL && !Adapter->ShadowFbPoolOwned &&
+            if (CurrentOnly && Cache == Adapter->DisplayModeCache && Adapter->ShadowFb != NULL && !Adapter->ShadowFbPoolOwned &&
                 Adapter->SharedShadowWidth == Modes[Output].VisScreenWidth &&
                 Adapter->SharedShadowHeight == Modes[Output].VisScreenHeight &&
                 Adapter->ShadowFbPitch >= Modes[Output].ScreenStride)
@@ -9268,10 +9716,11 @@ DxgkGetDisplayModeList(
 
     (VOID)KeWaitForSingleObject(&Adapter->SharedPrimaryMutex, Executive, KernelMode, FALSE, NULL);
     Locked = TRUE;
-    Status = DxgkpEnsureDisplayModeCacheLocked(Adapter);
+    Status = DxgkpEnsureDisplayModeCacheLocked(Adapter, pGetDisplayModeList->VidPnSourceId, &Cache);
+    if (Status == STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE)
+        Status = STATUS_INVALID_PARAMETER;
     if (!NT_SUCCESS(Status))
         goto Cleanup;
-    Cache = Adapter->DisplayModeCache;
     RtlZeroMemory(&Current, sizeof(Current));
     Current.VidPnSourceId = Cache->SourceId;
     if (!NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current)))
@@ -9283,17 +9732,6 @@ DxgkGetDisplayModeList(
     {
         if (Cache->Entries[i].Mode.DisplayOrientation == Orientation)
             NumModes++;
-    }
-    if (pGetDisplayModeList->VidPnSourceId != Cache->SourceId)
-    {
-        /* The legacy display device switches its primary path only. Other
-         * active sources can still report their exact committed mode. */
-        RtlZeroMemory(&Current, sizeof(Current));
-        Current.VidPnSourceId = pGetDisplayModeList->VidPnSourceId;
-        Status = DxgkVidPnQueryCurrentDisplayMode(Adapter, &Current);
-        if (!NT_SUCCESS(Status))
-            goto Cleanup;
-        NumModes = 1;
     }
 
     /* Pass 1: caller wants the mode count only. */
@@ -9312,21 +9750,14 @@ DxgkGetDisplayModeList(
 
     _SEH2_TRY
     {
-        if (pGetDisplayModeList->VidPnSourceId != Cache->SourceId)
-        {
-            pGetDisplayModeList->pModeList[0] = Current.DisplayMode;
-        }
-        else
-        {
-            UINT Output = 0;
+        UINT Output = 0;
 
-            for (i = 0; i < Cache->Count; i++)
-            {
-                if (Cache->Entries[i].Mode.DisplayOrientation == Orientation)
-                    pGetDisplayModeList->pModeList[Output++] = Cache->Entries[i].Mode;
-            }
-            ASSERT(Output == NumModes);
+        for (i = 0; i < Cache->Count; i++)
+        {
+            if (Cache->Entries[i].Mode.DisplayOrientation == Orientation)
+                pGetDisplayModeList->pModeList[Output++] = Cache->Entries[i].Mode;
         }
+        ASSERT(Output == NumModes);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -9344,6 +9775,43 @@ Cleanup:
     return Status;
 }
 
+static CONST D3DKMDT_VIDEO_SIGNAL_INFO *
+DxgkpFindPinnedTiming(
+    _In_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_TARGET_ID TargetId)
+{
+    ULONG TargetIndex = DxgkVidPnTargetIndexFromId(VidPn, TargetId);
+    PDXGKP_VIDPN_TARGET_MODESET Targets = TargetIndex != MAXULONG ? VidPn->TargetModeSets[TargetIndex] : NULL;
+    SIZE_T Index;
+
+    for (Index = 0; Targets != NULL && Index < Targets->NumModes; ++Index)
+    {
+        if (Targets->Modes[Index].Id == Targets->PinnedModeId)
+            return &Targets->Modes[Index].VideoSignalInfo;
+    }
+    return NULL;
+}
+
+/* A commit enumerates every timing again; the outputs of the sources that do not change their mode keep theirs */
+static VOID
+DxgkpKeepPinnedTimings(
+    _Inout_ PDXGKP_VIDPN VidPn,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID ChangedSourceId)
+{
+    CONST D3DKMDT_VIDEO_SIGNAL_INFO *Timing;
+    SIZE_T Index;
+
+    ASSERT(VidPn->NumPaths <= DXGKP_MAX_PATHS);
+    for (Index = 0; Index < VidPn->NumPaths; Index++)
+    {
+        Timing = VidPn->Paths[Index].VidPnSourceId != ChangedSourceId ?
+                     DxgkpFindPinnedTiming(VidPn, VidPn->Paths[Index].VidPnTargetId) : NULL;
+        VidPn->KeepsMode[Index] = Timing != NULL;
+        if (Timing != NULL)
+            VidPn->KeptTiming[Index] = *Timing;
+    }
+}
+
 NTSTATUS
 DxgkVidPnSetVideoMode(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -9352,16 +9820,17 @@ DxgkVidPnSetVideoMode(
 {
     DXGKP_DISPLAY_MODE_CACHE *Cache;
     CONST DXGKP_DISPLAY_MODE_ENTRY *Entry;
+    CONST D3DKMDT_VIDEO_SIGNAL_INFO *Timing;
     PDXGKP_VIDPN Current = NULL, Candidate = NULL, Rollback = NULL, Detached = NULL;
     PDXGKP_VIDPN_SOURCE_MODESET Sources;
     PDXGKP_VIDPN_TARGET_MODESET Targets;
     D3DKMDT_VIDEO_SIGNAL_INFO OldTarget;
     D3DKMT_CURRENTDISPLAYMODE CurrentMode;
     DXGKP_DISPLAY_COMMIT_RESULT Result, RollbackResult;
-    ULONG Index, TargetIndex, OldWidth, OldHeight;
-    SIZE_T TargetModeIndex;
+    ULONG Index, TargetIndex, OldWidth, OldHeight, NewWidth, NewHeight;
+    SIZE_T PathIndex;
     BOOLEAN Transaction = FALSE, Mutation = FALSE, RecoveryRequired = FALSE;
-    BOOLEAN HaveOldTarget = FALSE, SwitchPrimary = FALSE, RotationOnly = FALSE;
+    BOOLEAN DesktopSource, SwitchPrimary = FALSE, RotationOnly = FALSE;
     DXGKP_SHARED_PRIMARY_SLOT ParkedPrimary;
     KIRQL OldIrql;
     NTSTATUS Status, RollbackStatus;
@@ -9378,15 +9847,10 @@ DxgkVidPnSetVideoMode(
                      STATUS_SUCCESS : DxgkpDisplayCommitVidPnWhileSharedPrimaryLocked(Adapter);
         goto Cleanup;
     }
-    Status = DxgkpEnsureDisplayModeCacheLocked(Adapter);
+    Status = DxgkpEnsureDisplayModeCacheLocked(Adapter, VidPnSourceId, &Cache);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
-    Cache = Adapter->DisplayModeCache;
-    if (VidPnSourceId != D3DDDI_ID_ALL && Cache->SourceId != VidPnSourceId)
-    {
-        Status = STATUS_GRAPHICS_INVALID_VIDEO_PRESENT_SOURCE;
-        goto Cleanup;
-    }
+    DesktopSource = Cache == Adapter->DisplayModeCache;
     Index = ModeIndex & DXGKP_DISPLAY_MODE_INDEX_MASK;
     if ((ModeIndex >> DXGKP_DISPLAY_MODE_INDEX_BITS) != Cache->Generation || Index >= Cache->Count)
     {
@@ -9426,32 +9890,30 @@ DxgkVidPnSetVideoMode(
     OldWidth = Adapter->CommittedWidth;
     OldHeight = Adapter->CommittedHeight;
     KeReleaseMutex(&Adapter->VidPnMutex, FALSE);
-    /* The mode is the desktop source's (Paths[0]); outputs cloned from it
-     * are given timings for the new source mode by the commit. */
-    if (Current == NULL || Current->NumPaths == 0 ||
-        Current->Paths[0].VidPnSourceId != Cache->SourceId || Current->Paths[0].VidPnTargetId != Cache->TargetId)
+    /* Outputs cloned from the source are given timings for its new mode by
+     * the commit; every other source keeps its mode. */
+    for (PathIndex = 0; Current != NULL && PathIndex < Current->NumPaths; PathIndex++)
+    {
+        if (Current->Paths[PathIndex].VidPnSourceId == Cache->SourceId)
+            break;
+    }
+    if (Current == NULL || PathIndex == Current->NumPaths ||
+        Current->Paths[PathIndex].VidPnTargetId != Cache->TargetId || (PathIndex == 0) != DesktopSource)
     {
         Status = STATUS_RETRY;
         goto Cleanup;
     }
-    TargetIndex = DxgkVidPnTargetIndexFromId(Current, Cache->TargetId);
-    if (TargetIndex != MAXULONG && (Targets = Current->TargetModeSets[TargetIndex]) != NULL)
-    {
-        for (TargetModeIndex = 0; TargetModeIndex < Targets->NumModes; ++TargetModeIndex)
-        {
-            if (Targets->Modes[TargetModeIndex].Id == Targets->PinnedModeId)
-            {
-                OldTarget = Targets->Modes[TargetModeIndex].VideoSignalInfo;
-                HaveOldTarget = TRUE;
-                break;
-            }
-        }
-    }
-    if (!HaveOldTarget)
+    Timing = DxgkpFindPinnedTiming(Current, Current->Paths[0].VidPnTargetId);
+    if (Timing == NULL)
     {
         Status = STATUS_INVALID_DEVICE_STATE;
         goto Cleanup;
     }
+    OldTarget = *Timing;
+    TargetIndex = DxgkVidPnTargetIndexFromId(Current, Cache->TargetId);
+    ASSERT(TargetIndex != MAXULONG);
+    NewWidth = DesktopSource ? Entry->Mode.Width : OldWidth;
+    NewHeight = DesktopSource ? Entry->Mode.Height : OldHeight;
     Status = DxgkVidPnClone((D3DKMDT_HVIDPN)Current, (D3DKMDT_HVIDPN *)&Candidate);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
@@ -9460,7 +9922,11 @@ DxgkVidPnSetVideoMode(
     Status = DxgkVidPnClone((D3DKMDT_HVIDPN)Current, (D3DKMDT_HVIDPN *)&Rollback);
     if (!NT_SUCCESS(Status))
         goto Cleanup;
-    Candidate->Paths[0].ContentTransformation.Rotation = Entry->Rotation;
+    DxgkpKeepPinnedTimings(Rollback, D3DDDI_ID_ALL);
+    DxgkpKeepPinnedTimings(Candidate, Cache->SourceId);
+    Candidate->KeptTiming[PathIndex] = Entry->Target;
+    Candidate->KeepsMode[PathIndex] = TRUE;
+    Candidate->Paths[PathIndex].ContentTransformation.Rotation = Entry->Rotation;
     Sources = Candidate->SourceModeSets[Cache->SourceId];
     Sources->Modes[0] = Entry->Source;
     Sources->NumModes = 1;
@@ -9476,7 +9942,7 @@ DxgkVidPnSetVideoMode(
         Status = STATUS_RETRY;
         goto Cleanup;
     }
-    SwitchPrimary = (Entry->Mode.Width != OldWidth || Entry->Mode.Height != OldHeight) &&
+    SwitchPrimary = DesktopSource && (Entry->Mode.Width != OldWidth || Entry->Mode.Height != OldHeight) &&
                     DxgkpDisplayCommitSwitchesPrimary(Adapter);
     if (SwitchPrimary)
     {
@@ -9488,9 +9954,19 @@ DxgkVidPnSetVideoMode(
             goto Cleanup;
         }
     }
-    Status = DxgkpDisplayCommitVidPnCandidateWithTarget(Adapter, (D3DKMDT_HVIDPN)Candidate, &Entry->Target, &Result);
-    if (NT_SUCCESS(Status) && (!Result.VidPnCommitted || Result.CommittedWidth != Entry->Mode.Width || Result.CommittedHeight != Entry->Mode.Height))
+    Status = DxgkpDisplayCommitVidPnCandidateWithTarget(Adapter, (D3DKMDT_HVIDPN)Candidate,
+                                                         DesktopSource ? &Entry->Target : &OldTarget, &Result);
+    if (NT_SUCCESS(Status) && (!Result.VidPnCommitted || Result.CommittedWidth != NewWidth || Result.CommittedHeight != NewHeight))
         Status = STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
+    if (NT_SUCCESS(Status) && !DesktopSource)
+    {
+        Timing = DxgkpFindPinnedTiming(Candidate, Cache->TargetId);
+        if (Timing == NULL || !DxgkpSignalInfoEqual(Timing, &Entry->Target))
+            Status = STATUS_GRAPHICS_VIDPN_MODALITY_NOT_SUPPORTED;
+        else if (DxgkpSourceUsesSourcePrimary(Adapter, Cache->SourceId))
+            Status = DxgkpEnsureSourcePrimaryLocked(Adapter, Cache->SourceId, Entry->Mode.Width, Entry->Mode.Height,
+                                                    DxgkVidPnCoreDesktopSurfaceFormat(Entry->Mode.Format));
+    }
     if (NT_SUCCESS(Status) && SwitchPrimary)
         Status = DxgkPresentApplyPendingModeChange(Adapter, Cache->SourceId);
     if (NT_SUCCESS(Status))
@@ -9539,6 +10015,13 @@ DxgkVidPnSetVideoMode(
             RecoveryRequired = TRUE;
             DXGKRNL_ERR("DxgkVidPnSetVideoMode: commit 0x%08lX, rollback 0x%08lX; failing adapter closed\n", Status, RollbackStatus);
         }
+        if (!DesktopSource && !RecoveryRequired && DxgkpSourceUsesSourcePrimary(Adapter, Cache->SourceId) &&
+            DxgkpVidPnPinnedSourceSize(Adapter, Cache->SourceId, &NewWidth, &NewHeight) &&
+            NT_SUCCESS(DxgkpEnsureSourcePrimaryLocked(Adapter, Cache->SourceId, NewWidth, NewHeight,
+                                                      DxgkpDesktopSurfaceFormat(Adapter, Cache->SourceId))))
+        {
+            (VOID)DxgkpScanOutSourcePrimaryLocked(Adapter, Cache->SourceId);
+        }
         if (SwitchPrimary)
         {
             (VOID)DxgkpWaitForVerticalBlank(Adapter, NULL, Cache->SourceId, 0, NULL);
@@ -9550,17 +10033,31 @@ DxgkVidPnSetVideoMode(
     {
         DxgkpDestroyParkedSharedPrimaryLocked(Adapter, &ParkedPrimary, TRUE);
     }
+    /* What the other sources list depends on the mode of this one */
+    if (DesktopSource)
+    {
+        DxgkpFreeSourceModeCachesLocked(Adapter);
+    }
+    else
+    {
+        Adapter->SourceModeCaches[Cache->SourceId] = NULL;
+        DxgkpFreeSourceModeCachesLocked(Adapter);
+        Adapter->SourceModeCaches[Cache->SourceId] = Cache;
+        DxgkpFreeDisplayModeCache(Adapter->DisplayModeCache);
+        Adapter->DisplayModeCache = NULL;
+    }
     if (Adapter->SharedPrimaryWidth != Result.CommittedWidth || Adapter->SharedPrimaryHeight != Result.CommittedHeight)
         DxgkpDestroySharedPrimaryLocked(Adapter);
-    DxgkpDisplayPublishInitialMode(Adapter, TRUE);
+    if (DesktopSource)
+        DxgkpDisplayPublishInitialMode(Adapter, TRUE);
     DxgkpSyncSourcePrimariesLocked(Adapter);
-    for (TargetModeIndex = 0;
-         TargetModeIndex < Current->NumPaths &&
-         TargetModeIndex < ((PDXGKP_VIDPN)Adapter->VidPn)->NumPaths;
-         TargetModeIndex++)
+    for (PathIndex = 0;
+         PathIndex < Current->NumPaths &&
+         PathIndex < ((PDXGKP_VIDPN)Adapter->VidPn)->NumPaths;
+         PathIndex++)
     {
-        DxgkpNotifyActivePathChanged(Adapter, &Current->Paths[TargetModeIndex],
-                                     &((PDXGKP_VIDPN)Adapter->VidPn)->Paths[TargetModeIndex]);
+        DxgkpNotifyActivePathChanged(Adapter, &Current->Paths[PathIndex],
+                                     &((PDXGKP_VIDPN)Adapter->VidPn)->Paths[PathIndex]);
     }
 
 Cleanup:

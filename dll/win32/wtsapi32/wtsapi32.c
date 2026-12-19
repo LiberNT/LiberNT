@@ -16,14 +16,14 @@
  */
 
 #include "ntstatus.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WIN32_NO_STATUS
 #endif
 #include <stdarg.h>
 #include <stdlib.h>
 #include "windef.h"
 #include "winbase.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/winternl.h"
 #else
 #include "winternl.h"
@@ -32,7 +32,7 @@
 #include "lmcons.h"
 #include "wtsapi32.h"
 #include <libernt/wtssession.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winreg.h"
 #include "winsvc.h"
 #include <aclapi.h>
@@ -85,7 +85,7 @@ BOOL WINAPI WTSConnectSessionA(ULONG LogonId, ULONG TargetLogonId, PSTR pPasswor
 /************************************************************
  *                WTSConnectSessionW  (WTSAPI32.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Only a pipe made by SYSTEM in session 0 gets a password or a session query */
 static BOOL wts_server_is_system(HANDLE pipe)
 {
@@ -304,7 +304,7 @@ BOOL WINAPI WTSEnumerateProcessesExW(HANDLE server, DWORD *level, DWORD session_
                 TOKEN_USER *user = (TOKEN_USER *)buffer;
                 DWORD size;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (GetTokenInformation(token, TokenUser, buffer, sizeof(buffer), &size))
                 {
                     info[count].pUserSid = p;
@@ -352,7 +352,7 @@ BOOL WINAPI WTSEnumerateProcessesExA(HANDLE server, DWORD *level, DWORD session_
 BOOL WINAPI WTSEnumerateProcessesA(HANDLE hServer, DWORD Reserved, DWORD Version,
     PWTS_PROCESS_INFOA* ppProcessInfo, DWORD* pCount)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WTS_PROCESS_INFOW *infoW = NULL;
     WTS_PROCESS_INFOA *info;
     DWORD count = 0, size, i;
@@ -536,7 +536,7 @@ BOOL WINAPI WTSEnumerateSessionsA(HANDLE server, DWORD reserved, DWORD version,
             ERR("WideCharToMultiByte failed.\n");
             WTSFreeMemory(*session_info);
             WTSFreeMemory(infoW);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             *session_info = NULL;
             *count = 0;
             return FALSE;
@@ -552,7 +552,7 @@ BOOL WINAPI WTSEnumerateSessionsA(HANDLE server, DWORD reserved, DWORD version,
 /************************************************************
  *                WTSEnumerateEnumerateSessionsW  (WTSAPI32.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR wts_console_name[] = L"Console";
 static const WCHAR wts_services_name[] = L"Services";
 
@@ -928,7 +928,7 @@ BOOL WINAPI WTSQuerySessionInformationA(HANDLE server, DWORD session_id, WTS_INF
     }
 
     if (class == WTSClientProtocolType || class == WTSConnectState
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         || class == WTSSessionId || class == WTSIsRemoteSession
 #endif
         )
@@ -1009,7 +1009,7 @@ BOOL WINAPI WTSQuerySessionInformationA(HANDLE server, DWORD session_id, WTS_INF
 /************************************************************
  *                WTSQuerySessionInformationW  (WTSAPI32.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL wts_return_data(WCHAR **buffer, DWORD *count, const void *data, DWORD size)
 {
     void *copy;
