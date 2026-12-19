@@ -62,7 +62,13 @@ static const struct uia_prop_info default_uia_properties[] = {
     { &IsExpandCollapsePatternAvailable_Property_GUID,   UIA_IsExpandCollapsePatternAvailablePropertyId, },
     { &CenterPoint_Property_GUID,                        UIA_CenterPointPropertyId, },
     { &IsTableItemPatternAvailable_Property_GUID,        UIA_IsTableItemPatternAvailablePropertyId, },
+#ifdef __LIBERNT__
+    { &Scroll_HorizontalScrollPercent_Property_GUID,     UIA_ScrollHorizontalScrollPercentPropertyId,
+      PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Double,
+      UIA_ScrollPatternId, },
+#else
     { &Scroll_HorizontalScrollPercent_Property_GUID,     UIA_ScrollHorizontalScrollPercentPropertyId, },
+#endif
     { &AccessKey_Property_GUID,                          UIA_AccessKeyPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_String, },
     { &RangeValue_Maximum_Property_GUID,                 UIA_RangeValueMaximumPropertyId, },
@@ -82,7 +88,13 @@ static const struct uia_prop_info default_uia_properties[] = {
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_ElementArray, },
     { &ItemStatus_Property_GUID,                         UIA_ItemStatusPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_String, },
+#ifdef __LIBERNT__
+    { &Scroll_VerticalViewSize_Property_GUID,            UIA_ScrollVerticalViewSizePropertyId,
+      PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Double,
+      UIA_ScrollPatternId, },
+#else
     { &Scroll_VerticalViewSize_Property_GUID,            UIA_ScrollVerticalViewSizePropertyId, },
+#endif
     { &Selection_IsSelectionRequired_Property_GUID,      UIA_SelectionIsSelectionRequiredPropertyId, },
     { &IsGridItemPatternAvailable_Property_GUID,         UIA_IsGridItemPatternAvailablePropertyId, },
     { &Window_CanMinimize_Property_GUID,                 UIA_WindowCanMinimizePropertyId, },
@@ -121,7 +133,13 @@ static const struct uia_prop_info default_uia_properties[] = {
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_Int, },
     { &LegacyIAccessible_Name_Property_GUID,             UIA_LegacyIAccessibleNamePropertyId, },
     { &Window_CanMaximize_Property_GUID,                 UIA_WindowCanMaximizePropertyId, },
+#ifdef __LIBERNT__
+    { &Scroll_HorizontallyScrollable_Property_GUID,      UIA_ScrollHorizontallyScrollablePropertyId,
+      PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Bool,
+      UIA_ScrollPatternId, },
+#else
     { &Scroll_HorizontallyScrollable_Property_GUID,      UIA_ScrollHorizontallyScrollablePropertyId, },
+#endif
     { &ExpandCollapse_ExpandCollapseState_Property_GUID, UIA_ExpandCollapseExpandCollapseStatePropertyId, },
     { &Transform_CanRotate_Property_GUID,                UIA_TransformCanRotatePropertyId, },
     { &IsRangeValuePatternAvailable_Property_GUID,       UIA_IsRangeValuePatternAvailablePropertyId, },
@@ -157,14 +175,26 @@ static const struct uia_prop_info default_uia_properties[] = {
       UIA_LegacyIAccessiblePatternId, },
     { &Annotation_DateTime_Property_GUID,                UIA_AnnotationDateTimePropertyId, },
     { &IsTablePatternAvailable_Property_GUID,            UIA_IsTablePatternAvailablePropertyId, },
+#ifdef __LIBERNT__
+    { &SelectionItem_IsSelected_Property_GUID,           UIA_SelectionItemIsSelectedPropertyId,
+      PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Bool,
+      UIA_SelectionItemPatternId, },
+#else
     { &SelectionItem_IsSelected_Property_GUID,           UIA_SelectionItemIsSelectedPropertyId, },
+#endif
     { &Window_WindowVisualState_Property_GUID,           UIA_WindowWindowVisualStatePropertyId, },
     { &IsOffscreen_Property_GUID,                        UIA_IsOffscreenPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_Bool, },
     { &Annotation_Author_Property_GUID,                  UIA_AnnotationAuthorPropertyId, },
     { &Orientation_Property_GUID,                        UIA_OrientationPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_Int, },
+#ifdef __LIBERNT__
+    { &Value_Value_Property_GUID,                        UIA_ValueValuePropertyId,
+      PROP_TYPE_PATTERN_PROP,                            UIAutomationType_String,
+      UIA_ValuePatternId, },
+#else
     { &Value_Value_Property_GUID,                        UIA_ValueValuePropertyId, },
+#endif
     { &VisualEffects_Property_GUID,                      UIA_VisualEffectsPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_Int, },
     { &Selection2_FirstSelectedItem_Property_GUID,       UIA_Selection2FirstSelectedItemPropertyId, },
@@ -210,11 +240,23 @@ static const struct uia_prop_info default_uia_properties[] = {
     { &Annotation_AnnotationTypeName_Property_GUID,      UIA_AnnotationAnnotationTypeNamePropertyId, },
     { &AriaRole_Property_GUID,                           UIA_AriaRolePropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_String, },
+#ifdef __LIBERNT__
+    { &Scroll_VerticallyScrollable_Property_GUID,        UIA_ScrollVerticallyScrollablePropertyId,
+      PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Bool,
+      UIA_ScrollPatternId, },
+#else
     { &Scroll_VerticallyScrollable_Property_GUID,        UIA_ScrollVerticallyScrollablePropertyId, },
+#endif
     { &RangeValue_Value_Property_GUID,                   UIA_RangeValueValuePropertyId, },
     { &ProcessId_Property_GUID,                          UIA_ProcessIdPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_Int, },
+#ifdef __LIBERNT__
+    { &Scroll_VerticalScrollPercent_Property_GUID,       UIA_ScrollVerticalScrollPercentPropertyId,
+      PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Double,
+      UIA_ScrollPatternId, },
+#else
     { &Scroll_VerticalScrollPercent_Property_GUID,       UIA_ScrollVerticalScrollPercentPropertyId, },
+#endif
     { &IsObjectModelPatternAvailable_Property_GUID,      UIA_IsObjectModelPatternAvailablePropertyId, },
     { &IsDialog_Property_GUID,                           UIA_IsDialogPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_Bool, },
@@ -265,7 +307,13 @@ static const struct uia_prop_info default_uia_properties[] = {
     { &IsStylesPatternAvailable_Property_GUID,           UIA_IsStylesPatternAvailablePropertyId, },
     { &Window_IsTopmost_Property_GUID,                   UIA_WindowIsTopmostPropertyId, },
     { &IsCustomNavigationPatternAvailable_Property_GUID, UIA_IsCustomNavigationPatternAvailablePropertyId, },
+#ifdef __LIBERNT__
+    { &Scroll_HorizontalViewSize_Property_GUID,          UIA_ScrollHorizontalViewSizePropertyId,
+      PROP_TYPE_PATTERN_PROP,                            UIAutomationType_Double,
+      UIA_ScrollPatternId, },
+#else
     { &Scroll_HorizontalViewSize_Property_GUID,          UIA_ScrollHorizontalViewSizePropertyId, },
+#endif
     { &AcceleratorKey_Property_GUID,                     UIA_AcceleratorKeyPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_String, },
     { &IsTextChildPatternAvailable_Property_GUID,        UIA_IsTextChildPatternAvailablePropertyId, },

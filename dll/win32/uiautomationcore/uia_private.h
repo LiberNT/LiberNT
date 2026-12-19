@@ -33,6 +33,17 @@ enum uia_prop_type {
     PROP_TYPE_PATTERN_PROP,
 };
 
+#ifdef __LIBERNT__
+enum uia_pattern_action {
+    PATTERN_ACTION_VALUE_SET_VALUE,
+    PATTERN_ACTION_SCROLL_SCROLL,
+    PATTERN_ACTION_SCROLL_SET_SCROLL_PERCENT,
+    PATTERN_ACTION_SELECTION_ITEM_SELECT,
+    PATTERN_ACTION_SELECTION_ITEM_ADD_TO_SELECTION,
+    PATTERN_ACTION_SELECTION_ITEM_REMOVE_FROM_SELECTION,
+};
+#endif
+
 /*
  * HUIANODEs that have an associated HWND are able to pull data from up to 4
  * different providers:
@@ -105,6 +116,9 @@ struct uia_provider {
     BOOL parent_check_ran;
     BOOL has_parent;
     HWND hwnd;
+#ifdef __LIBERNT__
+    struct list pattern_provs;
+#endif
 };
 
 static inline struct uia_provider *impl_from_IWineUiaProvider(IWineUiaProvider *iface)
@@ -235,6 +249,10 @@ HRESULT create_uia_node_from_elprov(IRawElementProviderSimple *elprov, HUIANODE 
 HRESULT uia_node_from_lresult(LRESULT lr, HUIANODE *huianode, int node_flags);
 void uia_node_lresult_release(LRESULT lr);
 HRESULT create_uia_node_from_hwnd(HWND hwnd, HUIANODE *out_node, int node_flags);
+#ifdef __LIBERNT__
+HRESULT uia_node_get_pattern(HUIANODE huianode, PATTERNID pattern_id, IWineUiaPatternProvider **out_prov,
+        DWORD *out_git_cookie);
+#endif
 HRESULT uia_condition_check(HUIANODE node, struct UiaCondition *condition);
 BOOL uia_condition_matched(HRESULT hr);
 
