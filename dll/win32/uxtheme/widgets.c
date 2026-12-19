@@ -9,7 +9,6 @@
 
 #include <winreg.h>
 #include <libernt/lnttheme.h>
-#include <libernt/colorscheme.h>
 
 typedef HRESULT(WINAPI *PFN_OPEN_WIDGET_STYLE)(HLNTWIDGETSTYLE *);
 typedef VOID(WINAPI *PFN_CLOSE_WIDGET_STYLE)(HLNTWIDGETSTYLE);
@@ -53,6 +52,17 @@ SelectionSet(PCWSTR Value)
            Name[0];
 }
 
+static BOOL
+WidgetStyleHasLightText(HLNTWIDGETSTYLE Style)
+{
+    LNT_MSSTYLES_PART Part = { NULL, L"BUTTON", NULL, NULL, BP_PUSHBUTTON, PBS_NORMAL, 0 };
+    COLORREF Text;
+
+    if (pWidgetPartColor(Style, &Part, TMT_TEXTCOLOR, &Text) != S_OK)
+        return FALSE;
+    return GetRValue(Text) * 299 + GetGValue(Text) * 587 + GetBValue(Text) * 114 >= 128 * 1000;
+}
+
 static VOID
 LoadWidgetsLocked(VOID)
 {
@@ -60,7 +70,7 @@ LoadWidgetsLocked(VOID)
     HMODULE Engine;
 
     WidgetsLoaded = TRUE;
-    WidgetsDark = DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK;
+    WidgetsDark = FALSE;
     if (!SelectionSet(LNT_THEME_VALUE_WIDGETS) && !SelectionSet(LNT_THEME_VALUE_WIDGETSTYLE) &&
         !SelectionSet(LNT_THEME_VALUE_DECORATION))
         return;
@@ -82,7 +92,11 @@ LoadWidgetsLocked(VOID)
     if (!pOpenWidgetStyle || !pCloseWidgetStyle || !pDrawWidgetPart || !pWidgetPartColor || !pWidgetPartSize ||
         !pWidgetPartTransparent ||
         pOpenWidgetStyle(&WidgetStyle) != S_OK)
+    {
         WidgetStyle = NULL;
+        return;
+    }
+    WidgetsDark = WidgetStyleHasLightText(WidgetStyle);
 }
 
 static VOID

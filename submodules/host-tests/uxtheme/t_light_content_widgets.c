@@ -12,14 +12,17 @@
 #define FAKE_ENGINE ((HMODULE)(ULONG_PTR)0x1000)
 #define FAKE_STYLE ((HLNTWIDGETSTYLE)(ULONG_PTR)0x2000)
 #define FAKE_KEY ((HKEY)(ULONG_PTR)0x3000)
-#define WIDGET_TEXT RGB(0xf6, 0xf6, 0xf7)
+#define DARK_STYLE_TEXT RGB(0xf6, 0xf6, 0xf7)
+#define LIGHT_STYLE_TEXT RGB(0x1c, 0x1c, 0x1c)
 
 static DWORD SystemUsesLightTheme;
+static COLORREF WidgetText;
 static ULONG WidgetCalls;
+static int Checks;
 static int Failures;
 
 #define CHECK(Condition) \
-    do { if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
+    do { ++Checks; if (!(Condition)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #Condition); ++Failures; } } while (0)
 
 int ros_dbg_log(enum __wine_debug_class Class, struct __wine_debug_channel *Channel, const char *File, const char *Function, const int Line, const char *Format, ...) { return 0; }
 
@@ -75,7 +78,7 @@ UXTHEME_EnginePart(PTHEME_CLASS ThemeClass, int PartId, int StateId, LNT_MSSTYLE
 static HRESULT WINAPI FakeOpen(HLNTWIDGETSTYLE *Style) { *Style = FAKE_STYLE; return S_OK; }
 static VOID WINAPI FakeClose(HLNTWIDGETSTYLE Style) { }
 static HRESULT WINAPI FakeDraw(HLNTWIDGETSTYLE Style, HDC Dc, const LNT_MSSTYLES_PART *Part, const RECT *Rect, const RECT *Clip) { ++WidgetCalls; return S_OK; }
-static HRESULT WINAPI FakeColor(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part, INT Property, COLORREF *Color) { ++WidgetCalls; *Color = WIDGET_TEXT; return S_OK; }
+static HRESULT WINAPI FakeColor(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part, INT Property, COLORREF *Color) { ++WidgetCalls; *Color = WidgetText; return S_OK; }
 static HRESULT WINAPI FakeSize(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part, INT Kind, SIZE *Size) { ++WidgetCalls; Size->cx = Size->cy = 24; return S_OK; }
 static HRESULT WINAPI FakeTransparent(HLNTWIDGETSTYLE Style, const LNT_MSSTYLES_PART *Part) { ++WidgetCalls; return S_OK; }
 
@@ -128,8 +131,9 @@ RegQueryValueExW(HKEY Key, LPCWSTR Value, LPDWORD Reserved, LPDWORD Type, LPBYTE
 LSTATUS WINAPI RegCloseKey(HKEY Key) { return ERROR_SUCCESS; }
 
 static VOID
-CheckClass(DWORD Light, PCWSTR AppName, BOOL ExpectWidget)
+CheckClass(DWORD Light, COLORREF StyleText, PCWSTR AppName, BOOL ExpectWidget)
 {
+    BOOL DarkStyle = StyleText == DARK_STYLE_TEXT;
     THEME_CLASS Class;
     COLORREF Color = 0;
     SIZE Size = { 0, 0 };
@@ -141,26 +145,32 @@ CheckClass(DWORD Light, PCWSTR AppName, BOOL ExpectWidget)
     lstrcpyW(Class.szClassName, L"BUTTON");
     Class.dpi = 96;
     SystemUsesLightTheme = Light;
+    WidgetText = StyleText;
     UXTHEME_ReloadWidgets();
+    CHECK(UXTHEME_WidgetStyleIsDark() == DarkStyle);
     WidgetCalls = 0;
 
     CHECK(UXTHEME_GetWidgetTextColor(&Class, BP_PUSHBUTTON, PBS_NORMAL, &Color) == ExpectWidget);
-    CHECK(!ExpectWidget || Color == WIDGET_TEXT);
+    CHECK(!ExpectWidget || Color == StyleText);
     CHECK(UXTHEME_DrawWidgetBackground(&Class, NULL, BP_PUSHBUTTON, PBS_NORMAL, &Rect) == ExpectWidget);
     CHECK(UXTHEME_GetWidgetPartSize(&Class, BP_PUSHBUTTON, PBS_NORMAL, TS_TRUE, &Size) == ExpectWidget);
     CHECK(UXTHEME_IsWidgetPartTransparent(&Class, BP_PUSHBUTTON, PBS_NORMAL, &Transparent) == ExpectWidget);
     CHECK(WidgetCalls == (ExpectWidget ? 4u : 0u));
-    CHECK(UXTHEME_WidgetStyleIsDark() == !Light);
+    CHECK(UXTHEME_WidgetStyleIsDark() == DarkStyle);
     CHECK(LockDepth == 0);
 }
 
 int
 main(void)
 {
-    CheckClass(0, L"ContentLight", FALSE);
-    CheckClass(0, L"", TRUE);
-    CheckClass(1, L"ContentLight", TRUE);
-    CheckClass(1, L"", TRUE);
-    printf("%d failures\n", Failures);
+    CheckClass(0, DARK_STYLE_TEXT, L"ContentLight", FALSE);
+    CheckClass(0, DARK_STYLE_TEXT, L"", TRUE);
+    CheckClass(1, DARK_STYLE_TEXT, L"ContentLight", FALSE);
+    CheckClass(1, DARK_STYLE_TEXT, L"", TRUE);
+    CheckClass(0, LIGHT_STYLE_TEXT, L"ContentLight", TRUE);
+    CheckClass(0, LIGHT_STYLE_TEXT, L"", TRUE);
+    CheckClass(1, LIGHT_STYLE_TEXT, L"ContentLight", TRUE);
+    CheckClass(1, LIGHT_STYLE_TEXT, L"", TRUE);
+    printf("%d checks, %d failures\n", Checks, Failures);
     return Failures != 0;
 }
