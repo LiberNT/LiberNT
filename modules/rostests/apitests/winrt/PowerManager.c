@@ -79,6 +79,7 @@ TestFactory(IPowerManagerStatics *Power)
     IUnknown *Agile = NULL;
     TrustLevel Trust = FullTrust;
     HSTRING Name = NULL;
+    BOOL HasFactory = FALSE, HasStatics = FALSE;
     ULONG Count = 0;
     IID *Ids = NULL;
     HRESULT hr;
@@ -89,11 +90,24 @@ TestFactory(IPowerManagerStatics *Power)
     hr = IPowerManagerStatics_GetTrustLevel(Power, &Trust);
     ok(hr == S_OK && Trust == BaseTrust, "GetTrustLevel returned %#lx, %d\n", hr, Trust);
     hr = IPowerManagerStatics_GetIids(Power, &Count, &Ids);
-    ok(hr == S_OK && Count == 2 && Ids, "GetIids returned %#lx, %lu\n", hr, Count);
-    if (Ids && Count == 2)
+    ok(hr == S_OK && Count >= 2 && Ids, "GetIids returned %#lx, %lu\n", hr, Count);
+    if (hr == S_OK && Ids)
     {
-        ok(IsEqualIID(&Ids[0], &IID_IActivationFactory), "First IID %s\n", wine_dbgstr_guid(&Ids[0]));
-        ok(IsEqualIID(&Ids[1], &IID_IPowerManagerStatics), "Second IID %s\n", wine_dbgstr_guid(&Ids[1]));
+        for (ULONG i = 0; i < Count; ++i)
+        {
+            IUnknown *Interface = NULL;
+
+            if (IsEqualIID(&Ids[i], &IID_IActivationFactory))
+                HasFactory = TRUE;
+            if (IsEqualIID(&Ids[i], &IID_IPowerManagerStatics))
+                HasStatics = TRUE;
+            hr = IPowerManagerStatics_QueryInterface(Power, &Ids[i], (void **)&Interface);
+            ok(hr == S_OK && Interface, "QueryInterface(%s) returned %#lx, %p\n", wine_dbgstr_guid(&Ids[i]), hr, Interface);
+            if (Interface)
+                IUnknown_Release(Interface);
+        }
+        ok(HasFactory, "GetIids did not report IActivationFactory\n");
+        ok(HasStatics, "GetIids did not report IPowerManagerStatics\n");
     }
     CoTaskMemFree(Ids);
     hr = IPowerManagerStatics_QueryInterface(Power, &IID_IAgileObject, (void **)&Agile);
