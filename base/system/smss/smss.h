@@ -52,6 +52,7 @@
 #define SMP_DEFERRED_FLAG   0x20
 #define SMP_POSIX_FLAG      0x100
 #define SMP_OS2_FLAG        0x200
+#define SMP_PROTECTED_FLAG  0x1000
 
 /* STRUCTURES *****************************************************************/
 
@@ -60,7 +61,6 @@ typedef struct _SMP_REGISTRY_VALUE
     LIST_ENTRY Entry;
     UNICODE_STRING Name;
     UNICODE_STRING Value;
-    PCHAR AnsiValue;
 } SMP_REGISTRY_VALUE, *PSMP_REGISTRY_VALUE;
 
 typedef struct _SMP_SUBSYSTEM
@@ -113,7 +113,8 @@ extern BOOLEAN SmpDebug;
 BOOLEAN
 NTAPI
 SmpCheckForCrashDump(
-    IN PUNICODE_STRING FileName
+    IN PUNICODE_STRING FileName,
+    OUT PBOOLEAN CanDiscard OPTIONAL
 );
 
 ULONGLONG
@@ -244,6 +245,7 @@ NTSTATUS
 NTAPI
 SmpExecuteInitialCommand(IN ULONG MuSessionId,
                          IN PUNICODE_STRING InitialCommand,
+                         IN ULONG ImageFlags,
                          IN HANDLE InitialCommandProcess,
                          OUT PHANDLE ReturnPid);
 

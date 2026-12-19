@@ -363,6 +363,24 @@ static const char sis_custom_action_dat[] =
     "sis_immediate\t1\tcustom.dll\tsis_absent\n"
     "sis_deferred\t1025\tcustom.dll\tsis_present\n";
 
+static const char sco_install_exec_seq_dat[] =
+    "Action\tCondition\tSequence\n"
+    "s72\tS255\tI2\n"
+    "InstallExecuteSequence\tAction\n"
+    "CostInitialize\t\t800\n"
+    "FileCost\t\t900\n"
+    "CostFinalize\t\t1000\n"
+    "InstallValidate\t\t1400\n"
+    "InstallInitialize\t\t1500\n"
+    "sco_deferred\tNOT REMOVE\t1600\n"
+    "InstallFinalize\t\t6000\n";
+
+static const char sco_custom_action_dat[] =
+    "Action\tType\tSource\tTarget\n"
+    "s72\ti2\tS64\tS0\n"
+    "CustomAction\tAction\n"
+    "sco_deferred\t3073\tcustom.dll\tsco_system_owner\n";
+
 static const char rof_component_dat[] =
     "Component\tComponentId\tDirectory_\tAttributes\tCondition\tKeyPath\n"
     "s72\tS38\ts72\ti2\tS255\tS72\n"
@@ -2135,6 +2153,19 @@ static const msi_table sis_tables[] =
     ADD_TABLE(sis_install_exec_seq),
     ADD_TABLE(sis_custom_action),
     ADD_TABLE(service_install2),
+    ADD_TABLE(media),
+    ADD_TABLE(property)
+};
+
+static const msi_table sco_tables[] =
+{
+    ADD_TABLE(component),
+    ADD_TABLE(directory),
+    ADD_TABLE(feature),
+    ADD_TABLE(feature_comp),
+    ADD_TABLE(file),
+    ADD_TABLE(sco_install_exec_seq),
+    ADD_TABLE(sco_custom_action),
     ADD_TABLE(media),
     ADD_TABLE(property)
 };
@@ -5389,6 +5420,41 @@ error:
     DeleteFileA(msifile);
 }
 
+/* A deferred custom action marked no-impersonate runs in the system context */
+static void test_system_context_owner(void)
+{
+    SID_IDENTIFIER_AUTHORITY nt = { SECURITY_NT_AUTHORITY };
+    PSID admins;
+    BOOL admin = FALSE;
+    UINT r;
+
+    if (AllocateAndInitializeSid(&nt, 2, SECURITY_BUILTIN_DOMAIN_RID, DOMAIN_ALIAS_RID_ADMINS, 0, 0, 0, 0, 0, 0,
+                                 &admins))
+    {
+        CheckTokenMembership(NULL, admins, &admin);
+        FreeSid(admins);
+    }
+    if (!admin)
+    {
+        skip("not an administrator\n");
+        return;
+    }
+
+    create_test_files();
+    create_database(msifile, sco_tables, ARRAY_SIZE(sco_tables));
+
+    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+
+    r = MsiInstallProductA(msifile, NULL);
+    if (r == ERROR_INSTALL_PACKAGE_REJECTED)
+        skip("Not enough rights to perform tests\n");
+    else
+        ok(r == ERROR_SUCCESS, "Expected ERROR_SUCCESS, got %u\n", r);
+
+    delete_test_files();
+    DeleteFileA(msifile);
+}
+
 static void test_self_registration(void)
 {
     HKEY key;
@@ -6697,6 +6763,7 @@ START_TEST(action)
     test_start_stop_services();
     test_delete_services();
     test_install_services();
+    test_system_context_owner();
     test_self_registration();
     test_register_font();
     test_validate_product_id();

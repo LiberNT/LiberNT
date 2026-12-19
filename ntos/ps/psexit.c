@@ -41,18 +41,21 @@ NTAPI
 PspCatchCriticalBreak(
     _In_ PCSTR Message,
     _In_ PVOID Object,
-    _In_ PCSTR ImageName)
+    _In_ BOOLEAN IsThread,
+    _In_ PCSTR ImageName,
+    _In_ NTSTATUS ExitStatus)
 {
+    DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, Message, Object, ImageName, ExitStatus);
+
     if (!KdDebuggerEnabled || KdDebuggerNotPresent)
     {
         KeBugCheckEx(CRITICAL_PROCESS_DIED,
                      (ULONG_PTR)Object,
-                     0,
+                     IsThread,
                      0,
                      0);
     }
 
-    DbgPrint(Message, Object, ImageName);
     DbgBreakPoint();
 }
 
@@ -253,9 +256,11 @@ PspExitThread(
 
     if (Thread->BreakOnTermination)
     {
-        PspCatchCriticalBreak("Terminating critical thread 0x%p\n",
+        PspCatchCriticalBreak("Terminating critical thread 0x%p (in %s), exit status 0x%08lx\n",
                               Thread,
-                              (PCSTR)Process->ImageFileName);
+                              TRUE,
+                              (PCSTR)Process->ImageFileName,
+                              ExitStatus);
     }
 
     KeQuerySystemTime(&Thread->ExitTime);
@@ -298,7 +303,7 @@ PspExitThread(
 
     if (LastThread)
     {
-        Process->ProcessExiting = TRUE;
+        PspSetProcessFlag(Process, PSF_PROCESS_EXITING_BIT);
         if (Process->ExitStatus == STATUS_PENDING)
             Process->ExitStatus = ExitStatus;
     }
@@ -364,28 +369,31 @@ PspExitProcess(
 
     PAGED_CODE();
 
-    Process->ProcessExiting = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_EXITING_BIT);
     KeQuerySystemTime(&Process->ExitTime);
 
     if (!LastThread) return;
 
     if (Process->BreakOnTermination)
     {
-        PspCatchCriticalBreak("Terminating critical process 0x%p (%s)\n",
+        PspCatchCriticalBreak("Terminating critical process 0x%p (%s), exit status 0x%08lx\n",
                               Process,
-                              (PCSTR)Process->ImageFileName);
+                              FALSE,
+                              (PCSTR)Process->ImageFileName,
+                              Process->ExitStatus);
     }
 
     if (Process->PicoCreated) PspPicoProcessExit(Process);
 
     if (Process->CreateReported)
     {
-        Process->CreateReported = FALSE;
-        Process->ExitProcessReported = TRUE;
-        PspRunCreateProcessNotifyRoutines(Process, FALSE);
+        PspClearProcessFlag(Process, PSF_CREATE_REPORTED_BIT);
+        PspSetProcessFlag2(Process, PSF2_EXIT_PROCESS_REPORTED_BIT);
+        PspRunCreateProcessNotifyRoutines(Process, NULL);
     }
 
     ObKillProcess(Process);
+    ExpWnfExitProcess(Process);
 
     if (Process->DebugPort != NULL) DbgkExitProcess(Process->ExitStatus);
 
@@ -568,9 +576,11 @@ PspTerminateProcessThreads(
 
     if (Process->BreakOnTermination)
     {
-        PspCatchCriticalBreak("Terminating critical process 0x%p (%s)\n",
+        PspCatchCriticalBreak("Terminating critical process 0x%p (%s), exit status 0x%08lx\n",
                               Process,
-                              (PCSTR)Process->ImageFileName);
+                              FALSE,
+                              (PCSTR)Process->ImageFileName,
+                              ExitStatus);
     }
 
     KeEnterCriticalRegion();
@@ -579,7 +589,7 @@ PspTerminateProcessThreads(
     if (Process->ExitStatus == STATUS_PENDING && (!IsListEmpty(&Process->ThreadListHead) || Process->PicoCreated))
         Process->ExitStatus = ExitStatus;
     WasExiting = (BOOLEAN)Process->ProcessExiting;
-    Process->ProcessExiting = TRUE;
+    PspSetProcessFlag(Process, PSF_PROCESS_EXITING_BIT);
     ExReleasePushLockExclusive(&Process->ProcessLock);
     KeLeaveCriticalRegion();
 

@@ -22,6 +22,37 @@ static void TestSelectBuild(void)
     ok_int(Native12SelectDdiBuild(NULL, 0), 0);
 }
 
+static void TestSelectLevel(void)
+{
+    static const struct
+    {
+        D3D12DDI_3DPIPELINELEVEL Older;
+        HRESULT Hr;
+        UINT Newer;
+        D3D12DDI_3DPIPELINELEVEL Expected;
+    }
+    Tests[] =
+    {
+        { D3D12DDI_3DPIPELINELEVEL_12_1, S_OK, D3D12DDI_3DPIPELINELEVEL_12_2, D3D12DDI_3DPIPELINELEVEL_12_2 },
+        { D3D12DDI_3DPIPELINELEVEL_11_0, S_OK, D3D12DDI_3DPIPELINELEVEL_12_0, D3D12DDI_3DPIPELINELEVEL_12_0 },
+        { D3D12DDI_3DPIPELINELEVEL_12_1, S_OK, D3D12DDI_3DPIPELINELEVEL_12_1, D3D12DDI_3DPIPELINELEVEL_12_1 },
+        { D3D12DDI_3DPIPELINELEVEL_12_1, S_OK, D3D12DDI_3DPIPELINELEVEL_11_0, D3D12DDI_3DPIPELINELEVEL_12_1 },
+        { D3D12DDI_3DPIPELINELEVEL_12_1, S_OK, 0, D3D12DDI_3DPIPELINELEVEL_12_1 },
+        { D3D12DDI_3DPIPELINELEVEL_12_1, E_NOTIMPL, D3D12DDI_3DPIPELINELEVEL_12_2, D3D12DDI_3DPIPELINELEVEL_12_1 },
+        { D3D12DDI_3DPIPELINELEVEL_12_1, E_INVALIDARG, D3D12DDI_3DPIPELINELEVEL_12_1, D3D12DDI_3DPIPELINELEVEL_12_1 },
+        { D3D12DDI_3DPIPELINELEVEL_12_1, S_OK, D3D12DDI_3DPIPELINELEVEL_12_2 + 1, D3D12DDI_3DPIPELINELEVEL_12_1 },
+        { D3D12DDI_3DPIPELINELEVEL_11_0, S_OK, 0x7fffffff, D3D12DDI_3DPIPELINELEVEL_11_0 },
+    };
+
+    for (UINT Index = 0; Index < ARRAYSIZE(Tests); ++Index)
+    {
+        D3D12DDI_3DPIPELINELEVEL Level = Native12SelectPipelineLevel(Tests[Index].Older, Tests[Index].Hr,
+                                                                     static_cast<D3D12DDI_3DPIPELINELEVEL>(Tests[Index].Newer));
+
+        ok(Level == Tests[Index].Expected, "case %u: level %d, expected %d\n", Index, Level, Tests[Index].Expected);
+    }
+}
+
 static void TestRasterizer(void)
 {
     D3D12DDI_RASTERIZER_DESC_0102 Input = {};
@@ -87,6 +118,7 @@ static void TestInitialSlot(void)
 START_TEST(ddibuild)
 {
     TestSelectBuild();
+    TestSelectLevel();
     TestRasterizer();
     TestStaticSampler();
     TestInitialSlot();

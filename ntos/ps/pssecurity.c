@@ -250,7 +250,7 @@ PspSetPrimaryToken(
 
     if (NT_SUCCESS(Status))
     {
-        Process->PrimaryTokenFrozen = TRUE;
+        PspSetProcessFlag2(Process, PSF2_PRIMARY_TOKEN_FROZEN_BIT);
         if (OldToken != NULL) ObDereferenceObject(OldToken);
         PspLabelWithPrimaryToken(Process, Process);
     }

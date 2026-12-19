@@ -86,7 +86,6 @@ typedef struct _CODEPAGE_ENTRY
 {
     LIST_ENTRY Entry;
     UINT CodePage;
-    HANDLE SectionHandle;
     PBYTE SectionMapping;
     CPTABLEINFO CodePageTable;
 } CODEPAGE_ENTRY, *PCODEPAGE_ENTRY;

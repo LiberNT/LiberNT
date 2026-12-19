@@ -14,3 +14,17 @@ lntget.ico contains mechanically downscaled copies of that image at standard
 Windows icon sizes. No license or original-author information accompanied the
 supplied image. Do not describe this artwork as MIT-licensed unless its license
 is independently established.
+
+Window glyphs
+=============
+
+home.ico, browse.ico, installed.ico, queue.ico, about.ico, refresh.ico,
+search.ico, back.ico, minimize.ico, maximize.ico, restore.ico and close.ico
+are the regular Fluent UI System Icons Home, Grid, Checkbox Checked, Arrow
+Download, Info, Arrow Clockwise, Search, Arrow Left, Subtract, Square, Square
+Multiple and Dismiss, rendered unmodified at their designed 16, 20, 24 and
+32 pixel sizes in white from:
+
+    https://github.com/microsoft/fluentui-system-icons
+
+Copyright (c) 2020 Microsoft Corporation. Licensed under the MIT License.

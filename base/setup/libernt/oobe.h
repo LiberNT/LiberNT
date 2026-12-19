@@ -9,10 +9,15 @@
 
 typedef struct _OOBE_APP
 {
+    WCHAR Section[64];
+    WCHAR ReplacedBy[64];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
     WCHAR Arguments[256];
+    WCHAR Extract[64];
+    WCHAR Package[64];
+    WCHAR WindowsLicense[64];
     WCHAR Signer[128];
     WCHAR Sha256[65];
     ULONG SpaceMb;
@@ -20,9 +25,14 @@ typedef struct _OOBE_APP
     BOOL Present;
     BOOL Unattended;
     BOOL Selected;
+    BOOL SoftwareGraphics;
     DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
+    ULONG RemoveCount;
+    WCHAR Removes[2][39];
+    BOOL ProductsRemoved;
+    struct _OOBE_APP* Substitute;
 } OOBE_APP, *POOBE_APP;
 
 typedef struct _OOBE_PROGRESS
@@ -44,6 +54,24 @@ SelectOobeAppsForLanguage(
     _In_ LANGID LangId);
 
 BOOL
+IsSoftwareGraphicsCleared(
+    _In_reads_(Count) const OOBE_APP* Apps,
+    _In_ ULONG Count);
+
+/* Two components are rivals when one of them replaces the other: at most one of them can be installed. */
+BOOL
+AreOobeAppsRivals(
+    _In_ const OOBE_APP* First,
+    _In_ const OOBE_APP* Second);
+
+/* The component to install when App, which replaces it, was not installed; NULL when it is still there. */
+POOBE_APP
+FindOobeAppSubstitute(
+    _In_reads_(Count) POOBE_APP Apps,
+    _In_ ULONG Count,
+    _In_ const OOBE_APP* App);
+
+BOOL
 GetSystemDriveSpace(
     _Out_opt_ PULONGLONG TotalMb,
     _Out_ PULONGLONG FreeMb);
@@ -60,6 +88,29 @@ BOOL
 WaitForInternet(VOID);
 
 #define PM_COMPONENT_CHANGED (WM_APP + 4)
+#define PM_COMPONENT_LICENSE (WM_APP + 5)
+#define PM_COMPONENT_RENAMED (WM_APP + 6)
+
+typedef struct _OOBE_LICENSE
+{
+    PCWSTR Name;
+    PCWSTR Folder;
+    PCWSTR File;
+    BOOL Accepted;
+} OOBE_LICENSE, *POOBE_LICENSE;
+
+BOOL
+FindLicenseTerms(
+    _In_ PCWSTR Folder,
+    _In_ PCWSTR File,
+    _In_ LANGID LangId,
+    _Out_writes_(cchPath) PWSTR Path,
+    _In_ SIZE_T cchPath);
+
+VOID
+AskLicense(
+    _In_ HWND hwndOwner,
+    _Inout_ POOBE_LICENSE License);
 
 /* Downloads the chosen components in list order and installs each one as soon as it is downloaded. */
 DWORD

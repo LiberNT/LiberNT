@@ -14,7 +14,7 @@ TestProcessImageName(VOID)
     PUNICODE_STRING ImagePath = &NtCurrentPeb()->ProcessParameters->ImagePathName;
     PSYSTEM_PROCESS_INFORMATION Info, Buffer;
     UNICODE_STRING BaseName;
-    ULONG Length = 0x40000;
+    ULONG Length = 0x100000;
     USHORT Index;
     NTSTATUS Status;
 
@@ -268,6 +268,43 @@ QueryOwnProcessMemory(
 
     RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
     return Found;
+}
+
+static
+VOID
+TestPrivatePageCount(VOID)
+{
+    PSYSTEM_PROCESS_INFORMATION Info, Buffer;
+    ULONG Length = 0x100000;
+    BOOLEAN Found = FALSE;
+    NTSTATUS Status;
+
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    if (!Buffer)
+    {
+        skip("No memory for the process list\n");
+        return;
+    }
+
+    Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Length, &Length);
+    ok_hex(Status, STATUS_SUCCESS);
+    for (Info = Buffer; NT_SUCCESS(Status);
+         Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Info + Info->NextEntryOffset))
+    {
+        if (Info->UniqueProcessId == UlongToHandle(GetCurrentProcessId()))
+        {
+            ok(Info->PagefileUsage != 0, "No private commit reported\n");
+            ok(Info->PrivatePageCount == Info->PagefileUsage, "PrivatePageCount %I64u, PagefileUsage %I64u\n",
+               (ULONGLONG)Info->PrivatePageCount, (ULONGLONG)Info->PagefileUsage);
+            Found = TRUE;
+            break;
+        }
+        if (!Info->NextEntryOffset)
+            break;
+    }
+    ok(Found, "The current process is not in the process list\n");
+
+    RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
 }
 
 static
@@ -608,6 +645,7 @@ START_TEST(NtQuerySystemInformation)
     }
 
     TestProcessImageName();
+    TestPrivatePageCount();
     TestPrivateWorkingSet();
     TestCommitLimit();
     TestIdleProcessTime();

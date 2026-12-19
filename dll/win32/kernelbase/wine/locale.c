@@ -476,6 +476,29 @@ static void load_locale_nls(void)
 }
 
 
+static void *map_sortdefault_nls(void)
+{
+    UNICODE_STRING name;
+    OBJECT_ATTRIBUTES attr;
+    IO_STATUS_BLOCK io;
+    HANDLE file, section;
+    void *ptr = NULL;
+    SIZE_T size = 0;
+
+    RtlInitUnicodeString( &name, L"\\SystemRoot\\System32\\sortdefault.nls" );
+    InitializeObjectAttributes( &attr, &name, OBJ_CASE_INSENSITIVE, 0, NULL );
+    if (NtOpenFile( &file, FILE_READ_DATA | SYNCHRONIZE, &attr, &io, FILE_SHARE_READ,
+                    FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE )) return NULL;
+    if (!NtCreateSection( &section, SECTION_MAP_READ, NULL, NULL, PAGE_READONLY, SEC_COMMIT, file ))
+    {
+        NtMapViewOfSection( section, GetCurrentProcess(), &ptr, 0, 0, NULL, &size, ViewShare, 0, PAGE_READONLY );
+        NtClose( section );
+    }
+    NtClose( file );
+    return ptr;
+}
+
+
 static void load_sortdefault_nls(void)
 {
     const struct
@@ -489,10 +512,9 @@ static void load_sortdefault_nls(void)
     const WORD *ctype;
     const UINT *table;
     UINT i;
-    SIZE_T size;
     const struct sort_compression *last_compr;
 
-    NtGetNlsSectionPtr( 9, 0, NULL, (void **)&header, &size );
+    header = map_sortdefault_nls();
 
     sort.keys = (UINT *)((char *)header + header->sortkeys);
     sort.casemap = (USHORT *)((char *)header + header->casemaps);
@@ -1614,7 +1636,7 @@ static int get_locale_info( const NLS_LOCALE_DATA *locale, LCID lcid, LCTYPE typ
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct japanese_era
 {
     UINT  year;
@@ -1681,6 +1703,7 @@ static BOOL get_two_digit_year_max_override( CALID id, unsigned int *value )
         if (*p < '0' || *p > '9' || val > (UINT_MAX - (*p - '0')) / 10) return FALSE;
         val = val * 10 + (*p - '0');
     }
+    if (val < 99 || val > 9999) return FALSE;
     *value = val;
     return TRUE;
 }
@@ -1692,7 +1715,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
 {
     unsigned int i, val = 0;
     const struct calendar *cal;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct japanese_era era;
 #endif
 
@@ -1702,7 +1725,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
     }
     else if (len < 0 || value) goto invalid;
 
-    if (id != CAL_GREGORIAN && type != CAL_ITWODIGITYEARMAX)
+    if (id != CAL_GREGORIAN && LOWORD(type) != CAL_ITWODIGITYEARMAX)
     {
         const USHORT *ids = locale_strings + locale->scalendartype;
         for (i = 0; i < ids[0]; i++) if (ids[1 + i] == id) break;
@@ -1719,7 +1742,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
         return locale_return_strarray( locale->calnames, id - 1, type, buffer, len );
 
     case CAL_IYEAROFFSETRANGE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (id == CAL_JAPAN && get_japanese_era( &era ))
             return cal_return_number( era.year, type, buffer, len, value );
 #endif
@@ -1733,7 +1756,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
 
     case CAL_SERASTRING:
         if (id == CAL_GREGORIAN) return locale_return_string( locale->serastring, type, buffer, len );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (id == CAL_JAPAN && get_japanese_era( &era ))
             return locale_return_data( era.name, wcslen( era.name ) + 1, type, buffer, len );
 #endif
@@ -1813,7 +1836,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
         return locale_return_strarray( val, 0, type, buffer, len );
 
     case CAL_ITWODIGITYEARMAX:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!(type & CAL_NOUSEROVERRIDE) && get_two_digit_year_max_override( id, &val ))
             return cal_return_number( val, type, buffer, len, value );
 #endif
@@ -1835,7 +1858,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
 
     case CAL_SABBREVERASTRING:
         if (id == CAL_GREGORIAN) return locale_return_string( locale->sabbreverastring, type, buffer, len );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (id == CAL_JAPAN && get_japanese_era( &era ))
             return locale_return_data( era.abbrev, wcslen( era.abbrev ) + 1, type, buffer, len );
 #endif
@@ -1865,7 +1888,7 @@ invalid:
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR *get_geo_friendly_name( const struct geo_id *geo )
 {
     UINT i;
@@ -1928,7 +1951,7 @@ static int get_geo_info( const struct geo_id *geo, enum SYSGEOTYPE type,
     case GEO_CURRENCYSYMBOL:
         str = geo->currsymbol;
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case GEO_NAME:
         if (geo->class == GEOCLASS_NATION) str = geo->iso2;
         else swprintf( tmp, ARRAY_SIZE(tmp), L"%03u", geo->uncode );
@@ -2067,7 +2090,7 @@ void init_locale( HMODULE module )
     USHORT utf8[2] = { 0, CP_UTF8 };
     USHORT *ansi_ptr, *oem_ptr;
     WCHAR bufferW[LOCALE_NAME_MAX_LENGTH];
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     DYNAMIC_TIME_ZONE_INFORMATION timezone;
     const WCHAR *user_locale_name;
     DWORD count;
@@ -2092,7 +2115,7 @@ void init_locale( HMODULE module )
     user_lcid = user_locale->ilanguage;
     if (user_lcid == LOCALE_CUSTOM_UNSPECIFIED) user_lcid = LOCALE_CUSTOM_DEFAULT;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (GetEnvironmentVariableW( L"WINEUNIXCP", bufferW, ARRAY_SIZE(bufferW) )) unix_cp = wcstoul( bufferW, NULL, 10 );
 #endif
 
@@ -2103,7 +2126,7 @@ void init_locale( HMODULE module )
     RtlInitCodePageTable( ansi_ptr, &ansi_cpinfo );
     RtlInitCodePageTable( oem_ptr, &oem_cpinfo );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegOpenKeyExW( HKEY_LOCAL_MACHINE, L"System\\CurrentControlSet\\Control\\Nls", 0, KEY_READ, &nls_key );
     RegOpenKeyExW( HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Time Zones", 0, KEY_READ, &tz_key );
     RegOpenKeyExW( HKEY_CURRENT_USER, L"Control Panel\\International", 0, KEY_ALL_ACCESS, &intl_key );
@@ -5167,7 +5190,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH EnumDynamicTimeZoneInformation( DWORD index,
 
     lstrcpyW( info->TimeZoneKeyName, tz.TimeZoneKeyName );
     info->DynamicDaylightTimeDisabled = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HKEY key;
 
@@ -5480,7 +5503,7 @@ INT WINAPI DECLSPEC_HOTPATCH FindStringOrdinal( DWORD flag, const WCHAR *src, IN
     return -1;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 /******************************************************************************
  *	FoldStringW   (kernelbase.@)
@@ -5553,7 +5576,7 @@ static const WCHAR *get_message( DWORD flags, const void *src, UINT id, UINT lan
             /* Fold win32 hresult to its embedded error code. */
             if (HRESULT_SEVERITY(id) == SEVERITY_ERROR && HRESULT_FACILITY(id) == FACILITY_WIN32)
                 id = HRESULT_CODE( id );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             status = RtlFindMessage( GetModuleHandleW( L"kernel32.dll" ), RT_MESSAGETABLE, lang, id, &entry );
 #else
             status = RtlFindMessage( kernelbase_handle, RT_MESSAGETABLE, lang, id, &entry );
@@ -5709,7 +5732,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH FormatMessageW( DWORD flags, const void *source, 
             if (!status)
             {
                 if (retsize <= sizeof(WCHAR)) HeapFree( GetProcessHeap(), 0, result );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 else
                 {
                     WCHAR *shrunk = HeapReAlloc( GetProcessHeap(), HEAP_REALLOC_IN_PLACE_ONLY,
@@ -5744,7 +5767,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH FormatMessageW( DWORD flags, const void *source, 
     return retsize / sizeof(WCHAR) - 1;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 /******************************************************************************
  *	GetACP   (kernelbase.@)
@@ -5850,7 +5873,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetCalendarInfoEx( const WCHAR *name, CALID calenda
     return get_calendar_info( locale, calendar, type, buffer, len, value );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 static CRITICAL_SECTION tzname_section;
 static CRITICAL_SECTION_DEBUG tzname_section_debug =
@@ -6003,7 +6026,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileMUIInfo( DWORD flags, const WCHAR *path,
                                               FILEMUIINFO *info, DWORD *size )
 {
     DWORD off, mui_size, type = MUI_FILETYPE_NOT_LANGUAGE_NEUTRAL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD query_size;
 #endif
     struct mui_resource *mui = NULL;
@@ -6069,7 +6092,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileMUIInfo( DWORD flags, const WCHAR *path,
         off += type == MUI_FILETYPE_LANGUAGE_NEUTRAL_MAIN ?
             mui->fallback_lang_size : mui->lang_size;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     query_size = max( off, sizeof(*info) );
 #endif
     if (flags & MUI_QUERY_RESOURCE_TYPES)
@@ -6083,7 +6106,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileMUIInfo( DWORD flags, const WCHAR *path,
     if (!info || info->dwSize < off)
     {
         FreeLibrary( hmod );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         *size = info ? off : query_size;
 #else
         *size = off;
@@ -6168,7 +6191,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetFileMUIInfo( DWORD flags, const WCHAR *path,
     return TRUE;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 /******************************************************************************
  *	GetFileMUIPath   (kernelbase.@)
@@ -6225,7 +6248,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetGeoInfoEx( WCHAR *location, GEOTYPE type, WCHAR 
     return get_geo_info( ptr, type, data, data_count, 0 );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct duration_output
 {
     WCHAR *buffer;
@@ -6461,7 +6484,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetLocaleInfoEx( const WCHAR *name, LCTYPE info, WC
 
     TRACE( "%s 0x%lx %p %d\n", debugstr_w(name), info, buffer, len );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (len < 0 || (len && !buffer))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -6528,7 +6551,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetNLSVersionEx( NLS_FUNCTION func, const WCHAR *l
     return TRUE;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 
 /******************************************************************************
@@ -6613,7 +6636,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetStringTypeExW( LCID locale, DWORD type, const W
     return GetStringTypeW( type, src, count, chartype );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 
 /***********************************************************************
@@ -6640,7 +6663,7 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLangID(void)
  */
 INT WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLocaleName( LPWSTR name, INT count )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (count < 0 || (count && !name))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -6650,7 +6673,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetSystemDefaultLocaleName( LPWSTR name, INT count 
     return get_locale_info( system_locale, system_lcid, LOCALE_SNAME, name, count );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 /***********************************************************************
  *	GetSystemDefaultUILanguage   (kernelbase.@)
@@ -6683,7 +6706,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetThreadPreferredUILanguages( DWORD flags, ULONG 
     return set_ntstatus( RtlGetThreadPreferredUILanguages( flags, count, buffer, size ));
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 
 /***********************************************************************
@@ -6799,7 +6822,7 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetUserDefaultLangID(void)
  */
 INT WINAPI DECLSPEC_HOTPATCH GetUserDefaultLocaleName( LPWSTR name, INT len )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (len < 0 || (len && !name))
     {
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -6809,7 +6832,7 @@ INT WINAPI DECLSPEC_HOTPATCH GetUserDefaultLocaleName( LPWSTR name, INT len )
     return get_locale_info( user_locale, user_lcid, LOCALE_SNAME, name, len );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 /***********************************************************************
  *	GetUserDefaultUILanguage   (kernelbase.@)
@@ -7081,7 +7104,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsNormalizedString( NORM_FORM form, const WCHAR *s
     return res;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 
 /******************************************************************************
@@ -7399,7 +7422,7 @@ INT WINAPI DECLSPEC_HOTPATCH LCMapStringW( LCID lcid, DWORD flags, const WCHAR *
 LCID WINAPI DECLSPEC_HOTPATCH LocaleNameToLCID( const WCHAR *name, DWORD flags )
 {
     LCID lcid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const NLS_LOCALE_DATA *locale;
 
     if (flags & ~LOCALE_ALLOW_NEUTRAL_NAMES)
@@ -7433,7 +7456,7 @@ INT WINAPI DECLSPEC_HOTPATCH MultiByteToWideChar( UINT codepage, DWORD flags, co
     const CPTABLEINFO *info;
     int ret;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!src || !srclen || (!dst && dstlen) || dstlen < 0 || (dstlen && (const void *)src == (const void *)dst))
 #else
     if (!src || !srclen || (!dst && dstlen) || dstlen < 0)
@@ -7452,7 +7475,7 @@ INT WINAPI DECLSPEC_HOTPATCH MultiByteToWideChar( UINT codepage, DWORD flags, co
     case CP_UTF7:
         ret = mbstowcs_utf7( flags, src, srclen, dst, dstlen );
         break;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     case CP_UNIXCP:
         codepage = unix_cp;
         /* fall through */
@@ -7630,7 +7653,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetLocaleInfoW( LCID lcid, LCTYPE lctype, const WC
     return FALSE;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 /***********************************************************************
  *	SetCalendarInfoW   (kernelbase.@)
@@ -7660,7 +7683,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetThreadPreferredUILanguages( DWORD flags, PCZZWS
     return set_ntstatus( RtlSetThreadPreferredUILanguages( flags, buffer, count ));
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 
 /***********************************************************************
@@ -7702,7 +7725,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetUserGeoID( GEOID id )
     return TRUE;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 
 /***********************************************************************
@@ -7792,7 +7815,7 @@ DWORD WINAPI DECLSPEC_HOTPATCH VerLanguageNameW( DWORD lang, LPWSTR buffer, DWOR
     return GetLocaleInfoW( MAKELCID( lang, SORT_DEFAULT ), LOCALE_SENGLANGUAGE, buffer, size );
 }
 
-#endif /* !__REACTOS__ */
+#endif /* !__LIBERNT__ */
 
 /***********************************************************************
  *	WideCharToMultiByte   (kernelbase.@)
@@ -7803,7 +7826,7 @@ INT WINAPI DECLSPEC_HOTPATCH WideCharToMultiByte( UINT codepage, DWORD flags, LP
     const CPTABLEINFO *info;
     int ret;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!src || !srclen || (!dst && dstlen) || dstlen < 0 || (const void *)src == (const void *)dst)
 #else
     if (!src || !srclen || (!dst && dstlen) || dstlen < 0)
@@ -7823,7 +7846,7 @@ INT WINAPI DECLSPEC_HOTPATCH WideCharToMultiByte( UINT codepage, DWORD flags, LP
     case CP_UTF7:
         ret = wcstombs_utf7( flags, src, srclen, dst, dstlen, defchar, used );
         break;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     case CP_UNIXCP:
         codepage = unix_cp;
         /* fall through */
@@ -7915,7 +7938,7 @@ BOOL WINAPI SetUserGeoName(PWSTR geo_name)
     return SetUserGeoID( geo->id );
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 static void grouping_to_string( UINT grouping, WCHAR *buffer )
 {
@@ -8814,4 +8837,4 @@ int WINAPI GetTimeFormatEx( const WCHAR *name, DWORD flags, const SYSTEMTIME *sy
     TRACE( "(%s,%lx,%p,%s,%p,%d)\n", debugstr_w(name), flags, systime, debugstr_w(format), buffer, len );
     return get_time_format( locale, flags, systime, format, buffer, len );
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

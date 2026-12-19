@@ -575,7 +575,7 @@ IoSetThreadHardErrorMode(
     BOOLEAN Previous;
 
     Previous = !Thread->HardErrorsAreDisabled;
-    Thread->HardErrorsAreDisabled = !EnableHardErrors;
+    PsSetThreadHardErrorsAreDisabled(Thread, !EnableHardErrors);
 
     return Previous;
 }

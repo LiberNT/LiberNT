@@ -12,6 +12,7 @@
 struct tcp_pcb;
 struct tcp_hdr;
 
+struct netif *LibIP4FallbackRoute(const ip4_addr_t *Destination);
 struct netif *LibIP6RouteHook(const ip6_addr_t *Source, const ip6_addr_t *Destination);
 const ip6_addr_t *LibIP6GatewayHook(struct netif *Netif, const ip6_addr_t *Destination);
 u32_t LibIP6ReachableTime(struct netif *Netif, u32_t Default);

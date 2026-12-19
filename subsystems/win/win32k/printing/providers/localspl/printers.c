@@ -11,6 +11,9 @@
 SKIPLIST PrinterList;
 CRITICAL_SECTION PrinterListLock;
 
+// Local Variables
+static LONG _lNextNotifyID = 0;
+
 // Forward Declarations
 static void _LocalGetPrinterLevel0(PLOCAL_PRINTER pPrinter, PPRINTER_INFO_STRESS* ppPrinterInfo, PBYTE* ppPrinterInfoEnd, PDWORD pcbNeeded, DWORD cchComputerName, PCWSTR wszComputerName);
 static void _LocalGetPrinterLevel1(PLOCAL_PRINTER pPrinter, PPRINTER_INFO_1W* ppPrinterInfo, PBYTE* ppPrinterInfoEnd, PDWORD pcbNeeded, DWORD cchComputerName, PCWSTR wszComputerName);
@@ -241,6 +244,7 @@ InitializePrinterList(VOID)
         pPrinter->pPrintProcessor = pPrintProcessor;
         pPrinter->pPort = pPort;
         InitializePrinterJobList(pPrinter);
+        pPrinter->dwNotifyID = (DWORD)InterlockedIncrement(&_lNextNotifyID) - 1;
 
         // Get the location.
         pPrinter->pwszLocation = AllocAndRegQueryWSZ(hSubKey, L"Location");
@@ -565,6 +569,7 @@ _AllocateLocalPrinter(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT pPort, PLOCAL_PRINT_P
 
     pPrinter->dwReferences = 1;
     InitializePrinterJobList(pPrinter);
+    pPrinter->dwNotifyID = (DWORD)InterlockedIncrement(&_lNextNotifyID) - 1;
     pPrinter->pwszPrinterName = AllocSplStr(pInfo2->pPrinterName);
     pPrinter->pwszLocation = AllocSplStr(pInfo2->pLocation ? pInfo2->pLocation : L"");
     pPrinter->pwszPrinterDriver = AllocSplStr(pInfo2->pDriverName);
@@ -632,7 +637,13 @@ _CreateLocalPrinter(PPRINTER_INFO_2W pInfo2, PLOCAL_PORT pPort, PLOCAL_PRINT_PRO
     }
 
     if (dwErrorCode != ERROR_SUCCESS)
+    {
         _FreeLocalPrinter(pPrinter);
+    }
+    else
+    {
+        NotifyChange(PRINTER_CHANGE_ADD_PRINTER, pPrinter, NOTIFY_ALL_FIELDS, NULL, 0);
+    }
 
     return dwErrorCode;
 }
@@ -2416,6 +2427,8 @@ LocalStartDocPrinter(HANDLE hPrinter, DWORD Level, PBYTE pDocInfo)
         goto Cleanup;
     }
 
+    NotifyChange(PRINTER_CHANGE_ADD_JOB | PRINTER_CHANGE_SET_PRINTER, pPrinterHandle->pPrinter, NOTIFY_JOB_COUNT, pPrinterHandle->pJob, NOTIFY_ALL_FIELDS);
+
     // We were successful!
     dwErrorCode = ERROR_SUCCESS;
     dwReturnValue = pPrinterHandle->pJob->dwJobID;
@@ -2529,6 +2542,8 @@ LocalWritePrinter(HANDLE hPrinter, PVOID pBuf, DWORD cbBuf, PDWORD pcWritten)
         goto Cleanup;
     }
 
+    NotifyChange(PRINTER_CHANGE_WRITE_JOB, pPrinterHandle->pPrinter, 0, pPrinterHandle->pJob, NOTIFY_JOB_SIZE);
+
     dwErrorCode = ERROR_SUCCESS;
 
 Cleanup:
@@ -2621,6 +2636,8 @@ LocalEndDocPrinter(HANDLE hPrinter)
 
     CloseHandle(pPrinterHandle->hSPLFile);
     pPrinterHandle->hSPLFile = INVALID_HANDLE_VALUE;
+
+    NotifyChange(PRINTER_CHANGE_WRITE_JOB, pPrinterHandle->pPrinter, 0, pPrinterHandle->pJob, NOTIFY_JOB_SIZE);
 
     dwErrorCode = ScheduleSpooledJob(pPrinterHandle->pJob);
     if (dwErrorCode != ERROR_SUCCESS)

@@ -284,7 +284,7 @@ StartWithDesktop(IN HINSTANCE hInstance)
 
 #if !WIN7_COMPAT_MODE
     /* Initialize shell dde support */
-    _ShellDDEInit(TRUE);
+    ShellDDEInit(TRUE);
 #endif
 
     /* Initialize shell icons */
@@ -363,8 +363,6 @@ Explorer_Main(IN HINSTANCE hInstance,
     * but before any TaskMgr instance (which has a shutdown level of 1).
     */
     SetProcessShutdownParameters(2, 0);
-
-    InitRSHELL();
 
     TRACE("Explorer starting... Command line: %S\n", lpCmdLine);
 

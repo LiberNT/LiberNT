@@ -215,6 +215,29 @@ rdpserver_from_source_enabled() {
 	return 1
 }
 
+# The WinUI 3 source is opt-in. An explicit CMake value takes precedence over
+# menuconfig.
+winui_enabled() {
+	case "$ARCH" in
+		i386|amd64|arm64) ;;
+		*) return 1 ;;
+	esac
+
+	WINUI_SETTING=$(lntconfig_cache_get ENABLE_WINUI)
+	for WINUI_ARG in $ROS_CMAKEOPTS; do
+		case "$WINUI_ARG" in
+			-DENABLE_WINUI=*|-DENABLE_WINUI:*=*)
+				WINUI_SETTING=$(printf '%s' "${WINUI_ARG#*=}" | tr '[:lower:]' '[:upper:]')
+				;;
+		esac
+	done
+
+	case "$WINUI_SETTING" in
+		y|1|ON|YES|TRUE|Y) return 0 ;;
+	esac
+	return 1
+}
+
 felix86_enabled() {
 	[ "$ARCH" = "riscv64" ] || return 1
 
@@ -301,6 +324,9 @@ sync_feeds() {
 	fi
 	if rdpserver_from_source_enabled; then
 		FEEDS_WANTED="$FEEDS_WANTED openssl freerdp openh264 bzip2"
+	fi
+	if winui_enabled; then
+		FEEDS_WANTED="$FEEDS_WANTED winui"
 	fi
 
 	echo "Updating source feeds:$FEEDS_WANTED"

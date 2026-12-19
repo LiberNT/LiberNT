@@ -148,9 +148,18 @@ static HRESULT WINAPI ddraw7_QueryInterface(IDirectDraw7 *iface, REFIID riid, vo
     /* The refcount unit test revealed that an IDirect3D7 interface can only
      * be queried from a DirectDraw object that was created as an IDirectDraw7
      * interface. The older interfaces can query any IDirect3D version except
-     * 7, because they are all initially created as IDirectDraw. This isn't
-     * really crucial behavior, and messy to implement with the common
-     * creation function, so it has been left out here. */
+     * 7, because they are all initially created as IDirectDraw. */
+#ifdef __LIBERNT__
+    /* TODO: objects created through COM still offer every version */
+    if (((ddraw->flags & DDRAW_CREATED_LEGACY) && IsEqualGUID(&IID_IDirect3D7, riid))
+            || ((ddraw->flags & DDRAW_CREATED_EX) && (IsEqualGUID(&IID_IDirect3D3, riid)
+            || IsEqualGUID(&IID_IDirect3D2, riid) || IsEqualGUID(&IID_IDirect3D, riid))))
+    {
+        WARN("%s is not available for this creation function, returning E_NOINTERFACE.\n", debugstr_guid(riid));
+        *out = NULL;
+        return E_NOINTERFACE;
+    }
+#endif
     if (IsEqualGUID(&IID_IDirectDraw7, riid)
             || IsEqualGUID(&IID_IUnknown, riid))
     {

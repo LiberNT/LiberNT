@@ -67,12 +67,18 @@ typedef ULONG MI_PTE, *PMI_PTE;
 typedef ULONG64 MI_PTE, *PMI_PTE;
 #endif
 
+#if defined(MI_ARCH_SOFT_RESERVED_BITS) && MI_ARCH_SOFT_RESERVED_BITS == 2
+#define MI_SOFT_KIND_SHIFT        2
+#define MI_SOFT_PROT_SHIFT        5
+#define MI_SOFT_FILE_SHIFT        10
+#else
 #define MI_SOFT_KIND_SHIFT        1
-#define MI_SOFT_KIND_MASK         0x7ULL
 #define MI_SOFT_PROT_SHIFT        4
-#define MI_SOFT_PROT_MASK         0x1FULL
 #define MI_SOFT_FILE_SHIFT        9
-#define MI_SOFT_FILE_MASK         0x7ULL
+#endif
+#define MI_SOFT_KIND_MASK         0x7ULL
+#define MI_SOFT_PROT_MASK         0x1FULL
+#define MI_SOFT_FILE_MASK         0x3ULL
 #define MI_SOFT_VALUE_SHIFT       12
 
 typedef enum _MI_SOFT_KIND
@@ -132,6 +138,41 @@ ULONG
 MiSoftFile(_In_ MI_PTE Pte)
 {
     return (ULONG)((Pte >> MI_SOFT_FILE_SHIFT) & MI_SOFT_FILE_MASK);
+}
+
+FORCEINLINE
+MI_PTE
+MiSoftWithLeafCache(_In_ MI_PTE Pte, _In_ ULONG LeafFlags)
+{
+    ULONG File;
+
+    switch (LeafFlags & MI_LEAF_CACHE_MASK)
+    {
+        case 0:
+            File = 0;
+            break;
+        case MI_LEAF_NOCACHE:
+            File = 1;
+            break;
+        case MI_LEAF_WRITECOMBINE:
+            File = 2;
+            break;
+        default:
+            MI_ASSERT((LeafFlags & MI_LEAF_CACHE_MASK) == MI_LEAF_DEVICE);
+            File = 3;
+            break;
+    }
+    MI_ASSERT(MiSoftFile(Pte) == 0);
+    return Pte | ((MI_PTE)File << MI_SOFT_FILE_SHIFT);
+}
+
+FORCEINLINE
+ULONG
+MiSoftLeafCache(_In_ MI_PTE Pte)
+{
+    static const ULONG LeafFlags[4] = { 0, MI_LEAF_NOCACHE, MI_LEAF_WRITECOMBINE, MI_LEAF_DEVICE };
+
+    return LeafFlags[MiSoftFile(Pte)];
 }
 
 FORCEINLINE

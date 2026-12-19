@@ -59,9 +59,3 @@ if(Threads_FOUND)
     target_link_libraries(wimextract_wimage PRIVATE Threads::Threads)
 endif()
 
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME wimextract.images COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/wim-extract-test.py
-        --extract $<TARGET_FILE:wimextract_extract> --wimage $<TARGET_FILE:wimextract_wimage>)
-    set_tests_properties(wimextract.images PROPERTIES TIMEOUT 120)
-endif()

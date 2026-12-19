@@ -700,7 +700,7 @@ BCryptOpenAlgorithmProvider(
     if (Implementation != NULL &&
         !KsecEqualWideString(Implementation, MS_PRIMITIVE_PROVIDER))
         return STATUS_NOT_SUPPORTED;
-    if (Flags & ~(BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG))
+    if (Flags & ~(BCRYPT_ALG_HANDLE_HMAC_FLAG | BCRYPT_HASH_REUSABLE_FLAG | BCRYPT_PROV_DISPATCH))
         return STATUS_NOT_SUPPORTED;
 
     Id = KsecAlgorithmIdFromName(AlgorithmId);
@@ -927,8 +927,10 @@ BCryptGenRandom(
     ULONG Flags)
 {
     KSEC_BCRYPT_ALGORITHM *Algorithm;
+    KIRQL Irql = KeGetCurrentIrql();
 
-    if (KeGetCurrentIrql() > APC_LEVEL)
+    if (Irql > DISPATCH_LEVEL ||
+        (Irql > APC_LEVEL && (AlgorithmHandle == NULL || KsecGetPseudoAlgorithm(AlgorithmHandle) != NULL)))
         return STATUS_NOT_SUPPORTED;
     if (Buffer == NULL && BufferSize != 0)
         return STATUS_INVALID_PARAMETER;
@@ -945,6 +947,8 @@ BCryptGenRandom(
     {
         Algorithm = KsecGetAlgorithm(AlgorithmHandle);
         if (Algorithm == NULL || Algorithm->Id != KsecAlgRng)
+            return STATUS_INVALID_HANDLE;
+        if (Irql > APC_LEVEL && !(Algorithm->Header.Flags & BCRYPT_PROV_DISPATCH))
             return STATUS_INVALID_HANDLE;
     }
 

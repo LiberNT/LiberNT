@@ -24,7 +24,7 @@
 #include <stdio.h>
 
 #include "ntstatus.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WIN32_NO_STATUS
 #endif
 #include "windef.h"
@@ -36,7 +36,7 @@
 #include "oleauto.h"
 
 #include "msipriv.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winemsi_s.h"
 #else
 #include "winemsi.h"
@@ -45,7 +45,7 @@
 #include "wine/debug.h"
 #include "wine/exception.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef WIN32_NO_STATUS
 #include <ndk/mmfuncs.h>
 #endif
@@ -74,7 +74,7 @@ static CRITICAL_SECTION_DEBUG custom_action_cs_debug =
 };
 static CRITICAL_SECTION custom_action_cs = { &custom_action_cs_debug, -1, 0, 0, 0, 0 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static CRITICAL_SECTION custom_server_cs;
 static CRITICAL_SECTION_DEBUG custom_server_cs_debug =
 {
@@ -120,7 +120,7 @@ UINT msi_schedule_action( MSIPACKAGE *package, UINT script, const WCHAR *action 
     if (count != 0) newbuf = realloc( package->script_actions[script],
                                       package->script_actions_count[script] * sizeof(WCHAR *) );
     else newbuf = malloc( sizeof(WCHAR *) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!newbuf)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -142,7 +142,7 @@ UINT msi_register_unique_action( MSIPACKAGE *package, const WCHAR *action )
     if (count != 0) newbuf = realloc( package->unique_actions,
                                       package->unique_actions_count * sizeof(WCHAR *) );
     else newbuf = malloc( sizeof(WCHAR *) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!newbuf)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -343,7 +343,7 @@ static void file_running_action(MSIPACKAGE* package, HANDLE Handle,
     struct running_action *action;
 
     action = malloc( sizeof(*action) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!action)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -362,7 +362,7 @@ static UINT custom_get_process_return( HANDLE process )
     GetExitCodeProcess( process, &rc );
     TRACE( "exit code is %lu\n", rc );
     if (rc != 0)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return ERROR_INSTALL_FAILURE;
 #else
         return ERROR_FUNCTION_FAILED;
@@ -434,7 +434,7 @@ typedef struct
     INT type;
     GUID guid;
     DWORD arch;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     USHORT emulated_machine;
     MSIHANDLE remote_handle;
 #endif
@@ -445,7 +445,7 @@ static void free_custom_action_data( custom_action_info *info )
     EnterCriticalSection( &custom_action_cs );
 
     list_remove( &info->entry );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (info->remote_handle)
         MsiCloseHandle( info->remote_handle );
 #endif
@@ -542,6 +542,42 @@ static UINT custom_proc_wrapper( MsiCustomActionEntryPoint entry, MSIHANDLE hins
 }
 #endif
 
+#ifdef __LIBERNT__
+/* A deferred custom action marked no-impersonate runs in the system context: it may make the local system the owner
+ * of what it creates and set any security on it. */
+static BOOL enter_system_context(INT type)
+{
+    static const WCHAR *privileges[] = { L"SeRestorePrivilege", L"SeBackupPrivilege", L"SeTakeOwnershipPrivilege",
+                                         L"SeSecurityPrivilege" };
+    TOKEN_PRIVILEGES enable;
+    HANDLE token;
+    ULONG i;
+
+    if (!(type & msidbCustomActionTypeInScript) || !(type & msidbCustomActionTypeNoImpersonate))
+        return FALSE;
+
+    /* FIXME: Windows 11 runs the action in a server process of the installer service as the local system; this one
+     * keeps the installing user's token and only enables the privileges the system context needs to own and secure
+     * objects */
+    if (!ImpersonateSelf(SecurityImpersonation))
+        return FALSE;
+    if (!OpenThreadToken(GetCurrentThread(), TOKEN_ADJUST_PRIVILEGES, TRUE, &token))
+    {
+        RevertToSelf();
+        return FALSE;
+    }
+    for (i = 0; i < ARRAY_SIZE(privileges); i++)
+    {
+        enable.PrivilegeCount = 1;
+        enable.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+        if (LookupPrivilegeValueW(NULL, privileges[i], &enable.Privileges[0].Luid))
+            AdjustTokenPrivileges(token, FALSE, &enable, 0, NULL, NULL);
+    }
+    CloseHandle(token);
+    return TRUE;
+}
+#endif
+
 UINT CDECL __wine_msi_call_dll_function(DWORD client_pid, const GUID *guid)
 {
     MsiCustomActionEntryPoint fn;
@@ -606,6 +642,9 @@ UINT CDECL __wine_msi_call_dll_function(DWORD client_pid, const GUID *guid)
     if (!fn) WARN( "GetProcAddress(%s) failed\n", debugstr_a(proc) );
     else
     {
+#ifdef __LIBERNT__
+        BOOL system_context = enter_system_context( type );
+#endif
         handle_msi_break(action);
 
         __TRY
@@ -619,6 +658,10 @@ UINT CDECL __wine_msi_call_dll_function(DWORD client_pid, const GUID *guid)
             r = ERROR_INSTALL_FAILURE;
         }
         __ENDTRY;
+#ifdef __LIBERNT__
+        if (system_context)
+            RevertToSelf();
+#endif
     }
 
     FreeLibrary(hModule);
@@ -646,7 +689,7 @@ static HANDLE get_admin_token(void)
     return linked.LinkedToken;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static USHORT get_image_machine( const WCHAR *name )
 {
     IMAGE_DOS_HEADER dos;
@@ -749,7 +792,7 @@ static DWORD custom_start_server(MSIPACKAGE *package, DWORD arch)
     WCHAR path[MAX_PATH], cmdline[MAX_PATH + 23];
     PROCESS_INFORMATION pi = {0};
     STARTUPINFOW si = {0};
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR buffer[48];
 #else
     WCHAR buffer[24];
@@ -759,12 +802,12 @@ static DWORD custom_start_server(MSIPACKAGE *package, DWORD arch)
     void *cookie;
     HANDLE pipe;
     BOOL ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     custom_server_wait wait;
     HANDLE watcher;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (emulated_machine)
     {
         if (custom_server_running(&package->custom_server_emulated_process, &package->custom_server_emulated_pipe))
@@ -783,7 +826,7 @@ static DWORD custom_start_server(MSIPACKAGE *package, DWORD arch)
         return ERROR_SUCCESS;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (emulated_machine)
         swprintf(buffer, ARRAY_SIZE(buffer), L"\\\\.\\pipe\\msica_%x_64_%04x",
                  GetCurrentProcessId(), emulated_machine);
@@ -812,7 +855,7 @@ static DWORD custom_start_server(MSIPACKAGE *package, DWORD arch)
             return error;
         }
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (emulated_machine)
     {
         if (!get_emulated_server_path(emulated_machine, path, ARRAY_SIZE(path)))
@@ -824,7 +867,7 @@ static DWORD custom_start_server(MSIPACKAGE *package, DWORD arch)
 #endif
     else
         wcscpy(path, sysdir);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!emulated_machine)
 #endif
     lstrcatW(path, L"\\msiexec.exe");
@@ -865,7 +908,7 @@ static DWORD custom_start_server(MSIPACKAGE *package, DWORD arch)
 
     CloseHandle(pi.hThread);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     wait.process = pi.hProcess;
     wait.done = CreateEventW(NULL, TRUE, FALSE, NULL);
     wait.name = buffer;
@@ -911,7 +954,7 @@ static DWORD custom_start_server(MSIPACKAGE *package, DWORD arch)
         return error;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (emulated_machine)
     {
         package->custom_server_emulated_process = pi.hProcess;
@@ -943,7 +986,7 @@ void custom_stop_server(HANDLE process, HANDLE pipe)
     CloseHandle(pipe);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD custom_start_server_locked(MSIPACKAGE *package, DWORD arch, USHORT emulated_machine)
 {
     DWORD r;
@@ -964,13 +1007,13 @@ static DWORD WINAPI custom_client_thread(void *arg)
     HANDLE pipe;
     DWORD size;
     DWORD rc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT attempt;
 #endif
 
     CoInitializeEx(NULL, COINIT_MULTITHREADED); /* needed to marshal streams */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     for (attempt = 0;; attempt++)
     {
         if (info->emulated_machine)
@@ -1094,7 +1137,7 @@ static BOOL get_binary_type( const WCHAR *name, DWORD *type )
                 return TRUE;
             case IMAGE_FILE_MACHINE_AMD64:
             case IMAGE_FILE_MACHINE_ARM64:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             case IMAGE_FILE_MACHINE_RISCV64:
 #endif
                 *type = SCS_64BIT_BINARY;
@@ -1129,7 +1172,7 @@ static custom_action_info *do_msidbCustomActionTypeDll(
     info->source = wcsdup( source );
     info->action = wcsdup( action );
     info->handle = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     info->remote_handle = 0;
 #endif
     CoCreateGuid( &info->guid );
@@ -1175,7 +1218,7 @@ static custom_action_info *do_msidbCustomActionTypeDll(
         return NULL;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     info->emulated_machine = get_emulated_server_machine(source, info->arch);
     if (custom_start_server_locked(package, info->arch, info->emulated_machine) != ERROR_SUCCESS)
 #else
@@ -1208,7 +1251,7 @@ static UINT HANDLE_CustomType1( MSIPACKAGE *package, const WCHAR *source, const 
     TRACE("Calling function %s from %s\n", debugstr_w(target), debugstr_w(binary->tmpfile));
 
     if (!(info = do_msidbCustomActionTypeDll( package, type, binary->tmpfile, target, action )))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return ERROR_INSTALL_FAILURE;
 #else
         return ERROR_FUNCTION_FAILED;
@@ -1318,7 +1361,7 @@ static UINT HANDLE_CustomType17( MSIPACKAGE *package, const WCHAR *source, const
     }
 
     if (!(info = do_msidbCustomActionTypeDll( package, type, file->TargetPath, target, action )))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return ERROR_INSTALL_FAILURE;
 #else
         return ERROR_FUNCTION_FAILED;
@@ -1358,7 +1401,7 @@ static UINT HANDLE_CustomType19( MSIPACKAGE *package, const WCHAR *source, const
     {
         LPCWSTR error = MSI_RecordGetString( row, 1 );
         if ((package->ui_level & INSTALLUILEVEL_MASK) != INSTALLUILEVEL_NONE)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             msi_basic_ui_message_box( package, error, MB_OK );
 #else
             MessageBoxW( NULL, error, NULL, MB_OK );
@@ -1366,7 +1409,7 @@ static UINT HANDLE_CustomType19( MSIPACKAGE *package, const WCHAR *source, const
         msiobj_release( &row->hdr );
     }
     else if ((package->ui_level & INSTALLUILEVEL_MASK) != INSTALLUILEVEL_NONE)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         msi_basic_ui_message_box( package, deformated, MB_OK );
 #else
         MessageBoxW( NULL, deformated, NULL, MB_OK );
@@ -1605,7 +1648,7 @@ static custom_action_info *do_msidbCustomActionTypeScript(
     msiobj_addref( &package->hdr );
     info->package = package;
     info->type = type;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     info->target = function ? wcsdup( function ) : NULL;
     info->source = script ? wcsdup( script ) : NULL;
     info->action = action ? wcsdup( action ) : NULL;
@@ -1836,7 +1879,7 @@ UINT ACTION_CustomAction(MSIPACKAGE *package, const WCHAR *action)
     const WCHAR *source, *target, *ptr, *deferred_data = NULL;
     WCHAR *deformated = NULL;
     int len;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT error_mode = 0;
     BOOL system_context;
 #endif
@@ -1902,7 +1945,7 @@ UINT ACTION_CustomAction(MSIPACKAGE *package, const WCHAR *action)
         goto end;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     system_context = (type & msidbCustomActionTypeInScript) && (type & msidbCustomActionTypeNoImpersonate);
     if (system_context)
         error_mode = SetErrorMode( SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX );
@@ -1974,7 +2017,7 @@ UINT ACTION_CustomAction(MSIPACKAGE *package, const WCHAR *action)
                debugstr_w(target) );
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (system_context)
         SetErrorMode( error_mode );
 #endif
@@ -2012,7 +2055,7 @@ void ACTION_FinishCustomActions(const MSIPACKAGE* package)
 
     handle_count = list_count( &pending_custom_actions );
     wait_handles = malloc( handle_count * sizeof(HANDLE) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!wait_handles)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2045,7 +2088,7 @@ void ACTION_FinishCustomActions(const MSIPACKAGE* package)
     LeaveCriticalSection( &custom_action_cs );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void custom_release_remote_handle( MSIHANDLE handle )
 {
     custom_action_info *info;
@@ -2071,7 +2114,7 @@ UINT __cdecl s_remote_GetActionInfo(const GUID *guid, WCHAR **name, int *type, W
     *name = wcsdup(info->action);
     *type = info->type;
     *hinst = alloc_msihandle(&info->package->hdr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection( &custom_action_cs );
     info->remote_handle = *hinst;
     LeaveCriticalSection( &custom_action_cs );

@@ -1,0 +1,9 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Window redirection host regression tests
+# COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
+
+host_c_test(NAME redirection.frame_reissue SOURCE t_frame_reissue.c COMPONENT win32k
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)
+host_c_test(NAME redirection.update_area SOURCE t_update_area.c COMPONENT win32k
+            INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)

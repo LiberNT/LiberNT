@@ -829,7 +829,7 @@ START_TEST(noredirection_chrome_and_backdrop)
         GreenBg = NULL;
     }
 
-    /* LiberNT private backdrop properties: ReactOS.Dwm.BackdropOpacity/Color/Colorization. */
+    /* LiberNT private backdrop properties: LiberNT.Dwm.BackdropOpacity/Color/Colorization. */
     {
         TEST_DWM_MARGINS Margins = {-1, -1, -1, -1};
         DWORD Transient = 3; /* DWMSBT_TRANSIENTWINDOW */
@@ -847,8 +847,8 @@ START_TEST(noredirection_chrome_and_backdrop)
             ExtendFrame(Glass, &Margins);
             SetWinAttr(Glass, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */,
                        &Transient, sizeof(Transient));
-            SetPropW(Glass, L"ReactOS.Dwm.BackdropOpacity", (HANDLE)(ULONG_PTR)1);
-            SetPropW(Glass, L"ReactOS.Dwm.BackdropColor",
+            SetPropW(Glass, L"LiberNT.Dwm.BackdropOpacity", (HANDLE)(ULONG_PTR)1);
+            SetPropW(Glass, L"LiberNT.Dwm.BackdropColor",
                      (HANDLE)(ULONG_PTR)(RGB(48, 64, 96) + 1));
             ShowWindow(Glass, SW_SHOW);
             SetForegroundWindow(Glass);
@@ -886,9 +886,9 @@ START_TEST(noredirection_chrome_and_backdrop)
             ExtendFrame(StdExtend, &ExtMargins);
             SetWinAttr(StdExtend, 38 /* DWMWA_SYSTEMBACKDROP_TYPE */,
                        &MainType, sizeof(MainType));
-            SetPropW(StdExtend, L"ReactOS.Dwm.BackdropColor",
+            SetPropW(StdExtend, L"LiberNT.Dwm.BackdropColor",
                      (HANDLE)(ULONG_PTR)(RGB(28, 32, 40) + 1));
-            SetPropW(StdExtend, L"ReactOS.Dwm.BackdropColorization",
+            SetPropW(StdExtend, L"LiberNT.Dwm.BackdropColorization",
                      (HANDLE)(ULONG_PTR)(RGB(39, 43, 51) + 1));
             SetForegroundWindow(StdExtend);
             RedrawWindow(StdExtend, NULL, NULL,

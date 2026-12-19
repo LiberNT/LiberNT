@@ -81,6 +81,9 @@
 *.wav binary
 *.xcf binary
 
+# UTF-16 test data, which a line ending conversion would damage
+modules/rostests/winetests/mshtml/utf16*.js binary
+
 # All other extensions not explicitly mentioned here are left for Git to
 # handle automatically.
 # You must not rely on them having a particular line ending style!

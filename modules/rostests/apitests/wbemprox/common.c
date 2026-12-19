@@ -255,3 +255,27 @@ WmiRunSelf(const char *Test, const char *Mode, const char *Argument, HANDLE *Pro
     CloseHandle(Info.hProcess);
     return ExitCode;
 }
+
+void
+WmiCheckString(IWbemClassObject *Object, const WCHAR *Name, const WCHAR *Expected)
+{
+    WCHAR Text[256];
+
+    ok(WmiGetString(Object, Name, Text, ARRAYSIZE(Text)), "%ls is no string\n", Name);
+    ok(!_wcsicmp(Text, Expected), "%ls: %ls, expected %ls\n", Name, Text, Expected);
+}
+
+void
+WmiCheckEmpty(IWbemClassObject *Object, const WCHAR *Name, CIMTYPE Expected)
+{
+    CIMTYPE Type = 0;
+    VARIANT Value;
+    HRESULT hr;
+
+    VariantInit(&Value);
+    hr = IWbemClassObject_Get(Object, Name, 0, &Value, &Type, NULL);
+    ok(hr == S_OK, "Get(%ls) returned 0x%08lx\n", Name, hr);
+    ok(V_VT(&Value) == VT_NULL, "%ls has the variant type %u\n", Name, V_VT(&Value));
+    ok(Type == Expected, "%ls has the type %ld\n", Name, Type);
+    VariantClear(&Value);
+}

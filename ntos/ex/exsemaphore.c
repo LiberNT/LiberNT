@@ -644,6 +644,7 @@ NtQueryMutant(
     }
     else
     {
+        RtlZeroMemory(&Basic, sizeof(Basic));
         Basic.CurrentCount = KeReadStateMutant(Mutant);
         Basic.OwnedByCaller = (Mutant->OwnerThread == KeGetCurrentThread());
         Basic.AbandonedState = Mutant->Abandoned;
