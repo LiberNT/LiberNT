@@ -75,7 +75,7 @@ coclass SmartTee {}
 ]
 coclass VfwCapture {}
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 [
     helpstring("Generic WDM Filter Proxy"),
     threading(both),

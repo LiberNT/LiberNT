@@ -225,6 +225,7 @@ DriverEntry(PDRIVER_OBJECT DriverObject,
             PUNICODE_STRING RegistryPath)
 {
     RTL_QUERY_REGISTRY_TABLE QueryTable[2];
+    ULONG IoctlInterface = 0;
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(RegistryPath);
@@ -242,9 +243,10 @@ DriverEntry(PDRIVER_OBJECT DriverObject,
 
     RtlZeroMemory(QueryTable, sizeof(RTL_QUERY_REGISTRY_TABLE) * 2);
 
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_REQUIRED | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"IoctlInterface";
-    QueryTable[0].EntryContext = &IoctlEnabled;
+    QueryTable[0].EntryContext = &IoctlInterface;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     Status = RtlQueryRegistryValues(RTL_REGISTRY_SERVICES,
                                     L"Pcmcia\\Parameters",
@@ -254,8 +256,10 @@ DriverEntry(PDRIVER_OBJECT DriverObject,
     if (!NT_SUCCESS(Status))
     {
         /* Key not present so assume disabled */
-        IoctlEnabled = FALSE;
+        IoctlInterface = 0;
     }
+
+    IoctlEnabled = (IoctlInterface != 0);
 
     DPRINT("PCMCIA: Ioctl interface %s\n",
            (IoctlEnabled ? "enabled" : "disabled"));

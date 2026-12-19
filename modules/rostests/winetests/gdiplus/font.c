@@ -500,7 +500,7 @@ static void test_fontfamily (void)
     expect (Ok, stat);
     expect (0, lstrcmpiW(itsName, L"Tahoma"));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!is_reactos() && (GetNTVersion() < _WIN32_WINNT_WIN7))
     {
         win_skip("Skipping test that crashes on Windows 2003 / Vista\n");
@@ -511,7 +511,7 @@ static void test_fontfamily (void)
     /* Crashes on Windows XP SP2 and Vista */
     stat = GdipGetFamilyName (family, NULL, LANG_NEUTRAL);
     expect (Ok, stat);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }
 #endif
 
@@ -1094,7 +1094,7 @@ static void test_font_transform(void)
     REAL rotated_height = 340.847534, sheared_height = 1532.984985;
 
     hdc = CreateCompatibleDC(0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         LOGFONTA lfTahoma = { -100, 100 };
         HFONT hfont, hfontOld;

@@ -773,11 +773,28 @@ std::vector<std::wstring> CatalogQueries(const DeviceInfo &device)
     return queries;
 }
 
+static bool PublishedDate(const std::wstring &text, FILETIME *date)
+{
+    SYSTEMTIME time = {};
+    unsigned month = 0, day = 0, year = 0;
+
+    if (swscanf(text.c_str(), L"%u/%u/%u", &month, &day, &year) != 3 || month < 1 || month > 12 || day < 1 ||
+        day > 31 || year < 1980 || year > 9999)
+    {
+        return false;
+    }
+    time.wYear = (WORD)year;
+    time.wMonth = (WORD)month;
+    time.wDay = (WORD)day;
+    return SystemTimeToFileTime(&time, date) != FALSE;
+}
+
 DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &version,
-                               const std::vector<std::wstring> &offeredIds)
+                               const std::vector<std::wstring> &offeredIds, const std::wstring &published)
 {
     DWORDLONG installed, offered;
     DWORD installedRank, offeredRank;
+    FILETIME publishedDate;
 
     if (NeedsDriver(device) || device.Inf.empty() || device.DriverVersion.empty())
         return DriverOrder::Missing;
@@ -787,6 +804,12 @@ DriverOrder CompareVersionText(const DeviceInfo &device, const std::wstring &ver
         return offeredRank < installedRank ? DriverOrder::Newer : DriverOrder::Older;
     if (offeredRank == MAXDWORD && GenericDriver(device))
         return DriverOrder::Newer;
+    /* At the same rank PnP prefers the later driver date, and a driver is never dated after its update was published */
+    if ((device.DriverDateData.dwLowDateTime || device.DriverDateData.dwHighDateTime) &&
+        PublishedDate(published, &publishedDate) && CompareFileTime(&publishedDate, &device.DriverDateData) < 0)
+    {
+        return DriverOrder::Older;
+    }
     installed = ParseVersion(device.DriverVersion);
     offered = ParseVersion(version);
     if (offered == installed)

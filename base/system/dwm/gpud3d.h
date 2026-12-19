@@ -33,6 +33,8 @@ BOOL DwmD3dHasClosedWindow(const DWM_WIN *Window);
 BOOL DwmD3dBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
                  BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount);
 BOOL DwmD3dWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY);
+BOOL DwmD3dAnimatedWindow(const DWM_WIN *Window, const BYTE *Pixels, LONG OriginX, LONG OriginY);
+void DwmD3dCommitStableWindow(const DWM_WIN *Window);
 BOOL DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY);
 BOOL DwmD3dBlurRect(const RECT *Rect, ULONG Radius);
 BOOL DwmD3dCaptureBackdrop(const DWM_WIN *Window, const RECTL *Rectangles,
@@ -53,6 +55,7 @@ BOOL DwmD3dSetPointerImage(LONG Width, LONG Height, const ULONG *Image, const UL
 BOOL DwmD3dDrawPointer(const RECT *Rect);
 BOOL DwmD3dMirrorCanvas(HDC Screen, ULONG ReadRequest);
 DWM_GPU_RESULT DwmD3dEnd(void);
+BOOL DwmD3dPixelsPending(void);
 DWM_GPU_RESULT DwmD3dRetry(void);
 DWM_GPU_RESULT DwmD3dCheckOutput(void);
 BOOL DwmD3dOutputMoved(void);

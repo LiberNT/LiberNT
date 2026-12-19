@@ -1283,7 +1283,7 @@ BOOL BIDI_GetStrengths(const WCHAR *string, unsigned int count, const SCRIPT_CON
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* FIXME: Windows counts U+00AD and other characters outside ASCII differently from their Unicode class */
 BOOL BIDI_IsNeutral(WCHAR ch)
 {

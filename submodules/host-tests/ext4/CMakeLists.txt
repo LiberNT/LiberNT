@@ -35,3 +35,5 @@ target_compile_definitions(ext4_dirblock PRIVATE
     CONFIG_USE_DEFAULT_CFG=1 CONFIG_HAVE_PORT_DEBUG=1 CONFIG_HAVE_OWN_ERRNO=1 CONFIG_UNALIGNED_ACCESS=1)
 target_compile_options(ext4_dirblock PRIVATE -w)
 add_test(NAME ext4.dirblock COMMAND $<TARGET_FILE:ext4_dirblock>)
+
+host_c_test(NAME ext4.close_lock SOURCE t_close_lock.c COMPONENT ext4)

@@ -1086,7 +1086,7 @@ FileRecord::ReplaceListedExtendedAttributes(
     if (!NT_SUCCESS(Status))
         goto RestoreBase;
     Status = PrepareAutomaticTimestamps(
-        NTFS_BASIC_INFO_CHANGE_TIME,
+        NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES,
         NULL);
     if (!NT_SUCCESS(Status))
         goto RestoreBase;
@@ -1702,7 +1702,7 @@ FileRecord::UpdateExtendedAttributes(
     else
     {
         Status = PrepareAutomaticTimestamps(
-            NTFS_BASIC_INFO_CHANGE_TIME,
+            NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES,
             NULL);
         if (!NT_SUCCESS(Status))
             goto Restore;

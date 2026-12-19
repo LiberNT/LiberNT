@@ -525,6 +525,8 @@ OpenThemeClass(PTHEME_FILE ThemeFile, LPCWSTR AppName, LPCWSTR DefaultAppName, L
         if (Entry[0] &&
             FindListedClass(ThemeFile, AppName, DefaultAppName, Entry, &QualifiedSeen, FoundApp, FoundClass))
             return OpenClassHandle(ThemeFile, FoundApp, FoundClass, Dpi);
+        if (UXTHEME_IsAnimationClass(Entry))
+            return OpenClassHandle(ThemeFile, L"", Entry, Dpi);
         if (!End)
             return NULL;
         Start = End + 1;
