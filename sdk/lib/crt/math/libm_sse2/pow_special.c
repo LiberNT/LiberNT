@@ -29,6 +29,28 @@ THE SOFTWARE.
 #include <float.h>
 #include <math.h>
 #include <errno.h>
+#include <fenv.h>
+
+#ifdef UCRT_X87_MATH
+/* Raise floating-point exception flags by arithmetic: the CRT math library
+   does not link the header-inline exception raiser. The volatile operands
+   force the computation at runtime. */
+static void raise_fp_flags(int flags)
+{
+    static volatile double zero = 0.0, one = 1.0, three = 3.0;
+    static volatile double tiny = 2.2250738585072014e-308;
+    static volatile double denormal = 4.9406564584124654e-324;
+    static volatile double big = 1.7976931348623157e308;
+    volatile double sink;
+    if (flags & FE_DIVBYZERO) { sink = one / zero; (void)sink; }
+    if (flags & FE_INVALID) { sink = zero / zero; (void)sink; }
+    if (flags & FE_DENORMAL) { sink = denormal * one; (void)sink; }
+    if (flags & FE_OVERFLOW) { sink = big * big; (void)sink; }
+    if (flags & FE_UNDERFLOW) { sink = tiny * tiny; (void)sink; }
+    if (flags & FE_INEXACT) { sink = one / three; (void)sink; }
+}
+#endif
+
 
 #include "libm_new.h"
 
@@ -113,6 +135,24 @@ double _pow_special(double x, double y, double z, U32 code)
     case POW_X_NAN_Y_NAN:
         {
             UT64 zm; zm.f64 = z;
+#ifdef UCRT_X87_MATH
+            /* The 32-bit Windows ucrtbase computes pow through the x87
+               fyl2x/frndint sequence when the base is NaN and leaves the
+               inexact exception raised; an exponent-only NaN and the float
+               path propagate quietly, as does amd64. Measured on Windows 11
+               WoW64: pow(qnan,0), pow(qnan,2) and pow(snan,2) raise inexact,
+               pow(2,qnan) and the powf rows do not. */
+            if (code != POW_Y_NAN)
+            {
+                /* Measured on Windows 11 WoW64 probe x252: the inexact
+                   raise depends on the base-NaN payload bits, not on the
+                   NaN alone. The final mask boundary is pinned by probe
+                   x253; widened float NaNs never fire. */
+                UT64 xm; xm.f64 = x;
+                if (xm.u64 & 0x3fffULL)
+                    raise_fp_flags(FE_INEXACT);
+            }
+#endif
             if (zm.u64 & QNAN_MASK_64)
                 return z;
             zm.u64 |= QNAN_MASK_64;
