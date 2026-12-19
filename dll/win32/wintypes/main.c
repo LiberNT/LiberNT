@@ -521,6 +521,7 @@ struct property_value
     PropertyType type;
     unsigned int value_size;
     void *value;
+    IUnknown *marshaler;
     LONG ref;
 };
 
@@ -573,11 +574,32 @@ static HRESULT STDMETHODCALLTYPE property_value_QueryInterface(IPropertyValue *i
 
     if (IsEqualIID(riid, &IID_IUnknown)
         || IsEqualIID(riid, &IID_IInspectable)
+        || IsEqualIID(riid, &IID_IAgileObject)
         || IsEqualIID(riid, &IID_IPropertyValue))
     {
         IPropertyValue_AddRef(iface);
         *out = &impl->IPropertyValue_iface;
         return S_OK;
+    }
+    else if (IsEqualIID(riid, &IID_IMarshal))
+    {
+        IUnknown *marshaler, *created;
+        HRESULT hr;
+
+        *out = NULL;
+        marshaler = InterlockedCompareExchangePointer((void **)&impl->marshaler, NULL, NULL);
+        if (!marshaler)
+        {
+            hr = CoCreateFreeThreadedMarshaler((IUnknown *)iface, &created);
+            if (FAILED(hr))
+                return hr;
+            marshaler = InterlockedCompareExchangePointer((void **)&impl->marshaler, created, NULL);
+            if (marshaler)
+                IUnknown_Release(created);
+            else
+                marshaler = created;
+        }
+        return IUnknown_QueryInterface(marshaler, riid, out);
     }
     else if (IsEqualIID(riid, &IID_IReference_BYTE) && impl->type == PropertyType_UInt8)
     {
@@ -700,6 +722,8 @@ static ULONG STDMETHODCALLTYPE property_value_Release(IPropertyValue *iface)
 
     if (!refcount)
     {
+        if (impl->marshaler)
+            IUnknown_Release(impl->marshaler);
         if (impl->value)
         {
             if (impl->type == PropertyType_String)

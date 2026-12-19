@@ -6,6 +6,7 @@
  */
 
 #include "winrt_apitest.h"
+#include <cguid.h>
 
 struct map_handler
 {
@@ -80,6 +81,115 @@ CreateString(
     IPropertyValueStatics_CreateString(Statics, String, &Value);
     WindowsDeleteString(String);
     return Value;
+}
+
+static DWORD WINAPI
+ReadBoxedDouble(void *Parameter)
+{
+    IStream *Stream = Parameter;
+    IPropertyValue *Property = NULL;
+    DOUBLE Value = 0.0;
+    HRESULT hr;
+
+    hr = RoInitialize(RO_INIT_SINGLETHREADED);
+    ok(SUCCEEDED(hr), "STA initialization returned %#lx\n", hr);
+    if (FAILED(hr))
+    {
+        IStream_Release(Stream);
+        return 1;
+    }
+    hr = CoGetInterfaceAndReleaseStream(Stream, &IID_IPropertyValue, (void **)&Property);
+    ok(hr == S_OK && Property, "Unmarshaling returned %#lx, %p\n", hr, Property);
+    if (SUCCEEDED(hr) && Property)
+    {
+        hr = IPropertyValue_GetDouble(Property, &Value);
+        ok(hr == S_OK && Value == 0.8, "GetDouble returned %#lx, %.17g\n", hr, Value);
+        IPropertyValue_Release(Property);
+    }
+    RoUninitialize();
+    return 0;
+}
+
+static void
+CheckPropertyMarshaler(HRESULT Result, IInspectable *Object, BOOL Transfer)
+{
+    IUnknown *Agile = NULL, *Outer = NULL, *Identity = NULL;
+    IMarshal *Marshal = NULL;
+    IStream *Stream = NULL;
+    CLSID ClassId = {0};
+    HANDLE Thread;
+    HRESULT hr;
+
+    ok(Result == S_OK && Object, "Creating the box returned %#lx, %p\n", Result, Object);
+    if (FAILED(Result) || !Object)
+        return;
+    hr = IInspectable_QueryInterface(Object, &IID_IAgileObject, (void **)&Agile);
+    ok(hr == S_OK && Agile, "IAgileObject returned %#lx, %p\n", hr, Agile);
+    if (Agile)
+        IUnknown_Release(Agile);
+    hr = IInspectable_QueryInterface(Object, &IID_IMarshal, (void **)&Marshal);
+    ok(hr == S_OK && Marshal, "IMarshal returned %#lx, %p\n", hr, Marshal);
+    if (Marshal)
+    {
+        hr = IInspectable_QueryInterface(Object, &IID_IUnknown, (void **)&Outer);
+        ok(hr == S_OK && Outer, "IUnknown returned %#lx, %p\n", hr, Outer);
+        hr = IMarshal_QueryInterface(Marshal, &IID_IUnknown, (void **)&Identity);
+        ok(hr == S_OK && Identity == Outer, "IMarshal returned %#lx, identity %p, expected %p\n", hr, Identity, Outer);
+        if (Identity)
+            IUnknown_Release(Identity);
+        if (Outer)
+            IUnknown_Release(Outer);
+        hr = IMarshal_GetUnmarshalClass(Marshal, &IID_IInspectable, Object, MSHCTX_INPROC, NULL, MSHLFLAGS_NORMAL, &ClassId);
+        ok(hr == S_OK && IsEqualGUID(&ClassId, &CLSID_InProcFreeMarshaler), "In-process class %s, hr %#lx\n", wine_dbgstr_guid(&ClassId), hr);
+        IMarshal_Release(Marshal);
+        if (Transfer)
+        {
+            hr = CoMarshalInterThreadInterfaceInStream(&IID_IPropertyValue, (IUnknown *)Object, &Stream);
+            ok(hr == S_OK && Stream, "Marshaling returned %#lx, %p\n", hr, Stream);
+        }
+    }
+    IInspectable_Release(Object);
+    if (!Stream)
+        return;
+
+    Thread = CreateThread(NULL, 0, ReadBoxedDouble, Stream, 0, NULL);
+    ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
+    if (Thread)
+    {
+        DWORD Wait = WaitForSingleObject(Thread, INFINITE);
+        ok(Wait == WAIT_OBJECT_0, "Waiting for the STA returned %lu\n", Wait);
+        CloseHandle(Thread);
+    }
+    else
+    {
+        CoReleaseMarshalData(Stream);
+        IStream_Release(Stream);
+    }
+}
+
+START_TEST(PropertyValueMarshal)
+{
+    IPropertyValueStatics *Statics;
+    IInspectable *Object = NULL;
+    DOUBLE Value = 0.8;
+    HRESULT hr;
+
+    hr = RoInitialize(RO_INIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "RoInitialize failed, hr %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = GetFactory(RuntimeClass_Windows_Foundation_PropertyValue, &IID_IPropertyValueStatics, (void **)&Statics);
+    ok(hr == S_OK, "PropertyValue statics returned hr %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = IPropertyValueStatics_CreateDouble(Statics, Value, &Object);
+        CheckPropertyMarshaler(hr, Object, TRUE);
+        Object = NULL;
+        hr = IPropertyValueStatics_CreateDoubleArray(Statics, 1, &Value, &Object);
+        CheckPropertyMarshaler(hr, Object, FALSE);
+        IPropertyValueStatics_Release(Statics);
+    }
+    RoUninitialize();
 }
 
 static HRESULT
