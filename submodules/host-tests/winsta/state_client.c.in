@@ -1,0 +1,155 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that winsta takes the session counters only from a session state pipe that SYSTEM made
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef uint32_t ULONG, DWORD;
+typedef uintptr_t ULONG_PTR;
+typedef int32_t NTSTATUS;
+typedef int BOOL;
+typedef unsigned char UCHAR, BOOLEAN;
+typedef const void *LPCWSTR;
+typedef void *HANDLE, *PSID, *PSECURITY_DESCRIPTOR;
+typedef struct { UCHAR Value[6]; } SID_IDENTIFIER_AUTHORITY;
+typedef struct { ULONG Code; ULONG Status; ULONG Session; ULONG Total; } SESSION_STATE_MESSAGE;
+
+#define TRUE 1
+#define FALSE 0
+#define MAXDWORD 0xFFFFFFFFu
+#define NT_SUCCESS(s) ((NTSTATUS)(s) >= 0)
+#define STATUS_SUCCESS 0
+#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
+#define GENERIC_READ 0x80000000u
+#define GENERIC_WRITE 0x40000000u
+#define OPEN_EXISTING 3u
+#define SECURITY_SQOS_PRESENT 0x00100000u
+#define SECURITY_IDENTIFICATION 0x00010000u
+#define PIPE_READMODE_MESSAGE 0x2u
+#define OWNER_SECURITY_INFORMATION 0x1u
+#define SECURITY_NT_AUTHORITY {0, 0, 0, 0, 0, 5}
+#define SECURITY_LOCAL_SYSTEM_RID 18
+#define SECURITY_LOCAL_SERVICE_RID 19
+#define ERROR_SUCCESS 0u
+#define ERROR_PIPE_BUSY 231u
+#define SESSION_STATE_COUNTERS 3
+#define SESSION_STATE_PIPE L"\\\\.\\pipe\\LiberNT-SessionState"
+#define RtlZeroMemory(d, n) memset((d), 0, (n))
+
+static const HANDLE Pipe = (HANDLE)0x10;
+static ULONG OwnerRid, Sids;
+static DWORD LastError;
+static int Queries;
+
+static DWORD GetLastError(void) { return LastError; }
+static BOOL CloseHandle(HANDLE handle) { assert(handle == Pipe); return TRUE; }
+static BOOL WaitNamedPipeW(LPCWSTR name, DWORD timeout) { (void)name; (void)timeout; return FALSE; }
+static HANDLE CreateFileW(LPCWSTR name, DWORD access, DWORD share, void *attributes, DWORD disposition, DWORD flags,
+                          HANDLE model)
+{
+    (void)name; (void)access; (void)share; (void)attributes; (void)disposition; (void)flags; (void)model;
+    return Pipe;
+}
+static BOOL SetNamedPipeHandleState(HANDLE pipe, DWORD *mode, DWORD *count, DWORD *timeout)
+{
+    (void)count; (void)timeout;
+    assert(pipe == Pipe && *mode == PIPE_READMODE_MESSAGE);
+    return TRUE;
+}
+static BOOL GetNamedPipeServerSessionId(HANDLE pipe, ULONG *session)
+{
+    assert(pipe == Pipe);
+    *session = 0;
+    return TRUE;
+}
+static NTSTATUS NtQuerySecurityObject(HANDLE handle, ULONG information, PSECURITY_DESCRIPTOR sd, ULONG size, ULONG *needed)
+{
+    assert(handle == Pipe && information == OWNER_SECURITY_INFORMATION);
+    assert(size >= sizeof(ULONG));
+    *(ULONG *)sd = OwnerRid;
+    *needed = sizeof(ULONG);
+    return STATUS_SUCCESS;
+}
+static NTSTATUS RtlGetOwnerSecurityDescriptor(PSECURITY_DESCRIPTOR sd, PSID *owner, BOOLEAN *defaulted)
+{
+    *owner = *(ULONG *)sd ? sd : NULL;
+    *defaulted = FALSE;
+    return STATUS_SUCCESS;
+}
+static NTSTATUS RtlAllocateAndInitializeSid(SID_IDENTIFIER_AUTHORITY *authority, UCHAR count, ULONG r0, ULONG r1, ULONG r2,
+                                            ULONG r3, ULONG r4, ULONG r5, ULONG r6, ULONG r7, PSID *sid)
+{
+    static ULONG Rid;
+    (void)r1; (void)r2; (void)r3; (void)r4; (void)r5; (void)r6; (void)r7;
+    assert(authority->Value[5] == 5 && count == 1);
+    Rid = r0;
+    *sid = &Rid;
+    ++Sids;
+    return STATUS_SUCCESS;
+}
+static BOOLEAN RtlEqualSid(PSID a, PSID b) { return *(ULONG *)a == *(ULONG *)b; }
+static PSID RtlFreeSid(PSID sid) { assert(sid); --Sids; return NULL; }
+static BOOL WriteFile(HANDLE pipe, const void *buffer, DWORD size, DWORD *done, void *overlapped)
+{
+    const SESSION_STATE_MESSAGE *message = buffer;
+    assert(pipe == Pipe && !overlapped && size == sizeof(*message));
+    assert(message->Code == SESSION_STATE_COUNTERS);
+    ++Queries;
+    *done = size;
+    return TRUE;
+}
+static BOOL ReadFile(HANDLE pipe, void *buffer, DWORD size, DWORD *done, void *overlapped)
+{
+    SESSION_STATE_MESSAGE *message = buffer;
+    assert(pipe == Pipe && !overlapped && size == sizeof(*message));
+    memset(message, 0, sizeof(*message));
+    message->Total = 4;
+    *done = size;
+    return TRUE;
+}
+
+@implementation@
+
+static int Checks, Failures;
+static void Check(int passed, const char *what)
+{
+    Checks++;
+    if (passed)
+        return;
+    Failures++;
+    printf("FAIL %s\n", what);
+}
+
+int main(void)
+{
+    SESSION_STATE_MESSAGE message;
+    BOOL found;
+
+    OwnerRid = SECURITY_LOCAL_SERVICE_RID;
+    Queries = 0;
+    found = GetSessionCounters(&message);
+    Check(!found, "winsta takes the session counters from a pipe that a service made");
+    Check(Queries == 0, "winsta asks a pipe that a service made for the session counters");
+    OwnerRid = 0;
+    Queries = 0;
+    found = GetSessionCounters(&message);
+    Check(!found, "winsta takes the session counters from a pipe whose owner is not SYSTEM");
+    Check(Queries == 0, "winsta asks a pipe whose owner is not SYSTEM for the session counters");
+    OwnerRid = SECURITY_LOCAL_SYSTEM_RID;
+    Queries = 0;
+    memset(&message, 0, sizeof(message));
+    found = GetSessionCounters(&message);
+    Check(found, "winsta does not take the session counters from a pipe that SYSTEM made");
+    Check(Queries == 1, "winsta does not ask a pipe that SYSTEM made once");
+    Check(message.Total == 4, "winsta does not return the counters that SYSTEM's pipe sent");
+    Check(Sids == 0, "winsta leaks a SID");
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
+}

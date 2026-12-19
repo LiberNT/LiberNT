@@ -35,6 +35,7 @@
 #ifdef __LIBERNT__
 #include "winreg.h"
 #include "winsvc.h"
+#include <aclapi.h>
 #include <remoteconsole.h>
 #endif
 #include "wine/debug.h"
@@ -85,27 +86,42 @@ BOOL WINAPI WTSConnectSessionA(ULONG LogonId, ULONG TargetLogonId, PSTR pPasswor
  *                WTSConnectSessionW  (WTSAPI32.@)
  */
 #ifdef __LIBERNT__
+/* Only a pipe made by SYSTEM in session 0 gets a password or a session query */
+static BOOL wts_server_is_system(HANDLE pipe)
+{
+    PSECURITY_DESCRIPTOR sd = NULL;
+    PSID owner = NULL;
+    ULONG session = MAXDWORD;
+    BOOL system;
+
+    if (!GetNamedPipeServerSessionId(pipe, &session) || session != 0)
+        return FALSE;
+    if (GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner, NULL, NULL, NULL, &sd) != ERROR_SUCCESS)
+        return FALSE;
+    system = owner && IsWellKnownSid(owner, WinLocalSystemSid);
+    LocalFree(sd);
+    return system;
+}
+
 /* The RDP server, which runs in session 0, decides from the caller's identity */
 static BOOL wts_session_control(SESSION_CONTROL_MESSAGE *message)
 {
     DWORD bytes, mode = PIPE_READMODE_MESSAGE;
-    ULONG server_session = MAXDWORD;
     HANDLE pipe;
     BOOL done;
 
     pipe = CreateFileW(SESSION_CONTROL_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                       SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL);
+                       SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
     if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeW(SESSION_CONTROL_PIPE, 60000))
         pipe = CreateFileW(SESSION_CONTROL_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                           SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL);
+                           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
     if (pipe == INVALID_HANDLE_VALUE)
     {
         SecureZeroMemory(message->Password, sizeof(message->Password));
         SetLastError(ERROR_NOT_SUPPORTED);
         return FALSE;
     }
-    done = GetNamedPipeServerSessionId(pipe, &server_session) && server_session == 0 &&
-           SetNamedPipeHandleState(pipe, &mode, NULL, NULL) &&
+    done = wts_server_is_system(pipe) && SetNamedPipeHandleState(pipe, &mode, NULL, NULL) &&
            WriteFile(pipe, message, sizeof(*message), &bytes, NULL) &&
            ReadFile(pipe, message, sizeof(*message), &bytes, NULL) && bytes == sizeof(*message);
     CloseHandle(pipe);
@@ -630,19 +646,17 @@ static BOOL wts_session_exists(DWORD session_id)
 static BOOL wts_session_state_call(SESSION_STATE_MESSAGE *message)
 {
     DWORD bytes, mode = PIPE_READMODE_MESSAGE;
-    ULONG server_session = MAXDWORD;
     HANDLE pipe;
     BOOL done;
 
     pipe = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                       SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL);
+                       SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
     if (pipe == INVALID_HANDLE_VALUE && GetLastError() == ERROR_PIPE_BUSY && WaitNamedPipeW(SESSION_STATE_PIPE, 5000))
         pipe = CreateFileW(SESSION_STATE_PIPE, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
-                           SECURITY_SQOS_PRESENT | SECURITY_IMPERSONATION, NULL);
+                           SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, NULL);
     if (pipe == INVALID_HANDLE_VALUE)
         return FALSE;
-    done = GetNamedPipeServerSessionId(pipe, &server_session) && server_session == 0 &&
-           SetNamedPipeHandleState(pipe, &mode, NULL, NULL) &&
+    done = wts_server_is_system(pipe) && SetNamedPipeHandleState(pipe, &mode, NULL, NULL) &&
            WriteFile(pipe, message, sizeof(*message), &bytes, NULL) &&
            ReadFile(pipe, message, sizeof(*message), &bytes, NULL) && bytes == sizeof(*message);
     CloseHandle(pipe);
