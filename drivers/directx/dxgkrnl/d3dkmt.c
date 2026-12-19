@@ -5500,7 +5500,7 @@ DxgkpQueryAdapterInfoCaptured(
             if (DriverCaps == NULL)
                 DXGKP_QUERY_RETURN(STATUS_INSUFFICIENT_RESOURCES);
             RtlZeroMemory(DriverCaps, DXGKP_DRIVERCAPS_QUERY_SIZE);
-            CapsStatus = DxgkpQueryDriverCaps(Adapter, DriverCaps);
+            CapsStatus = DxgkpGetDriverCaps(Adapter, DriverCaps);
             if (!NT_SUCCESS(CapsStatus))
             {
                 ExFreePoolWithTag(DriverCaps, TAG_DXGK_CAPTURE);
@@ -5556,7 +5556,7 @@ DxgkpQueryAdapterInfoCaptured(
             if (DriverCaps == NULL)
                 DXGKP_QUERY_RETURN(STATUS_INSUFFICIENT_RESOURCES);
             RtlZeroMemory(DriverCaps, DXGKP_DRIVERCAPS_QUERY_SIZE);
-            CapsStatus = DxgkpQueryDriverCaps(Adapter, DriverCaps);
+            CapsStatus = DxgkpGetDriverCaps(Adapter, DriverCaps);
             if (!NT_SUCCESS(CapsStatus))
             {
                 ExFreePoolWithTag(DriverCaps, TAG_DXGK_CAPTURE);
@@ -9051,7 +9051,7 @@ DxgkpSetGammaRampCore(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
     RtlZeroMemory(Caps, DXGKP_DRIVERCAPS_QUERY_SIZE);
-    Status = DxgkpQueryDriverCaps(Adapter, Caps);
+    Status = DxgkpGetDriverCaps(Adapter, Caps);
     Supported = NT_SUCCESS(Status) && DxgkpGammaTypeSupported(Caps, pData->Type);
     ExFreePoolWithTag(Caps, TAG_DXGK_CAPTURE);
     if (NT_SUCCESS(Status) && !Supported && pData->Type == D3DDDI_GAMMARAMP_RGB256x3x16)
