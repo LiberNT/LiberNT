@@ -3648,6 +3648,11 @@ DxgkPresent(
     _In_ ULONG InputLength);
 
 NTSTATUS
+DxgkPresentWithMoves(
+    _Inout_ D3DKMT_PRESENT *Present,
+    _In_ ULONG InputLength);
+
+NTSTATUS
 NTAPI
 DxgkPresentWithOverlays(
     _Inout_ RXGK_PRESENT_OVERLAYS *Request,
@@ -4591,6 +4596,7 @@ DxgkDisplayPresentRect(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_opt_ const RECT *DirtyRect);
 
+struct _DWM_MOVE_RECT;
 NTSTATUS
 DxgkDisplayPresentCrossAdapter(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -4600,6 +4606,8 @@ DxgkDisplayPresentCrossAdapter(
     _In_ SIZE_T SourceSize,
     _In_reads_opt_(RectCount) const RECT *Rects,
     _In_ ULONG RectCount,
+    _In_reads_opt_(MoveCount) const struct _DWM_MOVE_RECT *Moves,
+    _In_ ULONG MoveCount,
     _In_ ULONG64 CompositorGeneration);
 
 NTSTATUS
