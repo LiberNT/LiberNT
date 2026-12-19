@@ -28,6 +28,7 @@ list(APPEND SOURCE
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
+    math_dexp.c
     math_norm.c
     memset.c
     runtime_fma3.c
