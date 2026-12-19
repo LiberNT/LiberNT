@@ -1244,7 +1244,7 @@ bool NeedsInfVerification(const CatalogUpdate &update, const std::vector<std::ws
 }
 
 void FilterOfferedUpdates(std::vector<CatalogUpdate> &updates, const std::vector<std::wstring> &ids,
-                          OfferVerifier &verifier)
+                          OfferVerifier &verifier, size_t maxOffers)
 {
     std::vector<CatalogUpdate> kept;
 
@@ -1255,7 +1255,7 @@ void FilterOfferedUpdates(std::vector<CatalogUpdate> &updates, const std::vector
             kept.push_back(update);
             continue;
         }
-        if (kept.empty() && verifier(update))
+        if (kept.size() < maxOffers && verifier(update))
             kept.push_back(update);
     }
     updates.swap(kept);

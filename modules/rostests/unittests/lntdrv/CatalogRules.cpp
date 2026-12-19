@@ -547,11 +547,68 @@ static void CheckTruncatedCodec()
         withExact.push_back(exact);
         withExact.push_back(multiOem);
         InfFileVerifier unusedVerifier(infPath, ids);
-        FilterOfferedUpdates(withExact, ids, unusedVerifier);
+        FilterOfferedUpdates(withExact, ids, unusedVerifier, 1);
         ok(unusedVerifier.Calls == 0, "INF verifier ran despite exact hardware ID match (%u calls)\n",
            unusedVerifier.Calls);
         ok(withExact.size() == 1 && withExact[0].Version == L"6.0.9999.1",
            "exact hardware ID match was not kept as the offer\n");
+
+        ok(writeInf("[Version]\r\nSignature=\"$WINDOWS NT$\"\r\nClass=MEDIA\r\n"
+                    "ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}\r\n"
+                    "[Models]\r\n"
+                    "%Acer%=Install,INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251454\r\n"),
+           "write Acer MEDIA INF for two-offer fallback failed\n");
+        CatalogUpdate firstMulti = multiOem;
+        firstMulti.Id = L"first-multi-oem";
+        CatalogUpdate secondMulti = multiOem;
+        secondMulti.Id = L"second-multi-oem";
+        secondMulti.Version = L"6.0.9998.1";
+        std::vector<CatalogUpdate> twoOffers;
+        twoOffers.push_back(firstMulti);
+        twoOffers.push_back(secondMulti);
+        InfFileVerifier twoVerifier(infPath, ids);
+        FilterOfferedUpdates(twoOffers, ids, twoVerifier);
+        ok(twoVerifier.Calls == 2, "expected 2 INF checks for two compatible truncated offers, got %u\n",
+           twoVerifier.Calls);
+        ok(twoOffers.size() == 2 && twoOffers[0].Id == firstMulti.Id && twoOffers[1].Id == secondMulti.Id,
+           "two compatible truncated offers were not both preserved (size %Iu)\n", twoOffers.size());
+
+        DeviceInfo installedDevice;
+        installedDevice.InstanceId = L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251454\\4&1&0";
+        installedDevice.HardwareIds = ids;
+        installedDevice.Inf = L"oem1.inf";
+        installedDevice.DriverVersion = firstMulti.Version;
+        std::vector<HistoryEntry> history(1);
+        history[0].Action = L"install";
+        history[0].InstanceId = installedDevice.InstanceId;
+        history[0].Inf = L"oem1.inf";
+        history[0].Result = 0;
+        history[0].UpdateId = firstMulti.Id;
+        history[0].Version = firstMulti.Version;
+        const HistoryEntry *inUse = CatalogEntryInUse(installedDevice, history);
+        std::wstring chosenId;
+        for (size_t i = 0; i < twoOffers.size(); i++)
+        {
+            if ((inUse && _wcsicmp(inUse->UpdateId.c_str(), twoOffers[i].Id.c_str()) == 0) ||
+                CompareVersionText(installedDevice, twoOffers[i].Version, twoOffers[i].HardwareIds) == DriverOrder::Same)
+            {
+                continue;
+            }
+            chosenId = twoOffers[i].Id;
+            break;
+        }
+        ok(chosenId == secondMulti.Id, "fallback after already-installed offer chose '%ls', expected '%ls'\n",
+           chosenId.c_str(), secondMulti.Id.c_str());
+
+        std::vector<CatalogUpdate> cappedOffers;
+        cappedOffers.push_back(firstMulti);
+        cappedOffers.push_back(secondMulti);
+        InfFileVerifier cappedVerifier(infPath, ids);
+        FilterOfferedUpdates(cappedOffers, ids, cappedVerifier, 1);
+        ok(cappedVerifier.Calls == 1, "expected 1 INF check when capped to 1 offer, got %u\n",
+           cappedVerifier.Calls);
+        ok(cappedOffers.size() == 1 && cappedOffers[0].Id == firstMulti.Id,
+           "scan cap did not keep only the first verified offer\n");
 
         DeleteFileW(infPath);
     }

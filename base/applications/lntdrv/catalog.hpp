@@ -211,7 +211,7 @@ std::wstring SubsystemVendor(const std::wstring &id);
 bool SubsystemVendorMatch(const CatalogUpdate &update, const std::vector<std::wstring> &ids);
 bool NeedsInfVerification(const CatalogUpdate &update, const std::vector<std::wstring> &ids);
 void FilterOfferedUpdates(std::vector<CatalogUpdate> &updates, const std::vector<std::wstring> &ids,
-                          OfferVerifier &verifier);
+                          OfferVerifier &verifier, size_t maxOffers = SIZE_MAX);
 std::wstring TitleClass(const std::wstring &title);
 bool OffersFunctionDriver(const CatalogUpdate &update);
 void RankUpdates(std::vector<CatalogUpdate> &updates);
