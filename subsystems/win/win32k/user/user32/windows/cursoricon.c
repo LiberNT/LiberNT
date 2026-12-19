@@ -3279,6 +3279,17 @@ int WINAPI LookupIconIdFromDirectory(
            fIcon ? GetSystemMetrics(SM_CYICON) : GetSystemMetrics(SM_CYCURSOR), fIcon ? 0 : LR_MONOCHROME );
 }
 
+#ifdef __LIBERNT__
+/* Upscaling costs twice as much as downscaling. */
+static LONGLONG
+CURSORICON_SizePenalty(WORD size, INT desired)
+{
+    LONGLONG delta = (LONGLONG)size - desired;
+
+    return delta < 0 ? -2 * delta : delta;
+}
+
+#endif
 int WINAPI LookupIconIdFromDirectoryEx(
   _In_  PBYTE presbits,
   _In_  BOOL fIcon,
@@ -3289,11 +3300,17 @@ int WINAPI LookupIconIdFromDirectoryEx(
 {
     WORD bppDesired;
     CURSORICONDIR* dir = (CURSORICONDIR*)presbits;
+#ifdef __LIBERNT__
+    int i, best = -1;
+    WORD bestDepth = 0;
+    LONGLONG bestScore = 0;
+#else
     CURSORICONDIRENTRY* entry;
     int i, numMatch = 0, iIndex = -1;
     WORD width, height, BitCount = 0;
     BOOL notPaletted = FALSE;
     ULONG bestScore = 0xFFFFFFFF, score;
+#endif
 
     TRACE("%p, %x, %i, %i, %x.\n", presbits, fIcon, cxDesired, cyDesired, Flags);
 
@@ -3317,6 +3334,51 @@ int WINAPI LookupIconIdFromDirectoryEx(
         if(!cyDesired)
             cyDesired = Flags & LR_DEFAULTSIZE ? GetSystemMetrics(fIcon ? SM_CYICON : SM_CYCURSOR) : 256;
 
+#ifdef __LIBERNT__
+        /* Windows 11 weighs depth together with dimensions. Cursor
+         * selection uses the width alone for the size component. */
+        for (i = 0; i < dir->idCount; ++i)
+        {
+            const CURSORICONDIRENTRY *entry = &dir->idEntries[i];
+            WORD width = fIcon ? entry->ResInfo.icon.bWidth : entry->ResInfo.cursor.wWidth;
+            WORD depth = entry->wBitCount;
+            LONGLONG score = CURSORICON_SizePenalty(width ? width : 256, cxDesired);
+
+            if (fIcon)
+            {
+                WORD height = entry->ResInfo.icon.bHeight;
+                score += CURSORICON_SizePenalty(height ? height : 256, cyDesired);
+            }
+
+            if (!depth)
+            {
+                BYTE colors = fIcon ? entry->ResInfo.icon.bColorCount : 0;
+
+                /* An unspecified palette size stands for 256 colors. */
+                if (!colors)
+                    depth = 8;
+                else if (colors >= 16)
+                    depth = 4;
+                else if (colors >= 8)
+                    depth = 3;
+                else if (colors >= 4)
+                    depth = 2;
+                else
+                    depth = 1;
+            }
+
+            score += 2LL * abs((INT)depth - bppDesired);
+            if (best < 0 || score < bestScore || (score == bestScore && depth > bestDepth))
+            {
+                best = i;
+                bestScore = score;
+                bestDepth = depth;
+            }
+        }
+
+        if (best >= 0)
+            _SEH2_YIELD(return dir->idEntries[best].wResId);
+#else
         /* Find the best match for the desired size */
         for(i = 0; i < dir->idCount; i++)
         {
@@ -3427,6 +3489,7 @@ int WINAPI LookupIconIdFromDirectoryEx(
         }
         if (iIndex >= 0)
             _SEH2_YIELD(return dir->idEntries[iIndex].wResId);
+#endif
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
