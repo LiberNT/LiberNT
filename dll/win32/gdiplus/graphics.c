@@ -8962,7 +8962,7 @@ static BOOL text_bounds(HDC hdc, INT x, INT y, UINT flags, const WCHAR *text, IN
     TEXTMETRICW tm;
     LOGFONTW lf;
     SIZE size;
-    INT advance = 0, rise = 0, pad, i;
+    INT left = 0, right = 0, top = 0, bottom = 0, pen_x = 0, pen_y = 0, pad, i;
 
     if (!GetTextMetricsW(hdc, &tm) ||
         !GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf))
@@ -8973,33 +8973,78 @@ static BOOL text_bounds(HDC hdc, INT x, INT y, UINT flags, const WCHAR *text, IN
         assert(flags & ETO_PDY);
         for (i = 0; i < length - 1; i++, dx += 2)
         {
-            advance += abs(dx[0]);
-            rise += abs(dx[1]);
+            pen_x += dx[0];
+            pen_y -= dx[1];
+            left = min(left, pen_x);
+            right = max(right, pen_x);
+            top = min(top, pen_y);
+            bottom = max(bottom, pen_y);
         }
     }
     else if (flags & ETO_GLYPH_INDEX)
     {
         if (!GetTextExtentPointI(hdc, (WORD *)text, length, &size))
             return FALSE;
-        advance = size.cx;
+        right = size.cx;
     }
     else
     {
         if (!GetTextExtentPoint32W(hdc, text, length, &size))
             return FALSE;
-        advance = size.cx;
+        right = size.cx;
     }
 
     pad = tm.tmMaxCharWidth + tm.tmOverhang + 2;
-    if (lf.lfEscapement || lf.lfOrientation || rise)
+    if (lf.lfEscapement || lf.lfOrientation)
     {
-        INT reach = advance + rise + tm.tmHeight + pad;
+        INT reach = max(-left, right) + max(-top, bottom) + tm.tmHeight + pad;
 
         SetRect(box, x - reach, y - reach, x + reach, y + reach);
     }
     else
-        SetRect(box, x - pad, y - tm.tmAscent - pad, x + advance + pad, y + tm.tmDescent + pad);
+        SetRect(box, x + left - pad, y + top - tm.tmAscent - pad, x + right + pad, y + bottom + tm.tmDescent + pad);
     return TRUE;
+}
+
+static BOOL draw_opaque_text(HDC hdc, HDC dc, DWORD *bits, BYTE *alpha, const RECT *box, INT x, INT y,
+    UINT flags, const WCHAR *text, INT length, const INT *dx)
+{
+    INT width = box->right - box->left, height = box->bottom - box->top;
+    SIZE_T count = (SIZE_T)width * height, i;
+    HGDIOBJ old_font;
+    BOOL drawn;
+
+    if (!BitBlt(dc, 0, 0, width, height, hdc, box->left, box->top, SRCCOPY))
+        return FALSE;
+    GdiFlush();
+    for (i = 0; i < count; i++)
+    {
+        alpha[i] = bits[i] >> 24;
+        bits[i] |= 0xff000000;
+    }
+
+    old_font = SelectObject(dc, GetCurrentObject(hdc, OBJ_FONT));
+    if (!old_font)
+        return FALSE;
+    SetTextColor(dc, GetTextColor(hdc));
+    SetBkColor(dc, GetBkColor(hdc));
+    SetBkMode(dc, GetBkMode(hdc));
+    SetTextAlign(dc, GetTextAlign(hdc));
+    SetTextCharacterExtra(dc, GetTextCharacterExtra(hdc));
+    drawn = ExtTextOutW(dc, x - box->left, y - box->top, flags, NULL, text, length, dx);
+    SelectObject(dc, old_font);
+    if (!drawn)
+        return FALSE;
+    GdiFlush();
+
+    for (i = 0; i < count; i++)
+    {
+        if (bits[i] >> 24)
+            bits[i] = (bits[i] & 0x00ffffff) | ((DWORD)alpha[i] << 24);
+        else
+            bits[i] |= 0xff000000;
+    }
+    return BitBlt(hdc, box->left, box->top, width, height, dc, 0, 0, SRCCOPY);
 }
 
 /* GDI leaves alpha 0 in the pixels it draws text on; in a 32 bpp bitmap those pixels become opaque. */
@@ -9009,12 +9054,12 @@ static BOOL opaque_text_out(HDC hdc, INT x, INT y, UINT flags, const WCHAR *text
     BITMAP bm;
     RECT box, bounds, clip;
     HBITMAP target, dib = NULL;
-    HGDIOBJ old_bitmap, old_font;
+    HGDIOBJ old_bitmap;
     HDC dc;
     DWORD *bits = NULL;
     BYTE *alpha;
     INT width, height, region;
-    SIZE_T count, i;
+    BOOL drawn = FALSE;
 
     if (GetObjectType(hdc) != OBJ_MEMDC || (GetLayout(hdc) & LAYOUT_RTL))
         return FALSE;
@@ -9033,7 +9078,6 @@ static BOOL opaque_text_out(HDC hdc, INT x, INT y, UINT flags, const WCHAR *text
 
     width = box.right - box.left;
     height = box.bottom - box.top;
-    count = (SIZE_T)width * height;
 
     memset(&info, 0, sizeof(info));
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
@@ -9043,53 +9087,26 @@ static BOOL opaque_text_out(HDC hdc, INT x, INT y, UINT flags, const WCHAR *text
     info.bmiHeader.biBitCount = 32;
     info.bmiHeader.biCompression = BI_RGB;
 
-    alpha = malloc(count);
+    alpha = malloc((SIZE_T)width * height);
     dc = CreateCompatibleDC(hdc);
     if (dc)
         dib = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
-    if (!alpha || !dib || !bits)
+    if (alpha && dib && bits)
     {
-        if (dib)
-            DeleteObject(dib);
-        if (dc)
-            DeleteDC(dc);
-        free(alpha);
-        return FALSE;
+        old_bitmap = SelectObject(dc, dib);
+        if (old_bitmap)
+        {
+            drawn = draw_opaque_text(hdc, dc, bits, alpha, &box, x, y, flags, text, length, dx);
+            SelectObject(dc, old_bitmap);
+        }
     }
 
-    old_bitmap = SelectObject(dc, dib);
-    BitBlt(dc, 0, 0, width, height, hdc, box.left, box.top, SRCCOPY);
-    GdiFlush();
-    for (i = 0; i < count; i++)
-    {
-        alpha[i] = bits[i] >> 24;
-        bits[i] |= 0xff000000;
-    }
-
-    old_font = SelectObject(dc, GetCurrentObject(hdc, OBJ_FONT));
-    SetTextColor(dc, GetTextColor(hdc));
-    SetBkColor(dc, GetBkColor(hdc));
-    SetBkMode(dc, GetBkMode(hdc));
-    SetTextAlign(dc, GetTextAlign(hdc));
-    SetTextCharacterExtra(dc, GetTextCharacterExtra(hdc));
-    ExtTextOutW(dc, x - box.left, y - box.top, flags, NULL, text, length, dx);
-    GdiFlush();
-
-    for (i = 0; i < count; i++)
-    {
-        if (bits[i] >> 24)
-            bits[i] = (bits[i] & 0x00ffffff) | ((DWORD)alpha[i] << 24);
-        else
-            bits[i] |= 0xff000000;
-    }
-    BitBlt(hdc, box.left, box.top, width, height, dc, 0, 0, SRCCOPY);
-
-    SelectObject(dc, old_font);
-    SelectObject(dc, old_bitmap);
-    DeleteObject(dib);
-    DeleteDC(dc);
+    if (dib)
+        DeleteObject(dib);
+    if (dc)
+        DeleteDC(dc);
     free(alpha);
-    return TRUE;
+    return drawn;
 }
 #endif
 

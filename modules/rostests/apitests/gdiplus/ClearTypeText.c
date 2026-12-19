@@ -70,8 +70,12 @@ static void Check(const char *Target, HDC Dc, HBITMAP Bitmap, ARGB Text, BOOL Op
     static DWORD Bits[WIDTH * HEIGHT];
     INT Brighter = 0, Covered = 0, TextClear = 0, TextPartial = 0, TextOpaque = 0, BackgroundClear = 0, i;
     DWORD First = 0, FirstClear = 0;
+    INT Lines;
 
-    ok(GetDIBits(Dc, Bitmap, 0, HEIGHT, Bits, &Info, DIB_RGB_COLORS) == HEIGHT, "%s: GetDIBits failed\n", Target);
+    Lines = GetDIBits(Dc, Bitmap, 0, HEIGHT, Bits, &Info, DIB_RGB_COLORS);
+    ok(Lines == HEIGHT, "%s: GetDIBits returned %d\n", Target, Lines);
+    if (Lines != HEIGHT)
+        return;
     for (i = 0; i < WIDTH * HEIGHT; i++)
     {
         BYTE Red = (Bits[i] >> 16) & 0xFF, Green = (Bits[i] >> 8) & 0xFF, Blue = Bits[i] & 0xFF;
@@ -115,6 +119,104 @@ static void Check(const char *Target, HDC Dc, HBITMAP Bitmap, ARGB Text, BOOL Op
         ok(BackgroundClear == 0, "%s, text 0x%08lx: %d background pixels lost their alpha\n",
            Target, Text, BackgroundClear);
     }
+}
+
+static void DrawGlyphPair(HDC Dc, BOOL Reverse)
+{
+    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+    PointF Positions[2] = { { 12.0f, 24.0f }, { 60.0f, 24.0f } };
+    GpGraphics *Graphics = NULL;
+    GpSolidFill *Brush = NULL;
+    GpFont *Font = NULL;
+    GpStatus Status;
+
+    if (Reverse)
+    {
+        Positions[0].X = 60.0f;
+        Positions[1].X = 12.0f;
+    }
+
+    Status = GdipCreateFromHDC(Dc, &Graphics);
+    ok(Status == Ok, "GdipCreateFromHDC returned %d\n", Status);
+    if (Status != Ok)
+        return;
+
+    GdipSetTextRenderingHint(Graphics, TextRenderingHintClearTypeGridFit);
+    GdipSetPageUnit(Graphics, UnitPixel);
+    GdipCreateSolidFill(0xFF000000 | (BACKGROUND << 16) | (BACKGROUND << 8) | BACKGROUND, &Brush);
+    Status = GdipFillRectangleI(Graphics, (GpBrush *)Brush, 0, 0, WIDTH, HEIGHT);
+    ok(Status == Ok, "GdipFillRectangleI returned %d\n", Status);
+
+    SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+    Status = GdipCreateFontFromLogfontW(Dc, &Metrics.lfMessageFont, &Font);
+    ok(Status == Ok, "GdipCreateFontFromLogfontW returned %d\n", Status);
+    GdipSetSolidFillColor(Brush, 0xFF000000);
+    Status = GdipDrawDriverString(Graphics, L"HH", 2, Font, (GpBrush *)Brush, Positions,
+                                  DriverStringOptionsCmapLookup, NULL);
+    ok(Status == Ok, "GdipDrawDriverString returned %d\n", Status);
+
+    GdipDeleteFont(Font);
+    GdipDeleteBrush((GpBrush *)Brush);
+    GdipDeleteGraphics(Graphics);
+    GdiFlush();
+}
+
+static void CheckGlyphPair(const char *Target, HDC Dc, HBITMAP Bitmap, BOOL Reverse)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), WIDTH, -HEIGHT, 1, 32, BI_RGB } };
+    static DWORD Bits[WIDTH * HEIGHT];
+    INT Left = 0, Right = 0, Lines, x, y;
+
+    Lines = GetDIBits(Dc, Bitmap, 0, HEIGHT, Bits, &Info, DIB_RGB_COLORS);
+    ok(Lines == HEIGHT, "%s: GetDIBits returned %d\n", Target, Lines);
+    if (Lines != HEIGHT)
+        return;
+    for (y = 0; y < HEIGHT; y++)
+    {
+        for (x = 0; x < WIDTH; x++)
+        {
+            DWORD Pixel = Bits[y * WIDTH + x];
+
+            if (((Pixel >> 16) & 0xFF) < 0x40 && ((Pixel >> 8) & 0xFF) < 0x40 && (Pixel & 0xFF) < 0x40)
+            {
+                if (x < WIDTH / 2)
+                    Left++;
+                else
+                    Right++;
+            }
+        }
+    }
+
+    ok(Left != 0, "%s, %s positions: the left glyph is missing, %d pixels on the right\n",
+       Target, Reverse ? "reverse" : "forward", Right);
+    ok(Right != 0, "%s, %s positions: the right glyph is missing, %d pixels on the left\n",
+       Target, Reverse ? "reverse" : "forward", Left);
+}
+
+static void TestGlyphPair(BOOL Dib, BOOL Reverse)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), WIDTH, -HEIGHT, 1, 32, BI_RGB } };
+    HDC Screen = GetDC(NULL);
+    HDC Dc = CreateCompatibleDC(Screen);
+    HBITMAP Bitmap;
+    PVOID Bits = NULL;
+    HGDIOBJ Old;
+
+    if (Dib)
+        Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
+    else
+        Bitmap = CreateCompatibleBitmap(Screen, WIDTH, HEIGHT);
+    ok(Bitmap != NULL, "creating the %s failed\n", Dib ? "DIB section" : "screen bitmap");
+    if (Bitmap)
+    {
+        Old = SelectObject(Dc, Bitmap);
+        DrawGlyphPair(Dc, Reverse);
+        SelectObject(Dc, Old);
+        CheckGlyphPair(Dib ? "DIB section" : "screen bitmap", Dc, Bitmap, Reverse);
+        DeleteObject(Bitmap);
+    }
+    DeleteDC(Dc);
+    ReleaseDC(NULL, Screen);
 }
 
 static void TestCompatibleBitmap(HWND Window, ARGB Text, BOOL OpaqueBackground)
@@ -186,6 +288,8 @@ START_TEST(ClearTypeText)
     }
     if (Window)
         DestroyWindow(Window);
+    for (i = 0; i < 4; i++)
+        TestGlyphPair(i & 1, i >> 1);
 
     GdiplusShutdown(Token);
 }

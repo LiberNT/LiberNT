@@ -21,15 +21,11 @@ static HFONT CreateClearTypeFont(VOID)
     return CreateFontIndirectW(&Metrics.lfMessageFont);
 }
 
-static void DrawAndCheck(const char *Target, HDC Dc, HBITMAP Bitmap, COLORREF Text)
+static void Draw(const char *Target, HDC Dc, COLORREF Text)
 {
-    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), WIDTH, -HEIGHT, 1, 32, BI_RGB } };
     RECT Rect = { 0, 0, WIDTH, HEIGHT };
-    static DWORD Bits[WIDTH * HEIGHT];
     HBRUSH Brush = CreateSolidBrush(RGB(BACKGROUND, BACKGROUND, BACKGROUND));
     HFONT Font = CreateClearTypeFont(), OldFont;
-    INT Brighter = 0, Covered = 0, i;
-    DWORD First = 0;
 
     ok(Font != NULL, "%s: no ClearType font\n", Target);
     FillRect(Dc, &Rect, Brush);
@@ -41,8 +37,19 @@ static void DrawAndCheck(const char *Target, HDC Dc, HBITMAP Bitmap, COLORREF Te
     SelectObject(Dc, OldFont);
     DeleteObject(Font);
     GdiFlush();
+}
 
-    ok_int(GetDIBits(Dc, Bitmap, 0, HEIGHT, Bits, &Info, DIB_RGB_COLORS), HEIGHT);
+static void Check(const char *Target, HDC Dc, HBITMAP Bitmap, COLORREF Text)
+{
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), WIDTH, -HEIGHT, 1, 32, BI_RGB } };
+    static DWORD Bits[WIDTH * HEIGHT];
+    INT Brighter = 0, Covered = 0, Lines, i;
+    DWORD First = 0;
+
+    Lines = GetDIBits(Dc, Bitmap, 0, HEIGHT, Bits, &Info, DIB_RGB_COLORS);
+    ok(Lines == HEIGHT, "%s: GetDIBits returned %d\n", Target, Lines);
+    if (Lines != HEIGHT)
+        return;
     for (i = 0; i < WIDTH * HEIGHT; i++)
     {
         BYTE Red = (Bits[i] >> 16) & 0xFF, Green = (Bits[i] >> 8) & 0xFF, Blue = Bits[i] & 0xFF;
@@ -77,8 +84,9 @@ static void TestDibSection(COLORREF Text)
         return;
     }
     Old = SelectObject(Dc, Bitmap);
-    DrawAndCheck("DIB section", Dc, Bitmap, Text);
+    Draw("DIB section", Dc, Text);
     SelectObject(Dc, Old);
+    Check("DIB section", Dc, Bitmap, Text);
     DeleteObject(Bitmap);
     DeleteDC(Dc);
 }
@@ -94,8 +102,9 @@ static void TestCompatibleBitmap(COLORREF Text)
     if (Bitmap)
     {
         Old = SelectObject(Dc, Bitmap);
-        DrawAndCheck("compatible bitmap", Dc, Bitmap, Text);
+        Draw("compatible bitmap", Dc, Text);
         SelectObject(Dc, Old);
+        Check("compatible bitmap", Dc, Bitmap, Text);
         DeleteObject(Bitmap);
     }
     DeleteDC(Dc);
