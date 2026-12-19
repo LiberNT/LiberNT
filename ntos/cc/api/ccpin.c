@@ -91,6 +91,13 @@ CcNtAcquireBcb(
     {
         BOOLEAN Acquired;
 
+        if (!(Wait ? CcBcbPin(Bcb) : CcBcbTryPin(Bcb)))
+        {
+            CcBcbDereference(Bcb);
+            CcNtDereferenceMap(NtMap);
+            return FALSE;
+        }
+
         if (Wait && (Flags & PIN_EXCLUSIVE))
             Acquired = ExAcquireResourceExclusiveLite(&NtBcb->Engine.Resource, TRUE);
         else
@@ -98,12 +105,11 @@ CcNtAcquireBcb(
 
         if (!Acquired)
         {
+            CcBcbUnpin(Bcb);
             CcBcbDereference(Bcb);
             CcNtDereferenceMap(NtMap);
             return FALSE;
         }
-
-        CcBcbPin(Bcb);
     }
 
     InterlockedIncrement(&NtMap->ReferenceCount);

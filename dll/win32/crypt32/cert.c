@@ -187,7 +187,7 @@ static BOOL add_cert_to_store(WINECRYPT_CERTSTORE *store, const CERT_CONTEXT *ce
     {
         BYTE hashToAdd[20];
         DWORD size = sizeof(hashToAdd);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         CRYPT_DATA_BLOB stored;
 
         /* A hash property set on the certificate is used as is, a missing one is computed but not kept */
@@ -902,7 +902,7 @@ static BOOL CertContext_SetProperty(cert_t *cert, DWORD dwPropId,
         case CERT_CROSS_CERT_DIST_POINTS_PROP_ID:
         case CERT_OCSP_RESPONSE_PROP_ID:
         case CERT_RENEWAL_PROP_ID:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case CERT_NOT_BEFORE_FILETIME_PROP_ID:
         case CERT_NOT_BEFORE_ENHKEY_USAGE_PROP_ID:
 #endif
@@ -4150,7 +4150,7 @@ BOOL WINAPI CryptSetKeyIdentifierProperty(const CRYPT_HASH_BLOB *pKeyIdentifier,
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI CryptExportPublicKeyInfoFromBCryptKeyHandle(BCRYPT_KEY_HANDLE hBCryptKey, DWORD dwCertEncodingType,
  LPSTR pszPublicKeyObjId, DWORD dwFlags, void *pvAuxInfo, PCERT_PUBLIC_KEY_INFO pInfo, DWORD *pcbInfo)
 {

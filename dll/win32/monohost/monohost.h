@@ -69,7 +69,7 @@ typedef struct CLRRuntimeInfo
     DWORD minor;
     DWORD build;
     struct RuntimeHost *loaded_runtime;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD startup_flags;
     WCHAR *host_config_file;
 #endif
@@ -79,7 +79,7 @@ struct RuntimeHost
 {
     ICorRuntimeHost ICorRuntimeHost_iface;
     ICLRRuntimeHost ICLRRuntimeHost_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ICLRControl ICLRControl_iface;
     ICLRDomainManager ICLRDomainManager_iface;
     IHostControl *host_control;
@@ -119,7 +119,7 @@ extern HRESULT get_runtime_info(LPCWSTR exefile, LPCWSTR version, LPCWSTR config
     ICLRRuntimeInfo **result);
 
 extern BOOL get_mono_path(LPWSTR path, BOOL skip_local);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT check_monodata_assembly(REFCLSID clsid);
 #endif
 
@@ -129,7 +129,7 @@ extern HRESULT ICLRRuntimeInfo_GetRuntimeHost(ICLRRuntimeInfo *iface, RuntimeHos
 
 extern HRESULT MetaDataDispenser_CreateInstance(IUnknown **ppUnk);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct assembly_binding
 {
     struct list entry;
@@ -148,7 +148,7 @@ typedef struct parsed_config_file
 {
     struct list supported_runtimes;
     LPWSTR private_path;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT parse_result;
     struct list assembly_bindings;
 #endif
@@ -169,7 +169,7 @@ extern HRESULT parse_config_stream(IStream *stream, parsed_config_file *result);
 
 extern void free_parsed_config_file(parsed_config_file *file);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern HRESULT check_host_config_file(LPCWSTR filename);
 
 extern HRESULT set_startup_flags(ICLRRuntimeInfo *iface, DWORD flags, BOOL set_config, LPCWSTR host_config_file);

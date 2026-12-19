@@ -267,7 +267,7 @@ Return Value:
     ULONG BufferOffset;
     PDEVICE_OBJECT DeviceObject;
 
-#if !defined(__REACTOS__) || (NTDDI_VERSION >= NTDDI_WIN8)
+#if !defined(__LIBERNT__) || (NTDDI_VERSION >= NTDDI_WIN8)
     BOOLEAN IsAWrite = FALSE;
 #endif
 
@@ -287,7 +287,7 @@ Return Value:
 
     Vbo = IrpSp->Parameters.Read.ByteOffset.LowPart;
     ByteCount = IrpSp->Parameters.Read.Length;
-#if !defined(__REACTOS__) || (NTDDI_VERSION >= NTDDI_WIN8)
+#if !defined(__LIBERNT__) || (NTDDI_VERSION >= NTDDI_WIN8)
     IsAWrite = (IrpSp->MajorFunction == IRP_MJ_WRITE);
 #endif
 
@@ -1034,7 +1034,7 @@ Return Value:
         NT_ASSERT( ByteCount > UserByteCount );
         _Analysis_assume_(ByteCount > UserByteCount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         Mdl = IoAllocateMdl( (PUCHAR)((ULONG_PTR)Irp->UserBuffer +
                                       UserByteCount),
 #else
@@ -1052,7 +1052,7 @@ Return Value:
 
         IoBuildPartialMdl( Irp->MdlAddress,
                            Mdl,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                            (PUCHAR)((ULONG_PTR)Irp->UserBuffer +
                                     UserByteCount),
 #else
@@ -1693,7 +1693,7 @@ Return Value:
     PMDL Mdl;
     BOOLEAN Wait;
     PFAT_IO_CONTEXT Context;
-#if !defined(__REACTOS__) || (NTDDI_VERSION >= NTDDI_WIN8)
+#if !defined(__LIBERNT__) || (NTDDI_VERSION >= NTDDI_WIN8)
     BOOLEAN IsAWrite = FALSE;
     ULONG Length = 0;
 #endif
@@ -1736,7 +1736,7 @@ Return Value:
     Context->MasterIrp = MasterIrp;
 
     IrpSp = IoGetCurrentIrpStackLocation( MasterIrp );
-#if !defined(__REACTOS__) || (NTDDI_VERSION >= NTDDI_WIN8)
+#if !defined(__LIBERNT__) || (NTDDI_VERSION >= NTDDI_WIN8)
     IsAWrite = (IrpSp->MajorFunction == IRP_MJ_WRITE);
     Length = IrpSp->Parameters.Read.Length;
 #endif
@@ -1772,7 +1772,7 @@ Return Value:
             // Allocate and build a partial Mdl for the request.
             //
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             Mdl = IoAllocateMdl( (PCHAR)((ULONG_PTR)MasterIrp->UserBuffer +
                                          IoRuns[UnwindRunCount].Offset),
 #else
@@ -1797,7 +1797,7 @@ Return Value:
 
             IoBuildPartialMdl( MasterIrp->MdlAddress,
                                Mdl,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                                (PCHAR)((ULONG_PTR)MasterIrp->UserBuffer +
                                        IoRuns[UnwindRunCount].Offset),
 #else
@@ -2047,7 +2047,7 @@ Return Value:
 {
     PIO_STACK_LOCATION IrpSp;
     PFAT_IO_CONTEXT Context;
-#if !defined(__REACTOS__) || (NTDDI_VERSION >= NTDDI_WIN8)
+#if !defined(__LIBERNT__) || (NTDDI_VERSION >= NTDDI_WIN8)
     BOOLEAN IsAWrite = FALSE;
 #endif
 
@@ -2098,7 +2098,7 @@ Return Value:
     IrpSp->Parameters.Read.Length = ByteCount;
     IrpSp->Parameters.Read.ByteOffset.QuadPart = Lbo;
 
-#if !defined(__REACTOS__) || (NTDDI_VERSION >= NTDDI_WIN8)
+#if !defined(__LIBERNT__) || (NTDDI_VERSION >= NTDDI_WIN8)
     IsAWrite = (IrpSp->MajorFunction == IRP_MJ_WRITE);
 #endif
 
@@ -2234,7 +2234,7 @@ Return Value:
 
     PMDL Mdl;
     PMDL SavedMdl;
-#if !defined(__REACTOS__) || (NTDDI_VERSION >= NTDDI_WIN8)
+#if !defined(__LIBERNT__) || (NTDDI_VERSION >= NTDDI_WIN8)
     BOOLEAN IsAWrite = FALSE;
 #endif
 
@@ -2313,7 +2313,7 @@ Return Value:
     IrpSp->Parameters.Read.Length = ByteCount;
     IrpSp->Parameters.Read.ByteOffset.QuadPart = Lbo;
 
-#if !defined(__REACTOS__) || (NTDDI_VERSION >= NTDDI_WIN8)
+#if !defined(__LIBERNT__) || (NTDDI_VERSION >= NTDDI_WIN8)
     IsAWrite = (IrpSp->MajorFunction == IRP_MJ_WRITE);
 #endif
 

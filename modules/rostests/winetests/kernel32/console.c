@@ -27,10 +27,10 @@
 #include <stdio.h>
 
 #include "wine/test.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <tlhelp32.h>
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winehacks.h"
 #endif
 
@@ -772,15 +772,15 @@ static void testCtrlHandler(void)
     ok(GenerateConsoleCtrlEvent(CTRL_C_EVENT, 0), "Couldn't send ctrl-c event\n");
     /* FIXME: it isn't synchronous on wine but it can still happen before we test */
     if (0) ok(mch_count == 1, "Event isn't synchronous\n");
-#ifdef __REACTOS__
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+#ifdef __LIBERNT__
     DWORD res = WaitForSingleObject(mch_event, 30000);
 #else
     DWORD res = WaitForSingleObject(mch_event, 3000);
 #endif
     ok(res == WAIT_OBJECT_0 || broken(res == WAIT_TIMEOUT) /* ROS testbots on Windows */, "event sending didn't work (%ld)\n", res);
 #else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(WaitForSingleObject(mch_event, 30000) == WAIT_OBJECT_0, "event sending didn't work\n");
 #else
     ok(WaitForSingleObject(mch_event, 3000) == WAIT_OBJECT_0, "event sending didn't work\n");
@@ -1044,7 +1044,7 @@ static void testScreenBuffer(HANDLE hConOut)
 
 static void test_new_screen_buffer_properties(HANDLE hConOut)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
+#if defined(__LIBERNT__) && DLL_EXPORT_VERSION < 0x600
     UNREFERENCED_PARAMETER(hConOut);
     skip("Cannot build test_new_screen_buffer_properties() unless DLL_EXPORT_VERSION >= 0x600.\n");
 #else
@@ -1101,7 +1101,7 @@ static void test_new_screen_buffer_properties(HANDLE hConOut)
 
 static void test_new_screen_buffer_color_attributes(HANDLE hConOut)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
+#if defined(__LIBERNT__) && DLL_EXPORT_VERSION < 0x600
     UNREFERENCED_PARAMETER(hConOut);
     skip("Cannot build test_new_screen_buffer_color_attributes() unless DLL_EXPORT_VERSION >= 0x600.\n");
 #else
@@ -3534,7 +3534,7 @@ static void test_GetCurrentConsoleFont(HANDLE std_output)
 
 static void test_GetCurrentConsoleFontEx(HANDLE std_output)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
+#if defined(__LIBERNT__) && DLL_EXPORT_VERSION < 0x600
     UNREFERENCED_PARAMETER(std_output);
     skip("Cannot build test_GetCurrentConsoleFontEx() unless DLL_EXPORT_VERSION >= 0x600.\n");
 #else
@@ -3663,7 +3663,7 @@ static void test_GetCurrentConsoleFontEx(HANDLE std_output)
 
 static void test_SetCurrentConsoleFontEx(HANDLE std_output)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UNREFERENCED_PARAMETER(std_output);
     skip("Cannot build test_SetCurrentConsoleFontEx() until kernelbase is synced.\n");
 #else
@@ -4295,7 +4295,7 @@ static void test_FreeConsole(void)
 
 static void test_SetConsoleScreenBufferInfoEx(HANDLE std_output)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
+#if defined(__LIBERNT__) && DLL_EXPORT_VERSION < 0x600
     UNREFERENCED_PARAMETER(std_output);
     skip("Cannot build test_SetConsoleScreenBufferInfoEx() unless DLL_EXPORT_VERSION >= 0x600.\n");
 #else
@@ -4347,7 +4347,7 @@ static void test_SetConsoleScreenBufferInfoEx(HANDLE std_output)
 
 static void test_GetConsoleOriginalTitleA(void)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
+#if defined(__LIBERNT__) && DLL_EXPORT_VERSION < 0x600
     skip("Cannot build test_GetConsoleOriginalTitleA() unless DLL_EXPORT_VERSION >= 0x600.\n");
 #else
     char title[] = "Original Console Title";
@@ -4377,7 +4377,7 @@ static void test_GetConsoleOriginalTitleA(void)
 
 static void test_GetConsoleOriginalTitleW(void)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
+#if defined(__LIBERNT__) && DLL_EXPORT_VERSION < 0x600
     skip("Cannot build test_GetConsoleOriginalTitleW() unless DLL_EXPORT_VERSION >= 0x600.\n");
 #else
     WCHAR title[] = L"Original Console Title";
@@ -4413,7 +4413,7 @@ static void test_GetConsoleOriginalTitleW(void)
 
 static void test_GetConsoleOriginalTitleW_empty(void)
 {
-#if defined(__REACTOS__) && DLL_EXPORT_VERSION < 0x600
+#if defined(__LIBERNT__) && DLL_EXPORT_VERSION < 0x600
     skip("Cannot build test_GetConsoleOriginalTitleW_empty() unless DLL_EXPORT_VERSION >= 0x600.\n");
 #else
     WCHAR buf[64];
@@ -4432,7 +4432,7 @@ static void test_GetConsoleOriginalTitle(void)
     char title[] = "Original Console Title";
     BOOL ret;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GetNTVersion() < _WIN32_WINNT_VISTA) {
         skip("This test is incredibly broken on WS03\n");
         return;
@@ -4503,7 +4503,7 @@ static void test_GetConsoleTitleW(void)
 
     ret = GetConsoleTitleW(buf, 2);
     ok(ret, "GetConsoleTitleW failed: %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GetNTVersion() >= _WIN32_WINNT_VISTA)
 #endif
     ok(ret == wcslen(str), "Got string length %lu, expected %Iu\n", ret, wcslen(str));
@@ -4511,7 +4511,7 @@ static void test_GetConsoleTitleW(void)
 
     ret = GetConsoleTitleW(buf, 4);
     ok(ret, "GetConsoleTitleW failed: %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GetNTVersion() >= _WIN32_WINNT_VISTA)
 #endif
     ok(ret == wcslen(str), "Got string length %lu, expected %Iu\n", ret, wcslen(str));
@@ -4584,7 +4584,7 @@ static void test_console_as_root_directory(void)
     status = NtCreateFile( &h2, SYNCHRONIZE, &attr, &iosb, NULL, 0,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
                            FILE_OPEN, 0, NULL, 0 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok( status == STATUS_NOT_FOUND || broken( status == STATUS_OBJECT_TYPE_MISMATCH ) /* Win7 */ || broken( status == STATUS_INVALID_HANDLE ) /* WS03 */,
 #else
     ok( status == STATUS_NOT_FOUND || broken( status == STATUS_OBJECT_TYPE_MISMATCH ) /* Win7 */,
@@ -4975,7 +4975,7 @@ static void test_pseudo_console(void)
     ok(hres == S_OK, "CreatePseudoConsole failed: %08lx\n", hres);
     CloseHandle(console_pipe2);
 
-#if !defined(__REACTOS__) || DLL_EXPORT_VERSION >= 0x600
+#if !defined(__LIBERNT__) || DLL_EXPORT_VERSION >= 0x600
     InitializeProcThreadAttributeList(NULL, 1, 0, &attr_size);
     startup.lpAttributeList = HeapAlloc(GetProcessHeap(), 0, attr_size);
     InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &attr_size);
@@ -5161,7 +5161,7 @@ static void test_CreateProcessCUI(void)
         {TRUE,  0,                                     NULL_STD,        CP_WITH_CONSOLE | CP_WITH_HANDLE | CP_WITH_WINDOW},
         {TRUE,  DETACHED_PROCESS,                      NULL_STD,        0},
 /*20*/  {TRUE,  CREATE_NEW_CONSOLE,                    NULL_STD,        CP_OWN_CONSOLE | CP_WITH_WINDOW},
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         {TRUE,  CREATE_NO_WINDOW,                      NULL_STD,        CP_OWN_CONSOLE},
 #endif
         {TRUE,  DETACHED_PROCESS | CREATE_NO_WINDOW,   NULL_STD,        0},
@@ -5170,7 +5170,7 @@ static void test_CreateProcessCUI(void)
         {TRUE,  0,                                     CONSOLE_STD,     CP_INH_CONSOLE | CP_WITH_WINDOW},
 /*25*/  {TRUE,  DETACHED_PROCESS,                      CONSOLE_STD,     0},
         {TRUE,  CREATE_NEW_CONSOLE,                    CONSOLE_STD,     CP_OWN_CONSOLE | CP_WITH_WINDOW},
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         {TRUE,  CREATE_NO_WINDOW,                      CONSOLE_STD,     CP_OWN_CONSOLE},
 #endif
         {TRUE,  DETACHED_PROCESS | CREATE_NO_WINDOW,   CONSOLE_STD,     0},
@@ -5179,7 +5179,7 @@ static void test_CreateProcessCUI(void)
 /*30*/  {TRUE,  0,                                     STARTUPINFO_STD, CP_INH_CONSOLE | CP_WITH_WINDOW},
         {TRUE,  DETACHED_PROCESS,                      STARTUPINFO_STD, CP_INPUT_VALID | CP_OUTPUT_VALID, .is_broken = 0x100},
         {TRUE,  CREATE_NEW_CONSOLE,                    STARTUPINFO_STD, CP_OWN_CONSOLE | CP_WITH_WINDOW,  .is_broken = CP_WITH_CONSOLE | CP_WITH_HANDLE | CP_WITH_WINDOW | CP_ALONE},
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         {TRUE,  CREATE_NO_WINDOW,                      STARTUPINFO_STD, CP_OWN_CONSOLE,                   .is_broken = CP_WITH_CONSOLE | CP_WITH_HANDLE | CP_ALONE},
 #endif
         {TRUE,  DETACHED_PROCESS | CREATE_NO_WINDOW,   STARTUPINFO_STD, CP_INPUT_VALID | CP_OUTPUT_VALID, .is_broken = 0x100},
@@ -5206,7 +5206,7 @@ static void test_CreateProcessCUI(void)
          {TRUE,  0,                        STARTUPINFO_STD, FALSE,  CP_INH_CONSOLE | CP_WITH_WINDOW | CP_ENABLED_CTRLC},
          {TRUE,  CREATE_NEW_PROCESS_GROUP, STARTUPINFO_STD, FALSE,  CP_INH_CONSOLE | CP_WITH_WINDOW | CP_GROUP_LEADER},
          {FALSE, 0,                        CONSOLE_STD,     TRUE,   0},
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
          {FALSE, CREATE_NEW_PROCESS_GROUP, CONSOLE_STD,     TRUE,   CP_GROUP_LEADER},
 #endif
 /* 10 */ {FALSE, 0,                        CONSOLE_STD,     FALSE,  CP_ENABLED_CTRLC},
@@ -5241,7 +5241,7 @@ static void test_CreateProcessCUI(void)
 
     for (i = 0; i < ARRAY_SIZE(no_console_tests); i++)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (i == 9 && GetNTVersion() < _WIN32_WINNT_WIN7)
             continue;
 #endif
@@ -5302,7 +5302,7 @@ static BOOL WINAPI mch_child(DWORD event)
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD mch_child_threads[64];
 static DWORD mch_child_thread_count;
 
@@ -5385,7 +5385,7 @@ static void test_CtrlHandlerSubsystem(void)
     char buf[MAX_PATH];
     DWORD exit_code;
     HANDLE event_child;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HANDLE event_distributed;
 #endif
     char **argv;
@@ -5405,7 +5405,7 @@ static void test_CtrlHandlerSubsystem(void)
 
     event_child = CreateEventA(&inheritable_attr, FALSE, FALSE, NULL);
     ok(event_child != NULL, "Couldn't create event\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     event_distributed = CreateEventA(&inheritable_attr, TRUE, FALSE, NULL);
     ok(event_distributed != NULL, "Couldn't create event\n");
 #endif
@@ -5421,7 +5421,7 @@ static void test_CtrlHandlerSubsystem(void)
     {
         winetest_push_context("test #%u", i);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ResetEvent(event_distributed);
         res = snprintf(buf, ARRAY_SIZE(buf), "\"%s\" console ctrl_handler %p %p", tests[i].use_cui ? cuiexec : guiexec, event_child, event_distributed);
 #else
@@ -5433,7 +5433,7 @@ static void test_CtrlHandlerSubsystem(void)
                              NULL, NULL, &si, &info);
         ok(ret, "CreateProcess failed: %lu %s\n", GetLastError(), tests[i].use_cui ? cuiexec : guiexec);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         res = WaitForSingleObject(event_child, 30000);
 #else
         res = WaitForSingleObject(event_child, 5000);
@@ -5461,13 +5461,13 @@ static void test_CtrlHandlerSubsystem(void)
         ret = GenerateConsoleCtrlEvent(CTRL_C_EVENT, pgid);
         ok(ret || broken(GetLastError() == ERROR_INVALID_PARAMETER) /* Win7 */,
            "GenerateConsoleCtrlEvent failed: %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* A child that must not get the event can stop waiting for it once the call has distributed it */
         if (tests[i].child_event == NO_EVENT)
             SetEvent(event_distributed);
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         res = WaitForSingleObject(info.hProcess, 30000);
 #else
         res = WaitForSingleObject(info.hProcess, 2000);
@@ -5495,7 +5495,7 @@ static void test_CtrlHandlerSubsystem(void)
     ret = CreateProcessA(NULL, buf, NULL, NULL, TRUE, 0, NULL, NULL, &si, &info);
     ok(ret, "CreateProcess failed: %lu %s\n", GetLastError(), cuiexec);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     res = WaitForSingleObject(event_child, 30000);
 #else
     res = WaitForSingleObject(event_child, 5000);
@@ -5513,7 +5513,7 @@ static void test_CtrlHandlerSubsystem(void)
     {
         ok(ret, "GenerateConsoleCtrlEvent failed: %lu\n", GetLastError());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         res = WaitForSingleObject(info.hProcess, 30000);
 #else
         res = WaitForSingleObject(info.hProcess, 2000);
@@ -5528,7 +5528,7 @@ static void test_CtrlHandlerSubsystem(void)
             ok(exit_code == STATUS_CONTROL_C_EXIT, "Unexpected exit code %#lx, instead of %#lx\n",
                exit_code, STATUS_CONTROL_C_EXIT);
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* If the test fails to close when it should, force close.
          * This prevents an issue where the test hangs on ReactOS. */
         if (res != WAIT_OBJECT_0)
@@ -5540,7 +5540,7 @@ static void test_CtrlHandlerSubsystem(void)
     CloseHandle(info.hThread);
 
     CloseHandle(event_child);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CloseHandle(event_distributed);
 #endif
 
@@ -5580,7 +5580,7 @@ START_TEST(console)
         return;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (argc == 5 && !strcmp(argv[2], "ctrl_handler"))
     {
         HANDLE event, waits[2];

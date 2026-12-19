@@ -155,7 +155,7 @@ DWORD CDesktopThread::DesktopThreadProc()
         goto Cleanup;
     }
 
-    hDesktop = _SHCreateDesktop(pSdt);
+    hDesktop = SHCreateDesktop(pSdt);
     if (!hDesktop)
     {
         goto Cleanup;
@@ -168,7 +168,7 @@ DWORD CDesktopThread::DesktopThreadProc()
         goto Cleanup;
     }
 
-    _SHDesktopMessageLoop(hDesktop);
+    SHDesktopMessageLoop(hDesktop);
     dwResult = 0;
 
 Cleanup:
