@@ -59,18 +59,49 @@ static void test_ArchiveMenu(LPCWSTR Filename)
 
 START_TEST(ArchiveMenu)
 {
-    HRESULT hr = OleInitialize(NULL);
+    WCHAR TempPath[MAX_PATH], Directory[MAX_PATH], Guid[39], Filename[MAX_PATH] = {};
+    GUID Id;
+
+    DWORD Length = GetTempPathW(ARRAYSIZE(TempPath), TempPath);
+    ok(Length && Length < ARRAYSIZE(TempPath), "GetTempPathW returned %lu\n", Length);
+    if (!Length || Length >= ARRAYSIZE(TempPath))
+        return;
+
+    HRESULT hr = CoCreateGuid(&Id);
     ok_hr(hr, S_OK);
     if (FAILED(hr))
         return;
 
-    WCHAR Filename[MAX_PATH];
-    if (extract_resource(Filename, MAKEINTRESOURCEW(IDR_ZIP_TEST_FILE), NULL))
+    int GuidLength = StringFromGUID2(Id, Guid, ARRAYSIZE(Guid));
+    ok(GuidLength == ARRAYSIZE(Guid), "StringFromGUID2 returned %d\n", GuidLength);
+    if (GuidLength != ARRAYSIZE(Guid))
+        return;
+
+    hr = StringCchPrintfW(Directory, ARRAYSIZE(Directory) - ARRAYSIZE(L"\\TMP0.zip"),
+                          L"%sLntArchive%s", TempPath, Guid);
+    ok_hr(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    BOOL Created = CreateDirectoryW(Directory, NULL);
+    ok(Created, "CreateDirectoryW failed with %lu\n", GetLastError());
+    if (!Created)
+        return;
+
+    size_t DirectoryLength = wcslen(Directory);
+    PathAddBackslashW(Directory);
+    hr = OleInitialize(NULL);
+    ok_hr(hr, S_OK);
+    if (SUCCEEDED(hr))
     {
-        test_ArchiveMenu(Filename);
-        ok(DeleteFileW(Filename), "DeleteFileW failed with %lu\n", GetLastError());
+        if (extract_resource(Filename, MAKEINTRESOURCEW(IDR_ZIP_TEST_FILE), Directory))
+            test_ArchiveMenu(Filename);
+        OleUninitialize();
     }
-    OleUninitialize();
+    if (*Filename && GetFileAttributesW(Filename) != INVALID_FILE_ATTRIBUTES)
+        ok(DeleteFileW(Filename), "DeleteFileW failed with %lu\n", GetLastError());
+    Directory[DirectoryLength] = L'\0';
+    ok(RemoveDirectoryW(Directory), "RemoveDirectoryW failed with %lu\n", GetLastError());
 }
 
 static void test_ItemVerb(IShellFolder *pFolder, PCUITEMID_CHILD child, LPCSTR Verb)
