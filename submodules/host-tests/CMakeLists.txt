@@ -53,6 +53,7 @@ option(HOST_TEST_NLASVC "Build native network location awareness tests" ON)
 option(HOST_TEST_LNTWEB "Build native web view page script tests" ON)
 option(HOST_TEST_IEXPLORE "Build native web browser helper tests" ON)
 option(HOST_TEST_EXPLORER "Run native shell taskbar tests" ON)
+option(HOST_TEST_DISKMGMT "Build native Disk Management theme tests" ON)
 option(HOST_TEST_CDD "Build native display driver tests" ON)
 option(HOST_TEST_NTFS "Run native NTFS metadata and paging tests" ON)
 option(HOST_TEST_EXT4 "Build native ext4 driver core tests" ON)
@@ -311,6 +312,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_RDBSS)
     add_subdirectory(rdbss)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_DISKMGMT)
+    add_subdirectory(diskmgmt)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSCOREE)
