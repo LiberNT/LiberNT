@@ -7,6 +7,7 @@
  */
 
 #include "precomp.h"
+#include <libernt/lnttheme.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
@@ -382,12 +383,16 @@ fail:
 }
 
 static BOOL s_ClassicIcons;
+static WCHAR s_IconStyle[MAX_PATH]; /* the selected Plasma style */
+static BOOL s_ThemeIcons;           /* it draws shell icons itself */
 
 static UINT
 SIC_ExtractIcon(LPCWSTR file, INT index, INT cx, INT cy, HICON *icon)
 {
     INT classic = s_ClassicIcons ? SHELL32_ClassicIconIndex(file, index) : 0;
 
+    if (s_ThemeIcons && (*icon = SHELL32_LoadThemeIcon(file, index, cx)) != NULL)
+        return 1;
     if (classic)
         return PrivateExtractIconsW(swShell32Name, classic, cx, cy, icon, NULL, 1, LR_COPYFROMRESOURCE);
     return PrivateExtractIconsW(file, index, cx, cy, icon, NULL, 1, LR_COPYFROMRESOURCE);
@@ -507,12 +512,15 @@ SIC_PutPaddedIcon(const ViewIconList *list, INT index, BOOL replace)
 static VOID
 SIC_ReplaceIcons(BOOL derived)
 {
+    WCHAR name[64];
+
     for (INT i = 0; i < DPA_GetPtrCount(sic_hdpa); i++)
     {
         const SIC_ENTRY *entry = (const SIC_ENTRY *)DPA_FastGetPtr(sic_hdpa, i);
 
         if (derived != !wcscmp(entry->sSourceFile, L"*") ||
-            (!derived && !SHELL32_ClassicIconIndex(entry->sSourceFile, (INT)entry->dwSourceIndex)))
+            (!derived && !SHELL32_ClassicIconIndex(entry->sSourceFile, (INT)entry->dwSourceIndex) &&
+             !SHELL32_ThemeIconName(entry->sSourceFile, (INT)entry->dwSourceIndex, name, _countof(name))))
         {
             continue;
         }
@@ -533,12 +541,55 @@ SIC_ReplaceIcons(BOOL derived)
     }
 }
 
+/* The selected Plasma style; called for every icon, so the key stays open */
+static VOID
+SIC_ReadIconStyle(LPWSTR style, DWORD count)
+{
+    static HKEY key;
+
+    for (INT attempt = 0; attempt < 2; attempt++)
+    {
+        DWORD size = count * sizeof(WCHAR);
+        LSTATUS status;
+
+        if (!key && RegOpenKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        {
+            key = NULL;
+            break;
+        }
+        status = RegGetValueW(key, NULL, LNT_THEME_VALUE_STYLE, RRF_RT_REG_SZ, NULL, style, &size);
+        if (status == ERROR_SUCCESS)
+            return;
+        if (status == ERROR_FILE_NOT_FOUND)
+            break;
+        /* The key was deleted and possibly made again */
+        RegCloseKey(key);
+        key = NULL;
+    }
+    style[0] = UNICODE_NULL;
+}
+
 static VOID
 SIC_SyncTheme(VOID)
 {
-    BOOL classic = SHELL32_UsesClassicIcons();
+    BOOL classic = SHELL32_UsesClassicIcons(), themed = s_ThemeIcons, changed;
+    WCHAR style[MAX_PATH] = L"";
 
-    if (classic == s_ClassicIcons || !sic_hdpa)
+    if (!sic_hdpa)
+        return;
+    if (!classic)
+        SIC_ReadIconStyle(style, _countof(style));
+    changed = lstrcmpiW(style, s_IconStyle) != 0;
+    if (changed)
+    {
+        HICON probe = style[0] ? SHELL32_LoadThemeIcon(swShell32Name, -IDI_SHELL_FOLDER, 16) : NULL;
+
+        StringCchCopyW(s_IconStyle, _countof(s_IconStyle), style);
+        s_ThemeIcons = probe != NULL;
+        if (probe)
+            DestroyIcon(probe);
+    }
+    if (classic == s_ClassicIcons && !(changed && (themed || s_ThemeIcons)))
         return;
     s_ClassicIcons = classic;
     SIC_ReplaceIcons(FALSE);
@@ -1509,6 +1560,23 @@ HRESULT WINAPI SHDefExtractIconW(LPCWSTR pszIconFile, int iIndex, UINT uFlags,
 
     if (uFlags & GIL_SIMULATEDOC)
         return SIC_ExtractSimulatedDocIcons(pszIconFile, iIndex, phiconLarge, phiconSmall, nIconSize);
+
+    hIcons[0] = SHELL32_LoadThemeIcon(pszIconFile, iIndex, LOWORD(nIconSize));
+    hIcons[1] = hIcons[0] && HIWORD(nIconSize) ? SHELL32_LoadThemeIcon(pszIconFile, iIndex, HIWORD(nIconSize)) : NULL;
+    if (hIcons[0] && (hIcons[1] || !phiconSmall))
+    {
+        if (phiconLarge)
+            *phiconLarge = hIcons[0];
+        else
+            DestroyIcon(hIcons[0]);
+        if (phiconSmall)
+            *phiconSmall = hIcons[1];
+        else if (hIcons[1])
+            DestroyIcon(hIcons[1]);
+        return S_OK;
+    }
+    if (hIcons[0])
+        DestroyIcon(hIcons[0]);
 
     ret = PrivateExtractIconsW(pszIconFile, iIndex, nIconSize, nIconSize, hIcons, NULL, 2, LR_DEFAULTCOLOR);
     /* FIXME: deal with uFlags parameter which contains GIL_ flags */

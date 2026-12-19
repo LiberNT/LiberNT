@@ -29,6 +29,7 @@ extern HINSTANCE shell32_hInstance;
 INT WINAPI Shell_GetCachedImageIndexW(LPCWSTR szPath, INT nIndex, UINT bSimulateDoc);
 BOOL SHELL32_UsesClassicIcons(VOID);
 INT SHELL32_ClassicIconIndex(LPCWSTR file, INT index);
+HICON SHELL32_LoadThemeIcon(LPCWSTR file, INT index, INT size);
 
 HRESULT WINAPI SHGetStockIconInfo(SHSTOCKICONID siid, UINT uFlags, SHSTOCKICONINFO *psii)
 {
@@ -64,9 +65,12 @@ HRESULT WINAPI SHGetStockIconInfo(SHSTOCKICONID siid, UINT uFlags, SHSTOCKICONIN
 
         if (classic)
             resource = (UINT)-classic;
-        psii->hIcon = LoadImageW(shell32_hInstance, MAKEINTRESOURCEW(resource), IMAGE_ICON,
-                                 GetSystemMetrics(smallicon ? SM_CXSMICON : SM_CXICON),
-                                 GetSystemMetrics(smallicon ? SM_CYSMICON : SM_CYICON), 0);
+        psii->hIcon = SHELL32_LoadThemeIcon(L"shell32.dll", psii->iIcon,
+                                            GetSystemMetrics(smallicon ? SM_CXSMICON : SM_CXICON));
+        if (!psii->hIcon)
+            psii->hIcon = LoadImageW(shell32_hInstance, MAKEINTRESOURCEW(resource), IMAGE_ICON,
+                                     GetSystemMetrics(smallicon ? SM_CXSMICON : SM_CXICON),
+                                     GetSystemMetrics(smallicon ? SM_CYSMICON : SM_CYICON), 0);
         if (!psii->hIcon)
             return HRESULT_FROM_WIN32(GetLastError());
     }

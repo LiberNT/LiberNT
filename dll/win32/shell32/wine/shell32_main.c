@@ -459,7 +459,9 @@ DWORD_PTR WINAPI SHGetFileInfoW(LPCWSTR path,DWORD dwFileAttributes,
                     }
                     if (SUCCEEDED(hr))
                     {
-                        ret = PrivateExtractIconsW( file, icon_idx, width, height, &psfi->hIcon, 0, 1, 0);
+                        psfi->hIcon = SHELL32_LoadThemeIcon( file, icon_idx, width );
+                        if (!psfi->hIcon)
+                            ret = PrivateExtractIconsW( file, icon_idx, width, height, &psfi->hIcon, 0, 1, 0);
                         if (ret == 0 || ret == (UINT)-1) hr = E_FAIL;
                     }
                     if (file != buf) free( file );

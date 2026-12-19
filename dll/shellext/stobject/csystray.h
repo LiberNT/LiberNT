@@ -14,8 +14,37 @@ extern const GUID CLSID_SysTray;
 
 static inline HICON StoLoadTrayIcon(_In_ HINSTANCE hInstance, _In_ UINT nId)
 {
-    return (HICON)LoadImageW(hInstance, MAKEINTRESOURCEW(ShellTrayIconId(hInstance, nId)), IMAGE_ICON,
-                             ShellTrayIconRenderSize(), ShellTrayIconRenderSize(), 0);
+    static const struct
+    {
+        UINT nId;
+        LPCWSTR pszName;
+    } Names[] =
+    {
+        { IDI_VOLUME, L"tray-volume" },
+        { IDI_VOLUME1, L"tray-volume" },
+        { IDI_VOLUME3, L"tray-volume" },
+        { IDI_VOLUME0, L"tray-volume-silent" },
+        { IDI_VOLMUTE, L"tray-volume-muted" },
+        { IDI_BLUETOOTH, L"tray-bluetooth" },
+        { IDI_BATTCAP0, L"tray-battery-0" },
+        { IDI_BATTCAP1, L"tray-battery-25" },
+        { IDI_BATTCAP2, L"tray-battery-50" },
+        { IDI_BATTCAP3, L"tray-battery-75" },
+        { IDI_BATTCAP4, L"tray-battery-100" },
+        { IDI_BATTCHA0, L"tray-battery-charging" },
+        { IDI_BATTCHA1, L"tray-battery-charging" },
+        { IDI_BATTCHA2, L"tray-battery-charging" },
+        { IDI_BATTCHA3, L"tray-battery-charging" },
+        { IDI_BATTCHA4, L"tray-battery-charging" },
+    };
+    LPCWSTR pszName = NULL;
+
+    for (UINT i = 0; i < _countof(Names) && !pszName; i++)
+    {
+        if (Names[i].nId == nId)
+            pszName = Names[i].pszName;
+    }
+    return ShellLoadTrayIcon(hInstance, nId, pszName);
 }
 
 

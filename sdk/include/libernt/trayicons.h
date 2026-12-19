@@ -10,6 +10,7 @@
 #include <uxtheme.h>
 #include <libernt/colorscheme.h>
 #include <libernt/lnttheme.h>
+#include <libernt/themeicons.h>
 
 #define SHELL_TRAY_ICON_BASE 22
 #define SHELL_TRAY_ICON_LIGHT 1000
@@ -36,9 +37,30 @@ ShellTrayIconSize(VOID)
     return MulDiv(SHELL_TRAY_ICON_BASE, nDpi, 96);
 }
 
+/* A theme with the flat look (an inset sidebar) has 20 px icons instead of 18 */
+static inline BOOL
+ShellTrayIconsAreLarge(VOID)
+{
+    typedef LONG(WINAPI *PFN_SIDEBAR_INSET)(VOID);
+    static PFN_SIDEBAR_INSET pSidebarInset;
+    static BOOL bLoaded;
+
+    if (!bLoaded)
+    {
+        HMODULE hEngine = LoadLibraryW(L"lnttheme.dll");
+
+        if (hEngine)
+            pSidebarInset = (PFN_SIDEBAR_INSET)GetProcAddress(hEngine, "LntThemeGetSidebarInset");
+        bLoaded = TRUE;
+    }
+    return pSidebarInset && pSidebarInset() > 0;
+}
+
 static inline INT
 ShellTrayIconRenderSize(VOID)
 {
+    if (ShellTrayIconsAreLarge())
+        return MulDiv(ShellTrayIconSize(), 10, 11);
     return MulDiv(ShellTrayIconSize(), 4, 5);
 }
 
@@ -171,6 +193,18 @@ ShellTrayIconId(HINSTANCE hInstance, UINT nId)
         FindResourceW(hInstance, MAKEINTRESOURCEW(nId + SHELL_TRAY_ICON_LIGHT), (LPCWSTR)RT_GROUP_ICON))
         return nId + SHELL_TRAY_ICON_LIGHT;
     return nId;
+}
+
+/* The theme's drawing of a notification area icon, or the resource */
+static inline HICON
+ShellLoadTrayIcon(HINSTANCE hInstance, UINT nId, LPCWSTR pszThemeName)
+{
+    INT nSize = ShellTrayIconRenderSize();
+    HICON hIcon = pszThemeName ? ShellLoadThemeIcon(pszThemeName, nSize) : NULL;
+
+    if (hIcon)
+        return hIcon;
+    return (HICON)LoadImageW(hInstance, MAKEINTRESOURCEW(ShellTrayIconId(hInstance, nId)), IMAGE_ICON, nSize, nSize, 0);
 }
 
 static inline BOOL
