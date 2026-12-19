@@ -12,6 +12,7 @@
 
 #define SIZE 16
 #define GREY 0xFFC0C0C0
+#define CLIP_RIGHT 8
 
 static ARGB ReadDib(const DWORD *Bits, INT X, INT Y)
 {
@@ -43,7 +44,7 @@ static BOOL IsDark(ARGB Color)
            (Color & 0xFF) < 0x80;
 }
 
-static void DrawCross(GpGraphics *Graphics, REAL Width, SmoothingMode Smoothing)
+static void DrawCross(GpGraphics *Graphics, REAL Width, SmoothingMode Smoothing, BOOL Clipped)
 {
     GpSolidFill *Brush = NULL;
     GpPen *Pen = NULL;
@@ -53,6 +54,11 @@ static void DrawCross(GpGraphics *Graphics, REAL Width, SmoothingMode Smoothing)
     ok(Status == Ok, "GdipCreateSolidFill returned %d\n", Status);
     Status = GdipFillRectangleI(Graphics, (GpBrush *)Brush, 0, 0, SIZE, SIZE);
     ok(Status == Ok, "GdipFillRectangleI returned %d\n", Status);
+    if (Clipped)
+    {
+        Status = GdipSetClipRectI(Graphics, 0, 0, CLIP_RIGHT, SIZE, CombineModeReplace);
+        ok(Status == Ok, "GdipSetClipRectI returned %d\n", Status);
+    }
 
     GdipSetCompositingMode(Graphics, CompositingModeSourceCopy);
     GdipSetCompositingQuality(Graphics, CompositingQualityHighQuality);
@@ -70,13 +76,17 @@ static void DrawCross(GpGraphics *Graphics, REAL Width, SmoothingMode Smoothing)
     GdipDeleteBrush((GpBrush *)Brush);
 }
 
-static void CheckCross(const char *Target, BOOL HasAlpha, REAL Width, SmoothingMode Smoothing,
+static void CheckCross(const char *Target, BOOL HasAlpha, REAL Width, SmoothingMode Smoothing, BOOL Clipped,
                        const ARGB *Pixels)
 {
     ok(IsDark(Pixels[0]), "%s, width %.0f, smoothing %d: the first line was erased, 0x%08lx left on it\n",
        Target, Width, Smoothing, Pixels[0]);
-    ok(IsDark(Pixels[1]), "%s, width %.0f, smoothing %d: the second line is missing, 0x%08lx on it\n",
-       Target, Width, Smoothing, Pixels[1]);
+    if (Clipped)
+        ok(Pixels[1] == GREY, "%s, width %.0f, smoothing %d: a covered pixel outside the clip became 0x%08lx\n",
+           Target, Width, Smoothing, Pixels[1]);
+    else
+        ok(IsDark(Pixels[1]), "%s, width %.0f, smoothing %d: the second line is missing, 0x%08lx on it\n",
+           Target, Width, Smoothing, Pixels[1]);
     ok(Pixels[2] == GREY, "%s, width %.0f, smoothing %d: a pixel neither line covers became 0x%08lx\n",
        Target, Width, Smoothing, Pixels[2]);
     if (Smoothing == SmoothingModeHighQuality)
@@ -87,7 +97,7 @@ static void CheckCross(const char *Target, BOOL HasAlpha, REAL Width, SmoothingM
     }
 }
 
-static void TestDib(REAL Width, SmoothingMode Smoothing)
+static void TestDib(REAL Width, SmoothingMode Smoothing, BOOL Clipped)
 {
     BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), SIZE, -SIZE, 1, 32, BI_RGB } };
     GpGraphics *Graphics = NULL;
@@ -112,14 +122,14 @@ static void TestDib(REAL Width, SmoothingMode Smoothing)
     {
         ARGB Pixels[4];
 
-        DrawCross(Graphics, Width, Smoothing);
+        DrawCross(Graphics, Width, Smoothing, Clipped);
         GdipDeleteGraphics(Graphics);
         GdiFlush();
         Pixels[0] = ReadDib(Bits, 4, 4);
         Pixels[1] = ReadDib(Bits, 10, 4);
         Pixels[2] = ReadDib(Bits, 2, 7);
         Pixels[3] = ReadDib(Bits, 5, 4);
-        CheckCross("DIB", FALSE, Width, Smoothing, Pixels);
+        CheckCross(Clipped ? "clipped DIB" : "DIB", FALSE, Width, Smoothing, Clipped, Pixels);
     }
 
     SelectObject(Dc, Old);
@@ -127,7 +137,7 @@ static void TestDib(REAL Width, SmoothingMode Smoothing)
     DeleteDC(Dc);
 }
 
-static void TestBitmap(REAL Width, SmoothingMode Smoothing)
+static void TestBitmap(REAL Width, SmoothingMode Smoothing, BOOL Clipped)
 {
     GpGraphics *Graphics = NULL;
     GpBitmap *Bitmap = NULL;
@@ -144,13 +154,13 @@ static void TestBitmap(REAL Width, SmoothingMode Smoothing)
     {
         ARGB Pixels[4];
 
-        DrawCross(Graphics, Width, Smoothing);
+        DrawCross(Graphics, Width, Smoothing, Clipped);
         GdipDeleteGraphics(Graphics);
         Pixels[0] = ReadBitmap(Bitmap, 4, 4);
         Pixels[1] = ReadBitmap(Bitmap, 10, 4);
         Pixels[2] = ReadBitmap(Bitmap, 2, 7);
         Pixels[3] = ReadBitmap(Bitmap, 5, 4);
-        CheckCross("bitmap", TRUE, Width, Smoothing, Pixels);
+        CheckCross(Clipped ? "clipped bitmap" : "bitmap", TRUE, Width, Smoothing, Clipped, Pixels);
     }
 
     GdipDisposeImage((GpImage *)Bitmap);
@@ -161,20 +171,24 @@ START_TEST(SourceCopyLines)
     struct GdiplusStartupInput Input = { 1, NULL, FALSE, FALSE };
     ULONG_PTR Token;
     GpStatus Status;
+    BOOL Clipped;
 
     Status = GdiplusStartup(&Token, &Input, NULL);
     ok(Status == Ok, "GdiplusStartup returned %d\n", Status);
     if (Status != Ok)
         return;
 
-    TestDib(1.0f, SmoothingModeHighQuality);
-    TestDib(2.0f, SmoothingModeHighQuality);
-    TestBitmap(1.0f, SmoothingModeHighQuality);
-    TestBitmap(2.0f, SmoothingModeHighQuality);
-    TestDib(1.0f, SmoothingModeNone);
-    TestDib(2.0f, SmoothingModeNone);
-    TestBitmap(1.0f, SmoothingModeNone);
-    TestBitmap(2.0f, SmoothingModeNone);
+    for (Clipped = 0; Clipped < 2; Clipped++)
+    {
+        TestDib(1.0f, SmoothingModeHighQuality, Clipped);
+        TestDib(2.0f, SmoothingModeHighQuality, Clipped);
+        TestBitmap(1.0f, SmoothingModeHighQuality, Clipped);
+        TestBitmap(2.0f, SmoothingModeHighQuality, Clipped);
+        TestDib(1.0f, SmoothingModeNone, Clipped);
+        TestDib(2.0f, SmoothingModeNone, Clipped);
+        TestBitmap(1.0f, SmoothingModeNone, Clipped);
+        TestBitmap(2.0f, SmoothingModeNone, Clipped);
+    }
 
     GdiplusShutdown(Token);
 }

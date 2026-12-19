@@ -825,8 +825,8 @@ static GpStatus alpha_blend_covered_pixels(GpGraphics *graphics, INT dst_x, INT 
         return OutOfMemory;
 
     stat = get_clip_hrgn(graphics, &clip);
-    if (stat == Ok && clip)
-        CombineRgn(region, region, clip, RGN_AND);
+    if (stat == Ok && clip && CombineRgn(region, region, clip, RGN_AND) == ERROR)
+        stat = GenericError;
     if (clip)
         DeleteObject(clip);
 
