@@ -34,7 +34,7 @@ SplitColumns(PCWSTR Line, ULONG Gap, PCOLUMNS Columns)
             while (Line[i] && Line[i] != L' ')
                 i++;
             for (Spaces = 0; Line[i + Spaces] == L' '; Spaces++);
-            if (!Line[i + Spaces] || Spaces >= Gap)
+            if (!Line[i + Spaces] || (Gap && Spaces >= Gap))
                 break;
             i += Spaces;
         }
@@ -42,6 +42,36 @@ SplitColumns(PCWSTR Line, ULONG Gap, PCOLUMNS Columns)
         Columns->Count++;
         i += Spaces;
     }
+}
+
+static VOID
+SplitValues(PCWSTR Line, ULONG Count, PCOLUMNS Columns)
+{
+    /* A single value can contain runs of spaces, so disable the gap delimiter. */
+    SplitColumns(Line, Count == 1 ? 0 : 2, Columns);
+}
+
+static VOID
+TestSplitValues(VOID)
+{
+    COLUMNS Values;
+
+    SplitValues(L"  Example CPU  Model  ", 1, &Values);
+    ok(Values.Count == 1, "CPU name split into %lu values\n", Values.Count);
+    if (Values.Count == 1)
+    {
+        ok(Values.Start[0] == 2, "CPU name starts at %lu\n", Values.Start[0]);
+        ok(Values.Length[0] == wcslen(L"Example CPU  Model"), "CPU name length is %lu\n", Values.Length[0]);
+    }
+
+    SplitValues(L"    ", 1, &Values);
+    ok(Values.Count == 0, "Blank row has %lu values\n", Values.Count);
+
+    SplitValues(L"12  34  ", 2, &Values);
+    ok(Values.Count == 2, "Two-column row has %lu values\n", Values.Count);
+    if (Values.Count == 2)
+        ok(Values.Start[1] == 4 && Values.Length[1] == 2, "Second value starts at %lu, length %lu\n",
+           Values.Start[1], Values.Length[1]);
 }
 
 static BOOL
@@ -112,7 +142,7 @@ CheckTable(PCWSTR Arguments, const PCWSTR *Names, ULONG Count, PCWSTR FirstValue
            "wmic %ls: column %lu of \"%ls\" is not %ls\n", Arguments, i, Header, Names[i]);
     }
 
-    SplitColumns(Row, 2, &RowColumns);
+    SplitValues(Row, HeaderColumns.Count, &RowColumns);
     ok(RowColumns.Count == Count, "wmic %ls: %lu values in \"%ls\"\n", Arguments, RowColumns.Count, Row);
     if (HeaderColumns.Count != Count || RowColumns.Count != Count)
         return;
@@ -143,6 +173,8 @@ START_TEST(wmic)
     static const PCWSTR Process[] = { L"ProcessId", L"ThreadCount" };
     WCHAR Arguments[128], Id[16], Tool[MAX_PATH];
     UINT Length;
+
+    TestSplitValues();
 
     Length = GetSystemDirectoryW(Tool, ARRAYSIZE(Tool));
     ok(Length && Length < ARRAYSIZE(Tool) - 16, "GetSystemDirectoryW returned %u, error %lu\n", Length, GetLastError());
