@@ -765,7 +765,7 @@ NTSTATUS AfdAccept( PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     ListenHandle = Is32Bit ? UlongToHandle( AcceptData32->ListenHandle ) : AcceptData->ListenHandle;
 
-    FCB->EventSelectDisabled &= ~AFD_EVENT_ACCEPT;
+    AfdReenableEventSelect(FCB, AFD_EVENT_ACCEPT);
 
     for( PendingConn = FCB->PendingConnections.Flink;
          PendingConn != &FCB->PendingConnections;

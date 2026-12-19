@@ -710,7 +710,7 @@ AfdConnectedSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
 
-    FCB->EventSelectDisabled &= ~AFD_EVENT_RECEIVE;
+    AfdReenableEventSelect(FCB, AFD_EVENT_RECEIVE);
 
     if( !(FCB->Flags & AFD_ENDPOINT_CONNECTIONLESS) &&
         FCB->SharedData.State != SOCKET_STATE_CONNECTED &&
@@ -915,7 +915,7 @@ AfdFastConnectedSocketReadData(
         return FALSE;
     }
 
-    FCB->EventSelectDisabled &= ~AFD_EVENT_RECEIVE;
+    AfdReenableEventSelect(FCB, AFD_EVENT_RECEIVE);
     FCB->Recv.BytesUsed += BytesCopied;
     RefillSocketBuffer(FCB);
 
@@ -1206,7 +1206,7 @@ AfdPacketSocketReadData(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if( !SocketAcquireStateLock( FCB ) ) return LostSocket( Irp );
 
-    FCB->EventSelectDisabled &= ~AFD_EVENT_RECEIVE;
+    AfdReenableEventSelect(FCB, AFD_EVENT_RECEIVE);
 
     /* Check that the socket is bound */
     if( FCB->SharedData.State != SOCKET_STATE_BOUND )

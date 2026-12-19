@@ -5,6 +5,7 @@
 extern void func_AsyncSelectThreads(void);
 extern void func_BufferedRecv(void);
 extern void func_EventSelectPending(void);
+extern void func_EventSelectRecorded(void);
 extern void func_SocketHandleInherit(void);
 extern void func_OverlappedResultApc(void);
 extern void func_RefusedConnectClose(void);
@@ -66,6 +67,7 @@ const struct test winetest_testlist[] =
     { "AsyncSelectThreads", func_AsyncSelectThreads },
     { "BufferedRecv", func_BufferedRecv },
     { "EventSelectPending", func_EventSelectPending },
+    { "EventSelectRecorded", func_EventSelectRecorded },
     { "SocketHandleInherit", func_SocketHandleInherit },
     { "OverlappedResultApc", func_OverlappedResultApc },
     { "RefusedConnectClose", func_RefusedConnectClose },
