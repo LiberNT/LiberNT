@@ -1,0 +1,193 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The taskbar clock shows the current minute while system time is slewed against timer time
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "traywndhost.h"
+#include "base/shell/explorer/trayclock.cpp"
+
+#define FAKE_TIMERS 4
+#define SLEW_PPM 192
+
+struct FAKE_TIMER
+{
+    BOOL Armed;
+    UINT_PTR Id;
+    ULONGLONG Due;
+    UINT Period;
+};
+
+static FAKE_TIMER Timers[FAKE_TIMERS];
+static ULONGLONG InterruptMs;
+static ULONGLONG WallStartMs;
+
+static ULONGLONG WallMs(void)
+{
+    return WallStartMs + InterruptMs - InterruptMs * SLEW_PPM / 1000000;
+}
+
+extern "C" VOID WINAPI GetLocalTime(LPSYSTEMTIME Time)
+{
+    ULONGLONG Ms = WallMs();
+
+    ZeroMemory(Time, sizeof(*Time));
+    Time->wYear = 2026;
+    Time->wMonth = 12;
+    Time->wDay = 19;
+    Time->wHour = (WORD)(Ms / 3600000 % 24);
+    Time->wMinute = (WORD)(Ms / 60000 % 60);
+    Time->wSecond = (WORD)(Ms / 1000 % 60);
+    Time->wMilliseconds = (WORD)(Ms % 1000);
+}
+
+extern "C" int WINAPI GetTimeFormatW(LCID Locale, DWORD Flags, const SYSTEMTIME *Time, LPCWSTR Format,
+                                     LPWSTR Buffer, int Length)
+{
+    (void)Locale;
+    (void)Flags;
+    (void)Time;
+    (void)Format;
+    (void)Buffer;
+    (void)Length;
+    return 0;
+}
+
+extern "C" int WINAPI GetDateFormatW(LCID Locale, DWORD Flags, const SYSTEMTIME *Time, LPCWSTR Format,
+                                     LPWSTR Buffer, int Length)
+{
+    (void)Locale;
+    (void)Flags;
+    (void)Time;
+    (void)Format;
+    (void)Buffer;
+    (void)Length;
+    return 0;
+}
+
+UINT TrayNotifications_GetUnread(VOID)
+{
+    return 0;
+}
+
+extern "C" BOOL WINAPI IsThemeActive(void)
+{
+    return FALSE;
+}
+
+extern "C" HDC WINAPI GetDC(HWND Window)
+{
+    (void)Window;
+    return NULL;
+}
+
+extern "C" BOOL WINAPI GetClientRect(HWND Window, LPRECT Rect)
+{
+    (void)Window;
+    (void)Rect;
+    return FALSE;
+}
+
+extern "C" BOOL WINAPI IsWindowVisible(HWND Window)
+{
+    (void)Window;
+    return FALSE;
+}
+
+extern "C" UINT_PTR WINAPI SetTimer(HWND Window, UINT_PTR Id, UINT Elapse, TIMERPROC Function)
+{
+    FAKE_TIMER *Free = NULL;
+    UINT Index;
+
+    (void)Window;
+    (void)Function;
+    for (Index = 0; Index < FAKE_TIMERS; Index++)
+    {
+        if (Timers[Index].Armed && Timers[Index].Id == Id)
+            Free = &Timers[Index];
+        else if (!Timers[Index].Armed && Free == NULL)
+            Free = &Timers[Index];
+    }
+    if (Free == NULL)
+        return 0;
+    Free->Armed = TRUE;
+    Free->Id = Id;
+    Free->Period = Elapse;
+    Free->Due = InterruptMs + Elapse;
+    return Id;
+}
+
+extern "C" BOOL WINAPI KillTimer(HWND Window, UINT_PTR Id)
+{
+    UINT Index;
+
+    (void)Window;
+    for (Index = 0; Index < FAKE_TIMERS; Index++)
+    {
+        if (Timers[Index].Armed && Timers[Index].Id == Id)
+        {
+            Timers[Index].Armed = FALSE;
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static BOOL FireNextTimerBefore(CTrayClockWnd *Clock, ULONGLONG LimitMs)
+{
+    FAKE_TIMER *Next = NULL;
+    UINT_PTR Id;
+    BOOL Handled = TRUE;
+    UINT Index;
+
+    for (Index = 0; Index < FAKE_TIMERS; Index++)
+    {
+        if (Timers[Index].Armed && (Next == NULL || Timers[Index].Due < Next->Due))
+            Next = &Timers[Index];
+    }
+    if (Next == NULL || Next->Due > LimitMs)
+        return FALSE;
+    InterruptMs = Next->Due;
+    Next->Due += Next->Period;
+    Id = Next->Id;
+    Clock->OnTimer(WM_TIMER, Id, 0, Handled);
+    return TRUE;
+}
+
+static void RunMinutes(BOOL ShowSeconds)
+{
+    CComObject<CTrayClockWnd> ClockObject;
+    CTrayClockWnd &Clock = ClockObject;
+    UINT Minute;
+
+    ZeroMemory(Timers, sizeof(Timers));
+    InterruptMs = 0;
+    WallStartMs = (12 * 60 + 0) * 60000ULL + 30000;
+    g_TaskbarSettings.bShowSeconds = ShowSeconds;
+    Clock.m_hWnd = (HWND)1;
+
+    CHECK(Clock.ResetTime());
+    for (Minute = 1; Minute <= 30; Minute++)
+    {
+        ULONGLONG ShownAtMs = (12 * 60 + Minute) * 60000ULL + 500;
+        ULONGLONG LimitMs = (ShownAtMs - WallStartMs) * 1000000 / (1000000 - SLEW_PPM);
+
+        while (FireNextTimerBefore(&Clock, LimitMs))
+            ;
+        InterruptMs = LimitMs;
+        CHECK(Clock.LocalTime.wHour == 12);
+        CHECK(Clock.LocalTime.wMinute == Minute);
+        if (Clock.LocalTime.wMinute != Minute)
+            fprintf(stderr, "seconds %d: at 12:%02u:00.500 the clock shows 12:%02u\n",
+                    ShowSeconds, Minute, Clock.LocalTime.wMinute);
+    }
+}
+
+int main()
+{
+    RunMinutes(FALSE);
+    RunMinutes(TRUE);
+    printf("%u checks, %u failures\n", Checks, Failures);
+    return Failures != 0;
+}

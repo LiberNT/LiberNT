@@ -913,9 +913,6 @@ LRESULT CTrayClockWnd::OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bH
     switch (wParam)
     {
     case ID_TRAYCLOCK_TIMER:
-        Update();
-        break;
-
     case ID_TRAYCLOCK_TIMER_INIT:
         CalibrateTimer();
         break;
