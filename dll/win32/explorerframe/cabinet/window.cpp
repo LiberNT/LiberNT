@@ -2610,21 +2610,10 @@ CCabinetWindow::ReloadNavigationDrives()
     IShellItem *drives[_countof(m_NavigationRoots)];
     SHCONTF expand = m_NavigationSpec ? 0 : SHCONTF_FOLDERS;
     UINT start = m_LocationStart + m_DriveOffset, count;
-    BOOL same;
-    int order;
 
     if (!m_Navigation || start + m_DriveCount > m_NavigationRootCount)
         return;
     count = QueryNavigationDrives(drives, _countof(m_NavigationRoots) - (m_NavigationRootCount - m_DriveCount));
-    same = (count == m_DriveCount);
-    for (UINT i = 0; same && i < count; i++)
-        same = SUCCEEDED(drives[i]->Compare(m_NavigationRoots[start + i], SICHINT_CANONICAL, &order)) && !order;
-    if (same)
-    {
-        for (UINT i = 0; i < count; i++)
-            drives[i]->Release();
-        return;
-    }
     for (UINT i = start; i < start + m_DriveCount; i++)
     {
         m_Navigation->RemoveRoot(m_NavigationRoots[i]);
@@ -2703,11 +2692,9 @@ CCabinetWindow::CreateNavigationPane()
         return;
     }
     m_Navigation->SetTheme(L"Explorer");
+    WatchDrives();
     LoadNavigationRoots();
     WatchPins();
-    WatchDrives();
-    if (m_DriveNotify)
-        ReloadNavigationDrives();
     if (SUCCEEDED(CabinetNavigation_Create(this, &events)))
     {
         m_Navigation->TreeAdvise(events, &cookie);

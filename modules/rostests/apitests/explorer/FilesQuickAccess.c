@@ -553,13 +553,14 @@ StickVolume(PCWSTR Root, DWORD Disk)
 }
 
 static BOOL
-FindStick(PWSTR Root, DWORD *Disk)
+FindStick(PWSTR Root, DWORD *Disk, WCHAR Index)
 {
     WCHAR StickId[] = L"USB\\VID_46F4&PID_0001\\STICK01";
     WCHAR Id[MAX_DEVICE_ID_LEN], Interfaces[MAX_PATH], Candidate[] = L"D:\\";
     GUID DiskClass = GUID_DEVINTERFACE_DISK;
     DEVINST Device, Child;
 
+    StickId[_countof(StickId) - 2] = Index;
     if (CM_Locate_DevNodeW(&Device, StickId, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS)
     {
         skip("No %S\n", StickId);
@@ -610,7 +611,7 @@ START_TEST(FilesNavDriveRemoved)
     UINT Count;
     HRESULT hr;
 
-    if (!FindStick(File, &Disk))
+    if (!FindStick(File, &Disk, L'1'))
         return;
 
     hr = CoInitialize(NULL);
@@ -663,6 +664,168 @@ Done:
         ok(!Removed, "Cleanup failed to restore %S: %lu\n", File, GetLastError());
         if (!Removed)
             SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, File, NULL);
+    }
+    CloseDefaultWindow(Window, Folder, Previous, pApply, pClear);
+    CoUninitialize();
+}
+
+typedef struct _NAV_STICK
+{
+    WCHAR Root[4];
+    DWORD Disk;
+    WCHAR Volume[MAX_PATH];
+    WCHAR Name[MAX_PATH];
+    WCHAR Replacement[MAX_PATH];
+} NAV_STICK;
+
+static BOOL
+IsMountedStick(PCWSTR Root, const NAV_STICK *Stick)
+{
+    WCHAR Volume[MAX_PATH];
+
+    return StickVolume(Root, Stick->Disk) &&
+           GetVolumeNameForVolumeMountPointW(Root, Volume, _countof(Volume)) &&
+           !lstrcmpiW(Volume, Stick->Volume);
+}
+
+static void
+NotifyReplacement(PCWSTR Root)
+{
+    SHChangeNotify(SHCNE_DRIVEREMOVED, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, Root, NULL);
+    SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, Root, NULL);
+}
+
+START_TEST(FilesNavDriveReplaced)
+{
+    NAV_STICK Stick[2] = { { L"D:\\" }, { L"D:\\" } };
+    WCHAR Folder[MAX_PATH], Previous[MAX_PATH], Computer[MAX_PATH];
+    WCHAR Label[2][MAX_PATH];
+    BOOL Removed[2] = { FALSE, FALSE }, Swapped[2] = { FALSE, FALSE };
+    PANE_ROOT Rows[48];
+    PFN_APPLY pApply;
+    PFN_CLEAR pClear;
+    HWND Window, Tree;
+    HRESULT hr;
+    UINT Count, i;
+
+    for (i = 0; i < 2; ++i)
+    {
+        if (!FindStick(Stick[i].Root, &Stick[i].Disk, L'1' + i))
+            return;
+        if (!GetVolumeNameForVolumeMountPointW(Stick[i].Root, Stick[i].Volume, _countof(Stick[i].Volume)) ||
+            !GetVolumeInformationW(Stick[i].Root, Label[i], _countof(Label[i]), NULL, NULL, NULL, NULL, 0))
+        {
+            ok(0, "Cannot identify %S: %lu\n", Stick[i].Root, GetLastError());
+            return;
+        }
+    }
+    if (Stick[0].Disk == Stick[1].Disk || !lstrcmpiW(Stick[0].Volume, Stick[1].Volume) ||
+        !Label[0][0] || !Label[1][0] || !lstrcmpiW(Label[0], Label[1]))
+    {
+        skip("Requires STICK01 and STICK02 with different disks, volumes and labels\n");
+        return;
+    }
+
+    hr = CoInitialize(NULL);
+    ok(SUCCEEDED(hr), "CoInitialize failed (0x%lx)\n", hr);
+    if (FAILED(hr))
+        return;
+    Window = OpenDefaultWindow(Folder, Previous, _countof(Previous), &pApply, &pClear);
+    Tree = Window ? PaneTree(Window) : NULL;
+    ok(Tree != NULL, "The navigation pane has no tree\n");
+    if (!Tree)
+        goto Done;
+    if (!KnownName(&FOLDERID_ComputerFolder, Computer, _countof(Computer)))
+    {
+        ok(0, "This PC has no name\n");
+        goto Done;
+    }
+    Count = ReadRootsBounded(Tree, Rows, _countof(Rows), 5000);
+    for (i = 0; i < 2; ++i)
+    {
+        if (!PaneName(Stick[i].Root, Stick[i].Name, _countof(Stick[i].Name)) ||
+            FindRoot(Rows, Count, Stick[i].Name, 0) < 0)
+        {
+            ok(0, "Missing initial row for %S\n", Stick[i].Root);
+            goto Done;
+        }
+    }
+
+    /* The Shell can still return the old display name just after the exchange. */
+    for (i = 0; i < 2; ++i)
+    {
+        WCHAR Letter[] = L"X:";
+        PWSTR Position;
+
+        Letter[0] = Stick[1 - i].Root[0];
+        lstrcpyW(Stick[i].Replacement, Stick[1 - i].Name);
+        Position = wcsstr(Stick[i].Replacement, Letter);
+        if (!Position || !wcsstr(Stick[i].Replacement, Label[1 - i]))
+        {
+            skip("The drive row '%S' does not show both label and letter\n", Stick[i].Replacement);
+            goto Done;
+        }
+        *Position = Stick[i].Root[0];
+    }
+
+    for (i = 0; i < 2; ++i)
+    {
+        if (!IsMountedStick(Stick[i].Root, &Stick[i]))
+        {
+            ok(0, "Unexpected volume at %S\n", Stick[i].Root);
+            goto Done;
+        }
+        Removed[i] = DeleteVolumeMountPointW(Stick[i].Root);
+        ok(Removed[i], "Cannot remove %S: %lu\n", Stick[i].Root, GetLastError());
+        if (!Removed[i])
+            goto Done;
+    }
+    for (i = 0; i < 2; ++i)
+    {
+        Swapped[i] = SetVolumeMountPointW(Stick[i].Root, Stick[1 - i].Volume);
+        ok(Swapped[i], "Cannot replace %S: %lu\n", Stick[i].Root, GetLastError());
+        if (!Swapped[i])
+            goto Done;
+    }
+
+    /* Deliver both changes after the original set of letters is back. */
+    for (i = 0; i < 2; ++i)
+        NotifyReplacement(Stick[i].Root);
+    for (i = 0; i < 2; ++i)
+    {
+        PCWSTR Name = Stick[i].Replacement;
+
+        if (!IsMountedStick(Stick[i].Root, &Stick[1 - i]))
+        {
+            ok(0, "No distinct replacement for '%S' at %S\n", Stick[i].Name, Stick[i].Root);
+            goto Done;
+        }
+        trace("Replaced '%S' with '%S'\n", Stick[i].Name, Name);
+        if (!WaitForRow(Window, Tree, Name, TRUE, Computer))
+        {
+            ok(0, "The navigation pane did not replace '%S' with '%S'\n", Stick[i].Name, Name);
+            goto Done;
+        }
+        Count = ReadRootsBounded(Tree, Rows, _countof(Rows), 5000);
+        ok(FindRoot(Rows, Count, Name, 0) >= 0 && FindRoot(Rows, Count, Stick[i].Name, 0) < 0,
+           "Expected '%S' instead of '%S'\n", Name, Stick[i].Name);
+    }
+
+Done:
+    for (i = 0; i < 2; ++i)
+    {
+        if (Swapped[i])
+            ok(IsMountedStick(Stick[i].Root, &Stick[1 - i]) && DeleteVolumeMountPointW(Stick[i].Root),
+               "Cannot detach the replacement at %S\n", Stick[i].Root);
+    }
+    for (i = 0; i < 2; ++i)
+    {
+        if (!Removed[i])
+            continue;
+        ok(SetVolumeMountPointW(Stick[i].Root, Stick[i].Volume), "Cannot restore %S: %lu\n",
+           Stick[i].Root, GetLastError());
+        ok(IsMountedStick(Stick[i].Root, &Stick[i]), "Wrong disk after restoring %S\n", Stick[i].Root);
+        NotifyReplacement(Stick[i].Root);
     }
     CloseDefaultWindow(Window, Folder, Previous, pApply, pClear);
     CoUninitialize();
