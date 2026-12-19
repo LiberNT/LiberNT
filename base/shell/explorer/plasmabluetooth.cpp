@@ -44,6 +44,23 @@ PbIcon(ULONG ulClass)
     }
 }
 
+/* The same for the flat panel: a drawing of the theme */
+static PCWSTR
+PbFlatIcon(ULONG ulClass)
+{
+    switch (GET_COD_MAJOR(ulClass))
+    {
+        case COD_MAJOR_AUDIO:
+            return L"panel-headphones";
+        case COD_MAJOR_PERIPHERAL:
+            return (GET_COD_MINOR(ulClass) & COD_PERIPHERAL_MINOR_KEYBOARD_MASK) ? L"panel-keyboard" : L"panel-mouse";
+        case COD_MAJOR_IMAGING:
+            return L"panel-printer";
+        default:
+            return L"tray-bluetooth";
+    }
+}
+
 static UINT
 PbType(ULONG ulClass)
 {
@@ -138,7 +155,7 @@ public:
 
     UINT Actions(PLASMA_APPLET_ACTION *Actions, UINT Max) override
     {
-        if (!Max || !m_cRadios || !m_bOn)
+        if (m_P->m_bFlat || !Max || !m_cRadios || !m_bOn)
             return 0;
         Actions[0].Command = PBC_PAIR;
         Actions[0].Icon = L"add";
@@ -209,7 +226,27 @@ public:
 
     INT HeaderHeight(HDC hdc) override
     {
-        return m_cRadios ? Sc(22) + Sc(4) : 0;
+        return m_cRadios && !m_P->m_bFlat ? Sc(22) + Sc(4) : 0;
+    }
+
+    INT ContentHeight() override
+    {
+        return m_ContentH;
+    }
+
+    UINT FlatLinkId() override
+    {
+        return IDS_FP_BLUETOOTHSETTINGS;
+    }
+
+    INT FlatSwitch() override
+    {
+        return m_cRadios ? m_bOn != FALSE : -1;
+    }
+
+    VOID OnFlatSwitch() override
+    {
+        SetRadio(!m_bOn);
     }
 
     VOID Layout(HDC hdc, const RECT &rcHeader, const RECT &rcView, const RECT &rcFooter) override
@@ -223,20 +260,25 @@ public:
         LoadStringW(hExplorerInstance, IDS_PB_ENABLE, szText, _countof(szText));
         Size = m_P->SwitchSize(hdc, m_F->Normal, L"bluetooth", szText);
         SetRectEmpty(&m_rcSwitch);
-        if (m_cRadios)
+        if (m_cRadios && !m_P->m_bFlat)
             SetRect(&m_rcSwitch, rcHeader.left + Sc(4), rcHeader.top, rcHeader.left + Sc(4) + Size.cx, rcHeader.top + Size.cy);
         m_ItemH = Sc(4) + max(max(Sc(32), Sc(30)), m_F->NormalH + m_F->SmallH) + Sc(4);
         m_SectionH = Sc(12) + m_F->NormalH;
+        if (m_P->m_bFlat)
+        {
+            m_ItemH = Sc(44);
+            m_SectionH = 0;
+        }
         for (UINT i = 0; i < m_cRows; i++)
         {
-            if (i)
+            if (i && !m_P->m_bFlat)
                 Y += Sc(4);
             if (m_Rows[i].bSection)
                 Y += m_SectionH;
             m_Rows[i].Y = Y;
             Y += m_ItemH;
         }
-        m_ContentH = m_cRows ? Y + Sc(8) : 0;
+        m_ContentH = m_cRows ? Y + (m_P->m_bFlat ? 0 : Sc(8)) : 0;
         SetScroll(m_Scroll);
     }
 
@@ -252,7 +294,8 @@ public:
 
     RECT ItemRect(UINT i)
     {
-        RECT rc = { m_rcView.left + Sc(8), m_rcView.top + m_Rows[i].Y - m_Scroll, m_rcView.right - Sc(8),
+        INT Side = Sc(m_P->m_bFlat ? 12 : 8);
+        RECT rc = { m_rcView.left + Side, m_rcView.top + m_Rows[i].Y - m_Scroll, m_rcView.right - Side,
                     m_rcView.top + m_Rows[i].Y - m_Scroll + m_ItemH };
 
         return rc;
@@ -263,7 +306,7 @@ public:
         WCHAR szText[96], szType[64];
         HRGN hClip;
 
-        if (m_cRadios)
+        if (m_cRadios && !m_P->m_bFlat)
         {
             LoadStringW(hExplorerInstance, IDS_PB_ENABLE, szText, _countof(szText));
             m_P->DrawSwitch(hdc, m_rcSwitch.left, m_rcSwitch.top, m_bOn, m_HotKind == PBH_SWITCH, !m_bToggling,
@@ -296,6 +339,14 @@ public:
 
             if (rc.bottom < m_rcView.top || rc.top - m_SectionH > m_rcView.bottom)
                 continue;
+            if (m_P->m_bFlat)
+            {
+                LoadStringW(hExplorerInstance, m_Rows[i].Device.bConnected ? IDS_PB_CONNECTED : PbType(m_Rows[i].Device.ulClass),
+                            szType, _countof(szType));
+                m_P->FlatRow(hdc, rc, m_HotKind == PBH_ITEM && m_HotIndex == (INT)i, m_Rows[i].Device.bConnected,
+                             PbFlatIcon(m_Rows[i].Device.ulClass), m_Rows[i].Device.szName, szType, m_F->Normal, m_F->Small);
+                continue;
+            }
             if (m_Rows[i].bSection)
             {
                 LoadStringW(hExplorerInstance, m_Rows[i].Device.bConnected ? IDS_PB_CONNECTED : IDS_PB_AVAILABLE, szText,

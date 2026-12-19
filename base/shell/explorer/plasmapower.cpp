@@ -364,8 +364,135 @@ public:
     }
 };
 
+/* The flat panel: one row for each power mode */
+class CFlatPower : public CPlasmaPower
+{
+public:
+    INT m_HotRow;
+    INT m_PressRow;
+
+    CFlatPower() : m_HotRow(-1), m_PressRow(-1)
+    {
+    }
+
+    UINT FlatTitleId() override
+    {
+        return IDS_FP_POWER;
+    }
+
+    UINT FlatLinkId() override
+    {
+        return IDS_FP_POWERSETTINGS;
+    }
+
+    INT ContentHeight() override
+    {
+        return m_Mode >= 0 ? 3 * Sc(44) : 0;
+    }
+
+    VOID FlatStatus(PWSTR Text, INT Length) override
+    {
+        WCHAR szState[64];
+
+        Text[0] = 0;
+        if (!HasBattery() || m_Status.BatteryLifePercent > 100)
+            return;
+        if (m_Status.BatteryFlag & 8)
+        {
+            LoadStringW(hExplorerInstance, IDS_PP_CHARGING, szState, _countof(szState));
+            StringCchPrintfW(Text, Length, L"%u%% \x00B7 %s", m_Status.BatteryLifePercent, szState);
+        }
+        else if (m_Status.BatteryLifeTime != (DWORD)-1)
+        {
+            StringCchPrintfW(Text, Length, L"%u%% \x00B7 %lu:%02lu", m_Status.BatteryLifePercent,
+                             m_Status.BatteryLifeTime / 3600, (m_Status.BatteryLifeTime / 60) % 60);
+        }
+        else
+            StringCchPrintfW(Text, Length, L"%u%%", m_Status.BatteryLifePercent);
+    }
+
+    VOID Layout(HDC hdc, const RECT &rcHeader, const RECT &rcView, const RECT &rcFooter) override
+    {
+        m_rcView = rcView;
+    }
+
+    RECT RowRect(INT i)
+    {
+        RECT rc = { m_rcView.left + Sc(12), m_rcView.top + i * Sc(44), m_rcView.right - Sc(12), m_rcView.top + (i + 1) * Sc(44) };
+
+        return rc;
+    }
+
+    INT RowAt(POINT pt)
+    {
+        for (INT i = 0; m_Mode >= 0 && i < 3; i++)
+        {
+            RECT rc = RowRect(i);
+
+            if (PtInRect(&rc, pt))
+                return i;
+        }
+        return -1;
+    }
+
+    VOID Paint(HDC hdc) override
+    {
+        static const UINT Names[] = { IDS_PP_POWERSAVE, IDS_PP_BALANCED, IDS_PP_PERFORMANCE };
+        static const PCWSTR Icons[] = { L"panel-saver", L"panel-balanced", L"panel-performance" };
+        WCHAR szText[160];
+
+        if (m_Mode < 0)
+        {
+            LoadStringW(hExplorerInstance, IDS_PP_NOPROFILES, szText, _countof(szText));
+            m_P->DrawPlaceholder(hdc, m_rcView, m_rcView.right - m_rcView.left - 4 * Sc(12), NULL, szText, NULL, NULL, NULL,
+                                 FALSE, m_F->Heading1Demi, m_F->Heading1H, m_F->Normal, m_F->NormalH, NULL);
+            return;
+        }
+        for (INT i = 0; i < 3; i++)
+        {
+            LoadStringW(hExplorerInstance, Names[i], szText, _countof(szText));
+            m_P->FlatRow(hdc, RowRect(i), m_HotRow == i, m_Mode == i, Icons[i], szText, NULL, m_F->Normal, m_F->Small);
+        }
+    }
+
+    VOID MouseMove(POINT pt, BOOL bPressed) override
+    {
+        INT Row = RowAt(pt);
+
+        if (Row != m_HotRow)
+        {
+            m_HotRow = Row;
+            m_Host->AppletChanged(FALSE);
+        }
+    }
+
+    VOID MouseLeave() override
+    {
+        m_HotRow = -1;
+        m_Host->AppletChanged(FALSE);
+    }
+
+    VOID LButtonDown(POINT pt) override
+    {
+        m_PressRow = RowAt(pt);
+    }
+
+    VOID LButtonUp(POINT pt) override
+    {
+        if (m_PressRow >= 0 && RowAt(pt) == m_PressRow)
+            SetMode(m_PressRow);
+        m_PressRow = -1;
+    }
+
+    VOID Wheel(POINT pt, INT Delta) override
+    {
+    }
+};
+
 CPlasmaApplet *PlasmaPower_Create(VOID)
 {
+    if (ShellThemeIsFlat())
+        return new CFlatPower();
     /* TODO: the "Show Energy Information" and battery percentage actions of the title row */
     return new CPlasmaPower();
 }

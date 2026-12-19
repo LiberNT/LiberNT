@@ -178,7 +178,7 @@ public:
         if (m_hbrView)
             DeleteObject(m_hbrView);
         m_hbrView = CreateSolidBrush(m_P->Color(LntColorSetView, LntBackgroundNormal));
-        m_hwndSearch = CreateEdit(PW_ID_SEARCH, 0);
+        m_hwndSearch = m_P->m_bFlat ? NULL : CreateEdit(PW_ID_SEARCH, 0);
         LoadStringW(hExplorerInstance, IDS_PW_SEARCH, szCue, _countof(szCue));
         SendMessageW(m_hwndSearch, EM_SETCUEBANNER, TRUE, (LPARAM)szCue);
         Load();
@@ -321,7 +321,42 @@ public:
 
     INT HeaderHeight(HDC hdc) override
     {
-        return Sc(30) + Sc(4);
+        return m_P->m_bFlat ? 0 : Sc(30) + Sc(4);
+    }
+
+    INT ContentHeight() override
+    {
+        return m_ContentH;
+    }
+
+    UINT FlatTitleId() override
+    {
+        return m_nWlan > 0 ? IDS_FP_WIFI : IDS_FP_NETWORK;
+    }
+
+    UINT FlatLinkId() override
+    {
+        return IDS_FP_NETWORKSETTINGS;
+    }
+
+    INT FlatSwitch() override
+    {
+        return m_nWlan > 0 ? m_bWifiOn && !m_bAirplane : -1;
+    }
+
+    VOID OnFlatSwitch() override
+    {
+        if (!m_bAirplane)
+            ToggleWifi();
+    }
+
+    VOID ToggleWifi()
+    {
+        TrayNetwork_SetWifi(!m_bWifiOn);
+        m_bWifiOn = !m_bWifiOn;
+        TrayNetwork_Refresh(m_Host->AppletWindow(), m_bWifiOn);
+        Load();
+        m_Host->AppletChanged(TRUE);
     }
 
     BOOL Expanded(UINT i)
@@ -346,7 +381,9 @@ public:
         SetRectEmpty(&m_rcAirplane);
         SetRectEmpty(&m_rcHotspot);
         SetRectEmpty(&m_rcQr);
-        if (m_nWlan > 0)
+        if (m_P->m_bFlat)
+            SetRectEmpty(&m_rcSearch);
+        else if (m_nWlan > 0)
         {
             SetRect(&m_rcWifi, X + Sc(4), Y + Sc(4), X + Sc(4) + Sc(58), Y + Sc(4) + Sc(22));
             SetRect(&m_rcAirplane, m_rcWifi.right + Sc(16), m_rcWifi.top, m_rcWifi.right + Sc(16) + Sc(58), m_rcWifi.bottom);
@@ -366,9 +403,14 @@ public:
         }
         m_MainH = Sc(4) + max(max(Sc(32), Sc(30)), m_F->NormalH + m_F->SmallH) + Sc(4);
         m_SectionH = Sc(12) + m_F->NormalH;
+        if (m_P->m_bFlat)
+        {
+            m_MainH = Sc(44);
+            m_SectionH = 0;
+        }
         for (UINT i = 0; i < m_cRows; i++)
         {
-            if (i)
+            if (i && !m_P->m_bFlat)
                 ListY += Sc(4);
             if (m_Rows[i].bSectionStart)
                 ListY += m_SectionH;
@@ -376,7 +418,7 @@ public:
             m_Rows[i].Height = m_MainH + (Expanded(i) ? Sc(4) + Sc(30) + Sc(4) : 0);
             ListY += m_Rows[i].Height;
         }
-        m_ContentH = m_cRows ? ListY + Sc(8) : 0;
+        m_ContentH = m_cRows ? ListY + (m_P->m_bFlat ? 0 : Sc(8)) : 0;
         SetScroll(m_Scroll);
         PlaceKey();
     }
@@ -394,7 +436,8 @@ public:
 
     RECT ItemRect(UINT i)
     {
-        RECT rc = { m_rcView.left + Sc(8), m_rcView.top + m_Rows[i].Y - m_Scroll, m_rcView.right - Sc(8),
+        INT Side = Sc(m_P->m_bFlat ? 12 : 8);
+        RECT rc = { m_rcView.left + Side, m_rcView.top + m_Rows[i].Y - m_Scroll, m_rcView.right - Side,
                     m_rcView.top + m_Rows[i].Y - m_Scroll + m_Rows[i].Height };
 
         return rc;
@@ -427,6 +470,12 @@ public:
         SetRectEmpty(&rcAction);
         if (!ActionText(i, szText, _countof(szText), &Icon))
             return rcAction;
+        if (m_P->m_bFlat)
+        {
+            /* The row itself connects and disconnects */
+            rc.bottom = rc.top + m_MainH;
+            return rc;
+        }
         Size = m_P->TextButtonSize(hdc, m_F->Normal, Icon, szText, FALSE);
         /* TODO: the expand button and the Speed and Details views of a connection */
         SetRect(&rcAction, rc.right - Sc(4) - Size.cx, rc.top + (m_MainH - Size.cy) / 2, rc.right - Sc(4),
@@ -482,6 +531,28 @@ public:
         PwByteSize(Entry ? Entry->OutRate : 0, szOut, _countof(szOut));
         LoadStringW(hExplorerInstance, IDS_PW_TRAFFIC, szFormat, _countof(szFormat));
         StringCchPrintfW(Text, Length, szFormat, szIn, szOut);
+    }
+
+    /* A drawing of the theme for the flat panel */
+    PCWSTR FlatIcon(const TRAY_NET_ROW &Net)
+    {
+        if (Net.nType != 2)
+            return Net.bConnected ? L"tray-wired" : L"tray-wired-off";
+        return Net.nSignal >= 75 ? L"tray-wifi-4" : Net.nSignal >= 50 ? L"tray-wifi-3" :
+               Net.nSignal >= 25 ? L"tray-wifi-2" : L"tray-wifi-1";
+    }
+
+    UINT FlatState(UINT i)
+    {
+        const TRAY_NET_ROW &Net = m_Rows[i].Net;
+
+        if (Net.bConnected)
+            return Net.nType == 2 && Net.bSecure ? IDS_FP_CONNECTEDSECURED : IDS_PW_CONNECTED;
+        if (m_szConnecting[0] && !wcscmp(Net.szName, m_szConnecting))
+            return IDS_PW_CONNECTING;
+        if (Net.nType == 2 && Net.bConnectable)
+            return Net.bSecure ? IDS_FP_SECURED : IDS_FP_OPEN;
+        return IDS_PP_NOTAVAILABLE;
     }
 
     VOID PaintHeader(HDC hdc)
@@ -557,7 +628,8 @@ public:
         WCHAR szText[96], szSubtitle[96];
         HRGN hClip;
 
-        PaintHeader(hdc);
+        if (!m_P->m_bFlat)
+            PaintHeader(hdc);
         hClip = CreateRectRgnIndirect(&m_rcView);
         ExtSelectClipRgn(hdc, hClip, RGN_AND);
         if (!m_cRows)
@@ -569,6 +641,18 @@ public:
 
             if (rc.bottom < m_rcView.top || rc.top - m_SectionH > m_rcView.bottom)
                 continue;
+            if (m_P->m_bFlat)
+            {
+                rcMain = rc;
+                rcMain.bottom = rc.top + m_MainH;
+                LoadStringW(hExplorerInstance, FlatState(i), szSubtitle, _countof(szSubtitle));
+                m_P->FlatRow(hdc, rcMain, m_HotIndex == (INT)i && (m_HotKind == PWH_ITEM || m_HotKind == PWH_ACTION),
+                             m_Rows[i].Net.bConnected, FlatIcon(m_Rows[i].Net), m_Rows[i].Net.szName, szSubtitle,
+                             m_F->Normal, m_F->Small);
+                if (Expanded(i))
+                    m_P->DrawFrame(hdc, KeyRect(i), L"widgets/lineedit", L"base", LntColorSetView);
+                continue;
+            }
             if (m_Rows[i].bSectionStart)
             {
                 LoadStringW(hExplorerInstance, Sections[m_Rows[i].Section], szText, _countof(szText));
@@ -713,11 +797,7 @@ public:
         switch (Kind)
         {
             case PWH_WIFI:
-                TrayNetwork_SetWifi(!m_bWifiOn);
-                m_bWifiOn = !m_bWifiOn;
-                TrayNetwork_Refresh(m_Host->AppletWindow(), m_bWifiOn);
-                Load();
-                m_Host->AppletChanged(TRUE);
+                ToggleWifi();
                 break;
             case PWH_AIRPLANE:
                 TrayNetwork_SetAirplane(!m_bAirplane);

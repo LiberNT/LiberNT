@@ -241,12 +241,14 @@ class CStartButton
     BOOL m_bMaterial;
     BOOL m_bModernTaskbar;
     BOOL m_bWhiteLogo;
+    BOOL m_bThemeLogo;
     BOOL m_bInitialized;
     COLORREF m_crMaterial;
 
     HBITMAP m_OrbSource[3];
     double m_OrbNormalize[3];
     INT m_OrbSize;
+    INT m_LogoSize;
     BOOL m_bPressed;
     double m_LogoScale;
     double m_AnimFrom;
@@ -264,9 +266,11 @@ public:
           m_bMaterial(FALSE),
           m_bModernTaskbar(FALSE),
           m_bWhiteLogo(FALSE),
+          m_bThemeLogo(FALSE),
           m_bInitialized(FALSE),
           m_crMaterial(0),
           m_OrbSize(0),
+          m_LogoSize(0),
           m_bPressed(FALSE),
           m_LogoScale(1.0),
           m_AnimFrom(1.0),
@@ -449,13 +453,22 @@ public:
         BOOL bModernTaskbar = ShellGetTaskbarMaterial(&crMaterial);
         BOOL bThemeStyle = Engine && Engine->OpenActiveStyle(0, &ActiveStyle) == S_OK && ActiveStyle;
         BOOL bWhiteLogo = bModernTaskbar && !bThemeStyle && !ShellColorIsLight(crMaterial);
-        BOOL bRebuildImages = (bModernTaskbar != m_bModernTaskbar || bWhiteLogo != m_bWhiteLogo || !m_ImageList);
+        /* The logo in the 40 px button of a flat bar is 26 px wide, and 28 px elsewhere */
+        INT LogoSize = ShellScaleForDpi(!bModernTaskbar ? 20 : ShellOnFlatBar(m_hWnd) ? 38 : 42);
+        HICON hThemeLogo = ShellLoadThemeIcon(L"start-logo", 16);
+        BOOL bThemeLogo = hThemeLogo != NULL;
+        BOOL bRebuildImages = (bModernTaskbar != m_bModernTaskbar || bWhiteLogo != m_bWhiteLogo ||
+                               bThemeLogo != m_bThemeLogo ||
+                               LogoSize != m_LogoSize || !m_ImageList);
         WCHAR szStartCaption[32];
 
         if (ActiveStyle)
             Engine->CloseStyle(ActiveStyle);
         m_bModernTaskbar = bModernTaskbar;
         m_bWhiteLogo = bWhiteLogo;
+        m_bThemeLogo = bThemeLogo;
+        if (hThemeLogo)
+            DestroyIcon(hThemeLogo);
         m_crMaterial = crMaterial;
         ClosePlasmaStyle();
         if (ShellOpenTaskbarStyle(0, &m_PlasmaStyle) != S_OK)
@@ -464,7 +477,8 @@ public:
         if (bRebuildImages)
         {
             ClearImageList();
-            m_ImageList = CreateStartOrbImageList(ShellScaleForDpi(m_bModernTaskbar ? 42 : 20), m_bWhiteLogo);
+            m_LogoSize = LogoSize;
+            m_ImageList = CreateStartOrbImageList(LogoSize, m_bWhiteLogo);
             if (m_ImageList)
             {
                 const INT Margin = ShellScaleForDpi(1);
@@ -474,7 +488,7 @@ public:
                 SendMessageW(BCM_SETIMAGELIST, 0, (LPARAM)&bil);
                 m_bOrbIcon = TRUE;
                 if (m_bModernTaskbar)
-                    CreateOrbSources(ShellScaleForDpi(42));
+                    CreateOrbSources(LogoSize);
             }
             else if (!m_bModernTaskbar)
             {
@@ -1060,6 +1074,7 @@ class CSecondaryTrayWindow :
     BOOL m_DockGlass;
     BOOL m_ClockSplit;
     BOOL m_ClockLeft;
+    BOOL m_Flat;
     BOOL m_Placing;
     RECT m_rcPlace;
     DWORD m_Edge;
@@ -1202,8 +1217,19 @@ class CSecondaryTrayWindow :
         return DockScale(8);
     }
 
+    VOID MarkFlat()
+    {
+        BOOL bWasFlat = m_Flat;
+
+        ShellResetThemeIcons();
+        m_Flat = m_Dock && m_Layout.LengthMode != LntPanelLengthFit && !m_ClockSplit && ShellThemeIsFlat();
+        ShellMarkFlatBar(m_hWnd, m_StartButton.m_hWnd, bWasFlat, m_Flat);
+    }
+
     INT DockCellSize()
     {
+        if (m_Flat)
+            return DockScale(max(16, (INT)m_Layout.Height - SHELL_FLAT_BAR_MARGIN));
         return DockScale((m_Layout.Flags & LNT_PANEL_CUSTOMIZED) ? MulDiv(m_Layout.Height, 48, LNT_PANEL_HEIGHT_DEFAULT) : 48);
     }
 
@@ -1321,10 +1347,12 @@ class CSecondaryTrayWindow :
         if (!m_Dock)
         {
             ZeroMemory(&m_Layout, sizeof(m_Layout));
+            MarkFlat();
             ShellClearBackdrop(m_hWnd);
             return;
         }
         m_ClockSplit = ShellTrayPanelSplit();
+        MarkFlat();
         if (m_ClockSplit && Engine->ActiveWidgetPanel(L"org.kde.plasma.systemtray", &Tray, &Panel) == S_OK)
             m_ClockLeft = Tray.Alignment == LntPanelAlignLeft;
         if (ShellPlasmaComposited() && Engine->StyleBlurBehind(m_PlasmaStyle) == S_OK)
@@ -1458,15 +1486,20 @@ class CSecondaryTrayWindow :
 
         if (!DockFloats())
             Left += DockLeft(prcClient->right, min(DockContentWidth(), (INT)prcClient->right), DockGap());
-        Right = prcClient->right - (m_ClockSplit && m_ClockLeft ? 0 : Clock);
+        if (m_Flat)
+            Left = DockScale(SHELL_FLAT_BAR_MARGIN);
+        Right = prcClient->right - (m_ClockSplit && m_ClockLeft ? 0 : Clock) -
+                (m_Flat && Clock > 0 ? DockScale(SHELL_FLAT_TRAY_EDGE) : 0);
         if (m_ClockSplit && m_ClockLeft)
             Left = max(Left, Clock);
         m_StartButton.SetWindowPos(NULL, Left, Top, Cell, Cell, SWP_NOZORDER | SWP_NOACTIVATE);
-        Left += Cell + DockScale(2);
+        Left += Cell + DockScale(m_Flat ? SHELL_FLAT_BAR_GAP : 2);
         Tasks = max(0, min(Tasks, Right - Left));
         if (m_TaskSwitch != NULL)
             ::SetWindowPos(m_TaskSwitch, NULL, Left, Top, Tasks, Cell, SWP_NOZORDER | SWP_NOACTIVATE);
-        if (!m_ClockSplit)
+        if (m_Flat)
+            ClockX = Right;
+        else if (!m_ClockSplit)
             ClockX = min(Left + Tasks, (INT)prcClient->right - Clock);
         else
             ClockX = m_ClockLeft ? 0 : prcClient->right - Clock;
@@ -1569,6 +1602,7 @@ public:
           m_DockGlass(FALSE),
           m_ClockSplit(FALSE),
           m_ClockLeft(FALSE),
+          m_Flat(FALSE),
           m_Placing(FALSE),
           m_Edge(ABE_BOTTOM),
           m_HideState(AUTOHIDE_SHOWN),
@@ -1845,7 +1879,7 @@ public:
 
     LRESULT OnGetDockCell(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
-        return m_Dock ? MAKELRESULT(DockCellSize(), MulDiv(DockCellSize(), 3, 4)) : 0;
+        return m_Dock ? MAKELRESULT(DockCellSize(), m_Flat ? MulDiv(DockCellSize(), 3, 5) : MulDiv(DockCellSize(), 3, 4)) : 0;
     }
 
     LRESULT OnDockContentChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
@@ -2172,6 +2206,7 @@ class CTrayWindow :
     INT m_DockHeight;
     LNT_PANEL_ALIGNMENT m_DockAlign;
     BOOL m_DockFill;
+    BOOL m_Flat;
     BOOL m_DockCustom;
     BOOL m_TrayLeft;
     BOOL m_DockGlass;
@@ -2266,6 +2301,7 @@ public:
         m_DockHeight(0),
         m_DockAlign(LntPanelAlignCenter),
         m_DockFill(FALSE),
+        m_Flat(FALSE),
         m_DockCustom(FALSE),
         m_TrayLeft(FALSE),
         m_DockGlass(FALSE),
@@ -3772,7 +3808,7 @@ ChangePos:
 
     LRESULT OnGetDockCell(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
-        return m_Dock ? MAKELRESULT(DockCellSize(), MulDiv(DockCellSize(), 3, 4)) : 0;
+        return m_Dock ? MAKELRESULT(DockCellSize(), m_Flat ? MulDiv(DockCellSize(), 3, 5) : MulDiv(DockCellSize(), 3, 4)) : 0;
     }
 
     LRESULT OnDockContentChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
@@ -3953,11 +3989,11 @@ ChangePos:
             StartSize.cx = MulDiv(StartSize.cy, 6, 5);
         }
         BOOL Dock = m_Dock && Horizontal;
-        INT DockPad = DockInset(), DockCell = DockCellSize(), DockSpacing = DockScale(2);
+        INT DockPad = DockInset(), DockCell = DockCellSize(), DockSpacing = DockScale(m_Flat ? SHELL_FLAT_BAR_GAP : 2);
         INT BarLeft = 0, BarRight = rcClient.right;
         POINT ptStart = { 0, 0 };
 
-        if (Dock && m_DockSolid)
+        if (Dock && m_DockSolid && !m_Flat)
         {
             BarLeft = DockLeft(rcClient.right, DockContentWidth(), 0);
             BarRight = min((INT)rcClient.right, BarLeft + DockContentWidth());
@@ -3965,7 +4001,7 @@ ChangePos:
         if (Dock)
         {
             StartSize.cx = StartSize.cy = DockCell;
-            ptStart.x = BarLeft + DockPad;
+            ptStart.x = m_Flat ? DockScale(SHELL_FLAT_BAR_MARGIN) : BarLeft + DockPad;
             ptStart.y = (rcClient.bottom - DockCell) / 2;
         }
 
@@ -4011,7 +4047,7 @@ ChangePos:
         {
             /* Move the tray notification window to the desired location */
             if (Horizontal)
-                ptTrayNotify.x = BarRight - TraySize.cx - (Dock ? DockPad : 0);
+                ptTrayNotify.x = BarRight - TraySize.cx - (Dock && !m_Flat ? DockPad : 0);
             else
                 ptTrayNotify.y = rcClient.bottom - TraySize.cy;
 
@@ -4087,7 +4123,8 @@ ChangePos:
     {
         INT Box = DockScale(48);
 
-        return !m_DockAnimating && !m_DockCustom && Band == DockBandTarget() ?
+        /* The fixed distance from the bottom is for a bar of the default height; in a lower one the box is centred */
+        return !m_DockAnimating && !m_DockCustom && m_DockHeight >= LNT_PANEL_HEIGHT_DEFAULT && Band == DockBandTarget() ?
                Band - DockScale(m_DockSolid ? 6 : 14) - Box : (Band - Box) / 2;
     }
 
@@ -4538,6 +4575,7 @@ ChangePos:
             m_TrayLeft = Layout.Alignment == LntPanelAlignLeft;
         ATLASSERT(!m_TraySplit || m_DockAlign == LntPanelAlignCenter ||
                   m_TrayLeft == (m_DockAlign == LntPanelAlignRight));
+        MarkFlat();
         UpdateTrayPanel();
         HookDockSolid(m_Dock);
         m_DockSolid = DockTouched();
@@ -4991,8 +5029,18 @@ ChangePos:
         return 0;
     }
 
+    VOID MarkFlat()
+    {
+        BOOL bWasFlat = m_Flat;
+
+        m_Flat = m_Dock && m_DockFill && !m_TraySplit && ShellThemeIsFlat();
+        ShellMarkFlatBar(m_hWnd, m_StartButton.m_hWnd, bWasFlat, m_Flat);
+    }
+
     INT DockCellSize()
     {
+        if (m_Flat)
+            return DockScale(max(16, (INT)m_DockHeight - SHELL_FLAT_BAR_MARGIN));
         return DockScale(m_DockCustom ? MulDiv(m_DockHeight, 48, LNT_PANEL_HEIGHT_DEFAULT) : 48);
     }
 

@@ -337,6 +337,7 @@ class CNotifyToolbar :
     int m_VisibleButtonCount;
     BOOL m_bModern;
     BOOL m_bPanel;
+    INT m_cxGap;
     INT m_cyModern;
     UINT m_NextCommand;
     INT m_iPressed;
@@ -372,7 +373,7 @@ public:
     LONG GetPanelRow(INT Kind);
     BOOL ForwardIconEvent(CONST TRAYICONEVENT *pEvent);
     VOID GetSystemIcons(PTRAYICONLIST pList);
-    VOID SetPanel(BOOL bPanel);
+    VOID SetPanel(BOOL bPanel, INT cxGap);
     BOOL SetPromoted(HWND hWnd, UINT uID, BOOL bPromoted);
     POINT GetIconAnchor(INT iBtn);
     LRESULT DrawModernItem(NMCUSTOMDRAW *pcd);
@@ -1095,6 +1096,7 @@ CNotifyToolbar::CNotifyToolbar() :
     m_VisibleButtonCount(0),
     m_bModern(FALSE),
     m_bPanel(FALSE),
+    m_cxGap(0),
     m_cyModern(0),
     m_NextCommand(0),
     m_iPressed(-1),
@@ -1603,14 +1605,15 @@ VOID CNotifyToolbar::GetSystemIcons(PTRAYICONLIST pList)
     }
 }
 
-VOID CNotifyToolbar::SetPanel(BOOL bPanel)
+VOID CNotifyToolbar::SetPanel(BOOL bPanel, INT cxGap)
 {
     TBMETRICS tbm = { sizeof(tbm), TBMF_BUTTONSPACING };
 
-    if (bPanel == m_bPanel)
+    if (bPanel == m_bPanel && cxGap == m_cxGap)
         return;
     m_bPanel = bPanel;
-    tbm.cxButtonSpacing = bPanel ? ShellScaleForDpi(SHELL_PANEL_TRAY_GAP) : 0;
+    m_cxGap = cxGap;
+    tbm.cxButtonSpacing = cxGap;
     SetMetrics(&tbm);
     ApplyButtonSize();
     UpdateVisibility();
@@ -2139,6 +2142,7 @@ void CNotifyToolbar::RefreshToolbarMetrics(BOOL bForceRefresh = FALSE)
         {
             TBMETRICS tbm = {sizeof(tbm)};
             tbm.dwMask = TBMF_BARPAD | TBMF_BUTTONSPACING | TBMF_PAD;
+            tbm.cxButtonSpacing = m_cxGap;
             SetMetrics(&tbm);
         }
         return;
@@ -2325,14 +2329,15 @@ void CSysPagerWnd::GetSize(IN BOOL IsHorizontal, IN PSIZE size)
     if (IsHorizontal == TNWM_MINSIZE_MODERN)
     {
         BOOL bPanel = ShellTrayOnPanel(m_hWnd);
-        INT Count;
+        INT Gap = (bPanel || ShellOnFlatBar(m_hWnd)) ? ShellScaleForDpi(SHELL_PANEL_TRAY_GAP) : 0, Count;
 
+        Toolbar.ResizeImagelist();
         Toolbar.SetModern(TRUE, size->cy);
-        Toolbar.SetPanel(bPanel);
+        Toolbar.SetPanel(bPanel, Gap);
         Count = Toolbar.GetVisibleButtonCount();
         size->cx = Count * ShellScaleForDpi(32);
-        if (bPanel && Count > 1)
-            size->cx += (Count - 1) * ShellScaleForDpi(SHELL_PANEL_TRAY_GAP);
+        if (Count > 1)
+            size->cx += (Count - 1) * Gap;
         return;
     }
     Toolbar.SetModern(FALSE, 0);

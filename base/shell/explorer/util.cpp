@@ -1,4 +1,5 @@
 #include "precomp.h"
+#include <shellframe.h>
 #include <winver.h>
 #include <math.h>
 
@@ -659,6 +660,90 @@ ShellDrawTrayGlyphEx(IN HDC hdc, IN const RECT *prc, IN UINT nIconId, IN BOOL bL
         ShellDrawIconShadowed(hdc, x, y, hIcon, cx, cy);
     else
         DrawIconEx(hdc, x, y, hIcon, cx, cy, 0, NULL, DI_NORMAL);
+}
+
+/* The taskbar asks for the same few icons on every paint and title change; a NULL icon is one the theme lacks */
+static struct
+{
+    WCHAR szName[64];
+    INT Size;
+    HICON hIcon;
+} s_ThemeIcons[48];
+static UINT s_cThemeIcons;
+static SRWLOCK s_ThemeIconLock = SRWLOCK_INIT;
+
+HICON
+ShellCopyThemeIcon(IN LPCWSTR pszName, IN INT Size)
+{
+    HICON hIcon;
+    UINT i;
+
+    AcquireSRWLockExclusive(&s_ThemeIconLock);
+    for (i = 0; i < s_cThemeIcons; i++)
+    {
+        if (s_ThemeIcons[i].Size == Size && !lstrcmpiW(s_ThemeIcons[i].szName, pszName))
+        {
+            hIcon = s_ThemeIcons[i].hIcon ? CopyIcon(s_ThemeIcons[i].hIcon) : NULL;
+            ReleaseSRWLockExclusive(&s_ThemeIconLock);
+            return hIcon;
+        }
+    }
+    hIcon = ShellLoadThemeIcon(pszName, Size);
+    if (i < _countof(s_ThemeIcons) && SUCCEEDED(StringCchCopyW(s_ThemeIcons[i].szName, _countof(s_ThemeIcons[i].szName), pszName)))
+    {
+        s_ThemeIcons[i].Size = Size;
+        s_ThemeIcons[i].hIcon = hIcon ? CopyIcon(hIcon) : NULL;
+        s_cThemeIcons++;
+    }
+    ReleaseSRWLockExclusive(&s_ThemeIconLock);
+    return hIcon;
+}
+
+VOID
+ShellResetThemeIcons(VOID)
+{
+    AcquireSRWLockExclusive(&s_ThemeIconLock);
+    while (s_cThemeIcons)
+    {
+        s_cThemeIcons--;
+        if (s_ThemeIcons[s_cThemeIcons].hIcon)
+            DestroyIcon(s_ThemeIcons[s_cThemeIcons].hIcon);
+        s_ThemeIcons[s_cThemeIcons].hIcon = NULL;
+    }
+    ReleaseSRWLockExclusive(&s_ThemeIconLock);
+}
+
+/* pszIcon is the theme's drawing, pszGlyph the one for a flat theme without it */
+VOID
+ShellDrawFlatTrayGlyph(IN HDC hdc, IN const RECT *prc, IN LPCWSTR pszIcon, IN LPCWSTR pszGlyph, IN BOOL bLight)
+{
+    INT Size = ShellScaleForDpi(SHELL_FLAT_TRAY_GLYPH);
+    HICON hIcon = ShellCopyThemeIcon(pszIcon, Size);
+
+    if (!hIcon)
+        hIcon = ShellFrame::CreateGlyphIcon(pszGlyph, Size, bLight ? RGB(25, 25, 25) : RGB(255, 255, 255));
+    if (!hIcon)
+        return;
+    DrawIconEx(hdc, prc->left + (prc->right - prc->left - Size) / 2, prc->top + (prc->bottom - prc->top - Size) / 2,
+               hIcon, Size, Size, 0, NULL, DI_NORMAL);
+    DestroyIcon(hIcon);
+}
+
+BOOL
+ShellThemeIsFlat(VOID)
+{
+    return ShellFrame::ThemeSidebarInset() > 0;
+}
+
+VOID
+ShellMarkFlatBar(IN HWND hwndBar, IN HWND hwndStart, IN BOOL bWasFlat, IN BOOL bFlat)
+{
+    if (bFlat)
+        SetPropW(hwndBar, SHELL_FLAT_BAR, (HANDLE)1);
+    else
+        RemovePropW(hwndBar, SHELL_FLAT_BAR);
+    if (bWasFlat != bFlat && hwndStart != NULL)
+        SendMessageW(hwndStart, WM_THEMECHANGED, 0, 0);
 }
 
 VOID

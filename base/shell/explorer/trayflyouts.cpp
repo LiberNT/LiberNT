@@ -3,6 +3,7 @@
 #include <commctrl.h>
 #include <windowsx.h>
 #include <libernt/dwmframe.h>
+#include <libernt/lntspi.h>
 #include <libernt/nlaprobe.h>
 #include <shellframe.h>
 #include <winioctl.h>
@@ -250,7 +251,9 @@ TfyEarzuPosition(const RECT *prcAnchor, SIZE size, POINT *ppt)
     mi.cbSize = sizeof(mi);
     GetMonitorInfoW(MonitorFromRect(prcAnchor, MONITOR_DEFAULTTONEAREST), &mi);
     ppt->x = ShellPopupLeft(&mi.rcMonitor, prcAnchor, size.cx, ShellScaleForDpi(12));
-    ppt->y = mi.rcWork.bottom - ShellScaleForDpi(4) - size.cy;
+    /* A flat bar has no gap of its own to its pop-ups, a floating dock does */
+    ppt->y = mi.rcWork.bottom - ShellScaleForDpi(GetPropW(FindWindowW(L"Shell_TrayWnd", NULL), SHELL_FLAT_BAR) ? 12 : 4) -
+             size.cy;
 }
 
 static BOOL
@@ -270,6 +273,52 @@ TfyEarzuGlass(HWND hwnd, HLNTSTYLE *pStyle, SM2_EARZU_PALETTE *pEz, SIZE size)
     }
     ShellClosePlasmaStyle(&Glass);
     return FALSE;
+}
+
+/* The palette of the dock's pop-ups; a flat theme brings its own cards, lines and highlights */
+VOID
+TrayFlyout_GetPalette(OUT SM2_EARZU_PALETTE *pEz)
+{
+    LNTMENUMETRICS Menu = { sizeof(Menu) };
+    LNT_PANEL_COLORS Panel;
+
+    StartMenu2_GetEarzuPalette(pEz);
+    if (!ShellThemeIsFlat() || !ShellFrame::ThemePanelColors(&Panel))
+        return;
+    StartMenu2_SetEarzuBackdrop(pEz, Panel.Back);
+    pEz->Flat = TRUE;
+    pEz->Tile = Panel.Tile;
+    pEz->Line = pEz->Divider = Panel.Line;
+    pEz->Hover = pEz->TileHover = Panel.Hover;
+    pEz->Border = Panel.Line;
+    if (SystemParametersInfoW(SPI_GETLNTMENUMETRICS, 0, &Menu, 0))
+    {
+        if (Menu.ulBorder)
+            pEz->Border = Menu.ulBorder & 0x00FFFFFF;
+        if (Menu.ulShortcut)
+            pEz->Text2 = Menu.ulShortcut & 0x00FFFFFF;
+    }
+}
+
+/* Pop-ups take the window corners of a theme that sets them; the Earzu ones keep their own 28 px */
+static int
+TfyEarzuRadius(VOID)
+{
+    int Radius = (int)(ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_THEME_CORNER_RADIUS);
+
+    return ShellScaleForDpi(Radius ? Radius : 28);
+}
+
+/* The background of a flat pop-up: one colour and a line of 1 px */
+static VOID
+TfyFlatPanel(ShellFrame::Canvas &canvas, const RECT &rc, const SM2_EARZU_PALETTE &Ez)
+{
+    RECT rcInner = rc;
+    int line = max(1, ShellScaleForDpi(1));
+
+    canvas.Fill(rc, Ez.Border);
+    InflateRect(&rcInner, -line, -line);
+    canvas.FillRound(rcInner, (float)(TfyEarzuRadius() - line), Ez.Back);
 }
 
 static VOID
@@ -1571,6 +1620,8 @@ public:
     int m_iHotRow;
     BOOL m_bEarzu;
     BOOL m_bEzFrame;
+    HFONT m_hFontEzDay;
+    HFONT m_hFontEzDayStrong;
     SM2_EARZU_PALETTE m_Ez;
     HFONT m_hFontEzStrong;
     HFONT m_hFontEzBody;
@@ -1589,7 +1640,7 @@ public:
                          m_CountsYear(0), m_CountsMonth(0), m_HourTop(8),
                          m_iHotEvent(-1), m_bHotDel(FALSE), m_hwndEdit(NULL),
                          m_hbrEdit(NULL), m_bAddMode(FALSE), m_cRows(0),
-                         m_RowTop(0), m_iHotRow(-1), m_bEarzu(FALSE), m_bEzFrame(FALSE), m_hFontEzStrong(NULL),
+                         m_RowTop(0), m_iHotRow(-1), m_bEarzu(FALSE), m_bEzFrame(FALSE), m_hFontEzDay(NULL), m_hFontEzDayStrong(NULL), m_hFontEzStrong(NULL),
                          m_hFontEzBody(NULL)
     {
         ZeroMemory(&m_Ez, sizeof(m_Ez));
@@ -1904,6 +1955,14 @@ public:
         y += Sc(24) + Sc(8) + Sc(28) + Sc(2);
         SetRect(&m_rcGrid, pad, y, w - pad, y + 6 * Sc(40) + 5 * Sc(2));
         m_size.cy = m_rcGrid.bottom + pad;
+        if (m_Ez.Flat)
+        {
+            SetRect(&m_rcDate, Sc(17), Sc(13), w - Sc(17), Sc(36));
+            SetRect(&m_rcPrev, Sc(263), Sc(58), Sc(295), Sc(90));
+            SetRect(&m_rcNext, Sc(303), Sc(58), Sc(335), Sc(90));
+            SetRect(&m_rcGrid, Sc(13), Sc(122), w - Sc(13), Sc(122) + 6 * Sc(38));
+            m_size.cy = m_rcGrid.bottom + Sc(13);
+        }
     }
 
     int EzColumn(int col) const
@@ -2037,9 +2096,11 @@ public:
         m_bEarzu = IsThemeActive() && StartMenu2_DockDesign();
         if (m_bEarzu)
         {
-            StartMenu2_GetEarzuPalette(&m_Ez);
+            TrayFlyout_GetPalette(&m_Ez);
             if (!m_hFontEzStrong) m_hFontEzStrong = TfyCreateFont(14, FW_SEMIBOLD);
             if (!m_hFontEzBody) m_hFontEzBody = TfyCreateFont(14, FW_NORMAL);
+            if (!m_hFontEzDay) m_hFontEzDay = TfyCreateFont(13, FW_NORMAL);
+            if (!m_hFontEzDayStrong) m_hFontEzDayStrong = TfyCreateFont(13, FW_SEMIBOLD);
             if (!m_bEzFrame) m_bEzFrame = ShellFrame::Startup();
         }
 
@@ -2061,7 +2122,7 @@ public:
                         m_Pal.PanelBg);
         if (m_bEarzu)
         {
-            SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)Sc(28));
+            SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)TfyEarzuRadius());
             TfyEarzuGlass(m_hWnd, &m_PlasmaStyle, &m_Ez, m_size);
             RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_UPDATENOW);
         }
@@ -2077,6 +2138,12 @@ public:
         {
             int col = cell % 7, row = cell / 7, top = m_rcGrid.top + row * (Sc(40) + Sc(2));
 
+            if (m_Ez.Flat)
+            {
+                top = m_rcGrid.top + Sc(1) + row * Sc(38);
+                SetRect(&rc, EzColumn(col), top, EzColumn(col + 1), top + Sc(36));
+                return rc;
+            }
             SetRect(&rc, EzColumn(col), top, EzColumn(col + 1), top + Sc(40));
         }
         else if (m_Level == 0)
@@ -2787,20 +2854,25 @@ public:
         SYSTEMTIME stNow, stView;
         WCHAR szBuf[128];
         RECT rcText, rcGlyph;
-        int pad = Sc(16);
+        int pad = Sc(m_Ez.Flat ? 13 : 16), nDay = Sc(m_Ez.Flat ? 36 : 40);
 
         GetLocalTime(&stNow);
         canvas.Fill(rc, m_Ez.Back);
-        if (m_PlasmaStyle)
+        if (m_Ez.Flat)
+        {
+            crHover = m_Ez.Hover;
+            TfyFlatPanel(canvas, rc, m_Ez);
+        }
+        else if (m_PlasmaStyle)
         {
             canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
             ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, canvas.Dc(), &rc);
         }
         if (!GetDateFormatW(LOCALE_USER_DEFAULT, 0, &stNow, L"dddd, MMMM d", szBuf, _countof(szBuf)))
             szBuf[0] = UNICODE_NULL;
-        canvas.Text(szBuf, m_rcDate, m_hFontEzStrong, m_Ez.Text1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        canvas.Text(szBuf, m_rcDate, m_Ez.Flat ? m_hFontEzBody : m_hFontEzStrong, m_Ez.Text1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         SetRect(&rcText, pad, m_rcDate.bottom + Sc(12), rc.right - pad, m_rcDate.bottom + Sc(13));
-        canvas.Fill(rcText, TfyMix(m_Ez.Back, m_Ez.Ink, m_Ez.Dark ? 0x16 : 0x14));
+        canvas.Fill(rcText, m_Ez.Flat ? m_Ez.Line : TfyMix(m_Ez.Back, m_Ez.Ink, m_Ez.Dark ? 0x16 : 0x14));
 
         ZeroMemory(&stView, sizeof(stView));
         stView.wYear = (WORD)m_ViewYear;
@@ -2808,7 +2880,7 @@ public:
         stView.wDay = 1;
         if (!GetDateFormatW(LOCALE_USER_DEFAULT, 0, &stView, L"MMMM yyyy", szBuf, _countof(szBuf)))
             szBuf[0] = UNICODE_NULL;
-        SetRect(&rcText, pad + Sc(6), m_rcPrev.top, m_rcPrev.left - Sc(8), m_rcPrev.bottom);
+        SetRect(&rcText, pad + Sc(m_Ez.Flat ? 4 : 6), m_rcPrev.top, m_rcPrev.left - Sc(8), m_rcPrev.bottom);
         canvas.Text(szBuf, rcText, m_hFontEzStrong, m_Ez.Text1, DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
         for (int i = 0; i < 2; i++)
         {
@@ -2816,10 +2888,14 @@ public:
 
             if (m_iHotNav == (i ? NAV_NEXT : NAV_PREV))
             {
-                canvas.FillEllipse(rcNav, crHover);
+                if (m_Ez.Flat)
+                    canvas.FillRound(rcNav, (float)Sc(8), crHover);
+                else
+                    canvas.FillEllipse(rcNav, crHover);
                 TfyEzGlassFill(canvas, rcNav);
             }
-            SetRect(&rcGlyph, rcNav.left + Sc(4), rcNav.top + Sc(4), rcNav.left + Sc(20), rcNav.top + Sc(20));
+            rcGlyph = rcNav;
+            InflateRect(&rcGlyph, -(rcNav.right - rcNav.left - Sc(16)) / 2, -(rcNav.bottom - rcNav.top - Sc(16)) / 2);
             canvas.Icon(i ? L"chevron_down_16_regular" : L"chevron_up_16_regular", rcGlyph, m_Ez.Text1);
         }
 
@@ -2828,6 +2904,8 @@ public:
             int dow = (m_FirstDayOfWeek + i) % 7;
 
             SetRect(&rcText, EzColumn(i), m_rcGrid.top - Sc(2) - Sc(28), EzColumn(i + 1), m_rcGrid.top - Sc(2));
+            if (m_Ez.Flat)
+                SetRect(&rcText, EzColumn(i), m_rcGrid.top - Sc(24), EzColumn(i + 1), m_rcGrid.top);
             if (!GetLocaleInfoW(LOCALE_USER_DEFAULT, s_DayNames[dow], szBuf, _countof(szBuf)))
                 szBuf[0] = UNICODE_NULL;
             canvas.Text(szBuf, rcText, m_hFont, m_Ez.Text2, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
@@ -2842,7 +2920,7 @@ public:
             bToday = (year == stNow.wYear && month == stNow.wMonth && day == stNow.wDay);
             bSel = (year == m_SelYear && month == m_SelMonth && day == m_SelDay);
             cx = (rcCell.left + rcCell.right) / 2;
-            SetRect(&rcDay, cx - Sc(20), rcCell.top, cx + Sc(20), rcCell.top + Sc(40));
+            SetRect(&rcDay, cx - nDay / 2, rcCell.top, cx - nDay / 2 + nDay, rcCell.top + nDay);
             if (bToday)
                 canvas.FillEllipse(rcDay, m_Ez.Accent);
             else if (cell == m_iHotCell)
@@ -2858,8 +2936,9 @@ public:
                 canvas.FrameRound(rcRing, (float)(rcRing.right - rcRing.left) / 2.0f, m_Ez.Accent, 1.5f);
             }
             StringCchPrintfW(szBuf, _countof(szBuf), L"%d", day);
-            canvas.Text(szBuf, rcDay, bToday ? m_hFontEzStrong : m_hFontEzBody,
-                        bToday ? m_Ez.OnAccent : (bDim ? m_Ez.Text3 : m_Ez.Text1),
+            canvas.Text(szBuf, rcDay, m_Ez.Flat ? (bToday ? m_hFontEzDayStrong : m_hFontEzDay) :
+                                      bToday ? m_hFontEzStrong : m_hFontEzBody,
+                        bToday ? m_Ez.OnAccent : (bDim ? (m_Ez.Flat ? m_Ez.Text2 : m_Ez.Text3) : m_Ez.Text1),
                         DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
     }
@@ -3557,6 +3636,8 @@ public:
         if (m_hFontSmall) { DeleteObject(m_hFontSmall); m_hFontSmall = NULL; }
         if (m_hFontEzStrong) { DeleteObject(m_hFontEzStrong); m_hFontEzStrong = NULL; }
         if (m_hFontEzBody) { DeleteObject(m_hFontEzBody); m_hFontEzBody = NULL; }
+        if (m_hFontEzDay) { DeleteObject(m_hFontEzDay); m_hFontEzDay = NULL; }
+        if (m_hFontEzDayStrong) { DeleteObject(m_hFontEzDayStrong); m_hFontEzDayStrong = NULL; }
         if (m_bEzFrame) { ShellFrame::Shutdown(); m_bEzFrame = FALSE; }
         return 0;
     }
@@ -12215,6 +12296,9 @@ public:
 
     COLORREF EzOver(COLORREF base, BYTE light, BYTE dark) const
     {
+        /* A flat theme has one highlight; on a highlighted card it is the card's own colour */
+        if (m_Ez.Flat)
+            return base == m_Ez.Hover ? m_Ez.Tile : m_Ez.Hover;
         return TfyMix(base, m_Ez.Ink, m_Ez.Dark ? dark : light);
     }
 
@@ -12222,10 +12306,11 @@ public:
     {
         RECT rcFill = rc;
         COLORREF fill = bHot ? m_Ez.TileHover : m_Ez.Tile;
+        int radius = Sc(m_Ez.Flat ? 12 : 16);
 
-        canvas.FillRound(rc, (float)Sc(16), EzOver(fill, 0x12, 0x13));
+        canvas.FillRound(rc, (float)radius, m_Ez.Flat ? m_Ez.Line : EzOver(fill, 0x12, 0x13));
         InflateRect(&rcFill, -Sc(1), -Sc(1));
-        canvas.FillRound(rcFill, (float)(Sc(16) - Sc(1)), fill);
+        canvas.FillRound(rcFill, (float)(radius - Sc(1)), fill);
         TfyEzGlassFill(canvas, rc);
     }
 
@@ -12253,12 +12338,12 @@ public:
     {
         if (m_iHot != iHit)
             return;
-        canvas.FillRound(rc, (float)(bRound ? (rc.bottom - rc.top) / 2 : Sc(16)),
+        canvas.FillRound(rc, (float)(m_Ez.Flat ? Sc(8) : bRound ? (rc.bottom - rc.top) / 2 : Sc(16)),
                          m_iPressed == iHit ? EzOver(base, 0x07, 0x0A) : EzOver(base, 0x0B, 0x11));
         TfyEzGlassFill(canvas, rc);
     }
 
-    VOID EzFatSlider(ShellFrame::Canvas &canvas, const RECT &rc, int nPercent, LPCWSTR pszGlyph)
+    VOID EzFatSlider(ShellFrame::Canvas &canvas, const RECT &rc, int nPercent, LPCWSTR pszGlyph, BOOL bOff)
     {
         RECT rcFill = rc, rcGlyph = { rc.left + Sc(6), rc.top + Sc(6), rc.left + Sc(26), rc.top + Sc(26) };
         int height = rc.bottom - rc.top;
@@ -12266,12 +12351,15 @@ public:
         canvas.FillRound(rc, (float)(height / 2), EzOver(m_Ez.Tile, 0x24, 0x33));
         TfyEzGlassFill(canvas, rc);
         rcFill.right = rc.left + height + MulDiv(rc.right - rc.left - height, max(0, min(nPercent, 100)), 100);
-        canvas.FillRound(rcFill, (float)(height / 2), m_Ez.FatFill);
-        canvas.Icon(pszGlyph, rcGlyph, m_Ez.FatIcon);
+        canvas.FillRound(rcFill, (float)(height / 2), !m_Ez.Flat ? m_Ez.FatFill : bOff ? m_Ez.Text2 : m_Ez.Accent);
+        if (m_Ez.Flat)
+            InflateRect(&rcGlyph, -Sc(1), -Sc(1));
+        canvas.Icon(pszGlyph, rcGlyph, m_Ez.Flat ? m_Ez.OnAccent : m_Ez.FatIcon);
     }
 
     VOID EzSliderCard(ShellFrame::Canvas &canvas, const RECT &rcCard, const RECT &rcTitle, const RECT &rcSlider,
-                      LPCWSTR pszTitle, LPCWSTR pszValue, LPCWSTR pszValueGlyph, int nPercent, LPCWSTR pszGlyph)
+                      LPCWSTR pszTitle, LPCWSTR pszValue, LPCWSTR pszValueGlyph, int nPercent, LPCWSTR pszGlyph,
+                      BOOL bOff = FALSE)
     {
         RECT rcValue = { rcTitle.left, rcTitle.top + Sc(1), rcTitle.right, rcTitle.top + Sc(17) };
 
@@ -12286,7 +12374,7 @@ public:
 
             canvas.Icon(pszValueGlyph, rcGlyph, m_Ez.Text2);
         }
-        EzFatSlider(canvas, rcSlider, nPercent, pszGlyph);
+        EzFatSlider(canvas, rcSlider, nPercent, pszGlyph, bOff);
     }
 
     VOID PaintEarzu(ShellFrame::Canvas &canvas)
@@ -12306,7 +12394,7 @@ public:
 
             if (m_iHot == 0 || m_iHot == TFY_QSHIT_ARROW)
             {
-                canvas.FillRound(m_rcEzRow[0], (float)Sc(10), EzOver(m_Ez.Tile, 0x0B, 0x11));
+                canvas.FillRound(m_rcEzRow[0], (float)Sc(m_Ez.Flat ? 8 : 10), EzOver(m_Ez.Tile, 0x0B, 0x11));
                 TfyEzGlassFill(canvas, m_rcEzRow[0]);
             }
             EzOrb(canvas, m_rcEzOrb[0], m_Ez.Tile, L"wifi_1_20_regular", pWifi->bOn && pWifi->bEnabled && !m_bAirplane,
@@ -12319,7 +12407,7 @@ public:
         {
             if (m_iHot == 1)
             {
-                canvas.FillRound(m_rcEzRow[1], (float)Sc(10), EzOver(m_Ez.Tile, 0x0B, 0x11));
+                canvas.FillRound(m_rcEzRow[1], (float)Sc(m_Ez.Flat ? 8 : 10), EzOver(m_Ez.Tile, 0x0B, 0x11));
                 TfyEzGlassFill(canvas, m_rcEzRow[1]);
             }
             EzOrb(canvas, m_rcEzOrb[1], m_Ez.Tile, L"bluetooth_20_regular",
@@ -12329,7 +12417,7 @@ public:
         }
         if (m_iHot == TFY_QSHIT_EZAIRPLANE)
         {
-            canvas.FillRound(m_rcEzRow[2], (float)Sc(10), EzOver(m_Ez.Tile, 0x0B, 0x11));
+            canvas.FillRound(m_rcEzRow[2], (float)Sc(m_Ez.Flat ? 8 : 10), EzOver(m_Ez.Tile, 0x0B, 0x11));
             TfyEzGlassFill(canvas, m_rcEzRow[2]);
         }
         EzOrb(canvas, m_rcEzOrb[2], m_Ez.Tile, L"airplane_20_regular", m_bAirplane, TRUE);
@@ -12367,7 +12455,7 @@ public:
         {
             StringCchPrintfW(szValue, _countof(szValue), L"%d%%", m_nBrightness);
             EzSliderCard(canvas, m_rcBright, m_rcBrightTitle, m_rcBrightSlider, L"Display", szValue, NULL,
-                         m_nBrightness, L"brightness_high_20_filled");
+                         m_nBrightness, m_Ez.Flat ? L"brightness_high_20_regular" : L"brightness_high_20_filled");
         }
         if (m_szEzDevice[0])
             StringCchCopyW(szValue, _countof(szValue), m_szEzDevice);
@@ -12375,7 +12463,8 @@ public:
             StringCchPrintfW(szValue, _countof(szValue), L"%d%%", m_nMaster);
         EzSliderCard(canvas, m_rcSound, m_rcSoundTitle, m_rcSlider, L"Sound", szValue,
                      m_szEzDevice[0] ? L"headphones_20_regular" : NULL, m_bMute ? 0 : m_nMaster,
-                     (m_bMute || m_nMaster == 0) ? L"speaker_mute_20_filled" : L"speaker_2_20_filled");
+                     m_Ez.Flat ? ((m_bMute || m_nMaster == 0) ? L"speaker_mute_20_regular" : L"speaker_2_20_regular") :
+                     (m_bMute || m_nMaster == 0) ? L"speaker_mute_20_filled" : L"speaker_2_20_filled", m_bMute);
 
         if (m_bEzMedia)
         {
@@ -12427,7 +12516,8 @@ public:
         SetRect(&rc, m_rcEzEdit.left + Sc(6), m_rcEzEdit.top + Sc(6), m_rcEzEdit.left + Sc(26),
                 m_rcEzEdit.top + Sc(26));
         /* TODO: editing the quick settings has no LiberNT backend; its button stays unavailable */
-        canvas.Icon(L"edit_20_regular", rc, m_Ez.Text3);
+        if (!m_Ez.Flat)
+            canvas.Icon(L"edit_20_regular", rc, m_Ez.Text3);
         EzSubtle(canvas, m_rcSettings, TFY_QSHIT_SETTINGS, m_Ez.Back, TRUE);
         SetRect(&rc, m_rcSettings.left + Sc(6), m_rcSettings.top + Sc(6), m_rcSettings.left + Sc(26),
                 m_rcSettings.top + Sc(26));
@@ -12530,10 +12620,10 @@ public:
         m_bSlideFromRight = m_bPane;
         if (m_bEarzu)
         {
-            StartMenu2_GetEarzuPalette(&m_Ez);
+            TrayFlyout_GetPalette(&m_Ez);
             m_bEzMedia = TfyMediaQuery(&m_EzMedia);
             if (!m_hFontEzTitle)
-                m_hFontEzTitle = TfyCreateFont(13, FW_SEMIBOLD);
+                m_hFontEzTitle = TfyCreateFont(13, m_Ez.Flat ? FW_NORMAL : FW_SEMIBOLD);
             if (!m_hFontEzBody)
                 m_hFontEzBody = TfyCreateFont(14, FW_NORMAL);
             if (!m_hFontEzStrong)
@@ -12569,7 +12659,7 @@ public:
             TfyW11Position(hwndOwner, prcAnchor, m_size, FALSE, &pt);
         m_bEarzuMotion = m_bEarzu;
         BeginFlyoutOpen(m_hWnd, pt.x, pt.y, m_size.cx, m_size.cy, m_Pal.PanelBg);
-        SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)(m_bEarzu ? Sc(28) : TfyFlyoutRadius()));
+        SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)(m_bEarzu ? TfyEarzuRadius() : TfyFlyoutRadius()));
         if (m_bEarzu)
         {
             EzApplyGlass();
@@ -13294,10 +13384,13 @@ public:
             ShellFrame::Canvas canvas(hdcWnd, rc);
 
             canvas.Fill(rc, m_Ez.Back);
-            DrawCanvasDialog(canvas, rc);
+            if (m_Ez.Flat)
+                TfyFlatPanel(canvas, rc, m_Ez);
+            else
+                DrawCanvasDialog(canvas, rc);
             PaintEarzu(canvas);
             canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
-            if (!m_PlasmaStyle)
+            if (!m_PlasmaStyle && !m_Ez.Flat)
                 TfyDrawFlyoutFrame(canvas.Dc(), &rc, &m_Pal);
         }
         else
@@ -13579,7 +13672,7 @@ public:
             RefreshFlyoutMaterial(m_hWnd, m_Pal.PanelBg);
             if (m_bEarzu)
             {
-                StartMenu2_GetEarzuPalette(&m_Ez);
+                TrayFlyout_GetPalette(&m_Ez);
                 EzApplyGlass();
             }
             BuildTiles();
@@ -14618,7 +14711,12 @@ public:
         RECT rcText;
 
         canvas.Fill(rc, m_Ez.Back);
-        if (m_PlasmaStyle)
+        if (m_Ez.Flat)
+        {
+            crHover = m_Ez.Hover;
+            TfyFlatPanel(canvas, rc, m_Ez);
+        }
+        else if (m_PlasmaStyle)
         {
             canvas.Graphics().Flush(Gdiplus::FlushIntentionSync);
             ShellDrawPlasmaDialog(m_PlasmaStyle, m_hWnd, canvas.Dc(), &rc);
@@ -14638,7 +14736,7 @@ public:
         {
             SetRect(&rcText, 0, pad + Sc(26) + Sc(6) + Sc(2) + Sc(20), rc.right,
                     pad + Sc(26) + Sc(6) + Sc(2) + Sc(20) + Sc(16));
-            canvas.Text(L"No new notifications", rcText, m_hFont, m_Ez.Text3, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
+            canvas.Text(L"No new notifications", rcText, m_hFont, m_Ez.Flat ? m_Ez.Text2 : m_Ez.Text3, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
         }
         for (UINT i = 0; i < m_cCards && i < g_cTfyNotifs; i++)
         {
@@ -14650,7 +14748,12 @@ public:
             int x = rcCard.left + Sc(12), y = rcCard.top + Sc(10);
             WCHAR szTime[32];
 
-            EzFillCard(canvas, rcCard, rTop, rBottom, TfyMix(crTile, m_Ez.Ink, m_Ez.Dark ? 0x13 : 0x12));
+            if (m_Ez.Flat)
+            {
+                crTile = m_Ez.Tile;
+                rTop = rBottom = (float)Sc(8);
+            }
+            EzFillCard(canvas, rcCard, rTop, rBottom, m_Ez.Flat ? m_Ez.Line : TfyMix(crTile, m_Ez.Ink, m_Ez.Dark ? 0x13 : 0x12));
             InflateRect(&rcInner, -Sc(1), -Sc(1));
             EzFillCard(canvas, rcInner, rTop - Sc(1), rBottom - Sc(1), crTile);
             TfyEzGlassFill(canvas, rcCard);
@@ -14770,7 +14873,7 @@ public:
             m_bEarzuMotion = m_bEarzu;
             BeginFlyoutOpen(m_hWnd, rcCal.left, yBottom - m_size.cy, m_size.cx, m_size.cy,
                             m_Pal.PanelBg, FALSE);
-            SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)(m_bEarzu ? Sc(28) : TfyFlyoutRadius()));
+            SetPropW(m_hWnd, DWM_PROP_CORNER_RADIUS, (HANDLE)(ULONG_PTR)(m_bEarzu ? TfyEarzuRadius() : TfyFlyoutRadius()));
             if (m_bEarzu)
             {
                 TfyEarzuGlass(m_hWnd, &m_PlasmaStyle, &m_Ez, m_size);
@@ -14795,7 +14898,7 @@ public:
         m_bEarzu = g_pTrayCalendar && g_pTrayCalendar->m_hWnd == hwndCalendar && g_pTrayCalendar->m_bEarzu;
         if (m_bEarzu)
         {
-            StartMenu2_GetEarzuPalette(&m_Ez);
+            TrayFlyout_GetPalette(&m_Ez);
             if (!m_hFontEzStrong) m_hFontEzStrong = TfyCreateFont(14, FW_SEMIBOLD);
             if (!m_bEzFrame) m_bEzFrame = ShellFrame::Startup();
         }

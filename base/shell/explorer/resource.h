@@ -391,6 +391,17 @@
 #define IDS_SM2_UNPIN                      999
 #define IDS_SM2_MOVELEFT                   1000
 #define IDS_SM2_MOVERIGHT                  1001
+#define IDS_FP_VOLUME                      1010
+#define IDS_FP_WIFI                        1011
+#define IDS_FP_NETWORK                     1012
+#define IDS_FP_POWER                       1013
+#define IDS_FP_SOUNDSETTINGS               1014
+#define IDS_FP_NETWORKSETTINGS             1015
+#define IDS_FP_POWERSETTINGS               1016
+#define IDS_FP_BLUETOOTHSETTINGS           1017
+#define IDS_FP_SECURED                     1018
+#define IDS_FP_OPEN                        1019
+#define IDS_FP_CONNECTEDSECURED            1020
 
 /* These values must be synchronized with shell32 */
 #define IDS_ADVANCED_DISPLAY_FAVORITES              30466

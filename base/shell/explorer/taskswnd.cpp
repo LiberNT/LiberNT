@@ -689,6 +689,7 @@ class CTaskSwitchWnd :
     WORD m_ButtonCount;
 
     HIMAGELIST m_ImageList;
+    BOOL m_bThemeIcons;
 
     BOOL m_IsGroupingEnabled;
     BOOL m_IsDestroying;
@@ -736,6 +737,7 @@ public:
         m_ButtonsPerLine(0),
         m_ButtonCount(0),
         m_ImageList(NULL),
+        m_bThemeIcons(FALSE),
         m_IsGroupingEnabled(FALSE),
         m_IsDestroying(FALSE),
         m_IconWaits(0),
@@ -929,16 +931,27 @@ public:
         if (!TaskItem && TaskGroup && !TaskGroup->IsCollapsed)
             TaskItem = FirstTaskOfGroup(TaskGroup);
         INT Index = TaskItem ? TaskItem->IconIndex : TaskGroup ? TaskGroup->IconIndex : -1;
+        PTASK_ITEM Shown = TaskItem ? TaskItem : TaskGroup ? FirstTaskOfGroup(TaskGroup) : NULL;
+        if (Shown && m_bThemeIcons)
+        {
+            /* A pin outlives the theme, so it keeps the program's own icon */
+            HICON hOwn = GetWndIcon(Shown->hWnd);
+            if (hOwn)
+                return CopyIcon(hOwn);
+        }
         return Index >= 0 ? ImageList_GetIcon(m_ImageList, Index, ILD_TRANSPARENT) : NULL;
     }
 
     HICON GetGroupIcon(IN PTASK_GROUP TaskGroup, OUT BOOL *pbDestroy)
     {
-        *pbDestroy = FALSE;
+        PTASK_ITEM First = FirstTaskOfGroup(TaskGroup);
+        HICON icon = LoadThemeTaskIcon(TaskGroup->szExePath, First && !TaskGroup->IsPinned ? First->hWnd : NULL,
+                                       TaskIconSize());
+        *pbDestroy = icon != NULL;
+        if (icon)
+            return icon;
         if (TaskGroup->IsPinned && TaskGroup->hPinnedIcon)
             return TaskGroup->hPinnedIcon;
-        PTASK_ITEM First = FirstTaskOfGroup(TaskGroup);
-        HICON icon = NULL;
         if (TaskGroup->IsPinned)
         {
             SHFILEINFOW sfi;
@@ -1999,15 +2012,11 @@ public:
         {
             TBBUTTON tbBtn = { 0 };
             WCHAR windowText[255];
-            HICON icon;
 
             if (TaskItem->Group != TaskGroup || TaskItem->Index >= 0)
                 continue;
 
-            icon = GetWndIcon(TaskItem->hWnd);
-            if (!icon)
-                icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
-            TaskItem->IconIndex = PutTaskIcon(-1, icon);
+            TaskItem->IconIndex = PutItemIcon(TaskItem, -1);
 
             tbBtn.iBitmap = TaskItem->IconIndex;
             tbBtn.fsState = TBSTATE_ENABLED | TBSTATE_ELLIPSES;
@@ -2104,6 +2113,32 @@ public:
         return Image;
     }
 
+    /* The theme's icon of the program, else the one of the window */
+    INT PutItemIcon(IN PTASK_ITEM TaskItem, IN INT Index)
+    {
+        HICON icon = TaskItem->Group ? LoadThemeTaskIcon(TaskItem->Group->szExePath, TaskItem->hWnd, TaskIconSize()) : NULL;
+
+        if (icon)
+        {
+            Index = PutTaskIcon(Index, icon);
+            DestroyIcon(icon);
+            return Index;
+        }
+        icon = GetWndIcon(TaskItem->hWnd);
+        if (!icon)
+            icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
+        return icon ? PutTaskIcon(Index, icon) : -1;
+    }
+
+    BOOL ThemeHasTaskIcons()
+    {
+        HICON icon = ShellCopyThemeIcon(L"app-explorer", TaskIconSize());
+
+        if (icon)
+            DestroyIcon(icon);
+        return icon != NULL;
+    }
+
     LRESULT DockCell()
     {
         return m_Tray ? ::SendMessageW(m_Tray->GetHWND(), TWM_GETDOCKCELL, 0, 0) : 0;
@@ -2111,6 +2146,8 @@ public:
 
     INT DockGap(LRESULT Cell)
     {
+        if (ShellOnFlatBar(m_hWnd))
+            return ShellScaleForDpi(SHELL_FLAT_BAR_GAP);
         return MulDiv(2, LOWORD(Cell), 48);
     }
 
@@ -2229,7 +2266,6 @@ public:
     INT UpdateTaskItemButton(IN PTASK_ITEM TaskItem)
     {
         TBBUTTONINFO tbbi = { 0 };
-        HICON icon;
         WCHAR windowText[255];
 
         ASSERT(TaskItem->Index >= 0);
@@ -2261,16 +2297,9 @@ public:
             tbbi.pszText = windowText;
         }
 
-        icon = GetWndIcon(TaskItem->hWnd);
-        if (!icon)
-            icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
-        if (icon)
-        {
-            INT iImage = PutTaskIcon(TaskItem->IconIndex, icon);
-
-            if (iImage >= 0)
-                TaskItem->IconIndex = iImage;
-        }
+        INT iImage = PutItemIcon(TaskItem, TaskItem->IconIndex);
+        if (iImage >= 0)
+            TaskItem->IconIndex = iImage;
         tbbi.iImage = TaskItem->IconIndex;
 
         if (!m_TaskBar.SetButtonInfo(TaskItem->Index, &tbbi))
@@ -2415,7 +2444,6 @@ public:
         WCHAR windowText[255];
         TBBUTTON tbBtn = { 0 };
         INT iIndex;
-        HICON icon;
 
         if (TaskItem->Index >= 0)
         {
@@ -2436,10 +2464,7 @@ public:
             return UpdateTaskGroupButton(TaskItem->Group);
         }
 
-        icon = GetWndIcon(TaskItem->hWnd);
-        if (!icon)
-            icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
-        TaskItem->IconIndex = PutTaskIcon(-1, icon);
+        TaskItem->IconIndex = PutItemIcon(TaskItem, -1);
 
         tbBtn.iBitmap = TaskItem->IconIndex;
         tbBtn.fsState = TBSTATE_ENABLED | TBSTATE_ELLIPSES;
@@ -3400,7 +3425,10 @@ public:
 
         m_TaskBar.UpdateTbButtonSpacing(m_Tray->IsHorizontal(), m_Theme != NULL);
         UpdateButtonsSize(FALSE);
-        if (bWasModernTaskbar != IsModernTaskbar())
+        ShellResetThemeIcons();
+        BOOL bHadThemeIcons = m_bThemeIcons;
+        m_bThemeIcons = ThemeHasTaskIcons();
+        if (bWasModernTaskbar != IsModernTaskbar() || bHadThemeIcons || m_bThemeIcons)
             RefreshTaskButtons();
         InvalidateRect(NULL, TRUE);
 
@@ -3418,6 +3446,7 @@ public:
 
         m_ImageList = ImageList_Create(TaskIconSize(), TaskIconSize(), ILC_COLOR32 | ILC_MASK, 0, 1000);
         m_TaskBar.SetImageList(m_ImageList);
+        m_bThemeIcons = ThemeHasTaskIcons();
         ApplyTaskRowHeight();
 
         /* Set proper spacing between buttons */
@@ -4447,26 +4476,37 @@ public:
         DeleteObject(hbm);
     }
 
-    VOID DrawPlasmaRunning(HDC hdc, const RECT *prcCell, INT nWindows)
+    /* A style may have an element of its own for the active task; it is one mark at the edge of the cell, as are the
+     * marks of the other tasks then */
+    VOID DrawPlasmaRunning(HDC hdc, const RECT *prcCell, INT nWindows, BOOL bActive)
     {
         const SHELL_THEME_ENGINE *Engine = ShellThemeEngine();
         UINT Dpi = GetDeviceCaps(hdc, LOGPIXELSY);
         INT nDots = max(1, min(nWindows, (INT)m_RunningDots)), Gap, Span;
-        SIZE Dot;
+        SIZE Dot, Active;
+        PCWSTR Element = L"running";
+        BOOL bEdge;
         RECT rc;
 
         if (nWindows <= 0 || !Engine || !m_PlasmaStyle ||
             Engine->ElementSize(m_PlasmaStyle, L"widgets/tasks", L"running", Dpi, &Dot) != S_OK)
             return;
+        bEdge = Engine->ElementSize(m_PlasmaStyle, L"widgets/tasks", L"running-active", Dpi, &Active) == S_OK;
+        if (bEdge && bActive)
+        {
+            Element = L"running-active";
+            Dot = Active;
+            nDots = 1;
+        }
         Gap = MulDiv(3, Dpi, 96);
         Span = nDots * Dot.cx + (nDots - 1) * Gap;
         rc.left = prcCell->left + ((prcCell->right - prcCell->left) - Span) / 2;
-        rc.bottom = prcCell->bottom - MulDiv(2, Dpi, 96);
+        rc.bottom = prcCell->bottom - (bEdge ? 0 : MulDiv(2, Dpi, 96));
         rc.top = rc.bottom - Dot.cy;
         for (INT i = 0; i < nDots; i++)
         {
             rc.right = rc.left + Dot.cx;
-            Engine->DrawElement(m_PlasmaStyle, hdc, &rc, L"widgets/tasks", L"running", LntColorSetWindow,
+            Engine->DrawElement(m_PlasmaStyle, hdc, &rc, L"widgets/tasks", Element, LntColorSetWindow,
                                 LntSvgStatusNormal);
             rc.left = rc.right + Gap;
         }
@@ -4575,7 +4615,7 @@ public:
             ImageList_Draw(m_ImageList, IconIndex, hdc, x, y, ILD_TRANSPARENT);
         }
         if (bPlasma && DockCell())
-            DrawPlasmaRunning(hdc, &rcFace, nLayers);
+            DrawPlasmaRunning(hdc, &rcFace, nLayers, bChecked);
 
         return CDRF_SKIPDEFAULT;
     }

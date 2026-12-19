@@ -8,6 +8,9 @@ VOID TaskPreview_Hide(VOID);
 BOOL TaskPreview_IsVisibleFor(IN INT_PTR nGroupId);
 BOOL TaskPreview_IsHover(VOID);
 
+/* The palette of the dock's pop-ups, with the cards, lines and highlights of a flat theme */
+VOID TrayFlyout_GetPalette(OUT SM2_EARZU_PALETTE *pPalette);
+
 VOID TrayCalendar_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
 BOOL TrayCalendar_IsOpen(VOID);
 VOID TrayVolume_Toggle(IN HWND hwndOwner, IN const RECT *prcAnchor);
