@@ -8,6 +8,20 @@
 #include "precomp.h"
 
 static
+BOOLEAN
+IsTerminatedProcessName(
+    _In_ PCUNICODE_STRING Name)
+{
+    ULONG Minimum = Name->Length + sizeof(WCHAR);
+
+    if (Name->Buffer == NULL)
+        return FALSE;
+    if ((Name->MaximumLength < Minimum) || (Name->MaximumLength > ALIGN_UP_BY(Minimum, 8)))
+        return FALSE;
+    return (Name->Buffer[Name->Length / sizeof(WCHAR)] == UNICODE_NULL);
+}
+
+static
 VOID
 TestProcessImageName(VOID)
 {
@@ -30,10 +44,37 @@ TestProcessImageName(VOID)
         skip("Could not allocate process information\n");
         return;
     }
+    RtlFillMemory(Buffer, Length, 0xCC);
     Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Length, &Length);
     ok_hex(Status, STATUS_SUCCESS);
     if (NT_SUCCESS(Status))
     {
+        ULONG Named = 0;
+        ULONG Unterminated = 0;
+
+        Info = Buffer;
+        for (;;)
+        {
+            if (Info->ImageName.Buffer != NULL)
+            {
+                Named++;
+                if (!IsTerminatedProcessName(&Info->ImageName))
+                {
+                    Unterminated++;
+                    trace("pid %p %.*ls: length %u, maximum %u\n",
+                          Info->UniqueProcessId,
+                          Info->ImageName.Length / (int)sizeof(WCHAR), Info->ImageName.Buffer,
+                          Info->ImageName.Length, Info->ImageName.MaximumLength);
+                }
+            }
+            if (Info->NextEntryOffset == 0)
+                break;
+            Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Info + Info->NextEntryOffset);
+        }
+        ok(Named != 0, "No process has a name\n");
+        ok(Unterminated == 0, "%lu of %lu process names are not terminated inside their maximum length\n",
+           Unterminated, Named);
+
         Info = Buffer;
         while (Info->UniqueProcessId != NtCurrentTeb()->ClientId.UniqueProcess && Info->NextEntryOffset != 0)
             Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Info + Info->NextEntryOffset);
@@ -42,6 +83,9 @@ TestProcessImageName(VOID)
            "Image name %.*ls, expected %.*ls\n",
            Info->ImageName.Length / (int)sizeof(WCHAR), Info->ImageName.Buffer,
            BaseName.Length / (int)sizeof(WCHAR), BaseName.Buffer);
+        ok(IsTerminatedProcessName(&Info->ImageName),
+           "Image name length %u, maximum length %u\n",
+           Info->ImageName.Length, Info->ImageName.MaximumLength);
     }
     RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
 }
