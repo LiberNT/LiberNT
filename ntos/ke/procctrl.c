@@ -251,7 +251,6 @@ KeInitializeProcess(
     Process->QuantumReset = 6;
     KiProcessThreadSeed(Process) = 0;
     KiProcessIdealNode(Process) = 0;
-    Process->State = ProcessInMemory;
     Process->StackCount = 0;
     Process->ProcessFlags = 0;
     Process->AutoAlignment = Enable;
@@ -261,6 +260,7 @@ KeInitializeProcess(
     Process->CycleTime = 0;
     Process->ContextSwitches = 0;
     Process->FreezeCount = 0;
+    KiArchInitializeProcess(Process);
 
     KPROCESS_DTB0(Process) = DirectoryTableBase[0];
     KPROCESS_DTB1(Process) = DirectoryTableBase[1];
@@ -500,11 +500,16 @@ KeSetDisableBoostProcess(
     PLIST_ENTRY Entry;
 
     ASSERT_PROCESS(Process);
+    ASSERT((Disable == FALSE) || (Disable == TRUE));
 
     KiAcquireProcessLockRaiseToSynch(Process, &ProcessLock);
 
-    Previous = (BOOLEAN)Process->DisableBoost;
-    Process->DisableBoost = Disable;
+    Previous = (BOOLEAN)(Process->DisableBoost != 0);
+    if (Disable)
+        InterlockedOr(&Process->ProcessFlags, 1 << KPSF_DISABLE_BOOST_BIT);
+    else
+        InterlockedAnd(&Process->ProcessFlags, ~(1 << KPSF_DISABLE_BOOST_BIT));
+    ASSERT((BOOLEAN)(Process->DisableBoost != 0) == Disable);
 
     for (Entry = Process->ThreadListHead.Flink;
          Entry != &Process->ThreadListHead;
@@ -532,8 +537,11 @@ KeSetAutoAlignmentProcess(
 
     ASSERT_PROCESS(Process);
 
-    Previous = (BOOLEAN)Process->AutoAlignment;
-    Process->AutoAlignment = Enable;
+    Previous = (BOOLEAN)(Process->AutoAlignment != 0);
+    if (Enable)
+        InterlockedOr(&Process->ProcessFlags, 1 << KPSF_AUTO_ALIGNMENT_BIT);
+    else
+        InterlockedAnd(&Process->ProcessFlags, ~(1 << KPSF_AUTO_ALIGNMENT_BIT));
 
     return Previous;
 }
@@ -552,8 +560,11 @@ KeSetCheckStackExtentsProcess(
 
     ASSERT_PROCESS(Process);
 
-    Previous = (BOOLEAN)Process->CheckStackExtents;
-    Process->CheckStackExtents = Enable;
+    Previous = (BOOLEAN)(Process->CheckStackExtents != 0);
+    if (Enable)
+        InterlockedOr(&Process->ProcessFlags, 1 << KPSF_CHECK_STACK_EXTENTS_BIT);
+    else
+        InterlockedAnd(&Process->ProcessFlags, ~(1 << KPSF_CHECK_STACK_EXTENTS_BIT));
 
     return Previous;
 }

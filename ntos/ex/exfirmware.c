@@ -9,6 +9,7 @@
 #include <initguid.h>
 #include <libernt/drivers/acpi/acpi.h>
 #include <libernt/drivers/acpi/acpisystem.h>
+#include <prminterface.h>
 #define NDEBUG
 #include <debug.h>
 
@@ -1620,4 +1621,68 @@ ExEnumerateSystemFirmwareTables(
         return STATUS_INVALID_PARAMETER;
     /* FIXME: Windows 11 answers STATUS_NOT_IMPLEMENTED for every provider; the condition under which it enumerates is not known */
     return STATUS_NOT_IMPLEMENTED;
+}
+
+static
+NTSTATUS
+ExpPrmUnlockModule(
+    _In_ LPGUID HandlerGuid)
+{
+    UNREFERENCED_PARAMETER(HandlerGuid);
+    return STATUS_PRM_INTERFACE_INACCESSIBLE;
+}
+
+static
+NTSTATUS
+ExpPrmLockModule(
+    _In_ LPGUID HandlerGuid)
+{
+    UNREFERENCED_PARAMETER(HandlerGuid);
+    return STATUS_PRM_INTERFACE_INACCESSIBLE;
+}
+
+static
+NTSTATUS
+ExpPrmInvokeHandler(
+    _In_ LPGUID HandlerGuid,
+    _In_ PVOID ParameterBuffer,
+    _In_ ULONG Reserved,
+    _Out_ PULONG64 EfiStatus)
+{
+    UNREFERENCED_PARAMETER(HandlerGuid);
+    UNREFERENCED_PARAMETER(ParameterBuffer);
+    UNREFERENCED_PARAMETER(Reserved);
+    UNREFERENCED_PARAMETER(EfiStatus);
+    return STATUS_PRM_INTERFACE_INACCESSIBLE;
+}
+
+static
+NTSTATUS
+ExpPrmQueryHandler(
+    _In_ LPGUID HandlerGuid,
+    _Out_ PBOOLEAN Found)
+{
+    UNREFERENCED_PARAMETER(HandlerGuid);
+    UNREFERENCED_PARAMETER(Found);
+    return STATUS_PRM_INTERFACE_INACCESSIBLE;
+}
+
+NTSTATUS
+ExGetPrmInterface(
+    _In_ ULONG Version,
+    _Out_ PPRM_INTERFACE InterfaceOut)
+{
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        KeBugCheckEx(DRIVER_VIOLATION, 1, KeGetCurrentIrql(), 0, 0);
+
+    if (InterfaceOut == NULL)
+        return STATUS_INVALID_PARAMETER_2;
+
+    /* TODO: no Platform Runtime Mechanism modules are loaded from the ACPI PRMT table, so every handler answers as on firmware without one */
+    InterfaceOut->Version = Version;
+    InterfaceOut->UnlockModule = ExpPrmUnlockModule;
+    InterfaceOut->LockModule = ExpPrmLockModule;
+    InterfaceOut->InvokeHandler = ExpPrmInvokeHandler;
+    InterfaceOut->QueryHandler = ExpPrmQueryHandler;
+    return STATUS_SUCCESS;
 }

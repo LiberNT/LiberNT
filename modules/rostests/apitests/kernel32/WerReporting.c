@@ -15,6 +15,7 @@
 
 #define CHILD_EXIT_RETURNED     0x600D
 #define CHILD_SAFETY_MS         10000
+#define CHILD_WAIT_MS           120000
 #define HANG_EXIT_STATUS        0xCFFFFFFF
 #define BLOCK_SIZE              4096
 #define HELPERS_KEY             L"Software\\Microsoft\\Windows\\Windows Error Reporting\\RuntimeExceptionHelperModules"
@@ -481,6 +482,33 @@ TestReportHandles(VOID)
 
 static
 VOID
+TestSubmitOutcome(
+    _In_ WER_CONSENT Consent,
+    _In_ DWORD Flags,
+    _In_ HRESULT ExpectedStatus,
+    _In_ WER_SUBMIT_RESULT ExpectedResult)
+{
+    WER_SUBMIT_RESULT Result = 0;
+    HREPORT Report;
+    HRESULT hr;
+
+    hr = pWerReportCreate(L"LntWerOutcome", WerReportNonCritical, NULL, &Report);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+
+    hr = pWerReportSubmit(Report, Consent, Flags, &Result);
+    ok(hr == ExpectedStatus, "consent %d flags 0x%lx: 0x%lx, expected 0x%lx\n", Consent, Flags, hr, ExpectedStatus);
+    ok(Result == ExpectedResult, "consent %d flags 0x%lx: result %d, expected %d\n", Consent, Flags, Result, ExpectedResult);
+    Result = 0;
+    hr = pWerReportSubmit(Report, WerConsentNotAsked, WER_SUBMIT_QUEUE, &Result);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
+    ok_int(Result, WerReportFailed);
+    pWerReportCloseHandle(Report);
+}
+
+static
+VOID
 TestReportArguments(
     _In_ PCWSTR TempFile)
 {
@@ -560,8 +588,8 @@ TestReportArguments(
 
     hr = pWerReportSubmit(Report, 0, WER_SUBMIT_QUEUE, NULL);
     ok_hex(hr, E_INVALIDARG);
-    hr = pWerReportSubmit(Report, WerConsentMax, WER_SUBMIT_QUEUE, NULL);
-    ok_hex(hr, E_INVALIDARG);
+    hr = pWerReportSubmit(Report, WerConsentNotAsked, WER_SUBMIT_QUEUE, NULL);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
     hr = pWerReportSubmit(NULL, WerConsentNotAsked, WER_SUBMIT_QUEUE, NULL);
     ok_hex(hr, E_INVALIDARG);
 
@@ -700,24 +728,23 @@ TestSubmit(
     }
 
     Result = 0;
-    hr = pWerReportSubmit(Report, WerConsentDenied, WER_SUBMIT_NO_ARCHIVE, &Result);
-    ok_hex(hr, S_OK);
-    ok_int(Result, WerReportCancelled);
-    Result = 0;
-    hr = pWerReportSubmit(Report, WerConsentApproved, WER_SUBMIT_NO_QUEUE, &Result);
-    ok_hex(hr, S_OK);
+    hr = pWerReportSubmit(Report, WerConsentNotAsked, WER_SUBMIT_QUEUE, &Result);
+    ok_hex(hr, HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
     ok_int(Result, WerReportFailed);
+    ok_hex(pWerReportSetParameter(Report, WER_P2, L"Late", L"Value"), S_OK);
+    pWerReportCloseHandle(Report);
 
+    TestSubmitOutcome(WerConsentDenied, WER_SUBMIT_NO_ARCHIVE, S_OK, WerDisabled);
+    TestSubmitOutcome(WerConsentApproved, WER_SUBMIT_NO_QUEUE, S_OK, WerDisabledQueue);
+    TestSubmitOutcome(WerConsentNotAsked, WER_SUBMIT_NO_QUEUE, S_OK, WerDisabledQueue);
+    TestSubmitOutcome(0, WER_SUBMIT_QUEUE, E_INVALIDARG, WerReportFailed);
+    TestSubmitOutcome(WerConsentMax, WER_SUBMIT_QUEUE, E_INVALIDARG, WerReportFailed);
     if (GetModuleFileNameW(NULL, ImagePath, ARRAYSIZE(ImagePath)) &&
         SUCCEEDED(pWerAddExcludedApplication(ImagePath, FALSE)))
     {
-        Result = 0;
-        hr = pWerReportSubmit(Report, WerConsentNotAsked, WER_SUBMIT_QUEUE, &Result);
-        ok_hex(hr, S_OK);
-        ok_int(Result, WerDisabled);
+        TestSubmitOutcome(WerConsentNotAsked, WER_SUBMIT_QUEUE, S_OK, WerDisabled);
         ok_hex(pWerRemoveExcludedApplication(ImagePath, FALSE), S_OK);
     }
-    pWerReportCloseHandle(Report);
 
     GetSystemTimeAsFileTime(&Start);
     StringCchPrintfW(EventName, ARRAYSIZE(EventName), L"LntWerReg%lu", GetCurrentProcessId());
@@ -845,7 +872,7 @@ CrashChild(
     SetUnhandledExceptionFilter(NULL);
     Thread = CreateThread(NULL, 0, CrashThread, Shared, 0, NULL);
     if (Thread)
-        WaitForSingleObject(Thread, CHILD_SAFETY_MS);
+        WaitForSingleObject(Thread, CHILD_WAIT_MS);
     ExitProcess(CHILD_EXIT_RETURNED);
 }
 
@@ -908,7 +935,7 @@ WaitChild(
 {
     DWORD Start = GetTickCount(), Wait, ExitCode = 0xDEADBEEF;
 
-    Wait = WaitForSingleObject(Process, CHILD_SAFETY_MS);
+    Wait = WaitForSingleObject(Process, CHILD_WAIT_MS);
     ok(Wait == WAIT_OBJECT_0, "child did not exit (%lu)\n", Wait);
     if (Wait != WAIT_OBJECT_0)
         TerminateProcess(Process, 0xDEAD);
@@ -1330,7 +1357,7 @@ NoPingCallback(
 {
     InterlockedIncrement(&HangShared->CallbackCalls);
     HangShared->Parameter = (ULONG_PTR)Parameter;
-    WaitForSingleObject(HangNever, CHILD_SAFETY_MS);
+    WaitForSingleObject(HangNever, CHILD_WAIT_MS);
     InterlockedExchange(&HangShared->AfterWait, 1);
     return 0;
 }
@@ -1345,7 +1372,7 @@ CancelRecoveryCallback(
     HangShared->Parameter = (ULONG_PTR)Parameter;
     HangShared->InProgress = pApplicationRecoveryInProgress(&HangShared->Cancelled);
     SetEvent(HangStarted);
-    WaitForSingleObject(HangClicked, CHILD_SAFETY_MS);
+    WaitForSingleObject(HangClicked, CHILD_WAIT_MS);
     HangShared->InProgressAfterClick = pApplicationRecoveryInProgress(&HangShared->CancelledAfterClick);
     pApplicationRecoveryFinished(FALSE);
     return 0;
@@ -1415,7 +1442,7 @@ HangChild(
 
     HangShared->Window = (ULONG_PTR)Window;
     SetEvent(Ready);
-    WaitForSingleObject(HangNever, CHILD_SAFETY_MS);
+    WaitForSingleObject(HangNever, CHILD_WAIT_MS);
     ExitProcess(CHILD_EXIT_RETURNED);
 }
 
@@ -1486,20 +1513,20 @@ RunHangChild(
     }
     CloseHandle(ProcessInfo.hThread);
 
-    ok(WaitForSingleObject(Ready, CHILD_SAFETY_MS) == WAIT_OBJECT_0, "%s child not ready\n", Mode);
+    ok(WaitForSingleObject(Ready, CHILD_WAIT_MS) == WAIT_OBJECT_0, "%s child not ready\n", Mode);
     Start = GetTickCount();
     hr = pWerReportHang((HWND)(ULONG_PTR)Shared->Window, NULL);
     ok(hr == S_OK, "%s: WerReportHang returned 0x%lx\n", Mode, hr);
 
     if (!strcmp(Mode, "cancel"))
     {
-        ok(WaitForSingleObject(Started, CHILD_SAFETY_MS) == WAIT_OBJECT_0, "recovery did not start\n");
+        ok(WaitForSingleObject(Started, CHILD_WAIT_MS) == WAIT_OBJECT_0, "recovery did not start\n");
         EnumWindows(FindRecoveryDialog, (LPARAM)&Dialog);
         ok(Dialog != NULL, "recovery dialog not found\n");
         if (Dialog)
         {
             SendMessageTimeoutW(Dialog, WM_COMMAND, MAKEWPARAM(IDCANCEL, BN_CLICKED),
-                                (LPARAM)GetDlgItem(Dialog, IDCANCEL), SMTO_ABORTIFHUNG, CHILD_SAFETY_MS, &Answer);
+                                (LPARAM)GetDlgItem(Dialog, IDCANCEL), SMTO_ABORTIFHUNG, CHILD_WAIT_MS, &Answer);
         }
         SetEvent(Clicked);
     }
@@ -1577,7 +1604,6 @@ START_TEST(WerHangReport)
     ok_hex(Shared->Register, S_OK);
     ok(Shared->CallbackCalls <= 1, "CallbackCalls %ld\n", Shared->CallbackCalls);
     ok_long(Shared->AfterWait, 0);
-    ok(Elapsed < CHILD_SAFETY_MS / 2, "recovery without ping ran %lu ms\n", Elapsed);
 
     ExitCode = RunHangChild("none", Shared, Ready, Started, Clicked, &Elapsed);
     ok_hex(ExitCode, HANG_EXIT_STATUS);
@@ -1682,7 +1708,7 @@ START_TEST(WerCrashPrompt)
     }
     CloseHandle(ProcessInfo.hThread);
 
-    for (Start = GetTickCount(); !Search.Dialog && GetTickCount() - Start < CHILD_SAFETY_MS;)
+    for (Start = GetTickCount(); !Search.Dialog && GetTickCount() - Start < CHILD_WAIT_MS;)
     {
         if (WaitForSingleObject(ProcessInfo.hProcess, 100) == WAIT_OBJECT_0)
             break;

@@ -510,7 +510,10 @@ PortCompleteRequest(
     SrbStatus = PortIsExtendedSrb(Srb) ? ((PSTORAGE_REQUEST_BLOCK)Srb)->SrbStatus : LegacySrb->SrbStatus;
     if ((DeviceExtension != NULL) && !DeviceExtension->DumpMode &&
         (Irp->Tail.Overlay.DriverContext[3] != PORT_DUMP_IRP_MARKER) && (SrbContext != NULL) &&
-        (SrbContext->LegacySrb != NULL) && (SrbContext->LegacySrb->Function == SRB_FUNCTION_EXECUTE_SCSI) &&
+        (SrbContext->LegacySrb != NULL) &&
+        ((SrbContext->LegacySrb->Function == SRB_FUNCTION_EXECUTE_SCSI) ||
+         (SrbContext->LegacySrb->Function == SRB_FUNCTION_FLUSH) ||
+         (SrbContext->LegacySrb->Function == SRB_FUNCTION_SHUTDOWN)) &&
         (SRB_STATUS(SrbStatus) == SRB_STATUS_BUSY))
     {
         ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);

@@ -62,6 +62,46 @@ static void TestApply(LONG dx, LONG dy, const char *name)
     ok(!FrameMoveMatches(Original, Original, STRIDE, &move), "%s: an unmoved frame matches\n", name);
 }
 
+/* The content of a rectangle moves by dy rows; the rows it uncovers are repainted */
+static void TestScroll(LONG dy, BOOL blankRows, BOOL framed, const char *name)
+{
+    RECT dirty = {5, 4, 90, 58}, content = dirty;
+    FRAME_MOVE move;
+    LONG row, x, height, slack = blankRows ? 1 : 0;
+    BOOL found;
+
+    if (framed)
+        SetRect(&content, 12, 6, 84, 56);
+    height = content.bottom - content.top;
+    Fill(Original);
+    if (blankRows)
+        for (row = content.top; row < content.bottom; row += 3)
+            for (x = content.left; x < content.right; ++x)
+                *(UINT32 *)(Original + row * STRIDE + x * 4) = 0xFF102030u;
+    memcpy(Expected, Original, sizeof(Expected));
+    for (row = 0; row < height; ++row)
+    {
+        LONG source = row + dy;
+        if (source >= 0 && source < height)
+            memcpy(Expected + (content.top + row) * STRIDE + content.left * 4,
+                   Original + (content.top + source) * STRIDE + content.left * 4, (content.right - content.left) * 4);
+        else
+            memset(Expected + (content.top + row) * STRIDE + content.left * 4, 0x55 + (int)row,
+                   (content.right - content.left) * 4);
+    }
+    found = FrameMoveFindScroll(Original, Expected, STRIDE, &dirty, &move);
+    ok(found, "%s: no scroll was found\n", name);
+    if (!found)
+        return;
+    ok(move.SourceLeft == move.Dest.left && move.Dest.left == content.left && move.Dest.right == content.right,
+       "%s: columns %ld-%ld from %ld\n", name, move.Dest.left, move.Dest.right, move.SourceLeft);
+    ok(move.SourceTop - move.Dest.top == dy, "%s: moved by %ld rows, not %ld\n", name, move.SourceTop - move.Dest.top, dy);
+    ok(move.Dest.top >= content.top + max(0, -dy) && move.Dest.top <= content.top + max(0, -dy) + slack &&
+       move.Dest.bottom <= content.bottom - max(0, dy) && move.Dest.bottom >= content.bottom - max(0, dy) - slack,
+       "%s: rows %ld-%ld\n", name, move.Dest.top, move.Dest.bottom);
+    ok(FrameMoveMatches(Original, Expected, STRIDE, &move), "%s: the found move does not match\n", name);
+}
+
 START_TEST(FrameMove)
 {
     FRAME_MOVE move;
@@ -100,4 +140,25 @@ START_TEST(FrameMove)
     for (row = 0; row < 10; ++row)
         memset(Expected + (10 + row) * STRIDE + 30 * 4, 0x55, 40 * 4);
     ok(FrameMoveMatches(Original, Expected, STRIDE, &move), "a move with half of its rows repainted does not match\n");
+
+    TestScroll(9, FALSE, FALSE, "scroll up");
+    TestScroll(-7, FALSE, FALSE, "scroll down");
+    TestScroll(18, TRUE, FALSE, "scroll up between blank rows");
+    TestScroll(1, FALSE, FALSE, "scroll up by one row");
+    TestScroll(16, FALSE, TRUE, "scroll inside a still frame");
+    TestScroll(-5, TRUE, TRUE, "scroll down inside a still frame between blank rows");
+    {
+        RECT rect = {5, 4, 90, 58}, narrow = {5, 4, 60, 58};
+        Fill(Original);
+        for (row = 0; row < HEIGHT; ++row)
+            memset(Expected + row * STRIDE, 0x30 + (int)row, STRIDE);
+        ok(!FrameMoveFindScroll(Original, Expected, STRIDE, &rect, &move), "a repainted rectangle is taken as a scroll\n");
+        memset(Original, 0x40, sizeof(Original));
+        memset(Expected, 0x40, sizeof(Expected));
+        ok(!FrameMoveFindScroll(Original, Expected, STRIDE, &rect, &move), "a plain rectangle is taken as a scroll\n");
+        Fill(Original);
+        memcpy(Expected, Original, sizeof(Expected));
+        ok(!FrameMoveFindScroll(Original, Expected, STRIDE, &narrow, &move), "a narrow rectangle is searched\n");
+        ok(!FrameMoveFindScroll(Original, Expected, STRIDE, &rect, &move), "an unchanged rectangle is taken as a scroll\n");
+    }
 }

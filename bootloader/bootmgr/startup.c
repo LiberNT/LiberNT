@@ -16,6 +16,8 @@
 
 static PCSTR BmStartupNames[] =
 {
+    "Safe mode",
+    "Safe mode with networking",
     "Debugging",
     "Debugging (isolated)",
 #ifdef REMOTE_ASSISTANCE
@@ -25,6 +27,9 @@ static PCSTR BmStartupNames[] =
 
 static PCSTR BmStartupDescriptions[] =
 {
+    "Starts LiberNT with only the drivers it needs to reach the desktop. Use it when LiberNT "
+    "stops starting after a driver was installed, then remove or disable that driver.",
+    "Like Safe mode, with the network drivers and services as well.",
     "Starts LiberNT with the kernel debugger. The log shows on the screen and goes to a log file, "
     "the serial port and the network cable without encryption. A debugger at the other end can "
     "read it and break in. LiberNT maintainers have one.",
@@ -40,6 +45,8 @@ static PCSTR BmStartupDescriptions[] =
 
 static const ULONG BmStartupProfiles[] =
 {
+    BM_PROFILE_SAFE_MODE,
+    BM_PROFILE_SAFE_MODE_NETWORK,
     BM_PROFILE_DEBUGGING,
     BM_PROFILE_ISOLATED_DEBUGGING,
 #ifdef REMOTE_ASSISTANCE

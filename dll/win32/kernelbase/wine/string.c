@@ -181,11 +181,19 @@ INT WINAPI KERNELBASE_lstrlenW( LPCWSTR str )
 
 DWORD WINAPI StrCmpCA(const char *str, const char *cmp)
 {
+#ifdef __LIBERNT__
+    if (str && cmp)
+        return strcmp(str, cmp);
+#endif
     return lstrcmpA(str, cmp);
 }
 
 DWORD WINAPI StrCmpCW(const WCHAR *str, const WCHAR *cmp)
 {
+#ifdef __LIBERNT__
+    if (str && cmp)
+        return wcscmp(str, cmp);
+#endif
     return lstrcmpW(str, cmp);
 }
 
@@ -289,7 +297,7 @@ WCHAR * WINAPI StrChrNW(const WCHAR *str, WCHAR ch, UINT max_len)
     return NULL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 WCHAR * WINAPI StrChrNIW(const WCHAR *str, WCHAR ch, UINT max_len)
 {
     TRACE("%s, %#x, %u\n", wine_dbgstr_wn(str, max_len), ch, max_len);
@@ -316,7 +324,7 @@ char * WINAPI StrDupA(const char *str)
 
     TRACE("%s\n", wine_dbgstr_a(str));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!str)
         return NULL;
 #endif
@@ -341,7 +349,7 @@ WCHAR * WINAPI StrDupW(const WCHAR *str)
 
     TRACE("%s\n", wine_dbgstr_w(str));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!str)
         return NULL;
 #endif
@@ -461,11 +469,19 @@ int WINAPI StrCmpNW(const WCHAR *str, const WCHAR *comp, int len)
 
 DWORD WINAPI StrCmpNCA(const char *str, const char *comp, int len)
 {
+#ifdef __LIBERNT__
+    if (str && comp && len > 0)
+        return strncmp(str, comp, len);
+#endif
     return StrCmpNA(str, comp, len);
 }
 
 DWORD WINAPI StrCmpNCW(const WCHAR *str, const WCHAR *comp, int len)
 {
+#ifdef __LIBERNT__
+    if (str && comp && len > 0)
+        return wcsncmp(str, comp, len);
+#endif
     return StrCmpNW(str, comp, len);
 }
 
@@ -638,7 +654,7 @@ char * WINAPI StrRChrA(const char *str, const char *end, WORD ch)
 
     if (!str) return NULL;
     if (!end) end = str + lstrlenA(str);
-    while (*str && str <= end)
+    while (str < end && *str)
     {
         WORD ch2 = IsDBCSLeadByte(*str) ? *str << 8 | str[1] : *str;
         if (!char_compare(ch, ch2, 0)) ret = str;
@@ -670,7 +686,7 @@ char * WINAPI StrRChrIA(const char *str, const char *end, WORD ch)
     if (!str) return NULL;
     if (!end) end = str + lstrlenA(str);
 
-    while (*str && str <= end)
+    while (str < end && *str)
     {
         WORD ch2 = IsDBCSLeadByte(*str) ? *str << 8 | str[1] : *str;
         if (!ChrCmpIA(ch, ch2)) ret = str;
@@ -889,7 +905,7 @@ BOOL WINAPI StrToInt64ExA(const char *str, DWORD flags, LONGLONG *ret)
         str += 2;
 
         if (!isxdigit(*str))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             *ret = 0;
             return FALSE;
@@ -916,7 +932,7 @@ BOOL WINAPI StrToInt64ExA(const char *str, DWORD flags, LONGLONG *ret)
 
     /* Read decimal number */
     if (*str < '0' || *str > '9')
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         *ret = 0;
         return FALSE;
@@ -966,7 +982,7 @@ BOOL WINAPI StrToInt64ExW(const WCHAR *str, DWORD flags, LONGLONG *ret)
         str += 2;
 
         if (!isxdigit(*str))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             *ret = 0;
             return FALSE;
@@ -993,7 +1009,7 @@ BOOL WINAPI StrToInt64ExW(const WCHAR *str, DWORD flags, LONGLONG *ret)
 
     /* Read decimal number */
     if (*str < '0' || *str > '9')
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         *ret = 0;
         return FALSE;
@@ -1021,7 +1037,7 @@ BOOL WINAPI StrToIntExA(const char *str, DWORD flags, INT *ret)
     TRACE("%s, %#lx, %p\n", wine_dbgstr_a(str), flags, ret);
 
     res = StrToInt64ExA(str, flags, &value);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret) *ret = res ? (INT)value : 0;
 #else
     if (res) *ret = value;
@@ -1037,7 +1053,7 @@ BOOL WINAPI StrToIntExW(const WCHAR *str, DWORD flags, INT *ret)
     TRACE("%s, %#lx, %p\n", wine_dbgstr_w(str), flags, ret);
 
     res = StrToInt64ExW(str, flags, &value);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret) *ret = res ? (INT)value : 0;
 #else
     if (res) *ret = value;
@@ -1521,7 +1537,7 @@ HRESULT WINAPI SHLoadIndirectString(const WCHAR *src, WCHAR *dst, UINT dst_len, 
     WCHAR *dllname = NULL;
     HMODULE hmod = NULL;
     HRESULT hr = E_FAIL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR szExpanded[512];
 #endif
 
@@ -1532,7 +1548,7 @@ HRESULT WINAPI SHLoadIndirectString(const WCHAR *src, WCHAR *dst, UINT dst_len, 
         WCHAR *index_str;
         int index;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (wcschr(src, '%') != NULL)
         {
             ExpandEnvironmentStringsW(src, szExpanded, ARRAY_SIZE(szExpanded));
@@ -1549,7 +1565,7 @@ HRESULT WINAPI SHLoadIndirectString(const WCHAR *src, WCHAR *dst, UINT dst_len, 
         index_str++;
         index = wcstol(index_str, NULL, 10);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hmod = LoadLibraryExW(dllname, NULL, LOAD_LIBRARY_AS_DATAFILE);
 #else
         hmod = LoadLibraryW(dllname);

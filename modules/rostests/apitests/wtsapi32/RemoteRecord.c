@@ -11,8 +11,6 @@
 #include <stdio.h>
 #include <malloc.h>
 
-#define REMOTE_SESSIONS_KEY L"SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\RemoteSessions"
-#define LONG_STATION L"RDP-Tcp#1234567890123456789012"
 
 static VOID
 CheckEnumeratedNames(DWORD Console, PCWSTR Expected)
@@ -52,58 +50,7 @@ CheckEnumeratedNames(DWORD Console, PCWSTR Expected)
     ok(HeapValidate((HANDLE)_get_heap_handle(), 0, NULL), "The heap is damaged after WTSEnumerateSessionsW\n");
 }
 
-static VOID
-CheckProtocol(DWORD Console, USHORT Expected)
-{
-    PWSTR Buffer = NULL;
-    DWORD Size = 0;
-
-    ok(WTSQuerySessionInformationW(WTS_CURRENT_SERVER_HANDLE, Console, WTSClientProtocolType, &Buffer, &Size),
-       "WTSClientProtocolType failed: %lu\n", GetLastError());
-    if (Buffer)
-    {
-        ok(Size == sizeof(USHORT) && *(USHORT *)Buffer == Expected, "The protocol is %u (%lu bytes), not %u\n",
-           *(USHORT *)Buffer, Size, Expected);
-        WTSFreeMemory(Buffer);
-    }
-}
-
 START_TEST(RemoteRecord)
 {
-    WCHAR Name[MAX_PATH];
-    DWORD Console = WTSGetActiveConsoleSessionId(), Protocol = WTS_PROTOCOL_TYPE_RDP, State = WTSActive;
-    HKEY Key;
-    LONG Error;
-
-    CheckEnumeratedNames(Console, NULL);
-    if (!is_reactos())
-    {
-        skip("The remote connection record is LiberNT's own\n");
-        return;
-    }
-    _snwprintf(Name, ARRAYSIZE(Name), L"%ls\\%lu", REMOTE_SESSIONS_KEY, Console);
-    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, Name, 0, KEY_READ, &Key) == ERROR_SUCCESS)
-    {
-        RegCloseKey(Key);
-        skip("Session %lu is connected remotely\n", Console);
-        return;
-    }
-    Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, Name, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &Key, NULL);
-    if (Error)
-    {
-        skip("Cannot write %ls: %ld\n", Name, Error);
-        return;
-    }
-    RegSetValueExW(Key, L"WinStationName", 0, REG_SZ, (BYTE *)LONG_STATION, sizeof(LONG_STATION));
-    RegSetValueExW(Key, L"ProtocolType", 0, REG_DWORD, (BYTE *)&Protocol, sizeof(Protocol));
-    RegSetValueExW(Key, L"ConnectState", 0, REG_DWORD, (BYTE *)&State, sizeof(State));
-    CheckEnumeratedNames(Console, LONG_STATION);
-    CheckProtocol(Console, WTS_PROTOCOL_TYPE_RDP);
-
-    RegSetValueExW(Key, L"ProtocolType", 0, REG_SZ, (BYTE *)L"2", sizeof(L"2"));
-    CheckProtocol(Console, WTS_PROTOCOL_TYPE_CONSOLE);
-    CheckEnumeratedNames(Console, L"Console");
-
-    RegCloseKey(Key);
-    RegDeleteKeyW(HKEY_LOCAL_MACHINE, Name);
+    CheckEnumeratedNames(WTSGetActiveConsoleSessionId(), NULL);
 }

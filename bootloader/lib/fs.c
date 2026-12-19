@@ -88,6 +88,24 @@ FsCloseFile(
     NtfsCloseFile(File);
 }
 
+static
+BOOLEAN
+FsNarrowPath(
+    _In_ PCWSTR Path,
+    _Out_writes_z_(BM_PATH_CHARS) PSTR AnsiPath)
+{
+    ULONG i;
+
+    for (i = 0; Path[i] != UNICODE_NULL; i++)
+    {
+        if (i >= BM_PATH_CHARS - 1 || Path[i] > 0x7F)
+            return FALSE;
+        AnsiPath[i] = (CHAR)Path[i];
+    }
+    AnsiPath[i] = ANSI_NULL;
+    return TRUE;
+}
+
 PVOID
 FsReadFile(
     _In_ PDK_DEVICE Device,
@@ -95,19 +113,55 @@ FsReadFile(
     _Out_ PULONG Size)
 {
     CHAR AnsiPath[BM_PATH_CHARS];
-    ULONG i;
 
     *Size = 0;
-
-    for (i = 0; Path[i] != UNICODE_NULL; i++)
-    {
-        if (i >= RTL_NUMBER_OF(AnsiPath) - 1 || Path[i] > 0x7F)
-            return NULL;
-        AnsiPath[i] = (CHAR)Path[i];
-    }
-    AnsiPath[i] = ANSI_NULL;
+    if (!FsNarrowPath(Path, AnsiPath))
+        return NULL;
 
     return FsReadFileA(Device, AnsiPath, Size);
+}
+
+PVOID
+FsReadImageFile(
+    _In_opt_ PDK_DEVICE Parent,
+    _In_ PCWSTR ImagePath,
+    _In_ PCWSTR Path,
+    _Out_ PULONG Size)
+{
+    CHAR AnsiImage[BM_PATH_CHARS], AnsiPath[BM_PATH_CHARS];
+    ULONGLONG FileSize;
+    DK_DEVICE Image;
+    PVOID File, Data = NULL, Buffer;
+    ULONG BufferSize;
+
+    *Size = 0;
+    if (!FsNarrowPath(ImagePath, AnsiImage) || !FsNarrowPath(Path, AnsiPath))
+        return NULL;
+
+    File = Parent ? FsOpenFileA(Parent, AnsiImage, &FileSize) : NULL;
+    if (File)
+    {
+        if (CdfsMountFile(File, FileSize))
+            Data = CdfsReadFile(AnsiPath, Size);
+        FsCloseFile(File);
+    }
+    else
+    {
+        Buffer = Parent ? FsReadFileA(Parent, AnsiImage, &BufferSize) : FwReadBootFile(ImagePath, &BufferSize);
+        if (!Buffer)
+            return NULL;
+        RtlZeroMemory(&Image, sizeof(Image));
+        Image.Memory = Buffer;
+        Image.Length = BufferSize;
+        Image.BlockSize = 1;
+        if (CdfsMount(&Image))
+            Data = CdfsReadFile(AnsiPath, Size);
+        FwFreePages(Buffer, BufferSize);
+    }
+
+    /* TODO: applications inside WIM or disk images on a RAM disk are not read */
+    FsMountedCdfs = FALSE;
+    return Data;
 }
 
 PCWSTR

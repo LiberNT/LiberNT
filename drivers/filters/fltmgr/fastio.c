@@ -17,22 +17,18 @@
 
 static
 PFLTP_IRP_CTRL
-FltpBeginOperation(
+FltpBeginOperationBelow(
     _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PFLT_VOLUME Volume,
+    _In_opt_ PFLT_INSTANCE BelowInstance,
     _In_opt_ PFILE_OBJECT FileObject,
     _In_ UCHAR MajorFunction,
     _In_ UCHAR MinorFunction,
     _In_ ULONG DataFlags)
 {
-    PFLTP_DEVICE_EXTENSION Extension = DeviceObject->DeviceExtension;
     PFLTP_IRP_CTRL IrpCtrl;
 
-    if (!FltpIsVolumeDevice(DeviceObject) || Extension->Volume == NULL)
-    {
-        return NULL;
-    }
-
-    if (FltpCollectNodes(Extension->Volume, NULL, MajorFunction, MAXULONG, FileObject, &IrpCtrl) == 0)
+    if (FltpCollectNodes(Volume, BelowInstance, MajorFunction, MAXULONG, FileObject, &IrpCtrl) == 0)
     {
         return NULL;
     }
@@ -46,6 +42,26 @@ FltpBeginOperation(
     IrpCtrl->Iopb.MinorFunction = MinorFunction;
     IrpCtrl->Iopb.TargetFileObject = FileObject;
     return IrpCtrl;
+}
+
+static
+PFLTP_IRP_CTRL
+FltpBeginOperation(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_opt_ PFILE_OBJECT FileObject,
+    _In_ UCHAR MajorFunction,
+    _In_ UCHAR MinorFunction,
+    _In_ ULONG DataFlags)
+{
+    PFLTP_DEVICE_EXTENSION Extension = DeviceObject->DeviceExtension;
+
+    if (!FltpIsVolumeDevice(DeviceObject) || Extension->Volume == NULL)
+    {
+        return NULL;
+    }
+
+    return FltpBeginOperationBelow(DeviceObject, Extension->Volume, NULL, FileObject, MajorFunction, MinorFunction,
+                                   DataFlags);
 }
 
 static
@@ -744,6 +760,161 @@ FltpFastIoMdlWriteComplete(
         FltpFastIoPost(IrpCtrl, NULL, Result);
     }
     return Result;
+}
+
+static
+BOOLEAN
+FltpInstanceFastIoMdl(
+    _In_ PFLT_INSTANCE Instance,
+    _In_ UCHAR MajorFunction,
+    _In_ PFILE_OBJECT FileObject,
+    _In_opt_ PLARGE_INTEGER FileOffset,
+    _In_ ULONG Length,
+    _In_ ULONG LockKey,
+    _Inout_ PMDL *MdlChain,
+    _Out_ PIO_STATUS_BLOCK IoStatus)
+{
+    PFLT_VOLUME Volume = Instance->Volume;
+    PDEVICE_OBJECT Lower = Volume->AttachedToDeviceObject;
+    PFAST_IO_DISPATCH Dispatch = Lower->DriverObject->FastIoDispatch;
+    PFLTP_IRP_CTRL IrpCtrl;
+    BOOLEAN Result = FALSE;
+
+    PAGED_CODE();
+
+    if (MajorFunction != IRP_MJ_MDL_READ_COMPLETE && FileOffset == NULL)
+    {
+        IoStatus->Status = STATUS_INVALID_PARAMETER;
+        IoStatus->Information = 0;
+        return FALSE;
+    }
+
+    IoStatus->Status = STATUS_SUCCESS;
+    IoStatus->Information = 0;
+    IrpCtrl = FltpBeginOperationBelow(Volume->DeviceObject, Volume, Instance, FileObject, MajorFunction, 0,
+                                      FLTFL_CALLBACK_DATA_FAST_IO_OPERATION);
+    if (IrpCtrl != NULL)
+    {
+        switch (MajorFunction)
+        {
+            case IRP_MJ_MDL_READ:
+                IrpCtrl->Iopb.Parameters.MdlRead.FileOffset = *FileOffset;
+                IrpCtrl->Iopb.Parameters.MdlRead.Length = Length;
+                IrpCtrl->Iopb.Parameters.MdlRead.Key = LockKey;
+                IrpCtrl->Iopb.Parameters.MdlRead.MdlChain = MdlChain;
+                break;
+
+            case IRP_MJ_MDL_READ_COMPLETE:
+                IrpCtrl->Iopb.Parameters.MdlReadComplete.MdlChain = *MdlChain;
+                break;
+
+            case IRP_MJ_PREPARE_MDL_WRITE:
+                IrpCtrl->Iopb.Parameters.PrepareMdlWrite.FileOffset = *FileOffset;
+                IrpCtrl->Iopb.Parameters.PrepareMdlWrite.Length = Length;
+                IrpCtrl->Iopb.Parameters.PrepareMdlWrite.Key = LockKey;
+                IrpCtrl->Iopb.Parameters.PrepareMdlWrite.MdlChain = MdlChain;
+                break;
+
+            default:
+                ASSERT(MajorFunction == IRP_MJ_MDL_WRITE_COMPLETE);
+                IrpCtrl->Iopb.Parameters.MdlWriteComplete.FileOffset = *FileOffset;
+                IrpCtrl->Iopb.Parameters.MdlWriteComplete.MdlChain = *MdlChain;
+                break;
+        }
+        if (!FltpFastIoPre(IrpCtrl, IoStatus, &Result))
+            goto Done;
+    }
+
+    switch (MajorFunction)
+    {
+        case IRP_MJ_MDL_READ:
+            if (FLTP_FAST_IO_ROUTINE(Dispatch, MdlRead))
+                Result = Dispatch->MdlRead(FileObject, FileOffset, Length, LockKey, MdlChain, IoStatus, Lower);
+            break;
+
+        case IRP_MJ_MDL_READ_COMPLETE:
+            if (FLTP_FAST_IO_ROUTINE(Dispatch, MdlReadComplete))
+                Result = Dispatch->MdlReadComplete(FileObject, *MdlChain, Lower);
+            break;
+
+        case IRP_MJ_PREPARE_MDL_WRITE:
+            if (FLTP_FAST_IO_ROUTINE(Dispatch, PrepareMdlWrite))
+                Result = Dispatch->PrepareMdlWrite(FileObject, FileOffset, Length, LockKey, MdlChain, IoStatus, Lower);
+            break;
+
+        default:
+            if (FLTP_FAST_IO_ROUTINE(Dispatch, MdlWriteComplete))
+                Result = Dispatch->MdlWriteComplete(FileObject, FileOffset, *MdlChain, Lower);
+            break;
+    }
+
+    if (IrpCtrl != NULL)
+        FltpFastIoPost(IrpCtrl, IoStatus, Result);
+
+Done:
+    if (!Result)
+    {
+        IoStatus->Status = STATUS_FLT_DISALLOW_FAST_IO;
+        IoStatus->Information = 0;
+    }
+    return Result;
+}
+
+BOOLEAN
+FLTAPI
+FltFastIoMdlRead(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PLARGE_INTEGER FileOffset,
+    _In_ ULONG Length,
+    _In_ ULONG LockKey,
+    _Outptr_ PMDL *MdlChain,
+    _Inout_ PIO_STATUS_BLOCK IoStatus)
+{
+    return FltpInstanceFastIoMdl(InitiatingInstance, IRP_MJ_MDL_READ, FileObject, FileOffset, Length, LockKey,
+                                 MdlChain, IoStatus);
+}
+
+BOOLEAN
+FLTAPI
+FltFastIoMdlReadComplete(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PMDL MdlChain)
+{
+    IO_STATUS_BLOCK IoStatus;
+
+    return FltpInstanceFastIoMdl(InitiatingInstance, IRP_MJ_MDL_READ_COMPLETE, FileObject, NULL, 0, 0, &MdlChain,
+                                 &IoStatus);
+}
+
+BOOLEAN
+FLTAPI
+FltFastIoPrepareMdlWrite(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PLARGE_INTEGER FileOffset,
+    _In_ ULONG Length,
+    _In_ ULONG LockKey,
+    _Outptr_ PMDL *MdlChain,
+    _Inout_ PIO_STATUS_BLOCK IoStatus)
+{
+    return FltpInstanceFastIoMdl(InitiatingInstance, IRP_MJ_PREPARE_MDL_WRITE, FileObject, FileOffset, Length, LockKey,
+                                 MdlChain, IoStatus);
+}
+
+BOOLEAN
+FLTAPI
+FltFastIoMdlWriteComplete(
+    _In_ PFLT_INSTANCE InitiatingInstance,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ PLARGE_INTEGER FileOffset,
+    _In_ PMDL MdlChain)
+{
+    IO_STATUS_BLOCK IoStatus;
+
+    return FltpInstanceFastIoMdl(InitiatingInstance, IRP_MJ_MDL_WRITE_COMPLETE, FileObject, FileOffset, 0, 0,
+                                 &MdlChain, &IoStatus);
 }
 
 static

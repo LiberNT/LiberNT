@@ -171,6 +171,8 @@ NTSTATUS TCPClose( PCONNECTION_ENDPOINT Connection );
 
 NTSTATUS TCPTranslateError( const INT8 err );
 
+WFP_SHIM_INJECT_STREAM LibTCPWfpInjectStream;
+
 UINT TCPAllocatePort( const UINT HintPort );
 
 VOID TCPFreePort( const UINT Port );
@@ -231,6 +233,9 @@ FlushReceiveQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
 
 VOID
 FlushSendQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);
+
+VOID
+CompleteShutdownRequestsInState(PCONNECTION_ENDPOINT Connection, NTSTATUS QueuedStatus);
 
 VOID
 FlushShutdownQueue(PCONNECTION_ENDPOINT Connection, const NTSTATUS Status);

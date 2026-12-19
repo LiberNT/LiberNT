@@ -11,6 +11,7 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <shobjidl.h>
+#include <exdisp.h>
 #include <shlwapi.h>
 #include <shellapi.h>
 #include <commctrl.h>
@@ -31,6 +32,13 @@
 
 class CCabinetWindow;
 
+struct CabinetViewState
+{
+    PIDLIST_ABSOLUTE Focus;
+    int Scroll;
+    BOOL HasScroll;
+};
+
 struct CabinetTab
 {
     IExplorerBrowser *Browser;
@@ -40,11 +48,17 @@ struct CabinetTab
     DWORD ViewEventsCookie;
     PIDLIST_ABSOLUTE Pidl;
     UINT NavigationPending;
+    BOOL Enumerated;
     PIDLIST_ABSOLUTE History[CABINET_MAX_HISTORY];
+    CabinetViewState HistoryView[CABINET_MAX_HISTORY];
+    CabinetViewState PendingView;
     int HistoryCount;
     int HistoryIndex;
     WCHAR Title[MAX_PATH];
     int IconIndex;
+    IWebBrowser2 *Automation;
+    IShellWindows *ShellWindows;
+    LONG ShellWindowsCookie;
 };
 
 enum class CabinetCommand
@@ -74,6 +88,10 @@ enum class CabinetCommand
 
 HINSTANCE CabinetModule();
 HRESULT CabinetSite_Create(CCabinetWindow *window, IExplorerBrowser *browser, IUnknown **site);
+HRESULT CabinetAutomation_Register(CCabinetWindow *window, IExplorerBrowser *browser, IWebBrowser2 **automation,
+                                   IShellWindows **windows, LONG *cookie);
+void CabinetAutomation_OnNavigate(IShellWindows *windows, LONG cookie, PCIDLIST_ABSOLUTE pidl);
+void CabinetAutomation_Revoke(IWebBrowser2 *automation, IShellWindows *windows, LONG cookie);
 
 class CCabinetWindow : public ICabinetBandHost
 {
@@ -81,8 +99,11 @@ public:
     CCabinetWindow();
     ~CCabinetWindow();
 
-    HRESULT Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);
+    HRESULT Open(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent);
     BOOL TranslateAcceleratorMessage(MSG *msg);
+    HWND Hwnd() const { return m_hwnd; }
+    PCIDLIST_ABSOLUTE TabLocation(IExplorerBrowser *browser);
+    HRESULT NavigateBrowser(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
 
     BOOL IsReuseState(PCIDLIST_ABSOLUTE pidl);
     BOOL IsReuseTarget(PCIDLIST_ABSOLUTE pidl);
@@ -91,10 +112,13 @@ public:
     void OnNavigationComplete(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
     void OnNavigationFailed(IExplorerBrowser *browser, PCIDLIST_ABSOLUTE pidl);
     void OnViewCreated(IExplorerBrowser *browser, IShellView *view);
+    void ApplyViewColors(IShellView *view);
     void OnSelectionChanged();
     HRESULT OnDefaultCommand(IShellView *view);
     void OnNavigationItem(IShellItem *item, BOOL newTab);
     void PaintNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    BOOL DrawNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    void NavigationText(HDC dc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
     void OnViewEvent(DISPID dispid);
 
     void OnTabSelect(int index) override;
@@ -121,8 +145,17 @@ private:
     void PlaceBrowsers();
     void Navigate(PCIDLIST_ABSOLUTE pidl);
     HRESULT BrowseTab(CabinetTab *tab, PCIDLIST_ABSOLUTE pidl);
+    void BeginShellCall();
+    void EndShellCall();
+    void RegisterTab(IExplorerBrowser *browser);
+    void NotifyTabLocation(IExplorerBrowser *browser);
+    void NotifyTabActivated(IExplorerBrowser *browser);
+    void RevokeTab(CabinetTab *tab);
     void NavigateHistory(int delta);
     void NavigateUp();
+    void SaveViewState(CabinetTab *tab);
+    BOOL RestoreViewState(CabinetTab *tab);
+    void SignalReady();
     void Refresh();
     void UpdateTitle(CabinetTab *tab);
     void UpdateAddress();
@@ -139,8 +172,11 @@ private:
     void InvokeSelectionVerb(LPCSTR verb);
     void InvokeBackgroundVerb(LPCSTR verb);
     void ShowNewMenu();
+    void CreateNewFolder();
+    void PaintStyledButton(NMTBCUSTOMDRAW *draw, const CabinetPalette &palette);
     void ShowSortMenu();
     void ShowViewMenu();
+    void SelectViewMode(UINT index);
     void ShowMoreMenu();
     BOOL ChangeViewWithWheel(IShellView *view, const MSG &msg);
     RECT MenuAnchor(CabinetCommand command);
@@ -161,6 +197,10 @@ private:
     void ClearPreview();
     void UpdatePreview();
     void PlacePanes();
+    void PlaceStatusParts();
+    void PaintStatus(HDC dc);
+    static LRESULT CALLBACK StatusProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id, DWORD_PTR data);
+    void PaintDropButton(NMTBCUSTOMDRAW *draw, const CabinetPalette &palette);
     void ShowPreviewMessage(UINT id);
     BOOL ShowPreviewHandler(IShellItem *item, PCWSTR path);
     BOOL ShowPreviewThumbnail(IShellItem *item);
@@ -174,20 +214,42 @@ private:
     void CycleFocus();
     void SavePlacement();
     void ExtendFrame();
+    void UpdateWindowIcon();
     void RefreshGlyphs();
+    void CreateFonts();
+    void ApplyFonts();
+    void UpdateFonts();
+    void SizeDropButtons();
     void PaintBackground(HDC dc);
     void FitCommandBar(int width);
     void UpdateViewToggles();
     int CaptionButtonsWidth();
     BOOL ClientCaption();
-    int TabStripHeight() const { return Scale(40); }
+    int SidebarWidth() const { return m_Spec && m_NavigationVisible ? Scale(248) : 0; }
+    int TabStripHeight() const { return m_Styled && (!m_Spec || m_TabCount > 1) ? Scale(40) : 0; }
     int AddressBottom() const { return TabStripHeight() + Scale(48); }
-    int CommandBottom() const { return AddressBottom() + Scale(55); }
+    int CommandBottom() const { return AddressBottom() + Scale(m_Spec ? 44 : 48); }
+    void PaintSidebarHead(HDC dc);
+    COLORREF GlassKey();
+    BOOL GlassNavigation();
+    static LRESULT CALLBACK NavigationGlassProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UINT_PTR id,
+                                                DWORD_PTR data);
+    void SizeToolbarButtons();
+    void ApplyNavigationTitles();
+    int NavigationRoot(IShellItem *item);
+    HICON NavigationIcon(int index, int image);
+    void SetViewToggleSpacing();
+    void FitToWorkArea();
+    BOOL ShowsComputer();
+    void ClearNavigationIcons();
+    void OnSizeStyled();
 
     HWND m_hwnd;
     CabinetTab m_Tabs[CABINET_MAX_TABS];
     int m_TabCount;
     int m_ActiveTab;
+    BOOL m_Styled;
+    BOOL m_Spec;
     CCabinetTabBand *m_TabBand;
     CCabinetAddressBand *m_AddressBand;
     CCabinetSearchBox *m_SearchBox;
@@ -218,12 +280,30 @@ private:
     HIMAGELIST m_Images[8];
     HFONT m_Font;
     HFONT m_TitleFont;
+    HFONT m_IconFont;
+    HFONT m_StrongFont;
+    HFONT m_BodyFont;
+    HFONT m_CaptionFont;
     HWND m_DetailsType;
     INameSpaceTreeControl *m_Navigation;
     HWND m_NavigationWindow;
-    IShellItem *m_NavigationRoots[8];
+    IShellItem *m_NavigationRoots[40];
     UINT m_NavigationRootCount;
+    HICON m_NavigationIcons[40];
+    int m_NavigationIconImages[40];
+    int m_NavigationIconSize;
+    struct NavigationGlassText
+    {
+        WCHAR Text[64];
+        RECT Rc;
+        HFONT Font;
+        COLORREF Color;
+        UINT Format;
+    } m_NavigationGlassText[48];
+    UINT m_NavigationGlassTextCount;
+    BOOL m_NavigationGlassPrinting;
     UINT m_PinnedCount;
+    UINT m_LocationStart;
     BOOL m_QuickAccess;
     HWND m_FocusSave;
     RECT m_PanelRect;
@@ -248,11 +328,12 @@ private:
     WCHAR m_SearchPaths[26][MAX_PATH];
     int m_SearchPathCount;
     BOOL m_SearchActive;
+    WCHAR m_ReadyEvent[32];
 };
 
 HRESULT CabinetNavigation_Create(CCabinetWindow *window, IUnknown **events);
 HRESULT CabinetViewEvents_Create(CCabinetWindow *window, IUnknown **events);
 HRESULT Cabinet_GetDefaultFolder(PIDLIST_ABSOLUTE *pidl);
 HRESULT ShellFind_StartSearch(HWND hwndView, PCWSTR *rgszPaths, SIZE_T cPaths, PCWSTR pszQuery);
-HRESULT Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);
+HRESULT Cabinet_RunWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd, PCWSTR readyEvent);
 HRESULT Cabinet_OpenWindow(PCIDLIST_ABSOLUTE pidl, PCUITEMID_CHILD select, int showCmd);

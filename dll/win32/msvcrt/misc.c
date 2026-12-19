@@ -192,6 +192,7 @@ void* CDECL bsearch_s(const void *key, const void *base, size_t nmemb, size_t si
     ssize_t min = 0;
     ssize_t max = nmemb - 1;
 
+    if (!MSVCRT_CHECK_PMT(base != NULL || nmemb == 0)) return NULL;
     if (!MSVCRT_CHECK_PMT(size != 0)) return NULL;
     if (!MSVCRT_CHECK_PMT(compare != NULL)) return NULL;
 

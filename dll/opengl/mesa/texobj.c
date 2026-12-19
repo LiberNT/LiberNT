@@ -98,6 +98,7 @@
 #include "context.h"
 #include "hash.h"
 #include "macros.h"
+#include "shared.h"
 #include "teximage.h"
 #include "texobj.h"
 #include "types.h"
@@ -144,13 +145,15 @@ gl_alloc_texture_object( struct gl_shared_state *shared, GLuint name,
 
       /* insert into linked list */
       if (shared) {
+         gl_lock_shared(shared);
          obj->Next = shared->TexObjectList;
          shared->TexObjectList = obj;
-      }
 
-      if (name > 0) {
-         /* insert into hash table */
-         HashInsert(shared->TexObjects, name, obj);
+         if (name > 0) {
+            /* insert into hash table */
+            HashInsert(shared->TexObjects, name, obj);
+         }
+         gl_unlock_shared(shared);
       }
    }
    return obj;
@@ -172,6 +175,7 @@ void gl_free_texture_object( struct gl_shared_state *shared,
 
    /* unlink t from the linked list */
    if (shared) {
+      gl_lock_shared(shared);
       tprev = NULL;
       tcurr = shared->TexObjectList;
       while (tcurr) {
@@ -187,11 +191,12 @@ void gl_free_texture_object( struct gl_shared_state *shared,
          tprev = tcurr;
          tcurr = tcurr->Next;
       }
-   }
 
-   if (t->Name) {
-      /* remove from hash table */
-      HashRemove(shared->TexObjects, t->Name);
+      if (t->Name) {
+         /* remove from hash table */
+         HashRemove(shared->TexObjects, t->Name);
+      }
+      gl_unlock_shared(shared);
    }
 
    /* free texture image */
@@ -365,6 +370,7 @@ void gl_GenTextures( GLcontext *ctx, GLsizei n, GLuint *texName )
       return;
    }
 
+   gl_lock_shared(ctx->Shared);
    first = HashFindFreeKeyBlock(ctx->Shared->TexObjects, n);
 
    /* Return the texture names */
@@ -379,6 +385,7 @@ void gl_GenTextures( GLcontext *ctx, GLsizei n, GLuint *texName )
       struct gl_texture_object *newTexObj = gl_alloc_texture_object(ctx->Shared, name, dims);
       (void)newTexObj;
    }
+   gl_unlock_shared(ctx->Shared);
 }
 
 
@@ -395,6 +402,7 @@ void gl_DeleteTextures( GLcontext *ctx, GLsizei n, const GLuint *texName)
       return;
    }
 
+   gl_lock_shared(ctx->Shared);
    for (i=0;i<n;i++) {
       struct gl_texture_object *t;
       if (texName[i]>0) {
@@ -403,19 +411,19 @@ void gl_DeleteTextures( GLcontext *ctx, GLsizei n, const GLuint *texName)
          if (t) {
             if (ctx->Texture.Current1D==t) {
                /* revert to default 1-D texture */
-               ctx->Texture.Current1D = ctx->Shared->Default1D;
+               ctx->Texture.Current1D = ctx->Texture.Default1D;
                t->RefCount--;
                assert( t->RefCount >= 0 );
             }
             else if (ctx->Texture.Current2D==t) {
                /* revert to default 2-D texture */
-               ctx->Texture.Current2D = ctx->Shared->Default2D;
+               ctx->Texture.Current2D = ctx->Texture.Default2D;
                t->RefCount--;
                assert( t->RefCount >= 0 );
             }
             else if (ctx->Texture.Current3D==t) {
                /* revert to default 3-D texture */
-               ctx->Texture.Current3D = ctx->Shared->Default3D;
+               ctx->Texture.Current3D = ctx->Texture.Default3D;
                t->RefCount--;
                assert( t->RefCount >= 0 );
             }
@@ -425,12 +433,14 @@ void gl_DeleteTextures( GLcontext *ctx, GLsizei n, const GLuint *texName)
                (*ctx->Driver.DeleteTexture)( ctx, t );
             }
 
+            /* FIXME: a texture still bound in another sharing context keeps its name. */
             if (t->RefCount==0) {
                gl_free_texture_object(ctx->Shared, t);
             }
          }
       }
    }
+   gl_unlock_shared(ctx->Shared);
 }
 
 
@@ -470,19 +480,21 @@ void gl_BindTexture( GLcontext *ctx, GLenum target, GLuint texName )
          return;
    }
 
+   gl_lock_shared(ctx->Shared);
    if (texName==0) {
       /* use default n-D texture */
       switch (target) {
          case GL_TEXTURE_1D:
-            newTexObj = ctx->Shared->Default1D;
+            newTexObj = ctx->Texture.Default1D;
             break;
          case GL_TEXTURE_2D:
-            newTexObj = ctx->Shared->Default2D;
+            newTexObj = ctx->Texture.Default2D;
             break;
          case GL_TEXTURE_3D:
-            newTexObj = ctx->Shared->Default3D;
+            newTexObj = ctx->Texture.Default3D;
             break;
          default:
+            gl_unlock_shared(ctx->Shared);
             gl_problem(ctx, "Bad target in gl_BindTexture");
             return;
       }
@@ -497,6 +509,7 @@ void gl_BindTexture( GLcontext *ctx, GLenum target, GLuint texName )
          }
          else if (newTexObj->Dimensions != targetDimensions) {
             /* wrong dimensionality */
+            gl_unlock_shared(ctx->Shared);
             gl_error( ctx, GL_INVALID_OPERATION, "glBindTextureEXT" );
             return;
          }
@@ -520,6 +533,12 @@ void gl_BindTexture( GLcontext *ctx, GLenum target, GLuint texName )
 
    if (newTexObj->Name>0) {
       newTexObj->RefCount++;
+   }
+   gl_unlock_shared(ctx->Shared);
+
+   if (newTexObj->Dirty) {
+      ctx->Texture.AnyDirty = GL_TRUE;
+      ctx->NewState |= NEW_TEXTURING;
    }
 
    /* Check if we may have to use a new triangle rasterizer */
@@ -574,7 +593,7 @@ void gl_PrioritizeTextures( GLcontext *ctx,
       struct gl_texture_object *t;
       if (texName[i]>0) {
          t = (struct gl_texture_object *)
-            HashLookup(ctx->Shared->TexObjects, texName[i]);
+            gl_lookup_shared(ctx->Shared, ctx->Shared->TexObjects, texName[i]);
          if (t) {
             t->Priority = CLAMP( priorities[i], 0.0F, 1.0F );
          }
@@ -610,7 +629,7 @@ GLboolean gl_AreTexturesResident( GLcontext *ctx, GLsizei n,
          return GL_FALSE;
       }
       t = (struct gl_texture_object *)
-         HashLookup(ctx->Shared->TexObjects, texName[i]);
+         gl_lookup_shared(ctx->Shared, ctx->Shared->TexObjects, texName[i]);
       if (t) {
          /* we consider all valid texture objects to be resident */
          residences[i] = GL_TRUE;
@@ -634,7 +653,7 @@ GLboolean gl_IsTexture( GLcontext *ctx, GLuint texture )
       gl_error( ctx, GL_INVALID_OPERATION, "glIsTextures" );
       return GL_FALSE;
    }
-   if (texture>0 && HashLookup(ctx->Shared->TexObjects, texture)) {
+   if (texture>0 && gl_lookup_shared(ctx->Shared, ctx->Shared->TexObjects, texture)) {
       return GL_TRUE;
    }
    else {

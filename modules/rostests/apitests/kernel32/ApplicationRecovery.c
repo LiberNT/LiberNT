@@ -13,7 +13,8 @@
 #define RECOVERY_MAX_PING_INTERVAL     (5 * 60 * 1000)
 #endif
 
-#define CHILD_WAIT_MS       15000
+#define CHILD_WAIT_MS       120000
+#define CHILD_HANG_MS       15000
 #define CHILD_EXIT_RETURNED 0x600D
 #define CHILD_EXIT_RECOVERED 0xFF
 #define PING_INTERVAL_MS    100
@@ -113,7 +114,7 @@ HangCallback(
 {
     InterlockedIncrement(&Shared->CallbackCalls);
     Shared->Parameter = (ULONG_PTR)Parameter;
-    Sleep(CHILD_WAIT_MS);
+    Sleep(CHILD_HANG_MS);
     InterlockedExchange(&Shared->AfterSleep, 1);
     return 0;
 }

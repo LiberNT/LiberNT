@@ -259,3 +259,320 @@ START_TEST(IoExtrasBootDisk)
     ok_eq_hex(IoGetBootDiskInformation(&Info, sizeof(Info)), STATUS_TOO_LATE);
     ok_eq_ulong(Info.BootDeviceSignature, 0xA5A5A5A5UL);
 }
+
+NTKERNELAPI NTSTATUS NTAPI IoSetIoPriorityHintIntoThread(PETHREAD Thread, IO_PRIORITY_HINT PriorityHint);
+NTKERNELAPI NTSTATUS NTAPI IoSetIoPriorityHintIntoFileObject(PFILE_OBJECT FileObject, IO_PRIORITY_HINT PriorityHint);
+
+static
+VOID
+CheckPriority(
+    _In_ ULONG Line,
+    _In_opt_ PIRP Irp,
+    _In_opt_ PFILE_OBJECT FileObject,
+    _In_opt_ PETHREAD Thread,
+    _In_ IO_PRIORITY_HINT ExpectedIo)
+{
+    IO_PRIORITY_INFO Info;
+    ULONG PagePriority = 0xFF;
+
+    IoInitializePriorityInfo(&Info);
+    KmtOk(IoRetrievePriorityInfo(Irp, FileObject, Thread, &Info) == STATUS_SUCCESS, __FILE__,
+          "line %lu: IoRetrievePriorityInfo failed\n", Line);
+    KmtOk(Info.IoPriority == ExpectedIo, __FILE__, "line %lu: I/O priority %d, expected %d\n", Line, Info.IoPriority,
+          ExpectedIo);
+    if (Thread != NULL)
+    {
+        ZwQueryInformationThread(NtCurrentThread(), ThreadPagePriority, &PagePriority, sizeof(PagePriority), NULL);
+        {
+            THREAD_BASIC_INFORMATION Basic;
+            PROCESS_BASIC_INFORMATION Process;
+
+            ZwQueryInformationThread(NtCurrentThread(), ThreadBasicInformation, &Basic, sizeof(Basic), NULL);
+            ZwQueryInformationProcess(NtCurrentProcess(), ProcessBasicInformation, &Process, sizeof(Process), NULL);
+            KmtOk(Info.ThreadPriority == (ULONG)(Process.BasePriority + Basic.BasePriority), __FILE__,
+                  "line %lu: thread priority %lu, process base %ld, thread increment %ld\n", Line, Info.ThreadPriority,
+                  (LONG)Process.BasePriority, Basic.BasePriority);
+        }
+        KmtOk(Info.PagePriority == PagePriority, __FILE__, "line %lu: page priority %lu, expected %lu\n", Line,
+              Info.PagePriority, PagePriority);
+    }
+    else
+    {
+        KmtOk(Info.ThreadPriority == MAXULONG, __FILE__, "line %lu: thread priority %lu\n", Line, Info.ThreadPriority);
+        KmtOk(Info.PagePriority == MAXULONG, __FILE__, "line %lu: page priority %lu\n", Line, Info.PagePriority);
+    }
+}
+
+START_TEST(IoExtrasPriority)
+{
+    UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\drivers\\null.sys");
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT FileObject;
+    PETHREAD Thread = PsGetCurrentThread();
+    HANDLE File;
+    ULONG Value, Read, Original = IoPriorityNormal;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    ok_eq_hex(ZwQueryInformationThread(NtCurrentThread(), ThreadIoPriority, &Original, sizeof(Original), NULL),
+              STATUS_SUCCESS);
+    ok_eq_ulong(Original, (ULONG)IoPriorityNormal);
+    Read = 0xFF;
+    ok_eq_hex(ZwQueryInformationThread(NtCurrentThread(), ThreadPagePriority, &Read, sizeof(Read), NULL), STATUS_SUCCESS);
+    ok_eq_ulong(Read, 5UL);
+    Read = 0xFF;
+    ok_eq_hex(ZwQueryInformationProcess(NtCurrentProcess(), ProcessIoPriority, &Read, sizeof(Read), NULL), STATUS_SUCCESS);
+    ok_eq_ulong(Read, (ULONG)IoPriorityNormal);
+    Read = 0xFF;
+    ok_eq_hex(ZwQueryInformationProcess(NtCurrentProcess(), ProcessPagePriority, &Read, sizeof(Read), NULL),
+              STATUS_SUCCESS);
+    ok_eq_ulong(Read, 5UL);
+    ok_eq_hex(IoSetIoPriorityHintIntoThread(Thread, MaxIoPriorityTypes), STATUS_INVALID_PARAMETER);
+    ok_eq_hex(IoSetIoPriorityHintIntoThread(Thread, (IO_PRIORITY_HINT)0x100), STATUS_INVALID_PARAMETER);
+    for (Value = 0; Value < MaxIoPriorityTypes; Value++)
+    {
+        Read = 0xFF;
+        ok_eq_hex(IoSetIoPriorityHintIntoThread(Thread, (IO_PRIORITY_HINT)Value), STATUS_SUCCESS);
+        ZwQueryInformationThread(NtCurrentThread(), ThreadIoPriority, &Read, sizeof(Read), NULL);
+        ok_eq_ulong(Read, Value);
+        CheckPriority(__LINE__, NULL, NULL, Thread, (IO_PRIORITY_HINT)Value);
+    }
+    IoSetIoPriorityHintIntoThread(Thread, (IO_PRIORITY_HINT)Original);
+    CheckPriority(__LINE__, NULL, NULL, NULL, IoPriorityNormal);
+
+    InitializeObjectAttributes(&Attributes, &Name, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwOpenFile(&File, FILE_READ_DATA | SYNCHRONIZE, &Attributes, &IoStatus, FILE_SHARE_READ,
+                        FILE_SYNCHRONOUS_IO_NONALERT);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = ObReferenceObjectByHandle(File, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        CheckPriority(__LINE__, NULL, FileObject, NULL, IoPriorityNormal);
+        ok_eq_hex(IoSetIoPriorityHintIntoFileObject(FileObject, MaxIoPriorityTypes), STATUS_INVALID_PARAMETER);
+        for (Value = 0; Value < MaxIoPriorityTypes; Value++)
+        {
+            ok_eq_hex(IoSetIoPriorityHintIntoFileObject(FileObject, (IO_PRIORITY_HINT)Value), STATUS_SUCCESS);
+            CheckPriority(__LINE__, NULL, FileObject, NULL, (IO_PRIORITY_HINT)Value);
+            CheckPriority(__LINE__, NULL, FileObject, Thread, (IO_PRIORITY_HINT)Value);
+        }
+        IoSetIoPriorityHintIntoThread(Thread, IoPriorityLow);
+        CheckPriority(__LINE__, NULL, FileObject, Thread, IoPriorityCritical);
+        IoSetIoPriorityHintIntoThread(Thread, (IO_PRIORITY_HINT)Original);
+
+        Irp = IoAllocateIrp(FileObject->DeviceObject->StackSize, FALSE);
+        ok(Irp != NULL, "IoAllocateIrp failed\n");
+        if (Irp)
+        {
+            CheckPriority(__LINE__, Irp, NULL, NULL, IoPriorityNormal);
+            ok_eq_hex(IoSetIoPriorityHint(Irp, IoPriorityVeryLow), STATUS_SUCCESS);
+            CheckPriority(__LINE__, Irp, NULL, NULL, IoPriorityVeryLow);
+            CheckPriority(__LINE__, Irp, FileObject, NULL, IoPriorityVeryLow);
+            ok_eq_int(IoGetIoPriorityHint(Irp), IoPriorityVeryLow);
+            IoFreeIrp(Irp);
+        }
+        ObDereferenceObject(FileObject);
+    }
+    ZwClose(File);
+}
+
+NTKERNELAPI NTSTATUS NTAPI IoPropagateIrpExtension(PIRP SourceIrp, PIRP TargetIrp, ULONG Flags);
+NTKERNELAPI NTSTATUS NTAPI IoPropagateIrpExtensionEx(PIRP SourceIrp, PIRP TargetIrp, LONGLONG Offset, ULONG Flags);
+
+static LONG TrackCalls;
+static PVOID TrackSource, TrackTarget;
+static LONGLONG TrackOffset;
+
+static
+VOID
+PropagateTrackedOffset(
+    _In_ PIO_IRP_EXT_TRACK_OFFSET_HEADER SourceContext,
+    _Inout_ PIO_IRP_EXT_TRACK_OFFSET_HEADER TargetContext,
+    _In_ LONGLONG RelativeOffset)
+{
+    TrackCalls++;
+    TrackSource = SourceContext;
+    TrackTarget = TargetContext;
+    TrackOffset = RelativeOffset;
+}
+
+START_TEST(IoExtrasPropagate)
+{
+    static const GUID Activity = { 0xa1b2c3d4, 0x1111, 0x2222, { 3, 4, 5, 6, 7, 8, 9, 10 } };
+    static IO_IRP_EXT_TRACK_OFFSET_HEADER Header;
+    PIO_IRP_EXT_TRACK_OFFSET_HEADER Blob;
+    PIRP Source, Target, Empty;
+    GUID Guid;
+    ULONG Offset, Bit, Flags;
+    PVOID Handle;
+    LONGLONG Tracked;
+
+    Header.Validation = ('T' << 8) | 'O';
+    Header.Flags = 0x4000;
+    Header.TrackedOffsetCallback = PropagateTrackedOffset;
+    Source = IoAllocateIrp(4, FALSE);
+    ok(Source != NULL, "IoAllocateIrp failed\n");
+    if (!Source)
+        return;
+    ok_eq_hex(IoSetActivityIdIrp(Source, &Activity), STATUS_SUCCESS);
+    ok_eq_hex(IoSetFsTrackOffsetState(Source, &Header, 4096), STATUS_SUCCESS);
+    ok_eq_hex(IoSetIoPriorityHint(Source, IoPriorityLow), STATUS_SUCCESS);
+    for (Bit = 0; Bit <= 9; Bit++)
+    {
+        Flags = Bit == 8 ? 0 : Bit == 9 ? MAXULONG : (1UL << Bit);
+        Target = IoAllocateIrp(4, FALSE);
+        ok(Target != NULL, "IoAllocateIrp failed\n");
+        if (!Target)
+            break;
+        TrackCalls = 0;
+        TrackSource = TrackTarget = NULL;
+        TrackOffset = -1;
+        ok_eq_hex(IoPropagateIrpExtensionEx(Source, Target, 512, Flags), STATUS_SUCCESS);
+
+        RtlZeroMemory(&Guid, sizeof(Guid));
+        if (Flags & 2)
+        {
+            ok_eq_hex(IoGetActivityIdIrp(Target, &Guid), STATUS_SUCCESS);
+            ok(IsEqualGUID(&Guid, &Activity), "flags %lx: another activity identifier\n", Flags);
+        }
+        else
+        {
+            ok_eq_hex(IoGetActivityIdIrp(Target, &Guid), STATUS_NOT_FOUND);
+        }
+
+        Blob = (PVOID)1;
+        Tracked = -1;
+        if (Flags & 4)
+        {
+            ok_eq_hex(IoGetFsTrackOffsetState(Target, &Blob, &Tracked), STATUS_SUCCESS);
+            ok(Blob == &Header, "flags %lx: track offset header %p\n", Flags, Blob);
+            ok_eq_longlong(Tracked, 4608LL);
+            ok_eq_long(TrackCalls, 1L);
+            ok(TrackSource == &Header && TrackTarget == &Header, "flags %lx: callback %p %p\n", Flags, TrackSource,
+               TrackTarget);
+            ok_eq_longlong(TrackOffset, 512LL);
+        }
+        else
+        {
+            ok_eq_hex(IoGetFsTrackOffsetState(Target, &Blob, &Tracked), STATUS_NOT_FOUND);
+            ok_eq_long(TrackCalls, 0L);
+        }
+
+        Offset = 0x5555;
+        ok_eq_hex(IoGetFsZeroingOffset(Target, &Offset), STATUS_NOT_FOUND);
+        ok_eq_ulong(Offset, 0x5555UL);
+        ok_eq_int(IoGetIoPriorityHint(Target), IoPriorityNormal);
+        Handle = (PVOID)1;
+        ok_eq_hex(IoGetIoAttributionHandle(Target, &Handle), STATUS_NOT_FOUND);
+        ok(Handle == (PVOID)1, "flags %lx: the attribution output was written: %p\n", Flags, Handle);
+        IoFreeIrp(Target);
+    }
+
+    Target = IoAllocateIrp(4, FALSE);
+    if (Target)
+    {
+        TrackCalls = 0;
+        TrackOffset = -1;
+        ok_eq_hex(IoPropagateIrpExtension(Source, Target, MAXULONG), STATUS_SUCCESS);
+        ok_eq_long(TrackCalls, 1L);
+        ok_eq_longlong(TrackOffset, 0LL);
+        IoFreeIrp(Target);
+    }
+
+    IoClearFsTrackOffsetState(Source);
+    ok_eq_hex(IoSetFsZeroingOffsetRequired(Source), STATUS_SUCCESS);
+    ok_eq_hex(IoSetFsZeroingOffset(Source, 0x40), STATUS_SUCCESS);
+    Target = IoAllocateIrp(4, FALSE);
+    if (Target)
+    {
+        Offset = 0x5555;
+        ok_eq_hex(IoPropagateIrpExtension(Source, Target, MAXULONG), STATUS_SUCCESS);
+        ok_eq_hex(IoGetFsZeroingOffset(Target, &Offset), STATUS_NOT_FOUND);
+        ok_eq_ulong(Offset, 0x5555UL);
+        IoFreeIrp(Target);
+    }
+
+    Target = IoAllocateIrp(4, FALSE);
+    Empty = IoAllocateIrp(4, FALSE);
+    if (Target && Empty)
+    {
+        ok_eq_hex(IoPropagateIrpExtension(Empty, Target, MAXULONG), STATUS_SUCCESS);
+        ok(Target->Tail.Overlay.IrpExtension == NULL, "an extension was created from an empty source\n");
+    }
+    if (Empty)
+        IoFreeIrp(Empty);
+    if (Target)
+        IoFreeIrp(Target);
+    IoFreeIrp(Source);
+}
+
+NTKERNELAPI NTSTATUS NTAPI IoAdjustStackSizeForRedirection(PDEVICE_OBJECT SourceDevice, PDEVICE_OBJECT TargetDevice,
+                                                           PCHAR SourceDeviceStackSizeIncrement);
+
+START_TEST(IoExtrasRedirection)
+{
+    PDEVICE_OBJECT Source = NULL, Target = NULL, Top = NULL, Lower = NULL;
+    CHAR Increment;
+    NTSTATUS Status;
+
+    Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &Source);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &Target);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = IoCreateDevice(KmtDriverObject, 0, NULL, FILE_DEVICE_UNKNOWN, 0, FALSE, &Top);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (Source == NULL || Target == NULL || Top == NULL)
+        goto Cleanup;
+
+    Source->StackSize = 1;
+    Target->StackSize = 3;
+    Source->Flags &= ~DO_DEVICE_INITIALIZING;
+    Target->Flags &= ~DO_DEVICE_INITIALIZING;
+    Top->Flags &= ~DO_DEVICE_INITIALIZING;
+    Status = IoAttachDeviceToDeviceStackSafe(Top, Source, &Lower);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok(Lower == Source, "attached to %p\n", Lower);
+    ok_eq_int(Top->StackSize, 2);
+
+    Increment = 0x55;
+    ok_eq_hex(IoAdjustStackSizeForRedirection(Source, Target, &Increment), STATUS_SUCCESS);
+    ok_eq_int(Increment, 2);
+    ok_eq_int(Source->StackSize, 3);
+    ok_eq_int(Top->StackSize, 4);
+    ok_eq_int(Target->StackSize, 3);
+
+    Increment = 0x55;
+    ok_eq_hex(IoAdjustStackSizeForRedirection(Source, Target, &Increment), STATUS_SUCCESS);
+    ok_eq_int(Increment, 0);
+    ok_eq_int(Source->StackSize, 3);
+
+    Increment = 0x55;
+    ok_eq_hex(IoAdjustStackSizeForRedirection(Target, Source, &Increment), STATUS_SUCCESS);
+    ok_eq_int(Increment, 0);
+    ok_eq_int(Target->StackSize, 3);
+
+    Target->StackSize = 124;
+    Increment = 0x55;
+    ok_eq_hex(IoAdjustStackSizeForRedirection(Source, Target, &Increment), STATUS_INVALID_PARAMETER);
+    ok_eq_int(Increment, 0x55);
+    ok_eq_int(Source->StackSize, 3);
+    ok_eq_int(Top->StackSize, 4);
+
+    Target->StackSize = 123;
+    ok_eq_hex(IoAdjustStackSizeForRedirection(Source, Target, NULL), STATUS_SUCCESS);
+    ok_eq_int(Source->StackSize, 123);
+    ok_eq_int(Top->StackSize, 124);
+
+Cleanup:
+    if (Lower != NULL)
+        IoDetachDevice(Lower);
+    if (Top != NULL)
+        IoDeleteDevice(Top);
+    if (Target != NULL)
+        IoDeleteDevice(Target);
+    if (Source != NULL)
+        IoDeleteDevice(Source);
+}

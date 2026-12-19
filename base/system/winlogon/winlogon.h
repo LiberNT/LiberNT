@@ -362,6 +362,17 @@ HandleShutdown(IN OUT PWLSESSION Session,
 BOOL
 InitializeSAS(IN OUT PWLSESSION Session);
 
+VOID
+RestartDesktopCompositor(
+    _Inout_ PWLSESSION Session);
+
+VOID
+PlayLogonSound(
+    _In_ PWLSESSION Session);
+
+VOID
+ReportBootOk(VOID);
+
 /* screensaver.c */
 BOOL
 InitializeScreenSaver(IN OUT PWLSESSION Session);
@@ -458,6 +469,10 @@ CloseAllDialogWindows(VOID);
 
 /* remote.c */
 struct _REMOTE_CONSOLE_MESSAGE;
+
+VOID
+SetSessionLogon(
+    _In_opt_ HANDLE UserToken);
 
 BOOL
 StartRemoteConsole(

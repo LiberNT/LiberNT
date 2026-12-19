@@ -52,6 +52,7 @@
 #define SMP_DEFERRED_FLAG   0x20
 #define SMP_POSIX_FLAG      0x100
 #define SMP_OS2_FLAG        0x200
+#define SMP_PROTECTED_FLAG  0x1000
 
 /* STRUCTURES *****************************************************************/
 
@@ -87,6 +88,7 @@ extern ULONG SmpNextSessionId;
 extern BOOLEAN SmpNextSessionIdScanMode;
 extern BOOLEAN SmpDbgSsLoaded;
 extern HANDLE SmpWindowsSubSysProcess;
+extern HANDLE SmpWininitProcess;
 extern HANDLE SmpSessionsObjectDirectory;
 extern HANDLE SmpWindowsSubSysProcessId;
 extern BOOLEAN RegPosixSingleInstance;
@@ -102,7 +104,6 @@ extern LIST_ENTRY SmpSubSystemsToLoad;
 extern LIST_ENTRY SmpSubSystemsToDefer;
 extern LIST_ENTRY SmpExecuteList;
 extern ULONG AttachedSessionId;
-extern ULONG SmpBootMuSessionId;
 extern RTL_CRITICAL_SECTION SmpMuSessionLock;
 extern BOOLEAN SmpDebug;
 
@@ -113,7 +114,8 @@ extern BOOLEAN SmpDebug;
 BOOLEAN
 NTAPI
 SmpCheckForCrashDump(
-    IN PUNICODE_STRING FileName
+    IN PUNICODE_STRING FileName,
+    OUT PBOOLEAN CanDiscard OPTIONAL
 );
 
 ULONGLONG
@@ -244,6 +246,7 @@ NTSTATUS
 NTAPI
 SmpExecuteInitialCommand(IN ULONG MuSessionId,
                          IN PUNICODE_STRING InitialCommand,
+                         IN ULONG ImageFlags,
                          IN HANDLE InitialCommandProcess,
                          OUT PHANDLE ReturnPid);
 

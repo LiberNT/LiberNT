@@ -96,9 +96,9 @@ static void TestNested(DWORD InnerStyle, DWORD InnerExStyle, BOOL ClearControlPa
 
     SetFocus(hLater);
     g_LastCommand = g_InnerCommand = 0;
-    ok_int(SendDlgKey(hOuter, WM_KEYDOWN, VK_RETURN), TRUE);
-    ok(g_LastCommand == MAKEWPARAM(IDOK, BN_CLICKED), "%s: return through the outer dialog sent 0x%Ix\n", Name,
-       g_LastCommand);
+    ok_int(SendDlgKey(hOuter, WM_KEYDOWN, VK_RETURN), !(InnerStyle & WS_POPUP));
+    ok(g_LastCommand == ((InnerStyle & WS_POPUP) ? 0 : MAKEWPARAM(IDOK, BN_CLICKED)),
+       "%s: return through the outer dialog sent 0x%Ix\n", Name, g_LastCommand);
 
     DestroyWindow(hOuter);
 }
@@ -110,4 +110,5 @@ START_TEST(NestedDialogKeys)
     TestNested(WS_CHILD | WS_VISIBLE | DS_CONTROL, 0, TRUE, FALSE, "control without controlparent");
     TestNested(WS_CHILD | WS_VISIBLE, WS_EX_CONTROLPARENT, FALSE, TRUE, "controlparent");
     TestNested(WS_CHILD | WS_VISIBLE, 0, FALSE, FALSE, "plain");
+    TestNested(WS_POPUP | WS_CAPTION | WS_VISIBLE, WS_EX_CONTROLPARENT, FALSE, FALSE, "owned popup controlparent");
 }

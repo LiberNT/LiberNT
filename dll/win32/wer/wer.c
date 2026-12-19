@@ -73,6 +73,7 @@ typedef struct _WER_REPORT
     PWSTR UIOptions[WerUIMax];
     LIST_ENTRY Files;
     LIST_ENTRY Dumps;
+    BOOLEAN Submitted;
 } WER_REPORT, *PWER_REPORT;
 
 typedef struct _WER_STORE_ITEM
@@ -1309,9 +1310,6 @@ HRESULT WINAPI WerReportSubmit(HREPORT hReportHandle, WER_CONSENT consent, DWORD
     BOOL Keep = FALSE, Write = FALSE;
     PCWSTR AppName;
 
-    if ((ULONG)consent < WerConsentNotAsked || (ULONG)consent >= WerConsentMax)
-        return E_INVALIDARG;
-
     AcquireSRWLockExclusive(&WerReportLock);
     Report = WerpFindReport(hReportHandle);
     if (!Report)
@@ -1320,6 +1318,17 @@ HRESULT WINAPI WerReportSubmit(HREPORT hReportHandle, WER_CONSENT consent, DWORD
         return E_INVALIDARG;
     }
 
+    if (Report->Submitted || (ULONG)consent < WerConsentNotAsked || (ULONG)consent >= WerConsentMax)
+    {
+        Result = Report->Submitted ? HRESULT_FROM_WIN32(ERROR_INVALID_STATE) : E_INVALIDARG;
+        Report->Submitted = TRUE;
+        ReleaseSRWLockExclusive(&WerReportLock);
+        if (pSubmitResult)
+            *pSubmitResult = WerReportFailed;
+        return Result;
+    }
+
+    Report->Submitted = TRUE;
     WerpResolveApplication(Report, AppPath, &AppName);
     /* TODO: no consent dialog, recovery or restart run, and critical reports do not end the reporting process */
     /* FIXME: no upload transport: every report that may be queued stays in the queue, WER_SUBMIT_OUTOFPROCESS_ASYNC is synchronous */
@@ -1329,7 +1338,7 @@ HRESULT WINAPI WerReportSubmit(HREPORT hReportHandle, WER_CONSENT consent, DWORD
     }
     else if (consent == WerConsentDenied)
     {
-        Outcome = WerReportCancelled;
+        Outcome = WerDisabled;
         if (!(dwFlags & WER_SUBMIT_NO_ARCHIVE) && !WerpReadSetting(L"DisableArchive", 0))
         {
             Store = E_STORE_MACHINE_ARCHIVE;
@@ -1337,11 +1346,7 @@ HRESULT WINAPI WerReportSubmit(HREPORT hReportHandle, WER_CONSENT consent, DWORD
             Write = TRUE;
         }
     }
-    else if ((dwFlags & WER_SUBMIT_NO_QUEUE) && !(dwFlags & WER_SUBMIT_QUEUE))
-    {
-        Outcome = WerReportFailed;
-    }
-    else if (WerpReadSetting(L"DisableQueue", 0))
+    else if (((dwFlags & WER_SUBMIT_NO_QUEUE) && !(dwFlags & WER_SUBMIT_QUEUE)) || WerpReadSetting(L"DisableQueue", 0))
     {
         Outcome = WerDisabledQueue;
     }

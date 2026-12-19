@@ -186,6 +186,22 @@ SdBusReleaseDmaAdapter(
         FdoExtension->DwMmcDescriptorsLength = 0;
     }
 
+    if (FdoExtension->Adma2TableFromAdapter)
+    {
+        ASSERT(FdoExtension->DmaAdapter != NULL);
+        ASSERT(FdoExtension->Adma2Table != NULL && !FdoExtension->Adma2Use64);
+        FdoExtension->DmaAdapter->DmaOperations->FreeCommonBuffer(FdoExtension->DmaAdapter,
+                                                                  FdoExtension->Adma2MaxDescriptors *
+                                                                      SdBusAdma2DescriptorSize(FdoExtension),
+                                                                  FdoExtension->Adma2TablePhysical,
+                                                                  FdoExtension->Adma2Table,
+                                                                  FALSE);
+        FdoExtension->Adma2Table = NULL;
+        FdoExtension->Adma2TablePhysical.QuadPart = 0;
+        FdoExtension->Adma2TableFromAdapter = FALSE;
+        FdoExtension->UseAdma2 = FALSE;
+    }
+
     if (FdoExtension->DmaAdapter != NULL)
     {
         if (FdoExtension->DmaAdapter->DmaOperations &&
@@ -347,118 +363,48 @@ SdBusForwardIrpAndWait(
 }
 
 /**
- * @brief Perform a full SDHCI controller software reset and initialization.
+ * @brief Power the bus and then start the identification clock.
  *
- * Reads controller capabilities, performs a software reset, configures the
- * initial 400 kHz identification-mode clock, sets bus power, configures
- * the data timeout, clears pending interrupts, and enables interrupt
- * status reporting and signal delivery for card detect events.
+ * Some controllers, the Tegra 3 SDMMC among them, drop the SD clock enable while the bus has no power.
  *
  * @param[in] FdoExtension  Pointer to the FDO device extension with mapped registers.
+ * @param[in] Caps          The capabilities register.
  *
  * @return STATUS_SUCCESS on success, or STATUS_IO_TIMEOUT / STATUS_SD_BUS_POWER_ERROR.
  */
 static NTSTATUS
-SdBusInitializeController(
-    _In_ PFDO_EXTENSION FdoExtension)
+SdBusPowerUpBus(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONG Caps)
 {
-    ULONG Caps;
-    ULONG Caps2;
-    USHORT Version;
     ULONG Timeout;
     USHORT ClockControl;
     UCHAR PowerControl;
-    NTSTATUS Status;
-    BOOLEAN HasMemoryAbove4Gb;
-    BOOLEAN NeedDmaMappingForAdma2;
     LARGE_INTEGER Delay;
     ULONGLONG Deadline;
 
-    InterlockedExchange(&FdoExtension->CurrentClockKhz, 0);
-
-    DPRINT("SdBusInitializeController: RegisterBase %p\n",
-           FdoExtension->RegisterBase);
-
-    /* The BCM2835 SDHost is not SDHCI-compatible; its backend fabricates the capability fields */
-    if (FdoExtension->HostType == SdBusHostBcm2835)
+    /* Set bus power to 3.3V if supported */
+    if (Caps & SDHCI_CAP_VOLTAGE_330)
     {
-        return SdHostInitializeController(FdoExtension);
+        PowerControl = SDHCI_PC_BUS_VOLTAGE_330 | SDHCI_PC_BUS_POWER_ON;
     }
-    if (FdoExtension->HostType == SdBusHostDwmmc)
+    else if (Caps & SDHCI_CAP_VOLTAGE_300)
     {
-        return DwMmcInitializeController(FdoExtension);
+        PowerControl = SDHCI_PC_BUS_VOLTAGE_300 | SDHCI_PC_BUS_POWER_ON;
     }
-
-    /* Read host controller version */
-    Version = SdBusReadReg16(FdoExtension, SDHCI_HOST_VERSION);
-    FdoExtension->SpecVersion = Version & SDHCI_VERSION_MASK;
-
-    /* Read capabilities */
-    Caps = SdBusReadReg32(FdoExtension, SDHCI_CAPABILITIES);
-    Caps2 = SdBusReadReg32(FdoExtension, SDHCI_CAPABILITIES2);
-    SdBusHardwareGetSlotCapabilities(FdoExtension, &Caps, &Caps2);
-    FdoExtension->Adma2Use64 = (FdoExtension->PciDevice &&
-                                FdoExtension->SpecVersion >= SDHCI_SPEC_300 &&
-                                (Caps & SDHCI_CAP_ADMA2_SUPPORT) &&
-                                (Caps & SDHCI_CAP_64BIT_SYSTEM_BUS));
-    DPRINT("SDHCI: capabilities %08lx on a %s host, %s\n", Caps, FdoExtension->PciDevice ? "PCI" : "platform",
-            FdoExtension->Adma2Use64 ? "64-bit ADMA2" : "ADMA2 masked");
-    if (!FdoExtension->Adma2Use64)
-        Caps &= ~SDHCI_CAP_ADMA2_SUPPORT;
-    FdoExtension->HostCapabilities = Caps;
-    FdoExtension->HostCapabilities2 = Caps2;
-    FdoExtension->NonRemovable =
-        ((Caps & SDHCI_CAP_SLOT_TYPE_MASK) != SDHCI_CAP_SLOT_TYPE_REMOVABLE);
-
-    /* Extract base clock frequency */
-    FdoExtension->MaxClockFrequency = SDHCI_BASE_CLK_MHZ(Caps) * 1000; /* kHz */
-    if (SdBusHardwareGetBaseClock(FdoExtension) != 0)
+    else if (Caps & SDHCI_CAP_VOLTAGE_180)
     {
-        FdoExtension->MaxClockFrequency = SdBusHardwareGetBaseClock(FdoExtension);
+        PowerControl = SDHCI_PC_BUS_VOLTAGE_180 | SDHCI_PC_BUS_POWER_ON;
     }
-
-    DPRINT("SDHCI: Version %u.%02u, Caps 0x%08lx, Caps2 0x%08lx, BaseClock %lu kHz\n",
-           (FdoExtension->SpecVersion >> 4) + 1,
-           FdoExtension->SpecVersion & 0x0F,
-           Caps, Caps2,
-           FdoExtension->MaxClockFrequency);
-
-    HasMemoryAbove4Gb = SdBusHasMemoryAbove4Gb();
-    NeedDmaMappingForAdma2 = HasMemoryAbove4Gb && !FdoExtension->Adma2Use64;
-    FdoExtension->UseDmaMappingForAdma2 = FALSE;
-
-    /*
-     * Initialize DMA adapter only when ADMA2 needs map-register translation.
-     * On <=4GB systems, direct PFN ADMA2 is used to avoid unnecessary HAL
-     * mapping involvement in the steady state.
-     */
-    if ((Caps & SDHCI_CAP_ADMA2_SUPPORT) && NeedDmaMappingForAdma2)
+    else
     {
-        Status = SdBusInitializeDmaAdapter(FdoExtension);
-        if (!NT_SUCCESS(Status))
-        {
-            DPRINT1("SDHCI: DMA adapter init failed (0x%08lx), ADMA mapping unavailable\n",
-                    Status);
-        }
+        DPRINT1("SDHCI: No supported voltage found in capabilities\n");
+        return STATUS_SD_BUS_POWER_ERROR;
     }
+    SdBusWriteReg8(FdoExtension, SDHCI_POWER_CONTROL, PowerControl);
 
-    /* Perform a full software reset */
-    SdBusWriteReg8(FdoExtension, SDHCI_SOFTWARE_RESET, SDHCI_RESET_ALL);
-
-    /* Wait for reset to complete */
-    Deadline = KeQueryInterruptTime() + SD_RESET_TIMEOUT_MS * 10000ULL;
-    Delay.QuadPart = -10000LL;
-    while (SdBusReadReg8(FdoExtension, SDHCI_SOFTWARE_RESET) & SDHCI_RESET_ALL)
-    {
-        if (KeQueryInterruptTime() >= Deadline)
-        {
-            DPRINT1("SDHCI: Software reset timed out\n");
-            return STATUS_IO_TIMEOUT;
-        }
-        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
-    }
-
-    SdBusHardwareInitializeController(FdoExtension);
+    Delay.QuadPart = -(LONGLONG)SD_POWER_UP_DELAY_MS * 10000;
+    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
 
     /* Set initial clock to 400 kHz for identification mode */
     if (FdoExtension->MaxClockFrequency > 0)
@@ -511,31 +457,127 @@ SdBusInitializeController(
                                        ((ULONG)Divisor << 1)));
     }
 
+    return STATUS_SUCCESS;
+}
+
+/**
+ * @brief Perform a full SDHCI controller software reset and initialization.
+ *
+ * Reads controller capabilities, performs a software reset, configures the
+ * initial 400 kHz identification-mode clock, sets bus power, configures
+ * the data timeout, clears pending interrupts, and enables interrupt
+ * status reporting and signal delivery for card detect events.
+ *
+ * @param[in] FdoExtension  Pointer to the FDO device extension with mapped registers.
+ *
+ * @return STATUS_SUCCESS on success, or STATUS_IO_TIMEOUT / STATUS_SD_BUS_POWER_ERROR.
+ */
+static NTSTATUS
+SdBusInitializeController(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    ULONG Caps;
+    ULONG Caps2;
+    USHORT Version;
+    NTSTATUS Status;
+    BOOLEAN HasMemoryAbove4Gb;
+    BOOLEAN NeedDmaMappingForAdma2;
+    LARGE_INTEGER Delay;
+    ULONGLONG Deadline;
+
+    InterlockedExchange(&FdoExtension->CurrentClockKhz, 0);
+
+    DPRINT("SdBusInitializeController: RegisterBase %p\n",
+           FdoExtension->RegisterBase);
+
+    /* The BCM2835 SDHost is not SDHCI-compatible; its backend fabricates the capability fields */
+    if (FdoExtension->HostType == SdBusHostBcm2835)
+    {
+        return SdHostInitializeController(FdoExtension);
+    }
+    if (FdoExtension->HostType == SdBusHostDwmmc)
+    {
+        return DwMmcInitializeController(FdoExtension);
+    }
+
+    /* Read host controller version */
+    Version = SdBusReadReg16(FdoExtension, SDHCI_HOST_VERSION);
+    FdoExtension->SpecVersion = Version & SDHCI_VERSION_MASK;
+
+    /* Read capabilities */
+    Caps = SdBusReadReg32(FdoExtension, SDHCI_CAPABILITIES);
+    Caps2 = SdBusReadReg32(FdoExtension, SDHCI_CAPABILITIES2);
+    SdBusHardwareGetSlotCapabilities(FdoExtension, &Caps, &Caps2);
+    FdoExtension->Adma2Use64 = (FdoExtension->PciDevice &&
+                                FdoExtension->SpecVersion >= SDHCI_SPEC_300 &&
+                                (Caps & SDHCI_CAP_ADMA2_SUPPORT) &&
+                                (Caps & SDHCI_CAP_64BIT_SYSTEM_BUS));
+    DPRINT("SDHCI: capabilities %08lx on a %s host, %s\n", Caps, FdoExtension->PciDevice ? "PCI" : "platform",
+            FdoExtension->Adma2Use64 ? "64-bit ADMA2" : "ADMA2 masked");
+    ASSERT(!(FdoExtension->Adma2ViaAdapter && FdoExtension->PciDevice));
+    if (!FdoExtension->Adma2Use64 && !FdoExtension->Adma2ViaAdapter)
+        Caps &= ~SDHCI_CAP_ADMA2_SUPPORT;
+    FdoExtension->HostCapabilities = Caps;
+    FdoExtension->HostCapabilities2 = Caps2;
+    FdoExtension->NonRemovable =
+        ((Caps & SDHCI_CAP_SLOT_TYPE_MASK) != SDHCI_CAP_SLOT_TYPE_REMOVABLE);
+
+    /* Extract base clock frequency */
+    FdoExtension->MaxClockFrequency = SDHCI_BASE_CLK_MHZ(Caps) * 1000; /* kHz */
+    if (SdBusHardwareGetBaseClock(FdoExtension) != 0)
+    {
+        FdoExtension->MaxClockFrequency = SdBusHardwareGetBaseClock(FdoExtension);
+    }
+
+    DPRINT("SDHCI: Version %u.%02u, Caps 0x%08lx, Caps2 0x%08lx, BaseClock %lu kHz\n",
+           (FdoExtension->SpecVersion >> 4) + 1,
+           FdoExtension->SpecVersion & 0x0F,
+           Caps, Caps2,
+           FdoExtension->MaxClockFrequency);
+
+    HasMemoryAbove4Gb = SdBusHasMemoryAbove4Gb();
+    NeedDmaMappingForAdma2 = FdoExtension->Adma2ViaAdapter || (HasMemoryAbove4Gb && !FdoExtension->Adma2Use64);
+    FdoExtension->UseDmaMappingForAdma2 = FALSE;
+
+    /*
+     * Initialize DMA adapter only when ADMA2 needs map-register translation.
+     * On <=4GB systems, direct PFN ADMA2 is used to avoid unnecessary HAL
+     * mapping involvement in the steady state.
+     */
+    if ((Caps & SDHCI_CAP_ADMA2_SUPPORT) && NeedDmaMappingForAdma2)
+    {
+        Status = SdBusInitializeDmaAdapter(FdoExtension);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("SDHCI: DMA adapter init failed (0x%08lx), ADMA mapping unavailable\n",
+                    Status);
+        }
+    }
+
+    /* Perform a full software reset */
+    SdBusWriteReg8(FdoExtension, SDHCI_SOFTWARE_RESET, SDHCI_RESET_ALL);
+
+    /* Wait for reset to complete */
+    Deadline = KeQueryInterruptTime() + SD_RESET_TIMEOUT_MS * 10000ULL;
+    Delay.QuadPart = -10000LL;
+    while (SdBusReadReg8(FdoExtension, SDHCI_SOFTWARE_RESET) & SDHCI_RESET_ALL)
+    {
+        if (KeQueryInterruptTime() >= Deadline)
+        {
+            DPRINT1("SDHCI: Software reset timed out\n");
+            return STATUS_IO_TIMEOUT;
+        }
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    }
+
+    SdBusHardwareInitializeController(FdoExtension);
+
+    Status = SdBusPowerUpBus(FdoExtension, Caps);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
     /* Reset leaves the host in 1-bit mode until card enumeration widens it. */
     FdoExtension->CurrentBusWidth = 1;
-
-    /* Set bus power to 3.3V if supported */
-    if (Caps & SDHCI_CAP_VOLTAGE_330)
-    {
-        PowerControl = SDHCI_PC_BUS_VOLTAGE_330 | SDHCI_PC_BUS_POWER_ON;
-    }
-    else if (Caps & SDHCI_CAP_VOLTAGE_300)
-    {
-        PowerControl = SDHCI_PC_BUS_VOLTAGE_300 | SDHCI_PC_BUS_POWER_ON;
-    }
-    else if (Caps & SDHCI_CAP_VOLTAGE_180)
-    {
-        PowerControl = SDHCI_PC_BUS_VOLTAGE_180 | SDHCI_PC_BUS_POWER_ON;
-    }
-    else
-    {
-        DPRINT1("SDHCI: No supported voltage found in capabilities\n");
-        return STATUS_SD_BUS_POWER_ERROR;
-    }
-    SdBusWriteReg8(FdoExtension, SDHCI_POWER_CONTROL, PowerControl);
-
-    Delay.QuadPart = -(LONGLONG)SD_POWER_UP_DELAY_MS * 10000;
-    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
 
     /* Set data timeout to maximum */
     SdBusWriteReg8(FdoExtension, SDHCI_TIMEOUT_CONTROL, 0x0E);
@@ -585,7 +627,40 @@ SdBusInitializeController(
      * which DMAs into the guaranteed-below-4 GB bounce buffer and copies up.
      */
     FdoExtension->UseAdma2 = FALSE;
-    if ((Caps & SDHCI_CAP_ADMA2_SUPPORT) && !NeedDmaMappingForAdma2)
+    if ((Caps & SDHCI_CAP_ADMA2_SUPPORT) && FdoExtension->Adma2ViaAdapter && FdoExtension->DmaAdapter != NULL)
+    {
+        PHYSICAL_ADDRESS Logical;
+
+        ASSERT(!FdoExtension->Adma2Use64);
+        ASSERT(!FdoExtension->Adma2TableFromAdapter && FdoExtension->Adma2Table == NULL);
+        FdoExtension->Adma2MaxDescriptors = 512;
+        FdoExtension->Adma2Table = (PSDHCI_ADMA2_DESCRIPTOR_32)
+            FdoExtension->DmaAdapter->DmaOperations->AllocateCommonBuffer(
+                FdoExtension->DmaAdapter,
+                FdoExtension->Adma2MaxDescriptors * SdBusAdma2DescriptorSize(FdoExtension),
+                &Logical,
+                FALSE);
+        if (FdoExtension->Adma2Table != NULL)
+        {
+            ASSERT(Logical.HighPart == 0);
+            ASSERT((Logical.LowPart & 3) == 0);
+            FdoExtension->Adma2TablePhysical = Logical;
+            FdoExtension->Adma2TableFromAdapter = TRUE;
+            FdoExtension->UseAdma2 = TRUE;
+            FdoExtension->UseDmaMappingForAdma2 = TRUE;
+
+            DPRINT1("SDHCI: 32-bit ADMA2 table at VA=%p PA=0x%I64x (%lu descriptors), mapped through the DMA adapter\n",
+                    FdoExtension->Adma2Table,
+                    FdoExtension->Adma2TablePhysical.QuadPart,
+                    FdoExtension->Adma2MaxDescriptors);
+        }
+        else
+        {
+            FdoExtension->Adma2MaxDescriptors = 0;
+            DPRINT1("SDHCI: ADMA2 table allocation from the DMA adapter failed, trying SDMA\n");
+        }
+    }
+    else if ((Caps & SDHCI_CAP_ADMA2_SUPPORT) && !NeedDmaMappingForAdma2)
     {
         PHYSICAL_ADDRESS HighestAcceptable;
         PHYSICAL_ADDRESS LowestAcceptable;
@@ -989,7 +1064,7 @@ SdBusFdoQueryBusRelations(
         KeReleaseSpinLock(&FdoExtension->Lock, OldIrql);
 
         Relations = (PDEVICE_RELATIONS)ExAllocatePoolWithTag(
-            PagedPool,
+            NonPagedPool,
             sizeof(DEVICE_RELATIONS) +
             (Capacity > 0 ? (Capacity - 1) : 0) * sizeof(PDEVICE_OBJECT),
             TAG_SDBUS);

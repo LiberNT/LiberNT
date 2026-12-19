@@ -16,18 +16,18 @@
 @ stdcall -private D3DKMTDestroyContext(ptr) d3d11_kmt_inert
 @ stdcall -private D3DKMTDestroyDevice(ptr) d3d11_kmt_inert
 @ stdcall -private D3DKMTDestroySynchronizationObject(ptr) d3d11_kmt_inert
-@ stdcall -private D3DKMTEscape(ptr)
+@ stdcall -private D3DKMTEscape(ptr) d3d11_kmt_escape
 @ stdcall -private D3DKMTGetContextSchedulingPriority(ptr) d3d11_kmt_inert
-@ stdcall -private D3DKMTGetDeviceState(ptr)
+@ stdcall -private D3DKMTGetDeviceState(ptr) d3d11_kmt_get_device_state
 @ stdcall -private D3DKMTGetDisplayModeList(ptr) d3d11_kmt_inert
 @ stdcall -private D3DKMTGetMultisampleMethodList(ptr) d3d11_kmt_inert
 @ stdcall -private D3DKMTGetRuntimeData(ptr) d3d11_kmt_inert
 @ stdcall -private D3DKMTGetSharedPrimaryHandle(ptr) d3d11_kmt_inert
 @ stdcall -private D3DKMTLock(ptr) d3d11_kmt_inert
-@ stdcall -private D3DKMTOpenAdapterFromHdc(ptr)
+@ stdcall -private D3DKMTOpenAdapterFromHdc(ptr) d3d11_kmt_open_adapter_from_hdc
 @ stdcall -private D3DKMTOpenResource(ptr) d3d11_kmt_invalid
 @ stdcall -private D3DKMTPresent(ptr) d3d11_kmt_inert
-@ stdcall -private D3DKMTQueryAdapterInfo(ptr)
+@ stdcall -private D3DKMTQueryAdapterInfo(ptr) d3d11_kmt_query_adapter_info
 @ stdcall -private D3DKMTQueryAllocationResidency(ptr) d3d11_kmt_inert
 @ stdcall -private D3DKMTQueryResourceInfo(ptr) d3d11_kmt_invalid
 @ stdcall -private D3DKMTRender(ptr) d3d11_kmt_inert

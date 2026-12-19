@@ -33,7 +33,13 @@ _strnicmp(
                 chr2 += ('a' - 'A');
 
             if (chr1 != chr2)
+            {
+#ifdef _STRNICMP_RETURNS_SIGN
+                return ((unsigned char)chr1 < (unsigned char)chr2) ? -1 : 1;
+#else
                 return (unsigned char)chr1 - (unsigned char)chr2;
+#endif
+            }
         }
         else if (chr1 == 0)
         {

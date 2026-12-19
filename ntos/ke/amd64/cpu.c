@@ -709,6 +709,14 @@ KeInvalidateAllCaches(VOID)
     return TRUE;
 }
 
+#if !defined(__GNUC__)
+void _mm_clflushopt(void const *);
+#pragma intrinsic(_mm_clflushopt)
+#endif
+
+#if defined(__GNUC__)
+__attribute__((__target__("clflushopt")))
+#endif
 VOID
 FASTCALL
 KeInvalidateRangeAllCaches(
@@ -718,11 +726,13 @@ KeInvalidateRangeAllCaches(
     CPU_INFO CpuInfo;
     ULONG_PTR Address, EndAddress;
     ULONG CacheLineSize;
+    BOOLEAN Unordered = FALSE;
 
     if (Length == 0)
         return;
 
     CacheLineSize = KeLargestCacheLine ? KeLargestCacheLine : 64;
+    ASSERT((CacheLineSize & (CacheLineSize - 1)) == 0);
     Address = (ULONG_PTR)BaseAddress & ~((ULONG_PTR)CacheLineSize - 1);
     EndAddress = (ULONG_PTR)BaseAddress + Length;
 
@@ -733,10 +743,20 @@ KeInvalidateRangeAllCaches(
         return;
     }
 
+    KiCpuId(&CpuInfo, 0);
+    if (CpuInfo.Eax >= 7)
+    {
+        KiCpuIdEx(&CpuInfo, 7, 0);
+        Unordered = (CpuInfo.Ebx & (1UL << 23)) != 0;
+    }
+
     _mm_mfence();
     do
     {
-        _mm_clflush((PVOID)Address);
+        if (Unordered)
+            _mm_clflushopt((PVOID)Address);
+        else
+            _mm_clflush((PVOID)Address);
         Address += CacheLineSize;
     } while ((Address < EndAddress) && (Address != 0));
     _mm_mfence();

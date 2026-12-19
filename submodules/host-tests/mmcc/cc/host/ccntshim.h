@@ -30,6 +30,7 @@
 #define APC_LEVEL 1
 #endif
 #ifdef MM_HOST_TEST
+extern _Thread_local KIRQL MiHostIrql;
 #define KeGetCurrentIrql() MiHostIrql
 #else
 #define KeGetCurrentIrql() 0
@@ -55,6 +56,29 @@ typedef struct _FILE_OBJECT
     PVOID FsContext;
 } FILE_OBJECT, *PFILE_OBJECT;
 typedef struct _ETHREAD *PETHREAD;
+typedef BOOLEAN (*PASYNC_READ_COMPLETION_CALLBACK)(PVOID);
+typedef struct _CC_ASYNC_READ_CONTEXT
+{
+    PASYNC_READ_COMPLETION_CALLBACK CompletionRoutine;
+    PVOID Context;
+    struct _MDL *Mdl;
+    signed char RequestorMode;
+    ULONG NestingLevel;
+} CC_ASYNC_READ_CONTEXT, *PCC_ASYNC_READ_CONTEXT;
+
+typedef struct _WORK_QUEUE_ITEM
+{
+    VOID (*Routine)(PVOID);
+    PVOID Context;
+    struct _WORK_QUEUE_ITEM *Next;
+} WORK_QUEUE_ITEM, *PWORK_QUEUE_ITEM;
+enum { CriticalWorkQueue, DelayedWorkQueue };
+#ifndef _Out_writes_bytes_
+#define _Out_writes_bytes_(length)
+#endif
+#define ExInitializeWorkItem(Work, Function, Argument) do { (Work)->Routine = (Function); (Work)->Context = (Argument); } while (0)
+VOID ExQueueWorkItem(WORK_QUEUE_ITEM *Item, ULONG Queue);
+VOID ObReferenceObject(PVOID Object);
 #ifdef MM_HOST_TEST
 typedef struct _MI_CONTROL_AREA { PMI_SEGMENT Segment; PFILE_OBJECT FileObject; } MI_CONTROL_AREA, *PMI_CONTROL_AREA;
 VOID MiDereferenceControlArea(PMI_CONTROL_AREA Control);
@@ -102,6 +126,16 @@ typedef struct _IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; } IO_S
 extern ULONG CcMapDataWait, CcMapDataNoWait, CcPinReadWait, CcPinReadNoWait, CcPinMappedDataCount;
 extern ULONG CcFastReadNoWait, CcFastReadWait;
 
+typedef struct _CC_HOST_PRCB
+{
+    ULONG CcCopyReadWait;
+    ULONG CcCopyReadNoWait;
+    ULONG CcCopyReadNoWaitMiss;
+} CC_HOST_PRCB;
+
+extern _Thread_local CC_HOST_PRCB CcHostPrcb;
+#define KeGetCurrentPrcb() (&CcHostPrcb)
+
 typedef struct _CC_HOST_EXCEPTION
 {
     jmp_buf Jump;
@@ -140,5 +174,8 @@ VOID CcUnpinData(PVOID Bcb);
 VOID CcSetDirtyPinnedData(PVOID Bcb, PLARGE_INTEGER Lsn);
 BOOLEAN CcCopyRead(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, BOOLEAN Wait, PVOID Buffer,
                    PIO_STATUS_BLOCK IoStatus);
+BOOLEAN CcAsyncCopyRead(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, BOOLEAN Wait, PVOID Buffer,
+                        PIO_STATUS_BLOCK IoStatus, PETHREAD IoIssuerThread, PCC_ASYNC_READ_CONTEXT Context);
 BOOLEAN CcCopyWrite(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, BOOLEAN Wait, PVOID Buffer);
+BOOLEAN CcCanIWrite(PFILE_OBJECT File, ULONG BytesToWrite, BOOLEAN Wait, UCHAR Retrying);
 VOID CcFlushCache(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER Offset, ULONG Length, PIO_STATUS_BLOCK IoStatus);

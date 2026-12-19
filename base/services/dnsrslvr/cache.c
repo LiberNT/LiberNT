@@ -14,6 +14,23 @@
 static RESOLVER_CACHE DnsCache;
 static BOOL DnsCacheInitialized = FALSE;
 
+static
+BOOL
+DnsIntCacheNameEqual(
+    _In_ LPCWSTR CacheName,
+    _In_ LPCWSTR Name)
+{
+    SIZE_T CacheLength = wcslen(CacheName);
+    SIZE_T Length = wcslen(Name);
+
+    if (CacheLength != 0 && CacheName[CacheLength - 1] == L'.')
+        CacheLength--;
+    if (Length != 0 && Name[Length - 1] == L'.')
+        Length--;
+
+    return CacheLength == Length && _wcsnicmp(CacheName, Name, Length) == 0;
+}
+
 #define DnsCacheLock()          do { EnterCriticalSection(&DnsCache.Lock); } while (0)
 #define DnsCacheUnlock()        do { LeaveCriticalSection(&DnsCache.Lock); } while (0)
 
@@ -125,7 +142,7 @@ DnsIntFlushCacheEntry(
         CacheEntry = CONTAINING_RECORD(Entry, RESOLVER_CACHE_ENTRY, CacheLink);
 
         /* Remove it from the list */
-        if ((_wcsicmp(CacheEntry->Name, pszName) == 0) &&
+        if (DnsIntCacheNameEqual(CacheEntry->Name, pszName) &&
             (CacheEntry->bHostsFileEntry == FALSE))
         {
             if ((wType == DNS_TYPE_ANY) ||
@@ -166,7 +183,7 @@ DnsIntCacheFindEntry(
             DnsIntCacheRemoveEntryItem(CacheEntry);
             continue;
         }
-        if (CacheEntry->Type == Type && _wcsicmp(CacheEntry->Name, Name) == 0)
+        if (CacheEntry->Type == Type && DnsIntCacheNameEqual(CacheEntry->Name, Name))
             return CacheEntry;
     }
 
@@ -219,7 +236,7 @@ DnsIntCacheRemoveEntryByName(LPCWSTR Name)
         CacheEntry = CONTAINING_RECORD(NextEntry, RESOLVER_CACHE_ENTRY, CacheLink);
         NextEntry = NextEntry->Flink;
 
-        if (_wcsicmp(CacheEntry->Name, Name) == 0)
+        if (DnsIntCacheNameEqual(CacheEntry->Name, Name))
         {
             DnsIntCacheRemoveEntryItem(CacheEntry);
             Ret = TRUE;

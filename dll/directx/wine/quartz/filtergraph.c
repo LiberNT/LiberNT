@@ -138,6 +138,11 @@ struct filter_graph
     ITF_CACHE_ENTRY ItfCacheEntries[MAX_ITF_CACHE_ENTRIES];
     int nItfCacheEntries;
     BOOL defaultclock;
+
+    BOOL fullscreen;
+    OAHWND fullscreen_owner;
+    LONG fullscreen_style;
+    RECT fullscreen_restore;
     GUID timeformatseek;
     struct filter *time_format_filter;
     double rate;
@@ -1126,7 +1131,7 @@ static HRESULT autoplug(struct filter_graph *graph, IPin *source, IPin *sink,
 
 static void set_render_error(HRESULT *error, HRESULT hr)
 {
-    if (hr != E_FAIL && hr != VFW_E_CANNOT_CONNECT)
+    if (hr != E_FAIL && hr != VFW_E_CANNOT_CONNECT && hr != VFW_E_NO_ACCEPTABLE_TYPES)
         *error = hr;
 }
 
@@ -1280,11 +1285,11 @@ static HRESULT get_autoplug_types(IPin *source, unsigned int *ret_count, GUID **
     for (;;)
     {
         ULONG count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         AM_MEDIA_TYPE **new_mts;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((SIZE_T)mt_capacity > ~(SIZE_T)0 / sizeof(*mts) ||
             !(new_mts = realloc(mts, mt_capacity * sizeof(*mts))))
 #else
@@ -1294,7 +1299,7 @@ static HRESULT get_autoplug_types(IPin *source, unsigned int *ret_count, GUID **
             hr = E_OUTOFMEMORY;
             goto out;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         mts = new_mts;
 #endif
 
@@ -1308,7 +1313,7 @@ static HRESULT get_autoplug_types(IPin *source, unsigned int *ret_count, GUID **
         if (hr == S_FALSE)
             break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (mt_capacity > UINT_MAX / 2)
         {
             hr = E_OUTOFMEMORY;
@@ -1318,7 +1323,7 @@ static HRESULT get_autoplug_types(IPin *source, unsigned int *ret_count, GUID **
         mt_capacity *= 2;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((SIZE_T)mt_count > ~(SIZE_T)0 / (2 * sizeof(*types)) ||
         !(types = malloc(mt_count * (2 * sizeof(*types)))))
 #else
@@ -1333,7 +1338,7 @@ static HRESULT get_autoplug_types(IPin *source, unsigned int *ret_count, GUID **
     {
         types[i * 2] = mts[i]->majortype;
         types[i * 2 + 1] = mts[i]->subtype;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         DeleteMediaType(mts[i]);
 #endif
     }
@@ -1343,7 +1348,7 @@ static HRESULT get_autoplug_types(IPin *source, unsigned int *ret_count, GUID **
 
     hr = S_OK;
 out:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     for (i = 0; i < mt_count; ++i)
         DeleteMediaType(mts[i]);
 #endif
@@ -1921,16 +1926,19 @@ static HRESULT graph_start(struct filter_graph *graph, REFERENCE_TIME stream_sta
 
     if (!stream_start && graph->refClock)
     {
-        IReferenceClock_GetTime(graph->refClock, &graph->stream_start);
-        stream_start = graph->stream_start - graph->stream_elapsed;
-        /* Delay presentation time by 200 ms, to give filters time to
-         * initialize. */
-        stream_start += 200 * 10000;
+        IReferenceClock_GetTime(graph->refClock, &stream_start);
+        /* The stream starts 10 ms after the clock time of Run. */
+        stream_start += 10 * 10000 - graph->stream_elapsed;
+        graph->stream_start = stream_start;
     }
     else if (!graph->refClock)
     {
         if (!stream_start)
             stream_start = 100 * 10000 - graph->stream_elapsed;
+        graph->stream_start = stream_start;
+    }
+    else
+    {
         graph->stream_start = stream_start;
     }
 
@@ -2568,8 +2576,7 @@ static HRESULT WINAPI MediaSeeking_GetStopPosition(IMediaSeeking *iface, LONGLON
 static HRESULT WINAPI MediaSeeking_GetCurrentPosition(IMediaSeeking *iface, LONGLONG *current)
 {
     struct filter_graph *graph = impl_from_IMediaSeeking(iface);
-    LONGLONG ret = graph->current_pos;
-    LONGLONG filter_current, offset;
+    LONGLONG filter_current, offset, ret;
     struct filter *filter;
 
     TRACE("graph %p, current %p.\n", graph, current);
@@ -2579,13 +2586,15 @@ static HRESULT WINAPI MediaSeeking_GetCurrentPosition(IMediaSeeking *iface, LONG
 
     EnterCriticalSection(&graph->cs);
 
+    ret = graph->current_pos;
+
     if (graph->state == State_Running && !graph->needs_async_run && graph->refClock)
     {
         REFERENCE_TIME time;
         IReferenceClock_GetTime(graph->refClock, &time);
         if (time)
         {
-            ret += time - graph->stream_start;
+            ret += max(time - graph->stream_start, 0) - graph->stream_elapsed;
             if (ret > graph->stream_stop)
                 ret = graph->stream_stop;
         }
@@ -4791,13 +4800,52 @@ static HRESULT WINAPI VideoWindow_get_FullScreenMode(IVideoWindow *iface, LONG *
         hr = IVideoWindow_get_FullScreenMode(pVideoWindow, FullScreenMode);
     if (hr == E_NOTIMPL)
     {
-        *FullScreenMode = OAFALSE;
+        *FullScreenMode = This->fullscreen ? OATRUE : OAFALSE;
         hr = S_OK;
     }
 
     LeaveCriticalSection(&This->cs);
 
     return hr;
+}
+
+/* FIXME: stretches the renderer window over the screen instead of switching to a full-screen renderer */
+static HRESULT set_window_fullscreen(struct filter_graph *graph, IVideoWindow *window, BOOL fullscreen)
+{
+    RECT *rect = &graph->fullscreen_restore;
+    HRESULT hr;
+
+    if (fullscreen == graph->fullscreen)
+        return S_FALSE;
+
+    if (fullscreen)
+    {
+        LONG left, top, width, height;
+
+        if (FAILED(hr = IVideoWindow_get_Owner(window, &graph->fullscreen_owner)))
+            return hr;
+        if (FAILED(hr = IVideoWindow_get_WindowStyle(window, &graph->fullscreen_style)))
+            return hr;
+        if (FAILED(hr = IVideoWindow_GetWindowPosition(window, &left, &top, &width, &height)))
+            return hr;
+        SetRect(rect, left, top, left + width, top + height);
+
+        IVideoWindow_put_Owner(window, 0);
+        IVideoWindow_put_WindowStyle(window, WS_POPUP | WS_CLIPSIBLINGS);
+        IVideoWindow_SetWindowPosition(window, 0, 0,
+                GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        IVideoWindow_put_Visible(window, OATRUE);
+        IVideoWindow_SetWindowForeground(window, OATRUE);
+    }
+    else
+    {
+        IVideoWindow_put_WindowStyle(window, graph->fullscreen_style);
+        IVideoWindow_put_Owner(window, graph->fullscreen_owner);
+        IVideoWindow_SetWindowPosition(window, rect->left, rect->top,
+                rect->right - rect->left, rect->bottom - rect->top);
+    }
+    graph->fullscreen = fullscreen;
+    return S_OK;
 }
 
 static HRESULT WINAPI VideoWindow_put_FullScreenMode(IVideoWindow *iface, LONG FullScreenMode)
@@ -4814,8 +4862,8 @@ static HRESULT WINAPI VideoWindow_put_FullScreenMode(IVideoWindow *iface, LONG F
 
     if (hr == S_OK)
         hr = IVideoWindow_put_FullScreenMode(pVideoWindow, FullScreenMode);
-    if (hr == E_NOTIMPL && FullScreenMode == OAFALSE)
-        hr = S_FALSE;
+    if (hr == E_NOTIMPL)
+        hr = set_window_fullscreen(This, pVideoWindow, FullScreenMode != OAFALSE);
 
     LeaveCriticalSection(&This->cs);
 
@@ -5398,10 +5446,13 @@ static void graph_update_positions(struct filter_graph *graph)
 {
     if (graph->state == State_Running && !graph->needs_async_run && graph->refClock)
     {
-        REFERENCE_TIME time;
+        REFERENCE_TIME time, elapsed;
         IReferenceClock_GetTime(graph->refClock, &time);
-        graph->stream_elapsed += time - graph->stream_start;
-        graph->current_pos += graph->stream_elapsed;
+        elapsed = max(time - graph->stream_start, 0);
+        graph->current_pos += elapsed - graph->stream_elapsed;
+        graph->stream_elapsed = elapsed;
+        if (graph->current_pos > graph->stream_stop)
+            graph->current_pos = graph->stream_stop;
     }
 }
 

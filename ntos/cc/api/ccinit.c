@@ -66,6 +66,21 @@ static KSPIN_LOCK CcNtDeferredLock;
 static LIST_ENTRY CcNtLazyWaiters;
 static KSPIN_LOCK CcNtLazyWaitLock;
 static BOOLEAN CcNtReady;
+static volatile LONG CcNtLazyScans;
+
+static
+VOID
+CcNtFlushLog(
+    _In_opt_ PVOID Context,
+    _In_ ULONG64 Lsn)
+{
+    PCC_NT_MAP NtMap = Context;
+    LARGE_INTEGER Value;
+
+    ASSERT(NtMap != NULL && NtMap->FlushToLsn != NULL);
+    Value.QuadPart = (LONGLONG)Lsn;
+    NtMap->FlushToLsn(NtMap->LogHandle, Value);
+}
 
 NTSTATUS
 CcNtFlushMap(
@@ -75,31 +90,11 @@ CcNtFlushMap(
     _In_ ULONG MaximumPages,
     _Out_opt_ PULONG PagesFlushed)
 {
-    ULONG64 End = (Length == (ULONG64)-1 || Offset + Length < Offset) ? (ULONG64)-1 : Offset + Length;
-    ULONG64 Generation = CcBcbBeginFlush(&NtMap->Map);
+    BOOLEAN Logged = (NtMap->FlushToLsn != NULL && NtMap->LogHandle != NULL);
     ULONG Flushed = 0;
     NTSTATUS Status;
 
-    if (NtMap->FlushToLsn != NULL && NtMap->LogHandle != NULL)
-    {
-        ULONG64 Oldest, Newest;
-        ULONG DirtyBcbs;
-
-        if (CcBcbDirtyLsns(&NtMap->Map, &Oldest, &Newest, &DirtyBcbs) && Newest != 0)
-        {
-            LARGE_INTEGER Lsn;
-
-            Lsn.QuadPart = (LONGLONG)Newest;
-            NtMap->FlushToLsn(NtMap->LogHandle, Lsn);
-        }
-    }
-
-    Status = CcDirtyFlush(&NtMap->Map, Offset, Length, MaximumPages, &Flushed);
-
-    if (NT_SUCCESS(Status) && MaximumPages == ~0u)
-        CcBcbCompleteFlush(&NtMap->Map, Offset, End, Generation);
-    else if (Flushed != 0)
-        CcBcbRetireWritten(&NtMap->Map, Generation);
+    Status = CcMapFlush(&NtMap->Map, Offset, Length, MaximumPages, Logged ? CcNtFlushLog : NULL, NtMap, &Flushed);
 
     if (Flushed != 0)
     {
@@ -210,6 +205,9 @@ CcNtReferenceDirtyMap(
     PCC_NT_MAP_BUCKET Bucket = CcNtMapBucket(Candidate->Pointers);
     BOOLEAN Live;
 
+    if (CC_ATOMIC_READ32(&Map->FlushWaiters) != 0)
+        return FALSE;
+
     KeAcquireSpinLockAtDpcLevel(&Bucket->Lock);
     Live = !IsListEmpty(&Candidate->Link);
     if (Live)
@@ -249,16 +247,24 @@ CcRosFlushDirtyPages(
 {
     ULONG Total = 0;
     ULONG Visited = 0;
-
-    UNREFERENCED_PARAMETER(Wait);
+    ULONG Scan = (ULONG)InterlockedIncrement(&CcNtLazyScans);
+    NTSTATUS FirstError = STATUS_SUCCESS;
 
     while (Total < Target && Visited++ < 256)
     {
         PCC_NT_MAP NtMap = CcNtNextDirtyMap();
         ULONG Flushed = 0;
+        PULONG ScanMarker;
 
         if (NtMap == NULL)
             break;
+
+        ScanMarker = CalledFromLazy ? &NtMap->LazyScan : &NtMap->ShutdownScan;
+        if (ReadULongNoFence(ScanMarker) == Scan)
+        {
+            CcNtDereferenceMap(NtMap);
+            break;
+        }
 
         KeEnterCriticalRegion();
         KeWaitForSingleObject(&NtMap->LazyWriteGate, Executive, KernelMode, FALSE, NULL);
@@ -266,7 +272,9 @@ CcRosFlushDirtyPages(
             (NtMap->Callbacks.AcquireForLazyWrite == NULL ||
              NtMap->Callbacks.AcquireForLazyWrite(NtMap->LazyWriteContext, Wait)))
         {
-            CcNtFlushMap(NtMap, 0, (ULONG64)-1, Target - Total, &Flushed);
+            NTSTATUS Status = CcNtFlushMap(NtMap, 0, (ULONG64)-1, Target - Total, &Flushed);
+            if (!NT_SUCCESS(Status) && NT_SUCCESS(FirstError))
+                FirstError = Status;
 
             if (NtMap->Callbacks.ReleaseFromLazyWrite != NULL)
                 NtMap->Callbacks.ReleaseFromLazyWrite(NtMap->LazyWriteContext);
@@ -281,13 +289,15 @@ CcRosFlushDirtyPages(
         }
 
         Total += Flushed;
+        if (Flushed == 0)
+            WriteULongNoFence(ScanMarker, Scan);
         CcNtDereferenceMap(NtMap);
     }
 
     if (Count != NULL)
         *Count = Total;
 
-    return STATUS_SUCCESS;
+    return FirstError;
 }
 
 static
@@ -417,8 +427,9 @@ CcShutdownSystem(VOID)
     for (Round = 0; Round < 64; Round++)
     {
         ULONG Flushed = 0;
-
-        CcRosFlushDirtyPages(~0u, &Flushed, TRUE, FALSE);
+        NTSTATUS Status = CcRosFlushDirtyPages(~0u, &Flushed, TRUE, FALSE);
+        if (!NT_SUCCESS(Status))
+            DbgPrint("CC: shutdown writeback returned 0x%08lx after flushing %lu pages\n", Status, Flushed);
         if (Flushed == 0)
             break;
     }

@@ -94,7 +94,7 @@
 @ stdcall EventAccessControl(ptr long ptr long long)
 @ stdcall EventAccessQuery(ptr ptr ptr)
 @ stdcall EventAccessRemove(ptr)
-@ stub FreeTransientObjectSecurityDescriptor
+@ stdcall FreeTransientObjectSecurityDescriptor(ptr)
 @ stub GetDefaultIdentityProvider
 @ stub GetIdentityProviderInfoByGUID
 @ stub GetIdentityProviderInfoByName
@@ -137,16 +137,16 @@
 @ stub LsaICLookupNamesWithCreds
 @ stub LsaICLookupSids
 @ stub LsaICLookupSidsWithCreds
-@ stub LsaLookupClose
-@ stub LsaLookupFreeMemory
-@ stub LsaLookupGetDomainInfo
+@ cdecl LsaLookupClose(ptr)
+@ cdecl LsaLookupFreeMemory(ptr)
+@ cdecl LsaLookupGetDomainInfo(ptr long ptr)
 @ stub LsaLookupManageSidNameMapping
 @ stdcall LsaLookupNames2(ptr long long ptr ptr ptr) advapi32.LsaLookupNames2
-@ stub LsaLookupOpenLocalPolicy
+@ cdecl LsaLookupOpenLocalPolicy(ptr long ptr)
 @ stdcall LsaLookupSids(ptr long ptr ptr ptr) advapi32.LsaLookupSids
 @ stdcall LsaLookupSids2(ptr long long ptr ptr ptr) advapi32.LsaLookupSids2
-@ stub LsaLookupTranslateNames
-@ stub LsaLookupTranslateSids
+@ cdecl LsaLookupTranslateNames(ptr long long ptr ptr ptr)
+@ cdecl LsaLookupTranslateSids(ptr long ptr ptr ptr)
 #@ stub LsaLookupUserAccountType
 @ stdcall LsaOpenPolicy(long ptr long long) advapi32.LsaOpenPolicy
 @ stdcall LsaOpenSecret(ptr ptr long ptr) advapi32.LsaOpenSecret
@@ -178,7 +178,7 @@
 @ stdcall QueryServiceStatus(long ptr) advapi32.QueryServiceStatus
 @ stdcall QueryServiceStatusEx(long long ptr long ptr) advapi32.QueryServiceStatusEx
 @ stdcall QueryTraceProcessingHandle(int64 long ptr long ptr long ptr) advapi32.QueryTraceProcessingHandle
-@ stub QueryTransientObjectSecurityDescriptor
+@ stdcall QueryTransientObjectSecurityDescriptor(long wstr ptr)
 @ stub QueryUserServiceName
 @ stub QueryUserServiceNameForContext
 @ stdcall RegisterServiceCtrlHandlerA(str ptr) advapi32.RegisterServiceCtrlHandlerA

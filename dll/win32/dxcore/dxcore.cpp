@@ -12,9 +12,12 @@
 #include <d3dkmthk.h>
 #include <stdint.h>
 #include <string.h>
+#include <assert.h>
 #include <dxgi.h>
 #include <initguid.h>
 #include <dxcore.h>
+
+extern "C" NTSYSAPI NTSTATUS NTAPI RtlGUIDFromString(PCUNICODE_STRING, GUID *);
 
 #define DXCORE_MAX_ADAPTERS 16
 
@@ -32,7 +35,30 @@ struct AdapterData
     D3DKMDT_PREEMPTION_CAPS Preemption;
     D3DKMT_SEGMENTSIZEINFO Segments;
     UINT PhysicalCount;
+    UINT Attributes;
 };
+
+/* Runtimes first, then the hardware types; an adapter reports the first hardware type it declares */
+static const GUID *const known_attributes[] =
+{
+    &DXCORE_ADAPTER_ATTRIBUTE_D3D11_GRAPHICS,
+    &DXCORE_ADAPTER_ATTRIBUTE_D3D12_GRAPHICS,
+    &DXCORE_ADAPTER_ATTRIBUTE_D3D12_CORE_COMPUTE,
+    &DXCORE_ADAPTER_ATTRIBUTE_D3D12_GENERIC_ML,
+    &DXCORE_ADAPTER_ATTRIBUTE_D3D12_GENERIC_MEDIA,
+    &DXCORE_HARDWARE_TYPE_ATTRIBUTE_GPU,
+    &DXCORE_HARDWARE_TYPE_ATTRIBUTE_COMPUTE_ACCELERATOR,
+    &DXCORE_HARDWARE_TYPE_ATTRIBUTE_NPU,
+    &DXCORE_HARDWARE_TYPE_ATTRIBUTE_MEDIA_ACCELERATOR,
+};
+
+#define ATTRIBUTE_D3D11 (1u << 0)
+#define ATTRIBUTE_D3D12 (1u << 1)
+#define ATTRIBUTE_COMPUTE (1u << 2)
+#define ATTRIBUTE_HARDWARE_SHIFT 5
+#define ATTRIBUTE_RUNTIMES ((1u << ATTRIBUTE_HARDWARE_SHIFT) - 1)
+#define ATTRIBUTE_GPU (1u << ATTRIBUTE_HARDWARE_SHIFT)
+#define ATTRIBUTE_ACCELERATOR (1u << (ATTRIBUTE_HARDWARE_SHIFT + 1))
 
 static NTSTATUS query_adapter(D3DKMT_HANDLE adapter, KMTQUERYADAPTERINFOTYPE type, void *data, UINT size)
 {
@@ -98,6 +124,89 @@ static BOOL query_driver_version(D3DKMT_HANDLE adapter, LARGE_INTEGER *version)
     return FALSE;
 }
 
+/* FALSE when the driver declares no list; *attributes holds the entries DXCore knows */
+static BOOL read_attribute_list(D3DKMT_HANDLE adapter, const WCHAR *name, UINT *attributes)
+{
+    UINT size = 1024 * sizeof(WCHAR);
+    D3DDDI_QUERYREGISTRY_INFO *info;
+    const WCHAR *entry, *end;
+    BOOL found = FALSE;
+    UNICODE_STRING text;
+    GUID guid;
+    UINT i;
+
+    *attributes = 0;
+    for (;;)
+    {
+        UINT total = FIELD_OFFSET(D3DDDI_QUERYREGISTRY_INFO, OutputString) + size;
+
+        if (total < sizeof(*info)) total = sizeof(*info);
+        if (!(info = (D3DDDI_QUERYREGISTRY_INFO *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, total + 2 * sizeof(WCHAR))))
+            return FALSE;
+        info->QueryType = D3DDDI_QUERYREGISTRY_ADAPTERKEY;
+        info->ValueType = REG_MULTI_SZ;
+        lstrcpynW(info->ValueName, name, ARRAYSIZE(info->ValueName));
+        if (!NT_SUCCESS(query_adapter(adapter, KMTQAITYPE_QUERYREGISTRY, info, total)))
+            info->Status = D3DDDI_QUERYREGISTRY_STATUS_FAIL;
+        if (info->Status != D3DDDI_QUERYREGISTRY_STATUS_BUFFER_OVERFLOW || info->OutputValueSize <= size ||
+            info->OutputValueSize > 0x10000)
+            break;
+        size = info->OutputValueSize;
+        HeapFree(GetProcessHeap(), 0, info);
+    }
+
+    if (info->Status == D3DDDI_QUERYREGISTRY_STATUS_SUCCESS && info->OutputValueSize <= size)
+    {
+        /* Two terminators follow the buffer, so a value without its own still ends */
+        end = info->OutputString + info->OutputValueSize / sizeof(WCHAR);
+        for (entry = info->OutputString; entry < end && *entry; entry += lstrlenW(entry) + 1)
+        {
+            found = TRUE;
+            RtlInitUnicodeString(&text, entry);
+            if (!NT_SUCCESS(RtlGUIDFromString(&text, &guid))) continue;
+            for (i = 0; i < ARRAYSIZE(known_attributes); i++)
+                if (IsEqualGUID(guid, *known_attributes[i])) *attributes |= 1u << i;
+        }
+    }
+    HeapFree(GetProcessHeap(), 0, info);
+    return found;
+}
+
+static BOOL has_user_mode_driver(D3DKMT_HANDLE adapter, KMTUMDVERSION version)
+{
+    D3DKMT_UMDFILENAMEINFO name = {};
+
+    name.Version = version;
+    return NT_SUCCESS(query_adapter(adapter, KMTQAITYPE_UMDRIVERNAME, &name, sizeof(name)));
+}
+
+static UINT read_attributes(D3DKMT_HANDLE adapter, const D3DKMT_ADAPTERTYPE *type)
+{
+    UINT attributes, hardware;
+
+    if (!read_attribute_list(adapter, L"DXCoreAttributes", &attributes) &&
+        !read_attribute_list(adapter, L"DXAttributes", &attributes) && type->RenderSupported && !type->ComputeOnly)
+    {
+        if (has_user_mode_driver(adapter, KMTUMDVERSION_DX12))
+            attributes = ATTRIBUTE_D3D11 | ATTRIBUTE_D3D12 | ATTRIBUTE_COMPUTE;
+        else if (has_user_mode_driver(adapter, KMTUMDVERSION_DX11) || has_user_mode_driver(adapter, KMTUMDVERSION_DX10) ||
+                 has_user_mode_driver(adapter, KMTUMDVERSION_DX9))
+            attributes = ATTRIBUTE_D3D11;
+    }
+
+    hardware = attributes & ~ATTRIBUTE_RUNTIMES;
+    attributes &= ATTRIBUTE_RUNTIMES;
+    if (hardware)
+        attributes |= hardware & (0u - hardware);
+    else if (attributes & (ATTRIBUTE_D3D11 | ATTRIBUTE_D3D12))
+        attributes |= ATTRIBUTE_GPU;
+    else if (attributes & ATTRIBUTE_COMPUTE)
+        attributes |= ATTRIBUTE_ACCELERATOR;
+    hardware = attributes & ~ATTRIBUTE_RUNTIMES;
+    assert(!(hardware & (hardware - 1)));
+    return attributes;
+}
+
 static BOOL read_adapter(D3DKMT_HANDLE adapter, const LUID *luid, AdapterData *data)
 {
     D3DKMT_QUERY_DEVICE_IDS ids = {};
@@ -148,12 +257,8 @@ static BOOL read_adapter(D3DKMT_HANDLE adapter, const LUID *luid, AdapterData *d
     if (!NT_SUCCESS(query_adapter(adapter, KMTQAITYPE_PHYSICALADAPTERCOUNT, &data->PhysicalCount,
                                   sizeof(data->PhysicalCount))) || !data->PhysicalCount)
         data->PhysicalCount = 1;
+    data->Attributes = read_attributes(adapter, &data->Type);
     return TRUE;
-}
-
-static BOOL adapter_renders(const AdapterData *data)
-{
-    return data->Type.RenderSupported;
 }
 
 static BOOL adapter_visible(const AdapterData *data)
@@ -163,18 +268,10 @@ static BOOL adapter_visible(const AdapterData *data)
 
 static BOOL adapter_has_attribute(const AdapterData *data, REFGUID attribute)
 {
-    BOOL compute_only = data->Type.ComputeOnly;
+    UINT i;
 
-    if (IsEqualGUID(attribute, DXCORE_ADAPTER_ATTRIBUTE_D3D11_GRAPHICS) ||
-        IsEqualGUID(attribute, DXCORE_ADAPTER_ATTRIBUTE_D3D12_GRAPHICS))
-        return adapter_renders(data) && !compute_only;
-    if (IsEqualGUID(attribute, DXCORE_ADAPTER_ATTRIBUTE_D3D12_CORE_COMPUTE) ||
-        IsEqualGUID(attribute, DXCORE_ADAPTER_ATTRIBUTE_D3D12_GENERIC_ML))
-        return adapter_renders(data);
-    if (IsEqualGUID(attribute, DXCORE_HARDWARE_TYPE_ATTRIBUTE_GPU))
-        return adapter_renders(data) && !compute_only;
-    if (IsEqualGUID(attribute, DXCORE_HARDWARE_TYPE_ATTRIBUTE_COMPUTE_ACCELERATOR))
-        return compute_only;
+    for (i = 0; i < ARRAYSIZE(known_attributes); i++)
+        if (IsEqualGUID(attribute, *known_attributes[i])) return !!(data->Attributes & (1u << i));
     return FALSE;
 }
 
@@ -242,11 +339,13 @@ public:
     HRESULT STDMETHODCALLTYPE QueryState(DXCoreAdapterState state, size_t inputStateDetailsSize,
                                          const void *inputStateDetails, size_t outputBufferSize,
                                          void *outputBuffer) override;
-    bool STDMETHODCALLTYPE IsSetStateSupported(DXCoreAdapterState) override { return false; }
-    HRESULT STDMETHODCALLTYPE SetState(DXCoreAdapterState, size_t, const void *, size_t, const void *) override
+    bool STDMETHODCALLTYPE IsSetStateSupported(DXCoreAdapterState state) override
     {
-        return DXGI_ERROR_UNSUPPORTED;
+        return state == DXCoreAdapterState::AdapterMemoryBudget;
     }
+    HRESULT STDMETHODCALLTYPE SetState(DXCoreAdapterState state, size_t inputStateDetailsSize,
+                                       const void *inputStateDetails, size_t inputDataSize,
+                                       const void *inputData) override;
     HRESULT STDMETHODCALLTYPE GetFactory(REFIID riid, void **ppvFactory) override;
     HRESULT STDMETHODCALLTYPE GetPropertyWithInput(DXCoreAdapterProperty property, size_t inputPropertyDetailsSize,
                                                    const void *inputPropertyDetails, size_t outputBufferSize,
@@ -304,6 +403,9 @@ struct Notification
     DXCoreNotificationType Type;
     PFN_DXCORE_NOTIFICATION_CALLBACK Callback;
     void *Context;
+    LONG Pending;
+    BOOL Removed;
+    DWORD RunningThread;
 };
 
 class Factory final : public IDXCoreAdapterFactory1
@@ -312,7 +414,11 @@ public:
     static void *operator new(size_t size) noexcept { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size); }
     static void operator delete(void *ptr) noexcept { HeapFree(GetProcessHeap(), 0, ptr); }
 
-    Factory() : m_ref(1) { InitializeSRWLock(&m_lock); }
+    Factory() : m_ref(1)
+    {
+        InitializeSRWLock(&m_lock);
+        InitializeConditionVariable(&m_idle);
+    }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID riid, void **out) override;
     ULONG STDMETHODCALLTYPE AddRef() override { return InterlockedIncrement(&m_ref); }
@@ -335,6 +441,8 @@ public:
                                                           DXCoreHardwareTypeFilterFlags hardwareTypeFilter,
                                                           REFIID riid, void **ppvAdapterList) override;
 
+    void QueueDelivery(UINT index, uint32_t cookie);
+    void Deliver(UINT index, uint32_t cookie);
     Adapter *FindOrCreate(const LUID &luid, const AdapterData *data);
     ULONG ReleaseAdapter(Adapter *adapter, LONG *ref);
     UINT Snapshot(LUID *luids, UINT count);
@@ -344,6 +452,7 @@ private:
 
     LONG m_ref;
     SRWLOCK m_lock;
+    CONDITION_VARIABLE m_idle;
     Adapter *m_adapters[DXCORE_MAX_ADAPTERS];
     Notification m_notifications[32];
     uint32_t m_next_cookie;
@@ -526,6 +635,7 @@ HRESULT STDMETHODCALLTYPE Adapter::QueryState(DXCoreAdapterState state, size_t i
                                               void *outputBuffer)
 {
     if (!outputBuffer) return E_POINTER;
+    memset(outputBuffer, 0, outputBufferSize);
     if (state == DXCoreAdapterState::IsDriverUpdateInProgress)
     {
         if (outputBufferSize < sizeof(bool)) return E_INVALIDARG;
@@ -563,6 +673,36 @@ HRESULT STDMETHODCALLTYPE Adapter::QueryState(DXCoreAdapterState state, size_t i
         return S_OK;
     }
     return DXGI_ERROR_INVALID_CALL;
+}
+
+HRESULT STDMETHODCALLTYPE Adapter::SetState(DXCoreAdapterState state, size_t inputStateDetailsSize,
+                                            const void *inputStateDetails, size_t inputDataSize,
+                                            const void *inputData)
+{
+    const DXCoreAdapterMemoryBudgetNodeSegmentGroup *input =
+        (const DXCoreAdapterMemoryBudgetNodeSegmentGroup *)inputStateDetails;
+    D3DKMT_OPENADAPTERFROMLUID open = {};
+    D3DKMT_CHANGEVIDEOMEMORYRESERVATION change = {};
+    NTSTATUS status;
+
+    if (state != DXCoreAdapterState::AdapterMemoryBudget) return DXGI_ERROR_INVALID_CALL;
+    if (!input) return E_POINTER;
+    if (inputStateDetailsSize < sizeof(*input)) return E_INVALIDARG;
+    if (!inputData) return E_POINTER;
+    if (inputDataSize < sizeof(uint64_t)) return E_INVALIDARG;
+    if (input->segmentGroup != DXCoreSegmentGroup::Local && input->segmentGroup != DXCoreSegmentGroup::NonLocal)
+        return E_INVALIDARG;
+    open.AdapterLuid = m_data.Luid;
+    if (!NT_SUCCESS(D3DKMTOpenAdapterFromLuid(&open)))
+        return DXGI_ERROR_DEVICE_REMOVED;
+    change.hAdapter = open.hAdapter;
+    change.MemorySegmentGroup = (input->segmentGroup == DXCoreSegmentGroup::Local)
+                                ? D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL : D3DKMT_MEMORY_SEGMENT_GROUP_NON_LOCAL;
+    change.Reservation = *(const uint64_t *)inputData;
+    change.PhysicalAdapterIndex = input->nodeIndex;
+    status = D3DKMTChangeVideoMemoryReservation(&change);
+    close_adapter(open.hAdapter);
+    return NT_SUCCESS(status) ? S_OK : HRESULT_FROM_NT(status);
 }
 
 HRESULT STDMETHODCALLTYPE Adapter::GetFactory(REFIID riid, void **ppvFactory)
@@ -653,11 +793,7 @@ HRESULT STDMETHODCALLTYPE AdapterList::Sort(uint32_t numPreferences, const DXCor
 {
     UINT i, j, k;
 
-    if (numPreferences && !preferences) return E_INVALIDARG;
-    for (k = 0; k < numPreferences; k++)
-    {
-        if (!IsAdapterPreferenceSupported(preferences[k])) return E_INVALIDARG;
-    }
+    if (!numPreferences || !preferences) return E_INVALIDARG;
     for (i = 1; i < m_count; i++)
     {
         Adapter *adapter = m_adapters[i];
@@ -866,47 +1002,140 @@ HRESULT STDMETHODCALLTYPE Factory::RegisterEventNotification(IUnknown *dxCoreObj
                                                              PFN_DXCORE_NOTIFICATION_CALLBACK callbackFunction,
                                                              void *callbackContext, uint32_t *eventCookie)
 {
+    IDXCoreAdapterList *list = NULL;
+    IDXCoreAdapter *adapter = NULL;
+    bool matches;
     UINT i;
 
-    if (!dxCoreObject || !callbackFunction || !eventCookie) return E_INVALIDARG;
-    if (!IsNotificationTypeSupported(notificationType)) return E_INVALIDARG;
+    if (!eventCookie) return E_POINTER;
+    *eventCookie = 0;
+    if (!callbackFunction) return E_POINTER;
+    if (!dxCoreObject) return E_INVALIDARG;
+    if (!IsNotificationTypeSupported(notificationType)) return DXGI_ERROR_INVALID_CALL;
+    if (SUCCEEDED(dxCoreObject->QueryInterface(IID_IDXCoreAdapterList, (void **)&list)))
+        list->Release();
+    else if (SUCCEEDED(dxCoreObject->QueryInterface(IID_IDXCoreAdapter, (void **)&adapter)))
+        adapter->Release();
+    else
+        return E_INVALIDARG;
+    matches = notificationType == DXCoreNotificationType::AdapterListStale ? list != NULL : adapter != NULL;
 
+    /* TODO: deliver adapter list, adapter removal, budget and teardown events as they happen */
     AcquireSRWLockExclusive(&m_lock);
-    for (i = 0; i < ARRAYSIZE(m_notifications); i++)
+    if (!++m_next_cookie) ++m_next_cookie;
+    for (i = 0; matches && i < ARRAYSIZE(m_notifications); i++)
     {
         if (!m_notifications[i].Cookie)
         {
-            if (!++m_next_cookie) ++m_next_cookie;
             m_notifications[i].Cookie = m_next_cookie;
             m_notifications[i].Object = dxCoreObject;
             m_notifications[i].Type = notificationType;
             m_notifications[i].Callback = callbackFunction;
             m_notifications[i].Context = callbackContext;
             *eventCookie = m_next_cookie;
+            if (notificationType == DXCoreNotificationType::AdapterBudgetChange
+                    || notificationType == DXCoreNotificationType::AdapterHardwareContentProtectionTeardown)
+                QueueDelivery(i, m_next_cookie);
             break;
         }
     }
     ReleaseSRWLockExclusive(&m_lock);
+    if (!matches) return E_INVALIDARG;
     return i < ARRAYSIZE(m_notifications) ? S_OK : E_OUTOFMEMORY;
+}
+
+struct NotificationDelivery
+{
+    Factory *Owner;
+    UINT Index;
+    uint32_t Cookie;
+};
+
+static VOID CALLBACK deliver_notification(PTP_CALLBACK_INSTANCE instance, void *parameter)
+{
+    NotificationDelivery *delivery = (NotificationDelivery *)parameter;
+
+    delivery->Owner->Deliver(delivery->Index, delivery->Cookie);
+    delivery->Owner->Release();
+    HeapFree(GetProcessHeap(), 0, delivery);
+}
+
+void Factory::QueueDelivery(UINT index, uint32_t cookie)
+{
+    NotificationDelivery *delivery;
+
+    delivery = (NotificationDelivery *)HeapAlloc(GetProcessHeap(), 0, sizeof(*delivery));
+    if (!delivery) return;
+    delivery->Owner = this;
+    delivery->Index = index;
+    delivery->Cookie = cookie;
+    AddRef();
+    m_notifications[index].Pending++;
+    if (!TrySubmitThreadpoolCallback(deliver_notification, delivery, NULL))
+    {
+        LONG ref;
+
+        m_notifications[index].Pending--;
+        ref = InterlockedDecrement(&m_ref);
+        assert(ref > 0);
+        (void)ref;
+        HeapFree(GetProcessHeap(), 0, delivery);
+    }
+}
+
+void Factory::Deliver(UINT index, uint32_t cookie)
+{
+    Notification *entry = &m_notifications[index];
+    Notification call = {};
+
+    AcquireSRWLockExclusive(&m_lock);
+    assert(entry->Cookie == cookie);
+    assert(entry->Pending > 0);
+    if (!entry->Removed)
+    {
+        call = *entry;
+        entry->RunningThread = GetCurrentThreadId();
+        ReleaseSRWLockExclusive(&m_lock);
+        call.Callback(call.Type, call.Object, call.Context);
+        AcquireSRWLockExclusive(&m_lock);
+        assert(entry->Cookie == cookie);
+        entry->RunningThread = 0;
+    }
+    if (!--entry->Pending && entry->Removed)
+        memset(entry, 0, sizeof(*entry));
+    WakeAllConditionVariable(&m_idle);
+    ReleaseSRWLockExclusive(&m_lock);
 }
 
 HRESULT STDMETHODCALLTYPE Factory::UnregisterEventNotification(uint32_t eventCookie)
 {
-    HRESULT hr = E_INVALIDARG;
+    Notification *entry = NULL;
     UINT i;
 
     AcquireSRWLockExclusive(&m_lock);
     for (i = 0; eventCookie && i < ARRAYSIZE(m_notifications); i++)
     {
-        if (m_notifications[i].Cookie == eventCookie)
+        if (m_notifications[i].Cookie == eventCookie && !m_notifications[i].Removed)
         {
-            memset(&m_notifications[i], 0, sizeof(m_notifications[i]));
-            hr = S_OK;
+            entry = &m_notifications[i];
             break;
         }
     }
+    if (!entry)
+    {
+        ReleaseSRWLockExclusive(&m_lock);
+        return E_INVALIDARG;
+    }
+    entry->Removed = TRUE;
+    if (entry->RunningThread != GetCurrentThreadId())
+    {
+        while (entry->Cookie == eventCookie && entry->Pending)
+            SleepConditionVariableSRW(&m_idle, &m_lock, INFINITE, 0);
+        if (entry->Cookie == eventCookie)
+            memset(entry, 0, sizeof(*entry));
+    }
     ReleaseSRWLockExclusive(&m_lock);
-    return hr;
+    return S_OK;
 }
 
 extern "C" HRESULT WINAPI DXCoreCreateAdapterFactory(REFIID riid, void **ppvFactory)
@@ -927,5 +1156,107 @@ extern "C" HRESULT WINAPI DXCoreCreateAdapterFactory(REFIID riid, void **ppvFact
 
     hr = factory->QueryInterface(riid, ppvFactory);
     factory->Release();
+    return hr;
+}
+
+#define DXC_D3DKMT_ENTRY(Name, Type) \
+extern "C" NTSTATUS APIENTRY DxcD3DKMT##Name(Type *Args) \
+{ \
+    return D3DKMT##Name(Args); \
+}
+
+DXC_D3DKMT_ENTRY(CreateAllocation, D3DKMT_CREATEALLOCATION)
+DXC_D3DKMT_ENTRY(OpenResource, D3DKMT_OPENRESOURCE)
+DXC_D3DKMT_ENTRY(CreateSynchronizationObject, D3DKMT_CREATESYNCHRONIZATIONOBJECT)
+DXC_D3DKMT_ENTRY(WaitForSynchronizationObject, const D3DKMT_WAITFORSYNCHRONIZATIONOBJECT)
+DXC_D3DKMT_ENTRY(SignalSynchronizationObject, const D3DKMT_SIGNALSYNCHRONIZATIONOBJECT)
+DXC_D3DKMT_ENTRY(SetVidPnSourceOwner, const D3DKMT_SETVIDPNSOURCEOWNER)
+DXC_D3DKMT_ENTRY(SetDisplayPrivateDriverFormat, const D3DKMT_SETDISPLAYPRIVATEDRIVERFORMAT)
+DXC_D3DKMT_ENTRY(RegisterTrimNotification, D3DKMT_REGISTERTRIMNOTIFICATION)
+DXC_D3DKMT_ENTRY(UnregisterTrimNotification, D3DKMT_UNREGISTERTRIMNOTIFICATION)
+DXC_D3DKMT_ENTRY(SetVidPnSourceOwner1, const D3DKMT_SETVIDPNSOURCEOWNER1)
+
+#undef DXC_D3DKMT_ENTRY
+
+/* FIXME: every resource list tried is refused; whether a list of primary resources can ever be pinned is not known */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTPinDirectFlipResources(const D3DKMT_PINDIRECTFLIPRESOURCES *Args)
+{
+    UNREFERENCED_PARAMETER(Args);
+    return STATUS_INVALID_PARAMETER;
+}
+
+/* FIXME: every resource list tried is refused; whether a pinned list can ever be unpinned is not known */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTUnpinDirectFlipResources(const D3DKMT_UNPINDIRECTFLIPRESOURCES *Args)
+{
+    UNREFERENCED_PARAMETER(Args);
+    return STATUS_INVALID_PARAMETER;
+}
+
+/* TODO: starting a Miracast display device; its argument structure is not public, the call fails as without a sink */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice(void *Args)
+{
+    UNREFERENCED_PARAMETER(Args);
+    return (NTSTATUS)0x80000008;
+}
+
+/* TODO: starting a Miracast display device; its argument structure is not public, the call fails as without a sink */
+extern "C" NTSTATUS APIENTRY DxcD3DKMTNetDispStartMiracastDisplayDevice2(void *Args)
+{
+    UNREFERENCED_PARAMETER(Args);
+    return (NTSTATUS)0x80000008;
+}
+
+/* TODO: the interfaces of the object ordinal 218 creates; only IUnknown is known */
+class Ordinal218Object final : public IUnknown
+{
+    LONG m_refs = 1;
+
+public:
+    static void *operator new(size_t size) noexcept { return HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size); }
+    static void operator delete(void *ptr) noexcept { HeapFree(GetProcessHeap(), 0, ptr); }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (!ppv)
+            return E_POINTER;
+        *ppv = NULL;
+        if (!IsEqualGUID(riid, IID_IUnknown))
+            return E_NOINTERFACE;
+        *ppv = static_cast<IUnknown *>(this);
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override
+    {
+        LONG refs = InterlockedIncrement(&m_refs);
+
+        assert(refs > 1);
+        return (ULONG)refs;
+    }
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        LONG refs = InterlockedDecrement(&m_refs);
+
+        assert(refs >= 0);
+        if (!refs)
+            delete this;
+        return (ULONG)refs;
+    }
+};
+
+extern "C" HRESULT WINAPI DxcCreateOrdinal218Object(REFIID riid, void **ppv)
+{
+    Ordinal218Object *object;
+    HRESULT hr;
+
+    if (!ppv)
+        return E_POINTER;
+    *ppv = NULL;
+    if (!IsEqualGUID(riid, IID_IUnknown))
+        return E_NOINTERFACE;
+    if (!(object = new Ordinal218Object()))
+        return E_OUTOFMEMORY;
+    hr = object->QueryInterface(riid, ppv);
+    object->Release();
     return hr;
 }

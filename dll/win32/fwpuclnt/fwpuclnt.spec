@@ -28,8 +28,8 @@
 @ stdcall FwpmFilterDeleteByKey0(ptr ptr)
 @ stdcall FwpmFilterDestroyEnumHandle0(ptr ptr)
 @ stdcall FwpmFilterEnum0(ptr ptr long ptr ptr)
-@ stub FwpmFilterGetById0
-@ stub FwpmFilterGetByKey0
+@ stdcall FwpmFilterGetById0(ptr int64 ptr)
+@ stdcall FwpmFilterGetByKey0(ptr ptr ptr)
 @ stub FwpmFilterGetSecurityInfoByKey0
 @ stub FwpmFilterSetSecurityInfoByKey0
 @ stub FwpmFilterSubscribeChanges0

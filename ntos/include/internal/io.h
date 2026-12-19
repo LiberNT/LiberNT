@@ -117,6 +117,8 @@ typedef struct _IOP_MINI_COMPLETION_PACKET
 #define IOP_IRP_EXTENSION_TRACK_OFFSET     0x0010
 #define IOP_IRP_EXTENSION_ATTRIBUTION      0x0020
 #define IOP_IRP_EXTENSION_COPY_INFORMATION 0x0040
+#define IOP_PROPAGATE_ACTIVITY_ID  0x0002
+#define IOP_PROPAGATE_TRACK_OFFSET 0x0004
 #define IOP_IRP_PRIORITY_HINT_SHIFT 17
 #define IOP_IRP_PRIORITY_HINT_MASK  0x000E0000
 
@@ -231,9 +233,11 @@ typedef struct _EXTENDED_IO_REMOVE_LOCK
 
 typedef struct _DUMMY_FILE_OBJECT
 {
-    OBJECT_HEADER ObjectHeader;
-    CHAR FileObjectBody[sizeof(FILE_OBJECT)];
+    UCHAR ObjectHeaderSpace[FIELD_OFFSET(OBJECT_HEADER, Body)];
+    FILE_OBJECT FileObjectBody;
 } DUMMY_FILE_OBJECT, *PDUMMY_FILE_OBJECT;
+
+C_ASSERT(FIELD_OFFSET(DUMMY_FILE_OBJECT, FileObjectBody) == FIELD_OFFSET(OBJECT_HEADER, Body));
 
 typedef struct _OPEN_PACKET
 {
@@ -495,6 +499,12 @@ FsRtlpMarkCallerEcps(
     _In_ struct _ECP_LIST *EcpList);
 
 //
+// PnP device API device
+//
+NTSTATUS
+PnpDevApiInitialize(VOID);
+
+//
 // PnP software devices
 //
 VOID
@@ -615,6 +625,18 @@ VOID
 NTAPI
 IopDeleteDriver(
     _In_ PVOID ObjectBody);
+
+NTSTATUS
+NTAPI
+HvInitializeSystem(VOID);
+
+NTSTATUS
+NTAPI
+IopInitializeDmaRemapping(VOID);
+
+BOOLEAN
+NTAPI
+IopIommuRemapsInterrupts(VOID);
 
 NTSTATUS
 NTAPI
@@ -1370,6 +1392,34 @@ PiIrpQueryStopDevice(
 NTSTATUS
 PiIrpStartDevice(
     _In_ PDEVICE_NODE DeviceNode);
+
+CODE_SEG("INIT")
+VOID
+PiInitDeviceCompletionQueue(VOID);
+
+BOOLEAN
+PiDispatchDeviceRequest(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ UCHAR MinorFunction,
+    _In_ BOOLEAN Walk,
+    _Out_ PIO_STATUS_BLOCK IoStatus);
+
+BOOLEAN
+PiHasDispatchedRequests(VOID);
+
+PDEVICE_NODE
+PiWaitForCompletedRequest(
+    _Out_ PUCHAR MinorFunction,
+    _Out_ PIO_STATUS_BLOCK IoStatus,
+    _Out_ PBOOLEAN Walk);
+
+/* AsynchronousOptions under CurrentControlSet\Control\Pnp: which Plug and Play requests are sent without waiting */
+#define PNP_ASYNC_OPTIONS_DEFAULT 0x80000003
+#define PNP_ASYNC_START 0x00000001
+#define PNP_ASYNC_ENUMERATION 0x00000002
+/* TODO: bit 2, new device nodes processed on worker threads for drivers that set PnpAsyncNewDevices, is not implemented */
+
+extern volatile ULONG PnpAsyncOptions;
 
 NTSTATUS
 PiIrpStopDevice(

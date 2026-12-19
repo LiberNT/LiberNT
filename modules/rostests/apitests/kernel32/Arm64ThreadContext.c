@@ -8,6 +8,7 @@
 #include "precomp.h"
 
 #define CONTEXT_ROUNDS 64
+#define HANG_GUARD_MS 120000
 
 #ifdef _M_ARM64
 
@@ -32,6 +33,22 @@ ContextWorker(
     }
 
     return 0x1234;
+}
+
+static BOOL
+WaitForProgress(
+    _In_ LONG Since)
+{
+    ULONGLONG Deadline = GetTickCount64() + HANG_GUARD_MS;
+
+    while (InterlockedCompareExchange(&WorkerProgress, 0, 0) == Since)
+    {
+        if (GetTickCount64() >= Deadline)
+            return FALSE;
+        SwitchToThread();
+    }
+
+    return TRUE;
 }
 
 static BOOL
@@ -77,6 +94,7 @@ START_TEST(Arm64ThreadContext)
     DWORD ThreadId;
     DWORD Result;
     ULONG Round = 0;
+    LONG LastProgress = 0;
     BOOL Success;
 
     trace("CONTEXT size %Iu, alignment %Iu, records %p/%p\n",
@@ -149,7 +167,11 @@ START_TEST(Arm64ThreadContext)
     ok(Result == 1,
        "ResumeThread returned %lu, expected 1\n",
        Result);
-    Result = WaitForSingleObject(WorkerReady, 5000);
+    {
+        HANDLE Handles[2] = { WorkerReady, Thread };
+
+        Result = WaitForMultipleObjects(ARRAYSIZE(Handles), Handles, FALSE, HANG_GUARD_MS);
+    }
     ok(Result == WAIT_OBJECT_0,
        "worker did not enter user mode: %lu\n",
        Result);
@@ -158,6 +180,9 @@ START_TEST(Arm64ThreadContext)
     {
         for (Round = 0; Round < CONTEXT_ROUNDS; Round++)
         {
+            ok(WaitForProgress(LastProgress),
+               "worker made no user-mode progress before round %lu\n",
+               Round);
             Result = SuspendThread(Thread);
             ok(Result != (DWORD)-1,
                "SuspendThread round %lu failed: %lu\n",
@@ -166,6 +191,7 @@ START_TEST(Arm64ThreadContext)
             if (Result == (DWORD)-1)
                 break;
 
+            LastProgress = InterlockedCompareExchange(&WorkerProgress, 0, 0);
             Success = CaptureContext(Thread, &Before);
             ok(Success,
                "GetThreadContext round %lu failed: %lu\n",
@@ -273,7 +299,7 @@ START_TEST(Arm64ThreadContext)
     }
 
     InterlockedExchange(&StopWorker, 1);
-    Result = WaitForSingleObject(Thread, 5000);
+    Result = WaitForSingleObject(Thread, HANG_GUARD_MS);
     ok(Result == WAIT_OBJECT_0,
        "worker did not exit: %lu\n",
        Result);

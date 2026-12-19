@@ -45,6 +45,16 @@ typedef struct _WFP_PROVIDER
     UCHAR State;
 } WFP_PROVIDER, *PWFP_PROVIDER;
 
+typedef struct _WFP_MANAGEMENT
+{
+    PWSTR Name;
+    PWSTR Description;
+    UINT32 Flags;
+    BOOLEAN HasProvider;
+    GUID ProviderKey;
+    FWP_BYTE_BLOB ProviderData;
+} WFP_MANAGEMENT, *PWFP_MANAGEMENT;
+
 typedef struct _WFP_SUBLAYER
 {
     LIST_ENTRY Link;
@@ -52,6 +62,8 @@ typedef struct _WFP_SUBLAYER
     UINT16 Weight;
     PWFP_SESSION Owner;
     UCHAR State;
+    UINT64 Id;
+    WFP_MANAGEMENT Management;
 } WFP_SUBLAYER, *PWFP_SUBLAYER;
 
 typedef struct _WFP_CALLOUT
@@ -72,6 +84,7 @@ typedef struct _WFP_CALLOUT
     FWPS_CALLOUT_FLOW_DELETE_NOTIFY_FN0 FlowDeleteFn;
     LONG FlowContexts;
     LONG Active;
+    PWFP_MANAGEMENT Management;
 } WFP_CALLOUT, *PWFP_CALLOUT;
 
 typedef struct _WFP_FILTER
@@ -89,6 +102,14 @@ typedef struct _WFP_FILTER
     UINT32 Flags;
     NTSTATUS NotifyStatus;
     struct _WFP_FILTER *Next;
+    GUID SubLayerKey;
+    GUID ProviderKey;
+    BOOLEAN HasProvider;
+    FWP_DATA_TYPE WeightType;
+    UINT64 WeightValue;
+    PWSTR Name;
+    PWSTR Description;
+    FWP_BYTE_BLOB ProviderData;
     FWPS_FILTER0 Runtime;
 } WFP_FILTER, *PWFP_FILTER;
 
@@ -189,6 +210,28 @@ WfpClassify(
     _In_opt_ PVOID LayerDataContext,
     _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut);
 
+VOID
+WfpClassifyInjected(
+    _In_ UINT16 LayerId,
+    _In_reads_(ValueCount) FWPS_INCOMING_VALUE0 *Values,
+    _In_ ULONG ValueCount,
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *Metadata,
+    _In_ UINT64 FlowId,
+    _In_ UINT32 InjectorCalloutId,
+    _In_opt_ PWFP_LAYER_DATA_ROUTINE LayerDataRoutine,
+    _In_opt_ PVOID LayerDataContext,
+    _Out_ FWPS_CLASSIFY_OUT0 *ClassifyOut);
+
+NTSTATUS
+WfpClassifyStreamInjection(
+    _In_ UINT64 FlowId,
+    _In_ UINT32 InjectorCalloutId,
+    _In_ ULONG StreamFlags,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
+    _In_ ULONG Length,
+    _Out_ PULONG64 EndpointId,
+    _Out_ PBOOLEAN Permit);
+
 PWFP_PACKET
 WfpCreatePacket(
     _In_reads_bytes_opt_(HeaderLength) const VOID *Header,
@@ -201,6 +244,18 @@ WfpCreatePacket(
 VOID
 WfpDereferencePacket(
     _In_ PWFP_PACKET Packet);
+
+NTSTATUS
+WfpQueryFilter(
+    _In_ HANDLE EngineHandle,
+    _In_opt_ const GUID *Key,
+    _In_ UINT64 Id,
+    _Out_ FWPM_FILTER0 **Result,
+    _Out_ PSIZE_T Size);
+
+VOID
+WfpSetServiceState(
+    _In_ FWPM_SERVICE_STATE NewState);
 
 NTSTATUS
 WfpCreateDevice(

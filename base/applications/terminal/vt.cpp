@@ -333,6 +333,27 @@ Screen::TakeBell()
 }
 
 std::string
+Screen::SgrMouseReport(SgrMouseEvent event, int column, int row) const
+{
+    if (!TracksSgrButtons() || column < 0 || column >= m_Cols || row < 0 || row >= m_Rows)
+        return std::string();
+
+    int button = 0;
+    char final = 'M';
+    switch (event)
+    {
+        case SgrMouseEvent::LeftPress: break;
+        case SgrMouseEvent::LeftRelease: final = 'm'; break;
+        case SgrMouseEvent::WheelUp: button = 64; break;
+        case SgrMouseEvent::WheelDown: button = 65; break;
+    }
+
+    char sequence[40];
+    snprintf(sequence, sizeof(sequence), "\x1b[<%d;%d;%d%c", button, column + 1, row + 1, final);
+    return sequence;
+}
+
+std::string
 Screen::TakeResponses()
 {
     std::string responses;

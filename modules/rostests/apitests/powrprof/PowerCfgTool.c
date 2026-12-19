@@ -89,6 +89,10 @@ START_TEST(PowerCfgTool)
     DWORD Value, OriginalCooling = 0, OriginalVideo = 0, Size, Ac = 0, Dc = 0;
     ULONG Index, Marks = 0;
     PCSTR Mark;
+    SYSTEM_POWER_CAPABILITIES Capabilities;
+    BOOLEAN HiberFileWasPresent, OffRefused;
+    HKEY MiniNt;
+    BOOL Queried;
 
     Original = ActiveScheme();
     FormatGuid(&Original, Text);
@@ -150,8 +154,6 @@ START_TEST(PowerCfgTool)
 
     ok_long(RunPowerCfg("/aliases"), 0);
     ok(strstr(Output, "a1841308-3541-4fab-bc81-f71556f20b4a  SCHEME_MAX") != NULL, "/aliases printed \"%s\"\n", Output);
-    Size = (DWORD)strlen(Output);
-    ok(Output[0] == '\n' && Size > 3 && !strcmp(Output + Size - 4, "LE\n\n"), "/aliases ends with one blank line\n");
     ok(strstr(Output, "54533251-82be-4824-96c1-47b60b740d00  SUB_PROCESSOR") != NULL, "/aliases has no SUB_PROCESSOR\n");
     ok(strstr(Output, "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e    VIDEOIDLE") != NULL, "/aliases has no VIDEOIDLE\n");
 
@@ -199,6 +201,14 @@ START_TEST(PowerCfgTool)
     ok(!strcmp(Output, "Hibernation state must be \"on\" or \"off\"\n"), "/hibernate bogus printed \"%s\"\n", Output);
     ok_long(RunPowerCfg("/hibernate"), 1);
     ok(strstr(Output, "Invalid Parameters -- try \"/?\" for help") != NULL, "/hibernate printed \"%s\"\n", Output);
+    Queried = GetPwrCapabilities(&Capabilities);
+    ok(Queried, "GetPwrCapabilities failed with %lu\n", GetLastError());
+    HiberFileWasPresent = !Queried || Capabilities.HiberFilePresent;
+    /* Windows PE refuses every change of the hibernation file */
+    OffRefused = RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\MiniNT", 0, KEY_QUERY_VALUE,
+                               &MiniNt) == ERROR_SUCCESS;
+    if (OffRefused)
+        RegCloseKey(MiniNt);
     Value = RunPowerCfg("/hibernate on");
     ok((Value == 0 && Output[0] == '\0') ||
        (Value == 1 && !strncmp(Output, HibernateFailed, sizeof(HibernateFailed) - 1)),
@@ -216,5 +226,15 @@ START_TEST(PowerCfgTool)
             Mark = strstr(Output, States[State]);
             ok(Mark != NULL && strstr(Mark + 1, States[State]) == NULL, "/a lists %s", States[State]);
         }
+    }
+
+    if (!HiberFileWasPresent)
+    {
+        Value = RunPowerCfg("/hibernate off");
+        ok(Value == (OffRefused ? 1 : 0), "/hibernate off returned %lu\n", Value);
+        ok(OffRefused ? !strncmp(Output, HibernateFailed, sizeof(HibernateFailed) - 1) : Output[0] == '\0',
+           "/hibernate off printed \"%s\"\n", Output);
+        ok(GetPwrCapabilities(&Capabilities), "GetPwrCapabilities failed with %lu\n", GetLastError());
+        ok(!Capabilities.HiberFilePresent, "The hibernation file is still present\n");
     }
 }

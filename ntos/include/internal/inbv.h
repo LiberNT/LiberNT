@@ -52,6 +52,11 @@ NTAPI
 InbvNotifyDisplayOwnershipChange(
     _In_ BOOLEAN DisplayOwned);
 
+VOID
+NTAPI
+InbvSetResetDisplayRoutine(
+    _In_ INBV_RESET_DISPLAY_PARAMETERS Callback);
+
 BOOLEAN
 NTAPI
 InbvGetGopFrameBufferInfo(
@@ -61,6 +66,13 @@ BOOLEAN
 NTAPI
 InbvGetGopFrameBufferTransform(
     _Out_ PLOADER_PARAMETER_FRAMEBUFFER_TRANSFORM Transform);
+
+BOOLEAN
+NTAPI
+InbvGetGopPciLocation(
+    _Out_ PULONG Segment,
+    _Out_ PULONG BusNumber,
+    _Out_ PULONG Address);
 
 PUCHAR
 NTAPI

@@ -552,15 +552,14 @@ START_TEST(batch)
     if(argc > 2)
         run_from_file(argv[2]);
     else
-#ifdef __REACTOS__
-        /* test_builtins.cmd runs about 50 s even on Windows 11 and carries state across its sections, so it cannot be split */
-        skip("test_builtins.cmd is too long for one run\n");
+#ifdef __LIBERNT__
+        test_enum_proc(NULL, "TESTCMD", (LPSTR)"test_builtins.cmd", 0);
 #else
         EnumResourceNamesA(NULL, "TESTCMD", test_enum_proc, 0);
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void batch_setup(void)
 {
     workdir_len = GetCurrentDirectoryA(sizeof(workdir), workdir);

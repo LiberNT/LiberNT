@@ -1,5 +1,5 @@
 WiFi firmware for the Broadcom/Cypress BCM43430 and CYW43455 FullMAC SDIO
-chips, as fitted to the Raspberry Pi 3 Model B and Raspberry Pi 5. Installed
+chips, as fitted to the Raspberry Pi 3 Model B, Pi 4 and Pi 5. Installed
 to \SystemRoot\system32\drivers\brcm\ and loaded by the cyw43455 driver
 during chip bring-up.
 
@@ -24,5 +24,9 @@ File: brcmfmac43455-sdio.clm_blob
   directory).
 
 File: brcmfmac43455-sdio.txt
-  Board NVRAM configuration for the Raspberry Pi 5, from the Raspberry Pi
-  firmware. Redistributable for use with Raspberry Pi hardware.
+  Shared board NVRAM configuration for the Raspberry Pi 4 Model B and
+  Raspberry Pi 5 Model B. Both board-specific names resolve to this same
+  file in RPi-Distro/firmware-nonfree commit
+  c91cd2804cf7463aab913e7247c176049f16bbd6, under
+  debian/config/brcm80211/brcm/. Redistributable for use with Raspberry Pi
+  hardware under LICENCE.broadcom_bcm43xx.

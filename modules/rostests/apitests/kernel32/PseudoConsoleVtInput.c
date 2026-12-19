@@ -11,18 +11,23 @@ typedef HRESULT (WINAPI *PCREATE_PSEUDO_CONSOLE)(COORD, HANDLE, HANDLE, DWORD, H
 typedef VOID (WINAPI *PCLOSE_PSEUDO_CONSOLE)(HPCON);
 
 static HANDLE OutputPipe;
+static HANDLE ModeBeginEvent;
 static HANDLE ReadyEvent;
+static HANDLE ModeResetEvent;
+static HANDLE AlternateEvent;
 static HANDLE NextEvent;
+
+#define HANG_GUARD_MS 120000
 static CHAR Output[16384];
 static DWORD OutputLength;
 
 /* Collect the characters of the key-down records until Stop arrives or input stays idle. */
 static DWORD
-ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size)
+ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size, WCHAR *ReturnKeys, DWORD ReturnSize)
 {
-    DWORD Length = 0;
+    DWORD Length = 0, ReturnLength = 0;
 
-    while (Length < Size && WaitForSingleObject(Input, 5000) == WAIT_OBJECT_0)
+    while (Length < Size && WaitForSingleObject(Input, HANG_GUARD_MS) == WAIT_OBJECT_0)
     {
         INPUT_RECORD Records[32];
         DWORD Count, Index;
@@ -33,7 +38,19 @@ ReadKeyChars(HANDLE Input, WCHAR Stop, WCHAR *Chars, DWORD Size)
         {
             KEY_EVENT_RECORD *Key = &Records[Index].Event.KeyEvent;
 
-            if (Records[Index].EventType != KEY_EVENT || !Key->bKeyDown || !Key->uChar.UnicodeChar)
+            if (Records[Index].EventType != KEY_EVENT)
+                continue;
+            if (Key->uChar.UnicodeChar == L'\r' && ReturnLength + 7 <= ReturnSize)
+            {
+                ReturnKeys[ReturnLength++] = Key->bKeyDown != FALSE;
+                ReturnKeys[ReturnLength++] = Key->wRepeatCount;
+                ReturnKeys[ReturnLength++] = Key->wVirtualKeyCode;
+                ReturnKeys[ReturnLength++] = Key->wVirtualScanCode;
+                ReturnKeys[ReturnLength++] = Key->uChar.UnicodeChar;
+                ReturnKeys[ReturnLength++] = LOWORD(Key->dwControlKeyState);
+                ReturnKeys[ReturnLength++] = HIWORD(Key->dwControlKeyState);
+            }
+            if (!Key->bKeyDown || !Key->uChar.UnicodeChar)
                 continue;
             Chars[Length++] = Key->uChar.UnicodeChar;
             if (Key->uChar.UnicodeChar == Stop)
@@ -70,19 +87,48 @@ RunChild(PCSTR Path)
     HANDLE Out = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                              OPEN_EXISTING, 0, NULL);
     HANDLE File = CreateFileA(Path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, 0, NULL);
-    WCHAR Chars[64];
-    DWORD Count, Length;
+    WCHAR Chars[64], ReturnKeys[21] = {0};
+    DWORD Count, Length, Mode;
 
     if (File == INVALID_HANDLE_VALUE)
         ExitProcess(1);
-    if (!SetConsoleMode(Input, ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT))
+    static const CHAR EnableMarker[] = "vt-mode-on\r\n";
+    static const CHAR ModesOn[] = "\x1b[?1h\x1b[?1000h\x1b[?1006h";
+    static const CHAR MouseTransitions[] = "vt-before-mouse\r\n\x1b[?9h\x1b[?1002h\x1b[?1003h\x1b[?1003l";
+    if (!SetConsoleMode(Input, ENABLE_WINDOW_INPUT) || !GetConsoleMode(Out, &Mode) ||
+        !SetConsoleMode(Out, Mode | ENABLE_PROCESSED_OUTPUT | ENABLE_VIRTUAL_TERMINAL_PROCESSING) ||
+        !WriteFile(Out, ModesOn, sizeof(ModesOn) - 1, &Count, NULL) || Count != sizeof(ModesOn) - 1 ||
+        !WriteFile(Out, EnableMarker, sizeof(EnableMarker) - 1, &Count, NULL) || Count != sizeof(EnableMarker) - 1 ||
+        ReadKeyChars(Input, L'e', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'e')
         ExitProcess(2);
+    if (!SetConsoleMode(Input, ENABLE_VIRTUAL_TERMINAL_INPUT | ENABLE_WINDOW_INPUT) ||
+        !WriteFile(Out, MouseTransitions, sizeof(MouseTransitions) - 1, &Count, NULL) ||
+        Count != sizeof(MouseTransitions) - 1 ||
+        !WriteFile(Out, ModesOn, sizeof(ModesOn) - 1, &Count, NULL) || Count != sizeof(ModesOn) - 1)
+        ExitProcess(3);
     WriteFile(Out, "vt-ready\r\n", 10, &Count, NULL);
-    Length = ReadKeyChars(Input, L'q', Chars, ARRAYSIZE(Chars));
+    Length = ReadKeyChars(Input, L'q', Chars, ARRAYSIZE(Chars), ReturnKeys, ARRAYSIZE(ReturnKeys));
     WriteChars(File, "keys", Chars, Length);
+    WriteChars(File, "return-key", ReturnKeys, ARRAYSIZE(ReturnKeys));
+    static const CHAR ResetMarker[] = "vt-mode-off\r\n";
+    static const CHAR ModesOff[] = "\x1b[?1l\x1b[?1000l\x1b[?1006l";
+    if (!WriteFile(Out, ResetMarker, sizeof(ResetMarker) - 1, &Count, NULL) || Count != sizeof(ResetMarker) - 1 ||
+        ReadKeyChars(Input, L'r', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'r' ||
+        !WriteFile(Out, ModesOff, sizeof(ModesOff) - 1, &Count, NULL) || Count != sizeof(ModesOff) - 1)
+        ExitProcess(4);
+    static const CHAR AlternateOn[] = "vt-main-before\r\n\x1b[?1049hvt-alternate\r\n";
+    static const CHAR AlternateOff[] = "vt-alt-before\r\n\x1b[?1049l";
+    if (!WriteFile(Out, AlternateOn, sizeof(AlternateOn) - 1, &Count, NULL) || Count != sizeof(AlternateOn) - 1 ||
+        ReadKeyChars(Input, L'l', Chars, ARRAYSIZE(Chars), NULL, 0) != 1 || Chars[0] != L'l' ||
+        !WriteFile(Out, AlternateOff, sizeof(AlternateOff) - 1, &Count, NULL) || Count != sizeof(AlternateOff) - 1)
+        ExitProcess(6);
     WriteFile(Out, "vt-next\r\n", 9, &Count, NULL);
-    Length = ReadKeyChars(Input, 0, Chars, ARRAYSIZE(Chars));
+    Length = ReadKeyChars(Input, 0, Chars, ARRAYSIZE(Chars), NULL, 0);
     WriteChars(File, "escape", Chars, Length);
+    static const CHAR Resets[] = "vt-before-soft\r\n\x1b[!pvt-before-hard\r\n\x1b[?1049hvt-final-alt\r\n\x1b" "c";
+    if (!SetConsoleMode(Input, ENABLE_WINDOW_INPUT) ||
+        !WriteFile(Out, Resets, sizeof(Resets) - 1, &Count, NULL) || Count != sizeof(Resets) - 1)
+        ExitProcess(5);
     CloseHandle(File);
     ExitProcess(45);
 }
@@ -102,8 +148,14 @@ ReaderThread(PVOID Parameter)
             OutputLength += Count;
             Output[OutputLength] = '\0';
         }
+        if (strstr(Output, "vt-mode-on"))
+            SetEvent(ModeBeginEvent);
         if (strstr(Output, "vt-ready"))
             SetEvent(ReadyEvent);
+        if (strstr(Output, "vt-mode-off"))
+            SetEvent(ModeResetEvent);
+        if (strstr(Output, "vt-alternate"))
+            SetEvent(AlternateEvent);
         if (strstr(Output, "vt-next"))
             SetEvent(NextEvent);
     }
@@ -138,6 +190,16 @@ ReadResult(PCSTR Path, PCSTR Label, PSTR Line, DWORD Size)
     }
 }
 
+static BOOL
+WaitForChild(
+    _In_ HANDLE Event,
+    _In_ HANDLE Process)
+{
+    HANDLE Handles[2] = { Event, Process };
+
+    return WaitForMultipleObjects(ARRAYSIZE(Handles), Handles, FALSE, HANG_GUARD_MS) == WAIT_OBJECT_0;
+}
+
 START_TEST(PseudoConsoleVtInput)
 {
     STARTUPINFOEXW Startup = { { sizeof(Startup) } };
@@ -170,7 +232,10 @@ START_TEST(PseudoConsoleVtInput)
 
     GetTempPathA(ARRAYSIZE(TempDir), TempDir);
     GetTempFileNameA(TempDir, "vti", 0, Path);
+    ModeBeginEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ReadyEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ModeResetEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    AlternateEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     NextEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ok(CreatePipe(&InputRead, &InputWrite, NULL, 0), "CreatePipe failed with %lu\n", GetLastError());
     ok(CreatePipe(&OutputPipe, &OutputWrite, NULL, 0), "CreatePipe failed with %lu\n", GetLastError());
@@ -193,13 +258,20 @@ START_TEST(PseudoConsoleVtInput)
     if (CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL,
                        &Startup.StartupInfo, &Process))
     {
-        ok(WaitForSingleObject(ReadyEvent, 5000) == WAIT_OBJECT_0, "The child did not start\n");
+        ok(WaitForChild(ModeBeginEvent, Process.hProcess), "The child did not reach the enable phase\n");
+        ok(WriteFile(InputWrite, "e", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
+        ok(WaitForChild(ReadyEvent, Process.hProcess), "The child did not enable its modes\n");
         /* Up, Up in application cursor mode, Delete, Ctrl+Right and Backspace as a terminal sends them. */
-        ok(WriteFile(InputWrite, "\x1b[A\x1bOA\x1b[3~\x1b[1;5C\x7fq", 19, &Written, NULL),
+        static const CHAR Keys[] = "\x1b[A\x1bOA\x1b[3~\x1b[1;5C\x7f\rq";
+        ok(WriteFile(InputWrite, Keys, sizeof(Keys) - 1, &Written, NULL),
            "WriteFile failed with %lu\n", GetLastError());
-        ok(WaitForSingleObject(NextEvent, 5000) == WAIT_OBJECT_0, "The child did not read the keys\n");
+        ok(WaitForChild(ModeResetEvent, Process.hProcess), "The child did not reach the reset phase\n");
+        ok(WriteFile(InputWrite, "r", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
+        ok(WaitForChild(AlternateEvent, Process.hProcess), "The child did not reach the alternate phase\n");
+        ok(WriteFile(InputWrite, "l", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
+        ok(WaitForChild(NextEvent, Process.hProcess), "The child did not return to the main buffer\n");
         ok(WriteFile(InputWrite, "\x1b", 1, &Written, NULL), "WriteFile failed with %lu\n", GetLastError());
-        if (WaitForSingleObject(Process.hProcess, 10000) != WAIT_OBJECT_0)
+        if (WaitForSingleObject(Process.hProcess, HANG_GUARD_MS) != WAIT_OBJECT_0)
         {
             ok(FALSE, "The child did not exit\n");
             TerminateProcess(Process.hProcess, 99);
@@ -211,8 +283,11 @@ START_TEST(PseudoConsoleVtInput)
         CloseHandle(Process.hProcess);
 
         ReadResult(Path, "keys", Line, sizeof(Line));
-        ok(!strcmp(Line, " 1b 5b 41 1b 4f 41 1b 5b 33 7e 1b 5b 31 3b 35 43 7f 71"),
+        ok(!strcmp(Line, " 1b 5b 41 1b 4f 41 1b 5b 33 7e 1b 5b 31 3b 35 43 7f 0d 71"),
            "The key sequences reached the client as '%s'\n", Line);
+        ReadResult(Path, "return-key", Line, sizeof(Line));
+        ok(!strcmp(Line, " 01 01 00 00 0d 00 00 00 01 0d 1c 0d 00 00 00 00 00 00 00 00 00"),
+           "VT carriage return input records were '%s'\n", Line);
         ReadResult(Path, "escape", Line, sizeof(Line));
         ok(!strcmp(Line, " 1b"), "Escape reached the client as '%s'\n", Line);
     }
@@ -225,11 +300,93 @@ START_TEST(PseudoConsoleVtInput)
 
     Close(Console);
     CloseHandle(InputWrite);
-    if (WaitForSingleObject(Reader, 5000) != WAIT_OBJECT_0)
+    if (WaitForSingleObject(Reader, HANG_GUARD_MS) == WAIT_OBJECT_0)
+    {
+        static const struct
+        {
+            PCSTR Enable;
+            PCSTR Disable;
+        } Controls[] =
+        {
+            { "\x1b[?1h", "\x1b[?1l" },
+            { "\x1b[?1000h", "\x1b[?1000l" },
+            { "\x1b[?1006h", "\x1b[?1006l" },
+        };
+        PCSTR Begin = strstr(Output, "vt-mode-on");
+        PCSTR Ready = strstr(Output, "vt-ready");
+        PCSTR Reset = strstr(Output, "vt-mode-off");
+        PCSTR Next = strstr(Output, "vt-next");
+        BOOL Ordered = Begin && Ready && Reset && Next && Begin < Ready && Ready < Reset && Reset < Next;
+
+        ok(Ordered, "The output markers did not arrive in order\n");
+        if (Ordered)
+        {
+            static const PCSTR MouseTransitions[] = { "\x1b[?9h", "\x1b[?1002h", "\x1b[?1003h", "\x1b[?1003l" };
+            /* Mode changes pass through ahead of text still waiting to be painted, so only their own order counts */
+            PCSTR Previous = Begin;
+            for (DWORD Index = 0; Index < ARRAYSIZE(MouseTransitions); Index++)
+            {
+                PCSTR Mode = Previous ? strstr(Previous, MouseTransitions[Index]) : NULL;
+                ok(Mode && Mode < Ready, "Mouse mode %s was missing or out of order\n", MouseTransitions[Index] + 3);
+                Previous = Mode;
+            }
+            for (DWORD Index = 0; Index < ARRAYSIZE(Controls); Index++)
+            {
+                PCSTR FirstEnable = strstr(Output, Controls[Index].Enable);
+                PCSTR Enable = strstr(Begin, Controls[Index].Enable);
+                PCSTR Disable = strstr(Reset, Controls[Index].Disable);
+
+                ok(!FirstEnable || FirstEnable >= Begin, "Private mode %s was sent in classic input mode\n",
+                   Controls[Index].Enable + 3);
+                ok(Enable && Enable < Ready, "Private mode %s was not enabled before input\n", Controls[Index].Enable + 3);
+                ok(Disable && Disable < Next, "Private mode %s was not reset after input\n", Controls[Index].Disable + 3);
+            }
+
+            PCSTR Alternate = strstr(Reset, "vt-alternate");
+            PCSTR EnterAlternate = strstr(Reset, "\x1b[?1049h");
+            PCSTR LeaveAlternate = Alternate ? strstr(Alternate, "\x1b[?1049l") : NULL;
+            PCSTR MainText = strstr(Reset, "vt-main-before");
+            PCSTR AlternateText = Alternate ? strstr(Alternate, "vt-alt-before") : NULL;
+            ok(MainText && EnterAlternate && MainText < EnterAlternate,
+               "Main buffer text was lost or delayed past the alternate screen switch\n");
+            ok(AlternateText && LeaveAlternate && AlternateText < LeaveAlternate,
+               "Alternate buffer text was lost or delayed past the main screen switch\n");
+            ok(EnterAlternate && Alternate && EnterAlternate < Alternate && Alternate < Next,
+               "The alternate screen was not established before the marker\n");
+            ok(LeaveAlternate && LeaveAlternate < Next, "The main screen was not restored before the next input\n");
+
+            PCSTR SoftReset = strstr(Next, "\x1b[!p");
+            PCSTR HardReset = strstr(Next, "\x1b" "c");
+            PCSTR BeforeSoft = strstr(Next, "vt-before-soft");
+            PCSTR BeforeHard = strstr(Next, "vt-before-hard");
+            PCSTR FinalAlt = strstr(Next, "vt-final-alt");
+            PCSTR Replay = HardReset ? strstr(HardReset, "vt-before-hard") : NULL;
+
+            ok(SoftReset != NULL, "The soft reset did not reach the terminal\n");
+            ok(HardReset && SoftReset && SoftReset < HardReset, "The hard reset did not follow the soft reset\n");
+            ok(BeforeSoft && HardReset && BeforeSoft < HardReset, "Text preceding the soft reset was lost\n");
+            ok(BeforeHard && SoftReset && HardReset && SoftReset < BeforeHard && BeforeHard < HardReset,
+               "Text between soft and hard reset was lost or delayed\n");
+            ok(FinalAlt && HardReset && FinalAlt < HardReset, "Alternate text preceding the hard reset was lost\n");
+            ok(!Replay, "The hard reset replayed discarded main buffer text\n");
+        }
+    }
+    else
+    {
+        ok(FALSE, "The terminal output reader did not finish\n");
         CancelSynchronousIo(Reader);
+        if (WaitForSingleObject(Reader, HANG_GUARD_MS) != WAIT_OBJECT_0)
+        {
+            DeleteFileA(Path);
+            ExitProcess(1);
+        }
+    }
     CloseHandle(Reader);
     CloseHandle(OutputPipe);
+    CloseHandle(ModeBeginEvent);
     CloseHandle(ReadyEvent);
+    CloseHandle(ModeResetEvent);
+    CloseHandle(AlternateEvent);
     CloseHandle(NextEvent);
     DeleteFileA(Path);
 }

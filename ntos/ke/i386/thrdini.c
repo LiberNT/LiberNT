@@ -274,6 +274,7 @@ KiSwapContextExit(
         Pcr->TSS->Esp0 -= sizeof(KTRAP_FRAME) - FIELD_OFFSET(KTRAP_FRAME, V86Es);
     }
     Pcr->TSS->Esp0 -= NPX_FRAME_LENGTH;
+    ASSERT(KiI386IsValidIopmOffset(NewProcess->IopmOffset));
     Pcr->TSS->IoMapBase = NewProcess->IopmOffset;
 
     NewThread->ContextSwitches++;

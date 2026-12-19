@@ -9,6 +9,7 @@
 #include <arc/loaderblk.h>
 #include <drivers/bootvid/framebuf.h>
 #include <EdidActive.h>
+#include <PciIo.h>
 #include <SystemResourceTable.h>
 #include <loader_firmware.h>
 #include <loader_framebuffer.h>
@@ -19,6 +20,12 @@
 #define FW_MASK_BLUE   0x00FF0000
 #define FW_MASK_UNUSED 0xFF000000
 
+#define FW_EDID_BLOCK_SIZE              128
+#define FW_EDID_VERSION_OFFSET          18
+#define FW_EDID_REVISION_OFFSET         19
+#define FW_EDID_FEATURE_OFFSET          24
+#define FW_EDID_FEATURE_PREFERRED       0x02
+#define FW_EDID_TIMING_OFFSET           54
 #define FW_GOP_TRANSFORM_VERSION        1
 #define FW_GOP_TRANSFORM_FIXED_SCANOUT  0x00000001
 
@@ -48,6 +55,7 @@ static EFI_GUID FwSmbiosGuid = SMBIOS_TABLE_GUID;
 static EFI_GUID FwGraphicsOutputGuid = EFI_GRAPHICS_OUTPUT_PROTOCOL_GUID;
 static EFI_GUID FwLoadedImageProtocolGuid = EFI_LOADED_IMAGE_PROTOCOL_GUID;
 static EFI_GUID FwDevicePathGuid = EFI_DEVICE_PATH_PROTOCOL_GUID;
+static EFI_GUID FwPciIoGuid = EFI_PCI_IO_PROTOCOL_GUID;
 static EFI_GUID FwEdidActiveGuid = EFI_EDID_ACTIVE_PROTOCOL_GUID;
 static EFI_GUID FwSystemResourceTableGuid = EFI_SYSTEM_RESOURCE_TABLE_GUID;
 static EFI_GUID FwGraphicsOutputTransformGuid =
@@ -75,6 +83,12 @@ FwGetAcpiRootPointer(VOID)
     PVOID Table = FwFindConfigurationTable(&FwAcpi20Guid);
 
     return Table ? Table : FwFindConfigurationTable(&FwAcpi10Guid);
+}
+
+VOID
+FwPrepareNetworkAdapters(VOID)
+{
+    UefiLattePandaPrepareNic();
 }
 
 PVOID
@@ -165,6 +179,70 @@ FwGetGopTransform(
 }
 
 static
+VOID
+FwGetGopPciLocation(
+    _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop,
+    _Inout_ PCM_FRAMEBUF_DEVICE_DATA Data)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* HandleGop;
+    EFI_DEVICE_PATH_PROTOCOL* Path;
+    EFI_PCI_IO_PROTOCOL* PciIo;
+    EFI_HANDLE PciHandle;
+    EFI_HANDLE* Handles = NULL;
+    UINTN HandleCount = 0;
+    UINTN Segment, Bus, Device, Function;
+    UINTN i;
+
+    ASSERT(Data->PciLocationValid == 0);
+
+    if (EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol,
+                                                   &FwGraphicsOutputGuid,
+                                                   NULL,
+                                                   &HandleCount,
+                                                   &Handles)) ||
+        !Handles)
+    {
+        return;
+    }
+
+    for (i = 0; i < HandleCount; i++)
+    {
+        HandleGop = NULL;
+        if (EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwGraphicsOutputGuid, (VOID**)&HandleGop)) ||
+            HandleGop != ConsoleGop)
+        {
+            continue;
+        }
+
+        Path = NULL;
+        PciIo = NULL;
+        if (EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwDevicePathGuid, (VOID**)&Path)) ||
+            !Path ||
+            EFI_ERROR(BootServices->LocateDevicePath(&FwPciIoGuid, &Path, &PciHandle)) ||
+            EFI_ERROR(BootServices->HandleProtocol(PciHandle, &FwPciIoGuid, (VOID**)&PciIo)) ||
+            !PciIo ||
+            EFI_ERROR(PciIo->GetLocation(PciIo, &Segment, &Bus, &Device, &Function)) ||
+            Segment > 0xFFFF ||
+            Bus > 0xFF ||
+            Device > 31 ||
+            Function > 7)
+        {
+            break;
+        }
+
+        Data->PciSegment = (ULONG)Segment;
+        Data->PciBus = (ULONG)Bus;
+        Data->PciDevice = (ULONG)Device;
+        Data->PciFunction = (ULONG)Function;
+        Data->PciLocationValid = TRUE;
+        break;
+    }
+
+    BootServices->FreePool(Handles);
+}
+
+static
 UINT32
 FwMeasureScanLine(
     _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop,
@@ -232,8 +310,143 @@ FwMeasureScanLine(
     return (Kept == 1) ? ScanLine : Info->PixelsPerScanLine;
 }
 
+static
+EFI_GRAPHICS_OUTPUT_PROTOCOL*
+FwGetLinearGop(
+    _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop,
+    _Out_ PFW_GOP_TRANSFORM* Transform)
+{
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop = ConsoleGop;
+
+    *Transform = NULL;
+    if (!ConsoleGop || !ConsoleGop->Mode || !ConsoleGop->Mode->Info)
+        return NULL;
+
+    *Transform = FwGetGopTransform(ConsoleGop);
+    if (*Transform)
+        Gop = (*Transform)->LinearGop;
+
+    if (!Gop->Mode ||
+        !Gop->Mode->Info ||
+        Gop->Mode->Info->PixelFormat >= PixelBltOnly ||
+        Gop->Mode->FrameBufferBase == 0 ||
+        Gop->Mode->FrameBufferSize == 0 ||
+        Gop->Mode->FrameBufferSize > MAXULONG)
+    {
+        return NULL;
+    }
+
+    return Gop;
+}
+
+static
 BOOLEAN
-FwGetFrameBuffer(
+FwGetPreferredSize(
+    _In_ EFI_HANDLE Handle,
+    _Out_ PUINT32 Width,
+    _Out_ PUINT32 Height)
+{
+    static const UINT8 Header[8] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+    EFI_EDID_ACTIVE_PROTOCOL* EdidActive = NULL;
+    const UINT8* Timing;
+    UINT8 Sum = 0;
+    UINTN i;
+
+    if (EFI_ERROR(GlobalSystemTable->BootServices->HandleProtocol(Handle, &FwEdidActiveGuid, (VOID**)&EdidActive)) ||
+        !EdidActive ||
+        !EdidActive->Edid ||
+        EdidActive->SizeOfEdid < FW_EDID_BLOCK_SIZE)
+    {
+        return FALSE;
+    }
+
+    for (i = 0; i < FW_EDID_BLOCK_SIZE; i++)
+        Sum = (UINT8)(Sum + EdidActive->Edid[i]);
+    if (Sum != 0 || !RtlEqualMemory(EdidActive->Edid, Header, sizeof(Header)))
+        return FALSE;
+
+    /* Before revision 1.4 the first timing is the preferred one only when the feature byte says so. */
+    if (EdidActive->Edid[FW_EDID_VERSION_OFFSET] != 1 ||
+        (EdidActive->Edid[FW_EDID_REVISION_OFFSET] < 4 &&
+         !(EdidActive->Edid[FW_EDID_FEATURE_OFFSET] & FW_EDID_FEATURE_PREFERRED)))
+    {
+        return FALSE;
+    }
+
+    Timing = EdidActive->Edid + FW_EDID_TIMING_OFFSET;
+    *Width = Timing[2] | ((Timing[4] & 0xF0) << 4);
+    *Height = Timing[5] | ((Timing[7] & 0xF0) << 4);
+    return (Timing[0] != 0 || Timing[1] != 0) && *Width != 0 && *Height != 0;
+}
+
+/* Firmware can start a monitor below its own size, and a display without a driver keeps the mode it is handed. */
+static
+VOID
+FwRaiseGopMode(
+    _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* HandleGop;
+    PFW_GOP_TRANSFORM Transform;
+    EFI_HANDLE* Handles = NULL;
+    UINTN HandleCount = 0, InfoSize, i;
+    UINT32 Width, Height, Mode, Previous;
+    BOOLEAN Preferred = FALSE, Matches = FALSE;
+
+    if (!ConsoleGop->Mode ||
+        !ConsoleGop->Mode->Info ||
+        FwGetGopTransform(ConsoleGop) ||
+        EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &FwGraphicsOutputGuid, NULL, &HandleCount, &Handles)) ||
+        !Handles)
+    {
+        return;
+    }
+
+    for (i = 0; i < HandleCount && !Preferred; i++)
+    {
+        HandleGop = NULL;
+        if (!EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwGraphicsOutputGuid, (VOID**)&HandleGop)) &&
+            HandleGop == ConsoleGop)
+        {
+            Preferred = FwGetPreferredSize(Handles[i], &Width, &Height);
+        }
+    }
+    BootServices->FreePool(Handles);
+
+    if (!Preferred ||
+        ConsoleGop->Mode->Info->HorizontalResolution >= Width ||
+        ConsoleGop->Mode->Info->VerticalResolution >= Height)
+    {
+        return;
+    }
+
+    Previous = ConsoleGop->Mode->Mode;
+    for (Mode = 0; Mode < ConsoleGop->Mode->MaxMode && !Matches; Mode++)
+    {
+        Info = NULL;
+        if (EFI_ERROR(ConsoleGop->QueryMode(ConsoleGop, Mode, &InfoSize, &Info)) || !Info)
+            continue;
+        Matches = Info->HorizontalResolution == Width &&
+                  Info->VerticalResolution == Height &&
+                  Info->PixelFormat < PixelBltOnly;
+        BootServices->FreePool(Info);
+        if (!Matches)
+            continue;
+        if (EFI_ERROR(ConsoleGop->SetMode(ConsoleGop, Mode)) ||
+            !FwGetLinearGop(ConsoleGop, &Transform) ||
+            (ULONGLONG)ConsoleGop->Mode->Info->HorizontalResolution * ConsoleGop->Mode->Info->VerticalResolution *
+            (FW_COLOR_BITS / 8) > ConsoleGop->Mode->FrameBufferSize)
+        {
+            ConsoleGop->SetMode(ConsoleGop, Previous);
+        }
+    }
+}
+
+static
+BOOLEAN
+FwDescribeGop(
+    _In_ EFI_GRAPHICS_OUTPUT_PROTOCOL* ConsoleGop,
     _Out_ PCM_FRAMEBUF_DEVICE_DATA Data,
     _Out_ PULONGLONG Base,
     _Out_ PULONG Size)
@@ -242,27 +455,13 @@ FwGetFrameBuffer(
     EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
     PFW_GOP_TRANSFORM Transform;
 
-    if (EFI_ERROR(GlobalSystemTable->BootServices->LocateProtocol(&FwGraphicsOutputGuid,
-                                                                  NULL,
-                                                                  (VOID**)&Gop)) ||
-        !Gop->Mode ||
-        !Gop->Mode->Info)
-    {
+    if (!FwGetLinearGop(ConsoleGop, &Transform))
         return FALSE;
-    }
 
-    Transform = FwGetGopTransform(Gop);
-    if (Transform)
-        Gop = Transform->LinearGop;
-
-    if (!Gop->Mode ||
-        !Gop->Mode->Info ||
-        Gop->Mode->FrameBufferBase == 0 ||
-        Gop->Mode->FrameBufferSize == 0 ||
-        Gop->Mode->FrameBufferSize > MAXULONG)
-    {
+    FwRaiseGopMode(ConsoleGop);
+    Gop = FwGetLinearGop(ConsoleGop, &Transform);
+    if (!Gop)
         return FALSE;
-    }
 
     Info = Gop->Mode->Info;
     RtlZeroMemory(Data, sizeof(*Data));
@@ -322,9 +521,60 @@ FwGetFrameBuffer(
         Data->LogicalHeight = Transform->LogicalHeight;
     }
 
+    FwGetGopPciLocation(ConsoleGop, Data);
+
     *Base = Gop->Mode->FrameBufferBase;
     *Size = (ULONG)Gop->Mode->FrameBufferSize;
     return TRUE;
+}
+
+/* Firmware that splits its console over several displays can list a GOP without a usable frame buffer first. */
+static
+BOOLEAN
+FwFindFrameBuffer(
+    _Out_ PCM_FRAMEBUF_DEVICE_DATA Data,
+    _Out_ PULONGLONG Base,
+    _Out_ PULONG Size)
+{
+    EFI_BOOT_SERVICES* BootServices = GlobalSystemTable->BootServices;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop;
+    EFI_HANDLE* Handles = NULL;
+    UINTN HandleCount = 0;
+    BOOLEAN Found = FALSE;
+    UINTN i;
+
+    if (EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol,
+                                                   &FwGraphicsOutputGuid,
+                                                   NULL,
+                                                   &HandleCount,
+                                                   &Handles)) ||
+        !Handles)
+    {
+        return FALSE;
+    }
+
+    for (i = 0; i < HandleCount && !Found; i++)
+    {
+        if (!EFI_ERROR(BootServices->HandleProtocol(Handles[i], &FwGraphicsOutputGuid, (VOID**)&Gop)))
+            Found = FwDescribeGop(Gop, Data, Base, Size);
+    }
+    BootServices->FreePool(Handles);
+
+    return Found;
+}
+
+BOOLEAN
+FwGetFrameBuffer(
+    _Out_ PCM_FRAMEBUF_DEVICE_DATA Data,
+    _Out_ PULONGLONG Base,
+    _Out_ PULONG Size)
+{
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* Gop;
+
+    if (EFI_ERROR(GlobalSystemTable->BootServices->LocateProtocol(&FwGraphicsOutputGuid, NULL, (VOID**)&Gop)))
+        return FALSE;
+
+    return FwDescribeGop(Gop, Data, Base, Size) || FwFindFrameBuffer(Data, Base, Size);
 }
 
 BOOLEAN
@@ -516,10 +766,10 @@ FwStartImage(
     LoadedImage->LoadOptions = (VOID*)LoadOptions;
     LoadedImage->LoadOptionsSize = (UINT32)((wcslen(LoadOptions) + 1) * sizeof(WCHAR));
 
-    UdpLogClose();
+    UdpLogSuspend();
     BootLogClose();
     Status = BootServices->StartImage(Handle, NULL, NULL);
-    UdpLogOpen();
+    UdpLogResume();
     *Cancelled = (Status == EFI_ABORTED);
     return !EFI_ERROR(Status);
 }

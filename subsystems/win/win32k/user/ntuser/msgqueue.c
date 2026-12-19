@@ -87,7 +87,7 @@ IntTopLevelWindowFromPoint(INT x, INT y)
     PWND pWnd, pwndDesktop;
 
     /* Get the desktop window */
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     if (!pwndDesktop)
         return NULL;
 
@@ -103,7 +103,7 @@ IntTopLevelWindowFromPoint(INT x, INT y)
         }
 
         /* The compositor carrier must not own the mouse queue or cursor. */
-        if (!IntCompositionIsGpuOutputWindow(pWnd) &&
+        if (!IntCompositionOwnsWindow(pWnd) &&
             (pWnd->style & WS_VISIBLE) &&
             (pWnd->ExStyle & (WS_EX_LAYERED|WS_EX_TRANSPARENT)) != (WS_EX_LAYERED|WS_EX_TRANSPARENT) &&
             IntPtInWindow(pWnd, x, y))
@@ -136,7 +136,7 @@ MsqRemoveSkippedHardwareMessage(PTHREADINFO pti)
     }
 }
 
-static PWND FASTCALL
+PWND FASTCALL
 IntInputWindowFromPoint(PWND pWnd, INT x, INT y)
 {
     PWND pwndChild;
@@ -627,6 +627,66 @@ ClearMsgBitsMask(PTHREADINFO pti, UINT MessageBits)
       UserDomainUnlockExclusive(DLT_POST, bDom1);
 }
 
+/*
+ * Threads that share an input queue take hardware messages from it for each other.
+ * A thread whose key and mouse bits have no message left on the list has nothing pending.
+ */
+static VOID FASTCALL
+MsqClearTakenInputBits(PTHREADINFO pti)
+{
+   PUSER_MESSAGE_QUEUE MessageQueue = pti->MessageQueue;
+   UINT Pending = 0, ClrMask;
+   PLIST_ENTRY Entry;
+   BOOLEAN bDom0;
+
+   bDom0 = UserDomainLockExclusive(DLT_QUEUE);
+   for (Entry = MessageQueue->HardwareMessagesListHead.Flink;
+        Entry != &MessageQueue->HardwareMessagesListHead;
+        Entry = Entry->Flink)
+   {
+      Pending |= CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry)->QS_Flags;
+   }
+   if (MessageQueue->QF_flags & QF_MOUSEMOVED)
+      Pending |= QS_MOUSEMOVE;
+
+   ClrMask = (QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON) & ~Pending;
+   if (ClrMask & QS_KEY)         pti->nCntsQBits[QSRosKey] = 0;
+   if (ClrMask & QS_MOUSEMOVE)   pti->nCntsQBits[QSRosMouseMove] = 0;
+   if (ClrMask & QS_MOUSEBUTTON) pti->nCntsQBits[QSRosMouseButton] = 0;
+   pti->pcti->fsWakeBits &= ~ClrMask;
+   pti->pcti->fsChangeBits &= ~ClrMask;
+   UserDomainUnlockExclusive(DLT_QUEUE, bDom0);
+}
+
+/* A peek that cannot deliver the queued events still stops them from waking the thread */
+VOID FASTCALL
+MsqForgetEvents(PTHREADINFO pti)
+{
+   BOOLEAN bDomPost, bDomQueue;
+   PLIST_ENTRY Entry;
+
+   ASSERT(pti == PsGetCurrentThreadWin32Thread());
+
+   bDomPost = UserDomainLockExclusive(DLT_POST);
+   Entry = pti->PostedMessagesListHead.Flink;
+   while (Entry != &pti->PostedMessagesListHead &&
+          CONTAINING_RECORD(Entry, USER_MESSAGE, ListEntry)->dwQEvent != POSTEVENT_NWE)
+   {
+      Entry = Entry->Flink;
+   }
+   if (Entry != &pti->PostedMessagesListHead)
+   {
+      bDomQueue = UserDomainLockExclusive(DLT_QUEUE);
+      if (IsListEmpty(&pti->SentMessagesListHead))
+      {
+         pti->pcti->fsWakeBits &= ~QS_SENDMESSAGE;
+         pti->pcti->fsChangeBits &= ~QS_SENDMESSAGE;
+      }
+      UserDomainUnlockExclusive(DLT_QUEUE, bDomQueue);
+   }
+   UserDomainUnlockExclusive(DLT_POST, bDomPost);
+}
+
 VOID FASTCALL
 MsqIncPaintCountQueue(PTHREADINFO pti)
 {
@@ -658,6 +718,10 @@ MsqPostMouseMove(PTHREADINFO pti, MSG* Msg, LONG_PTR ExtraInfo)
     {
        // Look at the end of the list,
        Message = CONTAINING_RECORD(ListHead->Blink, USER_MESSAGE, ListEntry);
+       while (Message->dwQEvent == POSTEVENT_CMT && Message->ListEntry.Blink != ListHead)
+       {
+          Message = CONTAINING_RECORD(Message->ListEntry.Blink, USER_MESSAGE, ListEntry);
+       }
 
        // If the mouse move message is existing on the list,
        if (Message->Msg.message == WM_MOUSEMOVE)
@@ -707,12 +771,46 @@ IntCoalesceMouseMove(PTHREADINFO pti)
     pti->MessageQueue->QF_flags &= ~QF_MOUSEMOVED;
 }
 
+static VOID FASTCALL
+MsqCancelMouseTrackingForMove(PDESKTOP pDesk, PUSER_MESSAGE_QUEUE MessageQueue)
+{
+   PWND pwndTrack = pDesk->spwndTrack;
+   PTHREADINFO ptiTrack;
+   MSG Msg;
+
+   if (!pwndTrack || !(pDesk->dwDTFlags & (DF_TME_LEAVE|DF_TME_HOVER)))
+      return;
+
+   ptiTrack = pwndTrack->head.pti;
+   ASSERT(ptiTrack != NULL);
+   if (ptiTrack->MessageQueue == MessageQueue)
+      return;
+
+   if (pDesk->dwDTFlags & DF_TME_LEAVE)
+   {
+      Msg.hwnd = UserHMGetHandle(pwndTrack);
+      Msg.message = (pDesk->htEx != HTCLIENT) ? WM_NCMOUSELEAVE : WM_MOUSELEAVE;
+      Msg.wParam = 0;
+      Msg.lParam = 0;
+      Msg.time = EngGetTickCount32();
+      Msg.pt = gpsi->ptCursor;
+      MsqPostMessage(ptiTrack, &Msg, TRUE, QS_EVENT, POSTEVENT_CMT, 0);
+   }
+
+   if (pDesk->dwDTFlags & DF_TME_HOVER)
+      IntKillTimer(pwndTrack, ID_EVENT_SYSTIMER_MOUSEHOVER, TRUE);
+
+   pDesk->dwDTFlags &= ~(DF_TME_LEAVE|DF_TME_HOVER);
+   pDesk->spwndTrack = NULL;
+}
+
 BOOL FASTCALL
 co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook)
 {
    MSLLHOOKSTRUCT MouseHookData;
 //   PDESKTOP pDesk;
-   PWND pwnd, pwndDesktop;
+   PWND pwnd, pwndDesktop, pwndTop = NULL;
+   BOOLEAN ToSink;
    HDC hdcScreen;
    PTHREADINFO pti;
    PUSER_MESSAGE_QUEUE MessageQueue;
@@ -720,8 +818,8 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
 
    Msg->time = EngGetTickCount32();
 
-   MouseHookData.pt.x = LOWORD(Msg->lParam);
-   MouseHookData.pt.y = HIWORD(Msg->lParam);
+   MouseHookData.pt.x = (SHORT)LOWORD(Msg->lParam);
+   MouseHookData.pt.y = (SHORT)HIWORD(Msg->lParam);
    switch (Msg->message)
    {
       case WM_MOUSEWHEEL:
@@ -753,7 +851,7 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
    }
 
    /* Get the desktop window */
-   pwndDesktop = UserGetDesktopWindow();
+   pwndDesktop = UserGetInputDesktopWindow();
    if (!pwndDesktop) return TRUE;
 //   pDesk = pwndDesktop->head.rpdesk;
 
@@ -765,10 +863,18 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
    }
    else
    {
-       pwnd = IntTopLevelWindowFromPoint(Msg->pt.x, Msg->pt.y);
+       pwnd = pwndTop = IntTopLevelWindowFromPoint(Msg->pt.x, Msg->pt.y);
        if (pwnd && pwnd != pwndDesktop)
            pwnd = IntInputWindowFromPoint(pwnd, Msg->pt.x, Msg->pt.y);
        if (pwnd) Msg->hwnd = UserHMGetHandle(pwnd);
+   }
+
+   ToSink = co_PointerMouseToSink(pwndTop, pwnd, Msg, dwExtraInfo);
+   if (ToSink && Msg->hwnd)
+   {
+       pwnd = ValidateHwndNoErr(Msg->hwnd);
+       if (!pwnd)
+           Msg->hwnd = NULL;
    }
 
    hdcScreen = IntGetScreenDC();
@@ -814,8 +920,12 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
            IntSetCurrentCursorObject(IntGetPhysicalCursor(MessageQueue->CursorObject));
            gpqCursor = MessageQueue;
 
+           MsqCancelMouseTrackingForMove(pwndDesktop->head.rpdesk, MessageQueue);
+           if (!ToSink && !RawInputIsNoLegacy(pti->ppi, RIM_TYPEMOUSE))
+               ToSink = DelegateMouse(pwnd, Msg, dwExtraInfo, &gMouseInputSource);
+
            /* Mouse move is a special case */
-           if (!RawInputIsNoLegacy(pti->ppi, RIM_TYPEMOUSE))
+           if (!ToSink && !RawInputIsNoLegacy(pti->ppi, RIM_TYPEMOUSE))
            {
                MessageQueue->QF_flags |= QF_MOUSEMOVED;
                gdwMouseMoveExtraInfo = dwExtraInfo;
@@ -824,7 +934,8 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
                MsqWakeQueue(pti, QS_MOUSEMOVE, TRUE);
            }
        }
-       else if (!RawInputIsNoLegacy(pti->ppi, RIM_TYPEMOUSE))
+       else if (!ToSink && !RawInputIsNoLegacy(pti->ppi, RIM_TYPEMOUSE) &&
+                !DelegateMouse(pwnd, Msg, dwExtraInfo, &gMouseInputSource))
        {
            if (!IntGetCaptureWindow())
            {
@@ -946,6 +1057,12 @@ FreeUserMessage(PUSER_SENT_MESSAGE Message)
 {
    Message->pkCompletionEvent = NULL;
 
+   ASSERT(!Message->OwnedLParamSize || !Message->HasPackedLParam);
+   if (Message->OwnedLParamSize && Message->Msg.lParam)
+      ExFreePoolWithTag((PVOID)Message->Msg.lParam, TAG_MSG);
+   Message->Msg.lParam = 0;
+   Message->OwnedLParamSize = 0;
+
    /* Remove it from the list */
    RemoveEntryList(&Message->ListEntry);
 
@@ -1059,7 +1176,7 @@ co_MsqDispatchOneSentMessage(
 
    // Processing a message sent to it from another thread.
    if ( ( Message->ptiSender && pti != Message->ptiSender) ||
-        ( Message->ptiCallBackSender && pti != Message->ptiCallBackSender ))
+        ( Message->ptiCallBackSender && (pti != Message->ptiCallBackSender || !Message->CompletionCallback) ))
    {  // most likely, but, to be sure.
       pti->pcti->CTI_flags |= CTI_INSENDMESSAGE; // Let the user know...
    }
@@ -1238,6 +1355,7 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    PUSER_SENT_MESSAGE SaveMsg, Message;
    NTSTATUS WaitStatus;
    LARGE_INTEGER Timeout;
+   ULONGLONG Deadline;
    PLIST_ENTRY Entry;
    PWND pWnd;
    BOOLEAN SwapStateEnabled = FALSE;
@@ -1269,6 +1387,8 @@ co_MsqSendMessage(PTHREADINFO ptirec,
       if (uResult) *uResult = -1;
       return STATUS_UNSUCCESSFUL;
    }
+
+   co_CoreMsgDrainCompletions(pti);
 
    // Should we do the same for No Wait?
    if ( HookMessage == MSQ_NORMAL )
@@ -1318,12 +1438,36 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    }
 
    Timeout.QuadPart = Int32x32To64(-10000,uTimeout); // Pass SMTO test with a TO of 0x80000000.
+   Deadline = KeQueryInterruptTime() - Timeout.QuadPart;
    TRACE("Timeout val %lld\n",Timeout.QuadPart);
 
    Message->Msg.hwnd = Wnd;
    Message->Msg.message = Msg;
    Message->Msg.wParam = wParam;
    Message->Msg.lParam = lParam;
+
+   /* The receiver may still run after a timeout returns: it must not touch the sender's buffer */
+   if (HookMessage == MSQ_NORMAL && lParam && (ULONG_PTR)lParam >= MmUserProbeAddress)
+   {
+      PVOID Copy;
+      SIZE_T Size;
+      NTSTATUS CaptureStatus = IntCaptureSentLParam(Msg, wParam, lParam, &Copy, &Size);
+      if (!NT_SUCCESS(CaptureStatus))
+      {
+         ERR("MsqSendMessage(): Not enough memory to copy the parameters\n");
+         /* The message is not on a list yet: FreeUserMessage would unlink it and fail the list check */
+         ExFreeToPagedLookasideList(pgSendMsgLookasideList, Message);
+         ASSERT(UserIsEnteredExclusive());
+         SendMsgCount--;
+         if (uResult) *uResult = -1;
+         return CaptureStatus;
+      }
+      if (Copy)
+      {
+         Message->Msg.lParam = (LPARAM)Copy;
+         Message->OwnedLParamSize = Size;
+      }
+   }
    Message->ptiReceiver = ptirec;
    Message->ptiSender = pti;
    Message->HookMessage = HookMessage;
@@ -1400,9 +1544,6 @@ co_MsqSendMessage(PTHREADINFO ptirec,
          ERR("Bk Receiving Thread woken up dead!\n");
          Message->flags |= SMF_RECEIVERDIED;
       }
-
-      while (co_MsqDispatchOneSentMessage(pti))
-         ;
    }
    else
    {
@@ -1414,6 +1555,12 @@ co_MsqSendMessage(PTHREADINFO ptirec,
 
       do
       {
+         if (uTimeout && Timeout.QuadPart <= 0)
+         {
+            ULONGLONG Now = KeQueryInterruptTime();
+            Timeout.QuadPart = (Now >= Deadline) ? 0 : -(LONGLONG)(Deadline - Now);
+         }
+
          UserLeaveCo();
 
          WaitStatus = KeWaitForMultipleObjects( 3,
@@ -1430,7 +1577,10 @@ co_MsqSendMessage(PTHREADINFO ptirec,
          if (WaitStatus == STATUS_TIMEOUT)
          {
             if ((Flags & SMTO_NOTIMEOUTIFNOTHUNG) && !MsqIsHung(ptirec, MSQ_HUNG))
+            {
+               Deadline = KeQueryInterruptTime() - Int32x32To64(-10000, uTimeout);
                continue;
+            }
 
             /* Look up if the message has not yet been dispatched, if so
                make sure it can't pass a result and it must not set the completion event anymore */
@@ -1505,6 +1655,13 @@ co_MsqSendMessage(PTHREADINFO ptirec,
    KeSetEvent(pti->pEventQueueServer, IO_NO_INCREMENT, FALSE);
 
    Result = Message->lResult;
+
+   /* After ReplyMessage the receiver is still running and may still write the copy */
+   if (Message->OwnedLParamSize && WaitStatus == STATUS_WAIT_0 && !(Message->flags & SMF_RECEIVERBUSY))
+   {
+      ASSERT(Message->Msg.lParam && Message->Msg.lParam != lParam);
+      IntReturnSentLParam(Msg, wParam, lParam, (PVOID)Message->Msg.lParam, Message->OwnedLParamSize);
+   }
 
    // Determine whether this message is being processed or not.
    if ((Message->flags & (SMF_RECEIVERBUSY|SMF_RECEIVEDMESSAGE)) != SMF_RECEIVEDMESSAGE)
@@ -1594,6 +1751,19 @@ MsqPostMessageEx(PTHREADINFO pti,
    TRACE("Post Message %d\n", PostMsgCount);
 }
 
+/* The last message of a thread, if it is this one and nobody has looked at it yet */
+PUSER_MESSAGE FASTCALL
+MsqLastPostedMessage(PTHREADINFO pti, HWND hwnd, UINT Message)
+{
+   PUSER_MESSAGE Last;
+
+   ASSERT(UserIsEnteredExclusive());
+   if (IsListEmpty(&pti->PostedMessagesListHead))
+      return NULL;
+   Last = CONTAINING_RECORD(pti->PostedMessagesListHead.Blink, USER_MESSAGE, ListEntry);
+   return (Last->Msg.hwnd == hwnd && Last->Msg.message == Message) ? Last : NULL;
+}
+
 BOOL FASTCALL
 MsqPostRawInputMessage(PTHREADINFO pti,
                        MSG* Msg,
@@ -1640,11 +1810,11 @@ MsqPostQuitMessage(PTHREADINFO pti, ULONG ExitCode)
  */
 static void MsqSendParentNotify( PWND pwnd, WORD event, WORD idChild, POINT pt )
 {
-    PWND pwndDesktop = UserGetDesktopWindow();
+    PWND pwndDesktop = UserGetInputDesktopWindow();
 
     /* pt has to be in the client coordinates of the parent window */
-    pt.x += pwndDesktop->rcClient.left - pwnd->rcClient.left;
-    pt.y += pwndDesktop->rcClient.top - pwnd->rcClient.top;
+    pt.x -= pwnd->rcClient.left;
+    pt.y -= pwnd->rcClient.top;
 
     for (;;)
     {
@@ -1733,7 +1903,7 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
     PDESKTOP pDesk;
 
     pti = PsGetCurrentThreadWin32Thread();
-    pwndDesktop = UserGetDesktopWindow();
+    pwndDesktop = UserGetInputDesktopWindow();
     if (pwndDesktop == NULL)
     {
         ERR("No desktop window!\n");
@@ -1824,8 +1994,8 @@ BOOL co_IntProcessMouseMessage(MSG* msg, BOOL* RemoveMessages, BOOL* NotForUs, L
             /* FIXME: should differentiate popups and top-level menus */
             if (!(MessageQueue->MenuOwner))
             {
-                pt.x += pwndDesktop->rcClient.left - pwndMsg->rcClient.left;
-                pt.y += pwndDesktop->rcClient.top - pwndMsg->rcClient.top;
+                pt.x -= pwndMsg->rcClient.left;
+                pt.y -= pwndMsg->rcClient.top;
             }
         }
     }
@@ -2082,7 +2252,7 @@ BOOL co_IntProcessKeyboardMessage(MSG* Msg, BOOL* RemoveMessages)
     if (*RemoveMessages)
     {
         if ((uMsg == WM_KEYDOWN) &&
-            (Msg->hwnd != IntGetDesktopWindow()))
+            (Msg->hwnd != IntGetInputDesktopWindow()))
         {
             /* Handle F1 key by sending out WM_HELP message */
             if (Msg->wParam == VK_F1)
@@ -2233,6 +2403,8 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
 
    if (!filter_contains_hw_range( MsgFilterLow, MsgFilterHigh )) return FALSE;
 
+   MsqClearTakenInputBits(pti);
+
    ListHead = MessageQueue->HardwareMessagesListHead.Flink;
 
    if (IsListEmpty(ListHead)) return FALSE;
@@ -2257,10 +2429,35 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
       CurrentMessage = CONTAINING_RECORD(ListHead, USER_MESSAGE, ListEntry);
       ListHead = ListHead->Flink;
 
+      if (CurrentMessage->dwQEvent == POSTEVENT_CMT)
+      {
+         if (CurrentMessage->pti != pti)
+            continue;
+
+         msg = CurrentMessage->Msg;
+         QS_Flags = CurrentMessage->QS_Flags;
+         ASSERT(pti->MessageQueue == MessageQueue);
+         ASSERT(QS_Flags == QS_EVENT);
+         ASSERT(msg.message == WM_MOUSELEAVE || msg.message == WM_NCMOUSELEAVE);
+         MsqDestroyMessage(CurrentMessage);
+         ClearMsgBitsMask(pti, QS_Flags);
+         UserPostMessage(msg.hwnd, msg.message, 0, 0);
+         continue;
+      }
+
       if (MessageQueue->idSysPeek == (ULONG_PTR)CurrentMessage)
       {
          TRACE("Skip this message due to it is in play!\n");
          continue;
+      }
+
+      if (IS_KBD_MESSAGE(CurrentMessage->Msg.message))
+      {
+         /* A queued key goes to the window that has the focus when it is retrieved, not when it was queued */
+         PWND pwndKeyTarget = MessageQueue->spwndFocus ? MessageQueue->spwndFocus : MessageQueue->spwndActive;
+
+         ASSERT(MessageQueue->ptiSysLock == pti);
+         CurrentMessage->Msg.hwnd = pwndKeyTarget ? UserHMGetHandle(pwndKeyTarget) : NULL;
       }
 /*
  MSDN:
@@ -2274,6 +2471,28 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
             ( is_mouse_message(CurrentMessage->Msg.message) ) ) && // Null window for anything mouse.
             ( QSflags & QS_INPUT ) )
       {
+         if (IS_KBD_MESSAGE(CurrentMessage->Msg.message) &&
+             (MsgFilterLow != 0 || MsgFilterHigh != 0) &&
+             (CurrentMessage->Msg.message < MsgFilterLow || CurrentMessage->Msg.message > MsgFilterHigh))
+         {
+            continue;
+         }
+
+         if (IS_KBD_MESSAGE(CurrentMessage->Msg.message))
+         {
+            PWND pwndKey = ValidateHwndNoErr(CurrentMessage->Msg.hwnd);
+
+            if (pwndKey && pwndKey->head.pti != pti &&
+                pwndKey->head.pti->MessageQueue == MessageQueue &&
+                !(pwndKey->head.pti->TIF_flags & TIF_INCLEANUP))
+            {
+               ASSERT(MessageQueue->ptiSysLock == pti);
+               ASSERT(MessageQueue->cThreads > 1);
+               Ret = FALSE;
+               break;
+            }
+         }
+
          idSave = MessageQueue->idSysPeek;
          MessageQueue->idSysPeek = (ULONG_PTR)CurrentMessage;
 
@@ -2383,13 +2602,17 @@ MsqPeekMessage(IN PTHREADINFO pti,
                   IN UINT QSflags,
                   OUT LONG_PTR *ExtraInfo,
                   OUT DWORD *dwQEvent,
-                  OUT PMSG Message)
+                  OUT PMSG Message,
+                  OUT PUSER_MESSAGE *Delegated,
+                  OUT BOOLEAN *Passed)
 {
    PUSER_MESSAGE CurrentMessage;
    PLIST_ENTRY ListHead;
    DWORD QS_Flags;
    BOOL Ret = FALSE;
 
+   *Delegated = NULL;
+   *Passed = FALSE;
    ListHead = pti->PostedMessagesListHead.Flink;
 
    if (IsListEmpty(ListHead)) return FALSE;
@@ -2406,8 +2629,13 @@ MsqPeekMessage(IN PTHREADINFO pti,
  */
       if (!(QSflags & QS_POSTMESSAGE) && !(CurrentMessage->QS_Flags & QSflags))
          continue;
+      if ((CurrentMessage->QS_Flags & QS_EVENT) && !(QSflags & QS_EVENT))
+         continue;
+      if (CurrentMessage->dwQEvent == POSTEVENT_NWE && !(QSflags & QS_SENDMESSAGE))
+         continue;
 
       if ( ( !Window || // 1
+            ( Window != PWND_BOTTOM && CurrentMessage->dwQEvent == POSTEVENT_NWE ) ||
             ( Window == PWND_BOTTOM && CurrentMessage->Msg.hwnd == NULL ) || // 2
             ( Window != PWND_BOTTOM && UserHMGetHandle(Window) == CurrentMessage->Msg.hwnd ) ) && // 3
             ( ( ( MsgFilterLow == 0 && MsgFilterHigh == 0 ) && CurrentMessage->QS_Flags & QSflags ) ||
@@ -2418,8 +2646,18 @@ MsqPeekMessage(IN PTHREADINFO pti,
          QS_Flags   = CurrentMessage->QS_Flags;
          if (dwQEvent) *dwQEvent = CurrentMessage->dwQEvent;
 
+         if (CurrentMessage->dwQEvent == POSTEVENT_DELEGATED)
+         {
+            *Delegated = CurrentMessage;
+            return TRUE;
+         }
+         *Passed = CurrentMessage->dwQEvent == POSTEVENT_PASSED;
+
          if (CurrentMessage->RawInput)
             RawInputSetThreadData(pti, CurrentMessage, Remove);
+
+         if (QS_Flags & QS_MOUSE)
+            pti->MessageQueue->ExtraInfo = *ExtraInfo;
 
          if (Remove)
          {
@@ -2441,7 +2679,11 @@ NTSTATUS FASTCALL
 co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
                          UINT MsgFilterMin, UINT MsgFilterMax)
 {
+   PVOID WaitObjects[2];
    NTSTATUS ret = STATUS_SUCCESS;
+
+   if (co_CoreMsgDrainCompletions(pti))
+      return STATUS_SUCCESS;
 
    // Post mouse moves before waiting for messages.
    if (pti->MessageQueue->QF_flags & QF_MOUSEMOVED)
@@ -2457,11 +2699,16 @@ co_MsqWaitForNewMessages(PTHREADINFO pti, PWND WndFilter,
 
    UserLeaveCo();
 
-   ret = KeWaitForSingleObject( pti->pEventQueueServer,
-                                UserRequest,
-                                UserMode,
-                                FALSE,
-                                NULL );
+   WaitObjects[0] = pti->pEventQueueServer;
+   WaitObjects[1] = pti->pCompletionPort;
+   ret = KeWaitForMultipleObjects( CoreMsgDrainsCompletions(pti) ? 2 : 1,
+                                   WaitObjects,
+                                   WaitAny,
+                                   UserRequest,
+                                   UserMode,
+                                   FALSE,
+                                   NULL,
+                                   NULL );
    UserEnterCo();
    if (pti->pcti)
       pti->pcti->fsWakeMask = 0;
@@ -2735,13 +2982,32 @@ MsqCleanupMessageQueue(PTHREADINFO pti)
                 message queue instead of queue given for cleanup */
        if (IntGetSysCursorInfo()->CurrentCursorObject == pCursor)
        {
+           PCURICON_OBJECT pArrow = SYSTEMCUR(ARROW);
            HDC hdcScreen;
+           MSG Msg;
 
            /* Get the screen DC */
            hdcScreen = IntGetScreenDC();
-           if (hdcScreen)
-               GreMovePointer(hdcScreen, -1, -1);
-           IntSetCurrentCursorObject(NULL);
+           if (pCursor->head.ppi != NULL)
+           {
+               if (hdcScreen && pArrow)
+               {
+                   IntSetPointerShape(hdcScreen, IntGetPhysicalCursor(pArrow));
+               }
+               else
+               {
+                   if (hdcScreen)
+                       GreMovePointer(hdcScreen, -1, -1);
+                   IntSetCurrentCursorObject(NULL);
+               }
+           }
+
+           Msg.message = WM_MOUSEMOVE;
+           Msg.wParam = UserGetMouseButtonsState();
+           Msg.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
+           Msg.pt = gpsi->ptCursor;
+           Msg.time = EngGetTickCount32();
+           co_MsqInsertMouseMessage(&Msg, 0, 0, FALSE);
        }
 
        TRACE("DereferenceObject pCursor\n");

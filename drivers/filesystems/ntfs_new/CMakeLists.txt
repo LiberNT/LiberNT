@@ -4,6 +4,7 @@ list(APPEND SOURCE
      ea.c
      fastio.c
      fileinfo.c
+     flush.c
      fsctrl.c
      ntblockio.c
      ntfsinit.c

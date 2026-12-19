@@ -619,7 +619,7 @@ static void compare_elements(const D3DVERTEXELEMENT9 *elements, const D3DVERTEXE
 
         status = !end1 ^ !end2;
         ok(!status, "Line %u, test %u: Mismatch in size, test declaration is %s than expected.\n",
-                line, test_id, end1 ? "shorter" : "longer");
+                line, test_id, end1 ? "longer" : "shorter");
         if (status)
         {
             print_elements(elements);
@@ -1201,7 +1201,7 @@ static void D3DXCreateMeshTest(void)
     IDirect3DDevice9 *device, *test_device;
     ID3DXMesh *d3dxmesh;
     int i, size;
-    D3DVERTEXELEMENT9 test_decl[MAX_FVF_DECL_SIZE];
+    D3DVERTEXELEMENT9 test_decl[MAX_FVF_DECL_SIZE], decl_long[MAX_FVF_DECL_SIZE + 5];
     DWORD options;
     struct mesh mesh;
     struct test_context *test_context;
@@ -1397,6 +1397,24 @@ static void D3DXCreateMeshTest(void)
     /* Test a declaration with multiple streams. */
     hr = D3DXCreateMesh(1, 3, D3DXMESH_MANAGED, decl3, device, &d3dxmesh);
     ok(hr == D3DERR_INVALIDCALL, "Got result %lx, expected %lx (D3DERR_INVALIDCALL)\n", hr, D3DERR_INVALIDCALL);
+
+    /* Test a declaration that is too long. */
+    for (i = 0; i < ARRAY_SIZE(decl_long) - 1; ++i)
+    {
+        decl_long[i].Stream = 0;
+        decl_long[i].Offset = 0;
+        decl_long[i].Type = D3DDECLTYPE_FLOAT3;
+        decl_long[i].Method = D3DDECLMETHOD_DEFAULT;
+        decl_long[i].Usage = D3DDECLUSAGE_POSITION;
+        decl_long[i].UsageIndex = i;
+    }
+    decl_long[i].Stream = 0xff;
+    /* Crashes on native. */
+    if (0)
+    {
+    hr = D3DXCreateMesh(1, 3, D3DXMESH_MANAGED, decl_long, device, &d3dxmesh);
+    ok(hr == D3DERR_INVALIDCALL, "Got result %lx, expected %lx (D3DERR_INVALIDCALL)\n", hr, D3DERR_INVALIDCALL);
+    }
 
     free_test_context(test_context);
 }
@@ -2163,6 +2181,88 @@ static void check_user_data(struct test_load_user_data *user_data, unsigned int 
 
 DEFINE_GUID(TID_TestDataGuid, 0x12345678, 0x1234, 0x1234, 0x12, 0x34, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11);
 
+static void check_box_anim_controller(ID3DXAnimationController *controller)
+{
+    static const float expected_x[] = {-100.0f, -75.0f, -50.0f, -25.5f, 0.0f, 25.5f, 50.0f, 75.5f, 100.0f};
+    ID3DXKeyframedAnimationSet *keyframed_set;
+    D3DXKEY_VECTOR3 translation_keys[9];
+    ID3DXAnimationSet *set, *set2;
+    const char *name;
+    unsigned int i;
+    UINT index;
+    HRESULT hr;
+
+    ok(controller->lpVtbl->GetMaxNumAnimationOutputs(controller) == 1, "Got %u outputs.\n",
+            controller->lpVtbl->GetMaxNumAnimationOutputs(controller));
+    ok(controller->lpVtbl->GetMaxNumAnimationSets(controller) == 1, "Got %u sets.\n",
+            controller->lpVtbl->GetMaxNumAnimationSets(controller));
+    ok(controller->lpVtbl->GetMaxNumTracks(controller) == 2, "Got %u tracks.\n",
+            controller->lpVtbl->GetMaxNumTracks(controller));
+    ok(controller->lpVtbl->GetMaxNumEvents(controller) == 30, "Got %u events.\n",
+            controller->lpVtbl->GetMaxNumEvents(controller));
+    ok(controller->lpVtbl->GetNumAnimationSets(controller) == 1, "Got %u animation sets.\n",
+            controller->lpVtbl->GetNumAnimationSets(controller));
+
+    hr = controller->lpVtbl->GetAnimationSet(controller, 0, &set);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    if (FAILED(hr))
+        return;
+    name = set->lpVtbl->GetName(set);
+    ok(!strcmp(name, "AnimationSet0"), "Got name %s.\n", debugstr_a(name));
+    hr = controller->lpVtbl->GetAnimationSetByName(controller, "AnimationSet0", &set2);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    ok(set2 == set, "Got set %p, expected %p.\n", set2, set);
+    if (SUCCEEDED(hr))
+        set2->lpVtbl->Release(set2);
+    set2 = NULL;
+    hr = controller->lpVtbl->GetTrackAnimationSet(controller, 0, &set2);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    ok(set2 == set, "Got track set %p, expected %p.\n", set2, set);
+    if (SUCCEEDED(hr) && set2)
+        set2->lpVtbl->Release(set2);
+
+    hr = set->lpVtbl->QueryInterface(set, &IID_ID3DXKeyframedAnimationSet, (void **)&keyframed_set);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    set->lpVtbl->Release(set);
+    if (FAILED(hr))
+        return;
+
+    ok(keyframed_set->lpVtbl->GetSourceTicksPerSecond(keyframed_set) == 4800.0, "Got %.8e ticks per second.\n",
+            keyframed_set->lpVtbl->GetSourceTicksPerSecond(keyframed_set));
+    ok(keyframed_set->lpVtbl->GetPlaybackType(keyframed_set) == D3DXPLAY_LOOP, "Got playback type %u.\n",
+            keyframed_set->lpVtbl->GetPlaybackType(keyframed_set));
+    ok(keyframed_set->lpVtbl->GetNumAnimations(keyframed_set) == 1, "Got %u animations.\n",
+            keyframed_set->lpVtbl->GetNumAnimations(keyframed_set));
+    hr = keyframed_set->lpVtbl->GetAnimationNameByIndex(keyframed_set, 0, &name);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    if (SUCCEEDED(hr))
+        ok(!strcmp(name, "CubeFrame"), "Got name %s.\n", debugstr_a(name));
+    index = 0xdeadbeef;
+    hr = keyframed_set->lpVtbl->GetAnimationIndexByName(keyframed_set, "CubeFrame", &index);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    ok(!index, "Got index %u.\n", index);
+    ok(!keyframed_set->lpVtbl->GetNumScaleKeys(keyframed_set, 0), "Got %u scale keys.\n",
+            keyframed_set->lpVtbl->GetNumScaleKeys(keyframed_set, 0));
+    ok(!keyframed_set->lpVtbl->GetNumRotationKeys(keyframed_set, 0), "Got %u rotation keys.\n",
+            keyframed_set->lpVtbl->GetNumRotationKeys(keyframed_set, 0));
+    ok(keyframed_set->lpVtbl->GetNumTranslationKeys(keyframed_set, 0) == ARRAY_SIZE(expected_x),
+            "Got %u translation keys.\n", keyframed_set->lpVtbl->GetNumTranslationKeys(keyframed_set, 0));
+    memset(translation_keys, 0, sizeof(translation_keys));
+    hr = keyframed_set->lpVtbl->GetTranslationKeys(keyframed_set, 0, translation_keys);
+    ok(hr == D3D_OK, "Unexpected hr %#lx.\n", hr);
+    for (i = 0; i < ARRAY_SIZE(expected_x); ++i)
+    {
+        ok(translation_keys[i].Time == (i + 1) * 10.0f, "Key %u: got time %.8e.\n", i, translation_keys[i].Time);
+        ok(translation_keys[i].Value.x == expected_x[i] && !translation_keys[i].Value.y
+                && !translation_keys[i].Value.z, "Key %u: got value %.8e, %.8e, %.8e.\n", i,
+                translation_keys[i].Value.x, translation_keys[i].Value.y, translation_keys[i].Value.z);
+    }
+    ok(keyframed_set->lpVtbl->GetPeriod(keyframed_set) == 90.0 / 4800.0, "Got period %.16e.\n",
+            keyframed_set->lpVtbl->GetPeriod(keyframed_set));
+
+    keyframed_set->lpVtbl->Release(keyframed_set);
+}
+
 static void D3DXLoadMeshTest(void)
 {
     static const char empty_xfile[] = "xof 0303txt 0032";
@@ -2643,6 +2743,8 @@ static void D3DXLoadMeshTest(void)
     if (SUCCEEDED(hr))
     {
         ok(controller != NULL, "Animation Controller NULL.\n");
+        if (controller)
+            check_box_anim_controller(controller);
 
         hr = D3DXFrameDestroy(frame_hier, &alloc_hier);
         ok(hr == D3D_OK, "Expected D3D_OK, got %#lx.\n", hr);
@@ -4665,6 +4767,8 @@ static void test_get_decl_length(void)
         {7, 8, D3DDECLTYPE_FLOAT1, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
         D3DDECL_END(),
     };
+    D3DVERTEXELEMENT9 decl_long[MAX_FVF_DECL_SIZE + 5];
+    unsigned int i;
     UINT size;
 
     size = D3DXGetDeclLength(declaration1);
@@ -4672,6 +4776,19 @@ static void test_get_decl_length(void)
 
     size = D3DXGetDeclLength(declaration2);
     ok(size == 16, "Got size %u, expected 16.\n", size);
+
+    for (i = 0; i < ARRAY_SIZE(decl_long) - 1; ++i)
+    {
+        decl_long[i].Stream = 0;
+        decl_long[i].Offset = 0;
+        decl_long[i].Type = D3DDECLTYPE_FLOAT3;
+        decl_long[i].Method = D3DDECLMETHOD_DEFAULT;
+        decl_long[i].Usage = D3DDECLUSAGE_POSITION;
+        decl_long[i].UsageIndex = i;
+    }
+    decl_long[i].Stream = 0xff;
+    size = D3DXGetDeclLength(decl_long);
+    ok(size == 69, "Got size %u, expected 16.\n", size);
 }
 
 static void test_get_decl_vertex_size(void)
@@ -4727,6 +4844,7 @@ static void test_get_decl_vertex_size(void)
         12, 16, 20, 24,
         12, 12, 16, 16,
     };
+    D3DVERTEXELEMENT9 decl_long[MAX_FVF_DECL_SIZE + 5];
     unsigned int i;
     UINT size;
 
@@ -4744,6 +4862,22 @@ static void test_get_decl_vertex_size(void)
         size = D3DXGetDeclVertexSize(declaration2, i);
         ok(size == sizes2[i], "Got size %u for stream %u, expected %u.\n", size, i, sizes2[i]);
     }
+
+    for (i = 0; i < ARRAY_SIZE(decl_long) - 1; ++i)
+    {
+        decl_long[i].Stream = 0;
+        decl_long[i].Offset = 0;
+        decl_long[i].Type = D3DDECLTYPE_FLOAT3;
+        decl_long[i].Method = D3DDECLMETHOD_DEFAULT;
+        decl_long[i].Usage = D3DDECLUSAGE_POSITION;
+        decl_long[i].UsageIndex = i;
+    }
+    decl_long[i].Stream = 0xff;
+
+    size = D3DXGetDeclVertexSize(decl_long, 0);
+    ok(size == 12, "Unexpected size %u.\n", size);
+    size = D3DXGetDeclVertexSize(decl_long, 1);
+    ok(!size, "Unexpected size %u.\n", size);
 }
 
 static void D3DXGenerateAdjacencyTest(void)
@@ -4948,7 +5082,7 @@ static void test_update_semantics(void)
     void *vertex_buffer;
     void *index_buffer;
     DWORD *attributes_buffer;
-    D3DVERTEXELEMENT9 declaration[MAX_FVF_DECL_SIZE];
+    D3DVERTEXELEMENT9 declaration[MAX_FVF_DECL_SIZE], decl_long[MAX_FVF_DECL_SIZE + 5];
     D3DVERTEXELEMENT9 *decl_ptr;
     DWORD exp_vertex_size = sizeof(*vertices);
     DWORD vertex_size = 0;
@@ -5180,6 +5314,36 @@ static void test_update_semantics(void)
                    sizeof(declaration_not_4_byte_aligned_offset));
     ok(equal == 0, "Vertex declarations were not equal\n");
 
+    /* Declaration too long */
+    hr = mesh->lpVtbl->UpdateSemantics(mesh, declaration0); /* Set a valid declaration */
+    ok(hr == D3D_OK, "Unexpected hr %#lx\n", hr);
+    hr = mesh->lpVtbl->GetDeclaration(mesh, decl_long);
+    ok(hr == D3D_OK, "Unexpected hr %#lx\n", hr);
+    for (i = 3; i < ARRAY_SIZE(decl_long) - 1; ++i)
+    {
+        decl_long[i].Stream = 0;
+        decl_long[i].Offset = 0;
+        decl_long[i].Type = D3DDECLTYPE_FLOAT3;
+        decl_long[i].Method = D3DDECLMETHOD_DEFAULT;
+        decl_long[i].Usage = D3DDECLUSAGE_POSITION;
+        decl_long[i].UsageIndex = i;
+    }
+    decl_long[i].Stream = 0xff;
+    /* Native just crashes in UpdateSemantics() */
+    if (0)
+    {
+    hr = mesh->lpVtbl->UpdateSemantics(mesh, decl_long);
+    ok(hr == D3D_OK, "Unexpected hr %#lx\n", hr);
+    vertex_size = mesh->lpVtbl->GetNumBytesPerVertex(mesh);
+    ok(vertex_size == exp_vertex_size, "Got vertex declaration size %lu, expected %lu\n",
+            vertex_size, exp_vertex_size);
+    memset(declaration, 0, sizeof(declaration));
+    hr = mesh->lpVtbl->GetDeclaration(mesh, declaration);
+    ok(hr == D3D_OK, "Couldn't get vertex declaration. Got %#lx, expected D3D_OK\n", hr);
+    equal = memcmp(declaration, decl_long, sizeof(decl_long));
+    ok(equal == 0, "Vertex declarations were not equal\n");
+    }
+
 cleanup:
     if (mesh)
         mesh->lpVtbl->Release(mesh);
@@ -5377,6 +5541,7 @@ static void test_create_skin_info(void)
         {
             /* test [GS]etFVF and [GS]etDeclaration */
             D3DVERTEXELEMENT9 declaration_in[MAX_FVF_DECL_SIZE];
+            D3DVERTEXELEMENT9 decl_long[MAX_FVF_DECL_SIZE + 5], decl_long2[MAX_FVF_DECL_SIZE + 5];
             DWORD got_fvf;
 
             fvf = D3DFVF_XYZ;
@@ -5385,6 +5550,26 @@ static void test_create_skin_info(void)
 
             hr = skininfo->lpVtbl->SetDeclaration(skininfo, declaration_with_nonzero_stream);
             ok(hr == D3DERR_INVALIDCALL, "Expected D3DERR_INVALIDCALL, got %#lx\n", hr);
+
+            for (i = 0; i < ARRAY_SIZE(decl_long) - 1; ++i)
+            {
+                decl_long[i].Stream = 0;
+                decl_long[i].Offset = 0;
+                decl_long[i].Type = D3DDECLTYPE_FLOAT3;
+                decl_long[i].Method = D3DDECLMETHOD_DEFAULT;
+                decl_long[i].Usage = D3DDECLUSAGE_POSITION;
+                decl_long[i].UsageIndex = i;
+            }
+            decl_long[i].Stream = 0xff;
+            /* Native will happily overflow the buffer and corrupt memory */
+            if (0)
+            {
+            hr = skininfo->lpVtbl->SetDeclaration(skininfo, decl_long);
+            ok(hr == D3D_OK, "Unexpected hr %#lx\n", hr);
+            hr = skininfo->lpVtbl->GetDeclaration(skininfo, decl_long2);
+            ok(hr == D3D_OK, "Expected D3D_OK, got %#lx\n", hr);
+            compare_elements(decl_long2, decl_long, __LINE__, 0);
+            }
 
             hr = skininfo->lpVtbl->SetFVF(skininfo, 0);
             ok(hr == D3D_OK, "Expected D3D_OK, got %#lx\n", hr);
@@ -7037,6 +7222,11 @@ static void test_weld_vertices(void)
         D3DXVECTOR3 position;
         BYTE color[4];
     };
+    struct vertex_color_float
+    {
+        D3DXVECTOR3 position;
+        float color[4];
+    };
     struct vertex_texcoord_short2
     {
         D3DXVECTOR3 position;
@@ -7077,6 +7267,7 @@ static void test_weld_vertices(void)
     UINT vertex_size_texcoord = sizeof(struct vertex_texcoord);
     UINT vertex_size_color = sizeof(struct vertex_color);
     UINT vertex_size_color_ubyte4 = sizeof(struct vertex_color_ubyte4);
+    UINT vertex_size_color_float = sizeof(struct vertex_color_float);
     UINT vertex_size_texcoord_short2 = sizeof(struct vertex_texcoord_short2);
     UINT vertex_size_normal_short4 = sizeof(struct vertex_normal_short4);
     UINT vertex_size_texcoord_float16_2 = sizeof(struct vertex_texcoord_float16_2);
@@ -7167,10 +7358,10 @@ static void test_weld_vertices(void)
         {0, 12, D3DDECLTYPE_FLOAT2, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_TEXCOORD, 10},
         D3DDECL_END()
     };
-    D3DVERTEXELEMENT9 declaration_color2[] =
+    D3DVERTEXELEMENT9 declaration_color_float[] =
     {
         {0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
-        {0, 12, D3DDECLTYPE_D3DCOLOR, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 2},
+        {0, 12, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_COLOR, 0},
         D3DDECL_END()
     };
     D3DVERTEXELEMENT9 declaration_color1[] =
@@ -8007,17 +8198,19 @@ static void test_weld_vertices(void)
     const DWORD exp_face_remap25[] = {0, 1};
     const DWORD exp_vertex_remap25[] = {0, 1, 2, 4, 5, -1};
     const DWORD exp_new_num_vertices25 = ARRAY_SIZE(exp_vertices25);
-    /* Test 26. Weld color with usage index larger than 1. Shows that none of
-     * the epsilon values are used. */
-    const struct vertex_color vertices26[] =
+    /* Test 26. Weld float color. */
+    /* Previously this test used index > 1 but that case appears to be
+     * effectively unhandled in native so the test gave inconsistent
+     * results. */
+    const struct vertex_color_float vertices26[] =
     {
-        {{ 0.0f,  3.0f,  0.f}, 0xFFFFFFFF},
-        {{ 2.0f,  3.0f,  0.f}, 0xFFFFFFFF},
-        {{ 0.0f,  0.0f,  0.f}, 0xFFFFFFFF},
+        {{ 0.0f,  3.0f,  0.f}, {1.0f, 1.0f, 1.0f, 1.0f}},
+        {{ 2.0f,  3.0f,  0.f}, {1.0f, 1.0f, 1.0f, 1.0f}},
+        {{ 0.0f,  0.0f,  0.f}, {1.0f, 1.0f, 1.0f, 1.0f}},
 
-        {{ 3.0f,  3.0f,  0.f}, 0x00000000},
-        {{ 3.0f,  0.0f,  0.f}, 0xFFFFFFFF},
-        {{ 1.0f,  0.0f,  0.f}, 0x01010101},
+        {{ 2.5f,  3.0f,  0.f}, {0.0f, 0.0f, 0.0f, 0.0f}},
+        {{ 3.0f,  0.0f,  0.f}, {1.0f, 1.0f, 1.0f, 1.0f}},
+        {{ 0.5f,  0.0f,  0.f}, {0.1f, 0.1f, 0.1f, 0.1f}},
     };
     const DWORD indices26[] = {0, 1, 2, 3, 4, 5};
     const DWORD attributes26[] = {0, 0};
@@ -8026,24 +8219,19 @@ static void test_weld_vertices(void)
     DWORD flags26 = D3DXWELDEPSILONS_WELDPARTIALMATCHES;
     const D3DXWELDEPSILONS epsilons26 = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f}, 1.0f, 1.0f, 1.0f};
     const DWORD adjacency26[] = {-1, 1, -1, -1, -1, 0};
-    const struct vertex_color exp_vertices26[] =
+    const struct vertex_color_float exp_vertices26[] =
     {
-        {{ 0.0f,  3.0f,  0.f}, 0xFFFFFFFF},
-        {{ 2.0f,  3.0f,  0.f}, 0xFFFFFFFF},
-        {{ 0.0f,  0.0f,  0.f}, 0xFFFFFFFF},
+        {{ 0.0f,  3.0f,  0.f}, {1.0f, 1.0f, 1.0f, 1.0f}},
+        {{ 2.0f,  3.0f,  0.f}, {1.0f, 1.0f, 1.0f, 1.0f}},
+        {{ 0.0f,  0.0f,  0.f}, {1.0f, 1.0f, 1.0f, 1.0f}},
 
-        {{ 2.0f,  3.0f,  0.f}, 0x00000000},
-        {{ 3.0f,  0.0f,  0.f}, 0xFFFFFFFF},
-        {{ 0.0f,  0.0f,  0.f}, 0x01010101},
+        {{ 3.0f,  0.0f,  0.f}, {1.0f, 1.0f, 1.0f, 1.0f}},
     };
-    const DWORD exp_indices26[] = {0, 1, 2, 3, 4, 5};
+    const DWORD exp_indices26[] = {0, 1, 2, 1, 3, 2};
     const DWORD exp_face_remap26[] = {0, 1};
-    const DWORD exp_vertex_remap26[] = {0, 1, 2, 3, 4, 5};
+    const DWORD exp_vertex_remap26[] = {0, 1, 2, 4, -1, -1};
     const DWORD exp_new_num_vertices26 = ARRAY_SIZE(exp_vertices26);
     /* Test 27. Weld color with usage index 1 (specular). */
-    /* Previously this test used float color values and index > 1 but that case
-     * appears to be effectively unhandled in native so the test gave
-     * inconsistent results. */
     const struct vertex_color vertices27[] =
     {
         {{ 0.0f,  3.0f,  0.0f}, 0x00000000},
@@ -8647,8 +8835,8 @@ static void test_weld_vertices(void)
             num_vertices26,
             num_faces26,
             options,
-            declaration_color2,
-            vertex_size_color,
+            declaration_color_float,
+            vertex_size_color_float,
             flags26,
             &epsilons26,
             adjacency26,
@@ -11966,6 +12154,297 @@ static void test_mesh_optimize(void)
     free_test_context(test_context);
 }
 
+static void test_intersect(void)
+{
+    /* Two quads facing the ray: faces 0 and 1 at z = 1.0 (attribute group 0),
+     * faces 2 and 3 at z = 2.0 (attribute group 1). */
+    static const D3DXVECTOR3 vertices[] =
+    {
+        {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 1.0f}, {1.0f, 1.0f, 1.0f},
+        {0.0f, 0.0f, 2.0f}, {1.0f, 0.0f, 2.0f}, {0.0f, 1.0f, 2.0f}, {1.0f, 1.0f, 2.0f},
+    };
+    static const DWORD indices[] = {0, 1, 2, 3, 2, 1, 4, 5, 6, 7, 6, 5};
+    static const DWORD attributes[] = {0, 0, 1, 1};
+    static const DWORD options[] = {D3DXMESH_MANAGED, D3DXMESH_MANAGED | D3DXMESH_32BIT};
+    static const D3DVERTEXELEMENT9 decl_no_position[] =
+    {
+        {0, 0, D3DDECLTYPE_FLOAT3, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_NORMAL, 0},
+        D3DDECL_END()
+    };
+    static const D3DVERTEXELEMENT9 decl_position4[] =
+    {
+        {0, 0, D3DDECLTYPE_FLOAT4, D3DDECLMETHOD_DEFAULT, D3DDECLUSAGE_POSITION, 0},
+        D3DDECL_END()
+    };
+    static const D3DVERTEXELEMENT9 *position_decls[] = {decl_no_position, decl_position4};
+    static const D3DXVECTOR3 ray_dir = {0.0f, 0.0f, 1.0f};
+    static const D3DXVECTOR3 ray_pos = {0.25f, 0.25f, 0.0f};
+    static const D3DXVECTOR3 ray_pos_second = {0.75f, 0.75f, 0.0f};
+    static const D3DXVECTOR3 ray_pos_miss = {2.0f, 2.0f, 0.0f};
+    const D3DXINTERSECTINFO *hit_info;
+    struct test_context *test_context;
+    IDirect3DDevice9 *device;
+    DWORD face_index, count, attrib_table_size;
+    D3DXATTRIBUTERANGE attrib_ranges[3];
+    ID3DXBuffer *all_hits;
+    DWORD *attribute_data;
+    float u, v, dist;
+    void *vertex_data;
+    void *index_data;
+    unsigned int i, j;
+    ID3DXMesh *mesh;
+    HRESULT hr;
+    BOOL hit;
+
+    if (!(test_context = new_test_context()))
+    {
+        skip("Couldn't create test context.\n");
+        return;
+    }
+    device = test_context->device;
+
+    for (i = 0; i < ARRAY_SIZE(options); i++)
+    {
+        winetest_push_context("options %#lx", options[i]);
+
+        hr = D3DXCreateMeshFVF(ARRAY_SIZE(attributes), ARRAY_SIZE(vertices), options[i],
+                D3DFVF_XYZ, device, &mesh);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+
+        hr = mesh->lpVtbl->LockVertexBuffer(mesh, 0, &vertex_data);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        memcpy(vertex_data, vertices, sizeof(vertices));
+        hr = mesh->lpVtbl->UnlockVertexBuffer(mesh);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+
+        hr = mesh->lpVtbl->LockIndexBuffer(mesh, 0, &index_data);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        if (options[i] & D3DXMESH_32BIT)
+        {
+            memcpy(index_data, indices, sizeof(indices));
+        }
+        else
+        {
+            WORD *indices_16bit = index_data;
+
+            for (j = 0; j < ARRAY_SIZE(indices); j++)
+                indices_16bit[j] = indices[j];
+        }
+        hr = mesh->lpVtbl->UnlockIndexBuffer(mesh);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+
+        hr = mesh->lpVtbl->LockAttributeBuffer(mesh, 0, &attribute_data);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        memcpy(attribute_data, attributes, sizeof(attributes));
+        hr = mesh->lpVtbl->UnlockAttributeBuffer(mesh);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+
+        hr = D3DXIntersect(NULL, &ray_pos, &ray_dir, &hit, &face_index, &u, &v, &dist, NULL, NULL);
+        ok(hr == D3DERR_INVALIDCALL, "Got unexpected hr %#lx.\n", hr);
+        hr = D3DXIntersect((ID3DXBaseMesh *)mesh, NULL, &ray_dir, &hit, &face_index, &u, &v, &dist, NULL, NULL);
+        ok(hr == D3DERR_INVALIDCALL, "Got unexpected hr %#lx.\n", hr);
+        hr = D3DXIntersect((ID3DXBaseMesh *)mesh, &ray_pos, NULL, &hit, &face_index, &u, &v, &dist, NULL, NULL);
+        ok(hr == D3DERR_INVALIDCALL, "Got unexpected hr %#lx.\n", hr);
+
+        hr = D3DXIntersect((ID3DXBaseMesh *)mesh, &ray_pos, &ray_dir, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+        ok(hr == D3DERR_INVALIDCALL, "Got unexpected hr %#lx.\n", hr);
+        hr = D3DXIntersect((ID3DXBaseMesh *)mesh, &ray_pos, &ray_dir, NULL, &face_index, NULL, NULL, NULL, NULL, NULL);
+        ok(hr == D3DERR_INVALIDCALL, "Got unexpected hr %#lx.\n", hr);
+        hr = D3DXIntersect((ID3DXBaseMesh *)mesh, &ray_pos, &ray_dir, NULL, NULL, NULL, NULL, NULL, NULL, &count);
+        ok(hr == D3DERR_INVALIDCALL, "Got unexpected hr %#lx.\n", hr);
+        hr = D3DXIntersect((ID3DXBaseMesh *)mesh, &ray_pos, &ray_dir, NULL, NULL, NULL, NULL, NULL, &all_hits, NULL);
+        ok(hr == D3DERR_INVALIDCALL, "Got unexpected hr %#lx.\n", hr);
+        hr = D3DXIntersect((ID3DXBaseMesh *)mesh, &ray_pos, &ray_dir, &hit, NULL, NULL, NULL, NULL, NULL, NULL);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+
+        hit = FALSE;
+        face_index = 0xdeadbeef;
+        count = 0xdeadbeef;
+        u = v = dist = -1.0f;
+        all_hits = NULL;
+        hr = D3DXIntersect((ID3DXBaseMesh *)mesh, &ray_pos, &ray_dir, &hit, &face_index,
+                &u, &v, &dist, &all_hits, &count);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        ok(hit, "Expected a hit.\n");
+        ok(!face_index, "Got unexpected face index %lu.\n", face_index);
+        ok(compare(u, 0.25f), "Got unexpected u %.8e.\n", u);
+        ok(compare(v, 0.25f), "Got unexpected v %.8e.\n", v);
+        ok(compare(dist, 1.0f), "Got unexpected distance %.8e.\n", dist);
+        ok(count == 2, "Got unexpected hit count %lu.\n", count);
+        ok(!!all_hits, "Expected a hit buffer.\n");
+        if (all_hits)
+        {
+            ok(ID3DXBuffer_GetBufferSize(all_hits) == 2 * sizeof(*hit_info),
+                    "Got unexpected buffer size %lu.\n", ID3DXBuffer_GetBufferSize(all_hits));
+            hit_info = ID3DXBuffer_GetBufferPointer(all_hits);
+            ok(!hit_info[0].FaceIndex, "Got unexpected face index %lu.\n", hit_info[0].FaceIndex);
+            ok(compare(hit_info[0].U, 0.25f), "Got unexpected u %.8e.\n", hit_info[0].U);
+            ok(compare(hit_info[0].V, 0.25f), "Got unexpected v %.8e.\n", hit_info[0].V);
+            ok(compare(hit_info[0].Dist, 1.0f), "Got unexpected distance %.8e.\n", hit_info[0].Dist);
+            ok(hit_info[1].FaceIndex == 2, "Got unexpected face index %lu.\n", hit_info[1].FaceIndex);
+            ok(compare(hit_info[1].U, 0.25f), "Got unexpected u %.8e.\n", hit_info[1].U);
+            ok(compare(hit_info[1].V, 0.25f), "Got unexpected v %.8e.\n", hit_info[1].V);
+            ok(compare(hit_info[1].Dist, 2.0f), "Got unexpected distance %.8e.\n", hit_info[1].Dist);
+            ID3DXBuffer_Release(all_hits);
+        }
+
+        hit = FALSE;
+        face_index = 0xdeadbeef;
+        count = 0xdeadbeef;
+        dist = -1.0f;
+        hr = D3DXIntersect((ID3DXBaseMesh *)mesh, &ray_pos_second, &ray_dir, &hit, &face_index,
+                &u, &v, &dist, NULL, &count);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        ok(hit, "Expected a hit.\n");
+        ok(face_index == 1, "Got unexpected face index %lu.\n", face_index);
+        ok(compare(dist, 1.0f), "Got unexpected distance %.8e.\n", dist);
+        ok(count == 2, "Got unexpected hit count %lu.\n", count);
+
+        hit = TRUE;
+        face_index = 0xdeadbeef;
+        count = 0xdeadbeef;
+        u = v = dist = -1.0f;
+        all_hits = NULL;
+        hr = D3DXIntersect((ID3DXBaseMesh *)mesh, &ray_pos_miss, &ray_dir, &hit, &face_index,
+                &u, &v, &dist, &all_hits, &count);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        ok(!hit, "Expected no hit.\n");
+        ok(!count, "Got unexpected hit count %lu.\n", count);
+        ok(!all_hits, "Expected no hit buffer.\n");
+        ok(face_index == 0xdeadbeef, "Got unexpected face index %lu.\n", face_index);
+        ok(u == -1.0f, "Got unexpected u %.8e.\n", u);
+        ok(v == -1.0f, "Got unexpected v %.8e.\n", v);
+        ok(dist == -1.0f, "Got unexpected distance %.8e.\n", dist);
+
+        hr = D3DXIntersectSubset(NULL, 0, &ray_pos, &ray_dir, &hit, NULL, NULL, NULL, NULL, NULL, NULL);
+        ok(hr == D3DERR_INVALIDCALL, "Got unexpected hr %#lx.\n", hr);
+        hr = D3DXIntersectSubset((ID3DXBaseMesh *)mesh, 0, &ray_pos, &ray_dir, &hit, NULL,
+                NULL, NULL, NULL, NULL, NULL);
+        ok(hr == D3DERR_INVALIDCALL, "Got unexpected hr %#lx.\n", hr);
+
+        hr = mesh->lpVtbl->OptimizeInplace(mesh, D3DXMESHOPT_ATTRSORT, NULL, NULL, NULL, NULL);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        attrib_table_size = 0;
+        hr = mesh->lpVtbl->GetAttributeTable(mesh, NULL, &attrib_table_size);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        ok(attrib_table_size == 2, "Got unexpected attribute table size %lu.\n", attrib_table_size);
+
+        hit = FALSE;
+        face_index = 0xdeadbeef;
+        count = 0xdeadbeef;
+        u = v = dist = -1.0f;
+        all_hits = NULL;
+        hr = D3DXIntersectSubset((ID3DXBaseMesh *)mesh, 0, &ray_pos, &ray_dir, &hit, &face_index,
+                &u, &v, &dist, &all_hits, &count);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        ok(hit, "Expected a hit.\n");
+        ok(!face_index, "Got unexpected face index %lu.\n", face_index);
+        ok(compare(u, 0.25f), "Got unexpected u %.8e.\n", u);
+        ok(compare(v, 0.25f), "Got unexpected v %.8e.\n", v);
+        ok(compare(dist, 1.0f), "Got unexpected distance %.8e.\n", dist);
+        ok(count == 1, "Got unexpected hit count %lu.\n", count);
+        ok(!!all_hits, "Expected a hit buffer.\n");
+        if (all_hits)
+        {
+            ok(ID3DXBuffer_GetBufferSize(all_hits) == sizeof(*hit_info),
+                    "Got unexpected buffer size %lu.\n", ID3DXBuffer_GetBufferSize(all_hits));
+            hit_info = ID3DXBuffer_GetBufferPointer(all_hits);
+            ok(!hit_info[0].FaceIndex, "Got unexpected face index %lu.\n", hit_info[0].FaceIndex);
+            ok(compare(hit_info[0].U, 0.25f), "Got unexpected u %.8e.\n", hit_info[0].U);
+            ok(compare(hit_info[0].V, 0.25f), "Got unexpected v %.8e.\n", hit_info[0].V);
+            ok(compare(hit_info[0].Dist, 1.0f), "Got unexpected distance %.8e.\n", hit_info[0].Dist);
+            ID3DXBuffer_Release(all_hits);
+        }
+
+        hit = FALSE;
+        face_index = 0xdeadbeef;
+        count = 0xdeadbeef;
+        dist = -1.0f;
+        u = v = -1.0f;
+        hr = D3DXIntersectSubset((ID3DXBaseMesh *)mesh, 1, &ray_pos, &ray_dir, &hit, &face_index,
+                &u, &v, &dist, NULL, &count);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        ok(hit, "Expected a hit.\n");
+        ok(face_index == 2, "Got unexpected face index %lu.\n", face_index);
+        ok(compare(u, 0.25f), "Got unexpected u %.8e.\n", u);
+        ok(compare(v, 0.25f), "Got unexpected v %.8e.\n", v);
+        ok(compare(dist, 2.0f), "Got unexpected distance %.8e.\n", dist);
+        ok(count == 1, "Got unexpected hit count %lu.\n", count);
+
+        hit = TRUE;
+        face_index = 0xdeadbeef;
+        count = 0xdeadbeef;
+        u = v = dist = -1.0f;
+        all_hits = NULL;
+        hr = D3DXIntersectSubset((ID3DXBaseMesh *)mesh, 2, &ray_pos, &ray_dir, &hit, &face_index,
+                &u, &v, &dist, &all_hits, &count);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        ok(!hit, "Expected no hit.\n");
+        ok(face_index == 0xdeadbeef, "Got unexpected face index %lu.\n", face_index);
+        ok(u == -1.0f, "Got unexpected u %.8e.\n", u);
+        ok(v == -1.0f, "Got unexpected v %.8e.\n", v);
+        ok(dist == -1.0f, "Got unexpected distance %.8e.\n", dist);
+        ok(count == 0xdeadbeef, "Got unexpected hit count %lu.\n", count);
+        ok(!all_hits, "Expected no hit buffer.\n");
+
+        attrib_ranges[0].AttribId = 0;
+        attrib_ranges[0].FaceStart = 0;
+        attrib_ranges[0].FaceCount = 1;
+        attrib_ranges[0].VertexStart = 0;
+        attrib_ranges[0].VertexCount = ARRAY_SIZE(vertices);
+        attrib_ranges[1].AttribId = 1;
+        attrib_ranges[1].FaceStart = 1;
+        attrib_ranges[1].FaceCount = 1;
+        attrib_ranges[1].VertexStart = 0;
+        attrib_ranges[1].VertexCount = ARRAY_SIZE(vertices);
+        attrib_ranges[2].AttribId = 0;
+        attrib_ranges[2].FaceStart = 2;
+        attrib_ranges[2].FaceCount = 1;
+        attrib_ranges[2].VertexStart = 0;
+        attrib_ranges[2].VertexCount = ARRAY_SIZE(vertices);
+        hr = mesh->lpVtbl->SetAttributeTable(mesh, attrib_ranges, ARRAY_SIZE(attrib_ranges));
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+
+        hit = FALSE;
+        face_index = 0xdeadbeef;
+        count = 0xdeadbeef;
+        dist = -1.0f;
+        hr = D3DXIntersectSubset((ID3DXBaseMesh *)mesh, 0, &ray_pos, &ray_dir, &hit, &face_index,
+                &u, &v, &dist, NULL, &count);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+        ok(hit, "Expected a hit.\n");
+        ok(!face_index, "Got unexpected face index %lu.\n", face_index);
+        ok(compare(dist, 1.0f), "Got unexpected distance %.8e.\n", dist);
+        ok(count == 1, "Got unexpected hit count %lu.\n", count);
+
+        mesh->lpVtbl->Release(mesh);
+        winetest_pop_context();
+    }
+
+    for (i = 0; i < ARRAY_SIZE(position_decls); i++)
+    {
+        ID3DXMesh *decl_mesh;
+
+        winetest_push_context("decl %u", i);
+
+        hr = D3DXCreateMesh(ARRAY_SIZE(attributes), ARRAY_SIZE(vertices), D3DXMESH_MANAGED,
+                position_decls[i], device, &decl_mesh);
+        ok(hr == D3D_OK, "Got unexpected hr %#lx.\n", hr);
+
+        hit = TRUE;
+        face_index = 0xdeadbeef;
+        count = 0xdeadbeef;
+        hr = D3DXIntersect((ID3DXBaseMesh *)decl_mesh, &ray_pos, &ray_dir, &hit, &face_index,
+                &u, &v, &dist, NULL, &count);
+        ok(hr == D3DERR_INVALIDCALL, "Got unexpected hr %#lx.\n", hr);
+
+        decl_mesh->lpVtbl->Release(decl_mesh);
+        winetest_pop_context();
+    }
+
+    free_test_context(test_context);
+}
+
 START_TEST(mesh)
 {
     D3DXBoundProbeTest();
@@ -11973,6 +12452,7 @@ START_TEST(mesh)
     D3DXComputeBoundingSphereTest();
     D3DXGetFVFVertexSizeTest();
     D3DXIntersectTriTest();
+    test_intersect();
     D3DXCreateMeshTest();
     D3DXCreateMeshFVFTest();
     D3DXLoadMeshTest();

@@ -8,7 +8,7 @@
 #include "precomp.h"
 #include "testtip.h"
 
-static LONG s_cWndKeyDown, s_cWndChar;
+static LONG s_cWndKeyDown, s_cWndChar, s_cWndSysKeyDown, s_cWndSysChar;
 
 class CRealKeySink : public ITfKeyEventSink
 {
@@ -37,25 +37,30 @@ public:
     }
     STDMETHODIMP OnKeyDown(ITfContext *pic, WPARAM wParam, LPARAM lParam, BOOL *pfEaten) override
     {
+        m_vkLastDown = wParam;
         return Count(&m_cKeyDown, pic, wParam, pfEaten);
     }
     STDMETHODIMP OnKeyUp(ITfContext *pic, WPARAM wParam, LPARAM lParam, BOOL *pfEaten) override
     {
+        m_vkLastUp = wParam;
         return Count(&m_cKeyUp, pic, wParam, pfEaten);
     }
     STDMETHODIMP OnPreservedKey(ITfContext *pic, REFGUID rguid, BOOL *pfEaten) override
     {
-        *pfEaten = FALSE;
+        ++m_cPreserved;
+        *pfEaten = m_fEatPreserved;
         return S_OK;
     }
     void Reset()
     {
-        m_cTestKeyDown = m_cTestKeyUp = m_cKeyDown = m_cKeyUp = m_cNoContext = 0;
-        s_cWndKeyDown = s_cWndChar = 0;
+        m_cTestKeyDown = m_cTestKeyUp = m_cKeyDown = m_cKeyUp = m_cNoContext = m_cPreserved = 0;
+        m_vkLastDown = m_vkLastUp = 0;
+        s_cWndKeyDown = s_cWndChar = s_cWndSysKeyDown = s_cWndSysChar = 0;
     }
 
-    WPARAM m_vkEat;
-    LONG m_cTestKeyDown, m_cTestKeyUp, m_cKeyDown, m_cKeyUp, m_cNoContext;
+    WPARAM m_vkEat, m_vkLastDown, m_vkLastUp;
+    BOOL m_fEatPreserved = TRUE;
+    LONG m_cTestKeyDown, m_cTestKeyUp, m_cKeyDown, m_cKeyUp, m_cNoContext, m_cPreserved;
 
 private:
     HRESULT Count(LONG *pc, ITfContext *pic, WPARAM wParam, BOOL *pfEaten)
@@ -74,6 +79,10 @@ static LRESULT CALLBACK RealKeyWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPAR
         ++s_cWndKeyDown;
     else if (uMsg == WM_CHAR)
         ++s_cWndChar;
+    else if (uMsg == WM_SYSKEYDOWN)
+        ++s_cWndSysKeyDown;
+    else if (uMsg == WM_SYSCHAR)
+        ++s_cWndSysChar;
     return DefWindowProcW(hwnd, uMsg, wParam, lParam);
 }
 
@@ -118,6 +127,72 @@ static void CheckRealKey(CRealKeySink *pSink, WORD vk, BOOL fEaten)
     ok_long(s_cWndKeyDown, fEaten ? 0 : 1);
     ok_long(s_cWndChar, fEaten ? 0 : 1);
     winetest_pop_context();
+}
+
+static void SendRealChord(WORD vkMod, WORD vk)
+{
+    INPUT input[4];
+    ZeroMemory(input, sizeof(input));
+    for (int i = 0; i < 4; i++)
+        input[i].type = INPUT_KEYBOARD;
+    input[0].ki.wVk = vkMod;
+    input[0].ki.wScan = (WORD)MapVirtualKeyW(vkMod, MAPVK_VK_TO_VSC);
+    input[1].ki.wVk = vk;
+    input[1].ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+    input[2] = input[1];
+    input[2].ki.dwFlags = KEYEVENTF_KEYUP;
+    input[3] = input[0];
+    input[3].ki.dwFlags = KEYEVENTF_KEYUP;
+    SendInput(4, input, sizeof(INPUT));
+    PumpFor(300);
+}
+
+static void CheckPreservedKey(ITfKeystrokeMgr *pKeyMgr, CRealKeySink *pSink, WORD vkMod, UINT uModifiers, BOOL fEat)
+{
+    static const GUID GUID_Preserved = {0x6b3a3f90, 0x51d2, 0x4c1e, {0x9a, 0x37, 0x1f, 0x52, 0x8c, 0x0e, 0x4d, 0x71}};
+    TF_PRESERVEDKEY key = { 'K', uModifiers };
+    BOOL fAlt = (vkMod == VK_MENU);
+
+    winetest_push_context("modifiers %x, eaten %d", uModifiers, fEat);
+    ok_hr(pKeyMgr->PreserveKey(g_pTip->tid, GUID_Preserved, &key, L"key", 3), S_OK);
+    pSink->Reset();
+    pSink->m_fEatPreserved = fEat;
+    SendRealChord(vkMod, 'K');
+    ok_long(pSink->m_cPreserved, 1);
+    ok_long(pSink->m_cTestKeyDown, 0);
+    ok_long(pSink->m_cKeyDown, fAlt ? 0 : 1);
+    ok_long(pSink->m_cTestKeyUp, 0);
+    ok_long(pSink->m_cKeyUp, fAlt ? 1 : 2);
+    ok_long((LONG)pSink->m_vkLastUp, vkMod);
+    ok_long(s_cWndKeyDown, fAlt ? 0 : 1);
+    ok_long(s_cWndChar, 0);
+    ok_long(s_cWndSysKeyDown, fAlt ? 1 : 0);
+    ok_long(s_cWndSysChar, 0);
+    ok_hr(pKeyMgr->UnpreserveKey(GUID_Preserved, &key), S_OK);
+    winetest_pop_context();
+}
+
+static void CheckAltKey(ITfKeystrokeMgr *pKeyMgr, CRealKeySink *pSink)
+{
+    BOOL fEaten;
+
+    pSink->Reset();
+    fEaten = TRUE;
+    ok_hr(pKeyMgr->KeyDown('J', 0x20240001, &fEaten), S_OK);
+    ok(!fEaten, "KeyDown with Alt down eaten\n");
+    fEaten = TRUE;
+    ok_hr(pKeyMgr->KeyUp('J', 0xE0240001, &fEaten), S_OK);
+    ok(!fEaten, "KeyUp with Alt down eaten\n");
+    ok_long(pSink->m_cKeyDown, 0);
+    ok_long(pSink->m_cKeyUp, 0);
+
+    pSink->Reset();
+    SendRealChord(VK_MENU, 'J');
+    ok_long(pSink->m_cKeyDown, 0);
+    ok_long(pSink->m_cKeyUp, 1);
+    ok_long((LONG)pSink->m_vkLastUp, VK_MENU);
+    ok_long(s_cWndSysKeyDown, 2);
+    ok_long(s_cWndSysChar, 1);
 }
 
 START_TEST(keyroute)
@@ -165,6 +240,11 @@ START_TEST(keyroute)
             sink.m_vkEat = 'Q';
             CheckRealKey(&sink, 'A', FALSE);
             CheckRealKey(&sink, 'Q', TRUE);
+            CheckPreservedKey(pKeyMgr, &sink, VK_MENU, TF_MOD_ALT, TRUE);
+            CheckPreservedKey(pKeyMgr, &sink, VK_MENU, TF_MOD_ALT, FALSE);
+            CheckPreservedKey(pKeyMgr, &sink, VK_CONTROL, TF_MOD_CONTROL, TRUE);
+            CheckPreservedKey(pKeyMgr, &sink, VK_CONTROL, TF_MOD_CONTROL, FALSE);
+            CheckAltKey(pKeyMgr, &sink);
             ok_hr(pKeyMgr->UnadviseKeyEventSink(g_pTip->tid), S_OK);
         }
         if (pKeyMgr)

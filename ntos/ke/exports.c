@@ -23,7 +23,6 @@
  * implement yet and stay as zero placeholders.
  */
 void *ExActivationObjectType = 0;
-void *ExCompositionObjectType = 0;
 void *ExCoreMessagingObjectType = 0;
 void *ExRawInputManagerObjectType = 0;
 void *IoRingObjectType = 0;

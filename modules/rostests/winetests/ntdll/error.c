@@ -124,6 +124,9 @@ static void run_error_tests(void)
 {
     cmp(STATUS_DATATYPE_MISALIGNMENT,            ERROR_NOACCESS);
     cmp(STATUS_ACCESS_VIOLATION,                 ERROR_NOACCESS);
+    cmp(0xC0070005,                             ERROR_ACCESS_DENIED);
+    cmp(0xC0070020,                             ERROR_SHARING_VIOLATION);
+    cmp(0xC007FFFF,                             0xFFFF);
     cmp2(STATUS_DATATYPE_MISALIGNMENT_ERROR,     ERROR_NOACCESS);
     cmp2(STATUS_MULTIPLE_FAULT_VIOLATION,        ERROR_MULTIPLE_FAULT_VIOLATION);
     cmp(STATUS_CTL_FILE_NOT_SUPPORTED,           ERROR_NOT_SUPPORTED);

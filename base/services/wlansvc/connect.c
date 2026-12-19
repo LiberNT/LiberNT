@@ -231,9 +231,11 @@ WlanSvcConnect(PWLANSVC_INTERFACE Iface, const PWLAN_CONNECTION_PARAMETERS pPara
         ZeroMemory(&Iface->ConnectedBssid, sizeof(DOT11_MAC_ADDRESS));
 
     Iface->State = wlan_interface_state_associating;
+    Iface->ConnectPending = TRUE;
     dwResult = NwifiConnect(&req);
     if (dwResult != ERROR_SUCCESS)
     {
+        Iface->ConnectPending = FALSE;
         Iface->State = wlan_interface_state_disconnected;
         Iface->ConnectedProfile[0] = L'\0';
         WlanSvcIndicateConnection(Iface,
@@ -264,6 +266,7 @@ WlanSvcDisconnect(PWLANSVC_INTERFACE Iface)
     if (Iface->Connected)
         WlanSvcIndicateMsm(Iface, WLANSVC_NOTIFICATION_MSM_DISCONNECTED, WLAN_REASON_CODE_SUCCESS);
     Iface->Connected = FALSE;
+    Iface->ConnectPending = FALSE;
     ZeroMemory(&Iface->ConnectedSsid, sizeof(DOT11_SSID));
     ZeroMemory(&Iface->ConnectedBssid, sizeof(DOT11_MAC_ADDRESS));
     Iface->ConnectedProfile[0] = L'\0';

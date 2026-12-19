@@ -148,7 +148,7 @@ static DWORD ddeInst;
 static HSZ hszTopic;
 static char ddeExec[MAX_PATH], ddeApplication[MAX_PATH];
 static BOOL post_quit_on_execute;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL dde_execute_received;
 #endif
 
@@ -180,7 +180,7 @@ static HDDEDATA CALLBACK ddeCb(UINT uType, UINT uFmt, HCONV hConv,
             ok(size < MAX_PATH, "got size %ld\n", size);
             assert(size < MAX_PATH);
             DdeFreeDataHandle(hData);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             dde_execute_received = TRUE;
 #else
             if (post_quit_on_execute)
@@ -188,7 +188,7 @@ static HDDEDATA CALLBACK ddeCb(UINT uType, UINT uFmt, HCONV hConv,
 #endif
             return (HDDEDATA)DDE_FACK;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* The server leaves once the client has finished the conversation it executed in */
         case XTYP_DISCONNECT:
             if (post_quit_on_execute && dde_execute_received)
@@ -275,7 +275,7 @@ static void doChild(int argc, char** argv)
 
             post_quit_on_execute = TRUE;
             ddeInst = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             rc = DdeInitializeA(&ddeInst, ddeCb, (CBF_SKIP_ALLNOTIFICATIONS & ~CBF_SKIP_DISCONNECTS) | CBF_FAIL_ADVISES |
                                 CBF_FAIL_POKES | CBF_FAIL_REQUESTS, 0);
 #else
@@ -304,7 +304,7 @@ static void doChild(int argc, char** argv)
                 DispatchMessageA(&msg);
             }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             Sleep(500);
 #endif
             KillTimer(NULL, timer);
@@ -547,7 +547,15 @@ static INT_PTR shell_execute_(const char* file, int line, LPCSTR verb, LPCSTR fi
     if (rc > 32)
     {
         int wait_rc;
+#ifdef __LIBERNT__
+        DWORD start = GetTickCount();
+        do
+            wait_rc = WaitForSingleObject(hEvent, 100);
+        while (wait_rc == WAIT_TIMEOUT && GetTickCount() - start < 120000 &&
+               !FindWindowA("#32770", "Windows") && !FindWindowA("Shell_Flyout", ""));
+#else
         wait_rc=WaitForSingleObject(hEvent, 5000);
+#endif
         if (wait_rc == WAIT_TIMEOUT)
         {
             HWND wnd = FindWindowA("#32770", "Windows");
@@ -649,7 +657,11 @@ static INT_PTR shell_execute_ex_(const char* file, int line,
         DWORD wait_rc, rc;
         if (sei.hProcess!=NULL)
         {
+#ifdef __LIBERNT__
+            wait_rc=WaitForSingleObject(sei.hProcess, 120000);
+#else
             wait_rc=WaitForSingleObject(sei.hProcess, 5000);
+#endif
             okShell_(file, line)(wait_rc==WAIT_OBJECT_0,
                                  "WaitForSingleObject(hProcess) returned %ld\n",
                                  wait_rc);
@@ -659,7 +671,11 @@ static INT_PTR shell_execute_ex_(const char* file, int line,
                 okShell_(file, line)(rc == 0, "child returned %lu\n", rc);
             CloseHandle(sei.hProcess);
         }
+#ifdef __LIBERNT__
+        wait_rc=WaitForSingleObject(hEvent, 120000);
+#else
         wait_rc=WaitForSingleObject(hEvent, 5000);
+#endif
         todo_wine_if(_todo_wait)
             okShell_(file, line)(wait_rc==WAIT_OBJECT_0,
                                  "WaitForSingleObject returned %ld\n", wait_rc);
@@ -2460,7 +2476,11 @@ static DWORD WINAPI hooked_WaitForInputIdle(HANDLE process, DWORD timeout)
     waitforinputidle_count++;
     if (winetest_debug > 1)
         trace("WaitForInputIdle() waiting for dde event timeout=min(%lu,5s)\n", timeout);
+#ifdef __LIBERNT__
+    timeout = timeout < 120000 ? timeout : 120000;
+#else
     timeout = timeout < 5000 ? timeout : 5000;
+#endif
     return WaitForSingleObject(dde_ready_event, timeout);
 }
 

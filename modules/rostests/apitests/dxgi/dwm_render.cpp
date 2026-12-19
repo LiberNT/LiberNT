@@ -303,6 +303,7 @@ void Profile(TestState &State, bool Start)
         {
             HRESULT Status = Begin(&State.Session);
             Log("DWM_RENDER_PROFILE start=%08lx session=%lu\n", Status, State.Session);
+            ok(SUCCEEDED(Status), "DwmProfileStartCapture failed, hr %#lx\n", Status);
             if (FAILED(Status)) State.Session = 0;
         }
         return;

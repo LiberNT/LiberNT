@@ -109,15 +109,38 @@ NtfsFastIoRead(
     _In_ PDEVICE_OBJECT DeviceObject)
 {
     PFileContextBlock FileCB = NtfsGetFileContext(FileObject);
+    PERESOURCE Resource;
+    NTSTATUS Status;
+    BOOLEAN Result;
 
-    if (!FileCB || FileCB->IsVolumeOpen || !FileCB->StreamCB ||
+    if (!FileCB || FileCB->IsVolumeOpen || !FileCB->FileRec || !FileCB->StreamCB ||
         FileObject->FsContext != FileCB->StreamCB ||
-        FsRtlAreThereCurrentFileLocks(&FileCB->StreamCB->FileLock))
+        FsRtlAreThereCurrentFileLocks(&FileCB->StreamCB->FileLock) ||
+        !FsRtlOplockIsFastIoPossible(&FileCB->StreamCB->Oplock))
     {
         return FALSE;
     }
 
-    return FsRtlCopyRead(FileObject, FileOffset, Length, Wait, LockKey, Buffer, IoStatus, DeviceObject);
+    Resource = NtfsGetMainResource(FileCB);
+    FsRtlEnterFileSystem();
+    if (!ExAcquireResourceSharedLite(Resource, Wait))
+    {
+        FsRtlExitFileSystem();
+        return FALSE;
+    }
+    Status = NtfsFileRecordCheckDurableState(FileCB->FileRec);
+    if (!NT_SUCCESS(Status))
+    {
+        IoStatus->Status = Status;
+        IoStatus->Information = 0;
+        ExReleaseResourceLite(Resource);
+        FsRtlExitFileSystem();
+        return TRUE;
+    }
+    Result = FsRtlCopyRead(FileObject, FileOffset, Length, Wait, LockKey, Buffer, IoStatus, DeviceObject);
+    ExReleaseResourceLite(Resource);
+    FsRtlExitFileSystem();
+    return Result;
 }
 
 BOOLEAN

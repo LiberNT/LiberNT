@@ -2043,7 +2043,7 @@ NTAPI
 LdrpInitializeExecutionOptions(PUNICODE_STRING ImagePathName, PPEB Peb, PHANDLE OptionsKey)
 {
     NTSTATUS Status;
-    HANDLE KeyHandle;
+    HANDLE KeyHandle = NULL;
     ULONG ExecuteOptions, MinimumStackCommit = 0, GlobalFlag;
 
     /* Return error if we were not provided a pointer where to save the options key handle */
@@ -2199,6 +2199,23 @@ LdrpDisableProcessCompatGuidDetection(VOID)
     return FALSE;
 }
 
+
+/* Every process gets shim data; the engine is only needed when it names executables or layers to shim */
+static
+BOOLEAN
+LdrpShimDataNeedsEngine(
+    _In_ PVOID ShimData)
+{
+    const ReactOS_ShimData *pShimData = ShimData;
+
+    if (pShimData->dwMagic != REACTOS_SHIMDATA_MAGIC ||
+        pShimData->dwSize != sizeof(ReactOS_ShimData))
+    {
+        return TRUE;
+    }
+
+    return (pShimData->dwExeCount != 0) || (pShimData->dwLayerCount != 0);
+}
 
 VOID
 NTAPI
@@ -3215,19 +3232,8 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     /* Set the current directory */
     Status = RtlSetCurrentDirectory_U(&CurrentDirectory);
     if (!NT_SUCCESS(Status))
-    {
-        /* We failed, check if we should free it */
-        if (FreeCurDir) RtlFreeUnicodeString(&CurrentDirectory);
-
-        /* Set it to the NT Root */
-        CurrentDirectory = NtSystemRoot;
-        RtlSetCurrentDirectory_U(&CurrentDirectory);
-    }
-    else
-    {
-        /* We're done with it, free it */
-        if (FreeCurDir) RtlFreeUnicodeString(&CurrentDirectory);
-    }
+        DPRINT1("LDR: Current directory %wZ is not opened (0x%08lx)\n", &CurrentDirectory, Status);
+    if (FreeCurDir) RtlFreeUnicodeString(&CurrentDirectory);
 
     /* Check if we should look for a .local file */
     if (ProcessParameters && !(ProcessParameters->Flags & RTL_USER_PROCESS_PARAMETERS_LOCAL_DLL_PATH))
@@ -3247,6 +3253,9 @@ LdrpInitializeProcess(IN PCONTEXT Context,
         return Status;
     }
 #endif
+
+    ASSERT(LdrpImageEntry->DllBase == Peb->ImageBaseAddress);
+    RtlpInitializeActCtx(&OldShimData);
 
     /* Check if the Application Verifier was enabled */
     if (Peb->NtGlobalFlag & FLG_APPLICATION_VERIFIER)
@@ -3310,8 +3319,6 @@ LdrpInitializeProcess(IN PCONTEXT Context,
             Kernel32ThreadInitThunkFunction = FunctionAddress;
         }
     }
-
-    RtlpInitializeActCtx(&OldShimData);
 
     Status = LdrpArchLoadEmulation();
     if (!NT_SUCCESS(Status))
@@ -3506,7 +3513,7 @@ LdrpInitializeProcess(IN PCONTEXT Context,
     }
 
     /* Check if we had Shim Data */
-    if (OldShimData)
+    if (OldShimData && LdrpShimDataNeedsEngine(OldShimData))
     {
         WCHAR ShimEngineBuffer[MAX_PATH];
         UNICODE_STRING ShimEngine;

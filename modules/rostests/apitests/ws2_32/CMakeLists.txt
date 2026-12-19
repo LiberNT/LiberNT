@@ -1,15 +1,22 @@
 
 list(APPEND SOURCE
+    AsyncSelectThreads.c
     BufferedRecv.c
     EventSelectPending.c
     SocketHandleInherit.c
+    OverlappedResultApc.c
     RefusedConnectClose.c
+    ConnectPeerName.c
     BusyLoopback.c
     CloseCompletion.c
     UdpDisconnect.c
     DuplicateSocketInherit.c
     GetAddrInfoEx.c
     MulticastInterface.c
+    MulticastLoopback.c
+    AcceptNullAddress.c
+    Wsock32Options.c
+    SocketCreateFails.c
     ReuseDelivery.c
     addresslistsort.c
     afunix.c
@@ -23,6 +30,7 @@ list(APPEND SOURCE
     dualstack.c
     dualstack_mapped.c
     getaddrinfo.c
+    gethostbyaddr.c
     gethostname.c
     getnameinfo.c
     getservbyname.c
@@ -38,6 +46,7 @@ list(APPEND SOURCE
     send.c
     sendto_neighbor.c
     tcp_connected_options.c
+    tcp_failover.c
     tcp_keepalive.c
     tcp_nodelay.c
     udp_connreset.c

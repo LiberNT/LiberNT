@@ -58,6 +58,25 @@ static int wchar2digit(wchar_t c, int base) {
     return -1;
 }
 
+static int scanf_output_width(int width_score)
+{
+    if (width_score < 0)
+        return -1;
+    return width_score > 0;
+}
+
+static int scanf_invalid_mbsingle(const char *inbuf, _locale_t locale)
+{
+    pthreadlocinfo locinfo;
+
+    if (!locale)
+        locinfo = get_locinfo();
+    else
+        locinfo = locale->locinfo;
+    return locinfo->lc_codepage &&
+        !MultiByteToWideChar(locinfo->lc_codepage, MB_ERR_INVALID_CHARS, inbuf, 1, NULL, 0);
+}
+
 /* vfscanf_l */
 #undef WIDE_SCANF
 #undef CONSOLE
@@ -639,6 +658,8 @@ int WINAPIV _snscanf_s(const char *input, size_t length, const char *format, ...
     va_list valist;
     int res;
 
+    if (!MSVCRT_CHECK_PMT(length <= INT_MAX / sizeof(*input))) return EOF;
+
     va_start(valist, format);
     res = vsnscanf_s_l(input, length, format, NULL, valist);
     va_end(valist);
@@ -653,6 +674,8 @@ int WINAPIV _snscanf_s_l(const char *input, size_t length,
 {
     va_list valist;
     int res;
+
+    if (!MSVCRT_CHECK_PMT(length <= INT_MAX / sizeof(*input))) return EOF;
 
     va_start(valist, locale);
     res = vsnscanf_s_l(input, length, format, locale, valist);
@@ -774,6 +797,8 @@ int WINAPIV _snwscanf_s(wchar_t *input, size_t length,
     va_list valist;
     int res;
 
+    if (!MSVCRT_CHECK_PMT(length <= INT_MAX / sizeof(*input))) return EOF;
+
     va_start(valist, format);
     res = vsnwscanf_s_l(input, length, format, NULL, valist);
     va_end(valist);
@@ -788,6 +813,8 @@ int WINAPIV _snwscanf_s_l(wchar_t *input, size_t length,
 {
     va_list valist;
     int res;
+
+    if (!MSVCRT_CHECK_PMT(length <= INT_MAX / sizeof(*input))) return EOF;
 
     va_start(valist, locale);
     res = vsnwscanf_s_l(input, length, format, locale, valist);

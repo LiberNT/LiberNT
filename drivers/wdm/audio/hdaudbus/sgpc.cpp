@@ -99,7 +99,12 @@ EjectGraphicsCodec(PFDO_CONTEXT fdoCtx) {
         return;
 
     fdoCtx->GraphicsCodecConnected = FALSE;
-    
+    if (fdoCtx->enumeratedCodecMask & (1 << fdoCtx->GraphicsCodecAddress)) {
+        ASSERT(fdoCtx->numCodecs > 0);
+        fdoCtx->enumeratedCodecMask &= (UINT16)~(1 << fdoCtx->GraphicsCodecAddress);
+        fdoCtx->numCodecs -= 1;
+    }
+
     PDO_IDENTIFICATION_DESCRIPTION description;//
     // Initialize the description with the information about the detected codec.
     //
@@ -137,6 +142,55 @@ EnumerateGraphicsCodec(PFDO_CONTEXT fdoCtx) {
     Fdo_EnumerateCodec(fdoCtx, (UINT8)fdoCtx->GraphicsCodecAddress);
 }
 
+static void
+HDAGraphicsCodecRequest(PFDO_CONTEXT fdoCtx, LONG request) {
+    if (!fdoCtx->UseSGPCCodec) {
+        return;
+    }
+    InterlockedExchange(&fdoCtx->GraphicsCodecRequest, request);
+    WdfWorkItemEnqueue(fdoCtx->GraphicsCodecWorkItem);
+}
+
+void
+HDAGraphicsCodecStateChange(PFDO_CONTEXT fdoCtx) {
+    LONG previous;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+    if (!fdoCtx->UseSGPCCodec) {
+        return;
+    }
+    previous = InterlockedCompareExchange(&fdoCtx->GraphicsCodecRequest,
+        HDA_GRAPHICS_CODEC_REQUEST_REPROBE,
+        HDA_GRAPHICS_CODEC_REQUEST_NONE);
+    if (previous == HDA_GRAPHICS_CODEC_REQUEST_NONE) {
+        WdfWorkItemEnqueue(fdoCtx->GraphicsCodecWorkItem);
+    }
+}
+
+void
+NTAPI
+HDAGraphicsCodecWorkItem(WDFWORKITEM WorkItem) {
+    PFDO_CONTEXT fdoCtx = Fdo_GetContext((WDFDEVICE)WdfWorkItemGetParentObject(WorkItem));
+    LONG request = InterlockedExchange(&fdoCtx->GraphicsCodecRequest, HDA_GRAPHICS_CODEC_REQUEST_NONE);
+
+    PAGED_CODE();
+
+    if (request == HDA_GRAPHICS_CODEC_REQUEST_ENUMERATE) {
+        EnumerateGraphicsCodec(fdoCtx);
+    }
+    else if (request == HDA_GRAPHICS_CODEC_REQUEST_EJECT) {
+        EjectGraphicsCodec(fdoCtx);
+    }
+    else if (request == HDA_GRAPHICS_CODEC_REQUEST_REPROBE) {
+        if (fdoCtx->GraphicsCodecConnected) {
+            EnumerateGraphicsCodec(fdoCtx);
+        }
+    }
+    else {
+        ASSERT(request == HDA_GRAPHICS_CODEC_REQUEST_NONE);
+    }
+}
+
 void HDAGraphicsPowerFStateNotificationCallback(
     PVOID GraphicsDeviceHandle,
     ULONG ComponentIndex,
@@ -147,21 +201,15 @@ void HDAGraphicsPowerFStateNotificationCallback(
     PFDO_CONTEXT fdoCtx = (PFDO_CONTEXT)PrivateHandle;
     UNREFERENCED_PARAMETER(GraphicsDeviceHandle);
     UNREFERENCED_PARAMETER(ComponentIndex);
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     if (NewFState) {
         if (PreNotification) {
-            EjectGraphicsCodec(fdoCtx);
-        }
-        else {
-
+            /* FIXME: the codec is ejected after the graphics component has already left F0 */
+            HDAGraphicsCodecRequest(fdoCtx, HDA_GRAPHICS_CODEC_REQUEST_EJECT);
         }
     }
-    else {
-        if (PreNotification) {
-
-        }
-        else {
-            EnumerateGraphicsCodec(fdoCtx);
-        }
+    else if (!PreNotification) {
+        HDAGraphicsCodecRequest(fdoCtx, HDA_GRAPHICS_CODEC_REQUEST_ENUMERATE);
     }
 }
 
@@ -179,13 +227,9 @@ void HDAGraphicsPowerInitialComponentStateCallback( //https://learn.microsoft.co
     UNREFERENCED_PARAMETER(IsBlockingType);
     UNREFERENCED_PARAMETER(ComponentGuid);
     PFDO_CONTEXT fdoCtx = (PFDO_CONTEXT)PrivateHandle;
-    if (PowerComponentMappingFlag) {
-    }
-    else {
-        if (InitialFState) {
-        } else {
-            EnumerateGraphicsCodec(fdoCtx);
-        }
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    if (PowerComponentMappingFlag == DXGKMT_POWER_SHARED_TYPE_AUDIO && InitialFState == 0) {
+        HDAGraphicsCodecRequest(fdoCtx, HDA_GRAPHICS_CODEC_REQUEST_ENUMERATE);
     }
 }
 
@@ -340,7 +384,7 @@ void CheckHDAGraphicsRegistryKeys(PFDO_CONTEXT fdoCtx) {
 
     ULONG GfxCodecAddr;
     status = WdfRegistryQueryULong(settingsKey, &GfxSharedCodecAddress, &GfxCodecAddr);
-    if (NT_SUCCESS(status)) {
+    if (NT_SUCCESS(status) && GfxCodecAddr < HDA_MAX_CODECS) {
         fdoCtx->UseSGPCCodec = TRUE;
         fdoCtx->GraphicsCodecAddress = GfxCodecAddr;
     }

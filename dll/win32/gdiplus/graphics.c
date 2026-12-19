@@ -52,6 +52,15 @@ GpStatus gdi_dc_acquire(GpGraphics *graphics, HDC *hdc)
     if (graphics->hdc != NULL)
     {
         *hdc = graphics->hdc;
+#ifdef __LIBERNT__
+        /* Drawing goes to the DIB the graphics was made over, even after the DC selected another bitmap */
+        if (!graphics->hdc_refs && graphics->dib_bitmap && GetObjectType(graphics->dib_bitmap) == OBJ_BITMAP &&
+            GetCurrentObject(graphics->hdc, OBJ_BITMAP) != graphics->dib_bitmap)
+        {
+            assert(!graphics->dib_restore);
+            graphics->dib_restore = SelectObject(graphics->hdc, graphics->dib_bitmap);
+        }
+#endif
         graphics->hdc_refs++;
         return Ok;
     }
@@ -72,6 +81,13 @@ void gdi_dc_release(GpGraphics *graphics, HDC hdc)
 {
     assert(graphics->hdc_refs > 0);
     graphics->hdc_refs--;
+#ifdef __LIBERNT__
+    if (!graphics->hdc_refs && graphics->dib_restore)
+    {
+        SelectObject(hdc, graphics->dib_restore);
+        graphics->dib_restore = NULL;
+    }
+#endif
 
     if (graphics->owndc && !graphics->hdc_refs)
     {
@@ -438,6 +454,10 @@ static GpStatus get_graphics_device_bounds(GpGraphics* graphics, GpRectF* rect)
         rect->Y = 0;
 
         hbmp = GetCurrentObject(graphics->hdc, OBJ_BITMAP);
+#ifdef __LIBERNT__
+        if (graphics->dib_bitmap && GetObjectType(graphics->dib_bitmap) == OBJ_BITMAP)
+            hbmp = graphics->dib_bitmap;
+#endif
         if (hbmp && GetObjectW(hbmp, sizeof(bmp), &bmp))
         {
             rect->Width = bmp.bmWidth;
@@ -1034,7 +1054,7 @@ PixelFormat apply_image_attributes(const GpImageAttributes *attributes, LPBYTE d
     return fmt;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct bitmap_sample
 {
     RECT bounds;
@@ -1084,14 +1104,14 @@ static BOOL get_bitmap_sample_row(const struct bitmap_sample *sample, INT y,
 /* Given a bitmap and its source rectangle, find the smallest rectangle in the
  * bitmap that contains all the pixels we may need to draw it. */
 static void get_bitmap_sample_size(InterpolationMode interpolation, WrapMode wrap,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GpBitmap* bitmap, DOUBLE srcx, DOUBLE srcy, DOUBLE srcwidth, DOUBLE srcheight,
 #else
     GpBitmap* bitmap, REAL srcx, REAL srcy, REAL srcwidth, REAL srcheight,
 #endif
     GpRect *rect)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DOUBLE left, top, right, bottom;
 #else
     INT left, top, right, bottom;
@@ -1104,7 +1124,7 @@ static void get_bitmap_sample_size(InterpolationMode interpolation, WrapMode wra
     /* FIXME: Include a greater range for the prefilter? */
     case InterpolationModeBicubic:
     case InterpolationModeBilinear:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         left = floor(srcx);
         top = floor(srcy);
         right = ceil(srcx+srcwidth);
@@ -1118,7 +1138,7 @@ static void get_bitmap_sample_size(InterpolationMode interpolation, WrapMode wra
         break;
     case InterpolationModeNearestNeighbor:
     default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         left = floor(srcx);
         top = floor(srcy);
         right = floor(srcx+srcwidth);
@@ -1172,13 +1192,13 @@ static void get_bitmap_sample_size(InterpolationMode interpolation, WrapMode wra
 }
 
 static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT width,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT height, DOUBLE x, DOUBLE y, GDIPCONST GpImageAttributes *attributes)
 #else
     UINT height, INT x, INT y, GDIPCONST GpImageAttributes *attributes)
 #endif
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!isfinite(x) || !isfinite(y)) return attributes->outside_color;
 
 #endif
@@ -1190,7 +1210,7 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
     else
     {
         /* Tiling. Make sure co-ordinates are positive as it simplifies the math. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         x = fmod(x, width * 2.0);
         y = fmod(y, height * 2.0);
         if (x < 0) x += width * 2.0;
@@ -1204,7 +1224,7 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
 
         if (attributes->wrap & WrapModeTileFlipX)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (x < width)
                 x = fmod(x, width);
 #else
@@ -1212,14 +1232,14 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
                 x = x % width;
 #endif
             else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 x = width - 1 - fmod(x, width);
 #else
                 x = width - 1 - x % width;
 #endif
         }
         else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             x = fmod(x, width);
 #else
             x = x % width;
@@ -1227,7 +1247,7 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
 
         if (attributes->wrap & WrapModeTileFlipY)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (y < height)
                 y = fmod(y, height);
 #else
@@ -1235,14 +1255,14 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
                 y = y % height;
 #endif
             else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 y = height - 1 - fmod(y, height);
 #else
                 y = height - 1 - y % height;
 #endif
         }
         else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             y = fmod(y, height);
 #else
             y = y % height;
@@ -1255,7 +1275,7 @@ static ARGB sample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT wi
         return 0xffcd0084;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return ((DWORD*)(bits))[(INT)(x - src_rect->X) + (INT)(y - src_rect->Y) * src_rect->Width];
 #else
     return ((DWORD*)(bits))[(x - src_rect->X) + (y - src_rect->Y) * src_rect->Width];
@@ -1277,7 +1297,7 @@ static ARGB resample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT 
     case InterpolationModeBilinear:
     {
         REAL leftxf, topyf;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         DOUBLE leftx, rightx, topy, bottomy;
 #else
         INT leftx, rightx, topy, bottomy;
@@ -1287,7 +1307,7 @@ static ARGB resample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT 
         float x_offset;
 
         leftxf = floorf(point->X);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         leftx = leftxf;
         rightx = ceilf(point->X);
 #else
@@ -1295,7 +1315,7 @@ static ARGB resample_bitmap_pixel(GDIPCONST GpRect *src_rect, LPBYTE bits, UINT 
         rightx = (INT)ceilf(point->X);
 #endif
         topyf = floorf(point->Y);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         topy = topyf;
         bottomy = ceilf(point->Y);
 #else
@@ -2380,7 +2400,7 @@ typedef struct _GraphicsContainerItem {
 
 static GpStatus init_container(GraphicsContainerItem** container,
         GDIPCONST GpGraphics* graphics, GraphicsContainerType type){
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static LONG next_container_id;
 #endif
     GpStatus sts;
@@ -2389,7 +2409,7 @@ static GpStatus init_container(GraphicsContainerItem** container,
     if(!(*container))
         return OutOfMemory;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     (*container)->contid = InterlockedIncrement(&next_container_id);
 #else
     (*container)->contid = graphics->contid + 1;
@@ -2490,7 +2510,7 @@ static GpStatus get_graphics_bounds(GpGraphics* graphics, GpRectF* rect)
     return stat;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* SmoothingModeAntiAlias uses an 8-by-4 coverage filter. */
 #define ANTIALIAS_SCALE_X 8
 #define ANTIALIAS_SCALE_Y 4
@@ -2957,6 +2977,11 @@ GpStatus WINGDIPAPI GdipCreateFromHDC2(HDC hdc, HANDLE hDevice, GpGraphics **gra
     {
         (*graphics)->alpha_hdc = 1;
     }
+#ifdef __LIBERNT__
+    /* FIXME: the DIB is kept by handle, so a handle reused after the app deletes it would be drawn into */
+    if (hbitmap && GetObjectType(hdc) == OBJ_MEMDC && GetObjectW(hbitmap, sizeof(dib), &dib) == sizeof(dib))
+        (*graphics)->dib_bitmap = hbitmap;
+#endif
 
     (*graphics)->hdc = hdc;
     (*graphics)->hwnd = WindowFromDC(hdc);
@@ -3088,7 +3113,7 @@ GpStatus WINGDIPAPI GdipCreateStreamOnFile(GDIPCONST WCHAR * filename,
 GpStatus WINGDIPAPI GdipDeleteGraphics(GpGraphics *graphics)
 {
     GraphicsContainerItem *cont, *next;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GpStatus stat = Ok;
 #else
     GpStatus stat;
@@ -3101,11 +3126,11 @@ GpStatus WINGDIPAPI GdipDeleteGraphics(GpGraphics *graphics)
     assert(graphics->hdc_refs == 0);
 
     if (is_metafile_graphics(graphics))
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     {
 #endif
         stat = METAFILE_GraphicsDeleted((GpMetafile*)graphics->image);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         if (stat != Ok)
             return stat;
     }
@@ -3136,7 +3161,7 @@ GpStatus WINGDIPAPI GdipDeleteGraphics(GpGraphics *graphics)
 
     free(graphics);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return stat;
 #else
     return Ok;
@@ -3660,7 +3685,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
      DrawImageAbort callback, VOID * callbackData)
 {
     GpPointF ptf[4];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GpPointF world_points[3];
 #endif
     POINT pti[4];
@@ -3715,7 +3740,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
     ptf[3].Y = ptf[2].Y + ptf[1].Y - ptf[0].Y;
     if (!srcwidth || !srcheight || (ptf[3].X == ptf[0].X && ptf[3].Y == ptf[0].Y))
         return Ok;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memcpy(world_points, ptf, sizeof(world_points));
 #endif
     gdip_transform_points(graphics, WineCoordinateSpaceGdiDevice, CoordinateSpaceWorld, ptf, 4);
@@ -3744,7 +3769,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
 
         if (ptf[1].Y != ptf[0].Y || ptf[2].X != ptf[0].X ||
             ptf[1].X - ptf[0].X != srcwidth || ptf[2].Y - ptf[0].Y != srcheight ||
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ptf[0].X != floorf(ptf[0].X) || ptf[0].Y != floorf(ptf[0].Y) ||
             srcx != floorf(srcx) || srcy != floorf(srcy) ||
 #endif
@@ -3766,7 +3791,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
             BitmapData lockeddata;
             InterpolationMode interpolation = graphics->interpolation;
             PixelOffsetMode offset_mode = graphics->pixeloffset;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             REAL pixel_offset = offset_mode == PixelOffsetModeHalf ||
                                 offset_mode == PixelOffsetModeHighQuality ? 0.5f : 0.0f;
             HRGN coverage_rgn = NULL;
@@ -3787,7 +3812,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
                 if (dst_area.bottom < pti[i].y) dst_area.bottom = pti[i].y;
             }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (do_resampling)
             {
                 for (i=0; i<4; i++)
@@ -3814,7 +3839,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
 
             if (do_resampling)
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 GpMatrix dst_to_src, world_to_device;
                 REAL m11, m12, m21, m22, mdx, mdy, coverage_offset = 0.5f - pixel_offset;
                 DOUBLE left = 0, top = 0, right = 0, bottom = 0;
@@ -3894,7 +3919,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
                 if (!found) return Ok;
 #endif
                 get_bitmap_sample_size(interpolation, imageAttributes->wrap,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     bitmap, left, top, right - left, bottom - top, &src_area);
 #else
                     bitmap, srcx, srcy, srcwidth, srcheight, &src_area);
@@ -3948,13 +3973,13 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
 
             if (do_resampling)
             {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                 GpMatrix dst_to_src;
                 REAL m11, m12, m21, m22, mdx, mdy;
                 REAL x_dx, x_dy, y_dx, y_dy;
 #endif
                 ARGB *dst_color;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 RGNDATA *coverage = NULL;
 #else
                 GpPointF src_pointf_row, src_pointf;
@@ -3977,7 +4002,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
 #endif
 
                 dst_stride = sizeof(ARGB) * (dst_area.right - dst_area.left);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                 x_dx = dst_to_src.matrix[0];
                 x_dy = dst_to_src.matrix[1];
                 y_dx = dst_to_src.matrix[2];
@@ -4001,7 +4026,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
                 }
                 dst_color = (ARGB*)(dst_data);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (graphics->compmode == CompositingModeSourceCopy)
                 {
                     if (dst_height > (MAXDWORD - sizeof(RGNDATAHEADER)) / sizeof(RECT))
@@ -4025,7 +4050,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
 #endif
                 /* Calculate top left point of transformed image.
                    It would be used as reference point for adding */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 for (y = dst_area.top; y < dst_area.bottom; y++)
 #else
                 src_pointf_row.X = dst_to_src.matrix[4] +
@@ -4037,7 +4062,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
                      y++, src_pointf_row.X += y_dx, src_pointf_row.Y += y_dy)
 #endif
                 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     RECT row;
                     DOUBLE sample_x, sample_y;
                     if (!get_bitmap_sample_row(&sampling, y, &row, &sample_x, &sample_y)) continue;
@@ -4048,7 +4073,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
                          x++, src_pointf.X += x_dx, src_pointf.Y += x_dy)
 #endif
                     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         if (interpolation == InterpolationModeNearestNeighbor)
                             *dst_color = sample_bitmap_pixel(&src_area, src_data, bitmap->width, bitmap->height,
                                 floor(sample_x + 0.5 - pixel_offset), floor(sample_y + 0.5 - pixel_offset), imageAttributes);
@@ -4062,12 +4087,12 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
                             *dst_color = resample_bitmap_pixel(&src_area, src_data, bitmap->width, bitmap->height, &src_pointf,
 #endif
                                                                imageAttributes, interpolation, offset_mode);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         }
 #endif
                         dst_color++;
                     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
                     if (coverage && row.right > row.left)
                     {
@@ -4116,13 +4141,13 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
 
             gdi_transform_acquire(graphics);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             stat = alpha_blend_pixels_hrgn(graphics, dst_area.left, dst_area.top,
 #else
             stat = alpha_blend_pixels(graphics, dst_area.left, dst_area.top,
 #endif
                 dst_data, dst_area.right - dst_area.left, dst_area.bottom - dst_area.top, dst_stride,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 coverage_rgn, lockeddata.PixelFormat);
 #else
                 lockeddata.PixelFormat);
@@ -4130,7 +4155,7 @@ GpStatus WINGDIPAPI GdipDrawImagePointsRect(GpGraphics *graphics, GpImage *image
 
             gdi_transform_release(graphics);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 image_done:
             if (coverage_rgn) DeleteObject(coverage_rgn);
 #endif
@@ -4843,7 +4868,7 @@ static GpStatus SOFTWARE_GdipDrawPath(GpGraphics *graphics, GpPen *pen, GpPath *
     REAL flatness=1.0;
 
     /* Check if the final pen thickness in pixels is too thin. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!antialiasing_enabled(graphics) && pen->unit == UnitPixel)
 #else
     if (pen->unit == UnitPixel)
@@ -4865,7 +4890,7 @@ static GpStatus SOFTWARE_GdipDrawPath(GpGraphics *graphics, GpPen *pen, GpPath *
         if (stat != Ok)
             return stat;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!antialiasing_enabled(graphics) &&
 #else
         if (
@@ -4948,7 +4973,7 @@ GpStatus WINGDIPAPI GdipDrawPath(GpGraphics *graphics, GpPen *pen, GpPath *path)
 
     if (is_metafile_graphics(graphics))
         retval = METAFILE_DrawPath((GpMetafile*)graphics->image, pen, path);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (antialiasing_enabled(graphics) || !has_gdi_dc(graphics) ||
              graphics->alpha_hdc || !brush_can_fill_path(pen->brush, FALSE))
 #else
@@ -5241,6 +5266,23 @@ static void bitmap_scanline_span_fill(GpBitmap *dst_bitmap, const DWORD *src_row
 {
     int x;
 
+    if (dst_bitmap->format == PixelFormat32bppARGB && dst_bitmap->bits &&
+        y >= 0 && y < dst_bitmap->height)
+    {
+        ARGB *dst_row = (ARGB *)(dst_bitmap->bits + dst_bitmap->stride * y);
+
+        for (x = max(start_x, 0); x < min(end_x, dst_bitmap->width); x++)
+        {
+            ARGB src_color = src_row[x - row_x];
+
+            if (comp_mode == CompositingModeSourceCopy)
+                dst_row[x] = (src_color & 0xff000000) ? src_color : 0;
+            else if (src_color & 0xff000000)
+                dst_row[x] = color_over(dst_row[x], src_color);
+        }
+        return;
+    }
+
     for (x = start_x; x < end_x; x++)
     {
         ARGB dst_color, src_color;
@@ -5305,7 +5347,7 @@ GpStatus WINGDIPAPI GdipFillPath(GpGraphics *graphics, GpBrush *brush, GpPath *p
     if (is_metafile_graphics(graphics))
         return METAFILE_FillPath((GpMetafile*)graphics->image, brush, path);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (antialiasing_enabled(graphics))
         stat = antialias_fill_path(graphics, brush, path);
     else
@@ -6285,7 +6327,7 @@ static void generate_font_link_info(struct gdip_format_string_info *info, DWORD 
     info->font_link_info.base_font = base_font;
 
     glyph_indices = calloc(length, sizeof(*glyph_indices));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!glyph_indices)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -6298,7 +6340,7 @@ static void generate_font_link_info(struct gdip_format_string_info *info, DWORD 
 
     GetGlobalFontLinkObject(&iMLFL);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         UINT acp = 0;
         if (!GetLocaleInfoW(LOCALE_SYSTEM_DEFAULT,
@@ -6315,7 +6357,7 @@ static void generate_font_link_info(struct gdip_format_string_info *info, DWORD 
     while (progress < length)
     {
         section = calloc(1, sizeof(*section));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!section)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -6331,13 +6373,13 @@ static void generate_font_link_info(struct gdip_format_string_info *info, DWORD 
         }
         else
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             static const DWORD cjk_codepages = FS_JISJAPAN | FS_CHINESESIMP | FS_WANSUNG |
                                                FS_CHINESETRAD | FS_JOHAB;
 #endif
             IMLangFontLink_GetStrCodePages(iMLFL, &info->string[progress], length - progress,
                                             priority_cp, &string_codepages, &processed);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             hr = E_FAIL;
             if (priority_cp & string_codepages)
                 hr = IMLangFontLink_MapFont(iMLFL, info->hdc, string_codepages & priority_cp,
@@ -6594,6 +6636,11 @@ GpStatus gdip_format_string(GpGraphics *graphics, HDC hdc,
 
     while(sum < length){
         font_link_get_text_extent_point(&info, sum, length - sum, nwidth, &fit, &line_width);
+#ifdef __LIBERNT__
+        /* A line holds at least its first character, even when the layout is narrower than it */
+        if (fit == 0 && rect->Width > 0.0f)
+            fit = (IS_HIGH_SURROGATE(stringdup[sum]) && sum + 1 < length && IS_LOW_SURROGATE(stringdup[sum + 1])) ? 2 : 1;
+#endif
         fitcpy = fit;
 
         if(fit == 0)
@@ -6768,6 +6815,10 @@ void transform_properties(GpGraphics *graphics, GDIPCONST GpMatrix *matrix, BOOL
 struct measure_ranges_args {
     GpRegion **regions;
     REAL rel_width, rel_height;
+#ifdef __LIBERNT__
+    BOOL clip;
+    REAL clip_left, clip_right;
+#endif
 };
 
 static GpStatus measure_ranges_callback(struct gdip_format_string_info *info)
@@ -6794,6 +6845,19 @@ static GpStatus measure_ranges_callback(struct gdip_format_string_info *info)
 
             font_link_get_text_extent_point(info, info->index, range_end - info->index, (REAL)INT_MAX, NULL, &range_width);
             range_rect.Width = (info->bounds->X + range_width) / args->rel_width - range_rect.X;
+#ifdef __LIBERNT__
+            /* With clipping, a range is cut to the layout rectangle */
+            if (args->clip)
+            {
+                REAL left = max(range_rect.X, args->clip_left);
+                REAL right = min(range_rect.X + range_rect.Width, args->clip_right);
+
+                if (right <= left)
+                    continue;
+                range_rect.X = left;
+                range_rect.Width = right - left;
+            }
+#endif
 
             stat = GdipCombineRegionRect(args->regions[i], &range_rect, CombineModeUnion);
             if (stat != Ok)
@@ -6849,6 +6913,11 @@ GpStatus WINGDIPAPI GdipMeasureCharacterRanges(GpGraphics* graphics,
 
         TRACE("bounds %s\n", debugstr_rectf(&bounds));
 
+#ifdef __LIBERNT__
+        /* Ranges are aligned by the height of their lines, without the bottom margin of the measured bounds */
+        if (bounds.Height > 0.0f && !stringFormat->generic_typographic)
+            bounds.Height -= get_font_em_world(graphics, font) / 8.0f;
+#endif
         if (stringFormat->line_align == StringAlignmentCenter)
             offsety = (layoutRect->Height - bounds.Height) / 2.0f;
         else if (stringFormat->line_align == StringAlignmentFar)
@@ -6862,10 +6931,13 @@ GpStatus WINGDIPAPI GdipMeasureCharacterRanges(GpGraphics* graphics,
     scaled_rect.Y = (layoutRect->Y + offsety) * args.rel_height;
     scaled_rect.Width = layoutRect->Width * args.rel_width;
     scaled_rect.Height = layoutRect->Height * args.rel_height;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (scaled_rect.Width == 0.0f &&
         (stringFormat->align == StringAlignmentCenter || stringFormat->align == StringAlignmentFar))
         scaled_rect.X -= margin_x * args.rel_width * stringFormat->align;
+    /* Far-aligned ranges end at the far edge of the layout, without the trailing margin */
+    if (stringFormat->align == StringAlignmentFar)
+        scaled_rect.X += margin_x * args.rel_width;
 #endif
     if (scaled_rect.Width >= 0.5f)
     {
@@ -6894,6 +6966,11 @@ GpStatus WINGDIPAPI GdipMeasureCharacterRanges(GpGraphics* graphics,
     }
 
     args.regions = regions;
+#ifdef __LIBERNT__
+    args.clip = !(stringFormat->attr & StringFormatFlagsNoClip) && layoutRect->Width > 0.0f;
+    args.clip_left = layoutRect->X;
+    args.clip_right = layoutRect->X + layoutRect->Width;
+#endif
 
     gdi_transform_acquire(graphics);
 
@@ -6997,8 +7074,14 @@ GpStatus WINGDIPAPI GdipMeasureString(GpGraphics *graphics,
     if (scaled_rect.Width >= 0.5)
     {
         scaled_rect.Width -= margin_x * 2.0 * args.rel_width;
+#ifdef __LIBERNT__
+        /* Narrower than the margins still lays out the first character of each line */
+        if (scaled_rect.Width < 0.5)
+            scaled_rect.Width = 0.5;
+#else
         if (scaled_rect.Width < 0.5) /* doesn't fit */
             goto end;
+#endif
     }
 
     if (scaled_rect.Width >= 1 << 23) scaled_rect.Width = 1 << 23;
@@ -7037,6 +7120,11 @@ GpStatus WINGDIPAPI GdipMeasureString(GpGraphics *graphics,
         if (rect->Height > 0.0f && bounds->Height > rect->Height &&
             !(format && (format->attr & StringFormatFlagsNoClip)))
             bounds->Height = rect->Height;
+#ifdef __LIBERNT__
+        if (rect->Width > 0.0f && bounds->Width > rect->Width &&
+            !(format && (format->attr & StringFormatFlagsNoClip)))
+            bounds->Width = rect->Width;
+#endif
     }
 
     if (lines && format)
@@ -7068,7 +7156,9 @@ GpStatus WINGDIPAPI GdipMeasureString(GpGraphics *graphics,
 
     SelectObject(hdc, oldfont);
     DeleteObject(gdifont);
+#ifndef __LIBERNT__
 end:
+#endif
     if (temp_hdc)
         DeleteDC(temp_hdc);
     else
@@ -7215,7 +7305,7 @@ GpStatus WINGDIPAPI GdipDrawString(GpGraphics *graphics, GDIPCONST WCHAR *string
     scaled_rect.Y = 0.0;
     scaled_rect.Width = rel_width * rect->Width;
     scaled_rect.Height = rel_height * rect->Height;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (scaled_rect.Width == 0.0f && format &&
         (format->align == StringAlignmentCenter || format->align == StringAlignmentFar))
         scaled_rect.X -= margin_x * rel_width * format->align;
@@ -8653,7 +8743,11 @@ GpStatus WINGDIPAPI GdipMeasureDriverString(GpGraphics *graphics, GDIPCONST UINT
             y = positions[i].Y;
         }
 
+#ifdef __LIBERNT__
+        GetCharABCWidthsI(hdc, glyph_indices[i], 1, NULL, &abc);
+#else
         GetCharABCWidthsW(hdc, glyph_indices[i], glyph_indices[i], &abc);
+#endif
         char_width = abc.abcA + abc.abcB + abc.abcC;
 
         if (min_y > y - ascent) min_y = y - ascent;

@@ -12,6 +12,11 @@
 
 #include <math.h>
 #include <stdint.h>
+#include "libm_sse2/libm.h"
+#include "libm_sse2/libm_util.h"
+#define USE_HANDLE_ERROR
+#include "libm_sse2/libm_inlines.h"
+#undef USE_HANDLE_ERROR
 
 double __cdecl remainder(double x, double y)
 {
@@ -22,7 +27,12 @@ double __cdecl remainder(double x, double y)
     double half;
 
     if (!ay || ax >= UINT64_C(0x7ff0000000000000) || ay > UINT64_C(0x7ff0000000000000))
+    {
+        if (ax <= UINT64_C(0x7ff0000000000000) && ay <= UINT64_C(0x7ff0000000000000))
+            return _handle_error("remainder", OP_REM, REMAINDER_DOMAIN_NAN,
+                               _DOMAIN, AMD_F_INVALID, EDOM, x, y, 2);
         return (x * y) / (x * y);
+    }
 
     /* Reduce modulo 2*y without overflowing. This retains quotient parity,
      * which distinguishes the two possible answers at an exact half-way tie. */

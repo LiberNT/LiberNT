@@ -29,6 +29,10 @@
  * this). */
 #define MBEDTLS_AESCE_HAVE_CODE
 
+#if defined(_WIN32) && !defined(MBEDTLS_AES_USE_HARDWARE_ONLY)
+#include <windows.h>
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -47,6 +51,11 @@ int mbedtls_aesce_has_support_impl(void);
 #define MBEDTLS_AESCE_HAS_SUPPORT() (mbedtls_aesce_has_support_result == -1 ? \
                                      mbedtls_aesce_has_support_impl() : \
                                      mbedtls_aesce_has_support_result)
+
+#elif defined(_WIN32) && !defined(MBEDTLS_AES_USE_HARDWARE_ONLY)
+
+#define MBEDTLS_AESCE_HAS_SUPPORT() \
+    IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE)
 
 #else /* defined(__linux__) && !defined(MBEDTLS_AES_USE_HARDWARE_ONLY) */
 

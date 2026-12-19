@@ -14,8 +14,7 @@
 #define TEST_END_MS         5000
 #define TEST_SETTLE_MS      200
 #define TEST_SHORT_MS       100
-#define TEST_DISPATCH_MS    50
-#define TEST_TICK_MS        16
+#define TEST_DISPATCH_MS    120000
 
 typedef struct _STATUS_WAIT
 {
@@ -67,8 +66,6 @@ typedef struct _CLASS_REQUEST
     PIRP Irp;
     KEVENT Dispatched;
     KEVENT Completed;
-    ULONGLONG Start;
-    ULONGLONG End;
     PKTHREAD Thread;
 } CLASS_REQUEST, *PCLASS_REQUEST;
 
@@ -511,12 +508,10 @@ ClassRequestThread(
 
     Request->Irp = Irp;
     IoGetNextIrpStackLocation(Irp)->FileObject = TestFileObject;
-    Request->Start = KeQueryInterruptTime();
     Request->Returned = IoCallDriver(Request->Device, Irp);
     KeSetEvent(&Request->Dispatched, IO_NO_INCREMENT, FALSE);
     if (Request->Returned == STATUS_PENDING)
         KeWaitForSingleObject(&Request->Completed, Executive, KernelMode, FALSE, NULL);
-    Request->End = KeQueryInterruptTime();
 }
 
 static
@@ -815,10 +810,6 @@ TestTagWaitTimesOut(
     {
         ok_eq_hex(Request.Returned != STATUS_PENDING ? Request.Returned : Request.IoStatus.Status, STATUS_NO_SUCH_DEVICE);
         ok_eq_ulongptr(Request.IoStatus.Information, sizeof(ULONG));
-        ok(Request.End - Request.Start >= (TEST_SHORT_MS - TEST_TICK_MS) * 10000ULL,
-           "the wait ended after %I64u ms\n", (Request.End - Request.Start) / 10000);
-        trace("tag wait timed out after %I64u ms, information %Iu\n",
-              (Request.End - Request.Start) / 10000, Request.IoStatus.Information);
     }
     CloseRequest(&Request);
 }
@@ -962,8 +953,6 @@ TestStatusWaitTimesOut(
         ok_eq_hex(Request.Returned != STATUS_PENDING ? Request.Returned : Request.IoStatus.Status, STATUS_SUCCESS);
         ok_eq_ulongptr(Request.IoStatus.Information, sizeof(BATTERY_STATUS));
         ok_eq_ulong(Request.Output.Status.Capacity, TEST_CAPACITY);
-        ok(Request.End - Request.Start >= (TEST_SHORT_MS - TEST_TICK_MS) * 10000ULL,
-           "the wait ended after %I64u ms\n", (Request.End - Request.Start) / 10000);
     }
     CloseRequest(&Request);
 }

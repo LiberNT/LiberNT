@@ -1,5 +1,7 @@
 
 add_subdirectory(appinitdll)
+add_subdirectory(actctxdep)
+add_subdirectory(consoleversion)
 add_subdirectory(loaderwait)
 add_subdirectory(muitest)
 add_subdirectory(redirptest)
@@ -9,19 +11,24 @@ add_message_headers(ANSI FormatMessage.mc)
 
 list(APPEND SOURCE
     CheckForReadOnlyResource.c
+    CommReadTimeout.c
     HeapGrowInPlace.c
+    IsDeveloperModeEnabled.c
+    LoadStringByReference.c
     ApiSetHosts.c
     ExportForwarders.c
     IsValidRelativeSecurityDescriptor.c
     LoadStringBase.c
     NamedPipeAttribute.c
     ObjectCreation.c
+    OfferVirtualMemory.c
     PackageInfo.c
     BackupSemanticsAccess.c
     FileSecurityCache.c
     ActCtxDependencyVersions.c
     AlternateComputerNames.c
     ReplacePartitionUnit.c
+    TerminateProcessOnMemoryExhaustion.c
     UniversalThunks.c
     LoadAppInitDlls.c
     ComPlusPackageInstallStatus.c
@@ -31,6 +38,8 @@ list(APPEND SOURCE
     MessageWaitingIndicator.c
     TermsrvAppInstallMode.c
     ConsoleAlias.c
+    ConsoleAllocHandles.c
+    ConsoleAttachAccess.c
     ConsoleCharInput.c
     ApiSetCoreSynch.c
     ApplicationRecovery.c
@@ -46,22 +55,36 @@ list(APPEND SOURCE
     CheckElevationEnabled.c
     Arm64ThreadContext.c
     Arm64ThreadIdRegister.c
+    Arm64X86ProcessorFeatures.c
     ProcessorFeatures.c
     PrefetchVirtualMemory.c
+    ProcessActCtxDependency.c
     ProcessAddressSpaceIsolation.c
     ConsoleCommandHistory.c
     ConsoleCP.c
     ConsoleCtrlCRead.c
     ConsoleFontInfo.c
+    ConsoleHostStart.c
     ConsoleInputSignal.c
+    ConsoleManifestVersion.c
+    ConsoleRepaintRate.c
     ConsoleRequestStress.c
+    ConsoleServerProtocol.c
     ConsoleDbcsCells.c
+    ConsoleEchoAfterOutput.c
     ConsoleEchoWide.c
     ConsoleInsertMode.c
     ConsoleProcessInheritance.c
     ConsoleReadSharedInput.c
+    ConsoleScrollFill.c
     ConsoleVirtualTerminal.c
     CopyContext.c
+    CopyFile.c
+    VerifyPackageNames.c
+    ZeroFillExtend.c
+    OplockCreate.c
+    OplockFilter.c
+    OplockLevel2Break.c
     CopyFileProgress.c
     CpuSetsApi.c
     CreateAfterMissingName.c
@@ -69,12 +92,15 @@ list(APPEND SOURCE
     CreateDirectoryRoot.c
     CreateFileDirectory.c
     CreateProcess.c
+    CreateProcessProtection.c
     FatFileSecurity.c
     BatchShellPath.c
     JobCloseAssign.c
+    ProcessIdToSessionId.c
     ProcessImageRename.c
     PipeRelisten.c
     PipeZeroLengthRead.c
+    WaitNamedPipeName.c
     DefaultActCtx.c
     DeleteFileCase.c
     DeleteFileOpenHandle.c
@@ -99,6 +125,7 @@ list(APPEND SOURCE
     FindFileNames.c
     FileInfoByHandleEx.c
     FileObjectId.c
+    FiberFloatSwitch.c
     FindFiles.c
     FindPackagesByPackageFamily.c
     FLS.c
@@ -112,6 +139,7 @@ list(APPEND SOURCE
     GetEnvironmentVariable.c
     GetFinalPathNameByHandle.c
     GetLocaleInfo.c
+    GetBinaryType.c
     GetModuleFileName.c
     GetNumberOfConsoleMouseButtons.c
     GetNumaNodeProcessorMaskEx.c
@@ -123,6 +151,7 @@ list(APPEND SOURCE
     GetSystemWow64Directory.c
     GetTempFileName.c
     GetTempPath2.c
+    GetThreadSelectorEntry.c
     GetThreadTimes.c
     GetUILanguageInfo.c
     GetVolumeInformation.c
@@ -135,6 +164,7 @@ list(APPEND SOURCE
     interlck.c
     IoCompletion.c
     CancelIoEx.c
+    CreateProcessParameters.c
     IsDBCSLeadByteEx.c
     JapaneseCalendar.c
     JobObject.c
@@ -144,18 +174,24 @@ list(APPEND SOURCE
     KnownDlls.c
     LCMapString.c
     LoadLibraryAlteredSearchPath.c
+    LoadLibraryEmptyName.c
     LoadLibraryExW.c
+    LoaderForwards.c
     LockFileClose.c
     LockFileEx.c
     OpenFileByIdRename.c
     LoaderLock.c
     PagingFileOpen.c
     ProcessMitigationPolicy.c
+    PriorityBoost.c
     QuantumRoundRobin.c
     RegisterWaitPeriodic.c
+    VirtualUnlock.c
     SataDiskAddress.c
     SandboxLaunch.c
     SecurityBaseApis.c
+    SignaturePolicyCatalog.c
+    SignaturePolicyNested.c
     SystemImageCatalog.c
     TebSegmentAfterWait.c
     SharedMemorySecurity.c
@@ -165,7 +201,9 @@ list(APPEND SOURCE
     SystemTimeChangeTimers.c
     TzSpecificLocalTimeEx.c
     TimeZoneKeepsTime.c
+    TimeZoneKeyNameType.c
     StdHandleInheritance.c
+    StdHandleStartupFlags.c
     StreamRename.c
     StrippedImageLayout.c
     PosixRename.c
@@ -189,8 +227,11 @@ list(APPEND SOURCE
     ParentHandleList.c
     PixeloramaCompat.c
     ProcessAffinityUpdateMode.c
+    ProcessIdReuse.c
     ProcessPreferredUILanguages.c
     PseudoConsoleCtrlC.c
+    PseudoConsoleDuplexPipe.c
+    PseudoConsoleNamedPipe.c
     PseudoConsoleVtInput.c
     PseudoConsoleVtOutput.c
     PssSnapshot.c
@@ -231,6 +272,7 @@ list(APPEND SOURCE
     SystemFirmwareAcpi.c
     AcpiRegistryTables.c
     ProcessTokenSession.c
+    IsProcessCritical.c
     LimitedProcessQueries.c
     SystemFileCacheSize.c
     SecureBootFlag.c
@@ -238,6 +280,9 @@ list(APPEND SOURCE
     TerminateThread.c
     ThreadpoolPriority.c
     TlsFree.c
+    ToolhelpSnapshot.c
+    ProgramFilesShortName.c
+    ThreadAbsolutePriority.c
     ExitedClientId.c
     ExitedProcessImage.c
     ThreadKernelStack.c
@@ -256,18 +301,22 @@ list(APPEND SOURCE
     TransactedFileApis.c
     ProcessorEfficiency.c
     TunnelCache.c
+    UEFIBootOption.c
     UEFIFirmware.c
     VolumeMountPoints.c
     WaitFileHandle.c
     WaitForMultipleObjects.c
     WakeIdleProcessor.c
+    WorkItemException.c
     WerRegisterFile.c
     WerRegistration.c
     WerReporting.c
     WideCharToMultiByte.c
+    WorkingSetPressure.c
     WinSaferRestrictions.c
     Wow64GetThreadContext.c
     Wow64ChildProcess.c
+    Wow64NativeChild.c
     Wow64SuspendThread.c
     WriteFile.c
     WriteFileBadBuffer.c
@@ -290,8 +339,8 @@ add_executable(kernel32_apitest
 target_link_libraries(kernel32_apitest wine ${PSEH_LIB})
 set_module_type(kernel32_apitest win32cui)
 add_delay_importlibs(kernel32_apitest advapi32 shlwapi)
-add_importlibs(kernel32_apitest advapi32 netapi32 user32 msvcrt kernel32 ntdll)
-add_dependencies(kernel32_apitest FormatMessage)
+add_importlibs(kernel32_apitest advapi32 netapi32 user32 gdi32 wintrust msvcrt kernel32 ntdll)
+add_dependencies(kernel32_apitest FormatMessage kernel32_consoleversion kernel32_actctxchild kernel32_actctxdep)
 add_pch(kernel32_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_rostests_file(TARGET kernel32_apitest)
 

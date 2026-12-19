@@ -11,6 +11,9 @@
 #include "precomp.h"
 
 #include <icmp.h>
+#include <psdk/ipexport.h>
+
+NPAGED_LOOKASIDE_LIST IPFragmentContextList;
 
 BOOLEAN PrepareNextFragment(PIPFRAGMENT_CONTEXT IFC);
 NTSTATUS IPSendFragment(PNDIS_PACKET NdisPacket,
@@ -39,7 +42,7 @@ VOID IPSendComplete
     if (IFC->Detached)
     {
         FreeNdisPacket(NdisPacket);
-        ExFreePoolWithTag(IFC, IFC_TAG);
+        ExFreeToNPagedLookasideList(&IPFragmentContextList, IFC);
         return;
     }
 
@@ -66,6 +69,39 @@ NTSTATUS IPSendFragment(
 
     TI_DbgPrint(MAX_TRACE, ("NCE->State = %d.\n", NCE->State));
     return NBQueuePacket(NCE, NdisPacket, IPSendComplete, IFC) ? NDIS_STATUS_SUCCESS : NDIS_STATUS_RESOURCES;
+}
+
+static
+VOID BlankUncopiedOptions(
+    PIPv4_HEADER Header,
+    UINT HeaderSize)
+/*
+ * FUNCTION: Blanks the options that only the first fragment carries
+ * ARGUMENTS:
+ *     Header     = Pointer to the IP header of a later fragment
+ *     HeaderSize = Size of the header with its options
+ */
+{
+    PUCHAR Option;
+    UINT Position, Length;
+
+    for (Position = sizeof(IPv4_HEADER); Position < HeaderSize; Position += Length)
+    {
+        Option = (PUCHAR)Header + Position;
+        if (*Option == IP_OPT_EOL)
+            break;
+
+        Length = 1;
+        if (*Option != IP_OPT_NOP)
+        {
+            if (HeaderSize - Position < 2 || Option[1] < 2 || Option[1] > HeaderSize - Position)
+                break;
+            Length = Option[1];
+        }
+
+        if (!(*Option & IPv4_OPT_COPIED_MASK))
+            RtlFillMemory(Option, Length, IP_OPT_NOP);
+    }
 }
 
 BOOLEAN PrepareNextFragment(
@@ -118,7 +154,8 @@ BOOLEAN PrepareNextFragment(
         Header->FlagsFragOfs = WH2N(FragOfs);
         Header->TotalLength = WH2N((USHORT)(DataSize + IFC->HeaderSize));
 
-        /* FIXME: Handle options */
+        if (IFC->Position > 0)
+            BlankUncopiedOptions(Header, IFC->HeaderSize);
 
         /* Calculate checksum of IP header */
         Header->Checksum = 0;
@@ -177,7 +214,7 @@ NTSTATUS SendFragments(
 
     TI_DbgPrint(MAX_TRACE, ("Fragment buffer is %d bytes\n", BufferSize));
 
-    IFC = ExAllocatePoolWithTag(NonPagedPool, sizeof(IPFRAGMENT_CONTEXT), IFC_TAG);
+    IFC = ExAllocateFromNPagedLookasideList(&IPFragmentContextList);
     if (IFC == NULL)
     {
         IPPacket->Free(IPPacket);
@@ -190,7 +227,7 @@ NTSTATUS SendFragments(
 
     if( !NT_SUCCESS(NdisStatus) ) {
         IPPacket->Free(IPPacket);
-        ExFreePoolWithTag( IFC, IFC_TAG );
+        ExFreeToNPagedLookasideList( &IPFragmentContextList, IFC );
         return NdisStatus;
     }
 
@@ -225,7 +262,7 @@ NTSTATUS SendFragments(
         if (!NT_SUCCESS(NdisStatus))
         {
             FreeNdisPacket(IFC->NdisPacket);
-            ExFreePoolWithTag(IFC, IFC_TAG);
+            ExFreeToNPagedLookasideList(&IPFragmentContextList, IFC);
         }
         return NdisStatus;
     }
@@ -251,7 +288,7 @@ NTSTATUS SendFragments(
     }
 
     FreeNdisPacket(IFC->NdisPacket);
-    ExFreePoolWithTag(IFC, IFC_TAG);
+    ExFreeToNPagedLookasideList(&IPFragmentContextList, IFC);
     IPPacket->Free(IPPacket);
 
     return NdisStatus;

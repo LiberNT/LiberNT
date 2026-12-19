@@ -36,12 +36,14 @@ VOID RouterRemoveAdvertisedRoutes(PIP_INTERFACE Interface, PIP_ADDRESS RouterAdd
 VOID RouterAgeAdvertisedRoutes(VOID);
 struct _IP4_ROUTE_INFO;
 NTSTATUS RouterQueryRouteV4(struct _IP4_ROUTE_INFO *Info);
+NTSTATUS RouterSetRouteMetricV4(PIP_INTERFACE Interface, ULONG Destination, ULONG Mask,
+                                ULONG NextHop, ULONG Metric);
 NTSTATUS RouterSetRouteV4(struct _IP4_ROUTE_INFO *Info);
 PNEIGHBOR_CACHE_ENTRY RouteGetMulticastRoute(PIP_ADDRESS Destination, ULONG Selector);
 PNEIGHBOR_CACHE_ENTRY RouteGetMulticastRouteOnInterface(PIP_ADDRESS Destination, PIP_INTERFACE Interface);
 PNEIGHBOR_CACHE_ENTRY RouteGetRouteOnInterface(PIP_ADDRESS Destination, PIP_INTERFACE Interface);
 
-NTSTATUS RouterRemoveRoute(PIP_ADDRESS Target, PIP_ADDRESS Router);
+NTSTATUS RouterRemoveRoute(PIP_INTERFACE Interface, PIP_ADDRESS Target, PIP_ADDRESS Mask, PIP_ADDRESS Router);
 
 PFIB_ENTRY RouterCreateRoute(
     PIP_ADDRESS NetworkAddress,

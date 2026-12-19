@@ -24,6 +24,67 @@ ByName(PCWSTR BaseName, PCWSTR FullName, PVOID *Handle)
     return pLdrGetDllHandleByName(BaseName ? &Base : NULL, FullName ? &Full : NULL, Handle);
 }
 
+static
+PVOID
+AllocationBase(PVOID Address)
+{
+    MEMORY_BASIC_INFORMATION Info;
+
+    if (!VirtualQuery(Address, &Info, sizeof(Info)))
+        return NULL;
+    return Info.AllocationBase;
+}
+
+static
+VOID
+ImageNamedNtdllChild(VOID)
+{
+    PVOID Ntdll = AllocationBase((PVOID)NtQueryInformationProcess);
+    PVOID Image = GetModuleHandleW(NULL);
+    HMODULE hKernel32 = GetModuleHandleW(L"kernel32.dll");
+    NTSTATUS Status;
+    PVOID Handle;
+
+    ok(Ntdll != NULL && Ntdll != Image, "ntdll imports bound to %p, the image is at %p\n", Ntdll, Image);
+    ok(GetModuleHandleW(L"ntdll.dll") == Ntdll, "GetModuleHandleW returned %p, ntdll is at %p, the image at %p\n",
+       GetModuleHandleW(L"ntdll.dll"), Ntdll, Image);
+    Status = ByName(L"ntdll.dll", NULL, &Handle);
+    ok(Status == STATUS_SUCCESS, "base name: status 0x%08lx\n", Status);
+    ok(Handle == Ntdll, "base name: handle %p, ntdll is at %p, the image at %p\n", Handle, Ntdll, Image);
+    ok(hKernel32 != NULL, "kernel32 is not loaded\n");
+    if (hKernel32)
+        ok(AllocationBase((PVOID)GetProcAddress(hKernel32, "AcquireSRWLockExclusive")) == Ntdll,
+           "kernel32 forwarder resolved into %p, ntdll is at %p, the image at %p\n",
+           AllocationBase((PVOID)GetProcAddress(hKernel32, "AcquireSRWLockExclusive")), Ntdll, Image);
+}
+
+static
+VOID
+ImageNamedNtdll(VOID)
+{
+    WCHAR Self[MAX_PATH], Dir[MAX_PATH], Copy[MAX_PATH + 16], CommandLine[MAX_PATH + 48];
+    STARTUPINFOW StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo = { 0 };
+
+    ok(GetModuleFileNameW(NULL, Self, ARRAYSIZE(Self)) != 0, "GetModuleFileNameW failed: %lu\n", GetLastError());
+    ok(GetTempPathW(ARRAYSIZE(Dir), Dir) != 0, "GetTempPathW failed: %lu\n", GetLastError());
+    StringCchCatW(Dir, ARRAYSIZE(Dir), L"ldrgetdllhandlebyname");
+    CreateDirectoryW(Dir, NULL);
+    StringCchPrintfW(Copy, ARRAYSIZE(Copy), L"%s\\ntdll.dll", Dir);
+    ok(CopyFileW(Self, Copy, FALSE), "CopyFileW failed: %lu\n", GetLastError());
+    StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine), L"\"%s\" LdrGetDllHandleByName child", Copy);
+    ok(CreateProcessW(Copy, CommandLine, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInfo),
+       "CreateProcessW failed: %lu\n", GetLastError());
+    if (ProcessInfo.hProcess)
+    {
+        winetest_wait_child_process(ProcessInfo.hProcess);
+        CloseHandle(ProcessInfo.hProcess);
+        CloseHandle(ProcessInfo.hThread);
+    }
+    DeleteFileW(Copy);
+    RemoveDirectoryW(Dir);
+}
+
 START_TEST(LdrGetDllHandleByName)
 {
     static const PCWSTR Candidates[] = { L"loadperf.dll", L"t2embed.dll", L"cryptdll.dll", L"sfc.dll" };
@@ -33,11 +94,20 @@ START_TEST(LdrGetDllHandleByName)
     NTSTATUS Status;
     PVOID Handle;
     UINT i;
+    char **argv;
+    int argc = winetest_get_mainargs(&argv);
 
     pLdrGetDllHandleByName = (FN_LdrGetDllHandleByName)GetProcAddress(hNtdll, "LdrGetDllHandleByName");
     ok(pLdrGetDllHandleByName != NULL, "ntdll!LdrGetDllHandleByName is missing\n");
     if (!pLdrGetDllHandleByName)
         return;
+
+    if (argc >= 3 && !strcmp(argv[2], "child"))
+    {
+        ImageNamedNtdllChild();
+        return;
+    }
+    ImageNamedNtdll();
 
     ok(GetModuleFileNameW(hNtdll, FullPath, ARRAYSIZE(FullPath)) != 0, "GetModuleFileNameW failed\n");
     for (i = 0; FullPath[i]; i++)

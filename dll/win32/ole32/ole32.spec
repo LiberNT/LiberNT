@@ -164,37 +164,37 @@
 @ stub GetHookInterface
 @ stdcall GetRunningObjectTable(long ptr)
 @ stdcall HACCEL_UserFree(ptr ptr) combase.HACCEL_UserFree
-@ stub -arch=win64 HACCEL_UserFree64
+@ stdcall -arch=win64 HACCEL_UserFree64(ptr ptr) combase.HACCEL_UserFree64
 @ stdcall HACCEL_UserMarshal(ptr ptr ptr) combase.HACCEL_UserMarshal
-@ stub -arch=win64 HACCEL_UserMarshal64
+@ stdcall -arch=win64 HACCEL_UserMarshal64(ptr ptr ptr) combase.HACCEL_UserMarshal64
 @ stdcall HACCEL_UserSize(ptr long ptr) combase.HACCEL_UserSize
-@ stub -arch=win64 HACCEL_UserSize64
+@ stdcall -arch=win64 HACCEL_UserSize64(ptr long ptr) combase.HACCEL_UserSize64
 @ stdcall HACCEL_UserUnmarshal(ptr ptr ptr) combase.HACCEL_UserUnmarshal
-@ stub -arch=win64 HACCEL_UserUnmarshal64
+@ stdcall -arch=win64 HACCEL_UserUnmarshal64(ptr ptr ptr) combase.HACCEL_UserUnmarshal64
 @ stdcall HBITMAP_UserFree(ptr ptr) combase.HBITMAP_UserFree
-@ stub -arch=win64 HBITMAP_UserFree64
+@ stdcall -arch=win64 HBITMAP_UserFree64(ptr ptr) combase.HBITMAP_UserFree64
 @ stdcall HBITMAP_UserMarshal(ptr ptr ptr) combase.HBITMAP_UserMarshal
-@ stub -arch=win64 HBITMAP_UserMarshal64
+@ stdcall -arch=win64 HBITMAP_UserMarshal64(ptr ptr ptr) combase.HBITMAP_UserMarshal64
 @ stdcall HBITMAP_UserSize(ptr long ptr) combase.HBITMAP_UserSize
-@ stub -arch=win64 HBITMAP_UserSize64
+@ stdcall -arch=win64 HBITMAP_UserSize64(ptr long ptr) combase.HBITMAP_UserSize64
 @ stdcall HBITMAP_UserUnmarshal(ptr ptr ptr) combase.HBITMAP_UserUnmarshal
-@ stub -arch=win64 HBITMAP_UserUnmarshal64
+@ stdcall -arch=win64 HBITMAP_UserUnmarshal64(ptr ptr ptr) combase.HBITMAP_UserUnmarshal64
 @ stdcall HBRUSH_UserFree(ptr ptr) combase.HBRUSH_UserFree
-@ stub -arch=win64 HBRUSH_UserFree64
+@ stdcall -arch=win64 HBRUSH_UserFree64(ptr ptr) combase.HBRUSH_UserFree64
 @ stdcall HBRUSH_UserMarshal(ptr ptr ptr) combase.HBRUSH_UserMarshal
-@ stub -arch=win64 HBRUSH_UserMarshal64
+@ stdcall -arch=win64 HBRUSH_UserMarshal64(ptr ptr ptr) combase.HBRUSH_UserMarshal64
 @ stdcall HBRUSH_UserSize(ptr long ptr) combase.HBRUSH_UserSize
-@ stub -arch=win64 HBRUSH_UserSize64
+@ stdcall -arch=win64 HBRUSH_UserSize64(ptr long ptr) combase.HBRUSH_UserSize64
 @ stdcall HBRUSH_UserUnmarshal(ptr ptr ptr) combase.HBRUSH_UserUnmarshal
-@ stub -arch=win64 HBRUSH_UserUnmarshal64
+@ stdcall -arch=win64 HBRUSH_UserUnmarshal64(ptr ptr ptr) combase.HBRUSH_UserUnmarshal64
 @ stdcall HDC_UserFree(ptr ptr) combase.HDC_UserFree
-@ stub -arch=win64 HDC_UserFree64
+@ stdcall -arch=win64 HDC_UserFree64(ptr ptr) combase.HDC_UserFree64
 @ stdcall HDC_UserMarshal(ptr ptr ptr) combase.HDC_UserMarshal
-@ stub -arch=win64 HDC_UserMarshal64
+@ stdcall -arch=win64 HDC_UserMarshal64(ptr ptr ptr) combase.HDC_UserMarshal64
 @ stdcall HDC_UserSize(ptr long ptr) combase.HDC_UserSize
-@ stub -arch=win64 HDC_UserSize64
+@ stdcall -arch=win64 HDC_UserSize64(ptr long ptr) combase.HDC_UserSize64
 @ stdcall HDC_UserUnmarshal(ptr ptr ptr) combase.HDC_UserUnmarshal
-@ stub -arch=win64 HDC_UserUnmarshal64
+@ stdcall -arch=win64 HDC_UserUnmarshal64(ptr ptr ptr) combase.HDC_UserUnmarshal64
 @ stdcall HENHMETAFILE_UserFree(ptr ptr)
 @ stub -arch=win64 HENHMETAFILE_UserFree64
 @ stdcall HENHMETAFILE_UserMarshal(ptr ptr ptr)
@@ -212,21 +212,21 @@
 @ stdcall HGLOBAL_UserUnmarshal(ptr ptr ptr) combase.HGLOBAL_UserUnmarshal
 @ stub -arch=win64 HGLOBAL_UserUnmarshal64
 @ stdcall HICON_UserFree(ptr ptr) combase.HICON_UserFree
-@ stub -arch=win64 HICON_UserFree64
+@ stdcall -arch=win64 HICON_UserFree64(ptr ptr) combase.HICON_UserFree64
 @ stdcall HICON_UserMarshal(ptr ptr ptr) combase.HICON_UserMarshal
-@ stub -arch=win64 HICON_UserMarshal64
+@ stdcall -arch=win64 HICON_UserMarshal64(ptr ptr ptr) combase.HICON_UserMarshal64
 @ stdcall HICON_UserSize(ptr long ptr) combase.HICON_UserSize
-@ stub -arch=win64 HICON_UserSize64
+@ stdcall -arch=win64 HICON_UserSize64(ptr long ptr) combase.HICON_UserSize64
 @ stdcall HICON_UserUnmarshal(ptr ptr ptr) combase.HICON_UserUnmarshal
-@ stub -arch=win64 HICON_UserUnmarshal64
+@ stdcall -arch=win64 HICON_UserUnmarshal64(ptr ptr ptr) combase.HICON_UserUnmarshal64
 @ stdcall HMENU_UserFree(ptr ptr) combase.HMENU_UserFree
-@ stub -arch=win64 HMENU_UserFree64
+@ stdcall -arch=win64 HMENU_UserFree64(ptr ptr) combase.HMENU_UserFree64
 @ stdcall HMENU_UserMarshal(ptr ptr ptr) combase.HMENU_UserMarshal
-@ stub -arch=win64 HMENU_UserMarshal64
+@ stdcall -arch=win64 HMENU_UserMarshal64(ptr ptr ptr) combase.HMENU_UserMarshal64
 @ stdcall HMENU_UserSize(ptr long ptr) combase.HMENU_UserSize
-@ stub -arch=win64 HMENU_UserSize64
+@ stdcall -arch=win64 HMENU_UserSize64(ptr long ptr) combase.HMENU_UserSize64
 @ stdcall HMENU_UserUnmarshal(ptr ptr ptr) combase.HMENU_UserUnmarshal
-@ stub -arch=win64 HMENU_UserUnmarshal64
+@ stdcall -arch=win64 HMENU_UserUnmarshal64(ptr ptr ptr) combase.HMENU_UserUnmarshal64
 @ stdcall HMETAFILE_UserFree(ptr ptr)
 @ stub -arch=win64 HMETAFILE_UserFree64
 @ stdcall HMETAFILE_UserMarshal(ptr ptr ptr)
@@ -256,13 +256,13 @@
 @ stub HRGN_UserSize
 @ stub HRGN_UserUnmarshal
 @ stdcall HWND_UserFree(ptr ptr) combase.HWND_UserFree
-@ stub -arch=win64 HWND_UserFree64
+@ stdcall -arch=win64 HWND_UserFree64(ptr ptr) combase.HWND_UserFree64
 @ stdcall HWND_UserMarshal(ptr ptr ptr) combase.HWND_UserMarshal
-@ stub -arch=win64 HWND_UserMarshal64
+@ stdcall -arch=win64 HWND_UserMarshal64(ptr ptr ptr) combase.HWND_UserMarshal64
 @ stdcall HWND_UserSize(ptr long ptr) combase.HWND_UserSize
-@ stub -arch=win64 HWND_UserSize64
+@ stdcall -arch=win64 HWND_UserSize64(ptr long ptr) combase.HWND_UserSize64
 @ stdcall HWND_UserUnmarshal(ptr ptr ptr) combase.HWND_UserUnmarshal
-@ stub -arch=win64 HWND_UserUnmarshal64
+@ stdcall -arch=win64 HWND_UserUnmarshal64(ptr ptr ptr) combase.HWND_UserUnmarshal64
 @ stub HkOleRegisterObject
 @ stdcall IIDFromString(wstr ptr) combase.IIDFromString
 @ stub I_RemoteMain
@@ -276,8 +276,66 @@
 @ stdcall MonikerCommonPrefixWith(ptr ptr ptr)
 @ stub MonikerRelativePathTo
 # NdrOleInitializeExtension
-# NdrProxyForwardingFunction3...32
-# ObjectStublessClient3...32
+@ stdcall NdrProxyForwardingFunction3() combase.NdrProxyForwardingFunction3
+@ stdcall NdrProxyForwardingFunction4() combase.NdrProxyForwardingFunction4
+@ stdcall NdrProxyForwardingFunction5() combase.NdrProxyForwardingFunction5
+@ stdcall NdrProxyForwardingFunction6() combase.NdrProxyForwardingFunction6
+@ stdcall NdrProxyForwardingFunction7() combase.NdrProxyForwardingFunction7
+@ stdcall NdrProxyForwardingFunction8() combase.NdrProxyForwardingFunction8
+@ stdcall NdrProxyForwardingFunction9() combase.NdrProxyForwardingFunction9
+@ stdcall NdrProxyForwardingFunction10() combase.NdrProxyForwardingFunction10
+@ stdcall NdrProxyForwardingFunction11() combase.NdrProxyForwardingFunction11
+@ stdcall NdrProxyForwardingFunction12() combase.NdrProxyForwardingFunction12
+@ stdcall NdrProxyForwardingFunction13() combase.NdrProxyForwardingFunction13
+@ stdcall NdrProxyForwardingFunction14() combase.NdrProxyForwardingFunction14
+@ stdcall NdrProxyForwardingFunction15() combase.NdrProxyForwardingFunction15
+@ stdcall NdrProxyForwardingFunction16() combase.NdrProxyForwardingFunction16
+@ stdcall NdrProxyForwardingFunction17() combase.NdrProxyForwardingFunction17
+@ stdcall NdrProxyForwardingFunction18() combase.NdrProxyForwardingFunction18
+@ stdcall NdrProxyForwardingFunction19() combase.NdrProxyForwardingFunction19
+@ stdcall NdrProxyForwardingFunction20() combase.NdrProxyForwardingFunction20
+@ stdcall NdrProxyForwardingFunction21() combase.NdrProxyForwardingFunction21
+@ stdcall NdrProxyForwardingFunction22() combase.NdrProxyForwardingFunction22
+@ stdcall NdrProxyForwardingFunction23() combase.NdrProxyForwardingFunction23
+@ stdcall NdrProxyForwardingFunction24() combase.NdrProxyForwardingFunction24
+@ stdcall NdrProxyForwardingFunction25() combase.NdrProxyForwardingFunction25
+@ stdcall NdrProxyForwardingFunction26() combase.NdrProxyForwardingFunction26
+@ stdcall NdrProxyForwardingFunction27() combase.NdrProxyForwardingFunction27
+@ stdcall NdrProxyForwardingFunction28() combase.NdrProxyForwardingFunction28
+@ stdcall NdrProxyForwardingFunction29() combase.NdrProxyForwardingFunction29
+@ stdcall NdrProxyForwardingFunction30() combase.NdrProxyForwardingFunction30
+@ stdcall NdrProxyForwardingFunction31() combase.NdrProxyForwardingFunction31
+@ stdcall NdrProxyForwardingFunction32() combase.NdrProxyForwardingFunction32
+@ stdcall ObjectStublessClient3() combase.ObjectStublessClient3
+@ stdcall ObjectStublessClient4() combase.ObjectStublessClient4
+@ stdcall ObjectStublessClient5() combase.ObjectStublessClient5
+@ stdcall ObjectStublessClient6() combase.ObjectStublessClient6
+@ stdcall ObjectStublessClient7() combase.ObjectStublessClient7
+@ stdcall ObjectStublessClient8() combase.ObjectStublessClient8
+@ stdcall ObjectStublessClient9() combase.ObjectStublessClient9
+@ stdcall ObjectStublessClient10() combase.ObjectStublessClient10
+@ stdcall ObjectStublessClient11() combase.ObjectStublessClient11
+@ stdcall ObjectStublessClient12() combase.ObjectStublessClient12
+@ stdcall ObjectStublessClient13() combase.ObjectStublessClient13
+@ stdcall ObjectStublessClient14() combase.ObjectStublessClient14
+@ stdcall ObjectStublessClient15() combase.ObjectStublessClient15
+@ stdcall ObjectStublessClient16() combase.ObjectStublessClient16
+@ stdcall ObjectStublessClient17() combase.ObjectStublessClient17
+@ stdcall ObjectStublessClient18() combase.ObjectStublessClient18
+@ stdcall ObjectStublessClient19() combase.ObjectStublessClient19
+@ stdcall ObjectStublessClient20() combase.ObjectStublessClient20
+@ stdcall ObjectStublessClient21() combase.ObjectStublessClient21
+@ stdcall ObjectStublessClient22() combase.ObjectStublessClient22
+@ stdcall ObjectStublessClient23() combase.ObjectStublessClient23
+@ stdcall ObjectStublessClient24() combase.ObjectStublessClient24
+@ stdcall ObjectStublessClient25() combase.ObjectStublessClient25
+@ stdcall ObjectStublessClient26() combase.ObjectStublessClient26
+@ stdcall ObjectStublessClient27() combase.ObjectStublessClient27
+@ stdcall ObjectStublessClient28() combase.ObjectStublessClient28
+@ stdcall ObjectStublessClient29() combase.ObjectStublessClient29
+@ stdcall ObjectStublessClient30() combase.ObjectStublessClient30
+@ stdcall ObjectStublessClient31() combase.ObjectStublessClient31
+@ stdcall ObjectStublessClient32() combase.ObjectStublessClient32
 @ stdcall Ole32DllGetClassObject(ptr ptr ptr)
 @ stdcall OleBuildVersion()
 @ stdcall OleConvertIStorageToOLESTREAM(ptr ptr)

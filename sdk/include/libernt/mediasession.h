@@ -1,0 +1,42 @@
+/*
+ * PROJECT:     LiberNT Shell
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Media session windows shared by applications and the shell media controls
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+#pragma once
+
+#define MEDIA_SESSION_CLASS L"LiberNTMediaSession"
+#define MEDIA_SESSION_STATUS L"LiberNTMediaStatus"
+#define MEDIA_SESSION_TICK L"LiberNTMediaTick"
+#define MEDIA_SESSION_TYPE L"LiberNTMediaType"
+#define MEDIA_SESSION_CONTROLS L"LiberNTMediaControls"
+#define MEDIA_SESSION_START L"LiberNTMediaStart"
+#define MEDIA_SESSION_LENGTH L"LiberNTMediaLength"
+#define MEDIA_SESSION_MIN_SEEK L"LiberNTMediaMinSeek"
+#define MEDIA_SESSION_MAX_SEEK L"LiberNTMediaMaxSeek"
+#define MEDIA_SESSION_POSITION L"LiberNTMediaPosition"
+#define MEDIA_SESSION_POSITION_TICK L"LiberNTMediaPositionTick"
+#define MEDIA_SESSION_SHUFFLE L"LiberNTMediaShuffle"
+#define MEDIA_SESSION_REPEAT L"LiberNTMediaRepeat"
+#define MEDIA_SESSION_RATE L"LiberNTMediaRate"
+
+#define MEDIA_SESSION_REQUEST_MESSAGE L"LiberNTMediaRequest"
+
+typedef enum _MEDIA_SESSION_REQUEST
+{
+    MEDIA_SESSION_REQUEST_POSITION,
+    MEDIA_SESSION_REQUEST_SHUFFLE,
+    MEDIA_SESSION_REQUEST_REPEAT,
+    MEDIA_SESSION_REQUEST_RATE
+} MEDIA_SESSION_REQUEST;
+
+#define MEDIA_SESSION_CONTROL_BUTTON(Button) (1UL << (Button))
+#define MEDIA_SESSION_CONTROL_REQUEST(Kind) (0x10000UL << (Kind))
+
+#define MEDIA_SESSION_CONTROL_PLAY MEDIA_SESSION_CONTROL_BUTTON(0)
+#define MEDIA_SESSION_CONTROL_PAUSE MEDIA_SESSION_CONTROL_BUTTON(1)
+#define MEDIA_SESSION_CONTROL_STOP MEDIA_SESSION_CONTROL_BUTTON(2)
+#define MEDIA_SESSION_CONTROL_NEXT MEDIA_SESSION_CONTROL_BUTTON(6)
+#define MEDIA_SESSION_CONTROL_PREVIOUS MEDIA_SESSION_CONTROL_BUTTON(7)

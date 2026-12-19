@@ -44,6 +44,15 @@ CompareFilterContext(
 }
 
 static
+DECLSPEC_NOINLINE
+VOID
+WriteFaultPage(
+    _In_ LONG Value)
+{
+    *g_FaultPage = Value;
+}
+
+static
 VOID
 FaultInGuardedFrame(
     _Out_ PBOOL SameContext,
@@ -53,7 +62,7 @@ FaultInGuardedFrame(
     *Handled = FALSE;
     _SEH2_TRY
     {
-        *g_FaultPage = 0;
+        WriteFaultPage(0);
     }
     _SEH2_EXCEPT(CompareFilterContext(_SEH2_GetExceptionInformation(), SameContext, FaultAddress))
     {

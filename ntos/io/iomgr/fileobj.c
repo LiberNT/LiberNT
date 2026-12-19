@@ -90,7 +90,7 @@ IopCloseLocalFileObject(
     PFILE_OBJECT FileObject = (PFILE_OBJECT)&LocalFileObject->FileObjectBody;
 
     /* Nothing may keep a reference to an object that lives on its opener's stack */
-    ASSERT(LocalFileObject->ObjectHeader.PointerCount == 1);
+    ASSERT(((POBJECT_HEADER)LocalFileObject)->PointerCount == 1);
 
     FileObject->Flags &= ~FO_HANDLE_CREATED;
     IopDeleteFile(FileObject);
@@ -1183,7 +1183,8 @@ IoFastQueryNetworkAttributes(
                                     FileNetworkOpenInformation,
                                     sizeof(FILE_NETWORK_OPEN_INFORMATION),
                                     Buffer,
-                                    KernelMode);
+                                    KernelMode,
+                                    NULL);
 
     IoStatus->Status = Status;
     IoStatus->Information = NT_SUCCESS(Status)

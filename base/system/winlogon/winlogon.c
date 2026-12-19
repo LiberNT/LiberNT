@@ -563,6 +563,7 @@ WinMain(
     }
     StartDeviceEventDelivery();
 
+    SetSessionLogon(NULL);
     if (!GetSetupType() && !StartRemoteConsole(WLSession))
         TRACE("WL: No remote console for this session\n");
 
@@ -577,6 +578,11 @@ WinMain(
     {
         /* Run setup and reboot when done */
         TRACE("WL: Setup mode detected\n");
+        if (WLSession->LiveSystem)
+        {
+            RestartDesktopCompositor(WLSession);
+            PlayLogonSound(WLSession);
+        }
         RunSetup();
     }
     else
