@@ -16,7 +16,9 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
 #include <float.h>
+#endif
 #include "initguid.h"
 #include "private.h"
 
@@ -810,6 +812,7 @@ static HRESULT STDMETHODCALLTYPE property_value_GetSingle(IPropertyValue *iface,
     return property_value_get_primitive(PropertyType_Single);
 }
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
 static BOOL integer_fits_double(UINT64 magnitude)
 {
     C_ASSERT(FLT_RADIX == 2);
@@ -860,6 +863,13 @@ static HRESULT STDMETHODCALLTYPE property_value_GetDouble(IPropertyValue *iface,
     }
     return S_OK;
 }
+#else
+static HRESULT STDMETHODCALLTYPE property_value_GetDouble(IPropertyValue *iface, DOUBLE *value)
+{
+    TRACE("iface %p, value %p.\n", iface, value);
+    return property_value_get_primitive(PropertyType_Double);
+}
+#endif
 
 static HRESULT STDMETHODCALLTYPE property_value_GetChar16(IPropertyValue *iface, WCHAR *value)
 {
