@@ -81,10 +81,9 @@ endif()
 
 find_program(BUILDSYS_NINJA NAMES ninja ninja-build)
 find_program(BUILDSYS_LLVM_AR NAMES llvm-ar)
-find_package(Python3 QUIET COMPONENTS Interpreter)
-if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR AND Python3_Interpreter_FOUND)
+if(BUILDSYS_NINJA AND BUILDSYS_LLVM_AR)
     add_test(NAME buildsys.export_sdk_libraries
-        COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.py
-                ${CMAKE_COMMAND} ${BUILDSYS_NINJA} ${BUILDSYS_LLVM_AR}
-                ${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake)
+        COMMAND ${CMAKE_COMMAND} -DMACROS=${REACTOS_HOST_SOURCE_ROOT}/sdk/cmake/CMakeMacros.cmake
+                -DNINJA=${BUILDSYS_NINJA} -DARCHIVER=${BUILDSYS_LLVM_AR}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/export_sdk_libraries.cmake)
 endif()
