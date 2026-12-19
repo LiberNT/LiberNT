@@ -4,6 +4,7 @@
 extern void func_AddressCommand(void);
 extern void func_AutostartUser(void);
 extern void func_ExplorerPin(void);
+extern void func_ExplorerStrings(void);
 extern void func_DisplayChangeInDisplayChange(void);
 extern void func_FilesChrome(void);
 extern void func_FilesClassicChrome(void);
@@ -29,6 +30,7 @@ extern void func_FolderNavigation(void);
 extern void func_MinimizeTarget(void);
 extern void func_OpenFolderCalls(void);
 extern void func_OpenFolderHotkey(void);
+extern void func_PowerFlyoutStrings(void);
 extern void func_LaunchMonitor(void);
 extern void func_LiveTheme(void);
 extern void func_QuickLinks(void);
@@ -65,6 +67,7 @@ const struct test winetest_testlist[] =
 {
     { "AddressCommand", func_AddressCommand },
     { "ExplorerPin", func_ExplorerPin },
+    { "ExplorerStrings", func_ExplorerStrings },
     { "DisplayChangeInDisplayChange", func_DisplayChangeInDisplayChange },
     { "FilesChrome", func_FilesChrome },
     { "FilesClassicChrome", func_FilesClassicChrome },
@@ -90,6 +93,7 @@ const struct test winetest_testlist[] =
     { "MinimizeTarget", func_MinimizeTarget },
     { "OpenFolderCalls", func_OpenFolderCalls },
     { "OpenFolderHotkey", func_OpenFolderHotkey },
+    { "PowerFlyoutStrings", func_PowerFlyoutStrings },
     { "LaunchMonitor", func_LaunchMonitor },
     { "LiveTheme", func_LiveTheme },
     { "QuickLinks", func_QuickLinks },
