@@ -5,10 +5,12 @@
 
 import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 
 source, build = map(Path, sys.argv[1:3])
@@ -32,6 +34,27 @@ class BasicRender(unittest.TestCase):
                         self.assertIn("vulkan-1", result.stderr)
                     else:
                         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_msi_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "payload.zip"
+            for layout, extra, expected in ((None, None, "msitools"),
+                                            ("swcore-v1", None, "system image"),
+                                            (None, "mesa_swcore.dll", "system image"),
+                                            (None, "Vulkan-1.DLL", "vulkan-1.dll")):
+                with self.subTest(layout=layout, extra=extra):
+                    with zipfile.ZipFile(archive, "w") as package:
+                        for name in ("mesa_llvmpipe.dll", "vulkan_lvp.dll", "lvp_icd.json"):
+                            package.writestr("system32/" + name, b"fixture")
+                        package.writestr("payload.json", json.dumps({"layout": layout} if layout else {}))
+                        if extra:
+                            package.writestr("system32/" + extra, b"fixture")
+                    result = subprocess.run(
+                        [sys.executable, source / "sdk/tools/mesa_llvmpipe_msi.py", "--zip", archive,
+                         "--arch", "amd64", "--release", "26.2.2-5", "--out", directory],
+                        env={**os.environ, "PATH": ""}, capture_output=True, text=True)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(expected, result.stderr)
 
     def test_system_loader(self):
         for config in sys.argv[3:] or ["Debug"]:

@@ -9,13 +9,14 @@
 
 import argparse
 import hashlib
+import json
 import shutil
 import subprocess
 import sys
 import tempfile
 import uuid
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from xml.sax.saxutils import quoteattr
 
 MSI_ARCH = {
@@ -113,21 +114,27 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
 
-    for tool in ("wixl", "msibuild"):
-        if not shutil.which(tool):
-            sys.exit(f"{tool} (msitools) is required")
-    numbers = [int(part) for part in args.release.split("-", 1)[0].split(".")[:3]]
-    numbers += [0] * (3 - len(numbers))
-    version = ".".join(str(n) for n in numbers + [int(args.release.rsplit("-", 1)[1])])
-    args.out.mkdir(parents=True, exist_ok=True)
-    output = args.out / f"libernt-mesa-llvmpipe-{args.release}-{args.arch}.msi"
     with tempfile.TemporaryDirectory() as work:
         stage = Path(work) / "stage"
         with zipfile.ZipFile(args.zip) as archive:
+            files = {PureWindowsPath(name) for name in archive.namelist()}
+            if PureWindowsPath("system32/vulkan-1.dll") in files:
+                sys.exit("vulkan-1.dll belongs to LiberNT, not the Mesa MSI")
+            manifest = json.loads(archive.read("payload.json")) if "payload.json" in archive.namelist() else {}
+            if manifest.get("layout") == "swcore-v1" or PureWindowsPath("system32/mesa_swcore.dll") in files:
+                sys.exit("The BasicRender shared core belongs in the system image, not an optional MSI")
+            for tool in ("wixl", "msibuild"):
+                if not shutil.which(tool):
+                    sys.exit(f"{tool} (msitools) is required")
             archive.extractall(stage)
         for required in ("system32/mesa_llvmpipe.dll", "system32/vulkan_lvp.dll", "system32/lvp_icd.json"):
             if not (stage / required).is_file():
                 sys.exit(f"{args.zip} lacks {required}")
+        numbers = [int(part) for part in args.release.split("-", 1)[0].split(".")[:3]]
+        numbers += [0] * (3 - len(numbers))
+        version = ".".join(str(n) for n in numbers + [int(args.release.rsplit("-", 1)[1])])
+        args.out.mkdir(parents=True, exist_ok=True)
+        output = args.out / f"libernt-mesa-llvmpipe-{args.release}-{args.arch}.msi"
         write_msi(stage, args.arch, args.release, version, output, Path(work))
     print(f"{sha256(output)}  {output.name}  {output.stat().st_size} bytes")
 
