@@ -566,7 +566,7 @@ static BOOL is_task_manager(HWND window)
 
     name = wcsrchr(image, L'\\');
     name = name ? name + 1 : image;
-    return !lstrcmpiW(name, L"taskmgr.exe") || !lstrcmpiW(name, L"taskmgr11.exe");
+    return !lstrcmpiW(name, L"taskmgr.exe");
 }
 
 static HWND foreground_root(void)

@@ -247,6 +247,7 @@ NTSTATUS ExFatFileSystemControl(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 NTSTATUS ExFatFlushBuffers(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 NTSTATUS ExFatLockControl(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 NTSTATUS ExFatShutdown(PDEVICE_OBJECT DeviceObject, PIRP Irp);
+NTSTATUS ExFatPnp(PDEVICE_OBJECT DeviceObject, PIRP Irp);
 
 NTSTATUS ExFatMapResult(FRESULT Result);
 PVOID ExFatGetUserBuffer(PIRP Irp, BOOLEAN PagingIo);

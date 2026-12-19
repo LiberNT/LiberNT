@@ -315,7 +315,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_Play(IDirectSoundBuffer8 *iface, DW
 
 	AcquireSRWLockExclusive(&This->lock);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	This->resources_acquired = TRUE;
 #endif
 	This->playflags = flags;
@@ -444,7 +444,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_GetStatus(IDirectSoundBuffer8 *ifac
 		if (This->playflags & DSBPLAY_LOOPING)
 			*status |= DSBSTATUS_LOOPING;
 	}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if ((This->dsbd.dwFlags & DSBCAPS_LOCDEFER) && This->resources_acquired)
 #else
 	if (This->dsbd.dwFlags & DSBCAPS_LOCDEFER)
@@ -491,7 +491,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_GetFormat(IDirectSoundBuffer8 *ifac
     return DS_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL locked_region_overlaps(const BufferMemory *buffer, DWORD offset, DWORD size)
 {
     UINT i;
@@ -550,7 +550,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_Lock(IDirectSoundBuffer8 *iface, DW
         TRACE("(%p,%lu,%lu,%p,%p,%p,%p,0x%08lx) at %lu\n", This, writecursor, writebytes, lplpaudioptr1,
                 audiobytes1, lplpaudioptr2, audiobytes2, flags, GetTickCount());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!lplpaudioptr1)
             return DSERR_INVALIDPARAM;
         *(LPBYTE*)lplpaudioptr1 = NULL;
@@ -594,7 +594,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_Lock(IDirectSoundBuffer8 *iface, DW
 		return DSERR_INVALIDPARAM;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (!writebytes)
 		return DSERR_INVALIDPARAM;
 
@@ -644,7 +644,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_Lock(IDirectSoundBuffer8 *iface, DW
 			*audiobytes2 = writebytes-(This->buflen-writecursor);
 			This->buffer->lockedbytes += *audiobytes2;
 		}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		else
 			This->buffer->lockedbytes += remainder;
 #endif
@@ -749,7 +749,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_Unlock(IDirectSoundBuffer8 *iface, 
 
 	TRACE("(%p,%p,%lu,%p,%lu)\n", This, p1, x1, p2, x2);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	{
 		void *regions[2];
 		DWORD size;
@@ -863,7 +863,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_SetFX(IDirectSoundBuffer8 *iface, D
 
 	TRACE("(%p,%lu,%p,%p)\n", This, dwEffectsCount, pDSFXDesc, pdwResultCodes);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	if (pdwResultCodes)
 		for (u=0; u<dwEffectsCount; u++) pdwResultCodes[u] = DSFXR_UNKNOWN;
 #endif
@@ -884,7 +884,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_SetFX(IDirectSoundBuffer8 *iface, D
 	if (This->buffer->lockedbytes > 0)
 		return DSERR_INVALIDCALL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (pdwResultCodes)
 		for (u=0; u<dwEffectsCount; u++) pdwResultCodes[u] = DSFXR_UNKNOWN;
 #endif
@@ -966,7 +966,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_SetFX(IDirectSoundBuffer8 *iface, D
 		}
 
 		free(filters);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		for (u = 0; u < This->num_filters; u++) {
 			IMediaObject_Release(This->filters[u].obj);
 			if (This->filters[u].inplace) IMediaObjectInPlace_Release(This->filters[u].inplace);
@@ -1005,7 +1005,7 @@ static HRESULT WINAPI IDirectSoundBufferImpl_AcquireResources(IDirectSoundBuffer
 
 	FIXME("(%p,%08lu,%lu,%p): stub, faking success\n",This,dwFlags,dwEffectsCount,pdwResultCodes);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	This->resources_acquired = TRUE;
 #endif
 
@@ -1237,7 +1237,7 @@ HRESULT secondarybuffer_create(DirectSoundDevice *device, const DSBUFFERDESC *ds
 
 	dsb->buffer->ref = 1;
 	dsb->buffer->lockedbytes = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	InitializeSRWLock(&dsb->buffer->region_lock);
 	dsb->buffer->regions = NULL;
 	dsb->buffer->region_count = 0;
@@ -1314,7 +1314,7 @@ void secondarybuffer_destroy(IDirectSoundBufferImpl *This)
     This->buffer->ref--;
     list_remove(&This->entry);
     if (This->buffer->ref == 0)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         free(This->buffer->regions);
         free(This->buffer);

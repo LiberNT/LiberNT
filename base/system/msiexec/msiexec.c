@@ -63,7 +63,7 @@ void report_error(const char* msg, ...)
         MsiMessageBoxA(NULL, buffer, "MsiExec", 0, GetUserDefaultLangID(), 0);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void report_package_error(DWORD error)
 {
     WCHAR *message = NULL;
@@ -425,7 +425,7 @@ static int custom_action_server(const WCHAR *arg)
 {
     GUID guid, *thread_guid;
     DWORD64 thread64;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR buffer[48];
     USHORT process_machine, native_machine;
     BOOL is_64bit = sizeof(void *) == 8;
@@ -446,7 +446,7 @@ static int custom_action_server(const WCHAR *arg)
         return 1;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (is_64bit && IsWow64Process2(GetCurrentProcess(), &process_machine, &native_machine) &&
         nt->FileHeader.Machine != native_machine)
         swprintf(buffer, ARRAY_SIZE(buffer), L"\\\\.\\pipe\\msica_%x_64_%04x", client_pid, nt->FileHeader.Machine);
@@ -463,7 +463,7 @@ static int custom_action_server(const WCHAR *arg)
     /* We need this to unmarshal streams, and some apps expect it to be present. */
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX);
 #endif
 
@@ -858,7 +858,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 			PackageName = argvW[i];
 			StringListAppend(&property_list, L"ACTION=ADMIN");
 		}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		else if(msi_option_equal(argvW[i], "norestart"))
 		{
 			StringListAppend(&property_list, L"REBOOT=ReallySuppress");
@@ -1234,7 +1234,7 @@ int WINAPI WinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, LPSTR lpCmdLine
 				ReturnCode = MsiInstallProductW(path, Properties);
 				free(path);
 			}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 			if (ReturnCode == ERROR_FILE_NOT_FOUND)
 				ReturnCode = ERROR_INSTALL_PACKAGE_OPEN_FAILED;
 			if ((ReturnCode == ERROR_INSTALL_PACKAGE_OPEN_FAILED || ReturnCode == ERROR_INSTALL_PACKAGE_INVALID) &&

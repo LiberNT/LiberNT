@@ -3331,7 +3331,7 @@ SETUPAPI_FindDeviceExtensions(
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *		SetupDiGetDriverInstallParamsA (SETUPAPI.@)
  */
