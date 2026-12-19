@@ -30,12 +30,12 @@
 
 #include "windef.h"
 #include "winbase.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/ntgdi.h"
 #else
 #include "ntgdi.h"
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "ntuser.h"
 #endif
 #include "winerror.h"
@@ -50,7 +50,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(uniscribe);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 #define NtUserGetSysColor GetSysColor
 #endif
@@ -795,7 +795,7 @@ static inline BOOL set_cache_glyph_widths(SCRIPT_CACHE *psc, WORD glyph, ABC *ab
 static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
 {
     ScriptCache *sc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ScriptCache *new_sc;
 #endif
     unsigned size;
@@ -836,7 +836,7 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
     if (size)
     {
         sc->otm = malloc(size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!sc->otm)
         {
             free(sc);
@@ -844,7 +844,7 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
         }
 #endif
         sc->otm->otmSize = size;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!GetOutlineTextMetricsW(hdc, size, sc->otm))
         {
             free(sc->otm);
@@ -858,7 +858,7 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
     sc->sfnt = (NtGdiGetFontData(hdc, MS_MAKE_TAG('h','e','a','d'), 0, NULL, 0) != GDI_ERROR);
     if (!set_cache_font_properties(hdc, sc))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         free(sc->otm);
 #endif
         free(sc);
@@ -866,35 +866,35 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
     }
     sc->lf = lf;
     sc->refcount = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     new_sc = sc;
 #else
     *psc = sc;
 #endif
 
     EnterCriticalSection(&cs_script_cache);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     list_add_head(&script_cache_list, &new_sc->entry);
 #else
     list_add_head(&script_cache_list, &sc->entry);
 #endif
     LIST_FOR_EACH_ENTRY(sc, &script_cache_list, ScriptCache, entry)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (sc != new_sc && !memcmp(&sc->lf, &lf, sizeof(lf)))
 #else
         if (sc != *psc && !memcmp(&sc->lf, &lf, sizeof(lf)))
 #endif
         {
             /* Another thread won the race. Use their cache instead of ours */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             list_remove(&new_sc->entry);
 #else
             list_remove(&sc->entry);
 #endif
             sc->refcount++;
             LeaveCriticalSection(&cs_script_cache);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             free(new_sc->otm);
             free(new_sc);
 #else
@@ -905,7 +905,7 @@ static HRESULT init_script_cache(const HDC hdc, SCRIPT_CACHE *psc)
         }
     }
     LeaveCriticalSection(&cs_script_cache);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *psc = new_sc;
     sc = new_sc;
 #endif
@@ -1636,7 +1636,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
         if (overrides)
             pItems[index].a.s.fOverrideDirection = (overrides[cnt] != 0);
         pItems[index].a.fRTL = odd(levels[cnt]);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Arabic numbers keep their right-to-left layout unless an override applies */
         if (pItems[index].a.eScript == Script_Arabic_Numeric && !(overrides && overrides[cnt]))
             pItems[index].a.fLayoutRTL = TRUE;
@@ -1648,7 +1648,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
             pItems[index].a.fLayoutRTL = pItems[index].a.fRTL;
         pItems[index].a.s.uBidiLevel = levels[cnt];
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* An override also brings a script whose own level is not the base one down to it */
     else if (!pItems[index].a.s.uBidiLevel || (overrides && overrides[cnt]) ||
              (psState && psState->fOverrideDirection))
@@ -1746,7 +1746,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                 else
                     layoutRTL = (layoutRTL || odd(layout_levels[cnt]));
                 pItems[index].a.fRTL = odd(levels[cnt]);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (pItems[index].a.eScript == Script_Arabic_Numeric && !(overrides && overrides[cnt]))
                     pItems[index].a.fLayoutRTL = TRUE;
                 else
@@ -1757,7 +1757,7 @@ static HRESULT _ItemizeInternal(const WCHAR *pwcInChars, int cInChars,
                     pItems[index].a.fLayoutRTL = pItems[index].a.fRTL;
                 pItems[index].a.s.uBidiLevel = levels[cnt];
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (!pItems[index].a.s.uBidiLevel || (overrides && overrides[cnt]) ||
                      (psState && psState->fOverrideDirection))
 #else
@@ -1972,7 +1972,7 @@ static void find_fallback_font(enum usp10_script scriptid, WCHAR *FaceName)
     else
         lstrcpyW(FaceName,scriptInformation[scriptid].fallbackFont);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     switch (scriptid)
     {
         case Script_CJK_Han:
@@ -2314,12 +2314,12 @@ static HRESULT SS_ItemOut( SCRIPT_STRING_ANALYSIS ssa,
     }
     if (analysis->glyphs[iItem].fallbackFont)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         TEXTMETRICW tmBase, tmFallback;
         BOOL fBase = GetTextMetricsW(analysis->hdc, &tmBase);
 #endif
         oldFont = SelectObject(analysis->hdc, analysis->glyphs[iItem].fallbackFont);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (fBase && GetTextMetricsW(analysis->hdc, &tmFallback))
         {
             UINT uAlign = GetTextAlign(analysis->hdc) & (TA_TOP | TA_BASELINE | TA_BOTTOM);
@@ -3137,7 +3137,7 @@ HRESULT WINAPI ScriptBreak(const WCHAR *chars, int count, const SCRIPT_ANALYSIS 
     if (count < 0 || !la) return E_INVALIDARG;
     if (count == 0) return E_FAIL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return BREAK_line(chars, count, sa, la);
 #else
     BREAK_line(chars, count, sa, la);
@@ -3177,7 +3177,7 @@ HRESULT WINAPI ScriptIsComplex(const WCHAR *chars, int len, DWORD flag)
             return S_OK;
 
         script = get_char_script(chars,i,len, &consumed);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((scriptInformation[script].props.fComplex && (flag & SIC_COMPLEX)) ||
             ((flag & SIC_NEUTRAL) && BIDI_IsNeutral(chars[i])))
             return S_OK;
@@ -3342,7 +3342,7 @@ HRESULT WINAPI ScriptShapeOpenType( HDC hdc, SCRIPT_CACHE *psc,
             return hr;
         }
         SHAPE_ApplyDefaultOpentypeFeatures(hdc, (ScriptCache *)*psc, psa, pwOutGlyphs, pcGlyphs, cMaxGlyphs, cChars, pwLogClust);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hr = SHAPE_CharGlyphProp(hdc, (ScriptCache *)*psc, psa, pwcChars, cChars, pwOutGlyphs, *pcGlyphs, pwLogClust, pCharProps, pOutGlyphProps);
         if (FAILED(hr))
         {
@@ -4221,7 +4221,7 @@ HRESULT WINAPI ScriptGetFontAlternateGlyphs( HDC hdc, SCRIPT_CACHE *sc, SCRIPT_A
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL usp10_script_tag_matches(const SCRIPT_ANALYSIS *psa, OPENTYPE_TAG tag)
 {
     if (!psa)

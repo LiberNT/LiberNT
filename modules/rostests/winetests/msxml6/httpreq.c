@@ -30,12 +30,12 @@
 #include "objsafe.h"
 #include "initguid.h"
 #include "mshtml.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winhttp.h"
 #endif
 
 #include "wine/test.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "../mshtml/httpserver.h"
 #endif
 
@@ -1724,7 +1724,7 @@ static void test_server_xhr(void)
     free_bstrs();
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_server_xhr_proxy(void)
 {
     const HRESULT before_open = HRESULT_FROM_WIN32(ERROR_WINHTTP_CANNOT_CALL_BEFORE_OPEN);
@@ -2022,21 +2022,21 @@ START_TEST(httpreq)
 {
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The requests load their test.winehq.org pages from a loopback server, with their URLs unchanged */
     ok(start_local_http_server(L"invalid.host.test.winehq.org"), "the local http server did not start\n");
 #endif
 
     test_XMLHTTP60();
     test_server_xhr();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_server_xhr_proxy();
 #endif
     test_safe_httpreq();
     test_supporterrorinfo();
     test_FreeThreadedXMLHTTP60();
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     stop_local_http_server();
 #endif
     CoUninitialize();

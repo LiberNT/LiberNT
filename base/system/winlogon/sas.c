@@ -765,17 +765,17 @@ PlayLogonSoundThread(
         goto Cleanup;
     }
 
-    /* Open the wdmaud service */
-    hService = OpenServiceW(hSCManager, L"wdmaud", GENERIC_READ);
+    /* Open the audio service */
+    hService = OpenServiceW(hSCManager, L"AudioSrv", GENERIC_READ);
     if (!hService)
     {
         /* The service is not installed */
-        TRACE("Failed to open wdmaud service (%x)\n", GetLastError());
+        TRACE("Failed to open the audio service (%x)\n", GetLastError());
         CloseServiceHandle(hSCManager);
         goto Cleanup;
     }
 
-    /* Wait for wdmaud to start */
+    /* Wait for the audio service to start */
     do
     {
         if (!QueryServiceStatusEx(hService, SC_STATUS_PROCESS_INFO, (LPBYTE)&Info, sizeof(SERVICE_STATUS_PROCESS), &dwSize))
@@ -794,10 +794,10 @@ PlayLogonSoundThread(
     CloseServiceHandle(hService);
     CloseServiceHandle(hSCManager);
 
-    /* If wdmaud is not running exit */
+    /* If the audio service is not running exit */
     if (Info.dwCurrentState != SERVICE_RUNNING)
     {
-        WARN("wdmaud has not started!\n");
+        WARN("The audio service has not started!\n");
         goto Cleanup;
     }
 
@@ -845,7 +845,6 @@ PlayLogonSound(
 }
 
 /* A logon accepts the boot unless Winlogon\ReportBootOk is "0" (a boot verification program reports it instead). */
-static
 VOID
 ReportBootOk(VOID)
 {

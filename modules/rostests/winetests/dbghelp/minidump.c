@@ -414,7 +414,7 @@ static struct memory_description minidump_get_memory_description(void *data, DWO
                     switch (dir)
                     {
                     case IMAGE_DIRECTORY_ENTRY_EXCEPTION:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         if (dir_start && nthdr->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64)
 #else
                         if (nthdr->FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64)
@@ -1662,14 +1662,14 @@ START_TEST(minidump)
 
     test_minidump_contents();
     test_current_process();
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     test_callback();
     test_vm_read();
     test_exception();
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 START_TEST(minidump_cb)
 {
     if ((pSetThreadDescription = (void *)GetProcAddress(GetModuleHandleW(L"kernel32"), "SetThreadDescription")))

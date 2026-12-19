@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT API tests
- * LICENSE:     MIT (https://spdx.org/licenses/MIT)
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Tests for impersonating the client of a port before its connection is accepted
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */

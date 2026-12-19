@@ -26,7 +26,7 @@
 #include <ntddndis.h>
 
 #ifndef IPHLPAPI_DLL_LINKAGE
-#if defined(__REACTOS__) && defined(__GNUC__)
+#if defined(__LIBERNT__) && defined(__GNUC__)
 /* FIXME: CORE-6504 */
 #define IPHLPAPI_DLL_LINKAGE
 #else
@@ -300,7 +300,7 @@ typedef VOID (NETIOAPI_API_ *PUNICAST_IPADDRESS_CHANGE_CALLBACK)(PVOID, PMIB_UNI
 
 typedef VOID (NETIOAPI_API_ *PIPFORWARD_CHANGE_CALLBACK)(VOID*,MIB_IPFORWARD_ROW2*,MIB_NOTIFICATION_TYPE);
 
-#if defined(__REACTOS__) && defined(__cplusplus)
+#if defined(__LIBERNT__) && defined(__cplusplus)
 extern "C" {
 #endif
 
@@ -358,7 +358,7 @@ IPHLPAPI_DLL_LINKAGE NETIO_STATUS NETIOAPI_API_ SetUnicastIpAddressEntry(const M
 IPHLPAPI_DLL_LINKAGE PCHAR NETIOAPI_API_ if_indextoname(NET_IFINDEX,PCHAR);
 IPHLPAPI_DLL_LINKAGE NET_IFINDEX NETIOAPI_API_ if_nametoindex(PCSTR);
 
-#if defined(__REACTOS__) && defined(__cplusplus)
+#if defined(__LIBERNT__) && defined(__cplusplus)
 }
 #endif
 

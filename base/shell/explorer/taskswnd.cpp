@@ -648,6 +648,14 @@ public:
     }
 };
 
+/* MMTaskbarMode */
+enum
+{
+    TASK_PLACES_ALL = 0,
+    TASK_PLACES_MAIN_AND_WINDOW = 1,
+    TASK_PLACES_WINDOW = 2
+};
+
 class CTaskSwitchWnd :
     public CComCoClass<CTaskSwitchWnd>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
@@ -685,6 +693,7 @@ class CTaskSwitchWnd :
     BOOL m_IsGroupingEnabled;
     BOOL m_IsDestroying;
     UINT m_IconWaits;
+    DWORD m_TaskPlaces;
 
     INT m_nRudeAppValidationCounter;
     CSimpleArray<HWND> m_MarkedFullscreen;
@@ -730,6 +739,7 @@ public:
         m_IsGroupingEnabled(FALSE),
         m_IsDestroying(FALSE),
         m_IconWaits(0),
+        m_TaskPlaces(TASK_PLACES_ALL),
         m_nRudeAppValidationCounter(0),
         m_bTrayLoweredForRude(FALSE),
         m_bDragging(FALSE),
@@ -1861,6 +1871,7 @@ public:
         m_DragWnd = NULL;
         InvalidateDragPaint();
         SaveTaskbarPinOrder();
+        TaskbarPin_NotifyTaskbars(m_hWnd);
         pAnim = GetButtonAnim(Index);
         if (pAnim && IsModernTaskbar() && (pt.x || pt.y))
             StartAnim(pAnim, pt.x, pt.y);
@@ -2922,12 +2933,63 @@ public:
                wcscmp(ClassName, L"Shell_TrayWnd") == 0;
     }
 
+    static DWORD ReadTaskPlaces()
+    {
+        DWORD Value = TASK_PLACES_ALL, Size = sizeof(Value);
+
+        if (SHGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"MMTaskbarMode", NULL, &Value, &Size) != ERROR_SUCCESS || Value > TASK_PLACES_WINDOW)
+        {
+            return TASK_PLACES_ALL;
+        }
+        return Value;
+    }
+
+    BOOL ShowsTask(IN HWND hWnd)
+    {
+        if (m_TaskPlaces == TASK_PLACES_ALL || (m_TaskPlaces == TASK_PLACES_MAIN_AND_WINDOW && IsMainTaskbar()))
+            return TRUE;
+        return IsTaskbarOf(hWnd);
+    }
+
+    LRESULT OnRefreshPlaces(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        DWORD Places = ReadTaskPlaces();
+        HWND hForeground = ::GetForegroundWindow();
+        INT i;
+
+        if (Places == TASK_PLACES_ALL && m_TaskPlaces == TASK_PLACES_ALL)
+            return 0;
+        m_TaskPlaces = Places;
+        for (i = (INT)m_TaskItemCount - 1; i >= 0; --i)
+        {
+            if (!ShowsTask(m_TaskItems[i].hWnd))
+                DeleteTaskItem(&m_TaskItems[i]);
+        }
+        RefreshWindowList();
+        ActivateTaskItem(hForeground != NULL ? FindTaskItem(hForeground) : NULL);
+        return 0;
+    }
+
+    VOID MoveTask(IN HWND hWnd)
+    {
+        if (m_TaskPlaces == TASK_PLACES_ALL || !m_Tray->IsTaskWnd(hWnd))
+            return;
+        if (AddTask(hWnd) && hWnd == ::GetForegroundWindow())
+            ActivateTask(hWnd);
+    }
+
     BOOL AddTask(IN HWND hWnd)
     {
         PTASK_ITEM TaskItem;
 
         if (!::IsWindow(hWnd) || m_Tray->IsSpecialHWND(hWnd))
             return FALSE;
+        if (!ShowsTask(hWnd))
+        {
+            DeleteTask(hWnd);
+            return FALSE;
+        }
 
         TaskItem = FindTaskItem(hWnd);
         if (TaskItem != NULL)
@@ -2971,6 +3033,12 @@ public:
 
         if (!hWnd)
         {
+            return ActivateTaskItem(NULL);
+        }
+
+        if (!ShowsTask(hWnd))
+        {
+            DeleteTask(hWnd);
             return ActivateTaskItem(NULL);
         }
 
@@ -3367,6 +3435,7 @@ public:
         CoCreateInstance(CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER,
                          IID_PPV_ARG(IDropTargetHelper, &m_DropTargetHelper));
 
+        m_TaskPlaces = ReadTaskPlaces();
         SyncTaskbarPins();
         RefreshWindowList();
 
@@ -3508,6 +3577,10 @@ public:
         case HSHELL_WINDOWCREATED:
             if (AddTask((HWND) lParam))
                 StartMenu2_RecordUsage((HWND)lParam);
+            break;
+
+        case HSHELL_MONITORCHANGED:
+            MoveTask((HWND)lParam);
             break;
 
         case HSHELL_WINDOWDESTROYED:
@@ -3666,7 +3739,9 @@ public:
             TaskGroup->LaunchInProgress = TRUE;
         CancelTaskPreview();
         HANDLE Process = NULL;
-        HRESULT hr = Command.IsEmpty() ? TaskbarPin_Launch(Source, &Process) : TaskbarPin_LaunchCommand(Command, &Process);
+        HMONITOR Monitor = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
+        HRESULT hr = Command.IsEmpty() ? TaskbarPin_Launch(Source, Monitor, &Process)
+                                       : TaskbarPin_LaunchCommand(Command, Monitor, &Process);
 
         // The Run As path can dispatch window creation and unpin messages.
         TaskGroup = FindTaskGroupByKey(Target);
@@ -4101,7 +4176,10 @@ public:
                 }
             }
             if (SUCCEEDED(hr))
+            {
                 SyncTaskbarPins();
+                TaskbarPin_NotifyTaskbars(m_hWnd);
+            }
             else
             {
                 ERR("Taskbar %s failed for %S: %08lx\n", cmd == IDM_JUMP_PIN ? "pin" : "unpin", Target.GetString(), hr);
@@ -4959,6 +5037,25 @@ public:
         return Ret;
     }
 
+    BOOL IsTaskbarOf(IN HWND hWnd)
+    {
+        HMONITOR hMonitor = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+        WCHAR szClass[32];
+        HWND hTray;
+
+        if (MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST) == hMonitor)
+            return TRUE;
+        if (!GetClassNameW(m_Tray->GetHWND(), szClass, _countof(szClass)) || wcscmp(szClass, L"Shell_TrayWnd") != 0)
+            return FALSE;
+        for (hTray = FindWindowExW(NULL, NULL, L"Shell_SecondaryTrayWnd", NULL); hTray != NULL;
+             hTray = FindWindowExW(NULL, hTray, L"Shell_SecondaryTrayWnd", NULL))
+        {
+            if (MonitorFromWindow(hTray, MONITOR_DEFAULTTONEAREST) == hMonitor)
+                return FALSE;
+        }
+        return TRUE;
+    }
+
     LRESULT OnKludgeItemRect(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
         PTASK_ITEM TaskItem = FindTaskItem((HWND) wParam);
@@ -4968,6 +5065,8 @@ public:
             RECT rcItem = { 0 }, rcToolbar;
             INT iIndex = TaskItem->Index;
 
+            if (!IsTaskbarOf((HWND)wParam))
+                return FALSE;
             if (iIndex < 0 && TaskItem->Group != NULL)
                 iIndex = TaskItem->Group->Index;
             if (iIndex < 0 || !m_TaskBar.GetItemRect(iIndex, &rcItem))
@@ -5291,6 +5390,7 @@ public:
                 MoveTaskButtonAnimated(TaskGroup->Index, Index);
             SaveTaskbarPinOrder();
         }
+        TaskbarPin_NotifyTaskbars(m_hWnd);
         *pdwEffect = DROPEFFECT_LINK;
         return S_OK;
     }
@@ -5341,6 +5441,7 @@ public:
         MESSAGE_HANDLER(TSWM_MARKFULLSCREEN, OnMarkFullscreen)
         MESSAGE_HANDLER(TSWM_GETIDEALWIDTH, OnGetIdealWidth)
         MESSAGE_HANDLER(TSWM_ICONANSWERED, OnIconAnswered)
+        MESSAGE_HANDLER(TSWM_REFRESHPLACES, OnRefreshPlaces)
         MESSAGE_HANDLER(WM_COPYDATA, OnCopyData)
         MESSAGE_HANDLER(WM_WINDOWPOSCHANGED, OnWindowPosChanged)
     END_MSG_MAP()

@@ -16,6 +16,7 @@
 #include <usbdlib.h>
 #include <drivers/usbport/usbmport.h>
 #include "hardware.h"
+#include "tdi.h"
 
 extern USBPORT_REGISTRATION_PACKET RegPacket;
 
@@ -173,6 +174,7 @@ typedef struct _EHCI_HC_RESOURCES {
 #define EHCI_FLAGS_CONTROLLER_SUSPEND 0x01
 #define EHCI_FLAGS_IDLE_SUPPORT       0x20
 #define EHCI_FLAGS_INTEGRATED_TT      0x40
+#define EHCI_FLAGS_TDI_HOSTPC         0x80
 
 /* EHCI Extension follows USBPORT Extension */
 typedef struct _EHCI_EXTENSION {

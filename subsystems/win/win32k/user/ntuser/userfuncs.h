@@ -154,6 +154,7 @@ BOOL FASTCALL UserDestroyMenu(HMENU hMenu);
 VOID FASTCALL DefWndDoSizeMove(PWND pwnd, WORD wParam);
 LRESULT NC_DoNCPaint(PWND,HDC,INT);
 void FASTCALL NC_GetSysPopupPos(PWND, RECT *);
+VOID FASTCALL NC_GetSysMenuButtonRect(PWND Wnd, RECT *Rect);
 LRESULT NC_HandleNCActivate( PWND Wnd, WPARAM wParam, LPARAM lParam );
 LRESULT NC_HandleNCCalcSize( PWND wnd, WPARAM wparam, RECTL *winRect, BOOL Suspended );
 VOID NC_DrawFrame(PWND pWnd, HDC hDC, RECT *CurrentRect, BOOL Active, DWORD Style, DWORD ExStyle);

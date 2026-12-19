@@ -12,6 +12,8 @@ extern void func_wgl_hidden_present(void);
 extern void func_wgl_context_rebind(void);
 extern void func_wgl_icd_adapter(void);
 extern void func_wgl_flat_shading(void);
+extern void func_wgl_font_bitmaps(void);
+extern void func_wgl_font_outlines(void);
 extern void func_wgl_close_midrender(void);
 extern void func_wgl_gears_exit(void);
 extern void func_wgl_front_facing(void);
@@ -40,6 +42,8 @@ const struct test winetest_testlist[] =
     { "wgl_context_rebind", func_wgl_context_rebind },
     { "wgl_icd_adapter", func_wgl_icd_adapter },
     { "wgl_flat_shading", func_wgl_flat_shading },
+    { "wgl_font_bitmaps", func_wgl_font_bitmaps },
+    { "wgl_font_outlines", func_wgl_font_outlines },
     { "wgl_close_midrender", func_wgl_close_midrender },
     { "wgl_gears_exit", func_wgl_gears_exit },
     { "wgl_front_facing", func_wgl_front_facing },

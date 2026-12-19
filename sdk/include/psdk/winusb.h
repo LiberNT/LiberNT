@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <winusbio.h>
 #endif
 
@@ -31,7 +31,7 @@ typedef PVOID WINUSB_INTERFACE_HANDLE, *PWINUSB_INTERFACE_HANDLE;
 
 BOOL WINAPI WinUsb_Free(WINUSB_INTERFACE_HANDLE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef PVOID WINUSB_ISOCH_BUFFER_HANDLE, *PWINUSB_ISOCH_BUFFER_HANDLE;
 
 #pragma pack(push, 1)

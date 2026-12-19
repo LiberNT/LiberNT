@@ -35,7 +35,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dmo);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef __out
 #endif
 

@@ -246,7 +246,7 @@ static BOOL IMAGEHLP_GetCertificateOffset( HANDLE handle, DWORD num,
     r = IMAGEHLP_GetSecurityDirOffset( handle, &sd_VirtualAddr, &size );
     if( !r )
         return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if( !size )
     {
         SetLastError( ERROR_INVALID_PARAMETER );
@@ -286,7 +286,7 @@ static BOOL IMAGEHLP_GetCertificateOffset( HANDLE handle, DWORD num,
 
         if( offset >= size )
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             SetLastError( ERROR_INVALID_PARAMETER );
 #endif
             return FALSE;
@@ -473,7 +473,7 @@ BOOL WINAPI ImageAddCertificate(
 
         if (sd_VirtualAddr == INVALID_SET_FILE_POINTER)
             return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
         if (sd_VirtualAddr % 8)
         {

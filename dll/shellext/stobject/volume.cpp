@@ -423,8 +423,8 @@ static void _RunVolume(BOOL bTray)
 {
     ShellExecuteW(NULL,
                   NULL,
-                  L"sndvol32.exe",
-                  bTray ? L"/t" : NULL,
+                  L"SndVol.exe",
+                  bTray ? L"-f" : NULL,
                   NULL,
                   SW_SHOWNORMAL);
 }

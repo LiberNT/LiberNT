@@ -495,7 +495,7 @@ struct wined3d_cs_blt_sub_resource
     uint32_t flags;
     struct wined3d_blt_fx fx;
     enum wined3d_texture_filter_type filter;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wined3d_swapchain *throttled_swapchain;
 #endif
 };
@@ -696,7 +696,7 @@ static void wined3d_cs_exec_present(struct wined3d_cs *cs, const void *data)
     swapchain = op->swapchain;
     desc = &swapchain->state.desc;
     back_buffer = swapchain->back_buffers[0];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A DirectComposition target owns the destination HWND. Present packets
      * use a NULL override for composition swapchains; interpreting that as
      * the device window would detach every committed visual again. */
@@ -2751,7 +2751,7 @@ static void wined3d_cs_exec_blt_sub_resource(struct wined3d_cs *cs, const void *
                 &op->dst_box, texture_from_resource(op->src_resource), op->src_sub_resource_idx,
                 &op->src_box, op->flags, &op->fx, op->filter)))
             FIXME("Blit failed.\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (op->throttled_swapchain)
             ReleaseSemaphore(op->throttled_swapchain->frame_latency_semaphore, 1, NULL);
 #endif
@@ -2764,7 +2764,7 @@ void wined3d_device_context_emit_blt_sub_resource(struct wined3d_device_context 
         unsigned int flags, const struct wined3d_blt_fx *fx, enum wined3d_texture_filter_type filter)
 {
     struct wined3d_cs_blt_sub_resource *op;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wined3d_swapchain *throttled_swapchain = NULL;
 
     if (context == &context->device->cs->c && dst_resource->type == WINED3D_RTYPE_TEXTURE_2D)
@@ -2797,7 +2797,7 @@ void wined3d_device_context_emit_blt_sub_resource(struct wined3d_device_context 
     else
         memset(&op->fx, 0, sizeof(op->fx));
     op->filter = filter;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     op->throttled_swapchain = throttled_swapchain;
 #endif
 
@@ -2806,7 +2806,7 @@ void wined3d_device_context_emit_blt_sub_resource(struct wined3d_device_context 
         wined3d_device_context_reference_resource(context, src_resource);
 
     wined3d_device_context_submit(context, WINED3D_CS_QUEUE_DEFAULT);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Front buffer updates count against the frame latency like presents */
     if (throttled_swapchain)
         WaitForSingleObject(throttled_swapchain->frame_latency_semaphore, INFINITE);
@@ -3627,7 +3627,7 @@ static void wined3d_cs_exec_execute_command_list(struct wined3d_cs *cs, const vo
 
     TRACE("Executing command list %p.\n", op->list);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     queue = cs->queue ? &cs->queue[WINED3D_CS_QUEUE_MAP] : NULL;
 #else
     queue = &cs->queue[WINED3D_CS_QUEUE_MAP];
@@ -3637,7 +3637,7 @@ static void wined3d_cs_exec_execute_command_list(struct wined3d_cs *cs, const vo
         const struct wined3d_cs_packet *packet;
         enum wined3d_cs_op opcode;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         while (queue && !wined3d_cs_queue_is_empty(cs, queue))
 #else
         while (!wined3d_cs_queue_is_empty(cs, queue))
@@ -3781,7 +3781,7 @@ struct wined3d_cs *wined3d_cs_create(struct wined3d_device *device,
     {
         cs->c.ops = &wined3d_cs_mt_ops;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!(cs->queue = calloc(WINED3D_CS_QUEUE_COUNT, sizeof(*cs->queue))))
         {
             ERR("Failed to allocate command stream queues.\n");
@@ -3830,7 +3830,7 @@ struct wined3d_cs *wined3d_cs_create(struct wined3d_device *device,
     return cs;
 
 fail:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free(cs->queue);
 #endif
     wined3d_state_destroy(cs->c.state);
@@ -3852,7 +3852,7 @@ void wined3d_cs_destroy(struct wined3d_cs *cs)
     wined3d_state_destroy(cs->c.state);
     state_cleanup(&cs->state);
     free(cs->data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free(cs->queue);
 #endif
     free(cs);

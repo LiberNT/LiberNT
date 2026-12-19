@@ -326,10 +326,97 @@ static void CheckP521Signature(void)
     CertFreeCertificateContext(Cert);
 }
 
+static void CheckCtlEntry(void)
+{
+    typedef BOOL (WINAPI *CreateEntryFn)(PCCERT_CONTEXT, DWORD, PCRYPT_ATTRIBUTE, DWORD, void *, PCTL_ENTRY, DWORD *);
+    CreateEntryFn CreateEntry = (CreateEntryFn)(void *)GetProcAddress(GetModuleHandleW(L"crypt32.dll"),
+        "CertCreateCTLEntryFromCertificateContextProperties");
+    BYTE Data[] = { 0x04, 0x01, 0x42 };
+    CRYPT_ATTR_BLOB Values[] = { { sizeof(Data), Data }, { sizeof(Data), Data } };
+    CRYPT_ATTRIBUTE Extra = { "1.2.3.4", ARRAYSIZE(Values), Values };
+    CRYPT_DATA_BLOB Name = { sizeof(L"Test"), (BYTE *)L"Test" };
+    PCCERT_CONTEXT Cert = CreateCert(LeafCert, sizeof(LeafCert));
+    BYTE Hash[20], Key[20];
+    DWORD Size = sizeof(Key), Short, i;
+    PCTL_ENTRY Entry;
+    PCRYPT_ATTRIBUTE Attr;
+    BOOL Ret;
+
+    if (!Cert) return;
+    Ret = CryptHashPublicKeyInfo(0, CALG_SHA1, 0, X509_ASN_ENCODING, &Cert->pCertInfo->SubjectPublicKeyInfo, Key, &Size);
+    ok(Ret && Size == sizeof(Key), "Public key hash failed: %#lx\n", GetLastError());
+    if (Ret) CheckBytesProperty("leaf", Cert, CERT_KEY_IDENTIFIER_PROP_ID, Key, sizeof(Key));
+    CertFreeCertificateContext(Cert);
+
+    ok(CreateEntry != NULL, "Missing CertCreateCTLEntryFromCertificateContextProperties\n");
+    if (!CreateEntry) return;
+    Cert = CreateCert(LeafCert, sizeof(LeafCert));
+    if (!Cert) return;
+    Size = 0;
+    Ret = CreateEntry(Cert, 0, NULL, 0, NULL, NULL, &Size);
+    ok(Ret && Size == sizeof(CTL_ENTRY) + sizeof(Hash), "Empty entry size %lu, error %#lx\n", Size, GetLastError());
+    Size = sizeof(Hash);
+    ok(CertGetCertificateContextProperty(Cert, CERT_SHA1_HASH_PROP_ID, Hash, &Size), "SHA1 failed\n");
+    ok(CertSetCertificateContextProperty(Cert, CERT_FRIENDLY_NAME_PROP_ID, 0, &Name), "Set name failed\n");
+    Size = 0;
+    Ret = CreateEntry(Cert, 1, &Extra, 0, NULL, NULL, &Size);
+    ok(Ret && Size == sizeof(CTL_ENTRY) + 2 * sizeof(CRYPT_ATTRIBUTE) + 3 * sizeof(CRYPT_ATTR_BLOB) +
+       sizeof(Hash) + sizeof("1.2.3.4") + 2 * sizeof(Data) + sizeof(szOID_CERT_PROP_ID_PREFIX "11") + 2 + Name.cbData,
+       "Entry size %lu, error %#lx\n", Size, GetLastError());
+    if (!Ret || Size < sizeof(CTL_ENTRY)) goto done;
+    Entry = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+    if (!Entry) goto done;
+    Short = Size - 1;
+    SetLastError(0xdeadbeef);
+    Ret = CreateEntry(Cert, 1, &Extra, 0, NULL, Entry, &Short);
+    ok(!Ret && GetLastError() == ERROR_MORE_DATA && Short == Size, "Short buffer: %d, %#lx, %lu\n", Ret, GetLastError(), Short);
+    Ret = CreateEntry(Cert, 1, &Extra, 0, NULL, Entry, &Size);
+    ok(Ret && Entry->cAttribute == 2, "Entry: %d, %lu attributes\n", Ret, Entry->cAttribute);
+    if (Ret && Entry->cAttribute == 2)
+    {
+        ok(Entry->SubjectIdentifier.cbData == sizeof(Hash) && !memcmp(Entry->SubjectIdentifier.pbData, Hash, sizeof(Hash)),
+           "Unexpected subject identifier\n");
+        Attr = Entry->rgAttribute;
+        ok(Attr != &Extra && Attr->pszObjId != Extra.pszObjId && !strcmp(Attr->pszObjId, Extra.pszObjId) &&
+           Attr->cValue == 2 && Attr->rgValue != Values, "Optional attribute was not copied\n");
+        for (i = 0; i < Attr->cValue; i++)
+            ok(Attr->rgValue[i].pbData != Data && Attr->rgValue[i].cbData == sizeof(Data) &&
+               !memcmp(Attr->rgValue[i].pbData, Data, sizeof(Data)), "Optional value %lu differs\n", i);
+        Attr++;
+        ok(!strcmp(Attr->pszObjId, szOID_CERT_PROP_ID_PREFIX "11") && Attr->cValue == 1 &&
+           Attr->rgValue->cbData == 2 + Name.cbData && Attr->rgValue->pbData[0] == 4 &&
+           Attr->rgValue->pbData[1] == Name.cbData && !memcmp(Attr->rgValue->pbData + 2, Name.pbData, Name.cbData),
+           "Friendly name was not encoded as an octet string\n");
+    }
+    HeapFree(GetProcessHeap(), 0, Entry);
+
+    Size = 0;
+    Ret = CreateEntry(Cert, 0, NULL, CTL_ENTRY_FROM_PROP_CHAIN_FLAG, NULL, NULL, &Size);
+    ok(Ret && Size >= sizeof(CTL_ENTRY), "Chain property query failed: %#lx\n", GetLastError());
+    if (!Ret || Size < sizeof(CTL_ENTRY)) goto done;
+    Entry = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, Size);
+    if (!Entry) goto done;
+    Ret = CreateEntry(Cert, 0, NULL, CTL_ENTRY_FROM_PROP_CHAIN_FLAG, NULL, Entry, &Size);
+    ok(Ret && Entry->cAttribute == 3, "Chain entry: %d, %lu attributes\n", Ret, Entry->cAttribute);
+    if (Ret && Entry->cAttribute == 3)
+    {
+        Attr = Entry->rgAttribute;
+        ok(!strcmp(Attr[0].pszObjId, szOID_CERT_SUBJECT_NAME_MD5_HASH_PROP_ID), "Missing subject name hash\n");
+        ok(!strcmp(Attr[1].pszObjId, szOID_CERT_KEY_IDENTIFIER_PROP_ID) && Attr[1].cValue == 1 &&
+           Attr[1].rgValue->cbData == 2 + sizeof(Key) && !memcmp(Attr[1].rgValue->pbData + 2, Key, sizeof(Key)),
+           "Missing key identifier\n");
+        ok(!strcmp(Attr[2].pszObjId, szOID_CERT_PROP_ID_PREFIX "11"), "Missing name after chain query\n");
+    }
+    HeapFree(GetProcessHeap(), 0, Entry);
+done:
+    CertFreeCertificateContext(Cert);
+}
+
 START_TEST(CertImplicitProperties)
 {
     ULONG i;
 
+    CheckCtlEntry();
     for (i = 0; i < ARRAYSIZE(Cases); i++)
         CheckComputedProperties(&Cases[i]);
 
