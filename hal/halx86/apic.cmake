@@ -14,4 +14,5 @@ list(APPEND HAL_APIC_SOURCE
 
 add_asm_files(lib_hal_apic_asm ${HAL_APIC_ASM_SOURCE})
 add_library(lib_hal_apic OBJECT ${HAL_APIC_SOURCE} ${lib_hal_apic_asm})
+target_compile_definitions(lib_hal_apic PRIVATE CONFIG_SMP)
 add_dependencies(lib_hal_apic asm)

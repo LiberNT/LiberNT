@@ -641,17 +641,21 @@ KiGetCacheInformation(VOID)
 }
 
 CODE_SEG("INIT")
-VOID
+ULONG_PTR
 NTAPI
-KiSetCR0Bits(VOID)
+KiSetCR0Bits(
+    _In_ ULONG_PTR Context)
 {
     ULONG Cr0;
+
+    UNREFERENCED_PARAMETER(Context);
 
     Cr0 = __readcr0();
 
     if (KeGetCurrentPrcb()->CpuType > 3) Cr0 |= CR0_WP;
 
     __writecr0(Cr0);
+    return 0;
 }
 
 CODE_SEG("INIT")
@@ -1306,9 +1310,9 @@ KiFlushTargetEntireTb(
     _In_ PVOID Ignored2,
     _In_ PVOID Ignored3)
 {
-    KiIpiSignalPacketDone(PacketContext);
-
     KeFlushCurrentTb();
+
+    KiIpiSignalPacketDone(PacketContext);
 }
 
 VOID

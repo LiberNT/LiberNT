@@ -26,27 +26,6 @@ ULONG KiFastSystemCallReturnAddress;
 
 ULONGLONG BootCycles, BootCyclesEnd;
 
-/* The i386 AP path below does not yet bring secondary CPUs into the scheduler.
- * Keep their parking code outside INIT, and acknowledge startup only after
- * entering this resident routine: the BSP may then reclaim all INIT pages. */
-static
-DECLSPEC_NORETURN
-DECLSPEC_NOINLINE
-VOID
-NTAPI
-KiParkUninitializedProcessor(
-    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
-{
-    _disable();
-    KeMemoryBarrier();
-    LoaderBlock->Prcb = 0;
-
-    for (;;)
-    {
-        __halt();
-    }
-}
-
 CODE_SEG("INIT")
 VOID
 NTAPI
@@ -238,7 +217,7 @@ KiInitMachineDependent(VOID)
         DPRINT1("ISR Time Limit not yet supported\n");
     }
 
-    KiSetCR0Bits();
+    KeIpiGenericCall(KiSetCR0Bits, 0);
 }
 
 CODE_SEG("INIT")
@@ -433,8 +412,7 @@ KiInitializeKernel(IN PKPROCESS InitProcess,
     }
     else
     {
-        /* FIXME */
-        DPRINT1("Starting CPU#%u - you are brave\n", Number);
+        KeLowerIrql(APC_LEVEL);
     }
 
     ASSERT(Prcb->Number == (UCHAR)Number);
@@ -470,7 +448,10 @@ KiInitializeKernel(IN PKPROCESS InitProcess,
     Prcb->NextThread = NULL;
     Prcb->IdleThread = InitThread;
 
-    ExpInitializeExecutive(Number, LoaderBlock);
+    if (!Number)
+        ExpInitializeExecutive(Number, LoaderBlock);
+    else
+        ExInitPoolLookasidePointers();
 
     if (!Number)
     {
@@ -543,6 +524,7 @@ NTAPI
 KiSystemStartupBootStack(VOID)
 {
     PKTHREAD Thread;
+    PKPRCB Prcb;
 
     KiInitializeKernel(&KiInitialProcess.Pcb,
                        (PKTHREAD)KeLoaderBlock->Thread,
@@ -556,6 +538,13 @@ KiSystemStartupBootStack(VOID)
 
     _enable();
     KeLowerIrql(DISPATCH_LEVEL);
+
+    Prcb = KeGetCurrentPrcb();
+    if (Prcb->Number != 0)
+    {
+        ASSERT(!KiIsProcessorInSet(KeActiveProcessors.Bitmap, Prcb->Number));
+        KiActivateProcessor(Prcb);
+    }
 
     Thread->WaitIrql = DISPATCH_LEVEL;
 
@@ -657,11 +646,8 @@ KiSystemStartup(IN PLOADER_PARAMETER_BLOCK LoaderBlock)
 
 AppCpuInit:
 
-    //TODO: We don't setup IPIs yet so freeze other processors here.
     if (Cpu)
-    {
-        KiParkUninitializedProcessor(LoaderBlock);
-    }
+        Pcr = (PKIPCR)KeGetPcr();
 
     do
     {
@@ -677,8 +663,10 @@ AppCpuInit:
 
     HalInitializeProcessor(Cpu, KeLoaderBlock);
 
-    KeActiveProcessors.Bitmap[0] |= __readfsdword(FIELD_OFFSET(KIPCR, SetMember));
+    if (!Cpu)
+        KeActiveProcessors.Bitmap[0] |= __readfsdword(FIELD_OFFSET(KIPCR, SetMember));
     KiSetProcessorCount(KeProcessorCount + 1);
+    InterlockedAnd((PLONG)&KiFreezeExecutionLock, 0);
 
     if (!Cpu)
     {
