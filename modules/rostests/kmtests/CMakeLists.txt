@@ -784,6 +784,7 @@ list(APPEND KMTEST_SOURCE
     ntos_se/SeSaclParts.c
     ntos_cc/CcCopyRead_user.c
     ntos_cc/CcCopyWrite_user.c
+    ntos_cc/CcLogHandle_user.c
     ntos_cc/CcMapData_user.c
     ntos_cc/CcPinMappedData_user.c
     ntos_cc/CcPinRead_user.c
@@ -950,6 +951,7 @@ add_dependencies(kmtest_drivers
     tcpip_drv
     cccopyread_drv
     cccopywrite_drv
+    ccloghandle_drv
     ccmapdata_drv
     ccpinmappeddata_drv
     ccpinread_drv
