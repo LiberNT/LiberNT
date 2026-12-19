@@ -1,7 +1,7 @@
 
 #pragma once
 
-#if defined(__REACTOS__) && defined(_NTSTATUS_) && !defined(WIN32_NO_STATUS)
+#if defined(__LIBERNT__) && defined(_NTSTATUS_) && !defined(WIN32_NO_STATUS)
 #define WIN32_NO_STATUS
 #define __WINE_RESTORE_WIN32_NO_STATUS
 #endif
@@ -137,7 +137,7 @@ typedef struct DECLSPEC_ALIGN(16) _AMD64_CONTEXT {
     DWORD64 LastExceptionFromRip; /* 4c8 */
 } AMD64_CONTEXT;
 
-#if !defined(__REACTOS__) || !defined(CONTEXT_ARM)
+#if !defined(__LIBERNT__) || !defined(CONTEXT_ARM)
 #define CONTEXT_ARM                 0x0200000
 #endif
 #define CONTEXT_ARM_CONTROL         (CONTEXT_ARM | 0x00000001)

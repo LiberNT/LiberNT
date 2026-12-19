@@ -38,7 +38,7 @@
 #include <debug.h>
 
 
-// #ifdef __REACTOS__
+// #ifdef __LIBERNT__
 #if 1 // FIXME: Disable if setupapi.h is included in the code...
 #define FLG_ADDREG_BINVALUETYPE           0x00000001
 #define FLG_ADDREG_NOCLOBBER              0x00000002

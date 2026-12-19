@@ -386,7 +386,7 @@ typedef struct tagME_InStream ME_InStream;
 
 typedef struct tagME_TextEditor
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   HWND hWnd;
 #endif
   ITextHost2 *texthost;
@@ -395,7 +395,7 @@ typedef struct tagME_TextEditor
   unsigned int have_texthost2 : 1;
   ME_TextBuffer *pBuffer;
   ME_Cursor *pCursors;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   DWORD edit_style;
   WORD bidi_effects;
 #endif
@@ -410,7 +410,7 @@ typedef struct tagME_TextEditor
   int total_rows;
   int nEventMask;
   int nModifyStep;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   BOOL has_char_format_runs;
 #endif
   struct list undo_stack;
@@ -442,7 +442,7 @@ typedef struct tagME_TextEditor
   WCHAR password_char;
   BOOL bHaveFocus;
   DWORD freeze_count;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   /*for IME */
   int imeStartIndex;
 #endif

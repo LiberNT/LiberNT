@@ -29,7 +29,7 @@
 #include "windef.h"
 #include "winbase.h"
 #include "winuser.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/user32_compat.h>
 #endif
 #include "winerror.h"
@@ -77,7 +77,7 @@ static HANDLE dinput_thread;
 static UINT input_thread_user_count;
 static struct input_thread_state *input_thread_state;
 static HANDLE stop_event;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* SendMessageTimeout takes a signed timeout: INFINITE times out at once */
 #define INPUT_THREAD_SEND_TIMEOUT 0x7fffffff
 #else
@@ -254,7 +254,7 @@ static void input_thread_update_device_list( struct input_thread_state *state )
 
         if (rawinput_device)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* Non exclusive devices receive their input whatever window has the focus. */
             if (!(device->dwCoopLevel & DISCL_EXCLUSIVE)) rawinput_device->dwFlags |= RIDEV_INPUTSINK;
 #else

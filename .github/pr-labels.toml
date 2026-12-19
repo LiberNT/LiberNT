@@ -1,0 +1,269 @@
+[[label]]
+name = "ntos"
+renamed_from = ["kernel&hal"]
+color = "e11d48"
+description = "Kernel"
+paths = ["ntos/**"]
+
+[[label]]
+name = "hal"
+color = "be123c"
+description = "Hardware abstraction layers"
+paths = ["hal/**"]
+
+[[label]]
+name = "memory manager"
+color = "f97316"
+description = "Memory manager"
+paths = ["ntos/mm/**"]
+
+[[label]]
+name = "cache manager"
+color = "fdba74"
+description = "Cache manager"
+paths = ["ntos/cc/**"]
+
+[[label]]
+name = "debugger"
+color = "9a3412"
+description = "Kernel debugger and its transports"
+paths = ["ntos/kd/**", "ntos/kd64/**", "ntos/kdbg/**", "drivers/base/kd*/**"]
+
+[[label]]
+name = "bootloader"
+renamed_from = ["freeldr"]
+color = "eab308"
+description = "Boot loader"
+paths = ["bootloader/**"]
+
+[[label]]
+name = "drivers"
+color = "16a34a"
+description = "Drivers"
+paths = ["drivers/**"]
+
+[[label]]
+name = "file systems"
+color = "65a30d"
+description = "File system drivers and libraries"
+paths = ["drivers/filesystems/**", "sdk/lib/fslib/**", "ntos/fsrtl/**"]
+
+[[label]]
+name = "storage"
+color = "166534"
+description = "Storage drivers"
+paths = ["drivers/storage/**"]
+
+[[label]]
+name = "USB"
+color = "86efac"
+description = "USB drivers"
+paths = ["drivers/usb/**"]
+
+[[label]]
+name = "network"
+color = "0d9488"
+description = "Network drivers and libraries"
+paths = [
+    "drivers/network/**",
+    "dll/win32/ws2_32/**",
+    "dll/win32/mswsock/**",
+    "dll/win32/wshtcpip/**",
+    "dll/win32/iphlpapi/**",
+    "dll/win32/dnsapi/**",
+    "dll/win32/winhttp/**",
+    "dll/win32/wininet/**",
+    "dll/win32/netapi32/**",
+    "base/services/dhcpcsvc/**",
+]
+
+[[label]]
+name = "audio"
+color = "5eead4"
+description = "Audio drivers and libraries"
+paths = [
+    "drivers/audio/**",
+    "drivers/wdm/audio/**",
+    "dll/win32/mmdevapi/**",
+    "dll/win32/winmm/**",
+    "dll/directx/wine/dsound/**",
+]
+
+[[label]]
+name = "graphics"
+color = "a3e635"
+description = "WDDM, DirectX, OpenGL and the desktop compositor"
+paths = [
+    "drivers/directx/**",
+    "dll/directx/**",
+    "dll/opengl/**",
+    "base/system/dwm/**",
+    "dll/win32/dwmapi/**",
+    "dll/win32/dwmcore/**",
+    "dll/win32/udwm/**",
+    "submodules/lxgpu/**",
+]
+
+[[label]]
+name = "win32k"
+renamed_from = ["Win32SS"]
+color = "2563eb"
+description = "Win32 subsystem"
+paths = ["subsystems/win/win32k/**"]
+
+[[label]]
+name = "ntdll&kernel32"
+color = "1e3a8a"
+description = "ntdll, kernel32, kernelbase, RTL and CSR"
+paths = [
+    "dll/ntdll/**",
+    "dll/win32/kernel32/**",
+    "dll/win32/kernelbase/**",
+    "sdk/lib/rtl/**",
+    "subsystems/csr/**",
+    "subsystems/win/basesrv/**",
+]
+
+[[label]]
+name = "WoW64"
+color = "60a5fa"
+description = "32-bit applications on 64-bit hosts"
+paths = ["dll/win32/wow64*/**", "modules/fexbench/**"]
+
+[[label]]
+name = "Linux subsystem"
+color = "0ea5e9"
+description = "Linux subsystem"
+paths = ["subsystems/linux/**"]
+
+[[label]]
+name = "DLLs"
+color = "bfdbfe"
+description = "User-mode DLLs"
+paths = ["dll/**"]
+
+[[label]]
+name = "shell"
+color = "7c3aed"
+description = "Shell, Explorer and themes"
+paths = [
+    "base/shell/**",
+    "dll/shellext/**",
+    "dll/win32/shell32/**",
+    "dll/win32/explorerframe/**",
+    "dll/win32/uxtheme/**",
+    "dll/win32/lnttheme/**",
+]
+
+[[label]]
+name = "input method"
+color = "c4b5fd"
+description = "Text services and input methods"
+paths = ["base/ctf/**", "dll/win32/msctfp/**", "subsystems/win/win32k/user/imm32/**"]
+
+[[label]]
+name = "applications"
+color = "c026d3"
+description = "Applications and control panel applets"
+paths = ["base/applications/**", "dll/cpl/**", "modules/n64emu/**"]
+
+[[label]]
+name = "services"
+color = "f0abfc"
+description = "System services"
+paths = ["base/services/**"]
+
+[[label]]
+name = "system"
+color = "5b21b6"
+description = "System processes"
+paths = ["base/system/**"]
+
+[[label]]
+name = "setup"
+color = "db2777"
+description = "Setup"
+paths = ["base/setup/**"]
+
+[[label]]
+name = "ATL"
+color = "f9a8d4"
+description = "Active Template Library"
+paths = ["sdk/lib/atl/**"]
+
+[[label]]
+name = "SDK"
+color = "92400e"
+description = "SDK headers and libraries"
+paths = ["sdk/include/**", "sdk/lib/**"]
+
+[[label]]
+name = "media"
+color = "d97706"
+description = "Fonts, themes, sounds, INF files and other media"
+paths = ["media/**", "modules/wallpapers/**"]
+
+[[label]]
+name = "translations"
+color = "fde68a"
+description = "Translations"
+paths = ["translations/**", "**/lang/**"]
+
+[[label]]
+name = "build"
+color = "475569"
+description = "Build system, toolchains, scripts and image creation"
+paths = [
+    "CMakeLists.txt",
+    "*/CMakeLists.txt",
+    "subsystems/win/CMakeLists.txt",
+    "submodules/*",
+    "scripts/**",
+    "feeds.conf.default",
+    "PreLoad.cmake",
+    "configure.sh",
+    "configure.cmd",
+    "menuconfig.sh",
+    "menuconfig.cmd",
+    "toolchain-*.cmake",
+    "overrides-*.cmake",
+    "sdk/cmake/**",
+    "sdk/tools/**",
+    "image/**",
+]
+
+[[label]]
+name = "CI"
+color = "111827"
+description = "GitHub workflows and repository settings"
+paths = [".github/**", ".*", ".theia/**", "CODEOWNERS"]
+
+[[label]]
+name = "documentation"
+color = "0075ca"
+description = "Improvements or additions to documentation"
+paths = ["**/*.md", "media/doc/**", "COPYING*", "Doxyfile"]
+
+[[label]]
+name = "arm64"
+color = "0891b2"
+description = "ARM64-specific code"
+paths = ["**/*arm64*", "**/*arm64*/**", "hal/halarm/**"]
+
+[[label]]
+name = "amd64"
+color = "991b1b"
+description = "AMD64-specific code"
+paths = ["**/*amd64*", "**/*amd64*/**"]
+
+[[label]]
+name = "i386"
+color = "4d7c0f"
+description = "i386-specific code"
+paths = ["**/*i386*", "**/*i386*/**"]
+
+[[label]]
+name = "riscv64"
+color = "9333ea"
+description = "RISC-V64-specific code"
+paths = ["**/*riscv64*", "**/*riscv64*/**"]

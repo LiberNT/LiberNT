@@ -1116,12 +1116,8 @@ InitializeSetup(
     // FIXME: This should be determined at runtime!!
     // FIXME: Allow for (pre-)installing on an architecture
     //        different from the current one?
-#if defined(SARCH_XBOX)
-    pSetupData->ArchType = ARCH_Xbox;
-// #elif defined(SARCH_PC98)
-#else // TODO: Arc, UEFI
-    pSetupData->ArchType = (IsNEC_98 ? ARCH_NEC98x86 : ARCH_PcAT);
-#endif
+    // TODO: Arc, UEFI
+    pSetupData->ArchType = ARCH_PcAT;
 
     return ERROR_SUCCESS;
 }
@@ -1136,13 +1132,6 @@ FinishSetup(
     {
         DestroyGenericList(pSetupData->ComputerList, TRUE);
         pSetupData->ComputerList = NULL;
-    }
-
-    /* Destroy the display settings list */
-    if (pSetupData->DisplayList != NULL)
-    {
-        DestroyGenericList(pSetupData->DisplayList, TRUE);
-        pSetupData->DisplayList = NULL;
     }
 
     /* Destroy the keyboard settings list */
@@ -1335,19 +1324,6 @@ DoUpdate:
 
         PGENERIC_LIST_ENTRY Entry;
         PCWSTR LanguageId; // LocaleID;
-
-        Entry = GetCurrentListEntry(pSetupData->DisplayList);
-        ASSERT(Entry);
-        pSetupData->DisplayType = ((PGENENTRY)GetListEntryData(Entry))->Id;
-        ASSERT(pSetupData->DisplayType);
-
-        /* Update display registry settings */
-        if (StatusRoutine) StatusRoutine(DisplaySettingsUpdate);
-        if (!ProcessDisplayRegistry(pSetupData->SetupInf, pSetupData->DisplayType))
-        {
-            ErrorNumber = ERROR_UPDATE_DISPLAY_SETTINGS;
-            goto Cleanup;
-        }
 
         Entry = GetCurrentListEntry(pSetupData->LanguageList);
         ASSERT(Entry);
