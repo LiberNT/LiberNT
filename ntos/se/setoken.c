@@ -1447,9 +1447,9 @@ SepSecureTokenWithItself(
         Status = RtlAddMandatoryAce(Sacl,
                                     ACL_REVISION,
                                     0,
-                                    SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
+                                    LabelSid,
                                     SYSTEM_MANDATORY_LABEL_ACE_TYPE,
-                                    LabelSid);
+                                    SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
     }
 
     if (NT_SUCCESS(Status))
@@ -1975,6 +1975,12 @@ NtDuplicateToken(
         if (Token->TokenType == TokenImpersonation &&
             TokenType == TokenImpersonation &&
             Level > Token->ImpersonationLevel)
+        {
+            Status = STATUS_BAD_IMPERSONATION_LEVEL;
+        }
+        else if (Token->TokenType == TokenImpersonation &&
+                 TokenType == TokenPrimary &&
+                 Token->ImpersonationLevel < SecurityImpersonation)
         {
             Status = STATUS_BAD_IMPERSONATION_LEVEL;
         }

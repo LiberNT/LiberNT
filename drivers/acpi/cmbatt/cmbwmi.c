@@ -99,20 +99,12 @@ CmBattSetWaitWake(IN PCMBATT_DEVICE_EXTENSION DeviceExtension,
     DeviceExtension->WaitWakeEnable = Enable;
     if (Enable)
     {
-        if (!DeviceExtension->PowerIrp &&
-            DeviceExtension->PowerState.SystemState != PowerSystemUnspecified)
-        {
-            PoRequestPowerIrp(DeviceExtension->DeviceObject,
-                              IRP_MN_WAIT_WAKE,
-                              DeviceExtension->PowerState,
-                              CmBattWaitWakeLoop,
-                              NULL,
-                              &DeviceExtension->PowerIrp);
-        }
+        if (DeviceExtension->PowerState.SystemState != PowerSystemUnspecified)
+            CmBattArmWake(DeviceExtension);
     }
-    else if (DeviceExtension->PowerIrp)
+    else
     {
-        IoCancelIrp(DeviceExtension->PowerIrp);
+        CmBattDisarmWake(DeviceExtension);
     }
 
     return STATUS_SUCCESS;

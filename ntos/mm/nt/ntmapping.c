@@ -13,6 +13,45 @@
 #include <mm/nt/mint.h>
 #endif
 
+/* Neither header entry may look valid: bits 1:0 stay clear, and the tag's low two bits ride with the count. */
+static
+VOID
+MiMappingWriteHeader(
+    _Inout_ PMI_PTE Slot,
+    _Inout_ PMI_PTE TagSlot,
+    _In_ ULONG64 Pages,
+    _In_ ULONG PoolTag)
+{
+    ASSERT(Pages != 0 && Pages < MI_PAGEFILE_SLOT_LIMIT);
+    MiArchPteWrite(Slot, MiSoftMake(MiSoftNone, 0, Pages) | ((MI_PTE)(PoolTag & 3) << MI_SOFT_FILE_SHIFT));
+    MiArchPteWrite(TagSlot, (MI_PTE)(PoolTag & ~3UL));
+}
+
+static
+ULONG
+MiMappingPages(
+    _In_ PMI_PTE Slot)
+{
+    MI_PTE Header = MiArchPteRead(Slot);
+
+    ASSERT(!MiArchPteIsValid(Header));
+    ASSERT(MiSoftKind(Header) == MiSoftNone && MiSoftProtection(Header) == 0);
+    return (ULONG)MiSoftValue(Header);
+}
+
+static
+ULONG
+MiMappingTag(
+    _In_ PMI_PTE Slot,
+    _In_ PMI_PTE TagSlot)
+{
+    MI_PTE Tag = MiArchPteRead(TagSlot);
+
+    ASSERT(!MiArchPteIsValid(Tag));
+    ASSERT((Tag & 3) == 0);
+    return (ULONG)Tag | MiSoftFile(MiArchPteRead(Slot));
+}
+
 PVOID
 NTAPI
 MmAllocateMappingAddress(
@@ -27,7 +66,7 @@ MmAllocateMappingAddress(
     if (Pages == 0)
         KeBugCheckEx(SYSTEM_PTE_MISUSE, 0x100, 0, PoolTag, 0);
 
-    if (PoolTag == 0 || Pages >= 0xFFFFFFFEULL)
+    if (PoolTag == 0 || Pages >= 0xFFFFFFFEULL || Pages >= MI_PAGEFILE_SLOT_LIMIT)
         return NULL;
 
     Base = MiReserveSystemPtes(&MiSystem, (ULONG)Pages + 2);
@@ -38,9 +77,9 @@ MmAllocateMappingAddress(
     TagSlot = MiPtLookup(&MiSystem.SystemSpace, Base + PAGE_SIZE, NULL);
     ASSERT(Slot != NULL && TagSlot != NULL);
     ASSERT(MiArchPteRead(Slot) == 0 && MiArchPteRead(TagSlot) == 0);
-    MiArchPteWrite(Slot, (MI_PTE)Pages << 1);
-    MiArchPteWrite(TagSlot, (MI_PTE)PoolTag << 1);
-    ASSERT(!MiArchPteIsValid(MiArchPteRead(Slot)) && !MiArchPteIsValid(MiArchPteRead(TagSlot)));
+    MiMappingWriteHeader(Slot, TagSlot, Pages, PoolTag);
+    ASSERT(MiMappingPages(Slot) == Pages);
+    ASSERT(MiMappingTag(Slot, TagSlot) == PoolTag);
     return (PVOID)(ULONG_PTR)(Base + 2 * PAGE_SIZE);
 }
 
@@ -54,13 +93,14 @@ MmFreeMappingAddress(
     PMI_PTE Slot = MiPtLookup(&MiSystem.SystemSpace, Base, NULL);
     PMI_PTE TagSlot = MiPtLookup(&MiSystem.SystemSpace, Base + PAGE_SIZE, NULL);
     ULONG Pages;
+    ULONG Tag;
 
     ASSERT(Slot != NULL && TagSlot != NULL);
-    ASSERT(!MiArchPteIsValid(MiArchPteRead(Slot)) && !MiArchPteIsValid(MiArchPteRead(TagSlot)));
-    Pages = (ULONG)(MiArchPteRead(Slot) >> 1);
+    Pages = MiMappingPages(Slot);
     ASSERT(Pages != 0 && Pages < 0xFFFFFFFEUL);
-    if ((ULONG)(MiArchPteRead(TagSlot) >> 1) != PoolTag)
-        KeBugCheckEx(SYSTEM_PTE_MISUSE, 0x101, (ULONG_PTR)BaseAddress, PoolTag, MiArchPteRead(TagSlot) >> 1);
+    Tag = MiMappingTag(Slot, TagSlot);
+    if (Tag != PoolTag)
+        KeBugCheckEx(SYSTEM_PTE_MISUSE, 0x101, (ULONG_PTR)BaseAddress, PoolTag, Tag);
 
     MiArchPteWrite(Slot, 0);
     MiArchPteWrite(TagSlot, 0);
@@ -81,19 +121,20 @@ MmMapLockedPagesWithReservedMapping(
     PMI_PTE TagSlot = MiPtLookup(&MiSystem.SystemSpace, Base - PAGE_SIZE, NULL);
     ULONG Count = ADDRESS_AND_SIZE_TO_SPAN_PAGES(MmGetMdlVirtualAddress(Mdl), Mdl->ByteCount);
     ULONG Type = (ULONG)CacheType;
+    ULONG Tag;
 
     if (Type >= MmMaximumCacheType)
         return NULL;
 
     ASSERT(Slot != NULL && TagSlot != NULL);
-    ASSERT(!MiArchPteIsValid(MiArchPteRead(Slot)) && !MiArchPteIsValid(MiArchPteRead(TagSlot)));
-    ASSERT((MiArchPteRead(Slot) >> 1) != 0);
+    ASSERT(MiMappingPages(Slot) != 0);
     ASSERT(Mdl->ByteOffset < PAGE_SIZE);
     /* FIXME: MappingAddress must be the reservation start; Windows also takes an address inside it */
-    if ((ULONG)(MiArchPteRead(TagSlot) >> 1) != PoolTag)
-        KeBugCheckEx(SYSTEM_PTE_MISUSE, 0x104, (ULONG_PTR)MappingAddress, PoolTag, MiArchPteRead(TagSlot) >> 1);
+    Tag = MiMappingTag(Slot, TagSlot);
+    if (Tag != PoolTag)
+        KeBugCheckEx(SYSTEM_PTE_MISUSE, 0x104, (ULONG_PTR)MappingAddress, PoolTag, Tag);
 
-    if (Count > (ULONG)(MiArchPteRead(Slot) >> 1))
+    if (Count > MiMappingPages(Slot))
         return NULL;
 
     if (!NT_SUCCESS(MiSystemMapFrames(&MiSystem, Base, (const MI_FRAME_NUMBER *)MmGetMdlPfnArray(Mdl), Count,

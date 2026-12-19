@@ -171,6 +171,7 @@ struct d2d_device_context
     ID2D1DeviceContext6 ID2D1DeviceContext6_iface;
     ID2D1GdiInteropRenderTarget ID2D1GdiInteropRenderTarget_iface;
     IDWriteTextRenderer IDWriteTextRenderer_iface;
+    ID2D1PrivateCompositorDeviceContext ID2D1PrivateCompositorDeviceContext_iface;
     IUnknown IUnknown_iface;
     LONG refcount;
 
@@ -184,6 +185,7 @@ struct d2d_device_context
     ID3DDeviceContextState *d3d_state;
     ID3DDeviceContextState *prev_state;
     BOOL state_in;
+    BOOL drawing;
     struct d2d_shadow_state
     {
         BOOL valid;
@@ -250,6 +252,7 @@ struct d2d_device_context
 
     struct d2d_indexed_objects vertex_buffers;
     struct d2d_effect_renderer *effect_renderer;
+    struct d2d_compositor_state compositor;
 };
 
 HRESULT d2d_d3d_create_render_target(struct d2d_device *device, IDXGISurface *surface, IUnknown *outer_unknown,
@@ -279,7 +282,9 @@ struct d2d_shader_set *d2d_factory_get_shader_set(ID2D1Factory1 *factory, IDXGID
 struct d2d_device
 {
     ID2D1Device6 ID2D1Device6_iface;
+    ID2D1PrivateDevice ID2D1PrivateDevice_iface;
     LONG refcount;
+    UINT32 private_options;
     ID2D1Factory1 *factory;
     IDXGIDevice *dxgi_device;
     bool allow_get_dxgi_device;
@@ -296,6 +301,7 @@ BOOL d2d_device_get_indexed_object(struct d2d_indexed_objects *objects, const GU
         IUnknown **object);
 void d2d_device_indexed_objects_clear(struct d2d_indexed_objects *objects);
 
+void d2d_device_context_state_in(struct d2d_device_context *context, ID3D11DeviceContext1 *d3d_context);
 void d2d_device_context_state_out(struct d2d_device_context *context);
 HRESULT d2d_device_init(struct d2d_device *device, ID2D1Factory1 *factory, IDXGIDevice *dxgi_device,
         bool allow_get_dxgi_device);

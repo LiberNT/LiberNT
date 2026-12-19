@@ -10,9 +10,65 @@
 #include <mmdeviceapi.h>
 #include <audiopolicy.h>
 #include <endpointvolume.h>
+#include <libernt/mmdevdefault.h>
+#include "soundformats.h"
 
 static const PROPERTYKEY DeviceFriendlyNameKey =
     { { 0xa45c254e, 0xdf1c, 0x4efd, { 0x80, 0x20, 0x67, 0xd1, 0x46, 0xa8, 0x50, 0xe0 } }, 14 };
+
+/* PKEY_AudioEngine_DeviceFormat: the format the endpoint runs at in shared mode */
+static const PROPERTYKEY DeviceFormatKey =
+    { { 0xf19f064d, 0x082c, 0x4e27, { 0xbc, 0x73, 0x68, 0x82, 0xa1, 0xbb, 0x8e, 0x4c } }, 0 };
+
+static bool
+SameFormat(const WAVEFORMATEXTENSIBLE &left, const WAVEFORMATEXTENSIBLE &right)
+{
+    return left.Format.nChannels == right.Format.nChannels &&
+           left.Format.nSamplesPerSec == right.Format.nSamplesPerSec &&
+           left.Format.wBitsPerSample == right.Format.wBitsPerSample &&
+           left.Samples.wValidBitsPerSample == right.Samples.wValidBitsPerSample;
+}
+
+static std::wstring
+FormatName(const WAVEFORMATEXTENSIBLE &Format)
+{
+    if (Format.Samples.wValidBitsPerSample != Format.Format.wBitsPerSample)
+    {
+        return Printf(Str(IDS_FORMAT_IN_CONTAINER).c_str(), Format.Samples.wValidBitsPerSample,
+                      Format.Format.wBitsPerSample, Format.Format.nSamplesPerSec);
+    }
+    return Printf(Str(IDS_FORMAT_PLAIN).c_str(), Format.Samples.wValidBitsPerSample, Format.Format.nSamplesPerSec);
+}
+
+static int
+AudioFormatIndex(IMMDevice *device, const std::wstring &id, const std::vector<WAVEFORMATEXTENSIBLE> &formats)
+{
+    WAVEFORMATEXTENSIBLE current;
+    IPropertyStore *store = NULL;
+    PROPVARIANT value;
+    int index = -1;
+
+    PropVariantInit(&value);
+    if (MMDevGetDeviceFormat(id.c_str(), &current) == ERROR_SUCCESS ||
+        (SUCCEEDED(device->OpenPropertyStore(STGM_READ, &store)) &&
+         SUCCEEDED(store->GetValue(DeviceFormatKey, &value)) && value.vt == VT_BLOB &&
+         value.blob.cbSize >= sizeof(current) &&
+         (memcpy(&current, value.blob.pBlobData, sizeof(current)), TRUE)))
+    {
+        for (size_t i = 0; i < formats.size(); i++)
+        {
+            if (SameFormat(formats[i], current))
+            {
+                index = (int)i;
+                break;
+            }
+        }
+    }
+    PropVariantClear(&value);
+    if (store)
+        store->Release();
+    return index;
+}
 
 static IMMDeviceEnumerator *
 AudioEnumerator()
@@ -102,6 +158,56 @@ AudioVolume(EDataFlow flow)
     return volume;
 }
 
+static const GUID OwnVolumeChange =
+    { 0x3c1f0b52, 0x7a4e, 0x4d6b, { 0x9d, 0x0e, 0x52, 0x1b, 0x8a, 0x63, 0xc4, 0x17 } };
+
+class VolumeWatch : public IAudioEndpointVolumeCallback
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void **object)
+    {
+        if (!IsEqualIID(riid, IID_IUnknown) && !IsEqualIID(riid, __uuidof(IAudioEndpointVolumeCallback)))
+        {
+            *object = NULL;
+            return E_NOINTERFACE;
+        }
+        *object = this;
+        return S_OK;
+    }
+
+    STDMETHODIMP_(ULONG) AddRef() { return 2; }
+    STDMETHODIMP_(ULONG) Release() { return 1; }
+
+    STDMETHODIMP OnNotify(PAUDIO_VOLUME_NOTIFICATION_DATA data)
+    {
+        if (data && !IsEqualGUID(data->guidEventContext, OwnVolumeChange))
+            PostMessageW(m_Window, WM_SETTINGS_VOLUME, 0, 0);
+        return S_OK;
+    }
+
+    void Watch(HWND window, IAudioEndpointVolume *volume)
+    {
+        if (m_Volume)
+        {
+            m_Volume->UnregisterControlChangeNotify(this);
+            m_Volume->Release();
+        }
+        m_Window = window;
+        m_Volume = volume;
+        if (volume)
+        {
+            volume->AddRef();
+            volume->RegisterControlChangeNotify(this);
+        }
+    }
+
+private:
+    HWND m_Window;
+    IAudioEndpointVolume *m_Volume;
+};
+
+static VolumeWatch OutputWatch, InputWatch;
+
 static void
 SetPreferredAudio(EDataFlow flow, const std::wstring &id)
 {
@@ -110,7 +216,52 @@ SetPreferredAudio(EDataFlow flow, const std::wstring &id)
 }
 
 static void
-AddAudioGroup(PageBuilder &page, EDataFlow flow)
+AddAudioFormat(PageBuilder &page, EDataFlow flow, const std::wstring &id)
+{
+    IMMDeviceEnumerator *enumerator = AudioEnumerator();
+    IMMDevice *device = NULL;
+    IAudioClient *client = NULL;
+    WAVEFORMATEX *mix = NULL;
+    std::vector<WAVEFORMATEXTENSIBLE> formats;
+    std::vector<std::wstring> names;
+    int selected = -1;
+
+    if (!enumerator || id.empty())
+        goto done;
+    if (FAILED(enumerator->GetDevice(id.c_str(), &device)) ||
+        FAILED(device->Activate(IID_IAudioClient, CLSCTX_INPROC_SERVER, NULL, (void **)&client)) ||
+        FAILED(client->GetMixFormat(&mix)))
+        goto done;
+    formats = AudioFormats(client, mix);
+    if (formats.empty())
+        goto done;
+    for (size_t i = 0; i < formats.size(); i++)
+        names.push_back(FormatName(formats[i]));
+    selected = AudioFormatIndex(device, id, formats);
+    page.Choice(Str(IDS_AUDIO_FORMAT), Str(IDS_AUDIO_FORMAT_DESC),
+                flow == eRender ? L"speaker_2_20_regular" : L"mic_20_regular", names, selected,
+                [host = page.Host, id, formats](int index)
+                {
+                    LONG error = MMDevSetDeviceFormat(id.c_str(), &formats[index]);
+
+                    if (error != ERROR_SUCCESS)
+                        ShowError(host->Window(), error);
+                    host->Refresh();
+                });
+
+done:
+    if (mix)
+        CoTaskMemFree(mix);
+    if (client)
+        client->Release();
+    if (device)
+        device->Release();
+    if (enumerator)
+        enumerator->Release();
+}
+
+static bool
+AddAudioRows(PageBuilder &page, EDataFlow flow, bool mute)
 {
     std::vector<std::wstring> ids, names;
     IAudioEndpointVolume *volume;
@@ -119,24 +270,20 @@ AddAudioGroup(PageBuilder &page, EDataFlow flow)
     int selected;
     bool output = flow == eRender;
 
-    page.Group(Str(output ? IDS_OUTPUT : IDS_INPUT));
-    if (page.Indexing)
-    {
-        page.Choice(Str(output ? IDS_OUTPUT_DEVICE : IDS_INPUT_DEVICE), std::wstring(),
-                    output ? L"speaker_2_20_regular" : L"mic_20_regular", names, -1, nullptr);
-        page.Slider(Str(IDS_VOLUME), std::wstring(), NULL, 0, 100, 0, nullptr);
-        return;
-    }
     AudioDevices(flow, ids, names, &selected);
     if (ids.empty())
-    {
-        page.Text(Str(output ? IDS_NO_OUTPUT : IDS_NO_INPUT));
-        return;
-    }
+        return false;
     page.Choice(Str(output ? IDS_OUTPUT_DEVICE : IDS_INPUT_DEVICE), Str(output ? IDS_OUTPUT_DESC : IDS_INPUT_DESC),
                 output ? L"speaker_2_20_regular" : L"mic_20_regular", names, selected,
-                [flow, ids](int index) { SetPreferredAudio(flow, ids[index]); });
+                [host = page.Host, flow, ids](int index)
+                {
+                    SetPreferredAudio(flow, ids[index]);
+                    host->Refresh();
+                });
+    if (selected >= 0)
+        AddAudioFormat(page, flow, ids[selected]);
     volume = AudioVolume(flow);
+    (output ? OutputWatch : InputWatch).Watch(page.Host->Window(), volume);
     if (volume)
     {
         volume->GetMasterVolumeLevelScalar(&level);
@@ -151,7 +298,7 @@ AddAudioGroup(PageBuilder &page, EDataFlow flow)
                                           IAudioEndpointVolume *volume = AudioVolume(flow);
                                           if (volume)
                                           {
-                                              volume->SetMasterVolumeLevelScalar((float)value / 100.0f, NULL);
+                                              volume->SetMasterVolumeLevelScalar((float)value / 100.0f, &OwnVolumeChange);
                                               volume->Release();
                                           }
                                       });
@@ -159,6 +306,8 @@ AddAudioGroup(PageBuilder &page, EDataFlow flow)
         row.Enabled = volume != NULL;
         row.Label = [](int value) { return Printf(L"%d", value); };
     }
+    if (!mute)
+        return true;
     page.Toggle(Str(output ? IDS_MUTE_OUTPUT : IDS_MUTE_INPUT), std::wstring(),
                 output ? L"speaker_mute_20_regular" : L"mic_off_20_regular", muted != FALSE,
                 [flow](int value)
@@ -166,10 +315,35 @@ AddAudioGroup(PageBuilder &page, EDataFlow flow)
                     IAudioEndpointVolume *volume = AudioVolume(flow);
                     if (volume)
                     {
-                        volume->SetMute(value != 0, NULL);
+                        volume->SetMute(value != 0, &OwnVolumeChange);
                         volume->Release();
                     }
                 }).Enabled = volume != NULL;
+    return true;
+}
+
+static void
+AddAudioGroup(PageBuilder &page, EDataFlow flow)
+{
+    std::vector<std::wstring> names;
+    bool output = flow == eRender;
+
+    page.Group(Str(output ? IDS_OUTPUT : IDS_INPUT));
+    if (page.Indexing)
+    {
+        page.Choice(Str(output ? IDS_OUTPUT_DEVICE : IDS_INPUT_DEVICE), std::wstring(),
+                    output ? L"speaker_2_20_regular" : L"mic_20_regular", names, -1, nullptr);
+        page.Slider(Str(IDS_VOLUME), std::wstring(), NULL, 0, 100, 0, nullptr);
+        return;
+    }
+    if (!AddAudioRows(page, flow, true))
+        page.Text(Str(output ? IDS_NO_OUTPUT : IDS_NO_INPUT));
+}
+
+bool
+AddOutputAudioRows(PageBuilder &page)
+{
+    return AddAudioRows(page, eRender, false);
 }
 
 struct AudioApp

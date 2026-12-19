@@ -652,6 +652,7 @@ LsapCallAuthenticationPackage(PLSA_API_MSG RequestMsg,
     NTSTATUS Status;
 
     TRACE("(%p %p)\n", RequestMsg, LogonContext);
+    ASSERT(LogonContext != NULL);
 
     PackageId = RequestMsg->CallAuthenticationPackage.Request.AuthenticationPackage;
 
@@ -737,8 +738,13 @@ LsapCopyLocalGroups(
     ULONG i;
     NTSTATUS Status;
 
-    LocalGroupsLength = sizeof(TOKEN_GROUPS) +
-                        (ClientGroupsCount - ANYSIZE_ARRAY) * sizeof(SID_AND_ATTRIBUTES);
+    ASSERT(ClientGroupsCount != 0);
+
+    if (ClientGroupsCount > (MAXULONG - FIELD_OFFSET(TOKEN_GROUPS, Groups)) / sizeof(SID_AND_ATTRIBUTES))
+        return STATUS_INVALID_PARAMETER;
+
+    LocalGroupsLength = FIELD_OFFSET(TOKEN_GROUPS, Groups) +
+                        ClientGroupsCount * sizeof(SID_AND_ATTRIBUTES);
     LocalGroups = RtlAllocateHeap(RtlGetProcessHeap(),
                                   HEAP_ZERO_MEMORY,
                                   LocalGroupsLength);
@@ -756,6 +762,11 @@ LsapCopyLocalGroups(
     if (!NT_SUCCESS(Status))
         goto done;
 
+    if (LocalGroups->GroupCount != ClientGroupsCount)
+    {
+        Status = STATUS_INVALID_PARAMETER;
+        goto done;
+    }
 
     SidHeaderLength  = RtlLengthRequiredSid(0);
     SidHeader = RtlAllocateHeap(RtlGetProcessHeap(),
@@ -779,6 +790,12 @@ LsapCopyLocalGroups(
         if (!NT_SUCCESS(Status))
             goto done;
 
+        if (!RtlValidSid(SidHeader))
+        {
+            Status = STATUS_INVALID_PARAMETER;
+            goto done;
+        }
+
         SidLength = RtlLengthSid(SidHeader);
         TRACE("Sid %lu: Length %lu\n", i, SidLength);
 
@@ -799,6 +816,13 @@ LsapCopyLocalGroups(
         if (!NT_SUCCESS(Status))
         {
             RtlFreeHeap(RtlGetProcessHeap(), 0, DstSid);
+            goto done;
+        }
+
+        if (!RtlValidSid(DstSid) || RtlLengthSid(DstSid) != SidLength)
+        {
+            RtlFreeHeap(RtlGetProcessHeap(), 0, DstSid);
+            Status = STATUS_INVALID_PARAMETER;
             goto done;
         }
 
@@ -1076,6 +1100,7 @@ LsapAppendSidToGroups(
         if (Groups == NULL)
         {
             ERR("Group buffer allocation failed!\n");
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Sid);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -1105,6 +1130,7 @@ LsapAppendSidToGroups(
         if (Groups == NULL)
         {
             ERR("Group buffer allocation failed!\n");
+            RtlFreeHeap(RtlGetProcessHeap(), 0, Sid);
             return STATUS_INSUFFICIENT_RESOURCES;
         }
 
@@ -1528,10 +1554,7 @@ LsapSetPrivileges(
     {
         TokenInfo1 = (PLSA_TOKEN_INFORMATION_V1)TokenInformation;
 
-        Status = LsarOpenPolicy(NULL,
-                                NULL,
-                                0,
-                                &PolicyHandle);
+        Status = LsaIOpenPolicyTrusted(&PolicyHandle);
         if (!NT_SUCCESS(Status))
             return Status;
 
@@ -1643,7 +1666,7 @@ LsapCheckLogonRights(
 
     TokenInfo1 = (PLSA_TOKEN_INFORMATION_V1)TokenInformation;
 
-    Status = LsarOpenPolicy(NULL, NULL, 0, &PolicyHandle);
+    Status = LsaIOpenPolicyTrusted(&PolicyHandle);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -1673,6 +1696,48 @@ LsapCheckLogonRights(
         WARN("Logon type %d is not granted (rights 0x%lx)\n", LogonType, Rights);
         return STATUS_LOGON_TYPE_NOT_GRANTED;
     }
+
+    return STATUS_SUCCESS;
+}
+
+
+static
+NTSTATUS
+LsapCreateLogonSidGroups(
+    OUT PTOKEN_GROUPS *TokenGroups)
+{
+    SID_IDENTIFIER_AUTHORITY NtAuthority = {SECURITY_NT_AUTHORITY};
+    PTOKEN_GROUPS Groups;
+    PSID LogonSid;
+    LUID Luid;
+    NTSTATUS Status;
+
+    Status = NtAllocateLocallyUniqueId(&Luid);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Groups = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(TOKEN_GROUPS));
+    if (Groups == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    LogonSid = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, RtlLengthRequiredSid(SECURITY_LOGON_IDS_RID_COUNT));
+    if (LogonSid == NULL)
+    {
+        RtlFreeHeap(RtlGetProcessHeap(), 0, Groups);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    RtlInitializeSid(LogonSid, &NtAuthority, SECURITY_LOGON_IDS_RID_COUNT);
+    *RtlSubAuthoritySid(LogonSid, 0) = SECURITY_LOGON_IDS_RID;
+    *RtlSubAuthoritySid(LogonSid, 1) = (ULONG)Luid.HighPart;
+    *RtlSubAuthoritySid(LogonSid, 2) = Luid.LowPart;
+
+    Groups->GroupCount = 1;
+    Groups->Groups[0].Sid = LogonSid;
+    Groups->Groups[0].Attributes = SE_GROUP_LOGON_ID | SE_GROUP_MANDATORY |
+                                   SE_GROUP_ENABLED_BY_DEFAULT | SE_GROUP_ENABLED;
+
+    *TokenGroups = Groups;
 
     return STATUS_SUCCESS;
 }
@@ -1730,6 +1795,7 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
 
 
     TRACE("LsapLogonUser(%p %p)\n", RequestMsg, LogonContext);
+    ASSERT(LogonContext != NULL);
 
     C_ASSERT(FIELD_OFFSET(LSA_LOGON_USER_MSG, Reply.SubStatus) >=
              sizeof(((PLSA_LOGON_USER_MSG)NULL)->Request));
@@ -1745,6 +1811,9 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         ERR("LsapGetAuthenticationPackage() failed to find a package\n");
         return STATUS_NO_SUCH_PACKAGE;
     }
+
+    if (RequestMsg->LogonUser.Request.LocalGroupsCount > 0 && !LogonContext->TrustedCaller)
+        return STATUS_ACCESS_DENIED;
 
     if (RequestMsg->LogonUser.Request.AuthenticationInformationLength > 0)
     {
@@ -1785,6 +1854,12 @@ LsapLogonUser(PLSA_API_MSG RequestMsg,
         }
 
         TRACE("GroupCount: %lu\n", LocalGroups->GroupCount);
+    }
+    else if (!LogonContext->TrustedCaller)
+    {
+        Status = LsapCreateLogonSidGroups(&LocalGroups);
+        if (!NT_SUCCESS(Status))
+            goto done;
     }
 
     LsapSetClientContext(LogonContext);

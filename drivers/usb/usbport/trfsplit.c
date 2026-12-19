@@ -165,6 +165,11 @@ USBPORT_SplitBulkInterruptTransfer(IN PDEVICE_OBJECT FdoDevice,
         if (!SplitTransfer)
         {
             DPRINT1("USBPORT_SplitBulkInterruptTransfer: allocation failed\n");
+
+            /* Without parts nothing else would ever complete it */
+            USBPORT_QueueDoneTransfer(Transfer,
+                                      USBD_STATUS_INSUFFICIENT_RESOURCES,
+                                      TRUE);
             goto Exit;
         }
 

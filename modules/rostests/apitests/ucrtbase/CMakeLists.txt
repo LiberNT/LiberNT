@@ -16,11 +16,26 @@ list(APPEND SOURCE
     wcsdup.c
     wcsrev.c
     C99Math.c
+    bessel.c
     memory_casecmp.c
+    fenv_flags.c
+    fenv_update.c
+    fenv_rounding.c
+    math_edge.c
+    startup_command_line.c
+    startup_argv_config.c
+    startup_environment.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
+    math_norm.c
     memset.c
+    runtime_fma3.c
+    fpclass_helpers_classify.c
+    fpclass_helpers_sign.c
+    fpclass_float_sign.c
+    legacy_dll_load.c
+    legacy_dll_proc.c
     mbstring_collate.c
     mbstring_ncollate.c
     mbstring_nbcollate.c
@@ -180,6 +195,9 @@ list(APPEND SOURCE
     numeric_imax.c
     numeric_simple.c
     lround_boundary.c
+    lrint_modes.c
+    lrint_edges.c
+    lround_edges.c
     _ismbbpunct_l.c
     mbrtoc32split.c
     ../crt/round.c
@@ -310,6 +328,10 @@ list(APPEND SOURCE
     stdio_open_close.c
     stdio_file_management.c
     stdio_stream_state.c
+    tempname_mktemp.c
+    tempname_wmktemp.c
+    tempname_tempnam.c
+    tempname_tmpnam.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c

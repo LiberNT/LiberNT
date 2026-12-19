@@ -9,6 +9,8 @@
 
 #include "gst_private.h"
 
+#include <assert.h>
+
 #include "mfapi.h"
 #include "mferror.h"
 
@@ -29,6 +31,13 @@ WINE_DEFAULT_DEBUG_CHANNEL(mfplat);
 /* Timestamps cross the interface in 100-nanosecond units. */
 #define MF_TIME_BASE 10000000
 
+/* Counts the decoder surfaces that clients hold; shared with their samples. */
+struct lent_surfaces
+{
+    LONG ref;
+    LONG count;
+};
+
 struct transform
 {
     CRITICAL_SECTION cs;
@@ -44,6 +53,7 @@ struct transform
     AVBufferRef *hw_device;
     ID3D11Device *d3d11_device;
     ID3D11DeviceContext *d3d11_context;
+    struct lent_surfaces *lent;
     BOOL draining;
     BOOL drain_sent;
 
@@ -129,6 +139,15 @@ static void clear_queue(struct transform *transform)
     transform->queue_head = 0;
 }
 
+static void release_lent_surfaces(struct lent_surfaces *lent)
+{
+    LONG ref = InterlockedDecrement(&lent->ref);
+
+    assert(ref >= 0);
+    if (!ref)
+        free(lent);
+}
+
 static void free_transform(struct transform *transform)
 {
     if (transform->queue)
@@ -137,6 +156,8 @@ static void free_transform(struct transform *transform)
     av_frame_free(&transform->frame);
     avcodec_free_context(&transform->context);
     av_buffer_unref(&transform->hw_device);
+    if (transform->lent)
+        release_lent_surfaces(transform->lent);
     if (transform->dxgi_handle)
         IMFDXGIDeviceManager_CloseDeviceHandle(transform->dxgi_manager, transform->dxgi_handle);
     if (transform->dxgi_manager)
@@ -274,6 +295,7 @@ static HRESULT init_hw_device(struct transform *transform, AVCodecContext *conte
     AVD3D11VADeviceContext *device_context;
     ID3D11Device *device = NULL;
     AVBufferRef *hw_device;
+    DWORD queue;
     HRESULT hr;
     int ret;
 
@@ -302,6 +324,7 @@ static HRESULT init_hw_device(struct transform *transform, AVCodecContext *conte
     device_context->lock = lock_d3d11_device;
     device_context->unlock = unlock_d3d11_device;
     device_context->lock_ctx = transform;
+    device_context->BindFlags = transform->attrs.output_bind_flags;
     if ((ret = av_hwdevice_ctx_init(hw_device)) < 0)
     {
         WARN("Failed to initialize the D3D11VA device, error %d.\n", ret);
@@ -313,6 +336,19 @@ static HRESULT init_hw_device(struct transform *transform, AVCodecContext *conte
         av_buffer_unref(&hw_device);
         return E_OUTOFMEMORY;
     }
+
+    if (!(transform->lent = calloc(1, sizeof(*transform->lent))))
+    {
+        av_buffer_unref(&hw_device);
+        return E_OUTOFMEMORY;
+    }
+    transform->lent->ref = 1;
+    /* A client's release of a sample arrives through the work queues; without them nothing can be lent. */
+    if (FAILED(MFAllocateWorkQueue(&queue)))
+        transform->attrs.output_sample_count = 0;
+    else
+        MFUnlockWorkQueue(queue);
+    context->extra_hw_frames = transform->attrs.output_sample_count;
 
     transform->hw_device = hw_device;
     transform->d3d11_device = device_context->device;
@@ -912,6 +948,171 @@ static HRESULT copy_d3d11_frame(struct transform *transform, const AVFrame *fram
     return hr;
 }
 
+/* Keeps a decoder surface out of the pool until the client releases its sample. */
+struct lent_surface
+{
+    IMFAsyncCallback IMFAsyncCallback_iface;
+    LONG ref;
+    struct lent_surfaces *lent;
+    AVBufferRef *surface;
+    AVBufferRef *frames;
+};
+
+static struct lent_surface *impl_from_IMFAsyncCallback(IMFAsyncCallback *iface)
+{
+    return CONTAINING_RECORD(iface, struct lent_surface, IMFAsyncCallback_iface);
+}
+
+static HRESULT WINAPI lent_surface_QueryInterface(IMFAsyncCallback *iface, REFIID iid, void **out)
+{
+    if (!IsEqualGUID(iid, &IID_IUnknown) && !IsEqualGUID(iid, &IID_IMFAsyncCallback))
+    {
+        *out = NULL;
+        return E_NOINTERFACE;
+    }
+    IMFAsyncCallback_AddRef(*out = iface);
+    return S_OK;
+}
+
+static ULONG WINAPI lent_surface_AddRef(IMFAsyncCallback *iface)
+{
+    return InterlockedIncrement(&impl_from_IMFAsyncCallback(iface)->ref);
+}
+
+static ULONG WINAPI lent_surface_Release(IMFAsyncCallback *iface)
+{
+    struct lent_surface *surface = impl_from_IMFAsyncCallback(iface);
+    ULONG ref = InterlockedDecrement(&surface->ref);
+    LONG count;
+
+    if (!ref)
+    {
+        av_buffer_unref(&surface->surface);
+        av_buffer_unref(&surface->frames);
+        count = InterlockedDecrement(&surface->lent->count);
+        assert(count >= 0);
+        release_lent_surfaces(surface->lent);
+        free(surface);
+    }
+    return ref;
+}
+
+static HRESULT WINAPI lent_surface_GetParameters(IMFAsyncCallback *iface, DWORD *flags, DWORD *queue)
+{
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI lent_surface_Invoke(IMFAsyncCallback *iface, IMFAsyncResult *result)
+{
+    return S_OK;
+}
+
+static const IMFAsyncCallbackVtbl lent_surface_vtbl =
+{
+    lent_surface_QueryInterface,
+    lent_surface_AddRef,
+    lent_surface_Release,
+    lent_surface_GetParameters,
+    lent_surface_Invoke,
+};
+
+static HRESULT lend_surface(struct transform *transform, const AVFrame *frame, IMFTrackedSample *tracked)
+{
+    struct lent_surface *surface;
+    HRESULT hr;
+
+    if (!(surface = calloc(1, sizeof(*surface))))
+        return E_OUTOFMEMORY;
+    surface->IMFAsyncCallback_iface.lpVtbl = &lent_surface_vtbl;
+    surface->ref = 1;
+    surface->lent = transform->lent;
+    InterlockedIncrement(&surface->lent->ref);
+    InterlockedIncrement(&surface->lent->count);
+    surface->surface = av_buffer_ref(frame->buf[0]);
+    surface->frames = av_buffer_ref(frame->hw_frames_ctx);
+    if (!surface->surface || !surface->frames)
+        hr = E_OUTOFMEMORY;
+    else
+        hr = IMFTrackedSample_SetAllocator(tracked, &surface->IMFAsyncCallback_iface, NULL);
+    IMFAsyncCallback_Release(&surface->IMFAsyncCallback_iface);
+    return hr;
+}
+
+static HRESULT wrap_d3d11_frame(struct transform *transform, const AVFrame *frame, IMFSample **out)
+{
+    ID3D11Texture2D *texture = (ID3D11Texture2D *)frame->data[0];
+    IMFTrackedSample *tracked = NULL;
+    IMFMediaBuffer *buffer = NULL;
+    IMFSample *sample = NULL;
+    D3D11_TEXTURE2D_DESC desc;
+    DWORD length;
+    HRESULT hr;
+
+    ID3D11Texture2D_GetDesc(texture, &desc);
+    /* TODO: hand out surfaces that the codec's alignment makes larger than the output type; they are copied */
+    if (transform->lent->count >= transform->attrs.output_sample_count || desc.Format != DXGI_FORMAT_NV12
+            || desc.Width != transform->output_info.dwWidth || desc.Height != transform->output_info.dwHeight)
+        return MF_E_SAMPLEALLOCATOR_EMPTY;
+
+    if (SUCCEEDED(hr = MFCreateTrackedSample(&tracked))
+            && SUCCEEDED(hr = IMFTrackedSample_QueryInterface(tracked, &IID_IMFSample, (void **)&sample))
+            && SUCCEEDED(hr = MFCreateDXGISurfaceBuffer(&IID_ID3D11Texture2D, (IUnknown *)texture,
+                    (UINT)(intptr_t)frame->data[1], FALSE, &buffer))
+            && SUCCEEDED(hr = IMFMediaBuffer_GetMaxLength(buffer, &length))
+            && SUCCEEDED(hr = IMFMediaBuffer_SetCurrentLength(buffer, length))
+            && SUCCEEDED(hr = IMFSample_AddBuffer(sample, buffer))
+            && SUCCEEDED(hr = lend_surface(transform, frame, tracked)))
+        IMFSample_AddRef(*out = sample);
+
+    if (buffer)
+        IMFMediaBuffer_Release(buffer);
+    if (sample)
+        IMFSample_Release(sample);
+    if (tracked)
+        IMFTrackedSample_Release(tracked);
+    return hr;
+}
+
+static void set_frame_attributes(struct transform *transform, const AVFrame *frame, IMFSample *sample,
+        bool *preserve_timestamps)
+{
+    *preserve_timestamps = FALSE;
+    if (frame->best_effort_timestamp != AV_NOPTS_VALUE)
+    {
+        IMFSample_SetSampleTime(sample, frame->best_effort_timestamp);
+        *preserve_timestamps = !!transform->attrs.preserve_timestamps;
+    }
+    if (frame->duration > 0)
+        IMFSample_SetSampleDuration(sample, frame->duration);
+    IMFSample_SetUINT32(sample, &MFSampleExtension_CleanPoint, 1);
+}
+
+/* Hands out the decoder surface itself. MF_E_SAMPLEALLOCATOR_EMPTY leaves the frame for wg_transform_read_d3d11. */
+HRESULT wg_transform_get_d3d11_sample(wg_transform_t handle, IMFSample **sample, bool *preserve_timestamps)
+{
+    struct transform *transform = get_transform(handle);
+    const AVFrame *frame = transform->frame;
+    HRESULT hr = S_FALSE;
+
+    *sample = NULL;
+    EnterCriticalSection(&transform->cs);
+    if (transform->hw_device && SUCCEEDED(hr = receive_frame(transform)))
+    {
+        if (frame->format != AV_PIX_FMT_D3D11)
+            hr = S_FALSE;
+        else if (update_stream_geometry(transform, frame) && transform->attrs.allow_format_change)
+            hr = MF_E_TRANSFORM_STREAM_CHANGE;
+        else if ((hr = wrap_d3d11_frame(transform, frame, sample)) != MF_E_SAMPLEALLOCATOR_EMPTY)
+        {
+            if (SUCCEEDED(hr))
+                set_frame_attributes(transform, frame, *sample, preserve_timestamps);
+            release_frame(transform);
+        }
+    }
+    LeaveCriticalSection(&transform->cs);
+    return hr;
+}
+
 HRESULT wg_transform_read_d3d11(wg_transform_t handle, IMFSample *sample, bool *preserve_timestamps)
 {
     struct transform *transform = get_transform(handle);
@@ -931,17 +1132,7 @@ HRESULT wg_transform_read_d3d11(wg_transform_t handle, IMFSample *sample, bool *
         else
         {
             if (SUCCEEDED(hr = copy_d3d11_frame(transform, frame, sample)))
-            {
-                *preserve_timestamps = FALSE;
-                if (frame->best_effort_timestamp != AV_NOPTS_VALUE)
-                {
-                    IMFSample_SetSampleTime(sample, frame->best_effort_timestamp);
-                    *preserve_timestamps = !!transform->attrs.preserve_timestamps;
-                }
-                if (frame->duration > 0)
-                    IMFSample_SetSampleDuration(sample, frame->duration);
-                IMFSample_SetUINT32(sample, &MFSampleExtension_CleanPoint, 1);
-            }
+                set_frame_attributes(transform, frame, sample, preserve_timestamps);
             release_frame(transform);
         }
     }

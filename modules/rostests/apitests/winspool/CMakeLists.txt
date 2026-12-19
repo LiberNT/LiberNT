@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    ChangeNotification.c
     ClosePrinter.c
     EnumPrinters.c
     EnumPrintProcessorDatatypes.c
@@ -9,7 +10,9 @@ list(APPEND SOURCE
     GetPrintProcessorDirectory.c
     IsValidDevmode.c
     OpenPrinter.c
+    OpenPrinter2.c
     PrintJobOutput.c
+    PrinterHandle.c
     prtcontract.c
     prtfixture.c
     rawpdf.c

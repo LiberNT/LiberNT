@@ -47,6 +47,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(CStartMenu);
 #define IDM_NETWORKCONNECTIONS      557
 #define IDM_DISCONNECT              5000
 #define IDM_SECURITY                5001
+#define IDM_SETTINGSAPP             5002
 
 /*
  * TODO:
@@ -103,6 +104,22 @@ private:
     HRESULT OnGetInfo(LPSMDATA psmd, SMINFO *psminfo)
     {
         int iconIndex = 0;
+
+        if (psmd->uId == IDM_SETTINGSAPP)
+        {
+            WCHAR szApp[MAX_PATH];
+
+            if (!GetWindowsDirectoryW(szApp, _countof(szApp)) ||
+                !PathAppendW(szApp, L"ImmersiveControlPanel\\SystemSettings.exe"))
+                return S_FALSE;
+            if ((psminfo->dwMask & SMIM_TYPE) != 0)
+                psminfo->dwType = SMIT_STRING;
+            if ((psminfo->dwMask & SMIM_ICON) != 0)
+                psminfo->iIcon = Shell_GetCachedImageIndex(szApp, 0, FALSE);
+            if ((psminfo->dwMask & SMIM_FLAGS) != 0)
+                psminfo->dwFlags |= SMIF_ICON;
+            return S_OK;
+        }
 
         switch (psmd->uId)
         {

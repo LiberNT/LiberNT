@@ -1125,36 +1125,99 @@ AcpiOsRemoveInterruptHandler (
     return AE_OK;
 }
 
+#define ACPI_OS_REGISTER_PAGES 16
+
+static PHYSICAL_ADDRESS AcpiOsRegisterPhysical[ACPI_OS_REGISTER_PAGES];
+static PVOID volatile AcpiOsRegisterVirtual[ACPI_OS_REGISTER_PAGES];
+static volatile LONG AcpiOsRegisterCount;
+
+static
+PUCHAR
+AcpiOsMapRegister(
+    ACPI_PHYSICAL_ADDRESS   Address,
+    UINT32                  Width,
+    PBOOLEAN                Temporary)
+{
+    ULONGLONG Page = Address & ~((ULONGLONG)PAGE_SIZE - 1);
+    PHYSICAL_ADDRESS PhysicalAddress;
+    PUCHAR Virtual;
+    LONG Index;
+
+    *Temporary = FALSE;
+    if ((Address - Page) + Width / 8 > PAGE_SIZE)
+        return NULL;
+
+    for (Index = 0; Index < ACPI_OS_REGISTER_PAGES; Index++)
+    {
+        Virtual = ReadPointerAcquire(&AcpiOsRegisterVirtual[Index]);
+        if (Virtual && (ULONGLONG)AcpiOsRegisterPhysical[Index].QuadPart == Page)
+            return Virtual + (Address - Page);
+    }
+
+    if (KeGetCurrentIrql() > DISPATCH_LEVEL)
+        return NULL;
+
+    PhysicalAddress.QuadPart = Page;
+    Virtual = MmMapIoSpace(PhysicalAddress, PAGE_SIZE, MmNonCached);
+    if (!Virtual)
+        return NULL;
+
+    do
+    {
+        Index = ReadAcquire(&AcpiOsRegisterCount);
+        if (Index >= ACPI_OS_REGISTER_PAGES)
+        {
+            *Temporary = TRUE;
+            return Virtual + (Address - Page);
+        }
+    } while (InterlockedCompareExchange(&AcpiOsRegisterCount, Index + 1, Index) != Index);
+
+    AcpiOsRegisterPhysical[Index] = PhysicalAddress;
+    WritePointerRelease(&AcpiOsRegisterVirtual[Index], Virtual);
+    return Virtual + (Address - Page);
+}
+
 ACPI_STATUS
 AcpiOsReadMemory (
     ACPI_PHYSICAL_ADDRESS   Address,
     UINT64                  *Value,
     UINT32                  Width)
 {
+    PUCHAR Register;
+    BOOLEAN Temporary;
+
     DPRINT("AcpiOsReadMemory %p\n", Address);
+    if (Width != 8 && Width != 16 && Width != 32 && Width != 64)
+    {
+        DPRINT1("AcpiOsReadMemory got bad width: %d\n",Width);
+        return (AE_BAD_PARAMETER);
+    }
+
+    Register = AcpiOsMapRegister(Address, Width, &Temporary);
+    if (!Register)
+        return (AE_BAD_ADDRESS);
+
     switch (Width)
     {
     case 8:
-        *Value = (*(PUCHAR)(ULONG_PTR)Address);
+        *Value = *(volatile UCHAR *)Register;
         break;
 
     case 16:
-        *Value = (*(PUSHORT)(ULONG_PTR)Address);
+        *Value = *(volatile USHORT *)Register;
         break;
 
     case 32:
-        *Value = (*(PULONG)(ULONG_PTR)Address);
-        break;
-
-    case 64:
-        *Value = (*(PULONGLONG)(ULONG_PTR)Address);
+        *Value = *(volatile ULONG *)Register;
         break;
 
     default:
-        DPRINT1("AcpiOsReadMemory got bad width: %d\n",Width);
-        return (AE_BAD_PARAMETER);
+        *Value = *(volatile ULONGLONG *)Register;
         break;
     }
+
+    if (Temporary)
+        MmUnmapIoSpace(PAGE_ALIGN(Register), PAGE_SIZE);
     return (AE_OK);
 }
 
@@ -1164,31 +1227,41 @@ AcpiOsWriteMemory (
     UINT64                  Value,
     UINT32                  Width)
 {
+    PUCHAR Register;
+    BOOLEAN Temporary;
+
     DPRINT("AcpiOsWriteMemory %p\n", Address);
+    if (Width != 8 && Width != 16 && Width != 32 && Width != 64)
+    {
+        DPRINT1("AcpiOsWriteMemory got bad width: %d\n",Width);
+        return (AE_BAD_PARAMETER);
+    }
+
+    Register = AcpiOsMapRegister(Address, Width, &Temporary);
+    if (!Register)
+        return (AE_BAD_ADDRESS);
+
     switch (Width)
     {
     case 8:
-        *(PUCHAR)(ULONG_PTR)Address = Value;
+        *(volatile UCHAR *)Register = (UCHAR)Value;
         break;
 
     case 16:
-        *(PUSHORT)(ULONG_PTR)Address = Value;
+        *(volatile USHORT *)Register = (USHORT)Value;
         break;
 
     case 32:
-        *(PULONG)(ULONG_PTR)Address = Value;
-        break;
-
-    case 64:
-        *(PULONGLONG)(ULONG_PTR)Address = Value;
+        *(volatile ULONG *)Register = (ULONG)Value;
         break;
 
     default:
-        DPRINT1("AcpiOsWriteMemory got bad width: %d\n",Width);
-        return (AE_BAD_PARAMETER);
+        *(volatile ULONGLONG *)Register = Value;
         break;
     }
 
+    if (Temporary)
+        MmUnmapIoSpace(PAGE_ALIGN(Register), PAGE_SIZE);
     return (AE_OK);
 }
 

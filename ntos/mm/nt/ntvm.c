@@ -375,8 +375,8 @@ MiAllocateVirtualMemoryNt(
     if (HighestEndingAddress != 0 && HighestEndingAddress < Highest)
         Highest = HighestEndingAddress;
 
-    if (AllocationType & ~(MEM_COMMIT | MEM_RESERVE | MEM_RESET | MEM_PHYSICAL | MEM_TOP_DOWN | MEM_WRITE_WATCH |
-                           MEM_LARGE_PAGES | MEM_ROTATE |
+    if (AllocationType & ~(MEM_COMMIT | MEM_RESERVE | MEM_RESET | MEM_RESET_UNDO | MEM_PHYSICAL | MEM_TOP_DOWN |
+                           MEM_WRITE_WATCH | MEM_LARGE_PAGES | MEM_ROTATE |
                            (Extended ? (MEM_RESERVE_PLACEHOLDER | MEM_REPLACE_PLACEHOLDER) : 0)))
     {
         return STATUS_INVALID_PARAMETER;
@@ -405,11 +405,14 @@ MiAllocateVirtualMemoryNt(
         return STATUS_INVALID_PARAMETER;
     }
 
-    if (!(AllocationType & (MEM_COMMIT | MEM_RESERVE | MEM_RESET)))
+    if (!(AllocationType & (MEM_COMMIT | MEM_RESERVE | MEM_RESET | MEM_RESET_UNDO)))
         return STATUS_INVALID_PARAMETER;
 
-    if ((AllocationType & MEM_RESET) && AllocationType != MEM_RESET)
+    if ((AllocationType & (MEM_RESET | MEM_RESET_UNDO)) &&
+        AllocationType != MEM_RESET && AllocationType != MEM_RESET_UNDO)
+    {
         return STATUS_INVALID_PARAMETER;
+    }
 
     if (AllocationType & MEM_PHYSICAL)
     {
@@ -434,6 +437,8 @@ MiAllocateVirtualMemoryNt(
                    PAGE_GRAPHICS_EXECUTE_READ | PAGE_GRAPHICS_EXECUTE_READWRITE | PAGE_GRAPHICS_COHERENT |
                    PAGE_GRAPHICS_NOCACHE))
     {
+        if (Protect & 0xFF)
+            return STATUS_INVALID_PAGE_PROTECTION;
         return STATUS_NOT_SUPPORTED;
     }
 
@@ -494,28 +499,20 @@ MiAllocateVirtualMemoryNt(
     }
     /* TODO: NumaNode does not steer the frame choice; any node is used */
 
-    if (AllocationType & MEM_RESET)
+    if (AllocationType & (MEM_RESET | MEM_RESET_UNDO))
     {
-        MI_MEMORY_INFORMATION Info;
-        ULONG64 Va = (ULONG64)(ULONG_PTR)PAGE_ALIGN(BaseAddress);
-        ULONG64 End = ((ULONG64)(ULONG_PTR)BaseAddress + RegionSize + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
-        ULONG64 AllocationBase = 0;
+        ULONG64 Start = ((ULONG64)(ULONG_PTR)BaseAddress + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
+        ULONG64 End = ((ULONG64)(ULONG_PTR)BaseAddress + RegionSize) & ~((ULONG64)PAGE_SIZE - 1);
 
-        Status = STATUS_SUCCESS;
-        while (Va < End)
+        Status = STATUS_CONFLICTING_ADDRESSES;
+        if (Start < End)
         {
-            Status = MiQueryVirtualMemory(MiSpaceOfProcess(Target.Process), Va, &Info);
-            if (!NT_SUCCESS(Status) || Info.State == MI_MEM_FREE ||
-                (AllocationBase != 0 && Info.AllocationBase != AllocationBase) ||
-                Info.RegionSize == 0)
-            {
-                Status = STATUS_NOT_MAPPED_VIEW;
-                break;
-            }
-            AllocationBase = Info.AllocationBase;
-            Va = Info.BaseAddress + Info.RegionSize;
+            Status = MiResetVirtualMemory(MiSpaceOfProcess(Target.Process), Start, End,
+                                          (BOOLEAN)(AllocationType == MEM_RESET_UNDO));
         }
         MiReleaseTargetProcess(&Target);
+        if (NT_SUCCESS(Status))
+            Status = MiReturnRegion(UBaseAddress, URegionSize, Start, End - Start);
         return Status;
     }
 

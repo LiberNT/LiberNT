@@ -29,15 +29,16 @@ typedef enum _PKGQ_STATE
 /* The item installs only once every download of the queue has ended, as a network driver must. */
 #define PKGQ_ITEM_INSTALL_LAST 0x00000001
 
-/* Scheduler state. Downloads run one at a time in list order; installs run one at a time, each
- * downloaded item as soon as the previous install ends, items marked PKGQ_ITEM_INSTALL_LAST last. */
+#define PKGQ_DOWNLOAD_SLOTS 2
+
+/* Scheduler state. Downloads start in list order, PKGQ_DOWNLOAD_SLOTS at a time; installs run one at a time,
+ * downloaded items in the order their downloads ended, items marked PKGQ_ITEM_INSTALL_LAST last. */
 typedef struct _PKGQ_CORE
 {
     ULONG Count;
     ULONG NextDownload;
-    ULONG DownloadIndex;
+    ULONG Downloading;
     ULONG ReadyCount;
-    BOOLEAN Downloading;
     BOOLEAN Installing;
     BOOLEAN Cancelled;
     const ULONG *Flags;
@@ -92,7 +93,8 @@ typedef struct _PKGQ_QUEUE PKGQ_QUEUE, *PPKGQ_QUEUE;
 typedef struct _PKGQ_CALLBACKS
 {
     PVOID Context;
-    /* Both return 0 on success. Download runs on the download thread, Install on the thread that runs the queue. */
+    /* Both return 0 on success. Download runs on one of the download threads, possibly beside another Download,
+     * Install on the thread that runs the queue. */
     DWORD (CALLBACK *Download)(_In_ PVOID Context, _In_ PPKGQ_QUEUE Queue, _In_ ULONG Index);
     DWORD (CALLBACK *Install)(_In_ PVOID Context, _In_ PPKGQ_QUEUE Queue, _In_ ULONG Index);
     /* Called from either thread on every state or progress change; Percent is (ULONG)-1 when unknown. */
@@ -106,7 +108,7 @@ PkgqCreate(
     _In_reads_opt_(Count) const ULONG *Flags,
     _In_ const PKGQ_CALLBACKS *Callbacks);
 
-/* Runs the queue to its end on the calling thread, with one download thread beside it. */
+/* Runs the queue to its end on the calling thread, with PKGQ_DOWNLOAD_SLOTS download threads beside it. */
 DWORD
 PkgqRun(
     _Inout_ PPKGQ_QUEUE Queue);
@@ -166,12 +168,29 @@ VOID
 PkgqCacheDiscard(
     _In_ PCWSTR Path);
 
+/* Removes a folder a cached package was extracted to, inside its cache entry. */
+VOID
+PkgqCacheDiscardFolder(
+    _In_ PCWSTR Folder);
+
 VOID
 PkgqCacheCleanup(
     _In_ ULONG Days);
 
-/* A list of the queue's packages: a summary line with the overall progress, then one line per package
- * with its status icon, name and status and, while it works, its own progress bar. */
+BOOLEAN
+PkgqDirectoryTrusted(
+    _In_ PCWSTR Path);
+
+DWORD
+PkgqCreateTrustedDirectory(
+    _In_ PCWSTR Path);
+
+DWORD
+PkgqAdoptTrustedDirectory(
+    _In_ PCWSTR Path);
+
+/* A list of the queue's packages: a summary line, then one row per package with its status icon, name and
+ * status, the row's background filled as far as its download went, and filled whole while it installs. */
 #define WC_PKGQLISTW L"LiberNT.PackageList"
 
 typedef struct _PKGQ_VIEW_TEXT
@@ -195,6 +214,12 @@ PkgqViewCreate(
 int
 PkgqViewAddItem(
     _In_ HWND View,
+    _In_ PCWSTR Title);
+
+VOID
+PkgqViewSetTitle(
+    _In_ HWND View,
+    _In_ int Item,
     _In_ PCWSTR Title);
 
 VOID

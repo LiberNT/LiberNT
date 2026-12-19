@@ -729,10 +729,10 @@ BEGIN
     IDS_SHV_COLUMN_COMMENTS "Komentar"
     IDS_SHV_COLUMN_LOCATION "Lokasi"
     IDS_SHV_COLUMN_MODEL "Model"
-    IDS_COMPUTER_DEVICES_AND_DRIVES "Perangkat dan drive (%u)"
-    IDS_COMPUTER_SYSTEM_LOCATIONS "Lokasi sistem (%u)"
+    IDS_COMPUTER_DEVICES_AND_DRIVES "Perangkat dan drive"
+    IDS_COMPUTER_SYSTEM_LOCATIONS "Lokasi sistem"
     IDS_COMPUTER_FREE_SPACE "%s kosong dari %s"
-    IDS_COMPUTER_FOLDERS "Folder (%u)"
+    IDS_COMPUTER_FOLDERS "Folder"
 
     /* special folders */
     IDS_DESKTOP "Desktop"
@@ -938,6 +938,7 @@ BEGIN
 
     IDS_OPEN_VERB "&Buka"
     IDS_OPEN_NEW_WINDOW_VERB "Open in n&ew window"
+    IDS_FOLDER_EMPTY "Folder ini kosong."
     IDS_EXPLORE_VERB "&Jelajahi"
     IDS_RUNAS_VERB "Jalankan sebagai..."
     IDS_EDIT_VERB "Edit"
@@ -1051,4 +1052,17 @@ BEGIN
     IDS_FILE_EXPLORER "Penjelajah File"
     IDS_SEARCHBAND_COMMAND "Cari"
     IDS_FOLDERSHORTCUT_TYPE "Pintasan folder"
+END
+
+STRINGTABLE
+BEGIN
+    IDS_DESKMENU_LARGEICONS "La&rge icons"
+    IDS_DESKMENU_MEDIUMICONS "&Medium icons"
+    IDS_DESKMENU_SMALLICONS "Small ico&ns"
+    IDS_DESKMENU_AUTOARRANGE "&Auto arrange icons"
+    IDS_DESKMENU_ALIGNTOGRID "Al&ign icons to grid"
+    IDS_DESKMENU_SHOWICONS "Show &desktop icons"
+    IDS_DESKMENU_SORTBY "S&ort by"
+    IDS_DESKMENU_DISPLAY "&Display settings"
+    IDS_DESKMENU_PERSONALIZE "Pe&rsonalize"
 END

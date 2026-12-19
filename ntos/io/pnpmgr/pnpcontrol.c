@@ -495,12 +495,13 @@ PiControlGetRelatedDevice(
 {
     PDEVICE_OBJECT DeviceObject, RelatedObject = NULL;
     PDEVICE_NODE DeviceNode, Related;
+    ULONG Relation = Data->Relation;
     NTSTATUS Status;
     KIRQL OldIrql;
 
-    if ((Data->Relation != PNP_GET_PARENT_DEVICE) &&
-        (Data->Relation != PNP_GET_CHILD_DEVICE) &&
-        (Data->Relation != PNP_GET_SIBLING_DEVICE))
+    if ((Relation != PNP_GET_PARENT_DEVICE) &&
+        (Relation != PNP_GET_CHILD_DEVICE) &&
+        (Relation != PNP_GET_SIBLING_DEVICE))
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -512,11 +513,11 @@ PiControlGetRelatedDevice(
 
     /* The node found is held by its device object once the tree lock is gone */
     KeAcquireSpinLock(&IopDeviceTreeLock, &OldIrql);
-    Related = (Data->Relation == PNP_GET_PARENT_DEVICE) ? DeviceNode->Parent :
-              (Data->Relation == PNP_GET_CHILD_DEVICE) ? DeviceNode->Child :
+    Related = (Relation == PNP_GET_PARENT_DEVICE) ? DeviceNode->Parent :
+              (Relation == PNP_GET_CHILD_DEVICE) ? DeviceNode->Child :
               DeviceNode->Sibling;
     /* A node that gave its instance name to a device plugged in again is no device user mode can name */
-    while ((Data->Relation != PNP_GET_PARENT_DEVICE) && (Related != NULL) && (Related->InstancePath.Length == 0))
+    while ((Relation != PNP_GET_PARENT_DEVICE) && (Related != NULL) && (Related->InstancePath.Length == 0))
     {
         Related = Related->Sibling;
     }

@@ -22,6 +22,35 @@
 DEFINE_GUID(TEST_SUBLAYER, 0x7c5a6f31, 0x2b4d, 0x4e8a, 0x91, 0x33, 0x5d, 0x0e, 0x61, 0xa2, 0xc4, 0x11);
 DEFINE_GUID(TEST_FLOW_CALLOUT, 0x7c5a6f31, 0x2b4d, 0x4e8a, 0x91, 0x33, 0x5d, 0x0e, 0x61, 0xa2, 0xc4, 0x12);
 DEFINE_GUID(TEST_STREAM_CALLOUT, 0x7c5a6f31, 0x2b4d, 0x4e8a, 0x91, 0x33, 0x5d, 0x0e, 0x61, 0xa2, 0xc4, 0x13);
+DEFINE_GUID(TEST_PROXY_SUBLAYER, 0x7c5a6f31, 0x2b4d, 0x4e8a, 0x91, 0x33, 0x5d, 0x0e, 0x61, 0xa2, 0xc4, 0x14);
+DEFINE_GUID(TEST_PROXY_CALLOUT, 0x7c5a6f31, 0x2b4d, 0x4e8a, 0x91, 0x33, 0x5d, 0x0e, 0x61, 0xa2, 0xc4, 0x15);
+
+#define MAX_PROXIED 16
+#define PROXY_TAG 'xPfW'
+
+typedef struct _PROXY_PACKET
+{
+    PMDL Mdl;
+    PNET_BUFFER_LIST NetBufferList;
+    UCHAR Data[16];
+} PROXY_PACKET, *PPROXY_PACKET;
+
+typedef struct _PROXY_EVENT
+{
+    UINT32 StreamFlags;
+    SIZE_T DataLength;
+    NTSTATUS InjectStatus;
+} PROXY_EVENT, *PPROXY_EVENT;
+
+typedef struct _PROXY_HELD
+{
+    UINT64 FlowHandle;
+    SIZE_T Length;
+    UCHAR Data[16];
+} PROXY_HELD, *PPROXY_HELD;
+
+#define PROXY_MODE_INJECT 1
+#define PROXY_MODE_DEFER_SEND 2
 
 typedef struct _WFP_EVENT
 {
@@ -51,6 +80,9 @@ typedef struct _WFP_EVENT
     SIZE_T DataLength;
     SIZE_T Copied;
     UCHAR Data[8];
+    NTSTATUS CloneStatus;
+    SIZE_T CloneLength;
+    UCHAR CloneData[sizeof("REPLY001-and-more") - 1];
     BOOLEAN HasChain;
     BOOLEAN HasOffset;
     SIZE_T StreamOffset;
@@ -67,11 +99,27 @@ static KMT_MESSAGE_HANDLER TestMessageHandler;
 static HANDLE EngineHandle;
 static UINT32 FlowCalloutId, StreamCalloutId;
 static WFP_EVENT Events[MAX_EVENTS];
+static PNET_BUFFER_LIST HeldClone;
+static UINT64 RetainFilterId;
 static volatile LONG EventCount;
+static volatile LONG SliceCount;
 static volatile LONG FlowDeleteCount;
 static volatile LONG FlowCount;
 static UINT16 ClientPort;
 static UINT64 FlowHandles[2];
+static PDRIVER_OBJECT TestDriverObject;
+static UINT32 ProxyCalloutId;
+static HANDLE InjectionHandle;
+static NDIS_HANDLE GenericObject;
+static NDIS_HANDLE NblPool;
+static volatile LONG ProxyMode;
+static PROXY_EVENT ProxyEvents[MAX_PROXIED];
+static volatile LONG ProxyCount;
+static volatile LONG ProxyPending;
+static volatile LONG CompleteCount;
+static NTSTATUS CompleteStatus[MAX_PROXIED];
+static KEVENT ProxyIdle;
+static PROXY_HELD ProxyHeld[2];
 
 static
 BOOLEAN
@@ -174,6 +222,14 @@ FlowClassify(
             {
                 InterlockedIncrement(&FlowCount);
             }
+            if (ProxyMode &&
+                NT_SUCCESS(FwpsFlowAssociateContext0(Metadata->flowHandle,
+                                                     FWPS_LAYER_STREAM_V4,
+                                                     ProxyCalloutId,
+                                                     0x3000 + Event->RemotePort)))
+            {
+                InterlockedIncrement(&FlowCount);
+            }
         }
     }
 
@@ -182,6 +238,84 @@ FlowClassify(
     {
         ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
     }
+}
+
+static
+NTSTATUS
+ReadStreamClone(PNET_BUFFER_LIST Chain, PWFP_EVENT Event)
+{
+    NET_BUFFER_LIST *List;
+    NET_BUFFER *Buffer;
+    UCHAR Storage[sizeof(Event->CloneData)];
+    UCHAR *Bytes;
+    ULONG Length;
+
+    Event->CloneLength = 0;
+    for (List = Chain; List != NULL; List = NET_BUFFER_LIST_NEXT_NBL(List))
+    {
+        for (Buffer = NET_BUFFER_LIST_FIRST_NB(List); Buffer != NULL; Buffer = NET_BUFFER_NEXT_NB(Buffer))
+        {
+            Length = NET_BUFFER_DATA_LENGTH(Buffer);
+            if (Length == 0)
+                continue;
+            if (Length > sizeof(Event->CloneData) - Event->CloneLength)
+                return STATUS_BUFFER_OVERFLOW;
+            Bytes = NdisGetDataBuffer(Buffer, Length, Storage, 1, 0);
+            if (Bytes == NULL)
+                return STATUS_INSUFFICIENT_RESOURCES;
+            RtlCopyMemory(Event->CloneData + Event->CloneLength, Bytes, Length);
+            Event->CloneLength += Length;
+        }
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+CaptureStreamClone(FWPS_STREAM_DATA0 *Data, PWFP_EVENT Event)
+{
+    NET_BUFFER_LIST *Chain = NULL;
+
+    Event->CloneStatus = FwpsCloneStreamData0(Data, NULL, NULL, 0, &Chain);
+    if (!NT_SUCCESS(Event->CloneStatus))
+        return;
+    Event->CloneStatus = ReadStreamClone(Chain, Event);
+    if (Chain != NULL)
+        FwpsDiscardClonedStreamData0(Chain, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
+}
+
+static
+VOID
+CheckStreamSlice(
+    _In_ const FWPS_STREAM_DATA0 *Data,
+    _In_ const WFP_EVENT *Original)
+{
+    FWPS_STREAM_DATA0 Slice = *Data;
+    WFP_EVENT Clone = {0};
+    UCHAR CopiedData[3];
+    SIZE_T Copied = 0;
+    ULONG Available;
+
+    if (Original->Copied < sizeof(CopiedData) + 1 || Slice.dataOffset.mdl == NULL)
+        return;
+    Available = MmGetMdlByteCount(Slice.dataOffset.mdl);
+    if (Slice.dataOffset.mdlOffset >= Available ||
+        Available - Slice.dataOffset.mdlOffset < sizeof(CopiedData) + 1)
+        return;
+
+    InterlockedIncrement(&SliceCount);
+    Slice.dataOffset.mdlOffset++;
+    Slice.dataLength = sizeof(CopiedData);
+    FwpsCopyStreamDataToBuffer0(&Slice, CopiedData, sizeof(CopiedData), &Copied);
+    ok(Copied == sizeof(CopiedData) && RtlEqualMemory(CopiedData, Original->Data + 1, Copied),
+       "stream slice copy returned %Iu bytes\n", Copied);
+
+    /* Moving the MDL cursor changes CopyStreamData. Windows still clones the
+       original NET_BUFFER prefix, trimmed to the requested stream length. */
+    CaptureStreamClone(&Slice, &Clone);
+    ok(Clone.CloneStatus == STATUS_SUCCESS && Clone.CloneLength == sizeof(CopiedData) &&
+       RtlEqualMemory(Clone.CloneData, Original->Data, sizeof(CopiedData)),
+       "stream slice clone returned %08lx with %Iu bytes\n", Clone.CloneStatus, Clone.CloneLength);
 }
 
 static
@@ -196,12 +330,42 @@ StreamClassify(
     _In_ UINT64 FlowContext,
     _Inout_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
 {
-    PWFP_EVENT Event = NewEvent(Values, Metadata, Filter, FlowContext, ClassifyOut, LayerData);
+    PWFP_EVENT Event;
     FWPS_STREAM_CALLOUT_IO_PACKET0 *Packet = LayerData;
     FWPS_STREAM_DATA0 *Data;
 
     UNREFERENCED_PARAMETER(ClassifyContext);
 
+    if (Filter->context == 4)
+    {
+        UCHAR Marker[8];
+        SIZE_T Copied = 0;
+        PNET_BUFFER_LIST Clone = NULL;
+
+        ClassifyOut->actionType = FWP_ACTION_CONTINUE;
+        if (Values->incomingValue[FWPS_FIELD_STREAM_V4_IP_LOCAL_PORT].value.uint16 != ClientPort ||
+            Values->incomingValue[FWPS_FIELD_STREAM_V4_IP_REMOTE_ADDRESS].value.uint32 != 0x7f000001 ||
+            !(ClassifyOut->rights & FWPS_RIGHT_ACTION_WRITE) || Packet == NULL ||
+            Packet->streamData == NULL || !(Packet->streamData->flags & FWPS_STREAM_FLAG_SEND) ||
+            Packet->streamData->dataLength != sizeof(Marker))
+            return;
+        FwpsCopyStreamDataToBuffer0(Packet->streamData, Marker, sizeof(Marker), &Copied);
+        if (Copied != sizeof(Marker) || !RtlEqualMemory(Marker, "HOLD0001", sizeof(Marker)))
+            return;
+        if (!NT_SUCCESS(FwpsCloneStreamData0(Packet->streamData, NULL, NULL, 0, &Clone)) || !Clone)
+            return;
+        if (InterlockedCompareExchangePointer((PVOID volatile *)&HeldClone, Clone, NULL) != NULL)
+        {
+            FwpsDiscardClonedStreamData0(Clone, 0, KeGetCurrentIrql() == DISPATCH_LEVEL);
+            return;
+        }
+        Packet->countBytesEnforced = Copied;
+        Packet->streamAction = FWPS_STREAM_ACTION_NONE;
+        ClassifyOut->actionType = FWP_ACTION_BLOCK;
+        ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
+        return;
+    }
+    Event = NewEvent(Values, Metadata, Filter, FlowContext, ClassifyOut, LayerData);
     if (Event != NULL)
     {
         Event->Direction = Values->incomingValue[FWPS_FIELD_STREAM_V4_DIRECTION].value.uint32;
@@ -234,13 +398,243 @@ StreamClassify(
                 Event->StreamOffset = Data->dataOffset.streamDataOffset;
                 if (Data->dataLength != 0)
                 {
+                    CaptureStreamClone(Data, Event);
                     FwpsCopyStreamDataToBuffer0(Data, Event->Data, min(Data->dataLength, sizeof(Event->Data)), &Event->Copied);
+                    CheckStreamSlice(Data, Event);
                 }
             }
         }
     }
 
     ClassifyOut->actionType = FWP_ACTION_CONTINUE;
+}
+
+static
+VOID
+NTAPI
+ProxyComplete(
+    _In_ PVOID Context,
+    _Inout_ PNET_BUFFER_LIST NetBufferList,
+    _In_ BOOLEAN DispatchLevel)
+{
+    PPROXY_PACKET Packet = Context;
+    LONG Index = InterlockedIncrement(&CompleteCount) - 1;
+
+    UNREFERENCED_PARAMETER(DispatchLevel);
+
+    if (Index < MAX_PROXIED)
+    {
+        CompleteStatus[Index] = NetBufferList == Packet->NetBufferList ? NetBufferList->Status : STATUS_UNSUCCESSFUL;
+    }
+    FwpsFreeNetBufferList0(NetBufferList);
+    IoFreeMdl(Packet->Mdl);
+    ExFreePoolWithTag(Packet, PROXY_TAG);
+    if (InterlockedDecrement(&ProxyPending) == 0)
+    {
+        KeSetEvent(&ProxyIdle, IO_NO_INCREMENT, FALSE);
+    }
+}
+
+static
+NTSTATUS
+ProxyInjectBuffer(
+    _In_ UINT64 FlowHandle,
+    _In_ UINT32 Flags,
+    _In_reads_bytes_(Length) const UCHAR *Data,
+    _In_ SIZE_T Length)
+{
+    PPROXY_PACKET Packet = NULL;
+    PNET_BUFFER_LIST NetBufferList = NULL;
+    SIZE_T Index;
+    NTSTATUS Status;
+
+    if (Length != 0)
+    {
+        Packet = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Packet), PROXY_TAG);
+        if (Packet == NULL || Length > sizeof(Packet->Data))
+        {
+            if (Packet != NULL)
+                ExFreePoolWithTag(Packet, PROXY_TAG);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        RtlCopyMemory(Packet->Data, Data, Length);
+        for (Index = 0; Index < Length && (Flags & FWPS_STREAM_FLAG_SEND); Index++)
+        {
+            if (Packet->Data[Index] >= 'a' && Packet->Data[Index] <= 'z')
+                Packet->Data[Index] -= 'a' - 'A';
+        }
+        Packet->Mdl = IoAllocateMdl(Packet->Data, (ULONG)Length, FALSE, FALSE, NULL);
+        if (Packet->Mdl == NULL)
+        {
+            ExFreePoolWithTag(Packet, PROXY_TAG);
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        MmBuildMdlForNonPagedPool(Packet->Mdl);
+        Status = FwpsAllocateNetBufferAndNetBufferList0(NblPool, 0, 0, Packet->Mdl, 0, Length, &NetBufferList);
+        if (!NT_SUCCESS(Status))
+        {
+            IoFreeMdl(Packet->Mdl);
+            ExFreePoolWithTag(Packet, PROXY_TAG);
+            return Status;
+        }
+        Packet->NetBufferList = NetBufferList;
+        if (InterlockedIncrement(&ProxyPending) == 1)
+        {
+            KeClearEvent(&ProxyIdle);
+        }
+    }
+
+    Status = FwpsStreamInjectAsync0(InjectionHandle,
+                                    NULL,
+                                    0,
+                                    FlowHandle,
+                                    ProxyCalloutId,
+                                    FWPS_LAYER_STREAM_V4,
+                                    Flags,
+                                    NetBufferList,
+                                    Length,
+                                    ProxyComplete,
+                                    Packet);
+    if (!NT_SUCCESS(Status) && Packet != NULL)
+    {
+        FwpsFreeNetBufferList0(NetBufferList);
+        IoFreeMdl(Packet->Mdl);
+        ExFreePoolWithTag(Packet, PROXY_TAG);
+        if (InterlockedDecrement(&ProxyPending) == 0)
+        {
+            KeSetEvent(&ProxyIdle, IO_NO_INCREMENT, FALSE);
+        }
+    }
+    return Status;
+}
+
+static
+UINT32
+ProxyInjectFlags(
+    _In_ UINT32 StreamFlags)
+{
+    if (StreamFlags & FWPS_STREAM_FLAG_SEND)
+    {
+        return FWPS_STREAM_FLAG_SEND | (StreamFlags & FWPS_STREAM_FLAG_SEND_DISCONNECT);
+    }
+    return FWPS_STREAM_FLAG_RECEIVE | (StreamFlags & FWPS_STREAM_FLAG_RECEIVE_DISCONNECT);
+}
+
+static
+NTSTATUS
+ProxyInject(
+    _In_ UINT64 FlowHandle,
+    _In_ const FWPS_STREAM_DATA0 *Data)
+{
+    UCHAR Buffer[16];
+    SIZE_T Copied = 0;
+
+    if (Data->dataLength > sizeof(Buffer))
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (Data->dataLength != 0)
+    {
+        FwpsCopyStreamDataToBuffer0(Data, Buffer, Data->dataLength, &Copied);
+    }
+    return ProxyInjectBuffer(FlowHandle, ProxyInjectFlags(Data->flags), Buffer, Copied);
+}
+
+static
+NTSTATUS
+ProxyDeferSend(
+    _In_ UINT64 FlowHandle,
+    _In_ const FWPS_STREAM_DATA0 *Data)
+{
+    PPROXY_HELD Held;
+    NTSTATUS Status;
+    SIZE_T Copied = 0;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(ProxyHeld); Index++)
+    {
+        Held = &ProxyHeld[Index];
+        if (Held->Length != 0 && Held->FlowHandle == FlowHandle)
+        {
+            break;
+        }
+    }
+
+    if (!(Data->flags & FWPS_STREAM_FLAG_SEND_DISCONNECT))
+    {
+        for (Index = 0; Index < RTL_NUMBER_OF(ProxyHeld) && ProxyHeld[Index].Length != 0; Index++)
+        {
+            NOTHING;
+        }
+        if (Index == RTL_NUMBER_OF(ProxyHeld) || Data->dataLength > sizeof(ProxyHeld[Index].Data))
+        {
+            return STATUS_INSUFFICIENT_RESOURCES;
+        }
+        FwpsCopyStreamDataToBuffer0(Data, ProxyHeld[Index].Data, Data->dataLength, &Copied);
+        ProxyHeld[Index].FlowHandle = FlowHandle;
+        ProxyHeld[Index].Length = Copied;
+        return Copied == Data->dataLength ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL;
+    }
+
+    if (Index < RTL_NUMBER_OF(ProxyHeld))
+    {
+        Status = ProxyInjectBuffer(FlowHandle, FWPS_STREAM_FLAG_SEND, Held->Data, Held->Length);
+        Held->Length = 0;
+        if (!NT_SUCCESS(Status))
+        {
+            return Status;
+        }
+    }
+    return ProxyInject(FlowHandle, Data);
+}
+
+static
+VOID
+NTAPI
+ProxyClassify(
+    _In_ const FWPS_INCOMING_VALUES0 *Values,
+    _In_ const FWPS_INCOMING_METADATA_VALUES0 *Metadata,
+    _Inout_opt_ PVOID LayerData,
+    _In_opt_ const void *ClassifyContext,
+    _In_ const FWPS_FILTER3 *Filter,
+    _In_ UINT64 FlowContext,
+    _Inout_ FWPS_CLASSIFY_OUT0 *ClassifyOut)
+{
+    FWPS_STREAM_CALLOUT_IO_PACKET0 *Packet = LayerData;
+    LONG Index;
+
+    UNREFERENCED_PARAMETER(Values);
+    UNREFERENCED_PARAMETER(ClassifyContext);
+    UNREFERENCED_PARAMETER(Filter);
+    UNREFERENCED_PARAMETER(FlowContext);
+
+    if (!(ClassifyOut->rights & FWPS_RIGHT_ACTION_WRITE))
+    {
+        return;
+    }
+    if (Packet == NULL || Packet->streamData == NULL)
+    {
+        ClassifyOut->actionType = FWP_ACTION_PERMIT;
+        return;
+    }
+
+    Index = InterlockedIncrement(&ProxyCount) - 1;
+    if (Index < MAX_PROXIED)
+    {
+        ProxyEvents[Index].StreamFlags = Packet->streamData->flags;
+        ProxyEvents[Index].DataLength = Packet->streamData->dataLength;
+        if (ProxyMode == PROXY_MODE_DEFER_SEND && (Packet->streamData->flags & FWPS_STREAM_FLAG_SEND))
+        {
+            ProxyEvents[Index].InjectStatus = ProxyDeferSend(Metadata->flowHandle, Packet->streamData);
+        }
+        else
+        {
+            ProxyEvents[Index].InjectStatus = ProxyInject(Metadata->flowHandle, Packet->streamData);
+        }
+    }
+
+    ClassifyOut->actionType = FWP_ACTION_BLOCK;
+    ClassifyOut->rights &= ~FWPS_RIGHT_ACTION_WRITE;
 }
 
 static
@@ -275,11 +669,13 @@ FlowDelete(
 
 static
 NTSTATUS
-AddFilter(
+AddFilterEx(
     _In_ const GUID *LayerKey,
     _In_ const GUID *CalloutKey,
     _In_opt_ const GUID *PortField,
-    _In_ UINT64 Context)
+    _In_ UINT64 Context,
+    _In_ const GUID *SubLayerKey,
+    _In_ FWP_ACTION_TYPE Action)
 {
     FWPM_FILTER_CONDITION0 Conditions[2];
     FWPM_FILTER0 Filter;
@@ -290,19 +686,22 @@ AddFilter(
     Filter.layerKey = *LayerKey;
     Filter.displayData.name = L"LiberNT WFP stream test filter";
     Filter.displayData.description = L"LiberNT WFP stream test filter";
-    Filter.action.type = FWP_ACTION_CALLOUT_INSPECTION;
+    Filter.action.type = Action;
     Filter.action.calloutKey = *CalloutKey;
-    Filter.subLayerKey = TEST_SUBLAYER;
+    Filter.subLayerKey = *SubLayerKey;
     Filter.weight.type = FWP_EMPTY;
     Filter.rawContext = Context;
 
     if (PortField != NULL)
     {
-        Conditions[Count].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
-        Conditions[Count].matchType = FWP_MATCH_EQUAL;
-        Conditions[Count].conditionValue.type = FWP_UINT8;
-        Conditions[Count].conditionValue.uint8 = IPPROTO_TCP;
-        Count++;
+        if (Context != 4)
+        {
+            Conditions[Count].fieldKey = FWPM_CONDITION_IP_PROTOCOL;
+            Conditions[Count].matchType = FWP_MATCH_EQUAL;
+            Conditions[Count].conditionValue.type = FWP_UINT8;
+            Conditions[Count].conditionValue.uint8 = IPPROTO_TCP;
+            Count++;
+        }
         Conditions[Count].fieldKey = *PortField;
         Conditions[Count].matchType = FWP_MATCH_EQUAL;
         Conditions[Count].conditionValue.type = FWP_UINT16;
@@ -312,7 +711,18 @@ AddFilter(
     Filter.numFilterConditions = Count;
     Filter.filterCondition = Conditions;
 
-    return FwpmFilterAdd0(EngineHandle, &Filter, NULL, NULL);
+    return FwpmFilterAdd0(EngineHandle, &Filter, NULL, Context == 4 ? &RetainFilterId : NULL);
+}
+
+static
+NTSTATUS
+AddFilter(
+    _In_ const GUID *LayerKey,
+    _In_ const GUID *CalloutKey,
+    _In_opt_ const GUID *PortField,
+    _In_ UINT64 Context)
+{
+    return AddFilterEx(LayerKey, CalloutKey, PortField, Context, &TEST_SUBLAYER, FWP_ACTION_CALLOUT_INSPECTION);
 }
 
 static
@@ -444,6 +854,313 @@ TestExportsAreCode(VOID)
 }
 
 static
+ULONG
+EnumFilters(
+    _In_opt_ const FWPM_FILTER_ENUM_TEMPLATE0 *Template,
+    _In_ UINT32 Requested,
+    _Out_ PBOOLEAN FoundStream,
+    _Out_ PBOOLEAN FoundProxy)
+{
+    HANDLE EnumHandle = NULL;
+    FWPM_FILTER0 **Entries;
+    FWPM_FILTER0 *Entry;
+    UINT32 Returned, Index;
+    ULONG Total = 0;
+    NTSTATUS Status;
+
+    *FoundStream = FALSE;
+    *FoundProxy = FALSE;
+    Status = FwpmFilterCreateEnumHandle0(EngineHandle, Template, &EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        return 0;
+    }
+    ok(EnumHandle != NULL, "No enum handle\n");
+
+    do
+    {
+        Entries = NULL;
+        Returned = MAXULONG;
+        Status = FwpmFilterEnum0(EngineHandle, EnumHandle, Requested, &Entries, &Returned);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            break;
+        }
+        ok(Returned <= Requested, "Returned %lu of %lu\n", Returned, Requested);
+        ok(Returned == 0 || Entries != NULL, "No entries for %lu filters\n", Returned);
+        for (Index = 0; Index < Returned && Entries != NULL; Index++)
+        {
+            Entry = Entries[Index];
+            if (!IsEqualGUID(&Entry->layerKey, &FWPM_LAYER_STREAM_V4))
+            {
+                continue;
+            }
+            if (Entry->action.type == FWP_ACTION_CALLOUT_INSPECTION &&
+                IsEqualGUID(&Entry->action.calloutKey, &TEST_STREAM_CALLOUT) &&
+                IsEqualGUID(&Entry->subLayerKey, &TEST_SUBLAYER))
+            {
+                *FoundStream = TRUE;
+            }
+            if (Entry->action.type == FWP_ACTION_CALLOUT_TERMINATING &&
+                IsEqualGUID(&Entry->action.calloutKey, &TEST_PROXY_CALLOUT) &&
+                IsEqualGUID(&Entry->subLayerKey, &TEST_PROXY_SUBLAYER))
+            {
+                *FoundProxy = TRUE;
+            }
+        }
+        Total += Returned;
+        if (Entries != NULL)
+        {
+            FwpmFreeMemory0((PVOID *)&Entries);
+            ok(Entries == NULL, "Entries not cleared\n");
+        }
+    } while (Returned == Requested && Total < 4096);
+
+    Status = FwpmFilterDestroyEnumHandle0(EngineHandle, EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    return Total;
+}
+
+static
+VOID
+TestFilterEnum(VOID)
+{
+    FWPM_FILTER_ENUM_TEMPLATE0 Template;
+    BOOLEAN FoundStream, FoundProxy;
+    GUID CalloutKey = TEST_PROXY_CALLOUT;
+    ULONG Total;
+
+    RtlZeroMemory(&Template, sizeof(Template));
+    Template.layerKey = FWPM_LAYER_STREAM_V4;
+    Template.enumType = FWP_FILTER_ENUM_FULLY_CONTAINED;
+    Template.actionMask = 0xFFFFFFFF;
+    Template.calloutKey = &CalloutKey;
+    Total = EnumFilters(&Template, 1, &FoundStream, &FoundProxy);
+    ok(Total == 1 && FoundProxy && !FoundStream, "callout template: %lu filters, stream %d, proxy %d\n",
+       Total, FoundStream, FoundProxy);
+
+    Template.calloutKey = NULL;
+    Total = EnumFilters(&Template, 1, &FoundStream, &FoundProxy);
+    ok(Total >= 2 && FoundProxy && FoundStream, "layer template: %lu filters, stream %d, proxy %d\n",
+       Total, FoundStream, FoundProxy);
+
+    Template.actionMask = FWP_ACTION_FLAG_NON_TERMINATING;
+    Total = EnumFilters(&Template, 8, &FoundStream, &FoundProxy);
+    ok(Total >= 1 && !FoundProxy && FoundStream, "action mask template: %lu filters, stream %d, proxy %d\n",
+       Total, FoundStream, FoundProxy);
+
+    Total = EnumFilters(NULL, 64, &FoundStream, &FoundProxy);
+    ok(Total >= 4 && FoundProxy && FoundStream, "no template: %lu filters, stream %d, proxy %d\n",
+       Total, FoundStream, FoundProxy);
+}
+
+#define FOUND_FLOW   0x1
+#define FOUND_STREAM 0x2
+#define FOUND_PROXY  0x4
+
+static
+VOID
+CheckCallout(
+    _In_ const FWPM_CALLOUT0 *Entry,
+    _In_ const GUID *LayerKey,
+    _In_ UINT32 Id)
+{
+    ok(IsEqualGUID(&Entry->applicableLayer, LayerKey), "callout %lu: wrong layer\n", Entry->calloutId);
+    ok(Entry->calloutId == Id, "callout id %lu, expected %lu\n", Entry->calloutId, Id);
+    ok(Entry->flags & FWPM_CALLOUT_FLAG_REGISTERED, "callout %lu: flags %08lx\n", Entry->calloutId, Entry->flags);
+    ok(Entry->providerKey == NULL, "callout %lu: provider %p\n", Entry->calloutId, Entry->providerKey);
+    ok(Entry->displayData.name != NULL && wcscmp(Entry->displayData.name, L"LiberNT WFP stream test callout") == 0,
+       "callout %lu: name %S\n", Entry->calloutId, Entry->displayData.name);
+}
+
+static
+ULONG
+EnumCallouts(
+    _In_opt_ const FWPM_CALLOUT_ENUM_TEMPLATE0 *Template,
+    _In_ UINT32 Requested,
+    _Out_ PULONG Found)
+{
+    HANDLE EnumHandle = NULL;
+    FWPM_CALLOUT0 **Entries;
+    FWPM_CALLOUT0 *Entry;
+    UINT32 Returned, Index;
+    ULONG Total = 0;
+    NTSTATUS Status;
+
+    *Found = 0;
+    Status = FwpmCalloutCreateEnumHandle0(EngineHandle, Template, &EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        return 0;
+    }
+    ok(EnumHandle != NULL, "No enum handle\n");
+
+    do
+    {
+        Entries = NULL;
+        Returned = MAXULONG;
+        Status = FwpmCalloutEnum0(EngineHandle, EnumHandle, Requested, &Entries, &Returned);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            break;
+        }
+        ok(Returned <= Requested, "Returned %lu of %lu\n", Returned, Requested);
+        ok(Returned == 0 || Entries != NULL, "No entries for %lu callouts\n", Returned);
+        for (Index = 0; Index < Returned && Entries != NULL; Index++)
+        {
+            Entry = Entries[Index];
+            if (IsEqualGUID(&Entry->calloutKey, &TEST_FLOW_CALLOUT))
+            {
+                *Found |= FOUND_FLOW;
+                CheckCallout(Entry, &FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4, FlowCalloutId);
+            }
+            else if (IsEqualGUID(&Entry->calloutKey, &TEST_STREAM_CALLOUT))
+            {
+                *Found |= FOUND_STREAM;
+                CheckCallout(Entry, &FWPM_LAYER_STREAM_V4, StreamCalloutId);
+            }
+            else if (IsEqualGUID(&Entry->calloutKey, &TEST_PROXY_CALLOUT))
+            {
+                *Found |= FOUND_PROXY;
+                CheckCallout(Entry, &FWPM_LAYER_STREAM_V4, ProxyCalloutId);
+            }
+        }
+        Total += Returned;
+        if (Entries != NULL)
+        {
+            FwpmFreeMemory0((PVOID *)&Entries);
+            ok(Entries == NULL, "Entries not cleared\n");
+        }
+    } while (Returned == Requested && Total < 4096);
+
+    Status = FwpmCalloutDestroyEnumHandle0(EngineHandle, EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    return Total;
+}
+
+static
+VOID
+TestCalloutEnum(VOID)
+{
+    FWPM_CALLOUT_ENUM_TEMPLATE0 Template;
+    ULONG Total, Found;
+
+    RtlZeroMemory(&Template, sizeof(Template));
+    Template.layerKey = FWPM_LAYER_STREAM_V4;
+    Total = EnumCallouts(&Template, 1, &Found);
+    ok(Total >= 2 && Found == (FOUND_STREAM | FOUND_PROXY), "layer template: %lu callouts, found %lx\n", Total, Found);
+
+    Template.layerKey = FWPM_LAYER_ALE_FLOW_ESTABLISHED_V4;
+    Total = EnumCallouts(&Template, 8, &Found);
+    ok(Total >= 1 && Found == FOUND_FLOW, "flow layer template: %lu callouts, found %lx\n", Total, Found);
+
+    RtlZeroMemory(&Template.layerKey, sizeof(Template.layerKey));
+    Total = EnumCallouts(&Template, 8, &Found);
+    ok(Total >= 3 && Found == (FOUND_FLOW | FOUND_STREAM | FOUND_PROXY), "null layer template: %lu callouts, found %lx\n",
+       Total, Found);
+
+    Template.providerKey = (GUID *)&TEST_SUBLAYER;
+    Total = EnumCallouts(&Template, 8, &Found);
+    ok(Found == 0, "provider template: %lu callouts, found %lx\n", Total, Found);
+
+    Total = EnumCallouts(NULL, 64, &Found);
+    ok(Total >= 3 && Found == (FOUND_FLOW | FOUND_STREAM | FOUND_PROXY), "no template: %lu callouts, found %lx\n",
+       Total, Found);
+}
+
+static
+ULONG
+EnumSubLayers(
+    _In_opt_ const FWPM_SUBLAYER_ENUM_TEMPLATE0 *Template,
+    _In_ UINT32 Requested,
+    _Out_ PULONG Found)
+{
+    HANDLE EnumHandle = NULL;
+    FWPM_SUBLAYER0 **Entries;
+    FWPM_SUBLAYER0 *Entry;
+    UINT32 Returned, Index;
+    ULONG Total = 0;
+    NTSTATUS Status;
+
+    *Found = 0;
+    Status = FwpmSubLayerCreateEnumHandle0(EngineHandle, Template, &EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        return 0;
+    }
+    ok(EnumHandle != NULL, "No enum handle\n");
+
+    do
+    {
+        Entries = NULL;
+        Returned = MAXULONG;
+        Status = FwpmSubLayerEnum0(EngineHandle, EnumHandle, Requested, &Entries, &Returned);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status))
+        {
+            break;
+        }
+        ok(Returned <= Requested, "Returned %lu of %lu\n", Returned, Requested);
+        ok(Returned == 0 || Entries != NULL, "No entries for %lu sublayers\n", Returned);
+        for (Index = 0; Index < Returned && Entries != NULL; Index++)
+        {
+            Entry = Entries[Index];
+            if (IsEqualGUID(&Entry->subLayerKey, &TEST_SUBLAYER))
+            {
+                *Found |= FOUND_STREAM;
+                ok(Entry->weight == 0x100, "sublayer weight %x\n", Entry->weight);
+                ok(Entry->displayData.name != NULL &&
+                   wcscmp(Entry->displayData.name, L"LiberNT WFP stream test sublayer") == 0,
+                   "sublayer name %S\n", Entry->displayData.name);
+                ok(Entry->providerKey == NULL, "sublayer provider %p\n", Entry->providerKey);
+            }
+            else if (IsEqualGUID(&Entry->subLayerKey, &TEST_PROXY_SUBLAYER))
+            {
+                *Found |= FOUND_PROXY;
+                ok(Entry->weight == 0x200, "proxy sublayer weight %x\n", Entry->weight);
+                ok(Entry->displayData.name != NULL &&
+                   wcscmp(Entry->displayData.name, L"LiberNT WFP stream proxy test sublayer") == 0,
+                   "proxy sublayer name %S\n", Entry->displayData.name);
+            }
+        }
+        Total += Returned;
+        if (Entries != NULL)
+        {
+            FwpmFreeMemory0((PVOID *)&Entries);
+            ok(Entries == NULL, "Entries not cleared\n");
+        }
+    } while (Returned == Requested && Total < 4096);
+
+    Status = FwpmSubLayerDestroyEnumHandle0(EngineHandle, EnumHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    return Total;
+}
+
+static
+VOID
+TestSubLayerEnum(VOID)
+{
+    FWPM_SUBLAYER_ENUM_TEMPLATE0 Template;
+    ULONG Total, Found;
+
+    Total = EnumSubLayers(NULL, 1, &Found);
+    ok(Total >= 2 && Found == (FOUND_STREAM | FOUND_PROXY), "no template: %lu sublayers, found %lx\n", Total, Found);
+
+    RtlZeroMemory(&Template, sizeof(Template));
+    Total = EnumSubLayers(&Template, 64, &Found);
+    ok(Total >= 2 && Found == (FOUND_STREAM | FOUND_PROXY), "empty template: %lu sublayers, found %lx\n", Total, Found);
+
+    Template.providerKey = (GUID *)&TEST_SUBLAYER;
+    Total = EnumSubLayers(&Template, 64, &Found);
+    ok(Found == 0, "provider template: %lu sublayers, found %lx\n", Total, Found);
+}
+
+static
 VOID
 TestSetup(
     _In_ PDEVICE_OBJECT DeviceObject)
@@ -485,11 +1202,46 @@ TestSetup(
     Status = AddFilter(&FWPM_LAYER_STREAM_V4, &TEST_STREAM_CALLOUT, NULL, 3);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
+    RtlZeroMemory(&SubLayer, sizeof(SubLayer));
+    SubLayer.subLayerKey = TEST_PROXY_SUBLAYER;
+    SubLayer.displayData.name = L"LiberNT WFP stream proxy test sublayer";
+    SubLayer.displayData.description = L"LiberNT WFP stream proxy test sublayer";
+    SubLayer.weight = 0x200;
+    Status = FwpmSubLayerAdd0(EngineHandle, &SubLayer, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = AddCallout(DeviceObject, &TEST_PROXY_CALLOUT, &FWPM_LAYER_STREAM_V4, ProxyClassify, TRUE, &ProxyCalloutId);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = AddFilterEx(&FWPM_LAYER_STREAM_V4, &TEST_PROXY_CALLOUT, NULL, 4, &TEST_PROXY_SUBLAYER, FWP_ACTION_CALLOUT_TERMINATING);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
     Status = FwpmTransactionCommit0(EngineHandle);
     ok_eq_hex(Status, STATUS_SUCCESS);
 
+    Status = FwpsInjectionHandleCreate0(AF_INET, FWPS_INJECTION_TYPE_STREAM, &InjectionHandle);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    GenericObject = NdisAllocateGenericObject(TestDriverObject, PROXY_TAG, 0);
+    ok(GenericObject != NULL, "NdisAllocateGenericObject failed\n");
+    if (GenericObject != NULL)
+    {
+        NET_BUFFER_LIST_POOL_PARAMETERS Parameters;
+
+        RtlZeroMemory(&Parameters, sizeof(Parameters));
+        Parameters.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
+        Parameters.Header.Revision = NET_BUFFER_LIST_POOL_PARAMETERS_REVISION_1;
+        Parameters.Header.Size = NDIS_SIZEOF_NET_BUFFER_LIST_POOL_PARAMETERS_REVISION_1;
+        Parameters.fAllocateNetBuffer = TRUE;
+        Parameters.PoolTag = PROXY_TAG;
+        Parameters.DataSize = 0;
+        NblPool = NdisAllocateNetBufferListPool(GenericObject, &Parameters);
+        ok(NblPool != NULL, "NdisAllocateNetBufferListPool failed\n");
+    }
+    KeInitializeEvent(&ProxyIdle, NotificationEvent, TRUE);
+
     TestRedirectHandle();
     TestExportsAreCode();
+    TestFilterEnum();
+    TestCalloutEnum();
+    TestSubLayerEnum();
 }
 
 static
@@ -603,6 +1355,10 @@ CheckStream(
        Event->StreamAction, (ULONG)Event->StreamOffset);
     if (Data != NULL)
     {
+        ok(Event->CloneStatus == STATUS_SUCCESS && Event->CloneLength == Length &&
+           RtlEqualMemory(Event->CloneData, Data, Length),
+           "%s[%ld]: clone status %08lx length %Iu expected %Iu\n",
+           Phase, Index, Event->CloneStatus, Event->CloneLength, (SIZE_T)Length);
         ok(Event->HasChain && Event->HasOffset && Event->Copied == 8 && RtlEqualMemory(Event->Data, Data, 8),
            "%s[%ld]: chain %d offset %d copied %lu data %.8s\n",
            Phase, Index, Event->HasChain, Event->HasOffset, (ULONG)Event->Copied, (PCSTR)Event->Data);
@@ -631,10 +1387,11 @@ VOID
 TestExchanged(VOID)
 {
     ok_eq_long(EventCount, 6L);
+    ok(InterlockedExchange(&SliceCount, 0) != 0, "no stream slice was checked\n");
     CheckStream("exchange", 0, 0, FWPS_STREAM_FLAG_SEND, 8, "HELLO001");
     CheckStream("exchange", 1, 1, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 8, "HELLO001");
-    CheckStream("exchange", 2, 1, FWPS_STREAM_FLAG_SEND, 17, "REPLY001");
-    CheckStream("exchange", 3, 0, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 17, "REPLY001");
+    CheckStream("exchange", 2, 1, FWPS_STREAM_FLAG_SEND, 17, "REPLY001-and-more");
+    CheckStream("exchange", 3, 0, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 17, "REPLY001-and-more");
     CheckStream("exchange", 4, 0, FWPS_STREAM_FLAG_SEND, 8, "HELLO002");
     CheckStream("exchange", 5, 1, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 8, "HELLO002");
     trace("metadata %08lx/%08lx, IRQL %u\n", Events[0].Metadata, Events[0].MetadataFlags, Events[0].Irql);
@@ -654,6 +1411,189 @@ TestShutdown(VOID)
     EventCount = 0;
 }
 
+#define PROXY_FLAG_MASK (FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT | \
+                         FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT)
+
+static
+VOID
+TestProxy(
+    _In_ LONG Mode)
+{
+    EventCount = 0;
+    FlowCount = 0;
+    FlowDeleteCount = 0;
+    ProxyCount = 0;
+    CompleteCount = 0;
+    RtlZeroMemory(ProxyEvents, sizeof(ProxyEvents));
+    RtlZeroMemory(CompleteStatus, sizeof(CompleteStatus));
+    RtlZeroMemory(ProxyHeld, sizeof(ProxyHeld));
+    InterlockedExchange(&ProxyMode, Mode);
+}
+
+static
+VOID
+CheckProxyEvent(
+    _In_ LONG Index,
+    _In_ UINT32 StreamFlags,
+    _In_ SIZE_T Length)
+{
+    PPROXY_EVENT Event = &ProxyEvents[Index];
+
+    ok((Event->StreamFlags & PROXY_FLAG_MASK) == StreamFlags && Event->DataLength == Length,
+       "proxy[%ld]: flags %08lx length %lu\n", Index, Event->StreamFlags, (ULONG)Event->DataLength);
+    ok(Event->InjectStatus == STATUS_SUCCESS, "proxy[%ld]: inject status %08lx\n", Index, Event->InjectStatus);
+}
+
+static
+VOID
+CheckInjectedEvent(
+    _In_ LONG Index,
+    _In_ UINT32 StreamFlags,
+    _In_ SIZE_T Length,
+    _In_opt_ PCSTR Data)
+{
+    PWFP_EVENT Event = &Events[Index];
+
+    ok(Event->LayerId == FWPS_LAYER_STREAM_V4, "injected[%ld]: layer %u\n", Index, Event->LayerId);
+    ok((Event->StreamFlags & (PROXY_FLAG_MASK | FWPS_STREAM_FLAG_RECEIVE_PUSH)) == StreamFlags && Event->DataLength == Length,
+       "injected[%ld]: flags %08lx length %lu\n", Index, Event->StreamFlags, (ULONG)Event->DataLength);
+    if (Data != NULL)
+    {
+        ok(Event->Copied == Length && RtlEqualMemory(Event->Data, Data, Length),
+           "injected[%ld]: copied %lu data %.8s\n", Index, (ULONG)Event->Copied, (PCSTR)Event->Data);
+    }
+}
+
+static
+VOID
+TestProxied(VOID)
+{
+    LARGE_INTEGER Timeout;
+    LONG Index;
+
+    Timeout.QuadPart = -10 * 1000 * 1000 * 5;
+    while (ProxyPending != 0 &&
+           KeWaitForSingleObject(&ProxyIdle, Executive, KernelMode, FALSE, &Timeout) == STATUS_SUCCESS)
+    {
+        NOTHING;
+    }
+    InterlockedExchange(&ProxyMode, 0);
+
+    ok_eq_long(ProxyCount, 8L);
+    ok(ProxyHeld[0].Length == 0 && ProxyHeld[1].Length == 0, "held %lu %lu\n",
+       (ULONG)ProxyHeld[0].Length, (ULONG)ProxyHeld[1].Length);
+    if (ProxyCount >= 8)
+    {
+        CheckProxyEvent(0, FWPS_STREAM_FLAG_SEND, 8);
+        CheckProxyEvent(1, FWPS_STREAM_FLAG_RECEIVE, 8);
+        CheckProxyEvent(2, FWPS_STREAM_FLAG_SEND, 8);
+        CheckProxyEvent(3, FWPS_STREAM_FLAG_RECEIVE, 8);
+        CheckProxyEvent(4, FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT, 0);
+        CheckProxyEvent(5, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, 0);
+        CheckProxyEvent(6, FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT, 0);
+        CheckProxyEvent(7, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, 0);
+    }
+
+    ok_eq_long(FlowCount, 4L);
+    ok_eq_long(ProxyPending, 0L);
+    ok_eq_long(CompleteCount, 4L);
+    for (Index = 0; Index < min(CompleteCount, 4L); Index++)
+    {
+        ok(CompleteStatus[Index] == STATUS_SUCCESS, "complete[%ld]: status %08lx\n", Index, CompleteStatus[Index]);
+    }
+
+    ok_eq_long(EventCount, 10L);
+    if (EventCount >= 10)
+    {
+        ok(Events[0].LayerId == FWPS_LAYER_ALE_FLOW_ESTABLISHED_V4 && Events[1].LayerId == FWPS_LAYER_ALE_FLOW_ESTABLISHED_V4,
+           "flow layers %u %u\n", Events[0].LayerId, Events[1].LayerId);
+        CheckInjectedEvent(2, FWPS_STREAM_FLAG_SEND, 8, "PROXY001");
+        CheckInjectedEvent(3, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 8, "PROXY001");
+        CheckInjectedEvent(4, FWPS_STREAM_FLAG_SEND, 8, "ANSWER02");
+        CheckInjectedEvent(5, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_PUSH, 8, "ANSWER02");
+        CheckInjectedEvent(6, FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT, 0, NULL);
+        CheckInjectedEvent(7, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, 0, NULL);
+        CheckInjectedEvent(8, FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT, 0, NULL);
+        CheckInjectedEvent(9, FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, 0, NULL);
+    }
+    for (Index = 0; Index < min(EventCount, (LONG)MAX_EVENTS); Index++)
+    {
+        trace("event[%ld]: layer %u flags %08lx length %lu data %.8s\n",
+              Index, Events[Index].LayerId, Events[Index].StreamFlags, (ULONG)Events[Index].DataLength, (PCSTR)Events[Index].Data);
+    }
+    EventCount = 0;
+}
+
+static
+LONG
+FindEvent(
+    _In_ UINT32 StreamFlags,
+    _In_ SIZE_T Length)
+{
+    LONG Index;
+
+    for (Index = 0; Index < min(EventCount, (LONG)MAX_EVENTS); Index++)
+    {
+        if (Events[Index].LayerId == FWPS_LAYER_STREAM_V4 &&
+            (Events[Index].StreamFlags & PROXY_FLAG_MASK) == StreamFlags &&
+            Events[Index].DataLength == Length)
+        {
+            return Index;
+        }
+    }
+    return -1;
+}
+
+static
+VOID
+TestDeferred(VOID)
+{
+    LARGE_INTEGER Timeout;
+    LONG Index, Data, Fin;
+
+    Timeout.QuadPart = -10 * 1000 * 1000 * 5;
+    while (ProxyPending != 0 &&
+           KeWaitForSingleObject(&ProxyIdle, Executive, KernelMode, FALSE, &Timeout) == STATUS_SUCCESS)
+    {
+        NOTHING;
+    }
+    InterlockedExchange(&ProxyMode, 0);
+
+    ok_eq_long(ProxyCount, 6L);
+    if (ProxyCount >= 6)
+    {
+        CheckProxyEvent(0, FWPS_STREAM_FLAG_SEND, 8);
+        CheckProxyEvent(1, FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT, 0);
+    }
+    ok(ProxyHeld[0].Length == 0 && ProxyHeld[1].Length == 0, "held %lu %lu\n",
+       (ULONG)ProxyHeld[0].Length, (ULONG)ProxyHeld[1].Length);
+    ok_eq_long(FlowCount, 4L);
+    ok_eq_long(ProxyPending, 0L);
+    ok_eq_long(CompleteCount, 2L);
+    for (Index = 0; Index < min(CompleteCount, 2L); Index++)
+    {
+        ok(CompleteStatus[Index] == STATUS_SUCCESS, "complete[%ld]: status %08lx\n", Index, CompleteStatus[Index]);
+    }
+
+    ok_eq_long(EventCount, 8L);
+    Data = FindEvent(FWPS_STREAM_FLAG_SEND, 8);
+    Fin = FindEvent(FWPS_STREAM_FLAG_SEND | FWPS_STREAM_FLAG_SEND_DISCONNECT, 0);
+    ok(Data >= 0 && Fin > Data, "injected send data at %ld, send disconnect at %ld\n", Data, Fin);
+    if (Data >= 0)
+    {
+        CheckInjectedEvent(Data, FWPS_STREAM_FLAG_SEND, 8, "DEFER003");
+    }
+    Data = FindEvent(FWPS_STREAM_FLAG_RECEIVE, 8);
+    Fin = FindEvent(FWPS_STREAM_FLAG_RECEIVE | FWPS_STREAM_FLAG_RECEIVE_DISCONNECT, 0);
+    ok(Data >= 0 && Fin > Data, "injected receive data at %ld, receive disconnect at %ld\n", Data, Fin);
+    for (Index = 0; Index < min(EventCount, (LONG)MAX_EVENTS); Index++)
+    {
+        trace("deferred event[%ld]: layer %u flags %08lx length %lu data %.8s\n",
+              Index, Events[Index].LayerId, Events[Index].StreamFlags, (ULONG)Events[Index].DataLength, (PCSTR)Events[Index].Data);
+    }
+    EventCount = 0;
+}
+
 static
 VOID
 TestClosed(VOID)
@@ -667,13 +1607,14 @@ TestClosed(VOID)
         KeDelayExecutionThread(KernelMode, FALSE, &Delay);
     }
     ok_eq_long(EventCount, 0L);
-    ok_eq_long(FlowDeleteCount, 2L);
+    ok_eq_long(FlowDeleteCount, FlowCount);
 }
 
 static
 VOID
 TestTeardown(VOID)
 {
+    PNET_BUFFER_LIST Clone;
     NTSTATUS Status;
 
     if (EngineHandle == NULL)
@@ -685,10 +1626,32 @@ TestTeardown(VOID)
     ok_eq_hex(Status, STATUS_SUCCESS);
     EngineHandle = NULL;
 
+    if (InjectionHandle != NULL)
+    {
+        Status = FwpsInjectionHandleDestroy0(InjectionHandle);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+        InjectionHandle = NULL;
+    }
+    if (NblPool != NULL)
+    {
+        NdisFreeNetBufferListPool(NblPool);
+        NblPool = NULL;
+    }
+    if (GenericObject != NULL)
+    {
+        NdisFreeGenericObject(GenericObject);
+        GenericObject = NULL;
+    }
+
+    Status = FwpsCalloutUnregisterById0(ProxyCalloutId);
+    ok_eq_hex(Status, STATUS_SUCCESS);
     Status = FwpsCalloutUnregisterById0(StreamCalloutId);
     ok_eq_hex(Status, STATUS_SUCCESS);
     Status = FwpsCalloutUnregisterById0(FlowCalloutId);
     ok_eq_hex(Status, STATUS_SUCCESS);
+    Clone = InterlockedExchangePointer((PVOID volatile *)&HeldClone, NULL);
+    if (Clone != NULL)
+        FwpsDiscardClonedStreamData0(Clone, 0, FALSE);
 }
 
 NTSTATUS
@@ -700,10 +1663,10 @@ TestEntry(
 {
     PAGED_CODE();
 
-    UNREFERENCED_PARAMETER(DriverObject);
     UNREFERENCED_PARAMETER(RegistryPath);
     UNREFERENCED_PARAMETER(Flags);
 
+    TestDriverObject = DriverObject;
     *DeviceName = L"WfpTcp";
     KmtRegisterMessageHandler(0, NULL, TestMessageHandler);
     return STATUS_SUCCESS;
@@ -747,6 +1710,29 @@ TestMessageHandler(
             TestExchanged();
             break;
 
+        case IOCTL_WFPTCP_ARM_CLONE:
+            return AddFilterEx(&FWPM_LAYER_STREAM_V4, &TEST_STREAM_CALLOUT, &FWPM_CONDITION_IP_REMOTE_PORT, 4, &TEST_SUBLAYER, FWP_ACTION_CALLOUT_TERMINATING);
+
+        case IOCTL_WFPTCP_CHECK_CLONE:
+        {
+            WFP_EVENT Saved = {0};
+            PNET_BUFFER_LIST Clone;
+            NTSTATUS Status = FwpmFilterDeleteById0(EngineHandle, RetainFilterId);
+            ok_eq_hex(Status, STATUS_SUCCESS);
+            Clone = InterlockedExchangePointer((PVOID volatile *)&HeldClone, NULL);
+            ok(Clone != NULL, "missing cloned send indication after blocking marker\n");
+            if (Clone != NULL)
+            {
+                Status = ReadStreamClone(Clone, &Saved);
+                ok(Status == STATUS_SUCCESS && Saved.CloneLength == 8 &&
+                   RtlEqualMemory(Saved.CloneData, "HOLD0001", 8),
+                   "blocked clone status %08lx length %Iu\n", Status, Saved.CloneLength);
+                FwpsDiscardClonedStreamData0(Clone, 0, FALSE);
+            }
+            EventCount = 0;
+            break;
+        }
+
         case IOCTL_WFPTCP_SHUTDOWN:
             TestShutdown();
             break;
@@ -757,6 +1743,22 @@ TestMessageHandler(
 
         case IOCTL_WFPTCP_TEARDOWN:
             TestTeardown();
+            break;
+
+        case IOCTL_WFPTCP_PROXY:
+            TestProxy(PROXY_MODE_INJECT);
+            break;
+
+        case IOCTL_WFPTCP_PROXY_DEFER:
+            TestProxy(PROXY_MODE_DEFER_SEND);
+            break;
+
+        case IOCTL_WFPTCP_DEFERRED:
+            TestDeferred();
+            break;
+
+        case IOCTL_WFPTCP_PROXIED:
+            TestProxied();
             break;
 
         default:

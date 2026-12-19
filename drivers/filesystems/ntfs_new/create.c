@@ -379,6 +379,7 @@ NtfsTranslateNotFoundStatus(
     _In_ PUNICODE_STRING Name)
 {
     UNICODE_STRING ParentName;
+    UNICODE_STRING TrimmedName;
     PNtfsFileRecord ParentFile = NULL;
     PWCHAR LeafName;
     USHORT ParentLength;
@@ -388,7 +389,18 @@ NtfsTranslateNotFoundStatus(
     USHORT Index;
     NTSTATUS Status;
 
-    if (!NtfsSplitParentName(Name, &ParentLength, &LeafName, &LeafLength))
+    /*
+     * Trailing separators only constrain the object type, they are not part
+     * of the name hierarchy: classify the path by its last real component,
+     * so that a missing intermediate directory reports as an object path
+     * failure rather than a missing leaf.
+     */
+    TrimmedName = *Name;
+    while (TrimmedName.Length > sizeof(WCHAR) &&
+           TrimmedName.Buffer[TrimmedName.Length / sizeof(WCHAR) - 1] == L'\\')
+        TrimmedName.Length -= sizeof(WCHAR);
+
+    if (!NtfsSplitParentName(&TrimmedName, &ParentLength, &LeafName, &LeafLength))
         return STATUS_OBJECT_NAME_NOT_FOUND;
 
     for (Index = 0; Index < LeafLength; Index++)
@@ -547,9 +559,8 @@ NtfsCheckTraverseAccess(
         if (Next == CharacterCount && !IncludeFinalDirectory)
             break;
 
-        Status = NtfsMasterFileTableGetFileRecordInDirectory(Mft, Directory,
-                                                             &Name->Buffer[Index], End - Index,
-                                                             &NextDirectory);
+        Status = NtfsMasterFileTableGetFileRecordInDirectoryCanonical(
+            Mft, Directory, &Name->Buffer[Index], End - Index, &NextDirectory);
         if (!NT_SUCCESS(Status))
         {
             if (Status == STATUS_NOT_FOUND || Status == STATUS_OBJECT_NAME_NOT_FOUND)
@@ -1080,7 +1091,7 @@ NtfsLookupInCachedParent(
         return FALSE;
     }
 
-    Status = NtfsMasterFileTableGetFileRecordInDirectory(
+    Status = NtfsMasterFileTableGetFileRecordInDirectoryCanonical(
         Mft,
         VolCB->CachedLookupParent,
         LeafName,
@@ -1108,6 +1119,7 @@ NtfsRememberLookupParent(
     _In_ PUNICODE_STRING Name)
 {
     PNtfsFileRecord Parent = NULL;
+    WCHAR ParentPath[RTL_NUMBER_OF(VolCB->CachedLookupParentPath)];
     PWCHAR LeafName;
     USHORT LeafLength;
     USHORT ParentLength;
@@ -1119,7 +1131,7 @@ NtfsRememberLookupParent(
                              &ParentLength,
                              &LeafName,
                              &LeafLength) ||
-        ParentLength > RTL_NUMBER_OF(VolCB->CachedLookupParentPath))
+        ParentLength > RTL_NUMBER_OF(ParentPath))
     {
         return;
     }
@@ -1137,14 +1149,15 @@ NtfsRememberLookupParent(
         return;
     }
 
-    Status = NtfsMasterFileTableGetFileRecordFromQueryEx(
+    RtlCopyMemory(ParentPath, Name->Buffer, ParentLength * sizeof(WCHAR));
+    Status = NtfsMasterFileTableGetFileRecordFromQueryCanonical(
         Mft,
-        Name->Buffer,
+        ParentPath,
         ParentLength,
         FALSE,
         &RemainingNameLength,
         &Parent);
-    if (!NT_SUCCESS(Status) ||
+    if (Status != STATUS_SUCCESS ||
         !Parent ||
         !(NtfsFileRecordGetHeader(Parent)->Flags & FR_IS_DIRECTORY))
     {
@@ -1159,7 +1172,7 @@ NtfsRememberLookupParent(
     VolCB->CachedLookupParentGeneration = VolCB->DirGeneration;
     VolCB->CachedLookupParentPathLength = ParentLength;
     RtlCopyMemory(VolCB->CachedLookupParentPath,
-                  Name->Buffer,
+                  ParentPath,
                   ParentLength * sizeof(WCHAR));
 }
 
@@ -1607,6 +1620,8 @@ NtfsCaptureTunnelName(
     UNICODE_STRING ShortName;
 
     Tunnel->Valid = FALSE;
+    if (NtfsFileRecordGetHeader(File)->Flags & FR_IS_DIRECTORY)
+        return;
     if (!NT_SUCCESS(NtfsReferenceNameParent(VolCB, Name, &ParentStream, &Tunnel->LongName)))
         return;
     Tunnel->ParentReference = ParentStream->FileReference;
@@ -1649,6 +1664,7 @@ NtfsFindTunnelName(
     _In_ PVolumeContextBlock VolCB,
     _In_ ULONGLONG ParentReference,
     _In_ PUNICODE_STRING LeafName,
+    _In_ BOOLEAN IsDirectory,
     _Out_ PNTFS_TUNNEL_NAME Tunnel)
 {
     WCHAR LongBuffer[NTFS_MAX_FILE_NAME_LENGTH];
@@ -1659,6 +1675,9 @@ NtfsFindTunnelName(
     Tunnel->ShortName.Buffer = Tunnel->ShortBuffer;
     Tunnel->ShortName.Length = 0;
     Tunnel->ShortName.MaximumLength = sizeof(Tunnel->ShortBuffer);
+    Tunnel->Valid = FALSE;
+    if (IsDirectory)
+        return FALSE;
     LongName.Buffer = LongBuffer;
     LongName.Length = 0;
     LongName.MaximumLength = sizeof(LongBuffer);
@@ -2345,6 +2364,7 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     USHORT TargetLeafLength = 0;
     USHORT TargetParentLength = 0;
     ULONGLONG TraverseRelatedReference = 0;
+    BOOLEAN WriterLocked;
     BOOLEAN ExternalBackingDeleted = FALSE;
     BOOLEAN DirectoryMetadataAcquired = FALSE;
     BOOLEAN CachedParentLookup = FALSE;
@@ -2461,8 +2481,14 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     {
         PWCHAR TargetLeafName;
 
+        if (FileObject->FileName.Length > sizeof(WCHAR) &&
+            FileObject->FileName.Buffer[FileObject->FileName.Length / sizeof(WCHAR) - 1] == L'\\')
+        {
+            FileObject->FileName.Length -= sizeof(WCHAR);
+        }
         if (!NtfsSplitParentName(&FileObject->FileName, &TargetParentLength, &TargetLeafName, &TargetLeafLength))
             return NtfsCompleteCreate(Irp, STATUS_OBJECT_NAME_INVALID, 0);
+        ASSERT(TargetLeafLength != 0);
     }
     KeEnterCriticalRegion();
     NtfsAcquireCreateMetadata(VolCB, SharedOpen);
@@ -2608,7 +2634,7 @@ LookupName:
         if (!CachedParentLookup)
         {
             Status =
-                NtfsMasterFileTableGetFileRecordFromQueryEx(
+                NtfsMasterFileTableGetFileRecordFromQueryCanonical(
                     Mft,
                     FileObject->FileName.Buffer,
                     FileObject->FileName.Length /
@@ -3006,6 +3032,7 @@ LookupName:
                                 VolCB,
                                 NtfsFileRecordGetReference(VolCB->CachedLookupParent),
                                 &LeafString,
+                                !!(IrpSp->Parameters.Create.Options & FILE_DIRECTORY_FILE),
                                 &Tunnel);
                             Status =
                                 NtfsMasterFileTableCreateFileInDirectoryEx(
@@ -3038,6 +3065,16 @@ LookupName:
                         &NewDescriptor);
                     if (NT_SUCCESS(Status))
                     {
+                        PStreamContextBlock ParentStream;
+                        UNICODE_STRING LeafString;
+
+                        if (!TxfOpen->Staged &&
+                            !(IrpSp->Parameters.Create.Options & FILE_DIRECTORY_FILE) &&
+                            NT_SUCCESS(NtfsReferenceNameParent(VolCB, &FileObject->FileName, &ParentStream, &LeafString)))
+                        {
+                            NtfsFindTunnelName(VolCB, ParentStream->FileReference, &LeafString, FALSE, &Tunnel);
+                            NtfsDereferenceStreamContext(VolCB, ParentStream);
+                        }
                         Status = NtfsMasterFileTableCreateFileEx(
                             Mft,
                             FileObject->FileName.Buffer,
@@ -3045,6 +3082,8 @@ LookupName:
                             !!(IrpSp->Parameters.Create.Options &
                                FILE_DIRECTORY_FILE),
                             FileAttributes,
+                            Tunnel.Valid ? Tunnel.ShortBuffer : NULL,
+                            Tunnel.ShortName.Length / sizeof(WCHAR),
                             (const UCHAR*)NewDescriptor,
                             NewDescriptor ? RtlLengthSecurityDescriptor(NewDescriptor) : 0,
                             &CurrentFile);
@@ -3481,9 +3520,8 @@ LookupName:
 
     if ((NamedDataStream || !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY)) &&
         ((FileCB->DesiredAccess & FILE_WRITE_DATA) ||
-         (NamedDataStream &&
-          (Disposition == FILE_SUPERSEDE ||
-           Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF)) ||
+         Disposition == FILE_OVERWRITE || Disposition == FILE_OVERWRITE_IF ||
+         (NamedDataStream && Disposition == FILE_SUPERSEDE) ||
          (IrpSp->Parameters.Create.Options & FILE_DELETE_ON_CLOSE)) &&
         !MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, MmFlushForWrite))
     {
@@ -3554,6 +3592,23 @@ LookupName:
     }
 
     KeEnterCriticalRegion();
+    WriterLocked = !!(FileCB->DesiredAccess & FILE_WRITE_DATA) &&
+                   (NamedDataStream || !(NtfsFileRecordGetHeader(CurrentFile)->Flags & FR_IS_DIRECTORY));
+    if (WriterLocked)
+    {
+        ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
+        if (!MmFlushImageSection(&FileCB->StreamCB->SectionObjectPointers, MmFlushForWrite))
+        {
+            ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+            KeLeaveCriticalRegion();
+            return NtfsCompleteFailedCreate(VolumeDeviceObject,
+                                            Irp,
+                                            FileCB,
+                                            CurrentFile,
+                                            CachedRecord,
+                                            STATUS_SHARING_VIOLATION);
+        }
+    }
     NtfsAcquireCreateMetadata(VolCB, SharedOpen);
     if (FileCB->DeletePending || FileCB->StreamCB->DeletePending ||
         FileCB->StreamCB->Deleted)
@@ -3579,6 +3634,8 @@ LookupName:
         NtfsUnlockStreamBucket(VolCB, FileCB->StreamCB->FileReference);
     }
     NtfsReleaseMetadata(VolCB);
+    if (WriterLocked)
+        ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     KeLeaveCriticalRegion();
     if (!NT_SUCCESS(Status))
     {
@@ -3968,6 +4025,12 @@ NtfsQueryOpenFromRecord(
         return FALSE;
     if (!NtfsQueryOpenAnswerable(VolCB, File, Options) ||
         !NT_SUCCESS(NtfsFileRecordGetBasicInformation(File, &Information)))
+    {
+        return FALSE;
+    }
+
+    if ((NtfsFileRecordGetHeader(File)->Flags & FR_IS_DIRECTORY) && !NtfsVolumeIsReadOnly(VolCB->DiskVolume) &&
+        NtfsFileRecordNamesAreOutdated(File))
     {
         return FALSE;
     }

@@ -340,10 +340,12 @@ NtGdiGetStockObject(INT Object)
 }
 
 VOID FASTCALL
-IntSetSysColors(UINT nColors, CONST INT *Elements, CONST COLORREF *Colors, BOOL UpdateDefaults)
+IntSetSysColors(UINT nColors, CONST INT *Elements, CONST COLORREF *Colors, FLONG Tables)
 {
     PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
-    BOOL bDefaultColors = UpdateDefaults && ppi && (ppi->W32PF_flags & W32PF_DEFAULTSYSCOLORS);
+    BOOL bLiveColors = !(Tables & SSCF_ROS_DEFAULTSONLY);
+    BOOL bDefaultColors = (Tables & SSCF_ROS_DEFAULTSONLY) ||
+                          ((Tables & SSCF_ROS_UPDATEDEFAULTS) && ppi && (ppi->W32PF_flags & W32PF_DEFAULTSYSCOLORS));
     UINT i;
     UINT Element;
     COLORREF Color;
@@ -354,8 +356,11 @@ IntSetSysColors(UINT nColors, CONST INT *Elements, CONST COLORREF *Colors, BOOL 
         Color = *(volatile const COLORREF *)&Colors[i];
         if (Element < NUM_SYSCOLORS)
         {
-            gpsi->argbSystem[Element] = Color;
-            IntGdiSetSolidBrushColor(gpsi->ahbrSystem[Element], Color);
+            if (bLiveColors)
+            {
+                gpsi->argbSystem[Element] = Color;
+                IntGdiSetSolidBrushColor(gpsi->ahbrSystem[Element], Color);
+            }
             if (bDefaultColors)
             {
                 DefaultSysColors[Element] = Color;
@@ -379,6 +384,8 @@ IntUsesDefaultSysColor(INT nIndex)
 
     if (FRAME_SYSCOLORS & (1u << nIndex))
         return FALSE;
+    if (IS_CLASSIC_MODE())
+        return FALSE;
     ppi = PsGetCurrentProcessWin32Process();
     return ppi && (ppi->W32PF_flags & W32PF_DEFAULTSYSCOLORS);
 }
@@ -399,6 +406,15 @@ IntGetSysColor(INT nIndex)
     if (NUM_SYSCOLORS <= (UINT)nIndex)
         return 0;
     return IntUsesDefaultSysColor(nIndex) ? DefaultSysColors[nIndex] : gpsi->argbSystem[nIndex];
+}
+
+DWORD FASTCALL
+IntGetDefaultSysColor(INT nIndex)
+{
+    ASSERT(gpsi != NULL);
+    if (NUM_SYSCOLORS <= (UINT)nIndex)
+        return 0;
+    return (FRAME_SYSCOLORS & (1u << nIndex)) ? gpsi->argbSystem[nIndex] : DefaultSysColors[nIndex];
 }
 
 VOID FASTCALL

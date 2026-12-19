@@ -16,6 +16,7 @@ typedef int64_t LONG64;
 typedef uintptr_t PFN_NUMBER, MI_FRAME_NUMBER;
 typedef PFN_NUMBER *PPFN_NUMBER;
 typedef struct { int64_t QuadPart; } PHYSICAL_ADDRESS;
+typedef unsigned char BOOLEAN;
 typedef int MEMORY_CACHING_TYPE, MI_CACHE_TYPE;
 typedef struct
 {
@@ -33,6 +34,8 @@ static struct
     } Pfn;
     int SystemSpace;
 } MiSystem;
+static struct { int MemoryMaker; } CurrentThread;
+static int MiProcessManager;
 static int Commit, Freed, Discarded, FailCache, NextFrame;
 static ULONG MappedFrame;
 static int ZeroedPages, ZeroedBeforeCache, ZeroedAfterCache;
@@ -42,6 +45,8 @@ static int ZeroedPages, ZeroedBeforeCache, ZeroedAfterCache;
 #define PAGE_SHIFT 12
 #define PAGE_SIZE 4096
 #define PASSIVE_LEVEL 0
+#define APC_LEVEL 1
+#define MM_ALLOCATE_NO_WAIT 0x8
 #define MM_ALLOCATE_AND_HOT_REMOVE 0x100
 #define MM_ALLOCATE_FULLY_REQUIRED 0x4
 #define MM_ALLOCATE_REQUIRE_CONTIGUOUS_CHUNKS 0x20
@@ -60,6 +65,7 @@ static int ZeroedPages, ZeroedBeforeCache, ZeroedAfterCache;
 #define NT_SUCCESS(Status) ((Status) >= 0)
 #define BYTES_TO_PAGES(Bytes) (((Bytes) + PAGE_SIZE - 1) >> PAGE_SHIFT)
 #define ASSERT assert
+#define PsGetCurrentThread() (&CurrentThread)
 #define MI_ZERO_PAGE(Page) MiTestZeroPage(Page)
 
 static MI_CACHE_TYPE MiCacheTypeFromNt(MEMORY_CACHING_TYPE Type) { return Type; }
@@ -99,6 +105,13 @@ static ULONG MiPfnAllocatePageInRange(void *Db, ULONG Low, ULONG High, ULONG *Cu
     (void)High;
     (void)Cursor;
     return (ULONG)NextFrame++;
+}
+static int MiRelieveFragmentation(void *System, void *Manager, ULONG *Pass)
+{
+    (void)System;
+    (void)Manager;
+    (void)Pass;
+    return FALSE;
 }
 static unsigned char PageBytes[PAGE_SIZE];
 static void *MiArchMapFrame(ULONG Frame)

@@ -23,7 +23,7 @@
 
 #include "ddk/hidsdi.h"
 #include "dinput.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <assert.h>
 #include "dinputd.h"
 #include "wine/hid.h"
@@ -55,7 +55,7 @@ struct effect
     DIPERIODIC periodic;
     DIENVELOPE envelope;
     DIEFFECT params;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IDirectInputEffectDriver *driver;
     DWORD handle;
     DWORD object_axes[3];
@@ -114,7 +114,7 @@ static ULONG WINAPI effect_impl_Release( IWineForceFeedbackEffectImpl *iface )
 
     if (!ref)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (impl->handle) IDirectInputEffectDriver_DestroyEffect( impl->driver, 0, impl->handle );
         if (impl->driver) IDirectInputEffectDriver_Release( impl->driver );
 #endif
@@ -167,7 +167,7 @@ static int effect_reorient_direction( const WineForceFeedbackEffectParameters *p
     return sign;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static USAGE effect_guid_to_usage( const GUID *guid )
 {
     if (IsEqualGUID( guid, &GUID_ConstantForce )) return PID_USAGE_ET_CONSTANT_FORCE;
@@ -314,7 +314,7 @@ static HRESULT WINAPI effect_impl_put_Parameters( IWineForceFeedbackEffectImpl *
         impl->params.lpEnvelope = &impl->envelope;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!impl->handle) hr = S_OK;
     else hr = effect_download( impl, DIEP_ALLPARAMS & ~DIEP_AXES );
 #else
@@ -359,7 +359,7 @@ static HRESULT WINAPI effect_put_Gain( IForceFeedbackEffect *iface, DOUBLE value
 
     EnterCriticalSection( &impl->cs );
     impl->params.dwGain = round( value * 10000 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!impl->handle) hr = S_FALSE;
     else hr = effect_download( impl, DIEP_GAIN );
 #else
@@ -380,7 +380,7 @@ static HRESULT WINAPI effect_get_State( IForceFeedbackEffect *iface, ForceFeedba
     TRACE( "iface %p, value %p.\n", iface, value );
 
     EnterCriticalSection( &impl->cs );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!impl->handle)
         *value = ForceFeedbackEffectState_Stopped;
     else if (FAILED(hr = IDirectInputEffectDriver_GetEffectStatus( impl->driver, 0, impl->handle, &status )))
@@ -403,7 +403,7 @@ static HRESULT WINAPI effect_get_State( IForceFeedbackEffect *iface, ForceFeedba
 static HRESULT WINAPI effect_Start( IForceFeedbackEffect *iface )
 {
     struct effect *impl = impl_from_IForceFeedbackEffect( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT hr = 0x86854003;
 #else
     HRESULT hr = E_UNEXPECTED;
@@ -413,7 +413,7 @@ static HRESULT WINAPI effect_Start( IForceFeedbackEffect *iface )
     TRACE( "iface %p.\n", iface );
 
     EnterCriticalSection( &impl->cs );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (impl->handle) hr = IDirectInputEffectDriver_StartEffect( impl->driver, 0, impl->handle, flags, impl->repeat_count );
 #else
     if (impl->effect) hr = IDirectInputEffect_Start( impl->effect, impl->repeat_count, flags );
@@ -426,7 +426,7 @@ static HRESULT WINAPI effect_Start( IForceFeedbackEffect *iface )
 static HRESULT WINAPI effect_Stop( IForceFeedbackEffect *iface )
 {
     struct effect *impl = impl_from_IForceFeedbackEffect( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT hr = 0x86854003;
 #else
     HRESULT hr = E_UNEXPECTED;
@@ -435,7 +435,7 @@ static HRESULT WINAPI effect_Stop( IForceFeedbackEffect *iface )
     TRACE( "iface %p.\n", iface );
 
     EnterCriticalSection( &impl->cs );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (impl->handle) hr = IDirectInputEffectDriver_StopEffect( impl->driver, 0, impl->handle );
 #else
     if (impl->effect) hr = IDirectInputEffect_Stop( impl->effect );
@@ -552,7 +552,7 @@ struct motor
     LONG ref;
 
     IDirectInputDevice8W *device;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IDirectInputEffectDriver *driver;
     CRITICAL_SECTION cs;
     BOOL enabled;
@@ -604,7 +604,7 @@ static ULONG WINAPI motor_Release( IForceFeedbackMotor *iface )
     if (!ref)
     {
         IDirectInputDevice8_Release( impl->device );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IDirectInputEffectDriver_Release( impl->driver );
         DeleteCriticalSection( &impl->cs );
 #endif
@@ -636,7 +636,7 @@ static HRESULT WINAPI motor_GetTrustLevel( IForceFeedbackMotor *iface, TrustLeve
 static HRESULT WINAPI motor_get_AreEffectsPaused( IForceFeedbackMotor *iface, BOOLEAN *value )
 {
     struct motor *impl = impl_from_IForceFeedbackMotor( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "iface %p, value %p.\n", iface, value );
 
     if (!value) return E_POINTER;
@@ -660,7 +660,7 @@ static HRESULT WINAPI motor_get_AreEffectsPaused( IForceFeedbackMotor *iface, BO
 static HRESULT WINAPI motor_get_MasterGain( IForceFeedbackMotor *iface, double *value )
 {
     struct motor *impl = impl_from_IForceFeedbackMotor( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "iface %p, value %p.\n", iface, value );
 
     EnterCriticalSection( &impl->cs );
@@ -704,7 +704,7 @@ static HRESULT WINAPI motor_put_MasterGain( IForceFeedbackMotor *iface, double v
     TRACE( "iface %p, value %f.\n", iface, value );
 
     gain.dwData = 10000 * value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HRESULT hr;
 
@@ -722,7 +722,7 @@ static HRESULT WINAPI motor_put_MasterGain( IForceFeedbackMotor *iface, double v
 static HRESULT WINAPI motor_get_IsEnabled( IForceFeedbackMotor *iface, BOOLEAN *value )
 {
     struct motor *impl = impl_from_IForceFeedbackMotor( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "iface %p, value %p.\n", iface, value );
 
     if (!value) return E_POINTER;
@@ -771,7 +771,7 @@ static HRESULT WINAPI motor_get_SupportedAxes( IForceFeedbackMotor *iface, enum 
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct find_axis_params
 {
     const GUID *guid;
@@ -834,7 +834,7 @@ static HRESULT motor_load_effect_async( IUnknown *invoker, IUnknown *param, PROP
     IForceFeedbackMotor *motor = (IForceFeedbackMotor *)invoker;
     struct motor *impl = impl_from_IForceFeedbackMotor( motor );
     ForceFeedbackEffectAxes supported_axes = 0;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     IDirectInputEffect *dinput_effect;
 #endif
     HRESULT hr;
@@ -872,7 +872,7 @@ static HRESULT motor_load_effect_async( IUnknown *invoker, IUnknown *param, PROP
         effect->params.cAxes = count;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = motor_load_effect( impl, effect );
 #else
     if (SUCCEEDED(hr = IDirectInputDevice8_CreateEffect( impl->device, &effect->type, &effect->params,
@@ -889,7 +889,7 @@ static HRESULT motor_load_effect_async( IUnknown *invoker, IUnknown *param, PROP
     if (SUCCEEDED(hr)) result->ulVal = ForceFeedbackLoadEffectResult_Succeeded;
     else if (hr == DIERR_DEVICEFULL) result->ulVal = ForceFeedbackLoadEffectResult_EffectStorageFull;
     else result->ulVal = ForceFeedbackLoadEffectResult_EffectNotSupported;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr)) hr = 0x86854008;
 #endif
 
@@ -909,7 +909,7 @@ static HRESULT WINAPI motor_PauseAllEffects( IForceFeedbackMotor *iface )
 
     TRACE( "iface %p.\n", iface );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HRESULT hr = S_OK;
 
@@ -933,7 +933,7 @@ static HRESULT WINAPI motor_ResumeAllEffects( IForceFeedbackMotor *iface )
 
     TRACE( "iface %p.\n", iface );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HRESULT hr = S_OK;
 
@@ -957,7 +957,7 @@ static HRESULT WINAPI motor_StopAllEffects( IForceFeedbackMotor *iface )
 
     TRACE( "iface %p.\n", iface );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return IDirectInputEffectDriver_SendForceFeedbackCommand( impl->driver, 0, DISFFC_STOPALL );
 #else
     return IDirectInputDevice8_SendForceFeedbackCommand( impl->device, DISFFC_STOPALL );
@@ -971,7 +971,7 @@ static HRESULT motor_try_disable_async( IUnknown *invoker, IUnknown *param, PROP
 
     if (!called_async) return STATUS_PENDING;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     result->vt = VT_BOOL;
     result->boolVal = FALSE;
     EnterCriticalSection( &impl->cs );
@@ -1006,7 +1006,7 @@ static HRESULT motor_try_enable_async( IUnknown *invoker, IUnknown *param, PROPV
 
     if (!called_async) return STATUS_PENDING;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     result->vt = VT_BOOL;
     result->boolVal = FALSE;
     EnterCriticalSection( &impl->cs );
@@ -1041,7 +1041,7 @@ static HRESULT motor_try_reset_async( IUnknown *invoker, IUnknown *param, PROPVA
 
     if (!called_async) return STATUS_PENDING;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection( &impl->cs );
     if (FAILED(hr = IDirectInputEffectDriver_SendForceFeedbackCommand( impl->driver, 0, DISFFC_RESET ))) hr = 0x8685400e;
     else IDirectInputEffectDriver_SetGain( impl->driver, 0, impl->gain );
@@ -1064,14 +1064,14 @@ static HRESULT WINAPI motor_TryResetAsync( IForceFeedbackMotor *iface, IAsyncOpe
 static HRESULT motor_unload_effect_async( IUnknown *iface, IUnknown *param, PROPVARIANT *result, BOOL called_async )
 {
     struct effect *effect = impl_from_IForceFeedbackEffect( (IForceFeedbackEffect *)param );
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     IDirectInputEffect *dinput_effect;
 #endif
     HRESULT hr;
 
     if (!called_async) return STATUS_PENDING;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection( &effect->cs );
     if (!effect->handle) hr = S_OK;
     else hr = IDirectInputEffectDriver_DestroyEffect( effect->driver, 0, effect->handle );
@@ -1105,7 +1105,7 @@ static HRESULT WINAPI motor_TryUnloadEffectAsync( IForceFeedbackMotor *iface, IF
     TRACE( "iface %p, effect %p, async_op %p.\n", iface, effect, async_op );
 
     EnterCriticalSection( &impl->cs );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!impl->handle) hr = 0x86854003;
 #else
     if (!impl->effect) hr = E_FAIL;
@@ -1141,7 +1141,7 @@ static const struct IForceFeedbackMotorVtbl motor_vtbl =
     motor_TryUnloadEffectAsync,
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct find_instance_params
 {
     IDirectInput8W *dinput;

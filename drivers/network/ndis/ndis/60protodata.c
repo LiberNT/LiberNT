@@ -170,6 +170,102 @@ NdisReturnNetBufferLists(
     }
 }
 
+/* Every open of an adapter keeps its own packet filter, and the miniport is
+ * programmed with their union: one protocol asking for directed frames only
+ * must not take broadcasts away from another. */
+static BOOLEAN
+Ndis6UpdateOpenPacketFilter(
+    _In_ PNDIS6_PROTOCOL_BINDING Binding,
+    _In_ BOOLEAN Store,
+    _In_ ULONG Filter,
+    _Out_opt_ PULONG Previous,
+    _Out_ PULONG Combined)
+{
+    PLOGICAL_ADAPTER Adapter = Binding->Adapter;
+    PNDIS6_ADAPTER_EXT Ext;
+    PLIST_ENTRY Head, Entry;
+    KSPIN_LOCK *Lock;
+    KIRQL OldIrql;
+
+    *Combined = 0;
+    if (Adapter == NULL)
+        return FALSE;
+    if (Binding->IsLegacyMiniport)
+    {
+        Head = &Adapter->Ndis6LegacyBindingList;
+        Lock = &Adapter->Ndis6LegacyBindingLock;
+    }
+    else
+    {
+        Ext = NDIS6_EXT(Adapter);
+        if (Ext == NULL)
+            return FALSE;
+        Head = &Ext->ProtocolBindingList;
+        Lock = &Ext->ProtocolBindingListLock;
+    }
+
+    KeAcquireSpinLock(Lock, &OldIrql);
+    if (Previous != NULL)
+        *Previous = Binding->PacketFilter;
+    if (Store)
+        Binding->PacketFilter = Filter;
+    for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
+        *Combined |= CONTAINING_RECORD(Entry, NDIS6_PROTOCOL_BINDING, AdapterLink)->PacketFilter;
+    KeReleaseSpinLock(Lock, OldIrql);
+    return TRUE;
+}
+
+static NDIS_STATUS
+Ndis6LegacySetOpenPacketFilter(
+    _In_ PNDIS6_PROTOCOL_BINDING Binding,
+    _Inout_ PNDIS_OID_REQUEST Request,
+    _In_ ULONG Filter)
+{
+    ULONG Previous, Combined, Programmed, Transferred, Ignored;
+    NDIS_STATUS Status;
+
+    if (!Ndis6UpdateOpenPacketFilter(Binding, TRUE, Filter, &Previous, &Combined))
+        return NDIS_STATUS_CLOSING;
+
+    do
+    {
+        Programmed = Combined;
+        Transferred = 0;
+        Status = MiniSetInformation(Binding->Adapter, OID_GEN_CURRENT_PACKET_FILTER,
+                                    sizeof(Programmed), &Programmed, &Transferred);
+        if (Status != NDIS_STATUS_SUCCESS)
+        {
+            Ndis6UpdateOpenPacketFilter(Binding, TRUE, Previous, NULL, &Ignored);
+            return Status;
+        }
+        /* Another open may have changed its filter while this union was programmed */
+        Ndis6UpdateOpenPacketFilter(Binding, FALSE, 0, NULL, &Combined);
+    } while (Combined != Programmed);
+
+    Request->DATA.SET_INFORMATION.BytesRead = sizeof(ULONG);
+    return NDIS_STATUS_SUCCESS;
+}
+
+VOID
+Ndis6CompleteOpenPacketFilter(
+    _In_ PNDIS6_PROTOCOL_PENDING_OID Pending,
+    _Inout_ PNDIS_OID_REQUEST OidRequest,
+    _In_ NDIS_STATUS Status)
+{
+    ULONG Ignored;
+
+    if (Pending == NULL || Pending->CallerPacketFilterBuffer == NULL)
+        return;
+
+    OidRequest->DATA.SET_INFORMATION.InformationBuffer = Pending->CallerPacketFilterBuffer;
+    Pending->CallerPacketFilterBuffer = NULL;
+    if (Status == NDIS_STATUS_SUCCESS)
+        OidRequest->DATA.SET_INFORMATION.BytesRead = sizeof(ULONG);
+    else
+        Ndis6UpdateOpenPacketFilter(Pending->Binding, TRUE, Pending->PreviousPacketFilter, NULL, &Ignored);
+    /* FIXME: an open that changes its filter while this union is in flight is not reprogrammed */
+}
+
 static NDIS_STATUS
 Ndis6LegacyProtocolOidRequest(
     _In_ PNDIS6_PROTOCOL_BINDING Binding,
@@ -206,6 +302,18 @@ Ndis6LegacyProtocolOidRequest(
             Request->DATA.QUERY_INFORMATION.BytesNeeded = 0;
             if (Length != 0 && Buffer == NULL)
                 return NDIS_STATUS_INVALID_PARAMETER;
+            if (Oid == OID_GEN_CURRENT_PACKET_FILTER)
+            {
+                /* An open reads back its own filter, not the miniport's union */
+                if (Length < sizeof(ULONG))
+                {
+                    Request->DATA.QUERY_INFORMATION.BytesNeeded = sizeof(ULONG);
+                    return NDIS_STATUS_INVALID_LENGTH;
+                }
+                *(PULONG)Buffer = ReadULongNoFence(&Binding->PacketFilter);
+                Request->DATA.QUERY_INFORMATION.BytesWritten = sizeof(ULONG);
+                return NDIS_STATUS_SUCCESS;
+            }
             Status = MiniQueryInformation(Adapter, Oid, Length, Buffer, &Transferred);
             Request->DATA.QUERY_INFORMATION.BytesWritten = Transferred;
             return Status;
@@ -218,6 +326,15 @@ Ndis6LegacyProtocolOidRequest(
             Request->DATA.SET_INFORMATION.BytesNeeded = 0;
             if (Length != 0 && Buffer == NULL)
                 return NDIS_STATUS_INVALID_PARAMETER;
+            if (Oid == OID_GEN_CURRENT_PACKET_FILTER)
+            {
+                if (Length < sizeof(ULONG))
+                {
+                    Request->DATA.SET_INFORMATION.BytesNeeded = sizeof(ULONG);
+                    return NDIS_STATUS_INVALID_LENGTH;
+                }
+                return Ndis6LegacySetOpenPacketFilter(Binding, Request, *(PULONG)Buffer);
+            }
             Status = MiniSetInformation(Adapter, Oid, Length, Buffer, &Transferred);
             Request->DATA.SET_INFORMATION.BytesRead = Transferred;
             if (Status == NDIS_STATUS_SUCCESS &&
@@ -271,6 +388,19 @@ NdisOidRequest(
         return NDIS_STATUS_NOT_SUPPORTED;
     }
 
+    if (OidRequest->RequestType == NdisRequestQueryInformation &&
+        OidRequest->DATA.QUERY_INFORMATION.Oid == OID_GEN_CURRENT_PACKET_FILTER &&
+        OidRequest->DATA.QUERY_INFORMATION.InformationBuffer != NULL &&
+        OidRequest->DATA.QUERY_INFORMATION.InformationBufferLength >= sizeof(ULONG))
+    {
+        /* An open reads back its own filter, not the miniport's union */
+        *(PULONG)OidRequest->DATA.QUERY_INFORMATION.InformationBuffer = ReadULongNoFence(&Binding->PacketFilter);
+        OidRequest->DATA.QUERY_INFORMATION.BytesWritten = sizeof(ULONG);
+        OidRequest->DATA.QUERY_INFORMATION.BytesNeeded = 0;
+        Ndis6DereferenceProtocolBinding(Binding);
+        return NDIS_STATUS_SUCCESS;
+    }
+
     /* For a real protocol binding we can wire async completion. Allocate
      * a pending context and keep the protocol's RequestId unchanged. */
     if (Binding != NULL)
@@ -298,6 +428,18 @@ NdisOidRequest(
         /* NdisReserved belongs to NDIS; RequestId remains caller-opaque all
          * the way through filters and the miniport. */
         Ndis6SetPendingOidContext(OidRequest, Pending);
+
+        if (OidRequest->RequestType == NdisRequestSetInformation &&
+            OidRequest->DATA.SET_INFORMATION.Oid == OID_GEN_CURRENT_PACKET_FILTER &&
+            OidRequest->DATA.SET_INFORMATION.InformationBuffer != NULL &&
+            OidRequest->DATA.SET_INFORMATION.InformationBufferLength == sizeof(ULONG) &&
+            Ndis6UpdateOpenPacketFilter(Binding, TRUE,
+                                        *(PULONG)OidRequest->DATA.SET_INFORMATION.InformationBuffer,
+                                        &Pending->PreviousPacketFilter, &Pending->CombinedPacketFilter))
+        {
+            Pending->CallerPacketFilterBuffer = OidRequest->DATA.SET_INFORMATION.InformationBuffer;
+            OidRequest->DATA.SET_INFORMATION.InformationBuffer = &Pending->CombinedPacketFilter;
+        }
     }
 
     Status = Ndis6FilterDispatchOidRequest(Adapter, OidRequest);
@@ -315,6 +457,7 @@ NdisOidRequest(
     {
         BOOLEAN Removed = FALSE;
 
+        Ndis6CompleteOpenPacketFilter(Pending, OidRequest, Status);
         Ndis6ClearPendingOidContext(OidRequest);
         KeAcquireSpinLock(&Binding->PendingOidRequestsLock, &OldIrql);
         if (Pending->Listed)
@@ -360,6 +503,7 @@ NdisSynchronousOidRequest(
         return NDIS_STATUS_CLOSING;
     }
 
+    /* TODO: keep a synchronous OID_GEN_CURRENT_PACKET_FILTER per open and send the union, as NdisOidRequest does */
     Status = Ndis6FilterDispatchSynchronousOidRequest(Adapter, OidRequest);
     Ndis6DereferenceProtocolBinding(Binding);
     return Status;

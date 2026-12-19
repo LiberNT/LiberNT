@@ -152,7 +152,92 @@ cleanup:
         CloseServiceHandle(hScm);
 }
 
+static DWORD SetKeyAccess(PCWSTR KeyName, BOOL Locked)
+{
+    SECURITY_DESCRIPTOR Descriptor;
+    ACL Acl;
+    HKEY Key;
+    DWORD Error, Disposition;
+
+    Error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, KeyName, 0, NULL, 0, WRITE_DAC, NULL, &Key, &Disposition);
+    if (Error != ERROR_SUCCESS)
+        return Error;
+    InitializeSecurityDescriptor(&Descriptor, SECURITY_DESCRIPTOR_REVISION);
+    InitializeAcl(&Acl, sizeof(Acl), ACL_REVISION);
+    SetSecurityDescriptorDacl(&Descriptor, TRUE, Locked ? &Acl : NULL, FALSE);
+    Error = RegSetKeySecurity(Key, DACL_SECURITY_INFORMATION, &Descriptor);
+    RegCloseKey(Key);
+    return Error;
+}
+
+static SC_HANDLE CreateDisabled(SC_HANDLE Manager, PCWSTR Name, PCWSTR DisplayName)
+{
+    SetLastError(0xdeadbeef);
+    return CreateServiceW(Manager, Name, DisplayName, DELETE, SERVICE_WIN32_OWN_PROCESS, SERVICE_DISABLED,
+                          SERVICE_ERROR_IGNORE, L"%SystemRoot%\\system32\\svchost.exe", NULL, NULL, NULL, NULL, NULL);
+}
+
+static void Test_CreateFailure(void)
+{
+    static const struct
+    {
+        PCWSTR Name;
+        PCWSTR DisplayName;
+    } Services[] =
+    {
+        { L"advapi32_apitest_Unwritable1", NULL },
+        { L"advapi32_apitest_Unwritable2", L"advapi32_apitest unwritable display name" },
+    };
+    WCHAR KeyName[128];
+    SC_HANDLE Manager, Service;
+    DWORD Error;
+    UINT i;
+
+    Manager = OpenSCManagerW(NULL, NULL, SC_MANAGER_CONNECT | SC_MANAGER_CREATE_SERVICE);
+    ok(Manager != NULL, "OpenSCManagerW failed, error %lu\n", GetLastError());
+    if (!Manager)
+        return;
+
+    for (i = 0; i < ARRAYSIZE(Services); i++)
+    {
+        StringCbPrintfW(KeyName, sizeof(KeyName), L"System\\CurrentControlSet\\Services\\%ls", Services[i].Name);
+        Error = SetKeyAccess(KeyName, TRUE);
+        ok(Error == ERROR_SUCCESS, "[%u] Locking the service key failed, error %lu\n", i, Error);
+        if (Error != ERROR_SUCCESS)
+            continue;
+
+        Service = CreateDisabled(Manager, Services[i].Name, Services[i].DisplayName);
+        Error = GetLastError();
+        ok(Service == NULL, "[%u] A service was created without access to its key\n", i);
+        ok(Error == ERROR_ACCESS_DENIED, "[%u] CreateServiceW failed with error %lu\n", i, Error);
+        if (Service)
+            CloseServiceHandle(Service);
+
+        Service = OpenServiceW(Manager, Services[i].Name, DELETE);
+        Error = GetLastError();
+        ok(Service == NULL, "[%u] The failed service can be opened\n", i);
+        ok(Error == ERROR_SERVICE_DOES_NOT_EXIST, "[%u] OpenServiceW failed with error %lu\n", i, Error);
+        if (Service)
+            CloseServiceHandle(Service);
+
+        Error = SetKeyAccess(KeyName, FALSE);
+        ok(Error == ERROR_SUCCESS, "[%u] Unlocking the service key failed, error %lu\n", i, Error);
+        Error = RegDeleteKeyW(HKEY_LOCAL_MACHINE, KeyName);
+        ok(Error == ERROR_SUCCESS, "[%u] Deleting the service key failed, error %lu\n", i, Error);
+
+        Service = CreateDisabled(Manager, Services[i].Name, Services[i].DisplayName);
+        ok(Service != NULL, "[%u] Creating the service again failed, error %lu\n", i, GetLastError());
+        if (Service)
+        {
+            ok(DeleteService(Service), "[%u] DeleteService failed, error %lu\n", i, GetLastError());
+            CloseServiceHandle(Service);
+        }
+    }
+    CloseServiceHandle(Manager);
+}
+
 START_TEST(CreateService)
 {
     Test_CreateService();
+    Test_CreateFailure();
 }

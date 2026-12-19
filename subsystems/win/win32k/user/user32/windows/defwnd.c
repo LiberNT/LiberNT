@@ -74,6 +74,46 @@ SetSysColors(
 }
 
 BOOL
+WINAPI
+UserSetSysColorTable(
+  BOOL Defaults,
+  int cElements,
+  CONST INT *lpaElements,
+  CONST COLORREF *lpaRgbValues)
+{
+  return NtUserSetSysColors(cElements, lpaElements, lpaRgbValues, Defaults ? SSCF_ROS_DEFAULTSONLY : 0);
+}
+
+BOOL
+WINAPI
+UserGetSysColorTable(
+  BOOL Defaults,
+  int cElements,
+  COLORREF *lpaRgbValues)
+{
+  BOOL Previous;
+  int i;
+
+  if (!lpaRgbValues || cElements < 0 || cElements > NUM_SYSCOLORS)
+  {
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+  }
+  if (Defaults)
+  {
+    for (i = 0; i < cElements; i++)
+      lpaRgbValues[i] = (COLORREF)NtUserCallOneParam(i, ONEPARAM_ROUTINE_ROS_GETDEFAULTSYSCOLOR);
+    return TRUE;
+  }
+  Previous = (BOOL)NtUserCallOneParam(FALSE, ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS);
+  for (i = 0; i < cElements; i++)
+    lpaRgbValues[i] = (COLORREF)NtUserCallOneParam(i, ONEPARAM_ROUTINE_ROS_GETSYSCOLOR);
+  if (Previous)
+    NtUserCallOneParam(Previous, ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS);
+  return TRUE;
+}
+
+BOOL
 FASTCALL
 DefSetText(HWND hWnd, PCWSTR String, BOOL Ansi)
 {
@@ -720,7 +760,7 @@ User32DefWindowProc(HWND hWnd,
                     }
                     else
                     {
-                        ButtonWidth = GetSystemMetrics(SM_CXSIZE);
+                        ButtonWidth = GetSystemMetrics(SM_CYSIZE);
                         ButtonHeight = GetSystemMetrics(SM_CYSIZE) - 2;
                     }
 
@@ -767,6 +807,17 @@ User32DefWindowProc(HWND hWnd,
                         Info->rgstate[4] = STATE_SYSTEM_INVISIBLE;
                     }
                     if (GetClassLongPtrW(hWnd, GCL_STYLE) & CS_NOCLOSE) Info->rgstate[5] = STATE_SYSTEM_UNAVAILABLE;
+                    if (ExStyle & WS_EX_LAYOUTRTL)
+                    {
+                        for (Index = 2; Index <= CCHILDREN_TITLEBAR; Index++)
+                        {
+                            ButtonRect = Info->rgrect[Index];
+                            if (!IsRectEmpty(&ButtonRect))
+                                SetRect(&Info->rgrect[Index], WindowRect.left + WindowRect.right - ButtonRect.right,
+                                        ButtonRect.top, WindowRect.left + WindowRect.right - ButtonRect.left,
+                                        ButtonRect.bottom);
+                        }
+                    }
                 }
                 else
                 {
@@ -1068,6 +1119,8 @@ User32DefWindowProc(HWND hWnd,
         case WM_POINTERDOWN:
         case WM_POINTERUPDATE:
         case WM_POINTERUP:
+        case WM_POINTERWHEEL:
+        case WM_POINTERHWHEEL:
         case WM_NCPOINTERDOWN:
         case WM_NCPOINTERUPDATE:
         case WM_NCPOINTERUP:
