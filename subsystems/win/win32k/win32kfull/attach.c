@@ -179,6 +179,7 @@ W32kJoinInputs(
     W32kSetQueueWindow(&Gone->Active, NULL);
     W32kSetQueueWindow(&Gone->Focus, NULL);
     W32kSetQueueWindow(&Gone->Capture, NULL);
+    W32kResetQueueCaret(Gone);
     for (Index = 0; Index < Count; Index++)
     {
         ASSERT(W32kAttachedInput(Threads[Index]) == Gone);
@@ -247,6 +248,11 @@ W32kSplitInputs(
         W32kMoveQueueWindow(&Input->Focus, &New->Focus, Component, Members);
         W32kMoveQueueWindow(&Input->Capture, &New->Capture, Component, Members);
         W32kMoveQueueWindow(&Input->Active, &New->Active, Component, Members);
+        if (Input->Caret.Window != NULL &&
+            W32kThreadListed(Component, Members, ((PW32K_WINDOW)Input->Caret.Window)->Thread))
+        {
+            W32kMoveQueueCaret(Input, New);
+        }
         for (Member = 0; Member < Members; Member++)
         {
             ASSERT(W32kAttachedInput(Component[Member]) == Input);

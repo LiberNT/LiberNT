@@ -53,6 +53,7 @@
 #define W32K_USER_TIMER_MINIMUM 0x0000000AUL
 #define W32K_USER_TIMER_MAXIMUM 0x7FFFFFFFUL
 #define W32K_SYSTEM_TIMER_FLAG 0x40000000UL
+#define W32K_SYSTEM_TIMER_CARET 0xFFFF
 
 #ifndef MAXINTATOM
 #define MAXINTATOM 0xC000
@@ -417,6 +418,7 @@ PW32K_CLASS W32kFindClass(_In_ PW32K_PROCESS W32Process, _In_ RTL_ATOM Atom, _In
 NTSTATUS W32kLookupClassAtom(_In_ PUNICODE_STRING Name, _Out_ PRTL_ATOM Atom);
 PW32K_CLASS_VIEW W32kGetClassView(_Inout_ PW32K_CLASS Class, _In_ PW32K_DESKTOP Desktop);
 VOID W32kDestroyProcessClasses(_Inout_ PW32K_PROCESS W32Process);
+ULONG W32kCopyAtomNameToUser(_In_ RTL_ATOM Atom, _Out_writes_(MaxCount) PWSTR UserBuffer, _In_ ULONG MaxCount);
 VOID W32kReleaseDesktopClassViews(_In_ PW32K_DESKTOP Desktop);
 NTSTATUS W32kEnsureBuiltinClasses(_In_ PW32K_THREAD W32Thread);
 NTSTATUS W32kRegisterSystemClass(_In_ PCWSTR Name, _In_ ULONG Style, _In_ LONG ProcIndex, _In_ ULONG Fnid, _In_ ULONG_PTR Background);
@@ -477,6 +479,8 @@ NTSTATUS W32kCreateQueue(_Inout_ PW32K_THREAD W32Thread);
 VOID W32kDestroyQueue(_Inout_ PW32K_THREAD W32Thread);
 LRESULT W32kSendMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
 BOOLEAN W32kPostMessage(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+UINT_PTR W32kSetSystemTimer(_In_ HWND Window, _In_ UINT_PTR Id, _In_ UINT Elapse);
+BOOL W32kKillSystemTimer(_In_ HWND Window, _In_ UINT_PTR Id);
 BOOLEAN W32kSendNotifyMessage(_In_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 LRESULT W32kSendMessageTimeout(_In_ HWND Handle, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ UINT Flags, _In_ UINT Timeout, _Out_opt_ PBOOLEAN Success);
 VOID W32kWakeQueue(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
@@ -515,8 +519,12 @@ VOID W32kSetCurrentRawInput(_Inout_ PW32K_QUEUE Queue, _In_opt_ PVOID RawInput);
 VOID W32kRawInputProcessExit(_Inout_ PW32K_FULL_PROCESS FullProcess);
 VOID W32kNotifyRawDevice(_In_ HANDLE Device, _In_ USHORT Usage, _In_ WPARAM Change);
 
-/* class.c */
-ULONG W32kCopyAtomNameToUser(_In_ RTL_ATOM Atom, _Out_writes_(MaxCount) PWSTR UserBuffer, _In_ ULONG MaxCount);
+/* caret.c */
+VOID W32kToggleCaret(_In_ PW32K_WINDOW Window);
+VOID W32kShowWindowCaret(_In_ PW32K_WINDOW Window);
+VOID W32kHideWindowCaret(_In_ PW32K_WINDOW Window);
+VOID W32kResetQueueCaret(_Inout_ PW32K_INPUT_QUEUE Input);
+VOID W32kMoveQueueCaret(_Inout_ PW32K_INPUT_QUEUE From, _Inout_ PW32K_INPUT_QUEUE To);
 
 /* clipboard.c */
 VOID NTAPI W32kClipboardWindowStationDelete(_Inout_ PW32K_WINSTA WindowStation);

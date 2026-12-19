@@ -374,6 +374,10 @@ W32kSetWindowPos(
     W32kInvalidateDces();
     W32kExposeWindowPos(Window, &OldScreenWindow, &OldScreenClient, &OldVisible, Pos.flags);
     W32kRgnFree(&OldVisible);
+    if (Pos.flags & SWP_HIDEWINDOW)
+        W32kHideWindowCaret(Window);
+    else if (Pos.flags & SWP_SHOWWINDOW)
+        W32kShowWindowCaret(Window);
 
     if (!(Pos.flags & (SWP_NOACTIVATE | SWP_HIDEWINDOW)))
     {

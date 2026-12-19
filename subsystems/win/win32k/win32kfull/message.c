@@ -2236,23 +2236,32 @@ NtUserSetSystemTimer(
     return Result;
 }
 
+UINT_PTR
+W32kSetSystemTimer(
+    _In_ HWND Window,
+    _In_ UINT_PTR Id,
+    _In_ UINT Elapse)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    return W32kSetTimerLocked(Window, Id, Elapse, 0, WM_SYSTIMER);
+}
+
 static
 BOOL
-W32kKillTimerService(
+W32kKillTimerLocked(
     _In_opt_ HWND Handle,
     _In_ UINT_PTR Id,
-    _In_ UINT Message)
+    _In_ UINT Message,
+    _In_ BOOLEAN ReportMissing)
 {
     PW32K_WINDOW Window;
     PW32K_QUEUE Queue;
     PW32K_TIMER Timer = NULL;
 
-    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
 
-    if (W32kGetCurrentThread() == NULL)
-        return FALSE;
-
-    W32kEnterUserExclusive();
     Queue = W32kTimerQueue(Handle, &Window);
     if (Queue != NULL)
         Timer = W32kFindTimer(Queue, Handle, Id, Message);
@@ -2262,12 +2271,42 @@ W32kKillTimerService(
         ExFreePoolWithTag(Timer, W32K_TAG_TIMER);
         W32kRefreshQueueBits(Queue);
     }
-    else if (Queue != NULL)
+    else if (Queue != NULL && ReportMissing)
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
     }
-    W32kLeaveUser();
     return Timer != NULL;
+}
+
+BOOL
+W32kKillSystemTimer(
+    _In_ HWND Window,
+    _In_ UINT_PTR Id)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    return W32kKillTimerLocked(Window, Id, WM_SYSTIMER, FALSE);
+}
+
+static
+BOOL
+W32kKillTimerService(
+    _In_opt_ HWND Handle,
+    _In_ UINT_PTR Id,
+    _In_ UINT Message)
+{
+    BOOL Killed;
+
+    PAGED_CODE();
+
+    if (W32kGetCurrentThread() == NULL)
+        return FALSE;
+
+    W32kEnterUserExclusive();
+    Killed = W32kKillTimerLocked(Handle, Id, Message, TRUE);
+    W32kLeaveUser();
+    return Killed;
 }
 
 BOOL
@@ -2377,7 +2416,9 @@ NtUserDispatchMessage(
 
     if (Message.message == WM_SYSTIMER)
     {
-        /* TODO: the system timer handlers (caret blink, tracking, menu scrolling) */
+        if (Message.wParam == W32K_SYSTEM_TIMER_CARET)
+            W32kToggleCaret(Window);
+        /* TODO: the other system timer handlers (mouse tracking, menu scrolling) */
         W32kLeaveUser();
         return 0;
     }

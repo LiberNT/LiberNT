@@ -84,6 +84,7 @@ typedef enum _W32K_SPI_INDEX
     W32kSpiMouseAcceleration,
     W32kSpiAudioDescriptionOn,
     W32kSpiAudioDescriptionLocale,
+    W32kSpiCaretBlinkTime,
     W32kSpiTableCount
 } W32K_SPI_INDEX;
 
@@ -135,6 +136,7 @@ static const W32K_SPI_VALUE W32kSpiValues[] =
     W32K_SPI(0, 0, W32kSpiInt, W32kSpiKeyMouse, L"MouseSpeed", 1),
     W32K_SPI(0, 0, W32kSpiBool, W32kSpiKeyAudioDescription, L"On", FALSE),
     W32K_SPI(0, 0, W32kSpiDword, W32kSpiKeyAudioDescription, L"Locale", 0),
+    W32K_SPI(0, 0, W32kSpiInt, W32kSpiKeyDesktop, L"CursorBlinkRate", 530),
 
     /* The plain get and set pairs */
     W32K_SPI(SPI_GETBEEP, SPI_SETBEEP, W32kSpiYesNo, W32kSpiKeySound, L"Beep", TRUE),
@@ -278,6 +280,25 @@ W32kGetDoubleClickTime(VOID)
     ASSERT(W32kIsUserLocked());
 
     return (UINT)W32kSysParams.Values[W32kSpiDoubleClickTime];
+}
+
+UINT
+NTAPI
+W32kGetCaretBlinkTime(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+
+    return (UINT)W32kSysParams.Values[W32kSpiCaretBlinkTime];
+}
+
+VOID
+NTAPI
+W32kSetCaretBlinkTime(
+    _In_ UINT Time)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kSysParams.Values[W32kSpiCaretBlinkTime] = (LONG)Time;
 }
 
 UINT

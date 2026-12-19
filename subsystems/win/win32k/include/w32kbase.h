@@ -186,6 +186,15 @@ typedef enum _W32K_SYSTEM_CURSOR
 } W32K_SYSTEM_CURSOR;
 
 /* The input state threads share: one per thread until AttachThreadInput joins them */
+typedef struct _W32K_CARET
+{
+    PW32K_USER_OBJECT Window;
+    HANDLE Bitmap;
+    RECT Rect;
+    LONG Hide;
+    BOOLEAN On;
+} W32K_CARET, *PW32K_CARET;
+
 typedef struct _W32K_INPUT_QUEUE
 {
     LONG Threads;
@@ -195,6 +204,7 @@ typedef struct _W32K_INPUT_QUEUE
     PW32K_USER_OBJECT Active;
     PW32K_USER_OBJECT Focus;
     PW32K_USER_OBJECT Capture;
+    W32K_CARET Caret;
     LIST_ENTRY Messages;
     UCHAR KeyState[256];
 } W32K_INPUT_QUEUE, *PW32K_INPUT_QUEUE;
@@ -226,6 +236,8 @@ W32KBASEAPI VOID NTAPI W32kGetCursorPosition(_Out_ PPOINT Position);
 W32KBASEAPI VOID NTAPI W32kClampCursorPosition(_Inout_ PPOINT Point);
 W32KBASEAPI BOOLEAN NTAPI W32kSetCursorPosition(_In_ LONG X, _In_ LONG Y);
 W32KBASEAPI UINT NTAPI W32kGetDoubleClickTime(VOID);
+W32KBASEAPI UINT NTAPI W32kGetCaretBlinkTime(VOID);
+W32KBASEAPI VOID NTAPI W32kSetCaretBlinkTime(_In_ UINT Time);
 W32KBASEAPI PVOID NTAPI W32kAllocateDesktopHeap(_In_ PW32K_DESKTOP Desktop, _In_ SIZE_T Size);
 W32KBASEAPI VOID NTAPI W32kFreeDesktopHeap(_In_ PW32K_DESKTOP Desktop, _In_ PVOID Block);
 W32KBASEAPI ULONG NTAPI W32kDesktopHeapOffset(_In_ PW32K_DESKTOP Desktop, _In_ PVOID Block);

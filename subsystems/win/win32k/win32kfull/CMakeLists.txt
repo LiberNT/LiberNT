@@ -5,6 +5,7 @@ add_library(win32kfull MODULE
     init.c
     logon.c
     callback.c
+    caret.c
     class.c
     clipboard.c
     defwnd.c

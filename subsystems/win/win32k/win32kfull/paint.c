@@ -1584,6 +1584,7 @@ NtUserBeginPaint(
         return NULL;
     }
     W32kThreadLock(Window, &WindowLock);
+    W32kHideWindowCaret(Window);
     Dc = W32kBeginPaint(Window, &Paint);
     if (Dc != NULL && (UserPaint == NULL || !W32kPaintCopyOut(UserPaint, &Paint, sizeof(Paint))))
     {
@@ -1601,31 +1602,38 @@ NtUserEndPaint(
     _In_ HWND Handle,
     _In_ const PAINTSTRUCT *UserPaint)
 {
+    PW32K_WINDOW Window;
     NTSTATUS Status = STATUS_SUCCESS;
     HDC Dc = NULL;
 
     PAGED_CODE();
-    UNREFERENCED_PARAMETER(Handle);
 
-    if (UserPaint == NULL)
-        return FALSE;
-    _SEH2_TRY
+    if (UserPaint != NULL)
     {
-        ProbeForRead(UserPaint, sizeof(*UserPaint), sizeof(ULONG));
-        Dc = UserPaint->hdc;
+        _SEH2_TRY
+        {
+            ProbeForRead(UserPaint, sizeof(*UserPaint), sizeof(ULONG));
+            Dc = UserPaint->hdc;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
     }
-    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
-    {
-        Status = _SEH2_GetExceptionCode();
-    }
-    _SEH2_END;
+
+    W32kEnterUserExclusive();
+    if (UserPaint != NULL && NT_SUCCESS(Status))
+        W32kEndPaint(Dc);
+    Window = W32kValidateWindow(Handle);
+    if (Window != NULL)
+        W32kShowWindowCaret(Window);
+    W32kLeaveUser();
+
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastNtError(Status);
         return FALSE;
     }
-    W32kEnterUserExclusive();
-    W32kEndPaint(Dc);
-    W32kLeaveUser();
-    return TRUE;
+    return UserPaint != NULL;
 }

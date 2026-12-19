@@ -193,6 +193,11 @@ BOOLEAN W32kLockDcPair(_In_ HDC TargetHandle, _In_ HDC SourceHandle, _Out_ PW32K
 VOID W32kUnlockDcPair(_In_ PW32K_DC Target, _In_ PW32K_DC Source);
 HBITMAP APIENTRY NtGdiCreateBitmap(_In_ INT Width, _In_ INT Height, _In_ UINT Planes, _In_ UINT BitsPerPixel, _In_opt_ PBYTE Bits);
 BOOL APIENTRY NtGdiPatBlt(_In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT Width, _In_ INT Height, _In_ DWORD Rop);
+HDC APIENTRY NtGdiCreateCompatibleDC(_In_opt_ HDC Handle);
+HGDIOBJ APIENTRY NtGdiSelectBrush(_In_ HDC Handle, _In_ HBRUSH BrushHandle);
+HGDIOBJ APIENTRY NtGdiSelectBitmap(_In_ HDC Handle, _In_ HBITMAP BitmapHandle);
+BOOL APIENTRY NtGdiBitBlt(_In_ HDC TargetHandle, _In_ INT TargetX, _In_ INT TargetY, _In_ INT Width, _In_ INT Height, _In_opt_ HDC SourceHandle, _In_ INT SourceX, _In_ INT SourceY, _In_ DWORD Rop, _In_ DWORD BackColor, _In_ FLONG Flags);
+W32KBASEAPI BOOL APIENTRY NtGdiDeleteObjectApp(_In_ HANDLE Object);
 VOID W32kFontReleaseDc(_Inout_ PW32K_DC Dc);
 INT W32kDcGetDeviceCaps(_In_ PW32K_DC Dc, _In_ INT Index);
 HGDIOBJ W32kStockAwareHandle(_In_ PW32K_GDI_OBJECT Object);

@@ -347,3 +347,5 @@
 @ stdcall NtUserGetKeyboardLayout(long)
 @ stdcall NtUserGetKeyboardLayoutList(long ptr)
 @ stdcall W32kWindowStationFullState(ptr)
+@ stdcall W32kGetCaretBlinkTime()
+@ stdcall W32kSetCaretBlinkTime(long)

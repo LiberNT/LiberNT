@@ -853,6 +853,8 @@ W32kReleaseWindowInput(
         W32kSetQueueWindow(&Input->Focus, NULL);
     if ((PW32K_WINDOW)Input->Capture == Window)
         W32kSetQueueWindow(&Input->Capture, NULL);
+    if ((PW32K_WINDOW)Input->Caret.Window == Window)
+        W32kResetQueueCaret(Input);
 }
 
 static
@@ -1373,10 +1375,17 @@ NtUserGetGUIThreadInfo(
     Info.cbSize = sizeof(Info);
     if (Input != NULL)
     {
-        /* TODO: the caret, menu and move-size state of the queue */
+        /* TODO: the menu and move-size state of the queue */
         Info.hwndActive = W32kWindowHandle((PW32K_WINDOW)Input->Active);
         Info.hwndFocus = W32kWindowHandle((PW32K_WINDOW)Input->Focus);
         Info.hwndCapture = W32kWindowHandle((PW32K_WINDOW)Input->Capture);
+        if (Input->Caret.Window != NULL)
+        {
+            Info.hwndCaret = W32kWindowHandle((PW32K_WINDOW)Input->Caret.Window);
+            Info.rcCaret = Input->Caret.Rect;
+            if (Input->Caret.Hide == 0)
+                Info.flags |= GUI_CARETBLINKING;
+        }
     }
     W32kLeaveUser();
     if (Thread != NULL)
