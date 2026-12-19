@@ -417,6 +417,7 @@ NtfsUnlinkOpenFile(_In_ PVolumeContextBlock VolCB,
                                            FileCB->FileRec);
     InterlockedIncrement(&VolCB->DirGeneration);
     NtfsEvictCachedRecord(VolCB, DeletePath, (USHORT)DeletePathLength, FALSE);
+    NtfsEvictCachedRecordsOfFile(VolCB, BaseStream->FileReference);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("NtfsFsdCleanup: unlink failed 0x%08lx\n", Status);
@@ -732,6 +733,7 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
                               DeletePath,
                               (USHORT)DeletePathLength,
                               RecordDeleted);
+        NtfsEvictCachedRecordsOfFile(VolCB, FileCB->StreamCB->FileReference);
     }
     if (Deleted && !Unlinked)
         NtfsRecordNameMissing(VolCB, DeletePath, (USHORT)DeletePathLength);
