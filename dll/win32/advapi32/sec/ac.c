@@ -414,6 +414,7 @@ ConvertErr:
     RtlFreeHeap(RtlGetProcessHeap(),
                 0,
                 *pTrusteeW);
+    *pTrusteeW = NULL;
 
     return ErrorCode;
 }
