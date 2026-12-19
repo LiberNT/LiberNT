@@ -1,6 +1,28 @@
 
 #include <math.h>
 #include <errno.h>
+#include <fenv.h>
+
+#ifdef UCRT_X87_MATH
+/* Raise floating-point exception flags by arithmetic: the CRT math library
+   does not link the header-inline exception raiser. The volatile operands
+   force the computation at runtime. */
+static void raise_fp_flags(int flags)
+{
+    static volatile double zero = 0.0, one = 1.0, three = 3.0;
+    static volatile double tiny = 2.2250738585072014e-308;
+    static volatile double denormal = 4.9406564584124654e-324;
+    static volatile double big = 1.7976931348623157e308;
+    volatile double sink;
+    if (flags & FE_DIVBYZERO) { sink = one / zero; (void)sink; }
+    if (flags & FE_INVALID) { sink = zero / zero; (void)sink; }
+    if (flags & FE_DENORMAL) { sink = denormal * one; (void)sink; }
+    if (flags & FE_OVERFLOW) { sink = big * big; (void)sink; }
+    if (flags & FE_UNDERFLOW) { sink = tiny * tiny; (void)sink; }
+    if (flags & FE_INEXACT) { sink = one / three; (void)sink; }
+}
+#endif
+
 #include <stdint.h>
 
 static int IsIntegral(float x)
@@ -38,15 +60,46 @@ exp2f(
             return FLOAT_MAX * TWO;
         }
         if (x <= -150.0f)
+        {
+#ifdef UCRT_X87_MATH
+            /* Windows x87 hard underflow to zero reports ERANGE and raises
+               underflow and inexact; amd64 returns zero silently. */
+            errno = ERANGE;
+            raise_fp_flags(FE_UNDERFLOW | FE_INEXACT);
+#endif
             return 0.0f;
+        }
         if (IsIntegral(x))
         {
             union { float f; uint32_t i; } u;
             int n = (int)x;
 
             u.i = n >= -126 ? (uint32_t)(n + 127) << 23 : 1U << (n + 149);
+#ifdef UCRT_X87_MATH
+            if (n < -126)
+            {
+                /* The exact subnormal result returning through st(0) raises
+                   the x87 denormal exception. */
+                raise_fp_flags(FE_DENORMAL);
+            }
+#endif
             return u.f;
         }
+#ifdef UCRT_X87_MATH
+        if (x < -126.0f)
+        {
+            /* Non-integral exponents in the subnormal-result range: exact in
+               extended precision, so no underflow; inexact from the
+               computation, denormal from the subnormal st(0) return. */
+            fenv_t Env;
+            float Result;
+            fegetenv(&Env);
+            Result = powf(TWO, x);
+            fesetenv(&Env);
+            raise_fp_flags(FE_DENORMAL | FE_INEXACT);
+            return Result;
+        }
+#endif
     }
 
     return powf(TWO, x);
