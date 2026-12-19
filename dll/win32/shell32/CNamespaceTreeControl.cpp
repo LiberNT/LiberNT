@@ -1718,17 +1718,15 @@ public:
     STDMETHODIMP DragEnter(IDataObject *DataObject, DWORD KeyState, POINTL Point, DWORD *Effect) override
     {
         POINT ScreenPoint = { Point.x, Point.y };
-        HRESULT hr;
 
         if (!DataObject || !Effect)
             return E_INVALIDARG;
 
         EndDrag();
         m_DragData = DataObject;
-        hr = TrackDropItem(KeyState, Point, Effect);
         if (SUCCEEDED(ShellObjectCreator<CDropTargetHelper>(IID_PPV_ARG(IDropTargetHelper, &m_DropHelper))))
             m_DropHelper->DragEnter(m_Tree, DataObject, &ScreenPoint, *Effect);
-        return hr;
+        return S_OK;
     }
 
     STDMETHODIMP DragOver(DWORD KeyState, POINTL Point, DWORD *Effect) override
@@ -1761,7 +1759,6 @@ public:
         POINT ScreenPoint = { Point.x, Point.y };
         CComPtr<IDropTarget> Target;
         DWORD Tracked;
-        HRESULT hr = S_OK;
 
         if (!DataObject || !Effect)
             return E_INVALIDARG;
@@ -1779,12 +1776,11 @@ public:
         LeaveDropItem();
         m_DragData.Release();
         if (Target && Tracked != DROPEFFECT_NONE)
-            hr = Target->Drop(DataObject, KeyState, Point, Effect);
-        else if (Target)
+            return Target->Drop(DataObject, KeyState, Point, Effect);
+        if (Target)
             Target->DragLeave();
-        else
-            *Effect = DROPEFFECT_NONE;
-        return hr;
+        *Effect = DROPEFFECT_NONE;
+        return S_OK;
     }
 };
 

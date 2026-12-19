@@ -219,6 +219,9 @@ Cleanup:
 }
 
 static void
+TestRejectedDrop(HWND Host, IShellItem *RootItem);
+
+static void
 TestFolder(HWND Host, NSTCSTYLE Style, PCWSTR Dir, PCWSTR Name, PCWSTR Source, UINT Index)
 {
     WCHAR Dest[MAX_PATH], Target[MAX_PATH];
@@ -232,9 +235,213 @@ TestFolder(HWND Host, NSTCSTYLE Style, PCWSTR Dir, PCWSTR Name, PCWSTR Source, U
     ok_hex(hr, S_OK);
     if (DestItem)
         TestDrop(Host, Style, DestItem, Source, Target);
+    if (DestItem && Index == 1)
+    {
+        trace("Folder, rejected drop\n");
+        TestRejectedDrop(Host, DestItem);
+    }
     DestItem.Release();
     DeleteFileW(Target);
     ok(RemoveDirectoryW(Dest), "RemoveDirectoryW failed: %lu\n", GetLastError());
+}
+
+
+class CEmptyDataObject : public IDataObject
+{
+public:
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (riid == IID_IUnknown || riid == IID_IDataObject)
+        {
+            *ppv = static_cast<IDataObject *>(this);
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+
+    STDMETHODIMP_(ULONG) AddRef() override
+    {
+        return 2;
+    }
+
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        return 1;
+    }
+
+    STDMETHODIMP GetData(FORMATETC *pformatetcIn, STGMEDIUM *pmedium) override
+    {
+        return DV_E_FORMATETC;
+    }
+
+    STDMETHODIMP GetDataHere(FORMATETC *pformatetc, STGMEDIUM *pmedium) override
+    {
+        return DV_E_FORMATETC;
+    }
+
+    STDMETHODIMP QueryGetData(FORMATETC *pformatetc) override
+    {
+        return DV_E_FORMATETC;
+    }
+
+    STDMETHODIMP GetCanonicalFormatEtc(FORMATETC *pformatectIn, FORMATETC *pformatetcOut) override
+    {
+        pformatetcOut->ptd = NULL;
+        return E_NOTIMPL;
+    }
+
+    STDMETHODIMP SetData(FORMATETC *pformatetc, STGMEDIUM *pmedium, BOOL fRelease) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHODIMP EnumFormatEtc(DWORD dwDirection, IEnumFORMATETC **ppenumFormatEtc) override
+    {
+        *ppenumFormatEtc = NULL;
+        return E_NOTIMPL;
+    }
+
+    STDMETHODIMP DAdvise(FORMATETC *pformatetc, DWORD advf, IAdviseSink *pAdvSink, DWORD *pdwConnection) override
+    {
+        return OLE_E_ADVISENOTSUPPORTED;
+    }
+
+    STDMETHODIMP DUnadvise(DWORD dwConnection) override
+    {
+        return OLE_E_ADVISENOTSUPPORTED;
+    }
+
+    STDMETHODIMP EnumDAdvise(IEnumSTATDATA **ppenumAdvise) override
+    {
+        return OLE_E_ADVISENOTSUPPORTED;
+    }
+};
+
+static void
+TestRejectedDrop(HWND Host, IShellItem *RootItem)
+{
+    CComPtr<INameSpaceTreeControl> Control;
+    CComPtr<IDropTarget> DropTarget;
+    CComPtr<IOleWindow> Window;
+    CEmptyDataObject DataObject;
+    RECT rc = { 0, 0, 300, 200 };
+    HWND View = NULL, Tree = NULL;
+    HTREEITEM Root;
+    POINT Point;
+    POINTL DropPoint, Away;
+    CComPtr<IDataObject> FileData;
+    WCHAR Path[MAX_PATH];
+    DWORD Effect;
+    HRESULT hr;
+
+    hr = CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER,
+                          IID_PPV_ARG(INameSpaceTreeControl, &Control));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = Control->Initialize(Host, &rc, NSTCS_HASEXPANDOS);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = Control->AppendRoot(RootItem, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = Control->QueryInterface(IID_PPV_ARG(IOleWindow, &Window));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = Window->GetWindow(&View);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr) || !View)
+        goto Cleanup;
+    Tree = FindWindowExW(View, NULL, WC_TREEVIEWW, NULL);
+    ok(Tree != NULL, "The folder tree has no tree view control\n");
+    if (!Tree)
+        goto Cleanup;
+    hr = Control->QueryInterface(IID_PPV_ARG(IDropTarget, &DropTarget));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
+
+    Root = TreeView_GetRoot(Tree);
+    ok(Root != NULL, "The folder tree has no root item\n");
+    if (!Root || !TreeView_GetItemRect(Tree, Root, &rc, TRUE))
+    {
+        ok(0, "The root item has no rectangle\n");
+        goto Cleanup;
+    }
+    Point.x = (rc.left + rc.right) / 2;
+    Point.y = (rc.top + rc.bottom) / 2;
+    ClientToScreen(Tree, &Point);
+    DropPoint.x = Point.x;
+    DropPoint.y = Point.y;
+
+    Away.x = Point.x;
+    Away.y = Point.y + 150;
+
+    Effect = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+    hr = DropTarget->DragEnter(&DataObject, 0, DropPoint, &Effect);
+    ok_hex(hr, S_OK);
+    ok_long(Effect, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+    ok(TreeView_GetDropHilight(Tree) == NULL, "DragEnter highlighted an item\n");
+
+    Effect = DROPEFFECT_COPY;
+    hr = DropTarget->DragOver(0, DropPoint, &Effect);
+    ok_hex(hr, S_OK);
+    ok_long(Effect, DROPEFFECT_NONE);
+    ok(TreeView_GetDropHilight(Tree) == Root, "DragOver did not highlight the root item\n");
+
+    Effect = DROPEFFECT_COPY;
+    hr = DropTarget->Drop(&DataObject, 0, DropPoint, &Effect);
+    ok_hex(hr, S_OK);
+    ok_long(Effect, DROPEFFECT_NONE);
+    ok(TreeView_GetDropHilight(Tree) == NULL, "The root item is still highlighted after the drop\n");
+
+    Effect = DROPEFFECT_COPY;
+    hr = DropTarget->DragEnter(&DataObject, 0, Away, &Effect);
+    ok_hex(hr, S_OK);
+    ok_long(Effect, DROPEFFECT_COPY);
+    Effect = DROPEFFECT_COPY;
+    hr = DropTarget->DragOver(0, Away, &Effect);
+    ok_hex(hr, S_OK);
+    ok_long(Effect, DROPEFFECT_NONE);
+    ok(TreeView_GetDropHilight(Tree) == NULL, "An item is highlighted away from the items\n");
+    hr = DropTarget->DragLeave();
+    ok_hex(hr, S_OK);
+
+    if (!GetModuleFileNameW(NULL, Path, _countof(Path)))
+    {
+        ok(0, "GetModuleFileNameW failed: %lu\n", GetLastError());
+        goto Cleanup;
+    }
+    hr = GetFileDataObject(Path, &FileData);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
+    Effect = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+    hr = DropTarget->DragEnter(FileData, 0, DropPoint, &Effect);
+    ok_hex(hr, S_OK);
+    ok_long(Effect, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK);
+    Effect = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+    hr = DropTarget->DragOver(0, DropPoint, &Effect);
+    ok_hex(hr, S_OK);
+    ok_long(Effect, DROPEFFECT_MOVE);
+    ok(TreeView_GetDropHilight(Tree) == Root, "DragOver did not highlight the root item\n");
+    Effect = DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK;
+    hr = DropTarget->DragOver(0, Away, &Effect);
+    ok_hex(hr, S_OK);
+    ok_long(Effect, DROPEFFECT_NONE);
+    hr = DropTarget->DragLeave();
+    ok_hex(hr, S_OK);
+    ok(TreeView_GetDropHilight(Tree) == NULL, "An item is still highlighted after DragLeave\n");
+
+Cleanup:
+    FileData.Release();
+    DropTarget.Release();
+    if (View)
+        DestroyWindow(View);
 }
 
 START_TEST(FolderTreeDrop)
