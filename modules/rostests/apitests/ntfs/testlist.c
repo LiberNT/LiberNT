@@ -35,6 +35,7 @@ extern void func_ShortNameDelete(void);
 extern void func_ShortNameReplace(void);
 extern void func_ShortNameReuse(void);
 extern void func_ShortNameMove(void);
+extern void func_StreamAfterChange(void);
 
 const struct test winetest_testlist[] =
 {
@@ -65,5 +66,6 @@ const struct test winetest_testlist[] =
     { "ShortNameReplace", func_ShortNameReplace },
     { "ShortNameReuse", func_ShortNameReuse },
     { "ShortNameMove", func_ShortNameMove },
+    { "StreamAfterChange", func_StreamAfterChange },
     { 0, 0 }
 };
