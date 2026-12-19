@@ -1,6 +1,5 @@
 
 add_subdirectory(adns)
-add_subdirectory(cardlib)
 add_subdirectory(fatfs)
 add_subdirectory(faudio)
 if(NOT MSVC)

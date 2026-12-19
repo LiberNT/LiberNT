@@ -1,0 +1,37 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Run a command line tool and compare what it wrote
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#include <apitest.h>
+#include <winnls.h>
+#include <wincon.h>
+#include <winuser.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct _TOOL_TEST
+{
+    PCWSTR Arguments;
+    DWORD Result;
+    PCSTR Output;
+    PCSTR Errors;
+} TOOL_TEST, *PTOOL_TEST;
+
+extern CHAR Output[64 * 1024];
+extern CHAR Errors[16 * 1024];
+
+BOOL IsEnglish(VOID);
+DWORD RunTool(PCWSTR Tool, PCWSTR Arguments, PCSTR Input);
+BOOL RunToolWithKeys(PCWSTR Tool, PCWSTR Arguments, PCWSTR EarlyKeys, PCWSTR Keys, PDWORD Result);
+VOID CheckTool(PCWSTR Tool, const TOOL_TEST *Tests, ULONG Count);
+BOOL CreateTestFolder(PWSTR Folder);
+VOID CreateTestFile(PCWSTR Folder, PCWSTR Name, PCSTR Text);
+VOID DeleteTestFolder(PCWSTR Folder);
+VOID EnterTestFolder(PCWSTR Folder);
+VOID LeaveTestFolder(VOID);

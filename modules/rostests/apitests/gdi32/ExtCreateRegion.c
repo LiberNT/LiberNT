@@ -121,8 +121,31 @@ void Test_ExtCreateRegion_Transform()
 
 }
 
+static
+void
+Test_ExtCreateRegion_Count(void)
+{
+    struct
+    {
+        RGNDATAHEADER rdh;
+        RECT Rects[1];
+    } Data;
+    HRGN hrgn;
+
+    ZeroMemory(&Data, sizeof(Data));
+    Data.rdh.dwSize = sizeof(RGNDATAHEADER);
+    Data.rdh.iType = RDH_RECTANGLES;
+    Data.rdh.nCount = 0x10000000;
+    SetRect(&Data.Rects[0], 0, 0, 10, 10);
+    hrgn = ExtCreateRegion(NULL, sizeof(Data), (LPRGNDATA)&Data);
+    ok(hrgn == NULL, "ExtCreateRegion accepted %lu rects in %lu bytes\n", Data.rdh.nCount, (ULONG)sizeof(Data));
+    if (hrgn)
+        DeleteObject(hrgn);
+}
+
 START_TEST(ExtCreateRegion)
 {
     Test_ExtCreateRegion_Transform();
+    Test_ExtCreateRegion_Count();
 }
 

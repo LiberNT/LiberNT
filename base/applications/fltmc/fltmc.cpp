@@ -8,7 +8,7 @@
 
 // Please leave this temporary hack in place
 // it's used to keep VS2015 happy for development.
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <stdarg.h>
 #include <windef.h>
 #include <winbase.h>

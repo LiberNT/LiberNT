@@ -450,7 +450,7 @@ WINADVAPI BOOL        WINAPI StartServiceCtrlDispatcherW(const SERVICE_TABLE_ENT
 #define                      StartServiceCtrlDispatcher WINELIB_NAME_AW(StartServiceCtrlDispatcher)
 WINADVAPI BOOL        WINAPI UnlockServiceDatabase(SC_LOCK);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef enum _SC_EVENT_TYPE
 {
     SC_EVENT_DATABASE_CHANGE,

@@ -605,7 +605,7 @@ LANGID WINAPI DECLSPEC_HOTPATCH SetThreadUILanguage( LANGID langid )
 /**********************************************************************
  *            GetThreadInformation   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI DECLSPEC_HOTPATCH GetThreadInformation( HANDLE thread, THREAD_INFORMATION_CLASS info_class,
         VOID *info, DWORD size )
 {
@@ -637,7 +637,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetThreadInformation( HANDLE thread, THREAD_INFORM
         case ThreadDynamicCodePolicy:
             return set_ntstatus( NtSetInformationThread( thread, ThreadDynamicCodePolicyInfo, info, size ));
         case ThreadPowerThrottling:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             THREAD_POWER_THROTTLING_STATE state;
 
@@ -654,7 +654,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH SetThreadInformation( HANDLE thread, THREAD_INFORM
 #endif
         default:
             FIXME("Unsupported class %u.\n", info_class);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             SetLastError( ERROR_INVALID_PARAMETER );
 #endif
             return FALSE;
@@ -811,7 +811,7 @@ BOOL WINAPI Wow64GetThreadContext( HANDLE handle, WOW64_CONTEXT *context)
 #ifdef __i386__
     if (!is_wow64) return set_ntstatus( STATUS_NOT_IMPLEMENTED );
     return set_ntstatus( NtGetContextThread( handle, (CONTEXT *)context ));
-#elif defined(__x86_64__) || (defined(__REACTOS__) && defined(_WIN64))
+#elif defined(__x86_64__) || (defined(__LIBERNT__) && defined(_WIN64))
     return set_ntstatus( RtlWow64GetThreadContext( handle, context ));
 #else
     return set_ntstatus( STATUS_NOT_IMPLEMENTED );
@@ -827,7 +827,7 @@ BOOL WINAPI Wow64SetThreadContext( HANDLE handle, const WOW64_CONTEXT *context)
 #ifdef __i386__
     if (!is_wow64) return set_ntstatus( STATUS_NOT_IMPLEMENTED );
     return set_ntstatus( NtSetContextThread( handle, (const CONTEXT *)context ));
-#elif defined(__x86_64__) || (defined(__REACTOS__) && defined(_WIN64))
+#elif defined(__x86_64__) || (defined(__LIBERNT__) && defined(_WIN64))
     return set_ntstatus( RtlWow64SetThreadContext( handle, context ));
 #else
     return set_ntstatus( STATUS_NOT_IMPLEMENTED );

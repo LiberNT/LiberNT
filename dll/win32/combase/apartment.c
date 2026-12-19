@@ -130,7 +130,7 @@ static HRESULT apartment_add_dll(const WCHAR *library_name, struct opendll **ret
     hLibrary = LoadLibraryExW(library_name, 0, LOAD_WITH_ALTERED_SEARCH_PATH);
     if (!hLibrary)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hr = HRESULT_FROM_WIN32(GetLastError());
         ERR("couldn't load in-process dll %s, hr %#lx\n", debugstr_w(library_name), hr);
         return hr;
@@ -144,7 +144,7 @@ static HRESULT apartment_add_dll(const WCHAR *library_name, struct opendll **ret
     /* DllCanUnloadNow is optional */
     DllCanUnloadNow = (void *)GetProcAddress(hLibrary, "DllCanUnloadNow");
     DllGetClassObject = (void *)GetProcAddress(hLibrary, "DllGetClassObject");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!DllGetClassObject && !GetProcAddress(hLibrary, "DllGetActivationFactory"))
 #else
     if (!DllGetClassObject)
@@ -153,7 +153,7 @@ static HRESULT apartment_add_dll(const WCHAR *library_name, struct opendll **ret
         /* failure: the dll did not export DllGetClassObject */
         ERR("couldn't find function DllGetClassObject in %s\n", debugstr_w(library_name));
         FreeLibrary(hLibrary);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return CO_E_ERRORINDLL;
 #else
         return CO_E_DLLNOTFOUND;
@@ -309,7 +309,7 @@ static HRESULT WINAPI local_server_QueryService(IServiceProvider *iface, REFGUID
     if (!local_server->apt)
         return E_UNEXPECTED;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         BOOL suspended;
 
@@ -394,7 +394,7 @@ static struct apartment *apartment_construct(DWORD model)
     TRACE("creating new apartment, model %ld\n", model);
 
     apt = calloc(1, sizeof(*apt));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!apt)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -404,7 +404,7 @@ static struct apartment *apartment_construct(DWORD model)
     list_init(&apt->stubmgrs);
     list_init(&apt->loaded_dlls);
     list_init(&apt->usage_cookies);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         static LONG apartment_sequence;
 
@@ -541,7 +541,7 @@ static void apartment_destroy(struct apartment *apt)
          * stub manager list in the apartment and all non-apartment users
          * must have a ref on the apartment and so it cannot be destroyed).
          */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (stubmgr->extern_conn)
         {
             struct ifstub *ifstub;
@@ -626,7 +626,7 @@ void apartment_leave(struct apartment *apt, BOOL wait)
 
     if (closed)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         apartment_notify_shutdown(apt);
 #endif
         if (wait)
@@ -751,7 +751,7 @@ static struct apartment *apartment_get_or_create(DWORD model)
 
             LeaveCriticalSection(&apt_cs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* CSRSS can use an STA to load an in-process shell link without a
              * desktop. Defer its message window until marshalling needs one. */
             if (apt->main && GetThreadDesktop(GetCurrentThreadId()))
@@ -998,7 +998,7 @@ static HRESULT apartment_getclassobject(struct apartment *apt, LPCWSTR dllpath,
 
     LeaveCriticalSection(&apt->cs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr) && !apartment_loaded_dll->dll->DllGetClassObject)
         hr = CO_E_DLLNOTFOUND;
 #endif
@@ -1020,7 +1020,7 @@ static HRESULT apartment_getclassobject(struct apartment *apt, LPCWSTR dllpath,
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT apartment_track_dll(struct apartment *apt, const WCHAR *dllpath)
 {
     struct apartment_loaded_dll *apartment_loaded_dll;
@@ -1372,7 +1372,7 @@ HRESULT enter_apartment(struct tlsdata *data, DWORD model)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void apartment_dispatch_pending_calls(struct apartment *apt)
 {
     MSG msg;
@@ -1406,7 +1406,7 @@ void leave_apartment(struct tlsdata *data)
         WARN("Ignoring the uninitialization of a thread that only serves a call\n");
         return;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (data->inits == 1)
         apartment_dispatch_pending_calls(data->apt);
 #endif

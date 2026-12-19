@@ -309,6 +309,7 @@ typedef struct _VIDSCH_ENGINE
     /* Set by the ISR when a DMA_PREEMPTED notification must be consumed. */
     volatile LONG               PreemptionInterruptPending;
     volatile LONG               PendingPreemptionFenceId;
+    volatile LONG               ResetFaultSequence;
     ULONG                       PendingPreemptionEngineOrdinal;
     /* 0 = not issued, 1 = DDI in flight, 2 = awaiting DMA_PREEMPTED. */
     volatile LONG               PreemptionDdiState;
@@ -420,6 +421,8 @@ typedef struct _VIDSCH_CONTEXT
     KEVENT                      ContextOrderReadyEvent;
     PETHREAD                    ContextOrderThread;
     volatile LONG               ContextOrderThreadStopping;
+
+    volatile LONG               FaultResetPending;
 
     /* TRUE once VidSchInitialize has completed successfully. */
     BOOLEAN                     Initialized;

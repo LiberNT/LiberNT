@@ -124,7 +124,7 @@ static	DWORD	G711_GetFormatIndex(const WAVEFORMATEX *wfx)
     return 0xFFFFFFFF;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL G711_IsStreamFormat(const WAVEFORMATEX *wfx)
 {
     WAVEFORMATEX known = *wfx;
@@ -810,7 +810,7 @@ static	LRESULT	G711_FormatSuggest(PACMDRVFORMATSUGGEST adfs)
     if (adfs->cbwfxSrc < sizeof(PCMWAVEFORMAT) ||
 	adfs->cbwfxDst < sizeof(PCMWAVEFORMAT) ||
 	G711_GetFormatIndex(adfs->pwfxSrc) == 0xFFFFFFFF) return ACMERR_NOTPOSSIBLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((adfs->fdwSuggest & ACM_FORMATSUGGESTF_WFORMATTAG) &&
         adfs->pwfxDst->wFormatTag == adfs->pwfxSrc->wFormatTag)
         return ACMERR_NOTPOSSIBLE;
@@ -880,7 +880,7 @@ static	LRESULT	G711_StreamOpen(PACMDRVSTREAMINSTANCE adsi)
 
     assert(!(adsi->fdwOpen & ACM_STREAMOPENF_ASYNC));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!G711_IsStreamFormat(adsi->pwfxSrc) || !G711_IsStreamFormat(adsi->pwfxDst))
 	return ACMERR_NOTPOSSIBLE;
 #else

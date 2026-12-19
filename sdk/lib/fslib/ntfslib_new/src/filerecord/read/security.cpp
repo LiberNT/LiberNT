@@ -307,7 +307,7 @@ FileRecord::ApplySecurityId(
     Standard->SecurityId = SecurityId;
 
     Status = PrepareAutomaticTimestamps(
-        NTFS_BASIC_INFO_CHANGE_TIME,
+        SecurityChangeFields(),
         NULL);
     if (!NT_SUCCESS(Status))
         goto Restore;
@@ -514,7 +514,7 @@ FileRecord::ApplyListedSecurityId(
         }
     }
 
-    Status = PrepareAutomaticTimestamps(NTFS_BASIC_INFO_CHANGE_TIME, NULL);
+    Status = PrepareAutomaticTimestamps(SecurityChangeFields(), NULL);
     if (!NT_SUCCESS(Status))
         goto Restore;
     BaseWriteAttempted = TRUE;
@@ -680,7 +680,7 @@ FileRecord::SetSecurityDescriptor(
     }
 
     Status = PrepareAutomaticTimestamps(
-        NTFS_BASIC_INFO_CHANGE_TIME,
+        SecurityChangeFields(),
         NULL);
     if (!NT_SUCCESS(Status))
         goto Restore;

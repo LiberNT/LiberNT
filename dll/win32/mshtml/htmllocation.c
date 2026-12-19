@@ -386,7 +386,7 @@ static HRESULT WINAPI HTMLLocation_get_pathname(IHTMLLocation *iface, BSTR *p)
         SysFreeString(path);
         path = NULL;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if(path[0] == '/' && dispex_compat_mode(&This->window->base.inner_window->event_target.dispex) < COMPAT_MODE_IE10) {
         BSTR stripped = SysAllocString(path + 1);
 

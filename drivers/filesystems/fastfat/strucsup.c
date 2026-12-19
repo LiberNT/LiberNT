@@ -51,7 +51,7 @@ Abstract:
 
 #define FAT_FILL_FREE 0
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 #endif
 INLINE
@@ -62,7 +62,7 @@ FatAllocateCcb (
     return (PCCB) FsRtlAllocatePoolWithTag( PagedPool, sizeof(CCB), TAG_CCB );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 #endif
 INLINE
@@ -78,7 +78,7 @@ FatFreeCcb (
     ExFreePool( Ccb );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 #endif
 INLINE
@@ -89,7 +89,7 @@ FatAllocateFcb (
     return (PFCB) FsRtlAllocatePoolWithTag( PagedPool, sizeof(FCB), TAG_FCB );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 #endif
 INLINE
@@ -105,7 +105,7 @@ FatFreeFcb (
     ExFreePool( Fcb );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 #endif
 INLINE
@@ -116,7 +116,7 @@ FatAllocateNonPagedFcb (
     return (PNON_PAGED_FCB) ExAllocateFromNPagedLookasideList( &FatNonPagedFcbLookasideList );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 #endif
 INLINE
@@ -132,7 +132,7 @@ FatFreeNonPagedFcb (
     ExFreeToNPagedLookasideList( &FatNonPagedFcbLookasideList, (PVOID) NonPagedFcb );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 #endif
 INLINE
@@ -149,7 +149,7 @@ FatAllocateResource (
     return Resource;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 #endif
 INLINE
@@ -167,7 +167,7 @@ FatFreeResource (
     ExFreeToNPagedLookasideList( &FatEResourceLookasideList, (PVOID) Resource );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 #endif
 INLINE
@@ -178,7 +178,7 @@ FatAllocateIrpContext (
     return (PIRP_CONTEXT) ExAllocateFromNPagedLookasideList( &FatIrpContextLookasideList );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static
 #endif
 INLINE
@@ -360,7 +360,7 @@ Return Value:
 
             if (HotplugInfo.MediaRemovable) {
 
-                SetFlag( Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA );
+                FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA );
             }
 
             //
@@ -369,7 +369,7 @@ Return Value:
 
             if (HotplugInfo.MediaHotplug || HotplugInfo.DeviceHotplug) {
 
-                SetFlag( Vcb->VcbState, VCB_STATE_FLAG_HOTPLUGGABLE );
+                FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_HOTPLUGGABLE );
             }
 
             if (!HotplugInfo.WriteCacheEnableOverride) {
@@ -383,7 +383,7 @@ Return Value:
 
                     NT_ASSERT( FlagOn( Vcb->VcbState, VCB_STATE_FLAG_HOTPLUGGABLE ));
 
-                    SetFlag( Vcb->VcbState, VCB_STATE_FLAG_DEFERRED_FLUSH );
+                    FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_DEFERRED_FLUSH );
 
                 //
                 //  Now, for removables that claim to be lockable, lob a lock
@@ -399,7 +399,7 @@ Return Value:
 
                     if (!NT_SUCCESS( Status )) {
 
-                        SetFlag( Vcb->VcbState, VCB_STATE_FLAG_DEFERRED_FLUSH );
+                        FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_DEFERRED_FLUSH );
 
                     }
 
@@ -410,7 +410,7 @@ Return Value:
 
         if (FlagOn(Vpb->RealDevice->Characteristics, FILE_REMOVABLE_MEDIA)) {
 
-            SetFlag( Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA );
+            FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_REMOVABLE_MEDIA );
         }
 
         //
@@ -420,7 +420,7 @@ Return Value:
 
         if (FlagOn(Vpb->RealDevice->Characteristics, FILE_FLOPPY_DISKETTE)) {
 
-            SetFlag( Vcb->VcbState, VCB_STATE_FLAG_DEFERRED_FLUSH );
+            FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_DEFERRED_FLUSH );
         }
 
         //
@@ -2266,7 +2266,7 @@ Return Value:
         RtlFreeOemString( &Ccb->OemQueryTemplate.Wild );
     }
 
-    ClearFlag( Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT | CCB_FLAG_FREE_UNICODE);
+    FatInterlockedClearFlag( Ccb->Flags, CCB_FLAG_FREE_OEM_BEST_FIT | CCB_FLAG_FREE_UNICODE);
 }
 
 
@@ -2792,7 +2792,8 @@ Return Value:
 #pragma prefast( disable: 28175, "touching Vpb is ok for a filesystem" )
 #endif
 
-    if (!FlagOn( Vcb->VcbState, VCB_STATE_FLAG_VPB_MUST_BE_FREED ) && OldVpb->RealDevice->Vpb == OldVpb) {
+    if (!FlagOn( Vcb->VcbState, VCB_STATE_FLAG_VPB_MUST_BE_FREED ) && OldVpb->RealDevice->Vpb == OldVpb &&
+        !FatInterlockedTestAndSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VPB_MUST_BE_FREED )) {
 
         //
         //  If not the final reference and we are forcing the disconnect,
@@ -2852,7 +2853,6 @@ Return Value:
 
         Vcb->SwapVpb = NULL;
         FatSetVcbCondition( Vcb, VcbBad);
-        SetFlag( Vcb->VcbState, VCB_STATE_FLAG_VPB_MUST_BE_FREED );
 
         Result = TRUE;
     }
@@ -2967,7 +2967,7 @@ Return Value:
         //
 
         NT_ASSERT( !FlagOn( Vcb->VcbState, VCB_STATE_FLAG_DISMOUNT_IN_PROGRESS ) );
-        SetFlag( Vcb->VcbState, VCB_STATE_FLAG_DISMOUNT_IN_PROGRESS );
+        FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_DISMOUNT_IN_PROGRESS );
 
         //
         //  Close down our internal opens.
@@ -3012,7 +3012,7 @@ Return Value:
             IoReleaseVpbSpinLock( SavedIrql );
 
             NT_ASSERT( FlagOn( Vcb->VcbState, VCB_STATE_FLAG_DISMOUNT_IN_PROGRESS ) );
-            ClearFlag( Vcb->VcbState, VCB_STATE_FLAG_DISMOUNT_IN_PROGRESS );
+            FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_DISMOUNT_IN_PROGRESS );
         }
 
     } else if (Force) {
@@ -3118,12 +3118,12 @@ Return Value:
 --*/
 
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     NTSTATUS Status;
 #endif
     ULONG i;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     OEM_STRING OemA;
     OEM_STRING OemB;
 #endif
@@ -3289,7 +3289,7 @@ Return Value:
         //  Now we have the fun part.  Make a copy of the Lfn.
         //
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         OemA.Buffer = NULL;
         OemB.Buffer = NULL;
 #endif
@@ -3303,7 +3303,7 @@ Return Value:
 
         RtlCopyMemory( Unicode.Buffer, Lfn->Buffer, Lfn->Length );
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         Status = STATUS_SUCCESS;
 #endif
 

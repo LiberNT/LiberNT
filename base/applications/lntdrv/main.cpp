@@ -20,6 +20,7 @@
 #include <shlobj.h>
 
 #include <algorithm>
+#include <cassert>
 #include <climits>
 #include <wctype.h>
 #include <map>
@@ -211,7 +212,7 @@ std::wstring CatalogNote(const DeviceInfo &device, const std::vector<CatalogUpda
         return LoadText(IDS_NOTE_NOT_FOUND);
     if (error)
         return FormatText(IDS_NOTE_FAILED, ErrorText(error));
-    switch (CompareVersionText(device, updates.front().Version, updates.front().HardwareIds))
+    switch (CompareVersionText(device, updates.front().Version, updates.front().HardwareIds, updates.front().LastUpdated))
     {
         case DriverOrder::Missing:
             return FormatText(IDS_NOTE_AVAILABLE, updates.front().Version);
@@ -228,7 +229,7 @@ ChoiceState StateOf(const DeviceInfo &device, const CatalogUpdate &update, const
 
     if (entry && _wcsicmp(entry->UpdateId.c_str(), update.Id.c_str()) == 0)
         return ChoiceState::Same;
-    switch (CompareVersionText(device, update.Version, update.HardwareIds))
+    switch (CompareVersionText(device, update.Version, update.HardwareIds, update.LastUpdated))
     {
         case DriverOrder::Missing:
             return ChoiceState::Missing;
@@ -1132,13 +1133,36 @@ public:
         ULONG m_Index;
     };
 
+    class FetchEnded
+    {
+    public:
+        explicit FetchEnded(HANDLE event) : m_Event(event) {}
+        ~FetchEnded()
+        {
+            if (m_Event)
+                SetEvent(m_Event);
+        }
+
+    private:
+        HANDLE m_Event;
+    };
+
     static DWORD CALLBACK QueueDownload(PVOID context, PPKGQ_QUEUE queue, ULONG index)
     {
         InstallJob *self = (InstallJob *)context;
         const Choice &choice = self->m_Chosen[index];
+        FetchEnded ended(self->m_FetchEnded[index]);
+        size_t first = self->m_FirstOfUpdate[index];
         DeviceInfo current;
+        LONG offline;
         DWORD fetch;
 
+        /* Two devices may take the same update: the later one waits for the earlier download of its package */
+        if (first != index)
+        {
+            assert(first < index && self->m_FetchEnded[first]);
+            WaitForSingleObject(self->m_FetchEnded[first], INFINITE);
+        }
         if (choice.State == ChoiceState::Missing && FindDevice(choice.Device.InstanceId, current) &&
             !NeedsDriver(current))
         {
@@ -1151,15 +1175,16 @@ public:
             return ERROR_CANCELLED;
         }
         /* Once the catalog is unreachable, later downloads fail the same way without trying */
-        if (self->m_Offline)
-            return self->m_Offline;
+        offline = InterlockedCompareExchange(&self->m_Offline, 0, 0);
+        if (offline)
+            return (DWORD)offline;
         fetch = PrefetchPackage(choice.Update, RowProgress(queue, index), self->m_Cancel);
         if (IsCancelled(self->m_Cancel))
             PkgqCancel(queue);
         if (!fetch)
             self->m_Fetched[index] = true;
         else if (IsOfflineError(fetch))
-            self->m_Offline = fetch;
+            InterlockedCompareExchange(&self->m_Offline, (LONG)fetch, 0);
         self->m_Outcomes[index].Error = fetch;
         return fetch;
     }
@@ -1209,12 +1234,15 @@ public:
         InstalledMessage *installed = new InstalledMessage;
         std::vector<ULONG> flags(m_Chosen.size(), 0);
         PKGQ_CALLBACKS callbacks = { this, QueueDownload, QueueInstall, QueueChanged };
-        PPKGQ_QUEUE queue;
+        PPKGQ_QUEUE queue = NULL;
+        bool events = true;
 
         installed->Cancelled = false;
         m_Outcomes.clear();
         m_Skipped.assign(m_Chosen.size(), false);
         m_Fetched.assign(m_Chosen.size(), false);
+        m_FirstOfUpdate.assign(m_Chosen.size(), 0);
+        m_FetchEnded.assign(m_Chosen.size(), NULL);
         m_Offline = ERROR_SUCCESS;
         m_Done = 0;
         for (size_t i = 0; i < m_Chosen.size(); i++)
@@ -1226,9 +1254,25 @@ public:
             /* A network driver restarts the adapter, so it installs once nothing is left to download */
             if (!_wcsicmp(choice.Device.Class.c_str(), L"Net"))
                 flags[i] = PKGQ_ITEM_INSTALL_LAST;
+            m_FirstOfUpdate[i] = i;
+            for (size_t j = 0; j < i; j++)
+            {
+                if (m_Chosen[j].Update.Id == choice.Update.Id)
+                {
+                    m_FirstOfUpdate[i] = j;
+                    break;
+                }
+            }
+            if (m_FirstOfUpdate[i] != i && !m_FetchEnded[m_FirstOfUpdate[i]])
+            {
+                m_FetchEnded[m_FirstOfUpdate[i]] = CreateEventW(NULL, TRUE, FALSE, NULL);
+                if (!m_FetchEnded[m_FirstOfUpdate[i]])
+                    events = false;
+            }
         }
 
-        queue = PkgqCreate((ULONG)m_Chosen.size(), flags.data(), &callbacks);
+        if (events)
+            queue = PkgqCreate((ULONG)m_Chosen.size(), flags.data(), &callbacks);
         if (queue)
         {
             PkgqRun(queue);
@@ -1251,6 +1295,11 @@ public:
             for (Outcome &outcome : m_Outcomes)
                 outcome.Error = ERROR_NOT_ENOUGH_MEMORY;
         }
+        for (HANDLE event : m_FetchEnded)
+        {
+            if (event)
+                CloseHandle(event);
+        }
         for (size_t i = 0; i < m_Chosen.size(); i++)
         {
             Trace(m_Chosen[i].Device.Name + L": " + m_Chosen[i].Update.Title + L": " + OutcomeText(m_Outcomes[i]));
@@ -1269,9 +1318,11 @@ private:
     UINT m_Job;
     CancelFlag *m_Cancel;
     std::vector<Outcome> m_Outcomes;
-    std::vector<bool> m_Skipped;
-    std::vector<bool> m_Fetched;
-    DWORD m_Offline;
+    std::vector<char> m_Skipped;
+    std::vector<char> m_Fetched;
+    std::vector<size_t> m_FirstOfUpdate;
+    std::vector<HANDLE> m_FetchEnded;
+    LONG m_Offline;
     LONG m_Done;
 };
 

@@ -166,6 +166,7 @@ typedef struct _SPIVALUES
     /* Snap */
     // BOOL bWinArranging; (g_bWindowSnapEnabled)
     BOOL bDockMoving;
+    BOOL bThemeActive;
     // BOOL bSnapSizing;
     // BOOL bDragFromMaximize;
 
@@ -212,6 +213,7 @@ extern BOOL g_PaintDesktopVersion;
 
 BOOL InitSysParams();
 VOID SpiSetBootScreenWallpaper(VOID);
+BOOLEAN SpiIsPortableChassis(VOID);
 UINT UserGetSystemDpi(VOID);
 INT UserScaleForDpi(INT Value, UINT Dpi);
 INT UserScaleForSystemDpi(INT Value);
