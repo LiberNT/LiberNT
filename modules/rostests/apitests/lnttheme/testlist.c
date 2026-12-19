@@ -24,6 +24,7 @@ extern void func_lntreload(void);
 extern void func_lntscheme(void);
 extern void func_lntschemebusy(void);
 extern void func_lntschemereceiver(void);
+extern void func_lntschemeslow(void);
 
 const struct test winetest_testlist[] =
 {
@@ -50,5 +51,6 @@ const struct test winetest_testlist[] =
     { "lntscheme", func_lntscheme },
     { "lntschemebusy", func_lntschemebusy },
     { "lntschemereceiver", func_lntschemereceiver },
+    { "lntschemeslow", func_lntschemeslow },
     { 0, 0 }
 };

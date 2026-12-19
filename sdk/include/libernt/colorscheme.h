@@ -92,35 +92,64 @@ DwmSettingsNotifyThemeChange(void)
 }
 
 /* Every program keeps its old mode until it gets WM_SETTINGCHANGE, and SendNotifyMessage refuses messages with a pointer.
-   A program that does not answer holds the caller up, so a window gets at most DWM_BROADCAST_WINDOW_MS, and the whole
-   broadcast at most DWM_BROADCAST_TOTAL_MS: windows that are still busy then keep their old mode. */
+   A program that does not answer holds the caller up, so a window gets at most DWM_BROADCAST_WINDOW_MS for both of its
+   messages together, and the whole broadcast at most DWM_BROADCAST_TOTAL_MS: windows that are still busy then keep their
+   old mode. The other windows of a thread that did not answer in time are skipped, as they would wait behind it. */
 #define DWM_BROADCAST_WINDOW_MS 500
 #define DWM_BROADCAST_TOTAL_MS  2000
+#define DWM_BROADCAST_SKIPPED   16
 
-static __inline BOOL CALLBACK
-DwmSettingsTellWindow(HWND Window, LPARAM Deadline)
+typedef struct _DWM_BROADCAST
+{
+    ULONGLONG Deadline;
+    DWORD Skipped[DWM_BROADCAST_SKIPPED];
+    UINT SkippedCount;
+} DWM_BROADCAST;
+
+/* The time left until Limit, or 0 when it has passed */
+static __inline DWORD
+DwmSettingsTimeLeft(ULONGLONG Limit)
 {
     const ULONGLONG Now = GetTickCount64();
-    DWORD_PTR Result;
-    DWORD Wait;
 
-    if (Now >= *(const ULONGLONG *)Deadline)
+    return Now >= Limit ? 0 : (DWORD)(Limit - Now);
+}
+
+static __inline BOOL CALLBACK
+DwmSettingsTellWindow(HWND Window, LPARAM Param)
+{
+    DWM_BROADCAST *Broadcast = (DWM_BROADCAST *)Param;
+    const ULONGLONG Own = GetTickCount64() + DWM_BROADCAST_WINDOW_MS;
+    const ULONGLONG Limit = Own < Broadcast->Deadline ? Own : Broadcast->Deadline;
+    const DWORD Thread = GetWindowThreadProcessId(Window, NULL);
+    DWORD_PTR Result;
+    DWORD Wait = DwmSettingsTimeLeft(Limit);
+    UINT i;
+
+    if (!Wait)
         return FALSE;
-    Wait = (DWORD)(*(const ULONGLONG *)Deadline - Now);
-    if (Wait > DWM_BROADCAST_WINDOW_MS)
-        Wait = DWM_BROADCAST_WINDOW_MS;
+    for (i = 0; i < Broadcast->SkippedCount; i++)
+    {
+        if (Broadcast->Skipped[i] == Thread)
+            return TRUE;
+    }
     if (SendMessageTimeoutW(Window, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, Wait, &Result))
     {
-        SendMessageTimeoutW(Window, WM_SETTINGCHANGE, 0, (LPARAM)REACTOS_DWM_SETTINGS_KEY, SMTO_ABORTIFHUNG, Wait,
-                            &Result);
+        /* The first message may have used most of the time: the second gets what is left under both limits */
+        Wait = DwmSettingsTimeLeft(Limit);
+        if (Wait && SendMessageTimeoutW(Window, WM_SETTINGCHANGE, 0, (LPARAM)REACTOS_DWM_SETTINGS_KEY, SMTO_ABORTIFHUNG,
+                                        Wait, &Result))
+            return TRUE;
     }
+    if (Broadcast->SkippedCount < DWM_BROADCAST_SKIPPED)
+        Broadcast->Skipped[Broadcast->SkippedCount++] = Thread;
     return TRUE;
 }
 
 static __inline void
 DwmSettingsBroadcastColorScheme(void)
 {
-    ULONGLONG Deadline = GetTickCount64() + DWM_BROADCAST_TOTAL_MS;
+    DWM_BROADCAST Broadcast = { GetTickCount64() + DWM_BROADCAST_TOTAL_MS };
 
-    EnumWindows(DwmSettingsTellWindow, (LPARAM)&Deadline);
+    EnumWindows(DwmSettingsTellWindow, (LPARAM)&Broadcast);
 }
