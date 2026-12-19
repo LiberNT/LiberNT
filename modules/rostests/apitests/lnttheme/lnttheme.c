@@ -11182,7 +11182,8 @@ TestEarzuMenuMetrics(VOID)
        GetLastError());
     ok(Metrics.iItemHeight == 32 && Metrics.iItemPadding == 10 && Metrics.iIconGap == 12 && Metrics.iPadding == 4 &&
            Metrics.iSeparatorHeight == 9 && Metrics.iMinWidth == 192 && Metrics.iRadius == 8 &&
-           Metrics.iItemRadius == 4,
+           Metrics.iItemRadius == 4 && !Metrics.iItemTint && !Metrics.ulBorder && !Metrics.ulSeparator &&
+           !Metrics.ulShortcut && !Metrics.ulIcon,
        "Earzu publishes menu metrics %d/%d/%d/%d/%d/%d/%d/%d instead of the spec's 32 px items, 10 px padding, "
        "12 px icon gap, 4 px menu padding, 9 px separators, 200 px menus, 8 px corners and 4 px item corners\n",
        Metrics.iItemHeight, Metrics.iItemPadding, Metrics.iIconGap, Metrics.iPadding, Metrics.iSeparatorHeight,
@@ -11350,6 +11351,79 @@ TestScrimTeardown(HWND Tray)
     if (Files)
         PostMessageW(Files, WM_CLOSE, 0, 0);
     ChooseThemeInSettings(L"LiberNT");
+}
+
+/* A style's plasmarc sets the shadow and the corner radius of every window */
+START_TEST(lntwindow)
+{
+    typedef HRESULT(WINAPI * PFN_PUBLISH)(VOID);
+#define SHADOW_LAYERS "0 36px 90px #0000004d, 0 10px 26px #00000024"
+    static const struct
+    {
+        PCSTR Name;
+        PCSTR Text;
+        BOOL None;
+        UINT Active;
+        UINT Inactive;
+        ULONG Radius;
+    } Cases[] = {
+        { "no settings", "[Other]\nkey=1\n", FALSE, 0, 0, 0 },
+        { "no shadow and a radius",
+          "[LiberNT:Shadow]\nactive=none\ninactive=none\n\n[LiberNT:Window]\ncorner-radius=16\n", TRUE, 0, 0, 16 },
+        { "no active shadow alone", "[LiberNT:Shadow]\nactive=none\n", TRUE, 0, 0, 0 },
+        { "an inactive shadow without an active one", "[LiberNT:Shadow]\nactive=none\ninactive=" SHADOW_LAYERS "\n",
+          TRUE, 0, 0, 0 },
+        { "a shadow for the active window only", "[LiberNT:Shadow]\nactive=" SHADOW_LAYERS "\ninactive=none\n", FALSE,
+          0x4d, 0, 0 },
+        { "one shadow for both", "[LiberNT:Shadow]\nactive=" SHADOW_LAYERS "\n", FALSE, 0x4d, 0x4d, 0 },
+        { "a shadow that can't be read", "[LiberNT:Shadow]\nactive=nothing\n", FALSE, 0, 0, 0 },
+        { "the largest radius", "[LiberNT:Window]\ncorner-radius=64\n", FALSE, 0, 0, 64 },
+        { "a radius over the limit", "[LiberNT:Window]\ncorner-radius=65\n", FALSE, 0, 0, 0 },
+        { "a radius of 0", "[LiberNT:Window]\ncorner-radius=0\n", FALSE, 0, 0, 0 },
+        { "a radius that is no number", "[LiberNT:Window]\ncorner-radius=round\n", FALSE, 0, 0, 0 },
+    };
+#undef SHADOW_LAYERS
+    static const PCWSTR Folders[] = { L"", L"\\plasma", L"\\plasma\\desktoptheme",
+                                      L"\\plasma\\desktoptheme\\lntwindow" };
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_PUBLISH pPublish = Engine ? (PFN_PUBLISH)GetProcAddress(Engine, "LntThemePublishDesktopEffects") : NULL;
+    WCHAR Root[MAX_PATH], Path[MAX_PATH], Saved[MAX_PATH];
+    BOOL Had = ReadSelectionValue(LNT_THEME_VALUE_STYLE, Saved, sizeof(Saved));
+
+    ok(pPublish != NULL, "lnttheme.dll misses LntThemePublishDesktopEffects\n");
+    if (!pPublish)
+        return;
+    ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\KDE", Root, _countof(Root));
+    for (UINT i = 0; i < _countof(Folders); i++)
+    {
+        wsprintfW(Path, L"%s%s", Root, Folders[i]);
+        CreateDirectoryW(Path, NULL);
+    }
+    lstrcatW(Path, L"\\plasmarc");
+    SetSelectionValue(LNT_THEME_VALUE_STYLE, L"lntwindow");
+    for (UINT i = 0; i < _countof(Cases); i++)
+    {
+        LNTWINDOWSHADOW Shadow = { sizeof(Shadow) };
+        ULONG Radius;
+
+        ok(WriteFile2(Path, Cases[i].Text, lstrlenA(Cases[i].Text)), "%s: plasmarc could not be written\n",
+           Cases[i].Name);
+        ok(pPublish() == S_OK, "%s: the desktop effects were not published\n", Cases[i].Name);
+        ok(SystemParametersInfoW(SPI_GETLNTWINDOWSHADOW, 0, &Shadow, 0),
+           "%s: SPI_GETLNTWINDOWSHADOW failed, error %lu\n", Cases[i].Name, GetLastError());
+        ok(Shadow.bNone == Cases[i].None && Shadow.Active[0].uAlpha == Cases[i].Active &&
+               Shadow.Inactive[0].uAlpha == Cases[i].Inactive,
+           "%s: the shadow is off %d, active %u, inactive %u instead of %d, %u, %u\n", Cases[i].Name, Shadow.bNone,
+           Shadow.Active[0].uAlpha, Shadow.Inactive[0].uAlpha, Cases[i].None, Cases[i].Active, Cases[i].Inactive);
+        Radius = (ULONG)(ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_THEME_CORNER_RADIUS);
+        ok(Radius == Cases[i].Radius, "%s: the corner radius is %lu instead of %lu\n", Cases[i].Name, Radius,
+           Cases[i].Radius);
+    }
+    SetSelectionValue(LNT_THEME_VALUE_STYLE, Had ? Saved : NULL);
+    ok(pPublish() == S_OK, "The desktop effects of the user's theme were not published again\n");
+    DeleteFileW(Path);
+    wsprintfW(Path, L"%s%s", Root, Folders[_countof(Folders) - 1]);
+    RemoveDirectoryW(Path);
 }
 
 START_TEST(lntscrim)

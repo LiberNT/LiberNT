@@ -1,0 +1,20 @@
+[kdeglobals][General]
+AccentColor=1,97,182
+ColorScheme=Sab
+font=Segoe UI Variable Text,9
+
+[kdeglobals][KDE]
+widgetStyle=kvantum
+
+[Kvantum/kvantum.kvconfig][General]
+theme=Sab
+
+[plasmarc][Theme]
+name=sab
+
+[kwinrc][org.kde.kdecoration2]
+library=org.kde.kwin.aurorae
+theme=__aurorae__svg__sab
+
+[LiberNT:Accent]
+Dark=114,170,238

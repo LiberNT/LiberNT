@@ -297,4 +297,18 @@ SvgImage::RenderElement(const std::string &Id, Pixels &Target, double X, double 
     RenderInto(m_Impl->Document.get(), Id, Target, X, Y, Width, Height);
 }
 
+/* The whole drawing with its own margins, scaled to the target */
+bool
+SvgImage::RenderDocument(Pixels &Target) const
+{
+    lunasvg::Document *Document = m_Impl->Document.get();
+
+    if (!Document || Target.Width <= 0 || Target.Height <= 0 || Document->width() <= 0.0f || Document->height() <= 0.0f)
+        return false;
+    lunasvg::Bitmap Bitmap((uint8_t *)Target.Data.data(), Target.Width, Target.Height, Target.Width * 4);
+    Document->render(Bitmap, lunasvg::Matrix(Target.Width / Document->width(), 0, 0, Target.Height / Document->height(),
+                                             0, 0));
+    return true;
+}
+
 }

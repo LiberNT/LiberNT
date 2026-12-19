@@ -313,6 +313,111 @@ LntThemeGetShellColors(PLNT_SHELL_COLORS Colors)
     }
 }
 
+extern "C" HICON WINAPI
+LntThemeLoadIcon(PCWSTR Name, INT Size)
+{
+    std::wstring Style, Path;
+    std::string Data;
+    SvgImage Image;
+    Pixels Result = {};
+    ICONINFO Info = { TRUE };
+    HICON Icon = NULL;
+
+    if (!Name || !Name[0] || wcspbrk(Name, L"\\/:.") || Size < 1 || Size > 1024)
+        return NULL;
+    try
+    {
+        if (!ReadSelection(LNT_THEME_VALUE_STYLE, Style))
+            return NULL;
+        Style = L"plasma\\desktoptheme\\" + Style + L"\\icons\\";
+        /* A style can draw its large icons with finer lines */
+        if ((Size < 28 || !FindFile(Style + L"large\\" + Name + L".svg", Path)) &&
+            !FindFile(Style + Name + L".svg", Path))
+            return NULL;
+        if (!ReadWholeFile(Path, Data) || !Image.Load(Data, std::string()))
+            return NULL;
+        Result.Resize(Size, Size);
+        if (!Image.RenderDocument(Result))
+            return NULL;
+        /* Icons keep the colour apart from the alpha */
+        for (UINT32 &Pixel : Result.Data)
+        {
+            UINT32 Alpha = Pixel >> 24, Straight = Alpha << 24;
+
+            for (UINT Shift = 0; Alpha && Shift < 24; Shift += 8)
+                Straight |= (std::min)(255u, (((Pixel >> Shift) & 0xFF) * 255 + Alpha / 2) / Alpha) << Shift;
+            Pixel = Straight;
+        }
+        std::vector<BYTE> Mask((size_t)Size * ((Size + 15) / 16) * 2);
+
+        Info.hbmColor = CreatePremultipliedBitmap(Result);
+        Info.hbmMask = CreateBitmap(Size, Size, 1, 1, Mask.data());
+        if (Info.hbmColor && Info.hbmMask)
+            Icon = CreateIconIndirect(&Info);
+    }
+    catch (...)
+    {
+    }
+    if (Info.hbmColor)
+        DeleteObject(Info.hbmColor);
+    if (Info.hbmMask)
+        DeleteObject(Info.hbmMask);
+    return Icon;
+}
+
+extern "C" HRESULT WINAPI
+LntThemeGetPanelColors(PLNT_PANEL_COLORS Colors)
+{
+    std::wstring Name, Path;
+    Color Back, Tile, Line, Hover;
+    Config Source;
+
+    if (!Colors)
+        return E_INVALIDARG;
+    try
+    {
+        AccentShift Shift;
+
+        if (!ReadSelection(LNT_THEME_VALUE_COLORS, Name) || Name.empty() ||
+            !FindFile(L"color-schemes\\" + Name + L".colors", Path) || !Source.LoadFile(Path))
+            return S_FALSE;
+        if (LoadAccentShift(Source, Shift))
+            ShiftConfigColors(Shift, Source);
+        if (!Source.ColorValue("LiberNT:Shell", "PanelBackground", Back) ||
+            !Source.ColorValue("LiberNT:Shell", "PanelTile", Tile) || !Source.ColorValue("LiberNT:Shell", "PanelLine", Line) ||
+            !Source.ColorValue("LiberNT:Shell", "PanelHover", Hover))
+            return S_FALSE;
+    }
+    catch (...)
+    {
+        return E_OUTOFMEMORY;
+    }
+    Colors->Back = ToColorRef(Back);
+    Colors->Tile = ToColorRef(Tile);
+    Colors->Line = ToColorRef(Line);
+    Colors->Hover = ToColorRef(Hover);
+    return S_OK;
+}
+
+extern "C" LONG WINAPI
+LntThemeGetSidebarInset(VOID)
+{
+    std::wstring Name, Path;
+    Config Source;
+
+    try
+    {
+        if (!ReadSelection(LNT_THEME_VALUE_COLORS, Name) || Name.empty() ||
+            !FindFile(L"color-schemes\\" + Name + L".colors", Path) || !Source.LoadFile(Path))
+            return 0;
+        return (LONG)std::lround((std::max)(0.0, (std::min)(64.0, (double)Source.Number("LiberNT:Shell", "SidebarInset", 0))));
+    }
+    catch (...)
+    {
+        return 0;
+    }
+}
+
 extern "C" HRESULT WINAPI
 LntThemeOpenActiveStyle(DWORD Flags, HLNTSTYLE *Style)
 {

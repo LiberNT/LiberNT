@@ -1,0 +1,17 @@
+{
+    "KPackageStructure": "Plasma/LookAndFeel",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "The LiberNT Project"
+            }
+        ],
+        "Category": "",
+        "Description": "Flat and quiet: no shadows, round corners, blue accent",
+        "Id": "org.libernt.sab",
+        "License": "GPL-2.0-or-later",
+        "Name": "Sab",
+        "Version": "1.0"
+    },
+    "X-Plasma-APIVersion": "2"
+}
