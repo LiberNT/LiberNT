@@ -98,6 +98,8 @@ foreach(_target IN LISTS WOW64_I386_TARGETS)
     _wow64_collect_linked_modules("${_target}")
 endforeach()
 
+compat_runtime_check_dynamic_modules("i386 WoW64" ${WOW64_I386_TARGETS})
+
 # The manifest must cover the static link closure of everything it lists;
 # fail with the exact names to add so the list cannot silently rot.
 get_property(_wow64_linked_modules GLOBAL PROPERTY WOW64_I386_LINKED_MODULES)
@@ -236,6 +238,7 @@ set(_wow64_i386_cmake_args
     -DUSE_DUMMY_PSEH:BOOL=${USE_DUMMY_PSEH}
     -DWITH_DEBUG_SYMBOLS:BOOL=${WITH_DEBUG_SYMBOLS}
     -DENABLE_ROSTESTS:BOOL=${ENABLE_ROSTESTS}
+    -DENABLE_LNTWEB:BOOL=${ENABLE_LNTWEB}
     -DENABLE_APPSMOKE_TESTS:BOOL=${ENABLE_APPSMOKE_TESTS})
 
 if(MSVC)

@@ -44,7 +44,7 @@
 #include "winreg.h"
 #include "shlwapi.h"
 #include "patchapi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "sfc.h"
 #endif
 #include "wine/debug.h"
@@ -401,7 +401,7 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
     return msifs_present;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL is_resource_protected( MSIPACKAGE *package, MSIFILE *file )
 {
     MSIRECORD *row;
@@ -438,7 +438,7 @@ static void schedule_install_files(MSIPACKAGE *package)
             TRACE("not overwriting %s\n", debugstr_w(file->TargetPath));
             file->state = msifs_skipped;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Windows Installer skips a file Windows Resource Protection owns, logs it and goes on */
         if (file->state == msifs_overwrite && is_resource_protected( package, file ))
             file->state = msifs_skipped;
@@ -616,7 +616,7 @@ UINT ACTION_InstallFiles(MSIPACKAGE *package)
 
     schedule_install_files(package);
     mi = calloc(1, sizeof(MSIMEDIAINFO));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!mi)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1268,7 +1268,7 @@ static WCHAR *get_duplicate_filename( MSIPACKAGE *package, MSIRECORD *row, const
     {
         WCHAR *p;
         dst_path = wcsdup( src );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!dst_path)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

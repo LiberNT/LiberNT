@@ -119,195 +119,101 @@ interface ID3D11VideoContext2 : ID3D11VideoContext1
     );
 }
 
-cpp_quote("enum D3D11_CRYPTO_SESSION_KEY_EXCHANGE_FLAGS")
-cpp_quote("{")
-cpp_quote("    D3D11_CRYPTO_SESSION_KEY_EXCHANGE_FLAG_NONE = 0,")
-cpp_quote("};")
-cpp_quote("")
-cpp_quote("typedef enum D3D11_CRYPTO_SESSION_KEY_EXCHANGE_FLAGS D3D11_CRYPTO_SESSION_KEY_EXCHANGE_FLAGS;")
-cpp_quote("")
-cpp_quote("enum D3D11_FEATURE_VIDEO")
-cpp_quote("{")
-cpp_quote("    D3D11_FEATURE_VIDEO_DECODER_HISTOGRAM = 0,")
-cpp_quote("};")
-cpp_quote("")
-cpp_quote("typedef enum D3D11_FEATURE_VIDEO D3D11_FEATURE_VIDEO;")
-cpp_quote("")
-cpp_quote("enum D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT")
-cpp_quote("{")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_Y = 0,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_U = 1,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_V = 2,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_R = 0,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_G = 1,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_B = 2,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_A = 3,")
-cpp_quote("};")
-cpp_quote("")
-cpp_quote("typedef enum D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT;")
-cpp_quote("")
-cpp_quote("enum D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAGS")
-cpp_quote("{")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_NONE = 0,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_Y = 1,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_U = 2,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_V = 4,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_R = 1,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_G = 2,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_B = 4,")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_A = 8,")
-cpp_quote("};")
-cpp_quote("")
-cpp_quote("typedef enum D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAGS D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAGS;")
-cpp_quote("")
-cpp_quote("struct D3D11_FEATURE_DATA_VIDEO_DECODER_HISTOGRAM")
-cpp_quote("{")
-cpp_quote("    D3D11_VIDEO_DECODER_DESC DecoderDesc;")
-cpp_quote("    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAGS Components;")
-cpp_quote("    UINT BinCount;")
-cpp_quote("    UINT CounterBitDepth;")
-cpp_quote("};")
-cpp_quote("")
-cpp_quote("typedef struct D3D11_FEATURE_DATA_VIDEO_DECODER_HISTOGRAM D3D11_FEATURE_DATA_VIDEO_DECODER_HISTOGRAM;")
-cpp_quote("")
-cpp_quote("struct D3D11_VIDEO_DECODER_BUFFER_DESC2")
-cpp_quote("{")
-cpp_quote("    D3D11_VIDEO_DECODER_BUFFER_TYPE BufferType;")
-cpp_quote("    UINT DataOffset;")
-cpp_quote("    UINT DataSize;")
-cpp_quote("    void *pIV;")
-cpp_quote("    UINT IVSize;")
-cpp_quote("    D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK *pSubSampleMappingBlock;")
-cpp_quote("    UINT SubSampleMappingCount;")
-cpp_quote("    UINT cBlocksStripeEncrypted;")
-cpp_quote("    UINT cBlocksStripeClear;")
-cpp_quote("};")
-cpp_quote("")
-cpp_quote("typedef struct D3D11_VIDEO_DECODER_BUFFER_DESC2 D3D11_VIDEO_DECODER_BUFFER_DESC2;")
-cpp_quote("")
-cpp_quote("")
-cpp_quote("")
-cpp_quote("")
-cpp_quote("")
-cpp_quote("typedef struct ID3D11VideoContext3 ID3D11VideoContext3;")
-cpp_quote("")
-cpp_quote("struct ID3D11VideoContext3Vtbl")
-cpp_quote("{")
-cpp_quote("    HRESULT (WINAPI *QueryInterface)(ID3D11VideoContext3 *, const IID *const , void **);")
-cpp_quote("    ULONG (WINAPI *AddRef)(ID3D11VideoContext3 *);")
-cpp_quote("    ULONG (WINAPI *Release)(ID3D11VideoContext3 *);")
-cpp_quote("    void (WINAPI *GetDevice)(ID3D11VideoContext3 *, ID3D11Device **);")
-cpp_quote("    HRESULT (WINAPI *GetPrivateData)(ID3D11VideoContext3 *, const GUID *const , UINT *, void *);")
-cpp_quote("    HRESULT (WINAPI *SetPrivateData)(ID3D11VideoContext3 *, const GUID *const , UINT, const void *);")
-cpp_quote("    HRESULT (WINAPI *SetPrivateDataInterface)(ID3D11VideoContext3 *, const GUID *const , const IUnknown *);")
-cpp_quote("    HRESULT (WINAPI *GetDecoderBuffer)(ID3D11VideoContext3 *, ID3D11VideoDecoder *, D3D11_VIDEO_DECODER_BUFFER_TYPE, UINT *, void **);")
-cpp_quote("    HRESULT (WINAPI *ReleaseDecoderBuffer)(ID3D11VideoContext3 *, ID3D11VideoDecoder *, D3D11_VIDEO_DECODER_BUFFER_TYPE);")
-cpp_quote("    HRESULT (WINAPI *DecoderBeginFrame)(ID3D11VideoContext3 *, ID3D11VideoDecoder *, ID3D11VideoDecoderOutputView *, UINT, const void *);")
-cpp_quote("    HRESULT (WINAPI *DecoderEndFrame)(ID3D11VideoContext3 *, ID3D11VideoDecoder *);")
-cpp_quote("    HRESULT (WINAPI *SubmitDecoderBuffers)(ID3D11VideoContext3 *, ID3D11VideoDecoder *, UINT, const D3D11_VIDEO_DECODER_BUFFER_DESC *);")
-cpp_quote("    APP_DEPRECATED_HRESULT (WINAPI *DecoderExtension)(ID3D11VideoContext3 *, ID3D11VideoDecoder *, const D3D11_VIDEO_DECODER_EXTENSION *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetOutputTargetRect)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, BOOL, const RECT *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetOutputBackgroundColor)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, BOOL, const D3D11_VIDEO_COLOR *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetOutputColorSpace)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, const D3D11_VIDEO_PROCESSOR_COLOR_SPACE *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetOutputAlphaFillMode)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, D3D11_VIDEO_PROCESSOR_ALPHA_FILL_MODE, UINT);")
-cpp_quote("    void (WINAPI *VideoProcessorSetOutputConstriction)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, BOOL, SIZE);")
-cpp_quote("    void (WINAPI *VideoProcessorSetOutputStereoMode)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, BOOL);")
-cpp_quote("    APP_DEPRECATED_HRESULT (WINAPI *VideoProcessorSetOutputExtension)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, const GUID *, UINT, void *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetOutputTargetRect)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, BOOL *, RECT *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetOutputBackgroundColor)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, BOOL *, D3D11_VIDEO_COLOR *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetOutputColorSpace)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, D3D11_VIDEO_PROCESSOR_COLOR_SPACE *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetOutputAlphaFillMode)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, D3D11_VIDEO_PROCESSOR_ALPHA_FILL_MODE *, UINT *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetOutputConstriction)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, BOOL *, SIZE *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetOutputStereoMode)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, BOOL *);")
-cpp_quote("    APP_DEPRECATED_HRESULT (WINAPI *VideoProcessorGetOutputExtension)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, const GUID *, UINT, void *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamFrameFormat)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, D3D11_VIDEO_FRAME_FORMAT);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamColorSpace)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, const D3D11_VIDEO_PROCESSOR_COLOR_SPACE *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamOutputRate)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE, BOOL, const DXGI_RATIONAL *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamSourceRect)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL, const RECT *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamDestRect)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL, const RECT *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamAlpha)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL, FLOAT);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamPalette)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, UINT, const UINT *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamPixelAspectRatio)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL, const DXGI_RATIONAL *, const DXGI_RATIONAL *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamLumaKey)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL, FLOAT, FLOAT);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamStereoFormat)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL, D3D11_VIDEO_PROCESSOR_STEREO_FORMAT, BOOL, BOOL, D3D11_VIDEO_PROCESSOR_STEREO_FLIP_MODE, int);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamAutoProcessingMode)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamFilter)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, D3D11_VIDEO_PROCESSOR_FILTER, BOOL, int);")
-cpp_quote("    APP_DEPRECATED_HRESULT (WINAPI *VideoProcessorSetStreamExtension)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, const GUID *, UINT, void *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamFrameFormat)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, D3D11_VIDEO_FRAME_FORMAT *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamColorSpace)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, D3D11_VIDEO_PROCESSOR_COLOR_SPACE *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamOutputRate)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, D3D11_VIDEO_PROCESSOR_OUTPUT_RATE *, BOOL *, DXGI_RATIONAL *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamSourceRect)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL *, RECT *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamDestRect)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL *, RECT *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamAlpha)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL *, FLOAT *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamPalette)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, UINT, UINT *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamPixelAspectRatio)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL *, DXGI_RATIONAL *, DXGI_RATIONAL *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamLumaKey)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL *, FLOAT *, FLOAT *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamStereoFormat)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL *, D3D11_VIDEO_PROCESSOR_STEREO_FORMAT *, BOOL *, BOOL *, D3D11_VIDEO_PROCESSOR_STEREO_FLIP_MODE *, int *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamAutoProcessingMode)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamFilter)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, D3D11_VIDEO_PROCESSOR_FILTER, BOOL *, int *);")
-cpp_quote("    APP_DEPRECATED_HRESULT (WINAPI *VideoProcessorGetStreamExtension)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, const GUID *, UINT, void *);")
-cpp_quote("    HRESULT (WINAPI *VideoProcessorBlt)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, ID3D11VideoProcessorOutputView *, UINT, UINT, const D3D11_VIDEO_PROCESSOR_STREAM *);")
-cpp_quote("    HRESULT (WINAPI *NegotiateCryptoSessionKeyExchange)(ID3D11VideoContext3 *, ID3D11CryptoSession *, UINT, void *);")
-cpp_quote("    void (WINAPI *EncryptionBlt)(ID3D11VideoContext3 *, ID3D11CryptoSession *, ID3D11Texture2D *, ID3D11Texture2D *, UINT, void *);")
-cpp_quote("    void (WINAPI *DecryptionBlt)(ID3D11VideoContext3 *, ID3D11CryptoSession *, ID3D11Texture2D *, ID3D11Texture2D *, D3D11_ENCRYPTED_BLOCK_INFO *, UINT, const void *, UINT, void *);")
-cpp_quote("    void (WINAPI *StartSessionKeyRefresh)(ID3D11VideoContext3 *, ID3D11CryptoSession *, UINT, void *);")
-cpp_quote("    void (WINAPI *FinishSessionKeyRefresh)(ID3D11VideoContext3 *, ID3D11CryptoSession *);")
-cpp_quote("    HRESULT (WINAPI *GetEncryptionBltKey)(ID3D11VideoContext3 *, ID3D11CryptoSession *, UINT, void *);")
-cpp_quote("    HRESULT (WINAPI *NegotiateAuthenticatedChannelKeyExchange)(ID3D11VideoContext3 *, ID3D11AuthenticatedChannel *, UINT, void *);")
-cpp_quote("    HRESULT (WINAPI *QueryAuthenticatedChannel)(ID3D11VideoContext3 *, ID3D11AuthenticatedChannel *, UINT, const void *, UINT, void *);")
-cpp_quote("    HRESULT (WINAPI *ConfigureAuthenticatedChannel)(ID3D11VideoContext3 *, ID3D11AuthenticatedChannel *, UINT, const void *, D3D11_AUTHENTICATED_CONFIGURE_OUTPUT *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamRotation)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL, D3D11_VIDEO_PROCESSOR_ROTATION);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamRotation)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL *, D3D11_VIDEO_PROCESSOR_ROTATION *);")
-cpp_quote("    HRESULT (WINAPI *SubmitDecoderBuffers1)(ID3D11VideoContext3 *, ID3D11VideoDecoder *, UINT, const D3D11_VIDEO_DECODER_BUFFER_DESC1 *);")
-cpp_quote("    HRESULT (WINAPI *GetDataForNewHardwareKey)(ID3D11VideoContext3 *, ID3D11CryptoSession *, UINT, const void *, UINT64 *);")
-cpp_quote("    HRESULT (WINAPI *CheckCryptoSessionStatus)(ID3D11VideoContext3 *, ID3D11CryptoSession *, D3D11_CRYPTO_SESSION_STATUS *);")
-cpp_quote("    HRESULT (WINAPI *DecoderEnableDownsampling)(ID3D11VideoContext3 *, ID3D11VideoDecoder *, DXGI_COLOR_SPACE_TYPE, const D3D11_VIDEO_SAMPLE_DESC *, UINT);")
-cpp_quote("    HRESULT (WINAPI *DecoderUpdateDownsampling)(ID3D11VideoContext3 *, ID3D11VideoDecoder *, const D3D11_VIDEO_SAMPLE_DESC *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetOutputColorSpace1)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, DXGI_COLOR_SPACE_TYPE);")
-cpp_quote("    void (WINAPI *VideoProcessorSetOutputShaderUsage)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, BOOL);")
-cpp_quote("    void (WINAPI *VideoProcessorGetOutputColorSpace1)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, DXGI_COLOR_SPACE_TYPE *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetOutputShaderUsage)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, BOOL *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamColorSpace1)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, DXGI_COLOR_SPACE_TYPE);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamMirror)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL, BOOL, BOOL);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamColorSpace1)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, DXGI_COLOR_SPACE_TYPE *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamMirror)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, BOOL *, BOOL *, BOOL *);")
-cpp_quote("    HRESULT (WINAPI *VideoProcessorGetBehaviorHints)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, UINT, DXGI_FORMAT, UINT, const D3D11_VIDEO_PROCESSOR_STREAM_BEHAVIOR_HINT *, UINT *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetOutputHDRMetaData)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, DXGI_HDR_METADATA_TYPE, UINT, const void *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetOutputHDRMetaData)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, DXGI_HDR_METADATA_TYPE *, UINT, void *);")
-cpp_quote("    void (WINAPI *VideoProcessorSetStreamHDRMetaData)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, DXGI_HDR_METADATA_TYPE, UINT, const void *);")
-cpp_quote("    void (WINAPI *VideoProcessorGetStreamHDRMetaData)(ID3D11VideoContext3 *, ID3D11VideoProcessor *, UINT, DXGI_HDR_METADATA_TYPE *, UINT, void *);")
-cpp_quote("    HRESULT (WINAPI *DecoderBeginFrame1)(ID3D11VideoContext3 *, ID3D11VideoDecoder *, ID3D11VideoDecoderOutputView *, UINT, const void *, UINT, const UINT *, ID3D11Buffer *const *);")
-cpp_quote("    HRESULT (WINAPI *SubmitDecoderBuffers2)(ID3D11VideoContext3 *, ID3D11VideoDecoder *, UINT, const D3D11_VIDEO_DECODER_BUFFER_DESC2 *);")
-cpp_quote("};")
-cpp_quote("")
-cpp_quote("typedef struct ID3D11VideoDevice2 ID3D11VideoDevice2;")
-cpp_quote("")
-cpp_quote("struct ID3D11VideoDevice2Vtbl")
-cpp_quote("{")
-cpp_quote("    HRESULT (WINAPI *QueryInterface)(ID3D11VideoDevice2 *, const IID *const , void **);")
-cpp_quote("    ULONG (WINAPI *AddRef)(ID3D11VideoDevice2 *);")
-cpp_quote("    ULONG (WINAPI *Release)(ID3D11VideoDevice2 *);")
-cpp_quote("    HRESULT (WINAPI *CreateVideoDecoder)(ID3D11VideoDevice2 *, const D3D11_VIDEO_DECODER_DESC *, const D3D11_VIDEO_DECODER_CONFIG *, ID3D11VideoDecoder **);")
-cpp_quote("    HRESULT (WINAPI *CreateVideoProcessor)(ID3D11VideoDevice2 *, ID3D11VideoProcessorEnumerator *, UINT, ID3D11VideoProcessor **);")
-cpp_quote("    HRESULT (WINAPI *CreateAuthenticatedChannel)(ID3D11VideoDevice2 *, D3D11_AUTHENTICATED_CHANNEL_TYPE, ID3D11AuthenticatedChannel **);")
-cpp_quote("    HRESULT (WINAPI *CreateCryptoSession)(ID3D11VideoDevice2 *, const GUID *, const GUID *, const GUID *, ID3D11CryptoSession **);")
-cpp_quote("    HRESULT (WINAPI *CreateVideoDecoderOutputView)(ID3D11VideoDevice2 *, ID3D11Resource *, const D3D11_VIDEO_DECODER_OUTPUT_VIEW_DESC *, ID3D11VideoDecoderOutputView **);")
-cpp_quote("    HRESULT (WINAPI *CreateVideoProcessorInputView)(ID3D11VideoDevice2 *, ID3D11Resource *, ID3D11VideoProcessorEnumerator *, const D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC *, ID3D11VideoProcessorInputView **);")
-cpp_quote("    HRESULT (WINAPI *CreateVideoProcessorOutputView)(ID3D11VideoDevice2 *, ID3D11Resource *, ID3D11VideoProcessorEnumerator *, const D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC *, ID3D11VideoProcessorOutputView **);")
-cpp_quote("    HRESULT (WINAPI *CreateVideoProcessorEnumerator)(ID3D11VideoDevice2 *, const D3D11_VIDEO_PROCESSOR_CONTENT_DESC *, ID3D11VideoProcessorEnumerator **);")
-cpp_quote("    UINT (WINAPI *GetVideoDecoderProfileCount)(ID3D11VideoDevice2 *);")
-cpp_quote("    HRESULT (WINAPI *GetVideoDecoderProfile)(ID3D11VideoDevice2 *, UINT, GUID *);")
-cpp_quote("    HRESULT (WINAPI *CheckVideoDecoderFormat)(ID3D11VideoDevice2 *, const GUID *, DXGI_FORMAT, BOOL *);")
-cpp_quote("    HRESULT (WINAPI *GetVideoDecoderConfigCount)(ID3D11VideoDevice2 *, const D3D11_VIDEO_DECODER_DESC *, UINT *);")
-cpp_quote("    HRESULT (WINAPI *GetVideoDecoderConfig)(ID3D11VideoDevice2 *, const D3D11_VIDEO_DECODER_DESC *, UINT, D3D11_VIDEO_DECODER_CONFIG *);")
-cpp_quote("    HRESULT (WINAPI *GetContentProtectionCaps)(ID3D11VideoDevice2 *, const GUID *, const GUID *, D3D11_VIDEO_CONTENT_PROTECTION_CAPS *);")
-cpp_quote("    HRESULT (WINAPI *CheckCryptoKeyExchange)(ID3D11VideoDevice2 *, const GUID *, const GUID *, UINT, GUID *);")
-cpp_quote("    HRESULT (WINAPI *SetPrivateData)(ID3D11VideoDevice2 *, const GUID *const , UINT, const void *);")
-cpp_quote("    HRESULT (WINAPI *SetPrivateDataInterface)(ID3D11VideoDevice2 *, const GUID *const , const IUnknown *);")
-cpp_quote("    HRESULT (WINAPI *GetCryptoSessionPrivateDataSize)(ID3D11VideoDevice2 *, const GUID *, const GUID *, const GUID *, UINT *, UINT *);")
-cpp_quote("    HRESULT (WINAPI *GetVideoDecoderCaps)(ID3D11VideoDevice2 *, const GUID *, UINT, UINT, const DXGI_RATIONAL *, UINT, const GUID *, UINT *);")
-cpp_quote("    HRESULT (WINAPI *CheckVideoDecoderDownsampling)(ID3D11VideoDevice2 *, const D3D11_VIDEO_DECODER_DESC *, DXGI_COLOR_SPACE_TYPE, const D3D11_VIDEO_DECODER_CONFIG *, const DXGI_RATIONAL *, const D3D11_VIDEO_SAMPLE_DESC *, BOOL *, BOOL *);")
-cpp_quote("    HRESULT (WINAPI *RecommendVideoDecoderDownsampleParameters)(ID3D11VideoDevice2 *, const D3D11_VIDEO_DECODER_DESC *, DXGI_COLOR_SPACE_TYPE, const D3D11_VIDEO_DECODER_CONFIG *, const DXGI_RATIONAL *, D3D11_VIDEO_SAMPLE_DESC *);")
-cpp_quote("    HRESULT (WINAPI *CheckFeatureSupport)(ID3D11VideoDevice2 *, D3D11_FEATURE_VIDEO, void *, UINT);")
-cpp_quote("    HRESULT (WINAPI *NegotiateCryptoSessionKeyExchangeMT)(ID3D11VideoDevice2 *, ID3D11CryptoSession *, D3D11_CRYPTO_SESSION_KEY_EXCHANGE_FLAGS, UINT, void *);")
-cpp_quote("};")
+typedef enum D3D11_FEATURE_VIDEO
+{
+    D3D11_FEATURE_VIDEO_DECODER_HISTOGRAM = 0,
+} D3D11_FEATURE_VIDEO;
+
+typedef enum D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT
+{
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_Y = 0,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_U = 1,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_V = 2,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_R = 0,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_G = 1,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_B = 2,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_A = 3,
+} D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT;
+
+typedef enum D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAGS
+{
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_NONE = 0x0,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_Y = 0x1,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_U = 0x2,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_V = 0x4,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_R = 0x1,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_G = 0x2,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_B = 0x4,
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAG_A = 0x8,
+} D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAGS;
+
+typedef struct D3D11_FEATURE_DATA_VIDEO_DECODER_HISTOGRAM
+{
+    D3D11_VIDEO_DECODER_DESC DecoderDesc;
+    D3D11_VIDEO_DECODER_HISTOGRAM_COMPONENT_FLAGS Components;
+    UINT BinCount;
+    UINT CounterBitDepth;
+} D3D11_FEATURE_DATA_VIDEO_DECODER_HISTOGRAM;
+
+typedef enum D3D11_CRYPTO_SESSION_KEY_EXCHANGE_FLAGS
+{
+    D3D11_CRYPTO_SESSION_KEY_EXCHANGE_FLAG_NONE = 0x0,
+} D3D11_CRYPTO_SESSION_KEY_EXCHANGE_FLAGS;
+
+[
+    uuid(59c0cb01-35f0-4a70-8f67-87905c906a53),
+    object,
+    local,
+    pointer_default(unique)
+]
+interface ID3D11VideoDevice2 : ID3D11VideoDevice1
+{
+    HRESULT CheckFeatureSupport(
+        [in] D3D11_FEATURE_VIDEO feature,
+        [out] void *data,
+        [in] UINT size
+    );
+    HRESULT NegotiateCryptoSessionKeyExchangeMT(
+        [in] ID3D11CryptoSession *session,
+        [in] D3D11_CRYPTO_SESSION_KEY_EXCHANGE_FLAGS flags,
+        [in] UINT size,
+        [in, out] void *data
+    );
+}
+
+typedef struct D3D11_VIDEO_DECODER_BUFFER_DESC2
+{
+    D3D11_VIDEO_DECODER_BUFFER_TYPE BufferType;
+    UINT DataOffset;
+    UINT DataSize;
+    void *pIV;
+    UINT IVSize;
+    D3D11_VIDEO_DECODER_SUB_SAMPLE_MAPPING_BLOCK *pSubSampleMappingBlock;
+    UINT SubSampleMappingCount;
+    UINT cBlocksStripeEncrypted;
+    UINT cBlocksStripeClear;
+} D3D11_VIDEO_DECODER_BUFFER_DESC2;
+
+[
+    uuid(a9e2faa0-cb39-418f-a0b7-d8aad4de672e),
+    object,
+    local,
+    pointer_default(unique)
+]
+interface ID3D11VideoContext3 : ID3D11VideoContext2
+{
+    HRESULT DecoderBeginFrame1(
+        [in] ID3D11VideoDecoder *decoder,
+        [in] ID3D11VideoDecoderOutputView *view,
+        [in] UINT key_size,
+        [in] const void *key,
+        [in] UINT histogram_count,
+        [in] const UINT *histogram_offsets,
+        [in] ID3D11Buffer *const *histogram_buffers
+    );
+    HRESULT SubmitDecoderBuffers2(
+        [in] ID3D11VideoDecoder *decoder,
+        [in] UINT count,
+        [in] const D3D11_VIDEO_DECODER_BUFFER_DESC2 *descs
+    );
+}

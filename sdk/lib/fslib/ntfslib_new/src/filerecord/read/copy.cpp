@@ -38,8 +38,8 @@ FileRecord::CopyData(_In_    AttributeType Type,
     if (!Attr->IsNonResident)
     {
         const ULONG dataStart = Attr->Resident.DataOffset;
-        const ULONG dataEnd = dataStart + Attr->Resident.DataLength;
-        if (dataStart < 0x18 || dataEnd > Attr->Length)
+        if (dataStart < 0x18 || dataStart > Attr->Length ||
+            Attr->Resident.DataLength > Attr->Length - dataStart)
             return STATUS_FILE_CORRUPT_ERROR;
     }
     return CopyData(Attr, Buffer, Length, Offset);
@@ -63,6 +63,12 @@ FileRecord::ReadAttributeAlloc(
 
     if (AttributeSize > MAXULONG)
         return STATUS_FILE_TOO_LARGE;
+
+    if (Attr->IsNonResident &&
+        AttributeSize / BytesPerCluster(DiskVolume) > DiskVolume->ClustersInVolume)
+    {
+        return STATUS_FILE_CORRUPT_ERROR;
+    }
 
     *Buffer = new(NonPagedPool) UCHAR[(ULONG)AttributeSize];
     if (!*Buffer)

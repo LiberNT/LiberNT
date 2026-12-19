@@ -84,6 +84,7 @@ extern UNICODE_STRING LdrApiDefaultExtension;
 extern BOOLEAN LdrpLdrDatabaseIsSetup;
 extern ULONG LdrpActiveUnloadCount;
 extern BOOLEAN LdrpShutdownInProgress;
+extern HANDLE LdrpShutdownThreadId;
 extern UNICODE_STRING LdrpKnownDllPath;
 extern PLDR_DATA_TABLE_ENTRY LdrpGetModuleHandleCache, LdrpLoadedDllHandleCache;
 extern BOOLEAN RtlpPageHeapEnabled;

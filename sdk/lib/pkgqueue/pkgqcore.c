@@ -32,9 +32,8 @@ PkgqCoreInit(
 
     Core->Count = Count;
     Core->NextDownload = 0;
-    Core->DownloadIndex = 0;
     Core->ReadyCount = 0;
-    Core->Downloading = FALSE;
+    Core->Downloading = 0;
     Core->Installing = FALSE;
     Core->Cancelled = FALSE;
     Core->Flags = Flags;
@@ -49,7 +48,8 @@ PkgqCoreDownloadsEnded(
     _In_ const PKGQ_CORE *Core)
 {
     assert(Core->NextDownload <= Core->Count);
-    return !Core->Downloading && (Core->Cancelled || Core->NextDownload == Core->Count);
+    assert(Core->Downloading <= PKGQ_DOWNLOAD_SLOTS);
+    return Core->Downloading == 0 && (Core->Cancelled || Core->NextDownload == Core->Count);
 }
 
 BOOLEAN
@@ -58,15 +58,15 @@ PkgqCoreNextDownload(
     _Out_ PULONG Index)
 {
     assert(Core->NextDownload <= Core->Count);
+    assert(Core->Downloading <= PKGQ_DOWNLOAD_SLOTS);
 
-    if (Core->Cancelled || Core->Downloading || Core->NextDownload == Core->Count)
+    if (Core->Cancelled || Core->Downloading == PKGQ_DOWNLOAD_SLOTS || Core->NextDownload == Core->Count)
         return FALSE;
 
     assert(Core->States[Core->NextDownload] == PkgqQueued);
     *Index = Core->NextDownload++;
-    Core->DownloadIndex = *Index;
     Core->States[*Index] = PkgqDownloading;
-    Core->Downloading = TRUE;
+    Core->Downloading++;
     return TRUE;
 }
 
@@ -76,12 +76,12 @@ PkgqCoreDownloadDone(
     _In_ ULONG Index,
     _In_ BOOLEAN Succeeded)
 {
-    assert(Core->Downloading);
-    assert(Index == Core->DownloadIndex);
+    assert(Core->Downloading > 0 && Core->Downloading <= PKGQ_DOWNLOAD_SLOTS);
+    assert(Index < Core->NextDownload);
     assert(Core->States[Index] == PkgqDownloading);
     assert(Core->ReadyCount < Core->Count);
 
-    Core->Downloading = FALSE;
+    Core->Downloading--;
     if (!Succeeded)
     {
         Core->States[Index] = PkgqFailed;
@@ -166,7 +166,7 @@ BOOLEAN
 PkgqCoreFinished(
     _In_ const PKGQ_CORE *Core)
 {
-    if (Core->Downloading || Core->Installing)
+    if (Core->Downloading != 0 || Core->Installing)
         return FALSE;
     if (Core->Cancelled)
         return TRUE;

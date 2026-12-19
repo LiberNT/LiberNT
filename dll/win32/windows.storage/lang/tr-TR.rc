@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Bağlanılamıyor (Hata Kodu: %lu)."
     IDS_SHV_COLUMN_NAME "Ad"
     IDS_SHV_COLUMN_TYPE "Tür"
+    IDS_SHV_COLUMN_ITEMTYPE "Tür"
     IDS_SHV_COLUMN_DISK_CAPACITY "Toplam Boyut"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Kullanılabilir Boyut"
     IDS_SHV_COLUMN_COMMENTS "Açıklamalar"

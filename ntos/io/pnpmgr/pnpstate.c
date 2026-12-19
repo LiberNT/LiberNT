@@ -511,7 +511,7 @@ PiDriverListAppend(
     {
         Capacity = (List->Capacity == 0) ? 4 : List->Capacity * 2;
 
-        Drivers = ExAllocatePoolZero(PagedPool,
+        Drivers = ExAllocatePoolZero(NonPagedPool,
                                      Capacity * sizeof(PDRIVER_OBJECT),
                                      TAG_IO_DEVNODE);
         if (Drivers == NULL) return STATUS_INSUFFICIENT_RESOURCES;

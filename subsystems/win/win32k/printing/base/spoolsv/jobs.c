@@ -129,6 +129,17 @@ DWORD
 _RpcSetJob(WINSPOOL_PRINTER_HANDLE hPrinter, DWORD JobId, WINSPOOL_JOB_CONTAINER* pJobContainer, DWORD Command)
 {
     DWORD dwErrorCode;
+    DWORD Level = 0;
+    PBYTE pJobInfo = NULL;
+
+    // pJobContainer->JobInfo is a union of pointers, so we can just convert any element to our BYTE pointer.
+    if (pJobContainer)
+    {
+        Level = pJobContainer->Level;
+        pJobInfo = (PBYTE)pJobContainer->JobInfo.Level1;
+        if (!pJobInfo)
+            return ERROR_INVALID_PARAMETER;
+    }
 
     dwErrorCode = RpcImpersonateClient(NULL);
     if (dwErrorCode != ERROR_SUCCESS)
@@ -137,8 +148,7 @@ _RpcSetJob(WINSPOOL_PRINTER_HANDLE hPrinter, DWORD JobId, WINSPOOL_JOB_CONTAINER
         return dwErrorCode;
     }
 
-    // pJobContainer->JobInfo is a union of pointers, so we can just convert any element to our BYTE pointer.
-    if (!SetJobW(hPrinter, JobId, pJobContainer->Level, (PBYTE)pJobContainer->JobInfo.Level1, Command))
+    if (!SetJobW(hPrinter, JobId, Level, pJobInfo, Command))
         dwErrorCode = GetLastError();
 
     RpcRevertToSelf();

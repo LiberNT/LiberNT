@@ -15,11 +15,11 @@
 @ stdcall D3D10GetOutputSignatureBlob(ptr long ptr) d3d10.D3D10GetOutputSignatureBlob
 @ stdcall D3D10GetPixelShaderProfile(ptr) d3d10.D3D10GetPixelShaderProfile
 @ stdcall D3D10GetShaderDebugInfo(ptr long ptr) d3d10.D3D10GetShaderDebugInfo
-@ stub D3D10GetVersion
+@ stdcall -ret64 D3D10GetVersion() d3d10_1core.D3D10CoreGetVersion
 @ stdcall D3D10GetVertexShaderProfile(ptr) d3d10.D3D10GetVertexShaderProfile
 @ stub D3D10PreprocessShader
 @ stdcall D3D10ReflectShader(ptr long ptr) d3d10.D3D10ReflectShader
-@ stub D3D10RegisterLayers
+@ stdcall D3D10RegisterLayers() d3d10_1core.D3D10CoreRegisterLayers
 @ stdcall D3D10StateBlockMaskDifference(ptr ptr ptr) d3d10.D3D10StateBlockMaskDifference
 @ stdcall D3D10StateBlockMaskDisableAll(ptr) d3d10.D3D10StateBlockMaskDisableAll
 @ stdcall D3D10StateBlockMaskDisableCapture(ptr long long long) d3d10.D3D10StateBlockMaskDisableCapture

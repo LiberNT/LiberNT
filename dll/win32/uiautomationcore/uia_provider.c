@@ -216,7 +216,7 @@ static BOOL msaa_acc_compare(IAccessible *acc, IAccessible *acc2)
     BSTR name[2];
     VARIANT cid;
     HRESULT hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Properties are read through the objects as given, so that a Dynamic Annotation wrapper serves them. */
     IAccessible *prop_acc[2] = { acc, acc2 };
 #endif
@@ -251,7 +251,7 @@ static BOOL msaa_acc_compare(IAccessible *acc, IAccessible *acc2)
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = msaa_acc_prop_match(prop_acc[0], prop_acc[1]);
 #else
     hr = msaa_acc_prop_match(acc, acc2);
@@ -262,14 +262,14 @@ static BOOL msaa_acc_compare(IAccessible *acc, IAccessible *acc2)
         matched = TRUE;
 
     variant_init_i4(&cid, CHILDID_SELF);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = IAccessible_get_accName(prop_acc[0], cid, &name[0]);
 #else
     hr = IAccessible_get_accName(acc, cid, &name[0]);
 #endif
     if (SUCCEEDED(hr))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hr = IAccessible_get_accName(prop_acc[1], cid, &name[1]);
 #else
         hr = IAccessible_get_accName(acc2, cid, &name[1]);
@@ -569,7 +569,7 @@ struct msaa_provider {
     IExpandCollapseProvider IExpandCollapseProvider_iface;
     IRangeValueProvider IRangeValueProvider_iface;
     IProxyProviderWinEventHandler IProxyProviderWinEventHandler_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IAccIdentity IAccIdentity_iface;
 #endif
     LONG refcount;
@@ -640,7 +640,7 @@ HRESULT WINAPI msaa_provider_QueryInterface(IRawElementProviderSimple *iface, RE
         *ppv = &msaa_prov->ILegacyIAccessibleProvider_iface;
     else if (IsEqualIID(riid, &IID_IProxyProviderWinEventHandler))
         *ppv = &msaa_prov->IProxyProviderWinEventHandler_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualIID(riid, &IID_IAccIdentity))
         *ppv = &msaa_prov->IAccIdentity_iface;
 #endif
@@ -1273,7 +1273,7 @@ HRESULT WINAPI msaa_provider_GetPropertyValue(IRawElementProviderSimple *iface,
         break;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case UIA_HelpTextPropertyId:
     {
         BSTR help = NULL;
@@ -2617,7 +2617,7 @@ static HRESULT WINAPI msaa_winevent_handler_RespondToWinEvent(IProxyProviderWinE
             WARN("AddAutomationEvent failed with hr %#lx\n", hr);
         break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case EVENT_OBJECT_NAMECHANGE:
     {
         VARIANT v;
@@ -2679,7 +2679,7 @@ static const IProxyProviderWinEventHandlerVtbl msaa_winevent_handler_vtbl = {
     msaa_winevent_handler_RespondToWinEvent,
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline struct msaa_provider *impl_from_msaa_identity(IAccIdentity *iface)
 {
     return CONTAINING_RECORD(iface, struct msaa_provider, IAccIdentity_iface);
@@ -2902,7 +2902,7 @@ HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL ro
     msaa_prov->IRawElementProviderFragmentRoot_iface.lpVtbl = &msaa_fragment_root_vtbl;
     msaa_prov->ILegacyIAccessibleProvider_iface.lpVtbl = &msaa_acc_provider_vtbl;
     msaa_prov->IProxyProviderWinEventHandler_iface.lpVtbl = &msaa_winevent_handler_vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     msaa_prov->IAccIdentity_iface.lpVtbl = &msaa_identity_vtbl;
 #endif
     msaa_prov->refcount = 1;
@@ -3172,7 +3172,7 @@ static HRESULT WINAPI base_hwnd_provider_GetPropertyValue(IRawElementProviderSim
         V_BSTR(ret_val) = SysAllocString(L"Wine: HWND Proxy");
         break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case UIA_HasKeyboardFocusPropertyId:
     {
         DWORD thread_id = GetWindowThreadProcessId(base_hwnd_prov->hwnd, NULL);
@@ -3205,7 +3205,7 @@ static HRESULT WINAPI base_hwnd_provider_GetPropertyValue(IRawElementProviderSim
         break;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case UIA_FrameworkIdPropertyId:
         V_BSTR(ret_val) = SysAllocString(L"Win32");
         if (!V_BSTR(ret_val))
@@ -3461,7 +3461,7 @@ HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /*
  * Default ProviderType_NonClientArea IRawElementProviderSimple interface.
  */

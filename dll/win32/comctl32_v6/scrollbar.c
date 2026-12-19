@@ -35,6 +35,9 @@
 #include "wine/debug.h"
 
 #include "comctl32.h"
+#ifdef __LIBERNT__
+#include <libernt/lntspi.h>
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(scroll);
 
@@ -66,19 +69,39 @@ typedef struct
     INT last_mouse_pos;
 } SCROLLBAR_INFO;
 
+#ifdef __LIBERNT__
+/* A Kvantum theme can drop the scroll arrows and raise the minimum thumb, as user32's control honours */
+static INT scroll_arrow_size( const SCROLLBAR_INFO *info, BOOL vertical, INT *min_thumb )
+{
+    LNTSCROLLMETRICS lnt = { sizeof(lnt) };
+    UINT dpi = GetDpiForWindow( info->hwnd );
+
+    if (!SystemParametersInfoW( SPI_GETLNTSCROLLMETRICS, 0, &lnt, 0 )) ZeroMemory( &lnt, sizeof(lnt) );
+    *min_thumb = max( MulDiv( SCROLL_MIN_THUMB, dpi, USER_DEFAULT_SCREEN_DPI ),
+                      MulDiv( lnt.iMinThumb, dpi, USER_DEFAULT_SCREEN_DPI ) );
+    return lnt.bNoArrows ? 0 : GetSystemMetricsForDpi(vertical ? SM_CYVSCROLL : SM_CXHSCROLL, dpi);
+}
+#endif
+
 static BOOL scroll_get_rect( const SCROLLBAR_INFO *info, RECT *rect, INT *arrow_size,
                              INT *thumb_size, INT *thumb_pos )
 {
+    UINT dpi = GetDpiForWindow( info->hwnd );
+    INT min_rect = MulDiv( SCROLL_MIN_RECT, dpi, USER_DEFAULT_SCREEN_DPI );
     INT pixels, min_thumb_size, arrow;
     BOOL vertical = (GetWindowLongW( info->hwnd, GWL_STYLE ) & SBS_VERT) != 0;
 
     GetClientRect( info->hwnd, rect );
     pixels = vertical ? rect->bottom - rect->top : rect->right - rect->left;
-    arrow = GetSystemMetrics( vertical ? SM_CYVSCROLL : SM_CXHSCROLL );
+#ifdef __LIBERNT__
+    arrow = scroll_arrow_size( info, vertical, &min_thumb_size );
+#else
+    arrow = GetSystemMetricsForDpi( vertical ? SM_CYVSCROLL : SM_CXHSCROLL, dpi );
+#endif
 
-    if (pixels <= 2 * arrow + SCROLL_MIN_RECT)
+    if (pixels <= 2 * arrow + min_rect)
     {
-        *arrow_size = pixels > SCROLL_MIN_RECT ? (pixels - SCROLL_MIN_RECT) / 2 : 0;
+        *arrow_size = pixels > min_rect ? (pixels - min_rect) / 2 : 0;
         *thumb_pos = *thumb_size = 0;
         return vertical;
     }
@@ -89,10 +112,16 @@ static BOOL scroll_get_rect( const SCROLLBAR_INFO *info, RECT *rect, INT *arrow_
     if (info->page)
     {
         *thumb_size = MulDiv( pixels, info->page, info->max_val - info->min_val + 1 );
+#ifndef __LIBERNT__
         min_thumb_size = MulDiv( SCROLL_MIN_THUMB, GetDpiForWindow( info->hwnd ), USER_DEFAULT_SCREEN_DPI );
+#endif
         if (*thumb_size < min_thumb_size) *thumb_size = min_thumb_size;
     }
+#ifdef __LIBERNT__
+    else *thumb_size = max( arrow, min_thumb_size );
+#else
     else *thumb_size = arrow;
+#endif
 
     if ((pixels -= *thumb_size) < 0 || (info->flags & ESB_DISABLE_BOTH) == ESB_DISABLE_BOTH)
     {
@@ -114,7 +143,11 @@ static UINT scroll_get_thumb_val( const SCROLLBAR_INFO *info, const RECT *rect, 
 {
     INT thumb_size, min_thumb_size, pixels, range, arrow;
 
+#ifdef __LIBERNT__
+    arrow = scroll_arrow_size( info, vertical, &min_thumb_size );
+#else
     arrow = GetSystemMetrics( vertical ? SM_CYVSCROLL : SM_CXHSCROLL );
+#endif
     pixels = vertical ? rect->bottom - rect->top : rect->right - rect->left;
     pixels -= 2 * arrow;
     if (pixels <= 0) return info->min_val;
@@ -122,10 +155,16 @@ static UINT scroll_get_thumb_val( const SCROLLBAR_INFO *info, const RECT *rect, 
     if (info->page)
     {
         thumb_size = MulDiv( pixels, info->page, info->max_val - info->min_val + 1 );
+#ifndef __LIBERNT__
         min_thumb_size = MulDiv( SCROLL_MIN_THUMB, GetDpiForWindow( info->hwnd ), USER_DEFAULT_SCREEN_DPI );
+#endif
         if (thumb_size < min_thumb_size) thumb_size = min_thumb_size;
     }
+#ifdef __LIBERNT__
+    else thumb_size = max( arrow, min_thumb_size );
+#else
     else thumb_size = arrow;
+#endif
 
     if ((pixels -= thumb_size) <= 0) return info->min_val;
 
@@ -299,6 +338,17 @@ static void scroll_draw_themed( const SCROLLBAR_INFO *info, HDC hdc, enum SCROLL
     lower_state = scroll_track_state( info, theme, hit_test, SCROLL_BOTTOM_RECT, lower_part, vertical, disabled );
     thumb_state = scroll_track_state( info, theme, hit_test, SCROLL_THUMB, thumb_part, vertical, disabled );
 
+#ifdef __LIBERNT__
+    /* A translucent theme thumb or track shows the parent, as the user32 control draws it */
+    if (IsThemeBackgroundPartiallyTransparent( theme, thumb_part, thumb_state ) ||
+        IsThemeBackgroundPartiallyTransparent( theme, upper_part, upper_state ))
+    {
+        DrawThemeParentBackground( info->hwnd, hdc, (RECT *)rect );
+        track_brush = NULL;
+    }
+    if (arrow_size)
+    {
+#endif
     part = *rect;
     if (vertical) part.bottom = part.top + arrow_size;
     else part.right = part.left + arrow_size;
@@ -310,6 +360,9 @@ static void scroll_draw_themed( const SCROLLBAR_INFO *info, HDC hdc, enum SCROLL
     else part.left = part.right - arrow_size;
     DrawThemeBackground( theme, hdc, SBP_ARROWBTN,
                          scroll_arrow_state( info, theme, hit_test, FALSE, vertical, disabled ), &part, NULL );
+#ifdef __LIBERNT__
+    }
+#endif
 
     part = *rect;
     if (thumb_pos > 0)
@@ -391,9 +444,10 @@ static void scroll_draw( SCROLLBAR_INFO *info, HDC hdc, enum SCROLL_HITTEST hit_
         }
         else if (style & SBS_SIZEGRIP)
         {
+            UINT dpi = GetDpiForWindow( info->hwnd );
             FillRect( hdc, &rect, GetSysColorBrush( COLOR_BTNFACE ) );
-            rect.left = max( rect.left, rect.right - GetSystemMetrics( SM_CXVSCROLL ) - 1 );
-            rect.top = max( rect.top, rect.bottom - GetSystemMetrics( SM_CYHSCROLL ) - 1 );
+            rect.left = max( rect.left, rect.right - GetSystemMetricsForDpi( SM_CXVSCROLL, dpi ) - GetSystemMetricsForDpi( SM_CXBORDER, dpi ) );
+            rect.top = max( rect.top, rect.bottom - GetSystemMetricsForDpi( SM_CYHSCROLL, dpi ) - GetSystemMetricsForDpi( SM_CYBORDER, dpi ) );
             DrawFrameControl( hdc, &rect, DFC_SCROLL, DFCS_SCROLLSIZEGRIP );
         }
         else
@@ -938,7 +992,9 @@ static BOOL scroll_get_bar_info( const SCROLLBAR_INFO *info, SCROLLBARINFO *sbi 
 static SCROLLBAR_INFO *scroll_create( HWND hwnd, const CREATESTRUCTW *create )
 {
     SCROLLBAR_INFO *info;
-    INT cx = GetSystemMetrics( SM_CXVSCROLL ) + 1, cy = GetSystemMetrics( SM_CYHSCROLL ) + 1;
+    UINT dpi = GetDpiForWindow( hwnd );
+    INT cx = GetSystemMetricsForDpi( SM_CXVSCROLL, dpi ) + GetSystemMetricsForDpi( SM_CXBORDER, dpi );
+    INT cy = GetSystemMetricsForDpi( SM_CYHSCROLL, dpi ) + GetSystemMetricsForDpi( SM_CYBORDER, dpi );
 
     if (!(info = Alloc( sizeof(*info) ))) return NULL;
     info->hwnd = hwnd;

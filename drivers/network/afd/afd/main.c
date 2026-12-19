@@ -600,11 +600,7 @@ AfdRundownTdi(PAFD_FCB FCB, PFILE_OBJECT FileObject)
         Qelt = CONTAINING_RECORD(QeltEntry, AFD_TDI_OBJECT_QELT, ListEntry);
 
         /* We have to close all pending connections or the listen won't get closed */
-        TdiDisassociateAddressFile(Qelt->Object.Object);
-        ObDereferenceObject(Qelt->Object.Object);
-        ZwClose(Qelt->Object.Handle);
-
-        ExFreePoolWithTag(Qelt, TAG_AFD_ACCEPT_QUEUE);
+        AfdFreeQueuedConnection(Qelt, TRUE);
     }
 
     SocketStateUnlock( FCB );
@@ -765,6 +761,8 @@ AfdCloseSocket(PDEVICE_OBJECT DeviceObject, PIRP Irp,
 
     if (FCB->Send.Window)
         ExFreePoolWithTag(FCB->Send.Window, TAG_AFD_DATA_BUFFER);
+    if (FCB->PendingSendWindow)
+        ExFreePoolWithTag(FCB->PendingSendWindow, TAG_AFD_DATA_BUFFER);
 
     if (FCB->AddressFrom)
         ExFreePoolWithTag(FCB->AddressFrom, TAG_AFD_TDI_CONNECTION_INFORMATION);

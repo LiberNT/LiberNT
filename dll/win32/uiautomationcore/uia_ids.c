@@ -809,7 +809,7 @@ int WINAPI UiaLookupId(enum AutomationIdentifierType type, const GUID *guid)
     return ret_id;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const WCHAR *const property_programmatic_names[] =
 {
     L"RuntimeId",

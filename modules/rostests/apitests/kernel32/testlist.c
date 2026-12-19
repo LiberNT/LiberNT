@@ -3,7 +3,10 @@
 #include <apitest.h>
 
 extern void func_CommReadTimeout(void);
+extern void func_IsDeveloperModeEnabled(void);
 extern void func_MapViewOfFile3(void);
+extern void func_OfferVirtualMemory(void);
+extern void func_TerminateProcessOnMemoryExhaustion(void);
 extern void func_TokenExports(void);
 extern void func_HeapGrowInPlace(void);
 extern void func_ExportForwarders(void);
@@ -35,6 +38,7 @@ extern void func_CallbackMayRunLong(void);
 extern void func_CheckElevationEnabled(void);
 extern void func_CdfsVolume(void);
 extern void func_CreateSymbolicLink(void);
+extern void func_VerifyPackageNames(void);
 extern void func_VirtualUnlock(void);
 extern void func_SataDiskAddress(void);
 extern void func_ExportStubs(void);
@@ -46,14 +50,18 @@ extern void func_Arm64ThreadIdRegister(void);
 extern void func_Arm64X86ProcessorFeatures(void);
 extern void func_ProcessorFeatures(void);
 extern void func_PrefetchVirtualMemory(void);
+extern void func_ProcessActCtxDependency(void);
 extern void func_ProcessAddressSpaceIsolation(void);
 extern void func_ConsoleAlias(void);
 extern void func_ConsoleAllocHandles(void);
+extern void func_ConsoleAttachAccess(void);
 extern void func_ConsoleCharInput(void);
 extern void func_ConsoleCommandHistory(void);
 extern void func_ConsoleCP(void);
 extern void func_ConsoleFontInfo(void);
+extern void func_ConsoleHostStart(void);
 extern void func_ConsoleInputSignal(void);
+extern void func_ConsoleManifestVersion(void);
 extern void func_ConsoleRepaintRate(void);
 extern void func_ConsoleRequestStress(void);
 extern void func_ConsoleServerProtocol(void);
@@ -70,6 +78,7 @@ extern void func_CopyContext(void);
 extern void func_CopyFile(void);
 extern void func_ZeroFillExtend(void);
 extern void func_OplockCreate(void);
+extern void func_OplockFilter(void);
 extern void func_OplockLevel2Break(void);
 extern void func_CopyFileProgress(void);
 extern void func_CpuSetsApi(void);
@@ -78,6 +87,7 @@ extern void func_CreateDirectoryReparse(void);
 extern void func_CreateDirectoryRoot(void);
 extern void func_CreateFileDirectory(void);
 extern void func_CreateProcess(void);
+extern void func_CreateProcessProtection(void);
 extern void func_FatFileSecurity(void);
 extern void func_BatchShellPath(void);
 extern void func_JobCloseAssign(void);
@@ -85,6 +95,7 @@ extern void func_ProcessIdToSessionId(void);
 extern void func_ProcessImageRename(void);
 extern void func_PipeRelisten(void);
 extern void func_PipeZeroLengthRead(void);
+extern void func_WaitNamedPipeName(void);
 extern void func_DefaultActCtx(void);
 extern void func_DeleteFileCase(void);
 extern void func_DeleteFileOpenHandle(void);
@@ -122,6 +133,7 @@ extern void func_GetFinalPathNameByHandle(void);
 extern void func_GetLocaleDateFormats(void);
 extern void func_GetLocaleInfo(void);
 extern void func_GetLocaleKeyboardProfiles(void);
+extern void func_GetBinaryType(void);
 extern void func_GetModuleFileName(void);
 extern void func_GetNumberOfConsoleMouseButtons(void);
 extern void func_GetNumaNodeProcessorMaskEx(void);
@@ -157,15 +169,19 @@ extern void func_LCMapString(void);
 extern void func_LoadLibraryAlteredSearchPath(void);
 extern void func_LoadLibraryEmptyName(void);
 extern void func_LoadLibraryExW(void);
+extern void func_LoaderForwards(void);
 extern void func_LockFileClose(void);
 extern void func_LockFileEx(void);
 extern void func_QuantumRoundRobin(void);
 extern void func_RegisterWaitPeriodic(void);
 extern void func_ProcessMitigationPolicy(void);
+extern void func_PriorityBoost(void);
 extern void func_ProcessWorkingSetSize(void);
 extern void func_RemoteThreadInit(void);
 extern void func_SandboxLaunch(void);
 extern void func_SecurityBaseApis(void);
+extern void func_SignaturePolicyCatalog(void);
+extern void func_SignaturePolicyNested(void);
 extern void func_SystemImageCatalog(void);
 extern void func_SystemTimeChangeTimers(void);
 extern void func_InvalidFatDateTime(void);
@@ -271,6 +287,7 @@ extern void func_YieldStealSwitch(void);
 extern void func_ThreadPowerThrottling(void);
 extern void func_ThreadPreferredUILanguages(void);
 extern void func_TimeZoneKeepsTime(void);
+extern void func_TimeZoneKeyNameType(void);
 extern void func_FileTimeOrdering(void);
 extern void func_CalendarInfoOutput(void);
 extern void func_LocalFileTimeConversion(void);
@@ -294,9 +311,11 @@ extern void func_WerCrashReport(void);
 extern void func_WerHangReport(void);
 extern void func_WerReport(void);
 extern void func_WideCharToMultiByte(void);
+extern void func_WorkingSetPressure(void);
 extern void func_WinSaferRestrictions(void);
 extern void func_Wow64GetThreadContext(void);
 extern void func_Wow64ChildProcess(void);
+extern void func_Wow64NativeChild(void);
 extern void func_Wow64SuspendThread(void);
 extern void func_WriteFileBadBuffer(void);
 extern void func_WriteFileSeekBack(void);
@@ -305,6 +324,7 @@ extern void func_XState(void);
 extern void func_FileSecurityCache(void);
 
 extern void func_CheckForReadOnlyResource(void);
+extern void func_CreateProcessParameters(void);
 extern void func_IsValidRelativeSecurityDescriptor(void);
 extern void func_LoadStringBase(void);
 extern void func_NamedPipeAttribute(void);
@@ -316,6 +336,8 @@ const struct test winetest_testlist[] =
     { "CommReadTimeout", func_CommReadTimeout },
     { "HeapGrowInPlace", func_HeapGrowInPlace },
     { "ExportForwarders", func_ExportForwarders },
+    { "IsDeveloperModeEnabled", func_IsDeveloperModeEnabled },
+    { "OfferVirtualMemory", func_OfferVirtualMemory },
     { "PackageInfo", func_PackageInfo },
     { "GlobalMemoryStatusVirtual", func_GlobalMemoryStatusVirtual },
     { "ApiSetHosts", func_ApiSetHosts },
@@ -326,6 +348,7 @@ const struct test winetest_testlist[] =
     { "ActCtxWithXmlNamespaces",     func_ActCtxWithXmlNamespaces },
     { "ActCtxDependencyVersions",    func_ActCtxDependencyVersions },
     { "AlternateComputerNames",      func_AlternateComputerNames },
+    { "TerminateProcessOnMemoryExhaustion", func_TerminateProcessOnMemoryExhaustion },
     { "UniversalThunks",              func_UniversalThunks },
     { "LoadAppInitDlls",              func_LoadAppInitDlls },
     { "ComPlusPackageInstallStatus",  func_ComPlusPackageInstallStatus },
@@ -348,6 +371,7 @@ const struct test winetest_testlist[] =
     { "CheckElevationEnabled",       func_CheckElevationEnabled },
     { "CdfsVolume", func_CdfsVolume },
     { "CreateSymbolicLink", func_CreateSymbolicLink },
+    { "VerifyPackageNames", func_VerifyPackageNames },
     { "VirtualUnlock", func_VirtualUnlock },
     { "SataDiskAddress", func_SataDiskAddress },
     { "Mailslot", func_Mailslot },
@@ -357,8 +381,10 @@ const struct test winetest_testlist[] =
     { "Arm64X86ProcessorFeatures",   func_Arm64X86ProcessorFeatures },
     { "ProcessorFeatures",           func_ProcessorFeatures },
     { "PrefetchVirtualMemory",       func_PrefetchVirtualMemory },
+    { "ProcessActCtxDependency",     func_ProcessActCtxDependency },
     { "ProcessAddressSpaceIsolation", func_ProcessAddressSpaceIsolation },
     { "ConsoleAllocHandles", func_ConsoleAllocHandles },
+    { "ConsoleAttachAccess", func_ConsoleAttachAccess },
     { "ConsoleAlias", func_ConsoleAlias },
     { "WriteProcessMemoryAccess", func_WriteProcessMemoryAccess },
     { "ConsoleCharInput",            func_ConsoleCharInput },
@@ -366,7 +392,9 @@ const struct test winetest_testlist[] =
     { "ConsoleCommandHistory",     func_ConsoleCommandHistory },
     { "ConsoleCP",                   func_ConsoleCP },
     { "ConsoleFontInfo",           func_ConsoleFontInfo },
+    { "ConsoleHostStart",          func_ConsoleHostStart },
     { "ConsoleInputSignal",          func_ConsoleInputSignal },
+    { "ConsoleManifestVersion",      func_ConsoleManifestVersion },
     { "ConsoleRepaintRate",          func_ConsoleRepaintRate },
     { "ConsoleRequestStress",        func_ConsoleRequestStress },
     { "ConsoleServerProtocol",        func_ConsoleServerProtocol },
@@ -383,6 +411,7 @@ const struct test winetest_testlist[] =
     { "CopyFile",                func_CopyFile },
     { "ZeroFillExtend",          func_ZeroFillExtend },
     { "OplockCreate",            func_OplockCreate },
+    { "OplockFilter",            func_OplockFilter },
     { "OplockLevel2Break",            func_OplockLevel2Break },
     { "CopyFileProgress",            func_CopyFileProgress },
     { "CpuSetsApi",                  func_CpuSetsApi },
@@ -391,6 +420,7 @@ const struct test winetest_testlist[] =
     { "CreateDirectoryRoot",         func_CreateDirectoryRoot },
     { "CreateFileDirectory",         func_CreateFileDirectory },
     { "CreateProcess",               func_CreateProcess },
+    { "CreateProcessProtection",     func_CreateProcessProtection },
     { "FatFileSecurity",             func_FatFileSecurity },
     { "BatchShellPath",              func_BatchShellPath },
     { "JobCloseAssign",              func_JobCloseAssign },
@@ -398,6 +428,7 @@ const struct test winetest_testlist[] =
     { "ProcessImageRename",          func_ProcessImageRename },
     { "PipeRelisten",                func_PipeRelisten },
     { "PipeZeroLengthRead",          func_PipeZeroLengthRead },
+    { "WaitNamedPipeName",           func_WaitNamedPipeName },
     { "DefaultActCtx",               func_DefaultActCtx },
     { "DeleteFileCase",              func_DeleteFileCase },
     { "DeleteFileOpenHandle",        func_DeleteFileOpenHandle },
@@ -435,6 +466,7 @@ const struct test winetest_testlist[] =
     { "GetLocaleDateFormats",        func_GetLocaleDateFormats },
     { "GetLocaleInfo",               func_GetLocaleInfo },
     { "GetLocaleKeyboardProfiles",   func_GetLocaleKeyboardProfiles },
+    { "GetBinaryType",               func_GetBinaryType },
     { "GetModuleFileName",           func_GetModuleFileName },
     { "GetNumberOfConsoleMouseButtons",  func_GetNumberOfConsoleMouseButtons },
     { "GetNumaNodeProcessorMaskEx",  func_GetNumaNodeProcessorMaskEx },
@@ -470,8 +502,11 @@ const struct test winetest_testlist[] =
     { "LoadLibraryAlteredSearchPath", func_LoadLibraryAlteredSearchPath },
     { "LoadLibraryEmptyName",        func_LoadLibraryEmptyName },
     { "LoadLibraryExW",              func_LoadLibraryExW },
+    { "LoaderForwards",              func_LoaderForwards },
     { "LockFileClose",               func_LockFileClose },
     { "LockFileEx",                  func_LockFileEx },
+    { "SignaturePolicyCatalog",         func_SignaturePolicyCatalog },
+    { "SignaturePolicyNested",         func_SignaturePolicyNested },
     { "SystemImageCatalog",            func_SystemImageCatalog },
     { "SystemTimeChangeTimers",      func_SystemTimeChangeTimers },
     { "InvalidFatDateTime",           func_InvalidFatDateTime },
@@ -480,6 +515,7 @@ const struct test winetest_testlist[] =
     { "QuantumRoundRobin",           func_QuantumRoundRobin },
     { "RegisterWaitPeriodic",        func_RegisterWaitPeriodic },
     { "ProcessMitigationPolicy",     func_ProcessMitigationPolicy },
+    { "PriorityBoost",               func_PriorityBoost },
     { "ProcessWorkingSetSize",       func_ProcessWorkingSetSize },
     { "RemoteThreadInit",            func_RemoteThreadInit },
     { "SandboxLaunch",               func_SandboxLaunch },
@@ -581,6 +617,7 @@ const struct test winetest_testlist[] =
     { "ThreadPowerThrottling",       func_ThreadPowerThrottling },
     { "ThreadPreferredUILanguages",  func_ThreadPreferredUILanguages },
     { "TimeZoneKeepsTime",           func_TimeZoneKeepsTime },
+    { "TimeZoneKeyNameType",         func_TimeZoneKeyNameType },
     { "FileTimeOrdering",             func_FileTimeOrdering },
     { "CalendarInfoOutput",           func_CalendarInfoOutput },
     { "LocalFileTimeConversion",      func_LocalFileTimeConversion },
@@ -604,8 +641,10 @@ const struct test winetest_testlist[] =
     { "WerHangReport",               func_WerHangReport },
     { "WerReport",                   func_WerReport },
     { "WideCharToMultiByte",         func_WideCharToMultiByte },
+    { "WorkingSetPressure",          func_WorkingSetPressure },
     { "WinSaferRestrictions",        func_WinSaferRestrictions },
     { "Wow64ChildProcess",           func_Wow64ChildProcess },
+    { "Wow64NativeChild",            func_Wow64NativeChild },
     { "Wow64GetThreadContext",       func_Wow64GetThreadContext },
     { "Wow64SuspendThread",          func_Wow64SuspendThread },
     { "WriteFileBadBuffer",          func_WriteFileBadBuffer },
@@ -614,6 +653,7 @@ const struct test winetest_testlist[] =
     { "MapViewOfFile3", func_MapViewOfFile3 },
     { "TokenExports", func_TokenExports },
     { "CheckForReadOnlyResource", func_CheckForReadOnlyResource },
+    { "CreateProcessParameters",     func_CreateProcessParameters },
     { "IsValidRelativeSecurityDescriptor", func_IsValidRelativeSecurityDescriptor },
     { "LoadStringBase", func_LoadStringBase },
     { "NamedPipeAttribute", func_NamedPipeAttribute },

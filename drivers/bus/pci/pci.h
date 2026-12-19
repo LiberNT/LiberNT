@@ -30,6 +30,8 @@ typedef struct _PCI_DEVICE
     PCI_SLOT_NUMBER SlotNumber;
     // PCI configuration data
     PCI_COMMON_CONFIG PciConfig;
+    // Command register as the bus driver first found it
+    USHORT EnumeratedCommand;
     // Enable memory space
     BOOLEAN EnableMemorySpace;
     // Enable I/O space

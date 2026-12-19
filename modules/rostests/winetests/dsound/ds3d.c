@@ -674,7 +674,7 @@ void test_buffer(LPDIRECTSOUND dso, LPDIRECTSOUNDBUFFER *dsbo,
         }
         /* Check the sound duration was within 10% of the expected value */
         now=GetTickCount();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* TODO: the played sound duration needs a non-timing check */
 #else
         ok(fabs(1000*duration-now+start_time)<=100*duration,

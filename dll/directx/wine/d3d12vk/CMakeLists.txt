@@ -3,7 +3,7 @@
 # PURPOSE:     Build the Direct3D 12 on Vulkan bridge for adapters without a native D3D12 driver
 # COPYRIGHT:   Copyright 2026 Earzu Chan <contact@earzuchan.me>
 
-spec2def(d3d12vk.dll d3d12vk.spec)
+spec2def(d3d12vk.dll d3d12vk.spec ADD_IMPORTLIB)
 
 add_library(d3d12vk MODULE
     d3d12vk_main.c

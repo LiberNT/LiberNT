@@ -820,7 +820,7 @@ static HRESULT WINAPI uia_cache_request_put_TreeScope(IUIAutomationCacheRequest 
     if (!scope || (scope & ~TreeScope_Subtree))
         return E_INVALIDARG;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if ((scope & TreeScope_Children) || (scope & TreeScope_Descendants))
     {
         FIXME("Unimplemented TreeScope %#x\n", scope);
@@ -897,7 +897,7 @@ static HRESULT WINAPI uia_cache_request_put_AutomationElementMode(IUIAutomationC
     if ((mode != AutomationElementMode_Full) && (mode != AutomationElementMode_None))
         return E_INVALIDARG;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (mode == AutomationElementMode_None)
     {
         FIXME("AutomationElementMode_None unsupported\n");
@@ -1738,7 +1738,7 @@ struct uia_element {
     int cached_props_count;
     struct uia_cached_pattern *cached_patterns;
     int cached_patterns_count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IUIAutomationElement **cached_children;
     int cached_children_count;
 #endif
@@ -1795,7 +1795,7 @@ static ULONG WINAPI uia_element_Release(IUIAutomationElement9 *iface)
             if (element->cached_patterns[i].object)
                 IUnknown_Release(element->cached_patterns[i].object);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             int i;
 
@@ -2057,7 +2057,7 @@ static HRESULT WINAPI uia_element_BuildUpdatedCache(IUIAutomationElement9 *iface
     if (FAILED(hr))
         return hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* An element built without a live reference cannot be updated. */
     if (!element->node)
         return E_FAIL;
@@ -2078,7 +2078,7 @@ static HRESULT WINAPI uia_element_BuildUpdatedCache(IUIAutomationElement9 *iface
 static HRESULT WINAPI uia_element_GetCurrentPropertyValue(IUIAutomationElement9 *iface, PROPERTYID prop_id,
         VARIANT *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return IUIAutomationElement9_GetCurrentPropertyValueEx(iface, prop_id, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -2163,7 +2163,7 @@ static HRESULT get_element_variant_from_node_variant(VARIANT *var, BOOL from_cui
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT uia_apply_element_default(HRESULT status, const struct uia_prop_info *property,
         BOOL ignore_default, VARIANT *value)
 {
@@ -2382,7 +2382,7 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
     if (!prop_info)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!element->node)
         return E_FAIL;
 #else
@@ -2391,7 +2391,7 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
 #endif
 
     hr = UiaGetPropertyValue(element->node, prop_id, ret_val);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr) && prop_info->prop_type == PROP_TYPE_PATTERN_PROP &&
             (prop_info->pattern_id == UIA_ExpandCollapsePatternId || prop_info->pattern_id == UIA_RangeValuePatternId ||
             prop_info->pattern_id == UIA_GridPatternId || prop_info->pattern_id == UIA_GridItemPatternId ||
@@ -2414,7 +2414,7 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
 static HRESULT WINAPI uia_element_GetCachedPropertyValue(IUIAutomationElement9 *iface, PROPERTYID prop_id,
         VARIANT *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return IUIAutomationElement9_GetCachedPropertyValueEx(iface, prop_id, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -2446,7 +2446,7 @@ static HRESULT WINAPI uia_element_GetCachedPropertyValueEx(IUIAutomationElement9
     VariantInit(ret_val);
     if (!prop_info || !element->cached_props)
         return E_INVALIDARG;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (!ignore_default)
         FIXME("Default values currently unimplemented\n");
 #endif
@@ -2456,13 +2456,13 @@ static HRESULT WINAPI uia_element_GetCachedPropertyValueEx(IUIAutomationElement9
         return E_INVALIDARG;
 
     hr = VariantCopy(ret_val, &cache_prop->prop_val);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = uia_apply_element_default(hr, prop_info, ignore_default, ret_val);
 #endif
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT uia_element_get_interface_property(IUIAutomationElement9 *iface, PROPERTYID prop_id, BOOL cached,
         REFIID iid, void **ret_val)
 {
@@ -6284,7 +6284,7 @@ static HRESULT create_uia_multiple_view_pattern(IUnknown *provider, IUIAutomatio
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct uia_com_text_range
 {
     IUIAutomationTextRange IUIAutomationTextRange_iface;
@@ -7164,7 +7164,7 @@ static HRESULT create_uia_com_text_pattern(IUnknown *provider, BOOL from_cui8, P
 
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct uia_synchronized_input_pattern
 {
     IUIAutomationSynchronizedInputPattern IUIAutomationSynchronizedInputPattern_iface;
@@ -7286,7 +7286,7 @@ static HRESULT uia_element_create_pattern(IUIAutomationElement9 *iface, PATTERNI
     case UIA_DragPatternId:
     case UIA_DropTargetPatternId:
         return create_uia_dragdrop_pattern(pattern_id, iface, out);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case UIA_SynchronizedInputPatternId:
         return create_uia_synchronized_input_pattern(provider, out);
     case UIA_TextPatternId:
@@ -7378,7 +7378,7 @@ static HRESULT WINAPI uia_element_GetCurrentPattern(IUIAutomationElement9 *iface
             pattern_id != UIA_AnnotationPatternId && pattern_id != UIA_StylesPatternId &&
             pattern_id != UIA_SpreadsheetItemPatternId && pattern_id != UIA_SpreadsheetPatternId &&
             pattern_id != UIA_DragPatternId && pattern_id != UIA_DropTargetPatternId
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             && pattern_id != UIA_TextChildPatternId && pattern_id != UIA_TextPatternId &&
             pattern_id != UIA_TextPattern2Id && pattern_id != UIA_TextEditPatternId &&
             pattern_id != UIA_SynchronizedInputPatternId
@@ -7441,7 +7441,7 @@ static HRESULT WINAPI uia_element_GetCachedParent(IUIAutomationElement9 *iface, 
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI uia_element_GetCachedChildren(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **children)
 {
@@ -7485,7 +7485,7 @@ static HRESULT WINAPI uia_element_GetCachedChildren(IUIAutomationElement9 *iface
 
 static HRESULT WINAPI uia_element_get_CurrentProcessId(IUIAutomationElement9 *iface, int *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_ProcessIdPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7515,7 +7515,7 @@ static HRESULT WINAPI uia_element_get_CurrentControlType(IUIAutomationElement9 *
 
     TRACE("%p, %p\n", iface, ret_val);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!element->node)
         return E_FAIL;
 #endif
@@ -7530,7 +7530,7 @@ static HRESULT WINAPI uia_element_get_CurrentControlType(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentLocalizedControlType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p, %p\n", iface, ret_val);
     return uia_element_get_string_property(iface, UIA_LocalizedControlTypePropertyId, FALSE, ret_val);
 #else
@@ -7547,7 +7547,7 @@ static HRESULT WINAPI uia_element_get_CurrentName(IUIAutomationElement9 *iface, 
 
     TRACE("%p, %p\n", iface, ret_val);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!element->node)
         return E_FAIL;
 #endif
@@ -7565,7 +7565,7 @@ static HRESULT WINAPI uia_element_get_CurrentName(IUIAutomationElement9 *iface, 
 
 static HRESULT WINAPI uia_element_get_CurrentAcceleratorKey(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_AcceleratorKeyPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7575,7 +7575,7 @@ static HRESULT WINAPI uia_element_get_CurrentAcceleratorKey(IUIAutomationElement
 
 static HRESULT WINAPI uia_element_get_CurrentAccessKey(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_AccessKeyPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7585,7 +7585,7 @@ static HRESULT WINAPI uia_element_get_CurrentAccessKey(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CurrentHasKeyboardFocus(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_HasKeyboardFocusPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7595,7 +7595,7 @@ static HRESULT WINAPI uia_element_get_CurrentHasKeyboardFocus(IUIAutomationEleme
 
 static HRESULT WINAPI uia_element_get_CurrentIsKeyboardFocusable(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsKeyboardFocusablePropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7605,7 +7605,7 @@ static HRESULT WINAPI uia_element_get_CurrentIsKeyboardFocusable(IUIAutomationEl
 
 static HRESULT WINAPI uia_element_get_CurrentIsEnabled(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsEnabledPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7615,7 +7615,7 @@ static HRESULT WINAPI uia_element_get_CurrentIsEnabled(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CurrentAutomationId(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_AutomationIdPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7625,7 +7625,7 @@ static HRESULT WINAPI uia_element_get_CurrentAutomationId(IUIAutomationElement9 
 
 static HRESULT WINAPI uia_element_get_CurrentClassName(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_ClassNamePropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7635,7 +7635,7 @@ static HRESULT WINAPI uia_element_get_CurrentClassName(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CurrentHelpText(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_HelpTextPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7645,7 +7645,7 @@ static HRESULT WINAPI uia_element_get_CurrentHelpText(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CurrentCulture(IUIAutomationElement9 *iface, int *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_CulturePropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7655,7 +7655,7 @@ static HRESULT WINAPI uia_element_get_CurrentCulture(IUIAutomationElement9 *ifac
 
 static HRESULT WINAPI uia_element_get_CurrentIsControlElement(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsControlElementPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7665,7 +7665,7 @@ static HRESULT WINAPI uia_element_get_CurrentIsControlElement(IUIAutomationEleme
 
 static HRESULT WINAPI uia_element_get_CurrentIsContentElement(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsContentElementPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7675,7 +7675,7 @@ static HRESULT WINAPI uia_element_get_CurrentIsContentElement(IUIAutomationEleme
 
 static HRESULT WINAPI uia_element_get_CurrentIsPassword(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsPasswordPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7685,7 +7685,7 @@ static HRESULT WINAPI uia_element_get_CurrentIsPassword(IUIAutomationElement9 *i
 
 static HRESULT WINAPI uia_element_get_CurrentNativeWindowHandle(IUIAutomationElement9 *iface, UIA_HWND *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int value;
     HRESULT hr;
 
@@ -7705,7 +7705,7 @@ static HRESULT WINAPI uia_element_get_CurrentNativeWindowHandle(IUIAutomationEle
 
 static HRESULT WINAPI uia_element_get_CurrentItemType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_ItemTypePropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7715,7 +7715,7 @@ static HRESULT WINAPI uia_element_get_CurrentItemType(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CurrentIsOffscreen(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsOffscreenPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7725,7 +7725,7 @@ static HRESULT WINAPI uia_element_get_CurrentIsOffscreen(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentOrientation(IUIAutomationElement9 *iface, enum OrientationType *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int value;
     HRESULT hr;
 
@@ -7744,7 +7744,7 @@ static HRESULT WINAPI uia_element_get_CurrentOrientation(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentFrameworkId(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_FrameworkIdPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7754,7 +7754,7 @@ static HRESULT WINAPI uia_element_get_CurrentFrameworkId(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentIsRequiredForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsRequiredForFormPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7764,7 +7764,7 @@ static HRESULT WINAPI uia_element_get_CurrentIsRequiredForForm(IUIAutomationElem
 
 static HRESULT WINAPI uia_element_get_CurrentItemStatus(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_ItemStatusPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7806,7 +7806,7 @@ static HRESULT WINAPI uia_element_get_CurrentBoundingRectangle(IUIAutomationElem
 
     TRACE("%p, %p\n", element, ret_val);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!element->node)
         return E_FAIL;
 #endif
@@ -7821,7 +7821,7 @@ static HRESULT WINAPI uia_element_get_CurrentBoundingRectangle(IUIAutomationElem
 
 static HRESULT WINAPI uia_element_get_CurrentLabeledBy(IUIAutomationElement9 *iface, IUIAutomationElement **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_LabeledByPropertyId, FALSE,
             &IID_IUIAutomationElement, (void **)ret_val);
 #else
@@ -7832,7 +7832,7 @@ static HRESULT WINAPI uia_element_get_CurrentLabeledBy(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CurrentAriaRole(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_AriaRolePropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7842,7 +7842,7 @@ static HRESULT WINAPI uia_element_get_CurrentAriaRole(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CurrentAriaProperties(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_AriaPropertiesPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7852,7 +7852,7 @@ static HRESULT WINAPI uia_element_get_CurrentAriaProperties(IUIAutomationElement
 
 static HRESULT WINAPI uia_element_get_CurrentIsDataValidForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsDataValidForFormPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7863,7 +7863,7 @@ static HRESULT WINAPI uia_element_get_CurrentIsDataValidForForm(IUIAutomationEle
 static HRESULT WINAPI uia_element_get_CurrentControllerFor(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_ControllerForPropertyId, FALSE,
             &IID_IUIAutomationElementArray, (void **)ret_val);
 #else
@@ -7875,7 +7875,7 @@ static HRESULT WINAPI uia_element_get_CurrentControllerFor(IUIAutomationElement9
 static HRESULT WINAPI uia_element_get_CurrentDescribedBy(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_DescribedByPropertyId, FALSE,
             &IID_IUIAutomationElementArray, (void **)ret_val);
 #else
@@ -7886,7 +7886,7 @@ static HRESULT WINAPI uia_element_get_CurrentDescribedBy(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentFlowsTo(IUIAutomationElement9 *iface, IUIAutomationElementArray **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_FlowsToPropertyId, FALSE,
             &IID_IUIAutomationElementArray, (void **)ret_val);
 #else
@@ -7897,7 +7897,7 @@ static HRESULT WINAPI uia_element_get_CurrentFlowsTo(IUIAutomationElement9 *ifac
 
 static HRESULT WINAPI uia_element_get_CurrentProviderDescription(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_ProviderDescriptionPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7907,7 +7907,7 @@ static HRESULT WINAPI uia_element_get_CurrentProviderDescription(IUIAutomationEl
 
 static HRESULT WINAPI uia_element_get_CachedProcessId(IUIAutomationElement9 *iface, int *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_ProcessIdPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7936,7 +7936,7 @@ static HRESULT WINAPI uia_element_get_CachedControlType(IUIAutomationElement9 *i
 
 static HRESULT WINAPI uia_element_get_CachedLocalizedControlType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p, %p\n", iface, ret_val);
     return uia_element_get_string_property(iface, UIA_LocalizedControlTypePropertyId, TRUE, ret_val);
 #else
@@ -7970,7 +7970,7 @@ static HRESULT WINAPI uia_element_get_CachedName(IUIAutomationElement9 *iface, B
 
 static HRESULT WINAPI uia_element_get_CachedAcceleratorKey(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_AcceleratorKeyPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7980,7 +7980,7 @@ static HRESULT WINAPI uia_element_get_CachedAcceleratorKey(IUIAutomationElement9
 
 static HRESULT WINAPI uia_element_get_CachedAccessKey(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_AccessKeyPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -7990,7 +7990,7 @@ static HRESULT WINAPI uia_element_get_CachedAccessKey(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CachedHasKeyboardFocus(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_HasKeyboardFocusPropertyId, TRUE, ret_val);
 #else
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
@@ -8013,7 +8013,7 @@ static HRESULT WINAPI uia_element_get_CachedHasKeyboardFocus(IUIAutomationElemen
 
 static HRESULT WINAPI uia_element_get_CachedIsKeyboardFocusable(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsKeyboardFocusablePropertyId, TRUE, ret_val);
 #else
     struct uia_element *element = impl_from_IUIAutomationElement9(iface);
@@ -8036,7 +8036,7 @@ static HRESULT WINAPI uia_element_get_CachedIsKeyboardFocusable(IUIAutomationEle
 
 static HRESULT WINAPI uia_element_get_CachedIsEnabled(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsEnabledPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8046,7 +8046,7 @@ static HRESULT WINAPI uia_element_get_CachedIsEnabled(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CachedAutomationId(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_AutomationIdPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8056,7 +8056,7 @@ static HRESULT WINAPI uia_element_get_CachedAutomationId(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CachedClassName(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_ClassNamePropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8066,7 +8066,7 @@ static HRESULT WINAPI uia_element_get_CachedClassName(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CachedHelpText(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_HelpTextPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8076,7 +8076,7 @@ static HRESULT WINAPI uia_element_get_CachedHelpText(IUIAutomationElement9 *ifac
 
 static HRESULT WINAPI uia_element_get_CachedCulture(IUIAutomationElement9 *iface, int *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_CulturePropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8086,7 +8086,7 @@ static HRESULT WINAPI uia_element_get_CachedCulture(IUIAutomationElement9 *iface
 
 static HRESULT WINAPI uia_element_get_CachedIsControlElement(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsControlElementPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8096,7 +8096,7 @@ static HRESULT WINAPI uia_element_get_CachedIsControlElement(IUIAutomationElemen
 
 static HRESULT WINAPI uia_element_get_CachedIsContentElement(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsContentElementPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8106,7 +8106,7 @@ static HRESULT WINAPI uia_element_get_CachedIsContentElement(IUIAutomationElemen
 
 static HRESULT WINAPI uia_element_get_CachedIsPassword(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsPasswordPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8116,7 +8116,7 @@ static HRESULT WINAPI uia_element_get_CachedIsPassword(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CachedNativeWindowHandle(IUIAutomationElement9 *iface, UIA_HWND *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int value;
     HRESULT hr;
 
@@ -8136,7 +8136,7 @@ static HRESULT WINAPI uia_element_get_CachedNativeWindowHandle(IUIAutomationElem
 
 static HRESULT WINAPI uia_element_get_CachedItemType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_ItemTypePropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8146,7 +8146,7 @@ static HRESULT WINAPI uia_element_get_CachedItemType(IUIAutomationElement9 *ifac
 
 static HRESULT WINAPI uia_element_get_CachedIsOffscreen(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsOffscreenPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8157,7 +8157,7 @@ static HRESULT WINAPI uia_element_get_CachedIsOffscreen(IUIAutomationElement9 *i
 static HRESULT WINAPI uia_element_get_CachedOrientation(IUIAutomationElement9 *iface,
         enum OrientationType *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int value;
     HRESULT hr;
 
@@ -8176,7 +8176,7 @@ static HRESULT WINAPI uia_element_get_CachedOrientation(IUIAutomationElement9 *i
 
 static HRESULT WINAPI uia_element_get_CachedFrameworkId(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_FrameworkIdPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8186,7 +8186,7 @@ static HRESULT WINAPI uia_element_get_CachedFrameworkId(IUIAutomationElement9 *i
 
 static HRESULT WINAPI uia_element_get_CachedIsRequiredForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsRequiredForFormPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8196,7 +8196,7 @@ static HRESULT WINAPI uia_element_get_CachedIsRequiredForForm(IUIAutomationEleme
 
 static HRESULT WINAPI uia_element_get_CachedItemStatus(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_ItemStatusPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8225,7 +8225,7 @@ static HRESULT WINAPI uia_element_get_CachedBoundingRectangle(IUIAutomationEleme
 
 static HRESULT WINAPI uia_element_get_CachedLabeledBy(IUIAutomationElement9 *iface, IUIAutomationElement **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_LabeledByPropertyId, TRUE,
             &IID_IUIAutomationElement, (void **)ret_val);
 #else
@@ -8236,7 +8236,7 @@ static HRESULT WINAPI uia_element_get_CachedLabeledBy(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CachedAriaRole(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_AriaRolePropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8246,7 +8246,7 @@ static HRESULT WINAPI uia_element_get_CachedAriaRole(IUIAutomationElement9 *ifac
 
 static HRESULT WINAPI uia_element_get_CachedAriaProperties(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_AriaPropertiesPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8256,7 +8256,7 @@ static HRESULT WINAPI uia_element_get_CachedAriaProperties(IUIAutomationElement9
 
 static HRESULT WINAPI uia_element_get_CachedIsDataValidForForm(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsDataValidForFormPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8267,7 +8267,7 @@ static HRESULT WINAPI uia_element_get_CachedIsDataValidForForm(IUIAutomationElem
 static HRESULT WINAPI uia_element_get_CachedControllerFor(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_ControllerForPropertyId, TRUE,
             &IID_IUIAutomationElementArray, (void **)ret_val);
 #else
@@ -8279,7 +8279,7 @@ static HRESULT WINAPI uia_element_get_CachedControllerFor(IUIAutomationElement9 
 static HRESULT WINAPI uia_element_get_CachedDescribedBy(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_DescribedByPropertyId, TRUE,
             &IID_IUIAutomationElementArray, (void **)ret_val);
 #else
@@ -8290,7 +8290,7 @@ static HRESULT WINAPI uia_element_get_CachedDescribedBy(IUIAutomationElement9 *i
 
 static HRESULT WINAPI uia_element_get_CachedFlowsTo(IUIAutomationElement9 *iface, IUIAutomationElementArray **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_FlowsToPropertyId, TRUE,
             &IID_IUIAutomationElementArray, (void **)ret_val);
 #else
@@ -8301,7 +8301,7 @@ static HRESULT WINAPI uia_element_get_CachedFlowsTo(IUIAutomationElement9 *iface
 
 static HRESULT WINAPI uia_element_get_CachedProviderDescription(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_ProviderDescriptionPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8317,7 +8317,7 @@ static HRESULT WINAPI uia_element_GetClickablePoint(IUIAutomationElement9 *iface
 
 static HRESULT WINAPI uia_element_get_CurrentOptimizeForVisualContent(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_OptimizeForVisualContentPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8327,7 +8327,7 @@ static HRESULT WINAPI uia_element_get_CurrentOptimizeForVisualContent(IUIAutomat
 
 static HRESULT WINAPI uia_element_get_CachedOptimizeForVisualContent(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_OptimizeForVisualContentPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8337,7 +8337,7 @@ static HRESULT WINAPI uia_element_get_CachedOptimizeForVisualContent(IUIAutomati
 
 static HRESULT WINAPI uia_element_get_CurrentLiveSetting(IUIAutomationElement9 *iface, enum LiveSetting *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int value;
     HRESULT hr;
 
@@ -8356,7 +8356,7 @@ static HRESULT WINAPI uia_element_get_CurrentLiveSetting(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CachedLiveSetting(IUIAutomationElement9 *iface, enum LiveSetting *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int value;
     HRESULT hr;
 
@@ -8376,7 +8376,7 @@ static HRESULT WINAPI uia_element_get_CachedLiveSetting(IUIAutomationElement9 *i
 static HRESULT WINAPI uia_element_get_CurrentFlowsFrom(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_FlowsFromPropertyId, FALSE,
             &IID_IUIAutomationElementArray, (void **)ret_val);
 #else
@@ -8387,7 +8387,7 @@ static HRESULT WINAPI uia_element_get_CurrentFlowsFrom(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CachedFlowsFrom(IUIAutomationElement9 *iface, IUIAutomationElementArray **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_FlowsFromPropertyId, TRUE,
             &IID_IUIAutomationElementArray, (void **)ret_val);
 #else
@@ -8404,7 +8404,7 @@ static HRESULT WINAPI uia_element_ShowContextMenu(IUIAutomationElement9 *iface)
 
 static HRESULT WINAPI uia_element_get_CurrentIsPeripheral(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsPeripheralPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8414,7 +8414,7 @@ static HRESULT WINAPI uia_element_get_CurrentIsPeripheral(IUIAutomationElement9 
 
 static HRESULT WINAPI uia_element_get_CachedIsPeripheral(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsPeripheralPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8424,7 +8424,7 @@ static HRESULT WINAPI uia_element_get_CachedIsPeripheral(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentPositionInSet(IUIAutomationElement9 *iface, int *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_PositionInSetPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8434,7 +8434,7 @@ static HRESULT WINAPI uia_element_get_CurrentPositionInSet(IUIAutomationElement9
 
 static HRESULT WINAPI uia_element_get_CurrentSizeOfSet(IUIAutomationElement9 *iface, int *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_SizeOfSetPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8444,7 +8444,7 @@ static HRESULT WINAPI uia_element_get_CurrentSizeOfSet(IUIAutomationElement9 *if
 
 static HRESULT WINAPI uia_element_get_CurrentLevel(IUIAutomationElement9 *iface, int *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_LevelPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8454,7 +8454,7 @@ static HRESULT WINAPI uia_element_get_CurrentLevel(IUIAutomationElement9 *iface,
 
 static HRESULT WINAPI uia_element_get_CurrentAnnotationTypes(IUIAutomationElement9 *iface, SAFEARRAY **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_array_property(iface, UIA_AnnotationTypesPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8465,7 +8465,7 @@ static HRESULT WINAPI uia_element_get_CurrentAnnotationTypes(IUIAutomationElemen
 static HRESULT WINAPI uia_element_get_CurrentAnnotationObjects(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_AnnotationObjectsPropertyId, FALSE,
             &IID_IUIAutomationElementArray, (void **)ret_val);
 #else
@@ -8476,7 +8476,7 @@ static HRESULT WINAPI uia_element_get_CurrentAnnotationObjects(IUIAutomationElem
 
 static HRESULT WINAPI uia_element_get_CachedPositionInSet(IUIAutomationElement9 *iface, int *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_PositionInSetPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8486,7 +8486,7 @@ static HRESULT WINAPI uia_element_get_CachedPositionInSet(IUIAutomationElement9 
 
 static HRESULT WINAPI uia_element_get_CachedSizeOfSet(IUIAutomationElement9 *iface, int *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_SizeOfSetPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8496,7 +8496,7 @@ static HRESULT WINAPI uia_element_get_CachedSizeOfSet(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CachedLevel(IUIAutomationElement9 *iface, int *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_LevelPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8506,7 +8506,7 @@ static HRESULT WINAPI uia_element_get_CachedLevel(IUIAutomationElement9 *iface, 
 
 static HRESULT WINAPI uia_element_get_CachedAnnotationTypes(IUIAutomationElement9 *iface, SAFEARRAY **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_array_property(iface, UIA_AnnotationTypesPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8517,7 +8517,7 @@ static HRESULT WINAPI uia_element_get_CachedAnnotationTypes(IUIAutomationElement
 static HRESULT WINAPI uia_element_get_CachedAnnotationObjects(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_interface_property(iface, UIA_AnnotationObjectsPropertyId, TRUE,
             &IID_IUIAutomationElementArray, (void **)ret_val);
 #else
@@ -8528,7 +8528,7 @@ static HRESULT WINAPI uia_element_get_CachedAnnotationObjects(IUIAutomationEleme
 
 static HRESULT WINAPI uia_element_get_CurrentLandmarkType(IUIAutomationElement9 *iface, LANDMARKTYPEID *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_LandmarkTypePropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8538,7 +8538,7 @@ static HRESULT WINAPI uia_element_get_CurrentLandmarkType(IUIAutomationElement9 
 
 static HRESULT WINAPI uia_element_get_CurrentLocalizedLandmarkType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_LocalizedLandmarkTypePropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8548,7 +8548,7 @@ static HRESULT WINAPI uia_element_get_CurrentLocalizedLandmarkType(IUIAutomation
 
 static HRESULT WINAPI uia_element_get_CachedLandmarkType(IUIAutomationElement9 *iface, LANDMARKTYPEID *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_LandmarkTypePropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8558,7 +8558,7 @@ static HRESULT WINAPI uia_element_get_CachedLandmarkType(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CachedLocalizedLandmarkType(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_LocalizedLandmarkTypePropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8568,7 +8568,7 @@ static HRESULT WINAPI uia_element_get_CachedLocalizedLandmarkType(IUIAutomationE
 
 static HRESULT WINAPI uia_element_get_CurrentFullDescription(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_FullDescriptionPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8578,7 +8578,7 @@ static HRESULT WINAPI uia_element_get_CurrentFullDescription(IUIAutomationElemen
 
 static HRESULT WINAPI uia_element_get_CachedFullDescription(IUIAutomationElement9 *iface, BSTR *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_string_property(iface, UIA_FullDescriptionPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8627,7 +8627,7 @@ static HRESULT WINAPI uia_element_GetCurrentMetadataValue(IUIAutomationElement9 
 
 static HRESULT WINAPI uia_element_get_CurrentHeadingLevel(IUIAutomationElement9 *iface, HEADINGLEVELID *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_HeadingLevelPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8637,7 +8637,7 @@ static HRESULT WINAPI uia_element_get_CurrentHeadingLevel(IUIAutomationElement9 
 
 static HRESULT WINAPI uia_element_get_CachedHeadingLevel(IUIAutomationElement9 *iface, HEADINGLEVELID *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_integer_property(iface, UIA_HeadingLevelPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8647,7 +8647,7 @@ static HRESULT WINAPI uia_element_get_CachedHeadingLevel(IUIAutomationElement9 *
 
 static HRESULT WINAPI uia_element_get_CurrentIsDialog(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsDialogPropertyId, FALSE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8657,7 +8657,7 @@ static HRESULT WINAPI uia_element_get_CurrentIsDialog(IUIAutomationElement9 *ifa
 
 static HRESULT WINAPI uia_element_get_CachedIsDialog(IUIAutomationElement9 *iface, BOOL *ret_val)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return uia_element_get_boolean_property(iface, UIA_IsDialogPropertyId, TRUE, ret_val);
 #else
     FIXME("%p: stub\n", iface);
@@ -8939,7 +8939,7 @@ exit:
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT append_cached_child(struct uia_element *elem_data, IUIAutomationElement *child)
 {
     IUIAutomationElement **children;
@@ -9976,7 +9976,7 @@ exit:
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static double uia_rect_extent(LONG start, LONG end)
 {
     ULONG extent = (ULONG)end - (ULONG)start;
@@ -10024,7 +10024,7 @@ static HRESULT uia_get_rect_count(SAFEARRAY *array, ULONG *count)
 
 static HRESULT WINAPI uia_iface_RectToVariant(IUIAutomation6 *iface, RECT rect, VARIANT *out_var)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SAFEARRAY *array;
     double *values;
     HRESULT hr;
@@ -10063,7 +10063,7 @@ static HRESULT WINAPI uia_iface_RectToVariant(IUIAutomation6 *iface, RECT rect, 
 
 static HRESULT WINAPI uia_iface_VariantToRect(IUIAutomation6 *iface, VARIANT var, RECT *out_rect)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     double *values;
     RECT rect;
     ULONG count;
@@ -10101,7 +10101,7 @@ static HRESULT WINAPI uia_iface_VariantToRect(IUIAutomation6 *iface, VARIANT var
 static HRESULT WINAPI uia_iface_SafeArrayToRectNativeArray(IUIAutomation6 *iface, SAFEARRAY *sa, RECT **out_rect_arr,
         int *out_rect_arr_count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     double *values;
     RECT *rects;
     ULONG count, i;
@@ -10165,7 +10165,7 @@ static HRESULT WINAPI uia_iface_get_ProxyFactoryMapping(IUIAutomation6 *iface,
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT uia_make_programmatic_name(const WCHAR *value, BSTR *name)
 {
     if (!name)
@@ -10180,7 +10180,7 @@ static HRESULT uia_make_programmatic_name(const WCHAR *value, BSTR *name)
 
 static HRESULT WINAPI uia_iface_GetPropertyProgrammaticName(IUIAutomation6 *iface, PROPERTYID prop_id, BSTR *out_name)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p, %d, %p\n", iface, prop_id, out_name);
     return uia_make_programmatic_name(uia_property_programmatic_name(prop_id), out_name);
 #else
@@ -10191,7 +10191,7 @@ static HRESULT WINAPI uia_iface_GetPropertyProgrammaticName(IUIAutomation6 *ifac
 
 static HRESULT WINAPI uia_iface_GetPatternProgrammaticName(IUIAutomation6 *iface, PATTERNID pattern_id, BSTR *out_name)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p, %d, %p\n", iface, pattern_id, out_name);
     return uia_make_programmatic_name(uia_pattern_programmatic_name(pattern_id), out_name);
 #else
@@ -10200,7 +10200,7 @@ static HRESULT WINAPI uia_iface_GetPatternProgrammaticName(IUIAutomation6 *iface
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT uia_poll_supported(IUIAutomationElement *elem, BOOL properties, SAFEARRAY **ids, SAFEARRAY **names)
 {
     struct uia_element *element;
@@ -10227,7 +10227,7 @@ static HRESULT uia_poll_supported(IUIAutomationElement *elem, BOOL properties, S
 static HRESULT WINAPI uia_iface_PollForPotentialSupportedPatterns(IUIAutomation6 *iface, IUIAutomationElement *elem,
         SAFEARRAY **out_pattern_ids, SAFEARRAY **out_pattern_names)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p, %p, %p, %p\n", iface, elem, out_pattern_ids, out_pattern_names);
     return uia_poll_supported(elem, FALSE, out_pattern_ids, out_pattern_names);
 #else
@@ -10239,7 +10239,7 @@ static HRESULT WINAPI uia_iface_PollForPotentialSupportedPatterns(IUIAutomation6
 static HRESULT WINAPI uia_iface_PollForPotentialSupportedProperties(IUIAutomation6 *iface, IUIAutomationElement *elem,
         SAFEARRAY **out_prop_ids, SAFEARRAY **out_prop_names)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p, %p, %p, %p\n", iface, elem, out_prop_ids, out_prop_names);
     return uia_poll_supported(elem, TRUE, out_prop_ids, out_prop_names);
 #else

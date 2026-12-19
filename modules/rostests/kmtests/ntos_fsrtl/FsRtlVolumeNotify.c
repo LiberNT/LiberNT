@@ -18,6 +18,8 @@ typedef struct _VOLUME_NOTIFY_STATE
     LONG MountSequence;
     LONG SentinelSequence;
     PFILE_OBJECT MountFileObject;
+    GUID LockEvent;
+    volatile LONG LockDelivered;
 } VOLUME_NOTIFY_STATE, *PVOLUME_NOTIFY_STATE;
 
 static
@@ -36,6 +38,13 @@ VolumeNotify(
     {
         State->MountSequence = InterlockedIncrement(&State->Sequence);
         State->MountFileObject = Notification->FileObject;
+    }
+    else if (IsEqualGUID(&Notification->Event, &GUID_IO_VOLUME_LOCK) ||
+             IsEqualGUID(&Notification->Event, &GUID_IO_VOLUME_LOCK_FAILED) ||
+             IsEqualGUID(&Notification->Event, &GUID_IO_VOLUME_UNLOCK))
+    {
+        State->LockEvent = Notification->Event;
+        InterlockedExchange(&State->LockDelivered, 1);
     }
     else if (IsEqualGUID(&Notification->Event, &SentinelEvent))
     {
@@ -79,6 +88,27 @@ OpenCdRomVolume(VOID)
     return NULL;
 }
 
+static
+VOID
+CheckDeliveredBeforeReturn(
+    _Inout_ PVOLUME_NOTIFY_STATE State,
+    _In_ PFILE_OBJECT FileObject,
+    _In_ ULONG EventCode,
+    _In_ const GUID *Event,
+    _In_ PCSTR Name)
+{
+    NTSTATUS Status;
+    LONG Delivered;
+
+    RtlZeroMemory(&State->LockEvent, sizeof(State->LockEvent));
+    InterlockedExchange(&State->LockDelivered, 0);
+    Status = FsRtlNotifyVolumeEvent(FileObject, EventCode);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Delivered = InterlockedCompareExchange(&State->LockDelivered, 0, 0);
+    ok(Delivered == 1, "%s was not delivered before FsRtlNotifyVolumeEvent returned\n", Name);
+    ok(IsEqualGUID(&State->LockEvent, Event), "%s arrived as another event\n", Name);
+}
+
 START_TEST(FsRtlVolumeNotify)
 {
     TARGET_DEVICE_CUSTOM_NOTIFICATION Sentinel;
@@ -111,6 +141,11 @@ START_TEST(FsRtlVolumeNotify)
     {
         Status = FsRtlNotifyVolumeEvent(FileObject, FSRTL_VOLUME_MOUNT);
         ok_eq_hex(Status, STATUS_SUCCESS);
+
+        CheckDeliveredBeforeReturn(&State, FileObject, FSRTL_VOLUME_LOCK, &GUID_IO_VOLUME_LOCK, "GUID_IO_VOLUME_LOCK");
+        CheckDeliveredBeforeReturn(&State, FileObject, FSRTL_VOLUME_LOCK_FAILED, &GUID_IO_VOLUME_LOCK_FAILED, "GUID_IO_VOLUME_LOCK_FAILED");
+        CheckDeliveredBeforeReturn(&State, FileObject, FSRTL_VOLUME_LOCK, &GUID_IO_VOLUME_LOCK, "GUID_IO_VOLUME_LOCK");
+        CheckDeliveredBeforeReturn(&State, FileObject, FSRTL_VOLUME_UNLOCK, &GUID_IO_VOLUME_UNLOCK, "GUID_IO_VOLUME_UNLOCK");
 
         RtlZeroMemory(&Sentinel, sizeof(Sentinel));
         Sentinel.Version = 1;

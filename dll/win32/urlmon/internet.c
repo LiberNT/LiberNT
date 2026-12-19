@@ -90,7 +90,7 @@ static HRESULT parse_schema(LPCWSTR url, DWORD flags, LPWSTR result, DWORD size,
         ERR("wrong flags\n");
     
     ptr = wcschr(url, ':');
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A single character before the colon is a drive letter, not a scheme */
     if(ptr && ptr-url > 1)
 #else

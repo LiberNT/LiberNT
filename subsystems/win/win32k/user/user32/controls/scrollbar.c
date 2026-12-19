@@ -3,6 +3,7 @@
  * - ScrollBar control
  *
  * Copyright 2001 Casper S. Hornstrup
+ * Copyright 2026 Earzu Chan
  * Copyright 2003 Thomas Weidenmueller
  * Copyright 2003 Filip Navara
  *
@@ -27,6 +28,7 @@
  */
 
 #include <user32.h>
+#include <libernt/lntspi.h>
 
 WINE_DEFAULT_DEBUG_CHANNEL(scrollbar);
 
@@ -176,7 +178,7 @@ IntDrawScrollInterior(HWND hWnd, HDC hDC, INT nBar, BOOL Vertical,
 
    ThumbTop -= ScrollBarInfo->dxyLineButton;
 
-   if (ScrollBarInfo->dxyLineButton)
+   if (ScrollBarInfo->dxyLineButton || ThumbSize)
    {
       if (Vertical)
       {
@@ -452,7 +454,7 @@ IntScrollHitTest(PSCROLLBARINFO ScrollBarInfo, BOOL Vertical, POINT Pt, BOOL Dra
   {
       if (Pt.y < ScrollBarInfo->rcScrollBar.top + ArrowSize) return SCROLL_TOP_ARROW;
       if (Pt.y >= ScrollBarInfo->rcScrollBar.bottom - ArrowSize) return SCROLL_BOTTOM_ARROW;
-      if (!ThumbPos) return SCROLL_TOP_RECT;
+      if (!ThumbSize) return SCROLL_TOP_RECT;
       Pt.y -= ScrollBarInfo->rcScrollBar.top;
       if (Pt.y < ThumbPos) return SCROLL_TOP_RECT;
       if (Pt.y >= ThumbPos + ThumbSize) return SCROLL_BOTTOM_RECT;
@@ -461,7 +463,7 @@ IntScrollHitTest(PSCROLLBARINFO ScrollBarInfo, BOOL Vertical, POINT Pt, BOOL Dra
   {
       if (Pt.x < ScrollBarInfo->rcScrollBar.left + ArrowSize) return SCROLL_TOP_ARROW;
       if (Pt.x >= ScrollBarInfo->rcScrollBar.right - ArrowSize) return SCROLL_BOTTOM_ARROW;
-      if (!ThumbPos) return SCROLL_TOP_RECT;
+      if (!ThumbSize) return SCROLL_TOP_RECT;
       Pt.x -= ScrollBarInfo->rcScrollBar.left;
       if (Pt.x < ThumbPos) return SCROLL_TOP_RECT;
       if (Pt.x >= ThumbPos + ThumbSize) return SCROLL_BOTTOM_RECT;
@@ -487,7 +489,11 @@ IntScrollGetScrollBarRect(HWND Wnd, INT Bar, RECT *Rect,
                           INT *ArrowSize, INT *ThumbSize,
                           INT *ThumbPos)
 {
-  INT Pixels;
+  INT Pixels, Arrow, MinThumb, MinRect;
+  UINT Dpi = GetDpiForWindow(Wnd);
+  INT BorderX = GetSystemMetricsForDpi(SM_CXBORDER, Dpi);
+  INT BorderY = GetSystemMetricsForDpi(SM_CYBORDER, Dpi);
+  LNTSCROLLMETRICS Lnt;
   BOOL Vertical;
   PWND pWnd;
   PSBINFO pSBInfo;
@@ -517,15 +523,15 @@ IntScrollGetScrollBarRect(HWND Wnd, INT Bar, RECT *Rect,
       case SB_HORZ:
 //        WIN_GetRectangles( Wnd, COORDS_WINDOW, NULL, Rect );
         Rect->top = Rect->bottom;
-        Rect->bottom += GetSystemMetrics(SM_CYHSCROLL);
+        Rect->bottom += GetSystemMetricsForDpi(SM_CYHSCROLL, Dpi);
 	if (pWnd->style & WS_BORDER)
         {
-            Rect->left--;
-            Rect->right++;
+            Rect->left -= BorderX;
+            Rect->right += BorderX;
 	}
         else if (pWnd->style & WS_VSCROLL)
         {
-            Rect->right++;
+            Rect->right += BorderX;
         }
         Vertical = FALSE;
         pSBData = &pSBInfo->Horz;
@@ -536,21 +542,21 @@ IntScrollGetScrollBarRect(HWND Wnd, INT Bar, RECT *Rect,
         if (pWnd->ExStyle & WS_EX_LEFTSCROLLBAR)
         {
             Rect->right = Rect->left;
-            Rect->left -= GetSystemMetrics(SM_CXVSCROLL);
+            Rect->left -= GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi);
         }
         else
         {
             Rect->left = Rect->right;
-            Rect->right += GetSystemMetrics(SM_CXVSCROLL);
+            Rect->right += GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi);
         }
 	if (pWnd->style & WS_BORDER)
         {
-            Rect->top--;
-            Rect->bottom++;
+            Rect->top -= BorderY;
+            Rect->bottom += BorderY;
         }
         else if (pWnd->style & WS_HSCROLL)
         {
-            Rect->bottom++;
+            Rect->bottom += BorderY;
         }
         Vertical = TRUE;
         pSBData = &pSBInfo->Vert;
@@ -570,24 +576,31 @@ IntScrollGetScrollBarRect(HWND Wnd, INT Bar, RECT *Rect,
   if (Vertical) Pixels = Rect->bottom - Rect->top;
   else Pixels = Rect->right - Rect->left;
 
-  if (Pixels <= 2 * GetSystemMetrics(SM_CXVSCROLL) + SCROLL_MIN_RECT)
+  Lnt.cbSize = sizeof(Lnt);
+  if (!SystemParametersInfoW(SPI_GETLNTSCROLLMETRICS, 0, &Lnt, 0))
+      ZeroMemory(&Lnt, sizeof(Lnt));
+  Arrow = Lnt.bNoArrows ? 0 : GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi);
+  MinThumb = max(MulDiv(SCROLL_MIN_THUMB, Dpi, USER_DEFAULT_SCREEN_DPI),
+                 MulDiv(Lnt.iMinThumb, Dpi, USER_DEFAULT_SCREEN_DPI));
+  MinRect = MulDiv(SCROLL_MIN_RECT, Dpi, USER_DEFAULT_SCREEN_DPI);
+  if (Pixels <= 2 * Arrow + MinRect)
   {
-      if (SCROLL_MIN_RECT < Pixels)
-          *ArrowSize = (Pixels - SCROLL_MIN_RECT) / 2;
+      if (MinRect < Pixels)
+          *ArrowSize = (Pixels - MinRect) / 2;
       else
           *ArrowSize = 0;
       *ThumbPos = *ThumbSize = 0;
   }
   else
   {
-      *ArrowSize = GetSystemMetrics(SM_CXVSCROLL);
-      Pixels -= (2 * (GetSystemMetrics(SM_CXVSCROLL) - SCROLL_ARROW_THUMB_OVERLAP));
+      *ArrowSize = Arrow;
+      Pixels -= (2 * (Arrow - SCROLL_ARROW_THUMB_OVERLAP));
       if (pSBData->page)
       {
           *ThumbSize = MulDiv(Pixels, pSBData->page, (pSBData->posMax - pSBData->posMin + 1));
-          if (*ThumbSize < SCROLL_MIN_THUMB) *ThumbSize = SCROLL_MIN_THUMB;
+          if (*ThumbSize < MinThumb) *ThumbSize = MinThumb;
       }
-      else *ThumbSize = GetSystemMetrics(SM_CXVSCROLL);
+      else *ThumbSize = GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi);
 
       if (((Pixels -= *ThumbSize ) < 0) ||
           (SBINFO_GETFLAGS(pSBInfo, Bar) == ESB_DISABLE_BOTH))
@@ -699,11 +712,14 @@ static void FASTCALL
 IntScrollDrawSizeGrip(HWND Wnd, HDC Dc)
 {
   RECT Rect;
+  UINT Dpi = GetDpiForWindow(Wnd);
+  INT CxV = GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi);
+  INT CyH = GetSystemMetricsForDpi(SM_CYHSCROLL, Dpi);
 
   GetClientRect(Wnd, &Rect);
   FillRect(Dc, &Rect, GetSysColorBrush(COLOR_BTNFACE));
-  Rect.left = max(Rect.left, Rect.right - GetSystemMetrics(SM_CXVSCROLL) - 1);
-  Rect.top  = max(Rect.top, Rect.bottom - GetSystemMetrics(SM_CYHSCROLL) - 1);
+  Rect.left = max(Rect.left, Rect.right - CxV - GetSystemMetricsForDpi(SM_CXBORDER, Dpi));
+  Rect.top  = max(Rect.top, Rect.bottom - CyH - GetSystemMetricsForDpi(SM_CYBORDER, Dpi));
   DrawFrameControl(Dc, &Rect, DFC_SCROLL, DFCS_SCROLLSIZEGRIP);
 }
 
@@ -1121,51 +1137,59 @@ static void IntScrollCreateScrollBar(
       ERR("Created WS_DISABLED scrollbar\n");
   }
 #endif
-  if (0 != (lpCreate->style & (SBS_SIZEGRIP | SBS_SIZEBOX)))
-    {
-      if (0 != (lpCreate->style & SBS_SIZEBOXTOPLEFTALIGN))
+  {
+      UINT Dpi = GetDpiForWindow(Wnd);
+      INT CxV = GetSystemMetricsForDpi(SM_CXVSCROLL, Dpi);
+      INT CyH = GetSystemMetricsForDpi(SM_CYHSCROLL, Dpi);
+      INT BorderX = GetSystemMetricsForDpi(SM_CXBORDER, Dpi);
+      INT BorderY = GetSystemMetricsForDpi(SM_CYBORDER, Dpi);
+
+      if (0 != (lpCreate->style & (SBS_SIZEGRIP | SBS_SIZEBOX)))
         {
-          MoveWindow(Wnd, lpCreate->x, lpCreate->y, GetSystemMetrics(SM_CXVSCROLL) + 1,
-                     GetSystemMetrics(SM_CYHSCROLL) + 1, FALSE);
+          if (0 != (lpCreate->style & SBS_SIZEBOXTOPLEFTALIGN))
+            {
+              MoveWindow(Wnd, lpCreate->x, lpCreate->y, CxV + BorderX,
+                         CyH + BorderY, FALSE);
+            }
+          else if (0 != (lpCreate->style & SBS_SIZEBOXBOTTOMRIGHTALIGN))
+            {
+              MoveWindow(Wnd, lpCreate->x + lpCreate->cx - CxV - BorderX,
+                         lpCreate->y + lpCreate->cy - CyH - BorderY,
+                         CxV + BorderX,
+                         CyH + BorderY, FALSE);
+            }
         }
-      else if (0 != (lpCreate->style & SBS_SIZEBOXBOTTOMRIGHTALIGN))
+      else if (0 != (lpCreate->style & SBS_VERT))
         {
-          MoveWindow(Wnd, lpCreate->x + lpCreate->cx - GetSystemMetrics(SM_CXVSCROLL) - 1,
-                     lpCreate->y + lpCreate->cy - GetSystemMetrics(SM_CYHSCROLL) - 1,
-                     GetSystemMetrics(SM_CXVSCROLL) + 1,
-                     GetSystemMetrics(SM_CYHSCROLL) + 1, FALSE);
+          if (0 != (lpCreate->style & SBS_LEFTALIGN))
+            {
+              MoveWindow(Wnd, lpCreate->x, lpCreate->y,
+                         CxV + BorderX, lpCreate->cy, FALSE);
+            }
+          else if (0 != (lpCreate->style & SBS_RIGHTALIGN))
+            {
+              MoveWindow(Wnd,
+                         lpCreate->x + lpCreate->cx - CxV - BorderX,
+                         lpCreate->y,
+                          CxV + BorderX, lpCreate->cy, FALSE);
+            }
         }
-    }
-  else if (0 != (lpCreate->style & SBS_VERT))
-    {
-      if (0 != (lpCreate->style & SBS_LEFTALIGN))
+      else  /* SBS_HORZ */
         {
-          MoveWindow(Wnd, lpCreate->x, lpCreate->y,
-                     GetSystemMetrics(SM_CXVSCROLL) + 1, lpCreate->cy, FALSE);
+          if (0 != (lpCreate->style & SBS_TOPALIGN))
+            {
+              MoveWindow(Wnd, lpCreate->x, lpCreate->y,
+                         lpCreate->cx, CyH + BorderY, FALSE);
+            }
+          else if (0 != (lpCreate->style & SBS_BOTTOMALIGN))
+            {
+              MoveWindow(Wnd,
+                         lpCreate->x,
+                         lpCreate->y + lpCreate->cy - CyH - BorderY,
+                         lpCreate->cx, CyH + BorderY, FALSE);
+            }
         }
-      else if (0 != (lpCreate->style & SBS_RIGHTALIGN))
-        {
-          MoveWindow(Wnd,
-                     lpCreate->x + lpCreate->cx - GetSystemMetrics(SM_CXVSCROLL) - 1,
-                     lpCreate->y,
-                      GetSystemMetrics(SM_CXVSCROLL) + 1, lpCreate->cy, FALSE);
-        }
-    }
-  else  /* SBS_HORZ */
-    {
-      if (0 != (lpCreate->style & SBS_TOPALIGN))
-        {
-          MoveWindow(Wnd, lpCreate->x, lpCreate->y,
-                     lpCreate->cx, GetSystemMetrics(SM_CYHSCROLL) + 1, FALSE);
-        }
-      else if (0 != (lpCreate->style & SBS_BOTTOMALIGN))
-        {
-          MoveWindow(Wnd,
-                     lpCreate->x,
-                     lpCreate->y + lpCreate->cy - GetSystemMetrics(SM_CYHSCROLL) - 1,
-                     lpCreate->cx, GetSystemMetrics(SM_CYHSCROLL) + 1, FALSE);
-        }
-    }
+  }
 }
 
 /* USER32 INTERNAL FUNCTIONS **************************************************/
@@ -1253,7 +1277,7 @@ IntSetScrollInfo(HWND Wnd, LPCSCROLLINFO Info, BOOL bRedraw)
 LRESULT WINAPI
 ScrollBarWndProc_common(WNDPROC DefWindowProc, HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
 {
-#ifdef __REACTOS__ // Do this now, remove after Server side is fixed.
+#ifdef __LIBERNT__ // Do this now, remove after Server side is fixed.
   PWND pWnd;
   PSBWND pSBWnd;
   SCROLLINFO ScrollInfo;

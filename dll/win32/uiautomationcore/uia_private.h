@@ -49,7 +49,7 @@ enum uia_prop_type {
  * returns a property or there are no more providers to query.
  */
 enum uia_node_prov_type {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     PROV_TYPE_ANNOTATION,
 #endif
     PROV_TYPE_OVERRIDE,
@@ -82,7 +82,7 @@ struct uia_node {
     int creator_prov_type;
     BOOL ignore_com_threading;
     BOOL ignore_clientside_hwnd_provs;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL no_parent;
 #endif
 
@@ -277,7 +277,7 @@ HRESULT uia_event_check_node_within_event_scope(struct uia_event *event, HUIANOD
 const struct uia_prop_info *uia_prop_info_from_id(PROPERTYID prop_id);
 const struct uia_event_info *uia_event_info_from_id(EVENTID event_id);
 const struct uia_pattern_info *uia_pattern_info_from_id(PATTERNID pattern_id);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT uia_get_supported_patterns(IWineUiaNode *node, ULONGLONG *patterns);
 HRESULT uia_create_poll_result(ULONGLONG patterns, BOOL properties, SAFEARRAY **ids, SAFEARRAY **names);
 const WCHAR *uia_property_programmatic_name(PROPERTYID id);
@@ -295,7 +295,7 @@ HRESULT uia_find(HUIANODE node, struct UiaFindParams *find_params, struct UiaCac
 HRESULT uia_cache_export_handles(const struct UiaCacheRequest *request, SAFEARRAY *cache);
 IUnknown *uia_query_provider_pattern(IRawElementProviderSimple *provider, PATTERNID id);
 IUnknown *uia_pattern_object_provider(HUIAPATTERNOBJECT handle, PATTERNID id);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT uia_export_text_range(HRESULT hr, ITextRangeProvider *provider, HUIATEXTRANGE *out);
 HRESULT uia_get_text_range_provider(SAFEARRAY *ranges, LONG index, VARTYPE type, ITextRangeProvider **out);
 HRESULT uia_text_pattern_range_from_child(ITextProvider *provider, HUIANODE child, HUIATEXTRANGE *out);
@@ -325,7 +325,7 @@ HRESULT create_hosted_legacy_provider(IRawElementProviderSimple *raw_provider, H
 
 /* uia_provider.c */
 HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov);
 #endif
 void uia_stop_provider_thread(void);
@@ -334,7 +334,7 @@ LRESULT uia_lresult_from_node(HUIANODE huianode);
 HRESULT create_default_msaa_provider(HWND hwnd, IRawElementProviderSimple **provider);
 HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL root_acc_known,
         BOOL is_root_acc, IRawElementProviderSimple **elprov);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT uia_get_provider_identity(IRawElementProviderSimple *elprov, BYTE **identity, DWORD *identity_len);
 HRESULT create_annotation_provider(BYTE *identity, DWORD identity_len, IRawElementProviderSimple **elprov);
 #endif

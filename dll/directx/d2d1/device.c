@@ -44,6 +44,12 @@ static HRESULT WINAPI d2d_device_QueryInterface(ID2D1Device6 *iface, REFIID iid,
         *out = iface;
         return S_OK;
     }
+    else if (IsEqualGUID(iid, &IID_ID2D1PrivateDevice))
+    {
+        ID2D1Device6_AddRef(iface);
+        *out = &impl_from_ID2D1Device(iface)->ID2D1PrivateDevice_iface;
+        return S_OK;
+    }
 
     WARN("%s not implemented, returning E_NOINTERFACE.\n", debugstr_guid(iid));
 
@@ -315,6 +321,7 @@ HRESULT d2d_device_init(struct d2d_device *device, ID2D1Factory1 *factory, IDXGI
     HRESULT hr;
 
     device->ID2D1Device6_iface.lpVtbl = &d2d_device_vtbl;
+    device->ID2D1PrivateDevice_iface.lpVtbl = &d2d_private_device_vtbl;
     device->refcount = 1;
     device->factory = factory;
     ID2D1Factory1_AddRef(device->factory);

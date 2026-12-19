@@ -221,17 +221,39 @@ static BOOL close_to(float value, float expected, float tolerance)
     return fabsf(value - expected) <= tolerance;
 }
 
-static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
+/* An amplifier of QEMU's codec, and the volume that the system applies itself when there is none */
+static const struct expected_volume
 {
-    static const struct { float scalar, db; } taper[] =
+    DWORD support;
+    float mindb, inc, default_db, default_scalar;
+    UINT default_step;
+    struct { float scalar, db; } taper[8];
+    struct { float db, scalar; } inverse[4];
+    float channel1_db, step_down_db;
+} hardware_volume =
+{
+    ENDPOINT_HARDWARE_SUPPORT_VOLUME | ENDPOINT_HARDWARE_SUPPORT_MUTE, -74.0f, 1.0f, -6.0f, 0.6713f, 34,
     {
         { 0.0f, -74.0f }, { 0.01f, -61.3990f }, { 0.1f, -33.9833f }, { 0.25f, -20.7256f }, { 0.5f, -10.4197f },
         { 0.75f, -4.3340f }, { 0.99f, -0.1516f }, { 1.0f, 0.0f }
-    };
-    static const struct { float db, scalar; } inverse[] =
+    },
+    { { -73.0f, 0.0005f }, { -24.0f, 0.2000f }, { -6.0f, 0.6713f }, { -1.0f, 0.9358f } },
+    -20.1197f, -0.3047f
+},
+software_volume =
+{
+    ENDPOINT_HARDWARE_SUPPORT_MUTE, -96.0f, 1.5f, 0.0f, 1.0f, 50,
     {
-        { -73.0f, 0.0005f }, { -24.0f, 0.2000f }, { -6.0f, 0.6713f }, { -1.0f, 0.9358f }
-    };
+        { 0.0f, -96.0f }, { 0.01f, -67.4974f }, { 0.1f, -34.7547f }, { 0.25f, -20.9899f }, { 0.5f, -10.5086f },
+        { 0.75f, -4.3637f }, { 0.99f, -0.1525f }, { 1.0f, 0.0f }
+    },
+    { { -73.0f, 0.0064f }, { -24.0f, 0.2048f }, { -6.0f, 0.6733f }, { -1.0f, 0.9362f } },
+    -20.2086f, -0.3065f
+};
+
+static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
+{
+    const struct expected_volume *expected;
     const struct volume_node *node = direction_node(flow);
     IAudioEndpointVolume *volume = NULL;
     float mindb = 0, maxdb = 0, inc = 0, db = 0, scalar = 0, saved[2] = { 0 }, ch0 = 0, ch1 = 0;
@@ -253,42 +275,48 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
 
     hr = IAudioEndpointVolume_GetChannelCount(volume, &channels);
     ok(hr == S_OK && channels == 2, "flow %u: channels %#lx %u\n", flow, hr, channels);
-    hr = IAudioEndpointVolume_GetVolumeRange(volume, &mindb, &maxdb, &inc);
-    ok(hr == S_OK && mindb == -74.0f && maxdb == 0.0f && inc == 1.0f, "flow %u: range %#lx %f..%f %f\n", flow, hr, mindb, maxdb, inc);
     hr = IAudioEndpointVolume_QueryHardwareSupport(volume, &mask);
-    ok(hr == S_OK && mask == (ENDPOINT_HARDWARE_SUPPORT_VOLUME | ENDPOINT_HARDWARE_SUPPORT_MUTE), "flow %u: hardware %#lx %#lx\n", flow, hr, mask);
+    if (!node && (mask & ENDPOINT_HARDWARE_SUPPORT_VOLUME))
+    {
+        skip("flow %u: the levels of this device are not known\n", flow);
+        goto done;
+    }
+    expected = node ? &hardware_volume : &software_volume;
+    ok(hr == S_OK && mask == expected->support, "flow %u: hardware %#lx %#lx\n", flow, hr, mask);
+    hr = IAudioEndpointVolume_GetVolumeRange(volume, &mindb, &maxdb, &inc);
+    ok(hr == S_OK && mindb == expected->mindb && maxdb == 0.0f && inc == expected->inc, "flow %u: range %#lx %f..%f %f\n", flow, hr, mindb, maxdb, inc);
     hr = IAudioEndpointVolume_GetMute(volume, &mute);
     ok(hr == S_OK && !mute, "flow %u: mute %#lx %d\n", flow, hr, mute);
     if (channels != 2) goto done;
 
     IAudioEndpointVolume_GetChannelVolumeLevel(volume, 0, &saved[0]);
     IAudioEndpointVolume_GetChannelVolumeLevel(volume, 1, &saved[1]);
-    ok(saved[0] == -6.0f && saved[1] == -6.0f, "flow %u: default channels %f %f\n", flow, saved[0], saved[1]);
+    ok(saved[0] == expected->default_db && saved[1] == expected->default_db, "flow %u: default channels %f %f\n", flow, saved[0], saved[1]);
     IAudioEndpointVolume_GetMasterVolumeLevel(volume, &db);
     IAudioEndpointVolume_GetMasterVolumeLevelScalar(volume, &scalar);
     IAudioEndpointVolume_GetVolumeStepInfo(volume, &step, &steps);
-    ok(db == -6.0f && close_to(scalar, 0.6713f, 0.0001f) && step == 34 && steps == 51,
+    ok(db == expected->default_db && close_to(scalar, expected->default_scalar, 0.0001f) && step == expected->default_step && steps == 51,
        "flow %u: default %f dB scalar %f step %u/%u\n", flow, db, scalar, step, steps);
 
-    for (i = 0; i < ARRAY_SIZE(taper); i++)
+    for (i = 0; i < ARRAY_SIZE(expected->taper); i++)
     {
-        hr = IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, taper[i].scalar, NULL);
-        ok(hr == S_OK, "flow %u scalar %f: %#lx\n", flow, taper[i].scalar, hr);
+        hr = IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, expected->taper[i].scalar, NULL);
+        ok(hr == S_OK, "flow %u scalar %f: %#lx\n", flow, expected->taper[i].scalar, hr);
         IAudioEndpointVolume_GetMasterVolumeLevel(volume, &db);
         IAudioEndpointVolume_GetMasterVolumeLevelScalar(volume, &scalar);
-        ok(close_to(db, taper[i].db, 0.0002f) && close_to(scalar, taper[i].scalar, 0.0001f),
-           "flow %u scalar %f: %f dB, reads %f\n", flow, taper[i].scalar, db, scalar);
+        ok(close_to(db, expected->taper[i].db, 0.0002f) && close_to(scalar, expected->taper[i].scalar, 0.0001f),
+           "flow %u scalar %f: %f dB, reads %f\n", flow, expected->taper[i].scalar, db, scalar);
     }
-    for (i = 0; i < ARRAY_SIZE(inverse); i++)
+    for (i = 0; i < ARRAY_SIZE(expected->inverse); i++)
     {
-        hr = IAudioEndpointVolume_SetMasterVolumeLevel(volume, inverse[i].db, NULL);
-        ok(hr == S_OK, "flow %u %f dB: %#lx\n", flow, inverse[i].db, hr);
+        hr = IAudioEndpointVolume_SetMasterVolumeLevel(volume, expected->inverse[i].db, NULL);
+        ok(hr == S_OK, "flow %u %f dB: %#lx\n", flow, expected->inverse[i].db, hr);
         IAudioEndpointVolume_GetMasterVolumeLevel(volume, &db);
         IAudioEndpointVolume_GetMasterVolumeLevelScalar(volume, &scalar);
-        ok(db == inverse[i].db && close_to(scalar, inverse[i].scalar, 0.0001f), "flow %u %f dB: %f dB scalar %f\n",
-           flow, inverse[i].db, db, scalar);
+        ok(db == expected->inverse[i].db && close_to(scalar, expected->inverse[i].scalar, 0.0001f), "flow %u %f dB: %f dB scalar %f\n",
+           flow, expected->inverse[i].db, db, scalar);
     }
-    ok(IAudioEndpointVolume_SetMasterVolumeLevel(volume, -75.0f, NULL) == E_INVALIDARG, "flow %u: -75 dB accepted\n", flow);
+    ok(IAudioEndpointVolume_SetMasterVolumeLevel(volume, mindb - 1.0f, NULL) == E_INVALIDARG, "flow %u: %f dB accepted\n", flow, mindb - 1.0f);
     ok(IAudioEndpointVolume_SetMasterVolumeLevel(volume, 1.0f, NULL) == E_INVALIDARG, "flow %u: +1 dB accepted\n", flow);
     ok(IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, 1.1f, NULL) == E_INVALIDARG, "flow %u: scalar 1.1 accepted\n", flow);
     ok(IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, -0.1f, NULL) == E_INVALIDARG, "flow %u: scalar -0.1 accepted\n", flow);
@@ -308,7 +336,7 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
     IAudioEndpointVolume_GetMasterVolumeLevel(volume, &db);
     IAudioEndpointVolume_GetChannelVolumeLevel(volume, 0, &ch0);
     IAudioEndpointVolume_GetChannelVolumeLevel(volume, 1, &ch1);
-    ok(close_to(db, -10.4197f, 0.0002f) && close_to(ch0, -10.4197f, 0.0002f) && close_to(ch1, -20.1197f, 0.0002f),
+    ok(close_to(db, expected->taper[4].db, 0.0002f) && close_to(ch0, expected->taper[4].db, 0.0002f) && close_to(ch1, expected->channel1_db, 0.0002f),
        "flow %u: master 0.5 gives %f, channels %f %f\n", flow, db, ch0, ch1);
 
     IAudioEndpointVolume_SetMasterVolumeLevel(volume, mindb, NULL);
@@ -320,7 +348,7 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
     hr = IAudioEndpointVolume_VolumeStepDown(volume, NULL);
     IAudioEndpointVolume_GetMasterVolumeLevel(volume, &db);
     IAudioEndpointVolume_GetVolumeStepInfo(volume, &step, &steps);
-    ok(hr == S_OK && close_to(db, -0.3047f, 0.0002f) && step == 49, "flow %u: step down %#lx %f %u\n", flow, hr, db, step);
+    ok(hr == S_OK && close_to(db, expected->step_down_db, 0.0002f) && step == 49, "flow %u: step down %#lx %f %u\n", flow, hr, db, step);
 
     IAudioEndpointVolume_SetMasterVolumeLevelScalar(volume, 0.25f, NULL);
     IAudioEndpointVolume_GetVolumeStepInfo(volume, &step, &steps);
@@ -330,9 +358,6 @@ static void test_endpoint(IMMDeviceEnumerator *enumerator, EDataFlow flow)
         LONG level = get_level(node, 0);
         ok(level == -1358271 && get_level(node, 1) == -1358271, "flow %u: %ls level %#lx\n", flow, node->name, level);
     }
-    else
-        skip("flow %u: no topology volume node\n", flow);
-
     IAudioEndpointVolume_SetChannelVolumeLevel(volume, 0, saved[0], NULL);
     IAudioEndpointVolume_SetChannelVolumeLevel(volume, 1, saved[1], NULL);
 done:

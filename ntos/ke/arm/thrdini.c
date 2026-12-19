@@ -241,7 +241,7 @@ KiSwapProcess(
     InterlockedOr((PLONG)&NewProcess->ActiveProcessors, (LONG)Member);
     ASSERT(NewProcess->DirectoryTableBase != 0);
     KiArmDsbIsh();
-    KiArmWriteCp15_64(0, 2, (ULONGLONG)NewProcess->DirectoryTableBase);
+    KiWriteDirectoryTableBase(NewProcess->DirectoryTableBase);
     KiArmIsb();
     KeFlushCurrentTb();
     InterlockedAnd((PLONG)&OldProcess->ActiveProcessors, ~(LONG)Member);

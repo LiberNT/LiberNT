@@ -671,8 +671,6 @@ USBPORT_CompleteTransportNotificationIrp(
 
     IoReleaseCancelSpinLock(CancelIrql);
 
-    Irp->Tail.Overlay.DriverContext[0] = NULL;
-
     if (Status == STATUS_SUCCESS && UpdateData)
     {
         PUSB_TRANSPORT_CHARACTERISTICS_CHANGE_NOTIFICATION Notification;
@@ -799,21 +797,29 @@ USBPORT_CancelTransportNotificationIrp(
 {
     PUSBPORT_DEVICE_EXTENSION FdoExtension;
     PUSBPORT_TRANSPORT_REGISTRATION Registration;
+    PLIST_ENTRY ListEntry;
     KIRQL OldIrql;
 
     FdoExtension = DeviceObject->DeviceExtension;
-    Registration = (PUSBPORT_TRANSPORT_REGISTRATION)Irp->Tail.Overlay.DriverContext[0];
-    Irp->Tail.Overlay.DriverContext[0] = NULL;
 
     IoReleaseCancelSpinLock(Irp->CancelIrql);
 
-    if (Registration)
+    /* The registration can be gone already, so look for it */
+    KeAcquireSpinLock(&FdoExtension->Aux.TransportListSpinLock, &OldIrql);
+    for (ListEntry = FdoExtension->Aux.TransportRegistrationList.Flink;
+         ListEntry != &FdoExtension->Aux.TransportRegistrationList;
+         ListEntry = ListEntry->Flink)
     {
-        KeAcquireSpinLock(&FdoExtension->Aux.TransportListSpinLock, &OldIrql);
+        Registration = CONTAINING_RECORD(ListEntry,
+                                         USBPORT_TRANSPORT_REGISTRATION,
+                                         ListEntry);
         if (Registration->PendingIrp == Irp)
+        {
             Registration->PendingIrp = NULL;
-        KeReleaseSpinLock(&FdoExtension->Aux.TransportListSpinLock, OldIrql);
+            break;
+        }
     }
+    KeReleaseSpinLock(&FdoExtension->Aux.TransportListSpinLock, OldIrql);
 
     Irp->IoStatus.Status = STATUS_CANCELLED;
     Irp->IoStatus.Information = 0;
@@ -1353,6 +1359,17 @@ Exit:
     return Status;
 }
 
+static
+BOOLEAN
+USBPORT_IsClientDriverIoctl(IN ULONG ControlCode)
+{
+    return ControlCode == IOCTL_USB_GET_TRANSPORT_CHARACTERISTICS ||
+           ControlCode == IOCTL_USB_REGISTER_FOR_TRANSPORT_CHARACTERISTICS_CHANGE ||
+           ControlCode == IOCTL_USB_NOTIFY_ON_TRANSPORT_CHARACTERISTICS_CHANGE ||
+           ControlCode == IOCTL_USB_UNREGISTER_FOR_TRANSPORT_CHARACTERISTICS_CHANGE ||
+           ControlCode == IOCTL_USB_GET_DEVICE_CHARACTERISTICS;
+}
+
 NTSTATUS
 NTAPI
 USBPORT_FdoDeviceControl(IN PDEVICE_OBJECT FdoDevice,
@@ -1372,16 +1389,24 @@ USBPORT_FdoDeviceControl(IN PDEVICE_OBJECT FdoDevice,
     IoStack = IoGetCurrentIrpStackLocation(Irp);
     ControlCode = IoStack->Parameters.DeviceIoControl.IoControlCode;
 
+    if (Irp->RequestorMode != KernelMode && USBPORT_IsClientDriverIoctl(ControlCode))
+    {
+        Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_INVALID_DEVICE_REQUEST;
+    }
+
     switch (ControlCode)
     {
         case IOCTL_USB_DIAGNOSTIC_MODE_ON:
             DPRINT("USBPORT_FdoDeviceControl: IOCTL_USB_DIAGNOSTIC_MODE_ON\n");
-            FdoExtension->Flags |= USBPORT_FLAG_DIAGNOSTIC_MODE;
+            InterlockedOr((volatile LONG *)&FdoExtension->Flags, USBPORT_FLAG_DIAGNOSTIC_MODE);
             break;
 
         case IOCTL_USB_DIAGNOSTIC_MODE_OFF:
             DPRINT("USBPORT_FdoDeviceControl: IOCTL_USB_DIAGNOSTIC_MODE_OFF\n");
-            FdoExtension->Flags &= ~USBPORT_FLAG_DIAGNOSTIC_MODE;
+            InterlockedAnd((volatile LONG *)&FdoExtension->Flags, ~(LONG)(USBPORT_FLAG_DIAGNOSTIC_MODE));
             break;
 
         case IOCTL_USB_GET_NODE_INFORMATION:
@@ -1856,8 +1881,6 @@ USBPORT_FdoDeviceControl(IN PDEVICE_OBJECT FdoDevice,
             PUSB_TRANSPORT_CHARACTERISTICS_CHANGE_NOTIFICATION Notification;
             PLIST_ENTRY ListEntry;
             PUSBPORT_TRANSPORT_REGISTRATION Entry;
-            BOOLEAN Found = FALSE;
-            BOOLEAN Busy = FALSE;
             KIRQL OldIrql;
             KIRQL CancelIrql;
 
@@ -1869,6 +1892,7 @@ USBPORT_FdoDeviceControl(IN PDEVICE_OBJECT FdoDevice,
             }
 
             Notification = Irp->AssociatedIrp.SystemBuffer;
+            Status = STATUS_INVALID_PARAMETER;
 
             KeAcquireSpinLock(&FdoExtension->Aux.TransportListSpinLock, &OldIrql);
             ListEntry = FdoExtension->Aux.TransportRegistrationList.Flink;
@@ -1879,11 +1903,28 @@ USBPORT_FdoDeviceControl(IN PDEVICE_OBJECT FdoDevice,
                                           ListEntry);
                 if (Entry->Handle == Notification->Handle)
                 {
-                    Found = TRUE;
                     if (Entry->PendingIrp)
-                        Busy = TRUE;
+                    {
+                        Status = STATUS_DEVICE_BUSY;
+                        break;
+                    }
+
+                    /* The IRP can be completed as soon as both locks are released */
+                    IoAcquireCancelSpinLock(&CancelIrql);
+                    if (Irp->Cancel)
+                    {
+                        Status = STATUS_CANCELLED;
+                    }
                     else
+                    {
+                        Irp->IoStatus.Status = STATUS_PENDING;
+                        Irp->IoStatus.Information = 0;
+                        IoMarkIrpPending(Irp);
+                        IoSetCancelRoutine(Irp, USBPORT_CancelTransportNotificationIrp);
                         Entry->PendingIrp = Irp;
+                        Status = STATUS_PENDING;
+                    }
+                    IoReleaseCancelSpinLock(CancelIrql);
                     break;
                 }
 
@@ -1891,40 +1932,10 @@ USBPORT_FdoDeviceControl(IN PDEVICE_OBJECT FdoDevice,
             }
             KeReleaseSpinLock(&FdoExtension->Aux.TransportListSpinLock, OldIrql);
 
-            if (!Found)
-            {
-                Status = STATUS_INVALID_PARAMETER;
-                break;
-            }
+            if (Status == STATUS_PENDING)
+                return Status;
 
-            if (Busy)
-            {
-                Status = STATUS_DEVICE_BUSY;
-                break;
-            }
-
-            IoAcquireCancelSpinLock(&CancelIrql);
-            if (Irp->Cancel)
-            {
-                IoReleaseCancelSpinLock(CancelIrql);
-
-                KeAcquireSpinLock(&FdoExtension->Aux.TransportListSpinLock, &OldIrql);
-                if (Entry->PendingIrp == Irp)
-                    Entry->PendingIrp = NULL;
-                KeReleaseSpinLock(&FdoExtension->Aux.TransportListSpinLock, OldIrql);
-
-                Status = STATUS_CANCELLED;
-                break;
-            }
-
-            IoMarkIrpPending(Irp);
-            Irp->Tail.Overlay.DriverContext[0] = Entry;
-            IoSetCancelRoutine(Irp, USBPORT_CancelTransportNotificationIrp);
-            IoReleaseCancelSpinLock(CancelIrql);
-
-            Irp->IoStatus.Status = STATUS_PENDING;
-            Irp->IoStatus.Information = 0;
-            return STATUS_PENDING;
+            break;
         }
 
         case IOCTL_USB_UNREGISTER_FOR_TRANSPORT_CHARACTERISTICS_CHANGE:

@@ -24,7 +24,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(uiautomation);
 
 static const struct UiaCondition UiaFalseCondition = { ConditionType_False };
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const struct UiaCondition UiaTrueCondition = { ConditionType_True };
 #endif
 
@@ -204,7 +204,7 @@ exit:
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HWND get_hwnd_from_host_provider(IRawElementProviderSimple *elprov)
 {
     IRawElementProviderSimple *host_prov;
@@ -420,7 +420,7 @@ HRESULT get_focus_from_node_provider(IWineUiaNode *node, int idx, LONG flags, VA
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT uia_get_supported_patterns(IWineUiaNode *node, ULONGLONG *patterns)
 {
     IWineUiaProvider *provider;
@@ -787,7 +787,7 @@ static HRESULT create_uia_node(struct uia_node **out_node, int node_flags)
 }
 
 static BOOL is_nested_node_provider(IWineUiaProvider *iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT create_wine_uia_provider(struct uia_node *node, IRawElementProviderSimple *elprov, int prov_type);
 
 /* A main provider with an identity gets an annotation provider in front of it. */
@@ -833,7 +833,7 @@ static HRESULT prepare_uia_node(struct uia_node *node)
     if (node->no_prepare)
         return S_OK;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = uia_node_add_annotation_provider(node);
     if (FAILED(hr))
         return hr;
@@ -859,7 +859,7 @@ static HRESULT prepare_uia_node(struct uia_node *node)
      * link. If no providers return a valid parent, the provider at index 0
      * is made parent link by default.
      */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     node->no_parent = TRUE;
 #endif
     for (i = prov_idx = 0; i < PROV_TYPE_COUNT; i++)
@@ -870,7 +870,7 @@ static HRESULT prepare_uia_node(struct uia_node *node)
             continue;
 
         hr = get_has_parent_from_node_provider(&node->IWineUiaNode_iface, prov_idx, &has_parent);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (FAILED(hr) || has_parent)
             node->no_parent = FALSE;
 #endif
@@ -993,7 +993,7 @@ HRESULT clone_uia_node(HUIANODE in_node, HUIANODE *out_node)
     }
 
     node->parent_link_idx = in_node_data->parent_link_idx;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     node->no_parent = in_node_data->no_parent;
 #endif
     node->creator_prov_idx = in_node_data->creator_prov_idx;
@@ -1186,7 +1186,7 @@ HRESULT navigate_uia_node(struct uia_node *node, int nav_dir, HUIANODE *out_node
                 hr = get_child_for_node(node_data, node_data->creator_prov_idx + 1, NavigateDirection_LastChild, &v);
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Without a sibling from the parent's providers, the parent node is built a second time. */
         if (SUCCEEDED(hr) && V_VT(&v) == VT_EMPTY && node_data->prov_count > 1)
         {
@@ -1485,7 +1485,7 @@ static HRESULT bstrcat_realloc(BSTR *bstr, const WCHAR *cat_str)
 }
 
 static const WCHAR *prov_desc_type_str[] = {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     L"Annotation",
 #endif
     L"Override",
@@ -2970,7 +2970,7 @@ static HRESULT WINAPI uia_provider_create_node_from_prov(IWineUiaProvider *iface
     return get_variant_for_elprov_node(elprov, prov->return_nested_node, prov->refuse_hwnd_node_providers, ret_val);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI uia_provider_get_supported_patterns(IWineUiaProvider *iface, ULONGLONG *patterns)
 {
     struct uia_provider *provider = impl_from_IWineUiaProvider(iface);
@@ -3012,7 +3012,7 @@ static const IWineUiaProviderVtbl uia_provider_vtbl = {
     uia_provider_attach_event,
     uia_provider_respond_to_win_event,
     uia_provider_create_node_from_prov,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     uia_provider_get_supported_patterns,
 #endif
     uia_provider_get_pattern_provider,
@@ -3075,7 +3075,7 @@ HRESULT create_uia_node_from_elprov(IRawElementProviderSimple *elprov, HUIANODE 
     if (FAILED(hr))
         return hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A client-side provider is first asked for its own window handle. */
     if (prov_type == PROV_TYPE_HWND)
     {
@@ -3164,7 +3164,7 @@ static CRITICAL_SECTION client_thread_cs = { &client_thread_cs_debug, -1, 0, 0, 
 #define WM_UIA_CLIENT_GET_NODE_PROV (WM_USER + 1)
 #define WM_UIA_CLIENT_THREAD_STOP (WM_USER + 2)
 static HRESULT create_wine_uia_nested_node_provider(struct uia_node *node, LRESULT lr, BOOL unwrap);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WM_UIA_CLIENT_GET_HWND_OVERRIDE (WM_USER + 3)
 struct uia_get_hwnd_override_args {
     LRESULT lr;
@@ -3185,7 +3185,7 @@ static LRESULT CALLBACK uia_client_thread_msg_proc(HWND hwnd, UINT msg, WPARAM w
         return create_wine_uia_nested_node_provider((struct uia_node *)lparam, args->lr, args->unwrap);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WM_UIA_CLIENT_GET_HWND_OVERRIDE:
         uia_client_get_hwnd_override((struct uia_get_hwnd_override_args *)wparam);
         return 0;
@@ -3536,7 +3536,7 @@ static HRESULT WINAPI uia_nested_node_provider_create_node_from_prov(IWineUiaPro
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI uia_nested_node_provider_get_supported_patterns(IWineUiaProvider *iface, ULONGLONG *patterns)
 {
     struct uia_nested_node_provider *provider = impl_from_nested_node_IWineUiaProvider(iface);
@@ -3573,7 +3573,7 @@ static const IWineUiaProviderVtbl uia_nested_node_provider_vtbl = {
     uia_nested_node_provider_attach_event,
     uia_nested_node_provider_respond_to_win_event,
     uia_nested_node_provider_create_node_from_prov,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     uia_nested_node_provider_get_supported_patterns,
 #endif
     uia_nested_node_provider_get_pattern_provider,
@@ -3786,7 +3786,7 @@ HRESULT create_uia_node_from_hwnd(HWND hwnd, HUIANODE *out_node, int node_flags)
     if (!IsWindow(hwnd))
         return UIA_E_ELEMENTNOTAVAILABLE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         CO_MTA_USAGE_COOKIE mta_cookie = NULL;
 
@@ -3988,7 +3988,7 @@ static HRESULT get_prop_val_from_node(struct uia_node *node,
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT get_localized_control_type(struct uia_node *node, VARIANT *out_val)
 {
     const struct uia_prop_info *control_type = uia_prop_info_from_id(UIA_ControlTypePropertyId);
@@ -4082,7 +4082,7 @@ HRESULT WINAPI UiaGetPropertyValue(HUIANODE huianode, PROPERTYID prop_id, VARIAN
     }
 
     hr = get_prop_val_from_node(node, prop_info, &v);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr) && V_VT(&v) == VT_EMPTY && prop_id == UIA_LocalizedControlTypePropertyId)
     {
         hr = get_localized_control_type(node, &v);
@@ -4261,14 +4261,14 @@ HRESULT WINAPI UiaHUiaNodeFromVariant(VARIANT *in_val, HUIANODE *huianode)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static SAFEARRAY* WINAPI default_uia_provider_callback(HWND hwnd, enum ProviderType prov_type)
 #else
 static SAFEARRAY WINAPI *default_uia_provider_callback(HWND hwnd, enum ProviderType prov_type)
 #endif
 {
     IRawElementProviderSimple *elprov = NULL;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     static BOOL fixme_once;
 #endif
     SAFEARRAY *sa = NULL;
@@ -4283,7 +4283,7 @@ static SAFEARRAY WINAPI *default_uia_provider_callback(HWND hwnd, enum ProviderT
         break;
 
     case ProviderType_NonClientArea:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hr = create_nonclient_provider(hwnd, &elprov);
         if (FAILED(hr))
             WARN("create_nonclient_provider failed with hr %#lx\n", hr);
@@ -4373,7 +4373,7 @@ exit:
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static IRawElementProviderSimple *uia_get_clientside_elprov(HWND hwnd, int prov_type)
 {
     IRawElementProviderSimple *elprov = NULL;
@@ -4481,7 +4481,7 @@ static HRESULT uia_get_override_provider_for_hwnd(struct uia_node *node)
 #endif
 static HRESULT uia_get_providers_for_hwnd(struct uia_node *node)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     static BOOL fixme_once;
 #endif
     HRESULT hr;
@@ -4497,7 +4497,7 @@ static HRESULT uia_get_providers_for_hwnd(struct uia_node *node)
             return hr;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = uia_get_override_provider_for_hwnd(node);
     if (FAILED(hr))
         return hr;
@@ -4687,7 +4687,7 @@ static HRESULT uia_node_normalize(HUIANODE huianode, struct UiaCondition *cond, 
          * If our initial node doesn't match our normalization condition, need
          * to get the nearest ancestor that does.
          */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!uia_condition_matched(hr))
         {
             /* The walk towards the root starts by checking the initial node again. */
@@ -4718,7 +4718,7 @@ static HRESULT uia_node_normalize(HUIANODE huianode, struct UiaCondition *cond, 
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT uia_combine_cache_requests(SAFEARRAY **reqs, int count, int columns, SAFEARRAY **out_req);
 
 static HRESULT uia_get_children_cache(HUIANODE huianode, struct UiaCacheRequest *cache_req, SAFEARRAY **out_req,
@@ -4970,7 +4970,7 @@ HRESULT uia_get_updated_cache(HUIANODE huianode, struct UiaCacheRequest *cache_r
     *tree_struct = NULL;
     *out_req = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (cache_req->Scope != TreeScope_Element && cache_req->Scope != TreeScope_Children &&
             cache_req->Scope != (TreeScope_Element | TreeScope_Children))
 #else
@@ -5023,7 +5023,7 @@ HRESULT uia_get_updated_cache(HUIANODE huianode, struct UiaCacheRequest *cache_r
         return *tree_struct ? S_OK : E_OUTOFMEMORY;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (cache_req->Scope == TreeScope_Children)
     {
         hr = uia_get_children_cache(ret_node, cache_req, out_req, tree_struct);
@@ -5402,7 +5402,7 @@ static struct uia_text_range *uia_text_range_from_handle(HUIATEXTRANGE handle)
     return object && object->lpVtbl == &uia_text_range_vtbl ? impl_from_text_range(object) : NULL;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static
 #endif
 HRESULT uia_export_text_range(HRESULT hr, ITextRangeProvider *provider, HUIATEXTRANGE *out)
@@ -5527,7 +5527,7 @@ HRESULT WINAPI UiaHTextRangeFromVariant(VARIANT *value, HUIATEXTRANGE *out)
     return S_OK;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static
 #endif
 HRESULT uia_get_text_range_provider(SAFEARRAY *ranges, LONG index, VARTYPE type, ITextRangeProvider **out)
@@ -5632,7 +5632,7 @@ HRESULT WINAPI TextPattern_GetVisibleRanges(HUIAPATTERNOBJECT pattern, SAFEARRAY
     return uia_text_pattern_get_ranges(pattern, TRUE, out);
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static
 #endif
 HRESULT uia_text_pattern_range_from_child(ITextProvider *provider, HUIANODE child, HUIATEXTRANGE *out)
@@ -6269,7 +6269,7 @@ static HRESULT uia_cache_request_combine(SAFEARRAY **reqs, int reqs_count, SAFEA
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT uia_combine_cache_requests(SAFEARRAY **reqs, int count, int columns, SAFEARRAY **out_req)
 {
     SAFEARRAYBOUND sabound[2];

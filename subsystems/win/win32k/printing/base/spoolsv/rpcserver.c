@@ -55,4 +55,5 @@ WINSPOOL_GDI_HANDLE_rundown(WINSPOOL_GDI_HANDLE hGdiHandle)
 void __RPC_USER
 WINSPOOL_PRINTER_HANDLE_rundown(WINSPOOL_PRINTER_HANDLE hPrinter)
 {
+    ClosePrinter(hPrinter);
 }
