@@ -23,6 +23,24 @@ START_TEST(nextafter)
     };
     static const struct
     {
+        double From;
+        long double Toward;
+        double Expected;
+    } NextTowardDoubleCases[] =
+    {
+        { 1.0, 0x1.0000000000001p0L, 0x1.0000000000001p0 },
+        { 1.0, 0x1.fffffffffffffp-1L, 0x1.fffffffffffffp-1 },
+        { -1.0, -0x1.0000000000001p0L, -0x1.0000000000001p0 },
+        { -1.0, -0x1.fffffffffffffp-1L, -0x1.fffffffffffffp-1 },
+        { 0.0, -0x1p-1074L, -0x1p-1074 },
+        { -0.0, 0x1p-1074L, 0x1p-1074 },
+        { 0.0, -0.0L, -0.0 },
+        { -0.0, 0.0L, 0.0 },
+        { 0x1.0000000000001p0, 0x1.0000000000001p0L, 0x1.0000000000001p0 },
+        { -0x1.0000000000001p0, -0x1.0000000000001p0L, -0x1.0000000000001p0 },
+    };
+    static const struct
+    {
         float From;
         double Toward;
         float Expected;
@@ -45,6 +63,7 @@ START_TEST(nextafter)
     {
         double Result = nextafter(Cases[Index].From, Cases[Index].Toward);
         float ResultF = nextafterf(Cases[Index].FromF, Cases[Index].TowardF);
+        long double ResultL = nextafterl(Cases[Index].From, Cases[Index].Toward);
 
         ok(Result == Cases[Index].Expected && (!signbit(Result) == !signbit(Cases[Index].Expected)),
            "nextafter case %u returned %.17g, expected %.17g with the same sign\n",
@@ -52,6 +71,23 @@ START_TEST(nextafter)
         ok(ResultF == Cases[Index].ExpectedF && (!signbit(ResultF) == !signbit(Cases[Index].ExpectedF)),
            "nextafterf case %u returned %.9g, expected %.9g with the same sign\n",
            Index, ResultF, Cases[Index].ExpectedF);
+        ok(ResultL == Cases[Index].Expected && (!signbit(ResultL) == !signbit(Cases[Index].Expected)),
+           "nextafterl case %u returned %.17g, expected %.17g with the same sign\n",
+           Index, (double)ResultL, Cases[Index].Expected);
+    }
+
+    for (Index = 0; Index < ARRAYSIZE(NextTowardDoubleCases); Index++)
+    {
+        double Result = nexttoward(NextTowardDoubleCases[Index].From, NextTowardDoubleCases[Index].Toward);
+        long double ResultL = nexttowardl(NextTowardDoubleCases[Index].From, NextTowardDoubleCases[Index].Toward);
+        double Expected = NextTowardDoubleCases[Index].Expected;
+
+        ok(Result == Expected && (!signbit(Result) == !signbit(Expected)),
+           "nexttoward case %u returned %.17g, expected %.17g with the same sign\n",
+           Index, Result, Expected);
+        ok(ResultL == Expected && (!signbit(ResultL) == !signbit(Expected)),
+           "nexttowardl case %u returned %.17g, expected %.17g with the same sign\n",
+           Index, (double)ResultL, Expected);
     }
 
     for (Index = 0; Index < ARRAYSIZE(NextTowardCases); Index++)

@@ -207,8 +207,8 @@ SysReservedMapping(void)
     Second = MiPtLookup(&World.System.SystemSpace, Header + PAGE_SIZE, NULL);
     CHECK(((ULONG_PTR)First & (PAGE_SIZE - 1)) == PAGE_SIZE - sizeof(MI_PTE));
     CHECK(SysPteTablesPrebuilt(&World, SYSPTE_PAGES) || Second != First + 1);
-    CHECK(MiArchPteRead(First) == (256 << 1));
-    CHECK(MiArchPteRead(Second) == (MI_PTE)Tag << 1);
+    CHECK(MiArchPteRead(First) != 0 && !MiArchPteIsValid(MiArchPteRead(First)));
+    CHECK(MiArchPteRead(Second) != 0 && !MiArchPteIsValid(MiArchPteRead(Second)));
 
     MmInitializeMdl(&Buffer.Mdl, (PVOID)(ULONG_PTR)31, PAGE_SIZE);
     for (i = 0; i < 2; i++)
@@ -240,6 +240,33 @@ SysReservedMapping(void)
     CHECK(MiArchPteRead(First) == 0 && MiArchPteRead(Second) == 0);
     CHECK(MmAllocateMappingAddress(256 * PAGE_SIZE, Tag) == Address);
     MmFreeMappingAddress(Address, Tag);
+
+    /* An odd page count and a protected tag whose low bits are set must not turn a header entry valid. */
+    Tag = 0xC3634142;
+    Address = MmAllocateMappingAddress(3 * PAGE_SIZE, Tag);
+    CHECK(Address != NULL);
+    Header = (ULONG64)(ULONG_PTR)Address - 2 * PAGE_SIZE;
+    First = MiPtLookup(&World.System.SystemSpace, Header, NULL);
+    Second = MiPtLookup(&World.System.SystemSpace, Header + PAGE_SIZE, NULL);
+    CHECK(!MiArchPteIsValid(MiArchPteRead(First)) && !MiArchPteIsValid(MiArchPteRead(Second)));
+    CHECK(!MiPtTranslate(&World.System.SystemSpace, Header, &Physical, NULL));
+    CHECK(!MiPtTranslate(&World.System.SystemSpace, Header + PAGE_SIZE, &Physical, NULL));
+    Buffer.Mdl.ByteCount = PAGE_SIZE;
+    for (i = 0; i < 2; i++)
+    {
+        if (setjmp(MiMappingTestBugCheck) == 0)
+        {
+            MmMapLockedPagesWithReservedMapping(Address, Tag ^ (i ? 0x80000000UL : 1UL), &Buffer.Mdl, MmCached);
+            CHECK(FALSE);
+        }
+        CHECK(MiMappingTestBugCheckCode == 0x104);
+    }
+    CHECK(MmMapLockedPagesWithReservedMapping(Address, Tag, &Buffer.Mdl, MmCached) == (PUCHAR)Address + 31);
+    MmUnmapReservedMapping(Address, Tag, &Buffer.Mdl);
+    Buffer.Mdl.ByteCount = 4 * PAGE_SIZE;
+    CHECK(MmMapLockedPagesWithReservedMapping(Address, Tag, &Buffer.Mdl, MmCached) == NULL);
+    MmFreeMappingAddress(Address, Tag);
+    CHECK(MiArchPteRead(First) == 0 && MiArchPteRead(Second) == 0);
     for (i = 0; i < 2; i++)
         MiPfnShareDecrement(&World.System.Pfn, (ULONG)Buffer.Frames[i], TRUE);
     MiPfnShareDecrement(&World.System.Pfn, Spacer, TRUE);
@@ -532,6 +559,7 @@ SysIoAndContiguous(void)
     MiUnmapIoSpace(&World.System, Va, 0x1000);
     MiPfnShareDecrement(&World.System.Pfn, Device, TRUE);
 
+    if (World.System.Arch->SupportsLargePages)
     {
         const MI_ARCH_DESCRIPTOR *Arch = World.System.Arch;
         ULONG64 BlockSpan = 1ULL << Arch->Level[1].Shift;
@@ -956,13 +984,15 @@ SysSelfMapFault(void)
     MI_VAD Vad;
     PMI_PTE Root;
     ULONG RootFrame;
+    ULONG Top;
 
     WorldCreate(&World, 1024, 1, 100000);
     RootFrame = World.System.SystemSpace.RootFrame;
     Root = MiArchMapFrame(RootFrame);
-    MiArchPteWrite(&Root[0], MiArchPteMakeTable(RootFrame, 0));
-    MiArchPteWrite(&Root[493], MiArchPteMakeTable(RootFrame, 0));
-    MiArchPteWrite(&Root[494], MiArchPteMakeTable(RootFrame, 0));
+    Top = World.System.Arch->PagingLevels - 1;
+    MiArchPteWrite(MiPtSlot(World.System.Arch, Root, Top, 0), MiArchPteMakeTable(RootFrame, 0));
+    MiArchPteWrite(MiPtSlot(World.System.Arch, Root, Top, 493), MiArchPteMakeTable(RootFrame, 0));
+    MiArchPteWrite(MiPtSlot(World.System.Arch, Root, Top, 494), MiArchPteMakeTable(RootFrame, 0));
 
     RtlZeroMemory(&Vad, sizeof(Vad));
     Vad.Type = MiVadSystem;
@@ -974,9 +1004,9 @@ SysSelfMapFault(void)
           STATUS_ACCESS_VIOLATION);
     MiVadRemove(&World.System.SystemSpace.VadRoot, &Vad.Node);
 
-    MiArchPteWrite(&Root[0], 0);
-    MiArchPteWrite(&Root[493], 0);
-    MiArchPteWrite(&Root[494], 0);
+    MiArchPteWrite(MiPtSlot(World.System.Arch, Root, Top, 0), 0);
+    MiArchPteWrite(MiPtSlot(World.System.Arch, Root, Top, 493), 0);
+    MiArchPteWrite(MiPtSlot(World.System.Arch, Root, Top, 494), 0);
     WorldDestroy(&World);
 }
 
@@ -998,6 +1028,13 @@ SysBootAdoption(void)
     ULONG Level;
     ULONG Frame;
     ULONG i;
+
+    /* The boot tables below carry a large-page block and a self-map entry. */
+    if (!MiArchDescribe()->SupportsLargePages || MiPtRootFrames(MiArchDescribe()) != 1)
+    {
+        printf("note: boot adoption not checked on %s: no large pages or a multi-page root\n", MiArchDescribe()->Name);
+        return;
+    }
 
     memset(&World, 0, sizeof(World));
     MachineCreate(&World.Machine, Frames, 2);
@@ -1099,7 +1136,7 @@ SysBootAdoption(void)
     CHECK(NT_SUCCESS(MiSystemPtesInitialize(System, 2048, 2)));
     CHECK((System->SystemPtes->Chunk[0].Base >> Arch->Level[Top].Shift) != (BootVa >> Arch->Level[Top].Shift));
     CHECK(NT_SUCCESS(MiProcessManagerInitialize(System, &Manager)));
-    CHECK(NT_SUCCESS(MiProcessCreate(System, &Manager, &Process)));
+    CHECK(NT_SUCCESS(MiProcessCreate(System, &Manager, TRUE, &Process)));
     WorldAttach(&World, 1, &Process.Space);
 
     {
@@ -1112,13 +1149,23 @@ SysBootAdoption(void)
             if (MiArchIsSelfMapAddress(Arch->SystemAddressStart + (ULONG64)(Self - First) * TopSpan))
                 break;
         }
-        CHECK(Self < Arch->Level[Top].IndexMask);
         CHECK(ProcessRoot[TopIndex] == SystemRoot[TopIndex] && SystemRoot[TopIndex] != 0);
         CHECK(ProcessRoot[Populated + 100] == SystemRoot[Populated + 100] && SystemRoot[Populated + 100] != 0);
-        CHECK(MiArchPteIsValid(ProcessRoot[Self]));
-        CHECK(MiArchPteFrame(ProcessRoot[Self]) == Process.Space.RootFrame);
-        CHECK(!MiArchPteIsUser(ProcessRoot[Self]));
-        CHECK(ProcessRoot[Self + 1] == 0);
+        CHECK(Arch->HasRecursiveMap == (Self <= Arch->Level[Top].IndexMask));
+        if (Self <= Arch->Level[Top].IndexMask)
+        {
+            CHECK(MiArchPteIsValid(ProcessRoot[Self]));
+            CHECK(MiArchPteFrame(ProcessRoot[Self]) == Process.Space.RootFrame);
+            CHECK(!MiArchPteIsUser(ProcessRoot[Self]));
+            CHECK(Self < Arch->Level[Top].IndexMask);
+            if (Self < Arch->Level[Top].IndexMask)
+                CHECK(ProcessRoot[Self + 1] == 0);
+        }
+        else
+        {
+            for (i = First; i <= Arch->Level[Top].IndexMask; ++i)
+                CHECK(MiArchPteFrame(ProcessRoot[i]) != Process.Space.RootFrame);
+        }
     }
 
     CHECK(UserWrite64(&World, 1, MI_SHARED_USER_DATA_VA, 0) == STATUS_ACCESS_VIOLATION);

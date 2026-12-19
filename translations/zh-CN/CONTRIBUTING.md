@@ -49,7 +49,7 @@ Windows 11 是兼容性参照。动手做较大的功能之前，先在 [Issues]
 
 ### 第三方代码
 
-与 Wine 同步的组件列在 [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt)，其他第三方代码列在 [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt)。对这类代码的改动请放进 `#ifdef __REACTOS__`，原代码留在 `#else` 分支，这样下次同步时改动还在。
+与 Wine 同步的组件列在 [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt)，其他第三方代码列在 [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt)。对这类代码的改动请放进 `#ifdef __LIBERNT__`，原代码留在 `#else` 分支，这样下次同步时改动还在。
 
 ## 贡献方式
 

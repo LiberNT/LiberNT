@@ -31,6 +31,7 @@
 #include <odbcinst.h>
 #define COBJMACROS
 #include <shlobj.h>
+#include <sddl.h>
 #include <msxml.h>
 #include <msi.h>
 #include <msiquery.h>
@@ -1521,6 +1522,41 @@ UINT WINAPI sis_absent(MSIHANDLE hinst)
     ok(hinst, !service, "service present\n");
     if (service) CloseServiceHandle(service);
     CloseServiceHandle(manager);
+    return ERROR_SUCCESS;
+}
+
+/* A deferred action that runs in the system context makes the local system the owner of a folder it creates */
+UINT WINAPI sco_system_owner(MSIHANDLE hinst)
+{
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, FALSE };
+    PSECURITY_DESCRIPTOR sd = NULL, got = NULL;
+    PSID owner = NULL;
+    BOOL defaulted, ret;
+    char path[MAX_PATH];
+    DWORD size = 0;
+
+    GetTempPathA(MAX_PATH, path);
+    sprintf(path + strlen(path), "msitest_sco%lu", GetCurrentProcessId());
+    ret = ConvertStringSecurityDescriptorToSecurityDescriptorA("O:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)",
+                                                               SDDL_REVISION_1, &sd, NULL);
+    ok(hinst, ret, "ConvertStringSecurityDescriptorToSecurityDescriptor failed: %lu\n", GetLastError());
+    if (!ret)
+        return ERROR_SUCCESS;
+    sa.lpSecurityDescriptor = sd;
+    ret = CreateDirectoryA(path, &sa);
+    ok(hinst, ret, "CreateDirectory with the local system as owner failed: %lu\n", GetLastError());
+    LocalFree(sd);
+    if (!ret)
+        return ERROR_SUCCESS;
+
+    GetFileSecurityA(path, OWNER_SECURITY_INFORMATION, NULL, 0, &size);
+    got = size ? malloc(size) : NULL;
+    ret = got && GetFileSecurityA(path, OWNER_SECURITY_INFORMATION, got, size, &size) &&
+          GetSecurityDescriptorOwner(got, &owner, &defaulted);
+    ok(hinst, ret, "cannot read the folder's owner: %lu\n", GetLastError());
+    ok(hinst, ret && owner && IsWellKnownSid(owner, WinLocalSystemSid), "the folder's owner is not the local system\n");
+    free(got);
+    RemoveDirectoryA(path);
     return ERROR_SUCCESS;
 }
 

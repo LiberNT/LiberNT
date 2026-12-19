@@ -57,7 +57,7 @@ static struct cp_extra_info_t g_cpextrainfo[] =
     {0, {1, 255, 0, 0}}       /* match all with FIXME */
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BYTE johab_lead_bytes[MAX_LEADBYTES] = {0x81, 0xd3, 0xd8, 0xde, 0xe0, 0xf9, 0, 0};
 
 #endif
@@ -185,7 +185,7 @@ static inline unsigned char *u__strnset( unsigned char *s, unsigned char c, size
  */
 unsigned char* CDECL __p__mbctype(void)
 {
-#if defined(__REACTOS__) && _MSVCR_VER == 0
+#if defined(__LIBERNT__) && _MSVCR_VER == 0
   return MSVCRT_mbctype;
 #else
   return get_mbcinfo()->mbctype;
@@ -331,7 +331,7 @@ threadmbcinfo* create_mbcinfo(int cp, LCID lcid, threadmbcinfo *old_mbcinfo)
   memset(mbcinfo->mbcasemap, 0, sizeof(unsigned char[256]));
 
   bytes = cpi.LeadByte;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (newcp == 1361)
     bytes = johab_lead_bytes;
 #endif
@@ -1412,8 +1412,18 @@ int CDECL _mbsnbcoll_l(const unsigned char *str1, const unsigned char *str2, siz
  */
 int CDECL _mbscoll_l(const unsigned char *str1, const unsigned char *str2, _locale_t locale)
 {
+    pthreadmbcinfo mbcinfo;
+
     if(!MSVCRT_CHECK_PMT(str1 && str2))
         return _NLSCMPERROR;
+
+    if(!locale)
+        mbcinfo = get_mbcinfo();
+    else
+        mbcinfo = locale->mbcinfo;
+
+    if(!mbcinfo->ismbcodepage)
+        return _strcoll_l((const char*)str1, (const char*)str2, locale);
     return _mbsnbcoll_l(str1, str2, INT_MAX, locale);
 }
 
@@ -1434,7 +1444,7 @@ int CDECL _mbscoll(const unsigned char* str, const unsigned char* cmp)
     return CompareStringA(get_mbcinfo()->mblcid, 0,
             (const char*)str, -1, (const char*)cmp, -1)-CSTR_EQUAL;
 #else
-    return _mbsnbcoll_l(str, cmp, INT_MAX, NULL);
+    return _mbscoll_l(str, cmp, NULL);
 #endif
 }
 
@@ -3338,7 +3348,7 @@ unsigned char* CDECL _mbsnbcat_l(unsigned char *dst, const unsigned char *src, s
 {
     pthreadmbcinfo mbcinfo;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!len)
         return dst;
 #endif
@@ -4735,7 +4745,7 @@ int CDECL _ismbcl2(unsigned int c)
     return _ismbcl2_l(c, NULL);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 int CDECL _isalnum_l(int c, _locale_t locale);
 int CDECL _isalpha_l(int c, _locale_t locale);
 int CDECL _isgraph_l(int c, _locale_t locale);

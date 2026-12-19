@@ -163,7 +163,7 @@ static BOOL send_udp_multicast_of_type(char *data, int length, int max_initial_d
 
         /* Set up the thread parameters */
         send_params = malloc(sizeof(*send_params));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!send_params)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -352,7 +352,7 @@ static DWORD WINAPI listening_thread(LPVOID params)
     char *buffer;
 
     buffer = malloc(RECEIVE_BUFFER_SIZE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!buffer)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -474,7 +474,7 @@ static int start_listening(IWSDiscoveryPublisherImpl *impl, SOCKADDR_STORAGE *bi
 
     /* Allocate memory for thread parameters */
     parameter = malloc(sizeof(*parameter));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!parameter)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

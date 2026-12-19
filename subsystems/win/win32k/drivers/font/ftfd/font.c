@@ -15,6 +15,8 @@ HackFixup(
     CHAR *pc;
 
     pc = EngAllocMem(0, cjView, 'tmp ');
+    if (!pc)
+        return NULL;
     memcpy(pc, pvView, cjView);
 
     *pc = 0;
@@ -60,11 +62,19 @@ FtfdLoadFontFile(
 
     // HACK!!!
     pvView = HackFixup(pvView, cjView);
+    if (!pvView)
+    {
+        FT_Message("Could not copy font file!\n");
+        EngUnmapFontFileFD(*piFile);
+        return HFF_INVALID;
+    }
 
     fterror = FT_New_Memory_Face(gftlibrary, pvView, cjView, 0, &ftface);
     if (fterror)
     {
         FT_Message("No faces found in file\n");
+
+        EngFreeMem(pvView);
 
         /* Unmap the file */
         EngUnmapFontFileFD(*piFile);
@@ -81,6 +91,9 @@ FtfdLoadFontFile(
     if (!pfile)
     {
         FT_Message("EngAllocMem() failed.\n");
+
+        FT_Done_Face(ftface);
+        EngFreeMem(pvView);
 
         /* Unmap the file */
         EngUnmapFontFileFD(*piFile);

@@ -770,8 +770,6 @@ IntPresentGpuSurface(HDC hdc,
     }
 
     Result = DwmDxGetWindowGpuSurface(Window, CallbackData->AdapterLuid, &SharedSurface);
-    if (Result == S_FALSE || Result == E_PENDING)
-        return TRUE;
     if (FAILED(Result) || SharedSurface == NULL)
     {
         if (Unavailable != NULL)
@@ -881,6 +879,7 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
 
     /* The compositor takes a redirected window's frames from a texture the adapter's D3D driver shares with it;
      * an OS-created surface only serves an adapter without one. */
+    if (InterlockedCompareExchange(&IcdData->PreferGpuSurface, 0, 0) != 0)
     {
         BOOL GpuSurfaceUnavailable;
         BOOL Presented = IntPresentGpuSurface(hdc, Window, IcdData, CallbackData, &GpuSurfaceUnavailable);
@@ -921,7 +920,10 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
     if (FAILED(Result))
     {
         if (Result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+        {
+            InterlockedExchange(&IcdData->PreferGpuSurface, 1);
             return IntPresentGpuSurface(hdc, Window, IcdData, CallbackData, NULL);
+        }
         IntReportDwmDxPresentFailure("get_surface", Result);
         if (Result == HRESULT_FROM_WIN32(ERROR_NOT_READY) ||
             Result == DWM_E_COMPOSITIONDISABLED)
@@ -996,8 +998,28 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
     }
     if (FAILED(Result))
     {
+        BOOL GpuSurfaceUnavailable;
+        BOOL Presented;
+
+        if (AsyncPresent != NULL)
+        {
+            IntReleaseDwmDxPublishRecord(AsyncPresent);
+            AsyncPresent = NULL;
+        }
+        (void)DwmDxUpdateWindowSharedSurface(Window,
+                                             UpdateId,
+                                             DWM_DX_UPDATE_CANCEL |
+                                             (SurfaceFlags & DWM_DX_REDIRECTION_GDI_SURFACE),
+                                             NULL,
+                                             NULL);
+        Presented = IntPresentGpuSurface(hdc, Window, IcdData, CallbackData, &GpuSurfaceUnavailable);
+        if (!GpuSurfaceUnavailable)
+        {
+            InterlockedExchange(&IcdData->PreferGpuSurface, 1);
+            return Presented;
+        }
         IntReportDwmDxPresentFailure("icd_present", E_FAIL);
-        goto Cancel;
+        return FALSE;
     }
     if (Redirected)
     {
@@ -1157,6 +1179,46 @@ IntGetWddmIcdInfo(
             Found = IntQueryWddmOpenGlInfo(OpenDisplayAdapter.hAdapter,
                                            &OpenGlInfo);
             IntCloseAdapter(OpenDisplayAdapter.hAdapter);
+        }
+    }
+
+    if (!Found)
+    {
+        D3DKMT_ENUMADAPTERS2 EnumAdapters;
+        D3DKMT_ADAPTERINFO Infos[16];
+        ULONG Index;
+
+        memset(&EnumAdapters, 0, sizeof(EnumAdapters));
+        memset(Infos, 0, sizeof(Infos));
+        EnumAdapters.NumAdapters = ARRAYSIZE(Infos);
+        EnumAdapters.pAdapters = Infos;
+        if (NT_SUCCESS(D3DKMTEnumAdapters2(&EnumAdapters)))
+        {
+            for (Index = 0; Index < EnumAdapters.NumAdapters && Index < ARRAYSIZE(Infos); ++Index)
+            {
+                if (!Found)
+                {
+                    D3DKMT_ADAPTERTYPE AdapterType;
+                    D3DKMT_QUERYADAPTERINFO QueryInfo;
+
+                    memset(&AdapterType, 0, sizeof(AdapterType));
+                    memset(&QueryInfo, 0, sizeof(QueryInfo));
+                    QueryInfo.hAdapter = Infos[Index].hAdapter;
+                    QueryInfo.Type = KMTQAITYPE_ADAPTERTYPE;
+                    QueryInfo.pPrivateDriverData = &AdapterType;
+                    QueryInfo.PrivateDriverDataSize = sizeof(AdapterType);
+                    if (NT_SUCCESS(D3DKMTQueryAdapterInfo(&QueryInfo)) &&
+                        AdapterType.SoftwareDevice &&
+                        AdapterType.RenderSupported &&
+                        IntQueryWddmOpenGlInfo(Infos[Index].hAdapter, &OpenGlInfo))
+                    {
+                        if (SelectedLuid.LowPart == 0 && SelectedLuid.HighPart == 0)
+                            SelectedLuid = Infos[Index].AdapterLuid;
+                        Found = TRUE;
+                    }
+                }
+                IntCloseAdapter(Infos[Index].hAdapter);
+            }
         }
     }
 
@@ -1451,6 +1513,7 @@ custom_end:
     }
     data->ProcTable = NULL;
     data->MakeContextCurrentARB = NULL;
+    data->PreferGpuSurface = 0;
 
     /* Load the library */
     data->hModule = LoadLibraryW(DllName);

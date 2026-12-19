@@ -1613,7 +1613,7 @@ static BOOL parse_path_hierarchical(const WCHAR **ptr, parse_data *data, DWORD f
  *  appear in them.
  */
 static BOOL parse_path_opaque(const WCHAR **ptr, parse_data *data, DWORD flags) {
-    const BOOL known_scheme = data->scheme_type != URL_SCHEME_UNKNOWN;
+    const BOOL known_scheme = data->scheme_type != URL_SCHEME_UNKNOWN && data->scheme_type != URL_SCHEME_SHELL;
     const BOOL is_file = data->scheme_type == URL_SCHEME_FILE;
     const BOOL is_mailto = data->scheme_type == URL_SCHEME_MAILTO;
 
@@ -1687,7 +1687,7 @@ static BOOL parse_hierpart(const WCHAR **ptr, parse_data *data, DWORD flags) {
     }
 
     /* Checks if the authority information needs to be parsed. */
-    if(is_hierarchical_uri(ptr, data)) {
+    if(data->scheme_type != URL_SCHEME_SHELL && is_hierarchical_uri(ptr, data)) {
         /* Only treat it as a hierarchical URI if the scheme_type is known or
          * the Uri_CREATE_NO_CRACK_UNKNOWN_SCHEMES flag is not set.
          */
@@ -1811,6 +1811,18 @@ static BOOL parse_fragment(const WCHAR **ptr, parse_data *data, DWORD flags) {
  *
  * Returns TRUE if it successfully parsed the URI. False otherwise.
  */
+static BOOL has_pct_nul(const WCHAR *ptr, DWORD len) {
+    DWORD i;
+
+    if(!ptr)
+        return FALSE;
+    for(i = 0; i + 2 < len; ++i) {
+        if(ptr[i] == '%' && ptr[i+1] == '0' && ptr[i+2] == '0')
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static BOOL parse_uri(parse_data *data, DWORD flags) {
     const WCHAR *ptr;
     const WCHAR **pptr;
@@ -1831,6 +1843,17 @@ static BOOL parse_uri(parse_data *data, DWORD flags) {
 
     if(!parse_fragment(pptr, data, flags))
         return FALSE;
+
+    if(data->scheme_type != URL_SCHEME_UNKNOWN && data->scheme_type != URL_SCHEME_SHELL) {
+        const BOOL extra_info = !(flags & Uri_CREATE_NO_DECODE_EXTRA_INFO);
+
+        if(has_pct_nul(data->username, data->username_len) || has_pct_nul(data->password, data->password_len) ||
+           has_pct_nul(data->host, data->host_len) || has_pct_nul(data->path, data->path_len) ||
+           (extra_info && (has_pct_nul(data->query, data->query_len) || has_pct_nul(data->fragment, data->fragment_len)))) {
+            TRACE("(%p %lx): A known scheme URI contains a NUL escape.\n", data, flags);
+            return FALSE;
+        }
+    }
 
     TRACE("(%p %lx): FINISHED PARSING URI.\n", data, flags);
     return TRUE;
@@ -2459,7 +2482,7 @@ static DWORD canonicalize_path_hierarchical(const WCHAR *path, DWORD path_len, U
                     pct_encode_val(*ptr, ret_path+len);
                 len += 3;
                 do_default_action = FALSE;
-            } else if((is_unreserved(val) && known_scheme) ||
+            } else if((is_unreserved(val) && known_scheme && scheme_type != URL_SCHEME_MSHELP) ||
                       (is_file && !is_implicit_scheme && (is_unreserved(val) || is_reserved(val) ||
                       (val && flags&Uri_CREATE_FILE_USE_DOS_PATH && !is_forbidden_dos_path_char(val))))) {
                 if(ret_path)
@@ -2559,7 +2582,7 @@ static BOOL canonicalize_path_opaque(const parse_data *data, Uri *uri, DWORD fla
     }
 
     /* For javascript: URIs, simply copy path part without any canonicalization */
-    if(data->scheme_type == URL_SCHEME_JAVASCRIPT) {
+    if(data->scheme_type == URL_SCHEME_JAVASCRIPT || data->scheme_type == URL_SCHEME_SHELL) {
         if(!computeOnly)
             memcpy(uri->canon_uri+uri->canon_len, data->path, data->path_len*sizeof(WCHAR));
         uri->path_len = data->path_len;
@@ -2583,7 +2606,12 @@ static BOOL canonicalize_path_opaque(const parse_data *data, Uri *uri, DWORD fla
     for(ptr = data->path; ptr < data->path+data->path_len; ++ptr) {
         BOOL do_default_action = TRUE;
 
-        if(*ptr == '%' && known_scheme) {
+        if(*ptr == '%' && data->scheme_type == URL_SCHEME_MSHELP) {
+            if(!computeOnly)
+                uri->canon_uri[uri->canon_len] = *ptr;
+            ++uri->canon_len;
+            continue;
+        } else if(*ptr == '%' && known_scheme) {
             WCHAR val = decode_pct_val(ptr);
 
             if(is_unreserved(val)) {
@@ -2696,7 +2724,7 @@ static BOOL canonicalize_hierpart(const parse_data *data, Uri *uri, DWORD flags,
         uri->domain_offset = -1;
         uri->port_offset = -1;
 
-        if(is_hierarchical_scheme(data->scheme_type)) {
+        if(is_hierarchical_scheme(data->scheme_type) || data->scheme_type == URL_SCHEME_MSHELP) {
             DWORD i;
 
             /* Absolute URIs aren't displayed for known scheme types
@@ -4645,7 +4673,7 @@ static HRESULT WINAPI Uri_IsEqual(IUri *iface, IUri *pUri, BOOL *pfEqual)
 
     /* Try to convert it to a Uri (allows for a more simple comparison). */
     if(!(other = get_uri_obj(pUri))) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IUri *copy;
         BSTR str;
         HRESULT hres;
@@ -4833,7 +4861,7 @@ static HRESULT WINAPI PersistStream_Load(IPersistStream *iface, IStream *pStm)
     struct persist_uri *data;
     parse_data parse;
     DWORD size;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG read;
     WCHAR *raw_uri;
     SIZE_T raw_offset = offsetof(struct persist_uri, data) + 2 * sizeof(DWORD);
@@ -4847,21 +4875,21 @@ static HRESULT WINAPI PersistStream_Load(IPersistStream *iface, IStream *pStm)
     if(!pStm)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = IStream_Read(pStm, &size, sizeof(DWORD), &read);
 #else
     hr = IStream_Read(pStm, &size, sizeof(DWORD), NULL);
 #endif
     if(FAILED(hr))
         return hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(read != sizeof(DWORD) || size < sizeof(DWORD) + 2)
         return E_UNEXPECTED;
 #endif
     data = malloc(size);
     if(!data)
         return E_OUTOFMEMORY;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = IStream_Read(pStm, data->unk1, size-sizeof(DWORD)-2, &read);
     if(FAILED(hr) || read != size-sizeof(DWORD)-2) {
 #else
@@ -4869,7 +4897,7 @@ static HRESULT WINAPI PersistStream_Load(IPersistStream *iface, IStream *pStm)
     if(FAILED(hr)) {
 #endif
         free(data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return FAILED(hr) ? hr : E_UNEXPECTED;
 #else
         return hr;
@@ -4881,7 +4909,7 @@ static HRESULT WINAPI PersistStream_Load(IPersistStream *iface, IStream *pStm)
         return S_OK;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(size - 2 < raw_offset + sizeof(WCHAR)) {
         free(data);
         return E_UNEXPECTED;
@@ -4899,7 +4927,7 @@ static HRESULT WINAPI PersistStream_Load(IPersistStream *iface, IStream *pStm)
         return E_UNEXPECTED;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->raw_uri = SysAllocString(raw_uri);
 #else
     This->raw_uri = SysAllocString((WCHAR*)(data->data+sizeof(DWORD)*2));
@@ -4916,7 +4944,7 @@ static HRESULT WINAPI PersistStream_Load(IPersistStream *iface, IStream *pStm)
     parse.uri = This->raw_uri;
     if(!parse_uri(&parse, This->create_flags)) {
         SysFreeString(This->raw_uri);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         This->raw_uri = NULL;
 #endif
         This->create_flags = 0;
@@ -4926,7 +4954,7 @@ static HRESULT WINAPI PersistStream_Load(IPersistStream *iface, IStream *pStm)
     hr = canonicalize_uri(&parse, This, This->create_flags);
     if(FAILED(hr)) {
         SysFreeString(This->raw_uri);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         This->raw_uri = NULL;
 #endif
         This->create_flags = 0;
@@ -5245,7 +5273,7 @@ static HRESULT WINAPI Marshal_UnmarshalInterface(IMarshal *iface,
 {
     Uri *This = impl_from_IMarshal(iface);
     DWORD header[2];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG read;
 #endif
     HRESULT hres;
@@ -5257,14 +5285,14 @@ static HRESULT WINAPI Marshal_UnmarshalInterface(IMarshal *iface,
     if(!pStm || !riid || !ppv)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hres = IStream_Read(pStm, header, sizeof(header), &read);
 #else
     hres = IStream_Read(pStm, header, sizeof(header), NULL);
 #endif
     if(FAILED(hres))
         return hres;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(read != sizeof(header))
         return E_UNEXPECTED;
 #endif
@@ -5277,14 +5305,14 @@ static HRESULT WINAPI Marshal_UnmarshalInterface(IMarshal *iface,
         struct inproc_marshal_uri data;
         parse_data parse;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hres = IStream_Read(pStm, data.unk, sizeof(data)-2*sizeof(DWORD), &read);
 #else
         hres = IStream_Read(pStm, data.unk, sizeof(data)-2*sizeof(DWORD), NULL);
 #endif
         if(FAILED(hres))
             return hres;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(read != sizeof(data)-2*sizeof(DWORD))
             return E_UNEXPECTED;
 #endif
@@ -5322,7 +5350,7 @@ static HRESULT WINAPI Marshal_ReleaseMarshalData(IMarshal *iface, IStream *pStm)
     Uri *This = impl_from_IMarshal(iface);
     LARGE_INTEGER off;
     DWORD header[2];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG read;
 #endif
     HRESULT hres;
@@ -5332,14 +5360,14 @@ static HRESULT WINAPI Marshal_ReleaseMarshalData(IMarshal *iface, IStream *pStm)
     if(!pStm)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hres = IStream_Read(pStm, header, 2*sizeof(DWORD), &read);
 #else
     hres = IStream_Read(pStm, header, 2*sizeof(DWORD), NULL);
 #endif
     if(FAILED(hres))
         return hres;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(read != sizeof(header))
         return E_UNEXPECTED;
 #endif
@@ -5347,14 +5375,14 @@ static HRESULT WINAPI Marshal_ReleaseMarshalData(IMarshal *iface, IStream *pStm)
     if(header[1] == MSHCTX_INPROC) {
         struct inproc_marshal_uri data;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hres = IStream_Read(pStm, data.unk, sizeof(data)-2*sizeof(DWORD), &read);
 #else
         hres = IStream_Read(pStm, data.unk, sizeof(data)-2*sizeof(DWORD), NULL);
 #endif
         if(FAILED(hres))
             return hres;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(read != sizeof(data)-2*sizeof(DWORD))
             return E_UNEXPECTED;
 #endif
@@ -6354,7 +6382,7 @@ static HRESULT combine_uri(Uri *base, Uri *relative, DWORD flags, IUri **result,
             }
 
             /* Check if the dot segments need to be removed from the path. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if(!(flags & URL_DONT_SIMPLIFY) && (!data.is_opaque || (data.is_relative && path_len && *path == '/'))) {
 #else
             if(!(flags & URL_DONT_SIMPLIFY) && !data.is_opaque) {
@@ -6542,7 +6570,7 @@ static HRESULT parse_canonicalize(const Uri *uri, DWORD flags, LPWSTR output,
 
     if(len < output_len)
         output[len] = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if(output_len)
 #else
     else
@@ -6551,7 +6579,7 @@ static HRESULT parse_canonicalize(const Uri *uri, DWORD flags, LPWSTR output,
 
     /* The null terminator isn't included in the length. */
     *result_len = len;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(len >= output_len && allow_unescape && (flags & URL_UNESCAPE)) {
         *result_len = 0;
         return S_OK;

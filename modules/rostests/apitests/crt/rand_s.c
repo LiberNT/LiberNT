@@ -15,23 +15,6 @@ errno_t __cdecl rand_s(_Out_ unsigned int* _RandomValue);
 typedef int __cdecl rand_s_t(unsigned int*);
 rand_s_t *p_rand_s;
 
-void test_rand_s_performance(void)
-{
-#if defined(_M_IX86) || defined(_M_AMD64)
-    unsigned long long start, end;
-    unsigned int val;
-    int i;
-
-    start = __rdtsc();
-    for (i = 0; i < 10000; i++)
-    {
-        p_rand_s(&val);
-    }
-    end = __rdtsc();
-    printf("rand_s took %I64u cycles\n", end - start);
-#endif
-}
-
 START_TEST(rand_s)
 {
     unsigned int val;
@@ -50,14 +33,19 @@ START_TEST(rand_s)
     p_rand_s = rand_s;
 #endif
 
-    /* Test performance */
-    test_rand_s_performance();
-
     /* Test with NULL pointer */
+    *_errno() = 7;
     ret = p_rand_s(NULL);
     ok(ret == EINVAL, "Expected EINVAL, got %d\n", ret);
+    ok(*_errno() == EINVAL, "Expected errno EINVAL, got %d\n", *_errno());
 
-    /* Test with valid pointer */
+    /* Successful calls preserve errno. */
+    *_errno() = 7;
     ret = p_rand_s(&val);
     ok(ret == 0, "Expected 0, got %d\n", ret);
+    ok(*_errno() == 7, "Expected errno 7, got %d\n", *_errno());
+    *_errno() = 7;
+    ret = p_rand_s(&val);
+    ok(ret == 0, "Expected 0, got %d\n", ret);
+    ok(*_errno() == 7, "Expected errno 7, got %d\n", *_errno());
 }

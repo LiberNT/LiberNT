@@ -6,6 +6,7 @@
  */
 
 #include "hdgfx.h"
+#include "vsync_policy_core.h"
 
 #define HDGFX_DEAD_DEVICE_MAGIC     0xDEAD4446UL
 #define HDGFX_DEAD_PROCESS_MAGIC    0xDEAD5046UL
@@ -309,8 +310,11 @@ HdgfxDdiControlInterrupt3(
 {
     if (InterruptControl == NULL)
         return STATUS_INVALID_PARAMETER;
-    if (InterruptControl->InterruptType == DXGK_INTERRUPT_CRTC_VSYNC && InterruptControl->VidPnSourceId != 0)
+    if (InterruptControl->InterruptType == DXGK_INTERRUPT_CRTC_VSYNC &&
+        !SoftGpuVsyncControlSourceValid(InterruptControl->VidPnSourceId, 1))
+    {
         return STATUS_INVALID_PARAMETER;
+    }
     return HdgfxControlInterrupt(MiniportDeviceContext, InterruptControl->InterruptType,
                                  InterruptControl->InterruptState, InterruptControl->CrtcVsyncState);
 }

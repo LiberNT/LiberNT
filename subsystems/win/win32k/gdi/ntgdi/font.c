@@ -549,11 +549,7 @@ NtGdiAddFontResourceW(
     _SEH2_TRY
     {
         ProbeForRead(pwcFiles, cwc * sizeof(WCHAR), sizeof(WCHAR));
-
-        if (!IntCheckFontPathNames(pwcFiles, cFiles, cwc))
-            return 0;
- 
-        RtlCopyMemory(SafeFileName.Buffer, pwcFiles, SafeFileName.Length);
+        RtlCopyMemory(SafeFileName.Buffer, pwcFiles, SafeFileName.MaximumLength);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -562,7 +558,11 @@ NtGdiAddFontResourceW(
     }
     _SEH2_END;
 
-    SafeFileName.Buffer[SafeFileName.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    if (!IntCheckFontPathNames(SafeFileName.Buffer, cFiles, cwc))
+    {
+        ExFreePoolWithTag(SafeFileName.Buffer, TAG_STRING);
+        return 0;
+    }
 
     if ((PsGetProcessMitigationPolicyFlags(PsGetCurrentProcess(), 9) & 1) &&
         !IntIsSystemFontPath(&SafeFileName))
@@ -611,11 +611,7 @@ NtGdiRemoveFontResourceW(
     _SEH2_TRY
     {
         ProbeForRead(pwszFiles, cwc * sizeof(WCHAR), sizeof(WCHAR));
-
-        if (!IntCheckFontPathNames(pwszFiles, cFiles, cwc))
-            return FALSE;
-
-        RtlCopyMemory(SafeFileName.Buffer, pwszFiles, SafeFileName.Length);
+        RtlCopyMemory(SafeFileName.Buffer, pwszFiles, SafeFileName.MaximumLength);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
@@ -624,7 +620,11 @@ NtGdiRemoveFontResourceW(
     }
     _SEH2_END;
 
-    SafeFileName.Buffer[SafeFileName.Length / sizeof(WCHAR)] = UNICODE_NULL;
+    if (!IntCheckFontPathNames(SafeFileName.Buffer, cFiles, cwc))
+    {
+        ExFreePoolWithTag(SafeFileName.Buffer, TAG_STRING);
+        return FALSE;
+    }
 
     Ret = IntGdiRemoveFontResource(&SafeFileName, cFiles, fl);
 
@@ -939,7 +939,8 @@ NtGdiGetFontUnicodeRanges(
   if ( TextObj == NULL)
   {
      EngSetLastError(ERROR_INVALID_HANDLE);
-     goto Exit;
+     DC_UnlockDc(pDc);
+     return 0;
   }
   FontGdi = ObjToGDI(TextObj->Font, FONT);
 
@@ -996,7 +997,28 @@ NtGdiGetGlyphOutline(
   PDC dc;
   PVOID pvBuf = NULL;
   GLYPHMETRICS gm;
+  MAT2 mat2;
   NTSTATUS Status = STATUS_SUCCESS;
+
+  if (pmat2)
+  {
+     _SEH2_TRY
+     {
+         ProbeForRead(pmat2, sizeof(MAT2), 1);
+         mat2 = *pmat2;
+     }
+     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+     {
+         Status = _SEH2_GetExceptionCode();
+     }
+     _SEH2_END
+
+     if (!NT_SUCCESS(Status))
+     {
+        SetLastNtError(Status);
+        return GDI_ERROR;
+     }
+  }
 
   dc = DC_LockDc(hdc);
   if (!dc)
@@ -1021,7 +1043,7 @@ NtGdiGetGlyphOutline(
                              pgm ? &gm : NULL,
                            cjBuf,
                            pvBuf,
-                           pmat2,
+          pmat2 ? &mat2 : NULL,
                  bIgnoreRotation);
 
   if (pvBuf)
@@ -1259,6 +1281,12 @@ NtGdiGetFontResourceInfoInternalW(
         return FALSE;
     }
 
+    if (cwc <= 1 || cwc > UNICODE_STRING_MAX_CHARS)
+    {
+        EngSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
     /* Allocate a safe unicode string buffer */
     cbStringSize = cwc * sizeof(WCHAR);
     SafeFileNames.MaximumLength = SafeFileNames.Length = (USHORT)cbStringSize - sizeof(WCHAR);
@@ -1277,21 +1305,23 @@ NtGdiGetFontResourceInfoInternalW(
     {
         ProbeForRead(pwszFiles, cbStringSize, 1);
         ProbeForWrite(pdwBytes, sizeof(DWORD), 1);
-        if (pvBuf)
-            ProbeForWrite(pvBuf, cjIn, 1);
 
-        dwBytes = *pdwBytes;
+        dwBytes = ReadULongNoFence(pdwBytes);
         dwBytesRequested = dwBytes;
+        if (pvBuf)
+            ProbeForWrite(pvBuf, dwBytes, 1);
 
         RtlCopyMemory(SafeFileNames.Buffer, pwszFiles, cbStringSize);
         if (dwBytes > 0)
         {
-            Buffer = ExAllocatePoolWithTag(PagedPool, dwBytes, TAG_FINF);
+            Buffer = ExAllocatePoolZero(PagedPool, dwBytes, TAG_FINF);
         }
         else
         {
-            Buffer = ExAllocatePoolWithTag(PagedPool, sizeof(DWORD), TAG_FINF);
+            Buffer = ExAllocatePoolZero(PagedPool, sizeof(DWORD), TAG_FINF);
         }
+        if (!Buffer)
+            Status = STATUS_NO_MEMORY;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

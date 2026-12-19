@@ -351,7 +351,7 @@ static HRESULT WINAPI stream_LockRegion(IStream *iface, ULARGE_INTEGER offset,
 static HRESULT WINAPI stream_UnlockRegion(IStream *iface, ULARGE_INTEGER offset,
         ULARGE_INTEGER len, DWORD lock_type)
 {
-    return S_OK;
+    return STG_E_INVALIDFUNCTION;
 }
 
 static HRESULT WINAPI stream_Stat(IStream *iface, STATSTG *pstatstg, DWORD flags)

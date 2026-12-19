@@ -321,6 +321,7 @@ HalpAddDevice(IN PDRIVER_OBJECT DriverObject,
     PFDO_EXTENSION FdoExtension;
     PDEVICE_OBJECT DeviceObject, AttachedDevice;
     PDESCRIPTION_HEADER Wdrt;
+    BOOLEAN FdtAvailable;
 
     DPRINT("HAL: PnP Driver ADD!\n");
 
@@ -359,8 +360,10 @@ HalpAddDevice(IN PDRIVER_OBJECT DriverObject,
     /* Save the attachment */
     FdoExtension->AttachedDeviceObject = AttachedDevice;
 
+    FdtAvailable = HalpFdtInitialize();
+
     /* A platform described only by a device tree has its devices there; the tables the boot loader wrote name its processors */
-    if (!HalpAcpiFirmwareDescribesDevices() && HalpFdtInitialize())
+    if (!HalpAcpiFirmwareDescribesDevices() && FdtAvailable)
     {
         Status = HalpCreateFdtPdos(DriverObject, FdoExtension);
         if (NT_SUCCESS(Status) && HalAcpiGetTable(0, 'PCAF'))

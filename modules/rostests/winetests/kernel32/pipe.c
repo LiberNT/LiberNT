@@ -4216,7 +4216,7 @@ static void test_exit_process_async(void)
     sprintf(cmdline, "%s pipe exit_process_async %lx %p", argv[0], GetCurrentProcessId(), client);
     ret = CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     ok(ret, "got error %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret = WaitForSingleObject(pi.hProcess, 120000);
 #else
     ret = WaitForSingleObject(pi.hProcess, 1000);
@@ -4411,7 +4411,7 @@ START_TEST(pipe)
     test_nowait(PIPE_TYPE_BYTE);
     test_nowait(PIPE_TYPE_MESSAGE);
     test_GetOverlappedResultEx();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GetNTVersion() <= _WIN32_WINNT_WS03) {
         skip("These next tests crash or hang on Windows Server 2003.\n");
         return;

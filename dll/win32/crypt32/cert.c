@@ -28,6 +28,7 @@
 #include "wincrypt.h"
 #include "snmp.h"
 #include "bcrypt.h"
+#include "ncrypt.h"
 #include "winnls.h"
 #include "rpc.h"
 #include "wine/debug.h"
@@ -118,6 +119,7 @@ static void Cert_free(context_t *context)
 {
     cert_t *cert = (cert_t*)context;
 
+    /* FIXME: the CERT_KEY_CONTEXT_PROP_ID provider or NCrypt key handle is not released on the final free. */
     CryptMemFree(cert->ctx.pbCertEncoded);
     LocalFree(cert->ctx.pCertInfo);
 }
@@ -185,9 +187,23 @@ static BOOL add_cert_to_store(WINECRYPT_CERTSTORE *store, const CERT_CONTEXT *ce
     {
         BYTE hashToAdd[20];
         DWORD size = sizeof(hashToAdd);
+#ifdef __LIBERNT__
+        CRYPT_DATA_BLOB stored;
 
+        /* A hash property set on the certificate is used as is, a missing one is computed but not kept */
+        if (ContextPropertyList_FindProperty(context_from_ptr(cert)->properties, CERT_HASH_PROP_ID, &stored))
+        {
+            ret = stored.cbData == sizeof(hashToAdd);
+            if (ret)
+                memcpy(hashToAdd, stored.pbData, sizeof(hashToAdd));
+        }
+        else
+            ret = CryptHashCertificate(0, CALG_SHA1, 0, cert->pbCertEncoded,
+             cert->cbCertEncoded, hashToAdd, &size);
+#else
         ret = CertGetCertificateContextProperty(cert, CERT_HASH_PROP_ID,
          hashToAdd, &size);
+#endif
         if (ret)
         {
             CRYPT_HASH_BLOB blob = { sizeof(hashToAdd), hashToAdd };
@@ -680,28 +696,31 @@ static BOOL CertContext_GetProperty(cert_t *cert, DWORD dwPropId,
             break;
         case CERT_KEY_IDENTIFIER_PROP_ID:
         {
+            BYTE hash[20];
+            CRYPT_DATA_BLOB value = { sizeof(hash), hash };
             PCERT_EXTENSION ext = CertFindExtension(
              szOID_SUBJECT_KEY_IDENTIFIER, cert->ctx.pCertInfo->cExtension,
              cert->ctx.pCertInfo->rgExtension);
 
             if (ext)
             {
-                CRYPT_DATA_BLOB value;
                 DWORD size = sizeof(value);
 
                 ret = CryptDecodeObjectEx(X509_ASN_ENCODING,
                  szOID_SUBJECT_KEY_IDENTIFIER, ext->Value.pbData,
                  ext->Value.cbData, CRYPT_DECODE_NOCOPY_FLAG, NULL, &value,
                  &size);
-                if (ret)
-                {
-                    ret = CertContext_CopyParam(pvData, pcbData, value.pbData,
-                     value.cbData);
-                    CertContext_SetProperty(cert, dwPropId, 0, &value);
-                }
             }
+            else if (cert->ctx.pCertInfo->SubjectPublicKeyInfo.PublicKey.cbData)
+                ret = CryptHashPublicKeyInfo(0, CALG_SHA1, 0, cert->ctx.dwCertEncodingType,
+                    &cert->ctx.pCertInfo->SubjectPublicKeyInfo, hash, &value.cbData);
             else
                 SetLastError(ERROR_INVALID_DATA);
+            if (ret)
+            {
+                ret = CertContext_CopyParam(pvData, pcbData, value.pbData, value.cbData);
+                if (ret) ret = CertContext_SetProperty(cert, dwPropId, 0, &value);
+            }
             break;
         }
         default:
@@ -883,7 +902,7 @@ static BOOL CertContext_SetProperty(cert_t *cert, DWORD dwPropId,
         case CERT_CROSS_CERT_DIST_POINTS_PROP_ID:
         case CERT_OCSP_RESPONSE_PROP_ID:
         case CERT_RENEWAL_PROP_ID:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case CERT_NOT_BEFORE_FILETIME_PROP_ID:
         case CERT_NOT_BEFORE_ENHKEY_USAGE_PROP_ID:
 #endif
@@ -1020,6 +1039,40 @@ BOOL WINAPI CertSetCertificateContextProperty(PCCERT_CONTEXT pCertContext,
  * the certificate if info is NULL.  The acquired provider is returned in
  * *phCryptProv, and the key spec for the provider is returned in *pdwKeySpec.
  */
+#define CRYPT_ACQUIRE_NCRYPT_KEY_FLAGS (CRYPT_ACQUIRE_ALLOW_NCRYPT_KEY_FLAG | \
+ CRYPT_ACQUIRE_PREFER_NCRYPT_KEY_FLAG | CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG)
+
+static BOOL CRYPT_AcquireNCryptKeyFromProvInfo(DWORD dwFlags,
+ const CRYPT_KEY_PROV_INFO *info, HCRYPTPROV_OR_NCRYPT_KEY_HANDLE *phKey)
+{
+    DWORD flags = (dwFlags & CRYPT_ACQUIRE_SILENT_FLAG) ? NCRYPT_SILENT_FLAG : 0;
+    NCRYPT_PROV_HANDLE provider;
+    NCRYPT_KEY_HANDLE key = 0;
+    SECURITY_STATUS status;
+
+    if (!(dwFlags & CRYPT_ACQUIRE_NCRYPT_KEY_FLAGS))
+    {
+        SetLastError(NTE_BAD_PROV_TYPE);
+        return FALSE;
+    }
+    status = NCryptOpenStorageProvider(&provider, info->pwszProvName, 0);
+    if (!status)
+    {
+        status = NCryptOpenKey(provider, &key, info->pwszContainerName, info->dwKeySpec, flags);
+        if (status)
+            status = NCryptOpenKey(provider, &key, info->pwszContainerName, info->dwKeySpec,
+             flags | NCRYPT_MACHINE_KEY_FLAG);
+        NCryptFreeObject(provider);
+    }
+    if (status)
+    {
+        SetLastError(status);
+        return FALSE;
+    }
+    *phKey = key;
+    return TRUE;
+}
+
 static BOOL CRYPT_AcquirePrivateKeyFromProvInfo(PCCERT_CONTEXT pCert, DWORD dwFlags,
  PCRYPT_KEY_PROV_INFO info, HCRYPTPROV *phCryptProv, DWORD *pdwKeySpec)
 {
@@ -1048,7 +1101,13 @@ static BOOL CRYPT_AcquirePrivateKeyFromProvInfo(PCCERT_CONTEXT pCert, DWORD dwFl
         else
             SetLastError(CRYPT_E_NO_KEY_PROPERTY);
     }
-    if (ret)
+    if (ret && !info->dwProvType)
+    {
+        ret = CRYPT_AcquireNCryptKeyFromProvInfo(dwFlags, info, phCryptProv);
+        if (ret)
+            *pdwKeySpec = CERT_NCRYPT_KEY_SPEC;
+    }
+    else if (ret)
     {
         ret = CryptAcquireContextW(phCryptProv, info->pwszContainerName, info->pwszProvName, info->dwProvType, flags);
         if (!ret)
@@ -1139,6 +1198,9 @@ BOOL WINAPI CryptAcquireCertificatePrivateKey(PCCERT_CONTEXT pCert,
         size = sizeof(keyContext);
         ret = CertGetCertificateContextProperty(pCert, CERT_KEY_CONTEXT_PROP_ID,
          &keyContext, &size);
+        if (ret && keyContext.dwKeySpec == CERT_NCRYPT_KEY_SPEC &&
+            !(dwFlags & CRYPT_ACQUIRE_NCRYPT_KEY_FLAGS))
+            ret = FALSE;
         if (ret)
         {
             *phCryptProv = keyContext.hCryptProv;
@@ -4088,7 +4150,7 @@ BOOL WINAPI CryptSetKeyIdentifierProperty(const CRYPT_HASH_BLOB *pKeyIdentifier,
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI CryptExportPublicKeyInfoFromBCryptKeyHandle(BCRYPT_KEY_HANDLE hBCryptKey, DWORD dwCertEncodingType,
  LPSTR pszPublicKeyObjId, DWORD dwFlags, void *pvAuxInfo, PCERT_PUBLIC_KEY_INFO pInfo, DWORD *pcbInfo)
 {

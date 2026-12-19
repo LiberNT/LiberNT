@@ -53,6 +53,34 @@ PspCaptureAttributeValue(
 
 static
 NTSTATUS
+PspProbeAttributeBuffer(
+    _In_ PVOID Buffer,
+    _In_ SIZE_T Size,
+    _In_ BOOLEAN Write,
+    _In_ KPROCESSOR_MODE PreviousMode)
+{
+    PAGED_CODE();
+
+    if (PreviousMode == KernelMode) return STATUS_SUCCESS;
+
+    _SEH2_TRY
+    {
+        if (Write)
+            ProbeForWrite(Buffer, Size, 1);
+        else
+            ProbeForRead(Buffer, Size, 1);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
 PspCaptureHandleList(
     _In_reads_(HandleCount) const HANDLE *HandleList,
     _In_ SIZE_T HandleCount,
@@ -225,16 +253,22 @@ PspCaptureAttributes(
             case PsAttributeClientId:
                 if (Safe[Index].Size != sizeof(CLIENT_ID))
                     return STATUS_INVALID_PARAMETER;
+                Status = PspProbeAttributeBuffer(Safe[Index].ValuePtr, sizeof(CLIENT_ID), TRUE, PreviousMode);
+                if (!NT_SUCCESS(Status)) return Status;
                 Attributes->ClientId = Safe[Index].ValuePtr;
                 break;
 
             case PsAttributeTebAddress:
                 if (Safe[Index].Size != sizeof(PVOID))
                     return STATUS_INVALID_PARAMETER;
+                Status = PspProbeAttributeBuffer(Safe[Index].ValuePtr, sizeof(PVOID), TRUE, PreviousMode);
+                if (!NT_SUCCESS(Status)) return Status;
                 Attributes->TebAddress = Safe[Index].ValuePtr;
                 break;
 
             case PsAttributeImageName:
+                Status = PspProbeAttributeBuffer(Safe[Index].ValuePtr, (USHORT)Safe[Index].Size, FALSE, PreviousMode);
+                if (!NT_SUCCESS(Status)) return Status;
                 Attributes->CapturedImageName.Buffer = Safe[Index].ValuePtr;
                 Attributes->CapturedImageName.Length = (USHORT)Safe[Index].Size;
                 Attributes->CapturedImageName.MaximumLength =
@@ -245,6 +279,9 @@ PspCaptureAttributes(
             case PsAttributeImageInfo:
                 if (Safe[Index].Size != sizeof(SECTION_IMAGE_INFORMATION))
                     return STATUS_INVALID_PARAMETER;
+                Status = PspProbeAttributeBuffer(Safe[Index].ValuePtr, sizeof(SECTION_IMAGE_INFORMATION), TRUE,
+                                                 PreviousMode);
+                if (!NT_SUCCESS(Status)) return Status;
                 Attributes->ImageInfo = Safe[Index].ValuePtr;
                 break;
 
@@ -362,12 +399,7 @@ PspCaptureAttributes(
                 if (Safe[Index].Size != sizeof(PS_PROTECTION))
                     return STATUS_INVALID_PARAMETER;
 
-                Status = PspCaptureAttributeValue(Safe[Index].ValuePtr,
-                                                  sizeof(PS_PROTECTION),
-                                                  PreviousMode,
-                                                  &Attributes->Protection);
-                if (!NT_SUCCESS(Status)) return Status;
-
+                Attributes->Protection.Level = (UCHAR)Safe[Index].Value;
                 if (Attributes->Protection.Type >= PsProtectedTypeMax ||
                     Attributes->Protection.Signer >= PsProtectedSignerMax)
                 {
@@ -672,6 +704,7 @@ PspApplyCreateAttributes(
         if (!SeSinglePrivilegeCheck(SeTcbPrivilege, PreviousMode))
             return STATUS_PRIVILEGE_NOT_HELD;
 
+        ASSERT(Attributes->Protection.Level != 0);
         Process->Protection = Attributes->Protection;
     }
 
@@ -868,6 +901,7 @@ static
 NTSTATUS
 PspOpenImageSection(
     _In_ PUNICODE_STRING ImageName,
+    _In_ KPROCESSOR_MODE PreviousMode,
     _In_ ACCESS_MASK AdditionalFileAccess,
     _Out_ PHANDLE FileHandle,
     _Outptr_ PVOID *Section,
@@ -877,6 +911,7 @@ PspOpenImageSection(
     IO_STATUS_BLOCK IoStatusBlock;
     HANDLE SectionHandle;
     HANDLE Handle;
+    ULONG Options;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -885,19 +920,47 @@ PspOpenImageSection(
     *Section = NULL;
     *FailState = PsCreateInitialState;
 
+    Options = IO_NO_PARAMETER_CHECKING;
+    if (PreviousMode != KernelMode) Options |= IO_FORCE_ACCESS_CHECK;
+
     InitializeObjectAttributes(&ObjectAttributes,
                                ImageName,
                                OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE,
                                NULL,
                                NULL);
 
-    Status = ZwOpenFile(&Handle,
-                        SYNCHRONIZE | FILE_EXECUTE | FILE_READ_ATTRIBUTES |
-                            AdditionalFileAccess,
-                        &ObjectAttributes,
-                        &IoStatusBlock,
-                        FILE_SHARE_READ | FILE_SHARE_DELETE,
-                        FILE_NON_DIRECTORY_FILE);
+    Status = IoCreateFile(&Handle,
+                          SYNCHRONIZE | FILE_EXECUTE | AdditionalFileAccess,
+                          &ObjectAttributes,
+                          &IoStatusBlock,
+                          NULL,
+                          0,
+                          FILE_SHARE_READ | FILE_SHARE_DELETE,
+                          FILE_OPEN,
+                          FILE_NON_DIRECTORY_FILE,
+                          NULL,
+                          0,
+                          CreateFileTypeNone,
+                          NULL,
+                          Options);
+    if (Status == STATUS_ACCESS_DENIED && AdditionalFileAccess != 0)
+    {
+        /* The additional access is a request, not a condition of starting the image */
+        Status = IoCreateFile(&Handle,
+                              SYNCHRONIZE | FILE_EXECUTE,
+                              &ObjectAttributes,
+                              &IoStatusBlock,
+                              NULL,
+                              0,
+                              FILE_SHARE_READ | FILE_SHARE_DELETE,
+                              FILE_OPEN,
+                              FILE_NON_DIRECTORY_FILE,
+                              NULL,
+                              0,
+                              CreateFileTypeNone,
+                              NULL,
+                              Options);
+    }
     if (!NT_SUCCESS(Status))
     {
         *FailState = PsCreateFailOnFileOpen;
@@ -1046,6 +1109,34 @@ C_ASSERT(FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS32, EnvironmentSize) == 0x290);
 C_ASSERT(FIELD_OFFSET(RTL_USER_PROCESS_PARAMETERS32, LoaderThreads) == 0x2A0);
 
 static
+ULONG
+PspProcessParameters32Size(
+    _In_ PRTL_USER_PROCESS_PARAMETERS Captured)
+{
+    PUNICODE_STRING Strings[] =
+    {
+        &Captured->CurrentDirectory.DosPath,
+        &Captured->DllPath,
+        &Captured->ImagePathName,
+        &Captured->CommandLine,
+        &Captured->WindowTitle,
+        &Captured->DesktopInfo,
+        &Captured->ShellInfo,
+        &Captured->RuntimeData,
+    };
+    ULONG Size = sizeof(RTL_USER_PROCESS_PARAMETERS32);
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Strings); Index++)
+    {
+        if (Strings[Index]->Buffer == NULL) continue;
+        Size += ALIGN_UP_BY(Strings[Index]->MaximumLength, sizeof(ULONG));
+    }
+
+    return Size;
+}
+
+static
 BOOLEAN
 PspCopyParameterString32(
     _Out_ PUNICODE_STRING32 Target,
@@ -1053,6 +1144,7 @@ PspCopyParameterString32(
     _In_ PRTL_USER_PROCESS_PARAMETERS Captured,
     _In_ SIZE_T Length,
     _Inout_ PUCHAR Block32,
+    _In_ ULONG Size32,
     _In_ ULONG Base32,
     _Inout_ PULONG Offset32)
 {
@@ -1063,7 +1155,9 @@ PspCopyParameterString32(
 
     if (Offset > Length ||
         Source->MaximumLength > Length - Offset ||
-        Source->Length > Source->MaximumLength)
+        Source->Length > Source->MaximumLength ||
+        *Offset32 > Size32 ||
+        ALIGN_UP_BY(Source->MaximumLength, sizeof(ULONG)) > Size32 - *Offset32)
     {
         return FALSE;
     }
@@ -1115,21 +1209,21 @@ PspBuildProcessParameters32(
     Parameters32->LoaderThreads = Captured->LoaderThreads;
 
     if (!PspCopyParameterString32(&Parameters32->CurrentDirectory.DosPath, &Captured->CurrentDirectory.DosPath,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->DllPath, &Captured->DllPath,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->ImagePathName, &Captured->ImagePathName,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->CommandLine, &Captured->CommandLine,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->WindowTitle, &Captured->WindowTitle,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->DesktopInfo, &Captured->DesktopInfo,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->ShellInfo, &Captured->ShellInfo,
-                                  Captured, Length, Block32, Base32, &Offset32) ||
+                                  Captured, Length, Block32, Size32, Base32, &Offset32) ||
         !PspCopyParameterString32(&Parameters32->RuntimeData, &Captured->RuntimeData,
-                                  Captured, Length, Block32, Base32, &Offset32))
+                                  Captured, Length, Block32, Size32, Base32, &Offset32))
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -1194,7 +1288,8 @@ PspCreateWow64CpuArea(
  * finds its command line and environment where the block says they are. The
  * block is taken from the caller first, because once the new process is
  * attached the caller's memory is out of reach; it is written normalized at
- * its address in the new process.
+ * its address in the new process. The caller frees the copy it gets back, of
+ * which only the command line can be read.
  */
 static
 NTSTATUS
@@ -1203,7 +1298,8 @@ PspWriteProcessParameters(
     _In_ PRTL_USER_PROCESS_PARAMETERS Parameters,
     _In_ KPROCESSOR_MODE PreviousMode,
     _Out_ PVOID *Remote,
-    _Out_ PULONG Remote32)
+    _Out_ PULONG Remote32,
+    _Outptr_result_maybenull_ PRTL_USER_PROCESS_PARAMETERS *KernelCopy)
 {
     PRTL_USER_PROCESS_PARAMETERS Captured = NULL;
     PWCHAR Environment = NULL;
@@ -1225,6 +1321,7 @@ PspWriteProcessParameters(
 
     *Remote = NULL;
     *Remote32 = 0;
+    *KernelCopy = NULL;
 
     if (Parameters == NULL) return STATUS_SUCCESS;
 
@@ -1306,7 +1403,7 @@ PspWriteProcessParameters(
     if (NT_SUCCESS(Status) && Process->WoW64Process != NULL)
     {
         ZeroBits = MAXLONG;
-        Size32 = sizeof(RTL_USER_PROCESS_PARAMETERS32) + ALIGN_UP_BY(Length, sizeof(ULONG));
+        Size32 = PspProcessParameters32Size(Captured);
         Block32 = ExAllocatePoolWithTag(PagedPool, Size32, TAG_PS_PROCESS_PARAMETERS);
         if (Block32 == NULL) Status = STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -1412,16 +1509,33 @@ PspWriteProcessParameters(
     }
 
     if (Environment != NULL) ExFreePoolWithTag(Environment, TAG_PS_PROCESS_PARAMETERS);
-    if (Captured != NULL) ExFreePoolWithTag(Captured, TAG_PS_PROCESS_PARAMETERS);
     if (Block32 != NULL) ExFreePoolWithTag(Block32, TAG_PS_PROCESS_PARAMETERS);
 
-    if (NT_SUCCESS(Status))
+    if (!NT_SUCCESS(Status))
     {
-        *Remote = Base;
-        *Remote32 = PtrToUlong(Base32);
+        if (Captured != NULL) ExFreePoolWithTag(Captured, TAG_PS_PROCESS_PARAMETERS);
+        return Status;
     }
 
+    *Remote = Base;
+    *Remote32 = PtrToUlong(Base32);
+
+    /* The strings of the copy name the new process's block; the command line is pointed back into the copy */
+    if (PspDenormalizeParameterString(&Captured->CommandLine, (ULONG_PTR)Base, Length))
+        PspNormalizeParameterString(&Captured->CommandLine, (ULONG_PTR)Captured);
+    else
+        RtlZeroMemory(&Captured->CommandLine, sizeof(Captured->CommandLine));
+    *KernelCopy = Captured;
+
     return Status;
+}
+
+static
+VOID
+PspFreeImageName(
+    _In_opt_ PWCHAR NameBuffer)
+{
+    if (NameBuffer != NULL) ExFreePoolWithTag(NameBuffer, TAG_PS_IMAGE_NAME);
 }
 
 /* SYSTEM CALLS ***************************************************************/
@@ -1465,6 +1579,10 @@ NtCreateUserProcess(
     ULONG RemoteParameters32 = 0;
     PEPROCESS Process = NULL;
     SECTION_IMAGE_INFORMATION ImageInformation;
+    UNICODE_STRING ImageName;
+    PWCHAR NameBuffer = NULL;
+    PRTL_USER_PROCESS_PARAMETERS KernelParameters = NULL;
+    PSP_PROCESS_SOURCE Source;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -1497,21 +1615,62 @@ NtCreateUserProcess(
     if ((ThreadFlags & THREAD_CREATE_FLAGS_HIDE_FROM_DEBUGGER) != 0)
         return STATUS_INVALID_PARAMETER;
 
-    if ((ProcessFlags & ~PROCESS_CREATE_FLAGS_LEGAL_MASK) != 0)
+    if ((ProcessFlags & ~(PROCESS_CREATE_FLAGS_LEGAL_MASK |
+                          PROCESS_CREATE_FLAGS_PROTECTED_PROCESS)) != 0)
+    {
         return STATUS_INVALID_PARAMETER;
+    }
 
     Status = PspCaptureAttributes(AttributeList, PreviousMode, &Attributes);
     if (!NT_SUCCESS(Status)) return Status;
 
     if (Attributes.ImageName == NULL) return STATUS_INVALID_PARAMETER;
 
-    Status = PspOpenImageSection(Attributes.ImageName,
+    if (Attributes.HasProtection)
+    {
+        if ((ProcessFlags & PROCESS_CREATE_FLAGS_PROTECTED_PROCESS) == 0)
+            return STATUS_INVALID_PARAMETER;
+
+        if (Attributes.Protection.Level == 0)
+            Attributes.HasProtection = FALSE;
+    }
+    /* TODO: take the protection level from the image's signature when only the flag is given */
+
+    ImageName = *Attributes.ImageName;
+    if (PreviousMode != KernelMode && ImageName.Length != 0)
+    {
+        NameBuffer = ExAllocatePoolWithTag(PagedPool, ImageName.Length, TAG_PS_IMAGE_NAME);
+        if (NameBuffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
+
+        _SEH2_TRY
+        {
+            RtlCopyMemory(NameBuffer, ImageName.Buffer, ImageName.Length);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+
+        if (!NT_SUCCESS(Status))
+        {
+            ExFreePoolWithTag(NameBuffer, TAG_PS_IMAGE_NAME);
+            return Status;
+        }
+        ImageName.Buffer = NameBuffer;
+    }
+    ASSERT(PreviousMode == KernelMode || ImageName.Length == 0 || ImageName.Buffer == NameBuffer);
+
+    Status = PspOpenImageSection(&ImageName,
+                                 PreviousMode,
                                  Info.InitState.AdditionalFileAccess,
                                  &FileHandle,
                                  &Section,
                                  &FailState);
     if (!NT_SUCCESS(Status))
     {
+        PspFreeImageName(NameBuffer);
+
         /*
          * The caller is told which step failed, which is the only way it can
          * tell a missing image from one it cannot run.
@@ -1542,6 +1701,7 @@ NtCreateUserProcess(
     Status = MmGetSectionImageInformation(Section, &ImageInformation);
     if (!NT_SUCCESS(Status))
     {
+        PspFreeImageName(NameBuffer);
         ObDereferenceObject(Section);
         ZwClose(FileHandle);
         return Status;
@@ -1555,6 +1715,7 @@ NtCreateUserProcess(
                                       &CapturedHandleList);
         if (!NT_SUCCESS(Status))
         {
+            PspFreeImageName(NameBuffer);
             ObDereferenceObject(Section);
             ZwClose(FileHandle);
             return Status;
@@ -1567,7 +1728,7 @@ NtCreateUserProcess(
                                    (Attributes.ParentProcess != NULL)
                                        ? Attributes.ParentProcess
                                        : NtCurrentProcess(),
-                                   ProcessFlags,
+                                   ProcessFlags & ~PROCESS_CREATE_FLAGS_PROTECTED_PROCESS,
                                    Section,
                                    Attributes.DebugPort,
                                    CapturedHandleList,
@@ -1577,6 +1738,7 @@ NtCreateUserProcess(
         ExFreePoolWithTag(CapturedHandleList, TAG_PS_HANDLE_LIST);
     if (!NT_SUCCESS(Status))
     {
+        PspFreeImageName(NameBuffer);
         ObDereferenceObject(Section);
         ZwClose(FileHandle);
         return Status;
@@ -1624,7 +1786,8 @@ NtCreateUserProcess(
                                                ProcessParameters,
                                                PreviousMode,
                                                &RemoteParameters,
-                                               &RemoteParameters32);
+                                               &RemoteParameters32,
+                                               &KernelParameters);
         }
     }
 
@@ -1685,6 +1848,9 @@ NtCreateUserProcess(
                                           Process->Peb,
                                           InitialTeb.StackBase);
 
+        Source.ImageFileName = &ImageName;
+        Source.CommandLine = (KernelParameters != NULL) ? &KernelParameters->CommandLine : NULL;
+
         Status = PspCreateThread(&NewThread,
                                  ThreadDesiredAccess,
                                  ThreadObjectAttributes,
@@ -1698,8 +1864,12 @@ NtCreateUserProcess(
                                      THREAD_CREATE_FLAGS_INITIAL_THREAD,
                                  NULL,
                                  NULL,
-                                 ImageInformation.TransferAddress);
+                                 ImageInformation.TransferAddress,
+                                 &Source);
     }
+
+    if (KernelParameters != NULL) ExFreePoolWithTag(KernelParameters, TAG_PS_PROCESS_PARAMETERS);
+    PspFreeImageName(NameBuffer);
 
     /*
      * Where the thread's own block landed, and what the image asked for, are

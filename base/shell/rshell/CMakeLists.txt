@@ -42,7 +42,7 @@ add_importlibs(rshell
     kernel32
     ntdll)
 
-add_delay_importlibs(rshell shdocvw)
+add_delay_importlibs(rshell dwmapi shdocvw)
 
 add_custom_command(TARGET rshell POST_BUILD
   COMMAND "${CMAKE_COMMAND}" -E copy

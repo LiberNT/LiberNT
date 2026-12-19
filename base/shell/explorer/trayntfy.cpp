@@ -86,7 +86,8 @@ class CTrayChevronButton :
             iState = TRAY_PILL_HOT;
         ShellGetTrayPillRect(prc, &rcPill);
         ShellDrawTrayPill(hdc, &rcPill, iState);
-        ShellDrawTrayGlyph(hdc, &rcPill, bOpen ? IDI_FLU_TRAYCHEVDOWN : IDI_FLU_TRAYCHEVUP);
+        ShellDrawTrayGlyphEx(hdc, &rcPill, bOpen ? IDI_FLU_TRAYCHEVDOWN : IDI_FLU_TRAYCHEVUP, ShellTrayIsLight(hWnd),
+                             ShellTrayOnWallpaper(hWnd));
     }
 
 public:
@@ -215,13 +216,46 @@ class CTrayQuickSettingsButton :
     BOOL m_bPressed;
     BOOL m_bTracking;
     BOOL m_bFrameStarted;
+    HWND m_hwndPager;
     CTooltips m_Tooltip;
     WCHAR m_szTip[64];
+
+    BOOL GetPanelIcons(PTRAYICONLIST pList)
+    {
+        pList->cItems = 0;
+        return m_hwndPager && ShellTrayOnPanel(m_hWnd) &&
+               ::SendMessageW(m_hwndPager, TNWM_GETSYSTEMICONS, 0, (LPARAM)pList) && pList->cItems > 0;
+    }
+
+    static VOID PaintPanelIcons(HWND hWnd, HDC hdc, const RECT *prc, const TRAYICONLIST *pList)
+    {
+        INT Cell = ShellScaleForDpi(SHELL_PANEL_TRAY_CELL), Gap = ShellScaleForDpi(SHELL_PANEL_TRAY_ICON_GAP);
+        INT x = prc->left + ShellScaleForDpi(SHELL_PANEL_TRAY_PAD), cx, cy;
+
+        if (!pList->himl || !ImageList_GetIconSize(pList->himl, &cx, &cy))
+            return;
+        for (UINT i = 0; i < pList->cItems; i++, x += Cell + Gap)
+        {
+            HICON hIcon = ImageList_GetIcon(pList->himl, pList->Items[i].iImage, ILD_TRANSPARENT);
+            INT xIcon = x + (Cell - cx) / 2, yIcon = prc->top + (prc->bottom - prc->top - cy) / 2;
+
+            if (!hIcon)
+                continue;
+            if (ShellTrayOnWallpaper(hWnd))
+                ShellDrawIconShadowed(hdc, xIcon, yIcon, hIcon, cx, cy);
+            else if (ShellTrayIsLight(hWnd))
+                ShellDrawIconTinted(hdc, xIcon, yIcon, hIcon, cx, cy, RGB(25, 25, 25));
+            else
+                DrawIconEx(hdc, xIcon, yIcon, hIcon, cx, cy, 0, NULL, DI_NORMAL);
+            DestroyIcon(hIcon);
+        }
+    }
 
     static VOID Paint(HWND hWnd, HDC hdc, const RECT *prc, PVOID pContext)
     {
         CTrayQuickSettingsButton *pThis = (CTrayQuickSettingsButton *)pContext;
         INT iState = 0, cx = GetSystemMetrics(SM_CXSMICON);
+        TRAYICONLIST List;
         RECT rcPill;
         HICON hIcon;
 
@@ -233,21 +267,47 @@ class CTrayQuickSettingsButton :
             iState = TRAY_PILL_HOT;
         ShellGetTrayPillRect(prc, &rcPill);
         ShellDrawTrayPill(hdc, &rcPill, iState);
+        if (pThis->GetPanelIcons(&List))
+        {
+            PaintPanelIcons(hWnd, hdc, &rcPill, &List);
+            return;
+        }
         if (!pThis->m_bFrameStarted)
             return;
         hIcon = ShellFrame::CreateGlyphIcon(L"toggle_multiple_20_regular", cx,
-                                            ShellTaskbarIsLight() ? RGB(25, 25, 25) : RGB(255, 255, 255));
+                                            ShellTrayIsLight(hWnd) ? RGB(25, 25, 25) : RGB(255, 255, 255));
         if (!hIcon)
             return;
-        DrawIconEx(hdc, rcPill.left + (rcPill.right - rcPill.left - cx) / 2,
-                   rcPill.top + (rcPill.bottom - rcPill.top - cx) / 2, hIcon, cx, cx, 0, NULL, DI_NORMAL);
+        if (ShellTrayOnWallpaper(hWnd))
+            ShellDrawIconShadowed(hdc, rcPill.left + (rcPill.right - rcPill.left - cx) / 2,
+                                  rcPill.top + (rcPill.bottom - rcPill.top - cx) / 2, hIcon, cx, cx);
+        else
+            DrawIconEx(hdc, rcPill.left + (rcPill.right - rcPill.left - cx) / 2,
+                       rcPill.top + (rcPill.bottom - rcPill.top - cx) / 2, hIcon, cx, cx, 0, NULL, DI_NORMAL);
         DestroyIcon(hIcon);
     }
 
 public:
-    CTrayQuickSettingsButton() : m_bHot(FALSE), m_bPressed(FALSE), m_bTracking(FALSE), m_bFrameStarted(FALSE)
+    CTrayQuickSettingsButton() : m_bHot(FALSE), m_bPressed(FALSE), m_bTracking(FALSE), m_bFrameStarted(FALSE),
+                                 m_hwndPager(NULL)
     {
         m_szTip[0] = UNICODE_NULL;
+    }
+
+    VOID SetPager(HWND hwndPager)
+    {
+        m_hwndPager = hwndPager;
+    }
+
+    INT Width()
+    {
+        TRAYICONLIST List;
+
+        if (!GetPanelIcons(&List))
+            return TRAY_QS_WIDTH;
+        return max(TRAY_QS_WIDTH, (INT)(2 * ShellScaleForDpi(SHELL_PANEL_TRAY_PAD) +
+                                        List.cItems * ShellScaleForDpi(SHELL_PANEL_TRAY_CELL) +
+                                        (List.cItems - 1) * ShellScaleForDpi(SHELL_PANEL_TRAY_ICON_GAP)));
     }
 
     DECLARE_WND_CLASS_EX(szTrayQuickSettingsClass, CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS, COLOR_3DFACE)
@@ -351,6 +411,32 @@ public:
         return 0;
     }
 
+    LRESULT OnRButtonUp(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        static const UINT Messages[] = { WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU };
+        INT Step = ShellScaleForDpi(SHELL_PANEL_TRAY_CELL) + ShellScaleForDpi(SHELL_PANEL_TRAY_ICON_GAP);
+        INT x = GET_X_LPARAM(lParam) - ShellScaleForDpi(SHELL_PANEL_TRAY_PAD) +
+                ShellScaleForDpi(SHELL_PANEL_TRAY_ICON_GAP) / 2;
+        TRAYICONLIST List;
+        TRAYICONEVENT Event;
+        UINT Index;
+
+        if (!GetPanelIcons(&List))
+        {
+            bHandled = FALSE;
+            return 0;
+        }
+        Index = (UINT)min(max(x / Step, 0), (INT)List.cItems - 1);
+        Event.hWnd = List.Items[Index].hWnd;
+        Event.uID = List.Items[Index].uID;
+        for (UINT i = 0; i < _countof(Messages); i++)
+        {
+            Event.uMsg = Messages[i];
+            ::SendMessageW(m_hwndPager, TNWM_TRAYICONEVENT, 0, (LPARAM)&Event);
+        }
+        return 0;
+    }
+
     BEGIN_MSG_MAP(CTrayQuickSettingsButton)
         MESSAGE_HANDLER(WM_ERASEBKGND, OnEraseBackground)
         MESSAGE_HANDLER(WM_PAINT, OnPaint)
@@ -360,6 +446,7 @@ public:
         MESSAGE_HANDLER(WM_LBUTTONDOWN, OnLButtonDown)
         MESSAGE_HANDLER(WM_LBUTTONUP, OnLButtonUp)
         MESSAGE_HANDLER(WM_CAPTURECHANGED, OnCaptureChanged)
+        MESSAGE_HANDLER(WM_RBUTTONUP, OnRButtonUp)
     END_MSG_MAP()
 };
 
@@ -391,6 +478,7 @@ class CTrayNotifyWnd :
     BOOL IsHorizontal;
     BOOL m_bModern;
     BOOL m_bChevron;
+    INT m_cxQuickSettings;
 
 public:
     CTrayNotifyWnd() :
@@ -399,7 +487,8 @@ public:
         TrayTheme(NULL),
         IsHorizontal(FALSE),
         m_bModern(FALSE),
-        m_bChevron(FALSE)
+        m_bChevron(FALSE),
+        m_cxQuickSettings(0)
     {
         ZeroMemory(&trayClockMinSize, sizeof(trayClockMinSize));
         ZeroMemory(&trayShowDesktopSize, sizeof(trayShowDesktopSize));
@@ -479,6 +568,7 @@ public:
 
         m_Chevron.DoCreate(m_hWnd, m_hwndPager);
         m_QuickSettings.DoCreate(m_hWnd);
+        m_QuickSettings.SetPager(m_hwndPager);
 
         return TRUE;
     }
@@ -510,12 +600,21 @@ public:
         m_bChevron = (GetOverflowCount() != 0);
 
         m_ShowDesktopButton.m_bModern = TRUE;
-        trayShowDesktopSize.cx = g_TaskbarSettings.bShowDesktopButton ? m_ShowDesktopButton.WidthOrHeight() : 0;
+        trayShowDesktopSize.cx = (g_TaskbarSettings.bShowDesktopButton && ::GetParent(m_hwndShowDesktop) == m_hWnd) ?
+                                 m_ShowDesktopButton.WidthOrHeight() : 0;
         trayShowDesktopSize.cy = pSize->cy;
 
+        m_cxQuickSettings = m_QuickSettings.Width();
         pSize->cx = (m_bChevron ? TRAY_CHEVRON_WIDTH : 0) + trayNotifySize.cx +
-                    TRAY_QS_WIDTH + trayClockMinSize.cx + trayShowDesktopSize.cx;
+                    m_cxQuickSettings + trayClockMinSize.cx + trayShowDesktopSize.cx;
+        if (ShellTrayOnPanel(m_hWnd))
+            pSize->cx += PanelGap() * ((m_bChevron ? 1 : 0) + (trayNotifySize.cx > 0 ? 1 : 0) + (trayClockMinSize.cx > 0 ? 1 : 0));
         return TRUE;
+    }
+
+    INT PanelGap()
+    {
+        return ShellTrayOnPanel(m_hWnd) ? ShellScaleForDpi(SHELL_PANEL_TRAY_GAP) : 0;
     }
 
     VOID AlignModernControls(IN CONST RECT *prcClient)
@@ -524,7 +623,7 @@ public:
         INT cy = prcClient->bottom - prcClient->top;
         INT x = prcClient->right;
 
-        if (g_TaskbarSettings.bShowDesktopButton)
+        if (g_TaskbarSettings.bShowDesktopButton && ::GetParent(m_hwndShowDesktop) == m_hWnd)
         {
             x -= trayShowDesktopSize.cx;
             ::SetWindowPos(m_hwndShowDesktop, NULL, x, prcClient->top, trayShowDesktopSize.cx, cy, swpFlags);
@@ -534,14 +633,21 @@ public:
         {
             x -= trayClockMinSize.cx;
             ::SetWindowPos(m_hwndClock, NULL, x, prcClient->top, trayClockMinSize.cx, cy, swpFlags);
+            if (trayClockMinSize.cx > 0)
+                x -= PanelGap();
         }
 
-        x -= TRAY_QS_WIDTH;
-        ::SetWindowPos(m_QuickSettings, NULL, x, prcClient->top, TRAY_QS_WIDTH, cy, swpFlags | SWP_SHOWWINDOW);
+        x -= m_cxQuickSettings;
+        ::SetWindowPos(m_QuickSettings, NULL, x, prcClient->top, m_cxQuickSettings, cy, swpFlags | SWP_SHOWWINDOW);
+        m_QuickSettings.Invalidate(FALSE);
 
+        if (trayNotifySize.cx > 0)
+            x -= PanelGap();
         x -= trayNotifySize.cx;
         ::SetWindowPos(m_hwndPager, NULL, x, prcClient->top, trayNotifySize.cx, cy, swpFlags);
 
+        if (m_bChevron)
+            x -= PanelGap();
         x -= TRAY_CHEVRON_WIDTH;
         ::SetWindowPos(m_Chevron, NULL, x, prcClient->top, TRAY_CHEVRON_WIDTH, cy,
                        swpFlags | (m_bChevron ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
@@ -837,6 +943,12 @@ public:
     {
         if (!m_bModern)
             return 0;
+        if ((GetOverflowCount() != 0) != m_bChevron)
+        {
+            NMHDR Realign = { m_hWnd, 0, NTNWM_REALIGN };
+
+            GetParent().SendMessage(WM_NOTIFY, 0, (LPARAM)&Realign);
+        }
         m_Chevron.Invalidate(FALSE);
         TrayOverflow_Refresh();
         return 0;

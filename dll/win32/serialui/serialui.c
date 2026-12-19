@@ -10,6 +10,10 @@
  */
 
 #include "serialui.h"
+#include <winreg.h>
+#include <strsafe.h>
+
+static BOOL SerialPortExists(LPCWSTR lpszDevice, LPWSTR Key, SIZE_T Count);
 
 static HINSTANCE hDllInstance;
 
@@ -109,6 +113,12 @@ DWORD WINAPI drvCommConfigDialogW(LPCWSTR lpszDevice,
 		return ERROR_INVALID_PARAMETER;
 	}
 
+	if (lpCommConfig->dwSize < sizeof(COMMCONFIG))
+		return ERROR_INSUFFICIENT_BUFFER;
+
+	if (!SerialPortExists(lpszDevice, NULL, 0))
+		return ERROR_BADKEY;
+
 	DialogInfo.lpszDevice = lpszDevice;
 	DialogInfo.lpCC = lpCommConfig;
 
@@ -139,44 +149,135 @@ DWORD WINAPI drvCommConfigDialogA(LPCSTR lpszDevice,
 		return ERROR_NOT_ENOUGH_MEMORY;
 }
 
-/*
- * @unimplemented
- */
+static BOOL
+SerialPortExists(LPCWSTR lpszDevice, LPWSTR Key, SIZE_T Count)
+{
+	WCHAR Name[256], Data[64];
+	DWORD Index, NameLength, DataSize, Type;
+	BOOL Found = FALSE;
+	HKEY hKey;
+
+	if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"HARDWARE\\DEVICEMAP\\SERIALCOMM", 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS)
+		return FALSE;
+
+	for (Index = 0; !Found; Index++)
+	{
+		NameLength = ARRAYSIZE(Name);
+		DataSize = sizeof(Data) - sizeof(WCHAR);
+		if (RegEnumValueW(hKey, Index, Name, &NameLength, NULL, &Type, (LPBYTE)Data, &DataSize) == ERROR_NO_MORE_ITEMS)
+			break;
+		if (Type != REG_SZ)
+			continue;
+		Data[DataSize / sizeof(WCHAR)] = UNICODE_NULL;
+		Found = !lstrcmpiW(Data, lpszDevice);
+	}
+
+	RegCloseKey(hKey);
+	return Found && (!Key || SUCCEEDED(StringCchPrintfW(Key, Count, L"%s:", Data)));
+}
+
 DWORD WINAPI drvSetDefaultCommConfigW(LPCWSTR lpszDevice,
 	LPCOMMCONFIG lpCommConfig,
 	DWORD dwSize)
 {
-	UNIMPLEMENTED
+	WCHAR Key[64], Value[64];
+	LPCWSTR StopBits;
+	LPCWSTR Flow;
+	WCHAR Parity;
+	const DCB *Dcb;
+
+	if (!lpszDevice || !lpCommConfig)
+		return ERROR_INVALID_PARAMETER;
+
+	if (dwSize < sizeof(COMMCONFIG) ||
+	    lpCommConfig->dwSize < sizeof(COMMCONFIG) ||
+	    lpCommConfig->dwSize > dwSize)
+	{
+		return ERROR_INSUFFICIENT_BUFFER;
+	}
+
+	if (!SerialPortExists(lpszDevice, Key, ARRAYSIZE(Key)))
+		return ERROR_BADKEY;
+
+	Dcb = &lpCommConfig->dcb;
+	switch (Dcb->Parity)
+	{
+		case ODDPARITY: Parity = L'o'; break;
+		case EVENPARITY: Parity = L'e'; break;
+		case MARKPARITY: Parity = L'm'; break;
+		case SPACEPARITY: Parity = L's'; break;
+		default: Parity = L'n'; break;
+	}
+	switch (Dcb->StopBits)
+	{
+		case ONE5STOPBITS: StopBits = L"1.5"; break;
+		case TWOSTOPBITS: StopBits = L"2"; break;
+		default: StopBits = L"1"; break;
+	}
+	/* TODO: the letter for a partial XON/XOFF or RTS/CTS setting is unmeasured */
+	if (Dcb->fOutX && Dcb->fInX)
+		Flow = L"x";
+	else if (Dcb->fOutxCtsFlow && Dcb->fRtsControl == RTS_CONTROL_HANDSHAKE)
+		Flow = L"p";
+	else
+		Flow = L"";
+
+	if (FAILED(StringCchPrintfW(Value, ARRAYSIZE(Value), L"%ld,%c,%d,%s,%s",
+	                            (LONG)Dcb->BaudRate, Parity, Dcb->ByteSize, StopBits, Flow)))
+	{
+		return ERROR_INVALID_PARAMETER;
+	}
+
+	if (!WriteProfileStringW(L"ports", Key, Value))
+		return GetLastError();
+
+	return ERROR_SUCCESS;
 }
 
-/*
- * @unimplemented
- */
 DWORD WINAPI drvSetDefaultCommConfigA(LPCSTR lpszDevice,
 	LPCOMMCONFIG lpCommConfig,
 	DWORD dwSize)
 {
-	UNIMPLEMENTED
+	return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
-/*
- * @unimplemented
- */
 DWORD WINAPI drvGetDefaultCommConfigW(LPCWSTR lpszDevice,
 	LPCOMMCONFIG lpCommConfig,
 	LPDWORD lpdwSize)
 {
-	UNIMPLEMENTED
+	WCHAR Key[64], Value[64];
+
+	if (!lpszDevice || !lpCommConfig || !lpdwSize)
+		return ERROR_INVALID_PARAMETER;
+
+	if (*lpdwSize < sizeof(COMMCONFIG))
+	{
+		*lpdwSize = sizeof(COMMCONFIG);
+		return ERROR_INSUFFICIENT_BUFFER;
+	}
+
+	if (!SerialPortExists(lpszDevice, Key, ARRAYSIZE(Key)))
+		return ERROR_BADKEY;
+
+	*lpdwSize = sizeof(COMMCONFIG);
+	lpCommConfig->dwSize = sizeof(COMMCONFIG);
+	lpCommConfig->wVersion = 1;
+	lpCommConfig->dwProviderSubType = PST_RS232;
+	lpCommConfig->dwProviderOffset = 0;
+	lpCommConfig->dwProviderSize = 0;
+
+	GetProfileStringW(L"ports", Key, L"9600,n,8,1", Value, ARRAYSIZE(Value));
+	if (!BuildCommDCBW(Value, &lpCommConfig->dcb))
+		return GetLastError();
+
+	return ERROR_SUCCESS;
 }
 
-/*
- * @unimplemented
- */
 DWORD WINAPI drvGetDefaultCommConfigA(LPCSTR lpszDevice,
 	LPCOMMCONFIG lpCommConfig,
 	LPDWORD lpdwSize)
 {
-	UNIMPLEMENTED
+	return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
 

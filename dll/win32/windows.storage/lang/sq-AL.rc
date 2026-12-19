@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Unable to disconnect (Error Code: %lu)."
     IDS_SHV_COLUMN_NAME "Emri"
     IDS_SHV_COLUMN_TYPE "Tipi"
+    IDS_SHV_COLUMN_ITEMTYPE "Tipi"
     IDS_SHV_COLUMN_DISK_CAPACITY "Masë"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Masa në dispozicion"
     IDS_SHV_COLUMN_COMMENTS "Komente"
