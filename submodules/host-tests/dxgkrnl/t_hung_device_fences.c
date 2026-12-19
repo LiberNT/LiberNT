@@ -21,6 +21,9 @@ static DXGKRNL_DEVICE TimedOut;
 static DXGKRNL_SYNC_OBJECT TimedOutFence;
 static UINT64 TimedOutWord;
 static ULONG CancelledDevicePackets;
+static DXGKRNL_DEVICE Closed;
+static DXGKRNL_SYNC_OBJECT ClosedFence;
+static UINT64 ClosedWord;
 
 VOID
 VidSchCancelDevicePackets(
@@ -28,7 +31,7 @@ VidSchCancelDevicePackets(
     _In_ PDXGKRNL_DEVICE CancelDevice,
     _In_ NTSTATUS CompletionStatus)
 {
-    HOST_CHECK_MSG(CancelAdapter == &Adapter && CancelDevice == &TimedOut && CompletionStatus == STATUS_DEVICE_REMOVED,
+    HOST_CHECK_MSG(CancelAdapter == &Adapter && (CancelDevice == &TimedOut || CancelDevice == &Closed) && CompletionStatus == STATUS_DEVICE_REMOVED,
                    "the timed-out device's packets are cancelled as removed");
     CancelledDevicePackets++;
 }
@@ -37,7 +40,7 @@ VOID
 DxgkContextOrderWakeDevice(
     _In_ PDXGKRNL_DEVICE WokenDevice)
 {
-    HOST_CHECK_MSG(WokenDevice == &Device || WokenDevice == &TimedOut, "the hung device is woken");
+    HOST_CHECK_MSG(WokenDevice == &Device || WokenDevice == &TimedOut || WokenDevice == &Closed, "the hung device is woken");
     Wakes++;
 }
 
@@ -45,7 +48,7 @@ VOID
 DxgkContextOrderQueueDeviceWake(
     _In_ PDXGKRNL_DEVICE WokenDevice)
 {
-    HOST_CHECK_MSG(WokenDevice == &Device || WokenDevice == &TimedOut, "a fence of the hung device queues its device's wake");
+    HOST_CHECK_MSG(WokenDevice == &Device || WokenDevice == &TimedOut || WokenDevice == &Closed, "a fence of the hung device queues its device's wake");
 }
 
 static VOID
@@ -115,5 +118,21 @@ int main(void)
     HOST_CHECK_MSG(TimedOutFence.FenceValue == ~(UINT64)0, "the timed-out device's fence reaches the maximum value");
     HOST_CHECK_MSG(TimedOutFence.TdrAffected == 1, "the timed-out device's fence is marked as affected by the reset");
     HOST_CHECK_MSG(Wakes == 2, "the timed-out device is woken");
+
+    Closed.Adapter = &Adapter;
+    Closed.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    ExInitializeFastMutex(&Closed.DeviceMutex);
+    InitializeListHead(&Closed.SyncObjListHead);
+    DxgkDeviceWorkCoreInitializeLedger(&Closed.WorkLedger, NULL);
+    DxgkSyncWaitCoreInitializeRegistry(&Closed.SyncWaitRegistry);
+    AddDeviceFence(&Closed, &ClosedFence, &ClosedWord, FALSE);
+    HOST_CHECK_MSG(DxgkDeviceWorkCoreTryTransitionTerminal(&Closed.WorkLedger, &Closed.ExecutionState,
+                                                          D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_HUNG),
+                   "the GPU timeout marks the second device hung");
+    DxgkDeviceSetExecutionState(&Closed, D3DKMT_DEVICEEXECUTION_STOPPED);
+    HOST_CHECK_MSG(Closed.ExecutionState == D3DKMT_DEVICEEXECUTION_STOPPED, "the device closed during its engine reset is stopped");
+    DxgkDeviceCompleteHungRecovery(&Adapter, &Closed);
+    HOST_CHECK_MSG(CancelledDevicePackets == 2, "the packets of a device closed during its engine reset are cancelled");
+    HOST_CHECK_MSG(ClosedFence.TdrAffected == 1, "the fence of a device closed during its engine reset is marked as affected by the reset");
     return HOST_CHECK_DONE();
 }
