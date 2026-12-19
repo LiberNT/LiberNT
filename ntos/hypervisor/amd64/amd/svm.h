@@ -65,7 +65,7 @@ struct svm_regctx {
 	uint64_t	host_debugctl;
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 __attribute__((sysv_abi)) void svm_launch(uint64_t pa, struct svm_regctx *gctx, uint64_t host_pa);
 #else
 void svm_launch(uint64_t pa, struct svm_regctx *gctx, struct pcpu *pcpu);

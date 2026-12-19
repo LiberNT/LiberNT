@@ -26,7 +26,7 @@
  * SUCH DAMAGE.
  */
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <x86/bhyve.h>
 #endif
 

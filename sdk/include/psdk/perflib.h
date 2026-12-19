@@ -213,11 +213,11 @@ typedef struct _PERF_COUNTER_DATA {
     ULONG dwSize;
 } PERF_COUNTER_DATA, *PPERF_COUNTER_DATA;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 PERF_COUNTERSET_INSTANCE * WINAPI PerfCreateInstance(HANDLE, const GUID *, const WCHAR *, ULONG);
 #else
 PERF_COUNTERSET_INSTANCE WINAPI *PerfCreateInstance(HANDLE, const GUID *, const WCHAR *, ULONG);
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 ULONG WINAPI PerfDeleteInstance(HANDLE, PERF_COUNTERSET_INSTANCE *);
 PERF_COUNTERSET_INSTANCE * WINAPI PerfQueryInstance(HANDLE, const GUID *, const WCHAR *, ULONG);
 ULONG WINAPI PerfIncrementULongCounterValue(HANDLE, PERF_COUNTERSET_INSTANCE *, ULONG, ULONG);

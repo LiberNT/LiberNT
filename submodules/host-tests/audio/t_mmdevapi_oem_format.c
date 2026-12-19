@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "dll/win32/mmdevapi/ksbackend.c"
+#include "dll/win32/audioses/ksbackend.c"
 #include <hostcheck.h>
 
 static void check(const char *name, DWORD type, DWORD stated, WORD tag, WORD extra, DWORD size, BOOL expected)

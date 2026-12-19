@@ -21,7 +21,7 @@
 #include "private.h"
 
 #include "wine/debug.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winuser.h"
 #include "wine/list.h"
 
@@ -30,7 +30,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(mediacontrol);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static EventRegistrationToken dummy_token = {.value = 0xdeadbeef};
 #endif
 
@@ -332,7 +332,7 @@ struct display_updater
     LONG ref;
 
     MediaPlaybackType playback_type;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HWND session;
     struct music_properties *music;
 #endif
@@ -379,7 +379,7 @@ static ULONG WINAPI display_updater_Release( ISystemMediaTransportControlsDispla
 
     TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ref)
     {
         if (impl->music) IMusicDisplayProperties_Release( &impl->music->IMusicDisplayProperties_iface );
@@ -391,7 +391,7 @@ static ULONG WINAPI display_updater_Release( ISystemMediaTransportControlsDispla
     return ref;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void display_updater_publish( struct display_updater *impl )
 {
     const WCHAR *title = L"", *artist = L"";
@@ -477,13 +477,13 @@ static HRESULT WINAPI display_updater_put_Thumbnail( ISystemMediaTransportContro
 static HRESULT WINAPI display_updater_get_MusicProperties( ISystemMediaTransportControlsDisplayUpdater *iface, IMusicDisplayProperties **value )
 {
     struct music_properties *impl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct display_updater *updater = impl_from_ISystemMediaTransportControlsDisplayUpdater( iface );
 #endif
 
     TRACE( "iface %p, value %p\n", iface, value );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (updater->music)
     {
         *value = &updater->music->IMusicDisplayProperties_iface;
@@ -497,7 +497,7 @@ static HRESULT WINAPI display_updater_get_MusicProperties( ISystemMediaTransport
     impl->IMusicDisplayProperties2_iface.lpVtbl = &music_properties2_vtbl;
     impl->ref = 1;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     updater->music = impl;
     IMusicDisplayProperties_AddRef( &impl->IMusicDisplayProperties_iface );
 #endif
@@ -527,7 +527,7 @@ static HRESULT WINAPI display_updater_CopyFromFileAsync( ISystemMediaTransportCo
 
 static HRESULT WINAPI display_updater_ClearAll( ISystemMediaTransportControlsDisplayUpdater *iface )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct display_updater *impl = impl_from_ISystemMediaTransportControlsDisplayUpdater( iface );
 
     TRACE( "iface %p\n", iface );
@@ -548,7 +548,7 @@ static HRESULT WINAPI display_updater_ClearAll( ISystemMediaTransportControlsDis
 
 static HRESULT WINAPI display_updater_Update( ISystemMediaTransportControlsDisplayUpdater *iface )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "iface %p\n", iface );
     display_updater_publish( impl_from_ISystemMediaTransportControlsDisplayUpdater( iface ) );
 #else
@@ -594,7 +594,7 @@ struct media_control
     boolean is_previous_enabled;
     boolean is_next_enabled;
     boolean is_enabled;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HWND session;
     struct list button_handlers;
     struct display_updater *updater;
@@ -618,7 +618,7 @@ static inline struct media_control *impl_from_ISystemMediaTransportControls( ISy
     return CONTAINING_RECORD( iface, struct media_control, ISystemMediaTransportControls_iface );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static CRITICAL_SECTION session_cs;
 static CRITICAL_SECTION_DEBUG session_cs_debug =
 {
@@ -965,7 +965,7 @@ static HRESULT WINAPI media_control_QueryInterface( ISystemMediaTransportControl
         IInspectable_AddRef( *out );
         return S_OK;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID( iid, &IID_ISystemMediaTransportControls2 ))
     {
         *out = &impl->ISystemMediaTransportControls2_iface;
@@ -994,7 +994,7 @@ static ULONG WINAPI media_control_Release( ISystemMediaTransportControls *iface 
 
     TRACE( "iface %p decreasing refcount to %lu.\n", iface, ref );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ref)
     {
         session_destroy( impl );
@@ -1041,7 +1041,7 @@ static HRESULT WINAPI media_control_put_PlaybackStatus( ISystemMediaTransportCon
     TRACE( "iface %p, value %d\n", iface, value );
 
     if (value < MediaPlaybackStatus_Closed || value > MediaPlaybackStatus_Paused) return E_INVALIDARG;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (impl->media_playback_status != value)
     {
         impl->media_playback_status = value;
@@ -1056,7 +1056,7 @@ static HRESULT WINAPI media_control_put_PlaybackStatus( ISystemMediaTransportCon
 static HRESULT WINAPI media_control_get_DisplayUpdater( ISystemMediaTransportControls *iface, ISystemMediaTransportControlsDisplayUpdater **value )
 {
     struct display_updater *impl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct media_control *control = impl_from_ISystemMediaTransportControls( iface );
 
     TRACE( "iface %p, value %p\n", iface, value );
@@ -1075,7 +1075,7 @@ static HRESULT WINAPI media_control_get_DisplayUpdater( ISystemMediaTransportCon
 
     impl->ISystemMediaTransportControlsDisplayUpdater_iface.lpVtbl = &display_updater_vtbl;
     impl->ref = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     impl->session = control->session;
     control->updater = impl;
     ISystemMediaTransportControlsDisplayUpdater_AddRef( &impl->ISystemMediaTransportControlsDisplayUpdater_iface );
@@ -1109,7 +1109,7 @@ static HRESULT WINAPI media_control_put_IsEnabled( ISystemMediaTransportControls
     TRACE( "iface %p, value %d\n", iface, value );
 
     impl->is_enabled = value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     session_update( impl, value );
 #endif
     return S_OK;
@@ -1132,7 +1132,7 @@ static HRESULT WINAPI media_control_put_IsPlayEnabled( ISystemMediaTransportCont
     TRACE( "iface %p, value %d\n", iface, value );
 
     impl->is_play_enabled = value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     session_update( impl, FALSE );
 #endif
     return S_OK;
@@ -1155,7 +1155,7 @@ static HRESULT WINAPI media_control_put_IsStopEnabled( ISystemMediaTransportCont
     TRACE( "iface %p, value %d\n", iface, value );
 
     impl->is_stop_enabled = value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     session_update( impl, FALSE );
 #endif
     return S_OK;
@@ -1178,7 +1178,7 @@ static HRESULT WINAPI media_control_put_IsPauseEnabled( ISystemMediaTransportCon
     TRACE( "iface %p, value %d\n", iface, value );
 
     impl->is_pause_enabled = value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     session_update( impl, FALSE );
 #endif
     return S_OK;
@@ -1237,7 +1237,7 @@ static HRESULT WINAPI media_control_put_IsPreviousEnabled( ISystemMediaTransport
     TRACE( "iface %p, value %d\n", iface, value );
 
     impl->is_previous_enabled = value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     session_update( impl, FALSE );
 #endif
     return S_OK;
@@ -1260,7 +1260,7 @@ static HRESULT WINAPI media_control_put_IsNextEnabled( ISystemMediaTransportCont
     TRACE( "iface %p, value %d\n", iface, value );
 
     impl->is_next_enabled = value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     session_update( impl, FALSE );
 #endif
     return S_OK;
@@ -1293,7 +1293,7 @@ static HRESULT WINAPI media_control_put_IsChannelDownEnabled( ISystemMediaTransp
 static HRESULT WINAPI media_control_add_ButtonPressed( ISystemMediaTransportControls *iface,
     ITypedEventHandler_SystemMediaTransportControls_SystemMediaTransportControlsButtonPressedEventArgs *handler, EventRegistrationToken *token )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
     struct button_handler *entry;
 
@@ -1319,7 +1319,7 @@ static HRESULT WINAPI media_control_add_ButtonPressed( ISystemMediaTransportCont
 
 static HRESULT WINAPI media_control_remove_ButtonPressed( ISystemMediaTransportControls *iface, EventRegistrationToken token )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct media_control *impl = impl_from_ISystemMediaTransportControls( iface );
     struct button_handler *entry;
     BOOL found = FALSE;
@@ -1401,7 +1401,7 @@ static const struct ISystemMediaTransportControlsVtbl media_control_vtbl =
 
 DEFINE_IINSPECTABLE( media_control_statics, ISystemMediaTransportControlsInterop, struct media_control_statics, IActivationFactory_iface )
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static EventRegistrationToken next_request_token = {.value = 1};
 
 static inline struct media_control *impl_from_ISystemMediaTransportControls2( ISystemMediaTransportControls2 *iface )
@@ -2246,7 +2246,7 @@ static HRESULT WINAPI media_control_statics_GetForWindow( ISystemMediaTransportC
     impl->ISystemMediaTransportControls_iface.lpVtbl = &media_control_vtbl;
     impl->ref = 2;
     impl->window = window;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     impl->ISystemMediaTransportControls2_iface.lpVtbl = &media_control2_vtbl;
     impl->playback_rate = 1.0;
     list_init( &impl->request_handlers );
@@ -2298,7 +2298,7 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
 
     if (!wcscmp( buffer, RuntimeClass_Windows_Media_SystemMediaTransportControls ))
         IActivationFactory_QueryInterface( media_control_factory, &IID_IActivationFactory, (void **)factory );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!wcscmp( buffer, RuntimeClass_Windows_Media_SystemMediaTransportControlsTimelineProperties ))
         IActivationFactory_QueryInterface( &timeline_factory, &IID_IActivationFactory, (void **)factory );
     if (!wcscmp( buffer, L"Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager" ))

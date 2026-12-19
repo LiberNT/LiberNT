@@ -40,6 +40,7 @@ static DWORD IcdLoadingThreadId;
 static const WCHAR OpenGLDrivers_Key[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\OpenGLDrivers";
 static const WCHAR CustomDrivers_Key[] = L"SOFTWARE\\ReactOS\\OpenGL";
 static Drv_Opengl_Info CustomDrvInfo;
+static const Drv_Opengl_Info SoftwareDrvInfo = {2, 1, L"MSOGL"};
 static CUSTOM_DRIVER_STATE CustomDriverState = OGL_CD_NOT_QUERIED;
 
 /* DXGI adapter enumeration can be called by an ICD from DrvValidateVersion.
@@ -1127,6 +1128,64 @@ wglSubmitPresentToRedirectionSurface(HDC hdc, PWGL_SUBMITPRESENTTOREDIRECTIONSUR
     return FALSE;
 }
 
+static BOOL
+IntFindSoftwareIcd(
+    D3DKMT_OPENGLINFO *OpenGlInfo,
+    LUID *AdapterLuid)
+{
+    D3DKMT_ENUMADAPTERS2 EnumAdapters;
+    D3DKMT_ADAPTERINFO Infos[16];
+    BOOL Found = FALSE;
+    ULONG Index;
+
+    memset(&EnumAdapters, 0, sizeof(EnumAdapters));
+    memset(Infos, 0, sizeof(Infos));
+    EnumAdapters.NumAdapters = ARRAYSIZE(Infos);
+    EnumAdapters.pAdapters = Infos;
+    if (!NT_SUCCESS(D3DKMTEnumAdapters2(&EnumAdapters)))
+        return FALSE;
+
+    for (Index = 0; Index < EnumAdapters.NumAdapters && Index < ARRAYSIZE(Infos); ++Index)
+    {
+        if (!Found)
+        {
+            D3DKMT_ADAPTERTYPE AdapterType;
+            D3DKMT_QUERYADAPTERINFO QueryInfo;
+
+            memset(&AdapterType, 0, sizeof(AdapterType));
+            memset(&QueryInfo, 0, sizeof(QueryInfo));
+            QueryInfo.hAdapter = Infos[Index].hAdapter;
+            QueryInfo.Type = KMTQAITYPE_ADAPTERTYPE;
+            QueryInfo.pPrivateDriverData = &AdapterType;
+            QueryInfo.PrivateDriverDataSize = sizeof(AdapterType);
+            if (NT_SUCCESS(D3DKMTQueryAdapterInfo(&QueryInfo)) &&
+                AdapterType.SoftwareDevice &&
+                AdapterType.RenderSupported &&
+                IntQueryWddmOpenGlInfo(Infos[Index].hAdapter, OpenGlInfo))
+            {
+                if (AdapterLuid)
+                    *AdapterLuid = Infos[Index].AdapterLuid;
+                Found = TRUE;
+            }
+        }
+        IntCloseAdapter(Infos[Index].hAdapter);
+    }
+
+    return Found;
+}
+
+/* The software adapter names its ICD whether or not the image has it, and display-only adapters repeat the name. */
+static BOOL
+IntIsMissingSoftwareIcd(
+    const WCHAR *DllName)
+{
+    D3DKMT_OPENGLINFO OpenGlInfo;
+
+    return !SearchPathW(NULL, DllName, NULL, 0, NULL, NULL) &&
+           IntFindSoftwareIcd(&OpenGlInfo, NULL) &&
+           !_wcsicmp(OpenGlInfo.UmdOpenGlIcdFileName, DllName);
+}
+
 /*
  * WDDM display miniports publish their OpenGL ICD through the adapter's
  * software key.  Querying it through D3DKMT keeps the choice tied to the HDC
@@ -1145,7 +1204,7 @@ IntGetWddmIcdInfo(
     D3DKMT_OPENADAPTERFROMHDC OpenAdapter;
     D3DKMT_OPENGLINFO OpenGlInfo;
     D3DKMT_HANDLE Adapter = 0;
-    LUID SelectedLuid;
+    LUID SelectedLuid, SoftwareLuid;
     BOOL Found = FALSE;
     NTSTATUS Status = STATUS_NOT_FOUND;
 
@@ -1184,42 +1243,9 @@ IntGetWddmIcdInfo(
 
     if (!Found)
     {
-        D3DKMT_ENUMADAPTERS2 EnumAdapters;
-        D3DKMT_ADAPTERINFO Infos[16];
-        ULONG Index;
-
-        memset(&EnumAdapters, 0, sizeof(EnumAdapters));
-        memset(Infos, 0, sizeof(Infos));
-        EnumAdapters.NumAdapters = ARRAYSIZE(Infos);
-        EnumAdapters.pAdapters = Infos;
-        if (NT_SUCCESS(D3DKMTEnumAdapters2(&EnumAdapters)))
-        {
-            for (Index = 0; Index < EnumAdapters.NumAdapters && Index < ARRAYSIZE(Infos); ++Index)
-            {
-                if (!Found)
-                {
-                    D3DKMT_ADAPTERTYPE AdapterType;
-                    D3DKMT_QUERYADAPTERINFO QueryInfo;
-
-                    memset(&AdapterType, 0, sizeof(AdapterType));
-                    memset(&QueryInfo, 0, sizeof(QueryInfo));
-                    QueryInfo.hAdapter = Infos[Index].hAdapter;
-                    QueryInfo.Type = KMTQAITYPE_ADAPTERTYPE;
-                    QueryInfo.pPrivateDriverData = &AdapterType;
-                    QueryInfo.PrivateDriverDataSize = sizeof(AdapterType);
-                    if (NT_SUCCESS(D3DKMTQueryAdapterInfo(&QueryInfo)) &&
-                        AdapterType.SoftwareDevice &&
-                        AdapterType.RenderSupported &&
-                        IntQueryWddmOpenGlInfo(Infos[Index].hAdapter, &OpenGlInfo))
-                    {
-                        if (SelectedLuid.LowPart == 0 && SelectedLuid.HighPart == 0)
-                            SelectedLuid = Infos[Index].AdapterLuid;
-                        Found = TRUE;
-                    }
-                }
-                IntCloseAdapter(Infos[Index].hAdapter);
-            }
-        }
+        Found = IntFindSoftwareIcd(&OpenGlInfo, &SoftwareLuid);
+        if (Found && SelectedLuid.LowPart == 0 && SelectedLuid.HighPart == 0)
+            SelectedLuid = SoftwareLuid;
     }
 
     if (!Found)
@@ -1374,15 +1400,14 @@ custom_end:
                  * display provides none. Use the normal registry validation
                  * and loading path; an absent or unusable MSOGL registration
                  * still falls back to the built-in software implementation. */
-                DrvInfo.Version = 2;
-                DrvInfo.DriverVersion = 1;
-                wcscpy(DrvInfo.DriverName, L"MSOGL");
+                DrvInfo = SoftwareDrvInfo;
             }
         }
 
         pDrvInfo = &DrvInfo;
     }
 
+retry_driver:
     /* Protect the list while we are loading*/
     EnterCriticalSection(&icdload_cs);
 
@@ -1519,10 +1544,20 @@ custom_end:
     data->hModule = LoadLibraryW(DllName);
     if(!data->hModule)
     {
-        ERR("Could not load the ICD DLL: %S.\n", DllName);
+        DWORD Error = GetLastError();
+
         HeapFree(GetProcessHeap(), 0, data);
-        data = NULL;
-        goto end;
+        IcdLoadingThreadId = 0;
+        LeaveCriticalSection(&icdload_cs);
+
+        if (WddmIcd && Error == ERROR_MOD_NOT_FOUND && IntIsMissingSoftwareIcd(WddmDllName))
+        {
+            WddmIcd = FALSE;
+            DrvInfo = SoftwareDrvInfo;
+            goto retry_driver;
+        }
+        ERR("Could not load the ICD DLL: %S.\n", DllName);
+        return NULL;
     }
 
     /*

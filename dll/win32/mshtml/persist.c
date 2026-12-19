@@ -191,7 +191,7 @@ void set_download_state(HTMLDocumentObj *doc, int state)
     doc->download_state = state;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct {
     task_t header;
     HTMLDocumentObj *doc;
@@ -201,7 +201,7 @@ typedef struct {
 
 static void set_progress_proc(task_t *_task)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     progress_task_t *task = (progress_task_t*)_task;
 #else
     docobj_task_t *task = (docobj_task_t*)_task;
@@ -232,7 +232,7 @@ static void set_progress_proc(task_t *_task)
         IOleCommandTarget_Release(olecmd);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if((doc->nscontainer->usermode == EDITMODE || task->navigation) && doc->hostui) {
 #else
     if(doc->nscontainer->usermode == EDITMODE && doc->hostui) {
@@ -420,7 +420,7 @@ HRESULT set_moniker(HTMLOuterWindow *window, IMoniker *mon, IUri *nav_uri, IBind
         HTMLDocument_LockContainer(doc_obj, TRUE);
 
         if(doc_obj->frame) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             progress_task_t *task;
 
             task = malloc(sizeof(progress_task_t));
@@ -444,7 +444,7 @@ HRESULT set_moniker(HTMLOuterWindow *window, IMoniker *mon, IUri *nav_uri, IBind
             window->load_flags = BINDING_REFRESH;
 
         download_task = malloc(sizeof(download_proc_task_t));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!download_task)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -457,7 +457,7 @@ HRESULT set_moniker(HTMLOuterWindow *window, IMoniker *mon, IUri *nav_uri, IBind
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void query_pending_url(HTMLDocumentObj *This)
 {
     BSTR url = NULL;
@@ -753,7 +753,7 @@ static HRESULT WINAPI DocObjPersistMoniker_Load(IPersistMoniker *iface, BOOL fFu
 
     prepare_for_binding(This, mon, FALSE);
     call_docview_84(This);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     query_pending_url(This);
 #endif
     hres = set_moniker(This->window, mon, NULL, pibc, NULL, TRUE);
@@ -1231,7 +1231,7 @@ static HRESULT WINAPI DocObjPersistStreamInit_Load(IPersistStreamInit *iface, IS
     }
 
     prepare_for_binding(This, mon, FALSE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     query_pending_url(This);
 #endif
     hres = set_moniker(This->window, mon, NULL, NULL, NULL, TRUE);
@@ -1273,7 +1273,7 @@ static HRESULT WINAPI DocObjPersistStreamInit_InitNew(IPersistStreamInit *iface)
     }
 
     prepare_for_binding(This, mon, FALSE);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     query_pending_url(This);
 #endif
     hres = set_moniker(This->window, mon, NULL, NULL, NULL, FALSE);

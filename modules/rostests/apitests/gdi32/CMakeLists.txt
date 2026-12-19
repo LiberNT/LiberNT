@@ -99,6 +99,7 @@ list(APPEND SOURCE
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
     TextOutRows.c
+    SymbolFont.c
     TextTransform.c
     TypoMetrics.c)
 

@@ -214,6 +214,7 @@ NtfsGrowForCachedWrite(_In_ PVolumeContextBlock VolCB,
             Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType,
                                                    FileCB->RequestedStream, EndOffset);
             SizePersisted = NT_SUCCESS(Status);
+            FileCB->StampedBasicChanges = FileCB->StreamCB->BasicChanges;
             Growth->ResidentSizeSet = SizePersisted;
         }
         else
@@ -318,6 +319,9 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
         ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
         return Status;
     }
+    /* The write that grew the file marked it; an attribute cleared since then stays cleared */
+    (void)NtfsFileRecordSetAutomaticTimestampMask(FileCB->FileRec,
+                                                  FileCB->AutomaticTimestampMask & ~NTFS_BASIC_INFO_FILE_ATTRIBUTES);
     Trim = LastHandle && !ReadAcquire(&FileCB->StreamCB->UncleanCount) && ReadAcquire(&FileCB->StreamCB->TrimOnClose);
     DataAttribute = NtfsFileRecordGetAttribute(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream);
     if (DataAttribute && DataAttribute->IsNonResident)
@@ -347,6 +351,7 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
     }
     if (NT_SUCCESS(Status) && Trim)
         InterlockedExchange(&FileCB->StreamCB->TrimOnClose, FALSE);
+    (void)NtfsFileRecordSetAutomaticTimestampMask(FileCB->FileRec, FileCB->AutomaticTimestampMask);
     NtfsReleaseMetadata(VolCB);
 
     if (NT_SUCCESS(Status))
@@ -356,6 +361,34 @@ NtfsPersistPendingSize(_In_ PVolumeContextBlock VolCB,
         FileCB->StreamCB->SizePending = FALSE;
     }
     ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
+    return Status;
+}
+
+NTSTATUS
+NtfsApplyPendingArchive(_In_ PVolumeContextBlock VolCB,
+                        _Inout_ PFileContextBlock FileCB)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    ASSERT(FileCB->StreamCB != NULL);
+    ASSERT(FileCB->FileRec != NULL);
+    ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
+    if (!InterlockedExchange(&FileCB->ArchivePending, FALSE))
+        return STATUS_SUCCESS;
+
+    NtfsAcquireMetadata(VolCB);
+    if (!VolCB->Dismounted && !FileCB->StreamCB->Deleted)
+    {
+        Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+        if (NT_SUCCESS(Status))
+            Status = NtfsFileRecordUpdateAutomaticTimestamps(FileCB->FileRec, NTFS_BASIC_INFO_FILE_ATTRIBUTES);
+        if (NT_SUCCESS(Status))
+            InterlockedIncrement(&VolCB->DirGeneration);
+    }
+    NtfsReleaseMetadata(VolCB);
+    if (!NT_SUCCESS(Status))
+        InterlockedExchange(&FileCB->ArchivePending, TRUE);
     return Status;
 }
 
@@ -377,6 +410,8 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
     NTFS_CACHED_GROWTH Growth;
     BOOLEAN Handled = FALSE;
     BOOLEAN Extending;
+    BOOLEAN Stamp;
+    LONG BasicChanges;
     NTSTATUS TimestampStatus;
 
     if ((!WriteToEof && ByteOffset->QuadPart < 0) || !CcCanIWrite(FileObj, Length, TRUE, FALSE))
@@ -438,26 +473,36 @@ NtfsCachedWrite(_In_ PVolumeContextBlock VolCB,
                 Header->ValidDataLength.QuadPart = EndOffset;
             InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED);
             FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_LAST_WRITE;
+            InterlockedExchange(&FileCB->ArchivePending, TRUE);
             if (FileObj->Flags & FO_SYNCHRONOUS_IO)
                 FileObj->CurrentByteOffset.QuadPart = Offset.QuadPart + Length;
             Irp->IoStatus.Information = Length;
         }
     }
 
+    Stamp = Handled && NT_SUCCESS(*Status) &&
+            (!FileCB->WriteTimesStamped || FileCB->StampedBasicChanges != ReadAcquire(&FileCB->StreamCB->BasicChanges));
     ExReleaseResourceLite(NtfsGetMainResource(FileCB));
 
-    if (Handled && NT_SUCCESS(*Status) && !FileCB->WriteTimesStamped)
+    if (Stamp)
     {
-        FileCB->WriteTimesStamped = TRUE;
         ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
         NtfsAcquireMetadata(VolCB);
-        TimestampStatus = NtfsRefreshDirectoryRecord(VolCB, FileCB);
-        if (NT_SUCCESS(TimestampStatus))
-            TimestampStatus = NtfsFileRecordUpdateAutomaticTimestamps(
-                FileCB->FileRec,
-                NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME);
-        if (NT_SUCCESS(TimestampStatus))
-            InterlockedIncrement(&VolCB->DirGeneration);
+        BasicChanges = ReadAcquire(&FileCB->StreamCB->BasicChanges);
+        if (!FileCB->WriteTimesStamped || FileCB->StampedBasicChanges != BasicChanges)
+        {
+            TimestampStatus = NtfsRefreshDirectoryRecord(VolCB, FileCB);
+            if (NT_SUCCESS(TimestampStatus))
+                TimestampStatus = NtfsFileRecordUpdateAutomaticTimestamps(
+                    FileCB->FileRec,
+                    NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES);
+            if (NT_SUCCESS(TimestampStatus))
+            {
+                InterlockedIncrement(&VolCB->DirGeneration);
+                FileCB->WriteTimesStamped = TRUE;
+                FileCB->StampedBasicChanges = BasicChanges;
+            }
+        }
         NtfsReleaseMetadata(VolCB);
         ExReleaseResourceLite(NtfsGetMainResource(FileCB));
     }
@@ -544,7 +589,9 @@ NtfsWriteUnalignedThroughLocked(_In_ PVolumeContextBlock VolCB, _In_ PFileContex
     {
         *Status = NtfsRefreshDirectoryRecord(VolCB, FileCB);
         if (NT_SUCCESS(*Status))
-            *Status = NtfsFileRecordUpdateAutomaticTimestamps(FileCB->FileRec, NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME);
+            *Status = NtfsFileRecordUpdateAutomaticTimestamps(
+                FileCB->FileRec,
+                NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES);
         if (NT_SUCCESS(*Status) && !FileCB->RequestedStream)
             InterlockedIncrement(&VolCB->DirGeneration);
     }
@@ -711,7 +758,7 @@ NtfsTryDirectWrite(_In_ PVolumeContextBlock VolCB,
         {
             TimestampStatus = NtfsFileRecordUpdateAutomaticTimestamps(
                 FileCB->FileRec,
-                NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME);
+                NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_CHANGE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES);
         }
         if (NT_SUCCESS(TimestampStatus) &&
             (!FileCB->RequestedStream ||
@@ -1209,6 +1256,8 @@ WriteDone:
         InterlockedOr((volatile LONG *)&FileObj->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
         if (!PagingIo)
             FileCB->NotifyFilter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+        if (!PagingIo && Length != 0 && FileCB->StreamCB)
+            InterlockedExchange(&FileCB->ArchivePending, TRUE);
 
         /* FIXME: other uncached writes smaller than a block stay in the library block cache until a flush or its lazy writer */
         if (WriteThrough && !ThroughRuns && Length != 0)
