@@ -70,11 +70,9 @@ NTSTATUS NTAPI ZwCreateFile(PHANDLE FileHandle, ACCESS_MASK DesiredAccess, POBJE
     if (IsName(Name, SystemLog))
     {
         HOST_CHECK_MSG(!SystemReadOnly, "attempted to create the log on a read-only volume");
+        HOST_CHECK(!HardErrors);
         if (SystemReadOnly || ProtectOnCreate)
-        {
-            HOST_CHECK(!HardErrors);
             return STATUS_MEDIA_WRITE_PROTECTED;
-        }
     }
     for (Index = 0; Index < RTL_NUMBER_OF(Writable) && Writable[Index]; Index++)
     {
@@ -205,6 +203,12 @@ int main(void)
     SystemReadOnly = TRUE;
     Expect("RAM disk boot from a read-only ISO", "ramdisk(0)", "multi(0)disk(0)rdisk(1)partition(1)", NULL, RamLog);
     SystemReadOnly = FALSE;
+    QueryStatus = STATUS_NOT_SUPPORTED;
+    Expect("writable volume without attribute queries", "ramdisk(0)", "multi(0)disk(0)rdisk(1)partition(1)", SystemLog, SystemLog);
+    QueryStatus = STATUS_INVALID_INFO_CLASS;
+    Expect("unsupported volume information class", "ramdisk(0)", "multi(0)disk(0)rdisk(1)partition(1)", SystemLog, SystemLog);
+    QueryStatus = STATUS_INVALID_DEVICE_REQUEST;
+    Expect("unsupported volume request", "ramdisk(0)", "multi(0)disk(0)rdisk(1)partition(1)", SystemLog, SystemLog);
     HardErrors = FALSE;
     QueryStatus = STATUS_DEVICE_NOT_READY;
     Expect("mounted volume not ready", "ramdisk(0)", "multi(0)disk(0)rdisk(1)partition(1)", SystemLog,

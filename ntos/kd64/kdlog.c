@@ -728,6 +728,8 @@ static NTSTATUS KdpBootLogCheckVolume(_In_ UNICODE_STRING Root)
     IoStatus.Information = 0;
     Status = ZwQueryVolumeInformationFile(Handle, &IoStatus, &Info, sizeof(Info), FileFsAttributeInformation);
     ZwClose(Handle);
+    if (Status == STATUS_NOT_SUPPORTED || Status == STATUS_INVALID_INFO_CLASS || Status == STATUS_INVALID_DEVICE_REQUEST)
+        return STATUS_SUCCESS;
     if (!NT_SUCCESS(Status) && Status != STATUS_BUFFER_OVERFLOW)
         return Status;
     if (IoStatus.Information < sizeof(Info.Attributes.FileSystemAttributes))
