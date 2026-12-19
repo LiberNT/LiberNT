@@ -1,0 +1,265 @@
+/*
+ * PROJECT:     LiberNT Remote Desktop client
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English (United States) resources of the connection dialog
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+IDD_CONNECT DIALOGEX 0, 0, 252, 120
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_MINIMIZEBOX | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "&Computer:", IDC_COMPUTER_LABEL, 8, 44, 54, 8
+    COMBOBOX IDC_COMPUTER, 64, 42, 180, 120, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    LTEXT "User name:", IDC_USER_LABEL, 8, 60, 54, 8
+    LTEXT "", IDC_USER_TEXT, 64, 60, 180, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_HINT, 8, 74, 236, 18, SS_NOPREFIX
+    CONTROL "", IDC_TABS, "SysTabControl32", NOT WS_VISIBLE | WS_TABSTOP, 4, 38, 244, 256
+    PUSHBUTTON "Show &Options", IDC_OPTIONS, 8, 100, 84, 14
+    DEFPUSHBUTTON "Co&nnect", IDOK, 136, 100, 52, 14
+    PUSHBUTTON "&Help", IDC_HELPBUTTON, 192, 100, 52, 14
+END
+
+IDD_GENERAL DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Logon settings", -1, 4, 2, 228, 122
+    CONTROL "", IDI_LOGON, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "Enter the name of the remote computer.", -1, 40, 14, 186, 8
+    LTEXT "&Computer:", -1, 40, 30, 50, 8
+    COMBOBOX IDC_COMPUTER, 92, 28, 134, 120, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    LTEXT "&User name:", -1, 40, 48, 50, 8
+    EDITTEXT IDC_USER, 92, 46, 134, 12, ES_AUTOHSCROLL
+    LTEXT "", IDC_HINT, 40, 64, 186, 26, SS_NOPREFIX
+    GROUPBOX "Connection settings", -1, 4, 130, 228, 70
+    CONTROL "", IDI_CONNECTION, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 142, 20, 20
+    LTEXT "Save the current connection settings to an RDP file or open a saved connection.", -1, 40, 142, 186, 18
+    PUSHBUTTON "&Save", IDC_SAVE, 40, 172, 56, 14
+    PUSHBUTTON "Sa&ve As...", IDC_SAVEAS, 100, 172, 64, 14
+    PUSHBUTTON "Op&en...", IDC_OPEN, 168, 172, 58, 14
+END
+
+IDD_DISPLAY DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Display configuration", -1, 4, 2, 228, 104
+    CONTROL "", IDI_DISPLAY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "Choose the &size of your remote desktop. Drag the slider all the way to the right to use the full screen.", -1, 40, 12, 186, 24
+    LTEXT "Small", -1, 40, 44, 22, 8
+    CONTROL "", IDC_SCREEN, "msctls_trackbar32", TBS_AUTOTICKS | WS_TABSTOP, 62, 40, 130, 16
+    LTEXT "Large", -1, 196, 44, 30, 8
+    CTEXT "", IDC_SCREEN_TEXT, 62, 60, 130, 8, SS_NOPREFIX
+    AUTOCHECKBOX "&Use all my monitors for the remote session", IDC_MULTIMON, 40, 80, 186, 10
+    GROUPBOX "Colors", -1, 4, 112, 228, 52
+    CONTROL "", IDI_COLORS, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 124, 20, 20
+    LTEXT "Choose the c&olor depth of the remote session", -1, 40, 122, 186, 8
+    COMBOBOX IDC_COLORS, 40, 136, 120, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&Display the connection bar when I use the full screen", IDC_BAR, 8, 172, 224, 10
+END
+
+IDD_LOCAL DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Remote audio", -1, 4, 2, 228, 46
+    CONTROL "", IDI_AUDIO, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "Configure remote audio settings.", -1, 40, 14, 186, 8
+    PUSHBUTTON "&Settings...", IDC_AUDIO, 40, 28, 60, 14
+    GROUPBOX "Keyboard", -1, 4, 54, 228, 56
+    CONTROL "", IDI_KEYBOARD, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 66, 20, 20
+    LTEXT "Apply Windows &key combinations:", -1, 40, 64, 186, 8
+    COMBOBOX IDC_KEYBOARD, 40, 76, 186, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "Example: ALT+TAB", -1, 40, 94, 186, 8
+    GROUPBOX "Local devices and resources", -1, 4, 116, 228, 74
+    CONTROL "", IDI_DEVICES, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 128, 20, 20
+    LTEXT "Choose the devices and resources that you want to use in your remote session.", -1, 40, 126, 186, 18
+    AUTOCHECKBOX "&Printers", IDC_PRINTERS, 40, 150, 80, 10
+    AUTOCHECKBOX "C&lipboard", IDC_CLIPBOARD, 130, 150, 90, 10
+    PUSHBUTTON "&More...", IDC_MORE, 40, 168, 60, 14
+END
+
+IDD_EXPERIENCE DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Performance", -1, 4, 2, 228, 160
+    CONTROL "", IDI_PERFORMANCE, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "Choose your connection s&peed to optimize performance", -1, 40, 14, 186, 8
+    COMBOBOX IDC_SPEED, 40, 26, 186, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "", IDC_FEATURES, 40, 46, 186, 8, SS_NOPREFIX
+    AUTOCHECKBOX "Desktop background", IDC_WALLPAPER, 48, 60, 178, 10
+    AUTOCHECKBOX "Font smoothing", IDC_SMOOTHING, 48, 74, 178, 10
+    AUTOCHECKBOX "Desktop composition", IDC_COMPOSITION, 48, 88, 178, 10
+    AUTOCHECKBOX "Show window contents while dragging", IDC_DRAG, 48, 102, 178, 10
+    AUTOCHECKBOX "Menu and window animation", IDC_ANIMATION, 48, 116, 178, 10
+    AUTOCHECKBOX "Visual styles", IDC_THEMES, 48, 130, 178, 10
+    AUTOCHECKBOX "Persistent bitmap c&aching", IDC_BITMAPCACHE, 8, 170, 224, 10
+    AUTOCHECKBOX "R&econnect if the connection is dropped", IDC_RECONNECT, 8, 184, 224, 10
+    AUTOCHECKBOX "Use the H.264 video codec (OpenH264)", IDC_H264, 8, 198, 224, 10
+    LTEXT "OpenH264 Video Codec provided by Cisco Systems, Inc.", -1, 20, 210, 212, 8, SS_NOPREFIX
+    CONTROL "<a>OpenH264 license</a>", IDC_H264_LICENSE, "SysLink", WS_TABSTOP, 20, 220, 212, 10
+END
+
+IDD_ADVANCED DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Server authentication", -1, 4, 2, 228, 84
+    CONTROL "", IDI_SECURITY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "Server authentication verifies that you are connecting to the intended remote computer. The strength of the verification required to connect is determined by your system security policy.", -1, 40, 12, 186, 34
+    LTEXT "If server authentication f&ails:", -1, 40, 50, 186, 8
+    COMBOBOX IDC_AUTHENTICATION, 40, 62, 186, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX "Connect from anywhere", -1, 4, 92, 228, 56
+    CONTROL "", IDI_GATEWAY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 104, 20, 20
+    LTEXT "Configure settings to connect through Remote Desktop Gateway when I am working remotely.", -1, 40, 102, 186, 18
+    PUSHBUTTON "&Settings...", IDC_GATEWAY, 40, 126, 60, 14
+    GROUPBOX "User authentication", -1, 4, 154, 228, 32
+    CONTROL "", IDI_USERS, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 164, 20, 20
+    AUTOCHECKBOX "Use a &web account to sign in to the remote computer", IDC_WEBACCOUNT, 40, 166, 186, 10
+END
+
+IDD_AUDIO DIALOGEX 0, 0, 236, 172
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Remote audio playback", -1, 4, 40, 228, 58
+    CONTROL "", IDI_AUDIO, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 52, 20, 20
+    AUTORADIOBUTTON "&Play on this computer", IDC_PLAY_HERE, 40, 52, 186, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Do not play", IDC_PLAY_NONE, 40, 66, 186, 10
+    AUTORADIOBUTTON "Play on rem&ote computer", IDC_PLAY_REMOTE, 40, 80, 186, 10
+    GROUPBOX "Remote audio recording", -1, 4, 102, 228, 44
+    CONTROL "", IDI_RECORD, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 114, 20, 20
+    AUTORADIOBUTTON "&Record from this computer", IDC_RECORD_HERE, 40, 114, 186, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Do &not record", IDC_RECORD_NONE, 40, 128, 186, 10
+    DEFPUSHBUTTON "OK", IDOK, 124, 152, 52, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 180, 152, 52, 14
+END
+
+IDD_DEVICES DIALOGEX 0, 0, 236, 190
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Local devices and resources"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Local devices and resources", -1, 4, 40, 228, 124
+    LTEXT "Choose the devices and resources on this computer that you want to use in your remote session.", -1, 10, 52, 216, 18
+    CONTROL "", IDC_DEVICES, "SysTreeView32", TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_CHECKBOXES | TVS_DISABLEDRAGDROP | WS_BORDER | WS_TABSTOP, 10, 72, 216, 86
+    DEFPUSHBUTTON "OK", IDOK, 124, 170, 52, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 180, 170, 52, 14
+END
+
+IDD_GATEWAY DIALOGEX 0, 0, 236, 234
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "RD Gateway Server Settings"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "Connection settings", -1, 4, 40, 228, 110
+    AUTORADIOBUTTON "&Automatically detect RD Gateway server settings", IDC_GATEWAY_AUTO, 10, 52, 216, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "&Use these RD Gateway server settings:", IDC_GATEWAY_USE, 10, 66, 216, 10
+    LTEXT "&Server name:", -1, 22, 82, 62, 8
+    EDITTEXT IDC_GATEWAY_SERVER, 86, 80, 140, 12, ES_AUTOHSCROLL | WS_GROUP
+    LTEXT "&Logon method:", -1, 22, 98, 62, 8
+    COMBOBOX IDC_GATEWAY_METHOD, 86, 96, 140, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&Bypass RD Gateway server for local addresses", IDC_GATEWAY_BYPASS, 22, 114, 204, 10
+    AUTORADIOBUTTON "&Do not use an RD Gateway server", IDC_GATEWAY_NONE, 10, 132, 216, 10, WS_GROUP | WS_TABSTOP
+    GROUPBOX "Logon settings", -1, 4, 154, 228, 56
+    LTEXT "User name:", -1, 10, 166, 60, 8
+    LTEXT "", IDC_GATEWAY_USER, 74, 166, 152, 8, SS_NOPREFIX
+    LTEXT "", IDC_GATEWAY_STATE, 10, 178, 216, 10, SS_NOPREFIX
+    AUTOCHECKBOX "Use my RD &Gateway credentials for the remote computer", IDC_GATEWAY_SAME, 10, 194, 216, 10
+    DEFPUSHBUTTON "OK", IDOK, 124, 214, 52, 14
+    PUSHBUTTON "Cancel", IDCANCEL, 180, 214, 52, 14
+END
+
+IDD_CERTIFICATE DIALOGEX 0, 0, 300, 254
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "Remote Desktop Connection"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_CERT_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 5, 24, 24
+    LTEXT "The identity of the remote computer cannot be verified. Do you want to connect anyway?", IDC_CERT_HEADER, 38, 8, 254, 18, SS_NOPREFIX
+    LTEXT "The remote computer could not be authenticated due to problems with its security certificate. It may be unsafe to proceed.", -1, 8, 40, 284, 18, SS_NOPREFIX
+    GROUPBOX "Certificate name", IDC_CERT_GROUP, 8, 62, 284, 66
+    CONTROL "", IDC_CERT_HOST_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 74, 16, 16
+    LTEXT "Requested remote computer:", IDC_CERT_HOST_LABEL, 34, 74, 250, 8, SS_NOPREFIX
+    LTEXT "", IDC_CERT_HOST, 34, 84, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_CERT_NAME_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 98, 16, 16
+    LTEXT "Name in the certificate from the remote computer:", IDC_CERT_NAME_LABEL, 34, 98, 250, 8, SS_NOPREFIX
+    LTEXT "", IDC_CERT_NAME, 34, 108, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    GROUPBOX "Certificate errors", -1, 8, 134, 284, 58
+    LTEXT "The following errors were encountered while validating the remote computer's certificate:", -1, 16, 146, 268, 16, SS_NOPREFIX
+    CONTROL "", IDC_CERT_ERROR_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 166, 14, 14
+    LTEXT "", IDC_CERT_ERROR, 34, 168, 250, 18, SS_NOPREFIX
+    LTEXT "Do you want to connect despite these certificate errors?", IDC_CERT_QUESTION, 8, 198, 284, 8, SS_NOPREFIX
+    AUTOCHECKBOX "&Don't ask me again for connections to this computer", IDC_CERT_REMEMBER, 8, 212, 284, 10
+    PUSHBUTTON "&View certificate...", IDC_CERT_VIEW, 8, 232, 80, 14
+    PUSHBUTTON "&Yes", IDYES, 172, 232, 56, 14
+    DEFPUSHBUTTON "&No", IDNO, 236, 232, 56, 14
+    PUSHBUTTON "OK", IDOK, 236, 232, 56, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "Remote Desktop Connection"
+    IDS_BANNER_TOP "Remote Desktop"
+    IDS_BANNER_BOTTOM "Connection"
+    IDS_SHOW_OPTIONS "Show &Options"
+    IDS_HIDE_OPTIONS "Hide &Options"
+    IDS_TAB_GENERAL "General"
+    IDS_TAB_DISPLAY "Display"
+    IDS_TAB_LOCAL "Local Resources"
+    IDS_TAB_EXPERIENCE "Experience"
+    IDS_TAB_ADVANCED "Advanced"
+    IDS_NO_COMPUTER "The computer name field is blank. Enter a full remote computer name."
+    IDS_NO_USER "None specified"
+    IDS_ASKED_LATER "You will be asked for credentials when you connect."
+    IDS_EXAMPLE "Example: computer.fabrikam.com"
+    IDS_FULL_SCREEN "Full Screen"
+    IDS_PIXELS "%u by %u pixels"
+    IDS_COLORS_15 "High Color (15 bit)"
+    IDS_COLORS_16 "High Color (16 bit)"
+    IDS_COLORS_24 "True Color (24 bit)"
+    IDS_COLORS_32 "Highest Quality (32 bit)"
+    IDS_KEYS_LOCAL "On this computer"
+    IDS_KEYS_REMOTE "On the remote computer"
+    IDS_KEYS_FULL_SCREEN "Only when using the full screen"
+    IDS_SPEED_MODEM "Modem (56 Kbps)"
+    IDS_SPEED_LOW "Low-speed broadband (256 Kbps - 2 Mbps)"
+    IDS_SPEED_SATELLITE "Satellite (2 Mbps - 16 Mbps with high latency)"
+    IDS_SPEED_HIGH "High-speed broadband (2 Mbps - 10 Mbps)"
+    IDS_SPEED_WAN "WAN (10 Mbps or higher with high latency)"
+    IDS_SPEED_LAN "LAN (10 Mbps or higher)"
+    IDS_SPEED_AUTO "Detect connection quality automatically"
+    IDS_FEATURES_AUTO "Connection quality-dependent features:"
+    IDS_FEATURES_ALLOW "Allow the following:"
+    IDS_AUTH_CONNECT "Connect and don't warn me"
+    IDS_AUTH_WARN "Warn me"
+    IDS_AUTH_REFUSE "Do not connect"
+    IDS_DEVICE_SMARTCARDS "Smart cards"
+    IDS_DEVICE_PORTS "Ports"
+    IDS_DEVICE_DRIVES "Drives"
+    IDS_DEVICE_LATER "Drives that I plug in later"
+    IDS_FILTER "Remote Desktop files (*.rdp)|*.rdp|All files (*.*)|*.*|"
+    IDS_READ_FAILED "The file %ls could not be read as a Remote Desktop connection file."
+    IDS_WRITE_FAILED "The connection settings could not be saved to %ls."
+    IDS_USAGE "Usage: rdpclient [connection file] [/v:computer[:port]] [/f] [/w:width /h:height] [/admin] [/edit connection file]\n\nThe client also takes the FreeRDP command line; run rdpclient /help in a console for every option.\nrdcl and mstsc also start rdpclient."
+    IDS_GATEWAY_ASK "Ask for password (NTLM)"
+    IDS_GATEWAY_SMARTCARD "Smart card"
+    IDS_GATEWAY_LATER "Allow me to select later"
+    IDS_GATEWAY_UNUSED "The RD Gateway server is not used to connect to the remote computer."
+    IDS_GATEWAY_DETECTED "RD Gateway server settings are detected automatically."
+    IDS_GATEWAY_USED "You will be asked for credentials when you connect to the RD Gateway server."
+    IDS_H264_CONFIRM "Remote Desktop receives video and other moving content as H.264. To do that, Cisco's OpenH264 binary is downloaded from ciscobinary.openh264.org.\n\nDownload OpenH264?"
+    IDS_H264_FAILED "OpenH264 could not be changed:\n%ls"
+    IDS_H264_LICENSE "OpenH264 license"
+    IDS_CERT_REFUSED "Remote Desktop Connection failed because the remote computer could not be authenticated"
+    IDS_CERT_MISMATCH "Name mismatch"
+    IDS_CERT_UNTRUSTED "The certificate is not from a trusted certifying authority."
+    IDS_CERT_NAME_INVALID "The server name on the certificate is incorrect."
+    IDS_CERT_CANNOT_CONTINUE "You cannot continue without authentication."
+END

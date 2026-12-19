@@ -135,6 +135,82 @@ static void TestLoad(void)
     }
 }
 
+static void TestRemoveKeepsClientLibrary(void)
+{
+    WCHAR system[MAX_PATH], folder[MAX_PATH], library[MAX_PATH], saved[MAX_PATH];
+    DWORD one = 1, value = 0, size = sizeof(value), type = 0, disposition, written;
+    BOOL moved, serverValue;
+    HKEY server, client;
+    HANDLE file;
+    LONG error;
+
+    GetSystemDirectoryW(system, ARRAYSIZE(system));
+    _snwprintf(folder, ARRAYSIZE(folder), L"%ls\\rdpserver", system);
+    _snwprintf(library, ARRAYSIZE(library), L"%ls\\openh264.dll", folder);
+    _snwprintf(saved, ARRAYSIZE(saved), L"%ls.test-saved", library);
+    if (GetFileAttributesW(folder) == INVALID_FILE_ATTRIBUTES)
+    {
+        skip("%ls does not exist\n", folder);
+        return;
+    }
+    error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, OPENH264_PARAMETERS_KEY, 0, NULL, 0, KEY_QUERY_VALUE | KEY_SET_VALUE,
+                            NULL, &server, NULL);
+    if (error == ERROR_ACCESS_DENIED)
+    {
+        skip("Cannot write %ls\n", OPENH264_PARAMETERS_KEY);
+        return;
+    }
+    ok(error == ERROR_SUCCESS, "RegCreateKeyEx failed %ld\n", error);
+    if (error)
+        return;
+    serverValue = !RegQueryValueExW(server, OPENH264_VALUE, NULL, &type, (BYTE *)&value, &size) && type == REG_DWORD;
+    error = RegCreateKeyExW(HKEY_LOCAL_MACHINE, OPENH264_CLIENT_KEY, 0, NULL, REG_OPTION_VOLATILE, KEY_SET_VALUE, NULL,
+                            &client, &disposition);
+    ok(error == ERROR_SUCCESS, "RegCreateKeyEx failed %ld\n", error);
+    if (error)
+    {
+        RegCloseKey(server);
+        return;
+    }
+    if (disposition != REG_CREATED_NEW_KEY)
+    {
+        skip("%ls already exists: the client option is not changed\n", OPENH264_CLIENT_KEY);
+        RegCloseKey(client);
+        RegCloseKey(server);
+        return;
+    }
+    moved = MoveFileExW(library, saved, MOVEFILE_REPLACE_EXISTING);
+    ok(moved || GetLastError() == ERROR_FILE_NOT_FOUND, "Cannot move %ls aside: %lu\n", library, GetLastError());
+
+    file = CreateFileW(library, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    ok(file != INVALID_HANDLE_VALUE, "Cannot create %ls: %lu\n", library, GetLastError());
+    if (file != INVALID_HANDLE_VALUE)
+    {
+        ok(WriteFile(file, "x", 1, &written, NULL), "WriteFile failed %lu\n", GetLastError());
+        CloseHandle(file);
+        ok(RegSetValueExW(client, OPENH264_VALUE, 0, REG_DWORD, (const BYTE *)&one, sizeof(one)) == ERROR_SUCCESS,
+           "RegSetValueEx failed\n");
+        ok(OpenH264Remove() == ERROR_SUCCESS, "OpenH264Remove failed\n");
+        ok(GetFileAttributesW(library) != INVALID_FILE_ATTRIBUTES, "The library was removed while the client uses it\n");
+        ok(!OpenH264Enabled(), "The server still uses OpenH264\n");
+        ok(OpenH264ClientEnabled(), "The client no longer uses OpenH264\n");
+        RegDeleteValueW(client, OPENH264_VALUE);
+        ok(OpenH264Remove() == ERROR_SUCCESS, "OpenH264Remove failed\n");
+        ok(GetFileAttributesW(library) == INVALID_FILE_ATTRIBUTES, "The library was kept with no user\n");
+        DeleteFileW(library);
+    }
+
+    RegCloseKey(client);
+    RegDeleteKeyW(HKEY_LOCAL_MACHINE, OPENH264_CLIENT_KEY);
+    if (serverValue)
+        RegSetValueExW(server, OPENH264_VALUE, 0, REG_DWORD, (const BYTE *)&value, sizeof(value));
+    else
+        RegDeleteValueW(server, OPENH264_VALUE);
+    RegCloseKey(server);
+    if (moved)
+        ok(MoveFileExW(saved, library, 0), "Cannot put %ls back: %lu\n", library, GetLastError());
+}
+
 typedef struct ONCE_CALL
 {
     INIT_ONCE Once;
@@ -208,6 +284,7 @@ START_TEST(OpenH264)
     TestSha256();
     TestUnpack();
     TestLoad();
+    TestRemoveKeepsClientLibrary();
     TestReservedBits();
     {
         static ONCE_CALL loaded, missing;

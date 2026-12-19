@@ -1,0 +1,265 @@
+/*
+ * PROJECT:     LiberNT Remote Desktop client
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Japanese resources of the connection dialog
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+
+IDD_CONNECT DIALOGEX 0, 0, 252, 120
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_MINIMIZEBOX | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "リモート デスクトップ接続"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "コンピューター(&C):", IDC_COMPUTER_LABEL, 8, 44, 54, 8
+    COMBOBOX IDC_COMPUTER, 64, 42, 180, 120, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    LTEXT "ユーザー名:", IDC_USER_LABEL, 8, 60, 54, 8
+    LTEXT "", IDC_USER_TEXT, 64, 60, 180, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    LTEXT "", IDC_HINT, 8, 74, 236, 18, SS_NOPREFIX
+    CONTROL "", IDC_TABS, "SysTabControl32", NOT WS_VISIBLE | WS_TABSTOP, 4, 38, 244, 256
+    PUSHBUTTON "オプションの表示(&O)", IDC_OPTIONS, 8, 100, 84, 14
+    DEFPUSHBUTTON "接続(&N)", IDOK, 136, 100, 52, 14
+    PUSHBUTTON "ヘルプ(&H)", IDC_HELPBUTTON, 192, 100, 52, 14
+END
+
+IDD_GENERAL DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "ログオン設定", -1, 4, 2, 228, 122
+    CONTROL "", IDI_LOGON, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "リモート コンピューターの名前を入力してください。", -1, 40, 14, 186, 8
+    LTEXT "コンピューター(&C):", -1, 40, 30, 50, 8
+    COMBOBOX IDC_COMPUTER, 92, 28, 134, 120, CBS_DROPDOWN | CBS_AUTOHSCROLL | WS_VSCROLL | WS_TABSTOP
+    LTEXT "ユーザー名(&U):", -1, 40, 48, 50, 8
+    EDITTEXT IDC_USER, 92, 46, 134, 12, ES_AUTOHSCROLL
+    LTEXT "", IDC_HINT, 40, 64, 186, 26, SS_NOPREFIX
+    GROUPBOX "接続設定", -1, 4, 130, 228, 70
+    CONTROL "", IDI_CONNECTION, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 142, 20, 20
+    LTEXT "現在の接続設定を RDP ファイルに保存するか、または保存された接続を開いてください。", -1, 40, 142, 186, 18
+    PUSHBUTTON "保存(&S)", IDC_SAVE, 40, 172, 56, 14
+    PUSHBUTTON "名前を付けて保存(&V)...", IDC_SAVEAS, 100, 172, 64, 14
+    PUSHBUTTON "開く(&E)...", IDC_OPEN, 168, 172, 58, 14
+END
+
+IDD_DISPLAY DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "画面の設定", -1, 4, 2, 228, 104
+    CONTROL "", IDI_DISPLAY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "リモート デスクトップのサイズを選んでください(&S)\nスライダーのつまみを右端に動かすと、全画面表示になります。", -1, 40, 12, 186, 24
+    LTEXT "小", -1, 40, 44, 22, 8
+    CONTROL "", IDC_SCREEN, "msctls_trackbar32", TBS_AUTOTICKS | WS_TABSTOP, 62, 40, 130, 16
+    LTEXT "大", -1, 196, 44, 30, 8
+    CTEXT "", IDC_SCREEN_TEXT, 62, 60, 130, 8, SS_NOPREFIX
+    AUTOCHECKBOX "リモート セッションですべてのモニターを使用する(&U)", IDC_MULTIMON, 40, 80, 186, 10
+    GROUPBOX "画面の色", -1, 4, 112, 228, 52
+    CONTROL "", IDI_COLORS, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 124, 20, 20
+    LTEXT "リモート セッションの色の深度を選択してください(&C)", -1, 40, 122, 186, 8
+    COMBOBOX IDC_COLORS, 40, 136, 120, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "全画面表示の使用時に接続バーを表示する(&B)", IDC_BAR, 8, 172, 224, 10
+END
+
+IDD_LOCAL DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "リモート オーディオ", -1, 4, 2, 228, 46
+    CONTROL "", IDI_AUDIO, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "リモート オーディオの設定を行います。", -1, 40, 14, 186, 8
+    PUSHBUTTON "設定(&S)...", IDC_AUDIO, 40, 28, 60, 14
+    GROUPBOX "キーボード", -1, 4, 54, 228, 56
+    CONTROL "", IDI_KEYBOARD, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 66, 20, 20
+    LTEXT "Windows のキーの組み合わせを割り当てます(&K):", -1, 40, 64, 186, 8
+    COMBOBOX IDC_KEYBOARD, 40, 76, 186, 80, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "例: Alt+Tab キー", -1, 40, 94, 186, 8
+    GROUPBOX "ローカル デバイスとリソース", -1, 4, 116, 228, 74
+    CONTROL "", IDI_DEVICES, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 128, 20, 20
+    LTEXT "リモート セッションで使用するデバイスとリソースを選択します。", -1, 40, 126, 186, 18
+    AUTOCHECKBOX "プリンター(&T)", IDC_PRINTERS, 40, 150, 80, 10
+    AUTOCHECKBOX "クリップボード(&L)", IDC_CLIPBOARD, 130, 150, 90, 10
+    PUSHBUTTON "詳細(&M)...", IDC_MORE, 40, 168, 60, 14
+END
+
+IDD_EXPERIENCE DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "パフォーマンス", -1, 4, 2, 228, 160
+    CONTROL "", IDI_PERFORMANCE, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "パフォーマンスを最適化するために接続速度を選択してください(&P)", -1, 40, 14, 186, 8
+    COMBOBOX IDC_SPEED, 40, 26, 186, 100, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    LTEXT "", IDC_FEATURES, 40, 46, 186, 8, SS_NOPREFIX
+    AUTOCHECKBOX "デスクトップの背景", IDC_WALLPAPER, 48, 60, 178, 10
+    AUTOCHECKBOX "フォント スムージング", IDC_SMOOTHING, 48, 74, 178, 10
+    AUTOCHECKBOX "デスクトップ コンポジション", IDC_COMPOSITION, 48, 88, 178, 10
+    AUTOCHECKBOX "ドラッグ中にウィンドウの内容を表示", IDC_DRAG, 48, 102, 178, 10
+    AUTOCHECKBOX "メニューとウィンドウ アニメーション", IDC_ANIMATION, 48, 116, 178, 10
+    AUTOCHECKBOX "視覚スタイル", IDC_THEMES, 48, 130, 178, 10
+    AUTOCHECKBOX "ビットマップのキャッシュを保持(&A)", IDC_BITMAPCACHE, 8, 170, 224, 10
+    AUTOCHECKBOX "接続が損なわれた場合は再接続する(&E)", IDC_RECONNECT, 8, 184, 224, 10
+    AUTOCHECKBOX "H.264 ビデオ コーデックを使用する (OpenH264)", IDC_H264, 8, 198, 224, 10
+    LTEXT "OpenH264 Video Codec provided by Cisco Systems, Inc.", -1, 20, 210, 212, 8, SS_NOPREFIX
+    CONTROL "<a>OpenH264 のライセンス</a>", IDC_H264_LICENSE, "SysLink", WS_TABSTOP, 20, 220, 212, 10
+END
+
+IDD_ADVANCED DIALOGEX 0, 0, 236, 236
+STYLE DS_SHELLFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "サーバー認証", -1, 4, 2, 228, 84
+    CONTROL "", IDI_SECURITY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 14, 20, 20
+    LTEXT "サーバー認証で、接続しようとしているリモート コンピューターが目的のものかを確かめます。接続に必要な検証の強さは、システムのセキュリティ ポリシーで決まります。", -1, 40, 12, 186, 34
+    LTEXT "サーバー認証が失敗した場合(&A):", -1, 40, 50, 186, 8
+    COMBOBOX IDC_AUTHENTICATION, 40, 62, 186, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    GROUPBOX "任意の場所から接続する", -1, 4, 92, 228, 56
+    CONTROL "", IDI_GATEWAY, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 104, 20, 20
+    LTEXT "リモート作業時にリモート デスクトップ ゲートウェイ経由で接続するための設定を構成します。", -1, 40, 102, 186, 18
+    PUSHBUTTON "設定(&S)...", IDC_GATEWAY, 40, 126, 60, 14
+    GROUPBOX "ユーザー認証", -1, 4, 154, 228, 32
+    CONTROL "", IDI_USERS, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 164, 20, 20
+    AUTOCHECKBOX "Web アカウントを使用して、リモート コンピューターにサインインする(&W)", IDC_WEBACCOUNT, 40, 166, 186, 10
+END
+
+IDD_AUDIO DIALOGEX 0, 0, 236, 172
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "リモート デスクトップ接続"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "リモート オーディオの再生", -1, 4, 40, 228, 58
+    CONTROL "", IDI_AUDIO, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 52, 20, 20
+    AUTORADIOBUTTON "このコンピューターで再生する(&P)", IDC_PLAY_HERE, 40, 52, 186, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "再生しない(&D)", IDC_PLAY_NONE, 40, 66, 186, 10
+    AUTORADIOBUTTON "リモート コンピューターで再生する(&O)", IDC_PLAY_REMOTE, 40, 80, 186, 10
+    GROUPBOX "リモート オーディオの録音", -1, 4, 102, 228, 44
+    CONTROL "", IDI_RECORD, "Static", SS_ICON | SS_REALSIZEIMAGE, 10, 114, 20, 20
+    AUTORADIOBUTTON "このコンピューターから録音する(&R)", IDC_RECORD_HERE, 40, 114, 186, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "録音しない(&N)", IDC_RECORD_NONE, 40, 128, 186, 10
+    DEFPUSHBUTTON "OK", IDOK, 124, 152, 52, 14
+    PUSHBUTTON "キャンセル", IDCANCEL, 180, 152, 52, 14
+END
+
+IDD_DEVICES DIALOGEX 0, 0, 236, 190
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "ローカル デバイスとリソース"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "ローカル デバイスとリソース", -1, 4, 40, 228, 124
+    LTEXT "リモート セッションで使う、このコンピューターのデバイスとリソースを選んでください。", -1, 10, 52, 216, 18
+    CONTROL "", IDC_DEVICES, "SysTreeView32", TVS_HASBUTTONS | TVS_HASLINES | TVS_LINESATROOT | TVS_CHECKBOXES | TVS_DISABLEDRAGDROP | WS_BORDER | WS_TABSTOP, 10, 72, 216, 86
+    DEFPUSHBUTTON "OK", IDOK, 124, 170, 52, 14
+    PUSHBUTTON "キャンセル", IDCANCEL, 180, 170, 52, 14
+END
+
+IDD_GATEWAY DIALOGEX 0, 0, 236, 234
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "RD ゲートウェイ サーバーの設定"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    GROUPBOX "接続設定", -1, 4, 40, 228, 110
+    AUTORADIOBUTTON "RD ゲートウェイ サーバーの設定を自動的に検出する(&A)", IDC_GATEWAY_AUTO, 10, 52, 216, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "次の RD ゲートウェイ サーバーの設定を使う(&U):", IDC_GATEWAY_USE, 10, 66, 216, 10
+    LTEXT "サーバー名(&S):", -1, 22, 82, 62, 8
+    EDITTEXT IDC_GATEWAY_SERVER, 86, 80, 140, 12, ES_AUTOHSCROLL | WS_GROUP
+    LTEXT "ログオン方法(&L):", -1, 22, 98, 62, 8
+    COMBOBOX IDC_GATEWAY_METHOD, 86, 96, 140, 60, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "ローカル アドレスには RD ゲートウェイ サーバーを使わない(&B)", IDC_GATEWAY_BYPASS, 22, 114, 204, 10
+    AUTORADIOBUTTON "RD ゲートウェイ サーバーを使わない(&D)", IDC_GATEWAY_NONE, 10, 132, 216, 10, WS_GROUP | WS_TABSTOP
+    GROUPBOX "ログオン設定", -1, 4, 154, 228, 56
+    LTEXT "ユーザー名:", -1, 10, 166, 60, 8
+    LTEXT "", IDC_GATEWAY_USER, 74, 166, 152, 8, SS_NOPREFIX
+    LTEXT "", IDC_GATEWAY_STATE, 10, 178, 216, 10, SS_NOPREFIX
+    AUTOCHECKBOX "リモート コンピューターにも RD ゲートウェイの資格情報を使う(&G)", IDC_GATEWAY_SAME, 10, 194, 216, 10
+    DEFPUSHBUTTON "OK", IDOK, 124, 214, 52, 14
+    PUSHBUTTON "キャンセル", IDCANCEL, 180, 214, 52, 14
+END
+
+IDD_CERTIFICATE DIALOGEX 0, 0, 300, 254
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
+CAPTION "リモート デスクトップ接続"
+FONT 8, "MS Shell Dlg"
+BEGIN
+    CONTROL "", IDC_CERT_BANNER, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 8, 5, 24, 24
+    LTEXT "このリモート コンピューターの ID を識別できません。接続しますか?", IDC_CERT_HEADER, 38, 8, 254, 18, SS_NOPREFIX
+    LTEXT "リモート コンピューターは、セキュリティ証明書に問題があったため認証されませんでした。続行すると安全でない可能性があります。", -1, 8, 40, 284, 18, SS_NOPREFIX
+    GROUPBOX "証明書の名前", IDC_CERT_GROUP, 8, 62, 284, 66
+    CONTROL "", IDC_CERT_HOST_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 74, 16, 16
+    LTEXT "要求されたリモート コンピューター:", IDC_CERT_HOST_LABEL, 34, 74, 250, 8, SS_NOPREFIX
+    LTEXT "", IDC_CERT_HOST, 34, 84, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    CONTROL "", IDC_CERT_NAME_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 98, 16, 16
+    LTEXT "リモート コンピューターからの証明書の名前:", IDC_CERT_NAME_LABEL, 34, 98, 250, 8, SS_NOPREFIX
+    LTEXT "", IDC_CERT_NAME, 34, 108, 250, 8, SS_NOPREFIX | SS_ENDELLIPSIS
+    GROUPBOX "証明書エラー", -1, 8, 134, 284, 58
+    LTEXT "リモート コンピューターの証明書の確認中に発生したエラー:", -1, 16, 146, 268, 16, SS_NOPREFIX
+    CONTROL "", IDC_CERT_ERROR_ICON, "Static", SS_ICON | SS_REALSIZEIMAGE | SS_CENTERIMAGE, 14, 166, 14, 14
+    LTEXT "", IDC_CERT_ERROR, 34, 168, 250, 18, SS_NOPREFIX
+    LTEXT "これらの証明書エラーを無視して接続しますか?", IDC_CERT_QUESTION, 8, 198, 284, 8, SS_NOPREFIX
+    AUTOCHECKBOX "このコンピューターへの接続について今後確認しない(&D)", IDC_CERT_REMEMBER, 8, 212, 284, 10
+    PUSHBUTTON "証明書の表示(&V)...", IDC_CERT_VIEW, 8, 232, 80, 14
+    PUSHBUTTON "はい(&Y)", IDYES, 172, 232, 56, 14
+    DEFPUSHBUTTON "いいえ(&N)", IDNO, 236, 232, 56, 14
+    PUSHBUTTON "OK", IDOK, 236, 232, 56, 14
+END
+
+STRINGTABLE
+BEGIN
+    IDS_TITLE "リモート デスクトップ接続"
+    IDS_BANNER_TOP "リモート デスクトップ"
+    IDS_BANNER_BOTTOM "接続"
+    IDS_SHOW_OPTIONS "オプションの表示(&O)"
+    IDS_HIDE_OPTIONS "オプションの非表示(&O)"
+    IDS_TAB_GENERAL "全般"
+    IDS_TAB_DISPLAY "画面"
+    IDS_TAB_LOCAL "ローカル リソース"
+    IDS_TAB_EXPERIENCE "エクスペリエンス"
+    IDS_TAB_ADVANCED "詳細設定"
+    IDS_NO_COMPUTER "コンピューター名フィールドが空です。\nリモート コンピューターの完全な名前を入力してください。"
+    IDS_NO_USER "指定されていません"
+    IDS_ASKED_LATER "接続時に資格情報の入力を求められます。"
+    IDS_EXAMPLE "例: computer.fabrikam.com"
+    IDS_FULL_SCREEN "全画面表示"
+    IDS_PIXELS "%u x %u ピクセル"
+    IDS_COLORS_15 "High Color (15 ビット)"
+    IDS_COLORS_16 "High Color (16 ビット)"
+    IDS_COLORS_24 "True Color (24 ビット)"
+    IDS_COLORS_32 "最高品質 (32 ビット)"
+    IDS_KEYS_LOCAL "このコンピューター"
+    IDS_KEYS_REMOTE "リモート コンピューター"
+    IDS_KEYS_FULL_SCREEN "全画面表示の使用時のみ"
+    IDS_SPEED_MODEM "モデム (56 Kbps)"
+    IDS_SPEED_LOW "低速ブロードバンド (256 Kbps - 2 Mbps)"
+    IDS_SPEED_SATELLITE "衛星 (2 Mbps - 16 Mbps、高レイテンシ)"
+    IDS_SPEED_HIGH "高速ブロードバンド (2 Mbps - 10 Mbps)"
+    IDS_SPEED_WAN "WAN (10 Mbps 以上、高レイテンシ)"
+    IDS_SPEED_LAN "LAN (10 Mbps 以上)"
+    IDS_SPEED_AUTO "接続品質の自動検出"
+    IDS_FEATURES_AUTO "接続品質に依存する機能:"
+    IDS_FEATURES_ALLOW "次の機能を使う:"
+    IDS_AUTH_CONNECT "警告せずに接続する"
+    IDS_AUTH_WARN "警告メッセージを表示する"
+    IDS_AUTH_REFUSE "接続しない"
+    IDS_DEVICE_SMARTCARDS "スマート カード"
+    IDS_DEVICE_PORTS "ポート"
+    IDS_DEVICE_DRIVES "ドライブ"
+    IDS_DEVICE_LATER "後で接続するドライブ"
+    IDS_FILTER "リモート デスクトップ ファイル (*.rdp)|*.rdp|すべてのファイル (*.*)|*.*|"
+    IDS_READ_FAILED "%ls をリモート デスクトップの接続ファイルとして読み込めませんでした。"
+    IDS_WRITE_FAILED "接続設定を %ls に保存できませんでした。"
+    IDS_USAGE "使い方: rdpclient [接続ファイル] [/v:コンピューター[:ポート]] [/f] [/w:幅 /h:高さ] [/admin] [/edit 接続ファイル]\n\nFreeRDP のコマンド ラインも使えます。すべてのオプションはコンソールで rdpclient /help を実行すると表示されます。\nrdcl と mstsc でも rdpclient を起動できます。"
+    IDS_GATEWAY_ASK "パスワードを要求する (NTLM)"
+    IDS_GATEWAY_SMARTCARD "スマート カード"
+    IDS_GATEWAY_LATER "後で選択できるようにする"
+    IDS_GATEWAY_UNUSED "RD ゲートウェイ サーバーはリモート コンピューターへの接続に使われません。"
+    IDS_GATEWAY_DETECTED "RD ゲートウェイ サーバーの設定は自動的に検出されます。"
+    IDS_GATEWAY_USED "RD ゲートウェイ サーバーへの接続時に資格情報の入力を求められます。"
+    IDS_H264_CONFIRM "リモート デスクトップで、動画など動きのある部分を H.264 で受け取ります。そのために Cisco の OpenH264 バイナリを ciscobinary.openh264.org からダウンロードします。\n\nOpenH264 をダウンロードしますか?"
+    IDS_H264_FAILED "OpenH264 を変更できませんでした:\n%ls"
+    IDS_H264_LICENSE "OpenH264 のライセンス"
+    IDS_CERT_REFUSED "リモート コンピューターを認証できないためリモート デスクトップ接続に失敗しました"
+    IDS_CERT_MISMATCH "名前が一致しません"
+    IDS_CERT_UNTRUSTED "この証明書は信頼された認証機関からのものではありません。"
+    IDS_CERT_NAME_INVALID "この証明書にあるサーバー名が正しくありません。"
+    IDS_CERT_CANNOT_CONTINUE "認証を行わないと続行できません。"
+END
