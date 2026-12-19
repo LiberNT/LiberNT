@@ -53,10 +53,10 @@ VC4 or V3D rendering on Raspberry Pi hardware.
 previous packaged Pi 3 ICD and custom Pi 5 ICD when those boards are enabled.
 The FEX runtime builds a separate ARM64EC copy of the shared ICD. The nested
 KMT support build disables the shared ICD to prevent recursive builds.
-There is no separate Softpipe build option. `ENABLE_MESA_LLVMPIPE` alone
-keeps this DLL unchanged and packages the prebuilt `mesa_llvmpipe.dll` and
-Lavapipe Vulkan ICD from the LiberNT release payload, with `mesa_llvmpipe.dll`
-as the `MSOGL` fallback. Adding `MESA_LLVMPIPE_FROM_SOURCE` selects LLVMpipe
+There is no separate Softpipe build option. `ENABLE_MESA_LLVMPIPE` packages the prebuilt
+Lavapipe Vulkan ICD. If the source build does not supply `mesa_gallium.dll`,
+it also stages the payload's `mesa_llvmpipe.dll` under that name for
+BasicRender. Adding `MESA_LLVMPIPE_FROM_SOURCE` selects LLVMpipe
 inside the same ICD and also packages the separate Lavapipe Vulkan ICD and
 Khronos loader.
 Existing `RPI3VC4_MESA_FROM_SOURCE` caches seed the renamed
