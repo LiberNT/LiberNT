@@ -7,3 +7,4 @@ find_program(NTFS_TEST_CXX NAMES c++ clang++ g++)
 
 host_c_test(NAME ntfs.write_stamp SOURCE t_write_stamp.c COMPONENT ntfs)
 host_c_test(NAME ntfs.basic_archive SOURCE t_basic_archive.c COMPONENT ntfs)
+host_c_test(NAME ntfs.device_control SOURCE t_device_control.c COMPONENT ntfs)
