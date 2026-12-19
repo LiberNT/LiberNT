@@ -5443,6 +5443,14 @@ DxgkpVidMmHostApertureAddress(
            (SIZE_T)(Allocation->SegmentOffset % Segment->HostAperturePageSize);
 }
 
+static MEMORY_CACHING_TYPE
+VidMmHostApertureCacheType(
+    _In_ PDXGKRNL_SEGMENT Segment)
+{
+    ASSERT(Segment->HostAperture);
+    return Segment->Flags.SupportsCachedCpuHostAperture ? MmCached : MmWriteCombined;
+}
+
 /*
  * DxgkpVidMmMapHostApertureRun
  *
@@ -5509,8 +5517,7 @@ DxgkpVidMmMapHostApertureRun(
     if (NT_SUCCESS(Status))
     {
         Physical.QuadPart = Segment->HostApertureBase.QuadPart + (LONGLONG)First * PageSize;
-        Va = MmMapIoSpace(Physical, (SIZE_T)Count * PageSize,
-                          Segment->Flags.SupportsCachedCpuHostAperture ? MmCached : MmWriteCombined);
+        Va = MmMapIoSpace(Physical, (SIZE_T)Count * PageSize, VidMmHostApertureCacheType(Segment));
         if (Va == NULL)
         {
             (VOID)DxgkGpuVaUnmapCpuHostAperture(Adapter, Count, AperturePages, (WORD)Segment->SegmentId);
@@ -16932,6 +16939,8 @@ DxgkpVidMmBuildAllocationUserMdl(
     ULONG i;
     BOOLEAN Coherent = FALSE;
     BOOLEAN VideoMemoryView = FALSE;
+    BOOLEAN HostApertureView = FALSE;
+    MEMORY_CACHING_TYPE HostApertureCacheType = MmWriteCombined;
     NTSTATUS Status;
 
     ASSERT(Allocation != NULL);
@@ -17025,7 +17034,8 @@ DxgkpVidMmBuildAllocationUserMdl(
                 Segment->HostApertureBase.QuadPart +
                 (LONGLONG)Allocation->HostApertureFirstPage * Segment->HostAperturePageSize +
                 (LONGLONG)(Allocation->SegmentOffset % Segment->HostAperturePageSize);
-            Coherent = (BOOLEAN)Segment->Flags.SupportsCachedCpuHostAperture;
+            HostApertureView = TRUE;
+            HostApertureCacheType = VidMmHostApertureCacheType(Segment);
         }
         else if (!VidMmSegmentIsCpuVisible(Segment))
         {
@@ -17068,8 +17078,13 @@ DxgkpVidMmBuildAllocationUserMdl(
     *OutMdl = Mdl;
     *OutUserOffset = Offset;
     ASSERT(!VideoMemoryView || !Coherent);
+    ASSERT(!HostApertureView || !VideoMemoryView);
+    ASSERT(!HostApertureView || !Coherent);
     /* FIXME: a Cached allocation locked in a memory segment is mapped write-combined instead of being paged to an aperture segment first */
-    *OutCacheType = (!VideoMemoryView && (Allocation->Cached || Coherent)) ? MmCached : MmWriteCombined;
+    if (HostApertureView)
+        *OutCacheType = HostApertureCacheType;
+    else
+        *OutCacheType = (!VideoMemoryView && (Allocation->Cached || Coherent)) ? MmCached : MmWriteCombined;
     return STATUS_SUCCESS;
 }
 
