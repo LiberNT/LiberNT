@@ -1358,8 +1358,6 @@ WriteUtf8File(PCWSTR Path, PCSTR Text)
 typedef struct _ZIP_HTTP_SERVER
 {
     SOCKET ListenSocket;
-    SOCKET Client;
-    CRITICAL_SECTION Lock;
     HANDLE Thread;
     const BYTE *Data;
     DWORD Size;
@@ -1369,11 +1367,11 @@ typedef struct _ZIP_HTTP_SERVER
 } ZIP_HTTP_SERVER;
 
 static void
-SendAllBytes(SOCKET Socket, const BYTE *Data, DWORD Size)
+SendAllBytes(SOCKET Socket, const BYTE *Data, DWORD Size, volatile LONG *Stop)
 {
     DWORD Sent = 0;
 
-    while (Sent < Size)
+    while (Sent < Size && !InterlockedCompareExchange(Stop, 0, 0))
     {
         int Chunk = send(Socket, (const char *)(Data + Sent), (int)(Size - Sent), 0);
         if (Chunk <= 0)
@@ -1390,22 +1388,30 @@ ZipHttpServerProc(LPVOID Parameter)
 
     while (!InterlockedCompareExchange(&Server->Stop, 0, 0))
     {
-        SOCKET Client = accept(Server->ListenSocket, NULL, NULL);
+        fd_set ReadSet;
+        struct timeval WaitTime;
+        int Ready;
+        SOCKET Client;
         DWORD Timeout = 5000;
         int HeaderLength;
 
+        FD_ZERO(&ReadSet);
+        FD_SET(Server->ListenSocket, &ReadSet);
+        WaitTime.tv_sec = 0;
+        WaitTime.tv_usec = 100000;
+        Ready = select(0, &ReadSet, NULL, NULL, &WaitTime);
+        if (Ready < 0)
+            break;
+        if (Ready == 0)
+            continue;
+        if (InterlockedCompareExchange(&Server->Stop, 0, 0))
+            break;
+
+        Client = accept(Server->ListenSocket, NULL, NULL);
         if (Client == INVALID_SOCKET)
             break;
-        EnterCriticalSection(&Server->Lock);
-        if (InterlockedCompareExchange(&Server->Stop, 0, 0))
-        {
-            LeaveCriticalSection(&Server->Lock);
-            closesocket(Client);
-            break;
-        }
-        Server->Client = Client;
-        LeaveCriticalSection(&Server->Lock);
         setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
+        setsockopt(Client, SOL_SOCKET, SO_SNDTIMEO, (const char *)&Timeout, sizeof(Timeout));
         recv(Client, Request, sizeof(Request), 0);
         HeaderLength = 0;
         if (SUCCEEDED(StringCchPrintfA(Header, sizeof(Header),
@@ -1417,15 +1423,14 @@ ZipHttpServerProc(LPVOID Parameter)
             HeaderLength = (int)strlen(Header);
         if (HeaderLength > 0)
         {
-            SendAllBytes(Client, (const BYTE *)Header, (DWORD)HeaderLength);
-            SendAllBytes(Client, Server->Data, Server->Size);
+            SendAllBytes(Client, (const BYTE *)Header, (DWORD)HeaderLength, &Server->Stop);
+            SendAllBytes(Client, Server->Data, Server->Size, &Server->Stop);
         }
         shutdown(Client, SD_SEND);
-        EnterCriticalSection(&Server->Lock);
-        Server->Client = INVALID_SOCKET;
-        LeaveCriticalSection(&Server->Lock);
         closesocket(Client);
     }
+    closesocket(Server->ListenSocket);
+    Server->ListenSocket = INVALID_SOCKET;
     return 0;
 }
 
@@ -1438,12 +1443,10 @@ StartZipHttpServer(ZIP_HTTP_SERVER *Server, const BYTE *Data, DWORD Size)
 
     ZeroMemory(Server, sizeof(*Server));
     Server->ListenSocket = INVALID_SOCKET;
-    Server->Client = INVALID_SOCKET;
-    InitializeCriticalSection(&Server->Lock);
     Server->Data = Data;
     Server->Size = Size;
     if (WSAStartup(MAKEWORD(2, 2), &Wsa) != 0)
-        return FALSE;
+        goto Fail;
     Server->WsaStarted = TRUE;
     Server->ListenSocket = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (Server->ListenSocket == INVALID_SOCKET)
@@ -1473,7 +1476,6 @@ Fail:
         WSACleanup();
         Server->WsaStarted = FALSE;
     }
-    DeleteCriticalSection(&Server->Lock);
     return FALSE;
 }
 
@@ -1482,19 +1484,10 @@ StopZipHttpServer(ZIP_HTTP_SERVER *Server)
 {
     DWORD Wait;
 
-    EnterCriticalSection(&Server->Lock);
     InterlockedExchange(&Server->Stop, 1);
-    if (Server->Client != INVALID_SOCKET)
-        shutdown(Server->Client, SD_BOTH);
-    LeaveCriticalSection(&Server->Lock);
-    if (Server->ListenSocket != INVALID_SOCKET)
-    {
-        closesocket(Server->ListenSocket);
-        Server->ListenSocket = INVALID_SOCKET;
-    }
     if (Server->Thread)
     {
-        Wait = WaitForSingleObject(Server->Thread, INFINITE);
+        Wait = WaitForSingleObject(Server->Thread, 15000);
         ok(Wait == WAIT_OBJECT_0, "HTTP server thread wait returned %lu\n", Wait);
         CloseHandle(Server->Thread);
         Server->Thread = NULL;
@@ -1504,7 +1497,6 @@ StopZipHttpServer(ZIP_HTTP_SERVER *Server)
         WSACleanup();
         Server->WsaStarted = FALSE;
     }
-    DeleteCriticalSection(&Server->Lock);
 }
 
 START_TEST(portablepathtransition)
