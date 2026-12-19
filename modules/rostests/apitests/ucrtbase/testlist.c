@@ -115,6 +115,8 @@ extern void func_iswblank(void);
 extern void func__finite(void);
 extern void func__mbstowcs_l(void);
 extern void func_iswxdigit(void);
+extern void func__cabs(void);
+extern void func_fmod(void);
 extern void func_fmod_special(void);
 extern void func__wctomb_l(void);
 extern void func_mbstowcs_s(void);
@@ -153,6 +155,7 @@ extern void func_expm1(void);
 extern void func__mbsnextc_l(void);
 extern void func_iswprint(void);
 extern void func_ceil(void);
+extern void func_floor(void);
 extern void func_strstr(void);
 extern void func_iswupper(void);
 extern void func_nearbyint(void);
@@ -381,6 +384,8 @@ extern void func_secure_controlfp(void);
 
 extern void func_makepath_s(void);
 extern void func_complex_math(void);
+extern void func_complex_variants(void);
+extern void func_math_longdouble(void);
 extern void func_unexpected_handler(void);
 
 const struct test winetest_testlist[] =
@@ -465,6 +470,8 @@ const struct test winetest_testlist[] =
     { "_finite", func__finite },
     { "_mbstowcs_l", func__mbstowcs_l },
     { "iswxdigit", func_iswxdigit },
+    { "_cabs", func__cabs },
+    { "fmod", func_fmod },
     { "fmod_special", func_fmod_special },
     { "_wctomb_l", func__wctomb_l },
     { "mbstowcs_s", func_mbstowcs_s },
@@ -503,6 +510,7 @@ const struct test winetest_testlist[] =
     { "_mbsnextc_l", func__mbsnextc_l },
     { "iswprint", func_iswprint },
     { "ceil", func_ceil },
+    { "floor", func_floor },
     { "strstr", func_strstr },
     { "iswupper", func_iswupper },
     { "nearbyint", func_nearbyint },
@@ -730,6 +738,8 @@ const struct test winetest_testlist[] =
 
     { "makepath_s", func_makepath_s },
     { "complex_math", func_complex_math },
+    { "complex_variants", func_complex_variants },
+    { "math_longdouble", func_math_longdouble },
     { "unexpected_handler", func_unexpected_handler },
     { "splitpath", func_splitpath },
     { "splitpath_invalid", func_splitpath_invalid },

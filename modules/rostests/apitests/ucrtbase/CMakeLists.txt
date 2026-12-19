@@ -77,6 +77,8 @@ list(APPEND SOURCE
     wstring_xfrm.c
     wcsupr_s.c
     complex_math.c
+    complex_variants.c
+    math_longdouble.c
     unexpected_handler.c
     cbrt.c
     _wcslwr_s_l.c
@@ -122,6 +124,7 @@ list(APPEND SOURCE
     _mbsnextc_l.c
     iswprint.c
     ../crt/ceil.c
+    ../crt/floor.c
     strstr.c
     iswupper.c
     nearbyint.c
@@ -175,6 +178,8 @@ list(APPEND SOURCE
     ldexp_status.c
     bsearch.c
     ../crt/fma.c
+    ../crt/fmod.c
+    ../crt/_cabs.c
     _memccpy.c
     ../crt/log.c
     _strcoll_l.c
