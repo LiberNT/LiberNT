@@ -459,7 +459,7 @@ static HRESULT WINAPI BitmapDecoderInfo_GetPatterns(IWICBitmapDecoderInfo *iface
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT decoder_info_matches_pattern(IWICBitmapDecoderInfo *iface, IStream *pIStream,
     BOOL from_current, BOOL *pfMatches)
 #else
@@ -475,7 +475,7 @@ static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *if
     ULONG datasize=0;
     ULONG bytesread;
     LARGE_INTEGER seekpos;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULARGE_INTEGER start, base;
     BOOL restore;
 
@@ -489,7 +489,7 @@ static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *if
 
     for (i=0; i < This->pattern_count; i++)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         base.QuadPart = from_current && !This->patterns[i].EndOfStream ? start.QuadPart : 0;
     retry:
 #endif
@@ -508,7 +508,7 @@ static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *if
         if (This->patterns[i].EndOfStream)
             seekpos.QuadPart = -This->patterns[i].Position.QuadPart;
         else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             seekpos.QuadPart = base.QuadPart + This->patterns[i].Position.QuadPart;
 #else
             seekpos.QuadPart = This->patterns[i].Position.QuadPart;
@@ -519,7 +519,7 @@ static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *if
 
         hr = IStream_Read(pIStream, data, This->patterns[i].Length, &bytesread);
         if (hr == S_FALSE || (hr == S_OK && bytesread != This->patterns[i].Length)) /* past end of stream */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             if (base.QuadPart)
             {
@@ -553,7 +553,7 @@ static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *if
     }
 
     free(data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (restore)
     {
         seekpos.QuadPart = start.QuadPart;
@@ -563,7 +563,7 @@ static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *if
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *iface,
     IStream *pIStream, BOOL *pfMatches)
 {
@@ -2394,7 +2394,7 @@ HRESULT CreateComponentInfo(REFCLSID clsid, IWICComponentInfo **ppIInfo)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT GetCachedComponentInfo(REFCLSID clsid, IWICComponentInfo **ppIInfo)
 {
     struct wine_rb_entry *cache_entry;

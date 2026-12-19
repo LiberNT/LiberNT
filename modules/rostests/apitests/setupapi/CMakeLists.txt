@@ -57,6 +57,7 @@ list(APPEND SOURCE
     ProcessorDeviceIds.c
     SoftwareBusRestart.c
     SetupCommitFileQueue.c
+    UsbCyclePort.c
     SetupDiInstallClassExA.c
     SetupDiInterfaceSubkeys.c
     SetupDiOpenDeviceInterface.c
@@ -78,6 +79,7 @@ list(APPEND SOURCE
     testlist.c)
 
 add_executable(setupapi_apitest ${SOURCE})
+target_link_libraries(setupapi_apitest ${PSEH_LIB})
 set_module_type(setupapi_apitest win32cui)
 add_importlibs(setupapi_apitest advapi32 cfgmgr32 crypt32 newdev setupapi user32 ole32 msvcrt kernel32)
 add_rostests_file(TARGET setupapi_apitest)

@@ -4627,7 +4627,7 @@ static HRESULT STDMETHODCALLTYPE d3d10_effect_QueryInterface(ID3D10Effect *iface
 {
     TRACE("iface %p, riid %s, object %p\n", iface, debugstr_guid(riid), object);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Windows answers only ID3D10EffectPool, with the effect itself. */
     if (IsEqualGUID(riid, &IID_ID3D10EffectPool))
 #else
@@ -5041,19 +5041,19 @@ static HRESULT STDMETHODCALLTYPE d3d10_effect_Optimize(ID3D10Effect *iface)
         {
             free(effect->techniques[i].passes[j].name);
             effect->techniques[i].passes[j].name = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             d3d10_effect_annotations_destroy(&effect->techniques[i].passes[j].annotations);
 #endif
         }
 
         free(effect->techniques[i].name);
         effect->techniques[i].name = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         d3d10_effect_annotations_destroy(&effect->techniques[i].annotations);
 #endif
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     for (i = 0; i < effect->local_buffer_count; ++i)
     {
         v = &effect->local_buffers[i];
@@ -10181,7 +10181,7 @@ static HRESULT STDMETHODCALLTYPE d3d10_effect_pool_QueryInterface(ID3D10EffectPo
 {
     TRACE("iface %p, riid %s, object %p.\n", iface, debugstr_guid(riid), object);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID(riid, &IID_ID3D10EffectPool))
 #else
     if (IsEqualGUID(riid, &IID_ID3D10EffectPool) ||

@@ -577,7 +577,7 @@ IcmpSendEcho2(
     return nReplies;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI IcmpSendEcho2Ex(HANDLE IcmpHandle, HANDLE Event, PIO_APC_ROUTINE ApcRoutine, PVOID ApcContext, IPAddr SourceAddress, IPAddr DestinationAddress, LPVOID RequestData, WORD RequestSize, PIP_OPTION_INFORMATION RequestOptions, LPVOID ReplyBuffer, DWORD ReplySize, DWORD Timeout)
 {
     if (SourceAddress != INADDR_ANY)

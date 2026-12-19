@@ -994,6 +994,8 @@ ThemeDwmDrawCaptionButton(HDC hDC, const RECT *prc, UINT Button, ULONG State, BO
 
     if (!hDC || !prc || Button >= DWM_CAPTION_BUTTONS)
         return FALSE;
+    if (!Dark && UXTHEME_WidgetStyleIsDark())
+        return FALSE;
 
     if (State & DWM_CAPTION_STATE_DISABLED(Button))
         iState = Active ? BUTTON_DISABLED : BUTTON_INACTIVE_DISABLED;
