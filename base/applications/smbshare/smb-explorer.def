@@ -1,0 +1,10 @@
+; PROJECT:     LiberNT SMB Share
+; LICENSE:     See COPYING in the top-level directory
+; PURPOSE:     Export the SMB shell folder COM entry points
+; COPYRIGHT:   Copyright 2026 phsbcode <phsb@nsgpremier.com>
+
+EXPORTS
+    DllCanUnloadNow PRIVATE
+    DllGetClassObject PRIVATE
+    DllRegisterServer PRIVATE
+    DllUnregisterServer PRIVATE

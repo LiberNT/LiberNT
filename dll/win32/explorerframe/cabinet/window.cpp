@@ -4053,7 +4053,17 @@ CCabinetWindow::NavigateToAddress(LPCWSTR address)
     PCWSTR workingDirectory = NULL;
     if (tab && tab->Pidl && SHGetPathFromIDListW(tab->Pidl, directory) && PathIsDirectoryW(directory))
         workingDirectory = directory;
-    if (SUCCEEDED(SHParseDisplayName(text, NULL, &pidl, 0, NULL)))
+    HRESULT hr = SHParseDisplayName(text, NULL, &pidl, 0, NULL);
+    if (FAILED(hr) && PathIsUNCServerW(text))
+    {
+        // Let the optional SMB shell folder enumerate a bare server address.
+        WCHAR serverPath[MAX_PATH * 2];
+        if (SUCCEEDED(StringCchPrintfW(serverPath, _countof(serverPath),
+                                      L"::{47CF339F-7A55-47BE-A571-6529A07D9649}\\server:%s",
+                                      text + 2)))
+            hr = SHParseDisplayName(serverPath, NULL, &pidl, 0, NULL);
+    }
+    if (SUCCEEDED(hr))
     {
         SFGAOF attributes = 0;
         IShellFolder *parent;
