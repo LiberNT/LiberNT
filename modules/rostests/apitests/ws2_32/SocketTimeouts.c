@@ -1472,20 +1472,25 @@ TestAfdAcceptPendingTransition(void)
         ok(Client != INVALID_SOCKET, "client creation failed %d\n", WSAGetLastError());
         if (Client != INVALID_SOCKET)
         {
-            ok(!connect(Client, (struct sockaddr *)&Address, sizeof(Address)),
-               "connect failed %d\n", WSAGetLastError());
-            Wait = WaitForSingleObject(Event, 1000);
-            ok(Wait == WAIT_OBJECT_0, "AFD listen completion wait returned %lu\n", Wait);
-            if (Wait == WAIT_OBJECT_0)
+            BOOLEAN Connected;
+
+            Connected = !connect(Client, (struct sockaddr *)&Address, sizeof(Address));
+            ok(Connected, "connect failed %d\n", WSAGetLastError());
+            if (Connected)
             {
-                ok(Iosb.Status == STATUS_SUCCESS, "AFD listen final status 0x%lx\n", (ULONG)Iosb.Status);
-                ok(Iosb.Information != 0, "AFD listen byte count %Iu\n", Iosb.Information);
+                Wait = WaitForSingleObject(Event, 1000);
+                ok(Wait == WAIT_OBJECT_0, "AFD listen completion wait returned %lu\n", Wait);
+                if (Wait == WAIT_OBJECT_0)
+                {
+                    ok(Iosb.Status == STATUS_SUCCESS, "AFD listen final status 0x%lx\n", (ULONG)Iosb.Status);
+                    ok(Iosb.Information != 0, "AFD listen byte count %Iu\n", Iosb.Information);
+                }
             }
-            else
-            {
-                NtCancelIoFile((HANDLE)Listener, &Iosb);
-                WaitForSingleObject(Event, 1000);
-            }
+        }
+        if (Wait != WAIT_OBJECT_0)
+        {
+            NtCancelIoFile((HANDLE)Listener, &Iosb);
+            WaitForSingleObject(Event, 1000);
         }
     }
 
