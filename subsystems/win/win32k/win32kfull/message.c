@@ -1758,7 +1758,7 @@ NtUserPostThreadMessage(
         return FALSE;
     }
 
-    Status = PsLookupThreadByThreadId(ULongToHandle(ThreadId), &Thread);
+    Status = W32kLookupSessionThread(ThreadId, &Thread);
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastError(ERROR_INVALID_THREAD_ID);

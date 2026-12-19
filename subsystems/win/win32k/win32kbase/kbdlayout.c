@@ -1347,7 +1347,7 @@ NtUserGetKeyboardLayout(
 
     PAGED_CODE();
 
-    if (ThreadId != 0 && !NT_SUCCESS(PsLookupThreadByThreadId(ULongToHandle(ThreadId), &Thread)))
+    if (ThreadId != 0 && !NT_SUCCESS(W32kLookupSessionThread(ThreadId, &Thread)))
         return NULL;
     W32kEnterUserShared();
     if (Thread != NULL)

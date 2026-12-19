@@ -1802,7 +1802,7 @@ NtUserBuildHwndList(
     }
     _SEH2_END;
 
-    if (ThreadId != 0 && !NT_SUCCESS(PsLookupThreadByThreadId(ULongToHandle(ThreadId), &Thread)))
+    if (ThreadId != 0 && !NT_SUCCESS(W32kLookupSessionThread(ThreadId, &Thread)))
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);
         return STATUS_INVALID_PARAMETER;

@@ -266,3 +266,27 @@ W32kGetCurrentThread(VOID)
 {
     return PsGetCurrentThreadWin32Thread();
 }
+
+NTSTATUS
+NTAPI
+W32kLookupSessionThread(
+    _In_ DWORD ThreadId,
+    _Outptr_ PETHREAD *Thread)
+{
+    PETHREAD Found;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    *Thread = NULL;
+    Status = PsLookupThreadByThreadId(ULongToHandle(ThreadId), &Found);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (PsGetProcessSessionId(PsGetThreadProcess(Found)) != PsGetCurrentProcessSessionId())
+    {
+        ObDereferenceObject(Found);
+        return STATUS_INVALID_CID;
+    }
+    *Thread = Found;
+    return STATUS_SUCCESS;
+}

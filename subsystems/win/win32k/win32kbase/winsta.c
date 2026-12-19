@@ -812,7 +812,7 @@ NtUserGetThreadDesktop(
 
     PAGED_CODE();
 
-    Status = PsLookupThreadByThreadId(UlongToHandle(ThreadId), &Thread);
+    Status = W32kLookupSessionThread(ThreadId, &Thread);
     if (!NT_SUCCESS(Status))
     {
         W32kSetLastError(ERROR_INVALID_PARAMETER);

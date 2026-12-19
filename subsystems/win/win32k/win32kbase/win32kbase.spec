@@ -11,6 +11,7 @@
 @ stdcall W32kGetCurrentProcess()
 @ stdcall W32kGetSystemMetric(long)
 @ stdcall W32kGetCurrentThread()
+@ stdcall W32kLookupSessionThread(long ptr)
 @ stdcall W32kCreateUserObject(long ptr ptr ptr)
 @ stdcall W32kValidateUserHandle(ptr long)
 @ stdcall W32kReferenceUserObject(ptr)
