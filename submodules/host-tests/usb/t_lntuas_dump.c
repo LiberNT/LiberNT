@@ -9,6 +9,7 @@
 #include <hostrt.h>
 
 #define SECTOR 512
+#define MAX_TRANSFER 0x10000
 #define GOOD { UAS_STATUS_GOOD, 0, 0, 0 }
 #define CHECK(Code, Key, Asc) { UAS_STATUS_CHECK_CONDITION, Code, Key, Asc }
 
@@ -31,7 +32,7 @@ typedef struct
 
 static const CASE *Case;
 static UCHAR Sent[UAS_COMMAND_IU_SIZE];
-static ULONG Resets, Commands, Writes;
+static ULONG Resets, Commands, Writes, Written;
 static BOOLEAN Reading;
 
 static NTSTATUS NTAPI
@@ -64,8 +65,8 @@ UsbTransfer(PVOID Context, BOOLEAN DirectionIn, PVOID Buffer, ULONG Length)
 static NTSTATUS NTAPI
 UsbPhysical(PVOID Context, PHYSICAL_ADDRESS Buffer, ULONG Length)
 {
-    HOST_CHECK(Length == SECTOR);
     Writes++;
+    Written = Length;
     return STATUS_SUCCESS;
 }
 
@@ -145,6 +146,7 @@ Start(const CASE *Next)
     Adapter.Streams = TRUE;
     Dump.Adapter = &Adapter;
     Dump.BytesPerSector = SECTOR;
+    Dump.MaximumTransferLength = MAX_TRANSFER;
     Dump.Tag = 16;
     Dump.Usb.Prepare = UsbPrepare;
     Dump.Usb.Transfer = UsbTransfer;
@@ -152,7 +154,7 @@ Start(const CASE *Next)
     Dump.Usb.StartStatusRead = UsbStart;
     Dump.Usb.FinishStatusRead = UsbFinish;
     Case = Next;
-    Resets = Commands = Writes = 0;
+    Resets = Commands = Writes = Written = 0;
     Reading = FALSE;
     return &Dump;
 }
@@ -175,7 +177,13 @@ main(void)
     Status = UasDumpWrite(Start(&WriteRecovered), SECTOR, Buffer, SECTOR);
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "%s: status %#x", Case->Name, (ULONG)Status);
     HOST_CHECK_MSG(Writes == 1 && Commands == 1 && Resets == 0, "%s: %u writes, %u commands, %u resets", Case->Name, Writes, Commands, Resets);
+    HOST_CHECK_MSG(Written == SECTOR, "%s: %u bytes sent", Case->Name, Written);
     Status = UasDumpWrite(Start(&WriteNotReady), SECTOR, Buffer, SECTOR);
     HOST_CHECK_MSG(Status == STATUS_IO_DEVICE_ERROR, "%s: status %#x", Case->Name, (ULONG)Status);
+    Status = UasDumpWrite(Start(&WriteRecovered), SECTOR, Buffer, MAX_TRANSFER);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "a %u-byte write: status %#x", MAX_TRANSFER, (ULONG)Status);
+    HOST_CHECK_MSG(Commands == 1 && Writes == 1 && Written == MAX_TRANSFER, "a %u-byte write took %u commands and %u transfers, the last of %u bytes", MAX_TRANSFER, Commands, Writes, Written);
+    Status = UasDumpWrite(Start(&WriteRecovered), SECTOR, Buffer, MAX_TRANSFER + SECTOR);
+    HOST_CHECK_MSG(Status == STATUS_INVALID_PARAMETER && Commands == 0, "a write above the transfer size: status %#x, %u commands", (ULONG)Status, Commands);
     return HOST_CHECK_DONE();
 }

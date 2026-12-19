@@ -115,7 +115,7 @@ UasDumpCommandOnce(
     ULONG Length;
 
     ASSERT(CdbLength != 0 && CdbLength <= sizeof(*Cdb));
-    ASSERT(DataLength <= PAGE_SIZE);
+    ASSERT(DataLength <= Dump->MaximumTransferLength);
 
     *Answered = FALSE;
     Dump->SenseKey = SCSI_SENSE_NO_SENSE;
@@ -257,7 +257,7 @@ UasDumpWrite(
     UCHAR CdbLength;
     CDB Cdb;
 
-    if (((DiskByteOffset | Length) % Dump->BytesPerSector) != 0 || Length == 0 || Length > PAGE_SIZE)
+    if (((DiskByteOffset | Length) % Dump->BytesPerSector) != 0 || Length == 0 || Length > Dump->MaximumTransferLength)
         return STATUS_INVALID_PARAMETER;
 
     RtlZeroMemory(&Cdb, sizeof(Cdb));
@@ -363,6 +363,12 @@ UasGetDumpInterface(
         {
             Status = STATUS_REVISION_MISMATCH;
         }
+        if (NT_SUCCESS(Status))
+        {
+            Dump->MaximumTransferLength = ALIGN_DOWN_BY(min(Dump->Usb.MaximumTransferLength, UAS_MAX_TRANSFER_LENGTH), BytesPerSector);
+            if (Dump->MaximumTransferLength == 0)
+                Status = STATUS_NOT_SUPPORTED;
+        }
         if (!NT_SUCCESS(Status))
         {
             ExFreePoolWithTag(Dump, UAS_POOL_TAG);
@@ -382,7 +388,9 @@ UasGetDumpInterface(
     Interface->Size = sizeof(*Interface);
     Interface->Context = Dump;
     Interface->BytesPerSector = BytesPerSector;
-    Interface->MaximumTransferLength = PAGE_SIZE;
+    ASSERT(Dump->MaximumTransferLength >= BytesPerSector);
+    ASSERT((Dump->MaximumTransferLength % BytesPerSector) == 0);
+    Interface->MaximumTransferLength = Dump->MaximumTransferLength;
     Interface->Prepare = UasDumpPrepare;
     Interface->WriteRoutine = UasDumpWrite;
     Interface->Flush = UasDumpFlush;
