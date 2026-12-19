@@ -101,10 +101,30 @@ static HANDLE CreateEventW(void *attributes, BOOL manual, BOOL initial, LPCWSTR 
 static BOOL ResetEvent(HANDLE event) { (void)event; return TRUE; }
 static BOOL CloseHandle(HANDLE handle) { (void)handle; return TRUE; }
 
+static int Checks, Failures;
+
+static void Check(int passed, const char *what)
+{
+    Checks++;
+    if (!passed)
+    {
+        Failures++;
+        printf("FAIL %s\n", what);
+    }
+}
+
+static int Report(void)
+{
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
+}
+
 static void Forever(const char *what)
 {
     printf("FAIL the pipe waits forever for a client that %s\n", what);
-    exit(1);
+    Checks++;
+    Failures++;
+    exit(Report());
 }
 
 static DWORD WaitForSingleObject(HANDLE handle, DWORD timeout)
@@ -264,21 +284,21 @@ static DWORD ConnectSessionTo(DWORD session, DWORD target) { (void)session; (voi
 
 int main(void)
 {
+    DWORD result;
     int i;
     (void)DisconnectSessionOf; (void)SessionExists; (void)SessionStateUserSid;
     (void)EqualSid; (void)PasswordOf; (void)ConnectSessionTo;
-    assert(SessionControlMain(NULL) == 0);
+    result = SessionControlMain(NULL);
+    assert(result == 0);
+    Check(Client != Closed, "the pipe stops serving after a client that closed before it was served");
     if (Client == Closed)
-    {
-        printf("FAIL the pipe stops serving after a client that closed before it was served\n");
-        return 1;
-    }
-    assert(Client == Clients);
-    for (i = 0; i < Clients; i++) assert(Disconnects[i] == 1);
-    assert(Replies[Closed] == 0);
-    assert(Replies[Silent] == 0);
-    assert(Replies[NoRead] == 1);
-    assert(Replies[Good] == 1);
-    printf("session control: a client that closed early, a silent one and one that does not read are dropped, the next is answered\n");
-    return 0;
+        return Report();
+    Check(Client == Clients, "not every client reached the pipe");
+    for (i = 0; i < Clients; i++)
+        Check(Disconnects[i] == 1, "a client was not disconnected once");
+    Check(Replies[Closed] == 0, "a client that closed early was answered");
+    Check(Replies[Silent] == 0, "a client that sent nothing was answered");
+    Check(Replies[NoRead] == 1, "a client that does not read was not answered once");
+    Check(Replies[Good] == 1, "the regular client was not answered once");
+    return Report();
 }
