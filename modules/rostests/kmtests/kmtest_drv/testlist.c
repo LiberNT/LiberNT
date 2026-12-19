@@ -424,6 +424,7 @@ KMT_TESTFUNC Test_KeApcScheduling;
 KMT_TESTFUNC Test_KeApcQueueTransitions;
 KMT_TESTFUNC Test_KeDpcQueueTransitions;
 #ifdef _M_AMD64
+KMT_TESTFUNC Test_KeSaveDebugRegisters;
 KMT_TESTFUNC Test_KeSwitchReaper;
 KMT_TESTFUNC Test_KeXState;
 KMT_TESTFUNC Test_KeSwitchSelfWake;
@@ -1060,6 +1061,7 @@ const KMT_TEST TestList[] =
     { "KeApcQueueTransitions",              Test_KeApcQueueTransitions },
     { "KeDpcQueueTransitions",              Test_KeDpcQueueTransitions },
 #ifdef _M_AMD64
+    { "KeSaveDebugRegisters",               Test_KeSaveDebugRegisters },
     { "KeSwitchReaper",                     Test_KeSwitchReaper },
     { "KeXState",                           Test_KeXState },
     { "KeSwitchSelfWake",                   Test_KeSwitchSelfWake },
