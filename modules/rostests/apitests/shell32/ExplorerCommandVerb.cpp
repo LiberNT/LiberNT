@@ -24,7 +24,6 @@ public:
     LONG InvokeCalls;
     DWORD InvokeItems;
     WCHAR InvokePath[MAX_PATH];
-    HANDLE Invoked;
 
     STDMETHOD(QueryInterface)(REFIID riid, void **ppv) override
     {
@@ -98,7 +97,6 @@ public:
                 StringCchCopyW(InvokePath, _countof(InvokePath), Path);
         }
         InterlockedIncrement(&InvokeCalls);
-        SetEvent(Invoked);
         return S_OK;
     }
     STDMETHOD(GetFlags)(EXPCMDFLAGS *pFlags) override
@@ -122,20 +120,6 @@ DllGetClassObject(REFCLSID rclsid, REFIID riid, void **ppv)
     if (rclsid != g_CommandClsid)
         return CLASS_E_CLASSNOTAVAILABLE;
     return static_cast<IClassFactory *>(&g_Command)->QueryInterface(riid, ppv);
-}
-
-static void
-WaitForInvoke(void)
-{
-    DWORD Start = GetTickCount();
-    MSG Message;
-
-    while (WaitForSingleObject(g_Command.Invoked, 0) != WAIT_OBJECT_0 && GetTickCount() - Start < 10000)
-    {
-        MsgWaitForMultipleObjects(1, &g_Command.Invoked, FALSE, 10000, QS_ALLINPUT);
-        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
-            DispatchMessageW(&Message);
-    }
 }
 
 static UINT
@@ -197,13 +181,12 @@ TestVerb(PCWSTR FilePath)
     {
         CMINVOKECOMMANDINFOEX Invoke = { sizeof(Invoke) };
 
-        Invoke.fMask = CMIC_MASK_UNICODE | CMIC_MASK_FLAG_NO_UI;
+        Invoke.fMask = CMIC_MASK_UNICODE | CMIC_MASK_FLAG_NO_UI | CMIC_MASK_NOASYNC;
         Invoke.lpVerb = MAKEINTRESOURCEA(VerbId - 1);
         Invoke.lpVerbW = MAKEINTRESOURCEW(VerbId - 1);
         Invoke.nShow = SW_SHOWNORMAL;
         hr = ContextMenu->InvokeCommand((LPCMINVOKECOMMANDINFO)&Invoke);
         ok_hr(hr, S_OK);
-        WaitForInvoke();
         ok_long(g_Command.InvokeCalls, 1);
         ok_long(g_Command.InvokeItems, 1);
         ok(!lstrcmpiW(g_Command.InvokePath, FilePath), "Invoke received '%ls'\n", g_Command.InvokePath);
@@ -219,6 +202,7 @@ struct VERB_FIXTURE
     WCHAR Extension[32];
     WCHAR ClsidKey[80];
     WCHAR Path[MAX_PATH];
+    WCHAR LongPath[MAX_PATH];
     BOOL ExtensionCreated;
     BOOL ClsidCreated;
     BOOL FileCreated;
@@ -259,14 +243,13 @@ SetUpFixture(VERB_FIXTURE *Fixture)
     WCHAR Module[MAX_PATH], Name[64], InprocKey[96];
     HANDLE File;
     HKEY Key;
+    DWORD Length;
 
-    g_Command.Invoked = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!g_Command.Invoked || FAILED(CoCreateGuid(&g_CommandClsid)) ||
-        !StringFromGUID2(g_CommandClsid, Fixture->Clsid, _countof(Fixture->Clsid)) ||
-        !GetModuleFileNameW(NULL, Module, _countof(Module)))
-    {
+    if (FAILED(CoCreateGuid(&g_CommandClsid)) || !StringFromGUID2(g_CommandClsid, Fixture->Clsid, _countof(Fixture->Clsid)))
         return FALSE;
-    }
+    Length = GetModuleFileNameW(NULL, Module, _countof(Module));
+    if (!Length || Length >= _countof(Module))
+        return FALSE;
     StringCchPrintfW(Fixture->Extension, _countof(Fixture->Extension), L".lntexp%08lx", g_CommandClsid.Data1);
     StringCchPrintfW(Fixture->ClsidKey, _countof(Fixture->ClsidKey), L"CLSID\\%s", Fixture->Clsid);
 
@@ -300,7 +283,8 @@ SetUpFixture(VERB_FIXTURE *Fixture)
         return FALSE;
     }
 
-    if (!GetTempPathW(_countof(Fixture->Path), Fixture->Path))
+    Length = GetTempPathW(_countof(Fixture->Path), Fixture->Path);
+    if (!Length || Length >= _countof(Fixture->Path))
         return FALSE;
     StringCchPrintfW(Name, _countof(Name), L"command%s", Fixture->Extension);
     if (FAILED(StringCchCatW(Fixture->Path, _countof(Fixture->Path), Name)))
@@ -310,7 +294,8 @@ SetUpFixture(VERB_FIXTURE *Fixture)
         return FALSE;
     Fixture->FileCreated = TRUE;
     CloseHandle(File);
-    return GetLongPathNameW(Fixture->Path, Fixture->Path, _countof(Fixture->Path)) != 0;
+    Length = GetLongPathNameW(Fixture->Path, Fixture->LongPath, _countof(Fixture->LongPath));
+    return Length && Length < _countof(Fixture->LongPath);
 }
 
 static void
@@ -324,9 +309,6 @@ TearDownFixture(VERB_FIXTURE *Fixture)
         ok_long(SHDeleteKeyW(HKEY_CLASSES_ROOT, Fixture->ClsidKey), ERROR_SUCCESS);
     if (Fixture->Cookie)
         CoRevokeClassObject(Fixture->Cookie);
-    if (g_Command.Invoked)
-        CloseHandle(g_Command.Invoked);
-    g_Command.Invoked = NULL;
     if (SUCCEEDED(Fixture->Init))
         CoUninitialize();
 }
@@ -336,8 +318,8 @@ START_TEST(ExplorerCommandVerb)
     VERB_FIXTURE Fixture = {};
 
     Fixture.Init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-    if (SetUpFixture(&Fixture))
-        TestVerb(Fixture.Path);
+    if (SUCCEEDED(Fixture.Init) && SetUpFixture(&Fixture))
+        TestVerb(Fixture.LongPath);
     else
         skip("Cannot set up the test verb, class or file\n");
     TearDownFixture(&Fixture);
