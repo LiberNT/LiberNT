@@ -869,6 +869,12 @@ co_MsqInsertMouseMessage(MSG* Msg, DWORD flags, ULONG_PTR dwExtraInfo, BOOL Hook
        if (pwnd) Msg->hwnd = UserHMGetHandle(pwnd);
    }
 
+   if (pwnd && (flags & LLMHF_INJECTED) && Msg->message != WM_MOUSEMOVE &&
+       !IntUipiPointerAllowed(PsGetCurrentProcessWin32Process(), pwnd))
+   {
+      return TRUE;
+   }
+
    ToSink = co_PointerMouseToSink(pwndTop, pwnd, Msg, dwExtraInfo);
    if (ToSink && Msg->hwnd)
    {
