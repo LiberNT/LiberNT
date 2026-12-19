@@ -993,6 +993,7 @@ void check_task_state(void)
                     WARN("failed to execute %s\n", debugstr_w(job->info.Command));
                     job->data.status = SCHED_S_TASK_HAS_NOT_RUN;
                     job->instance_count = 0;
+                    free(runjob);
                 }
             }
 

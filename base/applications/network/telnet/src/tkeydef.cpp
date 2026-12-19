@@ -51,7 +51,7 @@ TKeyDef::TKeyDef(char *def, DWORD state, DWORD code) {
 }
 
 TKeyDef::TKeyDef(optype op, DWORD state, DWORD code) {
-	uKeyDef.op = new optype;
+	uKeyDef.op = new optype[1];
 	uKeyDef.op->sendstr = 0;
 	uKeyDef.op->the_op = op.the_op;
 	dwState = state;
@@ -62,7 +62,7 @@ TKeyDef::TKeyDef(const TKeyDef &t) {
 	if(t.uKeyDef.szKeyDef == NULL) {
 		uKeyDef.szKeyDef = (char *)NULL;
 	} else if(t.uKeyDef.op->sendstr == 0) {
-		uKeyDef.op = new optype;
+		uKeyDef.op = new optype[1];
 		uKeyDef.op->sendstr = 0;
 		uKeyDef.op->the_op = t.uKeyDef.op->the_op;
 	} else {
@@ -91,17 +91,19 @@ DWORD TKeyDef::operator=(DWORD code) {
 }
 
 TKeyDef& TKeyDef::operator=(const TKeyDef &t) {
+	if(this == &t) return *this;
 	if(t.uKeyDef.szKeyDef) {
 		if(uKeyDef.szKeyDef) delete[] uKeyDef.szKeyDef;
 		if(t.uKeyDef.op->sendstr) {
 			uKeyDef.szKeyDef = new char[strlen(t.uKeyDef.szKeyDef)+1];
 			strcpy(uKeyDef.szKeyDef, t.uKeyDef.szKeyDef);
 		} else {
-			uKeyDef.op = new optype;
+			uKeyDef.op = new optype[1];
 			uKeyDef.op->sendstr = 0;
 			uKeyDef.op->the_op = t.uKeyDef.op->the_op;
 		}
 	} else {
+		if(uKeyDef.szKeyDef) delete[] uKeyDef.szKeyDef;
 		uKeyDef.szKeyDef = (char *)NULL;
 	}
 	dwState = t.dwState;
@@ -110,7 +112,8 @@ TKeyDef& TKeyDef::operator=(const TKeyDef &t) {
 }
 
 const optype& TKeyDef::operator=(optype op) {
-	uKeyDef.op = new optype;
+	if(uKeyDef.szKeyDef) delete[] uKeyDef.szKeyDef;
+	uKeyDef.op = new optype[1];
 	uKeyDef.op->sendstr = 0;
 	uKeyDef.op->the_op = op.the_op;
 	return *uKeyDef.op;

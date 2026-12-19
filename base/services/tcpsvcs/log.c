@@ -123,18 +123,18 @@ LogToFile(LPCWSTR lpMsg,
         }
     }
 
-    /* Make sure the length in bytes doesn't overflow a DWORD */
-    msgLen = wcslen(lpFullMsg);
-    if (msgLen > (MAXDWORD / sizeof(WCHAR)))
-    {
-        RaiseException(EXCEPTION_INT_OVERFLOW, 0, 0, NULL);
-    }
-
     if (lpFullMsg)
     {
         DWORD bytesWritten;
         DWORD dwRet;
         BOOL bRet;
+
+        /* Make sure the length in bytes doesn't overflow a DWORD */
+        msgLen = wcslen(lpFullMsg);
+        if (msgLen > (MAXDWORD / sizeof(WCHAR)))
+        {
+            RaiseException(EXCEPTION_INT_OVERFLOW, 0, 0, NULL);
+        }
 
         bRet = WriteFile(hLogFile,
                          lpFullMsg,
