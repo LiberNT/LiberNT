@@ -15152,8 +15152,8 @@ DxgkpVidMmMapAllocationSegmentRange(
         return STATUS_INVALID_PARAMETER;
     }
     Address.QuadPart = Segment->CpuTranslatedAddress.QuadPart + (LONGLONG)Allocation->SegmentOffset;
-    Allocation->SegmentCpuMapping = MmMapIoSpace(Address, (SIZE_T)Allocation->Size,
-                                                 Segment->Flags.CacheCoherent ? MmCached : MmWriteCombined);
+    ASSERT(!VidMmSegmentIsAperture(Segment));
+    Allocation->SegmentCpuMapping = MmMapIoSpace(Address, (SIZE_T)Allocation->Size, MmWriteCombined);
     if (Allocation->SegmentCpuMapping == NULL)
     {
         DPRINT1("DxgkpVidMmMapAllocationSegmentRange: MmMapIoSpace failed for seg %lu "
@@ -15181,8 +15181,7 @@ VidMmMapSegmentCpu(
         return STATUS_SUCCESS;
     }
 
-    Segment->CpuBase = MmMapIoSpace(Segment->CpuTranslatedAddress, (SIZE_T)Segment->Size,
-                                    Segment->Flags.CacheCoherent ? MmCached : MmWriteCombined);
+    Segment->CpuBase = MmMapIoSpace(Segment->CpuTranslatedAddress, (SIZE_T)Segment->Size, MmWriteCombined);
 
     if (Segment->CpuBase == NULL)
     {
@@ -16889,6 +16888,7 @@ DxgkpVidMmBuildAllocationUserMdl(
     PMDL Mdl;
     ULONG i;
     BOOLEAN Coherent = FALSE;
+    BOOLEAN VideoMemoryView = FALSE;
     NTSTATUS Status;
 
     ASSERT(Allocation != NULL);
@@ -16970,6 +16970,7 @@ DxgkpVidMmBuildAllocationUserMdl(
             /* The process sees the placement linear through the range. */
             HostAperturePhysical = Allocation->SwizzleRangePhysical;
             Coherent = FALSE;
+            VideoMemoryView = TRUE;
         }
         else if (Segment->HostAperture)
         {
@@ -16994,7 +16995,8 @@ DxgkpVidMmBuildAllocationUserMdl(
                 HostAperturePhysical.QuadPart = Segment->CpuTranslatedAddress.QuadPart +
                                                 (LONGLONG)Allocation->SegmentOffset;
             }
-            Coherent = (BOOLEAN)Segment->Flags.CacheCoherent;
+            Coherent = FALSE;
+            VideoMemoryView = TRUE;
         }
     }
 
@@ -17022,7 +17024,9 @@ DxgkpVidMmBuildAllocationUserMdl(
 
     *OutMdl = Mdl;
     *OutUserOffset = Offset;
-    *OutCacheType = (Allocation->Cached || Coherent) ? MmCached : MmWriteCombined;
+    ASSERT(!VideoMemoryView || !Coherent);
+    /* FIXME: a Cached allocation locked in a memory segment is mapped write-combined instead of being paged to an aperture segment first */
+    *OutCacheType = (!VideoMemoryView && (Allocation->Cached || Coherent)) ? MmCached : MmWriteCombined;
     return STATUS_SUCCESS;
 }
 
