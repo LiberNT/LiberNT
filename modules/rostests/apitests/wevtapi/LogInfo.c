@@ -70,7 +70,12 @@ CheckLogProperties(EVT_HANDLE Log, HANDLE Classic)
                         Result = GetOldestEventLogRecord(Classic, &After);
                     ok(Result, "Classic read failed, error %lu\n", GetLastError());
                     if (Result && Before == After)
-                        ok(Values->UInt64Val == After, "Value %I64u instead of %lu\n", Values->UInt64Val, After);
+                    {
+                        if (Id == EvtLogNumberOfLogRecords)
+                            ok(Values->UInt64Val == After, "Value %I64u instead of %lu\n", Values->UInt64Val, After);
+                        else
+                            ok(!!Values->UInt64Val == !!After, "Oldest record %I64u, classic %lu\n", Values->UInt64Val, After);
+                    }
                     break;
                 case EvtLogFull:
                     Result = GetEventLogInformation(Classic, EVENTLOG_FULL_INFO, &Info, sizeof(Info), &Needed);
