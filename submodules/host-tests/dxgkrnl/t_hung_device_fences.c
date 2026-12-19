@@ -17,12 +17,27 @@ static DXGKRNL_SYNC_OBJECT Kept;
 static UINT64 SignaledWord;
 static UINT64 KeptWord;
 static ULONG Wakes;
+static DXGKRNL_DEVICE TimedOut;
+static DXGKRNL_SYNC_OBJECT TimedOutFence;
+static UINT64 TimedOutWord;
+static ULONG CancelledDevicePackets;
+
+VOID
+VidSchCancelDevicePackets(
+    _In_ PDXGKRNL_ADAPTER CancelAdapter,
+    _In_ PDXGKRNL_DEVICE CancelDevice,
+    _In_ NTSTATUS CompletionStatus)
+{
+    HOST_CHECK_MSG(CancelAdapter == &Adapter && CancelDevice == &TimedOut && CompletionStatus == STATUS_DEVICE_REMOVED,
+                   "the timed-out device's packets are cancelled as removed");
+    CancelledDevicePackets++;
+}
 
 VOID
 DxgkContextOrderWakeDevice(
     _In_ PDXGKRNL_DEVICE WokenDevice)
 {
-    HOST_CHECK_MSG(WokenDevice == &Device, "the hung device is woken");
+    HOST_CHECK_MSG(WokenDevice == &Device || WokenDevice == &TimedOut, "the hung device is woken");
     Wakes++;
 }
 
@@ -30,7 +45,25 @@ VOID
 DxgkContextOrderQueueDeviceWake(
     _In_ PDXGKRNL_DEVICE WokenDevice)
 {
-    HOST_CHECK_MSG(WokenDevice == &Device, "a fence of the hung device queues its device's wake");
+    HOST_CHECK_MSG(WokenDevice == &Device || WokenDevice == &TimedOut, "a fence of the hung device queues its device's wake");
+}
+
+static VOID
+AddDeviceFence(
+    _In_ PDXGKRNL_DEVICE Owner,
+    _Out_ PDXGKRNL_SYNC_OBJECT SyncObj,
+    _In_ UINT64 *Word,
+    _In_ BOOLEAN NoSignalMaxValueOnTdr)
+{
+    *Word = 5;
+    SyncObj->Device = Owner;
+    SyncObj->PublicType = D3DDDI_MONITORED_FENCE;
+    SyncObj->Info.Type = D3DDDI_MONITORED_FENCE;
+    SyncObj->Flags.NoSignalMaxValueOnTdr = NoSignalMaxValueOnTdr;
+    SyncObj->MonitoredValueKernelVa = Word;
+    SyncObj->FenceValue = 5;
+    KeInitializeEvent(&SyncObj->CpuEvent, NotificationEvent, FALSE);
+    InsertTailList(&Owner->SyncObjListHead, &SyncObj->DeviceSyncObjListEntry);
 }
 
 static VOID
@@ -39,15 +72,7 @@ AddFence(
     _In_ UINT64 *Word,
     _In_ BOOLEAN NoSignalMaxValueOnTdr)
 {
-    *Word = 5;
-    SyncObj->Device = &Device;
-    SyncObj->PublicType = D3DDDI_MONITORED_FENCE;
-    SyncObj->Info.Type = D3DDDI_MONITORED_FENCE;
-    SyncObj->Flags.NoSignalMaxValueOnTdr = NoSignalMaxValueOnTdr;
-    SyncObj->MonitoredValueKernelVa = Word;
-    SyncObj->FenceValue = 5;
-    KeInitializeEvent(&SyncObj->CpuEvent, NotificationEvent, FALSE);
-    InsertTailList(&Device.SyncObjListHead, &SyncObj->DeviceSyncObjListEntry);
+    AddDeviceFence(&Device, SyncObj, Word, NoSignalMaxValueOnTdr);
 }
 
 int main(void)
@@ -71,5 +96,24 @@ int main(void)
     HOST_CHECK_MSG(Kept.FenceValue == 5, "a NoSignalMaxValueOnTdr fence keeps its value");
     HOST_CHECK_MSG(Kept.TdrAffected == 1, "a NoSignalMaxValueOnTdr fence is marked as affected by the reset");
     HOST_CHECK_MSG(Wakes == 1, "the device is woken once");
+
+    TimedOut.Adapter = &Adapter;
+    TimedOut.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
+    ExInitializeFastMutex(&TimedOut.DeviceMutex);
+    InitializeListHead(&TimedOut.SyncObjListHead);
+    DxgkDeviceWorkCoreInitializeLedger(&TimedOut.WorkLedger, NULL);
+    DxgkSyncWaitCoreInitializeRegistry(&TimedOut.SyncWaitRegistry);
+    AddDeviceFence(&TimedOut, &TimedOutFence, &TimedOutWord, FALSE);
+    HOST_CHECK_MSG(DxgkDeviceWorkCoreTryTransitionTerminal(&TimedOut.WorkLedger, &TimedOut.ExecutionState,
+                                                          D3DKMT_DEVICEEXECUTION_ACTIVE, D3DKMT_DEVICEEXECUTION_HUNG),
+                   "the GPU timeout marks the device hung before its engine is reset");
+    DxgkDeviceCompleteHungRecovery(&Adapter, &TimedOut);
+    HOST_CHECK_MSG(CancelledDevicePackets == 1, "the timed-out device's packets are cancelled once");
+    HOST_CHECK_MSG(TimedOutWord == ~(UINT64)0,
+                   "after the engine reset the timed-out device's fence page reads the maximum value (0x%llx)",
+                   (unsigned long long)TimedOutWord);
+    HOST_CHECK_MSG(TimedOutFence.FenceValue == ~(UINT64)0, "the timed-out device's fence reaches the maximum value");
+    HOST_CHECK_MSG(TimedOutFence.TdrAffected == 1, "the timed-out device's fence is marked as affected by the reset");
+    HOST_CHECK_MSG(Wakes == 2, "the timed-out device is woken");
     return HOST_CHECK_DONE();
 }

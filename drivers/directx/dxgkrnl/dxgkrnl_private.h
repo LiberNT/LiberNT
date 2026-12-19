@@ -5310,6 +5310,13 @@ DxgkDeviceSetExecutionState(
     _In_ D3DKMT_DEVICEEXECUTION_STATE ExecutionState);
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+VOID
+DxgkDeviceCompleteHungRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_DEVICE Device);
+#endif
+
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
 BOOLEAN
 DxgkDeviceSetDmaFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device);

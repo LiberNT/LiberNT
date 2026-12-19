@@ -503,6 +503,23 @@ DxgkDeviceSetExecutionState(
 }
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
+VOID
+DxgkDeviceCompleteHungRecovery(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PDXGKRNL_DEVICE Device)
+{
+    LONG ExecutionState;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Device != NULL);
+    ASSERT(Device->Adapter == Adapter);
+    ExecutionState = InterlockedCompareExchange(&Device->ExecutionState, 0, 0);
+    ASSERT(ExecutionState == D3DKMT_DEVICEEXECUTION_HUNG);
+    VidSchCancelDevicePackets(Adapter, Device, STATUS_DEVICE_REMOVED);
+    DxgkTdrResetDeviceSynchronizationObjects(Device);
+}
+
 static BOOLEAN
 DxgkpDeviceSetFaultExecutionState(
     _In_ PDXGKRNL_DEVICE Device,
