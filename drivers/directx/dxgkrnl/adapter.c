@@ -1408,6 +1408,73 @@ DxgkpRemoveMiniportDevice(
     return Status;
 }
 
+/*
+ * DxgkpQueryLinkedDevice
+ *
+ * WDDM requires dxgkrnl to query this optional callback immediately after
+ * DxgkDdiAddDevice when the miniport supplies it.  The current adapter model
+ * supports independent adapters (single-link chains); linked multi-adapter
+ * chains need cross-adapter child enumeration and PnP/power ordering that
+ * are not implemented yet.
+ */
+static NTSTATUS
+DxgkpQueryLinkedDevice(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    PDXGKRNL_MINIPORT_CONTEXT MpCtx;
+    NTSTATUS Status;
+
+    if (Adapter == NULL || Adapter->MiniportContext == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    MpCtx = Adapter->MiniportContext;
+
+    /* An adapter without the optional callback is an independent link. */
+    RtlZeroMemory(&Adapter->LinkedDevice, sizeof(Adapter->LinkedDevice));
+    Adapter->LinkedDevice.NumberOfLinksInChain = 1;
+    Adapter->LinkedDevice.LeadLink = TRUE;
+
+    if (MpCtx->UseDodLayout ||
+        MpCtx->InitData.s.DxgkDdiLinkDevice == NULL ||
+        Adapter->MiniportDeviceContext == NULL)
+    {
+        return STATUS_SUCCESS;
+    }
+
+    RtlZeroMemory(&Adapter->LinkedDevice, sizeof(Adapter->LinkedDevice));
+    Status = MpCtx->InitData.s.DxgkDdiLinkDevice(
+                 Adapter->PhysicalDeviceObject,
+                 Adapter->MiniportDeviceContext,
+                 &Adapter->LinkedDevice);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    DXGKRNL_TRACE("DxgkpAddDevice: linked adapter chain %lu links=%lu lead=%u\n",
+                  Adapter->LinkedDevice.ChainUid,
+                  Adapter->LinkedDevice.NumberOfLinksInChain,
+                  (UINT)Adapter->LinkedDevice.LeadLink);
+
+    /* Some miniports return success with an empty descriptor when unlinked. */
+    if (Adapter->LinkedDevice.NumberOfLinksInChain == 0)
+    {
+        if (Adapter->LinkedDevice.ChainUid != 0 || Adapter->LinkedDevice.LeadLink)
+            return STATUS_INVALID_PARAMETER;
+        Adapter->LinkedDevice.NumberOfLinksInChain = 1;
+        Adapter->LinkedDevice.LeadLink = TRUE;
+    }
+
+    if (Adapter->LinkedDevice.NumberOfLinksInChain != 1 ||
+        !Adapter->LinkedDevice.LeadLink)
+    {
+        DXGKRNL_WARN("DxgkpAddDevice: linked adapter chain %lu has %lu links; multi-link chains are not supported\n",
+                     Adapter->LinkedDevice.ChainUid,
+                     Adapter->LinkedDevice.NumberOfLinksInChain);
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    return STATUS_SUCCESS;
+}
+
 /* ========================================================================
  * Bugcheck-time display
  *
@@ -18985,6 +19052,27 @@ DxgkpAddDeviceRegistered(
                   Adapter,
                   DXGK_DI_ADDDEVICE,
                   FALSE);
+        Mms2Status = DxgkpMms2DestroyAdministrativeAdapter(Adapter);
+        if (!NT_SUCCESS(Mms2Status))
+            DxgkpBugCheckMms2Lifecycle(Adapter, Mms2Status, DXGKP_MMS2_FAILURE_ADD_ROLLBACK);
+        DxgkpReleasePciBusInterface(Adapter);
+        DxgkpFreeAdapterRegistryPath(Adapter);
+        IoDeleteDevice(Fdo);
+        return Status;
+    }
+
+    /* Query the optional linked-adapter callback before any pre-start or
+     * StartDevice work. Some miniports initialize per-adapter state here. */
+    Status = DxgkpQueryLinkedDevice(Adapter);
+    if (!NT_SUCCESS(Status))
+    {
+        DXGKRNL_ERR("DxgkpAddDevice: DxgkDdiLinkDevice failed 0x%08lX\n",
+                    Status);
+        MiniportDeviceContext = Adapter->MiniportDeviceContext;
+        Adapter->MiniportDeviceContext = NULL;
+        Mms2Status = DxgkpRemoveMiniportDevice(Adapter, MiniportDeviceContext);
+        if (!NT_SUCCESS(Mms2Status))
+            DXGKRNL_ERR("DxgkpAddDevice: rollback DxgkDdiRemoveDevice failed 0x%08lX\n", Mms2Status);
         Mms2Status = DxgkpMms2DestroyAdministrativeAdapter(Adapter);
         if (!NT_SUCCESS(Mms2Status))
             DxgkpBugCheckMms2Lifecycle(Adapter, Mms2Status, DXGKP_MMS2_FAILURE_ADD_ROLLBACK);
