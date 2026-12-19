@@ -8645,9 +8645,41 @@ TestDockControlCenterOutputs(HWND Flyout, LONG Width, LONG Height, LONG SoundTop
 static VOID
 ChooseControlCenterOutput(HWND Flyout, LONG Width, LONG SoundTop, UINT Index, UINT Dpi)
 {
-    ClickClient(Flyout, Width - MulDiv(12 + 12 + 8, Dpi, 96), SoundTop + MulDiv(10 + 9, Dpi, 96));
-    ClickClient(Flyout, Width / 2,
-                SoundTop + MulDiv(74, Dpi, 96) + (LONG)Index * MulDiv(36, Dpi, 96) + MulDiv(18, Dpi, 96));
+    POINT Point = ControlCenterOutputRow(Width, SoundTop, Index, Dpi);
+
+    OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
+    ClickClient(Flyout, Point.x, Point.y);
+}
+
+static BOOL
+OutputNameContains(IMMDeviceEnumerator *Enumerator, PCWSTR Id, PCWSTR Text)
+{
+    IMMDevice *Device = NULL;
+    IPropertyStore *Store = NULL;
+    PROPVARIANT Name;
+    BOOL Found = FALSE;
+
+    PropVariantInit(&Name);
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(Enumerator, Id, &Device)) &&
+        SUCCEEDED(IMMDevice_OpenPropertyStore(Device, STGM_READ, &Store)) &&
+        SUCCEEDED(Store->lpVtbl->GetValue(Store, &PKEY_Device_FriendlyName, &Name)) && Name.vt == VT_LPWSTR)
+        Found = wcsstr(Name.pwszVal, Text) != NULL;
+    PropVariantClear(&Name);
+    if (Store)
+        Store->lpVtbl->Release(Store);
+    if (Device)
+        IMMDevice_Release(Device);
+    return Found;
+}
+
+static LONG
+CountChangedPixels(const ULONG *Before, const ULONG *After, LONG Count)
+{
+    LONG Changed = 0;
+
+    for (LONG i = 0; Before && After && i < Count; i++)
+        Changed += Before[i] != After[i];
+    return Changed;
 }
 
 static VOID
@@ -8656,72 +8688,80 @@ TestDockControlCenterLongOutputName(HWND Flyout, LONG Width, LONG SoundTop, UINT
     static WCHAR LongName[] = L"Digital Audio Output With A Deliberately Long Endpoint Description";
     IMMDeviceEnumerator *Enumerator = NULL;
     IMMDeviceCollection *Outputs = NULL;
-    IMMDevice *Device = NULL;
     IPropertyStore *Store = NULL;
-    PROPVARIANT Saved, Value;
-    WCHAR Default[256];
-    PWSTR Id = NULL;
+    SAVED_DEFAULT_OUTPUT Setting;
+    PROPVARIANT Saved, Value, Restored;
+    WCHAR Default[256], Id[256], Written[256];
     UINT Count = 0, Index;
     LONG Left = MulDiv(12 + 12, Dpi, 96), Top = SoundTop + MulDiv(10, Dpi, 96);
-    LONG Cx = MulDiv(40, Dpi, 96), Cy = MulDiv(18, Dpi, 96), Changed = 0;
-    ULONG *Before, *After;
+    LONG Cx = MulDiv(40, Dpi, 96), Cy = MulDiv(18, Dpi, 96);
+    LONG NameLeft = MulDiv(12 + 12 + 60, Dpi, 96), NameCx = Width - MulDiv(12 + 12 + 20 + 4, Dpi, 96) - NameLeft;
+    ULONG *Title, *Name, *LongTitle, *LongNameStrip;
     BOOL bCom = SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
 
     PropVariantInit(&Saved);
-    if (FAILED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator,
-                                (void **)&Enumerator)) ||
-        !GetDefaultOutputId(Enumerator, Default, _countof(Default)) ||
-        FAILED(IMMDeviceEnumerator_EnumAudioEndpoints(Enumerator, eRender, DEVICE_STATE_ACTIVE, &Outputs)) ||
-        FAILED(IMMDeviceCollection_GetCount(Outputs, &Count)) ||
-        FAILED(IMMDeviceEnumerator_GetDevice(Enumerator, Default, &Device)) ||
-        FAILED(IMMDevice_OpenPropertyStore(Device, STGM_READWRITE, &Store)) ||
-        FAILED(Store->lpVtbl->GetValue(Store, &PKEY_Device_DeviceDesc, &Saved)) || Saved.vt != VT_LPWSTR)
+    PropVariantInit(&Restored);
+    if (SUCCEEDED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator,
+                                   (void **)&Enumerator)) &&
+        GetDefaultOutputId(Enumerator, Default, _countof(Default)) &&
+        SUCCEEDED(IMMDeviceEnumerator_EnumAudioEndpoints(Enumerator, eRender, DEVICE_STATE_ACTIVE, &Outputs)) &&
+        SUCCEEDED(IMMDeviceCollection_GetCount(Outputs, &Count)))
+        Store = OpenOutputStore(Enumerator, Default);
+    if (!Store || FAILED(Store->lpVtbl->GetValue(Store, &PKEY_Device_DeviceDesc, &Saved)) || Saved.vt != VT_LPWSTR ||
+        !SaveDefaultOutput(&Setting))
     {
         skip("No writable audio output description, the output name of the control centre is not checked\n");
         Count = 0;
     }
-    for (Index = 0; Index < Count; Index++)
+    for (Index = 0; Index < Count && Index < CONTROL_CENTER_OUTPUT_ROWS; Index++)
     {
-        IMMDevice *Item = NULL;
-        BOOL Match = FALSE;
-
-        if (SUCCEEDED(IMMDeviceCollection_Item(Outputs, Index, &Item)) && SUCCEEDED(IMMDevice_GetId(Item, &Id)))
-            Match = !wcscmp(Id, Default);
-        if (Id)
-            CoTaskMemFree(Id);
-        Id = NULL;
-        if (Item)
-            IMMDevice_Release(Item);
-        if (Match)
+        if (GetOutputId(Outputs, Index, Id, _countof(Id)) && !wcscmp(Id, Default))
             break;
     }
-    if (Index < Count)
+    if (Index < Count && Index < CONTROL_CENTER_OUTPUT_ROWS)
     {
-        Before = PrintFlyoutStrip(Flyout, Left, Top, Cx, Cy);
+        ChooseControlCenterOutput(Flyout, Width, SoundTop, Index, Dpi);
+        Title = PrintFlyoutStrip(Flyout, Left, Top, Cx, Cy);
+        Name = PrintFlyoutStrip(Flyout, NameLeft, Top, NameCx, Cy);
         PropVariantInit(&Value);
         Value.vt = VT_LPWSTR;
         Value.pwszVal = LongName;
         ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &PKEY_Device_DeviceDesc, &Value)),
            "The description of the default output could not be changed\n");
+        ok(OutputNameContains(Enumerator, Default, LongName), "The name of the default output does not carry the "
+           "description \"%ls\"\n", LongName);
         ChooseControlCenterOutput(Flyout, Width, SoundTop, Index, Dpi);
-        After = PrintFlyoutStrip(Flyout, Left, Top, Cx, Cy);
-        ok(Before && After, "The control centre could not be printed\n");
-        for (LONG i = 0; Before && After && i < Cx * Cy; i++)
-            Changed += Before[i] != After[i];
-        ok(Changed == 0, "The output name \"%ls\" is drawn over the title of the control centre's sound card, %ld of its "
-           "pixels changed\n", LongName, Changed);
-        Store->lpVtbl->SetValue(Store, &PKEY_Device_DeviceDesc, &Saved);
+        LongTitle = PrintFlyoutStrip(Flyout, Left, Top, Cx, Cy);
+        LongNameStrip = PrintFlyoutStrip(Flyout, NameLeft, Top, NameCx, Cy);
+        ok(ReadDefaultOutput(Written, _countof(Written)) == ERROR_SUCCESS && !wcscmp(Written, Default),
+           "Choosing output %u of the control centre made %ls the default output instead of %ls\n", Index,
+           Written[0] ? Written : L"no device", Default);
+        ok(Title && Name && LongTitle && LongNameStrip, "The control centre could not be printed\n");
+        ok(CountChangedPixels(Name, LongNameStrip, NameCx * Cy) > 0,
+           "The control centre still shows the previous output name after the description became \"%ls\"\n", LongName);
+        ok(CountChangedPixels(Title, LongTitle, Cx * Cy) == 0,
+           "The output name \"%ls\" is drawn over the title of the control centre's sound card, %ld of its pixels "
+           "changed\n", LongName, CountChangedPixels(Title, LongTitle, Cx * Cy));
+        ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &PKEY_Device_DeviceDesc, &Saved)),
+           "The description of the default output could not be restored\n");
+        ok(SUCCEEDED(Store->lpVtbl->GetValue(Store, &PKEY_Device_DeviceDesc, &Restored)) && Restored.vt == VT_LPWSTR &&
+               !wcscmp(Restored.pwszVal, Saved.pwszVal),
+           "The description of the default output is not back to \"%ls\"\n", Saved.pwszVal);
         ChooseControlCenterOutput(Flyout, Width, SoundTop, Index, Dpi);
-        if (Before)
-            HeapFree(GetProcessHeap(), 0, Before);
-        if (After)
-            HeapFree(GetProcessHeap(), 0, After);
+        RestoreDefaultOutput(&Setting);
+        if (Title)
+            HeapFree(GetProcessHeap(), 0, Title);
+        if (Name)
+            HeapFree(GetProcessHeap(), 0, Name);
+        if (LongTitle)
+            HeapFree(GetProcessHeap(), 0, LongTitle);
+        if (LongNameStrip)
+            HeapFree(GetProcessHeap(), 0, LongNameStrip);
     }
+    PropVariantClear(&Restored);
     PropVariantClear(&Saved);
     if (Store)
         Store->lpVtbl->Release(Store);
-    if (Device)
-        IMMDevice_Release(Device);
     if (Outputs)
         IMMDeviceCollection_Release(Outputs);
     if (Enumerator)
