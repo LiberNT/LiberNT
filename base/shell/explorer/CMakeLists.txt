@@ -6,8 +6,11 @@ endif()
 
 list(APPEND SOURCE
     appbar.cpp
-    desktop.cpp
-    explorer.cpp
+    host/autostart.cpp
+    host/desktophost.cpp
+    host/main.cpp
+    host/services.cpp
+    host/taskbarprefs.cpp
     kickoff.cpp
     plasmaaudio.cpp
     plasmabluetooth.cpp
@@ -20,12 +23,9 @@ list(APPEND SOURCE
     plasmatoast.cpp
     plasmatray.cpp
     quicklinks.cpp
-    settings.cpp
-    shellservice.cpp
     startbutton.cpp
     taskicon.cpp
     startmnu2.cpp
-    startup.cpp
     syspager.cpp
     taskband.cpp
     taskbarpin.cpp

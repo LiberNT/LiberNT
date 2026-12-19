@@ -202,6 +202,9 @@ InternalExplicitAccessAToW(
     _In_reads_(Count) PEXPLICIT_ACCESS_A AccessEntriesA,
     _Out_ PEXPLICIT_ACCESS_W *AccessEntriesW);
 
+struct _EVENT_TRACE;
+VOID EtwpDispatchClassCallback(_Inout_ struct _EVENT_TRACE *Event);
+
 /* heap allocation helpers */
 static void *heap_alloc( size_t len ) __WINE_ALLOC_SIZE(1);
 static inline void *heap_alloc( size_t len )

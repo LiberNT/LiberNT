@@ -69,6 +69,7 @@
     ROS_SYSCALL_ENTRY( NtExtendSection ) \
     ROS_SYSCALL_ENTRY( NtFlushWriteBuffer ) \
     ROS_SYSCALL_ENTRY( NtFreeUserPhysicalPages ) \
+    ROS_SYSCALL_ENTRY( NtGetCachedSigningLevel ) \
     ROS_SYSCALL_ENTRY( NtGetCurrentProcessorNumberEx ) \
     ROS_SYSCALL_ENTRY( NtGetDevicePowerState ) \
     ROS_SYSCALL_ENTRY( NtGetNotificationResourceManager ) \
@@ -131,6 +132,7 @@
     ROS_SYSCALL_ENTRY( NtRollforwardTransactionManager ) \
     ROS_SYSCALL_ENTRY( NtSaveKeyEx ) \
     ROS_SYSCALL_ENTRY( NtSaveMergedKeys ) \
+    ROS_SYSCALL_ENTRY( NtSetCachedSigningLevel ) \
     ROS_SYSCALL_ENTRY( NtSetBootEntryOrder ) \
     ROS_SYSCALL_ENTRY( NtSetBootOptions ) \
     ROS_SYSCALL_ENTRY( NtSetDefaultHardErrorPort ) \

@@ -1231,6 +1231,54 @@ NtfsEvictCachedRecord(_In_ PVolumeContextBlock VolCB,
     }
 }
 
+VOID
+NtfsEvictCachedRecordsOfFile(_In_ PVolumeContextBlock VolCB,
+                             _In_ ULONGLONG FileReference)
+{
+    ULONGLONG RecordNumber = FileReference & 0xFFFFFFFFFFFFULL;
+    PLIST_ENTRY Bucket;
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Next;
+    LIST_ENTRY DoomedList;
+
+    if (!VolCB)
+        return;
+
+    InitializeListHead(&DoomedList);
+    Bucket = &VolCB->RecordIdentityHash[RecordNumber & (NTFS_RECORD_CACHE_BUCKETS - 1)];
+    ExAcquireFastMutex(&VolCB->RecordCacheMutex);
+    for (Entry = Bucket->Flink; Entry != Bucket; Entry = Next)
+    {
+        PNtfsCachedRecord Candidate = CONTAINING_RECORD(Entry, NtfsCachedRecord, IdentityLink);
+
+        Next = Entry->Flink;
+        if ((Candidate->FileReference & 0xFFFFFFFFFFFFULL) != RecordNumber)
+            continue;
+        ASSERT(Candidate->InUse >= 0);
+        RemoveEntryList(&Candidate->IdentityLink);
+        InitializeListHead(&Candidate->IdentityLink);
+        if (Candidate->Evicted)
+            continue;
+        ASSERT(VolCB->RecordCacheCount > 0);
+        RemoveEntryList(&Candidate->Link);
+        RemoveEntryList(&Candidate->HashLink);
+        VolCB->RecordCacheCount--;
+        Candidate->Evicted = TRUE;
+        if (Candidate->InUse == 0)
+            InsertTailList(&DoomedList, &Candidate->Link);
+    }
+    ExReleaseFastMutex(&VolCB->RecordCacheMutex);
+
+    while (!IsListEmpty(&DoomedList))
+    {
+        PNtfsCachedRecord Doomed = CONTAINING_RECORD(RemoveHeadList(&DoomedList), NtfsCachedRecord, Link);
+
+        if (Doomed->Record)
+            NtfsFileRecordDestroy(Doomed->Record);
+        ExFreePoolWithTag(Doomed, TAG_NTFS);
+    }
+}
+
 PWCHAR
 NtfsCopyCachedRecordName(_In_ PVolumeContextBlock VolCB,
                          _In_ ULONGLONG FileReference,

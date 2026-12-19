@@ -8454,7 +8454,7 @@ static UINT
 ControlCenterOutputRows(const RECT *Work, LONG Height, UINT Count, UINT Dpi)
 {
     LONG Row = MulDiv(36, Dpi, 96), Free = Work->bottom - Work->top - MulDiv(4 + 12, Dpi, 96) - Height;
-    UINT Rows = Free >= Row ? (UINT)(Free / Row) : 1;
+    UINT Rows = Free >= Row ? (UINT)(Free / Row) : 0;
 
     return min(Rows, min(Count, CONTROL_CENTER_OUTPUT_ROWS));
 }
@@ -8535,8 +8535,30 @@ TestDockControlCenterOutputScroll(HWND Flyout, LONG Width, LONG Height, LONG Sou
         return;
     }
     Small = Work;
-    Small.top = Work.bottom - Height - MulDiv(4 + 12, Dpi, 96) - Row - Row / 2;
-    ok(SystemParametersInfoW(SPI_SETWORKAREA, 0, &Small, 0), "The work area could not be reduced\n");
+    Small.top = Work.bottom - Height - MulDiv(4 + 12, Dpi, 96) - Row / 2;
+    if (!SystemParametersInfoW(SPI_SETWORKAREA, 0, &Small, 0))
+    {
+        ok(0, "The work area could not be reduced below one output row\n");
+        return;
+    }
+    OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
+    if (GetWindowRect(Flyout, &Rect))
+    {
+        ok(Rect.bottom - Rect.top == Height, "With no room for an output row the control centre grew from %ld to %ld\n",
+           Height, Rect.bottom - Rect.top);
+        ok(Rect.top >= Small.top, "The control centre starts at %ld, above the work area at %ld\n", Rect.top, Small.top);
+        if (Rect.bottom - Rect.top > Height)
+            OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
+    }
+    else
+        ok(0, "Could not read the control centre bounds\n");
+
+    Small.top -= Row;
+    if (!SystemParametersInfoW(SPI_SETWORKAREA, 0, &Small, 0))
+    {
+        ok(0, "The work area could not be set to fit one output row\n");
+        goto Restore;
+    }
     OpenControlCenterOutputs(Flyout, Width, SoundTop, Dpi);
     GetWindowRect(Flyout, &Rect);
     ok(Rect.bottom - Rect.top == Height + Row, "In a work area with room for one output row, the output list of the "
@@ -8555,6 +8577,8 @@ TestDockControlCenterOutputScroll(HWND Flyout, LONG Width, LONG Height, LONG Sou
        Written, Rows - 1, Last);
     ok(FlyoutHeight(Flyout) == Height, "The output list of the control centre stayed open after an output was chosen "
        "(%ld pixels high instead of %ld)\n", FlyoutHeight(Flyout), Height);
+
+Restore:
     ok(SystemParametersInfoW(SPI_SETWORKAREA, 0, &Work, 0), "The work area could not be restored\n");
 }
 
