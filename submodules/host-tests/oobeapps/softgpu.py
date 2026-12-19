@@ -5,38 +5,110 @@
 
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-source, build = map(Path, sys.argv[1:])
+source, build = map(Path, sys.argv[1:3])
 sys.path.insert(0, str(source / "sdk/tools"))
 from validate_softgpu import validate
 
 
 class BasicRender(unittest.TestCase):
+    def test_missing_loader(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "loader.cmake"
+            script.write_text('function(add_subdirectory)\nendfunction()\n'
+                              'set(REACTOS_SOURCE_DIR "${CMAKE_CURRENT_LIST_DIR}")\n'
+                              f'include("{source.as_posix()}/dll/win32/CMakeLists.txt")\n')
+            for option in ("SOFTGPU_D3D_PAYLOAD", "MESA_SWCORE_BUILTIN", "ENABLE_MESA_LLVMPIPE"):
+                with self.subTest(option=option):
+                    result = subprocess.run(["cmake", f"-D{option}=ON", "-P", script],
+                                            capture_output=True, text=True)
+                    if option != "SOFTGPU_D3D_PAYLOAD":
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("vulkan-1", result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_system_loader(self):
+        for config in sys.argv[3:] or ["Debug"]:
+            for image in ("preinstall", "bootcd", "livecd"):
+                entries = {}
+                for suffix in ("", ".optional"):
+                    manifest = build / f"boot/{image}{suffix}.{config}.lst"
+                    for line in manifest.read_text().splitlines():
+                        dest, _, origin = line.partition("=")
+                        entries.setdefault(dest.lower(), []).append((suffix, Path(origin)))
+                for directory, root in (("system32", build), ("syswow64", build / "_wow64_i386")):
+                    prefix = f"reactos/{directory}/"
+                    loaders = entries.get(prefix + "vulkan-1.dll", [])
+                    if not loaders and (prefix + "kernel32.dll" not in entries or
+                                        not (source / "submodules/mesa/include/vulkan/vulkan.h").exists()):
+                        continue
+                    with self.subTest(config=config, image=image, directory=directory):
+                        self.assertEqual(len(loaders), 1, loaders)
+                        suffix, path = loaders[0]
+                        self.assertEqual(suffix, "")
+                        self.assertEqual(path.name, "vulkan-1.dll")
+                        self.assertIn(root / "dll/win32/vulkan-1", path.parents)
+
     def test_image(self):
-        files = dict(line.split("=", 1) for line in (build / "boot/preinstall.cmake.lst").read_text().splitlines()
-                     if line.startswith("reactos/system32/") and "=" in line)
-        core = files.get("reactos/system32/mesa_swcore.dll")
-        if not core:
-            self.skipTest("No shared-core payload selected")
-        root = Path(core).parent
-        for name in ("softgpud3d.dll", "softgpud3d12.dll", "mesa_llvmpipe.dll", "vulkan_lvp.dll", "lvp_icd.json"):
-            self.assertEqual(Path(files["reactos/system32/" + name]), root / name)
-        installed = Path(files["reactos/system32/oobe/oobeapps.inf"]).read_text()
-        self.assertNotRegex(installed, r"(?i)llvmpipe|softwaregraphics|softgpud3d")
+        for config in sys.argv[3:] or ["Debug"]:
+            with self.subTest(config=config):
+                self.check_images(config)
+
+    def check_images(self, config):
+        apps = source / "base/setup/libernt/oobeapps.inf"
+        images = {}
+        system = "reactos/system32/"
+        drivers = ("mesa_swcore.dll", "softgpud3d.dll", "softgpud3d12.dll",
+                   "mesa_llvmpipe.dll", "vulkan_lvp.dll", "lvp_icd.json")
+        core = system + "mesa_swcore.dll"
+        oobe = system + "oobe/oobeapps.inf"
+        unique = {system + name for name in drivers} | {oobe}
+        for image in ("preinstall", "bootcd", "livecd"):
+            lines = (build / f"boot/{image}.{config}.lst").read_text().splitlines()
+            files = {}
+            for line in lines:
+                path, _, origin = line.partition("=")
+                if path.lower() in unique:
+                    path = path.lower()
+                    self.assertNotIn(path, files.keys(), image)
+                files[path] = origin
+            images[image] = files
+        if not any(core in files for files in images.values()):
+            for image, files in images.items():
+                self.assertEqual(Path(files[oobe]), apps, image)
+            return
+
         expected = []
         graphics = False
-        for line in (source / "base/setup/libernt/oobeapps.inf").read_text().splitlines():
+        for line in apps.read_text().splitlines():
             if line.startswith("["):
                 graphics = line.startswith("[LLVMpipe.")
             if not graphics and not line.startswith("LLVMpipe."):
                 expected.append(line)
-        self.assertEqual(installed.splitlines(), expected)
+        root = Path(images["preinstall"][core]).parent
+        runtimes = ("dxgi.dll", "d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll", "d3d12.dll",
+                    "opengl32.dll", "vulkan-1.dll", "drivers/BasicDisplay.sys", "drivers/BasicRender.sys")
+        required = {system + name for name in runtimes}
+        required.add("reactos/3rdParty/mesa-llvmpipe-licenses.zip")
+        for image, files in images.items():
+            with self.subTest(image=image):
+                for name in drivers:
+                    self.assertEqual(Path(files[system + name]), root / name)
+                self.assertFalse(required.difference(files))
+                installed = Path(files[oobe]).read_text()
+                self.assertNotRegex(installed, r"(?i)llvmpipe|softwaregraphics|softgpud3d")
+                self.assertEqual(installed.splitlines(), expected)
         registry = (build / "drivers/directx/softgpu_root_reg.inf").read_text()
         self.assertEqual(registry.count('"OpenGLDriverName",0x00000000,"mesa_llvmpipe.dll"'), 3)
+        self.assertEqual(registry.count(r'"VulkanDriverName",0x00010000,"%SystemRoot%\System32\lvp_icd.json"'), 3)
+        self.assertEqual(registry.count('"UserModeDriverName",0x00010000,"<>","softgpud3d.dll",'
+                                        '"softgpud3d.dll","softgpud3d12.dll"'), 3)
 
     def test_bad_prefab(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -13,6 +13,7 @@ add_test(NAME oobeapps.detect COMMAND oobeapps_detect ${REACTOS_HOST_SOURCE_ROOT
 
 if(REACTOS_BINARY_DIR AND EXISTS "${REACTOS_BINARY_DIR}/boot/preinstall.cmake.lst")
     find_program(OOBE_PYTHON NAMES python3 python REQUIRED)
+    load_cache("${REACTOS_BINARY_DIR}" READ_WITH_PREFIX image_ CMAKE_BUILD_TYPE CMAKE_CONFIGURATION_TYPES)
     add_test(NAME oobeapps.softgpu COMMAND "${OOBE_PYTHON}" -B "${CMAKE_CURRENT_SOURCE_DIR}/softgpu.py"
-        "${REACTOS_HOST_SOURCE_ROOT}" "${REACTOS_BINARY_DIR}")
+        "${REACTOS_HOST_SOURCE_ROOT}" "${REACTOS_BINARY_DIR}" ${image_CMAKE_BUILD_TYPE} ${image_CMAKE_CONFIGURATION_TYPES})
 endif()

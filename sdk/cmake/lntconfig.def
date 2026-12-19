@@ -373,8 +373,8 @@ config MESA_LLVMPIPE_FROM_SOURCE
     depends MESA_GALLIUM_FROM_SOURCE=y
     help
       Instead of the release payload, replace softpipe with LLVMpipe in
-      mesa_gallium.dll and package the Lavapipe Vulkan ICD with the Khronos
-      Vulkan loader. LLVM's Windows static libraries and native
+      mesa_gallium.dll and package the Lavapipe Vulkan ICD. LiberNT supplies
+      the Vulkan loader. LLVM's Windows static libraries and native
       code-generation tools are built automatically; the first build
       downloads pinned sources and needs several GB of free space.
 

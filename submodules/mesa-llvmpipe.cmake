@@ -77,9 +77,6 @@ set(VULKAN_HEADERS_PREFIX "${MESA_WORK_DIR}/vulkan-headers-install")
 set(DIRECTX_HEADERS_SOURCE_DIR "${MESA_WORK_DIR}/directx-headers-source")
 set(DIRECTX_HEADERS_BINARY_DIR "${MESA_WORK_DIR}/directx-headers-build")
 set(DIRECTX_HEADERS_PREFIX "${MESA_WORK_DIR}/directx-headers-install")
-set(VULKAN_LOADER_SOURCE_DIR "${MESA_WORK_DIR}/vulkan-loader-source")
-set(VULKAN_LOADER_BINARY_DIR "${MESA_WORK_DIR}/vulkan-loader-build")
-set(VULKAN_LOADER_DLL "${MESA_WORK_DIR}/vulkan-1.dll")
 set(MESA_LICENSES "${MESA_WORK_DIR}/mesa-licenses.zip")
 file(MAKE_DIRECTORY "${MESA_WORK_DIR}")
 include(ExternalProject)
@@ -221,7 +218,6 @@ if(NOT (ARCH MATCHES "^(amd64|arm64|i386|riscv64)$" AND NOT ARM64EC_RUNTIME))
     return()
 endif()
 
-# Keep the loader and headers on the same release as Mesa's Vulkan API files.
 ExternalProject_Add(vulkan-headers-build
     EXCLUDE_FROM_ALL TRUE
     PREFIX "${MESA_WORK_DIR}/vulkan-headers-prefix"
@@ -267,66 +263,30 @@ ExternalProject_Add(directx-headers-build
     USES_TERMINAL_BUILD TRUE)
 ExternalProject_Add_StepDependencies(directx-headers-build configure mesa_llvmpipe_sdk_libs)
 
-ExternalProject_Add(vulkan-loader-build
-    EXCLUDE_FROM_ALL TRUE
-    DEPENDS vulkan-headers-build
-    PREFIX "${MESA_WORK_DIR}/vulkan-loader-prefix"
-    URL https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/v1.4.354.tar.gz
-    URL_HASH SHA256=4ecec678f4f356ccab8074d3dda89cd898fc40c6dd98f2e027cc8192fefc9b46
-    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    SOURCE_DIR "${VULKAN_LOADER_SOURCE_DIR}"
-    BINARY_DIR "${VULKAN_LOADER_BINARY_DIR}"
-    PATCH_COMMAND ${CMAKE_COMMAND}
-        -DPATCH_EXECUTABLE=${MESA_PATCH}
-        -DSOURCE_DIR=<SOURCE_DIR>
-        -DPATCH_FILE=${CMAKE_CURRENT_LIST_DIR}/vulkan-loader-reactos.patch
-        -P ${CMAKE_CURRENT_LIST_DIR}/vulkan-loader-apply-patch.cmake
-    CMAKE_GENERATOR Ninja
-    CMAKE_ARGS
-        ${MESA_SDK_CMAKE_ARGS}
-        ${REACTOS_NESTED_COMPILER_LAUNCHER}
-        -DCMAKE_BUILD_TYPE=Release
-        -DCMAKE_PREFIX_PATH=${VULKAN_HEADERS_PREFIX}
-        -DUSE_GAS=ON
-        -DBUILD_TESTS=OFF
-        -DBUILD_WERROR=OFF
-    BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target vulkan
-    INSTALL_COMMAND ""
-    BUILD_BYPRODUCTS "${VULKAN_LOADER_BINARY_DIR}/loader/vulkan-1.dll"
-    USES_TERMINAL_CONFIGURE TRUE
-    USES_TERMINAL_BUILD TRUE)
-ExternalProject_Add_StepDependencies(vulkan-loader-build configure mesa_llvmpipe_sdk_libs)
-
 # Declare the packaged files at the step that actually creates them. This
 # also regenerates any file if it was removed after a successful build.
 add_custom_command(
-    OUTPUT "${MESA_LAVAPIPE_DLL}" "${MESA_LAVAPIPE_MANIFEST}" "${VULKAN_LOADER_DLL}" "${MESA_LICENSES}"
+    OUTPUT "${MESA_LAVAPIPE_DLL}" "${MESA_LAVAPIPE_MANIFEST}" "${MESA_LICENSES}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_LAVAPIPE_BUILD_DLL}" "${MESA_LAVAPIPE_DLL}"
     COMMAND ${MESA_STRIP} --strip-debug "${MESA_LAVAPIPE_DLL}"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_LAVAPIPE_BUILD_MANIFEST}" "${MESA_LAVAPIPE_MANIFEST}"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VULKAN_LOADER_BINARY_DIR}/loader/vulkan-1.dll" "${VULKAN_LOADER_DLL}"
-    COMMAND ${MESA_STRIP} --strip-debug "${VULKAN_LOADER_DLL}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${MESA_WORK_DIR}/license-bundle"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_SOURCE_DIR}/docs/license.rst" "${MESA_WORK_DIR}/license-bundle/Mesa-LICENSE.rst"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${MESA_SOURCE_DIR}/licenses" "${MESA_WORK_DIR}/license-bundle/mesa"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${MESA_LLVM_LICENSE_FILE}" "${MESA_WORK_DIR}/license-bundle/LLVM-LICENSE.TXT"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VULKAN_HEADERS_SOURCE_DIR}/LICENSE.md" "${MESA_WORK_DIR}/license-bundle/Vulkan-Headers-LICENSE.md"
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${VULKAN_HEADERS_SOURCE_DIR}/LICENSES" "${MESA_WORK_DIR}/license-bundle/vulkan-headers"
-    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${VULKAN_LOADER_SOURCE_DIR}/LICENSE.txt" "${MESA_WORK_DIR}/license-bundle/Vulkan-Loader-LICENSE.txt"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${VULKAN_LOADER_SOURCE_DIR}/LICENSES" "${MESA_WORK_DIR}/license-bundle/vulkan-loader"
     COMMAND ${CMAKE_COMMAND} -E copy_if_different "${DIRECTX_HEADERS_SOURCE_DIR}/LICENSE" "${MESA_WORK_DIR}/license-bundle/DirectX-Headers-LICENSE.txt"
-    COMMAND ${CMAKE_COMMAND} -E chdir "${MESA_WORK_DIR}/license-bundle" ${CMAKE_COMMAND} -E tar cf "${MESA_LICENSES}" --format=zip Mesa-LICENSE.rst mesa LLVM-LICENSE.TXT Vulkan-Headers-LICENSE.md vulkan-headers Vulkan-Loader-LICENSE.txt vulkan-loader DirectX-Headers-LICENSE.txt
-    DEPENDS mesa_gallium_build vulkan-loader-build
+    COMMAND ${CMAKE_COMMAND} -E chdir "${MESA_WORK_DIR}/license-bundle" ${CMAKE_COMMAND} -E tar cf "${MESA_LICENSES}" --format=zip Mesa-LICENSE.rst mesa LLVM-LICENSE.TXT Vulkan-Headers-LICENSE.md vulkan-headers DirectX-Headers-LICENSE.txt
+    DEPENDS mesa_gallium_build vulkan-headers-build
         "${MESA_LAVAPIPE_BUILD_DLL}"
         "${MESA_LAVAPIPE_BUILD_MANIFEST}"
-        "${VULKAN_LOADER_BINARY_DIR}/loader/vulkan-1.dll"
     VERBATIM)
 
-add_custom_target(mesa-llvmpipe DEPENDS "${MESA_LAVAPIPE_DLL}" "${MESA_LAVAPIPE_MANIFEST}" "${VULKAN_LOADER_DLL}" "${MESA_LICENSES}")
-add_dependencies(mesa-llvmpipe mesa_gallium)
+add_custom_target(mesa-llvmpipe DEPENDS "${MESA_LAVAPIPE_DLL}" "${MESA_LAVAPIPE_MANIFEST}" "${MESA_LICENSES}")
+add_dependencies(mesa-llvmpipe mesa_gallium vulkan-1)
 add_cd_file(FILE "${MESA_LAVAPIPE_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
 add_cd_file(FILE "${MESA_LAVAPIPE_MANIFEST}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
-add_cd_file(FILE "${VULKAN_LOADER_DLL}" TARGET mesa-llvmpipe DESTINATION reactos/system32 FOR all)
 add_cd_file(FILE "${MESA_LICENSES}" TARGET mesa-llvmpipe DESTINATION reactos/3rdParty FOR all)
 add_registry_inf(mesa-llvmpipe.inf)
 add_dependencies(submodules mesa-llvmpipe)

@@ -56,7 +56,12 @@ builds a payload from the vendored Mesa source and static Windows LLVM
 installations; publish a new release name and update the pinned hashes when
 Mesa or LLVM changes.
 
-### Installed systems
+With a `swcore-v1` payload, the image always includes `mesa_swcore.dll`,
+all four driver DLLs and `lvp_icd.json`. Setup does not offer a separate MSI.
+Only LiberNT builds and installs `vulkan-1.dll` in System32 and, when enabled,
+SysWOW64. Mesa provides the ICD, not the loader.
+
+### Installed systems with older payloads
 
 On an installed AMD64 system with a basic display adapter, select
 **LLVMpipe and Lavapipe software OpenGL and Vulkan (x64)** in LiberNT Setup
@@ -97,7 +102,7 @@ ReactOS build does not invoke Mesa's alternative build-system files.
 
 CMake builds static Windows LLVM **22.1.8** from its official, SHA-256-pinned
 source archive, including the native TableGen tools needed for cross builds.
-The Vulkan loader and header archives are likewise pinned to Khronos release
+The Vulkan header archive is likewise pinned to Khronos release
 **1.4.354**, matching Mesa's Vulkan headers. Microsoft DirectX-Headers
 **1.619.1** supplies the build-only Windows WSI declarations.
 Both Mesa DLLs use that target LLVM installation. Host LLVM libraries must
@@ -109,8 +114,8 @@ Alternatively, `MESA_LLVM_SOURCE_ROOT` can reuse an already extracted LLVM
 install directories. Do not extract or update that shared source while a
 consumer is building it.
 
-Compiler caches are disabled for the external builds. LLVM, the Vulkan loader,
-and their downloaded dependencies live under the selected build tree's
+Compiler caches are disabled for the external builds. LLVM and the downloaded
+headers live under the selected build tree's
 `submodules/mesa-llvmpipe/`. WGL and Lavapipe are compiled together under
 `dll/opengl/mesa_gallium/mesa-source/cmake-build`, sharing generated sources and
 common static libraries. The vendored Mesa source is not copied, patched, or
@@ -125,11 +130,9 @@ updated by CMake, and dependency fallbacks are disabled.
   not compiled into this optional ARM64 configuration.
 - `vulkan_lvp.dll` and `lvp_icd.json`: Mesa Lavapipe's software Vulkan ICD
   and loader manifest, packaged in `reactos/system32`.
-- `vulkan-1.dll`: Khronos Vulkan Loader 1.4.354, packaged in
-  `reactos/system32`. The small ReactOS adaptation expands environment strings
-  in machine-wide ICD registry value names, allowing an image-independent
-  `%SystemRoot%` path.
-- `mesa-licenses.zip`: Mesa, LLVM, Vulkan-Headers, Vulkan-Loader and
+- `vulkan-1.dll`: the system loader built from `dll/win32/vulkan-1`.
+  Building Mesa from source does not replace either system loader.
+- `mesa-licenses.zip`: Mesa, LLVM, Vulkan-Headers and
   DirectX-Headers licensing, packaged under
   `reactos/3rdParty`.
 - No Mesa replacement `opengl32.dll` or D3D12 backend is built by this target.
@@ -137,10 +140,8 @@ updated by CMake, and dependency fallbacks are disabled.
 - Enabled image builds register `mesa_gallium.dll` as the `MSOGL` fallback ICD.
   ReactOS tries this only when neither WDDM nor XPDM publishes an ICD; missing
   or unusable registration retains the built-in software fallback.
-- Enabled image builds register the Lavapipe manifest in the standard
-  machine-wide Vulkan Drivers key and also set `VK_ADD_DRIVER_FILES` for
-  non-elevated processes. Both are additive: a later Intel or other vendor
-  Vulkan ICD remains visible to the same Khronos loader.
+- BasicRender names the Lavapipe manifest through `VulkanDriverName` and
+  `VulkanDriverNameWow` for native and 32-bit applications respectively.
 
 Building/packaging the DLL does **not** prove that ReactOS discovers the ICD or
 that an application renders correctly. A focused ARM64 ReactOS QEMU probe on
