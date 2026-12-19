@@ -261,6 +261,158 @@ Test_WSAIoctl_BaseHandle(void)
     WSACleanup();
 }
 
+static void CheckLoopbackFastPath(SOCKET Socket, void *Input, DWORD Size, int Expected, const char *Name)
+{
+    DWORD Bytes = 0xdeadbeef;
+    int Result, Error;
+
+    Result = WSAIoctl(Socket, SIO_LOOPBACK_FAST_PATH, Input, Size, NULL, 0, &Bytes, NULL, NULL);
+    Error = WSAGetLastError();
+    ok(Expected ? Result == SOCKET_ERROR && Error == Expected : Result == 0,
+       "%s returned %d, error %d, expected %d\n", Name, Result, Error, Expected);
+    ok(Bytes == 0, "%s returned %lu bytes\n", Name, Bytes);
+}
+
+static void CheckLoopbackCompletion(void)
+{
+    WSAOVERLAPPED Overlapped = {0};
+    LPOVERLAPPED Completed = NULL;
+    DWORD Enable = 1, Bytes = 0xdeadbeef;
+    ULONG_PTR Key = 0;
+    HANDLE Port;
+    SOCKET Socket;
+    int Result, Error;
+    BOOL Dequeued;
+
+    Socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
+    ok(Socket != INVALID_SOCKET, "WSASocketW failed with %d\n", WSAGetLastError());
+    if (Socket == INVALID_SOCKET)
+        return;
+
+    Overlapped.hEvent = WSACreateEvent();
+    ok(Overlapped.hEvent != WSA_INVALID_EVENT, "WSACreateEvent failed with %d\n", WSAGetLastError());
+    if (Overlapped.hEvent != WSA_INVALID_EVENT)
+    {
+        Result = WSAIoctl(Socket, SIO_LOOPBACK_FAST_PATH, &Enable, sizeof(Enable), NULL, 0, NULL, &Overlapped, NULL);
+        Error = WSAGetLastError();
+        ok(Result == SOCKET_ERROR && Error == WSAEFAULT, "Null count returned %d, error %d\n", Result, Error);
+        ok(WaitForSingleObject(Overlapped.hEvent, 0) == WAIT_TIMEOUT, "Invalid call signaled the event\n");
+        WSAResetEvent(Overlapped.hEvent);
+        Result = WSAIoctl(Socket, SIO_LOOPBACK_FAST_PATH, &Enable, sizeof(Enable), NULL, 0, &Bytes, &Overlapped, NULL);
+        ok(!Result && !Bytes, "Event call returned %d, bytes %lu, error %d\n", Result, Bytes, WSAGetLastError());
+        ok(WaitForSingleObject(Overlapped.hEvent, 0) == WAIT_OBJECT_0, "Missing event completion\n");
+        WSACloseEvent(Overlapped.hEvent);
+    }
+
+    Port = CreateIoCompletionPort((HANDLE)Socket, NULL, 0x1234, 0);
+    ok(Port != NULL, "CreateIoCompletionPort failed with %lu\n", GetLastError());
+    if (Port)
+    {
+        ZeroMemory(&Overlapped, sizeof(Overlapped));
+        Bytes = 0xdeadbeef;
+        Result = WSAIoctl(Socket, SIO_LOOPBACK_FAST_PATH, &Enable, sizeof(Enable), NULL, 0, &Bytes, &Overlapped, NULL);
+        ok(!Result && !Bytes, "Port call returned %d, bytes %lu, error %d\n", Result, Bytes, WSAGetLastError());
+        Bytes = 0xdeadbeef;
+        Dequeued = GetQueuedCompletionStatus(Port, &Bytes, &Key, &Completed, 0);
+        ok(Dequeued && !Bytes && Key == 0x1234 && Completed == &Overlapped,
+           "Dequeued %d, bytes %lu, key %p, completed %p, expected %p\n", Dequeued, Bytes, (PVOID)Key, Completed, &Overlapped);
+        CloseHandle(Port);
+    }
+    closesocket(Socket);
+}
+
+START_TEST(loopback_fast_path)
+{
+    WSADATA Data;
+    SOCKET Listener, Client, Peer, Other;
+    SOCKADDR_IN Address = {0};
+    int Result, Length = sizeof(Address);
+    DWORD Enable[2] = {1, 0}, Disable = 0;
+    char Byte = 0;
+
+    Result = WSAStartup(MAKEWORD(2, 2), &Data);
+    ok(!Result, "WSAStartup returned %d\n", Result);
+    if (Result)
+        return;
+
+    CheckLoopbackCompletion();
+    Listener = socket(AF_INET, SOCK_STREAM, 0);
+    Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ok(Listener != INVALID_SOCKET, "Failed to create listener\n");
+    ok(Client != INVALID_SOCKET, "Failed to create client\n");
+    if (Listener == INVALID_SOCKET || Client == INVALID_SOCKET)
+        goto Cleanup;
+
+    CheckLoopbackFastPath(Listener, Enable, sizeof(DWORD), 0, "enable");
+    CheckLoopbackFastPath(Listener, &Disable, sizeof(Disable), 0, "disable");
+    CheckLoopbackFastPath(Listener, NULL, sizeof(DWORD), WSAEFAULT, "null");
+    CheckLoopbackFastPath(Listener, Enable, 0, WSAEFAULT, "empty");
+    CheckLoopbackFastPath(Listener, Enable, 1, 0, "one byte");
+    CheckLoopbackFastPath(Listener, Enable, sizeof(Enable), 0, "long");
+
+    Other = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    ok(Other != INVALID_SOCKET, "UDP socket failed with %d\n", WSAGetLastError());
+    if (Other != INVALID_SOCKET)
+    {
+        CheckLoopbackFastPath(Other, Enable, sizeof(DWORD), WSAEOPNOTSUPP, "UDP");
+        closesocket(Other);
+    }
+
+    Other = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+    if (Other != INVALID_SOCKET)
+    {
+        CheckLoopbackFastPath(Other, Enable, sizeof(DWORD), 0, "IPv6");
+        closesocket(Other);
+    }
+    else
+        skip("IPv6 socket failed with %d\n", WSAGetLastError());
+
+    Address.sin_family = AF_INET;
+    Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    Result = bind(Listener, (SOCKADDR *)&Address, Length);
+    ok(!Result, "bind failed with %d\n", WSAGetLastError());
+    if (Result)
+        goto Cleanup;
+    CheckLoopbackFastPath(Listener, Enable, sizeof(DWORD), 0, "bound");
+    Result = listen(Listener, 1);
+    ok(!Result, "listen failed with %d\n", WSAGetLastError());
+    if (Result)
+        goto Cleanup;
+    CheckLoopbackFastPath(Listener, Enable, sizeof(DWORD), 0, "listening");
+    Result = getsockname(Listener, (SOCKADDR *)&Address, &Length);
+    ok(!Result && Address.sin_port, "getsockname returned %d, port %u\n", Result, ntohs(Address.sin_port));
+    if (Result || !Address.sin_port)
+        goto Cleanup;
+    CheckLoopbackFastPath(Client, Enable, sizeof(DWORD), 0, "client");
+    Result = connect(Client, (SOCKADDR *)&Address, Length);
+    ok(!Result, "connect failed with %d\n", WSAGetLastError());
+    if (Result)
+        goto Cleanup;
+    CheckLoopbackFastPath(Client, Enable, sizeof(DWORD), WSAEOPNOTSUPP, "connected");
+    CheckLoopbackFastPath(Client, &Disable, sizeof(Disable), WSAEOPNOTSUPP, "connected disable");
+    Peer = accept(Listener, NULL, NULL);
+    ok(Peer != INVALID_SOCKET, "accept failed with %d\n", WSAGetLastError());
+    if (Peer != INVALID_SOCKET)
+    {
+        CheckLoopbackFastPath(Peer, Enable, sizeof(DWORD), WSAEOPNOTSUPP, "accepted");
+        Result = send(Client, "x", 1, 0);
+        ok(Result == 1, "send returned %d\n", Result);
+        if (Result == 1)
+        {
+            Result = recv(Peer, &Byte, 1, 0);
+            ok(Result == 1 && Byte == 'x', "recv returned %d, byte %d\n", Result, Byte);
+        }
+        closesocket(Peer);
+    }
+
+Cleanup:
+    if (Client != INVALID_SOCKET)
+        closesocket(Client);
+    if (Listener != INVALID_SOCKET)
+        closesocket(Listener);
+    WSACleanup();
+}
+
 START_TEST(WSAIoctl)
 {
     Test_WSAIoctl_GetInterfaceList();
