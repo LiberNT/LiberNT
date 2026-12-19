@@ -51,6 +51,7 @@ extern void func_tcp_failover(void);
 extern void func_tcp_keepalive(void);
 extern void func_tcp_nodelay(void);
 extern void func_udp_connreset(void);
+extern void func_udp_firstsend(void);
 extern void func_udp_queue(void);
 extern void func_udp_quic(void);
 extern void func_WSAAsync(void);
@@ -114,6 +115,7 @@ const struct test winetest_testlist[] =
     { "tcp_keepalive", func_tcp_keepalive },
     { "tcp_nodelay", func_tcp_nodelay },
     { "udp_connreset", func_udp_connreset },
+    { "udp_firstsend", func_udp_firstsend },
     { "udp_queue", func_udp_queue },
     { "udp_quic", func_udp_quic },
     { "WSAAsync", func_WSAAsync },
