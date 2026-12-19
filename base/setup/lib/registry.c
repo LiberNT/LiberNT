@@ -673,6 +673,20 @@ VerifyRegistryHives(
     return Status;
 }
 
+/* HIVE_ALREADY_COPIED: the clone-install flow copies the hive files as part of the file copy, so a hive that is
+ * already on the destination does not have to be created -- and creating it goes through NtSaveKeyEx, which the
+ * live medium cannot satisfy (measured: STATUS_INVALID_PARAMETER inside CmSaveKey, before any I/O through our
+ * volume).  A hive that is not there is still created the old way, so a BootCD install is unchanged. */
+static BOOLEAN
+RegistryHiveFileExists(
+    _In_ PUNICODE_STRING NtSystemRoot,
+    _In_ PCWSTR HiveName)
+{
+    WCHAR PathBuffer[MAX_PATH];
+    CombinePaths(PathBuffer, ARRAYSIZE(PathBuffer), 3, NtSystemRoot->Buffer, L"System32\\config", HiveName);
+    return DoesFileExist(NULL, PathBuffer);
+}
+
 NTSTATUS
 RegInitializeRegistry(
     IN PUNICODE_STRING NtSystemRoot)
@@ -684,6 +698,19 @@ RegInitializeRegistry(
     BOOLEAN PrivilegeSet[2] = {FALSE, FALSE};
     ULONG Disposition;
     UINT i;
+
+    /* A hive the file copy already put on the destination is kept, not re-created; see RegistryHiveFileExists. */
+    for (i = 0; i < ARRAYSIZE(RegistryHives); ++i)
+    {
+        if (RegistryHiveFileExists(NtSystemRoot, RegistryHives[i].HiveName))
+            RegistryHives[i].State = Update;
+    }
+    /* The same for the security hives the copy provides (SAM and SECURITY live beside the others). */
+    for (i = 0; i < ARRAYSIZE(SecurityRegistryHives); ++i)
+    {
+        if (RegistryHiveFileExists(NtSystemRoot, SecurityRegistryHives[i].HiveName))
+            SecurityRegistryHives[i].State = Update;
+    }
 
     /* Acquire restore privilege */
     Status = RtlAdjustPrivilege(SE_RESTORE_PRIVILEGE, TRUE, FALSE, &PrivilegeSet[0]);

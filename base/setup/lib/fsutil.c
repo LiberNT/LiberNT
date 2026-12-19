@@ -290,6 +290,70 @@ ChkdskFileSystem(
 
 
 /** FormatEx() **/
+/* SIT is the segment information table, the structure an F2FS volume is built around, so the
+ * format tools accept it as a filesystem name beside F2FS.  One predicate keeps the three
+ * call sites -- formatter selection, MBR type, and the partition-device path -- in step. */
+static
+BOOLEAN
+IsF2fsName(
+    _In_ PCWSTR Name)
+{
+    return _wcsicmp(Name, L"F2FS") == 0 || _wcsicmp(Name, L"SIT") == 0;
+}
+
+/*
+ * F2FS formatting goes through its own provider DLL (usit.dll) rather than
+ * fmifs: fmifs builds its list from HKLM\SOFTWARE\...\IFS and cannot load on
+ * this image.  FormatEx is the provider entry with the volume size passed as a
+ * real parameter -- the kernel has no IOCTL_DISK_GET_LENGTH_INFO for a volume
+ * here, and the setup already knows the exact sector count of the partition.
+ * A sector count of 0 means "not known"; the provider then asks the device.
+ * The classic 7-parameter Format export stays for fmifs callers.
+ */
+static NTSTATUS
+NTAPI
+FormatF2fsProvider(
+    _In_ PUNICODE_STRING DriveRoot,
+    _In_ ULONGLONG VolumeSectors,
+    _In_ FMIFS_MEDIA_FLAG MediaFlag,
+    _In_opt_ PUNICODE_STRING Label,
+    _In_ BOOLEAN QuickFormat,
+    _In_ ULONG ClusterSize,
+    _In_opt_ PFMIFSCALLBACK Callback)
+{
+    typedef BOOLEAN (NTAPI *PULIB_FORMAT_EX)(PUNICODE_STRING, PFMIFSCALLBACK, BOOLEAN, BOOLEAN,
+                                             MEDIA_TYPE, PUNICODE_STRING, ULONG, ULONGLONG);
+    HMODULE ModuleHandle;
+    PULIB_FORMAT_EX ProviderFormat = NULL;
+    BOOLEAN Done = FALSE;
+    MEDIA_TYPE MediaType;
+
+    ModuleHandle = LoadLibraryW(L"usit.dll");
+    if (ModuleHandle)
+        ProviderFormat = (PULIB_FORMAT_EX)GetProcAddress(ModuleHandle, "FormatEx");
+    if (!ProviderFormat)
+    {
+        DPRINT1("F2FS formatter: usit.dll!FormatEx not available (error %lu)\n", GetLastError());
+        if (Callback)
+            Callback(DONE, 0, &Done);
+        return STATUS_NOT_SUPPORTED;
+    }
+
+    switch (MediaFlag)
+    {
+        case FMIFS_REMOVABLE: MediaType = RemovableMedia; break;
+        case FMIFS_HARDDISK:  MediaType = FixedMedia;     break;
+        default:              MediaType = (MEDIA_TYPE)MediaFlag; break;
+    }
+
+    Done = ProviderFormat(DriveRoot, Callback, QuickFormat, FALSE, MediaType, Label, ClusterSize,
+                          VolumeSectors);
+    if (Callback)
+        Callback(DONE, 0, &Done);
+    DPRINT1("F2FS formatter returned %s\n", Done ? "success" : "failure");
+    return (Done ? STATUS_SUCCESS : STATUS_UNSUCCESSFUL);
+}
+
 NTSTATUS
 NTAPI
 FormatFileSystem_UStr(
@@ -305,6 +369,16 @@ FormatFileSystem_UStr(
     BOOLEAN Success;
     BOOLEAN BackwardCompatible = FALSE; // Default to latest FS versions.
     MEDIA_TYPE MediaType;
+
+    /*
+     * F2FS is formatted by its own provider DLL rather than through fmifs: fmifs builds its list from
+     * HKLM\SOFTWARE\ReactOS\ReactOS\CurrentVersion\IFS, and on the target image fmifs.dll cannot even load
+     * (its WaitOnAddress import is missing from the apiset), so asking it for a provider is not an option.
+     * usit.dll exports the same PULIB_FORMAT shape fmifs would call (fmifs.h:232-240), so this calls it
+     * directly and emits the DONE the caller expects.  F2FS_FORMAT_DIRECT
+     */
+    if (IsF2fsName(FileSystemName))
+        return FormatF2fsProvider(DriveRoot, 0, MediaFlag, Label, QuickFormat, ClusterSize, Callback);
 
     FileSystem = GetFileSystemByName(FileSystemName);
 
@@ -757,9 +831,22 @@ FormatPartition(
      * the partition style will be reset to this value as well, unless the
      * partition is OEM.
      */
-    PartitionType = FileSystemToMBRPartitionType(FileSystemName,
-                                                 PartEntry->StartSector.QuadPart,
-                                                 PartEntry->SectorCount.QuadPart);
+    /*
+     * F2FS has no entry in the FAT/NTFS geometry table -- `FileSystemToMBRPartitionType` answers
+     * PARTITION_ENTRY_UNUSED for it, and the caller would then refuse the partition as an unknown file system
+     * before ever reaching the formatter.  Linux records F2FS as partition type 0x83, so do the same and skip
+     * the geometry-driven FAT/FAT32 selection.  F2FS_MBR_TYPE
+     */
+    if (IsF2fsName(FileSystemName))
+    {
+        PartitionType = PARTITION_LINUX;   /* 0x83 */
+    }
+    else
+    {
+        PartitionType = FileSystemToMBRPartitionType(FileSystemName,
+                                                     PartEntry->StartSector.QuadPart,
+                                                     PartEntry->SectorCount.QuadPart);
+    }
     if (PartitionType == PARTITION_ENTRY_UNUSED)
     {
         /* Unknown file system */
@@ -803,6 +890,38 @@ FormatPartition(
 
     /* We must have an associated volume now */
     ASSERT(PartEntry->Volume);
+
+    /*
+     * F2FS is formatted by its provider DLL (usit.dll) rather than by fmifs.
+     * The volume device is passed exactly as the FAT path is handed it, and the
+     * partition's sector count goes along as a parameter.
+     */
+    if (IsF2fsName(FileSystemName))
+    {
+        WCHAR PartitionPath[64];
+        UNICODE_STRING PartitionPathU;
+        UNICODE_STRING LabelU;
+
+        RtlStringCchCopyW(PartitionPath, ARRAYSIZE(PartitionPath), PartEntry->Volume->Info.DeviceName);
+        RtlInitUnicodeString(&PartitionPathU, PartitionPath);
+        if (Label)
+            RtlInitUnicodeString(&LabelU, Label);
+        else
+            RtlInitUnicodeString(&LabelU, L"");
+
+        Status = FormatF2fsProvider(&PartitionPathU, PartEntry->SectorCount.QuadPart, MediaFlag,
+                                    &LabelU, QuickFormat, ClusterSize, Callback);
+        if (!NT_SUCCESS(Status))
+            return Status;
+
+        RtlStringCbCopyW(PartEntry->Volume->Info.FileSystem,
+                         sizeof(PartEntry->Volume->Info.FileSystem), FileSystemName);
+        RtlStringCbCopyW(PartEntry->Volume->Info.VolumeLabel,
+                         sizeof(PartEntry->Volume->Info.VolumeLabel), Label ? Label : L"");
+        PartEntry->Volume->FormatState = Formatted;
+        PartEntry->Volume->New = FALSE;
+        return STATUS_SUCCESS;
+    }
 
     /* Format the associated volume */
     Status = FormatVolume(&PartEntry->Volume->Info,
