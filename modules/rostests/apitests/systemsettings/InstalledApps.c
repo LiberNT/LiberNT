@@ -22,6 +22,40 @@ CountButtons(HWND Window, PCWSTR Caption)
     return Count;
 }
 
+static BOOL Tabbed;
+
+static void CALLBACK
+OnFocus(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    if (Window && Object == OBJID_CLIENT)
+        Tabbed = TRUE;
+}
+
+static BOOL
+DispatchTab(HWND Window, const PROCESS_INFORMATION *Info)
+{
+    HWINEVENTHOOK Hook;
+    MSG Message;
+
+    Hook = SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, NULL, OnFocus,
+                           Info->dwProcessId, Info->dwThreadId, WINEVENT_OUTOFCONTEXT);
+    if (!Hook)
+        return FALSE;
+    Tabbed = FALSE;
+    if (PostMessageW(Window, WM_KEYDOWN, VK_TAB, 1))
+    {
+        while (!Tabbed)
+        {
+            while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+                DispatchMessageW(&Message);
+            if (!Tabbed && MsgWaitForMultipleObjects(1, &Info->hProcess, FALSE, INFINITE, QS_ALLINPUT) != WAIT_OBJECT_0 + 1)
+                break;
+        }
+    }
+    UnhookWinEvent(Hook);
+    return Tabbed;
+}
+
 START_TEST(InstalledApps)
 {
     static const WCHAR Name[] = L"LiberNT InstalledApps test";
@@ -32,31 +66,12 @@ START_TEST(InstalledApps)
     HKEY Parent, App;
     HWND Window = NULL;
     HMODULE Module;
-    DWORD Disposition, Pid = 0;
+    DWORD Disposition, ParentDisposition, Pid = 0;
     HANDLE Change;
     LONG Error;
     int Before = 0;
 
     wsprintfW(Key, L"LiberNT_InstalledApps_%lu", GetCurrentProcessId());
-    Error = RegCreateKeyExW(HKEY_CURRENT_USER, UNINSTALL, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &Parent, NULL);
-    ok_long(Error, ERROR_SUCCESS);
-    if (Error)
-        return;
-    Error = RegCreateKeyExW(Parent, Key, 0, NULL, 0, KEY_WRITE, NULL, &App, &Disposition);
-    ok_long(Error, ERROR_SUCCESS);
-    if (Error || Disposition != REG_CREATED_NEW_KEY)
-    {
-        if (!Error)
-        {
-            RegCloseKey(App);
-            skip("The private application key already exists\n");
-        }
-        RegCloseKey(Parent);
-        return;
-    }
-    ok_long(RegSetValueExW(App, L"DisplayName", 0, REG_SZ, (const BYTE *)Name, sizeof(Name)), ERROR_SUCCESS);
-    ok_long(RegSetValueExW(App, L"UninstallString", 0, REG_SZ, (const BYTE *)Command, sizeof(Command)), ERROR_SUCCESS);
-    RegCloseKey(App);
     GetWindowsDirectoryW(Path, _countof(Path));
     lstrcatW(Path, L"\\ImmersiveControlPanel\\SystemSettings.exe");
     Module = LoadLibraryExW(Path, NULL, LOAD_LIBRARY_AS_DATAFILE);
@@ -82,9 +97,31 @@ START_TEST(InstalledApps)
         FreeLibrary(Module);
 
     if (Window)
-    {
         Before = CountButtons(Window, Caption);
-        ok(Before > 0, "No uninstall actions\n");
+    Error = RegCreateKeyExW(HKEY_CURRENT_USER, UNINSTALL, 0, NULL, 0, KEY_READ | KEY_WRITE, NULL, &Parent, &ParentDisposition);
+    ok_long(Error, ERROR_SUCCESS);
+    if (Error)
+        goto cleanup;
+    trace("Uninstall root created after launch: %d\n", ParentDisposition == REG_CREATED_NEW_KEY);
+    Error = RegCreateKeyExW(Parent, Key, 0, NULL, 0, KEY_WRITE, NULL, &App, &Disposition);
+    ok_long(Error, ERROR_SUCCESS);
+    if (Error || Disposition != REG_CREATED_NEW_KEY)
+    {
+        if (!Error)
+        {
+            RegCloseKey(App);
+            skip("The private application key already exists\n");
+        }
+        RegCloseKey(Parent);
+        goto cleanup;
+    }
+    ok_long(RegSetValueExW(App, L"DisplayName", 0, REG_SZ, (const BYTE *)Name, sizeof(Name)), ERROR_SUCCESS);
+    ok_long(RegSetValueExW(App, L"UninstallString", 0, REG_SZ, (const BYTE *)Command, sizeof(Command)), ERROR_SUCCESS);
+    RegCloseKey(App);
+    if (Window)
+    {
+        ok(DispatchTab(Window, &Info), "Could not move focus after installation\n");
+        ok_int(CountButtons(Window, Caption), Before + 1);
     }
     Change = CreateEventW(NULL, FALSE, FALSE, NULL);
     ok(Change != NULL, "CreateEvent failed: %lu\n", GetLastError());
@@ -92,11 +129,24 @@ START_TEST(InstalledApps)
                                    Change, TRUE), ERROR_SUCCESS);
     ok_long(RegDeleteKeyW(Parent, Key), ERROR_SUCCESS);
     ok_long(WaitForSingleObject(Change, 0), WAIT_OBJECT_0);
-    ok_long(RegOpenKeyExW(Parent, Key, 0, KEY_READ, &App), ERROR_FILE_NOT_FOUND);
+    Error = RegOpenKeyExW(Parent, Key, 0, KEY_READ, &App);
+    ok_long(Error, ERROR_FILE_NOT_FOUND);
+    if (!Error)
+        RegCloseKey(App);
     if (Window)
     {
-        SendMessageW(Window, WM_ACTIVATE, WA_ACTIVE, 0);
-        ok_int(CountButtons(Window, Caption), Before - 1);
+        ok(DispatchTab(Window, &Info), "Could not move focus after removal\n");
+        ok_int(CountButtons(Window, Caption), Before);
+    }
+    RegCloseKey(Parent);
+    if (Change)
+        CloseHandle(Change);
+    if (ParentDisposition == REG_CREATED_NEW_KEY)
+        RegDeleteKeyW(HKEY_CURRENT_USER, UNINSTALL);
+
+cleanup:
+    if (Window)
+    {
         SendMessageW(Window, WM_CLOSE, 0, 0);
         WaitForSingleObject(Info.hProcess, INFINITE);
     }
@@ -105,7 +155,4 @@ START_TEST(InstalledApps)
         CloseHandle(Info.hThread);
         CloseHandle(Info.hProcess);
     }
-    RegCloseKey(Parent);
-    if (Change)
-        CloseHandle(Change);
 }

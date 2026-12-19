@@ -476,7 +476,7 @@ void BuildLockScreen(PageBuilder &page);
 void BuildFonts(PageBuilder &page);
 struct InstalledAppsWatch
 {
-    HANDLE Changed = NULL;
+    std::vector<HANDLE> Events;
     std::vector<HKEY> Keys;
 
     void Reset(bool active);

@@ -359,10 +359,11 @@ public:
 
     bool NextMessage(MSG &msg)
     {
-        while (m_Apps.Changed)
+        while (!m_Apps.Events.empty())
         {
-            DWORD result = MsgWaitForMultipleObjectsEx(1, &m_Apps.Changed, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
-            if (result == WAIT_OBJECT_0)
+            DWORD count = (DWORD)m_Apps.Events.size();
+            DWORD result = MsgWaitForMultipleObjectsEx(count, m_Apps.Events.data(), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (result < WAIT_OBJECT_0 + count)
                 Rebuild(FALSE);
             else if (result == WAIT_FAILED)
                 break;
@@ -656,11 +657,6 @@ protected:
     {
         switch (msg)
         {
-            case WM_ACTIVATE:
-                if (LOWORD(wParam) != WA_INACTIVE && !m_Committing && m_Apps.Changed &&
-                    WaitForSingleObject(m_Apps.Changed, 0) == WAIT_OBJECT_0)
-                    Rebuild(FALSE);
-                break;
             case WM_MOUSEMOVE:
                 OnMouseMove(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
                 break;
