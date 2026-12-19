@@ -33,6 +33,7 @@
 #ifdef __LIBERNT__
 #include <libernt/buildno.h>
 #include <libernt/version.h>
+#include "complete.h"
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(cmd);
@@ -440,6 +441,15 @@ static void add_command_entries(SEARCH_CONTEXT *sc)
     }
 }
 
+static void add_completion_entry_cb(void *context, const WCHAR *name, DWORD attributes)
+{
+    SEARCH_CONTEXT *sc = context;
+
+    if (!sc->fd)
+        sc->fd = xalloc(sizeof(WIN32_FIND_DATAW));
+    add_entry(sc, name, attributes);
+}
+
 static int common_prefix_length(const SEARCH_CONTEXT *sc)
 {
     int i, len = lstrlenW(sc->fd[0].cFileName);
@@ -650,13 +660,21 @@ BOOL WCMD_read_console(const HANDLE hInput, WCHAR *inputBuffer, const DWORD inpu
                 sc.is_dir_search = is_directory_operation(inputBuffer);
 
                 free_directory_entry_list(&sc);
-                build_directory_entry_list(&sc);
 #ifdef __LIBERNT__
-                if (!sc.is_dir_search && is_command_position(inputBuffer, sc.search_pos))
-                    add_command_entries(&sc);
+                sc.current_entry = -1;
+                if (!WCMD_complete_subcommands(inputBuffer, sc.search_pos, sc.user_specified_quotes,
+                                               sc.searchstr, add_completion_entry_cb, &sc) &&
+                    !WCMD_complete_reg_keys(inputBuffer, sc.search_pos, sc.user_specified_quotes,
+                                            sc.searchstr, add_completion_entry_cb, &sc)) {
+                    build_directory_entry_list(&sc);
+                    if (!sc.is_dir_search && is_command_position(inputBuffer, sc.search_pos))
+                        add_command_entries(&sc);
+                }
                 if (sc.entry_count > 1)
                     qsort(sc.fd, sc.entry_count, sizeof(sc.fd[0]), compare_entries);
                 listed = FALSE;
+#else
+                build_directory_entry_list(&sc);
 #endif
             }
 
