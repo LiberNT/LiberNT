@@ -1,0 +1,617 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Window regions, layered attributes, help ids, display affinity, flashing, update locks and drag detection
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "userp.h"
+
+static PW32K_WINDOW W32kLockedUpdateWindow;
+
+static
+BOOLEAN
+W32kMirrorRegion(
+    _In_ LONG Width,
+    _In_ const W32K_RGN *Source,
+    _Inout_ PW32K_RGN Target)
+{
+    const RECT *Rects = W32kRgnRects(Source);
+    RECT Rect;
+    ULONG Index;
+
+    W32kRgnSetRect(Target, 0, 0, 0, 0);
+    for (Index = 0; Index < Source->Count; Index++)
+    {
+        Rect.left = Width - Rects[Index].right;
+        Rect.right = Width - Rects[Index].left;
+        Rect.top = Rects[Index].top;
+        Rect.bottom = Rects[Index].bottom;
+        if (!W32kRgnCombineRect(Target, Target, &Rect, RGN_OR))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+VOID
+W32kFreeWindowRegion(
+    _Inout_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->WindowRegion == NULL)
+        return;
+    W32kRgnFree(Window->WindowRegion);
+    ExFreePoolWithTag(Window->WindowRegion, W32K_TAG_WINDOW_REGION);
+    Window->WindowRegion = NULL;
+}
+
+INT
+NTAPI
+NtUserSetWindowRgn(
+    _In_ HWND Handle,
+    _In_opt_ HRGN RegionHandle,
+    _In_ BOOL Redraw)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    PW32K_RGN Region = NULL;
+    W32K_RGN Captured;
+    UINT Flags;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    if (RegionHandle != NULL)
+    {
+        if (!W32kCaptureRegion(RegionHandle, &Captured))
+        {
+            W32kLeaveUser();
+            return 0;
+        }
+        Region = ExAllocatePoolZero(PagedPool, sizeof(*Region), W32K_TAG_WINDOW_REGION);
+        if (Region == NULL)
+        {
+            W32kRgnFree(&Captured);
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return 0;
+        }
+        W32kRgnInitialize(Region);
+        /* A mirrored window keeps its region in left-to-right coordinates */
+        if (!((Window->ExStyle & WS_EX_LAYOUTRTL)
+                  ? W32kMirrorRegion(Window->WindowRect.right - Window->WindowRect.left, &Captured, Region)
+                  : W32kRgnCopy(Region, &Captured)))
+        {
+            W32kRgnFree(Region);
+            ExFreePoolWithTag(Region, W32K_TAG_WINDOW_REGION);
+            W32kRgnFree(&Captured);
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return 0;
+        }
+        W32kRgnFree(&Captured);
+    }
+
+    W32kFreeWindowRegion(Window);
+    Window->WindowRegion = Region;
+    W32kInvalidateDces();
+
+    Flags = SWP_NOSIZE | SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED | W32K_SWP_NOCLIENTSIZE |
+            W32K_SWP_NOCLIENTMOVE;
+    if (!Redraw)
+        Flags |= SWP_NOREDRAW;
+    W32kThreadLock(Window, &Lock);
+    W32kSetWindowPos(Window, NULL, 0, 0, 0, 0, Flags);
+    W32kThreadUnlock(&Lock);
+    W32kLeaveUser();
+
+    /* FIXME: the region is copied and its handle deleted; Windows keeps the handle itself as the window region */
+    if (RegionHandle != NULL)
+        NtGdiDeleteObjectApp(RegionHandle);
+    return 1;
+}
+
+INT
+NTAPI
+NtUserGetWindowRgnEx(
+    _In_ HWND Handle,
+    _In_ HRGN RegionHandle,
+    _In_ UINT Unknown)
+{
+    PW32K_WINDOW Window;
+    W32K_RGN Mirrored;
+    INT Result = ERROR;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Unknown);
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return ERROR;
+    }
+    if (Window->WindowRegion != NULL)
+    {
+        if (Window->ExStyle & WS_EX_LAYOUTRTL)
+        {
+            W32kRgnInitialize(&Mirrored);
+            if (W32kMirrorRegion(Window->WindowRect.right - Window->WindowRect.left, Window->WindowRegion,
+                                 &Mirrored) &&
+                W32kStoreRegion(RegionHandle, &Mirrored))
+                Result = W32kRgnComplexity(&Mirrored);
+            W32kRgnFree(&Mirrored);
+        }
+        else if (W32kStoreRegion(RegionHandle, Window->WindowRegion))
+        {
+            Result = W32kRgnComplexity(Window->WindowRegion);
+        }
+    }
+    W32kLeaveUser();
+    return Result;
+}
+
+BOOL
+NTAPI
+NtUserGetLayeredWindowAttributes(
+    _In_ HWND Handle,
+    _Out_opt_ COLORREF *Key,
+    _Out_opt_ BYTE *Alpha,
+    _Out_opt_ DWORD *Flags)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    PW32K_WINDOW Window;
+    COLORREF KeyValue;
+    BYTE AlphaValue;
+    DWORD FlagsValue;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    /* A layered window that UpdateLayeredWindow draws has no attributes */
+    if (Window == NULL || !(Window->Flags & W32K_WINDOW_LAYERED_INFO))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    KeyValue = Window->LayeredKey;
+    AlphaValue = Window->LayeredAlpha;
+    FlagsValue = Window->LayeredFlags;
+    W32kLeaveUser();
+
+    _SEH2_TRY
+    {
+        if (Key != NULL)
+        {
+            ProbeForWrite(Key, sizeof(*Key), sizeof(ULONG));
+            *Key = KeyValue;
+        }
+        if (Alpha != NULL)
+        {
+            ProbeForWrite(Alpha, sizeof(*Alpha), sizeof(UCHAR));
+            *Alpha = AlphaValue;
+        }
+        if (Flags != NULL)
+        {
+            ProbeForWrite(Flags, sizeof(*Flags), sizeof(ULONG));
+            *Flags = FlagsValue;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserSetLayeredWindowAttributes(
+    _In_ HWND Handle,
+    _In_ COLORREF Key,
+    _In_ BYTE Alpha,
+    _In_ DWORD Flags)
+{
+    PW32K_WINDOW Window;
+    BOOLEAN WasLayered;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL || !(Window->ExStyle & WS_EX_LAYERED))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    WasLayered = (Window->Flags & W32K_WINDOW_LAYERED_INFO) != 0;
+    /* Without LWA_ALPHA the alpha keeps its value, which starts at 0 */
+    if (Flags & LWA_ALPHA)
+        Window->LayeredAlpha = Alpha;
+    else if (!WasLayered)
+        Window->LayeredAlpha = 0;
+    Window->LayeredKey = Key;
+    Window->LayeredFlags = Flags;
+    Window->Flags |= W32K_WINDOW_LAYERED_INFO;
+    /* TODO: blend the layered window with its alpha and color key once windows have redirection surfaces */
+    if (!WasLayered)
+        W32kRedrawWindow(Window, NULL, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_ERASE | RDW_FRAME);
+    W32kLeaveUser();
+    return TRUE;
+}
+
+DWORD
+NTAPI
+NtUserGetWindowContextHelpId(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+    DWORD Result = 0;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+    else
+        Result = Window->ContextHelpId;
+    W32kLeaveUser();
+    return Result;
+}
+
+BOOL
+NTAPI
+NtUserSetWindowContextHelpId(
+    _In_ HWND Handle,
+    _In_ DWORD Id)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    Window->ContextHelpId = Id;
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserGetWindowDisplayAffinity(
+    _In_ HWND Handle,
+    _Out_ DWORD *Affinity)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    PW32K_WINDOW Window;
+    DWORD Value;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    Value = Window->DisplayAffinity;
+    W32kLeaveUser();
+
+    if (Affinity == NULL)
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForWrite(Affinity, sizeof(*Affinity), sizeof(ULONG));
+        *Affinity = Value;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserSetWindowDisplayAffinity(
+    _In_ HWND Handle,
+    _In_ DWORD Affinity)
+{
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if ((Window->Style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Window->Thread == NULL || Window->Thread->Process != W32kGetCurrentProcess())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    if (Affinity != WDA_NONE && Affinity != WDA_MONITOR && Affinity != WDA_EXCLUDEFROMCAPTURE)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    /* TODO: fail with ERROR_NOT_ENOUGH_MEMORY, WDA_NONE included, while no compositor runs */
+    Window->DisplayAffinity = Affinity;
+    /* TODO: hand the affinity to the compositor so capture paths black out or skip the window */
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserFlashWindowEx(
+    _In_ PFLASHWINFO UserInfo)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    FLASHWINFO Info;
+    WPARAM Active;
+    BOOL Result;
+
+    PAGED_CODE();
+
+    if (UserInfo == NULL)
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForRead(UserInfo, sizeof(*UserInfo), sizeof(ULONG));
+        Info = *UserInfo;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Window = (Info.hwnd != NULL && Info.cbSize == sizeof(FLASHWINFO)) ? W32kValidateWindow(Info.hwnd) : NULL;
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Window->Flags & W32K_WINDOW_DESKTOP)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    /* TODO: FLASHW_TRAY, FLASHW_TIMER, FLASHW_TIMERNOFG, uCount and dwTimeout through the shell hook */
+    W32kThreadLock(Window, &Lock);
+    if (Window->Style & WS_MINIMIZE)
+    {
+        W32kRedrawWindow(Window, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_UPDATENOW | RDW_FRAME);
+        if (W32kWindowAlive(Window))
+        {
+            if ((Info.dwFlags & FLASHW_CAPTION) && !(Window->Flags & W32K_WINDOW_NCACTIVATED))
+                Window->Flags |= W32K_WINDOW_NCACTIVATED;
+            else if (Info.dwFlags == 0)
+                Window->Flags &= ~W32K_WINDOW_NCACTIVATED;
+        }
+        Result = TRUE;
+    }
+    else
+    {
+        if (Info.dwFlags != 0)
+            Active = !(Window->Flags & W32K_WINDOW_NCACTIVATED);
+        else
+            Active = (W32kGetForegroundWindow() == Window);
+        if (Info.dwFlags == 0 || (Info.dwFlags & FLASHW_CAPTION))
+            W32kSendMessage(Window, WM_NCACTIVATE, Active, 0, FALSE);
+        Result = (BOOL)Active;
+    }
+    W32kThreadUnlock(&Lock);
+    W32kLeaveUser();
+    return Result;
+}
+
+BOOLEAN
+W32kIsUpdateLocked(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW Current;
+
+    ASSERT(W32kIsUserLocked());
+
+    for (Current = Window; Current != NULL; Current = Current->Parent)
+    {
+        if (Current == W32kLockedUpdateWindow)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+VOID
+W32kUpdateLockWindowGone(
+    _In_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kLockedUpdateWindow == Window)
+    {
+        W32kLockedUpdateWindow = NULL;
+        W32kInvalidateDces();
+    }
+}
+
+BOOL
+NTAPI
+NtUserLockWindowUpdate(
+    _In_opt_ HWND Handle)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    PW32K_WINDOW Locked;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    if (Handle == NULL)
+    {
+        Locked = W32kLockedUpdateWindow;
+        W32kLockedUpdateWindow = NULL;
+        W32kInvalidateDces();
+        if (Locked != NULL && W32kWindowAlive(Locked))
+        {
+            /* FIXME: Windows invalidates only what was drawn while locked; the whole window is redrawn */
+            W32kThreadLock(Locked, &Lock);
+            W32kRedrawWindow(Locked, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_FRAME | RDW_ALLCHILDREN);
+            W32kThreadUnlock(&Lock);
+        }
+        W32kLeaveUser();
+        return TRUE;
+    }
+
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    /* Only one window is locked at a time */
+    if (W32kLockedUpdateWindow != NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    W32kLockedUpdateWindow = Window;
+    W32kInvalidateDces();
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserDragDetect(
+    _In_ HWND Handle,
+    _In_ INT X,
+    _In_ INT Y)
+{
+    PW32K_THREAD W32Thread;
+    PW32K_INPUT_QUEUE Input;
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    BOOL Result = FALSE;
+    LONG Width;
+    LONG Height;
+    RECT Rect;
+    POINT Point;
+    MSG Message;
+    LONG Status;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    W32Thread = W32kGetCurrentThread();
+    Input = W32kThreadInput(W32Thread);
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL || Input == NULL)
+    {
+        W32kLeaveUser();
+        if (Window == NULL)
+            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (!(W32kGetKeyState(Input, VK_LBUTTON) & 0x8000))
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+
+    /* The point is in the client coordinates of the window */
+    Width = W32kGetSystemMetric(SM_CXDRAG);
+    Height = W32kGetSystemMetric(SM_CYDRAG);
+    Rect.left = X - Width;
+    Rect.top = Y - Height;
+    Rect.right = X + Width;
+    Rect.bottom = Y + Height;
+
+    W32kThreadLock(Window, &Lock);
+    W32kSetCaptureLocked(Input, Window);
+    for (;;)
+    {
+        Status = W32kGetLoopMessage(W32Thread, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE, TRUE, &Message);
+        if (Status <= 0 || !W32kWindowAlive(Window))
+            break;
+        if (Message.message == WM_LBUTTONUP)
+            break;
+        if (Message.message != WM_MOUSEMOVE)
+            continue;
+        Point.x = (SHORT)LOWORD(Message.lParam);
+        Point.y = (SHORT)HIWORD(Message.lParam);
+        if (Point.x < Rect.left || Point.x >= Rect.right || Point.y < Rect.top || Point.y >= Rect.bottom)
+        {
+            Result = TRUE;
+            break;
+        }
+    }
+    if ((PW32K_WINDOW)Input->Capture == Window)
+        W32kSetCaptureLocked(Input, NULL);
+    W32kThreadUnlock(&Lock);
+    W32kLeaveUser();
+    return Result;
+}

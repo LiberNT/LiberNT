@@ -28,6 +28,8 @@ add_library(win32kfull MODULE
     dce.c
     paint.c
     winpos.c
+    winattr.c
+    hittest.c
     wmcore.c
     gdi/bitmap.c
     gdi/blt.c

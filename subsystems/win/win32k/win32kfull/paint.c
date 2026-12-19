@@ -1168,7 +1168,6 @@ W32kExposeWindowPos(
     W32kRgnFree(&NewVisible);
 }
 
-static
 BOOLEAN
 W32kCaptureRegion(
     _In_ HRGN Handle,
@@ -1193,7 +1192,6 @@ W32kCaptureRegion(
     return Copied;
 }
 
-static
 BOOLEAN
 W32kStoreRegion(
     _In_ HRGN Handle,

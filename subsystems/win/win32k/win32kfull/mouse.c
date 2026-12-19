@@ -30,12 +30,7 @@ W32kFirstChildAt(
     for (Link = Parent->Children.Flink; Link != &Parent->Children; Link = Link->Flink)
     {
         Child = CONTAINING_RECORD(Link, W32K_WINDOW, SiblingLink);
-        if (Child->Flags & W32K_WINDOW_KERNEL_DESTROYED)
-            continue;
-        if (!(Child->Style & WS_VISIBLE) ||
-            (Child->ExStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT))
-            continue;
-        if (W32kPointInRect(&Child->WindowRect, Point))
+        if (W32kIsPointInWindow(Child, Point))
             return Child;
     }
     return NULL;
@@ -55,14 +50,13 @@ W32kWindowFromScreenPoint(
 
     if (DesktopWindow == NULL)
         return NULL;
-    /* TODO: window regions and layered windows in the hit test */
     Window = W32kFirstChildAt(DesktopWindow, Point);
     if (Window == NULL)
         return DesktopWindow;
-    while (!(Window->Style & WS_DISABLED) && W32kPointInRect(&Window->ClientRect, Point))
+    while (!(Window->Style & (WS_DISABLED | WS_MINIMIZE)) && W32kPointInRect(&Window->ClientRect, Point))
     {
         Child = W32kFirstChildAt(Window, Point);
-        if (Child == NULL || (Child->Style & WS_DISABLED))
+        if (Child == NULL)
             break;
         Window = Child;
     }
@@ -549,6 +543,10 @@ W32kTranslateInputLocked(
         return FALSE;
     }
 
+    Queue->LastMouseWindow = W32kWindowHandle(Window);
+    Queue->LastMouseHitTest = HitTest;
+    Queue->LastMousePosition = Raw.pt;
+
     if (HitTest == HTCLIENT && Input->MenuOwner != NULL)
     {
         Entry->Message.message = Message;
@@ -638,4 +636,276 @@ NtUserGetMessagePos(VOID)
         Position = Queue->MessagePos;
     W32kLeaveUser();
     return Position;
+}
+
+static
+HWND
+W32kTrackedMouseWindow(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_ PW32K_WINDOW Scope,
+    _Out_ PLONG HitTest,
+    _Out_ PPOINT Position)
+{
+    HWND Result;
+    POINT Point;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kGetCursorPosition(&Point);
+    Result = W32kWindowFromPointLocked(Scope, Point, HitTest, FALSE);
+    /* The window of the last mouse message keeps the hit test and position that message had */
+    if (Result != NULL && Result == Queue->LastMouseWindow)
+    {
+        *HitTest = Queue->LastMouseHitTest;
+        *Position = Queue->LastMousePosition;
+    }
+    else
+    {
+        Queue->LastMouseWindow = NULL;
+        *Position = Point;
+    }
+    return Result;
+}
+
+static
+VOID
+W32kTrackPost(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    PW32K_QUEUE Queue = (Window->Thread != NULL) ? W32kThreadQueue(Window->Thread) : NULL;
+
+    if (Queue != NULL)
+        W32kPostMessage(Queue, W32kWindowHandle(Window), Message, WParam, LParam);
+}
+
+static
+VOID
+W32kPostMouseLeave(
+    _In_ HWND Track,
+    _In_ DWORD Flags)
+{
+    PW32K_WINDOW Window = W32kValidateWindow(Track);
+
+    if (Window != NULL)
+        W32kTrackPost(Window, (Flags & TME_NONCLIENT) ? WM_NCMOUSELEAVE : WM_MOUSELEAVE, 0, 0);
+}
+
+static
+VOID
+W32kCheckMouseLeave(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_opt_ HWND Window,
+    _In_ LONG HitTest)
+{
+    TRACKMOUSEEVENT *Tracking = &Queue->Tracking;
+
+    ASSERT(Tracking->dwFlags & TME_LEAVE);
+
+    /* Leaving the window, or moving between its client and non-client parts, ends the leave tracking */
+    if (Tracking->hwndTrack != Window || ((HitTest == HTCLIENT) == ((Tracking->dwFlags & TME_NONCLIENT) != 0)))
+    {
+        W32kPostMouseLeave(Tracking->hwndTrack, Tracking->dwFlags);
+        Tracking->dwFlags &= ~TME_LEAVE;
+    }
+}
+
+static
+VOID
+W32kStopMouseTracking(
+    _Inout_ PW32K_QUEUE Queue)
+{
+    if (Queue->Tracking.hwndTrack != NULL)
+        W32kKillSystemTimer(Queue->Tracking.hwndTrack, W32K_SYSTEM_TIMER_TRACK_MOUSE);
+    Queue->Tracking.hwndTrack = NULL;
+    Queue->Tracking.dwFlags = 0;
+    Queue->Tracking.dwHoverTime = 0;
+}
+
+VOID
+W32kUpdateMouseTracking(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_QUEUE Queue = (Window->Thread != NULL) ? W32kThreadQueue(Window->Thread) : NULL;
+    PW32K_WINDOW Track;
+    TRACKMOUSEEVENT *Tracking;
+    HWND Under;
+    LONG HitTest;
+    POINT Position;
+    LONG HoverWidth;
+    LONG HoverHeight;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Queue == NULL)
+        return;
+    Tracking = &Queue->Tracking;
+    Track = W32kValidateWindow(Tracking->hwndTrack);
+    if (Track == NULL || Track != Window)
+    {
+        W32kKillSystemTimer(W32kWindowHandle(Window), W32K_SYSTEM_TIMER_TRACK_MOUSE);
+        if (Track == NULL)
+            W32kStopMouseTracking(Queue);
+        return;
+    }
+
+    Under = W32kTrackedMouseWindow(Queue, Track, &HitTest, &Position);
+    HoverWidth = (LONG)W32kGetSystemParameterLocked(SPI_GETMOUSEHOVERWIDTH);
+    HoverHeight = (LONG)W32kGetSystemParameterLocked(SPI_GETMOUSEHOVERHEIGHT);
+    if (Tracking->dwFlags & TME_LEAVE)
+        W32kCheckMouseLeave(Queue, Under, HitTest);
+    if (Tracking->hwndTrack != Under)
+        Tracking->dwFlags &= ~TME_HOVER;
+
+    if (Tracking->dwFlags & TME_HOVER)
+    {
+        /* The pointer hovers while it stays inside the hover rectangle centred on where tracking started */
+        if (abs(Position.x - Queue->TrackPosition.x) > HoverWidth / 2 ||
+            abs(Position.y - Queue->TrackPosition.y) > HoverHeight / 2)
+        {
+            Queue->TrackPosition = Position;
+        }
+        else
+        {
+            if (HitTest == HTCLIENT)
+                W32kTrackPost(Track, WM_MOUSEHOVER, W32kMouseKeyFlags(),
+                                      MAKELPARAM((WORD)(Position.x - Track->ClientRect.left),
+                                                 (WORD)(Position.y - Track->ClientRect.top)));
+            else if (Tracking->dwFlags & TME_NONCLIENT)
+                W32kTrackPost(Track, WM_NCMOUSEHOVER, (WPARAM)HitTest,
+                                      MAKELPARAM((WORD)Position.x, (WORD)Position.y));
+            Tracking->dwFlags &= ~TME_HOVER;
+        }
+    }
+    if (!(Tracking->dwFlags & (TME_HOVER | TME_LEAVE)))
+        W32kStopMouseTracking(Queue);
+}
+
+BOOL
+NTAPI
+NtUserTrackMouseEvent(
+    _Inout_ LPTRACKMOUSEEVENT UserInfo)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    PW32K_THREAD W32Thread;
+    PW32K_QUEUE Queue;
+    PW32K_WINDOW Window;
+    TRACKMOUSEEVENT Info;
+    TRACKMOUSEEVENT Query;
+    DWORD HoverTime;
+    HWND Under;
+    LONG HitTest;
+    POINT Position;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForRead(UserInfo, sizeof(*UserInfo), sizeof(ULONG));
+        Info = *UserInfo;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    if (Info.cbSize != sizeof(TRACKMOUSEEVENT))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    W32Thread = W32kGetCurrentThread();
+    Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+    if (Queue == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Info.dwFlags & TME_QUERY)
+    {
+        Query = Queue->Tracking;
+        W32kLeaveUser();
+        Query.cbSize = sizeof(TRACKMOUSEEVENT);
+        _SEH2_TRY
+        {
+            ProbeForWrite(UserInfo, sizeof(*UserInfo), sizeof(ULONG));
+            *UserInfo = Query;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Status = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        if (!NT_SUCCESS(Status))
+        {
+            W32kSetLastNtError(Status);
+            return FALSE;
+        }
+        return TRUE;
+    }
+
+    Window = W32kValidateWindow(Info.hwndTrack);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    /* The tracking state lives with the thread of the tracked window */
+    Queue = (Window->Thread != NULL) ? W32kThreadQueue(Window->Thread) : NULL;
+    if (Queue == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+
+    HoverTime = (Info.dwFlags & TME_HOVER) ? Info.dwHoverTime : HOVER_DEFAULT;
+    if (HoverTime == HOVER_DEFAULT || HoverTime == 0)
+        HoverTime = (DWORD)W32kGetSystemParameterLocked(SPI_GETMOUSEHOVERTIME);
+    Under = W32kTrackedMouseWindow(Queue, Window, &HitTest, &Position);
+
+    if (Info.dwFlags & TME_CANCEL)
+    {
+        if (Queue->Tracking.hwndTrack == Info.hwndTrack)
+        {
+            Queue->Tracking.dwFlags &= ~(Info.dwFlags & ~TME_CANCEL);
+            if (!(Queue->Tracking.dwFlags & (TME_HOVER | TME_LEAVE)))
+                W32kStopMouseTracking(Queue);
+        }
+        W32kLeaveUser();
+        return TRUE;
+    }
+
+    /* TME_LEAVE away from the window posts the leave message at once and keeps the current tracking */
+    if ((Info.dwFlags & TME_LEAVE) && Under == NULL)
+    {
+        W32kPostMouseLeave(Info.hwndTrack, Info.dwFlags);
+        W32kLeaveUser();
+        return TRUE;
+    }
+    if ((Queue->Tracking.dwFlags & TME_LEAVE) && Queue->Tracking.hwndTrack != NULL)
+        W32kCheckMouseLeave(Queue, Under, HitTest);
+    W32kStopMouseTracking(Queue);
+    if (Info.hwndTrack == Under)
+    {
+        Queue->Tracking = Info;
+        Queue->Tracking.hwndTrack = W32kWindowHandle(Window);
+        Queue->Tracking.dwHoverTime = HoverTime;
+        Queue->TrackPosition = Position;
+        W32kSetSystemTimer(Queue->Tracking.hwndTrack, W32K_SYSTEM_TIMER_TRACK_MOUSE, HoverTime);
+    }
+    W32kLeaveUser();
+    return TRUE;
 }

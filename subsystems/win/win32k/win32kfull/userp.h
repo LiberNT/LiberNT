@@ -47,6 +47,7 @@
 #define W32K_TAG_RAW_DEVICE 'dI3W'
 #define W32K_TAG_CLIPBOARD 'bC3W'
 #define W32K_TAG_MENU 'nM3W'
+#define W32K_TAG_WINDOW_REGION 'gR3W'
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
@@ -55,6 +56,7 @@
 #define W32K_USER_TIMER_MAXIMUM 0x7FFFFFFFUL
 #define W32K_SYSTEM_TIMER_FLAG 0x40000000UL
 #define W32K_SYSTEM_TIMER_CARET 0xFFFF
+#define W32K_SYSTEM_TIMER_TRACK_MOUSE 0xFFFA
 
 #ifndef MAXINTATOM
 #define MAXINTATOM 0xC000
@@ -155,6 +157,12 @@ struct _W32K_WINDOW
     ULONG PaintFlags;
     HICON Icon;
     HICON SmallIcon;
+    PW32K_RGN WindowRegion;
+    COLORREF LayeredKey;
+    ULONG LayeredFlags;
+    BYTE LayeredAlpha;
+    ULONG ContextHelpId;
+    ULONG DisplayAffinity;
 };
 
 #define W32K_WINDOW_KERNEL_DESTROYED 0x00010000UL
@@ -164,6 +172,7 @@ struct _W32K_WINDOW
 #define W32K_WINDOW_NCACTIVATED 0x00100000UL
 #define W32K_WINDOW_RESTORE_MAX 0x00200000UL
 #define W32K_WINDOW_HIDDEN_OWNED_POPUP 0x00400000UL
+#define W32K_WINDOW_LAYERED_INFO 0x00800000UL
 
 /* Not in the SDK: sent at the end of a move or size loop, wParam TRUE unless the window is minimized */
 #define W32K_WM_SETVISIBLE 0x0009
@@ -308,6 +317,11 @@ struct _W32K_QUEUE
     struct _W32K_HOOK *CurrentHook;
     PVOID CurrentRawInput;
     W32K_MENU_STATE MenuState;
+    TRACKMOUSEEVENT Tracking;
+    POINT TrackPosition;
+    HWND LastMouseWindow;
+    LONG LastMouseHitTest;
+    POINT LastMousePosition;
 };
 
 #define W32K_QS_EVENT 0x2000UL
@@ -354,7 +368,28 @@ typedef struct _W32K_FULL_PROCESS
     ULONG RawInputCount;
     LIST_ENTRY ClipboardCache;
     LIST_ENTRY ClipboardStale;
+    ULONG DefaultLayout;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
+
+/* An entry of the property list user32 reads through NtUserBuildPropList */
+typedef struct _W32K_PROPERTY_LIST_ENTRY
+{
+    UINT64 Data;
+    ATOM Atom;
+    BOOLEAN String;
+} W32K_PROPERTY_LIST_ENTRY, *PW32K_PROPERTY_LIST_ENTRY;
+
+/* NtUserQueryWindow information classes, as user32 asks them */
+#define W32K_WINDOW_PROCESS 0
+#define W32K_WINDOW_PROCESS2 1
+#define W32K_WINDOW_THREAD 2
+#define W32K_WINDOW_ACTIVE_WINDOW 3
+#define W32K_WINDOW_FOCUS_WINDOW 4
+#define W32K_WINDOW_IS_HUNG 5
+#define W32K_WINDOW_CLIENT_BASE 6
+#define W32K_WINDOW_IS_FOREGROUND_THREAD 7
+#define W32K_WINDOW_DEFAULT_IME_WINDOW 8
+#define W32K_WINDOW_DEFAULT_INPUT_CONTEXT 9
 
 typedef struct _W32K_RAW_INPUT
 {
@@ -488,6 +523,7 @@ VOID W32kGetWindowParentRect(_In_ PW32K_WINDOW Window, _Out_ PRECT Rect);
 BOOLEAN W32kIsWindowShown(_In_ PW32K_WINDOW Window);
 VOID W32kShowOwnedPopupsLocked(_In_ PW32K_DESKTOP Desktop, _In_opt_ PW32K_WINDOW Owner, _In_ BOOLEAN Show);
 VOID W32kSetCursorPosLocked(_In_ INT X, _In_ INT Y);
+VOID W32kUpdateMouseTracking(_In_ PW32K_WINDOW Window);
 VOID W32kSetCursorObjectLocked(_Inout_ PW32K_INPUT_QUEUE Input, _In_opt_ PVOID Cursor);
 BOOL APIENTRY NtUserClipCursor(_In_opt_ const RECT *UserRect);
 VOID W32kOffsetWindowTree(_Inout_ PW32K_WINDOW Window, _In_ LONG Dx, _In_ LONG Dy);
@@ -601,6 +637,14 @@ HWND W32kSetFocus(_In_opt_ PW32K_WINDOW Window);
 VOID W32kActivateOtherWindow(_In_ PW32K_WINDOW Window);
 VOID W32kActivateShownWindow(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kSetForegroundWindowLocked(_In_ PW32K_WINDOW Window, _In_ BOOLEAN Mouse);
+BOOLEAN W32kIsPointInWindow(_In_ PW32K_WINDOW Window, _In_ POINT Point);
+VOID W32kParentOrigin(_In_ PW32K_WINDOW Window, _Out_ PLONG X, _Out_ PLONG Y);
+HWND W32kWindowFromPointLocked(_In_ PW32K_WINDOW Scope, _In_ POINT Point, _Out_ PLONG HitTest, _In_ BOOLEAN SendHitTest);
+VOID W32kFreeWindowRegion(_Inout_ PW32K_WINDOW Window);
+BOOLEAN W32kIsUpdateLocked(_In_ PW32K_WINDOW Window);
+VOID W32kUpdateLockWindowGone(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kCaptureRegion(_In_ HRGN Handle, _Out_ PW32K_RGN Region);
+BOOLEAN W32kStoreRegion(_In_ HRGN Handle, _In_ const W32K_RGN *Source);
 BOOLEAN W32kPostShowWindowEvent(_In_ PW32K_WINDOW Window, _In_ INT Command);
 VOID W32kRevertFocus(_In_ PW32K_WINDOW Window);
 VOID W32kReleaseWindowInput(_In_ PW32K_WINDOW Window);

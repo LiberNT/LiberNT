@@ -2426,7 +2426,9 @@ W32kDispatchMessageLocked(
     {
         if (Message->wParam == W32K_SYSTEM_TIMER_CARET)
             W32kToggleCaret(Window);
-        /* TODO: the other system timer handlers (mouse tracking, menu scrolling) */
+        else if (Message->wParam == W32K_SYSTEM_TIMER_TRACK_MOUSE)
+            W32kUpdateMouseTracking(Window);
+        /* TODO: the menu scrolling system timer */
         return 0;
     }
 

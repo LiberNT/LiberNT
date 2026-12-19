@@ -80,7 +80,6 @@ W32kOffsetWindowTree(
     }
 }
 
-static
 VOID
 W32kParentOrigin(
     _In_ PW32K_WINDOW Window,

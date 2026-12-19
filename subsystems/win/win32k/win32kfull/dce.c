@@ -84,6 +84,31 @@ W32kClientAreaRect(
 
 static
 BOOLEAN
+W32kClipWindowRegion(
+    _In_ PW32K_WINDOW Window,
+    _Inout_ PW32K_RGN Region,
+    _In_ INT Mode)
+{
+    W32K_RGN Shape;
+    BOOLEAN Result;
+
+    ASSERT(Window->WindowRegion != NULL);
+
+    /* The window region is relative to the window rectangle and limited to it */
+    W32kRgnInitialize(&Shape);
+    Result = W32kRgnCopy(&Shape, Window->WindowRegion);
+    if (Result)
+    {
+        W32kRgnOffset(&Shape, Window->WindowRect.left, Window->WindowRect.top);
+        Result = W32kRgnCombineRect(&Shape, &Shape, &Window->WindowRect, RGN_AND) &&
+                 W32kRgnCombine(Region, Region, &Shape, Mode);
+    }
+    W32kRgnFree(&Shape);
+    return Result;
+}
+
+static
+BOOLEAN
 W32kClipChildWindows(
     _In_ PW32K_WINDOW Parent,
     _In_opt_ PW32K_WINDOW Last,
@@ -99,9 +124,15 @@ W32kClipChildWindows(
             break;
         if (!(Child->Style & WS_VISIBLE) || (Child->ExStyle & WS_EX_TRANSPARENT))
             continue;
-        /* TODO: the window region of a child set by SetWindowRgn */
-        if (!W32kRgnCombineRect(Region, Region, &Child->WindowRect, RGN_DIFF))
+        if (Child->WindowRegion != NULL)
+        {
+            if (!W32kClipWindowRegion(Child, Region, RGN_DIFF))
+                return FALSE;
+        }
+        else if (!W32kRgnCombineRect(Region, Region, &Child->WindowRect, RGN_DIFF))
+        {
             return FALSE;
+        }
         if (W32kRgnComplexity(Region) == NULLREGION)
             break;
     }
@@ -127,6 +158,9 @@ W32kComputeVisibleRegion(
     W32kRgnSetRect(Region, 0, 0, 0, 0);
     if (!W32kIsDceWindowVisible(Window))
         return TRUE;
+    /* Nothing of a window under LockWindowUpdate reaches the screen, except through DCX_LOCKWINDOWUPDATE */
+    if (!(Flags & DCX_LOCKWINDOWUPDATE) && W32kIsUpdateLocked(Window))
+        return TRUE;
     if (W32kIsDesktop(Window))
     {
         W32kRgnSetRect(Region, Window->WindowRect.left, Window->WindowRect.top, Window->WindowRect.right,
@@ -140,8 +174,9 @@ W32kComputeVisibleRegion(
         Rect = Window->WindowRect;
     else
         W32kClientAreaRect(Window, &Rect);
-    /* TODO: the window region set by SetWindowRgn */
     W32kRgnSetRect(Region, Rect.left, Rect.top, Rect.right, Rect.bottom);
+    if (Window->WindowRegion != NULL && !W32kClipWindowRegion(Window, Region, RGN_AND))
+        return FALSE;
 
     if ((Flags & DCX_CLIPCHILDREN) && !W32kClipChildWindows(Window, NULL, Region))
         return FALSE;

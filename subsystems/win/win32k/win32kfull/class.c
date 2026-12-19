@@ -1107,3 +1107,19 @@ NtUserSetClassLongPtr(
 {
     return W32kSetClassLongService(Handle, Offset, (ULONG_PTR)Value, sizeof(LONG_PTR), Ansi);
 }
+
+WORD
+NTAPI
+NtUserSetClassWord(
+    _In_ HWND Handle,
+    _In_ INT Offset,
+    _In_ WORD Value)
+{
+    /* SetClassWord reaches only the extra class bytes */
+    if (Offset < 0)
+    {
+        W32kSetLastError(ERROR_INVALID_INDEX);
+        return 0;
+    }
+    return (WORD)W32kSetClassLongService(Handle, Offset, Value, sizeof(WORD), TRUE);
+}
