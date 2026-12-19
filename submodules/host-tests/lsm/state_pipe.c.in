@@ -331,7 +331,8 @@ int main(void)
     int i;
     BOOL ok;
 
-    assert(SessionStateStart(Quiet));
+    ok = SessionStateStart(Quiet);
+    assert(ok);
     Check(Client == Clients);
     if (Client != Clients)
     {
