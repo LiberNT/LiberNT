@@ -56,7 +56,7 @@ W32kPostInputMessage(
     ASSERT(Input != NULL);
     ASSERT(Queue != NULL);
     ASSERT(Queue->Input == Input);
-    ASSERT(WakeBit == QS_KEY || WakeBit == QS_MOUSEMOVE || WakeBit == QS_MOUSEBUTTON);
+    ASSERT(WakeBit == QS_KEY || WakeBit == QS_MOUSEMOVE || WakeBit == QS_MOUSEBUTTON || WakeBit == QS_RAWINPUT);
 
     if (Queue->Exiting)
         return NULL;
@@ -73,7 +73,7 @@ W32kPostInputMessage(
     Entry->ExtraInfo = (LPARAM)ExtraInfo;
     Entry->Packet = Packet;
     Entry->WakeBit = WakeBit;
-    Entry->Translated = (WakeBit == QS_KEY);
+    Entry->Translated = (WakeBit == QS_KEY || WakeBit == QS_RAWINPUT);
     InsertTailList(&Input->Messages, &Entry->Link);
     W32kWakeQueue(Queue, WakeBit);
     return Entry;
@@ -100,25 +100,39 @@ W32kKeyTarget(
 }
 
 static
+UINT
+W32kLowLevelKeyMessage(
+    _In_ UCHAR Vk,
+    _In_ BOOLEAN Up)
+{
+    BOOLEAN AltDown = (Vk == VK_MENU) ? !Up : W32kIsAsyncKeyDown(VK_MENU);
+    BOOLEAN ControlDown = (Vk == VK_CONTROL) ? !Up : W32kIsAsyncKeyDown(VK_CONTROL);
+
+    if (AltDown && !ControlDown)
+        return Up ? WM_SYSKEYUP : WM_SYSKEYDOWN;
+    return Up ? WM_KEYUP : WM_KEYDOWN;
+}
+
+static
 BOOLEAN
 W32kKeyboardHookBlocks(
     _In_ const KEYBDINPUT *Key,
     _In_ UCHAR Vk,
     _In_ BOOLEAN Up,
     _In_ BOOLEAN Extended,
-    _In_ DWORD Time)
+    _In_ BOOLEAN Injected,
+    _In_ DWORD Time,
+    _In_ UINT Message)
 {
     BOOLEAN AltDown = (Vk == VK_MENU) ? !Up : W32kIsAsyncKeyDown(VK_MENU);
-    BOOLEAN ControlDown = (Vk == VK_CONTROL) ? !Up : W32kIsAsyncKeyDown(VK_CONTROL);
     KBDLLHOOKSTRUCT Info;
-    UINT Message;
 
     ASSERT(W32kIsUserLockedExclusive());
 
     Info.vkCode = Vk;
     Info.scanCode = Key->wScan;
     /* TODO: LLKHF_LOWER_IL_INJECTED for input from a process of a lower integrity level */
-    Info.flags = LLKHF_INJECTED;
+    Info.flags = Injected ? LLKHF_INJECTED : 0;
     if (Extended)
         Info.flags |= LLKHF_EXTENDED;
     if (AltDown)
@@ -127,17 +141,41 @@ W32kKeyboardHookBlocks(
         Info.flags |= LLKHF_UP;
     Info.time = Time;
     Info.dwExtraInfo = Key->dwExtraInfo;
-    if (AltDown && !ControlDown)
-        Message = Up ? WM_SYSKEYUP : WM_SYSKEYDOWN;
-    else
-        Message = Up ? WM_KEYUP : WM_KEYDOWN;
     return W32kCallLowLevelHook(WH_KEYBOARD_LL, Message, &Info, sizeof(Info)) != 0;
 }
 
 static
+BOOLEAN
+W32kRawKeyEvent(
+    _In_ const KEYBDINPUT *Key,
+    _In_opt_ HANDLE Device,
+    _In_ USHORT RawFlags,
+    _In_ UCHAR Vk,
+    _In_ BOOLEAN Up,
+    _In_ BOOLEAN Extended,
+    _In_ DWORD Time,
+    _In_ UINT Message)
+{
+    RAWKEYBOARD Raw;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Raw, sizeof(Raw));
+    Raw.MakeCode = Key->wScan;
+    Raw.Flags = RawFlags | (Up ? RI_KEY_BREAK : RI_KEY_MAKE);
+    if (Extended)
+        Raw.Flags |= RI_KEY_E0;
+    Raw.VKey = Vk;
+    Raw.Message = Message;
+    Raw.ExtraInformation = (ULONG)Key->dwExtraInfo;
+    return W32kDeliverRawInput(RIM_TYPEKEYBOARD, Device, &Raw, sizeof(Raw), Time);
+}
+
 VOID
 W32kKeyEvent(
-    _In_ const KEYBDINPUT *Key)
+    _In_ const KEYBDINPUT *Key,
+    _In_opt_ HANDLE Device,
+    _In_ USHORT RawFlags)
 {
     PW32K_WINDOW Target;
     BOOLEAN Up = (Key->dwFlags & KEYEVENTF_KEYUP) != 0;
@@ -148,6 +186,7 @@ W32kKeyEvent(
     BOOLEAN Previous = FALSE;
     BOOLEAN AltDown;
     BOOLEAN ControlDown;
+    BOOLEAN NoLegacy = FALSE;
     WCHAR Packet = 0;
     USHORT Scan = Key->wScan;
     UCHAR Specific = 0;
@@ -177,13 +216,19 @@ W32kKeyEvent(
             return;
         Specific = W32kSpecificKey(Vk, Scan, Extended);
     }
-    if (W32kKeyboardHookBlocks(Key, Vk, Up, Extended, Time))
+    Message = W32kLowLevelKeyMessage(Vk, Up);
+    if (W32kKeyboardHookBlocks(Key, Vk, Up, Extended, Device == NULL, Time, Message))
         return;
+    /* TODO: raw input for the Unicode packets */
+    if (!Unicode)
+        NoLegacy = W32kRawKeyEvent(Key, Device, RawFlags, Vk, Up, Extended, Time, Message);
     if (!Unicode)
     {
         Previous = W32kIsAsyncKeyDown(Vk);
         W32kUpdateAsyncKeyState(Vk, Specific, !Up);
     }
+    if (NoLegacy)
+        return;
     /* TODO: hot keys and the secure attention sequence see the event first */
     /* TODO: the last input time for GetLastInputInfo */
 
@@ -266,6 +311,7 @@ W32kFreeInputMessage(
     ASSERT(!Entry->Busy);
 
     RemoveEntryList(&Entry->Link);
+    W32kReleaseRawInput(Entry->RawInput);
     ExFreePoolWithTag(Entry, W32K_TAG_INPUT_MESSAGE);
 }
 
@@ -384,12 +430,12 @@ NtUserSendInput(
         {
             case INPUT_KEYBOARD:
                 W32kEnterUserExclusive();
-                W32kKeyEvent(&Input.ki);
+                W32kKeyEvent(&Input.ki, NULL, 0);
                 W32kLeaveUser();
                 break;
             case INPUT_MOUSE:
                 W32kEnterUserExclusive();
-                W32kMouseEvent(&Input.mi);
+                W32kMouseEvent(&Input.mi, NULL, NULL);
                 W32kLeaveUser();
                 break;
             case INPUT_HARDWARE:

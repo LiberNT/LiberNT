@@ -14,12 +14,14 @@
 #include <ndk/ldrtypes.h>
 #include <ndk/rtltypes.h>
 #include <ndk/umfuncs.h>
+#include <ndk/obfuncs.h>
 #include <ndk/rtlfuncs.h>
 #include <csr/csrsrv.h>
 
 #include <w32kshared.h>
 
 NTSTATUS NTAPI NtUserInitialize(_In_ PW32K_SESSION_START Start);
+NTSTATUS NTAPI NtUserCreateSystemThreads(VOID);
 BOOL WINAPI ClientThreadSetup(VOID);
 
 static PCSR_API_ROUTINE UserServerApiDispatchTable[1];
@@ -28,6 +30,40 @@ static BOOLEAN UserServerApiValidTable[1];
 #ifdef CSR_DBG
 static PCHAR UserServerApiNameTable[1];
 #endif
+
+static
+DWORD
+WINAPI
+UserSystemThread(
+    _In_ PVOID Parameter)
+{
+    NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(Parameter);
+
+    Status = NtUserCreateSystemThreads();
+    if (!NT_SUCCESS(Status))
+        DbgPrint("winsrv: the raw input thread did not start: 0x%08lx\n", Status);
+    RtlExitUserThread(Status);
+    return (DWORD)Status;
+}
+
+static
+VOID
+UserStartSystemThreads(VOID)
+{
+    CLIENT_ID ClientId;
+    HANDLE Thread;
+    NTSTATUS Status;
+
+    Status = RtlCreateUserThread(NtCurrentProcess(), NULL, FALSE, 0, 0, 0, UserSystemThread, NULL, &Thread, &ClientId);
+    if (!NT_SUCCESS(Status))
+    {
+        DbgPrint("winsrv: no raw input thread: 0x%08lx\n", Status);
+        return;
+    }
+    NtClose(Thread);
+}
 
 CSR_SERVER_DLL_INIT(UserServerDllInitialization)
 {
@@ -55,6 +91,8 @@ CSR_SERVER_DLL_INIT(UserServerDllInitialization)
         DbgPrint("winsrv: the window manager did not start: 0x%08lx\n", Status);
     else if (!ClientThreadSetup())
         DbgPrint("winsrv: the server thread did not connect to the window manager\n");
+    if (NT_SUCCESS(Status))
+        UserStartSystemThreads();
 
     return Status;
 }

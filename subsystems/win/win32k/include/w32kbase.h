@@ -27,6 +27,8 @@ typedef enum _W32K_USER_TYPE
     W32kUserMonitor,
     W32kUserKeyboardLayout,
     W32kUserWindowPos,
+    W32kUserRawInput,
+    W32kUserRawDevice,
     W32kUserTypeCount
 } W32K_USER_TYPE;
 

@@ -93,7 +93,6 @@ DriverEntry(
     NTSTATUS Status;
 
     PAGED_CODE();
-    UNREFERENCED_PARAMETER(DriverObject);
     UNREFERENCED_PARAMETER(RegistryPath);
 
     Status = W32kBaseInitialize();
@@ -103,7 +102,7 @@ DriverEntry(
         return Status;
     }
 
-    Status = W32kFullInitialize();
+    Status = W32kFullInitialize(DriverObject);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("win32k: the full driver failed to start: 0x%08lx\n", Status);

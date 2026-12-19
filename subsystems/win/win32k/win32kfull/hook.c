@@ -85,6 +85,8 @@ W32kHookApplies(
 {
     if (Hook->Unhooked || Hook->Global != Global)
         return FALSE;
+    if (Hook->Id == WH_KEYBOARD_LL && W32kRawKeyboardReceiver(Hook->Thread->Process))
+        return FALSE;
     if (Global)
         return Hook->Desktop == W32Thread->Desktop;
     return Hook->Target == W32Thread;

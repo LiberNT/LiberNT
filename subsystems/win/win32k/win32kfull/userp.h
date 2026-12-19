@@ -43,6 +43,8 @@
 #define W32K_TAG_QUEUE_EVENT 'eK3W'
 #define W32K_TAG_ATTACH 'aK3W'
 #define W32K_TAG_HOOK 'kK3W'
+#define W32K_TAG_RAW_INPUT 'rI3W'
+#define W32K_TAG_RAW_DEVICE 'dI3W'
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
@@ -193,6 +195,7 @@ typedef struct _W32K_INPUT_MESSAGE
     BOOLEAN Translated;
     BOOLEAN Busy;
     BOOLEAN Dead;
+    PVOID RawInput;
 } W32K_INPUT_MESSAGE, *PW32K_INPUT_MESSAGE;
 
 typedef enum _W32K_SENT_KIND
@@ -275,6 +278,7 @@ struct _W32K_QUEUE
     WCHAR PacketChar;
     MSG LastClick;
     struct _W32K_HOOK *CurrentHook;
+    PVOID CurrentRawInput;
 };
 
 #define W32K_QS_EVENT 0x2000UL
@@ -310,10 +314,29 @@ typedef struct _W32K_CLIENT_PFNS
 
 typedef struct _W32K_FULL_PROCESS
 {
+    PW32K_PROCESS Process;
     LIST_ENTRY Classes;
     BOOLEAN BuiltinsRegistered;
     W32K_CLIENT_PFNS Pfns;
+    LIST_ENTRY RawInputLink;
+    PRAWINPUTDEVICE RawInputDevices;
+    ULONG RawInputCount;
 } W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
+
+typedef struct _W32K_RAW_INPUT
+{
+    W32K_USER_OBJECT Header;
+    RAWINPUTHEADER Head;
+    union
+    {
+        RAWKEYBOARD Keyboard;
+        RAWMOUSE Mouse;
+    } Data;
+} W32K_RAW_INPUT, *PW32K_RAW_INPUT;
+
+#define W32K_RAW_USAGE_PAGE_GENERIC 0x01
+#define W32K_RAW_USAGE_MOUSE 0x02
+#define W32K_RAW_USAGE_KEYBOARD 0x06
 
 C_ASSERT(W32kUserWindow == W32K_USER_TYPE_WINDOW);
 
@@ -459,7 +482,8 @@ ULONG W32kInputMessageBits(_In_ PW32K_QUEUE Queue);
 VOID W32kRemoveInputMessages(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window);
 VOID W32kFreeInputMessage(_Inout_ PW32K_INPUT_MESSAGE Entry);
 PW32K_INPUT_MESSAGE W32kPostInputMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ DWORD Time, _In_ POINT Point, _In_ ULONG_PTR ExtraInfo, _In_ WCHAR Packet, _In_ ULONG WakeBit);
-VOID W32kMouseEvent(_In_ const MOUSEINPUT *Mouse);
+VOID W32kMouseEvent(_In_ const MOUSEINPUT *Mouse, _In_opt_ HANDLE Device, _In_opt_ const RAWMOUSE *Raw);
+VOID W32kKeyEvent(_In_ const KEYBDINPUT *Key, _In_opt_ HANDLE Device, _In_ USHORT RawFlags);
 BOOLEAN W32kTranslateMouseInput(_Inout_ PW32K_QUEUE Queue, _Inout_ PW32K_INPUT_MESSAGE Entry);
 BOOLEAN W32kTranslateKeyMessage(_In_ const MSG *Message);
 BOOLEAN W32kIsPointerMessage(_In_ UINT Message, _In_ WPARAM WParam);
@@ -476,6 +500,19 @@ VOID W32kCallWndProcHooks(_In_ INT Id, _In_ PW32K_WINDOW Window, _In_ UINT Messa
 LRESULT W32kCallLowLevelHook(_In_ INT Id, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
 LRESULT W32kRunHookRequest(_In_ PVOID Object, _In_ INT Code, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
 VOID W32kReleaseHookRequest(_In_ PVOID Object);
+
+/* rawinput.c */
+VOID W32kInitializeRawInput(VOID);
+BOOLEAN W32kRawKeyboardReceiver(_In_ PW32K_PROCESS W32Process);
+BOOLEAN W32kDeliverRawInput(_In_ DWORD Type, _In_opt_ HANDLE Device, _In_reads_bytes_(Size) const VOID *Data, _In_ ULONG Size, _In_ DWORD Time);
+VOID W32kReleaseRawInput(_In_opt_ PVOID RawInput);
+VOID W32kSetCurrentRawInput(_Inout_ PW32K_QUEUE Queue, _In_opt_ PVOID RawInput);
+VOID W32kRawInputProcessExit(_Inout_ PW32K_FULL_PROCESS FullProcess);
+VOID W32kNotifyRawDevice(_In_ HANDLE Device, _In_ USHORT Usage, _In_ WPARAM Change);
+
+/* rit.c */
+VOID W32kInitializeRawDevices(_In_ PDRIVER_OBJECT DriverObject);
+VOID W32kPostRawDeviceArrivals(_In_ PW32K_WINDOW Target, _In_ const RAWINPUTDEVICE *Registration);
 
 /* attach.c */
 VOID W32kDetachExitingThread(_In_ PW32K_THREAD W32Thread);

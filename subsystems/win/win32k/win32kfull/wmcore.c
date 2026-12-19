@@ -154,7 +154,9 @@ W32kEnsureThreadState(
         FullProcess = ExAllocatePoolZero(PagedPool, sizeof(*FullProcess), W32K_TAG_FULL);
         if (FullProcess == NULL)
             return STATUS_NO_MEMORY;
+        FullProcess->Process = W32Thread->Process;
         InitializeListHead(&FullProcess->Classes);
+        InitializeListHead(&FullProcess->RawInputLink);
         W32Thread->Process->FullState = FullProcess;
     }
 
@@ -207,6 +209,8 @@ W32kFullProcessExit(
 
     W32kDestroyProcessClasses(W32Process);
     ASSERT(IsListEmpty(&FullProcess->Classes));
+    W32kRawInputProcessExit(FullProcess);
+    ASSERT(IsListEmpty(&FullProcess->RawInputLink));
     W32Process->FullState = NULL;
     ExFreePoolWithTag(FullProcess, W32K_TAG_FULL);
 }
@@ -271,12 +275,14 @@ static const W32K_FULL_CALLBACKS W32kCallbacks =
 
 NTSTATUS
 NTAPI
-W32kFullInitialize(VOID)
+W32kFullInitialize(
+    _In_ PDRIVER_OBJECT DriverObject)
 {
     NTSTATUS Status;
 
     PAGED_CODE();
     ASSERT(W32kUserAtomTable == NULL);
+    ASSERT(DriverObject != NULL);
 
     Status = RtlCreateAtomTable(0, &W32kUserAtomTable);
     if (!NT_SUCCESS(Status))
@@ -287,7 +293,11 @@ W32kFullInitialize(VOID)
     if (NT_SUCCESS(Status))
         Status = W32kInitializeWindows();
     if (NT_SUCCESS(Status))
+    {
         W32kInitializeHooks();
+        W32kInitializeRawInput();
+        W32kInitializeRawDevices(DriverObject);
+    }
     if (NT_SUCCESS(Status))
         Status = W32kInitializeCursors();
     if (NT_SUCCESS(Status))

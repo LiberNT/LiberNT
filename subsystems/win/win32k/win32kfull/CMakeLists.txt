@@ -13,6 +13,8 @@ add_library(win32kfull MODULE
     hook.c
     keyboard.c
     mouse.c
+    rawinput.c
+    rit.c
     syscursor.c
     hotkey.c
     message.c

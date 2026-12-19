@@ -41,7 +41,7 @@ BOOLEAN
 W32kIsThreadOwnedType(
     _In_ W32K_USER_TYPE Type)
 {
-    return Type == W32kUserWindow || Type == W32kUserHook || Type == W32kUserWindowPos;
+    return Type == W32kUserWindow || Type == W32kUserHook || Type == W32kUserWindowPos || Type == W32kUserRawInput;
 }
 
 static

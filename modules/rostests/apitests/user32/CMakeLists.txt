@@ -211,6 +211,7 @@ list(APPEND SOURCE
     PrintWindowContent.c
     PrivateExtractIcons.c
     ProcessExitThreads.c
+    RawInput.c
     RealGetWindowClass.c
     RedrawWindow.c
     RemoveSubMenu.c

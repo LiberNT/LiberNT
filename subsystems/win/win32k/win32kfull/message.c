@@ -265,7 +265,7 @@ W32kRefreshQueueBits(
     }
     if (Queue->PaintCount == 0)
         Queue->WakeBits &= ~QS_PAINT;
-    Queue->WakeBits &= ~((QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON) & ~W32kInputMessageBits(Queue));
+    Queue->WakeBits &= ~((QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON | QS_RAWINPUT) & ~W32kInputMessageBits(Queue));
     if (IsListEmpty(&Queue->Events))
         Queue->WakeBits &= ~W32K_QS_EVENT;
 }
@@ -1117,6 +1117,7 @@ W32kDestroyQueue(
     }
     W32kRemoveInputMessages(Queue, NULL);
     ASSERT(!W32kHasInputMessages(Queue));
+    W32kSetCurrentRawInput(Queue, NULL);
     W32kFreeQueueEvents(Queue);
     while (!IsListEmpty(&Queue->Timers))
     {
@@ -1190,6 +1191,7 @@ W32kPeekPosted(
         {
             RemoveEntryList(Entry);
             ExFreePoolWithTag(Posted, W32K_TAG_MESSAGE);
+            W32kSetCurrentRawInput(Queue, NULL);
         }
         return TRUE;
     }
@@ -1309,7 +1311,7 @@ W32kPeekInput(
             }
             if (!W32kMessageInRange(Entry->Message.message, Filter))
                 continue;
-            if (W32kInputHookDiscards(Queue, Entry, Filter->Flags))
+            if (Entry->WakeBit != QS_RAWINPUT && W32kInputHookDiscards(Queue, Entry, Filter->Flags))
             {
                 Translated = TRUE;
                 break;
@@ -1318,8 +1320,16 @@ W32kPeekInput(
 
             *Message = Entry->Message;
             Queue->MessageExtra = Entry->ExtraInfo;
-            if (Filter->Flags & PM_REMOVE)
+            if ((Filter->Flags & PM_REMOVE) && Entry->WakeBit == QS_RAWINPUT)
             {
+                ASSERT(Entry->RawInput != NULL);
+                W32kSetCurrentRawInput(Queue, Entry->RawInput);
+                Entry->RawInput = NULL;
+                W32kFreeInputMessage(Entry);
+            }
+            else if (Filter->Flags & PM_REMOVE)
+            {
+                W32kSetCurrentRawInput(Queue, NULL);
                 W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam,
                                              Entry->Message.lParam);
                 if (Entry->WakeBit == QS_KEY && Entry->Message.wParam == VK_PACKET)
@@ -1434,14 +1444,13 @@ W32kPeekMessageLocked(
         return TRUE;
     }
 
-    if ((Types & (QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON)) && W32kPeekInput(Queue, Filter, Types, Message))
+    if ((Types & (QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON | QS_RAWINPUT)) && W32kPeekInput(Queue, Filter, Types, Message))
     {
         Queue->MessageTime = Message->time;
         Queue->MessagePos = MAKELONG(Message->pt.x, Message->pt.y);
         W32kRefreshQueueBits(Queue);
         return TRUE;
     }
-    /* TODO: raw input messages (QS_RAWINPUT) */
 
     if ((Types & QS_PAINT) && W32kPeekPaint(Queue, Filter, Message))
     {

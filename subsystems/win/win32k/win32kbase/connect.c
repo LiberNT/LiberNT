@@ -161,7 +161,7 @@ NtUserInitialize(
     /* TODO: the power request and media change events of the session start block */
     W32kStartDisplay(W32Process);
 
-    /* TODO: the raw input and desktop threads of the session */
+    /* TODO: the desktop thread of the session */
     return STATUS_SUCCESS;
 }
 

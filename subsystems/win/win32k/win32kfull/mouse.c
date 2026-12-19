@@ -153,6 +153,7 @@ static
 VOID
 W32kMouseButton(
     _In_opt_ PW32K_DESKTOP Desktop,
+    _In_ BOOLEAN NoLegacy,
     _In_ UCHAR Vk,
     _In_ BOOLEAN Down,
     _In_ UINT Message,
@@ -166,6 +167,8 @@ W32kMouseButton(
     ASSERT(W32kIsUserLockedExclusive());
 
     W32kUpdateAsyncKeyState(Vk, 0, Down);
+    if (NoLegacy)
+        return;
     W32kGetCursorPosition(&Point);
     Target = W32kMouseTarget(Desktop, Point);
     if (Target != NULL)
@@ -177,6 +180,7 @@ static
 VOID
 W32kMouseWheel(
     _In_opt_ PW32K_DESKTOP Desktop,
+    _In_ BOOLEAN NoLegacy,
     _In_ UINT Message,
     _In_ SHORT Delta,
     _In_ DWORD Time,
@@ -187,6 +191,8 @@ W32kMouseWheel(
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    if (NoLegacy)
+        return;
     W32kGetCursorPosition(&Point);
     Target = W32kMouseTarget(Desktop, Point);
     if (Target != NULL)
@@ -201,7 +207,8 @@ W32kMouseHookBlocks(
     _In_opt_ const POINT *Point,
     _In_ DWORD Data,
     _In_ DWORD Time,
-    _In_ ULONG_PTR ExtraInfo)
+    _In_ ULONG_PTR ExtraInfo,
+    _In_ BOOLEAN Injected)
 {
     MSLLHOOKSTRUCT Info;
 
@@ -213,27 +220,91 @@ W32kMouseHookBlocks(
         W32kGetCursorPosition(&Info.pt);
     Info.mouseData = Data;
     /* TODO: LLMHF_LOWER_IL_INJECTED for input from a process of a lower integrity level */
-    Info.flags = LLMHF_INJECTED;
+    Info.flags = Injected ? LLMHF_INJECTED : 0;
     Info.time = Time;
     Info.dwExtraInfo = ExtraInfo;
     return W32kCallLowLevelHook(WH_MOUSE_LL, Message, &Info, sizeof(Info)) != 0;
 }
 
+static
+VOID
+W32kRawMouseFromInput(
+    _In_ const MOUSEINPUT *Mouse,
+    _Out_ PRAWMOUSE Raw)
+{
+    DWORD Flags = Mouse->dwFlags;
+    WORD XButton = (WORD)Mouse->mouseData;
+
+    RtlZeroMemory(Raw, sizeof(*Raw));
+    if (Flags & MOUSEEVENTF_ABSOLUTE)
+        Raw->usFlags |= MOUSE_MOVE_ABSOLUTE;
+    if (Flags & MOUSEEVENTF_VIRTUALDESK)
+        Raw->usFlags |= MOUSE_VIRTUAL_DESKTOP;
+    if (Flags & MOUSEEVENTF_MOVE)
+    {
+        Raw->lLastX = Mouse->dx;
+        Raw->lLastY = Mouse->dy;
+    }
+    if (Flags & MOUSEEVENTF_LEFTDOWN)
+        Raw->usButtonFlags |= RI_MOUSE_LEFT_BUTTON_DOWN;
+    if (Flags & MOUSEEVENTF_LEFTUP)
+        Raw->usButtonFlags |= RI_MOUSE_LEFT_BUTTON_UP;
+    if (Flags & MOUSEEVENTF_RIGHTDOWN)
+        Raw->usButtonFlags |= RI_MOUSE_RIGHT_BUTTON_DOWN;
+    if (Flags & MOUSEEVENTF_RIGHTUP)
+        Raw->usButtonFlags |= RI_MOUSE_RIGHT_BUTTON_UP;
+    if (Flags & MOUSEEVENTF_MIDDLEDOWN)
+        Raw->usButtonFlags |= RI_MOUSE_MIDDLE_BUTTON_DOWN;
+    if (Flags & MOUSEEVENTF_MIDDLEUP)
+        Raw->usButtonFlags |= RI_MOUSE_MIDDLE_BUTTON_UP;
+    if ((Flags & MOUSEEVENTF_XDOWN) && XButton == XBUTTON1)
+        Raw->usButtonFlags |= RI_MOUSE_BUTTON_4_DOWN;
+    if ((Flags & MOUSEEVENTF_XUP) && XButton == XBUTTON1)
+        Raw->usButtonFlags |= RI_MOUSE_BUTTON_4_UP;
+    if ((Flags & MOUSEEVENTF_XDOWN) && XButton == XBUTTON2)
+        Raw->usButtonFlags |= RI_MOUSE_BUTTON_5_DOWN;
+    if ((Flags & MOUSEEVENTF_XUP) && XButton == XBUTTON2)
+        Raw->usButtonFlags |= RI_MOUSE_BUTTON_5_UP;
+    if (Flags & MOUSEEVENTF_WHEEL)
+    {
+        Raw->usButtonFlags |= RI_MOUSE_WHEEL;
+        Raw->usButtonData = (USHORT)Mouse->mouseData;
+    }
+    else if (Flags & MOUSEEVENTF_HWHEEL)
+    {
+        Raw->usButtonFlags |= RI_MOUSE_HWHEEL;
+        Raw->usButtonData = (USHORT)Mouse->mouseData;
+    }
+    Raw->ulExtraInformation = (ULONG)Mouse->dwExtraInfo;
+}
+
 VOID
 W32kMouseEvent(
-    _In_ const MOUSEINPUT *Mouse)
+    _In_ const MOUSEINPUT *Mouse,
+    _In_opt_ HANDLE Device,
+    _In_opt_ const RAWMOUSE *Raw)
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
-    PW32K_DESKTOP Desktop = (W32Thread != NULL) ? W32Thread->Desktop : NULL;
+    PW32K_DESKTOP Desktop = (Device != NULL || W32Thread == NULL) ? W32kGetInputDesktop() : W32Thread->Desktop;
     DWORD Flags = Mouse->dwFlags;
     DWORD Time = Mouse->time ? Mouse->time : W32kGetTickCount();
     WORD XButton = (WORD)Mouse->mouseData;
+    BOOLEAN Injected = (Device == NULL);
+    BOOLEAN NoLegacy;
+    RAWMOUSE Converted;
     LONG Width;
     LONG Height;
     POINT Point;
     POINT Origin;
 
     ASSERT(W32kIsUserLockedExclusive());
+
+    if (Raw == NULL)
+    {
+        W32kRawMouseFromInput(Mouse, &Converted);
+        Raw = &Converted;
+    }
+    NoLegacy = W32kDeliverRawInput(RIM_TYPEMOUSE, Device, Raw, sizeof(*Raw), Time);
 
     /* TODO: the last input time for GetLastInputInfo */
     /* TODO: SwapMouseButton exchanges the left and right buttons */
@@ -266,39 +337,40 @@ W32kMouseEvent(
             Point.y += Mouse->dy;
         }
         W32kClampCursorPosition(&Point);
-        if (!W32kMouseHookBlocks(WM_MOUSEMOVE, &Point, 0, Time, Mouse->dwExtraInfo))
+        if (!W32kMouseHookBlocks(WM_MOUSEMOVE, &Point, 0, Time, Mouse->dwExtraInfo, Injected))
         {
             W32kSetCursorPosition(Point.x, Point.y);
             W32kGetCursorPosition(&Point);
-            W32kPostMouseMove(Desktop, Point, Time, Mouse->dwExtraInfo, !(Flags & MOUSEEVENTF_MOVE_NOCOALESCE));
+            if (!NoLegacy)
+                W32kPostMouseMove(Desktop, Point, Time, Mouse->dwExtraInfo, !(Flags & MOUSEEVENTF_MOVE_NOCOALESCE));
         }
     }
-    if ((Flags & MOUSEEVENTF_LEFTDOWN) && !W32kMouseHookBlocks(WM_LBUTTONDOWN, NULL, 0, Time, Mouse->dwExtraInfo))
-        W32kMouseButton(Desktop, VK_LBUTTON, TRUE, WM_LBUTTONDOWN, 0, Time, Mouse->dwExtraInfo);
-    if ((Flags & MOUSEEVENTF_LEFTUP) && !W32kMouseHookBlocks(WM_LBUTTONUP, NULL, 0, Time, Mouse->dwExtraInfo))
-        W32kMouseButton(Desktop, VK_LBUTTON, FALSE, WM_LBUTTONUP, 0, Time, Mouse->dwExtraInfo);
-    if ((Flags & MOUSEEVENTF_RIGHTDOWN) && !W32kMouseHookBlocks(WM_RBUTTONDOWN, NULL, 0, Time, Mouse->dwExtraInfo))
-        W32kMouseButton(Desktop, VK_RBUTTON, TRUE, WM_RBUTTONDOWN, 0, Time, Mouse->dwExtraInfo);
-    if ((Flags & MOUSEEVENTF_RIGHTUP) && !W32kMouseHookBlocks(WM_RBUTTONUP, NULL, 0, Time, Mouse->dwExtraInfo))
-        W32kMouseButton(Desktop, VK_RBUTTON, FALSE, WM_RBUTTONUP, 0, Time, Mouse->dwExtraInfo);
-    if ((Flags & MOUSEEVENTF_MIDDLEDOWN) && !W32kMouseHookBlocks(WM_MBUTTONDOWN, NULL, 0, Time, Mouse->dwExtraInfo))
-        W32kMouseButton(Desktop, VK_MBUTTON, TRUE, WM_MBUTTONDOWN, 0, Time, Mouse->dwExtraInfo);
-    if ((Flags & MOUSEEVENTF_MIDDLEUP) && !W32kMouseHookBlocks(WM_MBUTTONUP, NULL, 0, Time, Mouse->dwExtraInfo))
-        W32kMouseButton(Desktop, VK_MBUTTON, FALSE, WM_MBUTTONUP, 0, Time, Mouse->dwExtraInfo);
+    if ((Flags & MOUSEEVENTF_LEFTDOWN) && !W32kMouseHookBlocks(WM_LBUTTONDOWN, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, VK_LBUTTON, TRUE, WM_LBUTTONDOWN, 0, Time, Mouse->dwExtraInfo);
+    if ((Flags & MOUSEEVENTF_LEFTUP) && !W32kMouseHookBlocks(WM_LBUTTONUP, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, VK_LBUTTON, FALSE, WM_LBUTTONUP, 0, Time, Mouse->dwExtraInfo);
+    if ((Flags & MOUSEEVENTF_RIGHTDOWN) && !W32kMouseHookBlocks(WM_RBUTTONDOWN, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, VK_RBUTTON, TRUE, WM_RBUTTONDOWN, 0, Time, Mouse->dwExtraInfo);
+    if ((Flags & MOUSEEVENTF_RIGHTUP) && !W32kMouseHookBlocks(WM_RBUTTONUP, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, VK_RBUTTON, FALSE, WM_RBUTTONUP, 0, Time, Mouse->dwExtraInfo);
+    if ((Flags & MOUSEEVENTF_MIDDLEDOWN) && !W32kMouseHookBlocks(WM_MBUTTONDOWN, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, VK_MBUTTON, TRUE, WM_MBUTTONDOWN, 0, Time, Mouse->dwExtraInfo);
+    if ((Flags & MOUSEEVENTF_MIDDLEUP) && !W32kMouseHookBlocks(WM_MBUTTONUP, NULL, 0, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, VK_MBUTTON, FALSE, WM_MBUTTONUP, 0, Time, Mouse->dwExtraInfo);
     if ((Flags & MOUSEEVENTF_XDOWN) && (XButton == XBUTTON1 || XButton == XBUTTON2) &&
-        !W32kMouseHookBlocks(WM_XBUTTONDOWN, NULL, (DWORD)XButton << 16, Time, Mouse->dwExtraInfo))
-        W32kMouseButton(Desktop, (XButton == XBUTTON1) ? VK_XBUTTON1 : VK_XBUTTON2, TRUE, WM_XBUTTONDOWN, XButton, Time,
+        !W32kMouseHookBlocks(WM_XBUTTONDOWN, NULL, (DWORD)XButton << 16, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, (XButton == XBUTTON1) ? VK_XBUTTON1 : VK_XBUTTON2, TRUE, WM_XBUTTONDOWN, XButton, Time,
                         Mouse->dwExtraInfo);
     if ((Flags & MOUSEEVENTF_XUP) && (XButton == XBUTTON1 || XButton == XBUTTON2) &&
-        !W32kMouseHookBlocks(WM_XBUTTONUP, NULL, (DWORD)XButton << 16, Time, Mouse->dwExtraInfo))
-        W32kMouseButton(Desktop, (XButton == XBUTTON1) ? VK_XBUTTON1 : VK_XBUTTON2, FALSE, WM_XBUTTONUP, XButton, Time,
+        !W32kMouseHookBlocks(WM_XBUTTONUP, NULL, (DWORD)XButton << 16, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseButton(Desktop, NoLegacy, (XButton == XBUTTON1) ? VK_XBUTTON1 : VK_XBUTTON2, FALSE, WM_XBUTTONUP, XButton, Time,
                         Mouse->dwExtraInfo);
     if ((Flags & MOUSEEVENTF_WHEEL) &&
-        !W32kMouseHookBlocks(WM_MOUSEWHEEL, NULL, (DWORD)Mouse->mouseData << 16, Time, Mouse->dwExtraInfo))
-        W32kMouseWheel(Desktop, WM_MOUSEWHEEL, (SHORT)Mouse->mouseData, Time, Mouse->dwExtraInfo);
+        !W32kMouseHookBlocks(WM_MOUSEWHEEL, NULL, (DWORD)Mouse->mouseData << 16, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseWheel(Desktop, NoLegacy, WM_MOUSEWHEEL, (SHORT)Mouse->mouseData, Time, Mouse->dwExtraInfo);
     if ((Flags & MOUSEEVENTF_HWHEEL) &&
-        !W32kMouseHookBlocks(WM_MOUSEHWHEEL, NULL, (DWORD)Mouse->mouseData << 16, Time, Mouse->dwExtraInfo))
-        W32kMouseWheel(Desktop, WM_MOUSEHWHEEL, (SHORT)Mouse->mouseData, Time, Mouse->dwExtraInfo);
+        !W32kMouseHookBlocks(WM_MOUSEHWHEEL, NULL, (DWORD)Mouse->mouseData << 16, Time, Mouse->dwExtraInfo, Injected))
+        W32kMouseWheel(Desktop, NoLegacy, WM_MOUSEHWHEEL, (SHORT)Mouse->mouseData, Time, Mouse->dwExtraInfo);
 }
 
 static
