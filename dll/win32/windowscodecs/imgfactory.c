@@ -158,7 +158,7 @@ static HRESULT find_decoder(IStream *pIStream, const GUID *pguidVendor,
             if (FAILED(res) || !IsEqualIID(&vendor, pguidVendor)) goto next;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         res = decoder_info_matches_pattern(decoderinfo, pIStream, TRUE, &matches);
 #else
         res = IWICBitmapDecoderInfo_MatchesPattern(decoderinfo, pIStream, &matches);
@@ -196,7 +196,7 @@ static HRESULT WINAPI ImagingFactory_CreateDecoderFromStream(
 {
     HRESULT res;
     IWICBitmapDecoder *decoder = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LARGE_INTEGER start;
     ULARGE_INTEGER position;
     BOOL restore;
@@ -205,7 +205,7 @@ static HRESULT WINAPI ImagingFactory_CreateDecoderFromStream(
     TRACE("(%p,%p,%s,%u,%p)\n", iface, pIStream, debugstr_guid(pguidVendor),
         metadataOptions, ppIDecoder);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     start.QuadPart = 0;
     restore = SUCCEEDED(IStream_Seek(pIStream, start, STREAM_SEEK_CUR, &position));
     start.QuadPart = restore ? position.QuadPart : 0;
@@ -213,7 +213,7 @@ static HRESULT WINAPI ImagingFactory_CreateDecoderFromStream(
 
     if (pguidVendor)
         res = find_decoder(pIStream, pguidVendor, metadataOptions, &decoder);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!decoder && pguidVendor && restore)
         IStream_Seek(pIStream, start, STREAM_SEEK_SET, NULL);
 #endif
@@ -242,7 +242,7 @@ static HRESULT WINAPI ImagingFactory_CreateDecoderFromStream(
                     WARN("first %li bytes of stream=%x %x %x %x\n", bytesread, data[0], data[1], data[2], data[3]);
             }
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (restore)
             IStream_Seek(pIStream, start, STREAM_SEEK_SET, NULL);
 #endif
@@ -734,7 +734,7 @@ static HRESULT WINAPI ImagingFactory_CreateBitmapFromHBITMAP(IWICImagingFactory2
     IWICBitmapLock *lock;
     UINT size, num_palette_entries = 0;
     PALETTEENTRY entry[256];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT stride, bpp = 0;
 #endif
 
@@ -750,13 +750,13 @@ static HRESULT WINAPI ImagingFactory_CreateBitmapFromHBITMAP(IWICImagingFactory2
         num_palette_entries = GetPaletteEntries(hpal, 0, 256, entry);
         if (!num_palette_entries)
             return WINCODEC_ERR_WIN32ERROR;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (num_palette_entries <= 2)
             return E_INVALIDARG;
 #endif
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     stride = bm.bmWidthBytes;
     if (hpal)
     {
@@ -809,7 +809,7 @@ static HRESULT WINAPI ImagingFactory_CreateBitmapFromHBITMAP(IWICImagingFactory2
         return E_INVALIDARG;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = BitmapImpl_Create(bm.bmWidth, bm.bmHeight, stride, 0, NULL, 0, &format,
                            WICBitmapCacheOnLoad, bitmap);
 #else
@@ -830,14 +830,14 @@ static HRESULT WINAPI ImagingFactory_CreateBitmapFromHBITMAP(IWICImagingFactory2
 
         hdc = CreateCompatibleDC(0);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         memset(bmibuf, 0, sizeof(bmibuf));
 #endif
         bmi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
         bmi->bmiHeader.biBitCount = 0;
         GetDIBits(hdc, hbm, 0, 0, NULL, bmi, DIB_RGB_COLORS);
         bmi->bmiHeader.biHeight = -bm.bmHeight;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hpal)
         {
             WICColor *colors = (WICColor *)bmi->bmiColors;
@@ -883,7 +883,7 @@ static HRESULT WINAPI ImagingFactory_CreateBitmapFromHBITMAP(IWICImagingFactory2
             IsEqualGUID(&format, &GUID_WICPixelFormat4bppIndexed) ||
             IsEqualGUID(&format, &GUID_WICPixelFormat8bppIndexed)))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             num_palette_entries = 1u << bmi->bmiHeader.biBitCount;
 #else
             num_palette_entries = bmi->bmiHeader.biClrUsed ? bmi->bmiHeader.biClrUsed : (UINT)(1 << bmi->bmiHeader.biBitCount);

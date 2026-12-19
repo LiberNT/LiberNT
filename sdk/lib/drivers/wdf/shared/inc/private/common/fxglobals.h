@@ -852,14 +852,14 @@ struct FxLibraryGlobalsType {
     // tracing of WDF operations. The size member of this structure
     // allows versioning across multiple OS versions.
     //
-    //PWMI_WDF_NOTIFY_ROUTINES PerfTraceRoutines; __REACTOS__
+    //PWMI_WDF_NOTIFY_ROUTINES PerfTraceRoutines; __LIBERNT__
     PVOID PerfTraceRoutines;
 
     //
     //  PerfTraceRoutines points here if the SystemTraceProvider failed
     //  to provide trace routines.
     //
-    //WMI_WDF_NOTIFY_ROUTINES DummyPerfTraceRoutines; __REACTOS__
+    //WMI_WDF_NOTIFY_ROUTINES DummyPerfTraceRoutines; __LIBERNT__
     PVOID DummyPerfTraceRoutines;
 
 #endif

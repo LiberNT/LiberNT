@@ -318,6 +318,7 @@
 @ stdcall -version=0x601+ GetGestureInfo(long ptr)
 @ stdcall GetGuiResources(long long) NtUserGetGuiResources
 @ stdcall GetIconInfo(long ptr)
+@ stdcall -version=0x600+ GetIconInfoExW(long ptr)
 @ stdcall GetInputDesktop()
 @ stdcall GetInputState()
 @ stdcall GetInternalWindowPos(long ptr ptr) NtUserGetInternalWindowPos
@@ -365,9 +366,14 @@
 @ stdcall -version=0x602+ GetPointerInfoHistory(long ptr ptr)
 @ stdcall -version=0x602+ GetPointerFrameInfo(long ptr ptr)
 @ stdcall -version=0x602+ GetPointerFrameInfoHistory(long ptr ptr ptr)
+@ stdcall -version=0x602+ GetPointerFramePenInfo(long ptr ptr)
+@ stdcall -version=0x602+ GetPointerFramePenInfoHistory(long ptr ptr ptr)
+@ stdcall -version=0x603+ GetPointerInputTransform(long long ptr)
 @ stdcall -version=0x602+ GetPointerTouchInfo(long ptr)
 @ stdcall -version=0x602+ GetPointerTouchInfoHistory(long ptr ptr)
+@ stdcall -version=0x602+ GetPointerCursorId(long ptr)
 @ stdcall -version=0x602+ GetPointerDevice(long ptr)
+@ stdcall -version=0x602+ GetPointerDeviceProperties(long ptr ptr)
 @ stdcall -version=0x602+ GetPointerDeviceRects(long ptr ptr)
 @ stdcall -version=0x602+ GetAutoRotationState(ptr)
 @ stdcall -version=0x601+ GetPointerDevices(ptr ptr)
@@ -386,6 +392,7 @@
 @ stdcall GetQueueStatus(long)
 @ stdcall GetRawInputBuffer(ptr ptr long)
 @ stdcall GetRawInputData(ptr long ptr ptr long)
+@ stdcall -version=0x602+ GetRawPointerDeviceData(long long long ptr ptr)
 @ stdcall GetRawInputDeviceInfoA(ptr long ptr ptr)
 @ stdcall GetRawInputDeviceInfoW(ptr long ptr ptr)
 @ stdcall GetRawInputDeviceList(ptr ptr long)
@@ -491,6 +498,7 @@
 @ stdcall IsGUIThread(long)
 @ stdcall IsHungAppWindow(long)
 @ stdcall IsIconic(long)
+@ stdcall -version=0x602+ IsImmersiveProcess(long)
 @ stdcall IsMenu(long)
 @ stdcall -version=0x602+ IsMouseInPointerEnabled()
 @ stdcall -stub IsProcess16Bit()
@@ -861,8 +869,16 @@
 2005 stdcall -noname -version=0x602+ User32Ordinal2005(ptr)
 2521 stdcall -noname -version=0x602+ GetProcessUIContextInformation(ptr ptr)
 2522 stdcall -noname -version=0x602+ User32Ordinal2522(ptr)
+2503 stdcall -version=0xA00+ DelegateInput(long ptr ptr ptr long long) NtUserDelegateInput
+2505 stdcall -version=0xA00+ HandleDelegatedInput(ptr long) NtUserHandleDelegatedInput
 2530 stdcall -noname -version=0x602+ User32Ordinal2530(ptr ptr)
+2546 stdcall -noname -version=0xA00+ RegisterTouchPadCapable(long)
+2557 stdcall -noname -version=0xA00+ TransformPoint(ptr long long long)
+2561 stdcall -noname -version=0xA00+ EnableMouseInPointerForThread() NtUserEnableMouseInPointerForThread
 2569 stdcall -noname -version=0x602+ GetModernAppWindow(ptr)
 2573 stdcall -noname -version=0x602+ IsShellFrameWindow(ptr)
 2574 stdcall -noname -version=0x602+ IsShellManagedWindow(ptr)
+2582 stdcall -noname -version=0xA00+ ScheduleDispatchNotification(ptr long long long long) NtUserScheduleDispatchNotification
+2669 stdcall -noname -version=0xA00+ InitThreadCoreMessagingIocp2(ptr ptr) NtUserInitThreadCoreMessagingIocp2
+2670 stdcall -noname -version=0xA00+ DrainThreadCoreMessagingCompletions2(ptr ptr long) NtUserDrainThreadCoreMessagingCompletions2
 @ stdcall -private UserTestPropertyWalkHook(long ptr ptr)

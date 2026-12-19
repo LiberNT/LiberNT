@@ -6,6 +6,7 @@
  */
 
 #include <kmt_test.h>
+#include <bootvolume.h>
 
 #define LOG_HEAD_BYTES (1024 * 1024)
 
@@ -44,15 +45,14 @@ GetBootLogName(
         return Status;
     }
 
-    /* The link target is the system root itself, wherever the installation put it. */
-    while ((Target.Length >= sizeof(WCHAR)) &&
-           (Target.Buffer[Target.Length / sizeof(WCHAR) - 1] == L'\\'))
+    Name->Length = BootVolumeRootLength(&Target);
+    if (Name->Length == 0)
     {
-        Target.Length -= sizeof(WCHAR);
+        ExFreePoolWithTag(Name->Buffer, 'FBmC');
+        return STATUS_OBJECT_PATH_SYNTAX_BAD;
     }
 
-    Name->Length = Target.Length;
-    return RtlAppendUnicodeToString(Name, L"\\Logs\\lastboot.log");
+    return RtlAppendUnicodeToString(Name, L"lastboot.log");
 }
 
 static

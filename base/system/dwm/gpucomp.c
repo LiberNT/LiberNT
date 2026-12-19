@@ -310,7 +310,7 @@ DwmGpuComposeEnd(void)
 DWM_GPU_RESULT
 DwmGpuComposeAbort(void)
 {
-    return DWM_GPU_FAILED;
+    return DwmD3dPixelsPending() ? DwmGpuComposeRetry() : DWM_GPU_FAILED;
 }
 
 DWM_GPU_RESULT

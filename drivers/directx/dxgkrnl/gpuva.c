@@ -1632,7 +1632,8 @@ GpuVaAllocPageTable(
         ExFreePoolWithTag(Table, TAG_DXGK_GPUVA_PT);
         return NULL;
     }
-    RtlZeroMemory(Table->KernelVa, TableBytes);
+    if (SegmentId == 0)
+        RtlZeroMemory(Table->KernelVa, TableBytes);
 
     Table->Entries = (DXGK_PTE *)ExAllocatePoolWithTag(
                          NonPagedPool,
@@ -2305,7 +2306,7 @@ GpuVaExecutePageTableBatch(
  * destroyed at process teardown and the caller owns the process, so dropping
  * the lock around each placement cannot free the table underneath it.
  *
- * IRQL: PASSIVE_LEVEL, GpuVaLock NOT held.
+ * IRQL: PASSIVE_LEVEL, PageTableFlushMutex held, GpuVaLock NOT held.
  */
 NTSTATUS
 DxgkGpuVaPlacePendingPageTables(
@@ -2364,6 +2365,7 @@ DxgkGpuVaPlacePendingPageTables(
         }
         if (!NT_SUCCESS(Status))
         {
+            RtlZeroMemory(KernelVa, Bytes);
             Status = DxgkVidMmPlaceLocalPageTable(Adapter,
                                                   SegmentId,
                                                   Bytes,
@@ -2425,6 +2427,44 @@ DxgkGpuVaPlacePendingPageTables(
     return Status;
 }
 
+static NTSTATUS
+GpuVaBeginFlush(
+    _In_ PDXGKRNL_PROCESS Process)
+{
+    PDXGKRNL_ADAPTER Adapter = Process->Adapter;
+    LARGE_INTEGER NoWait;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    NoWait.QuadPart = 0;
+    for (;;)
+    {
+        if (!DxgkBeginKmdTransaction(Adapter))
+            return STATUS_DELETE_PENDING;
+        ASSERT(Adapter->KmdTransactionDepth > 0);
+        Status = KeWaitForSingleObject(&Process->PageTableFlushMutex,
+                                       Executive,
+                                       KernelMode,
+                                       FALSE,
+                                       Adapter->KmdTransactionDepth == 1 ? &NoWait : NULL);
+        if (Status != STATUS_TIMEOUT)
+            break;
+
+        DxgkEndKmdTransaction(Adapter);
+        Status = KeWaitForSingleObject(&Process->PageTableFlushMutex,
+                                       Executive,
+                                       KernelMode,
+                                       FALSE,
+                                       NULL);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        KeReleaseMutex(&Process->PageTableFlushMutex, FALSE);
+    }
+    if (!NT_SUCCESS(Status))
+        DxgkEndKmdTransaction(Adapter);
+    return Status;
+}
+
 /*
  * DxgkGpuVaFlushPageTableUpdates
  *
@@ -2482,20 +2522,10 @@ DxgkpGpuVaFlushPageTableUpdatesOnce(
      * transaction. Taking the process mutex first deadlocks fence cleanup
      * against context/allocation destruction: each waits for the other's lock.
      * Always admit the KMD transaction before taking the process flush mutex. */
-    if (!DxgkBeginKmdTransaction(Adapter))
-        return STATUS_DELETE_PENDING;
-    TransactionHeld = TRUE;
-
-    Status = KeWaitForSingleObject(&Process->PageTableFlushMutex,
-                                   Executive,
-                                   KernelMode,
-                                   FALSE,
-                                   NULL);
+    Status = GpuVaBeginFlush(Process);
     if (!NT_SUCCESS(Status))
-    {
-        DxgkEndKmdTransaction(Adapter);
         return Status;
-    }
+    TransactionHeld = TRUE;
 
     if (!DxgkPagingOperationSupported(Adapter,
                                       DxgkPagingOpUpdatePageTable) ||
@@ -6771,7 +6801,7 @@ GpuVaRawEntry(
     ULONG EntrySize = Table->EntryCount != 0 ? Table->Bytes / Table->EntryCount : 8;
     const UCHAR *Raw;
 
-    if (Table->KernelVa == NULL || EntrySize == 0 || EntrySize > 16)
+    if (Table->KernelVa == NULL || Table->PlacementPending || Table->PagingVa != 0 || EntrySize == 0 || EntrySize > 16)
         return 0;
     Raw = (const UCHAR *)Table->KernelVa + (ULONGLONG)Index * EntrySize;
     if (EntrySize >= 8)
@@ -7223,9 +7253,15 @@ DxgkGpuVaPreparePageTable(
     Status = GpuVaEnsureRootPageTable(Process);
     ExReleaseFastMutex(&Process->GpuVaLock);
     if (NT_SUCCESS(Status))
+        Status = GpuVaBeginFlush(Process);
+    if (NT_SUCCESS(Status))
+    {
         Status = DxgkGpuVaPlacePendingPageTables(Adapter,
                                                  Process,
                                                  MiniportDeviceHandle);
+        KeReleaseMutex(&Process->PageTableFlushMutex, FALSE);
+        DxgkEndKmdTransaction(Adapter);
+    }
     if (NT_SUCCESS(Status) && !DxgkGpuVaPageTableReady(Adapter, Process))
         Status = STATUS_INTERNAL_ERROR;
     return Status;

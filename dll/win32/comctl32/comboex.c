@@ -522,7 +522,7 @@ static INT COMBOEX_DeleteItem (COMBOEX_INFO *infoPtr, INT_PTR index)
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void COMBOEX_GetItemDispInfo (const COMBOEX_INFO *infoPtr, CBE_ITEMDATA *item, COMBOBOXEXITEMW *cit)
 {
     WCHAR empty[1] = { 0 };
@@ -609,7 +609,7 @@ static BOOL COMBOEX_GetItemW (COMBOEX_INFO *infoPtr, COMBOBOXEXITEMW *cit)
     if (!(item = COMBOEX_FindItem(infoPtr, index))) return FALSE;
 
     COMBOEX_CopyItem (item, cit);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     COMBOEX_GetItemDispInfo (infoPtr, item, cit);
 #endif
 

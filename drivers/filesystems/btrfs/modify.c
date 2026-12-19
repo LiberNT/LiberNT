@@ -189,13 +189,19 @@ BtrfsAddDirEntries(
         BtrfsCompareKeys(&BtrfsPathItem(&Path)->Key, &Key) == 0)
     {
         ULONG Size;
+        PUCHAR Data;
 
-        BtrfsPathItemData(Vcb, &Path, &Size);
-        Status = BtrfsResizeItemAt(Vcb, &Path, Size + EntrySize);
+        if (BtrfsPathItemData(Vcb, &Path, &Size) == NULL)
+            Status = STATUS_FILE_CORRUPT_ERROR;
+        else
+            Status = BtrfsResizeItemAt(Vcb, &Path, Size + EntrySize);
         if (NT_SUCCESS(Status))
         {
-            PUCHAR Data = BtrfsPathItemData(Vcb, &Path, &Size);
-            RtlCopyMemory(Data + Size - EntrySize, Buffer, EntrySize);
+            Data = BtrfsPathItemData(Vcb, &Path, &Size);
+            if (Data == NULL)
+                Status = STATUS_FILE_CORRUPT_ERROR;
+            else
+                RtlCopyMemory(Data + Size - EntrySize, Buffer, EntrySize);
         }
         BtrfsReleasePath(Vcb, &Path);
     }
@@ -297,13 +303,19 @@ BtrfsAddInodeRef(
         BtrfsCompareKeys(&BtrfsPathItem(&Path)->Key, &Key) == 0)
     {
         ULONG Size;
+        PUCHAR Data;
 
-        BtrfsPathItemData(Vcb, &Path, &Size);
-        Status = BtrfsResizeItemAt(Vcb, &Path, Size + RefSize);
+        if (BtrfsPathItemData(Vcb, &Path, &Size) == NULL)
+            Status = STATUS_FILE_CORRUPT_ERROR;
+        else
+            Status = BtrfsResizeItemAt(Vcb, &Path, Size + RefSize);
         if (NT_SUCCESS(Status))
         {
-            PUCHAR Data = BtrfsPathItemData(Vcb, &Path, &Size);
-            RtlCopyMemory(Data + Size - RefSize, Buffer, RefSize);
+            Data = BtrfsPathItemData(Vcb, &Path, &Size);
+            if (Data == NULL)
+                Status = STATUS_FILE_CORRUPT_ERROR;
+            else
+                RtlCopyMemory(Data + Size - RefSize, Buffer, RefSize);
         }
         BtrfsReleasePath(Vcb, &Path);
         return Status;

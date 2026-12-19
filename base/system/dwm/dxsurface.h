@@ -21,6 +21,7 @@ const BYTE *DwmDxReadbackSurface(const DWM_WIN *Window, ULONG *Pitch);
 BOOL DwmDxReadbackCurrent(const DWM_WIN *Window);
 void DwmDxReadbackCleanup(void);
 const BYTE *DwmDxGetRedirectionSnapshot(const DWM_WIN *Window);
+BOOL DwmDxGetShareAdapter(ULONG GlobalShare, LUID *AdapterLuid);
 void DwmDxAcknowledgeSurface(const DWM_WIN *Window);
 void DwmDxHoldFrames(const DWM_WIN *Windows, ULONG Count);
 void DwmDxReleaseRetiredFrames(void);

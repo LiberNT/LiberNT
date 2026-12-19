@@ -2151,6 +2151,14 @@ LRESULT CSysPagerWnd::OnEraseBackground(UINT uMsg, WPARAM wParam, LPARAM lParam,
 
 LRESULT CSysPagerWnd::OnCreate(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
+    HKEY Key;
+    LSTATUS Status = RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\TrayNotify",
+                                     0, NULL, REG_OPTION_NON_VOLATILE, KEY_QUERY_VALUE, NULL, &Key, NULL);
+    if (Status == ERROR_SUCCESS)
+        RegCloseKey(Key);
+    else
+        WARN("Could not open the notification settings key: %ld\n", Status);
+
     Toolbar.Initialize(m_hWnd, &m_BalloonQueue);
     CIconWatcher::Initialize(m_hWnd);
 

@@ -1,30 +1,14 @@
 
-include_directories(
-    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/libs/sound
-    ${REACTOS_SOURCE_DIR}/drivers/wdm/audio/legacy/wdmaud
-    ${REACTOS_SOURCE_DIR}/sdk/lib/drivers/sound/mmixer
-    ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/libsamplerate)
-
 spec2def(wdmaud.drv wdmaud.spec)
 
-list(APPEND SOURCE
-    wdmaud.c
-    mixer.c
-    mmixer.c
-    legacy.c
-    wdmaud.h)
-
 add_library(wdmaud.drv MODULE
-    ${SOURCE}
+    device.c
+    midi.c
+    wdmaud.c
     wdmaud.rc
     ${CMAKE_CURRENT_BINARY_DIR}/wdmaud.def)
 
 set_module_type(wdmaud.drv win32dll UNICODE)
-set_target_properties(wdmaud.drv PROPERTIES OUTPUT_NAME "wdmaud" SUFFIX ".drv" PDB_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}")
-if(WOW64_I386_RUNTIME)
-    target_compile_definitions(wdmaud.drv PRIVATE WOW64_I386_RUNTIME)
-endif()
-target_link_libraries(wdmaud.drv mmebuddy libsamplerate mmixer)
-add_importlibs(wdmaud.drv user32 winmm advapi32 msvcrt setupapi ksuser kernel32 ntdll)
-add_pch(wdmaud.drv wdmaud.h SOURCE)
+set_target_properties(wdmaud.drv PROPERTIES SUFFIX "")
+add_importlibs(wdmaud.drv winmm setupapi ksuser advapi32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET wdmaud.drv DESTINATION reactos/system32 FOR all)

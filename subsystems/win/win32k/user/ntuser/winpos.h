@@ -64,7 +64,9 @@ UINT FASTCALL co_WinPosMinMaximize(PWND WindowObject, UINT ShowFlag, RECTL* NewP
 BOOLEAN FASTCALL co_WinPosSetWindowPos(PWND Wnd, HWND WndInsertAfter, INT x, INT y, INT cx, INT cy, UINT flags);
 BOOLEAN FASTCALL co_WinPosSetWindowPosSilent(PWND Wnd, INT x, INT y, INT cx, INT cy, UINT flags);
 BOOLEAN FASTCALL co_WinPosShowWindow(PWND Window, INT Cmd);
-BOOL FASTCALL co_WinPosUpdateMaximized(PWND Window);
+BOOL FASTCALL co_WinPosUpdateMaximized(PWND Window, UINT Flags);
+BOOL FASTCALL co_WinPosMoveOntoMonitor(PWND Window);
+BOOL FASTCALL co_WinPosFollowMonitor(PWND Window, LONG Dx, LONG Dy);
 VOID FASTCALL IntUpdateMaximizedWindows(PWND DesktopWindow);
 BOOL FASTCALL co_WinPosUpdateFrame(PWND Window, INT Caption, INT Menu, INT Border);
 void FASTCALL co_WinPosSendSizeMove(PWND Window, BOOL ForceRestored);
