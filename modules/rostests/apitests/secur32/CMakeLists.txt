@@ -7,6 +7,7 @@ list(APPEND SOURCE
     LogonLocalGroups.c
     LogonRights.c
     LogonTypes.c
+    LsaClientExit.c
     Negotiate.c
     S4ULogon.c
     SchannelAlgs.c
