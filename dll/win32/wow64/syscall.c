@@ -1007,7 +1007,7 @@ NTSTATUS WINAPI wow64_NtWow64IsProcessorFeaturePresent( UINT *args )
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #define Wow64Function64Nop                    0
 #define Wow64FunctionQueryProcessDebugInfo    1
