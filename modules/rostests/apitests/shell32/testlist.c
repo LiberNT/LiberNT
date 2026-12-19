@@ -13,6 +13,7 @@ extern void func_ItemPropertyStores(void);
 extern void func_KnownFolderName(void);
 extern void func_LegacyPrograms(void);
 extern void func_LocalizedName(void);
+extern void func_AssocFileMenu(void);
 extern void func_AssocUserChoice(void);
 extern void func_SHAssocEnumHandlers(void);
 extern void func_SHGetDriveMedia(void);
@@ -193,6 +194,7 @@ const struct test winetest_testlist[] =
     { "KnownFolderName", func_KnownFolderName },
     { "LegacyPrograms", func_LegacyPrograms },
     { "LocalizedName", func_LocalizedName },
+    { "AssocFileMenu", func_AssocFileMenu },
     { "AssocUserChoice", func_AssocUserChoice },
     { "SHAssocEnumHandlers", func_SHAssocEnumHandlers },
     { "SHGetDriveMedia", func_SHGetDriveMedia },
