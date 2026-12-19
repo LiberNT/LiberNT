@@ -332,6 +332,9 @@ list(APPEND SOURCE
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
+    filesearch_narrow.c
+    filesearch_wide.c
+    filesearch_variants.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c
