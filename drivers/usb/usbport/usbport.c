@@ -4032,6 +4032,13 @@ USBPORT_CleanupTransferOnBadUrb(IN PUSBPORT_TRANSFER Transfer,
             IoFreeMdl(Transfer->BounceMdl);
             Transfer->BounceMdl = NULL;
         }
+
+        Transfer->TransferBufferMDL = Transfer->BounceOriginalMdl;
+        Transfer->BounceOriginalMdl = NULL;
+        Transfer->BounceOriginalBuffer = NULL;
+        Transfer->BounceOriginalVa = NULL;
+        Transfer->BounceBufferLength = 0;
+        Transfer->Flags &= ~TRANSFER_FLAG_BOUNCE;
     }
 
     if (Transfer->Flags & TRANSFER_FLAG_ALLOCATED_MDL)
