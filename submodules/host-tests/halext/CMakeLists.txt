@@ -84,3 +84,15 @@ target_compile_options(halext_efi_reset PRIVATE -std=gnu11 -g -Wall -Wextra -Wno
 target_link_options(halext_efi_reset PRIVATE -fsanitize=address,undefined)
 target_include_directories(halext_efi_reset PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME halext.efi_reset COMMAND halext_efi_reset)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/real_time_clock_types.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/hal/halrtc.h
+    BLOCKS "typedef struct _HAL_ARM64_REAL_TIME_CLOCK" "} HAL_ARM64_REAL_TIME_CLOCK,")
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/real_time_clock_code.h SOURCE ${HALEXT_ARMCOMMON}/halarm64.c
+    FUNCTIONS HalpArm64QueryRegisteredClock HalQueryRealTimeClock)
+add_executable(halext_real_time_clock t_real_time_clock.c ${CMAKE_CURRENT_BINARY_DIR}/real_time_clock_types.h
+    ${CMAKE_CURRENT_BINARY_DIR}/real_time_clock_code.h)
+target_compile_options(halext_real_time_clock PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+    -Wno-unused-variable -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(halext_real_time_clock PRIVATE -fsanitize=address,undefined)
+target_include_directories(halext_real_time_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME halext.real_time_clock COMMAND halext_real_time_clock)
