@@ -28,12 +28,33 @@ CollectBlock(HMODULE Module, LPCWSTR Type, LPWSTR Name, LONG_PTR Param)
     return TRUE;
 }
 
+typedef struct _FIND_LANGUAGE
+{
+    LANGID Lang;
+    BOOL Found;
+} FIND_LANGUAGE;
+
+static BOOL CALLBACK
+FindLanguage(HMODULE Module, LPCWSTR Type, LPCWSTR Name, WORD Lang, LONG_PTR Param)
+{
+    FIND_LANGUAGE *Find = (FIND_LANGUAGE *)Param;
+
+    if (Lang == Find->Lang)
+        Find->Found = TRUE;
+    return TRUE;
+}
+
 static const WCHAR *
 GetBlock(HMODULE Module, WORD Block, LANGID Lang)
 {
-    HRSRC Resource = FindResourceExW(Module, (PCWSTR)RT_STRING, MAKEINTRESOURCEW(Block), Lang);
+    FIND_LANGUAGE Find = { Lang, FALSE };
+    HRSRC Resource;
     HGLOBAL Data;
 
+    EnumResourceLanguagesW(Module, (PCWSTR)RT_STRING, MAKEINTRESOURCEW(Block), FindLanguage, (LONG_PTR)&Find);
+    if (!Find.Found)
+        return NULL;
+    Resource = FindResourceExW(Module, (PCWSTR)RT_STRING, MAKEINTRESOURCEW(Block), Lang);
     if (!Resource)
         return NULL;
     Data = LoadResource(Module, Resource);

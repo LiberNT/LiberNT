@@ -52,12 +52,34 @@ static const struct
     {L"SeDelegateSessionUserImpersonatePrivilege", L"Obtain an impersonation token for another user in the same session"},
 };
 
+typedef struct _FIND_LANGUAGE
+{
+    LANGID Lang;
+    BOOL Found;
+} FIND_LANGUAGE;
+
+static BOOL CALLBACK
+FindLanguage(HMODULE Module, LPCWSTR Type, LPCWSTR Name, WORD Lang, LONG_PTR Param)
+{
+    FIND_LANGUAGE *Find = (FIND_LANGUAGE *)Param;
+
+    if (Lang == Find->Lang)
+        Find->Found = TRUE;
+    return TRUE;
+}
+
 static const WCHAR *
 GetStringBlock(HMODULE Module, UINT Block, LANGID Lang)
 {
-    HRSRC Resource = FindResourceExW(Module, (PCWSTR)RT_STRING, MAKEINTRESOURCEW(Block), Lang);
-    HGLOBAL Data = Resource ? LoadResource(Module, Resource) : NULL;
+    FIND_LANGUAGE Find = { Lang, FALSE };
+    HRSRC Resource;
+    HGLOBAL Data;
 
+    EnumResourceLanguagesW(Module, (PCWSTR)RT_STRING, MAKEINTRESOURCEW(Block), FindLanguage, (LONG_PTR)&Find);
+    if (!Find.Found)
+        return NULL;
+    Resource = FindResourceExW(Module, (PCWSTR)RT_STRING, MAKEINTRESOURCEW(Block), Lang);
+    Data = Resource ? LoadResource(Module, Resource) : NULL;
     return Data ? (const WCHAR *)LockResource(Data) : NULL;
 }
 
@@ -83,7 +105,7 @@ TestJapaneseDisplayNames(VOID)
     ULONG Index;
     UINT Block, Entry, Length, JapaneseLength;
     PCWSTR Text, Japanese;
-    BOOL Found;
+    BOOL Found, HasJapanese;
 
     if (!is_reactos())
     {
@@ -111,10 +133,10 @@ TestJapaneseDisplayNames(VOID)
                     wcsncmp(Text, WellKnownNames[Index].DisplayName, Length) != 0)
                     continue;
                 Found = TRUE;
-                ok(GetStringEntry(GetStringBlock(Module, Block, MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT)), Entry,
-                                  &Japanese, &JapaneseLength),
-                   "%ls has no Japanese display name\n", WellKnownNames[Index].Name);
-                if (JapaneseLength)
+                HasJapanese = GetStringEntry(GetStringBlock(Module, Block, MAKELANGID(LANG_JAPANESE, SUBLANG_DEFAULT)),
+                                             Entry, &Japanese, &JapaneseLength);
+                ok(HasJapanese, "%ls has no Japanese display name\n", WellKnownNames[Index].Name);
+                if (HasJapanese)
                 {
                     ok(JapaneseLength != Length || wcsncmp(Japanese, Text, Length) != 0,
                        "%ls is shown in English to Japanese users\n", WellKnownNames[Index].Name);
