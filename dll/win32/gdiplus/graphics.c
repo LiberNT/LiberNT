@@ -8956,6 +8956,143 @@ GpStatus WINGDIPAPI GdipMeasureDriverString(GpGraphics *graphics, GDIPCONST UINT
     return Ok;
 }
 
+#ifdef __LIBERNT__
+static BOOL text_bounds(HDC hdc, INT x, INT y, UINT flags, const WCHAR *text, INT length, const INT *dx, RECT *box)
+{
+    TEXTMETRICW tm;
+    LOGFONTW lf;
+    SIZE size;
+    INT advance = 0, rise = 0, pad, i;
+
+    if (!GetTextMetricsW(hdc, &tm) ||
+        !GetObjectW(GetCurrentObject(hdc, OBJ_FONT), sizeof(lf), &lf))
+        return FALSE;
+
+    if (dx)
+    {
+        assert(flags & ETO_PDY);
+        for (i = 0; i < length - 1; i++, dx += 2)
+        {
+            advance += abs(dx[0]);
+            rise += abs(dx[1]);
+        }
+    }
+    else if (flags & ETO_GLYPH_INDEX)
+    {
+        if (!GetTextExtentPointI(hdc, (WORD *)text, length, &size))
+            return FALSE;
+        advance = size.cx;
+    }
+    else
+    {
+        if (!GetTextExtentPoint32W(hdc, text, length, &size))
+            return FALSE;
+        advance = size.cx;
+    }
+
+    pad = tm.tmMaxCharWidth + tm.tmOverhang + 2;
+    if (lf.lfEscapement || lf.lfOrientation || rise)
+    {
+        INT reach = advance + rise + tm.tmHeight + pad;
+
+        SetRect(box, x - reach, y - reach, x + reach, y + reach);
+    }
+    else
+        SetRect(box, x - pad, y - tm.tmAscent - pad, x + advance + pad, y + tm.tmDescent + pad);
+    return TRUE;
+}
+
+/* GDI leaves alpha 0 in the pixels it draws text on; in a 32 bpp bitmap those pixels become opaque. */
+static BOOL opaque_text_out(HDC hdc, INT x, INT y, UINT flags, const WCHAR *text, INT length, const INT *dx)
+{
+    BITMAPINFO info;
+    BITMAP bm;
+    RECT box, bounds, clip;
+    HBITMAP target, dib = NULL;
+    HGDIOBJ old_bitmap, old_font;
+    HDC dc;
+    DWORD *bits = NULL;
+    BYTE *alpha;
+    INT width, height, region;
+    SIZE_T count, i;
+
+    if (GetObjectType(hdc) != OBJ_MEMDC || (GetLayout(hdc) & LAYOUT_RTL))
+        return FALSE;
+    target = GetCurrentObject(hdc, OBJ_BITMAP);
+    if (!target || GetObjectW(target, sizeof(bm), &bm) != sizeof(bm) || bm.bmBitsPixel != 32)
+        return FALSE;
+    if (!text_bounds(hdc, x, y, flags, text, length, dx, &box))
+        return FALSE;
+
+    region = GetClipBox(hdc, &clip);
+    if (region == ERROR)
+        return FALSE;
+    SetRect(&bounds, 0, 0, bm.bmWidth, bm.bmHeight);
+    if (region == NULLREGION || !IntersectRect(&box, &box, &bounds) || !IntersectRect(&box, &box, &clip))
+        return TRUE;
+
+    width = box.right - box.left;
+    height = box.bottom - box.top;
+    count = (SIZE_T)width * height;
+
+    memset(&info, 0, sizeof(info));
+    info.bmiHeader.biSize = sizeof(info.bmiHeader);
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+
+    alpha = malloc(count);
+    dc = CreateCompatibleDC(hdc);
+    if (dc)
+        dib = CreateDIBSection(dc, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    if (!alpha || !dib || !bits)
+    {
+        if (dib)
+            DeleteObject(dib);
+        if (dc)
+            DeleteDC(dc);
+        free(alpha);
+        return FALSE;
+    }
+
+    old_bitmap = SelectObject(dc, dib);
+    BitBlt(dc, 0, 0, width, height, hdc, box.left, box.top, SRCCOPY);
+    GdiFlush();
+    for (i = 0; i < count; i++)
+    {
+        alpha[i] = bits[i] >> 24;
+        bits[i] |= 0xff000000;
+    }
+
+    old_font = SelectObject(dc, GetCurrentObject(hdc, OBJ_FONT));
+    SetTextColor(dc, GetTextColor(hdc));
+    SetBkColor(dc, GetBkColor(hdc));
+    SetBkMode(dc, GetBkMode(hdc));
+    SetTextAlign(dc, GetTextAlign(hdc));
+    SetTextCharacterExtra(dc, GetTextCharacterExtra(hdc));
+    ExtTextOutW(dc, x - box.left, y - box.top, flags, NULL, text, length, dx);
+    GdiFlush();
+
+    for (i = 0; i < count; i++)
+    {
+        if (bits[i] >> 24)
+            bits[i] = (bits[i] & 0x00ffffff) | ((DWORD)alpha[i] << 24);
+        else
+            bits[i] |= 0xff000000;
+    }
+    BitBlt(hdc, box.left, box.top, width, height, dc, 0, 0, SRCCOPY);
+
+    SelectObject(dc, old_font);
+    SelectObject(dc, old_bitmap);
+    DeleteObject(dib);
+    DeleteDC(dc);
+    free(alpha);
+    return TRUE;
+}
+#endif
+
 static GpStatus GDI32_GdipDrawDriverString(GpGraphics *graphics, GDIPCONST UINT16 *text, INT length,
                                            GDIPCONST GpFont *font, GDIPCONST GpStringFormat *format,
                                            GDIPCONST GpBrush *brush, GDIPCONST PointF *positions,
@@ -9039,6 +9176,9 @@ static GpStatus GDI32_GdipDrawDriverString(GpGraphics *graphics, GDIPCONST UINT1
 
     gdi_transform_acquire(graphics);
 
+#ifdef __LIBERNT__
+    if (!opaque_text_out(hdc, gdip_round(pt.X), gdip_round(pt.Y), eto_flags, text, length, eto_positions))
+#endif
     ExtTextOutW(hdc, gdip_round(pt.X), gdip_round(pt.Y), eto_flags, NULL, text, length, eto_positions);
 
     gdi_transform_release(graphics);
