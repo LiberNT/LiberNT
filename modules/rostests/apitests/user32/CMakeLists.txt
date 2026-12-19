@@ -261,6 +261,7 @@ list(APPEND SOURCE
     SwitchDesktopActivate.c
     SwitchToThisWindow.c
     SystemMenu.c
+    ThreadHooks.c
     SystemMenuDestroy.c
     TopmostBand.c
     SystemParametersInfo.c

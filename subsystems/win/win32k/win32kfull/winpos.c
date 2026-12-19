@@ -398,6 +398,29 @@ W32kSetWindowPos(
     return TRUE;
 }
 
+static
+BOOLEAN
+W32kShowCommandChangesState(
+    _In_ PW32K_WINDOW Window,
+    _In_ INT Command)
+{
+    switch (Command)
+    {
+        case SW_SHOWMINNOACTIVE:
+        case SW_MINIMIZE:
+        case SW_FORCEMINIMIZE:
+        case SW_SHOWMINIMIZED:
+        case SW_SHOWMAXIMIZED:
+            return TRUE;
+        case SW_RESTORE:
+        case SW_SHOWNORMAL:
+        case SW_SHOWDEFAULT:
+            return (Window->Style & (WS_MINIMIZE | WS_MAXIMIZE)) != 0;
+        default:
+            return FALSE;
+    }
+}
+
 BOOLEAN
 W32kShowWindow(
     _Inout_ PW32K_WINDOW Window,
@@ -413,6 +436,11 @@ W32kShowWindow(
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kShowCommandChangesState(Window, Command) && W32kIsHooked(WH_CBT) &&
+        (W32kCallHooks(WH_CBT, HCBT_MINMAX, (WPARAM)W32kWindowHandle(Window), Command, NULL, 0, NULL, 0) != 0 ||
+         (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)))
+        return WasVisible;
 
     switch (Command)
     {

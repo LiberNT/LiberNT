@@ -159,6 +159,30 @@ W32kPublishMessageState(
 }
 
 static
+LRESULT
+W32kCallSentWindowProc(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN Ansi,
+    _In_ BOOLEAN KernelLParam,
+    _In_ ULONG Mapping,
+    _In_ BOOLEAN OtherThread)
+{
+    LRESULT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kCallWndProcHooks(WH_CALLWNDPROC, Window, Message, WParam, LParam, KernelLParam, OtherThread, 0);
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        return 0;
+    Result = W32kCallWindowProc(Window, Message, WParam, LParam, Ansi, KernelLParam, Mapping);
+    W32kCallWndProcHooks(WH_CALLWNDPROCRET, Window, Message, WParam, LParam, KernelLParam, OtherThread, Result);
+    return Result;
+}
+
+static
 PW32K_QUEUE
 W32kCurrentQueue(VOID)
 {
@@ -415,10 +439,10 @@ W32kDispatchOneSentMessage(
         if (Window != NULL && W32kWindowQueue(Window) == Queue)
         {
             W32kThreadLock(Window, &WindowLock);
-            Result = W32kCallWindowProc(Window, Sent->Message, Sent->WParam,
-                                        Sent->Copy != NULL ? (LPARAM)Sent->Copy : Sent->LParam,
-                                        Sent->Copy != NULL ? FALSE : Sent->Ansi, Sent->Copy != NULL,
-                                        W32K_WMCHAR_MAP_RECVMESSAGE);
+            Result = W32kCallSentWindowProc(Window, Sent->Message, Sent->WParam,
+                                            Sent->Copy != NULL ? (LPARAM)Sent->Copy : Sent->LParam,
+                                            Sent->Copy != NULL ? FALSE : Sent->Ansi, Sent->Copy != NULL,
+                                            W32K_WMCHAR_MAP_RECVMESSAGE, TRUE);
             W32kThreadUnlock(&WindowLock);
         }
     }
@@ -769,16 +793,16 @@ W32kSendMessageRequest(
         return W32kSendToOtherThread(Window, Message, WParam, LParam, Request);
 
     Request->Success = TRUE;
-    if (Request->ClientParams != NULL && Window->ServerProc == NULL && Request->Kind == W32kSentSync)
+    if (Request->ClientParams != NULL && Window->ServerProc == NULL && Request->Kind == W32kSentSync &&
+        !W32kIsHooked(WH_CALLWNDPROC) && !W32kIsHooked(WH_CALLWNDPROCRET))
     {
-        /* TODO: WH_CALLWNDPROC and WH_CALLWNDPROCRET hooks force the kernel call */
         Request->ClientDispatch = W32kFillClientParams(Window, Message, WParam, LParam, Request);
         return 0;
     }
 
     W32kThreadLock(Window, &WindowLock);
-    Result = W32kCallWindowProc(Window, Message, WParam, LParam, Request->KernelLParam ? FALSE : Request->Ansi,
-                                Request->KernelLParam, Request->Mapping);
+    Result = W32kCallSentWindowProc(Window, Message, WParam, LParam, Request->KernelLParam ? FALSE : Request->Ansi,
+                                    Request->KernelLParam, Request->Mapping, FALSE);
     W32kThreadUnlock(&WindowLock);
 
     if (Request->Kind == W32kSentCallback)
@@ -1194,6 +1218,61 @@ W32kMouseFilterInRange(
 
 static
 BOOLEAN
+W32kInputHookDiscards(
+    _Inout_ PW32K_QUEUE Queue,
+    _Inout_ PW32K_INPUT_MESSAGE Entry,
+    _In_ UINT Flags)
+{
+    PW32K_INPUT_QUEUE Input = Queue->Input;
+    INT Code = (Flags & PM_REMOVE) ? HC_ACTION : HC_NOREMOVE;
+    MOUSEHOOKSTRUCTEX Mouse;
+    UINT Message = Entry->Message.message;
+    LRESULT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Entry->Translated);
+    ASSERT(!Entry->Busy);
+    ASSERT(!Entry->Dead);
+
+    if (!W32kIsHooked((Entry->WakeBit == QS_KEY) ? WH_KEYBOARD : WH_MOUSE))
+        return FALSE;
+
+    Entry->Busy = TRUE;
+    W32kLockInputQueue(Input);
+    if (Entry->WakeBit == QS_KEY)
+    {
+        Result = W32kCallHooks(WH_KEYBOARD, Code, Entry->Message.wParam, Entry->Message.lParam, NULL, 0, NULL, 0);
+    }
+    else
+    {
+        RtlZeroMemory(&Mouse, sizeof(Mouse));
+        Mouse.pt = Entry->Message.pt;
+        Mouse.hwnd = Entry->Message.hwnd;
+        Mouse.dwExtraInfo = (ULONG_PTR)Entry->ExtraInfo;
+        if (Message >= WM_NCMOUSEMOVE && Message <= WM_NCXBUTTONDBLCLK)
+            Mouse.wHitTestCode = LOWORD(Entry->Message.wParam);
+        else
+            /* FIXME: a wheel message keeps no hit-test code; it is reported as HTCLIENT */
+            Mouse.wHitTestCode = HTCLIENT;
+        if (Message == WM_MOUSEWHEEL || Message == WM_MOUSEHWHEEL || Message == WM_XBUTTONDOWN || Message == WM_XBUTTONUP ||
+            Message == WM_XBUTTONDBLCLK || Message == WM_NCXBUTTONDOWN || Message == WM_NCXBUTTONUP ||
+            Message == WM_NCXBUTTONDBLCLK)
+            Mouse.mouseData = (DWORD)(Entry->Message.wParam & 0xffff0000);
+        Result = W32kCallHooks(WH_MOUSE, Code, Message, (LPARAM)&Mouse, &Mouse, sizeof(Mouse), NULL, 0);
+    }
+    W32kUnlockInputQueue(Input);
+    ASSERT(Entry->Busy);
+    Entry->Busy = FALSE;
+
+    if (!Entry->Dead && Result == 0)
+        return FALSE;
+    /* TODO: the WH_CBT HCBT_KEYSKIPPED and HCBT_CLICKSKIPPED codes for a discarded message */
+    W32kFreeInputMessage(Entry);
+    return TRUE;
+}
+
+static
+BOOLEAN
 W32kPeekInput(
     _Inout_ PW32K_QUEUE Queue,
     _In_ PW32K_MESSAGE_FILTER Filter,
@@ -1230,6 +1309,12 @@ W32kPeekInput(
             }
             if (!W32kMessageInRange(Entry->Message.message, Filter))
                 continue;
+            if (W32kInputHookDiscards(Queue, Entry, Filter->Flags))
+            {
+                Translated = TRUE;
+                break;
+            }
+            Input = Queue->Input;
 
             *Message = Entry->Message;
             Queue->MessageExtra = Entry->ExtraInfo;
@@ -1434,6 +1519,12 @@ W32kGetMessageLocked(
         }
     }
 
+    if (W32kIsHooked(WH_GETMESSAGE))
+    {
+        W32kCallHooks(WH_GETMESSAGE, HC_ACTION, Filter->Flags & PM_REMOVE, (LPARAM)Message, Message, sizeof(*Message),
+                      Message, sizeof(*Message));
+        ASSERT(W32kThreadQueue(W32Thread) == Queue);
+    }
     W32kPublishMessageState(Queue);
     return 1;
 }

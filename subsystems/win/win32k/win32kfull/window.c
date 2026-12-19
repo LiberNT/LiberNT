@@ -493,7 +493,6 @@ W32kDestroyWindow(
     W32kThreadLock(Window, &WindowLock);
     Window->Flags |= W32K_WINDOW_DESTROYING;
     W32kUpdateWindowView(Window);
-    /* TODO: the WH_CBT HCBT_DESTROYWND hook */
 
     if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY) && Window->Parent != NULL)
         W32kSendMessage(Window->Parent, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (WORD)Window->Id),
@@ -767,6 +766,44 @@ typedef struct _W32K_CREATE_CONTEXT
 
 static
 BOOLEAN
+W32kCbtCreateAllowed(
+    _Inout_ PW32K_WINDOW Window,
+    _Inout_ CREATESTRUCTW *Create)
+{
+    CREATESTRUCTW Reply;
+    SIZE_T ReplySize;
+    SIZE_T Packed;
+    PUCHAR Buffer;
+    LRESULT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kIsHooked(WH_CBT))
+        return TRUE;
+    Packed = W32kPackedSize(WM_CREATE, 0, (LPARAM)Create, &ReplySize);
+    ASSERT(Packed >= sizeof(*Create));
+    Buffer = ExAllocatePoolZero(PagedPool, Packed, W32K_TAG_HOOK);
+    if (Buffer == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    W32kPack(Buffer, Packed, WM_CREATE, 0, (LPARAM)Create);
+    Reply = *Create;
+    Result = W32kCallHooks(WH_CBT, HCBT_CREATEWND, (WPARAM)W32kWindowHandle(Window), 0, Buffer, (ULONG)Packed, &Reply,
+                           sizeof(Reply));
+    ExFreePoolWithTag(Buffer, W32K_TAG_HOOK);
+    if (Result != 0 || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        return FALSE;
+    Create->x = Reply.x;
+    Create->y = Reply.y;
+    Create->cx = Reply.cx;
+    Create->cy = Reply.cy;
+    return TRUE;
+}
+
+static
+BOOLEAN
 W32kCreateSequence(
     _Inout_ PW32K_WINDOW Window,
     _In_ PW32K_WINDOW Parent,
@@ -776,10 +813,15 @@ W32kCreateSequence(
     HWND Handle = W32kWindowHandle(Window);
     LRESULT Result;
     RECT Rect;
-    INT Width = Create->cx;
-    INT Height = Create->cy;
+    INT Width;
+    INT Height;
 
     ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kCbtCreateAllowed(Window, Create))
+        return FALSE;
+    Width = Create->cx;
+    Height = Create->cy;
 
     /* TODO: WM_GETMINMAXINFO and its track sizes for thick-frame and overlapped windows */
     if (Width < 0)
@@ -969,7 +1011,7 @@ W32kCreateWindowLocked(
         Window->Flags |= W32K_WINDOW_NEED_SIZE;
     if ((Window->Style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
         Window->Id = (ULONG_PTR)Create->hMenu;
-    /* TODO: the menu of a top-level window, the system menu, the default IME window and the WH_CBT hook */
+    /* TODO: the menu of a top-level window, the system menu and the default IME window */
 
     if (ClientClass != NULL && IS_INTRESOURCE(ClientClass))
     {
@@ -1087,6 +1129,7 @@ NTAPI
 NtUserDestroyWindow(
     _In_ HWND Handle)
 {
+    W32K_THREAD_LOCK WindowLock;
     PW32K_WINDOW Window;
     BOOLEAN Destroyed;
 
@@ -1106,7 +1149,13 @@ NtUserDestroyWindow(
         W32kSetLastError(ERROR_ACCESS_DENIED);
         return FALSE;
     }
-    Destroyed = W32kDestroyWindow(Window);
+    W32kThreadLock(Window, &WindowLock);
+    if ((Window->Flags & W32K_WINDOW_NCCREATED) && !(Window->Flags & W32K_WINDOW_DESTROYING) && W32kIsHooked(WH_CBT) &&
+        W32kCallHooks(WH_CBT, HCBT_DESTROYWND, (WPARAM)Handle, 0, NULL, 0, NULL, 0) != 0)
+        Destroyed = FALSE;
+    else
+        Destroyed = W32kDestroyWindow(Window);
+    W32kThreadUnlock(&WindowLock);
     W32kLeaveUser();
     return Destroyed;
 }

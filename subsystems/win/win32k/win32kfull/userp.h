@@ -470,6 +470,9 @@ NTSTATUS W32kSendHookRequest(_Inout_ PW32K_QUEUE Receiver, _In_ PVOID Hook, _In_
 /* hook.c */
 VOID W32kInitializeHooks(VOID);
 VOID W32kFreeThreadHooks(_In_ PW32K_THREAD W32Thread);
+BOOLEAN W32kIsHooked(_In_ INT Id);
+LRESULT W32kCallHooks(_In_ INT Id, _In_ INT Code, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_reads_bytes_opt_(Size) PVOID Data, _In_ ULONG Size, _Out_writes_bytes_opt_(ReplySize) PVOID Reply, _In_ ULONG ReplySize);
+VOID W32kCallWndProcHooks(_In_ INT Id, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam, _In_ BOOLEAN OtherThread, _In_ LRESULT Result);
 LRESULT W32kCallLowLevelHook(_In_ INT Id, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
 LRESULT W32kRunHookRequest(_In_ PVOID Object, _In_ INT Code, _In_ WPARAM WParam, _In_reads_bytes_(Size) PVOID Data, _In_ ULONG Size);
 VOID W32kReleaseHookRequest(_In_ PVOID Object);
@@ -496,6 +499,8 @@ LRESULT W32kCallWindowProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPA
 VOID W32kInitWinProcParams(_Out_ PW32K_WIN_PROC_PARAMS Params, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ ULONG Mapping);
 BOOLEAN W32kResolveProc(_In_ ULONG_PTR Func, _Out_ PULONG_PTR ProcA, _Out_ PULONG_PTR ProcW);
 SIZE_T W32kKernelLParamSize(_In_ UINT Message, _In_ WPARAM WParam);
+SIZE_T W32kPackedSize(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _Out_ PSIZE_T ReplySize);
+VOID W32kPack(_Out_writes_bytes_(Size) PUCHAR Buffer, _In_ SIZE_T Size, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 NTSTATUS W32kCallClient(_In_ W32K_CALLBACK Callback, _In_reads_bytes_(Length) PVOID Arguments, _In_ ULONG Length, _Out_opt_ PVOID *Result, _Out_opt_ PULONG ResultLength);
 
 /* defwnd.c */

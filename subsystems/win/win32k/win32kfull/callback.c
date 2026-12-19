@@ -121,7 +121,6 @@ W32kStringBytes(
     return (wcslen(String) + 1) * sizeof(WCHAR);
 }
 
-static
 SIZE_T
 W32kPackedSize(
     _In_ UINT Message,
@@ -172,7 +171,6 @@ W32kPackedSize(
     return Size;
 }
 
-static
 VOID
 W32kPack(
     _Out_writes_bytes_(Size) PUCHAR Buffer,

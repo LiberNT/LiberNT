@@ -18,7 +18,9 @@ typedef struct _W32K_HOOK
     LIST_ENTRY Link;
     INT Id;
     BOOLEAN Ansi;
+    BOOLEAN Global;
     BOOLEAN Unhooked;
+    BOOLEAN Destroyed;
     LONG Calls;
     ULONG_PTR Proc;
     ULONG_PTR ModuleBase;
@@ -56,6 +58,7 @@ W32kHookCleanup(
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Hook->Unhooked);
+    ASSERT(Hook->Destroyed);
     ASSERT(Hook->Calls == 0);
     ASSERT(IsListEmpty(&Hook->Link));
 
@@ -80,10 +83,10 @@ W32kHookApplies(
     _In_ PW32K_THREAD W32Thread,
     _In_ BOOLEAN Global)
 {
-    if (Hook->Unhooked)
+    if (Hook->Unhooked || Hook->Global != Global)
         return FALSE;
     if (Global)
-        return Hook->Target == NULL && Hook->Desktop == W32Thread->Desktop;
+        return Hook->Desktop == W32Thread->Desktop;
     return Hook->Target == W32Thread;
 }
 
@@ -112,6 +115,29 @@ W32kFindHook(
 
 static
 PW32K_HOOK
+W32kFirstHook(
+    _In_ INT Id,
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_HOOK Hook = W32kFindHook(Id, W32Thread, NULL, FALSE);
+
+    return (Hook != NULL) ? Hook : W32kFindHook(Id, W32Thread, NULL, TRUE);
+}
+
+BOOLEAN
+W32kIsHooked(
+    _In_ INT Id)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Id >= WH_MIN && Id <= WH_MAX);
+
+    return W32Thread != NULL && W32kFirstHook(Id, W32Thread) != NULL;
+}
+
+static
+PW32K_HOOK
 W32kNextHook(
     _In_ PW32K_HOOK Hook,
     _In_ PW32K_THREAD W32Thread)
@@ -120,7 +146,7 @@ W32kNextHook(
 
     ASSERT(!IsListEmpty(&Hook->Link));
 
-    if (Hook->Target == NULL)
+    if (Hook->Global)
         return W32kFindHook(Hook->Id, W32Thread, &Hook->Link, TRUE);
     Next = W32kFindHook(Hook->Id, W32Thread, &Hook->Link, FALSE);
     return (Next != NULL) ? Next : W32kFindHook(Hook->Id, W32Thread, NULL, TRUE);
@@ -128,7 +154,7 @@ W32kNextHook(
 
 static
 VOID
-W32kUnhook(
+W32kUnlinkHook(
     _Inout_ PW32K_HOOK Hook)
 {
     ASSERT(W32kIsUserLockedExclusive());
@@ -141,6 +167,19 @@ W32kUnhook(
         RemoveEntryList(&Hook->Link);
         InitializeListHead(&Hook->Link);
     }
+}
+
+static
+VOID
+W32kUnhook(
+    _Inout_ PW32K_HOOK Hook)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kUnlinkHook(Hook);
+    if (Hook->Destroyed)
+        return;
+    Hook->Destroyed = TRUE;
     W32kDestroyUserObject(Hook);
 }
 
@@ -167,7 +206,10 @@ W32kCallHookHere(
     _In_ WPARAM WParam,
     _In_ LPARAM LParam,
     _In_reads_bytes_opt_(Size) PVOID Data,
-    _In_ ULONG Size)
+    _In_ ULONG Size,
+    _In_ BOOLEAN DataUnicode,
+    _Out_writes_bytes_opt_(ReplySize) PVOID Reply,
+    _In_ ULONG ReplySize)
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
@@ -201,7 +243,7 @@ W32kCallHookHere(
     Params->Code = Code;
     Params->WParam = WParam;
     Params->LParam = LParam;
-    Params->PrevUnicode = !Hook->Ansi;
+    Params->PrevUnicode = DataUnicode;
     Params->NextUnicode = !Hook->Ansi;
     if (Remote)
         RtlCopyMemory(Params->Module, Hook->Module.Buffer, Hook->Module.Length);
@@ -224,8 +266,10 @@ W32kCallHookHere(
     {
         _SEH2_TRY
         {
-            ProbeForRead(Output, sizeof(LRESULT), sizeof(UCHAR));
+            ProbeForRead(Output, OutputLength, sizeof(UCHAR));
             Result = *(LRESULT *)Output;
+            if (Reply != NULL && OutputLength > sizeof(LRESULT))
+                RtlCopyMemory(Reply, (PUCHAR)Output + sizeof(LRESULT), min(OutputLength - sizeof(LRESULT), ReplySize));
         }
         _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
         {
@@ -244,7 +288,10 @@ W32kCallHook(
     _In_ WPARAM WParam,
     _In_ LPARAM LParam,
     _In_reads_bytes_opt_(Size) PVOID Data,
-    _In_ ULONG Size);
+    _In_ ULONG Size,
+    _In_ BOOLEAN DataUnicode,
+    _Out_writes_bytes_opt_(ReplySize) PVOID Reply,
+    _In_ ULONG ReplySize);
 
 static
 LRESULT
@@ -254,7 +301,10 @@ W32kCallNextHook(
     _In_ WPARAM WParam,
     _In_ LPARAM LParam,
     _In_reads_bytes_opt_(Size) PVOID Data,
-    _In_ ULONG Size)
+    _In_ ULONG Size,
+    _In_ BOOLEAN DataUnicode,
+    _Out_writes_bytes_opt_(ReplySize) PVOID Reply,
+    _In_ ULONG ReplySize)
 {
     PW32K_HOOK Next;
 
@@ -265,7 +315,7 @@ W32kCallNextHook(
     Next = W32kNextHook(Hook, W32kGetCurrentThread());
     if (Next == NULL)
         return 0;
-    return W32kCallHook(Next, Code, WParam, LParam, Data, Size);
+    return W32kCallHook(Next, Code, WParam, LParam, Data, Size, DataUnicode, Reply, ReplySize);
 }
 
 static
@@ -276,7 +326,10 @@ W32kCallHook(
     _In_ WPARAM WParam,
     _In_ LPARAM LParam,
     _In_reads_bytes_opt_(Size) PVOID Data,
-    _In_ ULONG Size)
+    _In_ ULONG Size,
+    _In_ BOOLEAN DataUnicode,
+    _Out_writes_bytes_opt_(ReplySize) PVOID Reply,
+    _In_ ULONG ReplySize)
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_QUEUE Owner = W32kThreadQueue(Hook->Thread);
@@ -291,24 +344,24 @@ W32kCallHook(
         Status = W32kEnsureThreadState(W32Thread);
         if (!NT_SUCCESS(Status))
             return 0;
-        return W32kCallHookHere(Hook, Code, WParam, LParam, Data, Size);
+        return W32kCallHookHere(Hook, Code, WParam, LParam, Data, Size, DataUnicode, Reply, ReplySize);
     }
 
     ASSERT(Data != NULL);
     Status = W32kEnsureThreadState(W32Thread);
     if (!NT_SUCCESS(Status) || Owner == NULL || Owner->Exiting)
-        return W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size);
+        return W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, DataUnicode, NULL, 0);
     W32kReferenceUserObject(Hook);
     Status = W32kSendHookRequest(Owner, Hook, Code, WParam, Data, Size, W32K_LOW_LEVEL_HOOK_TIMEOUT, &Result);
     if (Status == STATUS_TIMEOUT && !Hook->Unhooked)
     {
         /* A low-level hook that does not answer in time is removed and the event goes to the next hook */
-        Result = W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size);
+        Result = W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, DataUnicode, NULL, 0);
         W32kUnhook(Hook);
     }
     else if (!NT_SUCCESS(Status))
     {
-        Result = W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size);
+        Result = W32kCallNextHook(Hook, Code, WParam, LParam, Data, Size, DataUnicode, NULL, 0);
     }
     W32kDereferenceUserObject(Hook);
     return Result;
@@ -329,8 +382,8 @@ W32kRunHookRequest(
     ASSERT(Hook->Thread == W32kGetCurrentThread());
 
     if (Hook->Unhooked)
-        return W32kCallNextHook(Hook, Code, WParam, (LPARAM)Data, Data, Size);
-    return W32kCallHookHere(Hook, Code, WParam, (LPARAM)Data, Data, Size);
+        return W32kCallNextHook(Hook, Code, WParam, (LPARAM)Data, Data, Size, TRUE, NULL, 0);
+    return W32kCallHookHere(Hook, Code, WParam, (LPARAM)Data, Data, Size, TRUE, NULL, 0);
 }
 
 VOID
@@ -342,24 +395,100 @@ W32kReleaseHookRequest(
 }
 
 LRESULT
+W32kCallHooks(
+    _In_ INT Id,
+    _In_ INT Code,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_reads_bytes_opt_(Size) PVOID Data,
+    _In_ ULONG Size,
+    _Out_writes_bytes_opt_(ReplySize) PVOID Reply,
+    _In_ ULONG ReplySize)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_HOOK Hook;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Id >= WH_MIN && Id <= WH_MAX);
+    ASSERT(Data != NULL || Size == 0);
+
+    if (W32Thread == NULL)
+        return 0;
+    Hook = W32kFirstHook(Id, W32Thread);
+    if (Hook == NULL)
+        return 0;
+    return W32kCallHook(Hook, Code, WParam, LParam, Data, Size, TRUE, Reply, ReplySize);
+}
+
+LRESULT
 W32kCallLowLevelHook(
     _In_ INT Id,
     _In_ WPARAM WParam,
     _In_reads_bytes_(Size) PVOID Data,
     _In_ ULONG Size)
 {
-    PW32K_THREAD W32Thread = W32kGetCurrentThread();
-    PW32K_HOOK Hook;
-
-    ASSERT(W32kIsUserLockedExclusive());
     ASSERT(W32kIsLowLevelHook(Id));
 
-    if (W32Thread == NULL)
-        return 0;
-    Hook = W32kFindHook(Id, W32Thread, NULL, TRUE);
-    if (Hook == NULL)
-        return 0;
-    return W32kCallHook(Hook, HC_ACTION, WParam, (LPARAM)Data, Data, Size);
+    return W32kCallHooks(Id, HC_ACTION, WParam, (LPARAM)Data, Data, Size, NULL, 0);
+}
+
+VOID
+W32kCallWndProcHooks(
+    _In_ INT Id,
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN KernelLParam,
+    _In_ BOOLEAN OtherThread,
+    _In_ LRESULT Result)
+{
+    SIZE_T Header = (Id == WH_CALLWNDPROC) ? sizeof(CWPSTRUCT) : sizeof(CWPRETSTRUCT);
+    SIZE_T Offset = Header;
+    SIZE_T Packed = 0;
+    SIZE_T ReplySize;
+    CWPRETSTRUCT *Ret;
+    CWPSTRUCT *Cwp;
+    PUCHAR Buffer;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Id == WH_CALLWNDPROC || Id == WH_CALLWNDPROCRET);
+
+    if (!W32kIsHooked(Id))
+        return;
+    if (KernelLParam && LParam != 0)
+    {
+        Packed = W32kPackedSize(Message, WParam, LParam, &ReplySize);
+        if (Packed != 0)
+            Offset = ALIGN_UP_BY(Header, 16);
+    }
+    if (Offset + Packed > MAXULONG)
+        return;
+    Buffer = ExAllocatePoolZero(PagedPool, Offset + Packed, W32K_TAG_HOOK);
+    if (Buffer == NULL)
+        return;
+    if (Id == WH_CALLWNDPROC)
+    {
+        Cwp = (CWPSTRUCT *)Buffer;
+        Cwp->lParam = LParam;
+        Cwp->wParam = WParam;
+        Cwp->message = Message;
+        Cwp->hwnd = W32kWindowHandle(Window);
+    }
+    else
+    {
+        Ret = (CWPRETSTRUCT *)Buffer;
+        Ret->lResult = Result;
+        Ret->lParam = LParam;
+        Ret->wParam = WParam;
+        Ret->message = Message;
+        Ret->hwnd = W32kWindowHandle(Window);
+    }
+    if (Packed != 0)
+        W32kPack(Buffer + Offset, Packed, Message, WParam, LParam);
+    /* TODO: the data of a message sent with a user-mode pointer is passed as that pointer, which only a hook of the same process can read */
+    W32kCallHooks(Id, HC_ACTION, OtherThread ? 1 : 0, (LPARAM)Buffer, Buffer, (ULONG)(Offset + Packed), NULL, 0);
+    ExFreePoolWithTag(Buffer, W32K_TAG_HOOK);
 }
 
 VOID
@@ -380,8 +509,15 @@ W32kFreeThreadHooks(
         {
             Next = Link->Flink;
             Hook = CONTAINING_RECORD(Link, W32K_HOOK, Link);
-            if (Hook->Thread == W32Thread || Hook->Target == W32Thread)
+            if (Hook->Thread == W32Thread)
+            {
                 W32kUnhook(Hook);
+            }
+            else if (Hook->Target == W32Thread)
+            {
+                W32kUnlinkHook(Hook);
+                Hook->Target = NULL;
+            }
         }
     }
 }
@@ -536,6 +672,7 @@ NtUserSetWindowsHookEx(
     }
     Hook->Id = Id;
     Hook->Ansi = Ansi != FALSE;
+    Hook->Global = (Target == NULL);
     Hook->Proc = (ULONG_PTR)Proc;
     Hook->ModuleBase = (ULONG_PTR)Instance;
     Hook->Module = Module;
@@ -543,7 +680,7 @@ NtUserSetWindowsHookEx(
     Hook->Target = Target;
     Hook->Desktop = (Target == NULL) ? W32Thread->Desktop : NULL;
     InsertHeadList(W32K_HOOK_LIST(Id), &Hook->Link);
-    /* TODO: calls of the WH_CBT, WH_GETMESSAGE, WH_CALLWNDPROC(RET), WH_KEYBOARD, WH_MOUSE, WH_MSGFILTER, WH_SYSMSGFILTER, WH_SHELL, WH_FOREGROUNDIDLE and WH_DEBUG hooks */
+    /* TODO: calls of the WH_SHELL, WH_FOREGROUNDIDLE and WH_DEBUG hooks, and the HCBT_MOVESIZE, HCBT_SYSCOMMAND, HCBT_KEYSKIPPED, HCBT_CLICKSKIPPED and HCBT_QS codes */
     W32kLeaveUser();
     return (HHOOK)Handle;
 }
@@ -565,10 +702,97 @@ NtUserUnhookWindowsHookEx(
         W32kSetLastError(ERROR_INVALID_HOOK_HANDLE);
         return FALSE;
     }
-    ASSERT(!Hook->Unhooked);
+    ASSERT(!Hook->Destroyed);
+    if (Hook->Unhooked)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
     W32kUnhook(Hook);
     W32kLeaveUser();
     return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserUnhookWindowsHook(
+    _In_ INT Id,
+    _In_ HOOKPROC Proc)
+{
+    PW32K_THREAD W32Thread;
+    PLIST_ENTRY Link;
+    PW32K_HOOK Hook;
+
+    PAGED_CODE();
+
+    if (Id < WH_MIN || Id > WH_MAX)
+    {
+        W32kSetLastError(ERROR_HOOK_NOT_INSTALLED);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    W32Thread = W32kGetCurrentThread();
+    for (Link = W32K_HOOK_LIST(Id)->Flink; Link != W32K_HOOK_LIST(Id); Link = Link->Flink)
+    {
+        Hook = CONTAINING_RECORD(Link, W32K_HOOK, Link);
+        if (!Hook->Unhooked && Hook->Thread == W32Thread && Hook->Proc == (ULONG_PTR)Proc)
+        {
+            W32kUnhook(Hook);
+            W32kLeaveUser();
+            return TRUE;
+        }
+    }
+    W32kLeaveUser();
+    W32kSetLastError(ERROR_HOOK_NOT_INSTALLED);
+    return FALSE;
+}
+
+BOOL
+APIENTRY
+NtUserCallMsgFilter(
+    _Inout_ LPMSG UserMessage,
+    _In_ INT Code)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Result;
+    MSG Message;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForRead(UserMessage, sizeof(*UserMessage), sizeof(ULONG_PTR));
+        Message = *UserMessage;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Result = W32kCallHooks(WH_SYSMSGFILTER, Code, 0, (LPARAM)&Message, &Message, sizeof(Message), &Message, sizeof(Message)) != 0;
+    if (!Result)
+        Result = W32kCallHooks(WH_MSGFILTER, Code, 0, (LPARAM)&Message, &Message, sizeof(Message), &Message, sizeof(Message)) != 0;
+    W32kLeaveUser();
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserMessage, sizeof(*UserMessage), sizeof(ULONG_PTR));
+        *UserMessage = Message;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    return Result;
 }
 
 LRESULT
@@ -625,7 +849,7 @@ NtUserCallNextHookEx(
     if (!NT_SUCCESS(Status))
         Result = 0;
     else
-        Result = W32kCallNextHook(Current, Code, WParam, LParam, (Size != 0) ? &Data : NULL, Size);
+        Result = W32kCallNextHook(Current, Code, WParam, LParam, (Size != 0) ? &Data : NULL, Size, !Current->Ansi, NULL, 0);
     W32kLeaveUser();
     return Result;
 }

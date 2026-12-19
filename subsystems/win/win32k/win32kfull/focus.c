@@ -371,6 +371,40 @@ W32kSetFocusWindow(
 
 static
 BOOLEAN
+W32kCbtActivateAllowed(
+    _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Mouse)
+{
+    CBTACTIVATESTRUCT Activate;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kIsHooked(WH_CBT))
+        return TRUE;
+    Activate.fMouse = Mouse;
+    Activate.hWndActive = W32kWindowHandle(Window);
+    if (W32kCallHooks(WH_CBT, HCBT_ACTIVATE, (WPARAM)Activate.hWndActive, (LPARAM)&Activate, &Activate, sizeof(Activate),
+                      NULL, 0) != 0)
+        return FALSE;
+    return W32kWindowAlive(Window);
+}
+
+static
+BOOLEAN
+W32kCbtSetFocusAllowed(
+    _In_opt_ PW32K_WINDOW Window,
+    _In_opt_ PW32K_WINDOW Previous)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!W32kIsHooked(WH_CBT))
+        return TRUE;
+    return W32kCallHooks(WH_CBT, HCBT_SETFOCUS, (WPARAM)W32kWindowHandle(Window), (LPARAM)W32kWindowHandle(Previous), NULL,
+                         0, NULL, 0) == 0;
+}
+
+static
+BOOLEAN
 W32kActivateInputLocked(
     _Inout_ PW32K_INPUT_QUEUE Input,
     _In_opt_ PW32K_WINDOW Window,
@@ -403,9 +437,24 @@ W32kActivateInputLocked(
         return TRUE;
     }
 
-    /* TODO: the WH_CBT HCBT_ACTIVATE hook */
     if (Window != NULL)
         W32kThreadLock(Window, &WindowLock);
+    if (Window != NULL && !W32kCbtActivateAllowed(Window, Mouse))
+    {
+        if (PreviousHandle != NULL)
+            *PreviousHandle = W32kWindowHandle((PW32K_WINDOW)Input->Active);
+        W32kThreadUnlock(&WindowLock);
+        return FALSE;
+    }
+    Previous = (PW32K_WINDOW)Input->Active;
+    if (Previous == Window)
+    {
+        if (PreviousHandle != NULL)
+            *PreviousHandle = Handle;
+        if (Window != NULL)
+            W32kThreadUnlock(&WindowLock);
+        return TRUE;
+    }
     if (Previous != NULL)
         W32kThreadLock(Previous, &PreviousLock);
 
@@ -467,7 +516,8 @@ W32kActivateInputLocked(
     if (Focus && (PW32K_WINDOW)Input->Active == Window)
     {
         Focused = (PW32K_WINDOW)Input->Focus;
-        if (Focused == NULL || Window == NULL || W32kRootWindow(Focused) != Window)
+        if ((Focused == NULL || Window == NULL || W32kRootWindow(Focused) != Window) &&
+            W32kCbtSetFocusAllowed(Window, Focused) && (PW32K_WINDOW)Input->Active == Window)
             W32kSetFocusWindow(Input, Window);
     }
 
@@ -827,7 +877,8 @@ W32kSetInputFocus(
     {
         if (Previous == NULL)
             return NULL;
-        /* TODO: the WH_CBT HCBT_SETFOCUS hook */
+        if (!W32kCbtSetFocusAllowed(NULL, (PW32K_WINDOW)Input->Focus))
+            return NULL;
         return W32kSetFocusWindow(Input, NULL);
     }
 
@@ -858,8 +909,13 @@ W32kSetInputFocus(
         Top = Parent;
     }
 
-    /* TODO: the WH_CBT HCBT_SETFOCUS hook */
     W32kThreadLock(Window, &Lock);
+    if (!W32kCbtSetFocusAllowed(Window, (PW32K_WINDOW)Input->Focus) || !W32kWindowAlive(Window) ||
+        W32kWindowInput(Window) != Input)
+    {
+        W32kThreadUnlock(&Lock);
+        return NULL;
+    }
     Active = (PW32K_WINDOW)Input->Active;
     if (Active == NULL && !W32kActivateTopLevel(W32Thread, Top, FALSE))
     {
@@ -1067,8 +1123,8 @@ NtUserSetActiveWindow(
     }
     if ((Window->Style & (WS_POPUP | WS_CHILD)) == WS_CHILD)
         Previous = W32kWindowHandle((PW32K_WINDOW)Input->Active);
-    else if (W32kWindowInput(Window) == Input && !W32kActivateLocked(Input, Window, FALSE, TRUE, 0, &Previous))
-        Previous = NULL;
+    else if (W32kWindowInput(Window) == Input)
+        W32kActivateLocked(Input, Window, FALSE, TRUE, 0, &Previous);
     W32kLeaveUser();
     return Previous;
 }
