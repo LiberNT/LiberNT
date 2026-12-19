@@ -34,7 +34,7 @@ endif()
 add_dependencies(glthunk_host psdk xdk)
 
 set(_glthunk_mesa "${CMAKE_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-source/host-build")
-set(_glthunk_sdk "${CMAKE_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-source/reactos-sdk-lib")
+set(_glthunk_sdk "${CMAKE_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-source/libernt-sdk-lib")
 set(_glthunk_mesa_libraries)
 set(_glthunk_mesa_assert)
 if(MESA_GALLIUM_ASSERTIONS)
