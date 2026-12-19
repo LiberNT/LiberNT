@@ -335,7 +335,7 @@ static void init_tty_output( struct console *console )
     {
         /* initialize tty output, but don't flush */
         tty_write( console, "\x1b[2J", 4 ); /* clear screen */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         tty_write( console, "\x1b[?9001h", 8 );
 #endif
         set_tty_attr( console, console->active->attr );
@@ -2389,7 +2389,7 @@ static unsigned int process_csi_sequence( struct console *console, const WCHAR *
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static unsigned int process_win32_input( struct console *console, const WCHAR *buf, size_t size )
 {
     unsigned int params[6] = { 0, 0, 0, 0, 0, 1 }, params_cnt = 0, count = 1;
@@ -2468,7 +2468,7 @@ static DWORD WINAPI tty_input( void *param )
     char read_buf[4096];
     WCHAR buf[4096];
     DWORD count, i;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned int nlen;
 #endif
     BOOL signaled;
