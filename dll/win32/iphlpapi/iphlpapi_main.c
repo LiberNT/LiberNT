@@ -4992,7 +4992,7 @@ DWORD WINAPI ConvertInterfaceAliasToLuid( const WCHAR *alias, NET_LUID *luid )
     err = ERROR_INVALID_PARAMETER;
     for (i = 0; i < count; i++)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!RtlCompareUnicodeStrings( data[i].alias.String, data[i].alias.Length / sizeof(WCHAR),
                                        alias, len, TRUE ))
 #else
