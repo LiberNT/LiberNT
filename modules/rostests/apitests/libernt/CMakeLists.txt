@@ -10,6 +10,7 @@ list(APPEND SOURCE
     imageroot.c
     package.c
     setupfont.c
+    setupstrings.c
     stagedir.c
     timezone.c
     testlist.c
