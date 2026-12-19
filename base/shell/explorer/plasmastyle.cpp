@@ -893,7 +893,7 @@ ShellPlasmaShadowOwnerProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam, U
     {
         RemoveWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, Id);
         if (pShadow != NULL && pShadow->m_hWnd != NULL)
-            pShadow->DestroyWindow();
+            ::DestroyWindow(pShadow->m_hWnd);
         return DefSubclassProc(hwnd, uMsg, wParam, lParam);
     }
     Result = DefSubclassProc(hwnd, uMsg, wParam, lParam);
@@ -924,7 +924,7 @@ ShellPlasmaShadowRemove(HWND hwnd)
     if (!pShadow)
         return;
     RemoveWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS);
-    pShadow->DestroyWindow();
+    ::DestroyWindow(pShadow->m_hWnd);
 }
 
 static VOID
@@ -1092,7 +1092,7 @@ ShellPlasmaShadowRender(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, INT Width, INT
             pShadow->m_Transition = (ULONG_PTR)GetPropW(hwnd, DWM_PROP_TRANSITION);
             if (!SetWindowSubclass(hwnd, ShellPlasmaShadowOwnerProc, SHELL_PLASMA_SHADOW_SUBCLASS, (DWORD_PTR)pShadow))
             {
-                pShadow->DestroyWindow();
+                ::DestroyWindow(pShadow->m_hWnd);
                 pShadow = NULL;
             }
         }
