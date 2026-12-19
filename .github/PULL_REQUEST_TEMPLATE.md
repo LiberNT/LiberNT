@@ -29,7 +29,7 @@ _Say what you booted or ran, and on which architecture._
 |---|---|---|---|
 | | checks / failures | checks / failures | checks / failures |
 
-_Run the same test binary in every column; "before" must show the bug. Leave the Windows 11 column out only when the test cannot run there, and say why in one line. When no test applies, replace the table with a line `No test table:` followed by the reason._
+_Run the same test binary in every column; "before" must show the bug. Write each result as `checks / failures`, for example `3 / 2`. Keep the Windows 11 column even when a test cannot run there, and write why in its cell, for example `n/a (host-native)`. When no test applies, replace the table with a line `No test table:` followed by the reason._
 
 ## LiberNT CI
 

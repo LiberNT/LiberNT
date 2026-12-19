@@ -218,6 +218,10 @@ NtfsCopyCachedRecordName(_In_ PVolumeContextBlock VolCB,
                          _In_ ULONGLONG FileReference,
                          _Out_ PUSHORT Length);
 
+VOID
+NtfsEvictCachedRecordsOfFile(_In_ PVolumeContextBlock VolCB,
+                             _In_ ULONGLONG FileReference);
+
 typedef struct _NTFS_NATIVE_SCB
 {
     UCHAR Unused0[sizeof(PVOID) == 8 ? 0x1e0 : 0x148];

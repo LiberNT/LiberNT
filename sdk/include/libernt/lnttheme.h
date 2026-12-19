@@ -379,8 +379,16 @@ typedef enum _LNT_TRAY_PLACEMENT
 typedef enum _LNT_SURFACE_TINT
 {
     LntSurfaceTintOff,
-    LntSurfaceTintSoft,
-    LntSurfaceTintStrong
+    LntSurfaceTintAzure,
+    LntSurfaceTintIndigo,
+    LntSurfaceTintViolet,
+    LntSurfaceTintPink,
+    LntSurfaceTintRed,
+    LntSurfaceTintOrange,
+    LntSurfaceTintAmber,
+    LntSurfaceTintGreen,
+    LntSurfaceTintTeal,
+    LntSurfaceTintCount
 } LNT_SURFACE_TINT;
 
 typedef enum _LNT_THEME_OPTION

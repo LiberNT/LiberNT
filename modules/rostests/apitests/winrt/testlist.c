@@ -9,6 +9,7 @@ extern void func_DateTimeFormatting(void);
 extern void func_DesignMode(void);
 extern void func_DispatcherQueue(void);
 extern void func_DisplayInformationInterop(void);
+extern void func_GraphicsCapture(void);
 extern void func_HString(void);
 extern void func_HttpClient(void);
 extern void func_HttpContentSignature(void);
@@ -17,6 +18,7 @@ extern void func_Language(void);
 extern void func_MediaSessionManager(void);
 extern void func_NotificationData(void);
 extern void func_NumberFormatting(void);
+extern void func_PropertyValueArray(void);
 extern void func_PackageManager(void);
 extern void func_PdfRenderer(void);
 extern void func_PenDevice(void);
@@ -40,6 +42,7 @@ const struct test winetest_testlist[] =
     { "DesignMode", func_DesignMode },
     { "DispatcherQueue", func_DispatcherQueue },
     { "DisplayInformationInterop", func_DisplayInformationInterop },
+    { "GraphicsCapture", func_GraphicsCapture },
     { "HString", func_HString },
     { "HttpClient", func_HttpClient },
     { "HttpContentSignature", func_HttpContentSignature },
@@ -48,6 +51,7 @@ const struct test winetest_testlist[] =
     { "MediaSessionManager", func_MediaSessionManager },
     { "NotificationData", func_NotificationData },
     { "NumberFormatting", func_NumberFormatting },
+    { "PropertyValueArray", func_PropertyValueArray },
     { "PackageManager", func_PackageManager },
     { "PdfRenderer", func_PdfRenderer },
     { "PenDevice", func_PenDevice },

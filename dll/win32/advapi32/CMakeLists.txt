@@ -21,6 +21,7 @@ list(APPEND SOURCE
     misc/dllmain.c
     misc/encryption.c
     misc/evntrace.c
+    misc/tracecallback.c
     misc/hwprofiles.c
     misc/logon.c
     misc/msi.c

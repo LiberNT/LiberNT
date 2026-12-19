@@ -61,6 +61,8 @@
 #define KI_SB_PCR                 0x024
 #define KI_SB_KERNEL_STACK        0x028
 
+#define KI_ARM_SPIN_SLOT_MASK     0x7
+
 /* Firmware call record (KI_ARM_FIRMWARE_CALL) the protected firmware thunk reads and writes. */
 #define KI_FC_STACK               0x000
 #define KI_FC_FUNCTION            0x004

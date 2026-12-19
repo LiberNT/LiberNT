@@ -35,10 +35,11 @@ AFTER = re.compile(r"\b(after|fixed|patched|with the (fix|change)|this (pr|pull 
 SEPARATOR = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
 NOT_RUN = re.compile(r"^(not run\b|tbd\b|todo\b|pending\b|\?+$)", re.I)
 PLACEHOLDER = re.compile(r"^checks\s*/\s*failures$", re.I)
+RESULT = re.compile(r"^\d[\d,]*\s*/\s*\d[\d,]*$")
+EMPTY_CELL = re.compile(r"^[-\u2013\u2014\s]*$")
+NO_REASON = re.compile(r"^(n\s*/?\s*a|none|not applicable|skipped)\W*$", re.I)
 EXEMPT = re.compile(r"^\W*no test table\s*:\s*(\S.*?)\s*$", re.I | re.M)
 WINDOWS = re.compile(r"\bwin(dows)?\s*11\b|\bwindows pe\b", re.I)
-WINDOWS_NA = re.compile(r"not applicable|\bn/a\b|cannot|can't|can not|no way|not possible|(does not|doesn't) run|"
-                        r"no windows 11 column|host[- ]native|host test", re.I)
 COMMITS_SHOWN = 10
 TRAILER = r"(?:co-authored-by|signed-off-by|generated-by|assisted-by)\s*:.*"
 
@@ -150,19 +151,38 @@ def check_table(body, needed):
         return [], ("table_not_needed", None)
     found = list(tables(lines))
     for header, rows in found:
-        if not (any(BEFORE.search(h) for h in header) and any(AFTER.search(h) for h in header)):
+        windows = next((i for i, h in enumerate(header) if WINDOWS.search(h)), None)
+        before = next((i for i, h in enumerate(header) if i != windows and BEFORE.search(h)), None)
+        after = next((i for i, h in enumerate(header) if i not in (windows, before) and AFTER.search(h)), None)
+        if before is None or after is None:
             continue
         findings = []
-        if not any(WINDOWS.search(h) for h in header) and \
-                not any(WINDOWS.search(l) and WINDOWS_NA.search(l) for l in lines):
+        if windows is None:
             findings.append(("table_no_windows", None))
-        cells = [re.sub(r"[`*_]", "", c).strip() for row in rows for c in row[1:]]
+        rows = [[re.sub(r"[`*]|^_+|_+$", "", c.strip()).strip() for c in row] for row in rows]
+        if not rows:
+            findings.append(("table_no_rows", None))
+        cells = [c for row in rows for c in row[1:]]
         placeholder = next((c for c in cells if PLACEHOLDER.match(c)), None)
         if placeholder:
             findings.append(("table_placeholder", placeholder))
         not_run = next((c for c in cells if NOT_RUN.match(c)), None)
         if not_run:
             findings.append(("table_not_run", not_run))
+        cell = lambda row, i: row[i] if i is not None and i < len(row) else ""
+        reported = lambda c: PLACEHOLDER.match(c) or NOT_RUN.match(c)
+        wrong = next((cell(row, i) for row in rows for i in (before, after)
+                      if i is not None and not reported(cell(row, i)) and not RESULT.match(cell(row, i))), None)
+        if wrong is not None:
+            findings.append(("table_format", wrong) if wrong else ("table_empty_cell", None))
+        if any(not row[0] and not any(reported(c) for c in row[1:]) for row in rows):
+            findings.append(("table_no_name", None))
+        blank = next((row[0] for row in rows if windows is not None and EMPTY_CELL.match(cell(row, windows))), None)
+        if blank is not None:
+            findings.append(("table_windows_empty", blank))
+        bare = next((row[0] for row in rows if windows is not None and NO_REASON.match(cell(row, windows))), None)
+        if bare is not None:
+            findings.append(("table_windows_reason", bare))
         return findings, ("table_ok", ", ".join(h for h in header[1:] if h))
     if any(WINDOWS.search(h) or "libernt" in h.lower() for header, _ in found for h in header):
         return [("table_columns", None)], None
@@ -179,9 +199,6 @@ def check_commits(commits, config):
         info = {"sha": c["sha"][:11], "subject": subject[:72]}
         if not TITLE.match(subject):
             findings.append(("commit_subject", info))
-        ai = config["ai"]["line"].search(message)
-        if ai:
-            findings.append(("commit_ai", dict(info, line=ai.group(0).strip()[:80])))
         body = config["ai"]["line"].sub("", rest).strip()
         if body and not body.lower().startswith("feat:") and not all(
                 re.search(rf"(?im)^{k}:", body) for k in ("Problem", "Why", "How")):
@@ -213,33 +230,86 @@ def code(value):
 def render(pr, result, config):
     text = config["text"]
     fmt = lambda key, **kw: text[key].format(**config["links"], **kw)
-    out = [MARKER]
-    if pr.get("author_association") not in MAINTAINER:
-        out.append(fmt("thanks", author=pr["user"]["login"]))
-    if pr.get("author_association") in NEW_AUTHOR:
-        out += ["", fmt("welcome")]
-    out += ["", fmt("heading"), ""]
-    ok, bad = "- :white_check_mark: ", "- :x: "
-    out.append(bad + fmt("title_bad") if result["title"] else ok + fmt("title_ok"))
-    if result["ai"]:
-        out.append(bad + fmt(result["ai"][0], what=result["ai_what"]))
+    state = "fail" if failed(result) else "pass"
+    if pr.get("author_association") in MAINTAINER:
+        out = [MARKER, fmt("intro_" + state), ""]
     else:
-        out.append(ok + fmt("ai_ok", what=result["ai_what"]))
+        out = [MARKER, fmt("thanks_" + state, author=pr["user"]["login"]), ""]
+
+    def check(label, problems):
+        if not problems:
+            out.append("- :white_check_mark: " + label)
+            return
+        out.append("- :x: " + label)
+        out.extend("  - " + p.replace("\n", "\n    ") for p in problems)
+
+    check(fmt("title_ok"), [fmt("title_bad")] if result["title"] else [])
+    if result["ai"]:
+        check(fmt("ai_label"), [fmt(result["ai"][0], what=result["ai_what"])])
+    else:
+        check(fmt("ai_ok", what=result["ai_what"]), [])
     if result["table"]:
-        for key, value in result["table"]:
-            out.append(bad + fmt(key, cell=code(value)).replace("\n", "\n  "))
+        check(fmt("table_label"), [fmt(key, cell=code(value)) for key, value in result["table"]])
     else:
         key, value = result["table_state"]
-        out.append(ok + fmt(key, columns=value or "", reason=value or ""))
-    if result["commits"]:
-        for key, info in result["commits"][:COMMITS_SHOWN]:
-            out.append(bad + fmt(key, **{k: code(v) for k, v in info.items()}))
-        if len(result["commits"]) > COMMITS_SHOWN:
-            out.append(bad + fmt("commits_more", count=len(result["commits"]) - COMMITS_SHOWN))
-    else:
-        out.append(ok + fmt("commits_ok"))
-    out += ["", fmt("footer")]
+        check(fmt(key, columns=value or "", reason=value or ""), [])
+    problems = [fmt(key, **{k: code(v) for k, v in info.items()}) for key, info in result["commits"][:COMMITS_SHOWN]]
+    if len(result["commits"]) > COMMITS_SHOWN:
+        problems.append(fmt("commits_more", count=len(result["commits"]) - COMMITS_SHOWN))
+    check(fmt("commits_ok"), problems)
+    out += ["", fmt("next_" + state)]
+    if pr.get("author_association") in NEW_AUTHOR:
+        out += ["", fmt("welcome")]
     return "\n".join(out)
+
+
+MINIMIZE = "mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: RESOLVED}) { clientMutationId } }"
+
+
+HIDDEN = "query($ids: [ID!]!) { nodes(ids: $ids) { ... on PullRequestReview { id isMinimized } } }"
+
+
+def own_reviews(gh, number, config):
+    old = config["text"]["review"].split("{comment}")[0]
+    return [r for r in gh.pages(f"/repos/{gh.repo}/pulls/{number}/reviews")
+            if r["user"]["login"] == BOT and r["state"] in ("CHANGES_REQUESTED", "DISMISSED")
+            and (MARKER in (r.get("body") or "") or (r.get("body") or "").startswith(old))]
+
+
+def hidden_reviews(gh, reviews):
+    if not reviews:
+        return set()
+    try:
+        answer = gh.request("POST", "/graphql", {"query": HIDDEN, "variables": {"ids": [r["node_id"] for r in reviews]}})
+    except urllib.error.HTTPError:
+        return set()
+    return {n["id"] for n in (answer.get("data") or {}).get("nodes") or [] if n and n.get("isMinimized")}
+
+
+def resolve_steps(gh, number, reviews, config):
+    text = config["text"]["dismiss"]
+    resolved = f"{text}\n\n{MARKER}"
+    hidden = hidden_reviews(gh, reviews)
+    steps = []
+    for r in reviews:
+        path = f"/repos/{gh.repo}/pulls/{number}/reviews/{r['id']}"
+        if r["state"] == "CHANGES_REQUESTED":
+            steps.append(("PUT", path + "/dismissals", {"message": text, "event": "DISMISS"}))
+        if r.get("body") != resolved:
+            steps.append(("PUT", path, {"body": resolved}))
+        if r["node_id"] not in hidden:
+            steps.append(("POST", "/graphql", {"query": MINIMIZE, "variables": {"id": r["node_id"]}}))
+    return steps
+
+
+def resolve_reviews(gh, number, steps):
+    for method, target, payload in steps:
+        try:
+            answer = gh.request(method, target, payload)
+        except urllib.error.HTTPError as e:
+            answer = {"errors": [e.code]}
+        if answer.get("errors"):
+            print(f"#{number}: {method} {target} failed: {answer['errors']}")
 
 
 def wanted(pr, result, comment):
@@ -250,14 +320,15 @@ def apply(gh, pr, result, body, config):
     repo, number = gh.repo, pr["number"]
     comment = next((c for c in gh.pages(f"/repos/{repo}/issues/{number}/comments")
                     if c["user"]["login"] == BOT and MARKER in (c.get("body") or "")), None)
-    reviews = [r for r in gh.pages(f"/repos/{repo}/pulls/{number}/reviews")
-               if r["user"]["login"] == BOT and r["state"] == "CHANGES_REQUESTED"]
-    review = failed(result) and not pr.get("draft") and not reviews
+    reviews = own_reviews(gh, number, config)
+    review = failed(result) and not pr.get("draft") and not any(r["state"] == "CHANGES_REQUESTED" for r in reviews)
+    steps = [] if failed(result) else resolve_steps(gh, number, reviews, config)
     if gh.dry_run:
         print(body if wanted(pr, result, comment) else "(no comment)")
         print(f"#{number}: {'request changes' if review else 'no new review'}"
-              f"{', dismiss the change request' if not failed(result) and reviews else ''}")
+              f"{', %d steps to resolve the change requests' % len(steps) if steps else ''}")
         return
+    resolve_reviews(gh, number, steps)
     if comment is None:
         if not wanted(pr, result, comment):
             return
@@ -268,16 +339,10 @@ def apply(gh, pr, result, body, config):
         try:
             gh.request("POST", f"/repos/{repo}/pulls/{number}/reviews", {
                 "event": "REQUEST_CHANGES",
-                "body": config["text"]["review"].format(comment=comment["html_url"]),
+                "body": config["text"]["review"].format(comment=comment["html_url"]) + f"\n\n{MARKER}",
             })
         except urllib.error.HTTPError as e:
             print(f"#{number}: the review was refused ({e.code}); the comment stays")
-    elif not failed(result):
-        for r in reviews:
-            gh.request("PUT", f"/repos/{repo}/pulls/{number}/reviews/{r['id']}/dismissals", {
-                "message": config["text"]["dismiss"],
-                "event": "DISMISS",
-            })
 
 
 def main():

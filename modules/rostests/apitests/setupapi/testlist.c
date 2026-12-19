@@ -5,6 +5,7 @@
 extern void func_ClassAddProperty(void);
 extern void func_AcpiDeviceCapabilities(void);
 extern void func_CfgMgr32EnumSubkeys(void);
+extern void func_ClassDriverId(void);
 extern void func_ClassInstallParams(void);
 extern void func_CM_Set_DevNode_Registry_Property(void);
 extern void func_CopyFilesRenameList(void);
@@ -65,6 +66,7 @@ extern void func_ReenumerateFlags(void);
 extern void func_ServiceFilterNoLegacyNode(void);
 extern void func_SoftwareComponent(void);
 extern void func_SetupCommitFileQueue(void);
+extern void func_UsbCyclePort(void);
 extern void func_SetupDiInstallClassExA(void);
 extern void func_SetupDiInterfaceSubkeys(void);
 extern void func_SetupDiOpenDeviceInterface(void);
@@ -83,6 +85,7 @@ const struct test winetest_testlist[] =
     { "ClassAddProperty", func_ClassAddProperty },
     { "AcpiDeviceCapabilities", func_AcpiDeviceCapabilities },
     { "CfgMgr32EnumSubkeys", func_CfgMgr32EnumSubkeys },
+    { "ClassDriverId", func_ClassDriverId },
     { "ClassInstallParams", func_ClassInstallParams },
     { "CM_Set_DevNode_Registry_Property", func_CM_Set_DevNode_Registry_Property },
     { "CopyFilesRenameList", func_CopyFilesRenameList },
@@ -143,6 +146,7 @@ const struct test winetest_testlist[] =
     { "ServiceFilterNoLegacyNode", func_ServiceFilterNoLegacyNode },
     { "SoftwareComponent", func_SoftwareComponent },
     { "SetupCommitFileQueue", func_SetupCommitFileQueue },
+    { "UsbCyclePort", func_UsbCyclePort },
     { "SetupDiInstallClassExA", func_SetupDiInstallClassExA},
     { "SetupDiInterfaceSubkeys", func_SetupDiInterfaceSubkeys },
     { "SetupDiOpenDeviceInterface", func_SetupDiOpenDeviceInterface },

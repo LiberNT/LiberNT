@@ -175,7 +175,7 @@ monoChain** monoChain::toArrayAllLoops(Int& num_chains)
 {
   num_chains = numChainsAllLoops();
   monoChain **ret =  (monoChain**) malloc(sizeof(monoChain*) * num_chains);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!ret)
     abort();
 #endif
@@ -669,7 +669,7 @@ directedLine* MC_partitionY(directedLine *polygons, sampledLine **retSampledLine
 //printf("after quicksort\n");  
 
   sweepRange** ranges = (sweepRange**)malloc(sizeof(sweepRange*) * (total_num_chains));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!ranges)
     abort();
 #endif
@@ -688,7 +688,7 @@ directedLine* MC_partitionY(directedLine *polygons, sampledLine **retSampledLine
   Int num_diagonals;
   /*number diagonals is < total_num_edges*total_num_edges*/
   directedLine** diagonal_vertices = (directedLine**) malloc(sizeof(directedLine*) * total_num_chains*2/*total_num_edges*/);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!diagonal_vertices)
     abort();
 #endif
@@ -716,7 +716,7 @@ directedLine* MC_partitionY(directedLine *polygons, sampledLine **retSampledLine
 //  }
 
   Int *removedDiagonals=(Int*)malloc(sizeof(Int) * num_diagonals);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!removedDiagonals)
     abort();
 #endif

@@ -8,6 +8,7 @@
 #pragma once
 
 #define IDI_SYSTEMSETTINGS             1
+#define IDI_EASEOFACCESS               2
 
 #define IDS_APP_TITLE                  100
 #define IDS_FIND_SETTING               101
@@ -398,16 +399,24 @@
 #define IDS_OPT_START_ROWS             985
 #define IDS_OPT_SURFACE_TINT           986
 #define IDS_OPT_SURFACE_TINT_DESC      987
-#define IDS_OPT_TINT_OFF               988
-#define IDS_OPT_TINT_SOFT              989
-#define IDS_OPT_TINT_STRONG            990
+#define IDS_OPT_OFF                    988
+#define IDS_OPT_SOFT                   989
+#define IDS_OPT_STRONG                 990
 #define IDS_OPT_BLUR_STRENGTH          991
 #define IDS_OPT_BLUR_STRENGTH_DESC     992
 #define IDS_OPT_RESET_THEME            993
 #define IDS_OPT_RESET_THEME_DESC       994
 #define IDS_OPT_RESET_ACTION           995
-#define IDS_OPT_PERCENT                996
 #define IDS_OPT_OPTION_KEYWORDS        997
+#define IDS_OPT_TINT_AZURE             1057
+#define IDS_OPT_TINT_INDIGO            1058
+#define IDS_OPT_TINT_VIOLET            1059
+#define IDS_OPT_TINT_PINK              1060
+#define IDS_OPT_TINT_RED               1061
+#define IDS_OPT_TINT_ORANGE            1062
+#define IDS_OPT_TINT_AMBER             1063
+#define IDS_OPT_TINT_GREEN             1064
+#define IDS_OPT_TINT_TEAL              1065
 #define IDS_BACKGROUND_COLOR           435
 #define IDS_IMAGE_FILTER               436
 #define IDS_COLOR_BLACK                437
@@ -716,6 +725,10 @@
 #define IDS_MOUSE_KEYS_NUMLOCK         727
 #define IDS_MOUSE_KEYS_MODIFIERS       728
 #define IDS_MOUSE_KEYS_SPEED           729
+#define IDS_SHOW_SOUNDS                1066
+#define IDS_SHOW_SOUNDS_DESC           1067
+#define IDS_ACCESS_TIMEOUT             1068
+#define IDS_ACCESS_TIMEOUT_MS          1069
 #define IDS_CONTRAST_THEMES            730
 #define IDS_CONTRAST_THEMES_DESC       731
 #define IDS_CONTRAST_KEYWORDS          732
