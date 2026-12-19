@@ -26,7 +26,7 @@
 #include <stdarg.h>
 #include <assert.h>
 
-#if !defined(__REACTOS__) || !defined(DBGHELP_STATIC_LIB)
+#if !defined(__LIBERNT__) || !defined(DBGHELP_STATIC_LIB)
 #include "windef.h"
 #include "winbase.h"
 #include "winnls.h"
@@ -1266,7 +1266,7 @@ BOOL WINAPI SymGetTypeFromName(HANDLE hProcess, ULONG64 BaseOfDll,
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI SymGetTypeFromNameW(HANDLE hProcess, ULONG64 BaseOfDll, PCWSTR Name, PSYMBOL_INFOW Symbol)
 {
     SYMBOL_INFO *info;

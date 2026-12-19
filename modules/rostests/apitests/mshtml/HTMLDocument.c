@@ -22,7 +22,7 @@
 #include <shlwapi.h>
 #include <strsafe.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define APITEST_RECT LPRECT
 #else
 #define APITEST_RECT LPCRECT
@@ -2230,7 +2230,7 @@ static HRESULT OpenDocumentForWrite(IHTMLDocument2 *Document)
     HRESULT hr;
 
     memset(&Empty, 0, sizeof(Empty));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         IDispatch *Opened = NULL;
         hr = IHTMLDocument2_open(Document, L"text/html", Empty, Empty, Empty, &Opened);
@@ -2647,5 +2647,108 @@ START_TEST(DocumentImageLoad)
     HeapFree(GetProcessHeap(), 0, Sink);
     DeleteFileW(PagePath);
     DeleteFileW(ImagePath);
+    CoUninitialize();
+}
+
+START_TEST(DocumentFileStyle)
+{
+    static const CHAR Style[] = "body {width:37px}";
+    static const CHAR Html[] =
+        "<!doctype html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=8\">"
+        "<style>body {width:11px}</style><link rel=\"stylesheet\" href=\"layout.css\"></head><body>test</body></html>";
+    WCHAR Directory[MAX_PATH], Name[80], PagePath[MAX_PATH] = {0}, StylePath[MAX_PATH] = {0};
+    WCHAR Url[INTERNET_MAX_URL_LENGTH];
+    DWORD Size;
+    IHTMLDocument2 *Document = NULL;
+    IPersistMoniker *Persist = NULL;
+    IMoniker *Moniker = NULL;
+    IHTMLElement *Body = NULL;
+    IHTMLElement2 *Element = NULL;
+    IHTMLCurrentStyle *Current = NULL;
+    VARIANT Width;
+    HRESULT hr;
+
+    CoInitialize(NULL);
+    Size = GetTempPathW(ARRAYSIZE(Directory), Directory);
+    if (!Size || Size >= ARRAYSIZE(Directory) - ARRAYSIZE(Name))
+    {
+        ok(0, "Invalid temporary path length %lu\n", Size);
+        goto Done;
+    }
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"mshtml %lu", GetCurrentProcessId());
+    StringCchCatW(Directory, ARRAYSIZE(Directory), Name);
+    if (!CreateDirectoryW(Directory, NULL))
+    {
+        ok(0, "CreateDirectory failed %lu\n", GetLastError());
+        goto Done;
+    }
+    StringCchCatW(Name, ARRAYSIZE(Name), L"\\layout.css");
+    if (!WriteTempFile(Name, Style, sizeof(Style) - 1, StylePath))
+    {
+        ok(0, "Could not write the stylesheet\n");
+        goto Cleanup;
+    }
+    StringCchPrintfW(Name, ARRAYSIZE(Name), L"mshtml %lu\\page.html", GetCurrentProcessId());
+    if (!WriteTempFile(Name, Html, sizeof(Html) - 1, PagePath))
+    {
+        ok(0, "Could not write the page\n");
+        goto Cleanup;
+    }
+    Document = CreateDocument();
+    if (!Document)
+        goto Cleanup;
+    Size = ARRAYSIZE(Url);
+    hr = UrlCreateFromPathW(PagePath, Url, &Size, 0);
+    ok(hr == S_OK, "UrlCreateFromPathW returned %08lx\n", hr);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = CreateURLMoniker(NULL, Url, &Moniker);
+    ok(hr == S_OK, "CreateURLMoniker returned %08lx\n", hr);
+    hr = IHTMLDocument2_QueryInterface(Document, &IID_IPersistMoniker, (VOID **)&Persist);
+    ok(hr == S_OK, "IPersistMoniker returned %08lx\n", hr);
+    if (!Persist || !Moniker)
+        goto Cleanup;
+    hr = IPersistMoniker_Load(Persist, FALSE, Moniker, NULL, 0);
+    ok(hr == S_OK, "IPersistMoniker::Load returned %08lx\n", hr);
+    if (FAILED(hr) || !WaitReadyState(Document, READYSTATE_COMPLETE, "file stylesheet"))
+        goto Cleanup;
+    hr = IHTMLDocument2_get_body(Document, &Body);
+    ok(hr == S_OK && Body, "get_body returned %08lx\n", hr);
+    if (!Body)
+        goto Cleanup;
+    hr = IHTMLElement_QueryInterface(Body, &IID_IHTMLElement2, (VOID **)&Element);
+    ok(hr == S_OK, "IHTMLElement2 returned %08lx\n", hr);
+    if (!Element)
+        goto Cleanup;
+    hr = IHTMLElement2_get_currentStyle(Element, &Current);
+    ok(hr == S_OK && Current, "get_currentStyle returned %08lx\n", hr);
+    if (Current)
+    {
+        VariantInit(&Width);
+        hr = IHTMLCurrentStyle_get_width(Current, &Width);
+        ok(hr == S_OK && V_VT(&Width) == VT_BSTR && V_BSTR(&Width) && !wcscmp(V_BSTR(&Width), L"37px"),
+           "Expected 37px from layout.css, got %08lx type %u value %ls\n", hr, V_VT(&Width),
+           V_VT(&Width) == VT_BSTR && V_BSTR(&Width) ? V_BSTR(&Width) : L"(none)");
+        VariantClear(&Width);
+        IHTMLCurrentStyle_Release(Current);
+    }
+Cleanup:
+    if (Element)
+        IHTMLElement2_Release(Element);
+    if (Body)
+        IHTMLElement_Release(Body);
+    if (Persist)
+        IPersistMoniker_Release(Persist);
+    if (Moniker)
+        IMoniker_Release(Moniker);
+    if (Document)
+        IHTMLDocument2_Release(Document);
+    PumpMessages();
+    if (*PagePath)
+        DeleteFileW(PagePath);
+    if (*StylePath)
+        DeleteFileW(StylePath);
+    RemoveDirectoryW(Directory);
+Done:
     CoUninitialize();
 }

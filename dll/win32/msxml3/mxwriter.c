@@ -148,7 +148,7 @@ typedef struct
     BOOL text; /* last node was text node, so we shouldn't indent next node */
     BOOL newline; /* newline was already added as a part of previous call */
     UINT indent; /* indentation level for next node */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL root_started;
     BOOL encoding_set;
 #endif
@@ -163,7 +163,7 @@ typedef struct
     BSTR element;
 
     IStream *dest;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IUnknown *dest_unk;
     struct dom_builder *dom;
 #endif
@@ -442,7 +442,7 @@ static HRESULT write_output_buffer(mxwriter *writer, const WCHAR *data, int len)
             if (src_len)
             {
                 encoded_buffer *next = malloc(sizeof(*next));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!next)
                     RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -586,7 +586,7 @@ static void write_prolog_buffer(mxwriter *writer)
     write_output_buffer_quoted(writer, writer->version, -1);
 
     /* encoding */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (writer->dest || writer->class_version < MSXML4 || !writer->encoding_set)
     {
 #endif
@@ -596,7 +596,7 @@ static void write_prolog_buffer(mxwriter *writer)
         write_output_buffer_quoted(writer, writer->encoding, -1);
     else
         write_output_buffer_quoted(writer, L"UTF-16", 6);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }
 #endif
 
@@ -666,7 +666,7 @@ static void write_node_indent(mxwriter *writer)
     writer->text = FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void write_node_end_newline(mxwriter *writer)
 {
     if (writer->props[MXWriter_Indent] || writer->root_started)
@@ -869,7 +869,7 @@ static ULONG WINAPI mxwriter_Release(IMXWriter *iface)
         free_output_buffer(&This->buffer);
 
         if (This->dest) IStream_Release(This->dest);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (This->dest_unk) IUnknown_Release(This->dest_unk);
         dom_builder_release(This->dom);
 #endif
@@ -931,7 +931,7 @@ static HRESULT WINAPI mxwriter_put_output(IMXWriter *iface, VARIANT dest)
     if (FAILED(hr))
         return hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (V_VT(&dest) == (VT_DISPATCH | VT_BYREF))
     {
         IDispatch *disp = V_DISPATCHREF(&dest) ? *V_DISPATCHREF(&dest) : NULL;
@@ -973,7 +973,7 @@ static HRESULT WINAPI mxwriter_put_output(IMXWriter *iface, VARIANT dest)
     {
         if (This->dest) IStream_Release(This->dest);
         This->dest = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (This->dest_unk) IUnknown_Release(This->dest_unk);
         This->dest_unk = NULL;
         dom_builder_release(This->dom);
@@ -994,7 +994,7 @@ static HRESULT WINAPI mxwriter_put_output(IMXWriter *iface, VARIANT dest)
 
             if (This->dest) IStream_Release(This->dest);
             This->dest = stream;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             IUnknown_AddRef(V_UNKNOWN(&dest));
             if (This->dest_unk) IUnknown_Release(This->dest_unk);
             This->dest_unk = V_UNKNOWN(&dest);
@@ -1012,7 +1012,7 @@ static HRESULT WINAPI mxwriter_put_output(IMXWriter *iface, VARIANT dest)
         return E_NOTIMPL;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->newline = TRUE;
     This->text = FALSE;
     This->root_started = FALSE;
@@ -1028,7 +1028,7 @@ static HRESULT WINAPI mxwriter_get_output(IMXWriter *iface, VARIANT *dest)
 
     if (!dest) return E_POINTER;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
     {
         dom_builder_get_output(This->dom, dest);
@@ -1085,7 +1085,7 @@ static HRESULT WINAPI mxwriter_put_encoding(IMXWriter *iface, BSTR encoding)
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(encoding));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->class_version >= MSXML4 && encoding && !*encoding)
         return S_OK;
 #endif
@@ -1102,7 +1102,7 @@ static HRESULT WINAPI mxwriter_put_encoding(IMXWriter *iface, BSTR encoding)
 
     SysReAllocString(&This->encoding, encoding);
     This->xml_enc = enc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->encoding_set = TRUE;
 #endif
 
@@ -1195,7 +1195,7 @@ static HRESULT WINAPI mxwriter_put_version(IMXWriter *iface, BSTR version)
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(version));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->class_version >= MSXML4 && (!version || !*version))
         return S_OK;
 #endif
@@ -1293,13 +1293,13 @@ static ULONG WINAPI SAXContentHandler_Release(ISAXContentHandler *iface)
 
 static HRESULT WINAPI SAXContentHandler_putDocumentLocator(ISAXContentHandler *iface, ISAXLocator *locator)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     mxwriter *This = impl_from_ISAXContentHandler( iface );
 #endif
 
     TRACE("%p, %p.\n", iface, locator);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return ISAXContentHandler_putDocumentLocator(dom_builder_get_content_handler(This->dom), locator);
 #endif
@@ -1312,7 +1312,7 @@ static HRESULT WINAPI SAXContentHandler_startDocument(ISAXContentHandler *iface)
 
     TRACE("(%p)\n", This);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return ISAXContentHandler_startDocument(dom_builder_get_content_handler(This->dom));
 #endif
@@ -1348,7 +1348,7 @@ static HRESULT WINAPI SAXContentHandler_endDocument(ISAXContentHandler *iface)
 {
     mxwriter *This = impl_from_ISAXContentHandler( iface );
     TRACE("(%p)\n", This);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return ISAXContentHandler_endDocument(dom_builder_get_content_handler(This->dom));
 #endif
@@ -1365,7 +1365,7 @@ static HRESULT WINAPI SAXContentHandler_startPrefixMapping(
 {
     mxwriter *This = impl_from_ISAXContentHandler( iface );
     TRACE("(%p)->(%s %s)\n", This, debugstr_wn(prefix, nprefix), debugstr_wn(uri, nuri));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return ISAXContentHandler_startPrefixMapping(dom_builder_get_content_handler(This->dom), prefix, nprefix,
                 uri, nuri);
@@ -1380,7 +1380,7 @@ static HRESULT WINAPI SAXContentHandler_endPrefixMapping(
 {
     mxwriter *This = impl_from_ISAXContentHandler( iface );
     TRACE("(%p)->(%s)\n", This, debugstr_wn(prefix, nprefix));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return ISAXContentHandler_endPrefixMapping(dom_builder_get_content_handler(This->dom), prefix, nprefix);
 #endif
@@ -1434,14 +1434,14 @@ static HRESULT WINAPI SAXContentHandler_startElement(
         (nQName == -1 && This->class_version == MSXML6))
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return ISAXContentHandler_startElement(dom_builder_get_content_handler(This->dom), namespaceUri,
                 nnamespaceUri, local_name, nlocal_name, QName, nQName, attr);
 #endif
 
     mxwriter_write_starttag(This, QName, nQName);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->root_started = TRUE;
 #endif
 
@@ -1492,7 +1492,7 @@ static HRESULT WINAPI SAXContentHandler_endElement(
          (nQName == -1 && This->class_version == MSXML6))
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return ISAXContentHandler_endElement(dom_builder_get_content_handler(This->dom), namespaceUri,
                 nnamespaceUri, local_name, nlocal_name, QName, nQName);
@@ -1523,7 +1523,7 @@ static HRESULT WINAPI SAXContentHandler_characters(ISAXContentHandler *iface, co
 
     TRACE("%p, %s, %d.\n", iface, debugstr_wn(chars, nchars), nchars);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!chars && (writer->class_version != MSXML6 || nchars)) return E_INVALIDARG;
     if (writer->dom)
         return ISAXContentHandler_characters(dom_builder_get_content_handler(writer->dom), chars, nchars);
@@ -1559,7 +1559,7 @@ static HRESULT WINAPI SAXContentHandler_ignorableWhitespace(
 
     TRACE("(%p)->(%s)\n", This, debugstr_wn(chars, nchars));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!chars && (This->class_version != MSXML6 || nchars)) return E_INVALIDARG;
     if (This->dom)
         return ISAXContentHandler_ignorableWhitespace(dom_builder_get_content_handler(This->dom), chars, nchars);
@@ -1584,7 +1584,7 @@ static HRESULT WINAPI SAXContentHandler_processingInstruction(
 
     TRACE("%p, %s, %s.\n", iface, debugstr_wn(target, ntarget), debugstr_wn(data, ndata));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!target && (writer->class_version != MSXML6 || ntarget)) return E_INVALIDARG;
     if (writer->dom)
         return ISAXContentHandler_processingInstruction(dom_builder_get_content_handler(writer->dom), target,
@@ -1593,14 +1593,14 @@ static HRESULT WINAPI SAXContentHandler_processingInstruction(
     if (!target) return E_INVALIDARG;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     close_element_starttag(writer);
     set_element_name(writer, NULL, 0);
 #endif
     write_node_indent(writer);
     write_output_buffer(writer, L"<?", 2);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (target && *target)
 #else
     if (*target)
@@ -1613,7 +1613,7 @@ static HRESULT WINAPI SAXContentHandler_processingInstruction(
         write_output_buffer(writer, data, ndata);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     write_output_buffer(writer, L"?>", 2);
     write_node_end_newline(writer);
 #else
@@ -1630,7 +1630,7 @@ static HRESULT WINAPI SAXContentHandler_skippedEntity(
     int nname)
 {
     mxwriter *This = impl_from_ISAXContentHandler( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return ISAXContentHandler_skippedEntity(dom_builder_get_content_handler(This->dom), name, nname);
 #endif
@@ -1685,7 +1685,7 @@ static HRESULT WINAPI SAXLexicalHandler_startDTD(ISAXLexicalHandler *iface,
     TRACE("%p, %s. %s. %s.\n", iface, debugstr_wn(name, name_len), debugstr_wn(publicId, publicId_len),
         debugstr_wn(systemId, systemId_len));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!name && (writer->class_version != MSXML6 || name_len)) return E_INVALIDARG;
     if (writer->dom)
         return ISAXLexicalHandler_startDTD(dom_builder_get_lexical_handler(writer->dom), name, name_len,
@@ -1696,7 +1696,7 @@ static HRESULT WINAPI SAXLexicalHandler_startDTD(ISAXLexicalHandler *iface,
 
     write_output_buffer(writer, L"<!DOCTYPE ", 10);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (writer->class_version == MSXML6)
     {
         if (name)
@@ -1745,7 +1745,7 @@ static HRESULT WINAPI SAXLexicalHandler_endDTD(ISAXLexicalHandler *iface)
 
     TRACE("%p.\n", iface);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (writer->dom)
         return ISAXLexicalHandler_endDTD(dom_builder_get_lexical_handler(writer->dom));
 #endif
@@ -1758,7 +1758,7 @@ static HRESULT WINAPI SAXLexicalHandler_endDTD(ISAXLexicalHandler *iface)
 static HRESULT WINAPI SAXLexicalHandler_startEntity(ISAXLexicalHandler *iface, const WCHAR *name, int len)
 {
     mxwriter *This = impl_from_ISAXLexicalHandler( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return ISAXLexicalHandler_startEntity(dom_builder_get_lexical_handler(This->dom), name, len);
 #endif
@@ -1769,7 +1769,7 @@ static HRESULT WINAPI SAXLexicalHandler_startEntity(ISAXLexicalHandler *iface, c
 static HRESULT WINAPI SAXLexicalHandler_endEntity(ISAXLexicalHandler *iface, const WCHAR *name, int len)
 {
     mxwriter *This = impl_from_ISAXLexicalHandler( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return ISAXLexicalHandler_endEntity(dom_builder_get_lexical_handler(This->dom), name, len);
 #endif
@@ -1783,7 +1783,7 @@ static HRESULT WINAPI SAXLexicalHandler_startCDATA(ISAXLexicalHandler *iface)
 
     TRACE("%p.\n", iface);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (writer->dom)
         return ISAXLexicalHandler_startCDATA(dom_builder_get_lexical_handler(writer->dom));
 #endif
@@ -1801,7 +1801,7 @@ static HRESULT WINAPI SAXLexicalHandler_endCDATA(ISAXLexicalHandler *iface)
 
     TRACE("%p.\n", iface);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (writer->dom)
         return ISAXLexicalHandler_endCDATA(dom_builder_get_lexical_handler(writer->dom));
 #endif
@@ -1818,7 +1818,7 @@ static HRESULT WINAPI SAXLexicalHandler_comment(ISAXLexicalHandler *iface, const
 
     TRACE("%p, %s:%d.\n", iface, debugstr_wn(chars, nchars), nchars);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!chars && (writer->class_version != MSXML6 || nchars)) return E_INVALIDARG;
     if (writer->dom)
         return ISAXLexicalHandler_comment(dom_builder_get_lexical_handler(writer->dom), chars, nchars);
@@ -1827,7 +1827,7 @@ static HRESULT WINAPI SAXLexicalHandler_comment(ISAXLexicalHandler *iface, const
 #endif
 
     close_element_starttag(writer);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     set_element_name(writer, NULL, 0);
 #endif
     write_node_indent(writer);
@@ -1835,7 +1835,7 @@ static HRESULT WINAPI SAXLexicalHandler_comment(ISAXLexicalHandler *iface, const
     write_output_buffer(writer, L"<!--", 4);
     if (nchars)
         write_output_buffer(writer, chars, nchars);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     write_output_buffer(writer, L"-->", 3);
     write_node_end_newline(writer);
 #else
@@ -1887,7 +1887,7 @@ static HRESULT WINAPI SAXDeclHandler_elementDecl(ISAXDeclHandler *iface,
     TRACE("(%p)->(%s:%d %s:%d)\n", This, debugstr_wn(name, n_name), n_name,
         debugstr_wn(model, n_model), n_model);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return dom_builder_declaration(This->dom);
     if (This->class_version == MSXML6)
@@ -1928,7 +1928,7 @@ static HRESULT WINAPI SAXDeclHandler_attributeDecl(ISAXDeclHandler *iface,
         debugstr_wn(attr, n_attr), n_attr, debugstr_wn(type, n_type), n_type, debugstr_wn(Default, n_default), n_default,
         debugstr_wn(value, n_value), n_value);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return dom_builder_declaration(This->dom);
 #endif
@@ -1949,7 +1949,7 @@ static HRESULT WINAPI SAXDeclHandler_attributeDecl(ISAXDeclHandler *iface,
         write_output_buffer(This, L" ", 1);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->class_version >= MSXML4 && n_default &&
         ((n_default == 9 && !wcsncmp(Default, L"#REQUIRED", 9)) ||
          (n_default == 8 && !wcsncmp(Default, L"#IMPLIED", 8))))
@@ -1980,7 +1980,7 @@ static HRESULT WINAPI SAXDeclHandler_internalEntityDecl(ISAXDeclHandler *iface,
     TRACE("%p, %s:%d, %s:%d.\n", iface, debugstr_wn(name, n_name), n_name,
         debugstr_wn(value, n_value), n_value);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (writer->dom)
         return dom_builder_declaration(writer->dom);
     if (writer->class_version == MSXML6)
@@ -2020,7 +2020,7 @@ static HRESULT WINAPI SAXDeclHandler_externalEntityDecl(ISAXDeclHandler *iface,
     TRACE("%p, %s:%d, %s:%d, %s:%d.\n", iface, debugstr_wn(name, n_name), n_name,
         debugstr_wn(publicId, n_publicId), n_publicId, debugstr_wn(systemId, n_systemId), n_systemId);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (writer->dom)
         return dom_builder_declaration(writer->dom);
     if (writer->class_version == MSXML6)
@@ -2422,7 +2422,7 @@ static HRESULT WINAPI VBSAXContentHandler_startElement(IVBSAXContentHandler *ifa
 
     TRACE("(%p)->(%p %p %p %p)\n", This, namespaceURI, localName, QName, attrs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!namespaceURI || (!*namespaceURI && This->class_version != MSXML6) || !localName || !QName)
 #else
     if (!namespaceURI || !*namespaceURI || !localName || !QName)
@@ -2432,7 +2432,7 @@ static HRESULT WINAPI VBSAXContentHandler_startElement(IVBSAXContentHandler *ifa
     TRACE("(%s %s %s)\n", debugstr_w(*namespaceURI), debugstr_w(*localName), debugstr_w(*QName));
 
     mxwriter_write_starttag(This, *QName, SysStringLen(*QName));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->root_started = TRUE;
 #endif
 
@@ -2495,7 +2495,7 @@ static HRESULT WINAPI VBSAXContentHandler_characters(IVBSAXContentHandler *iface
     if (!chars)
         return E_POINTER;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->class_version >= MSXML4)
         return ISAXContentHandler_characters(&This->ISAXContentHandler_iface, *chars, *chars ? lstrlenW(*chars) : 0);
 #endif
@@ -2588,7 +2588,7 @@ static HRESULT WINAPI SAXDTDHandler_notationDecl(ISAXDTDHandler *iface,
     TRACE("(%p)->(%s:%d, %s:%d, %s:%d)\n", This, debugstr_wn(name, n_name), n_name,
         debugstr_wn(publicid, n_publicid), n_publicid, debugstr_wn(systemid, n_systemid), n_systemid);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return dom_builder_declaration(This->dom);
     if (This->class_version == MSXML6)
@@ -2597,7 +2597,7 @@ static HRESULT WINAPI SAXDTDHandler_notationDecl(ISAXDTDHandler *iface,
     if (!name || !n_name)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->class_version != MSXML6)
 #endif
     write_output_buffer(This, L"<!NOTATION ", 11);
@@ -2635,7 +2635,7 @@ static HRESULT WINAPI SAXDTDHandler_unparsedEntityDecl(ISAXDTDHandler *iface,
     const WCHAR *notation, INT nnotation)
 {
     mxwriter *This = impl_from_ISAXDTDHandler( iface );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->dom)
         return dom_builder_declaration(This->dom);
 #endif
@@ -2918,13 +2918,13 @@ HRESULT MXWriter_create(MSXML_VERSION version, void **ppObj)
     This->indent = 0;
     This->text = FALSE;
     This->newline = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->root_started = FALSE;
     This->encoding_set = FALSE;
 #endif
 
     This->dest = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->dest_unk = NULL;
     This->dom = NULL;
 #endif

@@ -80,6 +80,11 @@ FwIsUsbVolume(
     _In_ PVOID Device);
 
 BOOLEAN
+FwIsUsbDisk(
+    _In_ PDK_DEVICE Device,
+    _Out_ PBOOLEAN Xhci);
+
+BOOLEAN
 FwIsBootVolume(
     _In_ PVOID Device);
 
@@ -202,7 +207,7 @@ FwDownloadFile(
     _In_opt_ PVOID Context,
     _Out_ PULONG Size);
 
-struct _FREELDR_MEMORY_DESCRIPTOR*
+struct _FW_MEMORY_DESCRIPTOR*
 FwGetMemoryMap(
     _Out_ PULONG Count);
 

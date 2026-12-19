@@ -270,6 +270,7 @@ windows/system32/cfgmgr32.dll
 windows/system32/charmap.exe
 windows/system32/chcp.com
 windows/system32/chkdsk.exe
+windows/system32/choice.exe
 windows/system32/cleanmgr.exe
 windows/system32/clip.exe
 windows/system32/clusapi.dll
@@ -390,6 +391,7 @@ windows/system32/drivers/kbdhid.sys
 windows/system32/drivers/knetpwrdepbroker.sys
 windows/system32/drivers/ks.sys
 windows/system32/drivers/ksecdd.sys
+windows/system32/drivers/ksthunk.sys
 windows/system32/drivers/lltdio.sys
 windows/system32/drivers/lntuas.sys
 windows/system32/drivers/lxcore.sys
@@ -505,6 +507,7 @@ windows/system32/fmifs.dll
 windows/system32/fontext.dll
 windows/system32/fontsub.dll
 windows/system32/fontview.exe
+windows/system32/forfiles.exe
 windows/system32/format.com
 windows/system32/fsutil.exe
 windows/system32/ftp.exe
@@ -824,6 +827,7 @@ windows/system32/resutils.dll
 windows/system32/riched20.dll
 windows/system32/riched32.dll
 windows/system32/rometadata.dll
+windows/system32/robocopy.exe
 windows/system32/route.exe
 windows/system32/rpcrt4.dll
 windows/system32/rsaenh.dll
@@ -853,6 +857,7 @@ windows/system32/serialui.dll
 windows/system32/services.exe
 windows/system32/services.msc
 windows/system32/setupapi.dll
+windows/system32/setx.exe
 windows/system32/sfc.dll
 windows/system32/sfc_os.dll
 windows/system32/shcore.dll
@@ -890,6 +895,7 @@ windows/system32/sxs.dll
 windows/system32/sysdm.cpl
 windows/system32/syssetup.dll
 windows/system32/t2embed.dll
+windows/system32/takeown.exe
 windows/system32/tapi32.dll
 windows/system32/tapiui.dll
 windows/system32/taskkill.exe
@@ -1086,6 +1092,7 @@ windows/syswow64/cfgmgr32.dll
 windows/syswow64/charmap.exe
 windows/syswow64/chcp.com
 windows/syswow64/chkdsk.exe
+windows/syswow64/choice.exe
 windows/syswow64/cleanmgr.exe
 windows/syswow64/clip.exe
 windows/syswow64/clusapi.dll
@@ -1184,6 +1191,7 @@ windows/syswow64/fmifs.dll
 windows/syswow64/fontext.dll
 windows/syswow64/fontsub.dll
 windows/syswow64/fontview.exe
+windows/syswow64/forfiles.exe
 windows/syswow64/format.com
 windows/syswow64/fsutil.exe
 windows/syswow64/ftp.exe
@@ -1385,6 +1393,7 @@ windows/syswow64/resutils.dll
 windows/syswow64/riched20.dll
 windows/syswow64/riched32.dll
 windows/syswow64/rometadata.dll
+windows/syswow64/robocopy.exe
 windows/syswow64/route.exe
 windows/syswow64/rpcrt4.dll
 windows/syswow64/rsaenh.dll
@@ -1407,6 +1416,7 @@ windows/syswow64/sendmail.dll
 windows/syswow64/sensapi.dll
 windows/syswow64/sensorsapi.dll
 windows/syswow64/setupapi.dll
+windows/syswow64/setx.exe
 windows/syswow64/sfc.dll
 windows/syswow64/sfc_os.dll
 windows/syswow64/shcore.dll
@@ -1431,6 +1441,7 @@ windows/syswow64/subst.exe
 windows/syswow64/svchost.exe
 windows/syswow64/sxs.dll
 windows/syswow64/t2embed.dll
+windows/syswow64/takeown.exe
 windows/syswow64/tapi32.dll
 windows/syswow64/tapiui.dll
 windows/syswow64/taskkill.exe

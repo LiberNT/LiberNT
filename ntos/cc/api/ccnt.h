@@ -39,6 +39,7 @@ typedef struct _CC_NT_MAP
     LARGE_INTEGER AllocationSize;
     PVOID LogHandle;
     PFLUSH_TO_LSN FlushToLsn;
+    ULONG LoggedDataThreshold;
     ULONG Flags;
     KEVENT *UninitializeEvent;
     MI_ASYNC_DRAIN ReadDrain;

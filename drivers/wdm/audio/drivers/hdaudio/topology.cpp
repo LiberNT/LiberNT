@@ -169,10 +169,10 @@ STDMETHODIMP CHdaTopology::QueryInterface(REFIID Interface, PVOID *Object)
 
 VOID CHdaTopology::BuildDescriptor()
 {
-    PCPIN_DESCRIPTOR *Bridge = &m_Pins[HDA_TOPO_PIN_BRIDGE(m_Render)];
-    PCPIN_DESCRIPTOR *Connector = &m_Pins[HDA_TOPO_PIN_CONNECTOR(m_Render)];
-    ULONG Source = m_Render ? HDA_TOPO_PIN_BRIDGE(TRUE) : HDA_TOPO_PIN_CONNECTOR(FALSE);
-    ULONG Sink = m_Render ? HDA_TOPO_PIN_CONNECTOR(TRUE) : HDA_TOPO_PIN_BRIDGE(FALSE);
+    PCPIN_DESCRIPTOR *Bridge = &m_Pins[HDA_TOPO_PIN_BRIDGE];
+    PCPIN_DESCRIPTOR *Connector = &m_Pins[HDA_TOPO_PIN_CONNECTOR];
+    ULONG Source = m_Render ? HDA_TOPO_PIN_BRIDGE : HDA_TOPO_PIN_CONNECTOR;
+    ULONG Sink = m_Render ? HDA_TOPO_PIN_CONNECTOR : HDA_TOPO_PIN_BRIDGE;
 
     Bridge->KsPinDescriptor.DataRangesCount = RTL_NUMBER_OF(HdaAnalogRanges);
     Bridge->KsPinDescriptor.DataRanges = HdaAnalogRanges;
@@ -180,37 +180,36 @@ VOID CHdaTopology::BuildDescriptor()
     Bridge->KsPinDescriptor.Communication = KSPIN_COMMUNICATION_NONE;
     Bridge->KsPinDescriptor.Category = &KSCATEGORY_AUDIO;
 
-    Connector->AutomationTable = &HdaJackAutomation;
     Connector->KsPinDescriptor.DataRangesCount = RTL_NUMBER_OF(HdaAnalogRanges);
     Connector->KsPinDescriptor.DataRanges = HdaAnalogRanges;
     Connector->KsPinDescriptor.DataFlow = m_Render ? KSPIN_DATAFLOW_OUT : KSPIN_DATAFLOW_IN;
     Connector->KsPinDescriptor.Communication = KSPIN_COMMUNICATION_NONE;
     Connector->KsPinDescriptor.Category = Endpoint()->ConnectorCategory;
 
-    m_Filter.NodeCount = 0;
-    m_Filter.ConnectionCount = 0;
+    /* Every endpoint can be muted; the volume in front of that takes an amplifier */
     if (m_HasAmplifier)
     {
         m_Nodes[HDA_NODE_VOLUME].AutomationTable = &HdaVolumeAutomation;
         m_Nodes[HDA_NODE_VOLUME].Type = &KSNODETYPE_VOLUME;
         m_Nodes[HDA_NODE_VOLUME].Name = &KSAUDFNAME_MASTER_VOLUME;
-        m_Nodes[HDA_NODE_MUTE].AutomationTable = &HdaMuteAutomation;
-        m_Nodes[HDA_NODE_MUTE].Type = &KSNODETYPE_MUTE;
-        m_Nodes[HDA_NODE_MUTE].Name = &KSAUDFNAME_MASTER_MUTE;
         m_Connections[0] = { PCFILTER_NODE, Source, HDA_NODE_VOLUME, 1 };
         m_Connections[1] = { HDA_NODE_VOLUME, 0, HDA_NODE_MUTE, 1 };
         m_Connections[2] = { HDA_NODE_MUTE, 0, PCFILTER_NODE, Sink };
-        m_Filter.NodeCount = RTL_NUMBER_OF(m_Nodes);
         m_Filter.ConnectionCount = 3;
     }
     else
     {
-        m_Connections[0] = { PCFILTER_NODE, Source, PCFILTER_NODE, Sink };
-        m_Filter.ConnectionCount = 1;
+        m_Connections[0] = { PCFILTER_NODE, Source, 0, 1 };
+        m_Connections[1] = { 0, 0, PCFILTER_NODE, Sink };
+        m_Filter.ConnectionCount = 2;
     }
+    m_Filter.NodeCount = m_Filter.ConnectionCount - 1;
+    m_Nodes[m_Filter.NodeCount - 1].AutomationTable = &HdaMuteAutomation;
+    m_Nodes[m_Filter.NodeCount - 1].Type = &KSNODETYPE_MUTE;
+    m_Nodes[m_Filter.NodeCount - 1].Name = &KSAUDFNAME_MASTER_MUTE;
 
     m_Filter.Version = 0;
-    m_Filter.AutomationTable = NULL;
+    m_Filter.AutomationTable = &HdaJackAutomation;
     m_Filter.PinSize = sizeof(PCPIN_DESCRIPTOR);
     m_Filter.PinCount = RTL_NUMBER_OF(m_Pins);
     m_Filter.Pins = m_Pins;
@@ -252,8 +251,7 @@ STDMETHODIMP_(NTSTATUS) CHdaTopology::Init(PUNKNOWN UnknownAdapter, PRESOURCELIS
     Status = Port->QueryInterface(IID_IPortEvents, (PVOID *)&Events);
     if (NT_SUCCESS(Status))
         m_Adapter->SetTopologyEvents(m_Index, Events);
-    if (m_HasAmplifier)
-        m_Adapter->SetLevels(m_Index);
+    m_Adapter->SetLevels(m_Index);
     return STATUS_SUCCESS;
 }
 
@@ -266,8 +264,6 @@ static NTSTATUS HdaBasicSupport(PPCPROPERTY_REQUEST Request, ULONG Type, ULONG C
     PKSPROPERTY_STEPPING_LONG Range;
     ULONG Channel;
 
-    if (Type == VT_BOOL)
-        Full = sizeof(KSPROPERTY_DESCRIPTION);
     if (Request->ValueSize == 0)
     {
         Request->ValueSize = Full;
@@ -287,9 +283,9 @@ static NTSTATUS HdaBasicSupport(PPCPROPERTY_REQUEST Request, ULONG Type, ULONG C
     Description->PropTypeSet.Set = KSPROPTYPESETID_General;
     Description->PropTypeSet.Id = Type;
     Description->PropTypeSet.Flags = 0;
-    Description->MembersListCount = (Type == VT_BOOL) ? 0 : 1;
+    Description->MembersListCount = 1;
     Description->Reserved = 0;
-    if (Type == VT_BOOL || Request->ValueSize < Full)
+    if (Request->ValueSize < Full)
     {
         Request->ValueSize = sizeof(KSPROPERTY_DESCRIPTION);
         return STATUS_SUCCESS;
@@ -327,9 +323,17 @@ NTSTATUS NTAPI CHdaTopology::PropertyVolume(PPCPROPERTY_REQUEST Request)
     if (Request->InstanceSize < sizeof(LONG) || Request->ValueSize < sizeof(LONG))
         return STATUS_BUFFER_TOO_SMALL;
     Channel = *(PLONG)Request->Instance;
-    if (Channel != -1 && (Channel < 0 || (ULONG)Channel >= This->Channels()))
+
+    /* The channels together have no amplifier of their own */
+    if (Channel == -1 && (Request->Verb & KSPROPERTY_TYPE_GET))
+    {
+        *(PLONG)Request->Value = 0;
+        Request->ValueSize = sizeof(LONG);
+        return STATUS_SUCCESS;
+    }
+    if (Channel < 0 || (ULONG)Channel >= This->Channels())
         return STATUS_INVALID_PARAMETER;
-    Side = (Channel == -1) ? 0 : (ULONG)Channel & 1;
+    Side = (ULONG)Channel & 1;
 
     if (Request->Verb & KSPROPERTY_TYPE_GET)
     {
@@ -343,10 +347,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyVolume(PPCPROPERTY_REQUEST Request)
 
         if (Value < Minimum || Value > Maximum)
             return STATUS_INVALID_PARAMETER;
-        if (Channel == -1)
-            Endpoint->Volume[0] = Endpoint->Volume[1] = Value;
-        else
-            Endpoint->Volume[Side] = Value;
+        Endpoint->Volume[Side] = Value;
         return This->m_Adapter->SetLevels(This->m_Index);
     }
     return STATUS_INVALID_DEVICE_REQUEST;
@@ -364,9 +365,11 @@ NTSTATUS NTAPI CHdaTopology::PropertyMute(PPCPROPERTY_REQUEST Request)
     if (Request->InstanceSize < sizeof(LONG) || Request->ValueSize < sizeof(BOOL))
         return STATUS_BUFFER_TOO_SMALL;
     Channel = *(PLONG)Request->Instance;
-    if (Channel != -1 && (Channel < 0 || (ULONG)Channel >= This->Channels()))
+    if (Channel == -1 && (Request->Verb & KSPROPERTY_TYPE_SET))
+        return STATUS_NOT_SUPPORTED;
+    if (Channel < 0 || (ULONG)Channel >= This->Channels())
         return STATUS_INVALID_PARAMETER;
-    Side = (Channel == -1) ? 0 : (ULONG)Channel & 1;
+    Side = (ULONG)Channel & 1;
 
     if (Request->Verb & KSPROPERTY_TYPE_GET)
     {
@@ -376,12 +379,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyMute(PPCPROPERTY_REQUEST Request)
     }
     if (Request->Verb & KSPROPERTY_TYPE_SET)
     {
-        BOOL Mute = *(PBOOL)Request->Value ? TRUE : FALSE;
-
-        if (Channel == -1)
-            Endpoint->Mute[0] = Endpoint->Mute[1] = Mute;
-        else
-            Endpoint->Mute[Side] = Mute;
+        Endpoint->Mute[Side] = *(PBOOL)Request->Value ? TRUE : FALSE;
         return This->m_Adapter->SetLevels(This->m_Index);
     }
     return STATUS_INVALID_DEVICE_REQUEST;
@@ -396,10 +394,12 @@ NTSTATUS NTAPI CHdaTopology::PropertyJack(PPCPROPERTY_REQUEST Request)
     ULONG Item = Second ? sizeof(KSJACK_DESCRIPTION2) : sizeof(KSJACK_DESCRIPTION);
     ULONG Size = sizeof(KSMULTIPLE_ITEM) + Count * Item;
     PKSMULTIPLE_ITEM Multiple;
-    ULONG Index;
+    BOOLEAN Display = (Endpoint->Info.Digital & (HDACODEC_DIGITAL_HDMI | HDACODEC_DIGITAL_DP)) != 0;
+    ULONG Index, PinId;
 
-    if (Request->InstanceSize < sizeof(ULONG) || *(PULONG)Request->Instance != HDA_TOPO_PIN_CONNECTOR(This->m_Render))
-        return STATUS_NOT_FOUND;
+    if (Request->InstanceSize < sizeof(ULONG))
+        return STATUS_INVALID_PARAMETER;
+    PinId = *(PULONG)Request->Instance;
     if (Request->Verb & KSPROPERTY_TYPE_BASICSUPPORT)
     {
         if (Request->ValueSize < sizeof(ULONG))
@@ -410,6 +410,8 @@ NTSTATUS NTAPI CHdaTopology::PropertyJack(PPCPROPERTY_REQUEST Request)
     }
     if (!(Request->Verb & KSPROPERTY_TYPE_GET))
         return STATUS_INVALID_DEVICE_REQUEST;
+    if (PinId != HDA_TOPO_PIN_CONNECTOR)
+        return PinId == HDA_TOPO_PIN_BRIDGE ? STATUS_NOT_SUPPORTED : STATUS_INVALID_PARAMETER;
     if (Request->ValueSize == 0)
     {
         Request->ValueSize = Size;
@@ -431,7 +433,7 @@ NTSTATUS NTAPI CHdaTopology::PropertyJack(PPCPROPERTY_REQUEST Request)
 
             Jack->DeviceStateInfo = 0;
             Jack->JackCapabilities = (HdaPinDetects(Pin) ? JACKDESC2_PRESENCE_DETECT_CAPABILITY : 0) |
-                                     ((Endpoint->Info.Digital & (HDACODEC_DIGITAL_HDMI | HDACODEC_DIGITAL_DP)) ? JACKDESC2_DYNAMIC_FORMAT_CHANGE_CAPABILITY : 0);
+                                     (Display ? JACKDESC2_DYNAMIC_FORMAT_CHANGE_CAPABILITY : 0);
         }
         else
         {
@@ -439,11 +441,14 @@ NTSTATUS NTAPI CHdaTopology::PropertyJack(PPCPROPERTY_REQUEST Request)
             ULONG Location = (Pin->Config & HDA_CONFIG_DEFAULTCONF_LOCATION_MASK) >> HDA_CONFIG_DEFAULTCONF_LOCATION_SHIFT;
             INT Present = HdaPinDetects(Pin) ? This->m_Adapter->PinPresent(Pin->Node) : -1;
 
-            Jack->ChannelMapping = (Index == 0) ? Endpoint->Info.ChannelMask : KSAUDIO_SPEAKER_STEREO;
+            /* Only analog outputs have a jack for each pair of speakers */
+            Jack->ChannelMapping = 0;
+            if (This->m_Render && Endpoint->Info.Digital == 0)
+                Jack->ChannelMapping = (Index == 0) ? Endpoint->Info.ChannelMask : KSAUDIO_SPEAKER_STEREO;
             Jack->Color = HdaColors[(Pin->Config & HDA_CONFIG_DEFAULTCONF_COLOR_MASK) >> HDA_CONFIG_DEFAULTCONF_COLOR_SHIFT];
             Jack->ConnectionType = HdaConnectionType(Pin->Config);
             Jack->GeoLocation = HdaGeoLocation(Pin->Config);
-            Jack->GenLocation = (EPcxGenLocation)(Location >> 4);
+            Jack->GenLocation = Display ? eGenLocPrimaryBox : (EPcxGenLocation)(Location >> 4);
             Jack->PortConnection = HdaPortConnection(Pin->Config);
             Jack->IsConnected = (Present != 0);
         }
@@ -459,6 +464,9 @@ NTSTATUS NTAPI CHdaTopology::EventJack(PPCEVENT_REQUEST Request)
 
     if (Request->Verb == PCEVENT_VERB_ADD)
     {
+        /* The node of a request to the filter is the pin that it names */
+        if (Request->Node != HDA_TOPO_PIN_CONNECTOR)
+            return STATUS_INVALID_PARAMETER;
         if (Events == NULL)
             return STATUS_NOT_SUPPORTED;
         Events->AddEventToEventList(Request->EventEntry);

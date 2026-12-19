@@ -153,7 +153,6 @@ VOID ShellClosePlasmaStyle(HLNTSTYLE *Style);
 VOID ShellClearBackdrop(HWND hwnd);
 #define SHELL_GLASS_LUMA_PROP L"LiberNT.Shell.GlassLuma"
 VOID ShellPublishDesktopEffects(VOID);
-VOID ShellRefreshWallpaperAccent(VOID);
 BOOL ShellAdaptiveLuma(HLNTSTYLE Style, PCWSTR Image, const RECT *Screen, ULONG *Luma);
 BOOL ShellAdaptiveGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, ULONG Luma);
 BOOL ShellPlasmaGlass(HWND hwnd, HLNTSTYLE Style, PCWSTR Image, PCWSTR Prefix, INT Width, INT Height, UINT Dpi,
@@ -212,8 +211,8 @@ VOID ShellPlasmaSlideOutLayered(HBITMAP hbmComposed, HLNTSTYLE Style, UINT Dpi, 
 
 WINE_DEFAULT_DEBUG_CHANNEL(explorernew);
 
-HIMAGELIST CreateStartOrbImageList(INT Size);
-HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId);
+HIMAGELIST CreateStartOrbImageList(INT Size, BOOL White);
+HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId, BOOL White);
 HICON CreateTaskIcon(HICON Icon, INT Size);
 HICON LoadTaskIcon(PCWSTR Path, INT Size);
 INT GetStartOrbExtent(HBITMAP Bitmap);
@@ -335,10 +334,6 @@ ShellTrayNotifyWindow(HWND hwndTray)
         Win32DbgPrint(__FILE__, __LINE__, "ASSERTION %s FAILED!\n", #cond); \
         } while (0)
 
-extern HINSTANCE hExplorerInstance;
-extern HANDLE hProcessHeap;
-extern HKEY hkExplorer;
-extern BOOL bExplorerIsShell;
 
 /*
  * explorer.c
@@ -402,18 +397,6 @@ HBITMAP ShellRenderTextShadow(IN const ULONG *pLayer, IN INT cx, IN INT cy, OUT 
 VOID ShellBlendShadow(IN HDC hdc, IN INT x, IN INT y, IN HBITMAP hbm, IN INT Pad);
 #define TNWM_DRAWTEXTSHADOW (WM_USER + 0x7608)
 #define SHELL_TEXT_SHADOW_SPREAD 38
-
-/*
- *  rshell.c
- */
-
-VOID InitRSHELL(VOID);
-HRESULT WINAPI _CStartMenu_CreateInstance(REFIID riid, void **ppv);
-HANDLE WINAPI _SHCreateDesktop(IShellDesktopTray *ShellDesk);
-BOOL WINAPI _SHDesktopMessageLoop(HANDLE hDesktop);
-void WINAPI _ShellDDEInit(BOOL bInit);
-HRESULT WINAPI _CBandSiteMenu_CreateInstance(REFIID riid, void **ppv);
-HRESULT WINAPI _CBandSite_CreateInstance(LPUNKNOWN pUnkOuter, REFIID riid, void **ppv);
 
 /*
  * traywnd.c
@@ -480,106 +463,11 @@ TrayProcessMessages(IN OUT ITrayWindow *Tray);
 VOID
 TrayMessageLoop(IN OUT ITrayWindow *Tray);
 
-/*
- * settings.c
- */
-
-enum TrayIconsMode
-{
-    TIM_Default,
-    TIM_NeverCompact,
-    TIM_AlwaysCompact,
-    TIM_Max = TIM_AlwaysCompact
-};
-
-typedef struct _TW_STUCKRECTS2
-{
-    DWORD cbSize;
-    LONG Unknown;
-    union
-    {
-        DWORD dwFlags;
-        struct
-        {
-            DWORD AutoHide : 1;
-            DWORD AlwaysOnTop : 1;
-            DWORD SmSmallIcons : 1; // Start menu Small Icons
-            DWORD HideClock : 1;
-        };
-    };
-    DWORD Position;
-    SIZE Size;
-    RECT Rect;
-} TW_STRUCKRECTS2, *PTW_STUCKRECTS2;
-
-struct TaskbarSettings
-{
-    BOOL bLock;
-    BOOL bGroupButtons;
-    BOOL bShowSeconds;
-    BOOL bPreferDate;
-    BOOL bHideInactiveIcons;
-    BOOL bSmallIcons;
-    TrayIconsMode eCompactTrayIcons;
-    BOOL bShowDesktopButton;
-    TW_STRUCKRECTS2 sr;
-
-    BOOL Load();
-    BOOL Save();
-    inline BOOL UseCompactTrayIcons()
-    {
-        switch (eCompactTrayIcons)
-        {
-            case TIM_NeverCompact:
-                return FALSE;
-            case TIM_AlwaysCompact:
-                return TRUE;
-            default:
-                return bSmallIcons;
-        }
-    }
-};
-
-extern TaskbarSettings g_TaskbarSettings;
-
-/*
- * shellservice.cpp
- */
-HRESULT InitShellServices(HDPA * phdpa);
-HRESULT ShutdownShellServices(HDPA hdpa);
-
-/*
- * startup.cpp
- */
-
-VOID ReleaseStartupMutex();
-VOID ProcessRunOnceItems();
-BOOL DoStartStartupItems(ITrayWindow *Tray);
-INT ProcessStartupItems();
-static inline VOID DoFinishStartupItems() { ReleaseStartupMutex(); }
-
-/*
- * trayprop.h
- */
-
-VOID
-DisplayTrayProperties(IN HWND hwndOwner, IN HWND hwndTaskbar);
-
-/*
- * desktop.cpp
- */
-HANDLE
-DesktopCreateWindow(IN OUT ITrayWindow *Tray);
-
-VOID
-DesktopDestroyShellWindow(IN HANDLE hDesktop);
+#include "host/host.h"
 
 
-/*
- * notifyiconscust.cpp
- */
-VOID
-ShowCustomizeNotifyIcons(HINSTANCE, HWND);
+
+
 
 /*
  * taskband.cpp
@@ -627,41 +515,8 @@ DECLARE_INTERFACE_(ITrayBandSite, IUnknown)
 
 HRESULT CTrayBandSite_CreateInstance(IN ITrayWindow *tray, IN IDeskBand* pTaskBand, OUT ITrayBandSite** pBandSite);
 
-/*
- * startctxmnu.cpp
- */
-HRESULT CStartMenuBtnCtxMenu_CreateInstance(ITrayWindow * TrayWnd, IN HWND hWndOwner, IContextMenu ** ppCtxMenu);
-
-/*
- * startmnu.cpp
- */
-IMenuPopup*
-CreateStartMenu(IN ITrayWindow *Tray,
-                OUT IMenuBand **ppMenuBand,
-                IN HBITMAP hbmBanner OPTIONAL,
-                IN BOOL bSmallIcons);
-HRESULT
-UpdateStartMenu(IN OUT IMenuPopup *pMenuPopup,
-                IN HBITMAP hbmBanner  OPTIONAL,
-                IN BOOL bSmallIcons,
-                IN BOOL bRefresh);
-
 #include "startmnu2.h"
 #include "trayflyouts.h"
-
-/*
- * startmnucust.cpp
- */
-VOID
-ShowCustomizeClassic(HINSTANCE, HWND);
-VOID
-ClearRecentAndMru();
-
-/*
-* startmnusite.cpp
-*/
-HRESULT
-CStartMenuSite_CreateInstance(IN OUT ITrayWindow *Tray, const IID & riid, PVOID * ppv);
 
 /*
  * trayntfy.c

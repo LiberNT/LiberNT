@@ -8,6 +8,7 @@
  */
 
 #include <mm/nt/mint.h>
+#include <internal/etw.h>
 
 #ifndef MM_USER_STACK_GUARD_PAGES
 #define MM_USER_STACK_GUARD_PAGES 1
@@ -179,6 +180,9 @@ MmAccessFaultEx(
     NTSTATUS Status;
     BOOLEAN AllowExecutableWrite = (PsGetCurrentThread()->ExecutableWriteAllowed != 0);
     BOOLEAN ExecuteData = FALSE;
+    ETWP_KERNEL_TIMING Timing;
+    MI_FAULT_TRACE Trace;
+    BOOLEAN Tracing;
 
     UNREFERENCED_PARAMETER(AddressSpaceLocked);
 
@@ -232,11 +236,11 @@ MmAccessFaultEx(
         }
     }
 
+    Tracing = ReadAcquire(&EtwpKernelLoggerId) && EtwpBeginKernelEvent(&Timing);
     for (;;)
     {
-        Status = MiFaultWithWriteAllowance(Space, (ULONG64)(ULONG_PTR)Address, Access,
-                                           (BOOLEAN)(Mode != KernelMode),
-                                           AllowExecutableWrite);
+        Status = MiTraceFault(Space, (ULONG64)(ULONG_PTR)Address, Access, Mode != KernelMode,
+                              AllowExecutableWrite, Tracing ? &Trace : NULL);
         if (Status != STATUS_NO_MEMORY)
             break;
 
@@ -248,6 +252,26 @@ MmAccessFaultEx(
 
     if (NT_SUCCESS(Status) && ExecuteData)
         Status = MiGrantUserExecute(Space, (ULONG64)(ULONG_PTR)Address);
+
+    if (Tracing)
+    {
+        NTSTATUS Kind = Status;
+        if (NT_SUCCESS(Status))
+        {
+            if (Trace.Bytes)
+            {
+                EtwpHardFault(&Timing, Address, Trace.File, Trace.Offset, Trace.Bytes);
+                Kind = STATUS_PAGE_FAULT_PAGING_FILE;
+            }
+            else if (Trace.CopyOnWrite)
+                Kind = STATUS_PAGE_FAULT_COPY_ON_WRITE;
+            else if (Trace.Kind == MiSoftDemandZero)
+                Kind = STATUS_PAGE_FAULT_DEMAND_ZERO;
+            else if (Trace.Kind == MiSoftTransition)
+                Kind = STATUS_PAGE_FAULT_TRANSITION;
+        }
+        EtwpEndFault(&Timing, Kind, Address, TrapInformation ? (PVOID)KeGetTrapFramePc((PKTRAP_FRAME)TrapInformation) : NULL);
+    }
 
     MI_COUNT_EVENT(MmPageFaultCount, 1);
     if (Process != NULL)

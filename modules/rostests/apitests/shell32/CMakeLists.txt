@@ -33,6 +33,7 @@ list(APPEND SOURCE
     Control_RunDLLW.cpp
     DragDrop.cpp
     DriveOptimizeAvailability.cpp
+    ExplorerCommandVerb.cpp
     ExtractIconEx.cpp
     FileTypeName.cpp
     FindExecutable.cpp
@@ -59,6 +60,7 @@ list(APPEND SOURCE
     PathResolve.cpp
     PreviewHandler.cpp
     ProgramFilesDir.cpp
+    QuickAccessPin.cpp
     SHGetFolderPathToken.cpp
     SHSetFolderPath.cpp
     RealShellExecuteEx.cpp

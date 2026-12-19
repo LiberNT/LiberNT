@@ -29,13 +29,13 @@
 #ifndef _VMM_H_
 #define	_VMM_H_
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <sys/cpuset.h>
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <sys/sdt.h>
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <x86/segments.h>
 #endif
 
@@ -540,7 +540,7 @@ enum vm_exitcode {
 	VM_EXITCODE_BPT,
 	VM_EXITCODE_IPI,
 	VM_EXITCODE_DB,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	VM_EXITCODE_HV_CPUID,
 	VM_EXITCODE_HV_EXCEPTION,
 #endif
@@ -604,7 +604,7 @@ struct vm_exit {
 			int		cs_d;		/* CS.D */
 			struct vm_guest_paging paging;
 			struct vie	vie;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 			int		access;
 #endif
 		} inst_emul;
@@ -672,7 +672,7 @@ struct vm_exit {
 			uint8_t vector;
 		} ipi;
 		struct vm_task_switch task_switch;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		struct {
 			int		vector;
 			int		software;
