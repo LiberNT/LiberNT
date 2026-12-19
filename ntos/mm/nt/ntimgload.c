@@ -816,11 +816,7 @@ MmLoadSystemImageEx(
 
     Status = MiLoadImageSection((PSECTION *)&Prepared.Section, &ImageBase, FileName, SessionLoad, NULL);
     ASSERT(Status != STATUS_ALREADY_COMMITTED);
-    if (!SessionLoad)
-    {
-        ObDereferenceObject(Prepared.Section);
-        Prepared.Section = NULL;
-    }
+    ASSERT(Prepared.Section != NULL);
 
     if (!NT_SUCCESS(Status))
     {
@@ -849,7 +845,8 @@ MmLoadSystemImageEx(
         goto Unlock;
     }
 
-    ASSERT(SessionLoad ? (Prepared.Section != NULL && MmIsSessionAddress(ImageBase)) : (Prepared.Section == NULL));
+    ASSERT(Entry->SectionPointer == Prepared.Section);
+    ASSERT(SessionLoad == MmIsSessionAddress(ImageBase));
     Prepared.Section = NULL;
 
     if (SessionLoad)
