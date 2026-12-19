@@ -22,13 +22,30 @@ IsTerminatedProcessName(
 }
 
 static
+BOOLEAN
+IsNameInRecord(
+    _In_ PSYSTEM_PROCESS_INFORMATION Info,
+    _In_ ULONG RecordLength)
+{
+    ULONG_PTR Start = (ULONG_PTR)Info;
+    ULONG_PTR Name = (ULONG_PTR)Info->ImageName.Buffer;
+
+    if ((Name & (sizeof(WCHAR) - 1)) != 0)
+        return FALSE;
+    if ((Name < Start + sizeof(*Info)) || (Name - Start > RecordLength))
+        return FALSE;
+    return (RecordLength - (Name - Start) >= (ULONG_PTR)Info->ImageName.Length + sizeof(WCHAR));
+}
+
+static
 VOID
 TestProcessImageName(VOID)
 {
     PUNICODE_STRING ImagePath = &NtCurrentPeb()->ProcessParameters->ImagePathName;
-    PSYSTEM_PROCESS_INFORMATION Info, Buffer;
+    PSYSTEM_PROCESS_INFORMATION Info, Buffer, Current = NULL;
     UNICODE_STRING BaseName;
-    ULONG Length = 0x100000;
+    const ULONG Size = 0x100000;
+    ULONG Length = 0;
     USHORT Index;
     NTSTATUS Status;
 
@@ -38,54 +55,85 @@ TestProcessImageName(VOID)
     BaseName.Buffer = &ImagePath->Buffer[Index];
     BaseName.Length = BaseName.MaximumLength = ImagePath->Length - Index * sizeof(WCHAR);
 
-    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Length);
+    Buffer = RtlAllocateHeap(RtlGetProcessHeap(), 0, Size);
     if (!Buffer)
     {
         skip("Could not allocate process information\n");
         return;
     }
-    RtlFillMemory(Buffer, Length, 0xCC);
-    Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Length, &Length);
+    RtlFillMemory(Buffer, Size, 0xCC);
+    Status = NtQuerySystemInformation(SystemProcessInformation, Buffer, Size, &Length);
     ok_hex(Status, STATUS_SUCCESS);
+    ok(Length <= Size, "Returned length %lu for a %lu-byte buffer\n", Length, Size);
     if (NT_SUCCESS(Status))
     {
-        ULONG Named = 0;
-        ULONG Unterminated = 0;
+        BOOLEAN CurrentNamed = FALSE;
+        ULONG Offset = 0, Record, Named = 0, Unterminated = 0, Malformed = 0;
 
-        Info = Buffer;
+        Length = min(Length, Size);
         for (;;)
         {
+            Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Buffer + Offset);
+            if (Length - Offset < sizeof(*Info))
+            {
+                Malformed++;
+                trace("Record at offset %lu ends past the %lu returned bytes\n", Offset, Length);
+                break;
+            }
+            Record = (Info->NextEntryOffset != 0) ? Info->NextEntryOffset : Length - Offset;
+            if ((Record < sizeof(*Info)) || (Record > Length - Offset))
+            {
+                Malformed++;
+                trace("Record at offset %lu has next entry offset %lu in %lu returned bytes\n",
+                      Offset, Info->NextEntryOffset, Length);
+                break;
+            }
+            if (Info->UniqueProcessId == NtCurrentTeb()->ClientId.UniqueProcess)
+                Current = Info;
             if (Info->ImageName.Buffer != NULL)
             {
                 Named++;
-                if (!IsTerminatedProcessName(&Info->ImageName))
+                if (!IsNameInRecord(Info, Record))
                 {
-                    Unterminated++;
-                    trace("pid %p %.*ls: length %u, maximum %u\n",
-                          Info->UniqueProcessId,
-                          Info->ImageName.Length / (int)sizeof(WCHAR), Info->ImageName.Buffer,
-                          Info->ImageName.Length, Info->ImageName.MaximumLength);
+                    Malformed++;
+                    trace("pid %p: name at %p with length %u lies outside its %lu-byte record\n",
+                          Info->UniqueProcessId, Info->ImageName.Buffer, Info->ImageName.Length, Record);
+                }
+                else
+                {
+                    if (Info == Current)
+                        CurrentNamed = TRUE;
+                    if (!IsTerminatedProcessName(&Info->ImageName))
+                    {
+                        Unterminated++;
+                        trace("pid %p %.*ls: length %u, maximum %u\n",
+                              Info->UniqueProcessId,
+                              Info->ImageName.Length / (int)sizeof(WCHAR), Info->ImageName.Buffer,
+                              Info->ImageName.Length, Info->ImageName.MaximumLength);
+                    }
                 }
             }
             if (Info->NextEntryOffset == 0)
                 break;
-            Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Info + Info->NextEntryOffset);
+            Offset += Info->NextEntryOffset;
         }
+        ok(Malformed == 0, "%lu process records are malformed\n", Malformed);
         ok(Named != 0, "No process has a name\n");
         ok(Unterminated == 0, "%lu of %lu process names are not terminated inside their maximum length\n",
            Unterminated, Named);
 
-        Info = Buffer;
-        while (Info->UniqueProcessId != NtCurrentTeb()->ClientId.UniqueProcess && Info->NextEntryOffset != 0)
-            Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Info + Info->NextEntryOffset);
-        ok(Info->UniqueProcessId == NtCurrentTeb()->ClientId.UniqueProcess, "Current process not listed\n");
-        ok(RtlEqualUnicodeString(&Info->ImageName, &BaseName, TRUE),
-           "Image name %.*ls, expected %.*ls\n",
-           Info->ImageName.Length / (int)sizeof(WCHAR), Info->ImageName.Buffer,
-           BaseName.Length / (int)sizeof(WCHAR), BaseName.Buffer);
-        ok(IsTerminatedProcessName(&Info->ImageName),
-           "Image name length %u, maximum length %u\n",
-           Info->ImageName.Length, Info->ImageName.MaximumLength);
+        ok(Current != NULL, "Current process not listed\n");
+        ok(CurrentNamed, "Current process has no name inside its record\n");
+        if (CurrentNamed)
+        {
+            ok(RtlEqualUnicodeString(&Current->ImageName, &BaseName, TRUE),
+               "Image name %.*ls, expected %.*ls\n",
+               Current->ImageName.Length / (int)sizeof(WCHAR), Current->ImageName.Buffer,
+               BaseName.Length / (int)sizeof(WCHAR), BaseName.Buffer);
+            ok(IsTerminatedProcessName(&Current->ImageName),
+               "Image name length %u, maximum length %u\n",
+               Current->ImageName.Length, Current->ImageName.MaximumLength);
+        }
     }
     RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
 }
