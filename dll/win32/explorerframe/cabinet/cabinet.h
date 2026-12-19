@@ -118,6 +118,7 @@ public:
     void OnNavigationItem(IShellItem *item, BOOL newTab);
     void PaintNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
     BOOL DrawNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
+    BOOL DrawInsetNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item);
     void NavigationText(HDC dc, LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
     void OnViewEvent(DISPID dispid);
 
@@ -250,6 +251,7 @@ private:
     int m_ActiveTab;
     BOOL m_Styled;
     BOOL m_Spec;
+    int m_SidebarInset;
     CCabinetTabBand *m_TabBand;
     CCabinetAddressBand *m_AddressBand;
     CCabinetSearchBox *m_SearchBox;

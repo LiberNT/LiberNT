@@ -88,6 +88,8 @@ public:
     BOOL HasMaterial() const { return m_Material && !m_HighContrast && !m_ThemePalette; }
     BOOL HasThemePalette() const { return m_ThemePalette && !m_HighContrast; }
     BOOL SchemeSelection() const { return m_ThemePalette && m_SchemeSelection && !m_HighContrast; }
+    /* The theme asks for the inset sidebar (LntThemeGetSidebarInset): one background, small corners, no shadows */
+    BOOL IsFlat() const { return m_ThemePalette && m_Flat && !m_HighContrast; }
     BOOL SpecSelection() const { return m_ThemePalette && m_SpecSelection && !m_HighContrast; }
     int SidebarWidth() const { return Scale(m_SidebarWidth); }
     int CaptionHeight() const { return Scale(m_CaptionHeight); }
@@ -117,6 +119,7 @@ private:
     BOOL m_ThemeDark;
     BOOL m_SchemeSelection;
     BOOL m_SpecSelection;
+    BOOL m_Flat;
     int m_SidebarWidth;
     int m_CaptionHeight;
     int m_PaneRadius;
@@ -197,6 +200,8 @@ struct GlyphTone
 };
 
 HICON CreateGlyphIcon(LPCWSTR name, int size, COLORREF color);
+/* The colours of an icon of size x size pixels as a top-down 32-bit bitmap, its alpha not premultiplied */
+HBITMAP IconColors(HICON icon, int size, void **bits);
 HICON CreateGlyphIcon(LPCWSTR name, int size, COLORREF color, COLORREF accent, const GlyphTone *tone);
 COLORREF AccentFromPalette(BOOL dark);
 COLORREF SystemAccent(BOOL dark);
@@ -217,7 +222,7 @@ public:
                 COLORREF glyph, COLORREF disabled);
     void Destroy();
     void SetColors(COLORREF glyph, COLORREF disabled);
-    void Place(int left, int centerY);
+    void Place(int left, int centerY, BOOL backOnly = FALSE);
     void Enable(BOOL back, BOOL forward);
     BOOL OnNotify(const NMHDR *header, LRESULT *result, COLORREF background);
     HWND Window() const { return m_hwnd; }
@@ -344,6 +349,8 @@ struct BandPalette
 void GetBandPalette(BandPalette *palette);
 BOOL ThemeShellColors(::_LNT_SHELL_COLORS *Colors);
 UINT ThemeGlassTextContrast();
+int ThemeSidebarInset();
+bool ThemePanelColors(struct _LNT_PANEL_COLORS *Colors);
 
 struct TabBandItem
 {

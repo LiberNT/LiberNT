@@ -122,11 +122,12 @@ NavigationButtons::Destroy()
 }
 
 void
-NavigationButtons::Place(int left, int centerY)
+NavigationButtons::Place(int left, int centerY, BOOL backOnly)
 {
     if (!m_hwnd)
         return;
-    SetWindowPos(m_hwnd, NULL, left, centerY - m_Button / 2, m_Button * 2, m_Button,
+    SendMessageW(m_hwnd, TB_HIDEBUTTON, m_ForwardId, MAKELONG(backOnly, 0));
+    SetWindowPos(m_hwnd, NULL, left, centerY - m_Button / 2, backOnly ? m_Button : m_Button * 2, m_Button,
                  SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
     InvalidateRect(m_hwnd, NULL, TRUE);
 }

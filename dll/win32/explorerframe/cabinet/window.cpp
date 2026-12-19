@@ -133,6 +133,7 @@ CCabinetWindow::CCabinetWindow() :
     m_ActiveTab(-1),
     m_Styled(TRUE),
     m_Spec(FALSE),
+    m_SidebarInset(0),
     m_TabBand(NULL),
     m_AddressBand(NULL),
     m_SearchBox(NULL),
@@ -685,6 +686,7 @@ CCabinetWindow::OnCreate()
     UpdateWindowIcon();
     m_Styled = IsAppThemed();
     m_Spec = m_Styled && CabinetSpecLayout();
+    m_SidebarInset = m_Styled && !m_Spec ? ShellFrame::ThemeSidebarInset() : 0;
     CreateBands();
     InitializeUserFolders();
     CreateNavigationPane();
@@ -884,7 +886,7 @@ CCabinetWindow::PaintBackground(HDC dc)
         FillRect(dc, &panel, GetSysColorBrush(COLOR_WINDOW));
         DrawEdge(dc, &panel, EDGE_SUNKEN, BF_TOPLEFT);
     }
-    else if (IntersectRect(&hit, &m_PanelRect, &clip))
+    else if (!m_SidebarInset && IntersectRect(&hit, &m_PanelRect, &clip))
     {
         RECT outer = m_PanelRect;
         int radius = Scale(8), saved = SaveDC(dc);
@@ -897,7 +899,7 @@ CCabinetWindow::PaintBackground(HDC dc)
         CabinetFillRound(dc, outer, radius - 1, palette.Window);
         RestoreDC(dc, saved);
     }
-    if (m_NavigationVisible && m_PanelRect.left > 0 && palette.PanelLine == palette.Window)
+    if (!m_SidebarInset && m_NavigationVisible && m_PanelRect.left > 0 && palette.PanelLine == palette.Window)
     {
         RECT line = { m_PanelRect.left, m_PanelRect.top, m_PanelRect.left + 1, m_PanelRect.bottom };
         HBRUSH brush = CreateSolidBrush(palette.BandLine);
@@ -1030,7 +1032,8 @@ CCabinetWindow::OnSize()
     size = ToolbarSize(m_ViewBar);
     SetWindowPos(m_ViewBar, HWND_TOP, client.right - Scale(8) - size.cx,
                  client.bottom - statusHeight + (statusHeight - size.cy) / 2, size.cx, size.cy,
-                 SWP_NOACTIVATE | (m_Spec && !ShowsComputer() ? SWP_SHOWWINDOW : SWP_HIDEWINDOW));
+                 SWP_NOACTIVATE | ((m_Spec || (m_SidebarInset && statusHeight)) && !ShowsComputer() ? SWP_SHOWWINDOW
+                                                                                                    : SWP_HIDEWINDOW));
     top = CommandBottom();
     bottom = client.bottom - statusHeight;
     left = 0;
@@ -1039,14 +1042,19 @@ CCabinetWindow::OnSize()
         ShowWindow(m_NavigationWindow, m_NavigationVisible ? SW_SHOW : SW_HIDE);
         if (m_NavigationVisible)
         {
-            left = Scale(160);
-            MoveWindow(m_NavigationWindow, Scale(2), top, Scale(154), max(0, bottom - top), TRUE);
+            left = Scale(m_SidebarInset ? 168 : 160);
+            if (m_SidebarInset)
+                MoveWindow(m_NavigationWindow, Scale(8), top + Scale(5), left - Scale(16),
+                           max(0, bottom - top - Scale(5)), TRUE);
+            else
+                MoveWindow(m_NavigationWindow, Scale(2), top, Scale(154), max(0, bottom - top), TRUE);
         }
     }
     SetRect(&m_PanelRect, left ? left : -Scale(8), top, client.right, bottom);
-    if (left)
+    if (left && !m_SidebarInset)
         left += Scale(4);
-    top += Scale(4);
+    if (!m_SidebarInset)
+        top += Scale(4);
     pane = m_DetailsPane || m_PreviewPane ? Scale(300) : 0;
     right = client.right - pane;
     SetRect(&m_ViewRect, left, top, max(left, right), bottom);
@@ -1180,7 +1188,8 @@ CCabinetWindow::PlaceStatusParts()
     GetClientRect(m_hwnd, &client);
     {
         /* The last pane ends past the window so the theme's pane separator is not drawn before the frame */
-        int parts[2] = { (int)extent.cx + (m_Spec ? Scale(18 + 16) : Scale(20)), (int)client.right + Scale(8) };
+        int parts[2] = { (int)extent.cx + (m_Spec ? Scale(18 + 16) : m_SidebarInset ? Scale(12 + 12) : Scale(20)),
+                         (int)client.right + Scale(8) };
         SendMessageW(m_Status, SB_SETPARTS, _countof(parts), (LPARAM)parts);
     }
 }
@@ -1205,7 +1214,7 @@ CCabinetWindow::PaintStatus(HDC target)
     brush = CreateSolidBrush(palette.Body);
     FillRect(dc, &client, brush);
     DeleteObject(brush);
-    oldFont = SelectObject(dc, m_CaptionFont ? m_CaptionFont : m_Font);
+    oldFont = SelectObject(dc, m_CaptionFont && m_Spec ? m_CaptionFont : m_Font);
     SetBkMode(dc, TRANSPARENT);
     SetTextColor(dc, RGB(GetRValue(palette.Body) + (GetRValue(palette.Text) - GetRValue(palette.Body)) * 0x9E / 255,
                          GetGValue(palette.Body) + (GetGValue(palette.Text) - GetGValue(palette.Body)) * 0x9E / 255,
@@ -1218,7 +1227,20 @@ CCabinetWindow::PaintStatus(HDC target)
             !SendMessageW(m_Status, SB_GETRECT, index, (LPARAM)&part))
             continue;
         SendMessageW(m_Status, SB_GETTEXTW, index, (LPARAM)text);
-        part.left = index ? part.left : Scale(18);
+        if (index && m_SidebarInset)
+        {
+            if (text[0])
+            {
+                RECT line = { part.left, (client.bottom - Scale(16)) / 2, part.left + 1, (client.bottom + Scale(16)) / 2 };
+
+                brush = CreateSolidBrush(palette.BandLine);
+                FillRect(dc, &line, brush);
+                DeleteObject(brush);
+            }
+            part.left += Scale(16);
+        }
+        else if (!index)
+            part.left = Scale(m_SidebarInset ? 12 : 18);
         part.top = client.top;
         part.bottom = client.bottom;
         DrawTextW(dc, text, -1, &part, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_NOPREFIX | DT_END_ELLIPSIS);
@@ -1237,9 +1259,9 @@ CCabinetWindow::StatusProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UI
 
     if (msg == WM_NCDESTROY)
         RemoveWindowSubclass(hwnd, StatusProc, id);
-    else if (window->m_Spec && msg == WM_ERASEBKGND)
+    else if ((window->m_Spec || window->m_SidebarInset) && msg == WM_ERASEBKGND)
         return 1;
-    else if (window->m_Spec && msg == WM_PAINT)
+    else if ((window->m_Spec || window->m_SidebarInset) && msg == WM_PAINT)
     {
         PAINTSTRUCT paint;
         HDC dc = BeginPaint(hwnd, &paint);
@@ -1249,7 +1271,7 @@ CCabinetWindow::StatusProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam, UI
         EndPaint(hwnd, &paint);
         return 0;
     }
-    else if (window->m_Spec && msg == WM_PRINTCLIENT)
+    else if ((window->m_Spec || window->m_SidebarInset) && msg == WM_PRINTCLIENT)
     {
         window->PaintStatus((HDC)wParam);
         return 0;
@@ -3349,8 +3371,8 @@ CCabinetWindow::ApplyViewColors(IShellView *view)
     if (!view || FAILED(view->QueryInterface(IID_PPV_ARG(IVisualProperties, &visual))))
         return;
     CabinetGetPalette(&palette);
-    visual->SetColor(VPCF_BACKGROUND, m_Spec ? palette.Body : CLR_DEFAULT);
-    visual->SetColor(VPCF_TEXT, m_Spec ? palette.Text : CLR_DEFAULT);
+    visual->SetColor(VPCF_BACKGROUND, m_Spec || m_SidebarInset ? palette.Body : CLR_DEFAULT);
+    visual->SetColor(VPCF_TEXT, m_Spec || m_SidebarInset ? palette.Text : CLR_DEFAULT);
     visual->Release();
 }
 
@@ -3484,7 +3506,7 @@ CCabinetWindow::SetViewToggleSpacing()
 HICON
 CCabinetWindow::NavigationIcon(int index, int image)
 {
-    const int size = Scale(20);
+    const int size = Scale(m_SidebarInset ? 18 : 20);
     IExtractIconW *extract = NULL;
     WCHAR file[MAX_PATH];
     int location;
@@ -3538,13 +3560,15 @@ CCabinetWindow::ApplyNavigationTitles()
     HTREEITEM item = tree ? TreeView_GetRoot(tree) : NULL;
 
     if (tree)
-        TreeView_SetItemHeight(tree, m_Spec ? Scale(36) : max(Scale(26), TreeView_GetItemHeight(tree)));
+        TreeView_SetItemHeight(tree, m_Spec ? Scale(36) : m_SidebarInset ? Scale(30) :
+                                     max(Scale(26), TreeView_GetItemHeight(tree)));
     for (UINT index = 0; item; index++, item = TreeView_GetNextSibling(tree, item))
     {
         TVITEMEXW data = { TVIF_INTEGRAL };
 
         data.hItem = item;
-        data.iIntegral = m_Spec && ((index == 1 && m_PinnedCount > 1) || index == m_LocationStart) ? 2 : 1;
+        data.iIntegral = (m_Spec && ((index == 1 && m_PinnedCount > 1) || index == m_LocationStart)) ||
+                         (m_SidebarInset && index && index == m_PinnedCount) ? 2 : 1;
         SendMessageW(tree, TVM_SETITEMW, 0, (LPARAM)&data);
     }
 }
@@ -3561,6 +3585,8 @@ CCabinetWindow::DrawNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW 
     BOOL scheme;
     HICON icon;
 
+    if (m_SidebarInset && item && !item->iLevel)
+        return DrawInsetNavigationItem(dc, rc, item);
     if (!m_Spec || !item || item->iLevel)
         return FALSE;
     index = NavigationRoot(item->psi);
@@ -3624,6 +3650,65 @@ CCabinetWindow::DrawNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW 
     if ((item->uItemState & CDIS_FOCUS) && tree && GetFocus() == tree &&
         !(SendMessageW(m_hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
         DrawFocusRect(dc, &plate);
+    return TRUE;
+}
+
+/* A rounded row of 30 with an 18 px icon m_SidebarInset from its left edge. The first row below the pinned folders is two
+   rows high, and the separator is in the upper one. */
+BOOL
+CCabinetWindow::DrawInsetNavigationItem(HDC dc, const RECT &rc, const NSTCCUSTOMDRAW *item)
+{
+    HWND tree = FindWindowExW(m_NavigationWindow, NULL, WC_TREEVIEWW, NULL);
+    const int size = Scale(18), listSize = GetSystemMetricsForDpi(SM_CXSMICON, GetDpiForWindow(m_hwnd)), pin = Scale(16);
+    int index = NavigationRoot(item->psi), amount;
+    CabinetPalette palette;
+    RECT row = rc, label;
+    COLORREF back;
+    HBRUSH brush;
+    HICON icon;
+
+    CabinetGetPalette(&palette);
+    back = tree ? TreeView_GetBkColor(tree) : palette.Band;
+    brush = CreateSolidBrush(back);
+    FillRect(dc, &rc, brush);
+    DeleteObject(brush);
+    if (rc.bottom - rc.top > Scale(30))
+    {
+        RECT line = { rc.left + Scale(8), rc.top + Scale(14), rc.right - Scale(8), rc.top + Scale(14) + 1 };
+
+        brush = CreateSolidBrush(palette.BandLine);
+        FillRect(dc, &line, brush);
+        DeleteObject(brush);
+        row.top += Scale(30);
+    }
+    amount = (item->uItemState & CDIS_SELECTED) || (item->nstcis & NSTCIS_SELECTED) ? 41 :
+             (item->uItemState & CDIS_HOT) ? 25 : 0;
+    if (amount)
+        CabinetFillRound(dc, row, Scale(4),
+                         RGB((GetRValue(back) * (255 - amount) + GetRValue(palette.GlyphAccent) * amount) / 255,
+                             (GetGValue(back) * (255 - amount) + GetGValue(palette.GlyphAccent) * amount) / 255,
+                             (GetBValue(back) * (255 - amount) + GetBValue(palette.GlyphAccent) * amount) / 255));
+    label = row;
+    label.left += Scale(m_SidebarInset);
+    if ((icon = NavigationIcon(index, item->iImage)) != NULL)
+        DrawIconEx(dc, label.left, (row.top + row.bottom - size) / 2, icon, size, size, 0, NULL, DI_NORMAL);
+    else if (item->himl && item->iImage >= 0)
+        ImageList_Draw(item->himl, item->iImage, dc, label.left + (size - listSize) / 2,
+                       (row.top + row.bottom - listSize) / 2, ILD_TRANSPARENT);
+    label.left += size + Scale(4);
+    label.right -= Scale(8);
+    if (index >= 0 && index < (int)m_PinnedCount && m_Images[7])
+    {
+        label.right -= pin;
+        ImageList_Draw(m_Images[7], 0, dc, label.right, (row.top + row.bottom - pin) / 2, ILD_TRANSPARENT);
+        label.right -= Scale(4);
+    }
+    SetBkMode(dc, TRANSPARENT);
+    NavigationText(dc, item->pszText ? item->pszText : L"", label, m_Font, palette.Text,
+                   DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    if ((item->uItemState & CDIS_FOCUS) && tree && GetFocus() == tree &&
+        !(SendMessageW(m_hwnd, WM_QUERYUISTATE, 0, 0) & UISF_HIDEFOCUS))
+        DrawFocusRect(dc, &row);
     return TRUE;
 }
 
@@ -3903,7 +3988,7 @@ CCabinetWindow::UpdateViewToggles()
     SendMessageW(m_ViewBar, TB_CHECKBUTTON, IDC_COMMAND(CabinetCommand::ViewDetails), MAKELONG(mode == FVM_DETAILS, 0));
     SendMessageW(m_ViewBar, TB_CHECKBUTTON, IDC_COMMAND(CabinetCommand::ViewLarge),
                  MAKELONG(mode == FVM_ICON && size >= 96, 0));
-    if (m_Spec &&
+    if ((m_Spec || m_SidebarInset) &&
         (ShowsComputer() ? IsWindowVisible(m_ViewBar) : (!IsWindowVisible(m_ViewBar) && IsWindowVisible(m_Status))))
         OnSize();
 }
@@ -5456,6 +5541,22 @@ CCabinetWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             m_Spec = m_Styled && CabinetSpecLayout();
             UpdateWindowIcon();
             UpdateFonts();
+            {
+                HWND tree = m_NavigationWindow ? FindWindowExW(m_NavigationWindow, NULL, WC_TREEVIEWW, NULL) : NULL;
+                int inset = m_Styled && !m_Spec ? ShellFrame::ThemeSidebarInset() : 0;
+
+                if (inset != m_SidebarInset)
+                {
+                    m_SidebarInset = inset;
+                    if (tree)
+                        TreeView_SetItemHeight(tree, -1);
+                    ApplyNavigationTitles();
+                }
+                /* The theme can have its own folder icons */
+                ClearNavigationIcons();
+                if (tree)
+                    InvalidateRect(tree, NULL, TRUE);
+            }
             RefreshGlyphs();
             for (int i = 0; i < m_TabCount; i++)
             {
