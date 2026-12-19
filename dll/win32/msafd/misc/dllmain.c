@@ -12,6 +12,7 @@
  */
 
 #include <msafd.h>
+#include <mstcpip.h>
 #include <ntsecapi.h>
 
 #include <winuser.h>
@@ -3467,6 +3468,15 @@ WSPIoctl(IN  SOCKET Handle,
             Errno = NO_ERROR;
             Ret = NO_ERROR;
             break;
+        case SIO_TCP_INITIAL_RTO:
+            if (Socket->SharedData->SocketType == SOCK_STREAM &&
+                (Socket->SharedData->State == SocketConnected ||
+                 (Socket->SharedData->State == SocketBound && MsafdAfdReportsConnected(Socket))))
+            {
+                NeedsCompletion = FALSE;
+                Errno = WSAEINVAL;
+                break;
+            }
         default:
             Errno = Socket->HelperData->WSHIoctl(Socket->HelperContext,
                                                  Handle,
