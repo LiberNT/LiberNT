@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Snelle toegang weergeven"
     IDS_CAB_TITLE "Verkenner"
     IDS_CAB_TITLE_FORMAT "%s - Verkenner"
+    IDS_CAB_HOME "Start"
+    IDS_CAB_PINNED "Vastgemaakt"
+    IDS_CAB_LOCATION "Locatie"
+    IDS_CAB_NEW_FOLDER "Nieuwe map"
 END

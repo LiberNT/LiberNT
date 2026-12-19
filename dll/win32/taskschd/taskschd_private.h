@@ -29,7 +29,7 @@ HRESULT RegisteredTaskCollection_create(const WCHAR *path, IRegisteredTaskCollec
 HRESULT RunningTask_create(const WCHAR *path, const GUID *guid, IRunningTask **obj);
 
 WCHAR *get_full_path(const WCHAR *parent, const WCHAR *path);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT Trigger_create(TASK_TRIGGER_TYPE2 type, ITrigger **trigger);
 HRESULT taskschd_create_repetition(IRepetitionPattern **pattern);
 #endif

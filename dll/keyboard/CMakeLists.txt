@@ -106,6 +106,10 @@ foreach(_keyboard_layout ${_keyboard_layouts})
     if(MSVC)
         # Merge the .text and .rdata section into the .data section
         target_link_options(${_keyboard_layout} PRIVATE "/ignore:4254;/SECTION:.data,ER;/MERGE:.text=.data;/MERGE:.rdata=.data;/MERGE:.bss=.data;/MERGE:.edata=.data")
+    elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang" AND ARCH STREQUAL "arm")
+        # LLD sets the Thumb bit on every address into an executable section, KbdTables and its tables included
+        target_link_options(${_keyboard_layout} PRIVATE
+            "SHELL:-Xlinker /MERGE:.rdata=.data -Xlinker /MERGE:.bss=.data")
     elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
         # LLD's MinGW driver already merges .edata into .rdata, which is
         # merged into .data below.

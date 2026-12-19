@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Impossible de déconnecter (code d'erreur : %lu)."
     IDS_SHV_COLUMN_NAME "Nom"
     IDS_SHV_COLUMN_TYPE "Type"
+    IDS_SHV_COLUMN_ITEMTYPE "Type"
     IDS_SHV_COLUMN_DISK_CAPACITY "Capacité"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Espace disponible"
     IDS_SHV_COLUMN_COMMENTS "Commentaires"

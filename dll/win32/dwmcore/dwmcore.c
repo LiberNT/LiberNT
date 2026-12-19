@@ -2988,7 +2988,7 @@ MilCompositionEngine_Initialize(INT Flags, HMIL_CONNECTION **Connection)
     NewConnection->Magic = DWM_CONNECTION_MAGIC;
     NewConnection->Flags = Flags;
     NewConnection->ComposedEventId =
-        RegisterWindowMessageW(L"ReactOS.Dwm.Composed");
+        RegisterWindowMessageW(L"LiberNT.Dwm.Composed");
     if (NewConnection->ComposedEventId == 0)
         NewConnection->ComposedEventId = WM_APP + 0x3D;
 

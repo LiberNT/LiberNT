@@ -181,6 +181,8 @@
 @ cdecl HCR_GetExecuteCommandW(ptr wstr wstr ptr long)
 @ cdecl HCR_GetIconW(wstr ptr wstr long ptr)
 @ cdecl HCR_GetProgIdKeyOfExtension(wstr ptr long)
+@ cdecl HCR_GetUserChoiceProgIdW(wstr ptr long)
+@ cdecl HCR_GetUrlUserChoiceProgIdW(wstr ptr long)
 @ cdecl HCR_MapTypeToValueW(wstr ptr long long)
 @ cdecl HLM_GetIconW(long ptr long ptr)
 @ stub HideExtension
@@ -400,3 +402,6 @@
 @ cdecl _ILIsValue(ptr)
 @ cdecl _ILSimpleGetTextW(ptr ptr long)
 @ stub _PredictReasonableImpact
+@ stdcall -private StorageCreateRandomAccessStreamOnFile(wstr long ptr ptr)
+@ stdcall -private StorageCreateRandomAccessStreamOverStream(ptr long ptr ptr)
+@ stdcall -private StorageCreateStreamOverRandomAccessStream(ptr ptr ptr)

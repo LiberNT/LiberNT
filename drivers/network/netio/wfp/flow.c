@@ -804,6 +804,74 @@ WfpStreamLayerData(
     return &Stream->IoPacket;
 }
 
+static
+BOOLEAN
+WfpClassifyStreamFlow(
+    _In_ const WFP_FLOW *Flow,
+    _In_ ULONG StreamFlags,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
+    _In_ ULONG Length,
+    _In_ UINT32 InjectorCalloutId)
+{
+    FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_STREAM_V4_MAX];
+    FWPS_INCOMING_METADATA_VALUES0 Metadata;
+    FWPS_CLASSIFY_OUT0 ClassifyOut;
+    WFP_STREAM_DATA Stream;
+
+    ASSERT(Flow->Protocol == IPPROTO_TCP);
+    ASSERT(Data != NULL || Length == 0);
+
+    RtlZeroMemory(Values, sizeof(Values));
+    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_ADDRESS], Flow->LocalAddress);
+    WfpSetValue8(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_ADDRESS_TYPE], WFP_ADDRESS_TYPE_UNICAST);
+    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_IP_REMOTE_ADDRESS], Flow->RemoteAddress);
+    WfpSetValue16(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_PORT], Flow->LocalPort);
+    WfpSetValue16(&Values[FWPS_FIELD_STREAM_V4_IP_REMOTE_PORT], Flow->RemotePort);
+    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_DIRECTION],
+                  Flow->Outbound ? FWP_DIRECTION_OUTBOUND : FWP_DIRECTION_INBOUND);
+    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_FLAGS], Flow->Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0);
+    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_COMPARTMENT_ID], WFP_COMPARTMENT_ID);
+
+    RtlZeroMemory(&Metadata, sizeof(Metadata));
+    Metadata.currentMetadataValues = FWPS_METADATA_FIELD_FLOW_HANDLE | FWPS_METADATA_FIELD_COMPARTMENT_ID;
+    Metadata.flowHandle = Flow->Id;
+    Metadata.compartmentId = WFP_COMPARTMENT_ID;
+
+    RtlZeroMemory(&Stream, sizeof(Stream));
+    Stream.Bytes = Data;
+    Stream.Length = Length;
+    if (StreamFlags & WFP_SHIM_STREAM_SEND)
+    {
+        Stream.Data.flags = FWPS_STREAM_FLAG_SEND |
+                            ((StreamFlags & WFP_SHIM_STREAM_DISCONNECT) ? FWPS_STREAM_FLAG_SEND_DISCONNECT : 0);
+    }
+    else
+    {
+        Stream.Data.flags = FWPS_STREAM_FLAG_RECEIVE |
+                            ((StreamFlags & WFP_SHIM_STREAM_PUSH) ? FWPS_STREAM_FLAG_RECEIVE_PUSH : 0) |
+                            ((StreamFlags & WFP_SHIM_STREAM_DISCONNECT) ? FWPS_STREAM_FLAG_RECEIVE_DISCONNECT : 0);
+    }
+    Stream.Data.dataLength = Length;
+    Stream.IoPacket.streamData = &Stream.Data;
+    Stream.IoPacket.streamAction = FWPS_STREAM_ACTION_NONE;
+
+    WfpClassifyInjected(FWPS_LAYER_STREAM_V4,
+                        Values,
+                        FWPS_FIELD_STREAM_V4_MAX,
+                        &Metadata,
+                        Flow->Id,
+                        InjectorCalloutId,
+                        WfpStreamLayerData,
+                        &Stream,
+                        &ClassifyOut);
+    if (Stream.Packet != NULL)
+    {
+        WfpDereferencePacket(Stream.Packet);
+    }
+    return ClassifyOut.actionType != FWP_ACTION_BLOCK &&
+           Stream.IoPacket.streamAction != FWPS_STREAM_ACTION_DROP_CONNECTION;
+}
+
 BOOLEAN
 NTAPI
 WfpShimClassifyStream(
@@ -812,10 +880,6 @@ WfpShimClassifyStream(
     _In_reads_bytes_opt_(Length) const VOID *Data,
     _In_ ULONG Length)
 {
-    FWPS_INCOMING_VALUE0 Values[FWPS_FIELD_STREAM_V4_MAX];
-    FWPS_INCOMING_METADATA_VALUES0 Metadata;
-    FWPS_CLASSIFY_OUT0 ClassifyOut;
-    WFP_STREAM_DATA Stream;
     PLIST_ENTRY Entry;
     WFP_FLOW Flow;
     BOOLEAN Found = FALSE;
@@ -842,54 +906,44 @@ WfpShimClassifyStream(
         return TRUE;
     }
 
-    RtlZeroMemory(Values, sizeof(Values));
-    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_ADDRESS], Flow.LocalAddress);
-    WfpSetValue8(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_ADDRESS_TYPE], WFP_ADDRESS_TYPE_UNICAST);
-    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_IP_REMOTE_ADDRESS], Flow.RemoteAddress);
-    WfpSetValue16(&Values[FWPS_FIELD_STREAM_V4_IP_LOCAL_PORT], Flow.LocalPort);
-    WfpSetValue16(&Values[FWPS_FIELD_STREAM_V4_IP_REMOTE_PORT], Flow.RemotePort);
-    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_DIRECTION],
-                  Flow.Outbound ? FWP_DIRECTION_OUTBOUND : FWP_DIRECTION_INBOUND);
-    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_FLAGS], Flow.Loopback ? FWP_CONDITION_FLAG_IS_LOOPBACK : 0);
-    WfpSetValue32(&Values[FWPS_FIELD_STREAM_V4_COMPARTMENT_ID], WFP_COMPARTMENT_ID);
+    return WfpClassifyStreamFlow(&Flow, StreamFlags, Data, Length, 0);
+}
 
-    RtlZeroMemory(&Metadata, sizeof(Metadata));
-    Metadata.currentMetadataValues = FWPS_METADATA_FIELD_FLOW_HANDLE | FWPS_METADATA_FIELD_COMPARTMENT_ID;
-    Metadata.flowHandle = Flow.Id;
-    Metadata.compartmentId = WFP_COMPARTMENT_ID;
+NTSTATUS
+WfpClassifyStreamInjection(
+    _In_ UINT64 FlowId,
+    _In_ UINT32 InjectorCalloutId,
+    _In_ ULONG StreamFlags,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
+    _In_ ULONG Length,
+    _Out_ PULONG64 EndpointId,
+    _Out_ PBOOLEAN Permit)
+{
+    PWFP_FLOW Found;
+    WFP_FLOW Flow;
+    KIRQL OldIrql;
 
-    RtlZeroMemory(&Stream, sizeof(Stream));
-    Stream.Bytes = Data;
-    Stream.Length = Length;
-    if (StreamFlags & WFP_SHIM_STREAM_SEND)
-    {
-        Stream.Data.flags = FWPS_STREAM_FLAG_SEND |
-                            ((StreamFlags & WFP_SHIM_STREAM_DISCONNECT) ? FWPS_STREAM_FLAG_SEND_DISCONNECT : 0);
-    }
-    else
-    {
-        Stream.Data.flags = FWPS_STREAM_FLAG_RECEIVE |
-                            ((StreamFlags & WFP_SHIM_STREAM_PUSH) ? FWPS_STREAM_FLAG_RECEIVE_PUSH : 0) |
-                            ((StreamFlags & WFP_SHIM_STREAM_DISCONNECT) ? FWPS_STREAM_FLAG_RECEIVE_DISCONNECT : 0);
-    }
-    Stream.Data.dataLength = Length;
-    Stream.IoPacket.streamData = &Stream.Data;
-    Stream.IoPacket.streamAction = FWPS_STREAM_ACTION_NONE;
+    ASSERT(InjectorCalloutId != 0);
 
-    WfpClassify(FWPS_LAYER_STREAM_V4,
-                Values,
-                FWPS_FIELD_STREAM_V4_MAX,
-                &Metadata,
-                Flow.Id,
-                WfpStreamLayerData,
-                &Stream,
-                &ClassifyOut);
-    if (Stream.Packet != NULL)
+    *EndpointId = 0;
+    *Permit = FALSE;
+
+    KeAcquireSpinLock(&WfpLock, &OldIrql);
+    Found = WfpFindFlowByIdLocked(FlowId);
+    if (Found != NULL)
     {
-        WfpDereferencePacket(Stream.Packet);
+        Flow = *Found;
     }
-    return ClassifyOut.actionType != FWP_ACTION_BLOCK &&
-           Stream.IoPacket.streamAction != FWPS_STREAM_ACTION_DROP_CONNECTION;
+    KeReleaseSpinLock(&WfpLock, OldIrql);
+    if (Found == NULL || Flow.Protocol != IPPROTO_TCP)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    *EndpointId = Flow.EndpointId;
+    *Permit = (StreamFlags & WFP_SHIM_STREAM_ABORT) != 0 ||
+              WfpClassifyStreamFlow(&Flow, StreamFlags, Data, Length, InjectorCalloutId);
+    return STATUS_SUCCESS;
 }
 
 BOOLEAN

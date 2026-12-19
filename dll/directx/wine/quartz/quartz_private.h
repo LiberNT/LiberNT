@@ -80,7 +80,8 @@ BOOL get_media_type(const WCHAR *filename, GUID *majortype, GUID *subtype, GUID 
 struct video_window
 {
     IVideoWindow IVideoWindow_iface;
-    IBasicVideo IBasicVideo_iface;
+    IBasicVideo2 IBasicVideo_iface;
+    IKsPropertySet IKsPropertySet_iface;
 
     RECT src, dst;
     BOOL default_dst;

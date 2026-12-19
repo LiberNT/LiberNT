@@ -1567,10 +1567,21 @@ USBH_SyncGetHubDescriptor(IN PUSBHUB_FDO_EXTENSION HubExtension)
         RtlZeroMemory(HubDescriptor, NumberOfBytes);
     }
 
+    if (!NT_SUCCESS(Status))
+    {
+        goto ErrorExit;
+    }
+
     NumberPorts = HubDescriptor->bNumberOfPorts;
 
     if (HubExtension->PortData)
     {
+        if (NumberPorts != HubExtension->PortDataCount)
+        {
+            Status = STATUS_DEVICE_DATA_ERROR;
+            goto ErrorExit;
+        }
+
         PortData = HubExtension->PortData;
 
         for (ix = 0; ix < NumberPorts; ix++)
@@ -1632,6 +1643,7 @@ USBH_SyncGetHubDescriptor(IN PUSBHUB_FDO_EXTENSION HubExtension)
     HubExtension->HubDescriptor = HubDescriptor;
 
     HubExtension->PortData = PortData;
+    HubExtension->PortDataCount = NumberPorts;
 
     if (ExtendedHubInfo)
     {
@@ -6391,14 +6403,15 @@ USBH_GetSerialNumberString(IN PDEVICE_OBJECT DeviceObject,
                                           TRUE);
 
     if (!NT_SUCCESS(Status) ||
-        Descriptor->bLength <= sizeof(USB_COMMON_DESCRIPTOR))
+        Descriptor->bLength < sizeof(USB_STRING_DESCRIPTOR))
     {
         Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
     }
 
-    StringLength = Descriptor->bLength -
-                   FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString);
+    /* An odd length ends with half a character, which is left out */
+    StringLength = (Descriptor->bLength -
+                    FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString)) & ~(sizeof(WCHAR) - 1);
 
     Length = StringLength + sizeof(UNICODE_NULL);
 
@@ -6406,6 +6419,7 @@ USBH_GetSerialNumberString(IN PDEVICE_OBJECT DeviceObject,
 
     if (!SerialNumberBuffer)
     {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
         goto Exit;
     }
 
@@ -6467,13 +6481,14 @@ USBH_AllocDeviceString(IN PDEVICE_OBJECT DeviceObject,
                                           TRUE);
 
     if (!NT_SUCCESS(Status) ||
-        Descriptor->bLength <= sizeof(USB_COMMON_DESCRIPTOR))
+        Descriptor->bLength < sizeof(USB_STRING_DESCRIPTOR))
     {
         goto Exit;
     }
 
-    StringLength = Descriptor->bLength -
-                   FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString);
+    /* An odd length ends with half a character, which is left out */
+    StringLength = (Descriptor->bLength -
+                    FIELD_OFFSET(USB_STRING_DESCRIPTOR, bString)) & ~(sizeof(WCHAR) - 1);
 
     Length = StringLength + sizeof(UNICODE_NULL);
 

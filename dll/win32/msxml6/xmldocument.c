@@ -430,6 +430,7 @@ static HRESULT WINAPI factory_GetTrustLevel( IActivationFactory *iface, TrustLev
 
 static HRESULT create_document( IInspectable **instance )
 {
+    IXMLDOMDocumentRuntime *runtime;
     IXMLDOMDocument3 *doc;
     IXmlNode *node;
     HRESULT hr;
@@ -437,6 +438,18 @@ static HRESULT create_document( IInspectable **instance )
     *instance = NULL;
     if (FAILED(hr = CoCreateInstance( &CLSID_DOMDocument60, NULL, CLSCTX_INPROC_SERVER, &IID_IXMLDOMDocument3, (void **)&doc )))
         return hr;
+    if (FAILED(hr = IXMLDOMDocument3_QueryInterface( doc, &IID_IXMLDOMDocumentRuntime, (void **)&runtime )))
+    {
+        IXMLDOMDocument3_Release( doc );
+        return hr;
+    }
+    hr = runtime->lpVtbl->EnableRuntimeValues( runtime );
+    runtime->lpVtbl->Release( runtime );
+    if (FAILED(hr))
+    {
+        IXMLDOMDocument3_Release( doc );
+        return hr;
+    }
     xml_load_settings_apply_defaults( (IXMLDOMDocument2 *)doc );
     hr = xml_node_create( (IXMLDOMNode *)doc, &node );
     IXMLDOMDocument3_Release( doc );

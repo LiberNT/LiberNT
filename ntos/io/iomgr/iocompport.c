@@ -500,6 +500,7 @@ IopUnpackCompletionEntry(
 
     *Key = Packet->KeyContext;
     *Context = Packet->ApcContext;
+    IoStatusBlock->Pointer = NULL;
     IoStatusBlock->Status = Packet->IoStatus;
     IoStatusBlock->Information = Packet->IoStatusInformation;
 

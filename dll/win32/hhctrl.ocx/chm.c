@@ -239,7 +239,7 @@ static WCHAR *FindHTMLHelpSetting(HHInfo *info, const WCHAR *extW)
 
     filename = malloc( (wcslen(info->pCHMInfo->compiledFile)
                         + wcslen(periodW) + wcslen(extW) + 1) * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!filename)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

@@ -180,7 +180,7 @@ static HRESULT WINAPI regtask_get_Enabled(IRegisteredTask *iface, VARIANT_BOOL *
 
 static HRESULT WINAPI regtask_put_Enabled(IRegisteredTask *iface, VARIANT_BOOL enabled)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
 
     TRACE("%p,%d\n", iface, enabled);
@@ -270,7 +270,7 @@ static HRESULT WINAPI regtask_GetInstances(IRegisteredTask *iface, LONG flags, I
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI regtask_get_LastRunTime(IRegisteredTask *iface, DATE *date)
 {
     RegisteredTask *regtask = impl_from_IRegisteredTask(iface);
@@ -415,7 +415,7 @@ static HRESULT WINAPI regtask_Stop(IRegisteredTask *iface, LONG flags)
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL local_to_utc(const SYSTEMTIME *local, SYSTEMTIME *utc)
 {
     if (!local) return TRUE;

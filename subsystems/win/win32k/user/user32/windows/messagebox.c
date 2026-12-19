@@ -50,14 +50,18 @@ WINE_DEFAULT_DEBUG_CHANNEL(user32);
 
 /* MessageBox metrics */
 
-#define BTN_CX (75)
-#define BTN_CY (23)
+#define BTN_CX_DLU (50)
+#define BTN_CY_DLU (14)
 
 #define MSGBOXEX_SPACING        (16)
 #define MSGBOXEX_BUTTONSPACING  (6)
 #define MSGBOXEX_MARGIN         (12)
 #define MSGBOXEX_MAXBTNSTR      (32)
 #define MSGBOXEX_MAXBTNS        (4)
+
+/* Dialog units of a message box come from this template font, its text and buttons use the message font */
+#define MSGBOX_TEMPLATE_FONT    L"MS Shell Dlg"
+#define MSGBOX_TEMPLATE_POINTS  (8)
 
 /* Rescale logical coordinates */
 #define RESCALE_X(_x, _units)   (((_x) * 4 + (_units).cx - 1) / (_units).cx)
@@ -262,6 +266,23 @@ static INT_PTR CALLBACK MessageBoxProc(
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)mbd);
         NtUserxSetMessageBox(hwnd);
 
+        if (!GetPropW(hwnd, L"ROS_MSGBOX_FONT"))
+        {
+            NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
+            HFONT hMessageFont = NULL;
+            DWORD i;
+
+            if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0))
+                hMessageFont = CreateFontIndirectW(&Metrics.lfMessageFont);
+            if (hMessageFont)
+            {
+                SetPropW(hwnd, L"ROS_MSGBOX_FONT", hMessageFont);
+                SendDlgItemMessageW(hwnd, MSGBOX_IDTEXT, WM_SETFONT, (WPARAM)hMessageFont, FALSE);
+                for (i = 0; i < mbd->dwButtons; i++)
+                    SendDlgItemMessageW(hwnd, mbd->pidButton[i], WM_SETFONT, (WPARAM)hMessageFont, FALSE);
+            }
+        }
+
         if (!GetPropW(hwnd, L"ROS_MSGBOX"))
         {
             SetPropW(hwnd, L"ROS_MSGBOX", (HANDLE)lParam);
@@ -315,6 +336,15 @@ static INT_PTR CALLBACK MessageBoxProc(
                 SetTimer(hwnd, 0, mbd->dwTimeout, NULL);
         }
         return FALSE;
+    }
+
+    case WM_DESTROY:
+    {
+        HFONT hMessageFont = (HFONT)RemovePropW(hwnd, L"ROS_MSGBOX_FONT");
+
+        if (hMessageFont)
+            DeleteObject(hMessageFont);
+        break;
     }
 
     case WM_COMMAND:
@@ -633,7 +663,7 @@ SoftModalMessageBox(IN LPMSGBOXDATA lpMsgBoxData)
     int bufsize, caplen, textlen, i, btnleft, btntop;
     size_t ButtonLen;
     RECT btnrect, txtrect, rc;
-    SIZE btnsize;
+    SIZE btnsize, btndlu;
     POINT iconPos; SIZE iconSize;
 
     /* Capture the MsgBoxData */
@@ -724,7 +754,8 @@ SoftModalMessageBox(IN LPMSGBOXDATA lpMsgBoxData)
     bufsize = sizeof(DLGTEMPLATE) +
               2 * sizeof(WORD) +                /* menu and class */
               (caplen + 1) * sizeof(WCHAR) +    /* title */
-              sizeof(WORD);                     /* font height */
+              sizeof(WORD) +                    /* font height */
+              sizeof(MSGBOX_TEMPLATE_FONT);     /* font name */
 
     /* Space for the icon */
     if (hIcon)
@@ -794,7 +825,21 @@ SoftModalMessageBox(IN LPMSGBOXDATA lpMsgBoxData)
     }
     hOldFont = SelectObject(hDC, hFont);
 
-    units.cx = GdiGetCharDimensions(hDC, NULL, &units.cy);
+    {
+        LOGFONTW TemplateFont = { 0 };
+        HFONT hTemplateFont;
+
+        TemplateFont.lfHeight = -MulDiv(MSGBOX_TEMPLATE_POINTS, GetDeviceCaps(hDC, LOGPIXELSY), 72);
+        TemplateFont.lfCharSet = DEFAULT_CHARSET;
+        lstrcpynW(TemplateFont.lfFaceName, MSGBOX_TEMPLATE_FONT, ARRAYSIZE(TemplateFont.lfFaceName));
+        hTemplateFont = CreateFontIndirectW(&TemplateFont);
+        if (hTemplateFont)
+            SelectObject(hDC, hTemplateFont);
+        units.cx = GdiGetCharDimensions(hDC, NULL, &units.cy);
+        SelectObject(hDC, hFont);
+        if (hTemplateFont)
+            DeleteObject(hTemplateFont);
+    }
     if (!units.cx)
     {
         DWORD defUnits;
@@ -822,8 +867,8 @@ SoftModalMessageBox(IN LPMSGBOXDATA lpMsgBoxData)
     txtrect.right++;
 
     /* Calculate the maximum buttons size */
-    btnsize.cx = BTN_CX;
-    btnsize.cy = BTN_CY;
+    btnsize.cx = 0;
+    btnsize.cy = 0;
     btnrect.left = btnrect.top = 0;
     for (i = 0; i < mbd.dwButtons; i++)
     {
@@ -833,6 +878,10 @@ SoftModalMessageBox(IN LPMSGBOXDATA lpMsgBoxData)
         btnsize.cx = max(btnsize.cx, btnrect.right);
         btnsize.cy = max(btnsize.cy, btnrect.bottom);
     }
+    btndlu.cx = max(BTN_CX_DLU, RESCALE_X(btnsize.cx, units));
+    btndlu.cy = max(BTN_CY_DLU, RESCALE_Y(btnsize.cy, units));
+    btnsize.cx = MulDiv(btndlu.cx, units.cx, 4);
+    btnsize.cy = MulDiv(btndlu.cy, units.cy, 8);
 
     if (hOldFont)
         SelectObject(hDC, hOldFont);
@@ -935,12 +984,10 @@ SoftModalMessageBox(IN LPMSGBOXDATA lpMsgBoxData)
     *(WCHAR*)dest = L'\0';
     dest += sizeof(WCHAR);
 
-    /*
-     * A font point size (height) of 0x7FFF means that we use
-     * the message box font (NONCLIENTMETRICSW.lfMessageFont).
-     */
-    *(WORD*)dest = 0x7FFF;
+    *(WORD*)dest = MSGBOX_TEMPLATE_POINTS;
     dest += sizeof(WORD);
+    memcpy(dest, MSGBOX_TEMPLATE_FONT, sizeof(MSGBOX_TEMPLATE_FONT));
+    dest += sizeof(MSGBOX_TEMPLATE_FONT);
 
     /* Create the icon */
     if (hIcon)
@@ -1032,8 +1079,8 @@ SoftModalMessageBox(IN LPMSGBOXDATA lpMsgBoxData)
 
         ibtn->x = RESCALE_X(btnleft, units);
         ibtn->y = RESCALE_Y(btntop, units);
-        ibtn->cx = RESCALE_X(btnsize.cx, units);
-        ibtn->cy = RESCALE_Y(btnsize.cy, units);
+        ibtn->cx = btndlu.cx;
+        ibtn->cy = btndlu.cy;
         btnleft += btnsize.cx + MSGBOXEX_BUTTONSPACING;
     }
 

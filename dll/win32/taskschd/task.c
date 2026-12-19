@@ -31,13 +31,13 @@
 #include "taskschd_private.h"
 
 #include "wine/debug.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <sddl.h>
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(taskschd);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT task_get_string(const WCHAR *value, BSTR *str)
 {
     if (!str) return E_POINTER;
@@ -288,7 +288,7 @@ static HRESULT RepetitionPattern_create(IRepetitionPattern **out)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT taskschd_create_repetition(IRepetitionPattern **pattern)
 {
     return RepetitionPattern_create(pattern);
@@ -302,7 +302,7 @@ typedef struct {
     WCHAR *start_boundary;
     WCHAR *end_boundary;
     BOOL enabled;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *id;
     WCHAR *execution_time_limit;
     WCHAR *random_delay;
@@ -361,7 +361,7 @@ static ULONG WINAPI DailyTrigger_Release(IDailyTrigger *iface)
         TRACE("destroying %p\n", iface);
         free(This->start_boundary);
         free(This->end_boundary);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         free(This->id);
         free(This->execution_time_limit);
         free(This->random_delay);
@@ -403,7 +403,7 @@ static HRESULT WINAPI DailyTrigger_Invoke(IDailyTrigger *iface, DISPID dispid, R
 
 static HRESULT WINAPI DailyTrigger_get_Type(IDailyTrigger *iface, TASK_TRIGGER_TYPE2 *type)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DailyTrigger *This = impl_from_IDailyTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, type);
@@ -421,7 +421,7 @@ static HRESULT WINAPI DailyTrigger_get_Type(IDailyTrigger *iface, TASK_TRIGGER_T
 
 static HRESULT WINAPI DailyTrigger_get_Id(IDailyTrigger *iface, BSTR *id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DailyTrigger *This = impl_from_IDailyTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, id);
@@ -436,7 +436,7 @@ static HRESULT WINAPI DailyTrigger_get_Id(IDailyTrigger *iface, BSTR *id)
 
 static HRESULT WINAPI DailyTrigger_put_Id(IDailyTrigger *iface, BSTR id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DailyTrigger *This = impl_from_IDailyTrigger(iface);
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(id));
@@ -451,7 +451,7 @@ static HRESULT WINAPI DailyTrigger_put_Id(IDailyTrigger *iface, BSTR id)
 
 static HRESULT WINAPI DailyTrigger_get_Repetition(IDailyTrigger *iface, IRepetitionPattern **repeat)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DailyTrigger *This = impl_from_IDailyTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, repeat);
@@ -487,7 +487,7 @@ static HRESULT WINAPI DailyTrigger_put_Repetition(IDailyTrigger *iface, IRepetit
 
 static HRESULT WINAPI DailyTrigger_get_ExecutionTimeLimit(IDailyTrigger *iface, BSTR *limit)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DailyTrigger *This = impl_from_IDailyTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, limit);
@@ -502,7 +502,7 @@ static HRESULT WINAPI DailyTrigger_get_ExecutionTimeLimit(IDailyTrigger *iface, 
 
 static HRESULT WINAPI DailyTrigger_put_ExecutionTimeLimit(IDailyTrigger *iface, BSTR limit)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DailyTrigger *This = impl_from_IDailyTrigger(iface);
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(limit));
@@ -618,7 +618,7 @@ static HRESULT WINAPI DailyTrigger_put_DaysInterval(IDailyTrigger *iface, short 
 
 static HRESULT WINAPI DailyTrigger_get_RandomDelay(IDailyTrigger *iface, BSTR *pRandomDelay)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DailyTrigger *This = impl_from_IDailyTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, pRandomDelay);
@@ -633,7 +633,7 @@ static HRESULT WINAPI DailyTrigger_get_RandomDelay(IDailyTrigger *iface, BSTR *p
 
 static HRESULT WINAPI DailyTrigger_put_RandomDelay(IDailyTrigger *iface, BSTR randomDelay)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DailyTrigger *This = impl_from_IDailyTrigger(iface);
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(randomDelay));
@@ -687,7 +687,7 @@ static HRESULT DailyTrigger_create(ITrigger **trigger)
     daily_trigger->start_boundary = NULL;
     daily_trigger->end_boundary = NULL;
     daily_trigger->enabled = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     daily_trigger->id = NULL;
     daily_trigger->execution_time_limit = NULL;
     daily_trigger->random_delay = NULL;
@@ -702,7 +702,7 @@ typedef struct {
     IRegistrationTrigger IRegistrationTrigger_iface;
     BOOL enabled;
     LONG ref;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *id;
     WCHAR *start_boundary;
     WCHAR *end_boundary;
@@ -761,7 +761,7 @@ static ULONG WINAPI RegistrationTrigger_Release(IRegistrationTrigger *iface)
     if(!ref)
     {
         TRACE("destroying %p\n", iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         free(This->id);
         free(This->start_boundary);
         free(This->end_boundary);
@@ -805,7 +805,7 @@ static HRESULT WINAPI RegistrationTrigger_Invoke(IRegistrationTrigger *iface, DI
 
 static HRESULT WINAPI RegistrationTrigger_get_Type(IRegistrationTrigger *iface, TASK_TRIGGER_TYPE2 *type)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, type);
@@ -823,7 +823,7 @@ static HRESULT WINAPI RegistrationTrigger_get_Type(IRegistrationTrigger *iface, 
 
 static HRESULT WINAPI RegistrationTrigger_get_Id(IRegistrationTrigger *iface, BSTR *id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, id);
@@ -838,7 +838,7 @@ static HRESULT WINAPI RegistrationTrigger_get_Id(IRegistrationTrigger *iface, BS
 
 static HRESULT WINAPI RegistrationTrigger_put_Id(IRegistrationTrigger *iface, BSTR id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(id));
@@ -853,7 +853,7 @@ static HRESULT WINAPI RegistrationTrigger_put_Id(IRegistrationTrigger *iface, BS
 
 static HRESULT WINAPI RegistrationTrigger_get_Repetition(IRegistrationTrigger *iface, IRepetitionPattern **repeat)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, repeat);
@@ -889,7 +889,7 @@ static HRESULT WINAPI RegistrationTrigger_put_Repetition(IRegistrationTrigger *i
 
 static HRESULT WINAPI RegistrationTrigger_get_ExecutionTimeLimit(IRegistrationTrigger *iface, BSTR *limit)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, limit);
@@ -904,7 +904,7 @@ static HRESULT WINAPI RegistrationTrigger_get_ExecutionTimeLimit(IRegistrationTr
 
 static HRESULT WINAPI RegistrationTrigger_put_ExecutionTimeLimit(IRegistrationTrigger *iface, BSTR limit)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(limit));
@@ -919,7 +919,7 @@ static HRESULT WINAPI RegistrationTrigger_put_ExecutionTimeLimit(IRegistrationTr
 
 static HRESULT WINAPI RegistrationTrigger_get_StartBoundary(IRegistrationTrigger *iface, BSTR *start)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, start);
@@ -934,7 +934,7 @@ static HRESULT WINAPI RegistrationTrigger_get_StartBoundary(IRegistrationTrigger
 
 static HRESULT WINAPI RegistrationTrigger_put_StartBoundary(IRegistrationTrigger *iface, BSTR start)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(start));
@@ -949,7 +949,7 @@ static HRESULT WINAPI RegistrationTrigger_put_StartBoundary(IRegistrationTrigger
 
 static HRESULT WINAPI RegistrationTrigger_get_EndBoundary(IRegistrationTrigger *iface, BSTR *end)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, end);
@@ -964,7 +964,7 @@ static HRESULT WINAPI RegistrationTrigger_get_EndBoundary(IRegistrationTrigger *
 
 static HRESULT WINAPI RegistrationTrigger_put_EndBoundary(IRegistrationTrigger *iface, BSTR end)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(end));
@@ -1001,7 +1001,7 @@ static HRESULT WINAPI RegistrationTrigger_put_Enabled(IRegistrationTrigger *ifac
 
 static HRESULT WINAPI RegistrationTrigger_get_Delay(IRegistrationTrigger *iface, BSTR *pDelay)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, pDelay);
@@ -1016,7 +1016,7 @@ static HRESULT WINAPI RegistrationTrigger_get_Delay(IRegistrationTrigger *iface,
 
 static HRESULT WINAPI RegistrationTrigger_put_Delay(IRegistrationTrigger *iface, BSTR delay)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RegistrationTrigger *This = impl_from_IRegistrationTrigger(iface);
 
     TRACE("(%p)->(%s)\n", This, debugstr_w(delay));
@@ -1065,7 +1065,7 @@ static HRESULT RegistrationTrigger_create(ITrigger **trigger)
     registration_trigger->IRegistrationTrigger_iface.lpVtbl = &RegistrationTrigger_vtbl;
     registration_trigger->ref = 1;
     registration_trigger->enabled = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     registration_trigger->id = NULL;
     registration_trigger->start_boundary = NULL;
     registration_trigger->end_boundary = NULL;
@@ -1088,7 +1088,7 @@ typedef struct {
     WCHAR *start_boundary;
     WCHAR *end_boundary;
     WCHAR *delay;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IRepetitionPattern *repetition;
 #endif
 } LogonTrigger;
@@ -1147,7 +1147,7 @@ static ULONG WINAPI LogonTrigger_Release(ILogonTrigger *iface)
         free(This->start_boundary);
         free(This->end_boundary);
         free(This->delay);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (This->repetition) IRepetitionPattern_Release(This->repetition);
 #endif
         free(This);
@@ -1225,7 +1225,7 @@ static HRESULT WINAPI LogonTrigger_put_Id(ILogonTrigger *iface, BSTR id)
 
 static HRESULT WINAPI LogonTrigger_get_Repetition(ILogonTrigger *iface, IRepetitionPattern **repeat)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LogonTrigger *This = impl_from_ILogonTrigger(iface);
 
     TRACE("(%p)->(%p)\n", This, repeat);
@@ -1460,7 +1460,7 @@ static HRESULT LogonTrigger_create(ITrigger **trigger)
     logon_trigger->start_boundary = NULL;
     logon_trigger->end_boundary = NULL;
     logon_trigger->delay = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     logon_trigger->repetition = NULL;
 #endif
 
@@ -1472,7 +1472,7 @@ typedef struct
 {
     ITriggerCollection ITriggerCollection_iface;
     LONG ref;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ITrigger **items;
     LONG count;
 #endif
@@ -1520,7 +1520,7 @@ static ULONG WINAPI TriggerCollection_Release(ITriggerCollection *iface)
 
     TRACE("(%p) ref=%ld\n", This, ref);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!ref)
     {
         while (This->count)
@@ -1566,7 +1566,7 @@ static HRESULT WINAPI TriggerCollection_Invoke(ITriggerCollection *iface, DISPID
 
 static HRESULT WINAPI TriggerCollection_get_Count(ITriggerCollection *iface, LONG *count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     trigger_collection *This = impl_from_ITriggerCollection(iface);
 
     TRACE("(%p)->(%p)\n", This, count);
@@ -1584,7 +1584,7 @@ static HRESULT WINAPI TriggerCollection_get_Count(ITriggerCollection *iface, LON
 
 static HRESULT WINAPI TriggerCollection_get_Item(ITriggerCollection *iface, LONG index, ITrigger **trigger)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     trigger_collection *This = impl_from_ITriggerCollection(iface);
 
     TRACE("(%p)->(%ld %p)\n", This, index, trigger);
@@ -1611,7 +1611,7 @@ static HRESULT WINAPI TriggerCollection_get__NewEnum(ITriggerCollection *iface, 
 
 static HRESULT WINAPI TriggerCollection_Create(ITriggerCollection *iface, TASK_TRIGGER_TYPE2 type, ITrigger **trigger)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     trigger_collection *This = impl_from_ITriggerCollection(iface);
     ITrigger *created, **items;
     HRESULT hr;
@@ -1636,7 +1636,7 @@ static HRESULT WINAPI TriggerCollection_Create(ITriggerCollection *iface, TASK_T
     case TASK_TRIGGER_IDLE:
     case TASK_TRIGGER_BOOT:
     case TASK_TRIGGER_SESSION_STATE_CHANGE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hr = Trigger_create(type, &created);
         break;
 #else
@@ -1686,7 +1686,7 @@ static HRESULT WINAPI TriggerCollection_Create(ITriggerCollection *iface, TASK_T
 
 static HRESULT WINAPI TriggerCollection_Remove(ITriggerCollection *iface, VARIANT index)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     trigger_collection *This = impl_from_ITriggerCollection(iface);
     VARIANT v;
     LONG i;
@@ -1711,7 +1711,7 @@ static HRESULT WINAPI TriggerCollection_Remove(ITriggerCollection *iface, VARIAN
 
 static HRESULT WINAPI TriggerCollection_Clear(ITriggerCollection *iface)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     trigger_collection *This = impl_from_ITriggerCollection(iface);
 
     TRACE("(%p)\n", This);
@@ -1747,7 +1747,7 @@ typedef struct
     IRegistrationInfo IRegistrationInfo_iface;
     LONG ref;
     WCHAR *description, *author, *version, *date, *documentation, *uri, *source;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *sddl;
 #endif
 } registration_info;
@@ -1778,7 +1778,7 @@ static ULONG WINAPI RegistrationInfo_Release(IRegistrationInfo *iface)
         free(reginfo->documentation);
         free(reginfo->uri);
         free(reginfo->source);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         free(reginfo->sddl);
 #endif
         free(reginfo);
@@ -2011,7 +2011,7 @@ static HRESULT WINAPI RegistrationInfo_put_URI(IRegistrationInfo *iface, BSTR ur
 
 static HRESULT WINAPI RegistrationInfo_get_SecurityDescriptor(IRegistrationInfo *iface, VARIANT *sddl)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     registration_info *reginfo = impl_from_IRegistrationInfo(iface);
 
     TRACE("%p,%p\n", iface, sddl);
@@ -2033,7 +2033,7 @@ static HRESULT WINAPI RegistrationInfo_get_SecurityDescriptor(IRegistrationInfo 
 
 static HRESULT WINAPI RegistrationInfo_put_SecurityDescriptor(IRegistrationInfo *iface, VARIANT sddl)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     registration_info *reginfo = impl_from_IRegistrationInfo(iface);
     WCHAR *str = NULL;
 
@@ -2127,7 +2127,7 @@ static HRESULT RegistrationInfo_create(IRegistrationInfo **obj)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct
 {
     IIdleSettings IIdleSettings_iface;
@@ -2698,7 +2698,7 @@ typedef struct
     BOOL use_unified_scheduling_engine;
     BOOL volatile_task;
     IMaintenanceSettings *maintenance_settings;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IIdleSettings *idle_settings;
     INetworkSettings *network_settings;
 #endif
@@ -2739,7 +2739,7 @@ static ULONG WINAPI TaskSettings_Release(ITaskSettings3 *iface)
         free(taskset->delete_expired_task_after);
         if (taskset->maintenance_settings)
             IMaintenanceSettings_Release(taskset->maintenance_settings);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IIdleSettings_Release(taskset->idle_settings);
         INetworkSettings_Release(taskset->network_settings);
 #endif
@@ -3205,7 +3205,7 @@ static HRESULT WINAPI TaskSettings_put_Hidden(ITaskSettings3 *iface, VARIANT_BOO
 
 static HRESULT WINAPI TaskSettings_get_IdleSettings(ITaskSettings3 *iface, IIdleSettings **settings)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TaskSettings *taskset = impl_from_ITaskSettings(iface);
 
     TRACE("%p,%p\n", iface, settings);
@@ -3224,7 +3224,7 @@ static HRESULT WINAPI TaskSettings_get_IdleSettings(ITaskSettings3 *iface, IIdle
 
 static HRESULT WINAPI TaskSettings_put_IdleSettings(ITaskSettings3 *iface, IIdleSettings *settings)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TaskSettings *taskset = impl_from_ITaskSettings(iface);
 
     TRACE("%p,%p\n", iface, settings);
@@ -3292,7 +3292,7 @@ static HRESULT WINAPI TaskSettings_put_WakeToRun(ITaskSettings3 *iface, VARIANT_
 
 static HRESULT WINAPI TaskSettings_get_NetworkSettings(ITaskSettings3 *iface, INetworkSettings **settings)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TaskSettings *taskset = impl_from_ITaskSettings(iface);
 
     TRACE("%p,%p\n", iface, settings);
@@ -3311,7 +3311,7 @@ static HRESULT WINAPI TaskSettings_get_NetworkSettings(ITaskSettings3 *iface, IN
 
 static HRESULT WINAPI TaskSettings_put_NetworkSettings(ITaskSettings3 *iface, INetworkSettings *settings)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TaskSettings *taskset = impl_from_ITaskSettings(iface);
     HRESULT hr;
 
@@ -3628,7 +3628,7 @@ static HRESULT TaskSettings_create(ITaskSettings **obj)
     taskset = malloc(sizeof(*taskset));
     if (!taskset) return E_OUTOFMEMORY;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(IdleSettings_create(&taskset->idle_settings)))
     {
         free(taskset);
@@ -3683,7 +3683,7 @@ typedef struct
     TASK_PROCESSTOKENSID_TYPE process_token_sid_type;
     WCHAR **privileges;
     LONG privilege_count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *id;
     WCHAR *display_name;
     WCHAR *user_id;
@@ -3720,7 +3720,7 @@ static ULONG WINAPI Principal_Release(IPrincipal *iface)
         while (principal->privilege_count)
             free(principal->privileges[--principal->privilege_count]);
         free(principal->privileges);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         free(principal->id);
         free(principal->display_name);
         free(principal->user_id);
@@ -3789,7 +3789,7 @@ static HRESULT WINAPI Principal_Invoke(IPrincipal *iface, DISPID dispid, REFIID 
     return dispatch_invoke(&IID_IPrincipal, (IDispatch *)iface, dispid, riid, flags, params, result, excepinfo, argerr);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT principal_get_account(const WCHAR *value, BSTR *str)
 {
     WCHAR name[256], domain[256];
@@ -3814,7 +3814,7 @@ static HRESULT principal_get_account(const WCHAR *value, BSTR *str)
 #endif
 static HRESULT WINAPI Principal_get_Id(IPrincipal *iface, BSTR *id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%p\n", iface, id);
@@ -3828,7 +3828,7 @@ static HRESULT WINAPI Principal_get_Id(IPrincipal *iface, BSTR *id)
 
 static HRESULT WINAPI Principal_put_Id(IPrincipal *iface, BSTR id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%s\n", iface, debugstr_w(id));
@@ -3842,7 +3842,7 @@ static HRESULT WINAPI Principal_put_Id(IPrincipal *iface, BSTR id)
 
 static HRESULT WINAPI Principal_get_DisplayName(IPrincipal *iface, BSTR *name)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%p\n", iface, name);
@@ -3856,7 +3856,7 @@ static HRESULT WINAPI Principal_get_DisplayName(IPrincipal *iface, BSTR *name)
 
 static HRESULT WINAPI Principal_put_DisplayName(IPrincipal *iface, BSTR name)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%s\n", iface, debugstr_w(name));
@@ -3870,7 +3870,7 @@ static HRESULT WINAPI Principal_put_DisplayName(IPrincipal *iface, BSTR name)
 
 static HRESULT WINAPI Principal_get_UserId(IPrincipal *iface, BSTR *user_id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%p\n", iface, user_id);
@@ -3884,7 +3884,7 @@ static HRESULT WINAPI Principal_get_UserId(IPrincipal *iface, BSTR *user_id)
 
 static HRESULT WINAPI Principal_put_UserId(IPrincipal *iface, BSTR user_id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%s\n", iface, debugstr_w(user_id));
@@ -3898,7 +3898,7 @@ static HRESULT WINAPI Principal_put_UserId(IPrincipal *iface, BSTR user_id)
 
 static HRESULT WINAPI Principal_get_LogonType(IPrincipal *iface, TASK_LOGON_TYPE *logon_type)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%p\n", iface, logon_type);
@@ -3916,7 +3916,7 @@ static HRESULT WINAPI Principal_get_LogonType(IPrincipal *iface, TASK_LOGON_TYPE
 
 static HRESULT WINAPI Principal_put_LogonType(IPrincipal *iface, TASK_LOGON_TYPE logon_type)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%u\n", iface, logon_type);
@@ -3934,7 +3934,7 @@ static HRESULT WINAPI Principal_put_LogonType(IPrincipal *iface, TASK_LOGON_TYPE
 
 static HRESULT WINAPI Principal_get_GroupId(IPrincipal *iface, BSTR *group_id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%p\n", iface, group_id);
@@ -3948,7 +3948,7 @@ static HRESULT WINAPI Principal_get_GroupId(IPrincipal *iface, BSTR *group_id)
 
 static HRESULT WINAPI Principal_put_GroupId(IPrincipal *iface, BSTR group_id)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%s\n", iface, debugstr_w(group_id));
@@ -3962,7 +3962,7 @@ static HRESULT WINAPI Principal_put_GroupId(IPrincipal *iface, BSTR group_id)
 
 static HRESULT WINAPI Principal_get_RunLevel(IPrincipal *iface, TASK_RUNLEVEL_TYPE *run_level)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%p\n", iface, run_level);
@@ -3980,7 +3980,7 @@ static HRESULT WINAPI Principal_get_RunLevel(IPrincipal *iface, TASK_RUNLEVEL_TY
 
 static HRESULT WINAPI Principal_put_RunLevel(IPrincipal *iface, TASK_RUNLEVEL_TYPE run_level)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Principal *principal = impl_from_IPrincipal(iface);
 
     TRACE("%p,%u\n", iface, run_level);
@@ -4203,7 +4203,7 @@ static HRESULT Principal_create(IPrincipal **obj)
     principal->process_token_sid_type = TASK_PROCESSTOKENSID_DEFAULT;
     principal->privileges = NULL;
     principal->privilege_count = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     principal->id = NULL;
     principal->display_name = NULL;
     principal->user_id = NULL;
@@ -4504,7 +4504,7 @@ typedef struct
 {
     IActionCollection IActionCollection_iface;
     LONG ref;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IAction **items;
     LONG count;
     WCHAR *context;
@@ -4530,7 +4530,7 @@ static ULONG WINAPI Actions_Release(IActionCollection *iface)
     if (!ref)
     {
         TRACE("destroying %p\n", iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         while (actions->count)
             IAction_Release(actions->items[--actions->count]);
         free(actions->items);
@@ -4592,7 +4592,7 @@ static HRESULT WINAPI Actions_Invoke(IActionCollection *iface, DISPID dispid, RE
 
 static HRESULT WINAPI Actions_get_Count(IActionCollection *iface, LONG *count)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Actions *actions = impl_from_IActionCollection(iface);
 
     TRACE("%p,%p\n", iface, count);
@@ -4609,7 +4609,7 @@ static HRESULT WINAPI Actions_get_Count(IActionCollection *iface, LONG *count)
 
 static HRESULT WINAPI Actions_get_Item(IActionCollection *iface, LONG index, IAction **action)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Actions *actions = impl_from_IActionCollection(iface);
 
     TRACE("%p,%ld,%p\n", iface, index, action);
@@ -4646,7 +4646,7 @@ static HRESULT WINAPI Actions_put_XmlText(IActionCollection *iface, BSTR xml)
 
 static HRESULT WINAPI Actions_Create(IActionCollection *iface, TASK_ACTION_TYPE type, IAction **action)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Actions *actions = impl_from_IActionCollection(iface);
     IAction *created, **items;
     HRESULT hr;
@@ -4702,7 +4702,7 @@ static HRESULT WINAPI Actions_Create(IActionCollection *iface, TASK_ACTION_TYPE 
 
 static HRESULT WINAPI Actions_Remove(IActionCollection *iface, VARIANT index)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Actions *actions = impl_from_IActionCollection(iface);
     VARIANT v;
     LONG i;
@@ -4726,7 +4726,7 @@ static HRESULT WINAPI Actions_Remove(IActionCollection *iface, VARIANT index)
 
 static HRESULT WINAPI Actions_Clear(IActionCollection *iface)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Actions *actions = impl_from_IActionCollection(iface);
 
     TRACE("%p\n", iface);
@@ -4742,7 +4742,7 @@ static HRESULT WINAPI Actions_Clear(IActionCollection *iface)
 
 static HRESULT WINAPI Actions_get_Context(IActionCollection *iface, BSTR *ctx)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Actions *actions = impl_from_IActionCollection(iface);
 
     TRACE("%p,%p\n", iface, ctx);
@@ -4756,7 +4756,7 @@ static HRESULT WINAPI Actions_get_Context(IActionCollection *iface, BSTR *ctx)
 
 static HRESULT WINAPI Actions_put_Context(IActionCollection *iface, BSTR ctx)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Actions *actions = impl_from_IActionCollection(iface);
 
     TRACE("%p,%s\n", iface, debugstr_w(ctx));
@@ -4798,7 +4798,7 @@ static HRESULT Actions_create(IActionCollection **obj)
 
     actions->IActionCollection_iface.lpVtbl = &Actions_vtbl;
     actions->ref = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     actions->items = NULL;
     actions->count = 0;
     actions->context = NULL;
@@ -4937,7 +4937,7 @@ static HRESULT WINAPI TaskDefinition_put_RegistrationInfo(ITaskDefinition *iface
 
     TRACE("%p,%p\n", iface, info);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (info)
         IRegistrationInfo_AddRef(info);
 
@@ -4972,7 +4972,7 @@ static HRESULT WINAPI TaskDefinition_get_Triggers(ITaskDefinition *iface, ITrigg
         if (!collection) return E_OUTOFMEMORY;
 
         collection->ITriggerCollection_iface.lpVtbl = &TriggerCollection_vtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         collection->items = NULL;
         collection->count = 0;
 #endif
@@ -4990,7 +4990,7 @@ static HRESULT WINAPI TaskDefinition_put_Triggers(ITaskDefinition *iface, ITrigg
 
     TRACE("%p,%p\n", iface, triggers);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (triggers)
         ITriggerCollection_AddRef(triggers);
 
@@ -5038,7 +5038,7 @@ static HRESULT WINAPI TaskDefinition_put_Settings(ITaskDefinition *iface, ITaskS
 
     TRACE("%p,%p\n", iface, settings);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (settings)
         ITaskSettings_AddRef(settings);
 
@@ -5125,7 +5125,7 @@ static HRESULT WINAPI TaskDefinition_put_Principal(ITaskDefinition *iface, IPrin
 
     TRACE("%p,%p\n", iface, principal);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (principal)
         IPrincipal_AddRef(principal);
 
@@ -5173,7 +5173,7 @@ static HRESULT WINAPI TaskDefinition_put_Actions(ITaskDefinition *iface, IAction
 
     TRACE("%p,%p\n", iface, actions);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (actions)
         IActionCollection_AddRef(actions);
 
@@ -5242,7 +5242,7 @@ static inline HRESULT write_element_end(IStream *stream, const WCHAR *name)
     return write_stringW(stream, L">\n");
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT write_escaped(IStream *stream, const WCHAR *str)
 {
     HRESULT hr = S_OK;
@@ -5275,7 +5275,7 @@ static inline HRESULT write_text_value(IStream *stream, const WCHAR *name, const
     write_stringW(stream, L"<");
     write_stringW(stream, name);
     write_stringW(stream, L">");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     write_escaped(stream, value);
 #else
     write_stringW(stream, value);
@@ -5474,7 +5474,7 @@ static HRESULT write_registration_info(IStream *stream, IRegistrationInfo *regin
             VariantClear(&var);
             if (hr != S_OK) return hr;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (V_VT(&var) != VT_EMPTY)
 #else
         else
@@ -5487,7 +5487,7 @@ static HRESULT write_registration_info(IStream *stream, IRegistrationInfo *regin
     return write_element_end(stream, L"RegistrationInfo");
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT principal_get_stored_ids(IPrincipal *iface, BSTR *user_id, BSTR *group_id)
 {
     HRESULT hr;
@@ -5778,7 +5778,7 @@ const WCHAR *string_from_instances_policy(TASK_INSTANCES_POLICY policy)
     return L"<error>";
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT write_idle_settings(IStream *stream, IIdleSettings *idle)
 {
     VARIANT_BOOL bval;
@@ -5973,7 +5973,7 @@ static HRESULT write_settings(IStream *stream, ITaskSettings *settings)
     }
     if (SUCCEEDED(hr = ITaskSettings_get_IdleSettings(settings, &idle_settings)))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hr = write_idle_settings(stream, idle_settings);
         IIdleSettings_Release(idle_settings);
         if (FAILED(hr))
@@ -5985,7 +5985,7 @@ static HRESULT write_settings(IStream *stream, ITaskSettings *settings)
     }
     if (SUCCEEDED(hr = ITaskSettings_get_NetworkSettings(settings, &network_settings)))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         hr = S_OK;
         if (SUCCEEDED(ITaskSettings_get_RunOnlyIfNetworkAvailable(settings, &bval)) && bval)
             hr = write_network_settings(stream, network_settings);
@@ -6026,7 +6026,7 @@ static HRESULT write_settings(IStream *stream, ITaskSettings *settings)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT write_open_element(IStream *stream, const WCHAR *name, const WCHAR *attr, const WCHAR *value)
 {
     if (!value || !*value)
@@ -6486,7 +6486,7 @@ static HRESULT write_action(IStream *stream, IAction *action)
 #endif
 static HRESULT write_triggers(IStream *stream, ITriggerCollection *triggers)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LONG count = 0, i;
     HRESULT hr;
 
@@ -6522,7 +6522,7 @@ static HRESULT write_triggers(IStream *stream, ITriggerCollection *triggers)
 
 static HRESULT write_actions(IStream *stream, IActionCollection *actions)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LONG count = 0, i;
     HRESULT hr;
     BSTR str;
@@ -6585,7 +6585,7 @@ static HRESULT WINAPI TaskDefinition_get_XmlText(ITaskDefinition *iface, BSTR *x
         return hr;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = write_stringW(stream, L"<?xml version=\"1.0\" encoding=\"UTF-16\"?>\n");
     if (hr != S_OK) goto failed;
 
@@ -6707,7 +6707,7 @@ static HRESULT read_int_value(IXmlReader *reader, int *int_val)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT skip_element(IXmlReader *reader)
 {
     XmlNodeType type;
@@ -7578,7 +7578,7 @@ static HRESULT read_exec_action(IXmlReader *reader, IActionCollection *actions)
 #endif
 static HRESULT read_triggers(IXmlReader *reader, ITaskDefinition *taskdef)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL empty = IXmlReader_IsEmptyElement(reader);
     ITriggerCollection *triggers;
     const WCHAR *name;
@@ -7676,7 +7676,7 @@ static HRESULT read_principal_attributes(IXmlReader *reader, IPrincipal *princip
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT read_required_privileges(IXmlReader *reader, IPrincipal2 *principal2)
 {
     const WCHAR *name;
@@ -7726,7 +7726,7 @@ static HRESULT read_principal(IXmlReader *reader, IPrincipal *principal)
     XmlNodeType type;
     const WCHAR *name;
     WCHAR *value;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL logon_seen = FALSE;
     BSTR str;
 
@@ -7757,7 +7757,7 @@ static HRESULT read_principal(IXmlReader *reader, IPrincipal *principal)
             TRACE("/%s\n", debugstr_w(name));
 
             if (!lstrcmpW(name, L"Principal"))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 if (logon_seen)
                     return S_OK;
@@ -7801,7 +7801,7 @@ static HRESULT read_principal(IXmlReader *reader, IPrincipal *principal)
 
                     if (!lstrcmpW(value, L"InteractiveToken"))
                         logon = TASK_LOGON_INTERACTIVE_TOKEN;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     else if (!lstrcmpW(value, L"Password"))
                         logon = TASK_LOGON_PASSWORD;
                     else if (!lstrcmpW(value, L"S4U"))
@@ -7812,7 +7812,7 @@ static HRESULT read_principal(IXmlReader *reader, IPrincipal *principal)
                     else
                         FIXME("unhandled LogonType %s\n", debugstr_w(value));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     if (SUCCEEDED(IPrincipal_put_LogonType(principal, logon)))
                         logon_seen = TRUE;
 #else
@@ -7829,7 +7829,7 @@ static HRESULT read_principal(IXmlReader *reader, IPrincipal *principal)
 
                     if (!lstrcmpW(value, L"LeastPrivilege"))
                         level = TASK_RUNLEVEL_LUA;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     else if (!lstrcmpW(value, L"HighestAvailable"))
                         level = TASK_RUNLEVEL_HIGHEST;
 #endif
@@ -7839,7 +7839,7 @@ static HRESULT read_principal(IXmlReader *reader, IPrincipal *principal)
                     IPrincipal_put_RunLevel(principal, level);
                 }
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (!lstrcmpW(name, L"GroupId"))
             {
                 hr = read_text_value(reader, &value);
@@ -7968,7 +7968,7 @@ static HRESULT read_principals(IXmlReader *reader, ITaskDefinition *taskdef)
 
 static HRESULT read_actions(IXmlReader *reader, ITaskDefinition *taskdef)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL empty = IXmlReader_IsEmptyElement(reader);
     IActionCollection *actions;
     const WCHAR *name;
@@ -8033,7 +8033,7 @@ static HRESULT read_actions(IXmlReader *reader, ITaskDefinition *taskdef)
 
 static HRESULT read_idle_settings(IXmlReader *reader, ITaskSettings *taskset)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     VARIANT_BOOL bool_val;
     IIdleSettings *idle;
     XmlNodeType type;
@@ -8113,7 +8113,7 @@ static HRESULT read_idle_settings(IXmlReader *reader, ITaskSettings *taskset)
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT read_network_settings(IXmlReader *reader, ITaskSettings *taskset)
 {
     INetworkSettings *network;
@@ -8399,7 +8399,7 @@ static HRESULT read_settings(IXmlReader *reader, ITaskSettings *taskset)
                 hr = read_idle_settings(reader, taskset);
                 if (hr != S_OK) return hr;
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (!lstrcmpW(name, L"NetworkSettings"))
             {
                 hr = read_network_settings(reader, taskset);
@@ -8506,7 +8506,7 @@ static HRESULT read_registration_info(IXmlReader *reader, IRegistrationInfo *inf
                 if (hr == S_OK)
                     IRegistrationInfo_put_Source(info, value);
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             else if (!lstrcmpW(name, L"SecurityDescriptor"))
             {
                 hr = read_text_value(reader, &value);
@@ -8718,7 +8718,7 @@ static HRESULT read_xml(IXmlReader *reader, ITaskDefinition *taskdef)
                 return read_task(reader, taskdef);
             }
             else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 return SCHED_E_UNEXPECTEDNODE;
 #else
                 FIXME("unhandled XML element %s\n", debugstr_w(name));

@@ -191,7 +191,7 @@ int CDECL _getch_nolock(void)
 
             if (ir.Event.KeyEvent.uChar.AsciiChar)
             {
-                retval = ir.Event.KeyEvent.uChar.AsciiChar;
+                retval = (unsigned char)ir.Event.KeyEvent.uChar.AsciiChar;
                 break;
             }
 
@@ -507,8 +507,7 @@ int CDECL _kbhit(void)
 static int puts_clbk_console_a(void *ctx, int len, const char *str)
 {
     LOCK_CONSOLE;
-    if(!WriteConsoleA(msvcrt_output_console(), str, len, NULL, NULL))
-        len = -1;
+    WriteConsoleA(msvcrt_output_console(), str, len, NULL, NULL);
     UNLOCK_CONSOLE;
     return len;
 }
@@ -648,7 +647,7 @@ int CDECL __conio_common_vcwprintf(unsigned __int64 options, const wchar_t* form
 
 #endif /* _MSVCR_VER>=140 */
 
-#if defined(__REACTOS__) && _MSVCR_VER<=120
+#if defined(__LIBERNT__) && _MSVCR_VER<=120
 static int vcprintf_p_opt_a(const char *format, DWORD options, _locale_t locale, va_list valist)
 {
     printf_arg args_ctx[_ARGMAX+1];

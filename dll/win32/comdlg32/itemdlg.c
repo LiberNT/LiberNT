@@ -83,6 +83,9 @@ typedef struct {
     struct list sub_cctrls;
     struct list sub_cctrls_entry;
     struct list sub_items;
+#ifdef __LIBERNT__
+    LPWSTR label;
+#endif
 } customctrl;
 
 typedef struct {
@@ -109,6 +112,9 @@ typedef struct FileDialogImpl {
     COMDLG_FILTERSPEC *filterspecs;
     UINT filterspec_count;
     UINT filetypeindex;
+#ifdef __LIBERNT__
+    BOOL filetypeindex_set;
+#endif
 
     struct list events_clients;
     DWORD events_next_cookie;
@@ -471,7 +477,7 @@ static void set_current_filter(FileDialogImpl *This, LPCWSTR str)
 
 static BOOL set_file_name(FileDialogImpl *This, LPCWSTR str)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPWSTR filename = str ? StrDupW(str) : NULL;
 
     if (str && !filename) return FALSE;
@@ -479,13 +485,13 @@ static BOOL set_file_name(FileDialogImpl *This, LPCWSTR str)
     if(This->set_filename)
         LocalFree(This->set_filename);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->set_filename = filename;
 #else
     This->set_filename = str ? StrDupW(str) : NULL;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (filename && wcspbrk(filename, L"*?"))
         set_current_filter(This, filename);
 #else
@@ -503,7 +509,7 @@ static void fill_filename_from_selection(FileDialogImpl *This)
     HRESULT hr;
     DWORD item_count;
     UINT valid_count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SIZE_T len_total;
     UINT i;
 #else
@@ -517,7 +523,7 @@ static void fill_filename_from_selection(FileDialogImpl *This)
     if(FAILED(hr) || !item_count)
         return;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((SIZE_T)item_count > ~(SIZE_T)0 / sizeof(*names)) return;
     names = malloc(item_count*sizeof(*names));
     if (!names) return;
@@ -538,26 +544,26 @@ static void fill_filename_from_selection(FileDialogImpl *This)
             if(SUCCEEDED(hr) &&
                (( (This->options & FOS_PICKFOLDERS) && !(attr & SFGAO_FOLDER)) ||
                 (!(This->options & FOS_PICKFOLDERS) &&  (attr & SFGAO_FOLDER))))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 IShellItem_Release(psi);
 #endif
                 continue;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             }
 #endif
 
             hr = IShellItem_GetDisplayName(psi, (This->options & FOS_PICKFOLDERS) ? SIGDN_FILESYSPATH : SIGDN_PARENTRELATIVEPARSING, &names[valid_count]);
             if(SUCCEEDED(hr))
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 SIZE_T name_length = (SIZE_T)lstrlenW(names[valid_count]) + 3;
 
 #else
                 len_total += lstrlenW(names[valid_count]) + 3;
 #endif
                 valid_count++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (name_length > ~(SIZE_T)0 / sizeof(WCHAR) - len_total)
                 {
                     IShellItem_Release(psi);
@@ -573,7 +579,7 @@ static void fill_filename_from_selection(FileDialogImpl *This)
     if(valid_count == 1)
     {
         set_file_name(This, names[0]);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         CoTaskMemFree(names[0]);
 #endif
     }
@@ -582,7 +588,7 @@ static void fill_filename_from_selection(FileDialogImpl *This)
         LPWSTR string = malloc(sizeof(WCHAR)*len_total);
         LPWSTR cur_point = string;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!string) goto done;
 #endif
         for(i = 0; i < valid_count; i++)
@@ -593,7 +599,7 @@ static void fill_filename_from_selection(FileDialogImpl *This)
             cur_point += lstrlenW(file);
             *cur_point++ = '\"';
             *cur_point++ = ' ';
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             CoTaskMemFree(file);
 #endif
         }
@@ -603,7 +609,7 @@ static void fill_filename_from_selection(FileDialogImpl *This)
         free(string);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 done:
     for (i = 0; i < valid_count; i++) CoTaskMemFree(names[i]);
 #endif
@@ -632,6 +638,46 @@ static LPWSTR get_first_ext_from_spec(LPWSTR buf, LPCWSTR spec)
 
     return ext;
 }
+
+#ifdef __LIBERNT__
+static BOOL spec_has_ext(LPCWSTR spec, LPCWSTR ext)
+{
+    WCHAR pattern[MAX_PATH];
+    LPCWSTR end;
+    INT len;
+
+    while(*spec)
+    {
+        while(*spec == ' ')
+            spec++;
+        end = StrChrW(spec, ';');
+        len = end ? end - spec : lstrlenW(spec);
+        if(len < ARRAY_SIZE(pattern))
+        {
+            lstrcpynW(pattern, spec, len + 1);
+            StrTrimW(pattern, L" ");
+            if(!lstrcmpiW(PathFindExtensionW(pattern), ext))
+                return TRUE;
+        }
+        if(!end)
+            break;
+        spec = end + 1;
+    }
+    return FALSE;
+}
+
+static BOOL is_registered_ext(LPCWSTR ext)
+{
+    HKEY key;
+
+    if(ext[0] != '.' || !ext[1])
+        return FALSE;
+    if(RegOpenKeyExW(HKEY_CLASSES_ROOT, ext, 0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+        return FALSE;
+    RegCloseKey(key);
+    return TRUE;
+}
+#endif
 
 static BOOL shell_item_exists(IShellItem* shellitem)
 {
@@ -685,7 +731,7 @@ static HRESULT on_default_action(FileDialogImpl *This)
     TRACE("Acting on %d file(s).\n", file_count);
 
     pidla = malloc(sizeof(LPITEMIDLIST) * file_count);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!pidla)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -729,10 +775,38 @@ static HRESULT on_default_action(FileDialogImpl *This)
 
             if(This->dlg_type == ITEMDLG_TYPE_SAVE)
             {
+#ifdef __LIBERNT__
+                WCHAR defextbuf[MAX_PATH];
+
+                if(This->default_ext)
+                {
+                    lstrcpynW(defextbuf, L".", ARRAY_SIZE(defextbuf));
+                    StrCatBuffW(defextbuf, This->default_ext, ARRAY_SIZE(defextbuf));
+                    if(This->current_filter && spec_has_ext(This->current_filter, defextbuf))
+                        newext = defextbuf;
+                }
+                else
+                {
+                    newext = NULL;
+                }
+#endif
+
                 if(newext)
                 {
-                    WCHAR *ext = PathFindExtensionW(canon_filename);
+                    WCHAR *ext;
+#ifdef __LIBERNT__
+                    UINT name_len = lstrlenW(fn_iter), canon_len = lstrlenW(canon_filename);
+
+                    if(name_len && fn_iter[name_len - 1] == '.' && canon_len &&
+                       canon_filename[canon_len - 1] != '.' && canon_len + 1 < MAX_PATH)
+                        lstrcatW(canon_filename, L".");
+#endif
+                    ext = PathFindExtensionW(canon_filename);
+#ifdef __LIBERNT__
+                    if(lstrcmpiW(ext, newext) && !is_registered_ext(ext))
+#else
                     if(lstrcmpiW(ext, newext))
+#endif
                         lstrcatW(canon_filename, newext);
                 }
             }
@@ -762,7 +836,7 @@ static HRESULT on_default_action(FileDialogImpl *This)
             filter = fn_iter;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         pidla[i] = ILCreateFromPathW(canon_filename);
         if(!pidla[i])
             pidla[i] = SHSimpleIDListFromPath(canon_filename);
@@ -778,7 +852,7 @@ static HRESULT on_default_action(FileDialogImpl *This)
 
 
     if((This->options & FOS_PICKFOLDERS) && open_action == ONOPEN_BROWSE)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         if(psf_parent)
             IShellFolder_Release(psf_parent);
@@ -1025,6 +1099,59 @@ static inline customctrl *get_cctrl(FileDialogImpl *This, DWORD ctlid)
     return NULL;
 }
 
+#ifdef __LIBERNT__
+static void ctrl_resize_text(HWND hctrl, LPCWSTR text, UINT min_width, UINT max_width, BOOL multiline)
+{
+    UINT final_width;
+    UINT lines, final_height;
+    SIZE size;
+    RECT rc;
+    HDC hdc;
+    const WCHAR *c;
+    HFONT font;
+
+    hdc = GetDC(hctrl);
+    font = (HFONT)SendMessageW(hctrl, WM_GETFONT, 0, 0);
+    font = SelectObject(hdc, font);
+    GetTextExtentPoint32W(hdc, text, lstrlenW(text), &size);
+    SelectObject(hdc, font);
+    ReleaseDC(hctrl, hdc);
+
+    if(text[0] && multiline)
+    {
+        /* FIXME: line-wrap */
+        for(lines = 1, c = text; *c != '\0'; c++)
+            if(*c == '\n') lines++;
+
+        final_height = size.cy*lines + 2*4;
+    }
+    else
+    {
+        GetWindowRect(hctrl, &rc);
+        final_height = rc.bottom - rc.top;
+    }
+
+    final_width = min(max(size.cx, min_width) + 4, max_width);
+    SetWindowPos(hctrl, NULL, 0, 0, final_width, final_height,
+                 SWP_NOZORDER | SWP_NOMOVE | SWP_NOACTIVATE);
+}
+
+static void ctrl_resize(HWND hctrl, UINT min_width, UINT max_width, BOOL multiline)
+{
+    LPWSTR text;
+    UINT len;
+
+    TRACE("\n");
+
+    len = SendMessageW(hctrl, WM_GETTEXTLENGTH, 0, 0);
+    text = malloc(sizeof(WCHAR)*(len+1));
+    if(!text) return;
+    SendMessageW(hctrl, WM_GETTEXT, len+1, (LPARAM)text);
+    text[len] = 0;
+    ctrl_resize_text(hctrl, text, min_width, max_width, multiline);
+    free(text);
+}
+#else
 static void ctrl_resize(HWND hctrl, UINT min_width, UINT max_width, BOOL multiline)
 {
     LPWSTR text;
@@ -1070,6 +1197,7 @@ static void ctrl_resize(HWND hctrl, UINT min_width, UINT max_width, BOOL multili
 
     free(text);
 }
+#endif
 
 static UINT ctrl_get_height(customctrl *ctrl) {
     RECT rc;
@@ -1103,6 +1231,9 @@ static void ctrl_free(customctrl *ctrl)
     }
 
     DestroyWindow(ctrl->hwnd);
+#ifdef __LIBERNT__
+    free(ctrl->label);
+#endif
     free(ctrl);
 }
 
@@ -1127,7 +1258,11 @@ static void customctrl_resize(FileDialogImpl *This, customctrl *ctrl)
         break;
     case IDLG_CCTRL_VISUALGROUP:
         total_height = 0;
+#ifdef __LIBERNT__
+        ctrl_resize_text(ctrl->hwnd, ctrl->label ? ctrl->label : L"", 0, This->cctrl_indent, TRUE);
+#else
         ctrl_resize(ctrl->hwnd, 0, This->cctrl_indent, TRUE);
+#endif
 
         LIST_FOR_EACH_ENTRY(sub_ctrl, &ctrl->sub_cctrls, customctrl, sub_cctrls_entry)
         {
@@ -1293,6 +1428,22 @@ static LRESULT CALLBACK notifysink_proc(HWND hwnd, UINT message, WPARAM wparam, 
     case WM_NCCREATE:         return notifysink_on_create(hwnd, (CREATESTRUCTW*)lparam);
     case WM_COMMAND:          return notifysink_on_wm_command(This, hwnd, wparam, lparam);
     case WM_NOTIFY:           return notifysink_on_wm_notify(This, hwnd, wparam, lparam);
+#ifdef __LIBERNT__
+    case WM_DRAWITEM:
+    {
+        const DRAWITEMSTRUCT *dis = (const DRAWITEMSTRUCT *)lparam;
+        RECT text_rc;
+
+        ctrl = (customctrl*)GetWindowLongPtrW(dis->hwndItem, GWLP_USERDATA);
+        if(!ctrl || ctrl->type != IDLG_CCTRL_VISUALGROUP)
+            break;
+        text_rc = dis->rcItem;
+        FillRect(dis->hDC, &text_rc, GetSysColorBrush(COLOR_3DFACE));
+        if(ctrl->label)
+            DrawTextW(dis->hDC, ctrl->label, -1, &text_rc, DT_LEFT | DT_WORDBREAK);
+        return TRUE;
+    }
+#endif
     case WM_SIZE:
         hwnd_child = GetPropW(hwnd, L"nfs_child");
         ctrl = (customctrl*)GetWindowLongPtrW(hwnd_child, GWLP_USERDATA);
@@ -1550,7 +1701,7 @@ static void ctrl_container_reparent(FileDialogImpl *This, HWND parent)
         wndstyle |= WS_POPUP;
         SetWindowLongW(This->cctrls_hwnd, GWL_STYLE, wndstyle);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SetParent(This->cctrls_hwnd, HWND_MESSAGE);
 #else
         SetParent(This->cctrls_hwnd, NULL);
@@ -2050,7 +2201,7 @@ static HRESULT init_explorerbrowser(FileDialogImpl *This)
         ERR("Advise (ExplorerBrowser) failed.\n");
 
     /* Get previous options? */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     fos.ViewMode = 0;
     fos.fFlags = FWF_AUTOARRANGE;
 #else
@@ -2266,6 +2417,10 @@ static LRESULT on_wm_initdialog(HWND hwnd, LPARAM lParam)
     update_control_text(This);
     update_layout(This);
 
+#ifdef __LIBERNT__
+    if(This->filterspec_count)
+        This->filetypeindex_set = TRUE;
+#endif
     if(This->filterspec_count)
         events_OnTypeChange(This);
 
@@ -2361,12 +2516,19 @@ static LRESULT on_browse_forward(FileDialogImpl *This)
 
 static LRESULT on_command_filetype(FileDialogImpl *This, WPARAM wparam, LPARAM lparam)
 {
+#ifdef __LIBERNT__
+    if(HIWORD(wparam) == CBN_SELCHANGE || HIWORD(wparam) == CBN_SELENDOK)
+#else
     if(HIWORD(wparam) == CBN_SELCHANGE)
+#endif
     {
         LPWSTR filename = NULL;
         UINT prev_index = This->filetypeindex;
 
         This->filetypeindex = SendMessageW((HWND)lparam, CB_GETCURSEL, 0, 0);
+#ifdef __LIBERNT__
+        This->filetypeindex_set = TRUE;
+#endif
         TRACE("File type selection changed to %d.\n", This->filetypeindex);
 
         if(prev_index == This->filetypeindex)
@@ -2672,6 +2834,9 @@ static HRESULT WINAPI IFileDialog2_fnSetFileTypeIndex(IFileDialog2 *iface, UINT 
     iFileType = max(iFileType, 1);
     iFileType = min(iFileType, This->filterspec_count);
     This->filetypeindex = iFileType-1;
+#ifdef __LIBERNT__
+    This->filetypeindex_set = TRUE;
+#endif
 
     set_current_filter(This, This->filterspecs[This->filetypeindex].pszSpec);
 
@@ -2686,7 +2851,11 @@ static HRESULT WINAPI IFileDialog2_fnGetFileTypeIndex(IFileDialog2 *iface, UINT 
     if(!piFileType)
         return E_INVALIDARG;
 
+#ifdef __LIBERNT__
+    if(This->filterspec_count == 0 || !This->filetypeindex_set)
+#else
     if(This->filterspec_count == 0)
+#endif
         *piFileType = 0;
     else
         *piFileType = This->filetypeindex + 1;
@@ -2704,7 +2873,7 @@ static HRESULT WINAPI IFileDialog2_fnAdvise(IFileDialog2 *iface, IFileDialogEven
         return E_INVALIDARG;
 
     client = malloc(sizeof(events_client));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!client)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2954,7 +3123,7 @@ static HRESULT WINAPI IFileDialog2_fnAddPlace(IFileDialog2 *iface, IShellItem *p
 {
     FileDialogImpl *This = impl_from_IFileDialog2(iface);
     FIXME("stub - %p (%p, %d)\n", This, psi, fdap);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (fdap != FDAP_BOTTOM && fdap != FDAP_TOP)
         return E_INVALIDARG;
 #endif
@@ -2995,7 +3164,7 @@ static HRESULT WINAPI IFileDialog2_fnClearClientData(IFileDialog2 *iface)
 {
     FileDialogImpl *This = impl_from_IFileDialog2(iface);
     FIXME("stub - %p\n", This);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID(&This->client_guid, &GUID_NULL))
         return E_FAIL;
 #endif
@@ -3006,7 +3175,7 @@ static HRESULT WINAPI IFileDialog2_fnSetFilter(IFileDialog2 *iface, IShellItemFi
 {
     FileDialogImpl *This = impl_from_IFileDialog2(iface);
     FIXME("stub - %p (%p)\n", This, pFilter);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!pFilter)
         return S_OK;
 #endif
@@ -3030,11 +3199,14 @@ static HRESULT WINAPI IFileDialog2_fnSetNavigationRoot(IFileDialog2 *iface, IShe
 {
     FileDialogImpl *This = impl_from_IFileDialog2(iface);
     FIXME("stub - %p (%p)\n", This, psi);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!psi)
         return E_INVALIDARG;
-#endif
+    /* TODO: restrict navigation to the given root */
+    return S_OK;
+#else
     return E_NOTIMPL;
+#endif
 }
 
 static const IFileDialog2Vtbl vt_IFileDialog2 = {
@@ -3484,12 +3656,35 @@ static HRESULT WINAPI IFileSaveDialog_fnSetFilter(IFileSaveDialog *iface, IShell
 static HRESULT WINAPI IFileSaveDialog_fnSetSaveAsItem(IFileSaveDialog* iface, IShellItem *psi)
 {
     FileDialogImpl *This = impl_from_IFileSaveDialog(iface);
-    FIXME("stub - %p (%p)\n", This, psi);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+    IShellItem *parent;
+    LPWSTR name;
+    HRESULT hr;
+
+    TRACE("%p (%p)\n", This, psi);
+
     if (!psi)
         return S_OK;
-#endif
+
+    hr = IShellItem_GetParent(psi, &parent);
+    if (FAILED(hr))
+        return hr == E_OUTOFMEMORY ? hr : MK_E_NOOBJECT;
+
+    hr = IShellItem_GetDisplayName(psi, SIGDN_PARENTRELATIVEPARSING, &name);
+    if (SUCCEEDED(hr))
+    {
+        hr = IFileDialog2_SetFolder(&This->IFileDialog2_iface, parent);
+        if (SUCCEEDED(hr))
+            hr = IFileDialog2_SetFileName(&This->IFileDialog2_iface, name);
+        CoTaskMemFree(name);
+    }
+    IShellItem_Release(parent);
+    /* TODO: keep the item for the property handling of the save */
+    return hr;
+#else
+    FIXME("stub - %p (%p)\n", This, psi);
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI IFileSaveDialog_fnSetProperties(IFileSaveDialog* iface, IPropertyStore *pStore)
@@ -3505,7 +3700,7 @@ static HRESULT WINAPI IFileSaveDialog_fnSetCollectedProperties(IFileSaveDialog* 
 {
     FileDialogImpl *This = impl_from_IFileSaveDialog(iface);
     FIXME("stub - %p (%p, %d)\n", This, pList, fAppendDefault);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!pList)
         return S_OK;
 #endif
@@ -3516,7 +3711,12 @@ static HRESULT WINAPI IFileSaveDialog_fnGetProperties(IFileSaveDialog* iface, IP
 {
     FileDialogImpl *This = impl_from_IFileSaveDialog(iface);
     FIXME("stub - %p (%p)\n", This, ppStore);
+#ifdef __LIBERNT__
+    /* TODO: collect the properties set by SetCollectedProperties once the dialog completes */
+    return E_UNEXPECTED;
+#else
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI IFileSaveDialog_fnApplyProperties(IFileSaveDialog* iface,
@@ -3959,7 +4159,12 @@ static HRESULT WINAPI IOleWindow_fnContextSensitiveHelp(IOleWindow *iface, BOOL 
 {
     FileDialogImpl *This = impl_from_IOleWindow(iface);
     FIXME("Stub: %p (%d)\n", This, fEnterMOde);
+#ifdef __LIBERNT__
+    /* TODO: enter the context-sensitive help mode */
+    return S_OK;
+#else
     return E_NOTIMPL;
+#endif
 }
 
 static HRESULT WINAPI IOleWindow_fnGetWindow(IOleWindow *iface, HWND *phwnd)
@@ -4203,11 +4408,26 @@ static HRESULT WINAPI IFileDialogCustomize_fnSetControlLabel(IFileDialogCustomiz
 
     switch(ctrl->type)
     {
+#ifdef __LIBERNT__
+    case IDLG_CCTRL_VISUALGROUP:
+    {
+        LPWSTR label = NULL;
+
+        if(pszLabel && !(label = wcsdup(pszLabel)))
+            return E_OUTOFMEMORY;
+        free(ctrl->label);
+        ctrl->label = label;
+        InvalidateRect(ctrl->hwnd, NULL, TRUE);
+        break;
+    }
+#endif
     case IDLG_CCTRL_MENU:
     case IDLG_CCTRL_PUSHBUTTON:
     case IDLG_CCTRL_CHECKBUTTON:
     case IDLG_CCTRL_TEXT:
+#ifndef __LIBERNT__
     case IDLG_CCTRL_VISUALGROUP:
+#endif
         SendMessageW(ctrl->hwnd, WM_SETTEXT, 0, (LPARAM)pszLabel);
         break;
     case IDLG_CCTRL_OPENDROPDOWN:
@@ -4227,6 +4447,9 @@ static HRESULT WINAPI IFileDialogCustomize_fnGetControlState(IFileDialogCustomiz
     customctrl *ctrl = get_cctrl(This, dwIDCtl);
     TRACE("%p (%ld, %p)\n", This, dwIDCtl, pdwState);
 
+#ifdef __LIBERNT__
+    if(!ctrl) return E_INVALIDARG;
+#endif
     if(!ctrl || ctrl->type == IDLG_CCTRL_OPENDROPDOWN) return E_NOTIMPL;
 
     *pdwState = ctrl->cdcstate;
@@ -4353,7 +4576,11 @@ static HRESULT WINAPI IFileDialogCustomize_fnAddControlItem(IFileDialogCustomize
     HRESULT hr;
     TRACE("%p (%ld, %ld, %s)\n", This, dwIDCtl, dwIDItem, debugstr_w(pszLabel));
 
+#ifdef __LIBERNT__
+    if(!ctrl) return E_INVALIDARG;
+#else
     if(!ctrl) return E_FAIL;
+#endif
 
     switch(ctrl->type)
     {
@@ -4780,6 +5007,11 @@ static HRESULT WINAPI IFileDialogCustomize_fnSetSelectedControlItem(IFileDialogC
 
         return E_INVALIDARG;
     }
+#ifdef __LIBERNT__
+    case IDLG_CCTRL_OPENDROPDOWN:
+        /* TODO: select an item of the open button dropdown */
+        return E_NOTIMPL;
+#endif
     default:
         FIXME("Unsupported control type %d\n", ctrl->type);
     }
@@ -4799,6 +5031,17 @@ static HRESULT WINAPI IFileDialogCustomize_fnStartVisualGroup(IFileDialogCustomi
     if(This->cctrl_active_vg)
         return E_UNEXPECTED;
 
+#ifdef __LIBERNT__
+    hr = cctrl_create_new(This, dwIDCtl, NULL, WC_STATICW, SS_OWNERDRAW, 0,
+                          This->cctrl_def_height, &vg);
+    if(SUCCEEDED(hr))
+    {
+        vg->type = IDLG_CCTRL_VISUALGROUP;
+        if(pszLabel)
+            vg->label = wcsdup(pszLabel);
+        This->cctrl_active_vg = vg;
+    }
+#else
     hr = cctrl_create_new(This, dwIDCtl, pszLabel, WC_STATICW, 0, 0,
                           This->cctrl_def_height, &vg);
     if(SUCCEEDED(hr))
@@ -4806,6 +5049,7 @@ static HRESULT WINAPI IFileDialogCustomize_fnStartVisualGroup(IFileDialogCustomi
         vg->type = IDLG_CCTRL_VISUALGROUP;
         This->cctrl_active_vg = vg;
     }
+#endif
 
     return hr;
 }
@@ -4904,14 +5148,24 @@ static HRESULT FileDialog_constructor(IUnknown *pUnkOuter, REFIID riid, void **p
     }
     else
     {
+#ifdef __LIBERNT__
+        WCHAR buf[64];
+#else
         WCHAR buf[16];
+#endif
         fdimpl->dlg_type = ITEMDLG_TYPE_SAVE;
         fdimpl->u.IFileSaveDialog_iface.lpVtbl = &vt_IFileSaveDialog;
         fdimpl->options = FOS_OVERWRITEPROMPT | FOS_NOREADONLYRETURN | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR;
 
         LoadStringW(COMDLG32_hInstance, IDS_SAVE, buf, ARRAY_SIZE(buf));
+#ifdef __LIBERNT__
+        fdimpl->custom_okbutton = StrDupW(buf);
+        LoadStringW(COMDLG32_hInstance, IDS_SAVE_AS, buf, ARRAY_SIZE(buf));
+        fdimpl->custom_title = StrDupW(buf);
+#else
         fdimpl->custom_title = StrDupW(buf);
         fdimpl->custom_okbutton = StrDupW(buf);
+#endif
     }
 
     list_init(&fdimpl->events_clients);

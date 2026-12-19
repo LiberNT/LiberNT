@@ -206,6 +206,12 @@ static const char lus_component_dat[] =
     "Component\tComponent\n"
     "maximus\t{DF2CBABC-3BCC-47E5-A998-448D1C0C895B}\tMSITESTDIR\t0\tUILevel=5\tmaximus\n";
 
+static const char dec_component_dat[] =
+    "Component\tComponentId\tDirectory_\tAttributes\tCondition\tKeyPath\n"
+    "s72\tS38\ts72\ti2\tS255\tS72\n"
+    "Component\tComponent\n"
+    "maximus\t{DF2CBABC-3BCC-47E5-A998-448D1C0C895B}\tMSITESTDIR\t0\t\tmaximus\n";
+
 static const char lus_feature_dat[] =
     "Feature\tFeature_Parent\tTitle\tDescription\tDisplay\tLevel\tDirectory_\tAttributes\n"
     "s38\tS38\tL64\tL255\tI2\ti2\tS72\ti2\n"
@@ -218,6 +224,12 @@ static const char lus_file_dat[] =
     "s72\ts72\tl255\ti4\tS72\tS20\tI2\ti2\n"
     "File\tFile\n"
     "maximus\tmaximus\tmaximus\t500\t\t\t8192\t1";
+
+static const char dec_file_dat[] =
+    "File\tComponent_\tFileName\tFileSize\tVersion\tLanguage\tAttributes\tSequence\n"
+    "s72\ts72\tl255\ti4\tS72\tS20\tI2\ti2\n"
+    "File\tFile\n"
+    "maximus\tmaximus\tmaximus\t500\t\t\t16384\t1";
 
 static const char lus_feature_comp_dat[] =
     "Feature_\tComponent_\n"
@@ -623,6 +635,18 @@ static const msi_table lus2_tables[] =
     ADD_TABLE(lus_feature),
     ADD_TABLE(lus_feature_comp),
     ADD_TABLE(lus_file),
+    ADD_TABLE(lus_install_exec_seq),
+    ADD_TABLE(lus2_media),
+    ADD_TABLE(property)
+};
+
+static const msi_table dec_tables[] =
+{
+    ADD_TABLE(dec_component),
+    ADD_TABLE(directory),
+    ADD_TABLE(lus_feature),
+    ADD_TABLE(lus_feature_comp),
+    ADD_TABLE(dec_file),
     ADD_TABLE(lus_install_exec_seq),
     ADD_TABLE(lus2_media),
     ADD_TABLE(property)
@@ -13233,6 +13257,86 @@ error:
     DeleteFileA("msifile2.msi");
 }
 
+static void create_embedded_cabinet_database(BOOL damaged)
+{
+    DWORD folder, checksum, count;
+    MSIHANDLE db, view, rec;
+    HANDLE file;
+    UINT r;
+
+    create_file("maximus", 500);
+    create_cab_file("test1.cab", MEDIA_SIZE, "maximus\0");
+    DeleteFileA("maximus");
+
+    if (damaged)
+    {
+        /* the header is followed by the folder, which starts with the offset of its first data block; the block starts
+         * with its checksum */
+        file = CreateFileA("test1.cab", GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+        ok(file != INVALID_HANDLE_VALUE, "failed to open the cabinet %lu\n", GetLastError());
+        SetFilePointer(file, 36, NULL, FILE_BEGIN);
+        ok(ReadFile(file, &folder, sizeof(folder), &count, NULL) && count == sizeof(folder), "no folder\n");
+        SetFilePointer(file, folder, NULL, FILE_BEGIN);
+        ok(ReadFile(file, &checksum, sizeof(checksum), &count, NULL) && count == sizeof(checksum), "no data block\n");
+        checksum = checksum == 1 ? 2 : 1;
+        SetFilePointer(file, folder, NULL, FILE_BEGIN);
+        ok(WriteFile(file, &checksum, sizeof(checksum), &count, NULL), "failed to damage the cabinet\n");
+        CloseHandle(file);
+    }
+
+    create_database("msifile2.msi", dec_tables, ARRAY_SIZE(dec_tables));
+    r = MsiOpenDatabaseW(L"msifile2.msi", MSIDBOPEN_TRANSACT, &db);
+    ok(r == ERROR_SUCCESS, "got %u\n", r);
+    r = MsiDatabaseOpenViewA(db, "INSERT INTO `_Streams` ( `Name`, `Data` ) VALUES ( 'test1.cab', ? )", &view);
+    ok(r == ERROR_SUCCESS, "got %u\n", r);
+    rec = MsiCreateRecord(1);
+    r = MsiRecordSetStreamA(rec, 1, "test1.cab");
+    ok(r == ERROR_SUCCESS, "got %u\n", r);
+    r = MsiViewExecute(view, rec);
+    ok(r == ERROR_SUCCESS, "got %u\n", r);
+    MsiCloseHandle(rec);
+    MsiCloseHandle(view);
+    r = MsiDatabaseCommit(db);
+    ok(r == ERROR_SUCCESS, "got %u\n", r);
+    MsiCloseHandle(db);
+    DeleteFileA("test1.cab");
+}
+
+static void test_damaged_embedded_cabinet(void)
+{
+    UINT r;
+
+    if (!is_process_elevated())
+    {
+        skip("process is limited\n");
+        return;
+    }
+
+    MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
+
+    create_embedded_cabinet_database(TRUE);
+    r = MsiInstallProductA("msifile2.msi", "FULL=1");
+    if (r == ERROR_INSTALL_PACKAGE_REJECTED)
+    {
+        skip("Not enough rights to perform tests\n");
+        goto done;
+    }
+    ok(r == ERROR_INSTALL_FAILURE, "expected ERROR_INSTALL_FAILURE, got %u\n", r);
+    ok(!pf_exists("msitest\\maximus"), "the file was left behind\n");
+    DeleteFileA("msifile2.msi");
+
+    create_embedded_cabinet_database(FALSE);
+    r = MsiInstallProductA("msifile2.msi", "FULL=1");
+    ok(r == ERROR_SUCCESS, "expected ERROR_SUCCESS, got %u\n", r);
+    ok(pf_exists("msitest\\maximus"), "the file was not installed\n");
+    r = MsiInstallProductA("msifile2.msi", "REMOVE=ALL FULL=1");
+    ok(r == ERROR_SUCCESS, "expected ERROR_SUCCESS, got %u\n", r);
+    ok(!pf_exists("msitest\\maximus"), "the file was not removed\n");
+
+done:
+    DeleteFileA("msifile2.msi");
+}
+
 static void test_setpropertyfolder(void)
 {
     UINT r;
@@ -13621,6 +13725,7 @@ START_TEST(msi)
     test_MsiSetFeatureAttributes();
     test_MsiGetFeatureInfo();
     test_lastusedsource();
+    test_damaged_embedded_cabinet();
     test_setpropertyfolder();
     test_sourcedir_props();
     test_concurrentinstall();
