@@ -362,9 +362,7 @@ Pjc_TestRefusalOne(HANDLE hPrinter, PCWSTR pwszOutFile, PCWSTR pwszTag)
     DWORD dwJobId;
     DWORD cbWritten = 0;
     long long llOut;
-    long lElapsed = -1;
     DWORD dwLastStatus = 0;
-    BOOL bAccepted;
     BOOL bWriteOk;
     BOOL bEndOk;
 
@@ -410,7 +408,6 @@ Pjc_TestRefusalOne(HANDLE hPrinter, PCWSTR pwszOutFile, PCWSTR pwszTag)
 
         PrtContract_WatchJob(hPrinter, dwJobId, 12000, &dwStartStatus, &lEl2, szChain, sizeof(szChain));
         trace("job watch: elapsed %ld, last status 0x%lx, chain %s\n", lEl2, dwStartStatus, szChain);
-        lElapsed = lEl2;
         dwLastStatus = dwStartStatus;
     }
 
