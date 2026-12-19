@@ -1389,7 +1389,7 @@
 @ stdcall VerLanguageNameA(long str long)
 @ stdcall VerLanguageNameW(long wstr long)
 @ stdcall -ret64 VerSetConditionMask(long long long long) ntdll.VerSetConditionMask
-@ stdcall -thunk VerifyConsoleIoHandle(long) kernelbase.VerifyConsoleIoHandle
+@ stdcall VerifyConsoleIoHandle(long)
 @ stdcall -thunk -version=0x600+ VerifyScripts(long wstr long wstr long) kernelbase.VerifyScripts
 @ stdcall VerifyVersionInfoA(long long double)
 @ stdcall VerifyVersionInfoW(long long double)

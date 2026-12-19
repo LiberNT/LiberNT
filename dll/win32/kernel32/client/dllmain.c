@@ -77,6 +77,23 @@ BaseExitThreadPoolThread(IN NTSTATUS ExitStatus)
     return STATUS_SUCCESS;
 }
 
+static
+VOID
+BasepSanitizeConsoleStdHandles(VOID)
+{
+    RTL_USER_PROCESS_PARAMETERS *Parameters = NtCurrentPeb()->ProcessParameters;
+
+    if (RtlImageNtHeader(GetModuleHandleW(NULL))->OptionalHeader.Subsystem == IMAGE_SUBSYSTEM_WINDOWS_CUI)
+        return;
+
+    if (Parameters->StandardInput && VerifyConsoleIoHandle(Parameters->StandardInput))
+        Parameters->StandardInput = NULL;
+    if (Parameters->StandardOutput && VerifyConsoleIoHandle(Parameters->StandardOutput))
+        Parameters->StandardOutput = NULL;
+    if (Parameters->StandardError && VerifyConsoleIoHandle(Parameters->StandardError))
+        Parameters->StandardError = NULL;
+}
+
 BOOL
 WINAPI
 DllMain(HANDLE hDll,
@@ -208,6 +225,7 @@ DllMain(HANDLE hDll,
             RtlInitializeCriticalSection(&gcsAppCert);
 
             /* Initialize Console Support */
+            BasepSanitizeConsoleStdHandles();
             if (!ConDllInitialize(dwReason, SessionDir))
             {
                 DPRINT1("Failed to set up console\n");
