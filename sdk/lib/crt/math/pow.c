@@ -57,6 +57,29 @@
 #include <math.h>
 #include <errno.h>
 #include <stdint.h>
+#include <fenv.h>
+
+#ifdef UCRT_X87_MATH
+/* Raise floating-point exception flags by arithmetic: the CRT math library
+   does not link the header-inline exception raiser. The volatile operands
+   force the computation at runtime. */
+static void raise_fp_flags(int flags)
+{
+    static volatile double one = 1.0, three = 3.0;
+    volatile double sink;
+    if (flags & FE_INEXACT) { sink = one / three; (void)sink; }
+}
+
+/* Measured on Windows 11 WoW64 (secstr probes x252/x253): the x87 pow
+   sequence leaves the inexact exception raised for a NaN base whose payload
+   carries bits in the low mantissa positions — quiet or signaling, with a
+   zero or nonzero exponent — while an exponent-only NaN, a canonical quiet
+   NaN, payloads with bits only at or above position 14 and the widened
+   float NaNs of the powf path propagate quietly, as does amd64. Every
+   probed payload bit in positions 0 through 13 fires, so the mask covers
+   exactly those. */
+#define POW_X87_INEXACT_PAYLOAD_MASK 0x3fffu
+#endif
 
 double scalbn(double x, int n);
 
@@ -126,7 +149,16 @@ pow_core(double x, double y)
 	ix = hx&0x7fffffff;  iy = hy&0x7fffffff;
 
     /* y==zero: x**0 = 1 */
-	if((iy|ly)==0) return one;
+	if((iy|ly)==0)
+	{
+#ifdef UCRT_X87_MATH
+	    /* The x87 sequence leaves inexact raised for a low-payload NaN base
+	       even though the result is exactly one. */
+	    if ((ix > 0x7ff00000 || ((ix == 0x7ff00000) && (lx != 0))) && (lx & POW_X87_INEXACT_PAYLOAD_MASK))
+	        raise_fp_flags(FE_INEXACT);
+#endif
+	    return one;
+	}
 
     /* x==1: 1**y = 1, even if y is NaN */
 	if (hx==0x3ff00000 && lx == 0) return one;
@@ -134,7 +166,15 @@ pow_core(double x, double y)
     /* y!=zero: result is NaN if either arg is NaN */
 	if(ix > 0x7ff00000 || ((ix==0x7ff00000)&&(lx!=0)) ||
 	   iy > 0x7ff00000 || ((iy==0x7ff00000)&&(ly!=0)))
+	{
+#ifdef UCRT_X87_MATH
+	    /* The x87 sequence leaves inexact raised for a low-payload NaN
+	       base; an exponent-only NaN propagates quietly. */
+	    if ((ix > 0x7ff00000 || ((ix == 0x7ff00000) && (lx != 0))) && (lx & POW_X87_INEXACT_PAYLOAD_MASK))
+	        raise_fp_flags(FE_INEXACT);
+#endif
 	    return (x + 0.0L) + (y + 0);
+	}
 
     /* determine if y is an odd int when x < 0
      * yisint = 0	... y is not an integer
