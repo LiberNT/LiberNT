@@ -25,6 +25,13 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    lowio_get_osfhandle.c
+    lowio_open_osfhandle.c
+    lowio_position.c
+    lowio_resize.c
+    lowio_open.c
+    lowio_locking.c
+    lowio_state.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
