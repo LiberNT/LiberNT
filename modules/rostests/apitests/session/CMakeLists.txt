@@ -8,7 +8,7 @@ add_custom_command(OUTPUT "${registry}"
             -DFUNCTIONS=SmpSaveRegistryValue -P "${extract}"
     DEPENDS "${smss_dir}/sminit.c" "${extract}"
     VERBATIM)
-add_executable(session_apitest LogonEnds.c RegistryValue.c StartSession.c UserTokenHeld.c testlist.c "${registry}")
+add_executable(session_apitest LogonEnds.c LsmService.c RegistryValue.c StartSession.c UserTokenHeld.c testlist.c "${registry}")
 target_include_directories(session_apitest PRIVATE "${smss_dir}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(session_apitest smlib)
 set_module_type(session_apitest win32cui)

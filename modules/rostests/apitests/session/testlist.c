@@ -3,6 +3,7 @@
 
 extern void func_DisconnectedSession(void);
 extern void func_LogonEnds(void);
+extern void func_LsmService(void);
 extern void func_NewSessionAdapter(void);
 extern void func_RegistryValue(void);
 extern void func_StartSession(void);
@@ -12,6 +13,7 @@ const struct test winetest_testlist[] =
 {
     { "DisconnectedSession", func_DisconnectedSession },
     { "LogonEnds", func_LogonEnds },
+    { "LsmService", func_LsmService },
     { "NewSessionAdapter", func_NewSessionAdapter },
     { "RegistryValue", func_RegistryValue },
     { "StartSession", func_StartSession },
