@@ -392,6 +392,8 @@ DwmScaleBlur(ULONG Radius, ULONG_PTR Scale)
 #define DWM_PROP_WALLPAPER_DIM        L"LiberNT.Dwm.WallpaperDim"
 /* On the desktop window: theme glass blurs only the backdrop under its window, mirrored at the edges, as CSS does */
 #define DWM_PROP_GLASS_CLIP           L"LiberNT.Dwm.GlassClip"
+/* On the desktop window: the theme's window corner radius in px at 96 DPI, 1 .. DWM_CORNER_RADIUS_MAX */
+#define DWM_PROP_THEME_CORNER_RADIUS  L"LiberNT.Dwm.ThemeCornerRadius"
 #define DWM_PROP_CLOSE_TRANSITION     L"LiberNT.Dwm.CloseTransition"
 #define DWM_PROP_CLOSE_TRANSITION_CURVE L"LiberNT.Dwm.CloseTransitionCurve"
 #define DWM_PROP_CLOSE_TRANSITION_PROGRESS L"LiberNT.Dwm.CloseTransitionProgress"
@@ -629,6 +631,7 @@ typedef struct _DWM_FRAME_HEADER
     ULONG ClosedCount;        /* out: windows hidden since the last frame that play the close transition */
     DWM_CLOSED_WINDOW Closed[DWM_MAX_CLOSED_WINDOWS];
     DWM_SHADOW_LAYER Shadow[4]; /* out: SPI_SETLNTWINDOWSHADOW active then inactive layers, all 0 = system shadow */
+    ULONG ShadowNone;         /* out: the theme asks for windows without a shadow */
     ULONG GlassClip;          /* out: DWM_PROP_GLASS_CLIP is set on the desktop window */
     ULONGLONG ChromeRequest;
     ULONGLONG ChromeWindow;

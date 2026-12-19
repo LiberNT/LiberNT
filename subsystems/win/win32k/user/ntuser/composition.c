@@ -517,6 +517,7 @@ static ATOM *const g_ComposedAtoms[] =
     &AtomDwmShellHold,
     &AtomDwmWallpaperDim,
     &AtomDwmGlassClip,
+    &AtomDwmThemeCornerRadius,
     &AtomDwmCloseTransitionProgress,
     &AtomDwmSheetOfGlass,
     &AtomDwmDarkMode,
@@ -592,6 +593,20 @@ IntCompositionPublishShape(_In_ PWND Wnd, _Inout_ PDWM_WIN Window, _Inout_ PULON
 }
 
 static ULONG
+IntCompositionThemeCornerRadius(_In_ ULONG Dpi)
+{
+    PWND Desktop = UserGetDesktopWindow();
+    ULONG_PTR Radius = 0;
+
+    ASSERT(Dpi != 0);
+    if (Desktop != NULL && AtomDwmThemeCornerRadius != 0)
+        Radius = (ULONG_PTR)UserGetProp(Desktop, AtomDwmThemeCornerRadius, FALSE);
+    if (Radius == 0 || Radius > DWM_CORNER_RADIUS_MAX)
+        Radius = DWM_CORNER_RADIUS_96;
+    return (ULONG)Radius * Dpi / 96;
+}
+
+static ULONG
 IntCompositionCornerRadius(_In_ PWND Wnd)
 {
     ULONG_PTR Radius = (ULONG_PTR)UserGetProp(Wnd, AtomDwmCornerRadius, FALSE);
@@ -620,14 +635,14 @@ IntCompositionCornerRadius(_In_ PWND Wnd)
         case DWM_CORNER_DONOTROUND:
             return 0;
         case DWM_CORNER_ROUND:
-            return ClassicFrame ? 0 : DWM_CORNER_RADIUS_96 * Dpi / 96;
+            return ClassicFrame ? 0 : IntCompositionThemeCornerRadius(Dpi);
         case DWM_CORNER_ROUNDSMALL:
             return ClassicFrame ? 0 : DWM_CORNER_RADIUS_SMALL_96 * Dpi / 96;
         default:
             if (Wnd->fnid == FNID_MENU)
                 return 0;
             return (Wnd->style & WS_CAPTION) == WS_CAPTION && !ClassicFrame ?
-                   DWM_CORNER_RADIUS_96 * Dpi / 96 : 0;
+                   IntCompositionThemeCornerRadius(Dpi) : 0;
     }
 }
 
@@ -5352,6 +5367,7 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
     Frame.Displays = gpmdev != NULL ? gpmdev->cDev : 1;
     Frame.GlassClip = UserGetDesktopWindow() != NULL && AtomDwmGlassClip != 0 &&
                       UserGetProp(UserGetDesktopWindow(), AtomDwmGlassClip, FALSE) != NULL;
+    Frame.ShadowNone = gspv.lntshadow.bNone;
     C_ASSERT(sizeof(Frame.Shadow) == 2 * LNT_SHADOW_LAYERS * sizeof(DWM_SHADOW_LAYER));
     for (ULONG Layer = 0; Layer < LNT_SHADOW_LAYERS; Layer++)
     {

@@ -33,7 +33,7 @@ Cdf(double X)
 static double
 LayerCover(const LNTSHADOWLAYER *Layer, LONG X, LONG Y)
 {
-    double Sigma = Layer->uBlur / 2.0, Px = X + 0.5, Py = Y + 0.5 - Layer->iOffsetY;
+    double Sigma = max(0.25, Layer->uBlur / 2.0), Px = X + 0.5, Py = Y + 0.5 - Layer->iOffsetY;
     double Horizontal = Cdf((SHADOW_LEFT + SHADOW_WIDTH - Px) / Sigma) - Cdf((SHADOW_LEFT - Px) / Sigma);
     double Vertical = Cdf((SHADOW_TOP + SHADOW_HEIGHT - Py) / Sigma) - Cdf((SHADOW_TOP - Py) / Sigma);
 
@@ -169,6 +169,25 @@ START_TEST(window_shadow)
        "Without a theme shadow the system shadow is not back: %ld under the window instead of %ld, %ld 60 px below\n",
        ScreenLevel(SHADOW_LEFT + SHADOW_WIDTH / 2, SHADOW_TOP + SHADOW_HEIGHT + 4, pFlush), System,
        ScreenLevel(SHADOW_LEFT + SHADOW_WIDTH / 2, SHADOW_TOP + SHADOW_HEIGHT + 60, pFlush));
+
+    /* A theme can ask for no shadow at all, which is not the same as having none of its own */
+    Shadow.bNone = TRUE;
+    ok(SystemParametersInfoW(SPI_SETLNTWINDOWSHADOW, 0, &Shadow, 0), "Turning the shadow off failed, error %lu\n",
+       GetLastError());
+    CheckShadow(Shadow.Active, "absent active", pFlush);
+    SetForegroundWindow(Other);
+    CheckShadow(Shadow.Inactive, "absent inactive", pFlush);
+    SetForegroundWindow(Window);
+    Shadow.Active[0].uAlpha = 1;
+    SetLastError(0xdeadbeef);
+    ok(!SystemParametersInfoW(SPI_SETLNTWINDOWSHADOW, 0, &Shadow, 0) && GetLastError() == ERROR_INVALID_PARAMETER,
+       "A shadow that is both off and drawn was accepted, error %lu\n", GetLastError());
+    ZeroMemory(&Shadow, sizeof(Shadow));
+    Shadow.cbSize = sizeof(Shadow);
+    ok(SystemParametersInfoW(SPI_SETLNTWINDOWSHADOW, 0, &Shadow, 0), "Turning the shadow on again failed, error %lu\n",
+       GetLastError());
+    Level = ScreenLevel(SHADOW_LEFT + SHADOW_WIDTH / 2, SHADOW_TOP + SHADOW_HEIGHT + 4, pFlush);
+    ok(Level == System, "After a theme without a shadow the system shadow is %ld instead of %ld\n", Level, System);
 
     /* A theme's shadow falls under an appbar, which can be transparent, and the system shadow ends at it */
     HaveWorkArea = SystemParametersInfoW(SPI_GETWORKAREA, 0, &WorkArea, 0);

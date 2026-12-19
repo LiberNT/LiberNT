@@ -1458,6 +1458,7 @@ SpiSetLntMenuMetrics(PVOID pvParam, FLONG fl)
 {
     LNTMENUMETRICS Metrics;
     const INT *Values = &Metrics.iItemHeight;
+    const ULONG *Colors = &Metrics.ulBorder;
     ULONG i;
 
     if (!SpiCallerMayWrite(fl) || !SpiMemCopy(&Metrics, pvParam, sizeof(Metrics), fl & SPIF_PROTECT))
@@ -1467,9 +1468,17 @@ SpiSetLntMenuMetrics(PVOID pvParam, FLONG fl)
         EngSetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    for (i = 0; i < (sizeof(Metrics) - FIELD_OFFSET(LNTMENUMETRICS, iItemHeight)) / sizeof(INT); i++)
+    for (i = 0; i < (FIELD_OFFSET(LNTMENUMETRICS, ulBorder) - FIELD_OFFSET(LNTMENUMETRICS, iItemHeight)) / sizeof(INT); i++)
     {
         if (Values[i] < 0 || Values[i] > LNT_MENU_METRIC_MAX)
+        {
+            EngSetLastError(ERROR_INVALID_PARAMETER);
+            return 0;
+        }
+    }
+    for (i = 0; i < (sizeof(Metrics) - FIELD_OFFSET(LNTMENUMETRICS, ulBorder)) / sizeof(ULONG); i++)
+    {
+        if (Colors[i] != 0 && (Colors[i] & 0xFF000000u) != LNT_MENU_COLOR_SET)
         {
             EngSetLastError(ERROR_INVALID_PARAMETER);
             return 0;
@@ -1516,21 +1525,18 @@ SpiSetLntWindowShadow(PVOID pvParam, FLONG fl)
     if (!SpiMemCopy(&Shadow, pvParam, sizeof(Shadow), fl & SPIF_PROTECT))
         return 0;
     C_ASSERT(FIELD_OFFSET(LNTWINDOWSHADOW, Inactive) == FIELD_OFFSET(LNTWINDOWSHADOW, Active) + sizeof(Shadow.Active));
-    Valid = Shadow.cbSize == sizeof(Shadow);
+    Valid = Shadow.cbSize == sizeof(Shadow) && (Shadow.bNone == FALSE || Shadow.bNone == TRUE);
     for (Index = 0; Valid && Index < 2 * LNT_SHADOW_LAYERS; Index++)
     {
         Valid = Layer[Index].iOffsetY >= -LNT_SHADOW_OFFSET_MAX && Layer[Index].iOffsetY <= LNT_SHADOW_OFFSET_MAX &&
                 Layer[Index].uBlur <= LNT_SHADOW_BLUR_MAX && Layer[Index].uAlpha <= 255;
         System = System && Layer[Index].uBlur == 0 && Layer[Index].uAlpha == 0 && Layer[Index].iOffsetY == 0;
     }
-    if (!Valid)
+    if (!Valid || (Shadow.bNone && !System))
     {
         EngSetLastError(ERROR_INVALID_PARAMETER);
         return 0;
     }
-    if (System)
-        RtlZeroMemory(&Shadow, sizeof(Shadow));
-    Shadow.cbSize = sizeof(Shadow);
     if (!RtlEqualMemory(&gspv.lntshadow, &Shadow, sizeof(Shadow)))
     {
         gspv.lntshadow = Shadow;

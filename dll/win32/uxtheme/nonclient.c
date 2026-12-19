@@ -2211,10 +2211,14 @@ static VOID
 NCPreviewRoundCorners(HDC hDC, const RECT *prcWindow, const RECT *prcClient, HDC hdcUnder, ULONG *Under)
 {
     LONG cx = prcWindow->right - prcWindow->left, cy = prcWindow->bottom - prcWindow->top;
-    LONG r = (LONG)(DWM_CORNER_RADIUS_96 * GetDpiForSystem() / 96), x, y, Corner;
+    ULONG_PTR Radius = (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_THEME_CORNER_RADIUS);
+    LONG r, x, y, Corner;
     ULONG *Bits, Cover, s, d, Shift, Out;
     HDC hdcWindow;
 
+    if (Radius == 0 || Radius > DWM_CORNER_RADIUS_MAX)
+        Radius = DWM_CORNER_RADIUS_96;
+    r = (LONG)((ULONG)Radius * GetDpiForSystem() / 96);
     if (r * 2 > cx)
         r = cx / 2;
     if (r * 2 > cy)
