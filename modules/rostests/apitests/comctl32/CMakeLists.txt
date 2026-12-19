@@ -32,6 +32,7 @@ list(APPEND SOURCE
     LoadIconWithScaleDown.c
     OwnerDrawButtonCues.c
     propsheet.c
+    PropSheetHeader.c
     PropSheetRecalc.c
     PropSheetTitle.c
     PropSheetWizardInit.c

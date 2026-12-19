@@ -1334,7 +1334,7 @@ DrawClassicFrame(PDRAW_CONTEXT context, RECT* prcCurrent)
     }
     else if (context->wi.dwExStyle & WS_EX_STATICEDGE)
     {
-        DrawEdge(context->hDC, prcCurrent, BDR_SUNKENINNER, BF_RECT | BF_ADJUST | BF_FLAT);
+        DrawEdge(context->hDC, prcCurrent, BDR_SUNKENOUTER, BF_RECT | BF_ADJUST);
     }
 
     /* Firstly the "thick" frame */

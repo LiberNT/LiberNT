@@ -3551,11 +3551,22 @@ static LRESULT PROPSHEET_Paint(HWND hwnd, HDC hdcParam)
 
         hOldFont = SelectObject(hdc, psInfo->hFontBold);
 
+#ifdef __LIBERNT__
+        hbmp = psInfo->ppshheader.hbmHeader ? SelectObject(hdcSrc, psInfo->ppshheader.hbmHeader) : NULL;
+        if (hbmp && GetObjectW(psInfo->ppshheader.hbmHeader, sizeof(BITMAP), &bm) != sizeof(BITMAP))
+        {
+            SelectObject(hdcSrc, hbmp);
+            hbmp = NULL;
+        }
+        if (hbmp)
+        {
+#else
         if (psInfo->ppshheader.dwFlags & PSH_USEHBMHEADER)
         {
             hbmp = SelectObject(hdcSrc, psInfo->ppshheader.hbmHeader);
 
             GetObjectW(psInfo->ppshheader.hbmHeader, sizeof(BITMAP), &bm);
+#endif
             if (psInfo->ppshheader.dwFlags & PSH_WIZARD97_OLD)
             {
                 /* Fill the unoccupied part of the header with color of the
@@ -3591,7 +3602,11 @@ static LRESULT PROPSHEET_Paint(HWND hwnd, HDC hdcParam)
 
                 /* Draw the header bitmap. It's always centered like a
                  * common 49 x 49 bitmap. */
+#ifdef __LIBERNT__
+                margin = (rzone.bottom - 49 + 1) / 2;
+#else
                 margin = (rzone.bottom - 49) / 2;
+#endif
                 BitBlt(hdc, rzone.right - 49 - margin, margin,
                         min(bm.bmWidth, 49), min(bm.bmHeight, 49),
                         hdcSrc, 0, 0, SRCCOPY);
