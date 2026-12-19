@@ -186,6 +186,10 @@ typedef struct _W32K_INPUT_MESSAGE
     MSG Message;
     LPARAM ExtraInfo;
     WCHAR Packet;
+    ULONG WakeBit;
+    BOOLEAN Translated;
+    BOOLEAN Busy;
+    BOOLEAN Dead;
 } W32K_INPUT_MESSAGE, *PW32K_INPUT_MESSAGE;
 
 typedef enum _W32K_SENT_KIND
@@ -264,6 +268,7 @@ struct _W32K_QUEUE
     DWORD MessagePos;
     LPARAM MessageExtra;
     WCHAR PacketChar;
+    MSG LastClick;
 };
 
 typedef struct _W32K_FULL_DESKTOP
@@ -428,7 +433,12 @@ VOID W32kWakeQueue(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
 VOID W32kClearQueueBits(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
 VOID W32kRemoveWindowMessages(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kHasInputMessages(_In_ PW32K_QUEUE Queue);
+ULONG W32kInputMessageBits(_In_ PW32K_QUEUE Queue);
 VOID W32kRemoveInputMessages(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window);
+VOID W32kFreeInputMessage(_Inout_ PW32K_INPUT_MESSAGE Entry);
+PW32K_INPUT_MESSAGE W32kPostInputMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ DWORD Time, _In_ POINT Point, _In_ ULONG_PTR ExtraInfo, _In_ WCHAR Packet, _In_ ULONG WakeBit);
+VOID W32kMouseEvent(_In_ const MOUSEINPUT *Mouse);
+BOOLEAN W32kTranslateMouseInput(_Inout_ PW32K_QUEUE Queue, _Inout_ PW32K_INPUT_MESSAGE Entry);
 BOOLEAN W32kTranslateKeyMessage(_In_ const MSG *Message);
 BOOLEAN W32kIsPointerMessage(_In_ UINT Message, _In_ WPARAM WParam);
 ULONGLONG W32kGetTickCount64(VOID);
@@ -442,6 +452,9 @@ VOID W32kActivateOtherWindow(_In_ PW32K_WINDOW Window);
 VOID W32kActivateShownWindow(_In_ PW32K_WINDOW Window);
 VOID W32kRevertFocus(_In_ PW32K_WINDOW Window);
 VOID W32kReleaseWindowInput(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kActivateForMouse(_In_ PW32K_WINDOW Top);
+BOOLEAN W32kWindowAlive(_In_opt_ PW32K_WINDOW Window);
+PW32K_WINDOW W32kRootWindow(_In_ PW32K_WINDOW Window);
 
 /* callback.c */
 LRESULT W32kCallWindowProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ BOOLEAN KernelLParam, _In_ ULONG Mapping);

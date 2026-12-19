@@ -13,6 +13,10 @@ static PW32K_USER_OBJECT W32kSystemCursors[W32kSystemCursorCount];
 static PW32K_USER_OBJECT W32kScreenCursor;
 static PW32K_INPUT_QUEUE W32kForegroundInput;
 static UCHAR W32kAsyncKeyState[256];
+static POINT W32kCursorPosition;
+static BOOLEAN W32kCursorPositionSet;
+static RECT W32kCursorClip;
+static BOOLEAN W32kCursorClipped;
 
 #define W32K_KEY_PRESSED 0x01
 
@@ -169,11 +173,175 @@ W32kGetCursorState(
 {
     ASSERT(W32kIsUserLocked());
 
-    /* TODO: mouse input from the raw input thread shows the cursor and moves it */
+    /* TODO: mouse input from the raw input thread shows the cursor */
     *Flags = CURSOR_SUPPRESSED;
     *Cursor = W32kScreenCursor != NULL ? W32kScreenCursor->Handle : NULL;
+    W32kGetCursorPosition(Position);
+}
+
+static
+BOOLEAN
+W32kIntersectRect(
+    _Out_ PRECT Result,
+    _In_ const RECT *First,
+    _In_ const RECT *Second)
+{
+    RECT Rect;
+
+    Rect.left = max(First->left, Second->left);
+    Rect.top = max(First->top, Second->top);
+    Rect.right = min(First->right, Second->right);
+    Rect.bottom = min(First->bottom, Second->bottom);
+    if (Rect.left >= Rect.right || Rect.top >= Rect.bottom)
+        return FALSE;
+    *Result = Rect;
+    return TRUE;
+}
+
+static
+VOID
+W32kGetScreenBounds(
+    _Out_ PRECT Bounds)
+{
+    ASSERT(W32kIsUserLocked());
+
+    Bounds->left = W32kGetSystemMetric(SM_XVIRTUALSCREEN);
+    Bounds->top = W32kGetSystemMetric(SM_YVIRTUALSCREEN);
+    Bounds->right = Bounds->left + W32kGetSystemMetric(SM_CXVIRTUALSCREEN);
+    Bounds->bottom = Bounds->top + W32kGetSystemMetric(SM_CYVIRTUALSCREEN);
+}
+
+static
+VOID
+W32kGetCursorBounds(
+    _Out_ PRECT Bounds)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (W32kCursorClipped)
+        *Bounds = W32kCursorClip;
+    else
+        W32kGetScreenBounds(Bounds);
+}
+
+VOID
+NTAPI
+W32kGetCursorPosition(
+    _Out_ PPOINT Position)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (W32kCursorPositionSet)
+    {
+        *Position = W32kCursorPosition;
+        return;
+    }
     Position->x = W32kGetSystemMetric(SM_CXSCREEN) / 2;
     Position->y = W32kGetSystemMetric(SM_CYSCREEN) / 2;
+}
+
+BOOLEAN
+NTAPI
+W32kSetCursorPosition(
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    POINT Previous;
+    RECT Bounds;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kGetCursorPosition(&Previous);
+    W32kGetCursorBounds(&Bounds);
+    if (Bounds.right <= Bounds.left || Bounds.bottom <= Bounds.top)
+        return FALSE;
+    X = max(X, Bounds.left);
+    X = min(X, Bounds.right - 1);
+    Y = max(Y, Bounds.top);
+    Y = min(Y, Bounds.bottom - 1);
+    W32kCursorPosition.x = X;
+    W32kCursorPosition.y = Y;
+    W32kCursorPositionSet = TRUE;
+    ASSERT(X >= Bounds.left && X < Bounds.right);
+    ASSERT(Y >= Bounds.top && Y < Bounds.bottom);
+    return Previous.x != X || Previous.y != Y;
+}
+
+BOOL
+APIENTRY
+NtUserClipCursor(
+    _In_opt_ const RECT *UserRect)
+{
+    POINT Position;
+    RECT Screen;
+    RECT Rect;
+
+    PAGED_CODE();
+
+    if (UserRect != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(UserRect, sizeof(*UserRect), sizeof(ULONG));
+            Rect = *UserRect;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            W32kSetLastError(RtlNtStatusToDosError(_SEH2_GetExceptionCode()));
+            _SEH2_YIELD(return FALSE);
+        }
+        _SEH2_END;
+        if (Rect.left > Rect.right || Rect.top > Rect.bottom)
+        {
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return FALSE;
+        }
+    }
+
+    /* TODO: refuse a caller without WINSTA_WRITEATTRIBUTES or whose desktop is not the input desktop */
+    W32kEnterUserExclusive();
+    W32kGetScreenBounds(&Screen);
+    if (UserRect == NULL || !W32kIntersectRect(&Rect, &Rect, &Screen))
+    {
+        W32kCursorClipped = FALSE;
+    }
+    else
+    {
+        W32kCursorClip = Rect;
+        W32kCursorClipped = TRUE;
+    }
+    W32kGetCursorPosition(&Position);
+    W32kSetCursorPosition(Position.x, Position.y);
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserGetClipCursor(
+    _Out_ RECT *UserRect)
+{
+    RECT Rect;
+
+    PAGED_CODE();
+
+    if (UserRect == NULL)
+        return FALSE;
+    W32kEnterUserShared();
+    W32kGetCursorBounds(&Rect);
+    W32kLeaveUser();
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserRect, sizeof(*UserRect), sizeof(ULONG));
+        *UserRect = Rect;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastError(RtlNtStatusToDosError(_SEH2_GetExceptionCode()));
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return TRUE;
 }
 
 UCHAR
@@ -324,8 +492,46 @@ W32kUpdateKeyStateForMessage(
         case WM_SYSKEYUP:
             Down = FALSE;
             break;
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONDBLCLK:
+        case WM_NCLBUTTONDOWN:
+        case WM_NCLBUTTONDBLCLK:
+            W32kSetKeyDown(Queue->KeyState, VK_LBUTTON, TRUE, W32K_KEY_TOGGLED);
+            return;
+        case WM_LBUTTONUP:
+        case WM_NCLBUTTONUP:
+            W32kSetKeyDown(Queue->KeyState, VK_LBUTTON, FALSE, W32K_KEY_TOGGLED);
+            return;
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONDBLCLK:
+        case WM_NCRBUTTONDOWN:
+        case WM_NCRBUTTONDBLCLK:
+            W32kSetKeyDown(Queue->KeyState, VK_RBUTTON, TRUE, W32K_KEY_TOGGLED);
+            return;
+        case WM_RBUTTONUP:
+        case WM_NCRBUTTONUP:
+            W32kSetKeyDown(Queue->KeyState, VK_RBUTTON, FALSE, W32K_KEY_TOGGLED);
+            return;
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONDBLCLK:
+        case WM_NCMBUTTONDOWN:
+        case WM_NCMBUTTONDBLCLK:
+            W32kSetKeyDown(Queue->KeyState, VK_MBUTTON, TRUE, W32K_KEY_TOGGLED);
+            return;
+        case WM_MBUTTONUP:
+        case WM_NCMBUTTONUP:
+            W32kSetKeyDown(Queue->KeyState, VK_MBUTTON, FALSE, W32K_KEY_TOGGLED);
+            return;
+        case WM_XBUTTONDOWN:
+        case WM_XBUTTONDBLCLK:
+        case WM_XBUTTONUP:
+        case WM_NCXBUTTONDOWN:
+        case WM_NCXBUTTONDBLCLK:
+        case WM_NCXBUTTONUP:
+            W32kSetKeyDown(Queue->KeyState, (HIWORD(WParam) == XBUTTON2) ? VK_XBUTTON2 : VK_XBUTTON1,
+                           Message != WM_XBUTTONUP && Message != WM_NCXBUTTONUP, W32K_KEY_TOGGLED);
+            return;
         default:
-            /* TODO: the mouse button messages update the button keys */
             return;
     }
     if (Vk == VK_PACKET)

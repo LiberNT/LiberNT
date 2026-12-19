@@ -36,45 +36,47 @@ W32kGenericKey(
     }
 }
 
-static
-BOOLEAN
+PW32K_INPUT_MESSAGE
 W32kPostInputMessage(
     _In_ PW32K_WINDOW Window,
     _In_ UINT Message,
     _In_ WPARAM WParam,
     _In_ LPARAM LParam,
     _In_ DWORD Time,
+    _In_ POINT Point,
     _In_ ULONG_PTR ExtraInfo,
-    _In_ WCHAR Packet)
+    _In_ WCHAR Packet,
+    _In_ ULONG WakeBit)
 {
     PW32K_INPUT_QUEUE Input = W32kWindowInput(Window);
     PW32K_QUEUE Queue = W32kThreadQueue(Window->Thread);
     PW32K_INPUT_MESSAGE Entry;
-    DWORD Position = W32kGetMessagePos();
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Input != NULL);
     ASSERT(Queue != NULL);
     ASSERT(Queue->Input == Input);
+    ASSERT(WakeBit == QS_KEY || WakeBit == QS_MOUSEMOVE || WakeBit == QS_MOUSEBUTTON);
 
     if (Queue->Exiting)
-        return FALSE;
+        return NULL;
     Entry = ExAllocatePoolZero(PagedPool, sizeof(*Entry), W32K_TAG_INPUT_MESSAGE);
     if (Entry == NULL)
-        return FALSE;
+        return NULL;
     Entry->Thread = Window->Thread;
     Entry->Message.hwnd = W32kWindowHandle(Window);
     Entry->Message.message = Message;
     Entry->Message.wParam = WParam;
     Entry->Message.lParam = LParam;
     Entry->Message.time = Time;
-    Entry->Message.pt.x = (SHORT)LOWORD(Position);
-    Entry->Message.pt.y = (SHORT)HIWORD(Position);
+    Entry->Message.pt = Point;
     Entry->ExtraInfo = (LPARAM)ExtraInfo;
     Entry->Packet = Packet;
+    Entry->WakeBit = WakeBit;
+    Entry->Translated = (WakeBit == QS_KEY);
     InsertTailList(&Input->Messages, &Entry->Link);
-    W32kWakeQueue(Queue, QS_KEY);
-    return TRUE;
+    W32kWakeQueue(Queue, WakeBit);
+    return Entry;
 }
 
 static
@@ -96,6 +98,7 @@ W32kKeyEvent(
     UCHAR Vk;
     LPARAM LParam;
     UINT Message;
+    POINT Point;
 
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -168,16 +171,18 @@ W32kKeyEvent(
         LParam |= W32K_KEY_PREVIOUS;
     if (Up)
         LParam |= W32K_KEY_TRANSITION;
+    W32kGetCursorPosition(&Point);
     W32kPostInputMessage(Target, Message, Vk, (LPARAM)(ULONG)LParam, Key->time ? Key->time : W32kGetTickCount(),
-                         Key->dwExtraInfo, Packet);
+                         Point, Key->dwExtraInfo, Packet, QS_KEY);
 }
 
-BOOLEAN
-W32kHasInputMessages(
+ULONG
+W32kInputMessageBits(
     _In_ PW32K_QUEUE Queue)
 {
     PW32K_INPUT_MESSAGE Entry;
     PLIST_ENTRY Link;
+    ULONG Bits = 0;
 
     ASSERT(W32kIsUserLocked());
     ASSERT(Queue->Input != NULL);
@@ -185,10 +190,28 @@ W32kHasInputMessages(
     for (Link = Queue->Input->Messages.Flink; Link != &Queue->Input->Messages; Link = Link->Flink)
     {
         Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
-        if (Entry->Thread == Queue->Thread)
-            return TRUE;
+        if (Entry->Thread == Queue->Thread && !Entry->Dead)
+            Bits |= Entry->WakeBit;
     }
-    return FALSE;
+    return Bits;
+}
+
+BOOLEAN
+W32kHasInputMessages(
+    _In_ PW32K_QUEUE Queue)
+{
+    return W32kInputMessageBits(Queue) != 0;
+}
+
+VOID
+W32kFreeInputMessage(
+    _Inout_ PW32K_INPUT_MESSAGE Entry)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(!Entry->Busy);
+
+    RemoveEntryList(&Entry->Link);
+    ExFreePoolWithTag(Entry, W32K_TAG_INPUT_MESSAGE);
 }
 
 VOID
@@ -209,8 +232,12 @@ W32kRemoveInputMessages(
         Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
         if (Entry->Thread != Queue->Thread || (Window != NULL && Entry->Message.hwnd != Window))
             continue;
-        RemoveEntryList(Link);
-        ExFreePoolWithTag(Entry, W32K_TAG_INPUT_MESSAGE);
+        if (Entry->Busy)
+        {
+            Entry->Dead = TRUE;
+            continue;
+        }
+        W32kFreeInputMessage(Entry);
     }
 }
 
@@ -306,7 +333,9 @@ NtUserSendInput(
                 W32kLeaveUser();
                 break;
             case INPUT_MOUSE:
-                /* TODO: mouse input moves the pointer and posts the mouse messages */
+                W32kEnterUserExclusive();
+                W32kMouseEvent(&Input.mi);
+                W32kLeaveUser();
                 break;
             case INPUT_HARDWARE:
                 /* TODO: hardware input for the input method */

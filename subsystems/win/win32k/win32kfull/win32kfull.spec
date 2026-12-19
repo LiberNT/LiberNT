@@ -155,6 +155,8 @@
 @ stdcall NtUserShowCursor(long)
 @ stdcall NtUserGetCursorInfo(ptr)
 @ stdcall NtUserGetCursorPos(ptr)
+@ stdcall NtUserGetMessagePos()
+@ stdcall NtUserSetCursorPos(long long)
 @ stdcall NtUserGetIconInfo(ptr ptr ptr ptr ptr long)
 @ stdcall NtUserDrawIconEx(ptr long long ptr long long long ptr long)
 @ stdcall NtGdiAlphaBlend(ptr long long long long ptr long long long long long ptr)

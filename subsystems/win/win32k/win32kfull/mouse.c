@@ -1,0 +1,502 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Mouse input: pointer moves and buttons sent with SendInput or SetCursorPos, and the mouse messages
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "userp.h"
+
+#define W32K_NC_MESSAGE_DELTA (WM_LBUTTONDOWN - WM_NCLBUTTONDOWN)
+
+static
+BOOLEAN
+W32kPointInRect(
+    _In_ const RECT *Rect,
+    _In_ POINT Point)
+{
+    return Point.x >= Rect->left && Point.x < Rect->right && Point.y >= Rect->top && Point.y < Rect->bottom;
+}
+
+static
+PW32K_WINDOW
+W32kFirstChildAt(
+    _In_ PW32K_WINDOW Parent,
+    _In_ POINT Point)
+{
+    PW32K_WINDOW Child;
+    PLIST_ENTRY Link;
+
+    for (Link = Parent->Children.Flink; Link != &Parent->Children; Link = Link->Flink)
+    {
+        Child = CONTAINING_RECORD(Link, W32K_WINDOW, SiblingLink);
+        if (Child->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            continue;
+        if (!(Child->Style & WS_VISIBLE) ||
+            (Child->ExStyle & (WS_EX_LAYERED | WS_EX_TRANSPARENT)) == (WS_EX_LAYERED | WS_EX_TRANSPARENT))
+            continue;
+        if (W32kPointInRect(&Child->WindowRect, Point))
+            return Child;
+    }
+    return NULL;
+}
+
+static
+PW32K_WINDOW
+W32kWindowFromScreenPoint(
+    _In_opt_ PW32K_DESKTOP Desktop,
+    _In_ POINT Point)
+{
+    PW32K_WINDOW DesktopWindow = (Desktop != NULL) ? W32kGetDesktopWindow(Desktop) : NULL;
+    PW32K_WINDOW Window;
+    PW32K_WINDOW Child;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (DesktopWindow == NULL)
+        return NULL;
+    /* TODO: window regions and layered windows in the hit test */
+    Window = W32kFirstChildAt(DesktopWindow, Point);
+    if (Window == NULL)
+        return DesktopWindow;
+    while (!(Window->Style & WS_DISABLED) && W32kPointInRect(&Window->ClientRect, Point))
+    {
+        Child = W32kFirstChildAt(Window, Point);
+        if (Child == NULL || (Child->Style & WS_DISABLED))
+            break;
+        Window = Child;
+    }
+    return Window;
+}
+
+static
+PW32K_WINDOW
+W32kMouseTarget(
+    _In_opt_ PW32K_DESKTOP Desktop,
+    _In_ POINT Point)
+{
+    PW32K_INPUT_QUEUE Foreground = W32kGetForegroundInputQueue();
+    PW32K_WINDOW Window;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Foreground != NULL && Foreground->Capture != NULL)
+        return (PW32K_WINDOW)Foreground->Capture;
+    Window = W32kWindowFromScreenPoint(Desktop, Point);
+    if (Window == NULL || Window->Thread == NULL || (Window->Flags & W32K_WINDOW_DESKTOP))
+        return NULL;
+    return Window;
+}
+
+static
+WORD
+W32kMouseKeyFlags(VOID)
+{
+    WORD Flags = 0;
+
+    if (W32kIsAsyncKeyDown(VK_LBUTTON))
+        Flags |= MK_LBUTTON;
+    if (W32kIsAsyncKeyDown(VK_RBUTTON))
+        Flags |= MK_RBUTTON;
+    if (W32kIsAsyncKeyDown(VK_SHIFT))
+        Flags |= MK_SHIFT;
+    if (W32kIsAsyncKeyDown(VK_CONTROL))
+        Flags |= MK_CONTROL;
+    if (W32kIsAsyncKeyDown(VK_MBUTTON))
+        Flags |= MK_MBUTTON;
+    if (W32kIsAsyncKeyDown(VK_XBUTTON1))
+        Flags |= MK_XBUTTON1;
+    if (W32kIsAsyncKeyDown(VK_XBUTTON2))
+        Flags |= MK_XBUTTON2;
+    return Flags;
+}
+
+static
+VOID
+W32kPostMouseMove(
+    _In_opt_ PW32K_DESKTOP Desktop,
+    _In_ POINT Point,
+    _In_ DWORD Time,
+    _In_ ULONG_PTR ExtraInfo,
+    _In_ BOOLEAN Coalesce)
+{
+    PW32K_WINDOW Target = W32kMouseTarget(Desktop, Point);
+    PW32K_INPUT_MESSAGE Last;
+    PW32K_INPUT_QUEUE Input;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Target == NULL)
+        return;
+    Input = W32kWindowInput(Target);
+    if (Input == NULL)
+        return;
+    if (Coalesce && !IsListEmpty(&Input->Messages))
+    {
+        Last = CONTAINING_RECORD(Input->Messages.Blink, W32K_INPUT_MESSAGE, Link);
+        if (Last->WakeBit == QS_MOUSEMOVE && !Last->Translated && !Last->Busy && !Last->Dead &&
+            Last->Thread == Target->Thread)
+        {
+            ASSERT(Last->Message.message == WM_MOUSEMOVE);
+            Last->Message.hwnd = W32kWindowHandle(Target);
+            Last->Message.wParam = W32kMouseKeyFlags();
+            Last->Message.time = Time;
+            Last->Message.pt = Point;
+            Last->ExtraInfo = (LPARAM)ExtraInfo;
+            return;
+        }
+    }
+    W32kPostInputMessage(Target, WM_MOUSEMOVE, W32kMouseKeyFlags(), 0, Time, Point, ExtraInfo, 0, QS_MOUSEMOVE);
+}
+
+static
+VOID
+W32kMouseButton(
+    _In_opt_ PW32K_DESKTOP Desktop,
+    _In_ UCHAR Vk,
+    _In_ BOOLEAN Down,
+    _In_ UINT Message,
+    _In_ WORD XButton,
+    _In_ DWORD Time,
+    _In_ ULONG_PTR ExtraInfo)
+{
+    PW32K_WINDOW Target;
+    POINT Point;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kUpdateAsyncKeyState(Vk, 0, Down);
+    W32kGetCursorPosition(&Point);
+    Target = W32kMouseTarget(Desktop, Point);
+    if (Target != NULL)
+        W32kPostInputMessage(Target, Message, MAKEWPARAM(W32kMouseKeyFlags(), XButton), 0, Time, Point, ExtraInfo, 0,
+                             QS_MOUSEBUTTON);
+}
+
+static
+VOID
+W32kMouseWheel(
+    _In_opt_ PW32K_DESKTOP Desktop,
+    _In_ UINT Message,
+    _In_ SHORT Delta,
+    _In_ DWORD Time,
+    _In_ ULONG_PTR ExtraInfo)
+{
+    PW32K_WINDOW Target;
+    POINT Point;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kGetCursorPosition(&Point);
+    Target = W32kMouseTarget(Desktop, Point);
+    if (Target != NULL)
+        W32kPostInputMessage(Target, Message, MAKEWPARAM(W32kMouseKeyFlags(), (WORD)Delta),
+                             MAKELPARAM((WORD)Point.x, (WORD)Point.y), Time, Point, ExtraInfo, 0, QS_MOUSEBUTTON);
+}
+
+VOID
+W32kMouseEvent(
+    _In_ const MOUSEINPUT *Mouse)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_DESKTOP Desktop = (W32Thread != NULL) ? W32Thread->Desktop : NULL;
+    DWORD Flags = Mouse->dwFlags;
+    DWORD Time = Mouse->time ? Mouse->time : W32kGetTickCount();
+    WORD XButton = (WORD)Mouse->mouseData;
+    LONG Width;
+    LONG Height;
+    POINT Point;
+    POINT Origin;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* TODO: the WH_MOUSE_LL hook and the last input time for GetLastInputInfo */
+    /* TODO: SwapMouseButton exchanges the left and right buttons */
+    if (Flags & MOUSEEVENTF_MOVE)
+    {
+        W32kGetCursorPosition(&Point);
+        if (Flags & MOUSEEVENTF_ABSOLUTE)
+        {
+            if (Flags & MOUSEEVENTF_VIRTUALDESK)
+            {
+                Origin.x = W32kGetSystemMetric(SM_XVIRTUALSCREEN);
+                Origin.y = W32kGetSystemMetric(SM_YVIRTUALSCREEN);
+                Width = W32kGetSystemMetric(SM_CXVIRTUALSCREEN);
+                Height = W32kGetSystemMetric(SM_CYVIRTUALSCREEN);
+            }
+            else
+            {
+                Origin.x = 0;
+                Origin.y = 0;
+                Width = W32kGetSystemMetric(SM_CXSCREEN);
+                Height = W32kGetSystemMetric(SM_CYSCREEN);
+            }
+            Point.x = Origin.x + (LONG)(((LONGLONG)Mouse->dx * Width) / 65536);
+            Point.y = Origin.y + (LONG)(((LONGLONG)Mouse->dy * Height) / 65536);
+        }
+        else
+        {
+            /* FIXME: relative motion moves the pointer by the raw counts, without the pointer speed and acceleration */
+            Point.x += Mouse->dx;
+            Point.y += Mouse->dy;
+        }
+        W32kSetCursorPosition(Point.x, Point.y);
+        W32kGetCursorPosition(&Point);
+        W32kPostMouseMove(Desktop, Point, Time, Mouse->dwExtraInfo, !(Flags & MOUSEEVENTF_MOVE_NOCOALESCE));
+    }
+    if (Flags & MOUSEEVENTF_LEFTDOWN)
+        W32kMouseButton(Desktop, VK_LBUTTON, TRUE, WM_LBUTTONDOWN, 0, Time, Mouse->dwExtraInfo);
+    if (Flags & MOUSEEVENTF_LEFTUP)
+        W32kMouseButton(Desktop, VK_LBUTTON, FALSE, WM_LBUTTONUP, 0, Time, Mouse->dwExtraInfo);
+    if (Flags & MOUSEEVENTF_RIGHTDOWN)
+        W32kMouseButton(Desktop, VK_RBUTTON, TRUE, WM_RBUTTONDOWN, 0, Time, Mouse->dwExtraInfo);
+    if (Flags & MOUSEEVENTF_RIGHTUP)
+        W32kMouseButton(Desktop, VK_RBUTTON, FALSE, WM_RBUTTONUP, 0, Time, Mouse->dwExtraInfo);
+    if (Flags & MOUSEEVENTF_MIDDLEDOWN)
+        W32kMouseButton(Desktop, VK_MBUTTON, TRUE, WM_MBUTTONDOWN, 0, Time, Mouse->dwExtraInfo);
+    if (Flags & MOUSEEVENTF_MIDDLEUP)
+        W32kMouseButton(Desktop, VK_MBUTTON, FALSE, WM_MBUTTONUP, 0, Time, Mouse->dwExtraInfo);
+    if ((Flags & MOUSEEVENTF_XDOWN) && (XButton == XBUTTON1 || XButton == XBUTTON2))
+        W32kMouseButton(Desktop, (XButton == XBUTTON1) ? VK_XBUTTON1 : VK_XBUTTON2, TRUE, WM_XBUTTONDOWN, XButton, Time,
+                        Mouse->dwExtraInfo);
+    if ((Flags & MOUSEEVENTF_XUP) && (XButton == XBUTTON1 || XButton == XBUTTON2))
+        W32kMouseButton(Desktop, (XButton == XBUTTON1) ? VK_XBUTTON1 : VK_XBUTTON2, FALSE, WM_XBUTTONUP, XButton, Time,
+                        Mouse->dwExtraInfo);
+    if (Flags & MOUSEEVENTF_WHEEL)
+        W32kMouseWheel(Desktop, WM_MOUSEWHEEL, (SHORT)Mouse->mouseData, Time, Mouse->dwExtraInfo);
+    if (Flags & MOUSEEVENTF_HWHEEL)
+        W32kMouseWheel(Desktop, WM_MOUSEHWHEEL, (SHORT)Mouse->mouseData, Time, Mouse->dwExtraInfo);
+}
+
+static
+BOOLEAN
+W32kIsButtonDown(
+    _In_ UINT Message)
+{
+    return Message == WM_LBUTTONDOWN || Message == WM_RBUTTONDOWN || Message == WM_MBUTTONDOWN ||
+           Message == WM_XBUTTONDOWN;
+}
+
+static
+UINT
+W32kDoubleClickMessage(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_ PW32K_WINDOW Window,
+    _In_ const MSG *Raw,
+    _In_ LONG HitTest)
+{
+    MSG *Last = &Queue->LastClick;
+    LONG Width;
+    LONG Height;
+
+    ASSERT(W32kIsButtonDown(Raw->message));
+
+    if (HitTest == HTCLIENT && (Window->Class == NULL || !(Window->Class->Style & CS_DBLCLKS)))
+    {
+        Last->message = 0;
+        return Raw->message;
+    }
+    Width = W32kGetSystemMetric(SM_CXDOUBLECLK);
+    Height = W32kGetSystemMetric(SM_CYDOUBLECLK);
+    if (Last->message == Raw->message && Last->hwnd == Raw->hwnd && HIWORD(Last->wParam) == HIWORD(Raw->wParam) &&
+        Raw->time - Last->time < W32kGetDoubleClickTime() && labs(Raw->pt.x - Last->pt.x) < Width / 2 &&
+        labs(Raw->pt.y - Last->pt.y) < Height / 2)
+    {
+        Last->message = 0;
+        return Raw->message + (WM_LBUTTONDBLCLK - WM_LBUTTONDOWN);
+    }
+    *Last = *Raw;
+    return Raw->message;
+}
+
+static
+BOOLEAN
+W32kInputDied(
+    _Inout_ PW32K_INPUT_MESSAGE Entry)
+{
+    if (!Entry->Dead)
+        return FALSE;
+    Entry->Busy = FALSE;
+    W32kFreeInputMessage(Entry);
+    return TRUE;
+}
+
+static
+BOOLEAN
+W32kMouseActivate(
+    _In_ PW32K_INPUT_QUEUE Input,
+    _In_ PW32K_INPUT_MESSAGE Entry,
+    _In_ PW32K_WINDOW Window,
+    _In_ LONG HitTest,
+    _In_ UINT RawMessage)
+{
+    PW32K_WINDOW Top = W32kRootWindow(Window);
+    W32K_THREAD_LOCK TopLock;
+    BOOLEAN Eat = FALSE;
+    LRESULT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Entry->Busy);
+    ASSERT(W32kIsButtonDown(RawMessage));
+
+    if (Top == (PW32K_WINDOW)Input->Active && W32kGetForegroundInputQueue() == Input)
+        return FALSE;
+    if ((Top->Style & (WS_POPUP | WS_CHILD)) == WS_CHILD)
+        return FALSE;
+    W32kThreadLock(Top, &TopLock);
+    Result = W32kSendMessage(Window, WM_MOUSEACTIVATE, (WPARAM)W32kWindowHandle(Top),
+                             MAKELPARAM((WORD)HitTest, (WORD)RawMessage), FALSE);
+    if (Result == MA_ACTIVATEANDEAT || Result == MA_NOACTIVATEANDEAT)
+        Eat = TRUE;
+    if (Result != MA_NOACTIVATE && Result != MA_NOACTIVATEANDEAT && !Entry->Dead && W32kWindowAlive(Top) &&
+        !W32kActivateForMouse(Top))
+        Eat = TRUE;
+    W32kThreadUnlock(&TopLock);
+    return Eat;
+}
+
+static
+BOOLEAN
+W32kFinishMouseTranslation(
+    _Inout_ PW32K_INPUT_MESSAGE Entry,
+    _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Drop)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Entry->Busy);
+
+    if (W32kInputDied(Entry))
+        return FALSE;
+    Entry->Busy = FALSE;
+    if (Drop || !W32kWindowAlive(Window))
+    {
+        W32kFreeInputMessage(Entry);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+BOOLEAN
+W32kTranslateMouseInput(
+    _Inout_ PW32K_QUEUE Queue,
+    _Inout_ PW32K_INPUT_MESSAGE Entry)
+{
+    PW32K_INPUT_QUEUE Input = Queue->Input;
+    W32K_THREAD_LOCK WindowLock;
+    PW32K_WINDOW Window;
+    BOOLEAN Eat = FALSE;
+    LONG HitTest;
+    UINT Message;
+    MSG Raw;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Entry->WakeBit == QS_MOUSEMOVE || Entry->WakeBit == QS_MOUSEBUTTON);
+    ASSERT(Entry->Thread == Queue->Thread);
+    ASSERT(!Entry->Translated);
+    ASSERT(!Entry->Busy);
+    ASSERT(!Entry->Dead);
+
+    Raw = Entry->Message;
+    Window = W32kValidateWindow(Raw.hwnd);
+    if (Window == NULL || Window->Thread != Queue->Thread)
+    {
+        W32kFreeInputMessage(Entry);
+        return FALSE;
+    }
+    if (Raw.message == WM_MOUSEWHEEL || Raw.message == WM_MOUSEHWHEEL)
+    {
+        Entry->Translated = TRUE;
+        return TRUE;
+    }
+
+    Entry->Busy = TRUE;
+    W32kThreadLock(Window, &WindowLock);
+    if ((PW32K_WINDOW)Input->Capture == Window)
+        HitTest = HTCLIENT;
+    else if (Window->Style & WS_DISABLED)
+        HitTest = HTERROR;
+    else
+        HitTest = (LONG)W32kSendMessage(Window, WM_NCHITTEST, 0, MAKELPARAM((WORD)Raw.pt.x, (WORD)Raw.pt.y), FALSE);
+    if (Entry->Dead || !W32kWindowAlive(Window))
+    {
+        W32kFinishMouseTranslation(Entry, Window, TRUE);
+        W32kThreadUnlock(&WindowLock);
+        return FALSE;
+    }
+    /* FIXME: HTTRANSPARENT does not pass the message to the window below; it is taken as HTCLIENT */
+    if (HitTest == HTTRANSPARENT)
+        HitTest = HTCLIENT;
+
+    Message = Raw.message;
+    if (W32kIsButtonDown(Raw.message) && HitTest != HTERROR)
+    {
+        Message = W32kDoubleClickMessage(Queue, Window, &Raw, HitTest);
+        Eat = W32kMouseActivate(Input, Entry, Window, HitTest, Raw.message);
+    }
+    if (!Entry->Dead && W32kWindowAlive(Window) && (PW32K_WINDOW)Input->Capture == NULL)
+        W32kSendMessage(Window, WM_SETCURSOR, (WPARAM)W32kWindowHandle(Window),
+                        MAKELPARAM((WORD)HitTest, (WORD)Raw.message), FALSE);
+    if (!W32kFinishMouseTranslation(Entry, Window, Eat || HitTest == HTERROR))
+    {
+        W32kThreadUnlock(&WindowLock);
+        return FALSE;
+    }
+
+    if (HitTest == HTCLIENT)
+    {
+        Entry->Message.message = Message;
+        Entry->Message.lParam = MAKELPARAM((WORD)(Raw.pt.x - Window->ClientRect.left),
+                                           (WORD)(Raw.pt.y - Window->ClientRect.top));
+    }
+    else
+    {
+        Entry->Message.message = Message - W32K_NC_MESSAGE_DELTA;
+        Entry->Message.wParam = MAKEWPARAM((WORD)HitTest, HIWORD(Raw.wParam));
+        Entry->Message.lParam = MAKELPARAM((WORD)Raw.pt.x, (WORD)Raw.pt.y);
+    }
+    Entry->Translated = TRUE;
+    W32kThreadUnlock(&WindowLock);
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserSetCursorPos(
+    _In_ INT X,
+    _In_ INT Y)
+{
+    PW32K_THREAD W32Thread;
+    POINT Point;
+
+    PAGED_CODE();
+
+    /* TODO: refuse a caller without WINSTA_WRITEATTRIBUTES or whose desktop is not the input desktop */
+    W32kEnterUserExclusive();
+    W32Thread = W32kGetCurrentThread();
+    if (W32kSetCursorPosition(X, Y))
+    {
+        W32kGetCursorPosition(&Point);
+        W32kPostMouseMove((W32Thread != NULL) ? W32Thread->Desktop : NULL, Point, W32kGetTickCount(), 0, TRUE);
+    }
+    W32kLeaveUser();
+    return TRUE;
+}
+
+DWORD
+APIENTRY
+NtUserGetMessagePos(VOID)
+{
+    PW32K_THREAD W32Thread;
+    PW32K_QUEUE Queue;
+    DWORD Position = 0;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    W32Thread = W32kGetCurrentThread();
+    Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+    if (Queue != NULL)
+        Position = Queue->MessagePos;
+    W32kLeaveUser();
+    return Position;
+}

@@ -271,6 +271,29 @@ W32kGetSystemDpi(VOID)
     return W32K_DEFAULT_DPI;
 }
 
+UINT
+NTAPI
+W32kGetDoubleClickTime(VOID)
+{
+    ASSERT(W32kIsUserLocked());
+
+    return (UINT)W32kSysParams.Values[W32kSpiDoubleClickTime];
+}
+
+UINT
+APIENTRY
+NtUserGetDoubleClickTime(VOID)
+{
+    UINT Time;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Time = W32kGetDoubleClickTime();
+    W32kLeaveUser();
+    return Time;
+}
+
 LONG
 NTAPI
 W32kGetSystemMetric(

@@ -21,8 +21,12 @@ W32kGetTickCount(VOID)
 DWORD
 W32kGetMessagePos(VOID)
 {
-    /* TODO: the cursor position once the input manager tracks it */
-    return 0;
+    POINT Point;
+
+    ASSERT(W32kIsUserLocked());
+
+    W32kGetCursorPosition(&Point);
+    return MAKELONG((SHORT)Point.x, (SHORT)Point.y);
 }
 
 NTSTATUS

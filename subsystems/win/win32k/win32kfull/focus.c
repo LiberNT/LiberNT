@@ -57,7 +57,6 @@ W32kThreadId(
     return (W32Thread != NULL) ? HandleToUlong(PsGetThreadId(W32Thread->Thread)) : 0;
 }
 
-static
 BOOLEAN
 W32kWindowAlive(
     _In_opt_ PW32K_WINDOW Window)
@@ -65,7 +64,6 @@ W32kWindowAlive(
     return Window != NULL && !(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED);
 }
 
-static
 PW32K_WINDOW
 W32kRootWindow(
     _In_ PW32K_WINDOW Window)
@@ -841,6 +839,26 @@ NtUserEnableWindow(
     W32kThreadUnlock(&WindowLock);
     W32kLeaveUser();
     return WasDisabled;
+}
+
+BOOLEAN
+W32kActivateForMouse(
+    _In_ PW32K_WINDOW Top)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32kWindowAlive(Top));
+    ASSERT((Top->Style & (WS_POPUP | WS_CHILD)) != WS_CHILD);
+
+    if (W32Thread == NULL || Top->Thread != W32Thread)
+    {
+        /* FIXME: a click on a top-level window of another thread does not activate it */
+        return TRUE;
+    }
+    if (!W32kCanActivate(Top))
+        return FALSE;
+    return W32kSetForegroundLocked(W32Thread, Top, TRUE);
 }
 
 HWND

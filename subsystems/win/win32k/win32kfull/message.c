@@ -241,8 +241,7 @@ W32kRefreshQueueBits(
     }
     if (Queue->PaintCount == 0)
         Queue->WakeBits &= ~QS_PAINT;
-    if (!W32kHasInputMessages(Queue))
-        Queue->WakeBits &= ~QS_KEY;
+    Queue->WakeBits &= ~((QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON) & ~W32kInputMessageBits(Queue));
 }
 
 static
@@ -1071,39 +1070,75 @@ W32kPeekPosted(
 
 static
 BOOLEAN
+W32kMouseFilterInRange(
+    _In_ PW32K_MESSAGE_FILTER Filter)
+{
+    UINT Message;
+
+    for (Message = WM_NCMOUSEMOVE; Message <= WM_NCXBUTTONDBLCLK; Message++)
+    {
+        if (W32kMessageInRange(Message, Filter))
+            return TRUE;
+    }
+    for (Message = WM_MOUSEFIRST; Message <= WM_MOUSELAST; Message++)
+    {
+        if (W32kMessageInRange(Message, Filter))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+BOOLEAN
 W32kPeekInput(
     _Inout_ PW32K_QUEUE Queue,
     _In_ PW32K_MESSAGE_FILTER Filter,
+    _In_ ULONG Types,
     _Out_ PMSG Message)
 {
     PW32K_INPUT_QUEUE Input = Queue->Input;
+    BOOLEAN MouseInRange = W32kMouseFilterInRange(Filter);
     PW32K_INPUT_MESSAGE Entry;
+    BOOLEAN Translated;
     PLIST_ENTRY Link;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Input != NULL);
 
-    for (Link = Input->Messages.Flink; Link != &Input->Messages; Link = Link->Flink)
+    do
     {
-        Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
-        if (Entry->Thread != Queue->Thread)
-            continue;
-        if (!W32kMessageInRange(Entry->Message.message, Filter) ||
-            !W32kWindowMatchesFilter(Entry->Message.hwnd, Filter))
-            continue;
-
-        *Message = Entry->Message;
-        Queue->MessageExtra = Entry->ExtraInfo;
-        if (Filter->Flags & PM_REMOVE)
+        Translated = FALSE;
+        for (Link = Input->Messages.Flink; Link != &Input->Messages; Link = Link->Flink)
         {
-            RemoveEntryList(Link);
-            W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, Entry->Message.lParam);
-            if (Entry->Message.wParam == VK_PACKET)
-                Queue->PacketChar = Entry->Packet;
-            ExFreePoolWithTag(Entry, W32K_TAG_INPUT_MESSAGE);
+            Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
+            if (Entry->Thread != Queue->Thread || Entry->Busy || Entry->Dead || !(Types & Entry->WakeBit))
+                continue;
+            if (!W32kWindowMatchesFilter(Entry->Message.hwnd, Filter))
+                continue;
+            if (!Entry->Translated)
+            {
+                if (!MouseInRange)
+                    continue;
+                W32kTranslateMouseInput(Queue, Entry);
+                Translated = TRUE;
+                break;
+            }
+            if (!W32kMessageInRange(Entry->Message.message, Filter))
+                continue;
+
+            *Message = Entry->Message;
+            Queue->MessageExtra = Entry->ExtraInfo;
+            if (Filter->Flags & PM_REMOVE)
+            {
+                W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam,
+                                             Entry->Message.lParam);
+                if (Entry->WakeBit == QS_KEY && Entry->Message.wParam == VK_PACKET)
+                    Queue->PacketChar = Entry->Packet;
+                W32kFreeInputMessage(Entry);
+            }
+            return TRUE;
         }
-        return TRUE;
-    }
+    } while (Translated);
     return FALSE;
 }
 
@@ -1208,14 +1243,14 @@ W32kPeekMessageLocked(
         return TRUE;
     }
 
-    if ((Types & QS_KEY) && W32kPeekInput(Queue, Filter, Message))
+    if ((Types & (QS_KEY | QS_MOUSEMOVE | QS_MOUSEBUTTON)) && W32kPeekInput(Queue, Filter, Types, Message))
     {
         Queue->MessageTime = Message->time;
         Queue->MessagePos = MAKELONG(Message->pt.x, Message->pt.y);
         W32kRefreshQueueBits(Queue);
         return TRUE;
     }
-    /* TODO: mouse input messages (QS_MOUSEMOVE, QS_MOUSEBUTTON) and raw input */
+    /* TODO: raw input messages (QS_RAWINPUT) */
 
     if ((Types & QS_PAINT) && W32kPeekPaint(Queue, Filter, Message))
     {
