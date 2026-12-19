@@ -39,7 +39,8 @@ public:
     Status ProbeContentLength(const std::wstring &url, unsigned long long &length,
                               const std::wstring &headers = std::wstring()) const;
     Status Download(const std::wstring &url, const std::wstring &destination, const std::wstring &headers = std::wstring(),
-                    unsigned long long maximumBytes = ~0ull, DownloadProgressCallback *progress = nullptr) const;
+                    unsigned long long maximumBytes = ~0ull, DownloadProgressCallback *progress = nullptr,
+                    bool allowLoopbackHttp = false) const;
 
 private:
     void *session_ = nullptr;

@@ -1196,6 +1196,23 @@ FindUserArpByPackageId(PCWSTR PackageId, PWSTR ProductCode, DWORD ProductCodeCha
 }
 
 static BOOL
+UserArpHasValue(PCWSTR ProductCode, PCWSTR ValueName)
+{
+    WCHAR SubKey[384];
+    HKEY Key;
+    LONG Result;
+
+    if (FAILED(StringCchPrintfW(SubKey, _countof(SubKey),
+                                L"Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\%s", ProductCode)))
+        return FALSE;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, SubKey, 0, KEY_READ, &Key) != ERROR_SUCCESS)
+        return FALSE;
+    Result = RegQueryValueExW(Key, ValueName, NULL, NULL, NULL, NULL);
+    RegCloseKey(Key);
+    return Result == ERROR_SUCCESS;
+}
+
+static BOOL
 CanCreateSymlink(PCWSTR Directory)
 {
     WCHAR Target[MAX_PATH], Link[MAX_PATH];
@@ -1359,7 +1376,7 @@ typedef struct _ZIP_HTTP_SERVER
 {
     SOCKET ListenSocket;
     HANDLE Thread;
-    const BYTE *Data;
+    BYTE *Data;
     DWORD Size;
     USHORT Port;
     BOOL WsaStarted;
@@ -1410,8 +1427,12 @@ ZipHttpServerProc(LPVOID Parameter)
         Client = accept(Server->ListenSocket, NULL, NULL);
         if (Client == INVALID_SOCKET)
             break;
-        setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout));
-        setsockopt(Client, SOL_SOCKET, SO_SNDTIMEO, (const char *)&Timeout, sizeof(Timeout));
+        if (setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout)) == SOCKET_ERROR ||
+            setsockopt(Client, SOL_SOCKET, SO_SNDTIMEO, (const char *)&Timeout, sizeof(Timeout)) == SOCKET_ERROR)
+        {
+            closesocket(Client);
+            continue;
+        }
         recv(Client, Request, sizeof(Request), 0);
         HeaderLength = 0;
         if (SUCCEEDED(StringCchPrintfA(Header, sizeof(Header),
@@ -1435,15 +1456,19 @@ ZipHttpServerProc(LPVOID Parameter)
 }
 
 static BOOL
-StartZipHttpServer(ZIP_HTTP_SERVER *Server, const BYTE *Data, DWORD Size)
+StartZipHttpServer(ZIP_HTTP_SERVER **OutServer, BYTE **Data, DWORD Size)
 {
+    ZIP_HTTP_SERVER *Server;
     WSADATA Wsa;
     struct sockaddr_in Address;
     int AddressLength = sizeof(Address);
 
-    ZeroMemory(Server, sizeof(*Server));
+    *OutServer = NULL;
+    Server = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*Server));
+    if (!Server)
+        return FALSE;
     Server->ListenSocket = INVALID_SOCKET;
-    Server->Data = Data;
+    Server->Data = *Data;
     Server->Size = Size;
     if (WSAStartup(MAKEWORD(2, 2), &Wsa) != 0)
         goto Fail;
@@ -1463,6 +1488,8 @@ StartZipHttpServer(ZIP_HTTP_SERVER *Server, const BYTE *Data, DWORD Size)
     Server->Thread = CreateThread(NULL, 0, ZipHttpServerProc, Server, 0, NULL);
     if (!Server->Thread)
         goto Fail;
+    *Data = NULL;
+    *OutServer = Server;
     return TRUE;
 
 Fail:
@@ -1476,19 +1503,25 @@ Fail:
         WSACleanup();
         Server->WsaStarted = FALSE;
     }
+    HeapFree(GetProcessHeap(), 0, Server);
     return FALSE;
 }
 
 static void
-StopZipHttpServer(ZIP_HTTP_SERVER *Server)
+StopZipHttpServer(ZIP_HTTP_SERVER **ServerPtr)
 {
+    ZIP_HTTP_SERVER *Server = *ServerPtr;
     DWORD Wait;
 
+    if (!Server)
+        return;
     InterlockedExchange(&Server->Stop, 1);
     if (Server->Thread)
     {
         Wait = WaitForSingleObject(Server->Thread, 15000);
         ok(Wait == WAIT_OBJECT_0, "HTTP server thread wait returned %lu\n", Wait);
+        if (Wait != WAIT_OBJECT_0)
+            return;
         CloseHandle(Server->Thread);
         Server->Thread = NULL;
     }
@@ -1497,6 +1530,13 @@ StopZipHttpServer(ZIP_HTTP_SERVER *Server)
         WSACleanup();
         Server->WsaStarted = FALSE;
     }
+    if (Server->Data)
+    {
+        HeapFree(GetProcessHeap(), 0, Server->Data);
+        Server->Data = NULL;
+    }
+    HeapFree(GetProcessHeap(), 0, Server);
+    *ServerPtr = NULL;
 }
 
 START_TEST(portablepathtransition)
@@ -1509,37 +1549,31 @@ START_TEST(portablepathtransition)
     char EntryName[96], PackageIdA[128], AliasA[64], Sha256[65], Manifest[2048];
     BYTE *ZipBytes = NULL;
     DWORD ZipSize = 0, ExitCode = 0, AddedToPath = 0, Pid, Tick;
-    ZIP_HTTP_SERVER Server;
-    BOOL ServerStarted = FALSE, HasOriginalPath;
+    ZIP_HTTP_SERVER *Server = NULL;
+    BOOL IsWinget, HasOriginalPath;
     SIZE_T DirLength;
 
+    IsWinget = wcsstr(GetTool(), L"winget") != NULL;
     HasOriginalPath = ReadUserPathSnapshot(&OriginalPath);
     ok(HasOriginalPath, "cannot read the user PATH before the test\n");
-    if (!wcsstr(GetTool(), L"winget"))
-    {
-        if (RunTool(L"selftest", &ExitCode))
-            ok(ExitCode == 0, "lntget selftest returned 0x%08lx:\n%s\n", ExitCode, Output);
-        if (HasOriginalPath)
-            ok(UserPathMatchesSnapshot(&OriginalPath), "lntget selftest modified the user PATH\n");
-        FreeUserPathSnapshot(&OriginalPath);
-        return;
-    }
 
-    ZeroMemory(&Server, sizeof(Server));
     ProductCode[0] = L'\0';
     TempDir[0] = L'\0';
     V1Path[0] = L'\0';
     V2Path[0] = L'\0';
 
-    if (!RunTool(L"settings export", &ExitCode) || ExitCode != 0)
+    if (IsWinget)
     {
-        skip("winget settings export failed: 0x%08lx\n%s\n", ExitCode, Output);
-        goto Cleanup;
-    }
-    if (!strstr(Output, "\"LocalManifestFiles\":true"))
-    {
-        skip("winget LocalManifestFiles setting is disabled\n");
-        goto Cleanup;
+        if (!RunTool(L"settings export", &ExitCode) || ExitCode != 0)
+        {
+            skip("winget settings export failed: 0x%08lx\n%s\n", ExitCode, Output);
+            goto Cleanup;
+        }
+        if (!strstr(Output, "\"LocalManifestFiles\":true"))
+        {
+            skip("winget LocalManifestFiles setting is disabled\n");
+            goto Cleanup;
+        }
     }
 
     Pid = GetCurrentProcessId();
@@ -1574,12 +1608,11 @@ START_TEST(portablepathtransition)
         ok(FALSE, "cannot hash the portable fixture zip\n");
         goto Cleanup;
     }
-    if (!StartZipHttpServer(&Server, ZipBytes, ZipSize))
+    if (!StartZipHttpServer(&Server, &ZipBytes, ZipSize))
     {
         ok(FALSE, "cannot start the local fixture HTTP server\n");
         goto Cleanup;
     }
-    ServerStarted = TRUE;
 
     StringCchPrintfW(V1Path, _countof(V1Path), L"%s\\v1.yaml", TempDir);
     StringCchPrintfW(V2Path, _countof(V2Path), L"%s\\v2.yaml", TempDir);
@@ -1601,7 +1634,7 @@ START_TEST(portablepathtransition)
                      "    InstallerSha256: %s\n"
                      "ManifestType: singleton\n"
                      "ManifestVersion: 1.10.0\n",
-                     PackageIdA, AliasA, Server.Port, Sha256);
+                     PackageIdA, AliasA, Server->Port, Sha256);
     if (!WriteUtf8File(V1Path, Manifest))
     {
         ok(FALSE, "cannot write %ls\n", V1Path);
@@ -1626,7 +1659,7 @@ START_TEST(portablepathtransition)
                      "    InstallerSha256: %s\n"
                      "ManifestType: singleton\n"
                      "ManifestVersion: 1.10.0\n",
-                     PackageIdA, AliasA, Server.Port, Sha256);
+                     PackageIdA, AliasA, Server->Port, Sha256);
     if (!WriteUtf8File(V2Path, Manifest))
     {
         ok(FALSE, "cannot write %ls\n", V2Path);
@@ -1669,6 +1702,8 @@ START_TEST(portablepathtransition)
        wcscmp(Version, L"2.0.0") == 0,
        "v2 ARP registration mismatch (product='%ls', version='%ls')\n", ProductCode, Version);
     ok(AddedToPath == 1, "InstallDirectoryAddedToPath was %lu after v2 upgrade\n", AddedToPath);
+    ok(!UserArpHasValue(ProductCode, L"SymlinkFullPath"),
+       "SymlinkFullPath remained in ARP for %ls after v2 upgrade\n", ProductCode);
     ok(GetFileAttributesW(LinkPath) == INVALID_FILE_ATTRIBUTES, "old command link %ls remained after v2 upgrade\n", LinkPath);
     Directory[0] = L'\0';
     ok(UserPathEntry(PackageMarker, Directory, _countof(Directory)),
@@ -1695,7 +1730,7 @@ Cleanup:
                          L"uninstall --product-code \"%s\" --silent --disable-interactivity", ProductCode);
         RunTool(Arguments, &ExitCode);
     }
-    if (ServerStarted)
+    if (Server)
         StopZipHttpServer(&Server);
     if (ZipBytes)
         HeapFree(GetProcessHeap(), 0, ZipBytes);

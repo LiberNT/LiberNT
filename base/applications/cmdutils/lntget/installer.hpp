@@ -33,7 +33,8 @@ class InstallerService
 {
 public:
     Status Download(const PackageRecord &package, const InstallerEntry &installer, const std::wstring *directory,
-                    std::wstring &path, DownloadProgressCallback *progress = nullptr, InstallerStageCallback *stage = nullptr);
+                    std::wstring &path, DownloadProgressCallback *progress = nullptr, InstallerStageCallback *stage = nullptr,
+                    bool allowLoopbackHttp = false);
     Status Install(const PackageRecord &package, const InstallerEntry &installer, const std::wstring &path, InstallMode mode,
                    DWORD &exitCode, TrackedPackage *tracked = nullptr, InstallLockWait *wait = nullptr);
 
