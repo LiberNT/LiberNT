@@ -25,11 +25,6 @@ TestGetVolumeInformationA(VOID)
         }
     }
     ok(i != MAX_PATH, "String was not null terminated!\n");
-    if (lstrcmpiA(Outbuf, "NTFS") == 0)
-    {
-        ok((Flags & FILE_SUPPORTS_POSIX_UNLINK_RENAME) != 0,
-           "NTFS volume flags 0x%lx missing FILE_SUPPORTS_POSIX_UNLINK_RENAME\n", Flags);
-    }
 
     memset(Outbuf, 0xAA, MAX_PATH);
     Len = i;
@@ -88,11 +83,6 @@ TestGetVolumeInformationW(VOID)
         }
     }
     ok(i != MAX_PATH, "String was not null terminated!\n");
-    if (lstrcmpiW(Outbuf, L"NTFS") == 0)
-    {
-        ok((Flags & FILE_SUPPORTS_POSIX_UNLINK_RENAME) != 0,
-           "NTFS volume flags 0x%lx missing FILE_SUPPORTS_POSIX_UNLINK_RENAME\n", Flags);
-    }
 
     memset(Outbuf, 0xAA, sizeof(Outbuf));
     Len = i;
@@ -152,6 +142,7 @@ TestSecurityFlag(VOID)
         return;
     }
     ok((Flags & FILE_PERSISTENT_ACLS) != 0, "got flags 0x%lx\n", Flags);
+    ok((Flags & FILE_SUPPORTS_POSIX_UNLINK_RENAME) != 0, "got flags 0x%lx\n", Flags);
 }
 
 START_TEST(GetVolumeInformation)
