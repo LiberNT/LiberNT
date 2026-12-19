@@ -1,48 +1,30 @@
+# PROJECT:     LiberNT Core Audio
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Audio devices, their properties and their topology
+# COPYRIGHT:   Copyright 2026 LiberNT
 
 spec2def(mmdevapi.dll mmdevapi.spec ADD_IMPORTLIB)
 
-list(APPEND SOURCE
-    audiosessionmanager.c
-    audiovolume.c
-    client.c
-    devenum.c
-    main.c
-    reactos_session.c
-    session.c
-    spatialaudio.c
-    reactos_capture_engine.c
-    reactos_devicetopology.c
-    reactos_capture_engine.h
-    reactos_render_engine.c
-    reactos_render_engine.h
-    reactos_software_volume.c
-    reactos_volume_notify.c
-    ksbackend.c
-    ksdevice.c
-    ksdevice.h
-    mmdevapi_private.h
-    unixlib.h
-    precomp.h
-    ${CMAKE_CURRENT_BINARY_DIR}/mmdevapi_stubs.c)
-
-
-list(APPEND PCH_SKIP_SOURCE
-    guid.c)
-
 add_library(mmdevapi MODULE
-    ${SOURCE}
-    ${PCH_SKIP_SOURCE}
+    builder.c
+    device.c
+    devicechanges.c
+    dllmain.c
+    endpointkey.c
+    enumerator.c
+    guid.c
+    guidbag.c
+    ksdevice.c
+    propertystore.c
+    propertyvalue.c
+    reactos_devicetopology.c
     mmdevapi.rc
+    ${CMAKE_CURRENT_BINARY_DIR}/mmdevapi_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/mmdevapi.def)
 
 set_module_type(mmdevapi win32dll)
-target_compile_definitions(mmdevapi PRIVATE _FORCENAMELESSUNION _FORCENAMELESSSTRUCT CONST_VTABLE CP_UNIXCP=CP_ACP)
-if(WOW64_I386_RUNTIME)
-    target_compile_definitions(mmdevapi PRIVATE WOW64_I386_RUNTIME)
-endif()
+target_compile_definitions(mmdevapi PRIVATE CONST_VTABLE)
 target_link_libraries(mmdevapi uuid wine)
-add_importlibs(mmdevapi ole32 oleaut32 user32 advapi32 version setupapi cfgmgr32 ksuser msvcrt kernel32 ntdll)
-add_delay_importlibs(mmdevapi winmm)
+add_importlibs(mmdevapi ole32 oleaut32 advapi32 setupapi cfgmgr32 ksuser msvcrt kernel32 ntdll)
 add_dependencies(mmdevapi dxsdk)
 add_cd_file(TARGET mmdevapi DESTINATION reactos/system32 FOR all)
-set_wine_module(mmdevapi)

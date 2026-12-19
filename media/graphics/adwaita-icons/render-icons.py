@@ -205,7 +205,7 @@ TARGETS = (
     ("legacy:legacy/applications-system", "base/applications/regedt32/res/", ("regedt32",)),
     ("legacy:legacy/preferences-desktop-screensaver", "base/applications/screensavers/3dtext/res/", ("icon_3dtext",)),
     ("legacy:legacy/preferences-desktop-screensaver", "base/applications/screensavers/scrnsave/res/", ("scrnsave",)),
-    ("legacy:legacy/multimedia-volume-control", "base/applications/sndvol32/resources/", ("sndvol32",)),
+    ("legacy:legacy/multimedia-volume-control", "base/applications/sndvol/res/", ("sndvol",)),
     ("mimetypes/application-x-executable", "base/applications/taskmgr/res/", ("window", "windowsm")),
     ("legacy:legacy/preferences-desktop-accessibility", "base/applications/utilman/res/", ("utilman",)),
     ("legacy:legacy/help-contents", "base/applications/winhlp32/", ("winhelp",)),

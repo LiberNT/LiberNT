@@ -242,6 +242,7 @@ list(APPEND SOURCE
     windows.graphics.directx.direct3d11.interop.idl
     windows.graphics.directx.idl
     windows.graphics.display.idl
+    windows.graphics.display.interop.idl
     windows.graphics.effects.idl
     windows.graphics.holographic.idl
     windows.graphics.idl

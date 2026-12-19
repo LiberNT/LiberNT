@@ -229,7 +229,10 @@ static void DrawGraphContent(GraphPaint& paint,
             double t = hr->v[i] / yMax;
             if (t < 0) t = 0;
             if (t > 1) t = 1;
-            double vy = r.bottom - 1 - t * (ht - 2);
+            double height = t * (ht - 2);
+            if (height > 0 && height < gs.minPositiveHeight)
+                height = gs.minPositiveHeight;
+            double vy = r.bottom - 1 - height;
             pts[i] = PointF((float)vx, (float)vy);
         }
 

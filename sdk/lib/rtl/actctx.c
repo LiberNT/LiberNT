@@ -3407,16 +3407,47 @@ static NTSTATUS search_manifest_in_module( struct actctx_loader* acl, struct ass
 }
 #endif // __REACTOS__
 
+/* FIXME: Windows builds the process activation context in the creating process; the new process reads the files itself */
+static NTSTATUS read_manifest_source( HANDLE file, void **data, SIZE_T *size )
+{
+    FILE_STANDARD_INFORMATION info;
+    IO_STATUS_BLOCK io;
+    LARGE_INTEGER offset;
+    NTSTATUS status;
+    void *buffer;
+
+    ASSERT( data != NULL );
+    ASSERT( size != NULL );
+
+    status = NtQueryInformationFile( file, &io, &info, sizeof(info), FileStandardInformation );
+    if (status != STATUS_SUCCESS) return status;
+    if (info.EndOfFile.QuadPart == 0) return STATUS_MAPPED_FILE_SIZE_ZERO;
+    if (info.EndOfFile.QuadPart < 0 || info.EndOfFile.QuadPart > MAXLONG) return STATUS_SECTION_TOO_BIG;
+
+    buffer = RtlAllocateHeap( GetProcessHeap(), 0, (SIZE_T)info.EndOfFile.QuadPart );
+    if (!buffer) return STATUS_NO_MEMORY;
+
+    offset.QuadPart = 0;
+    status = NtReadFile( file, NULL, NULL, NULL, &io, buffer, (ULONG)info.EndOfFile.QuadPart, &offset, NULL );
+    if (status == STATUS_SUCCESS && io.Information != (ULONG_PTR)info.EndOfFile.QuadPart)
+        status = STATUS_END_OF_FILE;
+    if (status != STATUS_SUCCESS)
+    {
+        RtlFreeHeap( GetProcessHeap(), 0, buffer );
+        return status;
+    }
+
+    *data = buffer;
+    *size = (SIZE_T)info.EndOfFile.QuadPart;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS get_manifest_in_pe_file( struct actctx_loader* acl, struct assembly_identity* ai,
                                          LPCWSTR filename, LPCWSTR directory, BOOL shared,
                                          HANDLE file, LPCWSTR resname, ULONG lang )
 {
-    HANDLE              mapping;
-    OBJECT_ATTRIBUTES   attr;
-    LARGE_INTEGER       size;
-    LARGE_INTEGER       offset;
     NTSTATUS            status;
-    SIZE_T              count;
+    SIZE_T              size;
     void               *base;
     WCHAR resnameBuf[20];
     LPCWSTR resptr = resname;
@@ -3429,23 +3460,9 @@ static NTSTATUS get_manifest_in_pe_file( struct actctx_loader* acl, struct assem
 
     DPRINT( "looking for res %S in %S\n", resptr, filename ? filename : L"<NULL>");
 
-    InitializeObjectAttributes( &attr, NULL, OBJ_CASE_INSENSITIVE, 0, NULL );
-    size.QuadPart = 0;
-    status = NtCreateSection( &mapping, STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ,
-                              &attr, &size, PAGE_READONLY, SEC_COMMIT, file );
+    status = read_manifest_source( file, &base, &size );
     if (status != STATUS_SUCCESS) return status;
-
-    offset.QuadPart = 0;
-    count = 0;
-    base = NULL;
-    /* This is a raw resource mapping, not an image load. Use the same
-     * internal mapping entry point as LdrpCheckForLoadedDll: image-load
-     * interceptors can already be installed while the process activation
-     * context is built, before the executable's imports are resolved. */
-    status = ZwMapViewOfSection( mapping, GetCurrentProcess(), &base, 0, 0, &offset,
-                                 &count, ViewShare, 0, PAGE_READONLY );
-    NtClose( mapping );
-    if (status != STATUS_SUCCESS) return status;
+    ASSERT( ((ULONG_PTR)base & 1) == 0 );
 
     if (RtlImageNtHeader(base)) /* we got a PE file */
     {
@@ -3457,44 +3474,25 @@ static NTSTATUS get_manifest_in_pe_file( struct actctx_loader* acl, struct assem
     }
     else status = STATUS_INVALID_IMAGE_FORMAT;
 
-    NtUnmapViewOfSection( GetCurrentProcess(), base );
+    RtlFreeHeap( GetProcessHeap(), 0, base );
     return status;
 }
 
 static NTSTATUS get_manifest_in_manifest_file( struct actctx_loader* acl, struct assembly_identity* ai,
                                                LPCWSTR filename, LPCWSTR directory, BOOL shared, HANDLE file )
 {
-    FILE_END_OF_FILE_INFORMATION info;
-    IO_STATUS_BLOCK io;
-    HANDLE              mapping;
-    OBJECT_ATTRIBUTES   attr;
-    LARGE_INTEGER       size;
-    LARGE_INTEGER       offset;
     NTSTATUS            status;
-    SIZE_T              count;
+    SIZE_T              size;
     void               *base;
 
     TRACE( "loading manifest file %s\n", debugstr_w(filename) );
 
-    InitializeObjectAttributes( &attr, NULL, OBJ_CASE_INSENSITIVE, 0, NULL );
-    size.QuadPart = 0;
-    status = NtCreateSection( &mapping, STANDARD_RIGHTS_REQUIRED | SECTION_QUERY | SECTION_MAP_READ,
-                              &attr, &size, PAGE_READONLY, SEC_COMMIT, file );
+    status = read_manifest_source( file, &base, &size );
     if (status != STATUS_SUCCESS) return status;
 
-    offset.QuadPart = 0;
-    count = 0;
-    base = NULL;
-    status = NtMapViewOfSection( mapping, GetCurrentProcess(), &base, 0, 0, &offset,
-                                 &count, ViewShare, 0, PAGE_READONLY );
-    NtClose( mapping );
-    if (status != STATUS_SUCCESS) return status;
+    status = parse_manifest(acl, ai, filename, NULL, directory, shared, base, size);
 
-    status = NtQueryInformationFile( file, &io, &info, sizeof(info), FileEndOfFileInformation );
-    if (status == STATUS_SUCCESS)
-        status = parse_manifest(acl, ai, filename, NULL, directory, shared, base, info.EndOfFile.QuadPart);
-
-    NtUnmapViewOfSection( GetCurrentProcess(), base );
+    RtlFreeHeap( GetProcessHeap(), 0, base );
     return status;
 }
 

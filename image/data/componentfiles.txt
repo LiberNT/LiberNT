@@ -827,6 +827,7 @@ windows/system32/resutils.dll
 windows/system32/riched20.dll
 windows/system32/riched32.dll
 windows/system32/rometadata.dll
+windows/system32/robocopy.exe
 windows/system32/route.exe
 windows/system32/rpcrt4.dll
 windows/system32/rsaenh.dll
@@ -1392,6 +1393,7 @@ windows/syswow64/resutils.dll
 windows/syswow64/riched20.dll
 windows/syswow64/riched32.dll
 windows/syswow64/rometadata.dll
+windows/syswow64/robocopy.exe
 windows/syswow64/route.exe
 windows/syswow64/rpcrt4.dll
 windows/syswow64/rsaenh.dll
