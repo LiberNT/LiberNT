@@ -392,6 +392,143 @@ NationProc(GEOID id)
     return TRUE;
 }
 
+#define REGIONAL_KEY L"Control Panel\\International"
+
+using RegionalFormats = std::vector<std::pair<std::wstring, std::wstring>>;
+
+static BOOL CALLBACK
+RegionalFormatProc(LPWSTR name, DWORD flags, LPARAM parameter)
+{
+    WCHAR display[256];
+    RegionalFormats &formats = *reinterpret_cast<RegionalFormats *>(parameter);
+
+    WCHAR canonical[LOCALE_NAME_MAX_LENGTH];
+    LCID id = LocaleNameToLCID(name, 0);
+    if ((flags & LOCALE_SPECIFICDATA) && *name && id && id != LOCALE_CUSTOM_UNSPECIFIED &&
+        LCIDToLocaleName(id, canonical, _countof(canonical), 0) && !lstrcmpiW(name, canonical) &&
+        GetLocaleInfoEx(name, LOCALE_SLOCALIZEDDISPLAYNAME, display, _countof(display)) && *display)
+        formats.emplace_back(display, name);
+    return TRUE;
+}
+
+static DWORD
+SetRegionalFormat(const std::wstring &name)
+{
+    static const LCTYPE types[] =
+    {
+        LOCALE_SDECIMAL, LOCALE_STHOUSAND, LOCALE_SGROUPING, LOCALE_IDIGITS,
+        LOCALE_ILZERO, LOCALE_INEGNUMBER, LOCALE_SNEGATIVESIGN, LOCALE_SPOSITIVESIGN,
+        LOCALE_SNATIVEDIGITS, LOCALE_IDIGITSUBSTITUTION, LOCALE_SLIST, LOCALE_IMEASURE,
+        LOCALE_SCURRENCY, LOCALE_SMONDECIMALSEP, LOCALE_SMONTHOUSANDSEP,
+        LOCALE_SMONGROUPING, LOCALE_ICURRDIGITS, LOCALE_ICURRENCY, LOCALE_INEGCURR,
+        LOCALE_S1159, LOCALE_S2359, LOCALE_SSHORTTIME, LOCALE_STIMEFORMAT,
+        LOCALE_ICALENDARTYPE, LOCALE_SSHORTDATE, LOCALE_SLONGDATE, LOCALE_SYEARMONTH,
+        LOCALE_IFIRSTDAYOFWEEK, LOCALE_IFIRSTWEEKOFYEAR, LOCALE_IPAPERSIZE
+    };
+    WCHAR values[_countof(types)][80], previous[_countof(types)][80];
+    LCID id = LocaleNameToLCID(name.c_str(), 0);
+    HKEY key;
+    DWORD error;
+    size_t applied = 0;
+
+    if (!id || id == LOCALE_CUSTOM_UNSPECIFIED)
+        return ERROR_INVALID_PARAMETER;
+    for (size_t i = 0; i < _countof(types); ++i)
+    {
+        if (!GetLocaleInfoEx(name.c_str(), types[i] | LOCALE_NOUSEROVERRIDE, values[i], _countof(values[i])) ||
+            !GetLocaleInfoEx(LOCALE_NAME_USER_DEFAULT, types[i], previous[i], _countof(previous[i])))
+            return GetLastError();
+    }
+
+    error = RegOpenKeyExW(HKEY_CURRENT_USER, REGIONAL_KEY, 0, KEY_QUERY_VALUE | KEY_SET_VALUE, &key);
+    if (error)
+        return error;
+    std::wstring oldId = ReadString(key, NULL, L"Locale");
+    std::wstring newId = Printf(L"%08lx", (DWORD)id);
+    for (; applied < _countof(types); ++applied)
+    {
+        if (!SetLocaleInfoW(LOCALE_USER_DEFAULT, types[applied], values[applied]))
+        {
+            error = GetLastError();
+            break;
+        }
+    }
+    if (!error)
+    {
+        error = RegSetValueExW(key, L"Locale", 0, REG_SZ, (const BYTE *)newId.c_str(),
+                               (DWORD)((newId.size() + 1) * sizeof(WCHAR)));
+        if (!error)
+        {
+            error = RegSetValueExW(key, L"LocaleName", 0, REG_SZ, (const BYTE *)name.c_str(),
+                                   (DWORD)((name.size() + 1) * sizeof(WCHAR)));
+            if (error)
+            {
+                if (oldId.empty())
+                    RegDeleteValueW(key, L"Locale");
+                else
+                    WriteString(key, NULL, L"Locale", oldId);
+            }
+        }
+    }
+    if (error)
+    {
+        while (applied)
+        {
+            --applied;
+            SetLocaleInfoW(LOCALE_USER_DEFAULT, types[applied], previous[applied]);
+        }
+    }
+    RegCloseKey(key);
+    return error;
+}
+
+static void
+AddRegionalFormat(PageBuilder &page)
+{
+    SettingsHost *host = page.Host;
+    RegionalFormats formats;
+    std::vector<std::wstring> labels, names;
+    int selected = -1;
+
+    if (!page.Indexing)
+    {
+        std::wstring current = ReadString(HKEY_CURRENT_USER, REGIONAL_KEY, L"LocaleName");
+        std::wstring saved = ReadString(HKEY_CURRENT_USER, REGIONAL_KEY, L"Locale");
+        LCID id = wcstoul(saved.c_str(), NULL, 16);
+        WCHAR canonical[LOCALE_NAME_MAX_LENGTH];
+        if (id && id != LOCALE_CUSTOM_UNSPECIFIED && LCIDToLocaleName(id, canonical, _countof(canonical), 0))
+            current = canonical;
+        if (current.empty())
+            current = LocaleText(LOCALE_SNAME);
+        EnumSystemLocalesEx(RegionalFormatProc, LOCALE_SPECIFICDATA, (LPARAM)&formats, NULL);
+        std::sort(formats.begin(), formats.end());
+        for (const auto &format : formats)
+        {
+            if (!lstrcmpiW(current.c_str(), format.second.c_str()))
+                selected = (int)names.size();
+            labels.push_back(format.first);
+            names.push_back(format.second);
+        }
+        if (selected < 0)
+        {
+            selected = (int)names.size();
+            labels.push_back(current);
+            names.push_back(current);
+        }
+    }
+    page.Choice(Str(IDS_REGIONAL_FORMAT), std::wstring(), L"local_language_20_regular", labels, selected,
+                [host, names](int index)
+                {
+                    if (index < 0 || (size_t)index >= names.size())
+                        return;
+                    DWORD error = SetRegionalFormat(names[index]);
+                    if (error)
+                        ShowError(host->Window(), error);
+                    else
+                        BroadcastSetting(L"intl");
+                });
+}
+
 void
 BuildLanguage(PageBuilder &page)
 {
@@ -429,8 +566,7 @@ BuildLanguage(PageBuilder &page)
                     SetUserGeoID(nations[index].second);
                     BroadcastSetting(L"intl");
                 });
-    page.Info(Str(IDS_REGIONAL_FORMAT), page.Indexing ? std::wstring() : LocaleText(LOCALE_SLOCALIZEDDISPLAYNAME),
-              L"local_language_20_regular");
+    AddRegionalFormat(page);
 
     page.Group(Str(IDS_FORMATS));
     AddFormatChoice(page, IDS_SHORT_DATE, LOCALE_SSHORTDATE, false, DATE_SHORTDATE);
