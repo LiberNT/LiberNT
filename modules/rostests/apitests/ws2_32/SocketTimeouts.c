@@ -15,7 +15,7 @@
 
 typedef struct _WSA_RECV_CALL
 {
-    HANDLE Ready;
+    HANDLE Started;
     SOCKET Socket;
     INT Result;
     INT Error;
@@ -28,7 +28,7 @@ typedef struct _WSA_RECV_CALL
 
 typedef struct _RECV_CALL
 {
-    HANDLE Ready;
+    HANDLE Started;
     SOCKET Socket;
     INT Flags;
     INT Result;
@@ -48,7 +48,7 @@ typedef struct _SEND_CALL
 
 typedef struct _ACCEPT_CALL
 {
-    HANDLE Ready;
+    HANDLE Started;
     SOCKET Listener;
     SOCKET Accepted;
     INT Error;
@@ -64,6 +64,8 @@ WsaRecvThread(PVOID Parameter)
     WSABUF Buffer;
     ULONGLONG Start;
 
+    if (Call->Started)
+        SetEvent(Call->Started);
     Buffer.buf = Call->Data;
     Buffer.len = sizeof(Call->Data);
     Call->Bytes = 0xdeadbeef;
@@ -82,6 +84,8 @@ WsaRecvTwoBufferThread(PVOID Parameter)
     WSABUF Buffers[2];
     ULONGLONG Start;
 
+    if (Call->Started)
+        SetEvent(Call->Started);
     Buffers[0].buf = Call->Data;
     Buffers[0].len = 8;
     Buffers[1].buf = Call->Data + 8;
@@ -101,6 +105,8 @@ RecvThread(PVOID Parameter)
     PRECV_CALL Call = Parameter;
     ULONGLONG Start;
 
+    if (Call->Started)
+        SetEvent(Call->Started);
     Start = GetTickCount64();
     Call->Result = recv(Call->Socket, Call->Data, sizeof(Call->Data), Call->Flags);
     Call->Error = Call->Result == SOCKET_ERROR ? WSAGetLastError() : 0;
@@ -114,6 +120,8 @@ RecvFromThread(PVOID Parameter)
     PRECV_CALL Call = Parameter;
     ULONGLONG Start;
 
+    if (Call->Started)
+        SetEvent(Call->Started);
     Start = GetTickCount64();
     Call->Result = recvfrom(Call->Socket, Call->Data, sizeof(Call->Data), Call->Flags, NULL, NULL);
     Call->Error = Call->Result == SOCKET_ERROR ? WSAGetLastError() : 0;
@@ -142,6 +150,8 @@ AcceptThread(PVOID Parameter)
     PACCEPT_CALL Call = Parameter;
     ULONGLONG Start;
 
+    if (Call->Started)
+        SetEvent(Call->Started);
     Start = GetTickCount64();
     Call->Accepted = accept(Call->Listener, NULL, NULL);
     Call->Error = Call->Accepted == INVALID_SOCKET ? WSAGetLastError() : 0;
@@ -149,20 +159,12 @@ AcceptThread(PVOID Parameter)
     return 0;
 }
 
-static VOID CALLBACK
-PendingCallApc(ULONG_PTR Parameter)
-{
-    SetEvent((HANDLE)Parameter);
-}
-
 static DWORD
-WaitForAlertableWinsockCall(HANDLE Thread, HANDLE Ready)
+WaitForWorkerStart(HANDLE Thread, HANDLE Started)
 {
-    if (!Thread || !Ready)
+    if (!Thread || !Started)
         return WAIT_FAILED;
-    if (!QueueUserAPC(PendingCallApc, Thread, (ULONG_PTR)Ready))
-        return WAIT_FAILED;
-    return WaitForSingleObject(Ready, 1000);
+    return WaitForSingleObject(Started, 1000);
 }
 
 static HANDLE
@@ -344,7 +346,7 @@ TestZeroReceiveTimeout(void)
     RECV_CALL Call = { 0 };
     HANDLE Thread;
     DWORD Timeout = 0;
-    DWORD Wait, ReadyWait = WAIT_FAILED;
+    DWORD Wait, StartedWait = WAIT_FAILED;
 
     if (!CreateTcpPair(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE))
     {
@@ -354,15 +356,15 @@ TestZeroReceiveTimeout(void)
     ok(!setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout)),
        "SO_RCVTIMEO zero failed with %d\n", WSAGetLastError());
 
-    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
+    Call.Started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Call.Started != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Socket = Client;
     Thread = StartCall(RecvThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    if (Thread && Call.Ready)
-        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Ready);
-    ok(ReadyWait == WAIT_OBJECT_0, "zero-timeout recv readiness wait returned %lu\n", ReadyWait);
-    if (ReadyWait == WAIT_OBJECT_0)
+    if (Thread && Call.Started)
+        StartedWait = WaitForWorkerStart(Thread, Call.Started);
+    ok(StartedWait == WAIT_OBJECT_0, "zero-timeout recv worker start wait returned %lu\n", StartedWait);
+    if (StartedWait == WAIT_OBJECT_0)
     {
         Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
         ok(Wait == WAIT_TIMEOUT, "zero-timeout recv wait returned %lu\n", Wait);
@@ -385,8 +387,8 @@ TestZeroReceiveTimeout(void)
             FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
-    if (Call.Ready)
-        CloseHandle(Call.Ready);
+    if (Call.Started)
+        CloseHandle(Call.Started);
     CloseTcpPair(Client, Server);
 }
 
@@ -397,7 +399,7 @@ TestSynchronousSocketIgnoresReceiveTimeout(void)
     RECV_CALL Call = { 0 };
     HANDLE Thread;
     DWORD Timeout = TIMEOUT_MS;
-    DWORD Wait, ReadyWait = WAIT_FAILED;
+    DWORD Wait, StartedWait = WAIT_FAILED;
 
     if (!CreateTcpPair(&Client, &Server, 0, TRUE))
     {
@@ -407,15 +409,15 @@ TestSynchronousSocketIgnoresReceiveTimeout(void)
     ok(!setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout)),
        "SO_RCVTIMEO failed with %d\n", WSAGetLastError());
 
-    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
+    Call.Started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Call.Started != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Socket = Client;
     Thread = StartCall(RecvThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    if (Thread && Call.Ready)
-        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Ready);
-    ok(ReadyWait == WAIT_OBJECT_0, "synchronous recv readiness wait returned %lu\n", ReadyWait);
-    if (ReadyWait == WAIT_OBJECT_0)
+    if (Thread && Call.Started)
+        StartedWait = WaitForWorkerStart(Thread, Call.Started);
+    ok(StartedWait == WAIT_OBJECT_0, "synchronous recv worker start wait returned %lu\n", StartedWait);
+    if (StartedWait == WAIT_OBJECT_0)
     {
         Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
         ok(Wait == WAIT_TIMEOUT, "synchronous socket recv wait returned %lu\n", Wait);
@@ -438,8 +440,8 @@ TestSynchronousSocketIgnoresReceiveTimeout(void)
             FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
-    if (Call.Ready)
-        CloseHandle(Call.Ready);
+    if (Call.Started)
+        CloseHandle(Call.Started);
     CloseTcpPair(Client, Server);
 }
 
@@ -588,7 +590,7 @@ TestWsaMsgWaitAllAccumulatesPartialData(void)
     WSA_RECV_CALL Call = { 0 };
     HANDLE Thread;
     DWORD Timeout = 1000;
-    DWORD Wait, ReadyWait = WAIT_FAILED;
+    DWORD Wait, StartedWait = WAIT_FAILED;
     INT Result;
 
     if (!CreateTcpPair(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE))
@@ -600,16 +602,16 @@ TestWsaMsgWaitAllAccumulatesPartialData(void)
        "SO_RCVTIMEO failed with %d\n", WSAGetLastError());
     ok(send(Server, "ab", 2, 0) == 2, "server send failed %d\n", WSAGetLastError());
 
-    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
+    Call.Started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Call.Started != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Socket = Client;
     Call.InitialFlags = MSG_WAITALL;
     Thread = StartCall(WsaRecvTwoBufferThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    if (Thread && Call.Ready)
-        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Ready);
-    ok(ReadyWait == WAIT_OBJECT_0, "accumulating MSG_WAITALL readiness wait returned %lu\n", ReadyWait);
-    if (ReadyWait == WAIT_OBJECT_0)
+    if (Thread && Call.Started)
+        StartedWait = WaitForWorkerStart(Thread, Call.Started);
+    ok(StartedWait == WAIT_OBJECT_0, "accumulating MSG_WAITALL worker start wait returned %lu\n", StartedWait);
+    if (StartedWait == WAIT_OBJECT_0)
     {
         Wait = Thread ? WaitForSingleObject(Thread, TIMEOUT_MS / 2) : WAIT_FAILED;
         ok(Wait == WAIT_TIMEOUT, "accumulating MSG_WAITALL WSARecv early wait returned %lu\n", Wait);
@@ -638,8 +640,8 @@ TestWsaMsgWaitAllAccumulatesPartialData(void)
             FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
-    if (Call.Ready)
-        CloseHandle(Call.Ready);
+    if (Call.Started)
+        CloseHandle(Call.Started);
     CloseTcpPair(Client, Server);
 }
 
@@ -1246,7 +1248,7 @@ TestAcceptIgnoresTimeouts(void)
     SOCKET Listener = INVALID_SOCKET, Client = INVALID_SOCKET;
     struct sockaddr_in Address = { 0 };
     int Length = sizeof(Address);
-    DWORD Timeout = TIMEOUT_MS, Wait, ReadyWait = WAIT_FAILED;
+    DWORD Timeout = TIMEOUT_MS, Wait, StartedWait = WAIT_FAILED;
     ACCEPT_CALL Call = { 0 };
     HANDLE Thread;
 
@@ -1269,16 +1271,16 @@ TestAcceptIgnoresTimeouts(void)
     ok(!setsockopt(Listener, SOL_SOCKET, SO_SNDTIMEO, (const char *)&Timeout, sizeof(Timeout)),
        "listener SO_SNDTIMEO failed with %d\n", WSAGetLastError());
 
-    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
-    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
+    Call.Started = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Call.Started != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Listener = Listener;
     Call.Accepted = INVALID_SOCKET;
     Thread = StartCall(AcceptThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    if (Thread && Call.Ready)
-        ReadyWait = WaitForAlertableWinsockCall(Thread, Call.Ready);
-    ok(ReadyWait == WAIT_OBJECT_0, "accept readiness wait returned %lu\n", ReadyWait);
-    if (ReadyWait == WAIT_OBJECT_0)
+    if (Thread && Call.Started)
+        StartedWait = WaitForWorkerStart(Thread, Call.Started);
+    ok(StartedWait == WAIT_OBJECT_0, "accept worker start wait returned %lu\n", StartedWait);
+    if (StartedWait == WAIT_OBJECT_0)
     {
         Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
         ok(Wait == WAIT_TIMEOUT, "accept wait returned %lu\n", Wait);
@@ -1308,8 +1310,8 @@ TestAcceptIgnoresTimeouts(void)
     }
 
 Cleanup:
-    if (Call.Ready)
-        CloseHandle(Call.Ready);
+    if (Call.Started)
+        CloseHandle(Call.Started);
     if (Client != INVALID_SOCKET)
         closesocket(Client);
     if (Listener != INVALID_SOCKET)
