@@ -1176,7 +1176,7 @@ static BOOL CURSORICON_GetImageSizes(
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Both input and output are bottom-up, straight BGRA. Resource loading
  * and CopyImage must filter the same samples before premultiplication. */
 static void
@@ -1260,7 +1260,7 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
 )
 {
     DWORD ubmiSize, cbColor, cbMask;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     PVOID pvNoMask = NULL, scaled = NULL;
 #else
     PVOID pvNoMask = NULL;
@@ -1361,7 +1361,7 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         BITMAPINFO resized = {0};
         BITMAPINFO *colorInfo = pbmiCopy;
         LONG colorWidth = width, colorHeight = height;
@@ -1378,7 +1378,7 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
         hbmpOld = SelectObject(hdc, pdata->hbmColor);
         if(!hbmpOld)
             goto done;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Filter straight BGRA once. The color bitmap and the premultiplied
          * alpha bitmap must describe the same pixels. Keep the original DIB
          * dimensions for the separate 1-bpp AND mask. */
@@ -1408,7 +1408,7 @@ static BOOL CURSORICON_GetCursorDataFromBMI(
             goto done;
 #endif
         pdata->bpp = GetDeviceCaps(hdcScreen, BITSPIXEL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         pdata->hbmAlpha = create_alpha_bitmap(NULL, colorInfo, pvColor, pdata->cx, pdata->cy);
         if (scaled && !pdata->hbmAlpha && bmi_has_alpha(colorInfo, scaled))
             goto done;
@@ -1447,7 +1447,7 @@ done:
     DeleteDC(hdcScreen);
     if(hbmpOld) SelectObject(hdc, hbmpOld);
     DeleteDC(hdc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (scaled) HeapFree(GetProcessHeap(), 0, scaled);
 #endif
     if(pbmiCopy) HeapFree(GetProcessHeap(), 0, pbmiCopy);
@@ -2772,7 +2772,7 @@ CURSORICON_ResizeColorBitmap(HBITMAP Bitmap, INT Width, INT Height)
     HBITMAP result = NULL;
     BYTE *source = NULL, *dest;
     SIZE_T size;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     ULONGLONG stepX, stepY;
     INT x, y, c;
 #endif
@@ -2790,7 +2790,7 @@ CURSORICON_ResizeColorBitmap(HBITMAP Bitmap, INT Width, INT Height)
         goto done;
     info.bmiHeader.biSize = sizeof(info.bmiHeader);
     info.bmiHeader.biWidth = bm.bmWidth;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     info.bmiHeader.biHeight = bm.bmHeight;
 #else
     info.bmiHeader.biHeight = -bm.bmHeight;
@@ -2801,7 +2801,7 @@ CURSORICON_ResizeColorBitmap(HBITMAP Bitmap, INT Width, INT Height)
         goto done;
 
     info.bmiHeader.biWidth = Width;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     info.bmiHeader.biHeight = Height;
 #else
     info.bmiHeader.biHeight = -Height;
@@ -2811,7 +2811,7 @@ CURSORICON_ResizeColorBitmap(HBITMAP Bitmap, INT Width, INT Height)
     if (!result)
         goto done;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CURSORICON_ResizePixels(source, bm.bmWidth, bm.bmHeight, dest, Width, Height);
 #else
     stepX = Width > 1 ? ((ULONGLONG)(bm.bmWidth - 1) << 16) / (Width - 1) : 0;
