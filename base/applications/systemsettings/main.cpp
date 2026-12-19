@@ -357,6 +357,21 @@ public:
         Rebuild(FALSE);
     }
 
+    bool NextMessage(MSG &msg)
+    {
+        while (m_Apps.Changed)
+        {
+            DWORD result = MsgWaitForMultipleObjectsEx(1, &m_Apps.Changed, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+            if (result == WAIT_OBJECT_0)
+                Rebuild(FALSE);
+            else if (result == WAIT_FAILED)
+                break;
+            else if (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+                return msg.message != WM_QUIT;
+        }
+        return GetMessageW(&msg, NULL, 0, 0) > 0;
+    }
+
     void Open(PageId page, const std::wstring &param) override
     {
         Navigate(page, param, TRUE);
@@ -641,6 +656,11 @@ protected:
     {
         switch (msg)
         {
+            case WM_ACTIVATE:
+                if (LOWORD(wParam) != WA_INACTIVE && !m_Committing && m_Apps.Changed &&
+                    WaitForSingleObject(m_Apps.Changed, 0) == WAIT_OBJECT_0)
+                    Rebuild(FALSE);
+                break;
             case WM_MOUSEMOVE:
                 OnMouseMove(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
                 break;
@@ -715,7 +735,7 @@ protected:
                 if ((HWND)lParam == m_NavButtons.Window() && LOWORD(wParam) == IDC_FORWARD)
                     GoForward();
                 if (index >= 0 && HIWORD(wParam) == BN_CLICKED)
-                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, 0);
+                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)lParam, 0);
                 if (HIWORD(wParam) == BN_CLICKED && CrumbIndex((HWND)lParam) >= 0)
                     PostMessageW(m_hwnd, WM_SETTINGS_NAVIGATE, (WPARAM)m_CrumbPages[CrumbIndex((HWND)lParam)], 0);
                 if (index >= 0 && (HIWORD(wParam) == CBN_SELENDOK ||
@@ -725,7 +745,7 @@ protected:
                     if (selection != CB_ERR && selection != m_Controls[index].Committed)
                     {
                         m_Controls[index].Committed = selection;
-                        PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, selection);
+                        PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)lParam, selection);
                     }
                 }
                 if (index >= 0 && HIWORD(wParam) == CBN_SELENDCANCEL)
@@ -733,7 +753,7 @@ protected:
                 if (index >= 0 && (HIWORD(wParam) == ACN_SELECT || HIWORD(wParam) == ACN_MOVED) &&
                     TakeArrangement(index, HIWORD(wParam) == ACN_MOVED))
                 {
-                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, 0);
+                    PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)lParam, 0);
                 }
                 if (index >= 0 && HIWORD(wParam) == ACN_DRAGDONE && m_RebuildWaiting)
                     SetTimer(m_hwnd, TIMER_SETTING, USER_TIMER_MINIMUM, NULL);
@@ -867,7 +887,7 @@ protected:
                     UpdateTheme();
                 break;
             case WM_SETTINGS_CONTROL:
-                ActivateControl((int)wParam, (int)lParam);
+                ActivateControl(ControlIndex((HWND)wParam), (int)lParam);
                 return 0;
             case WM_TIMER:
                 if (wParam == TIMER_SCROLL)
@@ -969,6 +989,7 @@ protected:
                 return result;
             }
             case WM_DESTROY:
+                m_Apps.Reset(false);
                 RemovePropW(m_hwnd, UXTHEME_PROP_STABLE_DARK_FRAME);
                 if (m_AddressNotify)
                     CancelMibChangeNotify2(m_AddressNotify);
@@ -1231,6 +1252,7 @@ private:
         }
         DestroyControls();
         FreeImages();
+        m_Apps.Reset(m_Page == PageId::InstalledApps);
         if (m_Page == PageId::Search)
             BuildSearch(page);
         else if (info && info->Build)
@@ -4919,7 +4941,7 @@ private:
 
         if (code == TB_ENDTRACK)
         {
-            PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, index, value);
+            PostMessageW(m_hwnd, WM_SETTINGS_CONTROL, (WPARAM)m_Controls[index].Window, value);
             return;
         }
         if (value == row.Position)
@@ -5257,6 +5279,7 @@ private:
     BOOL m_Admin = FALSE;
     int m_NameHeight = 0;
     int m_AccountTextHeight = 0;
+    InstalledAppsWatch m_Apps;
     HANDLE m_AddressNotify = NULL;
     HANDLE m_InterfaceNotify = NULL;
     HANDLE m_Wlan = NULL;
@@ -5606,7 +5629,7 @@ wWinMain(HINSTANCE instance, HINSTANCE previous, LPWSTR commandLine, int showCmd
     }
     if (focusHome)
         window.FocusInitialSearch();
-    while (GetMessageW(&msg, NULL, 0, 0))
+    while (window.NextMessage(msg))
     {
         if (msg.message == WM_KEYDOWN && msg.wParam == VK_TAB && IsDialogMessageW(window.Window(), &msg))
             continue;
