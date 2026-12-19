@@ -209,6 +209,7 @@ list(APPEND SOURCE
     LogicalToPhysicalPoint.c
     PrintWindowContent.c
     PrivateExtractIcons.c
+    ProcessExitThreads.c
     RealGetWindowClass.c
     RedrawWindow.c
     RemoveSubMenu.c

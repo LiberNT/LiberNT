@@ -454,6 +454,12 @@ W32kWaitQueue(
     else
         Status = KeWaitForMultipleObjects(Count, Objects, WaitAny, WrUserRequest, UserMode, FALSE, Timeout, NULL);
     W32kEnterUserAfterCallout(Depth);
+    /* A non-alertable user-mode wait ends with STATUS_USER_APC only for a thread being terminated, which has to get back to user mode to end */
+    if (Status == STATUS_USER_APC)
+    {
+        ASSERT(PsIsThreadTerminating(PsGetCurrentThread()));
+        return STATUS_THREAD_IS_TERMINATING;
+    }
     return Status;
 }
 
@@ -598,7 +604,7 @@ W32kSendToOtherThread(
         }
         Sender->WakeMask &= ~QS_SENDMESSAGE;
 
-        if (Status == STATUS_TIMEOUT && !Sent->Replied)
+        if ((Status == STATUS_TIMEOUT || !NT_SUCCESS(Status)) && !Sent->Replied)
         {
             if (Sent->State == W32kSentQueued)
             {
@@ -609,7 +615,10 @@ W32kSendToOtherThread(
             W32kDetachSender(Sent);
             W32kReleaseSent(Sent);
             Request->Success = FALSE;
-            W32kSetLastError(ERROR_TIMEOUT);
+            if (Status == STATUS_TIMEOUT)
+                W32kSetLastError(ERROR_TIMEOUT);
+            else
+                W32kSetLastNtError(Status);
             return 0;
         }
     }

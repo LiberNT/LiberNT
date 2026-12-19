@@ -213,6 +213,7 @@ extern void func_PhysicalPoint(void);
 extern void func_PhysicalToLogicalPoint(void);
 extern void func_LogicalToPhysicalPoint(void);
 extern void func_PrivateExtractIcons(void);
+extern void func_ProcessExitThreads(void);
 extern void func_RealGetWindowClass(void);
 extern void func_RedrawWindow(void);
 extern void func_RemoveSubMenu(void);
@@ -504,6 +505,7 @@ const struct test winetest_testlist[] =
     { "PhysicalToLogicalPoint", func_PhysicalToLogicalPoint },
     { "LogicalToPhysicalPoint", func_LogicalToPhysicalPoint },
     { "PrivateExtractIcons", func_PrivateExtractIcons },
+    { "ProcessExitThreads", func_ProcessExitThreads },
     { "RealGetWindowClass", func_RealGetWindowClass },
     { "RedrawWindow", func_RedrawWindow },
     { "RemoveSubMenu", func_RemoveSubMenu },
