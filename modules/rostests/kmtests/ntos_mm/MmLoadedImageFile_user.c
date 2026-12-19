@@ -8,8 +8,6 @@
 #include <kmt_test.h>
 #include <strsafe.h>
 
-#define SERVICE_NAME L"Kmtest-LoadedImage"
-
 static BOOL GetDriverSource(PWSTR Source, DWORD Count)
 {
     DWORD Length, Slash, i;
@@ -48,22 +46,27 @@ static BOOL FindNtfsTestVolume(PWSTR Root, DWORD Count)
     return FALSE;
 }
 
-static VOID RemoveTestService(SC_HANDLE Manager)
+static BOOL CreateScratchDirectory(PCWSTR Base, PWSTR Directory, DWORD Count, PWSTR Service, DWORD ServiceCount)
 {
-    SERVICE_STATUS Status;
-    SC_HANDLE Service;
+    ULONG Index;
 
-    Service = OpenServiceW(Manager, SERVICE_NAME, SERVICE_STOP | DELETE);
-    if (!Service)
-        return;
-    ControlService(Service, SERVICE_CONTROL_STOP, &Status);
-    DeleteService(Service);
-    CloseServiceHandle(Service);
+    for (Index = 0; Index < 100; Index++)
+    {
+        if (FAILED(StringCchPrintfW(Directory, Count, L"%sLoadedImage-%lu-%lu\\", Base, GetCurrentProcessId(), Index)) ||
+            FAILED(StringCchPrintfW(Service, ServiceCount, L"Kmtest-LoadedImage-%lu-%lu", GetCurrentProcessId(), Index)))
+            return FALSE;
+        if (CreateDirectoryW(Directory, NULL))
+            return TRUE;
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+            return FALSE;
+    }
+    SetLastError(ERROR_ALREADY_EXISTS);
+    return FALSE;
 }
 
-static VOID TestDirectory(SC_HANDLE Manager, PCWSTR Source, PCWSTR Directory, PCSTR Label)
+static VOID TestDirectory(SC_HANDLE Manager, PCWSTR Source, PCWSTR Base, PCSTR Label)
 {
-    WCHAR Image[MAX_PATH], Renamed[MAX_PATH];
+    WCHAR Directory[MAX_PATH], ServiceName[64], Image[MAX_PATH], Renamed[MAX_PATH];
     SERVICE_STATUS Status = { 0 };
     SC_HANDLE Service;
     PCWSTR Current;
@@ -71,37 +74,44 @@ static VOID TestDirectory(SC_HANDLE Manager, PCWSTR Source, PCWSTR Directory, PC
     DWORD Error;
     BOOL Result;
 
+    if (!CreateScratchDirectory(Base, Directory, _countof(Directory), ServiceName, _countof(ServiceName)))
+    {
+        ok(FALSE, "%s: no scratch directory could be created: %lu\n", Label, GetLastError());
+        return;
+    }
     if (FAILED(StringCchPrintfW(Image, _countof(Image), L"%sLoadedImage_drv.sys", Directory)) ||
         FAILED(StringCchPrintfW(Renamed, _countof(Renamed), L"%sLoadedImage_drv.old", Directory)))
     {
         skip(FALSE, "%s: the directory name is too long\n", Label);
+        ok(RemoveDirectoryW(Directory), "%s: RemoveDirectoryW failed with %lu\n", Label, GetLastError());
         return;
     }
-    DeleteFileW(Renamed);
-    Result = CopyFileW(Source, Image, FALSE);
+    Result = CopyFileW(Source, Image, TRUE);
     ok(Result, "%s: CopyFileW failed with %lu\n", Label, GetLastError());
     if (!Result)
     {
+        ok(RemoveDirectoryW(Directory), "%s: RemoveDirectoryW failed with %lu\n", Label, GetLastError());
         return;
     }
 
-    RemoveTestService(Manager);
-    Service = CreateServiceW(Manager, SERVICE_NAME, SERVICE_NAME, SERVICE_START | SERVICE_STOP | DELETE,
+    Service = CreateServiceW(Manager, ServiceName, ServiceName, SERVICE_START | SERVICE_STOP | DELETE,
                              SERVICE_KERNEL_DRIVER, SERVICE_DEMAND_START, SERVICE_ERROR_IGNORE, Image,
                              NULL, NULL, NULL, NULL, NULL);
     ok(Service != NULL, "%s: CreateServiceW failed with %lu\n", Label, GetLastError());
     if (!Service)
     {
-        DeleteFileW(Image);
+        ok(DeleteFileW(Image), "%s: DeleteFileW failed with %lu\n", Label, GetLastError());
+        ok(RemoveDirectoryW(Directory), "%s: RemoveDirectoryW failed with %lu\n", Label, GetLastError());
         return;
     }
     Result = StartServiceW(Service, 0, NULL);
     ok(Result, "%s: StartServiceW failed with %lu\n", Label, GetLastError());
     if (!Result)
     {
-        DeleteService(Service);
+        ok(DeleteService(Service), "%s: DeleteService failed with %lu\n", Label, GetLastError());
         CloseServiceHandle(Service);
-        DeleteFileW(Image);
+        ok(DeleteFileW(Image), "%s: DeleteFileW failed with %lu\n", Label, GetLastError());
+        ok(RemoveDirectoryW(Directory), "%s: RemoveDirectoryW failed with %lu\n", Label, GetLastError());
         return;
     }
 
@@ -131,19 +141,25 @@ static VOID TestDirectory(SC_HANDLE Manager, PCWSTR Source, PCWSTR Directory, PC
         if (Result)
             Current = Renamed;
     }
+    else
+    {
+        Current = NULL;
+    }
 
     SetLastError(0xdeadbeef);
     Result = ControlService(Service, SERVICE_CONTROL_STOP, &Status);
     ok(Result, "%s: ControlService failed with %lu\n", Label, GetLastError());
     ok(Status.dwCurrentState == SERVICE_STOPPED, "%s: The service is in state %lu\n", Label,
        Status.dwCurrentState);
-    DeleteService(Service);
+    ok(DeleteService(Service), "%s: DeleteService failed with %lu\n", Label, GetLastError());
     CloseServiceHandle(Service);
 
-    Result = DeleteFileW(Current);
-    ok(Result, "%s: The image file of an unloaded driver cannot be deleted: %lu\n", Label, GetLastError());
-    DeleteFileW(Image);
-    DeleteFileW(Renamed);
+    if (Current)
+    {
+        Result = DeleteFileW(Current);
+        ok(Result, "%s: The image file of an unloaded driver cannot be deleted: %lu\n", Label, GetLastError());
+    }
+    ok(RemoveDirectoryW(Directory), "%s: RemoveDirectoryW failed with %lu\n", Label, GetLastError());
 }
 
 START_TEST(MmLoadedImageFile)
@@ -170,6 +186,5 @@ START_TEST(MmLoadedImageFile)
     else
         skip(FALSE, "No NTFS volume labeled NTFSTEST\n");
 
-    RemoveTestService(Manager);
     CloseServiceHandle(Manager);
 }
