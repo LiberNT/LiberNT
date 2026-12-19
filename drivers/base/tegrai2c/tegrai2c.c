@@ -62,7 +62,7 @@
                                          (TEGRAI2C_SCL_MULTIPLIER * 0x10000))
 #define TEGRAI2C_DEFAULT_SPEED          100000UL
 #define TEGRAI2C_RESET_US               10
-#define TEGRAI2C_TIMEOUT_BASE_US        25000UL
+#define TEGRAI2C_TIMEOUT_BASE_US        100000UL
 #define TEGRAI2C_ICTLR_BASE             0x60004000ULL
 #define TEGRAI2C_ICTLR_SIZE             0x1000
 #define TEGRAI2C_ICTLR_STRIDE           0x100

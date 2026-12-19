@@ -577,6 +577,24 @@ int main(void)
         Check(Request.Status == STATUS_IO_TIMEOUT && I2c.State == TegraI2cIdle, "completed once");
     }
 
+    Scenario = "a slave that answers late is waited for: the Surface RT cover took up to 62.5 ms, Linux waits 100 ms plus the byte time";
+    {
+        REQUEST Request = { 1, { { 0, SpbTransferDirectionFromDevice, 30, 0 } }, { &ReadHead }, -1, 0 };
+        ULONG64 Start;
+
+        Reset(&I2c, 0x7000C000);
+        Stuck = 1;
+        Start = KeQueryInterruptTime();
+        TegraI2cRunSequence(&I2c, &Target, &Request, 1);
+        KeAcquireSpinLockAtDpcLevel(&I2c.Lock);
+        Check(!TegraI2cExpire(&I2c, Start + 625000) && I2c.State == TegraI2cActive, "still waiting after 62.5 ms");
+        Check(!TegraI2cExpire(&I2c, Start + 1000000) && I2c.State == TegraI2cActive, "still waiting after 100 ms");
+        Check(TegraI2cExpire(&I2c, I2c.Deadline) && I2c.State == TegraI2cDone, "a slave that never answers still times out");
+        KeReleaseSpinLockFromDpcLevel(&I2c.Lock);
+        TegraI2cDeferred(&I2c);
+        Check(Request.Status == STATUS_IO_TIMEOUT && I2c.State == TegraI2cIdle, "completed once");
+    }
+
     Scenario = "an interrupt the firmware left asserted with no transfer running is masked, not ignored";
     {
         BOOLEAN Queue = TRUE;
