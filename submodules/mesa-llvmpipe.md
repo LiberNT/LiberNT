@@ -61,6 +61,17 @@ all four driver DLLs and `lvp_icd.json`. Setup does not offer a separate MSI.
 Only LiberNT builds and installs `vulkan-1.dll` in System32 and, when enabled,
 SysWOW64. Mesa provides the ICD, not the loader.
 
+For a native i386 Clang image, pass `-DSOFTGPU_D3D_PAYLOAD=ON` and
+`-DMESA_LLVMPIPE_PAYLOAD=/absolute/path/to/i386.zip`. Only a local
+`swcore-v1` package is accepted. There is no default i386 release pin.
+
+For a WoW64 image, select the native shared package as usual and pass
+`-DMESA_LLVMPIPE_WOW64_PAYLOAD=/absolute/path/to/i386.zip` separately.
+The build validates the i386 package before staging its drivers and manifest
+in SysWOW64. It registers the 32-bit OpenGL ICD separately and includes
+both sets of DLLs in the code integrity catalogue. This option does not
+enable an instruction translator or supply an ARM64EC driver.
+
 ### Installed systems with older payloads
 
 On an installed AMD64 system with a basic display adapter, select

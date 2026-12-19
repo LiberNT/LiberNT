@@ -14,6 +14,11 @@ if(MESA_SWCORE_BUILTIN)
     string(REPLACE "\"OpenGLDriverName\",0x00000000,\"mesa_gallium.dll\""
                    "\"OpenGLDriverName\",0x00000000,\"mesa_llvmpipe.dll\""
                    _softgpu_registration "${_softgpu_registration}")
+    if(MESA_SWCORE_WOW64)
+        string(REPLACE "\"OpenGLDriverNameWow\",0x00000000,\"mesa_gallium.dll\""
+                       "\"OpenGLDriverNameWow\",0x00000000,\"mesa_llvmpipe.dll\""
+                       _softgpu_registration "${_softgpu_registration}")
+    endif()
     set(_softgpu_inf "${CMAKE_CURRENT_BINARY_DIR}/softgpu_root_reg.inf")
     file(CONFIGURE OUTPUT "${_softgpu_inf}" CONTENT "${_softgpu_registration}" @ONLY NEWLINE_STYLE CRLF)
 endif()

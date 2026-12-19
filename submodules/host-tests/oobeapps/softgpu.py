@@ -85,13 +85,19 @@ class BasicRender(unittest.TestCase):
 
     def check_images(self, config):
         apps = source / "base/setup/libernt/oobeapps.inf"
+        cache = dict(line.split("=", 1) for line in (build / "CMakeCache.txt").read_text().splitlines()
+                     if "=" in line and not line.startswith(("#", "//")))
+        wow_zip = cache.get("MESA_LLVMPIPE_WOW64_PAYLOAD:FILEPATH")
         images = {}
         system = "reactos/system32/"
+        wow = "reactos/syswow64/"
         drivers = ("mesa_swcore.dll", "softgpud3d.dll", "softgpud3d12.dll",
                    "mesa_llvmpipe.dll", "vulkan_lvp.dll", "lvp_icd.json")
         core = system + "mesa_swcore.dll"
         oobe = system + "oobe/oobeapps.inf"
         unique = {system + name for name in drivers} | {oobe}
+        if wow_zip:
+            unique.update(wow + name for name in drivers)
         for image in ("preinstall", "bootcd", "livecd"):
             lines = (build / f"boot/{image}.{config}.lst").read_text().splitlines()
             files = {}
@@ -101,7 +107,13 @@ class BasicRender(unittest.TestCase):
                     path = path.lower()
                     self.assertNotIn(path, files.keys(), image)
                 files[path] = origin
+            if core in files:
+                optional = (build / f"boot/{image}.optional.{config}.lst").read_text().splitlines()
+                self.assertFalse(unique.intersection(line.partition("=")[0].lower() for line in optional), image)
             images[image] = files
+        if wow_zip or (cache.get("ARCH:STRING") == "i386" and cache.get("MESA_LLVMPIPE_PAYLOAD:FILEPATH")
+                       and cache.get("SOFTGPU_D3D_PAYLOAD:BOOL") == "ON"):
+            self.assertIn(core, images["preinstall"].keys())
         if not any(core in files for files in images.values()):
             for image, files in images.items():
                 self.assertEqual(Path(files[oobe]), apps, image)
@@ -115,20 +127,39 @@ class BasicRender(unittest.TestCase):
             if not graphics and not line.startswith("LLVMpipe."):
                 expected.append(line)
         root = Path(images["preinstall"][core]).parent
+        catalog = (build / f"sdk/lib/ci/catalog-{config}.txt").read_text().splitlines()
+        if wow_zip:
+            wow_root = Path(images["preinstall"][wow + "mesa_swcore.dll"]).parent
+            self.assertNotEqual(root, wow_root)
+            validate(wow_root.parent, "i386")
         runtimes = ("dxgi.dll", "d3d10.dll", "d3d10_1.dll", "d3d10core.dll", "d3d11.dll", "d3d12.dll",
                     "opengl32.dll", "vulkan-1.dll", "drivers/BasicDisplay.sys", "drivers/BasicRender.sys")
         required = {system + name for name in runtimes}
         required.add("reactos/3rdParty/mesa-llvmpipe-licenses.zip")
+        if wow_zip:
+            required.add("reactos/3rdParty/mesa-llvmpipe-wow64-licenses.zip")
+            required.update("reactos/SysWOW64/" + name for name in runtimes if name.endswith(".dll"))
         for image, files in images.items():
             with self.subTest(image=image):
                 for name in drivers:
                     self.assertEqual(Path(files[system + name]), root / name)
+                    if wow_zip:
+                        self.assertEqual(Path(files[wow + name]), wow_root / name)
+                    if name.endswith(".dll"):
+                        self.assertIn(files[system + name], catalog)
+                        if wow_zip:
+                            self.assertIn(files[wow + name], catalog)
                 self.assertFalse(required.difference(files))
                 installed = Path(files[oobe]).read_text()
                 self.assertNotRegex(installed, r"(?i)llvmpipe|softwaregraphics|softgpud3d")
                 self.assertEqual(installed.splitlines(), expected)
         registry = (build / "drivers/directx/softgpu_root_reg.inf").read_text()
         self.assertEqual(registry.count('"OpenGLDriverName",0x00000000,"mesa_llvmpipe.dll"'), 3)
+        if wow_zip:
+            self.assertEqual(registry.count('"OpenGLDriverNameWow",0x00000000,"mesa_llvmpipe.dll"'), 3)
+            self.assertEqual(registry.count(r'"VulkanDriverNameWow",0x00010000,"%SystemRoot%\SysWOW64\lvp_icd.json"'), 3)
+            self.assertEqual(registry.count('"UserModeDriverNameWow",0x00010000,"<>","softgpud3d.dll",'
+                                            '"softgpud3d.dll","softgpud3d12.dll"'), 3)
         self.assertEqual(registry.count(r'"VulkanDriverName",0x00010000,"%SystemRoot%\System32\lvp_icd.json"'), 3)
         self.assertEqual(registry.count('"UserModeDriverName",0x00010000,"<>","softgpud3d.dll",'
                                         '"softgpud3d.dll","softgpud3d12.dll"'), 3)
