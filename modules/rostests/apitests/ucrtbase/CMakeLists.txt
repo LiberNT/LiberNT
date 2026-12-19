@@ -25,6 +25,8 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    lowio_read.c
+    lowio_write.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
@@ -332,6 +334,12 @@ list(APPEND SOURCE
     tempname_wmktemp.c
     tempname_tempnam.c
     tempname_tmpnam.c
+    lowio_pipe_create.c
+    lowio_pipe_binary.c
+    lowio_pipe_text.c
+    lowio_dup.c
+    lowio_dup2.c
+    lowio_close.c
     stdio_format_out.c
     stdio_format_in.c
     stdio_wformat_out.c

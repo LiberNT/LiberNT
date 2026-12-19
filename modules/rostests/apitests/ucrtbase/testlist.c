@@ -29,6 +29,12 @@ extern void func_tempname_mktemp(void);
 extern void func_tempname_wmktemp(void);
 extern void func_tempname_tempnam(void);
 extern void func_tempname_tmpnam(void);
+extern void func_lowio_pipe_create(void);
+extern void func_lowio_pipe_binary(void);
+extern void func_lowio_pipe_text(void);
+extern void func_lowio_dup(void);
+extern void func_lowio_dup2(void);
+extern void func_lowio_close(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
 extern void func_stdio_wformat_out(void);
@@ -48,6 +54,8 @@ extern void func_math_edge(void);
 extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
+extern void func_lowio_read(void);
+extern void func_lowio_write(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -398,6 +406,8 @@ const struct test winetest_testlist[] =
     { "startup_command_line", func_startup_command_line },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
+    { "lowio_read", func_lowio_read },
+    { "lowio_write", func_lowio_write },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
@@ -757,6 +767,12 @@ const struct test winetest_testlist[] =
     { "tempname_wmktemp", func_tempname_wmktemp },
     { "tempname_tempnam", func_tempname_tempnam },
     { "tempname_tmpnam", func_tempname_tmpnam },
+    { "lowio_pipe_create", func_lowio_pipe_create },
+    { "lowio_pipe_binary", func_lowio_pipe_binary },
+    { "lowio_pipe_text", func_lowio_pipe_text },
+    { "lowio_dup", func_lowio_dup },
+    { "lowio_dup2", func_lowio_dup2 },
+    { "lowio_close", func_lowio_close },
     { "stdio_format_out", func_stdio_format_out },
     { "stdio_format_in", func_stdio_format_in },
     { "stdio_wformat_out", func_stdio_wformat_out },
