@@ -132,6 +132,7 @@ endif()
 if(BUILD_TESTING AND HOST_TEST_DXGKRNL)
     add_subdirectory(dxgkrnl)
     add_subdirectory(dwmapi)
+    add_subdirectory(opengl32)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_BOOTLOADER)
