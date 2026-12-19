@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT Settings
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
  * PURPOSE:     Visual style path expansion and fallback when leaving Contrast themes
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
