@@ -104,12 +104,13 @@ START_TEST(ExpandIcons)
         { 579, TRUE, TRUE },
         { 580, FALSE, TRUE },
     };
-    static const INT Sizes[] = { 16, 24, 32, 48 };
+    static const INT Sizes[] = { 16, 20, 24, 32, 40, 48, 64 };
     HMODULE Module;
     GLYPH_SHAPE Shape;
     ICONINFO IconInfo;
     BITMAP Mask;
     HICON Icon;
+    BOOL Ret;
     UINT i, j;
 
     Module = LoadLibraryW(L"comdlg32.dll");
@@ -126,9 +127,16 @@ START_TEST(ExpandIcons)
             if (!Icon)
                 continue;
 
+            Ret = GetIconInfo(Icon, &IconInfo);
+            ok(Ret, "Icon %u at %d: GetIconInfo failed, error %lu\n", Icons[i].Id, Sizes[j], GetLastError());
+            if (!Ret)
+            {
+                DestroyIcon(Icon);
+                continue;
+            }
             ZeroMemory(&Mask, sizeof(Mask));
-            ok(GetIconInfo(Icon, &IconInfo), "Icon %u at %d: GetIconInfo failed\n", Icons[i].Id, Sizes[j]);
-            GetObjectW(IconInfo.hbmMask, sizeof(Mask), &Mask);
+            ok(GetObjectW(IconInfo.hbmMask, sizeof(Mask), &Mask) == sizeof(Mask), "Icon %u at %d: no mask bitmap\n",
+               Icons[i].Id, Sizes[j]);
             ok(Mask.bmWidth == Sizes[j], "Icon %u at %d: width %ld\n", Icons[i].Id, Sizes[j], Mask.bmWidth);
             DeleteObject(IconInfo.hbmMask);
             DeleteObject(IconInfo.hbmColor);
