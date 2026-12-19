@@ -770,7 +770,7 @@ IntLayeredIsInputTransparent(PWND pWnd, LONG x, LONG y)
       ULONG Pixel = Row[x];
       COLORREF Key = pLrdProp->Key;
       Transparent = (pLrdProp->PixelAlpha && !(Pixel & 0xff000000)) ||
-                    (ColorKey && Pixel == RGB(GetBValue(Key), GetGValue(Key), GetRValue(Key)));
+                    (ColorKey && (Pixel & 0x00ffffff) == RGB(GetBValue(Key), GetGValue(Key), GetRValue(Key)));
    }
    if (!Composed)
       SURFACE_ShareUnlockSurface(Surface);
