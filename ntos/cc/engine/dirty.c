@@ -579,9 +579,11 @@ CcMapFlush(
 
         if (Pass != 0)
             CcBcbRetireWritten(Map, Generation);
+        CC_ATOMIC_ADD32(&Map->FlushWaiters, 1);
         CC_RESOURCE_RELEASE(&Map->FlushResource);
         CcBcbWaitUnpinned(Map, WaitStart, WaitEnd);
         CC_RESOURCE_ACQUIRE_EXCLUSIVE(&Map->FlushResource);
+        CC_ATOMIC_ADD32(&Map->FlushWaiters, -1);
     }
 
     if (NT_SUCCESS(Status) && MaximumPages == ~0u)

@@ -997,6 +997,7 @@ TestFlushWaitsForPin(void)
             sched_yield();
         CHECK(!__atomic_load_n(&Flush.Done, __ATOMIC_ACQUIRE));
         CHECK(Log.Count == 0 && File.DiskWrites == 0 && Held->Dirty);
+        CHECK(CC_ATOMIC_READ32(&Map.FlushWaiters) == 1);
 
         Move.Buffer = &Byte;
         Move.BaseOffset = 2 * PAGE_SIZE;
@@ -1009,7 +1010,7 @@ TestFlushWaitsForPin(void)
         CHECK(Flush.Status == STATUS_SUCCESS && Flush.Flushed == 3);
         CHECK(Log.Count == 1 && Log.Lsn[0] == 1000 && Log.WritesBefore[0] == 0);
         CHECK(File.DiskWrites == 3 && File.Disk[64] == 0x42 && File.Disk[2 * PAGE_SIZE] == 0x5A && !Held->Dirty);
-        CHECK(Map.DirtyPages == 0);
+        CHECK(Map.DirtyPages == 0 && Map.FlushWaiters == 0);
     }
     CcBcbDereference(Held);
     CHECK(IsListEmpty(&Map.BcbList));

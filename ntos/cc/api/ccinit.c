@@ -205,6 +205,9 @@ CcNtReferenceDirtyMap(
     PCC_NT_MAP_BUCKET Bucket = CcNtMapBucket(Candidate->Pointers);
     BOOLEAN Live;
 
+    if (CC_ATOMIC_READ32(&Map->FlushWaiters) != 0)
+        return FALSE;
+
     KeAcquireSpinLockAtDpcLevel(&Bucket->Lock);
     Live = !IsListEmpty(&Candidate->Link);
     if (Live)
