@@ -354,6 +354,7 @@ list(APPEND SOURCE
     filetime_futime.c
     stdio_format_out.c
     stdio_format_in.c
+    printfa.c
     stdio_wformat_out.c
     stdio_wformat_in.c
     stdio_vformat_in.c
