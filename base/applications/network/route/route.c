@@ -348,7 +348,13 @@ CompareAdapters(
     _In_ const void *elem1,
     _In_ const void *elem2)
 {
-    return ((PIP_ADAPTER_ADDRESSES)elem2)->IfIndex - ((PIP_ADAPTER_ADDRESSES)elem1)->IfIndex;
+    PIP_ADAPTER_ADDRESSES Adapter1 = *(const PIP_ADAPTER_ADDRESSES *)elem1;
+    PIP_ADAPTER_ADDRESSES Adapter2 = *(const PIP_ADAPTER_ADDRESSES *)elem2;
+
+    if (Adapter1->IfIndex == Adapter2->IfIndex)
+        return 0;
+
+    return Adapter1->IfIndex < Adapter2->IfIndex ? 1 : -1;
 }
 
 static
