@@ -12,6 +12,7 @@ extern void func_ChannelEnum(void);
 extern void func_ChannelConfig(void);
 extern void func_LogInfo(void);
 extern void func_ChannelQuery(void);
+extern void func_PublisherMessage(void);
 
 const struct test winetest_testlist[] =
 {
@@ -19,5 +20,6 @@ const struct test winetest_testlist[] =
     { "ChannelConfig", func_ChannelConfig },
     { "LogInfo", func_LogInfo },
     { "ChannelQuery", func_ChannelQuery },
+    { "PublisherMessage", func_PublisherMessage },
     { 0, 0 }
 };

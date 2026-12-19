@@ -76,7 +76,8 @@ enum channel_kind
     CHANNEL_LOG,
     CHANNEL_QUERY,
     CHANNEL_EVENT,
-    CHANNEL_SYSTEM_CONTEXT
+    CHANNEL_SYSTEM_CONTEXT,
+    CHANNEL_PUBLISHER
 };
 
 struct event_query
@@ -101,6 +102,8 @@ struct channel_handle
     HANDLE log;
     struct event_query *query;
     EVENTLOGRECORD *record;
+    LANGID language;
+    WCHAR *files;
 };
 
 static SRWLOCK channel_lock = SRWLOCK_INIT;
@@ -172,6 +175,7 @@ static void release_channel( struct channel_handle *channel )
         if (channel->query->data) HeapFree( GetProcessHeap(), 0, channel->query->data );
         HeapFree( GetProcessHeap(), 0, channel->query );
     }
+    if (channel->files) HeapFree( GetProcessHeap(), 0, channel->files );
     if (channel->record) HeapFree( GetProcessHeap(), 0, channel->record );
     if (channel->config) HeapFree( GetProcessHeap(), 0, channel->config );
     while ((path = channel->paths))
@@ -847,6 +851,17 @@ static DWORD append_value( EVT_VARIANT *value, DWORD type, const void *src, DWOR
     return offset + ((bytes + 7) & ~7u);
 }
 
+static BYTE get_event_level( WORD type )
+{
+    switch (type)
+    {
+    case EVENTLOG_ERROR_TYPE: return WINEVENT_LEVEL_ERROR;
+    case EVENTLOG_WARNING_TYPE: return WINEVENT_LEVEL_WARNING;
+    case EVENTLOG_INFORMATION_TYPE: return WINEVENT_LEVEL_INFO;
+    default: return WINEVENT_LEVEL_LOG_ALWAYS;
+    }
+}
+
 static DWORD render_system( const EVENTLOGRECORD *record, DWORD size, BYTE *buffer, DWORD *used, DWORD *count )
 {
     const WCHAR *provider = (const WCHAR *)(record + 1), *computer, *name;
@@ -855,7 +870,6 @@ static DWORD render_system( const EVENTLOGRECORD *record, DWORD size, BYTE *buff
     ULONGLONG keywords = WINEVENT_KEYWORD_EVENTLOG_CLASSIC;
     SID *sid = NULL;
     LARGE_INTEGER time;
-    BYTE level;
 
     remaining = (record->Length - sizeof(*record) - sizeof(DWORD)) / sizeof(WCHAR);
     provider_len = wcsnlen( provider, remaining );
@@ -876,29 +890,15 @@ static DWORD render_system( const EVENTLOGRECORD *record, DWORD size, BYTE *buff
             return ERROR_INVALID_DATA;
     }
 
-    switch (record->EventType)
-    {
-    case EVENTLOG_ERROR_TYPE: level = WINEVENT_LEVEL_ERROR; break;
-    case EVENTLOG_WARNING_TYPE: level = WINEVENT_LEVEL_WARNING; break;
-    case EVENTLOG_INFORMATION_TYPE: level = WINEVENT_LEVEL_INFO; break;
-    case EVENTLOG_AUDIT_SUCCESS:
-        keywords |= WINEVENT_KEYWORD_AUDIT_SUCCESS;
-        level = WINEVENT_LEVEL_LOG_ALWAYS;
-        break;
-    case EVENTLOG_AUDIT_FAILURE:
-        keywords |= WINEVENT_KEYWORD_AUDIT_FAILURE;
-        level = WINEVENT_LEVEL_LOG_ALWAYS;
-        break;
-    default: level = WINEVENT_LEVEL_LOG_ALWAYS; break;
-    }
-
+    if (record->EventType == EVENTLOG_AUDIT_SUCCESS) keywords |= WINEVENT_KEYWORD_AUDIT_SUCCESS;
+    if (record->EventType == EVENTLOG_AUDIT_FAILURE) keywords |= WINEVENT_KEYWORD_AUDIT_FAILURE;
     RtlSecondsSince1970ToTime( record->TimeGenerated, &time );
     values[EvtSystemEventID].Type = EvtVarTypeUInt16;
     values[EvtSystemEventID].UInt16Val = LOWORD(record->EventID);
     values[EvtSystemQualifiers].Type = EvtVarTypeUInt16;
     values[EvtSystemQualifiers].UInt16Val = HIWORD(record->EventID);
     values[EvtSystemLevel].Type = EvtVarTypeByte;
-    values[EvtSystemLevel].ByteVal = level;
+    values[EvtSystemLevel].ByteVal = get_event_level( record->EventType );
     values[EvtSystemTask].Type = EvtVarTypeUInt16;
     values[EvtSystemTask].UInt16Val = record->EventCategory;
     values[EvtSystemKeywords].Type = EvtVarTypeHexInt64;
@@ -942,6 +942,237 @@ BOOL WINAPI EvtRender(EVT_HANDLE context, EVT_HANDLE fragment, DWORD flags, DWOR
     }
     error = render_system( event->record, size, buffer, used, count );
     release_channel( event );
+    SetLastError( error );
+    return !error;
+}
+
+static DWORD read_message_files( HKEY key, const WCHAR *source, WCHAR **files )
+{
+    DWORD size, error;
+    WCHAR *list, *p;
+
+    error = RegGetValueW( key, source, L"EventMessageFile", RRF_RT_REG_SZ, NULL, NULL, &size );
+    if (error) return error;
+    if (size > MAXDWORD - 2 * sizeof(WCHAR)) return ERROR_INVALID_DATA;
+    list = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, size + 2 * sizeof(WCHAR) );
+    if (!list) return ERROR_OUTOFMEMORY;
+    error = RegGetValueW( key, source, L"EventMessageFile", RRF_RT_REG_SZ, NULL, list, &size );
+    if (error || size % sizeof(WCHAR))
+    {
+        HeapFree( GetProcessHeap(), 0, list );
+        return error ? error : ERROR_INVALID_DATA;
+    }
+    for (p = list; *p; ++p)
+        if (*p == ';') *p = 0;
+    *files = list;
+    return ERROR_SUCCESS;
+}
+
+static DWORD find_publisher( const WCHAR *source, struct channel_handle *publisher )
+{
+    const struct channel_path *path;
+    DWORD error;
+    HKEY root, key;
+
+    if (!source || !*source) return ERROR_SUCCESS;
+    if (wcschr( source, '\\' )) return ERROR_FILE_NOT_FOUND;
+
+    error = collect_channels( publisher );
+    if (error) return error;
+    error = RegOpenKeyExW( HKEY_LOCAL_MACHINE, eventlog, 0, KEY_ENUMERATE_SUB_KEYS, &root );
+    if (error) return error;
+    error = ERROR_FILE_NOT_FOUND;
+    for (path = publisher->paths; path; path = path->next)
+    {
+        error = RegOpenKeyExW( root, path->name, 0, KEY_QUERY_VALUE, &key );
+        if (!error)
+        {
+            error = read_message_files( key, source, &publisher->files );
+            RegCloseKey( key );
+        }
+        if (error != ERROR_FILE_NOT_FOUND) break;
+    }
+    RegCloseKey( root );
+    return error;
+}
+
+EVT_HANDLE WINAPI EvtOpenPublisherMetadata(EVT_HANDLE session, const WCHAR *source, const WCHAR *file, LCID locale, DWORD flags)
+{
+    struct channel_handle *publisher;
+    DWORD error;
+
+    if (flags || session || file)
+    {
+        if (flags) SetLastError( ERROR_INVALID_PARAMETER );
+        else SetLastError( session ? ERROR_INVALID_HANDLE : ERROR_CALL_NOT_IMPLEMENTED );
+        return NULL;
+    }
+    publisher = alloc_channel( CHANNEL_PUBLISHER );
+    if (!publisher) return NULL;
+    publisher->language = LANGIDFROMLCID(locale);
+    error = find_publisher( source, publisher );
+    if (error)
+    {
+        release_channel( publisher );
+        SetLastError( error );
+        return NULL;
+    }
+    return register_channel( publisher );
+}
+
+static DWORD load_message( const struct channel_handle *publisher, DWORD id, DWORD flags, WCHAR **args, WCHAR **text )
+{
+    const WCHAR *path;
+    HMODULE module;
+    BOOL redirected;
+    void *previous;
+    DWORD length;
+
+    for (path = publisher->files; path && *path; path += wcslen( path ) + 1)
+    {
+        if (path[1] != ':' || path[2] != '\\') continue;
+        redirected = Wow64DisableWow64FsRedirection( &previous );
+        module = LoadLibraryExW( path, NULL, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE );
+        if (redirected && !Wow64RevertWow64FsRedirection( previous ))
+        {
+            DWORD error = GetLastError();
+            if (module) FreeLibrary( module );
+            return error;
+        }
+        if (!module) continue;
+        length = FormatMessageW( FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_HMODULE | flags, module, id,
+                                 publisher->language, (WCHAR *)text, 0, (va_list *)args );
+        FreeLibrary( module );
+        if (length) return ERROR_SUCCESS;
+    }
+    return ERROR_EVT_MESSAGE_LOCALE_NOT_FOUND;
+}
+
+static DWORD format_record_message( const struct channel_handle *publisher, const EVENTLOGRECORD *record, DWORD id,
+                                    DWORD count, const EVT_VARIANT *values, WCHAR **text )
+{
+    WCHAR *args[99];
+    DWORD i, error = ERROR_SUCCESS, allocated = 0;
+
+    for (i = 0; i < ARRAY_SIZE(args); ++i) args[i] = (WCHAR *)L"";
+    if (count)
+    {
+        if (count > ARRAY_SIZE(args)) return ERROR_INVALID_PARAMETER;
+        for (i = 0; i < count; ++i)
+        {
+            SIZE_T length;
+
+            if (values[i].Type != EvtVarTypeString || (!values[i].StringVal && values[i].Count))
+            {
+                error = ERROR_INVALID_PARAMETER;
+                goto done;
+            }
+            length = values[i].Count ? wcsnlen( values[i].StringVal, values[i].Count ) : 0;
+            if (length >= MAXDWORD / sizeof(WCHAR))
+            {
+                error = ERROR_INVALID_PARAMETER;
+                goto done;
+            }
+            args[i] = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, (length + 1) * sizeof(WCHAR) );
+            if (!args[i])
+            {
+                error = ERROR_OUTOFMEMORY;
+                goto done;
+            }
+            ++allocated;
+            if (length) memcpy( args[i], values[i].StringVal, length * sizeof(WCHAR) );
+        }
+    }
+    else if (record && record->NumStrings)
+    {
+        DWORD remaining, length;
+        WCHAR *str;
+
+        if (record->StringOffset < sizeof(*record) || record->StringOffset % sizeof(WCHAR) ||
+            record->StringOffset > record->Length - sizeof(DWORD)) return ERROR_INVALID_DATA;
+        str = (WCHAR *)((BYTE *)record + record->StringOffset);
+        remaining = (record->Length - sizeof(DWORD) - record->StringOffset) / sizeof(WCHAR);
+        count = min( record->NumStrings, ARRAY_SIZE(args) );
+        for (i = 0; i < count; ++i)
+        {
+            length = wcsnlen( str, remaining );
+            if (length == remaining) return ERROR_INVALID_DATA;
+            args[i] = str;
+            str += length + 1;
+            remaining -= length + 1;
+        }
+    }
+    error = load_message( publisher, id, count ? FORMAT_MESSAGE_ARGUMENT_ARRAY : FORMAT_MESSAGE_IGNORE_INSERTS, args, text );
+done:
+    for (i = 0; i < allocated; ++i) HeapFree( GetProcessHeap(), 0, args[i] );
+    return error;
+}
+
+BOOL WINAPI EvtFormatMessage(EVT_HANDLE metadata, EVT_HANDLE handle, DWORD id, DWORD count, EVT_VARIANT *values,
+                             DWORD flags, DWORD size, WCHAR *buffer, DWORD *used)
+{
+    struct channel_handle *event = NULL, *publisher = NULL;
+    DWORD error = ERROR_SUCCESS, length;
+    WCHAR *text = NULL;
+
+    if (!used || (size && !buffer) || (count && !values))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    *used = 0;
+    if (!flags || flags > EvtFormatMessageXml || (flags != EvtFormatMessageId && !handle))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (metadata)
+    {
+        publisher = acquire_channel( metadata, CHANNEL_PUBLISHER );
+        if (!publisher) return FALSE;
+    }
+    if (handle)
+    {
+        event = acquire_channel( handle, CHANNEL_EVENT );
+        if (!event)
+        {
+            error = ERROR_INVALID_HANDLE;
+            goto done;
+        }
+    }
+    if (size) buffer[0] = 0;
+    if (flags == EvtFormatMessageLevel)
+    {
+        DWORD level = get_event_level( event->record->EventType );
+        HMODULE module = GetModuleHandleW( L"wevtapi.dll" );
+        if (!module || !FormatMessageW( FORMAT_MESSAGE_FROM_HMODULE | FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_IGNORE_INSERTS,
+                                        module, level, publisher ? publisher->language : 0, (WCHAR *)&text, 0, NULL ))
+            error = ERROR_EVT_MESSAGE_NOT_FOUND;
+    }
+    else if (flags == EvtFormatMessageId || flags == EvtFormatMessageEvent)
+    {
+        if (!publisher) error = ERROR_INVALID_HANDLE;
+        else if (flags == EvtFormatMessageId) error = format_record_message( publisher, NULL, id, count, values, &text );
+        else error = format_record_message( publisher, event->record, event->record->EventID, count, values, &text );
+    }
+    else error = ERROR_CALL_NOT_IMPLEMENTED;
+
+    if (!error)
+    {
+        length = wcslen( text );
+        while (length && (text[length - 1] == '\r' || text[length - 1] == '\n')) --length;
+        *used = length + 2;
+        if (size < *used) error = ERROR_INSUFFICIENT_BUFFER;
+        else
+        {
+            memcpy( buffer, text, length * sizeof(WCHAR) );
+            buffer[length] = buffer[length + 1] = 0;
+        }
+    }
+done:
+    if (text) LocalFree( text );
+    if (event) release_channel( event );
+    if (publisher) release_channel( publisher );
     SetLastError( error );
     return !error;
 }
