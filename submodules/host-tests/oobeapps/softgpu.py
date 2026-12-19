@@ -6,11 +6,13 @@
 import hashlib
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 import zipfile
 from pathlib import Path
 
@@ -60,13 +62,46 @@ class BasicRender(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("vulkan-1", result.stderr)
 
+    def test_no_graphics_offer(self):
+        apps = (source / "base/setup/libernt/oobeapps.inf").read_text()
+        self.assertNotRegex(apps, r"(?i)llvmpipe|softwaregraphics|softgpud3d|vulkan_lvp")
+
+    @unittest.skipUnless(shutil.which("node"), "JScript host fixture needs Node.js")
+    def test_legacy_msi_check(self):
+        # The retired MSI builder generated UpgradeCode from the ABI, not the release.
+        namespace = uuid.UUID("9a4c2f7e-51d3-4b8a-8e16-7c0d3f5b2a91")
+        codes = ["{" + str(uuid.uuid5(namespace, arch)).upper() + "}"
+                 for arch in ("amd64", "arm64", "riscv64")]
+        checker = source / "sdk/tools/check_basicrender.js"
+        fixture = """
+const fs = require('fs'), vm = require('vm');
+const codes = JSON.parse(process.argv[2]);
+const outputs = [];
+const WScript = {
+    CreateObject(name) {
+        if (name !== 'WindowsInstaller.Installer') throw Error(name);
+        return { RelatedProducts(code) {
+            if (!codes.includes(code) || process.argv[3] === 'error') throw Error(code);
+            return { Count: code === process.argv[3] ? 2 : 0 };
+        }};
+    },
+    Echo(message) { outputs.push(message); },
+    Quit(status) { console.log(JSON.stringify([status, outputs])); }
+};
+vm.runInNewContext(fs.readFileSync(process.argv[1], 'utf8'), {WScript});
+"""
+        for installed, expected in [("", 0), ("error", 1)] + [(code, 2) for code in codes]:
+            with self.subTest(installed=installed):
+                output = subprocess.check_output(["node", "-e", fixture, checker, json.dumps(codes), installed])
+                status, messages = json.loads(output)
+                self.assertEqual(status, expected)
+                self.assertTrue(messages)
+
     def test_msi_input(self):
         with tempfile.TemporaryDirectory() as directory:
             archive = Path(directory) / "payload.zip"
-            for layout, extra, expected in ((None, None, "msitools"),
-                                            ("swcore-v1", None, "system image"),
-                                            (None, "mesa_swcore.dll", "system image"),
-                                            (None, "Vulkan-1.DLL", "vulkan-1.dll")):
+            for layout, extra in ((None, None), ("swcore-v1", None),
+                                  (None, "mesa_swcore.dll"), (None, "Vulkan-1.DLL")):
                 with self.subTest(layout=layout, extra=extra):
                     with zipfile.ZipFile(archive, "w") as package:
                         for name in ("mesa_llvmpipe.dll", "vulkan_lvp.dll", "lvp_icd.json"):
@@ -79,7 +114,8 @@ class BasicRender(unittest.TestCase):
                          "--arch", "amd64", "--release", "26.2.2-5", "--out", directory],
                         env={**os.environ, "PATH": ""}, capture_output=True, text=True)
                     self.assertNotEqual(result.returncode, 0)
-                    self.assertIn(expected, result.stderr)
+                    self.assertIn("system image", result.stderr)
+                    self.assertFalse(list(Path(directory).glob("*.msi")))
 
     def test_system_loader(self):
         for config in sys.argv[3:] or ["Debug"]:
@@ -132,6 +168,7 @@ class BasicRender(unittest.TestCase):
             files = {}
             for line in lines:
                 path, _, origin = line.partition("=")
+                self.assertNotEqual(Path(path).name.lower(), "check_basicrender.js")
                 if path.lower() in unique:
                     path = path.lower()
                     self.assertNotIn(path, files.keys(), image)
@@ -153,13 +190,6 @@ class BasicRender(unittest.TestCase):
                     self.assertFalse({system + name for name in drivers[1:]}.difference(files), image)
             return
 
-        expected = []
-        graphics = False
-        for line in apps.read_text().splitlines():
-            if line.startswith("["):
-                graphics = line.startswith("[LLVMpipe.")
-            if not graphics and not line.startswith("LLVMpipe."):
-                expected.append(line)
         root = Path(images["preinstall"][core]).parent
         validate(root.parent, arch, arch == "arm64" and cache.get("ENABLE_FEX_ARM64EC:BOOL") == "ON")
         catalog = (build / f"sdk/lib/ci/catalog-{config}.txt").read_text().splitlines()
@@ -185,9 +215,7 @@ class BasicRender(unittest.TestCase):
                         if wow_zip:
                             self.assertIn(files[wow + name], catalog)
                 self.assertFalse(required.difference(files))
-                installed = Path(files[oobe]).read_text()
-                self.assertNotRegex(installed, r"(?i)llvmpipe|softwaregraphics|softgpud3d")
-                self.assertEqual(installed.splitlines(), expected)
+                self.assertEqual(Path(files[oobe]), apps, image)
         registry = (build / "drivers/directx/softgpu_root_reg.inf").read_text()
         self.assertEqual(registry.count('"OpenGLDriverName",0x00000000,"mesa_llvmpipe.dll"'), 3)
         if wow_zip:

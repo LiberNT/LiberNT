@@ -63,16 +63,7 @@ target_link_libraries(oobe uuid tzlib pkgqueue)
 add_delay_importlibs(oobe shell32 uxtheme)
 add_importlibs(oobe advapi32 gdi32 user32 comctl32 dwmapi setupapi ole32 oleaut32 msi wintrust crypt32 bcrypt netapi32 samlib userenv syssetup msvcrt kernel32 ntdll)
 add_cd_file(TARGET oobe DESTINATION reactos/system32/oobe FOR all)
-set(_apps_inf "${CMAKE_CURRENT_SOURCE_DIR}/oobeapps.inf")
-if(MESA_SWCORE_BUILTIN)
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_apps_inf}")
-    file(READ "${_apps_inf}" _apps)
-    string(REGEX REPLACE "\nLLVMpipe\\.[^\n]+\n" "\n" _apps "${_apps}")
-    string(REGEX REPLACE "\\[LLVMpipe\\.[^]]+\\][^[]*" "" _apps "${_apps}")
-    set(_apps_inf "${CMAKE_CURRENT_BINARY_DIR}/oobeapps.inf")
-    file(CONFIGURE OUTPUT "${_apps_inf}" CONTENT "${_apps}" @ONLY NEWLINE_STYLE CRLF)
-endif()
-add_cd_file(FILE "${_apps_inf}" DESTINATION reactos/system32/oobe FOR all)
+add_cd_file(FILE "${CMAKE_CURRENT_SOURCE_DIR}/oobeapps.inf" DESTINATION reactos/system32/oobe FOR all)
 
 list(APPEND UPDATE_SOURCE
     frame.c

@@ -97,20 +97,25 @@ i386 package in SysWOW64. Neither ZIP supplies the Vulkan loader.
 
 ### Installed systems with older payloads
 
-On an installed AMD64 system with a basic display adapter, select
-**LLVMpipe and Lavapipe software OpenGL and Vulkan (x64)** in LiberNT Setup
-or install the matching AMD64 MSI from the Mesa payload release. Restart
-after installing it so applications see the new graphics driver registration.
+The old MSI and the new ZIP are not an upgrade pair. For pre-release systems
+with a legacy LiberNT LLVMpipe MSI, back up user data and perform a clean
+installation. An in-place upgrade can leave Windows Installer able to repair
+or remove files and registry values now owned by the system. Do not repair
+or uninstall the old package on top of the new drivers.
 
-On QEMU standard VGA, the package restored Direct3D 10 and 11 device creation
-on an image without the Vulkan loader. After building and installing a
-separate AMD64 image with the loader, the Mesa 26.2.2-2 MSI and a restart
-enabled both default and WARP Direct3D 12 device creation through Lavapipe.
+Before upgrading, run this optional read-only check in an administrator
+command prompt on the **old** installation, not on the build host:
 
-For a source-built image, run `scripts/feeds update mesa` before configuring
-the build to include `vulkan-1.dll`. If CMake prints that the Mesa feed is
-missing, fetch the feed, reconfigure and rebuild the image. The optional
-MSI supplies the Vulkan driver and manifest. The image supplies the loader.
+```bat
+cscript //nologo //E:JScript check_basicrender.js
+```
+
+The script is in `sdk/tools` and is not installed in the image. It queries
+Windows Installer for the historical AMD64, ARM64 and RISC-V64 UpgradeCodes.
+Exit code 2 means a legacy registration was found, 1 means the check failed
+and 0 means none was reported. A negative result does not certify an upgrade:
+damaged or inaccessible registrations can be missed. The script does not
+remove anything and is not a required step for clean installations.
 
 ### From source
 
