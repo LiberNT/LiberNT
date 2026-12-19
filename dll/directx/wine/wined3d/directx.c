@@ -25,7 +25,7 @@
 #include "wined3d_gl.h"
 #include "winternl.h"
 #include "wine/list.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "../graphics_fallback.h"
 #endif
 
@@ -2954,7 +2954,7 @@ HRESULT CDECL wined3d_device_create(struct wined3d *wined3d, struct wined3d_adap
             wined3d, adapter, device_type, focus_window, flags, surface_alignment,
             feature_levels, feature_level_count, device_parent, device);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (graphics_api_fallback_disabled())
     {
         WARN("The wined3d fallback is disabled by DISABLE_GRAPHICS_API_FALLBACK.\n");
