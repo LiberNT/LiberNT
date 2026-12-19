@@ -1941,12 +1941,14 @@ Cc3SetFileSizesPreservesTruncatedDirtyPage(void)
     CHECK(Cc3SetFileSizesEx(&Test, 2 * PAGE_SIZE) == STATUS_SUCCESS);
     CHECK(Test.File.Segment->MappedViews == 0);
     CHECK(Test.NtMap->Map.DirtyPages == 2);
+    CHECK(CcGetCachedDirtyPageCountForFile(&Test.Pointers) == 2);
     CHECK(MiSegmentIsResident(Test.File.Segment, PAGE_SIZE, PAGE_SIZE));
     CHECK(MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
 
     CcFlushCache(&Test.Pointers, NULL, 0, &IoStatus);
     CHECK(IoStatus.Status == STATUS_SUCCESS);
     CHECK(Test.NtMap->Map.DirtyPages == 0);
+    CHECK(CcGetCachedDirtyPageCountForFile(&Test.Pointers) == 0);
     Cc3ExpectBackingPage(&Test, PAGE_SIZE, 0xA1);
     Cc3ExpectBackingPage(&Test, 3 * PAGE_SIZE, 0xD3);
     Cc3TestFileDestroy(&Test);
@@ -2229,6 +2231,12 @@ NTSTATUS
 MiWaitForMemory(NTSTATUS Status, PULONG Attempts)
 {
     return Status;
+}
+
+VOID
+CcNtKickLazyWriter(VOID)
+{
+    abort();
 }
 
 NTSTATUS

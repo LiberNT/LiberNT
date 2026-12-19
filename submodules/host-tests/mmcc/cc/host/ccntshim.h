@@ -49,6 +49,8 @@ extern _Thread_local KIRQL MiHostIrql;
 #else
 #define ROUND_TO_PAGES(Size) (((ULONG64)(Size) + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1))
 #endif
+#define VACB_MAPPING_GRANULARITY CC_VIEW_SIZE
+#define ReadNoFence64(p) __atomic_load_n((p), __ATOMIC_RELAXED)
 #define CC_DISABLE_READ_AHEAD 0x00000002
 #define SynchronizationEvent 1
 #define NotificationEvent 0
@@ -58,7 +60,16 @@ typedef LONG64 LONGLONG;
 typedef union _LARGE_INTEGER { LONG64 QuadPart; } LARGE_INTEGER, *PLARGE_INTEGER;
 typedef struct _SECTION_OBJECT_POINTERS { PVOID DataSectionObject; PVOID SharedCacheMap; PVOID ImageSectionObject; } SECTION_OBJECT_POINTERS, *PSECTION_OBJECT_POINTERS;
 typedef struct _CC_FILE_SIZES { LARGE_INTEGER AllocationSize; LARGE_INTEGER FileSize; LARGE_INTEGER ValidDataLength; } CC_FILE_SIZES, *PCC_FILE_SIZES;
-typedef struct _VPB *PVPB;
+typedef struct _DEVICE_OBJECT *PDEVICE_OBJECT;
+typedef struct _VPB { PDEVICE_OBJECT DeviceObject; } VPB, *PVPB;
+typedef struct _READ_AHEAD_PARAMETERS
+{
+    short NodeByteSize;
+    ULONG Granularity;
+    ULONG PipelinedRequestSize;
+    ULONG ReadAheadGrowthPercentage;
+} READ_AHEAD_PARAMETERS, *PREAD_AHEAD_PARAMETERS;
+typedef VOID (*PQUERY_LOG_USAGE)(PVOID, USHORT *);
 typedef struct _CC_ERROR_CALLBACK_CONTEXT { USHORT NodeByteSize; NTSTATUS ErrorCode; } CC_ERROR_CALLBACK_CONTEXT, *PCC_ERROR_CALLBACK_CONTEXT;
 #define CACHE_MANAGER_CALLBACKS_EX_V1 1
 #define STATUS_CC_NEEDS_CALLBACK_SECTION_DRAIN ((NTSTATUS)0xC000A008)
@@ -76,7 +87,8 @@ typedef struct _FILE_OBJECT
     ULONG Flags;
     LONG References;
     PVOID FsContext;
-    PVOID Vpb;
+    PVPB Vpb;
+    PDEVICE_OBJECT DeviceObject;
 } FILE_OBJECT, *PFILE_OBJECT;
 typedef VOID (NTAPI *PDIRTY_PAGE_ROUTINE)(PFILE_OBJECT, PLARGE_INTEGER, ULONG, PLARGE_INTEGER, PLARGE_INTEGER, PVOID, PVOID);
 typedef struct _ETHREAD *PETHREAD;
@@ -211,6 +223,7 @@ BOOLEAN CcAsyncCopyRead(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, 
                         PIO_STATUS_BLOCK IoStatus, PETHREAD IoIssuerThread, PCC_ASYNC_READ_CONTEXT Context);
 BOOLEAN CcCopyWrite(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, BOOLEAN Wait, PVOID Buffer);
 BOOLEAN CcCanIWrite(PFILE_OBJECT File, ULONG BytesToWrite, BOOLEAN Wait, UCHAR Retrying);
+ULONG CcGetCachedDirtyPageCountForFile(PSECTION_OBJECT_POINTERS Pointers);
 VOID CcFlushCache(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER Offset, ULONG Length, PIO_STATUS_BLOCK IoStatus);
 VOID CcInitializeCacheMap(PFILE_OBJECT FileObject, PCC_FILE_SIZES FileSizes, BOOLEAN PinAccess,
                           PCACHE_MANAGER_CALLBACKS Callbacks, PVOID LazyWriteContext);
