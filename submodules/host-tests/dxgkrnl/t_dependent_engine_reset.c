@@ -23,6 +23,9 @@ static ULONG States[NODE_COUNT];
 static ULONG ResetOrder[NODE_COUNT];
 static ULONG ResetCount;
 static ULONG PreemptCalls[NODE_COUNT];
+static ULONG Claims[NODE_COUNT];
+static ULONG BusyClaimsBeforeHungReset;
+static ULONG BusyStateAtHungReset;
 static ULONG NextFence = 200;
 static ULONGLONG PreemptionWaitTime;
 static BOOLEAN PreemptionCompletes;
@@ -35,7 +38,13 @@ VOID NTAPI DxgkEnterSchedulerClass(_In_ PDXGKRNL_ADAPTER CallAdapter) { (void)Ca
 VOID NTAPI DxgkLeaveSchedulerClass(_In_ PDXGKRNL_ADAPTER CallAdapter) { (void)CallAdapter; }
 ULONG NTAPI DxgkAllocateSubmissionFenceId(_In_ PDXGKRNL_ADAPTER CallAdapter) { (void)CallAdapter; return NextFence++; }
 VOID NTAPI DxgkpDisarmTdrDdiDeadline(_In_ PDXGKRNL_ADAPTER CallAdapter) { (void)CallAdapter; }
-VOID NTAPI DxgkNotifySubmissionFenceTermination(_In_ PDXGKRNL_ADAPTER CallAdapter, _In_ ULONG NodeOrdinal, _In_ ULONG FenceId) { (void)CallAdapter; (void)NodeOrdinal; (void)FenceId; }
+static ULONG TerminatedFence[NODE_COUNT];
+VOID NTAPI DxgkNotifySubmissionFenceTermination(_In_ PDXGKRNL_ADAPTER CallAdapter, _In_ ULONG NodeOrdinal, _In_ ULONG FenceId)
+{
+    (void)CallAdapter;
+    if (NodeOrdinal < NODE_COUNT && FenceId > TerminatedFence[NodeOrdinal])
+        TerminatedFence[NodeOrdinal] = FenceId;
+}
 VOID NTAPI KeFlushQueuedDpcs(VOID) { }
 
 NTSTATUS
@@ -129,7 +138,9 @@ static NTSTATUS NTAPI ResetDispatched(DXGMMS2_SCHEDULER_HANDLE Handle, ULONG Eng
 
 static NTSTATUS NTAPI ClaimNextPacket(DXGMMS2_SCHEDULER_HANDLE Handle, ULONG EngineOrdinal, DXGMMS2_SCHEDULER_CLAIM_V1 *Claim)
 {
-    (void)Handle; (void)EngineOrdinal; (void)Claim;
+    (void)Handle; (void)Claim;
+    if (EngineOrdinal < NODE_COUNT)
+        Claims[EngineOrdinal]++;
     return STATUS_NO_MORE_ENTRIES;
 }
 
@@ -141,11 +152,18 @@ static NTSTATUS APIENTRY DdiQueryDependentEngineGroup(const HANDLE Context, DXGK
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN PreemptionKicksEngine;
+
 static NTSTATUS APIENTRY DdiPreemptCommand(const HANDLE Context, const DXGKARG_PREEMPTCOMMAND *Preempt)
 {
     (void)Context;
     if (Preempt->NodeOrdinal < NODE_COUNT)
         PreemptCalls[Preempt->NodeOrdinal]++;
+    if (PreemptionKicksEngine && Preempt->NodeOrdinal < NODE_COUNT)
+    {
+        States[Preempt->NodeOrdinal] = VidSchEngineIdle;
+        (VOID)VidSchpKickEngine(&Engines[Preempt->NodeOrdinal], NULL);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -154,6 +172,11 @@ static NTSTATUS APIENTRY DdiResetEngine(const HANDLE Context, DXGKARG_RESETENGIN
     (void)Context;
     if (ResetCount < NODE_COUNT)
         ResetOrder[ResetCount++] = Reset->NodeOrdinal;
+    if (Reset->NodeOrdinal == HUNG_NODE)
+    {
+        BusyClaimsBeforeHungReset = Claims[BUSY_NODE];
+        BusyStateAtHungReset = States[BUSY_NODE];
+    }
     Reset->LastAbortedFenceId = 95;
     return STATUS_SUCCESS;
 }
@@ -167,6 +190,14 @@ Setup(VOID)
     RtlZeroMemory(Engines, sizeof(Engines));
     RtlZeroMemory(ResetOrder, sizeof(ResetOrder));
     RtlZeroMemory(PreemptCalls, sizeof(PreemptCalls));
+    RtlZeroMemory(Claims, sizeof(Claims));
+    RtlZeroMemory(TerminatedFence, sizeof(TerminatedFence));
+    RtlZeroMemory((PVOID)Adapter.NodeLastSubmittedFenceId, sizeof(Adapter.NodeLastSubmittedFenceId));
+    RtlZeroMemory((PVOID)Adapter.NodeResetSubmittedFenceId, sizeof(Adapter.NodeResetSubmittedFenceId));
+    Adapter.NodeLastSubmittedFenceId[BUSY_NODE] = 150;
+    BusyClaimsBeforeHungReset = MAXULONG;
+    BusyStateAtHungReset = MAXULONG;
+    PreemptionKicksEngine = FALSE;
     ResetCount = 0;
     PreemptionWaitTime = 0;
     for (Node = 0; Node < NODE_COUNT; Node++)
@@ -242,6 +273,17 @@ int main(void)
     HOST_CHECK_MSG(Engines[BUSY_NODE].PendingPreemptionFenceId == 0, "the reset dependent engine owes no preemption");
     HOST_CHECK_MSG(Engines[BUSY_NODE].PreemptionDdiState == 0, "the reset dependent engine has no preemption in the driver");
     HOST_CHECK_MSG(!PagingAborted, "no paging work was aborted");
+    HOST_CHECK_MSG(BusyClaimsBeforeHungReset == 0,
+                   "the reset dependent engine takes no new work before the hung engine is reset (%u claims)",
+                   (unsigned)BusyClaimsBeforeHungReset);
+    HOST_CHECK_MSG(BusyStateAtHungReset == VidSchEngineResetting,
+                   "the reset dependent engine is held out of dispatch while the hung engine is reset (state %u)",
+                   (unsigned)BusyStateAtHungReset);
+    HOST_CHECK_MSG(Claims[BUSY_NODE] != 0, "the dependent engine takes work again once the whole group is reset");
+    HOST_CHECK_MSG(TerminatedFence[BUSY_NODE] == 150,
+                   "the empty surviving suffix of the held engine ends once the group is reset (fence %u)",
+                   (unsigned)TerminatedFence[BUSY_NODE]);
+    HOST_CHECK_MSG(Adapter.NodeResetSubmittedFenceId[BUSY_NODE] == 0, "no reset suffix is left pending on the held engine");
 
     Setup();
     PreemptionCompletes = TRUE;
@@ -249,6 +291,16 @@ int main(void)
     HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the hung engine is reset when its dependent engine preempts");
     HOST_CHECK_MSG(ResetCount == 1 && ResetOrder[0] == HUNG_NODE, "a dependent engine that preempts in time is not reset");
     HOST_CHECK_MSG(States[BUSY_NODE] == VidSchEngineIdle, "the preempted dependent engine is idle");
+
+    Setup();
+    PreemptionCompletes = TRUE;
+    PreemptionKicksEngine = TRUE;
+    Status = VidSchResetEngine(&Adapter, HUNG_NODE, FALSE, NULL);
+    HOST_CHECK_MSG(Status == STATUS_SUCCESS, "the hung engine is reset when its dependent engine preempts and is kicked");
+    HOST_CHECK_MSG(BusyClaimsBeforeHungReset == 0,
+                   "a dependent engine that preempted in time takes no new work before the hung engine is reset (%u claims)",
+                   (unsigned)BusyClaimsBeforeHungReset);
+    HOST_CHECK_MSG(Claims[BUSY_NODE] != 0, "the preempted dependent engine takes work again once the hung engine is reset");
 
     Setup();
     PreemptionCompletes = FALSE;
@@ -262,6 +314,8 @@ int main(void)
     HOST_CHECK_MSG(PreemptionWaitTime == 500ULL * 10000, "the pending preemption gets the same 500 ms");
     HOST_CHECK_MSG(ResetCount == 2 && ResetOrder[0] == BUSY_NODE && ResetOrder[1] == HUNG_NODE,
                    "a dependent engine whose pending preemption does not finish is reset before the hung engine");
+    HOST_CHECK_MSG(BusyClaimsBeforeHungReset == 0 && BusyStateAtHungReset == VidSchEngineResetting,
+                   "a dependent engine reset after a pending preemption is held until the hung engine is reset");
     HOST_CHECK_MSG(States[BUSY_NODE] == VidSchEngineIdle, "the dependent engine is idle after its reset");
     HOST_CHECK_MSG(Engines[BUSY_NODE].PendingPreemptionFenceId == 0, "the dependent engine owes no preemption after its reset");
     return HOST_CHECK_DONE();

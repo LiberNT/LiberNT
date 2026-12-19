@@ -2896,6 +2896,18 @@ VidSchpAcquireKmdCallPastMonitorPower(
  * miniport callback. This lets TDR claim the engine if SubmitCommand stalls.
  * ====================================================================== */
 static BOOLEAN
+VidSchpEngineHeldForReset(
+    _In_ PVIDSCH_ENGINE Engine)
+{
+    PVIDSCH_CONTEXT Ctx = Engine->Scheduler;
+    ULONG Node = Engine->SchedulerOrdinal;
+
+    if (Ctx == NULL || Node >= 64)
+        return FALSE;
+    return (InterlockedCompareExchange64(&Ctx->ResetHoldNodes, 0, 0) & (1ULL << Node)) != 0;
+}
+
+static BOOLEAN
 VidSchpKickEngine(
     _In_ PVIDSCH_ENGINE Engine,
     _In_opt_ PVIDSCH_DMA_PACKET AuthorizedPacket)
@@ -2929,6 +2941,8 @@ VidSchpKickEngine(
              VidSchpReadSchedulerState(Engine->Scheduler) != VidSchSchedulerSuspending))
             return DispatchedAny;
 
+        if (VidSchpEngineHeldForReset(Engine))
+            return DispatchedAny;
         RtlZeroMemory(&Claim, sizeof(Claim));
         Claim.Size = DXGMMS2_SCHEDULER_CLAIM_V1_SIZE;
         Claim.Version = DXGMMS2_SCHEDULER_VERSION_1;
@@ -2941,6 +2955,11 @@ VidSchpKickEngine(
             return DispatchedAny;
         }
         ClaimToken = Claim.ClaimToken;
+        if (VidSchpEngineHeldForReset(Engine))
+        {
+            VidSchpReturnClaim(Engine, Packet, ClaimToken);
+            return DispatchedAny;
+        }
         Packet->SchedulerClaimToken = ClaimToken;
         if (Packet->SubmissionFenceId == 0 || Packet->UnboundFence)
             Packet->SubmissionFenceId = Claim.SubmissionFenceId;
@@ -5504,7 +5523,82 @@ VidSchpResetEngine(
     _In_ ULONG            EngineOrdinal,
     _In_ BOOLEAN          EndTdrDdiDeadline,
     _Out_opt_ PBOOLEAN    PagingAborted,
-    _In_ BOOLEAN          ResetDependents);
+    _In_ BOOLEAN          ResetDependents,
+    _In_ BOOLEAN          HoldAfterReset);
+
+static ULONGLONG
+VidSchpHoldResetGroup(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONGLONG Nodes)
+{
+    LONG64 Previous;
+    LONG64 Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, 0, 0);
+
+    do
+    {
+        Previous = Seen;
+        Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, (LONG64)((ULONGLONG)Previous | Nodes), Previous);
+    } while (Seen != Previous);
+    return Nodes & ~(ULONGLONG)Previous;
+}
+
+static VOID
+VidSchpReleaseHeldEngines(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONGLONG HeldNodes);
+
+static VOID
+VidSchpReleaseResetGroup(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONGLONG GroupNodes,
+    _In_ ULONGLONG HeldNodes)
+{
+    LONG64 Previous;
+    LONG64 Seen;
+    ULONG Node;
+
+    if (GroupNodes != 0)
+    {
+        Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, 0, 0);
+        do
+        {
+            Previous = Seen;
+            Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, (LONG64)((ULONGLONG)Previous & ~GroupNodes), Previous);
+        } while (Seen != Previous);
+        ASSERT(((ULONGLONG)Previous & GroupNodes) == GroupNodes);
+    }
+    VidSchpReleaseHeldEngines(Ctx, HeldNodes);
+    for (Node = 0; Node < Ctx->EngineCount && Node < 64; ++Node)
+    {
+        if ((GroupNodes & ~HeldNodes & (1ULL << Node)) != 0)
+            (VOID)VidSchpKickEngine(&Ctx->Engines[Node], NULL);
+    }
+}
+
+static VOID
+VidSchpReleaseHeldEngines(
+    _In_ PVIDSCH_CONTEXT Ctx,
+    _In_ ULONGLONG HeldNodes)
+{
+    ULONG Node;
+
+    for (Node = 0; Node < Ctx->EngineCount && Node < 64; ++Node)
+    {
+        PVIDSCH_ENGINE Engine = &Ctx->Engines[Node];
+        BOOLEAN Released;
+
+        if ((HeldNodes & (1ULL << Node)) == 0)
+            continue;
+        Released = VidSchpTryTransitionEngine(Engine, VidSchEngineResetting, VidSchEngineResetComplete) &&
+                   VidSchpTryTransitionEngine(Engine, VidSchEngineResetComplete,
+                                              VidSchpReadSchedulerState(Ctx) == VidSchSchedulerSuspended
+                                                  ? VidSchEngineSuspended
+                                                  : VidSchEngineIdle);
+        ASSERT(Released);
+        if (Released)
+            (VOID)VidSchpKickEngine(Engine, NULL);
+    }
+}
 
 /* Windows 11 stops the engines the driver ties to the one being reset, and
  * resets the adapter instead when the driver cannot name them. */
@@ -5513,7 +5607,9 @@ VidSchpPrepareToResetEngine(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ PVIDSCH_CONTEXT Ctx,
     _In_ ULONG NodeOrdinal,
-    _Out_ PBOOLEAN PagingAborted)
+    _Out_ PBOOLEAN PagingAborted,
+    _Out_ PULONGLONG GroupNodes,
+    _Out_ PULONGLONG HeldNodes)
 {
     DXGKARG_QUERYDEPENDENTENGINEGROUP Query;
     ULONG PreemptionFenceIds[64];
@@ -5527,7 +5623,11 @@ VidSchpPrepareToResetEngine(
     ASSERT(Ctx != NULL);
     ASSERT(NodeOrdinal < Ctx->EngineCount);
     ASSERT(PagingAborted != NULL);
+    ASSERT(GroupNodes != NULL);
+    ASSERT(HeldNodes != NULL);
     *PagingAborted = FALSE;
+    *GroupNodes = 0;
+    *HeldNodes = 0;
 
     if (DXGK_CB_FULL(Adapter, DxgkDdiQueryDependentEngineGroup) == NULL)
         return STATUS_SUCCESS;
@@ -5543,6 +5643,7 @@ VidSchpPrepareToResetEngine(
         return Status;
 
     Nodes = VidSchPolicyDependentNodes(Query.DependentNodeOrdinalMask, NodeOrdinal, Ctx->EngineCount);
+    *GroupNodes = VidSchpHoldResetGroup(Ctx, Nodes);
     RtlZeroMemory(PreemptionFenceIds, sizeof(PreemptionFenceIds));
     for (Node = 0; Node < RTL_NUMBER_OF(PreemptionFenceIds); ++Node)
     {
@@ -5580,11 +5681,18 @@ VidSchpPrepareToResetEngine(
         ASSERT(Node != NodeOrdinal);
         DXGKRNL_ERR("VidSch: engine %lu did not preempt within %u ms; resetting it with engine %lu\n",
                     Node, VIDSCH_RESET_DEPENDENT_PREEMPT_WAIT_MS, NodeOrdinal);
-        Status = VidSchpResetEngine(Adapter, Node, FALSE, &DependentPagingAborted, FALSE);
+        Status = VidSchpResetEngine(Adapter, Node, FALSE, &DependentPagingAborted, FALSE, TRUE);
         if (DependentPagingAborted)
             *PagingAborted = TRUE;
         if (!NT_SUCCESS(Status))
+        {
+            VidSchpReleaseResetGroup(Ctx, *GroupNodes, *HeldNodes);
+            *GroupNodes = 0;
+            *HeldNodes = 0;
             return Status;
+        }
+        ASSERT(VidSchpReadState(&Ctx->Engines[Node]) == VidSchEngineResetting);
+        *HeldNodes |= 1ULL << Node;
     }
     return STATUS_SUCCESS;
 }
@@ -5596,7 +5704,7 @@ VidSchResetEngine(
     _In_ BOOLEAN          EndTdrDdiDeadline,
     _Out_opt_ PBOOLEAN    PagingAborted)
 {
-    return VidSchpResetEngine(Adapter, EngineOrdinal, EndTdrDdiDeadline, PagingAborted, TRUE);
+    return VidSchpResetEngine(Adapter, EngineOrdinal, EndTdrDdiDeadline, PagingAborted, TRUE, FALSE);
 }
 
 static NTSTATUS
@@ -5605,9 +5713,12 @@ VidSchpResetEngine(
     _In_ ULONG            EngineOrdinal,
     _In_ BOOLEAN          EndTdrDdiDeadline,
     _Out_opt_ PBOOLEAN    PagingAborted,
-    _In_ BOOLEAN          ResetDependents)
+    _In_ BOOLEAN          ResetDependents,
+    _In_ BOOLEAN          HoldAfterReset)
 {
     PVIDSCH_CONTEXT Ctx;
+    ULONGLONG GroupNodes = 0;
+    ULONGLONG HeldNodes = 0;
     BOOLEAN DependentPagingAborted = FALSE;
     PVIDSCH_ENGINE Engine;
     DXGKARG_RESETENGINE ResetArgs;
@@ -5656,7 +5767,8 @@ VidSchpResetEngine(
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_NOT_READY;
     }
-    Status = ResetDependents ? VidSchpPrepareToResetEngine(Adapter, Ctx, EngineOrdinal, &DependentPagingAborted) : STATUS_SUCCESS;
+    ASSERT(!ResetDependents || !HoldAfterReset);
+    Status = ResetDependents ? VidSchpPrepareToResetEngine(Adapter, Ctx, EngineOrdinal, &DependentPagingAborted, &GroupNodes, &HeldNodes) : STATUS_SUCCESS;
     if (DependentPagingAborted && PagingAborted != NULL)
         *PagingAborted = TRUE;
     if (!NT_SUCCESS(Status))
@@ -5670,6 +5782,7 @@ VidSchpResetEngine(
     if (VidSchpReadSchedulerState(Ctx) != VidSchSchedulerRunning && VidSchpReadSchedulerState(Ctx) != VidSchSchedulerSuspended)
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpReleaseResetGroup(Ctx, GroupNodes, HeldNodes);
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_BUSY;
     }
@@ -5679,6 +5792,7 @@ VidSchpResetEngine(
     {
         KeReleaseSpinLock(&Engine->QueueLock, OldIrql);
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpReleaseResetGroup(Ctx, GroupNodes, HeldNodes);
         VidSchpReleaseCall(Adapter);
         return STATUS_INVALID_DEVICE_STATE;
     }
@@ -5823,16 +5937,17 @@ VidSchpResetEngine(
 
     if (NT_SUCCESS(Status))
     {
-        if (!VidSchpTryTransitionEngine(
+        if (!HoldAfterReset &&
+            (!VidSchpTryTransitionEngine(
                  Engine,
                  VidSchEngineResetting,
                  VidSchEngineResetComplete) ||
-            !VidSchpTryTransitionEngine(
+             !VidSchpTryTransitionEngine(
                  Engine,
                  VidSchEngineResetComplete,
                  VidSchpReadSchedulerState(Ctx) == VidSchSchedulerSuspended
                      ? VidSchEngineSuspended
-                     : VidSchEngineIdle))
+                     : VidSchEngineIdle)))
         {
             Status = STATUS_INVALID_DEVICE_STATE;
             goto ResetFailed;
@@ -5842,7 +5957,8 @@ VidSchpResetEngine(
         DxgkEndKmdExclusive(Adapter, TRUE);
         KmdExclusive = FALSE;
         VidSchpRetireResetSuffixes(Adapter);
-        (VOID)VidSchpKickEngine(Engine, NULL);
+        if (!HoldAfterReset)
+            (VOID)VidSchpKickEngine(Engine, NULL);
         goto Exit;
     }
 
@@ -5861,6 +5977,9 @@ ResetFailed:
     }
 
 Exit:
+    VidSchpReleaseResetGroup(Ctx, GroupNodes, HeldNodes);
+    if (HeldNodes != 0)
+        VidSchpRetireResetSuffixes(Adapter);
     VidSchpReleaseCall(Adapter);
     return Status;
 }
