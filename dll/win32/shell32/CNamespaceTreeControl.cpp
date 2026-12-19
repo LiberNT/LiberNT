@@ -1765,7 +1765,8 @@ public:
 
         m_DragData = DataObject;
         Tracked = *Effect;
-        TrackDropItem(KeyState, Point, &Tracked);
+        if (FAILED(TrackDropItem(KeyState, Point, &Tracked)))
+            Tracked = DROPEFFECT_NONE;
         if (m_DropHelper)
         {
             m_DropHelper->Drop(DataObject, &ScreenPoint, Tracked);

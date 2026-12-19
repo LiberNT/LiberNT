@@ -108,6 +108,148 @@ HostWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+class CItemDropTarget : public IDropTarget
+{
+public:
+    HRESULT m_OverResult;
+    DWORD m_Accept;
+    ULONG m_DropCount;
+
+    CItemDropTarget(HRESULT OverResult, DWORD Accept) : m_OverResult(OverResult), m_Accept(Accept), m_DropCount(0)
+    {
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (riid == IID_IUnknown || riid == IID_IDropTarget)
+        {
+            *ppv = static_cast<IDropTarget *>(this);
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+
+    STDMETHODIMP_(ULONG) AddRef() override
+    {
+        return 2;
+    }
+
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        return 1;
+    }
+
+    STDMETHODIMP DragEnter(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) override
+    {
+        *pdwEffect &= DROPEFFECT_COPY;
+        return S_OK;
+    }
+
+    STDMETHODIMP DragOver(DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) override
+    {
+        if (FAILED(m_OverResult))
+            return m_OverResult;
+        *pdwEffect &= m_Accept;
+        return S_OK;
+    }
+
+    STDMETHODIMP DragLeave() override
+    {
+        return S_OK;
+    }
+
+    STDMETHODIMP Drop(IDataObject *pDataObj, DWORD grfKeyState, POINTL pt, DWORD *pdwEffect) override
+    {
+        m_DropCount++;
+        *pdwEffect &= m_Accept;
+        return S_OK;
+    }
+};
+
+class CDropTargetItem : public IShellItem, public IPersistIDList
+{
+public:
+    IDropTarget *m_Target;
+    IShellItem *m_Item;
+
+    CDropTargetItem(IDropTarget *Target, IShellItem *Item) : m_Target(Target), m_Item(Item)
+    {
+    }
+
+    STDMETHODIMP QueryInterface(REFIID riid, void **ppv) override
+    {
+        if (riid == IID_IUnknown || riid == IID_IShellItem)
+        {
+            *ppv = static_cast<IShellItem *>(this);
+            return S_OK;
+        }
+        if (riid == IID_IPersist || riid == IID_IPersistIDList)
+        {
+            *ppv = static_cast<IPersistIDList *>(this);
+            return S_OK;
+        }
+        *ppv = NULL;
+        return E_NOINTERFACE;
+    }
+
+    STDMETHODIMP_(ULONG) AddRef() override
+    {
+        return 2;
+    }
+
+    STDMETHODIMP_(ULONG) Release() override
+    {
+        return 1;
+    }
+
+    STDMETHODIMP BindToHandler(IBindCtx *pbc, REFGUID bhid, REFIID riid, void **ppv) override
+    {
+        if (IsEqualGUID(bhid, BHID_SFUIObject) && IsEqualIID(riid, IID_IDropTarget))
+        {
+            *ppv = m_Target;
+            return S_OK;
+        }
+        return m_Item->BindToHandler(pbc, bhid, riid, ppv);
+    }
+
+    STDMETHODIMP GetParent(IShellItem **ppsi) override
+    {
+        return m_Item->GetParent(ppsi);
+    }
+
+    STDMETHODIMP GetDisplayName(SIGDN sigdnName, LPWSTR *ppszName) override
+    {
+        return m_Item->GetDisplayName(sigdnName, ppszName);
+    }
+
+    STDMETHODIMP GetAttributes(SFGAOF sfgaoMask, SFGAOF *psfgaoAttribs) override
+    {
+        return m_Item->GetAttributes(sfgaoMask, psfgaoAttribs);
+    }
+
+    STDMETHODIMP Compare(IShellItem *psi, SICHINTF hint, int *piOrder) override
+    {
+        return m_Item->Compare(psi, hint, piOrder);
+    }
+
+    STDMETHODIMP GetClassID(CLSID *pClassID) override
+    {
+        *pClassID = CLSID_ShellItem;
+        return S_OK;
+    }
+
+    STDMETHODIMP SetIDList(PCIDLIST_ABSOLUTE pidl) override
+    {
+        return E_NOTIMPL;
+    }
+
+    STDMETHODIMP GetIDList(PIDLIST_ABSOLUTE *ppidl) override
+    {
+        return SHGetIDListFromObject(m_Item, ppidl);
+    }
+};
+
 static HRESULT
 GetFileDataObject(PCWSTR Path, IDataObject **DataObject)
 {
@@ -220,6 +362,8 @@ Cleanup:
 
 static void
 TestRejectedDrop(HWND Host, IShellItem *RootItem);
+static void
+TestItemTargetDrop(HWND Host, IShellItem *Folder, HRESULT OverResult, DWORD Accept);
 
 static void
 TestFolder(HWND Host, NSTCSTYLE Style, PCWSTR Dir, PCWSTR Name, PCWSTR Source, UINT Index)
@@ -239,6 +383,10 @@ TestFolder(HWND Host, NSTCSTYLE Style, PCWSTR Dir, PCWSTR Name, PCWSTR Source, U
     {
         trace("Folder, rejected drop\n");
         TestRejectedDrop(Host, DestItem);
+        trace("Folder, item target fails its last DragOver\n");
+        TestItemTargetDrop(Host, DestItem, E_FAIL, DROPEFFECT_COPY);
+        trace("Folder, item target rejects the drop\n");
+        TestItemTargetDrop(Host, DestItem, S_OK, DROPEFFECT_NONE);
     }
     DestItem.Release();
     DeleteFileW(Target);
@@ -439,6 +587,86 @@ TestRejectedDrop(HWND Host, IShellItem *RootItem)
 
 Cleanup:
     FileData.Release();
+    DropTarget.Release();
+    if (View)
+        DestroyWindow(View);
+}
+
+static void
+TestItemTargetDrop(HWND Host, IShellItem *Folder, HRESULT OverResult, DWORD Accept)
+{
+    CComPtr<INameSpaceTreeControl> Control;
+    CComPtr<IDropTarget> DropTarget;
+    CComPtr<IOleWindow> Window;
+    CItemDropTarget Target(OverResult, Accept);
+    CDropTargetItem Item(&Target, Folder);
+    CEmptyDataObject DataObject;
+    RECT rc = { 0, 0, 300, 200 };
+    HWND View = NULL, Tree = NULL;
+    HTREEITEM Root;
+    POINT Point;
+    POINTL DropPoint;
+    DWORD Effect;
+    HRESULT hr;
+
+    hr = CoCreateInstance(CLSID_NamespaceTreeControl, NULL, CLSCTX_INPROC_SERVER,
+                          IID_PPV_ARG(INameSpaceTreeControl, &Control));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = Control->Initialize(Host, &rc, NSTCS_HASEXPANDOS);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        return;
+    hr = Control->AppendRoot(&Item, SHCONTF_FOLDERS, NSTCRS_VISIBLE, NULL);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = Control->QueryInterface(IID_PPV_ARG(IOleWindow, &Window));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
+    hr = Window->GetWindow(&View);
+    ok_hex(hr, S_OK);
+    if (FAILED(hr) || !View)
+        goto Cleanup;
+    Tree = FindWindowExW(View, NULL, WC_TREEVIEWW, NULL);
+    ok(Tree != NULL, "The folder tree has no tree view control\n");
+    if (!Tree)
+        goto Cleanup;
+    hr = Control->QueryInterface(IID_PPV_ARG(IDropTarget, &DropTarget));
+    ok_hex(hr, S_OK);
+    if (FAILED(hr))
+        goto Cleanup;
+
+    Root = TreeView_GetRoot(Tree);
+    ok(Root != NULL, "The folder tree has no root item\n");
+    if (!Root || !TreeView_GetItemRect(Tree, Root, &rc, TRUE))
+    {
+        ok(0, "The root item has no rectangle\n");
+        goto Cleanup;
+    }
+    Point.x = (rc.left + rc.right) / 2;
+    Point.y = (rc.top + rc.bottom) / 2;
+    ClientToScreen(Tree, &Point);
+    DropPoint.x = Point.x;
+    DropPoint.y = Point.y;
+
+    Effect = DROPEFFECT_COPY;
+    hr = DropTarget->DragEnter(&DataObject, 0, DropPoint, &Effect);
+    ok_hex(hr, S_OK);
+    Effect = DROPEFFECT_COPY;
+    hr = DropTarget->DragOver(0, DropPoint, &Effect);
+    ok_hex(hr, S_OK);
+
+    Effect = DROPEFFECT_COPY;
+    hr = DropTarget->Drop(&DataObject, 0, DropPoint, &Effect);
+    ok_hex(hr, S_OK);
+    ok_long(Effect, DROPEFFECT_NONE);
+    ok_long(Target.m_DropCount, 0);
+    ok(TreeView_GetDropHilight(Tree) == NULL, "The root item is still highlighted after the drop\n");
+
+Cleanup:
     DropTarget.Release();
     if (View)
         DestroyWindow(View);
