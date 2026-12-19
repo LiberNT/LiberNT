@@ -279,6 +279,7 @@ DWORD FinalizeDeletePendingPrinterLocked(PLOCAL_PRINTER pPrinter, PBOOL pbReleas
 // jobs.c
 extern SKIPLIST GlobalJobList;
 BOOL IsJobHiddenForDeletion(PLOCAL_JOB pJob);
+BOOL JobDeleteRequested(PLOCAL_JOB pJob);
 DWORD CountVisibleJobs(PLOCAL_PRINTER pPrinter);
 DWORD WINAPI CreateJob(PLOCAL_PRINTER_HANDLE pPrinterHandle);
 VOID ReferenceJob(PLOCAL_JOB pJob);
