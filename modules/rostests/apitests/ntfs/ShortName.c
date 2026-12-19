@@ -341,8 +341,12 @@ START_TEST(ShortNameReuse)
 
 START_TEST(ShortNameMove)
 {
-    WCHAR First[MAX_PATH], FirstShort[MAX_PATH], Second[MAX_PATH];
+    WCHAR Parent[MAX_PATH], First[MAX_PATH], FirstShort[MAX_PATH], Second[MAX_PATH];
     WCHAR OldShortPath[MAX_PATH], OldLongPath[MAX_PATH], NewPath[MAX_PATH];
+    PCWSTR Directory = NULL, FileName = NULL;
+    HANDLE File;
+    DWORD Attempt, Done, Data = 0;
+    BOOL Written, Moved;
     DWORD Attributes;
     DWORD Error;
     DWORD Size;
@@ -352,24 +356,64 @@ START_TEST(ShortNameMove)
         skip("No NTFS volume labelled %ls\n", TEST_VOLUME_LABEL);
         return;
     }
-    StringCchPrintfW(First, ARRAYSIZE(First), L"%sShortNameMoveFirst", VolumeRoot);
-    StringCchPrintfW(Second, ARRAYSIZE(Second), L"%sQuiteDifferentMoveTarget", VolumeRoot);
-    EmptyDirectory(First);
-    RemoveDirectoryW(First);
-    EmptyDirectory(Second);
-    RemoveDirectoryW(Second);
-    if (!MakeTestDirectory(L"ShortNameMoveFirst", First, FirstShort))
+
+    /* Keep the parent in 8.3 form so GiveShortName tests the child itself. */
+    for (Attempt = 0; Attempt < 32; ++Attempt)
+    {
+        StringCchPrintfW(Parent, ARRAYSIZE(Parent), L"%s%08lx", VolumeRoot, GetCurrentProcessId() + Attempt);
+        if (CreateDirectoryW(Parent, NULL))
+            break;
+        if (GetLastError() != ERROR_ALREADY_EXISTS)
+        {
+            skip("Cannot create %ls: %lu\n", Parent, GetLastError());
+            return;
+        }
+    }
+    if (Attempt == 32)
+    {
+        skip("No unused parent directory on %ls\n", VolumeRoot);
         return;
+    }
+
+    StringCchPrintfW(First, ARRAYSIZE(First), L"%s\\ShortNameMoveFirst", Parent);
+    StringCchPrintfW(Second, ARRAYSIZE(Second), L"%s\\QuiteDifferentMoveTarget", Parent);
+    if (!CreateDirectoryW(First, NULL))
+    {
+        skip("Cannot create %ls: %lu\n", First, GetLastError());
+        goto Cleanup;
+    }
+    Directory = First;
+    if (!GiveShortName(First, FirstShort, ARRAYSIZE(FirstShort)))
+    {
+        skip("%ls has no short name: %lu\n", First, GetLastError());
+        goto Cleanup;
+    }
     StringCchPrintfW(OldShortPath, ARRAYSIZE(OldShortPath), L"%s\\%s", FirstShort, TEST_FILE);
     StringCchPrintfW(OldLongPath, ARRAYSIZE(OldLongPath), L"%s\\%s", First, TEST_FILE);
     StringCchPrintfW(NewPath, ARRAYSIZE(NewPath), L"%s\\%s", Second, TEST_FILE);
 
-    ok(MakeSizedFile(OldShortPath, 4), "Creating %ls failed: %lu\n", OldShortPath, GetLastError());
+    File = CreateFileW(OldShortPath, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        ok(0, "Creating %ls failed: %lu\n", OldShortPath, GetLastError());
+        goto Cleanup;
+    }
+    FileName = OldLongPath;
+    Written = WriteFile(File, &Data, sizeof(Data), &Done, NULL) && Done == sizeof(Data);
+    ok(Written, "Writing %ls failed: %lu\n", OldShortPath, GetLastError());
+    CloseHandle(File);
+    if (!Written)
+        goto Cleanup;
     Size = SizeByName(OldShortPath);
     ok(Size == 4, "%ls holds %lu bytes, expected 4\n", OldShortPath, Size);
     ok(GetFileAttributesW(NewPath) == INVALID_FILE_ATTRIBUTES, "%ls exists before the move\n", NewPath);
 
-    ok(MoveFileExW(First, Second, 0), "Moving %ls to %ls failed: %lu\n", First, Second, GetLastError());
+    Moved = MoveFileExW(First, Second, 0);
+    ok(Moved, "Moving %ls to %ls failed: %lu\n", First, Second, GetLastError());
+    if (!Moved)
+        goto Cleanup;
+    Directory = Second;
+    FileName = NewPath;
 
     SetLastError(0xdeadbeef);
     Attributes = GetFileAttributesW(OldShortPath);
@@ -384,8 +428,10 @@ START_TEST(ShortNameMove)
     Size = SizeByName(NewPath);
     ok(Size == 4, "%ls holds %lu bytes after the move, expected 4\n", NewPath, Size);
 
-    EmptyDirectory(Second);
-    RemoveDirectoryW(Second);
-    EmptyDirectory(First);
-    RemoveDirectoryW(First);
+Cleanup:
+    if (FileName)
+        ok(DeleteFileW(FileName), "Deleting %ls failed: %lu\n", FileName, GetLastError());
+    if (Directory)
+        ok(RemoveDirectoryW(Directory), "Removing %ls failed: %lu\n", Directory, GetLastError());
+    ok(RemoveDirectoryW(Parent), "Removing %ls failed: %lu\n", Parent, GetLastError());
 }
