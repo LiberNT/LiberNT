@@ -18,6 +18,9 @@
 
 #include "initguid.h"
 #include "private.h"
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+#include "property_marshaler.h"
+#endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(wintypes);
 
@@ -521,7 +524,9 @@ struct property_value
     PropertyType type;
     unsigned int value_size;
     void *value;
+#if defined(__LIBERNT__) || defined(__REACTOS__)
     IUnknown *marshaler;
+#endif
     LONG ref;
 };
 
@@ -574,33 +579,19 @@ static HRESULT STDMETHODCALLTYPE property_value_QueryInterface(IPropertyValue *i
 
     if (IsEqualIID(riid, &IID_IUnknown)
         || IsEqualIID(riid, &IID_IInspectable)
+#if defined(__LIBERNT__) || defined(__REACTOS__)
         || IsEqualIID(riid, &IID_IAgileObject)
+#endif
         || IsEqualIID(riid, &IID_IPropertyValue))
     {
         IPropertyValue_AddRef(iface);
         *out = &impl->IPropertyValue_iface;
         return S_OK;
     }
+#if defined(__LIBERNT__) || defined(__REACTOS__)
     else if (IsEqualIID(riid, &IID_IMarshal))
-    {
-        IUnknown *marshaler, *created;
-        HRESULT hr;
-
-        *out = NULL;
-        marshaler = InterlockedCompareExchangePointer((void **)&impl->marshaler, NULL, NULL);
-        if (!marshaler)
-        {
-            hr = CoCreateFreeThreadedMarshaler((IUnknown *)iface, &created);
-            if (FAILED(hr))
-                return hr;
-            marshaler = InterlockedCompareExchangePointer((void **)&impl->marshaler, created, NULL);
-            if (marshaler)
-                IUnknown_Release(created);
-            else
-                marshaler = created;
-        }
-        return IUnknown_QueryInterface(marshaler, riid, out);
-    }
+        return query_property_marshaler((IUnknown *)iface, &impl->marshaler, riid, out);
+#endif
     else if (IsEqualIID(riid, &IID_IReference_BYTE) && impl->type == PropertyType_UInt8)
     {
         IReference_BYTE_AddRef(&impl->irefs.byte_iface);
@@ -722,8 +713,10 @@ static ULONG STDMETHODCALLTYPE property_value_Release(IPropertyValue *iface)
 
     if (!refcount)
     {
+#if defined(__LIBERNT__) || defined(__REACTOS__)
         if (impl->marshaler)
             IUnknown_Release(impl->marshaler);
+#endif
         if (impl->value)
         {
             if (impl->type == PropertyType_String)

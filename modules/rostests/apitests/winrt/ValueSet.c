@@ -83,6 +83,8 @@ CreateString(
     return Value;
 }
 
+enum { StreamConsumed, StreamUnused };
+
 static DWORD WINAPI
 ReadBoxedDouble(void *Parameter)
 {
@@ -94,10 +96,7 @@ ReadBoxedDouble(void *Parameter)
     hr = RoInitialize(RO_INIT_SINGLETHREADED);
     ok(SUCCEEDED(hr), "STA initialization returned %#lx\n", hr);
     if (FAILED(hr))
-    {
-        IStream_Release(Stream);
-        return 1;
-    }
+        return StreamUnused;
     hr = CoGetInterfaceAndReleaseStream(Stream, &IID_IPropertyValue, (void **)&Property);
     ok(hr == S_OK && Property, "Unmarshaling returned %#lx, %p\n", hr, Property);
     if (SUCCEEDED(hr) && Property)
@@ -107,7 +106,7 @@ ReadBoxedDouble(void *Parameter)
         IPropertyValue_Release(Property);
     }
     RoUninitialize();
-    return 0;
+    return StreamConsumed;
 }
 
 static void
@@ -156,15 +155,20 @@ CheckPropertyMarshaler(HRESULT Result, IInspectable *Object, BOOL Transfer)
     ok(Thread != NULL, "CreateThread failed, error %lu\n", GetLastError());
     if (Thread)
     {
+        DWORD ExitCode;
         DWORD Wait = WaitForSingleObject(Thread, INFINITE);
-        ok(Wait == WAIT_OBJECT_0, "Waiting for the STA returned %lu\n", Wait);
+        BOOL Done = Wait == WAIT_OBJECT_0 && GetExitCodeThread(Thread, &ExitCode);
+
+        ok(Done, "STA exit status unavailable, wait %lu, error %lu\n", Wait, GetLastError());
         CloseHandle(Thread);
+        if (!Done || ExitCode != StreamUnused)
+            return;
     }
-    else
-    {
-        CoReleaseMarshalData(Stream);
-        IStream_Release(Stream);
-    }
+
+    /* Only the originating apartment can discard an unconsumed packet. */
+    hr = CoReleaseMarshalData(Stream);
+    ok_hr(hr, S_OK);
+    IStream_Release(Stream);
 }
 
 START_TEST(PropertyValueMarshal)
