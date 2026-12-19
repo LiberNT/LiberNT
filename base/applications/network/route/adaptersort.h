@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT route command
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Adapter ordering helper shared with the route apitest
- * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #pragma once
