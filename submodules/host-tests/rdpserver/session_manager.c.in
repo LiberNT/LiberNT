@@ -151,21 +151,39 @@ static BOOL DisconnectNamedPipe(HANDLE pipe)
     return TRUE;
 }
 
+static int Checks, Failures;
+
+static void Check(int passed, const char *what)
+{
+    Checks++;
+    if (!passed)
+    {
+        Failures++;
+        printf("FAIL %s\n", what);
+    }
+}
+
+static int Report(void)
+{
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
+}
+
 @implementation@
 
 int main(void)
 {
-    assert(SessionManagerMain(NULL) == 0);
+    DWORD result;
+
+    result = SessionManagerMain(NULL);
+    assert(result == 0);
+    Check(Client != Closed, "the session manager pipe stops serving after a client that closed before it was served");
     if (Client == Closed)
-    {
-        printf("FAIL the session manager pipe stops serving after a client that closed before it was served\n");
-        return 1;
-    }
-    assert(Client == Clients);
-    assert(Disconnects[Closed] == 1);
-    assert(Disconnects[Good] == 1);
-    assert(Served[Closed] == 0);
-    assert(Served[Good] == 1);
-    printf("session manager: a client that closed early is dropped, the next is served\n");
-    return 0;
+        return Report();
+    Check(Client == Clients, "not every client reached the pipe");
+    Check(Disconnects[Closed] == 1, "the client that closed early was not disconnected once");
+    Check(Disconnects[Good] == 1, "the regular client was not disconnected once");
+    Check(Served[Closed] == 0, "the client that closed early was served");
+    Check(Served[Good] == 1, "the regular client was not served once");
+    return Report();
 }
