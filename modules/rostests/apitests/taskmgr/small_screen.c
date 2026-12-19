@@ -63,10 +63,10 @@ Start(PROCESS_INFORMATION *Process)
     Frame = NULL;
     Startup.lpDesktop = (LPWSTR)DESKTOP_NAME;
     GetSystemDirectoryW(Path, _countof(Path));
-    wcscat(Path, L"\\taskmgr11.exe");
+    wcscat(Path, L"\\taskmgr.exe");
     if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, Process))
     {
-        skip("taskmgr11.exe did not start, error %lu\n", GetLastError());
+        skip("taskmgr.exe did not start, error %lu\n", GetLastError());
         return FALSE;
     }
     Wait = WaitForInputIdle(Process->hProcess, STARTUP_LIMIT);

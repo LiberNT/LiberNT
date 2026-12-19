@@ -2490,7 +2490,7 @@ public:
     {
         ShellExecute(hWndOwner,
                      TEXT("open"),
-                     TEXT("taskmgr11.exe"),
+                     TEXT("taskmgr.exe"),
                      NULL,
                      NULL,
                      SW_SHOWNORMAL);
@@ -2527,7 +2527,7 @@ public:
             WCHAR Path[MAX_PATH];
             const UINT Length = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
             if (!Length || Length >= ARRAYSIZE(Path) ||
-                !PathAppendW(Path, L"taskmgr11.exe") ||
+                !PathAppendW(Path, L"taskmgr.exe") ||
                 reinterpret_cast<INT_PTR>(ShellExecuteW(m_hWnd, L"open", Path, NULL, NULL, SW_SHOWNORMAL)) <= 32)
             {
                 OpenTaskManager(m_hWnd);
