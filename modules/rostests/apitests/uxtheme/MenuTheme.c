@@ -173,3 +173,108 @@ START_TEST(MenuTheme)
     DestroyWindow(Window);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
+
+START_TEST(MenuPopup)
+{
+    static const struct
+    {
+        int Part, State;
+    } Cases[] =
+    {
+        { MENU_POPUPBACKGROUND, 0 },
+        { MENU_POPUPGUTTER, 0 },
+        { MENU_POPUPITEM, MPI_NORMAL },
+        { MENU_POPUPITEM, MPI_DISABLED },
+        { MENU_POPUPITEM, MPI_HOT },
+        { MENU_POPUPITEM, MPI_DISABLEDHOT },
+        { MENU_POPUPSEPARATOR, 0 }
+    };
+    BITMAPINFO Info = {{sizeof(BITMAPINFOHEADER), TEXT_WIDTH, -TEXT_HEIGHT, 1, 32, BI_RGB}};
+    RECT Rect = {0, 0, TEXT_WIDTH, TEXT_HEIGHT};
+    HWND Window;
+    HTHEME Theme;
+    HDC Dc;
+    HBITMAP Bitmap, OldBitmap;
+    DWORD *Bits;
+    UINT i, x, y;
+
+    Window = CreateWindowW(L"STATIC", NULL, WS_POPUP, 0, 0, TEXT_WIDTH, TEXT_HEIGHT, NULL, NULL, NULL, NULL);
+    ok(Window != NULL, "CreateWindow failed with %lu\n", GetLastError());
+    if (!Window)
+        return;
+    Theme = OpenThemeData(Window, VSCLASS_MENU);
+    ok(Theme != NULL, "OpenThemeData failed with %lu\n", GetLastError());
+    if (!Theme)
+    {
+        DestroyWindow(Window);
+        return;
+    }
+
+    Dc = CreateCompatibleDC(NULL);
+    Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
+    ok(Dc && Bitmap, "Cannot create the drawing surface, error %lu\n", GetLastError());
+    if (Dc && Bitmap)
+    {
+        OldBitmap = SelectObject(Dc, Bitmap);
+        for (i = 0; i < _countof(Cases); ++i)
+        {
+            int Part = Cases[i].Part, State = Cases[i].State;
+            UINT Rows = 0, Changed = 0, Uneven = 0;
+            BOOL Hot = Part == MENU_POPUPITEM && (State == MPI_HOT || State == MPI_DISABLEDHOT);
+            DWORD Background = 0x00389abd;
+            BOOL Transparent, ExpectedTransparent = Part == MENU_POPUPITEM || Part == MENU_POPUPSEPARATOR;
+            HRESULT hr;
+
+            Transparent = !!IsThemeBackgroundPartiallyTransparent(Theme, Part, State);
+            ok(Transparent == ExpectedTransparent, "Part %d state %d reports partial transparency %d, expected %d\n",
+               Part, State, Transparent, ExpectedTransparent);
+
+            for (x = 0; x < TEXT_WIDTH * TEXT_HEIGHT; ++x)
+                Bits[x] = Background;
+            hr = DrawThemeBackground(Theme, Dc, Part, State, &Rect, NULL);
+            ok(hr == S_OK, "part %d state %d returned %#lx\n", Part, State, hr);
+            GdiFlush();
+
+            for (y = 0; y < TEXT_HEIGHT; ++y)
+            {
+                UINT Before = Changed;
+                for (x = 0; x < TEXT_WIDTH; ++x)
+                {
+                    DWORD Pixel = Bits[y * TEXT_WIDTH + x];
+                    if (Pixel != Background)
+                        ++Changed;
+                    if (Pixel != Bits[0])
+                        ++Uneven;
+                }
+                if (Before != Changed)
+                    ++Rows;
+            }
+
+            if (Part == MENU_POPUPSEPARATOR)
+                ok(Rows == 1 && Changed == TEXT_WIDTH, "Separator painted %u pixels on %u rows\n", Changed, Rows);
+            else if (Part == MENU_POPUPITEM && !Hot)
+                ok(!Changed, "Item state %d covered %u background pixels\n", State, Changed);
+            else
+                ok(Changed && !Uneven, "part %d state %d changed %u pixels with %u differing from the corner\n",
+                   Part, State, Changed, Uneven);
+
+            if (Hot)
+            {
+                DWORD Color = Bits[0];
+                for (x = 0; x < TEXT_WIDTH * TEXT_HEIGHT; ++x)
+                    Bits[x] = TEXT_BACKGROUND;
+                hr = DrawThemeBackground(Theme, Dc, Part, State, &Rect, NULL);
+                GdiFlush();
+                ok(hr == S_OK && Bits[0] != TEXT_BACKGROUND && Bits[0] != Color,
+                   "State %d returned %#lx, over light %#lx, over dark %#lx\n", State, hr, Color, Bits[0]);
+            }
+        }
+        SelectObject(Dc, OldBitmap);
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    if (Dc)
+        DeleteDC(Dc);
+    CloseThemeData(Theme);
+    DestroyWindow(Window);
+}
