@@ -40,7 +40,7 @@ typedef struct
     IXMLDOMCDATASection IXMLDOMCDATASection_iface;
     LONG refcount;
     struct domnode *node;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct node_tearoff tearoff;
 #endif
 } domcdata;
@@ -56,7 +56,7 @@ static inline domcdata *impl_from_IXMLDOMCDATASection( IXMLDOMCDATASection *ifac
     return CONTAINING_RECORD(iface, domcdata, IXMLDOMCDATASection_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const IID * const domcdata_typed_iids[] =
 {
     &IID_IXMLDOMCDATASection,
@@ -70,7 +70,7 @@ static HRESULT WINAPI domcdata_QueryInterface(IXMLDOMCDATASection *iface, REFIID
     domcdata *cdata = impl_from_IXMLDOMCDATASection(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (node_tearoff_query_interface(&cdata->tearoff, (IUnknown *)iface, &cdata->dispex, cdata->node,
             domcdata_typed_iids, riid, obj))
         return *obj ? S_OK : E_NOINTERFACE;
@@ -112,7 +112,7 @@ static ULONG WINAPI domcdata_AddRef(IXMLDOMCDATASection *iface)
     domcdata *cdata = impl_from_IXMLDOMCDATASection(iface);
     ULONG ref = InterlockedIncrement(&cdata->refcount);
     TRACE("%p, refcount %lu.\n", iface, ref);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return node_tearoff_refcount(&cdata->tearoff, cdata->node, ref);
 #else
     return ref;
@@ -122,7 +122,7 @@ static ULONG WINAPI domcdata_AddRef(IXMLDOMCDATASection *iface)
 static ULONG WINAPI domcdata_Release(IXMLDOMCDATASection *iface)
 {
     domcdata *cdata = impl_from_IXMLDOMCDATASection(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG reported;
     ULONG ref = node_tearoff_decrement(&cdata->tearoff, cdata->node, &cdata->refcount, &reported);
 #else
@@ -133,14 +133,14 @@ static ULONG WINAPI domcdata_Release(IXMLDOMCDATASection *iface)
 
     if (!ref)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         node_tearoff_cleanup(&cdata->tearoff);
 #endif
         domnode_release(cdata->node);
         free(cdata);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return reported;
 #else
     return ref;

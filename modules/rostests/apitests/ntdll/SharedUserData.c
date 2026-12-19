@@ -56,4 +56,7 @@ START_TEST(SharedUserData)
         ok(SharedUserData->CyclesPerYield > 1, "The cycle counter did not move while the yield was measured\n");
     trace("A processor yield takes %u cycles on native architecture %u\n", SharedUserData->CyclesPerYield,
           SharedUserData->NativeProcessorArchitecture);
+    ok(SharedUserData->NumberOfPhysicalPages != 0, "No physical pages\n");
+    ok(SharedUserData->FullNumberOfPhysicalPages == SharedUserData->NumberOfPhysicalPages, "FullNumberOfPhysicalPages %I64u, NumberOfPhysicalPages %lu\n",
+       SharedUserData->FullNumberOfPhysicalPages, SharedUserData->NumberOfPhysicalPages);
 }

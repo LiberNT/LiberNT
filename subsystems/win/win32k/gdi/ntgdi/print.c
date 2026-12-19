@@ -172,7 +172,7 @@ NtGdiExtEscape(
    NTSTATUS Status = STATUS_SUCCESS;
    INT      Result = -1;
    PPDEVOBJ ppdev;
-   PSURFACE psurf;
+   PSURFACE psurf, psurfDevice;
 
    /* These escapes mutate compositor/display ownership state and are an
     * internal win32k -> CDD channel. Letting an arbitrary ExtEscape caller
@@ -358,9 +358,18 @@ NtGdiExtEscape(
       goto Exit;
    }
 
+   /* The bitmap of a memory DC or of a composed window is not the driver's, so the driver gets its own surface */
+   psurfDevice = psurf->SurfObj.dhpdev == ppdev->dhpdev ? psurf : ppdev->pSurface;
+   if (psurfDevice == NULL)
+   {
+      Result = 0;
+      goto Exit;
+   }
+   ASSERT(psurfDevice->SurfObj.dhpdev == ppdev->dhpdev);
+
    /* Finally call the driver */
    Result = ppdev->DriverFunctions.Escape(
-         &psurf->SurfObj,
+         &psurfDevice->SurfObj,
          Escape,
          InSize,
          SafeInData,

@@ -1,5 +1,6 @@
 @ stdcall CoreUICreate(ptr)
 @ stdcall CreateDispatcherQueueController(long long long ptr)
+@ stdcall GetDispatcherQueueForCurrentThread(ptr)
 @ stdcall -private DllCanUnloadNow()
 @ stdcall -private DllGetActivationFactory(ptr ptr)
 @ stdcall -private DllGetClassObject(ptr ptr ptr)

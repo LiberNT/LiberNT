@@ -6314,7 +6314,31 @@ static void *device_worker_main(void *arg)
     return NULL;
 }
 
-static const struct d3d12_runtime_callbacks d3d12_device_runtime_callbacks = {0};
+static HRESULT d3d12_device_runtime_check_feature(void *context, D3D12_FEATURE feature, void *data, UINT size)
+{
+    struct d3d12_device *device = context;
+
+    return d3d12_device_CheckFeatureSupport(&device->ID3D12Device14_iface, feature, data, size);
+}
+
+static const struct d3d12_runtime_callbacks d3d12_device_runtime_callbacks =
+{
+    .check_feature = d3d12_device_runtime_check_feature,
+};
+
+static void d3d12_device_init_format_support(struct d3d12_device *device)
+{
+    unsigned int format;
+
+    for (format = DXGI_FORMAT_UNKNOWN + 1; format < ARRAY_SIZE(device->validation.format_support); ++format)
+    {
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT support = {format};
+
+        if (SUCCEEDED(d3d12_device_CheckFeatureSupport(&device->ID3D12Device14_iface,
+                D3D12_FEATURE_FORMAT_SUPPORT, &support, sizeof(support))))
+            device->validation.format_support[format] = support.Support1;
+    }
+}
 
 static HRESULT d3d12_device_init(struct d3d12_device *device,
         struct vkd3d_instance *instance, const struct vkd3d_device_create_info *create_info)
@@ -6373,6 +6397,7 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
 
     if (FAILED(hr = vkd3d_init_format_info(device)))
         goto out_free_private_store;
+    d3d12_device_init_format_support(device);
 
     if (FAILED(hr = vkd3d_init_null_resources(&device->null_resources, device)))
         goto out_cleanup_format_info;

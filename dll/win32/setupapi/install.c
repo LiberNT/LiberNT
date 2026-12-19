@@ -125,9 +125,7 @@ static const WCHAR ProfileItems[]    = {'P','r','o','f','i','l','e','I','t','e',
 static const WCHAR Include[]         = {'I','n','c','l','u','d','e',0};
 static const WCHAR Needs[]           = {'N','e','e','d','s',0};
 static const WCHAR DotSecurity[]     = {'.','S','e','c','u','r','i','t','y',0};
-#ifdef __WINESRC__
 static const WCHAR WineFakeDlls[]    = {'W','i','n','e','F','a','k','e','D','l','l','s',0};
-#endif
 
 
 /***********************************************************************
@@ -1031,7 +1029,7 @@ static BOOL register_dlls_callback( HINF hinf, PCWSTR field, void *arg )
         if (!SetupGetIntField( &context, 4, &flags )) flags = 0;
 
         /* get timeout */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* "11,,cmd.exe,,,/K dir" means default timeout, not a timeout of zero */
         if (!SetupGetIntField( &context, 5, &timeout ) || timeout == 0) timeout = 60;
 #else
@@ -1056,7 +1054,22 @@ static BOOL register_dlls_callback( HINF hinf, PCWSTR field, void *arg )
     return ret;
 }
 
-#ifdef __WINESRC__
+/***********************************************************************
+ *            copy_system_dll
+ *
+ * A file that is already there belongs to another installation and stays.
+ */
+static BOOL copy_system_dll( const WCHAR *path, const WCHAR *source )
+{
+    WCHAR file[MAX_PATH];
+    UINT len = GetSystemDirectoryW( file, MAX_PATH );
+
+    if (!len || len + strlenW(source) + 2 > MAX_PATH) return FALSE;
+    file[len++] = '\\';
+    strcpyW( file + len, source );
+    return CopyFileW( file, path, TRUE );
+}
+
 /***********************************************************************
  *            fake_dlls_callback
  *
@@ -1064,6 +1077,7 @@ static BOOL register_dlls_callback( HINF hinf, PCWSTR field, void *arg )
  */
 static BOOL fake_dlls_callback( HINF hinf, PCWSTR field, void *arg )
 {
+    const struct register_dll_info *info = arg;
     INFCONTEXT context;
     BOOL ret = TRUE;
     BOOL ok = SetupFindFirstLineW( hinf, field, NULL, &context );
@@ -1090,7 +1104,9 @@ static BOOL fake_dlls_callback( HINF hinf, PCWSTR field, void *arg )
         if (SetupGetStringFieldW( &context, 4, buffer, sizeof(buffer)/sizeof(WCHAR), NULL ))
             p = buffer;  /* otherwise use target base name as default source */
 
-        create_fake_dll( path, p );  /* ignore errors */
+        /* TODO: handle wildcards and the sources "*" and "-"; they name no system DLL and are skipped */
+        if (copy_system_dll( path, p ))
+            do_register_dll( info, path, FLG_REGSVR_DLLREGISTER, 60, NULL );
 
     done:
         HeapFree( GetProcessHeap(), 0, path );
@@ -1098,7 +1114,6 @@ static BOOL fake_dlls_callback( HINF hinf, PCWSTR field, void *arg )
     }
     return ret;
 }
-#endif // __WINESRC__
 
 /***********************************************************************
  *            update_ini_callback
@@ -1975,15 +1990,11 @@ BOOL WINAPI SetupInstallFromInfSectionW( HWND owner, HINF hinf, PCWSTR section, 
         else info.callback = NULL;
 
         ole32 = register_dlls_com_enter( &hr );
-        registered = iterate_section_fields( hinf, section, RegisterDlls, register_dlls_callback, &info );
+        registered = iterate_section_fields( hinf, section, RegisterDlls, register_dlls_callback, &info ) &&
+                     iterate_section_fields( hinf, section, WineFakeDlls, fake_dlls_callback, &info );
         register_dlls_com_leave( ole32, hr );
         if (!registered)
             return FALSE;
-
-#ifdef __WINESRC__
-        if (!iterate_section_fields( hinf, section, WineFakeDlls, fake_dlls_callback, NULL ))
-            return FALSE;
-#endif // __WINESRC__
     }
     if (flags & SPINST_UNREGSVR)
     {

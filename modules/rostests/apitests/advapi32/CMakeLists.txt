@@ -56,6 +56,7 @@ list(APPEND SOURCE
     LookupAccountSid.c
     TokenLogonSid.c
     MachineGuid.c
+    MaximumAllowedServiceAccess.c
     NotifyBootConfigStatus.c
     WindowsVersionValues.c
     OpenTrace.c
@@ -70,6 +71,7 @@ list(APPEND SOURCE
     RegEnumKey.c
     RegEnumValueW.c
     RegFlushKey.c
+    RegGetValue.c
     RegCreateKeyLink.c
     RegNotifyThreadAgnostic.c
     RegNotifyThreadExit.c
@@ -81,6 +83,7 @@ list(APPEND SOURCE
     RegQueryInfoKey.c
     PerfData.c
     RegQueryValueExW.c
+    RegSetValueEx.c
     RestrictedTokenUser.c
     RtlEncryptMemory.c
     SaferIdentifyLevel.c
@@ -88,11 +91,13 @@ list(APPEND SOURCE
     SaferLevels.c
     SaferRules.c
     SeclogonCaller.c
+    SetSecurityClosedFolder.c
     SetSecurityInfoAcl.c
     ServiceArgs.c
     ServiceCrash.c
     ServiceControlDuringStart.c
     ServiceProcessAccess.c
+    ServiceProcessIsolation.c
     ServiceControlPipe.c
     ServiceDisplay.c
     ServiceEnv.c
@@ -110,6 +115,7 @@ list(APPEND SOURCE
     svchlp.c)
 
 list(APPEND PCH_SKIP_SOURCE
+    SystemFunction004.c
     testlist.c
     ${CMAKE_CURRENT_BINARY_DIR}/seclogon_c.c)
 

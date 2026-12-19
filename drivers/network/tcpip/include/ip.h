@@ -66,6 +66,7 @@ typedef union _IP_HEADER {
 #define IPv4_FRAGOFS_MASK       0x1FFF /* Fragment offset mask (host byte order) */
 #define IPv4_MF_MASK            0x2000 /* More fragments (host byte order) */
 #define IPv4_DF_MASK            0x4000 /* Don't fragment (host byte order) */
+#define IPv4_OPT_COPIED_MASK 0x80 /* The option is in every fragment */
 #define IPv4_MAX_HEADER_SIZE    60
 #define IP_DHCP_CLIENT_PORT     68
 

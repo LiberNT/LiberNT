@@ -9,6 +9,11 @@
 #include <windows.h>
 #include <winioctl.h>
 #include <ntddstor.h>
+#include <aclapi.h>
+#include <sddl.h>
+#include <ndk/rtlfuncs.h>
+#include <ndk/setypes.h>
+#include <fslib/volresize.h>
 #include "isotest.h"
 
 #define LOG_DISK_SIZE (8ULL * 1024 * 1024 * 1024)
@@ -924,6 +929,143 @@ static VOID TestDamagedUpcase(WCHAR Letter, PCWSTR Device)
     TestDamage(Letter, DamageUpcase);
 }
 
+#define SHRINK_FILE_SIZE (4 * 1024 * 1024)
+#define SHRINK_BYTES (2ULL * 1024 * 1024 * 1024)
+
+static HANDLE OpenForBackup(PCWSTR Path, DWORD Access)
+{
+    return CreateFileW(Path, Access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING,
+                       FILE_FLAG_BACKUP_SEMANTICS, NULL);
+}
+
+static BOOL FillFile(PCWSTR Path, PUCHAR Data)
+{
+    HANDLE File = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_NEW, 0, NULL);
+    DWORD Done = 0;
+    BOOL Ret;
+
+    ok(File != INVALID_HANDLE_VALUE, "create %ls: error %lu\n", Path, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Ret = WriteFile(File, Data, SHRINK_FILE_SIZE, &Done, NULL) && Done == SHRINK_FILE_SIZE && FlushFileBuffers(File);
+    ok(Ret, "write %ls: error %lu\n", Path, GetLastError());
+    CloseHandle(File);
+    return Ret;
+}
+
+/* Puts the whole file at the given distance from the end of the volume */
+static BOOL MoveToEnd(HANDLE Volume, PCWSTR Path, const NTFS_VOLUME_DATA_BUFFER *Data, ULONGLONG Distance)
+{
+    STARTING_VCN_INPUT_BUFFER Start = { { { 0 } } };
+    RETRIEVAL_POINTERS_BUFFER Extents;
+    MOVE_FILE_DATA Move;
+    DWORD Returned;
+    BOOL Ret;
+
+    Move.FileHandle = OpenForBackup(Path, FILE_READ_ATTRIBUTES);
+    ok(Move.FileHandle != INVALID_HANDLE_VALUE, "open %ls: error %lu\n", Path, GetLastError());
+    if (Move.FileHandle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Move.StartingVcn.QuadPart = 0;
+    Move.StartingLcn.QuadPart = Data->TotalClusters.QuadPart - (Distance + SHRINK_FILE_SIZE) / Data->BytesPerCluster;
+    Move.ClusterCount = SHRINK_FILE_SIZE / Data->BytesPerCluster;
+    Ret = DeviceIoControl(Volume, FSCTL_MOVE_FILE, &Move, sizeof(Move), NULL, 0, &Returned, NULL);
+    ok(Ret, "move %ls: error %lu\n", Path, GetLastError());
+    Ret = Ret && DeviceIoControl(Move.FileHandle, FSCTL_GET_RETRIEVAL_POINTERS, &Start, sizeof(Start), &Extents,
+                                 sizeof(Extents), &Returned, NULL);
+    ok(Ret && Extents.ExtentCount == 1 && Extents.Extents[0].Lcn.QuadPart == Move.StartingLcn.QuadPart,
+       "%ls is not at the end of the volume\n", Path);
+    CloseHandle(Move.FileHandle);
+    return Ret;
+}
+
+static VOID DenyEverybody(PCWSTR Path)
+{
+    ACL Empty;
+    DWORD Error;
+
+    ok(InitializeAcl(&Empty, sizeof(Empty), ACL_REVISION), "empty ACL: error %lu\n", GetLastError());
+    Error = SetNamedSecurityInfoW((PWSTR)Path, SE_FILE_OBJECT, DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                                  NULL, NULL, &Empty, NULL);
+    ok(Error == ERROR_SUCCESS, "protect %ls: got %lu\n", Path, Error);
+}
+
+/* A shrink has to move what nobody may open too, as Windows keeps its restore points in such a directory */
+static VOID TestShrink(WCHAR Letter, PCWSTR Device)
+{
+    WCHAR Directory[] = L"A:\\closed", Closed[] = L"A:\\closed\\file.bin", Open[] = L"A:\\open.bin", NtPath[] = L"\\??\\A:";
+    PCWSTR const Files[] = { Closed, Open };
+    NTFS_VOLUME_DATA_BUFFER Data;
+    UNICODE_STRING VolumePath;
+    VOLRESIZE_INFO Before, After;
+    BOOLEAN Backup, WasEnabled = TRUE;
+    PUCHAR Written, Read;
+    HANDLE Volume, File;
+    DWORD Returned;
+    NTSTATUS Status;
+    ULONG Index;
+    BOOL Ret;
+
+    Directory[0] = Closed[0] = Open[0] = NtPath[4] = Letter;
+    RtlInitUnicodeString(&VolumePath, NtPath);
+    ok_hex(RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, FALSE, FALSE, &Backup), STATUS_SUCCESS);
+
+    Written = HeapAlloc(GetProcessHeap(), 0, SHRINK_FILE_SIZE);
+    Read = HeapAlloc(GetProcessHeap(), 0, SHRINK_FILE_SIZE);
+    Volume = OpenVolume(Letter);
+    if (!Written || !Read || Volume == INVALID_HANDLE_VALUE)
+    {
+        ok(FALSE, "the test cannot start\n");
+        return;
+    }
+    for (Index = 0; Index < SHRINK_FILE_SIZE; Index++)
+        Written[Index] = (UCHAR)(Index * 7 + (Index >> 12));
+    Ret = DeviceIoControl(Volume, FSCTL_GET_NTFS_VOLUME_DATA, NULL, 0, &Data, sizeof(Data), &Returned, NULL);
+    ok(Ret, "volume data: error %lu\n", GetLastError());
+    Ret = Ret && CreateDirectoryW(Directory, NULL) && FillFile(Closed, Written) && FillFile(Open, Written) &&
+          MoveToEnd(Volume, Closed, &Data, 64 * 1024 * 1024) && MoveToEnd(Volume, Open, &Data, 32 * 1024 * 1024);
+    CloseHandle(Volume);
+    ok(Ret, "the files are not at the end of the volume\n");
+    if (!Ret)
+        return;
+    DenyEverybody(Closed);
+    DenyEverybody(Directory);
+
+    File = OpenForBackup(Directory, FILE_LIST_DIRECTORY);
+    ok(File == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED, "the directory is not closed: error %lu\n",
+       GetLastError());
+    if (File != INVALID_HANDLE_VALUE)
+        CloseHandle(File);
+
+    ok_hex(VolResizeQuery(&VolumePath, &Before), STATUS_SUCCESS);
+    ok(Before.MaxReclaimableBytes > SHRINK_BYTES, "only %I64u bytes can be reclaimed\n", Before.MaxReclaimableBytes);
+    Status = VolResizeShrink(&VolumePath, SHRINK_BYTES, NULL, NULL);
+    ok_hex(Status, STATUS_SUCCESS);
+    ok_hex(VolResizeQuery(&VolumePath, &After), STATUS_SUCCESS);
+    ok(After.PartitionBytes == Before.PartitionBytes - SHRINK_BYTES, "the partition has %I64u bytes after %I64u\n",
+       After.PartitionBytes, Before.PartitionBytes);
+    ok(After.VolumeBytes <= After.PartitionBytes, "the volume has %I64u bytes in a partition of %I64u\n", After.VolumeBytes,
+       After.PartitionBytes);
+
+    ok_hex(RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, TRUE, FALSE, &WasEnabled), STATUS_SUCCESS);
+    ok(!WasEnabled, "the shrink left the backup privilege enabled\n");
+    for (Index = 0; Index < RTL_NUMBER_OF(Files); Index++)
+    {
+        File = OpenForBackup(Files[Index], GENERIC_READ);
+        ok(File != INVALID_HANDLE_VALUE, "open %ls: error %lu\n", Files[Index], GetLastError());
+        if (File == INVALID_HANDLE_VALUE)
+            continue;
+        memset(Read, 0, SHRINK_FILE_SIZE);
+        Ret = ReadFile(File, Read, SHRINK_FILE_SIZE, &Returned, NULL) && Returned == SHRINK_FILE_SIZE;
+        ok(Ret && !memcmp(Read, Written, SHRINK_FILE_SIZE), "%ls changed: read %lu bytes, error %lu\n", Files[Index],
+           Returned, GetLastError());
+        CloseHandle(File);
+    }
+    RtlAdjustPrivilege(SE_BACKUP_PRIVILEGE, Backup, FALSE, &WasEnabled);
+    HeapFree(GetProcessHeap(), 0, Written);
+    HeapFree(GetProcessHeap(), 0, Read);
+}
+
 static BOOL FormatVolume(PLOG_FORMAT_EX pFormatEx, WCHAR Letter, PCWSTR Directory)
 {
     WCHAR Root[] = L"A:\\", LogPath[MAX_PATH];
@@ -1090,4 +1232,9 @@ START_TEST(NtfsDamagedVolume)
     }
     for (Index = 0; Index < RTL_NUMBER_OF(Tests); Index++)
         RunOnNtfsVolume(Tests[Index]);
+}
+
+START_TEST(NtfsShrink)
+{
+    RunOnNtfsVolume(TestShrink);
 }

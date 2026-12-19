@@ -105,7 +105,7 @@ static BOOL ks_ioctl(HANDLE handle, DWORD code, void *in, DWORD in_size, void *o
 
 static void ks_load_still_caps(struct ks_device *device)
 {
-    KSP_PIN property = {{{0}}};
+    KSP_PIN property = { 0 };
     KSPROPERTY count_property;
     KSMULTIPLE_ITEM *multiple;
     ULONG pins = 0, pin;
@@ -431,7 +431,7 @@ HRESULT qcap_backend_frame_rates(video_capture_device_t device, ULONG stream, UL
 
 static NTSTATUS ks_load_caps(struct ks_device *device)
 {
-    KSP_PIN property = {{{0}}};
+    KSP_PIN property = { 0 };
     KSMULTIPLE_ITEM *multiple;
     DWORD size = 0;
     BYTE *item;

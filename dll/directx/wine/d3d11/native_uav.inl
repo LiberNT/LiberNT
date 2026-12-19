@@ -478,6 +478,7 @@ void STDMETHODCALLTYPE NativeContext::Method(ID3D11Buffer *buffer, UINT offset) 
         Record([=](NativeContext *context) { context->Method(retained.Get(), offset); }); \
         return; \
     } \
+    ApplyGuardRect(); \
     device->functions.pfn##Method(device->driver_device, args->handle, offset); \
 }
 NATIVE_INDIRECT(DispatchIndirect, 3)
@@ -587,5 +588,6 @@ void STDMETHODCALLTYPE NativeContext::DrawAuto()
         if (!recording_disabled) Record([](NativeContext *context) { context->DrawAuto(); });
         return;
     }
+    ApplyGuardRect();
     device->functions.pfnDrawAuto(device->driver_device);
 }

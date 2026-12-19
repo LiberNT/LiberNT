@@ -39,6 +39,8 @@
 
 #define LWIP_HOOK_FILENAME              "lwiphooks.h"
 
+#define LWIP_HOOK_IP4_ROUTE(dest)       LibIP4FallbackRoute(dest)
+
 #define LWIP_HOOK_IP6_ROUTE(src, dest)  LibIP6RouteHook(src, dest)
 
 #define LWIP_HOOK_ND6_GET_GW(netif, dest) LibIP6GatewayHook(netif, dest)

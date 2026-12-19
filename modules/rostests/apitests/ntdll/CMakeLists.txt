@@ -2,6 +2,7 @@
 add_subdirectory(load_notifications)
 add_subdirectory(empty_dll)
 add_subdirectory(ldrfwd)
+add_subdirectory(cwdchild)
 
 include_directories($<TARGET_FILE_DIR:load_notifications>)
 include_directories($<TARGET_FILE_DIR:empty_dll>)
@@ -48,11 +49,13 @@ set(ALPC_SOURCE
     AlpcCompletionList.c
     AlpcMessageAttribute.c
     NtAlpcConnectMatrix.c
+    NtAlpcImpersonateConnection.c
     NtAlpcInformation.c
     NtAlpcLifecycle.c
     NtAlpcMessageAttributes.c
     NtAlpcMessageBoundary.c
     NtAlpcPort.c
+    NtAlpcPortAttributes.c
     NtAlpcResources.c
     NtAlpcValidation.c
     NtAlpcWow64.c
@@ -64,6 +67,7 @@ list(APPEND SOURCE
     ThreadLastSystemCall.c
     LdrSystemDllRelocation.c
     CurrentDirectoryBlock.c
+    RtlCreateUserProcessCurrentDirectory.c
     ApiSetMap.c
     AppendOnlyWrite.c
     BootLog.c
@@ -76,6 +80,7 @@ list(APPEND SOURCE
     DpcBehaviorRegistry.c
     DebugRegisters.c
     ExFatRename.c
+    ExFatOverwrite.c
     FileStatInformation.c
     arm64_chpe.c
     wow64_startup.c
@@ -98,11 +103,16 @@ list(APPEND SOURCE
     ExceptionLoaderList.c
     FastFail.c
     load_notifications.c
+    LegacyDisplayDrivers.c
     LoadAppHive.c
     LoadKeyTarget.c
     locale.c
     memmove.c
     memset.c
+    FatXSupport.c
+    FileSystemRecognizers.c
+    ImageFileCache.c
+    ImageRelocation.c
     IoCounters.c
     MemoryAccounting.c
     NtAcceptConnectPort.c
@@ -112,11 +122,13 @@ list(APPEND SOURCE
     NtAdjustGroupsToken.c
     NtAdjustPrivilegesToken.c
     NtAllocateVirtualMemory.c
+    NtAllocateVirtualMemoryReset.c
     NtApphelpCacheControl.c
     NtCompareTokens.c
     NtConvertAuxiliaryCounter.c
     NtCopyFileChunk.c
     NtCreateFile.c
+    NtDeleteReadOnly.c
     NtCreateTrailingSlash.c
     NtCreateKey.c
     NtCreateKeyCached.c
@@ -148,6 +160,7 @@ list(APPEND SOURCE
     ${REACTOS_SOURCE_DIR}/dll/win32/syssetup/childproc.c
     NtProcessDeviceMap.c
     NtQueryDirectoryObject.c
+    QueryDirectoryBufferProtect.c
     NtDuplicateTokenQos.c
     NtWaitForObjects.c
     NtMutant.c
@@ -169,6 +182,7 @@ list(APPEND SOURCE
     InformationClassWin11.c
     NtQueryInformationProcess.c
     NtQueryInformationThread.c
+    QueryInformationBufferProtect.c
     NtQueryInformationToken.c
     NtQueryKey.c
     NtQueryObject.c
@@ -241,6 +255,7 @@ list(APPEND SOURCE
     ObjectQuotaLimit.c
     ObjectAceInheritance.c
     ObjectTypeIndex.c
+    ObjectHandleTotal.c
     ObHandleRace.c
     LinkReparseLimit.c
     RtlWnfAndSqm.c
@@ -328,6 +343,7 @@ list(APPEND SOURCE
     Timer.c
     UserHiveLinks.c
     UserProcessImageAccess.c
+    ViewCommitCharge.c
     Wow64ProcessParameters.c
     precomp.h)
 

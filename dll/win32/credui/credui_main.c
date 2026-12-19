@@ -587,7 +587,7 @@ static BOOL find_existing_credential(const WCHAR *target, WCHAR *username, ULONG
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL credui_find_existing_credential(const WCHAR *target, WCHAR *username, ULONG len_username,
                                      WCHAR *password, ULONG len_password)
 {
@@ -841,7 +841,7 @@ DWORD WINAPI CredUIParseUserNameW(PCWSTR pszUserName, PWSTR pszUser,
 
     /* FIXME: handle marshaled credentials */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     pszUser[0] = 0;
     pszDomain[0] = 0;
     p = wcschr(pszUserName, '\\');

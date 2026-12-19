@@ -28,6 +28,7 @@ list(APPEND SOURCE
     CShellDispatch.cpp
     CShellLink.cpp
     ShellLinkArguments.cpp
+    ShellNotifyIconData.c
     #CUserNotification.cpp # Test is broken on Win 2003
     Control_RunDLLW.cpp
     DragDrop.cpp
@@ -35,9 +36,11 @@ list(APPEND SOURCE
     ExtractIconEx.cpp
     FileTypeName.cpp
     FindExecutable.cpp
+    FolderItemsEnum.c
     FolderReuseObserver.c
     GetDisplayNameOf.cpp
     GUIDFromString.cpp
+    DesktopIconPlaces.cpp
     IconPositions.cpp
     ImageAssociations.cpp
     LockServer.cpp
@@ -110,6 +113,7 @@ list(APPEND SOURCE
 list(APPEND PCH_SKIP_SOURCE
     LargeFileSize.c
     DeleteLongPath.c
+    LegacyPrograms.c
     ProgressDialog.c
     ModernShell.c
     StartMenuPin.c

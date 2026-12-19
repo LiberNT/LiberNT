@@ -341,6 +341,8 @@ struct wg_transform_attrs
     BOOL low_latency;
     BOOL preserve_timestamps;
     IUnknown *dxgi_manager;
+    UINT32 output_sample_count;
+    UINT32 output_bind_flags;
 };
 
 struct wg_transform_create_params

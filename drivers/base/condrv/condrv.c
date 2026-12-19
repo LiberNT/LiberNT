@@ -3921,6 +3921,26 @@ CdNameIs(
 }
 
 static
+PCUNICODE_STRING
+CdClassifyName(
+    _In_ PCUNICODE_STRING Name)
+{
+    static const PCUNICODE_STRING Names[] =
+    {
+        &CdNameServer, &CdNameConnection, &CdNameInput, &CdNameOutput, &CdNameCurrentIn, &CdNameCurrentOut,
+        &CdNameScreenBuffer, &CdNameConsole, &CdNameRoot, &CdNameReference, &CdNameRelReference, &CdNameRelConnection
+    };
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Names); Index++)
+    {
+        if (CdNameIs(Name, Names[Index]))
+            return Names[Index];
+    }
+    return NULL;
+}
+
+static
 VOID
 CdReleaseFile(
     _In_ PFILE_OBJECT FileObject,
@@ -3988,6 +4008,7 @@ CdDispatchCreate(
     PCD_FILE Related = FileObject->RelatedFileObject ? FileObject->RelatedFileObject->FsContext : NULL;
     ACCESS_MASK Access = Stack->Parameters.Create.SecurityContext->DesiredAccess;
     PEPROCESS Process = PsGetCurrentProcess();
+    PCUNICODE_STRING Kind;
     PCD_PROCESS Attached;
     PCD_SERVER Server = NULL;
     PCD_CONSOLE WinConsole = NULL;
@@ -4017,7 +4038,8 @@ CdDispatchCreate(
         }
     }
 
-    if (!Related && CdNameIs(Name, &CdNameServer))
+    Kind = CdClassifyName(Name);
+    if (!Related && Kind == &CdNameServer)
     {
         Server = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Server), CD_TAG);
         if (!Server)
@@ -4050,7 +4072,7 @@ CdDispatchCreate(
     else if (Related)
     {
         if (Related->Type == CdFileServer &&
-            (CdNameIs(Name, &CdNameRelReference) || CdNameIs(Name, &CdNameReference)))
+            (Kind == &CdNameRelReference || Kind == &CdNameReference))
         {
             if (Related->Server->Console)
             {
@@ -4066,21 +4088,21 @@ CdDispatchCreate(
                     Status = STATUS_NO_MEMORY;
             }
         }
-        else if (Related->Type == CdFileServer && (CdNameIs(Name, &CdNameInput) || CdNameIs(Name, &CdNameOutput)))
+        else if (Related->Type == CdFileServer && (Kind == &CdNameInput || Kind == &CdNameOutput))
         {
             if (!Related->Server->Windows)
                 Status = STATUS_INVALID_DEVICE_STATE;
             else
-                File->Type = CdNameIs(Name, &CdNameInput) ? CdFileInput : CdFileOutput;
+                File->Type = Kind == &CdNameInput ? CdFileInput : CdFileOutput;
         }
-        else if (Related->Type == CdFileConsole && CdNameIs(Name, &CdNameRelConnection))
+        else if (Related->Type == CdFileConsole && Kind == &CdNameRelConnection)
         {
             File->Type = CdFileConnection;
             Status = CdAttachProcess(Process, Related->Console, FileObject);
             if (NT_SUCCESS(Status) && Related->Console->Server && !Related->Console->Server->Legacy)
                 WinConsole = Related->Console;
         }
-        else if (Related->Type == CdFileConnection && CdNameIs(Name, &CdNameRelReference))
+        else if (Related->Type == CdFileConnection && Kind == &CdNameRelReference)
         {
             if (!Attached)
             {
@@ -4103,19 +4125,19 @@ CdDispatchCreate(
         File->Type = CdFileServer;
         File->Server = Server;
     }
-    else if (CdNameIs(Name, &CdNameConnection))
+    else if (Kind == &CdNameConnection)
     {
         File->Type = CdFileConnection;
     }
-    else if (CdNameIs(Name, &CdNameInput))
+    else if (Kind == &CdNameInput)
     {
         File->Type = CdFileInput;
     }
-    else if (CdNameIs(Name, &CdNameOutput))
+    else if (Kind == &CdNameOutput)
     {
         File->Type = CdFileOutput;
     }
-    else if (CdNameIs(Name, &CdNameCurrentIn))
+    else if (Kind == &CdNameCurrentIn)
     {
         if (!Attached)
         {
@@ -4129,7 +4151,7 @@ CdDispatchCreate(
             WinObjectType = CD_IO_OBJECT_CURRENT_INPUT;
         }
     }
-    else if (CdNameIs(Name, &CdNameCurrentOut))
+    else if (Kind == &CdNameCurrentOut)
     {
         if (!Attached || !Attached->Console->Active)
         {
@@ -4143,7 +4165,7 @@ CdDispatchCreate(
             WinObjectType = CD_IO_OBJECT_CURRENT_OUTPUT;
         }
     }
-    else if (CdNameIs(Name, &CdNameScreenBuffer))
+    else if (Kind == &CdNameScreenBuffer)
     {
         if (!Attached)
         {
@@ -4158,7 +4180,7 @@ CdDispatchCreate(
             WinObjectType = CD_IO_OBJECT_NEW_OUTPUT;
         }
     }
-    else if (!Name->Length || CdNameIs(Name, &CdNameRoot) || CdNameIs(Name, &CdNameConsole))
+    else if (!Name->Length || Kind == &CdNameRoot || Kind == &CdNameConsole)
     {
         BOOLEAN IsOutput = (Access & FILE_WRITE_DATA) != 0;
 

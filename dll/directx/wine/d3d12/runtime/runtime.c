@@ -15,6 +15,7 @@ void d3d12_runtime_init(struct d3d12_runtime *runtime, const struct d3d12_runtim
     assert(removed_reason);
     assert(node_count && node_count <= 32);
 
+    memset(runtime, 0, sizeof(*runtime));
     runtime->callbacks = callbacks;
     runtime->context = context;
     runtime->removed_reason = removed_reason;

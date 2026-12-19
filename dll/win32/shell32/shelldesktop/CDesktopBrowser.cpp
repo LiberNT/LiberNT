@@ -46,6 +46,28 @@ static BOOL IsDesktopBrowserForwardShellViewCmd(WORD Cmd)
 
 class CDesktopAutomation;
 
+/* The work areas of the monitors in list view coordinates, the main display first */
+typedef struct _DESKTOP_WORK_AREAS
+{
+    RECT Areas[LV_MAX_WORKAREAS];
+    WCHAR Devices[LV_MAX_WORKAREAS][CCHDEVICENAME];
+    UINT Count;
+} DESKTOP_WORK_AREAS;
+
+typedef struct _DESKTOP_ICON
+{
+    WCHAR Name[MAX_PATH];
+    POINT Place;
+    POINT Placed;
+} DESKTOP_ICON;
+
+/* Where the icons were while a set of monitors was connected */
+typedef struct _DESKTOP_ICON_LAYOUT
+{
+    DESKTOP_WORK_AREAS Monitors;
+    CSimpleArray<DESKTOP_ICON> Icons;
+} DESKTOP_ICON_LAYOUT;
+
 class CDesktopBrowser :
     public CWindowImpl<CDesktopBrowser, CWindow, CFrameWinTraits>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
@@ -64,6 +86,8 @@ private:
     CComPtr<IOleWindow>        m_ChangeNotifyServer;
     HWND                       m_hwndChangeNotifyServer;
     DWORD m_dwDrives;
+    DESKTOP_WORK_AREAS m_WorkAreas;
+    CSimpleArray<DESKTOP_ICON_LAYOUT*> m_IconLayouts;
     HDEVNOTIFY m_hPortableDeviceNotify;
     PDESKTOP_VOLUMES m_Volumes;
     LONG m_lShellWindowsCookie;
@@ -78,6 +102,11 @@ private:
     void _SwapParents(HWND hwndFrom, HWND hwndTo);
     void _Raise(BOOL bRaise);
     static LRESULT CALLBACK s_RaisedWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
+    DESKTOP_ICON_LAYOUT *_FindIconLayout(const DESKTOP_WORK_AREAS *pMonitors);
+    void _SaveIconLayout(HWND hwndListView);
+    void _ForgetMovedIcons(HWND hwndListView);
+    void _NoteIconPlaces(HWND hwndListView);
+    void _MoveIcons(HWND hwndListView, const DESKTOP_WORK_AREAS *pNew);
     HRESULT _GetWindowRect(RECT *prc);
     HRESULT _AllocEmpty(BSTR *pbstr);
     int _FindProperty(BSTR Property);
@@ -351,6 +380,7 @@ CDesktopBrowser::CDesktopBrowser():
     m_bRaised(FALSE),
     m_hwndChangeNotifyServer(NULL),
     m_dwDrives(::GetLogicalDrives()),
+    m_WorkAreas(),
     m_hPortableDeviceNotify(NULL),
     m_Volumes(NULL),
     m_lShellWindowsCookie(0),
@@ -377,32 +407,235 @@ CDesktopBrowser::~CDesktopBrowser()
     {
         ::DestroyWindow(m_hwndChangeNotifyServer);
     }
-}
 
-typedef struct _DESKTOP_WORK_AREAS
-{
-    RECT Areas[LV_MAX_WORKAREAS];
-    UINT Count;
-} DESKTOP_WORK_AREAS;
+    for (INT i = 0; i < m_IconLayouts.GetSize(); i++)
+        delete m_IconLayouts[i];
+}
 
 static BOOL CALLBACK CollectWorkArea(HMONITOR hMonitor, HDC hdcMonitor, LPRECT lprcMonitor, LPARAM dwData)
 {
     DESKTOP_WORK_AREAS *pAreas = (DESKTOP_WORK_AREAS *)dwData;
-    MONITORINFO MonitorInfo = { sizeof(MonitorInfo) };
+    MONITORINFOEXW MonitorInfo;
+    UINT iArea = pAreas->Count;
 
-    if (pAreas->Count >= _countof(pAreas->Areas) || !::GetMonitorInfoW(hMonitor, &MonitorInfo))
+    MonitorInfo.cbSize = sizeof(MonitorInfo);
+    if (pAreas->Count >= _countof(pAreas->Areas) || !::GetMonitorInfoW(hMonitor, reinterpret_cast<LPMONITORINFO>(&MonitorInfo)))
         return TRUE;
     if (MonitorInfo.dwFlags & MONITORINFOF_PRIMARY)
     {
-        MoveMemory(&pAreas->Areas[1], &pAreas->Areas[0], pAreas->Count * sizeof(RECT));
-        pAreas->Areas[0] = MonitorInfo.rcWork;
+        MoveMemory(&pAreas->Areas[1], &pAreas->Areas[0], pAreas->Count * sizeof(pAreas->Areas[0]));
+        MoveMemory(&pAreas->Devices[1], &pAreas->Devices[0], pAreas->Count * sizeof(pAreas->Devices[0]));
+        iArea = 0;
     }
-    else
-    {
-        pAreas->Areas[pAreas->Count] = MonitorInfo.rcWork;
-    }
+    pAreas->Areas[iArea] = MonitorInfo.rcWork;
+    lstrcpynW(pAreas->Devices[iArea], MonitorInfo.szDevice, _countof(pAreas->Devices[iArea]));
     pAreas->Count++;
     return TRUE;
+}
+
+static UINT FindMonitor(const DESKTOP_WORK_AREAS *pAreas, PCWSTR pszDevice)
+{
+    UINT i;
+
+    for (i = 0; i < pAreas->Count && lstrcmpiW(pAreas->Devices[i], pszDevice) != 0; i++);
+    return i;
+}
+
+static BOOL SameMonitors(const DESKTOP_WORK_AREAS *pFirst, const DESKTOP_WORK_AREAS *pSecond)
+{
+    if (pFirst->Count != pSecond->Count)
+        return FALSE;
+    for (UINT i = 0; i < pFirst->Count; i++)
+    {
+        if (FindMonitor(pSecond, pFirst->Devices[i]) == pSecond->Count)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static INT FindIcon(const CSimpleArray<DESKTOP_ICON> &Icons, HWND hwndListView, INT iItem)
+{
+    WCHAR szName[MAX_PATH] = L"";
+
+    ListView_GetItemText(hwndListView, iItem, 0, szName, _countof(szName));
+    for (INT i = 0; i < Icons.GetSize(); i++)
+    {
+        if (lstrcmpW(Icons[i].Name, szName) == 0)
+            return i;
+    }
+    return -1;
+}
+
+/* The monitors can return in another arrangement: icons of the main display go to the one that is main now, and those
+ * of the display that became main go to the one that was */
+static POINT PlaceFromLayout(const DESKTOP_ICON_LAYOUT *pLayout, POINT pt, const DESKTOP_WORK_AREAS *pNew)
+{
+    const DESKTOP_WORK_AREAS *pOld = &pLayout->Monitors;
+    UINT iOld, iNew = 0;
+
+    for (iOld = 0; iOld < pOld->Count && !PtInRect(&pOld->Areas[iOld], pt); iOld++);
+    if (iOld == pOld->Count)
+        iOld = 0;
+    if (iOld != 0)
+    {
+        iNew = FindMonitor(pNew, pOld->Devices[iOld]);
+        if (iNew == 0)
+            iNew = FindMonitor(pNew, pOld->Devices[0]);
+    }
+    ATLASSERT(iNew < pNew->Count);
+    pt.x += pNew->Areas[iNew].left - pOld->Areas[iOld].left;
+    pt.y += pNew->Areas[iNew].top - pOld->Areas[iOld].top;
+    return pt;
+}
+
+DESKTOP_ICON_LAYOUT *CDesktopBrowser::_FindIconLayout(const DESKTOP_WORK_AREAS *pMonitors)
+{
+    for (INT i = 0; i < m_IconLayouts.GetSize(); i++)
+    {
+        if (SameMonitors(&m_IconLayouts[i]->Monitors, pMonitors))
+            return m_IconLayouts[i];
+    }
+    return NULL;
+}
+
+void CDesktopBrowser::_SaveIconLayout(HWND hwndListView)
+{
+    DESKTOP_ICON_LAYOUT *pLayout = _FindIconLayout(&m_WorkAreas);
+    const INT nCount = ListView_GetItemCount(hwndListView);
+
+    if (!pLayout)
+    {
+        pLayout = new DESKTOP_ICON_LAYOUT;
+        if (!pLayout)
+            return;
+        if (!m_IconLayouts.Add(pLayout))
+        {
+            delete pLayout;
+            return;
+        }
+    }
+    pLayout->Monitors = m_WorkAreas;
+    pLayout->Icons.RemoveAll();
+    for (INT i = 0; i < nCount; i++)
+    {
+        DESKTOP_ICON Icon;
+
+        Icon.Name[0] = UNICODE_NULL;
+        ListView_GetItemText(hwndListView, i, 0, Icon.Name, _countof(Icon.Name));
+        if (!ListView_GetItemPosition(hwndListView, i, &Icon.Place))
+            continue;
+        Icon.Placed = Icon.Place;
+        pLayout->Icons.Add(Icon);
+    }
+}
+
+/* An icon the user moved while a monitor was away stays where the user put it */
+void CDesktopBrowser::_ForgetMovedIcons(HWND hwndListView)
+{
+    const INT nCount = ListView_GetItemCount(hwndListView);
+
+    for (INT iLayout = 0; iLayout < m_IconLayouts.GetSize(); iLayout++)
+    {
+        CSimpleArray<DESKTOP_ICON> &Icons = m_IconLayouts[iLayout]->Icons;
+
+        for (INT i = 0; i < nCount; i++)
+        {
+            const INT iIcon = FindIcon(Icons, hwndListView, i);
+            POINT pt;
+
+            if (iIcon >= 0 && ListView_GetItemPosition(hwndListView, i, &pt) &&
+                (pt.x != Icons[iIcon].Placed.x || pt.y != Icons[iIcon].Placed.y))
+            {
+                Icons.RemoveAt(iIcon);
+            }
+        }
+    }
+}
+
+void CDesktopBrowser::_NoteIconPlaces(HWND hwndListView)
+{
+    const INT nCount = ListView_GetItemCount(hwndListView);
+
+    for (INT iLayout = 0; iLayout < m_IconLayouts.GetSize(); iLayout++)
+    {
+        CSimpleArray<DESKTOP_ICON> &Icons = m_IconLayouts[iLayout]->Icons;
+
+        for (INT i = 0; i < nCount; i++)
+        {
+            const INT iIcon = FindIcon(Icons, hwndListView, i);
+
+            if (iIcon >= 0)
+                ListView_GetItemPosition(hwndListView, i, &Icons[iIcon].Placed);
+        }
+    }
+}
+
+/* Icons stay on their monitor, those of the main display follow it when it changes, and those of a monitor that
+ * left go to the main display until it returns */
+void CDesktopBrowser::_MoveIcons(HWND hwndListView, const DESKTOP_WORK_AREAS *pNew)
+{
+    const INT nCount = ListView_GetItemCount(hwndListView);
+    const BOOL bSameMonitors = SameMonitors(&m_WorkAreas, pNew);
+    const DESKTOP_ICON_LAYOUT *pLayout = NULL;
+    CSimpleArray<POINT> Taken;
+
+    if (::GetWindowLongPtrW(hwndListView, GWL_STYLE) & LVS_AUTOARRANGE)
+    {
+        ListView_Arrange(hwndListView, LVA_DEFAULT);
+        return;
+    }
+    if (!bSameMonitors)
+    {
+        _SaveIconLayout(hwndListView);
+        pLayout = _FindIconLayout(pNew);
+    }
+    for (INT iPass = 0; iPass < 2; iPass++)
+    {
+        for (INT i = 0; i < nCount; i++)
+        {
+            UINT iOld, iNew = 0;
+            BOOL bLeft = FALSE;
+            POINT pt;
+
+            if (!ListView_GetItemPosition(hwndListView, i, &pt))
+                continue;
+            for (iOld = 0; iOld < m_WorkAreas.Count && !PtInRect(&m_WorkAreas.Areas[iOld], pt); iOld++);
+            if (iOld == m_WorkAreas.Count)
+                iOld = 0;
+            if (bSameMonitors)
+            {
+                iOld = 0;
+            }
+            else
+            {
+                iNew = FindMonitor(pNew, m_WorkAreas.Devices[iOld]);
+                bLeft = iNew == pNew->Count;
+                if (bLeft)
+                    iNew = 0;
+            }
+            if (bLeft != (iPass == 1))
+                continue;
+            pt.x += pNew->Areas[iNew].left - m_WorkAreas.Areas[iOld].left;
+            pt.y += pNew->Areas[iNew].top - m_WorkAreas.Areas[iOld].top;
+            const INT iIcon = pLayout ? FindIcon(pLayout->Icons, hwndListView, i) : -1;
+            if (iIcon >= 0)
+                pt = PlaceFromLayout(pLayout, pLayout->Icons[iIcon].Place, pNew);
+            for (INT j = 0; bLeft && iIcon < 0 && j < Taken.GetSize(); j++)
+            {
+                const DWORD dwSpacing = ListView_GetItemSpacing(hwndListView, FALSE);
+
+                /* The view gives an icon outside the work areas a free place */
+                if (abs(Taken[j].x - pt.x) < LOWORD(dwSpacing) && abs(Taken[j].y - pt.y) < HIWORD(dwSpacing))
+                {
+                    pt.x = pt.y = -MAXSHORT;
+                    break;
+                }
+            }
+            if (pt.x != -MAXSHORT)
+                Taken.Add(pt);
+            ::SendMessageW(hwndListView, LVM_SETITEMPOSITION32, i, (LPARAM)&pt);
+        }
+    }
 }
 
 HRESULT CDesktopBrowser::_Resize()
@@ -418,17 +651,31 @@ HRESULT CDesktopBrowser::_Resize()
                 GetSystemMetrics(SM_YVIRTUALSCREEN),
                 GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
                 GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN));
-        EnumDisplayMonitors(NULL, NULL, CollectWorkArea, (LPARAM)&WorkAreas);
-        for (UINT i = 0; i < WorkAreas.Count; i++)
-            OffsetRect(&WorkAreas.Areas[i], -rcNewSize.left, -rcNewSize.top);
     }
     else
     {
         SystemParametersInfoW(SPI_GETWORKAREA, 0, &rcNewSize, 0);
     }
+    EnumDisplayMonitors(NULL, NULL, CollectWorkArea, (LPARAM)&WorkAreas);
+    for (UINT i = 0; i < WorkAreas.Count; i++)
+        OffsetRect(&WorkAreas.Areas[i], -rcNewSize.left, -rcNewSize.top);
 
     if (hwndListView)
-        ::SendMessageW(hwndListView, LVM_SETWORKAREAS, WorkAreas.Count, WorkAreas.Count ? (LPARAM)WorkAreas.Areas : 0);
+    {
+        if (m_WorkAreas.Count && WorkAreas.Count)
+            _ForgetMovedIcons(hwndListView);
+        if (WorkAreas.Count > 1)
+            ::SendMessageW(hwndListView, LVM_SETWORKAREAS, WorkAreas.Count, (LPARAM)WorkAreas.Areas);
+        else
+            ::SendMessageW(hwndListView, LVM_SETWORKAREAS, 0, 0);
+        if (m_WorkAreas.Count && WorkAreas.Count)
+        {
+            _MoveIcons(hwndListView, &WorkAreas);
+            _NoteIconPlaces(hwndListView);
+        }
+        if (WorkAreas.Count)
+            m_WorkAreas = WorkAreas;
+    }
     ::MoveWindow(m_hWnd, rcNewSize.left, rcNewSize.top, rcNewSize.right - rcNewSize.left, rcNewSize.bottom - rcNewSize.top, TRUE);
     if (m_bRaised)
         ::MoveWindow(m_hWndRaised, rcNewSize.left, rcNewSize.top, rcNewSize.right - rcNewSize.left, rcNewSize.bottom - rcNewSize.top, TRUE);
@@ -1418,7 +1665,16 @@ LRESULT CDesktopBrowser::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam
 LRESULT CDesktopBrowser::OnDisplayChange(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
 {
     if (m_hWndShellView)
+    {
+        HWND hwndListView = FindWindowExW(m_hWndShellView, NULL, WC_LISTVIEW, NULL);
+
         _Resize();
+        ::SendMessageW(m_hWndShellView, uMsg, wParam, lParam);
+        if (hwndListView)
+            _NoteIconPlaces(hwndListView);
+        /* The wallpaper follows the monitors, what was painted before the move is out of place */
+        RedrawWindow(NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
+    }
     return 0;
 }
 

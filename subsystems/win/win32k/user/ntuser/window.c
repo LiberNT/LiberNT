@@ -645,6 +645,7 @@ LRESULT co_UserFreeWindow(PWND Window,
       }
 
       Window->state2 |= WNDS2_INDESTROY;
+      UserForgetDepartedWindow(UserHMGetHandle(Window));
       IntUpdatePaintCountVisibility(Window, FALSE);
       Window->style &= ~WS_VISIBLE;
       IntUipiFreeWindowFilters(Window);
@@ -731,6 +732,8 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    /* flush the message queue */
    MsqRemoveWindowMessagesFromQueue(Window);
+   CoreMsgWindowDestroyed(Window);
+   DelegateWindowDestroyed(Window);
 
    /* from now on no messages can be sent to this window anymore */
    Window->state |= WNDS_DESTROYED;
@@ -1954,8 +1957,8 @@ IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
       PMONITOR pMonitor = NULL;
       PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
       RECT Work, Screen;
-      LONG Step;
-      BOOL Virtual, DefaultX, DefaultCx, Cascade = FALSE;
+      LONG Step, Offset;
+      BOOL Virtual, DefaultX, DefaultCx;
 
       if (ppi && ppi->hMonitor)
          pMonitor = UserGetMonitorObject(ppi->hMonitor);
@@ -1996,14 +1999,15 @@ IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
           else
           {
                pMonitor->cWndStack++;
-               Cs->x = Cs->y = pMonitor->cWndStack * Step;
-               if (Cs->x + 2 * Step > ((Work.right - Work.left) / 4) ||
-                   Cs->y > ((Work.bottom - Work.top) / 4))
+               Offset = pMonitor->cWndStack * Step;
+               if (Offset + 2 * Step > ((Work.right - Work.left) / 4) ||
+                   Offset > ((Work.bottom - Work.top) / 4))
                {
-                  Cs->x = Cs->y = Step;
+                  Offset = Step;
                   pMonitor->cWndStack = 0;
                }
-               Cascade = TRUE;
+               Cs->x = Screen.left + Offset;
+               Cs->y = Screen.top + Offset;
           }
       }
 
@@ -2037,13 +2041,15 @@ IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
           Cs->cx = Virtual ? UserDpiToLogical(Cs->x + Cs->cx) - UserDpiToLogical(Cs->x) : Cs->cx;
       }
 
-      if (Cascade)
+      if (DefaultX)
       {
           LONG Cx = (Virtual && !DefaultCx) ? UserDpiToLogical(Cs->cx) : Cs->cx;
           LONG Cy = (Virtual && !DefaultCx) ? UserDpiToLogical(Cs->cy) : Cs->cy;
 
-          Cs->x = max(min(Cs->x, Screen.right - Cx), Screen.left);
-          Cs->y = max(min(Cs->y, Screen.bottom - Cy), Screen.top);
+          if (Cs->x + Cx > Screen.right)
+              Cs->x = max(Screen.right - Cx, Screen.left);
+          if (Cs->y + Cy > Screen.bottom)
+              Cs->y = max(Screen.bottom - Cy, Screen.top);
       }
 
       if (Virtual && (DefaultX || DefaultCx))
@@ -2752,6 +2758,7 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    }
 
    Window->rcClient = Window->rcWindow;
+   UserDpiInitWindow(Window);
 
    if (Window->spwndNext || Window->spwndPrev)
    {
@@ -3443,7 +3450,7 @@ BOOLEAN co_UserDestroyWindow(PVOID Object)
     msg.wParam = UserGetMouseButtonsState();
     msg.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
     msg.pt = gpsi->ptCursor;
-    co_MsqInsertMouseMessage(&msg, 0, 0, TRUE);
+    co_MsqInsertMouseMessage(&msg, 0, 0, FALSE);
 
    IntNotifyWinEvent(EVENT_OBJECT_DESTROY, Window, OBJID_WINDOW, CHILDID_SELF, 0);
 
@@ -3600,6 +3607,7 @@ NtUserFindWindowEx(HWND hwndParent,
    HWND Desktop, Ret = NULL;
    BOOL DoMessageWnd = FALSE;
    RTL_ATOM ClassAtom = (RTL_ATOM)0;
+   PWSTR volatile NameBuffer = NULL;
 
    TRACE("Enter NtUserFindWindowEx\n");
    UserEnterShared();
@@ -3639,6 +3647,14 @@ NtUserFindWindowEx(HWND hwndParent,
                    ProbeForRead(WindowName.Buffer,
                                 WindowName.Length,
                                 sizeof(WCHAR));
+                   NameBuffer = ExAllocatePoolWithTag(PagedPool, WindowName.Length, TAG_STRING);
+                   if (!NameBuffer)
+                   {
+                       EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+                       _SEH2_YIELD(goto Exit);
+                   }
+                   RtlCopyMemory(NameBuffer, WindowName.Buffer, WindowName.Length);
+                   WindowName.Buffer = NameBuffer;
                }
            }
        }
@@ -3778,6 +3794,8 @@ NtUserFindWindowEx(HWND hwndParent,
    _SEH2_END;
 
 Exit:
+   if (NameBuffer)
+      ExFreePoolWithTag(NameBuffer, TAG_STRING);
    TRACE("Leave NtUserFindWindowEx, ret %p\n", Ret);
    UserLeave();
    return Ret;

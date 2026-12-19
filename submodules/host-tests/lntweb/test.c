@@ -5,6 +5,8 @@
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
+#include "scriptscope.h"
+
 #include <quickjs.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -31,6 +33,9 @@ static char NavigateType[128];
 static int Navigations;
 static char RequestLine[2048];
 static int Requests;
+static int PendingRequest;
+static char *Layout;
+static size_t LayoutLength;
 
 #define CHECK(Condition, ...)                                                                                          \
     do                                                                                                                 \
@@ -69,6 +74,23 @@ ReadFile(const char *Path, size_t *Length)
     }
     fclose(File);
     return Data;
+}
+
+static char *
+ReadScript(const char *Path, const char *Begin, const char *End, size_t *Length)
+{
+    char *Text = ReadFile(Path, Length), *Scoped = NULL;
+    size_t Size;
+
+    if (Text)
+    {
+        Size = strlen(Begin) + *Length + strlen(End) + 1;
+        Scoped = malloc(Size);
+        if (Scoped)
+            *Length = (size_t)snprintf(Scoped, Size, "%s%s%s", Begin, Text, End);
+        free(Text);
+    }
+    return Scoped;
 }
 
 static void
@@ -161,6 +183,11 @@ NativeRequest(JSContext *Context, JSValueConst This, int Count, JSValueConst *Ar
     Requests++;
     if (strcmp(Url, "https://portal.example/api/register") != 0)
         return JS_NULL;
+    if (Count >= 5)
+    {
+        JS_ToInt32(Context, &PendingRequest, Arguments[4]);
+        return JS_TRUE;
+    }
     Result = JS_NewObject(Context);
     JS_SetPropertyStr(Context, Result, "status", JS_NewInt32(Context, 201));
     JS_SetPropertyStr(Context, Result, "headers", JS_NewString(Context, "Content-Type: application/json\r\n"));
@@ -217,6 +244,63 @@ NativeEvalScript(JSContext *Context, JSValueConst This, int Count, JSValueConst 
     return JS_UNDEFINED;
 }
 
+static JSValue
+NativeNothing(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)Context;
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeHostMethod(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    if (Count >= 1)
+        JS_SetIsHostObject(Context, Arguments[0]);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeDeleteHook(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    if (Count >= 2)
+        JS_SetDeleteHook(Context, Arguments[0], Arguments[1]);
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeTypeofUnknown(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    if (Count < 1)
+        return JS_UNDEFINED;
+    JS_SetTypeofUnknown(Context, Arguments[0]);
+    return JS_DupValue(Context, Arguments[0]);
+}
+
+static JSValue
+NativeState(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)Context;
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    return JS_UNDEFINED;
+}
+
+static JSValue
+NativeExternal(JSContext *Context, JSValueConst This, int Count, JSValueConst *Arguments)
+{
+    (void)This;
+    (void)Count;
+    (void)Arguments;
+    return JS_ThrowTypeError(Context, "window.external is not available");
+}
+
 static bool
 Eval(JSContext *Context, const char *Code, size_t Length, const char *Name)
 {
@@ -255,6 +339,21 @@ FireTimers(JSRuntime *Runtime, JSContext *Context)
     for (int Round = 0; Round < 16; Round++)
     {
         bool Fired = false;
+
+        if (PendingRequest)
+        {
+            char Code[256];
+            int Id = PendingRequest;
+
+            PendingRequest = 0;
+            snprintf(Code, sizeof(Code),
+                     "__lntRequestDone(%d, { status: 201, headers: 'Content-Type: application/json\\r\\n', "
+                     "body: '{\"redirect\":\"https://portal.example/welcome?id=7\"}' })",
+                     Id);
+            Eval(Context, Code, strlen(Code), "request");
+            Drain(Runtime);
+            Fired = true;
+        }
         for (int Index = 0; Index < MAX_TIMERS; Index++)
         {
             char Code[64];
@@ -291,6 +390,16 @@ Query(JSContext *Context, const char *Expression)
     return Copy;
 }
 
+static char *
+ViewId(JSContext *Context, const char *Id)
+{
+    char Expression[256];
+
+    snprintf(Expression, sizeof(Expression),
+             "new DOMParser().parseFromString(__lntSerialize(), 'text/html').getElementById('%s').getAttribute('data-lntid')", Id);
+    return Query(Context, Expression);
+}
+
 static void
 Run(JSContext *Context, const char *Code)
 {
@@ -300,11 +409,13 @@ Run(JSContext *Context, const char *Code)
 static JSContext *
 Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
 {
+    static const char *const Unused[] = { "discarded", "jscriptFunctions", "legacyScript", "limitScripts", "messageHandled",
+                                          "messagePosted", "scroll", "storage", "stylesheet", "syncSend" };
     JSContext *Context;
     JSValue Global, Native;
 
     memset(Timers, 0, sizeof(Timers));
-    Navigations = Requests = Reports = 0;
+    Navigations = Requests = Reports = PendingRequest = 0;
     NavigateUrl[0] = NavigateMethod[0] = NavigateBody[0] = NavigateType[0] = RequestLine[0] = 0;
     *Runtime = JS_NewRuntime();
     JS_SetMaxStackSize(*Runtime, 6 * 1024 * 1024);
@@ -318,6 +429,13 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "request", JS_NewCFunction(Context, NativeRequest, "request", 4));
     JS_SetPropertyStr(Context, Native, "fetch", JS_NewCFunction(Context, NativeFetch, "fetch", 1));
     JS_SetPropertyStr(Context, Native, "evalScript", JS_NewCFunction(Context, NativeEvalScript, "evalScript", 2));
+    JS_SetPropertyStr(Context, Native, "external", JS_NewCFunction(Context, NativeExternal, "external", 1));
+    for (size_t i = 0; i < sizeof(Unused) / sizeof(Unused[0]); i++)
+        JS_SetPropertyStr(Context, Native, Unused[i], JS_NewCFunction(Context, NativeNothing, Unused[i], 0));
+    JS_SetPropertyStr(Context, Native, "hostMethod", JS_NewCFunction(Context, NativeHostMethod, "hostMethod", 1));
+    JS_SetPropertyStr(Context, Native, "deleteHook", JS_NewCFunction(Context, NativeDeleteHook, "deleteHook", 2));
+    JS_SetPropertyStr(Context, Native, "typeofUnknown", JS_NewCFunction(Context, NativeTypeofUnknown, "typeofUnknown", 1));
+    JS_SetPropertyStr(Context, Native, "state", JS_NewCFunction(Context, NativeState, "state", 1));
     JS_SetPropertyStr(Context, Native, "userAgent", JS_NewString(Context, "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"));
     JS_SetPropertyStr(Context, Native, "language", JS_NewString(Context, "en-US"));
     JS_SetPropertyStr(Context, Native, "screenWidth", JS_NewInt32(Context, 1280));
@@ -326,6 +444,7 @@ Open(JSRuntime **Runtime, const char *Library, size_t LibraryLength, const char 
     JS_SetPropertyStr(Context, Native, "viewportHeight", JS_NewInt32(Context, 480));
     JS_SetPropertyStr(Context, Global, "__lnt", Native);
     JS_FreeValue(Context, Global);
+    CHECK(Eval(Context, Layout, LayoutLength, "ielayout.json"), "the member layout did not evaluate");
     CHECK(Eval(Context, Bootstrap, BootstrapLength, "bootstrap.js"), "bootstrap did not evaluate");
     CHECK(Eval(Context, Library, LibraryLength, "linkedom.js"), "linkedom bundle did not evaluate");
     return Context;
@@ -362,7 +481,7 @@ Close(JSRuntime *Runtime, JSContext *Context)
 }
 
 static const char HotelPage[] =
-    "<!DOCTYPE html><html><head><title>Hotel</title>"
+    "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"><title>Hotel</title>"
     "<script src=\"/js/app.js\" data-app=\"hotel\"></script>"
     "<script>"
     "document.addEventListener('DOMContentLoaded', function () {"
@@ -382,7 +501,7 @@ static const char HotelPage[] =
     "</form></body></html>";
 
 static const char ApiPage[] =
-    "<!DOCTYPE html><html><body>"
+    "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"></head><body>"
     "<form id=\"f\" novalidate><input id=\"email\" name=\"email\" type=\"email\">"
     "<button id=\"send\" type=\"submit\">Send</button></form>"
     "<a id=\"stay\" href=\"/elsewhere\" onclick=\"return false\">Stay</a>"
@@ -397,12 +516,10 @@ static const char ApiPage[] =
     "  };"
     "  xhr.send(JSON.stringify({ email: document.getElementById('email').value }));"
     "});"
-    "fetch('/api/register', { method: 'POST', body: 'probe' }).then(function (r) { return r.json(); })"
-    "  .then(function (j) { document.body.setAttribute('data-fetched', j.redirect); });"
     "</script></body></html>";
 
 static const char HashPage[] =
-    "<!DOCTYPE html><html><body>"
+    "<!DOCTYPE html><html><head><meta http-equiv=\"X-UA-Compatible\" content=\"IE=edge\"></head><body>"
     "<a id=\"open\" href=\"#terms\">Terms</a>"
     "<div id=\"terms\" class=\"modal\">Terms text</div>"
     "<input type=\"checkbox\" id=\"box\">"
@@ -433,7 +550,7 @@ TestHash(const char *Library, size_t LibraryLength, const char *Bootstrap, size_
     Html = Query(Context, "__lntSerialize()");
     CHECK(strstr(Html, "data-lnt-target") == NULL, "no target before a fragment is set");
     free(Html);
-    Open_ = Query(Context, "document.getElementById('open').getAttribute('data-lntid')");
+    Open_ = ViewId(Context, "open");
     snprintf(Code, sizeof(Code), "__lntClick('%s', [])", Open_);
     Run(Context, Code);
     FireTimers(Runtime, Context);
@@ -505,10 +622,10 @@ TestHotel(const char *Library, size_t LibraryLength, const char *Bootstrap, size
     CHECK(strstr(Html, ">Ready<") != NULL, "the timer changed the page");
     free(Html);
 
-    Room = Query(Context, "document.getElementById('room').getAttribute('data-lntid')");
-    Accept = Query(Context, "document.getElementById('accept').getAttribute('data-lntid')");
-    Go = Query(Context, "document.getElementById('go').getAttribute('data-lntid')");
-    Plan = Query(Context, "document.getElementById('plan').getAttribute('data-lntid')");
+    Room = ViewId(Context, "room");
+    Accept = ViewId(Context, "accept");
+    Go = ViewId(Context, "go");
+    Plan = ViewId(Context, "plan");
 
     snprintf(Code, sizeof(Code), "__lntImplicitSubmit('%s', [{id: '%s', value: ''}])", Room, Room);
     Run(Context, Code);
@@ -558,16 +675,13 @@ TestApi(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t
 
     Load(Runtime, Context, ApiPage, "https://portal.example/start");
     CHECK(Reports == 0, "%d script errors on the API page", Reports);
-    Value = Query(Context, "String(document.body.getAttribute('data-fetched'))");
-    CHECK(strcmp(Value, "https://portal.example/welcome?id=7") == 0, "fetch resolved: %s", Value);
+    Value = Query(Context, "typeof fetch");
+    CHECK(strcmp(Value, "undefined") == 0, "a page of the highest document mode has fetch: %s", Value);
     free(Value);
-    CHECK(strstr(RequestLine, "Content-Type: text/plain;charset=UTF-8|probe") != NULL,
-          "fetch sends a default content type: %s", RequestLine);
 
-    Email = Query(Context, "document.getElementById('email').getAttribute('data-lntid') || (__lntSerialize(), "
-                           "document.getElementById('email').getAttribute('data-lntid'))");
-    Send = Query(Context, "document.getElementById('send').getAttribute('data-lntid')");
-    Stay = Query(Context, "document.getElementById('stay').getAttribute('data-lntid')");
+    Email = ViewId(Context, "email");
+    Send = ViewId(Context, "send");
+    Stay = ViewId(Context, "stay");
 
     snprintf(Code, sizeof(Code), "__lntClick('%s', [])", Stay);
     Run(Context, Code);
@@ -590,20 +704,107 @@ TestApi(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t
     Close(Runtime, Context);
 }
 
+static void
+TestEmptyPage(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+    char *Value;
+
+    Load(Runtime, Context, "", "about:blank");
+    Value = Query(Context, "String(document.documentElement) + ' ' + String(document.body) + ' [' + __lntSerialize() + ']'");
+    CHECK(strcmp(Value, "null null []") == 0, "an empty page has no document element and serializes to nothing: %s", Value);
+    free(Value);
+    Run(Context, "document.open(); document.write('<p>fresh</p>'); document.close()");
+    FireTimers(Runtime, Context);
+    Value = Query(Context, "document.body.localName + ' ' + (__lntSerialize().indexOf('>fresh</p></body></html>') > 0)");
+    CHECK(strcmp(Value, "body true") == 0, "a page written into the empty page: %s", Value);
+    free(Value);
+    CHECK(Reports == 0, "%d script errors with an empty page", Reports);
+    Close(Runtime, Context);
+}
+
+static void
+TestStyleChange(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char Page[] = "<html><body><div id='bar' style='width:0'></div></body></html>";
+    static const char Check[] = "__lntSerialize(); __lntRenderCheck(); String(__lntRenderCheck())";
+    char *Value;
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    Load(Runtime, Context, Page, "about:blank");
+    for (int Width = 80; Width <= 240; Width += 80)
+    {
+        char Code[128], Wanted[32];
+
+        Value = Query(Context, Check);
+        CHECK(strcmp(Value, "false") == 0, "an unchanged page is drawn again: %s", Value);
+        free(Value);
+        snprintf(Code, sizeof(Code), "document.getElementById('bar').style.width = '%dpx'", Width);
+        Run(Context, Code);
+        Value = Query(Context, "String(__lntRenderCheck())");
+        CHECK(strcmp(Value, "true") == 0, "a style width changed to %d is not drawn: %s", Width, Value);
+        free(Value);
+        snprintf(Wanted, sizeof(Wanted), "%dpx", Width);
+        Value = Query(Context, "document.getElementById('bar').style.width");
+        CHECK(strcmp(Value, Wanted) == 0, "the style width is %s instead of %s", Value, Wanted);
+        free(Value);
+    }
+    CHECK(Reports == 0, "%d script errors while the style changed", Reports);
+    Close(Runtime, Context);
+}
+
+static void
+TestScriptError(const char *Library, size_t LibraryLength, const char *Bootstrap, size_t BootstrapLength)
+{
+    static const char LongPage[] =
+        "file:///C:/NVIDIA/Display.Driver/long-directory-name-0123456789-abcd/long-directory-name-0123456789-abcd/"
+        "long-directory-name-0123456789-abcd/long-directory-name-0123456789-abcd/DynamicBillboardPresentations.htm";
+    static const char Caught[] =
+        "globalThis.__caught = null; try { (function () { return null.x_boom; })(); } catch (e) { globalThis.__caught = e; }";
+    static const char Uncaught[] = "(function () { return null.x_boom; })()";
+    static const char LongProperty[] =
+        "pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp";
+    char Code[1024], *Value;
+    JSRuntime *Runtime;
+    JSContext *Context = Open(&Runtime, Library, LibraryLength, Bootstrap, BootstrapLength);
+
+    CHECK(strlen(LongPage) >= 200, "the page name has %zu characters", strlen(LongPage));
+    CHECK(Eval(Context, Caught, strlen(Caught), LongPage), "a script that catches its own error ran under the long page name");
+    Value = Query(Context, "globalThis.__caught.message + '|' + typeof globalThis.__caught.stack + '|' +"
+                           " (String(globalThis.__caught.stack).indexOf('DynamicBillboardPresentations.htm') >= 0) + '|' +"
+                           " String(globalThis.__caught.stack).split('\\n').length");
+    CHECK(strcmp(Value, "cannot read property 'x_boom' of null|string|true|3") == 0,
+          "the error caught under the long page name: %s", Value);
+    free(Value);
+    CHECK(!Eval(Context, Uncaught, strlen(Uncaught), LongPage), "an uncaught error under the long page name is reported");
+    snprintf(Code, sizeof(Code), "globalThis.__caught = null; try { var probe = null; probe.%s; } catch (e) { globalThis.__caught = e; }",
+             LongProperty);
+    CHECK(Eval(Context, Code, strlen(Code), LongPage), "a script that catches a TypeError on a long property name ran");
+    Value = Query(Context, "globalThis.__caught.message.length + '|' + /^[ -~]*$/.test(globalThis.__caught.message) + '|' +"
+                           " (globalThis.__caught.message.indexOf('cannot read property') === 0)");
+    CHECK(strcmp(Value, "94|true|true") == 0, "the TypeError message on a 300-character property name: %s", Value);
+    free(Value);
+    Close(Runtime, Context);
+}
+
+
 int
 main(int argc, char **argv)
 {
     size_t LibraryLength = 0, BootstrapLength = 0;
     char *Library, *Bootstrap;
 
-    if (argc < 3)
+    if (argc < 4)
     {
-        fprintf(stderr, "usage: %s linkedom.js bootstrap.js\n", argv[0]);
+        fprintf(stderr, "usage: %s linkedom.js bootstrap.js ielayout.json\n", argv[0]);
         return 2;
     }
-    Library = ReadFile(argv[1], &LibraryLength);
-    Bootstrap = ReadFile(argv[2], &BootstrapLength);
-    if (!Library || !Bootstrap)
+    Library = ReadScript(argv[1], LNTWEB_SCOPE_BEGIN, LNTWEB_SCOPE_END, &LibraryLength);
+    Bootstrap = ReadScript(argv[2], LNTWEB_SCOPE_BEGIN, LNTWEB_SCOPE_END, &BootstrapLength);
+    Layout = ReadScript(argv[3], "globalThis.__lntIeLayout = ", ";", &LayoutLength);
+    if (!Library || !Bootstrap || !Layout)
     {
         fprintf(stderr, "cannot read the scripts\n");
         return 2;
@@ -611,8 +812,12 @@ main(int argc, char **argv)
     TestHotel(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestApi(Library, LibraryLength, Bootstrap, BootstrapLength);
     TestHash(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestEmptyPage(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestScriptError(Library, LibraryLength, Bootstrap, BootstrapLength);
+    TestStyleChange(Library, LibraryLength, Bootstrap, BootstrapLength);
     free(Library);
     free(Bootstrap);
+    free(Layout);
     printf("lntweb.script: %d failures\n", Failures);
     return Failures ? 1 : 0;
 }

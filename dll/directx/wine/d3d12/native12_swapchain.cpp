@@ -281,6 +281,8 @@ public:
     HRESULT PublishForeign(UINT slot);
     void ReleaseForeign();
     HRESULT RetirePublication();
+    HRESULT SignalQueueFence();
+    HRESULT SetEventAfterQueue(HANDLE event);
     HRESULT WaitForQueue();
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void **out) override
@@ -385,8 +387,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetFullscreenState(BOOL fullscreen, IDXGIOutput *output) override
     {
-        if (composition || (!fullscreen && output) || (desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT))
-            return DXGI_ERROR_INVALID_CALL;
+        if (composition || (!fullscreen && output)) return DXGI_ERROR_INVALID_CALL;
         if (fullscreen && (static_cast<UINT>(fullscreen_desc.ScanlineOrdering) > DXGI_MODE_SCANLINE_ORDER_LOWER_FIELD_FIRST
                 || static_cast<UINT>(fullscreen_desc.Scaling) > DXGI_MODE_SCALING_STRETCHED)) return DXGI_ERROR_INVALID_CALL;
         HRESULT hr = S_OK;
@@ -1295,8 +1296,6 @@ HRESULT Native12SwapChain::RecordReadBack(UINT slot, UINT buffer)
     }
     if (FAILED(hr = OpenRecordList(slot))) return hr;
     ID3D12GraphicsCommandList *list = record_list[slot];
-    if (!copy_fence && FAILED(hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
-            reinterpret_cast<void **>(&copy_fence)))) return hr;
     D3D12_RESOURCE_BARRIER barrier = {};
     barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     barrier.Transition.pResource = source;
@@ -1317,7 +1316,7 @@ HRESULT Native12SwapChain::RecordReadBack(UINT slot, UINT buffer)
     if (FAILED(hr = list->Close())) return hr;
     ID3D12CommandList *lists[] = {list};
     queue->ExecuteCommandLists(1, lists);
-    if (FAILED(hr = queue->Signal(copy_fence, ++copy_value))) return hr;
+    if (FAILED(hr = SignalQueueFence())) return hr;
     records[slot].copy_value = copy_value;
     return S_OK;
 }
@@ -1466,7 +1465,7 @@ HRESULT Native12SwapChain::AllocateBuffers(const DXGI_SWAP_CHAIN_DESC1 &requeste
     if (requested.SwapEffect != DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL && requested.SwapEffect != DXGI_SWAP_EFFECT_FLIP_DISCARD)
         return DXGI_ERROR_INVALID_CALL;
     if (!DxgiIsFlipFormat(requested.Format)) return DXGI_ERROR_INVALID_CALL;
-    if (!device->register_resource || !device->get_resource_handles || !device->enqueue_set_event)
+    if (!device->register_resource || !device->get_resource_handles)
         return DXGI_ERROR_UNSUPPORTED;
 
     D3D12_HEAP_PROPERTIES properties = {};
@@ -1590,11 +1589,26 @@ HRESULT Native12SwapChain::RetirePublication()
     return hr;
 }
 
+HRESULT Native12SwapChain::SignalQueueFence()
+{
+    HRESULT hr;
+    if (!copy_fence && FAILED(hr = device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
+            reinterpret_cast<void **>(&copy_fence)))) return hr;
+    return queue->Signal(copy_fence, ++copy_value);
+}
+
+/* Another queue of the device may wait for work that follows this frame, so only the presenting queue counts. */
+HRESULT Native12SwapChain::SetEventAfterQueue(HANDLE event)
+{
+    HRESULT hr = SignalQueueFence();
+    return FAILED(hr) ? hr : copy_fence->SetEventOnCompletion(copy_value, event);
+}
+
 HRESULT Native12SwapChain::WaitForQueue()
 {
     if (!completion) completion = CreateEventW(NULL, FALSE, FALSE, NULL);
     if (!completion) return HRESULT_FROM_WIN32(GetLastError());
-    HRESULT hr = device->enqueue_set_event(device->runtime_device, completion);
+    HRESULT hr = SetEventAfterQueue(completion);
     if (FAILED(hr)) return hr;
     return WaitForSingleObject(completion, NATIVE12_SWAPCHAIN_WAIT) == WAIT_OBJECT_0
             ? S_OK : DXGI_ERROR_WAS_STILL_DRAWING;
@@ -1662,7 +1676,7 @@ HRESULT Native12SwapChain::PrepareExchange(UINT slot, UINT buffer)
             reinterpret_cast<void **>(&release_fences[buffer])))) return hr;
     if (!record_events[slot] && !(record_events[slot] = CreateEventW(NULL, FALSE, FALSE, NULL)))
         return HRESULT_FROM_WIN32(GetLastError());
-    if (FAILED(hr = device->enqueue_set_event(device->runtime_device, record_events[slot]))) return hr;
+    if (FAILED(hr = SetEventAfterQueue(record_events[slot]))) return hr;
     record.release_value = ++release_values[buffer];
     return S_OK;
 }
@@ -1890,7 +1904,11 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
         return DXGI_ERROR_INVALID_CALL;
     if (FocusLost())
     {
-        if (!(flags & DXGI_PRESENT_TEST)) SetFullscreenState(FALSE, NULL);
+        if (!(flags & DXGI_PRESENT_TEST))
+        {
+            SetFullscreenState(FALSE, NULL);
+            if (latency) ReleaseSemaphore(latency, 1, NULL);
+        }
         return DXGI_STATUS_OCCLUDED;
     }
     if (flags & DXGI_PRESENT_TEST) return S_OK;
@@ -1923,7 +1941,7 @@ HRESULT STDMETHODCALLTYPE Native12SwapChain::Present1(UINT interval, UINT flags,
     if (SUCCEEDED(hr))
     {
         first_frame = false;
-        statistics.Presented(++present_count, true);
+        statistics.Presented(++present_count, true, interval);
         current = (current + 1) % desc.BufferCount;
         if (release_values[current]) hr = queue->Wait(release_fences[current], release_values[current]);
     }

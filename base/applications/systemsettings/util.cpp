@@ -15,7 +15,7 @@ static const PageInfo Pages[] =
     { PageId::Devices, IDS_PAGE_DEVICES, L"bluetooth_20_regular", PageId::None, BuildDevices, L"devices;connecteddevices" },
     { PageId::Network, IDS_PAGE_NETWORK, L"wifi_1_20_regular", PageId::None, BuildNetwork, L"network;network-status" },
     { PageId::Personalization, IDS_PAGE_PERSONALIZE, L"paint_brush_20_regular", PageId::None, BuildPersonalization,
-      L"personalization;themes" },
+      L"personalization;themes;colors;personalization-colors" },
     { PageId::Apps, IDS_PAGE_APPS, L"apps_20_regular", PageId::None, BuildApps, L"apps" },
     { PageId::Accounts, IDS_PAGE_ACCOUNTS, L"person_20_regular", PageId::None, BuildAccounts, L"accounts;yourinfo" },
     { PageId::Time, IDS_PAGE_TIME, L"globe_clock_20_regular", PageId::None, BuildTime, L"time-language" },
@@ -44,9 +44,14 @@ static const PageInfo Pages[] =
     { PageId::Printers, IDS_PAGE_PRINTERS, L"print_20_regular", PageId::Devices, BuildPrinters, L"printers" },
     { PageId::WiFi, IDS_PAGE_WIFI, L"wifi_1_20_regular", PageId::Network, BuildWiFi,
       L"network-wifi;network-wifisettings" },
-    { PageId::WiFiKnown, IDS_PAGE_WIFI_KNOWN, L"wifi_1_20_regular", PageId::WiFi, BuildWiFiKnown, NULL },
+    { PageId::WiFiKnown, IDS_PAGE_WIFI_KNOWN, L"wifi_1_20_regular", PageId::Network, BuildWiFiKnown, NULL },
     { PageId::Adapter, IDS_PAGE_ADAPTER, L"plug_connected_20_regular", PageId::Network, BuildAdapter,
       L"network-ethernet" },
+    { PageId::WiFiJoin, IDS_PAGE_WIFI, L"wifi_1_20_regular", PageId::Adapter, BuildWiFiJoin, NULL },
+    { PageId::AdapterIp, IDS_IPV4, L"edit_16_regular", PageId::Adapter, BuildAdapterIp, NULL },
+    { PageId::AdapterDns, IDS_DNS_SERVERS, L"edit_16_regular", PageId::Adapter, BuildAdapterDns, NULL },
+    { PageId::AdapterProperties, IDS_PROPERTIES, L"info_20_regular", PageId::Adapter, BuildAdapterProperties, NULL },
+    { PageId::Vpn, IDS_PAGE_VPN, L"globe_shield_20_regular", PageId::Network, BuildVpn, L"network-vpn" },
     { PageId::Proxy, IDS_PAGE_PROXY, L"globe_20_regular", PageId::Network, BuildProxy, L"network-proxy" },
     { PageId::NetworkAdvanced, IDS_ADVANCED_NETWORK, L"network_check_20_regular", PageId::Network, BuildNetworkAdvanced,
       L"network-advancedsettings" },
@@ -54,8 +59,6 @@ static const PageInfo Pages[] =
       L"personalization-background" },
     { PageId::Taskbar, IDS_PAGE_TASKBAR, L"panel_bottom_20_regular", PageId::Personalization, BuildTaskbar,
       L"taskbar" },
-    { PageId::Colors, IDS_PAGE_COLORS, L"color_20_regular", PageId::Personalization, BuildColors,
-      L"colors;personalization-colors" },
     { PageId::LockScreen, IDS_PAGE_LOCKSCREEN, L"lock_closed_20_regular", PageId::Personalization, BuildLockScreen,
       L"lockscreen;screensaver" },
     { PageId::Fonts, IDS_PAGE_FONTS, L"text_font_20_regular", PageId::Personalization, BuildFonts, L"fonts" },
@@ -206,6 +209,14 @@ SettingRow &
 PageBuilder::Text(const std::wstring &text)
 {
     return Add(RowKind::Text, text);
+}
+
+SettingRow &
+PageBuilder::Arrangement(DisplayLayoutDraft *draft)
+{
+    SettingRow &row = Add(RowKind::Arrangement, std::wstring());
+    row.Draft = draft;
+    return row;
 }
 
 std::wstring
@@ -529,6 +540,54 @@ struct InputState
     size_t Count;
 };
 
+static void
+MoveControl(HWND dialog, int id, int down, int grow)
+{
+    HWND control = GetDlgItem(dialog, id);
+    RECT rect;
+
+    GetWindowRect(control, &rect);
+    MapWindowPoints(NULL, dialog, (POINT *)&rect, 2);
+    SetWindowPos(control, NULL, rect.left, rect.top + down, rect.right - rect.left, rect.bottom - rect.top + grow,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+/* The template gives every label one line; a longer one pushes down what is below it */
+static void
+FitLabels(HWND dialog, const InputState *state)
+{
+    HDC dc = GetDC(dialog);
+    HGDIOBJ font = SelectObject(dc, (HFONT)SendMessageW(dialog, WM_GETFONT, 0, 0));
+    int down = 0;
+    RECT rect;
+
+    for (size_t i = 0; i < state->Count; i++)
+    {
+        HWND label = GetDlgItem(dialog, 100 + (int)i);
+        std::wstring text(GetWindowTextLengthW(label) + 1, L'\0');
+        RECT needed = {};
+        int grow;
+
+        GetWindowTextW(label, &text[0], (int)text.length());
+        GetClientRect(label, &rect);
+        needed.right = rect.right;
+        DrawTextW(dc, text.c_str(), -1, &needed, DT_CALCRECT | DT_WORDBREAK | DT_EXPANDTABS);
+        grow = max(needed.bottom - rect.bottom, 0);
+        MoveControl(dialog, 100 + (int)i, down, grow);
+        down += grow;
+        MoveControl(dialog, 200 + (int)i, down, 0);
+    }
+    SelectObject(dc, font);
+    ReleaseDC(dialog, dc);
+    if (!down)
+        return;
+    MoveControl(dialog, IDOK, down, 0);
+    MoveControl(dialog, IDCANCEL, down, 0);
+    GetWindowRect(dialog, &rect);
+    SetWindowPos(dialog, NULL, rect.left, rect.top - down / 2, rect.right - rect.left, rect.bottom - rect.top + down,
+                 SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
 static INT_PTR CALLBACK
 InputProc(HWND dialog, UINT msg, WPARAM wParam, LPARAM lParam)
 {
@@ -541,6 +600,7 @@ InputProc(HWND dialog, UINT msg, WPARAM wParam, LPARAM lParam)
             SetWindowLongPtrW(dialog, DWLP_USER, (LONG_PTR)state);
             for (size_t i = 0; i < state->Count; i++)
                 SetDlgItemTextW(dialog, 200 + (int)i, (*state->Values)[i].c_str());
+            FitLabels(dialog, state);
             SendDlgItemMessageW(dialog, 200, EM_SETSEL, 0, -1);
             SetFocus(GetDlgItem(dialog, 200));
             return FALSE;

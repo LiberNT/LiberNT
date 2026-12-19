@@ -13,7 +13,7 @@
 
 typedef struct _MOTION_PRIMARY
 {
-    D3DKMT_OPENADAPTERFROMHDC Adapter;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Adapter;
     HDC Screen;
     LONG Width, Height;
 } MOTION_PRIMARY;
@@ -40,8 +40,8 @@ MotionOpenPrimary(MOTION_PRIMARY *Primary, HDC Screen)
     Primary->Height = GetDeviceCaps(Screen, VERTRES);
     if (Primary->Width > 0 && Primary->Height > 0)
     {
-        Primary->Adapter.hDc = Screen;
-        Status = D3DKMTOpenAdapterFromHdc(&Primary->Adapter);
+        if (PrimaryDisplayName(&Primary->Adapter.DeviceName))
+            Status = D3DKMTOpenAdapterFromGdiDisplayName(&Primary->Adapter);
         Result = Status >= 0;
     }
     TestPrint("TASKMGR_FLICKER_PRIMARY status=%08lx mapped=%u width=%ld height=%ld\n",

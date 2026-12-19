@@ -17,6 +17,7 @@ list(APPEND SOURCE
     descheap.cpp
     device.cpp
     devlevel.cpp
+    evict_queued.cpp
     dred.cpp
     emptyclient.cpp
     factory.cpp
@@ -39,6 +40,7 @@ list(APPEND SOURCE
     formatsupport.cpp
     heapdesc.cpp
     heaps.cpp
+    heaps_parallel.cpp
     interfaces.cpp
     nulloutput.cpp
     packedyuv.cpp
@@ -96,6 +98,7 @@ list(APPEND SOURCE
     shading_rates.cpp
     vkswapchain.cpp
     vrs.cpp
+    warp.cpp
     word_views.cpp
     testlist.c)
 

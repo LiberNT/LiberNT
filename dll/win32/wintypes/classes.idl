@@ -30,7 +30,7 @@ namespace Windows.Foundation {
 }
 namespace Windows.Foundation.Collections {
     runtimeclass PropertySet;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     runtimeclass ValueSet;
 #endif
 }

@@ -217,10 +217,10 @@ static void Test_DriverNamedForEveryRuntime(void)
     UINT Version;
     UINT Found = 0;
 
-    hAdapter = OpenAdapterFromDisplay1();
+    hAdapter = OpenRenderAdapter();
     if (!hAdapter)
     {
-        skip("No adapter on \\\\.\\DISPLAY1\n");
+        skip("No render-capable adapter\n");
         return;
     }
     for (Version = 0; Version < NUM_KMTUMDVERSIONS; ++Version)

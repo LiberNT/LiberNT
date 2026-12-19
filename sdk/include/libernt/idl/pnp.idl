@@ -399,7 +399,7 @@ interface pnp
         [in, string, ref] LPWSTR pDeviceId,
         [in] DWORD ulProperty,
         [in] DWORD ulDataType,
-        [in, size_is(ulLength)] BYTE *Buffer,
+        [in, unique, size_is(ulLength)] BYTE *Buffer,
         [in] PNP_PROP_SIZE ulLength,
         [in] DWORD ulFlags);
 
