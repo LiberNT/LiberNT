@@ -74,6 +74,7 @@ option(HOST_TEST_BEEP "Build native beep driver tests" ON)
 option(HOST_TEST_RAMDISK "Build native RAM disk driver tests" ON)
 option(HOST_TEST_PARTMGR "Build native partition manager tests" ON)
 option(HOST_TEST_MUP "Build native multiple UNC provider tests" ON)
+option(HOST_TEST_CDFS "Build native CDFS tests" ON)
 option(HOST_TEST_FASTFAT "Build native FAT file system driver tests" ON)
 option(HOST_TEST_WDFLDR "Build native WDF loader tests" ON)
 option(HOST_TEST_WDF01000 "Build the KMDF framework host tests" ON)
@@ -238,6 +239,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MUP)
     add_subdirectory(mup)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_CDFS)
+    add_subdirectory(cdfs)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_FASTFAT)
