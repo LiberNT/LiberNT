@@ -319,7 +319,11 @@ static struct uia_event_args *create_uia_event_args(const struct uia_event_info 
 static void uia_event_args_release(struct uia_event_args *args)
 {
     if (!InterlockedDecrement(&args->ref))
+    {
+        if (args->simple_args.Type == EventArgsType_TextEditTextChanged)
+            SafeArrayDestroy(args->text_edit_args.pTextChange);
         free(args);
+    }
 }
 
 struct event_sink_event
@@ -619,6 +623,90 @@ static HRESULT uia_raise_clientside_event(struct uia_queue_uia_event *event)
     return hr;
 }
 
+static HRESULT uia_pack_text_edit_event(const struct UiaTextEditTextChangedEventArgs *args, LRESULT nav_node,
+        VARIANT *out)
+{
+    VARIANT parts[3] = {0};
+    SAFEARRAY *data;
+    HRESULT hr;
+    LONG i;
+
+    if (!(data = SafeArrayCreateVector(VT_VARIANT, 0, ARRAY_SIZE(parts))))
+        return E_OUTOFMEMORY;
+    variant_init_i4(&parts[0], nav_node);
+    variant_init_i4(&parts[1], args->TextEditChangeType);
+    VariantInit(&parts[2]);
+    if (args->pTextChange)
+    {
+        V_VT(&parts[2]) = VT_ARRAY | VT_BSTR;
+        V_ARRAY(&parts[2]) = args->pTextChange;
+    }
+    for (i = 0; i < ARRAY_SIZE(parts); ++i)
+    {
+        hr = SafeArrayPutElement(data, &i, &parts[i]);
+        if (FAILED(hr))
+        {
+            SafeArrayDestroy(data);
+            return hr;
+        }
+    }
+    V_VT(out) = VT_ARRAY | VT_VARIANT;
+    V_ARRAY(out) = data;
+    return S_OK;
+}
+
+static HRESULT uia_unpack_text_edit_event(const VARIANT *packed, struct UiaTextEditTextChangedEventArgs *args,
+        LRESULT *nav_node)
+{
+    VARIANT node, type, data;
+    SAFEARRAY *parts;
+    LONG lower, count, index;
+    VARTYPE type_vt;
+    HRESULT hr;
+
+    if (V_VT(packed) != (VT_ARRAY | VT_VARIANT) || !(parts = V_ARRAY(packed)) ||
+            FAILED(SafeArrayGetVartype(parts, &type_vt)) || type_vt != VT_VARIANT)
+        return E_INVALIDARG;
+    hr = get_safearray_bounds(parts, &lower, &count);
+    if (FAILED(hr) || lower || count != 3)
+        return E_INVALIDARG;
+    VariantInit(&node);
+    VariantInit(&type);
+    VariantInit(&data);
+    index = lower;
+    hr = SafeArrayGetElement(parts, &index, &node);
+    if (SUCCEEDED(hr))
+    {
+        ++index;
+        hr = SafeArrayGetElement(parts, &index, &type);
+    }
+    if (SUCCEEDED(hr))
+    {
+        ++index;
+        hr = SafeArrayGetElement(parts, &index, &data);
+    }
+    if (SUCCEEDED(hr))
+    {
+        if (V_VT(&node) != VT_I4 || V_VT(&type) != VT_I4 ||
+                (V_VT(&data) != VT_EMPTY && V_VT(&data) != (VT_ARRAY | VT_BSTR)))
+            hr = E_INVALIDARG;
+        else
+        {
+            *nav_node = V_I4(&node);
+            args->TextEditChangeType = V_I4(&type);
+            if (V_VT(&data) == (VT_ARRAY | VT_BSTR))
+            {
+                args->pTextChange = V_ARRAY(&data);
+                V_VT(&data) = VT_EMPTY;
+            }
+        }
+    }
+    VariantClear(&data);
+    VariantClear(&type);
+    VariantClear(&node);
+    return hr;
+}
+
 static HRESULT uia_raise_serverside_event(struct uia_queue_uia_event *event)
 {
     HRESULT hr = S_OK;
@@ -644,10 +732,14 @@ static HRESULT uia_raise_serverside_event(struct uia_queue_uia_event *event)
 
     VariantInit(&v2);
     variant_init_i4(&v, lr);
-    if (lr2)
+    if (event->args->simple_args.Type == EventArgsType_TextEditTextChanged)
+        hr = uia_pack_text_edit_event(&event->args->text_edit_args, lr2, &v2);
+    else if (lr2)
         variant_init_i4(&v2, lr2);
 
-    hr = IWineUiaEvent_raise_event(event->event->u.serverside.event_iface, v, v2);
+    if (SUCCEEDED(hr))
+        hr = IWineUiaEvent_raise_event(event->event->u.serverside.event_iface, v, v2);
+    VariantClear(&v2);
     if (FAILED(hr))
     {
         uia_node_lresult_release(lr);
@@ -1054,6 +1146,8 @@ static ULONG WINAPI uia_event_Release(IWineUiaEvent *iface)
             if (event->u.clientside.event_thread_started)
                 uia_stop_event_thread();
             uia_hwnd_map_destroy(&event->u.clientside.win_event_hwnd_map);
+            if (event->u.clientside.callback_data_release)
+                event->u.clientside.callback_data_release(event->u.clientside.callback_data);
         }
         else
         {
@@ -1148,6 +1242,7 @@ static HRESULT WINAPI uia_event_raise_event(IWineUiaEvent *iface, VARIANT in_nod
     struct uia_event *event = impl_from_IWineUiaEvent(iface);
     struct uia_queue_uia_event *queue_event;
     struct uia_event_args *args;
+    HRESULT hr;
 
     TRACE("%p, %s, %s\n", iface, debugstr_variant(&in_node), debugstr_variant(&in_nav_start_node));
 
@@ -1162,11 +1257,22 @@ static HRESULT WINAPI uia_event_raise_event(IWineUiaEvent *iface, VARIANT in_nod
         return E_OUTOFMEMORY;
     }
 
+    if (args->simple_args.Type == EventArgsType_TextEditTextChanged)
+    {
+        hr = uia_unpack_text_edit_event(&in_nav_start_node, &args->text_edit_args,
+                &queue_event->u.clientside.nav_start_node);
+        if (FAILED(hr))
+        {
+            uia_event_args_release(args);
+            free(queue_event);
+            return hr;
+        }
+    }
+    else if (V_VT(&in_nav_start_node) == VT_I4)
+        queue_event->u.clientside.nav_start_node = V_I4(&in_nav_start_node);
     queue_event->args = args;
     queue_event->event = event;
     queue_event->u.clientside.node = V_I4(&in_node);
-    if (V_VT(&in_nav_start_node) == VT_I4)
-        queue_event->u.clientside.nav_start_node = V_I4(&in_nav_start_node);
 
     IWineUiaEvent_AddRef(&event->IWineUiaEvent_iface);
     uia_event_queue_push(&queue_event->queue_entry, QUEUE_EVENT_TYPE_CLIENTSIDE);
@@ -1620,6 +1726,10 @@ static HRESULT uia_clientside_event_callback(struct uia_event *event, struct uia
 {
     UiaEventCallback *event_callback = (UiaEventCallback *)event->u.clientside.callback_data;
 
+    HRESULT hr = uia_cache_export_handles(&event->u.clientside.cache_req, cache_req);
+
+    if (FAILED(hr))
+        return hr;
     event_callback(&args->simple_args, cache_req, tree_struct);
 
     return S_OK;
@@ -1627,7 +1737,7 @@ static HRESULT uia_clientside_event_callback(struct uia_event *event, struct uia
 
 HRESULT uia_add_clientside_event(HUIANODE huianode, EVENTID event_id, enum TreeScope scope, PROPERTYID *prop_ids,
         int prop_ids_count, struct UiaCacheRequest *cache_req, SAFEARRAY *rt_id, UiaWineEventCallback *cback,
-        void *cback_data, HUIAEVENT *huiaevent)
+        void *cback_data, void (*release)(void *), HUIAEVENT *huiaevent)
 {
     struct uia_event *event;
     SAFEARRAY *sa;
@@ -1635,14 +1745,15 @@ HRESULT uia_add_clientside_event(HUIANODE huianode, EVENTID event_id, enum TreeS
 
     hr = SafeArrayCopy(rt_id, &sa);
     if (FAILED(hr))
-        return hr;
+        goto release_data;
 
     hr = create_clientside_uia_event(&event, event_id, scope, cback, cback_data, sa);
     if (FAILED(hr))
     {
         SafeArrayDestroy(sa);
-        return hr;
+        goto release_data;
     }
+    event->u.clientside.callback_data_release = release;
 
     hr = uia_cache_request_clone(&event->u.clientside.cache_req, cache_req);
     if (FAILED(hr))
@@ -1666,6 +1777,11 @@ exit:
     if (FAILED(hr))
         IWineUiaEvent_Release(&event->IWineUiaEvent_iface);
 
+    return hr;
+
+release_data:
+    if (release)
+        release(cback_data);
     return hr;
 }
 
@@ -1700,7 +1816,7 @@ HRESULT WINAPI UiaAddEvent(HUIANODE huianode, EVENTID event_id, UiaEventCallback
         return hr;
 
     hr = uia_add_clientside_event(huianode, event_id, scope, prop_ids, prop_ids_count, cache_req, sa,
-            uia_clientside_event_callback, (void *)callback, huiaevent);
+            uia_clientside_event_callback, (void *)callback, NULL, huiaevent);
     SafeArrayDestroy(sa);
 
     return hr;
@@ -1744,10 +1860,12 @@ HRESULT uia_event_invoke(HUIANODE node, HUIANODE nav_start_node, struct uia_even
         SAFEARRAY *out_req;
         BSTR tree_struct;
 
+        if (InterlockedCompareExchange(&event->event_defunct, 0, 0))
+            return S_OK;
         if (nav_start_node && (hr = uia_event_check_node_within_event_scope(event, nav_start_node, NULL, NULL)) != S_OK)
             return hr;
 
-        hr = UiaGetUpdatedCache(node, &event->u.clientside.cache_req, NormalizeState_View, NULL, &out_req,
+        hr = uia_get_updated_cache(node, &event->u.clientside.cache_req, NormalizeState_View, NULL, &out_req,
                 &tree_struct);
         if (SUCCEEDED(hr))
         {
@@ -1981,4 +2099,30 @@ HRESULT WINAPI UiaRaiseAutomationEvent(IRawElementProviderSimple *elprov, EVENTI
         return hr;
 
     return S_OK;
+}
+
+HRESULT WINAPI UiaRaiseTextEditTextChangedEvent(IRawElementProviderSimple *provider,
+        enum TextEditChangeType change_type, SAFEARRAY *changed_data)
+{
+    const struct uia_event_info *info = uia_event_info_from_id(UIA_TextEdit_TextChangedEventId);
+    struct uia_event_args *args;
+    VARTYPE type;
+    HRESULT hr;
+
+    TRACE("(%p, %d, %p)\n", provider, change_type, changed_data);
+
+    if (!provider || change_type < TextEditChangeType_None || change_type > TextEditChangeType_AutoComplete)
+        return E_INVALIDARG;
+    if (changed_data && (SafeArrayGetDim(changed_data) != 1 ||
+            FAILED(SafeArrayGetVartype(changed_data, &type)) || type != VT_BSTR))
+        return E_INVALIDARG;
+    if (!(args = create_uia_event_args(info)))
+        return E_OUTOFMEMORY;
+
+    args->text_edit_args.TextEditChangeType = change_type;
+    hr = changed_data ? SafeArrayCopy(changed_data, &args->text_edit_args.pTextChange) : S_OK;
+    if (SUCCEEDED(hr))
+        hr = uia_raise_elprov_event(provider, args);
+    uia_event_args_release(args);
+    return SUCCEEDED(hr) ? S_OK : hr;
 }
