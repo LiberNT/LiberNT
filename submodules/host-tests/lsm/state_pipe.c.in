@@ -136,9 +136,20 @@ static HANDLE CreateFileW(LPCWSTR name, DWORD access, DWORD share, void *securit
     return INVALID_HANDLE_VALUE;
 }
 
+static int Checks, Failures;
+
+static void Check(int passed)
+{
+    Checks++;
+    if (!passed)
+        Failures++;
+}
+
 static void Forever(const char *what)
 {
     printf("FAIL the session state pipe waits forever for a client that %s\n", what);
+    Check(0);
+    printf("%d checks, %d failed\n", Checks, Failures);
     exit(1);
 }
 
@@ -317,42 +328,41 @@ static void Query(SESSION_STATE_MESSAGE *message)
 
 int main(void)
 {
-    int i, failed = 0;
+    int i;
+    BOOL ok;
 
     assert(SessionStateStart(Quiet));
-    assert(Client == Clients);
+    Check(Client == Clients);
+    if (Client != Clients)
+    {
+        printf("FAIL the pipe stops serving after a client that closed before it was served\n");
+        printf("%d checks, %d failed\n", Checks, Failures);
+        return 1;
+    }
     for (i = 0; i < Clients; i++)
     {
+        Check(Disconnects[i] == 1);
         if (Disconnects[i] != 1)
-        {
             printf("FAIL client %d was disconnected %d times\n", i, Disconnects[i]);
-            failed = 1;
-        }
     }
-    if (Served[Closed] || Replies[Closed] || Served[Silent] || Replies[Silent])
-    {
+    ok = !Served[Closed] && !Replies[Closed] && !Served[Silent] && !Replies[Silent];
+    Check(ok);
+    if (!ok)
         printf("FAIL a client that sent nothing was answered\n");
-        failed = 1;
-    }
-    if (Served[NoRead] != 1 || Replies[NoRead] != 1 || Served[Good] != 1 || Replies[Good] != 1)
-    {
+    ok = Served[NoRead] == 1 && Replies[NoRead] == 1 && Served[Good] == 1 && Replies[Good] == 1;
+    Check(ok);
+    if (!ok)
         printf("FAIL a client with a request was not answered once\n");
-        failed = 1;
-    }
-    if (MaxInstances == PIPE_UNLIMITED_INSTANCES || Instances > (int)MaxInstances || Servers > Instances)
-    {
+    ok = MaxInstances != PIPE_UNLIMITED_INSTANCES && Instances <= (int)MaxInstances && Servers <= Instances;
+    Check(ok);
+    if (!ok)
         printf("FAIL the pipe allows %u instances, %d were made and %d threads serve them\n", MaxInstances, Instances,
                Servers);
-        failed = 1;
-    }
     assert(Others == 1);
     SessionStateStop();
+    Check(Live == 0);
     if (Live != 0)
-    {
         printf("FAIL %d pipe instances are still open after the service stopped\n", Live);
-        failed = 1;
-    }
-    if (!failed)
-        printf("session state pipe: a client that closed early, sends nothing or does not read is dropped, the next is served\n");
-    return failed;
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
 }
