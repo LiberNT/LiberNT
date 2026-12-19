@@ -25,6 +25,8 @@ extern void func_SettingsEarzuText(void);
 extern void func_SettingsHero(void);
 extern void func_SettingsControls(void);
 extern void func_SettingsNavSelection(void);
+extern void func_SettingsNavText(void);
+extern void func_SettingsNetwork(void);
 extern void func_SettingsRows(void);
 extern void func_SettingsShadow(void);
 extern void func_ThemeChoice(void);
@@ -60,6 +62,8 @@ const struct test winetest_testlist[] =
     { "SettingsHero", func_SettingsHero },
     { "SettingsControls", func_SettingsControls },
     { "SettingsNavSelection", func_SettingsNavSelection },
+    { "SettingsNavText", func_SettingsNavText },
+    { "SettingsNetwork", func_SettingsNetwork },
     { "SettingsRows", func_SettingsRows },
     { "SettingsShadow", func_SettingsShadow },
     { "ThemeChoice", func_ThemeChoice },

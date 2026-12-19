@@ -581,6 +581,22 @@ static void free_unpublished_devices(WINMM_MMDevice *devices, WINMM_MMDevice **m
 }
 #endif
 
+#ifdef __REACTOS__
+/* Two objects of one device have the same id only */
+static WCHAR *get_default_id(IMMDeviceEnumerator *devenum, EDataFlow flow, ERole role)
+{
+    IMMDevice *device;
+    WCHAR *id;
+
+    if(FAILED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(devenum, flow, role, &device)))
+        return NULL;
+    if(FAILED(IMMDevice_GetId(device, &id)))
+        id = NULL;
+    IMMDevice_Release(device);
+    return id;
+}
+#endif
+
 static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
         WINMM_MMDevice ***map, UINT *devcount, UINT *voicecom_id, EDataFlow flow,
         IMMDeviceEnumerator *devenum)
@@ -605,11 +621,12 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
 #ifdef __REACTOS__
         UINT n, def_idx = -1;
         WINMM_MMDevice *def_mmdevice;
+        WCHAR *def_dev, *voicecom_dev;
 #else
         UINT n, idx, count = 1;
-#endif
         IMMDevice *def_dev = NULL;
         IMMDevice *voicecom_dev = NULL;
+#endif
 
         *devices = calloc(*devcount, sizeof(WINMM_MMDevice));
         if(!*devices){
@@ -625,10 +642,15 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
         }
 
         /* make sure that device 0 is the default device */
+#ifdef __REACTOS__
+        def_dev = get_default_id(devenum, flow, eConsole);
+        voicecom_dev = get_default_id(devenum, flow, eCommunications);
+#else
         IMMDeviceEnumerator_GetDefaultAudioEndpoint(devenum,
                 flow, eConsole, &def_dev);
         IMMDeviceEnumerator_GetDefaultAudioEndpoint(devenum,
                 flow, eCommunications, &voicecom_dev);
+#endif
 
         for(n = 0; n < *devcount; ++n){
             IMMDevice *device;
@@ -640,9 +662,9 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
             hr = WINMM_InitMMDevice(flow, device, &(*devices)[n], n);
             if(SUCCEEDED(hr)){
                 (*map)[n] = &(*devices)[n];
-                if(device == def_dev)
+                if(def_dev && !lstrcmpiW((*devices)[n].dev_id, def_dev))
                     def_idx = n;
-                if(device == voicecom_dev)
+                if(voicecom_dev && !lstrcmpiW((*devices)[n].dev_id, voicecom_dev))
                     *voicecom_id = n;
             }
             IMMDevice_Release(device);
@@ -650,10 +672,8 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
                 break;
         }
 
-        if(voicecom_dev)
-            IMMDevice_Release(voicecom_dev);
-        if(def_dev)
-            IMMDevice_Release(def_dev);
+        CoTaskMemFree(voicecom_dev);
+        CoTaskMemFree(def_dev);
 
         if(FAILED(hr)){
             free_unpublished_devices(*devices, *map, *devcount);

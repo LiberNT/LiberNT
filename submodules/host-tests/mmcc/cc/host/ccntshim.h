@@ -159,6 +159,16 @@ typedef struct _IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; } IO_S
 extern ULONG CcMapDataWait, CcMapDataNoWait, CcPinReadWait, CcPinReadNoWait, CcPinMappedDataCount;
 extern ULONG CcFastReadNoWait, CcFastReadWait;
 
+typedef struct _CC_HOST_PRCB
+{
+    ULONG CcCopyReadWait;
+    ULONG CcCopyReadNoWait;
+    ULONG CcCopyReadNoWaitMiss;
+} CC_HOST_PRCB;
+
+extern _Thread_local CC_HOST_PRCB CcHostPrcb;
+#define KeGetCurrentPrcb() (&CcHostPrcb)
+
 typedef struct _CC_HOST_EXCEPTION
 {
     jmp_buf Jump;

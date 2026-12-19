@@ -642,10 +642,15 @@ static void StartDirectXProbes(void)
 static void OrderGraphEngines(GpuSnapshot* gpu)
 {
     ULONG engineTypes[TM_MAX_GPU_ENGINES];
+    double utilization[TM_MAX_GPU_ENGINES];
 
     for (int i = 0; i < gpu->engineCount; i++)
-        engineTypes[i] = gpu->engines[i].engineType;
-    TmGpuGraphEngines(engineTypes, gpu->engineCount, gpu->graphEngines, _countof(gpu->graphEngines));
+    {
+        const GpuEngineSnapshot& engine = gpu->engines[i];
+        engineTypes[i] = engine.engineType;
+        utilization[i] = engine.hasUtilization ? engine.utilPct : -1.0;
+    }
+    TmGpuGraphEngines(engineTypes, utilization, gpu->engineCount, gpu->graphEngines, _countof(gpu->graphEngines));
 }
 
 static void CollectEngines(GpuSnapshot* gpu, D3DKMT_HANDLE hAdapter,
@@ -679,10 +684,12 @@ static void CollectEngines(GpuSnapshot* gpu, D3DKMT_HANDLE hAdapter,
         info.pPrivateDriverData = &metadata;
         info.PrivateDriverDataSize = sizeof(metadata);
         if (NT_SUCCESS(pQueryAdapterInfo(&info)))
+        {
             EngineName(metadata.NodeData, (int)node, engine->name, _countof(engine->name));
+            engine->engineType = (ULONG)metadata.NodeData.EngineType;
+        }
         else if (!engine->name[0])
             StringCchPrintfW(engine->name, _countof(engine->name), L"Engine %u", node);
-        engine->engineType = (ULONG)metadata.NodeData.EngineType;
 
         ZeroMemory(&stats, sizeof(stats));
         stats.Type = D3DKMT_QUERYSTATISTICS_NODE;
@@ -728,11 +735,8 @@ static void CollectEngines(GpuSnapshot* gpu, D3DKMT_HANDLE hAdapter,
         if (util > gpu->utilPct)
             gpu->utilPct = util;
     }
-    for (node = nodeCount; node < TM_MAX_GPU_ENGINES; ++node)
-    {
-        gpu->engines[node].counterValid = FALSE;
-        gpu->engines[node].hasUtilization = FALSE;
-    }
+    for (node = nodeCount; node < (ULONG)gpu->engineCount; ++node)
+        ZeroMemory(&gpu->engines[node], sizeof(gpu->engines[node]));
     gpu->engineCount = (int)nodeCount;
     OrderGraphEngines(gpu);
 }
@@ -849,7 +853,7 @@ static void CollectAdapter(GpuSnapshot* gpu, D3DKMT_HANDLE hAdapter)
     D3DKMT_QUERYADAPTERINFO info;
     D3DKMT_ADAPTERADDRESS address;
     ULONG segmentCount = 0;
-    ULONG nodeCount = 0;
+    ULONG nodeCount = gpu->engineCount;
 
     ZeroMemory(&stats, sizeof(stats));
     stats.Type = D3DKMT_QUERYSTATISTICS_ADAPTER;

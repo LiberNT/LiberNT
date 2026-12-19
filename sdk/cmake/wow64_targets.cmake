@@ -109,6 +109,7 @@ set(WOW64_I386_EXECUTABLES
     regedt32
     regsvr32
     replace
+    robocopy
     route
     runas
     rundll32

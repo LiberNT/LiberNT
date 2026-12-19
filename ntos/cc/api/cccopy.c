@@ -106,15 +106,23 @@ CcCopyRead(
         Length = (ULONG)(NtMap->Map.FileSize - Offset);
     }
 
-    if (!Wait && Length != 0 && !NtMap->Map.Ops.IsResident(NtMap->Map.Context, Offset, Length))
+    if (Length != 0)
     {
-        CcFastReadNoWait++;
-        CcNtDereferenceMap(NtMap);
-        return FALSE;
+        if (Wait)
+        {
+            InterlockedIncrement((volatile LONG *)&KeGetCurrentPrcb()->CcCopyReadWait);
+        }
+        else
+        {
+            InterlockedIncrement((volatile LONG *)&KeGetCurrentPrcb()->CcCopyReadNoWait);
+            if (!NtMap->Map.Ops.IsResident(NtMap->Map.Context, Offset, Length))
+            {
+                InterlockedIncrement((volatile LONG *)&KeGetCurrentPrcb()->CcCopyReadNoWaitMiss);
+                CcNtDereferenceMap(NtMap);
+                return FALSE;
+            }
+        }
     }
-
-    if (Wait)
-        CcFastReadWait++;
 
     Status = (Length != 0) ? CcCopyRange(&NtMap->Map, Offset, Length, FALSE, CcNtMove, &Move, &Moved)
                            : STATUS_SUCCESS;
