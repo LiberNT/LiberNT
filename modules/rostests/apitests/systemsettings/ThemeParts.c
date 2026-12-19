@@ -103,7 +103,7 @@ SettingsPath(PWSTR Path)
 static BOOL
 DumpPersonalization(VOID)
 {
-    static const WCHAR Prefix[] = L"SETDUMP: personalization;themes";
+    static const WCHAR Prefix[] = L"SETDUMP: personalization;colors";
     WCHAR Path[MAX_PATH], Command[MAX_PATH * 2], Text[1024];
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;

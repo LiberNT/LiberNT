@@ -26,6 +26,7 @@ list(APPEND SOURCE
     ThemeChoice.c
     ThemeParts.c
     ThemePick.c
+    ThemesPage.c
     testlist.c
     ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/arrangectl.c
     ${REACTOS_SOURCE_DIR}/base/applications/systemsettings/arrangeacc.c)

@@ -14,6 +14,7 @@ extern "C"
 #include <uxtheme.h>
 #include <uxundoc.h>
 #include <libernt/lnttheme.h>
+#include <libernt/lntspi.h>
 #include <shobjidl.h>
 #include <algorithm>
 
@@ -317,8 +318,8 @@ ApplyThemeChoice(int Index, const std::vector<std::wstring> &Ids)
         pApply(Ids[Index - 2].c_str());
 }
 
-static void
-AddThemeChoice(PageBuilder &page, ThemeList Themes)
+static SettingRow &
+AddThemeChoice(PageBuilder &page, ThemeList Themes, std::vector<std::wstring> *Known = NULL)
 {
     std::vector<std::wstring> Options, Ids;
     std::wstring Current = ThemeSelection(LNT_THEME_VALUE_GLOBAL);
@@ -336,8 +337,12 @@ AddThemeChoice(PageBuilder &page, ThemeList Themes)
         if (Selected == 0 && !lstrcmpiW(Current.c_str(), Themes[i].first.c_str()))
             Selected = (int)i + 2;
     }
-    page.Choice(Str(IDS_THEME), Str(IDS_THEME_DESC), L"paint_brush_20_regular", Options, Selected,
-                [Ids](int index) { ApplyThemeChoice(index, Ids); }).Keywords = Str(IDS_THEME_KEYWORDS);
+    if (Known)
+        *Known = Ids;
+    SettingRow &Row = page.Choice(Str(IDS_THEME), Str(IDS_THEME_DESC), L"paint_brush_20_regular", Options, Selected,
+                                  [Ids](int index) { ApplyThemeChoice(index, Ids); });
+    Row.Keywords = Str(IDS_THEME_KEYWORDS);
+    return Row;
 }
 
 static void
@@ -413,6 +418,13 @@ AddThemePart(PageBuilder &page, UINT Title, UINT Detail, LPCWSTR Icon, LNT_THEME
     AddPartChoice(page, Title, Detail, Icon, Parts, Selected, Enabled);
 }
 
+static void
+AddTransparency(PageBuilder &page, DWORD Effects)
+{
+    page.Toggle(Str(IDS_TRANSPARENCY), Str(IDS_TRANSPARENCY_DESC), L"window_apps_20_regular",
+                (Effects & DWM_EFFECT_ACRYLIC) != 0, [](int on) { SetEffect(DWM_EFFECT_ACRYLIC, on != 0); });
+}
+
 void
 BuildPersonalization(PageBuilder &page)
 {
@@ -445,6 +457,8 @@ BuildPersonalization(PageBuilder &page)
     {
         AddThemeMode(page, modes);
     }
+    page.Navigate(Str(IDS_THEMES), Str(IDS_THEMES_DESC), L"paint_brush_20_regular", PageId::Themes).Keywords =
+        Str(IDS_THEME_KEYWORDS);
 
     page.Group(Str(IDS_OPT_LOOK_GROUP));
     AddThemeLookOptions(page);
@@ -465,8 +479,7 @@ BuildPersonalization(PageBuilder &page)
     }
 
     page.Group(Str(IDS_VISUAL_EFFECTS));
-    page.Toggle(Str(IDS_TRANSPARENCY), Str(IDS_TRANSPARENCY_DESC), L"window_apps_20_regular",
-                (effects & DWM_EFFECT_ACRYLIC) != 0, [](int on) { SetEffect(DWM_EFFECT_ACRYLIC, on != 0); });
+    AddTransparency(page, effects);
     page.Toggle(Str(IDS_ANIMATIONS), Str(IDS_ANIMATIONS_DESC), L"slide_text_20_regular",
                 (effects & DWM_EFFECT_ANIMATIONS) != 0, [](int on) { SetEffect(DWM_EFFECT_ANIMATIONS, on != 0); });
     page.Toggle(Str(IDS_SHADOWS), Str(IDS_SHADOWS_DESC), L"window_multiple_20_regular",
@@ -856,6 +869,561 @@ BuildBackground(PageBuilder &page)
                             SetBackgroundColor(BackgroundColors[index]);
                     });
     }
+}
+
+struct PreviewColors
+{
+    COLORREF Desktop;
+    COLORREF Panel;
+    COLORREF Title;
+    COLORREF View;
+    COLORREF Text;
+    COLORREF Accent;
+};
+
+static COLORREF
+MixColors(COLORREF From, COLORREF To, int Percent)
+{
+    return RGB(GetRValue(From) + (GetRValue(To) - GetRValue(From)) * Percent / 100,
+               GetGValue(From) + (GetGValue(To) - GetGValue(From)) * Percent / 100,
+               GetBValue(From) + (GetBValue(To) - GetBValue(From)) * Percent / 100);
+}
+
+/* Id: a global theme, an empty string for LiberNT's own look, or NULL for Classic.
+ * Active: that theme is in use, so take its colours with the accent the user has. */
+static PreviewColors
+ThemePreviewColors(LPCWSTR Id, bool Active = false)
+{
+    typedef HRESULT(WINAPI *PFN_LOAD)(PCWSTR, HLNTCOLORS *);
+    typedef HRESULT(WINAPI *PFN_LOAD_ACTIVE)(HLNTCOLORS *);
+    typedef VOID(WINAPI *PFN_CLOSE)(HLNTCOLORS);
+    typedef HRESULT(WINAPI *PFN_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
+    typedef HRESULT(WINAPI *PFN_WM_COLOR)(HLNTCOLORS, LNT_WM_COLOR, COLORREF *);
+    static const PreviewColors Classic = { RGB(0x3A, 0x6E, 0xA5), RGB(0xD4, 0xD0, 0xC8), RGB(0x0A, 0x24, 0x6A),
+                                           RGB(0xFF, 0xFF, 0xFF), RGB(0, 0, 0), RGB(0x0A, 0x24, 0x6A) };
+    static const PreviewColors Light = { RGB(0x9C, 0xC3, 0xEC), RGB(0xF3, 0xF3, 0xF3), RGB(0xF3, 0xF3, 0xF3),
+                                         RGB(0xFF, 0xFF, 0xFF), RGB(0x1B, 0x1B, 0x1B), RGB(0x00, 0x5F, 0xB8) };
+    static const PreviewColors Dark = { RGB(0x1F, 0x3A, 0x5C), RGB(0x20, 0x20, 0x20), RGB(0x20, 0x20, 0x20),
+                                        RGB(0x2B, 0x2B, 0x2B), RGB(0xFF, 0xFF, 0xFF), RGB(0x60, 0xCD, 0xFF) };
+    HMODULE Engine = ThemeEngine();
+    PFN_LOAD pLoad = Engine ? (PFN_LOAD)GetProcAddress(Engine, "LntThemeLoadGlobalColorScheme") : NULL;
+    PFN_LOAD_ACTIVE pActive = Engine ? (PFN_LOAD_ACTIVE)GetProcAddress(Engine, "LntThemeLoadActiveColorScheme") : NULL;
+    PFN_CLOSE pClose = Engine ? (PFN_CLOSE)GetProcAddress(Engine, "LntThemeCloseColorScheme") : NULL;
+    PFN_COLOR pColor = Engine ? (PFN_COLOR)GetProcAddress(Engine, "LntThemeGetSchemeColor") : NULL;
+    PFN_WM_COLOR pWmColor = Engine ? (PFN_WM_COLOR)GetProcAddress(Engine, "LntThemeGetWmColor") : NULL;
+    PreviewColors Colors = DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK ? Dark : Light;
+    HLNTCOLORS Scheme = NULL;
+
+    if (!Id)
+        return Classic;
+    if (!*Id || !pLoad || !pActive || !pClose || !pColor || !pWmColor ||
+        FAILED(Active ? pActive(&Scheme) : pLoad(Id, &Scheme)) || !Scheme)
+        return Colors;
+    pColor(Scheme, LntColorSetWindow, LntColorStateActive, LntBackgroundNormal, &Colors.Panel);
+    Colors.Title = Colors.Panel;
+    pWmColor(Scheme, LntWmActiveBackground, &Colors.Title);
+    pColor(Scheme, LntColorSetView, LntColorStateActive, LntBackgroundNormal, &Colors.View);
+    pColor(Scheme, LntColorSetView, LntColorStateActive, LntForegroundNormal, &Colors.Text);
+    pColor(Scheme, LntColorSetSelection, LntColorStateActive, LntBackgroundNormal, &Colors.Accent);
+    Colors.Desktop = MixColors(Colors.Panel, Colors.Accent, 35);
+    pClose(Scheme);
+    return Colors;
+}
+
+struct PreviewShape
+{
+    LNT_THEME_PREVIEW Theme;
+    bool Classic;
+    bool Aero;
+};
+
+/* Id: as for ThemePreviewColors */
+static PreviewShape
+ThemePreviewShape(LPCWSTR Id)
+{
+    typedef HRESULT(WINAPI *PFN_PREVIEW)(PCWSTR, PLNT_THEME_PREVIEW);
+    PFN_PREVIEW pPreview =
+        ThemeEngine() ? (PFN_PREVIEW)GetProcAddress(ThemeEngine(), "LntThemeGetGlobalPreview") : NULL;
+    PreviewShape Shape = {};
+
+    Shape.Classic = !Id;
+    if (Id && *Id && pPreview && pPreview(Id, &Shape.Theme) == S_OK)
+        return Shape;
+    Shape.Theme.Shadow = !Shape.Classic;
+    Shape.Aero = !Shape.Classic;
+    return Shape;
+}
+
+/* Draws the parts of the desktop in a theme's picture, in units of a 400 pixel wide screen */
+class PreviewCanvas
+{
+public:
+    PreviewCanvas(Gdiplus::Graphics &Graphics) : m_Graphics(Graphics)
+    {
+    }
+
+    void Box(float X, float Y, float Width, float Height, COLORREF Color, float Radius = 0.0f, BYTE Alpha = 255)
+    {
+        Gdiplus::SolidBrush Brush(Paint(Color, Alpha));
+
+        if (Radius <= 0.0f)
+        {
+            m_Graphics.FillRectangle(&Brush, X, Y, Width, Height);
+            return;
+        }
+        Gdiplus::GraphicsPath Path(Gdiplus::FillModeAlternate);
+
+        Round(Path, X, Y, Width, Height, Radius);
+        m_Graphics.FillPath(&Brush, &Path);
+    }
+
+    void Frame(float X, float Y, float Width, float Height, COLORREF Color, float Radius = 0.0f, float Thick = 1.0f)
+    {
+        Gdiplus::Pen Pen(Paint(Color, 255), Thick);
+        Gdiplus::GraphicsPath Path(Gdiplus::FillModeAlternate);
+
+        Round(Path, X + Thick / 2, Y + Thick / 2, Width - Thick, Height - Thick, Radius);
+        m_Graphics.DrawPath(&Pen, &Path);
+    }
+
+    void Line(float X1, float Y1, float X2, float Y2, COLORREF Color, float Thick = 1.6f)
+    {
+        Gdiplus::Pen Pen(Paint(Color, 255), Thick);
+
+        m_Graphics.DrawLine(&Pen, X1, Y1, X2, Y2);
+    }
+
+    /* A raised or sunken edge of the Classic look */
+    void Edge(float X, float Y, float Width, float Height, bool Raised)
+    {
+        const COLORREF Light = RGB(255, 255, 255), Dark = RGB(0x70, 0x6C, 0x64);
+
+        Box(X, Y, Width, 1.5f, Raised ? Light : Dark);
+        Box(X, Y, 1.5f, Height, Raised ? Light : Dark);
+        Box(X, Y + Height - 1.5f, Width, 1.5f, Raised ? Dark : Light);
+        Box(X + Width - 1.5f, Y, 1.5f, Height, Raised ? Dark : Light);
+    }
+
+    void Folder(float X, float Y, float Size)
+    {
+        Box(X, Y + Size * 0.12f, Size * 0.5f, Size * 0.4f, RGB(0xE0, 0x9A, 0x12), Size * 0.1f);
+        Box(X, Y + Size * 0.26f, Size, Size * 0.62f, RGB(0xFF, 0xC0, 0x33), Size * 0.1f);
+    }
+
+    void Terminal(float X, float Y, float Size)
+    {
+        Box(X, Y + Size * 0.08f, Size, Size * 0.84f, RGB(0x4A, 0x4A, 0x4A), Size * 0.14f);
+        Line(X + Size * 0.22f, Y + Size * 0.3f, X + Size * 0.44f, Y + Size * 0.5f, RGB(255, 255, 255), Size * 0.1f);
+        Line(X + Size * 0.44f, Y + Size * 0.5f, X + Size * 0.22f, Y + Size * 0.7f, RGB(255, 255, 255), Size * 0.1f);
+        Line(X + Size * 0.52f, Y + Size * 0.7f, X + Size * 0.8f, Y + Size * 0.7f, RGB(255, 255, 255), Size * 0.1f);
+    }
+
+    void Logo(float X, float Y, float Size, COLORREF Color, COLORREF Back)
+    {
+        Frame(X + Size * 0.28f, Y, Size * 0.72f, Size * 0.72f, Color, 0.0f, Size * 0.17f);
+        Box(X, Y + Size * 0.28f, Size * 0.72f, Size * 0.72f, Back);
+        Frame(X, Y + Size * 0.28f, Size * 0.72f, Size * 0.72f, Color, 0.0f, Size * 0.17f);
+    }
+
+    void Clip(float X, float Y, float Width, float Height, float Radius)
+    {
+        Gdiplus::GraphicsPath Path(Gdiplus::FillModeAlternate);
+
+        Round(Path, X, Y, Width, Height, Radius);
+        m_Graphics.SetClip(&Path);
+    }
+
+    void Unclip()
+    {
+        m_Graphics.ResetClip();
+    }
+
+private:
+    static Gdiplus::Color Paint(COLORREF Color, BYTE Alpha)
+    {
+        return Gdiplus::Color(Alpha, GetRValue(Color), GetGValue(Color), GetBValue(Color));
+    }
+
+    static void Round(Gdiplus::GraphicsPath &Path, float X, float Y, float Width, float Height, float Radius)
+    {
+        float Size = min(Radius * 2.0f, min(Width, Height));
+
+        if (Size <= 0.0f)
+        {
+            Path.AddRectangle(Gdiplus::RectF(X, Y, Width, Height));
+            return;
+        }
+        Path.AddArc(X, Y, Size, Size, 180.0f, 90.0f);
+        Path.AddArc(X + Width - Size, Y, Size, Size, 270.0f, 90.0f);
+        Path.AddArc(X + Width - Size, Y + Height - Size, Size, Size, 0.0f, 90.0f);
+        Path.AddArc(X, Y + Height - Size, Size, Size, 90.0f, 90.0f);
+        Path.CloseFigure();
+    }
+
+    Gdiplus::Graphics &m_Graphics;
+};
+
+static bool
+IsDarkColor(COLORREF Color)
+{
+    return GetRValue(Color) * 299 + GetGValue(Color) * 587 + GetBValue(Color) * 114 < 128000;
+}
+
+static void
+DrawPreviewCaption(PreviewCanvas &Canvas, const PreviewColors &Colors, const PreviewShape &Shape, float Right, float Top,
+                   float Height)
+{
+    COLORREF Glyph = IsDarkColor(Colors.Title) ? RGB(255, 255, 255) : RGB(0x20, 0x20, 0x20);
+    float Middle = Top + Height / 2;
+
+    if (Shape.Classic)
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            float X = Right - 20 - (2 - i) * 17 - (i < 2 ? 2 : 0), Y = Middle - 7;
+
+            Canvas.Box(X, Y, 16, 14, Colors.Panel);
+            Canvas.Edge(X, Y, 16, 14, true);
+            if (i == 0)
+                Canvas.Line(X + 4, Y + 10, X + 10, Y + 10, 0, 2);
+            else if (i == 1)
+                Canvas.Frame(X + 4, Y + 3, 8, 7, 0, 0, 1.5f);
+            else
+            {
+                Canvas.Line(X + 5, Y + 4, X + 11, Y + 10, 0);
+                Canvas.Line(X + 11, Y + 4, X + 5, Y + 10, 0);
+            }
+        }
+        return;
+    }
+    if (Shape.Aero || Shape.Theme.Caption == LntCaptionOxygen)
+    {
+        COLORREF Button = MixColors(Colors.Title, IsDarkColor(Colors.Title) ? RGB(255, 255, 255) : RGB(0, 0, 0), 22);
+
+        Canvas.Box(Right - 78, Top, 22, 14, Button);
+        Canvas.Box(Right - 55, Top, 22, 14, Button);
+        Canvas.Box(Right - 32, Top, 26, 14, RGB(0xC4, 0x32, 0x2B));
+        Canvas.Line(Right - 71, Top + 9, Right - 63, Top + 9, RGB(255, 255, 255), 2);
+        Canvas.Frame(Right - 48, Top + 4, 8, 7, RGB(255, 255, 255), 0, 1.6f);
+        Canvas.Line(Right - 22, Top + 4, Right - 16, Top + 10, RGB(255, 255, 255), 1.8f);
+        Canvas.Line(Right - 16, Top + 4, Right - 22, Top + 10, RGB(255, 255, 255), 1.8f);
+        return;
+    }
+    if (Shape.Theme.Caption == LntCaptionBreeze)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            float X = Right - 54 + i * 19, Tip = i ? -2.5f : 2.5f;
+
+            Canvas.Line(X - 5, Middle - Tip, X, Middle + Tip, Glyph);
+            Canvas.Line(X, Middle + Tip, X + 5, Middle - Tip, Glyph);
+        }
+    }
+    else
+    {
+        Canvas.Line(Right - 64, Middle, Right - 55, Middle, Glyph);
+        Canvas.Frame(Right - 42, Middle - 4.5f, 9, 9, Glyph, 0, 1.5f);
+    }
+    Canvas.Line(Right - 20, Middle - 4.5f, Right - 11, Middle + 4.5f, Glyph);
+    Canvas.Line(Right - 11, Middle - 4.5f, Right - 20, Middle + 4.5f, Glyph);
+}
+
+static void
+DrawPreviewWindow(PreviewCanvas &Canvas, const PreviewColors &Colors, const PreviewShape &Shape, float Left, float Top,
+                  float Width, float Height)
+{
+    const bool Plain = !Shape.Classic && !Shape.Aero && Shape.Theme.Caption == LntCaptionPlain;
+    const bool Solid = Shape.Classic || (!Shape.Aero && !Shape.Theme.HasShellColors);
+    const float Radius = Shape.Classic ? 0.0f : Shape.Theme.CornerRadius ? Shape.Theme.CornerRadius * 0.75f : 5.0f;
+    const float Caption = Shape.Classic ? 22.0f : 26.0f, Side = 84.0f, Field = Plain ? 8.0f : Shape.Classic ? 0.0f : 2.0f;
+    const float Row = Plain ? 4.0f : Shape.Classic ? 0.0f : 2.0f;
+    const COLORREF Line = MixColors(Colors.View, Colors.Text, 45);
+    const COLORREF Accents[] = { RGB(0x2B, 0x88, 0xD8), RGB(0x2E, 0xA0, 0x6B), RGB(0xE0, 0x6C, 0x3C), RGB(0x8A, 0x5C, 0xD0) };
+    COLORREF Sidebar = Shape.Classic || Shape.Theme.HasShellColors ? Colors.Panel : Colors.View;
+    COLORREF Selected = Solid ? Colors.Accent : MixColors(Sidebar, Colors.Text, 14);
+    float Body = Top + Caption, Bottom = Top + Height, X = Left + Side;
+
+    if (Shape.Theme.HasShellColors)
+    {
+        Sidebar = Shape.Theme.Glass ? MixColors(Shape.Theme.Window, Colors.Desktop, 55) : Shape.Theme.Window;
+        Selected = Shape.Theme.Glass ? MixColors(Sidebar, Colors.Text, 14) : Shape.Theme.Selected;
+    }
+    if (Shape.Theme.Shadow)
+    {
+        for (int i = 5; i > 0; i--)
+            Canvas.Box(Left - i, Top - i + 3, Width + i * 2, Height + i * 2, 0, Radius + i, 14);
+    }
+    Canvas.Box(Left - 1, Top - 1, Width + 2, Height + 2, MixColors(Colors.Panel, Colors.Text, Shape.Classic ? 45 : 22),
+               Radius > 0 ? Radius + 1 : 0);
+    Canvas.Clip(Left, Top, Width, Height, Radius);
+    Canvas.Box(Left, Top, Width, Height, Colors.View);
+    Canvas.Box(Left, Top, Width, Caption, Colors.Title);
+    if (Shape.Classic)
+        Canvas.Edge(Left, Top, Width, Height, true);
+    Canvas.Box(Left + (Shape.Classic ? 2 : 0), Body, Side, Height - Caption - (Shape.Classic ? 2 : 0), Sidebar);
+    if (Shape.Theme.Glass)
+        Canvas.Box(Left, Top, Side, Caption, Sidebar);
+    Canvas.Folder(Left + 9, Top + Caption / 2 - 6, 12);
+    Canvas.Box(Left + 26, Top + Caption / 2 - 2.5f, 42, 5,
+               IsDarkColor(Shape.Theme.Glass ? Sidebar : Colors.Title) ? RGB(255, 255, 255) : RGB(0x40, 0x40, 0x40), 2.5f);
+    DrawPreviewCaption(Canvas, Colors, Shape, Left + Width, Top, Caption);
+
+    for (int i = 0; i < 4; i++)
+    {
+        float Y = Body + 7 + i * 22;
+
+        if (Y + 18 > Bottom)
+            break;
+        if (i == 1)
+            Canvas.Box(Left + 5, Y, Side - 10, 18, Selected, Row);
+        Canvas.Box(Left + 11, Y + 4, 10, 10, Accents[i], 2);
+        Canvas.Box(Left + 27, Y + 6.5f, i % 2 ? 34.0f : 42.0f, 5,
+                   i == 1 && Solid ? (IsDarkColor(Colors.Accent) ? RGB(255, 255, 255) : RGB(0x20, 0x20, 0x20)) :
+                                     MixColors(Sidebar, Colors.Text, 60), 2.5f);
+    }
+
+    Canvas.Box(X + 12, Body + 8, Width - Side - 24, 17, MixColors(Colors.View, Colors.Text, Shape.Classic ? 0 : 6), Field);
+    if (Shape.Classic)
+        Canvas.Edge(X + 12, Body + 8, Width - Side - 24, 17, false);
+    else
+        Canvas.Frame(X + 12, Body + 8, Width - Side - 24, 17, MixColors(Colors.View, Colors.Text, 18), Field);
+    Canvas.Box(X + 21, Body + 14, 58, 5, MixColors(Colors.View, Colors.Text, 32), 2.5f);
+    for (int i = 0; Body + 33 + i * 19 + 14 < Bottom - 30; i++)
+    {
+        float Y = Body + 33 + i * 19;
+
+        Canvas.Folder(X + 14, Y, 14);
+        Canvas.Box(X + 35, Y + 5, i % 2 ? 48.0f : 66.0f, 5, Line, 2.5f);
+        Canvas.Box(X + Width - Side - 62, Y + 5, 40, 5, MixColors(Colors.View, Colors.Text, 25), 2.5f);
+    }
+    if (Shape.Classic)
+    {
+        Canvas.Box(X + 14, Bottom - 24, 13, 13, Colors.View);
+        Canvas.Edge(X + 14, Bottom - 24, 13, 13, false);
+        Canvas.Line(X + 17, Bottom - 18, X + 20, Bottom - 15, Colors.Text, 2);
+        Canvas.Line(X + 20, Bottom - 15, X + 25, Bottom - 21, Colors.Text, 2);
+    }
+    else
+    {
+        Canvas.Box(X + 14, Bottom - 25, 28, 14, Colors.Accent, 7);
+        Canvas.Box(X + 30, Bottom - 23, 10, 10, IsDarkColor(Colors.Accent) ? RGB(255, 255, 255) : RGB(0x20, 0x20, 0x20), 5);
+    }
+    {
+        float Wide = 56, Left2 = Left + Width - Wide - 12, Y = Bottom - 27;
+        COLORREF Face = Shape.Classic ? Colors.Panel : Colors.Accent;
+
+        Canvas.Box(Left2, Y, Wide, 18, Face, Plain ? (Shape.Theme.Glass ? 9.0f : 5.0f) : Field);
+        if (Shape.Classic)
+            Canvas.Edge(Left2, Y, Wide, 18, true);
+        Canvas.Box(Left2 + 13, Y + 6.5f, Wide - 26, 5, IsDarkColor(Face) ? RGB(255, 255, 255) : RGB(0x20, 0x20, 0x20), 2.5f);
+    }
+    Canvas.Unclip();
+}
+
+static void
+DrawPreviewTaskbar(PreviewCanvas &Canvas, const PreviewColors &Colors, const PreviewShape &Shape, float Width, float Height,
+                   float Inset)
+{
+    const bool Oxygen = Shape.Theme.Caption == LntCaptionOxygen, Dock = Shape.Theme.Panel.LengthMode == LntPanelLengthFit;
+    const LNT_PANEL_ALIGNMENT Align = Shape.Theme.Panel.Alignment;
+    const float Tall = Shape.Classic ? 24.0f : Dock ? 34.0f : 30.0f, Top = Height - Tall, Icon = 16.0f;
+    const float Step = Shape.Classic ? 0.0f : 32.0f, Y = Top + (Tall - Icon) / 2;
+    COLORREF Bar = Oxygen ? RGB(0, 0, 0) : Shape.Theme.Glass ? MixColors(Colors.Panel, Colors.Desktop, 40) :
+                   Shape.Theme.HasShellColors ? Shape.Theme.Window : Colors.Panel;
+    COLORREF Ink = IsDarkColor(Bar) ? RGB(255, 255, 255) : RGB(0x30, 0x30, 0x30);
+    float X = Inset + 12, Right = Width - Inset;
+
+    Canvas.Box(0, Top, Width, Tall, Bar);
+    Canvas.Box(0, Top, Width, 1, MixColors(Bar, Shape.Classic ? RGB(255, 255, 255) : Ink, Shape.Classic ? 100 : 14));
+    if (Shape.Classic)
+    {
+        Canvas.Edge(Inset + 4, Top + 4, 44, 17, true);
+        Canvas.Logo(Inset + 8, Top + 7, 11, RGB(0x00, 0x78, 0xC8), Bar);
+        Canvas.Box(Inset + 23, Top + 10, 19, 5, Ink);
+        for (int i = 0; i < 2; i++)
+        {
+            X = Inset + 54 + i * 80;
+            Canvas.Box(X, Top + 4, 76, 17, MixColors(Bar, RGB(255, 255, 255), i ? 45 : 0));
+            Canvas.Edge(X, Top + 4, 76, 17, !i);
+            if (i)
+                Canvas.Folder(X + 5, Top + 7, 11);
+            else
+                Canvas.Terminal(X + 5, Top + 7, 11);
+            Canvas.Box(X + 21, Top + 10, 44, 5, Ink);
+        }
+        Canvas.Edge(Right - 70, Top + 4, 66, 17, false);
+        Canvas.Box(Right - 62, Top + 8, 9, 9, RGB(0x2B, 0x88, 0xD8));
+        Canvas.Box(Right - 44, Top + 10, 32, 5, Ink);
+        return;
+    }
+    if (Dock && Align == LntPanelAlignCenter)
+        X = (Width - Step * 2 - Icon) / 2;
+    else if (Dock && Align == LntPanelAlignRight)
+        X = Right - 100 - Step * 2 - Icon;
+    Canvas.Logo(X, Y, Icon, Shape.Aero ? Ink : RGB(0x00, 0x78, 0xC8), Bar);
+    for (int i = 1; i < 3; i++)
+    {
+        float At = X + Step * i;
+
+        if (Shape.Aero)
+            Canvas.Frame(At - 7, Top + 2, 30, Tall - 3, MixColors(Bar, Ink, 30));
+        if (Shape.Aero || (i == 2 && !Dock && Shape.Theme.RunningDots == 0))
+            Canvas.Box(At - 7, Top + 2, 30, Tall - 3, Shape.Aero || Oxygen ? Ink : Colors.Accent, 0, i == 2 ? 70 : 20);
+        else if (i == 2)
+            Canvas.Box(At - 6, Y - 6, 28, 28, Dock ? Ink : Colors.Accent, Dock ? 14.0f : 6.0f, Dock ? 45 : 35);
+        if (i == 1)
+            Canvas.Terminal(At, Y, Icon);
+        else
+            Canvas.Folder(At, Y, Icon);
+        if (Dock)
+            Canvas.Box(At + Icon / 2 - 1.5f, Height - 6, 3, 3, Ink, 1.5f);
+        else if (Shape.Theme.RunningDots)
+            Canvas.Box(At + (i == 2 ? 2.0f : 5.0f), Height - 4, i == 2 ? 12.0f : 6.0f, 3, i == 2 ? Colors.Accent : Ink, 1.5f);
+    }
+    Canvas.Frame(Right - 84, Top + Tall / 2 - 5, 12, 9, Ink, 1, 1.6f);
+    Canvas.Box(Right - 64, Top + Tall / 2 - 2, 4, 5, Ink);
+    Canvas.Line(Right - 60, Top + Tall / 2 - 5, Right - 60, Top + Tall / 2 + 6, Ink, 2);
+    Canvas.Box(Right - 46, Top + Tall / 2 - 6, 34, 4, Ink, 2);
+    Canvas.Box(Right - 40, Top + Tall / 2 + 2, 28, 4, Ink, 2);
+}
+
+/* A drawn desktop with a window and the taskbar in the theme's colours and shapes. Screen: larger, with the wallpaper. */
+static HBITMAP
+ThemePicture(PreviewColors Colors, const PreviewShape &Shape, bool Screen, HBITMAP Wallpaper)
+{
+    const int Width = Screen ? 492 : 400, Height = Screen ? 292 : 200;
+    BITMAPINFO Info = { { sizeof(BITMAPINFOHEADER), Width, -Height, 1, 32, BI_RGB } };
+    HDC Dc = CreateCompatibleDC(NULL);
+    PVOID Bits = NULL;
+    HBITMAP Picture = CreateDIBSection(NULL, &Info, DIB_RGB_COLORS, &Bits, NULL, 0);
+    HGDIOBJ Old;
+    BITMAP Source;
+    RECT All = { 0, 0, Width, Height };
+
+    if (!Dc || !Picture)
+    {
+        if (Dc)
+            DeleteDC(Dc);
+        if (Picture)
+            DeleteObject(Picture);
+        return NULL;
+    }
+    /* Oxygen's title bar is glass: it takes its colour from what is behind it */
+    if (Shape.Theme.Caption == LntCaptionOxygen)
+        Colors.Title = MixColors(Colors.Panel, Colors.Desktop, 50);
+    Old = SelectObject(Dc, Picture);
+    SetDCBrushColor(Dc, Colors.Desktop);
+    FillRect(Dc, &All, (HBRUSH)GetStockObject(DC_BRUSH));
+    if (Wallpaper && GetObjectW(Wallpaper, sizeof(Source), &Source) && Source.bmWidth > 0 && Source.bmHeight)
+    {
+        HDC From = CreateCompatibleDC(Dc);
+        int High = abs(Source.bmHeight), CropWidth = min(Source.bmWidth, (LONG)MulDiv(High, Width, Height));
+        int CropHeight = min(High, MulDiv(Source.bmWidth, Height, Width));
+
+        if (From)
+        {
+            HGDIOBJ Before = SelectObject(From, Wallpaper);
+
+            SetStretchBltMode(Dc, HALFTONE);
+            SetBrushOrgEx(Dc, 0, 0, NULL);
+            StretchBlt(Dc, 0, 0, Width, Height, From, (Source.bmWidth - CropWidth) / 2, (High - CropHeight) / 2, CropWidth,
+                       CropHeight, SRCCOPY);
+            SelectObject(From, Before);
+            DeleteDC(From);
+        }
+    }
+    GdiFlush();
+    {
+        Gdiplus::Graphics Graphics(Dc);
+        PreviewCanvas Canvas(Graphics);
+        const float Scale = Width / 400.0f, High = Height / Scale;
+
+        Graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        Graphics.ScaleTransform(Scale, Scale);
+        DrawPreviewWindow(Canvas, Colors, Shape, 52, 16, 296, High - 64);
+        /* The page cuts the sides off a tile that is narrower than its picture */
+        DrawPreviewTaskbar(Canvas, Colors, Shape, 400, High, Screen ? 0.0f : 26.0f);
+    }
+    GdiFlush();
+    for (int i = 0; i < Width * Height; i++)
+        ((PULONG)Bits)[i] |= 0xFF000000;
+    SelectObject(Dc, Old);
+    DeleteDC(Dc);
+    return Picture;
+}
+
+void
+BuildThemes(PageBuilder &page)
+{
+    ThemeList Themes[LntThemeKindLayout + 1];
+    PFN_LNT_ENUM_THEMES pEnum =
+        ThemeEngine() ? (PFN_LNT_ENUM_THEMES)GetProcAddress(ThemeEngine(), "LntThemeEnumThemes") : NULL;
+    std::wstring Current = ThemeSelection(LNT_THEME_VALUE_GLOBAL), Wallpaper, WallpaperName = Str(IDS_SOLID_COLOR);
+    PreviewColors Colors = ThemePreviewColors(page.Indexing || IsThemeActive() ? Current.c_str() : NULL, true);
+    LNTWINDOWSHADOW Shadow = { sizeof(Shadow) };
+    ULONG_PTR Corners = (ULONG_PTR)GetPropW(GetDesktopWindow(), DWM_PROP_THEME_CORNER_RADIUS);
+    DWORD Effects = DWM_EFFECT_ALL;
+    std::vector<std::wstring> Ids;
+    bool Shadows;
+
+    if (!page.Indexing)
+    {
+        DwmSettingsRead(&Effects);
+        Wallpaper = CurrentWallpaper();
+    }
+    if (!Wallpaper.empty())
+    {
+        WallpaperName = PathFindFileNameW(Wallpaper.c_str());
+        WallpaperName = WallpaperName.substr(0, WallpaperName.rfind(L'.'));
+    }
+    if (!Corners)
+        Corners = IsThemeActive() ? DWM_CORNER_RADIUS_96 : 0;
+    Shadows = (Effects & DWM_EFFECT_SHADOWS) &&
+              !(SystemParametersInfoW(SPI_GETLNTWINDOWSHADOW, 0, &Shadow, 0) && Shadow.bNone);
+    if (pEnum)
+        pEnum(CollectTheme, Themes);
+
+    page.Group().Panel = true;
+    {
+        SettingRow &Hero = page.Hero(Str(IDS_CURRENT_THEME), std::wstring(), L"paint_brush_20_regular");
+
+        Hero.Preview = true;
+        if (!page.Indexing)
+        {
+            HBITMAP Image = Wallpaper.empty() ? NULL : Thumbnail(Wallpaper, 512);
+
+            if (Wallpaper.empty())
+                Colors.Desktop = GetSysColor(COLOR_DESKTOP);
+            Hero.Picture = ThemePicture(Colors, ThemePreviewShape(IsThemeActive() ? Current.c_str() : NULL), true, Image);
+            if (Image)
+                DeleteObject(Image);
+        }
+    }
+    page.Info(Str(IDS_PAGE_BACKGROUND), WallpaperName, L"image_20_regular");
+    page.Info(Str(IDS_THEME_COLOR), Printf(L"#%02X%02X%02X", GetRValue(Colors.Accent), GetGValue(Colors.Accent),
+                                           GetBValue(Colors.Accent)), L"color_20_regular");
+    page.Info(Str(IDS_THEME_CORNERS), Format(IDS_PIXELS, (UINT)Corners), L"square_20_regular");
+    page.Info(Str(IDS_THEME_SHADOWS), Str(Shadows ? IDS_ON : IDS_NONE), L"window_multiple_20_regular");
+
+    page.Group(Str(IDS_CURRENT_THEME));
+    {
+        SettingRow &Gallery = AddThemeChoice(page, Themes[LntThemeKindGlobal], &Ids);
+
+        Gallery.Style = ChoiceStyle::Gallery;
+        Gallery.Icon = NULL;
+        if (!page.Indexing)
+        {
+            Gallery.Pictures.push_back(ThemePicture(ThemePreviewColors(L""), ThemePreviewShape(L""), false, NULL));
+            Gallery.Pictures.push_back(ThemePicture(ThemePreviewColors(NULL), ThemePreviewShape(NULL), false, NULL));
+            for (const std::wstring &Id : Ids)
+                Gallery.Pictures.push_back(
+                    ThemePicture(ThemePreviewColors(Id.c_str()), ThemePreviewShape(Id.c_str()), false, NULL));
+        }
+    }
+
+    page.Group(Str(IDS_VISUAL_EFFECTS));
+    AddTransparency(page, Effects);
 }
 
 struct ScreenSaver

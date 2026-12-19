@@ -913,4 +913,10 @@
 #define IDS_NET_DNS                    1054
 #define IDS_NET_INTERNET               1055
 #define IDS_NET_COUNT                  1056
+#define IDS_THEMES_DESC                1070
+#define IDS_CURRENT_THEME              1071
+#define IDS_THEME_COLOR                1072
+#define IDS_THEME_CORNERS              1073
+#define IDS_THEME_SHADOWS              1074
+#define IDS_PIXELS                     1075
 #define IDR_OPENH264_LICENSE           2001
