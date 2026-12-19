@@ -38,6 +38,7 @@ extern void func_RunOnceSetup(void);
 extern void func_SecondaryClockPanel(void);
 extern void func_SecondaryTaskbarStays(void);
 extern void func_SecondaryTaskbars(void);
+extern void func_ShellFonts(void);
 extern void func_ShowDesktopHotkey(void);
 extern void func_StartButton(void);
 extern void func_StartLogo(void);
@@ -98,6 +99,7 @@ const struct test winetest_testlist[] =
     { "SecondaryClockPanel", func_SecondaryClockPanel },
     { "SecondaryTaskbarStays", func_SecondaryTaskbarStays },
     { "SecondaryTaskbars", func_SecondaryTaskbars },
+    { "ShellFonts", func_ShellFonts },
     { "ShowDesktopHotkey", func_ShowDesktopHotkey },
     { "StartButton", func_StartButton },
     { "StartLogo", func_StartLogo },

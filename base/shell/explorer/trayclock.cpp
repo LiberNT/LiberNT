@@ -20,6 +20,7 @@
  */
 
 #include "precomp.h"
+#include "shellfonts.h"
 
 /*
  * TrayClockWnd
@@ -857,6 +858,11 @@ VOID CTrayClockWnd::PaintModern(IN HDC hDC)
 
 VOID CTrayClockWnd::SetFont(IN HFONT hNewFont, IN BOOL bRedraw)
 {
+    if (hThemedFont)
+    {
+        DeleteObject(hThemedFont);
+        hThemedFont = NULL;
+    }
     hFont = hNewFont;
     LinesMeasured = MeasureLines();
     if (bRedraw)
@@ -871,10 +877,10 @@ HFONT CTrayClockWnd::GetClockFont()
     {
         if (!hThemedFont)
         {
-            hThemedFont = CreateFontW(-ShellScaleForDpi(12), 0, 0, 0, FW_NORMAL,
-                                      FALSE, FALSE, FALSE, DEFAULT_CHARSET,
-                                      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
-                                      ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Segoe UI");
+            NONCLIENTMETRICSW Metrics = {};
+            Metrics.cbSize = sizeof(Metrics);
+            SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0);
+            hThemedFont = ShellClockFont(&Metrics, ShellScaleForDpi(96));
         }
         if (hThemedFont)
             return hThemedFont;
