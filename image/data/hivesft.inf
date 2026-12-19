@@ -195,6 +195,11 @@ HKLM,"SOFTWARE\Microsoft\DirectPlay\Service Providers\Serial Connection For Dire
 HKLM,"SOFTWARE\Microsoft\DirectPlay\Service Providers\Serial Connection For DirectPlay","Path",,"dpmodemx.dll"
 HKLM,"SOFTWARE\Microsoft\DirectPlay\Service Providers\Serial Connection For DirectPlay\Address Types\{F2F0CE00-E0AF-11cf-9C4E-00A0C905425E}",,0x00000012
 
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{C96401CC-0E17-11D3-885B-00C04F72C717}","About",0x00000000,"{C96401CC-0E17-11D3-885B-00C04F72C717}"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{C96401CC-0E17-11D3-885B-00C04F72C717}","NameString",0x00000000,"Folder"
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{C96401CC-0E17-11D3-885B-00C04F72C717}\NodeTypes\{C96401CE-0E17-11D3-885B-00C04F72C717}",,0x00000012
+HKLM,"SOFTWARE\Microsoft\MMC\SnapIns\{C96401CC-0E17-11D3-885B-00C04F72C717}\StandAlone",,0x00000012
+
 ; NetSH
 HKLM,"SOFTWARE\Microsoft\NetSh",,0x00000012
 HKLM,"SOFTWARE\Microsoft\NetSh","2",0x00000002,"ifmon.dll"
