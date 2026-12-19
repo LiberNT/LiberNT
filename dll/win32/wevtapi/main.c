@@ -23,6 +23,8 @@
 #include "winbase.h"
 #include "winreg.h"
 #include "winevt.h"
+#include "winmeta.h"
+#include "wine/winternl.h"
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(wevtapi);
@@ -71,7 +73,21 @@ enum channel_kind
 {
     CHANNEL_ENUM,
     CHANNEL_CONFIG,
-    CHANNEL_LOG
+    CHANNEL_LOG,
+    CHANNEL_QUERY,
+    CHANNEL_EVENT,
+    CHANNEL_SYSTEM_CONTEXT
+};
+
+struct event_query
+{
+    SRWLOCK lock;
+    struct channel_path *name;
+    DWORD flags;
+    BYTE *data;
+    DWORD size;
+    DWORD bytes;
+    DWORD offset;
 };
 
 struct channel_handle
@@ -83,6 +99,8 @@ struct channel_handle
     struct channel_path *paths;
     struct channel_config *config;
     HANDLE log;
+    struct event_query *query;
+    EVENTLOGRECORD *record;
 };
 
 static SRWLOCK channel_lock = SRWLOCK_INIT;
@@ -149,6 +167,12 @@ static void release_channel( struct channel_handle *channel )
 
     if (InterlockedDecrement( &channel->refs )) return;
     if (channel->log) CloseEventLog( channel->log );
+    if (channel->query)
+    {
+        if (channel->query->data) HeapFree( GetProcessHeap(), 0, channel->query->data );
+        HeapFree( GetProcessHeap(), 0, channel->query );
+    }
+    if (channel->record) HeapFree( GetProcessHeap(), 0, channel->record );
     if (channel->config) HeapFree( GetProcessHeap(), 0, channel->config );
     while ((path = channel->paths))
     {
@@ -556,10 +580,110 @@ BOOL WINAPI EvtGetChannelConfigProperty(EVT_HANDLE handle, EVT_CHANNEL_CONFIG_PR
     return !error;
 }
 
-EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *query, DWORD flags)
+EVT_HANDLE WINAPI EvtQuery(EVT_HANDLE session, const WCHAR *path, const WCHAR *filter, DWORD flags)
 {
-    FIXME("(%p %s %s %lu) stub\n", session, debugstr_w(path), debugstr_w(query), flags);
+    const DWORD directions = EvtQueryForwardDirection | EvtQueryReverseDirection;
+    struct channel_handle *channel;
+    struct channel_path *name;
+    struct event_query *query;
+    DWORD error;
+
+    if (session)
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return NULL;
+    }
+    if (!(flags & EvtQueryChannelPath) || (flags & ~(EvtQueryChannelPath | directions | EvtQueryTolerateQueryErrors)) ||
+        (flags & directions) == directions)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return NULL;
+    }
+    error = validate_channel_path( path );
+    if (error)
+    {
+        SetLastError( error );
+        return NULL;
+    }
+    if (filter && wcscmp( filter, L"*" ) != 0)
+    {
+        SetLastError( *filter ? ERROR_CALL_NOT_IMPLEMENTED : ERROR_EVT_INVALID_QUERY );
+        return NULL;
+    }
+
+    channel = alloc_channel( CHANNEL_QUERY );
+    if (!channel) return NULL;
+    error = collect_channels( channel );
+    if (error) goto failed;
+    for (name = channel->paths; name; name = name->next)
+        if (!wcsicmp( name->name, path )) break;
+    if (!name)
+    {
+        error = ERROR_EVT_CHANNEL_NOT_FOUND;
+        goto failed;
+    }
+    channel->query = query = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*query) );
+    if (!query)
+    {
+        error = ERROR_OUTOFMEMORY;
+        goto failed;
+    }
+    InitializeSRWLock( &query->lock );
+    query->name = name;
+    query->flags = EVENTLOG_SEQUENTIAL_READ;
+    query->flags |= (flags & EvtQueryReverseDirection) ? EVENTLOG_BACKWARDS_READ : EVENTLOG_FORWARDS_READ;
+    channel->log = OpenEventLogW( NULL, name->name );
+    if (!channel->log)
+    {
+        error = GetLastError();
+        goto failed;
+    }
+    return register_channel( channel );
+
+failed:
+    release_channel( channel );
+    SetLastError( error );
     return NULL;
+}
+
+BOOL WINAPI EvtGetQueryInfo(EVT_HANDLE handle, EVT_QUERY_PROPERTY_ID id, DWORD size, EVT_VARIANT *buffer, DWORD *used)
+{
+    struct channel_handle *channel;
+    const struct channel_path *name;
+    DWORD required, error;
+
+    if ((unsigned int)id >= EvtQueryPropertyIdEND || !used || (size && !buffer))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    channel = acquire_channel( handle, CHANNEL_QUERY );
+    if (!channel) return FALSE;
+    name = channel->query->name;
+    required = sizeof(*buffer) + (id == EvtQueryNames ? sizeof(WCHAR *) + name->length * sizeof(WCHAR) : sizeof(DWORD));
+    *used = required;
+    if (size < required) error = ERROR_INSUFFICIENT_BUFFER;
+    else
+    {
+        buffer->Count = 1;
+        if (id == EvtQueryNames)
+        {
+            buffer->Type = EvtVarTypeString | EVT_VARIANT_TYPE_ARRAY;
+            buffer->StringArr = (WCHAR **)(buffer + 1);
+            buffer->StringArr[0] = (WCHAR *)(buffer->StringArr + 1);
+            memcpy( buffer->StringArr[0], name->name, name->length * sizeof(WCHAR) );
+        }
+        else
+        {
+            buffer->Type = EvtVarTypeUInt32 | EVT_VARIANT_TYPE_ARRAY;
+            buffer->UInt32Arr = (UINT32 *)(buffer + 1);
+            buffer->UInt32Arr[0] = ERROR_SUCCESS;
+        }
+        error = ERROR_SUCCESS;
+    }
+    release_channel( channel );
+    SetLastError( error );
+    return !error;
 }
 
 BOOL WINAPI EvtSaveChannelConfig(EVT_HANDLE channel, DWORD flags)
@@ -587,11 +711,95 @@ BOOL WINAPI EvtClose(EVT_HANDLE handle)
     return TRUE;
 }
 
+static DWORD read_event_batch( HANDLE log, struct event_query *query )
+{
+    DWORD error, needed, bytes, size = query->size;
+    BYTE *data;
+
+    if (!size) size = 0x10000;
+    for (;;)
+    {
+        if (size != query->size)
+        {
+            data = HeapAlloc( GetProcessHeap(), 0, size );
+            if (!data) return ERROR_OUTOFMEMORY;
+            if (query->data) HeapFree( GetProcessHeap(), 0, query->data );
+            query->data = data;
+            query->size = size;
+        }
+        if (ReadEventLogW( log, query->flags, 0, query->data, query->size, &bytes, &needed )) break;
+        error = GetLastError();
+        if (error == ERROR_HANDLE_EOF) return ERROR_NO_MORE_ITEMS;
+        if (error != ERROR_INSUFFICIENT_BUFFER || needed <= size || needed > 0x7ffff) return error;
+        size = needed;
+    }
+    if (!bytes) return ERROR_NO_MORE_ITEMS;
+    if (bytes > query->size) return ERROR_INVALID_DATA;
+    query->offset = 0;
+    query->bytes = bytes;
+    return ERROR_SUCCESS;
+}
+
+static DWORD next_event( struct channel_handle *channel, EVT_HANDLE *result )
+{
+    struct event_query *query = channel->query;
+    struct channel_handle *event;
+    const EVENTLOGRECORD *record;
+    DWORD error, remaining, name_size;
+
+    if (query->offset == query->bytes)
+    {
+        error = read_event_batch( channel->log, query );
+        if (error) return error;
+    }
+    remaining = query->bytes - query->offset;
+    record = (const EVENTLOGRECORD *)(query->data + query->offset);
+    if (remaining < sizeof(*record) || record->Length < sizeof(*record) + 2 * sizeof(WCHAR) + sizeof(DWORD) ||
+        record->Length > remaining || (record->Length % sizeof(DWORD))) return ERROR_INVALID_DATA;
+
+    name_size = query->name->length * sizeof(WCHAR);
+    if (record->Length > MAXDWORD - name_size) return ERROR_INVALID_DATA;
+    event = alloc_channel( CHANNEL_EVENT );
+    if (!event) return ERROR_OUTOFMEMORY;
+    event->record = HeapAlloc( GetProcessHeap(), 0, record->Length + name_size );
+    if (!event->record)
+    {
+        release_channel( event );
+        return ERROR_OUTOFMEMORY;
+    }
+    memcpy( event->record, record, record->Length );
+    memcpy( (BYTE *)event->record + record->Length, query->name->name, name_size );
+    query->offset += record->Length;
+    *result = register_channel( event );
+    return ERROR_SUCCESS;
+}
+
 BOOL WINAPI EvtNext(EVT_HANDLE result_set, DWORD size, EVT_HANDLE *array, DWORD timeout, DWORD flags, DWORD *ret_count)
 {
-    FIXME("(%p %lu %p %lu %#lx %p) stub!\n", result_set, size, array, timeout, flags, ret_count);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return FALSE;
+    struct channel_handle *channel;
+    DWORD count = 0, error = ERROR_NO_MORE_ITEMS;
+
+    if (!ret_count || !array)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    channel = acquire_channel( result_set, CHANNEL_QUERY );
+    if (!channel) return FALSE;
+    while (count < size)
+    {
+        EVT_HANDLE event;
+
+        AcquireSRWLockExclusive( &channel->query->lock );
+        error = next_event( channel, &event );
+        ReleaseSRWLockExclusive( &channel->query->lock );
+        if (error) break;
+        array[count++] = event;
+    }
+    release_channel( channel );
+    *ret_count = count;
+    SetLastError( count ? ERROR_SUCCESS : error );
+    return count != 0;
 }
 
 BOOL WINAPI EvtExportLog(EVT_HANDLE session, const WCHAR *path, const WCHAR *query, const WCHAR *file, DWORD flags)
@@ -610,15 +818,130 @@ EVT_HANDLE WINAPI EvtCreateBookmark(const WCHAR *bookmark_xml)
 
 EVT_HANDLE WINAPI EvtCreateRenderContext(DWORD pathcount, const WCHAR **paths, DWORD flags)
 {
-    FIXME("(%lu %p %#lx) stub!\n", pathcount, paths, flags);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return NULL;
+    struct channel_handle *context;
+
+    if (flags != EvtRenderContextSystem || pathcount || paths)
+    {
+        if ((flags == EvtRenderContextUser && !pathcount && !paths) ||
+            (flags == EvtRenderContextValues && pathcount && paths)) SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+        else SetLastError( ERROR_INVALID_PARAMETER );
+        return NULL;
+    }
+    context = alloc_channel( CHANNEL_SYSTEM_CONTEXT );
+    if (!context) return NULL;
+    return register_channel( context );
 }
 
-BOOL WINAPI EvtRender(EVT_HANDLE context, EVT_HANDLE fragment, DWORD flags, DWORD buffer_size, void *buffer,
-                      DWORD *buffer_used, DWORD *property_count)
+static DWORD append_value( EVT_VARIANT *value, DWORD type, const void *src, DWORD count, BYTE *buffer, DWORD size, DWORD offset )
 {
-    FIXME("(%p %p %#lx %lu %p %p %p) stub!\n", context, fragment, flags, buffer_size, buffer, buffer_used, property_count);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return FALSE;
+    DWORD bytes = type == EvtVarTypeString ? (count + 1) * sizeof(WCHAR) : count;
+
+    value->Type = type;
+    value->Count = count;
+    if (size >= offset && size - offset >= bytes)
+    {
+        memcpy( buffer + offset, src, bytes );
+        if (type == EvtVarTypeString) value->StringVal = (WCHAR *)(buffer + offset);
+        else value->SidVal = buffer + offset;
+    }
+    return offset + ((bytes + 7) & ~7u);
+}
+
+static DWORD render_system( const EVENTLOGRECORD *record, DWORD size, BYTE *buffer, DWORD *used, DWORD *count )
+{
+    const WCHAR *provider = (const WCHAR *)(record + 1), *computer, *name;
+    DWORD remaining, provider_len, computer_len, offset;
+    EVT_VARIANT values[EvtSystemPropertyIdEND] = {0};
+    ULONGLONG keywords = WINEVENT_KEYWORD_EVENTLOG_CLASSIC;
+    SID *sid = NULL;
+    LARGE_INTEGER time;
+    BYTE level;
+
+    remaining = (record->Length - sizeof(*record) - sizeof(DWORD)) / sizeof(WCHAR);
+    provider_len = wcsnlen( provider, remaining );
+    if (provider_len == remaining) return ERROR_INVALID_DATA;
+    computer = provider + provider_len + 1;
+    remaining -= provider_len + 1;
+    computer_len = wcsnlen( computer, remaining );
+    if (computer_len == remaining) return ERROR_INVALID_DATA;
+    name = (const WCHAR *)((const BYTE *)record + record->Length);
+    if (record->UserSidLength)
+    {
+        if (record->UserSidOffset < sizeof(*record) || record->UserSidOffset % sizeof(DWORD) ||
+            record->UserSidOffset > record->Length - sizeof(DWORD) ||
+            record->UserSidLength > record->Length - sizeof(DWORD) - record->UserSidOffset ||
+            record->UserSidLength < FIELD_OFFSET(SID, SubAuthority)) return ERROR_INVALID_DATA;
+        sid = (SID *)((BYTE *)record + record->UserSidOffset);
+        if (GetSidLengthRequired( sid->SubAuthorityCount ) != record->UserSidLength || !IsValidSid( sid ))
+            return ERROR_INVALID_DATA;
+    }
+
+    switch (record->EventType)
+    {
+    case EVENTLOG_ERROR_TYPE: level = WINEVENT_LEVEL_ERROR; break;
+    case EVENTLOG_WARNING_TYPE: level = WINEVENT_LEVEL_WARNING; break;
+    case EVENTLOG_INFORMATION_TYPE: level = WINEVENT_LEVEL_INFO; break;
+    case EVENTLOG_AUDIT_SUCCESS:
+        keywords |= WINEVENT_KEYWORD_AUDIT_SUCCESS;
+        level = WINEVENT_LEVEL_LOG_ALWAYS;
+        break;
+    case EVENTLOG_AUDIT_FAILURE:
+        keywords |= WINEVENT_KEYWORD_AUDIT_FAILURE;
+        level = WINEVENT_LEVEL_LOG_ALWAYS;
+        break;
+    default: level = WINEVENT_LEVEL_LOG_ALWAYS; break;
+    }
+
+    RtlSecondsSince1970ToTime( record->TimeGenerated, &time );
+    values[EvtSystemEventID].Type = EvtVarTypeUInt16;
+    values[EvtSystemEventID].UInt16Val = LOWORD(record->EventID);
+    values[EvtSystemQualifiers].Type = EvtVarTypeUInt16;
+    values[EvtSystemQualifiers].UInt16Val = HIWORD(record->EventID);
+    values[EvtSystemLevel].Type = EvtVarTypeByte;
+    values[EvtSystemLevel].ByteVal = level;
+    values[EvtSystemTask].Type = EvtVarTypeUInt16;
+    values[EvtSystemTask].UInt16Val = record->EventCategory;
+    values[EvtSystemKeywords].Type = EvtVarTypeHexInt64;
+    values[EvtSystemKeywords].UInt64Val = keywords;
+    values[EvtSystemTimeCreated].Type = EvtVarTypeFileTime;
+    values[EvtSystemTimeCreated].FileTimeVal = time.QuadPart;
+    values[EvtSystemEventRecordId].Type = EvtVarTypeUInt64;
+    values[EvtSystemEventRecordId].UInt64Val = record->RecordNumber;
+
+    if (size) memset( buffer, 0, size );
+    offset = append_value( &values[EvtSystemProviderName], EvtVarTypeString, provider, provider_len, buffer, size, sizeof(values) );
+    offset = append_value( &values[EvtSystemChannel], EvtVarTypeString, name, wcslen( name ), buffer, size, offset );
+    offset = append_value( &values[EvtSystemComputer], EvtVarTypeString, computer, computer_len, buffer, size, offset );
+    if (sid) offset = append_value( &values[EvtSystemUserID], EvtVarTypeSid, sid, record->UserSidLength, buffer, size, offset );
+    if (size >= sizeof(*values)) memcpy( buffer, values, min( size / sizeof(*values), ARRAY_SIZE(values) ) * sizeof(*values) );
+    *used = offset;
+    if (count) *count = ARRAY_SIZE(values);
+    return size < offset ? ERROR_INSUFFICIENT_BUFFER : ERROR_SUCCESS;
+}
+
+BOOL WINAPI EvtRender(EVT_HANDLE context, EVT_HANDLE fragment, DWORD flags, DWORD size, void *buffer,
+                      DWORD *used, DWORD *count)
+{
+    struct channel_handle *renderer, *event;
+    DWORD error;
+
+    if (flags != EvtRenderEventValues || !context || !used || (size && !buffer))
+    {
+        if (flags == EvtRenderEventXml || flags == EvtRenderBookmark) SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+        else SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    renderer = acquire_channel( context, CHANNEL_SYSTEM_CONTEXT );
+    if (!renderer) return FALSE;
+    event = acquire_channel( fragment, CHANNEL_EVENT );
+    release_channel( renderer );
+    if (!event)
+    {
+        SetLastError( ERROR_INVALID_HANDLE );
+        return FALSE;
+    }
+    error = render_system( event->record, size, buffer, used, count );
+    release_channel( event );
+    SetLastError( error );
+    return !error;
 }

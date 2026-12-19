@@ -11,11 +11,13 @@
 extern void func_ChannelEnum(void);
 extern void func_ChannelConfig(void);
 extern void func_LogInfo(void);
+extern void func_ChannelQuery(void);
 
 const struct test winetest_testlist[] =
 {
     { "ChannelEnum", func_ChannelEnum },
     { "ChannelConfig", func_ChannelConfig },
     { "LogInfo", func_LogInfo },
+    { "ChannelQuery", func_ChannelQuery },
     { 0, 0 }
 };

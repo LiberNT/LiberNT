@@ -14,7 +14,7 @@
 @ stub EvtGetObjectArrayProperty
 @ stub EvtGetObjectArraySize
 @ stub EvtGetPublisherMetadataProperty
-@ stub EvtGetQueryInfo
+@ stdcall EvtGetQueryInfo(ptr long long ptr ptr)
 @ stub EvtIntAssertConfig
 @ stub EvtIntCreateBinXMLFromCustomXML
 @ stub EvtIntCreateLocalLogfile
