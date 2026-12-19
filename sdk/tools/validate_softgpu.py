@@ -16,7 +16,8 @@ from arm64x_link import hybrid_image_error
 
 DRIVERS = {"mesa_swcore.dll", "softgpud3d.dll", "softgpud3d12.dll",
            "mesa_llvmpipe.dll", "vulkan_lvp.dll"}
-MACHINES = {"amd64": (0x8664, 0x20B), "arm64": (0xAA64, 0x20B), "i386": (0x14C, 0x10B)}
+MACHINES = {"amd64": (0x8664, 0x20B), "arm64": (0xAA64, 0x20B),
+            "i386": (0x14C, 0x10B), "riscv64": (0x5064, 0x20B)}
 
 
 def validate(root, arch, require_arm64x=False):

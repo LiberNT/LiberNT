@@ -112,8 +112,11 @@ class BasicRender(unittest.TestCase):
                 optional = (build / f"boot/{image}.optional.{config}.lst").read_text().splitlines()
                 self.assertFalse(unique.intersection(line.partition("=")[0].lower() for line in optional), image)
             images[image] = files
-        if wow_zip or (cache.get("ARCH:STRING") == "i386" and cache.get("MESA_LLVMPIPE_PAYLOAD:FILEPATH")
-                       and cache.get("SOFTGPU_D3D_PAYLOAD:BOOL") == "ON"):
+        arch = cache["ARCH:STRING"]
+        local_d3d = (arch == "i386" or (arch == "riscv64" and cache.get("ENABLE_MESA_LLVMPIPE:BOOL") != "ON"))
+        local_d3d = (local_d3d and cache.get("MESA_LLVMPIPE_PAYLOAD:FILEPATH") and
+                     cache.get("SOFTGPU_D3D_PAYLOAD:BOOL", cache.get("SOFTGPU_D3D_PAYLOAD:INTERNAL")) == "ON")
+        if wow_zip or local_d3d:
             self.assertIn(core, images["preinstall"].keys())
         if not any(core in files for files in images.values()):
             for image, files in images.items():
@@ -128,7 +131,6 @@ class BasicRender(unittest.TestCase):
             if not graphics and not line.startswith("LLVMpipe."):
                 expected.append(line)
         root = Path(images["preinstall"][core]).parent
-        arch = cache["ARCH:STRING"]
         validate(root.parent, arch, arch == "arm64" and cache.get("ENABLE_FEX_ARM64EC:BOOL") == "ON")
         catalog = (build / f"sdk/lib/ci/catalog-{config}.txt").read_text().splitlines()
         if wow_zip:
@@ -189,23 +191,37 @@ class BasicRender(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "file set"):
                 validate(root, "amd64")
 
+    def write_prefab(self, root, arch, machine, magic=0x20b):
+        (root / "system32").mkdir(exist_ok=True)
+        (root / "licenses").mkdir(exist_ok=True)
+        image = bytearray(512)
+        image[:2] = b"MZ"
+        struct.pack_into("<I", image, 0x3c, 0x80)
+        struct.pack_into("<4sH14xHHH", image, 0x80, b"PE\0\0", machine, 240, 0x2000, magic)
+        for name in ("mesa_swcore", "softgpud3d", "softgpud3d12", "mesa_llvmpipe", "vulkan_lvp"):
+            (root / f"system32/{name}.dll").write_bytes(image)
+        (root / "system32/lvp_icd.json").write_text('{"ICD":{"library_path":"vulkan_lvp.dll"}}')
+        for name in ("LLVM-LICENSE.TXT", "Mesa-LICENSE.rst", "DirectX-Headers-LICENSE.txt"):
+            (root / "licenses" / name).write_bytes(b"fixture")
+        files = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                 for p in root.rglob("*") if p.is_file() and p.name != "payload.json"}
+        (root / "payload.json").write_text(json.dumps({"layout": "swcore-v1", "arch": arch, "files": files}))
+
+    def test_riscv64(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            self.write_prefab(root, "riscv64", 0x5064)
+            validate(root, "riscv64")
+            for machine, magic in ((0xaa64, 0x20b), (0x5064, 0x10b)):
+                with self.subTest(machine=machine, magic=magic):
+                    self.write_prefab(root, "riscv64", machine, magic)
+                    with self.assertRaisesRegex(ValueError, "not a riscv64 DLL"):
+                        validate(root, "riscv64")
+
     def test_native_only_arm64(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "system32").mkdir()
-            (root / "licenses").mkdir()
-            image = bytearray(512)
-            image[:2] = b"MZ"
-            struct.pack_into("<I", image, 0x3c, 0x80)
-            struct.pack_into("<4sH14xHHH", image, 0x80, b"PE\0\0", 0xaa64, 240, 0x2000, 0x20b)
-            for name in ("mesa_swcore", "softgpud3d", "softgpud3d12", "mesa_llvmpipe", "vulkan_lvp"):
-                (root / f"system32/{name}.dll").write_bytes(image)
-            (root / "system32/lvp_icd.json").write_text('{"ICD":{"library_path":"vulkan_lvp.dll"}}')
-            for name in ("LLVM-LICENSE.TXT", "Mesa-LICENSE.rst", "DirectX-Headers-LICENSE.txt"):
-                (root / "licenses" / name).write_bytes(b"fixture")
-            files = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
-                     for p in root.rglob("*") if p.is_file()}
-            (root / "payload.json").write_text(json.dumps({"layout": "swcore-v1", "arch": "arm64", "files": files}))
+            self.write_prefab(root, "arm64", 0xaa64)
             validate(root, "arm64")
             command = [sys.executable, source / "sdk/tools/validate_softgpu.py", root, "arm64", "--require-arm64x"]
             result = subprocess.run(command, capture_output=True, text=True)

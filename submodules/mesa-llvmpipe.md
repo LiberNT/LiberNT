@@ -65,6 +65,13 @@ For a native i386 Clang image, pass `-DSOFTGPU_D3D_PAYLOAD=ON` and
 `-DMESA_LLVMPIPE_PAYLOAD=/absolute/path/to/i386.zip`. Only a local
 `swcore-v1` package is accepted. There is no default i386 release pin.
 
+For RISC-V64, build `softgpu_sdk` in a Clang `riscv64` tree, then use
+Mesa's standalone RISC-V64 instructions to produce the shared ZIP.
+Set `MESA_LLVMPIPE_PAYLOAD` to its absolute path. This enables
+`SOFTGPU_D3D_PAYLOAD` by default for that local build without changing
+the published `26.2.2-2` pin. The legacy release lacks the Direct3D
+drivers and cannot substitute for the shared ZIP.
+
 For a WoW64 image, select the native shared package as usual and pass
 `-DMESA_LLVMPIPE_WOW64_PAYLOAD=/absolute/path/to/i386.zip` separately.
 The build validates the i386 package before staging its drivers and manifest

@@ -4,7 +4,7 @@
 # payload.
 # A shared-core release is installed as one unit, never in parts from the MSI.
 
-if(NOT ARCH MATCHES "^(amd64|arm64|riscv64)$" AND NOT _mesa_local_i386_payload)
+if(NOT ARCH MATCHES "^(amd64|arm64|riscv64)$" AND NOT _mesa_local_d3d_payload)
     message(FATAL_ERROR "The published LLVMpipe payload exists for amd64, arm64 and riscv64 only. "
         "For i386, set MESA_LLVMPIPE_PAYLOAD to a local swcore-v1 ZIP.")
 endif()
@@ -94,8 +94,8 @@ if(EXISTS "${_payload_extract}/payload.json")
 elseif(EXISTS "${_payload_extract}/system32/mesa_swcore.dll")
     message(FATAL_ERROR "BasicRender shared core requires payload.json")
 endif()
-if(ARCH STREQUAL "i386" AND NOT MESA_SWCORE_BUILTIN)
-    message(FATAL_ERROR "The i386 LLVMpipe payload must use the swcore-v1 layout.")
+if(_mesa_local_d3d_payload AND NOT MESA_SWCORE_BUILTIN)
+    message(FATAL_ERROR "The ${ARCH} BasicRender payload must use the swcore-v1 layout.")
 endif()
 
 if(MESA_SWCORE_BUILTIN AND ENABLE_WOW64 AND MESA_LLVMPIPE_WOW64_PAYLOAD)

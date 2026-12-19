@@ -253,14 +253,14 @@ if((MESA_SOFTGPU_D3D OR (MESA_GALLIUM_FROM_SOURCE AND MESA_LLVMPIPE_FROM_SOURCE)
    EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/CMakeLists.txt")
     set(_mesa_softgpu_d3d_from_source TRUE)
 endif()
-set(_mesa_local_i386_payload FALSE)
-if(ARCH STREQUAL "i386" AND MESA_LLVMPIPE_PAYLOAD)
-    set(_mesa_local_i386_payload TRUE)
+set(_mesa_local_d3d_payload FALSE)
+if(MESA_LLVMPIPE_PAYLOAD AND (ARCH STREQUAL "i386" OR (ARCH STREQUAL "riscv64" AND NOT ENABLE_MESA_LLVMPIPE)))
+    set(_mesa_local_d3d_payload TRUE)
 endif()
 # TODO: images built with neither option have no WARP device
 cmake_dependent_option(SOFTGPU_D3D_PAYLOAD
                        "Package the Basic Render Direct3D drivers from a prebuilt payload instead of building them" ON
-                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR _mesa_local_i386_payload;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT _mesa_softgpu_d3d_from_source" OFF)
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR _mesa_local_d3d_payload;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT _mesa_softgpu_d3d_from_source" OFF)
 
 cmake_dependent_option(ENABLE_FFMPEG
                        "Build the H.264 and AAC Media Foundation decoders against the LGPL FFmpeg payload" ON
