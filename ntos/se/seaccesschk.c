@@ -533,6 +533,10 @@ SepCheckList(
 {
     BOOLEAN Restricted = (Context->Token != NULL &&
                           Context->Token->RestrictedSidCount != 0);
+    BOOLEAN WriteRestricted = (Restricted &&
+                               (Context->Token->TokenFlags & TOKEN_WRITE_RESTRICTED) != 0);
+    ACCESS_MASK WriteRights = (Context->GenericMapping->GenericWrite | DELETE | WRITE_DAC | WRITE_OWNER) &
+                              ~(READ_CONTROL | SYNCHRONIZE);
     BOOLEAN LowBox = (Context->Token != NULL && Context->Token->LowBoxInfo != NULL);
     ACCESS_MASK MandatoryDenied = SepMandatoryDeniedRights(Context);
     ULONG Entry;
@@ -555,7 +559,8 @@ SepCheckList(
         Status = SepCheckEntry(Context, Entry, Desired, AlreadyGranted & ~MandatoryDenied,
                                &Granted);
 
-        if (Restricted && NT_SUCCESS(Status))
+        if (Restricted && NT_SUCCESS(Status) &&
+            (!WriteRestricted || (Desired & ~MAXIMUM_ALLOWED & WriteRights) || Context->MaximumAllowed))
         {
             ACCESS_MASK Second = 0;
             NTSTATUS Status2;
@@ -564,9 +569,17 @@ SepCheckList(
             Status2 = SepCheckEntry(Context, Entry, Desired, AlreadyGranted & ~MandatoryDenied,
                                     &Second);
 
-            if (!NT_SUCCESS(Status2)) Status = Status2;
+            if (WriteRestricted && !(Desired & ~MAXIMUM_ALLOWED & WriteRights))
+            {
+                /* Only a write is held to the restricting SIDs, what else is granted stays */
+                Granted &= ~WriteRights | (NT_SUCCESS(Status2) ? Second : 0);
+            }
+            else
+            {
+                if (!NT_SUCCESS(Status2)) Status = Status2;
 
-            Granted &= Second;
+                Granted &= Second;
+            }
         }
 
         /* A package may only do what its name, its capabilities or every package are also allowed */
