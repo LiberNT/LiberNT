@@ -242,6 +242,12 @@ struct MissedPublication
 
 struct Compositor
 {
+    RECT ResizeClient;
+    LONG ResizeWidth, ResizeHeight;
+    BOOL ResizeActive;
+    ULONGLONG ResizeOwner, SavedOwner, SavedUpdate, SavedToken;
+    Texture SavedClient;
+    DWORD LastResize;
     HMODULE Runtime, Dxgi, Compiler, TraceProvider;
     HWND Window;
     IDXGIAdapter1 *PreparedAdapter;
@@ -3080,6 +3086,10 @@ const char *DwmD3dRendererName(void) { return State.Active ? State.Renderer : NU
 
 static void ReleaseSessionResources(void)
 {
+    State.SavedClient.Reset();
+    State.SavedOwner = 0;
+    State.ResizeOwner = 0;
+    State.ResizeActive = FALSE;
     for (ULONG Index = 0; Index < ARRAYSIZE(State.AnimSnapshots); ++Index)
         State.AnimSnapshots[Index].Reset();
     ZeroMemory(State.StableWindows, sizeof(State.StableWindows));
@@ -4678,6 +4688,43 @@ DwmD3dVisualDrawSurface(const DWM_VISUAL_SURFACE_DESC *SurfaceDesc,
         Data.Extra[3] = 2.0f;
     else
         Data.Extra[3] = 0.0f;
+    /* Resolve the visible source extent after parent and child clipping.
+     * Scale that extent only, retaining alpha, the host border and damage clip. */
+    if (State.ResizeActive && State.LayerDepth == 0 && (!Clips || !Clips->Count) &&
+        WorldMatrix[1] == 0 && WorldMatrix[4] == 0 &&
+        WorldMatrix[0] > 0 && WorldMatrix[5] > 0 &&
+        WorldMatrix[12] == State.ResizeClient.left && WorldMatrix[13] == State.ResizeClient.top &&
+        ScissorClip->left == State.ResizeClient.left && ScissorClip->top == State.ResizeClient.top)
+    {
+        FLOAT VisibleW = min(WorldMatrix[0] * SurfaceDesc->Width, (FLOAT)(ScissorClip->right - ScissorClip->left));
+        FLOAT VisibleH = min(WorldMatrix[5] * SurfaceDesc->Height, (FLOAT)(ScissorClip->bottom - ScissorClip->top));
+        if (VisibleW > 0 && VisibleW < State.ResizeWidth && VisibleH == State.ResizeHeight)
+        {
+            Data.WorldMatrix[0] *= State.ResizeWidth / VisibleW;
+            LocalScissor.right = State.ResizeClient.right;
+        }
+    }
+    if (State.ResizeOwner && State.LayerDepth == 0 && !GpuSurf->Retained &&
+        Opacity == 1.0f && Premultiplied && (!Clips || !Clips->Count) &&
+        WorldMatrix[0] == 1 && WorldMatrix[5] == 1 && WorldMatrix[1] == 0 && WorldMatrix[4] == 0 &&
+        WorldMatrix[12] == State.ResizeClient.left && WorldMatrix[13] == State.ResizeClient.top &&
+        EqualRect(ScissorClip, &State.ResizeClient) &&
+        GpuSurf->Width == State.ResizeWidth && GpuSurf->Height == State.ResizeHeight &&
+        (!State.ResizeActive || GetTickCount() - State.LastResize >= 250) &&
+        (State.SavedOwner != State.ResizeOwner || State.SavedToken != SurfaceDesc->SurfaceToken ||
+         State.SavedUpdate != SurfaceDesc->UpdateId))
+    {
+        State.SavedOwner = 0;
+        if (EnsureTexture(State.SavedClient, GpuSurf->Width, GpuSurf->Height, FALSE, GpuSurf->Format))
+        {
+            UnbindTextures();
+            State.Context->CopyResource(State.SavedClient.Resource, GpuSurf->Resource);
+            State.WorkPending = TRUE;
+            State.SavedOwner = State.ResizeOwner;
+            State.SavedToken = SurfaceDesc->SurfaceToken;
+            State.SavedUpdate = SurfaceDesc->UpdateId;
+        }
+    }
     FillVisualClipConstants(Data, Clips);
 
     ID3D11BlendState *BlendOverride = CompositeMode == 1 ? State.InvertBlend : NULL;
@@ -4891,7 +4938,48 @@ DwmD3dVisualTree(const DWM_WIN *Window, BOOL Topmost, LONG OriginX, LONG OriginY
     State.VisualHostBounds[3] = (FLOAT)Geometry.Height;
     State.VisualHostCornerRadius = (FLOAT)min(Window->CornerRadius,
                                               (ULONG)min(Geometry.Width / 2, Geometry.Height / 2));
+    /* Only consider recent changes of a full-client, unredirected host.
+     * The swap chain and child window may both be replaced during resize. */
+    if ((Window->ChromeFlags & DWM_CHROME_NO_REDIRECTION) &&
+        Window->ClientY == 0 && !Window->AnimFlags && ClientW > 0 && ClientH > 0 &&
+        ClientX >= 0 && ClientY >= 0 && Clip.right - ClientX == ClientW &&
+        Clip.bottom - ClientY == ClientH)
+    {
+        struct History { ULONGLONG Handle; LONG Width, Height; DWORD Changed; BOOL Sized; };
+        static History Hosts[32];
+        History *H = &Hosts[(Window->WindowHandle >> 1) % ARRAYSIZE(Hosts)];
+        DWORD Now = GetTickCount();
+        if (H->Handle != Window->WindowHandle)
+            *H = {Window->WindowHandle, ClientW, ClientH, 0, FALSE};
+        if (H->Width != ClientW || H->Height != ClientH)
+            *H = {Window->WindowHandle, ClientW, ClientH, Now, TRUE};
+        State.ResizeActive = H->Sized && Now - H->Changed < 500;
+        State.ResizeOwner = Window->WindowHandle;
+        State.LastResize = H->Changed;
+        State.ResizeClient = Clip;
+        State.ResizeWidth = ClientW;
+        State.ResizeHeight = ClientH;
+    }
+    if (State.ResizeActive && State.SavedOwner == State.ResizeOwner &&
+        State.SavedClient.View && WindowAlpha == 1.0f)
+    {
+        Constants Prior = {};
+        Prior.WorldMatrix[0] = (FLOAT)ClientW / State.SavedClient.Width;
+        Prior.WorldMatrix[5] = (FLOAT)ClientH / State.SavedClient.Height;
+        Prior.WorldMatrix[10] = Prior.WorldMatrix[15] = 1.0f;
+        Prior.WorldMatrix[12] = (FLOAT)ClientX;
+        Prior.WorldMatrix[13] = (FLOAT)ClientY;
+        Prior.SourceSize[0] = (FLOAT)State.SavedClient.Width;
+        Prior.SourceSize[1] = (FLOAT)State.SavedClient.Height;
+        Prior.SourceSize[2] = 1.0f;
+        Prior.Extra[3] = 1.0f;
+        Prior.SourceScale[0] = Prior.SourceScale[1] = 1.0f;
+        FillVisualClipConstants(Prior, NULL);
+        Draw(State.Canvas, Visual, ClipDraw(Clip), Prior, State.SavedClient.View, NULL, TRUE, TRUE, NULL, NULL);
+    }
     BOOL Ok = DwmVisualTreeRenderWindow(Window->WindowHandle, Topmost, ClientX, ClientY, &Clip, WindowAlpha);
+    State.ResizeOwner = 0;
+    State.ResizeActive = FALSE;
     State.VisualHostCornerRadius = 0.0f;
     State.OccluderActive = PrevOccluder;
     return Ok;
