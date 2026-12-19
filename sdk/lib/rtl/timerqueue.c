@@ -204,7 +204,7 @@ static void queue_timer_expire(struct timer_queue *q)
             ++t->runcount;
             if (t->period)
             {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 next = now + t->period;
 #else
                 next = t->expire + t->period;

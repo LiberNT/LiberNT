@@ -94,6 +94,24 @@ typedef struct IDCompositionVisualVtbl
     HRESULT (STDMETHODCALLTYPE *SetTransform3DObject)(IDCompositionVisual *, IDCompositionTransform3D *);
     HRESULT (STDMETHODCALLTYPE *SetTransform4x4)(IDCompositionVisual *, const void *);
     HRESULT (STDMETHODCALLTYPE *SetVisible)(IDCompositionVisual *, BOOL);
+    /* private part, the order is that of Windows 11 */
+    HRESULT (STDMETHODCALLTYPE *SetTransformMode)(IDCompositionVisual *iface, UINT mode);
+    HRESULT (STDMETHODCALLTYPE *SetInput)(IDCompositionVisual *iface, HANDLE sink);
+    HRESULT (STDMETHODCALLTYPE *SetWidth)(IDCompositionVisual *iface, float width);
+    HRESULT (STDMETHODCALLTYPE *SetHeight)(IDCompositionVisual *iface, float height);
+    HRESULT (STDMETHODCALLTYPE *SetRelativeOffsetX)(IDCompositionVisual *iface, float offset);
+    HRESULT (STDMETHODCALLTYPE *SetRelativeOffsetY)(IDCompositionVisual *iface, float offset);
+    HRESULT (STDMETHODCALLTYPE *SetRelativeWidth)(IDCompositionVisual *iface, float width);
+    HRESULT (STDMETHODCALLTYPE *SetRelativeHeight)(IDCompositionVisual *iface, float height);
+    HRESULT (STDMETHODCALLTYPE *SetInteraction)(IDCompositionVisual *iface, IUnknown *interaction);
+    HRESULT (STDMETHODCALLTYPE *SetTransparentForInput)(IDCompositionVisual *iface, BOOL transparent);
+    HRESULT (STDMETHODCALLTYPE *SetRasterizationScaleOverride)(IDCompositionVisual *iface, float scale);
+    HRESULT (STDMETHODCALLTYPE *Reserved45)(IDCompositionVisual *iface);
+    HRESULT (STDMETHODCALLTYPE *Reserved46)(IDCompositionVisual *iface);
+    HRESULT (STDMETHODCALLTYPE *EnablePixelSnapping)(IDCompositionVisual *iface, BOOL enable);
+    HRESULT (STDMETHODCALLTYPE *ProtectContents)(IDCompositionVisual *iface, BOOL protect);
+    HRESULT (STDMETHODCALLTYPE *RedirectMouseToHwnd)(IDCompositionVisual *iface, HWND window, ULONG a, ULONG b);
+    HRESULT (STDMETHODCALLTYPE *SetTransformParent2)(IDCompositionVisual *iface, IDCompositionVisual *visual);
 } IDCompositionVisualVtbl;
 
 struct IDCompositionVisual

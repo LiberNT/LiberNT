@@ -1281,7 +1281,7 @@ static BOOL DEFDLG_SetDefButton( HWND hwndDlg, DIALOGINFO *dlgInfo, HWND hwndNew
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void DEFDLG_Reposition(HWND hwnd)
 {
     HMONITOR hMon;
@@ -1402,7 +1402,7 @@ static LRESULT DEFDLG_Proc( HWND hwnd, UINT msg, WPARAM wParam,
             }
             return 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case DM_REPOSITION:
             DEFDLG_Reposition(hwnd);
             return 0;
@@ -1888,7 +1888,7 @@ DefDlgProcInt(
             case WM_SETFOCUS:
             case DM_SETDEFID:
             case DM_GETDEFID:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             case DM_REPOSITION:
 #endif
             case WM_NEXTDLGCTL:

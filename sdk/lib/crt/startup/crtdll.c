@@ -153,14 +153,14 @@ static WINBOOL __DllMainCRTStartup (HANDLE, DWORD, LPVOID);
 WINBOOL WINAPI DllMainCRTStartup (HANDLE, DWORD, LPVOID);
 int __mingw_init_ehandler (void);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static WINBOOL __libernt_host_refused;
 #endif
 
 WINBOOL WINAPI
 DllMainCRTStartup (HANDLE hDllHandle, DWORD dwReason, LPVOID lpreserved)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dwReason == DLL_PROCESS_ATTACH && !__libernt_host_check ())
         __libernt_host_refused = TRUE;
     if (__libernt_host_refused)

@@ -107,7 +107,12 @@ START_TEST(frame_buttons)
     BOOL Had[2];
     DWORD Size;
     HKEY Key;
+    HMODULE Theme = LoadLibraryW(L"uxtheme.dll");
+    BOOL (WINAPI *Active)(void) = Theme ? (void *)GetProcAddress(Theme, "IsThemeActive") : NULL;
+    BOOL Classic = Active && !Active();
 
+    if (Theme)
+        FreeLibrary(Theme);
     if (RegCreateKeyExW(HKEY_CURRENT_USER, LNT_THEME_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Key, NULL) !=
         ERROR_SUCCESS)
     {
@@ -127,6 +132,8 @@ START_TEST(frame_buttons)
     Window.CaptionButtons[DWM_CAPTION_BUTTON_CLOSE].bottom = FRAME_BUTTON_HEIGHT;
     Window.CaptionState = DWM_CAPTION_STATE_VALID;
     Window.LayerFlags = DWM_WINDOW_ACTIVE;
+    if (Classic)
+        Window.ChromeFlags = DWM_CHROME_CLASSIC;
 
     Image = DwmFrameButtonImage(&Window, DWM_CAPTION_BUTTON_CLOSE);
     ok(Image != NULL, "No close button image before the change\n");
@@ -136,8 +143,16 @@ START_TEST(frame_buttons)
 
     RegSetValueExW(Key, LNT_THEME_VALUE_WIDGETSTYLE, 0, REG_SZ, (const BYTE *)L"Breeze", sizeof(L"Breeze"));
     ThemeSelectionChanged();
-    ok(DrawExpectedButton(Expected), "uxtheme drew no Breeze close button\n");
-    ok(memcmp(Before, Expected, sizeof(Before)) != 0, "The Breeze close button looks like the default one\n");
+    if (Classic)
+    {
+        CopyMemory(Expected, Before, sizeof(Expected));
+        ok(Before[0] != Before[FRAME_BUTTON_PIXELS - 1], "Missing Classic bevel\n");
+    }
+    else
+    {
+        ok(DrawExpectedButton(Expected), "uxtheme drew no Breeze close button\n");
+        ok(memcmp(Before, Expected, sizeof(Before)) != 0, "The Breeze close button looks like the default one\n");
+    }
 
     Image = DwmFrameButtonImage(&Window, DWM_CAPTION_BUTTON_CLOSE);
     ok(Image != NULL, "No close button image after the change\n");
@@ -148,7 +163,7 @@ START_TEST(frame_buttons)
         BlendButton(Blended, Image);
         for (UINT i = 0; i < FRAME_BUTTON_PIXELS; i++)
             Mismatch += !SamePixel(Blended[i], Expected[i]);
-        ok(Mismatch == 0, "The compositor kept %lu pixels of the old close button after Breeze was selected\n",
+        ok(Mismatch == 0, "The compositor drew %lu unexpected close button pixels after Breeze was selected\n",
            Mismatch);
     }
     ok(DwmFrameButtonSignature(&Window) != Signature,

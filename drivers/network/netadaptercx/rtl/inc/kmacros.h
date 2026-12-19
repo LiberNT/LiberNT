@@ -21,7 +21,7 @@ using ::std::nullptr_t;
 #define BEGIN_MACRO do {
 #define END_MACRO } while (0)
 
-#if defined(_KERNEL_MODE) && !defined(__REACTOS__)
+#if defined(_KERNEL_MODE) && !defined(__LIBERNT__)
 #define CODE_SEG(segment) __declspec(code_seg(segment))
 #else
 #undef CODE_SEG
