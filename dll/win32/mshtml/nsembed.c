@@ -401,7 +401,7 @@ static void register_browser_class(void)
     browser_class = RegisterClassExW(&wndclass);
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static BOOL install_wine_gecko(void)
 {
     PROCESS_INFORMATION pi;
@@ -703,7 +703,7 @@ static WCHAR *check_version(const WCHAR *path)
     return file_name;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static WCHAR *find_wine_gecko_sysdir(void)
 {
     static const WCHAR geckoW[] = L"\\gecko\\" GECKO_VERSION "\\wine_gecko";
@@ -768,7 +768,7 @@ static WCHAR *find_wine_gecko_datadir(void)
     return ret;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static WCHAR *find_wine_gecko_unix(const WCHAR *dir)
 {
     HANDLE handle;
@@ -824,7 +824,7 @@ BOOL load_gecko(void)
 
         loading_thread = GetCurrentThreadId();
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(!(gecko_path = find_wine_gecko_sysdir()))
             gecko_path = find_wine_gecko_datadir();
 #else

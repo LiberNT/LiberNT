@@ -10,6 +10,8 @@
 #include "ksecdd.h"
 #if defined(_M_ARM64) || defined(__aarch64__)
 #include <libernt/arm64/sysreg.h>
+#elif defined(_M_ARM)
+#include <libernt/arm/sysreg.h>
 #endif
 
 #define NDEBUG
@@ -241,7 +243,11 @@ KsecReadMachineSpecificCounters(
     }
 #endif
 #elif defined(_M_ARM)
-    *MachineSpecificCounters = (ULONG)ReadTimeStampCounter();
+    /* ID_PFR1 bits 19:16 (ARM ARM B4.1.94): CNTVCT is undefined without the Generic Timer Extension. */
+    if (((ARM64_AARCH32_MRC(0, 0, 1, 1) >> 16) & 0xF) != 0)
+        *MachineSpecificCounters = (ULONG)ReadTimeStampCounter();
+    else
+        *MachineSpecificCounters = KeQueryPerformanceCounter(NULL).LowPart;
 #elif defined(_M_ARM64) || defined(__aarch64__)
     {
         ULONG64 cntvct;

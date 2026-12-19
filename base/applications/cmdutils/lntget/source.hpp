@@ -13,10 +13,14 @@
 namespace lntget
 {
 
+/* Every public method holds the manager's lock, so one manager can serve several threads. */
 class SourceManager
 {
 public:
     SourceManager();
+    ~SourceManager();
+    SourceManager(const SourceManager &) = delete;
+    SourceManager &operator=(const SourceManager &) = delete;
 
     Status Update();
     Status Import(const std::wstring &packagePath);
@@ -32,6 +36,19 @@ private:
     Status ActivateSource(const std::wstring &sourcePackage, bool copyPackage);
     Status UpdateUnlocked();
 
+    class Guard
+    {
+    public:
+        explicit Guard(CRITICAL_SECTION &lock) : lock_(lock) { EnterCriticalSection(&lock_); }
+        ~Guard() { LeaveCriticalSection(&lock_); }
+        Guard(const Guard &) = delete;
+        Guard &operator=(const Guard &) = delete;
+
+    private:
+        CRITICAL_SECTION &lock_;
+    };
+
+    CRITICAL_SECTION lock_{};
     HttpClient http_;
     SQLiteIndex index_;
     std::wstring cacheDirectory_;

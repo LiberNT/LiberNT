@@ -121,7 +121,7 @@ dll/directx/wine/msvproc        # Synced to Wine-11.21 (LiberNT pixel conversion
 dll/directx/wine/qcap           # Synced to Wine-11.14
 dll/directx/wine/qedit          # Synced to Wine-11.14
 dll/directx/wine/quartz         # Synced to Wine-11.14
-dll/directx/wine/wined3d        # Synced to Wine-11.14 (LiberNT GLSL fixes under __REACTOS__)
+dll/directx/wine/wined3d        # Synced to Wine-11.14 (LiberNT GLSL fixes under __LIBERNT__)
 dll/directx/wine/winegstreamer  # Synced to Wine-11.14 (LiberNT native parser backend)
 dll/directx/wine/x3daudio1_0    # Synced to Wine-11.14
 dll/directx/wine/x3daudio1_1    # Synced to Wine-11.14
@@ -244,7 +244,8 @@ dll/win32/mfplay              # Synced to Wine-11.23
 dll/win32/mfreadwrite         # Synced to Wine-11.23
 dll/win32/mfsrcsnk            # Synced to Wine-11.23
 dll/win32/mlang               # Synced to Wine-11.14
-dll/win32/mmdevapi            # Synced to Wine-11.14
+dll/win32/monofusion          # Synced to Wine-11.14 (fusion)
+dll/win32/monohost            # Synced to Wine-11.14 (mscoree)
 dll/win32/mpr                 # Synced to Wine-11.14
 dll/win32/mprapi              # Synced to Wine-11.14
 dll/win32/msacm32             # Synced to Wine-11.14
@@ -456,6 +457,7 @@ dll/win32/xolehlp             # Synced to Wine-11.14
 
 dll/win32/comctl32           # Synced to Wine-11.14
 dll/win32/comctl32_v6        # Synced to Wine-11.14
+dll/win32/diasymreader        # Synced to Wine-11.23
 
 
 dll/cpl/bthprops              # Synced to Wine-11.14
@@ -475,13 +477,9 @@ base/applications/cmdutils/taskkill # Synced to Wine-11.14
 base/applications/cmdutils/wmic     # Synced to Wine-11.14
 base/applications/cmdutils/wscript  # Synced to Wine-11.14
 base/applications/cmdutils/xcopy    # Synced to Wine-11.14
-base/applications/games/winmine     # Synced to WineStaging-2.16 with our own resources.
 base/applications/extrac32          # Synced to Wine-11.14
-base/applications/iexplore          # Synced to Wine-11.14
 base/applications/notepad           # Forked at Wine-20041201
 base/applications/winhlp32          # Synced to Wine-11.14
-base/applications/wordpad           # Synced to Wine-11.14
-base/applications/write             # Synced to Wine-11.14
 base/services/rpcss                 # Synced to Wine-10.0
 base/shell/cmd                      # Synced to Wine-11.14
 base/services/schedsvc              # Synced to Wine-11.14

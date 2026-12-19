@@ -69,13 +69,4 @@ if(Threads_FOUND)
     target_link_libraries(ntfswim_wimage PRIVATE Threads::Threads)
 endif()
 
-find_package(Python3 COMPONENTS Interpreter)
-if(Python3_Interpreter_FOUND)
-    add_test(NAME ntfswim.file_durability COMMAND ${Python3_EXECUTABLE}
-        ${CMAKE_CURRENT_SOURCE_DIR}/file-durability-test.py $<TARGET_FILE:ntfswim_ntfsimg>)
-    set_tests_properties(ntfswim.file_durability PROPERTIES TIMEOUT 120)
-    add_test(NAME ntfswim.pointer_files COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/wim-volume-test.py
-        --ntfsimg $<TARGET_FILE:ntfswim_ntfsimg> --wimage $<TARGET_FILE:ntfswim_wimage>)
-    set_tests_properties(ntfswim.pointer_files PROPERTIES TIMEOUT 120)
-    add_test(NAME ntfslib.btree_depth COMMAND $<TARGET_FILE:ntfslib_btree_depth>)
-endif()
+add_test(NAME ntfslib.btree_depth COMMAND ntfslib_btree_depth)

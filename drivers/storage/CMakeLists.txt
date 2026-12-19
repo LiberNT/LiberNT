@@ -1,7 +1,4 @@
 add_subdirectory(class)
-if(ARCH STREQUAL "i386" OR ARCH STREQUAL "amd64")
-    add_subdirectory(floppy)
-endif()
 if(NOT ARCH STREQUAL "riscv64")
     add_subdirectory(ide)
 endif()

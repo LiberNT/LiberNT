@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     See COPYING in the top-level directory
- * PURPOSE:     Test extended MCB, tunnel cache, oplock, push lock, name matching, MUP and query file system runtime routines
+ * PURPOSE:     Test extended MCB, tunnel cache, oplock, push lock, name matching, MUP, query file system and directory change notification runtime routines
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -285,6 +285,171 @@ Cleanup:
     if (Irp != NULL) IoFreeIrp(Irp);
 }
 
+#define NOTIFY_TAIL_LENGTH (255 * sizeof(WCHAR))
+#define NOTIFY_BUFFER_LENGTH PAGE_SIZE
+#define NOTIFY_LONG_PARENT_LENGTH 65500
+
+typedef struct _NOTIFY_RESULT
+{
+    KEVENT Event;
+    NTSTATUS Status;
+} NOTIFY_RESULT, *PNOTIFY_RESULT;
+
+static NOTIFY_RESULT NotifyResult;
+
+static IO_COMPLETION_ROUTINE NotifyCompleted;
+
+static
+NTSTATUS
+NTAPI
+NotifyCompleted(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _In_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PNOTIFY_RESULT Result = Context;
+
+    UNREFERENCED_PARAMETER(DeviceObject);
+
+    Result->Status = Irp->IoStatus.Status;
+    KeSetEvent(&Result->Event, IO_NO_INCREMENT, FALSE);
+    return STATUS_MORE_PROCESSING_REQUIRED;
+}
+
+static
+VOID
+TestNotifyReport(
+    _In_ ULONG Report,
+    _In_ PSTRING DirectoryName,
+    _In_ PCWSTR TargetParent,
+    _In_ PSTRING NormalizedParentName)
+{
+    const USHORT TargetNameOffset = (USHORT)(wcslen(TargetParent) * sizeof(WCHAR));
+    PNOTIFY_SYNC Sync = NULL;
+    LIST_ENTRY List;
+    STRING TargetName;
+    PFILE_OBJECT FileObject;
+    PWCHAR Target;
+    PFILE_NOTIFY_INFORMATION Information;
+    PMDL Mdl = NULL;
+    PIRP Irp = NULL;
+    PIO_STACK_LOCATION Stack;
+    LARGE_INTEGER Timeout;
+    CHAR Start[17];
+    ULONG i;
+
+    FileObject = ExAllocatePoolWithTag(NonPagedPool, sizeof(*FileObject), 'NtmK');
+    Target = ExAllocatePoolWithTag(NonPagedPool, TargetNameOffset + NOTIFY_TAIL_LENGTH, 'NtmK');
+    Information = ExAllocatePoolWithTag(NonPagedPool, NOTIFY_BUFFER_LENGTH, 'NtmK');
+    if (Information != NULL)
+        Mdl = IoAllocateMdl(Information, NOTIFY_BUFFER_LENGTH, FALSE, FALSE, NULL);
+    Irp = IoAllocateIrp(1, FALSE);
+    if (skip(FileObject != NULL && Target != NULL && Mdl != NULL && Irp != NULL, "Out of memory\n"))
+        goto Cleanup;
+
+    MmBuildMdlForNonPagedPool(Mdl);
+    RtlZeroMemory(Information, NOTIFY_BUFFER_LENGTH);
+    RtlZeroMemory(FileObject, sizeof(*FileObject));
+    FileObject->Type = IO_TYPE_FILE;
+    FileObject->Size = sizeof(*FileObject);
+    FileObject->FsContext = FileObject;
+
+    RtlCopyMemory(Target, TargetParent, TargetNameOffset);
+    for (i = 0; i < NOTIFY_TAIL_LENGTH / sizeof(WCHAR); i++)
+        Target[TargetNameOffset / sizeof(WCHAR) + i] = (WCHAR)(L'a' + i % 26);
+    TargetName.Buffer = (PCHAR)Target;
+    TargetName.Length = TargetName.MaximumLength = (USHORT)(TargetNameOffset + NOTIFY_TAIL_LENGTH);
+
+    KeInitializeEvent(&NotifyResult.Event, NotificationEvent, FALSE);
+    NotifyResult.Status = STATUS_PENDING;
+    Irp->Tail.Overlay.Thread = PsGetCurrentThread();
+    Irp->RequestorMode = KernelMode;
+    Irp->UserBuffer = Information;
+    Irp->MdlAddress = Mdl;
+    Stack = IoGetNextIrpStackLocation(Irp);
+    Stack->MajorFunction = IRP_MJ_DIRECTORY_CONTROL;
+    Stack->MinorFunction = IRP_MN_NOTIFY_CHANGE_DIRECTORY;
+    Stack->FileObject = FileObject;
+    Stack->Parameters.NotifyDirectory.Length = NOTIFY_BUFFER_LENGTH;
+    Stack->Parameters.NotifyDirectory.CompletionFilter = FILE_NOTIFY_CHANGE_FILE_NAME;
+    IoSetCompletionRoutine(Irp, NotifyCompleted, &NotifyResult, TRUE, TRUE, TRUE);
+    IoSetNextIrpStackLocation(Irp);
+
+    FsRtlNotifyInitializeSync(&Sync);
+    InitializeListHead(&List);
+    FsRtlNotifyFilterChangeDirectory(Sync, &List, FileObject, DirectoryName, FALSE, FALSE,
+                                     FILE_NOTIFY_CHANGE_FILE_NAME, Irp, NULL, NULL, NULL);
+
+    KmtStartSeh()
+        FsRtlNotifyFilterReportChange(Sync, &List, &TargetName, TargetNameOffset, NULL,
+                                      NormalizedParentName, FILE_NOTIFY_CHANGE_FILE_NAME,
+                                      FILE_ACTION_ADDED, NULL, NULL);
+    KmtEndSeh(STATUS_SUCCESS);
+
+    Timeout.QuadPart = -100LL * 1000 * 10;
+    KeWaitForSingleObject(&NotifyResult.Event, Executive, KernelMode, FALSE, &Timeout);
+    for (i = 0; i < sizeof(Start) - 1 && i < Information->FileNameLength / sizeof(WCHAR); i++)
+        Start[i] = (CHAR)Information->FileName[i];
+    Start[i] = ANSI_NULL;
+    trace("report %lu: status 0x%lx, FileNameLength %lu, name starts with '%s'\n",
+          Report, NotifyResult.Status, Information->FileNameLength, Start);
+    ok_eq_hex(NotifyResult.Status, STATUS_SUCCESS);
+    ok_eq_ulong(Information->FileNameLength, (ULONG)NOTIFY_TAIL_LENGTH);
+    ok(RtlEqualMemory(Information->FileName, &Target[TargetNameOffset / sizeof(WCHAR)], NOTIFY_TAIL_LENGTH),
+       "the change is not reported under the name of the new file\n");
+
+    FsRtlNotifyCleanup(Sync, &List, FileObject);
+    FsRtlNotifyUninitializeSync(&Sync);
+
+    Timeout.QuadPart = -1000LL * 1000 * 10;
+    if (KeWaitForSingleObject(&NotifyResult.Event, Executive, KernelMode, FALSE, &Timeout) != STATUS_SUCCESS)
+    {
+        trace("the notify request was not completed\n");
+        return;
+    }
+
+Cleanup:
+    if (Irp != NULL)
+    {
+        Irp->MdlAddress = NULL;
+        IoFreeIrp(Irp);
+    }
+    if (Mdl != NULL) IoFreeMdl(Mdl);
+    if (Information != NULL) ExFreePoolWithTag(Information, 'NtmK');
+    if (Target != NULL) ExFreePoolWithTag(Target, 'NtmK');
+    if (FileObject != NULL) ExFreePoolWithTag(FileObject, 'NtmK');
+}
+
+static
+VOID
+TestNotifyNormalizedParent(VOID)
+{
+    static WCHAR Parent[] = L"\\d";
+    static WCHAR LongParent[] = L"\\LongDirectoryName";
+    STRING ParentName;
+    STRING LongParentName;
+    PWCHAR Name;
+    ULONG i;
+
+    ParentName.Buffer = (PCHAR)Parent;
+    ParentName.Length = ParentName.MaximumLength = sizeof(Parent) - sizeof(WCHAR);
+    TestNotifyReport(1, &ParentName, L"\\d\\", &ParentName);
+
+    LongParentName.Buffer = (PCHAR)LongParent;
+    LongParentName.Length = LongParentName.MaximumLength = sizeof(LongParent) - sizeof(WCHAR);
+    TestNotifyReport(2, &LongParentName, L"\\LONGDI~1\\", &LongParentName);
+
+    Name = ExAllocatePoolWithTag(NonPagedPool, NOTIFY_LONG_PARENT_LENGTH, 'NtmK');
+    if (skip(Name != NULL, "Out of memory\n"))
+        return;
+    for (i = 0; i < NOTIFY_LONG_PARENT_LENGTH / sizeof(WCHAR); i++)
+        Name[i] = (i % 256) ? (WCHAR)(L'A' + (i / 256) % 26) : L'\\';
+    LongParentName.Buffer = (PCHAR)Name;
+    LongParentName.Length = LongParentName.MaximumLength = NOTIFY_LONG_PARENT_LENGTH;
+    TestNotifyReport(3, &LongParentName, L"\\LONGDI~1\\", &LongParentName);
+    ExFreePoolWithTag(Name, 'NtmK');
+}
+
 START_TEST(FsRtlExtrasMcb)
 {
     TestBaseMcb();
@@ -313,5 +478,10 @@ START_TEST(FsRtlExtrasVdl)
 START_TEST(FsRtlExtrasEcpIrp)
 {
     TestEcpIrp();
+}
+
+START_TEST(FsRtlExtrasNotify)
+{
+    TestNotifyNormalizedParent();
 }
 

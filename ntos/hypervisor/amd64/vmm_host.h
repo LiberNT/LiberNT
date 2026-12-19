@@ -29,7 +29,7 @@
 #ifndef	_VMM_HOST_H_
 #define	_VMM_HOST_H_
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <sys/pcpu.h>
 #endif
 
@@ -64,7 +64,7 @@ static __inline uint64_t
 vmm_get_host_trbase(void)
 {
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	return ((uint64_t)KeGetPcr()->TssBase);
 #else
 	return ((uint64_t)PCPU_GET(tssp));
@@ -75,7 +75,7 @@ static __inline uint64_t
 vmm_get_host_gdtrbase(void)
 {
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	return ((uint64_t)KeGetPcr()->GdtBase);
 #else
 	return ((uint64_t)*PCPU_PTR(gdt));
@@ -86,7 +86,7 @@ static __inline uint64_t
 vmm_get_host_gsbase(void)
 {
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	return ((uint64_t)KeGetPcr());
 #else
 	return ((uint64_t)get_pcpu());
