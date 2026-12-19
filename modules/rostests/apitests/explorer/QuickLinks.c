@@ -72,9 +72,13 @@ WaitForQuickLinks(BOOL Selected)
     DWORD Start = GetTickCount();
     MSG Msg;
 
-    while ((!QuickLinkPopup || (Selected && QuickLinkWin32 && !QuickLinkSelected)) && GetTickCount() - Start < 10000)
+    while (!QuickLinkPopup || (Selected && QuickLinkWin32 && !QuickLinkSelected))
     {
-        MsgWaitForMultipleObjects(0, NULL, FALSE, 10000 - (GetTickCount() - Start), QS_ALLINPUT);
+        DWORD Elapsed = GetTickCount() - Start;
+
+        if (Elapsed >= 10000)
+            break;
+        MsgWaitForMultipleObjects(0, NULL, FALSE, 10000 - Elapsed, QS_ALLINPUT);
         while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
             DispatchMessageW(&Msg);
     }
