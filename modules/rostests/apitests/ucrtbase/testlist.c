@@ -48,6 +48,9 @@ extern void func_math_edge(void);
 extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
+extern void func_locale_data_curmax(void);
+extern void func_locale_data_ctype(void);
+extern void func_locale_data_mbctype(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -398,6 +401,9 @@ const struct test winetest_testlist[] =
     { "startup_command_line", func_startup_command_line },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
+    { "locale_data_curmax", func_locale_data_curmax },
+    { "locale_data_ctype", func_locale_data_ctype },
+    { "locale_data_mbctype", func_locale_data_mbctype },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
