@@ -76,6 +76,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,mp3dmod.dll,1
 11,,msvproc.dll,1
 11,,mmdevapi.dll,1
+11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mshtml.dll,3
 11,,msisip.dll,1
@@ -163,6 +164,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,mfreadwrite.dll,1
 11,,mfsrcsnk.dll,1
 11,,mmdevapi.dll,1
+11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mscoree.dll,1
 11,,msdaps.dll,1
@@ -186,7 +188,6 @@ RegisterDlls = Wow64RegisterDlls
 11,,windows.networking.connectivity.dll,1
 11,,windows.networking.hostname.dll,1
 11,,netshell.dll,1
-11,,ntobjshex.dll,1
 11,,objsel.dll,1
 11,,oleacc.dll,1
 11,,opcservices.dll,1
@@ -270,6 +271,7 @@ RegisterDlls = Wow64RegisterDlls
 11,,mp3dmod.dll,1
 11,,msvproc.dll,1
 11,,mmdevapi.dll,1
+11,,audioses.dll,1
 11,,mscat32.dll,1
 11,,mshtml.dll,3
 11,,msisip.dll,1
@@ -298,6 +300,7 @@ mshtml.tlb
 coremessaging.dll
 appxdeploymentclient.dll
 cryptowinrt.dll
+graphicscapture.dll
 installservice.dll
 threadpoolwinrt.dll
 windows.applicationmodel.dll

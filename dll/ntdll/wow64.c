@@ -41,6 +41,35 @@ NtWow64IsProcessorFeaturePresent(ULONG feature)
 {
     return RtlIsProcessorFeaturePresent(feature);
 }
+
+/* TODO: a native 32-bit system has no 64-bit address space for these services to reach */
+NTSTATUS
+WINAPI
+NtWow64AllocateVirtualMemory64(HANDLE process, ULONG64 *address, ULONG64 zero_bits, ULONG64 *size, ULONG type, ULONG protect)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+NTSTATUS
+WINAPI
+NtWow64QueryInformationProcess64(HANDLE process, PROCESSINFOCLASS info_class, void *info, ULONG size, ULONG *ret_size)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+NTSTATUS
+WINAPI
+NtWow64ReadVirtualMemory64(HANDLE process, ULONG64 address, void *buffer, ULONG64 size, ULONG64 *ret_size)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+NTSTATUS
+WINAPI
+NtWow64WriteVirtualMemory64(HANDLE process, ULONG64 address, const void *buffer, ULONG64 size, ULONG64 *ret_size)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
 #endif
 
 static USHORT

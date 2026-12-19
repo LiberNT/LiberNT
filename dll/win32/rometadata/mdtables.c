@@ -779,8 +779,26 @@ static HRESULT WINAPI import_GetInterfaceImplProps(IMetaDataImport *iface, mdInt
 static HRESULT WINAPI import_GetTypeRefProps(IMetaDataImport *iface, mdTypeRef typeref, mdToken *resolution_scope,
                                              WCHAR *name, ULONG len, ULONG *written)
 {
-    FIXME("(%p, %#x, %p, %p, %lu, %p): stub!\n", iface, typeref, resolution_scope, name, len, written);
-    return E_NOTIMPL;
+    struct metadata_tables *impl = impl_from_IMetaDataImport(iface);
+    IMetaDataTables *tables = &impl->IMetaDataTables_iface;
+    struct clr_type_path path;
+    ULONG scope, needed;
+    HRESULT hr;
+
+    TRACE("(%p, %s, %p, %p, %lu, %p)\n", iface, debugstr_mdToken(typeref), resolution_scope, name, len, written);
+
+    if (TypeFromToken(typeref) != mdtTypeRef) return E_INVALIDARG;
+    hr = IMetaDataTables_GetColumn(tables, TABLE_TYPEREF, 0, RidFromToken(typeref), &scope);
+    if (FAILED(hr)) return hr;
+    if (name || written)
+    {
+        if (FAILED((hr = token_typedeforref_get_type_path(tables, typeref, &path)))) return hr;
+        if (!clr_type_path_join(&path, name, len, &needed)) return E_OUTOFMEMORY;
+        if (written) *written = needed;
+        if (name && needed > len) hr = CLDB_S_TRUNCATION;
+    }
+    if (resolution_scope) *resolution_scope = scope;
+    return hr;
 }
 
 static HRESULT WINAPI import_ResolveTypeRef(IMetaDataImport *iface, mdTypeRef typeref, const GUID *iid,

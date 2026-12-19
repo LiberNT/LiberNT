@@ -201,6 +201,8 @@ TegraGpioPrepareController(
     _In_ WDFCMRESLIST ResourcesTranslated)
 {
     PTEGRAGPIO_CONTEXT Context = ContextPointer;
+    PHYSICAL_ADDRESS Start = { 0 };
+    ULONG Length = 0;
     ULONG Index;
     ULONG Interrupts = 0;
 
@@ -216,17 +218,15 @@ TegraGpioPrepareController(
         if (!Resource)
             continue;
 
-        if (Resource->Type == CmResourceTypeMemory && !Context->Base)
+        /* ACPI firmware describes each bank as windows of its own; together they must cover the block. */
+        if (Resource->Type == CmResourceTypeMemory && Length < TEGRAGPIO_REGISTER_SPAN)
         {
-            if (Resource->u.Memory.Length < TEGRAGPIO_REGISTER_SPAN)
+            if (Length == 0)
+                Start = Resource->u.Memory.Start;
+            else if (Resource->u.Memory.Start.QuadPart != Start.QuadPart + Length)
                 return STATUS_DEVICE_CONFIGURATION_ERROR;
 
-            Context->Base = MmMapIoSpace(Resource->u.Memory.Start, Resource->u.Memory.Length,
-                                         MmNonCached);
-            if (!Context->Base)
-                return STATUS_INSUFFICIENT_RESOURCES;
-
-            Context->Length = Resource->u.Memory.Length;
+            Length += Resource->u.Memory.Length;
         }
         else if (Resource->Type == CmResourceTypeInterrupt && Interrupts < TEGRAGPIO_BANKS)
         {
@@ -235,16 +235,14 @@ TegraGpioPrepareController(
         }
     }
 
-    if (!Context->Base || !Interrupts)
-    {
-        if (Context->Base)
-        {
-            MmUnmapIoSpace(Context->Base, Context->Length);
-            Context->Base = NULL;
-        }
-
+    if (Length < TEGRAGPIO_REGISTER_SPAN || !Interrupts)
         return STATUS_DEVICE_CONFIGURATION_ERROR;
-    }
+
+    Context->Base = MmMapIoSpace(Start, Length, MmNonCached);
+    if (!Context->Base)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Context->Length = Length;
 
     /* A tree that gives one interrupt for the whole block shares it. */
     for (Index = Interrupts; Index < TEGRAGPIO_BANKS; Index++)

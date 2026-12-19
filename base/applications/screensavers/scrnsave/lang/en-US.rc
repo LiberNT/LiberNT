@@ -1,0 +1,16 @@
+/*
+ * PROJECT:     LiberNT Blank Screen Saver
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English resources
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_NAME        "Blank"
+    IDS_TITLE       "Blank Screen Saver"
+    IDS_NO_OPTIONS  "No options"
+    IDS_EXPLANATION "This screen saver has no options that you can set."
+END
