@@ -102,14 +102,6 @@ UsbMayCarryMtp(
 
 static
 BOOLEAN
-UsbPhoneHeld(
-    _In_ PUSBNET_ADAPTER Adapter)
-{
-    return Adapter->HoldPhone && Adapter->PhoneRoute;
-}
-
-static
-BOOLEAN
 UsbFindControl(
     _In_reads_bytes_(Length) const UCHAR *Data,
     _In_ ULONG Length,
@@ -473,7 +465,7 @@ UsbProbeHubPort(
     }
 
     Status = UsbProbeTier(Adapter, Tier + 1);
-    if (!NT_SUCCESS(Status) && (!UsbPhoneHeld(Adapter) || Child->Route == Adapter->PhoneRoute))
+    if (!NT_SUCCESS(Status))
     {
         XhciDisableSlot(Adapter, Child);
         Adapter->Tier = Tier;
@@ -495,7 +487,8 @@ UsbEnumerateHub(
     NTSTATUS Status;
     ULONG Got, Port, Settle;
 
-    if (Tier + 1 >= USBNET_MAX_TIERS)
+    /* TODO: a phone behind a hub that is plugged in while the OS runs the controller */
+    if (Tier + 1 >= USBNET_MAX_TIERS || Adapter->HostCommand)
         return STATUS_NOT_SUPPORTED;
 
     Status = UsbReadDescriptor(Adapter, USB_CONFIGURATION_DESCRIPTOR_TYPE, 0, 0,
@@ -549,7 +542,7 @@ UsbEnumerateHub(
         }
 
         Status = UsbProbeHubPort(Adapter, Tier, Port);
-        if (NT_SUCCESS(Status) || UsbPhoneHeld(Adapter))
+        if (NT_SUCCESS(Status))
             return Status;
     }
 
@@ -640,8 +633,7 @@ UsbProbeDevice(
             continue;
 
         Phone = Function.Protocol == UsbNetRndis ||
-                (Adapter->PhonePort == Device->Port && Adapter->PhoneRoute == Device->Route) ||
-                (Adapter->HoldPhone && Adapter->TetherPort == Device->Port && Adapter->TetherRoute == Device->Route);
+                (Adapter->PhonePort == Device->Port && Adapter->PhoneRoute == Device->Route);
         if (!Phone && !Adapter->AcceptEthernet)
         {
             if (!Adapter->EthernetPort)
@@ -686,7 +678,7 @@ UsbProbeTier(
     Device->Ports = 0;
     Device->ThinkTime = 0;
     Status = UsbProbeDevice(Adapter, Tier);
-    if (!NT_SUCCESS(Status) && !UsbPhoneHeld(Adapter))
+    if (!NT_SUCCESS(Status))
     {
         Adapter->Tier = Tier;
         Adapter->Device = Device;
@@ -792,20 +784,52 @@ UsbProbeRootPort(
         if (NT_SUCCESS(Status))
             return STATUS_SUCCESS;
 
-        if (UsbPhoneHeld(Adapter))
-            return Status;
-
         XhciDisableSlot(Adapter, Device);
     }
 
-    if (Status != STATUS_NOT_SUPPORTED && XhciPortChanged(Adapter, Port))
-    {
-        if (!Adapter->WaitPort)
-            Adapter->WaitPort = Port;
+    if (Status != STATUS_NOT_SUPPORTED && XhciPortChanged(Adapter, Port) && !Adapter->WaitPort)
+        Adapter->WaitPort = Port;
 
-        return STATUS_DEVICE_NOT_CONNECTED;
+    return Status;
+}
+
+/* A phone may leave the bus when it is reset and come back with the same functions */
+static
+NTSTATUS
+UsbProbeReturned(
+    _In_ PUSBNET_ADAPTER Adapter)
+{
+    ULONG Port = Adapter->WaitPort, Waited;
+
+    if (!Port)
+        return STATUS_NO_SUCH_DEVICE;
+
+    for (Waited = 0; Waited < USBNET_RETURN_WAIT; Waited += USBNET_RETURN_STEP)
+    {
+        XhciStall(USBNET_RETURN_STEP * 1000);
+        if (XhciRead(Adapter->Operational + XHCI_OP_PORTSC(Port)) & XHCI_PORT_CONNECTED)
+        {
+            XhciStall(USBNET_PHONE_SETTLE * 1000);
+            return UsbProbeRootPort(Adapter, Port);
+        }
     }
 
+    return STATUS_NO_SUCH_DEVICE;
+}
+
+static
+NTSTATUS
+UsbStartEthernet(
+    _In_ PUSBNET_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    if (!Adapter->EthernetPort)
+        return STATUS_NO_SUCH_DEVICE;
+
+    Adapter->AcceptEthernet = TRUE;
+    Status = UsbProbeRootPort(Adapter, Adapter->EthernetPort);
+    Adapter->AcceptEthernet = FALSE;
     return Status;
 }
 
@@ -830,180 +854,25 @@ UsbFindFunction(
 
     Adapter->Tier = 0;
     Adapter->Device = &Adapter->Devices[0];
-    if (!Adapter->PhonePort && NT_SUCCESS(UsbStartEthernet(Adapter)))
+    if (NT_SUCCESS(UsbProbeReturned(Adapter)) || NT_SUCCESS(UsbStartEthernet(Adapter)))
         return STATUS_SUCCESS;
 
-    return Adapter->WaitPort ? STATUS_DEVICE_NOT_CONNECTED : STATUS_NO_SUCH_DEVICE;
-}
-
-NTSTATUS
-UsbStartEthernet(
-    _In_ PUSBNET_ADAPTER Adapter)
-{
-    NTSTATUS Status;
-
-    if (!Adapter->EthernetPort)
-        return STATUS_NO_SUCH_DEVICE;
-
-    Adapter->AcceptEthernet = TRUE;
-    Status = UsbProbeRootPort(Adapter, Adapter->EthernetPort);
-    Adapter->AcceptEthernet = FALSE;
-    return Status;
-}
-
 #if DBG
-static
-BOOLEAN
-UsbWaitPortConnected(
-    _In_ PUSBNET_ADAPTER Adapter,
-    _In_ ULONG Port,
-    _Out_ PBOOLEAN Changed)
-{
-    USHORT PortStatus, PortChange;
-    ULONG Value;
-    BOOLEAN Dropped = FALSE;
-
-    if (UsbPhoneHeld(Adapter))
-    {
-        if (UsbPathAlive(Adapter) &&
-            NT_SUCCESS(UsbHubPortStatus(Adapter, Adapter->Device, Adapter->Devices[Adapter->Tier + 1].HubPort,
-                                        &PortStatus, &PortChange)))
-        {
-            *Changed = (PortChange & HUB_PORT_CHANGE_CONNECTION) != 0;
-            return (PortStatus & USB_PORT_STATUS_CONNECT) != 0;
-        }
-
-        UsbNetTrace("USB debugger: the hub of the phone on root port %lu stopped answering\n", Port);
-        UsbReleaseDevices(Adapter);
-        Adapter->PhoneRoute = 0;
-        Dropped = TRUE;
-    }
-
-    Value = XhciRead(Adapter->Operational + XHCI_OP_PORTSC(Port));
-    *Changed = Dropped || (Value & XHCI_PORT_CONNECT_CHANGE);
-    return (Value & XHCI_PORT_CONNECTED) != 0;
+    if (Adapter->PhonePort)
+        UsbNetTrace("USB debugger: the phone on root port %lu is not tethering\n", Adapter->PhonePort);
+#endif
+    return STATUS_NO_SUCH_DEVICE;
 }
 
-static
 NTSTATUS
-UsbProbeWaitPort(
+UsbAdoptPort(
     _In_ PUSBNET_ADAPTER Adapter,
     _In_ ULONG Port)
 {
-    ULONG Tier = Adapter->Tier, HubPort;
+    NTSTATUS Status;
 
-    Adapter->PhonePort = 0;
-    if (!UsbPhoneHeld(Adapter))
-    {
-        Adapter->PhoneRoute = 0;
-        return UsbProbeRootPort(Adapter, Port);
-    }
-
-    Adapter->PhoneRoute = 0;
-    HubPort = Adapter->Devices[Tier + 1].HubPort;
-    UsbHubPortFeature(Adapter, &Adapter->Devices[Tier], USB_REQUEST_CLEAR_FEATURE, HUB_FEATURE_C_PORT_CONNECTION,
-                      HubPort);
-    return UsbProbeHubPort(Adapter, Tier, HubPort);
+    Adapter->AcceptEthernet = TRUE;
+    Status = UsbProbeRootPort(Adapter, Port);
+    Adapter->AcceptEthernet = FALSE;
+    return Status;
 }
-
-NTSTATUS
-UsbWaitForTethering(
-    _In_ PUSBNET_ADAPTER Adapter)
-{
-    ULONG Port = Adapter->PhonePort ? Adapter->PhonePort : Adapter->WaitPort, Waited = 0, Gone = 0, Lost = 0;
-    BOOLEAN Phone = FALSE, Probe = Adapter->PhoneRoute != 0, Changed;
-
-    if (!Port)
-        return STATUS_NO_SUCH_DEVICE;
-
-    if (Adapter->PhonePort != Port)
-        UsbNetTrace("USB debugger: the device on root port %lu left during its reset, waiting for it\n", Port);
-
-    Adapter->TetherPort = Port;
-    Adapter->TetherRoute = Adapter->PhoneRoute;
-    Adapter->PhoneRoute = 0;
-    Adapter->HoldPhone = TRUE;
-    for (;;)
-    {
-        if (Probe)
-        {
-            Probe = FALSE;
-            if (NT_SUCCESS(UsbProbeWaitPort(Adapter, Port)))
-            {
-                Adapter->HoldPhone = FALSE;
-                return STATUS_SUCCESS;
-            }
-
-            if (Adapter->PhonePort == Port)
-            {
-                Lost = 0;
-                Adapter->TetherRoute = Adapter->PhoneRoute;
-            }
-            else if (!Phone)
-            {
-                break;
-            }
-            else
-            {
-                /* A phone switching to tethering re-enumerates more than once; an in-between state does not end the wait */
-                if (!Lost)
-                {
-                    Lost = Waited + 1;
-                    UsbNetTrace("USB debugger: the phone on root port %lu is switching, still waiting for it\n", Port);
-                }
-
-                Adapter->PhonePort = Port;
-                Adapter->PhoneRoute = Adapter->TetherRoute;
-            }
-        }
-
-        if (!Phone && Adapter->PhonePort == Port)
-        {
-            Phone = TRUE;
-            UsbNetSetMessage(STATUS_DEVICE_NOT_CONNECTED,
-                             L"Connect the computer to your phone and enable USB tethering");
-            UsbNetTrace("USB debugger: turn on USB tethering on the phone on root port %lu, %lu hub(s) away, "
-                        "the boot waits for it (unplug the phone to boot without the debugger)\n",
-                        Port, UsbPhoneHeld(Adapter) ? Adapter->Tier + 1 : 0);
-        }
-
-        XhciStall(USBNET_PHONE_STEP * 1000);
-        Waited += USBNET_PHONE_STEP;
-        if (!UsbWaitPortConnected(Adapter, Port, &Changed))
-        {
-            Gone += USBNET_PHONE_STEP;
-            if (Gone >= USBNET_PHONE_GONE)
-                break;
-
-            continue;
-        }
-
-        Gone = 0;
-        if (!Changed)
-        {
-            if (!Phone && Waited >= USBNET_PHONE_GONE)
-                break;
-
-            if (Lost && Waited + 1 - Lost >= USBNET_PHONE_GONE)
-                break;
-
-            if (Phone && !(Waited % USBNET_PHONE_REMIND))
-                UsbNetTrace("USB debugger: still waiting for USB tethering on the phone on root port %lu\n", Port);
-
-            continue;
-        }
-
-        XhciStall(USBNET_PHONE_SETTLE * 1000);
-        Waited += USBNET_PHONE_SETTLE;
-        Probe = TRUE;
-    }
-
-    UsbReleaseDevices(Adapter);
-    Adapter->HoldPhone = FALSE;
-    UsbNetSetMessage(STATUS_NO_SUCH_DEVICE, NULL);
-    UsbNetTrace("USB debugger: stopped waiting for root port %lu\n", Port);
-    Adapter->PhonePort = 0;
-    Adapter->PhoneRoute = 0;
-    return STATUS_NO_SUCH_DEVICE;
-}
-#endif

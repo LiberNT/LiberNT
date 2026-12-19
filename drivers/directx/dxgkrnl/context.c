@@ -1726,8 +1726,8 @@ DxgkCreatePagingSystemContext(
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     KeInitializeSpinLock(&Device->PageFaultLock);
 #endif
-    DxgkPresentLimitCoreInitialize(&Device->PresentLimit,
-                                   DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT);
+    DxgkDevicePresentLimitInitialize(&Device->PresentLimit,
+                                     DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT);
     ExInitializeFastMutex(&Device->DeviceMutex);
     KeInitializeMutex(&Device->WindowBltMutex, 0);
     KeInitializeEvent(&Device->ReferencesDrainedEvent,
@@ -2296,7 +2296,7 @@ DxgkpCreateDevice(
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     KeInitializeSpinLock(&Device->PageFaultLock);
 #endif
-    DxgkPresentLimitCoreInitialize(&Device->PresentLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT);
+    DxgkDevicePresentLimitInitialize(&Device->PresentLimit, DXGKRNL_DEFAULT_QUEUED_PRESENT_LIMIT);
     ExInitializeFastMutex(&Device->DeviceMutex);
     KeInitializeMutex(&Device->WindowBltMutex, 0);
     KeInitializeEvent(&Device->ReferencesDrainedEvent, NotificationEvent, FALSE);

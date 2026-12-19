@@ -1,6 +1,15 @@
 
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/subsys)
-add_executable(session_apitest LogonEnds.c StartSession.c UserTokenHeld.c testlist.c)
+set(smss_dir "${REACTOS_SOURCE_DIR}/base/system/smss")
+set(extract "${REACTOS_SOURCE_DIR}/submodules/host-tests/hostwdk/extract.cmake")
+set(registry "${CMAKE_CURRENT_BINARY_DIR}/registry-value.h")
+add_custom_command(OUTPUT "${registry}"
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${smss_dir}/sminit.c -DOUTPUT=${registry}
+            -DFUNCTIONS=SmpSaveRegistryValue -P "${extract}"
+    DEPENDS "${smss_dir}/sminit.c" "${extract}"
+    VERBATIM)
+add_executable(session_apitest LogonEnds.c RegistryValue.c StartSession.c UserTokenHeld.c testlist.c "${registry}")
+target_include_directories(session_apitest PRIVATE "${smss_dir}" "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(session_apitest smlib)
 set_module_type(session_apitest win32cui)
 add_importlibs(session_apitest advapi32 cfgmgr32 secur32 user32 wtsapi32 kernel32 ntdll msvcrt)

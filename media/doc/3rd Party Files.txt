@@ -11,11 +11,10 @@ Path: base/applications/cmdutils/glmark2
 Used Version: 2023.01 (22c527cb0556f3a1ac4445aaa52cc532760928d5)
 License: GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later.html), SGI notice for src/scene-ideas (COPYING.SGI)
 URL: https://github.com/glmark2/glmark2
-Modifications: dropped android, doc, fastlane, meson and the bundled libjpeg-turbo; executable-relative data path and 5 second default scene duration under __REACTOS__
+Modifications: dropped android, doc, fastlane, meson and the bundled libjpeg-turbo; executable-relative data path and 5 second default scene duration under __LIBERNT__
 
 Title: rdesktop
 Path: base/applications/mstsc
-Path: modules/rosapps/applications/net/tsclient
 Used Version: 1.8.3
 License: GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later.html)
 URL: https://github.com/rdesktop/rdesktop
@@ -208,23 +207,11 @@ Used Version: git commit 3428c5f
 License: MS-PL (https://spdx.org/licenses/MS-PL.html)
 URL: https://github.com/microsoft/Windows-driver-samples/tree/master/storage/class/disk
 
-Title: Microsoft SCSI Floppy (sfloppy) Storage Class Driver
-Path: drivers/storage/class/sfloppy
-Used Version: git commit 8fb512a
-License: MS-PL (https://spdx.org/licenses/MS-PL.html)
-URL: https://github.com/microsoft/Windows-driver-samples/tree/master/storage/sfloppy
-
 Title: Universal ATA driver for Windows
 Path: drivers/storage/ide/uniata
 Used Version: 0.47b
 License: BSD-like
 URL: https://alter.org.ua/soft/win/uni_ata/
-
-Title: Miniport driver for the Buslogic BT 958 SCSI Controller
-Path: drivers/storage/port/buslogic
-Used Version: 1.2.0.4 (2005-08-17)
-License: GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later.html)
-URL: https://customerconnect.vmware.com/downloads/details?productId=23&downloadGroup=SERVER-SCSI-OS
 
 Title: AC97 Sample Driver
 Path: drivers/wdm/audio/drivers/ac97
@@ -306,12 +293,6 @@ Used Version: 1.0 REV 5
 License: GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later.html)
 URL: http://www.gnu.org/software/adns/, http://adns.jgaa.com
 
-Title: CardLib
-Path: sdk/lib/3rdparty/cardlib
-Used Version: 2005-07-14
-License: "Public Domain"
-URL: https://www.catch22.net/tuts/cards/cardlib/
-
 Title: lwIP - A Lightweight TCP/IP stack
 Path: drivers/network/tcpip/lwip
 Used Version: 2.2.0
@@ -338,7 +319,7 @@ Path: sdk/lib/3rdparty/freerdp
 Used Version: 3.32.0 (git tag 3.32.0)
 License: Apache-2.0 (https://spdx.org/licenses/Apache-2.0.html)
 URL: https://github.com/FreeRDP/FreeRDP
-Modifications: submodules/freerdp-libernt.patch: RDPDR read and write requests keep 64-bit offsets and a write acknowledgement is read as a length; bitmapLength of TS_BITMAP_DATA counts the TS_CD_HEADER (MS-RDPBCGR 2.2.9.1.1.3.1.2.2); zgfx_compress_segment implements RDP 8.0 bulk compression (MS-RDPEGFX 3.1.9.1) instead of sending raw segments; the graphics pipeline server gathers the PDUs of a frame into one compressed message; the password read from the Client Info PDU and from the CredSSP credentials is cleared from memory once copied; Windows SDK paths instead of the MinGW-w64 ones, an fgetpos _ftelli64, NAN for nan(""), memmove_s for wmemmove_s and an empty FREERDP_API under __REACTOS__. Only the WinPR, core library and server sources the RDP server uses are built, with the headers CMake generates for LiberNT in sdk/lib/3rdparty/freerdp
+Modifications: submodules/freerdp-libernt.patch: RDPDR read and write requests keep 64-bit offsets and a write acknowledgement is read as a length; bitmapLength of TS_BITMAP_DATA counts the TS_CD_HEADER (MS-RDPBCGR 2.2.9.1.1.3.1.2.2); zgfx_compress_segment implements RDP 8.0 bulk compression (MS-RDPEGFX 3.1.9.1) instead of sending raw segments; the graphics pipeline server gathers the PDUs of a frame into one compressed message; the password read from the Client Info PDU and from the CredSSP credentials is cleared from memory once copied; Windows SDK paths instead of the MinGW-w64 ones, an fgetpos _ftelli64, NAN for nan(""), memmove_s for wmemmove_s and an empty FREERDP_API under __LIBERNT__. Only the WinPR, core library and server sources the RDP server uses are built, with the headers CMake generates for LiberNT in sdk/lib/3rdparty/freerdp
 
 Title: FreeType
 Path: sdk/lib/3rdparty/freetype
@@ -447,14 +428,6 @@ Used Version: git commit 6121d02
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/amd/win-libm
 
-Title: Virtual Floppy Drive
-Path: modules/rosapps/applications/cmdutils/vfdcmd
-Path: modules/rosapps/drivers/vfd
-Path: modules/rosapps/lib/vfdlib
-Used Version: 2.1.2008.206
-License: GPL-2.0 (https://spdx.org/licenses/GPL-2.0.html)
-URL: https://vfd.sourceforge.net/
-
 Title: libdxg - WDDM Headers
 Path: sdk/include/psdk/d3dukmdt.h
 Path: sdk/include/psdk/d3dkmdt.h
@@ -526,7 +499,7 @@ Path: ntos/hypervisor/amd64, ntos/hypervisor/compat, ntos/io/iommu/amdvi.c, ntos
 Used Version: FreeBSD f906e143da1 (2026-12-12), sys/amd64/vmm
 License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
 URL: https://cgit.freebsd.org/src/tree/sys/amd64/vmm
-Modifications: changes are under __REACTOS__; files that start with hv are LiberNT's own. The compat headers replace the FreeBSD kernel interface, and the files in ntos/io/iommu are rewritten for the IOMMU interface of the I/O manager
+Modifications: changes are under __LIBERNT__; files that start with hv are LiberNT's own. The compat headers replace the FreeBSD kernel interface, and the files in ntos/io/iommu are rewritten for the IOMMU interface of the I/O manager
 
 Title: mingw-w64 Windows Hypervisor Platform headers
 Path: sdk/include/psdk/winhvplatform.h, sdk/include/psdk/winhvplatformdefs.h
@@ -539,3 +512,24 @@ Used Version: git commit 19b8658 (main, for Windows App SDK 2.7.2)
 License: MIT (https://spdx.org/licenses/MIT.html)
 URL: https://github.com/microsoft/microsoft-ui-xaml
 Modifications: none. The source is not built yet: it needs Windows App SDK libraries that Microsoft only publishes as binaries
+
+Title: FreeBSD HD Audio codec driver (hdaa)
+Path: drivers/wdm/audio/drivers/hdaudio/freebsd
+Used Version: FreeBSD 3fd55be (2026-12-15), sys/dev/sound/pci/hda: hdaa.c, hdaa.h, hdaa_patches.c, hda_reg.h, hdac.h, pin_patch.h, pin_patch_realtek.h
+License: BSD-2-Clause (https://spdx.org/licenses/BSD-2-Clause.html)
+URL: https://cgit.freebsd.org/src/tree/sys/dev/sound/pci/hda
+Modifications: none; the files are copied unchanged. drivers/wdm/audio/drivers/hdaudio/compat provides the FreeBSD kernel interfaces they use, hdacodec.c runs them on one audio function group, and hdacodec_level.c (BSD-2-Clause) sets a level in quarter decibels the way hdaa_audio_ctl_dev_volume does
+
+Title: Unicode CLDR time zone data
+Path: dll/win32/windows.globalization/time_zone_names.h
+Used Version: CLDR 48
+License: Unicode-3.0 (https://spdx.org/licenses/Unicode-3.0.html)
+URL: https://cldr.unicode.org
+Modifications: a table generated from the Windows zone mapping and the time zone aliases
+
+Title: Fluent UI System Icons
+Path: media/fonts/segmdl2.ttf
+Used Version: git commit b9d852d0c2
+License: MIT (https://spdx.org/licenses/MIT.html)
+URL: https://github.com/microsoft/fluentui-system-icons
+Modifications: media/fonts/segmdl2.py puts the icons listed in media/fonts/segmdl2.map at the codes of the Windows symbol font, without the padding around them

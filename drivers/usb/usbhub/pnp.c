@@ -3226,6 +3226,8 @@ USBH_PdoRemoveDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
 
             if (PortExtension->PortPdoFlags & USBHUB_PDO_FLAG_DELETE_PENDING)
             {
+                KeAcquireSpinLock(&HubExtension->RelationsWorkerSpinLock, &Irql);
+
                 Pdo = PortData->DeviceObject;
 
                 if (Pdo)
@@ -3241,6 +3243,8 @@ USBH_PdoRemoveDevice(IN PUSBHUB_PORT_PDO_EXTENSION PortExtension,
                                        &PortExt->PortLink);
                     }
                 }
+
+                KeReleaseSpinLock(&HubExtension->RelationsWorkerSpinLock, Irql);
             }
         }
 

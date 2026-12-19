@@ -1755,6 +1755,7 @@ CDefaultContextMenu::InvokePidl(LPCMINVOKECOMMANDINFOEX lpcmi, LPCITEMIDLIST pid
     sei.hkeyClass = pEntry->hkClass;
     sei.dwHotKey = lpcmi->dwHotKey;
     sei.hIcon = lpcmi->hIcon;
+    CmicPointToSeeMonitor((LPCMINVOKECOMMANDINFO)lpcmi, &sei);
     sei.lpDirectory = wszDir;
 
     if (unicode && !StrIsNullOrEmpty(lpcmi->lpDirectoryW))

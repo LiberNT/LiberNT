@@ -9,3 +9,16 @@ IDI_PKGQ_DOWNLOAD ICON "../../../media/graphics/status-icons/status_download.ico
 IDI_PKGQ_DONE     ICON "../../../media/graphics/status-icons/status_done.ico"
 IDI_PKGQ_FAILED   ICON "../../../media/graphics/status-icons/status_failed.ico"
 IDI_PKGQ_INSTALLING ICON "../../../media/graphics/status-icons/status_installing.ico"
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
+
+IDD_LICENSE DIALOGEX 0, 0, 330, 220
+STYLE DS_SHELLFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION
+FONT 8, "MS Shell Dlg"
+BEGIN
+    LTEXT "", IDC_LICENSE_INTRO, 7, 7, 316, 18, SS_NOPREFIX
+    CONTROL "", IDC_LICENSE_TERMS, "RICHEDIT50W", ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL | WS_BORDER | WS_TABSTOP, 7, 28, 316, 148
+    AUTOCHECKBOX "", IDC_LICENSE_CONFIRM, 7, 181, 316, 12
+    PUSHBUTTON "", IDOK, 193, 199, 62, 14
+    DEFPUSHBUTTON "", IDCANCEL, 261, 199, 62, 14
+END
