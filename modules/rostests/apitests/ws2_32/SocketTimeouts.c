@@ -10,9 +10,12 @@
 #define TIMEOUT_MS 300
 #define PENDING_WAIT_MS (2 * TIMEOUT_MS + 200)
 #define CALL_WAIT_MS 1800
+#define BACKPRESSURE_BUFFER_SIZE 8192
+#define BACKPRESSURE_SEND_SIZE (4 * BACKPRESSURE_BUFFER_SIZE + 1)
 
 typedef struct _WSA_RECV_CALL
 {
+    HANDLE Ready;
     SOCKET Socket;
     INT Result;
     INT Error;
@@ -25,6 +28,7 @@ typedef struct _WSA_RECV_CALL
 
 typedef struct _RECV_CALL
 {
+    HANDLE Ready;
     SOCKET Socket;
     INT Flags;
     INT Result;
@@ -44,6 +48,7 @@ typedef struct _SEND_CALL
 
 typedef struct _ACCEPT_CALL
 {
+    HANDLE Ready;
     SOCKET Listener;
     SOCKET Accepted;
     INT Error;
@@ -64,6 +69,8 @@ WsaRecvThread(PVOID Parameter)
     Call->Bytes = 0xdeadbeef;
     Call->Flags = Call->InitialFlags;
     Start = GetTickCount64();
+    if (Call->Ready)
+        SetEvent(Call->Ready);
     Call->Result = WSARecv(Call->Socket, &Buffer, 1, &Call->Bytes, &Call->Flags, NULL, NULL);
     Call->Error = Call->Result == SOCKET_ERROR ? WSAGetLastError() : 0;
     Call->Elapsed = GetTickCount64() - Start;
@@ -84,6 +91,8 @@ WsaRecvTwoBufferThread(PVOID Parameter)
     Call->Bytes = 0xdeadbeef;
     Call->Flags = Call->InitialFlags;
     Start = GetTickCount64();
+    if (Call->Ready)
+        SetEvent(Call->Ready);
     Call->Result = WSARecv(Call->Socket, Buffers, 2, &Call->Bytes, &Call->Flags, NULL, NULL);
     Call->Error = Call->Result == SOCKET_ERROR ? WSAGetLastError() : 0;
     Call->Elapsed = GetTickCount64() - Start;
@@ -97,6 +106,8 @@ RecvThread(PVOID Parameter)
     ULONGLONG Start;
 
     Start = GetTickCount64();
+    if (Call->Ready)
+        SetEvent(Call->Ready);
     Call->Result = recv(Call->Socket, Call->Data, sizeof(Call->Data), Call->Flags);
     Call->Error = Call->Result == SOCKET_ERROR ? WSAGetLastError() : 0;
     Call->Elapsed = GetTickCount64() - Start;
@@ -110,6 +121,8 @@ RecvFromThread(PVOID Parameter)
     ULONGLONG Start;
 
     Start = GetTickCount64();
+    if (Call->Ready)
+        SetEvent(Call->Ready);
     Call->Result = recvfrom(Call->Socket, Call->Data, sizeof(Call->Data), Call->Flags, NULL, NULL);
     Call->Error = Call->Result == SOCKET_ERROR ? WSAGetLastError() : 0;
     Call->Elapsed = GetTickCount64() - Start;
@@ -138,6 +151,8 @@ AcceptThread(PVOID Parameter)
     ULONGLONG Start;
 
     Start = GetTickCount64();
+    if (Call->Ready)
+        SetEvent(Call->Ready);
     Call->Accepted = accept(Call->Listener, NULL, NULL);
     Call->Error = Call->Accepted == INVALID_SOCKET ? WSAGetLastError() : 0;
     Call->Elapsed = GetTickCount64() - Start;
@@ -151,7 +166,8 @@ StartCall(LPTHREAD_START_ROUTINE Routine, PVOID Parameter)
 }
 
 static BOOL
-CreateTcpPair(SOCKET *Client, SOCKET *Server, DWORD ClientFlags, BOOLEAN UseWsaSocket)
+CreateTcpPairEx(SOCKET *Client, SOCKET *Server, DWORD ClientFlags, BOOLEAN UseWsaSocket,
+                DWORD SendBuffer, DWORD ReceiveBuffer)
 {
     struct sockaddr_in Address = { 0 };
     int Length = sizeof(Address);
@@ -162,6 +178,13 @@ CreateTcpPair(SOCKET *Client, SOCKET *Server, DWORD ClientFlags, BOOLEAN UseWsaS
     Listener = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (Listener == INVALID_SOCKET)
         return FALSE;
+
+    if (ReceiveBuffer &&
+        setsockopt(Listener, SOL_SOCKET, SO_RCVBUF, (const char *)&ReceiveBuffer, sizeof(ReceiveBuffer)))
+    {
+        closesocket(Listener);
+        return FALSE;
+    }
 
     Address.sin_family = AF_INET;
     Address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -178,11 +201,20 @@ CreateTcpPair(SOCKET *Client, SOCKET *Server, DWORD ClientFlags, BOOLEAN UseWsaS
     else
         *Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 
+    if (*Client != INVALID_SOCKET && SendBuffer &&
+        setsockopt(*Client, SOL_SOCKET, SO_SNDBUF, (const char *)&SendBuffer, sizeof(SendBuffer)))
+    {
+        closesocket(*Client);
+        *Client = INVALID_SOCKET;
+    }
+
     if (*Client != INVALID_SOCKET &&
         !connect(*Client, (struct sockaddr *)&Address, sizeof(Address)))
     {
         *Server = accept(Listener, NULL, NULL);
     }
+    if (*Server != INVALID_SOCKET && ReceiveBuffer)
+        setsockopt(*Server, SOL_SOCKET, SO_RCVBUF, (const char *)&ReceiveBuffer, sizeof(ReceiveBuffer));
     closesocket(Listener);
 
     if (*Server == INVALID_SOCKET)
@@ -195,6 +227,12 @@ CreateTcpPair(SOCKET *Client, SOCKET *Server, DWORD ClientFlags, BOOLEAN UseWsaS
     return TRUE;
 }
 
+static BOOL
+CreateTcpPair(SOCKET *Client, SOCKET *Server, DWORD ClientFlags, BOOLEAN UseWsaSocket)
+{
+    return CreateTcpPairEx(Client, Server, ClientFlags, UseWsaSocket, 0, 0);
+}
+
 static void
 CloseTcpPair(SOCKET Client, SOCKET Server)
 {
@@ -205,12 +243,34 @@ CloseTcpPair(SOCKET Client, SOCKET Server)
 }
 
 static void
-FinishPendingCall(HANDLE Thread, SOCKET Socket)
+FinishPendingCall(HANDLE Thread, SOCKET *Socket)
 {
-    shutdown(Socket, SD_BOTH);
-    if (WaitForSingleObject(Thread, 1000) == WAIT_TIMEOUT)
-        closesocket(Socket);
-    WaitForSingleObject(Thread, 1000);
+    DWORD Wait;
+
+    if (*Socket != INVALID_SOCKET)
+        shutdown(*Socket, SD_BOTH);
+    Wait = WaitForSingleObject(Thread, 1000);
+    if (Wait != WAIT_OBJECT_0 && *Socket != INVALID_SOCKET)
+    {
+        closesocket(*Socket);
+        *Socket = INVALID_SOCKET;
+        Wait = WaitForSingleObject(Thread, 1000);
+    }
+    ok(Wait == WAIT_OBJECT_0, "pending worker cleanup wait returned %lu\n", Wait);
+}
+
+static void
+FinishPendingDatagramCall(HANDLE Thread, SOCKET *Socket)
+{
+    DWORD Wait;
+
+    if (*Socket != INVALID_SOCKET)
+    {
+        closesocket(*Socket);
+        *Socket = INVALID_SOCKET;
+    }
+    Wait = WaitForSingleObject(Thread, 1000);
+    ok(Wait == WAIT_OBJECT_0, "pending datagram worker cleanup wait returned %lu\n", Wait);
 }
 
 static void
@@ -255,7 +315,7 @@ TestWsaRecvTimeout(void)
     }
     else if (Thread)
     {
-        FinishPendingCall(Thread, Client);
+        FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
     CloseTcpPair(Client, Server);
@@ -268,7 +328,7 @@ TestZeroReceiveTimeout(void)
     RECV_CALL Call = { 0 };
     HANDLE Thread;
     DWORD Timeout = 0;
-    DWORD Wait;
+    DWORD Wait, ReadyWait = WAIT_FAILED;
 
     if (!CreateTcpPair(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE))
     {
@@ -278,28 +338,39 @@ TestZeroReceiveTimeout(void)
     ok(!setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout)),
        "SO_RCVTIMEO zero failed with %d\n", WSAGetLastError());
 
+    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Socket = Client;
     Thread = StartCall(RecvThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
-    ok(Wait == WAIT_TIMEOUT, "zero-timeout recv wait returned %lu\n", Wait);
-    if (Wait == WAIT_TIMEOUT)
+    if (Thread && Call.Ready)
+        ReadyWait = WaitForSingleObject(Call.Ready, 1000);
+    ok(ReadyWait == WAIT_OBJECT_0, "zero-timeout recv readiness wait returned %lu\n", ReadyWait);
+    if (ReadyWait == WAIT_OBJECT_0)
     {
-        ok(send(Server, "z", 1, 0) == 1, "server send failed %d\n", WSAGetLastError());
-        Wait = WaitForSingleObject(Thread, 1000);
-        ok(Wait == WAIT_OBJECT_0, "zero-timeout recv completion wait returned %lu\n", Wait);
-        if (Wait == WAIT_OBJECT_0)
+        Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
+        ok(Wait == WAIT_TIMEOUT, "zero-timeout recv wait returned %lu\n", Wait);
+        if (Wait == WAIT_TIMEOUT)
         {
-            ok(Call.Result == 1, "zero-timeout recv returned %d, error %d\n", Call.Result, Call.Error);
-            trace("zero-timeout recv completed in %I64u ms after data\n", Call.Elapsed);
+            ok(send(Server, "z", 1, 0) == 1, "server send failed %d\n", WSAGetLastError());
+            Wait = WaitForSingleObject(Thread, 1000);
+            ok(Wait == WAIT_OBJECT_0, "zero-timeout recv completion wait returned %lu\n", Wait);
+            if (Wait == WAIT_OBJECT_0)
+            {
+                ok(Call.Result == 1, "zero-timeout recv returned %d, error %d\n", Call.Result, Call.Error);
+                ok(Call.Elapsed >= TIMEOUT_MS, "zero-timeout recv elapsed %I64u ms\n", Call.Elapsed);
+                trace("zero-timeout recv completed in %I64u ms after data\n", Call.Elapsed);
+            }
         }
     }
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
+    if (Call.Ready)
+        CloseHandle(Call.Ready);
     CloseTcpPair(Client, Server);
 }
 
@@ -310,7 +381,7 @@ TestSynchronousSocketIgnoresReceiveTimeout(void)
     RECV_CALL Call = { 0 };
     HANDLE Thread;
     DWORD Timeout = TIMEOUT_MS;
-    DWORD Wait;
+    DWORD Wait, ReadyWait = WAIT_FAILED;
 
     if (!CreateTcpPair(&Client, &Server, 0, TRUE))
     {
@@ -320,28 +391,39 @@ TestSynchronousSocketIgnoresReceiveTimeout(void)
     ok(!setsockopt(Client, SOL_SOCKET, SO_RCVTIMEO, (const char *)&Timeout, sizeof(Timeout)),
        "SO_RCVTIMEO failed with %d\n", WSAGetLastError());
 
+    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Socket = Client;
     Thread = StartCall(RecvThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
-    ok(Wait == WAIT_TIMEOUT, "synchronous socket recv wait returned %lu\n", Wait);
-    if (Wait == WAIT_TIMEOUT)
+    if (Thread && Call.Ready)
+        ReadyWait = WaitForSingleObject(Call.Ready, 1000);
+    ok(ReadyWait == WAIT_OBJECT_0, "synchronous recv readiness wait returned %lu\n", ReadyWait);
+    if (ReadyWait == WAIT_OBJECT_0)
     {
-        ok(send(Server, "s", 1, 0) == 1, "server send failed %d\n", WSAGetLastError());
-        Wait = WaitForSingleObject(Thread, 1000);
-        ok(Wait == WAIT_OBJECT_0, "synchronous socket recv completion wait returned %lu\n", Wait);
-        if (Wait == WAIT_OBJECT_0)
+        Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
+        ok(Wait == WAIT_TIMEOUT, "synchronous socket recv wait returned %lu\n", Wait);
+        if (Wait == WAIT_TIMEOUT)
         {
-            ok(Call.Result == 1, "synchronous socket recv returned %d, error %d\n", Call.Result, Call.Error);
-            trace("synchronous socket recv completed in %I64u ms after data\n", Call.Elapsed);
+            ok(send(Server, "s", 1, 0) == 1, "server send failed %d\n", WSAGetLastError());
+            Wait = WaitForSingleObject(Thread, 1000);
+            ok(Wait == WAIT_OBJECT_0, "synchronous socket recv completion wait returned %lu\n", Wait);
+            if (Wait == WAIT_OBJECT_0)
+            {
+                ok(Call.Result == 1, "synchronous socket recv returned %d, error %d\n", Call.Result, Call.Error);
+                ok(Call.Elapsed >= TIMEOUT_MS, "synchronous socket recv elapsed %I64u ms\n", Call.Elapsed);
+                trace("synchronous socket recv completed in %I64u ms after data\n", Call.Elapsed);
+            }
         }
     }
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
+    if (Call.Ready)
+        CloseHandle(Call.Ready);
     CloseTcpPair(Client, Server);
 }
 
@@ -379,7 +461,7 @@ TestMsgWaitAllEmptyReceiveTimeout(void)
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
     CloseTcpPair(Client, Server);
@@ -431,7 +513,7 @@ TestMsgWaitAllPartialReceiveTimeout(void)
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
     CloseTcpPair(Client, Server);
@@ -477,7 +559,7 @@ TestWsaMsgWaitAllPartialReceiveTimeout(void)
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
     CloseTcpPair(Client, Server);
@@ -490,7 +572,7 @@ TestWsaMsgWaitAllAccumulatesPartialData(void)
     WSA_RECV_CALL Call = { 0 };
     HANDLE Thread;
     DWORD Timeout = 1000;
-    DWORD Wait;
+    DWORD Wait, ReadyWait = WAIT_FAILED;
     INT Result;
 
     if (!CreateTcpPair(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE))
@@ -502,33 +584,46 @@ TestWsaMsgWaitAllAccumulatesPartialData(void)
        "SO_RCVTIMEO failed with %d\n", WSAGetLastError());
     ok(send(Server, "ab", 2, 0) == 2, "server send failed %d\n", WSAGetLastError());
 
+    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Socket = Client;
     Call.InitialFlags = MSG_WAITALL;
     Thread = StartCall(WsaRecvTwoBufferThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    Wait = Thread ? WaitForSingleObject(Thread, TIMEOUT_MS / 2) : WAIT_FAILED;
-    ok(Wait == WAIT_TIMEOUT, "accumulating MSG_WAITALL WSARecv early wait returned %lu\n", Wait);
-
-    Result = send(Server, "cdefghijklmnop", 14, 0);
-    ok(Result == 14, "server continuation send returned %d, error %d\n", Result, WSAGetLastError());
-    Wait = Thread ? WaitForSingleObject(Thread, CALL_WAIT_MS) : WAIT_FAILED;
-    ok(Wait == WAIT_OBJECT_0, "accumulating MSG_WAITALL WSARecv wait returned %lu\n", Wait);
-    if (Wait == WAIT_OBJECT_0)
+    if (Thread && Call.Ready)
+        ReadyWait = WaitForSingleObject(Call.Ready, 1000);
+    ok(ReadyWait == WAIT_OBJECT_0, "accumulating MSG_WAITALL readiness wait returned %lu\n", ReadyWait);
+    if (ReadyWait == WAIT_OBJECT_0)
     {
-        trace("accumulating MSG_WAITALL WSARecv: result %d error %d bytes %lu flags 0x%lx elapsed %I64u ms\n",
-              Call.Result, Call.Error, Call.Bytes, Call.Flags, Call.Elapsed);
-        ok(Call.Result == 0, "accumulating MSG_WAITALL WSARecv returned %d\n", Call.Result);
-        ok(Call.Error == 0, "accumulating MSG_WAITALL WSARecv error %d\n", Call.Error);
-        ok(Call.Bytes == 16, "accumulating MSG_WAITALL WSARecv byte count %lu\n", Call.Bytes);
-        ok(Call.Flags == 0, "accumulating MSG_WAITALL WSARecv flags 0x%lx\n", Call.Flags);
-        ok(!memcmp(Call.Data, "abcdefghijklmnop", 16), "accumulating MSG_WAITALL data mismatch\n");
+        Wait = Thread ? WaitForSingleObject(Thread, TIMEOUT_MS / 2) : WAIT_FAILED;
+        ok(Wait == WAIT_TIMEOUT, "accumulating MSG_WAITALL WSARecv early wait returned %lu\n", Wait);
+        if (Wait == WAIT_TIMEOUT)
+        {
+            Result = send(Server, "cdefghijklmnop", 14, 0);
+            ok(Result == 14, "server continuation send returned %d, error %d\n", Result, WSAGetLastError());
+            Wait = Thread ? WaitForSingleObject(Thread, CALL_WAIT_MS) : WAIT_FAILED;
+            ok(Wait == WAIT_OBJECT_0, "accumulating MSG_WAITALL WSARecv wait returned %lu\n", Wait);
+            if (Wait == WAIT_OBJECT_0)
+            {
+                trace("accumulating MSG_WAITALL WSARecv: result %d error %d bytes %lu flags 0x%lx elapsed %I64u ms\n",
+                      Call.Result, Call.Error, Call.Bytes, Call.Flags, Call.Elapsed);
+                ok(Call.Result == 0, "accumulating MSG_WAITALL WSARecv returned %d\n", Call.Result);
+                ok(Call.Error == 0, "accumulating MSG_WAITALL WSARecv error %d\n", Call.Error);
+                ok(Call.Bytes == 16, "accumulating MSG_WAITALL WSARecv byte count %lu\n", Call.Bytes);
+                ok(Call.Flags == 0, "accumulating MSG_WAITALL WSARecv flags 0x%lx\n", Call.Flags);
+                ok(Call.Elapsed >= TIMEOUT_MS / 3, "accumulating MSG_WAITALL WSARecv elapsed %I64u ms\n", Call.Elapsed);
+                ok(!memcmp(Call.Data, "abcdefghijklmnop", 16), "accumulating MSG_WAITALL data mismatch\n");
+            }
+        }
     }
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
+    if (Call.Ready)
+        CloseHandle(Call.Ready);
     CloseTcpPair(Client, Server);
 }
 
@@ -625,7 +720,7 @@ TestMsgWaitAllInvalidStreamFlags(DWORD InvalidFlags)
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
     CloseTcpPair(Client, Server);
@@ -680,7 +775,7 @@ TestMsgWaitAllInvalidWsaFlags(DWORD InvalidFlags)
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
     CloseTcpPair(Client, Server);
@@ -801,9 +896,7 @@ TestMsgWaitAllDatagramUnsupported(void)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
         {
-            closesocket(Receiver);
-            Receiver = INVALID_SOCKET;
-            WaitForSingleObject(Thread, 1000);
+            FinishPendingDatagramCall(Thread, &Receiver);
         }
         CloseHandle(Thread);
     }
@@ -835,9 +928,7 @@ TestMsgWaitAllDatagramUnsupported(void)
         {
             if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
             {
-                closesocket(Receiver);
-                Receiver = INVALID_SOCKET;
-                WaitForSingleObject(Thread, 1000);
+                FinishPendingDatagramCall(Thread, &Receiver);
             }
             CloseHandle(Thread);
         }
@@ -867,9 +958,7 @@ TestMsgWaitAllDatagramUnsupported(void)
         {
             if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
             {
-                closesocket(Receiver);
-                Receiver = INVALID_SOCKET;
-                WaitForSingleObject(Thread, 1000);
+                FinishPendingDatagramCall(Thread, &Receiver);
             }
             CloseHandle(Thread);
         }
@@ -926,9 +1015,7 @@ TestMsgWaitAllUnboundDatagram(void)
         {
             if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
             {
-                closesocket(PlainReceiver);
-                PlainReceiver = INVALID_SOCKET;
-                WaitForSingleObject(Thread, 1000);
+                FinishPendingDatagramCall(Thread, &PlainReceiver);
             }
             CloseHandle(Thread);
         }
@@ -962,9 +1049,7 @@ TestMsgWaitAllUnboundDatagram(void)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
         {
-            closesocket(Receiver);
-            Receiver = INVALID_SOCKET;
-            WaitForSingleObject(Thread, 1000);
+            FinishPendingDatagramCall(Thread, &Receiver);
         }
         CloseHandle(Thread);
     }
@@ -993,9 +1078,7 @@ TestMsgWaitAllUnboundDatagram(void)
         {
             if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
             {
-                closesocket(Receiver);
-                Receiver = INVALID_SOCKET;
-                WaitForSingleObject(Thread, 1000);
+                FinishPendingDatagramCall(Thread, &Receiver);
             }
             CloseHandle(Thread);
         }
@@ -1055,7 +1138,7 @@ TestUdpReceiveTimeout(void)
     }
     else if (Thread)
     {
-        FinishPendingCall(Thread, Receiver);
+        FinishPendingCall(Thread, &Receiver);
         CloseHandle(Thread);
     }
 
@@ -1147,7 +1230,7 @@ TestAcceptIgnoresTimeouts(void)
     SOCKET Listener = INVALID_SOCKET, Client = INVALID_SOCKET;
     struct sockaddr_in Address = { 0 };
     int Length = sizeof(Address);
-    DWORD Timeout = TIMEOUT_MS, Wait;
+    DWORD Timeout = TIMEOUT_MS, Wait, ReadyWait = WAIT_FAILED;
     ACCEPT_CALL Call = { 0 };
     HANDLE Thread;
 
@@ -1170,36 +1253,47 @@ TestAcceptIgnoresTimeouts(void)
     ok(!setsockopt(Listener, SOL_SOCKET, SO_SNDTIMEO, (const char *)&Timeout, sizeof(Timeout)),
        "listener SO_SNDTIMEO failed with %d\n", WSAGetLastError());
 
+    Call.Ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(Call.Ready != NULL, "CreateEvent failed %lu\n", GetLastError());
     Call.Listener = Listener;
     Call.Accepted = INVALID_SOCKET;
     Thread = StartCall(AcceptThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
-    Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
-    ok(Wait == WAIT_TIMEOUT, "accept wait returned %lu\n", Wait);
-    if (Wait == WAIT_TIMEOUT)
+    if (Thread && Call.Ready)
+        ReadyWait = WaitForSingleObject(Call.Ready, 1000);
+    ok(ReadyWait == WAIT_OBJECT_0, "accept readiness wait returned %lu\n", ReadyWait);
+    if (ReadyWait == WAIT_OBJECT_0)
     {
-        Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-        ok(Client != INVALID_SOCKET, "client creation failed %d\n", WSAGetLastError());
-        ok(!connect(Client, (struct sockaddr *)&Address, sizeof(Address)),
-           "connect failed %d\n", WSAGetLastError());
-        Wait = WaitForSingleObject(Thread, 1000);
-        ok(Wait == WAIT_OBJECT_0, "accept completion wait returned %lu\n", Wait);
-        if (Wait == WAIT_OBJECT_0)
+        Wait = Thread ? WaitForSingleObject(Thread, PENDING_WAIT_MS) : WAIT_FAILED;
+        ok(Wait == WAIT_TIMEOUT, "accept wait returned %lu\n", Wait);
+        if (Wait == WAIT_TIMEOUT)
         {
-            trace("accept completed in %I64u ms\n", Call.Elapsed);
-            ok(Call.Accepted != INVALID_SOCKET, "accept error %d\n", Call.Error);
-            if (Call.Accepted != INVALID_SOCKET)
-                closesocket(Call.Accepted);
+            Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            ok(Client != INVALID_SOCKET, "client creation failed %d\n", WSAGetLastError());
+            ok(!connect(Client, (struct sockaddr *)&Address, sizeof(Address)),
+               "connect failed %d\n", WSAGetLastError());
+            Wait = WaitForSingleObject(Thread, 1000);
+            ok(Wait == WAIT_OBJECT_0, "accept completion wait returned %lu\n", Wait);
+            if (Wait == WAIT_OBJECT_0)
+            {
+                trace("accept completed in %I64u ms\n", Call.Elapsed);
+                ok(Call.Elapsed >= TIMEOUT_MS, "accept elapsed %I64u ms\n", Call.Elapsed);
+                ok(Call.Accepted != INVALID_SOCKET, "accept error %d\n", Call.Error);
+                if (Call.Accepted != INVALID_SOCKET)
+                    closesocket(Call.Accepted);
+            }
         }
     }
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Listener);
+            FinishPendingCall(Thread, &Listener);
         CloseHandle(Thread);
     }
 
 Cleanup:
+    if (Call.Ready)
+        CloseHandle(Call.Ready);
     if (Client != INVALID_SOCKET)
         closesocket(Client);
     if (Listener != INVALID_SOCKET)
@@ -1341,7 +1435,8 @@ TestSendTimeout(void)
     DWORD Timeout = TIMEOUT_MS, Queued = 0, Wait;
     BOOL Filled;
 
-    if (!CreateTcpPair(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE))
+    if (!CreateTcpPairEx(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE,
+                         BACKPRESSURE_BUFFER_SIZE, BACKPRESSURE_BUFFER_SIZE))
     {
         skip("loopback TCP connection failed, error %d\n", WSAGetLastError());
         return;
@@ -1353,7 +1448,7 @@ TestSendTimeout(void)
        "SO_SNDTIMEO failed with %d\n", WSAGetLastError());
 
     Call.Socket = Client;
-    Call.Length = 4096;
+    Call.Length = BACKPRESSURE_SEND_SIZE;
     Thread = StartCall(SendThread, &Call);
     ok(Thread != NULL, "CreateThread failed %lu\n", GetLastError());
     Wait = Thread ? WaitForSingleObject(Thread, CALL_WAIT_MS) : WAIT_FAILED;
@@ -1368,7 +1463,7 @@ TestSendTimeout(void)
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
     CloseTcpPair(Client, Server);
@@ -1383,7 +1478,8 @@ TestLargeSendTimeoutWithoutSpace(void)
     DWORD Timeout = TIMEOUT_MS, Queued = 0, Wait;
     BOOL Filled;
 
-    if (!CreateTcpPair(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE))
+    if (!CreateTcpPairEx(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE,
+                         BACKPRESSURE_BUFFER_SIZE, BACKPRESSURE_BUFFER_SIZE))
     {
         skip("loopback TCP connection failed, error %d\n", WSAGetLastError());
         return;
@@ -1411,7 +1507,7 @@ TestLargeSendTimeoutWithoutSpace(void)
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
     CloseTcpPair(Client, Server);
@@ -1423,18 +1519,17 @@ TestPartialSendTimeout(void)
     SOCKET Client, Server;
     SEND_CALL Call = { 0 };
     HANDLE Thread;
-    DWORD Timeout = TIMEOUT_MS, Queued = 0, Wait, SendBuffer = 8192;
+    DWORD Timeout = TIMEOUT_MS, Queued = 0, Wait;
     CHAR Data[4096];
     INT Result;
     BOOL Filled, Writeable;
 
-    if (!CreateTcpPair(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE))
+    if (!CreateTcpPairEx(&Client, &Server, WSA_FLAG_OVERLAPPED, TRUE,
+                         BACKPRESSURE_BUFFER_SIZE, BACKPRESSURE_BUFFER_SIZE))
     {
         skip("loopback TCP connection failed, error %d\n", WSAGetLastError());
         return;
     }
-    ok(!setsockopt(Client, SOL_SOCKET, SO_SNDBUF, (const char *)&SendBuffer, sizeof(SendBuffer)),
-       "SO_SNDBUF failed with %d\n", WSAGetLastError());
     Filled = FillSendQueue(Client, &Queued);
     trace("partial-send queue filled with %lu bytes\n", Queued);
     ok(Filled, "could not establish partial-send backpressure, error %d\n", WSAGetLastError());
@@ -1464,7 +1559,7 @@ TestPartialSendTimeout(void)
     if (Thread)
     {
         if (WaitForSingleObject(Thread, 0) == WAIT_TIMEOUT)
-            FinishPendingCall(Thread, Client);
+            FinishPendingCall(Thread, &Client);
         CloseHandle(Thread);
     }
     CloseTcpPair(Client, Server);
