@@ -1,0 +1,22 @@
+#!/bin/sh
+# PROJECT:     LiberNT build tools
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     Check the outgoing branch against its local PR target
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+set -eu
+check=no
+while read -r local_ref local_oid remote_ref remote_oid; do
+    case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+    [ "$local_ref" != "(delete)" ] || continue
+    if [ "$local_oid" != "$(git rev-parse --verify HEAD)" ]; then
+        echo "Check out the outgoing branch before pushing so cppcheck uses its build." >&2
+        exit 2
+    fi
+    check=yes
+done
+[ "$check" = yes ] || exit 0
+exec "$(dirname "$0")/../cppcheck-libernt.sh" \
+    --base "${LIBERNT_CPPCHECK_BASE:-upstream/master}" \
+    --build-dir "${LIBERNT_CPPCHECK_BUILD:-output-Clang-amd64-debug}" \
+    --timeout "${LIBERNT_CPPCHECK_TIMEOUT:-120}" >&2
