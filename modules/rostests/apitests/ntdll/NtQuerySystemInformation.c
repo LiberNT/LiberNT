@@ -30,11 +30,14 @@ IsNameInRecord(
     ULONG_PTR Start = (ULONG_PTR)Info;
     ULONG_PTR Name = (ULONG_PTR)Info->ImageName.Buffer;
 
-    if ((Name & (sizeof(WCHAR) - 1)) != 0)
+    if (Name % sizeof(WCHAR) || Info->ImageName.Length % sizeof(WCHAR) ||
+        Info->ImageName.MaximumLength % sizeof(WCHAR))
         return FALSE;
     if ((Name < Start + sizeof(*Info)) || (Name - Start > RecordLength))
         return FALSE;
-    return (RecordLength - (Name - Start) >= (ULONG_PTR)Info->ImageName.Length + sizeof(WCHAR));
+    RecordLength -= (ULONG)(Name - Start);
+    return Info->ImageName.MaximumLength <= RecordLength &&
+           Info->ImageName.Length + sizeof(WCHAR) <= RecordLength;
 }
 
 static
@@ -81,7 +84,10 @@ TestProcessImageName(VOID)
                 break;
             }
             Record = (Info->NextEntryOffset != 0) ? Info->NextEntryOffset : Length - Offset;
-            if ((Record < sizeof(*Info)) || (Record > Length - Offset))
+            /* A nonzero offset must lead to a complete, aligned header. */
+            if (Info->NextEntryOffset &&
+                (Record < sizeof(*Info) || Record % TYPE_ALIGNMENT(SYSTEM_PROCESS_INFORMATION) ||
+                 Record > Length - Offset - sizeof(*Info)))
             {
                 Malformed++;
                 trace("Record at offset %lu has next entry offset %lu in %lu returned bytes\n",
@@ -90,7 +96,7 @@ TestProcessImageName(VOID)
             }
             if (Info->UniqueProcessId == NtCurrentTeb()->ClientId.UniqueProcess)
                 Current = Info;
-            if (Info->ImageName.Buffer != NULL)
+            if (Info->ImageName.Buffer || Info->ImageName.Length || Info->ImageName.MaximumLength)
             {
                 Named++;
                 if (!IsNameInRecord(Info, Record))
