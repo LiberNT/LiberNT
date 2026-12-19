@@ -429,13 +429,20 @@ NtSetInformationProcess(
     if (ProcessInformationClass == ProcessAccessToken)
         Access = PROCESS_SET_INFORMATION | PROCESS_SET_QUOTA;
     else if (ProcessInformationClass == ProcessQuotaLimits ||
-             ProcessInformationClass == ProcessWorkingSetWatch ||
-             ProcessInformationClass == ProcessWorkingSetWatchEx ||
              ProcessInformationClass == ProcessWorkingSetControl)
     {
         Access = PROCESS_SET_QUOTA;
     }
-    else if (ProcessInformationClass == ProcessHighGraphicsPriorityInformation ||
+    else if (ProcessInformationClass == ProcessExceptionPort)
+    {
+        Access = PROCESS_SUSPEND_RESUME;
+    }
+    else if (ProcessInformationClass == ProcessSessionInformation)
+    {
+        Access = PROCESS_SET_INFORMATION | PROCESS_SET_SESSIONID;
+    }
+    else if (ProcessInformationClass == ProcessForegroundInformation ||
+             ProcessInformationClass == ProcessHighGraphicsPriorityInformation ||
              ProcessInformationClass == ProcessPowerThrottlingState ||
              ProcessInformationClass == ProcessDefaultCpuSetsInformation)
     {

@@ -1296,23 +1296,35 @@ RegisterTestClasses(
 }
 
 static BOOL
+PrimaryDisplayName(WCHAR (*Name)[32])
+{
+    MONITORINFOEXW Info;
+    POINT Origin = {0, 0};
+
+    Info.cbSize = sizeof(Info);
+    if (!GetMonitorInfoW(MonitorFromPoint(Origin, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&Info))
+        return FALSE;
+    lstrcpynW(*Name, Info.szDevice, ARRAYSIZE(*Name));
+    return TRUE;
+}
+
+static BOOL
 QueryDesktopFrames(ULONG *Frames, ULONG *Queued)
 {
-    typedef LONG (APIENTRY *OPEN)(D3DKMT_OPENADAPTERFROMHDC *);
+    typedef LONG (APIENTRY *OPEN)(D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *);
     typedef LONG (APIENTRY *CLOSE)(const D3DKMT_CLOSEADAPTER *);
     typedef LONG (APIENTRY *QUERY)(D3DKMT_QUERYSTATISTICS *);
     HMODULE Gdi = GetModuleHandleW(L"gdi32.dll");
-    OPEN Open = (OPEN)GetProcAddress(Gdi, "D3DKMTOpenAdapterFromHdc");
+    OPEN Open = (OPEN)GetProcAddress(Gdi, "D3DKMTOpenAdapterFromGdiDisplayName");
     CLOSE Close = (CLOSE)GetProcAddress(Gdi, "D3DKMTCloseAdapter");
     QUERY Query = (QUERY)GetProcAddress(Gdi, "D3DKMTQueryStatistics");
-    D3DKMT_OPENADAPTERFROMHDC Adapter = {0};
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Adapter = {0};
     D3DKMT_CLOSEADAPTER Closing = {0};
     D3DKMT_QUERYSTATISTICS Stats = {0};
     BOOL Result = FALSE;
 
     if (!Open || !Close || !Query) return FALSE;
-    Adapter.hDc = GetDC(NULL);
-    if (!Adapter.hDc) return FALSE;
+    if (!PrimaryDisplayName(&Adapter.DeviceName)) return FALSE;
     if (Open(&Adapter) >= 0 && Adapter.hAdapter)
     {
         Stats.Type = D3DKMT_QUERYSTATISTICS_VIDPNSOURCE;
@@ -1327,7 +1339,6 @@ QueryDesktopFrames(ULONG *Frames, ULONG *Queued)
         Closing.hAdapter = Adapter.hAdapter;
         Close(&Closing);
     }
-    ReleaseDC(NULL, Adapter.hDc);
     return Result;
 }
 

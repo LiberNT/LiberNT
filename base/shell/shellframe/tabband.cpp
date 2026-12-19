@@ -62,6 +62,7 @@ GetBandPalette(BandPalette *palette)
     palette->SelectionText = GetSysColor(COLOR_HIGHLIGHTTEXT);
     palette->SchemeSelection = FALSE;
     palette->SpecSelection = FALSE;
+    palette->Classic = FALSE;
     if (SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) &&
         (contrast.dwFlags & HCF_HIGHCONTRASTON))
         return;
@@ -82,6 +83,19 @@ GetBandPalette(BandPalette *palette)
         palette->SelectionText = shell.AccentText;
         palette->SchemeSelection = shell.SchemeSelection;
         palette->SpecSelection = shell.SpecSelection;
+        return;
+    }
+    if (!IsAppThemed())
+    {
+        palette->Classic = palette->SchemeSelection = TRUE;
+        palette->Band = palette->BandShade = palette->Command = palette->CommandBottom = palette->Body =
+            GetSysColor(COLOR_BTNFACE);
+        palette->BandLine = palette->BandBottom = palette->BoxLine = palette->PanelLine = palette->TabBorder =
+            GetSysColor(COLOR_BTNSHADOW);
+        palette->Box = window;
+        palette->Text = palette->Glyph = GetSysColor(COLOR_BTNTEXT);
+        palette->GlyphDisabled = palette->GlyphAccentDisabled = palette->TextTertiary = GetSysColor(COLOR_GRAYTEXT);
+        palette->GlyphAccent = GetSysColor(COLOR_HIGHLIGHT);
         return;
     }
     palette->GlyphAccent = AccentFromPalette(IsDarkColor(window));

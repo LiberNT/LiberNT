@@ -91,10 +91,9 @@ PREGION FASTCALL
 DceGetVisRgn(PWND Window, ULONG Flags, HWND hWndChild, ULONG CFlags)
 {
     PREGION Rgn;
-    PWND Root = UserGetAncestor(Window, GA_ROOT);
 
     ASSERT(UserIsEntered());
-    if (Root != NULL && Root != g_UpdateLayeredDrawWnd && IntIsUpdateLayeredWindow(Root))
+    if (IntLayeredHidesDrawing(Window))
         return IntSysCreateRectpRgn(0, 0, 0, 0);
     Rgn = VIS_ComputeVisibleRegion( Window,
                                     0 == (Flags & DCX_WINDOW),
@@ -1278,6 +1277,12 @@ DceResetActiveDCEs(PWND Window)
 HWND FASTCALL
 IntWindowFromDC(HDC hDc)
 {
+  return IntWindowFromDCEx(hDc, 0);
+}
+
+HWND FASTCALL
+IntWindowFromDCEx(HDC hDc, DWORD RequiredFlags)
+{
   DCE *Dce;
   PLIST_ENTRY ListEntry;
   HWND Ret = NULL;
@@ -1289,7 +1294,7 @@ IntWindowFromDC(HDC hDc)
       ListEntry = ListEntry->Flink;
       if (Dce->hDC == hDc)
       {
-         if (Dce->DCXFlags & DCX_INDESTROY)
+         if ((Dce->DCXFlags & DCX_INDESTROY) || (Dce->DCXFlags & RequiredFlags) != RequiredFlags)
             Ret = NULL;
          else if ((Dce->DCXFlags & DCX_CACHE) && !(Dce->DCXFlags & DCX_DCEBUSY))
             Ret = NULL;
@@ -1407,6 +1412,11 @@ NtUserGetDCEx(HWND hWnd OPTIONAL, HANDLE ClipRegion, ULONG Flags)
       }
   }
   Ret = UserGetDCEx(Wnd, ClipRegion, Flags);
+  if (Ret != NULL && Wnd != NULL && (Flags & DCX_WINDOW) &&
+      Wnd->spwndParent == UserGetDesktopWindow() && UserDpiIsVirtualWindow(Wnd))
+  {
+      UserDpiBeginUserWindowDC(Wnd, Ret);
+  }
 
 Exit:
   TRACE("Leave NtUserGetDCEx, ret=%p\n", Ret);

@@ -78,6 +78,19 @@ typedef struct _RpcServerInterface
   BOOL Delete; /* delete when the last call finishes */
 } RpcServerInterface;
 
+/* a request whose stub answers it after the dispatch function has returned */
+typedef struct _RpcDeferredCall
+{
+  RpcConnection *conn;
+  RpcServerInterface *sif;
+  struct context_handle_list *context_handles;
+  void *request;
+} RpcDeferredCall;
+
+RpcDeferredCall *RPCRT4_DeferCall(RPC_MESSAGE *msg, RPC_ASYNC_STATE *state);
+struct context_handle_list *RPCRT4_EnterDeferredCall(RpcDeferredCall *call);
+void RPCRT4_LeaveDeferredCall(RpcDeferredCall *call, struct context_handle_list *previous);
+RPC_STATUS RPCRT4_AnswerDeferredCall(RpcDeferredCall *call, RPC_MESSAGE *msg, RPC_STATUS fault);
 void RPCRT4_new_client(RpcConnection* conn);
 const struct protseq_ops *rpcrt4_get_protseq_ops(const char *protseq);
 

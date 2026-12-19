@@ -14,6 +14,7 @@ list(APPEND SOURCE
     frame.cpp
     kvantum.cpp
     msstyles.cpp
+    options.cpp
     painter.c
     platform.cpp
     style.cpp

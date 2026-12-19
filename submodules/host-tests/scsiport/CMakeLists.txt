@@ -1,0 +1,7 @@
+# PROJECT:     LiberNT host-native tests
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+# PURPOSE:     SCSI port driver host regression tests
+# COPYRIGHT:   Copyright 2026 LiberNT
+
+host_c_test(NAME scsiport.dos_port_name SOURCE t_dos_port_name.c COMPONENT scsiport)
+host_c_test(NAME scsiport.adapter_scan_keys SOURCE t_adapter_scan_keys.c COMPONENT scsiport)

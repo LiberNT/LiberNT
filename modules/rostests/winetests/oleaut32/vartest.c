@@ -4409,7 +4409,7 @@ static void test_VarRound(void)
     ok(hres == S_OK && V_VT(&vDst) == VT_CY && V_CY(&vDst).int64 == 10000,
         "VarRound: VT_CY wrong, hres=0x%lX\n", hres);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     V_VT(&exp) = VT_CY;
     pcy->int64 = V_CY(&exp).int64 = 16777217;
     test_Round(__LINE__, &v, 4, &exp);

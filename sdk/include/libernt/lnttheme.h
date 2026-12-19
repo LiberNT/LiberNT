@@ -116,6 +116,9 @@ typedef struct _LNT_FRAME_MARGINS
     INT Bottom;
 } LNT_FRAME_MARGINS, *PLNT_FRAME_MARGINS;
 
+/* WM_THEMECHANGED: wParam with this bit names the change, so that a process loads it once */
+#define LNT_THEME_CHANGE_NAMED 0x80000000u
+
 #define LNT_THEME_KEY L"Software\\LiberNT\\Theme"
 #define LNT_THEME_VALUE_STYLE L"PlasmaStyle"
 #define LNT_THEME_VALUE_COLORS L"ColorScheme"
@@ -161,8 +164,7 @@ HRESULT WINAPI LntThemeGetStyleBlurBehind(HLNTSTYLE Style);
 HRESULT WINAPI LntThemeGetStyleGlass(HLNTSTYLE Style, PCWSTR Image, PULONG Blur96, PULONG Saturation);
 HRESULT WINAPI LntThemeGetStyleRunningDots(HLNTSTYLE Style, PULONG Count);
 HRESULT WINAPI LntThemeGetWallpaperLuma(HLNTSTYLE Style, const RECT *Screen, PULONG Luma);
-HRESULT WINAPI LntThemeGetWallpaperAccent(COLORREF *Accent, COLORREF *Dark);
-HRESULT WINAPI LntThemeRefreshWallpaperAccent(VOID);
+ULONG WINAPI LntThemeGetBackdropReadCount(VOID);
 HRESULT WINAPI LntThemeGetBackdropLuma(HLNTSTYLE Style, const RECT *Screen, HWND Surface, PULONG Luma);
 HRESULT WINAPI LntThemeGetAdaptiveGlass(HLNTSTYLE Style, PCWSTR Image, ULONG Luma, COLORREF *Tint, PULONG Alpha);
 HRESULT WINAPI LntThemePublishDesktopEffects(VOID);
@@ -354,7 +356,73 @@ typedef struct _LNT_PANEL_LAYOUT
     LNT_PANEL_LENGTH LengthMode;
     LNT_PANEL_ALIGNMENT Alignment;
     INT Height;
+    DWORD Flags;
 } LNT_PANEL_LAYOUT, *PLNT_PANEL_LAYOUT;
+
+#define LNT_PANEL_THEME_DOCK 0x1
+#define LNT_PANEL_CUSTOMIZED 0x2
+
+static inline BOOL
+LntPanelIsDock(const LNT_PANEL_LAYOUT *Layout)
+{
+    return Layout->Location == LntPanelBottom && Layout->Height > 0 &&
+           (Layout->LengthMode == LntPanelLengthFit || (Layout->Flags & LNT_PANEL_CUSTOMIZED));
+}
+
+typedef enum _LNT_TRAY_PLACEMENT
+{
+    LntTrayJoined,
+    LntTrayRightCorner,
+    LntTrayLeftCorner
+} LNT_TRAY_PLACEMENT;
+
+typedef enum _LNT_SURFACE_TINT
+{
+    LntSurfaceTintOff,
+    LntSurfaceTintAzure,
+    LntSurfaceTintIndigo,
+    LntSurfaceTintViolet,
+    LntSurfaceTintPink,
+    LntSurfaceTintRed,
+    LntSurfaceTintOrange,
+    LntSurfaceTintAmber,
+    LntSurfaceTintGreen,
+    LntSurfaceTintTeal,
+    LntSurfaceTintCount
+} LNT_SURFACE_TINT;
+
+typedef enum _LNT_THEME_OPTION
+{
+    LntOptionPanelAlignment,
+    LntOptionPanelLength,
+    LntOptionPanelHeight,
+    LntOptionTrayPlacement,
+    LntOptionSurfaceTint,
+    LntOptionBlurStrength,
+    LntOptionStartColumns,
+    LntOptionStartRows,
+    LntOptionAnimationDuration,
+    LntOptionCount
+} LNT_THEME_OPTION;
+
+#define LNT_PANEL_HEIGHT_DEFAULT 60
+#define LNT_PANEL_HEIGHT_MIN 48
+#define LNT_PANEL_HEIGHT_MAX 96
+#define LNT_BLUR_STRENGTH_MAX 200
+#define LNT_START_COLUMNS_MIN 3
+#define LNT_START_COLUMNS_MAX 7
+#define LNT_START_ROWS_MIN 1
+#define LNT_START_ROWS_MAX 4
+#define LNT_THEME_OPTIONS_KEY LNT_THEME_KEY L"\\Options"
+#define LNT_THEME_OPTIONS_NONE L"(none)"
+
+HRESULT WINAPI LntThemeGetOption(LNT_THEME_OPTION Option, PULONG Value);
+HRESULT WINAPI LntThemeSetOption(LNT_THEME_OPTION Option, ULONG Value);
+HRESULT WINAPI LntThemeClearOption(LNT_THEME_OPTION Option);
+HRESULT WINAPI LntThemeResetOptions(VOID);
+
+/* A theme may name its light and dark versions in [LiberNT:Mode] of its defaults; the two share their options */
+HRESULT WINAPI LntThemeGetModeTheme(BOOL Dark, PWSTR Id, UINT Length);
 
 HRESULT WINAPI LntThemeGetActivePanelLayout(PLNT_PANEL_LAYOUT Layout);
 HRESULT WINAPI LntThemeGetActiveWidgetPanel(PCWSTR Widget, PLNT_PANEL_LAYOUT Layout, PUINT Index);
@@ -379,6 +447,8 @@ HRESULT WINAPI LntThemeGetMsstylesValue(HLNTMSSTYLES Theme, const LNT_MSSTYLES_P
                                         PWSTR Value, UINT Length, INT *Origin);
 HRESULT WINAPI LntThemeDrawMsstylesBackground(HLNTMSSTYLES Theme, HDC Dc, const LNT_MSSTYLES_PART *Part,
                                               const RECT *Rect, const RECT *Clip, DWORD Flags);
+
+HRESULT WINAPI LntThemeApplySystemTheme(PCWSTR Id);
 
 #ifdef __cplusplus
 }

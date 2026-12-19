@@ -276,9 +276,9 @@ ObpBuildLabelledSacl(
     return RtlAddMandatoryAce(Sacl,
                               Sacl->AclRevision,
                               0,
-                              SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
+                              LabelSid,
                               SYSTEM_MANDATORY_LABEL_ACE_TYPE,
-                              LabelSid);
+                              SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
 }
 
 /*

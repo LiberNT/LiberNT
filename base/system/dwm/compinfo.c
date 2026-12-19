@@ -48,3 +48,9 @@ LONG DwmRemoveCompositionInfo(HKEY Root)
 {
     return RegDeleteKeyW(Root, DWM_COMPOSITION_INFO_KEY);
 }
+
+/* Pipelines a frame was the first to draw with, each of which made that frame wait for its code */
+LONG DwmPublishLatePipelines(HKEY Root, DWORD Count)
+{
+    return RegSetKeyValueW(Root, DWM_COMPOSITION_INFO_KEY, L"LatePipelines", REG_DWORD, &Count, sizeof(Count));
+}

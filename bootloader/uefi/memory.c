@@ -22,7 +22,7 @@ typedef struct _UEFI_RUNTIME_RANGE
 static EFI_MEMORY_DESCRIPTOR* UefiMap;
 static UINTN UefiMapCapacity;
 static UINT32 UefiMapDescriptorVersion;
-static PFREELDR_MEMORY_DESCRIPTOR UefiLoaderMap;
+static PFW_MEMORY_DESCRIPTOR UefiLoaderMap;
 static UINTN UefiLoaderMapCapacity;
 static UEFI_RUNTIME_RANGE UefiRuntimeRanges[UEFI_MAX_RUNTIME_RANGES];
 static ULONG UefiRuntimeRangeCount;
@@ -108,7 +108,7 @@ UefiReadMemoryMap(
     return FALSE;
 }
 
-FREELDR_MEMORY_DESCRIPTOR*
+FW_MEMORY_DESCRIPTOR*
 UefiMemGetMemoryMap(
     PULONG MaxMemoryMapSize)
 {
@@ -163,7 +163,7 @@ UefiMemGetMemoryMap(
     return UefiLoaderMap;
 }
 
-FREELDR_MEMORY_DESCRIPTOR*
+FW_MEMORY_DESCRIPTOR*
 FwGetMemoryMap(
     _Out_ PULONG Count)
 {

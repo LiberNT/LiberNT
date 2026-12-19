@@ -38,7 +38,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(taskdialog);
 
 static const UINT DIALOG_MIN_WIDTH = 240;
 static const UINT DIALOG_SPACING = 5;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static const UINT DIALOG_BUTTON_WIDTH = 50;
 static const UINT DIALOG_BUTTON_HEIGHT = 14;
 #endif
@@ -147,7 +147,7 @@ static WCHAR *taskdialog_get_exe_name(WCHAR *name, DWORD length)
 static DLGTEMPLATE *create_taskdialog_template(const TASKDIALOGCONFIG *taskconfig)
 {
     unsigned int size, title_size;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned int title_len = 0;
 #endif
     static const WORD fontsize = 0x7fff;
@@ -161,7 +161,7 @@ static DLGTEMPLATE *create_taskdialog_template(const TASKDIALOGCONFIG *taskconfi
         titleW = taskdialog_get_exe_name(pathW, ARRAY_SIZE(pathW));
     else if (IS_INTRESOURCE(taskconfig->pszWindowTitle))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!(title_len = LoadStringW(taskconfig->hInstance, LOWORD(taskconfig->pszWindowTitle), (WCHAR *)&titleW, 0)))
 #else
         if (!LoadStringW(taskconfig->hInstance, LOWORD(taskconfig->pszWindowTitle), (WCHAR *)&titleW, 0))
@@ -172,7 +172,7 @@ static DLGTEMPLATE *create_taskdialog_template(const TASKDIALOGCONFIG *taskconfi
         titleW = taskconfig->pszWindowTitle;
     if (!titleW)
         titleW = L"";
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!title_len)
         title_len = lstrlenW(titleW);
     title_size = (title_len + 1) * sizeof(WCHAR);
@@ -195,7 +195,7 @@ static DLGTEMPLATE *create_taskdialog_template(const TASKDIALOGCONFIG *taskconfi
     ptr = (char *)(template + 1);
     ptr += 2; /* menu */
     ptr += 2; /* class */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     template_write_data(&ptr, titleW, title_len * sizeof(WCHAR));
     ptr += sizeof(WCHAR);
 #else
@@ -659,7 +659,7 @@ static HWND taskdialog_create_label(struct taskdialog_info *dialog_info, const W
     return hwnd;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL taskdialog_get_theme_font(HWND hwnd, int part, LOGFONTW *font)
 {
     HTHEME theme = OpenThemeData(hwnd, L"TEXTSTYLE");
@@ -698,7 +698,7 @@ static void taskdialog_add_main_instruction(struct taskdialog_info *dialog_info)
 
     ncm.cbSize = sizeof(ncm);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, ncm.cbSize, &ncm, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!taskdialog_get_theme_font(dialog_info->hwnd, TEXT_MAININSTRUCTION, &ncm.lfMessageFont))
     {
         taskdialog_get_font(dialog_info->hwnd, &ncm.lfMessageFont);
@@ -1080,7 +1080,7 @@ static void taskdialog_layout(struct taskdialog_info *dialog_info)
     button_layout_infos = Alloc(dialog_info->button_count * sizeof(*button_layout_infos));
     line_widths = Alloc(dialog_info->button_count * sizeof(*line_widths));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HDC hdc = GetDC(dialog_info->hwnd);
         INT dpi = hdc ? GetDeviceCaps(hdc, LOGPIXELSY) : 96;
@@ -1211,7 +1211,7 @@ static void taskdialog_layout(struct taskdialog_info *dialog_info)
 
     /* Add height for spacing, title height and frame height */
     dialog_height += v_spacing;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         RECT window_rect = { 0, 0, dialog_width, dialog_height };
 
@@ -1300,7 +1300,7 @@ static void taskdialog_init(struct taskdialog_info *dialog_info, HWND hwnd)
 
     ncm.cbSize = sizeof(ncm);
     SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, ncm.cbSize, &ncm, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     taskdialog_get_font(hwnd, &ncm.lfMessageFont);
 #endif
 

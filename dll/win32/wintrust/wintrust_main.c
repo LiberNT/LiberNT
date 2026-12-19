@@ -164,7 +164,7 @@ struct wintrust_step
     DWORD              error_index;
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD WINTRUST_ExecuteSteps(const struct wintrust_step *steps,
  DWORD numSteps, CRYPT_PROVIDER_DATA *provData)
 {
@@ -206,7 +206,7 @@ static DWORD WINTRUST_ExecuteSteps(const struct wintrust_step *steps,
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void WINTRUST_FreeSgnr(CRYPT_PROVIDER_DATA *data, CRYPT_PROVIDER_SGNR *sgnr)
 {
     DWORD i;
@@ -262,7 +262,7 @@ static CRYPT_PROVIDER_DATA *WINTRUST_AllocateProviderData(void)
         goto oom;
     provData->pPDSip->cbStruct = sizeof(PROVDATA_SIP);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     provData->psPfns = calloc(1, sizeof(CRYPT_PROVIDER_FUNCTIONS) + sizeof(CRYPT_PROVUI_FUNCS) + sizeof(CRYPT_PROVUI_DATA));
 #else
     provData->psPfns = calloc(1, sizeof(CRYPT_PROVIDER_FUNCTIONS));
@@ -270,7 +270,7 @@ static CRYPT_PROVIDER_DATA *WINTRUST_AllocateProviderData(void)
     if (!provData->psPfns)
         goto oom;
     provData->psPfns->cbStruct = sizeof(CRYPT_PROVIDER_FUNCTIONS);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetSystemTimeAsFileTime(&provData->sftSystemTime);
     provData->dwEncoding = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
     if (!CryptAcquireContextW(&provData->hProv, NULL, MS_ENH_RSA_AES_PROV_W, PROV_RSA_AES, CRYPT_VERIFYCONTEXT))
@@ -340,7 +340,7 @@ static LONG WINTRUST_DefaultVerify(HWND hwnd, GUID *actionID,
         return ERROR_OUTOFMEMORY;
 
     ret = WintrustLoadFunctionPointers(actionID, provData->psPfns);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret && !WINTRUST_AddTrustStepsFromFunctions(verifySteps, provData->psPfns))
     {
         SetLastError(TRUST_E_PROVIDER_UNKNOWN);
@@ -352,7 +352,7 @@ static LONG WINTRUST_DefaultVerify(HWND hwnd, GUID *actionID,
         err = GetLastError();
         goto error;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WINTRUST_SetUiFunctions(provData);
 #endif
 
@@ -365,7 +365,7 @@ static LONG WINTRUST_DefaultVerify(HWND hwnd, GUID *actionID,
     provData->hWndParent = hwnd;
     provData->pgActionID = actionID;
     WintrustGetRegPolicyFlags(&provData->dwRegPolicySettings);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     provData->dwProvFlags = CPD_USE_NT5_CHAIN_FLAG;
     if (WVT_ISINSTRUCT(WINTRUST_DATA, data->cbStruct, dwProvFlags))
         provData->dwProvFlags |= data->dwProvFlags;
@@ -376,7 +376,7 @@ static LONG WINTRUST_DefaultVerify(HWND hwnd, GUID *actionID,
     numSteps = WINTRUST_AddTrustStepsFromFunctions(verifySteps,
      provData->psPfns);
     err = WINTRUST_ExecuteSteps(verifySteps, numSteps, provData);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     while (err && provData->pSigState && provData->pSigState->fFirstAttemptMade &&
            !provData->pSigState->fNoMoreSigs)
     {
@@ -412,7 +412,7 @@ static LONG WINTRUST_DefaultVerify(HWND hwnd, GUID *actionID,
     goto done;
 
 error:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WINTRUST_FreeProviderData(provData);
 #else
     free(provData->padwTrustStepErrors);
@@ -439,7 +439,7 @@ static LONG WINTRUST_DefaultClose(HWND hwnd, GUID *actionID,
         if (provData->psPfns->pfnCleanupPolicy)
             err = provData->psPfns->pfnCleanupPolicy(provData);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         WINTRUST_FreeProviderData(provData);
 #else
         free(provData->padwTrustStepErrors);
@@ -591,7 +591,7 @@ static LONG WINTRUST_CertVerify(HWND hwnd, GUID *actionID,
         err = GetLastError();
         goto error;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WINTRUST_SetUiFunctions(provData);
 #endif
     if (!provData->psPfns->pfnObjectTrust)
@@ -611,7 +611,7 @@ static LONG WINTRUST_CertVerify(HWND hwnd, GUID *actionID,
     goto done;
 
 error:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WINTRUST_FreeProviderData(provData);
 #else
     free(provData->padwTrustStepErrors);
@@ -1140,7 +1140,7 @@ BOOL WINAPI WINTRUST_AddSgnr(CRYPT_PROVIDER_DATA *data,
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (fCounterSigner)
     {
         CRYPT_PROVIDER_SGNR *signer, *counters;
@@ -1193,7 +1193,7 @@ BOOL WINAPI WINTRUST_AddSgnr(CRYPT_PROVIDER_DATA *data,
              sizeof(CRYPT_PROVIDER_SGNR));
         }
         else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             memset(&data->pasSigners[idxSigner], 0,
              sizeof(CRYPT_PROVIDER_SGNR));
@@ -1213,14 +1213,14 @@ BOOL WINAPI WINTRUST_AddSgnr(CRYPT_PROVIDER_DATA *data,
 BOOL WINAPI WINTRUST_AddCert(CRYPT_PROVIDER_DATA *data, DWORD idxSigner,
  BOOL fCounterSigner, DWORD idxCounterSigner, PCCERT_CONTEXT pCert2Add)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     BOOL ret = FALSE;
 #endif
 
     TRACE("(%p, %ld, %d, %ld, %p)\n", data, idxSigner, fCounterSigner,
      idxSigner, pCert2Add);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         CRYPT_PROVIDER_SGNR *sgnr;
         CRYPT_PROVIDER_CERT *chain;
@@ -1320,7 +1320,7 @@ BOOL WINAPI WINTRUST_AddPrivData(CRYPT_PROVIDER_DATA *data,
  */
 BOOL WINAPI OpenPersonalTrustDBDialog(HWND hwnd)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return OpenPersonalTrustDBDialogEx(hwnd, 0, NULL);
 #else
     CRYPTUI_CERT_MGR_STRUCT uiCertMgr;
@@ -1334,7 +1334,7 @@ BOOL WINAPI OpenPersonalTrustDBDialog(HWND hwnd)
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *		OpenPersonalTrustDBDialogEx (WINTRUST.@)
  */
@@ -1962,7 +1962,7 @@ BOOL WINAPI IsCatalogFile(HANDLE hFile, WCHAR *pwszFileName)
 /***********************************************************************
  *              FindCertsByIssuer
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* TODO: INFO_NEEDED: the 32-bit FindCertsByIssuer layout; only the 64-bit one was measured */
 #define WINTRUST_ALIGN_PTR(x) (((x) + sizeof(DWORD_PTR) - 1) & ~(DWORD_PTR)(sizeof(DWORD_PTR) - 1))
 
@@ -2091,7 +2091,7 @@ HRESULT WINAPI FindCertsByIssuer(PCERT_CHAIN pCertChains, DWORD *pcbCertChains,
  DWORD *pcCertChains, BYTE* pbEncodedIssuerName, DWORD cbEncodedIssuerName,
  LPCWSTR pwszPurpose, DWORD dwKeySpec)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CERT_NAME_BLOB issuer = { cbEncodedIssuerName, pbEncodedIssuerName };
     CERT_CHAIN_PARA para = { sizeof(para) };
     struct wintrust_issuer_chain *found = NULL, *grown;

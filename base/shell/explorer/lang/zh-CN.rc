@@ -243,5 +243,9 @@ BEGIN
     IDS_SM2_RENAME "重命名"
     IDS_SM2_RENAME_FAILED "无法重命名该项。"
     IDS_SM2_REMOVE "从列表中删除"
+    IDS_SM2_PIN "固定到开始菜单"
+    IDS_SM2_UNPIN "从开始菜单取消固定"
+    IDS_SM2_MOVELEFT "向左移动"
+    IDS_SM2_MOVERIGHT "向右移动"
     IDS_SM2_SEARCH "搜索程序和文件"
 END

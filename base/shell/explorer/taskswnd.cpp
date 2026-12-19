@@ -648,6 +648,14 @@ public:
     }
 };
 
+/* MMTaskbarMode */
+enum
+{
+    TASK_PLACES_ALL = 0,
+    TASK_PLACES_MAIN_AND_WINDOW = 1,
+    TASK_PLACES_WINDOW = 2
+};
+
 class CTaskSwitchWnd :
     public CComCoClass<CTaskSwitchWnd>,
     public CComObjectRootEx<CComMultiThreadModelNoCS>,
@@ -684,6 +692,8 @@ class CTaskSwitchWnd :
 
     BOOL m_IsGroupingEnabled;
     BOOL m_IsDestroying;
+    UINT m_IconWaits;
+    DWORD m_TaskPlaces;
 
     INT m_nRudeAppValidationCounter;
     CSimpleArray<HWND> m_MarkedFullscreen;
@@ -728,6 +738,8 @@ public:
         m_ImageList(NULL),
         m_IsGroupingEnabled(FALSE),
         m_IsDestroying(FALSE),
+        m_IconWaits(0),
+        m_TaskPlaces(TASK_PLACES_ALL),
         m_nRudeAppValidationCounter(0),
         m_bTrayLoweredForRude(FALSE),
         m_bDragging(FALSE),
@@ -933,8 +945,10 @@ public:
             ZeroMemory(&sfi, sizeof(sfi));
             PCWSTR pszIconPath = TaskGroup->szLinkPath[0] ?
                                  TaskGroup->szLinkPath : TaskGroup->szExePath;
+            icon = LoadTaskIcon(pszIconPath, TaskIconSize());
+            *pbDestroy = icon != NULL;
             // Fetch the base image; SHGFI_ICON adds a shortcut arrow for large icons.
-            DWORD_PTR Images = SHGetFileInfoW(pszIconPath, 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX | (UseSmallTaskIcons() ? SHGFI_SMALLICON : SHGFI_LARGEICON));
+            DWORD_PTR Images = icon ? 0 : SHGetFileInfoW(pszIconPath, 0, &sfi, sizeof(sfi), SHGFI_SYSICONINDEX | (UseSmallTaskIcons() ? SHGFI_SMALLICON : SHGFI_LARGEICON));
             if (Images)
             {
                 icon = ImageList_GetIcon((HIMAGELIST)Images, sfi.iIcon, ILD_TRANSPARENT);
@@ -975,10 +989,7 @@ public:
     {
         BOOL bDestroy = FALSE;
         HICON hGroupIcon = GetGroupIcon(TaskGroup, &bDestroy);
-        INT iImage = hGroupIcon ? ImageList_ReplaceIcon(m_ImageList,
-                                                        TaskGroup->IconIndex,
-                                                        hGroupIcon)
-                                : -1;
+        INT iImage = hGroupIcon ? PutTaskIcon(TaskGroup->IconIndex, hGroupIcon) : -1;
         if (bDestroy)
             DestroyIcon(hGroupIcon);
         if (iImage >= 0)
@@ -1860,6 +1871,7 @@ public:
         m_DragWnd = NULL;
         InvalidateDragPaint();
         SaveTaskbarPinOrder();
+        TaskbarPin_NotifyTaskbars(m_hWnd);
         pAnim = GetButtonAnim(Index);
         if (pAnim && IsModernTaskbar() && (pt.x || pt.y))
             StartAnim(pAnim, pt.x, pt.y);
@@ -1995,7 +2007,7 @@ public:
             icon = GetWndIcon(TaskItem->hWnd);
             if (!icon)
                 icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
-            TaskItem->IconIndex = ImageList_ReplaceIcon(m_ImageList, -1, icon);
+            TaskItem->IconIndex = PutTaskIcon(-1, icon);
 
             tbBtn.iBitmap = TaskItem->IconIndex;
             tbBtn.fsState = TBSTATE_ENABLED | TBSTATE_ELLIPSES;
@@ -2082,6 +2094,16 @@ public:
         return g_TaskbarSettings.bSmallIcons && !IsModernTaskbar();
     }
 
+    INT PutTaskIcon(INT Index, HICON Icon)
+    {
+        HICON Scaled = CreateTaskIcon(Icon, TaskIconSize());
+        INT Image = ImageList_ReplaceIcon(m_ImageList, Index, Scaled ? Scaled : Icon);
+
+        if (Scaled)
+            DestroyIcon(Scaled);
+        return Image;
+    }
+
     LRESULT DockCell()
     {
         return m_Tray ? ::SendMessageW(m_Tray->GetHWND(), TWM_GETDOCKCELL, 0, 0) : 0;
@@ -2139,12 +2161,36 @@ public:
         m_TaskBar.SendMessageW(TB_SETBUTTONSIZE, 0, MAKELPARAM(LOWORD(dwSize), cyWant));
     }
 
+    static VOID CALLBACK IconAnswered(HWND hwnd, UINT uMsg, ULONG_PTR dwData, LRESULT lResult)
+    {
+        ::PostMessageW((HWND)dwData, TSWM_ICONANSWERED, 0, (LPARAM)hwnd);
+    }
+
+    LRESULT OnIconAnswered(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &bHandled)
+    {
+        if (!DeferWhileAskingForIcon(uMsg, wParam, lParam))
+            RedrawTask((HWND)lParam);
+        return 0;
+    }
+
+    /* Asking a window for its icon lets other messages in, while the callers still hold task items and groups */
+    BOOL DeferWhileAskingForIcon(UINT uMsg, WPARAM wParam, LPARAM lParam)
+    {
+        return m_IconWaits && PostMessage(uMsg, wParam, lParam);
+    }
+
     HICON GetWndIcon(HWND hwnd)
+    {
+        ++m_IconWaits;
+        HICON hIcon = RequestWndIcon(hwnd);
+        --m_IconWaits;
+        return hIcon;
+    }
+
+    HICON RequestWndIcon(HWND hwnd)
     {
         HICON hIcon = NULL;
         BOOL bSmall = UseSmallTaskIcons();
-
-        /* FIXME: the dock's 36 px cells stretch this 32 px window icon instead of extracting the app icon at 36 px */
 
         /* Retrieve icon by sending a message */
 #define GET_ICON(type) \
@@ -2153,6 +2199,9 @@ public:
         LRESULT bAlive = GET_ICON(bSmall ? ICON_SMALL2 : ICON_BIG);
         if (hIcon)
             return hIcon;
+
+        if (!bAlive)
+            SendMessageCallbackW(hwnd, WM_GETICON, bSmall ? ICON_SMALL2 : ICON_BIG, 0, IconAnswered, (ULONG_PTR)m_hWnd);
 
         if (bAlive)
         {
@@ -2217,7 +2266,7 @@ public:
             icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
         if (icon)
         {
-            INT iImage = ImageList_ReplaceIcon(m_ImageList, TaskItem->IconIndex, icon);
+            INT iImage = PutTaskIcon(TaskItem->IconIndex, icon);
 
             if (iImage >= 0)
                 TaskItem->IconIndex = iImage;
@@ -2390,7 +2439,7 @@ public:
         icon = GetWndIcon(TaskItem->hWnd);
         if (!icon)
             icon = static_cast<HICON>(LoadImageW(NULL, MAKEINTRESOURCEW(OIC_SAMPLE), IMAGE_ICON, 0, 0, LR_SHARED | LR_DEFAULTSIZE));
-        TaskItem->IconIndex = ImageList_ReplaceIcon(m_ImageList, -1, icon);
+        TaskItem->IconIndex = PutTaskIcon(-1, icon);
 
         tbBtn.iBitmap = TaskItem->IconIndex;
         tbBtn.fsState = TBSTATE_ENABLED | TBSTATE_ELLIPSES;
@@ -2884,12 +2933,63 @@ public:
                wcscmp(ClassName, L"Shell_TrayWnd") == 0;
     }
 
+    static DWORD ReadTaskPlaces()
+    {
+        DWORD Value = TASK_PLACES_ALL, Size = sizeof(Value);
+
+        if (SHGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+                        L"MMTaskbarMode", NULL, &Value, &Size) != ERROR_SUCCESS || Value > TASK_PLACES_WINDOW)
+        {
+            return TASK_PLACES_ALL;
+        }
+        return Value;
+    }
+
+    BOOL ShowsTask(IN HWND hWnd)
+    {
+        if (m_TaskPlaces == TASK_PLACES_ALL || (m_TaskPlaces == TASK_PLACES_MAIN_AND_WINDOW && IsMainTaskbar()))
+            return TRUE;
+        return IsTaskbarOf(hWnd);
+    }
+
+    LRESULT OnRefreshPlaces(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
+    {
+        DWORD Places = ReadTaskPlaces();
+        HWND hForeground = ::GetForegroundWindow();
+        INT i;
+
+        if (Places == TASK_PLACES_ALL && m_TaskPlaces == TASK_PLACES_ALL)
+            return 0;
+        m_TaskPlaces = Places;
+        for (i = (INT)m_TaskItemCount - 1; i >= 0; --i)
+        {
+            if (!ShowsTask(m_TaskItems[i].hWnd))
+                DeleteTaskItem(&m_TaskItems[i]);
+        }
+        RefreshWindowList();
+        ActivateTaskItem(hForeground != NULL ? FindTaskItem(hForeground) : NULL);
+        return 0;
+    }
+
+    VOID MoveTask(IN HWND hWnd)
+    {
+        if (m_TaskPlaces == TASK_PLACES_ALL || !m_Tray->IsTaskWnd(hWnd))
+            return;
+        if (AddTask(hWnd) && hWnd == ::GetForegroundWindow())
+            ActivateTask(hWnd);
+    }
+
     BOOL AddTask(IN HWND hWnd)
     {
         PTASK_ITEM TaskItem;
 
         if (!::IsWindow(hWnd) || m_Tray->IsSpecialHWND(hWnd))
             return FALSE;
+        if (!ShowsTask(hWnd))
+        {
+            DeleteTask(hWnd);
+            return FALSE;
+        }
 
         TaskItem = FindTaskItem(hWnd);
         if (TaskItem != NULL)
@@ -2933,6 +3033,12 @@ public:
 
         if (!hWnd)
         {
+            return ActivateTaskItem(NULL);
+        }
+
+        if (!ShowsTask(hWnd))
+        {
+            DeleteTask(hWnd);
             return ActivateTaskItem(NULL);
         }
 
@@ -3272,6 +3378,9 @@ public:
     {
         TRACE("OnThemeChanged\n");
 
+        if (DeferWhileAskingForIcon(uMsg, wParam, lParam))
+            return TRUE;
+
         BOOL bWasModernTaskbar = IsModernTaskbar();
 
         if (m_Theme)
@@ -3326,6 +3435,7 @@ public:
         CoCreateInstance(CLSID_DragDropHelper, NULL, CLSCTX_INPROC_SERVER,
                          IID_PPV_ARG(IDropTargetHelper, &m_DropTargetHelper));
 
+        m_TaskPlaces = ReadTaskPlaces();
         SyncTaskbarPins();
         RefreshWindowList();
 
@@ -3455,6 +3565,9 @@ public:
 
         TRACE("Received shell hook message: wParam=%08lx, lParam=%08lx\n", wParam, lParam);
 
+        if (DeferWhileAskingForIcon(uMsg, wParam, lParam))
+            return FALSE;
+
         switch ((INT) wParam)
         {
         case HSHELL_APPCOMMAND:
@@ -3466,6 +3579,10 @@ public:
                 StartMenu2_RecordUsage((HWND)lParam);
             break;
 
+        case HSHELL_MONITORCHANGED:
+            MoveTask((HWND)lParam);
+            break;
+
         case HSHELL_WINDOWDESTROYED:
             /* The window still exists! Delay destroying it a bit */
             OnWindowDestroyed((HWND)lParam);
@@ -3474,6 +3591,7 @@ public:
 
         case HSHELL_RUDEAPPACTIVATED:
         case HSHELL_WINDOWACTIVATED:
+            ::SendMessageW(m_Tray->GetHWND(), TWM_WINDOWACTIVATED, 0, lParam);
             OnWindowActivated((HWND)lParam);
             ActivateTask((HWND)lParam);
             if (FindTaskItem((HWND)lParam))
@@ -3621,7 +3739,9 @@ public:
             TaskGroup->LaunchInProgress = TRUE;
         CancelTaskPreview();
         HANDLE Process = NULL;
-        HRESULT hr = Command.IsEmpty() ? TaskbarPin_Launch(Source, &Process) : TaskbarPin_LaunchCommand(Command, &Process);
+        HMONITOR Monitor = MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST);
+        HRESULT hr = Command.IsEmpty() ? TaskbarPin_Launch(Source, Monitor, &Process)
+                                       : TaskbarPin_LaunchCommand(Command, Monitor, &Process);
 
         // The Run As path can dispatch window creation and unpin messages.
         TaskGroup = FindTaskGroupByKey(Target);
@@ -4056,7 +4176,10 @@ public:
                 }
             }
             if (SUCCEEDED(hr))
+            {
                 SyncTaskbarPins();
+                TaskbarPin_NotifyTaskbars(m_hWnd);
+            }
             else
             {
                 ERR("Taskbar %s failed for %S: %08lx\n", cmd == IDM_JUMP_PIN ? "pin" : "unpin", Target.GetString(), hr);
@@ -4332,7 +4455,7 @@ public:
         SIZE Dot;
         RECT rc;
 
-        if (!Engine || !m_PlasmaStyle ||
+        if (nWindows <= 0 || !Engine || !m_PlasmaStyle ||
             Engine->ElementSize(m_PlasmaStyle, L"widgets/tasks", L"running", Dpi, &Dot) != S_OK)
             return;
         Gap = MulDiv(3, Dpi, 96);
@@ -4703,19 +4826,18 @@ public:
         Data.pTray = m_Tray;
         ::EnumDisplayMonitors(NULL, NULL, FullScreenEnumProc, (LPARAM)&Data);
 
-        UINT uFlags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER;
         HWND hwndTray = m_Tray->GetHWND();
         if (!hwndRude && m_bTrayLoweredForRude)
         {
             m_bTrayLoweredForRude = FALSE;
             if (g_TaskbarSettings.sr.AlwaysOnTop)
-                ::SetWindowPos(hwndTray, HWND_TOPMOST, 0, 0, 0, 0, uFlags);
+                ::SendMessageW(hwndTray, TWM_SETZORDER, (WPARAM)HWND_TOPMOST, 0);
         }
 
         if (hwndRude)
         {
             // Make the taskbar bottom
-            ::SetWindowPos(hwndTray, HWND_BOTTOM, 0, 0, 0, 0, uFlags);
+            ::SendMessageW(hwndTray, TWM_SETZORDER, (WPARAM)HWND_BOTTOM, 0);
             m_bTrayLoweredForRude = TRUE;
 
             // Switch to the rude app if necessary
@@ -4857,25 +4979,25 @@ public:
 
     LRESULT OnTaskbarSettingsChanged(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
-        BOOL bSettingsChanged = FALSE;
-        BOOL bWasGroupingEnabled = m_IsGroupingEnabled;
         TaskbarSettings* newSettings = (TaskbarSettings*)lParam;
+        BOOL bSettingsChanged = !newSettings;
+        BOOL bWasGroupingEnabled = m_IsGroupingEnabled;
 
-        if (newSettings->bGroupButtons != g_TaskbarSettings.bGroupButtons)
+        if (newSettings && newSettings->bGroupButtons != g_TaskbarSettings.bGroupButtons)
         {
             bSettingsChanged = TRUE;
             g_TaskbarSettings.bGroupButtons = newSettings->bGroupButtons;
-            m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
         }
 
-        if (newSettings->bSmallIcons != g_TaskbarSettings.bSmallIcons)
+        if (newSettings && newSettings->bSmallIcons != g_TaskbarSettings.bSmallIcons)
         {
             bSettingsChanged = TRUE;
             g_TaskbarSettings.bSmallIcons = newSettings->bSmallIcons;
         }
 
-        if (bSettingsChanged)
+        if (bSettingsChanged && !DeferWhileAskingForIcon(uMsg, 0, 0))
         {
+            m_IsGroupingEnabled = g_TaskbarSettings.bGroupButtons || IsModernTaskbar();
             UpdateTaskGroupLayout();
             /* Refresh each task item view */
             RefreshWindowList();
@@ -4915,6 +5037,25 @@ public:
         return Ret;
     }
 
+    BOOL IsTaskbarOf(IN HWND hWnd)
+    {
+        HMONITOR hMonitor = MonitorFromWindow(hWnd, MONITOR_DEFAULTTONEAREST);
+        WCHAR szClass[32];
+        HWND hTray;
+
+        if (MonitorFromWindow(m_hWnd, MONITOR_DEFAULTTONEAREST) == hMonitor)
+            return TRUE;
+        if (!GetClassNameW(m_Tray->GetHWND(), szClass, _countof(szClass)) || wcscmp(szClass, L"Shell_TrayWnd") != 0)
+            return FALSE;
+        for (hTray = FindWindowExW(NULL, NULL, L"Shell_SecondaryTrayWnd", NULL); hTray != NULL;
+             hTray = FindWindowExW(NULL, hTray, L"Shell_SecondaryTrayWnd", NULL))
+        {
+            if (MonitorFromWindow(hTray, MONITOR_DEFAULTTONEAREST) == hMonitor)
+                return FALSE;
+        }
+        return TRUE;
+    }
+
     LRESULT OnKludgeItemRect(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
     {
         PTASK_ITEM TaskItem = FindTaskItem((HWND) wParam);
@@ -4924,6 +5065,8 @@ public:
             RECT rcItem = { 0 }, rcToolbar;
             INT iIndex = TaskItem->Index;
 
+            if (!IsTaskbarOf((HWND)wParam))
+                return FALSE;
             if (iIndex < 0 && TaskItem->Group != NULL)
                 iIndex = TaskItem->Group->Index;
             if (iIndex < 0 || !m_TaskBar.GetItemRect(iIndex, &rcItem))
@@ -5046,7 +5189,8 @@ public:
     LRESULT OnTaskbarPinChanged(UINT uMsg, WPARAM wParam, LPARAM lParam,
                                 BOOL& bHandled)
     {
-        SyncTaskbarPins();
+        if (!DeferWhileAskingForIcon(uMsg, wParam, lParam))
+            SyncTaskbarPins();
         return 0;
     }
 
@@ -5246,6 +5390,7 @@ public:
                 MoveTaskButtonAnimated(TaskGroup->Index, Index);
             SaveTaskbarPinOrder();
         }
+        TaskbarPin_NotifyTaskbars(m_hWnd);
         *pdwEffect = DROPEFFECT_LINK;
         return S_OK;
     }
@@ -5295,6 +5440,8 @@ public:
         MESSAGE_HANDLER(TSWM_TASKDRAGEND, OnTaskDragEnd)
         MESSAGE_HANDLER(TSWM_MARKFULLSCREEN, OnMarkFullscreen)
         MESSAGE_HANDLER(TSWM_GETIDEALWIDTH, OnGetIdealWidth)
+        MESSAGE_HANDLER(TSWM_ICONANSWERED, OnIconAnswered)
+        MESSAGE_HANDLER(TSWM_REFRESHPLACES, OnRefreshPlaces)
         MESSAGE_HANDLER(WM_COPYDATA, OnCopyData)
         MESSAGE_HANDLER(WM_WINDOWPOSCHANGED, OnWindowPosChanged)
     END_MSG_MAP()

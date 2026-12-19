@@ -16,6 +16,7 @@
 static KMT_MESSAGE_HANDLER TestMessageHandler;
 
 static WCHAR ServicePath[260];
+static WCHAR VolumeNameBuffer[128];
 static PDRIVER_OBJECT TestDriverObject;
 static PFLT_FILTER Filter;
 static PFILE_OBJECT NameFileObject;
@@ -327,6 +328,127 @@ TestNestedNameQuery(
 
 static
 VOID
+TestQueryObject(
+    _In_ PFLT_VOLUME Volume,
+    _In_ PCWSTR DirectoryName,
+    _In_ PCWSTR TailName)
+{
+    static const FLT_FILE_NAME_OPTIONS Options[] =
+    {
+        FLT_FILE_NAME_OPENED | FLT_FILE_NAME_QUERY_DEFAULT,
+        FLT_FILE_NAME_NORMALIZED | FLT_FILE_NAME_QUERY_DEFAULT,
+        FLT_FILE_NAME_OPENED | FLT_FILE_NAME_QUERY_FILESYSTEM_ONLY,
+        FLT_FILE_NAME_NORMALIZED | FLT_FILE_NAME_QUERY_FILESYSTEM_ONLY,
+    };
+    PFLT_FILE_NAME_INFORMATION Info;
+    UNICODE_STRING Directory, Tail, VolumeName, End;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    PFILE_OBJECT FileObject;
+    PFLT_VOLUME OwnVolume = Volume;
+    PFLT_INSTANCE Top;
+    HANDLE File;
+    NTSTATUS Status;
+    ULONG Index;
+
+    RtlInitUnicodeString(&Directory, DirectoryName);
+    RtlInitUnicodeString(&Tail, TailName);
+    InitializeObjectAttributes(&Attributes, &Directory, OBJ_KERNEL_HANDLE | OBJ_CASE_INSENSITIVE, NULL, NULL);
+    Status = ZwCreateFile(&File, FILE_READ_ATTRIBUTES, &Attributes, &IoStatus, NULL, 0,
+                          FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN, 0, NULL, 0);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    Status = ObReferenceObjectByHandle(File, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        ZwClose(File);
+        return;
+    }
+
+    if (Volume == NULL)
+    {
+        Status = FltGetVolumeFromFileObject(Filter, FileObject, &OwnVolume);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+    }
+    if (NT_SUCCESS(Status))
+    {
+        Status = FltGetTopInstance(OwnVolume, &Top);
+        trace("%S: top instance 0x%lx\n", DirectoryName, Status);
+        if (NT_SUCCESS(Status))
+            FltObjectDereference(Top);
+
+        RtlInitEmptyUnicodeString(&VolumeName, VolumeNameBuffer, sizeof(VolumeNameBuffer));
+        Status = FltGetVolumeName(OwnVolume, &VolumeName, NULL);
+        ok_eq_hex(Status, STATUS_SUCCESS);
+
+        for (Index = 0; Index < RTL_NUMBER_OF(Options); Index++)
+        {
+            Info = NULL;
+            Status = FltGetFileNameInformationUnsafe(FileObject, NULL, Options[Index], &Info);
+            ok(Status == STATUS_SUCCESS, "Options 0x%lx: status 0x%lx\n", Options[Index], Status);
+            if (!NT_SUCCESS(Status))
+                continue;
+
+            ok_eq_hex(Info->Format, Options[Index] & FLT_VALID_FILE_NAME_FORMATS);
+            ok(RtlPrefixUnicodeString(&VolumeName, &Info->Name, TRUE), "%wZ is not on %wZ\n", &Info->Name, &VolumeName);
+            ok(RtlEqualUnicodeString(&VolumeName, &Info->Volume, TRUE), "%wZ != %wZ\n", &Info->Volume, &VolumeName);
+            ok(Info->Name.Length >= VolumeName.Length + Tail.Length, "Name is %wZ\n", &Info->Name);
+            if (Info->Name.Length >= VolumeName.Length + Tail.Length)
+            {
+                End.Length = End.MaximumLength = Tail.Length;
+                End.Buffer = Info->Name.Buffer + (Info->Name.Length - Tail.Length) / sizeof(WCHAR);
+                ok(RtlEqualUnicodeString(&End, &Tail, TRUE), "Name is %wZ\n", &Info->Name);
+            }
+            FltReleaseFileNameInformation(Info);
+        }
+        if (Volume == NULL)
+            FltObjectDereference(OwnVolume);
+    }
+
+    ObDereferenceObject(FileObject);
+    ZwClose(File);
+}
+
+static
+VOID
+TestQueryWithoutInstance(VOID)
+{
+    static WCHAR RootBuffer[130];
+    UCHAR Buffer[sizeof(FLT_VOLUME_PROPERTIES) + 512];
+    PFLT_VOLUME_PROPERTIES Properties = (PFLT_VOLUME_PROPERTIES)Buffer;
+    PFLT_VOLUME Volumes[16];
+    UNICODE_STRING Root;
+    ULONG Count = 0, Index, Returned;
+    NTSTATUS Status;
+
+    TestQueryObject(NULL, L"\\SystemRoot\\System32\\drivers", L"\\System32\\drivers");
+
+    Status = FltEnumerateVolumes(Filter, Volumes, RTL_NUMBER_OF(Volumes), &Count);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        RtlInitEmptyUnicodeString(&Root, RootBuffer, sizeof(RootBuffer) - 2 * sizeof(WCHAR));
+        Status = FltGetVolumeProperties(Volumes[Index], Properties, sizeof(Buffer), &Returned);
+        if (NT_SUCCESS(Status) && Properties->DeviceType == FILE_DEVICE_DISK_FILE_SYSTEM &&
+            Properties->FileSystemDriverName.Length != 0 &&
+            NT_SUCCESS(FltGetVolumeName(Volumes[Index], &Root, NULL)))
+        {
+            trace("%wZ: %wZ\n", &Root, &Properties->FileSystemDriverName);
+            Root.Buffer[Root.Length / sizeof(WCHAR)] = L'\\';
+            Root.Buffer[Root.Length / sizeof(WCHAR) + 1] = UNICODE_NULL;
+            TestQueryObject(Volumes[Index], RootBuffer, L"\\");
+        }
+        FltObjectDereference(Volumes[Index]);
+    }
+}
+
+static
+VOID
 TestRun(VOID)
 {
     UNICODE_STRING Name = RTL_CONSTANT_STRING(L"\\SystemRoot\\FltMgrNames.tmp");
@@ -351,6 +473,8 @@ TestRun(VOID)
         Filter = NULL;
         return;
     }
+    TestQueryWithoutInstance();
+
     Status = FltStartFiltering(Filter);
     ok_eq_hex(Status, STATUS_SUCCESS);
 

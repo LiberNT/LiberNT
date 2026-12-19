@@ -1,7 +1,8 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Test that LiberNT Setup draws its dark pages with grayscale text, free of ClearType colour fringes
+ * PURPOSE:     Test that LiberNT Setup draws its dark pages with grayscale text, free of ClearType colour fringes, and
+ *              keeps its whole page when a theme with a taller title bar is chosen
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -9,6 +10,7 @@
 #include <windows.h>
 #include <strsafe.h>
 #include <dwmapi.h>
+#include <libernt/lnttheme.h>
 
 #define IDC_LANGUAGELIST 2251
 
@@ -38,7 +40,7 @@ FindSetupList(HWND Window, LPARAM Parameter)
     DWORD ProcessId = 0;
 
     GetWindowThreadProcessId(Window, &ProcessId);
-    if (ProcessId == Find->ProcessId && IsWindowVisible(Window))
+    if ((!Find->ProcessId || ProcessId == Find->ProcessId) && IsWindowVisible(Window))
         EnumChildWindows(Window, FindListChild, Parameter);
     return Find->List == NULL;
 }
@@ -74,6 +76,41 @@ ScreenFringe(HWND List, PINT Colours)
     return Fringe;
 }
 
+static VOID
+TestThemeSwitch(HWND Setup)
+{
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    HRESULT (WINAPI *pApply)(PCWSTR) = Engine ? (PVOID)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    HRESULT (WINAPI *pClear)(VOID) = Engine ? (PVOID)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    WCHAR Previous[MAX_PATH] = L"";
+    DWORD Size = sizeof(Previous);
+    INT Caption = GetSystemMetrics(SM_CYCAPTION);
+    RECT Before, After;
+
+    if (!pApply || !pClear)
+    {
+        skip("The theme engine is not available\n");
+        return;
+    }
+    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Previous, &Size) !=
+        ERROR_SUCCESS)
+    {
+        Previous[0] = 0;
+    }
+    GetClientRect(Setup, &Before);
+    ok(pApply(L"org.libernt.earzu") == S_OK, "The Earzu global theme could not be applied\n");
+    SendMessageW(Setup, WM_NULL, 0, 0);
+    if (GetSystemMetrics(SM_CYCAPTION) == Caption)
+        skip("The title bar kept its height of %d\n", Caption);
+    GetClientRect(Setup, &After);
+    ok(EqualRect(&Before, &After), "Setup's page went from %ldx%ld to %ldx%ld when the title bar went from %d to %d\n",
+       Before.right, Before.bottom, After.right, After.bottom, Caption, GetSystemMetrics(SM_CYCAPTION));
+    if (Previous[0])
+        pApply(Previous);
+    else
+        pClear();
+}
+
 START_TEST(setupfont)
 {
     STARTUPINFOW Startup = { sizeof(Startup) };
@@ -103,6 +140,9 @@ START_TEST(setupfont)
     /* Polls for the page Setup shows on its own, up to the given bound */
     for (Waited = 0; !Find.List && Waited < 8000; Waited += 100)
     {
+        /* Setup runs only once: a second copy brings the one that is already open forward and leaves */
+        if (WaitForSingleObject(Process.hProcess, 0) == WAIT_OBJECT_0)
+            Find.ProcessId = 0;
         EnumWindows(FindSetupList, (LPARAM)&Find);
         if (!Find.List)
             Sleep(100);
@@ -115,6 +155,7 @@ START_TEST(setupfont)
         Fringe = ScreenFringe(Find.List, &Colours);
         ok(Colours > 8, "The language list shows %d colours instead of smoothed text\n", Colours);
         ok(Fringe <= 16, "The language list spreads its colour channels by %d on the dark page\n", Fringe);
+        TestThemeSwitch(GetAncestor(Find.List, GA_ROOT));
     }
     TerminateProcess(Process.hProcess, 0);
     WaitForSingleObject(Process.hProcess, 5000);

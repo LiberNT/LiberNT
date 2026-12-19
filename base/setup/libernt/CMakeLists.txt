@@ -51,6 +51,7 @@ list(APPEND OOBE_SOURCE
     apps.c
     frame.c
     langpage.c
+    license.c
     oobe.c
     libernt.h)
 
@@ -68,6 +69,7 @@ list(APPEND UPDATE_SOURCE
     frame.c
     updagent.c
     updbcd.c
+    updstage.c
     updzip.c
     libernt.h)
 

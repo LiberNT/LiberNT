@@ -23,6 +23,7 @@
 
 typedef HRESULT(WINAPI *PFN_APPLY)(PCWSTR);
 typedef HRESULT(WINAPI *PFN_CLEAR)(VOID);
+typedef HRESULT(WINAPI *PFN_VISUAL_STYLE)(PCWSTR, PCWSTR, PCWSTR, UINT);
 typedef HRESULT(WINAPI *PFN_ATTRIBUTE)(HWND, DWORD, PVOID, DWORD);
 
 static HWND ShownRoot;
@@ -290,6 +291,113 @@ Done:
         pApply(Previous);
     else
         pClear();
+    RemoveDirectoryW(Folder);
+}
+
+static COLORREF
+ExplorerSysColor(INT Index)
+{
+    typedef BOOL(WINAPI * PFN_GET_TABLE)(BOOL, INT, COLORREF *);
+    PFN_GET_TABLE pGet = (PFN_GET_TABLE)GetProcAddress(GetModuleHandleW(L"user32.dll"), "UserGetSysColorTable");
+    COLORREF Colors[COLOR_MENUBAR + 1];
+
+    return pGet && pGet(FALSE, _countof(Colors), Colors) ? Colors[Index] : GetSysColor(Index);
+}
+
+static VOID
+CheckPixel(PCSTR Name, HDC Dc, LONG X, LONG Y, INT Index)
+{
+    const COLORREF Pixel = GetPixel(Dc, X, Y), Expected = ExplorerSysColor(Index);
+
+    ok(Pixel == Expected, "The %s is %06lx at %ld,%ld instead of the system color %d, %06lx\n", Name, Pixel, X, Y, Index,
+       Expected);
+}
+
+START_TEST(FilesClassicChrome)
+{
+    HMODULE Engine = LoadLibraryW(L"lnttheme.dll");
+    PFN_APPLY pApply = Engine ? (PFN_APPLY)GetProcAddress(Engine, "LntThemeApplyGlobalTheme") : NULL;
+    PFN_CLEAR pClear = Engine ? (PFN_CLEAR)GetProcAddress(Engine, "LntThemeClearSelection") : NULL;
+    PFN_VISUAL_STYLE pSetStyle =
+        (PFN_VISUAL_STYLE)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), MAKEINTRESOURCEA(65));
+    static const PCWSTR Fields[] = { L"LiberNTExplorerAddressBand", L"LiberNTExplorerSearchBox" };
+    WCHAR Previous[MAX_PATH] = L"", Temp[MAX_PATH], Folder[MAX_PATH], Style[MAX_PATH] = L"", Color[64], Scheme[64];
+    DWORD Size = sizeof(Previous);
+    HWINEVENTHOOK Hook;
+    HWND Window = NULL;
+    BOOL Styled = IsThemeActive();
+    RECT Box;
+    MSG Message;
+    HDC Dc;
+
+    if (!pApply || !pClear || !pSetStyle)
+    {
+        skip("The theme engine is not available\n");
+        return;
+    }
+    if (Styled && FAILED(GetCurrentThemeName(Style, _countof(Style), Color, _countof(Color), Scheme, _countof(Scheme))))
+    {
+        skip("The visual style is unknown\n");
+        return;
+    }
+    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, LNT_THEME_VALUE_GLOBAL, RRF_RT_REG_SZ, NULL, Previous, &Size) !=
+        ERROR_SUCCESS)
+        Previous[0] = 0;
+    GetTempPathW(_countof(Temp), Temp);
+    wsprintfW(Folder, L"%slntclassic", Temp);
+    CreateDirectoryW(Folder, NULL);
+    ok(pClear() == S_OK, "The theme selection could not be cleared\n");
+    ok(pSetStyle(NULL, NULL, NULL, 0) == S_OK, "The visual style could not be turned off\n");
+    Hook = SetWinEventHook(EVENT_OBJECT_NAMECHANGE, EVENT_OBJECT_NAMECHANGE, NULL, TitleChanged, 0, 0,
+                           WINEVENT_OUTOFCONTEXT);
+    ok(Hook != NULL, "The folder window could not be watched\n");
+    if (!Hook)
+        goto Done;
+    ok(ExpectTitle(Folder), "The window title for %ls is unknown\n", Folder);
+    ShellExecuteW(NULL, L"open", L"explorer.exe", Folder, NULL, SW_SHOWNORMAL);
+    while (!TitledRoot && GetMessageW(&Message, NULL, 0, 0))
+        DispatchMessageW(&Message);
+    Window = TitledRoot;
+    ok(Window != NULL, "The folder window did not open\n");
+    if (!Window)
+        goto Done;
+    SendMessageW(Window, WM_NULL, 0, 0);
+    SetWindowPos(Window, HWND_TOPMOST, 8, 8, 784, 436, SWP_NOACTIVATE);
+    RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+    DwmFlushPainted();
+
+    Dc = GetDC(Window);
+    ok(ChildBox(Window, GetDlgItem(Window, IDC_CABINET_NAVBAR), &Box), "The navigation buttons are missing\n");
+    CheckPixel("address row", Dc, 1, (Box.top + Box.bottom) / 2, COLOR_BTNFACE);
+    ok(ChildBox(Window, GetDlgItem(Window, IDC_CABINET_COMMANDS), &Box), "The command bar is missing\n");
+    CheckPixel("command row", Dc, 1, (Box.top + Box.bottom) / 2, COLOR_BTNFACE);
+    ReleaseDC(Window, Dc);
+    for (UINT i = 0; i < _countof(Fields); i++)
+    {
+        HWND Field = FindClass(Window, Fields[i]);
+
+        ok(Field != NULL, "The %ls is missing\n", Fields[i]);
+        if (!Field)
+            continue;
+        GetClientRect(Field, &Box);
+        Dc = GetDC(Field);
+        CheckPixel("field's corner", Dc, 0, 0, COLOR_BTNSHADOW);
+        CheckPixel("field's left edge", Dc, 0, Box.bottom / 2, COLOR_BTNSHADOW);
+        CheckPixel("field's inner left edge", Dc, 1, Box.bottom / 2, COLOR_3DDKSHADOW);
+        CheckPixel("field's right edge", Dc, Box.right - 1, Box.bottom / 2, COLOR_BTNHIGHLIGHT);
+        CheckPixel("field", Dc, 3, 3, COLOR_WINDOW);
+        ReleaseDC(Field, Dc);
+    }
+
+Done:
+    if (Window)
+        PostMessageW(Window, WM_CLOSE, 0, 0);
+    if (Hook)
+        UnhookWinEvent(Hook);
+    if (Styled)
+        ok(pSetStyle(Style, Color, Scheme, 0) == S_OK, "The visual style could not be restored\n");
+    if (Previous[0])
+        pApply(Previous);
     RemoveDirectoryW(Folder);
 }
 
@@ -1292,6 +1400,7 @@ CheckNavigationGlassText(PCWSTR Theme, PCWSTR Mode, PCWSTR Folder)
         ClientToScreen(Tree, &Origin);
         SetCursorPos(Origin.x + Client.right + 300, Origin.y + Client.bottom);
         RedrawWindow(Window, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+        SendMessageW(Window, WM_NULL, 0, 0);
         pFlush();
         Dc = GetDC(NULL);
         for (LONG Y = 4; Y < 31; Y++)

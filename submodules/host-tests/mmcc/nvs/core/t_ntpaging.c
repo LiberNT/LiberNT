@@ -184,6 +184,9 @@ TestNtPaging(void)
     File.Information--;
     CHECK(NT_SUCCESS(MiControlReadPages(&Control, 1024, Frames, 2, &Transferred)));
     CHECK(File.Calls == 2 && Transferred == 2 * PAGE_SIZE - 1);
+    File.Information = PAGE_SIZE + 17;
+    CHECK(NT_SUCCESS(MiControlReadPages(&Control, 1024, Frames, 2, &Transferred)));
+    CHECK(File.Calls == 3 && Transferred == PAGE_SIZE + 17);
     CHECK(MiPagingIoFrames(&Object, 1024, Frames, 2, TRUE, &Transferred) == STATUS_INVALID_PARAMETER);
     CHECK(MiPagingIoFrames(&Object, 1025, Frames, 2, FALSE, &Transferred) == STATUS_INVALID_PARAMETER);
 

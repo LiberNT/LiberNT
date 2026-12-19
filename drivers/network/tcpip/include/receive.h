@@ -42,6 +42,7 @@ typedef struct IPDATAGRAM_REASSEMBLY {
     USHORT Id;                   /* Identification number */
     PIP_HEADER IPv4Header;       /* Pointer to IP header */
     UINT HeaderSize;             /* Length of IP header */
+    UINT LargestFragment;        /* Length of the largest fragment, with its header */
     LIST_ENTRY FragmentListHead; /* IP fragment list */
     LIST_ENTRY OutOfOrderListHead; /* Fragments past the first hole */
     UINT OutOfOrderCount;        /* Number of fragments past the first hole */

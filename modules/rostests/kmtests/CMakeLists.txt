@@ -83,6 +83,7 @@ list(APPEND KMTEST_DRV_SOURCE
     kmtest_drv/testlist.c
     kmtest_drv/vm_detect.c
 
+    directx/DxgkBootDisplayOwner.c
     directx/DxgkDeviceWork.c
     directx/DxgkHotPlugWork.c
     directx/DxgkChildDescriptor.c
@@ -110,6 +111,7 @@ list(APPEND KMTEST_DRV_SOURCE
     directx/DxgkVidPnModeSet.c
     directx/DxgkFlipQueue.c
     directx/DxgkPointerShape.c
+    directx/DxgkDeviceMap.c
     directx/DxgkHandleTable.c
     directx/DxgkAdapterCaps.c
     directx/DxgkNodeAffinity.c
@@ -143,8 +145,38 @@ list(APPEND KMTEST_DRV_SOURCE
     hal/HalRealTimeClock.c
     hal/HalSystemInfo.c
     hdaudbus/HdAudBusInterface.c
-    ks/KsCreateItemSlot.c
-    ks/KsDispatchFileObject.c
+    ks/DrmContent.c
+    ks/KsAutomation.c
+    ks/KsAv.c
+    ks/KsAvDevice.c
+    ks/KsAvFactory.c
+    ks/KsAvObject.c
+    ks/KsAvPin.c
+    ks/KsAvService.c
+    ks/KsBag.c
+    ks/KsBusNotify.c
+    ks/KsClock.c
+    ks/KsCreate.c
+    ks/KsEvent.c
+    ks/KsFile.c
+    ks/KsHeader.c
+    ks/KsHelpers.c
+    ks/KsIrpQueue.c
+    ks/KsMethod.c
+    ks/KsMisc.c
+    ks/KsPinProperties.c
+    ks/KsProperty.c
+    ks/KsRegistry.c
+    ks/KsStream.c
+    ks/KsTest.c
+    ks/KsUnknown.cpp
+    ks/KsWorker.c
+    ks/PcAdapter.cpp
+    ks/PcGuid.cpp
+    ks/PcMidi.cpp
+    ks/PcPacket.cpp
+    ks/PcTest.cpp
+    usbaudio/UsbAudio.c
     ndis/NdisIfProvider.c
     ndis/NdisRwLock.c
     ndis/NdisWdiIhvResponse.c
@@ -214,6 +246,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_fsrtl/FsRtlMcb.c
     ntos_fsrtl/FsRtlPerFileObjectContext.c
     ntos_fsrtl/FsRtlQueryFileLock.c
+    ntos_fsrtl/FsRtlSectionLock.c
     ntos_fsrtl/FsRtlTunnel.c
     ntos_fsrtl/FsRtlVolumeNotify.c
     ntos_io/IoDevicePropertyData.c
@@ -241,6 +274,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoCreateSystemThread.c
     ntos_io/IoCsqKM.c
     ntos_io/IoCustomTargetEvent.c
+    ntos_io/IoPlugPlayEvent.c
     ntos_io/IoTargetChangeAsync.c
     ntos_io/IoDeviceInterface.c
     ntos_io/IoDeviceTextProperties.c
@@ -255,6 +289,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoResourceSearch.c
     ntos_io/IoMessageInterruptClaim.c
     ntos_io/IoCreateDriverContext.c
+    ntos_io/IoBuildFsdRequest.c
     ntos_io/IoDefaultDispatch.c
     ntos_io/PciLineInterrupt.c
     ntos_io/IoStorageDumpPath.c
@@ -284,6 +319,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_io/IoPciMaxPayload.c
     ntos_io/IoPciRom.c
     ntos_io/IoStackLimits.c
+    ntos_io/IoStartPacket.c
     ntos_io/IoVpb.c
     ntos_io/IoWdmVersion.c
     ntos_io/IoMdl.c
@@ -375,6 +411,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_ke/KeWaitMultiple.c
     ntos_mm/MmAllocateContiguousNode.c
     ntos_mm/MmExtras.c
+    ntos_mm/MmMapMdlTwice.c
     ntos_mm/MmAllocatePagesReclaim.c
     ntos_mm/MmContiguousAfterBurst.c
     ntos_mm/MmContiguousCacheTypes.c
@@ -383,6 +420,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/MmMemoryNotification.c
     ntos_mm/MmMdl.c
     ntos_mm/MmMdlDispatch.c
+    ntos_mm/MmMdlPagingRead.c
     ntos_mm/MmLargePages.c
     ntos_mm/MmLoaderBlock.c
     ntos_mm/MmMapReserve.c
@@ -400,6 +438,7 @@ list(APPEND KMTEST_DRV_SOURCE
     ntos_mm/ZwAllocateVirtualMemory.c
     ntos_zw/ZwDuplicateKM.c
     ntos_zw/ZwFileKM.c
+    ntos_zw/ZwStubLayout.c
     ntos_zw/ZwSystemInfoKM.c
     ntos_mm/ZwCreateSection.c
     ntos_mm/ZwMapViewOfSection.c
@@ -518,23 +557,19 @@ list(APPEND KMTEST_DRV_SOURCE
     ${REACTOS_SOURCE_DIR}/drivers/directx/dxgmms2/vidmm_core.c
     kmtest_drv/kmtest_drv.rc)
 
-if(REACTOS_USE_WDDM)
-    list(APPEND KMTEST_DRV_SOURCE
-        directx/DxgkWddmAbi.c
-        directx/SoftGpu2DPolicy.c
-        directx/SoftGpuVidPnPolicy.c
-        directx/SoftGpuSlabHandoff.c
-        directx/SoftGpuVsyncPolicy.c)
-    set(KMTEST_DXGK_WDDM_ABI TRUE)
-    set(KMTEST_SOFTGPU_2D_POLICY TRUE)
-    set(KMTEST_SOFTGPU_VIDPN_POLICY TRUE)
-    set(KMTEST_SOFTGPU_VSYNC_POLICY TRUE)
-endif()
+list(APPEND KMTEST_DRV_SOURCE
+    directx/DxgkWddmAbi.c
+    directx/SoftGpu2DPolicy.c
+    directx/SoftGpuVidPnPolicy.c
+    directx/SoftGpuSlabHandoff.c
+    directx/SoftGpuVsyncPolicy.c)
+set(KMTEST_DXGK_WDDM_ABI TRUE)
+set(KMTEST_SOFTGPU_2D_POLICY TRUE)
+set(KMTEST_SOFTGPU_VIDPN_POLICY TRUE)
+set(KMTEST_SOFTGPU_VSYNC_POLICY TRUE)
 
-if(REACTOS_USE_WDDM AND (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000))
-    list(APPEND KMTEST_DRV_SOURCE directx/SoftGpuGpuVaIsolation.c)
-    set(KMTEST_SOFTGPU_GPUVA_ISOLATION TRUE)
-endif()
+list(APPEND KMTEST_DRV_SOURCE directx/SoftGpuGpuVaIsolation.c)
+set(KMTEST_SOFTGPU_GPUVA_ISOLATION TRUE)
 
 if(ENABLE_KERNEL_KCSAN)
     list(APPEND KMTEST_DRV_SOURCE ksan/KernelRaceLookaside.c ksan/KernelRaceSampling.c)
@@ -667,11 +702,9 @@ elseif(CMAKE_C_COMPILER_ID STREQUAL "Clang")
 else()
     target_link_options(kmtest_drv PRIVATE -Wl,--forceinteg)
 endif()
-target_link_libraries(kmtest_drv kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib ${PSEH_LIB})
-add_importlibs(kmtest_drv battc ks ksecdd ndis smclib ntoskrnl hal)
-if(REACTOS_USE_WDDM)
-    add_importlibs(kmtest_drv dxgkrnl dxgmms2)
-endif()
+target_link_libraries(kmtest_drv stdunk kmtest_gdiobj kmtest_printf chkstk memcmp poguid wdmguid arblib wdmsec aux_klib usbaudio_lib ${PSEH_LIB})
+add_importlibs(kmtest_drv battc drmk ks ksecdd ndis portcls smclib usbd ntoskrnl hal)
+add_importlibs(kmtest_drv dxgkrnl dxgmms2)
 if(KMTEST_KSR_APISET)
     add_importlibs(kmtest_drv ext-ms-win-ntos-ksr-l1-1-5)
     target_compile_definitions(kmtest_drv PRIVATE KMT_KSR_APISET)
@@ -732,6 +765,7 @@ list(APPEND KMTEST_SOURCE
     fltmgr/fltmgr_names/fltmgr_names_user.c
     fltmgr/fltmgr_load/fltmgr_user.c
     fltmgr/fltmgr_register/fltmgr_reg_user.c
+    fltmgr/fltstab/fltstab_user.c
 
     ntos_cm/CmFlushReaders_user.c
     ntos_fsrtl/FsRtlUncProvider_user.c
@@ -750,14 +784,19 @@ list(APPEND KMTEST_SOURCE
     ntos_se/SeSaclParts.c
     ntos_cc/CcCopyRead_user.c
     ntos_cc/CcCopyWrite_user.c
+    ntos_cc/CcLogHandle_user.c
     ntos_cc/CcMapData_user.c
     ntos_cc/CcPinMappedData_user.c
     ntos_cc/CcPinRead_user.c
+    ntos_ps/PsProcessNotify_user.c
     ntos_ps/PsTerminateWait_user.c
     ntos_cc/CcSetFileSizes_user.c
     ntos_io/IoAddDeviceUnload_user.c
     ntos_io/IoStartStateOrder_user.c
     directx/DxgkAsyncStart_user.c
+    directx/DxgkBootDisplayOwner_user.c
+    directx/DxgkEnumHeldRelations_user.c
+    directx/DxgkPowerStart_user.c
     directx/DisplayClassInstall_user.c
     ntos_io/IoAsyncStart_user.c
     ntos_io/IoAsyncEnum_user.c
@@ -772,7 +811,10 @@ list(APPEND KMTEST_SOURCE
     ntos_io/IoHandleAccess_user.c
     ntos_io/IoI8042StartInformation_user.c
     ntos_io/IoIs32bitProcess_user.c
+    ntos_io/IoQueryDirectory_user.c
+    ntos_io/IoQueryEa_user.c
     ntos_io/IoCustomTargetEvent_user.c
+    ntos_io/IoPlugPlayEvent_user.c
     ntos_io/IoDeviceTree_user.c
     ntos_io/IoDriverDatabase_user.c
     ntos_io/IoDriverKey_user.c
@@ -787,6 +829,7 @@ list(APPEND KMTEST_SOURCE
     ntos_ps/PsThreadCpuSets_user.c
     ntos_ex/ExCpuSetInformation_user.c
     ntos_ex/ExHandleInformation_user.c
+    ks/KsBusNotify_user.c
     ntos_kd/KdBreakRequest_user.c
     ntos_kd/KdDebugService_user.c
     ntos_kd/KdLiveDump_user.c
@@ -797,6 +840,7 @@ list(APPEND KMTEST_SOURCE
     ntos_mm/NtUserPhysicalPages.c
     ntos_mm/NtProcessClone.c
     ndis/NdisSgDma_user.c
+    ks/KsBda_user.c
     ks/KsPin_user.c
     ntos_po/BatteryClassNotify_user.c
     ntos_po/PoDisplayState_user.c
@@ -811,8 +855,10 @@ list(APPEND KMTEST_SOURCE
     ntos_po/PoShutdownTime_user.c
     ntos_po/PoInitiatePowerAction_user.c
     tcpip/TcpIp_user.c
+    netio/wskdatagram/wskdatagram_user.c
     netio/wskname/wskname_user.c
     wfp/wfp_listen/wfp_listen_user.c
+    wfp/wfp_state/wfp_state_user.c
     wfp/wfp_tcp/wfp_tcp_user.c
     wfp/wfp_udp/wfp_udp_user.c
     wfp/wfp_user/wfp_user_user.c
@@ -876,12 +922,15 @@ add_dependencies(kmtest_drivers
     fltmgr_create
     fltmgrreg_drv
     ntfscase_drv
+    fltstab_drv
+    fltstabshim_drv
     ntfstxfrecovery_drv
     hidp_drv
     ioadddeviceunload_drv
     iostartstate_drv
     dxgkasyncstart_mp
     dxgkasyncstart_filter
+    dxgkdisplay_mp
     dispclass_drv
     iofilterrequirements_drv
     iocreatefile_drv
@@ -902,6 +951,7 @@ add_dependencies(kmtest_drivers
     tcpip_drv
     cccopyread_drv
     cccopywrite_drv
+    ccloghandle_drv
     ccmapdata_drv
     ccpinmappeddata_drv
     ccpinread_drv

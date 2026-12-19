@@ -814,6 +814,14 @@ PsSuspendThread(
     _In_ PETHREAD Thread,
     _Out_opt_ PULONG PreviousCount);
 
+/* What the caller who made a process named, told to the drivers that watch processes */
+typedef struct _PSP_PROCESS_SOURCE
+{
+    PCUNICODE_STRING ImageFileName;
+    PCUNICODE_STRING CommandLine;
+} PSP_PROCESS_SOURCE;
+typedef const PSP_PROCESS_SOURCE *PCPSP_PROCESS_SOURCE;
+
 NTSTATUS
 NTAPI
 PspCreateThread(
@@ -829,7 +837,8 @@ PspCreateThread(
     _In_ ULONG CreateFlags,
     _In_opt_ PKSTART_ROUTINE StartRoutine,
     _In_opt_ PVOID StartContext,
-    _In_opt_ PVOID Win32StartAddress);
+    _In_opt_ PVOID Win32StartAddress,
+    _In_opt_ PCPSP_PROCESS_SOURCE ProcessSource);
 
 VOID
 NTAPI

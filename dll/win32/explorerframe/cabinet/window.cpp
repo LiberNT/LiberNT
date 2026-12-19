@@ -875,7 +875,15 @@ CCabinetWindow::PaintBackground(HDC dc)
         FillRect(dc, &rc, brush);
         DeleteObject(brush);
     }
-    if (IntersectRect(&hit, &m_PanelRect, &clip))
+    if (palette.Classic)
+    {
+        RECT row = { 0, TabStripHeight(), client.right, AddressBottom() }, panel = m_PanelRect;
+
+        DrawEdge(dc, &row, EDGE_ETCHED, BF_BOTTOM);
+        FillRect(dc, &panel, GetSysColorBrush(COLOR_WINDOW));
+        DrawEdge(dc, &panel, EDGE_SUNKEN, BF_TOPLEFT);
+    }
+    else if (IntersectRect(&hit, &m_PanelRect, &clip))
     {
         RECT outer = m_PanelRect;
         int radius = Scale(8), saved = SaveDC(dc);
@@ -978,6 +986,7 @@ CCabinetWindow::OnSize()
 {
     RECT client, status;
     SIZE size;
+    LONG style = GetWindowLongW(m_Status, GWL_STYLE);
     int top, bottom, left, right, pane, search, row, statusHeight;
 
     if (!m_TabBand || !m_TabBand->Window())
@@ -1011,6 +1020,8 @@ CCabinetWindow::OnSize()
     row = AddressBottom() + (CommandBottom() - 1 - AddressBottom() - (int)size.cy) / 2;
     MoveWindow(m_CommandBar, Scale(8), row, right, size.cy, TRUE);
 
+    if (style & (CCS_NORESIZE | CCS_NOPARENTALIGN))
+        SetWindowLongW(m_Status, GWL_STYLE, style & ~(CCS_NORESIZE | CCS_NOPARENTALIGN));
     SendMessageW(m_Status, WM_SIZE, 0, 0);
     GetWindowRect(m_Status, &status);
     statusHeight = IsWindowVisible(m_Status) ? status.bottom - status.top : 0;
@@ -5157,6 +5168,13 @@ CCabinetWindow::OnNotify(NMHDR *header)
                 if (draw->nmcd.dwDrawStage == CDDS_ITEMPREPAINT && id >= IDC_SEPARATOR(0) && id < IDC_SEPARATOR(3))
                 {
                     RECT line = draw->nmcd.rc;
+                    if (palette.Classic)
+                    {
+                        line.left = (line.left + line.right) / 2 - 1;
+                        InflateRect(&line, 0, -Scale(4));
+                        DrawEdge(draw->nmcd.hdc, &line, EDGE_ETCHED, BF_LEFT);
+                        return CDRF_SKIPDEFAULT;
+                    }
                     HBRUSH brush = CreateSolidBrush(RGB(
                         GetRValue(palette.Command) + (GetRValue(palette.Text) - GetRValue(palette.Command)) * 0x28 / 255,
                         GetGValue(palette.Command) + (GetGValue(palette.Text) - GetGValue(palette.Command)) * 0x28 / 255,

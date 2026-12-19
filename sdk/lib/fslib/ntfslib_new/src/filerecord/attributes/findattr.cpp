@@ -356,6 +356,8 @@ FileRecord::LoadAttributeList()
     ListAttribute = FindAttributeInRecord(TypeAttributeList, NULL, NULL);
     if (!ListAttribute)
         return STATUS_NOT_FOUND;
+    if (GetAttributeDataSize(ListAttribute) > NTFS_MAX_ATTRIBUTE_LIST_LENGTH)
+        return STATUS_FILE_CORRUPT_ERROR;
 
     Status = ReadAttributeAlloc(ListAttribute, &ListData, &ListLength);
     if (!NT_SUCCESS(Status))

@@ -156,7 +156,7 @@ BOOL PlasmaToast_Close(IN PVOID Key);
 VOID PlasmaToast_DismissAll(VOID);
 VOID PlasmaToast_DialogChanged(VOID);
 VOID PlasmaToast_Destroy(VOID);
-LRESULT PlasmaToast_CopyData(IN HWND hwndTray, IN const COPYDATASTRUCT *pData);
+LRESULT PlasmaToast_CopyData(IN HWND hwndTray, IN HWND hwndSender, IN const COPYDATASTRUCT *pData);
 BOOL TrayQuickSettings_IsOpen(VOID);
 
 VOID TrayScreenshot_Capture(VOID);

@@ -6090,7 +6090,7 @@ static void test_bstr_cache(void)
     pSysFreeString(str2);
     SysFreeString(str);
     SysFreeString(str2);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         static const WCHAR dataW[] = {'a',0,'b',0,0,0,'c',0};
         BSTR drain[6];

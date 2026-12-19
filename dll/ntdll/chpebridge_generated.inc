@@ -3427,7 +3427,7 @@ ULONG_PTR NTAPI ChpeStubRtlAddCompoundAce(PVOID a0, ULONG a1, ULONG a2, ULONG a3
     return 0;
 }
 
-NTSTATUS NTAPI ChpeAutoRtlAddMandatoryAce(PACL a0, ULONG a1, ULONG a2, ULONG a3, UCHAR a4, PSID a5)
+NTSTATUS NTAPI ChpeAutoRtlAddMandatoryAce(PACL a0, ULONG a1, ULONG a2, PSID a3, UCHAR a4, ACCESS_MASK a5)
 {
     return RtlAddMandatoryAce(a0, a1, a2, a3, a4, a5);
 }

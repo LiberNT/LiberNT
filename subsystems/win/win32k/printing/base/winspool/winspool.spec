@@ -135,11 +135,11 @@
 234 stdcall EnumPrintersA(long ptr long ptr long ptr ptr)
 235 stdcall EnumPrintersW(long ptr long ptr long ptr ptr)
 236 stdcall ExtDeviceMode(ptr ptr ptr str str ptr str long)
-237 stub FindClosePrinterChangeNotification
-238 stub FindFirstPrinterChangeNotification
-239 stub FindNextPrinterChangeNotification
+237 stdcall FindClosePrinterChangeNotification(ptr)
+238 stdcall FindFirstPrinterChangeNotification(ptr long long ptr)
+239 stdcall FindNextPrinterChangeNotification(ptr ptr ptr ptr)
 240 stdcall FlushPrinter(ptr ptr long ptr long)
-241 stub FreePrinterNotifyInfo
+241 stdcall FreePrinterNotifyInfo(ptr)
 242 stdcall GetFormA(ptr str long ptr long ptr)
 243 stdcall GetFormW(ptr str long ptr long ptr)
 244 stdcall GetJobA(ptr long long ptr long ptr)

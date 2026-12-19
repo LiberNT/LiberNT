@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     ../include/msgtrace.c
     button.c
+    ButtonBoxPlacement.c
     ButtonClickPoint.c
     ButtonIdealFont.c
     ButtonImeContext.c
@@ -16,6 +17,7 @@ list(APPEND SOURCE
     ListViewActivate.c
     ListViewEmptyMarkup.c
     ListViewArrangeScroll.c
+    ListViewFirstPaint.c
     ListViewFocusCues.c
     StatusBarHeight.c
     ListViewGroups.c

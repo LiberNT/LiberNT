@@ -64,6 +64,11 @@ START_TEST(ScreenDcShrink)
     PVOID Bits;
     LONG Result;
 
+    if (GetSystemMetrics(SM_CMONITORS) > 1)
+    {
+        skip("The rows below the main display can belong to another one\n");
+        return;
+    }
     Current.dmSize = sizeof(Current);
     ok(EnumDisplaySettingsW(NULL, ENUM_CURRENT_SETTINGS, &Current), "The current mode is unknown\n");
     if (!FindSmallerMode(&Current, &Smaller))

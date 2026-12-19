@@ -175,9 +175,8 @@ TestAttach(VOID)
     ok(GetSystemMetrics(SM_CMONITORS) == Monitors + 1, "%d monitors after attaching %ls to %d\n",
        GetSystemMetrics(SM_CMONITORS), Device.DeviceName, Monitors);
     ok(GetWindowRect(GetDesktopWindow(), &Desktop), "GetWindowRect of the desktop failed with %lu\n", GetLastError());
-    ok(Desktop.left == GetSystemMetrics(SM_XVIRTUALSCREEN) && Desktop.top == GetSystemMetrics(SM_YVIRTUALSCREEN) &&
-       Desktop.right - Desktop.left == GetSystemMetrics(SM_CXVIRTUALSCREEN) &&
-       Desktop.bottom - Desktop.top == GetSystemMetrics(SM_CYVIRTUALSCREEN),
+    ok(Desktop.left == 0 && Desktop.top == 0 && Desktop.right == GetSystemMetrics(SM_CXSCREEN) &&
+       Desktop.bottom == GetSystemMetrics(SM_CYSCREEN),
        "The desktop window is %s after attaching %ls\n", wine_dbgstr_rect(&Desktop), Device.DeviceName);
 
     Detach.dmSize = sizeof(Detach);

@@ -22,6 +22,7 @@ namespace
 
 const LONG GridWidth = 64, GridHeight = 36;
 SRWLOCK g_GridLock = SRWLOCK_INIT;
+LONG g_BackdropReads;
 
 enum class Fit
 {
@@ -302,75 +303,126 @@ CollectOccluder(HWND Window, LPARAM Param)
     return TRUE;
 }
 
+struct Backdrop
+{
+    Fit Mode;
+    RECT Area;
+    bool Dims;
+    double Dim;
+};
+
+void
+ReadBackdrop(HLNTSTYLE Style, const RECT *Screen, Backdrop &Target)
+{
+    MONITORINFO Monitor = { sizeof(Monitor) };
+    Config Settings;
+
+    InterlockedIncrement(&g_BackdropReads);
+    Settings.LoadFile(Style->Root + L"\\plasmarc");
+    Target.Mode = ReadFit();
+    Target.Dims = Settings.Boolean("LiberNT:Glass", "wallpaper-dim", false);
+    if (Target.Mode == Fit::Span)
+    {
+        SetRect(&Target.Area, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        Target.Mode = Fit::Fill;
+    }
+    else if (GetMonitorInfoW(MonitorFromRect(Screen, MONITOR_DEFAULTTONEAREST), &Monitor))
+    {
+        Target.Area = Monitor.rcMonitor;
+    }
+    else
+    {
+        SetRect(&Target.Area, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+    }
+}
+
+void
+RefreshBackdrop(Backdrop &Target)
+{
+    RefreshGrid();
+    Target.Dim = 0.0;
+    if (Target.Dims)
+        Target.Dim = floor((std::min)(0.5, (std::max)(0.0, (g_Grid.Overall - 0.32) * 0.9)) * 1000.0 + 0.5) / 1000.0;
+}
+
+ULONG
+SampleBackdrop(const Backdrop &Target, const RECT *Screen, const std::vector<Occluder> &Occluders)
+{
+    LONG Width = Screen->right - Screen->left, Height = Screen->bottom - Screen->top;
+    LONG Columns = SampleCount(Width), Rows = SampleCount(Height);
+    double ScreenWidth = (std::max)(1L, Target.Area.right - Target.Area.left);
+    double ScreenHeight = (std::max)(1L, Target.Area.bottom - Target.Area.top);
+    double Sum = 0.0;
+
+    for (LONG Row = 0; Row < Rows; Row++)
+    {
+        double Y = Screen->top + (Row + 0.5) / Rows * Height;
+
+        for (LONG Column = 0; Column < Columns; Column++)
+        {
+            double X = Screen->left + (Column + 0.5) / Columns * Width, Sample = -1.0;
+
+            for (const Occluder &Entry : Occluders)
+            {
+                if (X >= Entry.Rect.left && X <= Entry.Rect.right && Y >= Entry.Rect.top && Y <= Entry.Rect.bottom)
+                {
+                    Sample = Entry.Luma;
+                    break;
+                }
+            }
+            Sum += Sample >= 0.0 ? Sample
+                                 : SampleGrid(Target.Mode, X - Target.Area.left, Y - Target.Area.top, ScreenWidth,
+                                              ScreenHeight, Target.Dim);
+        }
+    }
+    return (ULONG)floor(Sum / (Columns * Rows) * 50.0 + 0.5) * 20;
+}
+
 /* Spec wallpaperSync R(): the backdrop luminance of a surface over the wallpaper and the app windows below it */
 HRESULT
 BackdropLuma(HLNTSTYLE Style, const RECT *Screen, const std::vector<Occluder> &Occluders, PULONG Luma)
 {
-    MONITORINFO Monitor = { sizeof(Monitor) };
-    Config Settings;
-    RECT Area;
-    double Dim = 0.0, Sum = 0.0, ScreenWidth, ScreenHeight;
-    LONG Columns, Rows, Width, Height;
-    Fit Mode;
+    Backdrop Target;
 
     if (!Style || !Screen || !Luma)
         return E_INVALIDARG;
     *Luma = 500;
-    Width = Screen->right - Screen->left;
-    Height = Screen->bottom - Screen->top;
-    if (Width < 2 || Height < 2)
+    if (Screen->right - Screen->left < 2 || Screen->bottom - Screen->top < 2)
         return E_INVALIDARG;
-    Settings.LoadFile(Style->Root + L"\\plasmarc");
-    Mode = ReadFit();
-    if (Mode == Fit::Span)
-    {
-        SetRect(&Area, GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN),
-                GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN),
-                GetSystemMetrics(SM_YVIRTUALSCREEN) + GetSystemMetrics(SM_CYVIRTUALSCREEN));
-        Mode = Fit::Fill;
-    }
-    else if (GetMonitorInfoW(MonitorFromRect(Screen, MONITOR_DEFAULTTONEAREST), &Monitor))
-    {
-        Area = Monitor.rcMonitor;
-    }
-    else
-    {
-        SetRect(&Area, 0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-    }
-    ScreenWidth = (std::max)(1L, Area.right - Area.left);
-    ScreenHeight = (std::max)(1L, Area.bottom - Area.top);
-    Columns = SampleCount(Width);
-    Rows = SampleCount(Height);
-    {
-        GridLock Lock;
+    ReadBackdrop(Style, Screen, Target);
+    GridLock Lock;
 
-        RefreshGrid();
-        if (Settings.Boolean("LiberNT:Glass", "wallpaper-dim", false))
-            Dim = floor((std::min)(0.5, (std::max)(0.0, (g_Grid.Overall - 0.32) * 0.9)) * 1000.0 + 0.5) / 1000.0;
-        for (LONG Row = 0; Row < Rows; Row++)
-        {
-            double Y = Screen->top + (Row + 0.5) / Rows * Height;
-
-            for (LONG Column = 0; Column < Columns; Column++)
-            {
-                double X = Screen->left + (Column + 0.5) / Columns * Width, Sample = -1.0;
-
-                for (const Occluder &Entry : Occluders)
-                {
-                    if (X >= Entry.Rect.left && X <= Entry.Rect.right && Y >= Entry.Rect.top && Y <= Entry.Rect.bottom)
-                    {
-                        Sample = Entry.Luma;
-                        break;
-                    }
-                }
-                Sum += Sample >= 0.0 ? Sample : SampleGrid(Mode, X - Area.left, Y - Area.top, ScreenWidth, ScreenHeight, Dim);
-            }
-        }
-    }
-    *Luma = (ULONG)floor(Sum / (Columns * Rows) * 50.0 + 0.5) * 20;
+    RefreshBackdrop(Target);
+    *Luma = SampleBackdrop(Target, Screen, Occluders);
     return S_OK;
 }
 
+}
+
+void
+LntTheme::WallpaperLumaCells(HLNTSTYLE Style, const RECT *Screen, const std::vector<RECT> &Cells, std::vector<ULONG> &Luma)
+{
+    const std::vector<Occluder> None;
+    Backdrop Target;
+
+    Luma.assign(Cells.size(), 500);
+    ReadBackdrop(Style, Screen, Target);
+    GridLock Lock;
+
+    RefreshBackdrop(Target);
+    for (size_t Index = 0; Index < Cells.size(); Index++)
+    {
+        if (Cells[Index].right - Cells[Index].left >= 2 && Cells[Index].bottom - Cells[Index].top >= 2)
+            Luma[Index] = SampleBackdrop(Target, &Cells[Index], None);
+    }
+}
+
+extern "C" ULONG WINAPI
+LntThemeGetBackdropReadCount(VOID)
+{
+    return (ULONG)g_BackdropReads;
 }
 
 extern "C" HRESULT WINAPI
@@ -429,165 +481,12 @@ LntThemeGetAdaptiveGlass(HLNTSTYLE Style, PCWSTR Image, ULONG Luma, COLORREF *Ti
         LoadAccentShift(Settings, Shift);
         *Tint = OklchToRgb(Value[0] + (Value[1] - Value[0]) * Level, Settings.Number("LiberNT:Glass", "tint-chroma", 0.0),
                            ShiftHue(Shift, Settings.Number("LiberNT:Glass", "tint-hue", 0.0)));
+        int R = GetRValue(*Tint), G = GetGValue(*Tint), B = GetBValue(*Tint);
+
+        if (TintSurface(R, G, B))
+            *Tint = RGB(R, G, B);
     }
     *Alpha = (ULONG)floor(Opacity * 255.0 + 0.5);
-    return S_OK;
-    LNT_CATCH
-}
-
-static bool
-WallpaperAccentColors(COLORREF *Accent, COLORREF *Dark)
-{
-    struct Bucket
-    {
-        int Count;
-        double Chroma, X, Y;
-    } Buckets[24] = {};
-    const double Pi = 3.14159265358979323846;
-    WCHAR Path[MAX_PATH] = L"";
-    double SumX = 0.0, SumY = 0.0, Best = -1.0, Hue = 0.0, Chroma = 0.0, Lch[3];
-    int Total = 0, Rgb[3];
-    bool Found = false;
-    auto Add = [&](int R, int G, int B)
-    {
-        double Value[3], Angle;
-        Bucket *Target;
-
-        RgbToOklch(R, G, B, Value);
-        Angle = Value[2] * Pi / 180.0;
-        Total++;
-        SumX += cos(Angle) * Value[1];
-        SumY += sin(Angle) * Value[1];
-        if (Value[1] < 0.035 || Value[0] < 0.18 || Value[0] > 0.96)
-            return;
-        Target = &Buckets[(int)(Value[2] / 15.0) % 24];
-        Target->Count++;
-        Target->Chroma += Value[1];
-        Target->X += cos(Angle) * Value[1];
-        Target->Y += sin(Angle) * Value[1];
-    };
-
-    SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Path), Path, 0);
-    if (Path[0])
-    {
-        ComRef<IWICImagingFactory> Factory;
-        ComRef<IWICBitmapDecoder> Decoder;
-        ComRef<IWICBitmapFrameDecode> Frame;
-        std::vector<BYTE> Pixels;
-        UINT Width = 0, Height = 0, Rows;
-
-        Factory.Pointer = CreateFactory();
-        if (!Factory.Pointer ||
-            FAILED(Factory.Pointer->CreateDecoderFromFilename(Path, NULL, GENERIC_READ, WICDecodeMetadataCacheOnDemand,
-                                                              &Decoder.Pointer)) ||
-            FAILED(Decoder.Pointer->GetFrame(0, &Frame.Pointer)) || FAILED(Frame.Pointer->GetSize(&Width, &Height)) ||
-            !Width || !Height)
-            return false;
-        Rows = (UINT)(std::max)(1L, lround(96.0 * Height / Width));
-        if (!ScalePixels(Factory.Pointer, Frame.Pointer, 96, Rows, Pixels))
-            return false;
-        for (size_t Index = 0; Index < (size_t)96 * Rows; Index++)
-            Add(Pixels[Index * 4 + 2], Pixels[Index * 4 + 1], Pixels[Index * 4]);
-    }
-    else
-    {
-        COLORREF Solid = GetSysColor(COLOR_DESKTOP);
-
-        for (int Index = 0; Index < 96 * 60; Index++)
-            Add(GetRValue(Solid), GetGValue(Solid), GetBValue(Solid));
-    }
-    if (!Total)
-        return false;
-    for (const Bucket &Candidate : Buckets)
-    {
-        double Score;
-
-        if (Candidate.Count * 1000 <= Total * 12)
-            continue;
-        Score = pow((double)Candidate.Count / Total, 0.6) * (Candidate.Chroma / Candidate.Count);
-        if (Score > Best)
-        {
-            Best = Score;
-            Hue = fmod(atan2(Candidate.Y, Candidate.X) * 180.0 / Pi + 360.0, 360.0);
-            Chroma = Candidate.Chroma / Candidate.Count;
-            Found = true;
-        }
-    }
-    if (Found)
-    {
-        double Distance = fabs(fmod(Hue - 95.0 + 540.0, 360.0) - 180.0);
-
-        Lch[0] = round((0.56 + 0.12 * (std::max)(0.0, 1.0 - Distance / 55.0)) * 1000.0) / 1000.0;
-        Lch[1] = round((std::min)(0.19, (std::max)(0.085, Chroma * 1.35)) * 1000.0) / 1000.0;
-        Lch[2] = round(Hue);
-    }
-    else
-    {
-        Lch[0] = 0.5;
-        Lch[1] = 0.03;
-        Lch[2] = (SumX == 0.0 && SumY == 0.0) ? 260.0 : round(fmod(atan2(SumY, SumX) * 180.0 / Pi + 360.0, 360.0));
-    }
-    OklchToRgb(Lch, Rgb);
-    *Accent = RGB(Rgb[0], Rgb[1], Rgb[2]);
-    Lch[0] = 0.78;
-    Lch[1] *= 0.72;
-    OklchToRgb(Lch, Rgb);
-    *Dark = RGB(Rgb[0], Rgb[1], Rgb[2]);
-    return true;
-}
-
-extern "C" HRESULT WINAPI
-LntThemeGetWallpaperAccent(COLORREF *Accent, COLORREF *Dark)
-{
-    LNT_TRY
-    if (!Accent || !Dark)
-        return E_INVALIDARG;
-    return WallpaperAccentColors(Accent, Dark) ? S_OK : E_FAIL;
-    LNT_CATCH
-}
-
-extern "C" HRESULT WINAPI
-LntThemeRefreshWallpaperAccent(VOID)
-{
-    LNT_TRY
-    static const UINT Mix[] = { 70, 45, 20, 0, 15, 45, 70 };
-    static const WCHAR AccentKey[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
-    WCHAR Mode[32] = L"";
-    DWORD Size = sizeof(Mode);
-    BYTE Palette[32] = {}, Current[32];
-    COLORREF Accent, Dark;
-    std::wstring Global;
-    LNT_SHELL_COLORS Colors = {};
-
-    if (RegGetValueW(HKEY_CURRENT_USER, LNT_THEME_KEY, L"AccentMode", RRF_RT_REG_SZ, NULL, Mode, &Size) != ERROR_SUCCESS ||
-        lstrcmpiW(Mode, L"wallpaper") || !WallpaperAccentColors(&Accent, &Dark))
-        return S_FALSE;
-    for (UINT Index = 0; Index < 8; Index++)
-    {
-        COLORREF Color = Index == 1 ? Dark : Accent;
-
-        if (Index != 1 && Index < 3)
-            Color = RGB((GetRValue(Color) * (100 - Mix[Index]) + 255 * Mix[Index] + 50) / 100,
-                        (GetGValue(Color) * (100 - Mix[Index]) + 255 * Mix[Index] + 50) / 100,
-                        (GetBValue(Color) * (100 - Mix[Index]) + 255 * Mix[Index] + 50) / 100);
-        else if (Index > 3 && Index < 7)
-            Color = RGB((GetRValue(Color) * (100 - Mix[Index]) + 50) / 100, (GetGValue(Color) * (100 - Mix[Index]) + 50) / 100,
-                        (GetBValue(Color) * (100 - Mix[Index]) + 50) / 100);
-        Palette[Index * 4] = GetRValue(Color);
-        Palette[Index * 4 + 1] = GetGValue(Color);
-        Palette[Index * 4 + 2] = GetBValue(Color);
-    }
-    Size = sizeof(Current);
-    if (RegGetValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette", RRF_RT_REG_BINARY, NULL, Current, &Size) ==
-            ERROR_SUCCESS && Size == sizeof(Current) && !memcmp(Current, Palette, sizeof(Palette)))
-        return S_FALSE;
-    if (RegSetKeyValueW(HKEY_CURRENT_USER, AccentKey, L"AccentPalette", REG_BINARY, Palette, sizeof(Palette)) !=
-        ERROR_SUCCESS)
-        return E_FAIL;
-    if (ReadSelection(LNT_THEME_VALUE_GLOBAL, Global) && !Global.empty() && LntThemeGetShellColors(&Colors) == S_OK &&
-        Colors.AccentFromSystem)
-        LntThemeApplyGlobalTheme(Global.c_str());
-    SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet", SMTO_ABORTIFHUNG, 2000, NULL);
     return S_OK;
     LNT_CATCH
 }

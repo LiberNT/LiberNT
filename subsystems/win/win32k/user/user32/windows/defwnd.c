@@ -754,7 +754,7 @@ User32DefWindowProc(HWND hWnd,
                     }
                     else
                     {
-                        ButtonWidth = GetSystemMetrics(SM_CXSIZE);
+                        ButtonWidth = GetSystemMetrics(SM_CYSIZE);
                         ButtonHeight = GetSystemMetrics(SM_CYSIZE) - 2;
                     }
 
@@ -1113,6 +1113,8 @@ User32DefWindowProc(HWND hWnd,
         case WM_POINTERDOWN:
         case WM_POINTERUPDATE:
         case WM_POINTERUP:
+        case WM_POINTERWHEEL:
+        case WM_POINTERHWHEEL:
         case WM_NCPOINTERDOWN:
         case WM_NCPOINTERUPDATE:
         case WM_NCPOINTERUP:

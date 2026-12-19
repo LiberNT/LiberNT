@@ -316,20 +316,26 @@ static void add_cubic_pieces(stroker_t* stroker, subpath_t* subpath, const dpoin
     add_segment(subpath, &segment);
 }
 
+static void emit_arc_piece(stroker_t* stroker, dpoint_t center, double radius, double a0, double a1)
+{
+    double k = 4.0 / 3.0 * tan((a1 - a0) / 4.0) * radius;
+    dpoint_t p0 = dadd(center, dp(cos(a0) * radius, sin(a0) * radius));
+    dpoint_t p3 = dadd(center, dp(cos(a1) * radius, sin(a1) * radius));
+    dpoint_t c1 = dadd(p0, dp(-sin(a0) * k, cos(a0) * k));
+    dpoint_t c2 = dadd(p3, dp(sin(a1) * k, -cos(a1) * k));
+    out_cubic_to(stroker, c1, c2, p3);
+}
+
 static void emit_arc(stroker_t* stroker, dpoint_t center, double radius, double from, double sweep)
 {
-    int pieces = (int)ceil(fabs(sweep) / (STROKE_PI / 2.0) - 1e-9);
-    if(pieces < 1)
-        pieces = 1;
-    double step = sweep / pieces;
-    double k = 4.0 / 3.0 * tan(step / 4.0) * radius;
-    for(int i = 0; i < pieces; i++) {
-        double a0 = from + step * i, a1 = a0 + step;
-        dpoint_t p0 = dadd(center, dp(cos(a0) * radius, sin(a0) * radius));
-        dpoint_t p3 = dadd(center, dp(cos(a1) * radius, sin(a1) * radius));
-        dpoint_t c1 = dadd(p0, dp(-sin(a0) * k, cos(a0) * k));
-        dpoint_t c2 = dadd(p3, dp(sin(a1) * k, -cos(a1) * k));
-        out_cubic_to(stroker, c1, c2, p3);
+    const double quarter = STROKE_PI / 2.0;
+    double to = from + sweep, a0 = from;
+    while(to - a0 > 1e-9) {
+        double a1 = (floor(a0 / quarter + 1e-9) + 1.0) * quarter;
+        if(a1 > to - 1e-9)
+            a1 = to;
+        emit_arc_piece(stroker, center, radius, a0, a1);
+        a0 = a1;
     }
 }
 
@@ -364,9 +370,14 @@ static void emit_join(stroker_t* stroker, dpoint_t vertex, dpoint_t t1, dpoint_t
     }
 
     case PLUTOVG_LINE_JOIN_ROUND: {
+        double quarter = STROKE_PI / 2.0;
         double from = atan2(n1.y, n1.x);
-        double sweep = atan2(cross, dot);
-        emit_arc(stroker, vertex, d, from, sweep);
+        double end = from + atan2(fabs(cross), dot);
+        while(from < end) {
+            double to = plutovg_min(end, (floor(from / quarter + STROKE_EPSILON) + 1.0) * quarter);
+            emit_arc(stroker, vertex, d, from, to - from);
+            from = to;
+        }
         out_line_to(stroker, start);
         break;
     }
@@ -409,6 +420,7 @@ static void emit_cap(stroker_t* stroker, dpoint_t end, dpoint_t tangent)
     double d = stroker->half;
     dpoint_t n = dnormal(tangent);
     dpoint_t other = dsub(end, dscale(n, d));
+    double from;
 
     switch(stroker->cap) {
     case PLUTOVG_LINE_CAP_SQUARE: {
@@ -420,7 +432,9 @@ static void emit_cap(stroker_t* stroker, dpoint_t end, dpoint_t tangent)
     }
 
     case PLUTOVG_LINE_CAP_ROUND:
-        emit_arc(stroker, end, d, atan2(n.y, n.x), STROKE_PI);
+        from = atan2(n.y, n.x);
+        emit_arc_piece(stroker, end, d, from, from + STROKE_PI / 2.0);
+        emit_arc_piece(stroker, end, d, from + STROKE_PI / 2.0, from + STROKE_PI);
         break;
 
     default:
