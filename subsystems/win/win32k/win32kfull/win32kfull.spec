@@ -48,6 +48,7 @@
 @ stdcall NtUserSetClassLong(ptr ptr ptr ptr)
 @ stdcall NtUserSetClassLongPtr(ptr ptr ptr ptr)
 @ stdcall NtUserBuildHwndList(ptr ptr long long long long ptr ptr)
+@ stdcall NtUserAttachThreadInput(long long long)
 @ stdcall NtUserEnableWindow(ptr long)
 @ stdcall NtUserSetDialogPointer(ptr ptr)
 @ stdcall NtUserSetProp(ptr ptr ptr)

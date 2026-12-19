@@ -376,12 +376,13 @@ W32kFinishMouseTranslation(
     return TRUE;
 }
 
+static
 BOOLEAN
-W32kTranslateMouseInput(
+W32kTranslateInputLocked(
     _Inout_ PW32K_QUEUE Queue,
+    _Inout_ PW32K_INPUT_QUEUE Input,
     _Inout_ PW32K_INPUT_MESSAGE Entry)
 {
-    PW32K_INPUT_QUEUE Input = Queue->Input;
     W32K_THREAD_LOCK WindowLock;
     PW32K_WINDOW Window;
     BOOLEAN Eat = FALSE;
@@ -457,6 +458,23 @@ W32kTranslateMouseInput(
     Entry->Translated = TRUE;
     W32kThreadUnlock(&WindowLock);
     return TRUE;
+}
+
+BOOLEAN
+W32kTranslateMouseInput(
+    _Inout_ PW32K_QUEUE Queue,
+    _Inout_ PW32K_INPUT_MESSAGE Entry)
+{
+    PW32K_INPUT_QUEUE Input = Queue->Input;
+    BOOLEAN Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Input != NULL);
+
+    W32kLockInputQueue(Input);
+    Result = W32kTranslateInputLocked(Queue, Input, Entry);
+    W32kUnlockInputQueue(Input);
+    return Result;
 }
 
 BOOL

@@ -779,7 +779,7 @@
     W32KSVC(UserApplyWindowAction, 0, STUB, INVALID, LASTERROR)
     W32KSVC(UserArrangeIconicWindows, 1, STUB, INVALID, LASTERROR)
     W32KSVC(UserAssociateInputContext, 3, STUB, INVALID, LASTERROR)
-    W32KSVC(UserAttachThreadInput, 3, STUB, ZERO, LASTERROR)
+    W32KSVC(UserAttachThreadInput, 3, FULL, ZERO, LASTERROR)
     W32KSVC(UserAutoPromoteMouseInPointer, 0, STUB, INVALID, LASTERROR)
     W32KSVC(UserAutoRotateScreen, 0, STUB, INVALID, LASTERROR)
     W32KSVC(UserBeginDeferWindowPos, 1, FULL, ZERO, LASTERROR)

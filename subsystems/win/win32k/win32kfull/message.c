@@ -1012,6 +1012,7 @@ W32kDestroyQueue(
 
     ObDereferenceObject(Queue->Event);
     ZwClose(Queue->EventHandle);
+    W32kDetachExitingThread(W32Thread);
     W32kReleaseInputQueue(Queue->Input);
     W32Thread->FullState = NULL;
     ExFreePoolWithTag(Queue, W32K_TAG_QUEUE);
@@ -1109,17 +1110,18 @@ W32kPeekInput(
     _In_ ULONG Types,
     _Out_ PMSG Message)
 {
-    PW32K_INPUT_QUEUE Input = Queue->Input;
     BOOLEAN MouseInRange = W32kMouseFilterInRange(Filter);
+    PW32K_INPUT_QUEUE Input;
     PW32K_INPUT_MESSAGE Entry;
     BOOLEAN Translated;
     PLIST_ENTRY Link;
 
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(Input != NULL);
 
     do
     {
+        Input = Queue->Input;
+        ASSERT(Input != NULL);
         Translated = FALSE;
         for (Link = Input->Messages.Flink; Link != &Input->Messages; Link = Link->Flink)
         {

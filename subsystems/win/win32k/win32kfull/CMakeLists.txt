@@ -9,6 +9,7 @@ add_library(win32kfull MODULE
     defwnd.c
     cursor.c
     focus.c
+    attach.c
     keyboard.c
     mouse.c
     syscursor.c

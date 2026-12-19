@@ -316,7 +316,7 @@ W32kSendActivateApp(
 
 static
 HWND
-W32kSetFocusWindow(
+W32kSetFocusWindowLocked(
     _Inout_ PW32K_INPUT_QUEUE Input,
     _In_opt_ PW32K_WINDOW Window)
 {
@@ -356,8 +356,22 @@ W32kSetFocusWindow(
 }
 
 static
+HWND
+W32kSetFocusWindow(
+    _Inout_ PW32K_INPUT_QUEUE Input,
+    _In_opt_ PW32K_WINDOW Window)
+{
+    HWND Previous;
+
+    W32kLockInputQueue(Input);
+    Previous = W32kSetFocusWindowLocked(Input, Window);
+    W32kUnlockInputQueue(Input);
+    return Previous;
+}
+
+static
 BOOLEAN
-W32kActivateLocked(
+W32kActivateInputLocked(
     _Inout_ PW32K_INPUT_QUEUE Input,
     _In_opt_ PW32K_WINDOW Window,
     _In_ BOOLEAN Mouse,
@@ -464,6 +478,24 @@ W32kActivateLocked(
 
 static
 BOOLEAN
+W32kActivateLocked(
+    _Inout_ PW32K_INPUT_QUEUE Input,
+    _In_opt_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Mouse,
+    _In_ BOOLEAN Focus,
+    _In_ DWORD OtherThreadId,
+    _Out_opt_ HWND *PreviousHandle)
+{
+    BOOLEAN Result;
+
+    W32kLockInputQueue(Input);
+    Result = W32kActivateInputLocked(Input, Window, Mouse, Focus, OtherThreadId, PreviousHandle);
+    W32kUnlockInputQueue(Input);
+    return Result;
+}
+
+static
+BOOLEAN
 W32kPostQueueEvent(
     _In_ PW32K_THREAD W32Thread,
     _In_ W32K_QUEUE_EVENT_TYPE Type,
@@ -513,16 +545,17 @@ VOID
 W32kProcessQueueEvents(
     _Inout_ PW32K_QUEUE Queue)
 {
-    PW32K_INPUT_QUEUE Input = Queue->Input;
+    PW32K_INPUT_QUEUE Input;
     PW32K_QUEUE_EVENT Event;
     PW32K_WINDOW Window;
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Queue->Thread == W32kGetCurrentThread());
-    ASSERT(Input != NULL);
 
     while (!IsListEmpty(&Queue->Events))
     {
+        Input = Queue->Input;
+        ASSERT(Input != NULL);
         Event = CONTAINING_RECORD(RemoveHeadList(&Queue->Events), W32K_QUEUE_EVENT, Link);
         if (Event->Type == W32kQueueEventDeactivate)
         {
@@ -718,18 +751,17 @@ W32kActivateShownWindow(
         W32kActivateTopLevel(W32Thread, Window, FALSE);
 }
 
+static
 VOID
-W32kRevertFocus(
+W32kRevertInputFocus(
+    _Inout_ PW32K_INPUT_QUEUE Input,
     _In_ PW32K_WINDOW Window)
 {
-    PW32K_INPUT_QUEUE Input = W32kWindowInput(Window);
     PW32K_WINDOW Parent;
 
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
-    if (Input == NULL || Input != W32kThreadInput(W32kGetCurrentThread()))
-        return;
     if ((PW32K_WINDOW)Input->Active == Window)
         W32kActivateOtherWindow(Window);
     if ((PW32K_WINDOW)Input->Focus != Window)
@@ -738,6 +770,21 @@ W32kRevertFocus(
     if (Parent != NULL && (Parent->Flags & W32K_WINDOW_DESKTOP))
         Parent = NULL;
     W32kSetFocus(Parent);
+}
+
+VOID
+W32kRevertFocus(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_INPUT_QUEUE Input = W32kWindowInput(Window);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Input == NULL || Input != W32kThreadInput(W32kGetCurrentThread()))
+        return;
+    W32kLockInputQueue(Input);
+    W32kRevertInputFocus(Input, Window);
+    W32kUnlockInputQueue(Input);
 }
 
 VOID
@@ -758,12 +805,13 @@ W32kReleaseWindowInput(
         W32kSetQueueWindow(&Input->Capture, NULL);
 }
 
+static
 HWND
-W32kSetFocus(
+W32kSetInputFocus(
+    _In_ PW32K_THREAD W32Thread,
+    _Inout_ PW32K_INPUT_QUEUE Input,
     _In_opt_ PW32K_WINDOW Window)
 {
-    PW32K_THREAD W32Thread = W32kGetCurrentThread();
-    PW32K_INPUT_QUEUE Input = W32kThreadInput(W32Thread);
     W32K_THREAD_LOCK Lock;
     PW32K_WINDOW Top;
     PW32K_WINDOW Parent;
@@ -831,6 +879,23 @@ W32kSetFocus(
     }
     Previous = W32kSetFocusWindow(Input, Window);
     W32kThreadUnlock(&Lock);
+    return Previous;
+}
+
+HWND
+W32kSetFocus(
+    _In_opt_ PW32K_WINDOW Window)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_INPUT_QUEUE Input = W32kThreadInput(W32Thread);
+    HWND Previous;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Input != NULL);
+
+    W32kLockInputQueue(Input);
+    Previous = W32kSetInputFocus(W32Thread, Input, Window);
+    W32kUnlockInputQueue(Input);
     return Previous;
 }
 

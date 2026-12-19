@@ -41,6 +41,7 @@
 #define W32K_TAG_DEFERPOS 'wK3W'
 #define W32K_TAG_HWND_LIST 'lK3W'
 #define W32K_TAG_QUEUE_EVENT 'eK3W'
+#define W32K_TAG_ATTACH 'aK3W'
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
@@ -461,6 +462,9 @@ BOOLEAN W32kTranslateKeyMessage(_In_ const MSG *Message);
 BOOLEAN W32kIsPointerMessage(_In_ UINT Message, _In_ WPARAM WParam);
 ULONGLONG W32kGetTickCount64(VOID);
 ULONG W32kSnapshotTopLevel(_In_ PW32K_DESKTOP Desktop, _Out_ HWND **Handles);
+
+/* attach.c */
+VOID W32kDetachExitingThread(_In_ PW32K_THREAD W32Thread);
 
 /* focus.c */
 PW32K_INPUT_QUEUE W32kWindowInput(_In_ PW32K_WINDOW Window);

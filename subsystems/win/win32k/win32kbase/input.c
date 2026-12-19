@@ -41,6 +41,26 @@ W32kAllocInputQueue(VOID)
     return Queue;
 }
 
+static
+VOID
+W32kFreeInputQueue(
+    _In_ PW32K_INPUT_QUEUE Queue)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue->Threads == 0);
+    ASSERT(Queue->Locks == 0);
+    ASSERT(IsListEmpty(&Queue->Messages));
+
+    W32kSetQueueWindow(&Queue->Active, NULL);
+    W32kSetQueueWindow(&Queue->Focus, NULL);
+    W32kSetQueueWindow(&Queue->Capture, NULL);
+    if (W32kForegroundInput == Queue)
+        W32kForegroundInput = NULL;
+    if (Queue->Cursor != NULL)
+        W32kDereferenceUserObject(Queue->Cursor);
+    ExFreePoolWithTag(Queue, W32K_TAG_INPUT_QUEUE);
+}
+
 VOID
 NTAPI
 W32kReleaseInputQueue(
@@ -58,14 +78,37 @@ W32kReleaseInputQueue(
     ASSERT(Queue->Focus == NULL);
     ASSERT(Queue->Capture == NULL);
     ASSERT(IsListEmpty(&Queue->Messages));
-    W32kSetQueueWindow(&Queue->Active, NULL);
-    W32kSetQueueWindow(&Queue->Focus, NULL);
-    W32kSetQueueWindow(&Queue->Capture, NULL);
     if (W32kForegroundInput == Queue)
         W32kForegroundInput = NULL;
-    if (Queue->Cursor != NULL)
-        W32kDereferenceUserObject(Queue->Cursor);
-    ExFreePoolWithTag(Queue, W32K_TAG_INPUT_QUEUE);
+    if (Queue->Locks == 0)
+        W32kFreeInputQueue(Queue);
+}
+
+VOID
+NTAPI
+W32kLockInputQueue(
+    _Inout_ PW32K_INPUT_QUEUE Queue)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue != NULL);
+    ASSERT(Queue->Locks >= 0);
+
+    Queue->Locks++;
+}
+
+VOID
+NTAPI
+W32kUnlockInputQueue(
+    _Inout_ PW32K_INPUT_QUEUE Queue)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Queue != NULL);
+    ASSERT(Queue->Locks > 0);
+
+    Queue->Locks--;
+    if (Queue->Locks == 0 && Queue->Threads == 0)
+        W32kFreeInputQueue(Queue);
 }
 
 VOID

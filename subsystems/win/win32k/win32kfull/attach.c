@@ -1,0 +1,429 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     AttachThreadInput: threads joined into one input queue
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "userp.h"
+
+typedef struct _W32K_ATTACH
+{
+    LIST_ENTRY Link;
+    PW32K_THREAD From;
+    PW32K_THREAD To;
+} W32K_ATTACH, *PW32K_ATTACH;
+
+static LIST_ENTRY W32kAttachments = { &W32kAttachments, &W32kAttachments };
+static ULONG W32kAttachmentCount;
+
+static
+PW32K_INPUT_QUEUE
+W32kAttachedInput(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
+
+    return (Queue != NULL) ? Queue->Input : NULL;
+}
+
+static
+BOOLEAN
+W32kThreadListed(
+    _In_reads_(Count) PW32K_THREAD *Threads,
+    _In_ ULONG Count,
+    _In_ PW32K_THREAD W32Thread)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Threads[Index] == W32Thread)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+ULONG
+W32kCollectAttached(
+    _In_ PW32K_THREAD Start,
+    _Out_writes_to_(Capacity, return) PW32K_THREAD *Threads,
+    _In_ ULONG Capacity)
+{
+    PW32K_ATTACH Attach;
+    PW32K_THREAD Other;
+    PLIST_ENTRY Link;
+    ULONG Count = 1;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Capacity >= W32kAttachmentCount + 1);
+
+    Threads[0] = Start;
+    for (Index = 0; Index < Count; Index++)
+    {
+        for (Link = W32kAttachments.Flink; Link != &W32kAttachments; Link = Link->Flink)
+        {
+            Attach = CONTAINING_RECORD(Link, W32K_ATTACH, Link);
+            if (Attach->From == Threads[Index])
+                Other = Attach->To;
+            else if (Attach->To == Threads[Index])
+                Other = Attach->From;
+            else
+                continue;
+            if (W32kThreadListed(Threads, Count, Other))
+                continue;
+            ASSERT(Count < Capacity);
+            Threads[Count++] = Other;
+        }
+    }
+    return Count;
+}
+
+static
+PW32K_THREAD *
+W32kAllocThreadList(
+    _Out_ PULONG Capacity)
+{
+    *Capacity = W32kAttachmentCount + 1;
+    return ExAllocatePoolZero(PagedPool, *Capacity * sizeof(PW32K_THREAD), W32K_TAG_ATTACH);
+}
+
+static
+VOID
+W32kMoveThreadInput(
+    _In_ PW32K_THREAD W32Thread,
+    _Inout_ PW32K_INPUT_QUEUE To)
+{
+    PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
+    PW32K_INPUT_QUEUE From = Queue->Input;
+    PW32K_INPUT_MESSAGE Entry;
+    PLIST_ENTRY Link;
+    PLIST_ENTRY Next;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(From != NULL);
+    ASSERT(From != To);
+    ASSERT(From->Threads > 0);
+
+    for (Link = From->Messages.Flink; Link != &From->Messages; Link = Next)
+    {
+        Next = Link->Flink;
+        Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
+        if (Entry->Thread != W32Thread)
+            continue;
+        RemoveEntryList(Link);
+        InsertTailList(&To->Messages, Link);
+    }
+    To->Threads++;
+    Queue->Input = To;
+    W32kReleaseInputQueue(From);
+}
+
+static
+VOID
+W32kMoveQueueWindow(
+    _Inout_ PW32K_USER_OBJECT *From,
+    _Inout_ PW32K_USER_OBJECT *To,
+    _In_reads_(Count) PW32K_THREAD *Threads,
+    _In_ ULONG Count)
+{
+    PW32K_WINDOW Window = (PW32K_WINDOW)*From;
+
+    if (Window == NULL || !W32kThreadListed(Threads, Count, Window->Thread))
+        return;
+    W32kSetQueueWindow(To, Window);
+    W32kSetQueueWindow(From, NULL);
+}
+
+static
+BOOLEAN
+W32kJoinInputs(
+    _In_ PW32K_THREAD From,
+    _In_ PW32K_THREAD To)
+{
+    PW32K_INPUT_QUEUE FromInput = W32kAttachedInput(From);
+    PW32K_INPUT_QUEUE ToInput = W32kAttachedInput(To);
+    PW32K_INPUT_QUEUE Foreground = W32kGetForegroundInputQueue();
+    PW32K_INPUT_QUEUE Keep;
+    PW32K_INPUT_QUEUE Gone;
+    PW32K_THREAD *Threads;
+    ULONG Capacity;
+    ULONG Count;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(FromInput != NULL);
+    ASSERT(ToInput != NULL);
+
+    if (FromInput == ToInput)
+        return TRUE;
+    if (FromInput == Foreground)
+        Keep = FromInput;
+    else if (ToInput == Foreground)
+        Keep = ToInput;
+    /* FIXME: which queue keeps its state when neither is the foreground queue is not settled by a Windows 11 run */
+    else if (ToInput->Active != NULL || FromInput->Active == NULL)
+        Keep = ToInput;
+    else
+        Keep = FromInput;
+    Gone = (Keep == FromInput) ? ToInput : FromInput;
+    ASSERT(Gone != Foreground);
+
+    Threads = W32kAllocThreadList(&Capacity);
+    if (Threads == NULL)
+        return FALSE;
+    Count = W32kCollectAttached((Gone == FromInput) ? From : To, Threads, Capacity);
+    ASSERT(Count == (ULONG)Gone->Threads);
+    W32kSetQueueWindow(&Gone->Active, NULL);
+    W32kSetQueueWindow(&Gone->Focus, NULL);
+    W32kSetQueueWindow(&Gone->Capture, NULL);
+    for (Index = 0; Index < Count; Index++)
+    {
+        ASSERT(W32kAttachedInput(Threads[Index]) == Gone);
+        W32kMoveThreadInput(Threads[Index], Keep);
+    }
+    ExFreePoolWithTag(Threads, W32K_TAG_ATTACH);
+    return TRUE;
+}
+
+static
+VOID
+W32kSplitInputs(
+    _In_reads_(Count) PW32K_THREAD *Group,
+    _In_ ULONG Count)
+{
+    PW32K_INPUT_QUEUE Input = W32kAttachedInput(Group[0]);
+    PW32K_THREAD *Component;
+    PW32K_INPUT_QUEUE New;
+    PW32K_THREAD Keeper;
+    BOOLEAN *Placed;
+    ULONG Capacity;
+    ULONG Members;
+    ULONG Index;
+    ULONG Member;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Count > 0);
+    ASSERT(Input != NULL);
+
+    Component = W32kAllocThreadList(&Capacity);
+    Placed = ExAllocatePoolZero(PagedPool, Count * sizeof(BOOLEAN), W32K_TAG_ATTACH);
+    if (Component == NULL || Placed == NULL)
+    {
+        /* FIXME: without memory the threads of a split stay on the queue they shared */
+        if (Component != NULL)
+            ExFreePoolWithTag(Component, W32K_TAG_ATTACH);
+        if (Placed != NULL)
+            ExFreePoolWithTag(Placed, W32K_TAG_ATTACH);
+        return;
+    }
+
+    Keeper = Group[0];
+    if (Input->Active != NULL && W32kThreadListed(Group, Count, ((PW32K_WINDOW)Input->Active)->Thread))
+        Keeper = ((PW32K_WINDOW)Input->Active)->Thread;
+    Members = W32kCollectAttached(Keeper, Component, Capacity);
+    for (Index = 0; Index < Count; Index++)
+        Placed[Index] = W32kThreadListed(Component, Members, Group[Index]);
+
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Placed[Index])
+            continue;
+        Members = W32kCollectAttached(Group[Index], Component, Capacity);
+        for (Member = 0; Member < Count; Member++)
+        {
+            if (W32kThreadListed(Component, Members, Group[Member]))
+                Placed[Member] = TRUE;
+        }
+        New = W32kAllocInputQueue();
+        /* FIXME: without memory this group of threads stays on the queue it shared */
+        if (New == NULL)
+            continue;
+        ASSERT(New->Threads == 1);
+        New->Threads = 0;
+        RtlCopyMemory(New->KeyState, Input->KeyState, sizeof(New->KeyState));
+        W32kMoveQueueWindow(&Input->Focus, &New->Focus, Component, Members);
+        W32kMoveQueueWindow(&Input->Capture, &New->Capture, Component, Members);
+        W32kMoveQueueWindow(&Input->Active, &New->Active, Component, Members);
+        for (Member = 0; Member < Members; Member++)
+        {
+            ASSERT(W32kAttachedInput(Component[Member]) == Input);
+            W32kMoveThreadInput(Component[Member], New);
+        }
+        ASSERT(New->Threads == (LONG)Members);
+    }
+    ExFreePoolWithTag(Placed, W32K_TAG_ATTACH);
+    ExFreePoolWithTag(Component, W32K_TAG_ATTACH);
+}
+
+static
+BOOLEAN
+W32kAttachThreads(
+    _In_ PW32K_THREAD From,
+    _In_ PW32K_THREAD To)
+{
+    PW32K_ATTACH Attach;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Attach = ExAllocatePoolZero(PagedPool, sizeof(*Attach), W32K_TAG_ATTACH);
+    if (Attach == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    if (!W32kJoinInputs(From, To))
+    {
+        ExFreePoolWithTag(Attach, W32K_TAG_ATTACH);
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    Attach->From = From;
+    Attach->To = To;
+    InsertTailList(&W32kAttachments, &Attach->Link);
+    W32kAttachmentCount++;
+    ASSERT(W32kAttachedInput(From) == W32kAttachedInput(To));
+    return TRUE;
+}
+
+static
+BOOLEAN
+W32kDetachThreads(
+    _In_ PW32K_THREAD From,
+    _In_ PW32K_THREAD To)
+{
+    PW32K_ATTACH Attach = NULL;
+    PW32K_THREAD *Group;
+    PLIST_ENTRY Link;
+    ULONG Capacity;
+    ULONG Count;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Link = W32kAttachments.Flink; Link != &W32kAttachments; Link = Link->Flink)
+    {
+        Attach = CONTAINING_RECORD(Link, W32K_ATTACH, Link);
+        if (Attach->From == From && Attach->To == To)
+            break;
+        Attach = NULL;
+    }
+    if (Attach == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    ASSERT(W32kAttachedInput(From) == W32kAttachedInput(To));
+
+    Group = W32kAllocThreadList(&Capacity);
+    if (Group == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    Count = W32kCollectAttached(From, Group, Capacity);
+    ASSERT(W32kThreadListed(Group, Count, To));
+    ASSERT(Count == (ULONG)W32kAttachedInput(From)->Threads);
+    RemoveEntryList(&Attach->Link);
+    ExFreePoolWithTag(Attach, W32K_TAG_ATTACH);
+    W32kAttachmentCount--;
+    W32kSplitInputs(Group, Count);
+    ExFreePoolWithTag(Group, W32K_TAG_ATTACH);
+    return TRUE;
+}
+
+VOID
+W32kDetachExitingThread(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_ATTACH Attach;
+    PW32K_THREAD *Group;
+    PLIST_ENTRY Link;
+    PLIST_ENTRY Next;
+    ULONG Capacity;
+    ULONG Removed = 0;
+    ULONG Count;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Group = W32kAllocThreadList(&Capacity);
+    Count = (Group != NULL) ? W32kCollectAttached(W32Thread, Group, Capacity) : 0;
+    for (Link = W32kAttachments.Flink; Link != &W32kAttachments; Link = Next)
+    {
+        Next = Link->Flink;
+        Attach = CONTAINING_RECORD(Link, W32K_ATTACH, Link);
+        if (Attach->From != W32Thread && Attach->To != W32Thread)
+            continue;
+        RemoveEntryList(Link);
+        ExFreePoolWithTag(Attach, W32K_TAG_ATTACH);
+        W32kAttachmentCount--;
+        Removed++;
+    }
+    if (Removed != 0 && Count > 1)
+    {
+        ASSERT(Group[0] == W32Thread);
+        W32kSplitInputs(Group + 1, Count - 1);
+    }
+    /* FIXME: without memory the threads attached to an exiting thread stay on the queue they shared */
+    if (Group != NULL)
+        ExFreePoolWithTag(Group, W32K_TAG_ATTACH);
+}
+
+BOOL
+APIENTRY
+NtUserAttachThreadInput(
+    _In_ DWORD IdAttach,
+    _In_ DWORD IdAttachTo,
+    _In_ BOOL Attach)
+{
+    PETHREAD Thread = NULL;
+    PETHREAD ThreadTo = NULL;
+    PW32K_THREAD From = NULL;
+    PW32K_THREAD To = NULL;
+    BOOL Result = FALSE;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(W32kGetCurrentThread());
+    W32kLeaveUser();
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+
+    if (!NT_SUCCESS(W32kLookupSessionThread(IdAttach, &Thread)) ||
+        !NT_SUCCESS(W32kLookupSessionThread(IdAttachTo, &ThreadTo)))
+    {
+        if (Thread != NULL)
+            ObDereferenceObject(Thread);
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    if (!PsIsThreadTerminating(Thread))
+        From = PsGetThreadWin32Thread(Thread);
+    if (!PsIsThreadTerminating(ThreadTo))
+        To = PsGetThreadWin32Thread(ThreadTo);
+    /* TODO: refuse while a journal record hook is installed */
+    /* TODO: a thread that has made only GDI calls has no queue yet and is refused */
+    if (From == NULL || To == NULL || From == To || W32kThreadQueue(From) == NULL ||
+        W32kThreadQueue(To) == NULL || W32kThreadQueue(From)->Exiting || W32kThreadQueue(To)->Exiting)
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+    else if (From->Desktop != To->Desktop)
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+    else if (Attach)
+        Result = W32kAttachThreads(From, To);
+    else
+        Result = W32kDetachThreads(From, To);
+    W32kLeaveUser();
+
+    ObDereferenceObject(ThreadTo);
+    ObDereferenceObject(Thread);
+    return Result;
+}

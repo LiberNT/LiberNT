@@ -44,6 +44,8 @@
 @ stdcall W32kInstallSystemCursor(long ptr)
 @ stdcall W32kGetCursorState(ptr ptr ptr)
 @ stdcall W32kGetCursorPosition(ptr)
+@ stdcall W32kLockInputQueue(ptr)
+@ stdcall W32kUnlockInputQueue(ptr)
 @ stdcall W32kSetCursorPosition(long long)
 @ stdcall W32kGetDoubleClickTime()
 @ stdcall NtUserClipCursor(ptr)
