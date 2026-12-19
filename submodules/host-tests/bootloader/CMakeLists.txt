@@ -6,6 +6,17 @@
 if(NOT CMAKE_HOST_WIN32)
     set(BOOTLOADER_TEST_ROOT ${REACTOS_HOST_SOURCE_ROOT})
 
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/nls.inc SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/winload/registry.c
+        BLOCKS "#define OSL_NLS_ANSI " "#define OSL_NLS_FILES " FUNCTIONS OslLoadNlsData)
+    add_executable(bootloader_nls t_nls.c ${CMAKE_CURRENT_BINARY_DIR}/nls.inc)
+    target_compile_features(bootloader_nls PRIVATE c_std_11)
+    target_compile_options(bootloader_nls PRIVATE
+        -O1 -g -fshort-wchar -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(bootloader_nls PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_nls PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.nls_pages COMMAND bootloader_nls pages)
+    add_test(NAME bootloader.nls_sizes COMMAND bootloader_nls sizes)
+
     add_executable(bootloader_ntfs_hostile t_ntfs_hostile.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfs.c)
     target_compile_features(bootloader_ntfs_hostile PRIVATE c_std_11)
     target_compile_definitions(bootloader_ntfs_hostile PRIVATE _DEFAULT_SOURCE)
@@ -29,7 +40,8 @@ if(NOT CMAKE_HOST_WIN32)
     target_compile_options(bootloader_tegrafb PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(bootloader_tegrafb PRIVATE -fsanitize=address,undefined)
     target_include_directories(bootloader_tegrafb PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/tegrafbenv ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra)
+        ${CMAKE_CURRENT_SOURCE_DIR}/tegrafbenv ${BOOTLOADER_TEST_ROOT}/bootloader/board/tegra
+        ${BOOTLOADER_TEST_ROOT}/sdk/include/libernt)
     add_test(NAME bootloader.tegrafb COMMAND bootloader_tegrafb)
     set_tests_properties(bootloader.tegrafb PROPERTIES TIMEOUT 30)
 
@@ -101,7 +113,7 @@ if(NOT CMAKE_HOST_WIN32)
         ${BOOTLOADER_CMLIB}/hivewrt.c
         ${BOOTLOADER_TEST_ROOT}/sdk/tools/mkhive/rtl.c)
     target_compile_definitions(bootloader_test_cmlib PUBLIC
-        CMLIB_HOST MKHIVE_HOST NASSERT _NTSYSTEM_ _BLDR_ __NO_CTYPE_INLINES __REACTOS__ NTDDI_VERSION=0x0A000010)
+        CMLIB_HOST MKHIVE_HOST NASSERT _NTSYSTEM_ _BLDR_ __NO_CTYPE_INLINES __LIBERNT__ NTDDI_VERSION=0x0A000010)
     target_compile_options(bootloader_test_cmlib PUBLIC
         -g -O1 -std=gnu99 -fshort-wchar -Wno-multichar -Wno-implicit-function-declaration -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(bootloader_test_cmlib PUBLIC -fsanitize=address,undefined)

@@ -165,6 +165,7 @@ typedef struct _ADDRESS_FILE {
     ULONG PendingKeepAliveInterval;
     BOOLEAN PendingKeepAliveCountSet;
     ULONG PendingKeepAliveCount;
+    ULONG InitialRto;
     BOOLEAN PendingNoDelaySet;
     BOOLEAN PendingNoDelay;
     struct _CONNECTION_ENDPOINT *Listener;
@@ -284,6 +285,7 @@ typedef struct _CONNECTION_ENDPOINT {
     ERESOURCE Resource;         /* The lock protecting this structure */
     PVOID ClientContext;        /* Pointer to client context information */
     PADDRESS_FILE AddressFile;  /* Associated address file object (NULL if none) */
+    volatile ULONG InitialRto;
 
     /* Requests */
     LIST_ENTRY ConnectRequest; /* Queued connect requests */

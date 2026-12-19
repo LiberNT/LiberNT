@@ -23,7 +23,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #include "dcomp_private.h"
 #include "libernt/dwmframe.h"
@@ -3978,7 +3978,7 @@ HRESULT WINAPI DCompositionCreateDevice3(IUnknown *rendering_device, REFIID iid,
     return dcomp_create_device(rendering_device, iid, device);
 }
 
-#else /* __REACTOS__ */
+#else /* __LIBERNT__ */
 
 HRESULT WINAPI DCompositionCreateDevice(IDXGIDevice *dxgi_device, REFIID iid, void **device)
 {
@@ -3998,7 +3998,7 @@ HRESULT WINAPI DCompositionCreateDevice3(IUnknown *rendering_device, REFIID iid,
     return E_NOTIMPL;
 }
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 HRESULT WINAPI DllCanUnloadNow(void)
 {
@@ -4022,7 +4022,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, void *reserved)
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "dcomptypes.h"
 #include "winternl.h"
 #include <libernt/ntdcomp.h>

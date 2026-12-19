@@ -29,7 +29,7 @@
 #include "wingdi.h"
 #include "winnls.h"
 #include "usp10.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "winternl.h"
 #endif
 
@@ -75,7 +75,7 @@ static inline void else_break(short* before, short class)
     if (*before == 0)  *before = class;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la)
 #else
 void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT_LOGATTR *la)
@@ -89,7 +89,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
 
     break_class = malloc(count * sizeof(*break_class));
     break_before = malloc(count * sizeof(*break_before));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!break_class || !break_before)
     {
         free(break_class);
@@ -237,7 +237,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
                     else_break(&break_before[i+1],b_x);
                     i++;
                 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (i < count-1) else_break(&break_before[i+1],b_x);
 #else
                 else_break(&break_before[i+1],b_x);
@@ -248,7 +248,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
                 j = i+1;
                 while (j < count-1 && break_class[j] == b_SP)
                     j++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (j < count && break_class[j] == b_OP)
 #else
                 if (break_class[j] == b_OP)
@@ -263,7 +263,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
                 j = i-1;
                 while(j > 0 && break_class[j] == b_SP)
                     j--;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (j >= 0 && (break_class[j] == b_CL || break_class[j] == b_CP))
 #else
                 if (break_class[j] == b_CL || break_class[j] == b_CP)
@@ -278,7 +278,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
                 j = i+1;
                 while (j < count && break_class[j] == b_SP)
                     j++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (j < count && break_class[j] == b_B2)
 #else
                 if (break_class[j] == b_B2)
@@ -473,7 +473,7 @@ void BREAK_line(const WCHAR *chars, int count, const SCRIPT_ANALYSIS *sa, SCRIPT
 
     free(break_before);
     free(break_class);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return S_OK;
 #endif
 }
