@@ -920,6 +920,7 @@ struct saxlocator
     bool eos;
 #ifdef __REACTOS__
     bool duplicate_attribute;
+    bool text_has_reference;
     bool error_position_set;
     struct text_position error_position;
 #endif
@@ -4747,6 +4748,9 @@ static void saxreader_parse_reference(struct saxlocator *locator)
     if (saxreader_peek(locator, L"&#", 2))
     {
         saxreader_parse_charref(locator, &buffer, &position);
+#ifdef __REACTOS__
+        locator->text_has_reference = true;
+#endif
         str = saxreader_string_to_bstr(locator, &buffer);
         saxlocator_characters(locator, &position, str);
     }
@@ -6170,6 +6174,17 @@ static void saxreader_detect_encoding(struct saxlocator *locator, bool force_utf
 }
 
 #ifdef __REACTOS__
+bool saxreader_take_text_reference(ISAXXMLReader *iface)
+{
+    struct saxlocator *locator = impl_from_ISAXXMLReader(iface)->locator;
+
+    if (!locator || !locator->text_has_reference)
+        return false;
+
+    locator->text_has_reference = false;
+    return true;
+}
+
 void saxreader_get_error_position(ISAXXMLReader *iface, int *line, int *column)
 {
     struct saxreader *reader = impl_from_ISAXXMLReader(iface);

@@ -25,6 +25,7 @@
 #include "mmdeviceapi.h"
 #include "audioclient.h"
 #include "setupapi.h"
+#include "cfgmgr32.h"
 #include "ks.h"
 #include "ksmedia.h"
 
@@ -82,6 +83,9 @@ static CRITICAL_SECTION ks_lock = {&ks_lock_debug, -1, 0, 0, 0, 0};
 
 static struct ks_endpoint *endpoints;
 static UINT endpoint_total;
+/* The interfaces that were there at the last look, as a list of strings */
+static WCHAR *known_interfaces;
+static ULONG known_length;
 
 static const GUID audio_category = {STATIC_KSCATEGORY_AUDIO};
 static const GUID pin_set = {STATIC_KSPROPSETID_Pin};
@@ -414,6 +418,23 @@ static BOOL trace_connector(struct ks_filter *filters, UINT count, struct ks_fil
     return follow_connections(filters, count, filter, KSFILTER_NODE, pin, flow, host, host_pin);
 }
 
+/* After a trace without success: it ended at a pin whose filter is not there */
+static BOOL lacks_filter(struct ks_filter *filters, UINT count)
+{
+    ULONG j;
+    UINT i;
+
+    for (i = 0; i < count; i++)
+    {
+        for (j = 0; j < filters[i].pin_count; j++)
+        {
+            if (filters[i].pins[j].visited && filters[i].pins[j].peer_path && !find_filter(filters, count, filters[i].pins[j].peer_path))
+                return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static DWORD jack_state(HANDLE filter, ULONG pin)
 {
     KSMULTIPLE_ITEM *items = get_pin_items(filter, &jack_set, KSPROPERTY_JACK_DESCRIPTION, pin, sizeof(KSJACK_DESCRIPTION));
@@ -455,12 +476,13 @@ static void replace_path(WCHAR **path, const WCHAR *value)
 {
     WCHAR *copy;
 
-    if ((*path && !wcscmp(*path, value)) || !(copy = wcsdup(value)))
+    if ((*path && value && !wcscmp(*path, value)) || (!(copy = value ? wcsdup(value) : NULL) && value))
         return;
     free(*path);
     *path = copy;
 }
 
+/* host is NULL while the filter that streams is not there, as for an HDMI output without a monitor */
 static void add_endpoint(EDataFlow flow, const struct ks_filter *filter, ULONG pin, const struct ks_filter *host, ULONG host_pin)
 {
     ULONG64 id = connector_id(filter->path, pin);
@@ -484,11 +506,11 @@ static void add_endpoint(EDataFlow flow, const struct ks_filter *filter, ULONG p
     }
     replace_path(&endpoint->connector_path, filter->path);
     endpoint->connector_pin = pin;
-    replace_path(&endpoint->wave_path, host->path);
+    replace_path(&endpoint->wave_path, host ? host->path : NULL);
     endpoint->wave_pin = host_pin;
-    endpoint->found = endpoint->connector_path && endpoint->wave_path;
+    endpoint->found = endpoint->connector_path && (endpoint->wave_path || !host);
     if (endpoint->found)
-        endpoint->state = jack_state(filter->handle, pin);
+        endpoint->state = host ? jack_state(filter->handle, pin) : DEVICE_STATE_UNPLUGGED;
 }
 
 static UINT load_filters(struct ks_filter **result)
@@ -525,6 +547,39 @@ static UINT load_filters(struct ks_filter **result)
     return count;
 }
 
+/* This asks no device */
+static WCHAR *list_interfaces(ULONG *length)
+{
+    CONFIGRET result;
+    WCHAR *list;
+
+    do
+    {
+        if (CM_Get_Device_Interface_List_SizeW(length, (GUID *)&audio_category, NULL, CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS ||
+            !(list = malloc(*length * sizeof(*list))))
+            return NULL;
+        result = CM_Get_Device_Interface_ListW((GUID *)&audio_category, NULL, list, *length, CM_GET_DEVICE_INTERFACE_LIST_PRESENT);
+        if (result == CR_SUCCESS)
+            return list;
+        free(list);
+    } while (result == CR_BUFFER_SMALL);
+    return NULL;
+}
+
+/* TRUE when a device came or went after the last look at the devices */
+BOOL ks_interfaces_changed(void)
+{
+    ULONG length = 0;
+    WCHAR *list = list_interfaces(&length);
+    BOOL changed;
+
+    EnterCriticalSection(&ks_lock);
+    changed = !list || !known_interfaces || length != known_length || memcmp(list, known_interfaces, length * sizeof(*list));
+    LeaveCriticalSection(&ks_lock);
+    free(list);
+    return changed;
+}
+
 /* The endpoints are the connectors that no other filter continues, with the host pin that the stream starts or ends at */
 void ks_refresh_endpoints(void)
 {
@@ -534,6 +589,9 @@ void ks_refresh_endpoints(void)
     UINT count, i;
 
     EnterCriticalSection(&ks_lock);
+    /* First the list, so that a device that comes during the look is found by the next one */
+    free(known_interfaces);
+    known_interfaces = list_interfaces(&known_length);
     for (i = 0; i < endpoint_total; i++)
         endpoints[i].found = FALSE;
     count = load_filters(&filters);
@@ -548,6 +606,8 @@ void ks_refresh_endpoints(void)
             /* TODO: list connectors without a way to a host pin as not present */
             if (trace_connector(filters, count, &filters[i], pin, flow, &host, &host_pin))
                 add_endpoint(flow, &filters[i], pin, host, host_pin);
+            else if (lacks_filter(filters, count))
+                add_endpoint(flow, &filters[i], pin, NULL, ~0u);
         }
     }
     for (i = 0; i < count; i++)
@@ -653,7 +713,7 @@ WCHAR *ks_wave_filter(EDataFlow flow, DWORD index, ULONG *pin)
     EnterCriticalSection(&ks_lock);
     if ((endpoint = get_endpoint(flow, index)))
     {
-        path = wcsdup(endpoint->wave_path);
+        path = endpoint->wave_path ? wcsdup(endpoint->wave_path) : NULL;
         *pin = endpoint->wave_pin;
     }
     LeaveCriticalSection(&ks_lock);
@@ -685,7 +745,7 @@ BOOL ks_endpoint_name(EDataFlow flow, DWORD index, WCHAR *name, UINT length)
     WCHAR *path;
     ULONG pin;
 
-    if (!length || !(path = ks_wave_filter(flow, index, &pin)))
+    if (!length || (!(path = ks_wave_filter(flow, index, &pin)) && !(path = ks_connector_filter(flow, index, &pin))))
         return FALSE;
     name[0] = 0;
     if ((set = SetupDiCreateDeviceInfoList(NULL, NULL)) == INVALID_HANDLE_VALUE)
@@ -899,7 +959,7 @@ HRESULT ks_open_pin(EDataFlow flow, DWORD index, const WAVEFORMATEXTENSIBLE *for
         free(path);
         *pin = NULL;
         SetLastError(error);
-        return AUDCLNT_E_ENDPOINT_CREATE_FAILED;
+        return error == ERROR_ACCESS_DENIED ? E_ACCESSDENIED : AUDCLNT_E_ENDPOINT_CREATE_FAILED;
     }
     free(path);
     assert(*pin && *pin != INVALID_HANDLE_VALUE);

@@ -10,7 +10,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_types.h SOURCE ${TEGRAI
     BLOCKS "typedef struct _TEGRAI2C_PERIPHERAL" "} TEGRAI2C_CURSOR")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_code.h SOURCE ${TEGRAI2C_SOURCE}
     FUNCTIONS TegraI2cPeripheralOf TegraI2cClockSource TegraI2cSetSpeed TegraI2cResetController TegraI2cError
-              TegraI2cStall TegraI2cCursorNext TegraI2cTransferPacket TegraI2cTransfer)
+              TegraI2cStall TegraI2cCursorNext TegraI2cTransferPacket TegraI2cTransfer TegraI2cRunSequence)
 add_executable(spb_tegrai2c_packet t_tegrai2c_packet.c ${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_defines.h
     ${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_types.h ${CMAKE_CURRENT_BINARY_DIR}/tegrai2c_packet_code.h)
 target_compile_options(spb_tegrai2c_packet PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)

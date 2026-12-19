@@ -40,10 +40,11 @@ static void CheckGraphs(const char *name, const ULONG *engineTypes, int engineCo
                         const int *expected, int expectedCount)
 {
     int graph[4] = { -1, -1, -1, -1 };
+    const double idle[32] = { 0 };
     int graphCount;
     int i;
 
-    graphCount = TmGpuGraphEngines(engineTypes, engineCount, graph, 4);
+    graphCount = TmGpuGraphEngines(engineTypes, idle, engineCount, graph, 4);
     ok(graphCount == expectedCount, "%s: %d graphs, expected %d\n", name, graphCount, expectedCount);
     for (i = 0; i < expectedCount && i < graphCount; i++)
         ok(graph[i] == expected[i], "%s: graph %d shows engine %d, expected %d\n", name, i, graph[i], expected[i]);
@@ -69,12 +70,19 @@ static void TestGraphEngines(void)
     static const int noVideoGraphs[] = { 2, 1, 0 };
     static const ULONG renderOnly[] = { DXGK_ENGINE_TYPE_3D };
     static const int renderOnlyGraphs[] = { 0 };
+    static const ULONG bothVisible[] = { DXGK_ENGINE_TYPE_COPY, DXGK_ENGINE_TYPE_COPY, DXGK_ENGINE_TYPE_3D };
+    static const double utilization[] = { 0, 60, 10 };
+    int graph[4] = { -1, -1, -1, -1 };
 
     CheckGraphs("encode and decode engines", encodeAndDecode, 7, encodeAndDecodeGraphs, 4);
     CheckGraphs("no encode engine", noEncode, 7, noEncodeGraphs, 4);
     CheckGraphs("no video engine", noVideo, 3, noVideoGraphs, 3);
     CheckGraphs("one engine", renderOnly, 1, renderOnlyGraphs, 1);
     CheckGraphs("no engine", NULL, 0, NULL, 0);
+    ok_int(TmGpuGraphEngines(bothVisible, utilization, 3, graph, 4), 3);
+    ok_int(graph[0], 2);
+    ok_int(graph[1], 0);
+    ok_int(graph[2], 1);
 }
 
 START_TEST(gpu_list)

@@ -152,9 +152,9 @@ CcMapData(
     *Bcb = NULL;
 
     if (Flags & MAP_WAIT)
-        CcMapDataWait++;
+        InterlockedIncrement((volatile LONG *)&CcMapDataWait);
     else
-        CcMapDataNoWait++;
+        InterlockedIncrement((volatile LONG *)&CcMapDataNoWait);
 
     if (FileOffset != NULL && ((ULONG64)FileOffset->QuadPart & CC_VIEW_MASK) + Length > CC_VIEW_SIZE)
     {
@@ -183,7 +183,7 @@ CcPinRead(
     *Bcb = NULL;
 
     if (Flags & PIN_WAIT)
-        CcPinReadWait++;
+        InterlockedIncrement((volatile LONG *)&CcPinReadWait);
     else
         CcPinReadNoWait++;
 
@@ -207,7 +207,7 @@ CcPinMappedData(
     PCC_NT_BCB NtBcb;
     PVOID Buffer;
 
-    CcPinMappedDataCount++;
+    InterlockedIncrement((volatile LONG *)&CcPinMappedDataCount);
 
     if (Mapped->Engine.Pinned)
         return TRUE;

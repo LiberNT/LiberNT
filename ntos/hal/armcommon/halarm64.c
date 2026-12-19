@@ -7356,6 +7356,7 @@ HalReturnToFirmware(
             }
             else
             {
+                HalpEfiResetSystem(HALP_EFI_RESET_SHUTDOWN);
                 DPRINT1("[arm64][HAL] HalReturnToFirmware: PSCI not available, halting instead\n");
                 ARM64_DSB(SY);
                 ARM64_ISB();
@@ -7385,6 +7386,7 @@ HalReturnToFirmware(
                     DPRINT1("[arm64][HAL] HalReturnToFirmware: restarting through %s\n", HalpArm64SystemReset->Name);
                     HalpArm64SystemReset->Restart();
                 }
+                HalpEfiResetSystem(HALP_EFI_RESET_COLD);
                 DPRINT1("[arm64][HAL] HalReturnToFirmware: PSCI not available, halting instead\n");
                 ARM64_DSB(SY);
                 ARM64_ISB();
