@@ -3621,7 +3621,7 @@ static void test_freethreadedmarshaler(void)
 
     ok_no_locks();
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IStream_Seek(pStream, llZero, STREAM_SEEK_SET, NULL);
     hr = IMarshal_ReleaseMarshalData(pFTMarshal, pStream);
     ok_ole_success(hr, IMarshal_ReleaseMarshalData);

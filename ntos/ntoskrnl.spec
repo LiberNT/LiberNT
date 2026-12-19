@@ -3664,6 +3664,8 @@
 @ stdcall -arch=arm,arm64 HalArm64DbgGicState(long ptr ptr ptr ptr)
 @ stdcall -arch=arm,arm64 HalArm64DbgPendInterrupt(long)
 @ stdcall -arch=arm,arm64 HalArm64ProfileSample(long)
+@ stdcall -arch=arm,arm64 HalArm64RegisterRealTimeClock(ptr)
+@ stdcall -arch=arm,arm64 HalArm64UnregisterRealTimeClock(ptr)
 @ stdcall -arch=arm,arm64 HalArm64ConnectInterrupt(long)
 @ stdcall -arch=arm,arm64 HalArm64TranslateDeviceTreeInterrupt(ptr long ptr long ptr ptr)
 @ stdcall -arch=arm,arm64 HalArm64DisconnectInterrupt(long)

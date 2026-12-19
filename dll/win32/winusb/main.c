@@ -24,7 +24,7 @@
 
 #include "wine/debug.h"
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 WINE_DEFAULT_DEBUG_CHANNEL(winusb);
 
 /***********************************************************************

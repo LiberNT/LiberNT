@@ -33,7 +33,7 @@ static SearchItem *alloc_search_item(WCHAR *title, const WCHAR *filename)
     SearchItem *item;
 
     item = calloc(1, sizeof(SearchItem));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!item)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -110,7 +110,7 @@ static WCHAR *SearchCHM_File(IStorage *pStorage, const WCHAR *file, const char *
             {
                 int wlen = MultiByteToWideChar(CP_ACP, 0, text, textlen, NULL, 0);
                 title = malloc((wlen + 1) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!title)
                     RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

@@ -542,7 +542,7 @@ static void test_connect_error(void)
     err = GetLastError();
     ok(!ret, "WinHttpSendRequest() succeeded.\n");
     ok(err == ERROR_WINHTTP_CANNOT_CONNECT, "Got unexpected err %lu.\n", err);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     trace("connect failure after %lu ms\n", t2 - t1);
     /* TODO: the connect failure delay needs a non-timing check */
 #else
@@ -3969,7 +3969,7 @@ static void test_not_modified(int port)
     WinHttpCloseHandle(connection);
     WinHttpCloseHandle(session);
     start = GetTickCount() - start;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the not-modified exchange finishing without a wait needs a non-timing check */
 #else
     ok(start <= 2000, "Expected less than 2 seconds for the test, got %lu ms\n", start);
@@ -6458,7 +6458,7 @@ static void test_recursive_async(void)
 
 START_TEST (winhttp)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     struct server_info si;
     HANDLE thread;
     DWORD ret;
@@ -6494,7 +6494,7 @@ START_TEST (winhttp)
     test_max_http_automatic_redirects();
     test_decompression();
     test_recursive_async();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 }
 
 START_TEST (winhttp_server)
