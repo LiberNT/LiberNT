@@ -4561,6 +4561,14 @@ static NTSTATUS process_console_ioctls( struct console *console )
         /* FIXME: start tty input when a client attaches; condrv does not report attaches, so the first request stands in */
         if (!console->is_unix && !ensure_tty_input_thread( console )) return STATUS_NO_MEMORY;
 
+#ifdef __REACTOS__
+        if (code == IOCTL_CONDRV_PROCESS_ATTACHED)
+        {
+            set_processes_foreground( console, console->has_focus );
+            status = STATUS_SUCCESS;
+            continue;
+        }
+#endif
         if (code == IOCTL_CONDRV_INIT_OUTPUT)
         {
             TRACE( "initializing output %x\n", output );

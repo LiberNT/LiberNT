@@ -2681,7 +2681,7 @@ typedef struct
 
 NTSTATUS WINAPI ConsoleControl( ULONG command, void *info, DWORD length );
 
-static void set_processes_foreground( struct console *console, BOOL foreground )
+void set_processes_foreground( struct console *console, BOOL foreground )
 {
     CONSOLESETFOREGROUND info;
     DWORD *pids, size = 64 * sizeof(DWORD);
@@ -2711,6 +2711,9 @@ static void set_processes_foreground( struct console *console, BOOL foreground )
         }
     }
     free( pids );
+    info.hProcess = GetCurrentProcess();
+    info.bForeground = foreground;
+    ConsoleControl( ConsoleSetForeground, &info, sizeof(info) );
 }
 
 #endif
@@ -3034,6 +3037,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         }
 #ifdef __REACTOS__
         if (console->window) vt_focus_event( console, TRUE );
+        console->has_focus = TRUE;
         set_processes_foreground( console, TRUE );
 #endif
         break;
@@ -3043,6 +3047,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             DestroyCaret();
 #ifdef __REACTOS__
         if (console->window) vt_focus_event( console, FALSE );
+        console->has_focus = FALSE;
         set_processes_foreground( console, FALSE );
 #endif
         break;

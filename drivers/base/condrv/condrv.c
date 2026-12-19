@@ -44,6 +44,7 @@
 #define IOCTL_CONDRV_SETUP_INPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 60, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_INIT_OUTPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 90, METHOD_BUFFERED, 0)
 #define IOCTL_CONDRV_CLOSE_OUTPUT          CTL_CODE(FILE_DEVICE_CONSOLE, 91, METHOD_BUFFERED, 0)
+#define IOCTL_CONDRV_PROCESS_ATTACHED      CTL_CODE(FILE_DEVICE_CONSOLE, 92, METHOD_BUFFERED, 0)
 
 #define CD_ATTACH_PARENT_PROCESS ((ULONG)-1)
 #define CD_WRITE_BEHIND_LIMIT    (1024 * 1024)
@@ -2209,6 +2210,7 @@ CdReplyRequest(
 {
     PIRP Irp = Request->Irp;
 
+    ASSERT(Request->Code != IOCTL_CONDRV_PROCESS_ATTACHED || Request->Fast);
     if (Status == STATUS_PENDING)
         Status = STATUS_INVALID_PARAMETER;
 
@@ -2216,6 +2218,8 @@ CdReplyRequest(
     {
         ULONG Copy = min(Request->OutSize, Size);
 
+        if (Request->Code == IOCTL_CONDRV_PROCESS_ATTACHED)
+            Status = STATUS_SUCCESS;
         if (NT_ERROR(Status) || Request->Abandoned)
             Copy = 0;
         if (Copy)
@@ -2723,7 +2727,8 @@ CdCallServer(
     KIRQL OldIrql;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
-    ASSERT(Code == CD_IO_CONNECT || Code == CD_IO_CREATE_OBJECT || Code == IOCTL_CONDRV_ACTIVATE);
+    ASSERT(Code == CD_IO_CONNECT || Code == CD_IO_CREATE_OBJECT || Code == IOCTL_CONDRV_ACTIVATE ||
+           Code == IOCTL_CONDRV_PROCESS_ATTACHED);
     ASSERT(Console->RefCount > 0);
 
     *Information = 0;
@@ -2752,11 +2757,12 @@ CdCallServer(
 
     OldIrql = ExAcquireSpinLockShared(&CdLock);
     KeAcquireSpinLockAtDpcLevel(&Console->Lock);
-    if (!Console->Server || Console->Server->Legacy || (!Console->Server->Windows && Code != CD_IO_CONNECT))
+    if (!Console->Server || (Console->Server->Legacy != (Code == IOCTL_CONDRV_PROCESS_ATTACHED)) ||
+        (!Console->Server->Windows && Code != CD_IO_CONNECT && Code != IOCTL_CONDRV_PROCESS_ATTACHED))
     {
         Status = STATUS_INVALID_HANDLE;
     }
-    else if (CdWinTranslated(Code) && (Status = CdWinPrepare(Request)) != STATUS_PENDING)
+    else if (Console->Server->Windows && CdWinTranslated(Code) && (Status = CdWinPrepare(Request)) != STATUS_PENDING)
     {
         NOTHING;
     }
@@ -2803,6 +2809,17 @@ CdReleaseConsole(
     CdDereferenceConsole(Console, &Deferred);
     ExReleaseSpinLockExclusive(&CdLock, OldIrql);
     CdRunDeferred(&Deferred);
+}
+
+static
+VOID
+CdNotifyLegacyAttach(
+    _In_ PCD_CONSOLE Console)
+{
+    ULONG_PTR Information;
+
+    CdCallServer(Console, IOCTL_CONDRV_PROCESS_ATTACHED, (ULONG_PTR)PsGetCurrentProcessId(),
+                 (ULONG_PTR)PsGetCurrentThreadId(), NULL, 0, NULL, 0, &Information);
 }
 
 static
@@ -3598,8 +3615,9 @@ CdStartLegacyServer(
                 continue;
             ASSERT(Request->Fast);
             ASSERT(!Request->Delivered);
-            RemoveEntryList(&Request->Entry);
-            CdFinishFastRequest(Request, STATUS_SUCCESS, 0);
+            Request->Code = IOCTL_CONDRV_PROCESS_ATTACHED;
+            Request->InSize = 0;
+            Request->OutSize = 0;
         }
         CdUpdateServerEvent(Server);
     }
@@ -3745,6 +3763,7 @@ CdConnectionIoctl(
     ULONG InLength = Stack->Parameters.DeviceIoControl.InputBufferLength;
     PCD_PROCESS Attached, Target;
     PCD_CONSOLE WinConsole = NULL;
+    PCD_CONSOLE LegacyConsole = NULL;
     PEPROCESS Process;
     NTSTATUS Status;
     KIRQL OldIrql;
@@ -3789,9 +3808,19 @@ CdConnectionIoctl(
                     WinConsole = Target->Console;
                     WinConsole->RefCount++;
                 }
+                else if (NT_SUCCESS(Status) && Target->Console->Server && Target->Console->Server->Legacy)
+                {
+                    LegacyConsole = Target->Console;
+                    LegacyConsole->RefCount++;
+                }
             }
             ExReleaseSpinLockExclusive(&CdLock, OldIrql);
             ObDereferenceObject(Process);
+            if (LegacyConsole)
+            {
+                CdNotifyLegacyAttach(LegacyConsole);
+                CdReleaseConsole(LegacyConsole);
+            }
             if (WinConsole)
             {
                 Status = CdWinConnect(WinConsole, FileObject, ((PCD_FILE)FileObject->FsContext)->ConnectMessage);
@@ -4012,6 +4041,7 @@ CdDispatchCreate(
     PCD_PROCESS Attached;
     PCD_SERVER Server = NULL;
     PCD_CONSOLE WinConsole = NULL;
+    PCD_CONSOLE LegacyConsole = NULL;
     ULONG WinObjectType = 0;
     ULONG_PTR WinProcess = 0;
     CD_DEFERRED Deferred;
@@ -4101,6 +4131,8 @@ CdDispatchCreate(
             Status = CdAttachProcess(Process, Related->Console, FileObject);
             if (NT_SUCCESS(Status) && Related->Console->Server && !Related->Console->Server->Legacy)
                 WinConsole = Related->Console;
+            else if (NT_SUCCESS(Status) && Related->Console->Server)
+                LegacyConsole = Related->Console;
         }
         else if (Related->Type == CdFileConnection && Kind == &CdNameRelReference)
         {
@@ -4264,9 +4296,21 @@ CdDispatchCreate(
         }
         if (WinConsole)
             WinConsole->RefCount++;
+        if (LegacyConsole)
+            LegacyConsole->RefCount++;
+    }
+    else
+    {
+        LegacyConsole = NULL;
     }
     ExReleaseSpinLockExclusive(&CdLock, OldIrql);
     CdRunDeferred(&Deferred);
+
+    if (LegacyConsole)
+    {
+        CdNotifyLegacyAttach(LegacyConsole);
+        CdReleaseConsole(LegacyConsole);
+    }
 
     if (WinConsole)
     {

@@ -128,6 +128,7 @@ struct console
     unsigned int           edition_mode;        /* index to edition mode flavors */
 #ifdef __REACTOS__
     BOOL                   insert_mode;         /* insert mode, kept apart from the reported mode */
+    BOOL                   has_focus;           /* the console window has the keyboard focus */
 #endif
     unsigned int           input_cp;            /* console input codepage */
     unsigned int           output_cp;           /* console output codepage */
@@ -235,6 +236,7 @@ BOOL vt_translate_key( struct console *console, const INPUT_RECORD *record );
 void set_history_buffer_size( struct console *console, unsigned int size );
 BOOL vt_translate_mouse( struct console *console, UINT msg, WPARAM wparam, LPARAM lparam );
 void vt_focus_event( struct console *console, BOOL focused );
+void set_processes_foreground( struct console *console, BOOL foreground );
 void vt_bracket_paste( struct console *console, BOOL begin );
 #endif
 
