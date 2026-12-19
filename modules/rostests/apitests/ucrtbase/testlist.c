@@ -31,6 +31,9 @@ extern void func_tempname_tempnam(void);
 extern void func_tempname_tmpnam(void);
 extern void func_stdio_format_out(void);
 extern void func_stdio_format_in(void);
+extern void func_stdio_fdopen(void);
+extern void func_stdio_fdopen_append(void);
+extern void func_stdio_fdopen_translation(void);
 extern void func_stdio_wformat_out(void);
 extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
@@ -729,6 +732,9 @@ const struct test winetest_testlist[] =
     { "secure_controlfp", func_secure_controlfp },
 
     { "makepath_s", func_makepath_s },
+    { "stdio_fdopen", func_stdio_fdopen },
+    { "stdio_fdopen_append", func_stdio_fdopen_append },
+    { "stdio_fdopen_translation", func_stdio_fdopen_translation },
     { "complex_math", func_complex_math },
     { "unexpected_handler", func_unexpected_handler },
     { "splitpath", func_splitpath },
