@@ -16,6 +16,8 @@
 #include <debug.h>
 DEBUG_CHANNEL(kernel32file);
 
+#define IOCTL_CONDRV_GET_MODE CTL_CODE(FILE_DEVICE_CONSOLE, 0, METHOD_BUFFERED, FILE_READ_ACCESS)
+
 /* FUNCTIONS ****************************************************************/
 
 /*
@@ -310,16 +312,19 @@ BOOL
 WINAPI
 VerifyConsoleIoHandle(HANDLE hIoHandle)
 {
-    FILE_FS_DEVICE_INFORMATION DeviceInfo;
     IO_STATUS_BLOCK IoStatusBlock;
-    NTSTATUS Status;
+    DWORD Mode;
 
-    Status = NtQueryVolumeInformationFile(hIoHandle,
-                                          &IoStatusBlock,
-                                          &DeviceInfo,
-                                          sizeof(DeviceInfo),
-                                          FileFsDeviceInformation);
-    return NT_SUCCESS(Status) && DeviceInfo.DeviceType == FILE_DEVICE_CONSOLE;
+    return NtDeviceIoControlFile(hIoHandle,
+                                 NULL,
+                                 NULL,
+                                 NULL,
+                                 &IoStatusBlock,
+                                 IOCTL_CONDRV_GET_MODE,
+                                 NULL,
+                                 0,
+                                 &Mode,
+                                 sizeof(Mode)) == STATUS_SUCCESS;
 }
 
 
