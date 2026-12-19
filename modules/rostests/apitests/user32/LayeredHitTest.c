@@ -198,7 +198,7 @@ TestLayeredPixels(
     Pair[0] = 0xff123456;
     ok(UpdateLayeredWindow(Window, NULL, &Position, &Size, Memory, &Origin, RGB(0x12, 0x34, 0x56), NULL, ULW_COLORKEY),
        "High byte update failed with %lu\n", GetLastError());
-    ok(WindowFromPoint(First) == Window, "Color key matched a pixel with a different high byte\n");
+    ok(WindowFromPoint(First) == Below, "Matching RGB with a nonzero high byte blocked the window below\n");
 
     Pair[1] = 0;
     EnableWindow(Window, FALSE);
