@@ -47,8 +47,8 @@ static ULONG PacketCount, WordIndex, PayloadWords;
 static ULONG Interrupts, TransferStatus, Cnfg, FifoControl, InterruptMask;
 static ULONG RxFifo[4096], RxHead, RxTail;
 static ULONG CarWrites[16][2], CarWriteCount;
-static ULONG Stalls;
-static ULONG DeviceAddress, NackAddress, NackData, Stuck, ErrorLatched;
+static ULONG Stalls, NackAt, ResetAt;
+static ULONG DeviceAddress, NackAddress, NackData, Stuck, ErrorLatched, IdleBusy;
 static UCHAR DeviceByte;
 
 static void CompletePacket(PACKET *Packet)
@@ -61,6 +61,7 @@ static void CompletePacket(PACKET *Packet)
         return;
     if (ErrorLatched || NackAddress || Address != DeviceAddress)
     {
+        NackAt = Stalls;
         Interrupts |= 1u << 3;
         TransferStatus |= 1u << 3;
         return;
@@ -122,7 +123,7 @@ static ULONG ReadRegister(ULONG Offset)
     {
         case 0x000: return Cnfg;
         case 0x054: return RxHead < RxTail ? RxFifo[RxHead++] : 0;
-        case 0x058: return TransferStatus;
+        case 0x058: return TransferStatus | IdleBusy;
         case 0x05C: return FifoControl;
         case 0x060: return (8u << 4) | (ULONG)min(RxTail - RxHead, 8u);
         case 0x064: return InterruptMask;
@@ -170,10 +171,36 @@ static void KeStallExecutionProcessor(ULONG Microseconds) { Stalls += Microsecon
 #include "tegrai2c_packet_defines.h"
 #include "tegrai2c_packet_types.h"
 
+/* SpbCx request model for TegraI2cRunSequence */
+typedef PTEGRAI2C WDFDEVICE;
+typedef PTEGRAI2C_TARGET SPBTARGET;
+typedef struct _SPB_TRANSFER_DESCRIPTOR
+{
+    ULONG Size;
+    SPB_TRANSFER_DIRECTION Direction;
+    size_t TransferLength;
+    ULONG DelayInUs;
+} SPB_TRANSFER_DESCRIPTOR;
+typedef struct { ULONG Count; SPB_TRANSFER_DESCRIPTOR Descriptor[4]; PMDL Mdl[4]; NTSTATUS Status; size_t Information; } REQUEST;
+typedef REQUEST *SPBREQUEST, *WDFREQUEST;
+#define DPRINT1(...) ((void)0)
+#define SPB_TRANSFER_DESCRIPTOR_INIT(d) memset((d), 0, sizeof(*(d)))
+static PTEGRAI2C TegraI2cGetContext(WDFDEVICE Device) { return Device; }
+static PTEGRAI2C_TARGET TegraI2cGetTarget(SPBTARGET Target) { return Target; }
+static void SpbRequestGetTransferParameters(SPBREQUEST Request, ULONG Index, SPB_TRANSFER_DESCRIPTOR *Descriptor, PMDL *Mdl)
+{
+    *Descriptor = Request->Descriptor[Index];
+    *Mdl = Request->Mdl[Index];
+}
+static void WdfRequestSetInformation(WDFREQUEST Request, size_t Information) { Request->Information = Information; }
+static void SpbRequestComplete(SPBREQUEST Request, NTSTATUS Status) { Request->Status = Status; }
+
 static ULONG TegraI2cRead(PTEGRAI2C I2c, ULONG Offset) { (void)I2c; return ReadRegister(Offset); }
 static VOID TegraI2cWrite(PTEGRAI2C I2c, ULONG Offset, ULONG Value) { (void)I2c; WriteRegister(Offset, Value); }
 static VOID TegraI2cCarWrite(PTEGRAI2C I2c, ULONG Offset, ULONG Value)
 {
+    if (I2c->Peripheral && Offset == I2c->Peripheral->ResetSet && ResetAt == ~0u)
+        ResetAt = Stalls;
     if (I2c->Peripheral && Offset == I2c->Peripheral->ResetClear)
     {
         Cnfg = 0x800;
@@ -197,8 +224,10 @@ static void Reset(PTEGRAI2C I2c, ULONG64 Base)
     RxHead = RxTail = 0;
     CarWriteCount = 0;
     Stalls = 0;
+    NackAt = 0;
+    ResetAt = ~0u;
     DeviceAddress = 0x2C << 1;
-    NackAddress = NackData = Stuck = ErrorLatched = 0;
+    NackAddress = NackData = Stuck = ErrorLatched = IdleBusy = 0;
     DeviceByte = 0x40;
     memset(I2c, 0, sizeof(*I2c));
     I2c->Base = Registers;
@@ -341,6 +370,42 @@ int main(void)
     Reset(&I2c, 0x7000C000);
     Status = TegraI2cTransfer(&I2c, &Target, SpbTransferDirectionToDevice, &WriteMdl, 3, 1);
     Check(Status == STATUS_INVALID_PARAMETER, "invalid parameter");
+
+    Scenario = "address NACK at 400 kHz: the STOP gets two SCL periods before the reset";
+    {
+        REQUEST Request = { 1, { { 0, SpbTransferDirectionFromDevice, 30, 0 } }, { &ReadHead }, -1, 0 };
+
+        Reset(&I2c, 0x7000C400);
+        NackAddress = 1;
+        TegraI2cRunSequence(&I2c, &Target, &Request, 1);
+        Check(Request.Status == STATUS_NO_SUCH_DEVICE && Request.Information == 0, "no device at the address");
+        Check(ResetAt != ~0u, "the controller is reset after the NACK");
+        Check(ResetAt - NackAt >= 5, "2 / 400 kHz = 5 us between the NACK and RST_DEV_H_SET");
+    }
+
+    Scenario = "address NACK at 100 kHz: the STOP gets two SCL periods before the reset";
+    {
+        TEGRAI2C_TARGET Slow = { 0x2C, 0, 100000 };
+        REQUEST Request = { 1, { { 0, SpbTransferDirectionToDevice, 2, 0 } }, { &WriteMdl }, -1, 0 };
+
+        Reset(&I2c, 0x7000C400);
+        NackAddress = 1;
+        TegraI2cRunSequence(&I2c, &Slow, &Request, 1);
+        Check(Request.Status == STATUS_NO_SUCH_DEVICE, "no device at the address");
+        Check(ResetAt != ~0u && ResetAt - NackAt >= 20, "2 / 100 kHz = 20 us between the NACK and RST_DEV_H_SET");
+    }
+
+    Scenario = "a request that times out still resets the controller";
+    {
+        REQUEST Request = { 1, { { 0, SpbTransferDirectionFromDevice, 30, 0 } }, { &ReadHead }, -1, 0 };
+
+        Reset(&I2c, 0x7000C400);
+        Stuck = 1;
+        TegraI2cRunSequence(&I2c, &Target, &Request, 1);
+        Check(Request.Status == STATUS_IO_TIMEOUT && Request.Information == 0, "timeout reported, nothing transferred");
+        Check(CarWriteCount == 2 && CarWrites[0][0] == 0x308 && CarWrites[1][0] == 0x30C,
+              "RST_DEV_H_SET then RST_DEV_H_CLR after the failure");
+    }
 
     printf("PASS\n");
     return 0;
