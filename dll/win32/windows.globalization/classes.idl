@@ -28,13 +28,27 @@ import "windowscontracts.idl";
 import "windows.foundation.idl";
 import "windows.system.idl";
 import "windows.globalization.idl";
+import "windows.globalization.datetimeformatting.idl";
+import "windows.globalization.numberformatting.idl";
 import "windows.system.userprofile.idl";
 
 namespace Windows.System.UserProfile {
     runtimeclass GlobalizationPreferences;
 }
 namespace Windows.Globalization {
+    runtimeclass Calendar;
     runtimeclass Language;
     runtimeclass GeographicRegion;
     runtimeclass ApplicationLanguages;
+}
+namespace Windows.Globalization.DateTimeFormatting {
+    runtimeclass DateTimeFormatter;
+}
+namespace Windows.Globalization.NumberFormatting {
+    runtimeclass DecimalFormatter;
+    runtimeclass IncrementNumberRounder;
+    runtimeclass NumeralSystemTranslator;
+    runtimeclass PercentFormatter;
+    runtimeclass PermilleFormatter;
+    runtimeclass SignificantDigitsNumberRounder;
 }

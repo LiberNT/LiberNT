@@ -4,10 +4,11 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 set(HOSTWDK_COMPONENTS
-    ntoskrnl lib_hal_smp dxgkrnl acpi afd autochk basicnic bdasup beep bootlib bootmgfw bootntfs bthmini bthusb cmbatt cmipci
-    combase condrv d3d11 d3d12 d3dwine dnsapi dwmapi dwmcore dxgi dxgmms2 explorer fdtnode fltmgr framebuf ftfd hdaudbus
-    hidusb ip iphlpapi lib_hal_acpi lib_hal_generic mmdevapi mountmgr msv1_0 mup ndis netadaptercx nfs41_driver ntdll
-    ntfs ntfslib_new_km oobe partmgr pci pcix ramdisk rtl rxce sdbus sercx2 setupapi softgpu softgpu_engine storport
-    tcpip tpadhid usbasix usbaudio usbccgp usbhub usbohci usbport usbstor usbxhci user32 uxtheme vc4kmt vfatfs vhdmp
-    wddm_bridge wdf01000 win32k winload wlansvc bcmgenet btrfs d3d12_apitest e1000e exfat ext4 kdnet kd_usbnet ks lsasrv portcls
-    samsrv scsiport stornvme usbrndis videoprt vmbus wdmaud rpcrt4 pcmcia fastfat wdfldr sysaudio syssetup winlogon mmixer netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib setuplib_static mscoree)
+    ntoskrnl lib_hal_smp dxgkrnl acpi afd audioses autochk basicnic bdasup beep bootlib bootmgfw bootntfs bthmini bthusb cmbatt
+    cmipci combase condrv d3d11 d3d12 d3dwine dnsapi dwmapi dwmcore dxgi dxgmms2 explorer fdtnode fltmgr framebuf ftfd
+    hdaudbus hidusb ip iphlpapi lib_hal_acpi lib_hal_generic mmdevapi mountmgr msafd msv1_0 mup ndis netadaptercx
+    nfs41_driver ntdll ntfs ntfslib_new_km oobe partmgr pci ramdisk rtl rxce sdbus sdport sercx2 setupapi softgpu
+    softgpu_engine storport tcpip tpadhid usbasix usbaudio usbccgp usbhub usbohci usbport usbstor usbxhci user32
+    uxtheme vc4kmt vhdmp wddm_bridge wdf01000 win32k winload wlansvc bcmgenet btrfs d3d12_apitest e1000e exfat ext4
+    kdnet kd_usbnet lsasrv samsrv scsiport stornvme usbrndis videoprt vmbus rpcrt4 pcmcia fastfat wdfldr syssetup
+    winlogon netio sffdisk sffp_sd classpnp pciidex btha2dp vbthhci ufx01000 rdbsslib setuplib_static mscoree ks userenv hdaudio)

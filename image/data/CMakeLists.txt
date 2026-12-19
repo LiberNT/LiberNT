@@ -17,10 +17,6 @@ add_registry_inf(
     hivesys.inf
     hivebcd.inf)
 
-if(REACTOS_USE_XPDM)
-    add_registry_inf(hivesys_xpdm.inf)
-endif()
-
 if(ARCH STREQUAL "arm64")
     add_registry_inf(hivesys_arm64.inf)
     if(RPI3_SUPPORT OR RPI4_SUPPORT OR RPI5_SUPPORT OR APPLE_SILICON_SUPPORT)
@@ -32,9 +28,7 @@ if(ARCH STREQUAL "arm64")
     if(RPI3_SUPPORT)
         add_registry_inf(hivesys_rpi3.inf)
     endif()
-    if(RPI5_SUPPORT AND
-       (REACTOS_USE_XPDM OR
-        (REACTOS_USE_WDDM AND (REACTOS_WDDM_TARGET_LEVEL GREATER_EQUAL 2000))))
+    if(RPI5_SUPPORT)
         add_registry_inf(hivesys_rpi5.inf)
     endif()
 elseif(ARCH STREQUAL "arm")
@@ -138,7 +132,6 @@ set(dir_startmenu_admintools    "${dir_startmenu_programs}/Administrative Tools"
 set(dir_startmenu_accessories   "${dir_startmenu_programs}/Accessories")
 set(dir_startmenu_accessibility "${dir_startmenu_accessories}/Accessibility")
 set(dir_startmenu_comms         "${dir_startmenu_accessories}/Communications")
-set(dir_startmenu_entertainment "${dir_startmenu_accessories}/Entertainment")
 set(dir_startmenu_systemtools   "${dir_startmenu_accessories}/System Tools")
 set(dir_quicklaunch             "reactos/system32/config/systemprofile/AppData/Roaming/Microsoft/Internet Explorer/Quick Launch")
 
@@ -199,10 +192,6 @@ add_livecd_shortcut("Remote Desktop Connection"
     "shell:system\\mstsc.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_comms}")
-add_livecd_shortcut("Multimedia Player"
-    "shell:system\\mplay32.exe" ICON_INDEX 0
-    WORKDIR "${envvar_homedrive}${envvar_homepath}"
-    DESTINATION "${dir_startmenu_entertainment}")
 add_livecd_shortcut("Character Map"
     "shell:system\\charmap.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_systemtools}")

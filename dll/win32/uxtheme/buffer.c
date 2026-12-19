@@ -97,7 +97,7 @@ HPAINTBUFFER WINAPI BeginBufferedPaint(HDC targetdc, const RECT *rect,
         FIXME("painting parameters are ignored\n");
 
     buffer = malloc(sizeof(*buffer));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!buffer)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -291,7 +291,7 @@ HRESULT WINAPI GetBufferedPaintTargetRect(HPAINTBUFFER bufferhandle, RECT *rect)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 enum animbuffer_state
 {
     ANIMBUFFER_FREE,
@@ -676,7 +676,7 @@ HANIMATIONBUFFER WINAPI BeginBufferedAnimation(HWND hwnd, HDC hdcTarget, const R
                                                BP_ANIMATIONPARAMS *pAnimationParams, HDC *phdcFrom,
                                                HDC *phdcTo)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct animbuffer *buffer, *conflict;
     DWORD flags;
     RECT exclude;
@@ -807,7 +807,7 @@ HANIMATIONBUFFER WINAPI BeginBufferedAnimation(HWND hwnd, HDC hdcTarget, const R
  */
 BOOL WINAPI BufferedPaintRenderAnimation(HWND hwnd, HDC hdcTarget)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct animbuffer *buffer;
     DWORD thread = GetCurrentThreadId();
     DWORD elapsed;
@@ -840,7 +840,7 @@ BOOL WINAPI BufferedPaintRenderAnimation(HWND hwnd, HDC hdcTarget)
  */
 HRESULT WINAPI BufferedPaintStopAllAnimations(HWND hwnd)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct animbuffer *buffer;
 
     TRACE("(%p)\n", hwnd);
@@ -863,7 +863,7 @@ HRESULT WINAPI BufferedPaintStopAllAnimations(HWND hwnd)
  */
 HRESULT WINAPI EndBufferedAnimation(HANIMATIONBUFFER hbpAnimation, BOOL fUpdateTarget)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct animbuffer *buffer;
     HRESULT hr = S_OK;
 

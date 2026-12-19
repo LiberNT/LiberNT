@@ -788,6 +788,12 @@ KiRetireDpcList(
                             Prcb->DpcRequestRate) / 2;
     Prcb->DpcLastCount = DpcData->DpcCount;
 
+    /* A DPC queued after the last look at the queue but before the pass went inactive requested no interrupt: request it now */
+    if (DpcData->DpcQueueDepth != 0)
+    {
+        KiSetDpcInterruptRequested(Prcb);
+        HalRequestSoftwareInterrupt(DISPATCH_LEVEL);
+    }
 }
 
 /*

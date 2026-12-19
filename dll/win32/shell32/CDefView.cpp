@@ -4950,7 +4950,8 @@ LRESULT CDefView::OnChangeNotify(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL &
         m_ListView.InvalidateRect(NULL, FALSE);
     }
 
-    if (_DoFolderViewCB(SFVM_FSNOTIFY, (WPARAM)Pidls, lEvent) == S_FALSE)
+    if (_DoFolderViewCB(SFVM_FSNOTIFY, (WPARAM)Pidls, lEvent) == S_FALSE ||
+        ((lEvent == SHCNE_DRIVEADD || lEvent == SHCNE_DRIVEREMOVED) && !ILIsParent(m_pidlParent, Pidls[0], TRUE)))
     {
         SHChangeNotification_Unlock(hLock);
         return FALSE;
