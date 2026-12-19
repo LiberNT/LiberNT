@@ -599,6 +599,24 @@ BOOLEAN
 NTAPI
 HalpIsCmosRtcPresent(VOID);
 
+BOOLEAN
+NTAPI
+HalpAcpiSwitchToAcpiMode(
+    _In_ ULONG SmiCommandPort,
+    _In_ UCHAR AcpiEnableValue,
+    _In_ UCHAR AcpiDisableValue,
+    _In_ ULONG Pm1aControlPort,
+    _In_ BOOLEAN HardwareReduced);
+
+BOOLEAN
+NTAPI
+HalpAcpiEnterAcpiModeFromFadt(
+    _In_ PFADT Fadt);
+
+VOID
+NTAPI
+HalpAcpiEnterAcpiMode(VOID);
+
 extern PHYSICAL_ADDRESS HalpHpetPhysicalAddress;
 
 BOOLEAN

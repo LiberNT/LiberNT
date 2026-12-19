@@ -150,6 +150,7 @@ if(BUILD_TESTING AND HOST_TEST_ACPI)
     add_subdirectory(acpirouting)
     add_subdirectory(acpiids)
     add_subdirectory(acpica)
+    add_subdirectory(acpimode)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_HALTIME)
