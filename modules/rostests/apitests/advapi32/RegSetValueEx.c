@@ -6,8 +6,7 @@
  */
 
 #include "precomp.h"
-
-#define TEST_KEY L"Software\\LiberNTRegSetValueExTest"
+#include <ndk/cmfuncs.h>
 
 typedef struct _SET_CASE
 {
@@ -40,14 +39,28 @@ START_TEST(RegSetValueEx)
     DWORD Type;
     DWORD Size;
     HKEY Key;
+    WCHAR KeyName[80];
+    DWORD Disposition = 0;
+    HRESULT Result;
+    NTSTATUS DeleteStatus;
     LONG Status;
     ULONG Index;
 
-    RegDeleteKeyW(HKEY_CURRENT_USER, TEST_KEY);
-    Status = RegCreateKeyExW(HKEY_CURRENT_USER, TEST_KEY, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &Key, NULL);
+    Result = StringCchPrintfW(KeyName, _countof(KeyName), L"Software\\LiberNTRegSetValueExTest_%lx_%I64x", GetCurrentProcessId(), GetTickCount64());
+    ok(SUCCEEDED(Result), "StringCchPrintfW returned %#lx\n", Result);
+    if (FAILED(Result))
+        return;
+
+    Status = RegCreateKeyExW(HKEY_CURRENT_USER, KeyName, 0, NULL, REG_OPTION_VOLATILE, KEY_QUERY_VALUE | KEY_SET_VALUE | DELETE, NULL, &Key, &Disposition);
     ok(Status == ERROR_SUCCESS, "RegCreateKeyExW returned %ld\n", Status);
     if (Status != ERROR_SUCCESS)
         return;
+    ok(Disposition == REG_CREATED_NEW_KEY, "%ls already exists\n", KeyName);
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(Key);
+        return;
+    }
 
     for (Index = 0; Index < _countof(SetCases); Index++)
     {
@@ -65,6 +78,8 @@ START_TEST(RegSetValueEx)
         ok(Size == Case->Stored, "type %lu, size %lu: stored %lu bytes\n", Case->Type, Case->Size, Size);
     }
 
-    RegCloseKey(Key);
-    RegDeleteKeyW(HKEY_CURRENT_USER, TEST_KEY);
+    DeleteStatus = NtDeleteKey(Key);
+    ok(DeleteStatus == STATUS_SUCCESS, "NtDeleteKey returned %#lx\n", DeleteStatus);
+    Status = RegCloseKey(Key);
+    ok(Status == ERROR_SUCCESS, "RegCloseKey returned %ld\n", Status);
 }
