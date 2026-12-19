@@ -338,6 +338,12 @@ list(APPEND SOURCE
     stdio_wformat_in.c
     stdio_vformat_in.c
     stdio_vformat_out.c
+    stdio_secure_vformat_out.c
+    stdio_secure_vformat_in.c
+    stdio_secure_counted_in.c
+    stdio_secure_vformat_out_locale.c
+    stdio_secure_vformat_in_locale.c
+    stdio_secure_counted_in_locale.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
