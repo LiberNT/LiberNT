@@ -4456,7 +4456,7 @@ static void test_presentation_clock(void)
     ok(WaitForSingleObject(events[0], 4000) == WAIT_OBJECT_0, "WaitForSingleObject failed.\n");
     t2 = GetTickCount();
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     trace("immediate timer after %lu ms\n", t2 - t1);
     /* TODO: the immediate timer firing at once needs a non-timing check */
 #else
@@ -4630,7 +4630,7 @@ static void test_presentation_clock(void)
 
     duration /= 10;
     /* All overdue timers are fired at once. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: overdue timers firing together needs a non-timing check */
 #else
     ok(duration < 20000, "took %lld us.\n", duration);

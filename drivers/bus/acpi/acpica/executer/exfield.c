@@ -15,6 +15,7 @@
 #include "accommon.h"
 #include "acdispat.h"
 #include "acinterp.h"
+#include "acnamesp.h"
 #include "amlcode.h"
 
 
@@ -97,6 +98,62 @@ AcpiExGetProtocolBufferLength (
 }
 
 
+static ACPI_STATUS
+AcpiExResolveFieldConnection (
+    ACPI_OPERAND_OBJECT     *ObjDesc)
+{
+    ACPI_GENERIC_STATE      ScopeInfo;
+    ACPI_NAMESPACE_NODE     *ConnectionNode;
+    ACPI_OPERAND_OBJECT     *ConnectionDesc;
+    ACPI_STATUS             Status;
+
+
+    ACPI_FUNCTION_TRACE_PTR (ExResolveFieldConnection, ObjDesc);
+
+
+    ASSERT (ObjDesc->Common.Type == ACPI_TYPE_LOCAL_REGION_FIELD);
+    ASSERT (ObjDesc->Field.ConnectionPath != NULL);
+    ASSERT (ObjDesc->Field.ResourceBuffer == NULL);
+    ASSERT (ObjDesc->Field.Node != NULL);
+    ASSERT (ObjDesc->Field.Node->Parent != NULL);
+    ASSERT (AcpiGbl_MutexInfo[ACPI_MTX_INTERPRETER].ThreadId == AcpiOsGetThreadId ());
+
+    ScopeInfo.Scope.Node = ObjDesc->Field.Node->Parent;
+    Status = AcpiNsLookup (&ScopeInfo, ObjDesc->Field.ConnectionPath,
+        ACPI_TYPE_ANY, ACPI_IMODE_EXECUTE, ACPI_NS_DONT_OPEN_SCOPE,
+        NULL, &ConnectionNode);
+    if (ACPI_FAILURE (Status))
+    {
+        ACPI_ERROR_NAMESPACE (&ScopeInfo,
+            ObjDesc->Field.ConnectionPath, Status);
+        return_ACPI_STATUS (Status);
+    }
+
+    ASSERT (ConnectionNode != NULL);
+    ConnectionDesc = AcpiNsGetAttachedObject (ConnectionNode);
+    if (!ConnectionDesc ||
+        ConnectionDesc->Common.Type != ACPI_TYPE_BUFFER)
+    {
+        return_ACPI_STATUS (AE_AML_OPERAND_TYPE);
+    }
+
+    if (!(ConnectionDesc->Common.Flags & AOPOBJ_DATA_VALID))
+    {
+        Status = AcpiDsGetBufferArguments (ConnectionDesc);
+        if (ACPI_FAILURE (Status))
+        {
+            return_ACPI_STATUS (Status);
+        }
+    }
+
+    ASSERT (ConnectionDesc->Common.Flags & AOPOBJ_DATA_VALID);
+    ObjDesc->Field.ResourceBuffer = ConnectionDesc->Buffer.Pointer;
+    ObjDesc->Field.ResourceLength = (UINT16) ConnectionDesc->Buffer.Length;
+    ObjDesc->Field.ConnectionPath = NULL;
+    return_ACPI_STATUS (AE_OK);
+}
+
+
 /*******************************************************************************
  *
  * FUNCTION:    AcpiExReadDataFromField
@@ -137,6 +194,16 @@ AcpiExReadDataFromField (
     if (!RetBufferDesc)
     {
         return_ACPI_STATUS (AE_BAD_PARAMETER);
+    }
+
+    if ((ObjDesc->Common.Type == ACPI_TYPE_LOCAL_REGION_FIELD) &&
+        ObjDesc->Field.ConnectionPath)
+    {
+        Status = AcpiExResolveFieldConnection (ObjDesc);
+        if (ACPI_FAILURE (Status))
+        {
+            return_ACPI_STATUS (Status);
+        }
     }
 
     if (ObjDesc->Common.Type == ACPI_TYPE_BUFFER_FIELD)
@@ -326,6 +393,16 @@ AcpiExWriteDataToField (
     if (!SourceDesc || !ObjDesc)
     {
         return_ACPI_STATUS (AE_AML_NO_OPERAND);
+    }
+
+    if ((ObjDesc->Common.Type == ACPI_TYPE_LOCAL_REGION_FIELD) &&
+        ObjDesc->Field.ConnectionPath)
+    {
+        Status = AcpiExResolveFieldConnection (ObjDesc);
+        if (ACPI_FAILURE (Status))
+        {
+            return_ACPI_STATUS (Status);
+        }
     }
 
     if (ObjDesc->Common.Type == ACPI_TYPE_BUFFER_FIELD)

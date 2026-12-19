@@ -23,7 +23,7 @@
 #define VKD3D_NO_WIN32_TYPES
 #include "wine/vulkan.h"
 #include <vkd3d.h>
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 #if !defined(DXGKDDI_INTERFACE_VERSION) || DXGKDDI_INTERFACE_VERSION < 0xF003
 #undef DXGKDDI_INTERFACE_VERSION
 #define DXGKDDI_INTERFACE_VERSION 0xF003
@@ -37,7 +37,7 @@ DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
 WINE_DECLARE_DEBUG_CHANNEL(winediag);
 
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 static DXGI_SWAP_EFFECT dxgi_swap_effect_from_wined3d(enum wined3d_swap_effect swap_effect)
 {
     switch (swap_effect)
@@ -76,7 +76,7 @@ BOOL dxgi_validate_swapchain_desc(const DXGI_SWAP_CHAIN_DESC1 *desc)
 {
     unsigned int min_buffer_count;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (desc->Flags & (DXGI_SWAP_CHAIN_FLAG_NONPREROTATED | DXGI_SWAP_CHAIN_FLAG_DISPLAY_ONLY
             | DXGI_SWAP_CHAIN_FLAG_FOREGROUND_LAYER | DXGI_SWAP_CHAIN_FLAG_FULLSCREEN_VIDEO
             | DXGI_SWAP_CHAIN_FLAG_YUV_VIDEO))
@@ -91,7 +91,7 @@ BOOL dxgi_validate_swapchain_desc(const DXGI_SWAP_CHAIN_DESC1 *desc)
         case DXGI_SWAP_EFFECT_DISCARD:
         case DXGI_SWAP_EFFECT_SEQUENTIAL:
             min_buffer_count = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (desc->Scaling == DXGI_SCALING_NONE)
             {
                 WARN("Scaling none requires a flip swap effect.\n");
@@ -199,7 +199,7 @@ HRESULT dxgi_get_output_from_window(IWineDXGIFactory *factory, HWND window, IDXG
     return DXGI_ERROR_NOT_FOUND;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT dxgi_validate_hdr_metadata(DXGI_HDR_METADATA_TYPE type, UINT size, const void *metadata)
 {
     switch (type)
@@ -220,7 +220,7 @@ static HRESULT dxgi_validate_hdr_metadata(DXGI_HDR_METADATA_TYPE type, UINT size
 }
 #endif
 
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 static HRESULT dxgi_swapchain_resize_target(struct wined3d_swapchain_state *state,
         const DXGI_MODE_DESC *target_mode_desc)
 {
@@ -310,13 +310,13 @@ static ULONG STDMETHODCALLTYPE d3d11_swapchain_Release(IDXGISwapChain4 *iface)
         if (swapchain->target)
         {
             WARN("Releasing fullscreen swapchain.\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             wined3d_output_release_ownership(unsafe_impl_from_IDXGIOutput(swapchain->target)->wined3d_output);
 #endif
             IDXGIOutput_Release(swapchain->target);
         }
         IWineDXGIFactory_Release(swapchain->factory);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IWineDXGIFactory_Release(swapchain->factory);
 #endif
         wined3d_swapchain_decref(swapchain->wined3d_swapchain);
@@ -328,7 +328,7 @@ static ULONG STDMETHODCALLTYPE d3d11_swapchain_Release(IDXGISwapChain4 *iface)
 
 /* IDXGIObject methods */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL d3d11_swapchain_composition_rects(struct d3d11_swapchain *swapchain, const RECT *damage,
         RECT *source, RECT *target);
 #endif
@@ -385,7 +385,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDevice(IDXGISwapChain4 *ifac
 
 /* IDXGISwapChain1 methods */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LONG d3d11_swapchain_round(float value)
 {
     return value < 0.0f ? (LONG)(value - 0.5f) : (LONG)(value + 0.5f);
@@ -476,7 +476,7 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
     const RECT *src_rects = dirty_rects, *dst_rects = dirty_rects;
     unsigned int i, rect_count = dirty_count;
     bool partial = dirty_count || scroll_rect;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     RECT unscaled_rect, composition_source, composition_target, source_rect;
     RECT mapped_stack[16], *mapped = mapped_stack, *merged = NULL;
 #endif
@@ -488,7 +488,7 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
         return DXGI_ERROR_INVALID_CALL;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (flags & DXGI_PRESENT_ALLOW_TEARING)
     {
         BOOL windowed;
@@ -528,7 +528,7 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
         return S_OK;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (swapchain->composition && !swapchain->composition_bound)
     {
         /* Until a committed visual shows the chain, a frame only waits to be shown; it stays in buffer 0 for the commit. */
@@ -633,14 +633,14 @@ static HRESULT d3d11_swapchain_present(struct d3d11_swapchain *swapchain,
     else
         hr = wined3d_swapchain_present(swapchain->wined3d_swapchain,
                 src_rect, dst_rect, NULL, sync_interval, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (mapped != mapped_stack)
         free(mapped);
     free(merged);
 #endif
     if (SUCCEEDED(hr))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         swapchain->presented = TRUE;
 #endif
         InterlockedIncrement(&swapchain->present_count);
@@ -670,7 +670,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetBuffer(IDXGISwapChain4 *ifac
 
     wined3d_mutex_lock();
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (buffer_idx)
     {
         struct wined3d_swapchain_desc wined3d_desc;
@@ -711,7 +711,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d11_swapchain_SetFullscreen
 
     TRACE("iface %p, fullscreen %#x, target %p.\n", iface, fullscreen, target);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (swapchain->composition)
     {
         WARN("Composition swapchains have no fullscreen state.\n");
@@ -758,7 +758,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d11_swapchain_SetFullscreen
     }
 
     wined3d_mutex_lock();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (fullscreen && FAILED(wined3d_output_take_ownership(dxgi_output->wined3d_output, TRUE)))
     {
         IDXGIOutput_Release(target);
@@ -773,7 +773,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d11_swapchain_SetFullscreen
     hr = wined3d_swapchain_state_set_fullscreen(state, &swapchain_desc, NULL);
     if (FAILED(hr))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (fullscreen)
             wined3d_output_release_ownership(dxgi_output->wined3d_output);
 #endif
@@ -784,7 +784,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d11_swapchain_SetFullscreen
 
     if (!fullscreen)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (swapchain->target)
             wined3d_output_release_ownership(unsafe_impl_from_IDXGIOutput(swapchain->target)->wined3d_output);
 #endif
@@ -859,20 +859,20 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc(IDXGISwapChain4 *iface,
     wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &wined3d_desc);
     wined3d_mutex_unlock();
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     FIXME("Ignoring ScanlineOrdering and Scaling.\n");
 #endif
 
     desc->BufferDesc.Width = wined3d_desc.backbuffer_width;
     desc->BufferDesc.Height = wined3d_desc.backbuffer_height;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc->BufferDesc.RefreshRate = swapchain->fullscreen_desc.RefreshRate;
 #else
     desc->BufferDesc.RefreshRate.Numerator = wined3d_desc.refresh_rate;
     desc->BufferDesc.RefreshRate.Denominator = 1;
 #endif
     desc->BufferDesc.Format = dxgi_format_from_wined3dformat(wined3d_desc.backbuffer_format);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc->BufferDesc.ScanlineOrdering = swapchain->fullscreen_desc.ScanlineOrdering;
     desc->BufferDesc.Scaling = swapchain->fullscreen_desc.Scaling;
 #else
@@ -881,7 +881,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc(IDXGISwapChain4 *iface,
 #endif
     dxgi_sample_desc_from_wined3d(&desc->SampleDesc,
             wined3d_desc.multisample_type, wined3d_desc.multisample_quality);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc->BufferUsage = swapchain->usage;
 #else
     desc->BufferUsage = dxgi_usage_from_wined3d_bind_flags(wined3d_desc.backbuffer_bind_flags);
@@ -890,7 +890,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc(IDXGISwapChain4 *iface,
     desc->OutputWindow = wined3d_desc.device_window;
     desc->Windowed = wined3d_desc.windowed;
     desc->SwapEffect = dxgi_swap_effect_from_wined3d(wined3d_desc.swap_effect);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc->Flags = swapchain->flags;
 #else
     desc->Flags = dxgi_swapchain_flags_from_wined3d(wined3d_desc.flags);
@@ -902,7 +902,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc(IDXGISwapChain4 *iface,
 static HRESULT d3d11_swapchain_create_d3d11_textures(struct d3d11_swapchain *swapchain,
         IWineDXGIDevice *device, struct wined3d_swapchain_desc *desc);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT dxgi_validate_resize_flags(UINT current_flags, UINT flags)
 {
     static const UINT creation_only_flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
@@ -950,7 +950,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers(IDXGISwapChain4 *
 
     wined3d_mutex_lock();
     wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &wined3d_desc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = dxgi_validate_resize_flags(swapchain->flags, flags)))
     {
         wined3d_mutex_unlock();
@@ -993,7 +993,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers(IDXGISwapChain4 *
      * swapchain, and will not do anything with it when they are destroyed. */
     wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &wined3d_desc);
     d3d11_swapchain_create_d3d11_textures(swapchain, swapchain->device, &wined3d_desc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr))
     {
         swapchain->flags = flags;
@@ -1028,7 +1028,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetContainingOutput(IDXGISwapCh
 
     TRACE("iface %p, output %p.\n", iface, output);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (swapchain->null_driver)
     {
         *output = NULL;
@@ -1085,7 +1085,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc1(IDXGISwapChain4 *iface
     wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &wined3d_desc);
     wined3d_mutex_unlock();
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     FIXME("Ignoring Stereo and Scaling.\n");
 #endif
 
@@ -1095,24 +1095,24 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetDesc1(IDXGISwapChain4 *iface
     desc->Stereo = FALSE;
     dxgi_sample_desc_from_wined3d(&desc->SampleDesc,
             wined3d_desc.multisample_type, wined3d_desc.multisample_quality);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc->BufferUsage = swapchain->usage;
 #else
     desc->BufferUsage = dxgi_usage_from_wined3d_bind_flags(wined3d_desc.backbuffer_bind_flags);
 #endif
     desc->BufferCount = wined3d_desc.backbuffer_count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc->Scaling = swapchain->scaling;
 #else
     desc->Scaling = DXGI_SCALING_STRETCH;
 #endif
     desc->SwapEffect = dxgi_swap_effect_from_wined3d(wined3d_desc.swap_effect);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc->AlphaMode = swapchain->alpha_mode;
 #else
     desc->AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     desc->Flags = swapchain->flags;
 #else
     desc->Flags = dxgi_swapchain_flags_from_wined3d(wined3d_desc.flags);
@@ -1158,7 +1158,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetHwnd(IDXGISwapChain4 *iface,
         WARN("Invalid pointer.\n");
         return DXGI_ERROR_INVALID_CALL;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (swapchain->composition)
     {
         WARN("Composition swapchains have no window.\n");
@@ -1187,7 +1187,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_Present1(IDXGISwapChain4 *iface
     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
     const RECT *scroll_rect = NULL;
     const POINT *scroll_offset = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wined3d_swapchain_desc wined3d_desc;
     static const POINT no_offset;
     RECT source, *combined;
@@ -1211,7 +1211,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_Present1(IDXGISwapChain4 *iface
     if (!present_parameters->DirtyRectsCount && !scroll_rect)
         return d3d11_swapchain_present(swapchain, sync_interval, flags, NULL, 0, NULL, NULL);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     wined3d_mutex_lock();
     wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, &wined3d_desc);
     wined3d_mutex_unlock();
@@ -1296,7 +1296,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetRestrictToOutput(IDXGISwapCh
 
 static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetBackgroundColor(IDXGISwapChain4 *iface, const DXGI_RGBA *color)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
 
     TRACE("iface %p, color %p.\n", iface, color);
@@ -1316,7 +1316,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetBackgroundColor(IDXGISwapCha
 
 static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetBackgroundColor(IDXGISwapChain4 *iface, DXGI_RGBA *color)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
 
     TRACE("iface %p, color %p.\n", iface, color);
@@ -1350,7 +1350,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetRotation(IDXGISwapChain4 *if
 
 /* IDXGISwapChain2 methods */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetSourceSize(IDXGISwapChain4 *iface, UINT width, UINT height)
 {
     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
@@ -1411,7 +1411,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetMaximumFrameLatency(IDXGISwa
     wined3d_mutex_lock();
     hr = wined3d_swapchain_set_max_frame_latency(swapchain->wined3d_swapchain, max_latency);
     wined3d_mutex_unlock();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (hr == WINED3DERR_INVALIDCALL)
         hr = DXGI_ERROR_INVALID_CALL;
 #endif
@@ -1428,7 +1428,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_GetMaximumFrameLatency(IDXGISwa
     wined3d_mutex_lock();
     hr = wined3d_swapchain_get_max_frame_latency(swapchain->wined3d_swapchain, max_latency);
     wined3d_mutex_unlock();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (hr == WINED3DERR_INVALIDCALL)
         hr = DXGI_ERROR_INVALID_CALL;
 #endif
@@ -1444,7 +1444,7 @@ static HANDLE STDMETHODCALLTYPE d3d11_swapchain_GetFrameLatencyWaitableObject(ID
     return wined3d_swapchain_get_frame_latency_waitable_object(swapchain->wined3d_swapchain);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetMatrixTransform(IDXGISwapChain4 *iface,
         const DXGI_MATRIX_3X2_F *matrix)
 {
@@ -1508,7 +1508,7 @@ static UINT STDMETHODCALLTYPE d3d11_swapchain_GetCurrentBackBufferIndex(IDXGISwa
 static HRESULT STDMETHODCALLTYPE d3d11_swapchain_CheckColorSpaceSupport(IDXGISwapChain4 *iface,
         DXGI_COLOR_SPACE_TYPE colour_space, UINT *colour_space_support)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT support_flags = 0;
 
     FIXME("iface %p, colour_space %#x, colour_space_support %p semi-stub!\n",
@@ -1535,7 +1535,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_CheckColorSpaceSupport(IDXGISwa
 static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetColorSpace1(IDXGISwapChain4 *iface,
         DXGI_COLOR_SPACE_TYPE colour_space)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     FIXME("iface %p, colour_space %#x semi-stub!\n", iface, colour_space);
 
     if (colour_space != DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
@@ -1556,7 +1556,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers1(IDXGISwapChain4 
         UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags,
         const UINT *node_mask, IUnknown * const *present_queue)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct d3d11_swapchain *swapchain = d3d11_swapchain_from_IDXGISwapChain4(iface);
     HRESULT hr;
 
@@ -1584,7 +1584,7 @@ static HRESULT STDMETHODCALLTYPE d3d11_swapchain_ResizeBuffers1(IDXGISwapChain4 
 static HRESULT STDMETHODCALLTYPE d3d11_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
         DXGI_HDR_METADATA_TYPE type, UINT size, void *metadata)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, type %#x, size %#x, metadata %p.\n", iface, type, size, metadata);
 
     return dxgi_validate_hdr_metadata(type, size, metadata);
@@ -1675,7 +1675,7 @@ static void CDECL d3d11_swapchain_windowed_state_changed(struct wined3d_swapchai
 
     if (windowed && swapchain->target)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         wined3d_output_release_ownership(unsafe_impl_from_IDXGIOutput(swapchain->target)->wined3d_output);
 #endif
         IDXGIOutput_Release(swapchain->target);
@@ -1729,13 +1729,13 @@ HRESULT d3d11_swapchain_init(struct d3d11_swapchain *swapchain, struct dxgi_devi
     struct wined3d_swapchain_state *state;
     BOOL fullscreen;
     HRESULT hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL window_size = !desc->backbuffer_width || !desc->backbuffer_height;
 #endif
 
     if (desc->backbuffer_format == WINED3DFMT_UNKNOWN)
         return E_INVALIDARG;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     swapchain->null_driver = unsafe_impl_from_IDXGIAdapter((IDXGIAdapter *)device->adapter)->factory->null_driver;
 #endif
 
@@ -1798,7 +1798,7 @@ HRESULT d3d11_swapchain_init(struct d3d11_swapchain *swapchain, struct dxgi_devi
             goto cleanup;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (window_size)
         {
             wined3d_swapchain_get_desc(swapchain->wined3d_swapchain, desc);
@@ -1813,7 +1813,7 @@ HRESULT d3d11_swapchain_init(struct d3d11_swapchain *swapchain, struct dxgi_devi
     }
     wined3d_mutex_unlock();
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IWineDXGIFactory_AddRef(swapchain->factory);
 #endif
     return S_OK;
@@ -1894,7 +1894,7 @@ struct d3d12_swapchain
     LONG refcount;
     struct dxgi_private_store private_store;
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     BOOL windowed;
     RECT saved_window_rect;
     LONG saved_style;
@@ -2251,7 +2251,7 @@ static HRESULT d3d12_swapchain_create_user_buffers(struct d3d12_swapchain *swapc
     VkResult vr;
     HRESULT hr;
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->use_kmt_flip)
     {
         VkExternalMemoryImageCreateInfo ext_info;
@@ -2675,7 +2675,7 @@ static HRESULT d3d12_swapchain_create_image_resources(struct d3d12_swapchain *sw
     resource_info.desc.SampleDesc.Quality = 0;
     resource_info.desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
     resource_info.desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->use_kmt_flip)
     {
         resource_info.flags = VKD3D_RESOURCE_INITIAL_STATE_TRANSITION;
@@ -2778,7 +2778,7 @@ static void d3d12_swapchain_destroy_d3d12_resources(struct d3d12_swapchain *swap
             vk_funcs->p_vkDestroyImage(swapchain->vk_device, swapchain->vk_images[i], NULL);
             swapchain->vk_images[i] = VK_NULL_HANDLE;
         }
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
         if (swapchain->kmt_buffers[i].release_event)
         {
             (void)WaitForSingleObject(swapchain->kmt_buffers[i].release_event, 100);
@@ -3053,7 +3053,7 @@ static void d3d12_swapchain_destroy(struct d3d12_swapchain *swapchain)
 
     dxgi_private_store_cleanup(&swapchain->private_store);
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->present_done_event)
         CloseHandle(swapchain->present_done_event);
     if (swapchain->kmt_device)
@@ -3093,7 +3093,7 @@ static void d3d12_swapchain_destroy(struct d3d12_swapchain *swapchain)
 
     FreeLibrary(vulkan_module);
 
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     wined3d_swapchain_state_destroy(swapchain->state);
 #endif
 }
@@ -3343,7 +3343,7 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
     if (flags & DXGI_PRESENT_ALLOW_TEARING)
     {
         if (sync_interval || !(swapchain->desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING)
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
                 || !swapchain->windowed
 #endif
                 )
@@ -3355,7 +3355,7 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
     if (flags & DXGI_PRESENT_TEST)
         return S_OK;
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->use_kmt_flip)
     {
         unsigned int idx = swapchain->current_buffer_index;
@@ -3513,7 +3513,7 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d12_swapchain_SetFullscreen
 {
     struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc = &swapchain->fullscreen_desc;
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     LONG in_set_fullscreen_state;
     HRESULT hr;
 
@@ -3645,7 +3645,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenState(IDXGISwapCha
 
     if (fullscreen || target)
     {
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
         dxgi_lock();
         windowed = swapchain->windowed;
         dxgi_unlock();
@@ -3694,7 +3694,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetDesc(IDXGISwapChain4 *iface,
         return E_INVALIDARG;
     }
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     dxgi_lock();
     windowed = swapchain->windowed;
     dxgi_unlock();
@@ -3797,7 +3797,7 @@ static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
         return S_OK;
     }
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->use_kmt_flip)
     {
         VkQueue vk_queue;
@@ -3861,7 +3861,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeTarget(IDXGISwapChain4 *i
 
     TRACE("iface %p, target_mode_desc %p.\n", iface, target_mode_desc);
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (!target_mode_desc)
         return DXGI_ERROR_INVALID_CALL;
     if (swapchain->windowed && swapchain->window)
@@ -3968,7 +3968,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenDesc(IDXGISwapChai
         return E_INVALIDARG;
     }
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     dxgi_lock();
     windowed = swapchain->windowed;
     dxgi_unlock();
@@ -4254,7 +4254,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeBuffers1(IDXGISwapChain4 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetHDRMetaData(IDXGISwapChain4 *iface,
         DXGI_HDR_METADATA_TYPE type, UINT size, void *metadata)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, type %#x, size %#x, metadata %p.\n", iface, type, size, metadata);
 
     return dxgi_validate_hdr_metadata(type, size, metadata);
@@ -4390,7 +4390,7 @@ static BOOL init_vk_funcs(struct dxgi_vk_funcs *dxgi, VkInstance vk_instance, Vk
     return TRUE;
 }
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
 static void d3d12_swapchain_try_init_kmt(struct d3d12_swapchain *swapchain)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adp = {0};
@@ -4484,7 +4484,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
         const DXGI_SWAP_CHAIN_DESC1 *swapchain_desc, const DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc)
 {
     const struct dxgi_vk_funcs *vk_funcs = &swapchain->vk_funcs;
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     struct wined3d_swapchain_desc wined3d_desc;
     struct dxgi_factory *dxgi_factory;
 #endif
@@ -4507,13 +4507,13 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
         WARN("D3D12 swapchain cannot be created on desktop window.\n");
         return E_ACCESSDENIED;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (swapchain_desc->Scaling != DXGI_SCALING_STRETCH && swapchain_desc->Scaling != DXGI_SCALING_NONE)
         FIXME("Ignoring scaling %#x.\n", swapchain_desc->Scaling);
 #endif
 
     swapchain->IDXGISwapChain4_iface.lpVtbl = &d3d12_swapchain_vtbl;
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     swapchain->state_parent.ops = &d3d12_swapchain_state_parent_ops;
 #endif
     swapchain->refcount = 1;
@@ -4541,7 +4541,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
         return hr;
     }
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     fullscreen = fullscreen_desc && !fullscreen_desc->Windowed;
     if (fullscreen && (swapchain_desc->Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))
     {
@@ -4637,7 +4637,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
 
     if (!init_vk_funcs(&swapchain->vk_funcs, vk_instance, vk_device))
     {
-#if !defined(__REACTOS__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
         wined3d_swapchain_state_destroy(swapchain->state);
 #endif
         return E_FAIL;
@@ -4650,7 +4650,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
     swapchain->worker_running = true;
     list_init(&swapchain->worker_ops);
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     d3d12_swapchain_try_init_kmt(swapchain);
     if (!swapchain->use_kmt_flip)
 #endif
@@ -4687,7 +4687,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
         return hr;
     }
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (!swapchain->use_kmt_flip)
 #endif
     {
@@ -4734,7 +4734,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
 
     IWineDXGIFactory_AddRef(swapchain->factory = factory);
 
-#if defined(__REACTOS__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (!swapchain->use_kmt_flip)
 #endif
     {

@@ -449,16 +449,16 @@ static VOID KdpQueryCrashControlPolicy(_Out_ PULONG DumpType, _Out_ PBOOLEAN Inc
     ULONG DefaultFilter = 0;
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"CrashDumpEnabled";
     QueryTable[0].EntryContext = &CrashDumpEnabled;
-    QueryTable[0].DefaultType = REG_DWORD;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[0].DefaultData = &DefaultEnabled;
     QueryTable[0].DefaultLength = sizeof(DefaultEnabled);
-    QueryTable[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[1].Name = L"FilterPages";
     QueryTable[1].EntryContext = &FilterPages;
-    QueryTable[1].DefaultType = REG_DWORD;
+    QueryTable[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[1].DefaultData = &DefaultFilter;
     QueryTable[1].DefaultLength = sizeof(DefaultFilter);
 
@@ -1273,10 +1273,10 @@ BOOLEAN NTAPI KdpInitializeDedicatedCrashDump(_In_ PFILE_OBJECT BootFileObject)
     }
 
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"DedicatedDumpPartitionType";
     QueryTable[0].EntryContext = &PartitionType;
-    QueryTable[0].DefaultType = REG_DWORD;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[0].DefaultData = &DefaultPartitionType;
     QueryTable[0].DefaultLength = sizeof(DefaultPartitionType);
     RtlQueryRegistryValues(RTL_REGISTRY_CONTROL, L"CrashControl", QueryTable, NULL, NULL);

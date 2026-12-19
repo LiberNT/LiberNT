@@ -724,6 +724,7 @@ InitThreadCallback(PETHREAD Thread)
     InitializeListHead(&ptiCurrent->W32CallbackListHead);
     InitializeListHead(&ptiCurrent->PostedMessagesListHead);
     InitializeListHead(&ptiCurrent->SentMessagesListHead);
+    CoreMsgInitThread(ptiCurrent);
     InitializeListHead(&ptiCurrent->PtiLink);
     for (i = 0; i < NB_HOOKS; i++)
     {
@@ -1158,6 +1159,9 @@ ExitThreadCallback(PETHREAD Thread)
     TRACE_CH(UserThread, "Freeing pti 0x%p\n", ptiCurrent);
 
     IntSetThreadDesktop(NULL, TRUE);
+
+    CoreMsgCleanupThread(ptiCurrent);
+    DelegateThreadExit(ptiCurrent);
 
     if (ptiCurrent->hEventQueueClient != NULL)
     {

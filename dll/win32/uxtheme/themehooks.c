@@ -667,6 +667,11 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
                 UserSetLightColorScheme(DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT))
             {
                 EnumWindows(ThemeNotifyProcessColorScheme, 0);
+                if (!IsWindow(hWnd))
+                {
+                    *(LRESULT *)ret = 0;
+                    return TRUE;
+                }
             }
             if (wParam == SPI_SETDESKWALLPAPER && GetAncestor(hWnd, GA_ROOT) == hWnd)
                 UXTHEME_ApplyAdaptiveMica(hWnd);
@@ -722,6 +727,8 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
             ThemeDwmUpdateThemedFrame(hWnd);
             if(UXTHEME_IsAppThemed() && (GetThemeAppProperties() & STAP_ALLOW_NONCLIENT))
                 ThemeCalculateCaptionButtonsPos(hWnd, NULL);
+            else
+                UXTHEME_ClearNonClientLiquidProperties(hWnd);
 
             pwndData->DirtyThemeRegion = TRUE;
             break;

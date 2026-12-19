@@ -3199,7 +3199,7 @@ WfpBytes(
 
         case FWP_SID:
             *Bytes = (const UCHAR *)Value->sid;
-            return RtlLengthSid(Value->sid);
+            return FIELD_OFFSET(SID, SubAuthority[Value->sid->SubAuthorityCount]);
 
         case FWP_UNICODE_STRING_TYPE:
             *Bytes = (const UCHAR *)Value->unicodeString;

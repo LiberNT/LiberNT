@@ -125,7 +125,7 @@ DebugService(
     _In_ PVOID Argument3,
     _In_ PVOID Argument4)
 {
-    if (!KdDebuggerEnabled)
+    if (!KdDebuggerEnabled && Service != BREAKPOINT_PRINT)
         return (ULONG)STATUS_SUCCESS;
 
     KPROCESSOR_MODE PreviousMode = KernelMode;
@@ -147,7 +147,7 @@ DebugService(
                                        TrapFrame,
                                        NULL,
                                        &Handled);
-            return (ULONG)Status;
+            return (Status == STATUS_DEVICE_NOT_CONNECTED) ? STATUS_SUCCESS : (ULONG)Status;
         }
 
         case BREAKPOINT_PROMPT:

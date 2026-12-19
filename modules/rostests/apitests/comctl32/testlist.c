@@ -3,6 +3,7 @@
 
 extern void func_buttonv6(void);
 extern void func_DllGetVersion(void);
+extern void func_ButtonBoxPlacement(void);
 extern void func_ButtonClickPoint(void);
 extern void func_ClassModule(void);
 extern void func_ComboCloseSelect(void);
@@ -63,6 +64,7 @@ const struct test winetest_testlist[] =
 {
     { "buttonv6", func_buttonv6 },
     { "DllGetVersion", func_DllGetVersion },
+    { "ButtonBoxPlacement", func_ButtonBoxPlacement },
     { "ButtonClickPoint", func_ButtonClickPoint },
     { "ClassModule", func_ClassModule },
     { "ComboCloseSelect", func_ComboCloseSelect },

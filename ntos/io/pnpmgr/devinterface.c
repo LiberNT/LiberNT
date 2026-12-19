@@ -37,7 +37,7 @@ IopBuildInterfaceName(
     UNICODE_STRING GuidString;
     UNICODE_STRING Escaped;
     NTSTATUS Status;
-    USHORT Length;
+    ULONG Length;
     PWCHAR Buffer;
     USHORT Index;
 
@@ -56,6 +56,11 @@ IopBuildInterfaceName(
                   ? ReferenceString->Length + (USHORT)sizeof(WCHAR)
                   : 0) +
              (USHORT)sizeof(WCHAR);
+    if (Length > MAXUSHORT)
+    {
+        RtlFreeUnicodeString(&GuidString);
+        return STATUS_INVALID_PARAMETER;
+    }
 
     Buffer = ExAllocatePoolZero(PagedPool, Length, TAG_IO_NAME);
     if (Buffer == NULL)
@@ -66,7 +71,7 @@ IopBuildInterfaceName(
 
     Name->Buffer = Buffer;
     Name->Length = 0;
-    Name->MaximumLength = Length;
+    Name->MaximumLength = (USHORT)Length;
 
     if (RegistryForm)
     {
@@ -120,18 +125,19 @@ IopBuildReferenceKeyName(
     _In_opt_ PCWSTR Suffix,
     _Out_ PUNICODE_STRING Name)
 {
-    USHORT Length;
+    ULONG Length;
     PWCHAR Buffer;
 
     Length = (USHORT)sizeof(WCHAR) +
              ((ReferenceString != NULL) ? ReferenceString->Length : 0) +
              (USHORT)((Suffix != NULL) ? wcslen(Suffix) * sizeof(WCHAR) : 0) +
              (USHORT)sizeof(WCHAR);
+    if (Length > MAXUSHORT) return STATUS_INVALID_PARAMETER;
 
     Buffer = ExAllocatePoolZero(PagedPool, Length, TAG_IO_NAME);
     if (Buffer == NULL) return STATUS_INSUFFICIENT_RESOURCES;
 
-    RtlInitEmptyUnicodeString(Name, Buffer, Length);
+    RtlInitEmptyUnicodeString(Name, Buffer, (USHORT)Length);
     RtlAppendUnicodeToString(Name, L"#");
     if (ReferenceString != NULL) RtlAppendUnicodeStringToString(Name, ReferenceString);
     if (Suffix != NULL) RtlAppendUnicodeToString(Name, Suffix);
@@ -162,31 +168,53 @@ IopReferenceFromLinkName(
 }
 
 /* The instances of one device and class share one link, named without their reference strings */
-static
-VOID
-IopGetInterfaceLinkObjectName(
-    _In_ PCUNICODE_STRING SymbolicLinkName,
-    _Out_ PUNICODE_STRING LinkObjectName)
-{
-    UNICODE_STRING Reference;
-
-    IopReferenceFromLinkName(SymbolicLinkName, &Reference);
-
-    *LinkObjectName = *SymbolicLinkName;
-    if (Reference.Buffer == NULL) return;
-
-    LinkObjectName->Length = (USHORT)((Reference.Buffer - 1 - SymbolicLinkName->Buffer) * sizeof(WCHAR));
-    LinkObjectName->MaximumLength = LinkObjectName->Length;
-}
-
 VOID
 IopSplitInterfaceLink(
     _In_ PCUNICODE_STRING SymbolicLinkName,
     _Out_ PUNICODE_STRING LinkObjectName,
     _Out_ PUNICODE_STRING ReferenceString)
 {
-    IopGetInterfaceLinkObjectName(SymbolicLinkName, LinkObjectName);
     IopReferenceFromLinkName(SymbolicLinkName, ReferenceString);
+
+    *LinkObjectName = *SymbolicLinkName;
+    if (ReferenceString->Buffer == NULL) return;
+
+    LinkObjectName->Length = (USHORT)((ReferenceString->Buffer - 1 - SymbolicLinkName->Buffer) * sizeof(WCHAR));
+    LinkObjectName->MaximumLength = LinkObjectName->Length;
+}
+
+/* The link lies in the directory of all logon sessions: \??\ would mean the one of the thread that changes the state */
+static
+PIOP_DEVICE_INTERFACE
+IopAllocateInterface(
+    _In_ PCUNICODE_STRING SymbolicLinkName)
+{
+    static const UNICODE_STRING Directory = RTL_CONSTANT_STRING(L"\\GLOBAL??\\");
+    const USHORT Prefix = sizeof(L"\\??\\") - sizeof(WCHAR);
+    PIOP_DEVICE_INTERFACE Interface;
+    UNICODE_STRING Reference;
+    UNICODE_STRING Base;
+    ULONG Length;
+
+    PAGED_CODE();
+
+    IopSplitInterfaceLink(SymbolicLinkName, &Base, &Reference);
+    ASSERT(Base.Length > Prefix);
+    Base.Buffer += Prefix / sizeof(WCHAR);
+    Base.Length -= Prefix;
+
+    Length = Directory.Length + Base.Length;
+    if (Length > UNICODE_STRING_MAX_BYTES) return NULL;
+
+    Interface = ExAllocatePoolZero(NonPagedPool, sizeof(*Interface) + Length, TAG_IO_NAME);
+    if (Interface == NULL) return NULL;
+
+    RtlInitEmptyUnicodeString(&Interface->LinkObjectName, (PWCHAR)(Interface + 1), (USHORT)Length);
+    RtlCopyUnicodeString(&Interface->LinkObjectName, &Directory);
+    RtlAppendUnicodeStringToString(&Interface->LinkObjectName, &Base);
+    ASSERT(Interface->LinkObjectName.Length == Length);
+
+    return Interface;
 }
 
 NTSTATUS
@@ -287,13 +315,9 @@ IopIsInterfaceLinkShared(
     _In_ PIOP_DEVICE_INTERFACE Interface)
 {
     PIOP_DEVICE_INTERFACE Other;
-    UNICODE_STRING OtherName;
-    UNICODE_STRING Name;
     PLIST_ENTRY Entry;
 
     ASSERT(IopDeviceInterfaceLock.Owner == KeGetCurrentThread());
-
-    IopGetInterfaceLinkObjectName(&Interface->SymbolicLinkName, &Name);
 
     for (Entry = IopDeviceInterfaceListHead.Flink; Entry != &IopDeviceInterfaceListHead; Entry = Entry->Flink)
     {
@@ -301,8 +325,7 @@ IopIsInterfaceLinkShared(
         if (Other == Interface || !Other->Enabled) continue;
         if (Other->PhysicalDeviceObject != Interface->PhysicalDeviceObject) continue;
 
-        IopGetInterfaceLinkObjectName(&Other->SymbolicLinkName, &OtherName);
-        if (RtlEqualUnicodeString(&OtherName, &Name, TRUE)) return TRUE;
+        if (RtlEqualUnicodeString(&Other->LinkObjectName, &Interface->LinkObjectName, TRUE)) return TRUE;
     }
 
     return FALSE;
@@ -312,16 +335,13 @@ VOID
 IopDropInterfaceLink(
     _In_ PIOP_DEVICE_INTERFACE Interface)
 {
-    UNICODE_STRING Name;
-
     PAGED_CODE();
     ASSERT(IopDeviceInterfaceLock.Owner == KeGetCurrentThread());
     ASSERT(!Interface->Enabled);
 
     if (IopIsInterfaceLinkShared(Interface)) return;
 
-    IopGetInterfaceLinkObjectName(&Interface->SymbolicLinkName, &Name);
-    IoDeleteSymbolicLink(&Name);
+    IoDeleteSymbolicLink(&Interface->LinkObjectName);
 }
 
 /* Every change of an interface is announced once, in order, and never inside another announcement of it */
@@ -598,9 +618,7 @@ IoRegisterDeviceInterface(
     ZwClose(ControlKey);
     ZwClose(InstanceKey);
 
-    NewInterface = ExAllocatePoolZero(NonPagedPool,
-                                      sizeof(IOP_DEVICE_INTERFACE),
-                                      TAG_IO_NAME);
+    NewInterface = IopAllocateInterface(&LinkName);
     if (NewInterface == NULL)
     {
         ExFreePoolWithTag(LinkName.Buffer, TAG_IO_NAME);
@@ -659,7 +677,6 @@ IopLinkDeviceInterface(
 {
     PDEVICE_OBJECT PhysicalDeviceObject = Interface->PhysicalDeviceObject;
     POBJECT_NAME_INFORMATION NameInfo;
-    UNICODE_STRING LinkObjectName;
     ULONG NameLength = 0;
     NTSTATUS Status;
 
@@ -694,9 +711,7 @@ IopLinkDeviceInterface(
         return Status;
     }
 
-    IopGetInterfaceLinkObjectName(&Interface->SymbolicLinkName, &LinkObjectName);
-
-    Status = IoCreateSymbolicLink(&LinkObjectName, &NameInfo->Name);
+    Status = IoCreateSymbolicLink(&Interface->LinkObjectName, &NameInfo->Name);
 
     ExFreePoolWithTag(NameInfo, TAG_IO_NAME);
 
