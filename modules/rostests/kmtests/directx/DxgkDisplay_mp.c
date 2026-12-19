@@ -166,9 +166,13 @@ static NTSTATUS APIENTRY MpStartDevice(_In_ PVOID MiniportDeviceContext, _In_ PD
                                        _In_ PDXGKRNL_INTERFACE DxgkInterface, _Out_ PULONG NumberOfVideoPresentSources,
                                        _Out_ PULONG NumberOfChildren)
 {
+    LONG Previous;
+
     UNREFERENCED_PARAMETER(MiniportDeviceContext);
     UNREFERENCED_PARAMETER(DxgkStartInfo);
 
+    Previous = InterlockedExchange(&DriverCapsQueries, 0);
+    ASSERT(Previous >= 0);
     Dxgk = *DxgkInterface;
     *NumberOfVideoPresentSources = 1;
     *NumberOfChildren = 1;

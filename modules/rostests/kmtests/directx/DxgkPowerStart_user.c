@@ -212,8 +212,13 @@ static PWSTR GetAdapterInterface(DEVINST Adapter, const GUID *Class)
     WCHAR InstanceId[MAX_DEVICE_ID_LEN];
     ULONG Length = 0;
     PWSTR List;
+    CONFIGRET Result;
 
-    ok_eq_ulong(CM_Get_Device_IDW(Adapter, InstanceId, RTL_NUMBER_OF(InstanceId), 0), CR_SUCCESS);
+    Result = CM_Get_Device_IDW(Adapter, InstanceId, RTL_NUMBER_OF(InstanceId), 0);
+    ok_eq_ulong(Result, (CONFIGRET)CR_SUCCESS);
+    if (Result != CR_SUCCESS)
+        return NULL;
+
     ok_eq_ulong(CM_Get_Device_Interface_List_SizeW(&Length, (LPGUID)Class, InstanceId,
                                                    CM_GET_DEVICE_INTERFACE_LIST_PRESENT), CR_SUCCESS);
     ok(Length > 1, "The adapter has no interface of the class\n");
@@ -264,6 +269,7 @@ static VOID TestDriverCapsQueries(DEVINST Device)
     PWSTR Interface;
     NTSTATUS Status;
 
+    ok_eq_ulong(QueryStep(CAPS_VALUE_QUERIES), 1UL);
     ok(Gdi != NULL, "Loading win32u failed: %lu\n", GetLastError());
     if (!Gdi)
         return;
@@ -295,7 +301,6 @@ static VOID TestDriverCapsQueries(DEVINST Device)
         ok_eq_hex(Status, STATUS_SUCCESS);
         if (NT_SUCCESS(Status))
         {
-            ok(QueryStep(CAPS_VALUE_QUERIES) != 0, "The miniport was never asked for its caps\n");
             QueryLeavesDriverCaps(QueryAdapterInfo, Open.hAdapter, KMTQAITYPE_WDDM_1_2_CAPS, &Caps12, sizeof(Caps12));
             QueryLeavesDriverCaps(QueryAdapterInfo, Open.hAdapter, KMTQAITYPE_WDDM_1_3_CAPS, &Caps13, sizeof(Caps13));
             Close.hAdapter = Open.hAdapter;
@@ -306,6 +311,37 @@ static VOID TestDriverCapsQueries(DEVINST Device)
     if (Interface)
         HeapFree(GetProcessHeap(), 0, Interface);
     FreeLibrary(Gdi);
+}
+
+static VOID TestDriverCapsRestart(DEVINST Adapter)
+{
+    ULONG Status = 0, Problem = 0;
+    CONFIGRET Result;
+    LONG Error;
+
+    Result = CM_Disable_DevNode(Adapter, CM_DISABLE_UI_NOT_OK);
+    ok_eq_ulong(Result, (CONFIGRET)CR_SUCCESS);
+    if (Result != CR_SUCCESS)
+        return;
+
+    Result = CM_Get_DevNode_Status(&Status, &Problem, Adapter, 0);
+    ok_eq_ulong(Result, (CONFIGRET)CR_SUCCESS);
+    if (Result == CR_SUCCESS)
+    {
+        ok(!(Status & DN_STARTED), "Disabled adapter still started, status %lx\n", Status);
+        ok_eq_ulong(Problem, (ULONG)CM_PROB_DISABLED);
+    }
+    ok_eq_ulong(QueryStep(CAPS_VALUE_QUERIES), 1UL);
+    Error = RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, ServiceKey, CAPS_VALUE_QUERIES);
+    ok_eq_long(Error, ERROR_SUCCESS);
+
+    Result = CM_Enable_DevNode(Adapter, 0);
+    ok_eq_ulong(Result, (CONFIGRET)CR_SUCCESS);
+    if (Result != CR_SUCCESS)
+        return;
+
+    CheckStarted(Adapter);
+    TestDriverCapsQueries(Adapter);
 }
 
 START_TEST(DxgkDriverCapsOnce)
@@ -330,6 +366,7 @@ START_TEST(DxgkDriverCapsOnce)
         {
             CheckStarted(Device.DevInst);
             TestDriverCapsQueries(Device.DevInst);
+            TestDriverCapsRestart(Device.DevInst);
         }
         Remove.Devices = Devices;
         Remove.Device = &Device;
