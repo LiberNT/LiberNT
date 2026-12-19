@@ -1987,6 +1987,7 @@ UINT WINAPI MsiEnableLogA( DWORD dwLogMode, const char *szLogFile, DWORD attribu
     return r;
 }
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
 static SRWLOCK log_lock = SRWLOCK_INIT;
 static DWORD log_mode, log_attributes;
 
@@ -2032,6 +2033,32 @@ UINT WINAPI MsiEnableLogW( DWORD dwLogMode, const WCHAR *szLogFile, DWORD attrib
     free( old );
     return ERROR_SUCCESS;
 }
+#else
+UINT WINAPI MsiEnableLogW( DWORD dwLogMode, const WCHAR *szLogFile, DWORD attributes )
+{
+    TRACE( "%#lx, %s, %#lx\n", dwLogMode, debugstr_w(szLogFile), attributes );
+
+    free(gszLogFile);
+    gszLogFile = NULL;
+    if (szLogFile)
+    {
+        HANDLE file;
+
+        if (!(attributes & INSTALLLOGATTRIBUTES_APPEND))
+            DeleteFileW(szLogFile);
+        file = CreateFileW(szLogFile, GENERIC_WRITE, FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, NULL);
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            gszLogFile = wcsdup(szLogFile);
+            CloseHandle(file);
+        }
+        else ERR( "unable to enable log %s (%lu)\n", debugstr_w(szLogFile), GetLastError() );
+    }
+
+    return ERROR_SUCCESS;
+}
+#endif
 
 UINT WINAPI MsiEnumComponentCostsA( MSIHANDLE handle, const char *component, DWORD index, INSTALLSTATE state,
                                     char *drive, DWORD *buflen, int *cost, int *temp )
