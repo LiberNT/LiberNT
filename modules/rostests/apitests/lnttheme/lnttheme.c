@@ -8137,6 +8137,54 @@ CheckTileTranslucency(HWND Backdrop, HWND Surface, POINT Glass, POINT Tile, PCST
        "--fill-tile (0x%06lx over black, 0x%06lx over white)\n", Name, TileMove, GlassMove, Black[1], White[1]);
 }
 
+#define CONTROL_CENTER_MEDIA_TIMER 0x59
+
+static ULONG *
+PrintControlCenterMediaButton(HWND Flyout, LONG Width, LONG Height, UINT Dpi, LONG *pSize)
+{
+    RECT Client;
+    HBITMAP Bitmap;
+    ULONG *Bits, *Button;
+    LONG Left = Width - MulDiv(12 + 12 + 34 + 32, Dpi, 96), Top = Height - MulDiv(12 + 32 + 8 + 76 - 22, Dpi, 96);
+    LONG Size = MulDiv(32, Dpi, 96);
+
+    *pSize = Size;
+    UpdateWindow(Flyout);
+    GetClientRect(Flyout, &Client);
+    Bits = PrintLauncher(Flyout, &Client, &Bitmap);
+    Button = Bits ? (ULONG *)HeapAlloc(GetProcessHeap(), 0, Size * Size * sizeof(ULONG)) : NULL;
+    for (LONG Y = 0; Button && Y < Size; Y++)
+    {
+        for (LONG X = 0; X < Size; X++)
+            Button[Y * Size + X] = Bits[(Top + Y) * Client.right + Left + X] & 0xFFFFFF;
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    return Button;
+}
+
+static VOID
+TestDockControlCenterMediaState(HWND Flyout, HWND Session, LONG Width, LONG Height, UINT Dpi)
+{
+    ULONG *Playing, *Paused;
+    LONG Size, Changed = 0;
+
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    Playing = PrintControlCenterMediaButton(Flyout, Width, Height, Dpi, &Size);
+    SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)5);
+    SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_MEDIA_TIMER, 0);
+    Paused = PrintControlCenterMediaButton(Flyout, Width, Height, Dpi, &Size);
+    ok(Playing && Paused, "The control centre could not be printed\n");
+    for (LONG i = 0; Playing && Paused && i < Size * Size; i++)
+        Changed += Playing[i] != Paused[i];
+    ok(Changed > 0, "The play button of the control centre's media card still shows pause after the session paused\n");
+    SetPropW(Session, L"LiberNTMediaStatus", (HANDLE)(ULONG_PTR)4);
+    if (Playing)
+        HeapFree(GetProcessHeap(), 0, Playing);
+    if (Paused)
+        HeapFree(GetProcessHeap(), 0, Paused);
+}
+
 static VOID
 TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
 {
@@ -8188,6 +8236,7 @@ TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
             ok(g_cMediaCommands == 1 && g_MediaCommands[0] == APPCOMMAND_MEDIA_PLAY_PAUSE,
                "The play button of the control centre's media card sent %u commands, the first %u\n", g_cMediaCommands,
                g_cMediaCommands ? g_MediaCommands[0] : 0);
+            TestDockControlCenterMediaState(Flyout, Session, Width, Height, Dpi);
         }
     }
     SendMessageW(Tray, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));
