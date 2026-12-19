@@ -427,6 +427,10 @@ typedef struct _VIDSCH_CONTEXT
     /* Dependent engines that take no new work until the hung engine of their group is reset. */
     volatile LONG64             ResetHoldNodes;
 
+    /* One engine reset at a time, its dependent engines included, and no adapter reset preparation during one. */
+    KEVENT                      EngineResetLock;
+    PKTHREAD                    EngineResetOwner;
+
     /* TRUE once VidSchInitialize has completed successfully. */
     BOOLEAN                     Initialized;
 

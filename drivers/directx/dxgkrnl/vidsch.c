@@ -3298,6 +3298,7 @@ VidSchInitialize(
     Ctx->Adapter = Adapter;
     Ctx->EngineCount = Adapter->NodeCount;
     ExInitializeFastMutex(&Ctx->LifecycleMutex);
+    KeInitializeEvent(&Ctx->EngineResetLock, SynchronizationEvent, TRUE);
     Ctx->LifecycleState = (LONG)VidSchSchedulerRunning;
     Ctx->CallbackState = 1;
 
@@ -5526,14 +5527,36 @@ VidSchpResetEngine(
     _In_ BOOLEAN          ResetDependents,
     _In_ BOOLEAN          HoldAfterReset);
 
+static VOID
+VidSchpAcquireEngineResetLock(
+    _In_ PVIDSCH_CONTEXT Ctx)
+{
+    PAGED_CODE();
+    (VOID)KeWaitForSingleObject(&Ctx->EngineResetLock, Executive, KernelMode, FALSE, NULL);
+    ASSERT(Ctx->EngineResetOwner == NULL);
+    Ctx->EngineResetOwner = KeGetCurrentThread();
+}
+
+static VOID
+VidSchpReleaseEngineResetLock(
+    _In_ PVIDSCH_CONTEXT Ctx)
+{
+    PAGED_CODE();
+    ASSERT(Ctx->EngineResetOwner == KeGetCurrentThread());
+    Ctx->EngineResetOwner = NULL;
+    (VOID)KeSetEvent(&Ctx->EngineResetLock, IO_NO_INCREMENT, FALSE);
+}
+
 static ULONGLONG
 VidSchpHoldResetGroup(
     _In_ PVIDSCH_CONTEXT Ctx,
     _In_ ULONGLONG Nodes)
 {
     LONG64 Previous;
-    LONG64 Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, 0, 0);
+    LONG64 Seen;
 
+    ASSERT(Ctx->EngineResetOwner == KeGetCurrentThread());
+    Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, 0, 0);
     do
     {
         Previous = Seen;
@@ -5557,6 +5580,8 @@ VidSchpReleaseResetGroup(
     LONG64 Seen;
     ULONG Node;
 
+    ASSERT(Ctx->EngineResetOwner == KeGetCurrentThread());
+    ASSERT((HeldNodes & ~GroupNodes) == 0);
     if (GroupNodes != 0)
     {
         Seen = InterlockedCompareExchange64(&Ctx->ResetHoldNodes, 0, 0);
@@ -5582,6 +5607,7 @@ VidSchpReleaseHeldEngines(
 {
     ULONG Node;
 
+    ASSERT(Ctx->EngineResetOwner == KeGetCurrentThread());
     for (Node = 0; Node < Ctx->EngineCount && Node < 64; ++Node)
     {
         PVIDSCH_ENGINE Engine = &Ctx->Engines[Node];
@@ -5704,7 +5730,27 @@ VidSchResetEngine(
     _In_ BOOLEAN          EndTdrDdiDeadline,
     _Out_opt_ PBOOLEAN    PagingAborted)
 {
-    return VidSchpResetEngine(Adapter, EngineOrdinal, EndTdrDdiDeadline, PagingAborted, TRUE, FALSE);
+    PVIDSCH_CONTEXT Ctx;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (PagingAborted != NULL)
+        *PagingAborted = FALSE;
+    if (Adapter == NULL)
+        return STATUS_INVALID_PARAMETER;
+    if (!VidSchpAcquireCall(Adapter))
+        return STATUS_DELETE_PENDING;
+    Ctx = (PVIDSCH_CONTEXT)Adapter->VidSchContext;
+    if (Ctx == NULL || !Ctx->Initialized)
+    {
+        VidSchpReleaseCall(Adapter);
+        return STATUS_NOT_SUPPORTED;
+    }
+    VidSchpAcquireEngineResetLock(Ctx);
+    Status = VidSchpResetEngine(Adapter, EngineOrdinal, EndTdrDdiDeadline, PagingAborted, TRUE, FALSE);
+    VidSchpReleaseEngineResetLock(Ctx);
+    VidSchpReleaseCall(Adapter);
+    return Status;
 }
 
 static NTSTATUS
@@ -5749,6 +5795,7 @@ VidSchpResetEngine(
         VidSchpReleaseCall(Adapter);
         return STATUS_NOT_SUPPORTED;
     }
+    ASSERT(Ctx->EngineResetOwner == KeGetCurrentThread());
     if (EngineOrdinal >= Ctx->EngineCount)
     {
         VidSchpReleaseCall(Adapter);
@@ -6122,17 +6169,20 @@ VidSchPrepareAdapterReset(
         return STATUS_NOT_SUPPORTED;
     }
 
+    VidSchpAcquireEngineResetLock(Ctx);
     ExAcquireFastMutex(&Ctx->LifecycleMutex);
     SchedulerState = VidSchpReadSchedulerState(Ctx);
     if (SchedulerState == VidSchSchedulerResetting)
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpReleaseEngineResetLock(Ctx);
         VidSchpReleaseCall(Adapter);
         return STATUS_DEVICE_BUSY;
     }
     if (SchedulerState == VidSchSchedulerStopping || SchedulerState == VidSchSchedulerError || SchedulerState == VidSchSchedulerUninitialized)
     {
         ExReleaseFastMutex(&Ctx->LifecycleMutex);
+        VidSchpReleaseEngineResetLock(Ctx);
         VidSchpReleaseCall(Adapter);
         return STATUS_INVALID_DEVICE_STATE;
     }
@@ -6155,6 +6205,7 @@ VidSchPrepareAdapterReset(
     if (!NT_SUCCESS(Status))
         Ctx->LifecycleState = (LONG)VidSchSchedulerError;
     ExReleaseFastMutex(&Ctx->LifecycleMutex);
+    VidSchpReleaseEngineResetLock(Ctx);
     if (!NT_SUCCESS(Status))
     {
         VidSchpReleaseCall(Adapter);
