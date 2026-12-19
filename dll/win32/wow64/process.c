@@ -62,7 +62,7 @@ static BOOL is_process_id_wow64( const CLIENT_ID *id )
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static SIZE_T get_environment_size( const WCHAR *env )
 {
     const WCHAR *end = env;
@@ -197,12 +197,12 @@ static RTL_USER_PROCESS_PARAMETERS *process_params_32to64( RTL_USER_PROCESS_PARA
 {
     UNICODE_STRING image, dllpath, curdir, cmdline, title, desktop, shell, runtime;
     RTL_USER_PROCESS_PARAMETERS *ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *env;
 #endif
 
     *params = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     env = get_native_environment( ULongToPtr( params32->Environment ) );
     if (RtlCreateProcessParametersEx( &ret, image_path_32to64( &image, &params32->ImagePathName ), unicode_str_32to64( &dllpath, &params32->DllPath ), unicode_str_32to64( &curdir, &params32->CurrentDirectory.DosPath ), unicode_str_32to64( &cmdline, &params32->CommandLine ), env ? env : ULongToPtr( params32->Environment ), unicode_str_32to64( &title, &params32->WindowTitle ), unicode_str_32to64( &desktop, &params32->Desktop ), unicode_str_32to64( &shell, &params32->ShellInfo ), unicode_str_32to64( &runtime, &params32->RuntimeInfo ), PROCESS_PARAMS_FLAG_NORMALIZED ))
     {
@@ -495,14 +495,14 @@ NTSTATUS WINAPI wow64_NtCreateThread( UINT *args )
     HANDLE process = get_handle( &args );
     CLIENT_ID32 *id32 = get_ptr( &args );
     I386_CONTEXT *context = get_ptr( &args );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG *initial_teb32 = get_ptr( &args );
 #else
     void *initial_teb = get_ptr( &args );
 #endif
     BOOLEAN suspended = get_ulong( &args );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct object_attr64 attr;
     INITIAL_TEB teb;
     CLIENT_ID id;
@@ -619,7 +619,7 @@ NTSTATUS WINAPI wow64_NtCreateUserProcess( UINT *args )
     NTSTATUS status;
 
     *process_handle_ptr = *thread_handle_ptr = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     memset( &info, 0, sizeof(info) );
     info.Size = sizeof(info);
     info.State = info32->State;
@@ -759,7 +759,7 @@ NTSTATUS WINAPI wow64_NtOpenThread( UINT *args )
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define PROCESS_HANDLE_TRACING_MAX_STACKS 16
 
 typedef struct _POOLED_USAGE_AND_LIMITS
@@ -1004,7 +1004,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationProcess( UINT *args )
     switch (class)
     {
     case ProcessBasicInformation:  /* PROCESS_BASIC_INFORMATION */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (len == sizeof(PROCESS_BASIC_INFORMATION32) || len == sizeof(PROCESS_EXTENDED_BASIC_INFORMATION32))
         {
             PROCESS_EXTENDED_BASIC_INFORMATION info;
@@ -1059,14 +1059,14 @@ NTSTATUS WINAPI wow64_NtQueryInformationProcess( UINT *args )
 #endif
 
     case ProcessIoCounters:  /* IO_COUNTERS */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     case ProcessTimes:  /* KERNEL_USER_TIMES */
 #endif
     case ProcessDefaultHardErrorMode:  /* ULONG */
     case ProcessPriorityClass:  /* PROCESS_PRIORITY_CLASS */
     case ProcessPriorityBoost:  /* ULONG */
     case ProcessHandleCount:  /* ULONG */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ProcessMitigationPolicy:  /* ULONG policy, ULONG flags */
     case ProcessHandleCheckingMode:  /* ULONG */
     case ProcessLdtInformation:  /* PROCESS_LDT_INFORMATION */
@@ -1084,13 +1084,13 @@ NTSTATUS WINAPI wow64_NtQueryInformationProcess( UINT *args )
     case ProcessDebugFlags:  /* ULONG */
     case ProcessExecuteFlags:  /* ULONG */
     case ProcessCookie:  /* ULONG */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     case ProcessCycleTime:  /* PROCESS_CYCLE_TIME_INFORMATION */
 #endif
         /* FIXME: check buffer alignment */
         return NtQueryInformationProcess( handle, class, ptr, len, retlen );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ProcessTimes:  /* KERNEL_USER_TIMES */
     case ProcessCycleTime:  /* PROCESS_CYCLE_TIME_INFORMATION */
         return query_info_through_buffer( handle, class, FALSE, ptr, len, retlen, len );
@@ -1220,7 +1220,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationProcess( UINT *args )
 #endif
 
     case ProcessVmCounters:  /* VM_COUNTERS_EX */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (len == sizeof(VM_COUNTERS32) || len == sizeof(VM_COUNTERS_EX32) || len == sizeof(VM_COUNTERS_EX2_32))
         {
             VM_COUNTERS_EX2 info;
@@ -1254,7 +1254,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationProcess( UINT *args )
         return STATUS_INFO_LENGTH_MISMATCH;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ProcessDebugPort:  /* ULONG_PTR */
         {
             const ULONG delta = sizeof(ULONG_PTR) - sizeof(ULONG);
@@ -1303,7 +1303,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationProcess( UINT *args )
             UNICODE_STRING *str = Wow64AllocateTemp( size );
             UNICODE_STRING32 *str32 = ptr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!(status = NtQueryInformationProcess( handle, class, str, size, &retsize )))
             {
                 if (retlen) *retlen = retsize + sizeof(UNICODE_STRING32) - sizeof(UNICODE_STRING);
@@ -1328,7 +1328,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationProcess( UINT *args )
         }
 
     case ProcessImageInformation:  /* SECTION_IMAGE_INFORMATION */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             const ULONG delta = sizeof(SECTION_IMAGE_INFORMATION) - sizeof(SECTION_IMAGE_INFORMATION32);
             SECTION_IMAGE_INFORMATION info;
@@ -1359,7 +1359,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationProcess( UINT *args )
 #endif
 
     default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FIXME( "wow64_NtQueryInformationProcess: unsupported class %u\n", class );
 #else
         FIXME( "unsupported class %u\n", class );
@@ -1389,7 +1389,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationThread( UINT *args )
         THREAD_BASIC_INFORMATION32 info32;
         THREAD_BASIC_INFORMATION info;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ptr) status = STATUS_INVALID_PARAMETER;
         else if (len != sizeof(info32)) status = STATUS_INFO_LENGTH_MISMATCH;
         else if (!(status = NtQueryInformationThread( handle, class, &info, sizeof(info), NULL )))
@@ -1425,7 +1425,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationThread( UINT *args )
 #endif
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ThreadTimes:  /* KERNEL_USER_TIMES */
     case ThreadCycleTime:  /* THREAD_CYCLE_TIME_INFORMATION */
         return query_info_through_buffer( handle, class, TRUE, ptr, len, retlen, len );
@@ -1502,7 +1502,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationThread( UINT *args )
     }
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     case ThreadTimes:  /* KERNEL_USER_TIMES */
 #endif
     case ThreadEnableAlignmentFaultFixup:  /* set only */
@@ -1513,10 +1513,10 @@ NTSTATUS WINAPI wow64_NtQueryInformationThread( UINT *args )
     case ThreadSuspendCount:  /* ULONG */
     case ThreadPriorityBoost:   /* ULONG */
     case ThreadIdealProcessorEx: /* PROCESSOR_NUMBER */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     case ThreadCycleTime:  /* THREAD_CYCLE_TIME_INFORMATION */
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ThreadBreakOnTermination:  /* ULONG */
     case ThreadIoPriority:  /* ULONG */
     case ThreadPagePriority:  /* PAGE_PRIORITY_INFORMATION */
@@ -1534,7 +1534,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationThread( UINT *args )
         /* FIXME: check buffer alignment */
         return NtQueryInformationThread( handle, class, ptr, len, retlen );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ThreadSystemThreadInformation:  /* SYSTEM_THREAD_INFORMATION */
     {
         SYSTEM_THREAD_INFORMATION info;
@@ -1567,14 +1567,14 @@ NTSTATUS WINAPI wow64_NtQueryInformationThread( UINT *args )
     }
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     case ThreadAffinityMask:  /* ULONG_PTR */
 #endif
     case ThreadQuerySetWin32StartAddress:  /* PRTL_THREAD_START_ROUTINE */
     {
         ULONG_PTR data;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         const ULONG delta = sizeof(ULONG_PTR) - sizeof(ULONG);
         ULONG size = 0;
 
@@ -1605,7 +1605,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationThread( UINT *args )
     {
         GROUP_AFFINITY info;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!ptr) return STATUS_INVALID_PARAMETER;
         if (len != sizeof(GROUP_AFFINITY32)) return STATUS_INFO_LENGTH_MISMATCH;
         if (!(status = NtQueryInformationThread( handle, class, &info, sizeof(info), NULL )))
@@ -1653,7 +1653,7 @@ NTSTATUS WINAPI wow64_NtQueryInformationThread( UINT *args )
     }
 
     default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FIXME( "wow64_NtQueryInformationThread: unsupported class %u\n", class );
 #else
         FIXME( "unsupported class %u\n", class );
@@ -1768,7 +1768,7 @@ NTSTATUS WINAPI wow64_NtSetInformationProcess( UINT *args )
     case ProcessPowerThrottlingState:   /* PROCESS_POWER_THROTTLING_STATE */
     case ProcessLeapSecondInformation:   /* PROCESS_LEAP_SECOND_INFO */
     case ProcessWineGrantAdminToken:   /* NULL */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ProcessHandleCheckingMode:  /* ULONG */
     case ProcessRaisePriority:  /* ULONG */
     case ProcessLdtInformation:  /* PROCESS_LDT_INFORMATION */
@@ -1785,7 +1785,7 @@ NTSTATUS WINAPI wow64_NtSetInformationProcess( UINT *args )
 #endif
         return NtSetInformationProcess( handle, class, ptr, len );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ProcessQuotaLimits:  /* QUOTA_LIMITS or QUOTA_LIMITS_EX */
         if (len != sizeof(QUOTA_LIMITS32) && len != sizeof(QUOTA_LIMITS_EX32)) return STATUS_INFO_LENGTH_MISMATCH;
         {
@@ -1854,7 +1854,7 @@ NTSTATUS WINAPI wow64_NtSetInformationProcess( UINT *args )
         else return STATUS_INFO_LENGTH_MISMATCH;
 
     case ProcessAffinityMask:   /* ULONG_PTR */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             if (!ptr) return STATUS_ACCESS_VIOLATION;
             if (len == sizeof(ULONG))
@@ -1933,7 +1933,7 @@ NTSTATUS WINAPI wow64_NtSetInformationProcess( UINT *args )
         else return STATUS_INFO_LENGTH_MISMATCH;
 
     default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FIXME( "wow64_NtSetInformationProcess: unsupported class %u\n", class );
 #else
         FIXME( "unsupported class %u\n", class );
@@ -1963,7 +1963,7 @@ NTSTATUS WINAPI wow64_NtSetInformationThread( UINT *args )
     case ThreadPowerThrottlingState:  /* THREAD_POWER_THROTTLING_STATE */
     case ThreadIdealProcessor:   /* ULONG */
     case ThreadPriorityBoost:   /* ULONG */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ThreadBreakOnTermination:  /* ULONG */
     case ThreadSwitchLegacyState:  /* ULONG */
     case ThreadCSwitchPmu:  /* not supported */
@@ -1981,7 +1981,7 @@ NTSTATUS WINAPI wow64_NtSetInformationThread( UINT *args )
 #endif
         return NtSetInformationThread( handle, class, ptr, len );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case ThreadSetTlsArrayAddress:  /* PVOID */
     case ThreadAttachContainer:  /* HANDLE */
     {
@@ -1995,7 +1995,7 @@ NTSTATUS WINAPI wow64_NtSetInformationThread( UINT *args )
 #endif
 
     case ThreadImpersonationToken:   /* HANDLE */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (len != sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
         if ((ULONG_PTR)ptr & (sizeof(ULONG) - 1)) return STATUS_DATATYPE_MISALIGNMENT;
 #endif
@@ -2008,7 +2008,7 @@ NTSTATUS WINAPI wow64_NtSetInformationThread( UINT *args )
 
     case ThreadAffinityMask:  /* ULONG_PTR */
     case ThreadQuerySetWin32StartAddress:   /* PRTL_THREAD_START_ROUTINE */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (len != sizeof(ULONG)) return STATUS_INFO_LENGTH_MISMATCH;
         if ((ULONG_PTR)ptr & (sizeof(ULONG) - 1)) return STATUS_DATATYPE_MISALIGNMENT;
 #endif
@@ -2024,7 +2024,7 @@ NTSTATUS WINAPI wow64_NtSetInformationThread( UINT *args )
         return STATUS_INVALID_INFO_CLASS;
 
     case ThreadGroupInformation:   /* GROUP_AFFINITY */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (len != sizeof(GROUP_AFFINITY32)) return STATUS_INFO_LENGTH_MISMATCH;
         if ((ULONG_PTR)ptr & (sizeof(ULONG) - 1)) return STATUS_DATATYPE_MISALIGNMENT;
 #endif
@@ -2051,7 +2051,7 @@ NTSTATUS WINAPI wow64_NtSetInformationThread( UINT *args )
         else return STATUS_INFO_LENGTH_MISMATCH;
 
     default:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         FIXME( "wow64_NtSetInformationThread: unsupported class %u\n", class );
 #else
         FIXME( "unsupported class %u\n", class );
@@ -2092,7 +2092,7 @@ NTSTATUS WINAPI wow64_NtSuspendThread( UINT *args )
     HANDLE handle = get_handle( &args );
     ULONG *count = get_ptr( &args );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return Wow64SuspendLocalThread( handle, count );
 #else
     return NtSuspendThread( handle, count );
@@ -2100,7 +2100,7 @@ NTSTATUS WINAPI wow64_NtSuspendThread( UINT *args )
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void wait_other_threads(void)
 {
     THREAD_BASIC_INFORMATION info;
@@ -2133,7 +2133,7 @@ NTSTATUS WINAPI wow64_NtTerminateProcess( UINT *args )
 
     if (!handle && pBTCpuProcessTerm) pBTCpuProcessTerm( handle, FALSE, 0 );
     status = NtTerminateProcess( handle, exit_code );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!handle && !status) wait_other_threads();
 #endif
     if (!handle && pBTCpuProcessTerm) pBTCpuProcessTerm( handle, TRUE, status );
@@ -2149,7 +2149,7 @@ NTSTATUS WINAPI wow64_NtTerminateThread( UINT *args )
     HANDLE handle = get_handle( &args );
     LONG exit_code = get_ulong( &args );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (pBTCpuThreadTerm) pBTCpuThreadTerm( handle ? handle : GetCurrentThread(), exit_code );
 #else
     if (pBTCpuThreadTerm) pBTCpuThreadTerm( handle, exit_code );

@@ -18,7 +18,7 @@
  */
 
 #include "private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "appmodel.h"
 #endif
 #include "wine/debug.h"
@@ -298,7 +298,7 @@ static HRESULT WINAPI application_data_statics_get_Current( IApplicationDataStat
 {
     struct application_data *impl;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UINT32 length = 0;
     LONG error;
 #endif
@@ -306,7 +306,7 @@ static HRESULT WINAPI application_data_statics_get_Current( IApplicationDataStat
     TRACE( "iface %p, value %p\n", iface, value );
 
     if (!value) return E_INVALIDARG;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *value = NULL;
     if ((error = GetCurrentPackageFullName( &length, NULL )) == APPMODEL_ERROR_NO_PACKAGE)
         return HRESULT_FROM_WIN32( error );

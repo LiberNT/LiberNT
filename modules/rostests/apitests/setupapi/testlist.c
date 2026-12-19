@@ -66,6 +66,7 @@ extern void func_ReenumerateFlags(void);
 extern void func_ServiceFilterNoLegacyNode(void);
 extern void func_SoftwareComponent(void);
 extern void func_SetupCommitFileQueue(void);
+extern void func_UsbCyclePort(void);
 extern void func_SetupDiInstallClassExA(void);
 extern void func_SetupDiInterfaceSubkeys(void);
 extern void func_SetupDiOpenDeviceInterface(void);
@@ -145,6 +146,7 @@ const struct test winetest_testlist[] =
     { "ServiceFilterNoLegacyNode", func_ServiceFilterNoLegacyNode },
     { "SoftwareComponent", func_SoftwareComponent },
     { "SetupCommitFileQueue", func_SetupCommitFileQueue },
+    { "UsbCyclePort", func_UsbCyclePort },
     { "SetupDiInstallClassExA", func_SetupDiInstallClassExA},
     { "SetupDiInterfaceSubkeys", func_SetupDiInterfaceSubkeys },
     { "SetupDiOpenDeviceInterface", func_SetupDiOpenDeviceInterface },

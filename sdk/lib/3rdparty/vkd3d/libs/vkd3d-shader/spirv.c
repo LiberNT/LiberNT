@@ -8137,7 +8137,7 @@ static void spirv_compiler_emit_f16tof32(struct spirv_compiler *compiler,
 static void spirv_compiler_emit_f32tof16(struct spirv_compiler *compiler,
         const struct vkd3d_shader_instruction *instruction)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
     const struct vsir_dst_operand *dst = instruction->dst;
     uint32_t type_id, bool_id, bits_id, sign_id, magnitude_id, exponent_id, mantissa_id;

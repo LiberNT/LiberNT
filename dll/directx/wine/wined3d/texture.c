@@ -982,7 +982,7 @@ HRESULT CDECL wined3d_texture_update_desc(struct wined3d_texture *texture,
     return WINED3D_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT CDECL wined3d_texture_set_planar_memory(struct wined3d_texture *texture,
         unsigned int sub_resource_idx, const struct wined3d_planar_memory_desc *desc,
         BOOL synchronize)
@@ -1718,7 +1718,7 @@ HRESULT CDECL wined3d_device_context_blt(struct wined3d_device_context *context,
     return WINED3D_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT CDECL wined3d_texture_set_yuv_color_space(struct wined3d_texture *texture,
         enum wined3d_yuv_color_space color_space)
 {
@@ -2191,7 +2191,7 @@ void wined3d_texture_update_sub_resource(struct wined3d_texture *texture, unsign
     uint32_t location = WINED3D_LOCATION_TEXTURE_RGB;
     struct wined3d_box src_box;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (texture->resource.device->wined3d->flags & WINED3D_NO3D)
         location = WINED3D_LOCATION_SYSMEM;
 #endif
@@ -2265,7 +2265,7 @@ static void wined3d_texture_no3d_upload_data(struct wined3d_context *context,
         struct wined3d_texture *dst_texture, unsigned int dst_sub_resource_idx, unsigned int dst_location,
         unsigned int dst_x, unsigned int dst_y, unsigned int dst_z)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const struct wined3d_format *format = dst_texture->resource.format;
     unsigned int level = dst_sub_resource_idx % dst_texture->level_count;
     unsigned int dst_row_pitch, dst_slice_pitch;
@@ -2355,7 +2355,7 @@ HRESULT wined3d_texture_no3d_init(struct wined3d_texture *texture_no3d, struct w
         const struct wined3d_resource_desc *desc, unsigned int layer_count, unsigned int level_count,
         uint32_t flags, void *parent, const struct wined3d_parent_ops *parent_ops)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned int sub_resource_count, i;
     HRESULT hr;
 #endif
@@ -2365,7 +2365,7 @@ HRESULT wined3d_texture_no3d_init(struct wined3d_texture *texture_no3d, struct w
             texture_no3d, device, desc, layer_count,
             level_count, flags, parent, parent_ops);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = wined3d_texture_init(texture_no3d, desc, layer_count, level_count, flags, device, parent, parent_ops, &texture_no3d[1], &wined3d_texture_no3d_ops)))
         return hr;
 

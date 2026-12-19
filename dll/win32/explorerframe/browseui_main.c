@@ -29,7 +29,7 @@
 #include "winbase.h"
 #include "winreg.h"
 #include "shlguid.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "shlguid_undoc.h"
 #endif
 #include "rpcproxy.h"
@@ -51,15 +51,15 @@ static const struct {
     REFCLSID clsid;
     LPFNCONSTRUCTOR ctor;
 } ClassesTable[] = {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     {&CLSID_ACLMulti, ACLMulti_Constructor},
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     {&CLSID_ProgressDialog, ProgressDialog_Constructor},
 #endif
     {&CLSID_CompCatCacheDaemon, CompCatCacheDaemon_Constructor},
     {&CLSID_DeskBarApp, DeskBarApp_Constructor},
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     {&CLSID_ACListISF, ACLShellSource_Constructor},
 #endif
     {NULL, NULL}
@@ -156,7 +156,7 @@ static const IClassFactoryVtbl ClassFactoryVtbl = {
 static HRESULT ClassFactory_Constructor(LPFNCONSTRUCTOR ctor, LPVOID *ppvOut)
 {
     ClassFactory *This = malloc(sizeof(*This));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!This)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

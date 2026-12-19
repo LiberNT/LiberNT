@@ -4735,6 +4735,13 @@ BOOL StartMenu2_IsVisible(VOID)
     return Kickoff_IsVisible() || (g_pStartMenu2 && g_pStartMenu2->IsMenuVisible());
 }
 
+VOID StartMenu2_ClearHistory(VOID)
+{
+    SHAddToRecentDocs(SHARD_PIDL, NULL);
+    SHDeleteKeyW(HKEY_CURRENT_USER, L"Software\\ReactOS\\StartMenu2\\RecentApps");
+    /* TODO: clear the jump lists too, as the policy that calls this documents */
+}
+
 VOID StartMenu2_RecordUsage(IN HWND hWnd)
 {
     DWORD dwProcessId;

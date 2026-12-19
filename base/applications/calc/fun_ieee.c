@@ -387,7 +387,7 @@ static __int64 cbrti(__int64 x) {
 void rpn_cbrt(calc_number_t *c)
 {
     if (calc.base == IDC_RADIO_DEC)
-#if defined(__GNUC__) && !defined(__REACTOS__)
+#if defined(__GNUC__) && !defined(__LIBERNT__)
         c->f = cbrt(c->f);
 #else
         c->f = pow(c->f,1./3.);

@@ -4363,11 +4363,12 @@ MiSegmentReadCluster(
 }
 
 NTSTATUS
-MiSegmentFaultIn(
+MiSegmentFaultInEx(
     _Inout_ PMI_SEGMENT Segment,
     _In_ ULONG64 Page,
     _In_ ULONG ReadAhead,
-    _Out_opt_ PBOOLEAN InPage)
+    _Out_opt_ PBOOLEAN InPage,
+    _Inout_opt_ PMI_FAULT_TRACE Trace)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN Read = FALSE;
@@ -4385,14 +4386,16 @@ MiSegmentFaultIn(
     else
     {
         PMI_PTE Proto = MiSegmentProto(Segment, Page);
-        MI_SOFT_KIND Kind = MiSoftKind(MiArchPteRead(Proto));
+        MI_PTE Original = MiArchPteRead(Proto);
+        MI_SOFT_KIND Kind = MiSoftKind(Original);
         ULONG64 Last = MiSegmentPages(Segment);
 
         if (Last - Page > (ULONG64)ReadAhead + 1)
             Last = Page + ReadAhead + 1;
         if (Kind != MiSoftResident && Kind != MiSoftTransition)
         {
-            if (MiSegmentReadCluster(Segment, Page, Last, ~0ULL) != 0)
+            ULONG Pages = MiSegmentReadCluster(Segment, Page, Last, ~0ULL);
+            if (Pages != 0)
             {
                 Read = TRUE;
             }
@@ -4405,6 +4408,25 @@ MiSegmentFaultIn(
                     MiSegmentReleasePage(Segment, Proto, Frame);
                 }
             }
+            if (Trace && NT_SUCCESS(Status))
+            {
+                Trace->Kind = Kind;
+                if (Read)
+                {
+                    MI_ASSERT(Kind == MiSoftSubsection || Kind == MiSoftPageFile);
+                    Trace->Bytes = Pages ? Pages * PAGE_SIZE : PAGE_SIZE;
+                    if (Kind == MiSoftSubsection)
+                    {
+                        Trace->Offset = MiSoftValue(Original) << MI_SECTOR_SHIFT;
+                        Trace->File = MiKmSegmentFile(Segment);
+                    }
+                    else
+                    {
+                        Trace->Offset = MiSoftValue(Original) << PAGE_SHIFT;
+                        Trace->File = MiKmPagingFile(MiSystemGetPageFile(Segment->System));
+                    }
+                }
+            }
         }
     }
     MiSegmentUnlockAfterRead(Segment);
@@ -4412,6 +4434,16 @@ MiSegmentFaultIn(
     if (InPage != NULL)
         *InPage = Read;
     return Status;
+}
+
+NTSTATUS
+MiSegmentFaultIn(
+    _Inout_ PMI_SEGMENT Segment,
+    _In_ ULONG64 Page,
+    _In_ ULONG ReadAhead,
+    _Out_opt_ PBOOLEAN InPage)
+{
+    return MiSegmentFaultInEx(Segment, Page, ReadAhead, InPage, NULL);
 }
 
 static

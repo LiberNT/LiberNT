@@ -20842,7 +20842,7 @@ static void test_uint_shader_instructions(void)
         {&ps_f16tof32, {0xffff0000, 0xffff3c00, 0xffff5640, 0xffff5bd0}, {0, 1, 100, 250}},
 
         {&ps_f32tof16, {0, BITS_1_0, BITS_N1_0, 0x44268000}, {0, 0x3c00, 0xbc00, 0x6134}},
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {&ps_f32tof16, {0x33000000, 0x33000001, 0x33800000, 0x387fc000}, {0, 0, 0x0001, 0x03ff}},
         {&ps_f32tof16, {0x387fe000, 0x38800000, 0x00000001, 0x80000001}, {0x03ff, 0x0400, 0, 0x8000}},
         {&ps_f32tof16, {0x3f800fff, 0x3f801000, 0x3f801001, 0x3f803000}, {0x3c00, 0x3c00, 0x3c00, 0x3c01}},
@@ -37603,7 +37603,7 @@ START_TEST(d3d11)
         return;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((wined3d = GetModuleHandleA("d3dwine.dll")))
 #else
     if ((wined3d = GetModuleHandleA("wined3d.dll")))
