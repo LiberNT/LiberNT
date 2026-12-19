@@ -235,7 +235,7 @@ void __cdecl ept_map(handle_t h,
             (entry->iface.SyntaxVersion.MinorVersion >= iface.SyntaxVersion.MinorVersion) &&
             !memcmp(&entry->syntax, &syntax, sizeof(syntax)) &&
             !strcmp(entry->protseq, protseq) &&
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* MS-RPCE ept_map: a NULL object in the query specifies no object
              * UUID, so it is not a filter, and an entry registered with the
              * nil object UUID matches any object UUID */

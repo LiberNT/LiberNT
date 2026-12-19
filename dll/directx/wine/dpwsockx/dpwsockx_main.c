@@ -1016,7 +1016,7 @@ static HRESULT DPWS_SendImpl( DPWS_DATA *dpwsData, DPWS_PLAYER *player, SGBUFFER
                               DWORD bufferCount, DWORD messageSize, BOOL guaranteed, BOOL system )
 {
     DPWS_CONNECTION_REF *connectionRef;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DPWS_OUT_CONNECTION *failedConnection = NULL;
 #endif
     DPSP_MSG_HEADER header = { 0 };
@@ -1082,7 +1082,7 @@ static HRESULT DPWS_SendImpl( DPWS_DATA *dpwsData, DPWS_PLAYER *player, SGBUFFER
                 if ( WSAGetLastError() != WSA_IO_PENDING )
                 {
                     ERR( "WSASend() failed\n" );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     sendResult = DPERR_UNAVAILABLE;
                     failedConnection = connection;
                     break;
@@ -1103,7 +1103,7 @@ static HRESULT DPWS_SendImpl( DPWS_DATA *dpwsData, DPWS_PLAYER *player, SGBUFFER
                 if ( WSAGetLastError() != WSA_IO_PENDING )
                 {
                     ERR( "WSASendTo() failed\n" );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     sendResult = DPERR_UNAVAILABLE;
                     failedConnection = connection;
                     break;
@@ -1128,7 +1128,7 @@ static HRESULT DPWS_SendImpl( DPWS_DATA *dpwsData, DPWS_PLAYER *player, SGBUFFER
         if ( connection->key.guaranteed != guaranteed )
             continue;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* the failed send and everything past it in the same iteration order were never posted */
         if ( connection == failedConnection )
             break;
