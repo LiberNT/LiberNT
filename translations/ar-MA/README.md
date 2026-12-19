@@ -7,7 +7,7 @@
 </p>
 
 > [!IMPORTANT]
-> نظام LiberNT قيد التطوير النشط. النسخ المتوفرة في صفحة [Releases](https://github.com/LiberNT/LiberNT/releases) هي إصدارات تجريبية من نوع Debug مخصصة للاختبار: شغّلها في آلة افتراضية أو على جهاز احتياطي، وليس على حاسوب تعتمد عليه.
+> نظام LiberNT قيد التطوير النشط. النسخ المتوفرة في صفحتي [تنزيل LiberNT](https://libernt.com/download) و[Releases](https://github.com/LiberNT/LiberNT/releases) هي إصدارات تجريبية مخصصة للاختبار: شغّلها في آلة افتراضية أو على جهاز احتياطي، وليس على حاسوب تعتمد عليه.
 
 <div align="center">
 
@@ -29,7 +29,7 @@
 
 <br>
 
-[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logo=github&logoColor=white)](https://github.com/LiberNT/LiberNT/releases)
+[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logoColor=white)](https://libernt.com/download)
 
 </div>
 
@@ -107,7 +107,7 @@ LiberNT نظام تشغيل NT حر. والاسم يدل على ذلك: كلمة
 | **amd64** | ✓ | ✓ | Clang (الافتراضي) أو GCC |
 | **arm64** | ✓ | ✓ | يتضمن دعم Raspberry Pi |
 | **riscv64** | ✓ | ✓ | تُبنى صورة منفصلة للوحات JH7110 |
-| **i386** | | ✓ | x86 بمعمارية 32 بت |
+| **i386** | ✓ | ✓ | x86 بمعمارية 32 بت |
 
 تتضمن نسخ الإصدار أيضًا صورًا لـ PowerPC.
 
@@ -117,21 +117,23 @@ LiberNT نظام تشغيل NT حر. والاسم يدل على ذلك: كلمة
 
 ### الخطوة 1: تنزيل نسخة
 
-تأتي كل نسخة في صفحة [Releases](https://github.com/LiberNT/LiberNT/releases) على شكل ملف ZIP لكل صورة ومعمارية:
+اختر قرص الإعداد أو صورة القرص المثبّت مسبقًا لمعماريتك من صفحة [تنزيل LiberNT](https://libernt.com/download) أو صفحة [Releases](https://github.com/LiberNT/LiberNT/releases).
 
 | الملف | ما هو |
 | --- | --- |
-| ‎`LiberNT-…-<arch>-….iso`‎ | ‎`LiberNT.iso`‎، صورة قرص مضغوط تشغّل LiberNT أو تبدأ برنامج إعداد LiberNT |
-| ‎`LiberNT-img-…-<arch>-…zip`‎ | ‎`LiberNT.img`‎، قرص مثبّت عليه LiberNT مسبقًا |
+| ‎`.iso`‎ (يأتي أحيانًا داخل تنزيل ‎`bootcd-iso-….zip`‎) | صورة قرص مضغوط تشغّل LiberNT أو تبدأ برنامج إعداد LiberNT |
+| ‎`LiberNT-img-….zip`‎ | ملف ZIP يحتوي على ‎`LiberNT.img`‎، وهو قرص مثبّت عليه LiberNT مسبقًا |
 
 > [!NOTE]
 > هذه نسخ Debug مبنية بـ Clang، تنتجها GitHub Actions من الفرع ‎`master`‎.
+
+إذا كان اسم الملف المنزَّل ينتهي بـ ‎`.zip`‎، فاستخرجه مرة واحدة. على Windows، انقر بزر الفأرة الأيمن على ملف ZIP واختر **استخراج الكل**. على Linux، إذا كان ‎`unzip`‎ مثبّتًا، فشغّل ‎`unzip "name-of-your-download.zip"`‎ مع الاسم الفعلي للملف. استخدم ملف الصورة الناتج في الخطوات التالية.
 
 ### الخطوة 2: الإقلاع
 
 أسرع طريقة لتجربة LiberNT هي القرص المثبّت مسبقًا:
 
-1. فك ضغط ‎`LiberNT.img`‎ (أو ‎`LiberNT.vhd`‎)
+1. حدّد موقع صورة القرص المثبّت مسبقًا (‎`LiberNT.img`‎ أو ‎`LiberNT.vhd`‎ أو ‎`LiberNT.vhdx`‎).
 2. شغّله في آلة افتراضية مثل **QEMU**، أو استخدم ملف VHD في **VirtualBox** أو في آلة افتراضية **Hyper-V** من الجيل الأول. لا يقبل Hyper-V من الجيل الثاني إلا ‎`LiberNT.vhdx`‎، مع تعطيل الإقلاع الآمن
 3. أو اكتب ‎`LiberNT.img`‎ على وحدة USB أو بطاقة SD وأقلع الجهاز منها. يقلع عبر UEFI أو BIOS
 
@@ -140,7 +142,7 @@ LiberNT نظام تشغيل NT حر. والاسم يدل على ذلك: كلمة
 
 ### الخطوة 3: تثبيت LiberNT
 
-أقلع ‎`LiberNT.iso`‎ في آلة افتراضية أو على حاسوب، واتبع تعليمات **برنامج إعداد LiberNT**.
+في آلة افتراضية، صِل ملف ‎`.iso`‎ السليم بمحرك CD/DVD الافتراضي وأقلع منه. وعلى حاسوب، أقلع من وسيط أُنشئ من ملف ISO. ثم اتبع تعليمات **برنامج إعداد LiberNT**.
 
 يحمل القرص المثبّت مسبقًا أيضًا برنامج إعداد LiberNT. شغّل ‎`C:\<المعمارية>\libernt.exe`‎، مثلًا ‎`C:\arm64\libernt.exe`‎، لتثبيت LiberNT على قرص آخر من النظام قيد التشغيل.
 
@@ -148,6 +150,10 @@ LiberNT نظام تشغيل NT حر. والاسم يدل على ذلك: كلمة
 > يستطيع برنامج الإعداد حذف الأقسام وتهيئتها. انسخ احتياطيًا كل ما هو مهم على القرص الهدف قبل التثبيت.
 
 راجع [INSTALL.md](INSTALL.md) للاطلاع على دليل التثبيت الكامل.
+
+إذا فشل برنامج تثبيت أحد المكونات الاختيارية (Optional Components)، يُحتفظ بالملف المنزَّل الذي جرى التحقق منه في ‎`%TEMP%\LiberNT Components`‎ لاستكشاف الأخطاء وإصلاحها. ويُحذف الملف المنزَّل بعد نجاح التثبيت أو فشل التحقق.
+
+تتعرّف المكونات الاختيارية على بيئات تشغيل Visual C++ المثبّتة من خلال علامة السجل ‎`Installed`‎ الخاصة بكل معمارية، في أيٍّ من عرضَي السجل. وتستخدم إدخالات الكتالوج ‎`DetectVCRuntime = arm64`‎ أو ‎`x64`‎ أو ‎`x86`‎؛ وتحتفظ المكونات الأخرى بفحوص ‎`Detect`‎ القائمة على الملفات.
 
 ---
 
@@ -244,6 +250,10 @@ ninja liberntimg
 
 </div>
 
+عند تفعيل FEX على ARM64، تبني أهداف الصور مكتبتَي DLL للمحاكي x86 وx64 وتضمّهما؛ وهما جزءان إلزاميان من هذا الإعداد.
+
+تحتفظ الواجهة الخلفية ARM64EC بالاستيرادات الأصلية من NTDLL الخاصة بالمحمّل والسياق. وتستثني مكتبة الاستيراد الأصلية الخاصة بها ‎`DbgPrint`‎ و‎`sprintf`‎، اللتين ترتبطان بـ ‎`ntdll_chpe.dll`‎ مع ‎`__chkstk_arm64ec`‎. أبقِ مكتبة الاستيراد الأصلية قبل الجسر: فإعادة توجيه عمليات البحث التي يجريها محمّل الواجهة الخلفية عبر الجسر تُفسد التهيئة. ويتبع هذا الفصل [واجهة ARM64EC الثنائية (ABI)](https://learn.microsoft.com/en-us/cpp/build/arm64ec-windows-abi-conventions) المستقلة.
+
 | الأمر | ينشئ | استخدمه من أجل |
 | --- | --- | --- |
 | ‎`ninja liberntiso`‎ | ‎`LiberNT.iso`‎ | تثبيت LiberNT من صورة قرص مضغوط، في آلة افتراضية أو على حاسوب. |
@@ -328,17 +338,19 @@ LiberNT/
 
 التغييرات التي أُجريت في LiberNT محمية بحقوق النشر © 2026 لمساهمي LiberNT. وتحتفظ الشيفرة الموروثة وشيفرة الأطراف الثالثة بإشعارات حقوق النشر الخاصة بمؤلفيها. راجع [CREDITS.md](../../CREDITS.md).
 
+تغطي GPL الشيفرة لا العلامة. LiberNT™ وشعار LiberNT علامتان للمشروع، والأعمال الفنية في ‎`media/graphics/branding`‎ محمية بحقوق النشر لمؤلفها، وجميع الحقوق محفوظة. يوضح [TRADEMARK.md](../../TRADEMARK.md) ما يمكنك فعله بها دون استئذان: الإشارة إلى المشروع، وإعادة توزيع نسخة رسمية دون تعديل، ووضع رابط إلينا. أما النسخة المعدّلة فتحتاج إلى اسم خاص بها.
+
 LiberNT مشروع مستقل. وهو غير تابع لشركة Microsoft، ولا تؤيده ولا ترعاه. Windows® علامة تجارية مسجلة لشركة Microsoft Corporation.
 
 ---
 
 ## حول المشروع
 
-يبني LiberNT **مساهمو LiberNT**، وقد بدأه [Ahmed Arif](https://github.com/ahmedarif193) ويتولى صيانته [Ahmed Arif](https://github.com/ahmedarif193) و[Ostap Brehin](https://github.com/osbre) و[Vivyy](https://github.com/enginelesscc).
+يبني LiberNT **مساهمو LiberNT**، وقد بدأه [Ahmed Arif](https://github.com/ahmedarif193) ويتولى صيانته [Ahmed Arif](https://github.com/ahmedarif193) و[Ostap Brehin](https://github.com/osbre) و[Vivyy](https://github.com/enginelesscc) و[mikuta0407](https://github.com/mikuta0407).
 
 - [زُر منظمة LiberNT](https://github.com/LiberNT)
 - [الموقع الإلكتروني](https://libernt.com)
-- [نزّل أحدث نسخة](https://github.com/LiberNT/LiberNT/releases)
+- [نزّل أحدث نسخة](https://libernt.com/download)
 - [Wiki](https://github.com/LiberNT/LiberNT/wiki)
 - تحدّث معنا على [Discord](https://discord.gg/ETvp4kxHDZ) أو [Matrix](https://matrix.to/#/#libernt:matrix.org)
 

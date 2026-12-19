@@ -5,7 +5,7 @@
 </p>
 
 > [!IMPORTANT]
-> LiberNT est en plein développement. Les compilations de la page [Releases](https://github.com/LiberNT/LiberNT/releases) sont des préversions Debug destinées aux tests : lancez-les dans une machine virtuelle ou sur du matériel de rechange, pas sur un ordinateur dont vous dépendez.
+> LiberNT est en plein développement. Les compilations des pages [Téléchargement de LiberNT](https://libernt.com/download) et [Releases](https://github.com/LiberNT/LiberNT/releases) sont des préversions destinées aux tests : lancez-les dans une machine virtuelle ou sur du matériel de rechange, pas sur un ordinateur dont vous dépendez.
 
 <div align="center">
 
@@ -27,7 +27,7 @@
 
 <br>
 
-[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logo=github&logoColor=white)](https://github.com/LiberNT/LiberNT/releases)
+[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logoColor=white)](https://libernt.com/download)
 
 </div>
 
@@ -105,7 +105,7 @@ LiberNT apporte le matériel et les plateformes modernes à l'architecture NT.
 | **amd64** | ✓ | ✓ | Clang (par défaut) ou GCC |
 | **arm64** | ✓ | ✓ | Avec la prise en charge du Raspberry Pi |
 | **riscv64** | ✓ | ✓ | Une image distincte est compilée pour les cartes JH7110 |
-| **i386** | | ✓ | x86 32 bits |
+| **i386** | ✓ | ✓ | x86 32 bits |
 
 Les compilations publiées comprennent aussi des images PowerPC.
 
@@ -115,21 +115,23 @@ Les compilations publiées comprennent aussi des images PowerPC.
 
 ### Étape 1 : télécharger une compilation
 
-Chaque compilation de la page [Releases](https://github.com/LiberNT/LiberNT/releases) est fournie sous forme d'un fichier ZIP par image et par architecture :
+Choisissez le CD d'installation ou une image de disque préinstallé pour votre architecture sur la page [Téléchargement de LiberNT](https://libernt.com/download) ou [Releases](https://github.com/LiberNT/LiberNT/releases).
 
 | Fichier | Ce que c'est |
 | --- | --- |
-| `LiberNT-…-<arch>-….iso` | `LiberNT.iso`, une image de CD qui lance LiberNT ou démarre l'installation de LiberNT |
-| `LiberNT-img-…-<arch>-…zip` | `LiberNT.img`, un disque où LiberNT est déjà installé |
+| `.iso` (parfois dans un téléchargement `bootcd-iso-….zip`) | Une image de CD qui lance LiberNT ou démarre l'installation de LiberNT |
+| `LiberNT-img-….zip` | Un fichier ZIP qui contient `LiberNT.img`, un disque où LiberNT est déjà installé |
 
 > [!NOTE]
 > Ce sont des compilations Debug réalisées avec Clang par GitHub Actions à partir de la branche `master`.
+
+Si le téléchargement se termine par `.zip`, extrayez-le une fois. Sous Windows, faites un clic droit sur le ZIP et choisissez **Extraire tout**. Sous Linux, avec `unzip` installé, lancez `unzip "name-of-your-download.zip"` en remplaçant ce nom par celui du fichier téléchargé. Utilisez le fichier image obtenu dans les étapes ci-dessous.
 
 ### Étape 2 : la démarrer
 
 Le moyen le plus rapide d'essayer LiberNT est le disque préinstallé :
 
-1. Décompressez `LiberNT.img` (ou `LiberNT.vhd`)
+1. Repérez l'image du disque préinstallé (`LiberNT.img`, `LiberNT.vhd` ou `LiberNT.vhdx`).
 2. Lancez-le dans une machine virtuelle comme **QEMU**, ou utilisez le VHD dans **VirtualBox** ou dans une machine virtuelle **Hyper-V** de génération 1. Hyper-V génération 2 n'accepte que `LiberNT.vhdx`, avec le démarrage sécurisé désactivé
 3. Ou écrivez `LiberNT.img` sur une clé USB ou une carte SD et démarrez la machine dessus. Il démarre en UEFI ou en BIOS
 
@@ -138,7 +140,7 @@ Le moyen le plus rapide d'essayer LiberNT est le disque préinstallé :
 
 ### Étape 3 : installer LiberNT
 
-Démarrez `LiberNT.iso` dans une machine virtuelle ou sur un PC, et suivez les instructions de l'**installation de LiberNT**.
+Dans une machine virtuelle, associez le fichier `.iso` intact au lecteur de CD/DVD virtuel et démarrez dessus. Sur un PC, démarrez sur un support créé à partir de l'ISO. Suivez les instructions de l'**installation de LiberNT**.
 
 Le disque préinstallé contient aussi l'installation de LiberNT. Lancez `C:\<architecture>\libernt.exe`, par exemple `C:\arm64\libernt.exe`, pour installer LiberNT sur un autre disque depuis le système en cours d'exécution.
 
@@ -146,6 +148,10 @@ Le disque préinstallé contient aussi l'installation de LiberNT. Lancez `C:\<ar
 > L'installation peut supprimer et formater des partitions. Sauvegardez tout ce qui est important sur le disque cible avant d'installer.
 
 Consultez [INSTALL.md](INSTALL.md) pour le guide d'installation complet.
+
+Si le programme d'installation d'un composant facultatif échoue, son téléchargement vérifié est conservé dans `%TEMP%\LiberNT Components` pour le dépannage. Le paquet téléchargé est supprimé après une installation réussie ou un échec de la vérification.
+
+Les composants facultatifs reconnaissent les runtimes Visual C++ installés grâce à l'indicateur de registre `Installed` de chaque architecture, dans l'une ou l'autre vue du registre. Les entrées du catalogue utilisent `DetectVCRuntime = arm64`, `x64` ou `x86` ; les autres composants conservent les vérifications `Detect` fondées sur les fichiers.
 
 ---
 
@@ -217,6 +223,10 @@ Placez-vous dans le dossier de sortie et lancez Ninja avec la cible voulue :
 cd output-Clang-amd64-debug
 ninja liberntimg
 ```
+
+Lorsque FEX est activé sur ARM64, les cibles d'image compilent et incluent les DLL d'émulation x86 et x64 ; elles font obligatoirement partie de cette configuration.
+
+Le backend ARM64EC conserve les imports natifs de NTDLL pour le chargeur et le contexte. Sa bibliothèque d'import native exclut `DbgPrint` et `sprintf`, qui se lient à `ntdll_chpe.dll` avec `__chkstk_arm64ec`. Gardez la bibliothèque d'import native avant le pont : rediriger par le pont les recherches du chargeur du backend fait échouer l'initialisation. Cette séparation suit l'[ABI ARM64EC](https://learn.microsoft.com/en-us/cpp/build/arm64ec-windows-abi-conventions), qui est distincte.
 
 | Commande | Crée | Pour |
 | --- | --- | --- |
@@ -298,16 +308,18 @@ LiberNT est distribué sous la [GNU GPL 3.0](../../COPYING). Le code hérité d'
 
 Les modifications apportées dans LiberNT sont sous Copyright © 2026 les contributeurs de LiberNT. Le code hérité et tiers conserve les mentions de copyright de ses auteurs. Consultez [CREDITS.md](../../CREDITS.md).
 
+La GPL couvre le code, pas la marque. LiberNT™ et le logo LiberNT sont les marques du projet, et les illustrations de `media/graphics/branding` sont sous copyright de leur auteur, tous droits réservés. [TRADEMARK.md](../../TRADEMARK.md) indique ce que vous pouvez en faire sans demander : parler du projet, redistribuer une compilation officielle sans modification, mettre un lien vers nous. Une compilation modifiée doit porter son propre nom.
+
 LiberNT est un projet indépendant. Il n'est ni affilié à Microsoft, ni approuvé, ni parrainé par Microsoft. Windows® est une marque déposée de Microsoft Corporation.
 
 ---
 
 ## À propos
 
-LiberNT est développé par les **contributeurs de LiberNT** ; il a été lancé par [Ahmed Arif](https://github.com/ahmedarif193) et est maintenu par [Ahmed Arif](https://github.com/ahmedarif193), [Ostap Brehin](https://github.com/osbre) et [Vivyy](https://github.com/enginelesscc).
+LiberNT est développé par les **contributeurs de LiberNT** ; il a été lancé par [Ahmed Arif](https://github.com/ahmedarif193) et est maintenu par [Ahmed Arif](https://github.com/ahmedarif193), [Ostap Brehin](https://github.com/osbre), [Vivyy](https://github.com/enginelesscc) et [mikuta0407](https://github.com/mikuta0407).
 
 - [Visiter l'organisation LiberNT](https://github.com/LiberNT)
 - [Site web](https://libernt.com)
-- [Télécharger la dernière compilation](https://github.com/LiberNT/LiberNT/releases)
+- [Télécharger la dernière compilation](https://libernt.com/download)
 - [Wiki](https://github.com/LiberNT/LiberNT/wiki)
 - Discutez sur [Discord](https://discord.gg/ETvp4kxHDZ) ou sur [Matrix](https://matrix.to/#/#libernt:matrix.org)

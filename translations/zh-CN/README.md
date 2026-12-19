@@ -7,7 +7,7 @@
 </p>
 
 > [!IMPORTANT]
-> LiberNT 正在积极开发中。[Releases](https://github.com/LiberNT/LiberNT/releases) 页面上的构建均为用于测试的 Debug 预发布版：请放在虚拟机或备用机上运行，别装到日常使用的电脑上。
+> LiberNT 正在积极开发中。[LiberNT 下载](https://libernt.com/download)页面和 [Releases](https://github.com/LiberNT/LiberNT/releases) 页面上的构建均为用于测试的预发布版：请放在虚拟机或备用机上运行，别装到日常使用的电脑上。
 
 <div align="center">
 
@@ -29,7 +29,7 @@
 
 <br>
 
-[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logo=github&logoColor=white)](https://github.com/LiberNT/LiberNT/releases)
+[![Download the latest build](https://img.shields.io/badge/Download-Latest_build-0161B6?style=for-the-badge&logoColor=white)](https://libernt.com/download)
 
 </div>
 
@@ -107,7 +107,7 @@ LiberNT 将现代硬件与平台引入 NT 架构。
 | **amd64** | ✓ | ✓ | Clang(默认)或 GCC |
 | **arm64** | ✓ | ✓ | 支持树莓派 |
 | **riscv64** | ✓ | ✓ | 为 JH7110 开发板单独提供镜像 |
-| **i386** | | ✓ | 32 位 x86 |
+| **i386** | ✓ | ✓ | 32 位 x86 |
 
 发布构建中另有 PowerPC 镜像。
 
@@ -117,21 +117,23 @@ LiberNT 将现代硬件与平台引入 NT 架构。
 
 ### 第 1 步：下载构建
 
-[Releases](https://github.com/LiberNT/LiberNT/releases) 页面上，每种镜像、每个架构各自打包成一个 ZIP 文件：
+在 [LiberNT 下载](https://libernt.com/download)或 [Releases](https://github.com/LiberNT/LiberNT/releases) 页面上，为你的架构选择安装光盘或预装磁盘镜像。
 
 | 文件 | 内容 |
 | --- | --- |
-| `LiberNT-…-<arch>-….iso` | `LiberNT.iso`，可运行 LiberNT 或启动 LiberNT 安装程序的 CD 镜像 |
-| `LiberNT-img-…-<arch>-…zip` | `LiberNT.img`，已装好 LiberNT 的磁盘 |
+| `.iso`(有时包含在 `bootcd-iso-….zip` 下载中) | 可运行 LiberNT 或启动 LiberNT 安装程序的 CD 镜像 |
+| `LiberNT-img-….zip` | 内含 `LiberNT.img`(已装好 LiberNT 的磁盘)的 ZIP 文件 |
 
 > [!NOTE]
 > 这些构建由 GitHub Actions 从 `master` 分支生成，均为 Clang Debug 版本。
+
+如果下载的文件以 `.zip` 结尾，先解压一次。在 Windows 上，右键单击 ZIP 文件并选择 **全部解压缩**。在装有 `unzip` 的 Linux 上，用实际文件名运行 `unzip "name-of-your-download.zip"`。后续步骤使用解压得到的镜像文件。
 
 ### 第 2 步：启动
 
 想尽快体验 LiberNT，直接用预装盘：
 
-1. 解压 `LiberNT.img`(或 `LiberNT.vhd`)
+1. 找到预装磁盘镜像(`LiberNT.img`、`LiberNT.vhd` 或 `LiberNT.vhdx`)。
 2. 在 **QEMU** 等虚拟机中启动；VHD 也可用于 **VirtualBox** 或 **Hyper-V** 第一代虚拟机。Hyper-V 第二代只接受 `LiberNT.vhdx`，并需关闭安全启动
 3. 也可以把 `LiberNT.img` 写入 U 盘或 SD 卡，再从该设备启动，UEFI 与 BIOS 均可
 
@@ -140,7 +142,7 @@ LiberNT 将现代硬件与平台引入 NT 架构。
 
 ### 第 3 步：安装 LiberNT
 
-在虚拟机或 PC 上启动 `LiberNT.iso`，按 **LiberNT 安装程序**的提示操作。
+在虚拟机中，把完整无损的 `.iso` 文件挂载到虚拟 CD/DVD 驱动器并从它启动。在 PC 上，从用该 ISO 制作的介质启动。然后按 **LiberNT 安装程序**的提示操作。
 
 预装盘里同样带有 LiberNT 安装程序。在运行中的系统里执行 `C:\<architecture>\libernt.exe`，例如 `C:\arm64\libernt.exe`，就能把 LiberNT 装到另一块磁盘。
 
@@ -148,6 +150,10 @@ LiberNT 将现代硬件与平台引入 NT 架构。
 > 安装程序会删除并格式化分区。安装前请备份目标磁盘上的重要数据。
 
 完整安装步骤见 [INSTALL.md](INSTALL.md)。
+
+如果某个可选组件(Optional Components)的安装程序失败，其已校验的下载文件会保留在 `%TEMP%\LiberNT Components` 中，供排查问题。安装成功或校验失败后，下载的安装包会被删除。
+
+可选组件通过每个架构的 `Installed` 注册表标志识别已安装的 Visual C++ 运行库，两种注册表视图均会检查。目录条目使用 `DetectVCRuntime = arm64`、`x64` 或 `x86`；其他组件仍沿用基于文件的 `Detect` 检查。
 
 ---
 
@@ -219,6 +225,10 @@ cd LiberNT
 cd output-Clang-amd64-debug
 ninja liberntimg
 ```
+
+在 ARM64 上启用 FEX 时，镜像目标会构建并包含 x86 和 x64 两个模拟器 DLL；它们是该配置的必需部分。
+
+ARM64EC 后端保留原生 NTDLL 的加载器与上下文导入。其原生导入库不包含 `DbgPrint` 和 `sprintf`，这两者与 `__chkstk_arm64ec` 一起绑定到 `ntdll_chpe.dll`。原生导入库须放在桥接层之前：如果把后端的加载器查找重定向到桥接层，初始化就会失败。这种拆分遵循独立的 [ARM64EC ABI](https://learn.microsoft.com/en-us/cpp/build/arm64ec-windows-abi-conventions)。
 
 | 命令 | 生成 | 用途 |
 | --- | --- | --- |
@@ -300,16 +310,18 @@ LiberNT 以 [GNU GPL 3.0](../../COPYING) 授权。沿用自其他项目的代码
 
 LiberNT 中的改动版权归 LiberNT 贡献者所有，© 2026。沿用代码与第三方代码保留原作者的版权声明。详见 [CREDITS.md](../../CREDITS.md)。
 
+GPL 涵盖的是代码，而不是品牌。LiberNT™ 和 LiberNT 徽标是本项目的标志，`media/graphics/branding` 中的美术作品版权归其作者所有，保留所有权利。[TRADEMARK.md](../../TRADEMARK.md) 说明了无需询问即可对它们做的事：提及本项目、原样再分发官方构建、链接到我们。修改过的构建需要使用自己的名称。
+
 LiberNT 是独立项目，与 Microsoft 没有隶属、认可或赞助关系。Windows® 是 Microsoft Corporation 的注册商标。
 
 ---
 
 ## 关于
 
-LiberNT 由 **LiberNT 贡献者**共同构建，由 [Ahmed Arif](https://github.com/ahmedarif193) 发起，由 [Ahmed Arif](https://github.com/ahmedarif193)、[Ostap Brehin](https://github.com/osbre) 和 [Vivyy](https://github.com/enginelesscc) 维护。
+LiberNT 由 **LiberNT 贡献者**共同构建，由 [Ahmed Arif](https://github.com/ahmedarif193) 发起，由 [Ahmed Arif](https://github.com/ahmedarif193)、[Ostap Brehin](https://github.com/osbre)、[Vivyy](https://github.com/enginelesscc) 和 [mikuta0407](https://github.com/mikuta0407) 维护。
 
 - [访问 LiberNT 组织](https://github.com/LiberNT)
 - [官网](https://libernt.com)
-- [下载最新构建](https://github.com/LiberNT/LiberNT/releases)
+- [下载最新构建](https://libernt.com/download)
 - [Wiki](https://github.com/LiberNT/LiberNT/wiki)
 - 在 [Discord](https://discord.gg/ETvp4kxHDZ) 或 [Matrix](https://matrix.to/#/#libernt:matrix.org) 上交流
