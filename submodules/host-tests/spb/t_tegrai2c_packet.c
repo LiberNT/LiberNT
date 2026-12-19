@@ -371,6 +371,18 @@ int main(void)
     Status = TegraI2cTransfer(&I2c, &Target, SpbTransferDirectionToDevice, &WriteMdl, 3, 1);
     Check(Status == STATUS_INVALID_PARAMETER, "invalid parameter");
 
+    Scenario = "idle controller that reports CONTROLLER_BUSY (Surface RT) is not reset before a request";
+    {
+        REQUEST Request = { 1, { { 0, SpbTransferDirectionToDevice, 2, 0 } }, { &WriteMdl }, -1, 0 };
+
+        Reset(&I2c, 0x7000C400);
+        IdleBusy = 1;
+        TegraI2cRunSequence(&I2c, &Target, &Request, 1);
+        Check(Request.Status == STATUS_SUCCESS && Request.Information == 2, "the write completes");
+        Check(CarWriteCount == 0, "no RST_DEV write before or after a good transfer");
+        Check(PacketCount == 1, "one packet reaches the FIFO");
+    }
+
     Scenario = "address NACK at 400 kHz: the STOP gets two SCL periods before the reset";
     {
         REQUEST Request = { 1, { { 0, SpbTransferDirectionFromDevice, 30, 0 } }, { &ReadHead }, -1, 0 };
@@ -400,6 +412,7 @@ int main(void)
         REQUEST Request = { 1, { { 0, SpbTransferDirectionFromDevice, 30, 0 } }, { &ReadHead }, -1, 0 };
 
         Reset(&I2c, 0x7000C400);
+        IdleBusy = 1;
         Stuck = 1;
         TegraI2cRunSequence(&I2c, &Target, &Request, 1);
         Check(Request.Status == STATUS_IO_TIMEOUT && Request.Information == 0, "timeout reported, nothing transferred");
