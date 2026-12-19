@@ -292,7 +292,7 @@ unsigned char * WINAPI NdrInterfacePointerMarshall(PMIDL_STUB_MESSAGE pStubMsg,
   const IID *riid = get_ip_iid(pStubMsg, pMemory, pFormat);
   LPSTREAM stream;
   HRESULT hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   unsigned char *start = pStubMsg->Buffer;
   ULONG max_size = 0;
 #endif
@@ -318,7 +318,7 @@ unsigned char * WINAPI NdrInterfacePointerMarshall(PMIDL_STUB_MESSAGE pStubMsg,
 
     if (FAILED(hr))
       RpcRaiseException(hr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Complex arrays and structures place what follows using the size counted by the buffer sizer */
     if (*(ULONG *)start < max_size && start + sizeof(DWORD) + max_size <= ndr_buffer_end(pStubMsg))
     {

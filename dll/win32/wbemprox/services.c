@@ -730,7 +730,7 @@ static HRESULT WINAPI wbem_services_GetObject(
         FIXME( "unsupported flags %#lx\n", lFlags );
     else if (lFlags) TRACE( "repeated unsupported flags %#lx\n", lFlags );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ppObject)
     {
         IWbemClassObject *object = NULL;
@@ -1321,7 +1321,7 @@ static HRESULT WINAPI wbem_context_QueryInterface(
     {
         *obj = iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if ( IsEqualGUID( riid, &IID_IMarshal ) )
     {
         return WmiMarshalCreate( (IUnknown *)iface, WmiMarshalContext, obj );

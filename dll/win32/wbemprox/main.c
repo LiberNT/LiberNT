@@ -105,7 +105,7 @@ static const struct IClassFactoryVtbl wbemprox_cf_vtbl =
 };
 
 static wbemprox_cf wbem_locator_cf = { { &wbemprox_cf_vtbl }, WbemLocator_create };
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WmiContextCreate( void **obj, REFIID riid )
 {
     IWbemContext *context;

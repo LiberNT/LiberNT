@@ -27,7 +27,7 @@
 
 #include "wine/debug.h"
 #include "wbemprox_private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <assert.h>
 #include "wmirepo.h"
 #endif
@@ -240,7 +240,7 @@ static struct record *create_record( struct table *table )
     }
     for (i = 0; i < table->num_cols; i++)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         record->fields[i].type    = table->columns[i].type & COL_TYPE_MASK;
 #else
         record->fields[i].type    = table->columns[i].type;
@@ -347,7 +347,7 @@ static HRESULT WINAPI class_object_QueryInterface(
         *ppvObject = &client_security;
         return S_OK;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID( riid, &IID_IMarshal ))
     {
         return WmiMarshalCreate( (IUnknown *)&co->IWbemClassObject_iface, WmiMarshalObject, ppvObject );
@@ -734,7 +734,7 @@ static HRESULT WINAPI class_object_GetPropertyQualifierSet(
     return WbemQualifierSet_create( co->ns, co->name, wszProperty, (void **)ppQualSet );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT copy_array( const struct array *src, CIMTYPE type, struct array **dst )
 {
     struct array *array;
@@ -814,7 +814,7 @@ static HRESULT WINAPI class_object_Clone(
     IWbemClassObject *iface,
     IWbemClassObject **ppCopy )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct class_object *co = impl_from_IWbemClassObject( iface );
     struct record *record;
     HRESULT hr;
