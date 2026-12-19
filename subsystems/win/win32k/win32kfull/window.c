@@ -1137,6 +1137,50 @@ NtUserCreateWindowEx(
     return Handle;
 }
 
+/* A window of a built-in class the kernel creates for itself, such as the popup window of a menu */
+HWND
+W32kCreateSystemClassWindow(
+    _In_ RTL_ATOM Atom,
+    _In_ DWORD ExStyle,
+    _In_ DWORD Style,
+    _In_opt_ HWND Parent,
+    _In_opt_ HINSTANCE Instance,
+    _In_opt_ PVOID Parameters)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_CREATE_CONTEXT Context;
+    UNICODE_STRING ClassName;
+    HWND Handle;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Atom != 0);
+
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+    Context = ExAllocatePoolZero(PagedPool, sizeof(*Context), W32K_TAG_TEXT);
+    if (Context == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    ClassName.Buffer = (PWSTR)(ULONG_PTR)Atom;
+    ClassName.Length = 0;
+    ClassName.MaximumLength = 0;
+    Context->ShowCommand = SW_SHOW;
+    Context->Create.lpCreateParams = Parameters;
+    Context->Create.hInstance = Instance;
+    Context->Create.hwndParent = Parent;
+    Context->Create.style = Style;
+    Context->Create.dwExStyle = ExStyle;
+    Handle = W32kCreateWindowLocked(W32Thread, &ClassName, NULL, (LPCWSTR)(ULONG_PTR)Atom, FALSE, Context);
+    ExFreePoolWithTag(Context, W32K_TAG_TEXT);
+    return Handle;
+}
+
 BOOL
 NTAPI
 NtUserDestroyWindow(
@@ -1163,6 +1207,7 @@ NtUserDestroyWindow(
         return FALSE;
     }
     W32kThreadLock(Window, &WindowLock);
+    W32kEndMenuIfActive(Handle);
     if ((Window->Flags & W32K_WINDOW_NCCREATED) && !(Window->Flags & W32K_WINDOW_DESTROYING) && W32kIsHooked(WH_CBT) &&
         W32kCallHooks(WH_CBT, HCBT_DESTROYWND, (WPARAM)Handle, 0, NULL, 0, NULL, 0) != 0)
         Destroyed = FALSE;

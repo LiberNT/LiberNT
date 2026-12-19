@@ -453,21 +453,38 @@ W32kHideWindowCaret(
         W32kHideQueueCaret(Input);
 }
 
+BOOLEAN
+W32kShowCaretLocked(
+    _In_opt_ HWND Handle,
+    _In_ BOOLEAN Show)
+{
+    PW32K_INPUT_QUEUE Input;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Input = W32kOwnedCaret(Handle);
+    if (Input == NULL)
+        return FALSE;
+    if (Show)
+        W32kShowQueueCaret(Input);
+    else
+        W32kHideQueueCaret(Input);
+    return TRUE;
+}
+
 BOOL
 NTAPI
 NtUserShowCaret(
     _In_opt_ HWND Handle)
 {
-    PW32K_INPUT_QUEUE Input;
+    BOOLEAN Done;
 
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Input = W32kOwnedCaret(Handle);
-    if (Input != NULL)
-        W32kShowQueueCaret(Input);
+    Done = W32kShowCaretLocked(Handle, TRUE);
     W32kLeaveUser();
-    return Input != NULL;
+    return Done;
 }
 
 BOOL
@@ -475,16 +492,14 @@ NTAPI
 NtUserHideCaret(
     _In_opt_ HWND Handle)
 {
-    PW32K_INPUT_QUEUE Input;
+    BOOLEAN Done;
 
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Input = W32kOwnedCaret(Handle);
-    if (Input != NULL)
-        W32kHideQueueCaret(Input);
+    Done = W32kShowCaretLocked(Handle, FALSE);
     W32kLeaveUser();
-    return Input != NULL;
+    return Done;
 }
 
 UINT

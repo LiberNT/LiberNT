@@ -298,3 +298,7 @@
 @ stdcall NtUserDrawCaptionTemp(ptr ptr ptr ptr ptr ptr long)
 @ stdcall NtUserDrawMenuBarTemp(ptr ptr ptr ptr ptr)
 @ stdcall NtUserGetTitleBarInfo(ptr ptr)
+@ stdcall NtUserTrackPopupMenuEx(ptr long long long ptr ptr)
+@ stdcall NtUserEndMenu()
+@ stdcall NtUserHiliteMenuItem(ptr ptr long long)
+@ stdcall NtUserGetMenuBarInfo(ptr long long ptr)

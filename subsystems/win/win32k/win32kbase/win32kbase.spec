@@ -355,3 +355,4 @@
 @ stdcall W32kGetSysColorBrush(long)
 @ stdcall W32kGetSysColorPen(long)
 @ stdcall W32kGetSystemParameterLocked(long)
+@ stdcall W32kGetMonitorRectsLocked(ptr long ptr ptr)

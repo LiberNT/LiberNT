@@ -179,6 +179,31 @@ W32kGetPrimaryMonitorLocked(
     return TRUE;
 }
 
+BOOLEAN
+NTAPI
+W32kGetMonitorRectsLocked(
+    _In_ const RECT *Rect,
+    _In_ ULONG Flags,
+    _Out_ PRECT Monitor,
+    _Out_ PRECT Work)
+{
+    ULONG Index;
+
+    ASSERT(W32kIsUserLocked());
+
+    Index = W32kPickMonitor(W32kMonitorViews, W32kMonitorCount, Rect, Flags);
+    if (Index == W32K_NO_MONITOR)
+    {
+        RtlZeroMemory(Monitor, sizeof(*Monitor));
+        RtlZeroMemory(Work, sizeof(*Work));
+        return FALSE;
+    }
+    ASSERT(Index < W32kMonitorCount);
+    *Monitor = W32kMonitorViews[Index].Monitor;
+    *Work = W32kMonitorViews[Index].Work;
+    return TRUE;
+}
+
 VOID
 W32kGetVirtualScreenLocked(
     _Out_ PRECT Rect)

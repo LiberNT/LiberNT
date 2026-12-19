@@ -160,6 +160,9 @@ struct _W32K_WINDOW
 #define W32K_WINDOW_NEED_SIZE 0x00080000UL
 #define W32K_WINDOW_NCACTIVATED 0x00100000UL
 
+/* Not in the SDK: the taskbar sends it to show the system menu of a window of another process */
+#define W32K_WM_POPUPSYSTEMMENU 0x0313
+
 /* DCX_USESTYLE is not in the SDK: GetDC and GetWindowDC take the clipping flags from the window style */
 #define W32K_DCX_USESTYLE 0x00010000UL
 
@@ -255,6 +258,16 @@ typedef struct _W32K_TIMER
     ULONGLONG Due;
 } W32K_TIMER, *PW32K_TIMER;
 
+/* The menu being tracked by a thread: EndMenu ends the menu of the calling thread */
+typedef struct _W32K_MENU_STATE
+{
+    HWND TopPopup;
+    HMENU TopPopupMenu;
+    BOOLEAN Exit;
+    BOOLEAN SysKey;
+    BOOLEAN F10Key;
+} W32K_MENU_STATE, *PW32K_MENU_STATE;
+
 struct _W32K_QUEUE
 {
     PW32K_THREAD Thread;
@@ -286,6 +299,7 @@ struct _W32K_QUEUE
     MSG LastClick;
     struct _W32K_HOOK *CurrentHook;
     PVOID CurrentRawInput;
+    W32K_MENU_STATE MenuState;
 };
 
 #define W32K_QS_EVENT 0x2000UL
@@ -557,6 +571,10 @@ VOID W32kDetachExitingThread(_In_ PW32K_THREAD W32Thread);
 /* focus.c */
 PW32K_INPUT_QUEUE W32kWindowInput(_In_ PW32K_WINDOW Window);
 HWND W32kSetCaptureLocked(_Inout_ PW32K_INPUT_QUEUE Input, _In_opt_ PW32K_WINDOW Window);
+HWND W32kSetCaptureModeLocked(_Inout_ PW32K_INPUT_QUEUE Input, _In_opt_ PW32K_WINDOW Window, _In_ ULONG Mode);
+LRESULT W32kDispatchMessageLocked(_In_ const MSG *Message);
+INT W32kGetLoopMessage(_In_ PW32K_THREAD W32Thread, _In_ UINT First, _In_ UINT Last, _In_ UINT Flags, _In_ BOOLEAN Wait, _Out_ PMSG Message);
+BOOLEAN W32kCallMsgFilter(_Inout_ PMSG Message, _In_ INT Code);
 PW32K_WINDOW W32kGetForegroundWindow(VOID);
 HWND W32kSetFocus(_In_opt_ PW32K_WINDOW Window);
 VOID W32kActivateOtherWindow(_In_ PW32K_WINDOW Window);
@@ -633,6 +651,15 @@ HMENU W32kGetSystemMenu(_Inout_ PW32K_WINDOW Window, _In_ BOOLEAN Revert);
 UINT W32kGetMenuState(_In_opt_ HMENU Handle, _In_ UINT Id, _In_ UINT Flags);
 UINT W32kMenuBarHeight(_In_ PW32K_WINDOW Window, _In_ LONG Width, _In_ LONG OriginX, _In_ LONG OriginY);
 UINT W32kDrawMenuBarTemp(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _Inout_ PRECT Rect, _In_opt_ HMENU Handle, _In_opt_ HFONT Font);
+LRESULT W32kPopupMenuProc(_Inout_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi);
+VOID W32kTrackMouseMenuBar(_In_ PW32K_WINDOW Window, _In_ INT HitTest, _In_ INT X, _In_ INT Y);
+VOID W32kTrackKeyboardMenuBar(_In_ PW32K_WINDOW Window, _In_ WPARAM WParam, _In_ WCHAR Character);
+INT W32kTrackPopupMenu(_In_ HMENU Handle, _In_ UINT Flags, _In_ INT X, _In_ INT Y, _In_ HWND OwnerHandle);
+VOID W32kEndMenuForWindow(_In_ PW32K_WINDOW Window);
+VOID W32kEndMenuIfActive(_In_ HWND Handle);
+HMENU W32kActiveMenu(VOID);
+HWND W32kCreateSystemClassWindow(_In_ RTL_ATOM Atom, _In_ DWORD ExStyle, _In_ DWORD Style, _In_opt_ HWND Parent, _In_opt_ HINSTANCE Instance, _In_opt_ PVOID Parameters);
+BOOLEAN W32kShowCaretLocked(_In_opt_ HWND Handle, _In_ BOOLEAN Show);
 
 BOOL APIENTRY NtGdiPatBlt(_In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT Width, _In_ INT Height, _In_ DWORD Rop);
 HDC APIENTRY NtGdiCreateCompatibleDC(_In_opt_ HDC Handle);
@@ -649,6 +676,7 @@ INT APIENTRY NtGdiIntersectClipRect(_In_ HDC Handle, _In_ INT Left, _In_ INT Top
 INT APIENTRY NtGdiExcludeClipRect(_In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT Right, _In_ INT Bottom);
 BOOL APIENTRY NtGdiMoveTo(_In_ HDC Handle, _In_ INT X, _In_ INT Y, _Out_opt_ LPPOINT Previous);
 BOOL APIENTRY NtGdiLineTo(_In_ HDC Handle, _In_ INT X, _In_ INT Y);
+BOOL APIENTRY NtGdiRectangle(_In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT Right, _In_ INT Bottom);
 
 NTSTATUS W32kCallClient(_In_ W32K_CALLBACK Callback, _In_reads_bytes_(Length) PVOID Arguments, _In_ ULONG Length, _Out_opt_ PVOID *Result, _Out_opt_ PULONG ResultLength);
 

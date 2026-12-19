@@ -54,6 +54,8 @@ W32kFreeInputQueue(
     W32kSetQueueWindow(&Queue->Active, NULL);
     W32kSetQueueWindow(&Queue->Focus, NULL);
     W32kSetQueueWindow(&Queue->Capture, NULL);
+    W32kSetQueueWindow(&Queue->MenuOwner, NULL);
+    W32kSetQueueWindow(&Queue->MoveSize, NULL);
     W32kSetQueueWindow(&Queue->Caret.Window, NULL);
     if (W32kForegroundInput == Queue)
         W32kForegroundInput = NULL;
@@ -78,6 +80,8 @@ W32kReleaseInputQueue(
     ASSERT(Queue->Active == NULL);
     ASSERT(Queue->Focus == NULL);
     ASSERT(Queue->Capture == NULL);
+    ASSERT(Queue->MenuOwner == NULL);
+    ASSERT(Queue->MoveSize == NULL);
     ASSERT(Queue->Caret.Window == NULL);
     ASSERT(IsListEmpty(&Queue->Messages));
     if (W32kForegroundInput == Queue)

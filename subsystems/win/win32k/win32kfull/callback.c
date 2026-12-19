@@ -166,6 +166,9 @@ W32kPackedSize(
         case WM_NEXTMENU:
             Size = sizeof(MDINEXTMENU);
             break;
+        case WM_HELP:
+            Size = sizeof(HELPINFO);
+            break;
         case WM_GETTEXT:
             *ReplySize = WParam * sizeof(WCHAR);
             return max(*ReplySize, W32K_MIN_STRING_BUFFER);
@@ -444,6 +447,8 @@ W32kKernelLParamSize(
             return sizeof(DRAWITEMSTRUCT);
         case WM_NEXTMENU:
             return sizeof(MDINEXTMENU);
+        case WM_HELP:
+            return sizeof(HELPINFO);
         default:
             return 0;
     }

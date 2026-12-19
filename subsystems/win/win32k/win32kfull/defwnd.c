@@ -335,6 +335,192 @@ W32kDefWindowPosChanged(
     return 0;
 }
 
+static
+PW32K_MENU_STATE
+W32kDefMenuState(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+
+    return (Queue != NULL) ? &Queue->MenuState : NULL;
+}
+
+static
+BOOLEAN
+W32kDefShiftDown(VOID)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+
+    return Queue != NULL && Queue->Input != NULL && (W32kGetKeyState(Queue->Input, VK_SHIFT) & 0x8000) != 0;
+}
+
+static
+VOID
+W32kDefTrackSystemMenu(
+    _In_ PW32K_WINDOW Window,
+    _In_ INT X,
+    _In_ INT Y)
+{
+    HWND Handle = W32kWindowHandle(Window);
+    HMENU Menu;
+
+    Menu = W32kGetSystemMenu(Window, FALSE);
+    if (Menu != NULL && W32kWindowAlive(Window))
+        W32kTrackPopupMenu(Menu, TPM_LEFTBUTTON | TPM_RIGHTBUTTON, X, Y, Handle);
+}
+
+static
+LRESULT
+W32kDefSysCommand(
+    _In_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    W32K_THREAD_LOCK Lock;
+    LRESULT Result = 0;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Style & WS_DISABLED)
+        return 0;
+    W32kThreadLock(Window, &Lock);
+    if (W32kIsHooked(WH_CBT) && W32kCallHooks(WH_CBT, HCBT_SYSCOMMAND, WParam, LParam, NULL, 0, NULL, 0) != 0)
+    {
+        W32kThreadUnlock(&Lock);
+        return 0;
+    }
+    if (!W32kWindowAlive(Window))
+    {
+        W32kThreadUnlock(&Lock);
+        return 0;
+    }
+
+    switch (WParam & 0xFFF0)
+    {
+        case SC_CLOSE:
+            Result = W32kSendMessage(Window, WM_CLOSE, 0, 0, FALSE);
+            break;
+
+        case SC_MOUSEMENU:
+            W32kTrackMouseMenuBar(Window, (INT)(WParam & 0x000F), (SHORT)LOWORD(LParam), (SHORT)HIWORD(LParam));
+            break;
+
+        case SC_KEYMENU:
+            W32kTrackKeyboardMenuBar(Window, WParam, (WCHAR)LParam);
+            break;
+
+        case SC_SIZE:
+        case SC_MOVE:
+        case SC_MINIMIZE:
+        case SC_MAXIMIZE:
+        case SC_RESTORE:
+        case SC_VSCROLL:
+        case SC_HSCROLL:
+        case SC_HOTKEY:
+        case SC_ARRANGE:
+        case SC_NEXTWINDOW:
+        case SC_PREVWINDOW:
+            /* TODO: the move and size loop, minimize, maximize, restore, the scroll bar tracking and the window switches */
+            break;
+
+        default:
+            /* SC_TASKLIST, SC_SCREENSAVE and the commands of the application go back to user32 */
+            Result = 1;
+            break;
+    }
+    W32kThreadUnlock(&Lock);
+    return Result;
+}
+
+static
+LRESULT
+W32kDefNcLButtonDown(
+    _In_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    W32K_THREAD_LOCK Lock;
+    HDC Dc;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    switch (WParam)
+    {
+        case HTSYSMENU:
+            if (!(Window->Style & WS_SYSMENU))
+                break;
+            W32kThreadLock(Window, &Lock);
+            Dc = W32kGetDcEx(Window, NULL, W32K_DCX_USESTYLE | DCX_WINDOW);
+            if (Dc != NULL)
+            {
+                W32kDrawNcSysButton(Window, Dc, TRUE);
+                W32kReleaseDc(Dc, FALSE);
+            }
+            if (W32kWindowAlive(Window))
+                W32kSendMessage(Window, WM_SYSCOMMAND, SC_MOUSEMENU + HTSYSMENU, LParam, FALSE);
+            W32kThreadUnlock(&Lock);
+            break;
+
+        case HTMENU:
+            W32kSendMessage(Window, WM_SYSCOMMAND, SC_MOUSEMENU, LParam, FALSE);
+            break;
+
+        default:
+            /* TODO: the caption drag, the frame sizing, the scroll bars and the caption buttons */
+            break;
+    }
+    return 0;
+}
+
+static
+LRESULT
+W32kDefSysChar(
+    _In_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN Ansi)
+{
+    PW32K_THREAD W32Thread;
+    PW32K_QUEUE Queue;
+    WCHAR Character;
+    CHAR Narrow;
+    ULONG Bytes;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (WParam == L'\r' && (Window->Style & WS_MINIMIZE))
+    {
+        W32Thread = W32kGetCurrentThread();
+        Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+        if (Queue != NULL)
+            W32kPostMessage(Queue, W32kWindowHandle(Window), WM_SYSCOMMAND, SC_RESTORE, 0);
+        return 0;
+    }
+    if ((HIWORD(LParam) & KF_ALTDOWN) && WParam != 0)
+    {
+        Character = (WCHAR)WParam;
+        if (Ansi)
+        {
+            Narrow = (CHAR)WParam;
+            Character = UNICODE_NULL;
+            if (!NT_SUCCESS(RtlMultiByteToUnicodeN(&Character, sizeof(Character), &Bytes, &Narrow, 1)))
+                return 0;
+        }
+        if (Character == L'\t' || Character == L'\x1b')
+            return 0;
+        if (Character == L' ' && (Window->Style & WS_CHILD) && Window->Parent != NULL)
+            W32kSendMessage(Window->Parent, WM_SYSCHAR, Character, LParam, FALSE);
+        else
+            W32kSendMessage(Window, WM_SYSCOMMAND, SC_KEYMENU, Character, FALSE);
+    }
+    else if (WParam != L'\x1b')
+    {
+        /* TODO: MessageBeep(0) for a system character that is no menu key */
+    }
+    return 0;
+}
+
 LRESULT
 W32kDefWindowProc(
     _Inout_ PW32K_WINDOW Window,
@@ -344,6 +530,12 @@ W32kDefWindowProc(
     _In_ BOOLEAN Ansi,
     _In_ BOOLEAN KernelLParam)
 {
+    PW32K_MENU_STATE State;
+    PW32K_INPUT_QUEUE Input;
+    PW32K_WINDOW Root;
+    LRESULT HitTest;
+    POINT Point;
+
     PAGED_CODE();
     ASSERT(W32kIsUserLockedExclusive());
 
@@ -359,13 +551,9 @@ W32kDefWindowProc(
             return W32kDefNcCalcSize(Window, WParam, LParam, KernelLParam);
 
         case WM_NCHITTEST:
-        {
-            POINT Point;
-
             Point.x = (SHORT)LOWORD(LParam);
             Point.y = (SHORT)HIWORD(LParam);
             return W32kDefNcHitTest(Window, Point);
-        }
 
         case WM_NCPAINT:
             return W32kDefNcPaint(Window, (HRGN)WParam);
@@ -401,15 +589,131 @@ W32kDefWindowProc(
             return 0;
 
         case WM_SYSCOMMAND:
-            if ((WParam & 0xFFF0) == SC_CLOSE)
-                W32kSendMessage(Window, WM_CLOSE, 0, 0, FALSE);
-            /* TODO: SC_MOVE, SC_SIZE, SC_MINIMIZE, SC_MAXIMIZE, SC_RESTORE, SC_KEYMENU and the rest */
-            return 0;
+            State = W32kDefMenuState();
+            if (State != NULL)
+            {
+                State->SysKey = FALSE;
+                State->F10Key = FALSE;
+            }
+            return W32kDefSysCommand(Window, WParam, LParam);
 
         case WM_CONTEXTMENU:
-            if ((Window->Style & WS_CHILD) && Window->Parent != NULL)
-                W32kSendMessage(Window->Parent, Message, WParam, LParam, FALSE);
-            /* TODO: the system menu of a top-level window on a caption right click */
+            if (Window->Style & WS_CHILD)
+            {
+                if (Window->Parent != NULL)
+                    W32kSendMessage(Window->Parent, Message, WParam, LParam, FALSE);
+                return 0;
+            }
+            Point.x = (SHORT)LOWORD(LParam);
+            Point.y = (SHORT)HIWORD(LParam);
+            HitTest = W32kDefNcHitTest(Window, Point);
+            /* A right click on the caption shows the system menu */
+            if (HitTest == HTCAPTION || HitTest == HTSYSMENU)
+                W32kDefTrackSystemMenu(Window, Point.x, Point.y);
+            return 0;
+
+        case W32K_WM_POPUPSYSTEMMENU:
+            W32kDefTrackSystemMenu(Window, (SHORT)LOWORD(LParam), (SHORT)HIWORD(LParam));
+            return 0;
+
+        case WM_NCLBUTTONDOWN:
+            return W32kDefNcLButtonDown(Window, WParam, LParam);
+
+        case WM_RBUTTONUP:
+            Point.x = (SHORT)LOWORD(LParam);
+            Point.y = (SHORT)HIWORD(LParam);
+            if (Window->ExStyle & WS_EX_LAYOUTRTL)
+                Point.x = Window->ClientRect.right - 1 - Point.x;
+            else
+                Point.x += Window->ClientRect.left;
+            Point.y += Window->ClientRect.top;
+            W32kSendMessage(Window, WM_CONTEXTMENU, (WPARAM)W32kWindowHandle(Window), MAKELPARAM(Point.x, Point.y), FALSE);
+            return 0;
+
+        case WM_LBUTTONDOWN:
+        case WM_RBUTTONDOWN:
+        case WM_MBUTTONDOWN:
+            State = W32kDefMenuState();
+            if (State != NULL)
+            {
+                State->SysKey = FALSE;
+                State->F10Key = FALSE;
+            }
+            return 0;
+
+        case WM_KEYDOWN:
+            State = W32kDefMenuState();
+            if (WParam == VK_F10 && State != NULL)
+                State->F10Key = TRUE;
+            return 0;
+
+        case WM_SYSKEYDOWN:
+            State = W32kDefMenuState();
+            if (State == NULL)
+                return 0;
+            if (HIWORD(LParam) & KF_ALTDOWN)
+            {
+                /* Alt pressed and released alone opens the menu bar */
+                State->SysKey = (WParam == VK_MENU || WParam == VK_LMENU || WParam == VK_RMENU) && !State->SysKey;
+                State->F10Key = FALSE;
+                if (WParam == VK_F4)
+                {
+                    Root = W32kRootWindow(Window);
+                    if ((Root->Class == NULL || !(Root->Class->Style & CS_NOCLOSE)) && Root->Thread != NULL &&
+                        W32kThreadQueue(Root->Thread) != NULL)
+                    {
+                        W32kPostMessage(W32kThreadQueue(Root->Thread), W32kWindowHandle(Root), WM_SYSCOMMAND, SC_CLOSE, 0);
+                    }
+                }
+            }
+            else if (WParam == VK_F10)
+            {
+                if (W32kDefShiftDown())
+                    W32kSendMessage(Window, WM_CONTEXTMENU, (WPARAM)W32kWindowHandle(Window), -1, FALSE);
+                State = W32kDefMenuState();
+                if (State != NULL)
+                    State->F10Key = TRUE;
+            }
+            else if (WParam == VK_ESCAPE && W32kDefShiftDown())
+            {
+                W32kSendMessage(Window, WM_SYSCOMMAND, SC_KEYMENU, L' ', FALSE);
+            }
+            return 0;
+
+        case WM_KEYUP:
+        case WM_SYSKEYUP:
+            State = W32kDefMenuState();
+            if (State == NULL)
+                return 0;
+            if (((WParam == VK_MENU || WParam == VK_LMENU || WParam == VK_RMENU) && State->SysKey) ||
+                (WParam == VK_F10 && State->F10Key))
+            {
+                State->SysKey = FALSE;
+                State->F10Key = FALSE;
+                W32kSendMessage(W32kRootWindow(Window), WM_SYSCOMMAND, SC_KEYMENU, 0, FALSE);
+            }
+            State = W32kDefMenuState();
+            if (State != NULL)
+            {
+                State->SysKey = FALSE;
+                State->F10Key = FALSE;
+            }
+            return 0;
+
+        case WM_SYSCHAR:
+            State = W32kDefMenuState();
+            if (State != NULL)
+                State->SysKey = FALSE;
+            return W32kDefSysChar(Window, WParam, LParam, Ansi);
+
+        case WM_CANCELMODE:
+            State = W32kDefMenuState();
+            if (State != NULL)
+                State->SysKey = FALSE;
+            W32kEndMenuForWindow(Window);
+            Input = W32kWindowInput(Window);
+            if (Input != NULL && (PW32K_WINDOW)Input->Capture == Window && Input->MenuOwner == NULL)
+                W32kSetCaptureLocked(Input, NULL);
             return 0;
 
         case WM_NCACTIVATE:

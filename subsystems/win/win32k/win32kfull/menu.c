@@ -244,6 +244,8 @@ W32kCreateMenu(
     return Menu;
 }
 
+static VOID W32kDestroyPopupMenuWindow(_Inout_ PW32K_MENU Menu);
+
 static
 VOID
 W32kDestroyMenuObject(
@@ -258,7 +260,9 @@ W32kDestroyMenuObject(
 
     W32kReferenceUserObject(Menu);
     W32kDestroyUserObject(Menu);
-    /* TODO: destroy the popup menu window of a tracked popup */
+    /* The window of a system menu is its frame, which the menu does not own */
+    if ((Menu->Flags & (MF_POPUP | MF_SYSMENU)) == MF_POPUP)
+        W32kDestroyPopupMenuWindow(Menu);
     if (Depth < W32K_MAX_MENU_DEPTH)
     {
         for (Index = 0; Index < Menu->ItemCount; Index++)
@@ -1093,7 +1097,7 @@ W32kSetWindowMenu(
 
     Input = W32kWindowInput(Window);
     if (Input != NULL && (PW32K_WINDOW)Input->Capture == Window)
-        W32kSetCaptureLocked(Input, NULL);
+        W32kSetCaptureModeLocked(Input, NULL, GUI_INMENUMODE);
 
     if (Menu != NULL)
     {
@@ -2449,6 +2453,2456 @@ W32kDrawMenuBarTemp(
 }
 
 static
+UINT
+W32kEnableMenuItemLocked(
+    _In_opt_ HMENU Handle,
+    _In_ UINT Id,
+    _In_ UINT Flags)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_MENU_ITEM Item;
+    PW32K_WINDOW Window;
+    PW32K_MENU Parent;
+    PW32K_MENU Menu;
+    W32K_RGN Region;
+    UINT Previous;
+    UINT Position;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position, 0);
+    if (Menu == NULL)
+        return ~0u;
+    Item = &Menu->Items[Position];
+    Previous = Item->State & (MF_GRAYED | MF_DISABLED);
+    Item->State ^= (Previous ^ Flags) & (MF_GRAYED | MF_DISABLED);
+
+    if (Item->Id == SC_CLOSE && Previous != Flags && Menu->SysMenuOwner != NULL)
+    {
+        Parent = W32kValidateMenu(Menu->SysMenuOwner);
+        if (Parent == NULL)
+            return ~0u;
+        Window = W32kValidateWindow(Parent->Window);
+        if (Window != NULL)
+        {
+            W32kRgnInitialize(&Region);
+            W32kRgnSetRect(&Region, Window->WindowRect.left - Window->ClientRect.left,
+                           Window->WindowRect.top - Window->ClientRect.top,
+                           Window->WindowRect.right - Window->ClientRect.left, 0);
+            W32kThreadLock(Window, &Lock);
+            W32kRedrawWindow(Window, &Region, RDW_FRAME | RDW_INVALIDATE | RDW_NOCHILDREN);
+            W32kThreadUnlock(&Lock);
+            W32kRgnFree(&Region);
+        }
+    }
+    return Previous;
+}
+
+static
+BOOLEAN
+W32kGetMenuItemRectLocked(
+    _In_opt_ HWND Handle,
+    _In_opt_ HMENU MenuHandle,
+    _In_ UINT ItemPosition,
+    _Out_ PRECT Rect)
+{
+    PW32K_WINDOW Window;
+    PW32K_MENU Menu;
+    UINT Position;
+
+    ASSERT(W32kIsUserLocked());
+
+    RtlZeroMemory(Rect, sizeof(*Rect));
+    Menu = W32kFindMenuItem(MenuHandle, ItemPosition, MF_BYPOSITION, &Position, 0);
+    if (Menu == NULL)
+        return FALSE;
+    if (Handle == NULL)
+        Handle = Menu->Window;
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+        return FALSE;
+    *Rect = Menu->Items[Position].Rect;
+    Rect->left += Menu->ItemsRect.left;
+    Rect->right += Menu->ItemsRect.left;
+    Rect->top += Menu->ItemsRect.top;
+    Rect->bottom += Menu->ItemsRect.top;
+    /* FIXME: the rectangle in the coordinates of the thread's DPI awareness and of a WS_EX_LAYOUTRTL window */
+    if (Menu->Flags & MF_POPUP)
+        W32kOffsetRect(Rect, Window->ClientRect.left, Window->ClientRect.top);
+    else
+        W32kOffsetRect(Rect, Window->WindowRect.left, Window->WindowRect.top);
+    return TRUE;
+}
+
+#define W32K_MENU_MARGIN 3
+#define W32K_POPUPMENU_ATOM ((RTL_ATOM)32768)
+#define W32K_ITEM_PREV (-1)
+#define W32K_ITEM_NEXT 1
+/* Private to the kernel: the tracking starts with the click that opened the menu */
+#define W32K_TPM_BUTTONDOWN 0x40000000
+#define W32K_TF_SUSPENDPOPUP 0x20000
+#define W32K_TF_SKIPREMOVE 0x40000
+#define W32K_TF_RCVD_BTN_UP 0x80000
+#define W32K_IS_SYSTEM_MENU(Menu) (!((Menu)->Flags & MF_POPUP) && ((Menu)->Flags & MF_SYSMENU))
+#define W32K_IS_STRING_ITEM(Type) (((Type) & (MF_BITMAP | MF_OWNERDRAW | MF_SEPARATOR)) == MF_STRING)
+
+typedef struct _W32K_MENU_TRACKER
+{
+    UINT TrackFlags;
+    HMENU CurrentMenu;
+    HMENU TopMenu;
+    HWND Owner;
+    POINT Point;
+} W32K_MENU_TRACKER, *PW32K_MENU_TRACKER;
+
+static
+VOID
+W32kMenuSetRect(
+    _Out_ PRECT Rect,
+    _In_ LONG Left,
+    _In_ LONG Top,
+    _In_ LONG Right,
+    _In_ LONG Bottom)
+{
+    Rect->left = Left;
+    Rect->top = Top;
+    Rect->right = Right;
+    Rect->bottom = Bottom;
+}
+
+static
+PW32K_MENU_STATE
+W32kThreadMenuState(
+    _In_opt_ PW32K_THREAD W32Thread)
+{
+    PW32K_QUEUE Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+
+    ASSERT(W32kIsUserLocked());
+    return (Queue != NULL) ? &Queue->MenuState : NULL;
+}
+
+static
+PW32K_MENU_STATE
+W32kCurrentMenuState(VOID)
+{
+    return W32kThreadMenuState(W32kGetCurrentThread());
+}
+
+static
+BOOLEAN
+W32kIsPopupMenuWindow(
+    _In_ const W32K_WINDOW *Window)
+{
+    return Window->Class != NULL && Window->Class->Atom == W32K_POPUPMENU_ATOM;
+}
+
+static
+LRESULT
+W32kSendMenuNotify(
+    _In_opt_ HWND Handle,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window = W32kValidateWindow(Handle);
+    LRESULT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window == NULL)
+        return 0;
+    W32kThreadLock(Window, &Lock);
+    Result = W32kSendMessage(Window, Message, WParam, LParam, FALSE);
+    W32kThreadUnlock(&Lock);
+    return Result;
+}
+
+static
+VOID
+W32kPostMenuNotify(
+    _In_opt_ HWND Handle,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    PW32K_WINDOW Window = W32kValidateWindow(Handle);
+    PW32K_QUEUE Queue;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window == NULL || Window->Thread == NULL)
+        return;
+    Queue = W32kThreadQueue(Window->Thread);
+    if (Queue != NULL)
+        W32kPostMessage(Queue, W32kWindowHandle(Window), Message, WParam, LParam);
+}
+
+/* GUI_INMENUMODE capture: the window gets the mouse in screen coordinates and nobody else may take the capture */
+static
+VOID
+W32kSetMenuCapture(
+    _In_opt_ HWND Handle)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_QUEUE Queue = (W32Thread != NULL) ? W32kThreadQueue(W32Thread) : NULL;
+    PW32K_WINDOW Window = NULL;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Queue == NULL || Queue->Input == NULL)
+        return;
+    if (Handle != NULL)
+    {
+        Window = W32kValidateWindow(Handle);
+        if (Window == NULL || W32kWindowInput(Window) != Queue->Input)
+            return;
+    }
+    W32kSetCaptureModeLocked(Queue->Input, Window, GUI_INMENUMODE);
+}
+
+static
+HMENU
+W32kWindowSystemMenu(
+    _In_ PW32K_WINDOW Window)
+{
+    W32K_THREAD_LOCK Lock;
+    HMENU Handle = NULL;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kThreadLock(Window, &Lock);
+    if (Window->SystemMenu == NULL && (Window->Style & WS_SYSMENU))
+        W32kGetSystemMenu(Window, FALSE);
+    if (W32kWindowAlive(Window))
+        Handle = Window->SystemMenu;
+    W32kThreadUnlock(&Lock);
+    return Handle;
+}
+
+static
+HMENU
+W32kPopupWindowMenu(
+    _In_ const W32K_WINDOW *Window)
+{
+    ULONG_PTR Value = 0;
+
+    if (Window->Class == NULL || Window->Class->WindowExtra < (LONG)sizeof(ULONG_PTR) || Window->View == NULL)
+        return NULL;
+    RtlCopyMemory(&Value, Window->View + 1, sizeof(Value));
+    return (HMENU)Value;
+}
+
+static
+VOID
+W32kSetPopupWindowMenu(
+    _Inout_ PW32K_WINDOW Window,
+    _In_opt_ HMENU Handle)
+{
+    ULONG_PTR Value = (ULONG_PTR)Handle;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Class == NULL || Window->Class->WindowExtra < (LONG)sizeof(ULONG_PTR) || Window->View == NULL)
+        return;
+    RtlCopyMemory(Window->View + 1, &Value, sizeof(Value));
+}
+
+static
+VOID
+W32kInvalidateMenuWindowRect(
+    _In_opt_ HWND Handle,
+    _In_ const RECT *Rect,
+    _In_ BOOLEAN Erase)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window = W32kValidateWindow(Handle);
+    W32K_RGN Region;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window == NULL)
+        return;
+    W32kRgnInitialize(&Region);
+    W32kRgnSetRect(&Region, Rect->left, Rect->top, Rect->right, Rect->bottom);
+    W32kThreadLock(Window, &Lock);
+    W32kRedrawWindow(Window, &Region, RDW_INVALIDATE | (Erase ? RDW_ERASE : 0));
+    W32kThreadUnlock(&Lock);
+    W32kRgnFree(&Region);
+}
+
+/* A popup window never outlives its menu: the window of a menu bar or of the system menu is the frame and stays */
+static
+VOID
+W32kDestroyPopupMenuWindow(
+    _Inout_ PW32K_MENU Menu)
+{
+    PW32K_WINDOW Popup = W32kValidateWindow(Menu->Window);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Popup != NULL && !W32kIsPopupMenuWindow(Popup))
+        return;
+    Menu->Window = NULL;
+    if (Popup != NULL && Popup->Thread == W32kGetCurrentThread())
+        W32kDestroyWindow(Popup);
+    /* TODO: the popup window of a menu destroyed from another thread than the one tracking it */
+}
+
+static
+UINT
+W32kMenuScrollArrowHeight(VOID)
+{
+    return (UINT)W32kMenuCharSize.cy + 4;
+}
+
+static
+VOID
+W32kEnsureMenuItemVisible(
+    _Inout_ PW32K_MENU Menu,
+    _In_ UINT Index)
+{
+    const RECT *Items = &Menu->ItemsRect;
+    UINT Previous = Menu->ScrollPosition;
+    UINT ScrollHeight;
+    RECT Arrow;
+    RECT Item;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Index < Menu->ItemCount);
+
+    if (!Menu->Scrolling)
+        return;
+    ScrollHeight = (UINT)(Items->bottom - Items->top);
+    Item = Menu->Items[Index].Rect;
+    if ((UINT)Item.bottom > Menu->ScrollPosition + ScrollHeight)
+        Menu->ScrollPosition = (UINT)Item.bottom - ScrollHeight;
+    else if ((UINT)Item.top < Menu->ScrollPosition)
+        Menu->ScrollPosition = (UINT)Item.top;
+    if (Previous == Menu->ScrollPosition)
+        return;
+
+    /* FIXME: the items are repainted instead of being scrolled by ScrollWindowEx */
+    W32kInvalidateMenuWindowRect(Menu->Window, Items, TRUE);
+    Arrow = *Items;
+    if (Previous == 0 || Menu->ScrollPosition == 0)
+    {
+        Arrow.top = 0;
+        Arrow.bottom = Items->top;
+        W32kInvalidateMenuWindowRect(Menu->Window, &Arrow, FALSE);
+    }
+    if (Previous + ScrollHeight == Menu->TotalHeight || Menu->ScrollPosition + ScrollHeight == Menu->TotalHeight)
+    {
+        Arrow.top = Items->bottom;
+        Arrow.bottom = Menu->Height;
+        W32kInvalidateMenuWindowRect(Menu->Window, &Arrow, FALSE);
+    }
+}
+
+static
+VOID
+W32kDrawScrollArrow(
+    _In_ HDC Dc,
+    _In_ LONG X,
+    _In_ LONG Top,
+    _In_ LONG Height,
+    _In_ BOOLEAN Up,
+    _In_ BOOLEAN Enabled)
+{
+    HBRUSH Brush = W32kGetSysColorBrush(Enabled ? COLOR_BTNTEXT : COLOR_BTNSHADOW);
+    HBRUSH Light = W32kGetSysColorBrush(COLOR_3DLIGHT);
+    RECT Rect, LightRect;
+
+    if (!Up)
+    {
+        Top += Height;
+        if (!Enabled)
+        {
+            W32kMenuSetRect(&Rect, X + 1, Top, X + 2, Top + 1);
+            W32kKFillRect(Dc, &Rect, Light);
+        }
+        Top--;
+    }
+
+    W32kMenuSetRect(&Rect, X, Top, X + 1, Top + 1);
+    while (Height > 0)
+    {
+        Height--;
+        W32kKFillRect(Dc, &Rect, Brush);
+        if (!Enabled && !Up && Height != 0)
+        {
+            W32kMenuSetRect(&LightRect, Rect.right, Rect.top, Rect.right + 2, Rect.bottom);
+            W32kKFillRect(Dc, &LightRect, Light);
+        }
+        Rect.left--;
+        Rect.right++;
+        W32kOffsetRect(&Rect, 0, Up ? 1 : -1);
+    }
+
+    if (!Enabled && Up)
+    {
+        Rect.left += 2;
+        W32kKFillRect(Dc, &Rect, Light);
+    }
+}
+
+static
+VOID
+W32kDrawScrollArrows(
+    _In_ const W32K_MENU *Menu,
+    _In_ HDC Dc)
+{
+    LONG Arrow = (LONG)(W32kMenuScrollArrowHeight() / 3);
+    BOOLEAN AtEnd = Menu->ScrollPosition + (UINT)(Menu->ItemsRect.bottom - Menu->ItemsRect.top) == Menu->TotalHeight;
+
+    W32kDrawScrollArrow(Dc, Menu->Width / 3, Arrow, Arrow, TRUE, Menu->ScrollPosition != 0);
+    W32kDrawScrollArrow(Dc, Menu->Width / 3, Menu->Height - 2 * Arrow, Arrow, FALSE, !AtEnd);
+}
+
+static
+VOID
+W32kDrawPopupMenu(
+    _In_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_opt_ HMENU Handle)
+{
+    W32K_THREAD_LOCK OwnerLock;
+    HBRUSH Brush = W32kGetSysColorBrush(COLOR_MENU);
+    HGDIOBJ PreviousBrush, PreviousPen;
+    PW32K_WINDOW Owner;
+    PW32K_MENU Menu;
+    RECT Rect;
+    UINT Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kMenuSetRect(&Rect, 0, 0, Window->ClientRect.right - Window->ClientRect.left,
+                    Window->ClientRect.bottom - Window->ClientRect.top);
+    Menu = W32kValidateMenu(Handle);
+    if (Menu != NULL && Menu->Background != NULL)
+        Brush = Menu->Background;
+    PreviousBrush = NtGdiSelectBrush(Dc, Brush);
+    if (PreviousBrush == NULL || W32kKSelectFont(Dc, W32kGetMenuFont(FALSE)) == NULL)
+        return;
+
+    NtGdiRectangle(Dc, Rect.left, Rect.top, Rect.right, Rect.bottom);
+    PreviousPen = NtGdiSelectPen(Dc, (HPEN)W32kKStockObject(NULL_PEN));
+    if (PreviousPen == NULL)
+    {
+        NtGdiSelectBrush(Dc, PreviousBrush);
+        return;
+    }
+    if (W32kGetSystemParameterLocked(SPI_GETFLATMENU) != 0)
+        W32kKFrameRect(Dc, &Rect, W32kGetSysColorBrush(COLOR_BTNSHADOW));
+    else
+        W32kDrawRectEdge(Dc, &Rect, EDGE_RAISED, BF_RECT, 1);
+    if (Menu == NULL)
+        return;
+
+    W32kReferenceUserObject(Menu);
+    Owner = W32kValidateWindow(Menu->OwnerWindow);
+    if (Owner != NULL)
+        W32kThreadLock(Owner, &OwnerLock);
+    for (Index = 0; Index < Menu->ItemCount; Index++)
+    {
+        W32kDrawMenuItem(Window, Menu, Owner, Dc, Index, FALSE, ODA_DRAWENTIRE);
+        if ((Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED) || !W32kWindowAlive(Window))
+            break;
+    }
+    if (!(Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED) && Menu->Scrolling)
+        W32kDrawScrollArrows(Menu, Dc);
+    if (Owner != NULL)
+        W32kThreadUnlock(&OwnerLock);
+    W32kDereferenceUserObject(Menu);
+}
+
+LRESULT
+W32kPopupMenuProc(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN Ansi)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_MENU_STATE State;
+    PAINTSTRUCT Paint;
+    PVOID Parameters = NULL;
+    HWND Handle;
+    HDC Dc;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    switch (Message)
+    {
+        case WM_CREATE:
+            if (LParam != 0)
+            {
+                _SEH2_TRY
+                {
+                    ProbeForRead((PVOID)LParam, sizeof(CREATESTRUCTW), sizeof(ULONG_PTR));
+                    Parameters = ((const CREATESTRUCTW *)LParam)->lpCreateParams;
+                }
+                _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+                {
+                    Parameters = NULL;
+                }
+                _SEH2_END;
+            }
+            W32kSetPopupWindowMenu(Window, (HMENU)Parameters);
+            return 0;
+
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;
+
+        case WM_PAINT:
+            W32kThreadLock(Window, &Lock);
+            Dc = W32kBeginPaint(Window, &Paint);
+            if (Dc != NULL)
+            {
+                if (W32kWindowAlive(Window))
+                    W32kDrawPopupMenu(Window, Dc, W32kPopupWindowMenu(Window));
+                W32kEndPaint(Dc);
+            }
+            W32kThreadUnlock(&Lock);
+            return 0;
+
+        case WM_PRINTCLIENT:
+            W32kThreadLock(Window, &Lock);
+            W32kDrawPopupMenu(Window, (HDC)WParam, W32kPopupWindowMenu(Window));
+            W32kThreadUnlock(&Lock);
+            return 0;
+
+        case WM_ERASEBKGND:
+            return 1;
+
+        case WM_DESTROY:
+            State = W32kThreadMenuState(Window->Thread);
+            Handle = W32kWindowHandle(Window);
+            if (State != NULL && State->TopPopup == Handle)
+            {
+                State->TopPopup = NULL;
+                State->TopPopupMenu = NULL;
+            }
+            return 0;
+
+        case WM_SHOWWINDOW:
+            if (!WParam)
+                W32kSetPopupWindowMenu(Window, NULL);
+            return 0;
+
+        case MN_GETHMENU:
+            return (LRESULT)W32kPopupWindowMenu(Window);
+
+        default:
+            return W32kDefWindowProc(Window, Message, WParam, LParam, Ansi, FALSE);
+    }
+}
+
+static
+VOID
+W32kCalcPopupMenuSize(
+    _Inout_ PW32K_MENU Menu,
+    _In_ UINT MaxHeight,
+    _In_ PW32K_WINDOW Window,
+    _In_opt_ PW32K_WINDOW Owner)
+{
+    W32K_MENU_ITEM_SNAPSHOT Snapshot;
+    BOOLEAN TextAndBitmap = FALSE;
+    BOOLEAN MultiColumn = FALSE;
+    LONG OriginX, OriginY, MaxTab, MaxTabWidth;
+    PW32K_MENU_ITEM Item;
+    UINT Start, Index;
+    HDC Dc;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Menu->Width = 0;
+    Menu->Height = 0;
+    RtlZeroMemory(&Menu->ItemsRect, sizeof(Menu->ItemsRect));
+    if (Menu->ItemCount == 0)
+        return;
+    Dc = W32kGetDcEx(Window, NULL, DCX_CACHE | DCX_WINDOW);
+    if (Dc == NULL)
+        return;
+    W32kKSelectFont(Dc, W32kGetMenuFont(FALSE));
+
+    Start = 0;
+    Menu->TextOffset = 0;
+    while (Start < Menu->ItemCount)
+    {
+        OriginX = Menu->ItemsRect.right;
+        if (Menu->Items[Start].Type & (MF_MENUBREAK | MF_MENUBARBREAK))
+            OriginX += W32K_MENU_COL_SPACE;
+        OriginY = Menu->ItemsRect.top;
+        MaxTab = 0;
+        MaxTabWidth = 0;
+        for (Index = Start; Index < Menu->ItemCount; Index++)
+        {
+            if (Menu->Items[Index].Type & (MF_MENUBREAK | MF_MENUBARBREAK))
+            {
+                MultiColumn = TRUE;
+                if (Index != Start)
+                    break;
+            }
+            if (!W32kSnapshotMenuItem(Menu, Index, &Snapshot))
+                break;
+            W32kCalcMenuItemSize(Dc, &Snapshot, Owner, OriginX, OriginY, FALSE, Menu);
+            if (Snapshot.Text != NULL && Snapshot.Item.Bitmap != NULL)
+                TextAndBitmap = TRUE;
+            W32kReleaseMenuItemSnapshot(&Snapshot);
+            if ((Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED) || !W32kWindowAlive(Window))
+            {
+                W32kReleaseDc(Dc, FALSE);
+                return;
+            }
+            W32kStoreMenuItemGeometry(Menu, Index, &Snapshot.Item);
+            Menu->ItemsRect.right = max(Menu->ItemsRect.right, Snapshot.Item.Rect.right);
+            OriginY = Snapshot.Item.Rect.bottom;
+            if (W32K_IS_STRING_ITEM(Snapshot.Item.Type) && Snapshot.Item.TabX != 0)
+            {
+                MaxTab = max(MaxTab, (LONG)Snapshot.Item.TabX);
+                MaxTabWidth = max(MaxTabWidth, Snapshot.Item.Rect.right - (LONG)Snapshot.Item.TabX);
+            }
+        }
+        Index = min(Index, Menu->ItemCount);
+        if (Index == Start)
+            break;
+
+        Menu->ItemsRect.right = max(Menu->ItemsRect.right, MaxTab + MaxTabWidth);
+        for (; Start < Index; Start++)
+        {
+            Item = &Menu->Items[Start];
+            Item->Rect.right = Menu->ItemsRect.right;
+            if (W32K_IS_STRING_ITEM(Item->Type) && Item->TabX != 0)
+                Item->TabX = (UINT)MaxTab;
+        }
+        Menu->ItemsRect.bottom = max(Menu->ItemsRect.bottom, OriginY);
+    }
+
+    if (!TextAndBitmap)
+        Menu->TextOffset = 0;
+    Menu->TotalHeight = (UINT)Menu->ItemsRect.bottom;
+    W32kOffsetRect(&Menu->ItemsRect, W32K_MENU_MARGIN, W32K_MENU_MARGIN);
+    ASSERT(Menu->ItemsRect.left <= Menu->ItemsRect.right);
+    ASSERT(Menu->ItemsRect.top <= Menu->ItemsRect.bottom);
+    Menu->Height = (USHORT)(Menu->ItemsRect.bottom + W32K_MENU_MARGIN);
+    Menu->Width = (USHORT)(Menu->ItemsRect.right + W32K_MENU_MARGIN);
+
+    if (Menu->Height >= MaxHeight)
+    {
+        Menu->Height = (USHORT)MaxHeight;
+        Menu->Scrolling = !MultiColumn;
+        if (Menu->Scrolling)
+        {
+            Menu->ItemsRect.top = (LONG)W32kMenuScrollArrowHeight();
+            Menu->ItemsRect.bottom = Menu->Height - (LONG)W32kMenuScrollArrowHeight();
+        }
+    }
+    else
+    {
+        Menu->Scrolling = FALSE;
+    }
+    W32kReleaseDc(Dc, FALSE);
+}
+
+static
+BOOLEAN
+W32kShowPopup(
+    _In_opt_ HWND OwnerHandle,
+    _In_ HMENU Handle,
+    _In_ UINT Id,
+    _In_ UINT Flags,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ INT AnchorX,
+    _In_ INT AnchorY)
+{
+    W32K_THREAD_LOCK WindowLock, OwnerLock;
+    PW32K_MENU_STATE State = W32kCurrentMenuState();
+    PW32K_WINDOW Window, Owner;
+    PW32K_MENU Menu;
+    RECT Point, Monitor, Work;
+    UINT MaxHeight;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    UNREFERENCED_PARAMETER(OwnerHandle);
+    UNREFERENCED_PARAMETER(Id);
+
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL)
+        return FALSE;
+    if (Menu->FocusedItem != W32K_NO_SELECTED_ITEM)
+    {
+        if (W32kMenuItemValid(Menu, Menu->FocusedItem))
+            Menu->Items[Menu->FocusedItem].State &= ~(MF_HILITE | MF_MOUSESELECT);
+        Menu->FocusedItem = W32K_NO_SELECTED_ITEM;
+    }
+    Menu->ScrollPosition = 0;
+
+    /* FIXME: the monitor of the item rectangle, not of the point */
+    W32kMenuSetRect(&Point, X, Y, X, Y);
+    if (!W32kGetMonitorRectsLocked(&Point, MONITOR_DEFAULTTONEAREST, &Monitor, &Work))
+    {
+        W32kGetScreenRect(&Monitor);
+        Work = Monitor;
+    }
+    MaxHeight = (UINT)(Work.bottom - Work.top);
+    if (Menu->MaxHeight != 0)
+        MaxHeight = min(MaxHeight, Menu->MaxHeight);
+
+    Window = W32kValidateWindow(Menu->Window);
+    if (Window == NULL)
+        return TRUE;
+    W32kReferenceUserObject(Menu);
+    W32kThreadLock(Window, &WindowLock);
+    Owner = W32kValidateWindow(Menu->OwnerWindow);
+    if (Owner != NULL)
+        W32kThreadLock(Owner, &OwnerLock);
+    W32kCalcPopupMenuSize(Menu, MaxHeight, Window, Owner);
+
+    if (!(Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED) && W32kWindowAlive(Window))
+    {
+        if (Flags & TPM_LAYOUTRTL)
+            Flags ^= TPM_RIGHTALIGN;
+        if (Flags & TPM_RIGHTALIGN)
+            X -= Menu->Width;
+        if (Flags & TPM_CENTERALIGN)
+            X -= Menu->Width / 2;
+        if (Flags & TPM_BOTTOMALIGN)
+            Y -= Menu->Height;
+        if (Flags & TPM_VCENTERALIGN)
+            Y -= Menu->Height / 2;
+
+        if (X + Menu->Width > Work.right)
+        {
+            if (AnchorX != 0 && X >= Menu->Width - AnchorX)
+                X -= Menu->Width - AnchorX;
+            if (X + Menu->Width > Work.right)
+                X = Work.right - Menu->Width;
+        }
+        if (X < Work.left)
+            X = Work.left;
+        if (Y + Menu->Height > Work.bottom)
+        {
+            if (AnchorY != 0 && Y >= Menu->Height + AnchorY)
+                Y -= Menu->Height + AnchorY;
+            if (Y + Menu->Height > Work.bottom)
+                Y = Work.bottom - Menu->Height;
+        }
+        if (Y < Work.top)
+            Y = Work.top;
+
+        if (State != NULL && State->TopPopup == NULL)
+        {
+            State->TopPopup = Menu->Window;
+            State->TopPopupMenu = Handle;
+        }
+        W32kSetWindowPos(Window, HWND_TOPMOST, X, Y, Menu->Width, Menu->Height, SWP_SHOWWINDOW | SWP_NOACTIVATE);
+        if (W32kWindowAlive(Window))
+            W32kRedrawWindow(Window, NULL, RDW_UPDATENOW | RDW_ALLCHILDREN);
+    }
+
+    if (Owner != NULL)
+        W32kThreadUnlock(&OwnerLock);
+    W32kThreadUnlock(&WindowLock);
+    W32kDereferenceUserObject(Menu);
+    return TRUE;
+}
+
+static
+VOID
+W32kSelectMenuItem(
+    _In_opt_ HWND OwnerHandle,
+    _In_ HMENU Handle,
+    _In_ UINT Index,
+    _In_ BOOLEAN SendSelect,
+    _In_opt_ HMENU TopHandle)
+{
+    W32K_THREAD_LOCK WindowLock, OwnerLock;
+    PW32K_MENU_STATE State = W32kCurrentMenuState();
+    PW32K_WINDOW Window, Owner;
+    PW32K_MENU Menu, Top;
+    W32K_MENU_ITEM Item;
+    BOOLEAN MenuBar;
+    UINT Position;
+    HDC Dc;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL || Menu->ItemCount == 0 || Menu->Window == NULL)
+        return;
+    if (Menu->FocusedItem == Index)
+        return;
+    Window = W32kValidateWindow(Menu->Window);
+    if (Window == NULL)
+        return;
+    MenuBar = !(Menu->Flags & MF_POPUP);
+    Dc = W32kGetDcEx(Window, NULL, MenuBar ? (DCX_CACHE | DCX_WINDOW) : W32K_DCX_USESTYLE);
+    if (Dc == NULL)
+        return;
+    if (State != NULL && State->TopPopup == NULL)
+    {
+        State->TopPopup = Menu->Window;
+        State->TopPopupMenu = Handle;
+    }
+
+    W32kReferenceUserObject(Menu);
+    W32kThreadLock(Window, &WindowLock);
+    Owner = W32kValidateWindow(OwnerHandle);
+    if (Owner != NULL)
+        W32kThreadLock(Owner, &OwnerLock);
+    W32kKSelectFont(Dc, W32kGetMenuFont(FALSE));
+
+    if (Menu->FocusedItem != W32K_NO_SELECTED_ITEM && W32kMenuItemValid(Menu, Menu->FocusedItem))
+    {
+        Menu->Items[Menu->FocusedItem].State &= ~(MF_HILITE | MF_MOUSESELECT);
+        W32kDrawMenuItem(Window, Menu, Owner, Dc, Menu->FocusedItem, MenuBar, ODA_SELECT);
+    }
+
+    if (!(Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED))
+    {
+        Menu->FocusedItem = Index;
+        if (Index != W32K_NO_SELECTED_ITEM)
+        {
+            if (W32kMenuItemValid(Menu, Index) && !(Menu->Items[Index].Type & MF_SEPARATOR))
+            {
+                Menu->Items[Index].State |= MF_HILITE;
+                W32kEnsureMenuItemVisible(Menu, Index);
+                if (W32kWindowAlive(Window))
+                    W32kDrawMenuItem(Window, Menu, Owner, Dc, Index, MenuBar, ODA_SELECT);
+            }
+            if (SendSelect && Owner != NULL && W32kWindowAlive(Owner) && W32kMenuItemValid(Menu, Index))
+            {
+                Item = Menu->Items[Index];
+                W32kSendMessage(Owner, WM_MENUSELECT,
+                                MAKEWPARAM((Item.Type & MF_POPUP) ? Index : (UINT)Item.Id,
+                                           Item.Type | Item.State | (Menu->Flags & MF_SYSMENU)),
+                                (LPARAM)Handle, FALSE);
+            }
+        }
+        else if (SendSelect && TopHandle != NULL)
+        {
+            Position = W32kFindSubMenu(&TopHandle, Handle, 0);
+            Top = (Position != W32K_NO_SELECTED_ITEM) ? W32kValidateMenu(TopHandle) : NULL;
+            if (Top != NULL && Position < Top->ItemCount && Owner != NULL && W32kWindowAlive(Owner))
+            {
+                Item = Top->Items[Position];
+                W32kSendMessage(Owner, WM_MENUSELECT,
+                                MAKEWPARAM(Position, Item.Type | Item.State | (Top->Flags & MF_SYSMENU)),
+                                (LPARAM)TopHandle, FALSE);
+            }
+        }
+    }
+
+    W32kReleaseDc(Dc, FALSE);
+    if (Owner != NULL)
+        W32kThreadUnlock(&OwnerLock);
+    W32kThreadUnlock(&WindowLock);
+    W32kDereferenceUserObject(Menu);
+}
+
+static
+VOID
+W32kMoveSelection(
+    _In_opt_ HWND OwnerHandle,
+    _In_ HMENU Handle,
+    _In_ INT Offset)
+{
+    PW32K_MENU Menu;
+    INT Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Offset == W32K_ITEM_PREV || Offset == W32K_ITEM_NEXT);
+
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL || Menu->Items == NULL)
+        return;
+
+    if (Menu->FocusedItem != W32K_NO_SELECTED_ITEM)
+    {
+        if (Menu->ItemCount == 1)
+            return;
+        for (Index = (INT)Menu->FocusedItem + Offset; Index >= 0 && (UINT)Index < Menu->ItemCount; Index += Offset)
+        {
+            if (Menu->Items[Index].Type & MF_SEPARATOR)
+                continue;
+            W32kSelectMenuItem(OwnerHandle, Handle, (UINT)Index, TRUE, NULL);
+            return;
+        }
+    }
+
+    for (Index = (Offset > 0) ? 0 : (INT)Menu->ItemCount - 1; Index >= 0 && (UINT)Index < Menu->ItemCount;
+         Index += Offset)
+    {
+        if (Menu->Items[Index].Type & MF_SEPARATOR)
+            continue;
+        W32kSelectMenuItem(OwnerHandle, Handle, (UINT)Index, TRUE, NULL);
+        return;
+    }
+}
+
+static
+VOID
+W32kHideSubPopups(
+    _In_opt_ HWND OwnerHandle,
+    _In_ HMENU Handle,
+    _In_ BOOLEAN SendSelect,
+    _In_ UINT Flags,
+    _In_ ULONG Depth)
+{
+    PW32K_MENU_STATE State = W32kCurrentMenuState();
+    PW32K_MENU Menu, SubMenu;
+    PW32K_MENU_ITEM Item;
+    HMENU SubHandle;
+    BOOLEAN System;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL || State == NULL || State->TopPopup == NULL || Depth >= W32K_MAX_MENU_DEPTH)
+        return;
+    if (!W32kMenuItemValid(Menu, Menu->FocusedItem))
+        return;
+    Item = &Menu->Items[Menu->FocusedItem];
+    if (!(Item->Type & MF_POPUP) || !(Item->State & MF_MOUSESELECT))
+        return;
+    Item->State &= ~MF_MOUSESELECT;
+    SubHandle = Item->SubMenu;
+    SubMenu = W32kValidateMenu(SubHandle);
+    if (SubMenu == NULL)
+        return;
+
+    W32kReferenceUserObject(SubMenu);
+    W32kHideSubPopups(OwnerHandle, SubHandle, FALSE, Flags, Depth + 1);
+    W32kSelectMenuItem(OwnerHandle, SubHandle, W32K_NO_SELECTED_ITEM, SendSelect, NULL);
+    System = W32K_IS_SYSTEM_MENU(SubMenu);
+    W32kDestroyPopupMenuWindow(SubMenu);
+    if (!(Flags & TPM_NONOTIFY))
+        W32kSendMenuNotify(OwnerHandle, WM_UNINITMENUPOPUP, (WPARAM)SubHandle, MAKELPARAM(0, System));
+    W32kDereferenceUserObject(SubMenu);
+}
+
+static
+VOID
+W32kInitSysMenuPopup(
+    _In_ HMENU Handle,
+    _In_ ULONG Style,
+    _In_ ULONG ClassStyle)
+{
+    BOOLEAN Gray;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Gray = !(Style & WS_THICKFRAME) || (Style & (WS_MAXIMIZE | WS_MINIMIZE));
+    W32kEnableMenuItemLocked(Handle, SC_SIZE, Gray ? MF_GRAYED : MF_ENABLED);
+    Gray = (Style & WS_MAXIMIZE) != 0;
+    W32kEnableMenuItemLocked(Handle, SC_MOVE, Gray ? MF_GRAYED : MF_ENABLED);
+    Gray = !(Style & WS_MINIMIZEBOX) || (Style & WS_MINIMIZE);
+    W32kEnableMenuItemLocked(Handle, SC_MINIMIZE, Gray ? MF_GRAYED : MF_ENABLED);
+    Gray = !(Style & WS_MAXIMIZEBOX) || (Style & WS_MAXIMIZE);
+    W32kEnableMenuItemLocked(Handle, SC_MAXIMIZE, Gray ? MF_GRAYED : MF_ENABLED);
+    Gray = !(Style & (WS_MAXIMIZE | WS_MINIMIZE));
+    W32kEnableMenuItemLocked(Handle, SC_RESTORE, Gray ? MF_GRAYED : MF_ENABLED);
+    /* A disabled close item keeps its state */
+    if (ClassStyle & CS_NOCLOSE)
+        W32kEnableMenuItemLocked(Handle, SC_CLOSE, MF_GRAYED);
+}
+
+static
+BOOLEAN
+W32kInitPopup(
+    _In_opt_ HWND OwnerHandle,
+    _In_ HMENU Handle,
+    _In_ UINT Flags)
+{
+    PW32K_WINDOW Owner;
+    PW32K_WINDOW Popup;
+    PW32K_MENU Menu;
+    HWND PopupHandle;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL)
+        return FALSE;
+    Owner = W32kValidateWindow(OwnerHandle);
+    if (Owner == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    Menu->OwnerWindow = W32kWindowHandle(Owner);
+
+    /* The top popup of a menu has no owner window on Windows: the window passed is only its parent */
+    W32kReferenceUserObject(Menu);
+    PopupHandle = W32kCreateSystemClassWindow(W32K_POPUPMENU_ATOM, (Flags & TPM_LAYOUTRTL) ? WS_EX_LAYOUTRTL : 0,
+                                              WS_POPUP, Menu->OwnerWindow, (HINSTANCE)Owner->Instance,
+                                              (PVOID)Handle);
+    if (Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED)
+    {
+        Popup = W32kValidateWindow(PopupHandle);
+        if (Popup != NULL)
+            W32kDestroyWindow(Popup);
+        PopupHandle = NULL;
+    }
+    else
+    {
+        Menu->Window = PopupHandle;
+    }
+    W32kDereferenceUserObject(Menu);
+    return PopupHandle != NULL;
+}
+
+static
+HMENU
+W32kShowSubPopup(
+    _In_opt_ HWND OwnerHandle,
+    _In_ HMENU Handle,
+    _In_ BOOLEAN SelectFirst,
+    _In_ UINT Flags)
+{
+    W32K_THREAD_LOCK WindowLock, OwnerLock;
+    PW32K_WINDOW Window, Owner;
+    PW32K_MENU_ITEM Item;
+    PW32K_MENU Menu;
+    RECT Rect, ItemRect;
+    HMENU SubHandle;
+    UINT Focused;
+    HDC Dc;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Rect, sizeof(Rect));
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL || !W32kMenuItemValid(Menu, Menu->FocusedItem))
+        return Handle;
+    Focused = Menu->FocusedItem;
+    Item = &Menu->Items[Focused];
+    if (!(Item->Type & MF_POPUP) || (Item->State & (MF_GRAYED | MF_DISABLED)))
+        return Handle;
+
+    W32kReferenceUserObject(Menu);
+    Owner = W32kValidateWindow(OwnerHandle);
+    if (Owner != NULL)
+        W32kThreadLock(Owner, &OwnerLock);
+    if (!(Flags & TPM_NONOTIFY) && Owner != NULL)
+        W32kSendMessage(Owner, WM_INITMENUPOPUP, (WPARAM)Item->SubMenu,
+                        MAKELPARAM(Focused, W32K_IS_SYSTEM_MENU(Menu)), FALSE);
+
+    SubHandle = Handle;
+    Focused = Menu->FocusedItem;
+    if (!(Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED) && W32kMenuItemValid(Menu, Focused))
+    {
+        Rect = Menu->Items[Focused].Rect;
+        if (!(Menu->Items[Focused].State & MF_HILITE))
+        {
+            Window = W32kValidateWindow(Menu->Window);
+            Dc = (Window != NULL) ? W32kGetDcEx(Window, NULL, (Menu->Flags & MF_POPUP) ? W32K_DCX_USESTYLE :
+                                                                                       (DCX_CACHE | DCX_WINDOW))
+                                  : NULL;
+            if (Dc != NULL)
+            {
+                W32kThreadLock(Window, &WindowLock);
+                W32kKSelectFont(Dc, W32kGetMenuFont(FALSE));
+                Menu->Items[Focused].State |= MF_HILITE;
+                W32kDrawMenuItem(Window, Menu, Owner, Dc, Focused, !(Menu->Flags & MF_POPUP), ODA_DRAWENTIRE);
+                W32kReleaseDc(Dc, FALSE);
+                W32kThreadUnlock(&WindowLock);
+            }
+        }
+    }
+
+    Window = !(Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED) ? W32kValidateWindow(Menu->Window) : NULL;
+    if (Window != NULL && W32kMenuItemValid(Menu, Focused))
+    {
+        Item = &Menu->Items[Focused];
+        if (Item->Rect.top == 0 && Item->Rect.left == 0 && Item->Rect.bottom == 0 && Item->Rect.right == 0)
+            Item->Rect = Rect;
+        Item->State |= MF_MOUSESELECT;
+        SubHandle = Item->SubMenu;
+
+        W32kThreadLock(Window, &WindowLock);
+        if (W32K_IS_SYSTEM_MENU(Menu))
+        {
+            W32kInitSysMenuPopup(SubHandle, Window->Style, (Window->Class != NULL) ? Window->Class->Style : 0);
+            W32kGetSysPopupPos(Window, &Rect);
+            if (Flags & TPM_LAYOUTRTL)
+                Rect.left = Rect.right;
+            Rect.top = Rect.bottom;
+            Rect.right = W32kGetSystemMetric(SM_CXSIZE);
+            Rect.bottom = W32kGetSystemMetric(SM_CYSIZE);
+        }
+        else
+        {
+            ItemRect = Item->Rect;
+            W32kAdjustMenuItemRect(Menu, &ItemRect);
+            /* FIXME: the window rectangle in the coordinates of the thread's DPI awareness */
+            Rect = Window->WindowRect;
+            if (Menu->Flags & MF_POPUP)
+            {
+                /* The first item of the submenu lines up with the focused item */
+                if (Flags & TPM_LAYOUTRTL)
+                    Rect.left += W32kGetSystemMetric(SM_CXBORDER);
+                else
+                    Rect.left += ItemRect.right - W32kGetSystemMetric(SM_CXBORDER);
+                Rect.top += ItemRect.top - W32K_MENU_MARGIN;
+                Rect.right = ItemRect.left - ItemRect.right + W32kGetSystemMetric(SM_CXBORDER);
+                Rect.bottom = ItemRect.top - ItemRect.bottom - 2 * W32K_MENU_MARGIN;
+            }
+            else
+            {
+                if (Flags & TPM_LAYOUTRTL)
+                    Rect.left = Rect.right - ItemRect.left;
+                else
+                    Rect.left += ItemRect.left;
+                Rect.top += ItemRect.bottom;
+                Rect.right = ItemRect.right - ItemRect.left;
+                Rect.bottom = ItemRect.bottom - ItemRect.top;
+            }
+        }
+        W32kThreadUnlock(&WindowLock);
+
+        /* Submenus take the default alignment */
+        Flags &= ~(TPM_CENTERALIGN | TPM_RIGHTALIGN | TPM_VCENTERALIGN | TPM_BOTTOMALIGN);
+        W32kInitPopup(OwnerHandle, SubHandle, Flags);
+        W32kShowPopup(OwnerHandle, SubHandle, Focused, Flags, Rect.left, Rect.top, Rect.right, Rect.bottom);
+        if (SelectFirst)
+            W32kMoveSelection(OwnerHandle, SubHandle, W32K_ITEM_NEXT);
+    }
+
+    if (Owner != NULL)
+        W32kThreadUnlock(&OwnerLock);
+    W32kDereferenceUserObject(Menu);
+    return SubHandle;
+}
+
+static
+INT
+W32kExecFocusedItem(
+    _Inout_ PW32K_MENU_TRACKER Tracker,
+    _In_ HMENU Handle,
+    _In_ UINT Flags)
+{
+    W32K_MENU_ITEM Item;
+    PW32K_MENU Menu, Top;
+    UINT Style;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL || Menu->ItemCount == 0 || !W32kMenuItemValid(Menu, Menu->FocusedItem))
+        return -1;
+    Item = Menu->Items[Menu->FocusedItem];
+
+    if (Item.Type & MF_POPUP)
+    {
+        Tracker->CurrentMenu = W32kShowSubPopup(Tracker->Owner, Handle, TRUE, Flags);
+        return -2;
+    }
+    if ((Item.State & (MF_GRAYED | MF_DISABLED)) || (Item.Type & MF_SEPARATOR))
+        return -1;
+
+    /* TPM_RETURNCMD returns the identifier without notifying the owner */
+    if (!(Flags & TPM_RETURNCMD))
+    {
+        if (Menu->Flags & MF_SYSMENU)
+        {
+            W32kPostMenuNotify(Tracker->Owner, WM_SYSCOMMAND, Item.Id,
+                               MAKELPARAM((SHORT)Tracker->Point.x, (SHORT)Tracker->Point.y));
+        }
+        else
+        {
+            Top = W32kValidateMenu(Tracker->TopMenu);
+            Style = Menu->Style | ((Top != NULL) ? Top->Style : 0);
+            if (Style & MNS_NOTIFYBYPOS)
+                W32kPostMenuNotify(Tracker->Owner, WM_MENUCOMMAND, Menu->FocusedItem, (LPARAM)Handle);
+            else
+                W32kPostMenuNotify(Tracker->Owner, WM_COMMAND, Item.Id, 0);
+        }
+    }
+    return (INT)Item.Id;
+}
+
+static
+VOID
+W32kSwitchTracking(
+    _Inout_ PW32K_MENU_TRACKER Tracker,
+    _In_ HMENU PointHandle,
+    _In_ UINT Id,
+    _In_ UINT Flags)
+{
+    PW32K_MENU PointMenu = W32kValidateMenu(PointHandle);
+    PW32K_MENU Top = W32kValidateMenu(Tracker->TopMenu);
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (PointMenu == NULL || Top == NULL)
+        return;
+    if (Tracker->TopMenu != PointHandle && !((PointMenu->Flags | Top->Flags) & MF_POPUP))
+    {
+        /* Both are top-level menus: the system menu and the menu bar */
+        W32kHideSubPopups(Tracker->Owner, Tracker->TopMenu, FALSE, Flags, 0);
+        W32kSelectMenuItem(Tracker->Owner, Tracker->TopMenu, W32K_NO_SELECTED_ITEM, FALSE, NULL);
+        Tracker->TopMenu = PointHandle;
+    }
+    else
+    {
+        W32kHideSubPopups(Tracker->Owner, PointHandle, FALSE, Flags, 0);
+    }
+    W32kSelectMenuItem(Tracker->Owner, PointHandle, Id, TRUE, NULL);
+}
+
+static
+BOOLEAN
+W32kMenuButtonDown(
+    _Inout_ PW32K_MENU_TRACKER Tracker,
+    _In_ UINT Message,
+    _In_opt_ HMENU PointHandle,
+    _In_ UINT Flags)
+{
+    W32K_MENU_HIT Hit = W32kMenuHitItem;
+    PW32K_MENU PointMenu;
+    UINT Position;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    PointMenu = W32kValidateMenu(PointHandle);
+    if (PointMenu == NULL)
+        return FALSE;
+    if (W32K_IS_SYSTEM_MENU(PointMenu))
+    {
+        if (Message == WM_LBUTTONDBLCLK)
+            return FALSE;
+        Position = 0;
+    }
+    else
+    {
+        Hit = W32kFindItemByCoords(PointMenu, Tracker->Point, &Position);
+    }
+
+    if (Position != W32K_NO_SELECTED_ITEM)
+    {
+        if (PointMenu->FocusedItem != Position)
+            W32kSwitchTracking(Tracker, PointHandle, Position, Flags);
+        PointMenu = W32kValidateMenu(PointHandle);
+        if (PointMenu != NULL && W32kMenuItemValid(PointMenu, Position) &&
+            !(PointMenu->Items[Position].State & MF_MOUSESELECT))
+        {
+            Tracker->CurrentMenu = W32kShowSubPopup(Tracker->Owner, PointHandle, FALSE, Flags);
+        }
+        PointMenu = W32kValidateMenu(PointHandle);
+        if (PointMenu == NULL)
+            return FALSE;
+    }
+
+    /* A click on an item, or anywhere on a popup, keeps the menu going */
+    return Hit == W32kMenuHitItem || ((PointMenu->Flags & MF_POPUP) && Hit != W32kMenuHitNowhere);
+}
+
+static
+INT
+W32kMenuButtonUp(
+    _Inout_ PW32K_MENU_TRACKER Tracker,
+    _In_opt_ HMENU PointHandle,
+    _In_ UINT Flags)
+{
+    PW32K_MENU PointMenu;
+    PW32K_WINDOW Window;
+    INT Executed;
+    UINT Position;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    PointMenu = W32kValidateMenu(PointHandle);
+    if (PointMenu == NULL)
+        return -1;
+    if (W32K_IS_SYSTEM_MENU(PointMenu))
+        Position = 0;
+    else if (W32kFindItemByCoords(PointMenu, Tracker->Point, &Position) != W32kMenuHitItem)
+        Position = W32K_NO_SELECTED_ITEM;
+
+    if (Position != W32K_NO_SELECTED_ITEM && PointMenu->FocusedItem == Position &&
+        W32kMenuItemValid(PointMenu, Position))
+    {
+        if (!(PointMenu->Items[Position].Type & MF_POPUP))
+        {
+            Executed = W32kExecFocusedItem(Tracker, PointHandle, Flags);
+            if (Executed == -1 || Executed == -2)
+                return -1;
+            return Executed;
+        }
+        /* A second click on an open menu bar item closes the menus */
+        if ((Tracker->TopMenu == PointHandle || W32K_IS_SYSTEM_MENU(PointMenu)) &&
+            (Tracker->TrackFlags & W32K_TF_RCVD_BTN_UP))
+        {
+            return 0;
+        }
+    }
+
+    Window = W32kValidateWindow(PointMenu->Window);
+    if ((Window != NULL && W32kWindowMenuHandle(Window) == PointHandle) || W32K_IS_SYSTEM_MENU(PointMenu))
+    {
+        if (Position == W32K_NO_SELECTED_ITEM)
+            return 0;
+        Tracker->TrackFlags |= W32K_TF_RCVD_BTN_UP;
+    }
+    return -1;
+}
+
+static
+BOOLEAN
+W32kMenuMouseMove(
+    _Inout_ PW32K_MENU_TRACKER Tracker,
+    _In_opt_ HMENU PointHandle,
+    _In_ UINT Flags)
+{
+    PW32K_MENU PointMenu = W32kValidateMenu(PointHandle);
+    UINT Id = W32K_NO_SELECTED_ITEM;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (PointMenu != NULL)
+    {
+        if (W32K_IS_SYSTEM_MENU(PointMenu))
+            Id = 0;
+        else if (W32kFindItemByCoords(PointMenu, Tracker->Point, &Id) != W32kMenuHitItem)
+            Id = W32K_NO_SELECTED_ITEM;
+    }
+
+    if (Id == W32K_NO_SELECTED_ITEM)
+    {
+        W32kSelectMenuItem(Tracker->Owner, Tracker->CurrentMenu, W32K_NO_SELECTED_ITEM, TRUE, Tracker->TopMenu);
+    }
+    else if (PointMenu->FocusedItem != Id)
+    {
+        W32kSwitchTracking(Tracker, PointHandle, Id, Flags);
+        Tracker->CurrentMenu = W32kShowSubPopup(Tracker->Owner, PointHandle, FALSE, Flags);
+    }
+    return TRUE;
+}
+
+static
+BOOLEAN
+W32kDoNextMenu(
+    _Inout_ PW32K_MENU_TRACKER Tracker,
+    _In_ UINT Vk,
+    _In_ UINT Flags)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Owner, NewWindow;
+    PW32K_MENU Menu, Bar;
+    MDINEXTMENU Next;
+    HMENU NewMenu = NULL;
+    HWND NewHandle;
+    BOOLEAN AtEnd = FALSE;
+    BOOLEAN System;
+    UINT Id = 0;
+    UINT Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Menu = W32kValidateMenu(Tracker->TopMenu);
+    if (Menu == NULL)
+        return FALSE;
+    System = W32K_IS_SYSTEM_MENU(Menu);
+    if (Vk == VK_LEFT && Menu->FocusedItem == 0)
+    {
+        AtEnd = TRUE;
+    }
+    else if (Vk == VK_RIGHT && !System)
+    {
+        /* Skip the MDI system buttons at the end of the menu bar */
+        for (Index = Menu->FocusedItem + 1; Index < Menu->ItemCount; Index++)
+        {
+            if (Menu->Items[Index].Id < SC_SIZE || Menu->Items[Index].Id > SC_RESTORE)
+                break;
+        }
+        if (Index == Menu->ItemCount)
+            AtEnd = TRUE;
+    }
+    else if (Vk == VK_RIGHT && System)
+    {
+        if (Menu->FocusedItem == Menu->ItemCount - 1)
+            AtEnd = TRUE;
+    }
+    if (!AtEnd)
+        return FALSE;
+
+    Next.hmenuIn = System ? W32kGetSubMenu(Tracker->TopMenu, 0) : Tracker->TopMenu;
+    Next.hmenuNext = NULL;
+    Next.hwndNext = NULL;
+    Owner = W32kValidateWindow(Tracker->Owner);
+    if (Owner != NULL)
+    {
+        W32kThreadLock(Owner, &Lock);
+        W32kSendMessage(Owner, WM_NEXTMENU, Vk, (LPARAM)&Next, TRUE);
+        W32kThreadUnlock(&Lock);
+    }
+
+    if (Next.hmenuNext == NULL || Next.hwndNext == NULL)
+    {
+        Owner = W32kValidateWindow(Tracker->Owner);
+        Menu = W32kValidateMenu(Tracker->TopMenu);
+        if (Owner == NULL || Menu == NULL)
+            return FALSE;
+        NewHandle = Tracker->Owner;
+        if (W32K_IS_SYSTEM_MENU(Menu))
+        {
+            /* From the system menu to the menu bar */
+            if (Owner->Style & WS_CHILD)
+                return FALSE;
+            NewMenu = W32kWindowMenuHandle(Owner);
+            Bar = W32kValidateMenu(NewMenu);
+            if (Bar == NULL)
+                return FALSE;
+            if (Vk == VK_LEFT && Bar->ItemCount != 0)
+            {
+                /* Skip back over the MDI system buttons */
+                Id = Bar->ItemCount - 1;
+                while (Id > 0 && Bar->Items[Id].Id >= SC_SIZE && Bar->Items[Id].Id <= SC_RESTORE)
+                    Id--;
+            }
+        }
+        else if (Owner->Style & WS_SYSMENU)
+        {
+            NewMenu = W32kWindowSystemMenu(Owner);
+        }
+        else
+        {
+            return FALSE;
+        }
+    }
+    else
+    {
+        NewMenu = Next.hmenuNext;
+        NewWindow = W32kValidateWindow(Next.hwndNext);
+        if (W32kValidateMenu(NewMenu) == NULL || NewWindow == NULL)
+            return FALSE;
+        NewHandle = W32kWindowHandle(NewWindow);
+        if ((NewWindow->Style & WS_SYSMENU) && NewWindow->SystemMenu != NULL &&
+            W32kGetSubMenu(NewWindow->SystemMenu, 0) == NewMenu)
+        {
+            NewMenu = NewWindow->SystemMenu;
+        }
+        else if ((NewWindow->Style & WS_CHILD) || W32kWindowMenuHandle(NewWindow) != NewMenu)
+        {
+            /* FIXME: a menu the application returned that is neither the menu bar nor the system menu of its window */
+            return FALSE;
+        }
+    }
+    if (W32kValidateMenu(NewMenu) == NULL)
+        return FALSE;
+
+    if (NewMenu != Tracker->TopMenu)
+    {
+        W32kSelectMenuItem(Tracker->Owner, Tracker->TopMenu, W32K_NO_SELECTED_ITEM, FALSE, NULL);
+        if (Tracker->CurrentMenu != Tracker->TopMenu)
+            W32kHideSubPopups(Tracker->Owner, Tracker->TopMenu, FALSE, Flags, 0);
+    }
+    if (NewHandle != Tracker->Owner)
+    {
+        Tracker->Owner = NewHandle;
+        W32kSetMenuCapture(Tracker->Owner);
+    }
+    /* Every submenu is hidden now */
+    Tracker->TopMenu = NewMenu;
+    Tracker->CurrentMenu = NewMenu;
+    W32kSelectMenuItem(Tracker->Owner, Tracker->TopMenu, Id, TRUE, NULL);
+    return TRUE;
+}
+
+static
+HMENU
+W32kGetSubPopup(
+    _In_opt_ HMENU Handle)
+{
+    PW32K_MENU Menu = W32kValidateMenu(Handle);
+    PW32K_MENU_ITEM Item;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Menu == NULL || !W32kMenuItemValid(Menu, Menu->FocusedItem))
+        return NULL;
+    Item = &Menu->Items[Menu->FocusedItem];
+    if ((Item->Type & MF_POPUP) && (Item->State & MF_MOUSESELECT))
+        return Item->SubMenu;
+    return NULL;
+}
+
+/* The menu that holds the current submenu: the chain of open submenus ends at the current one */
+static
+HMENU
+W32kParentOfCurrentMenu(
+    _In_ PW32K_MENU_TRACKER Tracker)
+{
+    HMENU Previous = Tracker->TopMenu;
+    HMENU Top = Tracker->TopMenu;
+    ULONG Depth;
+
+    for (Depth = 0; Top != NULL && Top != Tracker->CurrentMenu && Depth < W32K_MAX_MENU_DEPTH; Depth++)
+    {
+        Previous = Top;
+        Top = W32kGetSubPopup(Previous);
+    }
+    return Previous;
+}
+
+static
+BOOLEAN
+W32kMenuKeyEscape(
+    _Inout_ PW32K_MENU_TRACKER Tracker,
+    _In_ UINT Flags)
+{
+    PW32K_MENU Menu;
+    HMENU Previous;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Tracker->CurrentMenu == Tracker->TopMenu)
+        return TRUE;
+    Menu = W32kValidateMenu(Tracker->CurrentMenu);
+    if (Menu == NULL || !(Menu->Flags & MF_POPUP))
+        return TRUE;
+
+    /* Close the last popup */
+    Previous = W32kParentOfCurrentMenu(Tracker);
+    W32kHideSubPopups(Tracker->Owner, Previous, TRUE, Flags, 0);
+    Tracker->CurrentMenu = Previous;
+    return FALSE;
+}
+
+static
+UINT
+W32kStartOfNextColumn(
+    _In_opt_ HMENU Handle)
+{
+    PW32K_MENU Menu = W32kValidateMenu(Handle);
+    UINT Index;
+
+    if (Menu == NULL || Menu->FocusedItem == W32K_NO_SELECTED_ITEM)
+        return W32K_NO_SELECTED_ITEM;
+    for (Index = Menu->FocusedItem + 1; Index < Menu->ItemCount; Index++)
+    {
+        if (Menu->Items[Index].Type & (MF_MENUBREAK | MF_MENUBARBREAK))
+            return Index;
+    }
+    return W32K_NO_SELECTED_ITEM;
+}
+
+static
+UINT
+W32kStartOfPreviousColumn(
+    _In_opt_ HMENU Handle)
+{
+    PW32K_MENU Menu = W32kValidateMenu(Handle);
+    UINT Index;
+
+    if (Menu == NULL || Menu->FocusedItem == 0 || !W32kMenuItemValid(Menu, Menu->FocusedItem))
+        return W32K_NO_SELECTED_ITEM;
+
+    /* The start of the column, then the start of the column before it */
+    Index = Menu->FocusedItem;
+    while (Index != 0 && !(Menu->Items[Index].Type & (MF_MENUBREAK | MF_MENUBARBREAK)))
+        Index--;
+    if (Index == 0)
+        return W32K_NO_SELECTED_ITEM;
+    for (--Index; Index != 0; --Index)
+    {
+        if (Menu->Items[Index].Type & (MF_MENUBREAK | MF_MENUBARBREAK))
+            break;
+    }
+    return Index;
+}
+
+/* No popup is shown when the next input is going to move the selection again anyway */
+static
+BOOLEAN
+W32kSuspendPopup(
+    _Inout_ PW32K_MENU_TRACKER Tracker,
+    _In_ UINT Message)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    MSG Peeked;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kGetLoopMessage(W32Thread, Message, Message, PM_NOYIELD | PM_REMOVE, FALSE, &Peeked);
+    Tracker->TrackFlags |= W32K_TF_SKIPREMOVE;
+
+    if (Message == WM_KEYDOWN &&
+        W32kGetLoopMessage(W32Thread, 0, 0, PM_NOYIELD | PM_NOREMOVE, FALSE, &Peeked) > 0 &&
+        (Peeked.message == WM_KEYUP || Peeked.message == WM_PAINT))
+    {
+        W32kGetLoopMessage(W32Thread, 0, 0, PM_NOYIELD | PM_REMOVE, FALSE, &Peeked);
+        if (W32kGetLoopMessage(W32Thread, 0, 0, PM_NOYIELD | PM_NOREMOVE, FALSE, &Peeked) > 0 &&
+            Peeked.message == WM_KEYDOWN && (Peeked.wParam == VK_LEFT || Peeked.wParam == VK_RIGHT))
+        {
+            Tracker->TrackFlags |= W32K_TF_SUSPENDPOPUP;
+            return TRUE;
+        }
+    }
+    Tracker->TrackFlags &= ~W32K_TF_SUSPENDPOPUP;
+    return FALSE;
+}
+
+static
+VOID
+W32kMenuKeyLeft(
+    _Inout_ PW32K_MENU_TRACKER Tracker,
+    _In_ UINT Flags,
+    _In_ UINT Message)
+{
+    PW32K_MENU Top;
+    HMENU Previous, Closed;
+    UINT Column;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* One column to the left, if there is one */
+    Column = W32kStartOfPreviousColumn(Tracker->CurrentMenu);
+    if (Column != W32K_NO_SELECTED_ITEM)
+    {
+        W32kSelectMenuItem(Tracker->Owner, Tracker->CurrentMenu, Column, TRUE, NULL);
+        return;
+    }
+
+    /* Close the last popup */
+    Top = W32kValidateMenu(Tracker->TopMenu);
+    Closed = Tracker->CurrentMenu;
+    Previous = W32kParentOfCurrentMenu(Tracker);
+    W32kHideSubPopups(Tracker->Owner, Previous, TRUE, Flags, 0);
+    Tracker->CurrentMenu = Previous;
+
+    if (Previous == Tracker->TopMenu && Top != NULL && !(Top->Flags & MF_POPUP))
+    {
+        /* Move the menu bar selection when no popup is left */
+        if (!W32kDoNextMenu(Tracker, VK_LEFT, Flags))
+            W32kMoveSelection(Tracker->Owner, Tracker->TopMenu, W32K_ITEM_PREV);
+        if (Previous != Closed || (Tracker->TrackFlags & W32K_TF_SUSPENDPOPUP))
+        {
+            if (!W32kSuspendPopup(Tracker, Message))
+                Tracker->CurrentMenu = W32kShowSubPopup(Tracker->Owner, Tracker->TopMenu, TRUE, Flags);
+        }
+    }
+}
+
+static
+VOID
+W32kMenuKeyRight(
+    _Inout_ PW32K_MENU_TRACKER Tracker,
+    _In_ UINT Flags,
+    _In_ UINT Message)
+{
+    PW32K_MENU Top;
+    HMENU Previous;
+    UINT Column;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Top = W32kValidateMenu(Tracker->TopMenu);
+    if (Top == NULL)
+        return;
+    if ((Top->Flags & MF_POPUP) || Tracker->CurrentMenu != Tracker->TopMenu)
+    {
+        /* An open popup shows its submenu, if it has one */
+        Previous = Tracker->CurrentMenu;
+        Tracker->CurrentMenu = W32kShowSubPopup(Tracker->Owner, Previous, TRUE, Flags);
+        if (Previous != Tracker->CurrentMenu)
+            return;
+    }
+
+    Column = W32kStartOfNextColumn(Tracker->CurrentMenu);
+    if (Column != W32K_NO_SELECTED_ITEM)
+    {
+        W32kSelectMenuItem(Tracker->Owner, Tracker->CurrentMenu, Column, TRUE, NULL);
+        return;
+    }
+
+    Top = W32kValidateMenu(Tracker->TopMenu);
+    if (Top == NULL || (Top->Flags & MF_POPUP))
+        return;
+
+    /* Menu bar tracking */
+    if (Tracker->CurrentMenu != Tracker->TopMenu)
+    {
+        W32kHideSubPopups(Tracker->Owner, Tracker->TopMenu, FALSE, Flags, 0);
+        Previous = Tracker->CurrentMenu = Tracker->TopMenu;
+    }
+    else
+    {
+        Previous = NULL;
+    }
+    if (!W32kDoNextMenu(Tracker, VK_RIGHT, Flags))
+        W32kMoveSelection(Tracker->Owner, Tracker->TopMenu, W32K_ITEM_NEXT);
+    if ((Previous != NULL || (Tracker->TrackFlags & W32K_TF_SUSPENDPOPUP)) && !W32kSuspendPopup(Tracker, Message))
+        Tracker->CurrentMenu = W32kShowSubPopup(Tracker->Owner, Tracker->TopMenu, TRUE, Flags);
+}
+
+/* The menu under the point: the open submenus first, then the window of each menu without WM_NCHITTEST */
+static
+HMENU
+W32kMenuFromPoint(
+    _In_opt_ HMENU Handle,
+    _In_ POINT Point,
+    _In_ ULONG Depth)
+{
+    PW32K_WINDOW Window;
+    PW32K_MENU Menu;
+    PW32K_MENU_ITEM Item;
+    HMENU Result = NULL;
+    LRESULT Hit;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL)
+        return NULL;
+    if (W32kMenuItemValid(Menu, Menu->FocusedItem) && Depth < W32K_MAX_MENU_DEPTH)
+    {
+        Item = &Menu->Items[Menu->FocusedItem];
+        if ((Item->Type & MF_POPUP) && (Item->State & MF_MOUSESELECT))
+            Result = W32kMenuFromPoint(Item->SubMenu, Point, Depth + 1);
+    }
+    if (Result != NULL)
+        return Result;
+
+    Menu = W32kValidateMenu(Handle);
+    Window = (Menu != NULL) ? W32kValidateWindow(Menu->Window) : NULL;
+    if (Window == NULL)
+        return NULL;
+    Hit = W32kDefNcHitTest(Window, Point);
+    if (Menu->Flags & MF_POPUP)
+    {
+        if (Hit != HTNOWHERE && Hit != HTERROR)
+            Result = Handle;
+    }
+    else if (Hit == HTSYSMENU)
+    {
+        Result = W32kWindowSystemMenu(Window);
+    }
+    else if (Hit == HTMENU)
+    {
+        Result = W32kWindowMenuHandle(Window);
+    }
+    return Result;
+}
+
+static
+BOOLEAN
+W32kMenuTextHasMnemonic(
+    _In_ PCWSTR Text,
+    _In_ WCHAR Key,
+    _In_ BOOLEAN Cjk)
+{
+    PCWSTR Mark = Text;
+    PCWSTR Found;
+
+    for (;;)
+    {
+        Found = wcschr(Mark, L'&');
+        if (Found == NULL && Cjk)
+            Found = wcschr(Mark, L'\036');
+        if (Found == NULL)
+            return FALSE;
+        /* "&&" is a literal ampersand */
+        if (Found[1] != L'&')
+            return Found[1] != UNICODE_NULL && RtlUpcaseUnicodeChar(Found[1]) == RtlUpcaseUnicodeChar(Key);
+        Mark = Found + 2;
+    }
+}
+
+/* The item of a mnemonic key: its position, (UINT)-1 for none, (UINT)-2 to close the menu */
+static
+UINT
+W32kFindItemByKey(
+    _In_opt_ HWND OwnerHandle,
+    _In_opt_ HMENU Handle,
+    _In_ WCHAR Key,
+    _In_ BOOLEAN ForceMenuChar)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Owner;
+    PW32K_MENU Menu;
+    LRESULT MenuChar;
+    BOOLEAN Cjk;
+    USHORT MenuFlags;
+    UINT Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Owner = W32kValidateWindow(OwnerHandle);
+    if (W32kValidateMenu(Handle) == NULL)
+        Handle = (Owner != NULL) ? W32kGetSubMenu(W32kWindowSystemMenu(Owner), 0) : NULL;
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL)
+        return (UINT)-1;
+
+    if (!ForceMenuChar)
+    {
+        Cjk = W32kGetSystemMetric(SM_DBCSENABLED) != 0;
+        for (Index = 0; Index < Menu->ItemCount; Index++)
+        {
+            if (Menu->Items[Index].Text != NULL && W32kMenuTextHasMnemonic(Menu->Items[Index].Text, Key, Cjk))
+                return Index;
+        }
+    }
+
+    MenuFlags = Menu->Flags;
+    Owner = W32kValidateWindow(OwnerHandle);
+    if (Owner == NULL)
+        return (UINT)-1;
+    W32kThreadLock(Owner, &Lock);
+    MenuChar = W32kSendMessage(Owner, WM_MENUCHAR, MAKEWPARAM(Key, MenuFlags), (LPARAM)Handle, FALSE);
+    W32kThreadUnlock(&Lock);
+    if (HIWORD(MenuChar) == MNC_EXECUTE)
+        return LOWORD(MenuChar);
+    if (HIWORD(MenuChar) == MNC_CLOSE)
+        return (UINT)-2;
+    return (UINT)-1;
+}
+
+static
+VOID
+W32kRemoveLoopMessage(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ UINT Message,
+    _Out_opt_ PMSG Removed)
+{
+    MSG Discard;
+
+    if (W32kGetLoopMessage(W32Thread, Message, Message, PM_REMOVE, FALSE, &Discard) > 0 && Removed != NULL)
+        *Removed = Discard;
+}
+
+static
+VOID
+W32kSendMenuHelp(
+    _In_opt_ HWND OwnerHandle,
+    _In_opt_ HMENU Handle,
+    _In_ const MSG *Message,
+    _In_ HMENU CurrentMenu)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Owner;
+    PW32K_MENU Menu;
+    HELPINFO Help;
+
+    RtlZeroMemory(&Help, sizeof(Help));
+    Help.cbSize = sizeof(Help);
+    Help.iContextType = HELPINFO_MENUITEM;
+    Menu = W32kValidateMenu(CurrentMenu);
+    if (Menu != NULL)
+    {
+        Help.iCtrlId = W32kMenuItemValid(Menu, Menu->FocusedItem) ? (INT)Menu->Items[Menu->FocusedItem].Id : 0;
+        Help.dwContextId = Menu->HelpId;
+    }
+    Help.hItemHandle = Handle;
+    Help.MousePos = Message->pt;
+    Owner = W32kValidateWindow(OwnerHandle);
+    if (Owner == NULL)
+        return;
+    W32kThreadLock(Owner, &Lock);
+    W32kSendMessage(Owner, WM_HELP, 0, (LPARAM)&Help, TRUE);
+    W32kThreadUnlock(&Lock);
+}
+
+/* The menu loop: TPM_RETURNCMD makes it return the identifier of the chosen item, 0 for none */
+static
+INT
+W32kTrackMenu(
+    _In_ HMENU Handle,
+    _In_ UINT Flags,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ HWND OwnerHandle,
+    _In_ BOOLEAN Popup,
+    _In_ BOOLEAN EndMenu)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    PW32K_MENU_STATE State = W32kThreadMenuState(W32Thread);
+    W32K_MENU_TRACKER Tracker;
+    BOOLEAN EnterIdleSent = FALSE;
+    BOOLEAN Remove;
+    BOOLEAN System;
+    HMENU PointMenu = Handle;
+    PW32K_MENU Menu;
+    PW32K_WINDOW Owner;
+    INT Executed = -1;
+    INT Result = 0;
+    UINT Position;
+    MSG Message;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(State != NULL);
+
+    Tracker.TrackFlags = 0;
+    Tracker.CurrentMenu = Handle;
+    Tracker.TopMenu = Handle;
+    Tracker.Owner = OwnerHandle;
+    Tracker.Point.x = X;
+    Tracker.Point.y = Y;
+
+    if (W32kValidateMenu(Handle) == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_MENU_HANDLE);
+        return FALSE;
+    }
+    if (Flags & W32K_TPM_BUTTONDOWN)
+    {
+        /* Whether the click starts the tracking */
+        Remove = W32kMenuButtonDown(&Tracker, WM_LBUTTONDOWN, Handle, Flags);
+        State->Exit = !Remove;
+    }
+    if (EndMenu)
+        State->Exit = TRUE;
+
+    /* The owner of a popup may be hidden: the popup itself takes the mouse */
+    Menu = W32kValidateMenu(Handle);
+    W32kSetMenuCapture((Popup && Menu != NULL) ? Menu->Window : Tracker.Owner);
+    if (Popup && (Menu == NULL || Menu->ItemCount == 0))
+        return FALSE;
+
+    while (!State->Exit)
+    {
+        if (W32kValidateMenu(Tracker.CurrentMenu) == NULL)
+            break;
+
+        /* The message stays in the queue until it is clear that the menu goes on */
+        for (;;)
+        {
+            Result = W32kGetLoopMessage(W32Thread, 0, 0, PM_NOREMOVE, FALSE, &Message);
+            if (Result == 0)
+            {
+                if (!EnterIdleSent)
+                {
+                    Menu = W32kValidateMenu(Tracker.CurrentMenu);
+                    EnterIdleSent = TRUE;
+                    W32kSendMenuNotify(Tracker.Owner, WM_ENTERIDLE, MSGF_MENU,
+                                       (LPARAM)((Menu != NULL && (Menu->Flags & MF_POPUP)) ? Menu->Window : NULL));
+                    continue;
+                }
+                Result = W32kGetLoopMessage(W32Thread, 0, 0, PM_NOREMOVE, TRUE, &Message);
+            }
+            if (Result < 0)
+                break;
+            if (!W32kCallMsgFilter(&Message, MSGF_MENU))
+                break;
+            W32kRemoveLoopMessage(W32Thread, Message.message, NULL);
+        }
+        if (Result < 0)
+        {
+            State->Exit = TRUE;
+            break;
+        }
+
+        /* EndMenu posts WM_CANCELMODE to stop the loop */
+        if (Message.message == WM_CANCELMODE)
+        {
+            State->Exit = TRUE;
+            W32kRemoveLoopMessage(W32Thread, Message.message, NULL);
+            break;
+        }
+
+        Menu = W32kValidateMenu(Tracker.CurrentMenu);
+        if (Menu == NULL)
+            break;
+        Tracker.Point = Message.pt;
+        if (Message.hwnd == Menu->Window || Message.message != WM_TIMER)
+            EnterIdleSent = FALSE;
+
+        Remove = FALSE;
+        if (Message.message >= WM_MOUSEFIRST && Message.message <= WM_MOUSELAST)
+        {
+            /* The coordinates of lParam, in screen coordinates while the menu has the capture, also serve synthetic messages */
+            Tracker.Point.x = (SHORT)LOWORD(Message.lParam);
+            Tracker.Point.y = (SHORT)HIWORD(Message.lParam);
+            PointMenu = W32kMenuFromPoint(Tracker.TopMenu, Tracker.Point, 0);
+
+            switch (Message.message)
+            {
+                case WM_RBUTTONDBLCLK:
+                case WM_RBUTTONDOWN:
+                case WM_LBUTTONDBLCLK:
+                case WM_LBUTTONDOWN:
+                    if ((Message.message == WM_RBUTTONDOWN || Message.message == WM_RBUTTONDBLCLK) &&
+                        !(Flags & TPM_RIGHTBUTTON))
+                    {
+                        break;
+                    }
+                    /* A click outside the menus ends the tracking */
+                    Remove = W32kMenuButtonDown(&Tracker, Message.message, PointMenu, Flags);
+                    State->Exit = !Remove;
+                    break;
+
+                case WM_RBUTTONUP:
+                case WM_LBUTTONUP:
+                    if (Message.message == WM_RBUTTONUP && !(Flags & TPM_RIGHTBUTTON))
+                        break;
+                    if (PointMenu != NULL)
+                    {
+                        /* An item identifier, or 0 when the job is done, ends the loop */
+                        Executed = W32kMenuButtonUp(&Tracker, PointMenu, Flags);
+                        Remove = Executed != -1;
+                        State->Exit = Remove;
+                    }
+                    else
+                    {
+                        /* A release outside the menus keeps a TrackPopupMenu loop going */
+                        State->Exit = !Popup;
+                    }
+                    break;
+
+                case WM_MOUSEMOVE:
+                    if (PointMenu != NULL && !W32kMenuMouseMove(&Tracker, PointMenu, Flags))
+                        State->Exit = TRUE;
+                    break;
+            }
+        }
+        else if (Message.message >= WM_KEYFIRST && Message.message <= WM_KEYLAST)
+        {
+            Remove = TRUE;
+            switch (Message.message)
+            {
+                case WM_KEYDOWN:
+                case WM_SYSKEYDOWN:
+                    switch (Message.wParam)
+                    {
+                        case VK_MENU:
+                        case VK_F10:
+                            State->Exit = TRUE;
+                            break;
+
+                        case VK_HOME:
+                        case VK_END:
+                            W32kSelectMenuItem(Tracker.Owner, Tracker.CurrentMenu, W32K_NO_SELECTED_ITEM, FALSE, NULL);
+                            W32kMoveSelection(Tracker.Owner, Tracker.CurrentMenu,
+                                              (Message.wParam == VK_HOME) ? W32K_ITEM_NEXT : W32K_ITEM_PREV);
+                            break;
+
+                        case VK_UP:
+                        case VK_DOWN:
+                            /* On the menu bar the popup drops down, in a popup the selection moves */
+                            Menu = W32kValidateMenu(Tracker.CurrentMenu);
+                            if (Menu != NULL && !(Menu->Flags & MF_POPUP))
+                                Tracker.CurrentMenu = W32kShowSubPopup(Tracker.Owner, Tracker.TopMenu, TRUE, Flags);
+                            else
+                                W32kMoveSelection(Tracker.Owner, Tracker.CurrentMenu,
+                                                  (Message.wParam == VK_UP) ? W32K_ITEM_PREV : W32K_ITEM_NEXT);
+                            break;
+
+                        case VK_LEFT:
+                            W32kMenuKeyLeft(&Tracker, Flags, Message.message);
+                            break;
+
+                        case VK_RIGHT:
+                            W32kMenuKeyRight(&Tracker, Flags, Message.message);
+                            break;
+
+                        case VK_ESCAPE:
+                            State->Exit = W32kMenuKeyEscape(&Tracker, Flags);
+                            break;
+
+                        case VK_F1:
+                            W32kSendMenuHelp(OwnerHandle, PointMenu, &Message, Tracker.CurrentMenu);
+                            break;
+
+                        default:
+                            W32kTranslateKeyMessage(&Message);
+                            break;
+                    }
+                    break;
+
+                case WM_CHAR:
+                case WM_SYSCHAR:
+                    if (Message.wParam == L'\r' || Message.wParam == L' ')
+                    {
+                        Executed = W32kExecFocusedItem(&Tracker, Tracker.CurrentMenu, Flags);
+                        State->Exit = Executed != -2;
+                        break;
+                    }
+                    /* Control characters select nothing */
+                    if (Message.wParam < 32)
+                        break;
+                    Position = W32kFindItemByKey(Tracker.Owner, Tracker.CurrentMenu, LOWORD(Message.wParam), FALSE);
+                    if (Position == (UINT)-2)
+                    {
+                        State->Exit = TRUE;
+                    }
+                    else if (Position == (UINT)-1)
+                    {
+                        /* TODO: MessageBeep(0) for a key that matches no item */
+                    }
+                    else
+                    {
+                        W32kSelectMenuItem(Tracker.Owner, Tracker.CurrentMenu, Position, TRUE, NULL);
+                        Executed = W32kExecFocusedItem(&Tracker, Tracker.CurrentMenu, Flags);
+                        State->Exit = Executed != -2;
+                    }
+                    break;
+            }
+        }
+        else
+        {
+            W32kRemoveLoopMessage(W32Thread, Message.message, &Message);
+            W32kDispatchMessageLocked(&Message);
+            continue;
+        }
+
+        if (!State->Exit)
+            Remove = TRUE;
+        /* The message leaves the queue at last */
+        if (Remove && !(Tracker.TrackFlags & W32K_TF_SKIPREMOVE))
+            W32kRemoveLoopMessage(W32Thread, Message.message, NULL);
+        else
+            Tracker.TrackFlags &= ~W32K_TF_SKIPREMOVE;
+    }
+
+    W32kSetMenuCapture(NULL);
+
+    /* A click on the close box of a window with an open menu can destroy the menu in the dispatch above */
+    Menu = W32kValidateMenu(Tracker.TopMenu);
+    Owner = W32kValidateWindow(Tracker.Owner);
+    if (Menu != NULL && Owner != NULL)
+    {
+        W32kReferenceUserObject(Menu);
+        W32kHideSubPopups(Tracker.Owner, Tracker.TopMenu, FALSE, Flags, 0);
+        if (!(Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED) && (Menu->Flags & MF_POPUP))
+        {
+            System = W32K_IS_SYSTEM_MENU(Menu);
+            W32kDestroyPopupMenuWindow(Menu);
+            if (!(Flags & TPM_NONOTIFY))
+                W32kSendMenuNotify(Tracker.Owner, WM_UNINITMENUPOPUP, (WPARAM)Tracker.TopMenu, MAKELPARAM(0, System));
+        }
+        W32kSelectMenuItem(Tracker.Owner, Tracker.TopMenu, W32K_NO_SELECTED_ITEM, FALSE, NULL);
+        W32kSendMenuNotify(Tracker.Owner, WM_MENUSELECT, MAKEWPARAM(0, 0xFFFF), 0);
+        W32kDereferenceUserObject(Menu);
+    }
+
+    W32kSetLastError(ERROR_SUCCESS);
+    /* Only TrackPopupMenuEx uses the result */
+    if (!(Flags & TPM_RETURNCMD))
+        return TRUE;
+    if (Executed == -1)
+        Executed = 0;
+    return Executed;
+}
+
+static
+BOOLEAN
+W32kInitTracking(
+    _In_ HWND OwnerHandle,
+    _In_ HMENU Handle,
+    _In_ BOOLEAN Popup,
+    _In_ UINT Flags)
+{
+    PW32K_MENU_STATE State = W32kCurrentMenuState();
+    PW32K_MENU Menu;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(State != NULL);
+
+    W32kShowCaretLocked(NULL, FALSE);
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL)
+        return FALSE;
+
+    /* The menu bar of the window is drawn in it, whatever window SetMenu named */
+    if (!Popup)
+        Menu->Window = OwnerHandle;
+    if (State->TopPopup == NULL)
+    {
+        State->TopPopup = Menu->Window;
+        State->TopPopupMenu = Handle;
+    }
+    State->Exit = FALSE;
+
+    if (!(Flags & TPM_NONOTIFY))
+        W32kSendMenuNotify(OwnerHandle, WM_ENTERMENULOOP, Popup, 0);
+    W32kSendMenuNotify(OwnerHandle, WM_SETCURSOR, (WPARAM)OwnerHandle, HTCAPTION);
+    /* A menu bar the application rebuilds in WM_INITMENU is measured again when it is shown */
+    if (!(Flags & TPM_NONOTIFY))
+        W32kSendMenuNotify(OwnerHandle, WM_INITMENU, (WPARAM)Handle, 0);
+    return TRUE;
+}
+
+static
+VOID
+W32kExitTracking(
+    _In_ HWND OwnerHandle,
+    _In_ BOOLEAN Popup)
+{
+    PW32K_MENU_STATE State;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kSendMenuNotify(OwnerHandle, WM_EXITMENULOOP, Popup, 0);
+    W32kShowCaretLocked(NULL, TRUE);
+    State = W32kCurrentMenuState();
+    ASSERT(State != NULL);
+    State->TopPopup = NULL;
+    State->TopPopupMenu = NULL;
+}
+
+VOID
+W32kTrackMouseMenuBar(
+    _In_ PW32K_WINDOW Window,
+    _In_ INT HitTest,
+    _In_ INT X,
+    _In_ INT Y)
+{
+    UINT Flags = W32K_TPM_BUTTONDOWN | TPM_LEFTALIGN | TPM_LEFTBUTTON;
+    HWND Handle = W32kWindowHandle(Window);
+    HMENU Menu;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kCurrentMenuState() == NULL)
+        return;
+    Menu = (HitTest == HTSYSMENU) ? W32kWindowSystemMenu(Window) : W32kWindowMenuHandle(Window);
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL || W32kValidateMenu(Menu) == NULL)
+        return;
+    if (Window->ExStyle & WS_EX_LAYOUTRTL)
+        Flags |= TPM_LAYOUTRTL;
+
+    W32kInitTracking(Handle, Menu, FALSE, Flags);
+    /* The window menu is read again: WM_INITMENU may have changed it */
+    Window = W32kValidateWindow(Handle);
+    Menu = NULL;
+    if (Window != NULL)
+        Menu = (HitTest == HTSYSMENU) ? W32kWindowSystemMenu(Window) : W32kWindowMenuHandle(Window);
+    if (W32kValidateMenu(Menu) != NULL)
+        W32kTrackMenu(Menu, Flags, X, Y, Handle, FALSE, FALSE);
+    W32kExitTracking(Handle, FALSE);
+}
+
+VOID
+W32kTrackKeyboardMenuBar(
+    _In_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam,
+    _In_ WCHAR Character)
+{
+    UINT Flags = TPM_LEFTALIGN | TPM_LEFTBUTTON;
+    UINT Item = W32K_NO_SELECTED_ITEM;
+    BOOLEAN EndMenu = FALSE;
+    HMENU Menu;
+    HWND Handle;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kCurrentMenuState() == NULL)
+        return;
+    /* The first ancestor that can have a menu */
+    while (W32kIsMenuDisallowed(Window))
+    {
+        Window = Window->Parent;
+        if (Window == NULL || (Window->Flags & W32K_WINDOW_DESKTOP))
+            return;
+    }
+    Handle = W32kWindowHandle(Window);
+
+    /* The system menu, when there is no menu bar, the window is minimized or the key is the space bar */
+    Menu = W32kWindowMenuHandle(Window);
+    if (Menu == NULL || (Window->Style & WS_MINIMIZE) || Character == L' ')
+    {
+        if (!(Window->Style & WS_SYSMENU))
+            return;
+        Menu = W32kWindowSystemMenu(Window);
+        Item = 0;
+        WParam |= HTSYSMENU;
+        Window = W32kValidateWindow(Handle);
+        if (Window == NULL)
+            return;
+    }
+    if (Window->ExStyle & WS_EX_LAYOUTRTL)
+        Flags |= TPM_LAYOUTRTL;
+    if (W32kValidateMenu(Menu) == NULL)
+        return;
+
+    W32kInitTracking(Handle, Menu, FALSE, Flags);
+    /* The window menu is read again: WM_INITMENU may have changed it */
+    Window = W32kValidateWindow(Handle);
+    Menu = NULL;
+    if (Window != NULL)
+        Menu = (WParam & HTSYSMENU) ? W32kWindowSystemMenu(Window) : W32kWindowMenuHandle(Window);
+    if (W32kValidateMenu(Menu) == NULL)
+    {
+        W32kExitTracking(Handle, FALSE);
+        return;
+    }
+
+    if (Character != UNICODE_NULL && Character != L' ')
+    {
+        Item = W32kFindItemByKey(Handle, Menu, Character, (WParam & HTSYSMENU) != 0);
+        if (Item >= (UINT)-2)
+        {
+            /* TODO: MessageBeep(0) for a key that matches no item */
+            EndMenu = TRUE;
+        }
+    }
+    if (!EndMenu)
+    {
+        W32kSelectMenuItem(Handle, Menu, Item, TRUE, NULL);
+        if (!(WParam & HTSYSMENU) || Character == L' ')
+        {
+            if (Item == W32K_NO_SELECTED_ITEM)
+                W32kMoveSelection(Handle, Menu, W32K_ITEM_NEXT);
+            else
+                W32kPostMenuNotify(Handle, WM_KEYDOWN, VK_RETURN, 0);
+        }
+    }
+    W32kTrackMenu(Menu, Flags, 0, 0, Handle, FALSE, EndMenu);
+    W32kExitTracking(Handle, FALSE);
+}
+
+INT
+W32kTrackPopupMenu(
+    _In_ HMENU Handle,
+    _In_ UINT Flags,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ HWND OwnerHandle)
+{
+    PW32K_WINDOW Owner;
+    PW32K_MENU Menu;
+    BOOLEAN System;
+    INT Result = FALSE;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Menu = W32kValidateMenu(Handle);
+    if (Menu == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_MENU_HANDLE);
+        return FALSE;
+    }
+    if (W32kValidateWindow(Menu->Window) != NULL)
+    {
+        W32kSetLastError(ERROR_POPUP_ALREADY_ACTIVE);
+        return FALSE;
+    }
+    if (W32kCurrentMenuState() == NULL || !W32kInitPopup(OwnerHandle, Handle, Flags))
+        return FALSE;
+
+    W32kReferenceUserObject(Menu);
+    OwnerHandle = Menu->OwnerWindow;
+    W32kInitTracking(OwnerHandle, Handle, TRUE, Flags);
+    if (!(Flags & TPM_NONOTIFY))
+        W32kSendMenuNotify(OwnerHandle, WM_INITMENUPOPUP, (WPARAM)Handle, 0);
+    Owner = W32kValidateWindow(OwnerHandle);
+    if (!(Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED) && (Menu->Flags & MF_SYSMENU) && Owner != NULL)
+        W32kInitSysMenuPopup(Handle, Owner->Style, (Owner->Class != NULL) ? Owner->Class->Style : 0);
+    if (!(Menu->Header.Flags & W32K_USER_OBJECT_DESTROYED) && W32kShowPopup(OwnerHandle, Handle, 0, Flags, X, Y, 0, 0))
+        Result = W32kTrackMenu(Handle, Flags, 0, 0, OwnerHandle, TRUE, FALSE);
+    W32kExitTracking(OwnerHandle, TRUE);
+
+    if (Menu->Window != NULL)
+    {
+        System = W32K_IS_SYSTEM_MENU(Menu);
+        W32kDestroyPopupMenuWindow(Menu);
+        if (!(Flags & TPM_NONOTIFY))
+            W32kSendMenuNotify(OwnerHandle, WM_UNINITMENUPOPUP, (WPARAM)Handle, MAKELPARAM(0, System));
+    }
+    W32kDereferenceUserObject(Menu);
+    W32kSetLastError(ERROR_SUCCESS);
+    return Result;
+}
+
+static
+BOOLEAN
+W32kEndMenuLocked(
+    _Inout_ PW32K_MENU_STATE State)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* The posted message wakes the menu loop, so a minimized or deactivated owner leaves no orphan menu */
+    if (!State->Exit && State->TopPopup != NULL)
+    {
+        State->Exit = TRUE;
+        W32kPostMenuNotify(State->TopPopup, WM_CANCELMODE, 0, 0);
+    }
+    return State->Exit;
+}
+
+VOID
+W32kEndMenuForWindow(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_MENU_STATE State = W32kCurrentMenuState();
+    HWND Handle = W32kWindowHandle(Window);
+    PW32K_MENU Menu;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (State == NULL || State->TopPopupMenu == NULL)
+        return;
+    Menu = W32kValidateMenu(State->TopPopupMenu);
+    if (Menu != NULL && (Handle == Menu->Window || Handle == Menu->OwnerWindow))
+        W32kEndMenuLocked(State);
+}
+
+VOID
+W32kEndMenuIfActive(
+    _In_ HWND Handle)
+{
+    PW32K_MENU_STATE State = W32kCurrentMenuState();
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (State != NULL && State->TopPopup != NULL && State->TopPopup == Handle)
+        W32kEndMenuLocked(State);
+}
+
+HMENU
+W32kActiveMenu(VOID)
+{
+    PW32K_MENU_STATE State = W32kCurrentMenuState();
+
+    ASSERT(W32kIsUserLocked());
+    return (State != NULL) ? State->TopPopupMenu : NULL;
+}
+
+static
+VOID
+W32kRedrawMenuItem(
+    _Inout_ PW32K_MENU Menu,
+    _In_ UINT Index)
+{
+    W32K_THREAD_LOCK WindowLock, OwnerLock;
+    PW32K_WINDOW Window, Owner;
+    BOOLEAN MenuBar;
+    HDC Dc;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Window = W32kValidateWindow(Menu->Window);
+    if (Window == NULL || Menu->Height == 0 || !W32kMenuItemValid(Menu, Index))
+        return;
+    MenuBar = !(Menu->Flags & MF_POPUP);
+    Dc = W32kGetDcEx(Window, NULL, MenuBar ? (DCX_CACHE | DCX_WINDOW) : W32K_DCX_USESTYLE);
+    if (Dc == NULL)
+        return;
+    W32kReferenceUserObject(Menu);
+    W32kThreadLock(Window, &WindowLock);
+    Owner = W32kValidateWindow(MenuBar ? Menu->Window : Menu->OwnerWindow);
+    if (Owner != NULL)
+        W32kThreadLock(Owner, &OwnerLock);
+    W32kKSelectFont(Dc, W32kGetMenuFont(FALSE));
+    W32kDrawMenuItem(Window, Menu, Owner, Dc, Index, MenuBar, ODA_SELECT);
+    W32kReleaseDc(Dc, FALSE);
+    if (Owner != NULL)
+        W32kThreadUnlock(&OwnerLock);
+    W32kThreadUnlock(&WindowLock);
+    W32kDereferenceUserObject(Menu);
+}
+
+static
 NTSTATUS
 W32kCaptureMenuItemInfo(
     _In_ const MENUITEMINFOW *UserInfo,
@@ -2801,49 +5255,12 @@ NtUserEnableMenuItem(
     _In_ UINT Id,
     _In_ UINT Flags)
 {
-    W32K_THREAD_LOCK Lock;
-    PW32K_MENU_ITEM Item;
-    PW32K_WINDOW Window;
-    PW32K_MENU Parent;
-    PW32K_MENU Menu;
-    W32K_RGN Region;
     UINT Previous;
-    UINT Position;
 
     PAGED_CODE();
 
     W32kEnterUserExclusive();
-    Menu = W32kFindMenuItem(Handle, Id, Flags, &Position, 0);
-    if (Menu == NULL)
-    {
-        W32kLeaveUser();
-        return ~0u;
-    }
-    Item = &Menu->Items[Position];
-    Previous = Item->State & (MF_GRAYED | MF_DISABLED);
-    Item->State ^= (Previous ^ Flags) & (MF_GRAYED | MF_DISABLED);
-
-    if (Item->Id == SC_CLOSE && Previous != Flags && Menu->SysMenuOwner != NULL)
-    {
-        Parent = W32kValidateMenu(Menu->SysMenuOwner);
-        if (Parent == NULL)
-        {
-            W32kLeaveUser();
-            return ~0u;
-        }
-        Window = W32kValidateWindow(Parent->Window);
-        if (Window != NULL)
-        {
-            W32kRgnInitialize(&Region);
-            W32kRgnSetRect(&Region, Window->WindowRect.left - Window->ClientRect.left,
-                           Window->WindowRect.top - Window->ClientRect.top,
-                           Window->WindowRect.right - Window->ClientRect.left, 0);
-            W32kThreadLock(Window, &Lock);
-            W32kRedrawWindow(Window, &Region, RDW_FRAME | RDW_INVALIDATE | RDW_NOCHILDREN);
-            W32kThreadUnlock(&Lock);
-            W32kRgnFree(&Region);
-        }
-    }
+    Previous = W32kEnableMenuItemLocked(Handle, Id, Flags);
     W32kLeaveUser();
     return Previous;
 }
@@ -2895,9 +5312,7 @@ NtUserGetMenuItemRect(
     _In_ UINT ItemPosition,
     _Out_ LPRECT UserRect)
 {
-    PW32K_WINDOW Window;
-    PW32K_MENU Menu;
-    UINT Position;
+    BOOLEAN Found;
     RECT Rect;
     NTSTATUS Status = STATUS_SUCCESS;
 
@@ -2907,41 +5322,10 @@ NtUserGetMenuItemRect(
         return FALSE;
 
     W32kEnterUserShared();
-    Menu = W32kFindMenuItem(MenuHandle, ItemPosition, MF_BYPOSITION, &Position, 0);
-    if (Menu == NULL)
-    {
-        W32kLeaveUser();
-        return FALSE;
-    }
-    if (Handle == NULL)
-        Handle = Menu->Window;
-    Window = W32kValidateWindow(Handle);
-    if (Window == NULL)
-    {
-        W32kLeaveUser();
-        return FALSE;
-    }
-    Rect = Menu->Items[Position].Rect;
-    Rect.left += Menu->ItemsRect.left;
-    Rect.right += Menu->ItemsRect.left;
-    Rect.top += Menu->ItemsRect.top;
-    Rect.bottom += Menu->ItemsRect.top;
-    /* FIXME: the rectangle in the coordinates of the thread's DPI awareness and of a WS_EX_LAYOUTRTL window */
-    if (Menu->Flags & MF_POPUP)
-    {
-        Rect.left += Window->ClientRect.left;
-        Rect.right += Window->ClientRect.left;
-        Rect.top += Window->ClientRect.top;
-        Rect.bottom += Window->ClientRect.top;
-    }
-    else
-    {
-        Rect.left += Window->WindowRect.left;
-        Rect.right += Window->WindowRect.left;
-        Rect.top += Window->WindowRect.top;
-        Rect.bottom += Window->WindowRect.top;
-    }
+    Found = W32kGetMenuItemRectLocked(Handle, MenuHandle, ItemPosition, &Rect);
     W32kLeaveUser();
+    if (!Found)
+        return FALSE;
 
     _SEH2_TRY
     {
@@ -3653,4 +6037,226 @@ NtUserDrawMenuBarTemp(
         _SEH2_END;
     }
     return Result;
+}
+
+BOOL
+NTAPI
+NtUserTrackPopupMenuEx(
+    _In_ HMENU Handle,
+    _In_ UINT Flags,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ HWND OwnerHandle,
+    _In_opt_ LPTPMPARAMS UserParams)
+{
+    TPMPARAMS Params;
+    INT Result;
+
+    PAGED_CODE();
+
+    if (UserParams != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(UserParams, sizeof(*UserParams), sizeof(ULONG));
+            Params = *UserParams;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            W32kSetLastNtError(_SEH2_GetExceptionCode());
+            _SEH2_YIELD(return FALSE);
+        }
+        _SEH2_END;
+        /* TODO: keep the popup out of TPMPARAMS.rcExclude */
+        UNREFERENCED_PARAMETER(Params);
+    }
+
+    W32kEnterUserExclusive();
+    Result = W32kTrackPopupMenu(Handle, Flags & ~W32K_TPM_BUTTONDOWN, X, Y, OwnerHandle);
+    W32kLeaveUser();
+    return Result;
+}
+
+BOOL
+NTAPI
+NtUserEndMenu(VOID)
+{
+    PW32K_MENU_STATE State;
+    BOOLEAN Exit = FALSE;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    State = W32kCurrentMenuState();
+    if (State != NULL)
+        Exit = W32kEndMenuLocked(State);
+    W32kLeaveUser();
+    return Exit;
+}
+
+BOOL
+NTAPI
+NtUserHiliteMenuItem(
+    _In_ HWND Handle,
+    _In_ HMENU MenuHandle,
+    _In_ UINT Item,
+    _In_ UINT Hilite)
+{
+    PW32K_MENU Menu;
+    UINT Position;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    if (W32kValidateWindow(Handle) == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (W32kValidateMenu(MenuHandle) == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_MENU_HANDLE);
+        return FALSE;
+    }
+
+    /* The highlight is a state of the item, set or cleared whether the menu is shown or not; a missing item is no error */
+    Menu = W32kFindMenuItem(MenuHandle, Item, Hilite, &Position, 0);
+    if (Menu != NULL && (Menu->Items[Position].State & MF_HILITE) != (Hilite & MF_HILITE))
+    {
+        Menu->Items[Position].State ^= MF_HILITE;
+        W32kRedrawMenuItem(Menu, Position);
+    }
+    W32kLeaveUser();
+    return TRUE;
+}
+
+BOOL
+NTAPI
+NtUserGetMenuBarInfo(
+    _In_ HWND Handle,
+    _In_ LONG ObjectId,
+    _In_ LONG Item,
+    _Inout_ PMENUBARINFO UserInfo)
+{
+    PW32K_WINDOW Window;
+    PW32K_MENU Menu, SubMenu;
+    MENUBARINFO Info;
+    HMENU MenuHandle = NULL;
+    RECT WindowRect;
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Done = FALSE;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserInfo, sizeof(*UserInfo), sizeof(ULONG));
+        Info.cbSize = UserInfo->cbSize;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    switch (ObjectId)
+    {
+        case OBJID_CLIENT:
+            if (!W32kIsPopupMenuWindow(Window))
+            {
+                W32kLeaveUser();
+                W32kSetLastError(ERROR_INVALID_MENU_HANDLE);
+                return FALSE;
+            }
+            MenuHandle = W32kPopupWindowMenu(Window);
+            break;
+        case OBJID_MENU:
+            MenuHandle = W32kWindowMenuHandle(Window);
+            break;
+        case OBJID_SYSMENU:
+            MenuHandle = W32kGetSystemMenu(Window, FALSE);
+            break;
+        default:
+            break;
+    }
+
+    Menu = W32kValidateMenu(MenuHandle);
+    Window = W32kValidateWindow(Handle);
+    if (Menu == NULL || Window == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    if (Info.cbSize != sizeof(MENUBARINFO))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Item < 0 || (ULONG)Item > Menu->ItemCount)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    if (Menu->Height != 0 && Item == 0)
+    {
+        /* The bar spans the window less the frame on each side */
+        W32kGetMenuItemRectLocked(Handle, MenuHandle, 0, &Info.rcBar);
+        WindowRect = Window->WindowRect;
+        Info.rcBar.right = WindowRect.right - (Info.rcBar.left - WindowRect.left);
+        Info.rcBar.bottom = Info.rcBar.top + Menu->Height;
+    }
+    else if (Menu->Height != 0)
+    {
+        W32kGetMenuItemRectLocked(Handle, MenuHandle, (UINT)Item - 1, &Info.rcBar);
+    }
+    Info.hMenu = MenuHandle;
+    Info.fBarFocused = W32kActiveMenu() == MenuHandle;
+    if (Item != 0)
+    {
+        Info.fFocused = Menu->FocusedItem == (UINT)Item - 1;
+        if (Info.fFocused && (Menu->Items[Item - 1].Type & MF_POPUP))
+        {
+            SubMenu = W32kValidateMenu(Menu->Items[Item - 1].SubMenu);
+            if (SubMenu != NULL)
+                Info.hwndMenu = SubMenu->Window;
+        }
+    }
+    else
+    {
+        Info.fFocused = Info.fBarFocused;
+    }
+    Done = TRUE;
+    W32kLeaveUser();
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserInfo, sizeof(*UserInfo), sizeof(ULONG));
+        *UserInfo = Info;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+    return Done;
 }

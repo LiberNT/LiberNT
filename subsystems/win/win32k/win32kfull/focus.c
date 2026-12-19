@@ -853,6 +853,10 @@ W32kReleaseWindowInput(
         W32kSetQueueWindow(&Input->Focus, NULL);
     if ((PW32K_WINDOW)Input->Capture == Window)
         W32kSetQueueWindow(&Input->Capture, NULL);
+    if ((PW32K_WINDOW)Input->MenuOwner == Window)
+        W32kSetQueueWindow(&Input->MenuOwner, NULL);
+    if ((PW32K_WINDOW)Input->MoveSize == Window)
+        W32kSetQueueWindow(&Input->MoveSize, NULL);
     if ((PW32K_WINDOW)Input->Caret.Window == Window)
         W32kResetQueueCaret(Input);
 }
@@ -958,9 +962,10 @@ W32kSetFocus(
 }
 
 HWND
-W32kSetCaptureLocked(
+W32kSetCaptureModeLocked(
     _Inout_ PW32K_INPUT_QUEUE Input,
-    _In_opt_ PW32K_WINDOW Window)
+    _In_opt_ PW32K_WINDOW Window,
+    _In_ ULONG Mode)
 {
     PW32K_WINDOW Previous = (PW32K_WINDOW)Input->Capture;
     HWND PreviousHandle = W32kWindowHandle(Previous);
@@ -968,16 +973,33 @@ W32kSetCaptureLocked(
 
     ASSERT(W32kIsUserLockedExclusive());
     ASSERT(Window == NULL || W32kWindowInput(Window) == Input);
+    ASSERT((Mode & ~(GUI_INMENUMODE | GUI_INMOVESIZE)) == 0);
+    ASSERT(Input->MenuOwner == NULL || Input->MenuOwner == Input->Capture);
+    ASSERT(Input->MoveSize == NULL || Input->MoveSize == Input->Capture);
 
-    /* TODO: the menu and move-size capture modes of GetGUIThreadInfo */
+    if (Input->MenuOwner != NULL && !(Mode & GUI_INMENUMODE))
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
     if (Previous != NULL)
         W32kThreadLock(Previous, &Lock);
     W32kSetQueueWindow(&Input->Capture, Window);
+    W32kSetQueueWindow(&Input->MenuOwner, (Mode & GUI_INMENUMODE) ? Window : NULL);
+    W32kSetQueueWindow(&Input->MoveSize, (Mode & GUI_INMOVESIZE) ? Window : NULL);
     if (W32kWindowAlive(Previous))
         W32kSendMessage(Previous, WM_CAPTURECHANGED, 0, (LPARAM)W32kWindowHandle(Window), FALSE);
     if (Previous != NULL)
         W32kThreadUnlock(&Lock);
     return PreviousHandle;
+}
+
+HWND
+W32kSetCaptureLocked(
+    _Inout_ PW32K_INPUT_QUEUE Input,
+    _In_opt_ PW32K_WINDOW Window)
+{
+    return W32kSetCaptureModeLocked(Input, Window, 0);
 }
 
 static
@@ -1220,16 +1242,24 @@ NtUserReleaseCapture(VOID)
 {
     PW32K_THREAD W32Thread;
     PW32K_INPUT_QUEUE Input;
+    BOOL Result = TRUE;
 
     PAGED_CODE();
 
     Input = W32kEnterCurrentInput(&W32Thread);
     if (Input == NULL)
         return FALSE;
-    if (Input->Capture != NULL)
+    if (Input->MenuOwner != NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        Result = FALSE;
+    }
+    else if (Input->Capture != NULL)
+    {
         W32kSetCaptureLocked(Input, NULL);
+    }
     W32kLeaveUser();
-    return TRUE;
+    return Result;
 }
 
 static
@@ -1374,10 +1404,16 @@ NtUserGetGUIThreadInfo(
     Info.cbSize = sizeof(Info);
     if (Input != NULL)
     {
-        /* TODO: the menu and move-size state of the queue */
         Info.hwndActive = W32kWindowHandle((PW32K_WINDOW)Input->Active);
         Info.hwndFocus = W32kWindowHandle((PW32K_WINDOW)Input->Focus);
         Info.hwndCapture = W32kWindowHandle((PW32K_WINDOW)Input->Capture);
+        Info.hwndMenuOwner = W32kWindowHandle((PW32K_WINDOW)Input->MenuOwner);
+        Info.hwndMoveSize = W32kWindowHandle((PW32K_WINDOW)Input->MoveSize);
+        if (Input->MenuOwner != NULL)
+            Info.flags |= GUI_INMENUMODE;
+        if (Input->MoveSize != NULL)
+            Info.flags |= GUI_INMOVESIZE;
+        /* TODO: GUI_POPUPMENUMODE and GUI_SYSTEMMENUMODE of the menu being tracked */
         if (Input->Caret.Window != NULL)
         {
             Info.hwndCaret = W32kWindowHandle((PW32K_WINDOW)Input->Caret.Window);

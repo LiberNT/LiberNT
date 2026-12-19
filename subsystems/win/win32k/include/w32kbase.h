@@ -204,6 +204,8 @@ typedef struct _W32K_INPUT_QUEUE
     PW32K_USER_OBJECT Active;
     PW32K_USER_OBJECT Focus;
     PW32K_USER_OBJECT Capture;
+    PW32K_USER_OBJECT MenuOwner;
+    PW32K_USER_OBJECT MoveSize;
     W32K_CARET Caret;
     LIST_ENTRY Messages;
     UCHAR KeyState[256];
@@ -250,6 +252,7 @@ W32KBASEAPI VOID NTAPI W32kReloadSystemParameters(_In_ BOOLEAN DefaultUser);
 struct tagNONCLIENTMETRICSW;
 W32KBASEAPI VOID NTAPI W32kGetNonClientMetricsLocked(_Out_ struct tagNONCLIENTMETRICSW *Metrics, _In_ ULONG Dpi);
 W32KBASEAPI ULONG NTAPI W32kGetSystemParameterLocked(_In_ UINT Action);
+W32KBASEAPI BOOLEAN NTAPI W32kGetMonitorRectsLocked(_In_ const RECT *Rect, _In_ ULONG Flags, _Out_ PRECT Monitor, _Out_ PRECT Work);
 W32KBASEAPI COLORREF NTAPI W32kGetSysColor(_In_ INT Index);
 W32KBASEAPI HBRUSH NTAPI W32kGetSysColorBrush(_In_ INT Index);
 W32KBASEAPI HPEN NTAPI W32kGetSysColorPen(_In_ INT Index);

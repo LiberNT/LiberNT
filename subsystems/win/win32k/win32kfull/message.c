@@ -1693,6 +1693,27 @@ NtUserGetMessage(
     return Message.message != WM_QUIT;
 }
 
+INT
+W32kGetLoopMessage(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ UINT First,
+    _In_ UINT Last,
+    _In_ UINT Flags,
+    _In_ BOOLEAN Wait,
+    _Out_ PMSG Message)
+{
+    W32K_MESSAGE_FILTER Filter;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(W32Thread == W32kGetCurrentThread());
+
+    Filter.Window = NULL;
+    Filter.First = First;
+    Filter.Last = Last;
+    Filter.Flags = Flags;
+    return W32kGetMessageLocked(W32Thread, &Filter, Wait, Message);
+}
+
 BOOL
 NTAPI
 NtUserWaitMessage(VOID)
@@ -2369,12 +2390,52 @@ NtUserTranslateMessage(
 }
 
 LRESULT
+W32kDispatchMessageLocked(
+    _In_ const MSG *Message)
+{
+    W32K_THREAD_LOCK WindowLock;
+    PW32K_WINDOW Window;
+    LRESULT Result;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Message->hwnd == NULL)
+        return 0;
+    Window = W32kValidateWindow(Message->hwnd);
+    if (Window == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    if (Window->Thread != W32kGetCurrentThread())
+    {
+        W32kSetLastError(ERROR_MESSAGE_SYNC_ONLY);
+        return 0;
+    }
+
+    if (Message->message == WM_SYSTIMER)
+    {
+        if (Message->wParam == W32K_SYSTEM_TIMER_CARET)
+            W32kToggleCaret(Window);
+        /* TODO: the other system timer handlers (mouse tracking, menu scrolling) */
+        return 0;
+    }
+
+    /* FIXME: a WM_TIMER that carries a TIMERPROC goes to the window procedure, not to the timer procedure */
+    W32kThreadLock(Window, &WindowLock);
+    Result = W32kCallWindowProc(Window, Message->message, Message->wParam, Message->lParam, FALSE, FALSE,
+                                W32K_WMCHAR_MAP_DISPATCHMESSAGE);
+    if (Message->message == WM_PAINT)
+        W32kPaintAfterDispatch(Window);
+    W32kThreadUnlock(&WindowLock);
+    return Result;
+}
+
+LRESULT
 NTAPI
 NtUserDispatchMessage(
     _In_ const MSG *UserMessage)
 {
-    W32K_THREAD_LOCK WindowLock;
-    PW32K_WINDOW Window;
     MSG Message;
     LRESULT Result = 0;
     NTSTATUS Status = STATUS_SUCCESS;
@@ -2400,35 +2461,7 @@ NtUserDispatchMessage(
         return 0;
 
     W32kEnterUserExclusive();
-    Window = W32kValidateWindow(Message.hwnd);
-    if (Window == NULL)
-    {
-        W32kLeaveUser();
-        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
-        return 0;
-    }
-    if (Window->Thread != W32kGetCurrentThread())
-    {
-        W32kLeaveUser();
-        W32kSetLastError(ERROR_MESSAGE_SYNC_ONLY);
-        return 0;
-    }
-
-    if (Message.message == WM_SYSTIMER)
-    {
-        if (Message.wParam == W32K_SYSTEM_TIMER_CARET)
-            W32kToggleCaret(Window);
-        /* TODO: the other system timer handlers (mouse tracking, menu scrolling) */
-        W32kLeaveUser();
-        return 0;
-    }
-
-    W32kThreadLock(Window, &WindowLock);
-    Result = W32kCallWindowProc(Window, Message.message, Message.wParam, Message.lParam, FALSE, FALSE,
-                                W32K_WMCHAR_MAP_DISPATCHMESSAGE);
-    if (Message.message == WM_PAINT)
-        W32kPaintAfterDispatch(Window);
-    W32kThreadUnlock(&WindowLock);
+    Result = W32kDispatchMessageLocked(&Message);
     W32kLeaveUser();
     return Result;
 }
@@ -2647,8 +2680,20 @@ W32kMessageCallLocked(
         case W32K_MESSAGE_CALL_SPY_GET_MSG_NAME:
             return 0;
 
+        case W32K_MESSAGE_CALL_POPUP_MENU_PROC:
+            Window = W32kValidateWindow(Handle);
+            if (Window == NULL)
+            {
+                W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+                return 0;
+            }
+            W32kThreadLock(Window, &WindowLock);
+            Result = W32kPopupMenuProc(Window, Message, WParam, LParam, Ansi);
+            W32kThreadUnlock(&WindowLock);
+            return Result;
+
         default:
-            /* TODO: the scroll bar, popup menu, clipboard, IME, tray, drag-drop, DDE and wintab calls */
+            /* TODO: the scroll bar, clipboard, IME, tray, drag-drop, DDE and wintab calls */
             return 0;
     }
 }

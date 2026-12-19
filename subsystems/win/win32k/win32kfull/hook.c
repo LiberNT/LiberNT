@@ -750,6 +750,22 @@ NtUserUnhookWindowsHook(
     return FALSE;
 }
 
+BOOLEAN
+W32kCallMsgFilter(
+    _Inout_ PMSG Message,
+    _In_ INT Code)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (W32kCallHooks(WH_SYSMSGFILTER, Code, 0, (LPARAM)Message, Message, sizeof(*Message), Message,
+                      sizeof(*Message)) != 0)
+    {
+        return TRUE;
+    }
+    return W32kCallHooks(WH_MSGFILTER, Code, 0, (LPARAM)Message, Message, sizeof(*Message), Message,
+                         sizeof(*Message)) != 0;
+}
+
 BOOL
 APIENTRY
 NtUserCallMsgFilter(
@@ -779,9 +795,7 @@ NtUserCallMsgFilter(
     }
 
     W32kEnterUserExclusive();
-    Result = W32kCallHooks(WH_SYSMSGFILTER, Code, 0, (LPARAM)&Message, &Message, sizeof(Message), &Message, sizeof(Message)) != 0;
-    if (!Result)
-        Result = W32kCallHooks(WH_MSGFILTER, Code, 0, (LPARAM)&Message, &Message, sizeof(Message), &Message, sizeof(Message)) != 0;
+    Result = W32kCallMsgFilter(&Message, Code);
     W32kLeaveUser();
 
     _SEH2_TRY

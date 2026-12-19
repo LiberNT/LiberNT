@@ -179,6 +179,8 @@ W32kJoinInputs(
     W32kSetQueueWindow(&Gone->Active, NULL);
     W32kSetQueueWindow(&Gone->Focus, NULL);
     W32kSetQueueWindow(&Gone->Capture, NULL);
+    W32kSetQueueWindow(&Gone->MenuOwner, NULL);
+    W32kSetQueueWindow(&Gone->MoveSize, NULL);
     W32kResetQueueCaret(Gone);
     for (Index = 0; Index < Count; Index++)
     {
@@ -247,6 +249,8 @@ W32kSplitInputs(
         RtlCopyMemory(New->KeyState, Input->KeyState, sizeof(New->KeyState));
         W32kMoveQueueWindow(&Input->Focus, &New->Focus, Component, Members);
         W32kMoveQueueWindow(&Input->Capture, &New->Capture, Component, Members);
+        W32kMoveQueueWindow(&Input->MenuOwner, &New->MenuOwner, Component, Members);
+        W32kMoveQueueWindow(&Input->MoveSize, &New->MoveSize, Component, Members);
         W32kMoveQueueWindow(&Input->Active, &New->Active, Component, Members);
         if (Input->Caret.Window != NULL &&
             W32kThreadListed(Component, Members, ((PW32K_WINDOW)Input->Caret.Window)->Thread))

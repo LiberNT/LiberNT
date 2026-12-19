@@ -396,7 +396,8 @@ W32kDoubleClickMessage(
 
     ASSERT(W32kIsButtonDown(Raw->message));
 
-    if (HitTest == HTCLIENT && (Window->Class == NULL || !(Window->Class->Style & CS_DBLCLKS)))
+    if (HitTest == HTCLIENT && Queue->Input->MenuOwner == NULL && Queue->Input->MoveSize == NULL &&
+        (Window->Class == NULL || !(Window->Class->Style & CS_DBLCLKS)))
     {
         Last->message = 0;
         return Raw->message;
@@ -548,7 +549,12 @@ W32kTranslateInputLocked(
         return FALSE;
     }
 
-    if (HitTest == HTCLIENT)
+    if (HitTest == HTCLIENT && Input->MenuOwner != NULL)
+    {
+        Entry->Message.message = Message;
+        Entry->Message.lParam = MAKELPARAM((WORD)Raw.pt.x, (WORD)Raw.pt.y);
+    }
+    else if (HitTest == HTCLIENT)
     {
         Entry->Message.message = Message;
         Entry->Message.lParam = MAKELPARAM((WORD)(Raw.pt.x - Window->ClientRect.left),
