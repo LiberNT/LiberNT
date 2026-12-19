@@ -112,6 +112,7 @@ list(APPEND SOURCE
     GetKeyState.c
     MouseLLNoMotion.c
     MouseMoveOnWindowChange.c
+    MoveSizeCapture.c
     GuiThreadConversion.c
     KeyboardTypeAhead.c
     GetMessageTime.c
