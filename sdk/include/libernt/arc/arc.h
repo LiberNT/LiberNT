@@ -643,14 +643,14 @@ typedef struct _LOADER_PARAMETER_EXTENSION
     ULONG IumEnabled:1;
 #endif
 #if (OSVER(NTDDI_VERSION) == NTDDI_LONGHORN)
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
     ULONG BootViaEFI:1;
     ULONG Reserved:30;
 #else
     ULONG Reserved:31;
 #endif
 #elif (NTDDI_VERSION == NTDDI_WIN7)
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
     /* ReactOS-specific flags consumed by freeldr/ntoskrnl UEFI path */
     ULONG BootViaWinload:1;
     ULONG BootViaEFI:1;
@@ -663,7 +663,7 @@ typedef struct _LOADER_PARAMETER_EXTENSION
 #elif (NTDDI_VERSION == NTDDI_WINBLUE)
     ULONG Reserved:25;
 #elif (NTDDI_VERSION == NTDDI_WIN10)
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
     /* Keep the ReactOS loader flags within this version's existing flag word. */
     ULONG BootViaWinload:1;
     ULONG BootViaEFI:1;
@@ -671,7 +671,7 @@ typedef struct _LOADER_PARAMETER_EXTENSION
 #else
     ULONG Reserved:22;
 #endif
-#elif defined(__REACTOS__)
+#elif defined(__LIBERNT__)
     ULONG BootViaWinload:1;
     ULONG BootViaEFI:1;
     ULONG Reserved:30;
@@ -733,7 +733,7 @@ typedef struct _LOADER_PARAMETER_EXTENSION
     LOADER_PARAMETER_CI_EXTENSION *CodeIntegrityData;
     ULONG CodeIntegrityDataSize;
 #endif
-#if defined(__REACTOS__)
+#if defined(__LIBERNT__)
     /* ReactOS extension: placed after all Windows-defined fields to preserve
      * Windows-compatible offsets for WINBLUE+ and WIN10+ fields above. */
     LOADER_PARAMETER_FRAMEBUFFER GopFramebuffer;

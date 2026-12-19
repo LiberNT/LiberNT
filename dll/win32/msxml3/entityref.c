@@ -40,7 +40,7 @@ typedef struct _entityref
     IXMLDOMEntityReference IXMLDOMEntityReference_iface;
     LONG refcount;
     struct domnode *node;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct node_tearoff tearoff;
 #endif
 } entityref;
@@ -57,7 +57,7 @@ static inline entityref *impl_from_IXMLDOMEntityReference( IXMLDOMEntityReferenc
     return CONTAINING_RECORD(iface, entityref, IXMLDOMEntityReference_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const IID * const entityref_typed_iids[] =
 {
     &IID_IXMLDOMEntityReference,
@@ -70,7 +70,7 @@ static HRESULT WINAPI entityref_QueryInterface(IXMLDOMEntityReference *iface, RE
     entityref *ref = impl_from_IXMLDOMEntityReference( iface );
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (node_tearoff_query_interface(&ref->tearoff, (IUnknown *)iface, &ref->dispex, ref->node,
             entityref_typed_iids, riid, obj))
         return *obj ? S_OK : E_NOINTERFACE;
@@ -113,7 +113,7 @@ static ULONG WINAPI entityref_AddRef(IXMLDOMEntityReference *iface)
 
     TRACE("%p, refcount %lu.\n", iface, refcount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return node_tearoff_refcount(&ref->tearoff, ref->node, refcount);
 #else
     return refcount;
@@ -123,7 +123,7 @@ static ULONG WINAPI entityref_AddRef(IXMLDOMEntityReference *iface)
 static ULONG WINAPI entityref_Release(IXMLDOMEntityReference *iface)
 {
     entityref *ref = impl_from_IXMLDOMEntityReference(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG reported;
     ULONG refcount = node_tearoff_decrement(&ref->tearoff, ref->node, &ref->refcount, &reported);
 #else
@@ -134,14 +134,14 @@ static ULONG WINAPI entityref_Release(IXMLDOMEntityReference *iface)
 
     if (!refcount)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         node_tearoff_cleanup(&ref->tearoff);
 #endif
         domnode_release(ref->node);
         free(ref);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return reported;
 #else
     return refcount;

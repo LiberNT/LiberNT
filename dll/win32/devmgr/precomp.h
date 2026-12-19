@@ -1,6 +1,6 @@
 //#pragma once
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>

@@ -515,7 +515,7 @@ static void test_PackageManager(void)
 
     hr = IIterable_Package_First( packages, &iter );
     ok( hr == S_OK, "got hr %#lx.\n", hr );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         boolean has_current = FALSE;
 

@@ -184,6 +184,8 @@ extern _Thread_local ULONG CcHostProcessor;
 
 #define CC_CACHE_ALIGNED                __attribute__((aligned(64)))
 #define CC_CURRENT_PROCESSOR()          CcHostProcessor
+#define CC_CURRENT_THREAD()             ((PVOID)&CcHostProcessor)
+#define CC_WAIT_BRIEFLY()               sched_yield()
 #define CC_LOCK_INIT(l)                 ((l)->Held = 0)
 #define CC_LOCK_ACQUIRE(l, i)           do { CcHostLockAcquire(l); *(i) = 0; } while (0)
 #define CC_LOCK_RELEASE(l, i)           do { __sync_lock_release(&(l)->Held); (void)(i); } while (0)
@@ -193,7 +195,21 @@ extern _Thread_local ULONG CcHostProcessor;
 #define CC_RESOURCE_ACQUIRE_EXCLUSIVE(r) CcHostResourceAcquireExclusive(r)
 #define CC_RESOURCE_RELEASE(r)          CcHostResourceRelease(r)
 #define CC_RESOURCE_REUSE(r)            CcHostResourceReuse(r)
+#ifdef CC_HOST_ALLOC_TEST
+extern _Thread_local SIZE_T CcHostFailAllocationSize;
+static inline PVOID CcHostAllocate(SIZE_T Bytes)
+{
+    if (CcHostFailAllocationSize != 0 && Bytes == CcHostFailAllocationSize)
+    {
+        CcHostFailAllocationSize = 0;
+        return NULL;
+    }
+    return malloc(Bytes);
+}
+#define CC_ALLOCATE(b)                  CcHostAllocate(b)
+#else
 #define CC_ALLOCATE(b)                  malloc(b)
+#endif
 #define CC_FREE(p)                      free(p)
 #define CC_ATOMIC_ADD32(v, d)           __sync_fetch_and_add((v), (d))
 #define CC_ATOMIC_CAS32(v, n, c)        __sync_val_compare_and_swap((v), (c), (n))
