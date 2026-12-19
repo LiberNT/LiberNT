@@ -11,6 +11,7 @@
 #include <commctrl.h>
 
 static BOOL Answer;
+static DWORD MarkupFlags = EMF_CENTERED;
 static UINT Asked;
 
 static
@@ -29,7 +30,7 @@ ParentProc(
         Asked++;
         if (!Answer)
             return FALSE;
-        Markup->dwFlags = EMF_CENTERED;
+        Markup->dwFlags = MarkupFlags;
         lstrcpynW(Markup->szMarkup, L"Nothing to show here", ARRAYSIZE(Markup->szMarkup));
         return TRUE;
     }
@@ -39,6 +40,8 @@ ParentProc(
 typedef struct _INK
 {
     LONG Count;
+    LONG Top;
+    LONG Bottom;
     LONG Left;
     LONG Right;
 } INK;
@@ -54,7 +57,7 @@ ListInk(
     HBITMAP Bitmap = CreateCompatibleBitmap(Screen, 300, 200);
     HGDIOBJ Old = SelectObject(Memory, Bitmap);
     RECT Fill = { 0, 0, 300, 200 }, Top = { 0 };
-    INK Ink = { 0, 300, -1 };
+    INK Ink = { 0, 200, -1, 300, -1 };
 
     if (Header)
         GetClientRect(Header, &Top);
@@ -77,6 +80,8 @@ ListInk(
             if (GetPixel(Memory, X, Y) != RGB(255, 255, 255))
             {
                 Ink.Count++;
+                Ink.Top = min(Ink.Top, Y);
+                Ink.Bottom = max(Ink.Bottom, Y);
                 Ink.Left = min(Ink.Left, X);
                 Ink.Right = max(Ink.Right, X);
             }
@@ -105,6 +110,39 @@ CreateEmptyList(
     SendMessageW(List, LVM_SETBKCOLOR, 0, RGB(255, 255, 255));
     SendMessageW(List, LVM_SETTEXTCOLOR, 0, RGB(0, 0, 0));
     return List;
+}
+
+static
+void
+CheckMarkupPosition(
+    _In_ HWND Parent,
+    _In_ DWORD Flags,
+    _In_ LONG ExpectedShift)
+{
+    HWND List;
+    INK Tall, Short;
+
+    MarkupFlags = Flags;
+    List = CreateEmptyList(Parent);
+    if (!List)
+        return;
+
+    ok(SetWindowPos(List, NULL, 0, 0, 300, 180, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE),
+       "Resizing the list failed: %lu\n", GetLastError());
+    Tall = ListInk(List, TRUE);
+    DestroyWindow(List);
+
+    List = CreateEmptyList(Parent);
+    if (!List)
+        return;
+    ok(SetWindowPos(List, NULL, 0, 0, 300, 100, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE),
+       "Resizing the list failed: %lu\n", GetLastError());
+    Short = ListInk(List, TRUE);
+    ok(Tall.Count && Short.Count, "Flags %#lx drew %ld and %ld pixels\n", Flags, Tall.Count, Short.Count);
+    ok(Tall.Top - Short.Top == ExpectedShift && Tall.Bottom - Short.Bottom == ExpectedShift,
+       "Flags %#lx moved markup from %ld-%ld to %ld-%ld, expected a shift of %ld\n",
+       Flags, Tall.Top, Tall.Bottom, Short.Top, Short.Bottom, ExpectedShift);
+    DestroyWindow(List);
 }
 
 START_TEST(ListViewEmptyMarkup)
@@ -160,6 +198,9 @@ START_TEST(ListViewEmptyMarkup)
         ok(Ink.Count == 0, "An empty list view without markup drew %ld pixels\n", Ink.Count);
         DestroyWindow(List);
     }
+    Answer = TRUE;
+    CheckMarkupPosition(Parent, EMF_CENTERED, 40);
+    CheckMarkupPosition(Parent, 0, 0);
     DestroyWindow(Parent);
     UnregisterClassW(Class.lpszClassName, Class.hInstance);
 }
