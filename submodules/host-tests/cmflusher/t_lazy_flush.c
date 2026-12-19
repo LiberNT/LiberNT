@@ -694,6 +694,21 @@ int main(void)
     RunEnableDpc();
     CHECK(FlushWouldArm() == 1);
 
+    Scenario = "a persistent retry cannot restart the healthy scan each pass";
+    ResetWorld();
+    AddHive(0, 1, 1);
+    WriteOutcome[0] = 1;
+    for (i = 1; i <= CMP_LAZY_FLUSH_HIVES; i++)
+        AddHive(i, 1, 0);
+    for (Pass = 0; Pass < 2; Pass++)
+    {
+        for (i = 1; i < CMP_LAZY_FLUSH_HIVES; i++)
+            Hives[i].Hive.DirtyCount = 1;
+        CmpLazyFlushWorker(NULL);
+    }
+    CHECK(LazyAttempts[0] == 2);
+    CHECK(Hives[CMP_LAZY_FLUSH_HIVES].Hive.DirtyCount == 0);
+
     /* plain path: one hold, expiry, release */
     Scenario = "a single hold is released when its timer expires";
     ResetWorld();

@@ -95,6 +95,7 @@ CmpDoFlushNextHive(
     PCMHIVE Hive = NULL;
     PCMHIVE Candidate;
     PCMHIVE FailedHive = NULL;
+    BOOLEAN RetrySelected = FALSE;
     NTSTATUS Status;
     ULONG Index;
     ULONG Segment;
@@ -178,6 +179,7 @@ CmpDoFlushNextHive(
                 if (Index != *TriedCount) continue;
 
                 CmpLazyFlushRetryQuota--;
+                RetrySelected = TRUE;
                 InterlockedExchangePointer((PVOID *)&CmpLazyFlushRetryHint, &Candidate->HiveList);
                 Hive = Candidate;
                 break;
@@ -228,7 +230,8 @@ CmpDoFlushNextHive(
     if (Hive != NULL)
     {
         CmpReferenceHive(Hive);
-        InterlockedExchangePointer((PVOID *)&CmpLazyFlushScanHint, &Hive->HiveList);
+        if (!RetrySelected)
+            InterlockedExchangePointer((PVOID *)&CmpLazyFlushScanHint, &Hive->HiveList);
         if (*TriedCount < TriedCapacity)
         {
             TriedHives[*TriedCount] = Hive;
