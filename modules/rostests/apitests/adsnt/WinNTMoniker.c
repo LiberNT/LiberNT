@@ -92,3 +92,26 @@ START_TEST(WinNTMoniker)
 
     CoUninitialize();
 }
+
+START_TEST(WinNTNamespace)
+{
+    CLSID clsid;
+    IADsOpenDSObject *provider = NULL;
+    HRESULT hr;
+
+    hr = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    ok(SUCCEEDED(hr), "CoInitializeEx returned %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+
+    hr = CLSIDFromProgID(L"WinNTNamespace", &clsid);
+    ok(hr == S_OK, "CLSIDFromProgID(WinNTNamespace) returned %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+        hr = CoCreateInstance(&clsid, NULL, CLSCTX_INPROC_SERVER, &IID_IADsOpenDSObject, (void **)&provider);
+        ok(hr == S_OK && provider, "Activating the WinNT namespace returned %#lx, %p\n", hr, provider);
+        if (provider)
+            IADsOpenDSObject_Release(provider);
+    }
+    CoUninitialize();
+}

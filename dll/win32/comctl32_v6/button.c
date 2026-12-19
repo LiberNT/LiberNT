@@ -2367,6 +2367,9 @@ static RECT get_box_rect(LONG style, LONG ex_style, const RECT *content_rect,
 {
     RECT rect;
     int delta;
+#ifdef __REACTOS__
+    int content_height = content_rect->bottom - content_rect->top;
+#endif
 
     rect = *content_rect;
 
@@ -2381,6 +2384,15 @@ static RECT get_box_rect(LONG style, LONG ex_style, const RECT *content_rect,
         rect.top = label_rect->top;
         rect.bottom = label_rect->bottom;
     }
+
+#ifdef __REACTOS__
+    if ((style & BS_VCENTER) != BS_TOP && (style & BS_VCENTER) != BS_BOTTOM)
+    {
+        rect.top = content_rect->top + (content_height - box_size.cy) / 2;
+        rect.bottom = rect.top + box_size.cy;
+        return rect;
+    }
+#endif
 
     /* Box must have the correct height */
     delta = rect.bottom - rect.top - box_size.cy;
@@ -2411,6 +2423,13 @@ static RECT get_box_rect(LONG style, LONG ex_style, const RECT *content_rect,
             rect.bottom = rect.top + box_size.cy;
         }
     }
+
+#ifdef __REACTOS__
+    if ((style & BS_VCENTER) == BS_TOP && rect.top < content_rect->top)
+        OffsetRect(&rect, 0, content_rect->top - rect.top);
+    else if ((style & BS_VCENTER) == BS_BOTTOM && rect.bottom > content_rect->bottom)
+        OffsetRect(&rect, 0, content_rect->bottom - rect.bottom);
+#endif
 
     return rect;
 }

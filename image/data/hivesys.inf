@@ -20,6 +20,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\Ahcache.sys","",0x000000
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AppInfo","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AppMgmt","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AudioEndpointBuilder","",0x00000000,"Service"
+HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AudioEndpointBuilder","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\AudioSrv","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\Base","",0x00000000,"Driver Group"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\BasicDisplay.sys","",0x00000000,"Driver"
@@ -110,6 +111,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AFD","",0x00000000,"Serv
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\Ahcache.sys","",0x00000000,"Driver"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AppInfo","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AppMgmt","",0x00000000,"Service"
+HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AudioEndpointBuilder","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AudioEndpointBuilder","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\AudioSrv","",0x00000000,"Service"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\Base","",0x00000000,"Driver Group"
@@ -256,7 +258,7 @@ HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\{D94EE5D8-D189-4994-83D2
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\{E6F1AA1C-7F3B-4473-B2E8-C97D8AC71D53}","",0x00000000,"USB Connector Managers"
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\{F2E7DD72-6468-4E36-B6F1-6488F42C1B52}","",0x00000000,"Firmware"
 
-; ReactOS specific - required to load in Safe Mode and for debugging in Safe Mode (until vga.sys and vgasave.sys are implemented)
+; ReactOS specific - required to load in Safe Mode and for debugging in Safe Mode
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Minimal\Debug","",0x00000000,"Driver Group"
 
 HKLM,"SYSTEM\CurrentControlSet\Control\SafeBoot\Network\Debug","",0x00000000,"Driver Group"
@@ -2102,7 +2104,7 @@ HKLM,"SYSTEM\CurrentControlSet\Enum\HTREE\ROOT\0","",0x00000000,""
 ; SWENUM driver
 HKLM,"SYSTEM\CurrentControlSet\Services\swenum","ErrorControl",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\swenum","ImagePath",0x00020000,"system32\drivers\swenum.sys"
-HKLM,"SYSTEM\CurrentControlSet\Services\swenum","Start",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\swenum","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\swenum","Type",0x00010001,0x00000001
 
 ; Base Filtering Engine (BFE) — stub, dev-nt6-1 branch
@@ -2127,14 +2129,29 @@ HKLM,"SYSTEM\CurrentControlSet\Services\MpsSvc","Type",0x00010001,0x00000010
 HKLM,"SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules",,0x00000012
 
 ; Audio Service
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","DependOnService",0x00010000,"AudioEndpointBuilder","RpcSs"
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","DisplayName",0x00000000,%AUDIO_SERVICE%
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","Description",0x00000000,%AUDIO_SERVICE_DESCRIPTION%
-HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ErrorControl",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ErrorControl",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","Group",0x00000000,"AudioGroup"
-HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ImagePath",0x00020000,"%SystemRoot%\system32\audiosrv.exe"
-HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k LocalServiceNetworkRestricted -p"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","ObjectName",0x00000000,"NT AUTHORITY\LocalService"
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","Start",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv","Type",0x00010001,0x00000010
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\audiosrv.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioSrv\Parameters","ServiceDllUnloadOnStop",0x00010001,0x00000001
+
+; Audio endpoint builder service
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","DisplayName",0x00000000,"Audio Endpoint Builder"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","Description",0x00000000,"Manages the audio devices that programs play to and record from."
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","Group",0x00000000,"AudioGroup"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k LocalSystemNetworkRestricted -p"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","Start",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder","Type",0x00010001,0x00000020
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\audioendpointbuilder.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\AudioEndpointBuilder\Parameters","ServiceDllUnloadOnStop",0x00010001,0x00000001
 
 ; Background Intelligent Transfer Service (BITS)
 HKLM,"SYSTEM\CurrentControlSet\Services\BITS","DisplayName",0x00000000,%BITS_SERVICE%

@@ -244,7 +244,6 @@ dll/win32/mfplay              # Synced to Wine-11.23
 dll/win32/mfreadwrite         # Synced to Wine-11.23
 dll/win32/mfsrcsnk            # Synced to Wine-11.23
 dll/win32/mlang               # Synced to Wine-11.14
-dll/win32/mmdevapi            # Synced to Wine-11.14
 dll/win32/monofusion          # Synced to Wine-11.14 (fusion)
 dll/win32/monohost            # Synced to Wine-11.14 (mscoree)
 dll/win32/mpr                 # Synced to Wine-11.14
@@ -479,7 +478,6 @@ base/applications/cmdutils/wmic     # Synced to Wine-11.14
 base/applications/cmdutils/wscript  # Synced to Wine-11.14
 base/applications/cmdutils/xcopy    # Synced to Wine-11.14
 base/applications/extrac32          # Synced to Wine-11.14
-base/applications/iexplore          # Synced to Wine-11.14
 base/applications/notepad           # Forked at Wine-20041201
 base/applications/winhlp32          # Synced to Wine-11.14
 base/services/rpcss                 # Synced to Wine-10.0

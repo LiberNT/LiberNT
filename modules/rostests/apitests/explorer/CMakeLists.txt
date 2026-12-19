@@ -25,6 +25,7 @@ list(APPEND SOURCE
     TaskbarGrouping.c
     TaskbarPlaces.c
     TrayChevron.c
+    TrayNotify.c
     TrayPanelFullScreen.c
     VolumeOsd.c
     ZoomedWorkArea.c
