@@ -27,6 +27,7 @@ typedef struct _PANE_ROOT
 
 static HWND PaneRoot;
 static WCHAR PaneTitle[MAX_PATH];
+static HWND WatchedWindow;
 
 static BOOL CALLBACK
 FindTreeChild(HWND Window, LPARAM Param)
@@ -389,6 +390,114 @@ START_TEST(FilesNavButtons)
     }
 
 Done:
+    CloseDefaultWindow(Window, Folder, Previous, pApply, pClear);
+    CoUninitialize();
+}
+
+static VOID CALLBACK
+PaneChange(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    UNREFERENCED_PARAMETER(Hook);
+    UNREFERENCED_PARAMETER(Event);
+    UNREFERENCED_PARAMETER(Object);
+    UNREFERENCED_PARAMETER(Child);
+    UNREFERENCED_PARAMETER(Thread);
+    UNREFERENCED_PARAMETER(Time);
+    if (Window && (Window == WatchedWindow || GetAncestor(Window, GA_ROOT) == WatchedWindow))
+        PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static BOOL
+WaitForRow(HWND Window, HWND Tree, PCWSTR Name, BOOL Present)
+{
+    PANE_ROOT Rows[48];
+    HWINEVENTHOOK Hook;
+    DWORD Process = 0;
+    MSG Message;
+    UINT Count;
+    BOOL Done;
+
+    GetWindowThreadProcessId(Window, &Process);
+    WatchedWindow = Window;
+    Hook = SetWinEventHook(EVENT_MIN, EVENT_MAX, NULL, PaneChange, Process, 0, WINEVENT_OUTOFCONTEXT);
+    if (!Hook)
+        return FALSE;
+    for (;;)
+    {
+        Count = ReadRoots(Tree, Rows, _countof(Rows));
+        Done = (FindRoot(Rows, Count, Name, 0) >= 0) == Present;
+        if (Done || GetMessageW(&Message, NULL, 0, 0) <= 0)
+            break;
+        DispatchMessageW(&Message);
+    }
+    UnhookWinEvent(Hook);
+    return Done;
+}
+
+START_TEST(FilesNavDriveRemoved)
+{
+    WCHAR Folder[MAX_PATH], Previous[MAX_PATH], Name[MAX_PATH], Computer[MAX_PATH], Volume[MAX_PATH], File[16];
+    PANE_ROOT Roots[48];
+    PFN_APPLY pApply;
+    PFN_CLEAR pClear;
+    HWND Window = NULL, Tree;
+    BOOL Removed = FALSE;
+    WCHAR Letter;
+    UINT Count;
+    HRESULT hr;
+
+    for (Letter = L'D'; Letter <= L'Z'; Letter++)
+    {
+        wsprintfW(File, L"%c:\\HELLO.TXT", Letter);
+        if (GetFileAttributesW(File) != INVALID_FILE_ATTRIBUTES)
+            break;
+    }
+    if (Letter > L'Z')
+    {
+        skip("No stick with HELLO.TXT\n");
+        return;
+    }
+    wsprintfW(File, L"%c:\\", Letter);
+    ok(GetDriveTypeW(File) == DRIVE_REMOVABLE, "%S is drive type %u\n", File, GetDriveTypeW(File));
+    if (!GetVolumeNameForVolumeMountPointW(File, Volume, _countof(Volume)))
+    {
+        ok(0, "%S has no volume name: %lu\n", File, GetLastError());
+        return;
+    }
+
+    hr = CoInitialize(NULL);
+    ok(hr == S_OK, "CoInitialize failed (0x%lx)\n", hr);
+    ok(PaneName(File, Name, _countof(Name)), "The stick '%S' has no name\n", File);
+    ok(KnownName(&FOLDERID_ComputerFolder, Computer, _countof(Computer)), "This PC has no name\n");
+    Window = OpenDefaultWindow(Folder, Previous, _countof(Previous), &pApply, &pClear);
+    ok(Window != NULL, "The folder window did not open\n");
+    Tree = PaneTree(Window);
+    ok(Tree != NULL, "The navigation pane has no tree\n");
+    if (!Tree)
+        goto Done;
+    Count = ReadRoots(Tree, Roots, _countof(Roots));
+    ok(FindRoot(Roots, Count, Name, 0) >= 0, "The stick '%S' is not a navigation row\n", Name);
+
+    Removed = DeleteVolumeMountPointW(File);
+    ok(Removed, "The letter of %S could not be removed: %lu\n", File, GetLastError());
+    if (!Removed)
+        goto Done;
+    ok(!(GetLogicalDrives() & (1u << (Letter - L'A'))), "The drive %S is still there\n", File);
+    SHChangeNotify(SHCNE_DRIVEREMOVED, SHCNF_PATHW | SHCNF_FLUSH, File, NULL);
+    ok(WaitForRow(Window, Tree, Name, FALSE), "The removed drive '%S' is still a navigation row\n", Name);
+    Count = ReadRoots(Tree, Roots, _countof(Roots));
+    ok(FindRoot(Roots, Count, Computer, 0) >= 0, "'%S' left the navigation pane\n", Computer);
+
+    Removed = !SetVolumeMountPointW(File, Volume);
+    ok(!Removed, "The letter of %S could not be restored: %lu\n", File, GetLastError());
+    if (Removed)
+        goto Done;
+    SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW | SHCNF_FLUSH, File, NULL);
+    ok(WaitForRow(Window, Tree, Name, TRUE), "The drive '%S' did not come back as a navigation row\n", Name);
+
+Done:
+    if (Removed)
+        SetVolumeMountPointW(File, Volume);
     CloseDefaultWindow(Window, Folder, Previous, pApply, pClear);
     CoUninitialize();
 }

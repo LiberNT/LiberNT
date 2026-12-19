@@ -14,6 +14,7 @@ extern void func_FilesFirstOpen(void);
 extern void func_FilesNavigationScroll(void);
 extern void func_FilesNavLane(void);
 extern void func_FilesNavButtons(void);
+extern void func_FilesNavDriveRemoved(void);
 extern void func_FilesQuickAccessPane(void);
 extern void func_FilesSavedColumns(void);
 extern void func_FilesComputerLayout(void);
@@ -76,6 +77,7 @@ const struct test winetest_testlist[] =
     { "FilesNavigationScroll", func_FilesNavigationScroll },
     { "FilesNavLane", func_FilesNavLane },
     { "FilesNavButtons", func_FilesNavButtons },
+    { "FilesNavDriveRemoved", func_FilesNavDriveRemoved },
     { "FilesQuickAccessPane", func_FilesQuickAccessPane },
     { "FilesSavedColumns", func_FilesSavedColumns },
     { "FilesComputerLayout", func_FilesComputerLayout },
