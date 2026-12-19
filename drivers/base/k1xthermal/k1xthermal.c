@@ -40,6 +40,7 @@
 #define K1X_TSEN_LAST               4
 
 #define K1X_PASSIVE_CELSIUS         85
+#define K1X_CRITICAL_CELSIUS        115
 #define K1X_KELVIN_TENTHS(C)        ((ULONG)((C) * 10 + 2732))
 #define K1X_SAMPLING_TENTHS         10
 
@@ -209,6 +210,7 @@ K1ThermalDispatchDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Ir
             Information->SamplingPeriod = K1X_SAMPLING_TENTHS;
             Information->CurrentTemperature = K1X_KELVIN_TENTHS(Celsius);
             Information->PassiveTripPoint = K1X_KELVIN_TENTHS(K1X_PASSIVE_CELSIUS);
+            Information->CriticalTripPoint = K1X_KELVIN_TENTHS(K1X_CRITICAL_CELSIUS);
             Irp->IoStatus.Information = sizeof(*Information);
             Status = STATUS_SUCCESS;
         }

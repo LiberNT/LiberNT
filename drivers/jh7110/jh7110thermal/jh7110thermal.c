@@ -34,6 +34,7 @@
 #define JH_TEMP_K1000               81100LL
 
 #define JH_PASSIVE_CELSIUS          85
+#define JH_CRITICAL_CELSIUS         100
 #define JH_KELVIN_TENTHS(C)         ((ULONG)((C) * 10 + 2732))
 #define JH_SAMPLING_TENTHS          10
 
@@ -187,6 +188,7 @@ JhThermalDispatchDeviceControl(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Ir
             Information->SamplingPeriod = JH_SAMPLING_TENTHS;
             Information->CurrentTemperature = JH_KELVIN_TENTHS(JhThermalCelsius(Extension));
             Information->PassiveTripPoint = JH_KELVIN_TENTHS(JH_PASSIVE_CELSIUS);
+            Information->CriticalTripPoint = JH_KELVIN_TENTHS(JH_CRITICAL_CELSIUS);
             Irp->IoStatus.Information = sizeof(*Information);
             Status = STATUS_SUCCESS;
         }
