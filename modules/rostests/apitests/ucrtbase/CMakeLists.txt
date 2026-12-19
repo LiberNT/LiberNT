@@ -25,6 +25,10 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    memory_memcpy.c
+    memory_memmove.c
+    memory_memmove_overlap.c
+    memory_swab.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
