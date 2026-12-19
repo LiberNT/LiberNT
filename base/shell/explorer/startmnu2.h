@@ -119,6 +119,7 @@ HRESULT StartMenu2_Popup(IN HWND hwndPanel, IN const RECT *prcStartBtn, IN UINT 
 VOID StartMenu2_Hide(VOID);
 BOOL StartMenu2_IsVisible(VOID);
 VOID StartMenu2_RecordUsage(IN HWND hWnd);
+VOID StartMenu2_ClearHistory(VOID);
 VOID StartMenu2_Destroy(VOID);
 
 typedef struct _SM2_DATA
