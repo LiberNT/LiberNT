@@ -214,7 +214,7 @@ static HRESULT queue_async( struct async_header *async )
     return HRESULT_FROM_WIN32( GetLastError() );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wmirepo.h"
 
 static const WCHAR *wbemprox_namespace_name( enum wbm_namespace ns )
@@ -375,7 +375,7 @@ static HRESULT WINAPI wbem_services_OpenNamespace(
     TRACE( "%p, %s, %#lx, %p, %p, %p\n", iface, debugstr_w(strNamespace), lFlags,
            pCtx, ppWorkingNamespace, ppResult );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ws->ns != WBEMPROX_NAMESPACE_LAST && strNamespace)
     {
         const WCHAR *parent = wbemprox_namespace_name( ws->ns );
@@ -694,7 +694,7 @@ static HRESULT WINAPI wbem_services_GetObject(
     if (!strObjectPath || !strObjectPath[0])
         return create_class_object( services->ns, NULL, NULL, 0, NULL, ppObject );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         IWbemClassObject *object = NULL;
         HRESULT hr;
@@ -728,7 +728,7 @@ static HRESULT WINAPI wbem_services_PutClass(
     IWbemContext *pCtx,
     IWbemCallResult **ppCallResult )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wbem_services *services = impl_from_IWbemServices( iface );
     HRESULT hr;
 
@@ -757,7 +757,7 @@ static HRESULT WINAPI wbem_services_DeleteClass(
     IWbemContext *pCtx,
     IWbemCallResult **ppCallResult )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wbem_services *services = impl_from_IWbemServices( iface );
     HRESULT hr;
 
@@ -808,7 +808,7 @@ static HRESULT WINAPI wbem_services_PutInstance(
     IWbemContext *pCtx,
     IWbemCallResult **ppCallResult )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wbem_services *services = impl_from_IWbemServices( iface );
     HRESULT hr;
 
@@ -837,7 +837,7 @@ static HRESULT WINAPI wbem_services_DeleteInstance(
     IWbemContext *pCtx,
     IWbemCallResult **ppCallResult )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct wbem_services *services = impl_from_IWbemServices( iface );
     HRESULT hr;
 
@@ -878,7 +878,7 @@ static HRESULT WINAPI wbem_services_CreateInstanceEnum(
         FIXME( "unsupported flags %#lx\n", lFlags );
     else if (lFlags) TRACE( "repeated unsupported flags %#lx\n", lFlags );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         BOOL handled;
 
@@ -921,7 +921,7 @@ static HRESULT WINAPI wbem_services_ExecQuery(
 
     if (!strQueryLanguage || !strQuery || !strQuery[0]) return WBEM_E_INVALID_PARAMETER;
     if (wcsicmp( strQueryLanguage, L"WQL" )) return WBEM_E_INVALID_QUERY_TYPE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         BOOL handled;
         HRESULT hr = WmiBuiltinNamespaceEnum( wbemprox_namespace_name( services->ns ), L"ExecQuery", strQuery, lFlags,
@@ -1199,7 +1199,7 @@ HRESULT WbemServices_create( const WCHAR *namespace, IWbemContext *context, LPVO
     if (!namespace)
         ns = WBEMPROX_NAMESPACE_LAST;
     else if ((ns = get_namespace_from_string( namespace )) == WBEMPROX_NAMESPACE_LAST)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return WmiRepoServicesCreate( namespace, (IWbemServices **)ppObj );
 #else
         return WBEM_E_INVALID_NAMESPACE;
