@@ -9,3 +9,8 @@ host_c_test(NAME composition.shared_buffer SOURCE t_shared_buffer.c COMPONENT wi
             INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/dxsdk ${REACTOS_BINARY_DIR}/sdk/include/dxsdk)
 host_c_test(NAME composition.foreign_surface SOURCE t_foreign_surface.cpp COMPONENT dwmcore DEFINES _WINSOCKAPI_ _WINSOCK2API_ _Thread_local=__thread
             SOURCES ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/dxsurface.c ${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm/gpucomp.c)
+
+add_executable(composition_remote_refresh composition_remote_refresh.c)
+target_include_directories(composition_remote_refresh PRIVATE "${REACTOS_HOST_SOURCE_ROOT}/base/system/dwm")
+target_compile_options(composition_remote_refresh PRIVATE -Wall -Wextra -Werror)
+add_test(NAME composition.remote_refresh COMMAND composition_remote_refresh)
