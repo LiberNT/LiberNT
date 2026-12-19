@@ -14,6 +14,7 @@
 
 _Thread_local ULONG CcHostProcessor;
 _Thread_local CC_HOST_EXCEPTION *CcHostException;
+CC_CACHE CcNtCache;
 
 typedef struct _CCMM_FILE
 {
@@ -1365,6 +1366,47 @@ KeSetEvent(KEVENT *Event, LONG Increment, BOOLEAN Wait)
     return 0;
 }
 
+
+_Noreturn VOID
+ExRaiseStatus(NTSTATUS Status)
+{
+    if (CcHostException != NULL)
+    {
+        CcHostException->Status = Status;
+        longjmp(CcHostException->Jump, 1);
+    }
+    fprintf(stderr, "unexpected Cc status %x\n", (ULONG)Status);
+    abort();
+}
+
+static TEST_WORLD *Cc3ControlWorld;
+
+NTSTATUS
+MiCreateDataControlArea(PFILE_OBJECT FileObject, ULONG64 Size, PMI_CONTROL_AREA *ControlOut)
+{
+    PMI_CONTROL_AREA Control;
+    NTSTATUS Status;
+
+    Control = calloc(1, sizeof(*Control));
+    if (Control == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Control->FileObject = FileObject;
+    Status = MiSegmentCreate(&Cc3ControlWorld->System, MiSegmentDataFile, Size, MI_PROT_EXECUTE_READWRITE,
+                             &TestFileOps, FileObject->FsContext, NULL, 0, &Control->Segment);
+    if (!NT_SUCCESS(Status))
+    {
+        free(Control);
+        return Status;
+    }
+
+    FileObject->SectionObjectPointer->DataSectionObject = Control;
+    *ControlOut = Control;
+    return STATUS_SUCCESS;
+}
+
+#define Cc3HostRaiseStatus 1
+
 VOID
 ObDereferenceObject(PVOID Object)
 {
@@ -1641,16 +1683,577 @@ CcmmPurgeWithoutCache(void)
     WorldDestroy(&World);
 }
 
+
+typedef struct _CC3_TEST_FILE
+{
+    TEST_WORLD World;
+    CCMM_FILE File;
+    CC_CACHE Cache;
+    FILE_OBJECT Object;
+    MI_CONTROL_AREA Control;
+    SECTION_OBJECT_POINTERS Pointers;
+    PCC_NT_MAP NtMap;
+} CC3_TEST_FILE;
+
+static
+void
+Cc3TestFileCreate(CC3_TEST_FILE *Test, ULONG64 Size)
+{
+    memset(Test, 0, sizeof(*Test));
+    WorldCreate(&Test->World, 256, 1, 10000);
+    Test->World.System.UnusedSegmentLimit = 4;
+    WorldAttach(&Test->World, 0, NULL);
+    CHECK(NT_SUCCESS(CcCacheInitialize(&Test->Cache, CC_MIN_VIEWS, 1024)));
+    CcmmFileCreate(&Test->File, &Test->World, &Test->Cache, Size);
+    CHECK(CcMapUninitialize(&Test->File.Map));
+
+    Test->NtMap = calloc(1, sizeof(*Test->NtMap));
+    CHECK(Test->NtMap != NULL);
+    Test->Control.Segment = Test->File.Segment;
+    Test->Control.FileObject = &Test->Object;
+    Test->Pointers.DataSectionObject = &Test->Control;
+    Test->Pointers.SharedCacheMap = Test->NtMap;
+    Test->Object.SectionObjectPointer = &Test->Pointers;
+    Test->Object.PrivateCacheMap = Test;
+    Test->Object.References = 1;
+    Test->Object.FsContext = &Test->File;
+    Test->NtMap->Control = &Test->Control;
+    Test->NtMap->Pointers = &Test->Pointers;
+    Test->NtMap->FileObject = &Test->Object;
+    Test->NtMap->ReferenceCount = 1;
+    Test->NtMap->AllocationSize.QuadPart = Size;
+    CcMapInitialize(&Test->NtMap->Map, &Test->Cache, &CcNtBackingOps, Test->NtMap, Size, Size, Size);
+    Test->NtMap->Map.Ops.MakeViewResident = CcmmNtMakeViewResident;
+    Test->NtMap->Map.OpenCount = 1;
+}
+
+static
+void
+Cc3TestFileClose(CC3_TEST_FILE *Test)
+{
+    CcNtDestroyMap(Test->NtMap);
+    CHECK(Test->Object.References == 0);
+    MiSegmentPurgeUnused(&Test->World.System, ~0u);
+    CHECK(Test->File.Released == 1);
+}
+
+static
+void
+Cc3TestFileDestroyCache(CC3_TEST_FILE *Test)
+{
+    CcCacheUninitialize(&Test->Cache);
+    WorldExpectClean(&Test->World, 256);
+    FileDestroy(&Test->File.File);
+    WorldDestroy(&Test->World);
+}
+
+static
+void
+Cc3TestFileDestroy(CC3_TEST_FILE *Test)
+{
+    Cc3TestFileClose(Test);
+    Cc3TestFileDestroyCache(Test);
+}
+
+static
+void
+Cc3SetFileSizes(CC3_TEST_FILE *Test, ULONG64 Size)
+{
+    CC_FILE_SIZES Sizes;
+
+    Sizes.AllocationSize.QuadPart = Size;
+    Sizes.FileSize.QuadPart = Size;
+    Sizes.ValidDataLength.QuadPart = Size;
+    CcSetFileSizes(&Test->Object, &Sizes);
+}
+
+static
+NTSTATUS
+Cc3SetFileSizesEx(CC3_TEST_FILE *Test, ULONG64 Size)
+{
+    CC_FILE_SIZES Sizes;
+
+    Sizes.AllocationSize.QuadPart = Size;
+    Sizes.FileSize.QuadPart = Size;
+    Sizes.ValidDataLength.QuadPart = Size;
+    return CcSetFileSizesEx(&Test->Object, &Sizes);
+}
+
+static
+void
+Cc3CopyPage(CC3_TEST_FILE *Test, ULONG64 Offset, UCHAR Fill, BOOLEAN ToCache)
+{
+    UCHAR Page[PAGE_SIZE];
+    CCMM_MOVE Move = { &Test->World, 0, Page, Offset, ToCache };
+
+    memset(Page, Fill, sizeof(Page));
+    CHECK(NT_SUCCESS(CcCopyRange(&Test->NtMap->Map, Offset, PAGE_SIZE, ToCache, CcmmMove, &Move, NULL)));
+}
+
+static
+void
+Cc3ExpectBackingPage(CC3_TEST_FILE *Test, ULONG64 Offset, UCHAR Fill)
+{
+    BOOLEAN Match = TRUE;
+    ULONG i;
+
+    for (i = 0; i < PAGE_SIZE; i++)
+        Match &= (BOOLEAN)(Test->File.File.Data[Offset + i] == Fill);
+    CHECK(Match);
+}
+
+typedef struct _CC3_INFLIGHT_PURGE
+{
+    TEST_WORLD *World;
+    CC3_TEST_FILE *Test;
+    pthread_mutex_t Mutex;
+    pthread_cond_t Cond;
+    ULONG Frame;
+    volatile LONG Waiting;
+    volatile LONG PauseMismatch;
+    volatile LONG Done;
+    NTSTATUS Status;
+} CC3_INFLIGHT_PURGE;
+
+static
+void
+Cc3InFlightPurgePause(PVOID Context)
+{
+    CC3_INFLIGHT_PURGE *State = Context;
+    PMI_PFN Pfn = &State->World->System.Pfn.Pfn[State->Frame];
+    BOOLEAN AtWriterWait = (BOOLEAN)(Pfn->ShareCount == 1 && Pfn->ReferenceCount == 2 &&
+                                     (MI_PFN_FLAGS(Pfn) & MI_PFN_FLAG_IN_FLIGHT) != 0);
+
+    pthread_mutex_lock(&State->Mutex);
+    if (AtWriterWait)
+        State->Waiting = 1;
+    else
+        State->PauseMismatch = 1;
+    pthread_cond_broadcast(&State->Cond);
+    pthread_mutex_unlock(&State->Mutex);
+    MiHostPauseHook = NULL;
+    sched_yield();
+}
+
+static
+void *
+Cc3InFlightPurgeWorker(void *Context)
+{
+    CC3_INFLIGHT_PURGE *State = Context;
+
+    MiHostCpu = 0;
+    MachineCpu = 0;
+    MiHostPauseHook = Cc3InFlightPurgePause;
+    MiHostPauseHookContext = State;
+    State->Status = Cc3SetFileSizesEx(State->Test, MI_ALLOCATION_GRANULARITY);
+    MiHostPauseHook = NULL;
+    pthread_mutex_lock(&State->Mutex);
+    State->Done = 1;
+    pthread_cond_broadcast(&State->Cond);
+    pthread_mutex_unlock(&State->Mutex);
+    return NULL;
+}
+
+static
+void
+Cc3PurgePreservesInFlightModifiedPage(void)
+{
+    CC3_INFLIGHT_PURGE State;
+    CC3_TEST_FILE Test;
+    pthread_t Worker;
+    ULONG64 Base = 0;
+    ULONG64 Size = PAGE_SIZE;
+    UCHAR Byte = 0xA6;
+    MI_PTE OriginalPte;
+    ULONG Frame;
+    BOOLEAN Waiting;
+
+    Cc3TestFileCreate(&Test, 2 * MI_ALLOCATION_GRANULARITY);
+    memset(Test.File.File.Data, 0, 2 * MI_ALLOCATION_GRANULARITY);
+    CHECK(NT_SUCCESS(MiMapView(&Test.World.System.SystemSpace, Test.File.Segment, &Base, MI_ALLOCATION_GRANULARITY,
+                               &Size, MI_PROT_READWRITE, 0)));
+    CHECK(NT_SUCCESS(MachineAccessMemory(&Test.World.Machine, 0, Base + 8, &Byte, 1, MachineWrite, FALSE)));
+    CHECK(NT_SUCCESS(MiUnmapView(&Test.World.System.SystemSpace, Base)));
+
+    Frame = MiPfnTakeModified(&Test.World.System.Pfn, TRUE);
+    CHECK(Frame != MI_FRAME_INVALID);
+    if (Frame == MI_FRAME_INVALID)
+    {
+        Cc3TestFileDestroy(&Test);
+        return;
+    }
+
+    CHECK((MI_PFN_FLAGS(&Test.World.PfnArray[Frame]) & MI_PFN_FLAG_IN_FLIGHT) != 0);
+    CHECK((MI_PFN_FLAGS(&Test.World.PfnArray[Frame]) & MI_PFN_FLAG_MODIFIED) == 0);
+    CHECK(MiSegmentIsResident(Test.File.Segment, MI_ALLOCATION_GRANULARITY, PAGE_SIZE));
+    OriginalPte = Test.World.PfnArray[Frame].OriginalPte;
+    memset(&State, 0, sizeof(State));
+    State.World = &Test.World;
+    State.Test = &Test;
+    State.Frame = Frame;
+    MI_ASSERT(pthread_mutex_init(&State.Mutex, NULL) == 0);
+    MI_ASSERT(pthread_cond_init(&State.Cond, NULL) == 0);
+    MI_ASSERT(pthread_create(&Worker, NULL, Cc3InFlightPurgeWorker, &State) == 0);
+
+    pthread_mutex_lock(&State.Mutex);
+    while (!State.Waiting && !State.Done)
+        pthread_cond_wait(&State.Cond, &State.Mutex);
+    Waiting = State.Waiting != 0;
+    pthread_mutex_unlock(&State.Mutex);
+
+    if (Waiting)
+        MiPfnWriteComplete(&Test.World.System.Pfn, Frame, OriginalPte, FALSE);
+    MI_ASSERT(pthread_join(Worker, NULL) == 0);
+    CHECK(State.Done != 0);
+    CHECK(State.PauseMismatch == 0);
+    if (!Waiting)
+    {
+        CHECK(State.Status == STATUS_SUCCESS);
+        CHECK(Test.NtMap->Map.FileSize == MI_ALLOCATION_GRANULARITY);
+        CHECK((MI_PFN_FLAGS(&Test.World.PfnArray[Frame]) & MI_PFN_FLAG_IN_FLIGHT) != 0);
+        MiPfnWriteComplete(&Test.World.System.Pfn, Frame, OriginalPte, FALSE);
+    }
+
+    CHECK((MI_PFN_FLAGS(&Test.World.PfnArray[Frame]) & MI_PFN_FLAG_MODIFIED) != 0);
+    CHECK(MiSegmentIsResident(Test.File.Segment, MI_ALLOCATION_GRANULARITY, PAGE_SIZE));
+    CHECK(NT_SUCCESS(MiSegmentFlush(Test.File.Segment, MI_ALLOCATION_GRANULARITY, PAGE_SIZE)));
+    CHECK(Test.File.File.Data[MI_ALLOCATION_GRANULARITY + 8] == Byte);
+    pthread_cond_destroy(&State.Cond);
+    pthread_mutex_destroy(&State.Mutex);
+    Cc3TestFileDestroy(&Test);
+}
+
+static
+void
+Cc3SetFileSizesPreservesTruncatedDirtyPage(void)
+{
+    CC3_TEST_FILE Test;
+    IO_STATUS_BLOCK IoStatus;
+
+    Cc3TestFileCreate(&Test, 4 * PAGE_SIZE);
+    memset(Test.File.File.Data, 0, 4 * PAGE_SIZE);
+    Cc3CopyPage(&Test, PAGE_SIZE, 0xA1, TRUE);
+    Cc3CopyPage(&Test, 3 * PAGE_SIZE, 0xD3, TRUE);
+    CHECK(Test.File.Segment->MappedViews == 1);
+    CHECK(MiSegmentIsResident(Test.File.Segment, PAGE_SIZE, PAGE_SIZE));
+    CHECK(MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
+
+    CHECK(Cc3SetFileSizesEx(&Test, 2 * PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(Test.File.Segment->MappedViews == 0);
+    CHECK(Test.NtMap->Map.DirtyPages == 2);
+    CHECK(CcGetCachedDirtyPageCountForFile(&Test.Pointers) == 2);
+    CHECK(MiSegmentIsResident(Test.File.Segment, PAGE_SIZE, PAGE_SIZE));
+    CHECK(MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
+
+    CcFlushCache(&Test.Pointers, NULL, 0, &IoStatus);
+    CHECK(IoStatus.Status == STATUS_SUCCESS);
+    CHECK(Test.NtMap->Map.DirtyPages == 0);
+    CHECK(CcGetCachedDirtyPageCountForFile(&Test.Pointers) == 0);
+    Cc3ExpectBackingPage(&Test, PAGE_SIZE, 0xA1);
+    Cc3ExpectBackingPage(&Test, 3 * PAGE_SIZE, 0xD3);
+    Cc3TestFileDestroy(&Test);
+}
+
+static
+void
+Cc3SetFileSizesPurgePreventsTruncatedDataResurrection(void)
+{
+    CC3_TEST_FILE Test;
+    UCHAR Page[PAGE_SIZE];
+    ULONG i;
+
+    Cc3TestFileCreate(&Test, 4 * PAGE_SIZE);
+    memset(Test.File.File.Data, 0, 4 * PAGE_SIZE);
+    Cc3CopyPage(&Test, 3 * PAGE_SIZE, 0xD5, TRUE);
+
+    CHECK(Cc3SetFileSizesEx(&Test, 2 * PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
+    CHECK(CcPurgeCacheSection(&Test.Pointers, NULL, 0, FALSE));
+    CHECK(!MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
+
+    CHECK(Cc3SetFileSizesEx(&Test, 4 * PAGE_SIZE) == STATUS_SUCCESS);
+    memset(Page, 0xCC, sizeof(Page));
+    {
+        CCMM_MOVE Move = { &Test.World, 0, Page, 3 * PAGE_SIZE, FALSE };
+
+        CHECK(NT_SUCCESS(CcCopyRange(&Test.NtMap->Map, 3 * PAGE_SIZE, PAGE_SIZE, FALSE, CcmmMove, &Move, NULL)));
+    }
+    {
+        BOOLEAN Zeros = TRUE;
+
+        for (i = 0; i < PAGE_SIZE; i++)
+            Zeros &= (BOOLEAN)(Page[i] == 0);
+        CHECK(Zeros);
+    }
+    Cc3TestFileDestroy(&Test);
+}
+
+static
+void
+Cc3SetFileSizesCloseFlushesTruncatedDirtyBcb(void)
+{
+    CC3_TEST_FILE Test;
+    UCHAR Page[PAGE_SIZE];
+    CCMM_MOVE Move = { &Test.World, 0, Page, 3 * PAGE_SIZE, TRUE };
+    PCC_BCB Bcb;
+    BOOLEAN Created;
+
+    Cc3TestFileCreate(&Test, 4 * PAGE_SIZE);
+    memset(Test.File.File.Data, 0, 4 * PAGE_SIZE);
+    Cc3CopyPage(&Test, PAGE_SIZE, 0xA2, TRUE);
+    CHECK(NT_SUCCESS(CcBcbAcquire(&Test.NtMap->Map, 3 * PAGE_SIZE, PAGE_SIZE, TRUE, FALSE, &Bcb, &Created)));
+    CHECK(Created);
+    CHECK(NT_SUCCESS(CcBcbMakeResident(Bcb, FALSE)));
+    memset(Page, 0xD4, sizeof(Page));
+    CHECK(NT_SUCCESS(CcmmMove(&Move, CcBcbAddress(Bcb, 3 * PAGE_SIZE), 3 * PAGE_SIZE, PAGE_SIZE)));
+    CHECK(NT_SUCCESS(CcBcbSetDirty(Bcb, 42)));
+    CcBcbDereference(Bcb);
+
+    CHECK(Cc3SetFileSizesEx(&Test, 2 * PAGE_SIZE) == STATUS_SUCCESS);
+    Cc3TestFileClose(&Test);
+    Cc3ExpectBackingPage(&Test, PAGE_SIZE, 0xA2);
+    Cc3ExpectBackingPage(&Test, 3 * PAGE_SIZE, 0xD4);
+    Cc3TestFileDestroyCache(&Test);
+}
+
+static
+void
+Cc3SetFileSizesDetachesPartialView(void)
+{
+    CC3_TEST_FILE Test;
+    UCHAR Page[PAGE_SIZE] = {0};
+    CCMM_MOVE Move = { &Test.World, 0, Page, 3 * PAGE_SIZE, FALSE };
+
+    Cc3TestFileCreate(&Test, 4 * PAGE_SIZE);
+    CHECK(NT_SUCCESS(CcCopyRange(&Test.NtMap->Map, 3 * PAGE_SIZE, PAGE_SIZE, FALSE, CcmmMove, &Move, NULL)));
+    CHECK(Test.File.Segment->MappedViews == 1);
+    CHECK(MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
+
+    CHECK(Cc3SetFileSizesEx(&Test, 2 * PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(Test.File.Segment->MappedViews == 0);
+    CHECK(!MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
+    Cc3TestFileDestroy(&Test);
+}
+
+static
+void
+Cc3SetFileSizesDetachesInactiveDirtyBcb(void)
+{
+    CC3_TEST_FILE Test;
+    UCHAR Page[PAGE_SIZE];
+    CCMM_MOVE Move = { &Test.World, 0, Page, 2 * PAGE_SIZE, TRUE };
+    IO_STATUS_BLOCK IoStatus;
+    PCC_BCB Bcb;
+    ULONG64 Oldest = 0;
+    ULONG64 Newest = 0;
+    ULONG DirtyBcbs = 0;
+    BOOLEAN Created;
+
+    Cc3TestFileCreate(&Test, 3 * PAGE_SIZE);
+    memset(Test.File.File.Data, 0, 3 * PAGE_SIZE);
+    CHECK(NT_SUCCESS(CcBcbAcquire(&Test.NtMap->Map, 2 * PAGE_SIZE, PAGE_SIZE, TRUE, FALSE, &Bcb, &Created)));
+    CHECK(Created);
+    CHECK(NT_SUCCESS(CcBcbMakeResident(Bcb, FALSE)));
+    memset(Page, 0x5A, sizeof(Page));
+    CHECK(NT_SUCCESS(CcmmMove(&Move, CcBcbAddress(Bcb, 2 * PAGE_SIZE), 2 * PAGE_SIZE, PAGE_SIZE)));
+    CHECK(NT_SUCCESS(CcBcbSetDirty(Bcb, 42)));
+    CcBcbDereference(Bcb);
+    CHECK(!IsListEmpty(&Test.NtMap->Map.BcbList));
+    CHECK(Test.File.Segment->MappedViews == 1);
+
+    CHECK(Cc3SetFileSizesEx(&Test, 2 * PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(!IsListEmpty(&Test.NtMap->Map.BcbList));
+    CHECK(Bcb->View == NULL);
+    CHECK(Bcb->BaseAddress == NULL);
+    CHECK(Bcb->Dirty);
+    CHECK(CcBcbDirtyLsns(&Test.NtMap->Map, &Oldest, &Newest, &DirtyBcbs));
+    CHECK(DirtyBcbs == 1);
+    CHECK(Oldest == 42);
+    CHECK(Newest == 42);
+    CHECK(Test.File.Segment->MappedViews == 0);
+    CHECK(Test.File.File.Writes == 0);
+    CHECK(MiSegmentIsResident(Test.File.Segment, 2 * PAGE_SIZE, PAGE_SIZE));
+
+    CcFlushCache(&Test.Pointers, NULL, 0, &IoStatus);
+    CHECK(IoStatus.Status == STATUS_SUCCESS);
+    CHECK(Test.File.File.Writes == 1);
+    Cc3ExpectBackingPage(&Test, 2 * PAGE_SIZE, 0x5A);
+    CHECK(IsListEmpty(&Test.NtMap->Map.BcbList));
+    Cc3TestFileDestroy(&Test);
+}
+
+static
+void
+Cc3SetFileSizesLargeBoundary(void)
+{
+    CC3_TEST_FILE Test;
+    PCC_BCB Bcb;
+    BOOLEAN Created;
+    ULONG64 Limit = 1ULL << 32;
+
+    Cc3TestFileCreate(&Test, 4 * PAGE_SIZE);
+    CHECK(Cc3SetFileSizesEx(&Test, Limit + 2 * PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(NT_SUCCESS(CcBcbAcquire(&Test.NtMap->Map, 0, PAGE_SIZE, TRUE, FALSE, &Bcb, &Created)));
+    CHECK(Created);
+    CHECK(Cc3SetFileSizesEx(&Test, Limit + 1) == STATUS_SUCCESS);
+    CHECK(Cc3SetFileSizesEx(&Test, Limit - 1) == STATUS_SUCCESS);
+    CHECK(Test.NtMap->Map.FileSize == Limit - 1);
+    CcBcbDereference(Bcb);
+    Cc3TestFileDestroy(&Test);
+}
+
+static
+void
+Cc3SetFileSizesBcbFailure(BOOLEAN ValidHead)
+{
+    CC3_TEST_FILE Test;
+    PCC_BCB Bcb;
+    BOOLEAN Created;
+    ULONG64 Offset = ValidHead ? PAGE_SIZE : 2 * PAGE_SIZE;
+
+    Cc3TestFileCreate(&Test, 3 * PAGE_SIZE);
+    CHECK(NT_SUCCESS(CcBcbAcquire(&Test.NtMap->Map, Offset, PAGE_SIZE, TRUE, FALSE, &Bcb, &Created)));
+    CHECK(Created);
+    CHECK(NT_SUCCESS(CcBcbMakeResident(Bcb, FALSE)));
+    if (ValidHead)
+    {
+        CHECK(NT_SUCCESS(CcBcbSetDirty(Bcb, 42)));
+        CcBcbDereference(Bcb);
+    }
+    else
+    {
+        CcBcbPin(Bcb);
+    }
+
+    CHECK(Cc3SetFileSizesEx(&Test, 2 * PAGE_SIZE) == STATUS_PURGE_FAILED);
+    CHECK(!IsListEmpty(&Test.NtMap->Map.BcbList));
+    CHECK(Test.File.Segment->MappedViews == 1);
+    CHECK(Test.NtMap->Map.FileSize == 3 * PAGE_SIZE);
+
+    if (!ValidHead)
+    {
+        CcBcbUnpin(Bcb);
+        CcBcbDereference(Bcb);
+        CHECK(IsListEmpty(&Test.NtMap->Map.BcbList));
+    }
+    Cc3TestFileDestroy(&Test);
+}
+
+static
+void
+Cc3SetFileSizesPurgeFailure(BOOLEAN UseEx)
+{
+    CC3_TEST_FILE Test;
+    ULONG64 Base = 0;
+    ULONG64 ViewSize = 3 * PAGE_SIZE;
+    UCHAR Byte;
+    NTSTATUS Status = STATUS_SUCCESS;
+    volatile NTSTATUS Raised = STATUS_SUCCESS;
+    volatile BOOLEAN Completed = FALSE;
+
+    Cc3TestFileCreate(&Test, 4 * PAGE_SIZE);
+    memset(Test.File.File.Data, 0, 4 * PAGE_SIZE);
+    Cc3CopyPage(&Test, 3 * PAGE_SIZE, 0x77, TRUE);
+    CHECK(MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
+    CHECK(NT_SUCCESS(MiMapView(&Test.World.System.SystemSpace, Test.File.Segment, &Base, 0,
+                               &ViewSize, MI_PROT_READONLY, 0)));
+    CHECK(NT_SUCCESS(MachineAccessMemory(&Test.World.Machine, 0, Base + 2 * PAGE_SIZE, &Byte, 1, MachineRead, FALSE)));
+
+    if (UseEx)
+    {
+        Status = Cc3SetFileSizesEx(&Test, 2 * PAGE_SIZE);
+        CHECK(Status == STATUS_PURGE_FAILED);
+    }
+    else
+    {
+        _SEH2_TRY
+        {
+            Cc3SetFileSizes(&Test, 2 * PAGE_SIZE);
+            Completed = TRUE;
+        }
+        _SEH2_EXCEPT(1)
+        {
+            Raised = _SEH2_GetExceptionCode();
+        }
+        _SEH2_END;
+        CHECK(!Completed);
+        CHECK(Raised == STATUS_PURGE_FAILED);
+    }
+    CHECK(Test.NtMap->Map.FileSize == 4 * PAGE_SIZE);
+    CHECK(Test.NtMap->Map.DirtyPages == 1);
+    CHECK(MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
+
+    CHECK(NT_SUCCESS(MiUnmapView(&Test.World.System.SystemSpace, Base)));
+    CHECK(Cc3SetFileSizesEx(&Test, 2 * PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(Test.NtMap->Map.FileSize == 2 * PAGE_SIZE);
+    CHECK(MiSegmentIsResident(Test.File.Segment, 3 * PAGE_SIZE, PAGE_SIZE));
+    {
+        IO_STATUS_BLOCK IoStatus;
+
+        CcFlushCache(&Test.Pointers, NULL, 0, &IoStatus);
+        CHECK(IoStatus.Status == STATUS_SUCCESS);
+    }
+    Cc3ExpectBackingPage(&Test, 3 * PAGE_SIZE, 0x77);
+    Cc3TestFileDestroy(&Test);
+}
+
+static
+void
+Cc3SetFileSizesExRaisesExtendFailure(void)
+{
+    CC3_TEST_FILE Test;
+    CC_FILE_SIZES Sizes;
+    volatile NTSTATUS Status = STATUS_SUCCESS;
+    volatile NTSTATUS Raised = STATUS_SUCCESS;
+    volatile BOOLEAN Completed = FALSE;
+
+    Cc3TestFileCreate(&Test, PAGE_SIZE);
+    Sizes.AllocationSize.QuadPart = 1LL << 62;
+    Sizes.FileSize.QuadPart = 1LL << 62;
+    Sizes.ValidDataLength.QuadPart = 1LL << 62;
+    _SEH2_TRY
+    {
+        Status = CcSetFileSizesEx(&Test.Object, &Sizes);
+        Completed = TRUE;
+    }
+    _SEH2_EXCEPT(1)
+    {
+        Raised = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    CHECK(!Completed);
+    CHECK(Raised == STATUS_SECTION_TOO_BIG);
+    CHECK(Status == STATUS_SUCCESS);
+    Cc3TestFileDestroy(&Test);
+}
+
 NTSTATUS
 MiWaitForMemory(NTSTATUS Status, PULONG Attempts)
 {
     return Status;
 }
 
+VOID
+CcNtKickLazyWriter(VOID)
+{
+    abort();
+}
+
 NTSTATUS
 CcNtFlushMap(PCC_NT_MAP Map, ULONG64 Offset, ULONG64 Length, ULONG MaximumPages, PULONG PagesFlushed)
 {
-    return CcDirtyFlush(&Map->Map, Offset, Length, MaximumPages, PagesFlushed);
+    ULONG64 End = (Length == (ULONG64)-1 || Offset + Length < Offset) ? (ULONG64)-1 : Offset + Length;
+    ULONG64 Generation = CcBcbBeginFlush(&Map->Map);
+    ULONG Flushed = 0;
+    NTSTATUS Status = CcDirtyFlush(&Map->Map, Offset, Length, MaximumPages, &Flushed);
+
+    if (NT_SUCCESS(Status) && MaximumPages == ~0u)
+        CcBcbCompleteFlush(&Map->Map, Offset, End, Generation);
+    else if (Flushed != 0)
+        CcBcbRetireWritten(&Map->Map, Generation);
+    if (PagesFlushed != NULL)
+        *PagesFlushed = Flushed;
+    return Status;
 }
 
 void
@@ -1689,5 +2292,17 @@ TestCcOnMm(void)
         CcmmNtCloseRead(i & 1 ? STATUS_SUCCESS : STATUS_UNEXPECTED_IO_ERROR, (BOOLEAN)((i & 2) != 0), TRUE);
     CcmmNtPinExtent();
     CcmmNtDirty();
+    Cc3PurgePreservesInFlightModifiedPage();
+    Cc3SetFileSizesPreservesTruncatedDirtyPage();
+    Cc3SetFileSizesPurgePreventsTruncatedDataResurrection();
+    Cc3SetFileSizesCloseFlushesTruncatedDirtyBcb();
+    Cc3SetFileSizesDetachesPartialView();
+    Cc3SetFileSizesLargeBoundary();
+    Cc3SetFileSizesDetachesInactiveDirtyBcb();
+    Cc3SetFileSizesBcbFailure(FALSE);
+    Cc3SetFileSizesBcbFailure(TRUE);
+    Cc3SetFileSizesPurgeFailure(TRUE);
+    Cc3SetFileSizesPurgeFailure(FALSE);
+    Cc3SetFileSizesExRaisesExtendFailure();
     CcmmSmp();
 }
