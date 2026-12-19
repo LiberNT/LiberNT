@@ -307,7 +307,7 @@ DiskDisableSmart(
                                    &bufferSize);
 }
 
-#ifndef __REACTOS__ // functions are not used
+#ifndef __LIBERNT__ // functions are not used
 //
 // Enable Attribute Autosave
 //

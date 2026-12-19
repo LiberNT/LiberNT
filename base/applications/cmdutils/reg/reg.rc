@@ -22,7 +22,7 @@
 
 #pragma makedep po
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 LANGUAGE LANG_ENGLISH, SUBLANG_DEFAULT
 
 STRINGTABLE
@@ -290,4 +290,4 @@ LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 #ifdef LANGUAGE_ZH_TW
     #include "lang/zh-TW.rc"
 #endif
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

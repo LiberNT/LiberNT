@@ -128,6 +128,7 @@ list(APPEND SOURCE
     NtConvertAuxiliaryCounter.c
     NtCopyFileChunk.c
     NtCreateFile.c
+    NtDeleteReadOnly.c
     NtCreateTrailingSlash.c
     NtCreateKey.c
     NtCreateKeyCached.c

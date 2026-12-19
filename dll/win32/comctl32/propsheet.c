@@ -1599,7 +1599,7 @@ PROPSHEET_WizardSubclassProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam,
       return TRUE;
 
     case WM_CTLCOLORSTATIC:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       SetTextColor((HDC)wParam, GetSysColor(COLOR_WINDOWTEXT));
 #endif
       SetBkColor((HDC)wParam, GetSysColor(COLOR_WINDOW));
@@ -2676,7 +2676,7 @@ static void PROPSHEET_SetWizButtons(HWND hwndDlg, DWORD dwFlags)
   HWND hwndNext   = GetDlgItem(hwndDlg, IDC_NEXT_BUTTON);
   HWND hwndFinish = GetDlgItem(hwndDlg, IDC_FINISH_BUTTON);
   BOOL enable_finish = ((dwFlags & PSWIZB_FINISH) || psInfo->hasFinish) && !(dwFlags & PSWIZB_DISABLEDFINISH);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   HWND hwndFocus = GetFocus();
 #endif
 
@@ -2714,7 +2714,7 @@ static void PROPSHEET_SetWizButtons(HWND hwndDlg, DWORD dwFlags)
       ShowWindow(hwndNext, SW_SHOW);
     }
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   {
     if ((hwndFocus == hwndBack || hwndFocus == hwndNext || hwndFocus == hwndFinish) &&
         (!IsWindowVisible(hwndFocus) || !IsWindowEnabled(hwndFocus)))
@@ -2893,7 +2893,7 @@ static LRESULT PROPSHEET_GetResult(HWND hwndDlg)
     return psInfo->result;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL PROPSHEET_GetPageTemplateSize(HPROPSHEETPAGE hpsp, const PropSheetInfo *psInfo, int *width, int *height)
 {
   const DLGTEMPLATE *pTemplate = HPSP_load_template(hpsp, NULL);
@@ -2931,7 +2931,7 @@ static BOOL PROPSHEET_GetPageTemplateSize(HPROPSHEETPAGE hpsp, const PropSheetIn
  */
 static BOOL PROPSHEET_RecalcPageSizes(HWND hwndDlg)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     PropSheetInfo *psInfo = GetPropW(hwndDlg, PropSheetInfoStr);
     int i, width, height, maxWidth = 0, maxHeight = 0;
 
@@ -3605,7 +3605,7 @@ static LRESULT PROPSHEET_Paint(HWND hwnd, HDC hdcParam)
             SelectObject(hdcSrc, hbmp);
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	clrOld = SetTextColor (hdc, GetSysColor(COLOR_WINDOWTEXT));
 #else
 	clrOld = SetTextColor (hdc, 0x00000000);

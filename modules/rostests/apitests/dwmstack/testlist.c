@@ -31,6 +31,7 @@ extern void func_glass_frame(void);
 extern void func_shadow_reuse(void);
 extern void func_flush_wait(void);
 extern void func_blur_scale(void);
+extern void func_blur_strength(void);
 extern void func_dwmstack(void);
 extern void func_dwm_restart(void);
 extern void func_rim_light(void);
@@ -113,6 +114,7 @@ const struct test winetest_testlist[] =
     { "shadow_reuse", func_shadow_reuse },
     { "flush_wait", func_flush_wait },
     { "blur_scale", func_blur_scale },
+    { "blur_strength", func_blur_strength },
     { "dwmstack", func_dwmstack },
     { "rim_light", func_rim_light },
     { "caption_cache", func_caption_cache },

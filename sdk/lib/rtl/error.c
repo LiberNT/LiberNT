@@ -32,7 +32,7 @@ struct error_table
     const DWORD *table;
 };
 
-static const struct error_table error_table[32];
+static const struct error_table error_table[33];
 
 /**************************************************************************
  *           RtlNtStatusToDosErrorNoTeb (NTDLL.@)
@@ -1585,6 +1585,11 @@ static const DWORD table_c000a200[] =
     ERROR_ACCESS_DENIED                   /* c000a204 (STATUS_ADMINLESS_ACCESS_DENIED) */
 };
 
+static const DWORD table_c01c0013[] =
+{
+    ERROR_FLT_FILTER_NOT_FOUND
+};
+
 static const DWORD table_c01d0001[] =
 {
     ERROR_MONITOR_NO_DESCRIPTOR
@@ -1810,6 +1815,7 @@ static const struct error_table error_table[] =
     { 0xc0130001, 0xc0130017, table_c0130001 },
     { 0xc0150001, 0xc0150028, table_c0150001 },
     { 0xc0190001, 0xc0190062, table_c0190001 },
+    { 0xc01c0013, 0xc01c0014, table_c01c0013 },
     { 0xc01d0001, 0xc01d0002, table_c01d0001 },
     { 0, 0, NULL }  /* last entry */
 };
