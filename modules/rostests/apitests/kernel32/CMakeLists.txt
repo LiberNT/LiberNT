@@ -127,6 +127,7 @@ list(APPEND SOURCE
     FileObjectId.c
     FiberFloatSwitch.c
     FindFiles.c
+    FindFirstFileExFlags.c
     FindPackagesByPackageFamily.c
     FLS.c
     FlushProcessWriteBuffers.c
