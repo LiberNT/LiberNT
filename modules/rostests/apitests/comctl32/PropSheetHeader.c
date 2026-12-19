@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <prsht.h>
+#include <stdio.h>
 
 #define IDB_HEADER 6
 #define IDC_SUNKEN_LINEHEADER 0x3027
@@ -69,21 +70,28 @@ static void CheckHeader(HWND Sheet, const char *Step)
 {
     BITMAPINFO Info;
     HDC Dc;
-    HBITMAP Bitmap;
-    DWORD *Bits;
+    HBITMAP Bitmap, OldBitmap;
+    DWORD *Bits = NULL;
     HWND Line;
     RECT Client, LineRect;
     LONG x, y, Left = LONG_MAX, Top = LONG_MAX, Right = -1, Bottom = -1;
     LONG Margin, Missing = 0, FirstMissing = -1;
     COLORREF Shadow = GetSysColor(COLOR_BTNSHADOW);
+    BOOL Printed;
 
-    GetClientRect(Sheet, &Client);
+    ok(GetClientRect(Sheet, &Client), "%s: GetClientRect failed with %lu\n", Step, GetLastError());
     Line = GetDlgItem(Sheet, IDC_SUNKEN_LINEHEADER);
     ok(Line != NULL && IsWindowVisible(Line), "%s: the header line is not shown\n", Step);
-    if (!Line)
+    if (!Line || !GetWindowRect(Line, &LineRect))
         return;
-    GetWindowRect(Line, &LineRect);
     MapWindowPoints(NULL, Sheet, (POINT *)&LineRect, 2);
+    ok(Client.right > 0 && Client.bottom > 0 && LineRect.left >= 0 && LineRect.top > 49 &&
+       LineRect.right <= Client.right && LineRect.top < Client.bottom,
+       "%s: the header line (%ld,%ld)-(%ld,%ld) is outside the client area %ldx%ld\n", Step,
+       LineRect.left, LineRect.top, LineRect.right, LineRect.bottom, Client.right, Client.bottom);
+    if (Client.right <= 0 || Client.bottom <= 0 || LineRect.left < 0 || LineRect.top <= 49 ||
+        LineRect.right > Client.right || LineRect.top >= Client.bottom)
+        return;
 
     ZeroMemory(&Info, sizeof(Info));
     Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
@@ -92,58 +100,73 @@ static void CheckHeader(HWND Sheet, const char *Step)
     Info.bmiHeader.biPlanes = 1;
     Info.bmiHeader.biBitCount = 32;
     Dc = CreateCompatibleDC(NULL);
+    ok(Dc != NULL, "%s: CreateCompatibleDC failed\n", Step);
+    if (!Dc)
+        return;
     Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
-    ok(Bitmap != NULL, "%s: CreateDIBSection failed\n", Step);
-    if (!Bitmap)
+    ok(Bitmap != NULL && Bits != NULL, "%s: CreateDIBSection failed\n", Step);
+    if (!Bitmap || !Bits)
     {
+        if (Bitmap)
+            DeleteObject(Bitmap);
         DeleteDC(Dc);
         return;
     }
-    SelectObject(Dc, Bitmap);
-    ok(PrintWindow(Sheet, Dc, PW_CLIENTONLY), "%s: PrintWindow failed with %lu\n", Step, GetLastError());
+    OldBitmap = SelectObject(Dc, Bitmap);
+    ok(OldBitmap != NULL, "%s: SelectObject failed\n", Step);
+    Printed = OldBitmap && PrintWindow(Sheet, Dc, PW_CLIENTONLY);
+    ok(Printed, "%s: PrintWindow failed with %lu\n", Step, GetLastError());
     GdiFlush();
 
 #define PIXEL(x, y) RGB((Bits[(y) * Client.right + (x)] >> 16) & 0xFF, (Bits[(y) * Client.right + (x)] >> 8) & 0xFF, Bits[(y) * Client.right + (x)] & 0xFF)
-    for (y = 0; y < LineRect.top; y++)
+    if (Printed)
     {
-        for (x = 0; x < Client.right; x++)
+        for (y = 0; y < LineRect.top; y++)
         {
-            if (PIXEL(x, y) != HEADER_COLOR)
-                continue;
-            Left = min(Left, x);
-            Top = min(Top, y);
-            Right = max(Right, x + 1);
-            Bottom = max(Bottom, y + 1);
+            for (x = 0; x < Client.right; x++)
+            {
+                if (PIXEL(x, y) != HEADER_COLOR)
+                    continue;
+                Left = min(Left, x);
+                Top = min(Top, y);
+                Right = max(Right, x + 1);
+                Bottom = max(Bottom, y + 1);
+            }
         }
-    }
-    Margin = (LineRect.top - 49 + 1) / 2;
-    ok(Left == Client.right - 49 - Margin && Top == Margin && Right == Client.right - Margin && Bottom == Margin + 49,
-       "%s: the header bitmap is at (%ld,%ld)-(%ld,%ld), expected (%ld,%ld)-(%ld,%ld)\n", Step,
-       Left, Top, Right, Bottom, Client.right - 49 - Margin, Margin, Client.right - Margin, Margin + 49);
-    ok(PIXEL(10, LineRect.top - 1) == GetSysColor(COLOR_WINDOW), "%s: the header background is %06lx\n",
-       Step, PIXEL(10, LineRect.top - 1));
+        Margin = (LineRect.top - 49 + 1) / 2;
+        ok(Left == Client.right - 49 - Margin && Top == Margin && Right == Client.right - Margin &&
+           Bottom == Margin + 49,
+           "%s: the header bitmap is at (%ld,%ld)-(%ld,%ld), expected (%ld,%ld)-(%ld,%ld)\n", Step,
+           Left, Top, Right, Bottom, Client.right - 49 - Margin, Margin, Client.right - Margin, Margin + 49);
+        ok(PIXEL(10, LineRect.top - 1) == GetSysColor(COLOR_WINDOW), "%s: the header background is %06lx\n",
+           Step, PIXEL(10, LineRect.top - 1));
 
-    for (x = LineRect.left; x < LineRect.right - 1; x++)
-    {
-        if (PIXEL(x, LineRect.top) == Shadow)
-            continue;
-        Missing++;
-        if (FirstMissing < 0)
-            FirstMissing = x;
+        for (x = LineRect.left; x < LineRect.right - 1; x++)
+        {
+            if (PIXEL(x, LineRect.top) == Shadow)
+                continue;
+            Missing++;
+            if (FirstMissing < 0)
+                FirstMissing = x;
+        }
+        ok(Missing == 0, "%s: %ld pixels of the header line are missing, the first at x=%ld\n", Step, Missing,
+           FirstMissing);
     }
-    ok(Missing == 0, "%s: %ld pixels of the header line are missing, the first at x=%ld\n", Step, Missing, FirstMissing);
 #undef PIXEL
 
+    if (OldBitmap)
+        SelectObject(Dc, OldBitmap);
     DeleteObject(Bitmap);
     DeleteDC(Dc);
 }
 
-START_TEST(PropSheetHeader)
+static void TestSheet(const char *Name, HBITMAP CallerBitmap)
 {
     WORD Template[64];
     PROPSHEETPAGEW Pages[2];
     PROPSHEETHEADERW Header;
-    HWND Sheet;
+    HWND Sheet, Page;
+    char Step[64];
     ULONG i;
 
     ZeroMemory(Template, sizeof(Template));
@@ -166,22 +189,53 @@ START_TEST(PropSheetHeader)
     Header.dwFlags = PSH_MODELESS | PSH_PROPSHEETPAGE | PSH_WIZARD97 | PSH_HEADER;
     Header.hInstance = GetModuleHandleW(NULL);
     Header.pszCaption = L"PropSheetHeader";
-    Header.pszbmHeader = MAKEINTRESOURCEW(IDB_HEADER);
+    if (CallerBitmap)
+    {
+        Header.dwFlags |= PSH_USEHBMHEADER;
+        Header.hbmHeader = CallerBitmap;
+    }
+    else
+    {
+        Header.pszbmHeader = MAKEINTRESOURCEW(IDB_HEADER);
+    }
     Header.nPages = ARRAYSIZE(Pages);
     Header.ppsp = Pages;
 
     Sheet = (HWND)PropertySheetW(&Header);
-    ok(Sheet != NULL && IsWindow(Sheet), "the sheet was not created\n");
+    ok(Sheet != NULL && IsWindow(Sheet), "%s: the sheet was not created\n", Name);
     if (!Sheet || !IsWindow(Sheet))
         return;
     PumpMessages();
     UpdateWindow(Sheet);
-    CheckHeader(Sheet, "first page");
-    PropSheet_SetCurSel(Sheet, NULL, 1);
+    sprintf(Step, "%s, first page", Name);
+    CheckHeader(Sheet, Step);
+    ok(PropSheet_SetCurSel(Sheet, NULL, 1), "%s: the second page was not selected\n", Name);
     PumpMessages();
-    UpdateWindow(Sheet);
-    CheckHeader(Sheet, "second page");
+    Page = PropSheet_GetCurrentPageHwnd(Sheet);
+    ok(Page != NULL && PropSheet_HwndToIndex(Sheet, Page) == 1, "%s: the current page is %d, not 1\n", Name,
+       Page ? PropSheet_HwndToIndex(Sheet, Page) : -1);
+    if (Page && PropSheet_HwndToIndex(Sheet, Page) == 1)
+    {
+        UpdateWindow(Sheet);
+        sprintf(Step, "%s, second page", Name);
+        CheckHeader(Sheet, Step);
+    }
 
     DestroyWindow(Sheet);
     PumpMessages();
+}
+
+START_TEST(PropSheetHeader)
+{
+    HBITMAP Bitmap;
+
+    TestSheet("resource bitmap", NULL);
+
+    Bitmap = LoadBitmapW(GetModuleHandleW(NULL), MAKEINTRESOURCEW(IDB_HEADER));
+    ok(Bitmap != NULL, "LoadBitmapW failed with %lu\n", GetLastError());
+    if (!Bitmap)
+        return;
+    TestSheet("caller bitmap", Bitmap);
+    ok(GetObjectType(Bitmap) == OBJ_BITMAP, "the sheet destroyed the caller's bitmap\n");
+    ok(DeleteObject(Bitmap), "the caller could not free its bitmap\n");
 }

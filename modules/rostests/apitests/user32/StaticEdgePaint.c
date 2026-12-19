@@ -42,8 +42,8 @@ START_TEST(StaticEdgePaint)
     BITMAPINFO Info;
     HWND Host, Box, Line;
     HDC Dc;
-    HBITMAP Bitmap;
-    DWORD *Bits;
+    HBITMAP Bitmap, OldBitmap;
+    DWORD *Bits = NULL;
 
     ZeroMemory(&Class, sizeof(Class));
     Class.lpfnWndProc = DefWindowProcW;
@@ -72,12 +72,15 @@ START_TEST(StaticEdgePaint)
     Info.bmiHeader.biPlanes = 1;
     Info.bmiHeader.biBitCount = 32;
     Dc = CreateCompatibleDC(NULL);
+    ok(Dc != NULL, "CreateCompatibleDC failed\n");
+    if (!Dc)
+        goto Destroy;
     Bitmap = CreateDIBSection(Dc, &Info, DIB_RGB_COLORS, (void **)&Bits, NULL, 0);
-    ok(Bitmap != NULL, "CreateDIBSection failed\n");
-    if (Bitmap)
+    ok(Bitmap != NULL && Bits != NULL, "CreateDIBSection failed\n");
+    OldBitmap = Bitmap && Bits ? SelectObject(Dc, Bitmap) : NULL;
+    ok(OldBitmap != NULL, "the capture bitmap was not selected\n");
+    if (OldBitmap && PrintWindow(Host, Dc, PW_CLIENTONLY))
     {
-        SelectObject(Dc, Bitmap);
-        ok(PrintWindow(Host, Dc, PW_CLIENTONLY), "PrintWindow failed with %lu\n", GetLastError());
         GdiFlush();
 
         CheckPixel(Bits, 30, 10, COLOR_BTNSHADOW, "the top of the box");
@@ -87,10 +90,18 @@ START_TEST(StaticEdgePaint)
         ok(PixelAt(Bits, 30, 20) == RGB(0, 0, 0), "the inside of the box is %06lx\n", PixelAt(Bits, 30, 20));
         CheckPixel(Bits, 50, 40, COLOR_BTNSHADOW, "the top of the line");
         CheckPixel(Bits, 50, 41, COLOR_BTNHIGHLIGHT, "the bottom of the line");
-        DeleteObject(Bitmap);
     }
+    else if (OldBitmap)
+    {
+        ok(0, "PrintWindow failed with %lu\n", GetLastError());
+    }
+    if (OldBitmap)
+        SelectObject(Dc, OldBitmap);
+    if (Bitmap)
+        DeleteObject(Bitmap);
     DeleteDC(Dc);
 
+Destroy:
     DestroyWindow(Host);
     PumpMessages();
 Cleanup:
