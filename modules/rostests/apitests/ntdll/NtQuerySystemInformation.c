@@ -24,20 +24,21 @@ IsTerminatedProcessName(
 static
 BOOLEAN
 IsNameInRecord(
-    _In_ PSYSTEM_PROCESS_INFORMATION Info,
+    _In_ const UCHAR *Record,
+    _In_ PCUNICODE_STRING ImageName,
     _In_ ULONG RecordLength)
 {
-    ULONG_PTR Start = (ULONG_PTR)Info;
-    ULONG_PTR Name = (ULONG_PTR)Info->ImageName.Buffer;
+    ULONG_PTR Start = (ULONG_PTR)Record;
+    ULONG_PTR Name = (ULONG_PTR)ImageName->Buffer;
 
-    if (Name % sizeof(WCHAR) || Info->ImageName.Length % sizeof(WCHAR) ||
-        Info->ImageName.MaximumLength % sizeof(WCHAR))
+    if (Name % sizeof(WCHAR) || ImageName->Length % sizeof(WCHAR) ||
+        ImageName->MaximumLength % sizeof(WCHAR))
         return FALSE;
-    if ((Name < Start + sizeof(*Info)) || (Name - Start > RecordLength))
+    if ((Name < Start + sizeof(SYSTEM_PROCESS_INFORMATION)) || (Name - Start > RecordLength))
         return FALSE;
     RecordLength -= (ULONG)(Name - Start);
-    return Info->ImageName.MaximumLength <= RecordLength &&
-           Info->ImageName.Length + sizeof(WCHAR) <= RecordLength;
+    return ImageName->MaximumLength <= RecordLength &&
+           ImageName->Length + sizeof(WCHAR) <= RecordLength;
 }
 
 static
@@ -45,7 +46,8 @@ VOID
 TestProcessImageName(VOID)
 {
     PUNICODE_STRING ImagePath = &NtCurrentPeb()->ProcessParameters->ImagePathName;
-    PSYSTEM_PROCESS_INFORMATION Info, Buffer, Current = NULL;
+    SYSTEM_PROCESS_INFORMATION Info, Current = { 0 };
+    PUCHAR Buffer;
     UNICODE_STRING BaseName;
     const ULONG Size = 0x100000;
     ULONG Length = 0;
@@ -70,75 +72,78 @@ TestProcessImageName(VOID)
     ok(Length <= Size, "Returned length %lu for a %lu-byte buffer\n", Length, Size);
     if (NT_SUCCESS(Status))
     {
-        BOOLEAN CurrentNamed = FALSE;
+        BOOLEAN CurrentFound = FALSE, CurrentNamed = FALSE;
         ULONG Offset = 0, Record, Named = 0, Unterminated = 0, Malformed = 0;
 
         Length = min(Length, Size);
         for (;;)
         {
-            Info = (PSYSTEM_PROCESS_INFORMATION)((PUCHAR)Buffer + Offset);
-            if (Length - Offset < sizeof(*Info))
+            if (Length - Offset < sizeof(Info))
             {
                 Malformed++;
                 trace("Record at offset %lu ends past the %lu returned bytes\n", Offset, Length);
                 break;
             }
-            Record = (Info->NextEntryOffset != 0) ? Info->NextEntryOffset : Length - Offset;
-            /* A nonzero offset must lead to a complete, aligned header. */
-            if (Info->NextEntryOffset &&
-                (Record < sizeof(*Info) || Record % TYPE_ALIGNMENT(SYSTEM_PROCESS_INFORMATION) ||
-                 Record > Length - Offset - sizeof(*Info)))
+            /* Records are pointer aligned, which can be less than the structure's alignment */
+            RtlCopyMemory(&Info, Buffer + Offset, sizeof(Info));
+            Record = (Info.NextEntryOffset != 0) ? Info.NextEntryOffset : Length - Offset;
+            if (Info.NextEntryOffset &&
+                (Record < sizeof(Info) || Record % sizeof(PVOID) ||
+                 Record > Length - Offset - sizeof(Info)))
             {
                 Malformed++;
                 trace("Record at offset %lu has next entry offset %lu in %lu returned bytes\n",
-                      Offset, Info->NextEntryOffset, Length);
+                      Offset, Info.NextEntryOffset, Length);
                 break;
             }
-            if (Info->UniqueProcessId == NtCurrentTeb()->ClientId.UniqueProcess)
-                Current = Info;
-            if (Info->ImageName.Buffer || Info->ImageName.Length || Info->ImageName.MaximumLength)
+            if (Info.ImageName.Buffer || Info.ImageName.Length || Info.ImageName.MaximumLength)
             {
                 Named++;
-                if (!IsNameInRecord(Info, Record))
+                if (!IsNameInRecord(Buffer + Offset, &Info.ImageName, Record))
                 {
                     Malformed++;
                     trace("pid %p: name at %p with length %u lies outside its %lu-byte record\n",
-                          Info->UniqueProcessId, Info->ImageName.Buffer, Info->ImageName.Length, Record);
+                          Info.UniqueProcessId, Info.ImageName.Buffer, Info.ImageName.Length, Record);
                 }
                 else
                 {
-                    if (Info == Current)
+                    if (Info.UniqueProcessId == NtCurrentTeb()->ClientId.UniqueProcess)
                         CurrentNamed = TRUE;
-                    if (!IsTerminatedProcessName(&Info->ImageName))
+                    if (!IsTerminatedProcessName(&Info.ImageName))
                     {
                         Unterminated++;
                         trace("pid %p %.*ls: length %u, maximum %u\n",
-                              Info->UniqueProcessId,
-                              Info->ImageName.Length / (int)sizeof(WCHAR), Info->ImageName.Buffer,
-                              Info->ImageName.Length, Info->ImageName.MaximumLength);
+                              Info.UniqueProcessId,
+                              Info.ImageName.Length / (int)sizeof(WCHAR), Info.ImageName.Buffer,
+                              Info.ImageName.Length, Info.ImageName.MaximumLength);
                     }
                 }
             }
-            if (Info->NextEntryOffset == 0)
+            if (Info.UniqueProcessId == NtCurrentTeb()->ClientId.UniqueProcess)
+            {
+                CurrentFound = TRUE;
+                Current = Info;
+            }
+            if (Info.NextEntryOffset == 0)
                 break;
-            Offset += Info->NextEntryOffset;
+            Offset += Info.NextEntryOffset;
         }
         ok(Malformed == 0, "%lu process records are malformed\n", Malformed);
         ok(Named != 0, "No process has a name\n");
         ok(Unterminated == 0, "%lu of %lu process names are not terminated inside their maximum length\n",
            Unterminated, Named);
 
-        ok(Current != NULL, "Current process not listed\n");
+        ok(CurrentFound, "Current process not listed\n");
         ok(CurrentNamed, "Current process has no name inside its record\n");
         if (CurrentNamed)
         {
-            ok(RtlEqualUnicodeString(&Current->ImageName, &BaseName, TRUE),
+            ok(RtlEqualUnicodeString(&Current.ImageName, &BaseName, TRUE),
                "Image name %.*ls, expected %.*ls\n",
-               Current->ImageName.Length / (int)sizeof(WCHAR), Current->ImageName.Buffer,
+               Current.ImageName.Length / (int)sizeof(WCHAR), Current.ImageName.Buffer,
                BaseName.Length / (int)sizeof(WCHAR), BaseName.Buffer);
-            ok(IsTerminatedProcessName(&Current->ImageName),
+            ok(IsTerminatedProcessName(&Current.ImageName),
                "Image name length %u, maximum length %u\n",
-               Current->ImageName.Length, Current->ImageName.MaximumLength);
+               Current.ImageName.Length, Current.ImageName.MaximumLength);
         }
     }
     RtlFreeHeap(RtlGetProcessHeap(), 0, Buffer);
