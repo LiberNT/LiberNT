@@ -915,8 +915,16 @@ DxgkpValidateVBlankSource(
     if (NT_SUCCESS(Status) && SynthesizedPeriod != NULL &&
         DxgkPresentVBlankSourceSynthesized(VsyncInterruptEnabled, ModeKnown, ScanoutPath))
     {
-        *SynthesizedPeriod = DxgkPresentVBlankSynthesizedPeriod(CurrentMode.DisplayMode.RefreshRate.Numerator,
-                                                                CurrentMode.DisplayMode.RefreshRate.Denominator);
+        ULONG RefreshNum = CurrentMode.DisplayMode.RefreshRate.Numerator;
+        ULONG RefreshDen = CurrentMode.DisplayMode.RefreshRate.Denominator;
+
+        if ((RefreshNum == 0 || RefreshDen == 0) &&
+            CurrentMode.DisplayMode.IntegerRefreshRate != 0)
+        {
+            RefreshNum = CurrentMode.DisplayMode.IntegerRefreshRate;
+            RefreshDen = 1;
+        }
+        *SynthesizedPeriod = DxgkPresentVBlankSynthesizedPeriod(RefreshNum, RefreshDen);
         ASSERT(*SynthesizedPeriod != 0);
         ASSERT(*SynthesizedPeriod <= DXGK_VBLANK_WAIT_TIMEOUT_100NS);
     }
@@ -924,58 +932,123 @@ DxgkpValidateVBlankSource(
 }
 
 static BOOLEAN
-DxgkpVBlankWaitTargetGone(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_opt_ PDXGKRNL_DEVICE Device,
-    _In_ LONG64 ResetGeneration)
+DxgkpSynthesizedVBlankHasDemand(
+    _In_ PDXGKRNL_PRESENT_QUEUE Queue)
 {
-    return InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 ||
-           InterlockedCompareExchange(&Adapter->VBlankResetActive, 0, 0) != 0 ||
-           InterlockedCompareExchange64(&Adapter->VBlankResetGeneration, 0, 0) != ResetGeneration ||
-           (Device != NULL && InterlockedCompareExchange(&Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE);
+    KIRQL OldIrql;
+    BOOLEAN Demand;
+
+    ASSERT(Queue != NULL);
+
+    KeAcquireSpinLock(&Queue->VBlankWaitLock, &OldIrql);
+    Demand = !IsListEmpty(&Queue->VBlankWaiterList);
+#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
+    if (Queue->DwmVBlankTargetArmed)
+        Demand = TRUE;
+#endif
+    KeReleaseSpinLock(&Queue->VBlankWaitLock, OldIrql);
+    if (Demand)
+        return TRUE;
+
+    KeAcquireSpinLock(&Queue->QueueLock, &OldIrql);
+    Demand = Queue->Count != 0;
+    KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+    return Demand;
 }
 
-/*
- * A desktop source without hardware v-blank completes the wait at the next
- * boundary of its refresh period on the interrupt-time clock. Slot 0 of
- * WaitObjects is the caller's unlinked waiter event; the rest are the
- * caller's events, which end the wait as they do on a hardware source.
- */
-static NTSTATUS
-DxgkpWaitForSynthesizedVBlank(
-    _In_ PDXGKRNL_ADAPTER Adapter,
-    _In_opt_ PDXGKRNL_DEVICE Device,
-    _In_ ULONGLONG Period,
-    _In_ ULONG Count,
-    _In_reads_(Count) PVOID *WaitObjects,
-    _Out_writes_(Count) PKWAIT_BLOCK WaitBlocks)
+static VOID
+NTAPI
+DxgkpSynthesizedVBlankDpc(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID DeferredContext,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2)
 {
-    LARGE_INTEGER Timeout;
-    ULONGLONG Now;
-    LONG64 ResetGeneration;
-    NTSTATUS Status;
+    PDXGKRNL_PRESENT_QUEUE Queue = (PDXGKRNL_PRESENT_QUEUE)DeferredContext;
+    PDXGKRNL_ADAPTER Adapter;
+    ULONGLONG Period;
+    LARGE_INTEGER DueTime;
 
-    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(SystemArgument1);
+    UNREFERENCED_PARAMETER(SystemArgument2);
+
+    ASSERT(KeGetCurrentIrql() == DISPATCH_LEVEL);
+    if (Queue == NULL || Queue->Adapter == NULL)
+        return;
+
+    Adapter = Queue->Adapter;
+    if (InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0)
+    {
+        InterlockedExchange(&Queue->SynthesizedVBlankArmed, 0);
+        return;
+    }
+
+    if (InterlockedCompareExchange(&Adapter->VBlankResetActive, 0, 0) == 0)
+        DxgkpNotifyVSync(Adapter, Queue->VidPnSourceId);
+
+    Period = (ULONGLONG)InterlockedCompareExchange64(&Queue->SynthesizedVBlankPeriod, 0, 0);
+    if (Period != 0 &&
+        InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) == 0 &&
+        DxgkpSynthesizedVBlankHasDemand(Queue))
+    {
+        DueTime.QuadPart = DxgkPresentVBlankSynthesizedNextDue(KeQueryInterruptTime(), Period);
+        KeSetTimer(&Queue->SynthesizedVBlankTimer, DueTime, &Queue->SynthesizedVBlankDpc);
+        return;
+    }
+
+    InterlockedExchange(&Queue->SynthesizedVBlankArmed, 0);
+
+    /* Close the publish-then-check window with concurrent arm callers. */
+    Period = (ULONGLONG)InterlockedCompareExchange64(&Queue->SynthesizedVBlankPeriod, 0, 0);
+    if (Period != 0 &&
+        InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) == 0 &&
+        DxgkpSynthesizedVBlankHasDemand(Queue) &&
+        InterlockedCompareExchange(&Queue->SynthesizedVBlankArmed, 1, 0) == 0)
+    {
+        DueTime.QuadPart = DxgkPresentVBlankSynthesizedNextDue(KeQueryInterruptTime(), Period);
+        KeSetTimer(&Queue->SynthesizedVBlankTimer, DueTime, &Queue->SynthesizedVBlankDpc);
+    }
+}
+
+static VOID
+DxgkpArmSynthesizedVBlank(
+    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue,
+    _In_ ULONGLONG Period)
+{
+    LARGE_INTEGER DueTime;
+
+    ASSERT(Queue != NULL);
+    ASSERT(Queue->Adapter != NULL);
     ASSERT(Period != 0);
     ASSERT(Period <= DXGK_VBLANK_WAIT_TIMEOUT_100NS);
-    ASSERT(Count >= 1);
-    ASSERT(Count <= D3DKMT_MAX_WAITFORVERTICALBLANK_OBJECTS + 1);
-    ASSERT(WaitObjects[0] != NULL);
 
-    ResetGeneration = InterlockedCompareExchange64(&Adapter->VBlankResetGeneration, 0, 0);
-    if (DxgkpVBlankWaitTargetGone(Adapter, Device, ResetGeneration))
-        return STATUS_DEVICE_REMOVED;
-    Now = KeQueryInterruptTime();
-    Timeout.QuadPart = -(LONGLONG)(Period - (Now % Period));
-    ASSERT(Timeout.QuadPart < 0);
-    ASSERT((ULONGLONG)-Timeout.QuadPart <= Period);
-    Status = KeWaitForMultipleObjects(Count, WaitObjects, WaitAny, UserRequest, KernelMode, FALSE, &Timeout, WaitBlocks);
-    if (DxgkpVBlankWaitTargetGone(Adapter, Device, ResetGeneration))
-        return STATUS_DEVICE_REMOVED;
-    ASSERT(Status != STATUS_WAIT_0);
-    if (Status == STATUS_TIMEOUT)
-        return DxgkPresentVBlankWaitResult(TRUE);
-    return Status;
+    InterlockedExchange64(&Queue->SynthesizedVBlankPeriod, (LONG64)Period);
+    if (InterlockedCompareExchange(&Queue->Adapter->PresentQueueStopping, 0, 0) != 0)
+        return;
+    if (InterlockedCompareExchange(&Queue->SynthesizedVBlankArmed, 1, 0) == 0)
+    {
+        DueTime.QuadPart = DxgkPresentVBlankSynthesizedNextDue(KeQueryInterruptTime(), Period);
+        KeSetTimer(&Queue->SynthesizedVBlankTimer, DueTime, &Queue->SynthesizedVBlankDpc);
+    }
+}
+
+static VOID
+DxgkpArmSynthesizedVBlankIfNeeded(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ PDXGKRNL_PRESENT_QUEUE Queue)
+{
+    ULONGLONG SynthesizedPeriod = 0;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Queue != NULL);
+
+    if (NT_SUCCESS(DxgkpValidateVBlankSource(Adapter, Queue->VidPnSourceId, &SynthesizedPeriod)) &&
+        SynthesizedPeriod != 0)
+    {
+        DxgkpArmSynthesizedVBlank(Queue, SynthesizedPeriod);
+    }
 }
 
 /*
@@ -1046,14 +1119,11 @@ DxgkpWaitForVerticalBlank(
         WaitObjects[Index + 1] = ReferencedObjects[Index];
     }
     Status = DxgkpValidateVBlankSource(Adapter, VidPnSourceId, &SynthesizedPeriod);
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
     RtlZeroMemory(&Waiter, sizeof(Waiter));
     KeInitializeEvent(&Waiter.Event, NotificationEvent, FALSE);
     WaitObjects[0] = &Waiter.Event;
-    /* TODO: drive VBlankCount, flips and the DWM v-blank event from the synthesized cadence, and report its raster in GetScanLine */
-    if (NT_SUCCESS(Status) && SynthesizedPeriod != 0)
-        Status = DxgkpWaitForSynthesizedVBlank(Adapter, Device, SynthesizedPeriod, NumObjects + 1, WaitObjects, WaitBlocks);
-    if (!NT_SUCCESS(Status) || SynthesizedPeriod != 0)
-        goto Cleanup;
     KeAcquireSpinLock(&Queue->VBlankWaitLock, &OldIrql);
     if (InterlockedCompareExchange(&Adapter->PresentQueueStopping, 0, 0) != 0 || InterlockedCompareExchange(&Adapter->VBlankResetActive, 0, 0) != 0)
     {
@@ -1072,7 +1142,10 @@ DxgkpWaitForVerticalBlank(
     InsertTailList(&Queue->VBlankWaiterList, &Waiter.Entry);
     WaiterLinked = TRUE;
     KeReleaseSpinLock(&Queue->VBlankWaitLock, OldIrql);
-    DxgkVsyncPowerDemand(Adapter);
+    if (SynthesizedPeriod != 0)
+        DxgkpArmSynthesizedVBlank(Queue, SynthesizedPeriod);
+    else
+        DxgkVsyncPowerDemand(Adapter);
     LinkGeneration = InterlockedCompareExchange(&Adapter->LinkConfigGeneration, 0, 0);
     Began = KeQueryInterruptTime();
     Deadline = Began + DXGK_VBLANK_WAIT_TIMEOUT_100NS;
@@ -1204,6 +1277,7 @@ DxgkPresentSetSyncRefreshCountWaitTarget(
 {
     PDXGKRNL_PRESENT_QUEUE Queue;
     LONG64 VBlankCount;
+    BOOLEAN ArmedNow = FALSE;
     KIRQL OldIrql;
     NTSTATUS Status;
 
@@ -1247,11 +1321,19 @@ DxgkPresentSetSyncRefreshCountWaitTarget(
             Queue->DwmVBlankTargetArmed = FALSE;
             KeSetEvent(Queue->DwmVBlankEvent, IO_NO_INCREMENT, FALSE);
         }
+        else
+        {
+            ArmedNow = TRUE;
+        }
         Status = STATUS_SUCCESS;
     }
     KeReleaseSpinLock(&Queue->VBlankWaitLock, OldIrql);
     if (NT_SUCCESS(Status))
+    {
+        if (ArmedNow)
+            DxgkpArmSynthesizedVBlankIfNeeded(Adapter, Queue);
         DxgkVsyncPowerDemand(Adapter);
+    }
 
 Cleanup:
     DxgkpReleasePresentQueues(Adapter);
@@ -3459,6 +3541,10 @@ DxgkPresentInit(
         Queues[i].MmioFlipWorkQueued = 0;
         InitializeListHead(&Queues[i].VBlankWaiterList);
         DxgkPresentLimitCoreInitialize(&Queues[i].CrossAdapterLimit, DXGK_CROSS_PRESENT_QUEUE_LIMIT);
+        KeInitializeTimer(&Queues[i].SynthesizedVBlankTimer);
+        KeInitializeDpc(&Queues[i].SynthesizedVBlankDpc, DxgkpSynthesizedVBlankDpc, &Queues[i]);
+        Queues[i].SynthesizedVBlankPeriod = 0;
+        Queues[i].SynthesizedVBlankArmed = 0;
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
         Status = DxgkpCreateDwmVBlankEvent(&Queues[i].DwmVBlankEvent);
         if (!NT_SUCCESS(Status))
@@ -3808,11 +3894,6 @@ VOID
 DxgkPresentTeardown(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
-    PDXGKRNL_PRESENT_QUEUE Queues;
-    ULONG Index;
-#endif
-
     PAGED_CODE();
 
     if (Adapter == NULL)
@@ -3830,8 +3911,17 @@ DxgkPresentTeardown(
 
     if (Adapter->PresentQueues != NULL)
     {
+        PDXGKRNL_PRESENT_QUEUE Queues = (PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues;
+        ULONG Index;
+
+        for (Index = 0; Index < Adapter->PresentQueueCount; ++Index)
+        {
+            KeCancelTimer(&Queues[Index].SynthesizedVBlankTimer);
+            InterlockedExchange(&Queues[Index].SynthesizedVBlankArmed, 0);
+        }
+        KeFlushQueuedDpcs();
+
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
-        Queues = (PDXGKRNL_PRESENT_QUEUE)Adapter->PresentQueues;
         for (Index = 0; Index < Adapter->PresentQueueCount; ++Index)
         {
             if (Queues[Index].DwmVBlankEvent != NULL)
@@ -7276,6 +7366,7 @@ DxgkpQueuePresent(
         KeClearEvent(&Queue->SpaceAvailableEvent);
 
     KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
+    DxgkpArmSynthesizedVBlankIfNeeded(Adapter, Queue);
     DxgkVsyncPowerDemand(Adapter);
 
     /*
@@ -7343,7 +7434,7 @@ DxgkpSourceVBlankDelivered(
 {
     ULONGLONG SynthesizedPeriod;
 
-    return NT_SUCCESS(DxgkpValidateVBlankSource(Adapter, VidPnSourceId, &SynthesizedPeriod)) && SynthesizedPeriod == 0;
+    return NT_SUCCESS(DxgkpValidateVBlankSource(Adapter, VidPnSourceId, &SynthesizedPeriod));
 }
 
 /* Waits until the display source has no frame of another adapter left, then takes its slot for Entry. */
@@ -7423,6 +7514,7 @@ DxgkpEnqueueCrossAdapterPresent(
     KeReleaseSpinLock(&Queue->QueueLock, OldIrql);
     /* The queue owns every reference of the entry now */
     RtlZeroMemory(Entry, sizeof(*Entry));
+    DxgkpArmSynthesizedVBlankIfNeeded(DisplayAdapter, Queue);
     DxgkVsyncPowerDemand(DisplayAdapter);
     return STATUS_SUCCESS;
 }

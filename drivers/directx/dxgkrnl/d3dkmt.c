@@ -7169,6 +7169,45 @@ DxgkCheckMonitorPowerState(
 }
 
 static NTSTATUS
+DxgkpQuerySynthesizedScanLine(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Inout_ D3DKMT_GETSCANLINE *pData)
+{
+    D3DKMT_CURRENTDISPLAYMODE CurrentMode;
+    ULONG RefreshNum;
+    ULONG RefreshDen;
+    ULONGLONG Period;
+    ULONG ScanLine;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    RtlZeroMemory(&CurrentMode, sizeof(CurrentMode));
+    CurrentMode.VidPnSourceId = pData->VidPnSourceId;
+    Status = DxgkVidPnQueryCurrentDisplayMode(Adapter, &CurrentMode);
+    if (!NT_SUCCESS(Status) || CurrentMode.DisplayMode.Height == 0)
+        return STATUS_NOT_SUPPORTED;
+
+    RefreshNum = CurrentMode.DisplayMode.RefreshRate.Numerator;
+    RefreshDen = CurrentMode.DisplayMode.RefreshRate.Denominator;
+    if ((RefreshNum == 0 || RefreshDen == 0) &&
+        CurrentMode.DisplayMode.IntegerRefreshRate != 0)
+    {
+        RefreshNum = CurrentMode.DisplayMode.IntegerRefreshRate;
+        RefreshDen = 1;
+    }
+
+    Period = DxgkPresentVBlankSynthesizedPeriod(RefreshNum, RefreshDen);
+    DxgkPresentSynthesizedScanLine(KeQueryInterruptTime(),
+                                   Period,
+                                   CurrentMode.DisplayMode.Height,
+                                   &ScanLine,
+                                   &pData->InVerticalBlank);
+    pData->ScanLine = (UINT)ScanLine;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
 DxgkpQueryScanLine(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _Inout_ D3DKMT_GETSCANLINE *pData)
@@ -7180,12 +7219,14 @@ DxgkpQueryScanLine(
     PAGED_CODE();
     GetScanLine = DXGK_CB_FULL(Adapter, DxgkDdiGetScanLine);
     if (GetScanLine == NULL)
-        return STATUS_NOT_SUPPORTED;
+        return DxgkpQuerySynthesizedScanLine(Adapter, pData);
     RtlZeroMemory(&GetScanLineArgs, sizeof(GetScanLineArgs));
     Status = DxgkVidPnResolveTargetForSource(Adapter, pData->VidPnSourceId, &GetScanLineArgs.VidPnTargetId);
     if (Status == STATUS_GRAPHICS_SOURCE_NOT_IN_TOPOLOGY)
     {
-        /* A source that scans out to no target reports itself in vertical blank at line 0. */
+        if (NT_SUCCESS(DxgkpQuerySynthesizedScanLine(Adapter, pData)))
+            return STATUS_SUCCESS;
+        /* A source that scans out to no target and has no active desktop mode reports vertical blank at line 0. */
         pData->InVerticalBlank = TRUE;
         pData->ScanLine = 0;
         return STATUS_SUCCESS;

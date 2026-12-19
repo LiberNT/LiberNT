@@ -5317,7 +5317,9 @@ DxgkpStartPresentTimer(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
     LARGE_INTEGER DueTime;
-    const LONG PeriodMs = 16;
+    D3DKMT_CURRENTDISPLAYMODE CurrentMode;
+    ULONGLONG Period100ns;
+    LONG PeriodMs = 16;
 
     (VOID)KeWaitForSingleObject(&Adapter->PresentLifecycleMutex,
                                 Executive,
@@ -5333,6 +5335,24 @@ DxgkpStartPresentTimer(
     if (Adapter->MiniportContext != NULL &&
         Adapter->MiniportContext->IsDisplayOnlyDriver)
     {
+        RtlZeroMemory(&CurrentMode, sizeof(CurrentMode));
+        CurrentMode.VidPnSourceId = 0;
+        if (NT_SUCCESS(DxgkVidPnQueryCurrentDisplayMode(Adapter, &CurrentMode)))
+        {
+            ULONG RefreshNum = CurrentMode.DisplayMode.RefreshRate.Numerator;
+            ULONG RefreshDen = CurrentMode.DisplayMode.RefreshRate.Denominator;
+
+            if ((RefreshNum == 0 || RefreshDen == 0) &&
+                CurrentMode.DisplayMode.IntegerRefreshRate != 0)
+            {
+                RefreshNum = CurrentMode.DisplayMode.IntegerRefreshRate;
+                RefreshDen = 1;
+            }
+            Period100ns = DxgkPresentVBlankSynthesizedPeriod(RefreshNum, RefreshDen);
+            PeriodMs = (LONG)((Period100ns + 5000ULL) / 10000ULL);
+            if (PeriodMs < 1)
+                PeriodMs = 1;
+        }
         KeInitializeTimer(&Adapter->PresentTimer);
         KeInitializeDpc(&Adapter->PresentDpc, DxgkpPresentTimerDpc, Adapter);
         DueTime.QuadPart = -(LONGLONG)PeriodMs * 10000LL;
