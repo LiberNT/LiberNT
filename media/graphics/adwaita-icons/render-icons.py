@@ -149,7 +149,7 @@ TARGETS = (
     ("legacy:legacy/appointment-soon", "dll/cpl/timedate/resources/", ("applet",)),
     ("legacy:legacy/preferences-desktop-display", "dll/cpl/desk/resources/", ("applet",)),
     ("legacy:legacy/preferences-desktop-theme", "dll/cpl/desk/resources/", ("personalization",)),
-    ("legacy:legacy/preferences-desktop-accessibility", "dll/cpl/access/resources/", ("applet",)),
+    ("legacy:legacy/preferences-desktop-accessibility", "base/applications/systemsettings/res/", ("easeofaccess",)),
     ("devices/input-gaming", "dll/cpl/joy/", ("joy",)),
     ("legacy:legacy/applications-internet", "dll/cpl/inetcpl/", ("inetcpl",)),
     ("legacy:legacy/preferences-system-network", "dll/shellext/netshell/res/", ("netshell",)),
