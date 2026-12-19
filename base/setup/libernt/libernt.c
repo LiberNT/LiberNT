@@ -352,7 +352,6 @@ RegistryStatus(IN REGISTRY_STATUS RegStatus, ...)
         IDS_REG_DONE,
         IDS_REG_REGHIVEUPDATE,
         IDS_REG_IMPORTFILE,
-        IDS_REG_DISPLAYSETTINGSUPDATE,
         IDS_REG_LOCALESETTINGSUPDATE,
         IDS_REG_ADDKBLAYOUTS,
         IDS_REG_KEYBOARDSETTINGSUPDATE,
@@ -1188,7 +1187,6 @@ LoadSetupData(
     }
 
     pSetupData->USetupData.ComputerList = CreateComputerTypeList(pSetupData->USetupData.SetupInf);
-    pSetupData->USetupData.DisplayList = CreateDisplayDriverList(pSetupData->USetupData.SetupInf);
     pSetupData->USetupData.KeyboardList = CreateKeyboardDriverList(pSetupData->USetupData.SetupInf);
     pSetupData->USetupData.LanguageList = CreateLanguageList(pSetupData->USetupData.SetupInf,
                                                              pSetupData->DefaultLanguage);

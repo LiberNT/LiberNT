@@ -63,6 +63,24 @@ static void TestFormatSupport(ID3D11Device *Device)
     ok(Hr == S_OK || Hr == E_FAIL, "P010: %#lx\n", Hr);
 }
 
+static BOOL IsSoftwareAdapter(ID3D11Device *Device)
+{
+    DXGI_ADAPTER_DESC Desc = {};
+    IDXGIDevice *DxgiDevice = NULL;
+    IDXGIAdapter *Adapter = NULL;
+
+    if (SUCCEEDED(Device->QueryInterface(IID_PPV_ARGS(&DxgiDevice))))
+    {
+        if (SUCCEEDED(DxgiDevice->GetAdapter(&Adapter)))
+        {
+            Adapter->GetDesc(&Desc);
+            Adapter->Release();
+        }
+        DxgiDevice->Release();
+    }
+    return Desc.VendorId == 0x1414;
+}
+
 static void TestRequiredSupport(ID3D11Device *Device)
 {
     static const struct
@@ -80,6 +98,10 @@ static void TestRequiredSupport(ID3D11Device *Device)
         {DXGI_FORMAT_BC7_UNORM, {0, 0, 0x009213e0}},
         {DXGI_FORMAT_NV12, {0x3802c320, 0x3882c320, 0x3a82c320}},
     };
+    /* Decoder output and video processor bits are required of hardware adapters only. */
+    const UINT Video = D3D11_FORMAT_SUPPORT_DECODER_OUTPUT | D3D11_FORMAT_SUPPORT_VIDEO_PROCESSOR_INPUT
+                       | D3D11_FORMAT_SUPPORT_VIDEO_PROCESSOR_OUTPUT;
+    const UINT Checked = IsSoftwareAdapter(Device) ? ~Video : ~0u;
     D3D_FEATURE_LEVEL Level = Device->GetFeatureLevel();
     UINT Index = Level >= D3D_FEATURE_LEVEL_11_0 ? 2 : Level >= D3D_FEATURE_LEVEL_10_1 ? 1 : 0;
 
@@ -96,9 +118,9 @@ static void TestRequiredSupport(ID3D11Device *Device)
         if (!Tests[i].Required[Index])
             continue;
         ok(Hr == S_OK, "level %#x format %u: %#lx\n", Level, Tests[i].Format, Hr);
-        ok((Support & Tests[i].Required[Index]) == Tests[i].Required[Index],
+        ok(!(Tests[i].Required[Index] & Checked & ~Support),
            "level %#x format %u support %#x lacks required %#x\n",
-           Level, Tests[i].Format, Support, Tests[i].Required[Index] & ~Support);
+           Level, Tests[i].Format, Support, Tests[i].Required[Index] & Checked & ~Support);
     }
 }
 

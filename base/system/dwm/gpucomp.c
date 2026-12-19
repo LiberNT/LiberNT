@@ -13,9 +13,21 @@
 #include "presenttrace.h"
 
 BOOL
+DwmGpuComposePrepare(void)
+{
+    return DwmD3dIsActive() || DwmD3dPrepare();
+}
+
+BOOL
+DwmGpuComposePreparing(void)
+{
+    return DwmD3dPreparing();
+}
+
+DWM_GPU_INITIALIZE_RESULT
 DwmGpuComposeInitialize(LONG Width, LONG Height)
 {
-    return DwmD3dIsActive() || DwmD3dInitialize(Width, Height);
+    return DwmD3dInitialize(Width, Height);
 }
 
 BOOL
@@ -77,6 +89,18 @@ DwmGpuComposeNeedsSurfacePixels(const DWM_WIN *Window)
 }
 
 BOOL
+DwmGpuComposeKeepClosedWindow(DWM_WIN *Window, ULONG KeptId)
+{
+    return DwmD3dIsActive() && DwmD3dKeepClosedWindow(Window, KeptId);
+}
+
+BOOL
+DwmGpuComposeHasClosedWindow(const DWM_WIN *Window)
+{
+    return DwmD3dIsActive() && DwmD3dHasClosedWindow(Window);
+}
+
+BOOL
 DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
                    BOOL RefreshBackdrop, const RECT *Damage, ULONG DamageCount)
 {
@@ -87,7 +111,7 @@ DwmGpuComposeBegin(ULONG BackdropColor, const BYTE *BackdropPixels,
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_BEGIN);
     Result = DwmD3dBegin(BackdropColor, BackdropPixels, RefreshBackdrop, Damage, DamageCount);
-    DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
+    DptEnd(&g_DwmPresentTrace, Trace, Result, Result ? DwmD3dRedrawnPixels() * sizeof(ULONG) : 0);
     return Result;
 }
 
@@ -104,6 +128,28 @@ DwmGpuComposeWindow(const DWM_WIN *Window, const BYTE *Pixels,
     Result = DwmD3dWindow(Window, Pixels, OriginX, OriginY);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
+}
+
+BOOL
+DwmGpuComposeAnimatedWindow(const DWM_WIN *Window, const BYTE *Pixels,
+                            LONG OriginX, LONG OriginY)
+{
+    DPT_SCOPE Trace;
+    BOOL Result;
+
+    if (!DwmD3dIsActive())
+        return FALSE;
+    Trace = DptBegin(&g_DwmPresentTrace, DPT_WINDOW);
+    Result = DwmD3dAnimatedWindow(Window, Pixels, OriginX, OriginY);
+    DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
+    return Result;
+}
+
+void
+DwmGpuComposeCommitStableWindow(const DWM_WIN *Window)
+{
+    if (DwmD3dIsActive())
+        DwmD3dCommitStableWindow(Window);
 }
 
 BOOL
@@ -189,9 +235,9 @@ DwmGpuComposeWindowChrome(const DWM_WIN *Window, LONG OriginX, LONG OriginY)
 
 BOOL
 DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
-                    LONG Width, LONG Height, LONG Offset, LONG WideExtent,
-                    LONG Radius, BOOL Active, ULONG WideOpacity, ULONG TightOpacity,
-                    ULONG WindowAlpha)
+                    LONG Width, LONG Height, FLOAT WideSigma, FLOAT TightSigma,
+                    LONG WideOffset, LONG TightOffset, LONG Radius, ULONG WideOpacity,
+                    ULONG TightOpacity, ULONG WindowAlpha)
 {
     DPT_SCOPE Trace;
     BOOL Result;
@@ -199,10 +245,16 @@ DwmGpuComposeShadow(const RECT *Bounds, LONGLONG X, LONGLONG Y,
     if (!DwmD3dIsActive())
         return FALSE;
     Trace = DptBegin(&g_DwmPresentTrace, DPT_SHADOW);
-    Result = DwmD3dShadow(Bounds, X, Y, Width, Height, Offset, WideExtent,
-                          Radius, Active, WideOpacity, TightOpacity, WindowAlpha);
+    Result = DwmD3dShadow(Bounds, X, Y, Width, Height, WideSigma, TightSigma, WideOffset, TightOffset,
+                          Radius, WideOpacity, TightOpacity, WindowAlpha);
     DptEnd(&g_DwmPresentTrace, Trace, Result, 0);
     return Result;
+}
+
+BOOL
+DwmGpuComposeOutline(const DWM_WIN *Window, LONG OriginX, LONG OriginY, ULONG Rgb)
+{
+    return DwmD3dIsActive() && DwmD3dOutline(Window, OriginX, OriginY, Rgb);
 }
 
 BOOL
@@ -258,7 +310,7 @@ DwmGpuComposeEnd(void)
 DWM_GPU_RESULT
 DwmGpuComposeAbort(void)
 {
-    return DWM_GPU_FAILED;
+    return DwmD3dPixelsPending() ? DwmGpuComposeRetry() : DWM_GPU_FAILED;
 }
 
 DWM_GPU_RESULT

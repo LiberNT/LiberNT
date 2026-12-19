@@ -94,3 +94,7 @@ NTSTATUS
 DxgkAdapterStartValidateCaps(
     _In_ const DXGK_ADAPTER_START_CAPS *Caps);
 
+BOOLEAN
+DxgkAdapterStartDeclaresGpuMmu(
+    _In_ ULONG MemoryManagementCaps);
+

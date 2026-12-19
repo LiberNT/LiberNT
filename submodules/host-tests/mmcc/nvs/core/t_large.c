@@ -443,9 +443,34 @@ Finish:
     WorldDestroy(&World);
 }
 
+static void
+LargeUnsupported(void)
+{
+    static TEST_WORLD World;
+    MI_ADDRESS_SPACE Space;
+    ULONG64 Base = 0, Size;
+    ULONG64 Available;
+
+    WorldCreate(&World, 4096, 1, 4096);
+    ProcessCreate(&World, &Space);
+    Size = 2 * World.System.Arch->LargePageSize;
+    Available = MiPfnAvailablePages(&World.System.Pfn);
+    CHECK(MiAllocateVirtualMemory(&Space, &Base, &Size, LARGE_FLAGS, MI_PROT_READWRITE) == STATUS_NOT_SUPPORTED);
+    CHECK(Space.VadRoot.NodeCount == 0 && Space.CommittedPages == 0 && Space.LargePages == 0);
+    CHECK(MiPfnAvailablePages(&World.System.Pfn) == Available);
+    ProcessDestroy(&World, &Space);
+    WorldExpectClean(&World, 4096);
+    WorldDestroy(&World);
+}
+
 void
 TestLarge(void)
 {
+    if (!MiArchDescribe()->SupportsLargePages)
+    {
+        LargeUnsupported();
+        return;
+    }
     LargeLifecycle();
     LargeFailures();
     LargeSectionLifecycle();

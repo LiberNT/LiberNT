@@ -43,6 +43,8 @@ extern ATOM AtomDDETrack;
 extern ATOM AtomQOS;
 extern ATOM AtomImeLevel;
 extern ATOM AtomTouchWindow;
+extern ATOM AtomSnapQuarter;
+extern ATOM AtomSnapPlace;
 extern ATOM AtomDwmDarkMode;
 extern ATOM AtomDwmSystemBackdropType;
 extern ATOM AtomDwmUxthemeBackdropType;
@@ -57,6 +59,7 @@ extern ATOM AtomDwmBackdropNcExtendLeft;
 extern ATOM AtomDwmBackdropNcExtendRight;
 extern ATOM AtomDwmBackdropNcExtendBottom;
 extern ATOM AtomDwmFrameAlpha;
+extern ATOM AtomDwmResizeOnlyFrame;
 extern ATOM AtomDwmCaptionClose;
 extern ATOM AtomDwmCaptionMaximize;
 extern ATOM AtomDwmCaptionMinimize;
@@ -64,6 +67,7 @@ extern ATOM AtomDwmCaptionRow;
 extern ATOM AtomDwmCaptionState;
 extern ATOM AtomDwmSheetOfGlass;
 extern ATOM AtomDwmCornerRadius;
+extern ATOM AtomDwmBackdropGlass;
 extern ATOM AtomDwmCornerPreference;
 extern ATOM AtomDwmThemedFrame;
 extern ATOM AtomDwmNcRenderingPolicy;
@@ -72,8 +76,23 @@ extern ATOM AtomDwmBorderColor;
 extern ATOM AtomDwmCaptionColor;
 extern ATOM AtomDwmTextColor;
 extern ATOM AtomDwmTransition;
+extern ATOM AtomDwmTransitionCurve;
+extern ATOM AtomDwmTransitionProgress;
+extern ATOM AtomDwmOpenTransition;
+extern ATOM AtomDwmOpenTransitionCurve;
+extern ATOM AtomDwmMenuTransition;
+extern ATOM AtomDwmMenuTransitionCurve;
+extern ATOM AtomDwmCompositionHold;
+extern ATOM AtomDwmShellHold;
+extern ATOM AtomDwmAnimationScale;
+extern ATOM AtomDwmWallpaperDim;
+extern ATOM AtomDwmGlassClip;
+extern ATOM AtomDwmCloseTransition;
+extern ATOM AtomDwmCloseTransitionCurve;
+extern ATOM AtomDwmCloseTransitionProgress;
 extern ATOM AtomDwmTransitionFromLT;
 extern ATOM AtomDwmTransitionFromRB;
+extern ATOM AtomDwmBackgroundEffect;
 BOOLEAN FASTCALL IntIsPrivatePropertyAtom(_In_ ATOM Atom);
 typedef struct _USER_CRIT
 {
@@ -141,5 +160,23 @@ co_UserProcessDisplayConfigurationUpdate(VOID);
 VOID
 NTAPI
 UserQueueDisplayDetach(VOID);
+
+VOID
+UserForgetDepartedWindow(
+    _In_ HWND hwnd);
+
+BOOL
+UserGetDepartedRect(
+    _In_ PWND pWnd,
+    _Out_ PRECTL prcl);
+
+VOID
+UserPlaceDepartedWindow(
+    _In_ PWND pWnd,
+    _Inout_ PRECTL prcl);
+
+BOOL
+co_UserReturnWindowToMonitor(
+    _In_ PWND pWnd);
 
 /* EOF */

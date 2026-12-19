@@ -1298,7 +1298,11 @@ BOOL WINAPI LocalAddPrinterDriverEx(LPWSTR pName, DWORD level, LPBYTE pDriverInf
         TRACE("Flags 0x%x ignored (using APD_COPY_ALL_FILES)\n", dwFileCopyFlags & ~APD_COPY_FROM_DIRECTORY);
     }
 
-    return myAddPrinterDriverEx(level, pDriverInfo, dwFileCopyFlags, TRUE);
+    if (!myAddPrinterDriverEx(level, pDriverInfo, dwFileCopyFlags, TRUE))
+        return FALSE;
+
+    NotifyChange(PRINTER_CHANGE_ADD_PRINTER_DRIVER, NULL, 0, NULL, 0);
+    return TRUE;
 }
 
 BOOL WINAPI LocalAddPrinterDriver(LPWSTR pName, DWORD level, LPBYTE pDriverInfo)
@@ -1318,5 +1322,9 @@ BOOL WINAPI LocalAddPrinterDriver(LPWSTR pName, DWORD level, LPBYTE pDriverInfo)
 
     // Should be APD_COPY_NEW_FILES. Cheap wine.
 
-    return myAddPrinterDriverEx(level, pDriverInfo, APD_COPY_NEW_FILES, TRUE);
+    if (!myAddPrinterDriverEx(level, pDriverInfo, APD_COPY_NEW_FILES, TRUE))
+        return FALSE;
+
+    NotifyChange(PRINTER_CHANGE_ADD_PRINTER_DRIVER, NULL, 0, NULL, 0);
+    return TRUE;
 }

@@ -314,12 +314,12 @@ ObReferenceObjectByName(
 
     *Object = NULL;
 
-    if (ObjectName == NULL || ObjectName->Length == 0)
-        return STATUS_OBJECT_NAME_INVALID;
+    if (ObjectName == NULL) return STATUS_OBJECT_NAME_INVALID;
 
     /* The lookup walks the name as it goes, so it gets a copy of its own */
     Status = ObpCaptureObjectName(&Captured, ObjectName, AccessMode, TRUE);
     if (!NT_SUCCESS(Status)) return Status;
+    if (Captured.Length == 0) return STATUS_OBJECT_NAME_INVALID;
 
     if (AccessState == NULL)
     {

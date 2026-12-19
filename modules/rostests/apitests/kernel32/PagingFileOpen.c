@@ -48,8 +48,8 @@ CheckPagingFileDisabled(VOID)
 {
     typedef BOOL (WINAPI *ENUM_PAGE_FILES)(PENUM_PAGE_FILE_CALLBACKW, PVOID);
     static const WCHAR KeyPath[] = L"SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Memory Management";
-    WCHAR Value[2] = {0xffff, 0xffff};
-    DWORD Type = 0, Size = sizeof(Value), Count = 0;
+    WCHAR Value[2] = {0xffff, 0xffff}, Path[MAX_PATH];
+    DWORD Type = 0, Size = sizeof(Value), Count = 0, Length, Attributes, Error;
     HKEY Key;
     HMODULE Psapi;
     ENUM_PAGE_FILES Enumerate;
@@ -78,6 +78,19 @@ CheckPagingFileDisabled(VOID)
     }
     if (Psapi)
         FreeLibrary(Psapi);
+
+    Length = GetEnvironmentVariableW(L"SystemDrive", Path, ARRAYSIZE(Path));
+    ok(Length && Length < ARRAYSIZE(Path) - ARRAYSIZE(L"\\pagefile.sys"),
+       "SystemDrive length %lu\n", Length);
+    if (!Length || Length >= ARRAYSIZE(Path) - ARRAYSIZE(L"\\pagefile.sys"))
+        return;
+
+    wcscat(Path, L"\\pagefile.sys");
+    SetLastError(0xdeadbeef);
+    Attributes = GetFileAttributesW(Path);
+    Error = GetLastError();
+    ok(Attributes == INVALID_FILE_ATTRIBUTES && Error == ERROR_FILE_NOT_FOUND,
+       "Expected %ls to be gone, got attributes 0x%lx, error %lu\n", Path, Attributes, Error);
 }
 
 START_TEST(PagingFileOpen)

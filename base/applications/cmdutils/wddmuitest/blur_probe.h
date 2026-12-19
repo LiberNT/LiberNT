@@ -83,7 +83,7 @@ RunBlurProbe(const RECT *WorkArea)
     if (!SetPropW(Glass, DWM_PROP_SHEET_OF_GLASS, (HANDLE)1) ||
         !SetPropW(Glass, DWM_PROP_SYSTEM_BACKDROP_TYPE, (HANDLE)DWM_BACKDROP_TRANSIENT) ||
         !SetPropW(Glass, DWM_PROP_BACKDROP_REGION, (HANDLE)DWM_BACKDROP_REGION_WINDOW) ||
-        !SetPropW(Glass, DWM_PROP_BACKDROP_OPACITY, (HANDLE)1) ||
+        !SetPropW(Glass, DWM_PROP_BACKDROP_OPACITY, (HANDLE)2) ||
         !SetPropW(Glass, DWM_PROP_BACKDROP_COLOR, (HANDLE)(ULONG_PTR)(RGB(32,32,32) + 1)))
         goto Cleanup;
     ShowWindow(Background, SW_SHOWNOACTIVATE);

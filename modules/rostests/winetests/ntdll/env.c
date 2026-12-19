@@ -314,7 +314,7 @@ static void test_RtlExpandEnvironmentStrings(void)
     status = RtlSetEnvironmentVariable(NULL, &us_name, &us_value);
     ok(status == STATUS_SUCCESS, "RtlSetEnvironmentVariable failed with %lx\n", status);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (pRtlExpandEnvironmentStrings != NULL)
 #endif
     for (i = 0; i < ARRAY_SIZE(tests); i++)
@@ -428,11 +428,11 @@ static void test_process_params(void)
     ok( size != ~(SIZE_T)0, "not a heap block %p\n", params );
     ok( params->AllocationSize == params->Size,
         "wrong AllocationSize %lx/%lx\n", params->AllocationSize, params->Size );
-    ok( params->Size < size || /* __REACTOS__ Win 2003: */ broken(params->Size == size), "wrong Size %lx/%Ix\n", params->Size, (size_t)size);
+    ok( params->Size < size || /* __LIBERNT__ Win 2003: */ broken(params->Size == size), "wrong Size %lx/%Ix\n", params->Size, (size_t)size);
     ok( params->Flags == 0, "wrong Flags %lu\n", params->Flags );
     ok( params->DebugFlags == 0, "wrong Flags %lu\n", params->DebugFlags );
     ok( params->ConsoleHandle == 0, "wrong ConsoleHandle %p\n", params->ConsoleHandle );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GetEnvironmentVariableW(L"ROSAUTOTEST_DIR", NULL, 0))
         ok( params->ConsoleFlags == 1, "wrong ConsoleFlags %lu\n", params->ConsoleFlags );
     else
@@ -470,12 +470,12 @@ static void test_process_params(void)
     ok( pos == params->Size || pos + 4 == params->Size,
         "wrong pos %Ix/%lx\n", pos, params->Size );
     pos = params->Size;
-    ok( (char *)params->Environment - (char *)params == (UINT_PTR)pos  || broken(/* __REACTOS__ */ GetNTVersion() < _WIN32_WINNT_VISTA),
+    ok( (char *)params->Environment - (char *)params == (UINT_PTR)pos  || broken(/* __LIBERNT__ */ GetNTVersion() < _WIN32_WINNT_VISTA),
         "wrong env %Ix/%Ix\n", (UINT_PTR)((char *)params->Environment - (char *)params), pos);
     pos += get_env_length(params->Environment) * sizeof(WCHAR);
     ok( align(pos, sizeof(void *)) == size ||
-        broken( align(pos, 4) == size )  || broken(/* __REACTOS__ */ GetNTVersion() < _WIN32_WINNT_VISTA), "wrong size %Ix/%Ix\n", pos, (size_t)size );
-    ok( params->EnvironmentSize == size - ((char *)params->Environment - (char *)params)  || broken(/* __REACTOS__ */ GetNTVersion() < _WIN32_WINNT_VISTA),
+        broken( align(pos, 4) == size )  || broken(/* __LIBERNT__ */ GetNTVersion() < _WIN32_WINNT_VISTA), "wrong size %Ix/%Ix\n", pos, (size_t)size );
+    ok( params->EnvironmentSize == size - ((char *)params->Environment - (char *)params)  || broken(/* __LIBERNT__ */ GetNTVersion() < _WIN32_WINNT_VISTA),
         "wrong len %Ix/%Ix\n", (size_t)params->EnvironmentSize,
         (size_t)(size - ((char *)params->Environment - (char *)params)) );
     pRtlDestroyProcessParameters( params );
@@ -487,7 +487,7 @@ static void test_process_params(void)
     ok( size != ~(SIZE_T)0, "not a heap block %p\n", params );
     ok( params->AllocationSize == params->Size,
         "wrong AllocationSize %lx/%lx\n", params->AllocationSize, params->Size );
-    ok( params->Size < size  || broken(/* __REACTOS__ */ GetNTVersion() < _WIN32_WINNT_VISTA), "wrong Size %lx/%Ix\n", params->Size, (size_t)size );
+    ok( params->Size < size  || broken(/* __LIBERNT__ */ GetNTVersion() < _WIN32_WINNT_VISTA), "wrong Size %lx/%Ix\n", params->Size, (size_t)size );
     pos = (UINT_PTR)params->CurrentDirectory.DosPath.Buffer;
 
     if (params->CurrentDirectory.DosPath.Length == dummy_dir.Length + sizeof(WCHAR))
@@ -508,12 +508,12 @@ static void test_process_params(void)
     ok( pos == params->Size || pos + 4 == params->Size,
         "wrong pos %Ix/%lx\n", pos, params->Size );
     pos = params->Size;
-    ok( (char *)params->Environment - (char *)params == pos || broken(/* __REACTOS__ */ GetNTVersion() < _WIN32_WINNT_VISTA),
+    ok( (char *)params->Environment - (char *)params == pos || broken(/* __LIBERNT__ */ GetNTVersion() < _WIN32_WINNT_VISTA),
         "wrong env %Ix/%Ix\n", (UINT_PTR)((char *)params->Environment - (char *)params), pos);
     pos += get_env_length(params->Environment) * sizeof(WCHAR);
     ok( align(pos, sizeof(void *)) == size ||
-        broken( align(pos, 4) == size  || broken(/* __REACTOS__ */ GetNTVersion() < _WIN32_WINNT_VISTA) ), "wrong size %Ix/%Ix\n", pos, (size_t)size );
-    ok( params->EnvironmentSize == size - ((char *)params->Environment - (char *)params)  || broken(/* __REACTOS__ */ GetNTVersion() < _WIN32_WINNT_VISTA),
+        broken( align(pos, 4) == size  || broken(/* __LIBERNT__ */ GetNTVersion() < _WIN32_WINNT_VISTA) ), "wrong size %Ix/%Ix\n", pos, (size_t)size );
+    ok( params->EnvironmentSize == size - ((char *)params->Environment - (char *)params)  || broken(/* __LIBERNT__ */ GetNTVersion() < _WIN32_WINNT_VISTA),
         "wrong len %Ix/%Ix\n", (size_t)params->EnvironmentSize,
         (size_t)(size - ((char *)params->Environment - (char *)params)) );
     pRtlDestroyProcessParameters( params );

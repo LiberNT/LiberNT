@@ -154,6 +154,9 @@ public:
         /* Settings */
         hSettingsMenu = FindSubMenu(hMenu, IDM_SETTINGS, FALSE);
 
+        if (SHRestricted(REST_NOCONTROLPANEL))
+            DeleteMenu(hSettingsMenu, IDM_SETTINGSAPP, MF_BYCOMMAND);
+
         /* Control Panel */
         if (SHRestricted(REST_NOSETFOLDERS) ||
             SHRestricted(REST_NOCONTROLPANEL) ||
@@ -162,7 +165,7 @@ public:
             DeleteMenu(hSettingsMenu, IDM_CONTROLPANEL, MF_BYCOMMAND);
 
             /* Delete the separator below it */
-            DeleteMenu(hSettingsMenu, 0, MF_BYPOSITION);
+            DeleteMenu(hSettingsMenu, GetMenuItemID(hSettingsMenu, 0) == IDM_SETTINGSAPP ? 1 : 0, MF_BYPOSITION);
         }
 
         /* Network Connections */

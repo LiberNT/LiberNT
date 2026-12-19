@@ -826,6 +826,18 @@ KiArm64SaveProcessorClock(_In_ ULONG ProcessorNumber)
     }
 }
 
+/* Zero where the processor has no cycle counter */
+ULONG64
+NTAPI
+KiArm64QueryProcessorCycles(VOID)
+{
+    if (KiArm64CpuClockHz[KeGetCurrentProcessorNumber()] == 0)
+        return 0;
+
+    ARM64_ISB();
+    return ARM64_READ_SYSREG(PMCCNTR_EL0);
+}
+
 ULONG64 KiArm64IdleCounterTicks[MAXIMUM_PROCESSORS];
 
 static struct

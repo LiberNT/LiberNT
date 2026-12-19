@@ -114,7 +114,7 @@ static const struct uia_prop_info default_uia_properties[] = {
     { &IsInvokePatternAvailable_Property_GUID,           UIA_IsInvokePatternAvailablePropertyId, },
     { &HasKeyboardFocus_Property_GUID,                   UIA_HasKeyboardFocusPropertyId,
       PROP_TYPE_ELEM_PROP,                               UIAutomationType_Bool, },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &ClickablePoint_Property_GUID,                     UIA_ClickablePointPropertyId,
       PROP_TYPE_SPECIAL,                                 UIAutomationType_Point, },
 #else

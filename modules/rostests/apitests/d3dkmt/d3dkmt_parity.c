@@ -146,7 +146,7 @@ START_TEST(luidident)
             D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME g;
             LONG EnumIndex;
             memset(&g, 0, sizeof(g));
-            wcscpy(g.DeviceName, L"\\\\.\\DISPLAY1");
+            (void)GetMainDisplayName(&g.DeviceName);
             st = pfnG(&g);
             ok(NT_SUCCESS(st) && g.hAdapter != 0, "OpenAdapterFromGdiDisplayName(DISPLAY1) failed 0x%08lX\n", (long)st);
             if (NT_SUCCESS(st) && g.hAdapter)
@@ -159,7 +159,7 @@ START_TEST(luidident)
                 if (pfnH)
                 {
                     D3DKMT_OPENADAPTERFROMHDC h;
-                    HDC hdc = CreateDCW(L"DISPLAY", L"\\\\.\\DISPLAY1", NULL, NULL);
+                    HDC hdc = CreateDCW(L"DISPLAY", g.DeviceName, NULL, NULL);
                     ok(hdc != NULL, "CreateDCW for DISPLAY1 failed, error %lu\n", GetLastError());
                     if (hdc)
                     {

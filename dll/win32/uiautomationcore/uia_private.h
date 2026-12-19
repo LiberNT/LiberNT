@@ -48,7 +48,7 @@ enum uia_prop_type {
  * returns a property or there are no more providers to query.
  */
 enum uia_node_prov_type {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     PROV_TYPE_ANNOTATION,
 #endif
     PROV_TYPE_OVERRIDE,
@@ -81,7 +81,7 @@ struct uia_node {
     int creator_prov_type;
     BOOL ignore_com_threading;
     BOOL ignore_clientside_hwnd_provs;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL no_parent;
 #endif
 
@@ -235,7 +235,7 @@ HRESULT create_uia_node_from_elprov(IRawElementProviderSimple *elprov, HUIANODE 
 HRESULT uia_node_from_lresult(LRESULT lr, HUIANODE *huianode, int node_flags);
 void uia_node_lresult_release(LRESULT lr);
 HRESULT create_uia_node_from_hwnd(HWND hwnd, HUIANODE *out_node, int node_flags);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT uia_node_from_point(POINT pt, HUIANODE *out_node);
 HRESULT uia_show_context_menu(IWineUiaNode *node);
 HRESULT uia_get_metadata_value(IWineUiaNode *node, int target_id, METADATAID metadata_id, VARIANT *out_val);
@@ -276,19 +276,19 @@ const struct uia_control_type_info *uia_control_type_info_from_id(CONTROLTYPEID 
 /* uia_provider.c */
 HRESULT create_base_hwnd_provider(HWND hwnd, IRawElementProviderSimple **elprov);
 HRESULT uia_get_hr_for_last_error(void);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT create_nonclient_provider(HWND hwnd, IRawElementProviderSimple **elprov);
 #endif
 void uia_stop_provider_thread(void);
 void uia_provider_thread_remove_node(HUIANODE node);
 LRESULT uia_lresult_from_node(HUIANODE huianode);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL is_msaa_provider(IRawElementProviderSimple *provider);
 BOOL is_msaa_fragment_root(IRawElementProviderFragmentRoot *root);
 #endif
 HRESULT create_msaa_provider(IAccessible *acc, LONG child_id, HWND hwnd, BOOL root_acc_known,
         BOOL is_root_acc, IRawElementProviderSimple **elprov);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT uia_get_provider_identity(IRawElementProviderSimple *elprov, BYTE **identity, DWORD *identity_len);
 HRESULT create_annotation_provider(BYTE *identity, DWORD identity_len, IRawElementProviderSimple **elprov);
 #endif

@@ -645,6 +645,7 @@ LRESULT co_UserFreeWindow(PWND Window,
       }
 
       Window->state2 |= WNDS2_INDESTROY;
+      UserForgetDepartedWindow(UserHMGetHandle(Window));
       IntUpdatePaintCountVisibility(Window, FALSE);
       Window->style &= ~WS_VISIBLE;
       IntUipiFreeWindowFilters(Window);
@@ -731,6 +732,8 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    /* flush the message queue */
    MsqRemoveWindowMessagesFromQueue(Window);
+   CoreMsgWindowDestroyed(Window);
+   DelegateWindowDestroyed(Window);
 
    /* from now on no messages can be sent to this window anymore */
    Window->state |= WNDS_DESTROYED;
@@ -833,6 +836,7 @@ LRESULT co_UserFreeWindow(PWND Window,
 
    DefWndDestroySmallIcon2(Window);
 
+   IntLayeredOnWindowDestroy(Window);
    if (Window->PropListItems)
    {
       UserRemoveWindowProps(Window);
@@ -1709,6 +1713,12 @@ NtUserBuildHwndList(
          goto Quit;
       }
 
+      if (!IntIsThreadInCurrentSession(Thread))
+      {
+         Count = 0;
+         goto CopyList;
+      }
+
       pti = (PTHREADINFO)Thread->Tcb.Win32Thread;
       if (!pti || !pti->rpdesk)
       {
@@ -1827,6 +1837,9 @@ NtUserBuildHwndList(
    Count = (ULONG)(pwl->phwndLast - pwl->ahwnd);
    if (pwlMessage)
       MessageCount = (ULONG)(pwlMessage->phwndLast - pwlMessage->ahwnd);
+
+CopyList:
+   ASSERT(pwl || (Count == 0 && MessageCount == 0));
    Required = Count + MessageCount + 1;
 
    Status = MmCopyToCaller(pcHwndNeeded, &Required, sizeof(Required));
@@ -1944,8 +1957,8 @@ IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
       PMONITOR pMonitor = NULL;
       PPROCESSINFO ppi = PsGetCurrentProcessWin32Process();
       RECT Work, Screen;
-      LONG Step;
-      BOOL Virtual, DefaultX, DefaultCx, Cascade = FALSE;
+      LONG Step, Offset;
+      BOOL Virtual, DefaultX, DefaultCx;
 
       if (ppi && ppi->hMonitor)
          pMonitor = UserGetMonitorObject(ppi->hMonitor);
@@ -1986,14 +1999,15 @@ IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
           else
           {
                pMonitor->cWndStack++;
-               Cs->x = Cs->y = pMonitor->cWndStack * Step;
-               if (Cs->x + 2 * Step > ((Work.right - Work.left) / 4) ||
-                   Cs->y > ((Work.bottom - Work.top) / 4))
+               Offset = pMonitor->cWndStack * Step;
+               if (Offset + 2 * Step > ((Work.right - Work.left) / 4) ||
+                   Offset > ((Work.bottom - Work.top) / 4))
                {
-                  Cs->x = Cs->y = Step;
+                  Offset = Step;
                   pMonitor->cWndStack = 0;
                }
-               Cascade = TRUE;
+               Cs->x = Screen.left + Offset;
+               Cs->y = Screen.top + Offset;
           }
       }
 
@@ -2027,13 +2041,15 @@ IntFixWindowCoordinates(CREATESTRUCTW* Cs, PWND ParentWindow, DWORD* dwShowMode)
           Cs->cx = Virtual ? UserDpiToLogical(Cs->x + Cs->cx) - UserDpiToLogical(Cs->x) : Cs->cx;
       }
 
-      if (Cascade)
+      if (DefaultX)
       {
           LONG Cx = (Virtual && !DefaultCx) ? UserDpiToLogical(Cs->cx) : Cs->cx;
           LONG Cy = (Virtual && !DefaultCx) ? UserDpiToLogical(Cs->cy) : Cs->cy;
 
-          Cs->x = max(min(Cs->x, Screen.right - Cx), Screen.left);
-          Cs->y = max(min(Cs->y, Screen.bottom - Cy), Screen.top);
+          if (Cs->x + Cx > Screen.right)
+              Cs->x = max(Screen.right - Cx, Screen.left);
+          if (Cs->y + Cy > Screen.bottom)
+              Cs->y = max(Screen.bottom - Cy, Screen.top);
       }
 
       if (Virtual && (DefaultX || DefaultCx))
@@ -2742,6 +2758,7 @@ co_UserCreateWindowEx(CREATESTRUCTW* Cs,
    }
 
    Window->rcClient = Window->rcWindow;
+   UserDpiInitWindow(Window);
 
    if (Window->spwndNext || Window->spwndPrev)
    {
@@ -3433,7 +3450,7 @@ BOOLEAN co_UserDestroyWindow(PVOID Object)
     msg.wParam = UserGetMouseButtonsState();
     msg.lParam = MAKELPARAM(gpsi->ptCursor.x, gpsi->ptCursor.y);
     msg.pt = gpsi->ptCursor;
-    co_MsqInsertMouseMessage(&msg, 0, 0, TRUE);
+    co_MsqInsertMouseMessage(&msg, 0, 0, FALSE);
 
    IntNotifyWinEvent(EVENT_OBJECT_DESTROY, Window, OBJID_WINDOW, CHILDID_SELF, 0);
 
@@ -3590,6 +3607,7 @@ NtUserFindWindowEx(HWND hwndParent,
    HWND Desktop, Ret = NULL;
    BOOL DoMessageWnd = FALSE;
    RTL_ATOM ClassAtom = (RTL_ATOM)0;
+   PWSTR volatile NameBuffer = NULL;
 
    TRACE("Enter NtUserFindWindowEx\n");
    UserEnterShared();
@@ -3629,6 +3647,14 @@ NtUserFindWindowEx(HWND hwndParent,
                    ProbeForRead(WindowName.Buffer,
                                 WindowName.Length,
                                 sizeof(WCHAR));
+                   NameBuffer = ExAllocatePoolWithTag(PagedPool, WindowName.Length, TAG_STRING);
+                   if (!NameBuffer)
+                   {
+                       EngSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+                       _SEH2_YIELD(goto Exit);
+                   }
+                   RtlCopyMemory(NameBuffer, WindowName.Buffer, WindowName.Length);
+                   WindowName.Buffer = NameBuffer;
                }
            }
        }
@@ -3768,6 +3794,8 @@ NtUserFindWindowEx(HWND hwndParent,
    _SEH2_END;
 
 Exit:
+   if (NameBuffer)
+      ExFreePoolWithTag(NameBuffer, TAG_STRING);
    TRACE("Leave NtUserFindWindowEx, ret %p\n", Ret);
    UserLeave();
    return Ret;
@@ -4383,6 +4411,7 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
    PWINSTATION_OBJECT WindowStation;
    LONG_PTR OldValue;
    STYLESTRUCT Style;
+   BOOL bLayeredChange;
    USER_REFERENCE_ENTRY Ref;
 
    if (!(Window = UserGetWindowObject(hWnd)))
@@ -4497,12 +4526,18 @@ co_IntSetWindowLongPtr(HWND hWnd, DWORD Index, LONG_PTR NewValue, BOOL Ansi, ULO
             else
                Style.styleNew &= ~WS_EX_WINDOWEDGE;
 
-            if (!(Window->ExStyle & WS_EX_LAYERED))
+            if ((Window->ExStyle & WS_EX_LAYERED) && !(Style.styleNew & WS_EX_LAYERED))
             {
-               SetLayeredStatus(Window, 0);
+               IntLayeredChangeBegin(Window);
             }
-
+            bLayeredChange = ((Window->ExStyle ^ Style.styleNew) & WS_EX_LAYERED) != 0;
             Window->ExStyle = (DWORD)Style.styleNew;
+            if (bLayeredChange)
+            {
+               IntLayeredOnStyleChange(Window);
+               if (!(Window->ExStyle & WS_EX_LAYERED))
+                  IntLayeredChangeEnd(Window);
+            }
 
             co_IntSendMessage(hWnd, WM_STYLECHANGED, GWL_EXSTYLE, (LPARAM) &Style);
             break;
@@ -4812,8 +4847,6 @@ DWORD_PTR APIENTRY
 NtUserQueryWindow(HWND hWnd, DWORD Index)
 {
 /* Console Leader Process CID Window offsets */
-#define GWLP_CONSOLE_LEADER_PID 0
-#define GWLP_CONSOLE_LEADER_TID 4
 
    DWORD_PTR Result = 0;
    PWND pWnd;
@@ -4831,31 +4864,21 @@ NtUserQueryWindow(HWND hWnd, DWORD Index)
    {
       case QUERY_WINDOW_UNIQUE_PROCESS_ID:
       {
-         if ( (pWnd->head.pti->TIF_flags & TIF_CSRSSTHREAD) &&
-              (pWnd->pcls->atomClassName == gaGuiConsoleWndClass) )
-         {
-            // IntGetWindowLong(offset == GWLP_CONSOLE_LEADER_PID)
-            Result = (DWORD_PTR)(*((LONG_PTR*)((PCHAR)(pWnd + 1) + GWLP_CONSOLE_LEADER_PID)));
-         }
+         ASSERT(!pWnd->ConsoleOwnerProcessId == !pWnd->ConsoleOwnerThreadId);
+         if (pWnd->ConsoleOwnerProcessId)
+            Result = pWnd->ConsoleOwnerProcessId;
          else
-         {
             Result = (DWORD_PTR)IntGetWndProcessId(pWnd);
-         }
          break;
       }
 
       case QUERY_WINDOW_UNIQUE_THREAD_ID:
       {
-         if ( (pWnd->head.pti->TIF_flags & TIF_CSRSSTHREAD) &&
-              (pWnd->pcls->atomClassName == gaGuiConsoleWndClass) )
-         {
-            // IntGetWindowLong(offset == GWLP_CONSOLE_LEADER_TID)
-            Result = (DWORD_PTR)(*((LONG_PTR*)((PCHAR)(pWnd + 1) + GWLP_CONSOLE_LEADER_TID)));
-         }
+         ASSERT(!pWnd->ConsoleOwnerProcessId == !pWnd->ConsoleOwnerThreadId);
+         if (pWnd->ConsoleOwnerThreadId)
+            Result = pWnd->ConsoleOwnerThreadId;
          else
-         {
             Result = (DWORD_PTR)IntGetWndThreadId(pWnd);
-         }
          break;
       }
 
@@ -5549,7 +5572,7 @@ UserCaptureRestoreExcluded(
     for (; pwnd != NULL; pwnd = pwnd->spwndPrev)
     {
         /* The compositor's GPU output window carries the composed desktop; it is no part of it */
-        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionIsGpuOutputWindow(pwnd))
+        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionOwnsWindow(pwnd))
             continue;
         Affinity = IntGetWindowDisplayAffinity(pwnd);
         if (Affinity == WDA_EXCLUDEFROMCAPTURE)
@@ -5606,7 +5629,7 @@ UserCaptureExcludedPixel(
     pwndDesktop = UserGetInputDesktopWindow();
     for (pwnd = pwndDesktop ? pwndDesktop->spwndChild : NULL; pwnd != NULL; pwnd = pwnd->spwndNext)
     {
-        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionIsGpuOutputWindow(pwnd))
+        if (!(pwnd->style & WS_VISIBLE) || (pwnd->style & WS_MINIMIZE) || IntCompositionOwnsWindow(pwnd))
             continue;
         if (x < pwnd->rcWindow.left || x >= pwnd->rcWindow.right || y < pwnd->rcWindow.top || y >= pwnd->rcWindow.bottom)
             continue;

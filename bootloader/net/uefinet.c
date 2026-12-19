@@ -475,11 +475,21 @@ UefiLoadNetworkDrivers(
         &EfiSimpleFileSystemGuid,
         (VOID **)&FileSystem);
     if (EFI_ERROR(Status) || !FileSystem)
+    {
+        TRACE("UEFI Network: loading drivers from boot medium %p: no file system (Status %llx)\n",
+              BootDevice,
+              (unsigned long long)Status);
         goto Cleanup;
+    }
 
     Status = FileSystem->OpenVolume(FileSystem, &Root);
     if (EFI_ERROR(Status) || !Root)
+    {
+        TRACE("UEFI Network: loading drivers from boot medium %p: the volume did not open (Status %llx)\n",
+              BootDevice,
+              (unsigned long long)Status);
         goto Cleanup;
+    }
 
     for (Index = 0; Index < RTL_NUMBER_OF(NetworkDrivers); Index++)
     {
@@ -637,6 +647,13 @@ UefiNetLoadNicDrivers(VOID)
     }
 
     if (UefiGetNetworkStageMask(NULL) & NET_STAGE_SNP)
+    {
+        UdpLogOpen();
+        return TRUE;
+    }
+
+    /* TODO: the UDP log does not use the adapters of the loader's own NIC drivers, which are detached after each download */
+    if (NicSnpAttach())
         return TRUE;
 
     UefiNetReportMissingAdapter();
@@ -797,7 +814,7 @@ static BOOLEAN MnpAnchorConfigured;
 static BOOLEAN MnpAnchorSnpReset;
 
 /*
- * Keep one freeldr-owned MNP child configured for the whole boot. MnpDxe
+ * Keep one loader-owned MNP child configured for the whole boot. MnpDxe
  * (re)initializes the NIC when its first child is configured, which resets
  * the RTL8168's programmed MAC to the (all-zero) permanent address, and it
  * shuts the NIC down again when the last child goes away. Configuring this
@@ -855,7 +872,7 @@ UefiNetEnsureMnpAnchor(
     /*
      * MnpStartSnp (run by the first child Configure) does Snp->Start and
      * treats EFI_ALREADY_STARTED as fatal, and MnpDxe does not roll the
-     * configured-children count back on failure. FreeLdr initialized the
+     * configured-children count back on failure. The loader initialized the
      * NIC earlier, so put it back into the Stopped state exactly once so
      * that first Configure starts it cleanly instead of erroring.
      */

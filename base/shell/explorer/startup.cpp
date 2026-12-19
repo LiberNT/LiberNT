@@ -29,8 +29,8 @@
  * The operations performed are (by order of execution):
  *
  * After log in
- * - HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunOnceEx (synch)
- * - HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunOnce (synch)
+ * - HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunOnceEx (by runonce.exe)
+ * - HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\RunOnce (by runonce.exe)
  * - HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Run (asynch)
  * - HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Run (asynch)
  * - All users Startup folder "%ALLUSERSPROFILE%\Start Menu\Programs\Startup" (asynch, no imp)
@@ -130,8 +130,6 @@ static int runCmd(LPWSTR cmdline, LPCWSTR dir, BOOL wait, BOOL minimized)
  *      opened.
  * szKeyName is the key holding the actual entries.
  * bDelete tells whether we should delete each value right before executing it.
- * bSynchronous tells whether we should wait for the prog to complete before
- *      going on to the next prog.
  */
 static BOOL IsStartupDisabled(HKEY hkRoot, LPCWSTR szApprovedKey, LPCWSTR szName)
 {
@@ -146,8 +144,7 @@ static BOOL IsStartupDisabled(HKEY hkRoot, LPCWSTR szApprovedKey, LPCWSTR szName
     return (Data[0] & 1) != 0;
 }
 
-static BOOL ProcessRunKeys(HKEY hkRoot, LPCWSTR szKeyName, BOOL bDelete,
-        BOOL bSynchronous)
+static BOOL ProcessRunKeys(HKEY hkRoot, LPCWSTR szKeyName, BOOL bDelete)
 {
     HKEY hkWin = NULL, hkRun = NULL;
     LONG res = ERROR_SUCCESS;
@@ -306,7 +303,7 @@ static BOOL ProcessRunKeys(HKEY hkRoot, LPCWSTR szKeyName, BOOL bDelete,
             }
         }
 
-        res = runCmd(szCmdLineExp ? szCmdLineExp : szCmdLine, NULL, bSynchronous, FALSE);
+        res = runCmd(szCmdLineExp ? szCmdLineExp : szCmdLine, NULL, FALSE, FALSE);
         if (res == INVALID_RUNCMD_RETURN)
         {
             TRACE("Error running cmd #%lu (%lu)\n", i, GetLastError());
@@ -331,68 +328,6 @@ end:
         RegCloseKey(hkRun);
     if (hkWin != NULL)
         RegCloseKey(hkWin);
-
-    TRACE("done\n");
-
-    return res == ERROR_SUCCESS ? TRUE : FALSE;
-}
-
-/**
- * Process "RunOnceEx" type registry key.
- * rundll32.exe will be invoked if the corresponding key has items inside, and wait for it.
- * hkRoot is the HKEY from which
- *      "Software\Microsoft\Windows\CurrentVersion\RunOnceEx"
- *      is opened.
- */
-static BOOL ProcessRunOnceEx(HKEY hkRoot)
-{
-    HKEY hkRunOnceEx = NULL;
-    LONG res = ERROR_SUCCESS;
-    WCHAR cmdLine[] = L"rundll32 iernonce.dll RunOnceExProcess";
-    DWORD dwSubKeyCnt;
-
-    res = RegOpenKeyExW(hkRoot,
-                        L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnceEx",
-                        0,
-                        KEY_READ,
-                        &hkRunOnceEx);
-    if (res != ERROR_SUCCESS)
-    {
-        TRACE("RegOpenKeyW failed on Software\\Microsoft\\Windows\\CurrentVersion\\RunOnceEx (%ld)\n", res);
-        goto end;
-    }
-
-    res = RegQueryInfoKeyW(hkRunOnceEx,
-                           NULL,
-                           NULL,
-                           NULL,
-                           &dwSubKeyCnt,
-                           NULL,
-                           NULL,
-                           NULL,
-                           NULL,
-                           NULL,
-                           NULL,
-                           NULL);
-
-    if (res != ERROR_SUCCESS)
-    {
-        TRACE("RegQueryInfoKeyW failed on Software\\Microsoft\\Windows\\CurrentVersion\\RunOnceEx (%ld)\n", res);
-        goto end;
-    }
-
-    if (dwSubKeyCnt != 0)
-    {
-        if (runCmd(cmdLine, NULL, TRUE, TRUE) == INVALID_RUNCMD_RETURN)
-        {
-            TRACE("runCmd failed (%ld)\n", res = GetLastError());
-            goto end;
-        }
-    }
-
-end:
-    if (hkRunOnceEx != NULL)
-        RegCloseKey(hkRunOnceEx);
 
     TRACE("done\n");
 
@@ -476,7 +411,7 @@ AutoStartupApplications(INT nCSIDL_Folder)
     return TRUE;
 }
 
-INT ProcessStartupItems(BOOL bRunOnce)
+INT ProcessStartupItems()
 {
     /* TODO: ProcessRunKeys already checks SM_CLEANBOOT -- items prefixed with * should probably run even in safe mode */
     BOOL bNormalBoot = GetSystemMetrics(SM_CLEANBOOT) == 0; /* Perform the operations that are performed every boot */
@@ -504,22 +439,11 @@ INT ProcessStartupItems(BOOL bRunOnce)
      */
     res = TRUE;
 
-    if (bRunOnce)
-    {
-        if (res && bNormalBoot)
-            ProcessRunOnceEx(HKEY_LOCAL_MACHINE);
-
-        if (res && (SHRestricted(REST_NOLOCALMACHINERUNONCE) == 0))
-            res = ProcessRunKeys(HKEY_LOCAL_MACHINE, L"RunOnce", TRUE, TRUE);
-
-        return !res;
-    }
-
     if (res && bNormalBoot && (SHRestricted(REST_NOLOCALMACHINERUN) == 0))
-        res = ProcessRunKeys(HKEY_LOCAL_MACHINE, L"Run", FALSE, FALSE);
+        res = ProcessRunKeys(HKEY_LOCAL_MACHINE, L"Run", FALSE);
 
     if (res && bNormalBoot && (SHRestricted(REST_NOCURRENTUSERRUNONCE) == 0))
-        res = ProcessRunKeys(HKEY_CURRENT_USER, L"Run", FALSE, FALSE);
+        res = ProcessRunKeys(HKEY_CURRENT_USER, L"Run", FALSE);
 
     /* All users Startup folder */
     AutoStartupApplications(CSIDL_COMMON_STARTUP);
@@ -529,7 +453,7 @@ INT ProcessStartupItems(BOOL bRunOnce)
 
     /* TODO: HKCU\RunOnce runs even if StartupHasBeenRun exists */
     if (res && (SHRestricted(REST_NOCURRENTUSERRUNONCE) == 0))
-        res = ProcessRunKeys(HKEY_CURRENT_USER, L"RunOnce", TRUE, FALSE);
+        res = ProcessRunKeys(HKEY_CURRENT_USER, L"RunOnce", TRUE);
 
     TRACE("Operation done\n");
 
@@ -611,8 +535,77 @@ BOOL DoStartStartupItems(ITrayWindow *Tray)
     return TRUE;
 }
 
+static BOOL HasRunOnceItems()
+{
+    HKEY hKey;
+    DWORD dwCount = 0;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnceEx", 0,
+                      KEY_READ, &hKey) == ERROR_SUCCESS)
+    {
+        RegQueryInfoKeyW(hKey, NULL, NULL, NULL, &dwCount, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+        RegCloseKey(hKey);
+        if (dwCount != 0)
+            return TRUE;
+    }
+
+    if (SHRestricted(REST_NOLOCALMACHINERUNONCE))
+        return FALSE;
+
+    const REGSAM Views[] = { 0, KEY_WOW64_32KEY };
+    for (REGSAM View : Views)
+    {
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce", 0,
+                          KEY_READ | View, &hKey) != ERROR_SUCCESS)
+        {
+            continue;
+        }
+        RegQueryInfoKeyW(hKey, NULL, NULL, NULL, NULL, NULL, NULL, &dwCount, NULL, NULL, NULL, NULL);
+        RegCloseKey(hKey);
+        if (dwCount != 0)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static BOOL HasRunOnceBeenDone()
+{
+    HKEY hSessionKey, hKey;
+    DWORD dwDisp = 0;
+
+    if (FAILED(SHCreateSessionKey(KEY_WRITE, &hSessionKey)))
+        return FALSE;
+
+    LONG Error = RegCreateKeyExW(hSessionKey, L"RunStuffHasBeenRun", 0, NULL, REG_OPTION_VOLATILE, KEY_WRITE, NULL,
+                                 &hKey, &dwDisp);
+    RegCloseKey(hSessionKey);
+    if (Error != ERROR_SUCCESS)
+        return FALSE;
+
+    RegCloseKey(hKey);
+    return dwDisp == REG_OPENED_EXISTING_KEY;
+}
+
 VOID ProcessRunOnceItems()
 {
-    if (bExplorerIsShell && IsUserAnAdmin() && InitializeStartupMutex())
-        ProcessStartupItems(TRUE);
+    if (!bExplorerIsShell || !IsUserAnAdmin() || !InitializeStartupMutex())
+        return;
+
+    if (!HasRunOnceItems() || HasRunOnceBeenDone())
+        return;
+
+    WCHAR szSystem[MAX_PATH], szWindows[MAX_PATH], szCommand[MAX_PATH + 20];
+    UINT cchSystem = GetSystemDirectoryW(szSystem, _countof(szSystem));
+    UINT cchWindows = GetWindowsDirectoryW(szWindows, _countof(szWindows));
+    if (cchSystem == 0 || cchSystem >= _countof(szSystem) || cchWindows == 0 || cchWindows >= _countof(szWindows) ||
+        FAILED(StringCchPrintfW(szCommand, _countof(szCommand), L"\"%s\\runonce.exe\" /Explorer", szSystem)))
+    {
+        return;
+    }
+
+    DWORD dwAsync = 0, cbAsync = sizeof(dwAsync);
+    RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer", L"AsyncRunOnce",
+                 RRF_RT_REG_DWORD, NULL, &dwAsync, &cbAsync);
+    if (runCmd(szCommand, szWindows, dwAsync == 0, FALSE) == INVALID_RUNCMD_RETURN)
+        WARN("Starting runonce.exe failed with %lu\n", GetLastError());
 }

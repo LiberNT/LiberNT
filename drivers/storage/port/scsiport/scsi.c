@@ -1301,6 +1301,12 @@ ScsiPortDpcForIsr(
 
 TryAgain:
 
+    if (DeviceExtension->Removing)
+    {
+        KeReleaseSpinLockFromDpcLevel(&DeviceExtension->SpinLock);
+        return;
+    }
+
     /* Interrupt structure must be snapshotted, and only then analyzed */
     Context.InterruptData = &InterruptData;
     Context.DeviceExtension = DeviceExtension;

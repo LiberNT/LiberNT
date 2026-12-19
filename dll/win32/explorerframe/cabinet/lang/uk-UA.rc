@@ -64,4 +64,8 @@ BEGIN
     IDS_CAB_SHOW_QUICK_ACCESS "Показувати швидкий доступ"
     IDS_CAB_TITLE "Файловий провідник"
     IDS_CAB_TITLE_FORMAT "%s - Файловий провідник"
+    IDS_CAB_HOME "Головна"
+    IDS_CAB_PINNED "Закріплені"
+    IDS_CAB_LOCATION "Розташування"
+    IDS_CAB_NEW_FOLDER "Нова папка"
 END

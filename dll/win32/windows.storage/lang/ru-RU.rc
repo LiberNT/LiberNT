@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Не удалось отсоединить сетевой диск (код ошибки: %lu)."
     IDS_SHV_COLUMN_NAME "Название"
     IDS_SHV_COLUMN_TYPE "Тип"
+    IDS_SHV_COLUMN_ITEMTYPE "Тип"
     IDS_SHV_COLUMN_DISK_CAPACITY "Полный объем"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Свободно"
     IDS_SHV_COLUMN_COMMENTS "Комментарии"

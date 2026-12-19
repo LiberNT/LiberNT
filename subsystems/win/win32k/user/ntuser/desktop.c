@@ -1397,6 +1397,9 @@ IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue)
 {
     PUSER_MESSAGE_QUEUE Old;
     PDESKTOP pdo = IntGetActiveDesktop();
+    PWND OldActive, NewActive;
+
+    ASSERT(UserIsEnteredExclusive());
     if (!pdo)
     {
         TRACE("No active desktop\n");
@@ -1414,6 +1417,15 @@ IntSetFocusMessageQueue(PUSER_MESSAGE_QUEUE NewQueue)
     }
     Old = (PUSER_MESSAGE_QUEUE)InterlockedExchangePointer((PVOID*)&pdo->ActiveMessageQueue, NewQueue);
     gpqForegroundPrev = Old;
+    OldActive = Old ? Old->spwndActive : NULL;
+    NewActive = NewQueue ? NewQueue->spwndActive : NULL;
+    if (OldActive != NewActive)
+    {
+        if (VerifyWnd(OldActive))
+            IntCompositionDamageWindowMetadata(OldActive);
+        if (VerifyWnd(NewActive))
+            IntCompositionDamageWindowMetadata(NewActive);
+    }
     if (Old != NULL)
     {
         (void)InterlockedExchangePointer((PVOID*)&Old->Desktop, 0);
@@ -1567,7 +1579,8 @@ DesktopWindowProc(PWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *lRe
             return TRUE;
 
         case WM_ERASEBKGND:
-            IntPaintDesktop((HDC)wParam);
+            if (!IntCompositionTakeDesktopErase((HDC)wParam))
+                IntPaintDesktop((HDC)wParam);
             *lResult = (LRESULT)TRUE;
             return TRUE;
 
@@ -1603,7 +1616,7 @@ DesktopWindowProc(PWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam, LRESULT *lRe
         case WM_WINDOWPOSCHANGING:
         {
             PWINDOWPOS pWindowPos = (PWINDOWPOS)lParam;
-            if ((pWindowPos->flags & SWP_SHOWWINDOW) != 0)
+            if (pWindowPos && (pWindowPos->flags & SWP_SHOWWINDOW) != 0)
             {
                 HDESK hdesk = UserOpenInputDesktop(0, FALSE, DESKTOP_ALL_ACCESS);
                 if (hdesk && !IntSetThreadDesktop(hdesk, FALSE))
@@ -1720,6 +1733,31 @@ UserGetDesktopDC(ULONG DcType, BOOL bAltDc, BOOL ValidatehWnd)
     UserLeave();
 
     return DesktopHDC;
+}
+
+/* Only what paints the desktop picture: the desktop window, or the window of the shell that covers it */
+VOID APIENTRY
+UserRedrawDesktopPicture(VOID)
+{
+    PWND Window = UserGetInputDesktopWindow();
+    PWND Shell;
+    PREGION Rgn;
+
+    if (!Window)
+        return;
+
+    Shell = Window->head.rpdesk->pDeskInfo->hShellWindow ?
+            UserGetWindowObject(Window->head.rpdesk->pDeskInfo->hShellWindow) : NULL;
+    if (Shell)
+        Window = Shell;
+
+    Rgn = IntSysCreateRectpRgnIndirect(&Window->rcWindow);
+    if (!Rgn)
+        return;
+
+    IntInvalidateWindows(Window, Rgn,
+                         RDW_ERASE | RDW_INVALIDATE | (Shell ? RDW_ALLCHILDREN : RDW_NOCHILDREN));
+    REGION_Delete(Rgn);
 }
 
 VOID APIENTRY
@@ -2177,6 +2215,106 @@ IntDrawScaledWallpaper(
     return Ret;
 }
 
+static ULONG gWallpaperDimMilli;
+static BOOLEAN gWallpaperDimValid;
+
+VOID FASTCALL
+IntInvalidateWallpaperDim(VOID)
+{
+    ASSERT(UserIsEnteredExclusive());
+    gWallpaperDimValid = FALSE;
+}
+
+static BOOLEAN
+IntWallpaperDimEnabled(VOID)
+{
+    PWND Desktop = UserGetDesktopWindow();
+
+    return Desktop != NULL && AtomDwmWallpaperDim != 0 && UserGetProp(Desktop, AtomDwmWallpaperDim, FALSE) != NULL;
+}
+
+/* The dim follows the mean luma of a 96 px wide thumbnail of the wallpaper: clamp((luma - .32) * .9, 0, .5). */
+static ULONG
+IntWallpaperDimMilli(_In_ HDC hWallpaperDC)
+{
+    ULONG Height, X, Y, Milli = 0;
+    ULONGLONG Sum = 0, Total;
+    LONGLONG Excess;
+    HBITMAP hbmThumb, hOldThumb = NULL;
+    HDC hThumbDC = NULL;
+    PSURFACE psurf;
+    BOOLEAN Measured = FALSE;
+
+    if (gWallpaperDimValid)
+        return gWallpaperDimMilli;
+    if (gspv.cxWallpaper <= 0 || gspv.cyWallpaper <= 0)
+        return 0;
+    Height = (ULONG)((96ULL * gspv.cyWallpaper + gspv.cxWallpaper / 2) / gspv.cxWallpaper);
+    Height = min(max(Height, 1), 96 * 16);
+    hbmThumb = GreCreateBitmap(96, Height, 1, 32, NULL);
+    if (hbmThumb != NULL)
+        hThumbDC = NtGdiCreateCompatibleDC(hWallpaperDC);
+    if (hThumbDC != NULL)
+        hOldThumb = NtGdiSelectBitmap(hThumbDC, hbmThumb);
+    if (hOldThumb != NULL)
+    {
+        GreSetStretchBltMode(hThumbDC, HALFTONE);
+        Measured = NtGdiStretchBlt(hThumbDC, 0, 0, 96, Height, hWallpaperDC, 0, 0, gspv.cxWallpaper,
+                                   gspv.cyWallpaper, SRCCOPY, CLR_INVALID);
+        NtGdiSelectBitmap(hThumbDC, hOldThumb);
+    }
+    if (Measured && (psurf = SURFACE_ShareLockSurface(hbmThumb)) != NULL)
+    {
+        ASSERT(psurf->SurfObj.iBitmapFormat == BMF_32BPP);
+        for (Y = 0; Y < Height; Y++)
+        {
+            const ULONG *Row = (const ULONG *)((PBYTE)psurf->SurfObj.pvScan0 + (LONG_PTR)Y * psurf->SurfObj.lDelta);
+
+            for (X = 0; X < 96; X++)
+                Sum += 2126 * ((Row[X] >> 16) & 0xFF) + 7152 * ((Row[X] >> 8) & 0xFF) + 722 * (Row[X] & 0xFF);
+        }
+        SURFACE_ShareUnlockSurface(psurf);
+        Total = 96ULL * Height * 255 * 10000;
+        Excess = (LONGLONG)(Sum * 1000) - (LONGLONG)(320 * Total);
+        if (Excess > 0)
+            Milli = (ULONG)min((ULONGLONG)(Excess * 9 + 5 * Total) / (10 * Total), 500);
+        if (UserIsEnteredExclusive())
+        {
+            gWallpaperDimMilli = Milli;
+            gWallpaperDimValid = TRUE;
+        }
+    }
+    if (hThumbDC != NULL)
+        NtGdiDeleteObjectApp(hThumbDC);
+    if (hbmThumb != NULL)
+        GreDeleteObject(hbmThumb);
+    ASSERT(Milli <= 500);
+    return Milli;
+}
+
+static VOID
+IntDimWallpaper(_In_ HDC hDC, _In_ const RECTL *Rect, _In_ ULONG Milli)
+{
+    BLENDFUNCTION Blend = { AC_SRC_OVER, 0, (BYTE)((Milli * 255 + 500) / 1000), 0 };
+    HBITMAP hbmBlack = GreCreateBitmap(1, 1, 1, 32, NULL), hOldBlack = NULL;
+    HDC hBlackDC = hbmBlack != NULL ? NtGdiCreateCompatibleDC(hDC) : NULL;
+
+    ASSERT(Milli != 0 && Milli <= 500);
+    if (hBlackDC != NULL)
+        hOldBlack = NtGdiSelectBitmap(hBlackDC, hbmBlack);
+    if (hOldBlack != NULL)
+    {
+        NtGdiPatBlt(hBlackDC, 0, 0, 1, 1, BLACKNESS);
+        NtGdiAlphaBlend(hDC, Rect->left, Rect->top, Rect->right - Rect->left, Rect->bottom - Rect->top, hBlackDC, 0, 0,
+                        1, 1, Blend, NULL);
+        NtGdiSelectBitmap(hBlackDC, hOldBlack);
+    }
+    if (hBlackDC != NULL)
+        NtGdiDeleteObjectApp(hBlackDC);
+    if (hbmBlack != NULL)
+        GreDeleteObject(hbmBlack);
+}
+
 /* Paints the wallpaper on one monitor, laid out for that monitor's size */
 static BOOL
 IntPaintWallpaper(
@@ -2185,6 +2323,7 @@ IntPaintWallpaper(
     _In_ const RECTL *prclClip,
     _In_ HBRUSH DesktopBrush)
 {
+    WALLPAPER_MODE Mode = gspv.WallpaperMode == wmSpan ? wmFill : gspv.WallpaperMode;
     SIZE sz;
     RECTL Rect;
     int x, y;
@@ -2195,33 +2334,34 @@ IntPaintWallpaper(
     HBITMAP hOldBitmap;
     INT OldStretchMode = 0;
     BOOL RestoreStretchMode = FALSE;
+    ULONG Dim;
 
     if (!RECTL_bIntersectRect(&Rect, prclMonitor, prclClip))
         return FALSE;
     sz.cx = prclMonitor->right - prclMonitor->left;
     sz.cy = prclMonitor->bottom - prclMonitor->top;
 
-    if (gspv.WallpaperMode == wmFit ||
-        gspv.WallpaperMode == wmFill)
+    if (Mode == wmFit ||
+        Mode == wmFill)
     {
         int scaleNum, scaleDen;
 
         // Precision improvement over ((sz.cx / gspv.cxWallpaper) > (sz.cy / gspv.cyWallpaper))
         if ((sz.cx * gspv.cyWallpaper) > (sz.cy * gspv.cxWallpaper))
         {
-            scaleNum = gspv.WallpaperMode == wmFit ? sz.cy : sz.cx;
-            scaleDen = gspv.WallpaperMode == wmFit ? gspv.cyWallpaper : gspv.cxWallpaper;
+            scaleNum = Mode == wmFit ? sz.cy : sz.cx;
+            scaleDen = Mode == wmFit ? gspv.cyWallpaper : gspv.cxWallpaper;
         }
         else
         {
-            scaleNum = gspv.WallpaperMode == wmFit ? sz.cx : sz.cy;
-            scaleDen = gspv.WallpaperMode == wmFit ? gspv.cxWallpaper : gspv.cyWallpaper;
+            scaleNum = Mode == wmFit ? sz.cx : sz.cy;
+            scaleDen = Mode == wmFit ? gspv.cxWallpaper : gspv.cyWallpaper;
         }
 
         scaledWidth = EngMulDiv(gspv.cxWallpaper, scaleNum, scaleDen);
         scaledHeight = EngMulDiv(gspv.cyWallpaper, scaleNum, scaleDen);
 
-        if (gspv.WallpaperMode == wmFill)
+        if (Mode == wmFill)
         {
             wallpaperX = (((scaledWidth - sz.cx) * gspv.cxWallpaper) / (2 * scaledWidth));
             wallpaperY = (((scaledHeight - sz.cy) * gspv.cyWallpaper) / (2 * scaledHeight));
@@ -2231,14 +2371,14 @@ IntPaintWallpaper(
         }
     }
 
-    if (gspv.WallpaperMode == wmStretch ||
-        gspv.WallpaperMode == wmTile ||
-        gspv.WallpaperMode == wmFill)
+    if (Mode == wmStretch ||
+        Mode == wmTile ||
+        Mode == wmFill)
     {
         x = 0;
         y = 0;
     }
-    else if (gspv.WallpaperMode == wmFit)
+    else if (Mode == wmFit)
     {
         x = (sz.cx - scaledWidth) / 2;
         y = (sz.cy - scaledHeight) / 2;
@@ -2267,20 +2407,20 @@ IntPaintWallpaper(
     x += prclMonitor->left;
     y += prclMonitor->top;
 
-    if (gspv.WallpaperMode == wmStretch ||
-        gspv.WallpaperMode == wmFit ||
-        gspv.WallpaperMode == wmFill)
+    if (Mode == wmStretch ||
+        Mode == wmFit ||
+        Mode == wmFill)
     {
         OldStretchMode = GreSetStretchBltMode(hDC, HALFTONE);
         RestoreStretchMode = TRUE;
     }
     hOldBitmap = NtGdiSelectBitmap(hWallpaperDC, gspv.hbmWallpaper);
 
-    if (gspv.WallpaperMode == wmStretch)
+    if (Mode == wmStretch)
     {
         IntDrawScaledWallpaper(hDC, hWallpaperDC, x, y, sz.cx, sz.cy, 0, 0, gspv.cxWallpaper, gspv.cyWallpaper);
     }
-    else if (gspv.WallpaperMode == wmTile)
+    else if (Mode == wmTile)
     {
         /* Paint the bitmap across the monitor then down */
         for (y = prclMonitor->top; y < Rect.bottom; y += gspv.cyWallpaper)
@@ -2292,12 +2432,12 @@ IntPaintWallpaper(
             }
         }
     }
-    else if (gspv.WallpaperMode == wmFit)
+    else if (Mode == wmFit)
     {
         IntDrawScaledWallpaper(hDC, hWallpaperDC, x, y, scaledWidth, scaledHeight, 0, 0, gspv.cxWallpaper,
                                gspv.cyWallpaper);
     }
-    else if (gspv.WallpaperMode == wmFill)
+    else if (Mode == wmFill)
     {
         IntDrawScaledWallpaper(hDC, hWallpaperDC, x, y, sz.cx, sz.cy, wallpaperX, wallpaperY, wallpaperWidth,
                                wallpaperHeight);
@@ -2308,13 +2448,16 @@ IntPaintWallpaper(
     }
     if (RestoreStretchMode)
         GreSetStretchBltMode(hDC, OldStretchMode);
+    Dim = IntWallpaperDimEnabled() ? IntWallpaperDimMilli(hWallpaperDC) : 0;
     NtGdiSelectBitmap(hWallpaperDC, hOldBitmap);
     NtGdiDeleteObjectApp(hWallpaperDC);
+    if (Dim != 0)
+        IntDimWallpaper(hDC, &Rect, Dim);
     return TRUE;
 }
 
 static BOOL
-IntPaintDesktopContent(HDC hDC)
+IntPaintDesktopContent(HDC hDC, const POINTL *pptlOrigin)
 {
     static WCHAR s_wszSafeMode[] = L"Safe Mode"; // FIXME: Localize!
 #ifdef REMOTE_ASSISTANCE
@@ -2349,7 +2492,8 @@ IntPaintDesktopContent(HDC hDC)
         if ((gspv.hbmWallpaper == NULL ||
              (gspv.WallpaperMode != wmStretch &&
               gspv.WallpaperMode != wmFit &&
-              gspv.WallpaperMode != wmFill)) &&
+              gspv.WallpaperMode != wmFill &&
+              gspv.WallpaperMode != wmSpan)) &&
             UserIsEnteredExclusive())
         {
             IntFreeScaledWallpaper();
@@ -2370,8 +2514,15 @@ IntPaintDesktopContent(HDC hDC)
                 rcMonitors[0] = WndDesktop->rcWindow;
                 cMonitors = 1;
             }
+            if (gspv.WallpaperMode == wmSpan)
+            {
+                for (i = 1; i < cMonitors; i++)
+                    RECTL_bUnionRect(&rcMonitors[0], &rcMonitors[0], &rcMonitors[i]);
+                cMonitors = 1;
+            }
             for (i = 0; i < cMonitors; i++)
             {
+                RECTL_vOffsetRect(&rcMonitors[i], -pptlOrigin->x, -pptlOrigin->y);
                 if (IntPaintWallpaper(hDC, &rcMonitors[i], &Rect, DesktopBrush))
                     doPatBlt = FALSE;
             }
@@ -2395,7 +2546,6 @@ IntPaintDesktopContent(HDC hDC)
      * Display the system version on the desktop background
      */
 #ifdef REMOTE_ASSISTANCE
-    /* TODO: a key that appears after the desktop was painted shows at the next paint, nothing asks for one */
     if (!*s_wszAssistance && KD_DEBUGGER_ENABLED)
         IntQueryNetworkAssistanceKey(s_wszAssistance, ARRAYSIZE(s_wszAssistance));
 #endif
@@ -2410,7 +2560,7 @@ IntPaintDesktopContent(HDC hDC)
         static WCHAR wszzVersion[1024] = L"\0";
 
         /* Only used in normal mode */
-        static POLYTEXTW VerStrs[4] = {{0},{0},{0},{0}};
+        POLYTEXTW VerStrs[4] = {{0},{0},{0},{0}};
         INT i = 0;
         SIZE_T len;
 
@@ -2482,27 +2632,27 @@ IntPaintDesktopContent(HDC hDC)
             Status = GetSystemVersionString(wszzVersion,
                                             ARRAYSIZE(wszzVersion),
                                             InSafeMode);
-            if (!InSafeMode && NT_SUCCESS(Status) && *wszzVersion)
-            {
-                PWCHAR pstr = wszzVersion;
-                for (i = 0; (i < ARRAYSIZE(VerStrs) - 1) && *pstr; ++i)
-                {
-                    VerStrs[i].n = lstrlenW(pstr);
-                    VerStrs[i].lpstr = pstr;
-                    pstr += (VerStrs[i].n + 1);
-                }
-#ifdef REMOTE_ASSISTANCE
-                if (*s_wszAssistance)
-                {
-                    VerStrs[i].n = lstrlenW(s_wszAssistance);
-                    VerStrs[i].lpstr = s_wszAssistance;
-                }
-#endif
-            }
         }
         else
         {
             Status = STATUS_SUCCESS;
+        }
+        if (!InSafeMode && NT_SUCCESS(Status) && *wszzVersion)
+        {
+            PWCHAR pstr = wszzVersion;
+            for (i = 0; (i < ARRAYSIZE(VerStrs) - 1) && *pstr; ++i)
+            {
+                VerStrs[i].n = lstrlenW(pstr);
+                VerStrs[i].lpstr = pstr;
+                pstr += (VerStrs[i].n + 1);
+            }
+#ifdef REMOTE_ASSISTANCE
+            if (*s_wszAssistance)
+            {
+                VerStrs[i].n = lstrlenW(s_wszAssistance);
+                VerStrs[i].lpstr = s_wszAssistance;
+            }
+#endif
         }
         if (NT_SUCCESS(Status) && *wszzVersion)
         {
@@ -2617,7 +2767,11 @@ IntPaintDesktop(HDC hDC)
     BOOL BufferDisplay, Result;
     INT ClipType;
     FLONG TransformFlags;
+    POINTL ptlOrigin;
+    RECTL rclWindow;
 
+    if (!GreGetDCOrgEx(hDC, &ptlOrigin, &rclWindow))
+        return FALSE;
     ClipType = GdiGetClipBox(hDC, &Rect);
     if (ClipType == ERROR)
         return FALSE;
@@ -2635,11 +2789,11 @@ IntPaintDesktop(HDC hDC)
     /* Memory DCs are already buffered. Preserve the caller's mapping for
      * scaled or rotated DCs; ordinary desktop DCs only translate pixels. */
     if (!BufferDisplay)
-        return IntPaintDesktopContent(hDC);
+        return IntPaintDesktopContent(hDC, &ptlOrigin);
 
     BufferDc = NtGdiCreateCompatibleDC(hDC);
     if (!BufferDc)
-        return IntPaintDesktopContent(hDC);
+        return IntPaintDesktopContent(hDC, &ptlOrigin);
 
     Bitmap = NtGdiCreateCompatibleBitmap(hDC, Rect.right - Rect.left, Rect.bottom - Rect.top);
     OldBitmap = Bitmap ? NtGdiSelectBitmap(BufferDc, Bitmap) : NULL;
@@ -2648,14 +2802,14 @@ IntPaintDesktop(HDC hDC)
         if (Bitmap)
             GreDeleteObject(Bitmap);
         IntGdiDeleteDC(BufferDc, FALSE);
-        return IntPaintDesktopContent(hDC);
+        return IntPaintDesktopContent(hDC, &ptlOrigin);
     }
 
     /* Wallpaper erasure and the individual watermark glyphs must not reach
      * scan-out separately. Render the complete damaged area before copying
      * it to the display, retaining the destination's exact clipping region. */
     GreSetViewportOrgEx(BufferDc, -Rect.left, -Rect.top, NULL);
-    Result = IntPaintDesktopContent(BufferDc);
+    Result = IntPaintDesktopContent(BufferDc, &ptlOrigin);
     if (Result)
         Result = NtGdiBitBlt(hDC, Rect.left, Rect.top, Rect.right - Rect.left, Rect.bottom - Rect.top, BufferDc, Rect.left, Rect.top, SRCCOPY, 0, 0);
 
@@ -2831,7 +2985,7 @@ IntCreateDesktop(
     /* In case the object was not created (eg if it existed), return now */
     if (Context == FALSE)
     {
-        TRACE("IntCreateDesktop opened desktop %p\n", ObjectAttributes->ObjectName);
+        TRACE("IntCreateDesktop opened desktop %p\n", hDesk);
         Status = STATUS_SUCCESS;
         goto Quit;
     }
@@ -3598,12 +3752,17 @@ NtUserGetThreadDesktop(DWORD dwThreadId, HDESK hConsoleDesktop)
 
     if (NT_SUCCESS(Status))
     {
-        /*
-         * Lookup our handle table if we can find a handle to the desktop object.
-         * If not, create one.
-         * QUESTION: Do we really need to create a handle in case it doesn't exist??
-         */
-        hDesk = IntGetDesktopObjectHandle(DesktopObject);
+        ASSERT(Process != PsGetCurrentProcess());
+        ASSERT(UserIsEntered());
+
+        if (!ObFindHandleForObject(PsGetCurrentProcess(),
+                                   DesktopObject,
+                                   ExDesktopObjectType,
+                                   NULL,
+                                   (PHANDLE)&hDesk))
+        {
+            hDesk = NULL;
+        }
 
         /* All done, we got a valid handle to the desktop */
         ObDereferenceObject(DesktopObject);
@@ -3793,7 +3952,8 @@ IntSetThreadDesktop(IN HDESK hDesktop,
     }
 
     /* Desktop is being re-set so clear out foreground. */
-    if (pti->rpdesk != pdesk && pti->MessageQueue == gpqForeground)
+    if (pti->rpdesk != pdesk && pti->MessageQueue == gpqForeground &&
+        pti->MessageQueue->cThreads == 1)
     {
         // Like above, there shouldn't be any windows, hooks or anything active on this threads desktop!
         IntSetFocusMessageQueue(NULL);

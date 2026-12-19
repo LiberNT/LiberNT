@@ -9,6 +9,7 @@
 
 #include <commoncontrols.h>
 #include <uxtheme.h>
+#include <shellframe.h>
 
 #define NAMESPACE_TREE_CLASS L"ReactOS Namespace Tree Control"
 
@@ -750,10 +751,28 @@ private:
         return 0;
     }
 
-    LRESULT OnSize(UINT, WPARAM, LPARAM lParam, BOOL&)
+    LRESULT OnSize(UINT, WPARAM, LPARAM, BOOL&)
     {
-        if (m_Tree)
-            ::MoveWindow(m_Tree, 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
+        RECT Client, Current;
+        HWND Tree;
+        BOOL Moved;
+        UINT Pass;
+
+        if (!m_Tree || !GetClientRect(&Client))
+            return 0;
+
+        /* The control can be resized again while its tree is moved */
+        for (Pass = 0; Pass < MAX_RESIZE_PASSES; Pass++)
+        {
+            Tree = m_Tree;
+            Moved = ::MoveWindow(Tree, 0, 0, Client.right, Client.bottom, TRUE);
+            if (!m_Tree || !GetClientRect(&Current) ||
+                (m_Tree == Tree && (!Moved || EqualRect(&Client, &Current))))
+            {
+                break;
+            }
+            Client = Current;
+        }
         return 0;
     }
 
@@ -774,6 +793,20 @@ private:
     {
         COLORREF Color = TreeView_GetTextColor(m_Tree);
         return Color == (COLORREF)-1 ? GetSysColor(COLOR_WINDOWTEXT) : Color;
+    }
+
+    static BOOL SchemeHighlight(UINT State, COLORREF *Back, COLORREF *Ink)
+    {
+        ShellFrame::BandPalette Palette;
+
+        if (!(State & CDIS_SELECTED))
+            return FALSE;
+        ShellFrame::GetBandPalette(&Palette);
+        if (!Palette.SchemeSelection)
+            return FALSE;
+        *Back = Palette.Selection;
+        *Ink = Palette.SelectionText;
+        return TRUE;
     }
 
     UINT TreeHighlightAmount(UINT State) const
@@ -900,8 +933,11 @@ private:
                 if (Amount)
                 {
                     SelectObject(Draw->nmcd.hdc, (HFONT)::SendMessageW(m_Tree, WM_GETFONT, 0, 0));
-                    Draw->clrText = TreeTextColor();
-                    Draw->clrTextBk = BlendTreeColor(TreeBackColor(), Draw->clrText, Amount);
+                    if (!SchemeHighlight(Draw->nmcd.uItemState, &Draw->clrTextBk, &Draw->clrText))
+                    {
+                        Draw->clrText = TreeTextColor();
+                        Draw->clrTextBk = BlendTreeColor(TreeBackColor(), Draw->clrText, Amount);
+                    }
                     Result |= CDRF_NEWFONT;
                 }
                 for (Position = m_Events.GetHeadPosition(); Position;)
@@ -922,6 +958,12 @@ private:
                 Fill = Amount && (::GetWindowLongPtrW(m_Tree, GWL_STYLE) & TVS_FULLROWSELECT) ?
                        BlendTreeColor(TreeBackColor(), TreeTextColor(), Amount) : TreeBackColor();
                 if (Amount && (::GetWindowLongPtrW(m_Tree, GWL_STYLE) & TVS_FULLROWSELECT))
+                {
+                    COLORREF Ink;
+
+                    SchemeHighlight(Draw->nmcd.uItemState, &Fill, &Ink);
+                }
+                if (Amount && IsAppThemed() && (::GetWindowLongPtrW(m_Tree, GWL_STYLE) & TVS_FULLROWSELECT))
                     RoundTreeHighlight(Draw->nmcd.hdc, Draw->nmcd.rc, Fill, TreeBackColor());
                 for (Position = m_Events.GetHeadPosition(); Position;)
                 {
