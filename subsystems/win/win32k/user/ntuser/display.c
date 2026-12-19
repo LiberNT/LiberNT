@@ -17,20 +17,53 @@ static PPROCESSINFO gpFullscreen = NULL;
 
 static const PWCHAR KEY_VIDEO = L"\\Registry\\Machine\\HARDWARE\\DEVICEMAP\\VIDEO";
 
-VOID
+NTSTATUS
 RegWriteDisplaySettings(HKEY hkey, PDEVMODEW pdm)
 {
-    RegWriteDWORD(hkey, L"DefaultSettings.BitsPerPel", pdm->dmBitsPerPel);
-    RegWriteDWORD(hkey, L"DefaultSettings.XResolution", pdm->dmPelsWidth);
-    RegWriteDWORD(hkey, L"DefaultSettings.YResolution", pdm->dmPelsHeight);
-    RegWriteDWORD(hkey, L"DefaultSettings.Flags", pdm->dmDisplayFlags);
-    RegWriteDWORD(hkey, L"DefaultSettings.VRefresh", pdm->dmDisplayFrequency);
-    RegWriteDWORD(hkey, L"DefaultSettings.XPanning", pdm->dmPanningWidth);
-    RegWriteDWORD(hkey, L"DefaultSettings.YPanning", pdm->dmPanningHeight);
-    RegWriteDWORD(hkey, L"DefaultSettings.Orientation", pdm->dmDisplayOrientation);
-    RegWriteDWORD(hkey, L"DefaultSettings.FixedOutput", pdm->dmDisplayFixedOutput);
-    RegWriteDWORD(hkey, L"Attach.RelativeX", pdm->dmPosition.x);
-    RegWriteDWORD(hkey, L"Attach.RelativeY", pdm->dmPosition.y);
+    static const PCWSTR Names[] = {
+        L"DefaultSettings.BitsPerPel", L"DefaultSettings.XResolution", L"DefaultSettings.YResolution",
+        L"DefaultSettings.Flags", L"DefaultSettings.VRefresh", L"DefaultSettings.XPanning",
+        L"DefaultSettings.YPanning", L"DefaultSettings.Orientation", L"DefaultSettings.FixedOutput",
+        L"Attach.RelativeX", L"Attach.RelativeY",
+    };
+    const DWORD Data[] = {
+        pdm->dmBitsPerPel, pdm->dmPelsWidth, pdm->dmPelsHeight,
+        pdm->dmDisplayFlags, pdm->dmDisplayFrequency, pdm->dmPanningWidth,
+        pdm->dmPanningHeight, pdm->dmDisplayOrientation, pdm->dmDisplayFixedOutput,
+        (DWORD)pdm->dmPosition.x, (DWORD)pdm->dmPosition.y,
+    };
+    DWORD Previous[ARRAYSIZE(Names)];
+    BOOL Present[ARRAYSIZE(Names)];
+    UNICODE_STRING ustrValue;
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG i;
+
+    C_ASSERT(ARRAYSIZE(Data) == ARRAYSIZE(Names));
+    for (i = 0; i < ARRAYSIZE(Names); i++)
+        Present[i] = RegReadDWORD(hkey, Names[i], &Previous[i]);
+    for (i = 0; i < ARRAYSIZE(Names); i++)
+    {
+        Status = RegWriteDWORD(hkey, Names[i], Data[i]);
+        if (!NT_SUCCESS(Status))
+            break;
+    }
+    if (NT_SUCCESS(Status))
+        return Status;
+
+    ERR("Could not write %S: 0x%lx\n", Names[i], Status);
+    while (i-- > 0)
+    {
+        if (Present[i])
+        {
+            RegWriteDWORD(hkey, Names[i], Previous[i]);
+        }
+        else
+        {
+            RtlInitUnicodeString(&ustrValue, Names[i]);
+            ZwDeleteValueKey(hkey, &ustrValue);
+        }
+    }
+    return Status;
 }
 
 VOID
@@ -966,10 +999,11 @@ UserStoreDisplayTopology(
     if (!NT_SUCCESS(Status))
         return DISP_CHANGE_NOTUPDATED;
     if (pdm != NULL)
-        RegWriteDisplaySettings(hkey, pdm);
-    RegWriteDWORD(hkey, L"Attach.ToDesktop", bAttached ? 1 : 0);
+        Status = RegWriteDisplaySettings(hkey, pdm);
+    if (NT_SUCCESS(Status))
+        Status = RegWriteDWORD(hkey, L"Attach.ToDesktop", bAttached ? 1 : 0);
     ZwClose(hkey);
-    return DISP_CHANGE_SUCCESSFUL;
+    return NT_SUCCESS(Status) ? DISP_CHANGE_SUCCESSFUL : DISP_CHANGE_NOTUPDATED;
 }
 
 /* Whether a display's stored attachment differs from the desktop's displays */
@@ -2782,6 +2816,17 @@ UserKeepCurrentMode(
 
 static
 LONG
+IntStoreDisplaySettings(
+    _In_opt_ HKEY hkey,
+    _In_ PDEVMODEW pdm)
+{
+    if (hkey && !NT_SUCCESS(RegWriteDisplaySettings(hkey, pdm)))
+        return DISP_CHANGE_NOTUPDATED;
+    return DISP_CHANGE_SUCCESSFUL;
+}
+
+static
+LONG
 IntChangeDisplaySettings(
    PUNICODE_STRING pustrDevice,
    LPDEVMODEW pdm,
@@ -2790,8 +2835,8 @@ IntChangeDisplaySettings(
 {
     DEVMODEW dm;
     LONG lResult = DISP_CHANGE_SUCCESSFUL;
-    HKEY hkey;
     NTSTATUS Status;
+    HKEY hkey = NULL;
     PPDEVOBJ ppdev;
     WORD OrigBC;
     //PDESKTOP pdesk;
@@ -2882,24 +2927,17 @@ IntChangeDisplaySettings(
         goto leave;
     }
 
-    /* Shall we update the registry? */
     if (flags & CDS_UPDATEREGISTRY)
     {
-        /* Open the local or global settings key */
         Status = UserOpenDisplaySettingsKey(&hkey, pustrDevice, flags & CDS_GLOBAL);
-        if (NT_SUCCESS(Status))
-        {
-            /* Store the settings */
-            RegWriteDisplaySettings(hkey, newDevMode);
-
-            /* Close the registry key */
-            ZwClose(hkey);
-        }
-        else
+        if (!NT_SUCCESS(Status))
         {
             ERR("Could not open registry key\n");
+            hkey = NULL;
             lResult = DISP_CHANGE_NOTUPDATED;
+            goto leave;
         }
+        ASSERT(hkey != NULL);
     }
 
     /* Check if DEVMODE matches the current mode */
@@ -2911,6 +2949,7 @@ IntChangeDisplaySettings(
     if (bSameMode && !(flags & CDS_RESET))
     {
         ERR("DEVMODE matches, nothing to do\n");
+        lResult = IntStoreDisplaySettings(hkey, newDevMode);
         goto leave;
     }
 
@@ -2918,9 +2957,12 @@ IntChangeDisplaySettings(
     {
         /* The active mode already matches: the reset keeps the PDEV and the window surfaces */
         ASSERT(flags & CDS_RESET);
-        lResult = DISP_CHANGE_SUCCESSFUL;
-        UserUpdateFullscreen(flags);
-        UserNotifyDisplayChange(OrigBC, flags);
+        lResult = IntStoreDisplaySettings(hkey, newDevMode);
+        if (lResult == DISP_CHANGE_SUCCESSFUL)
+        {
+            UserUpdateFullscreen(flags);
+            UserNotifyDisplayChange(OrigBC, flags);
+        }
     }
     /* Shall we apply the settings? */
     else if (!(flags & CDS_NORESET) &&
@@ -2934,8 +2976,23 @@ IntChangeDisplaySettings(
          newDevMode->dmPanningWidth != ppdev->pdmwDev->dmPanningWidth ||
          newDevMode->dmPanningHeight != ppdev->pdmwDev->dmPanningHeight))
     {
+        ASSERT(!(flags & CDS_NORESET));
         ULONG_PTR ulResult;
         PVOID pvOldCursor;
+        PDEVMODEW pdmOld = NULL;
+
+        if (hkey)
+        {
+            pdmOld = ExAllocatePoolWithTag(PagedPool,
+                                           (SIZE_T)ppdev->pdmwDev->dmSize + ppdev->pdmwDev->dmDriverExtra,
+                                           GDITAG_DEVMODE);
+            if (!pdmOld)
+            {
+                lResult = DISP_CHANGE_FAILED;
+                goto leave;
+            }
+            RtlCopyMemory(pdmOld, ppdev->pdmwDev, (SIZE_T)ppdev->pdmwDev->dmSize + ppdev->pdmwDev->dmDriverExtra);
+        }
 
         /* Remove mouse pointer */
         pvOldCursor = UserSetCursor(NULL, TRUE);
@@ -2944,6 +3001,17 @@ IntChangeDisplaySettings(
 
         /* Do the mode switch */
         ulResult = PDEVOBJ_bSwitchMode(ppdev, newDevMode);
+        if (ulResult)
+        {
+            lResult = IntStoreDisplaySettings(hkey, newDevMode);
+            if (lResult != DISP_CHANGE_SUCCESSFUL)
+            {
+                ASSERT(lResult == DISP_CHANGE_NOTUPDATED);
+                ASSERT(pdmOld != NULL);
+                if (PDEVOBJ_bSwitchMode(ppdev, pdmOld))
+                    ulResult = FALSE;
+            }
+        }
 
         IntCompositionOnDisplayChangeEnd();
 
@@ -2955,19 +3023,14 @@ IntChangeDisplaySettings(
         /* Check for success or failure */
         if (!ulResult)
         {
-            /* Setting mode failed */
-            ERR("Failed to set mode\n");
-
-            /* Set the correct return value */
-            if ((flags & CDS_UPDATEREGISTRY) && (lResult != DISP_CHANGE_NOTUPDATED))
-                lResult = DISP_CHANGE_RESTART;
-            else
+            if (lResult != DISP_CHANGE_NOTUPDATED)
+            {
+                ERR("Failed to set mode\n");
                 lResult = DISP_CHANGE_FAILED;
+            }
         }
         else
         {
-            /* Setting mode succeeded */
-            lResult = DISP_CHANGE_SUCCESSFUL;
             ExFreePoolWithTag(ppdev->pdmwDev, GDITAG_DEVMODE);
             ppdev->pdmwDev = newDevMode;
 
@@ -2981,9 +3044,17 @@ IntChangeDisplaySettings(
          * since the display may have been messed up.
          */
         UserNotifyDisplayChange(OrigBC, flags);
+        if (pdmOld)
+            ExFreePoolWithTag(pdmOld, GDITAG_DEVMODE);
+    }
+    else
+    {
+        lResult = IntStoreDisplaySettings(hkey, newDevMode);
     }
 
 leave:
+    if (hkey)
+        ZwClose(hkey);
     if (newDevMode && newDevMode != ppdev->pdmwDev)
         ExFreePoolWithTag(newDevMode, GDITAG_DEVMODE);
 

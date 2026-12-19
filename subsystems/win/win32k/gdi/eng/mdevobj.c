@@ -54,6 +54,55 @@ MDEVOBJ_bDisable(
     return bSuccess;
 }
 
+static
+PPDEVOBJ
+MDEVOBJ_CreateFallbackPdev(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdmRefused,
+    _In_ DWORD dwAccelerationLevel)
+{
+    PDEVMODEW pdmListed, pdmCaptured;
+    PPDEVOBJ ppdev;
+    DEVMODEW dm;
+    ULONG i;
+
+    for (i = pGraphicsDevice->cDevModes; i > 0; i--)
+    {
+        pdmListed = pGraphicsDevice->pDevModeList[i - 1].pdm;
+        ASSERT(pdmListed != NULL);
+        if (pdmListed->dmPelsWidth == pdmRefused->dmPelsWidth &&
+            pdmListed->dmPelsHeight == pdmRefused->dmPelsHeight &&
+            pdmListed->dmBitsPerPel == pdmRefused->dmBitsPerPel &&
+            pdmListed->dmDisplayFrequency == pdmRefused->dmDisplayFrequency)
+        {
+            continue;
+        }
+
+        RtlZeroMemory(&dm, sizeof(dm));
+        dm.dmSize = sizeof(dm);
+        dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_BITSPERPEL | DM_DISPLAYFREQUENCY;
+        dm.dmPelsWidth = pdmListed->dmPelsWidth;
+        dm.dmPelsHeight = pdmListed->dmPelsHeight;
+        dm.dmBitsPerPel = pdmListed->dmBitsPerPel;
+        dm.dmDisplayFrequency = pdmListed->dmDisplayFrequency;
+        if (!LDEVOBJ_bProbeAndCaptureDevmode(pGraphicsDevice, &dm, &pdmCaptured, FALSE))
+            continue;
+
+        ppdev = PDEVOBJ_Create(pGraphicsDevice, pdmCaptured, dwAccelerationLevel, LDEV_DEVICE_DISPLAY);
+        ExFreePoolWithTag(pdmCaptured, GDITAG_DEVMODE);
+        if (ppdev)
+        {
+            ERR("'%S' cannot use its stored mode %lux%lux%lu, using %lux%lux%lu\n",
+                pGraphicsDevice->szWinDeviceName,
+                pdmRefused->dmPelsWidth, pdmRefused->dmPelsHeight, pdmRefused->dmBitsPerPel,
+                dm.dmPelsWidth, dm.dmPelsHeight, dm.dmBitsPerPel);
+            return ppdev;
+        }
+    }
+
+    return NULL;
+}
+
 static BOOL
 MDEVOBJ_bDisplayJoins(
     _In_ PGRAPHICS_DEVICE pGraphicsDevice)
@@ -112,6 +161,7 @@ MDEVOBJ_Create(
     PGRAPHICS_DEVICE pGraphicsDevice;
     DEVMODEW dmDefault;
     PDEVMODEW localPdm;
+    DEVMODEW dmRefused;
     ULONG iDevNum = 0;
     ULONG dwAccelerationLevel = 0;
     ULONG iPass = 0;
@@ -196,7 +246,14 @@ MDEVOBJ_Create(
                 }
             }
             ppdev = PDEVOBJ_Create(pGraphicsDevice, localPdm, dwAccelerationLevel, LDEV_DEVICE_DISPLAY);
+            RtlZeroMemory(&dmRefused, sizeof(dmRefused));
+            dmRefused.dmPelsWidth = localPdm->dmPelsWidth;
+            dmRefused.dmPelsHeight = localPdm->dmPelsHeight;
+            dmRefused.dmBitsPerPel = localPdm->dmBitsPerPel;
+            dmRefused.dmDisplayFrequency = localPdm->dmDisplayFrequency;
             ExFreePoolWithTag(localPdm, GDITAG_DEVMODE);
+            if (!ppdev && !pdm)
+                ppdev = MDEVOBJ_CreateFallbackPdev(pGraphicsDevice, &dmRefused, dwAccelerationLevel);
         }
         else
         {
