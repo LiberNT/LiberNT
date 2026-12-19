@@ -1395,7 +1395,7 @@ TestAfdReceivePendingTransition(void)
     ok(Status == STATUS_PENDING, "AFD recv ioctl returned 0x%lx\n", (ULONG)Status);
     if (Status == STATUS_PENDING)
     {
-        ok(Iosb.Information == 0, "AFD recv pending byte count %Iu\n", Iosb.Information);
+        ok(Iosb.Information == 0, "AFD recv pending byte count %Iu\n", (size_t)Iosb.Information);
         Result = send(Server, "x", 1, 0);
         ok(Result == 1, "server send returned %d, error %d\n", Result, WSAGetLastError());
         Wait = WaitForSingleObject(Event, 1000);
@@ -1403,7 +1403,7 @@ TestAfdReceivePendingTransition(void)
         if (Wait == WAIT_OBJECT_0)
         {
             ok(Iosb.Status == STATUS_SUCCESS, "AFD recv final status 0x%lx\n", (ULONG)Iosb.Status);
-            ok(Iosb.Information == 1, "AFD recv byte count %Iu\n", Iosb.Information);
+            ok(Iosb.Information == 1, "AFD recv byte count %Iu\n", (size_t)Iosb.Information);
             ok(Data[0] == 'x', "AFD recv byte 0x%02x\n", (UCHAR)Data[0]);
         }
         else
@@ -1483,7 +1483,7 @@ TestAfdAcceptPendingTransition(void)
                 if (Wait == WAIT_OBJECT_0)
                 {
                     ok(Iosb.Status == STATUS_SUCCESS, "AFD listen final status 0x%lx\n", (ULONG)Iosb.Status);
-                    ok(Iosb.Information != 0, "AFD listen byte count %Iu\n", Iosb.Information);
+                    ok(Iosb.Information != 0, "AFD listen byte count %Iu\n", (size_t)Iosb.Information);
                 }
             }
         }
