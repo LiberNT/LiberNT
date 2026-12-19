@@ -21,6 +21,7 @@ extern void func_NumberFormatting(void);
 extern void func_PackageManager(void);
 extern void func_PdfRenderer(void);
 extern void func_PenDevice(void);
+extern void func_PowerManager(void);
 extern void func_RoRegistration(void);
 extern void func_ToastCallback(void);
 extern void func_ToastHistory(void);
@@ -53,6 +54,7 @@ const struct test winetest_testlist[] =
     { "PackageManager", func_PackageManager },
     { "PdfRenderer", func_PdfRenderer },
     { "PenDevice", func_PenDevice },
+    { "PowerManager", func_PowerManager },
     { "RoRegistration", func_RoRegistration },
     { "ToastCallback", func_ToastCallback },
     { "ToastHistory", func_ToastHistory },
