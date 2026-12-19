@@ -511,19 +511,40 @@ RtlIpv6AddressToStringExA(
     _Inout_ PULONG AddressStringLength)
 {
     WCHAR Buffer[RTLIPV6A2SEX_MAX_LEN];
+    ULONG Length;
+    ULONG OutputSize;
     NTSTATUS Status;
 
     if (!Address || !AddressString || !AddressStringLength)
         return STATUS_INVALID_PARAMETER;
 
-    Status = RtlIpv6AddressToStringExW(Address, ScopeId, Port, Buffer, AddressStringLength);
+    Length = (*AddressStringLength < RTL_NUMBER_OF(Buffer))
+                 ? *AddressStringLength
+                 : RTL_NUMBER_OF(Buffer);
+    Status = RtlIpv6AddressToStringExW(Address, ScopeId, Port, Buffer, &Length);
     if (!NT_SUCCESS(Status))
+    {
+        *AddressStringLength = Length;
         return Status;
+    }
 
-    Status = RtlUnicodeToMultiByteN(AddressString, RTLIPV6A2SEX_MAX_LEN, NULL, Buffer, (*AddressStringLength + 1) * sizeof(WCHAR));
+    ASSERT(Length > 0);
+    ASSERT(Length <= RTL_NUMBER_OF(Buffer));
+    ASSERT(Length <= *AddressStringLength);
+    ASSERT(Buffer[Length - 1] == UNICODE_NULL);
+
+    Status = RtlUnicodeToMultiByteN(AddressString,
+                                    *AddressStringLength,
+                                    &OutputSize,
+                                    Buffer,
+                                    Length * sizeof(WCHAR));
     if (!NT_SUCCESS(Status))
         return STATUS_INVALID_PARAMETER;
 
+    ASSERT(OutputSize == Length);
+    ASSERT(AddressString[OutputSize - 1] == ANSI_NULL);
+
+    *AddressStringLength = OutputSize;
     return STATUS_SUCCESS;
 }
 
