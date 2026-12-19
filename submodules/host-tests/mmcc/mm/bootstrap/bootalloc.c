@@ -48,8 +48,21 @@ int main(int argc, char **argv)
     else if (!strcmp(argv[1], "exhaust"))
     {
         if (!MiKmAllocate(ARENA_BYTES)) return 1;
+        if (MiKmAllocate(0) != NULL) return 1;
         for (Index = 0; Index < 4096; Index++)
             if (MiKmAllocate(ARENA_BYTES) != NULL) return 1;
+    }
+    else if (!strcmp(argv[1], "zero"))
+    {
+        PVOID First = MiKmAllocate(0);
+        PVOID Second = MiKmAllocate(1);
+
+        if (!First || !Second || First == Second) return 1;
+        if (((uintptr_t)First | (uintptr_t)Second) & 15) return 1;
+        if (!MiKmAllocate(ARENA_BYTES - 32) || MiKmAllocate(0)) return 1;
+        MiPoolReady = TRUE;
+        MiKmFree(First);
+        MiKmFree(Second);
     }
     else if (!strcmp(argv[1], "rollback"))
     {
