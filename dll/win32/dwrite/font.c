@@ -4468,7 +4468,7 @@ static HRESULT init_font_data(const struct fontface_desc *desc, DWRITE_FONT_FAMI
         set_en_localizedstring(data->names, faceW);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         WCHAR renamed[255];
 
