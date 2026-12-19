@@ -22,6 +22,7 @@ struct FAKE_TIMER
 static FAKE_TIMER Timers[FAKE_TIMERS];
 static ULONGLONG InterruptMs;
 static ULONGLONG WallStartMs;
+static UINT_PTR FailTimerId = (UINT_PTR)-1;
 
 static ULONGLONG WallMs(void)
 {
@@ -102,6 +103,11 @@ extern "C" UINT_PTR WINAPI SetTimer(HWND Window, UINT_PTR Id, UINT Elapse, TIMER
 
     (void)Window;
     (void)Function;
+    if (Id == FailTimerId)
+    {
+        FailTimerId = (UINT_PTR)-1;
+        return 0;
+    }
     for (Index = 0; Index < FAKE_TIMERS; Index++)
     {
         if (Timers[Index].Armed && Timers[Index].Id == Id)
@@ -185,6 +191,47 @@ static void CheckClockTimer(const CTrayClockWnd &Clock)
     CHECK(Matches);
 }
 
+static void CheckTimerFailure(void)
+{
+    CComObject<CTrayClockWnd> ClockObject;
+    CTrayClockWnd &Clock = ClockObject;
+
+    ZeroMemory(Timers, sizeof(Timers));
+    InterruptMs = 0;
+    WallStartMs = 12 * 3600000ULL;
+    g_TaskbarSettings.bShowSeconds = FALSE;
+    Clock.m_hWnd = (HWND)1;
+
+    /* An early periodic tick must survive a failed switch to the minute boundary. */
+    Clock.IsTimerEnabled = SetTimer(Clock.m_hWnd, ID_TRAYCLOCK_TIMER, 60000, NULL) != 0;
+    CHECK(Clock.IsTimerEnabled);
+    FailTimerId = ID_TRAYCLOCK_TIMER_INIT;
+    CHECK(FireNextTimerBefore(&Clock, 60000));
+    CHECK(FailTimerId == (UINT_PTR)-1);
+    CheckClockTimer(Clock);
+    CHECK(Clock.IsTimerEnabled);
+    CHECK(FireNextTimerBefore(&Clock, 120000));
+    CHECK(Clock.LocalTime.wMinute == 1);
+    CheckClockTimer(Clock);
+    CHECK(Clock.IsInitTimerEnabled);
+
+    /* The boundary timer must keep ticking if switching back fails too. */
+    ZeroMemory(Timers, sizeof(Timers));
+    Clock.IsTimerEnabled = Clock.IsInitTimerEnabled = FALSE;
+    InterruptMs = 0;
+    WallStartMs = 12 * 3600000ULL + 59990;
+    CHECK(Clock.ResetTime());
+    FailTimerId = ID_TRAYCLOCK_TIMER;
+    CHECK(FireNextTimerBefore(&Clock, 10));
+    CHECK(FailTimerId == (UINT_PTR)-1);
+    CHECK(Clock.LocalTime.wMinute == 1);
+    CheckClockTimer(Clock);
+    CHECK(Clock.IsInitTimerEnabled);
+    CHECK(FireNextTimerBefore(&Clock, 20));
+    CheckClockTimer(Clock);
+    CHECK(Clock.IsTimerEnabled);
+}
+
 static void RunMinutes(BOOL ShowSeconds)
 {
     CComObject<CTrayClockWnd> ClockObject;
@@ -220,6 +267,7 @@ int main()
     CheckWindowTimer();
     RunMinutes(FALSE);
     RunMinutes(TRUE);
+    CheckTimerFailure();
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
 }
