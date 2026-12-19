@@ -58,7 +58,7 @@ struct registered_class
 static CRITICAL_SECTION registered_classes_cs = { NULL, -1, 0, 0, 0, 0 };
 static struct list registered_classes = LIST_INIT(registered_classes);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void scm_prune_dead_classes(void);
 
 struct scm_exit_wait
@@ -135,7 +135,7 @@ HRESULT __cdecl irpcss_server_register(handle_t h, const GUID *clsid, unsigned i
 #endif
 
     EnterCriticalSection(&registered_classes_cs);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     scm_prune_dead_classes();
     scm_watch_registrant(entry->process);
 #endif
@@ -155,7 +155,7 @@ static void scm_revoke_class(struct registered_class *_class)
     free(_class);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void scm_prune_dead_classes(void)
 {
     struct registered_class *cur, *next;
