@@ -517,7 +517,7 @@ AddDriverToList(
         DriverDescription,
         ProviderName,
         ManufacturerName,
-        MatchingId,
+        DriverType == SPDIT_CLASSDRIVER ? InfIds : MatchingId,
         DriverDate,
         DriverVersion,
         Rank,
