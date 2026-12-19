@@ -787,6 +787,98 @@ Cleanup:
     if (StageDirectory[0]) RemoveDirectoryW(StageDirectory);
 }
 
+static DWORD
+RunNetworkChild(PCSTR Expected)
+{
+    CHAR Summary[1024];
+    DWORD Error;
+
+    Error = SbxNetworkSummary(Summary, ARRAYSIZE(Summary));
+    if (Error != NO_ERROR)
+        return 0x10000 | Error;
+    return strcmp(Summary, Expected) ? 1 : 0;
+}
+
+static void
+TestNetworkChild(void)
+{
+    PSID Package = NULL, Capability = NULL;
+    SECURITY_CAPABILITIES Capabilities;
+    SID_AND_ATTRIBUTES CapabilityAttr;
+    LPPROC_THREAD_ATTRIBUTE_LIST Attributes = NULL;
+    SIZE_T Size = 0;
+    PROCESS_INFORMATION Info;
+    LPWSTR UserString = UserSidString();
+    WCHAR Application[MAX_PATH] = L"", StageDirectory[MAX_PATH] = L"", Extra[1024];
+    HWINSTA Station = GetProcessWindowStation();
+    HDESK ThreadDesktop = GetThreadDesktop(GetCurrentThreadId());
+    PSECURITY_DESCRIPTOR StationSaved = NULL, DesktopSaved = NULL;
+    CHAR Expected[1024];
+    DWORD Error, ExitCode;
+
+    Error = SbxNetworkSummary(Expected, ARRAYSIZE(Expected));
+    ok(Error == NO_ERROR, "GetAdaptersAddresses failed %lu\n", Error);
+    ok(Expected[0] != ANSI_NULL, "no IPv4 adapter to compare with\n");
+    if (Error != NO_ERROR || Expected[0] == ANSI_NULL || !UserString) goto Cleanup;
+
+    ok(DeriveAppContainerSidFromAppContainerName(PACKAGE_NAME, &Package) == S_OK, "Derive failed\n");
+    Capability = CapabilitySid(SECURITY_CAPABILITY_INTERNET_CLIENT);
+    if (!Package || !Capability) goto Cleanup;
+    StationSaved = GrantPackageWindowObject(Station, Package);
+    DesktopSaved = GrantPackageWindowObject(ThreadDesktop, Package);
+    ok(StationSaved && DesktopSaved, "granting the package the window station and desktop failed %lu\n", GetLastError());
+    if (!StageAppContainerImage(Package, UserString, Application, ARRAYSIZE(Application),
+                                StageDirectory, ARRAYSIZE(StageDirectory)))
+    {
+        ok(0, "failed to stage an AppContainer-readable image: %lu\n", GetLastError());
+        goto Cleanup;
+    }
+
+    CapabilityAttr.Sid = Capability;
+    CapabilityAttr.Attributes = SE_GROUP_ENABLED;
+    Capabilities.AppContainerSid = Package;
+    Capabilities.Capabilities = &CapabilityAttr;
+    Capabilities.CapabilityCount = 1;
+    Capabilities.Reserved = 0;
+
+    InitializeProcThreadAttributeList(NULL, 1, 0, &Size);
+    Attributes = HeapAlloc(GetProcessHeap(), 0, Size);
+    ok(Attributes && InitializeProcThreadAttributeList(Attributes, 1, 0, &Size), "InitializeProcThreadAttributeList failed %lu\n", GetLastError());
+    if (!Attributes) goto Cleanup;
+    ok(UpdateProcThreadAttribute(Attributes, 0, PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES, &Capabilities, sizeof(Capabilities), NULL, NULL),
+       "UpdateProcThreadAttribute(SECURITY_CAPABILITIES) failed %lu\n", GetLastError());
+
+    StringCchPrintfW(Extra, ARRAYSIZE(Extra), L"%S", Expected);
+    ok(SbxSpawnChildExecutable(Application, StageDirectory, "AppContainer", "acnet",
+                               Extra, NULL, Attributes, 0, &Info),
+       "CreateProcess(AppContainer network child) failed %lu\n", GetLastError());
+    if (Info.hProcess)
+    {
+        HANDLE ChildToken = NULL;
+        DWORD Value = 0, Length;
+
+        if (OpenProcessToken(Info.hProcess, TOKEN_QUERY, &ChildToken))
+        {
+            ok(GetTokenInformation(ChildToken, TokenIsAppContainer, &Value, sizeof(Value), &Length) && Value == 1,
+               "network child token is not an AppContainer\n");
+            CloseHandle(ChildToken);
+        }
+        ExitCode = SbxWaitChild(&Info);
+        ok(ExitCode == 0, "AppContainer child: GetAdaptersAddresses answered 0x%lx, expected adapters %s\n",
+           ExitCode, Expected);
+    }
+
+Cleanup:
+    RestoreWindowObject(ThreadDesktop, DesktopSaved);
+    RestoreWindowObject(Station, StationSaved);
+    if (Attributes) { DeleteProcThreadAttributeList(Attributes); HeapFree(GetProcessHeap(), 0, Attributes); }
+    if (UserString) LocalFree(UserString);
+    if (Capability) FreeSid(Capability);
+    if (Package) LocalFree(Package);
+    if (Application[0]) DeleteFileW(Application);
+    if (StageDirectory[0]) RemoveDirectoryW(StageDirectory);
+}
+
 static LPPROC_THREAD_ATTRIBUTE_LIST
 CreateTortureAttributes(
     _In_ PSECURITY_CAPABILITIES Capabilities,
@@ -1008,6 +1100,8 @@ START_TEST(AppContainer)
         ExitProcess(RunChild(FALSE, Arguments[4]));
     if (SbxIsChild(Arguments, Count, "lpacdesk") && Count >= 5)
         ExitProcess(RunChild(TRUE, Arguments[4]));
+    if (SbxIsChild(Arguments, Count, "acnet") && Count >= 5)
+        ExitProcess(RunNetworkChild(Arguments[4]));
 
     ok(pNtCreateLowBoxToken != NULL, "NtCreateLowBoxToken not exported\n");
     TestDerive();
@@ -1024,6 +1118,7 @@ START_TEST(AppContainer)
             TestRegistryLocationAsLowBox(ProfileSid);
             TestChild(FALSE);
             TestChild(TRUE);
+            TestNetworkChild();
             TestConcurrentCompositeChildren(ProfileSid);
             LocalFree(ProfileSid);
         }

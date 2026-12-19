@@ -17,6 +17,7 @@ list(APPEND SOURCE
     Uipi.c)
 
 list(APPEND PCH_SKIP_SOURCE
+    NetworkSummary.c
     testlist.c)
 
 add_executable(sandbox_apitest
@@ -39,7 +40,7 @@ add_executable(sandbox_imagechild
 
 target_link_libraries(sandbox_apitest wine ${PSEH_LIB})
 set_module_type(sandbox_apitest win32cui)
-add_importlibs(sandbox_apitest advapi32 user32 gdi32 userenv ole32 msvcrt kernel32 ntdll)
+add_importlibs(sandbox_apitest advapi32 user32 gdi32 userenv ole32 iphlpapi msvcrt kernel32 ntdll)
 add_pch(sandbox_apitest precomp.h "${PCH_SKIP_SOURCE}")
 add_dependencies(sandbox_apitest sandbox_helper sandbox_unsigned sandbox_imagechild sandbox_imagedll)
 
