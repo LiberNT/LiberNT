@@ -2657,6 +2657,17 @@ static GpStatus antialias_fill_path(GpGraphics *graphics, GpBrush *brush, GpPath
     if (status != Ok)
         goto done;
 
+    /* The mask samples pixel x over [x, x+1); outside the half offset modes pixel centers are integers. */
+    if (graphics->pixeloffset != PixelOffsetModeHalf &&
+        graphics->pixeloffset != PixelOffsetModeHighQuality)
+    {
+        for (i = 0; i < path->pathdata.Count; i++)
+        {
+            points[i].X += 0.5f;
+            points[i].Y += 0.5f;
+        }
+    }
+
     min_x = max_x = points[0].X;
     min_y = max_y = points[0].Y;
     for (i = 1; i < path->pathdata.Count; i++)
