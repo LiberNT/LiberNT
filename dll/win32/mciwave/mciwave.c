@@ -465,7 +465,7 @@ static DWORD create_tmp_file(HMMIO* hFile, LPWSTR* pszTmpFileName)
     }
 
     *pszTmpFileName = calloc(1, MAX_PATH * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!*pszTmpFileName) {
         WARN("can't allocate temp file name!\n");
         return MCIERR_OUT_OF_MEMORY;
@@ -474,7 +474,7 @@ static DWORD create_tmp_file(HMMIO* hFile, LPWSTR* pszTmpFileName)
     if (!GetTempFileNameW(szTmpPath, szPrefix, 0, *pszTmpFileName)) {
         WARN("can't retrieve temp file name!\n");
         free(*pszTmpFileName);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         *pszTmpFileName = NULL;
 #endif
         return MCIERR_FILE_NOT_FOUND;
@@ -491,7 +491,7 @@ static DWORD create_tmp_file(HMMIO* hFile, LPWSTR* pszTmpFileName)
             WARN("can't create file=%s!\n", debugstr_w(*pszTmpFileName));
             /* temporary file could not be created. clean filename. */
             free(*pszTmpFileName);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             *pszTmpFileName = NULL;
 #endif
             dwRet = MCIERR_FILE_NOT_FOUND;
