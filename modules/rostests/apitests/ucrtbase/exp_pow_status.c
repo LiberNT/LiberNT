@@ -184,10 +184,11 @@ static ULONGLONG Call(const ROW *Row)
     return 0;
 }
 
-static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, unsigned int *Status)
+static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, unsigned int *Status, int *Error)
 {
     *Expected = Row->Expected;
     *Status = Row->Status;
+    *Error = Row->Errno;
 
 #ifdef _M_IX86
     /* The x86 headers define expf and powf inline over exp and pow: widening a signaling NaN quiets it and raises invalid */
@@ -201,6 +202,29 @@ static void ExpectedFor(const ROW *Row, ULONGLONG *Expected, unsigned int *Statu
     /* A subnormal float result returns through st(0), and loading it there raises the denormal exception */
     if (Row->Function == Exp2F && (Row->X == F_M140 || Row->X == F_M1405))
         *Status |= _SW_DENORMAL;
+
+    /* Measured on Windows 11 WoW64: the x87 paths diverge from the SSE2 behavior the rows pin.
+       exp2 with a subnormal double result raises only the denormal load exception. */
+    if (Row->Function == Exp2 && (Row->X == D_M1074 || Row->X == D_M1030))
+        *Status &= ~(_SW_UNDERFLOW | _SW_INEXACT);
+    /* exp2f with a subnormal float result raises denormal and inexact but not underflow */
+    if (Row->Function == Exp2F && Row->X == F_M1405)
+        *Status &= ~_SW_UNDERFLOW;
+    /* A hard underflow to zero raises underflow and inexact and sets ERANGE */
+    if ((Row->Function == Exp2 && Row->X == D_M1080) ||
+        (Row->Function == Exp2F && (Row->X == F_M150 || Row->X == F_M160)))
+    {
+        *Status |= _SW_UNDERFLOW | _SW_INEXACT;
+        *Error = ERANGE;
+    }
+    /* The x87 f2xm1 path signals invalid for a signaling NaN input */
+    if (Row->Function == Exp && Row->X == D_SNAN)
+        *Status |= _SW_INVALID;
+    /* The x87 fyl2x/frndint pow sequence leaves inexact raised even for quiet NaN inputs */
+    if (Row->Function == Pow &&
+        ((Row->X == D_QNAN && (Row->Y == D_ZERO || Row->Y == D_TWO)) ||
+         (Row->X == D_SNAN && Row->Y == D_TWO)))
+        *Status |= _SW_INEXACT;
 #endif
 
     *Status &= STATUS_MASK;
@@ -211,13 +235,13 @@ START_TEST(exp_pow_status)
     unsigned int Index;
     unsigned int Status, ExpectedStatus;
     ULONGLONG Result, Expected;
-    int Error;
+    int Error, ExpectedErrno;
 
     for (Index = 0; Index < ARRAYSIZE(Rows); Index++)
     {
         const ROW *Row = &Rows[Index];
 
-        ExpectedFor(Row, &Expected, &ExpectedStatus);
+        ExpectedFor(Row, &Expected, &ExpectedStatus, &ExpectedErrno);
         _clearfp();
         errno = ERRNO_KEPT;
         Result = Call(Row);
@@ -226,7 +250,7 @@ START_TEST(exp_pow_status)
         _clearfp();
 
         ok(Result == Expected, "%s returned %#I64x, expected %#I64x\n", Row->Name, Result, Expected);
-        ok(Error == Row->Errno, "%s set errno to %d, expected %d\n", Row->Name, Error, Row->Errno);
+        ok(Error == ExpectedErrno, "%s set errno to %d, expected %d\n", Row->Name, Error, ExpectedErrno);
         ok(Status == ExpectedStatus, "%s raised %#x, expected %#x\n", Row->Name, Status, ExpectedStatus);
     }
 }
