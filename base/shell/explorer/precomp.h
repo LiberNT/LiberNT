@@ -334,10 +334,6 @@ ShellTrayNotifyWindow(HWND hwndTray)
         Win32DbgPrint(__FILE__, __LINE__, "ASSERTION %s FAILED!\n", #cond); \
         } while (0)
 
-extern HINSTANCE hExplorerInstance;
-extern HANDLE hProcessHeap;
-extern HKEY hkExplorer;
-extern BOOL bExplorerIsShell;
 
 /*
  * explorer.c
@@ -467,92 +463,10 @@ TrayProcessMessages(IN OUT ITrayWindow *Tray);
 VOID
 TrayMessageLoop(IN OUT ITrayWindow *Tray);
 
-/*
- * settings.c
- */
+#include "host/host.h"
 
-enum TrayIconsMode
-{
-    TIM_Default,
-    TIM_NeverCompact,
-    TIM_AlwaysCompact,
-    TIM_Max = TIM_AlwaysCompact
-};
 
-typedef struct _TW_STUCKRECTS2
-{
-    DWORD cbSize;
-    LONG Unknown;
-    union
-    {
-        DWORD dwFlags;
-        struct
-        {
-            DWORD AutoHide : 1;
-            DWORD AlwaysOnTop : 1;
-            DWORD SmSmallIcons : 1; // Start menu Small Icons
-            DWORD HideClock : 1;
-        };
-    };
-    DWORD Position;
-    SIZE Size;
-    RECT Rect;
-} TW_STRUCKRECTS2, *PTW_STUCKRECTS2;
 
-struct TaskbarSettings
-{
-    BOOL bLock;
-    BOOL bGroupButtons;
-    BOOL bShowSeconds;
-    BOOL bPreferDate;
-    BOOL bHideInactiveIcons;
-    BOOL bSmallIcons;
-    TrayIconsMode eCompactTrayIcons;
-    BOOL bShowDesktopButton;
-    TW_STRUCKRECTS2 sr;
-
-    BOOL Load();
-    BOOL Save();
-    inline BOOL UseCompactTrayIcons()
-    {
-        switch (eCompactTrayIcons)
-        {
-            case TIM_NeverCompact:
-                return FALSE;
-            case TIM_AlwaysCompact:
-                return TRUE;
-            default:
-                return bSmallIcons;
-        }
-    }
-};
-
-extern TaskbarSettings g_TaskbarSettings;
-
-/*
- * shellservice.cpp
- */
-HRESULT InitShellServices(HDPA * phdpa);
-HRESULT ShutdownShellServices(HDPA hdpa);
-
-/*
- * startup.cpp
- */
-
-VOID ReleaseStartupMutex();
-VOID ProcessRunOnceItems();
-BOOL DoStartStartupItems(ITrayWindow *Tray);
-INT ProcessStartupItems();
-static inline VOID DoFinishStartupItems() { ReleaseStartupMutex(); }
-
-/*
- * desktop.cpp
- */
-HANDLE
-DesktopCreateWindow(IN OUT ITrayWindow *Tray);
-
-VOID
-DesktopDestroyShellWindow(IN HANDLE hDesktop);
 
 
 /*
