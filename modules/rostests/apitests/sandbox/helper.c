@@ -26,6 +26,7 @@
 #define CHILD_API_MISSING 0x2000
 #define CHILD_MITIGATION_NOT_ENFORCED 0x4000
 #define CHILD_WRONG_MITIGATION_ERROR 0x8000
+#define CHILD_SIGNATURE_CHILD_CREATION_FAILED 0x10000000
 
 #define CHILD_UIPI_BLOCKED_POSTED 0x00010000
 #define CHILD_UIPI_WRONG_ERROR 0x00020000
@@ -281,6 +282,38 @@ CheckChildCreationDenied(
         HelperFail(Failures, CHILD_WRONG_DENIAL_ERROR, Description, Error);
 }
 
+static VOID
+CheckChildCreationAllowed(
+    _Inout_ PDWORD Failures,
+    _Inout_ PWSTR CommandLine,
+    _In_ PCSTR Description)
+{
+    PROCESS_INFORMATION Info;
+    STARTUPINFOW Startup;
+    DWORD ExitCode = 0, Wait;
+
+    ZeroMemory(&Startup, sizeof(Startup));
+    Startup.cb = sizeof(Startup);
+    ZeroMemory(&Info, sizeof(Info));
+    SetLastError(0xdeadbeef);
+    if (!CreateProcessW(NULL, CommandLine, NULL, NULL, FALSE, CREATE_NO_WINDOW,
+                        NULL, NULL, &Startup, &Info))
+    {
+        HelperFail(Failures, CHILD_SIGNATURE_CHILD_CREATION_FAILED, Description, GetLastError());
+        return;
+    }
+
+    Wait = WaitForSingleObject(Info.hProcess, 5000);
+    if (Wait != WAIT_OBJECT_0 || !GetExitCodeProcess(Info.hProcess, &ExitCode) || ExitCode != 0)
+    {
+        TerminateProcess(Info.hProcess, 0);
+        HelperFail(Failures, CHILD_SIGNATURE_CHILD_CREATION_FAILED, Description,
+                   Wait != WAIT_OBJECT_0 ? Wait : ExitCode);
+    }
+    CloseHandle(Info.hThread);
+    CloseHandle(Info.hProcess);
+}
+
 static DWORD
 RunChildPolicyChild(VOID)
 {
@@ -318,9 +351,9 @@ RunChildPolicyChild(VOID)
 static DWORD
 RunSignatureChild(VOID)
 {
-    DWORD Failures = 0, Error;
+    DWORD Failures = 0, Error, Length;
     PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY Policy;
-    WCHAR Path[MAX_PATH], *FileName;
+    WCHAR Path[MAX_PATH], *FileName, CommandLine[MAX_PATH * 2];
     HMODULE Module;
 
     ZeroMemory(&Policy, sizeof(Policy));
@@ -332,8 +365,14 @@ RunSignatureChild(VOID)
                    "GetProcessMitigationPolicy(Signature)", GetLastError());
     }
 
-    if (!GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path)))
-        return Failures | CHILD_UNSIGNED_DLL_LOADED;
+    Length = GetModuleFileNameW(NULL, Path, ARRAYSIZE(Path));
+    if (!Length || Length >= ARRAYSIZE(Path))
+        return Failures | CHILD_UNSIGNED_DLL_LOADED | CHILD_SIGNATURE_CHILD_CREATION_FAILED;
+
+    if (FAILED(StringCchPrintfW(CommandLine, ARRAYSIZE(CommandLine),
+                                 L"\"%s\" Mitigations child noop", Path)))
+        return Failures | CHILD_SIGNATURE_CHILD_CREATION_FAILED;
+
     FileName = wcsrchr(Path, L'\\');
     if (!FileName || FAILED(StringCchCopyW(FileName + 1,
                                            ARRAYSIZE(Path) - (FileName + 1 - Path),
@@ -354,6 +393,9 @@ RunSignatureChild(VOID)
         HelperFail(&Failures, CHILD_WRONG_SIGNATURE_ERROR,
                    "unsigned DLL rejection error", Error);
     }
+
+    CheckChildCreationAllowed(&Failures, CommandLine,
+                              "unsigned child process creation was blocked by signature policy");
 
     if (!GetSystemDirectoryW(Path, ARRAYSIZE(Path)) ||
         FAILED(StringCchCatW(Path, ARRAYSIZE(Path), L"\\version.dll")))

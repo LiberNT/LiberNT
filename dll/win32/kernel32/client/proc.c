@@ -3423,6 +3423,7 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     USHORT ImageMachine;
     ULONG ParameterFlags, PrivilegeValue, HardErrorMode, ErrorResponse;
     ULONG_PTR ErrorParameters[2];
+    BOOLEAN RetrySignatureImage;
     BOOLEAN InJob, SaferNeeded, UseLargePages, HavePrivilege;
     BOOLEAN QuerySection, SkipSaferAndAppCompat;
     CONTEXT Context;
@@ -4205,11 +4206,24 @@ StartScan:
         }
     }
 
+    /* A parent-only signature policy can prevent opening an image section
+       here. Keep the original status until both launch policy checks finish. */
+    RetrySignatureImage = FALSE;
+    if (Status == STATUS_INVALID_IMAGE_HASH)
+    {
+        PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY SignaturePolicy;
+
+        RetrySignatureImage =
+            GetProcessMitigationPolicy(GetCurrentProcess(), ProcessSignaturePolicy,
+                                       &SignaturePolicy, sizeof(SignaturePolicy)) &&
+            SignaturePolicy.MicrosoftSignedOnly;
+    }
+
     /* Did we already do these checks? */
     if (!SkipSaferAndAppCompat)
     {
         /* Is everything OK so far, OR do we have an non-MZ, non-DOS app? */
-        if ((NT_SUCCESS(Status)) ||
+        if (RetrySignatureImage || NT_SUCCESS(Status) ||
             ((Status == STATUS_INVALID_IMAGE_NOT_MZ) &&
             !(BaseIsDosApplication(&PathName, Status))))
         {
@@ -4312,7 +4326,7 @@ StartScan:
 
             default:
                 /* Any other error codes we also don't */
-                if (!NT_SUCCESS(Status))
+                if (!NT_SUCCESS(Status) && !RetrySignatureImage)
                 {
                     SaferNeeded = FALSE;
                 }
@@ -4350,6 +4364,11 @@ StartScan:
             }
         }
     }
+
+    /* There is no local section to query. Let the native process creation
+       path validate the child image with the checked token and appcompat data. */
+    if (RetrySignatureImage)
+        goto PrepareChildCommandLine;
 
     ImageError = ERROR_BAD_EXE_FORMAT;
     if ((sizeof(PVOID) > sizeof(ULONG)) &&
@@ -5037,6 +5056,7 @@ StartScan:
         goto AppNameRetry;
     }
 
+PrepareChildCommandLine:
     /* Insert quotes if needed */
     if ((QuotesNeeded) || (CmdLineIsAppName))
     {
