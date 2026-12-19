@@ -4,11 +4,14 @@
 # PURPOSE:     Check the native BasicRender prefab before staging its DLLs
 # COPYRIGHT:   Copyright 2026 LiberNT
 
+import argparse
 import hashlib
 import json
 import struct
 import sys
 from pathlib import Path
+
+from arm64x_link import hybrid_image_error
 
 
 DRIVERS = {"mesa_swcore.dll", "softgpud3d.dll", "softgpud3d12.dll",
@@ -16,7 +19,7 @@ DRIVERS = {"mesa_swcore.dll", "softgpud3d.dll", "softgpud3d12.dll",
 MACHINES = {"amd64": (0x8664, 0x20B), "arm64": (0xAA64, 0x20B), "i386": (0x14C, 0x10B)}
 
 
-def validate(root, arch):
+def validate(root, arch, require_arm64x=False):
     manifest = json.loads((root / "payload.json").read_bytes())
     if manifest["layout"] != "swcore-v1" or manifest["arch"] != arch:
         raise ValueError(f"expected a swcore-v1 prefab for {arch}")
@@ -41,13 +44,22 @@ def validate(root, arch):
             if (data[:2] != b"MZ" or signature != b"PE\0\0" or not flags & 0x2000
                     or (machine, magic) != MACHINES[arch]):
                 raise ValueError(f"not a {arch} DLL: {name}")
+            if require_arm64x:
+                error = hybrid_image_error(root / name)
+                if error:
+                    raise ValueError(f"expected an ARM64X DLL: {name}: {error}")
     icd = json.loads((root / "system32/lvp_icd.json").read_bytes())
     if icd["ICD"]["library_path"] != "vulkan_lvp.dll":
         raise ValueError("unexpected Lavapipe ICD path")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("root", type=Path)
+    parser.add_argument("arch", choices=MACHINES)
+    parser.add_argument("--require-arm64x", action="store_true")
+    args = parser.parse_args()
     try:
-        validate(Path(sys.argv[1]), sys.argv[2])
+        validate(args.root, args.arch, args.require_arm64x)
     except (ValueError, KeyError, OSError, TypeError, struct.error) as exc:
         sys.exit(f"Invalid BasicRender prefab: {exc}")

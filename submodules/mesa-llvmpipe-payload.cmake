@@ -78,9 +78,14 @@ if(EXISTS "${_payload_extract}/payload.json")
         endif()
         set(_validator "${REACTOS_SOURCE_DIR}/sdk/tools/validate_softgpu.py")
         find_program(_softgpu_python NAMES python3 python REQUIRED NO_CMAKE_FIND_ROOT_PATH)
-        execute_process(COMMAND "${_softgpu_python}" "${_validator}" "${_payload_extract}" "${ARCH}"
+        set(_softgpu_options)
+        if(ARCH STREQUAL "arm64" AND ENABLE_FEX_ARM64EC)
+            list(APPEND _softgpu_options --require-arm64x)
+        endif()
+        execute_process(COMMAND "${_softgpu_python}" -B "${_validator}" "${_payload_extract}" "${ARCH}" ${_softgpu_options}
                         COMMAND_ERROR_IS_FATAL ANY)
-        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_validator}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                     "${_validator}" "${REACTOS_SOURCE_DIR}/sdk/tools/arm64x_link.py")
         set(MESA_SWCORE_BUILTIN TRUE)
         string(JSON MESA_LLVMPIPE_PAYLOAD_RELEASE GET "${_manifest}" release)
         add_cd_file(FILE "${_payload_extract}/system32/mesa_swcore.dll" DESTINATION reactos/system32 FOR all)

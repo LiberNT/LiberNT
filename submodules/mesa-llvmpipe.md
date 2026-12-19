@@ -72,6 +72,14 @@ in SysWOW64. It registers the 32-bit OpenGL ICD separately and includes
 both sets of DLLs in the code integrity catalogue. This option does not
 enable an instruction translator or supply an ARM64EC driver.
 
+For ARM64 with `ENABLE_FEX_ARM64EC=ON`, use an `arm64` shared package
+produced with `MESA_ARM64EC_BUILD_DIR` (see Mesa's `cmake/README.md`).
+The installer input check requires ARM64X metadata and the AMD64 machine
+relocation in the core and each entry DLL. A native-only ARM64 package
+is suitable only with the emulator option off. Native and x64 applications
+use the same five System32 files; x86 applications still need the separate
+i386 package in SysWOW64. Neither ZIP supplies the Vulkan loader.
+
 ### Installed systems with older payloads
 
 On an installed AMD64 system with a basic display adapter, select

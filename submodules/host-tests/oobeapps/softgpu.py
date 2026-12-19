@@ -6,6 +6,7 @@
 import hashlib
 import json
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -127,6 +128,8 @@ class BasicRender(unittest.TestCase):
             if not graphics and not line.startswith("LLVMpipe."):
                 expected.append(line)
         root = Path(images["preinstall"][core]).parent
+        arch = cache["ARCH:STRING"]
+        validate(root.parent, arch, arch == "arm64" and cache.get("ENABLE_FEX_ARM64EC:BOOL") == "ON")
         catalog = (build / f"sdk/lib/ci/catalog-{config}.txt").read_text().splitlines()
         if wow_zip:
             wow_root = Path(images["preinstall"][wow + "mesa_swcore.dll"]).parent
@@ -185,6 +188,29 @@ class BasicRender(unittest.TestCase):
             (root / "system32/mesa_swcore.dll").unlink()
             with self.assertRaisesRegex(ValueError, "file set"):
                 validate(root, "amd64")
+
+    def test_native_only_arm64(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "system32").mkdir()
+            (root / "licenses").mkdir()
+            image = bytearray(512)
+            image[:2] = b"MZ"
+            struct.pack_into("<I", image, 0x3c, 0x80)
+            struct.pack_into("<4sH14xHHH", image, 0x80, b"PE\0\0", 0xaa64, 240, 0x2000, 0x20b)
+            for name in ("mesa_swcore", "softgpud3d", "softgpud3d12", "mesa_llvmpipe", "vulkan_lvp"):
+                (root / f"system32/{name}.dll").write_bytes(image)
+            (root / "system32/lvp_icd.json").write_text('{"ICD":{"library_path":"vulkan_lvp.dll"}}')
+            for name in ("LLVM-LICENSE.TXT", "Mesa-LICENSE.rst", "DirectX-Headers-LICENSE.txt"):
+                (root / "licenses" / name).write_bytes(b"fixture")
+            files = {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                     for p in root.rglob("*") if p.is_file()}
+            (root / "payload.json").write_text(json.dumps({"layout": "swcore-v1", "arch": "arm64", "files": files}))
+            validate(root, "arm64")
+            command = [sys.executable, source / "sdk/tools/validate_softgpu.py", root, "arm64", "--require-arm64x"]
+            result = subprocess.run(command, capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("ARM64X", result.stderr)
 
 
 if __name__ == "__main__":
