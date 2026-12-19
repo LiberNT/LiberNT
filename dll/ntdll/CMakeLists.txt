@@ -77,6 +77,7 @@ elseif(ARCH STREQUAL "amd64")
     list(APPEND ASM_SOURCE
         dispatch/amd64/dispatch.S
         compat/amd64/msys2.S)
+    list(APPEND SOURCE dispatch/amd64/callback.c)
 elseif(ARCH STREQUAL "arm")
     list(APPEND ASM_SOURCE dispatch/arm/dispatch.S)
 elseif(ARCH STREQUAL "arm64")

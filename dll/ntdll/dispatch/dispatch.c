@@ -101,6 +101,7 @@ KiUserCallbackDispatcher(ULONG Index,
                          PVOID Argument,
                          ULONG ArgumentLength)
 {
+    /* TODO: an exception leaving the callback goes to the process unhandled exception filter, as KiUserCallbackDispatcherHandler does on amd64 */
     /* Return with the result of the callback function */
     USER_CALL *KernelCallbackTable = NtCurrentPeb()->KernelCallbackTable;
     ZwCallbackReturn(NULL,
