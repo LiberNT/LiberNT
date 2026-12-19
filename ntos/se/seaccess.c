@@ -136,3 +136,27 @@ SeDeleteAccessState(
 }
 
 /* EOF */
+
+NTSTATUS
+NTAPI
+NtCompareSigningLevels(
+    _In_ SE_SIGNING_LEVEL FirstSigningLevel,
+    _In_ SE_SIGNING_LEVEL SecondSigningLevel)
+{
+    static const USHORT AcceptedLevels[] =
+    {
+        0x0001, 0x0003, 0x020f, 0x000b,
+        0x021f, 0x027f, 0x025f, 0x028f,
+        0x037f, 0x0003, 0x0003, 0x0b7f,
+        0x13ff, 0x0003, 0x53ff, 0x0003,
+    };
+
+    if (FirstSigningLevel >= RTL_NUMBER_OF(AcceptedLevels) ||
+        SecondSigningLevel >= RTL_NUMBER_OF(AcceptedLevels))
+    {
+        return STATUS_INVALID_IMAGE_HASH;
+    }
+
+    return (AcceptedLevels[FirstSigningLevel] & (1U << SecondSigningLevel)) != 0
+           ? STATUS_SUCCESS : STATUS_INVALID_IMAGE_HASH;
+}
