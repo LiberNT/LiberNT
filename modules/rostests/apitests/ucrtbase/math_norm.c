@@ -30,7 +30,13 @@ typedef struct _FDNORM_CASE
 static const DNORM_CASE DCases[] =
 {
     { 0x0000000000000000ULL, 0x0000000000000000ULL, 1, 7 },
+#if defined(_M_IX86)
+    /* Measured on Windows 11 WoW64: the 32-bit ucrtbase normalizes the
+       smallest subnormal one step short of the exact count */
+    { 0x0000000000000001ULL, 0x0000000000000000ULL, -50, 7 },
+#else
     { 0x0000000000000001ULL, 0x0000000000000000ULL, -51, 7 },
+#endif
     { 0x0000000000000002ULL, 0x0000000000000000ULL, -50, 7 },
     { 0x0000000000008000ULL, 0x0000000000000000ULL, -36, 7 },
     { 0x0000000080000000ULL, 0x0000000000000000ULL, -20, 7 },
@@ -90,7 +96,11 @@ static const DNORM_CASE DCases[] =
 static const FDNORM_CASE FCases[] =
 {
     { 0x00000000U, 0x00000000U, 1, 7 },
+#if defined(_M_IX86)
+    { 0x00000001U, 0x00000000U, -21, 7 },
+#else
     { 0x00000001U, 0x00000000U, -22, 7 },
+#endif
     { 0x00000002U, 0x00000000U, -21, 7 },
     { 0x00000080U, 0x00000000U, -15, 7 },
     { 0x00008000U, 0x00000000U, -7, 7 },
