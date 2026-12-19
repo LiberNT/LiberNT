@@ -3279,8 +3279,7 @@ int WINAPI LookupIconIdFromDirectory(
            fIcon ? GetSystemMetrics(SM_CYICON) : GetSystemMetrics(SM_CYCURSOR), fIcon ? 0 : LR_MONOCHROME );
 }
 
-/* Upscaling costs twice as much as downscaling. Compare only the
- * completed scores, including when resolving ties by color depth. */
+/* Upscaling costs twice as much as downscaling. */
 static LONGLONG
 CURSORICON_SizePenalty(WORD size, INT desired)
 {
@@ -3299,11 +3298,9 @@ int WINAPI LookupIconIdFromDirectoryEx(
 {
     WORD bppDesired;
     CURSORICONDIR* dir = (CURSORICONDIR*)presbits;
-    CURSORICONDIRENTRY* entry;
-    int i, numMatch = 0, iIndex = -1;
-    WORD width, height, BitCount = 0;
-    BOOL notPaletted = FALSE;
-    LONGLONG bestScore = 0, score;
+    int i, best = -1;
+    WORD bestDepth = 0;
+    LONGLONG bestScore = 0;
 
     TRACE("%p, %x, %i, %i, %x.\n", presbits, fIcon, cxDesired, cyDesired, Flags);
 
@@ -3327,101 +3324,49 @@ int WINAPI LookupIconIdFromDirectoryEx(
         if(!cyDesired)
             cyDesired = Flags & LR_DEFAULTSIZE ? GetSystemMetrics(fIcon ? SM_CYICON : SM_CYCURSOR) : 256;
 
-        /* Find the best match for the desired size */
-        for(i = 0; i < dir->idCount; i++)
+        /* Windows 11 weighs depth together with dimensions. Cursor
+         * selection uses the width alone for the size component. */
+        for (i = 0; i < dir->idCount; ++i)
         {
-            entry = &dir->idEntries[i];
-            width = fIcon ? entry->ResInfo.icon.bWidth : entry->ResInfo.cursor.wWidth;
-            /* Height is twice as big in cursor resources */
-            height = fIcon ? entry->ResInfo.icon.bHeight : entry->ResInfo.cursor.wHeight/2;
-            /* 0 represents 256 */
-            if(!width) width = 256;
-            if(!height) height = 256;
-            /* Calculate the "score" (lower is better) */
-            score = CURSORICON_SizePenalty(width, cxDesired) + CURSORICON_SizePenalty(height, cyDesired);
-            if (numMatch && score > bestScore)
-                continue;
-            if (numMatch && score == bestScore)
+            const CURSORICONDIRENTRY *entry = &dir->idEntries[i];
+            WORD width = fIcon ? entry->ResInfo.icon.bWidth : entry->ResInfo.cursor.wWidth;
+            WORD depth = entry->wBitCount;
+            LONGLONG score = CURSORICON_SizePenalty(width ? width : 256, cxDesired);
+
+            if (fIcon)
             {
-                if(entry->wBitCount > BitCount)
-                    BitCount = entry->wBitCount;
-                numMatch++;
-                continue;
+                WORD height = entry->ResInfo.icon.bHeight;
+                score += CURSORICON_SizePenalty(height ? height : 256, cyDesired);
             }
-            iIndex = i;
-            numMatch = 1;
-            bestScore = score;
-            BitCount = entry->wBitCount;
-        }
 
-        if(numMatch == 1)
-        {
-            /* Only one entry fits the asked dimensions */
-            _SEH2_YIELD(return dir->idEntries[iIndex].wResId);
-        }
-
-        /* Avoid paletted icons on non-paletted device */
-        if (bppDesired > 8 && BitCount > 8)
-            notPaletted = TRUE;
-
-        BitCount = 0;
-        iIndex = -1;
-        /* Now find the entry with the best depth */
-        for(i = 0; i < dir->idCount; i++)
-        {
-            entry = &dir->idEntries[i];
-            width = fIcon ? entry->ResInfo.icon.bWidth : entry->ResInfo.cursor.wWidth;
-            height = fIcon ? entry->ResInfo.icon.bHeight : entry->ResInfo.cursor.wHeight/2;
-            /* 0 represents 256 */
-            if(!width) width = 256;
-            if(!height) height = 256;
-            /* Check if this is the best match we had */
-            score = CURSORICON_SizePenalty(width, cxDesired) + CURSORICON_SizePenalty(height, cyDesired);
-            if(score != bestScore)
-                continue;
-            /* Exact match? */
-            if(entry->wBitCount == bppDesired)
-                _SEH2_YIELD(return entry->wResId);
-            /* We take the highest possible but smaller  than the display depth */
-            if((entry->wBitCount > BitCount) && (entry->wBitCount < bppDesired))
+            if (!depth)
             {
-                /* Avoid paletted icons on non paletted devices */
-                if ((entry->wBitCount <= 8) && notPaletted)
-                    continue;
-                iIndex = i;
-                BitCount = entry->wBitCount;
+                BYTE colors = fIcon ? entry->ResInfo.icon.bColorCount : 0;
+
+                /* An unspecified palette size stands for 256 colors. */
+                if (!colors)
+                    depth = 8;
+                else if (colors >= 16)
+                    depth = 4;
+                else if (colors >= 8)
+                    depth = 3;
+                else if (colors >= 4)
+                    depth = 2;
+                else
+                    depth = 1;
+            }
+
+            score += 2LL * abs((INT)depth - bppDesired);
+            if (best < 0 || score < bestScore || (score == bestScore && depth > bestDepth))
+            {
+                best = i;
+                bestScore = score;
+                bestDepth = depth;
             }
         }
 
-        if(iIndex >= 0)
-            _SEH2_YIELD(return dir->idEntries[iIndex].wResId);
-
-        /* No inferior or equal depth available. Get the smallest bigger one */
-        BitCount = 0xFFFF;
-        iIndex = -1;
-        for(i = 0; i < dir->idCount; i++)
-        {
-            entry = &dir->idEntries[i];
-            width = fIcon ? entry->ResInfo.icon.bWidth : entry->ResInfo.cursor.wWidth;
-            height = fIcon ? entry->ResInfo.icon.bHeight : entry->ResInfo.cursor.wHeight/2;
-            /* 0 represents 256 */
-            if(!width) width = 256;
-            if(!height) height = 256;
-            /* Check if this is the best match we had */
-            score = CURSORICON_SizePenalty(width, cxDesired) + CURSORICON_SizePenalty(height, cyDesired);
-            if(score != bestScore)
-                continue;
-            /* Check the bit depth */
-            if(entry->wBitCount < BitCount)
-            {
-                if((entry->wBitCount <= 8) && notPaletted)
-                    continue;
-                iIndex = i;
-                BitCount = entry->wBitCount;
-            }
-        }
-        if (iIndex >= 0)
-            _SEH2_YIELD(return dir->idEntries[iIndex].wResId);
+        if (best >= 0)
+            _SEH2_YIELD(return dir->idEntries[best].wResId);
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
