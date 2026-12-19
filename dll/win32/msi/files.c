@@ -313,7 +313,29 @@ static BOOL file_hash_matches( MSIPACKAGE *package, MSIFILE *file )
     return !memcmp( &hash, &file->hash, sizeof(hash) );
 }
 
+#ifdef __LIBERNT__
+static BOOL has_reinstall_mode( const WCHAR *mode, const WCHAR *letters )
+{
+    for (; *mode; mode++)
+        if (wcschr( letters, towlower( *mode ) )) return TRUE;
+    return FALSE;
+}
+
+static BOOL is_user_modified( MSIPACKAGE *package, const WCHAR *path )
+{
+    WIN32_FILE_ATTRIBUTE_DATA data;
+    BOOL ret;
+
+    msi_disable_fs_redirection( package );
+    ret = GetFileAttributesExW( path, GetFileExInfoStandard, &data );
+    msi_revert_fs_redirection( package );
+    return ret && CompareFileTime( &data.ftLastWriteTime, &data.ftCreationTime ) > 0;
+}
+
+static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *file, const WCHAR *mode )
+#else
 static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *file )
+#endif
 {
     MSICOMPONENT *comp = file->Component;
     VS_FIXEDFILEINFO *file_version;
@@ -337,10 +359,18 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
         TRACE("installing %s (missing)\n", debugstr_w(file->File));
         return msifs_missing;
     }
+#ifdef __LIBERNT__
+    if (has_reinstall_mode( mode, L"a" ))
+    {
+        TRACE("overwriting %s (reinstall mode %s)\n", debugstr_w(file->File), debugstr_w(mode));
+        return msifs_overwrite;
+    }
+#endif
     if (file->Version)
     {
         if ((file_version = msi_get_disk_file_version( package, file->TargetPath )))
         {
+            /* TODO: REINSTALLMODE p, e and d against a file that has a version on disk */
             if (msi_compare_file_versions( file_version, file->Version ) < 0)
             {
                 TRACE("overwriting %s (new version %s old version %u.%u.%u.%u)\n",
@@ -377,6 +407,18 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
             free( font_version );
             return state;
         }
+#ifdef __LIBERNT__
+        else if (has_reinstall_mode( mode, L"oed" ))
+        {
+            TRACE("overwriting %s (new version %s, no version on disk)\n", debugstr_w(file->File), debugstr_w(file->Version));
+            return msifs_overwrite;
+        }
+        else
+        {
+            TRACE("keeping %s (reinstall mode %s)\n", debugstr_w(file->File), debugstr_w(mode));
+            return msifs_present;
+        }
+#endif
     }
     if ((size = msi_get_disk_file_size( package, file->TargetPath )) != file->FileSize)
     {
@@ -396,6 +438,14 @@ static msi_file_state calculate_install_state( MSIPACKAGE *package, MSIFILE *fil
             return msifs_overwrite;
         }
     }
+#ifdef __LIBERNT__
+    if (has_reinstall_mode( mode, L"d" ) ||
+        (has_reinstall_mode( mode, L"oe" ) && !is_user_modified( package, file->TargetPath )))
+    {
+        TRACE("overwriting %s (unversioned, reinstall mode %s)\n", debugstr_w(file->File), debugstr_w(mode));
+        return msifs_overwrite;
+    }
+#endif
     /* assume present */
     TRACE("keeping %s\n", debugstr_w(file->File));
     return msifs_present;
@@ -427,12 +477,20 @@ static BOOL is_resource_protected( MSIPACKAGE *package, MSIFILE *file )
 static void schedule_install_files(MSIPACKAGE *package)
 {
     MSIFILE *file;
+#ifdef __LIBERNT__
+    WCHAR *mode = msi_dup_property( package->db, L"REINSTALLMODE" );
+    const WCHAR *rules = mode && mode[0] ? mode : L"omus";
+#endif
 
     LIST_FOR_EACH_ENTRY(file, &package->files, MSIFILE, entry)
     {
         MSICOMPONENT *comp = file->Component;
 
+#ifdef __LIBERNT__
+        file->state = calculate_install_state( package, file, rules );
+#else
         file->state = calculate_install_state( package, file );
+#endif
         if (file->state == msifs_overwrite && (comp->Attributes & msidbComponentAttributesNeverOverwrite))
         {
             TRACE("not overwriting %s\n", debugstr_w(file->TargetPath));
@@ -444,6 +502,9 @@ static void schedule_install_files(MSIPACKAGE *package)
             file->state = msifs_skipped;
 #endif
     }
+#ifdef __LIBERNT__
+    free( mode );
+#endif
 }
 
 static UINT copy_file_attributes( MSIPACKAGE *package, MSIFILE *file, WCHAR *source )

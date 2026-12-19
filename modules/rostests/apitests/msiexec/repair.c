@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     msiexec /f repairs an installed product named by its package or its product code
+ * PURPOSE:     msiexec /f repairs an installed product named by its package or its product code, per reinstall mode
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -17,9 +17,11 @@
 #define GUID_CHARS 39
 
 static const CHAR Contents[] = "repair";
+static const CHAR Modified[] = "zzzzzz";
 
 typedef struct _FIXTURE
 {
+    PCWSTR Version;
     WCHAR Product[GUID_CHARS];
     WCHAR Revision[GUID_CHARS];
     WCHAR Component[GUID_CHARS];
@@ -87,7 +89,6 @@ static BOOL create_package(const FIXTURE *fixture)
         L"INSERT INTO `Directory` (`Directory`, `Directory_Parent`, `DefaultDir`) VALUES ('REPAIRDIR', 'TARGETDIR', 'installed:msitest')",
         L"INSERT INTO `Feature` (`Feature`, `Feature_Parent`, `Title`, `Description`, `Display`, `Level`, `Directory_`, `Attributes`) VALUES ('repair', '', '', '', 0, 1, '', 0)",
         L"INSERT INTO `FeatureComponents` (`Feature_`, `Component_`) VALUES ('repair', 'repair')",
-        L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('repair_txt', 'repair', 'repair.txt', 6, '', '', 0, 1)",
         L"INSERT INTO `Media` (`DiskId`, `LastSequence`, `DiskPrompt`, `Cabinet`, `VolumeLabel`, `Source`) VALUES (1, 1, '', '', '', '')",
         L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('CostInitialize', 800)",
         L"INSERT INTO `InstallExecuteSequence` (`Action`, `Sequence`) VALUES ('FileCost', 900)",
@@ -116,6 +117,8 @@ static BOOL create_package(const FIXTURE *fixture)
     res = res &&
           run_queryf(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('ProductCode', '%ls')", fixture->Product) &&
           run_queryf(db, L"INSERT INTO `Property` (`Property`, `Value`) VALUES ('TARGETDIR', '%ls')", target) &&
+          run_queryf(db, L"INSERT INTO `File` (`File`, `Component_`, `FileName`, `FileSize`, `Version`, `Language`, `Attributes`, `Sequence`) VALUES ('repair_txt', 'repair', 'repair.txt', 6, '%ls', '', 0, 1)",
+                     fixture->Version) &&
           run_queryf(db, L"INSERT INTO `Component` (`Component`, `ComponentId`, `Directory_`, `Attributes`, `Condition`, `KeyPath`) VALUES ('repair', '%ls', 'REPAIRDIR', 0, '', 'repair_txt')",
                      fixture->Component);
     if (res && MsiGetSummaryInformationW(db, NULL, 5, &summary) == ERROR_SUCCESS)
@@ -150,6 +153,34 @@ static BOOL write_new_file(PCWSTR path, PCSTR data)
     return res;
 }
 
+/* A modified file is last written an hour after its creation, an unmodified one at its creation */
+static BOOL overwrite_file(PCWSTR path, PCSTR data, BOOL modified)
+{
+    ULARGE_INTEGER time;
+    FILETIME created, written_at;
+    HANDLE file;
+    DWORD written = 0;
+    BOOL res;
+
+    file = CreateFileW(path, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return FALSE;
+    res = WriteFile(file, data, (DWORD)strlen(data), &written, NULL) && written == strlen(data) &&
+          GetFileTime(file, &created, NULL, NULL);
+    if (res)
+    {
+        time.LowPart = created.dwLowDateTime;
+        time.HighPart = created.dwHighDateTime;
+        if (modified)
+            time.QuadPart += 36000000000ULL;
+        written_at.dwLowDateTime = time.LowPart;
+        written_at.dwHighDateTime = time.HighPart;
+        res = SetFileTime(file, NULL, NULL, &written_at);
+    }
+    CloseHandle(file);
+    return res;
+}
+
 static BOOL file_has_contents(PCWSTR path, PCSTR data)
 {
     CHAR buffer[64];
@@ -170,11 +201,12 @@ static BOOL file_exists(PCWSTR path)
     return GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
 }
 
-static BOOL setup_fixture(FIXTURE *fixture)
+static BOOL setup_fixture(FIXTURE *fixture, PCWSTR version)
 {
     WCHAR temp[MAX_PATH], run[GUID_CHARS];
 
     ZeroMemory(fixture, sizeof(*fixture));
+    fixture->Version = version;
     if (!new_guid(fixture->Product) || !new_guid(fixture->Revision) || !new_guid(fixture->Component) ||
         !new_guid(run) || !GetTempPathW(ARRAYSIZE(temp), temp))
         return FALSE;
@@ -265,13 +297,67 @@ static void test_repair(const FIXTURE *fixture, PCWSTR format, PCWSTR argument)
     ok_int(MsiQueryProductStateW(fixture->Product), INSTALLSTATE_DEFAULT);
 }
 
+/* The installed file keeps its size but not its contents; restored_by lists the modes that put the contents back */
+static void test_reinstall_modes(const FIXTURE *fixture, BOOL modified, PCSTR restored_by)
+{
+    static const CHAR Modes[] = "poeda";
+    WCHAR arguments[2 * MAX_PATH];
+    DWORD code;
+    UINT i;
+
+    for (i = 0; Modes[i]; i++)
+    {
+        ok(overwrite_file(fixture->TargetFile, Modified, modified), "Cannot change %ls: %lu\n", fixture->TargetFile,
+           GetLastError());
+        StringCbPrintfW(arguments, sizeof(arguments), L"/qn /f%hc \"%ls\"", Modes[i], fixture->Package);
+        code = run_msiexec(arguments);
+        ok(code == ERROR_SUCCESS, "msiexec /f%c, file version '%ls', modified %d: expected 0, got %lu\n", Modes[i],
+           fixture->Version, modified, code);
+        if (strchr(restored_by, Modes[i]))
+        {
+            ok(file_has_contents(fixture->TargetFile, Contents),
+               "msiexec /f%c, file version '%ls', modified %d: the changed contents stayed\n", Modes[i], fixture->Version,
+               modified);
+        }
+        else
+        {
+            ok(file_has_contents(fixture->TargetFile, Modified),
+               "msiexec /f%c, file version '%ls', modified %d: the changed contents were replaced\n", Modes[i],
+               fixture->Version, modified);
+        }
+    }
+}
+
+static void test_versioned_file(void)
+{
+    FIXTURE fixture;
+
+    if (!setup_fixture(&fixture, L"1.0.0.0"))
+    {
+        skip("Cannot create the versioned test package\n");
+        cleanup_fixture(&fixture);
+        return;
+    }
+
+    test_msiexec(L"/qn /i \"%ls\"", fixture.Package, ERROR_SUCCESS);
+    ok(file_has_contents(fixture.TargetFile, Contents), "%ls was not installed with its contents\n", fixture.TargetFile);
+    if (file_exists(fixture.TargetFile))
+    {
+        test_reinstall_modes(&fixture, TRUE, "oeda");
+        test_reinstall_modes(&fixture, FALSE, "oeda");
+    }
+    test_msiexec(L"/qn /x %ls", fixture.Product, ERROR_SUCCESS);
+    ok(!file_exists(fixture.TargetFile), "%ls is still there after the uninstall\n", fixture.TargetFile);
+    cleanup_fixture(&fixture);
+}
+
 START_TEST(repair)
 {
     FIXTURE fixture;
     BOOL ready;
 
     MsiSetInternalUI(INSTALLUILEVEL_NONE, NULL);
-    ready = setup_fixture(&fixture);
+    ready = setup_fixture(&fixture, L"");
     if (!ready)
     {
         skip("Cannot create the test package\n");
@@ -293,6 +379,8 @@ START_TEST(repair)
         test_repair(&fixture, L"/qn /fa \"%ls\"", fixture.Package);
         test_repair(&fixture, L"/qn /fp %ls", fixture.Product);
         test_repair(&fixture, L"/qn /fa %ls", fixture.Product);
+        test_reinstall_modes(&fixture, TRUE, "da");
+        test_reinstall_modes(&fixture, FALSE, "oeda");
     }
 
     test_msiexec(L"/qn /x %ls", fixture.Product, ERROR_SUCCESS);
@@ -300,4 +388,6 @@ START_TEST(repair)
     ok(!file_exists(fixture.TargetFile), "%ls is still there after the uninstall\n", fixture.TargetFile);
 
     cleanup_fixture(&fixture);
+
+    test_versioned_file();
 }
