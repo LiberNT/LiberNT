@@ -193,7 +193,7 @@ static void test_url_choice(void)
 #define MENU_APP L"Applications\\LntMenuTest.exe"
 #define MENU_FILEEXT L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\" MENU_EXT
 
-static void check_file_menu(PCWSTR path, PCWSTR expected)
+static void check_file_menu(PCWSTR path, PCWSTR expected, UINT flags)
 {
     CComHeapPtr<ITEMIDLIST> pidl;
     CComPtr<IShellFolder> parent;
@@ -225,7 +225,7 @@ static void check_file_menu(PCWSTR path, PCWSTR expected)
     ok(popup != NULL, "CreatePopupMenu failed: %lu\n", GetLastError());
     if (!popup)
         return;
-    hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, CMF_DEFAULTONLY);
+    hr = menu->QueryContextMenu(popup, 0, 1, 0x7fff, flags);
     ok(SUCCEEDED(hr), "QueryContextMenu failed: 0x%lx\n", hr);
     UINT id = GetMenuDefaultItem(popup, FALSE, 0);
     ok(id != (UINT)-1, "No default file verb\n");
@@ -235,7 +235,24 @@ static void check_file_menu(PCWSTR path, PCWSTR expected)
         trace("Effective command '%ls', menu '%ls'\n", command, label);
         ok(!lstrcmpW(label, expected), "Expected '%ls' for '%ls', got '%ls'\n", expected, command, label);
     }
+    if (flags == CMF_NORMAL)
+    {
+        bool foundPrint = false;
+        for (int i = 0; i < GetMenuItemCount(popup); ++i)
+        {
+            if (GetMenuStringW(popup, i, label, _countof(label), MF_BYPOSITION) && !lstrcmpW(label, L"ClassPrint"))
+                foundPrint = true;
+        }
+        ok(foundPrint == !lstrcmpW(expected, L"ClassHandler"),
+           "ClassPrint is %s with default '%ls'\n", foundPrint ? "present" : "absent", expected);
+    }
     DestroyMenu(popup);
+}
+
+static void check_file_menus(PCWSTR path, PCWSTR expected)
+{
+    check_file_menu(path, expected, CMF_DEFAULTONLY);
+    check_file_menu(path, expected, CMF_NORMAL);
 }
 
 START_TEST(AssocFileMenu)
@@ -279,15 +296,17 @@ START_TEST(AssocFileMenu)
     if (SUCCEEDED(hr) && count == _countof(keys))
     {
         set_string(MENU_CLASS L"\\shell\\open\\command", NULL, L"cmd.exe /d /c rem ClassHandler \"%1\"", HKEY_CLASSES_ROOT);
+        set_string(MENU_CLASS L"\\shell\\print\\command", NULL, L"cmd.exe /d /c rem ClassPrint \"%1\"", HKEY_CLASSES_ROOT);
+        set_string(MENU_CLASS L"\\shell\\print", NULL, L"ClassPrint", HKEY_CLASSES_ROOT);
         set_string(MENU_APP L"\\shell\\open\\command", NULL, L"cmd.exe /d /c rem ChoiceHandler \"%1\"", HKEY_CLASSES_ROOT);
         set_string(MENU_CLASS L"\\shell\\open", NULL, L"ClassHandler", HKEY_CLASSES_ROOT);
         set_string(MENU_APP L"\\shell\\open", NULL, L"ChoiceHandler", HKEY_CLASSES_ROOT);
         set_string(MENU_EXT, NULL, MENU_CLASS, HKEY_CLASSES_ROOT);
-        check_file_menu(path, L"ClassHandler");
+        check_file_menus(path, L"ClassHandler");
         set_string(MENU_FILEEXT L"\\UserChoice", L"ProgId", MENU_APP);
-        check_file_menu(path, NULL);
+        check_file_menus(path, NULL);
         set_string(MENU_FILEEXT L"\\UserChoice", L"ProgId", L"LiberNT.MenuTest.Missing");
-        check_file_menu(path, L"ClassHandler");
+        check_file_menus(path, L"ClassHandler");
     }
     if (SUCCEEDED(hr))
         CoUninitialize();
