@@ -10,3 +10,15 @@ add_executable(session_child child.c)
 set_module_type(session_child win32gui UNICODE)
 add_importlibs(session_child user32 kernel32 msvcrt)
 add_rostests_file(TARGET session_child)
+
+set(port_label "${CMAKE_CURRENT_BINARY_DIR}/port-label.h")
+set(smss_init "${REACTOS_SOURCE_DIR}/base/system/smss/sminit.c")
+set(port_extract "${REACTOS_SOURCE_DIR}/submodules/host-tests/hostwdk/extract.cmake")
+add_custom_command(OUTPUT "${port_label}"
+    COMMAND ${CMAKE_COMMAND} -DSOURCE=${smss_init} -DOUTPUT=${port_label}
+            "-DBLOCKS=        SmpApiPortSecurityDescriptor = &SmpApiPortSDBody;        }"
+            -P "${port_extract}"
+    DEPENDS "${smss_init}" "${port_extract}"
+    VERBATIM)
+target_sources(session_apitest PRIVATE ApiPortLabel.c "${port_label}")
+target_include_directories(session_apitest PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
