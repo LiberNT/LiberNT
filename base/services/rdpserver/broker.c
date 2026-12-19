@@ -980,7 +980,7 @@ static DWORD ConnectSessionTo(DWORD session, DWORD target)
 static void SessionControl(HANDLE pipe, SESSION_CONTROL_MESSAGE *message)
 {
     BYTE caller[SECURITY_MAX_SID_SIZE], owner[SECURITY_MAX_SID_SIZE];
-    DWORD session = 0, bytes;
+    DWORD session = 0;
     BOOL admin = FALSE;
     message->Password[ARRAYSIZE(message->Password) - 1] = 0;
     if (!CallerIdentity(pipe, caller, &admin, &session))
@@ -1004,7 +1004,24 @@ static void SessionControl(HANDLE pipe, SESSION_CONTROL_MESSAGE *message)
     else
         message->Status = ERROR_INVALID_FUNCTION;
     SecureZeroMemory(message->Password, sizeof(message->Password));
-    WriteFile(pipe, message, sizeof(*message), &bytes, NULL);
+}
+
+/* A client that does not send its request or take its reply in time is dropped, so it cannot hold the pipe */
+static BOOL ControlTransfer(HANDLE pipe, HANDLE event, BOOL write, void *buffer, DWORD size, DWORD *done)
+{
+    OVERLAPPED overlapped = {0};
+    HANDLE waits[2] = {event, BrokerStopEvent};
+    BOOL finished;
+    *done = 0;
+    overlapped.hEvent = event;
+    ResetEvent(event);
+    finished = write ? WriteFile(pipe, buffer, size, done, &overlapped) : ReadFile(pipe, buffer, size, done, &overlapped);
+    if (!finished && GetLastError() == ERROR_IO_PENDING)
+    {
+        if (WaitForMultipleObjects(ARRAYSIZE(waits), waits, FALSE, AGENT_TIMEOUT) != WAIT_OBJECT_0) CancelIo(pipe);
+        finished = GetOverlappedResult(pipe, &overlapped, done, TRUE);
+    }
+    return finished;
 }
 
 /* Any user may ask; the caller's identity decides what is done */
@@ -1012,13 +1029,14 @@ static DWORD WINAPI SessionControlMain(void *unused)
 {
     SECURITY_ATTRIBUTES attributes = {sizeof(attributes), NULL, FALSE};
     SESSION_CONTROL_MESSAGE message;
-    HANDLE pipe;
+    HANDLE pipe, event;
     DWORD bytes;
+    BYTE rest;
     (void)unused;
     if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;0x12019b;;;AU)", SDDL_REVISION_1,
                                                               &attributes.lpSecurityDescriptor, NULL))
         return GetLastError();
-    pipe = CreateNamedPipeW(SESSION_CONTROL_PIPE, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+    pipe = CreateNamedPipeW(SESSION_CONTROL_PIPE, PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | FILE_FLAG_OVERLAPPED,
                             PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT, 1, sizeof(message),
                             sizeof(message), 0, &attributes);
     LocalFree(attributes.lpSecurityDescriptor);
@@ -1027,16 +1045,47 @@ static DWORD WINAPI SessionControlMain(void *unused)
         Log("Cannot create the session control pipe: %lu", GetLastError());
         return GetLastError();
     }
+    event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!event)
+    {
+        CloseHandle(pipe);
+        return GetLastError();
+    }
     while (WaitForSingleObject(BrokerStopEvent, 0) == WAIT_TIMEOUT)
     {
-        if (!ConnectNamedPipe(pipe, NULL) && GetLastError() != ERROR_PIPE_CONNECTED) break;
-        if (WaitForSingleObject(BrokerStopEvent, 0) != WAIT_TIMEOUT) break;
-        if (ReadFile(pipe, &message, sizeof(message), &bytes, NULL) && bytes == sizeof(message))
+        OVERLAPPED overlapped = {0};
+        HANDLE waits[2] = {event, BrokerStopEvent};
+        overlapped.hEvent = event;
+        ResetEvent(event);
+        if (!ConnectNamedPipe(pipe, &overlapped))
+        {
+            if (GetLastError() == ERROR_IO_PENDING)
+            {
+                if (WaitForMultipleObjects(ARRAYSIZE(waits), waits, FALSE, INFINITE) != WAIT_OBJECT_0) CancelIo(pipe);
+                if (!GetOverlappedResult(pipe, &overlapped, &bytes, TRUE)) break;
+            }
+            else if (GetLastError() == ERROR_NO_DATA)
+            {
+                DisconnectNamedPipe(pipe);
+                continue;
+            }
+            else if (GetLastError() != ERROR_PIPE_CONNECTED) break;
+        }
+        if (WaitForSingleObject(BrokerStopEvent, 0) != WAIT_TIMEOUT)
+        {
+            DisconnectNamedPipe(pipe);
+            break;
+        }
+        if (ControlTransfer(pipe, event, FALSE, &message, sizeof(message), &bytes) && bytes == sizeof(message))
+        {
             SessionControl(pipe, &message);
+            if (ControlTransfer(pipe, event, TRUE, &message, sizeof(message), &bytes))
+                ControlTransfer(pipe, event, FALSE, &rest, sizeof(rest), &bytes);
+        }
         SecureZeroMemory(&message, sizeof(message));
-        FlushFileBuffers(pipe);
         DisconnectNamedPipe(pipe);
     }
+    CloseHandle(event);
     CloseHandle(pipe);
     return 0;
 }

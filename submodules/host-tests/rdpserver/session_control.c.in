@@ -1,0 +1,304 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Test that a session control client that stays silent cannot hold the pipe from the others
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+#undef NDEBUG
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef uint32_t ULONG, DWORD;
+typedef int BOOL;
+typedef unsigned char BYTE;
+typedef uint16_t WCHAR;
+typedef const void *LPCWSTR;
+typedef void *HANDLE, *PSECURITY_DESCRIPTOR;
+
+typedef struct { DWORD nLength; PSECURITY_DESCRIPTOR lpSecurityDescriptor; BOOL bInheritHandle; } SECURITY_ATTRIBUTES;
+typedef struct { uintptr_t Internal, InternalHigh; DWORD Offset, OffsetHigh; HANDLE hEvent; } OVERLAPPED;
+typedef struct
+{
+    ULONG Code;
+    ULONG Status;
+    ULONG Session;
+    ULONG Target;
+    ULONG Flags;
+    WCHAR Password[256];
+} SESSION_CONTROL_MESSAGE;
+
+#define WINAPI
+#define TRUE 1
+#define FALSE 0
+#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
+#define INFINITE 0xFFFFFFFFu
+#define WAIT_OBJECT_0 0u
+#define WAIT_TIMEOUT 258u
+#define INVALID_HANDLE_VALUE ((HANDLE)(intptr_t)-1)
+#define SECURITY_MAX_SID_SIZE 68
+#define SDDL_REVISION_1 1
+#define PIPE_ACCESS_DUPLEX 0x3u
+#define FILE_FLAG_FIRST_PIPE_INSTANCE 0x00080000u
+#define FILE_FLAG_OVERLAPPED 0x40000000u
+#define PIPE_TYPE_MESSAGE 0x4u
+#define PIPE_READMODE_MESSAGE 0x2u
+#define PIPE_WAIT 0x0u
+#define ERROR_SUCCESS 0u
+#define ERROR_FILE_NOT_FOUND 2u
+#define ERROR_ACCESS_DENIED 5u
+#define ERROR_INVALID_FUNCTION 1u
+#define ERROR_BROKEN_PIPE 109u
+#define ERROR_NO_DATA 232u
+#define ERROR_PIPE_CONNECTED 535u
+#define ERROR_IO_PENDING 997u
+#define ERROR_OPERATION_ABORTED 995u
+#define ERROR_CTX_WINSTATION_ACCESS_DENIED 7045u
+#define RPC_X_NULL_REF_POINTER 1780u
+#define SESSION_CONTROL_CONNECT 1
+#define SESSION_CONTROL_DISCONNECT 2
+#define SESSION_CONTROL_NO_PASSWORD 1
+#define AGENT_TIMEOUT 10000
+#define SESSION_CONTROL_PIPE L"\\\\.\\pipe\\LiberNT-SessionControl"
+
+enum { Closed, Silent, NoRead, Good, Clients };
+
+static HANDLE BrokerStopEvent = (HANDLE)1;
+static const HANDLE Pipe = (HANDLE)2;
+static DWORD LastError;
+static BOOL Stop, PipeOverlapped;
+static int Client;
+static int Requests[Clients], Replies[Clients], Disconnects[Clients];
+static OVERLAPPED *Pending;
+static BOOL PendingSilent, Cancelled;
+
+static void SetLastError(DWORD error) { LastError = error; }
+static DWORD GetLastError(void) { return LastError; }
+static void Log(const char *format, ...) { (void)format; }
+static void SecureZeroMemory(void *buffer, size_t size) { memset(buffer, 0, size); }
+static BOOL ConvertStringSecurityDescriptorToSecurityDescriptorW(LPCWSTR sddl, DWORD revision, PSECURITY_DESCRIPTOR *sd, void *size)
+{
+    (void)sddl; (void)revision; (void)size;
+    *sd = NULL;
+    return TRUE;
+}
+static void *LocalFree(void *memory) { (void)memory; return NULL; }
+static HANDLE CreateNamedPipeW(LPCWSTR name, DWORD open, DWORD mode, DWORD instances, DWORD out, DWORD in, DWORD timeout,
+                               SECURITY_ATTRIBUTES *attributes)
+{
+    (void)name; (void)mode; (void)instances; (void)out; (void)in; (void)timeout; (void)attributes;
+    PipeOverlapped = (open & FILE_FLAG_OVERLAPPED) != 0;
+    return Pipe;
+}
+static HANDLE CreateEventW(void *attributes, BOOL manual, BOOL initial, LPCWSTR name)
+{
+    (void)attributes; (void)manual; (void)initial; (void)name;
+    return (HANDLE)3;
+}
+static BOOL ResetEvent(HANDLE event) { (void)event; return TRUE; }
+static BOOL CloseHandle(HANDLE handle) { (void)handle; return TRUE; }
+
+static int Checks, Failures;
+
+static void Check(int passed, const char *what)
+{
+    Checks++;
+    if (!passed)
+    {
+        Failures++;
+        printf("FAIL %s\n", what);
+    }
+}
+
+static int Report(void)
+{
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
+}
+
+static void Forever(const char *what)
+{
+    printf("FAIL the pipe waits forever for a client that %s\n", what);
+    Checks++;
+    Failures++;
+    exit(Report());
+}
+
+static DWORD WaitForSingleObject(HANDLE handle, DWORD timeout)
+{
+    if (handle == BrokerStopEvent && timeout == 0) return Stop ? WAIT_OBJECT_0 : WAIT_TIMEOUT;
+    if (Pending && PendingSilent)
+    {
+        if (timeout == INFINITE) Forever(Client == Silent ? "sends nothing" : "does not read its reply");
+        return WAIT_TIMEOUT;
+    }
+    if (!Pending && Client == Clients)
+    {
+        Stop = TRUE;
+        return WAIT_TIMEOUT;
+    }
+    return WAIT_OBJECT_0;
+}
+
+static DWORD WaitForMultipleObjects(DWORD count, const HANDLE *handles, BOOL all, DWORD timeout)
+{
+    DWORD i;
+    assert(!all);
+    for (i = 0; i < count && handles[i] != BrokerStopEvent; i++);
+    if (Pending && PendingSilent)
+    {
+        if (timeout == INFINITE) Forever(Client == Silent ? "sends nothing" : "does not read its reply");
+        return WAIT_TIMEOUT;
+    }
+    if (Client == Clients)
+    {
+        assert(i < count);
+        Stop = TRUE;
+        return WAIT_OBJECT_0 + i;
+    }
+    return WAIT_OBJECT_0;
+}
+
+static BOOL Begin(OVERLAPPED *overlapped, BOOL silent)
+{
+    if (!overlapped)
+    {
+        if (silent) Forever(Client == Silent ? "sends nothing" : "does not read its reply");
+        return TRUE;
+    }
+    Pending = overlapped;
+    PendingSilent = silent;
+    Cancelled = FALSE;
+    SetLastError(ERROR_IO_PENDING);
+    return FALSE;
+}
+
+static BOOL ConnectNamedPipe(HANDLE pipe, OVERLAPPED *overlapped)
+{
+    assert(pipe == Pipe);
+    if (Client == Clients)
+    {
+        if (!overlapped)
+        {
+            Stop = TRUE;
+            return TRUE;
+        }
+        return Begin(overlapped, FALSE);
+    }
+    SetLastError(Client == Closed ? ERROR_NO_DATA : ERROR_PIPE_CONNECTED);
+    return FALSE;
+}
+
+static BOOL ReadFile(HANDLE pipe, void *buffer, DWORD size, DWORD *done, OVERLAPPED *overlapped)
+{
+    assert(pipe == Pipe);
+    assert(!overlapped || PipeOverlapped);
+    assert(Client != Closed);
+    if (Client == Silent || (Client == NoRead && Requests[NoRead])) return Begin(overlapped, TRUE);
+    if (!Requests[Client])
+    {
+        SESSION_CONTROL_MESSAGE *message = buffer;
+        assert(size == sizeof(*message));
+        memset(message, 0, sizeof(*message));
+        message->Code = SESSION_CONTROL_DISCONNECT;
+        message->Session = 7;
+        ++Requests[Client];
+        *done = size;
+        return TRUE;
+    }
+    SetLastError(ERROR_BROKEN_PIPE);
+    return FALSE;
+}
+
+static BOOL WriteFile(HANDLE pipe, const void *buffer, DWORD size, DWORD *done, OVERLAPPED *overlapped)
+{
+    const SESSION_CONTROL_MESSAGE *message = buffer;
+    assert(pipe == Pipe);
+    assert(!overlapped || PipeOverlapped);
+    assert(size == sizeof(*message));
+    assert(message->Status == ERROR_ACCESS_DENIED);
+    ++Replies[Client];
+    *done = size;
+    return TRUE;
+}
+
+static BOOL GetOverlappedResult(HANDLE pipe, OVERLAPPED *overlapped, DWORD *done, BOOL wait)
+{
+    assert(pipe == Pipe);
+    assert(overlapped == Pending);
+    *done = 0;
+    if (PendingSilent && !Cancelled)
+    {
+        if (wait) Forever(Client == Silent ? "sends nothing" : "does not read its reply");
+        SetLastError(ERROR_IO_PENDING);
+        return FALSE;
+    }
+    Pending = NULL;
+    if (Cancelled || Client == Clients)
+    {
+        SetLastError(ERROR_OPERATION_ABORTED);
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOL CancelIo(HANDLE pipe)
+{
+    assert(pipe == Pipe);
+    if (Pending) Cancelled = TRUE;
+    return TRUE;
+}
+
+static BOOL FlushFileBuffers(HANDLE pipe)
+{
+    assert(pipe == Pipe);
+    if (Client == NoRead) Forever("does not read its reply");
+    return TRUE;
+}
+
+static BOOL DisconnectNamedPipe(HANDLE pipe)
+{
+    assert(pipe == Pipe);
+    assert(!Pending);
+    ++Disconnects[Client];
+    ++Client;
+    return TRUE;
+}
+
+static BOOL CallerIdentity(HANDLE pipe, BYTE *sid, BOOL *admin, DWORD *session)
+{
+    (void)pipe; (void)sid; (void)admin; (void)session;
+    return FALSE;
+}
+static DWORD DisconnectSessionOf(DWORD session) { (void)session; abort(); }
+static BOOL SessionExists(DWORD session) { (void)session; abort(); }
+static BOOL SessionStateUserSid(DWORD session, BYTE *sid) { (void)session; (void)sid; abort(); }
+static BOOL EqualSid(const void *a, const void *b) { (void)a; (void)b; abort(); }
+static BOOL PasswordOf(const BYTE *sid, const WCHAR *password) { (void)sid; (void)password; abort(); }
+static DWORD ConnectSessionTo(DWORD session, DWORD target) { (void)session; (void)target; abort(); }
+
+@implementation@
+
+int main(void)
+{
+    DWORD result;
+    int i;
+    (void)DisconnectSessionOf; (void)SessionExists; (void)SessionStateUserSid;
+    (void)EqualSid; (void)PasswordOf; (void)ConnectSessionTo;
+    result = SessionControlMain(NULL);
+    assert(result == 0);
+    Check(Client != Closed, "the pipe stops serving after a client that closed before it was served");
+    if (Client == Closed)
+        return Report();
+    Check(Client == Clients, "not every client reached the pipe");
+    for (i = 0; i < Clients; i++)
+        Check(Disconnects[i] == 1, "a client was not disconnected once");
+    Check(Replies[Closed] == 0, "a client that closed early was answered");
+    Check(Replies[Silent] == 0, "a client that sent nothing was answered");
+    Check(Replies[NoRead] == 1, "a client that does not read was not answered once");
+    Check(Replies[Good] == 1, "the regular client was not answered once");
+    return Report();
+}
