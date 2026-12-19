@@ -10,12 +10,11 @@
 #include <wmistr.h>
 #include <evntrace.h>
 #include <evntcons.h>
+#include <rpc.h>
 
 #define TEST_EVENTS 5
-#define SESSION_NAME L"LiberNTOpenTraceTest"
 
 static const GUID test_event_guid = { 0x5b3e6c2a, 0x1f4d, 0x4c8e, { 0x9a, 0x17, 0x3d, 0x52, 0x8e, 0x61, 0x0c, 0x94 } };
-static const GUID test_session_guid = { 0x7d21a9f0, 0x6b3c, 0x4e5a, { 0x8f, 0x02, 0x44, 0x1c, 0xe7, 0x9b, 0x35, 0xd8 } };
 static const GUID event_trace_guid = { 0x68fdd900, 0x4a3e, 0x11d1, { 0x84, 0xf4, 0x00, 0x00, 0xf8, 0x04, 0x64, 0xe3 } };
 
 typedef struct
@@ -179,14 +178,45 @@ static BOOL write_trace(PCWSTR path, ULONG *buffer_size_kb)
     EVENT_TRACE_PROPERTIES *props;
     TEST_EVENT event;
     TRACEHANDLE session;
+    WCHAR name[MAX_PATH];
+    RPC_WSTR uuid;
+    HRESULT hr;
     ULONG size, ret, i;
 
     size = sizeof(*props) + 2 * MAX_PATH * sizeof(WCHAR);
     props = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
+    if (!props)
+    {
+        ok(0, "Cannot allocate trace properties\n");
+        return FALSE;
+    }
+
+    ret = UuidCreate(&props->Wnode.Guid);
+    if (ret != RPC_S_OK && ret != RPC_S_UUID_LOCAL_ONLY)
+    {
+        ok(0, "UuidCreate returned %lu\n", ret);
+        HeapFree(GetProcessHeap(), 0, props);
+        return FALSE;
+    }
+    ret = UuidToStringW(&props->Wnode.Guid, &uuid);
+    if (ret != RPC_S_OK)
+    {
+        ok(0, "UuidToStringW returned %lu\n", ret);
+        HeapFree(GetProcessHeap(), 0, props);
+        return FALSE;
+    }
+    hr = StringCchPrintfW(name, ARRAYSIZE(name), L"LiberNTOpenTraceTest-%s", uuid);
+    RpcStringFreeW(&uuid);
+    if (FAILED(hr))
+    {
+        ok(0, "Cannot format trace session name, hr %#lx\n", hr);
+        HeapFree(GetProcessHeap(), 0, props);
+        return FALSE;
+    }
+
     props->Wnode.BufferSize = size;
     props->Wnode.Flags = WNODE_FLAG_TRACED_GUID;
     props->Wnode.ClientContext = 1;
-    props->Wnode.Guid = test_session_guid;
     props->BufferSize = 64;
     props->MinimumBuffers = 4;
     props->MaximumBuffers = 8;
@@ -195,13 +225,7 @@ static BOOL write_trace(PCWSTR path, ULONG *buffer_size_kb)
     props->LogFileNameOffset = sizeof(*props) + MAX_PATH * sizeof(WCHAR);
     StringCchCopyW((PWSTR)((BYTE *)props + props->LogFileNameOffset), MAX_PATH, path);
 
-    ControlTraceW(0, SESSION_NAME, props, EVENT_TRACE_CONTROL_STOP);
-    props->Wnode.BufferSize = size;
-    props->LogFileNameOffset = sizeof(*props) + MAX_PATH * sizeof(WCHAR);
-    props->LoggerNameOffset = sizeof(*props);
-    StringCchCopyW((PWSTR)((BYTE *)props + props->LogFileNameOffset), MAX_PATH, path);
-
-    ret = StartTraceW(&session, SESSION_NAME, props);
+    ret = StartTraceW(&session, name, props);
     ok(ret == ERROR_SUCCESS, "StartTraceW returned %lu\n", ret);
     if (ret != ERROR_SUCCESS)
     {
@@ -383,17 +407,26 @@ static void test_class_delivery(PCWSTR path, BOOL classic, BOOL records, BOOL un
     ok_long(ret, unregister ? ERROR_WMI_GUID_NOT_FOUND : ERROR_SUCCESS);
 }
 
-START_TEST(TraceClassDelivery)
+static BOOL create_trace_file(PWSTR path)
 {
-    WCHAR temp[MAX_PATH], path[MAX_PATH];
-    ULONG size, length;
+    WCHAR temp[MAX_PATH];
+    DWORD length = GetTempPathW(ARRAYSIZE(temp), temp);
 
-    length = GetTempPathW(ARRAYSIZE(temp), temp);
     if (!length || length >= ARRAYSIZE(temp) || !GetTempFileNameW(temp, L"etc", 0, path))
     {
         ok(0, "Cannot create a temporary trace file, error %lu\n", GetLastError());
-        return;
+        return FALSE;
     }
+    return TRUE;
+}
+
+START_TEST(TraceClassDelivery)
+{
+    WCHAR path[MAX_PATH];
+    ULONG size;
+
+    if (!create_trace_file(path))
+        return;
     if (write_trace(path, &size))
     {
         test_class_delivery(path, FALSE, FALSE, FALSE);
@@ -511,12 +544,11 @@ START_TEST(OpenTrace)
 
     test_invalid();
 
-    GetTempPathW(MAX_PATH, path);
-    StringCchCatW(path, MAX_PATH, L"libernt_opentrace.etl");
-    DeleteFileW(path);
-
+    if (!create_trace_file(path))
+        return;
     if (!write_trace(path, &buffer_size_kb))
     {
+        ok(DeleteFileW(path), "DeleteFileW failed: %lu\n", GetLastError());
         skip("Cannot write a trace file\n");
         return;
     }
