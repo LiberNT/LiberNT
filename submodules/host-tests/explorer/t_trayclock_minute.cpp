@@ -111,11 +111,13 @@ extern "C" UINT_PTR WINAPI SetTimer(HWND Window, UINT_PTR Id, UINT Elapse, TIMER
     }
     if (Free == NULL)
         return 0;
+    if (Elapse < USER_TIMER_MINIMUM)
+        Elapse = USER_TIMER_MINIMUM;
     Free->Armed = TRUE;
     Free->Id = Id;
     Free->Period = Elapse;
     Free->Due = InterruptMs + Elapse;
-    return Id;
+    return Id ? Id : 1;
 }
 
 extern "C" BOOL WINAPI KillTimer(HWND Window, UINT_PTR Id)
@@ -155,6 +157,34 @@ static BOOL FireNextTimerBefore(CTrayClockWnd *Clock, ULONGLONG LimitMs)
     return TRUE;
 }
 
+static void CheckWindowTimer(void)
+{
+    HWND Window = (HWND)1;
+
+    InterruptMs = 50;
+    CHECK(SetTimer(Window, ID_TRAYCLOCK_TIMER, 1, NULL) != 0);
+    CHECK(Timers[0].Period == USER_TIMER_MINIMUM);
+    CHECK(Timers[0].Due == InterruptMs + USER_TIMER_MINIMUM);
+    CHECK(KillTimer(Window, ID_TRAYCLOCK_TIMER));
+}
+
+static void CheckClockTimer(const CTrayClockWnd &Clock)
+{
+    UINT Armed = 0;
+    BOOL Matches = FALSE;
+
+    for (const FAKE_TIMER &Timer : Timers)
+    {
+        if (!Timer.Armed)
+            continue;
+        Armed++;
+        Matches = (Timer.Id == ID_TRAYCLOCK_TIMER && Clock.IsTimerEnabled && !Clock.IsInitTimerEnabled) ||
+                  (Timer.Id == ID_TRAYCLOCK_TIMER_INIT && Clock.IsInitTimerEnabled && !Clock.IsTimerEnabled);
+    }
+    CHECK(Armed == 1);
+    CHECK(Matches);
+}
+
 static void RunMinutes(BOOL ShowSeconds)
 {
     CComObject<CTrayClockWnd> ClockObject;
@@ -176,6 +206,7 @@ static void RunMinutes(BOOL ShowSeconds)
         while (FireNextTimerBefore(&Clock, LimitMs))
             ;
         InterruptMs = LimitMs;
+        CheckClockTimer(Clock);
         CHECK(Clock.LocalTime.wHour == 12);
         CHECK(Clock.LocalTime.wMinute == Minute);
         if (Clock.LocalTime.wMinute != Minute)
@@ -186,6 +217,7 @@ static void RunMinutes(BOOL ShowSeconds)
 
 int main()
 {
+    CheckWindowTimer();
     RunMinutes(FALSE);
     RunMinutes(TRUE);
     printf("%u checks, %u failures\n", Checks, Failures);
