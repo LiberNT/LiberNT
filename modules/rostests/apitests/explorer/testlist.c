@@ -29,6 +29,7 @@ extern void func_FolderNavigation(void);
 extern void func_MinimizeTarget(void);
 extern void func_OpenFolderCalls(void);
 extern void func_OpenFolderHotkey(void);
+extern void func_PowerFlyoutStrings(void);
 extern void func_LaunchMonitor(void);
 extern void func_LiveTheme(void);
 extern void func_QuickLinks(void);
@@ -90,6 +91,7 @@ const struct test winetest_testlist[] =
     { "MinimizeTarget", func_MinimizeTarget },
     { "OpenFolderCalls", func_OpenFolderCalls },
     { "OpenFolderHotkey", func_OpenFolderHotkey },
+    { "PowerFlyoutStrings", func_PowerFlyoutStrings },
     { "LaunchMonitor", func_LaunchMonitor },
     { "LiveTheme", func_LiveTheme },
     { "QuickLinks", func_QuickLinks },
