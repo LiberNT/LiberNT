@@ -528,23 +528,48 @@ ExpQuerySessionProcessInformation(
     _Inout_ PSYSTEM_SESSION_PROCESS_INFORMATION Information,
     _Out_ PULONG ReturnLength)
 {
+    KPROCESSOR_MODE PreviousMode = ExGetPreviousMode();
+    SYSTEM_SESSION_PROCESS_INFORMATION Captured;
     NTSTATUS Status;
     ULONG Used = 0;
 
     PAGED_CODE();
 
-    if (Information->Buffer == NULL)
+    _SEH2_TRY
+    {
+        Captured = *Information;
+    }
+    _SEH2_EXCEPT(ExSystemExceptionFilter())
+    {
+        _SEH2_YIELD(return _SEH2_GetExceptionCode());
+    }
+    _SEH2_END;
+
+    if (Captured.Buffer == NULL)
     {
         return STATUS_INVALID_PARAMETER;
     }
 
+    if (PreviousMode != KernelMode)
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(Captured.Buffer, Captured.SizeOfBuf, sizeof(ULONG));
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return _SEH2_GetExceptionCode());
+        }
+        _SEH2_END;
+    }
+
     /* TODO: whether the session form carries the per-process extension is not known */
-    Status = ExpQueryProcessInformation(Information->Buffer,
-                                        Information->SizeOfBuf,
+    Status = ExpQueryProcessInformation(Captured.Buffer,
+                                        Captured.SizeOfBuf,
                                         &Used,
                                         FALSE,
                                         FALSE,
-                                        Information->SessionId,
+                                        Captured.SessionId,
                                         TRUE);
 
     Information->SizeOfBuf = Used;
