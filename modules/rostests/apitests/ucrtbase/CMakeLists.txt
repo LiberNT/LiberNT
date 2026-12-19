@@ -334,6 +334,7 @@ list(APPEND SOURCE
     tempname_tmpnam.c
     stdio_format_out.c
     stdio_format_in.c
+    strerrpin.c
     stdio_wformat_out.c
     stdio_wformat_in.c
     stdio_vformat_in.c
