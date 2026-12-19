@@ -88,6 +88,7 @@ NtfsMarkVolumeRemoved(
     NtfsAcquireMetadata(VolCB);
     NtfsReleaseMetadata(VolCB);
     KeLeaveCriticalRegion();
+    NtfsUsnDismountVolume(VolCB);
 
     IoAcquireVpbSpinLock(&OldIrql);
     VolumeDeviceObject->Vpb->Flags &= ~VPB_MOUNTED;

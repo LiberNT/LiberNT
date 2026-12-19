@@ -425,6 +425,7 @@ NtfsUnlinkOpenFile(_In_ PVolumeContextBlock VolCB,
     }
     NtfsAddTunnelName(VolCB, &Tunnel);
     NtfsRecordNameMissing(VolCB, DeletePath, (USHORT)DeletePathLength);
+    NtfsUsnNoteDelete(VolCB, BaseStream->FileReference, TRUE);
     NtfsReportFileChange(VolCB,
                          FileCB,
                          IsDirectory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
@@ -697,6 +698,8 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
         }
         Deleted = NT_SUCCESS(DeleteStatus);
         StreamDeleted = Deleted;
+        if (StreamDeleted)
+            NtfsUsnPostChange(VolCB, FileCB, USN_REASON_STREAM_CHANGE, NULL);
     }
     else if (NT_SUCCESS(DeleteStatus) && Unlinked)
     {
@@ -741,6 +744,7 @@ NtfsFinalizePendingDelete(_In_ PVolumeContextBlock VolCB,
         NtfsDetachDeletedLink(FileCB->NativeCcb.Lcb);
     if (Deleted && !StreamOnly && !Unlinked)
     {
+        NtfsUsnNoteDelete(VolCB, FileCB->StreamCB->FileReference, LastLink);
         NtfsReportFileChange(VolCB,
                              FileCB,
                              IsDirectory ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME,
@@ -981,7 +985,10 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
         FirstCleanup = TRUE;
 
         if (FileCB->IsVolumeOpen)
+        {
             NtfsCancelShrink(VolCB, IrpSp->FileObject);
+            NtfsUsnCleanupVolumeOpen(VolCB, IrpSp->FileObject);
+        }
 
         if (NotifyUnlock)
         {
@@ -1000,6 +1007,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             (PVolumeContextBlock)VolumeDeviceObject->DeviceExtension;
         BOOLEAN LastHandle;
         BOOLEAN DeleteLink = FALSE;
+        PVOID UsnClose = NULL;
 
         if (FileCB->FileDir && VolCB->NotifySync)
         {
@@ -1121,6 +1129,9 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
             NtfsRefreshNames(VolCB, FileCB);
         }
 
+        if (FirstCleanup && !FileCB->IsVolumeOpen)
+            UsnClose = NtfsUsnCaptureClose(VolCB, FileCB);
+
         /* The handle is going away, so a requested delete happens now. */
         if (FirstCleanup &&
             (DeleteLink || (FileCB->StreamCB
@@ -1139,6 +1150,7 @@ NtfsFsdCleanup(_In_ PDEVICE_OBJECT VolumeDeviceObject,
                  * private one and is what keeps retrying the write-back. */
             NtfsFinalizePendingDelete(VolCB, FileCB, IrpSp->FileObject, DeleteLink);
         }
+        NtfsUsnFinishClose(VolCB, FileCB, UsnClose);
 
         if (FirstCleanup && FileCB->NotifyFilter)
         {

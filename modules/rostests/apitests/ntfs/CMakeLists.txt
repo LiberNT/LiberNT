@@ -17,6 +17,7 @@ list(APPEND SOURCE
     DirectoryTime.c
     ArchiveAttribute.c
     ShortName.c
+    UsnJournal.c
     StreamAfterChange.c
     testlist.c)
 
