@@ -41,12 +41,29 @@ DkOpenBcdDevice(
     _In_ PBCD_DEVICE BcdDevice,
     _Out_ PDK_DEVICE Device);
 
+typedef
+BOOLEAN
+(*DK_PARTITION_CALLBACK)(
+    _In_ PDK_DEVICE Partition,
+    _In_ PVOID Context);
+
 BOOLEAN
 GptFindPartition(
     _In_ PDK_DEVICE Disk,
     _In_reads_bytes_opt_(16) const UCHAR* DiskId,
     _In_reads_bytes_(16) const UCHAR* PartitionId,
     _Out_ PDK_DEVICE Partition);
+
+BOOLEAN
+GptScanPartitions(
+    _In_ PDK_DEVICE Disk,
+    _In_ DK_PARTITION_CALLBACK Callback,
+    _In_ PVOID Context);
+
+BOOLEAN
+FsPathExists(
+    _In_ PDK_DEVICE Device,
+    _In_ PCWSTR Path);
 
 PVOID
 FsReadFile(
@@ -115,6 +132,10 @@ CdfsReadFile(
     _Out_ PULONG Size);
 
 BOOLEAN
+CdfsPathExists(
+    _In_ PCSTR Path);
+
+BOOLEAN
 ExFatMount(
     _In_ PDK_DEVICE Device);
 
@@ -125,3 +146,7 @@ PVOID
 ExFatReadFile(
     _In_ PCSTR Path,
     _Out_ PULONG Size);
+
+BOOLEAN
+ExFatPathExists(
+    _In_ PCSTR Path);

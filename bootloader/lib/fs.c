@@ -71,6 +71,21 @@ FsOpenFileA(
     return NtfsOpenFile(FsMountedVolume, Path, Size);
 }
 
+static
+BOOLEAN
+FsPathExistsA(
+    _In_ PDK_DEVICE Device,
+    _In_ PCSTR Path)
+{
+    if (Device->Memory || !FsMount(Device))
+        return FALSE;
+
+    if (FsMountedVolume)
+        return NtfsPathExists(FsMountedVolume, Path);
+
+    return FsMountedExFat ? ExFatPathExists(Path) : CdfsPathExists(Path);
+}
+
 BOOLEAN
 FsReadFileAt(
     _In_ PVOID File,
@@ -119,6 +134,19 @@ FsReadFile(
         return NULL;
 
     return FsReadFileA(Device, AnsiPath, Size);
+}
+
+BOOLEAN
+FsPathExists(
+    _In_ PDK_DEVICE Device,
+    _In_ PCWSTR Path)
+{
+    CHAR AnsiPath[BM_PATH_CHARS];
+
+    if (!FsNarrowPath(Path, AnsiPath))
+        return FALSE;
+
+    return FsPathExistsA(Device, AnsiPath);
 }
 
 PVOID

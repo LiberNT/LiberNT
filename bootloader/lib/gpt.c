@@ -63,6 +63,53 @@ GptReadHeader(
     return NULL;
 }
 
+static
+PUCHAR
+GptReadEntries(
+    _In_ PDK_DEVICE Disk,
+    _In_reads_bytes_opt_(16) const UCHAR* DiskId,
+    _Out_ PULONG Count,
+    _Out_ PULONG EntrySize)
+{
+    PUCHAR Header, Entries;
+    ULONGLONG EntryLba;
+    ULONG EntryCrc, ArraySize;
+
+    *Count = 0;
+    *EntrySize = 0;
+
+    Header = GptReadHeader(Disk, DiskId);
+    if (!Header)
+        return NULL;
+
+    EntryLba = LeUlonglong(Header + GPT_HEADER_ENTRY_LBA_OFFSET);
+    *Count = LeUlong(Header + GPT_HEADER_COUNT_OFFSET);
+    *EntrySize = LeUlong(Header + GPT_HEADER_ENTRY_SIZE_OFFSET);
+    EntryCrc = LeUlong(Header + GPT_HEADER_ENTRY_CRC_OFFSET);
+
+    if (*Count == 0 ||
+        *EntrySize < GPT_ENTRY_MIN_SIZE ||
+        *Count > GPT_MAX_ENTRY_ARRAY_SIZE / *EntrySize ||
+        EntryLba > Disk->Length / Disk->BlockSize)
+    {
+        FwFree(Header);
+        return NULL;
+    }
+
+    ArraySize = *Count * *EntrySize;
+    Entries = FwAllocate(ArraySize);
+    if (Entries &&
+        (!DkRead(Disk, EntryLba * Disk->BlockSize, ArraySize, Entries) ||
+         RtlComputeCrc32(0, Entries, ArraySize) != EntryCrc))
+    {
+        FwFree(Entries);
+        Entries = NULL;
+    }
+
+    FwFree(Header);
+    return Entries;
+}
+
 BOOLEAN
 GptFindPartition(
     _In_ PDK_DEVICE Disk,
@@ -70,63 +117,81 @@ GptFindPartition(
     _In_reads_bytes_(16) const UCHAR* PartitionId,
     _Out_ PDK_DEVICE Partition)
 {
-    PUCHAR Header, Entries, Entry;
-    ULONGLONG EntryLba, First, Last;
-    ULONG Count, EntrySize, EntryCrc, ArraySize, Index;
+    PUCHAR Entries, Entry;
+    ULONGLONG First, Last;
+    ULONG Count, EntrySize, Index;
     ULONG Number = 0;
     UCHAR Unused[16] = {0};
     BOOLEAN Found = FALSE;
 
-    Header = GptReadHeader(Disk, DiskId);
-    if (!Header)
+    Entries = GptReadEntries(Disk, DiskId, &Count, &EntrySize);
+    if (!Entries)
         return FALSE;
 
-    EntryLba = LeUlonglong(Header + GPT_HEADER_ENTRY_LBA_OFFSET);
-    Count = LeUlong(Header + GPT_HEADER_COUNT_OFFSET);
-    EntrySize = LeUlong(Header + GPT_HEADER_ENTRY_SIZE_OFFSET);
-    EntryCrc = LeUlong(Header + GPT_HEADER_ENTRY_CRC_OFFSET);
-
-    if (Count == 0 ||
-        EntrySize < GPT_ENTRY_MIN_SIZE ||
-        Count > GPT_MAX_ENTRY_ARRAY_SIZE / EntrySize ||
-        EntryLba > Disk->Length / Disk->BlockSize)
+    for (Index = 0; Index < Count && !Found; Index++)
     {
-        FwFree(Header);
+        Entry = Entries + Index * EntrySize;
+        if (RtlEqualMemory(Entry, Unused, sizeof(Unused)))
+            continue;
+
+        Number++;
+        if (!RtlEqualMemory(Entry + GPT_ENTRY_ID_OFFSET, PartitionId, 16))
+            continue;
+
+        First = LeUlonglong(Entry + GPT_ENTRY_FIRST_LBA_OFFSET);
+        Last = LeUlonglong(Entry + GPT_ENTRY_LAST_LBA_OFFSET);
+        if (First > Last || Last >= Disk->Length / Disk->BlockSize)
+            break;
+
+        *Partition = *Disk;
+        Partition->Offset = First * Disk->BlockSize;
+        Partition->Length = (Last - First + 1) * Disk->BlockSize;
+        Partition->PartitionNumber = Number;
+        Found = TRUE;
+    }
+
+    FwFree(Entries);
+    return Found;
+}
+
+BOOLEAN
+GptScanPartitions(
+    _In_ PDK_DEVICE Disk,
+    _In_ DK_PARTITION_CALLBACK Callback,
+    _In_ PVOID Context)
+{
+    PUCHAR Entries, Entry;
+    DK_DEVICE Partition;
+    ULONGLONG First, Last;
+    ULONG Count, EntrySize, Index;
+    ULONG Number = 0;
+    UCHAR Unused[16] = {0};
+    BOOLEAN Found = FALSE;
+
+    Entries = GptReadEntries(Disk, NULL, &Count, &EntrySize);
+    if (!Entries)
         return FALSE;
-    }
 
-    ArraySize = Count * EntrySize;
-    Entries = FwAllocate(ArraySize);
-    if (Entries &&
-        DkRead(Disk, EntryLba * Disk->BlockSize, ArraySize, Entries) &&
-        RtlComputeCrc32(0, Entries, ArraySize) == EntryCrc)
+    for (Index = 0; Index < Count && !Found; Index++)
     {
-        for (Index = 0; Index < Count && !Found; Index++)
-        {
-            Entry = Entries + Index * EntrySize;
-            if (RtlEqualMemory(Entry, Unused, sizeof(Unused)))
-                continue;
+        Entry = Entries + Index * EntrySize;
+        if (RtlEqualMemory(Entry, Unused, sizeof(Unused)))
+            continue;
 
-            Number++;
-            if (!RtlEqualMemory(Entry + GPT_ENTRY_ID_OFFSET, PartitionId, 16))
-                continue;
+        Number++;
+        First = LeUlonglong(Entry + GPT_ENTRY_FIRST_LBA_OFFSET);
+        Last = LeUlonglong(Entry + GPT_ENTRY_LAST_LBA_OFFSET);
+        if (First > Last || Last >= Disk->Length / Disk->BlockSize)
+            continue;
 
-            First = LeUlonglong(Entry + GPT_ENTRY_FIRST_LBA_OFFSET);
-            Last = LeUlonglong(Entry + GPT_ENTRY_LAST_LBA_OFFSET);
-            if (First > Last || Last >= Disk->Length / Disk->BlockSize)
-                break;
-
-            *Partition = *Disk;
-            Partition->Offset = First * Disk->BlockSize;
-            Partition->Length = (Last - First + 1) * Disk->BlockSize;
-            Partition->PartitionNumber = Number;
-            Found = TRUE;
-        }
+        Partition = *Disk;
+        Partition.Offset = First * Disk->BlockSize;
+        Partition.Length = (Last - First + 1) * Disk->BlockSize;
+        Partition.PartitionNumber = Number;
+        Found = Callback(&Partition, Context);
     }
 
-    if (Entries)
-        FwFree(Entries);
-    FwFree(Header);
+    FwFree(Entries);
     return Found;
 }
 

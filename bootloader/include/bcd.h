@@ -64,7 +64,8 @@ typedef enum _BCD_DEVICE_TYPE
 {
     BcdDeviceBoot,
     BcdDeviceGptPartition,
-    BcdDeviceMbrPartition
+    BcdDeviceMbrPartition,
+    BcdDeviceLocate
 } BCD_DEVICE_TYPE;
 
 typedef struct _BCD_DEVICE
@@ -74,8 +75,10 @@ typedef struct _BCD_DEVICE
     UCHAR Disk[16];
     ULONGLONG PartitionOffset;
     ULONG Signature;
+    ULONG LocateElement;
     BOOLEAN Ramdisk;
     WCHAR RamdiskPath[BCD_PATH_CHARS];
+    WCHAR LocatePath[BCD_PATH_CHARS];
 } BCD_DEVICE, *PBCD_DEVICE;
 
 PVOID
