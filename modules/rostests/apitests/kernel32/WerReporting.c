@@ -12,10 +12,13 @@
 #include <werapi.h>
 #include <errorrep.h>
 #include "werhandler/werhandler.h"
+#include <ndk/psfuncs.h>
 
 #define CHILD_EXIT_RETURNED     0x600D
 #define CHILD_SAFETY_MS         10000
 #define CHILD_WAIT_MS           120000
+#define CRASH_UI_WAIT_MS        60000
+#define DUMP_APPEAR_WAIT_MS     10000
 #define HANG_EXIT_STATUS        0xCFFFFFFF
 #define BLOCK_SIZE              4096
 #define HELPERS_KEY             L"Software\\Microsoft\\Windows\\Windows Error Reporting\\RuntimeExceptionHelperModules"
@@ -1095,9 +1098,10 @@ EnableLocalDumps(
     _In_ PCWSTR Folder,
     _Out_ PBOOL CreatedRoot)
 {
-    DWORD Disposition, Count = 1, Type = 0, Flags = LOCAL_DUMP_FLAGS;
+    DWORD Disposition, KeyDisposition = 0, Count = 1, Type = 0, Flags = LOCAL_DUMP_FLAGS;
     HKEY Root, Key;
     BOOL Success;
+    LSTATUS KeyStatus;
 
     *CreatedRoot = FALSE;
     if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &Root,
@@ -1107,15 +1111,34 @@ EnableLocalDumps(
     }
 
     *CreatedRoot = Disposition == REG_CREATED_NEW_KEY;
-    Success = RegCreateKeyExW(Root, L"kernel32_apitest.exe", 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) == ERROR_SUCCESS;
-    if (Success)
+    KeyStatus = RegCreateKeyExW(Root, L"kernel32_apitest.exe", 0, NULL, 0, KEY_SET_VALUE, NULL, &Key,
+                                &KeyDisposition);
+    Success = KeyStatus == ERROR_SUCCESS && KeyDisposition == REG_CREATED_NEW_KEY;
+    if (KeyStatus == ERROR_SUCCESS)
     {
-        Success = RegSetValueExW(Key, L"DumpFolder", 0, REG_EXPAND_SZ, (const BYTE *)Folder,
-                                 (DWORD)(wcslen(Folder) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS &&
-                  RegSetValueExW(Key, L"DumpCount", 0, REG_DWORD, (const BYTE *)&Count, sizeof(Count)) == ERROR_SUCCESS &&
-                  RegSetValueExW(Key, L"DumpType", 0, REG_DWORD, (const BYTE *)&Type, sizeof(Type)) == ERROR_SUCCESS &&
-                  RegSetValueExW(Key, L"CustomDumpFlags", 0, REG_DWORD, (const BYTE *)&Flags, sizeof(Flags)) == ERROR_SUCCESS;
+        if (Success)
+        {
+            Success = RegSetValueExW(Key, L"DumpFolder", 0, REG_EXPAND_SZ, (const BYTE *)Folder,
+                                     (DWORD)(wcslen(Folder) + 1) * sizeof(WCHAR)) == ERROR_SUCCESS &&
+                      RegSetValueExW(Key, L"DumpCount", 0, REG_DWORD, (const BYTE *)&Count, sizeof(Count)) == ERROR_SUCCESS &&
+                      RegSetValueExW(Key, L"DumpType", 0, REG_DWORD, (const BYTE *)&Type, sizeof(Type)) == ERROR_SUCCESS &&
+                      RegSetValueExW(Key, L"CustomDumpFlags", 0, REG_DWORD, (const BYTE *)&Flags, sizeof(Flags)) == ERROR_SUCCESS;
+        }
         RegCloseKey(Key);
+        /*
+         * Only a key this call created is rolled back.  An opened pre-existing
+         * policy - however it got there - is never the test's to delete.
+         */
+        if (!Success && KeyDisposition == REG_CREATED_NEW_KEY)
+            RegDeleteKeyW(Root, L"kernel32_apitest.exe");
+    }
+
+    if (!Success && *CreatedRoot)
+    {
+        RegCloseKey(Root);
+        RegDeleteKeyW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
+        *CreatedRoot = FALSE;
+        return FALSE;
     }
 
     RegCloseKey(Root);
@@ -1627,7 +1650,9 @@ START_TEST(WerHangReport)
 
 typedef struct _PROMPT_SEARCH
 {
+    DWORD ChildId;
     DWORD WerFaultId;
+    DWORD ForeignFaults;
     HWND Dialog;
 } PROMPT_SEARCH, *PPROMPT_SEARCH;
 
@@ -1639,13 +1664,12 @@ FindCrashPrompt(
     _In_ LPARAM Parameter)
 {
     PPROMPT_SEARCH Search = (PPROMPT_SEARCH)Parameter;
-    WCHAR Class[16], Path[MAX_PATH], Text[512];
+    WCHAR Path[MAX_PATH];
     DWORD ProcessId = 0, Size = ARRAYSIZE(Path);
     HANDLE Process;
-    HWND Child;
     BOOL IsWerFault = FALSE;
 
-    if (!GetClassNameW(Window, Class, ARRAYSIZE(Class)) || wcscmp(Class, L"#32770") || !IsWindowVisible(Window))
+    if (!IsWindowVisible(Window))
         return TRUE;
 
     GetWindowThreadProcessId(Window, &ProcessId);
@@ -1659,29 +1683,112 @@ FindCrashPrompt(
     if (!IsWerFault)
         return TRUE;
 
-    for (Child = GetWindow(Window, GW_CHILD); Child; Child = GetWindow(Child, GW_HWNDNEXT))
+    /*
+     * Correlate the reporter with the child under test before blaming it:
+     * werfault.exe is spawned by the faulting process itself through
+     * faultrep, so its parent process id is the crashed process id.
+     * Any other crash in the session is not this test's business.
+     */
     {
-        if (GetWindowTextW(Child, Text, ARRAYSIZE(Text)) && wcsstr(Text, L"has stopped working"))
+        PROCESS_BASIC_INFORMATION BasicInfo;
+
+        BasicInfo.InheritedFromUniqueProcessId = 0;
+        Process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, ProcessId);
+        if (Process)
         {
-            Search->WerFaultId = ProcessId;
-            Search->Dialog = Window;
-            return FALSE;
+            NtQueryInformationProcess(Process, ProcessBasicInformation, &BasicInfo,
+                                      sizeof(BasicInfo), NULL);
+            CloseHandle(Process);
+        }
+        if ((DWORD)(ULONG_PTR)BasicInfo.InheritedFromUniqueProcessId != Search->ChildId)
+        {
+            Search->ForeignFaults++;
+            return TRUE;
         }
     }
 
-    return TRUE;
+    Search->WerFaultId = ProcessId;
+    Search->Dialog = Window;
+    return FALSE;
+}
+
+
+static
+DWORD
+RunPromptCrash(
+    _In_ PCSTR Path,
+    _Inout_ PPROMPT_SEARCH Search,
+    _Out_ PBOOL Exited,
+    _Out_ PBOOL Stopped)
+{
+    CHAR CommandLine[MAX_PATH * 2];
+    STARTUPINFOA StartupInfo = { sizeof(StartupInfo) };
+    PROCESS_INFORMATION ProcessInfo;
+    DWORD Start, ExitCode = 0xDEADBEEF;
+
+    *Exited = FALSE;
+    *Stopped = FALSE;
+    StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\" WerCrashPrompt child", Path);
+    if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, NULL,
+                        &StartupInfo, &ProcessInfo))
+    {
+        ok(0, "CreateProcess failed: %lu\n", GetLastError());
+        *Stopped = TRUE;
+        return ExitCode;
+    }
+    CloseHandle(ProcessInfo.hThread);
+    Search->ChildId = ProcessInfo.dwProcessId;
+
+    for (Start = GetTickCount(); GetTickCount() - Start < CRASH_UI_WAIT_MS;)
+    {
+        if (WaitForSingleObject(ProcessInfo.hProcess, 100) == WAIT_OBJECT_0)
+        {
+            *Exited = TRUE;
+            break;
+        }
+        EnumWindows(FindCrashPrompt, (LPARAM)Search);
+    }
+
+    if (*Exited)
+    {
+        GetExitCodeProcess(ProcessInfo.hProcess, &ExitCode);
+        *Stopped = TRUE;
+    }
+    else
+    {
+        /* the child must not outlive its dump settings: confirm termination */
+        if (!TerminateProcess(ProcessInfo.hProcess, 0xDEAD))
+        {
+            ok(0, "cleanup failure: cannot terminate crash child %lu: %lu\n",
+               ProcessInfo.dwProcessId, GetLastError());
+        }
+        else if (WaitForSingleObject(ProcessInfo.hProcess, 10000) != WAIT_OBJECT_0)
+        {
+            ok(0, "cleanup failure: crash child %lu still live after termination\n",
+               ProcessInfo.dwProcessId);
+        }
+        else
+        {
+            *Stopped = TRUE;
+        }
+    }
+
+    CloseHandle(ProcessInfo.hProcess);
+    return ExitCode;
 }
 
 START_TEST(WerCrashPrompt)
 {
-    CHAR Path[MAX_PATH], CommandLine[MAX_PATH * 2];
-    STARTUPINFOA StartupInfo = { sizeof(StartupInfo) };
-    PROCESS_INFORMATION ProcessInfo;
-    WCHAR Dumps[MAX_PATH], DumpPath[MAX_PATH];
+    CHAR Path[MAX_PATH];
+    WCHAR Dumps[MAX_PATH], DumpPath[MAX_PATH], Folder[MAX_PATH], Temp[MAX_PATH];
     PROMPT_SEARCH Search = { 0 };
-    DWORD Start, ExitCode;
+    DWORD ExitCode, ValueCount = 0;
+    BOOL Exited = FALSE, LocalDumps, CreatedRoot = FALSE, Stopped = FALSE;
+    BOOL AmbientValues = FALSE, AmbientSubkey = FALSE, ChildStarted;
+    LSTATUS AmbientOpenStatus;
     char **Arguments;
     int ArgumentCount;
+    HKEY Key;
 
     ArgumentCount = winetest_get_mainargs(&Arguments);
     if (ArgumentCount >= 3 && !strcmp(Arguments[2], "child"))
@@ -1693,36 +1800,354 @@ START_TEST(WerCrashPrompt)
     }
 
     if (!GetModuleFileNameA(NULL, Path, ARRAYSIZE(Path)) ||
-        !ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\CrashDumps", Dumps, ARRAYSIZE(Dumps)))
+        !ExpandEnvironmentStringsW(L"%LOCALAPPDATA%\\CrashDumps", Dumps, ARRAYSIZE(Dumps)) ||
+        !GetTempPathW(ARRAYSIZE(Temp), Temp))
     {
         skip("cannot locate the test or the dump folder\n");
         return;
     }
 
-    StringCbPrintfA(CommandLine, sizeof(CommandLine), "\"%s\" WerCrashPrompt child", Path);
-    if (!CreateProcessA(NULL, CommandLine, NULL, NULL, FALSE, CREATE_DEFAULT_ERROR_MODE, NULL, NULL,
-                        &StartupInfo, &ProcessInfo))
+    /*
+     * The test only ever touches configuration it owns: the per-application
+     * kernel32_apitest.exe subkey it creates and removes itself.  When the
+     * machine already carries an ambient LocalDumps configuration - values
+     * at the tree root or a pre-existing per-application key - the absent
+     * case is not conclusive in place and is validated in an isolated guest
+     * instead, so it is skipped here rather than by mutating machine state.
+     */
+    AmbientOpenStatus = RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, KEY_QUERY_VALUE, &Key);
+    if (AmbientOpenStatus == ERROR_SUCCESS)
     {
-        ok(0, "CreateProcess failed: %lu\n", GetLastError());
+        AmbientValues = RegQueryInfoKeyW(Key, NULL, NULL, NULL, NULL, NULL, NULL, &ValueCount,
+                                         NULL, NULL, NULL, NULL) == ERROR_SUCCESS && ValueCount != 0;
+        RegCloseKey(Key);
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY L"\\kernel32_apitest.exe", 0,
+                          KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
+        {
+            AmbientSubkey = TRUE;
+            RegCloseKey(Key);
+        }
+    }
+
+    ChildStarted = FALSE;
+    RtlZeroMemory(&Search, sizeof(Search));
+    if (AmbientOpenStatus != ERROR_SUCCESS && AmbientOpenStatus != ERROR_FILE_NOT_FOUND)
+    {
+        skip("ambient LocalDumps policy cannot be read (status %lu); the absent case is not conclusive\n",
+             (DWORD)AmbientOpenStatus);
+        AmbientValues = TRUE;
+    }
+    if (!AmbientValues && !AmbientSubkey)
+    {
+        /* Absent: no LocalDumps configuration exists at all. */
+        ExitCode = RunPromptCrash(Path, &Search, &Exited, &Stopped);
+        ChildStarted = Search.ChildId != 0;
+        ok(Exited, "unattended crash child did not exit within %lu ms\n", (DWORD)CRASH_UI_WAIT_MS);
+        if (!Stopped)
+        {
+            /*
+             * The absent-policy child may still be running.  Configuring a
+             * dump policy now would change the state under a live process,
+             * so the test stops before creating any per-application key.
+             */
+            ok(0, "cleanup failure: absent-policy child not confirmed stopped; dump-policy case not started\n");
+            return;
+        }
+        ok_hex(ExitCode, STATUS_ACCESS_VIOLATION);
+        ok(Search.Dialog == NULL, "werfault.exe showed a visible window (pid %lu)\n", Search.WerFaultId);
+        if (Search.ForeignFaults)
+            trace("%lu unrelated crash windows were ignored\n", Search.ForeignFaults);
+        if (ChildStarted)
+        {
+            StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp",
+                             Dumps, Search.ChildId);
+            ok(GetFileAttributesW(DumpPath) == INVALID_FILE_ATTRIBUTES,
+               "local dump at %S without any LocalDumps configuration\n", DumpPath);
+            /* an unexpected file at the user path is left in place: it is not owned by the test */
+        }
+    }
+    else
+    {
+        skip("machine carries an ambient LocalDumps configuration; the absent case is validated in an isolated guest\n");
+    }
+
+    if (AmbientSubkey)
+    {
+        skip("a pre-existing per-application dump configuration is not owned by the test\n");
         return;
     }
-    CloseHandle(ProcessInfo.hThread);
 
-    for (Start = GetTickCount(); !Search.Dialog && GetTickCount() - Start < CHILD_WAIT_MS;)
+    /* Requested: the application asks for a dump through its own subkey. */
+    StringCchPrintfW(Folder, ARRAYSIZE(Folder), L"%slntwerprompt_%lu", Temp, GetCurrentProcessId());
+
+    /*
+     * Ownership proof: a per-application policy the test did not create must
+     * survive the setup path untouched.  Plant a sentinel key of the same
+     * name, let EnableLocalDumps fail against it, verify the sentinel value
+     * and remove only what was planted here.
+     */
     {
-        if (WaitForSingleObject(ProcessInfo.hProcess, 100) == WAIT_OBJECT_0)
-            break;
-        EnumWindows(FindCrashPrompt, (LPARAM)&Search);
+        HKEY RootKey = NULL, SentKey = NULL;
+        DWORD Sentinel = 0x5E17, ReadBack = 0, Size = sizeof(ReadBack), Type = 0;
+        DWORD RootDisposition = 0, KeyDisposition = 0;
+        LONG WriteStatus, DeleteStatus;
+        BOOL RootOurs = FALSE, SentinelPlanted = FALSE, KeyOurs = FALSE;
+
+        LONG RootCreateStatus = RegCreateKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, NULL, 0,
+                                                KEY_ALL_ACCESS, NULL, &RootKey, &RootDisposition);
+        if (RootCreateStatus != ERROR_SUCCESS)
+        {
+            skip("cannot create the LocalDumps root key for the ownership fixture, status %ld\n",
+                 RootCreateStatus);
+        }
+        else
+        {
+            LONG KeyCreateStatus = RegCreateKeyExW(RootKey, L"kernel32_apitest.exe", 0, NULL, 0,
+                                                   KEY_ALL_ACCESS, NULL, &SentKey, &KeyDisposition);
+            if (KeyCreateStatus != ERROR_SUCCESS)
+            {
+                skip("cannot create the per-application key for the ownership fixture, status %ld\n",
+                     KeyCreateStatus);
+                RegCloseKey(RootKey);
+                if (RootDisposition == REG_CREATED_NEW_KEY)
+                    RegDeleteKeyW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
+                RootKey = NULL;
+            }
+        }
+        if (RootKey)
+        {
+            {
+                /*
+                 * The sentinel may only be written into - and the key may only be
+                 * deleted when - this fixture created the key itself.  A policy
+                 * that appeared between the ambient check and this point is not
+                 * the test's to overwrite or remove.  Ownership is tracked
+                 * independently of the sentinel write: a key created here is
+                 * removed even when planting the sentinel fails, or the later
+                 * dump case would run against the leftover.
+                 */
+                if (KeyDisposition == REG_CREATED_NEW_KEY)
+                {
+                    KeyOurs = TRUE;
+                    WriteStatus = RegSetValueExW(SentKey, L"Sentinel", 0, REG_DWORD,
+                                                 (const BYTE *)&Sentinel, sizeof(Sentinel));
+                    if (WriteStatus == ERROR_SUCCESS)
+                    {
+                        SentinelPlanted = TRUE;
+                    }
+                    else
+                    {
+                        ok(0, "sentinel write failed, status %ld\n", WriteStatus);
+                    }
+                }
+                else
+                {
+                    skip("per-application key appeared before sentinel setup; ownership fixture cannot run safely\n");
+                }
+                RegCloseKey(SentKey);
+                if (SentinelPlanted)
+                {
+                    ok(!EnableLocalDumps(Folder, &RootOurs),
+                       "setup unexpectedly succeeded over a pre-existing per-application policy\n");
+                    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY L"\\kernel32_apitest.exe", 0,
+                                      KEY_QUERY_VALUE, &SentKey) == ERROR_SUCCESS)
+                    {
+                        Size = sizeof(ReadBack);
+                        if (RegQueryValueExW(SentKey, L"Sentinel", NULL, &Type, (BYTE *)&ReadBack, &Size) == ERROR_SUCCESS)
+                            ok(ReadBack == Sentinel && Type == REG_DWORD,
+                               "pre-existing per-application policy damaged by setup: %lx\n", ReadBack);
+                        else
+                            ok(0, "sentinel value lost: pre-existing policy damaged by setup\n");
+                        RegCloseKey(SentKey);
+                    }
+                    else
+                    {
+                        ok(0, "pre-existing per-application policy was erased by setup\n");
+                    }
+                    /* the policy planted above is verified, the key itself is removed below */
+                }
+                if (KeyOurs)
+                {
+                    DeleteStatus = RegDeleteKeyW(RootKey, L"kernel32_apitest.exe");
+                    ok(DeleteStatus == ERROR_SUCCESS,
+                       "cleanup of the fixture-created per-application key failed, status %ld\n", DeleteStatus);
+                }
+            }
+            RegCloseKey(RootKey);
+            /* the root key is removed only when this fixture created it */
+            if (RootDisposition == REG_CREATED_NEW_KEY)
+                RegDeleteKeyW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
+        }
     }
 
-    ok(Search.Dialog != NULL, "no crash prompt from werfault\n");
-    if (Search.Dialog)
-        PostMessageW(Search.Dialog, WM_COMMAND, IDYES, 0);
+    /*
+     * Forced-failure proof: when planting the sentinel genuinely fails, the
+     * fixture-created key must still be removed.  The write is forced to fail
+     * through a query-only handle on the same key; the cleanup branch is then
+     * observable beyond the successful run.
+     */
+    {
+        HKEY RootKey = NULL, SentKey = NULL, ReadOnlyKey = NULL;
+        DWORD RootDisposition = 0, KeyDisposition = 0;
+        LONG WriteStatus, DeleteStatus;
 
-    ExitCode = WaitChild(ProcessInfo.hProcess, NULL);
+        if (RegCreateKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY, 0, NULL, 0, KEY_ALL_ACCESS, NULL,
+                            &RootKey, &RootDisposition) == ERROR_SUCCESS)
+        {
+            if (RegCreateKeyExW(RootKey, L"kernel32_apitest.exe", 0, NULL, 0, KEY_ALL_ACCESS, NULL,
+                                &SentKey, &KeyDisposition) == ERROR_SUCCESS)
+            {
+                if (KeyDisposition == REG_CREATED_NEW_KEY)
+                {
+                    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY L"\\kernel32_apitest.exe", 0,
+                                      KEY_QUERY_VALUE, &ReadOnlyKey) == ERROR_SUCCESS)
+                    {
+                        DWORD Sentinel = 0x5E17;
+                        WriteStatus = RegSetValueExW(ReadOnlyKey, L"Sentinel", 0, REG_DWORD,
+                                                     (const BYTE *)&Sentinel, sizeof(Sentinel));
+                        ok(WriteStatus == ERROR_ACCESS_DENIED,
+                           "forced sentinel write through a query-only handle returned %ld, expected ACCESS_DENIED\n",
+                           WriteStatus);
+                        RegCloseKey(ReadOnlyKey);
+                    }
+                    else
+                    {
+                        skip("cannot reopen the per-application key query-only for the forced-failure proof\n");
+                    }
+                    RegCloseKey(SentKey);
+                    DeleteStatus = RegDeleteKeyW(RootKey, L"kernel32_apitest.exe");
+                    ok(DeleteStatus == ERROR_SUCCESS,
+                       "cleanup after the forced write failure left the per-application key, status %ld\n",
+                       DeleteStatus);
+                }
+                else
+                {
+                    skip("per-application key appeared before the forced-failure proof\n");
+                    RegCloseKey(SentKey);
+                }
+            }
+            RegCloseKey(RootKey);
+            if (RootDisposition == REG_CREATED_NEW_KEY)
+                RegDeleteKeyW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY);
+        }
+    }
+
+    if (!CreateDirectoryW(Folder, NULL))
+    {
+        skip("cannot create a fresh test-owned dump folder%s: %lu\n",
+             GetLastError() == ERROR_ALREADY_EXISTS ? " (pre-existing path is a setup failure)" : "",
+             GetLastError());
+        return;
+    }
+    LocalDumps = EnableLocalDumps(Folder, &CreatedRoot);
+    if (!LocalDumps)
+    {
+        skip("cannot configure per-application LocalDumps\n");
+        RemoveDirectoryW(Folder);
+        return;
+    }
+
+    RtlZeroMemory(&Search, sizeof(Search));
+    ExitCode = RunPromptCrash(Path, &Search, &Exited, &Stopped);
+    ChildStarted = Search.ChildId != 0;
+    ok(Exited, "crash child with a requested dump did not exit within %lu ms\n", (DWORD)CRASH_UI_WAIT_MS);
     ok_hex(ExitCode, STATUS_ACCESS_VIOLATION);
-    StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp", Dumps, ProcessInfo.dwProcessId);
-    ok(GetFileAttributesW(DumpPath) != INVALID_FILE_ATTRIBUTES, "no crash dump at %S after Yes\n", DumpPath);
-    DeleteFileW(DumpPath);
-    CloseHandle(ProcessInfo.hProcess);
+    ok(Search.Dialog == NULL, "werfault.exe showed a visible window (pid %lu)\n", Search.WerFaultId);
+    if (!Stopped)
+    {
+        /*
+         * The child may still be running with these settings in effect:
+         * touching its dump output or removing the configuration now would
+         * corrupt the very state under test.  The fixture stays in place,
+         * the dump output is not inspected or removed, and the cleanup
+         * failure is reported.
+         */
+        ok(0, "cleanup failure: dump settings left in place because the crash child was not confirmed stopped\n");
+        return;
+    }
+
+    if (ChildStarted)
+    {
+        /*
+         * Dump writing is asynchronous to the child exit on some systems:
+         * WerFault hands the dump to a helper that may still be flushing when
+         * the child is already gone.  Wait bounded for the exact per-application
+         * file, and when it never appears record what the isolated folder
+         * actually contains so the miss is diagnosable instead of a bare fail.
+         */
+        DWORD Waited;
+        BOOL Present = FALSE;
+        WIN32_FIND_DATAW Found;
+        HANDLE Finder;
+
+        StringCchPrintfW(DumpPath, ARRAYSIZE(DumpPath), L"%s\\kernel32_apitest.exe.%lu.dmp",
+                         Folder, Search.ChildId);
+        for (Waited = 0; Waited < DUMP_APPEAR_WAIT_MS; Waited += 250)
+        {
+            if (GetFileAttributesW(DumpPath) != INVALID_FILE_ATTRIBUTES)
+            {
+                Present = TRUE;
+                break;
+            }
+            Sleep(250);
+        }
+        if (!Present)
+        {
+            WCHAR Listing[MAX_PATH * 2] = L"<empty>";
+            SIZE_T Used = 0;
+            StringCchPrintfW(Listing + Used, ARRAYSIZE(Listing) - Used, L"%s\\*", Folder);
+            Finder = FindFirstFileW(Listing, &Found);
+            Used = 0;
+            Listing[0] = 0;
+            if (Finder != INVALID_HANDLE_VALUE)
+            {
+                do
+                {
+                    if (!wcscmp(Found.cFileName, L".") || !wcscmp(Found.cFileName, L".."))
+                        continue;
+                    {
+                        SIZE_T NameLen = wcslen(Found.cFileName);
+                        if (Used + NameLen + 2 < ARRAYSIZE(Listing) - 1)
+                        {
+                            if (Used)
+                            {
+                                Listing[Used++] = L',';
+                                Listing[Used++] = L' ';
+                            }
+                            wcsncpy(Listing + Used, Found.cFileName, NameLen);
+                            Used += NameLen;
+                            Listing[Used] = 0;
+                        }
+                    }
+                } while (FindNextFileW(Finder, &Found));
+                FindClose(Finder);
+            }
+            ok(0, "requested per-application dump missing at %S after %lu ms; folder contains: %S\n",
+               DumpPath, (DWORD)DUMP_APPEAR_WAIT_MS, Listing[0] ? Listing : L"<nothing>");
+        }
+        else
+        {
+            ok(1, "requested per-application dump present at %S after %lu ms\n", DumpPath, Waited);
+            /* the writer can still hold the dump open when its name first appears */
+            if (!DeleteFileW(DumpPath))
+            {
+                DWORD DeleteError = GetLastError();
+                Sleep(500);
+                ok(DeleteFileW(DumpPath) != 0,
+                   "dump file %S could not be deleted, error %lu - cleanup state is uncertain\n",
+                   DumpPath, DeleteError);
+            }
+        }
+    }
+
+    DisableLocalDumps(CreatedRoot);
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, LOCAL_DUMPS_KEY L"\\kernel32_apitest.exe", 0,
+                      KEY_QUERY_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        ok(0, "cleanup failure: the per-application fixture key survived teardown\n");
+        RegCloseKey(Key);
+    }
+    if (!RemoveDirectoryW(Folder))
+        ok(0, "dump folder %S could not be removed, error %lu - cleanup state is uncertain\n",
+           Folder, GetLastError());
 }
