@@ -35,6 +35,11 @@
 #include "defaultref.h"
 #include "classicref.h"
 
+#define COBJMACROS
+#include <objbase.h>
+#include <initguid.h>
+#include <mmdeviceapi.h>
+
 typedef HRESULT(WINAPI *PFN_LOAD)(PCWSTR, HLNTCOLORS *);
 typedef VOID(WINAPI *PFN_CLOSE)(HLNTCOLORS);
 typedef HRESULT(WINAPI *PFN_COLOR)(HLNTCOLORS, LNT_COLOR_SET, LNT_COLOR_STATE, LNT_COLOR_ROLE, COLORREF *);
@@ -8185,6 +8190,129 @@ TestDockControlCenterMediaState(HWND Flyout, HWND Session, LONG Width, LONG Heig
         HeapFree(GetProcessHeap(), 0, Paused);
 }
 
+#define CONTROL_CENTER_OUTPUT_KEY L"Software\\Wine\\Drivers\\wdmaud.drv"
+#define CONTROL_CENTER_AUDIO_TIMER 6
+
+static BOOL
+ReadDefaultOutput(PWSTR Buffer, DWORD Count)
+{
+    DWORD Size = Count * sizeof(WCHAR);
+
+    Buffer[0] = UNICODE_NULL;
+    return RegGetValueW(HKEY_CURRENT_USER, CONTROL_CENTER_OUTPUT_KEY, L"DefaultOutput", RRF_RT_REG_SZ, NULL, Buffer,
+                        &Size) == ERROR_SUCCESS;
+}
+
+static VOID
+WriteDefaultOutput(PCWSTR Value)
+{
+    HKEY Key;
+
+    if (RegCreateKeyExW(HKEY_CURRENT_USER, CONTROL_CENTER_OUTPUT_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) !=
+        ERROR_SUCCESS)
+        return;
+    if (Value)
+        RegSetValueExW(Key, L"DefaultOutput", 0, REG_SZ, (const BYTE *)Value, (lstrlenW(Value) + 1) * sizeof(WCHAR));
+    else
+        RegDeleteValueW(Key, L"DefaultOutput");
+    RegCloseKey(Key);
+}
+
+static BOOL
+GetDefaultOutputId(IMMDeviceEnumerator *Enumerator, PWSTR Buffer, DWORD Count)
+{
+    IMMDevice *Device = NULL;
+    PWSTR Id = NULL;
+    BOOL Found = FALSE;
+
+    Buffer[0] = UNICODE_NULL;
+    if (SUCCEEDED(IMMDeviceEnumerator_GetDefaultAudioEndpoint(Enumerator, eRender, eMultimedia, &Device)) &&
+        SUCCEEDED(IMMDevice_GetId(Device, &Id)))
+        Found = (DWORD)lstrlenW(Id) < Count && lstrcpynW(Buffer, Id, Count) != NULL;
+    if (Id)
+        CoTaskMemFree(Id);
+    if (Device)
+        IMMDevice_Release(Device);
+    return Found;
+}
+
+static VOID
+TestDockControlCenterOutputs(HWND Flyout, LONG Width, LONG Height, LONG SoundTop, UINT Dpi)
+{
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IMMDeviceCollection *Outputs = NULL;
+    IMMDevice *Device = NULL;
+    WCHAR Saved[256], Default[256], Chosen[256], Written[256];
+    PWSTR Id = NULL;
+    UINT Count = 0, Target = 0;
+    LONG Row = MulDiv(36, Dpi, 96);
+    BOOL bSaved, bCom = SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+    RECT Rect = { 0 };
+
+    if (FAILED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator,
+                                (void **)&Enumerator)) ||
+        FAILED(IMMDeviceEnumerator_EnumAudioEndpoints(Enumerator, eRender, DEVICE_STATE_ACTIVE, &Outputs)) ||
+        FAILED(IMMDeviceCollection_GetCount(Outputs, &Count)) || Count == 0 ||
+        !GetDefaultOutputId(Enumerator, Default, _countof(Default)))
+    {
+        skip("No active audio output, the control centre's output list is not checked\n");
+        Count = 0;
+    }
+    Chosen[0] = UNICODE_NULL;
+    Written[0] = UNICODE_NULL;
+    for (UINT i = 0; i < Count && !Chosen[0]; i++)
+    {
+        if (FAILED(IMMDeviceCollection_Item(Outputs, i, &Device)))
+            continue;
+        if (SUCCEEDED(IMMDevice_GetId(Device, &Id)) && (Count == 1 || wcscmp(Id, Default) != 0))
+        {
+            Target = i;
+            lstrcpynW(Chosen, Id, _countof(Chosen));
+        }
+        if (Id)
+            CoTaskMemFree(Id);
+        Id = NULL;
+        IMMDevice_Release(Device);
+        Device = NULL;
+    }
+    bSaved = Count && ReadDefaultOutput(Saved, _countof(Saved));
+    if (Count)
+    {
+        SendMessageW(Flyout, WM_TIMER, CONTROL_CENTER_AUDIO_TIMER, 0);
+        GetWindowRect(Flyout, &Rect);
+        ok(Rect.bottom - Rect.top == Height, "The control centre is %ld pixels high once its sound state is read, "
+           "instead of %ld\n", Rect.bottom - Rect.top, Height);
+        WriteDefaultOutput(NULL);
+        ClickClient(Flyout, Width - MulDiv(12 + 12 + 8, Dpi, 96), SoundTop + MulDiv(10 + 9, Dpi, 96));
+        GetWindowRect(Flyout, &Rect);
+        ok(Rect.bottom - Rect.top == Height + (LONG)Count * Row,
+           "Clicking the sound output of the control centre left it %ld pixels high instead of %ld with a row for each "
+           "of its %u outputs\n", Rect.bottom - Rect.top, Height + (LONG)Count * Row, Count);
+    }
+    if (Count && Rect.bottom - Rect.top == Height + (LONG)Count * Row)
+    {
+        ClickClient(Flyout, Width / 2,
+                    SoundTop + MulDiv(74, Dpi, 96) + (LONG)Target * Row + MulDiv(18, Dpi, 96));
+        GetWindowRect(Flyout, &Rect);
+        ok(Rect.bottom - Rect.top == Height, "The output list of the control centre stayed open after an output was "
+           "chosen (%ld pixels high instead of %ld)\n", Rect.bottom - Rect.top, Height);
+        ok(ReadDefaultOutput(Written, _countof(Written)) && !wcscmp(Written, Chosen),
+           "Choosing output %u of the control centre made %ls the default output instead of %ls\n", Target,
+           Written[0] ? Written : L"no device", Chosen);
+        ok(GetDefaultOutputId(Enumerator, Default, _countof(Default)) && !wcscmp(Default, Chosen),
+           "The default audio output is %ls after output %u (%ls) was chosen in the control centre\n", Default, Target,
+           Chosen);
+    }
+    if (Count)
+        WriteDefaultOutput(bSaved ? Saved : NULL);
+    if (Outputs)
+        IMMDeviceCollection_Release(Outputs);
+    if (Enumerator)
+        IMMDeviceEnumerator_Release(Enumerator);
+    if (bCom)
+        CoUninitialize();
+}
+
 static VOID
 TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
 {
@@ -8238,6 +8366,8 @@ TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
                g_cMediaCommands ? g_MediaCommands[0] : 0);
             TestDockControlCenterMediaState(Flyout, Session, Width, Height, Dpi);
         }
+        TestDockControlCenterOutputs(Flyout, Width, Height,
+                                     MulDiv(12 + 150 + 8, Dpi, 96) + (Height == Tiles + Display ? Display : 0), Dpi);
     }
     SendMessageW(Tray, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));
     if (Session)
