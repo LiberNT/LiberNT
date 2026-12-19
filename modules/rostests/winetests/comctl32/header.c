@@ -1764,7 +1764,7 @@ static BOOL init(void)
     SelectObject(hdc, hOldFont);
     ReleaseDC(0, hdc);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hHeaderParentWnd = CreateWindowExA(0, "HeaderTestClass", "Header test", WS_OVERLAPPEDWINDOW,
       CW_USEDEFAULT, CW_USEDEFAULT, 672+2*(GetSystemMetrics(SM_CXSIZEFRAME)+GetSystemMetrics(SM_CXPADDEDBORDER)),
       226+GetSystemMetrics(SM_CYCAPTION)+2*(GetSystemMetrics(SM_CYSIZEFRAME)+GetSystemMetrics(SM_CXPADDEDBORDER)),

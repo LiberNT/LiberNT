@@ -1000,8 +1000,8 @@ Return Value:
                 }
             } _SEH2_END;
 
-            SetFlag( Ccb->Flags, CCB_FLAG_DASD_PURGE_DONE |
-                                 CCB_FLAG_DASD_FLUSH_DONE );
+            FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_DASD_PURGE_DONE |
+                                               CCB_FLAG_DASD_FLUSH_DONE );
         }
 
         if (!FlagOn( Ccb->Flags, CCB_FLAG_ALLOW_EXTENDED_DASD_IO )) {
@@ -1057,7 +1057,7 @@ Return Value:
         //  verify there is no problem.
         //
 
-        SetFlag( FileObject->Flags, FO_FILE_MODIFIED );
+        FatInterlockedSetFlag( FileObject->Flags, FO_FILE_MODIFIED );
 
         //
         //  Write the data and wait for the results
@@ -2402,7 +2402,7 @@ Return Value:
                         if (((StartingByte.LowPart & (PAGE_SIZE-1)) == 0) &&
                             (ByteCount >= PAGE_SIZE)) {
 
-                            SetFlag( FileObject->Flags, FO_WRITE_THROUGH );
+                            FatInterlockedSetFlag( FileObject->Flags, FO_WRITE_THROUGH );
 
                         } else {
 
@@ -2758,7 +2758,7 @@ Return Value:
 
                     if ( !PagingIo ) {
 
-                        SetFlag( FileObject->Flags, FO_FILE_MODIFIED );
+                        FatInterlockedSetFlag( FileObject->Flags, FO_FILE_MODIFIED );
                     }
 
                     //
@@ -2788,7 +2788,7 @@ Return Value:
 
                     if ( ExtendingFile && !WriteFileSizeToDirent ) {
 
-                        SetFlag( FileObject->Flags, FO_FILE_SIZE_CHANGED );
+                        FatInterlockedSetFlag( FileObject->Flags, FO_FILE_SIZE_CHANGED );
                     }
 
                     if ( ExtendingValidData ) {

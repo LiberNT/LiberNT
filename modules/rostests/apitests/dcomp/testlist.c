@@ -8,9 +8,13 @@ extern void func_dwm_exports(void);
 extern void func_noredirection_style(void);
 extern void func_noredirection_transparency(void);
 extern void func_noredirection_chrome_and_backdrop(void);
+extern void func_shared_visual_handle(void);
 extern void func_surface_handle(void);
+extern void func_surface_update(void);
 extern void func_target_lifetime(void);
 extern void func_target_commit(void);
+extern void func_visual_input(void);
+extern void func_visual_relative(void);
 extern void func_visual_reset(void);
 extern void func_visual_tree_multi_surface(void);
 extern void func_visual_tree_transforms_clip_anim(void);
@@ -28,9 +32,13 @@ const struct test winetest_testlist[] =
     { "noredirection_style", func_noredirection_style },
     { "noredirection_transparency", func_noredirection_transparency },
     { "noredirection_chrome_and_backdrop", func_noredirection_chrome_and_backdrop },
+    { "shared_visual_handle", func_shared_visual_handle },
     { "surface_handle", func_surface_handle },
+    { "surface_update", func_surface_update },
     { "target_lifetime", func_target_lifetime },
     { "target_commit", func_target_commit },
+    { "visual_input", func_visual_input },
+    { "visual_relative", func_visual_relative },
     { "visual_reset", func_visual_reset },
     { "visual_tree_multi_surface", func_visual_tree_multi_surface },
     { "visual_tree_transforms_clip_anim", func_visual_tree_transforms_clip_anim },

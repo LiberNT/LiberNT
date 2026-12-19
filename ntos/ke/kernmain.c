@@ -122,7 +122,8 @@ NTSTATUS
 KiCalloutOnNewStack(
     _In_ PEXPAND_STACK_CALLOUT Callout,
     _In_opt_ PVOID Parameter,
-    _In_ SIZE_T Size)
+    _In_ SIZE_T Size,
+    _In_ BOOLEAN Wait)
 {
     PKTHREAD Thread = KeGetCurrentThread();
     KI_STACK_CALLOUT Request;
@@ -131,9 +132,14 @@ KiCalloutOnNewStack(
     PVOID OldStackBase;
     PVOID NewStack;
 
+    ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
     ASSERT(Size <= KERNEL_LARGE_STACK_SIZE);
+    ASSERT(!Wait || KeGetCurrentIrql() <= APC_LEVEL);
 
-    NewStack = MmCreateKernelStack(TRUE, (UCHAR)Thread->IdealProcessor);
+    if (Wait)
+        NewStack = MmCreateKernelStack(TRUE, (UCHAR)Thread->IdealProcessor);
+    else
+        NewStack = MmCreateKernelStackNoWait(TRUE, (UCHAR)Thread->IdealProcessor);
     if (NewStack == NULL) return STATUS_NO_MEMORY;
 
     Request.Callout = Callout;
@@ -198,6 +204,7 @@ KiDeleteCalloutStacks(
 
 /* The system calls a callback makes need a stack's worth below the callout frame */
 #define KI_USER_CALLOUT_STACK (KERNEL_STACK_SIZE + PAGE_SIZE)
+C_ASSERT(KI_USER_CALLOUT_STACK <= MAXIMUM_EXPANSION_SIZE);
 
 typedef struct _KI_USER_CALLOUT
 {
@@ -543,13 +550,15 @@ KeExpandKernelStackAndCalloutEx(
     PKTHREAD Thread = KeGetCurrentThread();
     ULONG_PTR Available;
 
-    UNREFERENCED_PARAMETER(Wait);
     UNREFERENCED_PARAMETER(Context);
 
-    ASSERT_IRQL_LESS_OR_EQUAL(APC_LEVEL);
+    ASSERT_IRQL_LESS_OR_EQUAL(DISPATCH_LEVEL);
 
-    if ((Size == 0) || (Size > KERNEL_LARGE_STACK_SIZE))
-        return STATUS_INVALID_PARAMETER;
+    if (Size > MAXIMUM_EXPANSION_SIZE)
+        return STATUS_INVALID_PARAMETER_3;
+
+    if (Wait && KeGetCurrentIrql() > APC_LEVEL)
+        return STATUS_INVALID_PARAMETER_4;
 
     /*
      * How much of this thread's stack is still below it. The current frame
@@ -563,7 +572,7 @@ KeExpandKernelStackAndCalloutEx(
         return STATUS_SUCCESS;
     }
 
-    return KiCalloutOnNewStack(Callout, Parameter, Size);
+    return KiCalloutOnNewStack(Callout, Parameter, Size, Wait);
 }
 
 NTSTATUS

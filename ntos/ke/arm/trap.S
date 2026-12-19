@@ -64,7 +64,47 @@ KiArmFiqVector:
     TRAP_STUB KiArmUndefinedVector, 0, KI_VECTOR_UNDEFINED
     TRAP_STUB KiArmSvcVector, 0, KI_VECTOR_SVC
     TRAP_STUB KiArmPrefetchAbortVector, 4, KI_VECTOR_PABORT
-    TRAP_STUB KiArmDataAbortVector, 8, KI_VECTOR_DABORT
+/* An abort from an exception mode is an exception entry faulting on an exhausted SVC stack; sp_abt holds r0 for the check */
+    .thumb_func
+KiArmDataAbortVector:
+    mov sp, r0
+    mrs r0, spsr
+    and r0, r0, #0x1F
+    cmp r0, #MODE_USER
+    beq 1f
+    cmp r0, #MODE_SVC
+    beq 1f
+    cmp r0, #MODE_SYSTEM
+    bne KiArmKernelStackFault
+1:  mov r0, sp
+    sub lr, lr, #8
+    srsdb sp!, #MODE_SVC
+    cps #MODE_SVC
+    sub sp, sp, #(KI_REC_SIZE - 8)
+    str r0, [sp, #(KI_REC_TF + KI_TF_R0)]
+    mov r0, #KI_VECTOR_DABORT
+    b KiArmTrapSave
+
+    .thumb_func
+KiArmKernelStackFault:
+    mrc p15, 0, r0, c13, c0, 4
+    bfc r0, #0, #12
+    ldr r0, [r0, #KI_PCR_CURRENT_PRCB]
+    ldr r0, [r0, #KI_PRCB_PANIC_STACK]
+    cps #MODE_SVC
+    mov r1, sp
+    bic r0, r0, #7
+    mov sp, r0
+    mrc p15, 0, r3, c5, c0, 0
+    mrc p15, 0, r2, c6, c0, 0
+    sub sp, sp, #8
+    str r3, [sp]
+    mov r3, r2
+    mov r2, r1
+    mov r1, #KI_EXCEPTION_DOUBLE_FAULT
+    mov r0, #KI_BUGCHECK_UNEXPECTED_KERNEL_MODE_TRAP
+    bl KeBugCheckEx
+2:  b 2b
     TRAP_STUB KiArmIrqVector, 4, KI_VECTOR_IRQ
 
 /*
@@ -195,9 +235,9 @@ KiSystemStartup:
 /*
  * KiArmSecondaryTrampoline: PSCI CPU_ON entry of a secondary processor, in SVC
  * mode with the MMU and caches off; r0 = physical address of its startup block.
- * The temporary root maps this code one to one and the kernel half like the
- * system root, so the MMU can be turned on here and execution moved to the
- * kernel address of KiArmSecondaryEntry.
+ * The temporary root maps only this code, one to one and at its kernel address,
+ * so the MMU can be turned on here, execution moved to the kernel address and
+ * the system root loaded before anything else is touched.
  */
     .global KiArmSecondaryTrampoline
     .thumb_func
@@ -247,21 +287,38 @@ KiArmSecondaryTrampoline:
     isb
     ldr r4, [r0, #KI_SB_SELF]
     ldr r5, [r0, #KI_SB_CONTINUATION]
+    ldr r6, [r0, #KI_SB_SYSTEM_TTBR0]
+    ldr r7, 4f
+    orr r7, r7, #1
     ldr r1, [r0, #KI_SB_SCTLR]
     mcr p15, 0, r1, c1, c0, 0
+    isb
+    bx r7
+    .balign 4
+4:  .word 5f
+5:
+    mcr p15, 0, r6, c2, c0, 0
+    isb
+    mov r1, #0
+    mcr p15, 0, r1, c8, c7, 0
+    mcr p15, 0, r1, c7, c5, 6
+    dsb
     isb
     mov r0, r4
     bx r5
 
 /*
- * KiArmSecondarySpinEntry: entry from a firmware spin loop that passes the core
- * number in r0 (MPIDR.Aff0) with the MMU off. The core's startup block address
- * comes from KiArmSpinStartupBlocks, reached relative to this code.
+ * KiArmSecondarySpinEntry: entry with the MMU off from firmware that passes no
+ * defined register (a spin loop, the ACPI parking protocol). The core's startup
+ * block address comes from its MPIDR.Aff0 slot of KiArmSpinStartupBlocks,
+ * reached relative to this code.
  */
     .global KiArmSecondarySpinEntry
     .thumb_func
 KiArmSecondarySpinEntry:
     cpsid if
+    mrc p15, 0, r0, c0, c0, 5
+    and r0, r0, #KI_ARM_SPIN_SLOT_MASK
     adr r1, 2f
     ldr r2, [r1]
     add r1, r1, r2
@@ -426,6 +483,48 @@ KiArmCallUserMode:
     bl KiArmEnterCallout
 1:  udf #0xfe
     b 1b
+
+/*
+ * BOOLEAN KiArmCallFirmwareThunk(PKI_ARM_FIRMWARE_CALL Call): calls Call->Function with
+ * Call->Arguments, stores its result and returns TRUE. RecoveryStack holds the stack with
+ * the caller's r4-r11 and d8-d15 while the firmware runs, for KiArmFirmwareRecover.
+ */
+    .global KiArmCallFirmwareThunk
+    .thumb_func
+KiArmCallFirmwareThunk:
+    push {r4-r11, r12, lr}
+    vpush {d8-d15}
+    mov r4, r0
+    mov r5, sp
+    str r5, [r4, #KI_FC_STACK]
+    sub sp, sp, #8
+    ldr r0, [r4, #(KI_FC_ARGUMENTS + 16)]
+    str r0, [sp]
+    ldr r0, [r4, #KI_FC_ARGUMENTS]
+    ldr r1, [r4, #(KI_FC_ARGUMENTS + 4)]
+    ldr r2, [r4, #(KI_FC_ARGUMENTS + 8)]
+    ldr r3, [r4, #(KI_FC_ARGUMENTS + 12)]
+    ldr r12, [r4, #KI_FC_FUNCTION]
+    blx r12
+    add sp, sp, #8
+    mov r5, #0
+    str r5, [r4, #KI_FC_STACK]
+    str r0, [r4, #KI_FC_RESULT]
+    mov r0, #1
+    vpop {d8-d15}
+    pop {r4-r11, r12, pc}
+
+/* Entered through a trap frame with r0 = the faulting call: return FALSE from KiArmCallFirmwareThunk. */
+    .global KiArmFirmwareRecover
+    .thumb_func
+KiArmFirmwareRecover:
+    ldr r1, [r0, #KI_FC_STACK]
+    mov sp, r1
+    mov r1, #0
+    str r1, [r0, #KI_FC_STACK]
+    mov r0, #0
+    vpop {d8-d15}
+    pop {r4-r11, r12, pc}
 
 /* VOID KiCallbackReturn(PVOID Stack, NTSTATUS Status): resume KiArmCallUserMode's caller. */
     .global KiCallbackReturn

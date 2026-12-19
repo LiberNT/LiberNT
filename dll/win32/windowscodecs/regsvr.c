@@ -2099,7 +2099,7 @@ static struct regsvr_metadatareader const metadatareader_list[] = {
         1, 1, 0,
         app1_containers
     },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {   &CLSID_WICJpegLuminanceMetadataReader,
         "ReactOS",
         "JPEG Luminance Reader",
@@ -2289,7 +2289,7 @@ static struct regsvr_metadatawriter const metadatawriters_list[] =
         &GUID_VendorMicrosoft,
         &GUID_MetadataFormatApp1,
     },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         &CLSID_WICJpegLuminanceMetadataWriter,
         "ReactOS",
