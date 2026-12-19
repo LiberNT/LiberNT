@@ -56,7 +56,7 @@ GetNamedExportInfo(
         {
             ULONG Rva, ExportRva;
 
-            if (strcmp((PCSTR)(Base + Names[Index]), ExportName))
+            if (strcmp((PCSTR)(Base + Names[Index]), ExportName) != 0)
                 continue;
 
             Info->Present = TRUE;
