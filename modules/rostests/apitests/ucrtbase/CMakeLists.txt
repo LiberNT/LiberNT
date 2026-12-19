@@ -338,6 +338,9 @@ list(APPEND SOURCE
     stdio_wformat_in.c
     stdio_vformat_in.c
     stdio_vformat_out.c
+    stdlib_integer_locale.c
+    stdlib_numeric_locale.c
+    stdlib_simple_numeric.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
