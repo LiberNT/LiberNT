@@ -211,8 +211,8 @@ VOID ShellPlasmaSlideOutLayered(HBITMAP hbmComposed, HLNTSTYLE Style, UINT Dpi, 
 
 WINE_DEFAULT_DEBUG_CHANNEL(explorernew);
 
-HIMAGELIST CreateStartOrbImageList(INT Size);
-HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId);
+HIMAGELIST CreateStartOrbImageList(INT Size, BOOL White);
+HBITMAP CreateStartOrbBitmap(INT Size, UINT ResourceId, BOOL White);
 HICON CreateTaskIcon(HICON Icon, INT Size);
 HICON LoadTaskIcon(PCWSTR Path, INT Size);
 INT GetStartOrbExtent(HBITMAP Bitmap);

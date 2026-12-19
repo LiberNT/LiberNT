@@ -6,7 +6,7 @@ diff -ruN a/channels/rdpdr/server/rdpdr_main.c b/channels/rdpdr/server/rdpdr_mai
  		return ERROR_INVALID_DATA;
  
 -#if defined(__MINGW32__) || defined(WITH_WCHAR_FILE_DIRECTORY_INFORMATION)
-+#if (defined(__MINGW32__) && !defined(__REACTOS__)) || defined(WITH_WCHAR_FILE_DIRECTORY_INFORMATION)
++#if (defined(__MINGW32__) && !defined(__LIBERNT__)) || defined(WITH_WCHAR_FILE_DIRECTORY_INFORMATION)
  	if (Stream_Read_UTF16_String(s, fdi->FileName, fileNameLength / sizeof(WCHAR)))
  		return ERROR_INVALID_DATA;
  #else
@@ -257,7 +257,7 @@ diff -ruN a/include/freerdp/api.h b/include/freerdp/api.h
  #endif
  
 -#if defined _WIN32 || defined __CYGWIN__
-+#if defined(__REACTOS__)
++#if defined(__LIBERNT__)
 +#define FREERDP_API
 +#elif defined _WIN32 || defined __CYGWIN__
  #ifdef FREERDP_EXPORTS
@@ -271,7 +271,7 @@ diff -ruN a/include/freerdp/server/rdpdr.h b/include/freerdp/server/rdpdr.h
  	} RDPDR_HEADER;
  
 -#ifndef __MINGW32__
-+#if !defined(__MINGW32__) || defined(__REACTOS__)
++#if !defined(__MINGW32__) || defined(__LIBERNT__)
  	/** File directory information structure */
  	typedef struct
  	{
@@ -816,7 +816,7 @@ diff -ruN a/winpr/include/winpr/crt.h b/winpr/include/winpr/crt.h
  WINPR_PRAGMA_DIAG_IGNORED_RESERVED_IDENTIFIER
  // NOLINTBEGIN(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
  
-+#ifdef __REACTOS__
++#ifdef __LIBERNT__
 +/* msvcrt.dll has no _ftelli64 */
 +static inline INT64 winpr_ftelli64(FILE* fp)
 +{
@@ -839,7 +839,7 @@ diff -ruN a/winpr/include/winpr/intrin.h b/winpr/include/winpr/intrin.h
  #define WINPR_INTRIN_H
  
 -#if !defined(_WIN32) || defined(__MINGW32__) || defined(_M_ARM64)
-+#if !defined(_WIN32) || (defined(__MINGW32__) && !defined(__REACTOS__)) || defined(_M_ARM64)
++#if !defined(_WIN32) || (defined(__MINGW32__) && !defined(__LIBERNT__)) || defined(_M_ARM64)
  
  /**
   * __lzcnt16, __lzcnt, __lzcnt64:
@@ -851,7 +851,7 @@ diff -ruN a/winpr/include/winpr/nt.h b/winpr/include/winpr/nt.h
  #endif
  
 -#if defined(_WIN32) && !defined(__MINGW32__)
-+#if defined(_WIN32) && (!defined(__MINGW32__) || defined(__REACTOS__))
++#if defined(_WIN32) && (!defined(__MINGW32__) || defined(__LIBERNT__))
  
  /**
   * winternl.h contains an incomplete definition of enum FILE_INFORMATION_CLASS
@@ -860,7 +860,7 @@ diff -ruN a/winpr/include/winpr/nt.h b/winpr/include/winpr/nt.h
  #endif
  
 -#ifndef __MINGW32__
-+#if !defined(__MINGW32__) || defined(__REACTOS__)
++#if !defined(__MINGW32__) || defined(__LIBERNT__)
  typedef enum
  {
  	FileDirectoryInformation = 1,
@@ -869,7 +869,7 @@ diff -ruN a/winpr/include/winpr/nt.h b/winpr/include/winpr/nt.h
  #endif /* !__MINGW32__ */
  
 -#if !defined(_WIN32) || defined(__MINGW32__)
-+#if !defined(_WIN32) || (defined(__MINGW32__) && !defined(__REACTOS__))
++#if !defined(_WIN32) || (defined(__MINGW32__) && !defined(__LIBERNT__))
  /* defined in <winternl.h> */
  #define FILE_SUPERSEDED 0x00000000
  #define FILE_OPENED 0x00000001
@@ -881,7 +881,7 @@ diff -ruN a/winpr/include/winpr/pool.h b/winpr/include/winpr/pool.h
  #elif defined(_WIN32) && (_WIN32_WINNT < 0x0600)
  #define WINPR_THREAD_POOL 1
 -#elif defined(__MINGW32__) && (__MINGW64_VERSION_MAJOR < 7)
-+#elif defined(__MINGW32__) && !defined(__REACTOS__) && (__MINGW64_VERSION_MAJOR < 7)
++#elif defined(__MINGW32__) && !defined(__LIBERNT__) && (__MINGW64_VERSION_MAJOR < 7)
  #define WINPR_THREAD_POOL 1
  #endif
  
@@ -890,7 +890,7 @@ diff -ruN a/winpr/include/winpr/pool.h b/winpr/include/winpr/pool.h
  #elif defined(_WIN32) && (_WIN32_WINNT < 0x0600)
  #define WINPR_CALLBACK_ENVIRON 1
 -#elif defined(__MINGW32__) && (__MINGW64_VERSION_MAJOR < 9)
-+#elif defined(__MINGW32__) && !defined(__REACTOS__) && (__MINGW64_VERSION_MAJOR < 9)
++#elif defined(__MINGW32__) && !defined(__LIBERNT__) && (__MINGW64_VERSION_MAJOR < 9)
  #define WINPR_CALLBACK_ENVIRON 1
  #endif
  
@@ -902,7 +902,7 @@ diff -ruN a/winpr/include/winpr/sspi.h b/winpr/include/winpr/sspi.h
  #endif /* !defined(_WIN32) || defined(_UWP) */
  
 -#if !defined(_WIN32) || defined(_UWP) || (defined(__MINGW32__) && (__MINGW64_VERSION_MAJOR <= 8))
-+#if !defined(_WIN32) || defined(_UWP) || (defined(__MINGW32__) && !defined(__REACTOS__) && (__MINGW64_VERSION_MAJOR <= 8))
++#if !defined(_WIN32) || defined(_UWP) || (defined(__MINGW32__) && !defined(__LIBERNT__) && (__MINGW64_VERSION_MAJOR <= 8))
  
  #define SECPKG_CRED_ATTR_KDC_PROXY_SETTINGS 3
  
@@ -913,7 +913,7 @@ diff -ruN a/winpr/libwinpr/path/path.c b/winpr/libwinpr/path/path.c
  
  		if (IsCharAlphaW(pszPath[4]) && (pszPath[5] == L':')) /* like C: */
  		{
-+#ifdef __REACTOS__
++#ifdef __LIBERNT__
 +			if (memmove_s(pszPath, cchPath * sizeof(WCHAR), &pszPath[4],
 +			              (cchPath - 4) * sizeof(WCHAR)) != 0)
 +#else
@@ -930,7 +930,7 @@ diff -ruN a/winpr/libwinpr/sspi/NTLM/ntlm.h b/winpr/libwinpr/sspi/NTLM/ntlm.h
  } NTLM_STATE;
  
 -#ifdef __MINGW32__
-+#if defined(__MINGW32__) && !defined(__REACTOS__)
++#if defined(__MINGW32__) && !defined(__LIBERNT__)
  typedef MSV1_0_AVID NTLM_AV_ID;
  
  #if __MINGW64_VERSION_MAJOR < 9
@@ -941,7 +941,7 @@ diff -ruN a/winpr/libwinpr/utils/json/json-stub.c b/winpr/libwinpr/utils/json/js
  double WINPR_JSON_GetNumberValue(const WINPR_JSON* item)
  {
  	WINPR_UNUSED(item);
-+#ifdef __REACTOS__
++#ifdef __LIBERNT__
 +	return NAN;
 +#else
  	return nan("");
@@ -956,7 +956,7 @@ diff -ruN a/winpr/libwinpr/utils/json/json.c b/winpr/libwinpr/utils/json/json.c
  #include <errno.h>
  
  #include <winpr/file.h>
-+#ifdef __REACTOS__
++#ifdef __LIBERNT__
 +#include <winpr/crt.h>
 +#endif
  #include <winpr/json.h>
@@ -970,7 +970,7 @@ diff -ruN a/winpr/libwinpr/wtsapi/wtsapi_win32.c b/winpr/libwinpr/wtsapi/wtsapi_
  		if (ntstatus >= 0)
  		{
 -#if defined(NONAMELESSUNION) && !defined(__MINGW32__)
-+#if defined(NONAMELESSUNION) && (!defined(__MINGW32__) || defined(__REACTOS__))
++#if defined(NONAMELESSUNION) && (!defined(__MINGW32__) || defined(__LIBERNT__))
  			ntstatus = ioStatusBlock.DUMMYUNIONNAME.Status;
  #else
  			ntstatus = ioStatusBlock.Status;

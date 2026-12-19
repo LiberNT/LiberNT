@@ -420,7 +420,7 @@ static Node *alloc_instruction( GLcontext *ctx, OpCode opcode, GLint argcount )
 static Node *make_empty_list( void )
 {
    Node *n = (Node *) malloc( sizeof(Node) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
    if (!n)
        abort();
 #endif

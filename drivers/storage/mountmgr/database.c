@@ -374,7 +374,7 @@ WaitForRemoteDatabaseSemaphore(IN PDEVICE_EXTENSION DeviceExtension)
     LARGE_INTEGER Timeout;
 
     /* Wait for 7 minutes */
-    Timeout.QuadPart = 0xFA0A1F00;
+    Timeout.QuadPart = -4200000000LL;
     Status = KeWaitForSingleObject(&(DeviceExtension->RemoteDatabaseLock), Executive, KernelMode, FALSE, &Timeout);
     if (Status != STATUS_TIMEOUT)
     {
