@@ -23,13 +23,13 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(quartz);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define V4L_CALL( func, params ) qcap_backend_call( unix_ ## func, params )
 #else
 #define V4L_CALL( func, params ) WINE_UNIX_CALL( unix_ ## func, params )
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct pin_property_set
 {
     IKsPropertySet IKsPropertySet_iface;
@@ -51,7 +51,7 @@ struct vfw_capture
     IAMStreamConfig IAMStreamConfig_iface;
     IAMVideoControl IAMVideoControl_iface;
     IAMVideoProcAmp IAMVideoProcAmp_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IAMCameraControl IAMCameraControl_iface;
 #endif
     IAMFilterMiscFlags IAMFilterMiscFlags_iface;
@@ -63,7 +63,7 @@ struct vfw_capture
 
     video_capture_device_t device;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct strmbase_sink bridge;
     struct strmbase_source still;
     IAMStreamConfig StillStreamConfig_iface;
@@ -122,7 +122,7 @@ static struct strmbase_pin *vfw_capture_get_pin(struct strmbase_filter *iface, u
 {
     struct vfw_capture *filter = impl_from_strmbase_filter(iface);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (index == 1)
         return &filter->bridge.pin;
     if (index == 2 && filter->has_still)
@@ -149,7 +149,7 @@ static void vfw_capture_destroy(struct strmbase_filter *iface)
         IPin_Disconnect(filter->source.pin.peer);
         IPin_Disconnect(&filter->source.pin.IPin_iface);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (filter->still.pin.peer)
     {
         IPin_Disconnect(filter->still.pin.peer);
@@ -176,7 +176,7 @@ static HRESULT vfw_capture_query_interface(struct strmbase_filter *iface, REFIID
         *out = &filter->IAMVideoControl_iface;
     else if (IsEqualGUID(iid, &IID_IAMVideoProcAmp))
         *out = &filter->IAMVideoProcAmp_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID(iid, &IID_IAMCameraControl))
         *out = &filter->IAMCameraControl_iface;
     else if (IsEqualGUID(iid, &IID_IAMDroppedFrames))
@@ -193,7 +193,7 @@ static HRESULT vfw_capture_query_interface(struct strmbase_filter *iface, REFIID
 
 static unsigned int get_image_size(struct vfw_capture *filter)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const BITMAPINFOHEADER *bmi = qcap_backend_format_bmi(&filter->source.pin.mt);
 
     return bmi->biWidth * bmi->biHeight * bmi->biBitCount / 8;
@@ -246,7 +246,7 @@ static DWORD WINAPI stream_thread(void *arg)
             break;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         IMediaSample_SetActualDataLength(sample, params.size);
 #endif
         hr = IMemInputPin_Receive(filter->source.pMemInputPin, sample);
@@ -256,7 +256,7 @@ static DWORD WINAPI stream_thread(void *arg)
             ERR("IMemInputPin::Receive() returned %#lx.\n", hr);
             break;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         InterlockedIncrement(&filter->delivered);
 #endif
     }
@@ -264,7 +264,7 @@ static DWORD WINAPI stream_thread(void *arg)
     return 0;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD WINAPI still_thread(void *arg)
 {
     struct vfw_capture *filter = arg;
@@ -312,12 +312,12 @@ static HRESULT vfw_capture_init_stream(struct strmbase_filter *iface)
     filter->state = State_Paused;
     LeaveCriticalSection(&filter->state_cs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InterlockedExchange(&filter->delivered, 0);
 #endif
     filter->thread = CreateThread(NULL, 0, stream_thread, filter, 0, NULL);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (filter->still.pin.peer && FAILED(hr = IMemAllocator_Commit(filter->still.pAllocator)))
         ERR("Failed to commit the still allocator, hr %#lx.\n", hr);
 #endif
@@ -341,7 +341,7 @@ static HRESULT vfw_capture_start_stream(struct strmbase_filter *iface, REFERENCE
         return hr;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (filter->still.pin.peer && !filter->still_thread)
     {
         if (FAILED(hr = qcap_backend_still_start(filter->device, filter->still_index)))
@@ -382,7 +382,7 @@ static HRESULT vfw_capture_cleanup_stream(struct strmbase_filter *iface)
     if (!filter->source.pin.peer)
         return S_OK;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (filter->still_thread)
     {
         SetEvent(filter->still_stop);
@@ -408,7 +408,7 @@ static HRESULT vfw_capture_cleanup_stream(struct strmbase_filter *iface)
     CloseHandle(filter->thread);
     filter->thread = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     qcap_backend_stop(filter->device);
 #endif
 
@@ -523,7 +523,7 @@ static HRESULT WINAPI AMStreamConfig_GetFormat(IAMStreamConfig *iface, AM_MEDIA_
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((format = CoTaskMemAlloc(QCAP_MAX_FORMAT_SIZE)))
         {
             struct get_format_params params = { filter->device, *mt, format };
@@ -590,7 +590,7 @@ static HRESULT WINAPI AMStreamConfig_GetStreamCaps(IAMStreamConfig *iface,
     if (!(mt = CoTaskMemAlloc(sizeof(AM_MEDIA_TYPE))))
         return E_OUTOFMEMORY;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(format = CoTaskMemAlloc(QCAP_MAX_FORMAT_SIZE)))
 #else
     if (!(format = CoTaskMemAlloc(sizeof(VIDEOINFOHEADER))))
@@ -606,7 +606,7 @@ static HRESULT WINAPI AMStreamConfig_GetStreamCaps(IAMStreamConfig *iface,
     caps_params.format = format;
     caps_params.caps   = (VIDEO_STREAM_CONFIG_CAPS *)vscc;
     V4L_CALL( get_caps, &caps_params );
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     mt->cbFormat = sizeof(VIDEOINFOHEADER);
 #endif
     mt->pbFormat = (BYTE *)format;
@@ -733,7 +733,7 @@ static HRESULT WINAPI PPB_Load(IPersistPropertyBag *iface, IPropertyBag *bag, IE
 
     TRACE("filter %p, bag %p, error_log %p.\n", filter, bag, error_log);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     V_VT(&var) = VT_BSTR;
     if (FAILED(hr = IPropertyBag_Read(bag, L"DevicePath", &var, error_log)))
         return hr;
@@ -876,7 +876,7 @@ static HRESULT source_get_media_type(struct strmbase_pin *pin,
     VIDEOINFOHEADER *format;
     HRESULT hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(format = CoTaskMemAlloc(QCAP_MAX_FORMAT_SIZE)))
 #else
     if (!(format = CoTaskMemAlloc(sizeof(*format))))
@@ -892,7 +892,7 @@ static HRESULT source_get_media_type(struct strmbase_pin *pin,
         CoTaskMemFree(format);
         return hr;
     }
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     mt->cbFormat = sizeof(VIDEOINFOHEADER);
 #endif
     mt->pbFormat = (BYTE *)format;
@@ -907,7 +907,7 @@ static HRESULT source_query_interface(struct strmbase_pin *iface, REFIID iid, vo
         *out = &filter->IKsPropertySet_iface;
     else if (IsEqualGUID(iid, &IID_IAMStreamConfig))
         *out = &filter->IAMStreamConfig_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID(iid, &IID_IAMDroppedFrames))
         *out = &filter->source_dropped.IAMDroppedFrames_iface;
 #endif
@@ -918,7 +918,7 @@ static HRESULT source_query_interface(struct strmbase_pin *iface, REFIID iid, vo
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline struct dropped_frames *impl_from_IAMDroppedFrames(IAMDroppedFrames *iface)
 {
     return CONTAINING_RECORD(iface, struct dropped_frames, IAMDroppedFrames_iface);
@@ -1057,7 +1057,7 @@ static ULONG WINAPI video_control_Release(IAMVideoControl *iface)
     return IUnknown_Release(filter->filter.outer_unk);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static int video_control_stream(struct vfw_capture *filter, IPin *pin)
 {
     if (pin == &filter->source.pin.IPin_iface)
@@ -1249,7 +1249,7 @@ static const IAMVideoControlVtbl IAMVideoControl_VTable =
     video_control_GetFrameRateList
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline struct vfw_capture *impl_from_IAMCameraControl(IAMCameraControl *iface)
 {
     return CONTAINING_RECORD(iface, struct vfw_capture, IAMCameraControl_iface);
@@ -1296,7 +1296,7 @@ static const IAMCameraControlVtbl IAMCameraControl_VTable =
 };
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline struct pin_property_set *impl_from_pin_property_set(IKsPropertySet *iface)
 {
     return CONTAINING_RECORD(iface, struct pin_property_set, IKsPropertySet_iface);
@@ -1542,7 +1542,7 @@ static const IAMStreamConfigVtbl still_config_vtbl =
 static const GUID bridge_pin_category = { 0x3ebc7959, 0x3310, 0x493b, { 0xaa, 0x81, 0xc7, 0xe1, 0x32, 0xd5, 0x6f, 0x71 } };
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static BOOL WINAPI load_capture_funcs(INIT_ONCE *once, void *param, void **context)
 {
     __wine_init_unix_call();
@@ -1556,7 +1556,7 @@ HRESULT vfw_capture_create(IUnknown *outer, IUnknown **out)
 {
     struct vfw_capture *object;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (!InitOnceExecuteOnce(&init_once, load_capture_funcs, NULL, NULL) || !__wine_unixlib_handle)
         return E_FAIL;
 #endif
@@ -1569,13 +1569,13 @@ HRESULT vfw_capture_create(IUnknown *outer, IUnknown **out)
     object->IAMStreamConfig_iface.lpVtbl = &IAMStreamConfig_VTable;
     object->IAMVideoControl_iface.lpVtbl = &IAMVideoControl_VTable;
     object->IAMVideoProcAmp_iface.lpVtbl = &IAMVideoProcAmp_VTable;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     object->IAMCameraControl_iface.lpVtbl = &IAMCameraControl_VTable;
 #endif
     object->IAMFilterMiscFlags_iface.lpVtbl = &IAMFilterMiscFlags_VTable;
     object->IPersistPropertyBag_iface.lpVtbl = &IPersistPropertyBag_VTable;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     strmbase_source_init(&object->source, &object->filter, L"Capture", &source_ops);
 #else
     strmbase_source_init(&object->source, &object->filter, L"Output", &source_ops);
@@ -1583,7 +1583,7 @@ HRESULT vfw_capture_create(IUnknown *outer, IUnknown **out)
 
     object->IKsPropertySet_iface.lpVtbl = &IKsPropertySet_VTable;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     strmbase_sink_init(&object->bridge, &object->filter, L"Video Camera Terminal", &bridge_ops, NULL);
     strmbase_source_init(&object->still, &object->filter, L"Still", &still_ops);
     object->StillStreamConfig_iface.lpVtbl = &still_config_vtbl;
@@ -1612,7 +1612,7 @@ HRESULT vfw_capture_create(IUnknown *outer, IUnknown **out)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT ks_proxy_create(IUnknown *outer, IUnknown **out)
 {
     static const GUID clsid_proxy = {0x17cca71b, 0xecd7, 0x11d0, {0xb9, 0x08, 0x00, 0xa0, 0xc9, 0x22, 0x31, 0x96}};

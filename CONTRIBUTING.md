@@ -45,7 +45,7 @@ Guides and design notes go in the [Wiki](https://github.com/LiberNT/LiberNT/wiki
 
 ### Third-party code
 
-Components synchronised with Wine are listed in [media/doc/WINESYNC.txt](media/doc/WINESYNC.txt), and other third-party code in [media/doc/3rd Party Files.txt](media/doc/3rd%20Party%20Files.txt). Keep LiberNT changes to that code under `#ifdef __REACTOS__`, with the original code in the `#else` branch, so the next synchronisation keeps them.
+Components synchronised with Wine are listed in [media/doc/WINESYNC.txt](media/doc/WINESYNC.txt), and other third-party code in [media/doc/3rd Party Files.txt](media/doc/3rd%20Party%20Files.txt). Keep LiberNT changes to that code under `#ifdef __LIBERNT__`, with the original code in the `#else` branch, so the next synchronisation keeps them.
 
 ## How To Contribute?
 

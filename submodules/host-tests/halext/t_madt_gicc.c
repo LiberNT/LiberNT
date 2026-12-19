@@ -5,8 +5,8 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <assert.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 typedef uint8_t UCHAR;
 typedef uint16_t USHORT;
@@ -23,10 +23,14 @@ typedef void VOID;
 #define RTL_NUMBER_OF(a) (sizeof(a) / sizeof((a)[0]))
 #define UNREFERENCED_PARAMETER(p) ((void)(p))
 #define DPRINT1(...) ((void)0)
+#define CHECK(x) do { Checks++; if (!(x)) { printf("FAIL line %d: %s\n", __LINE__, #x); Failures++; } } while (0)
+#define ASSERT(x) CHECK(x)
 #include <stddef.h>
 typedef struct { char Signature[4]; ULONG Length; UCHAR Revision, Checksum; char OemId[6], OemTableId[8];
                  ULONG OemRevision, CreatorId, CreatorRevision; } DESCRIPTION_HEADER;
-typedef struct { ULONGLONG Mpidr, GicrBase, GiccBase; ULONG Flags, ParkingVersion; ULONGLONG ParkedAddress; } HALP_ARM64_GICC_ENTRY;
+typedef struct { ULONGLONG Mpidr, GicrBase, GiccBase; ULONG Flags, ParkingVersion; ULONGLONG ParkedAddress;
+                 ULONG CpuInterfaceNumber; } HALP_ARM64_GICC_ENTRY;
+static int Checks, Failures;
 static struct { BOOLEAN Present; ULONGLONG GiccBase; ULONG GiccEntryCount; HALP_ARM64_GICC_ENTRY GiccEntries[8]; } HalpArm64GicInfo;
 #pragma pack(push, 1)
 #include "madt_gicc_types.h"
@@ -64,12 +68,25 @@ int main(void)
     ARM64_ACPI_MADT_GENERIC_INTERRUPT *Gicc = (ARM64_ACPI_MADT_GENERIC_INTERRUPT *)(Madt + 1);
     ULONGLONG Value;
 
-    assert(sizeof(ARM64_ACPI_MADT) == 44 && FIELD_OFFSET(ARM64_ACPI_MADT_GENERIC_INTERRUPT, BaseAddress) == 32);
+    CHECK(sizeof(ARM64_ACPI_MADT) == 44 && FIELD_OFFSET(ARM64_ACPI_MADT_GENERIC_INTERRUPT, BaseAddress) == 32);
 
     /* ACPI 5.0 GICC entries end at the CPU interface base; a zero base means the MADT's local controller address. */
     Walk(Surface);
-    assert(HalpArm64GicInfo.Present && HalpArm64GicInfo.GiccBase == 0x50040100);
-    assert(HalpArm64GicInfo.GiccEntryCount == 0);
+    CHECK(HalpArm64GicInfo.Present && HalpArm64GicInfo.GiccBase == 0x50040100);
+
+    /* Each ACPI 5.0 entry still names its processor and parking mailbox; the parking protocol needs no MPIDR. */
+    CHECK(HalpArm64GicInfo.GiccEntryCount == 4);
+    for (ULONG Entry = 0; Entry < 4; Entry++)
+    {
+        const HALP_ARM64_GICC_ENTRY *Out = &HalpArm64GicInfo.GiccEntries[Entry];
+        CHECK(Out->CpuInterfaceNumber == Entry);
+        CHECK(Out->Flags == 1);
+        CHECK(Out->ParkingVersion == 1);
+        CHECK(Out->ParkedAddress == 0x82001000 + Entry * 0x1000);
+        CHECK(Out->GiccBase == 0x50040100);
+        CHECK(Out->GicrBase == 0);
+        CHECK(Out->Mpidr == 0);
+    }
 
     /* An ACPI 5.0 entry with its own base keeps it. */
     {
@@ -79,7 +96,8 @@ int main(void)
         for (ULONG Entry = 0; Entry < 4; Entry++)
             memcpy(Own + 44 + Entry * 40 + 32, &Value, sizeof(Value));
         Walk(Own);
-        assert(HalpArm64GicInfo.GiccBase == 0x50041100);
+        CHECK(HalpArm64GicInfo.GiccBase == 0x50041100);
+        CHECK(HalpArm64GicInfo.GiccEntryCount == 4 && HalpArm64GicInfo.GiccEntries[3].GiccBase == 0x50041100);
     }
 
     /* ACPI 6 entries record each processor; a zero base (GICv3) never takes the header address. */
@@ -90,18 +108,21 @@ int main(void)
     Value = 0; memcpy(&Gicc[0].BaseAddress, &Value, 8); memcpy(&Gicc[1].BaseAddress, &Value, 8);
     Value = 0x80000001; memcpy(&Gicc[1].Mpidr, &Value, 8);
     Gicc[1].Flags = 1;
+    Gicc[1].CpuInterfaceNumber = 1;
     Walk(Acpi6);
-    assert(HalpArm64GicInfo.GiccEntryCount == 2 && HalpArm64GicInfo.GiccEntries[1].Mpidr == 0x80000001);
-    assert(HalpArm64GicInfo.GiccBase == 0 && !HalpArm64GicInfo.Present);
+    CHECK(HalpArm64GicInfo.GiccEntryCount == 2 && HalpArm64GicInfo.GiccEntries[1].Mpidr == 0x80000001);
+    CHECK(HalpArm64GicInfo.GiccEntries[1].CpuInterfaceNumber == 1);
+    CHECK(HalpArm64GicInfo.GiccBase == 0 && !HalpArm64GicInfo.Present);
 
     Value = 0x08010000; memcpy(&Gicc[1].BaseAddress, &Value, 8);
     Walk(Acpi6);
-    assert(HalpArm64GicInfo.GiccBase == 0x08010000 && HalpArm64GicInfo.Present);
+    CHECK(HalpArm64GicInfo.GiccBase == 0x08010000 && HalpArm64GicInfo.Present);
 
     /* Too short to reach the base: ignored. */
     Gicc[0].Header.Length = 32;
     Madt->Header.Length = sizeof(*Madt) + 32;
     Walk(Acpi6);
-    assert(HalpArm64GicInfo.GiccEntryCount == 0 && HalpArm64GicInfo.GiccBase == 0 && !HalpArm64GicInfo.Present);
-    return 0;
+    CHECK(HalpArm64GicInfo.GiccEntryCount == 0 && HalpArm64GicInfo.GiccBase == 0 && !HalpArm64GicInfo.Present);
+    printf("madt_gicc: %d checks, %d failures\n", Checks, Failures);
+    return Failures != 0;
 }

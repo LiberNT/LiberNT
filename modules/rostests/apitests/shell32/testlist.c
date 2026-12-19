@@ -53,6 +53,7 @@ extern void func_CUserNotification(void);
 extern void func_DragDrop(void);
 extern void func_DragDropAlt(void);
 extern void func_DriveOptimizeAvailability(void);
+extern void func_ExplorerCommandVerb(void);
 extern void func_ExtractIconEx(void);
 extern void func_FileTypeName(void);
 extern void func_FindExecutable(void);
@@ -160,6 +161,7 @@ extern void func_SearchFolder(void);
 extern void func_RecentDocs(void);
 extern void func_RunFileDlg(void);
 extern void func_PreviewHandler(void);
+extern void func_QuickAccessPin(void);
 
 const struct test winetest_testlist[] =
 {
@@ -173,6 +175,7 @@ const struct test winetest_testlist[] =
     { "RecentDocs", func_RecentDocs },
     { "RunFileDlg", func_RunFileDlg },
     { "PreviewHandler", func_PreviewHandler },
+    { "QuickAccessPin", func_QuickAccessPin },
     { "WindowPropertyStore", func_WindowPropertyStore },
     { "StartButtonExplorerMenu", func_StartButtonExplorerMenu },
     { "ShellMergeMenusBitmap", func_ShellMergeMenusBitmap },
@@ -228,6 +231,7 @@ const struct test winetest_testlist[] =
     { "DragDrop", func_DragDrop },
     { "DragDropAlt", func_DragDropAlt },
     { "DriveOptimizeAvailability", func_DriveOptimizeAvailability },
+    { "ExplorerCommandVerb", func_ExplorerCommandVerb },
     { "ExtractIconEx", func_ExtractIconEx },
     { "FileTypeName", func_FileTypeName },
     { "FindExecutable", func_FindExecutable },

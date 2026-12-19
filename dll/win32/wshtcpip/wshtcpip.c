@@ -1051,6 +1051,8 @@ static HANDLE ConnectionRequestHandle(PTCP_REQUEST_SET_INFORMATION_EX Info, HAND
     return TdiAddressObjectHandle;
 }
 
+static INT SubmitConnectionRequest(PSOCKET_CONTEXT Context, HANDLE TdiAddressObjectHandle, HANDLE TdiConnectionObjectHandle, ULONG TdiId, PVOID Buffer, ULONG BufferSize);
+
 INT
 EXPORT
 WSHIoctl(
@@ -1098,6 +1100,37 @@ WSHIoctl(
                                         OutputBuffer,
                                         OutputBufferLength,
                                         NumberOfBytesReturned);
+    }
+    else if (IoControlCode == SIO_TCP_INITIAL_RTO)
+    {
+        TCP_INITIAL_RTO_PARAMETERS Params;
+        ULONG InitialRto;
+        USHORT Attempts = 0;
+
+        *NumberOfBytesReturned = 0;
+        *NeedsCompletion = FALSE;
+        if (Context->SocketType != SOCK_STREAM || (Context->Protocol && Context->Protocol != IPPROTO_TCP))
+            return WSAEOPNOTSUPP;
+        if (InputBufferLength < sizeof(Params) ||
+            !ReadProcessMemory(GetCurrentProcess(), InputBuffer, &Params, sizeof(Params), NULL))
+            return WSAEFAULT;
+
+        if (Params.Rtt == TCP_INITIAL_RTO_UNSPECIFIED_RTT)
+            Params.Rtt = TCP_INITIAL_RTO_DEFAULT_RTT;
+        if (Params.MaxSynRetransmissions == TCP_INITIAL_RTO_NO_SYN_RETRANSMISSIONS)
+            Attempts = 1;
+        else if (Params.MaxSynRetransmissions != TCP_INITIAL_RTO_UNSPECIFIED_MAX_SYN_RETRANSMISSIONS &&
+                 Params.MaxSynRetransmissions != TCP_INITIAL_RTO_DEFAULT_MAX_SYN_RETRANSMISSIONS)
+            Attempts = Params.MaxSynRetransmissions + 1;
+
+        InitialRto = MAKELONG(Params.Rtt, Attempts);
+        res = SubmitConnectionRequest(Context, TdiAddressObjectHandle, NULL, TCP_SOCKET_INITIAL_RTO, &InitialRto, sizeof(InitialRto));
+        if (res == NO_ERROR)
+        {
+            *NeedsCompletion = Overlapped != NULL;
+            SetLastError(NO_ERROR);
+        }
+        return res;
     }
     else if (IoControlCode == SIO_KEEPALIVE_VALS || IoControlCode == SIO_UDP_CONNRESET)
     {

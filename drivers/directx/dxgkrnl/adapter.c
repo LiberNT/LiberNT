@@ -13955,6 +13955,7 @@ DxgkpQueryDriverCaps(
 
     C_ASSERT(sizeof(DXGK_DRIVERCAPS) <= DXGKP_DRIVERCAPS_QUERY_SIZE);
 
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
     if (Caps == NULL)
         return STATUS_INVALID_PARAMETER;
 
@@ -13988,6 +13989,42 @@ DxgkpQueryDriverCaps(
     _SEH2_END;
 
     DxgkReleaseKmdCall(Adapter);
+    return Status;
+}
+
+static VOID
+DxgkpPublishDriverCaps(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_reads_bytes_opt_(DXGKP_DRIVERCAPS_QUERY_SIZE) CONST DXGK_DRIVERCAPS *Caps,
+    _In_ NTSTATUS Status)
+{
+    C_ASSERT(sizeof(Adapter->DriverCaps) == DXGKP_DRIVERCAPS_QUERY_SIZE);
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Caps != NULL || !NT_SUCCESS(Status));
+    ExAcquireFastMutex(&Adapter->DriverCapsLock);
+    if (Caps != NULL)
+        RtlCopyMemory(Adapter->DriverCaps.Buffer, Caps, DXGKP_DRIVERCAPS_QUERY_SIZE);
+    else
+        RtlZeroMemory(Adapter->DriverCaps.Buffer, DXGKP_DRIVERCAPS_QUERY_SIZE);
+    Adapter->DriverCapsStatus = Status;
+    ExReleaseFastMutex(&Adapter->DriverCapsLock);
+}
+
+NTSTATUS
+DxgkpGetDriverCaps(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_writes_bytes_(DXGKP_DRIVERCAPS_QUERY_SIZE) PDXGK_DRIVERCAPS Caps)
+{
+    NTSTATUS Status;
+
+    ASSERT(Adapter != NULL);
+    ASSERT(Caps != NULL);
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ExAcquireFastMutex(&Adapter->DriverCapsLock);
+    Status = Adapter->DriverCapsStatus;
+    RtlCopyMemory(Caps, Adapter->DriverCaps.Buffer, DXGKP_DRIVERCAPS_QUERY_SIZE);
+    ExReleaseFastMutex(&Adapter->DriverCapsLock);
     return Status;
 }
 
@@ -15658,6 +15695,7 @@ DxgkAdapterStart(
         if (Caps != NULL)
         {
             CapsStatus = DxgkpQueryDriverCaps(Adapter, Caps);
+            DxgkpPublishDriverCaps(Adapter, Caps, CapsStatus);
             /* TODO: native GPU fences; until then the NativeFence feature is disabled */
             if (NT_SUCCESS(CapsStatus))
                 CapsStatus = DxgkAdapterStartNativeFenceStatus(Caps->SchedulingCaps.NativeGpuFence, FALSE);
@@ -15779,6 +15817,7 @@ DxgkAdapterStart(
         else
         {
             CapsStatus = STATUS_INSUFFICIENT_RESOURCES;
+            DxgkpPublishDriverCaps(Adapter, NULL, CapsStatus);
         }
         if (!Adapter->MiniportContext->IsDisplayOnlyDriver && !NT_SUCCESS(CapsStatus))
         {
@@ -18855,6 +18894,8 @@ DxgkpAddDeviceRegistered(
     InitializeListHead(&Adapter->SpbResourceList);
     ExInitializeFastMutex(&Adapter->SpbResourceLock);
     ExInitializeFastMutex(&Adapter->KmdFeatureCacheLock);
+    ExInitializeFastMutex(&Adapter->DriverCapsLock);
+    Adapter->DriverCapsStatus = STATUS_DEVICE_NOT_READY;
     Adapter->MiniportRemoveDeviceComplete = FALSE;
     KeInitializeDpc(&Adapter->DpcObject, DxgkpAdapterDpcRoutine, Adapter);
     KeInitializeDpc(&Adapter->NotifyDpcObject, DxgkpNotifyDpcRoutine, Adapter);

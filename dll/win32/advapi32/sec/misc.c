@@ -663,7 +663,7 @@ LookupAccountNameW(LPCWSTR lpSystemName,
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!lpAccountName || !*lpAccountName)
         lpAccountName = L"BUILTIN";
 #endif
@@ -1553,7 +1553,7 @@ TreeResetNamedSecurityInfoW(LPWSTR pObjectName,
     return ErrorCode;
 }
 
-#if defined(HAS_FN_PROGRESSW) && !defined(__REACTOS__)
+#if defined(HAS_FN_PROGRESSW) && !defined(__LIBERNT__)
 
 typedef struct _INTERNAL_FNPROGRESSW_DATA
 {
@@ -1630,7 +1630,7 @@ TreeResetNamedSecurityInfoA(LPSTR pObjectName,
                             PROG_INVOKE_SETTING ProgressInvokeSetting,
                             PVOID Args)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return ERROR_CALL_NOT_IMPLEMENTED;
 #else
 #ifndef HAS_FN_PROGRESSW
@@ -1669,7 +1669,7 @@ TreeResetNamedSecurityInfoA(LPSTR pObjectName,
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD
 WINAPI
 TreeSetNamedSecurityInfoA(LPSTR pObjectName,
