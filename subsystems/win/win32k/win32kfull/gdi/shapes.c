@@ -1538,3 +1538,40 @@ NtGdiSetBoundsRect(
     W32kUnlockDc(Dc);
     return Result;
 }
+
+BOOL
+W32kKPolygon(
+    _In_ HDC Handle,
+    _In_reads_(Count) const POINT *Points,
+    _In_ ULONG Count)
+{
+    W32K_SHAPE Shape;
+
+    if (Count < 2)
+        return FALSE;
+    RtlZeroMemory(&Shape, sizeof(Shape));
+    Shape.Kind = W32kShapePolyPolygon;
+    Shape.Points = Points;
+    Shape.Counts = &Count;
+    Shape.Count = 1;
+    Shape.Fill = TRUE;
+    return W32kPaintShape(Handle, &Shape);
+}
+
+BOOL
+W32kKPolyline(
+    _In_ HDC Handle,
+    _In_reads_(Count) const POINT *Points,
+    _In_ ULONG Count)
+{
+    W32K_SHAPE Shape;
+
+    if (Count < 2)
+        return FALSE;
+    RtlZeroMemory(&Shape, sizeof(Shape));
+    Shape.Kind = W32kShapePolyPolyline;
+    Shape.Points = Points;
+    Shape.Counts = &Count;
+    Shape.Count = 1;
+    return W32kPaintShape(Handle, &Shape);
+}

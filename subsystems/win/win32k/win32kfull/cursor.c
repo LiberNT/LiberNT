@@ -870,8 +870,7 @@ W32kReleaseIconFrame(
 }
 
 BOOL
-APIENTRY
-NtUserDrawIconEx(
+W32kDrawIcon(
     _In_ HDC Dc,
     _In_ INT X,
     _In_ INT Y,
@@ -885,18 +884,17 @@ NtUserDrawIconEx(
     W32K_ICON_FRAME Frame;
     PW32K_CURSOR Cursor, Current;
     PW32K_GDI_BRUSH BrushObject = NULL;
-    INT IconWidth = 0, IconHeight = 0;
     BOOL Result;
+
+    ASSERT(W32kIsUserLocked());
 
     RtlZeroMemory(&Frame, sizeof(Frame));
     /* TODO: DI_NOMIRROR on a mirrored DC */
-    W32kEnterUserShared();
     Cursor = W32kValidateCursor(Handle);
     Current = Cursor != NULL ? W32kCursorFrame(Cursor, Step) : NULL;
     if (Current == NULL || Current->Frame.Width == 0 || Current->Frame.Width > MAXLONG ||
         Current->Frame.Height == 0 || Current->Frame.Height > MAXLONG)
     {
-        W32kLeaveUser();
         return FALSE;
     }
     Frame.Width = (LONG)Current->Frame.Width;
@@ -904,9 +902,6 @@ NtUserDrawIconEx(
     Frame.Mask = W32kReferenceBitmap(Current->Frame.Mask);
     Frame.Color = W32kReferenceBitmap(Current->Frame.Color);
     Frame.Alpha = W32kReferenceBitmap(Current->Frame.Alpha);
-    IconWidth = W32kGetSystemMetric(SM_CXICON);
-    IconHeight = W32kGetSystemMetric(SM_CYICON);
-    W32kLeaveUser();
     if (Frame.Mask == NULL)
     {
         W32kReleaseIconFrame(&Frame);
@@ -914,14 +909,35 @@ NtUserDrawIconEx(
     }
 
     if (Width == 0)
-        Width = (Flags & DI_DEFAULTSIZE) ? IconWidth : Frame.Width;
+        Width = (Flags & DI_DEFAULTSIZE) ? W32kGetSystemMetric(SM_CXICON) : Frame.Width;
     if (Height == 0)
-        Height = (Flags & DI_DEFAULTSIZE) ? IconHeight : Frame.Height;
+        Height = (Flags & DI_DEFAULTSIZE) ? W32kGetSystemMetric(SM_CYICON) : Frame.Height;
     if (Brush != NULL)
         BrushObject = W32kReferenceBrush(Brush);
     Result = W32kDrawIconFrame(Dc, X, Y, Width, Height, &Frame, BrushObject, Flags);
     if (BrushObject != NULL)
         W32kDereferenceGdiObject(BrushObject);
     W32kReleaseIconFrame(&Frame);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtUserDrawIconEx(
+    _In_ HDC Dc,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ HICON Handle,
+    _In_ INT Width,
+    _In_ INT Height,
+    _In_ UINT Step,
+    _In_opt_ HBRUSH Brush,
+    _In_ UINT Flags)
+{
+    BOOL Result;
+
+    W32kEnterUserShared();
+    Result = W32kDrawIcon(Dc, X, Y, Handle, Width, Height, Step, Brush, Flags);
+    W32kLeaveUser();
     return Result;
 }

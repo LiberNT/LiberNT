@@ -157,6 +157,15 @@ W32kPackedSize(
         case WM_MOVING:
             Size = sizeof(RECT);
             break;
+        case WM_MEASUREITEM:
+            Size = sizeof(MEASUREITEMSTRUCT);
+            break;
+        case WM_DRAWITEM:
+            Size = sizeof(DRAWITEMSTRUCT);
+            break;
+        case WM_NEXTMENU:
+            Size = sizeof(MDINEXTMENU);
+            break;
         case WM_GETTEXT:
             *ReplySize = WParam * sizeof(WCHAR);
             return max(*ReplySize, W32K_MIN_STRING_BUFFER);
@@ -293,6 +302,12 @@ W32kCopyPackedResult(
         case WM_MOVING:
             Copy = sizeof(RECT);
             break;
+        case WM_MEASUREITEM:
+            Copy = sizeof(MEASUREITEMSTRUCT);
+            break;
+        case WM_NEXTMENU:
+            Copy = sizeof(MDINEXTMENU);
+            break;
         case WM_GETTEXT:
             if (WParam == 0)
                 return;
@@ -423,6 +438,12 @@ W32kKernelLParamSize(
         case WM_SIZING:
         case WM_MOVING:
             return sizeof(RECT);
+        case WM_MEASUREITEM:
+            return sizeof(MEASUREITEMSTRUCT);
+        case WM_DRAWITEM:
+            return sizeof(DRAWITEMSTRUCT);
+        case WM_NEXTMENU:
+            return sizeof(MDINEXTMENU);
         default:
             return 0;
     }

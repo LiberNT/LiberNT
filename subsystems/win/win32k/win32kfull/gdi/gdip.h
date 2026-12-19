@@ -223,6 +223,11 @@ ULONG W32kLogicalPaletteCount(_In_ PW32K_PALETTE Palette);
 PW32K_PALETTE W32kReferenceDcPalette(_In_opt_ HDC Handle);
 const RGBQUAD *W32kDefaultColorTable(_In_ UINT BitCount);
 HGDIOBJ GreSelectFont(HDC hdc, HGDIOBJ handle);
+BOOL GreExtTextOutW(HDC hdc, INT x, INT y, UINT flags, const RECT *lprect, const WCHAR *str, UINT count,
+                    const INT *lpDx, DWORD cp);
+BOOL GreGetTextExtentExW(HDC hdc, const WCHAR *str, INT count, INT max_ext, INT *nfit, INT *dxs, SIZE *size,
+                         UINT flags);
+BOOL GreGetTextMetricsW(HDC hdc, TEXTMETRICW *metrics, ULONG flags);
 LONG W32kXformViewportHeight(_In_ const W32K_DC_ATTR *Attr);
 VOID W32kDcLogicalToDevice(_In_ const W32K_DC_ATTR *Attr, _In_opt_ const XFORM *World, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);
 VOID W32kDcLogicalToDeviceFix(_In_ const W32K_DC_ATTR *Attr, _In_opt_ const XFORM *World, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);

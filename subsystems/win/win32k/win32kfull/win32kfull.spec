@@ -295,3 +295,6 @@
 @ stdcall NtGdiWidenPath(ptr)
 @ stdcall NtGdiStrokePath(ptr)
 @ stdcall NtGdiStrokeAndFillPath(ptr)
+@ stdcall NtUserDrawCaptionTemp(ptr ptr ptr ptr ptr ptr long)
+@ stdcall NtUserDrawMenuBarTemp(ptr ptr ptr ptr ptr)
+@ stdcall NtUserGetTitleBarInfo(ptr ptr)

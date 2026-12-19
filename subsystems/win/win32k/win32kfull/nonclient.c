@@ -1,0 +1,1681 @@
+/*
+ * Default window procedure: the non-client area
+ *
+ * Copyright 1993, 1996 Alexandre Julliard
+ * Copyright 1995 Alex Korobka
+ * Copyright 2022 Jacek Caban for CodeWeavers
+ *
+ * This library is free software; you can redistribute it and/or
+ * modify it under the terms of the GNU Lesser General Public
+ * License as published by the Free Software Foundation; either
+ * version 2.1 of the License, or (at your option) any later version.
+ *
+ * This library is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+ * Lesser General Public License for more details.
+ *
+ * You should have received a copy of the GNU Lesser General Public
+ * License along with this library; if not, write to the Free Software
+ * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
+ */
+
+#include "userp.h"
+
+#define W32K_TAG_NC 'cN3W'
+#define W32K_CAPTION_TEXT 256
+#define W32K_CAPTION_STRING_MAX 0x7FFF
+
+INT W32kGetAppClipBox(_In_ HDC Handle, _Out_ PRECT Result, _Out_opt_ PRECT VisRect);
+HBRUSH APIENTRY NtGdiCreatePatternBrushInternal(_In_ HBITMAP Bitmap, _In_ BOOL Pen, _In_ BOOL Dib);
+
+static
+BOOLEAN
+W32kHasDialogFrame(
+    _In_ ULONG Style,
+    _In_ ULONG ExStyle)
+{
+    return (ExStyle & WS_EX_DLGMODALFRAME) || ((Style & WS_DLGFRAME) && !(Style & WS_THICKFRAME));
+}
+
+static
+BOOLEAN
+W32kHasThickFrame(
+    _In_ ULONG Style,
+    _In_ ULONG ExStyle)
+{
+    UNREFERENCED_PARAMETER(ExStyle);
+    return (Style & WS_THICKFRAME) && (Style & (WS_DLGFRAME | WS_BORDER)) != WS_DLGFRAME;
+}
+
+static
+BOOLEAN
+W32kHasThinFrame(
+    _In_ ULONG Style)
+{
+    return (Style & WS_BORDER) || !(Style & (WS_CHILD | WS_POPUP));
+}
+
+static
+BOOLEAN
+W32kHasBigFrame(
+    _In_ ULONG Style,
+    _In_ ULONG ExStyle)
+{
+    return (Style & (WS_THICKFRAME | WS_DLGFRAME)) || (ExStyle & WS_EX_DLGMODALFRAME);
+}
+
+static
+BOOLEAN
+W32kHasStaticOuterFrame(
+    _In_ ULONG ExStyle)
+{
+    return (ExStyle & (WS_EX_STATICEDGE | WS_EX_DLGMODALFRAME)) == WS_EX_STATICEDGE;
+}
+
+BOOLEAN
+W32kWindowHasMenu(
+    _In_ PW32K_WINDOW Window)
+{
+    return (Window->Style & (WS_CHILD | WS_POPUP)) != WS_CHILD && W32kWindowMenuHandle(Window) != NULL;
+}
+
+static
+VOID
+W32kInflate(
+    _Inout_ PRECT Rect,
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    Rect->left -= X;
+    Rect->top -= Y;
+    Rect->right += X;
+    Rect->bottom += Y;
+}
+
+static
+BOOLEAN
+W32kPtInRect(
+    _In_ const RECT *Rect,
+    _In_ POINT Point)
+{
+    return Point.x >= Rect->left && Point.x < Rect->right && Point.y >= Rect->top && Point.y < Rect->bottom;
+}
+
+static
+BOOLEAN
+W32kIntersectRect(
+    _Out_ PRECT Result,
+    _In_ const RECT *First,
+    _In_ const RECT *Second)
+{
+    Result->left = max(First->left, Second->left);
+    Result->top = max(First->top, Second->top);
+    Result->right = min(First->right, Second->right);
+    Result->bottom = min(First->bottom, Second->bottom);
+    if (Result->left >= Result->right || Result->top >= Result->bottom)
+    {
+        RtlZeroMemory(Result, sizeof(*Result));
+        return FALSE;
+    }
+    return TRUE;
+}
+
+static const signed char W32kLtInnerNormal[] = {
+    -1, -1,                 -1,                 -1,
+    -1, COLOR_BTNHIGHLIGHT, COLOR_BTNHIGHLIGHT, -1,
+    -1, COLOR_3DDKSHADOW,   COLOR_3DDKSHADOW,   -1,
+    -1, -1,                 -1,                 -1
+};
+
+static const signed char W32kLtOuterNormal[] = {
+    -1,                 COLOR_3DLIGHT, COLOR_BTNSHADOW, -1,
+    COLOR_BTNHIGHLIGHT, COLOR_3DLIGHT, COLOR_BTNSHADOW, -1,
+    COLOR_3DDKSHADOW,   COLOR_3DLIGHT, COLOR_BTNSHADOW, -1,
+    -1,                 COLOR_3DLIGHT, COLOR_BTNSHADOW, -1
+};
+
+static const signed char W32kRbInnerNormal[] = {
+    -1, -1,              -1,              -1,
+    -1, COLOR_BTNSHADOW, COLOR_BTNSHADOW, -1,
+    -1, COLOR_3DLIGHT,   COLOR_3DLIGHT,   -1,
+    -1, -1,              -1,              -1
+};
+
+static const signed char W32kRbOuterNormal[] = {
+    -1,              COLOR_3DDKSHADOW, COLOR_BTNHIGHLIGHT, -1,
+    COLOR_BTNSHADOW, COLOR_3DDKSHADOW, COLOR_BTNHIGHLIGHT, -1,
+    COLOR_3DLIGHT,   COLOR_3DDKSHADOW, COLOR_BTNHIGHLIGHT, -1,
+    -1,              COLOR_3DDKSHADOW, COLOR_BTNHIGHLIGHT, -1
+};
+
+static const signed char W32kLtrbOuterMono[] = {
+    -1,           COLOR_WINDOWFRAME, COLOR_WINDOWFRAME, COLOR_WINDOWFRAME,
+    COLOR_WINDOW, COLOR_WINDOWFRAME, COLOR_WINDOWFRAME, COLOR_WINDOWFRAME,
+    COLOR_WINDOW, COLOR_WINDOWFRAME, COLOR_WINDOWFRAME, COLOR_WINDOWFRAME,
+    COLOR_WINDOW, COLOR_WINDOWFRAME, COLOR_WINDOWFRAME, COLOR_WINDOWFRAME,
+};
+
+static const signed char W32kLtrbInnerMono[] = {
+    -1, -1,           -1,           -1,
+    -1, COLOR_WINDOW, COLOR_WINDOW, COLOR_WINDOW,
+    -1, COLOR_WINDOW, COLOR_WINDOW, COLOR_WINDOW,
+    -1, COLOR_WINDOW, COLOR_WINDOW, COLOR_WINDOW,
+};
+
+static
+HBRUSH
+W32kEdgeBrush(
+    _In_ signed char Color)
+{
+    if (Color == -1)
+        return (HBRUSH)W32kKStockObject(NULL_BRUSH);
+    return W32kGetSysColorBrush(Color);
+}
+
+BOOL
+W32kDrawRectEdge(
+    _In_ HDC Dc,
+    _Inout_ PRECT Rect,
+    _In_ UINT Type,
+    _In_ UINT Flags,
+    _In_ UINT Width)
+{
+    LONG LbiOffset = 0, LtiOffset = 0, RtiOffset = 0, RbiOffset = 0;
+    HBRUSH LtiBrush, LtoBrush, RbiBrush, RboBrush;
+    RECT Inner = *Rect, Part;
+    UINT Index = Type & (BDR_INNER | BDR_OUTER);
+    LONG W = (LONG)Width;
+    BOOL Result;
+    LONG Add;
+
+    Result = !((Type & BDR_INNER) == BDR_INNER || (Type & BDR_OUTER) == BDR_OUTER) && !(Flags & (BF_FLAT | BF_MONO));
+
+    if ((Flags & BF_BOTTOMLEFT) == BF_BOTTOMLEFT)
+        LbiOffset = W;
+    if ((Flags & BF_TOPRIGHT) == BF_TOPRIGHT)
+        RtiOffset = W;
+    if ((Flags & BF_BOTTOMRIGHT) == BF_BOTTOMRIGHT)
+        RbiOffset = W;
+    if ((Flags & BF_TOPLEFT) == BF_TOPLEFT)
+        LtiOffset = W;
+
+    LtiBrush = W32kEdgeBrush(W32kLtInnerNormal[Index]);
+    LtoBrush = W32kEdgeBrush(W32kLtOuterNormal[Index]);
+    RbiBrush = W32kEdgeBrush(W32kRbInnerNormal[Index]);
+    RboBrush = W32kEdgeBrush(W32kRbOuterNormal[Index]);
+
+    if (Flags & BF_TOP)
+    {
+        Part = Inner;
+        Part.bottom = Part.top + W;
+        W32kKFillRect(Dc, &Part, LtoBrush);
+    }
+    if (Flags & BF_LEFT)
+    {
+        Part = Inner;
+        Part.right = Part.left + W;
+        W32kKFillRect(Dc, &Part, LtoBrush);
+    }
+    if (Flags & BF_BOTTOM)
+    {
+        Part = Inner;
+        Part.top = Part.bottom - W;
+        W32kKFillRect(Dc, &Part, RboBrush);
+    }
+    if (Flags & BF_RIGHT)
+    {
+        Part = Inner;
+        Part.left = Part.right - W;
+        W32kKFillRect(Dc, &Part, RboBrush);
+    }
+
+    if (Flags & BF_TOP)
+    {
+        Part.left = Inner.left + LtiOffset;
+        Part.top = Inner.top + W;
+        Part.right = Inner.right - RtiOffset;
+        Part.bottom = Inner.top + 2 * W;
+        W32kKFillRect(Dc, &Part, LtiBrush);
+    }
+    if (Flags & BF_LEFT)
+    {
+        Part.left = Inner.left + W;
+        Part.top = Inner.top + LtiOffset;
+        Part.right = Inner.left + 2 * W;
+        Part.bottom = Inner.bottom - LbiOffset;
+        W32kKFillRect(Dc, &Part, LtiBrush);
+    }
+    if (Flags & BF_BOTTOM)
+    {
+        Part.left = Inner.left + LbiOffset;
+        Part.top = Inner.bottom - 2 * W;
+        Part.right = Inner.right - RbiOffset;
+        Part.bottom = Inner.bottom - W;
+        W32kKFillRect(Dc, &Part, RbiBrush);
+    }
+    if (Flags & BF_RIGHT)
+    {
+        Part.left = Inner.right - 2 * W;
+        Part.top = Inner.top + RtiOffset;
+        Part.right = Inner.right - W;
+        Part.bottom = Inner.bottom - RbiOffset;
+        W32kKFillRect(Dc, &Part, RbiBrush);
+    }
+
+    if (((Flags & BF_MIDDLE) && Result) || (Flags & BF_ADJUST))
+    {
+        Add = (W32kLtrbInnerMono[Index] != -1 ? W : 0) + (W32kLtrbOuterMono[Index] != -1 ? W : 0);
+        if (Flags & BF_LEFT)
+            Inner.left += Add;
+        if (Flags & BF_RIGHT)
+            Inner.right -= Add;
+        if (Flags & BF_TOP)
+            Inner.top += Add;
+        if (Flags & BF_BOTTOM)
+            Inner.bottom -= Add;
+        if ((Flags & BF_MIDDLE) && Result)
+            W32kKFillRect(Dc, &Inner, W32kGetSysColorBrush((Flags & BF_MONO) ? COLOR_WINDOW : COLOR_BTNFACE));
+        if (Flags & BF_ADJUST)
+            *Rect = Inner;
+    }
+    return Result;
+}
+
+/* The window rectangle without the frame, relative to the window */
+static
+VOID
+W32kNcInsideRect(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PRECT Rect)
+{
+    ULONG Style = Window->Style;
+    ULONG ExStyle = Window->ExStyle;
+
+    Rect->left = 0;
+    Rect->top = 0;
+    Rect->right = Window->WindowRect.right - Window->WindowRect.left;
+    Rect->bottom = Window->WindowRect.bottom - Window->WindowRect.top;
+
+    if (W32kHasThickFrame(Style, ExStyle))
+        W32kInflate(Rect, -W32kGetSystemMetric(SM_CXFRAME), -W32kGetSystemMetric(SM_CYFRAME));
+    else if (W32kHasDialogFrame(Style, ExStyle))
+        W32kInflate(Rect, -W32kGetSystemMetric(SM_CXDLGFRAME), -W32kGetSystemMetric(SM_CYDLGFRAME));
+    else if (W32kHasThinFrame(Style))
+        W32kInflate(Rect, -W32kGetSystemMetric(SM_CXBORDER), -W32kGetSystemMetric(SM_CYBORDER));
+
+    if ((Style & WS_CHILD) && !(ExStyle & WS_EX_MDICHILD))
+    {
+        if (ExStyle & WS_EX_CLIENTEDGE)
+            W32kInflate(Rect, -W32kGetSystemMetric(SM_CXEDGE), -W32kGetSystemMetric(SM_CYEDGE));
+        if (ExStyle & WS_EX_STATICEDGE)
+            W32kInflate(Rect, -W32kGetSystemMetric(SM_CXBORDER), -W32kGetSystemMetric(SM_CYBORDER));
+    }
+}
+
+/* The screen rectangle of the system menu button, where the system menu pops up */
+VOID
+W32kGetSysPopupPos(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PRECT Rect)
+{
+    if (Window->Style & WS_MINIMIZE)
+    {
+        *Rect = Window->WindowRect;
+        return;
+    }
+    W32kNcInsideRect(Window, Rect);
+    Rect->right = Rect->left + W32kGetSystemMetric(SM_CYCAPTION) - 1;
+    Rect->bottom = Rect->top + W32kGetSystemMetric(SM_CYCAPTION) - 1;
+    W32kOffsetRect(Rect, Window->WindowRect.left, Window->WindowRect.top);
+}
+
+static
+VOID
+W32kDrawNcFrame(
+    _In_ HDC Dc,
+    _Inout_ PRECT Rect,
+    _In_ BOOLEAN Active,
+    _In_ ULONG Style,
+    _In_ ULONG ExStyle)
+{
+    INT Width, Height;
+    INT Color;
+
+    if (Style & WS_THICKFRAME)
+    {
+        Width = W32kGetSystemMetric(SM_CXFRAME) - W32kGetSystemMetric(SM_CXDLGFRAME);
+        Height = W32kGetSystemMetric(SM_CYFRAME) - W32kGetSystemMetric(SM_CYDLGFRAME);
+        NtGdiSelectBrush(Dc, W32kGetSysColorBrush(Active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER));
+        NtGdiPatBlt(Dc, Rect->left, Rect->top, Rect->right - Rect->left, Height, PATCOPY);
+        NtGdiPatBlt(Dc, Rect->left, Rect->top, Width, Rect->bottom - Rect->top, PATCOPY);
+        NtGdiPatBlt(Dc, Rect->left, Rect->bottom - 1, Rect->right - Rect->left, -Height, PATCOPY);
+        NtGdiPatBlt(Dc, Rect->right - 1, Rect->top, -Width, Rect->bottom - Rect->top, PATCOPY);
+        W32kInflate(Rect, -Width, -Height);
+    }
+
+    if ((Style & (WS_BORDER | WS_DLGFRAME)) || (ExStyle & WS_EX_DLGMODALFRAME))
+    {
+        Width = W32kGetSystemMetric(SM_CXDLGFRAME) - W32kGetSystemMetric(SM_CXEDGE);
+        Height = W32kGetSystemMetric(SM_CYDLGFRAME) - W32kGetSystemMetric(SM_CYEDGE);
+        if (ExStyle & (WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE))
+            Color = COLOR_3DFACE;
+        else if (ExStyle & WS_EX_STATICEDGE)
+            Color = COLOR_WINDOWFRAME;
+        else if (Style & (WS_DLGFRAME | WS_THICKFRAME))
+            Color = COLOR_3DFACE;
+        else
+            Color = COLOR_WINDOWFRAME;
+        NtGdiSelectBrush(Dc, W32kGetSysColorBrush(Color));
+        NtGdiPatBlt(Dc, Rect->left, Rect->top, Rect->right - Rect->left, Height, PATCOPY);
+        NtGdiPatBlt(Dc, Rect->left, Rect->top, Width, Rect->bottom - Rect->top, PATCOPY);
+        NtGdiPatBlt(Dc, Rect->left, Rect->bottom - 1, Rect->right - Rect->left, -Height, PATCOPY);
+        NtGdiPatBlt(Dc, Rect->right - 1, Rect->top, -Width, Rect->bottom - Rect->top, PATCOPY);
+        W32kInflate(Rect, -Width, -Height);
+    }
+}
+
+HICON
+W32kDefaultWindowIcon(VOID)
+{
+    W32K_LOAD_IMAGE_PARAMS Params;
+    ULONG OutputLength;
+    PVOID Output;
+    HANDLE Handle = NULL;
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlZeroMemory(&Params, sizeof(Params));
+    Params.Name = (const WCHAR *)(ULONG_PTR)IDI_WINLOGO;
+    Params.Type = IMAGE_ICON;
+    Params.Width = W32kGetSystemMetric(SM_CXSMICON);
+    Params.Height = W32kGetSystemMetric(SM_CYSMICON);
+    Params.Flags = LR_DEFAULTCOLOR | LR_SHARED;
+    Status = W32kCallClient(W32kCallbackLoadImage, &Params, sizeof(Params), &Output, &OutputLength);
+    ASSERT(W32kIsUserLockedExclusive());
+    if (!NT_SUCCESS(Status) || Output == NULL || OutputLength < sizeof(HANDLE))
+        return NULL;
+    _SEH2_TRY
+    {
+        ProbeForRead(Output, sizeof(HANDLE), sizeof(UCHAR));
+        Handle = *(volatile HANDLE *)Output;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Handle = NULL;
+    }
+    _SEH2_END;
+    return (HICON)Handle;
+}
+
+/* The icon of the caption: the window's, then its class's, then the default one; the default one calls user32 */
+HICON
+W32kNcIcon(
+    _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN LoadDefault)
+{
+    HICON Icon;
+
+    Icon = Window->SmallIcon;
+    if (Icon == NULL)
+        Icon = Window->Icon;
+    if (Icon == NULL && Window->Class != NULL)
+        Icon = (HICON)Window->Class->IconSmall;
+    if (Icon == NULL && Window->Class != NULL)
+        Icon = (HICON)Window->Class->Icon;
+    if (Icon == NULL && LoadDefault && !(Window->ExStyle & WS_EX_DLGMODALFRAME))
+        Icon = W32kDefaultWindowIcon();
+    return Icon;
+}
+
+static
+VOID
+W32kDrawCaptionBar(
+    _In_ HDC Dc,
+    _In_ const RECT *Rect,
+    _In_ ULONG Style,
+    _In_ BOOLEAN Active,
+    _In_ BOOLEAN Gradient)
+{
+    COLORREF Left, Right;
+    LONG Buttons;
+    RECT Part;
+
+    if (!Gradient)
+    {
+        W32kKFillRect(Dc, Rect, W32kGetSysColorBrush(Active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
+        return;
+    }
+
+    Left = W32kGetSysColor(Active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
+    Right = W32kGetSysColor(Active ? COLOR_GRADIENTACTIVECAPTION : COLOR_GRADIENTINACTIVECAPTION);
+    Buttons = W32kGetSystemMetric(SM_CYCAPTION) - 1;
+    if ((Style & WS_SYSMENU) && (Style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX)))
+        Buttons += 2 * (W32kGetSystemMetric(SM_CXSIZE) + 1);
+
+    Part = *Rect;
+    Part.right = (Style & WS_SYSMENU) ? min(Rect->left + W32kGetSystemMetric(SM_CXSMICON), Rect->right) : Rect->left;
+    if (Part.right > Part.left)
+        W32kKFillRect(Dc, &Part, W32kGetSysColorBrush(Active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION));
+    Part.left = Part.right;
+    Part.right = max(Part.left, Rect->right - Buttons);
+    if (Part.right > Part.left)
+        W32kKGradientFillH(Dc, &Part, Left, Right);
+    Part.left = Part.right;
+    Part.right = Rect->right;
+    if (Part.right > Part.left)
+        W32kKFillRect(Dc, &Part,
+                      W32kGetSysColorBrush(Active ? COLOR_GRADIENTACTIVECAPTION : COLOR_GRADIENTINACTIVECAPTION));
+}
+
+BOOLEAN
+W32kDrawNcSysButton(
+    _In_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_ BOOLEAN Down)
+{
+    HICON Icon;
+    RECT Rect;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    UNREFERENCED_PARAMETER(Down);
+
+    Icon = W32kNcIcon(Window, TRUE);
+    if (Icon == NULL || !W32kWindowAlive(Window))
+        return FALSE;
+    W32kNcInsideRect(Window, &Rect);
+    W32kDrawIcon(Dc, Rect.left + 2, Rect.top + (W32kGetSystemMetric(SM_CYCAPTION) - W32kGetSystemMetric(SM_CYSMICON)) / 2,
+                 Icon, W32kGetSystemMetric(SM_CXSMICON), W32kGetSystemMetric(SM_CYSMICON), 0, NULL, DI_NORMAL);
+    return TRUE;
+}
+
+static
+INT
+W32kMakeSquareRect(
+    _In_ const RECT *Source,
+    _Out_ PRECT Target)
+{
+    INT Width = Source->right - Source->left;
+    INT Height = Source->bottom - Source->top;
+    INT Small = Width > Height ? Height : Width;
+
+    *Target = *Source;
+    if (Width < Height)
+    {
+        Target->top += (Height - Width) / 2;
+        Target->bottom = Target->top + Small;
+    }
+    else if (Width > Height)
+    {
+        Target->left += (Width - Height) / 2;
+        Target->right = Target->left + Small;
+    }
+    return Small;
+}
+
+/* A 50% dither brush; the caller deletes it */
+HBRUSH
+W32kCreate55AABrush(VOID)
+{
+    static const WORD Pattern[] = { 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA, 0x5555, 0xAAAA };
+    HBITMAP Bitmap;
+    HBRUSH Brush;
+
+    Bitmap = W32kKCreateMonoBitmap(8, 8, Pattern, sizeof(Pattern));
+    if (Bitmap == NULL)
+        return NULL;
+    Brush = NtGdiCreatePatternBrushInternal(Bitmap, FALSE, FALSE);
+    NtGdiDeleteObjectApp(Bitmap);
+    return Brush;
+}
+
+static
+VOID
+W32kDrawCheckedRect(
+    _In_ HDC Dc,
+    _In_ const RECT *Rect)
+{
+    HGDIOBJ PreviousBrush;
+    COLORREF PreviousBk;
+    HBRUSH Brush;
+
+    if (W32kGetSysColor(COLOR_BTNHIGHLIGHT) != RGB(255, 255, 255))
+    {
+        W32kKFillRect(Dc, Rect, W32kGetSysColorBrush(COLOR_BTNHIGHLIGHT));
+        return;
+    }
+    W32kKFillRect(Dc, Rect, W32kGetSysColorBrush(COLOR_BTNFACE));
+    Brush = W32kCreate55AABrush();
+    if (Brush == NULL)
+        return;
+    PreviousBk = W32kKSetBkColor(Dc, RGB(255, 255, 255));
+    PreviousBrush = NtGdiSelectBrush(Dc, Brush);
+    NtGdiPatBlt(Dc, Rect->left, Rect->top, Rect->right - Rect->left, Rect->bottom - Rect->top, 0x00FA0089);
+    if (PreviousBrush != NULL)
+        NtGdiSelectBrush(Dc, PreviousBrush);
+    W32kKSetBkColor(Dc, PreviousBk);
+    NtGdiDeleteObjectApp(Brush);
+}
+
+static
+BOOL
+W32kDrawPushButton(
+    _In_ HDC Dc,
+    _Inout_ PRECT Rect,
+    _In_ UINT Flags)
+{
+    RECT Inner = *Rect;
+    UINT Edge;
+    UINT EdgeFlags;
+
+    Edge = (Flags & (DFCS_PUSHED | DFCS_CHECKED | DFCS_FLAT)) ? EDGE_SUNKEN : EDGE_RAISED;
+    if (Flags & DFCS_CHECKED)
+    {
+        if (Flags & DFCS_MONO)
+            W32kDrawRectEdge(Dc, &Inner, Edge, BF_MONO | BF_RECT | BF_ADJUST, 1);
+        else
+            W32kDrawRectEdge(Dc, &Inner, Edge, (Flags & DFCS_FLAT) | BF_RECT | BF_SOFT | BF_ADJUST, 1);
+        if (!(Flags & DFCS_TRANSPARENT))
+            W32kDrawCheckedRect(Dc, &Inner);
+    }
+    else if (Flags & DFCS_MONO)
+    {
+        W32kDrawRectEdge(Dc, &Inner, Edge, BF_MONO | BF_RECT | BF_ADJUST, 1);
+        if (!(Flags & DFCS_TRANSPARENT))
+            W32kKFillRect(Dc, &Inner, W32kGetSysColorBrush(COLOR_BTNFACE));
+    }
+    else
+    {
+        EdgeFlags = BF_RECT | BF_SOFT | (Flags & DFCS_FLAT);
+        if (!(Flags & DFCS_TRANSPARENT))
+            EdgeFlags |= BF_MIDDLE;
+        W32kDrawRectEdge(Dc, Rect, Edge, EdgeFlags, 1);
+    }
+    if (Flags & DFCS_ADJUSTRECT)
+        W32kInflate(Rect, -2, -2);
+    return TRUE;
+}
+
+/* A glyph of the Marlett font centered in a rectangle */
+VOID
+W32kDrawMarlettGlyph(
+    _In_ HDC Dc,
+    _In_ const RECT *Rect,
+    _In_ WCHAR Glyph,
+    _In_ LONG Height,
+    _In_ COLORREF Color,
+    _In_ BOOLEAN Embossed)
+{
+    static const WCHAR Marlett[] = L"Marlett";
+    LOGFONTW Logical;
+    HFONT Font, Previous;
+    COLORREF PreviousColor;
+    UINT PreviousAlign;
+    INT PreviousMode;
+    SIZE Size;
+    INT X, Y;
+
+    RtlZeroMemory(&Logical, sizeof(Logical));
+    Logical.lfHeight = Height;
+    Logical.lfWeight = FW_NORMAL;
+    Logical.lfCharSet = SYMBOL_CHARSET;
+    Logical.lfPitchAndFamily = FIXED_PITCH | FF_DONTCARE;
+    RtlCopyMemory(Logical.lfFaceName, Marlett, sizeof(Marlett));
+    Font = W32kKCreateFont(&Logical);
+    if (Font == NULL)
+        return;
+    PreviousAlign = W32kKSetTextAlign(Dc, TA_TOP | TA_LEFT);
+    PreviousMode = W32kKSetBkMode(Dc, TRANSPARENT);
+    Previous = W32kKSelectFont(Dc, Font);
+    W32kKGetTextExtent(Dc, &Glyph, 1, &Size);
+    X = (Rect->left + Rect->right) / 2 - Size.cx / 2;
+    Y = (Rect->top + Rect->bottom) / 2 - Size.cy / 2;
+    if (Embossed)
+    {
+        PreviousColor = W32kKSetTextColor(Dc, W32kGetSysColor(COLOR_BTNHIGHLIGHT));
+        W32kKTextOut(Dc, X + 1, Y + 1, 0, NULL, &Glyph, 1);
+        W32kKSetTextColor(Dc, Color);
+    }
+    else
+    {
+        PreviousColor = W32kKSetTextColor(Dc, Color);
+    }
+    W32kKTextOut(Dc, X, Y, 0, NULL, &Glyph, 1);
+    if (Previous != NULL)
+        W32kKSelectFont(Dc, Previous);
+    W32kKSetTextColor(Dc, PreviousColor);
+    if (PreviousAlign != GDI_ERROR)
+        W32kKSetTextAlign(Dc, PreviousAlign);
+    if (PreviousMode != 0)
+        W32kKSetBkMode(Dc, PreviousMode);
+    NtGdiDeleteObjectApp(Font);
+}
+
+static
+BOOL
+W32kDrawFrameCaption(
+    _In_ HDC Dc,
+    _Inout_ PRECT Rect,
+    _In_ UINT Flags)
+{
+    RECT Square;
+    INT Small = W32kMakeSquareRect(Rect, &Square) - 2;
+    WCHAR Glyph;
+
+    W32kDrawPushButton(Dc, Rect, Flags & 0xFF00);
+    switch (Flags & 0xF)
+    {
+        case DFCS_CAPTIONCLOSE:
+            Glyph = 0x72;
+            break;
+        case DFCS_CAPTIONHELP:
+            Glyph = 0x73;
+            break;
+        case DFCS_CAPTIONMIN:
+            Glyph = 0x30;
+            break;
+        case DFCS_CAPTIONMAX:
+            Glyph = 0x31;
+            break;
+        case DFCS_CAPTIONRESTORE:
+            Glyph = 0x32;
+            break;
+        default:
+            return FALSE;
+    }
+    W32kDrawMarlettGlyph(Dc, &Square, Glyph, -Small,
+                         W32kGetSysColor((Flags & DFCS_INACTIVE) ? COLOR_BTNSHADOW : COLOR_BTNTEXT),
+                         (Flags & DFCS_INACTIVE) != 0);
+    return TRUE;
+}
+
+VOID
+W32kDrawMenuButton(
+    _In_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_ const RECT *Rect,
+    _In_ INT Type,
+    _In_ BOOLEAN Down,
+    _In_ BOOLEAN Grayed)
+{
+    W32K_DRAW_NC_BUTTON_PARAMS Params;
+    ULONG OutputLength;
+    PVOID Output;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Params.Window = W32kWindowHandle(Window);
+    Params.Dc = Dc;
+    Params.Type = Type;
+    Params.Rect = *Rect;
+    Params.Down = Down;
+    Params.Grayed = Grayed;
+    W32kCallClient(W32kCallbackDrawNonClientButton, &Params, sizeof(Params), &Output, &OutputLength);
+}
+
+BOOL
+W32kDrawFrameMenu(
+    _In_ HDC Dc,
+    _In_ const RECT *Rect,
+    _In_ UINT Flags)
+{
+    HGDIOBJ PreviousBrush, PreviousPen;
+    POINT Points[6];
+    RECT Square;
+    INT Small = W32kMakeSquareRect(Rect, &Square);
+    INT Xe, Ye, Xc, Yc, I;
+    BOOL Result = TRUE;
+
+    W32kKFillRect(Dc, Rect, (HBRUSH)W32kKStockObject(WHITE_BRUSH));
+    PreviousBrush = NtGdiSelectBrush(Dc, (HBRUSH)W32kKStockObject(BLACK_BRUSH));
+    PreviousPen = NtGdiSelectPen(Dc, (HPEN)W32kKStockObject(BLACK_PEN));
+    switch (Flags & 0xFF)
+    {
+        case DFCS_MENUARROW:
+            I = 187 * Small / 750;
+            Points[2].x = Square.left + 468 * Small / 750;
+            Points[2].y = Square.top + 352 * Small / 750 + 1;
+            Points[0].y = Points[2].y - I;
+            Points[1].y = Points[2].y + I;
+            Points[0].x = Points[1].x = Points[2].x - I;
+            W32kKPolygon(Dc, Points, 3);
+            break;
+
+        case DFCS_MENUBULLET:
+            Xe = Square.left;
+            Ye = Square.top + Small - Small / 2;
+            Xc = Square.left + Small - Small / 2;
+            Yc = Square.top + Small - Small / 2;
+            I = 234 * Small / 750;
+            I = I < 1 ? 1 : I;
+            Square.left = Xc - I + I / 2;
+            Square.top = Yc - I + I / 2;
+            Square.right = Xc + I / 2;
+            Square.bottom = Yc + I / 2;
+            NtGdiArcInternal(W32K_GDI_PIE, Dc, Square.left, Square.top, Square.right, Square.bottom, Xe, Ye, Xe, Ye);
+            break;
+
+        case DFCS_MENUCHECK:
+            Points[0].x = Square.left + 253 * Small / 1000;
+            Points[0].y = Square.top + 445 * Small / 1000;
+            Points[1].x = Square.left + 409 * Small / 1000;
+            Points[1].y = Points[0].y + (Points[1].x - Points[0].x);
+            Points[2].x = Square.left + 690 * Small / 1000;
+            Points[2].y = Points[1].y - (Points[2].x - Points[1].x);
+            Points[3].x = Points[2].x;
+            Points[3].y = Points[2].y + 3 * Small / 16;
+            Points[4].x = Points[1].x;
+            Points[4].y = Points[1].y + 3 * Small / 16;
+            Points[5].x = Points[0].x;
+            Points[5].y = Points[0].y + 3 * Small / 16;
+            W32kKPolygon(Dc, Points, 6);
+            break;
+
+        default:
+            Result = FALSE;
+            break;
+    }
+    if (PreviousPen != NULL)
+        NtGdiSelectPen(Dc, PreviousPen);
+    if (PreviousBrush != NULL)
+        NtGdiSelectBrush(Dc, PreviousBrush);
+    return Result;
+}
+
+static
+VOID
+W32kDrawCloseButton(
+    _In_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_ BOOLEAN Down,
+    _In_ BOOLEAN Grayed)
+{
+    UINT Flags = DFCS_CAPTIONCLOSE;
+    LONG Bitmap, Caption;
+    RECT Rect;
+
+    W32kNcInsideRect(Window, &Rect);
+    if (Window->ExStyle & WS_EX_TOOLWINDOW)
+    {
+        /* Windows draws the close button of a tool window 11 pixels wide whatever SM_CXSMSIZE says */
+        Bitmap = 11;
+        Caption = W32kGetSystemMetric(SM_CYSMCAPTION);
+        Rect.top = Rect.top + (Caption - 1 - Bitmap) / 2;
+        Rect.left = Rect.right - (Caption + 1 + Bitmap) / 2;
+        Rect.bottom = Rect.top + Bitmap;
+        Rect.right = Rect.left + Bitmap;
+    }
+    else
+    {
+        Rect.left = Rect.right - W32kGetSystemMetric(SM_CXSIZE);
+        Rect.bottom = Rect.top + W32kGetSystemMetric(SM_CYSIZE) - 2;
+        Rect.top += 2;
+        Rect.right -= 2;
+    }
+    if (Down)
+        Flags |= DFCS_PUSHED;
+    if (Grayed)
+        Flags |= DFCS_INACTIVE;
+    W32kDrawFrameCaption(Dc, &Rect, Flags);
+}
+
+static
+VOID
+W32kDrawMaxButton(
+    _In_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_ BOOLEAN Down,
+    _In_ BOOLEAN Grayed)
+{
+    UINT Flags;
+    RECT Rect;
+
+    if (Window->ExStyle & WS_EX_TOOLWINDOW)
+        return;
+    Flags = (Window->Style & WS_MAXIMIZE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMAX;
+    W32kNcInsideRect(Window, &Rect);
+    if (Window->Style & WS_SYSMENU)
+        Rect.right -= W32kGetSystemMetric(SM_CXSIZE);
+    Rect.left = Rect.right - W32kGetSystemMetric(SM_CXSIZE);
+    Rect.bottom = Rect.top + W32kGetSystemMetric(SM_CYSIZE) - 2;
+    Rect.top += 2;
+    Rect.right -= 2;
+    if (Down)
+        Flags |= DFCS_PUSHED;
+    if (Grayed)
+        Flags |= DFCS_INACTIVE;
+    W32kDrawFrameCaption(Dc, &Rect, Flags);
+}
+
+static
+VOID
+W32kDrawMinButton(
+    _In_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_ BOOLEAN Down,
+    _In_ BOOLEAN Grayed)
+{
+    UINT Flags;
+    RECT Rect;
+
+    if (Window->ExStyle & WS_EX_TOOLWINDOW)
+        return;
+    Flags = (Window->Style & WS_MINIMIZE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMIN;
+    W32kNcInsideRect(Window, &Rect);
+    if (Window->Style & WS_SYSMENU)
+        Rect.right -= W32kGetSystemMetric(SM_CXSIZE);
+    if (Window->Style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX))
+        Rect.right -= W32kGetSystemMetric(SM_CXSIZE) - 2;
+    Rect.left = Rect.right - W32kGetSystemMetric(SM_CXSIZE);
+    Rect.bottom = Rect.top + W32kGetSystemMetric(SM_CYSIZE) - 2;
+    Rect.top += 2;
+    Rect.right -= 2;
+    if (Down)
+        Flags |= DFCS_PUSHED;
+    if (Grayed)
+        Flags |= DFCS_INACTIVE;
+    W32kDrawFrameCaption(Dc, &Rect, Flags);
+}
+
+/* Draws one of the caption buttons in its pressed or released state, for the tracking loops */
+VOID
+W32kDrawCaptionButton(
+    _In_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_ UINT HitTest,
+    _In_ BOOLEAN Down,
+    _In_ BOOLEAN Grayed)
+{
+    switch (HitTest)
+    {
+        case HTCLOSE:
+            W32kDrawCloseButton(Window, Dc, Down, Grayed);
+            break;
+        case HTMAXBUTTON:
+            W32kDrawMaxButton(Window, Dc, Down, Grayed);
+            break;
+        case HTMINBUTTON:
+            W32kDrawMinButton(Window, Dc, Down, Grayed);
+            break;
+        default:
+            break;
+    }
+}
+
+static
+ULONG
+W32kCopyWindowText(
+    _In_ PW32K_WINDOW Window,
+    _Out_writes_(Count) PWCHAR Buffer,
+    _In_ ULONG Count)
+{
+    ULONG Length;
+
+    ASSERT(Count != 0);
+    Length = min((ULONG)(Window->Text.Length / sizeof(WCHAR)), Count - 1);
+    if (Length != 0)
+        RtlCopyMemory(Buffer, Window->Text.Buffer, Length * sizeof(WCHAR));
+    Buffer[Length] = UNICODE_NULL;
+    return Length;
+}
+
+static
+BOOLEAN
+W32kGradientCaptions(VOID)
+{
+    return W32kGetSystemParameterLocked(SPI_GETGRADIENTCAPTIONS) != 0;
+}
+
+static
+VOID
+W32kDrawNcCaption(
+    _In_ HDC Dc,
+    _In_ const RECT *Rect,
+    _In_ PW32K_WINDOW Window,
+    _In_ ULONG Style,
+    _In_ ULONG ExStyle,
+    _In_ BOOLEAN Active)
+{
+    NONCLIENTMETRICSW Metrics;
+    WCHAR Text[W32K_CAPTION_TEXT];
+    HGDIOBJ PreviousPen;
+    HFONT Font, PreviousFont;
+    RECT Part = *Rect;
+    UINT PenColor = COLOR_3DFACE;
+    UINT State;
+    HMENU SystemMenu;
+    ULONG Length;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if ((ExStyle & (WS_EX_STATICEDGE | WS_EX_CLIENTEDGE | WS_EX_DLGMODALFRAME)) == WS_EX_STATICEDGE)
+        PenColor = COLOR_WINDOWFRAME;
+    PreviousPen = NtGdiSelectPen(Dc, W32kGetSysColorPen(PenColor));
+    NtGdiMoveTo(Dc, Part.left, Part.bottom - 1, NULL);
+    NtGdiLineTo(Dc, Part.right, Part.bottom - 1);
+    if (PreviousPen != NULL)
+        NtGdiSelectPen(Dc, PreviousPen);
+    Part.bottom--;
+
+    W32kDrawCaptionBar(Dc, &Part, Style, Active, W32kGradientCaptions());
+
+    if ((Style & WS_SYSMENU) && !(ExStyle & WS_EX_TOOLWINDOW))
+    {
+        if (W32kDrawNcSysButton(Window, Dc, FALSE))
+            Part.left += W32kGetSystemMetric(SM_CXSMICON) + 2;
+        if (!W32kWindowAlive(Window))
+            return;
+    }
+
+    if (Style & WS_SYSMENU)
+    {
+        SystemMenu = W32kGetSystemMenu(Window, FALSE);
+        State = W32kGetMenuState(SystemMenu, SC_CLOSE, MF_BYCOMMAND);
+        if (!W32kWindowAlive(Window))
+            return;
+        W32kDrawCloseButton(Window, Dc, FALSE, (State & (MF_DISABLED | MF_GRAYED)) || State == 0xFFFFFFFF);
+        Part.right -= W32kGetSystemMetric(SM_CYCAPTION) - 1;
+        if (Style & (WS_MAXIMIZEBOX | WS_MINIMIZEBOX))
+        {
+            W32kDrawMaxButton(Window, Dc, FALSE, !(Style & WS_MAXIMIZEBOX));
+            Part.right -= W32kGetSystemMetric(SM_CXSIZE) + 1;
+            W32kDrawMinButton(Window, Dc, FALSE, !(Style & WS_MINIMIZEBOX));
+            Part.right -= W32kGetSystemMetric(SM_CXSIZE) + 1;
+        }
+    }
+
+    Length = W32kCopyWindowText(Window, Text, RTL_NUMBER_OF(Text));
+    if (Length == 0)
+        return;
+    W32kGetNonClientMetricsLocked(&Metrics, 0);
+    Font = W32kKCreateFont((ExStyle & WS_EX_TOOLWINDOW) ? &Metrics.lfSmCaptionFont : &Metrics.lfCaptionFont);
+    PreviousFont = Font != NULL ? W32kKSelectFont(Dc, Font) : NULL;
+    W32kKSetTextColor(Dc, W32kGetSysColor(Active ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT));
+    W32kKSetBkMode(Dc, TRANSPARENT);
+    Part.left += 2;
+    W32kKDrawText(Dc, Text, (INT)Length, &Part, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_LEFT);
+    if (PreviousFont != NULL)
+        W32kKSelectFont(Dc, PreviousFont);
+    if (Font != NULL)
+        NtGdiDeleteObjectApp(Font);
+}
+
+BOOL
+W32kDrawCaptionTemp(
+    _In_opt_ PW32K_WINDOW Window,
+    _In_ HDC Dc,
+    _In_ const RECT *Rect,
+    _In_opt_ HFONT Font,
+    _In_opt_ HICON Icon,
+    _In_opt_ PCWSTR String,
+    _In_ ULONG StringLength,
+    _In_ UINT Flags)
+{
+    NONCLIENTMETRICSW Metrics;
+    WCHAR Text[128];
+    HGDIOBJ PreviousBrush;
+    HFONT Created = NULL, PreviousFont;
+    HBRUSH Brush;
+    RECT Part = *Rect;
+    INT X, Y;
+    INT Color;
+    ULONG Length;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Flags & DC_INBUTTON)
+    {
+        W32kKFillRect(Dc, &Part, W32kGetSysColorBrush(COLOR_3DFACE));
+        if (Flags & DC_ACTIVE)
+        {
+            Brush = W32kCreate55AABrush();
+            if (Brush != NULL)
+            {
+                PreviousBrush = NtGdiSelectBrush(Dc, Brush);
+                NtGdiPatBlt(Dc, Part.left, Part.top, Part.right - Part.left, Part.bottom - Part.top, 0x00FA0089);
+                if (PreviousBrush != NULL)
+                    NtGdiSelectBrush(Dc, PreviousBrush);
+                NtGdiDeleteObjectApp(Brush);
+            }
+        }
+    }
+    else
+    {
+        W32kDrawCaptionBar(Dc, &Part, Window != NULL ? Window->Style : 0, (Flags & DC_ACTIVE) != 0,
+                           (Flags & DC_GRADIENT) != 0);
+    }
+
+    if ((Flags & DC_ICON) && !(Flags & DC_SMALLCAP))
+    {
+        X = Part.left + 2;
+        Y = (Part.bottom + Part.top - W32kGetSystemMetric(SM_CYSMICON)) / 2;
+        if (Icon == NULL && Window != NULL)
+            Icon = W32kNcIcon(Window, TRUE);
+        if (Icon != NULL)
+            W32kDrawIcon(Dc, X, Y, Icon, W32kGetSystemMetric(SM_CXSMICON), W32kGetSystemMetric(SM_CYSMICON), 0, NULL,
+                         DI_NORMAL);
+        Part.left = X + W32kGetSystemMetric(SM_CXSMICON);
+    }
+
+    if (Flags & DC_TEXT)
+    {
+        if (Flags & DC_INBUTTON)
+            Color = COLOR_BTNTEXT;
+        else if (Flags & DC_ACTIVE)
+            Color = COLOR_CAPTIONTEXT;
+        else
+            Color = COLOR_INACTIVECAPTIONTEXT;
+        W32kKSetTextColor(Dc, W32kGetSysColor(Color));
+        W32kKSetBkMode(Dc, TRANSPARENT);
+        if (Font == NULL)
+        {
+            W32kGetNonClientMetricsLocked(&Metrics, 0);
+            Created = W32kKCreateFont((Flags & DC_SMALLCAP) ? &Metrics.lfSmCaptionFont : &Metrics.lfCaptionFont);
+            Font = Created;
+        }
+        PreviousFont = Font != NULL ? W32kKSelectFont(Dc, Font) : NULL;
+        if (String == NULL)
+        {
+            Length = Window != NULL && W32kWindowAlive(Window) ? W32kCopyWindowText(Window, Text, RTL_NUMBER_OF(Text)) : 0;
+            String = Text;
+            StringLength = Length;
+        }
+        Part.left += 2;
+        /* TODO: the undocumented DrawCaptionTemp flag 0x2000 */
+        W32kKDrawText(Dc, String, (INT)StringLength, &Part,
+                      ((Flags & 0x4000) ? DT_CENTER : DT_LEFT) | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX |
+                      DT_END_ELLIPSIS);
+        if (PreviousFont != NULL)
+            W32kKSelectFont(Dc, PreviousFont);
+        if (Created != NULL)
+            NtGdiDeleteObjectApp(Created);
+    }
+    return FALSE;
+}
+
+static
+VOID
+W32kNcPaint(
+    _In_ PW32K_WINDOW Window,
+    _In_opt_ HRGN Clip)
+{
+    W32K_THREAD_LOCK Lock;
+    RECT Rect, ClipRect, Part, Fuzz;
+    ULONG Style = Window->Style;
+    ULONG ExStyle = Window->ExStyle;
+    BOOLEAN Active = (Window->Flags & W32K_WINDOW_NCACTIVATED) != 0;
+    HRGN Region;
+    HMENU Menu;
+    HDC Dc;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Region = NtGdiCreateRectRgn(Window->ClientRect.left, Window->ClientRect.top, Window->ClientRect.right,
+                                Window->ClientRect.bottom);
+    if (Region == NULL)
+        return;
+    if ((ULONG_PTR)Clip > 1)
+    {
+        NtGdiCombineRgn(Region, Clip, Region, RGN_DIFF);
+        Dc = W32kGetDcEx(Window, Region, W32K_DCX_USESTYLE | DCX_WINDOW | DCX_INTERSECTRGN);
+    }
+    else
+    {
+        Dc = W32kGetDcEx(Window, Region, W32K_DCX_USESTYLE | DCX_WINDOW | DCX_EXCLUDERGN);
+    }
+    if (Dc == NULL)
+    {
+        NtGdiDeleteObjectApp(Region);
+        return;
+    }
+
+    W32kThreadLock(Window, &Lock);
+    Rect.left = 0;
+    Rect.top = 0;
+    Rect.right = Window->WindowRect.right - Window->WindowRect.left;
+    Rect.bottom = Window->WindowRect.bottom - Window->WindowRect.top;
+    W32kGetAppClipBox(Dc, &ClipRect, NULL);
+    NtGdiSelectPen(Dc, W32kGetSysColorPen(COLOR_WINDOWFRAME));
+
+    if (W32kHasStaticOuterFrame(ExStyle))
+        W32kDrawRectEdge(Dc, &Rect, BDR_SUNKENOUTER, BF_RECT | BF_ADJUST, 1);
+    else if (W32kHasBigFrame(Style, ExStyle))
+        W32kDrawRectEdge(Dc, &Rect, EDGE_RAISED, BF_RECT | BF_ADJUST, 1);
+    W32kDrawNcFrame(Dc, &Rect, Active, Style, ExStyle);
+
+    if ((Style & WS_CAPTION) == WS_CAPTION)
+    {
+        Part = Rect;
+        if (ExStyle & WS_EX_TOOLWINDOW)
+        {
+            Part.bottom = Rect.top + W32kGetSystemMetric(SM_CYSMCAPTION);
+            Rect.top += W32kGetSystemMetric(SM_CYSMCAPTION);
+        }
+        else
+        {
+            Part.bottom = Rect.top + W32kGetSystemMetric(SM_CYCAPTION);
+            Rect.top += W32kGetSystemMetric(SM_CYCAPTION);
+        }
+        if (W32kIntersectRect(&Fuzz, &Part, &ClipRect))
+            W32kDrawNcCaption(Dc, &Part, Window, Style, ExStyle, Active);
+    }
+
+    if (W32kWindowAlive(Window) && W32kWindowHasMenu(Window))
+    {
+        Part = Rect;
+        Part.bottom = Rect.top + W32kGetSystemMetric(SM_CYMENU);
+        Menu = W32kWindowMenuHandle(Window);
+        if (!W32kIsValidMenu(Menu))
+            Rect.top += W32kGetSystemMetric(SM_CYMENU);
+        else
+            Rect.top += W32kDrawMenuBarTemp(Window, Dc, &Part, Menu, NULL);
+    }
+
+    if (W32kWindowAlive(Window))
+    {
+        if (ExStyle & WS_EX_CLIENTEDGE)
+            W32kDrawRectEdge(Dc, &Rect, EDGE_SUNKEN, BF_RECT | BF_ADJUST, 1);
+
+        /* TODO: the standard scroll bars of WS_HSCROLL and WS_VSCROLL windows */
+
+        if ((Style & WS_VSCROLL) && (Style & WS_HSCROLL))
+        {
+            Part = Rect;
+            if (ExStyle & WS_EX_LEFTSCROLLBAR)
+                Part.right = Part.left + W32kGetSystemMetric(SM_CXVSCROLL) + 1;
+            else
+                Part.left = Part.right - W32kGetSystemMetric(SM_CXVSCROLL) + 1;
+            Part.top = Part.bottom - W32kGetSystemMetric(SM_CYHSCROLL) + 1;
+            W32kKFillRect(Dc, &Part, W32kGetSysColorBrush(COLOR_BTNFACE));
+        }
+    }
+    W32kReleaseDc(Dc, FALSE);
+    W32kThreadUnlock(&Lock);
+}
+
+static
+VOID
+W32kNotifyDesktopParent(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Code)
+{
+    PW32K_WINDOW Desktop;
+
+    if (!W32kWindowAlive(Window) || Window->Desktop == NULL)
+        return;
+    Desktop = W32kGetDesktopWindow(Window->Desktop);
+    if (Desktop == NULL || Window->Parent != Desktop || Desktop->Thread == NULL)
+        return;
+    W32kPostMessage(W32kThreadQueue(Desktop->Thread), W32kWindowHandle(Desktop), WM_PARENTNOTIFY, Code,
+                    (LPARAM)W32kWindowHandle(Window));
+}
+
+LRESULT
+W32kDefNcPaint(
+    _In_ PW32K_WINDOW Window,
+    _In_opt_ HRGN Clip)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (!(Window->Style & WS_VISIBLE))
+        return 0;
+    W32kNcPaint(Window, Clip);
+    W32kNotifyDesktopParent(Window, WM_NCPAINT);
+    return 0;
+}
+
+LRESULT
+W32kDefNcActivate(
+    _In_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    if (WParam)
+        Window->Flags |= W32K_WINDOW_NCACTIVATED;
+    else
+        Window->Flags &= ~W32K_WINDOW_NCACTIVATED;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* Windows repaints the frame unless lParam is -1, which Outlook relies on */
+    if (LParam != -1)
+    {
+        W32kNcPaint(Window, (HRGN)1);
+        W32kNotifyDesktopParent(Window, WM_NCACTIVATE);
+    }
+    return TRUE;
+}
+
+/* Turns a window rectangle into its client rectangle; the menu bar sizing may call user32 */
+VOID
+W32kNcCalcClientRect(
+    _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN ClientCoordinates,
+    _Inout_ PRECT WindowRect)
+{
+    RECT Frame = { 0, 0, 0, 0 };
+    ULONG Style = Window->Style;
+    ULONG ExStyle = Window->ExStyle;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Style & WS_MINIMIZE)
+    {
+        WindowRect->right = WindowRect->left;
+        WindowRect->bottom = WindowRect->top;
+        return;
+    }
+
+    W32kAdjustWindowRect(&Frame, Style, FALSE, ExStyle & ~WS_EX_CLIENTEDGE);
+    WindowRect->left -= Frame.left;
+    WindowRect->top -= Frame.top;
+    WindowRect->right -= Frame.right;
+    WindowRect->bottom -= Frame.bottom;
+
+    if ((Style & (WS_CHILD | WS_POPUP)) != WS_CHILD && W32kWindowMenuHandle(Window) != NULL)
+        WindowRect->top += W32kMenuBarHeight(Window, WindowRect->right - WindowRect->left, -Frame.left, -Frame.top);
+
+    if ((ExStyle & WS_EX_CLIENTEDGE) && WindowRect->right - WindowRect->left > 2 * W32kGetSystemMetric(SM_CXEDGE) &&
+        WindowRect->bottom - WindowRect->top > 2 * W32kGetSystemMetric(SM_CYEDGE))
+    {
+        W32kInflate(WindowRect, -W32kGetSystemMetric(SM_CXEDGE), -W32kGetSystemMetric(SM_CYEDGE));
+    }
+
+    if ((Style & WS_VSCROLL) && WindowRect->right - WindowRect->left >= W32kGetSystemMetric(SM_CXVSCROLL))
+    {
+        if (!ClientCoordinates && (ExStyle & WS_EX_LAYOUTRTL))
+            ExStyle ^= WS_EX_LEFTSCROLLBAR;
+        if (ExStyle & WS_EX_LEFTSCROLLBAR)
+            WindowRect->left += W32kGetSystemMetric(SM_CXVSCROLL);
+        else
+            WindowRect->right -= W32kGetSystemMetric(SM_CXVSCROLL);
+    }
+    if ((Style & WS_HSCROLL) && WindowRect->bottom - WindowRect->top > W32kGetSystemMetric(SM_CYHSCROLL))
+        WindowRect->bottom -= W32kGetSystemMetric(SM_CYHSCROLL);
+
+    if (WindowRect->top > WindowRect->bottom)
+        WindowRect->bottom = WindowRect->top;
+    if (WindowRect->left > WindowRect->right)
+        WindowRect->right = WindowRect->left;
+}
+
+LRESULT
+W32kDefNcHitTest(
+    _In_ PW32K_WINDOW Window,
+    _In_ POINT Point)
+{
+    RECT Outer = Window->WindowRect;
+    RECT Client = Window->ClientRect;
+    ULONG Style = Window->Style;
+    ULONG ExStyle = Window->ExStyle;
+    BOOLEAN HasIcon;
+    BOOLEAN Box;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (!W32kPtInRect(&Outer, Point))
+        return HTNOWHERE;
+    if (W32kPtInRect(&Client, Point))
+        return HTCLIENT;
+
+    if (W32kHasThickFrame(Style, ExStyle))
+    {
+        W32kInflate(&Outer, -W32kGetSystemMetric(SM_CXFRAME), -W32kGetSystemMetric(SM_CYFRAME));
+        if (!W32kPtInRect(&Outer, Point))
+        {
+            if (Point.y < Outer.top)
+            {
+                if (Point.x < Outer.left + W32kGetSystemMetric(SM_CXSIZE))
+                    return HTTOPLEFT;
+                if (Point.x >= Outer.right - W32kGetSystemMetric(SM_CXSIZE))
+                    return HTTOPRIGHT;
+                return HTTOP;
+            }
+            if (Point.y >= Outer.bottom)
+            {
+                if (Point.x < Outer.left + W32kGetSystemMetric(SM_CXSIZE))
+                    return HTBOTTOMLEFT;
+                if (Point.x >= Outer.right - W32kGetSystemMetric(SM_CXSIZE))
+                    return HTBOTTOMRIGHT;
+                return HTBOTTOM;
+            }
+            if (Point.x < Outer.left)
+            {
+                if (Point.y < Outer.top + W32kGetSystemMetric(SM_CYSIZE))
+                    return HTTOPLEFT;
+                if (Point.y >= Outer.bottom - W32kGetSystemMetric(SM_CYSIZE))
+                    return HTBOTTOMLEFT;
+                return HTLEFT;
+            }
+            if (Point.x >= Outer.right)
+            {
+                if (Point.y < Outer.top + W32kGetSystemMetric(SM_CYSIZE))
+                    return HTTOPRIGHT;
+                if (Point.y >= Outer.bottom - W32kGetSystemMetric(SM_CYSIZE))
+                    return HTBOTTOMRIGHT;
+                return HTRIGHT;
+            }
+        }
+    }
+    else
+    {
+        if (W32kHasDialogFrame(Style, ExStyle))
+            W32kInflate(&Outer, -W32kGetSystemMetric(SM_CXDLGFRAME), -W32kGetSystemMetric(SM_CYDLGFRAME));
+        else if (W32kHasThinFrame(Style))
+            W32kInflate(&Outer, -W32kGetSystemMetric(SM_CXBORDER), -W32kGetSystemMetric(SM_CYBORDER));
+        if (!W32kPtInRect(&Outer, Point))
+            return HTBORDER;
+    }
+
+    if ((Style & WS_CAPTION) == WS_CAPTION)
+    {
+        Outer.top += W32kGetSystemMetric((ExStyle & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION) - 1;
+        if (!W32kPtInRect(&Outer, Point))
+        {
+            Box = (Style & WS_SYSMENU) && (Style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
+            /* The default icon always loads, so its presence needs no call to user32 */
+            HasIcon = W32kNcIcon(Window, FALSE) != NULL || !(ExStyle & WS_EX_DLGMODALFRAME);
+            if (ExStyle & WS_EX_LAYOUTRTL)
+            {
+                if ((Style & WS_SYSMENU) && !(ExStyle & WS_EX_TOOLWINDOW) && HasIcon)
+                {
+                    Outer.right -= W32kGetSystemMetric(SM_CYCAPTION) - 1;
+                    if (Point.x > Outer.right)
+                        return HTSYSMENU;
+                }
+                if (Style & WS_SYSMENU)
+                {
+                    Outer.left += W32kGetSystemMetric(SM_CYCAPTION);
+                    if (Point.x < Outer.left)
+                        return HTCLOSE;
+                }
+                if (Box && !(ExStyle & WS_EX_TOOLWINDOW))
+                {
+                    Outer.left += W32kGetSystemMetric(SM_CXSIZE);
+                    if (Point.x < Outer.left)
+                        return HTMAXBUTTON;
+                    Outer.left += W32kGetSystemMetric(SM_CXSIZE);
+                    if (Point.x < Outer.left)
+                        return HTMINBUTTON;
+                }
+            }
+            else
+            {
+                if ((Style & WS_SYSMENU) && !(ExStyle & WS_EX_TOOLWINDOW) && HasIcon)
+                {
+                    Outer.left += W32kGetSystemMetric(SM_CYCAPTION) - 1;
+                    if (Point.x < Outer.left)
+                        return HTSYSMENU;
+                }
+                if (Style & WS_SYSMENU)
+                {
+                    Outer.right -= W32kGetSystemMetric(SM_CYCAPTION);
+                    if (Point.x > Outer.right)
+                        return HTCLOSE;
+                }
+                if (Box && !(ExStyle & WS_EX_TOOLWINDOW))
+                {
+                    Outer.right -= W32kGetSystemMetric(SM_CXSIZE);
+                    if (Point.x > Outer.right)
+                        return HTMAXBUTTON;
+                    Outer.right -= W32kGetSystemMetric(SM_CXSIZE);
+                    if (Point.x > Outer.right)
+                        return HTMINBUTTON;
+                }
+            }
+            return HTCAPTION;
+        }
+    }
+
+    if (W32kWindowAlive(Window) && W32kWindowHasMenu(Window) && Point.y < Client.top && Point.x >= Client.left &&
+        Point.x < Client.right)
+    {
+        return HTMENU;
+    }
+
+    if (ExStyle & WS_EX_LAYOUTRTL)
+        ExStyle ^= WS_EX_LEFTSCROLLBAR;
+    if (Style & WS_VSCROLL)
+    {
+        if (ExStyle & WS_EX_LEFTSCROLLBAR)
+            Client.left -= W32kGetSystemMetric(SM_CXVSCROLL);
+        else
+            Client.right += W32kGetSystemMetric(SM_CXVSCROLL);
+        if (W32kPtInRect(&Client, Point))
+            return HTVSCROLL;
+    }
+    if (Style & WS_HSCROLL)
+    {
+        Client.bottom += W32kGetSystemMetric(SM_CYHSCROLL);
+        if (W32kPtInRect(&Client, Point))
+        {
+            if ((Style & WS_VSCROLL) &&
+                ((ExStyle & WS_EX_LEFTSCROLLBAR) ? (Point.x <= Client.left + W32kGetSystemMetric(SM_CXVSCROLL)) :
+                                                   (Point.x >= Client.right - W32kGetSystemMetric(SM_CXVSCROLL))))
+            {
+                return HTSIZE;
+            }
+            return HTHSCROLL;
+        }
+    }
+    return HTNOWHERE;
+}
+
+HICON
+W32kGetWindowIcon(
+    _In_ PW32K_WINDOW Window,
+    _In_ WPARAM Type)
+{
+    ASSERT(W32kIsUserLocked());
+
+    switch (Type)
+    {
+        case ICON_SMALL:
+            return Window->SmallIcon;
+        case ICON_BIG:
+            return Window->Icon;
+        case ICON_SMALL2:
+            /* TODO: the small copy of the big icon Windows makes for ICON_SMALL2 when no small icon is set */
+            return Window->SmallIcon;
+        default:
+            return NULL;
+    }
+}
+
+HICON
+W32kSetWindowIcon(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ WPARAM Type,
+    _In_opt_ HICON Icon)
+{
+    HICON Previous = NULL;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    switch (Type)
+    {
+        case ICON_SMALL:
+            Previous = Window->SmallIcon;
+            Window->SmallIcon = Icon;
+            break;
+        case ICON_BIG:
+            Previous = Window->Icon;
+            Window->Icon = Icon;
+            break;
+        default:
+            break;
+    }
+    return Previous;
+}
+
+BOOL
+APIENTRY
+NtUserGetTitleBarInfo(
+    _In_ HWND Handle,
+    _Inout_ PTITLEBARINFO UserInfo)
+{
+    TITLEBARINFO Info;
+    PW32K_WINDOW Window;
+    ULONG Style, ExStyle;
+
+    PAGED_CODE();
+
+    if (UserInfo == NULL)
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserInfo, sizeof(*UserInfo), sizeof(ULONG));
+        Info.cbSize = UserInfo->cbSize;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    if (Info.cbSize != sizeof(Info))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    RtlZeroMemory(&Info, sizeof(Info));
+    Info.cbSize = sizeof(Info);
+    Style = Window->Style;
+    ExStyle = Window->ExStyle;
+    W32kNcInsideRect(Window, &Info.rcTitleBar);
+    W32kOffsetRect(&Info.rcTitleBar, Window->WindowRect.left, Window->WindowRect.top);
+    Info.rcTitleBar.bottom = Info.rcTitleBar.top;
+    if (ExStyle & WS_EX_TOOLWINDOW)
+        Info.rcTitleBar.bottom += W32kGetSystemMetric(SM_CYSMCAPTION);
+    else
+    {
+        Info.rcTitleBar.bottom += W32kGetSystemMetric(SM_CYCAPTION);
+        Info.rcTitleBar.left += W32kGetSystemMetric(SM_CXSIZE);
+    }
+
+    Info.rgstate[0] = STATE_SYSTEM_FOCUSABLE;
+    if (Style & WS_CAPTION)
+    {
+        Info.rgstate[1] = STATE_SYSTEM_INVISIBLE;
+        if (Style & WS_SYSMENU)
+        {
+            if (!(Style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)))
+            {
+                Info.rgstate[2] = STATE_SYSTEM_INVISIBLE;
+                Info.rgstate[3] = STATE_SYSTEM_INVISIBLE;
+            }
+            else
+            {
+                if (!(Style & WS_MINIMIZEBOX))
+                    Info.rgstate[2] = STATE_SYSTEM_UNAVAILABLE;
+                if (!(Style & WS_MAXIMIZEBOX))
+                    Info.rgstate[3] = STATE_SYSTEM_UNAVAILABLE;
+            }
+            if (!(ExStyle & WS_EX_CONTEXTHELP))
+                Info.rgstate[4] = STATE_SYSTEM_INVISIBLE;
+            if (Window->Class != NULL && (Window->Class->Style & CS_NOCLOSE))
+                Info.rgstate[5] = STATE_SYSTEM_UNAVAILABLE;
+        }
+        else
+        {
+            Info.rgstate[2] = STATE_SYSTEM_INVISIBLE;
+            Info.rgstate[3] = STATE_SYSTEM_INVISIBLE;
+            Info.rgstate[4] = STATE_SYSTEM_INVISIBLE;
+            Info.rgstate[5] = STATE_SYSTEM_INVISIBLE;
+        }
+    }
+    else
+    {
+        Info.rgstate[0] |= STATE_SYSTEM_INVISIBLE;
+    }
+    W32kLeaveUser();
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserInfo, sizeof(*UserInfo), sizeof(ULONG));
+        *UserInfo = Info;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return TRUE;
+}
+
+BOOL
+APIENTRY
+NtUserDrawCaptionTemp(
+    _In_opt_ HWND Handle,
+    _In_ HDC Dc,
+    _In_ const RECT *UserRect,
+    _In_opt_ HFONT Font,
+    _In_opt_ HICON Icon,
+    _In_opt_ const WCHAR *UserString,
+    _In_ UINT Flags)
+{
+    W32K_THREAD_LOCK Lock;
+    PW32K_WINDOW Window;
+    PWSTR String = NULL;
+    SIZE_T Length = 0;
+    RECT Rect;
+    BOOL Result;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForRead(UserRect, sizeof(*UserRect), sizeof(ULONG));
+        Rect = *UserRect;
+        if (UserString != NULL)
+        {
+            ProbeForRead(UserString, sizeof(WCHAR), sizeof(WCHAR));
+            Length = wcsnlen(UserString, W32K_CAPTION_STRING_MAX);
+            ProbeForRead(UserString, Length * sizeof(WCHAR), sizeof(WCHAR));
+            String = ExAllocatePoolWithTag(PagedPool, (Length + 1) * sizeof(WCHAR), W32K_TAG_NC);
+            if (String != NULL)
+            {
+                RtlCopyMemory(String, UserString, Length * sizeof(WCHAR));
+                String[Length] = UNICODE_NULL;
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        if (String != NULL)
+            ExFreePoolWithTag(String, W32K_TAG_NC);
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    if (UserString != NULL && String == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Window = Handle != NULL ? W32kValidateWindow(Handle) : NULL;
+    if (Window != NULL)
+        W32kThreadLock(Window, &Lock);
+    Result = W32kDrawCaptionTemp(Window, Dc, &Rect, Font, Icon, String, (ULONG)Length, Flags);
+    if (Window != NULL)
+        W32kThreadUnlock(&Lock);
+    W32kLeaveUser();
+    if (String != NULL)
+        ExFreePoolWithTag(String, W32K_TAG_NC);
+    return Result;
+}

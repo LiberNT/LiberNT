@@ -350,3 +350,8 @@
 @ stdcall W32kWindowStationFullState(ptr)
 @ stdcall W32kGetCaretBlinkTime()
 @ stdcall W32kSetCaretBlinkTime(long)
+@ stdcall W32kGetNonClientMetricsLocked(ptr long)
+@ stdcall W32kGetSysColor(long)
+@ stdcall W32kGetSysColorBrush(long)
+@ stdcall W32kGetSysColorPen(long)
+@ stdcall W32kGetSystemParameterLocked(long)

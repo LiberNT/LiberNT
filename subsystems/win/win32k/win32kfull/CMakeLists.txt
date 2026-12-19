@@ -10,6 +10,7 @@ add_library(win32kfull MODULE
     clipboard.c
     menu.c
     defwnd.c
+    nonclient.c
     cursor.c
     focus.c
     attach.c
@@ -36,6 +37,7 @@ add_library(win32kfull MODULE
     gdi/dibits.c
     gdi/draw.c
     gdi/gdiobj.c
+    gdi/kgdi.c
     gdi/palette.c
     gdi/path.c
     gdi/shapes.c

@@ -150,12 +150,15 @@ struct _W32K_WINDOW
     PW32K_DCE Dce;
     W32K_RGN Update;
     ULONG PaintFlags;
+    HICON Icon;
+    HICON SmallIcon;
 };
 
 #define W32K_WINDOW_KERNEL_DESTROYED 0x00010000UL
 #define W32K_WINDOW_NCCREATED 0x00020000UL
 #define W32K_WINDOW_DESKTOP_REFERENCED 0x00040000UL
 #define W32K_WINDOW_NEED_SIZE 0x00080000UL
+#define W32K_WINDOW_NCACTIVATED 0x00100000UL
 
 /* DCX_USESTYLE is not in the SDK: GetDC and GetWindowDC take the clipping flags from the window style */
 #define W32K_DCX_USESTYLE 0x00010000UL
@@ -573,6 +576,80 @@ BOOLEAN W32kResolveProc(_In_ ULONG_PTR Func, _Out_ PULONG_PTR ProcA, _Out_ PULON
 SIZE_T W32kKernelLParamSize(_In_ UINT Message, _In_ WPARAM WParam);
 SIZE_T W32kPackedSize(_In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _Out_ PSIZE_T ReplySize);
 VOID W32kPack(_Out_writes_bytes_(Size) PUCHAR Buffer, _In_ SIZE_T Size, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+/* Drawing with kernel buffers for the window manager (gdi/kgdi.c, gdi/shapes.c) */
+HBRUSH W32kKSysBrush(_In_opt_ HBRUSH Brush);
+BOOL W32kKFillRect(_In_ HDC Dc, _In_ const RECT *Rect, _In_opt_ HBRUSH Brush);
+BOOL W32kKFrameRect(_In_ HDC Dc, _In_ const RECT *Rect, _In_opt_ HBRUSH Brush);
+BOOL W32kKInvertRect(_In_ HDC Dc, _In_ const RECT *Rect);
+COLORREF W32kKSetTextColor(_In_ HDC Dc, _In_ COLORREF Color);
+COLORREF W32kKSetBkColor(_In_ HDC Dc, _In_ COLORREF Color);
+INT W32kKSetBkMode(_In_ HDC Dc, _In_ INT Mode);
+UINT W32kKSetTextAlign(_In_ HDC Dc, _In_ UINT Align);
+BOOL W32kKGetBitmap(_In_ HBITMAP Handle, _Out_ BITMAP *Info);
+INT W32kKDrawText(_In_ HDC Dc, _In_reads_(Count) PCWSTR String, _In_ INT Count, _Inout_ PRECT Rect, _In_ UINT Flags);
+BOOL W32kKGetTextMetrics(_In_ HDC Dc, _Out_ TEXTMETRICW *Metrics);
+BOOL W32kKGetTextExtent(_In_ HDC Dc, _In_reads_(Count) PCWSTR String, _In_ INT Count, _Out_ PSIZE Size);
+BOOL W32kKTextOut(_In_ HDC Dc, _In_ INT X, _In_ INT Y, _In_ UINT Flags, _In_opt_ const RECT *Rect, _In_reads_(Count) PCWSTR String, _In_ UINT Count);
+HFONT W32kKCreateFont(_In_ const LOGFONTW *Logical);
+HFONT W32kKCreateSessionFont(_In_ const LOGFONTW *Logical);
+BOOL W32kKSetViewportOrg(_In_ HDC Handle, _In_ INT X, _In_ INT Y, _Out_opt_ PPOINT Previous);
+HBITMAP APIENTRY NtGdiCreateBitmap(_In_ INT Width, _In_ INT Height, _In_ UINT Planes, _In_ UINT BitsPerPixel, _In_opt_ PBYTE Bits);
+W32KBASEAPI HRGN APIENTRY NtGdiCreateRectRgn(_In_ INT Left, _In_ INT Top, _In_ INT Right, _In_ INT Bottom);
+W32KBASEAPI INT APIENTRY NtGdiCombineRgn(_In_ HRGN Target, _In_ HRGN Source1, _In_opt_ HRGN Source2, _In_ INT Mode);
+INT APIENTRY NtGdiGetRandomRgn(_In_ HDC Handle, _In_ HRGN RegionHandle, _In_ INT Code);
+INT APIENTRY NtGdiExtSelectClipRgn(_In_ HDC Handle, _In_opt_ HRGN RegionHandle, _In_ INT Mode);
+HFONT W32kKSelectFont(_In_ HDC Dc, _In_ HFONT Font);
+BOOL W32kKPolygon(_In_ HDC Handle, _In_reads_(Count) const POINT *Points, _In_ ULONG Count);
+BOOL W32kKPolyline(_In_ HDC Handle, _In_reads_(Count) const POINT *Points, _In_ ULONG Count);
+HGDIOBJ W32kKStockObject(_In_ INT Index);
+HBITMAP W32kKCreateMonoBitmap(_In_ LONG Width, _In_ LONG Height, _In_reads_bytes_(Size) const VOID *Bits, _In_ SIZE_T Size);
+BOOL W32kKGradientFillH(_In_ HDC Handle, _In_ const RECT *Rect, _In_ COLORREF Left, _In_ COLORREF Right);
+BOOL APIENTRY NtGdiArcInternal(_In_ ULONG Type, _In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT Right, _In_ INT Bottom, _In_ INT XStart, _In_ INT YStart, _In_ INT XEnd, _In_ INT YEnd);
+BOOL W32kDrawIcon(_In_ HDC Dc, _In_ INT X, _In_ INT Y, _In_ HICON Handle, _In_ INT Width, _In_ INT Height, _In_ UINT Step, _In_opt_ HBRUSH Brush, _In_ UINT Flags);
+
+/* The non-client area (nonclient.c) */
+BOOLEAN W32kWindowHasMenu(_In_ PW32K_WINDOW Window);
+BOOL W32kDrawRectEdge(_In_ HDC Dc, _Inout_ PRECT Rect, _In_ UINT Type, _In_ UINT Flags, _In_ UINT Width);
+VOID W32kGetSysPopupPos(_In_ PW32K_WINDOW Window, _Out_ PRECT Rect);
+HICON W32kDefaultWindowIcon(VOID);
+HICON W32kNcIcon(_In_ PW32K_WINDOW Window, _In_ BOOLEAN LoadDefault);
+BOOLEAN W32kDrawNcSysButton(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _In_ BOOLEAN Down);
+HBRUSH W32kCreate55AABrush(VOID);
+VOID W32kDrawMarlettGlyph(_In_ HDC Dc, _In_ const RECT *Rect, _In_ WCHAR Glyph, _In_ LONG Height, _In_ COLORREF Color, _In_ BOOLEAN Embossed);
+VOID W32kDrawMenuButton(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _In_ const RECT *Rect, _In_ INT Type, _In_ BOOLEAN Down, _In_ BOOLEAN Grayed);
+BOOL W32kDrawFrameMenu(_In_ HDC Dc, _In_ const RECT *Rect, _In_ UINT Flags);
+VOID W32kDrawCaptionButton(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _In_ UINT HitTest, _In_ BOOLEAN Down, _In_ BOOLEAN Grayed);
+BOOL W32kDrawCaptionTemp(_In_opt_ PW32K_WINDOW Window, _In_ HDC Dc, _In_ const RECT *Rect, _In_opt_ HFONT Font, _In_opt_ HICON Icon, _In_opt_ PCWSTR String, _In_ ULONG StringLength, _In_ UINT Flags);
+LRESULT W32kDefNcPaint(_In_ PW32K_WINDOW Window, _In_opt_ HRGN Clip);
+LRESULT W32kDefNcActivate(_In_ PW32K_WINDOW Window, _In_ WPARAM WParam, _In_ LPARAM LParam);
+VOID W32kNcCalcClientRect(_In_ PW32K_WINDOW Window, _In_ BOOLEAN ClientCoordinates, _Inout_ PRECT WindowRect);
+LRESULT W32kDefNcHitTest(_In_ PW32K_WINDOW Window, _In_ POINT Point);
+HICON W32kGetWindowIcon(_In_ PW32K_WINDOW Window, _In_ WPARAM Type);
+HICON W32kSetWindowIcon(_Inout_ PW32K_WINDOW Window, _In_ WPARAM Type, _In_opt_ HICON Icon);
+
+/* Menu bars (menu.c) */
+HMENU W32kWindowMenuHandle(_In_ PW32K_WINDOW Window);
+HMENU W32kGetSystemMenu(_Inout_ PW32K_WINDOW Window, _In_ BOOLEAN Revert);
+UINT W32kGetMenuState(_In_opt_ HMENU Handle, _In_ UINT Id, _In_ UINT Flags);
+UINT W32kMenuBarHeight(_In_ PW32K_WINDOW Window, _In_ LONG Width, _In_ LONG OriginX, _In_ LONG OriginY);
+UINT W32kDrawMenuBarTemp(_In_ PW32K_WINDOW Window, _In_ HDC Dc, _Inout_ PRECT Rect, _In_opt_ HMENU Handle, _In_opt_ HFONT Font);
+
+BOOL APIENTRY NtGdiPatBlt(_In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT Width, _In_ INT Height, _In_ DWORD Rop);
+HDC APIENTRY NtGdiCreateCompatibleDC(_In_opt_ HDC Handle);
+HGDIOBJ APIENTRY NtGdiSelectBrush(_In_ HDC Handle, _In_ HBRUSH BrushHandle);
+HGDIOBJ APIENTRY NtGdiSelectPen(_In_ HDC Handle, _In_ HPEN PenHandle);
+HGDIOBJ APIENTRY NtGdiSelectBitmap(_In_ HDC Handle, _In_ HBITMAP BitmapHandle);
+BOOL APIENTRY NtGdiBitBlt(_In_ HDC TargetHandle, _In_ INT TargetX, _In_ INT TargetY, _In_ INT Width, _In_ INT Height, _In_opt_ HDC SourceHandle, _In_ INT SourceX, _In_ INT SourceY, _In_ DWORD Rop, _In_ DWORD BackColor, _In_ FLONG Flags);
+W32KBASEAPI BOOL APIENTRY NtGdiDeleteObjectApp(_In_ HANDLE Object);
+HBRUSH APIENTRY NtGdiCreateSolidBrush(_In_ COLORREF Color, _In_opt_ HBRUSH Reuse);
+HPEN APIENTRY NtGdiCreatePen(_In_ INT Style, _In_ INT Width, _In_ COLORREF Color, _In_opt_ HBRUSH Brush);
+INT APIENTRY NtGdiSaveDC(_In_ HDC Handle);
+BOOL APIENTRY NtGdiRestoreDC(_In_ HDC Handle, _In_ INT Level);
+INT APIENTRY NtGdiIntersectClipRect(_In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT Right, _In_ INT Bottom);
+INT APIENTRY NtGdiExcludeClipRect(_In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT Right, _In_ INT Bottom);
+BOOL APIENTRY NtGdiMoveTo(_In_ HDC Handle, _In_ INT X, _In_ INT Y, _Out_opt_ LPPOINT Previous);
+BOOL APIENTRY NtGdiLineTo(_In_ HDC Handle, _In_ INT X, _In_ INT Y);
+
 NTSTATUS W32kCallClient(_In_ W32K_CALLBACK Callback, _In_reads_bytes_(Length) PVOID Arguments, _In_ ULONG Length, _Out_opt_ PVOID *Result, _Out_opt_ PULONG ResultLength);
 
 /* defwnd.c */

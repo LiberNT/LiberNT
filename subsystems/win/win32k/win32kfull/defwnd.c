@@ -243,38 +243,43 @@ static
 LRESULT
 W32kDefNcCalcSize(
     _In_ PW32K_WINDOW Window,
+    _In_ WPARAM WParam,
     _In_ LPARAM LParam,
     _In_ BOOLEAN Kernel)
 {
-    RECT Frame = { 0, 0, 0, 0 };
-    PRECT Rect = (PRECT)LParam;
+    PRECT Target = (PRECT)LParam;
     NTSTATUS Status = STATUS_SUCCESS;
+    RECT Rect;
 
     if (LParam == 0)
         return 0;
-
-    /* TODO: the menu bar height of a window with a menu */
-    W32kAdjustWindowRect(&Frame, Window->Style, FALSE, Window->ExStyle);
     _SEH2_TRY
     {
         if (!Kernel)
-            ProbeForWrite(Rect, sizeof(RECT), sizeof(ULONG));
-        Rect->left -= Frame.left;
-        Rect->top -= Frame.top;
-        Rect->right -= Frame.right;
-        Rect->bottom -= Frame.bottom;
-        if (Rect->right < Rect->left)
-            Rect->right = Rect->left;
-        if (Rect->bottom < Rect->top)
-            Rect->bottom = Rect->top;
+            ProbeForWrite(Target, sizeof(RECT), sizeof(ULONG));
+        Rect = *Target;
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {
         Status = _SEH2_GetExceptionCode();
     }
     _SEH2_END;
-    /* TODO: the scroll bar areas of WS_HSCROLL and WS_VSCROLL windows */
-    UNREFERENCED_PARAMETER(Status);
+    if (!NT_SUCCESS(Status))
+        return 0;
+
+    W32kNcCalcClientRect(Window, WParam != 0, &Rect);
+
+    _SEH2_TRY
+    {
+        if (!Kernel)
+            ProbeForWrite(Target, sizeof(RECT), sizeof(ULONG));
+        *Target = Rect;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        NOTHING;
+    }
+    _SEH2_END;
     return 0;
 }
 
@@ -330,36 +335,6 @@ W32kDefWindowPosChanged(
     return 0;
 }
 
-static
-LRESULT
-W32kDefNcHitTest(
-    _In_ PW32K_WINDOW Window,
-    _In_ LPARAM LParam)
-{
-    POINT Point;
-    RECT Caption;
-
-    Point.x = (SHORT)LOWORD(LParam);
-    Point.y = (SHORT)HIWORD(LParam);
-
-    if (Point.x < Window->WindowRect.left || Point.x >= Window->WindowRect.right ||
-        Point.y < Window->WindowRect.top || Point.y >= Window->WindowRect.bottom)
-        return HTNOWHERE;
-    if (Point.x >= Window->ClientRect.left && Point.x < Window->ClientRect.right &&
-        Point.y >= Window->ClientRect.top && Point.y < Window->ClientRect.bottom)
-        return HTCLIENT;
-
-    if ((Window->Style & WS_CAPTION) == WS_CAPTION)
-    {
-        Caption = Window->WindowRect;
-        Caption.bottom = Window->ClientRect.top;
-        if (Point.y < Caption.bottom && Point.y >= Window->ClientRect.top - W32K_CY_CAPTION)
-            return HTCAPTION;
-    }
-    /* TODO: the sizing borders, the system menu and caption buttons, menus and scroll bars */
-    return HTBORDER;
-}
-
 LRESULT
 W32kDefWindowProc(
     _Inout_ PW32K_WINDOW Window,
@@ -381,10 +356,31 @@ W32kDefWindowProc(
             return W32kDefNcCreate(Window, LParam, Ansi, KernelLParam);
 
         case WM_NCCALCSIZE:
-            return W32kDefNcCalcSize(Window, LParam, KernelLParam);
+            return W32kDefNcCalcSize(Window, WParam, LParam, KernelLParam);
 
         case WM_NCHITTEST:
-            return W32kDefNcHitTest(Window, LParam);
+        {
+            POINT Point;
+
+            Point.x = (SHORT)LOWORD(LParam);
+            Point.y = (SHORT)HIWORD(LParam);
+            return W32kDefNcHitTest(Window, Point);
+        }
+
+        case WM_NCPAINT:
+            return W32kDefNcPaint(Window, (HRGN)WParam);
+
+        case WM_SETICON:
+        {
+            HICON Previous = W32kSetWindowIcon(Window, WParam, (HICON)LParam);
+
+            if ((Window->Style & WS_CAPTION) == WS_CAPTION)
+                W32kDefNcPaint(Window, (HRGN)1);
+            return (LRESULT)Previous;
+        }
+
+        case WM_GETICON:
+            return (LRESULT)W32kGetWindowIcon(Window, WParam);
 
         case WM_WINDOWPOSCHANGED:
             if (LParam == 0)
@@ -417,8 +413,7 @@ W32kDefWindowProc(
             return 0;
 
         case WM_NCACTIVATE:
-            /* TODO: repaint the frame in its active or inactive state */
-            return TRUE;
+            return W32kDefNcActivate(Window, WParam, LParam);
 
         case WM_ACTIVATE:
             if (LOWORD(WParam) != WA_INACTIVE && !(Window->Style & WS_MINIMIZE))

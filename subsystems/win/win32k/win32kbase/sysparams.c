@@ -1758,6 +1758,74 @@ W32kSetSystemColorObjects(
     W32kLeaveUser();
 }
 
+VOID
+NTAPI
+W32kGetNonClientMetricsLocked(
+    _Out_ PNONCLIENTMETRICSW Metrics,
+    _In_ ULONG Dpi)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kEnsureSystemParametersLocked();
+    W32kGetNonClientMetrics(Metrics, Dpi != 0 ? Dpi : W32K_DEFAULT_DPI);
+}
+
+ULONG
+NTAPI
+W32kGetSystemParameterLocked(
+    _In_ UINT Action)
+{
+    ULONG Index;
+    ULONG Value = 0;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kEnsureSystemParametersLocked();
+    Index = W32kFindValue(Action, FALSE);
+    if (Index == MAXULONG)
+        return 0;
+    W32kGetValueAsUlong(Index, &Value);
+    return Value;
+}
+
+COLORREF
+NTAPI
+W32kGetSysColor(
+    _In_ INT Index)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (Index < 0 || Index >= W32K_SYSTEM_COLOR_COUNT)
+        return 0;
+    return W32kSysParams.Colors[Index];
+}
+
+HBRUSH
+NTAPI
+W32kGetSysColorBrush(
+    _In_ INT Index)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (Index < 0 || Index >= W32K_SYSTEM_COLOR_COUNT)
+        return NULL;
+    return W32kColorBrushes[Index];
+}
+
+HPEN
+NTAPI
+W32kGetSysColorPen(
+    _In_ INT Index)
+{
+    ASSERT(W32kIsUserLocked());
+
+    if (Index < 0 || Index >= W32K_SYSTEM_COLOR_COUNT)
+        return NULL;
+    return W32kColorPens[Index];
+}
+
 BOOL
 APIENTRY
 NtUserSetSysColors(

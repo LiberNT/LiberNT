@@ -286,6 +286,39 @@ typedef struct _W32K_LOAD_SYS_MENU_PARAMS
     BOOL Mdi;
 } W32K_LOAD_SYS_MENU_PARAMS, *PW32K_LOAD_SYS_MENU_PARAMS;
 
+/* The W32kCallbackDrawText arguments and result: Wine's struct draw_text_params and draw_text_result */
+typedef struct _W32K_DRAW_TEXT_PARAMS
+{
+    HDC Dc;
+    INT Count;
+    RECT Rect;
+    UINT Flags;
+    WCHAR String[1];
+} W32K_DRAW_TEXT_PARAMS, *PW32K_DRAW_TEXT_PARAMS;
+
+typedef struct _W32K_DRAW_TEXT_RESULT
+{
+    INT Height;
+    RECT Rect;
+} W32K_DRAW_TEXT_RESULT, *PW32K_DRAW_TEXT_RESULT;
+
+/* The W32kCallbackDrawNonClientButton arguments: Wine's struct draw_non_client_button_params */
+#define W32K_NC_BUTTON_MENU_CLOSE 0
+#define W32K_NC_BUTTON_MENU_MIN 1
+#define W32K_NC_BUTTON_MENU_MAX 2
+#define W32K_NC_BUTTON_MENU_RESTORE 3
+#define W32K_NC_BUTTON_MENU_HELP 4
+
+typedef struct _W32K_DRAW_NC_BUTTON_PARAMS
+{
+    HWND Window;
+    HDC Dc;
+    INT Type;
+    RECT Rect;
+    BOOL Down;
+    BOOL Grayed;
+} W32K_DRAW_NC_BUTTON_PARAMS, *PW32K_DRAW_NC_BUTTON_PARAMS;
+
 /* The NtUserThunkedMenuItemInfo methods: Wine's NtUserThunkedMenuItemInfo codes */
 #define W32K_MENU_SET_ITEM_INFO 0
 #define W32K_MENU_INSERT_ITEM 1
