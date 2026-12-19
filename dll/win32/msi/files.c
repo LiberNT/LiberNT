@@ -1575,6 +1575,44 @@ static void remove_folder( MSIFOLDER *folder )
     }
 }
 
+#ifdef __LIBERNT__
+static BOOL remove_loaded_file( MSIPACKAGE *package, const WCHAR *path, DWORD error )
+{
+    WCHAR dir[MAX_PATH], temp[MAX_PATH];
+    DWORD attrs;
+    HANDLE handle;
+
+    if (error != ERROR_ACCESS_DENIED && error != ERROR_USER_MAPPED_FILE) return FALSE;
+    if (lstrlenW( path ) >= MAX_PATH) return FALSE;
+    attrs = msi_get_file_attributes( package, path );
+    if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+        return FALSE;
+
+    handle = msi_create_file( package, path, DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              OPEN_EXISTING, 0 );
+    if (handle == INVALID_HANDLE_VALUE) return FALSE;
+    CloseHandle( handle );
+
+    /* A later installation may reuse the original name before the next boot. */
+    lstrcpyW( dir, path );
+    if (!PathRemoveFileSpecW( dir ) || !msi_get_temp_file_name( package, dir, L"msi", temp )) return FALSE;
+    if (!msi_move_file( package, path, temp, MOVEFILE_REPLACE_EXISTING ))
+    {
+        msi_delete_file( package, temp );
+        return FALSE;
+    }
+    if (msi_delete_file( package, temp )) return TRUE;
+    if (msi_move_file( package, temp, NULL, MOVEFILE_DELAY_UNTIL_REBOOT ))
+    {
+        package->need_reboot_at_end = 1;
+        return TRUE;
+    }
+    if (!msi_move_file( package, temp, path, 0 ))
+        WARN("failed to restore %s from %s (%lu)\n", debugstr_w(path), debugstr_w(temp), GetLastError());
+    return FALSE;
+}
+#endif
+
 UINT ACTION_RemoveFiles( MSIPACKAGE *package )
 {
     MSIQUERY *view;
@@ -1635,7 +1673,17 @@ UINT ACTION_RemoveFiles( MSIPACKAGE *package )
         msi_set_file_attributes( package, file->TargetPath, FILE_ATTRIBUTE_NORMAL );
         if (!msi_delete_file( package, file->TargetPath ))
         {
-            WARN( "failed to delete %s (%lu)\n",  debugstr_w(file->TargetPath), GetLastError() );
+            DWORD error = GetLastError();
+#ifdef __LIBERNT__
+            if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND &&
+                !remove_loaded_file( package, file->TargetPath, error ))
+            {
+                WARN("failed to delete %s (%lu)\n", debugstr_w(file->TargetPath), error);
+                continue;
+            }
+#else
+            WARN( "failed to delete %s (%lu)\n",  debugstr_w(file->TargetPath), error );
+#endif
         }
         file->state = msifs_missing;
 
