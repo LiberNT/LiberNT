@@ -23,6 +23,8 @@ static const struct
     { ProcessSystemCallDisablePolicy, "system call disable", 4, 0x1 },
     { ProcessSignaturePolicy, "signature", 5, 0x1 },
     { ProcessChildProcessPolicy, "child process", 3, 0x1 },
+    { ProcessRedirectionTrustPolicy, "redirection trust", 2, 0x1 },
+    { ProcessRedirectionTrustPolicy, "redirection trust audit", 2, 0x2 },
 };
 
 static DWORD
