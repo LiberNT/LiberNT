@@ -57,24 +57,27 @@ SockGetTdiName(
             if (HelperData->WSHOpenSocket2 == NULL ) {
 
                 /* DLL Doesn't support WSHOpenSocket2, call the old one */
-                HelperData->WSHOpenSocket(AddressFamily,
-                                          SocketType,
-                                          Protocol,
-                                          TransportName,
-                                          HelperDllContext,
-                                          Events
-                                          );
+                Status = HelperData->WSHOpenSocket(AddressFamily,
+                                                   SocketType,
+                                                   Protocol,
+                                                   TransportName,
+                                                   HelperDllContext,
+                                                   Events
+                                                   );
             } else {
-                HelperData->WSHOpenSocket2(AddressFamily,
-                                           SocketType,
-                                           Protocol,
-                                           Group,
-                                           Flags,
-                                           TransportName,
-                                           HelperDllContext,
-                                           Events
-                                           );
+                Status = HelperData->WSHOpenSocket2(AddressFamily,
+                                                    SocketType,
+                                                    Protocol,
+                                                    Group,
+                                                    Flags,
+                                                    TransportName,
+                                                    HelperDllContext,
+                                                    Events
+                                                    );
             }
+
+            if (Status)
+                return Status;
 
             /* Return the Helper Pointers */
             *HelperDllData = HelperData;
@@ -124,23 +127,28 @@ SockGetTdiName(
             /* Call the Helper Dll function get the Transport Name */
             if (HelperData->WSHOpenSocket2 == NULL) {
                 /* DLL Doesn't support WSHOpenSocket2, call the old one */
-                HelperData->WSHOpenSocket(AddressFamily,
-                                          SocketType,
-                                          Protocol,
-                                          TransportName,
-                                          HelperDllContext,
-                                          Events
-                                          );
+                Status = HelperData->WSHOpenSocket(AddressFamily,
+                                                   SocketType,
+                                                   Protocol,
+                                                   TransportName,
+                                                   HelperDllContext,
+                                                   Events
+                                                   );
             } else {
-                HelperData->WSHOpenSocket2(AddressFamily,
-                                           SocketType,
-                                           Protocol,
-                                           Group,
-                                           Flags,
-                                           TransportName,
-                                           HelperDllContext,
-                                           Events
-                                           );
+                Status = HelperData->WSHOpenSocket2(AddressFamily,
+                                                    SocketType,
+                                                    Protocol,
+                                                    Group,
+                                                    Flags,
+                                                    TransportName,
+                                                    HelperDllContext,
+                                                    Events
+                                                    );
+            }
+
+            if (Status) {
+                HeapFree(GlobalHeap, 0, Transports);
+                return Status;
             }
 
             /* Return the Helper Pointers */
