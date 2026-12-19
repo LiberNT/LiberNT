@@ -46,6 +46,7 @@
 #define W32K_TAG_RAW_INPUT 'rI3W'
 #define W32K_TAG_RAW_DEVICE 'dI3W'
 #define W32K_TAG_CLIPBOARD 'bC3W'
+#define W32K_TAG_MENU 'nM3W'
 
 #define W32K_MAX_CLASS_EXTRA 40
 #define W32K_MAX_WINDOW_EXTRA 0x10000
@@ -140,6 +141,7 @@ struct _W32K_WINDOW
     ULONG_PTR UserData;
     ULONG_PTR Id;
     ULONG_PTR DialogInfo;
+    HMENU SystemMenu;
     RECT WindowRect;
     RECT ClientRect;
     UNICODE_STRING Text;
@@ -343,6 +345,7 @@ typedef struct _W32K_RAW_INPUT
 #define W32K_RAW_USAGE_KEYBOARD 0x06
 
 C_ASSERT(W32kUserWindow == W32K_USER_TYPE_WINDOW);
+C_ASSERT(W32kUserMenu == W32K_USER_TYPE_MENU);
 
 VOID W32kFreeWindowHotKeys(_In_ PW32K_WINDOW Window);
 NTSTATUS W32kInitializeGdiObjects(VOID);
@@ -533,6 +536,14 @@ VOID W32kClipboardProcessExit(_Inout_ PW32K_FULL_PROCESS FullProcess);
 VOID W32kReleaseClipboardOwner(_In_ PW32K_WINDOW Window);
 VOID W32kClipboardWindowGone(_In_ PW32K_WINDOW Window);
 
+/* menu.c */
+VOID W32kInitializeMenus(VOID);
+BOOLEAN W32kIsValidMenu(_In_opt_ HMENU Handle);
+BOOLEAN W32kSetWindowMenu(_Inout_ PW32K_WINDOW Window, _In_opt_ HMENU Handle);
+VOID W32kAttachCreateMenu(_Inout_ PW32K_WINDOW Window, _In_ HMENU Handle);
+HMENU W32kWindowSystemSubMenu(_In_ PW32K_WINDOW Window);
+VOID W32kFreeWindowMenus(_Inout_ PW32K_WINDOW Window);
+
 /* rit.c */
 VOID W32kInitializeRawDevices(_In_ PDRIVER_OBJECT DriverObject);
 VOID W32kPostRawDeviceArrivals(_In_ PW32K_WINDOW Target, _In_ const RAWINPUTDEVICE *Registration);
@@ -542,6 +553,7 @@ VOID W32kDetachExitingThread(_In_ PW32K_THREAD W32Thread);
 
 /* focus.c */
 PW32K_INPUT_QUEUE W32kWindowInput(_In_ PW32K_WINDOW Window);
+HWND W32kSetCaptureLocked(_Inout_ PW32K_INPUT_QUEUE Input, _In_opt_ PW32K_WINDOW Window);
 PW32K_WINDOW W32kGetForegroundWindow(VOID);
 HWND W32kSetFocus(_In_opt_ PW32K_WINDOW Window);
 VOID W32kActivateOtherWindow(_In_ PW32K_WINDOW Window);

@@ -39,25 +39,34 @@ W32kClientInfo(VOID)
     return (const W32K_CLIENT_INFO *)((const UCHAR *)NtCurrentTeb()->Win32ClientInfo + W32K_CLIENT_INFO_OFFSET);
 }
 
+static
 const W32K_USER_HANDLE_ENTRY *
-W32kClientWindowEntry(
-    HWND Window)
+W32kClientHandleEntry(
+    HANDLE Handle,
+    UCHAR Type)
 {
     const W32K_CLIENT_INFO *Info = W32kClientInfo();
     const W32K_USER_SHARED_MEMORY *Shared;
     const W32K_USER_HANDLE_ENTRY *Entry;
-    ULONG Index = W32K_USER_HANDLE_INDEX(Window);
-    USHORT Unique = W32K_USER_HANDLE_UNIQUE(Window);
+    ULONG Index = W32K_USER_HANDLE_INDEX(Handle);
+    USHORT Unique = W32K_USER_HANDLE_UNIQUE(Handle);
 
     if (Info->UserHandles == 0 || Index == 0 || Index >= W32K_USER_MAX_HANDLE_COUNT)
         return NULL;
     Shared = (const W32K_USER_SHARED_MEMORY *)(ULONG_PTR)Info->UserHandles;
     Entry = &Shared->Handles[Index];
-    if (Entry->Type != W32K_USER_TYPE_WINDOW || (Entry->Flags & W32K_USER_HANDLE_DESTROYED))
+    if (Entry->Type != Type || (Entry->Flags & W32K_USER_HANDLE_DESTROYED))
         return NULL;
     if (Unique != 0 && Unique != 0xFFFF && Unique != Entry->Unique)
         return NULL;
     return Entry;
+}
+
+const W32K_USER_HANDLE_ENTRY *
+W32kClientWindowEntry(
+    HWND Window)
+{
+    return W32kClientHandleEntry(Window, W32K_USER_TYPE_WINDOW);
 }
 
 const W32K_USER_SYSTEM_INFO *
@@ -95,6 +104,19 @@ W32kClientWindowView(
         return NULL;
     /* TODO: windows of another desktop need a kernel query; their views are not mapped here */
     return W32kClientHeapPointer(Entry->HeapOffset, sizeof(W32K_WINDOW_VIEW));
+}
+
+const W32K_MENU_VIEW *
+W32kClientMenuView(
+    HMENU Menu)
+{
+    const W32K_CLIENT_INFO *Info = W32kClientInfo();
+    const W32K_USER_HANDLE_ENTRY *Entry = W32kClientHandleEntry(Menu, W32K_USER_TYPE_MENU);
+
+    if (Entry == NULL || Entry->DesktopId != Info->DesktopId)
+        return NULL;
+    /* TODO: menus of another desktop need a kernel query; their views are not mapped here */
+    return W32kClientHeapPointer(Entry->HeapOffset, sizeof(W32K_MENU_VIEW));
 }
 
 static
@@ -267,6 +289,8 @@ W32kClientCallHwnd(
         return (ULONG_PTR)View->DialogInfo;
     case NtUserCallHwnd_GetMDIClientInfo:
         return (ULONG_PTR)View->MDIClientInfo;
+    case NtUserCallHwnd_GetWindowSysSubMenu:
+        return View->SystemSubMenu;
     default:
         *Handled = FALSE;
         return 0;

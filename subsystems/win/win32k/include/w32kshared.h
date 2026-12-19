@@ -280,6 +280,36 @@ typedef struct _W32K_RENDER_SYNTHESIZED_PARAMS
     UINT From;
 } W32K_RENDER_SYNTHESIZED_PARAMS, *PW32K_RENDER_SYNTHESIZED_PARAMS;
 
+/* The W32kCallbackLoadSysMenu arguments: Wine's struct load_sys_menu_params */
+typedef struct _W32K_LOAD_SYS_MENU_PARAMS
+{
+    BOOL Mdi;
+} W32K_LOAD_SYS_MENU_PARAMS, *PW32K_LOAD_SYS_MENU_PARAMS;
+
+/* The NtUserThunkedMenuItemInfo methods: Wine's NtUserThunkedMenuItemInfo codes */
+#define W32K_MENU_SET_ITEM_INFO 0
+#define W32K_MENU_INSERT_ITEM 1
+#define W32K_MENU_CHECK_RADIO_ITEM 2
+#define W32K_MENU_GET_DEFAULT_ITEM 3
+#define W32K_MENU_GET_ITEM_ID 4
+#define W32K_MENU_GET_ITEM_INFO_A 5
+#define W32K_MENU_GET_ITEM_INFO_W 6
+#define W32K_MENU_GET_STATE 7
+#define W32K_MENU_GET_SUB_MENU 8
+
+/* The part of a menu that user32 reads from the desktop heap */
+typedef struct _W32K_MENU_VIEW
+{
+    ULONG ItemCount;
+    ULONG Flags;
+    ULONG Style;
+    ULONG MaxHeight;
+    ULONG HelpId;
+    ULONG Reserved;
+    ULONGLONG Background;
+    ULONGLONG MenuData;
+} W32K_MENU_VIEW, *PW32K_MENU_VIEW;
+
 /* Wine's struct client_menu_name */
 typedef struct _W32K_CLIENT_MENU_NAME
 {
@@ -333,8 +363,9 @@ C_ASSERT(sizeof(W32K_USER_HANDLE_ENTRY) == 20);
 
 #define W32K_USER_HANDLE_DESTROYED 0x01
 
-/* The Type of a window entry */
+/* The Type of a window and of a menu entry */
 #define W32K_USER_TYPE_WINDOW 1
+#define W32K_USER_TYPE_MENU 2
 
 /* The cursor data user32 passes to NtUserSetCursorIconData */
 typedef struct _W32K_CURSOR_FRAME
@@ -542,7 +573,7 @@ typedef struct _W32K_WINDOW_VIEW
     LONG WindowExtra;
     LONG ProcIndex;
     ULONG Fnid;
-    ULONG Reserved;
+    ULONG SystemSubMenu;
 } W32K_WINDOW_VIEW, *PW32K_WINDOW_VIEW;
 
 #define W32K_WINDOW_UNICODE 0x00000001UL

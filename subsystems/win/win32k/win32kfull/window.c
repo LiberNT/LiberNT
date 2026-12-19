@@ -134,6 +134,7 @@ W32kUpdateWindowView(
     View->UserData = Window->UserData;
     View->Id = Window->Id;
     View->DialogInfo = Window->DialogInfo;
+    View->SystemSubMenu = HandleToULong(W32kWindowSystemSubMenu(Window));
     View->Parent = HandleToULong(W32kWindowHandle(Window->Parent));
     View->Owner = HandleToULong(W32kWindowHandle(Window->Owner));
     View->FirstChild = HandleToULong(W32kViewHandle(Window->Children.Flink, &Window->Children));
@@ -338,6 +339,7 @@ W32kFreeWindowObject(
 
     W32kFreeWindowHotKeys(Window);
     W32kClipboardWindowGone(Window);
+    W32kFreeWindowMenus(Window);
 
     if (Parent != NULL)
     {
@@ -984,6 +986,12 @@ W32kCreateWindowLocked(
     Parent = W32kResolveCreateParent(W32Thread, Create, &Owner);
     if (Parent == NULL)
         return NULL;
+    if ((Create->style & (WS_CHILD | WS_POPUP)) != WS_CHILD && Create->hMenu != NULL &&
+        !W32kIsValidMenu(Create->hMenu))
+    {
+        W32kSetLastError(ERROR_INVALID_MENU_HANDLE);
+        return NULL;
+    }
 
     W32kFixCreateCoordinates(Create, &Context->ShowCommand);
     Create->dwExStyle = W32kFixExStyle(Create->style, Create->dwExStyle);
@@ -1014,7 +1022,9 @@ W32kCreateWindowLocked(
         Window->Flags |= W32K_WINDOW_NEED_SIZE;
     if ((Window->Style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
         Window->Id = (ULONG_PTR)Create->hMenu;
-    /* TODO: the menu of a top-level window, the system menu and the default IME window */
+    else if (Create->hMenu != NULL)
+        W32kAttachCreateMenu(Window, Create->hMenu);
+    /* TODO: the class menu of a top-level window and the default IME window */
 
     if (ClientClass != NULL && IS_INTRESOURCE(ClientClass))
     {

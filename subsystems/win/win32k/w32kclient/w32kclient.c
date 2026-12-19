@@ -28,6 +28,16 @@ C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, Type) == FIELD_OFFSET(W32K_GDI_HANDLE_EN
 C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, Flags) == FIELD_OFFSET(W32K_GDI_HANDLE_ENTRY, Flags));
 C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, UserPointer) == FIELD_OFFSET(W32K_GDI_HANDLE_ENTRY, UserPointer));
 C_ASSERT(GDI_MAX_HANDLE_COUNT == W32K_GDI_MAX_HANDLE_COUNT);
+C_ASSERT(sizeof(struct load_sys_menu_params) == sizeof(W32K_LOAD_SYS_MENU_PARAMS));
+C_ASSERT(NtUserSetMenuItemInfo == W32K_MENU_SET_ITEM_INFO);
+C_ASSERT(NtUserInsertMenuItem == W32K_MENU_INSERT_ITEM);
+C_ASSERT(NtUserCheckMenuRadioItem == W32K_MENU_CHECK_RADIO_ITEM);
+C_ASSERT(NtUserGetMenuDefaultItem == W32K_MENU_GET_DEFAULT_ITEM);
+C_ASSERT(NtUserGetMenuItemID == W32K_MENU_GET_ITEM_ID);
+C_ASSERT(NtUserGetMenuItemInfoA == W32K_MENU_GET_ITEM_INFO_A);
+C_ASSERT(NtUserGetMenuItemInfoW == W32K_MENU_GET_ITEM_INFO_W);
+C_ASSERT(NtUserGetMenuState == W32K_MENU_GET_STATE);
+C_ASSERT(NtUserGetSubMenu == W32K_MENU_GET_SUB_MENU);
 C_ASSERT(FIELD_OFFSET(GDI_SHARED_MEMORY, Handles) == FIELD_OFFSET(W32K_GDI_SHARED_MEMORY, Handles));
 C_ASSERT(NTGDI_HANDLE_STOCK_OBJECT == W32K_GDI_HANDLE_STOCK);
 C_ASSERT(sizeof(struct cursoricon_frame) == sizeof(W32K_CURSOR_FRAME));
@@ -196,6 +206,44 @@ W32kClientScreenRect(
     return TRUE;
 }
 
+static
+INT
+W32kClientMenuItemCount(
+    HMENU Menu)
+{
+    const W32K_MENU_VIEW *View = W32kClientMenuView(Menu);
+
+    if (View == NULL)
+        return -1;
+    return (INT)*(volatile const ULONG *)&View->ItemCount;
+}
+
+static
+BOOL
+W32kClientGetMenuInfo(
+    HMENU Menu,
+    MENUINFO *Info)
+{
+    const W32K_MENU_VIEW *View = W32kClientMenuView(Menu);
+
+    if (Info == NULL || Info->cbSize != sizeof(*Info) || View == NULL)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (Info->fMask & MIM_BACKGROUND)
+        Info->hbrBack = (HBRUSH)(ULONG_PTR)View->Background;
+    if (Info->fMask & MIM_HELPID)
+        Info->dwContextHelpID = View->HelpId;
+    if (Info->fMask & MIM_MAXHEIGHT)
+        Info->cyMax = View->MaxHeight;
+    if (Info->fMask & MIM_MENUDATA)
+        Info->dwMenuData = (ULONG_PTR)View->MenuData;
+    if (Info->fMask & MIM_STYLE)
+        Info->dwStyle = View->Style;
+    return TRUE;
+}
+
 ULONG_PTR
 WINAPI
 NtUserCallOneParam(
@@ -218,11 +266,12 @@ NtUserCallOneParam(
         return W32kClientScreenRect((RECT *)Argument, TRUE);
     case NtUserCallOneParam_CreateCursorIcon:
         return (ULONG_PTR)NtUserCreateEmptyCursorObject((BOOL)Argument);
+    case NtUserCallOneParam_GetMenuItemCount:
+        return (ULONG_PTR)(LONG_PTR)W32kClientMenuItemCount(UlongToHandle(Argument));
     case NtUserCallOneParam_EnableDC:
     case NtUserCallOneParam_EnableThunkLock:
     case NtUserCallOneParam_GetAsyncKeyboardState:
     case NtUserCallOneParam_GetIconParam:
-    case NtUserCallOneParam_GetMenuItemCount:
     case NtUserCallOneParam_SetKeyboardAutoRepeat:
     case NtUserCallOneParam_SetThreadDpiAwarenessContext:
         /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
@@ -318,8 +367,9 @@ NtUserCallTwoParam(
     case NtUserAllocWinProc:
         /* FIXME: dialog procedures are kept as set, without the thunks that call them in the other character set */
         return Argument1;
-    case NtUserCallTwoParam_AdjustWindowRect:
     case NtUserCallTwoParam_GetMenuInfo:
+        return W32kClientGetMenuInfo(UlongToHandle(Argument1), (MENUINFO *)Argument2);
+    case NtUserCallTwoParam_AdjustWindowRect:
     case NtUserCallTwoParam_SetIconParam:
     case NtUserCallTwoParam_SetIMECompositionRect:
         /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
@@ -353,7 +403,6 @@ NtUserCallHwnd(
     case NtUserCallHwnd_GetParent:
     case NtUserCallHwnd_GetWindowDpiAwarenessContext:
     case NtUserCallHwnd_GetWindowInputContext:
-    case NtUserCallHwnd_GetWindowSysSubMenu:
     case NtUserCallHwnd_GetWindowTextLength:
     case NtUserCallHwnd_IsWindow:
     case NtUserCallHwnd_IsWindowEnabled:

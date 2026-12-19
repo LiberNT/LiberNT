@@ -8,6 +8,7 @@ add_library(win32kfull MODULE
     caret.c
     class.c
     clipboard.c
+    menu.c
     defwnd.c
     cursor.c
     focus.c

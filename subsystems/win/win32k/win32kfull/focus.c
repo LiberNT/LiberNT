@@ -957,7 +957,6 @@ W32kSetFocus(
     return Previous;
 }
 
-static
 HWND
 W32kSetCaptureLocked(
     _Inout_ PW32K_INPUT_QUEUE Input,

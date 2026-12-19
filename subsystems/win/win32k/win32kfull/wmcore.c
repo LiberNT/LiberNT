@@ -308,6 +308,8 @@ W32kFullInitialize(
     if (NT_SUCCESS(Status))
         Status = W32kInitializeCursors();
     if (NT_SUCCESS(Status))
+        W32kInitializeMenus();
+    if (NT_SUCCESS(Status))
     {
         W32kInitializeWindowPositions();
         W32kInitializeDces();

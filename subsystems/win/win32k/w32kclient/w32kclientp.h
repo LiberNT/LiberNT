@@ -10,6 +10,7 @@
 const W32K_USER_HANDLE_ENTRY *W32kClientWindowEntry(HWND Window);
 const W32K_USER_SYSTEM_INFO *W32kClientSystemInfo(VOID);
 const W32K_WINDOW_VIEW *W32kClientWindowView(HWND Window);
+const W32K_MENU_VIEW *W32kClientMenuView(HMENU Menu);
 HANDLE WINAPI NtUserCreateEmptyCursorObject(BOOL IsIcon);
 HWND W32kClientDesktopWindow(ULONG Which);
 ULONG_PTR W32kClientCallHwnd(HWND Window, DWORD Code, PBOOL Handled);
