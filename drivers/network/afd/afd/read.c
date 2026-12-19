@@ -478,6 +478,12 @@ static NTSTATUS ReceiveActivity( PAFD_FCB FCB, PIRP Irp ) {
 
     AfdSatisfyOobRequests(FCB);
 
+    /* A TF_REUSE_SOCKET transmit waiting for the receive side completes when
+     * the peer closure and the application drain have both arrived; either
+     * of them may have just changed above. This is the last step on purpose:
+     * the teardown releases the receive window, so nothing below may use it. */
+    AfdTransmitReuseCheck(FCB);
+
     AFD_DbgPrint(MID_TRACE,("RetStatus for irp %p is %x\n", Irp, RetStatus));
 
     return RetStatus;
