@@ -1195,13 +1195,13 @@ TestMachines(VOID)
 }
 
 static
-VOID
+BOOL
 TestArm64EcStackProbeExports(VOID)
 {
     typedef BOOL (WINAPI *PIS_WOW64_PROCESS2)(HANDLE, PUSHORT, PUSHORT);
     HMODULE Kernel32 = GetModuleHandleW(L"kernel32.dll");
     HMODULE KernelBase = GetModuleHandleW(L"kernelbase.dll");
-    PIS_WOW64_PROCESS2 pIsWow64Process2 = (PIS_WOW64_PROCESS2)GetProcAddress(Kernel32, "IsWow64Process2");
+    PIS_WOW64_PROCESS2 pIsWow64Process2 = Kernel32 ? (PIS_WOW64_PROCESS2)GetProcAddress(Kernel32, "IsWow64Process2") : NULL;
     USHORT ProcessMachine, NativeMachine;
     FARPROC FromKernelBase, FromKernel32;
 
@@ -1209,7 +1209,7 @@ TestArm64EcStackProbeExports(VOID)
         !pIsWow64Process2 || !pIsWow64Process2(GetCurrentProcess(), &ProcessMachine, &NativeMachine) ||
         NativeMachine != IMAGE_FILE_MACHINE_ARM64)
     {
-        return;
+        return FALSE;
     }
 
     CHECK(KernelBase != NULL);
@@ -1220,6 +1220,7 @@ TestArm64EcStackProbeExports(VOID)
     CHECK(FromKernel32 == FromKernelBase);
     printf("EMUTEST: an AMD64 process on ARM64 resolves __chkstk_arm64ec: kernelbase %p, kernel32 %p\n",
            FromKernelBase, FromKernel32);
+    return TRUE;
 }
 
 #define SANDBOX_CHILD_EXIT_CODE 23
@@ -1471,9 +1472,13 @@ main(
     setvbuf(stdout, NULL, _IONBF, 0);
     if (ArgumentCount == 2 && !strcmp(Arguments[1], "stackprobe"))
     {
-        TestArm64EcStackProbeExports();
+        BOOL Ran = TestArm64EcStackProbeExports();
+        if (!Ran)
+        {
+            printf("EMUTEST: stackprobe requires an AMD64 process on an ARM64 host (unsupported environment)\n");
+        }
         printf("EMUTEST: END checks=%ld failures=%ld\n", EmuTestChecks, EmuTestFailures);
-        return EmuTestFailures ? 1 : 0;
+        return (!Ran || EmuTestFailures) ? 1 : 0;
     }
 
     GetSystemInfo(&System);
