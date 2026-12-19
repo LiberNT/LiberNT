@@ -730,6 +730,7 @@ static HRESULT STDMETHODCALLTYPE property_value_GetIids(IPropertyValue *iface, U
 
 static HRESULT STDMETHODCALLTYPE property_value_GetRuntimeClassName(IPropertyValue *iface, HSTRING *class_name)
 {
+#ifdef __REACTOS__
     struct property_value *impl = impl_from_IPropertyValue(iface);
     const WCHAR *name;
 
@@ -766,6 +767,10 @@ static HRESULT STDMETHODCALLTYPE property_value_GetRuntimeClassName(IPropertyVal
     }
 
     return WindowsCreateString(name, wcslen(name), class_name);
+#else
+    FIXME("iface %p, class_name %p stub!\n", iface, class_name);
+    return E_NOTIMPL;
+#endif
 }
 
 static HRESULT STDMETHODCALLTYPE property_value_GetTrustLevel(IPropertyValue *iface, TrustLevel *trust_level)
