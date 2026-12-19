@@ -133,6 +133,12 @@ NTAPI
 InbvSetResetDisplayRoutine(
     _In_ INBV_RESET_DISPLAY_PARAMETERS Callback);
 
+NTSTATUS
+NTAPI
+InbvStartMemoryDisplay(
+    _In_ ULONG Width,
+    _In_ ULONG Height);
+
 /* ========================================================================
  * POST (boot) display ownership
  *
@@ -153,6 +159,10 @@ static PDXGKRNL_ADAPTER g_PostDisplayOwnerAdapter = NULL;
 
 static PVOID g_BootScreenCopy;
 static volatile LONG g_BootScreenDetached;
+static volatile LONG g_StopScreenInMemory;
+
+#define DXGK_STOP_SCREEN_MEMORY_WIDTH 1024
+#define DXGK_STOP_SCREEN_MEMORY_HEIGHT 768
 
 BOOLEAN
 DxgkBootScreenDrawsToCopy(VOID)
@@ -860,6 +870,29 @@ DxgkpPostDisplayRole(
 }
 
 static VOID
+DxgkpStartStopScreenSurface(
+    _In_ PDXGKRNL_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Adapter->MiniportContext != NULL);
+
+    if (InbvIsBootDriverInstalled() ||
+        DXGK_CB(Adapter, DxgkDdiSystemDisplayEnable) == NULL ||
+        DXGK_CB(Adapter, DxgkDdiSystemDisplayWrite) == NULL)
+    {
+        return;
+    }
+
+    Status = InbvStartMemoryDisplay(DXGK_STOP_SCREEN_MEMORY_WIDTH, DXGK_STOP_SCREEN_MEMORY_HEIGHT);
+    if (NT_SUCCESS(Status))
+        InterlockedExchange(&g_StopScreenInMemory, 1);
+    else
+        DXGKRNL_WARN("DxgkpStartStopScreenSurface: no stop screen surface without a firmware screen: 0x%08lX\n", Status);
+}
+
+static VOID
 DxgkpSetPostDisplayOwner(
     _In_ PDXGKRNL_ADAPTER Adapter)
 {
@@ -886,6 +919,7 @@ DxgkpSetPostDisplayOwner(
     KeReleaseSpinLock(&g_PostDisplayOwnerLock, OldIrql);
     if (ReleasedDeviceObject != NULL)
         ObDereferenceObject(ReleasedDeviceObject);
+    DxgkpStartStopScreenSurface(Adapter);
 }
 
 /* Called from stop/remove so a dead adapter never stays published. */
@@ -1492,9 +1526,19 @@ DxgkpStartStopScreen(
 {
     LOADER_PARAMETER_FRAMEBUFFER Fb;
 
+    RtlZeroMemory(&Fb, sizeof(Fb));
+    if (!InbvGetGopFrameBufferInfo(&Fb) && InterlockedCompareExchange(&g_StopScreenInMemory, 0, 0) != 0)
+    {
+        Fb.HorizontalResolution = DXGK_STOP_SCREEN_MEMORY_WIDTH;
+        Fb.VerticalResolution = DXGK_STOP_SCREEN_MEMORY_HEIGHT;
+        Fb.PixelsPerScanLine = DXGK_STOP_SCREEN_MEMORY_WIDTH;
+        Fb.PixelFormat = 32;
+        Fb.RedMask = 0x00FF0000;
+        Fb.GreenMask = 0x0000FF00;
+        Fb.BlueMask = 0x000000FF;
+    }
     if (Width == 0 || Height == 0 ||
         !InbvIsBootDriverInstalled() ||
-        !InbvGetGopFrameBufferInfo(&Fb) ||
         Fb.HorizontalResolution == 0 || Fb.VerticalResolution == 0 ||
         !DxgkStopScreenCoreInitFormat(&g_DxgkStopScreenFormat, Fb.PixelFormat, Fb.RedMask, Fb.GreenMask, Fb.BlueMask))
     {
