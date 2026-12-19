@@ -1132,12 +1132,12 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
             if (Command == JOB_CONTROL_CANCEL)
                 lPreviousStatus = InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_PRINTED);
             else
-                lPreviousStatus = InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETED);
+                lPreviousStatus = InterlockedOr((PLONG)&pJob->dwStatus, JOB_STATUS_DELETING);
             lDeleteRequested = InterlockedOr(&pJob->dwDeleteRequested, 1);
 
             if (!lDeleteRequested ||
                 (Command == JOB_CONTROL_CANCEL && !(lPreviousStatus & JOB_STATUS_PRINTED)) ||
-                (Command == JOB_CONTROL_DELETE && !(lPreviousStatus & JOB_STATUS_DELETED)))
+                (Command == JOB_CONTROL_DELETE && !(lPreviousStatus & JOB_STATUS_DELETING)))
             {
                 NotifyChange(PRINTER_CHANGE_SET_JOB, pJob->pPrinter, 0, pJob, NOTIFY_JOB_STATUS);
             }
