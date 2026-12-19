@@ -725,6 +725,10 @@
 #define IDS_MOUSE_KEYS_NUMLOCK         727
 #define IDS_MOUSE_KEYS_MODIFIERS       728
 #define IDS_MOUSE_KEYS_SPEED           729
+#define IDS_SHOW_SOUNDS                1066
+#define IDS_SHOW_SOUNDS_DESC           1067
+#define IDS_ACCESS_TIMEOUT             1068
+#define IDS_ACCESS_TIMEOUT_MS          1069
 #define IDS_CONTRAST_THEMES            730
 #define IDS_CONTRAST_THEMES_DESC       731
 #define IDS_CONTRAST_KEYWORDS          732
