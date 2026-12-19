@@ -2070,7 +2070,7 @@ static ULONG WINAPI base_hwnd_fragment_Release(IRawElementProviderFragment *ifac
     return IRawElementProviderSimple_Release(&base_hwnd_prov->IRawElementProviderSimple_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HWND base_hwnd_get_uia_parent(HWND hwnd)
 {
     HWND owner;
@@ -2224,7 +2224,7 @@ static HRESULT WINAPI base_hwnd_fragment_Navigate(IRawElementProviderFragment *i
     case NavigateDirection_LastChild:
     case NavigateDirection_PreviousSibling:
     case NavigateDirection_NextSibling:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         HWND target = NULL;
 
