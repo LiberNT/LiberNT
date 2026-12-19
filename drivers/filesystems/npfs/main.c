@@ -385,7 +385,19 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
         return Status;
     }
     Status = NpCreateRootDcb();
-    ASSERT(Status == STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("Failed to create the root DCB! (Status %lx)\n", Status);
+        ASSERT(NpVcb->RootDcb == NULL);
+        ASSERT(NpVcb->DefaultPipeSecurityDescriptor != NULL);
+        ExFreePoolWithTag(NpVcb->DefaultPipeSecurityDescriptor, NPFS_CCB_TAG);
+        ExDeleteResourceLite(&NpVcb->Lock);
+        IoDeleteDevice(DeviceObject);
+        NpUninitializeAliases();
+        return Status;
+    }
+
+    ASSERT(NpVcb->RootDcb != NULL);
     return STATUS_SUCCESS;
 }
 
