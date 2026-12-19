@@ -107,6 +107,7 @@ extern void func_SHCreateDataObject(void);
 extern void func_SHCreateFileDataObject(void);
 extern void func_SHCreateFileExtractIconW(void);
 extern void func_SHDefExtractIcon(void);
+extern void func_SHDoDragDrop(void);
 extern void func_SHEnumerateUnreadMailAccountsW(void);
 extern void func_SHEvaluateSystemCommandTemplate(void);
 extern void func_She(void);
@@ -283,6 +284,7 @@ const struct test winetest_testlist[] =
     { "SHCreateFileDataObject", func_SHCreateFileDataObject },
     { "SHCreateFileExtractIconW", func_SHCreateFileExtractIconW },
     { "SHDefExtractIcon", func_SHDefExtractIcon },
+    { "SHDoDragDrop", func_SHDoDragDrop },
     { "SHEnumerateUnreadMailAccountsW", func_SHEnumerateUnreadMailAccountsW },
     { "SHEvaluateSystemCommandTemplate", func_SHEvaluateSystemCommandTemplate },
     { "She", func_She },
