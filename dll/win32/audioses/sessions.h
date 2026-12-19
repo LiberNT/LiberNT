@@ -11,7 +11,7 @@ struct audio_session;
 struct session_control;
 
 /* Opens the session of this process, or makes it. Each call takes a reference. */
-HRESULT session_open(IMMDevice *device, const GUID *guid, UINT32 channels, struct audio_session **session);
+HRESULT session_open(IMMDevice *device, const GUID *guid, UINT32 channels, DWORD flags, struct audio_session **session);
 void session_release(struct audio_session *session);
 HRESULT session_get_control(struct audio_session *session, REFIID iid, void **object);
 
