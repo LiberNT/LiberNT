@@ -22,7 +22,7 @@ if not function:
 fixture = r'''
 #include <stdio.h>
 #include <stdlib.h>
-#define __REACTOS__ 1
+#define __LIBERNT__ 1
 #define TRUE 1
 #define FALSE 0
 #define AE_OK 0

@@ -62,7 +62,7 @@ AcpiEvInitGlobalLockHandler (
         return_ACPI_STATUS (AE_OK);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Firmware can leave the lock event pending, so the handler may run as soon as it is installed */
     Status = AcpiOsCreateLock (&AcpiGbl_GlobalLockPendingLock);
     if (ACPI_FAILURE (Status))
@@ -90,14 +90,14 @@ AcpiEvInitGlobalLockHandler (
         ACPI_ERROR ((AE_INFO,
             "No response from Global Lock hardware, disabling lock"));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         AcpiOsDeleteLock (AcpiGbl_GlobalLockPendingLock);
         AcpiGbl_GlobalLockPendingLock = NULL;
 #endif
         return_ACPI_STATUS (AE_OK);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Status = AE_OK;
 #else
     Status = AcpiOsCreateLock (&AcpiGbl_GlobalLockPendingLock);
