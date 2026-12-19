@@ -177,7 +177,7 @@ MmAccessFaultEx(
     ULONG Attempts = 0;
     PEPROCESS Process;
     NTSTATUS Status;
-    BOOLEAN AllowExecutableWrite = (PsGetCurrentThread()->ExecutableWriteAllowed != 0);
+    BOOLEAN AllowExecutableWrite = (PsGetCurrentThread()->AllowUserWritesToExecutableMemory != 0);
     BOOLEAN ExecuteData = FALSE;
 
     UNREFERENCED_PARAMETER(AddressSpaceLocked);
