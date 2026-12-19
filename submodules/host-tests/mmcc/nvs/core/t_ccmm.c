@@ -2082,6 +2082,26 @@ Cc3SetFileSizesDetachesInactiveDirtyBcb(void)
 
 static
 void
+Cc3SetFileSizesLargeBoundary(void)
+{
+    CC3_TEST_FILE Test;
+    PCC_BCB Bcb;
+    BOOLEAN Created;
+    ULONG64 Limit = 1ULL << 32;
+
+    Cc3TestFileCreate(&Test, 4 * PAGE_SIZE);
+    CHECK(Cc3SetFileSizesEx(&Test, Limit + 2 * PAGE_SIZE) == STATUS_SUCCESS);
+    CHECK(NT_SUCCESS(CcBcbAcquire(&Test.NtMap->Map, 0, PAGE_SIZE, TRUE, FALSE, &Bcb, &Created)));
+    CHECK(Created);
+    CHECK(Cc3SetFileSizesEx(&Test, Limit + 1) == STATUS_SUCCESS);
+    CHECK(Cc3SetFileSizesEx(&Test, Limit - 1) == STATUS_SUCCESS);
+    CHECK(Test.NtMap->Map.FileSize == Limit - 1);
+    CcBcbDereference(Bcb);
+    Cc3TestFileDestroy(&Test);
+}
+
+static
+void
 Cc3SetFileSizesBcbFailure(BOOLEAN ValidHead)
 {
     CC3_TEST_FILE Test;
@@ -2269,6 +2289,7 @@ TestCcOnMm(void)
     Cc3SetFileSizesPurgePreventsTruncatedDataResurrection();
     Cc3SetFileSizesCloseFlushesTruncatedDirtyBcb();
     Cc3SetFileSizesDetachesPartialView();
+    Cc3SetFileSizesLargeBoundary();
     Cc3SetFileSizesDetachesInactiveDirtyBcb();
     Cc3SetFileSizesBcbFailure(FALSE);
     Cc3SetFileSizesBcbFailure(TRUE);

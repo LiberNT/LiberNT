@@ -248,7 +248,7 @@ CcNtSetFileSizes(
 
     if (NewFileSize < NtMap->Map.FileSize)
     {
-        ULONG64 Boundary = ROUND_TO_PAGES(NewFileSize);
+        ULONG64 Boundary = (NewFileSize + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1);
         ULONG64 ViewStart = Boundary & ~(ULONG64)CC_VIEW_MASK;
         BOOLEAN Detached;
         BOOLEAN SegmentPurged;

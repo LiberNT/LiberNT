@@ -44,7 +44,11 @@ extern _Thread_local KIRQL MiHostIrql;
 #define min(a, b) ((a) < (b) ? (a) : (b))
 #define ROUND_UP(a, b) (((a) + (b) - 1) & ~((b) - 1))
 #define max(a, b) ((a) > (b) ? (a) : (b))
+#ifdef MACHINE_I386
+#define ROUND_TO_PAGES(Size) ((ULONG)(((ULONG)(Size) + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)))
+#else
 #define ROUND_TO_PAGES(Size) (((ULONG64)(Size) + PAGE_SIZE - 1) & ~((ULONG64)PAGE_SIZE - 1))
+#endif
 #define CC_DISABLE_READ_AHEAD 0x00000002
 #define SynchronizationEvent 1
 #define NotificationEvent 0
@@ -63,6 +67,8 @@ typedef struct _CC_ERROR_CALLBACK_CONTEXT { USHORT NodeByteSize; NTSTATUS ErrorC
 #define FO_TEMPORARY_FILE 0x00000020
 #define KeAcquireSpinLock(l, i) CC_LOCK_ACQUIRE(l, i)
 #define KeReleaseSpinLock(l, i) CC_LOCK_RELEASE(l, i)
+#define KeAcquireSpinLockAtDpcLevel(l) CcHostLockAcquire(l)
+#define KeReleaseSpinLockFromDpcLevel(l) CC_LOCK_RELEASE(l, 0)
 typedef struct _FILE_OBJECT
 {
     PSECTION_OBJECT_POINTERS SectionObjectPointer;
