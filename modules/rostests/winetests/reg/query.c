@@ -332,7 +332,7 @@ static void test_query(void)
     delete_tree(HKEY_CURRENT_USER, KEY_BASE, 0);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_query_output_code_page(void)
 {
     static const WCHAR value[] = L"\x20ac \x017d";
@@ -603,7 +603,7 @@ START_TEST(query)
 
     test_command_syntax();
     test_query();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_query_output_code_page();
 #endif
 

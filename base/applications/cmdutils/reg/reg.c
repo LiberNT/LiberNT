@@ -58,7 +58,7 @@ void output_writeconsole(const WCHAR *str, DWORD wlen)
     {
         DWORD len;
         char  *msgA;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UINT code_page = GetConsoleOutputCP();
 
         if (!code_page)
