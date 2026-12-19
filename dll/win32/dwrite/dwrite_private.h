@@ -433,6 +433,8 @@ extern void release_font_expiration(struct font_expiration *expiration);
 extern HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet *set,
         DWRITE_FONT_FAMILY_MODEL family_model, BOOL system, REFGUID riid, void **ret);
 #ifdef __LIBERNT__
+extern HRESULT freetype_unpack_font(const void *data, UINT32 size, void **unpacked, UINT32 *unpacked_size);
+extern HRESULT create_unpacked_fontfilestream(void *data, UINT32 size, IDWriteFontFileStream **stream);
 extern void factory_internal_addref(IDWriteFactory7 *factory);
 extern void factory_internal_release(IDWriteFactory7 *factory);
 #endif

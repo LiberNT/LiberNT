@@ -44,7 +44,8 @@ set(SOURCES
 )
 
 add_library(freetype STATIC ${SOURCES})
-target_compile_definitions(freetype PRIVATE FT2_BUILD_LIBRARY)
+target_compile_definitions(freetype PRIVATE FT2_BUILD_LIBRARY FT_CONFIG_OPTION_USE_BROTLI)
+target_link_libraries(freetype PRIVATE brotlidec)
 target_compile_definitions(freetype PRIVATE _CRT_SECURE_NO_WARNINGS _CRT_NONSTDC_NO_WARNINGS)
 target_include_directories(freetype PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 
