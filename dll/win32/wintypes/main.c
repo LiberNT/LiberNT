@@ -16,6 +16,9 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+#include <float.h>
+#endif
 #include "initguid.h"
 #include "private.h"
 
@@ -869,11 +872,64 @@ static HRESULT STDMETHODCALLTYPE property_value_GetSingle(IPropertyValue *iface,
     return property_value_get_primitive(PropertyType_Single);
 }
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+static BOOL integer_fits_double(UINT64 magnitude)
+{
+    C_ASSERT(FLT_RADIX == 2);
+    C_ASSERT(DBL_MANT_DIG < 64);
+
+    while (magnitude >> DBL_MANT_DIG)
+    {
+        if (magnitude & 1)
+            return FALSE;
+        magnitude >>= 1;
+    }
+    return TRUE;
+}
+
+static HRESULT STDMETHODCALLTYPE property_value_GetDouble(IPropertyValue *iface, DOUBLE *value)
+{
+    const struct property_value *impl = impl_from_IPropertyValue(iface);
+    INT64 signed_value;
+    UINT64 unsigned_value;
+
+    TRACE("iface %p, value %p.\n", iface, value);
+    if (!value)
+        return E_POINTER;
+
+    *value = 0.0;
+    switch (impl->type)
+    {
+    case PropertyType_UInt8:  *value = *(const BYTE *)impl->value; break;
+    case PropertyType_Int16:  *value = *(const INT16 *)impl->value; break;
+    case PropertyType_UInt16: *value = *(const UINT16 *)impl->value; break;
+    case PropertyType_Int32:  *value = *(const INT32 *)impl->value; break;
+    case PropertyType_UInt32: *value = *(const UINT32 *)impl->value; break;
+    case PropertyType_Int64:
+        signed_value = *(const INT64 *)impl->value;
+        if (!integer_fits_double(signed_value < 0 ? 0 - (UINT64)signed_value : (UINT64)signed_value))
+            return DISP_E_OVERFLOW;
+        *value = (DOUBLE)signed_value;
+        break;
+    case PropertyType_UInt64:
+        unsigned_value = *(const UINT64 *)impl->value;
+        if (!integer_fits_double(unsigned_value))
+            return DISP_E_OVERFLOW;
+        *value = (DOUBLE)unsigned_value;
+        break;
+    case PropertyType_Single: *value = *(const FLOAT *)impl->value; break;
+    case PropertyType_Double: memcpy(value, impl->value, sizeof(*value)); break;
+    default: return TYPE_E_TYPEMISMATCH;
+    }
+    return S_OK;
+}
+#else
 static HRESULT STDMETHODCALLTYPE property_value_GetDouble(IPropertyValue *iface, DOUBLE *value)
 {
     TRACE("iface %p, value %p.\n", iface, value);
     return property_value_get_primitive(PropertyType_Double);
 }
+#endif
 
 static HRESULT STDMETHODCALLTYPE property_value_GetChar16(IPropertyValue *iface, WCHAR *value)
 {
