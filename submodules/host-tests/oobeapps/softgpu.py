@@ -20,6 +20,33 @@ from validate_softgpu import validate
 
 
 class BasicRender(unittest.TestCase):
+    def test_incremental_package(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            archive = tmp / "shared.zip"
+            driver = tmp / "stage/system32/mesa_swcore.dll"
+            script = tmp / "unpack.cmake"
+            script.write_text(f'include("{source.as_posix()}/submodules/mesa-llvmpipe-unpack.cmake")\n'
+                              '_mesa_unpack_payload("shared.zip" "stage" "${CMAKE_CURRENT_LIST_DIR}/licenses.zip")\n')
+            for revision in (b"first", b"second"):
+                with zipfile.ZipFile(archive, "w") as package:
+                    package.writestr(zipfile.ZipInfo("system32/mesa_swcore.dll"), revision)
+                    package.writestr(zipfile.ZipInfo("licenses/test"), revision)
+                subprocess.run(["cmake", "-P", script], cwd=tmp, check=True)
+                self.assertEqual(driver.read_bytes(), revision)
+                with zipfile.ZipFile(tmp / "licenses.zip") as licenses:
+                    self.assertEqual(licenses.read("licenses/test"), revision)
+                if revision == b"first":
+                    os.utime(driver, (946684800, 946684800))
+                else:
+                    self.assertGreater(driver.stat().st_mtime, 946684800)
+            os.utime(driver, (946684800, 946684800))
+            subprocess.run(["cmake", "-P", script], cwd=tmp, check=True)
+            self.assertEqual(driver.stat().st_mtime, 946684800)
+            driver.unlink()
+            subprocess.run(["cmake", "-P", script], cwd=tmp, check=True)
+            self.assertEqual(driver.read_bytes(), b"second")
+
     def test_missing_loader(self):
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / "loader.cmake"
@@ -30,11 +57,8 @@ class BasicRender(unittest.TestCase):
                 with self.subTest(option=option):
                     result = subprocess.run(["cmake", f"-D{option}=ON", "-P", script],
                                             capture_output=True, text=True)
-                    if option != "SOFTGPU_D3D_PAYLOAD":
-                        self.assertNotEqual(result.returncode, 0)
-                        self.assertIn("vulkan-1", result.stderr)
-                    else:
-                        self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn("vulkan-1", result.stderr)
 
     def test_msi_input(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -88,7 +112,11 @@ class BasicRender(unittest.TestCase):
         apps = source / "base/setup/libernt/oobeapps.inf"
         cache = dict(line.split("=", 1) for line in (build / "CMakeCache.txt").read_text().splitlines()
                      if "=" in line and not line.startswith(("#", "//")))
-        wow_zip = cache.get("MESA_LLVMPIPE_WOW64_PAYLOAD:FILEPATH")
+        from_source = (cache.get("MESA_LLVMPIPE_FROM_SOURCE:BOOL") == "ON" or
+                       cache.get("MESA_SOFTGPU_D3D:BOOL") == "ON")
+        release = cache.get("BASICRENDER_RELEASE:STRING")
+        wow_zip = (cache.get("MESA_LLVMPIPE_WOW64_PAYLOAD:FILEPATH") or
+                   ((from_source or release) and cache.get("ENABLE_WOW64:BOOL") == "ON"))
         images = {}
         system = "reactos/system32/"
         wow = "reactos/syswow64/"
@@ -116,11 +144,13 @@ class BasicRender(unittest.TestCase):
         local_d3d = (arch == "i386" or (arch == "riscv64" and cache.get("ENABLE_MESA_LLVMPIPE:BOOL") != "ON"))
         local_d3d = (local_d3d and cache.get("MESA_LLVMPIPE_PAYLOAD:FILEPATH") and
                      cache.get("SOFTGPU_D3D_PAYLOAD:BOOL", cache.get("SOFTGPU_D3D_PAYLOAD:INTERNAL")) == "ON")
-        if wow_zip or local_d3d:
+        if from_source or release or wow_zip or local_d3d:
             self.assertIn(core, images["preinstall"].keys())
         if not any(core in files for files in images.values()):
             for image, files in images.items():
                 self.assertEqual(Path(files[oobe]), apps, image)
+                if cache.get("SOFTGPU_D3D_PAYLOAD:BOOL") == "ON":
+                    self.assertFalse({system + name for name in drivers[1:]}.difference(files), image)
             return
 
         expected = []
@@ -217,6 +247,58 @@ class BasicRender(unittest.TestCase):
                     self.write_prefab(root, "riscv64", machine, magic)
                     with self.assertRaisesRegex(ValueError, "not a riscv64 DLL"):
                         validate(root, "riscv64")
+
+    def test_basicrender_release(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tmp = Path(directory)
+            script = tmp / "release.cmake"
+            script.write_text(f'''cmake_minimum_required(VERSION 3.24)
+set(REACTOS_SOURCE_DIR "{source.as_posix()}")
+set(REACTOS_BINARY_DIR "${{CMAKE_CURRENT_LIST_DIR}}")
+set(ARCH amd64)
+set(ENABLE_WOW64 ON)
+set(BASICRENDER_RELEASE 1-test)
+include("${{REACTOS_SOURCE_DIR}}/submodules/payload-download.cmake")
+function(libernt_download_payload repo tag name path hash error)
+    file(SHA256 "${{path}}" actual)
+    if(NOT tag STREQUAL "basicrender-1-test" OR NOT actual STREQUAL hash)
+        message(FATAL_ERROR "Unexpected release or hash")
+    endif()
+    set(${{error}} "" PARENT_SCOPE)
+endfunction()
+function(add_cd_file)
+endfunction()
+function(add_registry_inf)
+endfunction()
+include("${{REACTOS_SOURCE_DIR}}/submodules/mesa-llvmpipe-payload.cmake")
+if(NOT MESA_SWCORE_BUILTIN OR NOT MESA_SWCORE_WOW64)
+    message(FATAL_ERROR "Missing BasicRender ABI")
+endif()
+''')
+            args = ["cmake"]
+            cache = tmp / "submodules/mesa-llvmpipe-payload"
+            cache.mkdir(parents=True)
+            for arch, machine, magic in (("amd64", 0x8664, 0x20b), ("i386", 0x14c, 0x10b)):
+                root = tmp / arch
+                root.mkdir()
+                self.write_prefab(root, arch, machine, magic)
+                manifest = root / "payload.json"
+                data = json.loads(manifest.read_text())
+                data["release"] = "1-test"
+                manifest.write_text(json.dumps(data))
+                archive = cache / f"libernt-basicrender-1-test-{arch}.zip"
+                with zipfile.ZipFile(archive, "w") as package:
+                    for path in root.rglob("*"):
+                        if path.is_file():
+                            package.write(path, path.relative_to(root))
+                args.append(f"-DBASICRENDER_SHA256_{arch}={hashlib.sha256(archive.read_bytes()).hexdigest()}")
+            for opts, error in ((args[:-1], "BASICRENDER_SHA256_i386"), (args, None)):
+                result = subprocess.run([*opts, "-P", script], capture_output=True, text=True)
+                if error:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn(error, result.stderr)
+                else:
+                    self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_native_only_arm64(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -406,7 +406,7 @@ Enable this if the module uses typeid or dynamic_cast. You will probably need to
     add_subdirectory(image ${CMAKE_BINARY_DIR}/boot)
     add_subdirectory(bootloader)
     add_subdirectory(image/bcd ${CMAKE_BINARY_DIR}/bootloader/image)
-    if((ENABLE_MESA_LLVMPIPE AND NOT MESA_LLVMPIPE_FROM_SOURCE) OR SOFTGPU_D3D_PAYLOAD)
+    if(_mesa_swcore_source OR BASICRENDER_RELEASE OR ENABLE_MESA_LLVMPIPE OR SOFTGPU_D3D_PAYLOAD)
         include(submodules/mesa-llvmpipe-payload.cmake)
     endif()
     if(MESA_LLVMPIPE_WOW64_PAYLOAD AND NOT MESA_SWCORE_WOW64)

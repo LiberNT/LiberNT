@@ -362,18 +362,17 @@ config SOFTGPU_D3D_PAYLOAD
     help
       Package the Microsoft Basic Render adapter's prebuilt drivers.
       Shared-core payloads include Direct3D 10/11/12, OpenGL and Vulkan
-      together and need no download at first boot. Older payloads include
-      Direct3D 10/11 by default and offer the other drivers in Setup.
+      together and need no download at first boot. Older AMD64 and ARM64
+      release packages also install all four drivers with the OS.
 
 config MESA_LLVMPIPE_FROM_SOURCE
     prompt "Build LLVMpipe from source"
     type bool
     default n
     depends ENABLE_MESA_LLVMPIPE=y
-    depends MESA_GALLIUM_FROM_SOURCE=y
     help
-      Instead of the release payload, replace softpipe with LLVMpipe in
-      mesa_gallium.dll and package the Lavapipe Vulkan ICD. LiberNT supplies
+      Build the shared BasicRender core and four drivers as one system
+      package, independently of the hardware Gallium ICD. LiberNT supplies
       the Vulkan loader. LLVM's Windows static libraries and native
       code-generation tools are built automatically; the first build
       downloads pinned sources and needs several GB of free space.

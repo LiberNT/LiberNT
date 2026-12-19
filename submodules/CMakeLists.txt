@@ -21,8 +21,7 @@ if(ARCH STREQUAL "arm64" AND ENABLE_FEX_ARM64EC)
 endif()
 set(FEX_ARM64EC_AVAILABLE "${FEX_ARM64EC_AVAILABLE}" PARENT_SCOPE)
 
-if(TARGET mesa_gallium_build AND
-   ((TARGET mesa_gallium AND ENABLE_MESA_LLVMPIPE AND MESA_LLVMPIPE_FROM_SOURCE) OR MESA_SOFTGPU_D3D))
+if(_mesa_swcore_source)
     include(mesa-llvmpipe.cmake)
 endif()
 if(ENABLE_LXGPU)

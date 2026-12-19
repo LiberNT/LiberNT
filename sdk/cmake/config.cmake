@@ -193,7 +193,7 @@ cmake_dependent_option(ENABLE_ROSTESTS "Whether to build the ReactOS test suite.
 
 option(ENABLE_MESA_LLVMPIPE "Package the LLVMpipe OpenGL and Lavapipe Vulkan software ICDs." OFF)
 cmake_dependent_option(MESA_LLVMPIPE_FROM_SOURCE
-                       "Build LLVM and LLVMpipe into mesa_gallium.dll instead of using the LiberNT release payload." OFF
+                       "Build the shared BasicRender package instead of downloading the release payload." OFF
                        "ENABLE_MESA_LLVMPIPE" OFF)
 
 option(ENABLE_LNTWEB "Whether to build lntweb.dll, the HTML, CSS and JavaScript view of the web browser
@@ -246,12 +246,24 @@ cmake_dependent_option(MESA_GALLIUM_FROM_SOURCE
 unset(ENABLE_MESA_SOFTPIPE CACHE)
 # The Basic Render adapter names these as its Direct3D drivers: without them a WARP device cannot be created.
 cmake_dependent_option(MESA_SOFTGPU_D3D
-                       "Build softgpud3d.dll and softgpud3d12.dll, the Basic Render Direct3D drivers, on LLVMpipe" OFF
+                       "Build the complete BasicRender software stack from source" OFF
                        "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME" OFF)
-set(_mesa_softgpu_d3d_from_source FALSE)
-if((MESA_SOFTGPU_D3D OR (MESA_GALLIUM_FROM_SOURCE AND MESA_LLVMPIPE_FROM_SOURCE)) AND
-   EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/CMakeLists.txt")
-    set(_mesa_softgpu_d3d_from_source TRUE)
+set(MESA_LLVMPIPE_PAYLOAD "" CACHE FILEPATH "Local LLVMpipe ZIP instead of the release asset")
+set(MESA_LLVMPIPE_WOW64_PAYLOAD "" CACHE FILEPATH "Local i386 shared-core ZIP for SysWOW64")
+set(BASICRENDER_RELEASE "" CACHE STRING "Pinned BasicRender ZIP release instead of the legacy LLVMpipe release")
+if(BASICRENDER_RELEASE AND (MESA_LLVMPIPE_PAYLOAD OR MESA_LLVMPIPE_WOW64_PAYLOAD OR
+                           MESA_SOFTGPU_D3D OR MESA_LLVMPIPE_FROM_SOURCE))
+    message(FATAL_ERROR "Select a BasicRender release, local ZIPs or a source build, not a mixture.")
+endif()
+set(_mesa_swcore_source OFF)
+if(MESA_SOFTGPU_D3D OR MESA_LLVMPIPE_FROM_SOURCE)
+    if(MESA_LLVMPIPE_PAYLOAD)
+        message(FATAL_ERROR "Select either a BasicRender source build or MESA_LLVMPIPE_PAYLOAD, not both.")
+    endif()
+    if(NOT EXISTS "${REACTOS_SOURCE_DIR}/submodules/mesa/cmake/softgpu-sdk.cmake")
+        message(FATAL_ERROR "BasicRender requires a Mesa feed with softgpu_sdk support. Update the mesa feed.")
+    endif()
+    set(_mesa_swcore_source ON)
 endif()
 set(_mesa_local_d3d_payload FALSE)
 if(MESA_LLVMPIPE_PAYLOAD AND (ARCH STREQUAL "i386" OR (ARCH STREQUAL "riscv64" AND NOT ENABLE_MESA_LLVMPIPE)))
@@ -260,7 +272,7 @@ endif()
 # TODO: images built with neither option have no WARP device
 cmake_dependent_option(SOFTGPU_D3D_PAYLOAD
                        "Package the Basic Render Direct3D drivers from a prebuilt payload instead of building them" ON
-                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR _mesa_local_d3d_payload;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT _mesa_softgpu_d3d_from_source" OFF)
+                       "ARCH STREQUAL amd64 OR ARCH STREQUAL arm64 OR _mesa_local_d3d_payload;CMAKE_C_COMPILER_ID STREQUAL Clang;NOT MSVC;NOT ARM64EC_RUNTIME;NOT _mesa_swcore_source" OFF)
 
 cmake_dependent_option(ENABLE_FFMPEG
                        "Build the H.264 and AAC Media Foundation decoders against the LGPL FFmpeg payload" ON
