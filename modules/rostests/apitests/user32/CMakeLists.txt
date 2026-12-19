@@ -89,6 +89,7 @@ list(APPEND SOURCE
     EmptyClipboard.c
     EditCreationTitle.c
     EnableScrollBar.c
+    FrameChangedErase.c
     EnumDisplaySettings.c
     ForegroundAfterClick.c
     ForegroundLockClick.c
