@@ -253,3 +253,34 @@ START_TEST(ProxyThunks)
     TestForwardingFunctions();
     TestStublessClients();
 }
+
+START_TEST(ProxyExports)
+{
+    static const char * const Names[] = { "ObjectStublessClient", "NdrProxyForwardingFunction" };
+    HMODULE Ole32 = GetModuleHandleW(L"ole32.dll");
+    HMODULE Base = LoadLibraryW(L"combase.dll");
+    ULONG Index, Method;
+    char Name[64];
+
+    ok(Ole32 != NULL, "ole32.dll is not loaded\n");
+    ok(Base != NULL, "Failed to load combase.dll, error %lu\n", GetLastError());
+    if (!Base)
+        return;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Names); ++Index)
+    {
+        for (Method = 2; Method <= 33; ++Method)
+        {
+            FARPROC Client, Target;
+
+            sprintf(Name, "%s%lu", Names[Index], Method);
+            Client = GetProcAddress(Ole32, Name);
+            Target = GetProcAddress(Base, Name);
+            if (Method == 2 || Method == 33)
+                ok(!Client && !Target, "Unexpected export %s\n", Name);
+            else
+                ok(Target && Client == Target, "%s resolved to %p in ole32, %p in combase\n", Name, Client, Target);
+        }
+    }
+    FreeLibrary(Base);
+}

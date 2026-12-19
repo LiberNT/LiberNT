@@ -28,7 +28,6 @@
 
 #define TEGRAI2C_CNFG_PACKET_MODE_EN    (1UL << 10)
 #define TEGRAI2C_CNFG_NEW_MASTER_FSM    (1UL << 11)
-#define TEGRAI2C_PTS_CONTROLLER_BUSY    (1UL << 0)
 #define TEGRAI2C_PTS_NOACK_FOR_ADDR     (1UL << 3)
 #define TEGRAI2C_FIFO_RX_FULL(s)        ((s) & 0xF)
 #define TEGRAI2C_FIFO_TX_EMPTY(s)       (((s) >> 4) & 0xF)
@@ -459,10 +458,7 @@ TegraI2cRunSequence(
     ULONG Index;
 
     ASSERT(I2c->Base);
-    if (TegraI2cRead(I2c, TEGRAI2C_PACKET_TRANSFER_STATUS) & TEGRAI2C_PTS_CONTROLLER_BUSY)
-        Status = TegraI2cResetController(I2c);
-    if (NT_SUCCESS(Status))
-        TegraI2cSetSpeed(I2c, Context->Speed);
+    TegraI2cSetSpeed(I2c, Context->Speed);
     /* FIXME: a locked sequence still ends each request with a stop condition */
     for (Index = 0; NT_SUCCESS(Status) && Index < TransferCount; Index++)
     {
@@ -486,6 +482,9 @@ TegraI2cRunSequence(
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("TEGRAI2C: %I64x address 0x%x transfer failed 0x%08lx\n", I2c->PhysicalBase, Context->Address, Status);
+        ASSERT(I2c->Speed != 0);
+        /* The NACK interrupt comes before the controller has sent the STOP condition */
+        KeStallExecutionProcessor((2 * 1000000 + I2c->Speed - 1) / I2c->Speed);
         TegraI2cResetController(I2c);
     }
     WdfRequestSetInformation((WDFREQUEST)Request, NT_SUCCESS(Status) ? Transferred : 0);
