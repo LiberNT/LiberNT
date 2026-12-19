@@ -276,6 +276,7 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WIN32K)
     add_subdirectory(win32k)
+    add_subdirectory(uxtheme)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CLASSPNP)

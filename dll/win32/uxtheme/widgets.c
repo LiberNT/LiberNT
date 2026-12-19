@@ -9,6 +9,7 @@
 
 #include <winreg.h>
 #include <libernt/lnttheme.h>
+#include <libernt/colorscheme.h>
 
 typedef HRESULT(WINAPI *PFN_OPEN_WIDGET_STYLE)(HLNTWIDGETSTYLE *);
 typedef VOID(WINAPI *PFN_CLOSE_WIDGET_STYLE)(HLNTWIDGETSTYLE);
@@ -30,6 +31,7 @@ static CRITICAL_SECTION_DEBUG WidgetLockDebug =
 };
 static CRITICAL_SECTION WidgetLock = { &WidgetLockDebug, -1, 0, 0, 0, 0 };
 static BOOL WidgetsLoaded;
+static BOOL WidgetsDark;
 static HLNTWIDGETSTYLE WidgetStyle;
 static ULONG WidgetGeneration;
 static PFN_CLOSE_WIDGET_STYLE pCloseWidgetStyle;
@@ -58,6 +60,7 @@ LoadWidgetsLocked(VOID)
     HMODULE Engine;
 
     WidgetsLoaded = TRUE;
+    WidgetsDark = DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_DARK;
     if (!SelectionSet(LNT_THEME_VALUE_WIDGETS) && !SelectionSet(LNT_THEME_VALUE_WIDGETSTYLE) &&
         !SelectionSet(LNT_THEME_VALUE_DECORATION))
         return;
@@ -134,6 +137,20 @@ WidgetPart(PTHEME_CLASS ThemeClass, int PartId, int StateId, LNT_MSSTYLES_PART *
     return TRUE;
 }
 
+/* A class opened for light content keeps the visual style's light parts while the widget style is dark. */
+static HLNTWIDGETSTYLE
+AcquireClassWidgetStyle(PTHEME_CLASS ThemeClass)
+{
+    HLNTWIDGETSTYLE Style = AcquireWidgetStyle();
+
+    if (Style && WidgetsDark && !lstrcmpiW(ThemeClass->szAppName, L"ContentLight"))
+    {
+        LeaveCriticalSection(&WidgetLock);
+        return NULL;
+    }
+    return Style;
+}
+
 VOID WINAPI
 ThemeDwmReloadWidgets(VOID)
 {
@@ -159,7 +176,7 @@ UXTHEME_GetWidgetTextColor(PTHEME_CLASS ThemeClass, int PartId, int StateId, COL
     HLNTWIDGETSTYLE Style;
     BOOL Found;
 
-    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireWidgetStyle()))
+    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireClassWidgetStyle(ThemeClass)))
         return FALSE;
     Found = pWidgetPartColor(Style, &Part, TMT_TEXTCOLOR, Color) == S_OK;
     LeaveCriticalSection(&WidgetLock);
@@ -173,7 +190,7 @@ UXTHEME_GetWidgetPartSize(PTHEME_CLASS ThemeClass, int PartId, int StateId, THEM
     HLNTWIDGETSTYLE Style;
     BOOL Found;
 
-    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireWidgetStyle()))
+    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireClassWidgetStyle(ThemeClass)))
         return FALSE;
     Found = pWidgetPartSize(Style, &Part, ThemeSize, Size) == S_OK;
     LeaveCriticalSection(&WidgetLock);
@@ -223,7 +240,7 @@ UXTHEME_IsWidgetPartTransparent(PTHEME_CLASS ThemeClass, int PartId, int StateId
     HLNTWIDGETSTYLE Style;
     HRESULT Result;
 
-    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireWidgetStyle()))
+    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireClassWidgetStyle(ThemeClass)))
         return FALSE;
     Result = pWidgetPartTransparent(Style, &Part);
     LeaveCriticalSection(&WidgetLock);
@@ -276,7 +293,7 @@ UXTHEME_DrawWidgetBackground(PTHEME_CLASS ThemeClass, HDC Dc, int PartId, int St
     HLNTWIDGETSTYLE Style;
     BOOL Drawn;
 
-    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireWidgetStyle()))
+    if (!WidgetPart(ThemeClass, PartId, StateId, &Part) || !(Style = AcquireClassWidgetStyle(ThemeClass)))
         return FALSE;
     if (pWidgetFrameGlass && Part.ClassName && !lstrcmpiW(Part.ClassName, L"WINDOW") && WidgetFramePart(PartId))
     {
