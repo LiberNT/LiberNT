@@ -9,9 +9,11 @@
 #include <apitest.h>
 
 extern void func_ChannelEnum(void);
+extern void func_ChannelConfig(void);
 
 const struct test winetest_testlist[] =
 {
     { "ChannelEnum", func_ChannelEnum },
+    { "ChannelConfig", func_ChannelConfig },
     { 0, 0 }
 };
