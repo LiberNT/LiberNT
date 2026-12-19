@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <shellapi.h>
+#include <libernt/buttonmenu.h>
 
 #define IDC_CABINET_COMMANDS 107
 
@@ -447,5 +448,82 @@ START_TEST(TrayIconSecondClick)
         CloseHandle(Thread);
     }
     CloseHandle(Ready);
+    SetCursorPos(Original.x, Original.y);
+}
+
+static BOOL
+QueueHas(HWND Window, UINT Message)
+{
+    MSG Msg;
+
+    return PeekMessageW(&Msg, Window, Message, Message, PM_NOREMOVE | PM_NOYIELD) != 0;
+}
+
+static VOID
+EmptyQueue(VOID)
+{
+    MSG Msg;
+
+    while (PeekMessageW(&Msg, NULL, WM_MOUSEFIRST, WM_MOUSELAST, PM_REMOVE) ||
+           PeekMessageW(&Msg, NULL, WM_NCLBUTTONDOWN, WM_NCRBUTTONDBLCLK, PM_REMOVE))
+        ;
+}
+
+/* Two windows of the thread: only the release of the window that got the press may be taken out of the queue */
+START_TEST(SecondClickQueue)
+{
+    static const struct
+    {
+        const char *Name;
+        UINT Press, Release;
+    } Cases[] =
+    {
+        { "left", WM_LBUTTONDOWN, WM_LBUTTONUP },
+        { "right", WM_RBUTTONDOWN, WM_RBUTTONUP },
+        { "non-client left", WM_NCLBUTTONDOWN, WM_NCLBUTTONUP },
+        { "non-client right", WM_NCRBUTTONDOWN, WM_NCRBUTTONUP },
+    };
+    const RECT Button = { 100, 100, 200, 140 };
+    const POINT Inside = { 150, 120 };
+    WNDCLASSW Class = { 0 };
+    HWND Menu, Other;
+    POINT Original;
+    UINT i;
+
+    if (!GetCursorPos(&Original))
+    {
+        skip("There is no pointer\n");
+        return;
+    }
+    Class.lpfnWndProc = DefWindowProcW;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"SecondClickQueue";
+    ok(RegisterClassW(&Class) != 0, "The window class was not registered: %lu\n", GetLastError());
+    Menu = CreateWindowExW(0, Class.lpszClassName, L"", WS_POPUP, Button.left, Button.top, 100, 40, NULL, NULL,
+                           Class.hInstance, NULL);
+    Other = CreateWindowExW(0, Class.lpszClassName, L"", WS_POPUP, 400, 400, 100, 40, NULL, NULL, Class.hInstance,
+                            NULL);
+    ok(Menu && Other, "The windows were not created: %lu\n", GetLastError());
+    for (i = 0; Menu && Other && i < ARRAYSIZE(Cases); i++)
+    {
+        EmptyQueue();
+        ok(SetCursorPos(Inside.x, Inside.y), "The pointer did not move: %lu\n", GetLastError());
+        ok(PostMessageW(Menu, Cases[i].Press, 0, 0), "%s: the press was not posted\n", Cases[i].Name);
+        /* The release of the other window is at the button too: only the window tells them apart */
+        ok(PostMessageW(Other, Cases[i].Release, 0, 0), "%s: the other release was not posted\n", Cases[i].Name);
+        ok(PostMessageW(Menu, Cases[i].Release, 0, 0), "%s: the release was not posted\n", Cases[i].Name);
+
+        LntSkipButtonPress(&Button);
+
+        ok(!QueueHas(Menu, Cases[i].Press), "%s: the press of the button is still queued\n", Cases[i].Name);
+        ok(!QueueHas(Menu, Cases[i].Release), "%s: the release of the button is still queued\n", Cases[i].Name);
+        ok(QueueHas(Other, Cases[i].Release), "%s: the release of the other window was removed\n", Cases[i].Name);
+    }
+    EmptyQueue();
+    if (Menu)
+        DestroyWindow(Menu);
+    if (Other)
+        DestroyWindow(Other);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
     SetCursorPos(Original.x, Original.y);
 }

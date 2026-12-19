@@ -36,7 +36,8 @@ LntButtonAt(POINT Point, RECT *Button)
 }
 
 /* A click outside a menu closes it and then goes to the window under the mouse. When that is the button that opened the
-   menu, the click would open it again, so it is taken out of the queue together with its release. */
+   menu, the click would open it again, so it is taken out of the queue together with its release. The release is the
+   one for the window that got the press: releases for other windows of the thread stay in the queue. */
 static inline VOID
 LntSkipButtonPress(const RECT *Button)
 {
@@ -50,14 +51,19 @@ LntSkipButtonPress(const RECT *Button)
     for (i = 0; i < ARRAYSIZE(Presses); i++)
     {
         const INT Key = (i == 0) == !GetSystemMetrics(SM_SWAPBUTTON) ? VK_LBUTTON : VK_RBUTTON;
-        BOOL Found = FALSE;
+        HWND Target = NULL;
+        UINT Release = 0;
 
-        for (j = 0; j < 4 && !Found; j += 2)
+        for (j = 0; j < 4 && !Target; j += 2)
         {
-            if (PeekMessageW(&Msg, NULL, Presses[i][j], Presses[i][j], PM_NOREMOVE) && PtInRect(Button, Msg.pt))
-                Found = PeekMessageW(&Msg, NULL, Presses[i][j], Presses[i][j], PM_REMOVE);
+            if (PeekMessageW(&Msg, NULL, Presses[i][j], Presses[i][j], PM_NOREMOVE) && PtInRect(Button, Msg.pt) &&
+                PeekMessageW(&Msg, NULL, Presses[i][j], Presses[i][j], PM_REMOVE))
+            {
+                Target = Msg.hwnd;
+                Release = Presses[i][j + 1];
+            }
         }
-        if (!Found)
+        if (!Target)
             continue;
         while (GetAsyncKeyState(Key) < 0)
         {
@@ -69,14 +75,13 @@ LntSkipButtonPress(const RECT *Button)
                     PostQuitMessage((INT)Msg.wParam);
                     return;
                 }
-                if (Msg.message == Presses[i][1] || Msg.message == Presses[i][3])
+                if (Msg.message == Release && Msg.hwnd == Target)
                     return;
                 TranslateMessage(&Msg);
                 DispatchMessageW(&Msg);
             }
         }
-        for (j = 1; j < 4; j += 2)
-            PeekMessageW(&Msg, NULL, Presses[i][j], Presses[i][j], PM_REMOVE);
+        PeekMessageW(&Msg, Target, Release, Release, PM_REMOVE);
         return;
     }
 }
