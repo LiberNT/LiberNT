@@ -402,7 +402,7 @@ static void ConnectionPoint_Create(REFIID riid, ConnectionPoint **cp,
                                    IConnectionPointContainer *container)
 {
     ConnectionPoint *ret = malloc(sizeof(ConnectionPoint));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

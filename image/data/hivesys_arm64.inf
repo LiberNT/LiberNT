@@ -51,3 +51,11 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Print Proc
 ; Its ROOT\VWIFI device can be installed manually with netvwifi.inf.
 
 HKLM,"SYSTEM\CurrentControlSet\Control\HAL","Extensions",0x00010000,"halextbcm2711.dll","halextbcm2712.dll","halextbcm2836.dll","halextapple.dll"
+
+; Filter that converts the streaming requests of 32-bit programs
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","DisplayName",0x00000000,"Kernel Streaming Thunks"
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","Group",0x00000000,"PNP Filter"
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","ImagePath",0x00020000,"system32\drivers\ksthunk.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","Type",0x00010001,0x00000001

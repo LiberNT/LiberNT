@@ -38,7 +38,7 @@
 #define VcppException(sev,err)  ((sev) | (FACILITY_VISUALCPP<<16) | err)
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WINMM_DLLNAME   "winmm.dll"
 #else
 #define WINMM_DLLNAME   "WINMM.dll"

@@ -68,7 +68,7 @@
  *
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define COBJMACROS
 #endif
 #include <stdarg.h>
@@ -83,7 +83,7 @@
 #include "commctrl.h"
 #include "comctl32.h"
 #include "wine/debug.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "ole2.h"
 #endif
 
@@ -142,7 +142,7 @@ typedef struct
     INT      nOldHit;
     INT      nHotItem;        /* index of the "hot" item */
     SIZE     szPadding;       /* padding values around button */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SIZE     szBarPadding;    /* padding values around the toolbar */
     SIZE     szSpacing;       /* spacing values between buttons */
     BOOL     bHotArrow;
@@ -169,7 +169,7 @@ typedef struct
     DWORD      dwStyle;       /* regular toolbar style */
     DWORD      dwExStyle;     /* extended toolbar style */
     DWORD      dwDTFlags;     /* DrawText flags */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD      dwDTSetFlags;
 #endif
 
@@ -186,7 +186,7 @@ typedef struct
 #if __WINE_COMCTL32_VERSION == 6
     HTHEME   hTheme;            /* theme */
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IDropTarget IDropTarget_iface;
     IDataObject *pDragData;
     IDropTarget *pDropTarget;
@@ -269,11 +269,12 @@ static void TOOLBAR_TooltipAddTool(const TOOLBAR_INFO *infoPtr, const TBUTTON_IN
 static void TOOLBAR_TooltipSetRect(const TOOLBAR_INFO *infoPtr, const TBUTTON_INFO *button);
 static LRESULT TOOLBAR_SetButtonInfo(TOOLBAR_INFO *infoPtr, INT Id,
                                      const TBBUTTONINFOW *lptbbi, BOOL isW);
+static int TOOLBAR_AutoSizeButtonWidth(const TOOLBAR_INFO *infoPtr, const TBUTTON_INFO *btnPtr);
 
 
 static inline int default_top_margin(const TOOLBAR_INFO *infoPtr)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Native v6 toolbars use the TBMETRICS bar padding as their top margin. */
     if (infoPtr->iVersion == 6)
         return infoPtr->szBarPadding.cy;
@@ -301,7 +302,19 @@ static BOOL TOOLBAR_IsThemed(const TOOLBAR_INFO *infoPtr)
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
+static BOOL TOOLBAR_ErasesInPaint(const TOOLBAR_INFO *infoPtr)
+{
+#if __WINE_COMCTL32_VERSION == 6
+    return (infoPtr->dwStyle & TBSTYLE_TRANSPARENT) ||
+           (TOOLBAR_IsThemed(infoPtr) && (infoPtr->dwStyle & TBSTYLE_FLAT));
+#else
+    return FALSE;
+#endif
+}
+#endif
+
+#ifdef __LIBERNT__
 static inline DWORD TOOLBAR_GetButtonDTFlags(const TOOLBAR_INFO *infoPtr, const TBUTTON_INFO *btnPtr)
 {
     DWORD flags = infoPtr->dwDTFlags;
@@ -406,7 +419,7 @@ static void free_string( TBUTTON_INFO *btn )
 * issues FIXMEs warning of possible problems. In a perfect world this
 * function should be null.
 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void
 TOOLBAR_CheckStyle (TOOLBAR_INFO *infoPtr)
 {
@@ -663,7 +676,7 @@ TOOLBAR_DrawArrow (HDC hdc, INT left, INT top, COLORREF clr)
  */
 static void
 TOOLBAR_DrawString (const TOOLBAR_INFO *infoPtr, RECT *rcText, LPCWSTR lpText,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     const TBUTTON_INFO *btnPtr,
 #endif
                     const NMTBCUSTOMDRAW *tbcd, DWORD dwItemCDFlag)
@@ -681,7 +694,7 @@ TOOLBAR_DrawString (const TOOLBAR_INFO *infoPtr, RECT *rcText, LPCWSTR lpText,
               wine_dbgstr_rect(rcText));
 
 	hOldFont = SelectObject (hdc, infoPtr->hFont);
-#if defined(__REACTOS__) && __WINE_COMCTL32_VERSION == 6
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
         if (infoPtr->hTheme)
         {
             DWORD textFlags2 = 0;
@@ -1004,7 +1017,7 @@ TOOLBAR_DrawSeparator (const TOOLBAR_INFO *infoPtr, TBUTTON_INFO *btnPtr, HDC hd
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL TOOLBAR_HotOverDropDownArrow(const TOOLBAR_INFO *infoPtr, const TBUTTON_INFO *btnPtr, const POINT *pt)
 {
     int right;
@@ -1054,7 +1067,7 @@ static void TOOLBAR_DrawButtonFrame (const TOOLBAR_INFO *infoPtr, TBUTTON_INFO *
                 stateId = (tbcd->nmcd.uItemState & CDIS_HOT) ? TS_HOTCHECKED : TS_CHECKED;
             else if ((tbcd->nmcd.uItemState & CDIS_HOT)
                      || (drawSepDropDownArrow && btnPtr->bDropDownPressed))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 if (drawSepDropDownArrow &&
                     (btnPtr->bDropDownPressed || infoPtr->bHotArrow) &&
@@ -1093,7 +1106,7 @@ static void TOOLBAR_DrawSepDropDownArrow (const TOOLBAR_INFO *infoPtr, TBUTTON_I
         else if (tbcd->nmcd.uItemState & CDIS_CHECKED)
             stateId = (tbcd->nmcd.uItemState & CDIS_HOT) ? TS_HOTCHECKED : TS_CHECKED;
         else if (tbcd->nmcd.uItemState & CDIS_HOT)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             if (!infoPtr->bHotArrow && TOOLBAR_ThemeHasSplitHotStates(infoPtr))
                 stateId = TS_NEARHOT;
@@ -1280,7 +1293,7 @@ TOOLBAR_DrawButton (const TOOLBAR_INFO *infoPtr, TBUTTON_INFO *btnPtr, HDC hdc, 
     oldBkMode = SetBkMode (hdc, tbcd.nStringBkMode);
     if (!(infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS) || (btnPtr->fsStyle & BTNS_SHOWTEXT))
         TOOLBAR_DrawString (infoPtr, &rcText, lpText,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                             btnPtr,
 #endif
                             &tbcd, dwItemCDFlag);
@@ -1329,7 +1342,10 @@ TOOLBAR_Refresh (TOOLBAR_INFO *infoPtr, HDC hdc, const PAINTSTRUCT *ps)
 
     /* Comctl32 v6 erases the background when TBSTYLE_TRANSPARENT is present when handling WM_PAINT,
      * not when handling WM_ERASEBKGND */
-#if __WINE_COMCTL32_VERSION == 6
+#ifdef __LIBERNT__
+    if (TOOLBAR_ErasesInPaint(infoPtr))
+        TOOLBAR_DoEraseBackground(infoPtr, (WPARAM)hdc, 0);
+#elif __WINE_COMCTL32_VERSION == 6
     if (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)
         TOOLBAR_DoEraseBackground(infoPtr, (WPARAM)hdc, 0);
 #endif
@@ -1532,6 +1548,18 @@ TOOLBAR_WrapToolbar(TOOLBAR_INFO *infoPtr)
     btnPtr = infoPtr->buttons;
     x  = infoPtr->nIndent;
     width = infoPtr->client_rect.right - infoPtr->client_rect.left;
+#ifdef __LIBERNT__
+    if (infoPtr->dwStyle & CCS_VERT)
+    {
+        HWND hwndWidth = GetParent(infoPtr->hwndSelf);
+        RECT rcWidth;
+
+        if (!hwndWidth || (infoPtr->dwStyle & (CCS_NORESIZE | CCS_NOPARENTALIGN)))
+            hwndWidth = infoPtr->hwndSelf;
+        if (GetWindowRect(hwndWidth, &rcWidth))
+            width = rcWidth.right - rcWidth.left;
+    }
+#endif
 
     bButtonWrap = FALSE;
 
@@ -1546,12 +1574,33 @@ TOOLBAR_WrapToolbar(TOOLBAR_INFO *infoPtr)
 	if (btnPtr[i].fsState & TBSTATE_HIDDEN)
 	    continue;
 
+#ifdef __LIBERNT__
+        if ((infoPtr->dwStyle & CCS_VERT) && (btnPtr[i].fsStyle & BTNS_SEP))
+        {
+            for (j = i - 1; j >= 0 && (btnPtr[j].fsState & TBSTATE_HIDDEN); j--)
+                ;
+            if (j >= 0)
+                btnPtr[j].fsState |= TBSTATE_WRAP;
+            btnPtr[i].fsState |= TBSTATE_WRAP;
+            x = infoPtr->nIndent;
+            bButtonWrap = FALSE;
+            continue;
+        }
+#endif
+
         if (btnPtr[i].cx > 0)
             cx = btnPtr[i].cx;
         /* horizontal separators are treated as buttons for width    */
 	else if ((btnPtr[i].fsStyle & BTNS_SEP) &&
             !(infoPtr->dwStyle & CCS_VERT))
             cx = (btnPtr[i].iBitmap > 0) ? btnPtr[i].iBitmap : SEPARATOR_WIDTH;
+#ifdef __LIBERNT__
+	/* Mixed toolbars stay compact. See CORE-9970. */
+	else if ((btnPtr[i].fsStyle & BTNS_AUTOSIZE) || (infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS))
+#else
+	else if (btnPtr[i].fsStyle & BTNS_AUTOSIZE)
+#endif
+	    cx = TOOLBAR_AutoSizeButtonWidth(infoPtr, btnPtr + i);
 	else
 	    cx = infoPtr->nButtonWidth;
 
@@ -1585,10 +1634,10 @@ TOOLBAR_WrapToolbar(TOOLBAR_INFO *infoPtr)
 	    /* 	If the current button is a separator and not hidden,  */
 	    /*	go to the next until it reaches a non separator.      */
 	    /*	Wrap the last separator if it is before a button.     */
-	    while( ( ((btnPtr[i].fsStyle & BTNS_SEP) &&
+	    while( i < infoPtr->nNumButtons &&
+	           ( ((btnPtr[i].fsStyle & BTNS_SEP) &&
 		      !(btnPtr[i].fsStyle & BTNS_DROPDOWN)) ||
-		     (btnPtr[i].fsState & TBSTATE_HIDDEN) ) &&
-			i < infoPtr->nNumButtons )
+		     (btnPtr[i].fsState & TBSTATE_HIDDEN) ) )
 	    {
 		i++;
 		bFound = TRUE;
@@ -1798,10 +1847,15 @@ static inline SIZE TOOLBAR_MeasureButton(const TOOLBAR_INFO *infoPtr, SIZE sizeS
             sizeButton.cy += infoPtr->szPadding.cy;
 
         /* calculate button width */
+#ifdef __LIBERNT__
+        sizeButton.cx = max(sizeString.cx, infoPtr->nBitmapWidth) + infoPtr->iListGap +
+            infoPtr->nBitmapWidth + infoPtr->szPadding.cx;
+#else
         sizeButton.cx = 2*GetSystemMetrics(SM_CXEDGE) +
             infoPtr->nBitmapWidth + infoPtr->iListGap;
         if (sizeString.cx > 0)
             sizeButton.cx += sizeString.cx + infoPtr->szPadding.cx;
+#endif
 
     }
     else
@@ -1825,6 +1879,49 @@ static inline SIZE TOOLBAR_MeasureButton(const TOOLBAR_INFO *infoPtr, SIZE sizeS
     return sizeButton;
 }
 
+static int
+TOOLBAR_AutoSizeButtonWidth(const TOOLBAR_INFO *infoPtr, const TBUTTON_INFO *btnPtr)
+{
+    SIZE sz, sizeButton;
+    HDC hdc;
+    HFONT hOldFont;
+    BOOL validBitmapIndex, validImageList;
+
+    hdc = GetDC(infoPtr->hwndSelf);
+    hOldFont = SelectObject(hdc, infoPtr->hFont);
+    validBitmapIndex = TOOLBAR_IsValidBitmapIndex(infoPtr, btnPtr->iBitmap);
+    validImageList = TOOLBAR_IsValidImageList(infoPtr, 0);
+    TOOLBAR_MeasureString(infoPtr, btnPtr, hdc, &sz);
+    SelectObject(hdc, hOldFont);
+    ReleaseDC(infoPtr->hwndSelf, hdc);
+#ifdef __LIBERNT__
+    if (!(infoPtr->dwStyle & TBSTYLE_LIST))
+        return infoPtr->szPadding.cx + max(2 * GetSystemMetrics(SM_CXEDGE) + sz.cx, infoPtr->nBitmapWidth);
+    else
+    {
+        BOOL noText = (infoPtr->nMaxTextRows == 0) ||
+                      ((infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS) && !(btnPtr->fsStyle & BTNS_SHOWTEXT));
+        INT cx = 0;
+
+        if (!noText)
+        {
+            cx = infoPtr->szPadding.cx + sz.cx;
+            if (sz.cx > 0)
+                cx += 2 * GetSystemMetrics(SM_CXEDGE);
+        }
+        if (btnPtr->iBitmap != I_IMAGENONE)
+        {
+            cx += infoPtr->iListGap + infoPtr->nBitmapWidth;
+            if (noText)
+                cx += 2 * GetSystemMetrics(SM_CXEDGE);
+        }
+        return cx;
+    }
+#endif
+    sizeButton = TOOLBAR_MeasureButton(infoPtr, sz, validBitmapIndex, validImageList);
+
+    return sizeButton.cx;
+}
 
 /***********************************************************************
 * 		TOOLBAR_CalcToolbar
@@ -1861,15 +1958,38 @@ TOOLBAR_CalcToolbar (TOOLBAR_INFO *infoPtr)
     TOOLBAR_LayoutToolbar(infoPtr);
 }
 
+#ifdef __LIBERNT__
+static INT
+TOOLBAR_GetWindowWidth(const TOOLBAR_INFO *infoPtr)
+{
+    RECT rc;
+
+    if (!GetWindowRect(infoPtr->hwndSelf, &rc))
+        return 0;
+    return rc.right - rc.left;
+}
+
+static INT
+TOOLBAR_CountRows(const TOOLBAR_INFO *infoPtr)
+{
+    INT i, rows = 1;
+
+    for (i = 0; i < infoPtr->nNumButtons; i++)
+    {
+        if (infoPtr->buttons[i].fsState & TBSTATE_WRAP)
+            rows += (infoPtr->buttons[i].fsStyle & BTNS_SEP) ? 2 : 1;
+    }
+    return rows;
+}
+#endif
+
 static void
 TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 {
     TBUTTON_INFO *btnPtr;
-    SIZE sizeButton;
     INT i, nRows, nSepRows;
     INT x, y, cx, cy;
     BOOL bWrap;
-    BOOL validImageList = TOOLBAR_IsValidImageList(infoPtr, 0);
 
     TOOLBAR_WrapToolbar(infoPtr);
 
@@ -1903,8 +2023,14 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 
 	if (btnPtr->fsStyle & BTNS_SEP) {
 	    if (infoPtr->dwStyle & CCS_VERT) {
+#ifdef __LIBERNT__
+                if (btnPtr->fsState & TBSTATE_WRAP)
+                    cy = (btnPtr->iBitmap > 0) ? btnPtr->iBitmap : SEPARATOR_WIDTH;
+                cx = (btnPtr->cx > 0) ? btnPtr->cx : TOOLBAR_GetWindowWidth(infoPtr);
+#else
                 cy = (btnPtr->iBitmap > 0) ? btnPtr->iBitmap : SEPARATOR_WIDTH;
                 cx = (btnPtr->cx > 0) ? btnPtr->cx : infoPtr->nButtonWidth;
+#endif
 	    }
 	    else
                 cx = (btnPtr->cx > 0) ? btnPtr->cx :
@@ -1914,31 +2040,13 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 	{
             if (btnPtr->cx)
               cx = btnPtr->cx;
-#ifdef __REACTOS__
-            /* Keep mixed toolbars compact. See CORE-9970. */
-            else if ((infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS) ||
-                     (btnPtr->fsStyle & BTNS_AUTOSIZE))
+#ifdef __LIBERNT__
+            /* Mixed toolbars stay compact. See CORE-9970. */
+            else if ((btnPtr->fsStyle & BTNS_AUTOSIZE) || (infoPtr->dwExStyle & TBSTYLE_EX_MIXEDBUTTONS))
 #else
             else if (btnPtr->fsStyle & BTNS_AUTOSIZE)
 #endif
-            {
-              SIZE sz;
-	      HDC hdc;
-	      HFONT hOldFont;
-
-	      hdc = GetDC (infoPtr->hwndSelf);
-	      hOldFont = SelectObject (hdc, infoPtr->hFont);
-
-              TOOLBAR_MeasureString(infoPtr, btnPtr, hdc, &sz);
-
-	      SelectObject (hdc, hOldFont);
-	      ReleaseDC (infoPtr->hwndSelf, hdc);
-
-              sizeButton = TOOLBAR_MeasureButton(infoPtr, sz,
-                  TOOLBAR_IsValidBitmapIndex(infoPtr, infoPtr->buttons[i].iBitmap),
-                  validImageList);
-              cx = sizeButton.cx;
-            }
+              cx = TOOLBAR_AutoSizeButtonWidth(infoPtr, btnPtr);
             else
 	      cx = infoPtr->nButtonWidth;
 
@@ -1950,6 +2058,14 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 	if (btnPtr->fsState & TBSTATE_WRAP)
 		    bWrap = TRUE;
 
+#ifdef __LIBERNT__
+	if (bWrap && (btnPtr->fsStyle & BTNS_SEP))
+	{
+	    x = infoPtr->nIndent;
+	    if (!(infoPtr->dwStyle & CCS_VERT))
+	        cy += ((btnPtr->cx > 0) ? btnPtr->cx : SEPARATOR_WIDTH) * 2 / 3;
+	}
+#endif
 	SetRect (&btnPtr->rect, x, y, x + cx, y + cy);
 
 	if (infoPtr->rcBound.left > x)
@@ -1972,22 +2088,23 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 	if( bWrap )
 	{
 	    if ( !(btnPtr->fsStyle & BTNS_SEP) )
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	        y += cy + infoPtr->szSpacing.cy;
 #else
 	        y += cy;
 #endif
 	    else
 	    {
+#ifdef __LIBERNT__
+               if ( !(infoPtr->dwStyle & CCS_VERT))
+                    y += cy;
+#else
                if ( !(infoPtr->dwStyle & CCS_VERT))
                     y += cy + ( (btnPtr->cx > 0 ) ?
                                 btnPtr->cx : SEPARATOR_WIDTH) * 2 /3;
-		else
-#ifdef __REACTOS__
-		    y += cy + infoPtr->szSpacing.cy;
-#else
-		    y += cy;
 #endif
+		else
+		    y += cy;
 
 		/* nSepRows is used to calculate the extra height following  */
 		/* the last row.					     */
@@ -2001,7 +2118,7 @@ TOOLBAR_LayoutToolbar(TOOLBAR_INFO *infoPtr)
 		nRows++;
 	}
 	else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	    x += cx + infoPtr->szSpacing.cx;
 #else
 	    x += cx;
@@ -2049,7 +2166,7 @@ TOOLBAR_InternalHitTest (const TOOLBAR_INFO *infoPtr, const POINT *lpPt, BOOL *b
     return TOOLBAR_NOWHERE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline TOOLBAR_INFO *impl_from_IDropTarget(IDropTarget *iface)
 {
     return CONTAINING_RECORD(iface, TOOLBAR_INFO, IDropTarget_iface);
@@ -2228,7 +2345,7 @@ TOOLBAR_InternalInsertButtonsT(TOOLBAR_INFO *infoPtr, INT iIndex, UINT nAddButto
         ZeroMemory(btnPtr, sizeof(*btnPtr));
 
         btnPtr->iBitmap   = lpTbb[iButton].iBitmap;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((lpTbb[iButton].fsStyle & BTNS_SEP) && btnPtr->iBitmap <= 0)
             btnPtr->iBitmap = SEPARATOR_WIDTH;
 #endif
@@ -2352,7 +2469,7 @@ TOOLBAR_TooltipAddTool(const TOOLBAR_INFO *infoPtr, const TBUTTON_INFO *button)
         TTTOOLINFOW ti;
 
         ZeroMemory(&ti, sizeof(TTTOOLINFOW));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ti.cbSize   = COMCTL32_TTTOOLINFOW_SIZE;
 #else
         ti.cbSize   = sizeof (TTTOOLINFOW);
@@ -2375,7 +2492,7 @@ TOOLBAR_TooltipDelTool(const TOOLBAR_INFO *infoPtr, const TBUTTON_INFO *button)
         TTTOOLINFOW ti;
 
         ZeroMemory(&ti, sizeof(ti));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ti.cbSize   = COMCTL32_TTTOOLINFOW_SIZE;
 #else
         ti.cbSize   = sizeof(ti);
@@ -2395,7 +2512,7 @@ static void TOOLBAR_TooltipSetRect(const TOOLBAR_INFO *infoPtr, const TBUTTON_IN
         TTTOOLINFOW ti;
 
         ZeroMemory(&ti, sizeof(ti));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ti.cbSize = COMCTL32_TTTOOLINFOW_SIZE;
 #else
         ti.cbSize = sizeof(ti);
@@ -3453,6 +3570,38 @@ TOOLBAR_AutoSize (TOOLBAR_INFO *infoPtr)
         x = parent_rect.left;
         y = parent_rect.top;
 
+#ifdef __LIBERNT__
+        if (infoPtr->dwStyle & CCS_VERT)
+        {
+            cx = TOOLBAR_CountRows(infoPtr) * (infoPtr->nButtonHeight + infoPtr->szSpacing.cy) +
+                 2 * GetSystemMetrics(SM_CXEDGE) - infoPtr->szSpacing.cy;
+            cy = parent_rect.bottom - parent_rect.top;
+
+            if ((infoPtr->dwStyle & CCS_BOTTOM) == CCS_NOMOVEY)
+            {
+                MapWindowPoints(0, parent, (POINT *)&window_rect, 2);
+                x = window_rect.left;
+            }
+            if ((infoPtr->dwStyle & CCS_BOTTOM) == CCS_BOTTOM)
+                x = parent_rect.right - cx;
+
+            if (infoPtr->dwStyle & CCS_NOPARENTALIGN)
+                uPosFlags |= SWP_NOMOVE;
+
+            if (!(infoPtr->dwStyle & CCS_NOMOVEY) && !(infoPtr->dwStyle & CCS_NODIVIDER))
+                x += GetSystemMetrics(SM_CXEDGE);
+
+            x += border.left;
+            /* a vertical toolbar is offset up by its right border, not its top one */
+            y -= border.right + border.left;
+            cx += border.right;
+            cy += border.bottom;
+
+            SetWindowPos(infoPtr->hwndSelf, NULL, x, y, cx, cy, uPosFlags);
+        }
+        else
+        {
+#endif
         cy = TOP_BORDER + infoPtr->nRows * infoPtr->nButtonHeight + BOTTOM_BORDER;
         cx = parent_rect.right - parent_rect.left;
 
@@ -3476,6 +3625,9 @@ TOOLBAR_AutoSize (TOOLBAR_INFO *infoPtr)
         cy += border.bottom;
 
         SetWindowPos(infoPtr->hwndSelf, NULL, x, y, cx, cy, uPosFlags);
+#ifdef __LIBERNT__
+        }
+#endif
     }
 
     if ((infoPtr->dwStyle & TBSTYLE_WRAPABLE) || (infoPtr->dwExStyle & TBSTYLE_EX_VERTICAL))
@@ -3944,7 +4096,7 @@ TOOLBAR_GetMaxSize (const TOOLBAR_INFO *infoPtr, LPSIZE lpSize)
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LRESULT TOOLBAR_GetMetrics(const TOOLBAR_INFO *infoPtr, TBMETRICS *metrics)
 {
     if (!metrics || metrics->cbSize != sizeof(*metrics))
@@ -4976,7 +5128,7 @@ TOOLBAR_SetDrawTextFlags (TOOLBAR_INFO *infoPtr, DWORD mask, DWORD flags)
 
     TRACE("hwnd = %p, mask = %#lx, flags %#lx\n", infoPtr->hwndSelf, mask, flags);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     old_flags = infoPtr->dwDTSetFlags;
     infoPtr->dwDTSetFlags = (old_flags & ~mask) | (flags & mask);
     infoPtr->dwDTFlags = (infoPtr->dwDTFlags & ~mask) | (flags & mask);
@@ -5008,7 +5160,7 @@ TOOLBAR_SetExtendedStyle (TOOLBAR_INFO *infoPtr, DWORD mask, DWORD style)
 
     if (infoPtr->dwExStyle & ~TBSTYLE_EX_ALL)
         FIXME("Unknown Toolbar Extended Style %#lx. Please report.\n", (infoPtr->dwExStyle & ~TBSTYLE_EX_ALL));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((infoPtr->dwExStyle & ~old_style) & TBSTYLE_EX_VERTICAL)
         infoPtr->dwStyle = CCS_VERT;
 #endif
@@ -5235,7 +5387,7 @@ TOOLBAR_SetMaxTextRows (TOOLBAR_INFO *infoPtr, INT nMaxRows)
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LRESULT TOOLBAR_SetMetrics(TOOLBAR_INFO *infoPtr, const TBMETRICS *metrics)
 {
     BOOL changed = FALSE;
@@ -5712,7 +5864,7 @@ TOOLBAR_GetIdealSize (const TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
 
 static LRESULT TOOLBAR_Unkwn464(HWND hwnd, WPARAM wParam, LPARAM lParam)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Windows 11 leaves the toolbar as it is and returns 0 */
     return 0;
 #else
@@ -5732,7 +5884,7 @@ TOOLBAR_Create (HWND hwnd, const CREATESTRUCTW *lpcs)
 
     TRACE("hwnd = %p, style = %#lx\n", hwnd, lpcs->style);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     infoPtr->dwStyle = GetWindowLongW(hwnd, GWL_STYLE) | (lpcs->style & WS_VISIBLE);
 #else
     infoPtr->dwStyle = GetWindowLongW(hwnd, GWL_STYLE);
@@ -5746,11 +5898,7 @@ TOOLBAR_Create (HWND hwnd, const CREATESTRUCTW *lpcs)
     infoPtr->hFont = infoPtr->hDefaultFont = CreateFontIndirectW (&logFont);
 
 #if __WINE_COMCTL32_VERSION == 6
-#ifdef __REACTOS__
-    infoPtr->hTheme = OpenThemeDataForDpi (hwnd, L"Toolbar", GetDpiForWindow (hwnd));
-#else
     infoPtr->hTheme = OpenThemeDataForDpi (NULL, L"Toolbar", GetDpiForWindow (hwnd));
-#endif
 #endif
 
     TOOLBAR_CheckStyle (infoPtr);
@@ -5764,7 +5912,7 @@ TOOLBAR_Destroy (TOOLBAR_INFO *infoPtr)
 {
     INT i;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TOOLBAR_DropRelease(infoPtr);
     if (infoPtr->bDropRegistered)
     {
@@ -5851,7 +5999,11 @@ TOOLBAR_DoEraseBackground (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
     /* If the toolbar is "transparent" then pass the WM_ERASEBKGND up
      * to my parent for processing.
      */
+#ifdef __LIBERNT__
+    if ((TOOLBAR_IsThemed(infoPtr) && (infoPtr->dwStyle & TBSTYLE_FLAT)) || (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)) {
+#else
     if (TOOLBAR_IsThemed(infoPtr) || (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)) {
+#endif
 	POINT pt, ptorig;
 	HDC hdc = (HDC)wParam;
 	HWND parent;
@@ -5892,7 +6044,10 @@ TOOLBAR_EraseBackground (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
 {
     /* In comctl32 v6, erasing the background when TBSTYLE_TRANSPARENT is present is done in the
      * WM_PAINT handler, not WM_ERASEBKGND */
-#if __WINE_COMCTL32_VERSION == 6
+#ifdef __LIBERNT__
+    if (TOOLBAR_ErasesInPaint(infoPtr))
+        return TRUE;
+#elif __WINE_COMCTL32_VERSION == 6
     if (infoPtr->dwStyle & TBSTYLE_TRANSPARENT)
         return TRUE;
 #endif
@@ -6446,7 +6601,7 @@ TOOLBAR_MouseMove (TOOLBAR_INFO *infoPtr, WPARAM wParam, LPARAM lParam)
     if (((infoPtr->dwStyle & TBSTYLE_FLAT) || TOOLBAR_IsThemed(infoPtr)) && (!infoPtr->bAnchor || button))
         TOOLBAR_SetHotItemEx(infoPtr, button ? nHit : TOOLBAR_NOWHERE, HICF_MOUSE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (infoPtr->nHotItem >= 0)
     {
         TBUTTON_INFO *hotPtr = &infoPtr->buttons[infoPtr->nHotItem];
@@ -6557,7 +6712,7 @@ TOOLBAR_NCCreate (HWND hwnd, WPARAM wParam, const CREATESTRUCTW *lpcs)
     infoPtr->iVersion = 0;
 #endif
     infoPtr->hwndSelf = hwnd;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     infoPtr->IDropTarget_iface.lpVtbl = &ToolbarDropTargetVtbl;
     infoPtr->nDropItem = -1;
 #endif
@@ -6566,7 +6721,7 @@ TOOLBAR_NCCreate (HWND hwnd, WPARAM wParam, const CREATESTRUCTW *lpcs)
     infoPtr->clrBtnShadow = CLR_DEFAULT;
     infoPtr->szPadding.cx = DEFPAD_CX;
     infoPtr->szPadding.cy = DEFPAD_CY;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     infoPtr->szBarPadding.cx = 0;
     infoPtr->szBarPadding.cy = 0;
     infoPtr->szSpacing.cx = 0;
@@ -7024,6 +7179,10 @@ TOOLBAR_Size (TOOLBAR_INFO *infoPtr)
                 InvalidateRect(infoPtr->hwndSelf, &btnPtr->rect, TRUE);
     }
     GetClientRect(infoPtr->hwndSelf, &infoPtr->client_rect);
+#ifdef __LIBERNT__
+    if (infoPtr->dwStyle & CCS_VERT)
+        TOOLBAR_LayoutToolbar(infoPtr);
+#endif
     TOOLBAR_AutoSize(infoPtr);
     return 0;
 }
@@ -7053,11 +7212,7 @@ static LRESULT theme_changed (TOOLBAR_INFO *infoPtr)
 {
 #if __WINE_COMCTL32_VERSION == 6
     CloseThemeData (infoPtr->hTheme);
-#ifdef __REACTOS__
-    infoPtr->hTheme = OpenThemeDataForDpi (infoPtr->hwndSelf, L"Toolbar", GetDpiForWindow (infoPtr->hwndSelf));
-#else
     infoPtr->hTheme = OpenThemeDataForDpi (NULL, L"Toolbar", GetDpiForWindow (infoPtr->hwndSelf));
-#endif
     InvalidateRect (infoPtr->hwndSelf, NULL, TRUE);
     return 0;
 #else
@@ -7168,7 +7323,7 @@ ToolbarWindowProc (HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 
 	case TB_GETMAXSIZE:
 	    return TOOLBAR_GetMaxSize (infoPtr, (LPSIZE)lParam);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	case TB_GETMETRICS:
 	    return TOOLBAR_GetMetrics (infoPtr, (TBMETRICS*)lParam);
 #endif
@@ -7313,7 +7468,7 @@ ToolbarWindowProc (HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	case TB_SETMAXTEXTROWS:
 	    return TOOLBAR_SetMaxTextRows (infoPtr, wParam);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	case TB_SETMETRICS:
 	    return TOOLBAR_SetMetrics (infoPtr, (const TBMETRICS*)lParam);
 #endif

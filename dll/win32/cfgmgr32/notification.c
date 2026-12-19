@@ -67,7 +67,7 @@ DWORD CALLBACK devnotify_callback( HANDLE handle, DWORD flags, DEV_BROADCAST_HDR
         action = CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL;
         break;
     case DBT_DEVICEREMOVECOMPLETE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (header->dbch_devicetype == DBT_DEVTYP_HANDLE)
         {
             action = CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE;
@@ -79,6 +79,17 @@ DWORD CALLBACK devnotify_callback( HANDLE handle, DWORD flags, DEV_BROADCAST_HDR
     case DBT_CUSTOMEVENT:
         action = CM_NOTIFY_ACTION_DEVICECUSTOMEVENT;
         break;
+#ifdef __LIBERNT__
+    case DBT_DEVICEQUERYREMOVE:
+        action = CM_NOTIFY_ACTION_DEVICEQUERYREMOVE;
+        break;
+    case DBT_DEVICEQUERYREMOVEFAILED:
+        action = CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED;
+        break;
+    case DBT_DEVICEREMOVEPENDING:
+        action = CM_NOTIFY_ACTION_DEVICEREMOVEPENDING;
+        break;
+#endif
     default:
         FIXME( "Unexpected flags value: %#lx\n", flags );
         return 0;
@@ -105,8 +116,8 @@ DWORD CALLBACK devnotify_callback( HANDLE handle, DWORD flags, DEV_BROADCAST_HDR
         UINT data_size = handle->dbch_size - 2 * sizeof(WCHAR) - offsetof( DEV_BROADCAST_HANDLE, dbch_data );
 
         size = offsetof( CM_NOTIFY_EVENT_DATA, u.DeviceHandle.Data[data_size] );
-#ifdef __REACTOS__
-        if (action == CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE && size < sizeof(*event_data)) size = sizeof(*event_data);
+#ifdef __LIBERNT__
+        if (size < sizeof(*event_data)) size = sizeof(*event_data);
 #endif
         if (!(event_data = calloc( 1, size ))) return 0;
 
@@ -124,6 +135,10 @@ DWORD CALLBACK devnotify_callback( HANDLE handle, DWORD flags, DEV_BROADCAST_HDR
 
     ret = ctx->callback( ctx, ctx->user_data, action, event_data, size );
     free( event_data );
+#ifdef __LIBERNT__
+    if (action == CM_NOTIFY_ACTION_DEVICEQUERYREMOVE)
+        return ret == ERROR_CANCELLED ? BROADCAST_QUERY_DENY : TRUE;
+#endif
     return ret;
 }
 

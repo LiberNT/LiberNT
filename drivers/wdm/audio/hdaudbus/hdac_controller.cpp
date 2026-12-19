@@ -57,6 +57,8 @@ NTSTATUS ResetHDAController(PFDO_CONTEXT fdoCtx, BOOLEAN wakeup) {
 		return STATUS_DEVICE_POWER_FAILURE;
 	}
 
+	hda_write32(fdoCtx, GCTL, gctl | HDA_GCTL_UNSOL);
+
 	//Wait for codecs to finish their own reset sequence. Delay from VoodooHDA so it resets properly
 	udelay(1000);
 
@@ -288,7 +290,7 @@ NTSTATUS RunSingleHDACmd(PFDO_CONTEXT fdoCtx, ULONG val, ULONG* res) {
 	HDAUDIO_CODEC_TRANSFER transfer = { 0 };
 	transfer.Output.Command = val;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	SklHdAudBusPrint(DEBUG_LEVEL_VERBOSE, DBG_IOCTL,
 		"%s: Called. Command: 0x%x\n", __func__, val);
 #else
@@ -364,8 +366,10 @@ static void HDAFlushRIRB(PFDO_CONTEXT fdoCtx) {
 			UINT Tag = response.Unsolicited.Tag;
 			CODEC_UNSOLICITED_CALLBACK callback = codec->unsolitCallbacks[Tag];
 			if (callback.inUse && callback.Routine) {
+				InterlockedIncrement(&codec->unsolitCallbacksRunning);
 				WdfInterruptReleaseLock(fdoCtx->Interrupt);
 				callback.Routine(response, callback.Context);
+				NT_VERIFY(InterlockedDecrement(&codec->unsolitCallbacksRunning) >= 0);
 				WdfInterruptAcquireLock(fdoCtx->Interrupt);
 			}
 		}
@@ -495,6 +499,7 @@ hda_dpc(
 		PHDAC_STREAM stream = &fdoCtx->streams[i];
 		if (InterlockedExchange(&stream->notificationPending, FALSE)) {
 
+			/* FIXME: a callback can still run after it is unregistered */
 			for (int j = 0; j < MAX_NOTIF_EVENTS; j++) {
 				if (stream->registeredCallbacks[j].InUse) {
 					LARGE_INTEGER unknownVal = { 0 };
@@ -503,11 +508,13 @@ hda_dpc(
 				}
 			}
 
+			KeAcquireSpinLockAtDpcLevel(&stream->eventLock);
 			for (int j = 0; j < MAX_NOTIF_EVENTS; j++) {
 				if (stream->registeredEvents[j]) {
 					KeSetEvent(stream->registeredEvents[j], IO_NO_INCREMENT, FALSE);
 				}
 			}
+			KeReleaseSpinLockFromDpcLevel(&stream->eventLock);
 		}
 	}
 

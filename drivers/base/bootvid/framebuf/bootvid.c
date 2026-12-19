@@ -267,18 +267,54 @@ FlushPhysicalRect(
     _In_ ULONG Y1)
 {
     PVID_DISPLAY_WRITE_ROUTINE DisplayWrite;
+    ULONG Row[64];
+    ULONG X, Y, Left, Top, Count, i;
+    LONG StepX, StepY;
     PVOID Start;
 
     ASSERT(X0 <= X1);
     ASSERT(Y0 <= Y1);
     ASSERT(X1 < FrameBufferWidth);
     ASSERT(Y1 < FrameBufferHeight);
+
+    /* The screen may no longer have the layout of the boot frame buffer, so the routine gets the pixels from here */
+    DisplayWrite = DisplayWriteRoutine;
+    if ((DisplayWrite != NULL) && (FrameBufferStart == PhysicalFrameBufferStart))
+    {
+        for (Y = Y0; Y <= Y1; ++Y)
+        {
+            for (X = X0; X <= X1; X += Count)
+            {
+                Count = min(X1 - X + 1, (ULONG)(sizeof(Row) / sizeof(Row[0])));
+                for (i = 0; i < Count; ++i)
+                {
+                    RotatedPixel(X + i, Y, &Left, &Top, &StepX, &StepY);
+                    ASSERT((Left < ScreenWidth) && (Top < ScreenHeight));
+                    if (PixelScale)
+                    {
+                        Left /= PixelScale;
+                        Top /= PixelScale;
+                    }
+                    else
+                    {
+                        Left = (ULONG)((((ULONGLONG)Left + 1) * VidpDisplayWidth - 1) / ScreenWidth);
+                        Top = (ULONG)((((ULONGLONG)Top + 1) * VidpDisplayHeight - 1) / ScreenHeight);
+                    }
+
+                    /* A whole scale can leave a border that the back buffer does not cover: it is black */
+                    Row[i] = NativePalette[((Left < VidpDisplayWidth) && (Top < VidpDisplayHeight)) ? *BB_PIXEL(Left, Top) : 0];
+                }
+                DisplayWrite(Row, sizeof(Row), X, Y, Count, 1);
+            }
+        }
+        return;
+    }
+
     Start = (PVOID)(FrameBufferStart + (ULONG_PTR)Y0 * BytesPerScanLine + (ULONG_PTR)X0 * BytesPerPixel);
 
     if (FrameBufferStart == PhysicalFrameBufferStart)
         VidpFlushFrameBuffer(Start, (X1 - X0 + 1) * BytesPerPixel, Y1 - Y0 + 1, BytesPerScanLine);
 
-    DisplayWrite = DisplayWriteRoutine;
     if (DisplayWrite != NULL)
         DisplayWrite(Start, BytesPerScanLine, X0, Y0, X1 - X0 + 1, Y1 - Y0 + 1);
 }
@@ -559,7 +595,8 @@ WriteBackBufferRect(
         if (!MarkChangedTiles(Left, Top, Left + Width, Top + Height, &Changed))
             return;
 
-        StoreChangedTiles(&Changed, Scale);
+        if ((DisplayWriteRoutine == NULL) || (FrameBufferStart != PhysicalFrameBufferStart))
+            StoreChangedTiles(&Changed, Scale);
         FlushFrameRect(Changed.Left * Scale, Changed.Top * Scale, Changed.Right * Scale, Changed.Bottom * Scale);
         return;
     }
@@ -567,7 +604,7 @@ WriteBackBufferRect(
     NativeLeft = LogicalToPhysicalX(Left);
     NativeRight = LogicalToPhysicalX(Left + Width);
 
-    for (y = 0; y < Height; ++y)
+    for (y = 0; ((DisplayWriteRoutine == NULL) || (FrameBufferStart != PhysicalFrameBufferStart)) && (y < Height); ++y)
     {
         PUCHAR Back = BB_PIXEL(Left, Top + y);
         ULONG NativeTop = LogicalToPhysicalY(Top + y);
@@ -1375,7 +1412,8 @@ ResetDisplay(
     _In_ BOOLEAN SetMode)
 {
     RtlZeroMemory(BackBuffer, BackBufferSize);
-    RtlZeroMemory((PVOID)FrameBufferStart, FrameBufferSize);
+    if ((DisplayWriteRoutine == NULL) || (FrameBufferStart != PhysicalFrameBufferStart))
+        RtlZeroMemory((PVOID)FrameBufferStart, FrameBufferSize);
     ForgetShownScreen();
     FlushFrameRect(0, 0, ScreenWidth, ScreenHeight);
 
@@ -1441,6 +1479,14 @@ VidBufferToScreenBltNative(
         Width = ScreenWidth - Left;
     if (Height > ScreenHeight - Top)
         Height = ScreenHeight - Top;
+
+    if ((DisplayWriteRoutine != NULL) && (FrameBufferStart == PhysicalFrameBufferStart))
+    {
+        /* TODO: native pixels on a rotated screen are not drawn through the routine */
+        if (FrameBufferRotation == LoaderFramebufferRotationIdentity)
+            DisplayWriteRoutine(Buffer, Delta, Left, Top, Width, Height);
+        return TRUE;
+    }
 
     if (PixelScale)
         ForgetShownRect(Left / PixelScale, Top / PixelScale,
@@ -1689,7 +1735,7 @@ VidSolidColorFill(
         RtlFillMemory(Back, Width, Color);
     }
 
-    if (FrameBufferRotation != LoaderFramebufferRotationIdentity)
+    if ((FrameBufferRotation != LoaderFramebufferRotationIdentity) || ((DisplayWriteRoutine != NULL) && (FrameBufferStart == PhysicalFrameBufferStart)))
     {
         ForgetShownRect(Left, Top, Right + 1, Bottom + 1);
         FlushBackBufferRect(Left, Top, Width, Bottom - Top + 1);

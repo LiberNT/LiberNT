@@ -42,6 +42,7 @@ typedef struct tagNOTIFY_CONTEXT
     DWORD StartTime;
     DWORD QueryResult;
     BOOL ShowUI;
+    BOOL ForceIfHung;
     HWND BlockingWnd;
     HANDLE PendingReply;
     PCSR_THREAD UnansweredThread;
@@ -169,6 +170,12 @@ NotifyTopLevelWindow(HWND Wnd, PNOTIFY_CONTEXT NotifyContext)
      * wraps due to unsigned arithmetic.
      */
     Passed = Now - NotifyContext->StartTime;
+    if (NotifyContext->ForceIfHung && IsHungAppWindow(Wnd))
+    {
+        NotifyContext->QueryResult = QUERY_RESULT_TIMEOUT;
+        return FALSE;
+    }
+
     Timeout = NotifyContext->ShutdownSettings->HungAppTimeout;
     if (!NotifyContext->ShutdownSettings->AutoEndTasks)
         Timeout += NotifyContext->ShutdownSettings->WaitToKillAppTimeout;
@@ -199,6 +206,12 @@ NotifyTopLevelWindow(HWND Wnd, PNOTIFY_CONTEXT NotifyContext)
 
     Timeout = NotifyContext->ShutdownSettings->HungAppTimeout;
     WaitStatus = Passed < Timeout ? WaitForSingleObject(MessageThread, Timeout - Passed) : WAIT_TIMEOUT;
+    if (WaitStatus == WAIT_TIMEOUT && NotifyContext->ForceIfHung)
+    {
+        CloseHandle(MessageThread);
+        NotifyContext->QueryResult = QUERY_RESULT_TIMEOUT;
+        return FALSE;
+    }
     if (WaitStatus == WAIT_TIMEOUT && NotifyContext->ShowUI)
     {
         /* Windows 11 asks the user about an application that does not answer as about one that refuses */
@@ -600,7 +613,8 @@ ThreadShutdownNotify(IN PCSR_THREAD CsrThread,
     Context->lParam = 0;
 
     Context->StartTime = 0;
-    Context->ShowUI = !IsConsoleMode() && (Flags2 & MCS_QUERYENDSESSION);
+    Context->ForceIfHung = !!(Flags & EWX_FORCEIFHUNG);
+    Context->ShowUI = !IsConsoleMode() && (Flags2 & MCS_QUERYENDSESSION) && !Context->ForceIfHung;
 
 #if 0 // Obviously, switching desktops like that from within WINSRV doesn't work...
     {
@@ -774,6 +788,11 @@ UserExitReactOS(PCSR_THREAD CsrThread, UINT Flags)
     /* Implicitely add the shutdown flag when we poweroff or reboot */
     if (Flags & (EWX_POWEROFF | EWX_REBOOT))
         Flags |= EWX_SHUTDOWN;
+
+#if DBG
+    if (Flags & EWX_SHUTDOWN)
+        Flags |= EWX_FORCEIFHUNG;
+#endif
 
     /*
      * Impersonate and retrieve the caller's LUID so that

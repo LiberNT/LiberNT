@@ -75,7 +75,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(gdiplus);
  *
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define FLAGS_WINDING   0x2000
 #endif
 #define FLAGS_INTPATH   0x4000
@@ -485,7 +485,7 @@ GpStatus WINGDIPAPI GdipCreateRegionRect(GDIPCONST GpRectF *rect,
         return InvalidParameter;
 
     *region = calloc(1, sizeof(GpRegion));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!*region)
         return OutOfMemory;
 #endif
@@ -560,7 +560,7 @@ GpStatus WINGDIPAPI GdipCreateRegionHrgn(HRGN hrgn, GpRegion **region)
         return Ok;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if((stat = GdipCreatePath(FillModeWinding, &path)) != Ok){
 #else
     if((stat = GdipCreatePath(FillModeAlternate, &path)) != Ok){
@@ -701,11 +701,11 @@ static void write_element(const region_element* element, DWORD *buffer,
             break;
         case RegionDataPath:
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             struct path_header *header = (struct path_header *)(buffer + *filled);
 #endif
             DWORD size = write_path_data(element->elementdata.path, buffer + *filled + 1);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (element->elementdata.path->fill == FillModeWinding)
                 header->flags |= FLAGS_WINDING;
 #endif
@@ -889,7 +889,7 @@ static GpStatus read_element(struct memory_buffer *mbuf, GpRegion *region, regio
             return GenericError;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         status = GdipCreatePath(path_header->flags & FLAGS_WINDING ? FillModeWinding : FillModeAlternate, &path);
 #else
         status = GdipCreatePath(FillModeAlternate, &path);
@@ -903,7 +903,7 @@ static GpStatus read_element(struct memory_buffer *mbuf, GpRegion *region, regio
 
         path->pathdata.Count = path_header->count;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (path_header->flags & ~(FLAGS_INTPATH | FLAGS_WINDING))
 #else
         if (path_header->flags & ~FLAGS_INTPATH)
@@ -1166,6 +1166,82 @@ static int cmp_edges(const void *a, const void *b)
     return (edge1->x > edge2->x) - (edge1->x < edge2->x);
 }
 
+static void sort_edge_bucket(struct edge *edges, size_t count)
+{
+    size_t i, j;
+
+    if (count > 32)
+    {
+        qsort(edges, count, sizeof(edges[0]), cmp_edges);
+        return;
+    }
+
+    for (i = 1; i < count; i++)
+    {
+        struct edge edge = edges[i];
+
+        for (j = i; j > 0 && edges[j - 1].x > edge.x; j--)
+            edges[j] = edges[j - 1];
+        edges[j] = edge;
+    }
+}
+
+static void sort_edges(struct edge_list *edges)
+{
+    struct edge *sorted = NULL;
+    size_t *ends = NULL;
+    size_t i, range, start;
+    int min_y, max_y;
+
+    if (edges->length < 2)
+        return;
+
+    min_y = max_y = edges->edges[0].y;
+    for (i = 1; i < edges->length; i++)
+    {
+        min_y = min(min_y, edges->edges[i].y);
+        max_y = max(max_y, edges->edges[i].y);
+    }
+
+    range = (size_t)((INT64)max_y - min_y) + 1;
+    if (range <= edges->length / 2 * 8 + 64)
+    {
+        ends = calloc(range, sizeof(*ends));
+        if (ends)
+            sorted = malloc(edges->length * sizeof(*sorted));
+    }
+    if (!sorted)
+    {
+        free(ends);
+        qsort(edges->edges, edges->length, sizeof(edges->edges[0]), cmp_edges);
+        return;
+    }
+
+    for (i = 0; i < edges->length; i++)
+        ends[edges->edges[i].y - min_y]++;
+    for (i = 0, start = 0; i < range; i++)
+    {
+        size_t count = ends[i];
+
+        ends[i] = start;
+        start += count;
+    }
+    assert(start == edges->length);
+    for (i = 0; i < edges->length; i++)
+        sorted[ends[edges->edges[i].y - min_y]++] = edges->edges[i];
+    for (i = 0, start = 0; i < range; i++)
+    {
+        assert(ends[i] >= start);
+        sort_edge_bucket(&sorted[start], ends[i] - start);
+        start = ends[i];
+    }
+    assert(start == edges->length);
+
+    memcpy(edges->edges, sorted, edges->length * sizeof(*sorted));
+    free(sorted);
+    free(ends);
+}
+
 static GpStatus edge_list_to_rgndata(struct edge_list *edges, FillMode fill_mode, RGNDATA **rgndata)
 {
     int i, start_x = 0, winding_count = 0;
@@ -1174,7 +1250,7 @@ static GpStatus edge_list_to_rgndata(struct edge_list *edges, FillMode fill_mode
     RECT *scans, bound = {0};
 
     /* sort edges */
-    qsort(edges->edges, edges->length, sizeof(edges->edges[0]), cmp_edges);
+    sort_edges(edges);
 
     /* allocate rgndata */
     *rgndata = malloc(sizeof(RGNDATAHEADER) + sizeof(RECT) * edges->length / 2);
@@ -2513,7 +2589,7 @@ GpStatus region_element_to_spans(const struct region_element *element, const REC
 
             if (stat == Ok)
             {
-                qsort(edge_list.edges, edge_list.length, sizeof(edge_list.edges[0]), cmp_edges);
+                sort_edges(&edge_list);
 
                 if (path->fill == FillModeWinding)
                     stat = edge_list_to_spans_winding(&edge_list, spans);

@@ -1662,7 +1662,7 @@ FdoHandleDeviceRelations(
             Irp->IoStatus.Status = STATUS_INSUFFICIENT_RESOURCES;
             Irp->IoStatus.Information = 0;
             IoCompleteRequest(Irp, IO_NO_INCREMENT);
-            return Irp->IoStatus.Status;
+            return STATUS_INSUFFICIENT_RESOURCES;
         }
 
         deviceRelations->Count = 0;
@@ -1949,6 +1949,19 @@ PartMgrDeviceControl(
 
         case IOCTL_DISK_SET_PARTITION_INFO:
             status = STATUS_INVALID_DEVICE_REQUEST;
+            break;
+
+        case IOCTL_STORAGE_CHECK_VERIFY:
+            if (!(ioStack->Flags & SL_OVERRIDE_VERIFY_VOLUME) ||
+                KeGetCurrentIrql() != PASSIVE_LEVEL ||
+                !IoForwardIrpSynchronously(fdoExtension->LowerDevice, Irp))
+            {
+                return ForwardIrpAndForget(DeviceObject, Irp);
+            }
+
+            status = Irp->IoStatus.Status;
+            if (NT_SUCCESS(status) && (fdoExtension->LowerDevice->Flags & DO_VERIFY_VOLUME))
+                InterlockedIncrement(&fdoExtension->VerifyGeneration);
             break;
 
         default:

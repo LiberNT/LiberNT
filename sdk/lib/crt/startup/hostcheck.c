@@ -34,6 +34,20 @@ HostCheckEqualFold(const WCHAR *Left, const WCHAR *Right, SIZE_T Length)
 }
 
 static
+int
+HostCheckIsDll(const BYTE *Base)
+{
+    const IMAGE_DOS_HEADER *Dos = (const IMAGE_DOS_HEADER *)Base;
+    const IMAGE_NT_HEADERS *Nt;
+
+    if (!Base || Dos->e_magic != IMAGE_DOS_SIGNATURE)
+        return 0;
+
+    Nt = (const IMAGE_NT_HEADERS *)(Base + Dos->e_lfanew);
+    return Nt->Signature == IMAGE_NT_SIGNATURE && (Nt->FileHeader.Characteristics & IMAGE_FILE_DLL);
+}
+
+static
 const BYTE *
 HostCheckNtdllBase(void)
 {
@@ -56,7 +70,7 @@ HostCheckNtdllBase(void)
             continue;
         if (Length > NameLength && Path[Length - NameLength - 1] != L'\\')
             continue;
-        if (HostCheckEqualFold(Path + Length - NameLength, Name, NameLength))
+        if (HostCheckEqualFold(Path + Length - NameLength, Name, NameLength) && HostCheckIsDll(Module->DllBase))
             return Module->DllBase;
     }
 

@@ -27,6 +27,12 @@ public:
 HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource *resource,
         const D3D11_UNORDERED_ACCESS_VIEW_DESC *input, ID3D11UnorderedAccessView **out)
 {
+    return CreateAccessView(resource, input, NATIVE_PLANE_OF_FORMAT, out);
+}
+
+HRESULT NativeDevice::CreateAccessView(ID3D11Resource *resource,
+        const D3D11_UNORDERED_ACCESS_VIEW_DESC *input, UINT plane, ID3D11UnorderedAccessView **out)
+{
     if (out) *out = NULL;
     if (!resource) return E_INVALIDARG;
     if (NativeTexture2D *texture = NativeTexture(resource, this))
@@ -48,6 +54,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource
             desc.Buffer.NumElements = buffer->desc.ByteWidth / buffer->desc.StructureByteStride;
         }
         if (desc.ViewDimension != D3D11_UAV_DIMENSION_BUFFER) return E_INVALIDARG;
+        plane = 0;
         UINT flags = desc.Buffer.Flags, stride;
         if (flags & ~(D3D11_BUFFER_UAV_FLAG_RAW | D3D11_BUFFER_UAV_FLAG_APPEND | D3D11_BUFFER_UAV_FLAG_COUNTER))
             return E_INVALIDARG;
@@ -60,6 +67,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource
         else if (flags & D3D11_BUFFER_UAV_FLAG_RAW)
         {
             if (flags != D3D11_BUFFER_UAV_FLAG_RAW || desc.Format != DXGI_FORMAT_R32_TYPELESS
+                    || desc.Buffer.FirstElement * sizeof(UINT) % D3D11_RAW_UAV_SRV_BYTE_ALIGNMENT
                     || !(buffer->desc.MiscFlags & D3D11_RESOURCE_MISC_BUFFER_ALLOW_RAW_VIEWS)) return E_INVALIDARG;
             stride = sizeof(UINT);
         }
@@ -96,8 +104,10 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource
         }
         if (desc.Format == DXGI_FORMAT_UNKNOWN) desc.Format = info.desc.Format;
         UINT support = 0;
-        if (!NativeViewFormatCompatible(info, desc.Format) || FAILED(CheckFormatSupport(desc.Format, &support))
-                || !(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)) return E_INVALIDARG;
+        if ((!NativeViewFormatCompatible(info, desc.Format) && !NativeWordViewCompatible(info.desc.Format, desc.Format)
+                && !NativeChromaWordView(info.desc.Format, desc.Format)) || FAILED(CheckFormatSupport(desc.Format, &support))
+                || !(support & D3D11_FORMAT_SUPPORT_TYPED_UNORDERED_ACCESS_VIEW)
+                || !NativeViewPlane(info.desc.Format, desc.Format, plane, &plane)) return E_INVALIDARG;
         UINT mip = desc.Texture2D.MipSlice;
         if (mip >= info.desc.MipLevels) return E_INVALIDARG;
         args.hDrvResource = info.handle;
@@ -120,8 +130,7 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource
                     || desc.ViewDimension == D3D11_UAV_DIMENSION_TEXTURE2DARRAY;
             UINT first = array ? desc.Texture2DArray.FirstArraySlice : 0;
             UINT count = array ? desc.Texture2DArray.ArraySize : 1;
-            if ((!array && info.desc.ArraySize != 1) || !NativeViewSliceRange(first, count, info.desc.ArraySize))
-                return E_INVALIDARG;
+            if (!NativeViewSliceRange(first, count, info.desc.ArraySize)) return E_INVALIDARG;
             if (array) desc.Texture2DArray.ArraySize = count;
             args.ResourceDimension = one ? D3D10DDIRESOURCE_TEXTURE1D : D3D10DDIRESOURCE_TEXTURE2D;
             args.Tex2D.MipSlice = mip;
@@ -132,9 +141,11 @@ HRESULT STDMETHODCALLTYPE NativeDevice::CreateUnorderedAccessView(ID3D11Resource
     args.Format = desc.Format;
     if (!out) return S_FALSE;
     NativeLock guard(this);
+    NativePlaneScope scope(this, plane);
     auto *view = new NativeUnorderedAccessView(this);
     if (!view) return E_OUTOFMEMORY;
     view->texture = resource;
+    view->plane_slice = plane;
     NativeRetainResource(resource);
     view->resource_handle = args.hDrvResource;
     view->desc = desc;
@@ -409,7 +420,12 @@ void STDMETHODCALLTYPE NativeContext::OMGetRenderTargetsAndUnorderedAccessViews(
     NativeGetSlots(device, pixel_uavs, start, uav_count, uavs);
 }
 
-#define NATIVE_CLEAR_UAV(Suffix, ValueType) \
+static void NativeClearBits(const UINT values[4], UINT value[4])
+{
+    memcpy(value, values, 4 * sizeof(*value));
+}
+
+#define NATIVE_CLEAR_UAV(Suffix, ValueType, Convert) \
 void STDMETHODCALLTYPE NativeContext::ClearUnorderedAccessView##Suffix(ID3D11UnorderedAccessView *object, const ValueType values[4]) \
 { \
     auto *view = static_cast<NativeUnorderedAccessView *>(object); \
@@ -424,10 +440,12 @@ void STDMETHODCALLTYPE NativeContext::ClearUnorderedAccessView##Suffix(ID3D11Uno
         return; \
     } \
     NativeWaitPendingRelease(view->texture, device); \
-    device->functions.pfnClearUnorderedAccessView##Suffix(device->driver_device, view->handle, values); \
+    ValueType value[4]; \
+    Convert(values, value); \
+    device->functions.pfnClearUnorderedAccessView##Suffix(device->driver_device, view->handle, value); \
 }
-NATIVE_CLEAR_UAV(Uint, UINT)
-NATIVE_CLEAR_UAV(Float, FLOAT)
+NATIVE_CLEAR_UAV(Uint, UINT, NativeClearBits)
+NATIVE_CLEAR_UAV(Float, FLOAT, NativeClearColor)
 #undef NATIVE_CLEAR_UAV
 
 void STDMETHODCALLTYPE NativeContext::Dispatch(UINT x, UINT y, UINT z)
@@ -460,6 +478,7 @@ void STDMETHODCALLTYPE NativeContext::Method(ID3D11Buffer *buffer, UINT offset) 
         Record([=](NativeContext *context) { context->Method(retained.Get(), offset); }); \
         return; \
     } \
+    ApplyGuardRect(); \
     device->functions.pfn##Method(device->driver_device, args->handle, offset); \
 }
 NATIVE_INDIRECT(DispatchIndirect, 3)
@@ -569,5 +588,6 @@ void STDMETHODCALLTYPE NativeContext::DrawAuto()
         if (!recording_disabled) Record([](NativeContext *context) { context->DrawAuto(); });
         return;
     }
+    ApplyGuardRect();
     device->functions.pfnDrawAuto(device->driver_device);
 }

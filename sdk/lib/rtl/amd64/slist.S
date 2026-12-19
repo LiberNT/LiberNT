@@ -63,7 +63,7 @@ typedef union DECLSPEC_ALIGN(16) _SLIST_HEADER
 #define SLIST16A_DEPTH_MASK      HEX(000000000000FFFF)
 #define SLIST16A_DEPTH_INC       HEX(0000000000000001)
 #define SLIST16A_SEQUENCE_MASK   HEX(FFFFFFFFFFFF0000)
-#define SLIST16A_SEQUENCE_INC    HEX(0000000000010000)
+#define SLIST16A_SEQUENCE_INC    HEX(0000000000020000)
 #define SLIST16B_HEADERTYPE_MASK HEX(0000000000000001)
 #define SLIST16B_INIT_MASK       HEX(0000000000000002)
 #define SLIST16B_NEXTENTRY_MASK  HEX(FFFFFFFFFFFFFFF0)
@@ -191,9 +191,6 @@ GLOBAL_LABEL ExpInterlockedPopEntrySListFault16
 
     /* Set NewListHead.Next = ListHead->NextEntry->Next */
     mov rcx, [r9]
-
-    /* Set NewListHead.HeaderType = 1 and  NewListHead.Init = 1 */
-    or rcx, (SLIST16B_HEADERTYPE_MASK OR SLIST16B_INIT_MASK)
 
     /* Copy Depth and Sequence number and adjust Depth */
     lea rbx, [rax - SLIST16A_DEPTH_INC]
@@ -326,9 +323,6 @@ FUNC RtlInterlockedPushEntrySList16
     /* Set NewListHead.NextEntry = ListEntry */
     mov rcx, rdx
 
-    /* Set NewListHead.HeaderType = 1 and NewListHead.Init = 1 */
-    or rcx, (SLIST16B_HEADERTYPE_MASK OR SLIST16B_INIT_MASK)
-
     /* Set rdx = ListHead->Region */
     mov rdx, [r8 + 8]
 
@@ -423,11 +417,12 @@ RtlInterlockedFlushSList16:
     /* Load ListHead into r8, as we need rcx for the exchange */
     mov r8, rcx
 
-    /* Initialize an ampty NewListHead in rcx:rbx */
-    xor rbx, rbx
-    mov rcx, (SLIST16B_HEADERTYPE_MASK OR SLIST16B_INIT_MASK)
+    /* The emptied NewListHead in rcx:rbx keeps the sequence number */
+    xor rcx, rcx
 
 RtlInterlockedFlushSListLoop16:
+    mov rbx, SLIST16A_SEQUENCE_MASK
+    and rbx, rax
 
     /* If [r8] equals rdx:rax, exchange it with rcx:rbx */
     lock cmpxchg16b [r8]

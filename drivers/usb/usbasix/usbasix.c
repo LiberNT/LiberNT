@@ -1176,13 +1176,13 @@ AsixRxComplete(
     }
 
     IoFreeIrp(Irp);
-    AsixDecrementPendingIo(Adapter);
 
     if (!Adapter->Halting && !Adapter->Paused)
     {
         KeInsertQueueDpc(&Adapter->RxResubmitDpc, NULL, NULL);
     }
 
+    AsixDecrementPendingIo(Adapter);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
@@ -1223,13 +1223,13 @@ AsixInterruptComplete(
     }
 
     IoFreeIrp(Irp);
-    AsixDecrementPendingIo(Adapter);
 
     if (!Adapter->Halting && !Adapter->Paused)
     {
         KeInsertQueueDpc(&Adapter->InterruptResubmitDpc, NULL, NULL);
     }
 
+    AsixDecrementPendingIo(Adapter);
     return STATUS_MORE_PROCESSING_REQUIRED;
 }
 
@@ -2058,12 +2058,10 @@ AsixMiniportHaltEx(
     }
 
     Adapter->Halting = TRUE;
+    KeFlushQueuedDpcs();
     AsixCancelPendingIo(Adapter, TRUE);
-
-    if (Adapter->PendingIoCount > 0)
-    {
-        KeWaitForSingleObject(&Adapter->RemoveEvent, Executive, KernelMode, FALSE, NULL);
-    }
+    KeWaitForSingleObject(&Adapter->RemoveEvent, Executive, KernelMode, FALSE, NULL);
+    KeFlushQueuedDpcs();
 
     if (Adapter->LowerDeviceObject)
     {

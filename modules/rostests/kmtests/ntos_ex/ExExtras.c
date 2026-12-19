@@ -23,26 +23,49 @@ TestFirmwareTables(VOID)
     ok_eq_hex(ExEnumerateSystemFirmwareTables(SIG('L', 'N', 'T', 'X'), NULL, 0, &Length), STATUS_NOT_IMPLEMENTED);
 }
 
+typedef struct _RCU_TEST_BLOCK
+{
+    EX_RCU_FREE_POOL_CONTEXT Free;
+    ULONG Data[16];
+} RCU_TEST_BLOCK, *PRCU_TEST_BLOCK;
+
+static
+VOID
+TestRcuReadLock(VOID)
+{
+    ok_irql(PASSIVE_LEVEL);
+    KeRcuReadLock();
+    ok_irql(DISPATCH_LEVEL);
+    KeRcuReadLock();
+    ok_irql(DISPATCH_LEVEL);
+    KeRcuReadUnlock();
+    ok_irql(DISPATCH_LEVEL);
+    KeRcuReadUnlock();
+    ok_irql(PASSIVE_LEVEL);
+
+    KeRcuSynchronize();
+    ok_irql(PASSIVE_LEVEL);
+}
+
 static
 VOID
 TestRcuFree(VOID)
 {
-    EX_RCU_FREE_POOL_CONTEXT *Context;
-    PVOID Block;
+    PRCU_TEST_BLOCK Block;
+    KIRQL Irql;
 
-    Context = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Context), 'cfTK');
-    Block = ExAllocatePoolZero(NonPagedPoolNx, 64, 'bfTK');
-    if (Context && Block)
-    {
-        KIRQL Irql;
+    Block = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*Block), 'bfTK');
+    ok(Block != NULL, "allocating the block failed\n");
+    if (!Block)
+        return;
 
-        KeRaiseIrql(DISPATCH_LEVEL, &Irql);
-        ExRcuFreePool(Context, Block);
-        KeLowerIrql(Irql);
-        KeRcuSynchronize();
-    }
-    else if (Block)
-        ExFreePoolWithTag(Block, 'bfTK');
+    KeRaiseIrql(DISPATCH_LEVEL, &Irql);
+    ExRcuFreePool(&Block->Free, Block);
+    ok_irql(DISPATCH_LEVEL);
+    KeLowerIrql(Irql);
+
+    KeRcuSynchronize();
+    ok_irql(PASSIVE_LEVEL);
 }
 
 START_TEST(ExExtrasRundownClassic)
@@ -72,6 +95,7 @@ START_TEST(ExExtrasFirmware)
 
 START_TEST(ExExtrasRcu)
 {
+    TestRcuReadLock();
     TestRcuFree();
 }
 

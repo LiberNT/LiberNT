@@ -1050,7 +1050,7 @@ SmpTranslateSystemPartitionInformation(VOID)
     }
     if (!NT_SUCCESS(Status))
     {
-#if (NTDDI_VERSION > NTDDI_WIN7SP1) || defined(__REACTOS__)
+#if (NTDDI_VERSION > NTDDI_WIN7SP1) || defined(__LIBERNT__)
         /* If we failed because no drive letter associated to the system
          * volume was found (none was assigned to it), fall back to using
          * the OS boot drive letter instead. Otherwise, fail altogether.
@@ -1182,8 +1182,8 @@ SmpCreateSecurityDescriptors(IN BOOLEAN InitialCall)
             SmpApiPortSacl = RtlAllocateHeap(SmpHeap, 0, SaclSize);
             ASSERT(SmpApiPortSacl);
             RtlCreateAcl(SmpApiPortSacl, SaclSize, ACL_REVISION);
-            RtlAddMandatoryAce(SmpApiPortSacl, ACL_REVISION, 0, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP,
-                               SYSTEM_MANDATORY_LABEL_ACE_TYPE, UntrustedSid);
+            RtlAddMandatoryAce(SmpApiPortSacl, ACL_REVISION, 0, UntrustedSid,
+                               SYSTEM_MANDATORY_LABEL_ACE_TYPE, SYSTEM_MANDATORY_LABEL_NO_WRITE_UP);
             Status = RtlSetSaclSecurityDescriptor(SmpApiPortSecurityDescriptor, TRUE, SmpApiPortSacl, FALSE);
             ASSERT(NT_SUCCESS(Status));
         }

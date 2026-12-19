@@ -62,11 +62,12 @@ typedef struct _RpcConnection_np
 {
     RpcConnection common;
     HANDLE pipe;
-    HANDLE listen_event;
+    BOOL listening;
     char *listen_pipe;
     IO_STATUS_BLOCK io_status;
     HANDLE event_cache;
     BOOL read_closed;
+    PSECURITY_DESCRIPTOR security;
 } RpcConnection_np;
 
 static RpcConnection *rpcrt4_conn_np_alloc(void)
@@ -88,7 +89,7 @@ static void release_np_event(RpcConnection_np *connection, HANDLE event)
         CloseHandle(event);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /**
  * @brief
  * Creates a security descriptor for RPC4 pipe
@@ -223,20 +224,6 @@ rpcrt4_create_pipe_security(PSECURITY_DESCRIPTOR *SecDesc)
         goto Quit;
     }
 
-    if (!SetSecurityDescriptorOwner(AbsSD, AdminsSid, FALSE))
-    {
-        ErrCode = GetLastError();
-        ERR("rpcrt4_create_pipe_security(): Failed to set SD owner (error %lu)\n", ErrCode);
-        goto Quit;
-    }
-
-    if (!SetSecurityDescriptorGroup(AbsSD, AdminsSid, FALSE))
-    {
-        ErrCode = GetLastError();
-        ERR("rpcrt4_create_pipe_security(): Failed to set SD group (error %lu)\n", ErrCode);
-        goto Quit;
-    }
-
     if (MakeSelfRelativeSD(AbsSD, NULL, &RelSDSize) ||
         (GetLastError() != ERROR_INSUFFICIENT_BUFFER))
     {
@@ -284,10 +271,34 @@ Quit:
 }
 #endif
 
+static PSECURITY_DESCRIPTOR rpcrt4_copy_security(void *security)
+{
+    PSECURITY_DESCRIPTOR copy;
+    DWORD size = 0;
+
+    if (!security || !IsValidSecurityDescriptor(security))
+        return NULL;
+    MakeSelfRelativeSD(security, NULL, &size);
+    if (size)
+    {
+        if (!(copy = HeapAlloc(GetProcessHeap(), 0, size)))
+            return NULL;
+        if (MakeSelfRelativeSD(security, copy, &size))
+            return copy;
+        HeapFree(GetProcessHeap(), 0, copy);
+        return NULL;
+    }
+    size = GetSecurityDescriptorLength(security);
+    if (!(copy = HeapAlloc(GetProcessHeap(), 0, size)))
+        return NULL;
+    memcpy(copy, security, size);
+    return copy;
+}
+
 static RPC_STATUS rpcrt4_conn_create_pipe(RpcConnection *conn)
 {
     RpcConnection_np *connection = (RpcConnection_np *) conn;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD ErrCode;
     SECURITY_ATTRIBUTES SecurityAttributes;
     PSECURITY_DESCRIPTOR PipeSecDesc = NULL;
@@ -295,16 +306,19 @@ static RPC_STATUS rpcrt4_conn_create_pipe(RpcConnection *conn)
 
     TRACE("listening on %s\n", connection->listen_pipe);
 
-#ifdef __REACTOS__
-    ErrCode = rpcrt4_create_pipe_security(&PipeSecDesc);
-    if (ErrCode != ERROR_SUCCESS)
+#ifdef __LIBERNT__
+    if (!connection->security)
     {
-        ERR("rpcrt4_conn_create_pipe(): Pipe security descriptor creation failed\n");
-        return RPC_S_CANT_CREATE_ENDPOINT;
+        ErrCode = rpcrt4_create_pipe_security(&PipeSecDesc);
+        if (ErrCode != ERROR_SUCCESS)
+        {
+            ERR("rpcrt4_conn_create_pipe(): Pipe security descriptor creation failed\n");
+            return RPC_S_CANT_CREATE_ENDPOINT;
+        }
     }
 
     SecurityAttributes.nLength = sizeof(SECURITY_ATTRIBUTES);
-    SecurityAttributes.lpSecurityDescriptor = PipeSecDesc;
+    SecurityAttributes.lpSecurityDescriptor = connection->security ? connection->security : PipeSecDesc;
     SecurityAttributes.bInheritHandle = FALSE;
 
     connection->pipe = CreateNamedPipeA(connection->listen_pipe, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
@@ -379,7 +393,7 @@ static RPC_STATUS rpcrt4_conn_open_pipe(RpcConnection *Connection, LPCSTR pname,
       }
       TRACE("connection failed, error=%lx\n", err);
       return RPC_S_SERVER_TOO_BUSY;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     } else if (err == ERROR_BAD_NETPATH) {
       TRACE("connection failed, error=%x\n", err);
       return RPC_S_SERVER_UNAVAILABLE;
@@ -405,11 +419,19 @@ static char *ncalrpc_pipe_name(const char *endpoint)
 {
   static const char prefix[] = "\\\\.\\pipe\\lrpc\\";
   char *pipe_name;
+  char *out;
 
   /* protseq=ncalrpc: supposed to use NT LPC ports,
    * but we'll implement it with named pipes for now */
   pipe_name = I_RpcAllocate(sizeof(prefix) + strlen(endpoint));
-  strcat(strcpy(pipe_name, prefix), endpoint);
+  if (!pipe_name)
+    return NULL;
+  out = strcpy(pipe_name, prefix) + sizeof(prefix) - 1;
+  /* WaitNamedPipe never finds a name with an empty component, though the pipe is created under the collapsed name. */
+  for (; *endpoint; endpoint++)
+    if (*endpoint != '\\' || out[-1] != '\\')
+      *out++ = *endpoint;
+  *out = 0;
   return pipe_name;
 }
 
@@ -430,7 +452,7 @@ static RPC_STATUS rpcrt4_ncalrpc_open(RpcConnection* Connection)
   return r;
 }
 
-static RPC_STATUS rpcrt4_protseq_ncalrpc_open_endpoint(RpcServerProtseq* protseq, const char *endpoint)
+static RPC_STATUS rpcrt4_protseq_ncalrpc_open_endpoint(RpcServerProtseq* protseq, const char *endpoint, void *security)
 {
   RPC_STATUS r;
   RpcConnection *Connection;
@@ -452,6 +474,7 @@ static RPC_STATUS rpcrt4_protseq_ncalrpc_open_endpoint(RpcServerProtseq* protseq
       return r;
 
   ((RpcConnection_np*)Connection)->listen_pipe = ncalrpc_pipe_name(Connection->Endpoint);
+  ((RpcConnection_np*)Connection)->security = rpcrt4_copy_security(security);
   r = rpcrt4_conn_create_pipe(Connection);
 
   EnterCriticalSection(&protseq->cs);
@@ -462,13 +485,13 @@ static RPC_STATUS rpcrt4_protseq_ncalrpc_open_endpoint(RpcServerProtseq* protseq
   return r;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static char *ncacn_pipe_name(const char *server, const char *endpoint)
 #else
 static char *ncacn_pipe_name(const char *endpoint)
 #endif
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   static const char prefix[] = "\\\\";
   static const char local[] = ".";
   char ComputerName[MAX_COMPUTERNAME_LENGTH + 1];
@@ -478,7 +501,7 @@ static char *ncacn_pipe_name(const char *endpoint)
 #endif
   char *pipe_name;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (server != NULL && *server != 0)
   {
     /* Trim any leading UNC server prefix. */
@@ -500,7 +523,7 @@ static char *ncacn_pipe_name(const char *endpoint)
 #endif
 
   /* protseq=ncacn_np: named pipes */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   pipe_name = I_RpcAllocate(sizeof(prefix) + strlen(server) + strlen(endpoint));
   strcpy(pipe_name, prefix);
   strcat(pipe_name, server);
@@ -522,7 +545,7 @@ static RPC_STATUS rpcrt4_ncacn_np_open(RpcConnection* Connection)
   if (npc->pipe)
     return RPC_S_OK;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   pname = ncacn_pipe_name(Connection->NetworkAddr, Connection->Endpoint);
 #else
   pname = ncacn_pipe_name(Connection->Endpoint);
@@ -533,7 +556,7 @@ static RPC_STATUS rpcrt4_ncacn_np_open(RpcConnection* Connection)
   return r;
 }
 
-static RPC_STATUS rpcrt4_protseq_ncacn_np_open_endpoint(RpcServerProtseq *protseq, const char *endpoint)
+static RPC_STATUS rpcrt4_protseq_ncacn_np_open_endpoint(RpcServerProtseq *protseq, const char *endpoint, void *security)
 {
   RPC_STATUS r;
   RpcConnection *Connection;
@@ -554,11 +577,12 @@ static RPC_STATUS rpcrt4_protseq_ncacn_np_open_endpoint(RpcServerProtseq *protse
   if (r != RPC_S_OK)
     return r;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   ((RpcConnection_np*)Connection)->listen_pipe = ncacn_pipe_name(NULL, Connection->Endpoint);
 #else
   ((RpcConnection_np*)Connection)->listen_pipe = ncacn_pipe_name(Connection->Endpoint);
 #endif
+  ((RpcConnection_np*)Connection)->security = rpcrt4_copy_security(security);
   r = rpcrt4_conn_create_pipe(Connection);
 
   EnterCriticalSection(&protseq->cs);
@@ -576,7 +600,7 @@ static void rpcrt4_conn_np_handoff(RpcConnection_np *old_npc, RpcConnection_np *
 
     new_npc->pipe = old_npc->pipe;
     old_npc->pipe = 0;
-    assert(!old_npc->listen_event);
+    assert(!old_npc->listening);
 }
 
 static RPC_STATUS rpcrt4_ncacn_np_handoff(RpcConnection *old_conn, RpcConnection *new_conn)
@@ -609,7 +633,7 @@ static RPC_STATUS rpcrt4_ncacn_np_is_server_listening(const char *endpoint)
   char *pipe_name;
   RPC_STATUS status;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   pipe_name = ncacn_pipe_name(NULL, endpoint);
 #else
   pipe_name = ncacn_pipe_name(endpoint);
@@ -714,15 +738,16 @@ static int rpcrt4_conn_np_close(RpcConnection *conn)
         CloseHandle(connection->pipe);
         connection->pipe = 0;
     }
-    if (connection->listen_event)
-    {
-        CloseHandle(connection->listen_event);
-        connection->listen_event = 0;
-    }
+    connection->listening = FALSE;
     if (connection->event_cache)
     {
         CloseHandle(connection->event_cache);
         connection->event_cache = 0;
+    }
+    if (connection->security)
+    {
+        HeapFree(GetProcessHeap(), 0, connection->security);
+        connection->security = NULL;
     }
     return 0;
 }
@@ -860,7 +885,7 @@ static RPC_STATUS rpcrt4_ncacn_np_parse_top_of_tower(const unsigned char *tower_
     return RPC_S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL RPCRT4_IsClientLocal(RpcConnection *Connection)
 {
   WCHAR name[MAX_COMPUTERNAME_LENGTH + 1];
@@ -920,13 +945,17 @@ typedef struct _RpcServerProtseq_np
 {
     RpcServerProtseq common;
     HANDLE mgr_event;
+    HANDLE listen_event;
 } RpcServerProtseq_np;
 
 static RpcServerProtseq *rpcrt4_protseq_np_alloc(void)
 {
     RpcServerProtseq_np *ps = calloc(1, sizeof(*ps));
     if (ps)
+    {
         ps->mgr_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        ps->listen_event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    }
     return &ps->common;
 }
 
@@ -936,66 +965,76 @@ static void rpcrt4_protseq_np_signal_state_changed(RpcServerProtseq *protseq)
     SetEvent(npps->mgr_event);
 }
 
+static BOOL rpcrt4_np_listen_completed(RpcConnection_np *conn)
+{
+    return conn->listening && *(volatile NTSTATUS *)&conn->io_status.Status != STATUS_PENDING;
+}
+
 static void *rpcrt4_protseq_np_get_wait_array(RpcServerProtseq *protseq, void *prev_array, unsigned int *count)
 {
     HANDLE *objs = prev_array;
     RpcConnection_np *conn;
     RpcServerProtseq_np *npps = CONTAINING_RECORD(protseq, RpcServerProtseq_np, common);
+    BOOL completed = FALSE;
+
+    if (!npps->listen_event)
+        return NULL;
 
     EnterCriticalSection(&protseq->cs);
 
-    /* open and count connections */
-    *count = 1;
     LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_np, common.protseq_entry)
     {
+        NTSTATUS status;
+
         if (!conn->pipe && rpcrt4_conn_create_pipe(&conn->common) != RPC_S_OK)
             continue;
-        if (!conn->listen_event)
+        if (conn->listening)
+            continue;
+
+        conn->io_status.Status = STATUS_PENDING;
+        status = NtFsControlFile(conn->pipe, npps->listen_event, NULL, NULL, &conn->io_status, FSCTL_PIPE_LISTEN,
+                                 NULL, 0, NULL, 0);
+        switch (status)
         {
-            NTSTATUS status;
-            HANDLE event;
-
-            event = get_np_event(conn);
-            if (!event)
-                continue;
-
-            status = NtFsControlFile(conn->pipe, event, NULL, NULL, &conn->io_status, FSCTL_PIPE_LISTEN, NULL, 0, NULL, 0);
-            switch (status)
-            {
-            case STATUS_SUCCESS:
-            case STATUS_PIPE_CONNECTED:
-                conn->io_status.Status = status;
-                SetEvent(event);
-                break;
-            case STATUS_PENDING:
-                break;
-            default:
-                ERR("pipe listen error %lx\n", status);
-                continue;
-            }
-
-            conn->listen_event = event;
+        case STATUS_SUCCESS:
+        case STATUS_PIPE_CONNECTED:
+            conn->io_status.Status = status;
+            break;
+        case STATUS_PENDING:
+            break;
+        default:
+            ERR("pipe listen error %lx\n", status);
+            continue;
         }
-        (*count)++;
+
+        conn->listening = TRUE;
     }
 
-    /* make array of connections */
-    objs = realloc(objs, *count * sizeof(HANDLE));
+    /* Starting a listen clears the shared event, so raise it again for any listen that already finished. */
+    LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_np, common.protseq_entry)
+    {
+        if (rpcrt4_np_listen_completed(conn))
+        {
+            completed = TRUE;
+            break;
+        }
+    }
+    if (completed)
+        SetEvent(npps->listen_event);
+
+    LeaveCriticalSection(&protseq->cs);
+
+    if (!objs)
+        objs = malloc(2 * sizeof(HANDLE));
     if (!objs)
     {
         ERR("couldn't allocate objs\n");
-        LeaveCriticalSection(&protseq->cs);
         return NULL;
     }
 
     objs[0] = npps->mgr_event;
-    *count = 1;
-    LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_np, common.protseq_entry)
-    {
-        if (conn->listen_event)
-            objs[(*count)++] = conn->listen_event;
-    }
-    LeaveCriticalSection(&protseq->cs);
+    objs[1] = npps->listen_event;
+    *count = 2;
     return objs;
 }
 
@@ -1006,14 +1045,18 @@ static void rpcrt4_protseq_np_free_wait_array(RpcServerProtseq *protseq, void *a
 
 static int rpcrt4_protseq_np_wait_for_new_connection(RpcServerProtseq *protseq, unsigned int count, void *wait_array)
 {
-    HANDLE b_handle;
+    RpcServerProtseq_np *npps = CONTAINING_RECORD(protseq, RpcServerProtseq_np, common);
     HANDLE *objs = wait_array;
-    DWORD res;
     RpcConnection *cconn = NULL;
     RpcConnection_np *conn;
+    BOOL more = FALSE;
+    DWORD res;
 
     if (!objs)
         return -1;
+
+    assert(count == 2);
+    assert(objs[1] == npps->listen_event);
 
     do
     {
@@ -1026,38 +1069,39 @@ static int rpcrt4_protseq_np_wait_for_new_connection(RpcServerProtseq *protseq, 
 
     if (res == WAIT_OBJECT_0)
         return 0;
-    else if (res == WAIT_FAILED)
+    if (res != WAIT_OBJECT_0 + 1)
     {
         ERR("wait failed with error %ld\n", GetLastError());
         return -1;
     }
-    else
+
+    ResetEvent(npps->listen_event);
+
+    EnterCriticalSection(&protseq->cs);
+    LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_np, common.protseq_entry)
     {
-        b_handle = objs[res - WAIT_OBJECT_0];
-        /* find which connection got a RPC */
-        EnterCriticalSection(&protseq->cs);
-        LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_np, common.protseq_entry)
+        if (!rpcrt4_np_listen_completed(conn))
+            continue;
+
+        if (cconn)
         {
-            if (b_handle == conn->listen_event)
-            {
-                release_np_event(conn, conn->listen_event);
-                conn->listen_event = NULL;
-                if (conn->io_status.Status == STATUS_SUCCESS || conn->io_status.Status == STATUS_PIPE_CONNECTED)
-                    cconn = rpcrt4_spawn_connection(&conn->common);
-                else
-                    ERR("listen failed %lx\n", conn->io_status.Status);
-                break;
-            }
+            more = TRUE;
+            break;
         }
-        LeaveCriticalSection(&protseq->cs);
-        if (!cconn)
-        {
-            ERR("failed to locate connection for handle %p\n", b_handle);
-            return -1;
-        }
-        RPCRT4_new_client(cconn);
-        return 1;
+
+        conn->listening = FALSE;
+        if (conn->io_status.Status == STATUS_SUCCESS || conn->io_status.Status == STATUS_PIPE_CONNECTED)
+            cconn = rpcrt4_spawn_connection(&conn->common);
+        else
+            ERR("listen failed %lx\n", conn->io_status.Status);
     }
+    if (more)
+        SetEvent(npps->listen_event);
+    LeaveCriticalSection(&protseq->cs);
+
+    if (cconn)
+        RPCRT4_new_client(cconn);
+    return 1;
 }
 
 static size_t rpcrt4_ncalrpc_get_top_of_tower(unsigned char *tower_data,
@@ -1232,7 +1276,7 @@ static size_t rpcrt4_ip_tcp_get_top_of_tower(unsigned char *tower_data,
     hints.ai_canonname      = NULL;
     hints.ai_next           = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static BOOL wsa_inited;
     if (!wsa_inited)
     {
@@ -1514,7 +1558,7 @@ static RPC_STATUS rpcrt4_ncacn_ip_tcp_open(RpcConnection* Connection)
   return RPC_S_SERVER_UNAVAILABLE;
 }
 
-static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *protseq, const char *endpoint)
+static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *protseq, const char *endpoint, void *security)
 {
     RPC_STATUS status = RPC_S_CANT_CREATE_ENDPOINT;
     int sock;
@@ -1575,7 +1619,7 @@ static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *pr
             continue;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (ai_cur->ai_family == AF_INET6)
         {
             int v6only = 0;
@@ -1676,7 +1720,7 @@ static RPC_STATUS rpcrt4_protseq_ncacn_ip_tcp_open_endpoint(RpcServerProtseq *pr
 static RPC_STATUS rpcrt4_conn_tcp_handoff(RpcConnection *old_conn, RpcConnection *new_conn)
 {
   int ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   /* The dual-stack listener reports IPv4 clients as IPv4-mapped IPv6 addresses */
   struct sockaddr_storage address;
 #else
@@ -1822,6 +1866,7 @@ typedef struct _RpcServerProtseq_sock
 {
     RpcServerProtseq common;
     HANDLE mgr_event;
+    HANDLE accept_event;
 } RpcServerProtseq_sock;
 
 static RpcServerProtseq *rpcrt4_protseq_sock_alloc(void)
@@ -1839,6 +1884,7 @@ static RpcServerProtseq *rpcrt4_protseq_sock_alloc(void)
             wsa_inited = TRUE;
         }
         ps->mgr_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+        ps->accept_event = CreateEventW(NULL, TRUE, FALSE, NULL);
     }
     return &ps->common;
 }
@@ -1855,42 +1901,28 @@ static void *rpcrt4_protseq_sock_get_wait_array(RpcServerProtseq *protseq, void 
     RpcConnection_tcp *conn;
     RpcServerProtseq_sock *sockps = CONTAINING_RECORD(protseq, RpcServerProtseq_sock, common);
 
-    EnterCriticalSection(&protseq->cs);
+    if (!sockps->accept_event)
+        return NULL;
 
-    /* open and count connections */
-    *count = 1;
+    EnterCriticalSection(&protseq->cs);
     LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_tcp, common.protseq_entry)
     {
-        if (conn->sock != -1)
-            (*count)++;
+        if (conn->sock != -1 && WSAEventSelect(conn->sock, sockps->accept_event, FD_ACCEPT) == SOCKET_ERROR)
+            ERR("WSAEventSelect() failed with error %d\n", WSAGetLastError());
     }
+    LeaveCriticalSection(&protseq->cs);
 
-    /* make array of connections */
-    objs = realloc(objs, *count * sizeof(HANDLE));
+    if (!objs)
+        objs = malloc(2 * sizeof(HANDLE));
     if (!objs)
     {
         ERR("couldn't allocate objs\n");
-        LeaveCriticalSection(&protseq->cs);
         return NULL;
     }
 
     objs[0] = sockps->mgr_event;
-    *count = 1;
-    LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_tcp, common.protseq_entry)
-    {
-        if (conn->sock != -1)
-        {
-            int res = WSAEventSelect(conn->sock, conn->sock_event, FD_ACCEPT);
-            if (res == SOCKET_ERROR)
-                ERR("WSAEventSelect() failed with error %d\n", WSAGetLastError());
-            else
-            {
-                objs[*count] = conn->sock_event;
-                (*count)++;
-            }
-        }
-    }
-    LeaveCriticalSection(&protseq->cs);
+    objs[1] = sockps->accept_event;
+    *count = 2;
     return objs;
 }
 
@@ -1901,14 +1933,18 @@ static void rpcrt4_protseq_sock_free_wait_array(RpcServerProtseq *protseq, void 
 
 static int rpcrt4_protseq_sock_wait_for_new_connection(RpcServerProtseq *protseq, unsigned int count, void *wait_array)
 {
-    HANDLE b_handle;
+    RpcServerProtseq_sock *sockps = CONTAINING_RECORD(protseq, RpcServerProtseq_sock, common);
     HANDLE *objs = wait_array;
-    DWORD res;
-    RpcConnection *cconn = NULL;
+    RpcConnection **cconns;
     RpcConnection_tcp *conn;
+    unsigned int i, accepted = 0, listeners = 0;
+    DWORD res;
 
     if (!objs)
         return -1;
+
+    assert(count == 2);
+    assert(objs[1] == sockps->accept_event);
 
     do
     {
@@ -1921,32 +1957,50 @@ static int rpcrt4_protseq_sock_wait_for_new_connection(RpcServerProtseq *protseq
 
     if (res == WAIT_OBJECT_0)
         return 0;
-    if (res == WAIT_FAILED)
+    if (res != WAIT_OBJECT_0 + 1)
     {
         ERR("wait failed with error %ld\n", GetLastError());
         return -1;
     }
 
-    b_handle = objs[res - WAIT_OBJECT_0];
+    ResetEvent(sockps->accept_event);
 
-    /* find which connection got a RPC */
     EnterCriticalSection(&protseq->cs);
     LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_tcp, common.protseq_entry)
+        listeners++;
+    cconns = malloc((listeners ? listeners : 1) * sizeof(*cconns));
+    if (!cconns)
     {
-        if (b_handle == conn->sock_event)
-        {
-            cconn = rpcrt4_spawn_connection(&conn->common);
-            break;
-        }
-    }
-    LeaveCriticalSection(&protseq->cs);
-    if (!cconn)
-    {
-        ERR("failed to locate connection for handle %p\n", b_handle);
+        LeaveCriticalSection(&protseq->cs);
+        ERR("couldn't allocate connections\n");
         return -1;
     }
 
-    RPCRT4_new_client(cconn);
+    /* Reading the network events clears them, and FD_ACCEPT comes back only after accept(): take every listener that reported one. */
+    LIST_FOR_EACH_ENTRY(conn, &protseq->listeners, RpcConnection_tcp, common.protseq_entry)
+    {
+        WSANETWORKEVENTS events;
+
+        if (conn->sock == -1)
+            continue;
+        if (WSAEnumNetworkEvents(conn->sock, NULL, &events) == SOCKET_ERROR)
+        {
+            ERR("WSAEnumNetworkEvents() failed with error %d\n", WSAGetLastError());
+            continue;
+        }
+        if (!(events.lNetworkEvents & FD_ACCEPT))
+            continue;
+
+        assert(accepted < listeners);
+        cconns[accepted] = rpcrt4_spawn_connection(&conn->common);
+        if (cconns[accepted])
+            accepted++;
+    }
+    LeaveCriticalSection(&protseq->cs);
+
+    for (i = 0; i < accepted; i++)
+        RPCRT4_new_client(cconns[i]);
+    free(cconns);
     return 1;
 }
 

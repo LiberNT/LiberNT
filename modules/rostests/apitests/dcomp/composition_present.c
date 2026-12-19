@@ -29,6 +29,13 @@ IsRed(
     return GetRValue(Color) >= 200 && GetGValue(Color) <= 60 && GetBValue(Color) <= 60;
 }
 
+static BOOL
+IsGreen(
+    _In_ COLORREF Color)
+{
+    return GetGValue(Color) >= 200 && GetRValue(Color) <= 60 && GetBValue(Color) <= 60;
+}
+
 static COLORREF
 ScreenPixel(
     _In_ HWND Window,
@@ -67,6 +74,7 @@ Pump(
 START_TEST(composition_present)
 {
     static const float Red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    static const float Green[4] = {0.0f, 1.0f, 0.0f, 1.0f};
     DXGI_SWAP_CHAIN_DESC1 Desc = {0};
     PDCOMPOSITIONCREATEDEVICE CreateComposition;
     PD3D11CREATEDEVICE CreateDevice;
@@ -84,7 +92,9 @@ START_TEST(composition_present)
     HMODULE D3d11, Dcomp;
     COLORREF Inside, Outside;
     HWND Window;
+    DWORD Start, Elapsed;
     HRESULT hr;
+    int i;
 
     D3d11 = LoadLibraryW(L"d3d11.dll");
     Dcomp = LoadLibraryW(L"dcomp.dll");
@@ -174,6 +184,23 @@ START_TEST(composition_present)
         Outside = ScreenPixel(Window, VISUAL_X + VISUAL_WIDTH + 20, VISUAL_Y + VISUAL_HEIGHT + 20);
         ok(IsRed(Inside), "visual pixel is %#lx\n", Inside);
         ok(!IsRed(Outside), "pixel outside the visual is %#lx\n", Outside);
+
+        /* Later frames need no commit: each one is shown, and its buffer comes back for the next. */
+        for (i = 0; i < 8; ++i)
+        {
+            ID3D11DeviceContext_ClearRenderTargetView(Context, View, Green);
+            Start = GetTickCount();
+            hr = IDXGISwapChain1_Present(SwapChain, 1, 0);
+            Elapsed = GetTickCount() - Start;
+            ok(hr == S_OK, "Present %d without a commit failed, hr %#lx\n", i, hr);
+            ok(Elapsed < 1000, "Present %d without a commit took %lu ms\n", i, Elapsed);
+            if (FAILED(hr))
+                break;
+            Pump(50);
+        }
+        Pump(500);
+        Inside = ScreenPixel(Window, VISUAL_X + VISUAL_WIDTH / 2, VISUAL_Y + VISUAL_HEIGHT / 2);
+        ok(IsGreen(Inside), "visual pixel after presents without a commit is %#lx\n", Inside);
     }
 
     if (Visual)

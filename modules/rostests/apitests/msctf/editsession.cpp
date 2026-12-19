@@ -251,6 +251,59 @@ static void TestNested(void)
     Fixture_Done(&fixture);
 }
 
+static void TestNestedDontCare(void)
+{
+    static const struct
+    {
+        DWORD outer;
+        DWORD inner;
+        HRESULT session;
+        ULONG calls;
+    } tests[] =
+    {
+        { TF_ES_READWRITE, TF_ES_READWRITE, S_OK, 1 },
+        { TF_ES_READWRITE, TF_ES_READ, S_OK, 1 },
+        { TF_ES_READ, TF_ES_READ, S_OK, 1 },
+        { TF_ES_READ, TF_ES_READWRITE, TF_S_ASYNC, 0 },
+    };
+    TSF_FIXTURE fixture;
+    CTestEditSession *pOuter;
+    NESTED nested;
+    HRESULT hr, hrSession;
+    ULONG i;
+
+    for (i = 0; i < _countof(tests); i++)
+    {
+        winetest_push_context("test %lu", i);
+        if (!Fixture_Init(&fixture, L"abc"))
+        {
+            Fixture_Done(&fixture);
+            winetest_pop_context();
+            return;
+        }
+        ZeroMemory(&nested, sizeof(nested));
+        nested.pFixture = &fixture;
+        nested.pInner = new CTestEditSession(NULL, NULL);
+        nested.dwInnerFlags = TF_ES_ASYNCDONTCARE | tests[i].inner;
+        pOuter = new CTestEditSession(NestedSession, &nested);
+
+        hr = Request(&fixture, pOuter, TF_ES_SYNC | tests[i].outer, &hrSession);
+        ok_hr(hr, S_OK);
+        ok_hr(hrSession, S_OK);
+        ok_hr(nested.hrCall, S_OK);
+        ok_hr(nested.hrSession, tests[i].session);
+        ok_long(nested.cInnerCallsDuring, tests[i].calls);
+        PumpMessages();
+        fixture.pStore->GrantPending();
+        ok_long(nested.pInner->m_cCalls, 1);
+
+        pOuter->Release();
+        nested.pInner->Release();
+        Fixture_Done(&fixture);
+        winetest_pop_context();
+    }
+}
+
 static void TestQueueOrder(void)
 {
     TSF_FIXTURE fixture;
@@ -326,6 +379,7 @@ START_TEST(editsession)
     TestQueuedRefused(LOCK_REFUSE_SESSION_ERROR);
     TestQueuedRefused(LOCK_FAIL_CALL);
     TestNested();
+    TestNestedDontCare();
     TestQueueOrder();
     TestReadOnly();
     CoUninitialize();

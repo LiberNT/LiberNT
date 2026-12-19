@@ -415,6 +415,11 @@ ExFatRenameDescendants(
         }
 
         SuffixLength = WalkFcb->PathName.Length - OldPath->Length;
+        if (Fcb->PathName.Length + SuffixLength > MAXUSHORT - sizeof(WCHAR))
+        {
+            WalkFcb->DeleteCompleted = TRUE;
+            continue;
+        }
         NewChildPath.Length = Fcb->PathName.Length + (USHORT)SuffixLength;
         NewChildPath.MaximumLength = NewChildPath.Length;
         NewChildPath.Buffer = ExAllocatePoolWithTag(NonPagedPool,
@@ -463,13 +468,15 @@ ExFatSetRenameInformation(
     BOOLEAN SamePathExactly;
     BOOLEAN SamePathAnyCase;
     USHORT PrefixLength;
+    ULONG NewLength;
     BOOLEAN UnlinkTarget = FALSE;
     BOOLEAN RootParent;
 
     OldPath.Buffer = NULL;
     if (Length < sizeof(FILE_RENAME_INFORMATION) ||
         !RenameInfo->FileNameLength ||
-        (RenameInfo->FileNameLength & 1))
+        (RenameInfo->FileNameLength & 1) ||
+        RenameInfo->FileNameLength > Length - FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName))
     {
         return STATUS_INVALID_PARAMETER;
     }
@@ -491,6 +498,8 @@ ExFatSetRenameInformation(
     }
     else
     {
+        if (RenameInfo->FileNameLength > FF_MAX_LFN * sizeof(WCHAR))
+            return STATUS_OBJECT_NAME_INVALID;
         ExFatSplitPath(&Fcb->PathName, &NewParent, &NewLeaf);
         NewLeaf.Buffer = RenameInfo->FileName;
         NewLeaf.Length = (USHORT)RenameInfo->FileNameLength;
@@ -505,8 +514,11 @@ ExFatSetRenameInformation(
     }
 
     RootParent = ExFatIsRootPath(&NewParent);
-    NewPath.Length = (RootParent ? sizeof(WCHAR) : NewParent.Length + sizeof(WCHAR)) +
-                     NewLeaf.Length;
+    NewLength = (RootParent ? sizeof(WCHAR) : NewParent.Length + sizeof(WCHAR)) +
+                NewLeaf.Length;
+    if (NewLength > MAXUSHORT - sizeof(WCHAR))
+        return STATUS_NAME_TOO_LONG;
+    NewPath.Length = (USHORT)NewLength;
     NewPath.MaximumLength = NewPath.Length;
     NewPath.Buffer = ExAllocatePoolWithTag(NonPagedPool,
                                            NewPath.Length,
@@ -678,6 +690,7 @@ ExFatSetInformation(
     PVOID Buffer = Irp->AssociatedIrp.SystemBuffer;
     ULONG Length = Stack->Parameters.SetFile.Length;
     FILE_INFORMATION_CLASS InfoClass;
+    BOOLEAN NeedsVolume;
     NTSTATUS Status;
 
     if (DeviceObject == ExFatGlobalData->DeviceObject || !FileObject || !Buffer)
@@ -693,11 +706,16 @@ ExFatSetInformation(
 
     /*
      * Renaming walks the FCB list and the directory indexes, so it needs the
-     * volume before the file. Everything else takes the file alone; the one
-     * piece of shared state an attribute change touches is refreshed after
-     * the file is released, so the volume is never held across FatFs I/O.
+     * volume before the file. Deleting and resizing can close an unused image
+     * of the file, and the close takes the volume. Everything else takes the
+     * file alone; the one piece of shared state an attribute change touches is
+     * refreshed after the file is released.
      */
-    if (InfoClass == FileRenameInformation)
+    NeedsVolume = (InfoClass == FileRenameInformation ||
+                   InfoClass == FileDispositionInformation ||
+                   InfoClass == FileEndOfFileInformation ||
+                   InfoClass == FileAllocationInformation);
+    if (NeedsVolume)
         ExAcquireResourceExclusiveLite(&Fcb->Vcb->Resource, TRUE);
     ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
     switch (InfoClass)
@@ -794,14 +812,12 @@ ExFatSetInformation(
             break;
     }
     ExReleaseResourceLite(&Fcb->MainResource);
-    if (InfoClass == FileRenameInformation)
-    {
+    if (NeedsVolume)
         ExReleaseResourceLite(&Fcb->Vcb->Resource);
-    }
-    else if (NT_SUCCESS(Status) &&
-             (InfoClass == FileBasicInformation ||
-              InfoClass == FileEndOfFileInformation ||
-              InfoClass == FileAllocationInformation))
+    if (NT_SUCCESS(Status) &&
+        (InfoClass == FileBasicInformation ||
+         InfoClass == FileEndOfFileInformation ||
+         InfoClass == FileAllocationInformation))
     {
         /* Publish the new attributes/size to the parent's index. */
         ExFatCommitFcbMetadata(Fcb);

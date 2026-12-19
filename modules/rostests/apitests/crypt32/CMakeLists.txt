@@ -21,8 +21,11 @@ list(APPEND SOURCE
     OtherName.c
     RevocationTimeout.c
     RootProgram.c
+    SerializedStore.c
     StrToName.c
     SystemStoreCa.c
+    SystemStoreLowIntegrity.c
+    SystemStoreReadOnly.c
     SystemStoreService.c
     testlist.c)
 

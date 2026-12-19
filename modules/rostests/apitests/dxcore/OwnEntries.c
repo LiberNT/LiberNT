@@ -8,6 +8,7 @@
 #define WIN32_NO_STATUS
 #define COBJMACROS
 #include <apitest.h>
+#include <wingdi.h>
 #include <winuser.h>
 #include <ntstatus.h>
 #include <unknwn.h>
@@ -32,11 +33,21 @@ static NTSTATUS CallPin(ARGS_PROC Proc, D3DKMT_HANDLE hDevice, UINT Count, D3DKM
 static BOOL OpenDevice(D3DKMT_HANDLE *hAdapter, D3DKMT_HANDLE *hDevice)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
+    DISPLAY_DEVICEW Display;
+    DWORD Index;
     D3DKMT_CREATEDEVICE Create;
     D3DKMT_CLOSEADAPTER Close;
 
     ZeroMemory(&Open, sizeof(Open));
-    lstrcpyW(Open.DeviceName, L"\\\\.\\DISPLAY1");
+    Display.cb = sizeof(Display);
+    for (Index = 0; EnumDisplayDevicesW(NULL, Index, &Display, 0); ++Index)
+    {
+        if (Display.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE)
+        {
+            lstrcpynW(Open.DeviceName, Display.DeviceName, ARRAYSIZE(Open.DeviceName));
+            break;
+        }
+    }
     if (D3DKMTOpenAdapterFromGdiDisplayName(&Open) != STATUS_SUCCESS)
         return FALSE;
     ZeroMemory(&Create, sizeof(Create));

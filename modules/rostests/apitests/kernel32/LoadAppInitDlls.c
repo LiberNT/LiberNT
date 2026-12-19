@@ -24,13 +24,14 @@ typedef struct _SAVED_VALUE
 } SAVED_VALUE, *PSAVED_VALUE;
 
 static
-VOID
+BOOL
 SaveValue(
     _In_ HKEY Key,
     _Inout_ PSAVED_VALUE Value)
 {
     Value->Size = sizeof(Value->Data);
     Value->Error = RegQueryValueExW(Key, Value->Name, NULL, &Value->Type, Value->Data, &Value->Size);
+    return Value->Error == ERROR_SUCCESS || Value->Error == ERROR_FILE_NOT_FOUND;
 }
 
 static
@@ -47,6 +48,17 @@ RestoreValue(
         Error = RegDeleteValueW(Key, Value->Name);
     ok(Error == ERROR_SUCCESS || (Value->Error != ERROR_SUCCESS && Error == ERROR_FILE_NOT_FOUND),
        "Restoring %S failed with %ld\n", Value->Name, Error);
+}
+
+static
+BOOL
+IsSecureBootEnabled(VOID)
+{
+    DWORD Enabled = 0, Size = sizeof(Enabled);
+
+    return RegGetValueW(HKEY_LOCAL_MACHINE, L"SYSTEM\\CurrentControlSet\\Control\\SecureBoot\\State",
+                        L"UEFISecureBootEnabled", RRF_RT_REG_DWORD, NULL, &Enabled, &Size) == ERROR_SUCCESS &&
+           Enabled != 0;
 }
 
 static
@@ -138,6 +150,7 @@ START_TEST(LoadAppInitDlls)
     WCHAR ExePath[MAX_PATH], DllPath[MAX_PATH], ShortPath[MAX_PATH], List[MAX_PATH + 16];
     PWSTR Slash;
     char **Arguments;
+    DWORD Length;
     ULONG Index;
     LONG Error;
     HKEY Key;
@@ -152,7 +165,17 @@ START_TEST(LoadAppInitDlls)
         return;
     }
 
-    GetModuleFileNameW(NULL, ExePath, RTL_NUMBER_OF(ExePath));
+    if (IsSecureBootEnabled())
+    {
+        skip("Secure Boot is on, which turns AppInit_DLLs off\n");
+        return;
+    }
+    Length = GetModuleFileNameW(NULL, ExePath, RTL_NUMBER_OF(ExePath));
+    if (Length == 0 || Length >= RTL_NUMBER_OF(ExePath))
+    {
+        skip("The path of this program is not usable, length %lu (%lu)\n", Length, GetLastError());
+        return;
+    }
     StringCchCopyW(DllPath, RTL_NUMBER_OF(DllPath), ExePath);
     Slash = wcsrchr(DllPath, L'\\');
     if (!Slash)
@@ -160,10 +183,27 @@ START_TEST(LoadAppInitDlls)
         skip("Unexpected executable path %S\n", ExePath);
         return;
     }
-    StringCchCopyW(Slash + 1, RTL_NUMBER_OF(DllPath) - (Slash + 1 - DllPath), APPINIT_TEST_DLL);
-    if (!GetShortPathNameW(DllPath, ShortPath, RTL_NUMBER_OF(ShortPath)))
+    /* Only the folder is shortened: the loader names a module after the file name it was given */
+    Slash[1] = UNICODE_NULL;
+    Length = GetShortPathNameW(DllPath, ShortPath, RTL_NUMBER_OF(ShortPath));
+    if (Length == 0 || Length >= RTL_NUMBER_OF(ShortPath))
     {
-        skip("%S is missing (%lu)\n", DllPath, GetLastError());
+        skip("%S has no usable short path, length %lu (%lu)\n", DllPath, Length, GetLastError());
+        return;
+    }
+    if (FAILED(StringCchCatW(ShortPath, RTL_NUMBER_OF(ShortPath), APPINIT_TEST_DLL)))
+    {
+        skip("The path of the test DLL in %S is too long\n", ShortPath);
+        return;
+    }
+    if (wcspbrk(ShortPath, L" ,") != NULL)
+    {
+        skip("AppInit_DLLs cannot name %S, it splits at spaces and commas\n", ShortPath);
+        return;
+    }
+    if (GetFileAttributesW(ShortPath) == INVALID_FILE_ATTRIBUTES)
+    {
+        skip("%S is missing (%lu)\n", ShortPath, GetLastError());
         return;
     }
     ok(GetModuleHandleW(APPINIT_TEST_DLL) == NULL, "The test DLL is already loaded\n");
@@ -175,7 +215,14 @@ START_TEST(LoadAppInitDlls)
         return;
     }
     for (Index = 0; Index < RTL_NUMBER_OF(Saved); Index++)
-        SaveValue(Key, &Saved[Index]);
+    {
+        if (!SaveValue(Key, &Saved[Index]))
+        {
+            skip("%S cannot be saved, error %ld\n", Saved[Index].Name, Saved[Index].Error);
+            RegCloseKey(Key);
+            return;
+        }
+    }
 
     StringCchPrintfW(List, RTL_NUMBER_OF(List), L" ,%s", ShortPath);
     SetConfiguration(Key, 1, 0, List);

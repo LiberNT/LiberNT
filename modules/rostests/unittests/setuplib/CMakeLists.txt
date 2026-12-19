@@ -7,9 +7,11 @@ include_directories(
 
 list(APPEND SOURCE
     BcdPartitionPresent.c
+    EfiLoaderFiles.c
     ForeignBootManager.c
     IsValidInstallDirectory.c
     KeyboardLayoutRegistry.c
+    PartitionCommitFailure.c
     PartitionListRegions.c
     PrepareUpgradeFileCopy.c
     SystemPartitionChoice.c

@@ -385,7 +385,7 @@ static HRESULT search_domain_for_zone(HKEY domains, LPCWSTR domain, DWORD domain
     return found ? S_OK : S_FALSE;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static HRESULT search_for_domain_mapping(HKEY domains, LPCWSTR schema, LPCWSTR host, DWORD host_len, DWORD *zone)
 {
     WCHAR *domain;
@@ -426,7 +426,7 @@ static HRESULT search_for_domain_mapping(HKEY domains, LPCWSTR schema, LPCWSTR h
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct domain_cache
 {
     WCHAR **names;
@@ -528,7 +528,7 @@ static HRESULT get_zone_from_domains(IUri *uri, DWORD *zone)
         return hres;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InitOnceExecuteOnce(&domain_cache_once, init_domain_caches, NULL, NULL);
     hres = S_FALSE;
     res = RegOpenKeyW(HKEY_CURRENT_USER, wszZoneMapDomainsKey, &domains);
@@ -568,6 +568,55 @@ static HRESULT get_zone_from_domains(IUri *uri, DWORD *zone)
     return hres;
 }
 
+#ifdef __LIBERNT__
+static BOOL zone_map_flag(const WCHAR *name)
+{
+    DWORD value, size = sizeof(value);
+
+    if(RegGetValueW(HKEY_CURRENT_USER, zone_map_keyW, name, RRF_RT_REG_DWORD, NULL, &value, &size)) {
+        size = sizeof(value);
+        if(RegGetValueW(HKEY_LOCAL_MACHINE, zone_map_keyW, name, RRF_RT_REG_DWORD, NULL, &value, &size))
+            value = 1;
+    }
+    return value != 0;
+}
+
+static BOOL is_intranet_name(IUri *uri)
+{
+    DWORD host_type, scheme_type;
+    const WCHAR *server, *end;
+    BSTR host, path = NULL;
+    BOOL ret;
+
+    if(FAILED(IUri_GetScheme(uri, &scheme_type)) || scheme_type == URL_SCHEME_UNKNOWN)
+        return FALSE;
+    if(FAILED(IUri_GetHost(uri, &host)))
+        return FALSE;
+
+    if(scheme_type == URL_SCHEME_FILE) {
+        server = host;
+        if(!*host && SUCCEEDED(IUri_GetPath(uri, &path)) && path[0] == '/' && path[1] == '/') {
+            for(server = path; *server == '/'; server++)
+                ;
+        }
+        ret = *server && *server != '/' && *server != '\\';
+        for(end = server; *end && *end != '/' && *end != '\\'; end++) {
+            if(*end == '.')
+                ret = FALSE;
+        }
+        ret = ret && zone_map_flag(L"UNCAsIntranet");
+        SysFreeString(path);
+        SysFreeString(host);
+        return ret;
+    }
+
+    ret = is_hierarchical_scheme(scheme_type) && SUCCEEDED(IUri_GetHostType(uri, &host_type)) &&
+          host_type == Uri_HOST_DNS && *host && !wcschr(host, '.') && zone_map_flag(L"IntranetName");
+    SysFreeString(host);
+    return ret;
+}
+
+#endif
 static HRESULT map_security_uri_to_zone(IUri *uri, DWORD *zone)
 {
     HRESULT hres;
@@ -621,11 +670,31 @@ static HRESULT map_security_uri_to_zone(IUri *uri, DWORD *zone)
                 FIXME("unsupported drive type %d\n", type);
             }
         }
+#ifdef __LIBERNT__
+        else if(path[0] == '/' && path[1] != '/') {
+            BSTR raw;
+
+            /* TODO: file:/path with a single slash maps to URLZONE_INVALID */
+            if(SUCCEEDED(IUri_GetRawUri(uri, &raw))) {
+                if(!wcsnicmp(raw, L"file:///", 8)) {
+                    *zone = URLZONE_LOCAL_MACHINE;
+                    hres = S_OK;
+                }
+                SysFreeString(raw);
+            }
+        }
+#endif
         SysFreeString(path);
     }
 
     if(*zone == URLZONE_INVALID) {
         hres = get_zone_from_domains(uri, zone);
+#ifdef __LIBERNT__
+        if(hres == S_FALSE && is_intranet_name(uri)) {
+            *zone = URLZONE_INTRANET;
+            hres = S_OK;
+        }
+#endif
         if(hres == S_FALSE)
             hres = get_zone_from_reg(scheme, zone);
     }
@@ -634,7 +703,7 @@ static HRESULT map_security_uri_to_zone(IUri *uri, DWORD *zone)
     return hres;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define SECURL_CACHE_SIZE 8
 
 static struct
@@ -702,13 +771,13 @@ static HRESULT map_url_to_zone(LPCWSTR url, DWORD *zone, LPWSTR *ret_url)
 
     *zone = URLZONE_INVALID;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hres = get_cached_security_url(url, &secur_url);
 #else
     hres = CoInternetGetSecurityUrl(url, &secur_url, PSU_SECURITY_URL_ONLY, 0);
 #endif
     if(hres != S_OK) {
-        DWORD size = lstrlenW(url)*sizeof(WCHAR);
+        DWORD size = (lstrlenW(url)+1)*sizeof(WCHAR);
 
         secur_url = CoTaskMemAlloc(size);
         if(!secur_url)
@@ -822,7 +891,7 @@ static HRESULT get_action_policy(DWORD zone, DWORD action, BYTE *policy, DWORD s
     return hres;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT generate_security_id(IUri *uri, BYTE *secid, DWORD *secid_len, DWORD zone, const WCHAR *domain)
 #else
 static HRESULT generate_security_id(IUri *uri, BYTE *secid, DWORD *secid_len, DWORD zone)
@@ -866,7 +935,7 @@ static HRESULT generate_security_id(IUri *uri, BYTE *secid, DWORD *secid_len, DW
         hres = IUri_GetHost(uri, &host);
         if(FAILED(hres))
             return hres;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(domain) {
             SysFreeString(host);
             if(!(host = SysAllocString(domain)))
@@ -932,7 +1001,7 @@ static HRESULT get_security_id_for_url(LPCWSTR url, BYTE *secid, DWORD *secid_le
     if(FAILED(hres))
         return hres;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hres = generate_security_id(uri, secid, secid_len, zone, NULL);
 #else
     hres = generate_security_id(uri, secid, secid_len, zone);
@@ -942,7 +1011,7 @@ static HRESULT get_security_id_for_url(LPCWSTR url, BYTE *secid, DWORD *secid_le
     return hres;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT get_security_id_for_uri(IUri *uri, BYTE *secid, DWORD *secid_len, const WCHAR *domain)
 #else
 static HRESULT get_security_id_for_uri(IUri *uri, BYTE *secid, DWORD *secid_len)
@@ -956,7 +1025,7 @@ static HRESULT get_security_id_for_uri(IUri *uri, BYTE *secid, DWORD *secid_len)
     if(FAILED(hres))
         return hres;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hres = generate_security_id(secur_uri, secid, secid_len, zone, domain);
 #else
     hres = generate_security_id(secur_uri, secid, secid_len, zone);
@@ -1333,7 +1402,7 @@ static HRESULT WINAPI SecManagerImpl_GetSecurityIdEx2(IInternetSecurityManagerEx
     SecManagerImpl *This = impl_from_IInternetSecurityManagerEx2(iface);
     TRACE("(%p)->(%p %p %p %08Ix) stub\n", This, pUri, pbSecurityId, pcbSecurityId, dwReserved);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if(dwReserved)
         FIXME("dwReserved is not supported yet\n");
 #endif
@@ -1341,7 +1410,7 @@ static HRESULT WINAPI SecManagerImpl_GetSecurityIdEx2(IInternetSecurityManagerEx
     if(!pUri || !pcbSecurityId || !pbSecurityId)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return get_security_id_for_uri(pUri, pbSecurityId, pcbSecurityId, (const WCHAR *)dwReserved);
 #else
     return get_security_id_for_uri(pUri, pbSecurityId, pcbSecurityId);
@@ -1384,7 +1453,7 @@ HRESULT SecManagerImpl_Construct(IUnknown *pUnkOuter, LPVOID *ppobj)
 
     TRACE("(%p,%p)\n",pUnkOuter,ppobj);
     This = malloc(sizeof(*This));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!This)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1972,7 +2041,7 @@ static const IInternetZoneManagerEx2Vtbl ZoneMgrImplVtbl = {
 HRESULT ZoneMgrImpl_Construct(IUnknown *pUnkOuter, LPVOID *ppobj)
 {
     ZoneMgrImpl *ret = calloc(1, sizeof(ZoneMgrImpl));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

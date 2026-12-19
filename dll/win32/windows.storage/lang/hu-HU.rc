@@ -26,6 +26,7 @@ BEGIN
     IDS_CANTDISCONNECT "Nem sikerült a szétkapcsolódás (hibakód: %lu)."
     IDS_SHV_COLUMN_NAME "Név"
     IDS_SHV_COLUMN_TYPE "Típus"
+    IDS_SHV_COLUMN_ITEMTYPE "Típus"
     IDS_SHV_COLUMN_DISK_CAPACITY "Méret"
     IDS_SHV_COLUMN_DISK_AVAILABLE "Rendelkezésre álló hely"
     IDS_SHV_COLUMN_COMMENTS "Megjegyzések"

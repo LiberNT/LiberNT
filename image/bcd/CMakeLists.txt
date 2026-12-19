@@ -7,11 +7,18 @@
 
 set(BOOTLOADER_TIMEOUT 3 CACHE STRING "Seconds the boot menu waits before starting the default entry")
 option(BOOTLOADER_DISPLAY_MENU "Show the boot menu even with a single entry" ON)
+option(BOOTLOADER_SCREEN_LOG_ENTRY "Add a second entry to the boot menu of the disk images that writes the boot log to the screen" OFF)
 option(BOOTLOADER_KERNEL_DEBUG "Start the boot manager, the OS loader and the kernel with debug output on serial, screen and log file, and verbose loading; debug builds always keep the serial port" ${DBG})
 set(BOOTLOADER_LOAD_OPTIONS "KDWATCHDOG=0" CACHE STRING "Extra kernel load options of the default entry")
 # A medium the system cannot write to, such as a RAM disk on a machine with no
 # storage driver, keeps no log file; those boards ask for the screen instead.
-set(BOOTLOADER_DEBUG_PORT "FILE" CACHE STRING "Where the kernel debugger writes: FILE, SCREEN, NET or COMn")
+# Debug builds also answer on a dedicated cable, so a machine can be debugged after any reboot.
+if(DBG)
+    set(_bootloader_debug_port "FILE,NET")
+else()
+    set(_bootloader_debug_port "FILE")
+endif()
+set(BOOTLOADER_DEBUG_PORT "${_bootloader_debug_port}" CACHE STRING "Where the kernel debugger writes: FILE, SCREEN, NET or COMn, comma separated")
 if(BOOTLOADER_KERNEL STREQUAL "ntkrnlmp.exe")
     set(BOOTLOADER_KERNEL "ntoskrnl.exe" CACHE STRING "Kernel image of the default entry" FORCE)
 endif()
@@ -74,6 +81,31 @@ function(bootloader_integer _out _value)
 endfunction()
 
 function(bootloader_bcd_store _directory)
+    set(BCD_SCREEN_ENTRY "")
+    if(BOOTLOADER_SCREEN_LOG_ENTRY AND NOT BCD_WINPE_ELEMENT)
+        string(UUID _screen_id NAMESPACE ${BOOTLOADER_ID_NAMESPACE} NAME "LiberNT screen boot log" TYPE SHA1)
+        set(_screen_id "{${_screen_id}}")
+        string(APPEND BCD_DISPLAY_ORDER ",\"${_screen_id}\"")
+        set(_object "BCD,\"BCD00000000\\Objects\\${_screen_id}")
+        set(BCD_SCREEN_ENTRY "
+${_object}\\Description\",\"Type\",0x00010001,0x10200003
+${_object}\\Elements\\11000001\",\"Element\",0x1,${BCD_LOADER_DEVICE}
+${_object}\\Elements\\12000002\",\"Element\",,\"${BCD_LOADER_PATH}\"
+${_object}\\Elements\\12000004\",\"Element\",,\"LiberNT (screen boot log)\"
+${_object}\\Elements\\12000005\",\"Element\",,\"en-US\"
+${_object}\\Elements\\16000009\",\"Element\",0x1,00
+${_object}\\Elements\\16000060\",\"Element\",0x1,01
+${_object}\\Elements\\21000001\",\"Element\",0x1,${BCD_OS_DEVICE}
+${_object}\\Elements\\22000002\",\"Element\",,\"\\Windows\"
+${_object}\\Elements\\22000011\",\"Element\",,\"${BCD_KERNEL}\"
+${_object}\\Elements\\22000012\",\"Element\",,\"${BCD_HAL}\"
+${_object}\\Elements\\25000020\",\"Element\",0x1,00,00,00,00,00,00,00,00
+${_object}\\Elements\\250000c2\",\"Element\",0x1,00,00,00,00,00,00,00,00
+${_object}\\Elements\\26000091\",\"Element\",0x1,01
+${_object}\\Elements\\260000a0\",\"Element\",0x1,01
+${_object}\\Elements\\12000030\",\"Element\",,\"KDWATCHDOG=0 DEBUGPORT=SCREEN\"")
+    endif()
+
     configure_file(bcd.inf.in ${_directory}/bcd.inf @ONLY)
 
     add_custom_command(
@@ -112,7 +144,14 @@ endif()
 if(BOOTLOADER_KERNEL_DEBUG)
     set(BCD_BOOT_DEBUG 01)
     set(BCD_SOS 01)
-    set(BOOTLOADER_DEBUG_LOAD_OPTIONS " DEBUGPORT=${BOOTLOADER_DEBUG_PORT}")
+    set(BOOTLOADER_DEBUG_LOAD_OPTIONS "")
+    string(REPLACE "," ";" _bootloader_debug_ports "${BOOTLOADER_DEBUG_PORT}")
+    foreach(_bootloader_debug_port IN LISTS _bootloader_debug_ports)
+        string(APPEND BOOTLOADER_DEBUG_LOAD_OPTIONS " DEBUGPORT=${_bootloader_debug_port}")
+    endforeach()
+    if(BOOTLOADER_DEBUG_PORT MATCHES "(^|,)NET(,|$)" AND NOT BOOTLOADER_LOAD_OPTIONS MATCHES "HOST_IP=|HOST_NAME=")
+        string(APPEND BOOTLOADER_DEBUG_LOAD_OPTIONS " LOCAL_BROADCAST=1")
+    endif()
 else()
     set(BCD_BOOT_DEBUG 00)
     set(BCD_SOS 00)
@@ -199,8 +238,9 @@ function(bootloader_media _target _directory _image)
         set(_bios_boot_options
             -eltorito-platform x86 -eltorito-boot boot/etfsboot.com -no-emul-boot -boot-load-size 4
             -eltorito-alt-boot)
+        get_property(_pcat_image GLOBAL PROPERTY BOOTLOADER_PCAT_IMAGE)
         set(_bios_media_files
-            "-DBIOSFILES=bootmgr=${REACTOS_BINARY_DIR}/bootloader/bootmgr$<SEMICOLON>boot/etfsboot.com=${REACTOS_BINARY_DIR}/bootloader/etfsboot.com$<SEMICOLON>boot/bcd=${_directory}/pcat/BCD$<SEMICOLON>boot/winload.exe=$<TARGET_FILE:winloadpcat>")
+            "-DBIOSFILES=bootmgr=${REACTOS_BINARY_DIR}/bootloader/bootmgr_media$<SEMICOLON>${_pcat_image}=${REACTOS_BINARY_DIR}/bootloader/bootmgr$<SEMICOLON>boot/etfsboot.com=${REACTOS_BINARY_DIR}/bootloader/etfsboot.com$<SEMICOLON>boot/bcd=${_directory}/pcat/BCD$<SEMICOLON>boot/winload.exe=$<TARGET_FILE:winloadpcat>")
         set(_bios_depends bootmgrbios winloadpcat ${_directory}/pcat/BCD biosisombr)
         set(_bios_hybrid_mbr -mbr ${REACTOS_BINARY_DIR}/bootloader/isombr.bin)
     endif()
@@ -432,13 +472,11 @@ set(BCD_BOOT_DEVICE "${_zero},${_zero},${_boot_device}")
 set(BCD_OS_DEVICE "${BCD_BOOT_DEVICE}")
 set(BCD_LOADER_DEVICE "${BCD_BOOT_DEVICE}")
 set(BCD_LOADER_PATH "\\Windows\\system32\\${BOOTLOADER_OS_LOADER}")
-set(BCD_LOAD_OPTIONS "${BOOTLOADER_LOAD_OPTIONS}")
+set(BCD_LOAD_OPTIONS "${BOOTLOADER_LOAD_OPTIONS}${BOOTLOADER_DEBUG_LOAD_OPTIONS}")
 set(BCD_WINPE_ELEMENT "")
-set(BCD_BOOT_DEBUG 00)
-set(BCD_SOS 00)
-set(BCD_DEBUG 00)
 set(BCD_DEFAULT_ENTRY "${BCD_OS_ENTRY}")
 set(BCD_DISPLAY_ORDER "\"${BCD_OS_ENTRY}\"")
+set(BOOTLOADER_SCREEN_LOG_ENTRY OFF)
 set(BCD_HTTP_ENTRY "")
 bootloader_bcd_store(${CMAKE_CURRENT_BINARY_DIR}/template)
 add_custom_target(bootloadertemplatebcd DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/template/BCD)

@@ -24,6 +24,7 @@ list(APPEND SOURCE
     utils/regutil.c
     utils/volutil.c
     bcddev.c
+    efiboot.c
     bootcode.c
     bootsup.c
     fsutil.c

@@ -19,6 +19,7 @@
  */
 
 #include "precomp.h"
+#include <menuglyphs.h>
 
 /*
  * Start menu button context menu
@@ -123,6 +124,8 @@ class CStartMenuBtnCtxMenu :
                 }
             }
         }
+        ShellFrame::SetMenuGlyph(hPopup, ID_SHELL_CMD_PROPERTIES, FALSE, L"settings_16_regular");
+        ShellFrame::SetMenuGlyph(hPopup, ID_SHELL_CMD_OPEN_ALL_USERS, FALSE, L"folder_open_16_regular");
     }
 
 public:

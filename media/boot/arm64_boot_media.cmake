@@ -14,9 +14,10 @@ if(ARCH STREQUAL "arm64")
     # Both board driver sets can share an image; PnP selects the hardware.
     option(RPI_SUPPORT "Include Raspberry Pi boot files in ARM64 images" OFF)
     option(RPI3_SUPPORT "Include Raspberry Pi 3 ARM64 drivers" OFF)
+    option(RPI4_SUPPORT "Include Raspberry Pi 4 ARM64 drivers" OFF)
     option(RPI5_SUPPORT "Include Raspberry Pi 5 ARM64 drivers" OFF)
     option(APPLE_SILICON_SUPPORT "Include the Apple silicon (MacBook M3) ARM64 drivers" OFF)
-    if((RPI3_SUPPORT OR RPI5_SUPPORT) AND NOT RPI_SUPPORT)
+    if((RPI3_SUPPORT OR RPI4_SUPPORT OR RPI5_SUPPORT) AND NOT RPI_SUPPORT)
         message(FATAL_ERROR "ARM64: a Raspberry Pi board profile requires RPI_SUPPORT")
     endif()
 

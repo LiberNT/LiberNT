@@ -62,6 +62,116 @@ BitmapFormat(ULONG cBits, ULONG iCompression)
     }
 }
 
+typedef struct _REDIRECTION_ENTRY
+{
+    LIST_ENTRY ListEntry;
+    PSURFACE psurf;
+} REDIRECTION_ENTRY, *PREDIRECTION_ENTRY;
+
+/* Innermost lock: guards the list and the hdev of every redirection surface, never held across a driver call */
+static HSEMAPHORE ghsemRedirection;
+static LIST_ENTRY gRedirectionList;
+
+CODE_SEG("INIT")
+NTSTATUS
+NTAPI
+InitRedirectionSurfaces(VOID)
+{
+    InitializeListHead(&gRedirectionList);
+    ghsemRedirection = EngCreateSemaphore();
+    return ghsemRedirection != NULL ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+VOID
+NTAPI
+FreeRedirectionSurfaces(VOID)
+{
+    if (ghsemRedirection != NULL)
+    {
+        ASSERT(IsListEmpty(&gRedirectionList));
+        EngDeleteSemaphore(ghsemRedirection);
+        ghsemRedirection = NULL;
+    }
+}
+
+/* Surfaces outlive the PDEV they were created on: they follow its display, or go to another one when it leaves */
+VOID
+NTAPI
+SURFACE_vMoveRedirection(
+    _In_ PPDEVOBJ ppdevFrom,
+    _In_opt_ PPDEVOBJ ppdevTo)
+{
+    PLIST_ENTRY Link;
+    PSURFACE psurf;
+
+    ASSERT(ppdevFrom != NULL);
+    ASSERT(ppdevFrom != ppdevTo);
+    EngAcquireSemaphore(ghsemRedirection);
+    for (Link = gRedirectionList.Flink; Link != &gRedirectionList; Link = Link->Flink)
+    {
+        psurf = CONTAINING_RECORD(Link, REDIRECTION_ENTRY, ListEntry)->psurf;
+        ASSERT(psurf->flags & REDIRECTION_SURFACE);
+        if (psurf->SurfObj.hdev != (HDEV)ppdevFrom)
+            continue;
+        psurf->SurfObj.hdev = (HDEV)ppdevTo;
+        psurf->SurfObj.dhpdev = ppdevTo != NULL ? ppdevTo->dhpdev : NULL;
+    }
+    EngReleaseSemaphore(ghsemRedirection);
+}
+
+PFN_DrvAccumulateD3DDirtyRect
+NTAPI
+SURFACE_pfnAccumulateDirtyRect(
+    _In_ PSURFACE psurf)
+{
+    PFN_DrvAccumulateD3DDirtyRect pfn = NULL;
+    PPDEVOBJ ppdev;
+
+    if (!(psurf->flags & REDIRECTION_SURFACE))
+        return NULL;
+    EngAcquireSemaphoreShared(ghsemRedirection);
+    ppdev = (PPDEVOBJ)psurf->SurfObj.hdev;
+    if (ppdev != NULL && !(ppdev->flFlags & PDEV_DISABLED))
+        pfn = ppdev->DriverFunctions.AccumulateD3DDirtyRect;
+    EngReleaseSemaphore(ghsemRedirection);
+    return pfn;
+}
+
+static VOID
+SURFACE_vDeleteRedirection(
+    _Inout_ PSURFACE psurf)
+{
+    PFN_DrvDeleteDeviceBitmapEx pfn = NULL;
+    PREDIRECTION_ENTRY Entry = NULL;
+    PPDEVOBJ ppdev;
+    PLIST_ENTRY Link;
+
+    EngAcquireSemaphore(ghsemRedirection);
+    for (Link = gRedirectionList.Flink; Link != &gRedirectionList; Link = Link->Flink)
+    {
+        Entry = CONTAINING_RECORD(Link, REDIRECTION_ENTRY, ListEntry);
+        if (Entry->psurf == psurf)
+            break;
+    }
+    ASSERT(Link != &gRedirectionList);
+    if (Link != &gRedirectionList)
+        RemoveEntryList(Link);
+    else
+        Entry = NULL;
+    ppdev = (PPDEVOBJ)psurf->SurfObj.hdev;
+    if (ppdev != NULL && psurf->SurfObj.dhsurf != NULL)
+        pfn = ppdev->DriverFunctions.DeleteDeviceBitmapEx;
+    EngReleaseSemaphore(ghsemRedirection);
+
+    if (Entry != NULL)
+        ExFreePoolWithTag(Entry, GDITAG_SURFACE_REDIRECTION);
+    if (pfn != NULL)
+        pfn(psurf->SurfObj.dhsurf);
+    else
+        DPRINT1("No display driver is left to free the bitmap of surface %p\n", psurf);
+    psurf->SurfObj.dhsurf = NULL;
+}
+
 VOID
 NTAPI
 SURFACE_vCleanup(PVOID ObjectBody)
@@ -70,17 +180,16 @@ SURFACE_vCleanup(PVOID ObjectBody)
     SURFOBJ *pso = &psurf->SurfObj;
     PVOID pvBits = psurf->SurfObj.pvBits;
 
-    if ((psurf->flags & DRIVER_CREATED_SURFACE) &&
-        (pso->dhsurf != NULL) && (pso->hdev != NULL))
+    if (psurf->flags & REDIRECTION_SURFACE)
+    {
+        SURFACE_vDeleteRedirection(psurf);
+    }
+    else if ((psurf->flags & DRIVER_CREATED_SURFACE) &&
+             (pso->dhsurf != NULL) && (pso->hdev != NULL))
     {
         PPDEVOBJ ppdev = (PPDEVOBJ)pso->hdev;
 
-        if ((psurf->flags & REDIRECTION_SURFACE) &&
-            (ppdev->DriverFunctions.DeleteDeviceBitmapEx != NULL))
-        {
-            ppdev->DriverFunctions.DeleteDeviceBitmapEx(pso->dhsurf);
-        }
-        else if (ppdev->DriverFunctions.DeleteDeviceBitmap != NULL)
+        if (ppdev->DriverFunctions.DeleteDeviceBitmap != NULL)
         {
             ppdev->DriverFunctions.DeleteDeviceBitmap(pso->dhsurf);
         }
@@ -165,6 +274,13 @@ SURFACE_AllocSurface(
 
     /* Get bits per pixel from the format */
     cBitsPixel = gajBitsPerFormat[iFormat];
+
+    /* Make sure the size of a line fits into 32 bits */
+    if ((ULONGLONG)cx * cBitsPixel > MAXULONG - 31)
+    {
+        DPRINT1("Overflow calculating the line size: cx %lu, bpp %lu\n", cx, cBitsPixel);
+        return NULL;
+    }
 
     /* Are bits and a width in bytes given? */
     if (pvBits && cjWidth)
@@ -393,8 +509,16 @@ EngpCreateDeviceBitmap(
     _In_ ULONG iFormat,
     _In_ FLONG flSurface)
 {
+    PREDIRECTION_ENTRY Entry = NULL;
     PSURFACE psurf;
     HBITMAP hbmp;
+
+    if (flSurface & REDIRECTION_SURFACE)
+    {
+        Entry = ExAllocatePoolWithTag(PagedPool, sizeof(*Entry), GDITAG_SURFACE_REDIRECTION);
+        if (Entry == NULL)
+            return NULL;
+    }
 
     /* Allocate a surface */
     psurf = SURFACE_AllocSurface(STYPE_DEVBITMAP,
@@ -409,12 +533,21 @@ EngpCreateDeviceBitmap(
     {
         DPRINT1("SURFACE_AllocSurface failed. (STYPE_DEVBITMAP, sizl.cx=%ld, sizl.cy=%ld, iFormat=%lu)\n",
                 sizl.cx, sizl.cy, iFormat);
+        if (Entry != NULL)
+            ExFreePoolWithTag(Entry, GDITAG_SURFACE_REDIRECTION);
         return NULL;
     }
 
     /* Set the device handle */
     psurf->SurfObj.dhsurf = dhsurf;
     psurf->flags = DRIVER_CREATED_SURFACE | flSurface;
+    if (Entry != NULL)
+    {
+        Entry->psurf = psurf;
+        EngAcquireSemaphore(ghsemRedirection);
+        InsertTailList(&gRedirectionList, &Entry->ListEntry);
+        EngReleaseSemaphore(ghsemRedirection);
+    }
 
     /* Set public ownership */
     GDIOBJ_vSetObjectOwner(&psurf->BaseObject, GDI_OBJ_HMGR_PUBLIC);

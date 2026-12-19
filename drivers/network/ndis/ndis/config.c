@@ -478,7 +478,7 @@ NdisReadConfiguration(
             return;
         }
 
-        MiniportResource = ExAllocatePool(PagedPool, sizeof(MINIPORT_RESOURCE));
+        MiniportResource = ExAllocatePool(NonPagedPool, sizeof(MINIPORT_RESOURCE));
         if(!MiniportResource)
         {
             NDIS_DbgPrint(MIN_TRACE,("Insufficient resources.\n"));
@@ -515,7 +515,7 @@ NdisReadConfiguration(
             return;
         }
 
-        MiniportResource = ExAllocatePool(PagedPool, sizeof(MINIPORT_RESOURCE));
+        MiniportResource = ExAllocatePool(NonPagedPool, sizeof(MINIPORT_RESOURCE));
         if(!MiniportResource)
         {
             NDIS_DbgPrint(MIN_TRACE,("Insufficient resources.\n"));
@@ -549,7 +549,7 @@ NdisReadConfiguration(
             return;
         }
 
-        MiniportResource = ExAllocatePool(PagedPool, sizeof(MINIPORT_RESOURCE));
+        MiniportResource = ExAllocatePool(NonPagedPool, sizeof(MINIPORT_RESOURCE));
         if(!MiniportResource)
         {
             NDIS_DbgPrint(MIN_TRACE,("Insufficient resources.\n"));
@@ -617,7 +617,7 @@ NdisReadConfiguration(
         return;
     }
 
-    MiniportResource = ExAllocatePool(PagedPool, sizeof(MINIPORT_RESOURCE));
+    MiniportResource = ExAllocatePool(NonPagedPool, sizeof(MINIPORT_RESOURCE));
     if(!MiniportResource)
     {
        NDIS_DbgPrint(MIN_TRACE,("Insufficient resources.\n"));
@@ -860,7 +860,7 @@ NdisReadNetworkAddress(
         return;
     }
 
-    MiniportResource = ExAllocatePool(PagedPool, sizeof(MINIPORT_RESOURCE));
+    MiniportResource = ExAllocatePool(NonPagedPool, sizeof(MINIPORT_RESOURCE));
     if(!MiniportResource)
     {
         NDIS_DbgPrint(MIN_TRACE,("Insufficient resources.\n"));

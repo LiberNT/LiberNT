@@ -55,10 +55,6 @@ if(NVS)
         ${REACTOS_SOURCE_DIR}/ntos/cc/api/*.c
         ${REACTOS_SOURCE_DIR}/ntos/cc/backing/*.c)
 
-    if(ARCH STREQUAL "arm")
-        # ARMv7 LPAE descriptors use the arm64 4K-granule format.
-        list(APPEND NVS_SOURCE ${REACTOS_SOURCE_DIR}/ntos/mm/arch/arm64/pte.c)
-    endif()
     list(APPEND SOURCE ${NVS_SOURCE})
     include(mm/check-standalone.cmake)
     nvs_assert_standalone(${SOURCE} ${ASM_SOURCE})

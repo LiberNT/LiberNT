@@ -33,18 +33,34 @@ Volume::LoadUpcaseTable()
     if (!NT_SUCCESS(Status))
         return Status;
 
-    // Get $DATA attribute contents from $UpCase
-    Status = UpCaseFile->ReadAttributeAlloc(UpCaseData,
-                                            (PUCHAR*)&Table,
-                                            &UpCaseDataLength);
+    if (GetAttributeDataSize(UpCaseData) > NTFS_UPCASE_CHARACTERS * sizeof(WCHAR) ||
+        (GetAttributeDataSize(UpCaseData) % sizeof(WCHAR)) != 0)
+    {
+        delete UpCaseFile;
+        return STATUS_FILE_CORRUPT_ERROR;
+    }
 
-    if (NT_SUCCESS(Status) &&
-        (UpCaseDataLength % sizeof(WCHAR)) == 0)
+    Table = new(NonPagedPool) WCHAR[NTFS_UPCASE_CHARACTERS];
+    if (!Table)
+    {
+        delete UpCaseFile;
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    // A character that the table on the disk leaves out has no other case
+    for (ULONG i = 0; i < NTFS_UPCASE_CHARACTERS; i++)
+        Table[i] = (WCHAR)i;
+
+    // Get $DATA attribute contents from $UpCase
+    UpCaseDataLength = (ULONG)GetAttributeDataSize(UpCaseData);
+    Status = UpCaseFile->CopyData(UpCaseData, (PUCHAR)Table, &UpCaseDataLength, 0);
+
+    if (NT_SUCCESS(Status) && UpCaseDataLength == 0)
     {
         NtfsAcquireMutex(&LazyCacheMutex);
         if (!UpcaseTable)
         {
-            UpcaseTableLength = UpCaseDataLength / sizeof(WCHAR);
+            UpcaseTableLength = NTFS_UPCASE_CHARACTERS;
             NtfsWritePointerRelease((void* volatile*)&UpcaseTable, Table);
             Table = NULL;
         }

@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Interfaces, mediums, pin creation and stream position of WaveRT audio filters
+ * PURPOSE:     Interfaces, mediums, pin creation, stream position and notification events of WaveRT audio filters
  * COPYRIGHT:   Copyright 2026 Ostap Brehin <osbre@protonmail.com>
  */
 
@@ -113,14 +113,47 @@ static BOOL SetPinState(HANDLE Pin, KSSTATE State)
     return PinIoctl(Pin, &Property, sizeof(Property), &State, sizeof(State), NULL);
 }
 
-static void TestPosition(HANDLE Pin)
+static ULONG GetFifoSize(HANDLE Pin)
 {
+    KSPROPERTY Property;
+    KSRTAUDIO_HWLATENCY Latency;
+    ULONG Returned = 0;
+
+    Property.Set = PropsetRtAudio;
+    Property.Id = KSPROPERTY_RTAUDIO_HWLATENCY;
+    Property.Flags = KSPROPERTY_TYPE_GET;
+    ZeroMemory(&Latency, sizeof(Latency));
+    ok(PinIoctl(Pin, &Property, sizeof(Property), &Latency, sizeof(Latency), &Returned), "HWLATENCY error %lu\n", GetLastError());
+    ok(Returned == sizeof(Latency), "HWLATENCY returned %lu\n", Returned);
+    ok(Latency.FifoSize != 0, "a stream with a buffer has no FIFO\n");
+    trace("FIFO %lu chipset %lu codec %lu\n", Latency.FifoSize, Latency.ChipsetDelay, Latency.CodecDelay);
+    return Latency.FifoSize;
+}
+
+static void TestStatesWithoutBuffer(HANDLE Pin)
+{
+    static const KSSTATE States[] = { KSSTATE_ACQUIRE, KSSTATE_PAUSE, KSSTATE_RUN };
+    ULONG Index;
+
+    for (Index = 0; Index < ARRAY_SIZE(States); Index++)
+    {
+        SetLastError(0xdeadbeef);
+        ok(!SetPinState(Pin, States[Index]), "state %d without a buffer succeeded\n", States[Index]);
+        ok(GetLastError() == ERROR_BAD_COMMAND, "state %d without a buffer error %lu\n", States[Index], GetLastError());
+    }
+    ok(SetPinState(Pin, KSSTATE_STOP), "STOP without a buffer error %lu\n", GetLastError());
+}
+
+static void TestPosition(HANDLE Pin, KSPIN_DATAFLOW DataFlow, PKSDATAFORMAT_WAVEFORMATEX Format)
+{
+    const ULONG Frame = Format->WaveFormatEx.nBlockAlign;
     KSRTAUDIO_BUFFER_PROPERTY_WITH_NOTIFICATION BufferProperty;
     KSRTAUDIO_HWREGISTER_PROPERTY RegisterProperty;
     KSRTAUDIO_HWREGISTER Register;
     KSRTAUDIO_BUFFER Buffer;
     KSAUDIO_POSITION Position;
-    ULONG Returned = 0;
+    ULONG Returned = 0, FifoSize;
+    ULONGLONG Reserved;
 
     SetLastError(0xdeadbeef);
     ok(!GetPosition(Pin, &Position), "AUDIO_POSITION without a buffer succeeded\n");
@@ -140,6 +173,7 @@ static void TestPosition(HANDLE Pin)
     if (!Buffer.ActualBufferSize)
         return;
     CheckStoppedPosition(Pin, "after buffer");
+    FifoSize = GetFifoSize(Pin);
 
     ZeroMemory(&RegisterProperty, sizeof(RegisterProperty));
     RegisterProperty.Property.Set = PropsetRtAudio;
@@ -159,14 +193,97 @@ static void TestPosition(HANDLE Pin)
     ok(GetPosition(Pin, &Position), "AUDIO_POSITION in RUN error %lu\n", GetLastError());
     ok(Position.PlayOffset < Buffer.ActualBufferSize && Position.WriteOffset < Buffer.ActualBufferSize,
        "AUDIO_POSITION in RUN play %I64u write %I64u of %lu\n", Position.PlayOffset, Position.WriteOffset, Buffer.ActualBufferSize);
-    trace("RUN play %I64u write %I64u of %lu\n", Position.PlayOffset, Position.WriteOffset, Buffer.ActualBufferSize);
-    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE error %lu\n", GetLastError());
-    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE error %lu\n", GetLastError());
+    trace("RUN flow %d play %I64u write %I64u of %lu\n", DataFlow, Position.PlayOffset, Position.WriteOffset, Buffer.ActualBufferSize);
+    if (DataFlow == KSPIN_DATAFLOW_IN)
+        Reserved = Position.WriteOffset + Buffer.ActualBufferSize - Position.PlayOffset;
+    else
+        Reserved = Position.PlayOffset + Buffer.ActualBufferSize - Position.WriteOffset;
+    Reserved %= Buffer.ActualBufferSize;
+    ok(Position.PlayOffset % Frame == 0 && Position.WriteOffset % Frame == 0, "flow %d: play %I64u write %I64u split a frame\n",
+       DataFlow, Position.PlayOffset, Position.WriteOffset);
+    /* A capture reports nothing to read until the link has passed the FIFO */
+    ok((Reserved + Frame > FifoSize && Reserved < FifoSize + Frame) ||
+       (DataFlow == KSPIN_DATAFLOW_OUT && Position.WriteOffset == 0 && Position.PlayOffset <= FifoSize),
+       "flow %d: %I64u bytes between the offsets, the FIFO has %lu\n", DataFlow, Reserved, FifoSize);
+    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE after RUN error %lu\n", GetLastError());
+    CheckStoppedPosition(Pin, "in PAUSE after RUN");
+    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE after RUN error %lu\n", GetLastError());
+    CheckStoppedPosition(Pin, "in ACQUIRE after RUN");
+    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE again error %lu\n", GetLastError());
+    CheckStoppedPosition(Pin, "in PAUSE again");
+    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE again error %lu\n", GetLastError());
     ok(SetPinState(Pin, KSSTATE_STOP), "STOP error %lu\n", GetLastError());
     CheckStoppedPosition(Pin, "after STOP");
 }
 
-static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, BOOL Position)
+static void SetShortFormat(HANDLE Pin, ULONG Length)
+{
+    KSPROPERTY Property;
+    SYSTEM_INFO System;
+    PKSDATAFORMAT Format;
+    DWORD Old;
+    BYTE *Pages;
+
+    GetSystemInfo(&System);
+    Pages = VirtualAlloc(NULL, 2 * System.dwPageSize, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
+    ok(Pages != NULL, "VirtualAlloc error %lu\n", GetLastError());
+    if (!Pages)
+        return;
+    VirtualProtect(Pages + System.dwPageSize, System.dwPageSize, PAGE_NOACCESS, &Old);
+    Format = (PKSDATAFORMAT)(Pages + System.dwPageSize - Length);
+    Format->FormatSize = sizeof(KSDATAFORMAT_WAVEFORMATEX);
+
+    Property.Set = PropsetConnection;
+    Property.Id = KSPROPERTY_CONNECTION_DATAFORMAT;
+    Property.Flags = KSPROPERTY_TYPE_SET;
+    ok(!PinIoctl(Pin, &Property, sizeof(Property), Format, Length, NULL),
+       "DATAFORMAT set with a %lu byte buffer for a %lu byte format succeeded\n", Length, Format->FormatSize);
+    VirtualFree(Pages, 0, MEM_RELEASE);
+}
+
+static BOOL NotificationEvent(HANDLE Pin, ULONG Id, HANDLE Event)
+{
+    KSRTAUDIO_NOTIFICATION_EVENT_PROPERTY Property;
+
+    ZeroMemory(&Property, sizeof(Property));
+    Property.Property.Set = PropsetRtAudio;
+    Property.Property.Id = Id;
+    Property.Property.Flags = KSPROPERTY_TYPE_GET;
+    Property.NotificationEvent = Event;
+    return PinIoctl(Pin, &Property, sizeof(Property), NULL, 0, NULL);
+}
+
+static BOOL StartWithEvent(HANDLE Pin, HANDLE Event)
+{
+    KSRTAUDIO_BUFFER_PROPERTY_WITH_NOTIFICATION Property;
+    KSRTAUDIO_BUFFER Buffer = { 0 };
+    ULONG i;
+
+    ZeroMemory(&Property, sizeof(Property));
+    Property.Property.Set = PropsetRtAudio;
+    Property.Property.Id = KSPROPERTY_RTAUDIO_BUFFER_WITH_NOTIFICATION;
+    Property.Property.Flags = KSPROPERTY_TYPE_GET;
+    Property.RequestedBufferSize = 2 * 480 * 4;
+    Property.NotificationCount = 2;
+    ok(PinIoctl(Pin, &Property, sizeof(Property), &Buffer, sizeof(Buffer), NULL), "buffer error %lu\n", GetLastError());
+    /* Something faint that a recording can tell from silence */
+    for (i = 0; i < Buffer.ActualBufferSize / sizeof(SHORT); i++)
+        ((SHORT *)Buffer.BufferAddress)[i] = i & 64 ? 64 : -64;
+    ok(NotificationEvent(Pin, KSPROPERTY_RTAUDIO_REGISTER_NOTIFICATION_EVENT, Event), "register error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_RUN), "RUN error %lu\n", GetLastError());
+    return WaitForSingleObject(Event, 2000) == WAIT_OBJECT_0;
+}
+
+static void StopPin(HANDLE Pin)
+{
+    ok(SetPinState(Pin, KSSTATE_PAUSE), "PAUSE error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_ACQUIRE), "ACQUIRE error %lu\n", GetLastError());
+    ok(SetPinState(Pin, KSSTATE_STOP), "STOP error %lu\n", GetLastError());
+}
+
+static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, KSPIN_DATAFLOW DataFlow, BOOL Position, HANDLE *Opened)
 {
     struct
     {
@@ -200,10 +317,127 @@ static DWORD CreatePin(HANDLE Filter, ULONG PinId, ULONG InterfaceId, BOOL Posit
     {
         ok(Pin != NULL && Pin != INVALID_HANDLE_VALUE, "pin handle %p\n", Pin);
         if (Position)
-            TestPosition(Pin);
-        CloseHandle(Pin);
+        {
+            SetShortFormat(Pin, 2 * sizeof(ULONG));
+            SetShortFormat(Pin, sizeof(KSDATAFORMAT));
+            TestStatesWithoutBuffer(Pin);
+            TestPosition(Pin, DataFlow, &Request.Format);
+        }
+        if (Opened)
+            *Opened = Pin;
+        else
+            CloseHandle(Pin);
     }
     return Error;
+}
+
+/* A program that ends while it plays closes its pin with the event still registered */
+static void TestEventOfClosedPin(HANDLE Filter, ULONG PinId, KSPIN_DATAFLOW DataFlow)
+{
+    HANDLE Closed, Event, Pin = NULL;
+
+    Closed = CreateEventW(NULL, TRUE, FALSE, NULL);
+    Event = CreateEventW(NULL, TRUE, FALSE, NULL);
+    ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, DataFlow, FALSE, &Pin) == ERROR_SUCCESS, "no first pin\n");
+    if (Pin)
+    {
+        ok(StartWithEvent(Pin, Closed), "the first pin's event is not signaled\n");
+        StopPin(Pin);
+        CloseHandle(Pin);
+    }
+    ResetEvent(Closed);
+
+    Pin = NULL;
+    ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, DataFlow, FALSE, &Pin) == ERROR_SUCCESS, "no second pin\n");
+    if (Pin)
+    {
+        ok(StartWithEvent(Pin, Event), "the second pin's event is not signaled\n");
+        ok(WaitForSingleObject(Closed, 200) == WAIT_TIMEOUT, "the second pin signals the closed pin's event\n");
+        StopPin(Pin);
+        ok(NotificationEvent(Pin, KSPROPERTY_RTAUDIO_UNREGISTER_NOTIFICATION_EVENT, Event), "unregister error %lu\n", GetLastError());
+        CloseHandle(Pin);
+    }
+    CloseHandle(Event);
+    CloseHandle(Closed);
+}
+
+/* The topology filter behind the bridge pin, and its mute node */
+static HANDLE OpenMute(HANDLE Filter, ULONG BridgeId, PULONG Node)
+{
+    static const GUID PropsetTopology = { STATIC_KSPROPSETID_Topology }, MuteType = { STATIC_KSNODETYPE_MUTE };
+    BYTE Buffer[sizeof(KSPIN_PHYSICALCONNECTION) + 512 * sizeof(WCHAR)];
+    PKSPIN_PHYSICALCONNECTION Connection = (PKSPIN_PHYSICALCONNECTION)Buffer;
+    struct { KSMULTIPLE_ITEM Header; GUID Types[16]; } Nodes;
+    KSPROPERTY Property = { 0 };
+    HANDLE Topology;
+
+    ZeroMemory(Buffer, sizeof(Buffer));
+    if (!GetPinProperty(Filter, BridgeId, KSPROPERTY_PIN_PHYSICALCONNECTION, Buffer, sizeof(Buffer) - sizeof(WCHAR), NULL))
+        return NULL;
+    Connection->SymbolicLinkName[1] = L'\\';
+    Topology = CreateFileW(Connection->SymbolicLinkName, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, NULL);
+    ok(Topology != INVALID_HANDLE_VALUE, "open %ls error %lu\n", Connection->SymbolicLinkName, GetLastError());
+    if (Topology == INVALID_HANDLE_VALUE)
+        return NULL;
+    Property.Set = PropsetTopology;
+    Property.Id = KSPROPERTY_TOPOLOGY_NODES;
+    Property.Flags = KSPROPERTY_TYPE_GET;
+    ZeroMemory(&Nodes, sizeof(Nodes));
+    ok(PinIoctl(Topology, &Property, sizeof(Property), &Nodes, sizeof(Nodes), NULL), "TOPOLOGY_NODES error %lu\n", GetLastError());
+    for (*Node = 0; *Node < Nodes.Header.Count && *Node < _countof(Nodes.Types); ++*Node)
+    {
+        if (IsEqualGUID(&Nodes.Types[*Node], &MuteType))
+            return Topology;
+    }
+    CloseHandle(Topology);
+    return NULL;
+}
+
+static void SetMute(HANDLE Topology, ULONG Node, BOOL Mute)
+{
+    KSNODEPROPERTY_AUDIO_CHANNEL Property;
+
+    ZeroMemory(&Property, sizeof(Property));
+    Property.NodeProperty.Property.Set = PropsetAudio;
+    Property.NodeProperty.Property.Id = KSPROPERTY_AUDIO_MUTE;
+    Property.NodeProperty.Property.Flags = KSPROPERTY_TYPE_SET | KSPROPERTY_TYPE_TOPOLOGY;
+    Property.NodeProperty.NodeId = Node;
+    for (Property.Channel = 0; Property.Channel < 2; Property.Channel++)
+        ok(PinIoctl(Topology, &Property, sizeof(Property), &Mute, sizeof(Mute), NULL), "mute %d of channel %ld error %lu\n", Mute, Property.Channel, GetLastError());
+}
+
+/* A muted device goes on with its buffer, else whoever plays would wait for ever */
+static void TestMutedStream(HANDLE Filter, ULONG PinId, KSPIN_DATAFLOW DataFlow)
+{
+    static const BOOL Phases[] = { TRUE, FALSE, TRUE, FALSE };
+    HANDLE Event, Pin = NULL, Topology;
+    ULONG Node, Phase, Period;
+
+    Topology = OpenMute(Filter, !PinId, &Node);
+    if (!Topology)
+    {
+        skip("no mute node\n");
+        return;
+    }
+    Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, DataFlow, FALSE, &Pin) == ERROR_SUCCESS, "no pin\n");
+    if (Pin)
+    {
+        SetMute(Topology, Node, Phases[0]);
+        ok(StartWithEvent(Pin, Event), "flow %d: a muted stream does not start\n", DataFlow);
+        for (Phase = 0; Phase < _countof(Phases); Phase++)
+        {
+            SetMute(Topology, Node, Phases[Phase]);
+            for (Period = 0; Period < 10 && WaitForSingleObject(Event, 2000) == WAIT_OBJECT_0; Period++)
+                ;
+            ok(Period == 10, "flow %d: the stream stops after %lu periods with mute %d\n", DataFlow, Period, Phases[Phase]);
+        }
+        StopPin(Pin);
+        ok(NotificationEvent(Pin, KSPROPERTY_RTAUDIO_UNREGISTER_NOTIFICATION_EVENT, Event), "unregister error %lu\n", GetLastError());
+        CloseHandle(Pin);
+    }
+    CloseHandle(Event);
+    CloseHandle(Topology);
 }
 
 static void TestFilter(const WCHAR *Path)
@@ -221,6 +455,7 @@ static void TestFilter(const WCHAR *Path)
     for (PinId = 0; PinId < Pins; PinId++)
     {
         KSPIN_COMMUNICATION Communication = KSPIN_COMMUNICATION_NONE;
+        KSPIN_DATAFLOW DataFlow = 0;
         BOOL Streaming;
 
         ok(GetPinProperty(Filter, PinId, KSPROPERTY_PIN_COMMUNICATION, &Communication, sizeof(Communication), NULL),
@@ -232,10 +467,14 @@ static void TestFilter(const WCHAR *Path)
         if (!Streaming)
             continue;
         Sinks++;
-        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_STREAMING, FALSE) == ERROR_NO_MATCH,
+        ok(GetPinProperty(Filter, PinId, KSPROPERTY_PIN_DATAFLOW, &DataFlow, sizeof(DataFlow), NULL), "pin %lu DATAFLOW error %lu\n",
+           PinId, GetLastError());
+        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_STREAMING, DataFlow, FALSE, NULL) == ERROR_NO_MATCH,
            "pin %lu standard streaming did not fail with ERROR_NO_MATCH\n", PinId);
-        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, TRUE) == ERROR_SUCCESS,
+        ok(CreatePin(Filter, PinId, KSINTERFACE_STANDARD_LOOPED_STREAMING, DataFlow, TRUE, NULL) == ERROR_SUCCESS,
            "pin %lu looped streaming failed\n", PinId);
+        TestEventOfClosedPin(Filter, PinId, DataFlow);
+        TestMutedStream(Filter, PinId, DataFlow);
     }
     ok(Sinks == 1, "%ls has %lu streaming pins\n", Path, Sinks);
     CloseHandle(Filter);
