@@ -38,6 +38,7 @@ list(APPEND SOURCE
     TraceEnable.c
     TraceQueryInformation.c
     TraceCallback.c
+    EventLogDefaults.c
     eventlog.c
     Hash.c
     HKEY_CLASSES_ROOT.c
