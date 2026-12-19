@@ -730,7 +730,7 @@ static HRESULT STDMETHODCALLTYPE property_value_GetIids(IPropertyValue *iface, U
 
 static HRESULT STDMETHODCALLTYPE property_value_GetRuntimeClassName(IPropertyValue *iface, HSTRING *class_name)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct property_value *impl = impl_from_IPropertyValue(iface);
     const WCHAR *name;
 
