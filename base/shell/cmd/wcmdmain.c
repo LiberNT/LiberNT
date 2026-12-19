@@ -5235,9 +5235,15 @@ static RETURN_CODE handle_pipe_command(CMD_NODE *node)
     HANDLE read_pipe, write_pipe;
     HANDLE saved_output;
     RETURN_CODE return_code;
+#ifdef __LIBERNT__
+    HANDLE saved_input;
+#endif
 
     if (!CreatePipe(&read_pipe, &write_pipe, &sa, 0))
         return ERROR_INVALID_FUNCTION;
+#ifdef __LIBERNT__
+    SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, 0);
+#endif
     saved_output = GetStdHandle(STD_OUTPUT_HANDLE);
     SetStdHandle(STD_OUTPUT_HANDLE, write_pipe);
     return_code = spawn_pipe_sub_command(node->left, &lhs_child);
@@ -5246,8 +5252,17 @@ static RETURN_CODE handle_pipe_command(CMD_NODE *node)
     if (return_code == RETURN_CODE_CANT_LAUNCH && context) ExitProcess(255);
     if (return_code == NO_ERROR)
     {
+#ifdef __LIBERNT__
+        SetHandleInformation(read_pipe, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+        saved_input = GetStdHandle(STD_INPUT_HANDLE);
+#endif
         SetStdHandle(STD_INPUT_HANDLE, read_pipe);
         return_code = spawn_pipe_sub_command(node->right, &rhs_child);
+#ifdef __LIBERNT__
+        SetStdHandle(STD_INPUT_HANDLE, saved_input);
+        CloseHandle(read_pipe);
+        read_pipe = NULL;
+#endif
         if (return_code == NO_ERROR)
         {
             HANDLE h[2] = {lhs_child, rhs_child};
@@ -5270,6 +5285,9 @@ static RETURN_CODE handle_pipe_command(CMD_NODE *node)
         }
         CloseHandle(lhs_child);
     }
+#ifdef __LIBERNT__
+    if (read_pipe)
+#endif
     CloseHandle(read_pipe);
 
     return errorlevel = return_code;

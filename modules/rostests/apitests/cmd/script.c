@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test cmd.exe batch scripts: echo-on display, %*, syntax errors, IF redirections, FOR /F code pages, start arguments and NUL bytes
+ * PURPOSE:     Test cmd.exe batch scripts: echo-on display, %*, syntax errors, IF redirections, FOR /F code pages, start arguments, NUL bytes and pipes whose reader exits
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -633,6 +633,68 @@ static void test_start_passes_arguments_verbatim(void)
            tail + strlen(" script cmdline "), arguments);
 }
 
+#define PIPE_READER_CLOSED_EVENT "LiberNT_cmd_apitest_pipe_reader_closed"
+
+static void pipe_reader(void)
+{
+    HANDLE event = OpenEventA(EVENT_MODIFY_STATE, FALSE, PIPE_READER_CLOSED_EVENT);
+
+    CloseHandle(GetStdHandle(STD_INPUT_HANDLE));
+    if (event)
+    {
+        SetEvent(event);
+        CloseHandle(event);
+    }
+}
+
+static void pipe_writer(void)
+{
+    HANDLE event = OpenEventA(SYNCHRONIZE, FALSE, PIPE_READER_CLOSED_EVENT);
+    char result[32];
+    DWORD written, error;
+    HANDLE file;
+
+    if (!event)
+        StringCbCopyA(result, sizeof(result), "no event");
+    else if (WaitForSingleObject(event, 30000) != WAIT_OBJECT_0)
+        StringCbCopyA(result, sizeof(result), "reader never closed");
+    else
+    {
+        SetLastError(0xdeadbeef);
+        if (WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), "x", 1, &written, NULL))
+            error = ERROR_SUCCESS;
+        else
+            error = GetLastError();
+        StringCbPrintfA(result, sizeof(result), "%lu", error);
+    }
+    if (event)
+        CloseHandle(event);
+    file = CreateFileA("pipewrite.txt", GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    WriteFile(file, result, lstrlenA(result), &written, NULL);
+    CloseHandle(file);
+}
+
+static void test_pipe_reader_exit(void)
+{
+    char self[MAX_PATH], script[3 * MAX_PATH];
+    HANDLE event;
+
+    event = CreateEventA(NULL, TRUE, FALSE, PIPE_READER_CLOSED_EVENT);
+    ok(event != NULL, "CreateEventA failed with %lu\n", GetLastError());
+    if (!event)
+        return;
+    GetModuleFileNameA(NULL, self, sizeof(self));
+    StringCbPrintfA(script, sizeof(script), "@echo off\r\n\"%s\" script pipewriter | \"%s\" script pipereader\r\n",
+                    self, self);
+    write_file("pipeexit.cmd", script);
+    check_cmd(__LINE__, "cmd /c pipeexit.cmd", NULL, 0, "script: 0 tests executed", FALSE);
+    delete_file("pipeexit.cmd");
+    CloseHandle(event);
+    check_file(__LINE__, "pipewrite.txt", "232");
+}
+
 static BOOL run_cmd_bounded(const char *cmdline, DWORD *exit_code, char *output, DWORD size)
 {
     SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
@@ -749,6 +811,16 @@ START_TEST(script)
         write_own_command_line();
         return;
     }
+    if (argc >= 3 && !strcmp(argv[2], "pipewriter"))
+    {
+        pipe_writer();
+        return;
+    }
+    if (argc >= 3 && !strcmp(argv[2], "pipereader"))
+    {
+        pipe_reader();
+        return;
+    }
 
     GetTempPathA(sizeof(temp), temp);
     StringCbPrintfA(s_dir, sizeof(s_dir), "%scmd_script_test", temp);
@@ -768,6 +840,7 @@ START_TEST(script)
     test_dir_double_backslash();
     test_dir_symlink_target();
     test_start_passes_arguments_verbatim();
+    test_pipe_reader_exit();
     test_nul_bytes();
     test_set_p_prompt();
 
