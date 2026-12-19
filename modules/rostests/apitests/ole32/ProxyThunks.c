@@ -204,6 +204,49 @@ TestForwardingFunctions(VOID)
     }
 }
 
+static LONG (RPC_ENTRY *StubCall3)(void *, void *, PRPC_MESSAGE, DWORD *);
+static LONG Calls;
+
+static void __RPC_STUB Dispatch3(IRpcStubBuffer *Stub, IRpcChannelBuffer *Channel, PRPC_MESSAGE Message, DWORD *Phase)
+{
+    InterlockedIncrement(&Calls);
+    StubCall3(Stub, Channel, Message, Phase);
+}
+
+START_TEST(NdrStubCall3)
+{
+    static RPC_SYNTAX_IDENTIFIER Ndr = {{0x8a885d04, 0x1ceb, 0x11c9, {0x9f, 0xe8, 8, 0, 0x2b, 0x10, 0x48, 0x60}}, {2, 0}};
+    CInterfaceStubHeader *Header = &aProxyFileList->pStubVtblList[0]->header;
+    CInterfaceStubHeader Saved = *Header;
+    MIDL_SERVER_INFO Server = *Header->pServerInfo;
+    MIDL_SYNTAX_INFO Syntax = {0};
+    PRPC_STUB_FUNCTION Methods[6] = {0};
+    HMODULE Rpc = GetModuleHandleW(L"rpcrt4.dll");
+
+    StubCall3 = (void *)GetProcAddress(Rpc, "NdrStubCall3");
+    ok(StubCall3 != NULL, "rpcrt4 does not export NdrStubCall3\n");
+    if (!StubCall3)
+        return;
+
+    Syntax.TransferSyntax = Ndr;
+    Syntax.ProcString = Server.ProcString;
+    Syntax.FmtStringOffset = Server.FmtStringOffset;
+    Syntax.TypeString = Server.pStubDesc->pFormatTypes;
+    Server.pTransferSyntax = &Ndr;
+    Server.nCount = 1;
+    Server.pSyntaxInfo = &Syntax;
+    Methods[3] = Header->pDispatchTable[3];
+    Methods[4] = Methods[5] = Dispatch3;
+    Header->pServerInfo = &Server;
+    Header->pDispatchTable = Methods;
+
+    Combase = LoadLibraryW(L"combase.dll");
+    TestStublessClients();
+    ok(Calls == 4, "Expected four NdrStubCall3 invocations, got %ld\n", Calls);
+    FreeLibrary(Combase);
+    *Header = Saved;
+}
+
 START_TEST(ProxyThunks)
 {
     Combase = LoadLibraryW(L"combase.dll");
