@@ -44,6 +44,7 @@ option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSCOREE "Build native .NET runtime shim tests" ON)
 option(HOST_TEST_MSGINA "Build native sign-in screen tests" ON)
 option(HOST_TEST_RDPSERVER "Build native RDP server tests" ON)
+option(HOST_TEST_LSM "Build native local session manager tests" ON)
 option(HOST_TEST_CRT "Build native C runtime stack probe tests" ON)
 option(HOST_TEST_MBEDTLS "Build native Mbed TLS dispatch tests" ON)
 option(HOST_TEST_NDIS "Build native NDIS WDI tests" ON)
@@ -321,6 +322,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_RDPSERVER)
     add_subdirectory(rdpserver)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_LSM)
+    add_subdirectory(lsm)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CRT)
