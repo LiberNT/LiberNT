@@ -327,3 +327,70 @@ START_TEST(ValueSet)
     }
     RoUninitialize();
 }
+
+static void
+CheckBoxedName(HRESULT Result, IInspectable *Object, PCWSTR Expected)
+{
+    ok(Result == S_OK && Object, "Creating %ls returned %#lx, %p\n", Expected, Result, Object);
+    if (SUCCEEDED(Result) && Object)
+    {
+        CheckClassName(Object, Expected);
+        IInspectable_Release(Object);
+    }
+}
+
+START_TEST(PropertyValueName)
+{
+    IPropertyValueStatics *Statics;
+    IInspectable *Object;
+    HSTRING Text;
+    HRESULT hr;
+
+    hr = RoInitialize(RO_INIT_MULTITHREADED);
+    ok(SUCCEEDED(hr), "RoInitialize failed, hr %#lx\n", hr);
+    if (FAILED(hr))
+        return;
+    hr = GetFactory(RuntimeClass_Windows_Foundation_PropertyValue, &IID_IPropertyValueStatics, (void **)&Statics);
+    ok(hr == S_OK, "PropertyValue statics returned hr %#lx\n", hr);
+    if (SUCCEEDED(hr))
+    {
+#define CHECK_BOX(Method, Type, Name) do {                                             \
+            Type Value = {0};                                                          \
+            Object = NULL;                                                             \
+            hr = IPropertyValueStatics_Create##Method(Statics, Value, &Object);         \
+            CheckBoxedName(hr, Object, L"Windows.Foundation.IReference`1<" Name L">");  \
+            Object = NULL;                                                             \
+            hr = IPropertyValueStatics_Create##Method##Array(Statics, 1, &Value, &Object); \
+            CheckBoxedName(hr, Object, L"Windows.Foundation.IReferenceArray`1<" Name L">"); \
+        } while (0)
+        CHECK_BOX(UInt8, BYTE, L"UInt8");
+        CHECK_BOX(Int16, INT16, L"Int16");
+        CHECK_BOX(UInt16, UINT16, L"UInt16");
+        CHECK_BOX(Int32, INT32, L"Int32");
+        CHECK_BOX(UInt32, UINT32, L"UInt32");
+        CHECK_BOX(Int64, INT64, L"Int64");
+        CHECK_BOX(UInt64, UINT64, L"UInt64");
+        CHECK_BOX(Single, FLOAT, L"Single");
+        CHECK_BOX(Double, DOUBLE, L"Double");
+        CHECK_BOX(Char16, WCHAR, L"Char16");
+        CHECK_BOX(Boolean, boolean, L"Boolean");
+        CHECK_BOX(Guid, GUID, L"Guid");
+        CHECK_BOX(DateTime, DateTime, L"Windows.Foundation.DateTime");
+        CHECK_BOX(TimeSpan, TimeSpan, L"Windows.Foundation.TimeSpan");
+        CHECK_BOX(Point, Point, L"Windows.Foundation.Point");
+        CHECK_BOX(Size, Size, L"Windows.Foundation.Size");
+        CHECK_BOX(Rect, Rect, L"Windows.Foundation.Rect");
+#undef CHECK_BOX
+
+        Text = CreateHString(L"text");
+        Object = NULL;
+        hr = IPropertyValueStatics_CreateString(Statics, Text, &Object);
+        CheckBoxedName(hr, Object, L"Windows.Foundation.IReference`1<String>");
+        Object = NULL;
+        hr = IPropertyValueStatics_CreateStringArray(Statics, 1, &Text, &Object);
+        WindowsDeleteString(Text);
+        CheckBoxedName(hr, Object, L"Windows.Foundation.IReferenceArray`1<String>");
+        IPropertyValueStatics_Release(Statics);
+    }
+    RoUninitialize();
+}
