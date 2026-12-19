@@ -134,7 +134,7 @@ static WCHAR RemoteContentionUser[514];
 static HINSTANCE hAppInstance;
 
 static SESSION_MANAGER_MESSAGE Sent[4];
-static ULONG SentCount, ManagerStatus, Failures;
+static ULONG SentCount, ManagerStatus, Checks, Failures;
 static INT ConsoleAnswer;
 
 static BOOL CallSessionManager(PSESSION_MANAGER_MESSAGE Message)
@@ -201,6 +201,7 @@ static VOID Check(const char *What, ULONG Notice)
         if (Sent[Index].Notice != Notice)
             continue;
         Found = TRUE;
+        ++Checks;
         if (Sent[Index].NoticeData != RemoteSessionId)
         {
             fprintf(stderr, "%s names session %u, not session %u of this Winlogon\n", What, Sent[Index].NoticeData,
@@ -266,5 +267,6 @@ int main(void)
     ResolveRemoteContention(&Session);
     Check("the refusal of the console user", LOGON_MSG_DISCONNECT_REFUSED);
 
+    printf("%lu checks, %lu failed\n", (unsigned long)Checks, (unsigned long)Failures);
     return Failures ? 1 : 0;
 }

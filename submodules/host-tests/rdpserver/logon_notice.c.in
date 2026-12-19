@@ -110,7 +110,7 @@ static LONG InterlockedCompareExchange(volatile LONG *target, LONG value, LONG c
 
 static AGENT UserAgent, QuestionAgent;
 static BOOL UserBusy;
-static UINT32 TakenOver, SentType, SentData, SentCount, Failures;
+static UINT32 TakenOver, SentType, SentData, SentCount, Checks, Failures;
 
 static void Log(const char *format, ...) { (void)format; }
 static AGENT *StartNewSession(const BYTE *sid, const WCHAR *user, BOOL question)
@@ -210,6 +210,7 @@ static void Ask(DESKTOP_CONTEXT *ctx)
     assert(ctx->Agent == &QuestionAgent);
     assert(AgentTakeNotice(&QuestionAgent, &type, &data));
     assert(type == LOGON_MSG_SESSION_BUSY_OPTIONS);
+    ++Checks;
     if (data != 7)
     {
         fprintf(stderr, "the busy question names session %u, not session 7 where it is shown\n", data);
@@ -235,6 +236,7 @@ int main(void)
     assert(TakenOver == ERRINFO_LOGOFF_BY_USER);
     assert(AgentTakeNotice(&QuestionAgent, &type, &data));
     assert(type == LOGON_MSG_SESSION_TERMINATE);
+    ++Checks;
     if (data != 7)
     {
         fprintf(stderr, "the end of the question names session %u, not session 7 that ends\n", data);
@@ -249,10 +251,12 @@ int main(void)
     assert(ctx.Agent == &UserAgent);
     assert(SentCount == 1);
     assert(SentType == LOGON_MSG_SESSION_CONTINUE);
+    ++Checks;
     if (SentData != 7)
     {
         fprintf(stderr, "the client is told to go on in session %u, not session 7 where it was asked\n", SentData);
         ++Failures;
     }
+    printf("%u checks, %u failed\n", Checks, Failures);
     return Failures ? 1 : 0;
 }
