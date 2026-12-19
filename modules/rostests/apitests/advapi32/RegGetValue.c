@@ -8,8 +8,6 @@
 #include "precomp.h"
 #include <ndk/cmfuncs.h>
 
-#define TEST_KEY L"Software\\LiberNTRegGetValueTest"
-
 typedef struct _TYPE_CASE
 {
     PCWSTR Name;
@@ -69,6 +67,14 @@ static LONG SetRawValue(HKEY Key, PCWSTR Name, DWORD Type, const BYTE *Data, DWO
     return RtlNtStatusToDosError(NtSetValueKey(Key, &ValueName, 0, Type, (PVOID)Data, Size));
 }
 
+static void CheckTermination(PCWSTR Name, DWORD Type, const BYTE *Data, DWORD Size, DWORD Capacity)
+{
+    DWORD Bytes = Type == REG_MULTI_SZ ? 2 * sizeof(WCHAR) : sizeof(WCHAR);
+
+    ok(Size >= Bytes && Size <= Capacity && !memcmp(Data + Size - Bytes, L"\0", Bytes),
+       "%ls: expected %lu trailing NULs in %lu bytes\n", Name, Bytes / (DWORD)sizeof(WCHAR), Size);
+}
+
 static void TestStringSize(HKEY Key, const STRING_CASE *Case)
 {
     BYTE Data[32];
@@ -84,7 +90,7 @@ static void TestStringSize(HKEY Key, const STRING_CASE *Case)
     ok(Status == ERROR_SUCCESS, "%ls: RegGetValueW returned %ld\n", Case->Name, Status);
     ok(Type == Case->Type, "%ls: got type %lu\n", Case->Name, Type);
     ok(Size == Case->ReadSize, "%ls: got size %lu\n", Case->Name, Size);
-    ok(Size >= sizeof(WCHAR) && Size <= sizeof(Data) && *(WCHAR *)&Data[Size - sizeof(WCHAR)] == 0, "%ls: data is not terminated\n", Case->Name);
+    CheckTermination(Case->Name, Case->Type, Data, Size, sizeof(Data));
 
     Type = 0xDEADBEEF;
     Size = 0;
@@ -172,6 +178,8 @@ static void TestStringBuffer(HKEY Key, const BUFFER_CASE *Case)
     ok(Status == Case->Status, "%ls/%lu: RegGetValueW returned %ld\n", Case->Name, Case->BufferSize, Status);
     ok(Type == Case->Type, "%ls/%lu: got type %lu\n", Case->Name, Case->BufferSize, Type);
     ok(Size == Case->Size, "%ls/%lu: got size %lu\n", Case->Name, Case->BufferSize, Size);
+    if (Status == ERROR_SUCCESS && Case->Type == REG_MULTI_SZ && Case->BufferSize)
+        CheckTermination(Case->Name, Case->Type, Data, Size, Case->BufferSize);
 }
 
 START_TEST(RegGetValue)
@@ -180,14 +188,28 @@ START_TEST(RegGetValue)
     DWORD Type;
     DWORD Size;
     HKEY Key;
+    WCHAR KeyName[80];
+    DWORD Disposition = 0;
+    HRESULT Result;
+    NTSTATUS DeleteStatus;
     LONG Status;
     ULONG Index;
 
-    RegDeleteKeyW(HKEY_CURRENT_USER, TEST_KEY);
-    Status = RegCreateKeyExW(HKEY_CURRENT_USER, TEST_KEY, 0, NULL, REG_OPTION_VOLATILE, KEY_ALL_ACCESS, NULL, &Key, NULL);
+    Result = StringCchPrintfW(KeyName, _countof(KeyName), L"Software\\LiberNTRegGetValueTest_%lx_%I64x", GetCurrentProcessId(), GetTickCount64());
+    ok(SUCCEEDED(Result), "StringCchPrintfW returned %#lx\n", Result);
+    if (FAILED(Result))
+        return;
+
+    Status = RegCreateKeyExW(HKEY_CURRENT_USER, KeyName, 0, NULL, REG_OPTION_VOLATILE, KEY_QUERY_VALUE | KEY_SET_VALUE | DELETE, NULL, &Key, &Disposition);
     ok(Status == ERROR_SUCCESS, "RegCreateKeyExW returned %ld\n", Status);
     if (Status != ERROR_SUCCESS)
         return;
+    ok(Disposition == REG_CREATED_NEW_KEY, "%ls already exists\n", KeyName);
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(Key);
+        return;
+    }
 
     for (Index = 0; Index < _countof(TypeCases); Index++)
     {
@@ -216,7 +238,8 @@ START_TEST(RegGetValue)
     ok(Status == ERROR_SUCCESS, "RRF_RT_REG_BINARY on a binary value returned %ld\n", Status);
     ok(Type == REG_BINARY, "RRF_RT_REG_BINARY on a binary value got type %lu\n", Type);
 
-    RegCloseKey(Key);
-    Status = RegDeleteKeyW(HKEY_CURRENT_USER, TEST_KEY);
-    ok(Status == ERROR_SUCCESS, "RegDeleteKeyW returned %ld\n", Status);
+    DeleteStatus = NtDeleteKey(Key);
+    ok(DeleteStatus == STATUS_SUCCESS, "NtDeleteKey returned %#lx\n", DeleteStatus);
+    Status = RegCloseKey(Key);
+    ok(Status == ERROR_SUCCESS, "RegCloseKey returned %ld\n", Status);
 }
