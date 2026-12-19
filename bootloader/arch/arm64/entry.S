@@ -138,6 +138,15 @@ el2_common:
 .Lloader_pmu_ready:
     msr mdcr_el2, x2
 
+    /* Firmware may leave CPACR_EL1.FPEN=0; enable base FP/SIMD at EL1 and keep SVE/SME trapped. */
+    mrs x1, cpacr_el1
+    mov x2, #3
+    orr x1, x1, x2, lsl #20
+    bic x1, x1, x2, lsl #16
+    bic x1, x1, x2, lsl #24
+    msr cpacr_el1, x1
+    isb
+
     /* Propagate current stack pointer to EL1 */
     mov x1, sp
     msr sp_el1, x1
