@@ -12103,20 +12103,22 @@ public:
     VOID LayoutEarzu()
     {
         MONITORINFO mi;
-        SIZE_T cOutputs = m_EzOutputs.GetCount(), cFit;
-        int cyFree;
+        SIZE_T cOutputs = m_EzOutputs.GetCount(), cFit = 0;
 
         LayoutEarzuRows(0);
-        if (!cOutputs)
+        mi.cbSize = sizeof(mi);
+        if (cOutputs && GetMonitorInfoW(MonitorFromRect(&m_rcAnchor, MONITOR_DEFAULTTONEAREST), &mi))
         {
+            int cyFree = mi.rcWork.bottom - mi.rcWork.top - ShellScaleForDpi(4) - ShellScaleForDpi(12) - m_size.cy;
+            if (cyFree >= Sc(36))
+                cFit = min((SIZE_T)(cyFree / Sc(36)), cOutputs);
+        }
+        if (!cFit)
+        {
+            m_EzOutputs.SetCount(0);
             m_iEzOutputTop = 0;
             return;
         }
-        mi.cbSize = sizeof(mi);
-        GetMonitorInfoW(MonitorFromRect(&m_rcAnchor, MONITOR_DEFAULTTONEAREST), &mi);
-        cyFree = mi.rcWork.bottom - mi.rcWork.top - ShellScaleForDpi(4) - ShellScaleForDpi(12) - m_size.cy;
-        cFit = cyFree >= Sc(36) ? (SIZE_T)(cyFree / Sc(36)) : 1;
-        cFit = min(cFit, cOutputs);
         m_iEzOutputTop = min(m_iEzOutputTop, cOutputs - cFit);
         LayoutEarzuRows(cFit);
     }
