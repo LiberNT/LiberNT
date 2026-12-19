@@ -6621,6 +6621,24 @@ HalpArm64QueryRegisteredClock(
     return NT_SUCCESS(Status);
 }
 
+static
+BOOLEAN
+HalpArm64SetRegisteredClock(
+    _In_ PTIME_FIELDS TimeFields)
+{
+    const HAL_ARM64_REAL_TIME_CLOCK *Clock;
+    NTSTATUS Status = STATUS_UNSUCCESSFUL;
+
+    if (!ExfAcquireRundownProtection(&HalpArm64RealTimeClockRundown))
+        return FALSE;
+
+    Clock = ReadPointerAcquire((PVOID volatile *)&HalpArm64RealTimeClock);
+    if (Clock && Clock->Set)
+        Status = Clock->Set(TimeFields);
+    ExfReleaseRundownProtection(&HalpArm64RealTimeClockRundown);
+    return NT_SUCCESS(Status);
+}
+
 BOOLEAN
 NTAPI
 HalQueryRealTimeClock(
@@ -6834,6 +6852,9 @@ HalSetRealTimeClock(
     LARGE_INTEGER Time;
     PVOID Pl031Va;
     ULONG Seconds;
+
+    if (HalpArm64SetRegisteredClock(TimeFields))
+        return TRUE;
 
     if (NT_SUCCESS(HalpEfiSetTime(TimeFields)))
         return TRUE;
