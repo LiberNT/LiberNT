@@ -195,3 +195,4 @@
 @ stdcall NtUserGetAsyncKeyState(long)
 @ stdcall NtUserGetKeyboardState(ptr)
 @ stdcall NtUserSetKeyboardState(ptr)
+@ stdcall NtUserGetKeyboardLayoutName(ptr)

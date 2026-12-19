@@ -15,43 +15,6 @@
 /* Set once Alt combined with another key into a system key: releasing Alt is then a plain key-up */
 static BOOLEAN W32kAltCombination;
 
-/* FIXME: scan codes map through the US layout until keyboard layouts load */
-static const UCHAR W32kScanToVk[0x59] =
-{
-    0, VK_ESCAPE, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', VK_OEM_MINUS, VK_OEM_PLUS, VK_BACK, VK_TAB,
-    'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', VK_OEM_4, VK_OEM_6, VK_RETURN, VK_CONTROL, 'A', 'S',
-    'D', 'F', 'G', 'H', 'J', 'K', 'L', VK_OEM_1, VK_OEM_7, VK_OEM_3, VK_SHIFT, VK_OEM_5, 'Z', 'X', 'C', 'V',
-    'B', 'N', 'M', VK_OEM_COMMA, VK_OEM_PERIOD, VK_OEM_2, VK_SHIFT, VK_MULTIPLY, VK_MENU, VK_SPACE, VK_CAPITAL,
-    VK_F1, VK_F2, VK_F3, VK_F4, VK_F5, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_NUMLOCK, VK_SCROLL, VK_HOME, VK_UP,
-    VK_PRIOR, VK_SUBTRACT, VK_LEFT, VK_CLEAR, VK_RIGHT, VK_ADD, VK_END, VK_DOWN, VK_NEXT, VK_INSERT, VK_DELETE, 0,
-    0, VK_OEM_102, VK_F11, VK_F12
-};
-
-static
-UCHAR
-W32kVkFromScan(
-    _In_ USHORT Scan,
-    _In_ BOOLEAN Extended)
-{
-    UCHAR Code = (UCHAR)Scan;
-
-    if (Extended)
-    {
-        switch (Code)
-        {
-            case 0x1c: return VK_RETURN;
-            case 0x1d: return VK_CONTROL;
-            case 0x35: return VK_DIVIDE;
-            case 0x38: return VK_MENU;
-            case 0x5b: return VK_LWIN;
-            case 0x5c: return VK_RWIN;
-            case 0x5d: return VK_APPS;
-            default: break;
-        }
-    }
-    return (Code < RTL_NUMBER_OF(W32kScanToVk)) ? W32kScanToVk[Code] : 0;
-}
-
 static
 UCHAR
 W32kGenericKey(
@@ -136,6 +99,15 @@ W32kKeyEvent(
 
     ASSERT(W32kIsUserLockedExclusive());
 
+    Foreground = W32kGetForegroundInputQueue();
+    Target = (Foreground != NULL) ? (PW32K_WINDOW)Foreground->Focus : NULL;
+    if (Foreground != NULL && Target == NULL)
+    {
+        Target = (PW32K_WINDOW)Foreground->Active;
+        System = TRUE;
+    }
+    ASSERT(Target == NULL || W32kWindowInput(Target) == Foreground);
+
     if (Key->dwFlags & KEYEVENTF_UNICODE)
     {
         Vk = VK_PACKET;
@@ -145,7 +117,8 @@ W32kKeyEvent(
     else
     {
         if (Key->dwFlags & KEYEVENTF_SCANCODE)
-            Vk = W32kVkFromScan(Scan, Extended);
+            /* TODO: number pad keys (KBDNUMPAD) take their VK_NUMPAD codes while Num Lock is on */
+            Vk = W32kGenericKey(W32kVkFromScan((Target != NULL) ? Target->Thread : NULL, Scan, Extended));
         else
             Vk = W32kGenericKey((UCHAR)Key->wVk);
         if (Vk == 0)
@@ -159,19 +132,9 @@ W32kKeyEvent(
 
     AltDown = W32kIsAsyncKeyDown(VK_MENU);
     ControlDown = W32kIsAsyncKeyDown(VK_CONTROL);
-    Foreground = W32kGetForegroundInputQueue();
-    if (Foreground == NULL)
-        return;
-    Target = (PW32K_WINDOW)Foreground->Focus;
+    /* TODO: delivery when the foreground queue has neither a focus nor an active window; the key is dropped */
     if (Target == NULL)
-    {
-        /* TODO: delivery when the foreground queue has neither a focus nor an active window; the key is dropped */
-        Target = (PW32K_WINDOW)Foreground->Active;
-        if (Target == NULL)
-            return;
-        System = TRUE;
-    }
-    ASSERT(W32kWindowInput(Target) == Foreground);
+        return;
 
     if (Vk == VK_MENU)
     {
@@ -252,26 +215,51 @@ W32kRemoveInputMessages(
 }
 
 BOOLEAN
-W32kTranslatePacket(
+W32kTranslateKeyMessage(
     _In_ const MSG *Message)
 {
     PW32K_THREAD W32Thread = W32kGetCurrentThread();
     PW32K_QUEUE Queue;
+    PW32K_QUEUE Target;
     PW32K_WINDOW Window;
+    WCHAR Chars[8];
+    BOOLEAN System;
+    INT Count;
+    INT Index;
 
     ASSERT(W32kIsUserLockedExclusive());
-    ASSERT(Message->wParam == VK_PACKET);
+    ASSERT(Message->message >= WM_KEYFIRST && Message->message <= WM_SYSKEYUP);
 
     if (W32Thread == NULL)
         return FALSE;
     Queue = W32kThreadQueue(W32Thread);
-    if (Queue == NULL)
-        return FALSE;
     Window = W32kValidateWindow(Message->hwnd);
-    if (Window != NULL && Window->Thread != W32Thread)
+    if (Queue == NULL || Window == NULL)
         return FALSE;
-    return W32kPostMessage(Queue, Message->hwnd, (Message->message == WM_SYSKEYDOWN) ? WM_SYSCHAR : WM_CHAR,
-                           Queue->PacketChar, Message->lParam);
+    if (Message->message == WM_KEYUP || Message->message == WM_SYSKEYUP)
+        return TRUE;
+    Target = (Window->Thread != NULL) ? W32kThreadQueue(Window->Thread) : NULL;
+    if (Target == NULL)
+        return TRUE;
+    System = (Message->message == WM_SYSKEYDOWN);
+
+    if (Message->wParam == VK_PACKET)
+    {
+        W32kPostMessage(Target, Message->hwnd, System ? WM_SYSCHAR : WM_CHAR, Queue->PacketChar, Message->lParam);
+        return TRUE;
+    }
+    /* TODO: Alt with the number pad composes a character by its code */
+    Count = W32kToUnicode(W32Thread, (UINT)Message->wParam, (UINT)((Message->lParam >> 16) & 0xff),
+                          Queue->Input->KeyState, Chars, 0);
+    if (Count < 0)
+    {
+        W32kPostMessage(Target, Message->hwnd, System ? WM_SYSDEADCHAR : WM_DEADCHAR, Chars[0], Message->lParam);
+        return TRUE;
+    }
+    ASSERT(Count <= (INT)RTL_NUMBER_OF(Chars));
+    for (Index = 0; Index < Count; Index++)
+        W32kPostMessage(Target, Message->hwnd, System ? WM_SYSCHAR : WM_CHAR, Chars[Index], Message->lParam);
+    return TRUE;
 }
 
 UINT
@@ -454,4 +442,44 @@ NtUserSetKeyboardState(
     }
     W32kLeaveUser();
     return NT_SUCCESS(Status);
+}
+
+BOOL
+APIENTRY
+NtUserGetKeyboardLayoutName(
+    _Out_writes_(KL_NAMELENGTH) LPWSTR UserName)
+{
+    PW32K_THREAD W32Thread = W32kGetCurrentThread();
+    WCHAR Name[KL_NAMELENGTH];
+    NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Found;
+
+    PAGED_CODE();
+
+    if (W32Thread == NULL)
+        return FALSE;
+    W32kEnterUserShared();
+    Found = W32kGetThreadLayoutName(W32Thread, Name);
+    W32kLeaveUser();
+    if (!Found)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserName, sizeof(Name), sizeof(WCHAR));
+        RtlCopyMemory(UserName, Name, sizeof(Name));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastError(ERROR_NOACCESS);
+        return FALSE;
+    }
+    return TRUE;
 }

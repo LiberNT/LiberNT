@@ -2028,18 +2028,12 @@ NtUserTranslateMessage(
     {
         case WM_KEYDOWN:
         case WM_SYSKEYDOWN:
-            if (Message.wParam == VK_PACKET)
-            {
-                W32kEnterUserExclusive();
-                Posted = W32kTranslatePacket(&Message);
-                W32kLeaveUser();
-                return Posted;
-            }
-            /* TODO: WM_CHAR, WM_DEADCHAR and their system forms from the keyboard layout */
-            return TRUE;
         case WM_KEYUP:
         case WM_SYSKEYUP:
-            return TRUE;
+            W32kEnterUserExclusive();
+            Posted = W32kTranslateKeyMessage(&Message);
+            W32kLeaveUser();
+            return Posted;
         default:
             return FALSE;
     }

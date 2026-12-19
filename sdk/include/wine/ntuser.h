@@ -759,6 +759,11 @@ typedef enum _USERTHREADSTATECLASS
 } USERTHREADSTATECLASS;
 
 W32KAPI HKL     WINAPI NtUserActivateKeyboardLayout( HKL layout, UINT flags );
+#ifdef __REACTOS__
+W32KAPI HKL     WINAPI NtUserLoadKeyboardLayoutEx( HANDLE file, DWORD offset, void *tables, HKL unload,
+                                                   UNICODE_STRING *klid, DWORD layout, UINT flags );
+W32KAPI BOOL    WINAPI NtUserUnloadKeyboardLayout( HKL layout );
+#endif
 W32KAPI BOOL    WINAPI NtUserAddClipboardFormatListener( HWND hwnd );
 W32KAPI ULONG   WINAPI NtUserAlterWindowStyle( HWND hwnd, UINT mask, UINT style );
 W32KAPI UINT    WINAPI NtUserArrangeIconicWindows( HWND parent );

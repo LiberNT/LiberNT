@@ -26,6 +26,8 @@
 
 #include "../include/w32kbase.h"
 
+VOID W32kReleaseThreadLayout(_Inout_ PW32K_THREAD W32Thread);
+
 #define W32K_TAG_PROCESS 'pK3W'
 #define W32K_TAG_THREAD 'tK3W'
 #define W32K_TAG_HANDLES 'hK3W'

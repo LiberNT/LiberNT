@@ -146,6 +146,7 @@ list(APPEND SOURCE
     JobUiWindowAccess.c
     KbdLayout.c
     KeyboardInput.c
+    KeyboardLayout.c
     LargeMessageBuffers.c
     keybd_event.c
     ListBoxSort.c

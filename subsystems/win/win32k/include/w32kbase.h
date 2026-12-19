@@ -99,6 +99,8 @@ typedef struct _W32K_THREAD_LOCK
     PVOID Object;
 } W32K_THREAD_LOCK, *PW32K_THREAD_LOCK;
 
+typedef struct _W32K_KBD_LAYOUT *PW32K_KBD_LAYOUT;
+
 typedef struct _W32K_THREAD
 {
     PETHREAD Thread;
@@ -108,6 +110,8 @@ typedef struct _W32K_THREAD
     HANDLE DesktopHandle;
     PVOID FullState;
     PW32K_THREAD_LOCK ThreadLocks;
+    PW32K_KBD_LAYOUT KeyboardLayout;
+    WCHAR DeadChar;
 } W32K_THREAD, *PW32K_THREAD;
 
 typedef struct _W32K_FULL_CALLBACKS
@@ -202,6 +206,9 @@ W32KBASEAPI VOID NTAPI W32kUpdateAsyncKeyState(_In_ UCHAR Vk, _In_ UCHAR Specifi
 W32KBASEAPI BOOLEAN NTAPI W32kIsAsyncKeyDown(_In_ UCHAR Vk);
 W32KBASEAPI SHORT NTAPI W32kGetAsyncKeyState(_In_ UCHAR Vk);
 W32KBASEAPI SHORT NTAPI W32kGetKeyState(_In_ PW32K_INPUT_QUEUE Queue, _In_ UCHAR Vk);
+W32KBASEAPI INT NTAPI W32kToUnicode(_In_ PW32K_THREAD W32Thread, _In_ UINT VirtualKey, _In_ UINT Scan, _In_reads_(256) const UCHAR *State, _Out_writes_(8) PWCHAR Buffer, _In_ UINT Flags);
+W32KBASEAPI UCHAR NTAPI W32kVkFromScan(_In_opt_ PW32K_THREAD W32Thread, _In_ USHORT Scan, _In_ BOOLEAN Extended);
+W32KBASEAPI BOOLEAN NTAPI W32kGetThreadLayoutName(_In_ PW32K_THREAD W32Thread, _Out_writes_(KL_NAMELENGTH) PWCHAR Name);
 W32KBASEAPI VOID NTAPI W32kUpdateKeyStateForMessage(_Inout_ PW32K_INPUT_QUEUE Queue, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
 W32KBASEAPI VOID NTAPI W32kSetForegroundInputQueue(_In_opt_ PW32K_INPUT_QUEUE Queue);
 W32KBASEAPI PVOID NTAPI W32kGetSystemCursor(_In_ W32K_SYSTEM_CURSOR Index);

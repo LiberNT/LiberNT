@@ -8,6 +8,7 @@ list(APPEND SOURCE
     gdihandle.c
     init.c
     input.c
+    kbdlayout.c
     region.c
     sysparams.c
     monitor.c

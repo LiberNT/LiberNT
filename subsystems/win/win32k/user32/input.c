@@ -32,29 +32,83 @@
 WINE_DEFAULT_DEBUG_CHANNEL(win);
 WINE_DECLARE_DEBUG_CHANNEL(keyboard);
 
-/***********************************************************************
- *           get_locale_kbd_layout
- */
-static HKL get_locale_kbd_layout(void)
+typedef void *(WINAPI *kbd_layer_descriptor_func)(void);
+
+static BOOL get_layout_value( HKEY root, const WCHAR *path, const WCHAR *name, WCHAR *value, DWORD count )
 {
-    ULONG_PTR layout;
+    DWORD size = count * sizeof(WCHAR), type;
+    HKEY hkey;
+    LONG ret;
 
-    /* FIXME:
-     *
-     * layout = main_key_tab[kbd_layout].lcid;
-     *
-     * Winword uses return value of GetKeyboardLayout as a codepage
-     * to translate ANSI keyboard messages to unicode. But we have
-     * a problem with it: for instance Polish keyboard layout is
-     * identical to the US one, and therefore instead of the Polish
-     * locale id we return the US one.
-     */
-
-    layout = GetUserDefaultLCID();
-    layout = MAKELONG( layout, layout );
-    return (HKL)layout;
+    if (RegOpenKeyExW( root, path, 0, KEY_READ, &hkey )) return FALSE;
+    ret = RegQueryValueExW( hkey, name, NULL, &type, (BYTE *)value, &size );
+    RegCloseKey( hkey );
+    if (ret || type != REG_SZ || size < sizeof(WCHAR)) return FALSE;
+    value[min( size / sizeof(WCHAR), count - 1 )] = 0;
+    return TRUE;
 }
 
+static HANDLE open_keyboard_layout_file( const WCHAR *klid, DWORD *offset, DWORD *layout_id )
+{
+    WCHAR key[MAX_PATH], file[MAX_PATH], path[MAX_PATH], value[16];
+    kbd_layer_descriptor_func descriptor;
+    HMODULE module;
+    BYTE *tables;
+    HANDLE handle;
+    UINT length;
+
+    *offset = 0;
+    *layout_id = 0;
+    swprintf( key, ARRAY_SIZE(key), L"System\\CurrentControlSet\\Control\\Keyboard Layouts\\%s", klid );
+    if (!get_layout_value( HKEY_LOCAL_MACHINE, key, L"Layout File", file, ARRAY_SIZE(file) )) return NULL;
+    if (get_layout_value( HKEY_LOCAL_MACHINE, key, L"Layout Id", value, ARRAY_SIZE(value) ))
+        *layout_id = wcstoul( value, NULL, 16 );
+    if (wcschr( file, '\\' ) || wcschr( file, '/' )) return NULL;
+
+    length = GetSystemDirectoryW( path, ARRAY_SIZE(path) );
+    if (!length || length + 1 + wcslen( file ) >= ARRAY_SIZE(path)) return NULL;
+    path[length++] = '\\';
+    wcscpy( path + length, file );
+
+    if (!(module = LoadLibraryExW( path, NULL, DONT_RESOLVE_DLL_REFERENCES ))) return NULL;
+    descriptor = (kbd_layer_descriptor_func)GetProcAddress( module, "KbdLayerDescriptor" );
+    tables = descriptor ? descriptor() : NULL;
+    if (tables && tables > (BYTE *)module) *offset = (DWORD)(tables - (BYTE *)module);
+    FreeLibrary( module );
+    if (!*offset) return NULL;
+
+    handle = CreateFileW( path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
+    return (handle == INVALID_HANDLE_VALUE) ? NULL : handle;
+}
+
+static HKL load_keyboard_layout( HKL unload, const WCHAR *name, UINT flags )
+{
+    WCHAR klid[KL_NAMELENGTH], substitute[KL_NAMELENGTH];
+    UNICODE_STRING klid_str;
+    DWORD id, offset, layout_id;
+    HANDLE file;
+    HKL layout;
+    WORD lang;
+
+    if (!name || wcslen( name ) != KL_NAMELENGTH - 1) return NULL;
+    lstrcpynW( klid, name, ARRAY_SIZE(klid) );
+    if ((flags & KLF_SUBSTITUTE_OK) &&
+        get_layout_value( HKEY_CURRENT_USER, L"Keyboard Layout\\Substitutes", klid, substitute, ARRAY_SIZE(substitute) ) &&
+        wcslen( substitute ) == KL_NAMELENGTH - 1)
+        lstrcpyW( klid, substitute );
+
+    id = wcstoul( klid, NULL, 16 );
+    lang = LOWORD( id );
+    file = open_keyboard_layout_file( klid, &offset, &layout_id );
+    if ((HIWORD( id ) & 0xf000) == 0xe000) layout = UlongToHandle( id );
+    else if (HIWORD( id ) && layout_id) layout = UlongToHandle( MAKELONG( lang, 0xf000 | (layout_id & 0xfff) ) );
+    else layout = UlongToHandle( MAKELONG( lang, lang ) );
+
+    RtlInitUnicodeString( &klid_str, klid );
+    layout = NtUserLoadKeyboardLayoutEx( file, offset, NULL, unload, &klid_str, HandleToUlong( layout ), flags );
+    if (file) CloseHandle( file );
+    return layout;
+}
 
 /***********************************************************************
  *		keybd_event (USER32.@)
@@ -382,38 +436,7 @@ BOOL WINAPI BlockInput(BOOL fBlockIt)
  */
 HKL WINAPI LoadKeyboardLayoutW( const WCHAR *name, UINT flags )
 {
-    WCHAR layout_path[MAX_PATH], value[5];
-    LCID locale = GetUserDefaultLCID();
-    DWORD id, value_size, tmp;
-    HKEY hkey;
-    HKL layout;
-
-    FIXME_(keyboard)( "name %s, flags %x, semi-stub!\n", debugstr_w( name ), flags );
-
-    tmp = wcstoul( name, NULL, 16 );
-    if (HIWORD( tmp )) layout = UlongToHandle( tmp );
-    else layout = UlongToHandle( MAKELONG( LOWORD( tmp ), LOWORD( tmp ) ) );
-
-    if (!((UINT_PTR)layout >> 28)) id = LOWORD( tmp );
-    else id = HIWORD( layout ); /* IME or aliased layout */
-
-    wcscpy( layout_path, L"System\\CurrentControlSet\\Control\\Keyboard Layouts\\" );
-    wcscat( layout_path, name );
-
-    if (!RegOpenKeyW( HKEY_LOCAL_MACHINE, layout_path, &hkey ))
-    {
-        value_size = sizeof(value);
-        if (!RegGetValueW( hkey, NULL, L"Layout Id", RRF_RT_REG_SZ, NULL, (void *)&value, &value_size ))
-            id = 0xf000 | (wcstoul( value, NULL, 16 ) & 0xfff);
-
-        RegCloseKey( hkey );
-    }
-
-    layout = UlongToHandle( MAKELONG( locale, id ) );
-    if ((flags & KLF_ACTIVATE) && NtUserActivateKeyboardLayout( layout, 0 )) return layout;
-
-    /* FIXME: semi-stub: returning default layout */
-    return get_locale_kbd_layout();
+    return load_keyboard_layout( NULL, name, flags );
 }
 
 /***********************************************************************
@@ -438,10 +461,8 @@ HKL WINAPI LoadKeyboardLayoutA(LPCSTR pwszKLID, UINT Flags)
  */
 HKL WINAPI LoadKeyboardLayoutEx( HKL layout, const WCHAR *name, UINT flags )
 {
-    FIXME_(keyboard)( "layout %p, name %s, flags %x, semi-stub!\n", layout, debugstr_w( name ), flags );
-
     if (!layout) return NULL;
-    return LoadKeyboardLayoutW( name, flags );
+    return load_keyboard_layout( layout, name, flags );
 }
 
 /***********************************************************************
@@ -449,9 +470,7 @@ HKL WINAPI LoadKeyboardLayoutEx( HKL layout, const WCHAR *name, UINT flags )
  */
 BOOL WINAPI UnloadKeyboardLayout( HKL layout )
 {
-    FIXME_(keyboard)( "layout %p, stub!\n", layout );
-    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
-    return FALSE;
+    return NtUserUnloadKeyboardLayout( layout );
 }
 
 

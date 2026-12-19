@@ -2702,6 +2702,28 @@ NTSTATUS WINAPI wow64_NtUserGetKeyboardLayoutList( UINT *args )
     return ret;
 }
 
+NTSTATUS WINAPI wow64_NtUserLoadKeyboardLayoutEx( UINT *args )
+{
+    HANDLE file = get_handle( &args );
+    DWORD offset = get_ulong( &args );
+    void *tables = get_ptr( &args );
+    HKL unload = get_handle( &args );
+    UNICODE_STRING32 *klid32 = get_ptr( &args );
+    DWORD layout = get_ulong( &args );
+    UINT flags = get_ulong( &args );
+    UNICODE_STRING klid;
+
+    return HandleToUlong( NtUserLoadKeyboardLayoutEx( file, offset, tables, unload,
+                                                      unicode_str_32to64( &klid, klid32 ), layout, flags ));
+}
+
+NTSTATUS WINAPI wow64_NtUserUnloadKeyboardLayout( UINT *args )
+{
+    HKL layout = get_handle( &args );
+
+    return NtUserUnloadKeyboardLayout( layout );
+}
+
 NTSTATUS WINAPI wow64_NtUserGetKeyboardLayoutName( UINT *args )
 {
     WCHAR *name = get_ptr( &args );

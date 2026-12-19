@@ -427,7 +427,7 @@ VOID W32kClearQueueBits(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
 VOID W32kRemoveWindowMessages(_In_ PW32K_WINDOW Window);
 BOOLEAN W32kHasInputMessages(_In_ PW32K_QUEUE Queue);
 VOID W32kRemoveInputMessages(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window);
-BOOLEAN W32kTranslatePacket(_In_ const MSG *Message);
+BOOLEAN W32kTranslateKeyMessage(_In_ const MSG *Message);
 BOOLEAN W32kIsPointerMessage(_In_ UINT Message, _In_ WPARAM WParam);
 ULONGLONG W32kGetTickCount64(VOID);
 ULONG W32kSnapshotTopLevel(_In_ PW32K_DESKTOP Desktop, _Out_ HWND **Handles);
