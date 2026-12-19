@@ -25,6 +25,9 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    legacy_atoflt.c
+    legacy_atodbl.c
+    legacy_atoldbl.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
