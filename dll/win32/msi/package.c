@@ -30,6 +30,7 @@
 #endif
 #include "windef.h"
 #include "winbase.h"
+#include "fileapi.h"
 #include "winreg.h"
 #include "winnls.h"
 #ifndef __REACTOS__
@@ -1411,6 +1412,107 @@ UINT msi_set_original_database_property( MSIDATABASE *db, const WCHAR *package )
     return r;
 }
 
+static UINT attach_log( MSIPACKAGE *package, HANDLE file, const WCHAR *path, BOOL created )
+{
+    static const WCHAR bom = 0xfeff;
+    LARGE_INTEGER size;
+    DWORD written;
+
+    if (!GetFileSizeEx( file, &size ) ||
+        (!size.QuadPart && (!WriteFile( file, &bom, sizeof(bom), &written, NULL ) || written != sizeof(bom))) ||
+        msi_set_property( package->db, L"MsiLogFileLocation", path, -1 ) != ERROR_SUCCESS)
+    {
+        CloseHandle( file );
+        if (created) DeleteFileW( path );
+        return ERROR_INSTALL_LOG_FAILURE;
+    }
+    package->log_file = file;
+    return ERROR_SUCCESS;
+}
+
+static void create_log( MSIPACKAGE *package, const WCHAR *options )
+{
+    WCHAR path[MAX_PATH];
+    DWORD length, mode = 0, id, i;
+    HANDLE file;
+
+    for (; *options; options++)
+    {
+        switch (towlower( *options ))
+        {
+        case 'i': mode |= INSTALLLOGMODE_INFO; break;
+        case 'w': mode |= INSTALLLOGMODE_WARNING; break;
+        case 'e': mode |= INSTALLLOGMODE_ERROR; break;
+        case 'a': mode |= INSTALLLOGMODE_ACTIONSTART; break;
+        case 'r': mode |= INSTALLLOGMODE_ACTIONDATA; break;
+        case 'u': mode |= INSTALLLOGMODE_USER; break;
+        case 'c': mode |= INSTALLLOGMODE_COMMONDATA; break;
+        case 'm': mode |= INSTALLLOGMODE_FATALEXIT; break;
+        case 'o': mode |= INSTALLLOGMODE_OUTOFDISKSPACE; break;
+        case 'p': mode |= INSTALLLOGMODE_PROPERTYDUMP; break;
+        case 'v': mode |= INSTALLLOGMODE_VERBOSE; break;
+        case 'x': mode |= INSTALLLOGMODE_EXTRADEBUG; break;
+        case '!': package->log_flush = TRUE; break;
+        }
+    }
+    if (!mode) return;
+    package->log_mode = mode;
+    length = GetTempPath2W( ARRAY_SIZE(path), path );
+    if (!length || length > ARRAY_SIZE(path) - ARRAY_SIZE(L"MSI0000.LOG")) return;
+    id = GetTickCount();
+    for (i = 0; i <= MAXWORD; ++i)
+    {
+        swprintf( path + length, ARRAY_SIZE(path) - length, L"MSI%04x.LOG", (unsigned)((id + i) & MAXWORD) );
+        file = CreateFileW( path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL );
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            attach_log( package, file, path, TRUE );
+            return;
+        }
+        if (GetLastError() != ERROR_FILE_EXISTS) return;
+    }
+}
+
+static const WCHAR installer_policy[] = L"Software\\Policies\\Microsoft\\Windows\\Installer";
+
+void msi_start_install_log( MSIPACKAGE *package )
+{
+    DWORD disabled, size = sizeof(disabled);
+    WCHAR *options;
+
+    if (package->log_file != INVALID_HANDLE_VALUE) return;
+    if (!RegGetValueW( HKEY_LOCAL_MACHINE, installer_policy, L"DisableLoggingFromPackage",
+                       RRF_RT_REG_DWORD, NULL, &disabled, &size ) && disabled) return;
+    if (!(options = msi_dup_property( package->db, L"MsiLogging" ))) return;
+    create_log( package, options );
+    free( options );
+}
+
+static UINT open_log( MSIPACKAGE *package )
+{
+    WCHAR *path, policy[32];
+    DWORD size = sizeof(policy), attributes;
+    HANDLE file;
+    UINT r;
+
+    r = msi_get_log_settings( &path, &package->log_mode, &attributes );
+    if (r != ERROR_SUCCESS) return r;
+    if (path)
+    {
+        package->log_flush = !!(attributes & INSTALLLOGATTRIBUTES_FLUSHEACHLINE);
+        file = CreateFileW( path, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            NULL, attributes & INSTALLLOGATTRIBUTES_APPEND ? OPEN_ALWAYS : CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL, NULL );
+        if (file == INVALID_HANDLE_VALUE) r = ERROR_INSTALL_LOG_FAILURE;
+        else r = attach_log( package, file, path, FALSE );
+        free( path );
+    }
+    else if (!RegGetValueW( HKEY_LOCAL_MACHINE, installer_policy, L"Logging", RRF_RT_REG_SZ, NULL, policy, &size ))
+        create_log( package, policy );
+
+    return r;
+}
+
 UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
 {
     MSIDATABASE *db;
@@ -1593,9 +1695,12 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
         msiobj_release( &package->hdr );
         return r;
     }
-    if (gszLogFile)
-        package->log_file = CreateFileW( gszLogFile, GENERIC_WRITE, FILE_SHARE_WRITE, NULL,
-                                         OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
+    r = open_log( package );
+    if (r != ERROR_SUCCESS)
+    {
+        msiobj_release( &package->hdr );
+        return r;
+    }
 
     /* FIXME: when should these messages be sent? */
     data_row = MSI_CreateRecord(3);
@@ -2044,12 +2149,13 @@ INT MSI_ProcessMessageVerbatim(MSIPACKAGE *package, INSTALLMESSAGE eMessageType,
     if (!rc)
         rc = internal_ui_handler(package, eMessageType, record, message);
 
-    if (!rc && package && package->log_file != INVALID_HANDLE_VALUE &&
-        (eMessageType & 0xff000000) != INSTALLMESSAGE_PROGRESS)
+    if (message && package && package->log_file != INVALID_HANDLE_VALUE &&
+        (package->log_mode & log_type) && (eMessageType & 0xff000000) != INSTALLMESSAGE_PROGRESS)
     {
         DWORD written;
-        WriteFile( package->log_file, msg, len - 1, &written, NULL );
-        WriteFile( package->log_file, "\n", 1, &written, NULL );
+        WriteFile( package->log_file, message, lstrlenW( message ) * sizeof(WCHAR), &written, NULL );
+        WriteFile( package->log_file, L"\r\n", 2 * sizeof(WCHAR), &written, NULL );
+        if (package->log_flush) FlushFileBuffers( package->log_file );
     }
     free( msg );
     free( message );

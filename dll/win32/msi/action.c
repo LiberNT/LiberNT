@@ -8260,6 +8260,7 @@ UINT MSI_InstallPackage( MSIPACKAGE *package, LPCWSTR szPackagePath,
 
     msi_apply_transforms( package );
     msi_apply_patches( package );
+    msi_start_install_log( package );
 
     if (msi_get_property( package->db, L"ACTION", NULL, &len ))
         msi_set_property( package->db, L"ACTION", L"INSTALL", -1 );

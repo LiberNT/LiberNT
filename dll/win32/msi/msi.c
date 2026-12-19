@@ -1987,28 +1987,49 @@ UINT WINAPI MsiEnableLogA( DWORD dwLogMode, const char *szLogFile, DWORD attribu
     return r;
 }
 
+static SRWLOCK log_lock = SRWLOCK_INIT;
+static DWORD log_mode, log_attributes;
+
+UINT msi_get_log_settings( WCHAR **path, DWORD *mode, DWORD *attributes )
+{
+    UINT ret = ERROR_SUCCESS;
+
+    AcquireSRWLockShared( &log_lock );
+    *path = NULL;
+    if (gszLogFile && !(*path = wcsdup( gszLogFile ))) ret = ERROR_OUTOFMEMORY;
+    *mode = log_mode;
+    *attributes = log_attributes;
+    ReleaseSRWLockShared( &log_lock );
+    return ret;
+}
+
 UINT WINAPI MsiEnableLogW( DWORD dwLogMode, const WCHAR *szLogFile, DWORD attributes )
 {
+    WCHAR *path = NULL, *old;
+    DWORD len, size;
+
     TRACE( "%#lx, %s, %#lx\n", dwLogMode, debugstr_w(szLogFile), attributes );
 
-    free(gszLogFile);
-    gszLogFile = NULL;
     if (szLogFile)
     {
-        HANDLE file;
-
-        if (!(attributes & INSTALLLOGATTRIBUTES_APPEND))
-            DeleteFileW(szLogFile);
-        file = CreateFileW(szLogFile, GENERIC_WRITE, FILE_SHARE_WRITE, NULL, OPEN_ALWAYS,
-                           FILE_ATTRIBUTE_NORMAL, NULL);
-        if (file != INVALID_HANDLE_VALUE)
+        if (!dwLogMode) return ERROR_INVALID_PARAMETER;
+        if (!(size = GetFullPathNameW( szLogFile, 0, NULL, NULL ))) return ERROR_OPEN_FAILED;
+        if (!(path = malloc( size * sizeof(WCHAR) ))) return ERROR_OUTOFMEMORY;
+        len = GetFullPathNameW( szLogFile, size, path, NULL );
+        if (!len || len >= size)
         {
-            gszLogFile = wcsdup(szLogFile);
-            CloseHandle(file);
+            free( path );
+            return ERROR_OPEN_FAILED;
         }
-        else ERR( "unable to enable log %s (%lu)\n", debugstr_w(szLogFile), GetLastError() );
     }
 
+    AcquireSRWLockExclusive( &log_lock );
+    old = gszLogFile;
+    gszLogFile = path;
+    log_mode = dwLogMode;
+    log_attributes = attributes;
+    ReleaseSRWLockExclusive( &log_lock );
+    free( old );
     return ERROR_SUCCESS;
 }
 

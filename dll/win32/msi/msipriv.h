@@ -435,6 +435,8 @@ typedef struct tagMSIPACKAGE
     UINT   LastActionResult;
     UINT   action_progress_increment;
     HANDLE log_file;
+    DWORD log_mode;
+    BOOL log_flush;
 
     struct list classes;
     struct list extensions;
@@ -1048,6 +1050,8 @@ extern DWORD gUIFilterRecord;
 extern LPVOID gUIContext;
 extern LPVOID gUIContextRecord;
 extern WCHAR *gszLogFile;
+extern UINT msi_get_log_settings( WCHAR **path, DWORD *mode, DWORD *attributes );
+extern void msi_start_install_log( MSIPACKAGE *package );
 extern HINSTANCE msi_hInstance;
 
 /* action related functions */
