@@ -662,6 +662,61 @@ static void DiscardPrefetchedPackage(const std::wstring &updateId)
         DeleteTree(directory);
 }
 
+static void VerifyOfferedUpdates(const DeviceInfo &device, const std::vector<std::wstring> &ids,
+                                 std::vector<CatalogUpdate> &updates, DWORD &error, CancelFlag *cancel)
+{
+    class QuietReporter : public Reporter
+    {
+    public:
+        void operator()(const std::wstring &, int) const {}
+    };
+    class PackageOfferVerifier : public OfferVerifier
+    {
+    public:
+        PackageOfferVerifier(const DeviceInfo &device, CancelFlag *cancel) : m_Device(device), m_Cancel(cancel) {}
+
+        bool operator()(const CatalogUpdate &update)
+        {
+            QuietReporter quiet;
+            PackageDriver driver;
+            std::wstring directory = PackageDirectory(update.Id);
+            DWORD result;
+
+            if (IsCancelled(m_Cancel))
+                return false;
+            result = PrefetchPackage(update, quiet, m_Cancel);
+            if (result)
+            {
+                DiscardPrefetchedPackage(update.Id);
+                return false;
+            }
+            result = FindPackageDriver(m_Device, PackageInfs(directory + L"\\package"), driver);
+            if (result == ERROR_SUCCESS)
+                return true;
+            if (result == ERROR_NO_COMPAT_DRIVERS && !m_Device.HardwareIds.empty())
+            {
+                DWORD saved = RememberUnfitUpdate(HKEY_LOCAL_MACHINE, update.Id, m_Device.HardwareIds.front());
+
+                Trace(L"check: update " + update.Id + L" has no driver for " + m_Device.HardwareIds.front() +
+                      (saved ? L"; cannot remember it: " + CodeText(saved) : L"; later scans skip it"));
+            }
+            DiscardPrefetchedPackage(update.Id);
+            return false;
+        }
+
+    private:
+        const DeviceInfo &m_Device;
+        CancelFlag *m_Cancel;
+    };
+
+    if (updates.empty())
+        return;
+    PackageOfferVerifier verifier(device, cancel);
+    FilterOfferedUpdates(updates, ids, verifier);
+    if (updates.empty() && !IsCancelled(cancel))
+        error = ERROR_NOT_FOUND;
+}
+
 DWORD RunInstall(HWND owner, const DeviceInfo &device, const CatalogUpdate &update, BOOL &reboot,
                  std::wstring &detail, const Reporter &report, CancelFlag *cancel)
 {
@@ -1007,6 +1062,7 @@ public:
 
             bool operator()(size_t index, SearchPlan &plan)
             {
+                VerifyOfferedUpdates(m_Job.m_Devices[index], plan.Ids, plan.Updates, plan.Error, m_Job.m_Cancel);
                 m_Job.Report(m_Job.m_Devices[index], plan.Updates, plan.Error, plan.OtherArchitectures,
                              plan.OtherModel);
                 return !IsCancelled(m_Job.m_Cancel);
@@ -1052,7 +1108,7 @@ public:
         {
             name = LocalDeviceName(device);
             if (name.empty())
-                name = updates.empty() ? model : updates.front().Model;
+                name = updates.empty() || updates.front().Match <= 0 ? model : updates.front().Model;
         }
         if (!name.empty())
         {
@@ -2701,6 +2757,7 @@ int RunCommand(int argc, LPWSTR *argv)
             bool operator()(size_t index, SearchPlan &plan)
             {
                 const std::vector<DeviceInfo> &group = m_Groups[index];
+                VerifyOfferedUpdates(group.front(), plan.Ids, plan.Updates, plan.Error, NULL);
                 std::wstring line = GroupName(group) + L": " +
                                     CatalogNote(group.front(), plan.Updates, plan.Error, plan.OtherArchitectures);
 
@@ -2783,6 +2840,7 @@ int RunCommand(int argc, LPWSTR *argv)
                     Print(FormatText(IDS_CLI_ALREADY, GroupName(group)));
                     return true;
                 }
+                VerifyOfferedUpdates(target, plan.Ids, plan.Updates, error, NULL);
                 if (plan.Updates.empty())
                 {
                     Print(GroupName(group) + L": " +
@@ -2943,6 +3001,7 @@ int RunCommand(int argc, LPWSTR *argv)
             return ERROR_NOT_FOUND;
         }
         error = SearchDevice(catalog, *device, updates);
+        VerifyOfferedUpdates(*device, DevicePlan(*device).Ids, updates, error, NULL);
         Print(device->Name + L": " + CatalogNote(*device, updates, error, catalog.OtherArchitectures()));
         for (const CatalogUpdate &current : updates)
             PrintUpdate(current);

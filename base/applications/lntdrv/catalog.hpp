@@ -46,6 +46,7 @@ struct CatalogUpdate
     std::vector<CatalogFile> Files;
     int Fit = 1;
     int Match = 0;      /* HardwareIdMatch of the device it was found for */
+    bool SameVendor = false;
     bool Detailed = false;
 };
 
@@ -200,6 +201,19 @@ bool IsUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &
 DWORD RememberUnfitUpdate(HKEY root, const std::wstring &updateId, const std::wstring &hardwareId);
 DWORD RememberUnfitMatch(HKEY root, const std::wstring &matchingId, const std::wstring &hardwareId);
 bool IsUnfitOffer(HKEY root, const CatalogUpdate &update, const std::vector<std::wstring> &ids);
+struct OfferVerifier
+{
+    virtual ~OfferVerifier() {}
+    virtual bool operator()(const CatalogUpdate &update) = 0;
+};
+
+std::wstring SubsystemVendor(const std::wstring &id);
+bool SubsystemVendorMatch(const CatalogUpdate &update, const std::vector<std::wstring> &ids);
+bool NeedsInfVerification(const CatalogUpdate &update, const std::vector<std::wstring> &ids);
+void FilterOfferedUpdates(std::vector<CatalogUpdate> &updates, const std::vector<std::wstring> &ids,
+                          OfferVerifier &verifier);
+std::wstring TitleClass(const std::wstring &title);
+bool OffersFunctionDriver(const CatalogUpdate &update);
 void RankUpdates(std::vector<CatalogUpdate> &updates);
 std::vector<std::pair<ULONGLONG, ULONGLONG>> DownloadRanges(ULONGLONG size);
 ULONGLONG ThrottleDelay(ULONGLONG windowStart, ULONGLONG now);

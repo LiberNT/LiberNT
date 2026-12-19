@@ -9,7 +9,10 @@
 #include <apitest.h>
 
 #include "catalog.hpp"
+#include "devices.hpp"
 #include "text.hpp"
+
+#include <setupapi.h>
 
 using namespace lntdrv;
 
@@ -344,6 +347,235 @@ static void CheckRanking()
     ok(updates[0].Title == L"NVIDIA - Display - 31.0.15.2892", "first update '%ls'\n", updates[0].Title.c_str());
 }
 
+static CatalogUpdate TruncatedUpdate(const wchar_t *title, const wchar_t *version, const wchar_t *date,
+                                     const wchar_t *first, const wchar_t *subsystemVendor)
+{
+    CatalogUpdate update;
+
+    update.Title = title;
+    update.Version = version;
+    update.LastUpdated = date;
+    update.Fit = 2;
+    update.Detailed = true;
+    update.HardwareIds.push_back(first);
+    while (update.HardwareIds.size() < 300)
+        update.HardwareIds.push_back(std::wstring(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_") + subsystemVendor +
+                                     NumberText(1000 + update.HardwareIds.size()));
+    return update;
+}
+
+static void CheckTruncatedCodec()
+{
+    std::vector<std::wstring> ids;
+    std::vector<CatalogUpdate> updates, ranked;
+
+    ids.push_back(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251454");
+    ids.push_back(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256");
+    updates.push_back(TruncatedUpdate(L"Huawei Device Co., Ltd. - Extension - 27.0.4.28", L"27.0.4.28", L"8/19/2024",
+                                      L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_19E53221", L"19E5"));
+    updates.push_back(TruncatedUpdate(L"Realtek Semiconductor Corp. - MEDIA - 6.0.9876.1", L"6.0.9876.1",
+                                      L"8/18/2025", L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10431774",
+                                      L"1043"));
+    updates.push_back(TruncatedUpdate(L"Realtek Semiconductor Corp. MEDIA Driver Update (6.0.10029.1)", L"6.0.10029.1",
+                                      L"8/10/2026", L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251603",
+                                      L"1025"));
+
+    ok(TitleClass(updates[0].Title) == L"Extension", "class '%ls'\n", TitleClass(updates[0].Title).c_str());
+    ok(TitleClass(updates[1].Title) == L"MEDIA", "class '%ls'\n", TitleClass(updates[1].Title).c_str());
+    ok(TitleClass(updates[2].Title) == L"MEDIA", "class '%ls'\n", TitleClass(updates[2].Title).c_str());
+    ok(TitleClass(L"Microsoft driver update for Realtek Audio").empty(), "class of an untyped title\n");
+    ok(!OffersFunctionDriver(updates[0]), "an extension package was offered as the codec's driver\n");
+    ok(OffersFunctionDriver(updates[1]) && OffersFunctionDriver(updates[2]), "a MEDIA package was not offered\n");
+
+    ok(SubsystemVendor(L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251454") == L"1025", "INTELAUDIO vendor\n");
+    ok(SubsystemVendor(L"HDAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_19E5321B") == L"19E5", "HDAUDIO vendor\n");
+    ok(SubsystemVendor(L"PCI\\VEN_10DE&DEV_1F14&SUBSYS_12B41462&REV_A1") == L"1462", "PCI vendor\n");
+    ok(SubsystemVendor(L"USB\\VID_0BDA&PID_8153&REV_3000").empty(), "USB vendor\n");
+    ok(SubsystemVendor(L"PCI\\VEN_10DE&DEV_1F14&SUBSYS_12B").empty(), "short SUBSYS vendor\n");
+
+    ok(!SupportsHardwareIds(updates[0], ids), "another maker's extension was accepted\n");
+    ok(!SupportsHardwareIds(updates[1], ids), "another maker's MEDIA build was accepted\n");
+    ok(SupportsHardwareIds(updates[2], ids), "same maker's truncated build was rejected\n");
+    for (CatalogUpdate &update : updates)
+        ok(HardwareIdMatch(update, ids) == 0, "'%ls' scored %d\n", update.Title.c_str(), HardwareIdMatch(update, ids));
+    ok(!SubsystemVendorMatch(updates[0], ids), "Huawei subsystems matched an Acer codec\n");
+    ok(!SubsystemVendorMatch(updates[1], ids), "Asus subsystems matched an Acer codec\n");
+    ok(SubsystemVendorMatch(updates[2], ids), "Acer subsystems did not match an Acer codec\n");
+
+    CatalogUpdate multiOem = TruncatedUpdate(L"Realtek Semiconductor Corp. - MEDIA - 6.0.9999.1", L"6.0.9999.1",
+                                             L"8/10/2026", L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_103C1774",
+                                             L"1043");
+    ok(SupportsHardwareIds(multiOem, ids), "multi-OEM truncated build was rejected\n");
+    ok(!SubsystemVendorMatch(multiOem, ids), "non-Acer multi-OEM matched an Acer codec\n");
+    multiOem.Match = HardwareIdMatch(multiOem, ids);
+    multiOem.SameVendor = SubsystemVendorMatch(multiOem, ids);
+    updates[2].Match = HardwareIdMatch(updates[2], ids);
+    updates[2].SameVendor = SubsystemVendorMatch(updates[2], ids);
+    updates[2].LastUpdated = L"3/2/2026";
+    ranked.push_back(multiOem);
+    ranked.push_back(updates[2]);
+    RankUpdates(ranked);
+    ok(ranked[0].Version == L"6.0.10029.1", "first candidate %ls\n", ranked[0].Version.c_str());
+
+    updates[0].Match = updates[1].Match = updates[2].Match = 0;
+    updates[2].LastUpdated = L"8/10/2026";
+    RankUpdates(updates);
+    ok(updates[0].Version == L"6.0.10029.1", "first update %ls\n", updates[0].Version.c_str());
+
+    ok(NeedsInfVerification(multiOem, ids), "mixed-OEM truncated build without Acer subsystem must verify INF\n");
+    ok(NeedsInfVerification(updates[0], ids),
+       "same-vendor truncated build without exact ID or generic chip ID must verify INF\n");
+    CatalogUpdate bareChip = multiOem;
+    bareChip.HardwareIds[250] = L"INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256";
+    ok(!NeedsInfVerification(bareChip, ids), "truncated build listing bare chip ID should not require INF verification\n");
+    CatalogUpdate exact = multiOem;
+    exact.HardwareIds[250] = ids[0];
+    ok(!NeedsInfVerification(exact, ids), "exact hardware ID match should not require INF verification\n");
+
+    class InfFileVerifier : public OfferVerifier
+    {
+    public:
+        InfFileVerifier(const std::wstring &infPath, const std::vector<std::wstring> &deviceIds)
+            : Calls(0), m_InfPath(infPath), m_Ids(deviceIds)
+        {
+        }
+
+        bool operator()(const CatalogUpdate &)
+        {
+            Calls++;
+            if (!FunctionDriverInf(m_InfPath))
+                return false;
+            HINF inf = SetupOpenInfFileW(m_InfPath.c_str(), NULL, INF_STYLE_WIN4, NULL);
+            if (inf == INVALID_HANDLE_VALUE)
+                return false;
+            bool matched = false;
+            INFCONTEXT ctx;
+            if (SetupFindFirstLineW(inf, L"Models", NULL, &ctx))
+            {
+                do
+                {
+                    WCHAR hwid[256] = L"";
+                    if (SetupGetStringFieldW(&ctx, 2, hwid, _countof(hwid), NULL))
+                    {
+                        for (const std::wstring &id : m_Ids)
+                        {
+                            if (_wcsicmp(hwid, id.c_str()) == 0)
+                            {
+                                matched = true;
+                                break;
+                            }
+                        }
+                    }
+                } while (!matched && SetupFindNextLine(&ctx, &ctx));
+            }
+            SetupCloseInfFile(inf);
+            return matched;
+        }
+
+        unsigned Calls;
+
+    private:
+        std::wstring m_InfPath;
+        std::vector<std::wstring> m_Ids;
+    };
+
+    WCHAR tempDir[MAX_PATH], infPath[MAX_PATH];
+    DWORD tempLen = GetTempPathW(_countof(tempDir), tempDir);
+    ok(tempLen > 0 && tempLen < _countof(tempDir), "GetTempPathW failed\n");
+    if (tempLen > 0 && tempLen < _countof(tempDir) &&
+        GetTempFileNameW(tempDir, L"lnt", 0, infPath))
+    {
+        auto writeInf = [&infPath](const char *text) {
+            HANDLE file = CreateFileW(infPath, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (file == INVALID_HANDLE_VALUE)
+                return false;
+            DWORD written = 0;
+            BOOL okWrite = WriteFile(file, text, (DWORD)strlen(text), &written, NULL);
+            CloseHandle(file);
+            return okWrite && written == strlen(text);
+        };
+
+        ok(writeInf("[Version]\r\nSignature=\"$WINDOWS NT$\"\r\nClass=MEDIA\r\n"
+                    "ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}\r\n"
+                    "[Models]\r\n"
+                    "%Asus%=Install,INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10431774\r\n"
+                    "%Hp%=Install,INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_103C1774\r\n"),
+           "write non-Acer INF failed\n");
+        std::vector<CatalogUpdate> onlyMulti(1, multiOem);
+        InfFileVerifier nonAcerVerifier(infPath, ids);
+        FilterOfferedUpdates(onlyMulti, ids, nonAcerVerifier);
+        ok(nonAcerVerifier.Calls == 1, "expected 1 INF check, got %u\n", nonAcerVerifier.Calls);
+        ok(onlyMulti.empty(), "mixed-OEM package without Acer INF entry was still offered\n");
+
+        ok(writeInf("[Version]\r\nSignature=\"$WINDOWS NT$\"\r\nClass=MEDIA\r\n"
+                    "ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}\r\n"
+                    "[Models]\r\n"
+                    "%Acer%=Install,INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251454\r\n"),
+           "write Acer MEDIA INF failed\n");
+        onlyMulti.assign(1, multiOem);
+        InfFileVerifier acerVerifier(infPath, ids);
+        FilterOfferedUpdates(onlyMulti, ids, acerVerifier);
+        ok(acerVerifier.Calls == 1, "expected 1 INF check, got %u\n", acerVerifier.Calls);
+        ok(onlyMulti.size() == 1 && onlyMulti[0].Version == L"6.0.9999.1",
+           "mixed-OEM package with matching Acer INF entry was rejected\n");
+
+        ok(writeInf("[Version]\r\nSignature=\"$WINDOWS NT$\"\r\nClass=Extension\r\n"
+                    "ClassGUID={e2f84ce7-8efa-411c-aa69-97454ca4cb57}\r\n"
+                    "[Models]\r\n"
+                    "%AcerExt%=Install,INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251454\r\n"),
+           "write Acer Extension INF failed\n");
+        onlyMulti.assign(1, multiOem);
+        InfFileVerifier extVerifier(infPath, ids);
+        FilterOfferedUpdates(onlyMulti, ids, extVerifier);
+        ok(extVerifier.Calls == 1, "expected 1 INF check, got %u\n", extVerifier.Calls);
+        ok(onlyMulti.empty(), "extension INF package was offered as a function driver\n");
+
+        ok(writeInf("[Version]\r\nSignature=\"$WINDOWS NT$\"\r\nClass=MEDIA\r\n"
+                    "ClassGUID={4d36e96c-e325-11ce-bfc1-08002be10318}\r\n"
+                    "[Models]\r\n"
+                    "%OtherAcer%=Install,INTELAUDIO\\FUNC_01&VEN_10EC&DEV_0256&SUBSYS_10251603\r\n"),
+           "write other-Acer INF failed\n");
+        std::vector<CatalogUpdate> onlySameVendor(1, updates[0]);
+        InfFileVerifier otherAcerVerifier(infPath, ids);
+        FilterOfferedUpdates(onlySameVendor, ids, otherAcerVerifier);
+        ok(otherAcerVerifier.Calls == 1, "expected 1 INF check for same-vendor different-subsystem, got %u\n",
+           otherAcerVerifier.Calls);
+        ok(onlySameVendor.empty(),
+           "same-vendor truncated package for a different Acer subsystem was still offered\n");
+
+        std::vector<CatalogUpdate> withExact;
+        withExact.push_back(exact);
+        withExact.push_back(multiOem);
+        InfFileVerifier unusedVerifier(infPath, ids);
+        FilterOfferedUpdates(withExact, ids, unusedVerifier);
+        ok(unusedVerifier.Calls == 0, "INF verifier ran despite exact hardware ID match (%u calls)\n",
+           unusedVerifier.Calls);
+        ok(withExact.size() == 1 && withExact[0].Version == L"6.0.9999.1",
+           "exact hardware ID match was not kept as the offer\n");
+
+        DeleteFileW(infPath);
+    }
+}
+
+static void CheckRankingAcrossVendors()
+{
+    std::vector<CatalogUpdate> updates(2);
+
+    updates[0].Title = L"Huawei Device Co., Ltd. - Extension - 27.0.4.28";
+    updates[0].Version = L"27.0.4.28";
+    updates[0].LastUpdated = L"8/19/2024";
+    updates[1].Title = L"Realtek Semiconductor Corp. - MEDIA - 6.0.9876.1";
+    updates[1].Version = L"6.0.9876.1";
+    updates[1].LastUpdated = L"8/18/2025";
+    RankUpdates(updates);
+    ok(updates[0].Version == L"6.0.9876.1", "first update %ls\n", updates[0].Version.c_str());
+
+    updates[0].LastUpdated = updates[1].LastUpdated = L"8/18/2025";
+    updates[1].Version = L"6.0.9752.1";
+    RankUpdates(updates);
+    ok(updates[0].Version == L"6.0.9876.1", "first update on the same date %ls\n", updates[0].Version.c_str());
+}
+
 static void CheckRanges(ULONGLONG size, size_t expected)
 {
     std::vector<std::pair<ULONGLONG, ULONGLONG>> ranges = DownloadRanges(size);
@@ -431,6 +663,8 @@ START_TEST(CatalogRules)
     CheckUnfitUpdate();
     CheckUnfitMatch();
     CheckRanking();
+    CheckTruncatedCodec();
+    CheckRankingAcrossVendors();
     CheckProductFit(L"Windows XP 64-Bit Edition Version 2003, Windows Server 2003", 26100, false, 0);
     CheckProductFit(L"Windows XP 64-Bit Edition Version 2003, Windows Server 2003", 20348, true, 0);
     CheckProductFit(L"Windows XP", 26100, false, 0);
