@@ -52,4 +52,7 @@ BOOLEAN W32kDrawRealizeBrush(_In_ PW32K_DRAW Draw, _In_opt_ PW32K_GDI_BRUSH Brus
 BOOLEAN W32kDrawBlt(_Inout_ PW32K_DRAW Draw, _In_ RECTL *Target, _In_opt_ SURFOBJ *Source, _In_opt_ POINTL *SourcePoint, _In_opt_ XLATEOBJ *Xlate, _In_opt_ PW32K_BRUSH Brush, _In_ ROP4 Rop4);
 BOOLEAN W32kDrawMaskBlt(_Inout_ PW32K_DRAW Draw, _In_ RECTL *Target, _In_opt_ SURFOBJ *Source, _In_opt_ POINTL *SourcePoint, _In_opt_ SURFOBJ *Mask, _In_opt_ POINTL *MaskPoint, _In_opt_ XLATEOBJ *Xlate, _In_opt_ PW32K_BRUSH Brush, _In_ ROP4 Rop4);
 BOOLEAN W32kDrawText(_Inout_ PW32K_DRAW Draw, _In_ STROBJ *StrObj, _In_ FONTOBJ *FontObj, _In_ PW32K_BRUSH Foreground);
+BOOLEAN W32kDrawFillPath(_Inout_ PW32K_DRAW Draw, _In_ PATHOBJ *PathObj, _In_ PW32K_BRUSH Brush, _In_ MIX Mix, _In_ FLONG Options);
+BOOLEAN W32kDrawStrokePath(_Inout_ PW32K_DRAW Draw, _In_ PATHOBJ *PathObj, _In_ PW32K_BRUSH Brush, _In_ LINEATTRS *LineAttributes, _In_ MIX Mix);
+COLORREF W32kDrawNearestColor(_In_ PW32K_DRAW Draw, _In_ COLORREF Color);
 BOOLEAN W32kDrawSolidRect(_Inout_ PW32K_DRAW Draw, _In_ const RECTL *Rect, _In_ COLORREF Color);

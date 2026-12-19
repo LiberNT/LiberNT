@@ -286,8 +286,11 @@ W32kCleanupDc(
             W32kDereferenceGdiObject(Save->Bitmap);
         W32kRgnFree(&Save->Clip);
         W32kRgnFree(&Save->Meta);
+        W32kFreeGdiPath(Save->Path);
         ExFreePoolWithTag(Save, W32K_TAG_GDIFULL);
     }
+    W32kFreeGdiPath(Dc->Path);
+    Dc->Path = NULL;
 
     if (Dc->Bitmap != NULL)
     {
@@ -379,6 +382,7 @@ W32kCreateDc(
     Dc->Kind = Kind;
     Dc->Pdev = Pdev;
     InitializeListHead(&Dc->Saves);
+    W32kResetDcBounds(&Dc->Bounds);
     W32kRgnInitialize(&Dc->Vis);
     W32kRgnInitialize(&Dc->Clip);
     W32kRgnInitialize(&Dc->Meta);
@@ -1618,6 +1622,19 @@ NtGdiSaveDC(
         return 0;
     }
 
+    if (Dc->Path != NULL)
+    {
+        Save->Path = W32kCopyGdiPath(Dc->Path);
+        if (Save->Path == NULL)
+        {
+            W32kRgnFree(&Save->Clip);
+            W32kRgnFree(&Save->Meta);
+            ExFreePoolWithTag(Save, W32K_TAG_GDIFULL);
+            W32kUnlockDc(Dc);
+            return 0;
+        }
+        Save->PathOpen = Dc->PathOpen;
+    }
     W32kDcReadAttr(Dc, &Attr);
     Save->Attr = Attr;
     Save->HasClip = Dc->HasClip;
@@ -1656,6 +1673,7 @@ W32kFreeSave(
         W32kDereferenceGdiObject(Save->Bitmap);
     W32kRgnFree(&Save->Clip);
     W32kRgnFree(&Save->Meta);
+    W32kFreeGdiPath(Save->Path);
     ExFreePoolWithTag(Save, W32K_TAG_GDIFULL);
 }
 
@@ -1671,6 +1689,7 @@ W32kResetDc(
     PW32K_GDI_PEN OldPen;
     PW32K_GDI_FONT OldFont;
     PW32K_PALETTE OldPalette;
+    struct _W32K_GDI_PATH *OldPath;
     W32K_DC_ATTR Attr, Reset;
     LIST_ENTRY Saves;
 
@@ -1710,11 +1729,16 @@ W32kResetDc(
     W32kRgnSetRect(&Dc->Clip, 0, 0, 0, 0);
     W32kRgnSetRect(&Dc->Meta, 0, 0, 0, 0);
     Dc->RaoDirty = TRUE;
+    OldPath = Dc->Path;
+    Dc->Path = NULL;
+    Dc->PathOpen = FALSE;
+    Dc->BoundsEnabled = FALSE;
+    W32kResetDcBounds(&Dc->Bounds);
     W32kDcWriteAttr(Dc, &Reset);
     ExReleasePushLockExclusiveEx(&Dc->Lock, 0);
     KeLeaveCriticalRegion();
 
-    /* TODO: the bounds accumulation and the path once the DC carries them */
+    W32kFreeGdiPath(OldPath);
     W32kDereferenceGdiObject(OldBrush);
     W32kDereferenceGdiObject(OldPen);
     W32kDereferenceGdiObject(OldFont);
@@ -1782,6 +1806,10 @@ NtGdiRestoreDC(
     Dc->Meta = Save->Meta;
     Dc->HasMeta = Save->HasMeta;
     W32kRgnInitialize(&Save->Meta);
+    Previous = Dc->Path;
+    Dc->Path = Save->Path;
+    Save->Path = Previous;
+    Dc->PathOpen = Save->PathOpen;
     Dc->RaoDirty = TRUE;
     W32kUnlockDc(Dc);
 

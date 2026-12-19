@@ -367,6 +367,18 @@ C_ASSERT(sizeof(W32K_USER_HANDLE_ENTRY) == 20);
 #define W32K_USER_TYPE_WINDOW 1
 #define W32K_USER_TYPE_MENU 2
 
+#define W32K_GDI_ARC 0
+#define W32K_GDI_ARC_TO 1
+#define W32K_GDI_CHORD 2
+#define W32K_GDI_PIE 3
+
+#define W32K_GDI_POLY_POLYGON 1
+#define W32K_GDI_POLY_POLYLINE 2
+#define W32K_GDI_POLY_BEZIER 3
+#define W32K_GDI_POLY_BEZIER_TO 4
+#define W32K_GDI_POLYLINE_TO 5
+#define W32K_GDI_POLY_POLYGON_RGN 6
+
 /* The cursor data user32 passes to NtUserSetCursorIconData */
 typedef struct _W32K_CURSOR_FRAME
 {

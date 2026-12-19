@@ -650,6 +650,276 @@ W32kRgnSetRects(
     return TRUE;
 }
 
+typedef struct _W32K_POLY_EDGE
+{
+    LONG Top;
+    LONG Bottom;
+    LONG X;
+    LONG Y;
+    LONGLONG Dx;
+    LONGLONG Dy;
+    LONG Direction;
+} W32K_POLY_EDGE, *PW32K_POLY_EDGE;
+
+typedef struct _W32K_POLY_CROSSING
+{
+    LONG X;
+    LONG Direction;
+} W32K_POLY_CROSSING, *PW32K_POLY_CROSSING;
+
+static
+VOID
+W32kSortPolyEdges(
+    _Inout_updates_(Count) PW32K_POLY_EDGE Edges,
+    _In_ ULONG Count)
+{
+    W32K_POLY_EDGE Key;
+    ULONG Gap;
+    ULONG Outer;
+    ULONG Inner;
+
+    for (Gap = Count / 2; Gap > 0; Gap /= 2)
+    {
+        for (Outer = Gap; Outer < Count; Outer++)
+        {
+            Key = Edges[Outer];
+            for (Inner = Outer; Inner >= Gap && Edges[Inner - Gap].Top > Key.Top; Inner -= Gap)
+                Edges[Inner] = Edges[Inner - Gap];
+            Edges[Inner] = Key;
+        }
+    }
+}
+
+/* The first pixel column at or right of the edge on scanline Y */
+static
+LONG
+W32kPolyEdgeColumn(
+    _In_ const W32K_POLY_EDGE *Edge,
+    _In_ LONG Y)
+{
+    LONGLONG Rows = (LONGLONG)Y - Edge->Y;
+    LONGLONG Numerator;
+    LONGLONG Step;
+    LONGLONG Column;
+    double Exact;
+
+    ASSERT(Edge->Dy > 0);
+    ASSERT(Rows >= 0 && Rows < Edge->Dy);
+    if (Rows <= MAXLONG && Edge->Dx <= MAXLONG && Edge->Dx >= -(LONGLONG)MAXLONG)
+    {
+        Numerator = Rows * Edge->Dx;
+        Step = Numerator / Edge->Dy;
+        if (Numerator % Edge->Dy != 0 && Numerator > 0)
+            Step++;
+    }
+    else
+    {
+        Exact = (double)Rows * (double)Edge->Dx / (double)Edge->Dy;
+        Step = (LONGLONG)Exact;
+        if ((double)Step < Exact)
+            Step++;
+    }
+    Column = (LONGLONG)Edge->X + Step;
+    if (Column > MAXLONG)
+        return MAXLONG;
+    if (Column < MINLONG)
+        return MINLONG;
+    return (LONG)Column;
+}
+
+static
+BOOLEAN
+W32kPolyEmitBand(
+    _Inout_ PW32K_RGN_BUILDER Builder,
+    _Inout_updates_(Count) PW32K_POLY_CROSSING Crossings,
+    _In_ ULONG Count,
+    _In_ INT Mode,
+    _In_ LONG Top,
+    _In_ LONG Bottom)
+{
+    W32K_POLY_CROSSING Key;
+    ULONG Outer;
+    ULONG Inner;
+    ULONG Emitted = 0;
+    LONG Winding = 0;
+    LONG Left = 0;
+    LONG Right;
+    BOOLEAN Inside;
+    PRECT Band;
+
+    for (Outer = 1; Outer < Count; Outer++)
+    {
+        Key = Crossings[Outer];
+        for (Inner = Outer; Inner > 0 && Crossings[Inner - 1].X > Key.X; Inner--)
+            Crossings[Inner] = Crossings[Inner - 1];
+        Crossings[Inner] = Key;
+    }
+    if (!W32kBuilderReserve(Builder, Count / 2 + 1))
+        return FALSE;
+    Band = &Builder->Rects[Builder->Count];
+    for (Outer = 0; Outer < Count; Outer++)
+    {
+        Inside = Mode == WINDING ? Winding != 0 : (Outer & 1) != 0;
+        Winding += Crossings[Outer].Direction;
+        if (!Inside)
+        {
+            Left = Crossings[Outer].X;
+            continue;
+        }
+        if (Mode == WINDING && Winding != 0)
+            continue;
+        Right = Crossings[Outer].X;
+        if (Left >= Right)
+            continue;
+        if (Emitted != 0 && Left <= Band[Emitted - 1].right)
+        {
+            Band[Emitted - 1].right = max(Band[Emitted - 1].right, Right);
+            continue;
+        }
+        ASSERT(Emitted < Count / 2 + 1);
+        Band[Emitted].left = Left;
+        Band[Emitted].right = Right;
+        Band[Emitted].top = Top;
+        Band[Emitted].bottom = Bottom;
+        Emitted++;
+    }
+    W32kBuilderCommitBand(Builder, Emitted);
+    return TRUE;
+}
+
+/* Scan converts polygons the way the edges cover the top-left corners of the pixels: left edges in, right and bottom edges out */
+BOOLEAN
+NTAPI
+W32kRgnSetPolyPolygon(
+    _Inout_ PW32K_RGN Rgn,
+    _In_reads_(Polygons) const ULONG *Counts,
+    _In_ ULONG Polygons,
+    _In_ const POINT *Points,
+    _In_ ULONG PointCount,
+    _In_ INT Mode)
+{
+    W32K_RGN_BUILDER Builder;
+    PW32K_POLY_CROSSING Crossings;
+    PW32K_POLY_EDGE Edges;
+    PULONG Active;
+    ULONG EdgeCount = 0;
+    ULONG ActiveCount = 0;
+    ULONG Next = 0;
+    ULONG Polygon;
+    ULONG Start = 0;
+    ULONG Index;
+    ULONG Kept;
+    LONG Bottom = MINLONG;
+    LONG Event;
+    LONG Y;
+    BOOLEAN Vertical;
+    const POINT *From;
+    const POINT *To;
+
+    ASSERT(Mode == ALTERNATE || Mode == WINDING);
+    if (PointCount > MAXULONG / sizeof(W32K_POLY_EDGE))
+        return FALSE;
+    Edges = ExAllocatePoolUninitialized(PagedPool, max(PointCount, 1) * sizeof(W32K_POLY_EDGE), W32K_TAG_REGION);
+    if (Edges == NULL)
+        return FALSE;
+    for (Polygon = 0; Polygon < Polygons; Polygon++)
+    {
+        ASSERT(Counts[Polygon] <= PointCount - Start);
+        for (Index = 0; Counts[Polygon] >= 2 && Index < Counts[Polygon]; Index++)
+        {
+            From = &Points[Start + Index];
+            To = &Points[Start + (Index + 1) % Counts[Polygon]];
+            if (From->y == To->y)
+                continue;
+            if (From->y > To->y)
+            {
+                const POINT *Swap = From;
+
+                From = To;
+                To = Swap;
+                Edges[EdgeCount].Direction = -1;
+            }
+            else
+            {
+                Edges[EdgeCount].Direction = 1;
+            }
+            Edges[EdgeCount].Top = From->y;
+            Edges[EdgeCount].Bottom = To->y;
+            Edges[EdgeCount].X = From->x;
+            Edges[EdgeCount].Y = From->y;
+            Edges[EdgeCount].Dx = (LONGLONG)To->x - From->x;
+            Edges[EdgeCount].Dy = (LONGLONG)To->y - From->y;
+            Bottom = max(Bottom, To->y);
+            EdgeCount++;
+        }
+        Start += Counts[Polygon];
+    }
+    W32kRgnFree(Rgn);
+    if (EdgeCount == 0)
+    {
+        ExFreePoolWithTag(Edges, W32K_TAG_REGION);
+        return TRUE;
+    }
+    W32kSortPolyEdges(Edges, EdgeCount);
+
+    Active = ExAllocatePoolUninitialized(PagedPool, EdgeCount * (sizeof(ULONG) + sizeof(W32K_POLY_CROSSING)),
+                                         W32K_TAG_REGION);
+    if (Active == NULL)
+    {
+        ExFreePoolWithTag(Edges, W32K_TAG_REGION);
+        return FALSE;
+    }
+    Crossings = (PW32K_POLY_CROSSING)(Active + EdgeCount);
+    RtlZeroMemory(&Builder, sizeof(Builder));
+    Y = Edges[0].Top;
+    while (Y < Bottom && !Builder.Failed)
+    {
+        while (Next < EdgeCount && Edges[Next].Top <= Y)
+            Active[ActiveCount++] = Next++;
+        for (Index = Kept = 0; Index < ActiveCount; Index++)
+        {
+            if (Edges[Active[Index]].Bottom > Y)
+                Active[Kept++] = Active[Index];
+        }
+        ActiveCount = Kept;
+        if (ActiveCount == 0)
+        {
+            if (Next == EdgeCount)
+                break;
+            Y = Edges[Next].Top;
+            continue;
+        }
+
+        Event = Next < EdgeCount ? Edges[Next].Top : Bottom;
+        Vertical = TRUE;
+        for (Index = 0; Index < ActiveCount; Index++)
+        {
+            const W32K_POLY_EDGE *Edge = &Edges[Active[Index]];
+
+            Crossings[Index].X = W32kPolyEdgeColumn(Edge, Y);
+            Crossings[Index].Direction = Edge->Direction;
+            Event = min(Event, Edge->Bottom);
+            if (Edge->Dx != 0)
+                Vertical = FALSE;
+        }
+        ASSERT(Event > Y);
+        if (!Vertical)
+            Event = Y + 1;
+        if (!W32kPolyEmitBand(&Builder, Crossings, ActiveCount, Mode, Y, Event))
+            break;
+        Y = Event;
+    }
+    ExFreePoolWithTag(Active, W32K_TAG_REGION);
+    ExFreePoolWithTag(Edges, W32K_TAG_REGION);
+    if (Builder.Failed)
+    {
+        W32kBuilderAbandon(&Builder);
+        return FALSE;
+    }
+    W32kRgnTakeBuilder(Rgn, &Builder);
+    return TRUE;
+}
+
 /* Region GDI objects */
 
 static

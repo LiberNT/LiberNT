@@ -37,6 +37,8 @@ add_library(win32kfull MODULE
     gdi/draw.c
     gdi/gdiobj.c
     gdi/palette.c
+    gdi/path.c
+    gdi/shapes.c
     gdi/xform.c
     eng/engline.c
     eng/engpointer.c

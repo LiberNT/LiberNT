@@ -27,9 +27,12 @@ typedef struct _W32K_GDI_BRUSH
 #define W32K_BRUSH_PEN 0x00000001UL
 #define W32K_BRUSH_DC 0x00000002UL
 
+#define W32K_PEN_DC 0x00000001UL
+
 typedef struct _W32K_GDI_PEN
 {
     W32K_GDI_OBJECT Header;
+    ULONG Flags;
     ULONG Style;
     ULONG Width;
     LOGBRUSH Brush;
@@ -100,6 +103,8 @@ typedef struct _W32K_DC_SAVE
     W32K_RGN Clip;
     BOOLEAN HasMeta;
     W32K_RGN Meta;
+    struct _W32K_GDI_PATH *Path;
+    BOOLEAN PathOpen;
 } W32K_DC_SAVE, *PW32K_DC_SAVE;
 
 typedef struct _W32K_DC_FONT
@@ -144,6 +149,10 @@ typedef struct _W32K_DC
     LIST_ENTRY Saves;
     ULONG SaveCount;
     struct _W32K_DCE *Dce;
+    struct _W32K_GDI_PATH *Path;
+    BOOLEAN PathOpen;
+    BOOLEAN BoundsEnabled;
+    RECT Bounds;
 } W32K_DC, *PW32K_DC;
 
 #define W32K_RANDOM_RGN_CLIP 1
@@ -198,7 +207,11 @@ HGDIOBJ APIENTRY NtGdiSelectBrush(_In_ HDC Handle, _In_ HBRUSH BrushHandle);
 HGDIOBJ APIENTRY NtGdiSelectBitmap(_In_ HDC Handle, _In_ HBITMAP BitmapHandle);
 BOOL APIENTRY NtGdiBitBlt(_In_ HDC TargetHandle, _In_ INT TargetX, _In_ INT TargetY, _In_ INT Width, _In_ INT Height, _In_opt_ HDC SourceHandle, _In_ INT SourceX, _In_ INT SourceY, _In_ DWORD Rop, _In_ DWORD BackColor, _In_ FLONG Flags);
 W32KBASEAPI BOOL APIENTRY NtGdiDeleteObjectApp(_In_ HANDLE Object);
+INT APIENTRY NtGdiExtSelectClipRgn(_In_ HDC Handle, _In_opt_ HRGN RegionHandle, _In_ INT Mode);
 VOID W32kFontReleaseDc(_Inout_ PW32K_DC Dc);
+VOID W32kFreeGdiPath(_In_opt_ struct _W32K_GDI_PATH *Path);
+struct _W32K_GDI_PATH *W32kCopyGdiPath(_In_ const struct _W32K_GDI_PATH *Path);
+VOID W32kResetDcBounds(_Out_ PRECT Bounds);
 INT W32kDcGetDeviceCaps(_In_ PW32K_DC Dc, _In_ INT Index);
 HGDIOBJ W32kStockAwareHandle(_In_ PW32K_GDI_OBJECT Object);
 

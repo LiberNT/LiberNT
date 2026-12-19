@@ -278,6 +278,7 @@ W32KBASEAPI VOID NTAPI W32kRgnInitialize(_Out_ PW32K_RGN Rgn);
 W32KBASEAPI VOID NTAPI W32kRgnFree(_Inout_ PW32K_RGN Rgn);
 W32KBASEAPI VOID NTAPI W32kRgnSetRect(_Inout_ PW32K_RGN Rgn, _In_ LONG Left, _In_ LONG Top, _In_ LONG Right, _In_ LONG Bottom);
 W32KBASEAPI BOOLEAN NTAPI W32kRgnSetRects(_Inout_ PW32K_RGN Rgn, _In_reads_(Count) const RECT *Rects, _In_ ULONG Count);
+W32KBASEAPI BOOLEAN NTAPI W32kRgnSetPolyPolygon(_Inout_ PW32K_RGN Rgn, _In_reads_(Polygons) const ULONG *Counts, _In_ ULONG Polygons, _In_ const POINT *Points, _In_ ULONG PointCount, _In_ INT Mode);
 W32KBASEAPI BOOLEAN NTAPI W32kRgnCopy(_Inout_ PW32K_RGN Dst, _In_ const W32K_RGN *Src);
 W32KBASEAPI BOOLEAN NTAPI W32kRgnCombine(_Inout_ PW32K_RGN Dst, _In_ const W32K_RGN *A, _In_ const W32K_RGN *B, _In_ INT Mode);
 W32KBASEAPI BOOLEAN NTAPI W32kRgnCombineRect(_Inout_ PW32K_RGN Dst, _In_ const W32K_RGN *A, _In_ LPCRECT Rect, _In_ INT Mode);

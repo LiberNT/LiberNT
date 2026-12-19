@@ -453,6 +453,13 @@ W32kDrawEnd(
     {
         Draw->Surface->iUniq++;
         W32kEngFlushSurface(Draw->Surface, &Draw->Drawn);
+        if (Draw->Dc != NULL && Draw->Dc->BoundsEnabled)
+        {
+            Draw->Dc->Bounds.left = min(Draw->Dc->Bounds.left, Draw->Drawn.left - Draw->Dc->Origin.x);
+            Draw->Dc->Bounds.top = min(Draw->Dc->Bounds.top, Draw->Drawn.top - Draw->Dc->Origin.y);
+            Draw->Dc->Bounds.right = max(Draw->Dc->Bounds.right, Draw->Drawn.right - Draw->Dc->Origin.x);
+            Draw->Dc->Bounds.bottom = max(Draw->Dc->Bounds.bottom, Draw->Drawn.bottom - Draw->Dc->Origin.y);
+        }
     }
     if (Draw->Referenced != NULL)
         W32kDereferenceGdiObject(Draw->Referenced);
@@ -632,6 +639,117 @@ W32kDrawText(
     if (Result)
         W32kDrawAddBounds(Draw, &StrObj->rclBkGround);
     return Result != FALSE;
+}
+
+static
+VOID
+W32kDrawBrushOrigin(
+    _In_ PW32K_DRAW Draw,
+    _Out_ PPOINTL Origin)
+{
+    Origin->x = Draw->Attr.BrushOrigin.x;
+    Origin->y = Draw->Attr.BrushOrigin.y;
+    if (Draw->Dc != NULL)
+    {
+        Origin->x += Draw->Dc->Origin.x;
+        Origin->y += Draw->Dc->Origin.y;
+    }
+}
+
+static
+VOID
+W32kDrawPathBounds(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ PATHOBJ *PathObj,
+    _In_ LONG Extra)
+{
+    RECTFX Fix;
+    RECTL Bounds;
+
+    PATHOBJ_vGetBounds(PathObj, &Fix);
+    Bounds.left = (Fix.xLeft >> 4) - Extra;
+    Bounds.top = (Fix.yTop >> 4) - Extra;
+    Bounds.right = ((Fix.xRight + 15) >> 4) + 1 + Extra;
+    Bounds.bottom = ((Fix.yBottom + 15) >> 4) + 1 + Extra;
+    W32kDrawAddBounds(Draw, &Bounds);
+}
+
+BOOLEAN
+W32kDrawFillPath(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ PATHOBJ *PathObj,
+    _In_ PW32K_BRUSH Brush,
+    _In_ MIX Mix,
+    _In_ FLONG Options)
+{
+    PW32K_SURFACE Surface = W32K_SURFACE_OF(Draw->Surface);
+    PFN_DrvFillPath DrvFillPath;
+    POINTL Origin;
+    BOOL Result;
+
+    ASSERT(Draw->Active);
+    W32kDrawBrushOrigin(Draw, &Origin);
+    if ((Surface->Hooks & HOOK_FILLPATH) && Surface->Pdev != NULL &&
+        (DrvFillPath = (PFN_DrvFillPath)W32K_PDEV_FUNCTION(Surface->Pdev, INDEX_DrvFillPath)) != NULL)
+    {
+        EngAcquireSemaphore(Surface->Pdev->Lock);
+        Result = DrvFillPath(Draw->Surface, PathObj, &Draw->Clip.ClipObj, &Brush->BrushObj, &Origin, Mix, Options);
+        EngReleaseSemaphore(Surface->Pdev->Lock);
+    }
+    else
+    {
+        Result = EngFillPath(Draw->Surface, PathObj, &Draw->Clip.ClipObj, &Brush->BrushObj, &Origin, Mix, Options);
+    }
+    if (Result)
+        W32kDrawPathBounds(Draw, PathObj, 0);
+    return Result != FALSE;
+}
+
+BOOLEAN
+W32kDrawStrokePath(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ PATHOBJ *PathObj,
+    _In_ PW32K_BRUSH Brush,
+    _In_ LINEATTRS *LineAttributes,
+    _In_ MIX Mix)
+{
+    PW32K_SURFACE Surface = W32K_SURFACE_OF(Draw->Surface);
+    PFN_DrvStrokePath DrvStrokePath;
+    POINTL Origin;
+    BOOL Result;
+
+    ASSERT(Draw->Active);
+    W32kDrawBrushOrigin(Draw, &Origin);
+    if ((Surface->Hooks & HOOK_STROKEPATH) && Surface->Pdev != NULL &&
+        (DrvStrokePath = (PFN_DrvStrokePath)W32K_PDEV_FUNCTION(Surface->Pdev, INDEX_DrvStrokePath)) != NULL)
+    {
+        EngAcquireSemaphore(Surface->Pdev->Lock);
+        Result = DrvStrokePath(Draw->Surface, PathObj, &Draw->Clip.ClipObj, NULL, &Brush->BrushObj, &Origin,
+                               LineAttributes, Mix);
+        EngReleaseSemaphore(Surface->Pdev->Lock);
+    }
+    else
+    {
+        Result = EngStrokePath(Draw->Surface, PathObj, &Draw->Clip.ClipObj, NULL, &Brush->BrushObj, &Origin,
+                               LineAttributes, Mix);
+    }
+    if (Result)
+        W32kDrawPathBounds(Draw, PathObj, 1);
+    return Result != FALSE;
+}
+
+COLORREF
+W32kDrawNearestColor(
+    _In_ PW32K_DRAW Draw,
+    _In_ COLORREF Color)
+{
+    W32K_XLATE Xlate;
+    ULONG Pixel;
+
+    ASSERT(Draw->Active);
+    Pixel = W32kDrawColor(Draw, Color);
+    W32kEngInitXlate(&Xlate, Draw->Palette, &W32kRgbPalette);
+    return W32kEngTranslate(&Xlate.XlateObj, Pixel) & 0x00FFFFFF;
 }
 
 BOOLEAN

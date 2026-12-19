@@ -309,6 +309,8 @@ W32kInitializeGdiObjects(VOID)
     Objects[DEFAULT_GUI_FONT] = W32kCreateStockFont(DEFAULT_GUI_FONT, &W32kDefaultGuiFont);
     Objects[DC_BRUSH] = W32kCreateStockBrush(DC_BRUSH, &W32kStockBrushes[WHITE_BRUSH], W32K_BRUSH_DC);
     Objects[DC_PEN] = W32kCreateStockPen(DC_PEN, PS_SOLID, RGB(0, 0, 0));
+    if (Objects[DC_PEN] != NULL)
+        ((PW32K_GDI_PEN)Objects[DC_PEN])->Flags |= W32K_PEN_DC;
 
     Bitmap = W32kAllocateBitmap(1, 1, 1, W32K_GDI_CREATE_PUBLIC, W32K_DEFAULT_BITMAP, (HBITMAP *)&Handle);
     Objects[W32K_DEFAULT_BITMAP] = Bitmap;
