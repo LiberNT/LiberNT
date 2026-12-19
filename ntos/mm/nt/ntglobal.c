@@ -17,7 +17,7 @@ ULONG MmProductType;
 
 BOOLEAN MiPoolReady;
 
-static _Alignas(16) UCHAR MiBootArena[MI_BOOT_ARENA_BYTES];
+static DECLSPEC_ALIGN(16) UCHAR MiBootArena[MI_BOOT_ARENA_BYTES];
 static volatile LONG MiBootArenaUsed;
 
 PVOID
