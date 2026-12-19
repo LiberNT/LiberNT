@@ -261,7 +261,11 @@ DependenciesPageProc(HWND hwndDlg,
             DestroyTreeView(pDependData->hDependsTreeView2);
 
             if (pDependData->hDependsImageList)
+            {
+                (void)TreeView_SetImageList(pDependData->hDependsTreeView1, NULL, TVSIL_NORMAL);
+                (void)TreeView_SetImageList(pDependData->hDependsTreeView2, NULL, TVSIL_NORMAL);
                 ImageList_Destroy(pDependData->hDependsImageList);
+            }
 
             HeapFree(GetProcessHeap(), 0, pDependData);
     }

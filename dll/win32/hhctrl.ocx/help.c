@@ -1973,10 +1973,18 @@ void ReleaseHelpViewer(HHInfo *info)
     ReleaseIndex(info);
     ReleaseSearch(info);
 
+#ifdef __LIBERNT__
+    /* The contents tree view still uses the image list while it is destroyed, so the window hierarchy has to go first */
+    if(info->WinType.hwndHelp)
+        DestroyWindow(info->WinType.hwndHelp);
+    if(info->contents.hImageList)
+        ImageList_Destroy(info->contents.hImageList);
+#else
     if(info->contents.hImageList)
         ImageList_Destroy(info->contents.hImageList);
     if(info->WinType.hwndHelp)
         DestroyWindow(info->WinType.hwndHelp);
+#endif
 
     free(info);
     OleUninitialize();
