@@ -2,7 +2,7 @@
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
  * PURPOSE:     Winsock public-API memory lifetime tests
- * COPYRIGHT:   Copyright 2026 xor2003 <1642627+xor2003@users.noreply.github.com>
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "ws2_32.h"
