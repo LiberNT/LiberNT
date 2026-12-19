@@ -1912,7 +1912,7 @@ DxgkpTdrWorker(
                 DXGKRNL_ERR("DxgkpTdrWorker: engine reset recovered node %lu on adapter %p\n", WorkNode, Adapter);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
                 if (TimedOutDeviceHung)
-                    VidSchCancelDevicePackets(Adapter, TimedOutDevice, STATUS_DEVICE_REMOVED);
+                    DxgkDeviceCompleteHungRecovery(Adapter, TimedOutDevice);
 #endif
                 Adapter->TdrStuckTicks = 0;
                 DxgkpRecordTdrRecovery(Adapter, KeQueryInterruptTime());
