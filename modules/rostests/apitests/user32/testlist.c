@@ -56,6 +56,7 @@ extern void func_RemoteDisplayModeRemoval(void);
 extern void func_RemoteDisplayContent(void);
 extern void func_RemoteDisplayResize(void);
 extern void func_CreateIconFromResourceEx(void);
+extern void func_IconResourceScale(void);
 extern void func_CoveredWindow(void);
 extern void func_CreateWindowEx(void);
 extern void func_CreateWindowThreadExit(void);
@@ -336,6 +337,7 @@ const struct test winetest_testlist[] =
     { "RemoteDisplayContent", func_RemoteDisplayContent },
     { "RemoteDisplayResize", func_RemoteDisplayResize },
     { "CreateIconFromResourceEx", func_CreateIconFromResourceEx },
+    { "IconResourceScale", func_IconResourceScale },
     { "CoveredWindow", func_CoveredWindow },
     { "CreateWindowEx", func_CreateWindowEx },
     { "CreateWindowThreadExit", func_CreateWindowThreadExit },
