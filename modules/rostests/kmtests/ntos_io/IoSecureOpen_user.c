@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Which security descriptor decides an open of a secure-open device and of a file relative to it
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
