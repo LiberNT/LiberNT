@@ -29,7 +29,7 @@
 #include <ddk/d3dkmthk.h>
 
 #ifndef W32KAPI
-# if defined(__REACTOS__) && defined(_GDI32_)
+# if defined(__REACTOS__) && (defined(_GDI32_) || defined(_W32KCLIENT_))
 #  define W32KAPI
 # elif defined(_WIN32U_) || defined(WINE_UNIX_LIB)
 #  define W32KAPI DECLSPEC_EXPORT
@@ -114,8 +114,9 @@ enum
 
 enum
 {
-    NtGdiLPtoDP,
     NtGdiDPtoLP,
+    NtGdiLPtoDP,
+    NtGdiLPtoFX,
 };
 
 enum

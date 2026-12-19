@@ -17,7 +17,6 @@
 #include <dwmapi.h>
 #include <libernt/dwmframe.h>
 #include <libernt/shelltoast.h>
-#include <libernt/windowrefit.h>
 
 HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMenu);
 
@@ -3641,17 +3640,6 @@ ChangePos:
 #endif
     }
 
-    /* The window's own thread places it, after the moves of its display that it has not seen yet */
-    static BOOL CALLBACK RefitZoomedProc(HWND hwnd, LPARAM lParam)
-    {
-        DWORD Style = (DWORD)::GetWindowLongPtrW(hwnd, GWL_STYLE);
-
-        if (::IsWindowVisible(hwnd) && ::IsZoomed(hwnd) && !::IsIconic(hwnd) &&
-            (Style & (WS_CAPTION | WS_MAXIMIZEBOX)) == (WS_CAPTION | WS_MAXIMIZEBOX))
-            NtUserCallHwnd(hwnd, ROS_REFIT_MAXIMIZED);
-        return TRUE;
-    }
-
     VOID SetMonitorWorkArea(HMONITOR hMonitor, LPCRECT prcWorkArea)
     {
         MONITORINFO mi = { sizeof(mi) };
@@ -3660,8 +3648,6 @@ ChangePos:
         if (bKnown && EqualRect(&mi.rcWork, prcWorkArea))
             return;
 
-        if (bKnown && SystemParametersInfoW(SPI_SETWORKAREA, 1, (PVOID)prcWorkArea, 0))
-            EnumWindows(RefitZoomedProc, 0);
         SystemParametersInfoW(SPI_SETWORKAREA,
                               1,
                               (PVOID)prcWorkArea,
@@ -5737,9 +5723,6 @@ ChangePos:
             CheckTrayWndPosition();
 
             UpdateSecondaryTrays();
-
-            /* The windows were placed while the work areas were changing */
-            EnumWindows(RefitZoomedProc, 0);
         } while (m_DisplayChangePending);
         m_DisplayChanging = FALSE;
         return TRUE;

@@ -37,7 +37,7 @@ add_library(d3d12 MODULE
 set_module_type(d3d12 win32dll ENTRYPOINT 0)
 target_include_directories(d3d12 PRIVATE ${REACTOS_SOURCE_DIR}/sdk/lib/3rdparty/vkd3d/include)
 target_compile_definitions(d3d12 PRIVATE REACTOS_D3D12_NATIVE_UMD __WINESRC__)
-target_link_libraries(d3d12 cpprt)
+target_link_libraries(d3d12 cpprt dwmkclient)
 target_link_libraries(d3d12 vkd3d_shader_core dx10guid uuid wine d3d12_runtime)
 add_importlibs(d3d12 win32u)
 add_importlibs(d3d12 dxgi gdi32 user32 ole32 advapi32 msvcrt kernel32 ntdll)

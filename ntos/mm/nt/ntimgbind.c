@@ -22,6 +22,8 @@ typedef struct _MI_EXPORT_TABLE
 } MI_EXPORT_TABLE, *PMI_EXPORT_TABLE;
 
 static const PCSTR MiUncountedImports[] = { "ntoskrnl", "hal", "win32k" };
+#define MI_LOAD_IMAGE_IN_SESSION 1
+
 static const PCSTR MiSessionImports[] = { "win32k", "ntoskrnl", "hal", "watchdog", "dxapi", "coverage", "irt" };
 static const PCSTR MiUserModeImports[] = { "ntdll", "winsrv", "advapi32", "kernel32", "user32", "gdi32" };
 
@@ -345,6 +347,7 @@ MiLoadDependencyFrom(
     _In_ PCUNICODE_STRING Directory,
     _In_opt_ PCUNICODE_STRING SubDirectory,
     _In_ PCUNICODE_STRING ModuleName,
+    _In_ ULONG Flags,
     _Out_ PKLDR_DATA_TABLE_ENTRY *Module)
 {
     UNICODE_STRING Path;
@@ -367,7 +370,7 @@ MiLoadDependencyFrom(
         RtlAppendUnicodeStringToString(&Path, SubDirectory);
     RtlAppendUnicodeStringToString(&Path, ModuleName);
 
-    Status = MmLoadSystemImage(&Path, NULL, NULL, 0, (PVOID *)Module, &Base);
+    Status = MmLoadSystemImage(&Path, NULL, NULL, Flags, (PVOID *)Module, &Base);
     ASSERT(!NT_SUCCESS(Status) || (*Module)->DllBase == Base);
 
     ExFreePoolWithTag(Path.Buffer, TAG_LDR_WSTR);
@@ -379,17 +382,18 @@ NTSTATUS
 MiLoadDependency(
     _In_ PCUNICODE_STRING ModuleName,
     _In_ PCUNICODE_STRING Directory,
+    _In_ ULONG Flags,
     _Out_ PKLDR_DATA_TABLE_ENTRY *Module)
 {
     static const UNICODE_STRING Drivers = RTL_CONSTANT_STRING(L"drivers\\");
     static const UNICODE_STRING SystemDrivers = RTL_CONSTANT_STRING(L"\\SystemRoot\\System32\\drivers\\");
     NTSTATUS Status;
 
-    Status = MiLoadDependencyFrom(Directory, NULL, ModuleName, Module);
+    Status = MiLoadDependencyFrom(Directory, NULL, ModuleName, Flags, Module);
     if (Status == STATUS_OBJECT_NAME_NOT_FOUND)
-        Status = MiLoadDependencyFrom(Directory, &Drivers, ModuleName, Module);
+        Status = MiLoadDependencyFrom(Directory, &Drivers, ModuleName, Flags, Module);
     if (Status == STATUS_OBJECT_NAME_NOT_FOUND || Status == STATUS_OBJECT_PATH_NOT_FOUND)
-        Status = MiLoadDependencyFrom(&SystemDrivers, NULL, ModuleName, Module);
+        Status = MiLoadDependencyFrom(&SystemDrivers, NULL, ModuleName, Flags, Module);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -538,6 +542,8 @@ MiBindDescriptor(
 {
     PCSTR Name = (PCSTR)ImageBase + Descriptor->Name;
     BOOLEAN Counted = !MiImportNameIn(Name, MiUncountedImports, RTL_NUMBER_OF(MiUncountedImports));
+    BOOLEAN SessionImport = (BOOLEAN)(MmIsSessionAddress(ImageBase) &&
+                                      _strnicmp(Name, "win32k", sizeof("win32k") - 1) == 0);
     PKLDR_DATA_TABLE_ENTRY Module;
     UNICODE_STRING ModuleName;
     ANSI_STRING AnsiName;
@@ -571,14 +577,30 @@ MiBindDescriptor(
     }
 
     Module = MiFindSystemImage(&ModuleName, FALSE);
-    if (Module == NULL)
+    if (Module != NULL && SessionImport && !(Module->Flags & LDRP_LOAD_IN_PROGRESS) &&
+        !MiSessionHasImage(PsGetCurrentProcess(), Module))
     {
-        Status = MiLoadDependency(&ModuleName, Directory, &Module);
+        ASSERT(MmIsSessionAddress(Module->DllBase));
+        Status = MiLoadDependency(&ModuleName, Directory, MI_LOAD_IMAGE_IN_SESSION, &Module);
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("%wZ needs %wZ in this session, where it could not be placed (0x%lx)\n", ImageName,
+                    &ModuleName, Status);
+            goto Exit;
+        }
+        ASSERT(MiSessionHasImage(PsGetCurrentProcess(), Module));
+        if (Counted)
+            Module->LoadCount++;
+    }
+    else if (Module == NULL)
+    {
+        Status = MiLoadDependency(&ModuleName, Directory, SessionImport ? MI_LOAD_IMAGE_IN_SESSION : 0, &Module);
         if (!NT_SUCCESS(Status))
         {
             DPRINT1("%wZ needs %wZ, which could not be loaded (0x%lx)\n", ImageName, &ModuleName, Status);
             goto Exit;
         }
+        ASSERT(!SessionImport || MmIsSessionAddress(Module->DllBase));
     }
     else if (Counted && !(Module->Flags & LDRP_LOAD_IN_PROGRESS))
     {

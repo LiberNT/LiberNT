@@ -1,0 +1,1747 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Windows: creation, the window tree, destruction and the window data services
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "userp.h"
+
+#define W32K_HWND_MESSAGE ((HWND)(LONG_PTR)-3)
+#define W32K_DEFAULT_COORD ((INT)0x80000000)
+
+static
+VOID
+NTAPI
+W32kWindowCleanup(
+    _Inout_ PW32K_USER_OBJECT Object)
+{
+    PW32K_WINDOW Window = (PW32K_WINDOW)Object;
+    PW32K_PROPERTY Property;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED);
+    ASSERT(IsListEmpty(&Window->Children));
+
+    if (Window->View != NULL)
+    {
+        W32kSetUserObjectView(Window, NULL, NULL);
+        W32kFreeDesktopHeap(Window->Desktop, Window->View);
+        Window->View = NULL;
+    }
+    if (Window->Text.Buffer != NULL)
+    {
+        ExFreePoolWithTag(Window->Text.Buffer, W32K_TAG_TEXT);
+        Window->Text.Buffer = NULL;
+    }
+    while (!IsListEmpty(&Window->Properties))
+    {
+        Property = CONTAINING_RECORD(RemoveHeadList(&Window->Properties), W32K_PROPERTY, Link);
+        if (Property->AtomOwned)
+            RtlDeleteAtomFromAtomTable(W32kUserAtomTable, Property->Atom);
+        ExFreePoolWithTag(Property, W32K_TAG_TEXT);
+    }
+    if (Window->Class != NULL)
+    {
+        ASSERT(Window->Class->Windows > 0);
+        Window->Class->Windows--;
+        Window->Class = NULL;
+    }
+    if (Window->Flags & W32K_WINDOW_DESKTOP_REFERENCED)
+    {
+        Window->Flags &= ~W32K_WINDOW_DESKTOP_REFERENCED;
+        ObDereferenceObjectDeferDelete(Window->Desktop);
+    }
+}
+
+NTSTATUS
+W32kInitializeWindows(VOID)
+{
+    PAGED_CODE();
+
+    W32kRegisterUserCleanup(W32kUserWindow, W32kWindowCleanup);
+    return STATUS_SUCCESS;
+}
+
+PW32K_WINDOW
+W32kValidateWindow(
+    _In_opt_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+
+    ASSERT(W32kIsUserLocked());
+
+    Window = W32kValidateUserHandle(Handle, W32kUserWindow);
+    if (Window == NULL || (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        return NULL;
+    return Window;
+}
+
+PW32K_WINDOW
+W32kGetDesktopWindow(
+    _In_ PW32K_DESKTOP Desktop)
+{
+    PW32K_FULL_DESKTOP FullDesktop = W32kFullDesktop(Desktop);
+
+    return FullDesktop != NULL ? FullDesktop->DesktopWindow : NULL;
+}
+
+static
+HWND
+W32kViewHandle(
+    _In_ PLIST_ENTRY Entry,
+    _In_ PLIST_ENTRY Head)
+{
+    if (Entry == Head)
+        return NULL;
+    return W32kWindowHandle(CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink));
+}
+
+VOID
+W32kUpdateWindowView(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW_VIEW View = Window->View;
+    LONG OriginX = 0;
+    LONG OriginY = 0;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (View == NULL)
+        return;
+
+    if (Window->Parent != NULL)
+    {
+        OriginX = Window->Parent->ClientRect.left;
+        OriginY = Window->Parent->ClientRect.top;
+        View->Next = HandleToULong(W32kViewHandle(Window->SiblingLink.Flink, &Window->Parent->Children));
+        View->Previous = HandleToULong(W32kViewHandle(Window->SiblingLink.Blink, &Window->Parent->Children));
+    }
+    else
+    {
+        View->Next = 0;
+        View->Previous = 0;
+    }
+
+    View->Style = Window->Style;
+    View->ExStyle = Window->ExStyle;
+    View->Flags = Window->Flags & (W32K_WINDOW_UNICODE | W32K_WINDOW_DESTROYING | W32K_WINDOW_SERVER_PROC |
+                                   W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE);
+    View->Instance = Window->Instance;
+    View->WindowProc = Window->WindowProc;
+    View->ProcIndex = Window->ProcIndex;
+    View->Fnid = Window->Fnid;
+    View->UserData = Window->UserData;
+    View->Id = Window->Id;
+    View->Parent = HandleToULong(W32kWindowHandle(Window->Parent));
+    View->Owner = HandleToULong(W32kWindowHandle(Window->Owner));
+    View->FirstChild = HandleToULong(W32kViewHandle(Window->Children.Flink, &Window->Children));
+    View->LastChild = HandleToULong(W32kViewHandle(Window->Children.Blink, &Window->Children));
+    View->ScreenWindowRect = Window->WindowRect;
+    View->ScreenClientRect = Window->ClientRect;
+    View->WindowRect = Window->WindowRect;
+    View->ClientRect = Window->ClientRect;
+    W32kOffsetRect(&View->WindowRect, -OriginX, -OriginY);
+    W32kOffsetRect(&View->ClientRect, -OriginX, -OriginY);
+    View->TextLength = Window->Text.Length / sizeof(WCHAR);
+    View->Dpi = USER_DEFAULT_SCREEN_DPI;
+    View->DpiContext = W32K_DPI_CONTEXT_UNAWARE;
+    View->WindowExtra = Window->Class != NULL ? Window->Class->WindowExtra : 0;
+}
+
+static
+VOID
+W32kUpdateNeighbourViews(
+    _In_ PW32K_WINDOW Parent,
+    _In_ PLIST_ENTRY Previous,
+    _In_ PLIST_ENTRY Next)
+{
+    W32kUpdateWindowView(Parent);
+    if (Previous != &Parent->Children)
+        W32kUpdateWindowView(CONTAINING_RECORD(Previous, W32K_WINDOW, SiblingLink));
+    if (Next != &Parent->Children)
+        W32kUpdateWindowView(CONTAINING_RECORD(Next, W32K_WINDOW, SiblingLink));
+}
+
+static
+VOID
+W32kUnlinkWindow(
+    _Inout_ PW32K_WINDOW Window)
+{
+    PLIST_ENTRY Previous;
+    PLIST_ENTRY Next;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Parent == NULL || IsListEmpty(&Window->SiblingLink))
+        return;
+
+    Previous = Window->SiblingLink.Blink;
+    Next = Window->SiblingLink.Flink;
+    RemoveEntryList(&Window->SiblingLink);
+    InitializeListHead(&Window->SiblingLink);
+    W32kUpdateNeighbourViews(Window->Parent, Previous, Next);
+}
+
+VOID
+W32kLinkWindow(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ PW32K_WINDOW Parent,
+    _In_opt_ HWND InsertAfter)
+{
+    PW32K_WINDOW After;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Window->Parent == Parent);
+
+    W32kUnlinkWindow(Window);
+    if (InsertAfter == HWND_BOTTOM)
+    {
+        InsertTailList(&Parent->Children, &Window->SiblingLink);
+    }
+    else if (InsertAfter == HWND_TOP || InsertAfter == HWND_TOPMOST || InsertAfter == HWND_NOTOPMOST)
+    {
+        /* TODO: the topmost band of the z-order */
+        InsertHeadList(&Parent->Children, &Window->SiblingLink);
+    }
+    else
+    {
+        After = W32kValidateWindow(InsertAfter);
+        if (After == NULL || After->Parent != Parent || After == Window)
+            InsertHeadList(&Parent->Children, &Window->SiblingLink);
+        else
+            InsertHeadList(&After->SiblingLink, &Window->SiblingLink);
+    }
+
+    W32kUpdateNeighbourViews(Parent, Window->SiblingLink.Blink, Window->SiblingLink.Flink);
+    W32kUpdateWindowView(Window);
+}
+
+BOOLEAN
+W32kIsChildOf(
+    _In_ PW32K_WINDOW Window,
+    _In_ PW32K_WINDOW Parent)
+{
+    PW32K_WINDOW Current;
+
+    for (Current = Window->Parent; Current != NULL; Current = Current->Parent)
+    {
+        if (Current == Parent)
+            return TRUE;
+        if (!(Current->Style & WS_CHILD))
+            break;
+    }
+    return FALSE;
+}
+
+BOOLEAN
+W32kSetWindowText(
+    _Inout_ PW32K_WINDOW Window,
+    _In_opt_ PCUNICODE_STRING Text)
+{
+    PWCHAR Buffer = NULL;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Text != NULL && Text->Length != 0)
+    {
+        ASSERT((Text->Length & 1) == 0);
+        Buffer = ExAllocatePoolWithTag(PagedPool, Text->Length + sizeof(WCHAR), W32K_TAG_TEXT);
+        if (Buffer == NULL)
+            return FALSE;
+        RtlCopyMemory(Buffer, Text->Buffer, Text->Length);
+        Buffer[Text->Length / sizeof(WCHAR)] = UNICODE_NULL;
+    }
+
+    if (Window->Text.Buffer != NULL)
+        ExFreePoolWithTag(Window->Text.Buffer, W32K_TAG_TEXT);
+    Window->Text.Buffer = Buffer;
+    Window->Text.Length = (Buffer != NULL) ? Text->Length : 0;
+    Window->Text.MaximumLength = (Buffer != NULL) ? Text->Length + sizeof(WCHAR) : 0;
+    W32kUpdateWindowView(Window);
+    return TRUE;
+}
+
+static
+PW32K_WINDOW
+W32kAllocateWindow(
+    _In_opt_ PW32K_THREAD W32Thread,
+    _In_ PW32K_DESKTOP Desktop,
+    _Inout_ PW32K_CLASS Class,
+    _In_ BOOLEAN Ansi)
+{
+    PW32K_CLASS_VIEW ClassView;
+    PW32K_WINDOW Window;
+    HANDLE Handle;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Class->WindowExtra >= 0);
+
+    ClassView = W32kGetClassView(Class, Desktop);
+    if (ClassView == NULL)
+        return NULL;
+
+    Window = W32kCreateUserObject(W32kUserWindow, sizeof(W32K_WINDOW), W32Thread, &Handle);
+    if (Window == NULL)
+        return NULL;
+
+    InitializeListHead(&Window->Children);
+    InitializeListHead(&Window->SiblingLink);
+    InitializeListHead(&Window->ThreadLink);
+    InitializeListHead(&Window->Properties);
+    Window->Thread = W32Thread;
+    Window->Desktop = Desktop;
+    Window->View = W32kAllocateDesktopHeap(Desktop, sizeof(W32K_WINDOW_VIEW) + Class->WindowExtra);
+    if (Window->View == NULL)
+    {
+        Window->Flags |= W32K_WINDOW_KERNEL_DESTROYED;
+        W32kDestroyUserObject(Window);
+        return NULL;
+    }
+
+    Class->Windows++;
+    Window->Class = Class;
+    if (W32Thread != NULL)
+    {
+        ObReferenceObject(Desktop);
+        Window->Flags |= W32K_WINDOW_DESKTOP_REFERENCED;
+        InsertTailList(&W32kThreadQueue(W32Thread)->Windows, &Window->ThreadLink);
+    }
+
+    Window->Fnid = Class->Fnid;
+    Window->WindowProc = Class->WindowProc;
+    Window->ProcIndex = Class->ProcIndex;
+    if (Class->ProcIndex != W32K_NO_CLIENT_PROC ? !Ansi : !(Class->Flags & W32K_CLASS_ANSI))
+        Window->Flags |= W32K_WINDOW_UNICODE;
+    if (Class->Flags & W32K_CLASS_SERVER_PROC)
+        Window->Flags |= W32K_WINDOW_SERVER_PROC;
+
+    Window->View->ClassOffset = W32kDesktopHeapOffset(Desktop, ClassView);
+    W32kSetUserObjectView(Window, Desktop, Window->View);
+    W32kUpdateWindowView(Window);
+    return Window;
+}
+
+static
+VOID
+W32kFreeWindowObject(
+    _Inout_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW Parent = Window->Parent;
+    PW32K_WINDOW Other;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(IsListEmpty(&Window->Children));
+    ASSERT(!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED));
+
+    W32kFreeWindowHotKeys(Window);
+
+    if (Parent != NULL)
+    {
+        for (Entry = Parent->Children.Flink; Entry != &Parent->Children; Entry = Entry->Flink)
+        {
+            Other = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
+            if (Other->Owner == Window)
+            {
+                Other->Owner = NULL;
+                W32kUpdateWindowView(Other);
+            }
+        }
+    }
+
+    W32kUnlinkWindow(Window);
+    Window->Parent = NULL;
+    W32kFreeWindowDces(Window);
+    if (!IsListEmpty(&Window->ThreadLink))
+    {
+        RemoveEntryList(&Window->ThreadLink);
+        InitializeListHead(&Window->ThreadLink);
+    }
+    W32kRemoveWindowMessages(Window);
+    W32kFreeWindowPaint(Window);
+    W32kReleaseWindowInput(Window);
+    Window->Flags |= W32K_WINDOW_KERNEL_DESTROYED;
+    W32kDestroyUserObject(Window);
+}
+
+static
+VOID
+W32kFreeWindowTreeSilently(
+    _Inout_ PW32K_WINDOW Window)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    while (!IsListEmpty(&Window->Children))
+        W32kFreeWindowTreeSilently(CONTAINING_RECORD(Window->Children.Flink, W32K_WINDOW, SiblingLink));
+    W32kFreeWindowObject(Window);
+}
+
+static
+ULONG
+W32kSnapshotChildren(
+    _In_ PW32K_WINDOW Window,
+    _Out_ HWND **Handles)
+{
+    PLIST_ENTRY Entry;
+    ULONG Count = 0;
+    ULONG Index = 0;
+
+    *Handles = NULL;
+    for (Entry = Window->Children.Flink; Entry != &Window->Children; Entry = Entry->Flink)
+        Count++;
+    if (Count == 0)
+        return 0;
+
+    *Handles = ExAllocatePoolWithTag(PagedPool, Count * sizeof(HWND), W32K_TAG_TEXT);
+    if (*Handles == NULL)
+        return 0;
+    for (Entry = Window->Children.Flink; Entry != &Window->Children; Entry = Entry->Flink)
+        (*Handles)[Index++] = W32kWindowHandle(CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink));
+    ASSERT(Index == Count);
+    return Count;
+}
+
+static
+VOID
+W32kSendDestroyMessages(
+    _Inout_ PW32K_WINDOW Window)
+{
+    W32K_THREAD_LOCK ChildLock;
+    HWND *Children;
+    PW32K_WINDOW Child;
+    ULONG Count;
+    ULONG Index;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    W32kSendMessage(Window, WM_DESTROY, 0, 0, FALSE);
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        return;
+
+    Count = W32kSnapshotChildren(Window, &Children);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Child = W32kValidateWindow(Children[Index]);
+        if (Child != NULL && Child->Parent == Window)
+        {
+            W32kThreadLock(Child, &ChildLock);
+            W32kSendDestroyMessages(Child);
+            W32kThreadUnlock(&ChildLock);
+        }
+    }
+    if (Children != NULL)
+        ExFreePoolWithTag(Children, W32K_TAG_TEXT);
+}
+
+static
+VOID
+W32kFreeWindowTree(
+    _Inout_ PW32K_WINDOW Window)
+{
+    W32K_THREAD_LOCK ChildLock;
+    PW32K_WINDOW Child;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    while (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && !IsListEmpty(&Window->Children))
+    {
+        Child = CONTAINING_RECORD(Window->Children.Flink, W32K_WINDOW, SiblingLink);
+        W32kThreadLock(Child, &ChildLock);
+        Child->Flags |= W32K_WINDOW_DESTROYING;
+        W32kFreeWindowTree(Child);
+        if (!(Child->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+            W32kFreeWindowObject(Child);
+        W32kThreadUnlock(&ChildLock);
+    }
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        return;
+
+    W32kSendMessage(Window, WM_NCDESTROY, 0, 0, FALSE);
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+    {
+        while (!IsListEmpty(&Window->Children))
+            W32kFreeWindowTreeSilently(CONTAINING_RECORD(Window->Children.Flink, W32K_WINDOW, SiblingLink));
+        W32kFreeWindowObject(Window);
+    }
+}
+
+BOOLEAN
+W32kDestroyWindow(
+    _Inout_ PW32K_WINDOW Window)
+{
+    W32K_THREAD_LOCK WindowLock;
+    W32K_THREAD_LOCK OtherLock;
+    PW32K_WINDOW Desktop;
+    PW32K_WINDOW Other;
+    HWND *Owned;
+    ULONG Count;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    if (Window->Flags & W32K_WINDOW_DESTROYING)
+        return TRUE;
+
+    W32kThreadLock(Window, &WindowLock);
+    Window->Flags |= W32K_WINDOW_DESTROYING;
+    W32kUpdateWindowView(Window);
+    /* TODO: the WH_CBT HCBT_DESTROYWND hook */
+
+    if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY) && Window->Parent != NULL)
+        W32kSendMessage(Window->Parent, WM_PARENTNOTIFY, MAKEWPARAM(WM_DESTROY, (WORD)Window->Id),
+                        (LPARAM)W32kWindowHandle(Window), FALSE);
+
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && (Window->Style & WS_VISIBLE))
+    {
+        if (Window->Style & WS_CHILD)
+            W32kShowWindow(Window, SW_HIDE);
+        else
+            W32kSetWindowPos(Window, NULL, 0, 0, 0, 0,
+                             SWP_HIDEWINDOW | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) && !(Window->Style & WS_CHILD))
+    {
+        Desktop = W32kGetDesktopWindow(Window->Desktop);
+        Count = (Desktop != NULL) ? W32kSnapshotChildren(Desktop, &Owned) : 0;
+        for (Index = 0; Index < Count; Index++)
+        {
+            Other = W32kValidateWindow(Owned[Index]);
+            if (Other == NULL || Other->Owner != Window)
+                continue;
+            if (Other->Thread == Window->Thread)
+            {
+                W32kThreadLock(Other, &OtherLock);
+                W32kDestroyWindow(Other);
+                W32kThreadUnlock(&OtherLock);
+            }
+            else
+            {
+                Other->Owner = NULL;
+                W32kUpdateWindowView(Other);
+            }
+        }
+        if (Count != 0)
+            ExFreePoolWithTag(Owned, W32K_TAG_TEXT);
+    }
+
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        W32kActivateOtherWindow(Window);
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        W32kSendDestroyMessages(Window);
+    if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+        W32kFreeWindowTree(Window);
+
+    W32kThreadUnlock(&WindowLock);
+    return TRUE;
+}
+
+VOID
+W32kDestroyThreadWindows(
+    _Inout_ PW32K_THREAD W32Thread)
+{
+    PW32K_QUEUE Queue = W32kThreadQueue(W32Thread);
+    PW32K_WINDOW Window;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    while (!IsListEmpty(&Queue->Windows))
+    {
+        Window = CONTAINING_RECORD(Queue->Windows.Flink, W32K_WINDOW, ThreadLink);
+        ASSERT(Window->Thread == W32Thread);
+        W32kFreeWindowTreeSilently(Window);
+    }
+}
+
+static
+PW32K_WINDOW
+W32kCreateServerWindow(
+    _In_ PW32K_DESKTOP Desktop,
+    _In_ PCWSTR ClassName,
+    _In_ ULONG Flags,
+    _In_ PW32K_SERVER_PROC ServerProc,
+    _In_ PRECT Rect)
+{
+    UNICODE_STRING Name;
+    PW32K_WINDOW Window;
+    PW32K_CLASS Class;
+    RTL_ATOM Atom;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    RtlInitUnicodeString(&Name, ClassName);
+    if (!NT_SUCCESS(W32kLookupClassAtom(&Name, &Atom)))
+        return NULL;
+    Class = W32kFindSystemClass(Atom);
+    if (Class == NULL)
+        return NULL;
+
+    Window = W32kAllocateWindow(NULL, Desktop, Class, FALSE);
+    if (Window == NULL)
+        return NULL;
+
+    Window->Flags |= Flags | W32K_WINDOW_UNICODE | W32K_WINDOW_NCCREATED;
+    Window->ServerProc = ServerProc;
+    Window->Style = WS_POPUP | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
+    Window->WindowRect = *Rect;
+    Window->ClientRect = *Rect;
+    W32kUpdateWindowView(Window);
+    return Window;
+}
+
+NTSTATUS
+W32kCreateDesktopWindows(
+    _Inout_ PW32K_DESKTOP Desktop)
+{
+    PW32K_FULL_DESKTOP FullDesktop = W32kFullDesktop(Desktop);
+    RECT Screen;
+    RECT MessageRect = { 0, 0, 100, 100 };
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(FullDesktop->DesktopWindow == NULL);
+
+    W32kGetScreenRect(&Screen);
+    FullDesktop->DesktopWindow = W32kCreateServerWindow(Desktop, L"#32769", W32K_WINDOW_DESKTOP,
+                                                        W32kDesktopServerProc, &Screen);
+    if (FullDesktop->DesktopWindow == NULL)
+        return STATUS_NO_MEMORY;
+    FullDesktop->DesktopWindow->Style |= WS_VISIBLE;
+    W32kUpdateWindowView(FullDesktop->DesktopWindow);
+
+    FullDesktop->MessageWindow = W32kCreateServerWindow(Desktop, L"Message", W32K_WINDOW_MESSAGE,
+                                                        W32kMessageServerProc, &MessageRect);
+    if (FullDesktop->MessageWindow == NULL)
+        return STATUS_NO_MEMORY;
+
+    Desktop->Info->DesktopWindow = HandleToULong(W32kWindowHandle(FullDesktop->DesktopWindow));
+    Desktop->Info->MessageWindow = HandleToULong(W32kWindowHandle(FullDesktop->MessageWindow));
+    return STATUS_SUCCESS;
+}
+
+VOID
+W32kDestroyDesktopWindows(
+    _Inout_ PW32K_DESKTOP Desktop)
+{
+    PW32K_FULL_DESKTOP FullDesktop = W32kFullDesktop(Desktop);
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Desktop->Info != NULL)
+    {
+        Desktop->Info->DesktopWindow = 0;
+        Desktop->Info->MessageWindow = 0;
+    }
+    if (FullDesktop->MessageWindow != NULL)
+    {
+        W32kFreeWindowTreeSilently(FullDesktop->MessageWindow);
+        FullDesktop->MessageWindow = NULL;
+    }
+    if (FullDesktop->DesktopWindow != NULL)
+    {
+        W32kFreeWindowTreeSilently(FullDesktop->DesktopWindow);
+        FullDesktop->DesktopWindow = NULL;
+    }
+}
+
+LRESULT
+NTAPI
+W32kDesktopServerProc(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN KernelLParam)
+{
+    switch (Message)
+    {
+        case WM_NCCREATE:
+            return TRUE;
+        case WM_ERASEBKGND:
+            /* TODO: the wallpaper */
+            W32kFillDcBackground((HDC)WParam, NULL, COLOR_BACKGROUND + 1);
+            return TRUE;
+        case WM_CLOSE:
+            return 0;
+        default:
+            return W32kDefWindowProc(Window, Message, WParam, LParam, FALSE, KernelLParam);
+    }
+}
+
+LRESULT
+NTAPI
+W32kMessageServerProc(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN KernelLParam)
+{
+    if (Message == WM_NCCREATE)
+        return TRUE;
+    return W32kDefWindowProc(Window, Message, WParam, LParam, FALSE, KernelLParam);
+}
+
+static
+DWORD
+W32kFixExStyle(
+    _In_ DWORD Style,
+    _In_ DWORD ExStyle)
+{
+    if ((ExStyle & WS_EX_DLGMODALFRAME) || (!(ExStyle & WS_EX_STATICEDGE) && (Style & (WS_DLGFRAME | WS_THICKFRAME))))
+        return ExStyle | WS_EX_WINDOWEDGE;
+    return ExStyle & ~WS_EX_WINDOWEDGE;
+}
+
+static
+VOID
+W32kFixCreateCoordinates(
+    _Inout_ CREATESTRUCTW *Create,
+    _Inout_ PINT ShowCommand)
+{
+    RECT Work;
+
+    if (Create->style & (WS_CHILD | WS_POPUP))
+    {
+        if (Create->x == W32K_DEFAULT_COORD)
+            Create->x = Create->y = 0;
+        if (Create->cx == W32K_DEFAULT_COORD)
+            Create->cx = Create->cy = 0;
+        return;
+    }
+
+    if (Create->x != W32K_DEFAULT_COORD && Create->cx != W32K_DEFAULT_COORD && Create->cy != W32K_DEFAULT_COORD)
+        return;
+
+    /* TODO: STARTF_USEPOSITION and STARTF_USESIZE of the process parameters, and the work area without the taskbar */
+    W32kGetScreenRect(&Work);
+    if (Create->x == W32K_DEFAULT_COORD)
+    {
+        if (Create->y != W32K_DEFAULT_COORD)
+            *ShowCommand = Create->y;
+        Create->x = Work.left;
+        Create->y = Work.top;
+    }
+    if (Create->cx == W32K_DEFAULT_COORD)
+    {
+        Create->cx = (Work.right - Work.left) * 3 / 4 - Create->x;
+        Create->cy = (Work.bottom - Work.top) * 3 / 4 - Create->y;
+    }
+    else if (Create->cy == W32K_DEFAULT_COORD)
+    {
+        Create->cy = (Work.bottom - Work.top) * 3 / 4 - Create->y;
+    }
+}
+
+static
+NTSTATUS
+W32kClassNameForCreate(
+    _In_ PW32K_CLASS Class,
+    _Out_writes_(256) PWCHAR Buffer)
+{
+    ULONG Length = 256 * sizeof(WCHAR);
+    NTSTATUS Status;
+
+    Status = RtlQueryAtomInAtomTable(W32kUserAtomTable, Class->Atom, NULL, NULL, Buffer, &Length);
+    if (!NT_SUCCESS(Status))
+        Buffer[0] = UNICODE_NULL;
+    return Status;
+}
+
+typedef struct _W32K_CREATE_CONTEXT
+{
+    CREATESTRUCTW Create;
+    WCHAR ClassName[256];
+    INT ShowCommand;
+} W32K_CREATE_CONTEXT, *PW32K_CREATE_CONTEXT;
+
+static
+BOOLEAN
+W32kCreateSequence(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ PW32K_WINDOW Parent,
+    _Inout_ PW32K_CREATE_CONTEXT Context)
+{
+    CREATESTRUCTW *Create = &Context->Create;
+    HWND Handle = W32kWindowHandle(Window);
+    LRESULT Result;
+    RECT Rect;
+    INT Width = Create->cx;
+    INT Height = Create->cy;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    /* TODO: WM_GETMINMAXINFO and its track sizes for thick-frame and overlapped windows */
+    if (Width < 0)
+        Width = 0;
+    if (Height < 0)
+        Height = 0;
+
+    Rect.left = Create->x + Parent->ClientRect.left;
+    Rect.top = Create->y + Parent->ClientRect.top;
+    Rect.right = (Create->x > MAXLONG - Width) ? MAXLONG : Rect.left + Width;
+    Rect.bottom = (Create->y > MAXLONG - Height) ? MAXLONG : Rect.top + Height;
+    Window->WindowRect = Rect;
+    Window->ClientRect = Rect;
+    W32kLinkWindow(Window, Parent, HWND_TOP);
+
+    Result = W32kSendMessage(Window, WM_NCCREATE, 0, (LPARAM)Create, TRUE);
+    if ((Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) || !Result)
+        return FALSE;
+    Window->Flags |= W32K_WINDOW_NCCREATED;
+
+    Rect = Window->WindowRect;
+    W32kSendMessage(Window, WM_NCCALCSIZE, FALSE, (LPARAM)&Rect, TRUE);
+    if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+        return FALSE;
+    Window->ClientRect = Rect;
+    W32kLinkWindow(Window, Parent, (Window->Style & WS_CHILD) ? HWND_BOTTOM : HWND_TOP);
+
+    Result = W32kSendMessage(Window, WM_CREATE, 0, (LPARAM)Create, TRUE);
+    if ((Window->Flags & W32K_WINDOW_KERNEL_DESTROYED) || Result == -1)
+        return FALSE;
+
+    if (!(Window->Flags & W32K_WINDOW_NEED_SIZE))
+    {
+        Rect = Window->ClientRect;
+        W32kOffsetRect(&Rect, -Parent->ClientRect.left, -Parent->ClientRect.top);
+        W32kSendMessage(Window, WM_SIZE, SIZE_RESTORED, MAKELONG(Rect.right - Rect.left, Rect.bottom - Rect.top), FALSE);
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            return FALSE;
+        W32kSendMessage(Window, WM_MOVE, 0, MAKELONG(Rect.left, Rect.top), FALSE);
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            return FALSE;
+    }
+    /* TODO: WS_MINIMIZE and WS_MAXIMIZE at creation */
+
+    if ((Window->Style & WS_CHILD) && !(Window->ExStyle & WS_EX_NOPARENTNOTIFY))
+    {
+        W32kSendMessage(Parent, WM_PARENTNOTIFY, MAKEWPARAM(WM_CREATE, (WORD)Window->Id), (LPARAM)Handle, FALSE);
+        if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+            return TRUE;
+    }
+
+    if (Create->style & WS_VISIBLE)
+    {
+        if (Create->style & WS_MAXIMIZE)
+            Context->ShowCommand = SW_SHOW;
+        else if (Create->style & WS_MINIMIZE)
+            Context->ShowCommand = SW_SHOWMINIMIZED;
+        W32kShowWindow(Window, Context->ShowCommand);
+    }
+    /* TODO: the WH_SHELL HSHELL_WINDOWCREATED hook */
+    return TRUE;
+}
+
+static
+PW32K_WINDOW
+W32kResolveCreateParent(
+    _In_ PW32K_THREAD W32Thread,
+    _Inout_ CREATESTRUCTW *Create,
+    _Out_ PW32K_WINDOW *Owner)
+{
+    PW32K_WINDOW Parent;
+    HWND ParentHandle = Create->hwndParent;
+
+    *Owner = NULL;
+    if (ParentHandle == W32K_HWND_MESSAGE)
+    {
+        Parent = W32kFullDesktop(W32Thread->Desktop)->MessageWindow;
+        Create->hwndParent = W32kWindowHandle(Parent);
+        return Parent;
+    }
+
+    if (ParentHandle == NULL)
+    {
+        if ((Create->style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
+        {
+            W32kSetLastError(ERROR_TLW_WITH_WSCHILD);
+            return NULL;
+        }
+        return W32kGetDesktopWindow(W32Thread->Desktop);
+    }
+
+    Parent = W32kValidateWindow(ParentHandle);
+    if (Parent == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    if ((Create->style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
+    {
+        if ((Parent->ExStyle & WS_EX_LAYOUTRTL) && !(Parent->ExStyle & WS_EX_NOINHERITLAYOUT))
+            Create->dwExStyle |= WS_EX_LAYOUTRTL;
+        return Parent;
+    }
+
+    *Owner = Parent;
+    while (((*Owner)->Style & WS_CHILD) && (*Owner)->Parent != NULL)
+        *Owner = (*Owner)->Parent;
+    if ((*Owner)->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
+        *Owner = NULL;
+    return W32kGetDesktopWindow(W32Thread->Desktop);
+}
+
+static
+HWND
+W32kCreateWindowLocked(
+    _In_ PW32K_THREAD W32Thread,
+    _In_ PUNICODE_STRING ClassName,
+    _In_opt_ HINSTANCE ClassInstance,
+    _In_opt_ LPCWSTR ClientClass,
+    _In_ BOOLEAN Ansi,
+    _Inout_ PW32K_CREATE_CONTEXT Context)
+{
+    W32K_THREAD_LOCK WindowLock;
+    CREATESTRUCTW *Create = &Context->Create;
+    PW32K_WINDOW Parent;
+    PW32K_WINDOW Owner;
+    PW32K_WINDOW Window;
+    PW32K_CLASS Class = NULL;
+    HWND Handle;
+    RTL_ATOM Atom;
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Status = W32kEnsureThreadState(W32Thread);
+    if (NT_SUCCESS(Status))
+        Status = W32kEnsureBuiltinClasses(W32Thread);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
+    if (W32Thread->Desktop == NULL || W32kFullDesktop(W32Thread->Desktop) == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+
+    if (NT_SUCCESS(W32kLookupClassAtom(ClassName, &Atom)))
+        Class = W32kFindClass(W32Thread->Process, Atom, (ULONG_PTR)ClassInstance);
+    if (Class == NULL || (Class->Flags & W32K_CLASS_SERVER_PROC))
+    {
+        W32kSetLastError(ERROR_CANNOT_FIND_WND_CLASS);
+        return NULL;
+    }
+
+    Parent = W32kResolveCreateParent(W32Thread, Create, &Owner);
+    if (Parent == NULL)
+        return NULL;
+
+    W32kFixCreateCoordinates(Create, &Context->ShowCommand);
+    Create->dwExStyle = W32kFixExStyle(Create->style, Create->dwExStyle);
+
+    Window = W32kAllocateWindow(W32Thread, W32Thread->Desktop, Class, Ansi);
+    if (Window == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    Handle = W32kWindowHandle(Window);
+    W32kThreadLock(Window, &WindowLock);
+
+    Window->Parent = Parent;
+    Window->Owner = Owner;
+    Window->Style = Create->style & ~WS_VISIBLE;
+    Window->ExStyle = Create->dwExStyle & ~WS_EX_LAYERED;
+    Window->Instance = (ULONG_PTR)Create->hInstance;
+    if ((Window->Style & (WS_CHILD | WS_POPUP)) != WS_CHILD)
+    {
+        Window->Style |= WS_CLIPSIBLINGS;
+        if (!(Window->Style & WS_POPUP))
+            Window->Style |= WS_CAPTION;
+    }
+    if ((Window->Style & (WS_DLGFRAME | WS_THICKFRAME)) && !(Window->Style & (WS_CHILD | WS_POPUP)))
+        Window->ExStyle |= WS_EX_WINDOWEDGE;
+    if (!(Window->Style & (WS_CHILD | WS_POPUP)))
+        Window->Flags |= W32K_WINDOW_NEED_SIZE;
+    if ((Window->Style & (WS_CHILD | WS_POPUP)) == WS_CHILD)
+        Window->Id = (ULONG_PTR)Create->hMenu;
+    /* TODO: the menu of a top-level window, the system menu, the default IME window and the WH_CBT hook */
+
+    if (ClientClass != NULL && IS_INTRESOURCE(ClientClass))
+    {
+        Create->lpszClass = ClientClass;
+    }
+    else
+    {
+        W32kClassNameForCreate(Class, Context->ClassName);
+        Create->lpszClass = Context->ClassName;
+    }
+
+    if (!W32kCreateSequence(Window, Parent, Context))
+    {
+        if (!(Window->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+            W32kDestroyWindow(Window);
+        Handle = NULL;
+    }
+    else if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+    {
+        Handle = NULL;
+    }
+
+    W32kThreadUnlock(&WindowLock);
+    return Handle;
+}
+
+HWND
+NTAPI
+NtUserCreateWindowEx(
+    _In_ DWORD ExStyle,
+    _In_ PUNICODE_STRING UserClassName,
+    _In_opt_ PUNICODE_STRING UserVersion,
+    _In_opt_ PUNICODE_STRING UserWindowName,
+    _In_ DWORD Style,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ INT Width,
+    _In_ INT Height,
+    _In_opt_ HWND ParentHandle,
+    _In_opt_ HMENU Menu,
+    _In_opt_ HINSTANCE ClassInstance,
+    _In_opt_ PVOID Parameters,
+    _In_ DWORD Flags,
+    _In_opt_ HINSTANCE Instance,
+    _In_opt_ LPCWSTR ClientClass,
+    _In_ BOOL Ansi)
+{
+    PW32K_CREATE_CONTEXT Context;
+    UNICODE_STRING ClassName;
+    UNICODE_STRING WindowName;
+    PW32K_THREAD W32Thread;
+    HWND Handle;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    /* TODO: the activation context class version */
+    UNREFERENCED_PARAMETER(UserVersion);
+    UNREFERENCED_PARAMETER(Flags);
+
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+
+    Context = ExAllocatePoolZero(PagedPool, sizeof(*Context), W32K_TAG_TEXT);
+    if (Context == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+
+    Status = W32kCopyUnicodeStringFromUser(&ClassName, UserClassName, TRUE);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Context, W32K_TAG_TEXT);
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
+    Status = W32kCopyUnicodeStringFromUser(&WindowName, UserWindowName, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kFreeCapturedString(&ClassName);
+        ExFreePoolWithTag(Context, W32K_TAG_TEXT);
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
+
+    Context->ShowCommand = SW_SHOW;
+    Context->Create.lpCreateParams = Parameters;
+    Context->Create.hInstance = Instance != NULL ? Instance : ClassInstance;
+    Context->Create.hMenu = Menu;
+    Context->Create.hwndParent = ParentHandle;
+    Context->Create.style = Style;
+    Context->Create.dwExStyle = ExStyle;
+    Context->Create.lpszName = WindowName.Buffer;
+    Context->Create.x = X;
+    Context->Create.y = Y;
+    Context->Create.cx = Width;
+    Context->Create.cy = Height;
+
+    W32kEnterUserExclusive();
+    Handle = W32kCreateWindowLocked(W32Thread, &ClassName, ClassInstance, ClientClass, Ansi != FALSE, Context);
+    W32kLeaveUser();
+
+    W32kFreeCapturedString(&WindowName);
+    W32kFreeCapturedString(&ClassName);
+    ExFreePoolWithTag(Context, W32K_TAG_TEXT);
+    return Handle;
+}
+
+BOOL
+NTAPI
+NtUserDestroyWindow(
+    _In_ HWND Handle)
+{
+    PW32K_WINDOW Window;
+    BOOLEAN Destroyed;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+    if (Window->Thread != W32kGetCurrentThread())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return FALSE;
+    }
+    Destroyed = W32kDestroyWindow(Window);
+    W32kLeaveUser();
+    return Destroyed;
+}
+
+static
+ULONG_PTR
+W32kGetWindowProcFor(
+    _In_ PW32K_WINDOW Window,
+    _In_ BOOLEAN Ansi)
+{
+    PW32K_FULL_PROCESS FullProcess;
+
+    if (Window->ProcIndex != W32K_NO_CLIENT_PROC && Window->Thread != NULL)
+    {
+        FullProcess = W32kFullProcess(Window->Thread->Process);
+        if (FullProcess != NULL && FullProcess->Pfns.Initialized)
+            return Ansi ? FullProcess->Pfns.ProcsA[Window->ProcIndex] : FullProcess->Pfns.ProcsW[Window->ProcIndex];
+    }
+    /* FIXME: a procedure of the other character set is returned as it is, not as a CallProc handle */
+    return Window->WindowProc;
+}
+
+static
+ULONG_PTR
+W32kSetWindowLongLocked(
+    _Inout_ PW32K_WINDOW Window,
+    _In_ INT Offset,
+    _In_ ULONG_PTR Value,
+    _In_ ULONG Size,
+    _In_ BOOLEAN Ansi)
+{
+    STYLESTRUCT StyleChange;
+    ULONG_PTR Previous = 0;
+    PW32K_FULL_PROCESS FullProcess;
+    LONG Index;
+    LONG Extra = Window->Class->WindowExtra;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Offset >= 0)
+    {
+        if ((ULONG)Offset > (ULONG)Extra || Extra - Offset < (LONG)Size)
+        {
+            W32kSetLastError(ERROR_INVALID_INDEX);
+            return 0;
+        }
+        RtlCopyMemory(&Previous, (PUCHAR)(Window->View + 1) + Offset, Size);
+        RtlCopyMemory((PUCHAR)(Window->View + 1) + Offset, &Value, Size);
+        return Previous;
+    }
+
+    switch (Offset)
+    {
+        case GWL_STYLE:
+        case GWL_EXSTYLE:
+            StyleChange.styleOld = (Offset == GWL_STYLE) ? Window->Style : Window->ExStyle;
+            StyleChange.styleNew = (ULONG)Value;
+            W32kSendMessage(Window, WM_STYLECHANGING, (WPARAM)Offset, (LPARAM)&StyleChange, TRUE);
+            if (Window->Flags & W32K_WINDOW_KERNEL_DESTROYED)
+                return 0;
+            if (Offset == GWL_STYLE)
+            {
+                /* WS_CHILD is not changed through SetWindowLong and WS_MINIMIZE and WS_MAXIMIZE need SetWindowPos */
+                StyleChange.styleNew = (StyleChange.styleNew & ~WS_CHILD) | (Window->Style & WS_CHILD);
+                Window->Style = StyleChange.styleNew;
+            }
+            else
+            {
+                Window->ExStyle = W32kFixExStyle(Window->Style, StyleChange.styleNew);
+            }
+            W32kUpdateWindowView(Window);
+            W32kInvalidateDces();
+            W32kSendMessage(Window, WM_STYLECHANGED, (WPARAM)Offset, (LPARAM)&StyleChange, TRUE);
+            return StyleChange.styleOld;
+
+        case GWLP_WNDPROC:
+            if (Window->Thread == NULL || Window->Thread->Process != W32kGetCurrentProcess())
+            {
+                W32kSetLastError(ERROR_ACCESS_DENIED);
+                return 0;
+            }
+            Previous = W32kGetWindowProcFor(Window, Ansi);
+            Window->WindowProc = Value;
+            Window->ProcIndex = W32K_NO_CLIENT_PROC;
+            if ((Value >> 16) == W32K_WINPROC_HANDLE && (Value & 0xFFFF) < W32kProcCount)
+            {
+                Window->ProcIndex = (LONG)(Value & 0xFFFF);
+            }
+            else
+            {
+                FullProcess = W32kFullProcess(Window->Thread->Process);
+                for (Index = 0; Index < W32kProcCount && FullProcess->Pfns.Initialized; Index++)
+                {
+                    if (Value == FullProcess->Pfns.ProcsA[Index] || Value == FullProcess->Pfns.ProcsW[Index])
+                    {
+                        Window->ProcIndex = Index;
+                        break;
+                    }
+                }
+            }
+            if (Window->ProcIndex == W32K_NO_CLIENT_PROC)
+            {
+                if (Ansi)
+                    Window->Flags &= ~W32K_WINDOW_UNICODE;
+                else
+                    Window->Flags |= W32K_WINDOW_UNICODE;
+            }
+            Window->Flags &= ~W32K_WINDOW_SERVER_PROC;
+            Window->ServerProc = NULL;
+            break;
+
+        case GWLP_HINSTANCE:
+            Previous = Window->Instance;
+            Window->Instance = Value;
+            break;
+
+        case GWLP_ID:
+            Previous = Window->Id;
+            Window->Id = Value;
+            break;
+
+        case GWLP_USERDATA:
+            Previous = Window->UserData;
+            Window->UserData = Value;
+            break;
+
+        case GWLP_HWNDPARENT:
+            if (Window->Style & WS_CHILD)
+            {
+                /* TODO: GWLP_HWNDPARENT of a child window changes its parent like SetParent */
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return 0;
+            }
+            Previous = (ULONG_PTR)W32kWindowHandle(Window->Owner);
+            Window->Owner = W32kValidateWindow((HWND)Value);
+            break;
+
+        default:
+            W32kSetLastError(ERROR_INVALID_INDEX);
+            return 0;
+    }
+
+    W32kUpdateWindowView(Window);
+    return Previous;
+}
+
+static
+ULONG_PTR
+W32kSetWindowLongService(
+    _In_ HWND Handle,
+    _In_ INT Offset,
+    _In_ ULONG_PTR Value,
+    _In_ ULONG Size,
+    _In_ BOOL Ansi)
+{
+    W32K_THREAD_LOCK WindowLock;
+    PW32K_WINDOW Window;
+    ULONG_PTR Previous;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL || (Window->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE)))
+    {
+        W32kLeaveUser();
+        W32kSetLastError(Window == NULL ? ERROR_INVALID_WINDOW_HANDLE : ERROR_ACCESS_DENIED);
+        return 0;
+    }
+    /* FIXME: a window of another process is changed directly, without the messages its own thread would send */
+    W32kThreadLock(Window, &WindowLock);
+    Previous = W32kSetWindowLongLocked(Window, Offset, Value, Size, Ansi != FALSE);
+    W32kThreadUnlock(&WindowLock);
+    W32kLeaveUser();
+    return Previous;
+}
+
+LONG
+NTAPI
+NtUserSetWindowLong(
+    _In_ HWND Handle,
+    _In_ INT Offset,
+    _In_ LONG Value,
+    _In_ BOOL Ansi)
+{
+    return (LONG)W32kSetWindowLongService(Handle, Offset, (ULONG_PTR)(LONG_PTR)Value,
+                                          Offset >= 0 ? sizeof(LONG) : sizeof(LONG_PTR), Ansi);
+}
+
+LONG_PTR
+NTAPI
+NtUserSetWindowLongPtr(
+    _In_ HWND Handle,
+    _In_ INT Offset,
+    _In_ LONG_PTR Value,
+    _In_ BOOL Ansi)
+{
+    return (LONG_PTR)W32kSetWindowLongService(Handle, Offset, (ULONG_PTR)Value, sizeof(LONG_PTR), Ansi);
+}
+
+WORD
+NTAPI
+NtUserSetWindowWord(
+    _In_ HWND Handle,
+    _In_ INT Offset,
+    _In_ WORD Value)
+{
+    if (Offset < 0)
+    {
+        W32kSetLastError(ERROR_INVALID_INDEX);
+        return 0;
+    }
+    return (WORD)W32kSetWindowLongService(Handle, Offset, Value, sizeof(WORD), FALSE);
+}
+
+INT
+NTAPI
+NtUserInternalGetWindowText(
+    _In_ HWND Handle,
+    _Out_writes_opt_(Count) PWSTR UserText,
+    _In_ INT Count)
+{
+    PW32K_WINDOW Window;
+    ULONG Length;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+
+    if (Count < 0 || (Count != 0 && UserText == NULL))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+
+    Length = Window->Text.Length / sizeof(WCHAR);
+    if (Count == 0)
+    {
+        W32kLeaveUser();
+        return 0;
+    }
+    if (Length > (ULONG)Count - 1)
+        Length = (ULONG)Count - 1;
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(UserText, (Length + 1) * sizeof(WCHAR), sizeof(WCHAR));
+        if (Length != 0)
+            RtlCopyMemory(UserText, Window->Text.Buffer, Length * sizeof(WCHAR));
+        UserText[Length] = UNICODE_NULL;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    W32kLeaveUser();
+
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+    return (INT)Length;
+}
+
+HWND
+NTAPI
+NtUserGetAncestor(
+    _In_ HWND Handle,
+    _In_ UINT Flags)
+{
+    PW32K_WINDOW Window;
+    PW32K_WINDOW Result = NULL;
+    PW32K_WINDOW Desktop;
+    HWND Answer;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+
+    Desktop = W32kGetDesktopWindow(Window->Desktop);
+    switch (Flags)
+    {
+        case GA_PARENT:
+            Result = Window->Parent;
+            break;
+        case GA_ROOT:
+            Result = Window;
+            while (Result->Parent != NULL && Result->Parent != Desktop && (Result->Style & WS_CHILD))
+                Result = Result->Parent;
+            if (Result->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
+                Result = NULL;
+            break;
+        case GA_ROOTOWNER:
+            Result = Window;
+            while (Result->Parent != NULL && Result->Parent != Desktop && (Result->Style & WS_CHILD))
+                Result = Result->Parent;
+            while (Result->Owner != NULL)
+                Result = Result->Owner;
+            if (Result->Flags & (W32K_WINDOW_DESKTOP | W32K_WINDOW_MESSAGE))
+                Result = NULL;
+            break;
+        default:
+            W32kLeaveUser();
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return NULL;
+    }
+
+    Answer = W32kWindowHandle(Result);
+    W32kLeaveUser();
+    return Answer;
+}
+
+static
+BOOLEAN
+W32kWindowMatches(
+    _In_ PW32K_WINDOW Window,
+    _In_ RTL_ATOM Atom,
+    _In_opt_ PCUNICODE_STRING Title)
+{
+    if (Atom != 0 && Window->Class->Atom != Atom)
+        return FALSE;
+    if (Title == NULL)
+        return TRUE;
+    if (Title->Length == 0)
+        return Window->Text.Length == 0;
+    return RtlEqualUnicodeString(&Window->Text, Title, TRUE);
+}
+
+static
+HWND
+W32kFindWindowLocked(
+    _In_ PW32K_THREAD W32Thread,
+    _In_opt_ HWND ParentHandle,
+    _In_opt_ HWND ChildAfter,
+    _In_ PUNICODE_STRING ClassName,
+    _In_opt_ PCUNICODE_STRING Title)
+{
+    PW32K_WINDOW Parent;
+    PW32K_WINDOW After = NULL;
+    PW32K_WINDOW Window;
+    PLIST_ENTRY Entry;
+    RTL_ATOM Atom = 0;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (W32Thread->Desktop == NULL || W32kFullDesktop(W32Thread->Desktop) == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+
+    if (ClassName->Buffer != NULL && (IS_INTRESOURCE(ClassName->Buffer) || ClassName->Length != 0) &&
+        !NT_SUCCESS(W32kLookupClassAtom(ClassName, &Atom)))
+    {
+        W32kSetLastError(ERROR_CANNOT_FIND_WND_CLASS);
+        return NULL;
+    }
+
+    if (ParentHandle == W32K_HWND_MESSAGE)
+        Parent = W32kFullDesktop(W32Thread->Desktop)->MessageWindow;
+    else if (ParentHandle == NULL)
+        Parent = W32kGetDesktopWindow(W32Thread->Desktop);
+    else
+        Parent = W32kValidateWindow(ParentHandle);
+    if (Parent == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+
+    if (ChildAfter != NULL)
+    {
+        After = W32kValidateWindow(ChildAfter);
+        if (After == NULL || After->Parent != Parent)
+        {
+            W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+            return NULL;
+        }
+    }
+
+    Entry = (After != NULL) ? After->SiblingLink.Flink : Parent->Children.Flink;
+    for (; Entry != &Parent->Children; Entry = Entry->Flink)
+    {
+        Window = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
+        if (W32kWindowMatches(Window, Atom, Title))
+            return W32kWindowHandle(Window);
+    }
+
+    W32kSetLastError(ERROR_FILE_NOT_FOUND);
+    return NULL;
+}
+
+HWND
+NTAPI
+NtUserFindWindowEx(
+    _In_opt_ HWND ParentHandle,
+    _In_opt_ HWND ChildAfter,
+    _In_opt_ PUNICODE_STRING UserClass,
+    _In_opt_ PUNICODE_STRING UserTitle,
+    _In_ DWORD Unknown)
+{
+    UNICODE_STRING ClassName;
+    UNICODE_STRING Title;
+    PW32K_THREAD W32Thread;
+    HWND Found;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Unknown);
+
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread == NULL)
+    {
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return NULL;
+    }
+
+    RtlZeroMemory(&Title, sizeof(Title));
+    Status = W32kCopyUnicodeStringFromUser(&ClassName, UserClass, TRUE);
+    if (NT_SUCCESS(Status) && UserTitle != NULL)
+        Status = W32kCopyUnicodeStringFromUser(&Title, UserTitle, FALSE);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kFreeCapturedString(&ClassName);
+        W32kSetLastNtError(Status);
+        return NULL;
+    }
+
+    W32kEnterUserShared();
+    Found = W32kFindWindowLocked(W32Thread, ParentHandle, ChildAfter, &ClassName,
+                                 (UserTitle != NULL && Title.Buffer != NULL) ? &Title : NULL);
+    W32kLeaveUser();
+
+    W32kFreeCapturedString(&Title);
+    W32kFreeCapturedString(&ClassName);
+    return Found;
+}
+
+static
+PW32K_PROPERTY
+W32kFindProperty(
+    _In_ PW32K_WINDOW Window,
+    _In_ RTL_ATOM Atom)
+{
+    PW32K_PROPERTY Property;
+    PLIST_ENTRY Entry;
+
+    for (Entry = Window->Properties.Flink; Entry != &Window->Properties; Entry = Entry->Flink)
+    {
+        Property = CONTAINING_RECORD(Entry, W32K_PROPERTY, Link);
+        if (Property->Atom == Atom)
+            return Property;
+    }
+    return NULL;
+}
+
+static
+NTSTATUS
+W32kPropertyAtom(
+    _In_ PCWSTR UserString,
+    _In_ BOOLEAN Add,
+    _Out_ PRTL_ATOM Atom)
+{
+    WCHAR Buffer[256];
+    SIZE_T Length = 0;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    *Atom = 0;
+    if (IS_INTRESOURCE(UserString))
+    {
+        *Atom = (RTL_ATOM)(ULONG_PTR)UserString;
+        return *Atom != 0 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+    }
+
+    _SEH2_TRY
+    {
+        while (Length < RTL_NUMBER_OF(Buffer) - 1)
+        {
+            ProbeForRead(UserString + Length, sizeof(WCHAR), sizeof(WCHAR));
+            Buffer[Length] = UserString[Length];
+            if (Buffer[Length] == UNICODE_NULL)
+                break;
+            Length++;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Buffer[Length] = UNICODE_NULL;
+    if (Length == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    /* TODO: property names come from the global atom table on Windows, not the user atom table */
+    if (Add)
+        return RtlAddAtomToAtomTable(W32kUserAtomTable, Buffer, Atom);
+    return RtlLookupAtomInAtomTable(W32kUserAtomTable, Buffer, Atom);
+}
+
+BOOL
+NTAPI
+NtUserSetProp(
+    _In_ HWND Handle,
+    _In_ PCWSTR UserString,
+    _In_opt_ HANDLE Data)
+{
+    PW32K_PROPERTY Property;
+    PW32K_WINDOW Window;
+    RTL_ATOM Atom;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = W32kPropertyAtom(UserString, TRUE, &Atom);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        if (!IS_INTRESOURCE(UserString))
+            RtlDeleteAtomFromAtomTable(W32kUserAtomTable, Atom);
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return FALSE;
+    }
+
+    Property = W32kFindProperty(Window, Atom);
+    if (Property != NULL)
+    {
+        Property->Data = Data;
+        W32kLeaveUser();
+        if (!IS_INTRESOURCE(UserString))
+            RtlDeleteAtomFromAtomTable(W32kUserAtomTable, Atom);
+        return TRUE;
+    }
+
+    Property = ExAllocatePoolWithTag(PagedPool, sizeof(*Property), W32K_TAG_TEXT);
+    if (Property == NULL)
+    {
+        W32kLeaveUser();
+        if (!IS_INTRESOURCE(UserString))
+            RtlDeleteAtomFromAtomTable(W32kUserAtomTable, Atom);
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+    Property->Atom = Atom;
+    Property->AtomOwned = !IS_INTRESOURCE(UserString);
+    Property->Data = Data;
+    InsertTailList(&Window->Properties, &Property->Link);
+    W32kLeaveUser();
+    return TRUE;
+}
+
+HANDLE
+NTAPI
+NtUserGetProp(
+    _In_ HWND Handle,
+    _In_ PCWSTR UserString)
+{
+    PW32K_PROPERTY Property;
+    PW32K_WINDOW Window;
+    HANDLE Data = NULL;
+    RTL_ATOM Atom;
+
+    PAGED_CODE();
+
+    if (!NT_SUCCESS(W32kPropertyAtom(UserString, FALSE, &Atom)))
+        return NULL;
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    if (Window != NULL)
+    {
+        Property = W32kFindProperty(Window, Atom);
+        if (Property != NULL)
+            Data = Property->Data;
+    }
+    W32kLeaveUser();
+    return Data;
+}
+
+HANDLE
+NTAPI
+NtUserRemoveProp(
+    _In_ HWND Handle,
+    _In_ PCWSTR UserString)
+{
+    PW32K_PROPERTY Property;
+    PW32K_WINDOW Window;
+    HANDLE Data = NULL;
+    RTL_ATOM Atom;
+
+    PAGED_CODE();
+
+    if (!NT_SUCCESS(W32kPropertyAtom(UserString, FALSE, &Atom)))
+        return NULL;
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window != NULL)
+    {
+        Property = W32kFindProperty(Window, Atom);
+        if (Property != NULL)
+        {
+            Data = Property->Data;
+            RemoveEntryList(&Property->Link);
+            if (Property->AtomOwned)
+                RtlDeleteAtomFromAtomTable(W32kUserAtomTable, Property->Atom);
+            ExFreePoolWithTag(Property, W32K_TAG_TEXT);
+        }
+    }
+    W32kLeaveUser();
+    return Data;
+}

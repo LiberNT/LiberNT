@@ -417,6 +417,29 @@ WaitForBootDeviceInstallThread(
     return 0;
 }
 
+static
+BOOL
+StartFontDriverHost(VOID)
+{
+    PROCESS_INFORMATION ProcessInformation;
+    STARTUPINFOW StartupInfo;
+    WCHAR Path[MAX_PATH];
+    UINT Length;
+
+    Length = GetSystemDirectoryW(Path, ARRAYSIZE(Path));
+    if (Length == 0 || Length >= ARRAYSIZE(Path) ||
+        FAILED(StringCchCatW(Path, ARRAYSIZE(Path), L"\\fontdrvhost.exe")))
+        return FALSE;
+    ZeroMemory(&StartupInfo, sizeof(StartupInfo));
+    StartupInfo.cb = sizeof(StartupInfo);
+    /* FIXME: Windows runs the host as the UMFD account of the session and restarts it when it exits */
+    if (!CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &StartupInfo, &ProcessInformation))
+        return FALSE;
+    CloseHandle(ProcessInformation.hThread);
+    CloseHandle(ProcessInformation.hProcess);
+    return TRUE;
+}
+
 
 int
 WINAPI
@@ -479,6 +502,9 @@ WinMain(
     }
 
     LockWorkstation(WLSession);
+
+    if (!StartFontDriverHost())
+        ERR("WL: Could not start the font driver host\n");
 
     /* Load default keyboard layouts */
     if (!InitKeyboardLayouts())

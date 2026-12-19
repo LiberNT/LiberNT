@@ -1,0 +1,1029 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     GDI stock objects, brushes, pens, fonts and bitmaps
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "gdip.h"
+
+static const LOGBRUSH W32kStockBrushes[] =
+{
+    { BS_SOLID, RGB(255, 255, 255), 0 },
+    { BS_SOLID, RGB(192, 192, 192), 0 },
+    { BS_SOLID, RGB(128, 128, 128), 0 },
+    { BS_SOLID, RGB(64, 64, 64), 0 },
+    { BS_SOLID, RGB(0, 0, 0), 0 },
+    { BS_NULL, 0, 0 },
+};
+
+static const LOGFONTW W32kOemFixedFont =
+    { 12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, OEM_CHARSET, 0, 0, DEFAULT_QUALITY, FIXED_PITCH | FF_MODERN, L"" };
+static const LOGFONTW W32kAnsiFixedFont =
+    { 12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, 0, 0, DEFAULT_QUALITY, FIXED_PITCH | FF_MODERN,
+      L"Courier" };
+static const LOGFONTW W32kAnsiVarFont =
+    { 12, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, 0, 0, DEFAULT_QUALITY, VARIABLE_PITCH | FF_SWISS,
+      L"MS Sans Serif" };
+static const LOGFONTW W32kSystemFont =
+    { 16, 7, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, ANSI_CHARSET, 0, 0, DEFAULT_QUALITY, VARIABLE_PITCH | FF_SWISS,
+      L"System" };
+static const LOGFONTW W32kDeviceDefaultFont =
+    { 16, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE, ANSI_CHARSET, 0, 0, DEFAULT_QUALITY, VARIABLE_PITCH | FF_SWISS,
+      L"System" };
+static const LOGFONTW W32kSystemFixedFont =
+    { 16, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, 0, 0, DEFAULT_QUALITY, FIXED_PITCH | FF_MODERN,
+      L"Courier" };
+static const LOGFONTW W32kDefaultGuiFont =
+    { -11, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, ANSI_CHARSET, 0, 0, DEFAULT_QUALITY, VARIABLE_PITCH | FF_SWISS,
+      L"MS Shell Dlg" };
+
+static
+ULONG
+W32kBitmapFormat(
+    _In_ ULONG BitsPerPixel)
+{
+    switch (BitsPerPixel)
+    {
+        case 1:
+            return BMF_1BPP;
+        case 4:
+            return BMF_4BPP;
+        case 8:
+            return BMF_8BPP;
+        case 16:
+            return BMF_16BPP;
+        case 24:
+            return BMF_24BPP;
+        case 32:
+            return BMF_32BPP;
+        default:
+            return 0;
+    }
+}
+
+static
+ULONG
+W32kDdbStride(
+    _In_ LONG Width,
+    _In_ ULONG BitsPerPixel)
+{
+    return (ULONG)((((ULONGLONG)(ULONG)Width * BitsPerPixel + 15) >> 3) & ~(ULONGLONG)1);
+}
+
+static
+VOID
+NTAPI
+W32kCleanupBrush(
+    _Inout_ PW32K_GDI_OBJECT Object)
+{
+    PW32K_GDI_BRUSH Brush = CONTAINING_RECORD(Object, W32K_GDI_BRUSH, Header);
+
+    PAGED_CODE();
+
+    if (Brush->Pattern != NULL)
+    {
+        W32kDereferenceGdiObject(Brush->Pattern);
+        Brush->Pattern = NULL;
+    }
+}
+
+static
+VOID
+NTAPI
+W32kCleanupBitmap(
+    _Inout_ PW32K_GDI_OBJECT Object)
+{
+    PW32K_BITMAP Bitmap = CONTAINING_RECORD(Object, W32K_BITMAP, Surface.Header);
+
+    PAGED_CODE();
+    ASSERT(Bitmap->SelectCount == 0);
+
+    if (Bitmap->Surface.OwnedBits != NULL)
+    {
+        ExFreePoolWithTag(Bitmap->Surface.OwnedBits, W32K_TAG_GDIFULL);
+        Bitmap->Surface.OwnedBits = NULL;
+    }
+    if (Bitmap->Dib.Present)
+        W32kFreeDibBits(Bitmap);
+    if (Bitmap->Palette != NULL)
+    {
+        EngDeletePalette(Bitmap->Palette);
+        Bitmap->Palette = NULL;
+    }
+}
+
+#define W32K_NOT_STOCK MAXULONG
+
+static
+PW32K_BITMAP
+W32kAllocateBitmap(
+    _In_ LONG Width,
+    _In_ LONG Height,
+    _In_ ULONG BitsPerPixel,
+    _In_ ULONG CreateFlags,
+    _In_ ULONG StockIndex,
+    _Out_ HBITMAP *Handle)
+{
+    PW32K_BITMAP Bitmap;
+    ULONG Format = W32kBitmapFormat(BitsPerPixel);
+    ULONG Stride;
+    SIZE_T Size;
+    PVOID Bits;
+    HANDLE Object;
+
+    PAGED_CODE();
+    ASSERT(Width > 0);
+    ASSERT(Height > 0);
+    ASSERT(Format != 0);
+
+    *Handle = NULL;
+    Stride = W32kEngStride(Format, Width);
+    if (Stride == 0)
+        return NULL;
+    Size = (SIZE_T)Stride * (SIZE_T)(ULONG)Height;
+    if (Size / (ULONG)Height != Stride || Size > MAXULONG)
+        return NULL;
+
+    Bits = ExAllocatePoolZero(PagedPool, Size, W32K_TAG_GDIFULL);
+    if (Bits == NULL)
+        return NULL;
+
+    if (StockIndex != W32K_NOT_STOCK)
+        Bitmap = W32kCreateStockGdiObject(W32kGdiTypeBitmap, sizeof(W32K_BITMAP), StockIndex, &Object);
+    else
+        Bitmap = W32kCreateGdiObject(W32kGdiTypeBitmap, sizeof(W32K_BITMAP), CreateFlags, &Object);
+    if (Bitmap == NULL)
+    {
+        ExFreePoolWithTag(Bits, W32K_TAG_GDIFULL);
+        return NULL;
+    }
+
+    Bitmap->Surface.OwnedBits = Bits;
+    Bitmap->Surface.OwnedSize = Size;
+    Bitmap->Surface.SurfObj.hsurf = (HSURF)Bitmap->Surface.Header.Handle;
+    Bitmap->Surface.SurfObj.sizlBitmap.cx = Width;
+    Bitmap->Surface.SurfObj.sizlBitmap.cy = Height;
+    Bitmap->Surface.SurfObj.iUniq = 1;
+    Bitmap->Surface.SurfObj.iBitmapFormat = Format;
+    Bitmap->Surface.SurfObj.iType = STYPE_BITMAP;
+    Bitmap->Surface.SurfObj.fjBitmap = BMF_TOPDOWN;
+    Bitmap->Surface.SurfObj.pvBits = Bits;
+    Bitmap->Surface.SurfObj.pvScan0 = Bits;
+    Bitmap->Surface.SurfObj.lDelta = (LONG)Stride;
+    Bitmap->Surface.SurfObj.cjBits = (ULONG)Size;
+    Bitmap->Info.bmType = 0;
+    Bitmap->Info.bmWidth = Width;
+    Bitmap->Info.bmHeight = Height;
+    Bitmap->Info.bmWidthBytes = (LONG)W32kDdbStride(Width, BitsPerPixel);
+    Bitmap->Info.bmPlanes = 1;
+    Bitmap->Info.bmBitsPixel = (WORD)BitsPerPixel;
+    Bitmap->Info.bmBits = NULL;
+
+    *Handle = (HBITMAP)Object;
+    return Bitmap;
+}
+
+PW32K_BITMAP
+W32kCreateBitmapObject(
+    _In_ LONG Width,
+    _In_ LONG Height,
+    _In_ ULONG BitsPerPixel,
+    _In_ ULONG CreateFlags,
+    _Out_ HBITMAP *Handle)
+{
+    return W32kAllocateBitmap(Width, Height, BitsPerPixel, CreateFlags, W32K_NOT_STOCK, Handle);
+}
+
+static
+PVOID
+W32kCreateStockBrush(
+    _In_ ULONG Index,
+    _In_ const LOGBRUSH *Logical,
+    _In_ ULONG Flags)
+{
+    PW32K_GDI_BRUSH Brush;
+    HANDLE Handle;
+
+    Brush = W32kCreateStockGdiObject(W32kGdiTypeBrush, sizeof(*Brush), Index, &Handle);
+    if (Brush == NULL)
+        return NULL;
+    Brush->Style = Logical->lbStyle;
+    Brush->Color = Logical->lbColor;
+    Brush->Hatch = Logical->lbHatch;
+    Brush->Flags = Flags;
+    return Brush;
+}
+
+static
+PVOID
+W32kCreateStockPen(
+    _In_ ULONG Index,
+    _In_ ULONG Style,
+    _In_ COLORREF Color)
+{
+    PW32K_GDI_PEN Pen;
+    HANDLE Handle;
+
+    Pen = W32kCreateStockGdiObject(W32kGdiTypePen, sizeof(*Pen), Index, &Handle);
+    if (Pen == NULL)
+        return NULL;
+    Pen->Style = Style;
+    Pen->Width = Style == PS_NULL ? 1 : 0;
+    Pen->Brush.lbStyle = BS_SOLID;
+    Pen->Brush.lbColor = Color;
+    return Pen;
+}
+
+static
+PVOID
+W32kCreateStockFont(
+    _In_ ULONG Index,
+    _In_ const LOGFONTW *Logical)
+{
+    PW32K_GDI_FONT Font;
+    HANDLE Handle;
+
+    Font = W32kCreateStockGdiObject(W32kGdiTypeFont, sizeof(*Font), Index, &Handle);
+    if (Font == NULL)
+        return NULL;
+    Font->Logical.elfEnumLogfontEx.elfLogFont = *Logical;
+    return Font;
+}
+
+static
+PVOID
+W32kCreateStockPalette(VOID)
+{
+    PW32K_PALETTE Palette;
+    HANDLE Handle;
+    ULONG Index;
+    static const ULONG Colors[20] =
+    {
+        0x000000, 0x000080, 0x008000, 0x008080, 0x800000, 0x800080, 0x808000, 0xC0C0C0, 0xC0DCC0, 0xF0CAA6,
+        0xF0FBFF, 0xA4A0A0, 0x808080, 0x0000FF, 0x00FF00, 0x00FFFF, 0xFF0000, 0xFF00FF, 0xFFFF00, 0xFFFFFF,
+    };
+
+    Palette = W32kCreateStockGdiObject(W32kGdiTypePalette, FIELD_OFFSET(W32K_PALETTE, Storage[RTL_NUMBER_OF(Colors)]),
+                                       DEFAULT_PALETTE, &Handle);
+    if (Palette == NULL)
+        return NULL;
+    Palette->Mode = PAL_INDEXED;
+    Palette->Flags = W32K_PALETTE_LOGICAL;
+    Palette->Count = RTL_NUMBER_OF(Colors);
+    Palette->Entries = Palette->Storage;
+    for (Index = 0; Index < RTL_NUMBER_OF(Colors); Index++)
+        Palette->Entries[Index] = Colors[Index];
+    return Palette;
+}
+
+NTSTATUS
+W32kInitializeGdiObjects(VOID)
+{
+    PVOID Bitmap;
+    PVOID Objects[W32K_GDI_STOCK_COUNT];
+    HANDLE Handle;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    W32kRegisterGdiCleanup(W32kGdiTypeBrush, W32kCleanupBrush);
+    W32kRegisterGdiCleanup(W32kGdiTypeBitmap, W32kCleanupBitmap);
+    W32kRegisterGdiCleanup(W32kGdiTypePalette, W32kCleanupPalette);
+
+    RtlZeroMemory(Objects, sizeof(Objects));
+    for (Index = WHITE_BRUSH; Index <= NULL_BRUSH; Index++)
+        Objects[Index] = W32kCreateStockBrush(Index, &W32kStockBrushes[Index], 0);
+    Objects[WHITE_PEN] = W32kCreateStockPen(WHITE_PEN, PS_SOLID, RGB(255, 255, 255));
+    Objects[BLACK_PEN] = W32kCreateStockPen(BLACK_PEN, PS_SOLID, RGB(0, 0, 0));
+    Objects[NULL_PEN] = W32kCreateStockPen(NULL_PEN, PS_NULL, 0);
+    /* TODO: the scaled stock fonts (slots 9, 22 to 24) once the system DPI is not 96 */
+    Objects[9] = W32kCreateStockFont(9, &W32kOemFixedFont);
+    Objects[OEM_FIXED_FONT] = W32kCreateStockFont(OEM_FIXED_FONT, &W32kOemFixedFont);
+    Objects[ANSI_FIXED_FONT] = W32kCreateStockFont(ANSI_FIXED_FONT, &W32kAnsiFixedFont);
+    Objects[ANSI_VAR_FONT] = W32kCreateStockFont(ANSI_VAR_FONT, &W32kAnsiVarFont);
+    Objects[SYSTEM_FONT] = W32kCreateStockFont(SYSTEM_FONT, &W32kSystemFont);
+    Objects[DEVICE_DEFAULT_FONT] = W32kCreateStockFont(DEVICE_DEFAULT_FONT, &W32kDeviceDefaultFont);
+    Objects[DEFAULT_PALETTE] = W32kCreateStockPalette();
+    Objects[SYSTEM_FIXED_FONT] = W32kCreateStockFont(SYSTEM_FIXED_FONT, &W32kSystemFixedFont);
+    Objects[DEFAULT_GUI_FONT] = W32kCreateStockFont(DEFAULT_GUI_FONT, &W32kDefaultGuiFont);
+    Objects[DC_BRUSH] = W32kCreateStockBrush(DC_BRUSH, &W32kStockBrushes[WHITE_BRUSH], W32K_BRUSH_DC);
+    Objects[DC_PEN] = W32kCreateStockPen(DC_PEN, PS_SOLID, RGB(0, 0, 0));
+
+    Bitmap = W32kAllocateBitmap(1, 1, 1, W32K_GDI_CREATE_PUBLIC, W32K_DEFAULT_BITMAP, (HBITMAP *)&Handle);
+    Objects[W32K_DEFAULT_BITMAP] = Bitmap;
+    Objects[W32K_DEFAULT_BITMAP + 1] = W32kCreateStockFont(W32K_DEFAULT_BITMAP + 1, &W32kSystemFont);
+    Objects[W32K_DEFAULT_BITMAP + 2] = W32kCreateStockFont(W32K_DEFAULT_BITMAP + 2, &W32kSystemFixedFont);
+    Objects[W32K_DEFAULT_BITMAP + 3] = W32kCreateStockFont(W32K_DEFAULT_BITMAP + 3, &W32kDefaultGuiFont);
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Objects); Index++)
+    {
+        /* TODO: the object of stock slot STOCK_LAST + 1; the slot is left empty */
+        if (Index == STOCK_LAST + 1)
+            continue;
+        if (Objects[Index] == NULL)
+            return STATUS_NO_MEMORY;
+        W32kDereferenceGdiObject(Objects[Index]);
+    }
+    return STATUS_SUCCESS;
+}
+
+static PW32K_GDI_BRUSH W32kSystemBrushes[W32K_SYSTEM_COLOR_COUNT];
+static PW32K_GDI_PEN W32kSystemPens[W32K_SYSTEM_COLOR_COUNT];
+
+NTSTATUS
+W32kCreateSystemColorObjects(VOID)
+{
+    HBRUSH Brushes[W32K_SYSTEM_COLOR_COUNT];
+    HPEN Pens[W32K_SYSTEM_COLOR_COUNT];
+    HANDLE Handle;
+    ULONG Index;
+
+    PAGED_CODE();
+
+    for (Index = 0; Index < W32K_SYSTEM_COLOR_COUNT; Index++)
+    {
+        ASSERT(W32kSystemBrushes[Index] == NULL);
+        ASSERT(W32kSystemPens[Index] == NULL);
+        W32kSystemBrushes[Index] = W32kCreateGdiObject(W32kGdiTypeBrush, sizeof(W32K_GDI_BRUSH),
+                                                       W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM, &Handle);
+        if (W32kSystemBrushes[Index] == NULL)
+            return STATUS_NO_MEMORY;
+        W32kSystemBrushes[Index]->Style = BS_SOLID;
+        Brushes[Index] = (HBRUSH)Handle;
+
+        W32kSystemPens[Index] = W32kCreateGdiObject(W32kGdiTypePen, sizeof(W32K_GDI_PEN),
+                                                    W32K_GDI_CREATE_PUBLIC | W32K_GDI_CREATE_SYSTEM, &Handle);
+        if (W32kSystemPens[Index] == NULL)
+            return STATUS_NO_MEMORY;
+        W32kSystemPens[Index]->Style = PS_SOLID;
+        W32kSystemPens[Index]->Width = 1;
+        W32kSystemPens[Index]->Brush.lbStyle = BS_SOLID;
+        Pens[Index] = (HPEN)Handle;
+    }
+
+    W32kSetSystemColorObjects(Brushes, Pens, W32K_SYSTEM_COLOR_COUNT);
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+W32kUpdateSystemColorObjects(
+    _In_reads_(Count) const COLORREF *Colors,
+    _In_ ULONG Count)
+{
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Count == W32K_SYSTEM_COLOR_COUNT);
+
+    for (Index = 0; Index < Count && Index < W32K_SYSTEM_COLOR_COUNT; Index++)
+    {
+        if (W32kSystemBrushes[Index] != NULL)
+            WriteULongNoFence(&W32kSystemBrushes[Index]->Color, Colors[Index]);
+        if (W32kSystemPens[Index] != NULL)
+            WriteULongNoFence(&W32kSystemPens[Index]->Brush.lbColor, Colors[Index]);
+    }
+}
+
+PVOID
+W32kReferenceStock(
+    _In_ ULONG Index)
+{
+    PVOID Object = W32kGetStockGdiObject(Index);
+
+    ASSERT(Object != NULL);
+    return Object;
+}
+
+PW32K_GDI_BRUSH
+W32kReferenceBrush(
+    _In_opt_ HBRUSH Handle)
+{
+    PW32K_GDI_OBJECT Object = W32kReferenceGdiHandle(Handle, W32kGdiTypeBrush);
+
+    return Object != NULL ? CONTAINING_RECORD(Object, W32K_GDI_BRUSH, Header) : NULL;
+}
+
+PW32K_GDI_BRUSH
+W32kReferenceClassBrush(
+    _In_ ULONG_PTR Background)
+{
+    PW32K_GDI_BRUSH System;
+
+    if (Background == 0)
+        return NULL;
+    if (Background <= W32K_SYSTEM_COLOR_COUNT)
+    {
+        System = W32kSystemBrushes[Background - 1];
+        return System != NULL ? W32kReferenceBrush((HBRUSH)System->Header.Handle) : NULL;
+    }
+    return W32kReferenceBrush((HBRUSH)Background);
+}
+
+PW32K_GDI_PEN
+W32kReferencePen(
+    _In_opt_ HPEN Handle)
+{
+    PW32K_GDI_OBJECT Object;
+
+    Object = W32kReferenceGdiHandle(Handle, (W32K_GDI_HANDLE_TYPE(Handle) == W32kGdiTypeExtPen) ? W32kGdiTypeExtPen
+                                                                                               : W32kGdiTypePen);
+    return Object != NULL ? CONTAINING_RECORD(Object, W32K_GDI_PEN, Header) : NULL;
+}
+
+PW32K_GDI_FONT
+W32kReferenceFont(
+    _In_opt_ HFONT Handle)
+{
+    PW32K_GDI_OBJECT Object = W32kReferenceGdiHandle(Handle, W32kGdiTypeFont);
+
+    return Object != NULL ? CONTAINING_RECORD(Object, W32K_GDI_FONT, Header) : NULL;
+}
+
+PW32K_BITMAP
+W32kReferenceBitmap(
+    _In_opt_ HBITMAP Handle)
+{
+    PW32K_GDI_OBJECT Object = W32kReferenceGdiHandle(Handle, W32kGdiTypeBitmap);
+
+    return Object != NULL ? CONTAINING_RECORD(Object, W32K_BITMAP, Surface.Header) : NULL;
+}
+
+static
+HBRUSH
+W32kCreateBrush(
+    _In_ ULONG Style,
+    _In_ COLORREF Color,
+    _In_ ULONG_PTR Hatch,
+    _In_opt_ PW32K_BITMAP Pattern,
+    _In_ BOOL Pen)
+{
+    PW32K_GDI_BRUSH Brush;
+    HANDLE Handle;
+
+    PAGED_CODE();
+
+    Brush = W32kCreateGdiObject(W32kGdiTypeBrush, sizeof(*Brush), 0, &Handle);
+    if (Brush == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    Brush->Style = Style;
+    Brush->Color = Color;
+    Brush->Hatch = Hatch;
+    Brush->Flags = Pen ? W32K_BRUSH_PEN : 0;
+    Brush->Pattern = Pattern;
+    W32kDereferenceGdiObject(Brush);
+    return (HBRUSH)Handle;
+}
+
+HBRUSH
+APIENTRY
+NtGdiCreateSolidBrush(
+    _In_ COLORREF Color,
+    _In_opt_ HBRUSH Reuse)
+{
+    /* TODO: reuse the brush the client cached when it passes one */
+    UNREFERENCED_PARAMETER(Reuse);
+    return W32kCreateBrush(BS_SOLID, Color, 0, NULL, FALSE);
+}
+
+HBRUSH
+APIENTRY
+NtGdiCreateHatchBrushInternal(
+    _In_ ULONG Style,
+    _In_ COLORREF Color,
+    _In_ BOOL Pen)
+{
+    if (Style > HS_DIAGCROSS)
+    {
+        if (Style >= HS_API_MAX)
+            return NULL;
+        return W32kCreateBrush(BS_SOLID, Color, 0, NULL, Pen);
+    }
+    return W32kCreateBrush(BS_HATCHED, Color, Style, NULL, Pen);
+}
+
+static
+PW32K_BITMAP
+W32kCopyBitmap(
+    _In_ PW32K_BITMAP Source)
+{
+    PW32K_BITMAP Copy;
+    HBITMAP Handle;
+
+    PAGED_CODE();
+
+    Copy = W32kCreateBitmapObject(Source->Info.bmWidth, Source->Info.bmHeight, Source->Info.bmBitsPixel,
+                                  W32K_GDI_CREATE_PUBLIC, &Handle);
+    if (Copy == NULL)
+        return NULL;
+    ASSERT(Copy->Surface.SurfObj.cjBits == Source->Surface.SurfObj.cjBits);
+    RtlCopyMemory(Copy->Surface.SurfObj.pvBits, Source->Surface.SurfObj.pvBits, Copy->Surface.SurfObj.cjBits);
+    if (!W32kDeleteGdiHandle(Handle, W32kGdiTypeBitmap))
+        ASSERT(FALSE);
+    return Copy;
+}
+
+HBRUSH
+APIENTRY
+NtGdiCreatePatternBrushInternal(
+    _In_ HBITMAP BitmapHandle,
+    _In_ BOOL Pen,
+    _In_ BOOL Is8x8)
+{
+    PW32K_BITMAP Bitmap, Pattern;
+    HBRUSH Brush;
+
+    UNREFERENCED_PARAMETER(Is8x8);
+
+    Bitmap = W32kReferenceBitmap(BitmapHandle);
+    if (Bitmap == NULL)
+        return NULL;
+    Pattern = W32kCopyBitmap(Bitmap);
+    W32kDereferenceGdiObject(Bitmap);
+    if (Pattern == NULL)
+        return NULL;
+
+    Brush = W32kCreateBrush(BS_PATTERN, 0, (ULONG_PTR)BitmapHandle, Pattern, Pen);
+    if (Brush == NULL)
+        W32kDereferenceGdiObject(Pattern);
+    return Brush;
+}
+
+static
+HPEN
+W32kCreatePen(
+    _In_ W32K_GDI_TYPE Type,
+    _In_ ULONG Style,
+    _In_ ULONG Width,
+    _In_ const LOGBRUSH *Brush,
+    _In_ ULONG StyleCount,
+    _In_reads_opt_(StyleCount) const ULONG *StyleEntries)
+{
+    PW32K_GDI_PEN Pen;
+    HANDLE Handle;
+
+    PAGED_CODE();
+    ASSERT(StyleCount <= RTL_NUMBER_OF(Pen->StyleEntries));
+
+    Pen = W32kCreateGdiObject(Type, sizeof(*Pen), 0, &Handle);
+    if (Pen == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return NULL;
+    }
+    Pen->Style = Style;
+    Pen->Width = Width;
+    Pen->Brush = *Brush;
+    Pen->Extended = Type == W32kGdiTypeExtPen;
+    Pen->StyleCount = StyleCount;
+    if (StyleCount != 0)
+        RtlCopyMemory(Pen->StyleEntries, StyleEntries, StyleCount * sizeof(ULONG));
+    W32kDereferenceGdiObject(Pen);
+    return (HPEN)Handle;
+}
+
+HPEN
+APIENTRY
+NtGdiCreatePen(
+    _In_ INT Style,
+    _In_ INT Width,
+    _In_ COLORREF Color,
+    _In_opt_ HBRUSH Brush)
+{
+    LOGBRUSH Logical = { BS_SOLID, Color, 0 };
+    HANDLE Handle;
+    PVOID Stock;
+
+    /* TODO: the brush a pen may be created from */
+    UNREFERENCED_PARAMETER(Brush);
+
+    switch (Style)
+    {
+        case PS_SOLID:
+        case PS_DASH:
+        case PS_DOT:
+        case PS_DASHDOT:
+        case PS_DASHDOTDOT:
+        case PS_INSIDEFRAME:
+            break;
+        case PS_NULL:
+            Stock = W32kReferenceStock(NULL_PEN);
+            Handle = ((PW32K_GDI_OBJECT)Stock)->Handle;
+            W32kDereferenceGdiObject(Stock);
+            return (HPEN)((ULONG_PTR)Handle | W32K_GDI_HANDLE_STOCK);
+        default:
+            return NULL;
+    }
+
+    return W32kCreatePen(W32kGdiTypePen, (ULONG)Style, (ULONG)(Width < 0 ? -(LONGLONG)Width : Width), &Logical, 0,
+                         NULL);
+}
+
+HPEN
+APIENTRY
+NtGdiExtCreatePen(
+    _In_ ULONG Style,
+    _In_ ULONG Width,
+    _In_ ULONG BrushStyle,
+    _In_ ULONG Color,
+    _In_ ULONG_PTR ClientHatch,
+    _In_ ULONG_PTR Hatch,
+    _In_ ULONG StyleCount,
+    _In_reads_opt_(StyleCount) const ULONG *StyleBits,
+    _In_ ULONG DibSize,
+    _In_ BOOL OldStyle,
+    _In_opt_ HBRUSH Brush)
+{
+    ULONG Entries[16];
+    LOGBRUSH Logical;
+    BOOLEAN HasNegative = FALSE, AllZero = TRUE;
+    ULONG Index;
+
+    UNREFERENCED_PARAMETER(Hatch);
+    UNREFERENCED_PARAMETER(DibSize);
+    UNREFERENCED_PARAMETER(OldStyle);
+    UNREFERENCED_PARAMETER(Brush);
+
+    if ((StyleCount != 0 || StyleBits != NULL) && (Style & PS_STYLE_MASK) != PS_USERSTYLE)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    switch (Style & PS_STYLE_MASK)
+    {
+        case PS_NULL:
+            return NtGdiCreatePen(PS_NULL, 0, Color, NULL);
+        case PS_SOLID:
+        case PS_DASH:
+        case PS_DOT:
+        case PS_DASHDOT:
+        case PS_DASHDOTDOT:
+            break;
+        case PS_USERSTYLE:
+            if ((LONG)StyleCount <= 0)
+                return NULL;
+            if (StyleCount > RTL_NUMBER_OF(Entries) || StyleBits == NULL)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return NULL;
+            }
+            _SEH2_TRY
+            {
+                ProbeForRead((PVOID)StyleBits, StyleCount * sizeof(ULONG), sizeof(ULONG));
+                RtlCopyMemory(Entries, StyleBits, StyleCount * sizeof(ULONG));
+            }
+            _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+            {
+                _SEH2_YIELD(return NULL);
+            }
+            _SEH2_END;
+            if ((Style & PS_TYPE_MASK) == PS_GEOMETRIC)
+            {
+                for (Index = 0; Index < StyleCount; Index++)
+                {
+                    HasNegative = HasNegative || (LONG)Entries[Index] < 0;
+                    AllZero = AllZero && Entries[Index] == 0;
+                }
+                if (AllZero || HasNegative)
+                {
+                    W32kSetLastError(ERROR_INVALID_PARAMETER);
+                    return NULL;
+                }
+            }
+            break;
+        case PS_INSIDEFRAME:
+            if ((Style & PS_TYPE_MASK) != PS_GEOMETRIC)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return NULL;
+            }
+            break;
+        case PS_ALTERNATE:
+            if ((Style & PS_TYPE_MASK) == PS_GEOMETRIC)
+            {
+                W32kSetLastError(ERROR_INVALID_PARAMETER);
+                return NULL;
+            }
+            break;
+        default:
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return NULL;
+    }
+
+    if ((Style & PS_TYPE_MASK) == PS_GEOMETRIC)
+    {
+        if (BrushStyle == BS_NULL)
+            return NtGdiCreatePen(PS_NULL, 0, 0, NULL);
+    }
+    else if (Width != 1 || BrushStyle != BS_SOLID)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    switch (BrushStyle)
+    {
+        case BS_SOLID:
+        case BS_HOLLOW:
+        case BS_HATCHED:
+            break;
+        default:
+            /* TODO: pattern and DIB pattern brushes of geometric pens */
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return NULL;
+    }
+
+    Logical.lbStyle = BrushStyle;
+    Logical.lbColor = Color;
+    Logical.lbHatch = ClientHatch;
+    return W32kCreatePen(W32kGdiTypeExtPen, Style, (ULONG)((LONG)Width < 0 ? -(LONGLONG)(LONG)Width : Width), &Logical,
+                         (Style & PS_STYLE_MASK) == PS_USERSTYLE ? StyleCount : 0, Entries);
+}
+
+HFONT
+APIENTRY
+NtGdiHfontCreate(
+    _In_reads_bytes_(Size) const VOID *Logical,
+    _In_ ULONG Size,
+    _In_ ULONG Type,
+    _In_ ULONG Flags,
+    _In_opt_ PVOID Data)
+{
+    PW32K_GDI_FONT Font;
+    LOGFONTW Local;
+    HANDLE Handle;
+
+    UNREFERENCED_PARAMETER(Type);
+    UNREFERENCED_PARAMETER(Flags);
+    UNREFERENCED_PARAMETER(Data);
+
+    if (Logical == NULL)
+        return NULL;
+    if (Size != sizeof(ENUMLOGFONTEXDVW) && Size != sizeof(ENUMLOGFONTEXW) && Size != sizeof(LOGFONTW))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    _SEH2_TRY
+    {
+        ProbeForRead((PVOID)Logical, sizeof(LOGFONTW), sizeof(ULONG));
+        Local = *(const LOGFONTW *)Logical;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return NULL);
+    }
+    _SEH2_END;
+
+    /* TODO: the full name, style and script of an ENUMLOGFONTEXW, and the design vector */
+    Font = W32kCreateGdiObject(W32kGdiTypeFont, sizeof(*Font), 0, &Handle);
+    if (Font == NULL)
+        return NULL;
+    Font->Logical.elfEnumLogfontEx.elfLogFont = Local;
+    W32kDereferenceGdiObject(Font);
+    return (HFONT)Handle;
+}
+
+HBITMAP
+APIENTRY
+NtGdiCreateBitmap(
+    _In_ INT Width,
+    _In_ INT Height,
+    _In_ UINT Planes,
+    _In_ UINT BitsPerPixel,
+    _In_opt_ PBYTE Bits)
+{
+    PW32K_BITMAP Bitmap;
+    HBITMAP Handle;
+    ULONG Stride, Row, Ddb;
+    PUCHAR Target;
+
+    if (Width > 0x7FFFFFF)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if (Width == 0 || Height == 0)
+        return NULL;
+    if (Width < 0 || Height < 0)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    if ((ULONGLONG)Planes * BitsPerPixel > 32)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+    BitsPerPixel *= Planes;
+
+    if (BitsPerPixel <= 1)
+        BitsPerPixel = 1;
+    else if (BitsPerPixel <= 4)
+        BitsPerPixel = 4;
+    else if (BitsPerPixel <= 8)
+        BitsPerPixel = 8;
+    else if (BitsPerPixel <= 16)
+        BitsPerPixel = 16;
+    else if (BitsPerPixel <= 24)
+        BitsPerPixel = 24;
+    else if (BitsPerPixel <= 32)
+        BitsPerPixel = 32;
+    else
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return NULL;
+    }
+
+    Bitmap = W32kCreateBitmapObject(Width, Height, BitsPerPixel, 0, &Handle);
+    if (Bitmap == NULL)
+        return NULL;
+
+    if (Bits != NULL)
+    {
+        Stride = (ULONG)Bitmap->Surface.SurfObj.lDelta;
+        Ddb = (ULONG)Bitmap->Info.bmWidthBytes;
+        ASSERT(Ddb <= Stride);
+        Target = Bitmap->Surface.SurfObj.pvScan0;
+        _SEH2_TRY
+        {
+            ProbeForRead(Bits, (SIZE_T)Ddb * (ULONG)Height, 1);
+            for (Row = 0; Row < (ULONG)Height; Row++)
+                RtlCopyMemory(Target + (SIZE_T)Row * Stride, Bits + (SIZE_T)Row * Ddb, Ddb);
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            NOTHING;
+        }
+        _SEH2_END;
+    }
+
+    W32kDereferenceGdiObject(Bitmap);
+    return Handle;
+}
+
+static
+INT
+W32kGetObject(
+    _In_ HANDLE Handle,
+    _In_ INT Count,
+    _Out_writes_bytes_opt_(Count) PVOID Buffer)
+{
+    union
+    {
+        LOGBRUSH Brush;
+        LOGPEN Pen;
+        EXTLOGPEN ExtPen;
+        ULONG ExtPenBuffer[(sizeof(EXTLOGPEN) + 16 * sizeof(ULONG)) / sizeof(ULONG)];
+        LOGFONTW Font;
+        DIBSECTION Section;
+        WORD PaletteCount;
+    } Local;
+    PW32K_GDI_BRUSH Brush;
+    PW32K_GDI_PEN Pen;
+    PW32K_GDI_FONT Font;
+    PW32K_BITMAP Bitmap;
+    PW32K_GDI_OBJECT Object;
+    INT Size;
+
+    RtlZeroMemory(&Local, sizeof(Local));
+    switch (W32K_GDI_HANDLE_TYPE(Handle))
+    {
+        case W32kGdiTypeBrush:
+            Brush = W32kReferenceBrush(Handle);
+            if (Brush == NULL)
+                return 0;
+            Local.Brush.lbStyle = Brush->Style;
+            Local.Brush.lbColor = Brush->Color;
+            Local.Brush.lbHatch = Brush->Hatch;
+            W32kDereferenceGdiObject(Brush);
+            if (Buffer == NULL)
+                return sizeof(LOGBRUSH);
+            Size = min(Count, (INT)sizeof(LOGBRUSH));
+            break;
+        case W32kGdiTypePen:
+            Pen = W32kReferencePen(Handle);
+            if (Pen == NULL)
+                return 0;
+            if (Buffer == NULL)
+                Size = sizeof(LOGPEN);
+            else if (Count < (INT)sizeof(LOGPEN))
+                Size = 0;
+            else if ((Pen->Style & PS_STYLE_MASK) == PS_NULL && Count == (INT)sizeof(EXTLOGPEN))
+            {
+                Local.ExtPen.elpPenStyle = Pen->Style;
+                Local.ExtPen.elpBrushStyle = Pen->Brush.lbStyle;
+                Local.ExtPen.elpColor = Pen->Brush.lbColor;
+                Local.ExtPen.elpHatch = Pen->Brush.lbHatch;
+                Size = sizeof(EXTLOGPEN);
+            }
+            else
+            {
+                Local.Pen.lopnStyle = Pen->Style;
+                Local.Pen.lopnColor = Pen->Brush.lbColor;
+                Local.Pen.lopnWidth.x = (LONG)Pen->Width;
+                Size = sizeof(LOGPEN);
+            }
+            W32kDereferenceGdiObject(Pen);
+            if (Buffer == NULL || Size == 0)
+                return Size;
+            break;
+        case W32kGdiTypeExtPen:
+            Pen = W32kReferencePen(Handle);
+            if (Pen == NULL)
+                return 0;
+            Size = (INT)(FIELD_OFFSET(EXTLOGPEN, elpStyleEntry) + max(Pen->StyleCount, 1) * sizeof(ULONG));
+            Local.ExtPen.elpPenStyle = Pen->Style;
+            Local.ExtPen.elpWidth = Pen->Width;
+            Local.ExtPen.elpBrushStyle = Pen->Brush.lbStyle;
+            Local.ExtPen.elpColor = Pen->Brush.lbColor;
+            Local.ExtPen.elpHatch = Pen->Brush.lbHatch;
+            Local.ExtPen.elpNumEntries = Pen->StyleCount;
+            RtlCopyMemory(Local.ExtPen.elpStyleEntry, Pen->StyleEntries, Pen->StyleCount * sizeof(ULONG));
+            W32kDereferenceGdiObject(Pen);
+            if (Buffer == NULL)
+                return Size;
+            if (Count < Size)
+                return 0;
+            break;
+        case W32kGdiTypeFont:
+            Font = W32kReferenceFont(Handle);
+            if (Font == NULL)
+                return 0;
+            Local.Font = Font->Logical.elfEnumLogfontEx.elfLogFont;
+            W32kDereferenceGdiObject(Font);
+            if (Buffer == NULL)
+                return sizeof(LOGFONTW);
+            Size = min(Count, (INT)sizeof(LOGFONTW));
+            break;
+        case W32kGdiTypeBitmap:
+            Bitmap = W32kReferenceBitmap(Handle);
+            if (Bitmap == NULL)
+                return 0;
+            Local.Section.dsBm = Bitmap->Info;
+            if (Bitmap->Dib.Present && Buffer != NULL && Count >= (INT)sizeof(DIBSECTION))
+            {
+                Local.Section.dsBmih = Bitmap->Dib.Header;
+                Local.Section.dsBmih.biHeight = abs(Local.Section.dsBmih.biHeight);
+                RtlCopyMemory(Local.Section.dsBitfields, Bitmap->Dib.Bitfields, sizeof(Bitmap->Dib.Bitfields));
+                Local.Section.dshSection = Bitmap->Dib.Section;
+                Local.Section.dsOffset = Bitmap->Dib.Offset;
+                Size = sizeof(DIBSECTION);
+            }
+            else
+            {
+                Size = sizeof(BITMAP);
+            }
+            W32kDereferenceGdiObject(Bitmap);
+            if (Buffer == NULL)
+                return sizeof(BITMAP);
+            if (Count < (INT)sizeof(BITMAP))
+                return 0;
+            break;
+        case W32kGdiTypePalette:
+            Object = W32kReferenceGdiHandle(Handle, W32kGdiTypePalette);
+            if (Object == NULL)
+                return 0;
+            Local.PaletteCount = (WORD)CONTAINING_RECORD(Object, W32K_PALETTE, Header)->Count;
+            W32kDereferenceGdiObject(Object);
+            if (Buffer == NULL)
+                return sizeof(WORD);
+            Size = min(Count, (INT)sizeof(WORD));
+            break;
+        default:
+            return 0;
+    }
+
+    if (Size <= 0)
+        return 0;
+    _SEH2_TRY
+    {
+        ProbeForWrite(Buffer, (SIZE_T)Size, 1);
+        RtlCopyMemory(Buffer, &Local, (SIZE_T)Size);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return 0);
+    }
+    _SEH2_END;
+    return Size;
+}
+
+INT
+APIENTRY
+NtGdiExtGetObjectW(
+    _In_ HANDLE Handle,
+    _In_ INT Count,
+    _Out_writes_bytes_opt_(Count) PVOID Buffer)
+{
+    if (Count < 0)
+        return 0;
+    return W32kGetObject((HANDLE)((ULONG_PTR)Handle & ~(ULONG_PTR)W32K_GDI_HANDLE_STOCK), Count, Buffer);
+}

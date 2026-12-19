@@ -449,6 +449,330 @@ static void Test_ScaledCoordinateRange(void)
     DeleteDC(hDC);
 }
 
+typedef BOOL (WINAPI *PFN_NTGDITRANSFORMPOINTS)(HDC, PPOINT, PPOINT, INT, INT);
+
+static void Test_NtGdiTransformPoints(void)
+{
+    PFN_NTGDITRANSFORMPOINTS pNtGdiTransformPoints;
+    HMODULE hWin32u;
+    POINT In, Out;
+    HDC hdc;
+
+    hWin32u = LoadLibraryW(L"win32u.dll");
+    pNtGdiTransformPoints = hWin32u ? (PFN_NTGDITRANSFORMPOINTS)GetProcAddress(hWin32u, "NtGdiTransformPoints") : NULL;
+    if (pNtGdiTransformPoints == NULL)
+    {
+        skip("win32u!NtGdiTransformPoints is not available\n");
+        return;
+    }
+
+    hdc = CreateCompatibleDC(NULL);
+    ok(hdc != NULL, "CreateCompatibleDC failed\n");
+    ok_int(SetMapMode(hdc, MM_ANISOTROPIC), MM_TEXT);
+    ok_int(SetWindowExtEx(hdc, 1, 1, NULL), 1);
+    ok_int(SetViewportExtEx(hdc, 4, 4, NULL), 1);
+
+    In.x = 8;
+    In.y = 12;
+    Out.x = Out.y = -1;
+    ok_int(pNtGdiTransformPoints(hdc, &In, &Out, 1, 0), 1);
+    ok_long(Out.x, 2);
+    ok_long(Out.y, 3);
+
+    Out.x = Out.y = -1;
+    ok_int(pNtGdiTransformPoints(hdc, &In, &Out, 1, 1), 1);
+    ok_long(Out.x, 32);
+    ok_long(Out.y, 48);
+
+    Out.x = Out.y = -1;
+    SetLastError(0xDEADBEEF);
+    ok_int(pNtGdiTransformPoints(hdc, &In, &Out, 1, 2), 1);
+    ok_err(0xDEADBEEF);
+    ok_long(Out.x, 512);
+    ok_long(Out.y, 768);
+
+    Out.x = Out.y = -1;
+    SetLastError(0xDEADBEEF);
+    ok_int(pNtGdiTransformPoints(hdc, &In, &Out, 1, 3), 0);
+    ok_err(0xDEADBEEF);
+    ok_long(Out.x, -1);
+
+    ok_int(SetWindowExtEx(hdc, 3, 3, NULL), 1);
+    ok_int(SetViewportExtEx(hdc, 2, 2, NULL), 1);
+    Out.x = Out.y = -1;
+    ok_int(pNtGdiTransformPoints(hdc, &In, &Out, 1, 2), 1);
+    ok_long(Out.x, 85);
+    ok_long(Out.y, 128);
+    Out.x = Out.y = -1;
+    ok_int(pNtGdiTransformPoints(hdc, &In, &Out, 1, 1), 1);
+    ok_long(Out.x, 5);
+    ok_long(Out.y, 8);
+
+    SetLastError(0xDEADBEEF);
+    ok_int(pNtGdiTransformPoints(hdc, &In, &Out, 0, 0), 1);
+    ok_err(0xDEADBEEF);
+
+    SetLastError(0xDEADBEEF);
+    ok_int(pNtGdiTransformPoints(hdc, &In, &Out, -1, 0), 1);
+    ok_err(0xDEADBEEF);
+
+    SetLastError(0xDEADBEEF);
+    ok_int(pNtGdiTransformPoints(hdc, NULL, NULL, 2, 0), 0);
+    ok_err(0xDEADBEEF);
+
+    SetLastError(0xDEADBEEF);
+    ok_int(pNtGdiTransformPoints(hdc, INVALID_POINTER, INVALID_POINTER, 2, 0), 0);
+    ok_err(0xDEADBEEF);
+
+    Out.x = Out.y = -1;
+    SetLastError(0xDEADBEEF);
+    ok_int(pNtGdiTransformPoints(NULL, &In, &Out, 1, 0), 0);
+    ok_err(0xDEADBEEF);
+    ok_long(Out.x, -1);
+
+    SetLastError(0xDEADBEEF);
+    ok_int(pNtGdiTransformPoints((HDC)-4, &In, &Out, 1, 0), 0);
+    ok_err(0xDEADBEEF);
+
+    SetLastError(0xDEADBEEF);
+    ok_int(pNtGdiTransformPoints(NULL, &In, &Out, 0, 0), 1);
+    ok_err(0xDEADBEEF);
+
+    DeleteDC(hdc);
+}
+
+typedef BOOL (WINAPI *PFN_GETTRANSFORM)(HDC, DWORD, XFORM *);
+
+static void Test_IsotropicSingular(void)
+{
+    static const POINT Src[] = { { 100, 150 }, { 300, 300 }, { 1000, 1000 }, { 0, 4000 }, { -100, -150 } };
+    static const POINT ExpectNarrowX[] = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
+    static const POINT ExpectNarrowY[] = { { 1, 0 }, { 2, 0 }, { 5, 0 }, { 0, 0 }, { 0, 0 } };
+    PFN_NTGDITRANSFORMPOINTS pNtGdiTransformPoints;
+    PFN_GETTRANSFORM pGetTransform;
+    POINT pt, Fix;
+    XFORM xform;
+    SIZE siz;
+    size_t i;
+    HDC hDC;
+
+    pNtGdiTransformPoints = (PFN_NTGDITRANSFORMPOINTS)GetProcAddress(GetModuleHandleW(L"win32u.dll"), "NtGdiTransformPoints");
+    pGetTransform = (PFN_GETTRANSFORM)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "GetTransform");
+    hDC = CreateCompatibleDC(NULL);
+    ok(hDC != NULL, "hDC is NULL\n");
+    if (hDC == NULL)
+        return;
+
+    SetMapMode(hDC, MM_ISOTROPIC);
+    ok_int(SetWindowExtEx(hDC, 1, 200, NULL), 1);
+    ok_int(SetViewportExtEx(hDC, -100, 1, NULL), 1);
+    ok_int(GetViewportExtEx(hDC, &siz), 1);
+    ok(siz.cx == 0 && siz.cy == 1, "narrow x: viewport ext is (%ld, %ld)\n", siz.cx, siz.cy);
+    if (pGetTransform != NULL)
+    {
+        ok_int(pGetTransform(hDC, 0x204, &xform), 1);
+        ok(xform.eM11 == 0.0f && xform.eM22 == 0.0f && xform.eDx == 0.0f && xform.eDy == 0.0f,
+           "narrow x: page transform is %lx %lx %lx %lx %lx %lx\n",
+           *(DWORD *)&xform.eM11, *(DWORD *)&xform.eM12, *(DWORD *)&xform.eM21, *(DWORD *)&xform.eM22,
+           *(DWORD *)&xform.eDx, *(DWORD *)&xform.eDy);
+    }
+    for (i = 0; i < ARRAYSIZE(Src); i++)
+    {
+        pt = Src[i];
+        ok_int(LPtoDP(hDC, &pt, 1), 1);
+        ok(pt.x == ExpectNarrowX[i].x && pt.y == ExpectNarrowX[i].y, "narrow x %u: (%ld, %ld) is (%ld, %ld)\n",
+           (UINT)i, Src[i].x, Src[i].y, pt.x, pt.y);
+        if (pNtGdiTransformPoints != NULL)
+        {
+            pt = Src[i];
+            ok_int(pNtGdiTransformPoints(hDC, &pt, &Fix, 1, 2), 1);
+            ok(Fix.x == ExpectNarrowX[i].x * 16 && Fix.y == ExpectNarrowX[i].y * 16, "narrow x %u: fix is (%ld, %ld)\n",
+               (UINT)i, Fix.x, Fix.y);
+        }
+    }
+
+    ok_int(SetWindowExtEx(hDC, 200, 1, NULL), 1);
+    ok_int(SetViewportExtEx(hDC, 1, 1, NULL), 1);
+    ok_int(GetViewportExtEx(hDC, &siz), 1);
+    ok(siz.cx == 1 && siz.cy == 0, "narrow y: viewport ext is (%ld, %ld)\n", siz.cx, siz.cy);
+    if (pGetTransform != NULL)
+    {
+        ok_int(pGetTransform(hDC, 0x204, &xform), 1);
+        ok(xform.eM11 == 0.005f && xform.eM22 == 0.0f, "narrow y: page transform is %lx %lx %lx %lx %lx %lx\n",
+           *(DWORD *)&xform.eM11, *(DWORD *)&xform.eM12, *(DWORD *)&xform.eM21, *(DWORD *)&xform.eM22,
+           *(DWORD *)&xform.eDx, *(DWORD *)&xform.eDy);
+    }
+    for (i = 0; i < ARRAYSIZE(Src); i++)
+    {
+        pt = Src[i];
+        ok_int(LPtoDP(hDC, &pt, 1), 1);
+        ok(pt.x == ExpectNarrowY[i].x && pt.y == ExpectNarrowY[i].y, "narrow y %u: (%ld, %ld) is (%ld, %ld)\n",
+           (UINT)i, Src[i].x, Src[i].y, pt.x, pt.y);
+        pt = Src[i];
+        ok_int(DPtoLP(hDC, &pt, 1), 0);
+    }
+
+    ok_int(SetWindowExtEx(hDC, 3, 7, NULL), 1);
+    ok_int(SetViewportExtEx(hDC, 10, 10, NULL), 1);
+    ok_int(GetViewportExtEx(hDC, &siz), 1);
+    ok(siz.cx == 4 && siz.cy == 10, "3x7: viewport ext is (%ld, %ld)\n", siz.cx, siz.cy);
+    pt.x = 300;
+    pt.y = 700;
+    ok_int(LPtoDP(hDC, &pt, 1), 1);
+    ok(pt.x == 400 && pt.y == 900, "3x7: (300, 700) is (%ld, %ld)\n", pt.x, pt.y);
+    if (pGetTransform != NULL)
+    {
+        ok_int(pGetTransform(hDC, 0x204, &xform), 1);
+        ok(*(DWORD *)&xform.eM11 == 0x3faaaaab && *(DWORD *)&xform.eM22 == 0x3fa49249,
+           "3x7: page transform is %lx %lx %lx %lx %lx %lx\n",
+           *(DWORD *)&xform.eM11, *(DWORD *)&xform.eM12, *(DWORD *)&xform.eM21, *(DWORD *)&xform.eM22,
+           *(DWORD *)&xform.eDx, *(DWORD *)&xform.eDy);
+    }
+
+    ok_int(SetWindowExtEx(hDC, 7, 3, NULL), 1);
+    ok_int(SetViewportExtEx(hDC, 10, 10, NULL), 1);
+    ok_int(GetViewportExtEx(hDC, &siz), 1);
+    ok(siz.cx == 10 && siz.cy == 4, "7x3: viewport ext is (%ld, %ld)\n", siz.cx, siz.cy);
+    pt.x = 700;
+    pt.y = 300;
+    ok_int(LPtoDP(hDC, &pt, 1), 1);
+    ok(pt.x == 1000 && pt.y == 400, "7x3: (700, 300) is (%ld, %ld)\n", pt.x, pt.y);
+    pt.x = 1000;
+    pt.y = 400;
+    ok_int(DPtoLP(hDC, &pt, 1), 1);
+    ok(pt.x == 700 && pt.y == 300, "7x3: back (1000, 400) is (%ld, %ld)\n", pt.x, pt.y);
+    DeleteDC(hDC);
+}
+
+typedef struct ISO_STEP
+{
+    const char *Name;
+    SIZE Ext;
+    DWORD M11, M22, Dx, Dy;
+    POINT Device;
+    POINT Fix;
+} ISO_STEP;
+
+static const ISO_STEP s_IsoSteps[] =
+{
+    { "A1 wnd 1x200", { 4, 0 }, 0x40800000, 0xc0800000, 0, 0, { 400, -600 }, { 6400, -9600 } },
+    { "A2 vp -100x1", { 0, 1 }, 0, 0, 0, 0, { 0, 0 }, { 0, 0 } },
+    { "A3 org 7,9", { 0, 0 }, 0, 0, 0x40e00000, 0x41100000, { 7, 9 }, { 112, 144 } },
+    { "B0 narrow y", { 1, 0 }, 0x3ba3d70a, 0, 0, 0, { 1, 0 }, { 8, 0 } },
+    { "B1 wnd 1x200", { 0, 0 }, 0, 0, 0, 0, { 0, 0 }, { 0, 0 } },
+    { "B2 org 7,9", { 0, 0 }, 0, 0, 0x40e00000, 0x41100000, { 7, 9 }, { 112, 144 } },
+    { "B3 vp -100x1", { 0, 1 }, 0, 0, 0x40e00000, 0x41100000, { 7, 9 }, { 112, 144 } },
+    { "B4 org 0,0", { 0, 0 }, 0, 0, 0, 0, { 0, 0 }, { 0, 0 } },
+    { "C0 row 87", { 0, 1 }, 0, 0, 0, 0, { 0, 0 }, { 0, 0 } },
+    { "C1 3x7", { 4, 10 }, 0x3faaaaab, 0x3fa49249, 0, 0, { 133, 193 }, { 2133, 3086 } },
+    { "C2 3x-7", { 4, 10 }, 0x3faaaaab, 0xbfa49249, 0, 0, { 133, -193 }, { 2133, -3086 } },
+    { "C3 7x3 -10", { 10, -4 }, 0x3fb6db6e, 0xbfaaaaab, 0, 0, { 143, -200 }, { 2286, -3200 } },
+    { "C4 1000x3", { 10, 0 }, 0x3c23d70a, 0, 0, 0, { 1, 0 }, { 16, 0 } },
+    { "C5 3x1000", { 0, 10 }, 0, 0, 0, 0, { 0, 0 }, { 0, 0 } },
+};
+
+static void CheckIso(HDC hDC, const char *Name)
+{
+    PFN_NTGDITRANSFORMPOINTS pNtGdiTransformPoints;
+    PFN_GETTRANSFORM pGetTransform;
+    const ISO_STEP *Step = NULL;
+    POINT pt, Kernel, Fix;
+    XFORM xform;
+    SIZE siz;
+    size_t i;
+
+    for (i = 0; i < ARRAYSIZE(s_IsoSteps); i++)
+    {
+        if (!lstrcmpA(s_IsoSteps[i].Name, Name))
+            Step = &s_IsoSteps[i];
+    }
+    ok(Step != NULL, "%s: no expectation\n", Name);
+    if (Step == NULL)
+        return;
+    pNtGdiTransformPoints = (PFN_NTGDITRANSFORMPOINTS)GetProcAddress(GetModuleHandleW(L"win32u.dll"), "NtGdiTransformPoints");
+    pGetTransform = (PFN_GETTRANSFORM)GetProcAddress(GetModuleHandleW(L"gdi32.dll"), "GetTransform");
+    ok_int(GetViewportExtEx(hDC, &siz), 1);
+    if (!lstrcmpA(Name, "A1 wnd 1x200"))
+        ok(siz.cx == 4 && siz.cy == -GetDeviceCaps(hDC, VERTRES), "%s: ext (%ld, %ld)\n", Name, siz.cx, siz.cy);
+    else
+        ok(siz.cx == Step->Ext.cx && siz.cy == Step->Ext.cy, "%s: ext (%ld, %ld)\n", Name, siz.cx, siz.cy);
+    if (pGetTransform != NULL)
+    {
+        ZeroMemory(&xform, sizeof(xform));
+        ok_int(pGetTransform(hDC, 0x204, &xform), 1);
+        ok(*(DWORD *)&xform.eM11 == Step->M11 && *(DWORD *)&xform.eM12 == 0 && *(DWORD *)&xform.eM21 == 0 &&
+           *(DWORD *)&xform.eM22 == Step->M22 && *(DWORD *)&xform.eDx == Step->Dx && *(DWORD *)&xform.eDy == Step->Dy,
+           "%s: xform %lx %lx %lx %lx %lx %lx\n", Name, *(DWORD *)&xform.eM11, *(DWORD *)&xform.eM12,
+           *(DWORD *)&xform.eM21, *(DWORD *)&xform.eM22, *(DWORD *)&xform.eDx, *(DWORD *)&xform.eDy);
+    }
+    pt.x = 100;
+    pt.y = 150;
+    if (pNtGdiTransformPoints != NULL)
+    {
+        ok_int(pNtGdiTransformPoints(hDC, &pt, &Kernel, 1, 1), 1);
+        ok(Kernel.x == Step->Device.x && Kernel.y == Step->Device.y, "%s: kernel (%ld, %ld)\n", Name, Kernel.x, Kernel.y);
+        ok_int(pNtGdiTransformPoints(hDC, &pt, &Fix, 1, 2), 1);
+        ok(Fix.x == Step->Fix.x && Fix.y == Step->Fix.y, "%s: fix (%ld, %ld)\n", Name, Fix.x, Fix.y);
+    }
+    ok_int(LPtoDP(hDC, &pt, 1), 1);
+    ok(pt.x == Step->Device.x && pt.y == Step->Device.y, "%s: lptodp (%ld, %ld)\n", Name, pt.x, pt.y);
+}
+
+static void Test_IsotropicSteps(void)
+{
+    HDC hDC;
+
+    hDC = CreateCompatibleDC(NULL);
+    SetMapMode(hDC, MM_ISOTROPIC);
+    SetWindowExtEx(hDC, 1, 200, NULL);
+    CheckIso(hDC, "A1 wnd 1x200");
+    SetViewportExtEx(hDC, -100, 1, NULL);
+    CheckIso(hDC, "A2 vp -100x1");
+    SetViewportOrgEx(hDC, 7, 9, NULL);
+    CheckIso(hDC, "A3 org 7,9");
+    DeleteDC(hDC);
+
+    hDC = CreateCompatibleDC(NULL);
+    SetMapMode(hDC, MM_ISOTROPIC);
+    SetWindowExtEx(hDC, 200, 1, NULL);
+    SetViewportExtEx(hDC, 1, 1, NULL);
+    CheckIso(hDC, "B0 narrow y");
+    SetWindowExtEx(hDC, 1, 200, NULL);
+    CheckIso(hDC, "B1 wnd 1x200");
+    SetViewportOrgEx(hDC, 7, 9, NULL);
+    CheckIso(hDC, "B2 org 7,9");
+    SetViewportExtEx(hDC, -100, 1, NULL);
+    CheckIso(hDC, "B3 vp -100x1");
+    SetViewportOrgEx(hDC, 0, 0, NULL);
+    CheckIso(hDC, "B4 org 0,0");
+    DeleteDC(hDC);
+
+    hDC = CreateCompatibleDC(NULL);
+    SetMapMode(hDC, MM_ISOTROPIC);
+    SetWindowExtEx(hDC, 200, 1, NULL);
+    SetViewportExtEx(hDC, 1, 1, NULL);
+    SetWindowExtEx(hDC, 1, 200, NULL);
+    SetViewportOrgEx(hDC, 0, 0, NULL);
+    SetViewportExtEx(hDC, -100, 1, NULL);
+    CheckIso(hDC, "C0 row 87");
+    SetWindowExtEx(hDC, 3, 7, NULL);
+    SetViewportExtEx(hDC, 10, 10, NULL);
+    CheckIso(hDC, "C1 3x7");
+    SetWindowExtEx(hDC, 3, -7, NULL);
+    SetViewportExtEx(hDC, 10, 10, NULL);
+    CheckIso(hDC, "C2 3x-7");
+    SetWindowExtEx(hDC, 7, 3, NULL);
+    SetViewportExtEx(hDC, 10, -10, NULL);
+    CheckIso(hDC, "C3 7x3 -10");
+    SetWindowExtEx(hDC, 1000, 3, NULL);
+    SetViewportExtEx(hDC, 10, 10, NULL);
+    CheckIso(hDC, "C4 1000x3");
+    SetWindowExtEx(hDC, 3, 1000, NULL);
+    SetViewportExtEx(hDC, 10, 10, NULL);
+    CheckIso(hDC, "C5 3x1000");
+    DeleteDC(hDC);
+}
+
 START_TEST(LPtoDP)
 {
     size_t i;
@@ -530,4 +854,7 @@ START_TEST(LPtoDP)
     DeleteDC(hDC);
 
     Test_ScaledCoordinateRange();
+    Test_NtGdiTransformPoints();
+    Test_IsotropicSingular();
+    Test_IsotropicSteps();
 }

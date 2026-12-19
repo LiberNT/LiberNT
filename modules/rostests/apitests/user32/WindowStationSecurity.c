@@ -291,6 +291,78 @@ TestThreadDesktopWithoutHandle(VOID)
         CloseHandle(Done);
 }
 
+static
+VOID
+TestTypeMapping(
+    _In_ HANDLE Object,
+    _In_ PCWSTR Type,
+    _In_ ACCESS_MASK Read,
+    _In_ ACCESS_MASK Write,
+    _In_ ACCESS_MASK Execute,
+    _In_ ACCESS_MASK All)
+{
+    ULONGLONG Buffer[128];
+    POBJECT_TYPE_INFORMATION Info = (POBJECT_TYPE_INFORMATION)Buffer;
+    ULONG Length = 0;
+    NTSTATUS Status;
+
+    Status = NtQueryObject(Object, ObjectTypeInformation, Info, sizeof(Buffer), &Length);
+    ok(NT_SUCCESS(Status), "NtQueryObject on the %ls failed 0x%lx\n", Type, Status);
+    if (!NT_SUCCESS(Status))
+        return;
+    ok(Info->GenericMapping.GenericRead == Read, "The %ls maps GENERIC_READ to 0x%lx\n", Type, Info->GenericMapping.GenericRead);
+    ok(Info->GenericMapping.GenericWrite == Write, "The %ls maps GENERIC_WRITE to 0x%lx\n", Type, Info->GenericMapping.GenericWrite);
+    ok(Info->GenericMapping.GenericExecute == Execute, "The %ls maps GENERIC_EXECUTE to 0x%lx\n", Type, Info->GenericMapping.GenericExecute);
+    ok(Info->GenericMapping.GenericAll == All, "The %ls maps GENERIC_ALL to 0x%lx\n", Type, Info->GenericMapping.GenericAll);
+    ok(Info->ValidAccessMask == All, "The %ls has the valid access mask 0x%lx\n", Type, Info->ValidAccessMask);
+}
+
+static
+VOID
+TestExplicitDescriptor(
+    _In_ HWINSTA Previous)
+{
+    SECURITY_ATTRIBUTES WinStaAttributes = { sizeof(WinStaAttributes), NULL, FALSE };
+    SECURITY_ATTRIBUTES DesktopAttributes = { sizeof(DesktopAttributes), NULL, FALSE };
+    PSECURITY_DESCRIPTOR WinStaDescriptor = NULL, DesktopDescriptor = NULL;
+    WCHAR Sddl[512];
+    HWINSTA WinSta;
+    HDESK Desktop;
+
+    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;0xf037f;;;WD)", SDDL_REVISION_1, &WinStaDescriptor, NULL),
+       "Cannot build the window station descriptor: %lu\n", GetLastError());
+    ok(ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;;0xf01ff;;;WD)", SDDL_REVISION_1, &DesktopDescriptor, NULL),
+       "Cannot build the desktop descriptor: %lu\n", GetLastError());
+    if (WinStaDescriptor == NULL || DesktopDescriptor == NULL)
+        return;
+    WinStaAttributes.lpSecurityDescriptor = WinStaDescriptor;
+    DesktopAttributes.lpSecurityDescriptor = DesktopDescriptor;
+
+    SetLastError(0xdeadbeef);
+    WinSta = CreateWindowStationW(L"LiberNTExplicitTest", 0, WINSTA_ALL_ACCESS | READ_CONTROL, &WinStaAttributes);
+    ok(WinSta != NULL, "CreateWindowStationW with a descriptor failed %lu\n", GetLastError());
+    if (WinSta != NULL)
+    {
+        ok(GetSddl(WinSta, DACL_SECURITY_INFORMATION, Sddl, ARRAYSIZE(Sddl)), "Cannot read the window station's DACL: %lu\n", GetLastError());
+        ok(!wcscmp(Sddl, L"D:(A;;0xf037f;;;WD)"), "A window station created with a descriptor has %ls\n", Sddl);
+        ok(SetProcessWindowStation(WinSta), "SetProcessWindowStation failed %lu\n", GetLastError());
+        SetLastError(0xdeadbeef);
+        Desktop = CreateDesktopW(L"LiberNTExplicitDesk", NULL, NULL, 0, GENERIC_ALL, &DesktopAttributes);
+        ok(Desktop != NULL, "CreateDesktopW with a descriptor failed %lu\n", GetLastError());
+        if (Desktop != NULL)
+        {
+            ok(GetSddl(Desktop, DACL_SECURITY_INFORMATION, Sddl, ARRAYSIZE(Sddl)), "Cannot read the desktop's DACL: %lu\n", GetLastError());
+            ok(!wcscmp(Sddl, L"D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)"), "A desktop created with a descriptor has %ls\n", Sddl);
+            CloseDesktop(Desktop);
+        }
+        SetProcessWindowStation(Previous);
+        CloseWindowStation(WinSta);
+    }
+
+    LocalFree(DesktopDescriptor);
+    LocalFree(WinStaDescriptor);
+}
+
 START_TEST(WindowStationSecurity)
 {
     HWINSTA WinSta, Previous = GetProcessWindowStation();
@@ -313,11 +385,13 @@ START_TEST(WindowStationSecurity)
     {
         ok(GetSddl(WinSta, DACL_SECURITY_INFORMATION, Sddl, ARRAYSIZE(Sddl)), "Cannot read the window station's DACL: %lu\n", GetLastError());
         ok(!wcscmp(Sddl, L"D:(A;;0xf037f;;;WD)(A;;0xf037f;;;RC)(A;OIIO;GA;;;WD)(A;OIIO;GA;;;RC)"), "A window station created without a descriptor has %ls\n", Sddl);
+        TestTypeMapping(WinSta, L"window station", 0x20303, 0x2001c, 0x20060, 0xf037f);
         ok(SetProcessWindowStation(WinSta), "SetProcessWindowStation failed %lu\n", GetLastError());
         Desktop = CreateDesktopW(L"LiberNTSecurityDesk", NULL, NULL, 0, GENERIC_ALL, NULL);
         ok(Desktop != NULL, "CreateDesktopW failed %lu\n", GetLastError());
         if (Desktop != NULL)
         {
+            TestTypeMapping(Desktop, L"desktop", 0x20041, 0x200be, 0x20100, 0xf01ff);
             ok(GetSddl(Desktop, DACL_SECURITY_INFORMATION, Sddl, ARRAYSIZE(Sddl)), "Cannot read the desktop's DACL: %lu\n", GetLastError());
             ok(!wcscmp(Sddl, L"D:(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;WD)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;RC)"), "Its desktop has %ls\n", Sddl);
             CloseDesktop(Desktop);
@@ -332,6 +406,7 @@ START_TEST(WindowStationSecurity)
     if (Desktop != NULL)
         CloseDesktop(Desktop);
 
+    TestExplicitDescriptor(Previous);
     TestForeignThreadDesktop();
     TestThreadDesktopWithoutHandle();
 }

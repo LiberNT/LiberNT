@@ -100,8 +100,70 @@ void Test_GetDIBColorTable()
 
 }
 
+typedef LONG (NTAPI *PFN_NTGDIDOPALETTE)(HGDIOBJ, WORD, WORD, PVOID, DWORD, BOOL);
+
+static void Test_DoPaletteColorTableCodes(void)
+{
+    static const RGBQUAD Initial[2] = { { 0x10, 0x20, 0x30, 0 }, { 0x40, 0x50, 0x60, 0 } };
+    static const RGBQUAD Replacement = { 0x77, 0x88, 0x99, 0 };
+    struct
+    {
+        BITMAPINFOHEADER bmiHeader;
+        RGBQUAD bmiColors[2];
+    } bmi;
+    PFN_NTGDIDOPALETTE pNtGdiDoPalette;
+    RGBQUAD Colors[2], Check;
+    HBITMAP hbmp, hbmpOld;
+    HMODULE hWin32u;
+    PVOID pvBits;
+    LONG ret;
+    HDC hdc;
+
+    hWin32u = LoadLibraryW(L"win32u.dll");
+    pNtGdiDoPalette = hWin32u ? (PFN_NTGDIDOPALETTE)GetProcAddress(hWin32u, "NtGdiDoPalette") : NULL;
+    if (pNtGdiDoPalette == NULL)
+    {
+        skip("win32u!NtGdiDoPalette is not available\n");
+        return;
+    }
+
+    ZeroMemory(&bmi, sizeof(bmi));
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = 4;
+    bmi.bmiHeader.biHeight = 4;
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 8;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    bmi.bmiHeader.biClrUsed = 2;
+    CopyMemory(bmi.bmiColors, Initial, sizeof(Initial));
+    hdc = CreateCompatibleDC(NULL);
+    ok(hdc != NULL, "CreateCompatibleDC failed\n");
+    hbmp = CreateDIBSection(hdc, (BITMAPINFO *)&bmi, DIB_RGB_COLORS, &pvBits, NULL, 0);
+    ok(hbmp != NULL, "CreateDIBSection failed, error %lu\n", GetLastError());
+    hbmpOld = SelectObject(hdc, hbmp);
+
+    ZeroMemory(Colors, sizeof(Colors));
+    ret = pNtGdiDoPalette(hdc, 0, 2, Colors, 4, FALSE);
+    ok_long(ret, 2);
+    ok(memcmp(Colors, Initial, sizeof(Initial)) == 0, "code 4 read %08lx %08lx\n",
+       *(DWORD *)&Colors[0], *(DWORD *)&Colors[1]);
+
+    Check = Replacement;
+    ret = pNtGdiDoPalette(hdc, 1, 1, &Check, 5, TRUE);
+    ok_long(ret, 1);
+    ZeroMemory(&Check, sizeof(Check));
+    ok_int(GetDIBColorTable(hdc, 1, 1, &Check), 1);
+    ok(memcmp(&Check, &Replacement, sizeof(Check)) == 0, "code 5 left entry 1 as %08lx\n", *(DWORD *)&Check);
+
+    SelectObject(hdc, hbmpOld);
+    DeleteObject(hbmp);
+    DeleteDC(hdc);
+    FreeLibrary(hWin32u);
+}
+
 START_TEST(GetDIBColorTable)
 {
     Test_GetDIBColorTable();
+    Test_DoPaletteColorTableCodes();
 }
 

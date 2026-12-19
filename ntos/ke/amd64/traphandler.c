@@ -8,8 +8,11 @@
 #include <ntoskrnl.h>
 #include <libernt/smpdbg.h>
 
-#define MAX_SYSCALL_PARAMS 16
+#define MAX_SYSCALL_PARAMS 19
 #define KI_REGISTER_PARAMS 4
+
+C_ASSERT(MAX_SYSCALL_PARAMS * sizeof(ULONG64) <= MAX_SYSCALL_PARAM_SIZE);
+C_ASSERT(((sizeof(KTRAP_FRAME) + MAX_SYSCALL_PARAM_SIZE) % 16) == 0);
 
 VOID
 KiRetireDpcListInDpcStack(
@@ -212,7 +215,7 @@ KiSystemCallHandler(
         UserRsp = MmUserProbeAddress;
 
     UserParams = (PULONG64)UserRsp + 1;
-    KernelParams = (PULONG64)TrapFrame - MAX_SYSCALL_PARAMS;
+    KernelParams = (PULONG64)((PUCHAR)TrapFrame - MAX_SYSCALL_PARAM_SIZE);
 
     ServiceNumber = (ULONG)TrapFrame->Rax;
     Thread->SystemCallNumber = ServiceNumber;
@@ -245,14 +248,16 @@ KiSystemCallHandler(
     /* The first four parameters arrive in registers; only the rest are copied from the user stack */
     Count = Table->Number[ServiceNumber] / sizeof(ULONG64);
     ASSERT(Count <= MAX_SYSCALL_PARAMS);
+    if (Count > MAX_SYSCALL_PARAMS)
+    {
+        TrapFrame->Rax = STATUS_INVALID_SYSTEM_SERVICE;
+        return (PVOID)NtSyscallFailure;
+    }
 
     _SEH2_TRY
     {
-        if (Count <= MAX_SYSCALL_PARAMS)
-        {
-            for (Index = KI_REGISTER_PARAMS; Index < Count; Index++)
-                KernelParams[Index] = UserParams[Index];
-        }
+        for (Index = KI_REGISTER_PARAMS; Index < Count; Index++)
+            KernelParams[Index] = UserParams[Index];
     }
     _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
     {

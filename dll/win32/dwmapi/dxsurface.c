@@ -34,7 +34,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwmapi);
 #define NT_SUCCESS(Status) (((NTSTATUS)(Status)) >= 0)
 #endif
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 
 #define DWM_DX_MAX_DEVICES 8
 #define DWM_DX_MAX_SURFACES 128
@@ -561,8 +560,7 @@ DwmDxGpuPublishWorker(PVOID Parameter)
                 Exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)Item.ReleaseEvent;
                 Exchange.UpdateRect.right = (LONG)Item.ClientWidth;
                 Exchange.UpdateRect.bottom = (LONG)Item.ClientHeight;
-                Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                                      DWM_ROUTINE_DXSURFACE);
+                Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
                 if (!NT_SUCCESS(Status))
                     SetEvent(Item.ReleaseEvent);
             }
@@ -864,8 +862,7 @@ DwmDxRegisterSurface(HWND Window,
     Exchange.GlobalShare = Create.hGlobalShare;
     Exchange.Info = RuntimeInfo;
     Exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)ReadyEvent;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (!NT_SUCCESS(Status))
     {
         D3DKMT_DESTROYALLOCATION Destroy;
@@ -906,8 +903,7 @@ DwmDxReregisterSurface(DWM_DX_SURFACE *Surface)
     Exchange.GlobalShare = Surface->hGlobalShare;
     Exchange.Info = Surface->Info;
     Exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)Surface->ReadyEvent;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (NT_SUCCESS(Status))
         Surface->Generation = Exchange.Generation;
     return Status;
@@ -927,8 +923,7 @@ DwmDxIssueSurface(const DWM_DX_SURFACE *Surface,
     Exchange.Window = (ULONGLONG)(ULONG_PTR)Surface->Window;
     Exchange.AdapterLuid = *Luid;
     Exchange.GlobalShare = Surface->hGlobalShare;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (NT_SUCCESS(Status))
         *UpdateId = Exchange.UpdateId;
     return Status;
@@ -944,7 +939,7 @@ DwmDxCancelGdiSurface(HWND Window, ULONGLONG UpdateId)
     Exchange.Action = DWM_DX_SURFACE_CANCEL_GDI;
     Exchange.Window = (ULONGLONG)(ULONG_PTR)Window;
     Exchange.UpdateId = UpdateId;
-    (void)NtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    (void)DwmKmDxSurface((DWORD_PTR)&Exchange);
 }
 
 static NTSTATUS
@@ -964,8 +959,7 @@ DwmDxIssueGdiSurface(HWND Window,
     Exchange.StructSize = sizeof(Exchange);
     Exchange.Action = DWM_DX_SURFACE_ISSUE_GDI;
     Exchange.Window = (ULONGLONG)(ULONG_PTR)Window;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -1285,8 +1279,7 @@ DwmDxUpdateWindowSharedSurfaceInternal(HWND Window,
     }
     if (UpdateRect != NULL)
         Exchange.UpdateRect = *(const RECTL *)UpdateRect;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (Status == STATUS_NOT_FOUND)
         return S_FALSE;
     if (!NT_SUCCESS(Status))
@@ -1544,8 +1537,7 @@ DwmpDxRetireWindowPixels(HWND Window)
     Exchange.GlobalShare = Surface->hGlobalShare;
     Exchange.Generation = Surface->Generation;
     GlobalShare = Surface->hGlobalShare;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     if (Status == STATUS_DEVICE_BUSY)
     {
         HANDLE BusyEvent = NULL;
@@ -1581,8 +1573,7 @@ DwmpDxRetireWindowPixels(HWND Window)
         Exchange.AdapterLuid = g_DxDevices[Surface->DeviceIndex].Luid;
         Exchange.GlobalShare = Surface->hGlobalShare;
         Exchange.Generation = Surface->Generation;
-        Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                              DWM_ROUTINE_DXSURFACE);
+        Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     }
     if (Status == STATUS_DEVICE_BUSY)
     {
@@ -1643,8 +1634,7 @@ DwmpDxPublishWindowSurface(HWND Window,
     Exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)ReleaseEvent;
     Exchange.UpdateRect.right = (LONG)Width;
     Exchange.UpdateRect.bottom = (LONG)Height;
-    Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Exchange,
-                                          DWM_ROUTINE_DXSURFACE);
+    Status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&Exchange);
     return DwmDxStatusToHresult(Status);
 }
 

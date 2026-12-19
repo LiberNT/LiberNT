@@ -109,8 +109,6 @@ W32KAPI NTSTATUS WINAPI NtGdiDdDDIOfferAllocations(const D3DKMT_OFFERALLOCATIONS
 W32KAPI NTSTATUS WINAPI NtGdiDdDDIReclaimAllocations(D3DKMT_RECLAIMALLOCATIONS *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDIReclaimAllocations2(D3DKMT_RECLAIMALLOCATIONS2 *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetResourcePresentPrivateDriverData(D3DDDI_GETRESOURCEPRESENTPRIVATEDRIVERDATA *desc);
-W32KAPI NTSTATUS WINAPI NtGdiDdDDIRegisterTrimNotification(D3DKMT_REGISTERTRIMNOTIFICATION *desc);
-W32KAPI NTSTATUS WINAPI NtGdiDdDDIUnregisterTrimNotification(D3DKMT_UNREGISTERTRIMNOTIFICATION *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDISignalSynchronizationObjectFromGpu(const D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMGPU *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDISignalSynchronizationObjectFromGpu2(const D3DKMT_SIGNALSYNCHRONIZATIONOBJECTFROMGPU2 *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDICreateHwContext(D3DKMT_CREATEHWCONTEXT *desc);
@@ -139,7 +137,6 @@ W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetDeviceState(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetScanLine(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDIPollDisplayChildren(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDISetDisplayMode(void *desc);
-W32KAPI NTSTATUS WINAPI NtGdiDdDDISetDisplayPrivateDriverFormat(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDISharedPrimaryLockNotification(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDISharedPrimaryUnLockNotification(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDISignalSynchronizationObject(const D3DKMT_SIGNALSYNCHRONIZATIONOBJECT2 *desc);
@@ -914,16 +911,6 @@ C_ASSERT(sizeof(D3DKMT_WAITFORVERTICALBLANKEVENT2) == 80);
 C_ASSERT(sizeof(D3DKMT_GETSHAREDRESOURCEADAPTERLUID32) == 16);
 C_ASSERT(sizeof(D3DKMT_GETSHAREDRESOURCEADAPTERLUID) == 24);
 
-struct trim_notification
-{
-    void *handle;
-    ULONG callback;
-};
-
-static struct trim_notification *trim_notifications;
-static ULONG trim_notification_count;
-static RTL_SRWLOCK trim_notification_lock = RTL_SRWLOCK_INIT;
-
 static NTSTATUS present_32to64(const D3DKMT_PRESENT32 *desc32, D3DKMT_PRESENT *desc,
                                D3DKMT_PRESENT_RGNS *regions)
 {
@@ -1286,11 +1273,6 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIPollDisplayChildren(UINT *args)
 NTSTATUS WINAPI wow64_NtGdiDdDDISetDisplayMode(UINT *args)
 {
     return NtGdiDdDDISetDisplayMode(get_desc(&args));
-}
-
-NTSTATUS WINAPI wow64_NtGdiDdDDISetDisplayPrivateDriverFormat(UINT *args)
-{
-    return NtGdiDdDDISetDisplayPrivateDriverFormat(get_desc(&args));
 }
 
 NTSTATUS WINAPI wow64_NtGdiDdDDISharedPrimaryLockNotification(UINT *args)
@@ -1887,100 +1869,6 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIGetResourcePresentPrivateDriverData(UINT *args)
 
     status = NtGdiDdDDIGetResourcePresentPrivateDriverData(&desc);
     desc32->PrivateDriverDataSize = desc.PrivateDriverDataSize;
-    return status;
-}
-
-NTSTATUS WINAPI wow64_NtGdiDdDDIRegisterTrimNotification(UINT *args)
-{
-    D3DKMT_REGISTERTRIMNOTIFICATION32 *desc32 = get_desc(&args);
-    D3DKMT_UNREGISTERTRIMNOTIFICATION unregister;
-    D3DKMT_REGISTERTRIMNOTIFICATION desc;
-    struct trim_notification *entries;
-    NTSTATUS status;
-    ULONG i;
-
-    if (!desc32) return NtGdiDdDDIRegisterTrimNotification(NULL);
-    memset(&desc, 0, sizeof(desc));
-    desc.AdapterLuid = desc32->AdapterLuid;
-    desc.hDevice = desc32->hDevice;
-    desc.Callback = ULongToPtr(desc32->Callback);
-    desc.Context = ULongToPtr(desc32->Context);
-
-    status = NtGdiDdDDIRegisterTrimNotification(&desc);
-    if (status) return status;
-
-    RtlAcquireSRWLockExclusive(&trim_notification_lock);
-    for (i = 0; i < trim_notification_count; i++)
-    {
-        if (!trim_notifications[i].handle) break;
-    }
-    if (i == trim_notification_count)
-    {
-        if (trim_notifications)
-        {
-            entries = RtlReAllocateHeap(NtCurrentTeb()->Peb->ProcessHeap, HEAP_ZERO_MEMORY, trim_notifications,
-                                        (trim_notification_count + 8) * sizeof(*entries));
-        }
-        else
-        {
-            entries = RtlAllocateHeap(NtCurrentTeb()->Peb->ProcessHeap, HEAP_ZERO_MEMORY, 8 * sizeof(*entries));
-        }
-        if (!entries)
-        {
-            RtlReleaseSRWLockExclusive(&trim_notification_lock);
-            unregister.Handle = desc.Handle;
-            unregister.Callback = desc.Callback;
-            NtGdiDdDDIUnregisterTrimNotification(&unregister);
-            return STATUS_NO_MEMORY;
-        }
-        trim_notifications = entries;
-        trim_notification_count += 8;
-    }
-    trim_notifications[i].handle = desc.Handle;
-    trim_notifications[i].callback = desc32->Callback;
-    RtlReleaseSRWLockExclusive(&trim_notification_lock);
-
-    desc32->Handle = i + 1;
-    return status;
-}
-
-NTSTATUS WINAPI wow64_NtGdiDdDDIUnregisterTrimNotification(UINT *args)
-{
-    D3DKMT_UNREGISTERTRIMNOTIFICATION32 *desc32 = get_desc(&args);
-    D3DKMT_UNREGISTERTRIMNOTIFICATION desc;
-    NTSTATUS status;
-    ULONG i;
-
-    if (!desc32) return NtGdiDdDDIUnregisterTrimNotification(NULL);
-    desc.Handle = NULL;
-    desc.Callback = ULongToPtr(desc32->Callback);
-
-    RtlAcquireSRWLockExclusive(&trim_notification_lock);
-    if (desc32->Handle)
-    {
-        if (desc32->Handle > trim_notification_count ||
-            !trim_notifications[desc32->Handle - 1].handle)
-        {
-            RtlReleaseSRWLockExclusive(&trim_notification_lock);
-            return STATUS_INVALID_PARAMETER;
-        }
-        desc.Handle = trim_notifications[desc32->Handle - 1].handle;
-    }
-
-    status = NtGdiDdDDIUnregisterTrimNotification(&desc);
-    if (!status)
-    {
-        for (i = 0; i < trim_notification_count; i++)
-        {
-            if (desc32->Handle ? i == desc32->Handle - 1 :
-                trim_notifications[i].callback == desc32->Callback)
-            {
-                trim_notifications[i].handle = NULL;
-                trim_notifications[i].callback = 0;
-            }
-        }
-    }
-    RtlReleaseSRWLockExclusive(&trim_notification_lock);
     return status;
 }
 

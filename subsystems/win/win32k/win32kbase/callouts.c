@@ -1,0 +1,266 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     The process and thread callouts the kernel makes into the session
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "w32kbasep.h"
+#include "dxgk/wddm_bridge.h"
+#include <pseh/pseh2.h>
+
+#define NDEBUG
+#include <debug.h>
+
+static
+NTSTATUS
+W32kCreateProcessState(
+    _In_ PEPROCESS Process)
+{
+    PW32K_PROCESS W32Process;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Process == PsGetCurrentProcess());
+
+    Status = W32kMapGdiSharedMemory(Process);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    W32Process = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*W32Process), W32K_TAG_PROCESS);
+    if (W32Process == NULL)
+        return STATUS_NO_MEMORY;
+
+    W32Process->Process = Process;
+    InitializeListHead(&W32Process->Threads);
+    InitializeListHead(&W32Process->DesktopViews);
+
+    Status = W32kMapUserSharedMemory(Process, &W32Process->UserHandles);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(W32Process, W32K_TAG_PROCESS);
+        return Status;
+    }
+
+    Status = PsSetProcessWin32Process(Process, W32Process, NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(W32Process, W32K_TAG_PROCESS);
+        return Status;
+    }
+
+    WddmHandOverProcessCallout(&W32Process->DxgProcess, TRUE);
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+W32kDestroyProcessState(
+    _In_ PEPROCESS Process)
+{
+    PW32K_PROCESS W32Process;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Process == PsGetCurrentProcess());
+
+    W32Process = PsGetProcessWin32Process(Process);
+    if (W32Process == NULL)
+        return;
+
+    ASSERT(W32Process->Process == Process);
+    ASSERT(IsListEmpty(&W32Process->Threads));
+
+    W32kEnterUserExclusive();
+    if (W32kFullCallbacks.ProcessExit != NULL)
+        W32kFullCallbacks.ProcessExit(W32Process);
+    W32kDestroyProcessUserObjects(W32Process);
+    if (W32kSession.CsrProcess == Process)
+        W32kSession.CsrProcess = NULL;
+    W32kLeaveUser();
+
+    W32kDestroyProcessGdiObjects(PsGetProcessId(Process));
+    if (W32kFullCallbacks.GdiProcessExit != NULL)
+        W32kFullCallbacks.GdiProcessExit(W32Process);
+    WddmHandOverProcessCallout(&W32Process->DxgProcess, FALSE);
+
+    W32kUnmapDesktopViews(W32Process);
+    if (W32Process->StartupDesktop != NULL)
+    {
+        ObDereferenceObject(W32Process->StartupDesktop);
+        W32Process->StartupDesktop = NULL;
+    }
+    if (W32Process->WindowStation != NULL)
+    {
+        ObDereferenceObject(W32Process->WindowStation);
+        W32Process->WindowStation = NULL;
+    }
+
+    Status = PsSetProcessWin32Process(Process, NULL, W32Process);
+    ASSERT(NT_SUCCESS(Status));
+    ExFreePoolWithTag(W32Process, W32K_TAG_PROCESS);
+}
+
+NTSTATUS
+NTAPI
+W32kProcessCallout(
+    _In_ PEPROCESS Process,
+    _In_ BOOLEAN Create)
+{
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Process != NULL);
+
+    if (Create)
+        return W32kCreateProcessState(Process);
+
+    W32kDestroyProcessState(Process);
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+W32kPublishThreadInfo(
+    _In_ PETHREAD Thread,
+    _In_opt_ PW32K_THREAD W32Thread)
+{
+    PTEB Teb;
+
+    PAGED_CODE();
+    ASSERT(Thread == PsGetCurrentThread());
+
+    Teb = PsGetThreadTeb(Thread);
+    if (Teb == NULL)
+        return;
+
+    _SEH2_TRY
+    {
+        Teb->Win32ThreadInfo = W32Thread;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        NOTHING;
+    }
+    _SEH2_END;
+    /* TODO: publish it in the 32-bit TEB of a WoW64 thread too */
+}
+
+static
+NTSTATUS
+W32kCreateThreadState(
+    _In_ PETHREAD Thread)
+{
+    PW32K_PROCESS W32Process;
+    PW32K_THREAD W32Thread;
+    PVOID Previous;
+
+    PAGED_CODE();
+
+    W32Process = PsGetProcessWin32Process(PsGetThreadProcess(Thread));
+    if (W32Process == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    W32Thread = ExAllocatePoolZero(NonPagedPoolNx, sizeof(*W32Thread), W32K_TAG_THREAD);
+    if (W32Thread == NULL)
+        return STATUS_NO_MEMORY;
+
+    W32Thread->Thread = Thread;
+    W32Thread->Process = W32Process;
+
+    Previous = PsSetThreadWin32Thread(Thread, W32Thread, NULL);
+    if (Previous != NULL)
+    {
+        ExFreePoolWithTag(W32Thread, W32K_TAG_THREAD);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    W32kEnterUserExclusive();
+    InsertTailList(&W32Process->Threads, &W32Thread->ProcessLink);
+    if (Thread == PsGetCurrentThread())
+        W32kPublishClientInfo(W32Thread);
+    W32kLeaveUser();
+
+    if (Thread == PsGetCurrentThread())
+    {
+        W32kPublishThreadInfo(Thread, W32Thread);
+        W32kConnectThreadDesktop(W32Thread);
+    }
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+W32kDestroyThreadState(
+    _In_ PETHREAD Thread)
+{
+    PW32K_THREAD W32Thread;
+    PVOID Previous;
+
+    PAGED_CODE();
+    ASSERT(Thread == PsGetCurrentThread());
+
+    W32Thread = PsGetThreadWin32Thread(Thread);
+    if (W32Thread == NULL)
+        return;
+
+    ASSERT(W32Thread->Thread == Thread);
+
+    W32kPublishThreadInfo(Thread, NULL);
+    W32kEnterUserExclusive();
+    W32kCleanupThreadLocks(W32Thread);
+    if (W32kFullCallbacks.ThreadExit != NULL)
+        W32kFullCallbacks.ThreadExit(W32Thread);
+    ASSERT(W32Thread->ThreadLocks == NULL);
+    W32kDestroyProcessUserObjects(W32Thread);
+    RemoveEntryList(&W32Thread->ProcessLink);
+    W32kLeaveUser();
+
+    if (W32Thread->Desktop != NULL)
+    {
+        ObDereferenceObject(W32Thread->Desktop);
+        W32Thread->Desktop = NULL;
+    }
+
+    Previous = PsSetThreadWin32Thread(Thread, NULL, W32Thread);
+    ASSERT(Previous == W32Thread);
+    ExFreePoolWithTag(W32Thread, W32K_TAG_THREAD);
+}
+
+NTSTATUS
+NTAPI
+W32kThreadCallout(
+    _In_ PETHREAD Thread,
+    _In_ PSW32THREADCALLOUTTYPE Type)
+{
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Thread != NULL);
+
+    switch (Type)
+    {
+        case PsW32ThreadCalloutInitialize:
+            return W32kCreateThreadState(Thread);
+
+        case PsW32ThreadCalloutExit:
+            W32kDestroyThreadState(Thread);
+            return STATUS_SUCCESS;
+
+        default:
+            ASSERT(FALSE);
+            return STATUS_INVALID_PARAMETER;
+    }
+}
+
+PW32K_PROCESS
+NTAPI
+W32kGetCurrentProcess(VOID)
+{
+    return PsGetCurrentProcessWin32Process();
+}
+
+PW32K_THREAD
+NTAPI
+W32kGetCurrentThread(VOID)
+{
+    return PsGetCurrentThreadWin32Thread();
+}

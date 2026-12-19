@@ -1,8 +1,7 @@
 spec2def(wow64win.dll wow64win.spec ADD_IMPORTLIB)
 
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/w32ksvc32.h
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/win32u/win32u.spec
+    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include/w32ksvc.h
     ${CMAKE_CURRENT_SOURCE_DIR}/d3dkmt.c
     ${CMAKE_CURRENT_SOURCE_DIR}/gdi.c
     ${CMAKE_CURRENT_SOURCE_DIR}/user.c)
@@ -17,10 +16,10 @@ foreach(_source d3dkmt.c gdi.c user.c)
 endforeach()
 
 set(_wow64win_exports)
-file(STRINGS ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/win32u/win32u.spec _lines REGEX "^@ .* Nt")
+file(STRINGS ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include/w32ksvc.h _lines REGEX "^[ \t]*W32KSVC\\(")
 foreach(_line ${_lines})
-    string(REGEX MATCH " (Nt[A-Za-z0-9_]+)\\(" _match "${_line}")
-    list(APPEND _wow64win_exports ${CMAKE_MATCH_1})
+    string(REGEX MATCH "W32KSVC\\(([A-Za-z0-9_]+)," _match "${_line}")
+    list(APPEND _wow64win_exports Nt${CMAKE_MATCH_1})
 endforeach()
 
 set(_wow64win_missing_exports)
@@ -45,7 +44,7 @@ set(_wow64win_skip FALSE)
 set(_wow64win_missing_service_exports)
 set(_wow64win_missing_service_wrappers)
 
-file(STRINGS ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/w32ksvc32.h _lines)
+file(STRINGS ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include/w32ksvc.h _lines)
 foreach(_line ${_lines})
     string(STRIP "${_line}" _line)
     if(_line STREQUAL "#ifdef _WIN64")
@@ -56,7 +55,7 @@ foreach(_line ${_lines})
         set(_wow64win_section debug)
     elseif(_line MATCHES "^#endif.*DBG")
         set(_wow64win_section after)
-    elseif(NOT _wow64win_skip AND _line MATCHES "^SVC_\\(([A-Za-z0-9_]+),[ \\t]*([0-9]+)\\)")
+    elseif(NOT _wow64win_skip AND _line MATCHES "^W32KSVC\\(([A-Za-z0-9_]+),[ \\t]*([0-9]+),")
         set(_name Nt${CMAKE_MATCH_1})
         math(EXPR _bytes "${CMAKE_MATCH_2} * 4")
         list(FIND _wow64win_wrappers ${_name} _wrapper_index)
@@ -101,7 +100,7 @@ file(WRITE ${_wow64win_parity_report}
 message(STATUS "WoW64 win32u parity: ${_wow64win_missing_service_export_count} service export gaps, ${_wow64win_missing_service_wrapper_count} missing Wine wrappers")
 add_custom_target(wow64win_parity COMMAND ${CMAKE_COMMAND} -E cat ${_wow64win_parity_report} VERBATIM)
 
-set(_wow64win_header "/* Generated from ReactOS w32ksvc32.h. */\n\n#define WOW64WIN_LIST_END\n\n")
+set(_wow64win_header "/* Generated from w32ksvc.h. */\n\n#define WOW64WIN_LIST_END\n\n")
 macro(_wow64win_add_fragment _name _variable)
     string(APPEND _wow64win_header "#define ${_name} ")
     string(APPEND _wow64win_header "\\")
@@ -146,6 +145,7 @@ add_library(wow64win MODULE
 target_include_directories(wow64win PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 set_module_type(wow64win win32dll ENTRYPOINT DllMain 12)
 target_compile_definitions(wow64win PRIVATE __WINESRC__)
+target_link_libraries(wow64win rtl_winedebug)
 add_importlibs(wow64win wow64 win32u ntdll)
 add_dependencies(wow64win wow64 psdk)
 add_cd_file(TARGET wow64win DESTINATION reactos/system32 FOR all)

@@ -30,6 +30,6 @@ if(CMAKE_C_COMPILER_ID MATCHES "Clang")
         -Wl,--major-subsystem-version,10
         -Wl,--minor-subsystem-version,0)
 endif()
-target_link_libraries(dwmcore uuid dx10guid)
+target_link_libraries(dwmcore uuid dx10guid dwmkclient)
 add_importlibs(dwmcore win32u advapi32 user32 gdi32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET dwmcore DESTINATION reactos/system32 FOR all)

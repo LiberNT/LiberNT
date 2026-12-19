@@ -1,0 +1,438 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Private declarations of the window manager
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#define _W32KFULL_
+
+#include <ntifs.h>
+#include <ndk/exfuncs.h>
+#include <ndk/kefuncs.h>
+#include <ndk/mmfuncs.h>
+#include <ndk/obfuncs.h>
+#include <ndk/psfuncs.h>
+#include <ndk/pstypes.h>
+#include <ndk/rtlfuncs.h>
+#include <windef.h>
+#include <winerror.h>
+#include <minwinbase.h>
+#undef MAKEINTRESOURCE
+#include <wingdi.h>
+#include <winuser.h>
+#include <pseh/pseh2.h>
+
+#include "../include/w32kbase.h"
+#include "../include/w32kfull.h"
+#include "screen.h"
+
+#define W32K_TAG_CLASS 'cK3W'
+#define W32K_TAG_QUEUE 'qK3W'
+#define W32K_TAG_MESSAGE 'mK3W'
+#define W32K_TAG_TEXT 'xK3W'
+#define W32K_TAG_TIMER 'iK3W'
+#define W32K_TAG_CALLBACK 'bK3W'
+#define W32K_TAG_FULL 'fK3W'
+#define W32K_TAG_HOTKEY 'hK3W'
+#define W32K_TAG_DEFERPOS 'wK3W'
+
+#define W32K_MAX_CLASS_EXTRA 40
+#define W32K_MAX_WINDOW_EXTRA 0x10000
+#define W32K_MAX_WINPROC_RECURSION 64
+#define W32K_USER_TIMER_MINIMUM 0x0000000AUL
+#define W32K_USER_TIMER_MAXIMUM 0x7FFFFFFFUL
+#define W32K_SYSTEM_TIMER_FLAG 0x40000000UL
+
+#ifndef MAXINTATOM
+#define MAXINTATOM 0xC000
+#endif
+#ifndef INFINITE
+#define INFINITE 0xFFFFFFFF
+#endif
+#ifndef WAIT_FAILED
+#define WAIT_FAILED ((DWORD)0xFFFFFFFF)
+#endif
+#ifndef WM_SYSTIMER
+#define WM_SYSTIMER 0x0118
+#endif
+
+NTKERNELAPI PVOID NTAPI PsGetProcessSectionBaseAddress(_In_ PEPROCESS Process);
+
+#define W32K_FNID_DESKTOP 0x029D
+#define W32K_FNID_MESSAGE 0x02A7
+
+#define W32K_DPI_CONTEXT_UNAWARE 0x00006010UL
+
+typedef struct _W32K_DCE W32K_DCE, *PW32K_DCE;
+
+typedef struct _W32K_CLASS
+{
+    LIST_ENTRY Link;
+    PW32K_PROCESS Owner;
+    RTL_ATOM Atom;
+    USHORT Flags;
+    ULONG Style;
+    LONG ClassExtra;
+    LONG WindowExtra;
+    ULONG_PTR Instance;
+    ULONG_PTR WindowProc;
+    LONG ProcIndex;
+    ULONG Fnid;
+    ULONG_PTR Icon;
+    ULONG_PTR IconSmall;
+    ULONG_PTR Cursor;
+    ULONG_PTR Background;
+    ULONG_PTR MenuNameA;
+    ULONG_PTR MenuNameW;
+    ULONG_PTR MenuNameUS;
+    LONG Windows;
+    LIST_ENTRY Views;
+    PUCHAR Extra;
+    PW32K_DCE Dce;
+} W32K_CLASS, *PW32K_CLASS;
+
+#define W32K_CLASS_SERVER_PROC 0x0100
+
+typedef struct _W32K_CLASS_DESKTOP_VIEW
+{
+    LIST_ENTRY Link;
+    PW32K_DESKTOP Desktop;
+    PW32K_CLASS_VIEW View;
+} W32K_CLASS_DESKTOP_VIEW, *PW32K_CLASS_DESKTOP_VIEW;
+
+typedef struct _W32K_WINDOW W32K_WINDOW, *PW32K_WINDOW;
+typedef struct _W32K_QUEUE W32K_QUEUE, *PW32K_QUEUE;
+
+typedef LRESULT (NTAPI *PW32K_SERVER_PROC)(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam,
+                                           _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
+
+struct _W32K_WINDOW
+{
+    W32K_USER_OBJECT Header;
+    PW32K_THREAD Thread;
+    PW32K_DESKTOP Desktop;
+    PW32K_CLASS Class;
+    PW32K_WINDOW Parent;
+    PW32K_WINDOW Owner;
+    LIST_ENTRY Children;
+    LIST_ENTRY SiblingLink;
+    LIST_ENTRY ThreadLink;
+    ULONG Style;
+    ULONG ExStyle;
+    ULONG Flags;
+    ULONG Fnid;
+    ULONG_PTR Instance;
+    ULONG_PTR WindowProc;
+    LONG ProcIndex;
+    PW32K_SERVER_PROC ServerProc;
+    ULONG_PTR UserData;
+    ULONG_PTR Id;
+    RECT WindowRect;
+    RECT ClientRect;
+    UNICODE_STRING Text;
+    PW32K_WINDOW_VIEW View;
+    LIST_ENTRY Properties;
+    PW32K_DCE Dce;
+    W32K_RGN Update;
+    ULONG PaintFlags;
+};
+
+#define W32K_WINDOW_KERNEL_DESTROYED 0x00010000UL
+#define W32K_WINDOW_NCCREATED 0x00020000UL
+#define W32K_WINDOW_DESKTOP_REFERENCED 0x00040000UL
+#define W32K_WINDOW_NEED_SIZE 0x00080000UL
+
+/* DCX_USESTYLE is not in the SDK: GetDC and GetWindowDC take the clipping flags from the window style */
+#define W32K_DCX_USESTYLE 0x00010000UL
+
+#define W32K_SWP_NOCLIENTSIZE 0x0800
+#define W32K_SWP_NOCLIENTMOVE 0x1000
+#define W32K_SWP_STATECHANGED 0x8000
+
+/* FIXME: Windows 11 frame metrics at 96 DPI until the session loads WindowMetrics */
+#define W32K_CX_BORDER 1
+#define W32K_CX_DLGFRAME 3
+#define W32K_CX_FRAME 4
+#define W32K_CX_EDGE 2
+#define W32K_CY_CAPTION 23
+#define W32K_CY_SMCAPTION 23
+#define W32K_CY_MENU 20
+
+typedef struct _W32K_PROPERTY
+{
+    LIST_ENTRY Link;
+    RTL_ATOM Atom;
+    BOOLEAN AtomOwned;
+    HANDLE Data;
+} W32K_PROPERTY, *PW32K_PROPERTY;
+
+typedef struct _W32K_POSTED_MESSAGE
+{
+    LIST_ENTRY Link;
+    MSG Message;
+    LPARAM ExtraInfo;
+} W32K_POSTED_MESSAGE, *PW32K_POSTED_MESSAGE;
+
+typedef enum _W32K_SENT_KIND
+{
+    W32kSentSync,
+    W32kSentNotify,
+    W32kSentCallback
+} W32K_SENT_KIND;
+
+typedef enum _W32K_SENT_STATE
+{
+    W32kSentQueued,
+    W32kSentReceiving,
+    W32kSentReplied,
+    W32kSentResult
+} W32K_SENT_STATE;
+
+typedef struct _W32K_SENT_MESSAGE
+{
+    LIST_ENTRY Link;
+    LIST_ENTRY SenderLink;
+    LONG References;
+    W32K_SENT_KIND Kind;
+    W32K_SENT_STATE State;
+    PW32K_QUEUE Sender;
+    PW32K_QUEUE Receiver;
+    HWND Window;
+    UINT Message;
+    WPARAM WParam;
+    LPARAM LParam;
+    BOOLEAN Ansi;
+    BOOLEAN Replied;
+    LRESULT Result;
+    ULONG_PTR Callback;
+    ULONG_PTR CallbackData;
+    PVOID Copy;
+    SIZE_T CopySize;
+    KEVENT Done;
+} W32K_SENT_MESSAGE, *PW32K_SENT_MESSAGE;
+
+typedef struct _W32K_TIMER
+{
+    LIST_ENTRY Link;
+    HWND Window;
+    UINT_PTR Id;
+    UINT Message;
+    ULONG Rate;
+    ULONG_PTR Proc;
+    ULONGLONG Due;
+} W32K_TIMER, *PW32K_TIMER;
+
+struct _W32K_QUEUE
+{
+    PW32K_THREAD Thread;
+    PW32K_INPUT_QUEUE Input;
+    PKEVENT Event;
+    HANDLE EventHandle;
+    LIST_ENTRY Posted;
+    LIST_ENTRY Sent;
+    LIST_ENTRY Receiving;
+    LIST_ENTRY Outstanding;
+    LIST_ENTRY Results;
+    LIST_ENTRY Timers;
+    LIST_ENTRY Windows;
+    ULONG WakeBits;
+    ULONG ChangedBits;
+    ULONG WakeMask;
+    ULONG ChangedMask;
+    BOOLEAN QuitPosted;
+    BOOLEAN Exiting;
+    INT QuitCode;
+    ULONG PaintCount;
+    ULONG_PTR NextTimerId;
+    LONG RecursionCount;
+    DWORD MessageTime;
+    DWORD MessagePos;
+    LPARAM MessageExtra;
+};
+
+typedef struct _W32K_FULL_DESKTOP
+{
+    PW32K_WINDOW DesktopWindow;
+    PW32K_WINDOW MessageWindow;
+} W32K_FULL_DESKTOP, *PW32K_FULL_DESKTOP;
+
+typedef struct _W32K_CLIENT_PFNS
+{
+    BOOLEAN Initialized;
+    ULONG_PTR User32;
+    ULONG_PTR ProcsA[W32kProcCount];
+    ULONG_PTR ProcsW[W32kProcCount];
+    ULONG_PTR Workers[W32K_CLIENT_WORKER_COUNT];
+} W32K_CLIENT_PFNS, *PW32K_CLIENT_PFNS;
+
+typedef struct _W32K_FULL_PROCESS
+{
+    LIST_ENTRY Classes;
+    BOOLEAN BuiltinsRegistered;
+    W32K_CLIENT_PFNS Pfns;
+} W32K_FULL_PROCESS, *PW32K_FULL_PROCESS;
+
+C_ASSERT(W32kUserWindow == W32K_USER_TYPE_WINDOW);
+
+VOID W32kFreeWindowHotKeys(_In_ PW32K_WINDOW Window);
+NTSTATUS W32kInitializeGdiObjects(VOID);
+NTSTATUS W32kInitializeDcs(VOID);
+NTSTATUS W32kFontInitialize(VOID);
+BOOL W32kFillDcBackground(_In_ HDC Handle, _In_opt_ const RECT *Device, _In_ ULONG_PTR Background);
+VOID W32kUmfdThreadExit(_In_ PETHREAD Thread);
+NTSTATUS W32kCreateSystemColorObjects(VOID);
+VOID NTAPI W32kUpdateSystemColorObjects(_In_reads_(Count) const COLORREF *Colors, _In_ ULONG Count);
+VOID W32kGdiProcessExit(_In_ PW32K_PROCESS W32Process);
+VOID W32kFreeThreadHotKeys(_In_ PW32K_THREAD W32Thread);
+
+extern PRTL_ATOM_TABLE W32kUserAtomTable;
+extern LIST_ENTRY W32kSystemClasses;
+
+FORCEINLINE
+PW32K_QUEUE
+W32kThreadQueue(
+    _In_ PW32K_THREAD W32Thread)
+{
+    return W32Thread->FullState;
+}
+
+FORCEINLINE
+PW32K_FULL_PROCESS
+W32kFullProcess(
+    _In_ PW32K_PROCESS W32Process)
+{
+    return W32Process->FullState;
+}
+
+FORCEINLINE
+PW32K_FULL_DESKTOP
+W32kFullDesktop(
+    _In_ PW32K_DESKTOP Desktop)
+{
+    return Desktop->FullState;
+}
+
+FORCEINLINE
+VOID
+W32kOffsetRect(
+    _Inout_ PRECT Rect,
+    _In_ LONG Dx,
+    _In_ LONG Dy)
+{
+    Rect->left += Dx;
+    Rect->right += Dx;
+    Rect->top += Dy;
+    Rect->bottom += Dy;
+}
+
+FORCEINLINE
+HWND
+W32kWindowHandle(
+    _In_opt_ PW32K_WINDOW Window)
+{
+    return Window != NULL ? (HWND)Window->Header.Handle : NULL;
+}
+
+/* wmcore.c */
+ULONG W32kGetTickCount(VOID);
+DWORD W32kGetMessagePos(VOID);
+NTSTATUS W32kEnsureThreadState(_In_ PW32K_THREAD W32Thread);
+NTSTATUS W32kCopyUnicodeStringFromUser(_Out_ PUNICODE_STRING Captured, _In_opt_ PUNICODE_STRING UserString, _In_ BOOLEAN AllowAtom);
+VOID W32kFreeCapturedString(_Inout_ PUNICODE_STRING Captured);
+VOID W32kPublishThreadWindows(_In_ PW32K_THREAD W32Thread);
+
+/* class.c */
+NTSTATUS W32kInitializeClasses(VOID);
+PW32K_CLASS W32kFindSystemClass(_In_ RTL_ATOM Atom);
+PW32K_CLASS W32kFindClass(_In_ PW32K_PROCESS W32Process, _In_ RTL_ATOM Atom, _In_ ULONG_PTR Instance);
+NTSTATUS W32kLookupClassAtom(_In_ PUNICODE_STRING Name, _Out_ PRTL_ATOM Atom);
+PW32K_CLASS_VIEW W32kGetClassView(_Inout_ PW32K_CLASS Class, _In_ PW32K_DESKTOP Desktop);
+VOID W32kDestroyProcessClasses(_Inout_ PW32K_PROCESS W32Process);
+VOID W32kReleaseDesktopClassViews(_In_ PW32K_DESKTOP Desktop);
+NTSTATUS W32kEnsureBuiltinClasses(_In_ PW32K_THREAD W32Thread);
+NTSTATUS W32kRegisterSystemClass(_In_ PCWSTR Name, _In_ ULONG Style, _In_ LONG ProcIndex, _In_ ULONG Fnid, _In_ ULONG_PTR Background);
+
+/* cursor.c */
+struct _W32K_CURSOR;
+NTSTATUS W32kInitializeCursors(VOID);
+BOOLEAN W32kAdoptSystemCursor(_Inout_ struct _W32K_CURSOR *Cursor);
+
+/* syscursor.c */
+VOID W32kLoadSystemCursors(VOID);
+
+/* window.c */
+NTSTATUS W32kInitializeWindows(VOID);
+VOID W32kInitializeWindowPositions(VOID);
+BOOLEAN NTAPI W32kGetDcEnumClip(_In_ HDC Handle, _Out_ PPOINT Origin, _Out_ PRECT Clip);
+PW32K_WINDOW W32kValidateWindow(_In_opt_ HWND Handle);
+NTSTATUS W32kCreateDesktopWindows(_Inout_ PW32K_DESKTOP Desktop);
+VOID W32kDestroyDesktopWindows(_Inout_ PW32K_DESKTOP Desktop);
+VOID W32kDestroyThreadWindows(_Inout_ PW32K_THREAD W32Thread);
+BOOLEAN W32kDestroyWindow(_Inout_ PW32K_WINDOW Window);
+VOID W32kUpdateWindowView(_In_ PW32K_WINDOW Window);
+VOID W32kLinkWindow(_Inout_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Parent, _In_opt_ HWND InsertAfter);
+PW32K_WINDOW W32kGetDesktopWindow(_In_ PW32K_DESKTOP Desktop);
+BOOLEAN W32kIsChildOf(_In_ PW32K_WINDOW Window, _In_ PW32K_WINDOW Parent);
+LRESULT NTAPI W32kDesktopServerProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
+LRESULT NTAPI W32kMessageServerProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
+BOOLEAN W32kSetWindowText(_Inout_ PW32K_WINDOW Window, _In_opt_ PCUNICODE_STRING Text);
+
+/* winpos.c */
+BOOLEAN W32kSetWindowPos(_Inout_ PW32K_WINDOW Window, _In_opt_ HWND InsertAfter, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height, _In_ UINT Flags);
+BOOLEAN W32kShowWindow(_Inout_ PW32K_WINDOW Window, _In_ INT Command);
+VOID W32kOffsetWindowTree(_Inout_ PW32K_WINDOW Window, _In_ LONG Dx, _In_ LONG Dy);
+VOID W32kAdjustWindowRect(_Inout_ PRECT Rect, _In_ ULONG Style, _In_ BOOLEAN Menu, _In_ ULONG ExStyle);
+VOID W32kInitializeDces(VOID);
+VOID W32kInvalidateDces(VOID);
+VOID W32kFreeWindowDces(_Inout_ PW32K_WINDOW Window);
+VOID W32kFreeClassDce(_Inout_ PW32K_CLASS Class);
+VOID W32kReleaseThreadDces(_In_ PW32K_THREAD W32Thread);
+BOOLEAN NTAPI W32kDeleteDce(_In_ HDC Handle);
+HDC W32kGetDcEx(_In_ PW32K_WINDOW Window, _In_opt_ HRGN ClipRegion, _In_ ULONG Flags);
+BOOLEAN W32kReleaseDc(_In_ HDC Handle, _In_ BOOLEAN EndPaint);
+BOOLEAN W32kGetWindowVisibleRegion(_In_ PW32K_WINDOW Window, _In_ ULONG Flags, _Out_ PW32K_RGN Region);
+
+/* paint.c */
+VOID W32kRedrawWindow(_Inout_ PW32K_WINDOW Window, _In_opt_ const W32K_RGN *Region, _In_ ULONG Flags);
+PW32K_WINDOW W32kFindWindowToRepaint(_In_ PW32K_THREAD W32Thread, _In_opt_ HWND Parent);
+PW32K_WINDOW W32kFindChildToRepaint(_In_ PW32K_WINDOW Parent, _In_ PW32K_THREAD W32Thread);
+HDC W32kBeginPaint(_Inout_ PW32K_WINDOW Window, _Out_ PPAINTSTRUCT Paint);
+VOID W32kEndPaint(_In_opt_ HDC Dc);
+VOID W32kPaintAfterDispatch(_Inout_ PW32K_WINDOW Window);
+VOID W32kFreeWindowPaint(_Inout_ PW32K_WINDOW Window);
+VOID W32kValidateWindowTree(_Inout_ PW32K_WINDOW Window);
+VOID W32kExposeWindowPos(_Inout_ PW32K_WINDOW Window, _In_ const RECT *OldWindow, _In_ const RECT *OldClient, _In_ const W32K_RGN *OldVisible, _In_ UINT SwpFlags);
+
+/* message.c */
+NTSTATUS W32kCreateQueue(_Inout_ PW32K_THREAD W32Thread);
+VOID W32kDestroyQueue(_Inout_ PW32K_THREAD W32Thread);
+LRESULT W32kSendMessage(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN KernelLParam);
+BOOLEAN W32kPostMessage(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam);
+VOID W32kWakeQueue(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
+VOID W32kClearQueueBits(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
+VOID W32kRemoveWindowMessages(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kIsPointerMessage(_In_ UINT Message, _In_ WPARAM WParam);
+ULONGLONG W32kGetTickCount64(VOID);
+ULONG W32kSnapshotTopLevel(_In_ PW32K_DESKTOP Desktop, _Out_ HWND **Handles);
+
+/* focus.c */
+PW32K_INPUT_QUEUE W32kWindowInput(_In_ PW32K_WINDOW Window);
+PW32K_WINDOW W32kGetForegroundWindow(VOID);
+HWND W32kSetFocus(_In_opt_ PW32K_WINDOW Window);
+VOID W32kActivateOtherWindow(_In_ PW32K_WINDOW Window);
+VOID W32kActivateShownWindow(_In_ PW32K_WINDOW Window);
+VOID W32kRevertFocus(_In_ PW32K_WINDOW Window);
+VOID W32kReleaseWindowInput(_In_ PW32K_WINDOW Window);
+
+/* callback.c */
+LRESULT W32kCallWindowProc(_In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ BOOLEAN KernelLParam, _In_ ULONG Mapping);
+VOID W32kInitWinProcParams(_Out_ PW32K_WIN_PROC_PARAMS Params, _In_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ ULONG Mapping);
+BOOLEAN W32kResolveProc(_In_ ULONG_PTR Func, _Out_ PULONG_PTR ProcA, _Out_ PULONG_PTR ProcW);
+SIZE_T W32kKernelLParamSize(_In_ UINT Message, _In_ WPARAM WParam);
+NTSTATUS W32kCallClient(_In_ W32K_CALLBACK Callback, _In_reads_bytes_(Length) PVOID Arguments, _In_ ULONG Length, _Out_opt_ PVOID *Result, _Out_opt_ PULONG ResultLength);
+
+/* defwnd.c */
+LRESULT W32kDefWindowProc(_Inout_ PW32K_WINDOW Window, _In_ UINT Message, _In_ WPARAM WParam, _In_ LPARAM LParam, _In_ BOOLEAN Ansi, _In_ BOOLEAN KernelLParam);

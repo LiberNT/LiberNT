@@ -19,6 +19,7 @@ extern void func_CreateBitmapIndirect(void);
 extern void func_CreateCompatibleDC(void);
 extern void func_CreateDIBitmap(void);
 extern void func_CreateDIBPatternBrush(void);
+extern void func_CreateDIBSection(void);
 extern void func_CreateFont(void);
 extern void func_CreateFontIndirect(void);
 extern void func_CreateIconIndirect(void);
@@ -51,6 +52,7 @@ extern void func_GdiGetLocalBrush(void);
 extern void func_GdiGetLocalDC(void);
 extern void func_GdiReleaseLocalDC(void);
 extern void func_GdiSetAttrs(void);
+extern void func_GradientFill(void);
 extern void func_GetCharWidth(void);
 extern void func_GetClipBox(void);
 extern void func_GetClipRgn(void);
@@ -58,6 +60,7 @@ extern void func_GetCurrentObject(void);
 extern void func_GetDIBColorTable(void);
 extern void func_GetDIBits(void);
 extern void func_GetDIBitsCorePal(void);
+extern void func_GetDeviceCapsDpi(void);
 extern void func_GetFontResourceInfoW(void);
 extern void func_GetGlyphIndices(void);
 extern void func_GetGlyphOutline(void);
@@ -80,6 +83,7 @@ extern void func_PolyDraw(void);
 extern void func_PenDelete(void);
 extern void func_PlayDamagedMetaFile(void);
 extern void func_PlayDamagedWinMetaFile(void);
+extern void func_PlgBlt(void);
 extern void func_Rectangle(void);
 extern void func_RealizePalette(void);
 extern void func_RegionLockRace(void);
@@ -94,6 +98,7 @@ extern void func_SetBrushOrgEx(void);
 extern void func_SetDCPenColor(void);
 extern void func_SetDIBits(void);
 extern void func_SetDIBitsToDevice(void);
+extern void func_SetDIBitsToDeviceRle(void);
 extern void func_SetLayout(void);
 extern void func_SetMapMode(void);
 extern void func_SetPixel(void);
@@ -103,9 +108,11 @@ extern void func_SetWorldTransform(void);
 extern void func_StretchBlt(void);
 extern void func_StretchDIBitsLimits(void);
 extern void func_StretchDIBitsRle(void);
+extern void func_StretchDIBitsRows(void);
 extern void func_TextOutRows(void);
 extern void func_SymbolFont(void);
 extern void func_TextTransform(void);
+extern void func_TransparentBlt(void);
 extern void func_TypoMetrics(void);
 
 const struct test winetest_testlist[] =
@@ -127,6 +134,7 @@ const struct test winetest_testlist[] =
     { "CreateCompatibleDC", func_CreateCompatibleDC },
     { "CreateDIBitmap", func_CreateDIBitmap },
     { "CreateDIBPatternBrush", func_CreateDIBPatternBrush },
+    { "CreateDIBSection", func_CreateDIBSection },
     { "CreateFont", func_CreateFont },
     { "CreateFontIndirect", func_CreateFontIndirect },
     { "CreateIconIndirect", func_CreateIconIndirect },
@@ -159,6 +167,7 @@ const struct test winetest_testlist[] =
     { "GdiGetLocalDC", func_GdiGetLocalDC },
     { "GdiReleaseLocalDC", func_GdiReleaseLocalDC },
     { "GdiSetAttrs", func_GdiSetAttrs },
+    { "GradientFill", func_GradientFill },
     { "GetCharWidth", func_GetCharWidth },
     { "GetClipBox", func_GetClipBox },
     { "GetClipRgn", func_GetClipRgn },
@@ -166,6 +175,7 @@ const struct test winetest_testlist[] =
     { "GetDIBColorTable", func_GetDIBColorTable },
     { "GetDIBits", func_GetDIBits },
     { "GetDIBitsCorePal", func_GetDIBitsCorePal },
+    { "GetDeviceCapsDpi", func_GetDeviceCapsDpi },
     { "GetFontResourceInfoW", func_GetFontResourceInfoW },
     { "GetGlyphIndices", func_GetGlyphIndices },
     { "GetGlyphOutline", func_GetGlyphOutline },
@@ -188,6 +198,7 @@ const struct test winetest_testlist[] =
     { "PenDelete", func_PenDelete },
     { "PlayDamagedMetaFile", func_PlayDamagedMetaFile },
     { "PlayDamagedWinMetaFile", func_PlayDamagedWinMetaFile },
+    { "PlgBlt", func_PlgBlt },
     { "Rectangle", func_Rectangle },
     { "RealizePalette", func_RealizePalette },
     { "RegionLockRace", func_RegionLockRace },
@@ -202,6 +213,7 @@ const struct test winetest_testlist[] =
     { "SetDCPenColor", func_SetDCPenColor },
     { "SetDIBits", func_SetDIBits },
     { "SetDIBitsToDevice", func_SetDIBitsToDevice },
+    { "SetDIBitsToDeviceRle", func_SetDIBitsToDeviceRle },
     { "SetLayout", func_SetLayout },
     { "SetMapMode", func_SetMapMode },
     { "SetPixel", func_SetPixel },
@@ -211,9 +223,11 @@ const struct test winetest_testlist[] =
     { "StretchBlt", func_StretchBlt },
     { "StretchDIBitsLimits", func_StretchDIBitsLimits },
     { "StretchDIBitsRle", func_StretchDIBitsRle },
+    { "StretchDIBitsRows", func_StretchDIBitsRows },
     { "TextOutRows", func_TextOutRows },
     { "SymbolFont", func_SymbolFont },
     { "TextTransform", func_TextTransform },
+    { "TransparentBlt", func_TransparentBlt },
     { "TypoMetrics", func_TypoMetrics },
 
     { 0, 0 }

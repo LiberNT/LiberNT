@@ -1,0 +1,150 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Private declarations of win32kbase.sys
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#define _W32KBASE_
+
+#include <ntifs.h>
+#include <ndk/exfuncs.h>
+#include <ndk/mmfuncs.h>
+#include <ndk/obfuncs.h>
+#include <ndk/psfuncs.h>
+#include <ndk/pstypes.h>
+#include <ndk/rtlfuncs.h>
+#include <windef.h>
+#include <winerror.h>
+#include <minwinbase.h>
+#undef MAKEINTRESOURCE
+#include <wingdi.h>
+#include <winuser.h>
+#include <ntstrsafe.h>
+
+#include "../include/w32kbase.h"
+
+#define W32K_TAG_PROCESS 'pK3W'
+#define W32K_TAG_THREAD 'tK3W'
+#define W32K_TAG_HANDLES 'hK3W'
+#define W32K_TAG_USER 'uK3W'
+#define W32K_TAG_GDI 'gK3W'
+#define W32K_TAG_NAME 'nK3W'
+
+#define W32K_USER_HANDLE_LIMIT 0x10000UL
+#define W32K_GDI_HANDLE_LIMIT 0x10000UL
+
+VOID W32kInitializeRegions(VOID);
+
+struct _W32K_WINSTA
+{
+    ULONG SessionId;
+    ULONG Flags;
+    LIST_ENTRY Desktops;
+    PVOID AtomTable;
+    UNICODE_STRING Name;
+};
+
+#define W32K_WINSTA_INTERACTIVE 0x00000001UL
+#define W32K_WINSTA_NOIO 0x00000002UL
+
+#define W32K_MAX_DESKTOPS 0x10000UL
+
+typedef struct _W32K_DESKTOP_VIEW
+{
+    LIST_ENTRY Link;
+    PW32K_DESKTOP Desktop;
+    PVOID ClientBase;
+} W32K_DESKTOP_VIEW, *PW32K_DESKTOP_VIEW;
+
+typedef struct _W32K_SESSION
+{
+    ULONG SessionId;
+    ERESOURCE UserLock;
+    PEPROCESS CsrProcess;
+    PW32K_WINSTA InteractiveWindowStation;
+    PW32K_DESKTOP InputDesktop;
+    HANDLE WindowStationsDirectory;
+} W32K_SESSION, *PW32K_SESSION;
+
+extern W32K_SESSION W32kSession;
+extern W32K_FULL_CALLBACKS W32kFullCallbacks;
+
+FORCEINLINE
+BOOLEAN
+W32kIsHandleValue(
+    _In_opt_ HANDLE Handle)
+{
+    ULONG_PTR Value = (ULONG_PTR)Handle;
+
+    return (ULONG_PTR)(ULONG)Value == Value || (ULONG_PTR)(LONG_PTR)(LONG)(ULONG)Value == Value;
+}
+
+NTSTATUS W32kInitializeUserHandles(VOID);
+NTSTATUS W32kInitializeGdiHandles(VOID);
+NTSTATUS W32kEngInitialize(VOID);
+NTSTATUS W32kStartDisplayDevices(VOID);
+VOID W32kDestroyProcessUserObjects(_In_ PVOID Owner);
+VOID W32kDestroyProcessGdiObjects(_In_ HANDLE ProcessId);
+NTSTATUS W32kMapGdiSharedMemory(_In_ PEPROCESS Process);
+NTSTATUS W32kMapUserSharedMemory(_In_ PEPROCESS Process, _Out_ PVOID *ClientView);
+NTSTATUS W32kInitializeDesktopHeaps(VOID);
+NTSTATUS W32kCreateDesktopHeap(_Inout_ PW32K_DESKTOP Desktop);
+VOID W32kDestroyDesktopHeap(_Inout_ PW32K_DESKTOP Desktop);
+NTSTATUS W32kMapDesktopView(_Inout_ PW32K_PROCESS W32Process, _In_ PW32K_DESKTOP Desktop, _Out_ PVOID *ClientBase);
+VOID W32kUnmapDesktopViews(_Inout_ PW32K_PROCESS W32Process);
+VOID W32kPublishClientInfo(_In_ PW32K_THREAD W32Thread);
+VOID W32kConnectThreadDesktop(_Inout_ PW32K_THREAD W32Thread);
+PW32K_USER_SYSTEM_INFO W32kGetSharedSystemInfo(VOID);
+VOID W32kPublishSystemInfo(VOID);
+ULONG W32kGetSystemDpi(VOID);
+NTSTATUS W32kCreateMonitors(VOID);
+ULONG W32kGetMonitorCountLocked(VOID);
+BOOLEAN W32kGetPrimaryMonitorLocked(_Out_ PRECT Monitor, _Out_ PRECT Work);
+VOID W32kGetVirtualScreenLocked(_Out_ PRECT Rect);
+BOOLEAN W32kSetMonitorWorkAreaLocked(_In_ const RECT *Work);
+VOID W32kPublishMonitorsLocked(_Inout_ PW32K_USER_SYSTEM_INFO System);
+NTKERNELAPI PPEB NTAPI PsGetProcessPeb(_In_ PEPROCESS Process);
+
+NTSTATUS NTAPI W32kProcessCallout(_In_ PEPROCESS Process, _In_ BOOLEAN Create);
+NTSTATUS NTAPI W32kThreadCallout(_In_ PETHREAD Thread, _In_ PSW32THREADCALLOUTTYPE Type);
+PVOID NTAPI W32kGlobalAtomTableCallout(VOID);
+
+NTSTATUS NTAPI W32kWindowStationOkToClose(_In_ PWIN32_OKAYTOCLOSEMETHOD_PARAMETERS Parameters);
+NTSTATUS NTAPI W32kWindowStationClose(_In_ PWIN32_CLOSEMETHOD_PARAMETERS Parameters);
+NTSTATUS NTAPI W32kWindowStationDelete(_In_ PWIN32_DELETEMETHOD_PARAMETERS Parameters);
+NTSTATUS NTAPI W32kWindowStationParse(_In_ PWIN32_PARSEMETHOD_PARAMETERS Parameters);
+NTSTATUS NTAPI W32kWindowStationOpen(_In_ PWIN32_OPENMETHOD_PARAMETERS Parameters);
+NTSTATUS NTAPI W32kDesktopOpen(_In_ PWIN32_OPENMETHOD_PARAMETERS Parameters);
+NTSTATUS NTAPI W32kDesktopOkToClose(_In_ PWIN32_OKAYTOCLOSEMETHOD_PARAMETERS Parameters);
+NTSTATUS NTAPI W32kDesktopClose(_In_ PWIN32_CLOSEMETHOD_PARAMETERS Parameters);
+NTSTATUS NTAPI W32kDesktopDelete(_In_ PWIN32_DELETEMETHOD_PARAMETERS Parameters);
+
+FORCEINLINE
+BOOLEAN
+W32kIsGdiType(
+    _In_ ULONG Type)
+{
+    switch (Type)
+    {
+        case W32kGdiTypeDc:
+        case W32kGdiTypeRegion:
+        case W32kGdiTypeSurface:
+        case W32kGdiTypePalette:
+        case W32kGdiTypeBitmap:
+        case W32kGdiTypeFont:
+        case W32kGdiTypeBrush:
+        case W32kGdiTypeEnhMetaDc:
+        case W32kGdiTypeMetafile:
+        case W32kGdiTypePen:
+        case W32kGdiTypeMemoryDc:
+        case W32kGdiTypeEnhMetafile:
+        case W32kGdiTypeExtPen:
+        case W32kGdiTypeMetaDc:
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}

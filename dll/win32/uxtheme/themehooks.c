@@ -664,7 +664,7 @@ ThemePreWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam, ULONG_PTR 
         }
         case WM_SETTINGCHANGE:
             if (lParam && !lstrcmpiW((LPCWSTR)lParam, L"ImmersiveColorSet") &&
-                UserSetLightColorScheme(DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT))
+                UXTHEME_ColorSchemeChanged(DwmSettingsReadColorScheme() == DWM_COLOR_SCHEME_LIGHT))
             {
                 EnumWindows(ThemeNotifyProcessColorScheme, 0);
                 if (!IsWindow(hWnd))

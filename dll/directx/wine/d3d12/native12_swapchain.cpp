@@ -21,7 +21,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 static const GUID Native12LegacyShareGuid =
     { 0xb76833be, 0x2939, 0x4a19, { 0x81, 0x2a, 0xc4, 0xd6, 0xb4, 0x80, 0x1a, 0x6c } };
 
-extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 
 #define NATIVE12_MAX_CHAIN_LATENCY 40
 #define NATIVE12_SWAPCHAIN_BUFFERS 16
@@ -321,7 +320,7 @@ public:
         DWM_DCOMP_EXCHANGE req = {};
         req.StructSize = sizeof(req);
         req.Op = DWM_DCOMP_OP_SURFACE_CREATE;
-        NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+        NTSTATUS status = static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req)));
         if (status < 0) return Native12StatusToHresult(status);
         dcomp_surface_token = req.SurfaceToken;
         return S_OK;
@@ -333,7 +332,7 @@ public:
         req.StructSize = sizeof(req);
         req.Op = DWM_DCOMP_OP_SURFACE_DESTROY;
         req.SurfaceToken = dcomp_surface_token;
-        NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+        DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req));
         dcomp_surface_token = 0;
         dcomp_published = false;
     }
@@ -1556,7 +1555,7 @@ HRESULT Native12SwapChain::RetirePublication()
             req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
             req.SurfaceToken = dcomp_surface_token;
             req.Flags = DWM_DCOMP_SURFACE_CLEAR;
-            NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+            DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req));
             dcomp_published = false;
         }
         DWORD started = GetTickCount();
@@ -1573,8 +1572,7 @@ HRESULT Native12SwapChain::RetirePublication()
     if (!publication.GlobalShare) return S_OK;
     DWM_DX_SURFACE_EXCHANGE exchange = publication;
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&exchange),
-            DWM_ROUTINE_DXSURFACE));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange)));
     HRESULT hr = status == STATUS_NOT_FOUND ? S_OK : Native12StatusToHresult(status);
     if (SUCCEEDED(hr)) ZeroMemory(&publication, sizeof(publication));
     DWORD started = GetTickCount();
@@ -1798,14 +1796,12 @@ void Native12SwapChain::CompleteRecord(UINT slot)
             ResetEvent(release);
             if (record.composition)
             {
-                status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record.dcomp_exchange),
-                        DWM_ROUTINE_DCOMP));
+                status = static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&record.dcomp_exchange)));
                 if (status >= 0) dcomp_published = true;
             }
             else
             {
-                status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record.exchange),
-                        DWM_ROUTINE_DXSURFACE));
+                status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&record.exchange)));
                 if (status >= 0) publication = record.exchange;
             }
             if (status < 0)

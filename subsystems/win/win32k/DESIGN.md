@@ -1,0 +1,265 @@
+# LiberNT Win32k: the Windows 11 graphical subsystem
+
+This directory replaces the ReactOS win32ss tree. Nothing in it derives from
+ReactOS: no file, no structure, no NT4/NT5 design. It is written for the shape
+Windows 11 has, from the facts listed under "Evidence".
+
+## Why the old tree was dropped
+
+The ReactOS tree is the NT5 design:
+
+- one `win32k.sys` that holds the window manager, GDI, the display drivers'
+  engine and the font drivers;
+- a service table ordered as "Windows 2003 Service Pack 2 x64";
+- user32 talking to the kernel through `NtUserCallNoParam`,
+  `NtUserCallOneParam`, `NtUserCallTwoParam` and `NtUserCallHwnd*`
+  multiplexers keyed by routine numbers;
+- XDDM display drivers on `videoprt.sys`, and GDI drawing to the screen
+  directly.
+
+Windows 11 has none of these. Its win32k is three session drivers, its system
+service list has no routine-number multiplexers at all, its display path is
+WDDM only, and the D3DKMT services go straight to `dxgkrnl.sys`.
+
+## Components
+
+| Module | Mode | Role |
+|---|---|---|
+| `win32k.sys` | kernel, session | Entry the session manager loads. Owns the system service table (index 1) and registers it, establishes the Win32 callouts, and exports the GDI driver interface (`Eng*`, `*OBJ_*`) that display, font and printer drivers link against. Holds no subsystem state. |
+| `win32kbase.sys` | kernel, session | Base services every other part needs: session state, the process, thread, job and object callouts, the USER and GDI handle managers, window stations, desktops and desktop heaps, input (raw input manager threads, the input queues' sources), the display device list, the GDI driver loader, PDEVs and the engine core (`Eng*` memory, semaphores, surfaces, palettes, clipping, `EngBitBlt`), the binding to `dxgkrnl.sys`, power. |
+| `win32kfull.sys` | kernel, session | The window manager (classes, windows, z-order, activation, focus, message queues, hooks, timers, menus, painting) and GDI (DCs, brushes, pens, regions, fonts, and the drawing half of the engine: `EngTextOut`, the path and line calls, stretching, alpha, gradients and the software pointer). |
+| `cdd.dll` | kernel, session | Canonical Display Driver: the only GDI display driver of a WDDM adapter. GDI draws into its surfaces; it presents through `dxgkrnl.sys`. |
+| `discdd.dll` | kernel, session | Memory display of a session that does not own the console display. |
+| `win32u.dll` | user | One system-call stub per service. Every user-mode caller of the kernel side goes through it; nothing else holds a copy of the stubs. |
+| `user32.dll` | user | Windowing client: window procedures, the client side of messages, the built-in control classes, the kernel callbacks (`PEB.KernelCallbackTable`). |
+| `gdi32.dll` | user | Thin export surface. Everything forwards to `gdi32full.dll`, except `D3DKMT*`, which forwards to the `NtGdiDdDDI*` stubs of `win32u.dll`. |
+| `gdi32full.dll` | user | GDI client: DC attribute caching, metafiles, the client half of fonts and bitmaps. |
+| `imm32.dll` | user | Input method client. |
+| `winsrv.dll` | user, csrss | `UserServerDllInitialization`: connects csrss to the session's win32k, starts the session's system threads, carries shutdown and hard errors. |
+
+### Load and start order
+
+1. The session manager creates the session and loads
+   `\SystemRoot\System32\win32k.sys` with
+   `NtSetSystemInformation(SystemExtendServiceTableInformation)`. The kernel
+   maps it in session space and enters `DriverEntry`. Its imports bring in
+   `win32kbase.sys` and `win32kfull.sys`, and `dxgkrnl.sys` for the services
+   that live there.
+2. `DriverEntry` initializes the base, then the full driver, then calls
+   `KeAddSystemServiceTable` for table 1 and `PsEstablishWin32Callouts`.
+3. The session manager starts csrss with
+   `ServerDll=winsrv:UserServerDllInitialization,3`. winsrv calls
+   `NtUserInitialize`, which opens the display devices, loads their display
+   drivers and creates the primary surfaces, then starts the raw input and
+   desktop threads.
+4. winlogon creates `WinSta0` and its desktops and switches to `Winlogon`.
+
+### System services
+
+`include/w32ksvc.h` lists every Windows 11 service once:
+
+    W32KSVC(Name, ArgumentCount, Provider, ConversionFailure)
+
+- `Name` without its `Nt` prefix.
+- `ArgumentCount` is the number of arguments of the Windows prototype.
+- `Provider` says where the service is implemented: `BASE`
+  (`win32kbase.sys`), `FULL` (`win32kfull.sys`), `DXG` (`dxgkrnl.sys`,
+  bound by import, as Windows 11 binds them), or `STUB`.
+- `ConversionFailure` is what the kernel returns from the service when the
+  calling thread cannot become a GUI thread.
+
+The same list generates the service table and argument table of
+`win32k.sys`, the stubs of `win32u.dll`, and the WoW64 thunk table. Service
+numbers are `0x1000` plus the index in this list. Windows renumbers them every
+release and no contract fixes them, so the list is kept in name order.
+
+A `STUB` service returns what a failed call of its kind returns: `0` with
+`ERROR_CALL_NOT_IMPLEMENTED` as the thread's last error for the `NtUser*` and
+`NtGdi*` calls, `STATUS_NOT_IMPLEMENTED` for the NTSTATUS families
+(`NtGdiDdDDI*`, `NtDxgk*`, `NtDComposition*`, `NtMIT*`, `NtRIM*`, the
+composition and token-manager calls).
+
+### User-mode export surfaces
+
+`user32.dll`, `gdi32.dll` and `imm32.dll` export the Windows 11 public
+surface. A function that is not written yet returns `0` with
+`ERROR_CALL_NOT_IMPLEMENTED`, as a failing call does. It never raises: an
+application that probes a function must see a failure, not a crash. On x86 a
+stub removes exactly the argument bytes of the Windows function.
+
+### Kernel ↔ user contract
+
+Private to LiberNT, kept in `include/w32kshared.h`:
+
+- the kernel callback numbers (`PEB.KernelCallbackTable` slots);
+- the per-thread client information kept in `TEB.Win32ClientInfo`;
+- the shared, read-only views (handle table, desktop heap) once they exist.
+
+No layout here is a Windows ABI. Applications reach none of it except through
+documented calls.
+
+### Handles
+
+- USER handles: low 16 bits index the session's handle table, high 16 bits
+  are the entry's reuse count. A handle stays invalid once its object is
+  destroyed until the slot's count wraps.
+- GDI handles: low 16 bits index the table, bits 16 to 22 carry the object
+  type, bit 23 marks a stock object, the high byte the reuse count. The type
+  bits are what `GetObjectType` reads.
+
+### Display
+
+Display devices come from `HKLM\HARDWARE\DEVICEMAP\VIDEO`, which `dxgkrnl.sys`
+fills for every WDDM display. Each device's display driver is `cdd.dll`;
+`win32kbase` loads it with the GDI driver loader, enables its PDEV and primary
+surface, and draws through the hooks it reports and `Eng*` for the rest.
+There is no XDDM path: no `videoprt.sys`, no miniport display drivers.
+
+`cdd.dll` imports the GDI driver interface from `win32k.sys`, whose exports
+forward to `win32kbase.sys` and `win32kfull.sys`. It only records damage in its
+drawing hooks and presents when the engine calls `DrvSynchronizeSurface` with
+`DSS_FLUSH_EVENT`, as it asks with `GCAPS2_SYNCFLUSH`; the engine does that at
+the end of every batch of drawing (`W32kEngFlushSurface`).
+
+The console session is the first session other than 0 that starts a display:
+session 0 never owns the console.
+
+### Window manager
+
+`win32kfull` holds the window manager: classes, windows and their positions,
+message queues, painting and the DC cache. `win32kbase` holds what both halves
+share: the USER handle table, object references and the thread lock chain.
+
+- Painting: each window keeps its update region and an internal-paint flag.
+  `RedrawWindow`, `InvalidateRect`/`ValidateRect` and window moves change the
+  regions; `WM_PAINT` is not queued but produced when the queue is read and a
+  window of the thread needs painting. `BeginPaint` validates, sends
+  `WM_NCPAINT` and `WM_ERASEBKGND` as the pending flags ask, and returns a DC
+  clipped to the update region. The contract is the message sequences of the
+  Windows-run `user32/tests/msg.c`.
+- DC cache: window DCs come from a cache owned by the window manager. Each
+  entry records the window and the thread that owns it, and is released when
+  either goes away. The visible region comes from the window tree
+  (`WS_CLIPCHILDREN`, `WS_CLIPSIBLINGS`, the windows above).
+- Thread locks: a reference held across a user-mode callback is pushed on the
+  thread's lock chain (`W32kThreadLock`/`W32kThreadUnlock`, in `win32kbase`).
+  A thread that dies inside a callback leaves its kernel frames behind;
+  `W32kDestroyThreadState` releases its chain before the window manager tears
+  the thread down, so no window, class or queue stays referenced.
+- An exception that leaves a user-mode callback goes to the process unhandled
+  exception filter (`KiUserCallbackDispatcherHandler` in `ntdll`). The process
+  resumes if the filter returns `EXCEPTION_CONTINUE_EXECUTION` and is
+  terminated with exit code 0xFF otherwise; it never reaches the frames of the
+  thread below the system call.
+- Lock order: the session's USER lock first, then a DC's lock; the region lock,
+  the palette lock and the GDI handle lock are leaves, taken with nothing else
+  acquired after them. The USER lock is dropped around every user-mode callback
+  (`W32kLeaveUserForCallout`). A call that reads one DC and draws on another
+  (`BitBlt`, `StretchBlt`) locks both through `W32kLockDcPair`: one lock when
+  the handles name the same DC, otherwise the two in address order.
+- A DIB section's bits live in its owner's address space, mapped from the
+  caller's section or allocated there, and are secured with
+  `MmSecureVirtualMemory` for the bitmap's lifetime. A DIB passed to a
+  transfer (`StretchDIBits`, `SetDIBitsToDevice`, `SetDIBits`,
+  `CreateDIBitmap`) is copied into a temporary engine surface with a palette
+  built from its color table or masks; `DIB_PAL_COLORS` indexes the DC's
+  logical palette. `GetDIBits` converts the bitmap into a kernel buffer in the
+  caller's format and copies it out.
+- Logical palettes (`win32kfull/gdi/palette.c`, a port of Wine 11's
+  `win32u/palette.c`) are GDI objects owned by their process; their entries
+  are read and written under the palette lock, and user memory is
+  only touched outside it. A DC holds a referenced palette, the stock
+  `DEFAULT_PALETTE` until `SelectPalette`.
+- Redirection surfaces do not exist yet: DCs draw on the primary surface and
+  are clipped by the top-level windows above them (a `FIXME` in `dce.c`).
+
+### Fonts
+
+The split is the Windows 11 one:
+
+- The engine is in `win32kfull`: the tables of font files and faces, the
+  family, substitute and link maps, `LOGFONT` mapping, the cache of realized
+  fonts with their glyph metrics, and the font and text services. It is a port
+  of Wine 11's `win32u/font.c`.
+- Font files are parsed and glyphs rasterized in user mode, by the font driver
+  host `fontdrvhost.exe`, one per session, built on FreeType. It is a port of
+  Wine 11's `win32u/freetype.c` and `opentype.c`.
+- The engine reaches the host with the calls of Wine's font backend (load a
+  file, realize a font, glyph indices and outlines, metrics, font data,
+  kerning). The host runs a loop of `NtGdiExtEscape` calls with a private
+  escape: each call returns the answer to one request and blocks until the
+  next. The requests and the escape are private to LiberNT, as the `Umfd*`
+  protocol is on Windows 11.
+- Fonts are loaded at logon: `user32!LoadLocalFonts` calls
+  `NtUserLW_LoadFonts`, which reads `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts`
+  and adds each file through the `__ClientAddFontResourceW` callback, that is
+  `GdiAddFontResourceW` and `NtGdiAddFontResourceW`. Until that is written the
+  engine loads the fonts directory and the registry list itself, once, on the
+  first DC call after the host has registered (Wine's `font_init`).
+- `winlogon` starts the host after it creates `WinSta0`; the host registers
+  with the first escape, which only a caller holding `SeTcbPrivilege` may send
+  and only while no host is registered. When the host exits, every pending
+  request fails.
+- A DC's font is realized lazily: the engine's DC entry (`get_dc_ptr`) locks
+  the DC and realizes the selected font again when the font or the
+  world-to-device transform changed since the last realization. Code that runs
+  with the DC locked reads its device caps through `W32kDcGetDeviceCaps`, never
+  through a service that locks the DC again.
+
+## Evidence
+
+| Fact | Source |
+|---|---|
+| The service names (1482) | `__win32kstub_*` symbols of the WDK `km/x64/win32k.lib` 10.0.26100, read with `llvm-nm`. |
+| No `NtUserCall*Param`/`NtUserCallHwnd*` multiplexers | Same list: only `NtUserCallMsgFilter` and `NtUserCallNextHookEx` exist. |
+| The GDI driver interface exported by `win32k.sys` | `Eng*`, `*OBJ_*`, `HT_*`, `CddEng*`, `Dx*` symbols of the same library. |
+| `user32`, `gdi32`, `imm32` export names | SDK 10.0.26100 x64 import libraries, `llvm-nm`. |
+| x86 argument bytes of those exports | SDK 10.0.26100 x86 import libraries, `llvm-nm` (stdcall decoration). |
+| Service argument counts | Wine `dlls/win32u/win32u.spec` (user-mode shapes), `dxgkrnl.spec` for the `DXG` ones, and the prototypes of the LiberNT callers for the rest. `win32u.spec` is generated from `w32ksvc.h`. |
+| One copy of `win32k`, `win32kbase` and `win32kfull` per session | The loader places a session image's `win32k*` imports in the importer's session (`mm.session_import_in_session` host test). |
+| Window station and desktop generic mappings | Microsoft documentation, "Window Station Security and Access Rights" and "Desktop Security and Access Rights". |
+| Conversion failure values | LiberNT's own Windows 11 runs (the `umkm` GuiServiceFailure apitest). |
+| csrss server DLL entry | `ServerDll=winsrv:UserServerDllInitialization,3`, already in `hivesys.inf`. |
+| Handle bit layout | Wine `include/ntgdi.h` (GDI object type bits). |
+| Engine and driver loader placement (`win32kbase`: loader, PDEV, surfaces, palettes, clipping, `EngBitBlt`; `win32kfull`: text, paths, stretch, alpha, pointer) | Windows 11 `win32kbase.sys` and `win32kfull.sys` public symbols. |
+| `NtUserRegisterServicesProcess` in `win32kfull` | Windows 11 `win32kfull.sys` public symbols; `user32.dll` imports it and `NtUserRegisterLogonProcess`. |
+| Painting in `win32kfull` (`xxxBeginPaint`, `xxxDoPaint`, `xxxRedrawWindow`) | Windows 11 `win32kfull.sys` public symbols. |
+| Thread lock chain in `win32kbase` | `win32kfull.sys` public symbols import `ThreadLock`, `ThreadLockAlways`, `ThreadUnlock1` and `ThreadUnlockWorker1` from it. |
+| Exceptions leaving a callback | LiberNT's own Windows 11 runs (the `user32` CallbackException apitest); `KiUserCallbackDispatcherHandler` and `KiUserCallbackDispatcherContinue` in the Windows 11 `ntdll.dll` public symbols. |
+| Font driver in a user-mode host | The `Umfd*` driver proxies (`UmfdLoadFontFile`, `UmfdQueryFont`, `UmfdQueryFontData`, `EnsureUmfdHost`, `UmfdDispatchEscape`) in the Windows 11 `win32kfull.sys` public symbols; no UMFD system service exists, only `NtGdiExtEscape`. |
+| Font engine in `win32kfull` | 203 `PFTOBJ`, `PFFOBJ`, `PFEOBJ`, `RFONTOBJ`, `MAPPER` and `ESTROBJ` methods in the Windows 11 `win32kfull.sys` public symbols, one in `win32kbase.sys`. |
+| Fonts loaded at logon through a callback | Windows 11 `user32.dll` public symbols: it imports `NtUserLW_LoadFonts` and `GdiAddFontResourceW`, implements `__ClientAddFontResourceW` and exports `LoadLocalFonts`; `win32kfull.sys` has `xxxLW_LoadFonts` and `xxxClientAddFontResourceW`. |
+
+## Status
+
+| Area | State |
+|---|---|
+| Service list, table, win32u stubs | Generated for all 1482 services. |
+| `D3DKMT*` / `NtGdiDdDDI*` | Bound to `dxgkrnl.sys` for the 165 it exports; the other 66 are `STUB`. |
+| Session, process and thread callouts | Written. |
+| USER and GDI handle managers | Written; no host tests yet. |
+| Window stations, desktops | Written; both sessions boot to `WinSta0` and its desktops (phase 1). |
+| GDI handle table in user mode | Mapped read-only into every GUI process as `PEB.GdiSharedHandleTable`. |
+| Display | `cdd.dll` enabled on the BasicDisplay adapter at boot; drawing reaches the screen (phase 2). |
+| GDI engine | Engine core in `win32kbase`, drawing calls in `win32kfull`. |
+| Logon and services process registration | Written. |
+| Window manager | Classes, windows, positions, queues and messages, painting and the DC cache written (phase 3). |
+| Fonts | Engine, host, the font services and text output written; memory fonts and the logon load are not. |
+| Drawing and bitmaps | `PatBlt`, `BitBlt`, `StretchBlt`, `StretchDIBits`, `AlphaBlend`, DIB sections, compatible bitmaps, `CreateBitmap`, `Get`/`SetBitmapBits`, the DIB transfers (`GetDIBits`, `SetDIBits`, `SetDIBitsToDevice`, `CreateDIBitmap` with `CBM_CREATDIB`), RLE4/RLE8 sources for bitmaps, `GetPixel`, `SetPixel`, `SetDIBitsToDevice` from RLE sources, `MaskBlt`, `TransparentBlt`, `GradientFill`, `PlgBlt` and the bitmap dimension written; the default bitmap is stock object 21 as on Windows 11. Dithered gradients at 16 and 8 bpp and the RLE runs of `StretchDIBits` are not. |
+| Palettes | Logical palettes, `SelectPalette`, the DIB color table services and the halftone palette written; realization against a palette-managed device is not (no WDDM display runs at 8 bpp). |
+| Coordinate spaces | Mapping modes, the `GM_ADVANCED` world transform (`SetWorldTransform`, `ModifyWorldTransform`, `GetTransform`) and `NtGdiTransformPoints` written, with the Windows 11 modes (0 device to logical, 1 logical to device, 2 logical to device in 28.4 fixed point) and its 28.4 rounding and wrap; gdi32 returns early for an identity mapping. `MM_ISOTROPIC` re-fits the viewport extent on every change and derives the y scale from the rounded x extent, as Windows 11 does; `SetLayout` with `LAYOUT_RTL` mirrors points and blits. Its window origin argument and the pixel aspect ratio in the isotropic y scale are not. |
+| Device contexts | Display, memory and information DCs from `NtGdiOpenDCW` (types 0, 1 and 2 for the unnamed display; a named display opens a display DC whatever the type, as on Windows 11) and `CreateIC`; the display size in millimetres follows the resolution and the logical DPI. Printer DCs are not. |
+| Display DCs | `NtGdiOpenDCW` opens `DISPLAY` and `\\.\DISPLAYn` DCs; printer and information DCs are not written. |
+| Cursors and icons | Cursor objects, the `LR_SHARED` cache, `SetCursorIconData`, `GetIconInfo`, `DestroyCursor` and `DrawIconEx` written (`win32kfull/cursor.c`). The session's system cursors are loaded once through the `LoadImage` callback and owned by no process; each input queue (`win32kbase/input.c`) holds its cursor and show count, starting with the wait cursor, and `SetCursor`, `GetCursor`, `ShowCursor`, `GetCursorInfo` and `GetCursorPos` are written (`win32kfull/syscursor.c`). Drawing the pointer, moving it and the queue that owns it come with input. |
+| Input | Focus, activation, foreground and capture written (`win32kfull/focus.c`): each input queue (`win32kbase/input.c`) holds its active, focus and capture windows, the session holds the foreground queue, and `SetFocus`, `SetActiveWindow`, `SetForegroundWindow`, `GetForegroundWindow`, `SetCapture`, `ReleaseCapture`, `GetGUIThreadInfo` and `GetThreadState` are written, with hiding and destroying a window moving activation and focus on. The foreground right comes from owning the foreground window, from the console host (`ConsoleControl(ConsoleSetForeground)`, sent by conhost on every client attach and focus change) and from the process that started the caller, used up by the first activation. Not written yet: the raw input threads, the pointer position and `SetCursorPos`/`ClipCursor`, `SendInput`, key state, `AttachThreadInput`, hooks, and the cross-queue foreground switch that deactivates the queue losing the foreground. |
+
+Phases, each ending in a boot:
+
+1. Session start: winsrv connects, winlogon creates `WinSta0` and its desktops.
+2. Display: `cdd.dll` enabled on the BasicDisplay adapter, desktop background
+   painted.
+3. Windows and messages: classes, windows, queues, `SendMessage`/`PostMessage`,
+   painting, the desktop window.
+4. Input: raw input threads on the keyboard and mouse interfaces, focus and
+   activation.
+5. GDI client and fonts; the controls; then the shell.

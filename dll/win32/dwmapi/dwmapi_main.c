@@ -48,7 +48,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwmapi);
 extern HRESULT WINAPI DCompositionCreateDevice3(IUnknown *, REFIID, void **);
 static HRESULT (WINAPI * volatile dcomp_create_device3_import)(IUnknown *, REFIID, void **)
         = DCompositionCreateDevice3;
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 #endif
 
 /* Shared with the themed non-client renderer in uxtheme.dll. */
@@ -346,7 +345,7 @@ HRESULT WINAPI DwmIsCompositionEnabled(BOOL *enabled)
 #endif
     *enabled = FALSE;
 #ifdef __REACTOS__
-    *enabled = NtUserCallOneParam(0, DWM_ROUTINE_ISENABLED) != 0 && !dwm_composition_disabled_by_layer();
+    *enabled = DwmKmIsEnabled(0) != 0 && !dwm_composition_disabled_by_layer();
 #else
     version.dwOSVersionInfoSize = sizeof(version);
     if (!RtlGetVersion(&version))
@@ -692,8 +691,7 @@ HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurB
     Request.Enable = !!pBlurBuf->fEnable;
     Request.TransitionOnMaximized = !!pBlurBuf->fTransitionOnMaximized;
 
-    Status = (NTSTATUS)(LONG)NtUserCallOneParam(
-        (DWORD_PTR)&Request, DWM_ROUTINE_SETBLUR);
+    Status = (NTSTATUS)(LONG)DwmKmSetBlur((DWORD_PTR)&Request);
     if (NT_SUCCESS(Status))
         return S_OK;
     if (Status == STATUS_DEVICE_NOT_READY)
@@ -970,7 +968,7 @@ HRESULT WINAPI DwmFlush(void)
 
     if (!GdiFlush())
         return E_FAIL;
-    status = (NTSTATUS)NtUserCallOneParam(0, DWM_ROUTINE_FLUSH);
+    status = (NTSTATUS)DwmKmFlush(0);
     if (status == STATUS_DEVICE_NOT_READY)
         return DWM_E_COMPOSITIONDISABLED;
     if (status == STATUS_TIMEOUT)

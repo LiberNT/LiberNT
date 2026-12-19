@@ -1390,13 +1390,14 @@ DrawClassicFrame(PDRAW_CONTEXT context, RECT* prcCurrent)
 
 static void ThemeDrawMenuBar(PDRAW_CONTEXT pcontext, RECT* prcCurrent)
 {
-    /* Let the window manager paint the menu */
-    prcCurrent->top += PaintMenuBar(pcontext->hWnd,
-                                    pcontext->hDC,
-                                    pcontext->wi.cxWindowBorders,
-                                    pcontext->wi.cxWindowBorders,
-                                    prcCurrent->top,
-                                    pcontext->Active);
+    RECT rcMenu;
+
+    /* FIXME: the menu bar of an inactive window is drawn in the active colours */
+    rcMenu.left = pcontext->wi.cxWindowBorders;
+    rcMenu.right = (pcontext->wi.rcWindow.right - pcontext->wi.rcWindow.left) - pcontext->wi.cxWindowBorders;
+    rcMenu.top = prcCurrent->top;
+    rcMenu.bottom = rcMenu.top + GetSystemMetrics(SM_CYMENU);
+    prcCurrent->top += DrawMenuBarTemp(pcontext->hWnd, pcontext->hDC, &rcMenu, GetMenu(pcontext->hWnd), NULL);
 }
 
 static void ThemeRecordScrollBarPainted(PDRAW_CONTEXT pcontext, INT nBar, LONG idObject, DWORD dwStyle)

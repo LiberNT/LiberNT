@@ -284,7 +284,8 @@ static BOOL UXTHEME_GetSystemMetrics(struct system_metrics *metrics)
     DPI_AWARENESS_CONTEXT old_context;
     BOOL ret = FALSE;
 
-    UserGetSysColorTable(FALSE, NUM_SYS_COLORS, metrics->system_colors);
+    for (int i = 0; i < NUM_SYS_COLORS; ++i)
+        metrics->system_colors[i] = GetSysColor(i);
 
     old_context = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);
 
@@ -438,7 +439,7 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
         for (i = 0; i < NUM_SYS_COLORS; ++i)
             index[i] = i;
 
-        UserSetSysColorTable(FALSE, NUM_SYS_COLORS, index, metrics->system_colors);
+        SetSysColors(NUM_SYS_COLORS, index, metrics->system_colors);
     }
 
     old_context = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_UNAWARE);

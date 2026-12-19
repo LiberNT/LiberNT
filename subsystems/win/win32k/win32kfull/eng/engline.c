@@ -1,0 +1,507 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     GDI engine lines, paths and area fills
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "engfullp.h"
+
+#define W32K_BEZIER_STEPS 16
+#define W32K_FIX_ONE 16
+
+ULONG
+W32kApplyRop2(
+    _In_ ULONG Rop2,
+    _In_ ULONG Pen,
+    _In_ ULONG Destination)
+{
+    ULONG Table = (Rop2 - 1) & 0x0F;
+    ULONG Result = 0;
+    ULONG Index;
+
+    for (Index = 0; Index < 4; Index++)
+    {
+        if (Table & (1UL << Index))
+            Result |= ((Index & 2) ? Pen : ~Pen) & ((Index & 1) ? Destination : ~Destination);
+    }
+    return Result;
+}
+
+VOID
+W32kPlotRop2(
+    _In_ SURFOBJ *Surface,
+    _In_opt_ CLIPOBJ *Clip,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_ ULONG Color,
+    _In_ ULONG Rop2)
+{
+    ULONG Bits;
+    ULONG Mask;
+
+    if (X < 0 || Y < 0 || X >= Surface->sizlBitmap.cx || Y >= Surface->sizlBitmap.cy)
+        return;
+    if (!W32kEngClipContains(Clip, X, Y))
+        return;
+    Bits = W32kEngBitsPerPixel(Surface->iBitmapFormat);
+    Mask = Bits >= 32 ? MAXULONG : (1UL << Bits) - 1;
+    W32kEngPutPixel(Surface, X, Y, W32kApplyRop2(Rop2, Color, W32kEngGetPixel(Surface, X, Y)) & Mask);
+}
+
+BOOL
+W32kDrawLine(
+    _In_ SURFOBJ *Surface,
+    _In_opt_ CLIPOBJ *Clip,
+    _In_ ULONG Color,
+    _In_ LONG X1,
+    _In_ LONG Y1,
+    _In_ LONG X2,
+    _In_ LONG Y2,
+    _In_ ULONG Rop2)
+{
+    LONGLONG Dx = (LONGLONG)X2 - X1, Dy = (LONGLONG)Y2 - Y1;
+    LONGLONG Ax = Dx < 0 ? -Dx : Dx, Ay = Dy < 0 ? -Dy : Dy;
+    LONG Sx = Dx < 0 ? -1 : 1, Sy = Dy < 0 ? -1 : 1;
+    LONGLONG Error, Steps, Step;
+    LONG X = X1, Y = Y1;
+
+    if (Surface == NULL || Surface->pvScan0 == NULL || W32kEngBitsPerPixel(Surface->iBitmapFormat) == 0)
+        return FALSE;
+
+    Steps = max(Ax, Ay);
+    Error = (Ax > Ay ? Ax : -Ay) / 2;
+    for (Step = 0; Step < Steps; Step++)
+    {
+        LONGLONG Previous = Error;
+
+        W32kPlotRop2(Surface, Clip, X, Y, Color, Rop2);
+        if (Previous > -Ax)
+        {
+            Error -= Ay;
+            X += Sx;
+        }
+        if (Previous < Ay)
+        {
+            Error += Ax;
+            Y += Sy;
+        }
+    }
+    Surface->iUniq++;
+    return TRUE;
+}
+
+ENGAPI
+BOOL
+APIENTRY
+EngLineTo(
+    _Inout_ SURFOBJ *Surface,
+    _In_ CLIPOBJ *Clip,
+    _In_ BRUSHOBJ *Brush,
+    _In_ LONG X1,
+    _In_ LONG Y1,
+    _In_ LONG X2,
+    _In_ LONG Y2,
+    _In_opt_ RECTL *Bounds,
+    _In_ MIX Mix)
+{
+    UNREFERENCED_PARAMETER(Bounds);
+
+    if (Brush == NULL)
+        return FALSE;
+    return W32kDrawLine(Surface, Clip, W32kEngBrushColor(Brush, NULL, X1, Y1), X1, Y1, X2, Y2, Mix & 0xFF);
+}
+
+ENGAPI
+BOOL
+APIENTRY
+EngPaint(
+    _In_ SURFOBJ *Surface,
+    _In_ CLIPOBJ *Clip,
+    _In_ BRUSHOBJ *Brush,
+    _In_ POINTL *BrushOrigin,
+    _In_ __in_data_source(USER_MODE) MIX Mix)
+{
+    ULONG Foreground, Background;
+    RECTL Bounds;
+
+    if (Surface == NULL)
+        return FALSE;
+
+    if (Clip == NULL || Clip->iDComplexity == DC_TRIVIAL)
+    {
+        Bounds.left = 0;
+        Bounds.top = 0;
+        Bounds.right = Surface->sizlBitmap.cx;
+        Bounds.bottom = Surface->sizlBitmap.cy;
+    }
+    else
+    {
+        Bounds = Clip->rclBounds;
+    }
+
+    Foreground = W32kEngRop2ToRop3(Mix & 0xFF);
+    Background = W32kEngRop2ToRop3((Mix >> 8) & 0xFF);
+    if (((Mix >> 8) & 0xFF) == 0)
+        Background = Foreground;
+    return EngBitBlt(Surface, NULL, NULL, Clip, NULL, &Bounds, NULL, NULL, Brush, BrushOrigin,
+                     (ROP4)((Background << 8) | Foreground));
+}
+
+typedef struct _W32K_EDGE
+{
+    LONG X1;
+    LONG Y1;
+    LONG X2;
+    LONG Y2;
+} W32K_EDGE, *PW32K_EDGE;
+
+typedef struct _W32K_FLAT_PATH
+{
+    PW32K_EDGE Edges;
+    ULONG Count;
+    ULONG Capacity;
+} W32K_FLAT_PATH, *PW32K_FLAT_PATH;
+
+static
+BOOLEAN
+W32kAddEdge(
+    _Inout_ PW32K_FLAT_PATH Flat,
+    _In_ const POINTFIX *From,
+    _In_ const POINTFIX *To)
+{
+    if (Flat->Count == Flat->Capacity)
+    {
+        ULONG Capacity = Flat->Capacity ? Flat->Capacity * 2 : 64;
+        PW32K_EDGE Edges;
+
+        if (Capacity > MAXULONG / sizeof(W32K_EDGE))
+            return FALSE;
+        Edges = ExAllocatePoolWithTag(PagedPool, Capacity * sizeof(W32K_EDGE), W32K_TAG_DRAW);
+        if (Edges == NULL)
+            return FALSE;
+        if (Flat->Edges != NULL)
+        {
+            RtlCopyMemory(Edges, Flat->Edges, Flat->Count * sizeof(W32K_EDGE));
+            ExFreePoolWithTag(Flat->Edges, W32K_TAG_DRAW);
+        }
+        Flat->Edges = Edges;
+        Flat->Capacity = Capacity;
+    }
+
+    Flat->Edges[Flat->Count].X1 = From->x;
+    Flat->Edges[Flat->Count].Y1 = From->y;
+    Flat->Edges[Flat->Count].X2 = To->x;
+    Flat->Edges[Flat->Count].Y2 = To->y;
+    Flat->Count++;
+    return TRUE;
+}
+
+static
+POINTFIX
+W32kBezierPoint(
+    _In_reads_(4) const POINTFIX *Control,
+    _In_ LONG Step)
+{
+    LONGLONG T = Step, U = W32K_BEZIER_STEPS - Step, N = W32K_BEZIER_STEPS;
+    LONGLONG Denominator = N * N * N;
+    POINTFIX Point;
+
+    Point.x = (FIX)((U * U * U * Control[0].x + 3 * U * U * T * Control[1].x + 3 * U * T * T * Control[2].x +
+                     T * T * T * Control[3].x) / Denominator);
+    Point.y = (FIX)((U * U * U * Control[0].y + 3 * U * U * T * Control[1].y + 3 * U * T * T * Control[2].y +
+                     T * T * T * Control[3].y) / Denominator);
+    return Point;
+}
+
+static
+BOOLEAN
+W32kFlattenPath(
+    _In_ PATHOBJ *PathObj,
+    _In_ BOOLEAN CloseAll,
+    _Out_ PW32K_FLAT_PATH Flat)
+{
+    PATHDATA Data;
+    POINTFIX First = {0, 0}, Current = {0, 0};
+    BOOLEAN More, Open = FALSE;
+    ULONG Index;
+
+    RtlZeroMemory(Flat, sizeof(*Flat));
+    PATHOBJ_vEnumStart(PathObj);
+    do
+    {
+        More = PATHOBJ_bEnum(PathObj, &Data);
+        if (Data.count == 0)
+            continue;
+
+        Index = 0;
+        if (Data.flags & PD_BEGINSUBPATH)
+        {
+            First = Data.pptfx[0];
+            Current = First;
+            Open = TRUE;
+            Index = 1;
+        }
+
+        if (Data.flags & PD_BEZIERS)
+        {
+            for (; Index + 2 < Data.count; Index += 3)
+            {
+                POINTFIX Control[4];
+                POINTFIX Previous = Current;
+                LONG Step;
+
+                Control[0] = Current;
+                Control[1] = Data.pptfx[Index];
+                Control[2] = Data.pptfx[Index + 1];
+                Control[3] = Data.pptfx[Index + 2];
+                for (Step = 1; Step <= W32K_BEZIER_STEPS; Step++)
+                {
+                    POINTFIX Next = Step == W32K_BEZIER_STEPS ? Control[3] : W32kBezierPoint(Control, Step);
+
+                    if (!W32kAddEdge(Flat, &Previous, &Next))
+                        return FALSE;
+                    Previous = Next;
+                }
+                Current = Control[3];
+            }
+        }
+        else
+        {
+            for (; Index < Data.count; Index++)
+            {
+                if (!W32kAddEdge(Flat, &Current, &Data.pptfx[Index]))
+                    return FALSE;
+                Current = Data.pptfx[Index];
+            }
+        }
+
+        if (Open && (Data.flags & PD_ENDSUBPATH) && (CloseAll || (Data.flags & PD_CLOSEFIGURE)))
+        {
+            if ((Current.x != First.x || Current.y != First.y) && !W32kAddEdge(Flat, &Current, &First))
+                return FALSE;
+            Open = FALSE;
+        }
+    } while (More);
+
+    if (Open && CloseAll && (Current.x != First.x || Current.y != First.y))
+        return W32kAddEdge(Flat, &Current, &First);
+    return TRUE;
+}
+
+static
+VOID
+W32kFreeFlatPath(
+    _Inout_ PW32K_FLAT_PATH Flat)
+{
+    if (Flat->Edges != NULL)
+        ExFreePoolWithTag(Flat->Edges, W32K_TAG_DRAW);
+    RtlZeroMemory(Flat, sizeof(*Flat));
+}
+
+static
+LONG
+W32kFixToPixel(
+    _In_ LONG Fix)
+{
+    return (Fix + W32K_FIX_ONE / 2) >> 4;
+}
+
+typedef struct _W32K_CROSSING
+{
+    LONG X;
+    LONG Winding;
+} W32K_CROSSING;
+
+static
+VOID
+W32kSortCrossings(
+    _Inout_updates_(Count) W32K_CROSSING *Crossings,
+    _In_ ULONG Count)
+{
+    ULONG Outer, Inner;
+
+    for (Outer = 1; Outer < Count; Outer++)
+    {
+        W32K_CROSSING Key = Crossings[Outer];
+
+        for (Inner = Outer; Inner > 0 && Crossings[Inner - 1].X > Key.X; Inner--)
+            Crossings[Inner] = Crossings[Inner - 1];
+        Crossings[Inner] = Key;
+    }
+}
+
+static
+BOOL
+W32kFillFlatPath(
+    _In_ SURFOBJ *Surface,
+    _In_opt_ CLIPOBJ *Clip,
+    _In_ BRUSHOBJ *Brush,
+    _In_opt_ POINTL *BrushOrigin,
+    _In_ MIX Mix,
+    _In_ FLONG Options,
+    _In_ const W32K_FLAT_PATH *Flat)
+{
+    W32K_CROSSING *Crossings;
+    LONG Top = MAXLONG, Bottom = MINLONG, Y;
+    ULONG Index, Count, Rop3;
+    BOOLEAN Winding = (Options & FP_WINDINGMODE) != 0;
+
+    if (Flat->Count == 0)
+        return TRUE;
+
+    for (Index = 0; Index < Flat->Count; Index++)
+    {
+        Top = min(Top, min(Flat->Edges[Index].Y1, Flat->Edges[Index].Y2));
+        Bottom = max(Bottom, max(Flat->Edges[Index].Y1, Flat->Edges[Index].Y2));
+    }
+    Top = max(W32kFixToPixel(Top), 0);
+    Bottom = min(W32kFixToPixel(Bottom), Surface->sizlBitmap.cy);
+
+    Crossings = ExAllocatePoolWithTag(PagedPool, Flat->Count * sizeof(W32K_CROSSING), W32K_TAG_DRAW);
+    if (Crossings == NULL)
+        return FALSE;
+
+    Rop3 = W32kEngRop2ToRop3(Mix & 0xFF);
+    for (Y = Top; Y < Bottom; Y++)
+    {
+        LONG Center = Y * W32K_FIX_ONE + W32K_FIX_ONE / 2;
+        LONG Depth = 0;
+
+        Count = 0;
+        for (Index = 0; Index < Flat->Count; Index++)
+        {
+            const W32K_EDGE *Edge = &Flat->Edges[Index];
+            LONG Y1 = Edge->Y1, Y2 = Edge->Y2;
+
+            if (Y1 == Y2)
+                continue;
+            if ((Center >= min(Y1, Y2)) && (Center < max(Y1, Y2)))
+            {
+                LONGLONG X = Edge->X1 + ((LONGLONG)(Center - Y1) * (Edge->X2 - Edge->X1)) / (Y2 - Y1);
+
+                Crossings[Count].X = (LONG)X;
+                Crossings[Count].Winding = Y2 > Y1 ? 1 : -1;
+                Count++;
+            }
+        }
+        W32kSortCrossings(Crossings, Count);
+
+        for (Index = 0; Index + 1 < Count; Index++)
+        {
+            BOOLEAN Inside;
+            RECTL Span;
+
+            Depth += Crossings[Index].Winding;
+            Inside = Winding ? (Depth != 0) : ((Index & 1) == 0);
+            if (!Inside)
+                continue;
+
+            Span.left = max((Crossings[Index].X + W32K_FIX_ONE / 2 - 1) >> 4, 0);
+            Span.right = min((Crossings[Index + 1].X + W32K_FIX_ONE / 2 - 1) >> 4, Surface->sizlBitmap.cx);
+            Span.top = Y;
+            Span.bottom = Y + 1;
+            if (Span.left < Span.right)
+            {
+                EngBitBlt(Surface, NULL, NULL, Clip, NULL, &Span, NULL, NULL, Brush, BrushOrigin,
+                          (ROP4)((Rop3 << 8) | Rop3));
+            }
+        }
+    }
+
+    ExFreePoolWithTag(Crossings, W32K_TAG_DRAW);
+    return TRUE;
+}
+
+ENGAPI
+BOOL
+APIENTRY
+EngFillPath(
+    _Inout_ SURFOBJ *Surface,
+    _In_ PATHOBJ *PathObj,
+    _In_ CLIPOBJ *Clip,
+    _In_ BRUSHOBJ *Brush,
+    _In_ POINTL *BrushOrigin,
+    _In_ MIX Mix,
+    _In_ FLONG Options)
+{
+    W32K_FLAT_PATH Flat;
+    BOOL Result;
+
+    if (Surface == NULL || PathObj == NULL || Brush == NULL)
+        return FALSE;
+    if (!W32kFlattenPath(PathObj, TRUE, &Flat))
+    {
+        W32kFreeFlatPath(&Flat);
+        return FALSE;
+    }
+    Result = W32kFillFlatPath(Surface, Clip, Brush, BrushOrigin, Mix, Options, &Flat);
+    W32kFreeFlatPath(&Flat);
+    return Result;
+}
+
+ENGAPI
+BOOL
+APIENTRY
+EngStrokePath(
+    _In_ SURFOBJ *Surface,
+    _In_ PATHOBJ *PathObj,
+    _In_ CLIPOBJ *Clip,
+    _In_ XFORMOBJ *Transform,
+    _In_ BRUSHOBJ *Brush,
+    _In_ POINTL *BrushOrigin,
+    _In_ LINEATTRS *LineAttributes,
+    _In_ MIX Mix)
+{
+    W32K_FLAT_PATH Flat;
+    ULONG Index, Color;
+
+    UNREFERENCED_PARAMETER(Transform);
+    UNREFERENCED_PARAMETER(BrushOrigin);
+
+    if (Surface == NULL || PathObj == NULL || Brush == NULL)
+        return FALSE;
+    if (LineAttributes != NULL && (LineAttributes->fl & (LA_GEOMETRIC | LA_STYLED | LA_ALTERNATE)))
+    {
+        /* FIXME: geometric, styled and alternate lines are drawn as solid one-pixel lines */
+    }
+
+    if (!W32kFlattenPath(PathObj, FALSE, &Flat))
+    {
+        W32kFreeFlatPath(&Flat);
+        return FALSE;
+    }
+
+    Color = W32kEngBrushColor(Brush, NULL, 0, 0);
+    for (Index = 0; Index < Flat.Count; Index++)
+    {
+        const W32K_EDGE *Edge = &Flat.Edges[Index];
+
+        W32kDrawLine(Surface, Clip, Color, W32kFixToPixel(Edge->X1), W32kFixToPixel(Edge->Y1),
+                     W32kFixToPixel(Edge->X2), W32kFixToPixel(Edge->Y2), Mix & 0xFF);
+    }
+    W32kFreeFlatPath(&Flat);
+    return TRUE;
+}
+
+ENGAPI
+BOOL
+APIENTRY
+EngStrokeAndFillPath(
+    _Inout_ SURFOBJ *Surface,
+    _In_ PATHOBJ *PathObj,
+    _In_ CLIPOBJ *Clip,
+    _In_opt_ XFORMOBJ *Transform,
+    _In_ BRUSHOBJ *StrokeBrush,
+    _In_ LINEATTRS *LineAttributes,
+    _In_ BRUSHOBJ *FillBrush,
+    _In_ POINTL *BrushOrigin,
+    _In_ __in_data_source(USER_MODE) MIX Mix,
+    _In_ __in_data_source(USER_MODE) FLONG Options)
+{
+    if (FillBrush != NULL && !EngFillPath(Surface, PathObj, Clip, FillBrush, BrushOrigin, Mix, Options))
+        return FALSE;
+    if (StrokeBrush == NULL)
+        return TRUE;
+    return EngStrokePath(Surface, PathObj, Clip, Transform, StrokeBrush, BrushOrigin, LineAttributes, Mix);
+}

@@ -1,55 +1,35 @@
 
 spec2def(opengl32.dll opengl32.spec ADD_IMPORTLIB)
 
-include_directories(
-    ../mesa
-    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include)
-
-add_definitions(
-    -D_GDI32_ # prevent gl* being declared __declspec(dllimport) in MS headers
-    -DBUILD_GL32 # declare gl* as __declspec(dllexport) in Mesa headers
-    -D_GLAPI_NO_EXPORTS # prevent _glapi_* from being declared __declspec(dllimport)
-)
-
-if(OPENGL32_USE_TLS)
-    add_definitions(-DOPENGL32_USE_TLS)
-endif()
+add_definitions(-D_OPENGL32_)
 
 list(APPEND SOURCE
-    apistubs.c
-    dllmain.c
-    icdload.c
-    swimpl.c
-    wgl.c
-    wgl_font.c
-    opengl32.h
-    ${CMAKE_CURRENT_BINARY_DIR}/opengl32_stubs.c)
+    thunks.c
+    wgl.c)
 
-# set_source_files_properties(gcrt0.o libgmon.a PROPERTIES EXTERNAL_OBJECT TRUE)
+list(APPEND UNIX_SOURCE
+    icd.c
+    present.c
+    unix_thunks.c
+    unix_wgl.c)
 
-if(ARCH STREQUAL "i386")
-    # Optimisation: use asm trampolines to ICD provided functions
-    add_asm_files(opengl32_asm
-        glapi_x86.s
-    )
-endif()
+set_source_files_properties(${UNIX_SOURCE} PROPERTIES COMPILE_DEFINITIONS "WINE_UNIX_LIB;W32KAPI=")
 
 add_library(opengl32 MODULE
     ${SOURCE}
-    ${opengl32_asm}
+    ${UNIX_SOURCE}
+    version.rc
+    ${CMAKE_CURRENT_BINARY_DIR}/opengl32_stubs.c
     ${CMAKE_CURRENT_BINARY_DIR}/opengl32.def)
 
-if(WOW64_I386_RUNTIME AND ARCH STREQUAL "i386")
-    target_compile_definitions(opengl32 PRIVATE WOW64_I386_RUNTIME)
-endif()
-
-target_link_libraries(opengl32
-    wine
-    ${PSEH_LIB}
-    mesa
-)
+set_wine_module(opengl32)
+target_compile_definitions(opengl32 PRIVATE __WINESRC__)
+include_directories(BEFORE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${REACTOS_SOURCE_DIR}/subsystems/win/win32k/include)
 
 set_module_type(opengl32 win32dll)
-add_importlibs(opengl32 gdi32 user32 advapi32 msvcrt kernel32 ntdll)
-add_pch(opengl32 opengl32.h SOURCE)
+target_link_libraries(opengl32 wine)
+add_importlibs(opengl32 user32 gdi32 advapi32 msvcrt kernel32 ntdll)
+add_delay_importlibs(opengl32 glu32)
 add_cd_file(TARGET opengl32 DESTINATION reactos/system32 FOR all)

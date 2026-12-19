@@ -1,0 +1,809 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Window DCs: the DC cache, class and private DCs, and visible regions
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "gdi/gdip.h"
+
+#define W32K_TAG_DCE 'oK3W'
+
+#define W32K_DCX_CLIP_FLAGS (DCX_PARENTCLIP | DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN | DCX_WINDOW)
+#define W32K_DCX_USER_FLAGS (W32K_DCX_CLIP_FLAGS | DCX_NORESETATTRS)
+#define W32K_DCX_REGION_FLAGS (DCX_INTERSECTRGN | DCX_EXCLUDERGN)
+
+struct _W32K_DCE
+{
+    LIST_ENTRY Link;
+    HDC Handle;
+    PW32K_DC Dc;
+    PW32K_WINDOW Window;
+    PW32K_CLASS Class;
+    PW32K_THREAD Thread;
+    PW32K_REGION Clip;
+    HRGN ClipHandle;
+    ULONG Flags;
+    BOOLEAN InUse;
+};
+
+static LIST_ENTRY W32kDces;
+
+VOID
+W32kInitializeDces(VOID)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    InitializeListHead(&W32kDces);
+}
+
+static
+BOOLEAN
+W32kIsDesktop(
+    _In_ PW32K_WINDOW Window)
+{
+    return (Window->Flags & W32K_WINDOW_DESKTOP) != 0;
+}
+
+static
+BOOLEAN
+W32kIsDceWindowVisible(
+    _In_ PW32K_WINDOW Window)
+{
+    PW32K_WINDOW Current;
+
+    for (Current = Window; Current != NULL; Current = Current->Parent)
+    {
+        if (!(Current->Style & WS_VISIBLE) || (Current->Flags & W32K_WINDOW_KERNEL_DESTROYED))
+            return FALSE;
+        if (Current->Parent != NULL && (Current->Parent->Style & WS_MINIMIZE))
+            return FALSE;
+        if (Current->Parent == NULL && !W32kIsDesktop(Current))
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static
+BOOLEAN
+W32kClientAreaRect(
+    _In_ PW32K_WINDOW Window,
+    _Out_ PRECT Rect)
+{
+    Rect->left = max(Window->ClientRect.left, Window->WindowRect.left);
+    Rect->top = max(Window->ClientRect.top, Window->WindowRect.top);
+    Rect->right = min(Window->ClientRect.right, Window->WindowRect.right);
+    Rect->bottom = min(Window->ClientRect.bottom, Window->WindowRect.bottom);
+    if (Rect->right < Rect->left)
+        Rect->right = Rect->left;
+    if (Rect->bottom < Rect->top)
+        Rect->bottom = Rect->top;
+    return TRUE;
+}
+
+static
+BOOLEAN
+W32kClipChildWindows(
+    _In_ PW32K_WINDOW Parent,
+    _In_opt_ PW32K_WINDOW Last,
+    _Inout_ PW32K_RGN Region)
+{
+    PW32K_WINDOW Child;
+    PLIST_ENTRY Entry;
+
+    for (Entry = Parent->Children.Flink; Entry != &Parent->Children; Entry = Entry->Flink)
+    {
+        Child = CONTAINING_RECORD(Entry, W32K_WINDOW, SiblingLink);
+        if (Child == Last)
+            break;
+        if (!(Child->Style & WS_VISIBLE) || (Child->ExStyle & WS_EX_TRANSPARENT))
+            continue;
+        /* TODO: the window region of a child set by SetWindowRgn */
+        if (!W32kRgnCombineRect(Region, Region, &Child->WindowRect, RGN_DIFF))
+            return FALSE;
+        if (W32kRgnComplexity(Region) == NULLREGION)
+            break;
+    }
+    return TRUE;
+}
+
+static
+BOOLEAN
+W32kComputeVisibleRegion(
+    _In_ PW32K_WINDOW Window,
+    _In_ ULONG Flags,
+    _Inout_ PW32K_RGN Region)
+{
+    PW32K_WINDOW Current;
+    PW32K_WINDOW Parent;
+    BOOLEAN ClipSiblings;
+    RECT Rect;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (Flags & DCX_PARENTCLIP)
+        Flags &= ~DCX_CLIPSIBLINGS;
+    W32kRgnSetRect(Region, 0, 0, 0, 0);
+    if (!W32kIsDceWindowVisible(Window))
+        return TRUE;
+    if (W32kIsDesktop(Window))
+    {
+        W32kRgnSetRect(Region, Window->WindowRect.left, Window->WindowRect.top, Window->WindowRect.right,
+                       Window->WindowRect.bottom);
+        return TRUE;
+    }
+
+    if ((Flags & DCX_PARENTCLIP) && Window->Parent != NULL && !W32kIsDesktop(Window->Parent))
+        W32kClientAreaRect(Window->Parent, &Rect);
+    else if (Flags & DCX_WINDOW)
+        Rect = Window->WindowRect;
+    else
+        W32kClientAreaRect(Window, &Rect);
+    /* TODO: the window region set by SetWindowRgn */
+    W32kRgnSetRect(Region, Rect.left, Rect.top, Rect.right, Rect.bottom);
+
+    if ((Flags & DCX_CLIPCHILDREN) && !W32kClipChildWindows(Window, NULL, Region))
+        return FALSE;
+
+    Current = Window;
+    ClipSiblings = (Flags & DCX_CLIPSIBLINGS) != 0;
+    while (Current->Parent != NULL && W32kRgnComplexity(Region) != NULLREGION)
+    {
+        Parent = Current->Parent;
+        /* FIXME: Windows 11 renders each top-level window into its own redirection surface; until then DCs draw on the primary surface and clip the top-level windows above them */
+        if ((ClipSiblings || W32kIsDesktop(Parent)) && !W32kClipChildWindows(Parent, Current, Region))
+            return FALSE;
+        if (W32kIsDesktop(Parent))
+        {
+            Rect = Parent->WindowRect;
+        }
+        else
+        {
+            W32kClientAreaRect(Parent, &Rect);
+        }
+        if (!W32kRgnCombineRect(Region, Region, &Rect, RGN_AND))
+            return FALSE;
+        if (W32kIsDesktop(Parent))
+            break;
+        Current = Parent;
+        ClipSiblings = (Current->Style & WS_CLIPSIBLINGS) != 0;
+    }
+    return TRUE;
+}
+
+static
+VOID
+W32kDceDeviceRect(
+    _In_ PW32K_DCE Dce,
+    _Out_ PRECT Device)
+{
+    ASSERT(Dce->Window != NULL);
+
+    if ((Dce->Flags & DCX_WINDOW) || W32kIsDesktop(Dce->Window))
+        *Device = Dce->Window->WindowRect;
+    else
+        *Device = Dce->Window->ClientRect;
+}
+
+static
+VOID
+W32kUpdateDceVisibleRegion(
+    _Inout_ PW32K_DCE Dce)
+{
+    W32K_RGN Region;
+    W32K_RGN Clip;
+    RECT Device;
+    BOOLEAN Valid;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Dce->Window != NULL);
+
+    W32kRgnInitialize(&Region);
+    Valid = W32kComputeVisibleRegion(Dce->Window, Dce->Flags, &Region);
+    if (Valid && (Dce->Flags & W32K_DCX_REGION_FLAGS))
+    {
+        W32kRgnInitialize(&Clip);
+        if (Dce->Clip != NULL)
+        {
+            W32kLockRegions();
+            Valid = W32kRgnCopy(&Clip, &Dce->Clip->Rgn);
+            W32kUnlockRegions();
+        }
+        if (Valid)
+            Valid = W32kRgnCombine(&Region, &Region, &Clip, (Dce->Flags & DCX_INTERSECTRGN) ? RGN_AND : RGN_DIFF);
+        W32kRgnFree(&Clip);
+    }
+    if (!Valid)
+        W32kRgnSetRect(&Region, 0, 0, 0, 0);
+    W32kDceDeviceRect(Dce, &Device);
+    W32kSetDcVisibleRegion(Dce->Dc, &Region, &Device);
+    W32kRgnFree(&Region);
+}
+
+static
+BOOLEAN
+W32kIsDceActive(
+    _In_ PW32K_DCE Dce)
+{
+    if (Dce->Window == NULL)
+        return FALSE;
+    return !(Dce->Flags & DCX_CACHE) || Dce->InUse;
+}
+
+VOID
+W32kInvalidateDces(VOID)
+{
+    PLIST_ENTRY Entry;
+    PW32K_DCE Dce;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = W32kDces.Flink; Entry != &W32kDces; Entry = Entry->Flink)
+    {
+        Dce = CONTAINING_RECORD(Entry, W32K_DCE, Link);
+        if (W32kIsDceActive(Dce))
+            W32kUpdateDceVisibleRegion(Dce);
+    }
+}
+
+static
+VOID
+W32kDeleteDceClip(
+    _Inout_ PW32K_DCE Dce,
+    _In_ BOOLEAN DeleteHandle)
+{
+    PW32K_REGION Clip = Dce->Clip;
+    HRGN Handle = Dce->ClipHandle;
+
+    Dce->Flags &= ~W32K_DCX_REGION_FLAGS;
+    Dce->Clip = NULL;
+    Dce->ClipHandle = NULL;
+    if (Clip == NULL)
+        return;
+    if (DeleteHandle)
+        W32kDeleteGdiHandle(Handle, W32kGdiTypeRegion);
+    W32kDereferenceGdiObject(Clip);
+}
+
+static
+PW32K_DCE
+W32kAllocateDce(
+    _In_ ULONG Flags)
+{
+    PW32K_DCE Dce;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Dce = ExAllocatePoolZero(PagedPool, sizeof(*Dce), W32K_TAG_DCE);
+    if (Dce == NULL)
+        return NULL;
+    Dce->Dc = W32kCreateDc(W32kDcDisplay, W32kGetPrimaryPdev(), TRUE, &Dce->Handle);
+    if (Dce->Dc == NULL)
+    {
+        ExFreePoolWithTag(Dce, W32K_TAG_DCE);
+        return NULL;
+    }
+    Dce->Dc->Dce = Dce;
+    Dce->Flags = Flags;
+    InsertTailList(&W32kDces, &Dce->Link);
+    return Dce;
+}
+
+static
+VOID
+W32kDestroyDce(
+    _Inout_ PW32K_DCE Dce)
+{
+    PW32K_DC Dc = Dce->Dc;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Dc->Dce == Dce);
+
+    RemoveEntryList(&Dce->Link);
+    W32kDeleteDceClip(Dce, TRUE);
+    Dc->Dce = NULL;
+    W32kSetDcOwner(Dc, FALSE);
+    W32kDeleteGdiHandle(Dce->Handle, W32kGdiTypeDc);
+    W32kDereferenceGdiObject(Dc);
+    ExFreePoolWithTag(Dce, W32K_TAG_DCE);
+}
+
+static
+VOID
+W32kReleaseCacheDce(
+    _Inout_ PW32K_DCE Dce)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Dce->Flags & DCX_CACHE);
+    ASSERT(Dce->InUse);
+
+    if (!(Dce->Flags & DCX_NORESETATTRS))
+        W32kResetDc(Dce->Dc);
+    W32kDeleteDceClip(Dce, TRUE);
+    W32kEnableDc(Dce->Dc, FALSE);
+    W32kSetDcOwner(Dce->Dc, FALSE);
+    Dce->InUse = FALSE;
+    Dce->Thread = NULL;
+    Dce->Window = NULL;
+    Dce->Flags = DCX_CACHE;
+}
+
+static
+BOOLEAN
+W32kReleaseDce(
+    _Inout_ PW32K_DCE Dce,
+    _In_ BOOLEAN EndPaint)
+{
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Dce->Window == NULL || ((Dce->Flags & DCX_CACHE) && !Dce->InUse))
+        return FALSE;
+    if (Dce->Flags & DCX_CACHE)
+    {
+        W32kReleaseCacheDce(Dce);
+        return TRUE;
+    }
+    if (EndPaint && (Dce->Flags & W32K_DCX_REGION_FLAGS))
+    {
+        W32kDeleteDceClip(Dce, TRUE);
+        W32kUpdateDceVisibleRegion(Dce);
+    }
+    return TRUE;
+}
+
+static
+PW32K_DCE
+W32kGetWindowDce(
+    _Inout_ PW32K_WINDOW Window)
+{
+    PW32K_CLASS Class = Window->Class;
+    PW32K_DCE Dce;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->Dce != NULL)
+        return Window->Dce;
+    if (W32kIsDesktop(Window) || Window->Thread == NULL ||
+        PsGetThreadProcess(Window->Thread->Thread) != PsGetCurrentProcess() || Class == NULL)
+        return NULL;
+
+    if (Class->Style & CS_CLASSDC)
+    {
+        if (Class->Dce == NULL)
+        {
+            Dce = W32kAllocateDce(0);
+            if (Dce == NULL || !W32kSetDcOwner(Dce->Dc, TRUE))
+            {
+                if (Dce != NULL)
+                    W32kDestroyDce(Dce);
+                return NULL;
+            }
+            Dce->Class = Class;
+            Class->Dce = Dce;
+        }
+        Window->Dce = Class->Dce;
+        return Window->Dce;
+    }
+    if (Class->Style & CS_OWNDC)
+    {
+        Dce = W32kAllocateDce(0);
+        if (Dce == NULL || !W32kSetDcOwner(Dce->Dc, TRUE))
+        {
+            if (Dce != NULL)
+                W32kDestroyDce(Dce);
+            return NULL;
+        }
+        if (Window->Style & WS_CLIPCHILDREN)
+            Dce->Flags |= DCX_CLIPCHILDREN;
+        if (Window->Style & WS_CLIPSIBLINGS)
+            Dce->Flags |= DCX_CLIPSIBLINGS;
+        Dce->Window = Window;
+        Window->Dce = Dce;
+        return Dce;
+    }
+    return NULL;
+}
+
+static
+PW32K_DCE
+W32kGetCacheDce(VOID)
+{
+    PLIST_ENTRY Entry;
+    PW32K_DCE Dce;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = W32kDces.Flink; Entry != &W32kDces; Entry = Entry->Flink)
+    {
+        Dce = CONTAINING_RECORD(Entry, W32K_DCE, Link);
+        if ((Dce->Flags & DCX_CACHE) && !Dce->InUse)
+        {
+            ASSERT(Dce->Window == NULL);
+            return Dce;
+        }
+    }
+    return W32kAllocateDce(DCX_CACHE);
+}
+
+static
+ULONG
+W32kFixupDcFlags(
+    _In_ PW32K_WINDOW Window,
+    _In_ ULONG Flags)
+{
+    PW32K_WINDOW Parent = Window->Parent;
+
+    if (Flags & (DCX_WINDOW | DCX_PARENTCLIP))
+        Flags |= DCX_CACHE;
+
+    if (Flags & W32K_DCX_USESTYLE)
+    {
+        Flags &= ~(DCX_CLIPCHILDREN | DCX_CLIPSIBLINGS | DCX_PARENTCLIP);
+        if (Window->Style & WS_CLIPSIBLINGS)
+            Flags |= DCX_CLIPSIBLINGS;
+        if (!(Flags & DCX_WINDOW))
+        {
+            if (Window->Class != NULL && (Window->Class->Style & CS_PARENTDC))
+                Flags |= DCX_PARENTCLIP;
+            if ((Window->Style & WS_CLIPCHILDREN) && !(Window->Style & WS_MINIMIZE))
+                Flags |= DCX_CLIPCHILDREN;
+        }
+    }
+
+    if (Flags & DCX_WINDOW)
+        Flags &= ~DCX_CLIPCHILDREN;
+
+    if (Parent == NULL || W32kIsDesktop(Parent))
+        Flags = (Flags & ~DCX_PARENTCLIP) | DCX_CLIPSIBLINGS;
+
+    if (Flags & (DCX_CLIPSIBLINGS | DCX_CLIPCHILDREN))
+        Flags &= ~DCX_PARENTCLIP;
+
+    if ((Flags & DCX_PARENTCLIP) && (Window->Style & WS_VISIBLE) && (Parent->Style & WS_VISIBLE))
+    {
+        Flags &= ~DCX_CLIPCHILDREN;
+        if (Parent->Style & WS_CLIPSIBLINGS)
+            Flags |= DCX_CLIPSIBLINGS;
+    }
+    return Flags;
+}
+
+static
+BOOLEAN
+W32kSetDceClip(
+    _Inout_ PW32K_DCE Dce,
+    _In_opt_ HRGN Handle,
+    _In_ ULONG Flags)
+{
+    PW32K_REGION Clip = NULL;
+
+    if (Handle != NULL)
+    {
+        Clip = W32kReferenceRegion(Handle);
+        if (Clip == NULL)
+            return FALSE;
+    }
+    if (Dce->ClipHandle != Handle || ((Flags ^ Dce->Flags) & W32K_DCX_REGION_FLAGS))
+    {
+        W32kDeleteDceClip(Dce, TRUE);
+    }
+    else if (Dce->Clip != NULL)
+    {
+        W32kDereferenceGdiObject(Dce->Clip);
+        Dce->Clip = NULL;
+    }
+    Dce->Clip = Clip;
+    Dce->ClipHandle = Handle;
+    Dce->Flags |= Flags & W32K_DCX_REGION_FLAGS;
+    return TRUE;
+}
+
+HDC
+W32kGetDcEx(
+    _In_ PW32K_WINDOW Window,
+    _In_opt_ HRGN ClipRegion,
+    _In_ ULONG Flags)
+{
+    PW32K_DCE Dce = NULL;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Flags = W32kFixupDcFlags(Window, Flags);
+
+    if (!(Flags & DCX_CACHE))
+        Dce = W32kGetWindowDce(Window);
+    if (Dce == NULL)
+    {
+        Dce = W32kGetCacheDce();
+        if (Dce == NULL)
+        {
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return NULL;
+        }
+        if (!W32kSetDcOwner(Dce->Dc, TRUE))
+        {
+            W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+            return NULL;
+        }
+        Dce->InUse = TRUE;
+        Dce->Thread = W32kGetCurrentThread();
+        W32kEnableDc(Dce->Dc, TRUE);
+    }
+    else
+    {
+        Flags |= DCX_NORESETATTRS;
+        if (Dce->Window != Window)
+        {
+            Dce->Flags &= ~W32K_DCX_REGION_FLAGS;
+            if (Dce->Clip != NULL)
+                W32kDereferenceGdiObject(Dce->Clip);
+            Dce->Clip = NULL;
+            Dce->ClipHandle = NULL;
+        }
+    }
+
+    if ((Flags & W32K_DCX_REGION_FLAGS) && !W32kSetDceClip(Dce, ClipRegion, Flags))
+        Flags &= ~W32K_DCX_REGION_FLAGS;
+
+    /* TODO: SetLayout(LAYOUT_RTL) on the DC of a WS_EX_LAYOUTRTL window */
+    Dce->Window = Window;
+    Dce->Flags = (Dce->Flags & ~W32K_DCX_USER_FLAGS) | (Flags & W32K_DCX_USER_FLAGS);
+    W32kUpdateDceVisibleRegion(Dce);
+    return Dce->Handle;
+}
+
+VOID
+W32kFreeWindowDces(
+    _Inout_ PW32K_WINDOW Window)
+{
+    PLIST_ENTRY Entry, Next;
+    PW32K_DCE Dce = Window->Dce;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Window->Dce = NULL;
+    if (Dce != NULL && Dce->Class == NULL)
+    {
+        ASSERT(Dce->Window == Window);
+        W32kDestroyDce(Dce);
+    }
+
+    for (Entry = W32kDces.Flink; Entry != &W32kDces; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Dce = CONTAINING_RECORD(Entry, W32K_DCE, Link);
+        if (Dce->Window != Window)
+            continue;
+        if (Dce->Flags & DCX_CACHE)
+        {
+            ASSERT(Dce->InUse);
+            W32kReleaseCacheDce(Dce);
+        }
+        else
+        {
+            ASSERT(Dce->Class != NULL);
+            W32kDeleteDceClip(Dce, TRUE);
+            Dce->Window = NULL;
+        }
+    }
+    W32kInvalidateDces();
+}
+
+VOID
+W32kFreeClassDce(
+    _Inout_ PW32K_CLASS Class)
+{
+    PW32K_DCE Dce = Class->Dce;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Dce == NULL)
+        return;
+    ASSERT(Dce->Class == Class);
+    ASSERT(Dce->Window == NULL);
+    Class->Dce = NULL;
+    W32kDestroyDce(Dce);
+}
+
+VOID
+W32kReleaseThreadDces(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PLIST_ENTRY Entry;
+    PW32K_DCE Dce;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = W32kDces.Flink; Entry != &W32kDces; Entry = Entry->Flink)
+    {
+        Dce = CONTAINING_RECORD(Entry, W32K_DCE, Link);
+        if ((Dce->Flags & DCX_CACHE) && Dce->InUse && Dce->Thread == W32Thread)
+            W32kReleaseCacheDce(Dce);
+    }
+}
+
+BOOLEAN
+NTAPI
+W32kDeleteDce(
+    _In_ HDC Handle)
+{
+    PW32K_DCE Dce;
+    PW32K_DC Dc;
+    BOOLEAN Result;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Dc = W32kReferenceDc(Handle);
+    if (Dc == NULL)
+    {
+        W32kLeaveUser();
+        return FALSE;
+    }
+    Dce = Dc->Dce;
+    W32kDereferenceGdiObject(Dc);
+    if (Dce == NULL)
+    {
+        Result = W32kDeleteGdiHandle(Handle, W32kGdiTypeDc);
+    }
+    else if (!(Dce->Flags & DCX_CACHE))
+    {
+        Result = TRUE;
+    }
+    else
+    {
+        W32kDestroyDce(Dce);
+        Result = TRUE;
+    }
+    W32kLeaveUser();
+    return Result;
+}
+
+static
+PW32K_WINDOW
+W32kDcWindow(
+    _In_opt_ HWND Handle)
+{
+    PW32K_THREAD W32Thread;
+
+    if (Handle != NULL)
+        return W32kValidateWindow(Handle);
+    W32Thread = W32kGetCurrentThread();
+    if (W32Thread == NULL || W32Thread->Desktop == NULL)
+        return NULL;
+    return W32kGetDesktopWindow(W32Thread->Desktop);
+}
+
+HDC
+NTAPI
+NtUserGetDCEx(
+    _In_opt_ HWND WindowHandle,
+    _In_opt_ HANDLE ClipRegion,
+    _In_ ULONG Flags)
+{
+    PW32K_WINDOW Window;
+    HDC Result;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kDcWindow(WindowHandle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return NULL;
+    }
+    Result = W32kGetDcEx(Window, (HRGN)ClipRegion, Flags);
+    W32kLeaveUser();
+    return Result;
+}
+
+HDC
+NTAPI
+NtUserGetDC(
+    _In_opt_ HWND WindowHandle)
+{
+    PAGED_CODE();
+
+    if (WindowHandle == NULL)
+        return NtUserGetDCEx(NULL, NULL, DCX_CACHE | DCX_WINDOW);
+    return NtUserGetDCEx(WindowHandle, NULL, W32K_DCX_USESTYLE);
+}
+
+HDC
+NTAPI
+NtUserGetWindowDC(
+    _In_opt_ HWND WindowHandle)
+{
+    PAGED_CODE();
+
+    return NtUserGetDCEx(WindowHandle, NULL, W32K_DCX_USESTYLE | DCX_WINDOW);
+}
+
+BOOLEAN
+W32kReleaseDc(
+    _In_opt_ HDC Handle,
+    _In_ BOOLEAN EndPaint)
+{
+    PW32K_DCE Dce;
+    PW32K_DC Dc;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Dc = (Handle != NULL) ? W32kReferenceDc(Handle) : NULL;
+    if (Dc == NULL)
+        return FALSE;
+    Dce = Dc->Dce;
+    W32kDereferenceGdiObject(Dc);
+    return Dce != NULL && W32kReleaseDce(Dce, EndPaint);
+}
+
+BOOLEAN
+W32kGetWindowVisibleRegion(
+    _In_ PW32K_WINDOW Window,
+    _In_ ULONG Flags,
+    _Out_ PW32K_RGN Region)
+{
+    PAGED_CODE();
+    ASSERT(W32kIsUserLocked());
+
+    W32kRgnInitialize(Region);
+    if (W32kComputeVisibleRegion(Window, Flags, Region))
+        return TRUE;
+    W32kRgnFree(Region);
+    return FALSE;
+}
+
+INT
+NTAPI
+NtUserReleaseDC(
+    _In_opt_ HWND WindowHandle,
+    _In_ HDC Handle)
+{
+    BOOLEAN Result;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(WindowHandle);
+
+    W32kEnterUserExclusive();
+    Result = W32kReleaseDc(Handle, FALSE);
+    W32kLeaveUser();
+    return Result;
+}
+
+HWND
+NTAPI
+NtUserWindowFromDC(
+    _In_ HDC Handle)
+{
+    PW32K_DCE Dce;
+    PW32K_DC Dc;
+    HWND Result = NULL;
+
+    PAGED_CODE();
+
+    W32kEnterUserShared();
+    Dc = W32kReferenceDc(Handle);
+    if (Dc != NULL)
+    {
+        Dce = Dc->Dce;
+        if (Dce != NULL && W32kIsDceActive(Dce))
+            Result = W32kWindowHandle(Dce->Window);
+        W32kDereferenceGdiObject(Dc);
+    }
+    W32kLeaveUser();
+    return Result;
+}

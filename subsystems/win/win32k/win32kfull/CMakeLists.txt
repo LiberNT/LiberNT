@@ -1,0 +1,48 @@
+
+spec2def(win32kfull.sys win32kfull.spec ADD_IMPORTLIB)
+
+add_library(win32kfull MODULE
+    init.c
+    logon.c
+    callback.c
+    class.c
+    defwnd.c
+    cursor.c
+    focus.c
+    syscursor.c
+    hotkey.c
+    message.c
+    screen.c
+    spi.c
+    window.c
+    dce.c
+    paint.c
+    winpos.c
+    wmcore.c
+    gdi/bitmap.c
+    gdi/blt.c
+    gdi/bltcoords.c
+    gdi/dc.c
+    gdi/dibinfo.c
+    gdi/dibits.c
+    gdi/draw.c
+    gdi/gdiobj.c
+    gdi/palette.c
+    gdi/xform.c
+    eng/engline.c
+    eng/engpointer.c
+    eng/engstretch.c
+    eng/engtext.c
+    font/font.c
+    font/fontdc.c
+    font/fontnls.c
+    font/fontsvc.c
+    font/fonttext.c
+    font/umfd.c
+    font/vertical.c
+    ${CMAKE_CURRENT_BINARY_DIR}/win32kfull.def)
+
+set_module_type(win32kfull kernelmodedriver)
+target_link_libraries(win32kfull libcntpr)
+add_importlibs(win32kfull win32kbase ntoskrnl hal)
+add_cd_file(TARGET win32kfull DESTINATION reactos/system32 FOR all)

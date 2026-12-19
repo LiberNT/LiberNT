@@ -1,0 +1,792 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Device-independent bitmaps, DIB sections and compatible bitmaps
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "dibinfo.h"
+
+#define W32K_DIB_RAW_SIZE (sizeof(BITMAPV5HEADER) + 256 * sizeof(RGBQUAD))
+
+BOOL
+W32kCaptureDibInfo(
+    _Out_ PW32K_DIB_INFO Info,
+    _In_ const BITMAPINFO *User,
+    _In_ UINT ColorUse,
+    _In_ UINT MaxInfo,
+    _In_ ULONG Flags)
+{
+    UCHAR Raw[W32K_DIB_RAW_SIZE];
+    PBITMAPINFOHEADER Header = (PBITMAPINFOHEADER)Raw;
+    const BITMAPCOREHEADER *Core = (const BITMAPCOREHEADER *)Raw;
+    ULONG HeaderSize = 0, Captured = 0, Extra = 0, Colors, Entry, BitCount;
+    BOOLEAN Valid = TRUE;
+
+    RtlZeroMemory(Raw, sizeof(Raw));
+    if (User == NULL)
+        return FALSE;
+    _SEH2_TRY
+    {
+        ProbeForRead(User, sizeof(ULONG), 1);
+        HeaderSize = *(volatile const ULONG *)&User->bmiHeader.biSize;
+        Captured = min(HeaderSize, (ULONG)sizeof(BITMAPV5HEADER));
+        if (HeaderSize < sizeof(BITMAPCOREHEADER) || (MaxInfo != 0 && Captured > MaxInfo))
+        {
+            Valid = FALSE;
+        }
+        else
+        {
+            ProbeForRead(User, Captured, 1);
+            RtlCopyMemory(Raw, User, Captured);
+            Header->biSize = Captured;
+            if (HeaderSize == sizeof(BITMAPCOREHEADER))
+            {
+                BitCount = Core->bcBitCount;
+                Colors = BitCount <= 8 ? 1UL << BitCount : 0;
+                Entry = ColorUse == DIB_PAL_COLORS ? sizeof(WORD) : sizeof(RGBTRIPLE);
+            }
+            else if (Header->biCompression == BI_BITFIELDS)
+            {
+                Colors = 0;
+                Entry = 0;
+                if (Captured < sizeof(BITMAPINFOHEADER) + 3 * sizeof(DWORD))
+                    Extra = sizeof(BITMAPINFOHEADER) + 3 * sizeof(DWORD) - Captured;
+            }
+            else
+            {
+                BitCount = Header->biBitCount;
+                Colors = BitCount <= 8 ? 1UL << BitCount : 0;
+                if (Colors != 0 && Header->biClrUsed != 0)
+                    Colors = min(Colors, Header->biClrUsed);
+                Entry = ColorUse == DIB_PAL_COLORS ? sizeof(WORD) : sizeof(RGBQUAD);
+            }
+            if (ColorUse == DIB_PAL_INDICES)
+                Colors = 0;
+            if (Extra == 0)
+                Extra = Colors * Entry;
+            ASSERT(Captured + Extra <= sizeof(Raw));
+            if (Extra != 0)
+            {
+                if (MaxInfo != 0 && HeaderSize + Extra > MaxInfo)
+                {
+                    Valid = FALSE;
+                }
+                else
+                {
+                    ProbeForRead((const UCHAR *)User + HeaderSize, Extra, 1);
+                    RtlCopyMemory(Raw + Captured, (const UCHAR *)User + HeaderSize, Extra);
+                }
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    if (!Valid)
+        return FALSE;
+    return W32kDibInfoFromUser(&Info->Info, (const BITMAPINFO *)Raw, ColorUse, Flags);
+}
+
+BOOL
+W32kDibColorsFromPalColors(
+    _Inout_ PBITMAPINFO Info,
+    _In_ PW32K_PALETTE Palette)
+{
+    const WORD *Index = (const WORD *)Info->bmiColors;
+    RGBQUAD Table[256];
+    ULONG Count, Colors = Info->bmiHeader.biClrUsed, Color, Entry;
+
+    ASSERT(Palette != NULL);
+    ASSERT(Palette->Flags & W32K_PALETTE_LOGICAL);
+    ASSERT(Colors <= RTL_NUMBER_OF(Table));
+    if (Colors == 0)
+        return TRUE;
+    W32kAcquirePaletteLock(FALSE);
+    Count = Palette->Count;
+    for (Entry = 0; Entry < Colors && Count != 0; Entry++)
+    {
+        Color = Palette->Entries[Index[Entry] % Count];
+        Table[Entry].rgbRed = GetRValue(Color);
+        Table[Entry].rgbGreen = GetGValue(Color);
+        Table[Entry].rgbBlue = GetBValue(Color);
+        Table[Entry].rgbReserved = 0;
+    }
+    W32kReleasePaletteLock(FALSE);
+    if (Count == 0)
+        return FALSE;
+    Info->bmiHeader.biClrUsed = 1UL << Info->bmiHeader.biBitCount;
+    RtlCopyMemory(Info->bmiColors, Table, Colors * sizeof(RGBQUAD));
+    RtlZeroMemory(Info->bmiColors + Colors, (Info->bmiHeader.biClrUsed - Colors) * sizeof(RGBQUAD));
+    return TRUE;
+}
+
+HPALETTE
+W32kCreateDibPalette(
+    _In_ const BITMAPINFO *Info,
+    _In_reads_opt_(3) const DWORD *Bitfields)
+{
+    ULONG Colors[256];
+    ULONG Index;
+
+    if (Info->bmiHeader.biBitCount <= 8)
+    {
+        ASSERT(Info->bmiHeader.biClrUsed != 0);
+        ASSERT(Info->bmiHeader.biClrUsed <= RTL_NUMBER_OF(Colors));
+        for (Index = 0; Index < Info->bmiHeader.biClrUsed; Index++)
+        {
+            Colors[Index] = RGB(Info->bmiColors[Index].rgbRed, Info->bmiColors[Index].rgbGreen,
+                                Info->bmiColors[Index].rgbBlue);
+        }
+        return EngCreatePalette(PAL_INDEXED, Info->bmiHeader.biClrUsed, Colors, 0, 0, 0);
+    }
+    if (Bitfields != NULL && Bitfields[0] != 0)
+        return EngCreatePalette(PAL_BITFIELDS, 0, NULL, Bitfields[0], Bitfields[1], Bitfields[2]);
+    return EngCreatePalette(PAL_BGR, 0, NULL, 0, 0, 0);
+}
+
+ULONG
+W32kDibFormat(
+    _In_ UINT BitCount)
+{
+    switch (BitCount)
+    {
+        case 1:
+            return BMF_1BPP;
+        case 4:
+            return BMF_4BPP;
+        case 8:
+            return BMF_8BPP;
+        case 16:
+            return BMF_16BPP;
+        case 24:
+            return BMF_24BPP;
+        case 32:
+            return BMF_32BPP;
+        default:
+            return 0;
+    }
+}
+
+VOID
+W32kFreeDibBits(
+    _Inout_ PW32K_BITMAP Bitmap)
+{
+    PW32K_BITMAP_DIB Dib = &Bitmap->Dib;
+    KAPC_STATE ApcState;
+    BOOLEAN Attached = FALSE;
+    SIZE_T Size = 0;
+    PVOID Base;
+
+    PAGED_CODE();
+    ASSERT(Dib->Present);
+    if (Dib->Process == NULL)
+        return;
+    if (PsGetCurrentProcess() != Dib->Process)
+    {
+        KeStackAttachProcess((PRKPROCESS)Dib->Process, &ApcState);
+        Attached = TRUE;
+    }
+    if (Dib->Secure != NULL)
+        MmUnsecureVirtualMemory(Dib->Secure);
+    if (Dib->View != NULL)
+    {
+        ZwUnmapViewOfSection(NtCurrentProcess(), Dib->View);
+    }
+    else if (Dib->Bits != NULL)
+    {
+        Base = Dib->Bits;
+        ZwFreeVirtualMemory(NtCurrentProcess(), &Base, &Size, MEM_RELEASE);
+    }
+    if (Attached)
+        KeUnstackDetachProcess(&ApcState);
+    ObDereferenceObject(Dib->Process);
+    Dib->Process = NULL;
+    Dib->Secure = NULL;
+    Dib->View = NULL;
+    Dib->Bits = NULL;
+}
+
+static
+NTSTATUS
+W32kAllocateDibBits(
+    _Inout_ PW32K_BITMAP_DIB Dib,
+    _In_opt_ HANDLE Section,
+    _In_ ULONG Offset,
+    _In_ SIZE_T Size)
+{
+    LARGE_INTEGER MapOffset;
+    SIZE_T MapSize;
+    PVOID Base = NULL;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (Section != NULL)
+    {
+        MapOffset.QuadPart = Offset - (Offset % (64 * 1024));
+        MapSize = Size + (Offset - (ULONG)MapOffset.QuadPart);
+        Status = ZwMapViewOfSection(Section, NtCurrentProcess(), &Base, 0, 0, &MapOffset, &MapSize, ViewShare, 0,
+                                    PAGE_READWRITE);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Dib->View = Base;
+        Dib->Bits = (PUCHAR)Base + (Offset - (ULONG)MapOffset.QuadPart);
+    }
+    else
+    {
+        MapSize = Size;
+        Status = ZwAllocateVirtualMemory(NtCurrentProcess(), &Base, 0, &MapSize, MEM_RESERVE | MEM_COMMIT,
+                                         PAGE_READWRITE);
+        if (!NT_SUCCESS(Status))
+            return Status;
+        Dib->Bits = Base;
+    }
+    Dib->Size = Size;
+    Dib->Secure = MmSecureVirtualMemory(Dib->Bits, Size, PAGE_READWRITE);
+    if (Dib->Secure == NULL)
+    {
+        if (Dib->View != NULL)
+        {
+            ZwUnmapViewOfSection(NtCurrentProcess(), Dib->View);
+        }
+        else
+        {
+            MapSize = 0;
+            ZwFreeVirtualMemory(NtCurrentProcess(), &Base, &MapSize, MEM_RELEASE);
+        }
+        Dib->View = NULL;
+        Dib->Bits = NULL;
+        return STATUS_NO_MEMORY;
+    }
+    Dib->Process = PsGetCurrentProcess();
+    ObReferenceObject(Dib->Process);
+    return STATUS_SUCCESS;
+}
+
+VOID
+W32kDibBitfields(
+    _In_ const BITMAPINFO *Info,
+    _Out_writes_(3) DWORD *Bitfields)
+{
+    Bitfields[0] = Bitfields[1] = Bitfields[2] = 0;
+    if (Info->bmiHeader.biBitCount == 16 && Info->bmiHeader.biCompression == BI_RGB)
+    {
+        Bitfields[0] = 0x7C00;
+        Bitfields[1] = 0x03E0;
+        Bitfields[2] = 0x001F;
+    }
+    else if (Info->bmiHeader.biCompression == BI_BITFIELDS)
+    {
+        RtlCopyMemory(Bitfields, Info->bmiColors, 3 * sizeof(DWORD));
+    }
+}
+
+VOID
+W32kCloseDibSource(
+    _Inout_ PW32K_DIB_SOURCE Source)
+{
+    PAGED_CODE();
+
+    if (Source->Surface != NULL)
+        EngUnlockSurface(Source->Surface);
+    if (Source->Handle != NULL)
+        EngDeleteSurface(Source->Handle);
+    if (Source->Palette != NULL)
+        W32kDereferenceGdiObject(Source->Palette);
+    if (Source->PaletteHandle != NULL)
+        EngDeletePalette(Source->PaletteHandle);
+    if (Source->Bits != NULL)
+        ExFreePoolWithTag(Source->Bits, W32K_TAG_GDIFULL);
+    if (Source->Clipped)
+        W32kRgnFree(&Source->Runs);
+    Source->Clipped = FALSE;
+    Source->Surface = NULL;
+    Source->Handle = NULL;
+    Source->Palette = NULL;
+    Source->PaletteHandle = NULL;
+    Source->Bits = NULL;
+}
+
+BOOL
+W32kOpenDibSource(
+    _Out_ PW32K_DIB_SOURCE Source,
+    _In_ const BITMAPINFO *User,
+    _In_ UINT ColorUse,
+    _In_ UINT MaxInfo,
+    _In_opt_ PW32K_PALETTE DcPalette,
+    _In_ const VOID *Bits,
+    _In_ UINT MaxBits,
+    _In_ ULONG Rows)
+{
+    if (ColorUse > DIB_PAL_INDICES || !W32kCaptureDibInfo(&Source->Info, User, ColorUse, MaxInfo, 0))
+    {
+        RtlZeroMemory(Source, sizeof(*Source));
+        return FALSE;
+    }
+    return W32kOpenCapturedDibSource(Source, ColorUse, DcPalette, Bits, MaxBits, Rows);
+}
+
+BOOL
+W32kOpenCapturedDibSource(
+    _Inout_ PW32K_DIB_SOURCE Source,
+    _In_ UINT ColorUse,
+    _In_opt_ PW32K_PALETTE DcPalette,
+    _In_ const VOID *Bits,
+    _In_ UINT MaxBits,
+    _In_ ULONG Rows)
+{
+    BITMAPINFOHEADER *Header = &Source->Info.Info.bmiHeader;
+    DWORD Bitfields[3];
+    SIZEL Size;
+    ULONG Format;
+    UINT ImageSize, InputSize = 0;
+    PUCHAR Input = NULL;
+    BOOL Copied = TRUE, Compressed;
+
+    PAGED_CODE();
+    Source->Bits = NULL;
+    Source->Handle = NULL;
+    Source->Surface = NULL;
+    Source->PaletteHandle = NULL;
+    Source->Palette = NULL;
+    Source->Clipped = FALSE;
+    Compressed = Header->biCompression == BI_RLE4 || Header->biCompression == BI_RLE8;
+    if (ColorUse == DIB_PAL_COLORS && Header->biBitCount <= 8)
+    {
+        if (DcPalette == NULL || !W32kDibColorsFromPalColors(&Source->Info.Info, DcPalette))
+            return FALSE;
+    }
+    if (Rows != 0)
+    {
+        if (Rows > (ULONG)MAXLONG)
+            return FALSE;
+        Header->biHeight = Header->biHeight < 0 ? -(LONG)Rows : (LONG)Rows;
+    }
+    Format = W32kDibFormat(Header->biBitCount);
+    ImageSize = W32kDibImageSize(Header);
+    if (Compressed)
+    {
+        if (Header->biHeight <= 0)
+            return FALSE;
+        InputSize = MaxBits != 0 ? min(Header->biSizeImage, MaxBits) : Header->biSizeImage;
+    }
+    else if (MaxBits != 0 && ImageSize > MaxBits)
+    {
+        return FALSE;
+    }
+    if (Format == 0 || ImageSize == 0)
+        return FALSE;
+    W32kDibBitfields(&Source->Info.Info, Bitfields);
+    if (Header->biCompression == BI_BITFIELDS && (Bitfields[0] == 0 || Bitfields[1] == 0 || Bitfields[2] == 0))
+        return FALSE;
+
+    Source->Bits = ExAllocatePoolWithTag(PagedPool, ImageSize, W32K_TAG_GDIFULL);
+    if (Source->Bits == NULL)
+        return FALSE;
+    if (Compressed && InputSize != 0)
+    {
+        Input = ExAllocatePoolWithTag(PagedPool, InputSize, W32K_TAG_GDIFULL);
+        if (Input == NULL)
+        {
+            W32kCloseDibSource(Source);
+            return FALSE;
+        }
+    }
+    _SEH2_TRY
+    {
+        if (!Compressed)
+        {
+            ProbeForRead(Bits, ImageSize, 1);
+            RtlCopyMemory(Source->Bits, Bits, ImageSize);
+        }
+        else if (Input != NULL)
+        {
+            ProbeForRead(Bits, InputSize, 1);
+            RtlCopyMemory(Input, Bits, InputSize);
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Copied = FALSE;
+    }
+    _SEH2_END;
+    if (Copied && Compressed)
+    {
+        W32kRgnInitialize(&Source->Runs);
+        Source->Clipped = TRUE;
+        Copied = W32kDecodeRle(Header, Input, InputSize, Source->Bits, ImageSize, &Source->Runs);
+        Header->biCompression = BI_RGB;
+        Header->biSizeImage = ImageSize;
+    }
+    if (Input != NULL)
+        ExFreePoolWithTag(Input, W32K_TAG_GDIFULL);
+    if (!Copied)
+    {
+        W32kCloseDibSource(Source);
+        return FALSE;
+    }
+
+    Source->PaletteHandle = W32kCreateDibPalette(&Source->Info.Info, Bitfields);
+    Source->Palette = W32kEngReferencePalette(Source->PaletteHandle);
+    Size.cx = Header->biWidth;
+    Size.cy = abs(Header->biHeight);
+    Source->Handle = (HSURF)EngCreateBitmap(Size, (LONG)W32kDibStride(Header->biWidth, Header->biBitCount), Format,
+                                            Header->biHeight < 0 ? BMF_TOPDOWN : 0, Source->Bits);
+    Source->Surface = Source->Handle != NULL ? EngLockSurface(Source->Handle) : NULL;
+    if (Source->Palette == NULL || Source->Surface == NULL)
+    {
+        W32kCloseDibSource(Source);
+        return FALSE;
+    }
+    ASSERT(Source->Surface->sizlBitmap.cy == Size.cy);
+    return TRUE;
+}
+
+HBITMAP
+W32kCreateDibSection(
+    _In_opt_ HANDLE Section,
+    _In_ ULONG Offset,
+    _In_ const BITMAPINFO *Info,
+    _Outptr_opt_result_maybenull_ PVOID *Bits)
+{
+    const BITMAPINFOHEADER *Header = &Info->bmiHeader;
+    PW32K_BITMAP Bitmap;
+    HPALETTE Palette;
+    HANDLE Handle;
+    ULONG Format = W32kDibFormat(Header->biBitCount);
+    UINT Stride = W32kDibStride(Header->biWidth, Header->biBitCount);
+    LONG Height = abs(Header->biHeight);
+    DWORD Bitfields[3];
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    if (Bits != NULL)
+        *Bits = NULL;
+    if (Format == 0 || Header->biSizeImage == 0)
+        return NULL;
+    W32kDibBitfields(Info, Bitfields);
+    if (Header->biCompression == BI_BITFIELDS && (Bitfields[0] == 0 || Bitfields[1] == 0 || Bitfields[2] == 0))
+        return NULL;
+
+    Palette = W32kCreateDibPalette(Info, Bitfields);
+    if (Palette == NULL)
+        return NULL;
+    Bitmap = W32kCreateGdiObject(W32kGdiTypeBitmap, sizeof(W32K_BITMAP), 0, &Handle);
+    if (Bitmap == NULL)
+    {
+        EngDeletePalette(Palette);
+        return NULL;
+    }
+    Bitmap->Palette = Palette;
+    Bitmap->Dib.Present = TRUE;
+    Bitmap->Dib.Section = Section;
+    Bitmap->Dib.Offset = Section != NULL ? Offset : 0;
+    Bitmap->Dib.Header = *Header;
+    if (Header->biBitCount == 16 && Header->biCompression == BI_RGB)
+        Bitmap->Dib.Header.biCompression = BI_BITFIELDS;
+    RtlCopyMemory(Bitmap->Dib.Bitfields, Bitfields, sizeof(Bitfields));
+    Status = W32kAllocateDibBits(&Bitmap->Dib, Section, Offset, Header->biSizeImage);
+    if (!NT_SUCCESS(Status))
+    {
+        Bitmap->Dib.Present = FALSE;
+        W32kDeleteGdiHandle(Handle, W32kGdiTypeBitmap);
+        W32kDereferenceGdiObject(Bitmap);
+        return NULL;
+    }
+
+    Bitmap->Surface.SurfObj.hsurf = (HSURF)Handle;
+    Bitmap->Surface.SurfObj.sizlBitmap.cx = Header->biWidth;
+    Bitmap->Surface.SurfObj.sizlBitmap.cy = Height;
+    Bitmap->Surface.SurfObj.iUniq = 1;
+    Bitmap->Surface.SurfObj.iBitmapFormat = Format;
+    Bitmap->Surface.SurfObj.iType = STYPE_BITMAP;
+    Bitmap->Surface.SurfObj.pvBits = Bitmap->Dib.Bits;
+    Bitmap->Surface.SurfObj.cjBits = Header->biSizeImage;
+    if (Header->biHeight > 0)
+    {
+        Bitmap->Surface.SurfObj.fjBitmap = 0;
+        Bitmap->Surface.SurfObj.pvScan0 = (PUCHAR)Bitmap->Dib.Bits + (SIZE_T)(Height - 1) * Stride;
+        Bitmap->Surface.SurfObj.lDelta = -(LONG)Stride;
+    }
+    else
+    {
+        Bitmap->Surface.SurfObj.fjBitmap = BMF_TOPDOWN;
+        Bitmap->Surface.SurfObj.pvScan0 = Bitmap->Dib.Bits;
+        Bitmap->Surface.SurfObj.lDelta = (LONG)Stride;
+    }
+    Bitmap->Info.bmType = 0;
+    Bitmap->Info.bmWidth = Header->biWidth;
+    Bitmap->Info.bmHeight = Height;
+    Bitmap->Info.bmWidthBytes = (LONG)Stride;
+    Bitmap->Info.bmPlanes = Header->biPlanes;
+    Bitmap->Info.bmBitsPixel = Header->biBitCount;
+    Bitmap->Info.bmBits = Bitmap->Dib.Bits;
+
+    if (Bits != NULL)
+        *Bits = Bitmap->Dib.Bits;
+    W32kDereferenceGdiObject(Bitmap);
+    return (HBITMAP)Handle;
+}
+
+HBITMAP
+APIENTRY
+NtGdiCreateDIBSection(
+    _In_ HDC Handle,
+    _In_opt_ HANDLE Section,
+    _In_ DWORD Offset,
+    _In_reads_bytes_opt_(HeaderSize) const BITMAPINFO *Info,
+    _In_ UINT Usage,
+    _In_ UINT HeaderSize,
+    _In_ FLONG Flags,
+    _In_ ULONG_PTR ColorSpace,
+    _Outptr_opt_ PVOID *Bits)
+{
+    W32K_DIB_INFO Captured;
+    PVOID Address = NULL;
+    PW32K_PALETTE Palette;
+    BOOL Converted;
+    HBITMAP Bitmap;
+
+    UNREFERENCED_PARAMETER(Flags);
+    UNREFERENCED_PARAMETER(ColorSpace);
+    /* TODO: the color space of the DIB (ColorSpace) and the creation flags */
+    if (Bits != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWrite(Bits, sizeof(*Bits), sizeof(ULONG_PTR));
+            *Bits = NULL;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return NULL);
+        }
+        _SEH2_END;
+    }
+    if (Usage > DIB_PAL_COLORS || !W32kCaptureDibInfo(&Captured, Info, Usage, HeaderSize, 0))
+        return NULL;
+    if (Captured.Info.bmiHeader.biPlanes != 1 &&
+        Captured.Info.bmiHeader.biPlanes * Captured.Info.bmiHeader.biBitCount > 16)
+        return NULL;
+    if (Captured.Info.bmiHeader.biBitCount <= 8 && Usage == DIB_PAL_COLORS)
+    {
+        Palette = W32kReferenceDcPalette(Handle);
+        Converted = Palette != NULL && W32kDibColorsFromPalColors(&Captured.Info, Palette);
+        if (Palette != NULL)
+            W32kDereferenceGdiObject(Palette);
+        if (!Converted)
+            return NULL;
+    }
+    if (Captured.Info.bmiHeader.biCompression == BI_BITFIELDS && Usage == DIB_PAL_COLORS)
+        return NULL;
+
+    Bitmap = W32kCreateDibSection(Section, Offset, &Captured.Info, &Address);
+    if (Bitmap == NULL)
+        return NULL;
+    if (Bits != NULL)
+    {
+        _SEH2_TRY
+        {
+            *Bits = Address;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            NOTHING;
+        }
+        _SEH2_END;
+    }
+    return Bitmap;
+}
+
+HBITMAP
+APIENTRY
+NtGdiCreateCompatibleBitmap(
+    _In_ HDC Handle,
+    _In_ INT Width,
+    _In_ INT Height)
+{
+    W32K_DIB_INFO Info;
+    PW32K_BITMAP Selected;
+    PW32K_PALETTE Palette;
+    PW32K_DC Dc;
+    W32K_DC_KIND Kind;
+    ULONG Planes, BitCount, Index;
+    BOOLEAN Dib = FALSE;
+
+    if (Width == 0 || Height == 0)
+        return NULL;
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return NULL;
+    Kind = Dc->Kind;
+    Planes = Dc->Pdev != NULL ? Dc->Pdev->GdiInfo.cPlanes : 1;
+    BitCount = Dc->Pdev != NULL ? Dc->Pdev->GdiInfo.cBitsPixel : 32;
+    Selected = Dc->Bitmap;
+    if (Kind == W32kDcMemory && Selected != NULL)
+    {
+        Planes = Selected->Info.bmPlanes;
+        BitCount = Selected->Info.bmBitsPixel;
+        if (Selected->Dib.Present)
+        {
+            Dib = TRUE;
+            RtlZeroMemory(&Info, sizeof(Info));
+            Info.Info.bmiHeader = Selected->Dib.Header;
+            Info.Info.bmiHeader.biWidth = Width;
+            Info.Info.bmiHeader.biHeight = Height;
+            if (Selected->Dib.Header.biCompression == BI_BITFIELDS)
+            {
+                RtlCopyMemory(Info.Info.bmiColors, Selected->Dib.Bitfields, sizeof(Selected->Dib.Bitfields));
+            }
+            else if (Selected->Dib.Header.biBitCount <= 8 && Selected->Palette != NULL)
+            {
+                Palette = W32kEngReferencePalette(Selected->Palette);
+                if (Palette != NULL)
+                {
+                    Info.Info.bmiHeader.biClrUsed = min(Palette->Count, 256UL);
+                    for (Index = 0; Index < Info.Info.bmiHeader.biClrUsed; Index++)
+                    {
+                        Info.Info.bmiColors[Index].rgbRed = GetRValue(Palette->Entries[Index]);
+                        Info.Info.bmiColors[Index].rgbGreen = GetGValue(Palette->Entries[Index]);
+                        Info.Info.bmiColors[Index].rgbBlue = GetBValue(Palette->Entries[Index]);
+                    }
+                    W32kDereferenceGdiObject(Palette);
+                }
+            }
+        }
+    }
+    W32kUnlockDc(Dc);
+
+    if (!Dib)
+        return NtGdiCreateBitmap(Width, Height, Planes, BitCount, NULL);
+    if (!W32kDibValidFormat(&Info.Info.bmiHeader, 0))
+        return NULL;
+    if (Info.Info.bmiHeader.biBitCount <= 8)
+        Info.Info.bmiHeader.biClrUsed = 1UL << Info.Info.bmiHeader.biBitCount;
+    Info.Info.bmiHeader.biSizeImage = W32kDibImageSize(&Info.Info.bmiHeader);
+    return W32kCreateDibSection(NULL, 0, &Info.Info, NULL);
+}
+
+static
+ULONG
+W32kBitmapBitsStride(
+    _In_ PW32K_BITMAP Bitmap)
+{
+    ASSERT(Bitmap->Info.bmWidth > 0);
+    return (((ULONG)Bitmap->Info.bmWidth * Bitmap->Info.bmBitsPixel + 15) >> 3) & ~1UL;
+}
+
+static
+LONG
+W32kBitmapBitsSize(
+    _In_ PW32K_BITMAP Bitmap)
+{
+    ULONGLONG Size = (ULONGLONG)W32kBitmapBitsStride(Bitmap) * (ULONG)Bitmap->Info.bmHeight;
+
+    ASSERT(Bitmap->Info.bmHeight > 0);
+    return Size > MAXLONG ? 0 : (LONG)Size;
+}
+
+LONG
+APIENTRY
+NtGdiGetBitmapBits(
+    _In_ HBITMAP Handle,
+    _In_ LONG Count,
+    _Out_writes_bytes_opt_(Count) PVOID Bits)
+{
+    PW32K_BITMAP Bitmap;
+    SURFOBJ *Surface;
+    PUCHAR Target, Source;
+    ULONG Stride;
+    LONG Size, Copied, Chunk;
+
+    Bitmap = W32kReferenceBitmap(Handle);
+    if (Bitmap == NULL)
+        return 0;
+
+    Size = W32kBitmapBitsSize(Bitmap);
+    if (Bits == NULL || Size == 0)
+    {
+        W32kDereferenceGdiObject(Bitmap);
+        return Size;
+    }
+    if (Count < 0 || Count > Size)
+        Count = Size;
+
+    Surface = &Bitmap->Surface.SurfObj;
+    Stride = W32kBitmapBitsStride(Bitmap);
+    ASSERT(Stride <= (ULONG)(Surface->lDelta < 0 ? -Surface->lDelta : Surface->lDelta));
+    Target = Bits;
+    Source = Surface->pvScan0;
+    _SEH2_TRY
+    {
+        ProbeForWrite(Target, (SIZE_T)Count, 1);
+        for (Copied = 0; Copied < Count; Copied += Chunk)
+        {
+            Chunk = min(Count - Copied, (LONG)Stride);
+            RtlCopyMemory(Target + Copied, Source, Chunk);
+            Source += Surface->lDelta;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Count = 0;
+    }
+    _SEH2_END;
+
+    W32kDereferenceGdiObject(Bitmap);
+    return Count;
+}
+
+LONG
+APIENTRY
+NtGdiSetBitmapBits(
+    _In_ HBITMAP Handle,
+    _In_ LONG Count,
+    _In_reads_bytes_(Count) PVOID Bits)
+{
+    PW32K_BITMAP Bitmap;
+    SURFOBJ *Surface;
+    PUCHAR Target, Source;
+    ULONG Stride;
+    LONG Size, Copied, Chunk;
+
+    if (Bits == NULL)
+        return 0;
+    Bitmap = W32kReferenceBitmap(Handle);
+    if (Bitmap == NULL)
+        return 0;
+
+    if (Count < 0)
+        Count = Count == MINLONG ? MAXLONG : -Count;
+    Size = W32kBitmapBitsSize(Bitmap);
+    if (Count > Size)
+        Count = Size;
+
+    Surface = &Bitmap->Surface.SurfObj;
+    Stride = W32kBitmapBitsStride(Bitmap);
+    ASSERT(Stride <= (ULONG)(Surface->lDelta < 0 ? -Surface->lDelta : Surface->lDelta));
+    Target = Surface->pvScan0;
+    Source = Bits;
+    /* FIXME: a byte count ending inside a pixel writes that pixel's leading bytes */
+    _SEH2_TRY
+    {
+        ProbeForRead(Source, (SIZE_T)Count, 1);
+        for (Copied = 0; Copied < Count; Copied += Chunk)
+        {
+            Chunk = min(Count - Copied, (LONG)Stride);
+            RtlCopyMemory(Target, Source + Copied, Chunk);
+            Target += Surface->lDelta;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Count = 0;
+    }
+    _SEH2_END;
+    Surface->iUniq++;
+
+    W32kDereferenceGdiObject(Bitmap);
+    return Count;
+}

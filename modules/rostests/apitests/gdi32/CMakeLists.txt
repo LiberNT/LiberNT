@@ -18,6 +18,7 @@ list(APPEND SOURCE
     CreateCompatibleDC.c
     CreateDIBitmap.c
     CreateDIBPatternBrush.c
+    CreateDIBSection.c
     CreateFont.c
     CreateFontIndirect.c
     CreateHalftonePalette.c
@@ -50,6 +51,7 @@ list(APPEND SOURCE
     GdiGetLocalDC.c
     GdiReleaseLocalDC.c
     GdiSetAttrs.c
+    GradientFill.c
     GetCharWidth.c
     GetClipBox.c
     GetClipRgn.c
@@ -57,6 +59,7 @@ list(APPEND SOURCE
     GetDIBColorTable.c
     GetDIBits.c
     GetDIBitsCorePal.c
+    GetDeviceCapsDpi.c
     GetFontResourceInfoW.c
     GetGlyphIndices.c
     GetGlyphOutline.c
@@ -79,6 +82,7 @@ list(APPEND SOURCE
     PenDelete.c
     PlayDamagedMetaFile.c
     PlayDamagedWinMetaFile.c
+    PlgBlt.c
     Rectangle.c
     RealizePalette.c
     RegionLockRace.c
@@ -89,6 +93,7 @@ list(APPEND SOURCE
     SetDCPenColor.c
     SetDIBits.c
     SetDIBitsToDevice.c
+    SetDIBitsToDeviceRle.c
     SetLayout.c
     SetMapMode.c
     SetPixel.c
@@ -98,9 +103,11 @@ list(APPEND SOURCE
     StretchBlt.c
     StretchDIBitsLimits.c
     StretchDIBitsRle.c
+    StretchDIBitsRows.c
     TextOutRows.c
     SymbolFont.c
     TextTransform.c
+    TransparentBlt.c
     TypoMetrics.c)
 
 list(APPEND PCH_SKIP_SOURCE

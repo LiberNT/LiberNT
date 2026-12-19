@@ -29,7 +29,6 @@
 #include "windowthread.h"
 #include "visualtree.h"
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 ULONG __cdecl DbgPrintEx(ULONG ComponentId, ULONG Level, PCSTR Format, ...);
 static void DwmLog(const char *s) { DbgPrintEx(DPFLTR_DEFAULT_ID, DPFLTR_ERROR_LEVEL, "%s", s); }
 void DwmGpuLog(const char *Message) { DwmLog(Message); }
@@ -117,7 +116,7 @@ DwmGetSurfaceView(const DWM_WIN *w)
     req.SurfaceId = w->SurfaceId;
     req.Generation = w->Generation;
     req.hSection = NULL;
-    if ((LONG)NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_OPENSURFACE) < 0 ||
+    if ((LONG)DwmKmOpenSurface((DWORD_PTR)&req) < 0 ||
         req.hSection == NULL)
         return NULL;
 
@@ -1179,7 +1178,7 @@ DwmComposeLoop(HANDLE hStopEvent)
 
     RtlZeroMemory(&att, sizeof(att));
     att.Attach = 1;
-    if ((LONG)NtUserCallOneParam((DWORD_PTR)&att, DWM_ROUTINE_ATTACH) < 0)
+    if ((LONG)DwmKmAttach((DWORD_PTR)&att) < 0)
     {
         DwmLog("DWM: attach refused\n");
         ReleaseDC(NULL, hdcScreen);
@@ -1199,7 +1198,7 @@ DwmComposeLoop(HANDLE hStopEvent)
         DwmLog("DWM: composition connection creation failed\n");
         RtlZeroMemory(&att, sizeof(att));
         att.Attach = 0;
-        (void)NtUserCallOneParam((DWORD_PTR)&att, DWM_ROUTINE_ATTACH);
+        (void)DwmKmAttach((DWORD_PTR)&att);
         CloseHandle(hWake);
         ReleaseDC(NULL, hdcScreen);
         return;
@@ -1277,7 +1276,7 @@ DwmComposeLoop(HANDLE hStopEvent)
             gpuLastOutputCheck = GetTickCount();
             if (Output == DWM_GPU_DEFERRED)
             {
-                NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
+                DwmKmPresented(DWM_PRESENTED_OCCLUDED);
                 continue;
             }
             gpuDeferred = FALSE;
@@ -1368,7 +1367,7 @@ DwmComposeLoop(HANDLE hStopEvent)
 
         DwmStatCounter(&statFetchStart);
         FetchTrace = DptBegin(&g_DwmPresentTrace, DPT_FETCH);
-        st = (LONG)NtUserCallOneParam((DWORD_PTR)g_buf, DWM_ROUTINE_GETFRAME);
+        st = (LONG)DwmKmGetFrame((DWORD_PTR)g_buf);
         DptEnd(&g_DwmPresentTrace, FetchTrace, st >= 0, 0);
         DwmStatCounter(&statFetchEnd);
         g_frameFetchTicks = (ULONGLONG)(statFetchEnd.QuadPart - statFetchStart.QuadPart);
@@ -1550,7 +1549,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                         DwmDxAcknowledgeSurface(&wins[i]);
                     DwmDxIdleFrames(NULL, 0);
                     DwmVisualTreeAcknowledge(dcompBatchSeq);
-                    NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
+                    DwmKmPresented(DWM_PRESENTED_OCCLUDED);
                     continue;
                 }
                 if (sinceCompose < DWM_OCCLUDED_FRAME_MS)
@@ -1919,7 +1918,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                 }
                 if (gpuResult == DWM_GPU_COMPLETE)
                 {
-                    NtUserCallOneParam(DWM_PRESENTED_FRAME, DWM_ROUTINE_PRESENTED);
+                    DwmKmPresented(DWM_PRESENTED_FRAME);
                     if (screenMirrorNeeded == 0 && screenCaptureProbes < 16)
                     {
                         ++screenCaptureProbes;
@@ -1955,7 +1954,7 @@ DwmComposeLoop(HANDLE hStopEvent)
                     gpuDeferred = TRUE;
                     gpuLastOutputCheck = GetTickCount();
                     forceFull = TRUE;
-                    NtUserCallOneParam(DWM_PRESENTED_OCCLUDED, DWM_ROUTINE_PRESENTED);
+                    DwmKmPresented(DWM_PRESENTED_OCCLUDED);
                     continue;
                 }
                 DwmGpuComposeShutdown();
@@ -2003,7 +2002,7 @@ Cleanup:
     (void)NtDCompositionDestroyConnection(hConnection);
     RtlZeroMemory(&att, sizeof(att));
     att.Attach = 0;
-    (void)NtUserCallOneParam((DWORD_PTR)&att, DWM_ROUTINE_ATTACH);
+    (void)DwmKmAttach((DWORD_PTR)&att);
     CloseHandle(hWake);
     ReleaseDC(NULL, hdcScreen);
 }

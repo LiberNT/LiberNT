@@ -1,0 +1,453 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     GDI engine surfaces: bitmaps, device surfaces and their pixels
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "engp.h"
+
+#define W32K_SURFACE_BITMAP_FLAGS (BMF_TOPDOWN | BMF_NOZEROINIT | BMF_DONTCACHE | BMF_USERMEM | BMF_KMSECTION | \
+                                   BMF_NOTSYSMEM | BMF_WINDOW_BLT)
+
+ULONG
+NTAPI
+W32kEngBitsPerPixel(
+    _In_ ULONG Format)
+{
+    switch (Format)
+    {
+        case BMF_1BPP:
+            return 1;
+        case BMF_4BPP:
+            return 4;
+        case BMF_8BPP:
+            return 8;
+        case BMF_16BPP:
+            return 16;
+        case BMF_24BPP:
+            return 24;
+        case BMF_32BPP:
+            return 32;
+        default:
+            return 0;
+    }
+}
+
+ULONG
+NTAPI
+W32kEngStride(
+    _In_ ULONG Format,
+    _In_ LONG Width)
+{
+    ULONGLONG Bits;
+
+    ASSERT(Width >= 0);
+    Bits = (ULONGLONG)(ULONG)Width * W32kEngBitsPerPixel(Format);
+    Bits = (Bits + 31) & ~(ULONGLONG)31;
+    if (Bits / 8 > MAXLONG)
+        return 0;
+    return (ULONG)(Bits / 8);
+}
+
+static
+PUCHAR
+W32kEngScanline(
+    _In_ SURFOBJ *Surface,
+    _In_ LONG Y)
+{
+    ASSERT(Surface->pvScan0 != NULL);
+    ASSERT(Y >= 0 && Y < Surface->sizlBitmap.cy);
+    return (PUCHAR)Surface->pvScan0 + (LONG_PTR)Y * Surface->lDelta;
+}
+
+ULONG
+NTAPI
+W32kEngGetPixel(
+    _In_ SURFOBJ *Surface,
+    _In_ LONG X,
+    _In_ LONG Y)
+{
+    PUCHAR Line = W32kEngScanline(Surface, Y);
+
+    ASSERT(X >= 0 && X < Surface->sizlBitmap.cx);
+    switch (Surface->iBitmapFormat)
+    {
+        case BMF_1BPP:
+            return (Line[X >> 3] >> (7 - (X & 7))) & 1;
+        case BMF_4BPP:
+            return (X & 1) ? (Line[X >> 1] & 0x0F) : (Line[X >> 1] >> 4);
+        case BMF_8BPP:
+            return Line[X];
+        case BMF_16BPP:
+            return ((PUSHORT)Line)[X];
+        case BMF_24BPP:
+            Line += X * 3;
+            return Line[0] | ((ULONG)Line[1] << 8) | ((ULONG)Line[2] << 16);
+        case BMF_32BPP:
+            return ((PULONG)Line)[X];
+        default:
+            ASSERT(FALSE);
+            return 0;
+    }
+}
+
+VOID
+NTAPI
+W32kEngPutPixel(
+    _In_ SURFOBJ *Surface,
+    _In_ LONG X,
+    _In_ LONG Y,
+    _In_ ULONG Color)
+{
+    PUCHAR Line = W32kEngScanline(Surface, Y);
+    UCHAR Shift;
+
+    ASSERT(X >= 0 && X < Surface->sizlBitmap.cx);
+    switch (Surface->iBitmapFormat)
+    {
+        case BMF_1BPP:
+            Shift = (UCHAR)(7 - (X & 7));
+            Line[X >> 3] = (UCHAR)((Line[X >> 3] & ~(1 << Shift)) | ((Color & 1) << Shift));
+            break;
+        case BMF_4BPP:
+            if (X & 1)
+                Line[X >> 1] = (UCHAR)((Line[X >> 1] & 0xF0) | (Color & 0x0F));
+            else
+                Line[X >> 1] = (UCHAR)((Line[X >> 1] & 0x0F) | ((Color & 0x0F) << 4));
+            break;
+        case BMF_8BPP:
+            Line[X] = (UCHAR)Color;
+            break;
+        case BMF_16BPP:
+            ((PUSHORT)Line)[X] = (USHORT)Color;
+            break;
+        case BMF_24BPP:
+            Line += X * 3;
+            Line[0] = (UCHAR)Color;
+            Line[1] = (UCHAR)(Color >> 8);
+            Line[2] = (UCHAR)(Color >> 16);
+            break;
+        case BMF_32BPP:
+            ((PULONG)Line)[X] = Color;
+            break;
+        default:
+            ASSERT(FALSE);
+            break;
+    }
+}
+
+static
+VOID
+NTAPI
+W32kEngCleanupSurface(
+    _Inout_ PW32K_GDI_OBJECT Object)
+{
+    PW32K_SURFACE Surface = CONTAINING_RECORD(Object, W32K_SURFACE, Header);
+
+    PAGED_CODE();
+
+    if (Surface->OwnedBits != NULL)
+    {
+        ExFreePoolWithTag(Surface->OwnedBits, W32K_TAG_SURFACE);
+        Surface->OwnedBits = NULL;
+    }
+}
+
+VOID
+W32kEngInitializeSurfaces(VOID)
+{
+    PAGED_CODE();
+    W32kRegisterGdiCleanup(W32kGdiTypeSurface, W32kEngCleanupSurface);
+}
+
+static
+VOID
+W32kEngSetSurfaceBits(
+    _Inout_ SURFOBJ *SurfObj,
+    _In_opt_ PVOID Scan0,
+    _In_ LONG Delta)
+{
+    ULONG Stride = (ULONG)(Delta < 0 ? -(LONGLONG)Delta : Delta);
+
+    SurfObj->pvScan0 = Scan0;
+    SurfObj->lDelta = Delta;
+    if (Scan0 == NULL)
+    {
+        SurfObj->pvBits = NULL;
+        SurfObj->cjBits = 0;
+        return;
+    }
+
+    SurfObj->cjBits = Stride * (ULONG)SurfObj->sizlBitmap.cy;
+    if (Delta < 0 && SurfObj->sizlBitmap.cy != 0)
+        SurfObj->pvBits = (PUCHAR)Scan0 + (LONG_PTR)(SurfObj->sizlBitmap.cy - 1) * Delta;
+    else
+        SurfObj->pvBits = Scan0;
+}
+
+static
+HSURF
+W32kEngCreateSurface(
+    _In_ USHORT Type,
+    _In_ DHSURF DeviceSurface,
+    _In_ SIZEL Size,
+    _In_ ULONG Format,
+    _In_ FLONG Flags,
+    _In_opt_ PVOID Bits,
+    _In_ LONG Width)
+{
+    PW32K_SURFACE Surface;
+    PVOID Owned = NULL;
+    SIZE_T OwnedSize = 0;
+    HANDLE Handle;
+    ULONG Stride;
+    LONG Delta;
+
+    PAGED_CODE();
+
+    if (Size.cx < 0 || Size.cy < 0 || (Type == STYPE_BITMAP && W32kEngBitsPerPixel(Format) == 0))
+        return NULL;
+
+    if (Type == STYPE_BITMAP)
+    {
+        if (Bits == NULL)
+        {
+            if (Flags & BMF_USERMEM)
+            {
+                /* TODO: bitmaps in the memory of the calling process (BMF_USERMEM) */
+                return NULL;
+            }
+            Stride = W32kEngStride(Format, Size.cx);
+            OwnedSize = (SIZE_T)Stride * (SIZE_T)Size.cy;
+            if (Stride == 0 && Size.cx != 0)
+                return NULL;
+            if ((Size.cy != 0 && OwnedSize / (SIZE_T)Size.cy != Stride) || OwnedSize > MAXULONG)
+                return NULL;
+            if (OwnedSize != 0)
+            {
+                Owned = ExAllocatePoolWithTag(PagedPool, OwnedSize, W32K_TAG_SURFACE);
+                if (Owned == NULL)
+                    return NULL;
+                if (!(Flags & BMF_NOZEROINIT))
+                    RtlZeroMemory(Owned, OwnedSize);
+            }
+            Bits = Owned;
+        }
+        else
+        {
+            Stride = (ULONG)(Width < 0 ? -(LONGLONG)Width : Width);
+            if ((ULONGLONG)Stride * 8 < (ULONGLONG)(ULONG)Size.cx * W32kEngBitsPerPixel(Format) || Stride > MAXLONG ||
+                (ULONGLONG)Stride * (ULONG)Size.cy > MAXULONG)
+                return NULL;
+        }
+        Delta = (LONG)Stride;
+    }
+    else
+    {
+        Delta = 0;
+    }
+
+    Surface = W32kCreateGdiObject(W32kGdiTypeSurface, sizeof(W32K_SURFACE), W32K_GDI_CREATE_PUBLIC, &Handle);
+    if (Surface == NULL)
+    {
+        if (Owned != NULL)
+            ExFreePoolWithTag(Owned, W32K_TAG_SURFACE);
+        return NULL;
+    }
+
+    Surface->OwnedBits = Owned;
+    Surface->OwnedSize = OwnedSize;
+    Surface->SurfObj.dhsurf = DeviceSurface;
+    Surface->SurfObj.hsurf = (HSURF)Handle;
+    Surface->SurfObj.sizlBitmap = Size;
+    Surface->SurfObj.iUniq = 1;
+    Surface->SurfObj.iBitmapFormat = Format;
+    Surface->SurfObj.iType = Type;
+    Surface->SurfObj.fjBitmap = (USHORT)(Flags & W32K_SURFACE_BITMAP_FLAGS);
+    if (Type == STYPE_BITMAP && Bits != NULL)
+    {
+        if (Flags & BMF_TOPDOWN)
+            W32kEngSetSurfaceBits(&Surface->SurfObj, Bits, Delta);
+        else
+            W32kEngSetSurfaceBits(&Surface->SurfObj, (PUCHAR)Bits + (LONG_PTR)(Size.cy ? Size.cy - 1 : 0) * Delta,
+                                  -Delta);
+        ASSERT(Surface->SurfObj.pvBits == Bits);
+    }
+
+    W32kDereferenceGdiObject(Surface);
+    return (HSURF)Handle;
+}
+
+ENGAPI
+HBITMAP
+APIENTRY
+EngCreateBitmap(
+    _In_ SIZEL Size,
+    _In_ LONG Width,
+    _In_ ULONG Format,
+    _In_ FLONG Flags,
+    _In_opt_ PVOID Bits)
+{
+    return (HBITMAP)W32kEngCreateSurface(STYPE_BITMAP, NULL, Size, Format, Flags, Bits, Width);
+}
+
+ENGAPI
+HSURF
+APIENTRY
+EngCreateDeviceSurface(
+    _In_ DHSURF DeviceSurface,
+    _In_ SIZEL Size,
+    _In_ ULONG FormatCompatible)
+{
+    return W32kEngCreateSurface(STYPE_DEVICE, DeviceSurface, Size, FormatCompatible, 0, NULL, 0);
+}
+
+ENGAPI
+HBITMAP
+APIENTRY
+EngCreateDeviceBitmap(
+    _In_ DHSURF DeviceSurface,
+    _In_ SIZEL Size,
+    _In_ ULONG FormatCompatible)
+{
+    return (HBITMAP)W32kEngCreateSurface(STYPE_DEVBITMAP, DeviceSurface, Size, FormatCompatible, 0, NULL, 0);
+}
+
+ENGAPI
+HBITMAP
+APIENTRY
+EngCreateRedirectionDeviceBitmap(
+    _In_ DHSURF DeviceSurface,
+    _In_ SIZEL Size,
+    _In_ ULONG FormatCompatible)
+{
+    return (HBITMAP)W32kEngCreateSurface(STYPE_DEVBITMAP, DeviceSurface, Size, FormatCompatible, 0, NULL, 0);
+}
+
+ENGAPI
+BOOL
+APIENTRY
+EngDeleteSurface(
+    _In_ _Post_ptr_invalid_ HSURF Surface)
+{
+    PAGED_CODE();
+    return W32kDeleteGdiHandle((HANDLE)Surface, W32kGdiTypeSurface);
+}
+
+ENGAPI
+SURFOBJ *
+APIENTRY
+EngLockSurface(
+    _In_ HSURF Handle)
+{
+    PW32K_SURFACE Surface;
+
+    PAGED_CODE();
+    Surface = W32kReferenceGdiHandle((HANDLE)Handle, W32kGdiTypeSurface);
+    return Surface != NULL ? &Surface->SurfObj : NULL;
+}
+
+ENGAPI
+VOID
+APIENTRY
+EngUnlockSurface(
+    _In_ _Post_ptr_invalid_ SURFOBJ *SurfObj)
+{
+    PAGED_CODE();
+    if (SurfObj != NULL)
+        W32kDereferenceGdiObject(W32K_SURFACE_OF(SurfObj));
+}
+
+ENGAPI
+BOOL
+APIENTRY
+EngAssociateSurface(
+    _In_ HSURF Handle,
+    _In_ HDEV Device,
+    _In_ FLONG Hooks)
+{
+    PW32K_SURFACE Surface;
+    PW32K_PDEV Pdev = (PW32K_PDEV)Device;
+
+    PAGED_CODE();
+
+    if (Pdev == NULL)
+        return FALSE;
+    Surface = W32kReferenceGdiHandle((HANDLE)Handle, W32kGdiTypeSurface);
+    if (Surface == NULL)
+        return FALSE;
+
+    Surface->Pdev = Pdev;
+    Surface->Hooks = Hooks & HOOK_FLAGS;
+    Surface->SurfObj.hdev = Device;
+    Surface->SurfObj.dhpdev = Pdev->DriverPdev;
+    Surface->SurfObj.iUniq++;
+    W32kDereferenceGdiObject(Surface);
+    return TRUE;
+}
+
+ENGAPI
+BOOL
+APIENTRY
+EngModifySurface(
+    _In_ HSURF Handle,
+    _In_ HDEV Device,
+    _In_ FLONG Hooks,
+    _In_ FLONG SurfaceFlags,
+    _In_ DHSURF DeviceSurface,
+    _In_ PVOID Scan0,
+    _In_ LONG Delta,
+    _Reserved_ PVOID Reserved)
+{
+    PW32K_SURFACE Surface;
+    PW32K_PDEV Pdev = (PW32K_PDEV)Device;
+    PVOID Owned;
+
+    PAGED_CODE();
+
+    if (Reserved != NULL || Pdev == NULL ||
+        (SurfaceFlags & ~(MS_NOTSYSTEMMEMORY | MS_SHAREDACCESS | MS_CDDDEVICEBITMAP)) != 0)
+        return FALSE;
+
+    Surface = W32kReferenceGdiHandle((HANDLE)Handle, W32kGdiTypeSurface);
+    if (Surface == NULL)
+        return FALSE;
+
+    if (Scan0 != NULL && (W32kEngBitsPerPixel(Surface->SurfObj.iBitmapFormat) == 0 || Delta == 0 ||
+                          (ULONGLONG)(Delta < 0 ? -(LONGLONG)Delta : Delta) * (ULONG)Surface->SurfObj.sizlBitmap.cy > MAXULONG))
+    {
+        W32kDereferenceGdiObject(Surface);
+        return FALSE;
+    }
+
+    Owned = Surface->OwnedBits;
+    Surface->OwnedBits = NULL;
+    Surface->OwnedSize = 0;
+    Surface->Pdev = Pdev;
+    Surface->Hooks = Hooks & HOOK_FLAGS;
+    Surface->SurfaceFlags = SurfaceFlags;
+    Surface->SurfObj.hdev = Device;
+    Surface->SurfObj.dhpdev = Pdev->DriverPdev;
+    Surface->SurfObj.dhsurf = DeviceSurface;
+    if (SurfaceFlags & MS_NOTSYSTEMMEMORY)
+        Surface->SurfObj.fjBitmap |= BMF_NOTSYSMEM;
+    else
+        Surface->SurfObj.fjBitmap &= ~BMF_NOTSYSMEM;
+    if (Scan0 != NULL)
+    {
+        Surface->SurfObj.iType = STYPE_BITMAP;
+        W32kEngSetSurfaceBits(&Surface->SurfObj, Scan0, Delta);
+    }
+    else
+    {
+        Surface->SurfObj.iType = Surface->SurfObj.iType == STYPE_DEVICE ? STYPE_DEVICE : STYPE_DEVBITMAP;
+        W32kEngSetSurfaceBits(&Surface->SurfObj, NULL, 0);
+    }
+    Surface->SurfObj.iUniq++;
+    W32kDereferenceGdiObject(Surface);
+
+    if (Owned != NULL)
+        ExFreePoolWithTag(Owned, W32K_TAG_SURFACE);
+    return TRUE;
+}

@@ -34,10 +34,7 @@ W32KAPI ULONG WINAPI NtGdiEnumObjects( HDC hdc, INT type, ULONG size, void *buff
 W32KAPI DWORD WINAPI NtGdiGetCharacterPlacementW( HDC hdc, const WCHAR *str, INT count, INT max_extent,
                                                   GCP_RESULTSW *results, DWORD flags );
 W32KAPI INT WINAPI NtGdiDrawEscape( HDC hdc, INT escape, INT size, char *data );
-typedef BOOL (WINAPI *ROS_NTGDI_GET_REALIZATION_INFO)(HDC, void *, HFONT);
-typedef HDC (WINAPI *ROS_NTGDI_OPEN_DCW)(UNICODE_STRING *, const DEVMODEW *, UNICODE_STRING *, ULONG, BOOL, HANDLE, void *);
 W32KAPI BOOL WINAPI NtGdiInit(void);
-W32KAPI HANDLE WINAPI NtGdiGetStockObject( INT object );
 W32KAPI HBITMAP WINAPI NtGdiSetBitmapAttributes( HBITMAP bitmap, DWORD flags );
 W32KAPI HBITMAP WINAPI NtGdiClearBitmapAttributes( HBITMAP bitmap, DWORD flags );
 W32KAPI HBRUSH WINAPI NtGdiSetBrushAttributes( HBRUSH brush, DWORD flags );
@@ -51,7 +48,6 @@ W32KAPI BOOL WINAPI NtGdiGetDeviceCapsAll( HDC hdc, void *caps );
 W32KAPI LONG WINAPI NtGdiGetDeviceWidth( HDC hdc );
 W32KAPI BOOL WINAPI NtGdiGetETM( HDC hdc, void *etm );
 W32KAPI ULONG WINAPI NtGdiGetEudcTimeStampEx( WCHAR *face, ULONG count, BOOL system );
-W32KAPI LONG WINAPI NtGdiGetFontFamilyInfo( HDC hdc, const LOGFONTW *logfont, void *info, LONG *count );
 W32KAPI BOOL WINAPI NtGdiGetFontResourceInfoInternalW( const WCHAR *files, ULONG cwc, ULONG count, UINT size,
                                                        DWORD *written, void *buffer, DWORD type );
 W32KAPI HBITMAP WINAPI NtGdiGetObjectBitmapHandle( HBRUSH brush, UINT *usage );
@@ -62,8 +58,6 @@ W32KAPI HANDLE WINAPI NtGdiCreateServerMetaFile( DWORD type, ULONG size, BYTE *d
 W32KAPI ULONG WINAPI NtGdiGetServerMetaFileBits( HANDLE handle, ULONG size, BYTE *data, DWORD *type, DWORD *mm,
                                                  DWORD *xext, DWORD *yext );
 W32KAPI BOOL WINAPI NtGdiPolyPatBlt( HDC hdc, DWORD rop, void *poly, DWORD count, DWORD mode );
-static inline HANDLE get_ros_gdi_handle( UINT **args ) { return LongToHandle( *(*args)++ ); }
-#define get_handle get_ros_gdi_handle
 #endif
 
 typedef struct
@@ -114,21 +108,10 @@ typedef struct
 } OUTLINETEXTMETRIC32;
 
 
-#if defined(__REACTOS__) && !defined(GDI_OBJECT_TYPE_BITMAP)
-#define GDI_OBJECT_TYPE_BITMAP 0x00050000
-#endif
-
 static DWORD gdi_handle_type( HGDIOBJ obj )
 {
     unsigned int handle = HandleToUlong( obj );
-#ifdef __REACTOS__
-    unsigned int type = handle & NTGDI_HANDLE_TYPE_MASK;
-
-    if (type == GDI_OBJECT_TYPE_BITMAP) return NTGDI_OBJ_BITMAP;
-    return type;
-#else
     return handle & NTGDI_HANDLE_TYPE_MASK;
-#endif
 }
 
 NTSTATUS WINAPI wow64_NtGdiAbortDoc( UINT *args )
@@ -1055,15 +1038,6 @@ NTSTATUS WINAPI wow64_NtGdiDdDDIOpenAdapterFromDeviceName( UINT *args )
     }
     return status;
 }
-
-#ifdef __REACTOS__
-NTSTATUS WINAPI wow64_NtGdiDdDDIOpenAdapterFromGdiDisplayName( UINT *args )
-{
-    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *desc = get_desc( &args );
-
-    return NtGdiDdDDIOpenAdapterFromGdiDisplayName( desc );
-}
-#endif
 
 NTSTATUS WINAPI wow64_NtGdiDdDDIOpenAdapterFromHdc( UINT *args )
 {
@@ -2526,14 +2500,8 @@ NTSTATUS WINAPI wow64_NtGdiGetRealizationInfo( UINT *args )
 {
     HDC hdc = get_handle( &args );
     struct font_realization_info *info = get_ptr( &args );
-#ifdef __REACTOS__
-    HFONT font = get_handle( &args );
-
-    return ((ROS_NTGDI_GET_REALIZATION_INFO)NtGdiGetRealizationInfo)( hdc, info, font );
-#else
 
     return NtGdiGetRealizationInfo( hdc, info );
-#endif
 }
 
 NTSTATUS WINAPI wow64_NtGdiGetRegionData( UINT *args )
@@ -2553,19 +2521,6 @@ NTSTATUS WINAPI wow64_NtGdiGetTextCharsetInfo( UINT *args )
 
     return NtGdiGetTextCharsetInfo( hdc, fs, flags );
 }
-
-#ifdef __REACTOS__
-NTSTATUS WINAPI wow64_NtGdiGetTextExtent( UINT *args )
-{
-    HDC hdc = get_handle( &args );
-    const WCHAR *str = get_ptr( &args );
-    INT count = get_ulong( &args );
-    SIZE *size = get_ptr( &args );
-    UINT flags = get_ulong( &args );
-
-    return NtGdiGetTextExtent(hdc, str, count, size, flags);
-}
-#endif
 
 NTSTATUS WINAPI wow64_NtGdiGetTextExtentExW( UINT *args )
 {
@@ -2858,24 +2813,12 @@ NTSTATUS WINAPI wow64_NtGdiOpenDCW( UINT *args )
     ULONG type = get_ulong( &args );
     BOOL is_display = get_ulong( &args );
     HANDLE hspool = get_handle( &args );
-#ifdef __REACTOS__
-    ULONG *dhpdev32 = get_ptr( &args );
-    void *dhpdev = NULL;
-
-    UNICODE_STRING device, output;
-    HDC ret = ((ROS_NTGDI_OPEN_DCW)NtGdiOpenDCW)( unicode_str_32to64( &device, device32 ), devmode,
-                                                 unicode_str_32to64( &output, output32 ), type, is_display, hspool,
-                                                 dhpdev32 ? &dhpdev : NULL );
-    if (dhpdev32) *dhpdev32 = PtrToUlong( dhpdev );
-    return HandleToUlong( ret );
-#else
     DRIVER_INFO_2W *driver_info = get_ptr( &args );
     void *pdev = get_ptr( &args );
 
     UNICODE_STRING device, output;
     HDC ret = NtGdiOpenDCW( unicode_str_32to64( &device, device32 ), devmode, unicode_str_32to64( &output, output32 ), type, is_display, hspool, driver_info, pdev );
     return HandleToUlong( ret );
-#endif
 }
 
 NTSTATUS WINAPI wow64_NtGdiPatBlt( UINT *args )
@@ -3347,13 +3290,6 @@ NTSTATUS WINAPI wow64_NtGdiWidenPath( UINT *args )
 }
 
 #ifdef __REACTOS__
-NTSTATUS WINAPI wow64_NtGdiGetStockObject( UINT *args )
-{
-    INT object = get_ulong( &args );
-
-    return HandleToUlong( NtGdiGetStockObject( object ));
-}
-
 NTSTATUS WINAPI wow64_NtGdiSetBitmapAttributes( UINT *args )
 {
     HBITMAP bitmap = get_handle( &args );
@@ -3452,16 +3388,6 @@ NTSTATUS WINAPI wow64_NtGdiGetEudcTimeStampEx( UINT *args )
     BOOL system = get_ulong( &args );
 
     return NtGdiGetEudcTimeStampEx( face, count, system );
-}
-
-NTSTATUS WINAPI wow64_NtGdiGetFontFamilyInfo( UINT *args )
-{
-    HDC hdc = get_handle( &args );
-    const LOGFONTW *logfont = get_ptr( &args );
-    void *info = get_ptr( &args );
-    LONG *count = get_ptr( &args );
-
-    return NtGdiGetFontFamilyInfo( hdc, logfont, info, count );
 }
 
 NTSTATUS WINAPI wow64_NtGdiGetFontResourceInfoInternalW( UINT *args )

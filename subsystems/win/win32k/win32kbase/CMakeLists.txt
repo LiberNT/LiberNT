@@ -1,0 +1,45 @@
+
+spec2def(win32kbase.sys win32kbase.spec ADD_IMPORTLIB)
+
+list(APPEND SOURCE
+    callouts.c
+    connect.c
+    deskheap.c
+    gdihandle.c
+    init.c
+    input.c
+    region.c
+    sysparams.c
+    monitor.c
+    usrhandle.c
+    threadlock.c
+    winsta.c
+    eng/engblt.c
+    eng/engclip.c
+    eng/engmem.c
+    eng/engpal.c
+    eng/engpath.c
+    eng/engsurf.c
+    eng/ldev.c
+    eng/pdev.c
+    dxgk/d3dkmt_stubs.c
+    dxgk/dxgk_handover.c
+    dxgk/dxgkeng.c
+    dxgk/ntgdi_dxg.c
+    dxgk/ntgdi_services.c
+    dxgk/wddm_bridge.c)
+
+add_library(win32kbase MODULE
+    ${SOURCE}
+    ${CMAKE_CURRENT_BINARY_DIR}/win32kbase.def)
+
+target_include_directories(win32kbase PRIVATE
+    ${REACTOS_SOURCE_DIR}/sdk/include/libernt/drivers)
+target_compile_definitions(win32kbase PRIVATE
+    REACTOS_WDDM_TARGET_LEVEL=${REACTOS_WDDM_TARGET_LEVEL})
+
+set_module_type(win32kbase kernelmodedriver)
+target_link_libraries(win32kbase ${PSEH_LIB} libcntpr)
+add_importlibs(win32kbase watchdog ntoskrnl hal)
+add_dependencies(win32kbase bugcodes xdk)
+add_cd_file(TARGET win32kbase DESTINATION reactos/system32 FOR all)

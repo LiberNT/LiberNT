@@ -12,6 +12,9 @@
 #include <dwmapi.h>
 #include <libernt/dwmframe.h>
 
+/* TODO: drive the DwmKm* calls once win32kfull carries them; these numbers belong to the removed NtUserCallOneParam channel */
+#define DWM_ROUTINE_DXSURFACE    0xfffe0017
+
 #define SIZE 160
 #define FRAMES 3
 #define HALFWAY 501

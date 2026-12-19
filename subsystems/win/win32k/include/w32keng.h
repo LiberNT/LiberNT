@@ -1,0 +1,185 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     The GDI engine objects that win32kbase and win32kfull share
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#include "w32kbase.h"
+
+typedef struct _W32K_PDEV W32K_PDEV, *PW32K_PDEV;
+typedef struct _W32K_PALETTE W32K_PALETTE, *PW32K_PALETTE;
+
+typedef struct _W32K_SURFACE
+{
+    W32K_GDI_OBJECT Header;
+    SURFOBJ SurfObj;
+    FLONG Hooks;
+    FLONG SurfaceFlags;
+    PVOID OwnedBits;
+    SIZE_T OwnedSize;
+    PW32K_PDEV Pdev;
+} W32K_SURFACE, *PW32K_SURFACE;
+
+#define W32K_SURFACE_OF(pso) CONTAINING_RECORD((pso), W32K_SURFACE, SurfObj)
+
+typedef struct _W32K_PALETTE
+{
+    W32K_GDI_OBJECT Header;
+    PALOBJ PalObj;
+    ULONG Mode;
+    ULONG Count;
+    FLONG Red;
+    FLONG Green;
+    FLONG Blue;
+    ULONG Flags;
+    PULONG Entries;
+    ULONG Storage[ANYSIZE_ARRAY];
+} W32K_PALETTE;
+
+#define W32K_PALETTE_LOGICAL 0x00000001UL
+
+#define W32K_PALETTE_OF(ppalo) CONTAINING_RECORD((ppalo), W32K_PALETTE, PalObj)
+
+typedef struct _W32K_XLATE
+{
+    XLATEOBJ XlateObj;
+    ULONG SourceFormat;
+    FLONG SourceRed;
+    FLONG SourceGreen;
+    FLONG SourceBlue;
+    ULONG DestinationFormat;
+    FLONG DestinationRed;
+    FLONG DestinationGreen;
+    FLONG DestinationBlue;
+    PW32K_PALETTE SourcePalette;
+    PW32K_PALETTE DestinationPalette;
+    ULONG Table[256];
+} W32K_XLATE, *PW32K_XLATE;
+
+#define W32K_CLIP_MAX_RECTS_INLINE 8
+
+typedef struct _W32K_CLIP
+{
+    CLIPOBJ ClipObj;
+    ULONG Count;
+    ULONG Next;
+    ULONG Direction;
+    PRECTL Rects;
+    RECTL Inline[W32K_CLIP_MAX_RECTS_INLINE];
+} W32K_CLIP, *PW32K_CLIP;
+
+#define W32K_CLIP_OF(pco) CONTAINING_RECORD((pco), W32K_CLIP, ClipObj)
+
+typedef struct _W32K_BRUSH
+{
+    BRUSHOBJ BrushObj;
+    ULONG Rgb;
+    PVOID Realized;
+    SIZE_T RealizedSize;
+    SURFOBJ *Pattern;
+} W32K_BRUSH, *PW32K_BRUSH;
+
+#define W32K_BRUSH_OF(pbo) CONTAINING_RECORD((pbo), W32K_BRUSH, BrushObj)
+
+typedef struct _W32K_PATH_RECORD
+{
+    FLONG Flags;
+    ULONG Start;
+    ULONG Count;
+} W32K_PATH_RECORD, *PW32K_PATH_RECORD;
+
+typedef struct _W32K_PATH
+{
+    PATHOBJ PathObj;
+    POINTFIX *Points;
+    ULONG PointCount;
+    PW32K_PATH_RECORD Records;
+    ULONG RecordCount;
+    ULONG Next;
+    RECTFX Bounds;
+} W32K_PATH, *PW32K_PATH;
+
+#define W32K_PATH_OF(ppo) CONTAINING_RECORD((ppo), W32K_PATH, PathObj)
+
+typedef struct _W32K_STRING
+{
+    STROBJ StrObj;
+    GLYPHPOS *Glyphs;
+    ULONG Next;
+} W32K_STRING, *PW32K_STRING;
+
+#define W32K_STRING_OF(pstro) CONTAINING_RECORD((pstro), W32K_STRING, StrObj)
+
+typedef struct _W32K_POINTER
+{
+    BOOLEAN Visible;
+    BOOLEAN Alpha;
+    LONG X;
+    LONG Y;
+    LONG HotX;
+    LONG HotY;
+    SIZEL Size;
+    PULONG And;
+    PULONG Xor;
+    HSURF SaveSurface;
+    HSURF ComposeSurface;
+    RECTL Saved;
+} W32K_POINTER, *PW32K_POINTER;
+
+typedef struct _W32K_DRIVER
+{
+    LIST_ENTRY Link;
+    UNICODE_STRING Name;
+    PVOID ImageBase;
+    PVOID SectionPointer;
+    ULONG Version;
+    ULONG References;
+    PFN Functions[INDEX_LAST];
+} W32K_DRIVER, *PW32K_DRIVER;
+
+typedef struct _W32K_PDEV
+{
+    LIST_ENTRY Link;
+    LONG References;
+    PW32K_DRIVER Driver;
+    PDEVICE_OBJECT Device;
+    PFILE_OBJECT DeviceFile;
+    UNICODE_STRING DeviceName;
+    WCHAR DeviceNameBuffer[24];
+    ULONG DeviceNumber;
+    DHPDEV DriverPdev;
+    HSURF Primary;
+    PW32K_SURFACE PrimarySurface;
+    HPALETTE Palette;
+    GDIINFO GdiInfo;
+    DEVINFO DevInfo;
+    DEVMODEW DevMode;
+    HSEMAPHORE Lock;
+    W32K_POINTER Pointer;
+    BOOLEAN Enabled;
+} W32K_PDEV;
+
+#define W32K_PDEV_FUNCTION(Pdev, Index) ((Pdev)->Driver->Functions[(Index)])
+
+W32KBASEAPI ULONG NTAPI W32kEngBitsPerPixel(_In_ ULONG Format);
+W32KBASEAPI ULONG NTAPI W32kEngStride(_In_ ULONG Format, _In_ LONG Width);
+W32KBASEAPI ULONG NTAPI W32kEngGetPixel(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y);
+W32KBASEAPI VOID NTAPI W32kEngPutPixel(_In_ SURFOBJ *Surface, _In_ LONG X, _In_ LONG Y, _In_ ULONG Color);
+W32KBASEAPI ULONG NTAPI W32kEngTranslate(_In_opt_ XLATEOBJ *Xlate, _In_ ULONG Color);
+W32KBASEAPI ULONG NTAPI W32kEngPaletteToRgb(_In_ PW32K_PALETTE Palette, _In_ ULONG Color);
+W32KBASEAPI ULONG NTAPI W32kEngPaletteFromRgb(_In_ PW32K_PALETTE Palette, _In_ COLORREF Rgb);
+W32KBASEAPI BOOLEAN NTAPI W32kEngIntersectRect(_Out_ PRECTL Result, _In_ const RECTL *First, _In_ const RECTL *Second);
+W32KBASEAPI VOID NTAPI W32kEngInitClip(_Out_ PW32K_CLIP Clip, _In_ const RECTL *Bounds);
+W32KBASEAPI VOID NTAPI W32kEngInitXlate(_Out_ PW32K_XLATE Xlate, _In_opt_ PW32K_PALETTE Source, _In_opt_ PW32K_PALETTE Destination);
+W32KBASEAPI PW32K_PALETTE NTAPI W32kEngReferencePalette(_In_opt_ HPALETTE Palette);
+W32KBASEAPI ULONG NTAPI W32kEngBrushColor(_In_opt_ BRUSHOBJ *Brush, _In_opt_ const POINTL *Origin, _In_ LONG X, _In_ LONG Y);
+W32KBASEAPI PW32K_PDEV NTAPI W32kGetPrimaryPdev(VOID);
+W32KBASEAPI PW32K_PDEV NTAPI W32kGetDisplayPdev(_In_opt_ PCUNICODE_STRING Name);
+W32KBASEAPI VOID NTAPI W32kEngFlushSurface(_In_ SURFOBJ *Surface, _In_opt_ RECTL *Bounds);
+W32KBASEAPI BOOL NTAPI W32kEngSurfaceBitBlt(_Inout_ SURFOBJ *Target, _In_opt_ SURFOBJ *Source, _In_opt_ SURFOBJ *Mask, _In_opt_ CLIPOBJ *Clip, _In_opt_ XLATEOBJ *Xlate, _In_ RECTL *TargetRect, _In_opt_ POINTL *SourcePoint, _In_opt_ POINTL *MaskPoint, _In_opt_ BRUSHOBJ *Brush, _In_opt_ POINTL *BrushOrigin, _In_ ROP4 Rop4);
+W32KBASEAPI ULONG NTAPI W32kEngRop2ToRop3(_In_ ULONG Rop2);
+W32KBASEAPI BOOLEAN NTAPI W32kEngClipContains(_In_opt_ CLIPOBJ *Clip, _In_ LONG X, _In_ LONG Y);
+W32KBASEAPI BOOLEAN NTAPI W32kEngClipNext(_In_opt_ CLIPOBJ *Clip, _In_ const RECTL *Bounds, _In_ ULONG Direction, _Inout_ PULONG State, _Out_ PRECTL Rect);

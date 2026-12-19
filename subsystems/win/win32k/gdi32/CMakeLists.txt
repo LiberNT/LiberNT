@@ -1,0 +1,12 @@
+
+spec2def(gdi32.dll gdi32.spec ADD_IMPORTLIB)
+
+add_library(gdi32 MODULE
+    main.c
+    ${CMAKE_CURRENT_BINARY_DIR}/gdi32_stubs.c
+    ${CMAKE_CURRENT_BINARY_DIR}/gdi32.def)
+
+set_module_type(gdi32 win32dll UNICODE ENTRYPOINT DllMain 12)
+add_importlibs(gdi32 kernel32 ntdll)
+add_dependencies(gdi32 gdi32full win32u)
+add_cd_file(TARGET gdi32 DESTINATION reactos/system32 FOR all)

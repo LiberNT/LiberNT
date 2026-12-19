@@ -21,6 +21,7 @@ list(APPEND SOURCE
     MinimizeSizeMessage.c
     MinimizeZOrder.c
     CallWindowProc.c
+    CallbackException.c
     CallbackNesting.c
     ChangeDisplaySettingsReset.c
     CaptionMetrics.c
@@ -40,6 +41,7 @@ list(APPEND SOURCE
     CopyImage_Icon.c
     CursorDisplayChange.c
     CursorPresentation.c
+    CursorState.c
     CreateDialog.c
     CreateStructHook.c
     DesktopClassClone.c
@@ -90,12 +92,14 @@ list(APPEND SOURCE
     EditCreationTitle.c
     EnableScrollBar.c
     EnumDisplaySettings.c
+    FocusActivation.c
     ForegroundAfterClick.c
     ForegroundLockClick.c
     ForegroundAfterHide.c
     FindWindowExBadName.c
     ForegroundConsoleMessageBox.c
     ForegroundHideLaunch.c
+    ForegroundLaunch.c
     ForegroundRetake.c
     ForegroundRight.c
     ForegroundStartup.c

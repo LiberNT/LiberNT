@@ -64,6 +64,7 @@ WEAK ULONG64 __readgsqword(ULONG Offset) { return *(ULONG64 *)HostGs(Offset); }
 WEAK VOID __writegsbyte(ULONG Offset, UCHAR Data) { *HostGs(Offset) = Data; }
 WEAK VOID __writegsword(ULONG Offset, USHORT Data) { *(USHORT *)HostGs(Offset) = Data; }
 WEAK VOID __writegsdword(ULONG Offset, ULONG Data) { *(ULONG *)HostGs(Offset) = Data; }
+WEAK VOID __addgsdword(ULONG Offset, ULONG Data) { *(ULONG *)HostGs(Offset) += Data; }
 WEAK VOID __writegsqword(ULONG Offset, ULONG64 Data) { *(ULONG64 *)HostGs(Offset) = Data; }
 
 /* The shared user data page is where the headers say, for kernel and user code alike */

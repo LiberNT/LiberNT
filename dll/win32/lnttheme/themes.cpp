@@ -329,7 +329,10 @@ const PCWSTR SystemColorNames[COLOR_MENUBAR + 1] = {
 static void
 ReadSystemColorTable(BOOL Defaults, COLORREF *Colors)
 {
-    UserGetSysColorTable(Defaults, COLOR_MENUBAR + 1, Colors);
+    /* FIXME: the window manager keeps no default colour table; the defaults read as the current colours */
+    UNREFERENCED_PARAMETER(Defaults);
+    for (INT i = 0; i <= COLOR_MENUBAR; i++)
+        Colors[i] = GetSysColor(i);
 }
 
 void
@@ -341,13 +344,12 @@ SetSystemColors(const COLORREF *Colors, const COLORREF *Defaults)
 
     for (INT i = 0; i <= COLOR_MENUBAR; i++)
         Elements[i] = i;
-    ReadSystemColorTable(TRUE, Current);
-    if (memcmp(Current, Defaults, sizeof(Current)))
-        UserSetSysColorTable(TRUE, COLOR_MENUBAR + 1, Elements, Defaults);
+    /* FIXME: the window manager keeps no default colour table, so the theme's defaults are not handed over */
+    UNREFERENCED_PARAMETER(Defaults);
     ReadSystemColorTable(FALSE, Current);
     if (!memcmp(Current, Colors, sizeof(Current)))
         return;
-    UserSetSysColorTable(FALSE, COLOR_MENUBAR + 1, Elements, Colors);
+    SetSysColors(COLOR_MENUBAR + 1, Elements, Colors);
     if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Control Panel\\Colors", 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) !=
         ERROR_SUCCESS)
         return;

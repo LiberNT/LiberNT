@@ -1,47 +1,30 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     The system call stubs of the graphical subsystem's services
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 
 #include <syscalls.inc>
 
-#ifdef _M_ARM
+#define W32KSVC(Name, Args, Provider, Failure, Kind) STUB_U Name, Args
+
+#if defined(SYSCALLS_GNU_AS_STUBS)
 
     .text
     .set SyscallId, 0x1000
 
-#define SVC_(name, argcount) STUB_U name, argcount
-
-#include <w32ksvc32.h>
-
-#elif SYSCALLS_ARM64_STUBS || defined(_M_RISCV64)
-
-    .text
-    .set SyscallId, 0x1000
-
-#define SVC_(name, argcount) STUB_U name, argcount
-
-#include <w32ksvc64.h>
-
-#elif defined(_M_PPC)
-
-    .text
-    .set SyscallId, 0x1000
-
-#define SVC_(name, argcount) STUB_U name, argcount
-
-#include <w32ksvc32.h>
+#include <w32ksvc.h>
 
 #else
 
 .code
 
 SyscallId = HEX(1000)
-#define SVC_(name, argcount) STUB_U name, argcount
 
-#ifdef _M_AMD64
-#include <w32ksvc64.h>
-#else
-#include <w32ksvc32.h>
-#endif
+#include <w32ksvc.h>
 
-#if !SYSCALLS_ARM64_STUBS
+#ifndef _M_ARM64
     END
 #endif
 #endif

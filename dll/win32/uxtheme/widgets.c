@@ -317,7 +317,7 @@ UXTHEME_ApplySchemeColors(VOID)
     {
         for (INT i = 0; i < ARRAYSIZE(Elements); i++)
             Elements[i] = i;
-        UserSetSysColorTable(FALSE, ARRAYSIZE(Elements), Elements, Colors);
+        SetSysColors(ARRAYSIZE(Elements), Elements, Colors);
     }
     pCloseScheme(Scheme);
 }

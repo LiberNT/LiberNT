@@ -35,7 +35,6 @@ WINE_DEFAULT_DEBUG_CHANNEL(dcomp);
 #include "d3d11.h"
 #include "d2d1_1.h"
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 
 static const GUID IID_IDCompositionDevice_local =
     {0xc37ea93a, 0xe7aa, 0x450d, {0xb1, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3}};
@@ -1367,7 +1366,7 @@ static HRESULT dcomp_surface_publish(struct dcomp_surface *surface)
     req.ReadyEvent = (ULONGLONG)(ULONG_PTR)surface->release_events[idx];
 
     ResetEvent(surface->release_events[idx]);
-    status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+    status = (NTSTATUS)DwmKmDComposition((DWORD_PTR)&req);
     if (status < 0)
     {
         SetEvent(surface->release_events[idx]);
@@ -1443,7 +1442,7 @@ static ULONG STDMETHODCALLTYPE dcomp_surface_Release(IDCompositionSurface *iface
             req.StructSize = sizeof(req);
             req.Op = DWM_DCOMP_OP_SURFACE_DESTROY;
             req.SurfaceToken = surface->surface_token;
-            NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+            DwmKmDComposition((DWORD_PTR)&req);
             for (i = 0; i < 2; ++i)
                 if (surface->release_events[i])
                     WaitForSingleObject(surface->release_events[i], 2000);
@@ -1900,7 +1899,7 @@ static HRESULT dcomp_surface_create(struct dcomp_device *device, IUnknown *rende
     memset(&req, 0, sizeof(req));
     req.StructSize = sizeof(req);
     req.Op = DWM_DCOMP_OP_SURFACE_CREATE;
-    status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+    status = (NTSTATUS)DwmKmDComposition((DWORD_PTR)&req);
     if (status < 0)
     {
         hr = HRESULT_FROM_NT(status);
@@ -2688,7 +2687,7 @@ static ULONG STDMETHODCALLTYPE dcomp_target_Release(IDCompositionTarget *iface)
             req.StructSize = sizeof(req);
             req.Op = DWM_DCOMP_OP_UNBIND_TARGET;
             req.BindingId = target->binding_id;
-            NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+            DwmKmDComposition((DWORD_PTR)&req);
         }
         dcomp_device_release(target->device);
         free(target);
@@ -2905,7 +2904,7 @@ static HRESULT STDMETHODCALLTYPE dcomp_device_WaitForCommitCompletion(IDComposit
     req.ChannelId = channel_id;
     req.CommitId = commit_id;
     req.TimeoutMs = 5000;
-    status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+    status = (NTSTATUS)DwmKmDComposition((DWORD_PTR)&req);
     if (status == STATUS_DEVICE_NOT_READY)
         return S_OK;
     if (status == STATUS_TIMEOUT)
@@ -2957,7 +2956,7 @@ static HRESULT STDMETHODCALLTYPE dcomp_device_CreateTargetForHwnd(IDCompositionD
     req.Op = DWM_DCOMP_OP_BIND_TARGET;
     req.Window = (ULONGLONG)(ULONG_PTR)window;
     req.Flags = topmost ? 1u : 0u;
-    status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+    status = (NTSTATUS)DwmKmDComposition((DWORD_PTR)&req);
     if (status == STATUS_OBJECT_NAME_COLLISION)
         return DCOMPOSITION_ERROR_WINDOW_ALREADY_COMPOSED;
     if (status == STATUS_ACCESS_DENIED)
@@ -2971,7 +2970,7 @@ static HRESULT STDMETHODCALLTYPE dcomp_device_CreateTargetForHwnd(IDCompositionD
     if (!target)
     {
         req.Op = DWM_DCOMP_OP_UNBIND_TARGET;
-        NtUserCallOneParam((DWORD_PTR)&req, DWM_ROUTINE_DCOMP);
+        DwmKmDComposition((DWORD_PTR)&req);
         return E_OUTOFMEMORY;
     }
 

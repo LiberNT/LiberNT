@@ -1,0 +1,604 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     What the kernel side and the user-mode side of the graphical subsystem share
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+/*
+ * Nothing here is a Windows ABI: applications reach none of it. Both sides are
+ * built from this header, and W32K_CONTRACT_VERSION changes whenever any of it
+ * does, so a mismatched pair refuses to connect instead of misreading.
+ */
+#define W32K_CONTRACT_VERSION 0x00010000UL
+
+#define W32K_FIRST_SERVICE 0x1000
+
+/* The slots of PEB.KernelCallbackTable, in the order of Wine's ALL_USER32_CALLBACKS */
+typedef enum _W32K_CALLBACK
+{
+    W32kCallbackDispatchCallback,
+    W32kCallbackEnumDisplayMonitor,
+    W32kCallbackSendAsyncCallback,
+    W32kCallbackWinEventHook,
+    W32kCallbackWinProc,
+    W32kCallbackWindowsHook,
+    W32kCallbackCopyImage,
+    W32kCallbackDrawNonClientButton,
+    W32kCallbackDrawScrollBar,
+    W32kCallbackDrawText,
+    W32kCallbackFreeCachedClipboardData,
+    W32kCallbackImmProcessKey,
+    W32kCallbackImmTranslateMessage,
+    W32kCallbackInitBuiltinClasses,
+    W32kCallbackLoadDriver,
+    W32kCallbackLoadImage,
+    W32kCallbackLoadSysMenu,
+    W32kCallbackPostDDEMessage,
+    W32kCallbackRenderSynthesizedFormat,
+    W32kCallbackUnpackDDEMessage,
+    W32kCallbackDragDropEnter,
+    W32kCallbackDragDropLeave,
+    W32kCallbackDragDropDrag,
+    W32kCallbackDragDropDrop,
+    W32kCallbackDragDropPost,
+    W32kCallbackCount
+} W32K_CALLBACK;
+
+/* The client procedure arrays of NtUserInitializeClientPfnArrays: Wine's enum ntuser_client_procs */
+typedef enum _W32K_CLIENT_PROC
+{
+    W32kProcScrollBar,
+    W32kProcMessage,
+    W32kProcMenu,
+    W32kProcDesktop,
+    W32kProcDefWindow,
+    W32kProcIconTitle,
+    W32kProcUnknown,
+    W32kProcButton,
+    W32kProcCombo,
+    W32kProcComboLBox,
+    W32kProcDialog,
+    W32kProcEdit,
+    W32kProcListBox,
+    W32kProcMDIClient,
+    W32kProcStatic,
+    W32kProcIme,
+    W32kProcGhost,
+    W32kProcCount
+} W32K_CLIENT_PROC;
+
+#define W32K_CLIENT_WORKER_COUNT 11
+#define W32K_NO_CLIENT_PROC (-1)
+
+/* A window procedure as a class or window records it: a client address, or a builtin index in a WINPROC handle */
+#define W32K_WINPROC_HANDLE 0xFFFFUL
+#define W32K_BUILTIN_WINPROC(Index) ((ULONG_PTR)((Index) | (W32K_WINPROC_HANDLE << 16)))
+
+/* NtUserMessageCall types */
+#define W32K_MESSAGE_CALL_SCROLL_BAR_PROC 0x029a
+#define W32K_MESSAGE_CALL_POPUP_MENU_PROC 0x029c
+#define W32K_MESSAGE_CALL_DESKTOP_PROC 0x029d
+#define W32K_MESSAGE_CALL_DEF_WINDOW_PROC 0x029e
+#define W32K_MESSAGE_CALL_CALL_WINDOW_PROC 0x02ab
+#define W32K_MESSAGE_CALL_SEND_MESSAGE 0x02b1
+#define W32K_MESSAGE_CALL_SEND_MESSAGE_TIMEOUT 0x02b3
+#define W32K_MESSAGE_CALL_SEND_NOTIFY_MESSAGE 0x02b7
+#define W32K_MESSAGE_CALL_SEND_MESSAGE_CALLBACK 0x02b8
+#define W32K_MESSAGE_CALL_CLIPBOARD_PROC 0x0300
+#define W32K_MESSAGE_CALL_GET_DISPATCH_PARAMS 0x3001
+#define W32K_MESSAGE_CALL_SPY_GET_MSG_NAME 0x3002
+#define W32K_MESSAGE_CALL_SPY_ENTER 0x0303
+#define W32K_MESSAGE_CALL_SPY_EXIT 0x0304
+#define W32K_MESSAGE_CALL_IME_DRIVER 0x0305
+#define W32K_MESSAGE_CALL_SYSTEM_TRAY 0x0306
+#define W32K_MESSAGE_CALL_DRAG_DROP 0x0307
+#define W32K_MESSAGE_CALL_POST_DDE 0x0308
+#define W32K_MESSAGE_CALL_WINTAB_DRIVER 0x0309
+
+/* Wine's enum wm_char_mapping */
+#define W32K_WMCHAR_MAP_POSTMESSAGE 0
+#define W32K_WMCHAR_MAP_SENDMESSAGE 1
+#define W32K_WMCHAR_MAP_SENDMESSAGETIMEOUT 2
+#define W32K_WMCHAR_MAP_RECVMESSAGE 3
+#define W32K_WMCHAR_MAP_DISPATCHMESSAGE 4
+#define W32K_WMCHAR_MAP_CALLWINDOWPROC 5
+#define W32K_WMCHAR_MAP_ISDIALOGMESSAGE 6
+#define W32K_WMCHAR_MAP_NOMAPPING 7
+
+/* NtUserProcessConnect: what a process gets when it connects */
+typedef struct _W32K_CONNECT_INFO
+{
+    ULONG Version;
+    ULONG Flags;
+    ULONG SessionId;
+    ULONG Reserved;
+} W32K_CONNECT_INFO, *PW32K_CONNECT_INFO;
+
+/* NtUserInitialize: what csrss hands the session's window manager */
+typedef struct _W32K_SESSION_START
+{
+    ULONG Version;
+    ULONG Flags;
+    HANDLE PowerRequestEvent;
+    HANDLE MediaChangeEvent;
+} W32K_SESSION_START, *PW32K_SESSION_START;
+
+/* TEB.Win32ClientInfo starts with Wine's struct ntuser_thread_info; LiberNT's part follows at this offset */
+#define W32K_CLIENT_INFO_OFFSET 0x80
+
+typedef struct _W32K_CLIENT_INFO
+{
+    ULONG Version;
+    ULONG DesktopId;
+    ULONGLONG DesktopHeap;
+    ULONGLONG DesktopHeapSize;
+    ULONGLONG UserHandles;
+    ULONG DesktopInfoOffset;
+    ULONG Reserved;
+} W32K_CLIENT_INFO, *PW32K_CLIENT_INFO;
+
+C_ASSERT(sizeof(W32K_CLIENT_INFO) == 0x28);
+
+/* The first block of every desktop heap */
+typedef struct _W32K_DESKTOP_INFO
+{
+    ULONG DesktopWindow;
+    ULONG MessageWindow;
+    ULONG ShellWindow;
+    ULONG ShellListView;
+    ULONG ProgmanWindow;
+    ULONG TaskmanWindow;
+    ULONG ForegroundWindow;
+    ULONG Reserved;
+} W32K_DESKTOP_INFO, *PW32K_DESKTOP_INFO;
+C_ASSERT(W32K_CLIENT_INFO_OFFSET + sizeof(W32K_CLIENT_INFO) <= 62 * 4);
+
+/* Wine's struct win_proc_params: the CallWinProc callback block, and the result of a dispatch query */
+typedef struct _W32K_WIN_PROC_PARAMS
+{
+    ULONG_PTR Func;
+    HWND Window;
+    UINT Message;
+    WPARAM WParam;
+    LPARAM LParam;
+    BOOL Ansi;
+    BOOL AnsiDst;
+    ULONG Mapping;
+    UINT DpiContext;
+    ULONG_PTR ProcA;
+    ULONG_PTR ProcW;
+} W32K_WIN_PROC_PARAMS, *PW32K_WIN_PROC_PARAMS;
+
+/* Wine's struct send_message_timeout_params and send_message_callback_params */
+typedef struct _W32K_SEND_TIMEOUT_PARAMS
+{
+    UINT Flags;
+    UINT Timeout;
+    DWORD_PTR Result;
+} W32K_SEND_TIMEOUT_PARAMS, *PW32K_SEND_TIMEOUT_PARAMS;
+
+typedef struct _W32K_SEND_CALLBACK_PARAMS
+{
+    ULONG_PTR Callback;
+    ULONG_PTR Data;
+} W32K_SEND_CALLBACK_PARAMS, *PW32K_SEND_CALLBACK_PARAMS;
+
+/* Wine's struct send_async_params: the SendAsyncCallback callback block */
+typedef struct _W32K_SEND_ASYNC_PARAMS
+{
+    ULONG_PTR Callback;
+    HWND Window;
+    UINT Message;
+    ULONG_PTR Data;
+    LRESULT Result;
+} W32K_SEND_ASYNC_PARAMS, *PW32K_SEND_ASYNC_PARAMS;
+
+/* Wine's USERTHREADSTATECLASS: the classes of NtUserGetThreadState */
+typedef enum _W32K_THREAD_STATE_CLASS
+{
+    W32kThreadStateFocusWindow,
+    W32kThreadStateActiveWindow,
+    W32kThreadStateCaptureWindow,
+    W32kThreadStateDefaultImeWindow,
+    W32kThreadStateDefaultInputContext,
+    W32kThreadStateInputState,
+    W32kThreadStateCursor,
+    W32kThreadStateExtraInfo,
+    W32kThreadStateInSendMessage,
+    W32kThreadStateMessageTime,
+    W32kThreadStateIsForeground
+} W32K_THREAD_STATE_CLASS;
+
+/* Wine's struct load_image_params: the LoadImage callback block */
+typedef struct _W32K_LOAD_IMAGE_PARAMS
+{
+    HINSTANCE Instance;
+    const WCHAR *Name;
+    UINT Type;
+    INT Width;
+    INT Height;
+    UINT Flags;
+} W32K_LOAD_IMAGE_PARAMS, *PW32K_LOAD_IMAGE_PARAMS;
+
+/* Wine's struct enum_display_monitor_params: the EnumDisplayMonitors callback block */
+typedef struct _W32K_ENUM_MONITOR_PARAMS
+{
+    ULONG_PTR Proc;
+    HANDLE Monitor;
+    HDC Dc;
+    RECT Rect;
+    LPARAM LParam;
+} W32K_ENUM_MONITOR_PARAMS, *PW32K_ENUM_MONITOR_PARAMS;
+
+/* Wine's struct client_menu_name */
+typedef struct _W32K_CLIENT_MENU_NAME
+{
+    PCHAR NameA;
+    PWCHAR NameW;
+    PUNICODE_STRING NameUS;
+} W32K_CLIENT_MENU_NAME, *PW32K_CLIENT_MENU_NAME;
+
+/* Wine's struct ntuser_thread_info, at the start of TEB.Win32ClientInfo */
+typedef struct _W32K_THREAD_INFO
+{
+    ULONGLONG DriverData;
+    DWORD MessageTime;
+    DWORD MessagePos;
+    ULONGLONG MessageExtra;
+    ULONG MessageSourceDeviceType;
+    ULONG MessageSourceOriginId;
+    WORD RecursionCount;
+    UINT ReceiveFlags;
+    UINT TopWindow;
+    UINT MessageWindow;
+    UINT DpiContext;
+    UINT DefaultImc;
+    ULONGLONG ClientImm;
+    ULONGLONG WmCharData;
+} W32K_THREAD_INFO, *PW32K_THREAD_INFO;
+
+C_ASSERT(sizeof(W32K_THREAD_INFO) == 0x48);
+C_ASSERT(sizeof(W32K_THREAD_INFO) <= W32K_CLIENT_INFO_OFFSET);
+
+/*
+ * The session's USER handle table as every GUI process sees it, read-only. An
+ * object with a client view has it at HeapOffset in the heap of desktop
+ * DesktopId; HeapOffset is 0 when it has none.
+ */
+#define W32K_USER_MAX_HANDLE_COUNT 0x10000
+
+typedef struct _W32K_USER_HANDLE_ENTRY
+{
+    ULONG HeapOffset;
+    ULONG OwnerThreadId;
+    ULONG OwnerProcessId;
+    USHORT DesktopId;
+    USHORT Unique;
+    UCHAR Type;
+    UCHAR Flags;
+    USHORT Reserved;
+} W32K_USER_HANDLE_ENTRY, *PW32K_USER_HANDLE_ENTRY;
+
+C_ASSERT(sizeof(W32K_USER_HANDLE_ENTRY) == 20);
+
+#define W32K_USER_HANDLE_DESTROYED 0x01
+
+/* The Type of a window entry */
+#define W32K_USER_TYPE_WINDOW 1
+
+/* The cursor data user32 passes to NtUserSetCursorIconData */
+typedef struct _W32K_CURSOR_FRAME
+{
+    UINT Width;
+    UINT Height;
+    HBITMAP Color;
+    HBITMAP Alpha;
+    HBITMAP Mask;
+    POINT Hotspot;
+} W32K_CURSOR_FRAME, *PW32K_CURSOR_FRAME;
+
+typedef struct _W32K_CURSOR_DESC
+{
+    UINT Flags;
+    UINT NumSteps;
+    UINT NumFrames;
+    UINT Delay;
+    PW32K_CURSOR_FRAME Frames;
+    DWORD *FrameSeq;
+    DWORD *FrameRates;
+    HANDLE Rsrc;
+} W32K_CURSOR_DESC, *PW32K_CURSOR_DESC;
+
+/*
+ * The session's system parameters every GUI process reads: the metrics
+ * GetSystemMetrics returns at the system DPI, the system colours with their
+ * brushes and pens, and the screen geometry. The kernel writes them under the
+ * user lock; each value is read on its own.
+ */
+#define W32K_SYSTEM_METRIC_COUNT 100
+#define W32K_SYSTEM_COLOR_COUNT 31
+#define W32K_MAX_MONITORS 16
+
+#define W32K_MONITOR_PRIMARY 0x00000001
+
+/* A monitor as every process reads it: the HMONITOR, its rectangles in virtual screen coordinates and its GDI device */
+typedef struct _W32K_MONITOR_VIEW
+{
+    ULONG Handle;
+    ULONG Flags;
+    RECT Monitor;
+    RECT Work;
+    ULONG Dpi;
+    ULONG Reserved;
+    WCHAR Device[32];
+} W32K_MONITOR_VIEW, *PW32K_MONITOR_VIEW;
+C_ASSERT(sizeof(W32K_MONITOR_VIEW) == 112);
+
+#define W32K_NO_MONITOR ((ULONG)~0UL)
+#define W32K_MONITOR_DEFAULT_PRIMARY 0x00000001
+#define W32K_MONITOR_DEFAULT_NEAREST 0x00000002
+
+/* MonitorFromRect: the largest intersection, else the primary or the nearest monitor as the MONITOR_DEFAULTTO* flags ask */
+FORCEINLINE
+ULONG
+W32kPickMonitor(
+    _In_reads_(Count) const W32K_MONITOR_VIEW *Views,
+    _In_ ULONG Count,
+    _In_ const RECT *Rect,
+    _In_ ULONG Flags)
+{
+    ULONG Found = W32K_NO_MONITOR, Nearest = W32K_NO_MONITOR, Primary = W32K_NO_MONITOR;
+    ULONGLONG MaxArea = 0, MinDistance = ~(ULONGLONG)0, Area, Dx, Dy;
+    RECT Probe = *Rect;
+    LONG Left, Top, Right, Bottom;
+    ULONG Index;
+
+    if (Probe.right <= Probe.left || Probe.bottom <= Probe.top)
+    {
+        Probe.right = Probe.left + 1;
+        Probe.bottom = Probe.top + 1;
+    }
+    for (Index = 0; Index < Count; Index++)
+    {
+        const RECT *Bounds = &Views[Index].Monitor;
+
+        Left = max(Bounds->left, Probe.left);
+        Top = max(Bounds->top, Probe.top);
+        Right = min(Bounds->right, Probe.right);
+        Bottom = min(Bounds->bottom, Probe.bottom);
+        if (Left < Right && Top < Bottom)
+        {
+            Area = (ULONGLONG)((LONGLONG)Right - Left) * (ULONGLONG)((LONGLONG)Bottom - Top);
+            if (Area > MaxArea)
+            {
+                MaxArea = Area;
+                Found = Index;
+            }
+        }
+        if (Found == W32K_NO_MONITOR && (Flags & W32K_MONITOR_DEFAULT_NEAREST))
+        {
+            if (Probe.right <= Bounds->left)
+                Dx = (ULONGLONG)((LONGLONG)Bounds->left - Probe.right);
+            else if (Bounds->right <= Probe.left)
+                Dx = (ULONGLONG)((LONGLONG)Probe.left - Bounds->right);
+            else
+                Dx = 0;
+            if (Probe.bottom <= Bounds->top)
+                Dy = (ULONGLONG)((LONGLONG)Bounds->top - Probe.bottom);
+            else if (Bounds->bottom <= Probe.top)
+                Dy = (ULONGLONG)((LONGLONG)Probe.top - Bounds->bottom);
+            else
+                Dy = 0;
+            if (Dx * Dx + Dy * Dy < MinDistance)
+            {
+                MinDistance = Dx * Dx + Dy * Dy;
+                Nearest = Index;
+            }
+        }
+        if (Found == W32K_NO_MONITOR && (Flags & W32K_MONITOR_DEFAULT_PRIMARY) && (Views[Index].Flags & W32K_MONITOR_PRIMARY))
+            Primary = Index;
+    }
+    if (Found != W32K_NO_MONITOR)
+        return Found;
+    if (Primary != W32K_NO_MONITOR)
+        return Primary;
+    return Nearest;
+}
+
+typedef struct _W32K_USER_SYSTEM_INFO
+{
+    LONG Metrics[W32K_SYSTEM_METRIC_COUNT];
+    ULONG Colors[W32K_SYSTEM_COLOR_COUNT];
+    ULONG Reserved;
+    ULONG64 ColorBrushes[W32K_SYSTEM_COLOR_COUNT];
+    ULONG64 ColorPens[W32K_SYSTEM_COLOR_COUNT];
+    ULONG SystemDpi;
+    ULONG MonitorCount;
+    RECT PrimaryMonitor;
+    RECT VirtualScreen;
+    RECT WorkArea;
+    LONG RemoteSession;
+    LONG ShuttingDown;
+    LONG RemoteControl;
+    LONG CaretBlinkingEnabled;
+    LONG ConvertibleSlateMode;
+    LONG SystemDocked;
+    W32K_MONITOR_VIEW Monitors[W32K_MAX_MONITORS];
+} W32K_USER_SYSTEM_INFO, *PW32K_USER_SYSTEM_INFO;
+
+typedef struct _W32K_USER_SHARED_MEMORY
+{
+    W32K_USER_HANDLE_ENTRY Handles[W32K_USER_MAX_HANDLE_COUNT];
+    W32K_USER_SYSTEM_INFO System;
+} W32K_USER_SHARED_MEMORY, *PW32K_USER_SHARED_MEMORY;
+
+/*
+ * Client views: the part of a class or window every process on its desktop
+ * reads from the desktop heap. The kernel writes them; the extra bytes follow
+ * the view. Handles are stored as their 32-bit values, pointers of the owning
+ * process as 64-bit values.
+ */
+typedef struct _W32K_CLASS_VIEW
+{
+    ULONG Style;
+    USHORT Atom;
+    USHORT Flags;
+    LONG ProcIndex;
+    ULONG Reserved;
+    LONG ClassExtra;
+    LONG WindowExtra;
+    ULONGLONG Instance;
+    ULONGLONG WindowProc;
+    ULONGLONG MenuNameA;
+    ULONGLONG MenuNameW;
+    ULONG Icon;
+    ULONG IconSmall;
+    ULONG Cursor;
+    ULONG Fnid;
+    ULONGLONG Background;
+} W32K_CLASS_VIEW, *PW32K_CLASS_VIEW;
+
+#define W32K_CLASS_LOCAL 0x0001
+#define W32K_CLASS_BUILTIN 0x0002
+#define W32K_CLASS_ANSI 0x0004
+
+typedef struct _W32K_WINDOW_VIEW
+{
+    ULONG Style;
+    ULONG ExStyle;
+    ULONG Flags;
+    ULONG ClassOffset;
+    ULONGLONG Instance;
+    ULONGLONG WindowProc;
+    ULONGLONG UserData;
+    ULONGLONG Id;
+    ULONGLONG DialogInfo;
+    ULONGLONG MDIClientInfo;
+    ULONG Parent;
+    ULONG Owner;
+    ULONG FirstChild;
+    ULONG LastChild;
+    ULONG Next;
+    ULONG Previous;
+    ULONG LastActivePopup;
+    ULONG InputContext;
+    RECT WindowRect;
+    RECT ClientRect;
+    RECT ScreenWindowRect;
+    RECT ScreenClientRect;
+    ULONG TextLength;
+    ULONG Dpi;
+    ULONG DpiContext;
+    LONG WindowExtra;
+    LONG ProcIndex;
+    ULONG Fnid;
+    ULONG Reserved;
+} W32K_WINDOW_VIEW, *PW32K_WINDOW_VIEW;
+
+#define W32K_WINDOW_UNICODE 0x00000001UL
+#define W32K_WINDOW_DESTROYING 0x00000002UL
+#define W32K_WINDOW_SERVER_PROC 0x00000004UL
+#define W32K_WINDOW_DESKTOP 0x00000008UL
+#define W32K_WINDOW_MESSAGE 0x00000010UL
+
+/* USER handles: index in the low word, reuse count in the high word */
+#define W32K_USER_HANDLE_INDEX(Handle) ((ULONG)((ULONG_PTR)(Handle) & 0xFFFF))
+#define W32K_USER_HANDLE_UNIQUE(Handle) ((USHORT)(((ULONG_PTR)(Handle) >> 16) & 0xFFFF))
+#define W32K_MAKE_USER_HANDLE(Index, Unique) \
+    ((HANDLE)(ULONG_PTR)(((ULONG)(Unique) << 16) | ((ULONG)(Index) & 0xFFFF)))
+
+/*
+ * GDI handles: index in the low word, the object type in bits 16 to 22, the
+ * stock flag in bit 23 and the reuse count in the high byte. The type values
+ * are the ones GetObjectType answers from.
+ */
+#define W32K_GDI_HANDLE_INDEX(Handle) ((ULONG)((ULONG_PTR)(Handle) & 0xFFFF))
+#define W32K_GDI_HANDLE_TYPE(Handle) ((ULONG)(((ULONG_PTR)(Handle) >> 16) & 0x7F))
+#define W32K_GDI_HANDLE_STOCK 0x00800000UL
+#define W32K_GDI_HANDLE_UNIQUE(Handle) ((UCHAR)(((ULONG_PTR)(Handle) >> 24) & 0xFF))
+#define W32K_MAKE_GDI_HANDLE(Index, Type, Unique) \
+    ((HANDLE)(ULONG_PTR)(((ULONG)(UCHAR)(Unique) << 24) | (((ULONG)(Type) & 0x7F) << 16) | ((ULONG)(Index) & 0xFFFF)))
+
+#define W32K_GDI_MAX_HANDLE_COUNT 0x10000
+#define W32K_GDI_FIRST_STOCK_HANDLE 32
+#define W32K_GDI_STOCK_COUNT 25
+#define W32K_GDI_OWNER_PROCESS(Owner) ((USHORT)((Owner) & 0xFFFF))
+
+typedef struct _W32K_GDI_HANDLE_ENTRY
+{
+    ULONGLONG Object;
+    ULONG Owner;
+    USHORT Unique;
+    UCHAR Type;
+    UCHAR Flags;
+    ULONGLONG UserPointer;
+} W32K_GDI_HANDLE_ENTRY, *PW32K_GDI_HANDLE_ENTRY;
+
+/* The attributes of a DC in the memory of its owner process, which gdi32 reads and writes directly */
+typedef struct _W32K_DC_ATTR
+{
+    ULONG Hdc;
+    LONG Disabled;
+    LONG SaveLevel;
+    ULONG BackgroundColor;
+    ULONG BrushColor;
+    ULONG PenColor;
+    ULONG TextColor;
+    POINT CurrentPosition;
+    LONG GraphicsMode;
+    LONG ArcDirection;
+    ULONG Layout;
+    USHORT TextAlign;
+    USHORT BackgroundMode;
+    USHORT PolyFillMode;
+    USHORT Rop2;
+    USHORT RelAbsMode;
+    USHORT StretchBltMode;
+    LONG MapMode;
+    LONG CharExtra;
+    ULONG MapperFlags;
+    RECT VisRect;
+    ULONG MiterLimit;
+    POINT BrushOrigin;
+    POINT WindowOrigin;
+    SIZE WindowExtent;
+    POINT ViewportOrigin;
+    SIZE ViewportExtent;
+    SIZE VirtualResolution;
+    SIZE VirtualSize;
+    ULONG FontCodePage;
+    RECTL EmfBounds;
+    ULONGLONG Emf;
+    ULONGLONG AbortProc;
+    ULONGLONG Print;
+} W32K_DC_ATTR, *PW32K_DC_ATTR;
+
+typedef struct _W32K_GDI_SHARED_MEMORY
+{
+    W32K_GDI_HANDLE_ENTRY Handles[W32K_GDI_MAX_HANDLE_COUNT];
+    ULONG DisplaySettingsUniqueness;
+    ULONG AdapterPopulationUniqueness;
+} W32K_GDI_SHARED_MEMORY, *PW32K_GDI_SHARED_MEMORY;
+
+typedef enum _W32K_GDI_TYPE
+{
+    W32kGdiTypeNone = 0x00,
+    W32kGdiTypeDc = 0x01,
+    W32kGdiTypeRegion = 0x04,
+    W32kGdiTypeSurface = 0x05,
+    W32kGdiTypePalette = 0x08,
+    W32kGdiTypeBitmap = 0x09,
+    W32kGdiTypeFont = 0x0A,
+    W32kGdiTypeBrush = 0x10,
+    W32kGdiTypeEnhMetaDc = 0x21,
+    W32kGdiTypeMetafile = 0x26,
+    W32kGdiTypePen = 0x30,
+    W32kGdiTypeMemoryDc = 0x41,
+    W32kGdiTypeEnhMetafile = 0x46,
+    W32kGdiTypeExtPen = 0x50,
+    W32kGdiTypeMetaDc = 0x66,
+    W32kGdiTypeMax = 0x7F
+} W32K_GDI_TYPE;

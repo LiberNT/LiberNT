@@ -1,0 +1,829 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Font system services
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "fontp.h"
+
+#define W32K_FONT_PATH_CHARS 0x8000
+
+static
+PVOID
+W32kFontCaptureIn(
+    _In_reads_bytes_opt_(Size) const VOID *Source,
+    _In_ SIZE_T Size,
+    _In_ ULONG Alignment)
+{
+    PVOID Copy;
+
+    if (Source == NULL || Size == 0)
+        return NULL;
+    Copy = W32kFontAlloc(Size, TRUE);
+    if (Copy == NULL)
+        return NULL;
+    _SEH2_TRY
+    {
+        ProbeForRead(Source, Size, Alignment);
+        RtlCopyMemory(Copy, Source, Size);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kFontFree(Copy);
+        Copy = NULL;
+    }
+    _SEH2_END;
+    return Copy;
+}
+
+static
+BOOLEAN
+W32kFontCopyOut(
+    _Out_writes_bytes_opt_(Size) PVOID Target,
+    _In_reads_bytes_(Size) const VOID *Source,
+    _In_ SIZE_T Size,
+    _In_ ULONG Alignment)
+{
+    BOOLEAN Copied = TRUE;
+
+    if (Target == NULL || Size == 0)
+        return TRUE;
+    _SEH2_TRY
+    {
+        ProbeForWrite(Target, Size, Alignment);
+        RtlCopyMemory(Target, Source, Size);
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Copied = FALSE;
+    }
+    _SEH2_END;
+    return Copied;
+}
+
+static
+BOOLEAN
+W32kFontArraySize(
+    _In_ SIZE_T Count,
+    _In_ SIZE_T Element,
+    _Out_ SIZE_T *Size)
+{
+    if (Element != 0 && Count > MAXULONG / Element)
+        return FALSE;
+    *Size = Count * Element;
+    return TRUE;
+}
+
+static
+PVOID
+W32kFontOutputBuffer(
+    _In_opt_ PVOID UserBuffer,
+    _In_ SIZE_T Size)
+{
+    if (UserBuffer == NULL || Size == 0)
+        return NULL;
+    return W32kFontAlloc(Size, TRUE);
+}
+
+BOOL
+APIENTRY
+NtGdiGetTextMetricsW(
+    _In_ HDC Handle,
+    _Out_ TEXTMETRICW *Metrics,
+    _In_ ULONG Flags)
+{
+    TEXTMETRICW Captured;
+    BOOL Result;
+
+    if (Metrics == NULL)
+        return FALSE;
+    RtlZeroMemory(&Captured, sizeof(Captured));
+    Result = GreGetTextMetricsW(Handle, &Captured, Flags);
+    if (Result && !W32kFontCopyOut(Metrics, &Captured, sizeof(Captured), sizeof(ULONG)))
+        return FALSE;
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiGetTextExtentExW(
+    _In_ HDC Handle,
+    _In_reads_opt_(Count) const WCHAR *String,
+    _In_ INT Count,
+    _In_ INT MaxExtent,
+    _Out_opt_ INT *Fit,
+    _Out_writes_opt_(Count) INT *Dx,
+    _Out_ SIZE *Size,
+    _In_ UINT Flags)
+{
+    WCHAR *Captured = NULL;
+    INT *CapturedDx = NULL;
+    SIZE CapturedSize = { 0, 0 };
+    INT CapturedFit = 0;
+    SIZE_T Bytes;
+    BOOL Result;
+
+    if (Count < 0 || Size == NULL || !W32kFontArraySize(Count, sizeof(INT), &Bytes))
+        return FALSE;
+    if (Count != 0)
+    {
+        if (String == NULL)
+            return FALSE;
+        Captured = W32kFontCaptureIn(String, Count * sizeof(WCHAR), sizeof(WCHAR));
+        if (Captured == NULL)
+            return FALSE;
+        CapturedDx = W32kFontOutputBuffer(Dx, Bytes);
+        if (Dx != NULL && CapturedDx == NULL)
+        {
+            W32kFontFree(Captured);
+            return FALSE;
+        }
+    }
+    Result = GreGetTextExtentExW(Handle, Captured, Count, MaxExtent, Fit != NULL ? &CapturedFit : NULL,
+                                 CapturedDx, &CapturedSize, Flags);
+    if (Result)
+    {
+        Result = W32kFontCopyOut(Size, &CapturedSize, sizeof(CapturedSize), sizeof(ULONG)) &&
+                 W32kFontCopyOut(Fit, &CapturedFit, sizeof(CapturedFit), sizeof(ULONG)) &&
+                 (CapturedDx == NULL || W32kFontCopyOut(Dx, CapturedDx, Bytes, sizeof(ULONG)));
+    }
+    W32kFontFree(CapturedDx);
+    W32kFontFree(Captured);
+    return Result;
+}
+
+INT
+APIENTRY
+NtGdiGetTextFaceW(
+    _In_ HDC Handle,
+    _In_ INT Count,
+    _Out_writes_to_opt_(Count, return) WCHAR *Name,
+    _In_ BOOL AliasName)
+{
+    WCHAR *Captured = NULL;
+    INT Result;
+
+    if (Name != NULL)
+    {
+        if (Count <= 0)
+            return 0;
+        Captured = W32kFontAlloc((SIZE_T)Count * sizeof(WCHAR), TRUE);
+        if (Captured == NULL)
+            return 0;
+    }
+    Result = GreGetTextFaceW(Handle, Count, Captured, AliasName);
+    if (Captured != NULL && Result > 0 &&
+        !W32kFontCopyOut(Name, Captured, (SIZE_T)min(Result, Count) * sizeof(WCHAR), sizeof(WCHAR)))
+        Result = 0;
+    W32kFontFree(Captured);
+    return Result;
+}
+
+UINT
+APIENTRY
+NtGdiGetTextCharsetInfo(
+    _In_ HDC Handle,
+    _Out_opt_ FONTSIGNATURE *Signature,
+    _In_ DWORD Flags)
+{
+    FONTSIGNATURE Captured;
+    UINT Result;
+
+    RtlZeroMemory(&Captured, sizeof(Captured));
+    Result = GreGetTextCharsetInfo(Handle, Signature != NULL ? &Captured : NULL, Flags);
+    if (Signature != NULL && !W32kFontCopyOut(Signature, &Captured, sizeof(Captured), sizeof(ULONG)))
+        return DEFAULT_CHARSET;
+    return Result;
+}
+
+static
+BOOLEAN
+W32kFontWidthRange(
+    _In_ UINT First,
+    _In_ UINT Last,
+    _In_opt_ const WCHAR *Chars,
+    _In_ SIZE_T Element,
+    _Out_ UINT *Count,
+    _Out_ SIZE_T *Bytes)
+{
+    if (Chars != NULL)
+        *Count = Last;
+    else if (Last < First || Last - First == MAXUINT)
+        return FALSE;
+    else
+        *Count = Last - First + 1;
+    return *Count != 0 && W32kFontArraySize(*Count, Element, Bytes);
+}
+
+BOOL
+APIENTRY
+NtGdiGetCharWidthW(
+    _In_ HDC Handle,
+    _In_ UINT First,
+    _In_ UINT Last,
+    _In_reads_opt_(Last) WCHAR *Chars,
+    _In_ ULONG Flags,
+    _Out_ PVOID Buffer)
+{
+    WCHAR *CapturedChars = NULL;
+    PVOID Captured;
+    SIZE_T Bytes;
+    UINT Count;
+    BOOL Result;
+
+    C_ASSERT(sizeof(INT) == sizeof(FLOAT));
+    if (Buffer == NULL || !W32kFontWidthRange(First, Last, Chars, sizeof(INT), &Count, &Bytes))
+        return FALSE;
+    if (Chars != NULL)
+    {
+        CapturedChars = W32kFontCaptureIn(Chars, (SIZE_T)Count * sizeof(WCHAR), sizeof(WCHAR));
+        if (CapturedChars == NULL)
+            return FALSE;
+    }
+    Captured = W32kFontAlloc(Bytes, TRUE);
+    if (Captured == NULL)
+    {
+        W32kFontFree(CapturedChars);
+        return FALSE;
+    }
+    Result = GreGetCharWidthW(Handle, First, Last, CapturedChars, Flags, Captured);
+    if (Result)
+        Result = W32kFontCopyOut(Buffer, Captured, Bytes, sizeof(ULONG));
+    W32kFontFree(Captured);
+    W32kFontFree(CapturedChars);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiGetCharABCWidthsW(
+    _In_ HDC Handle,
+    _In_ UINT First,
+    _In_ UINT Last,
+    _In_reads_opt_(Last) WCHAR *Chars,
+    _In_ ULONG Flags,
+    _Out_ PVOID Buffer)
+{
+    WCHAR *CapturedChars = NULL;
+    PVOID Captured;
+    SIZE_T Bytes;
+    UINT Count;
+    BOOL Result;
+
+    C_ASSERT(sizeof(ABC) == sizeof(ABCFLOAT));
+    if (Buffer == NULL || !W32kFontWidthRange(First, Last, Chars, sizeof(ABC), &Count, &Bytes))
+        return FALSE;
+    if (Chars != NULL)
+    {
+        CapturedChars = W32kFontCaptureIn(Chars, (SIZE_T)Count * sizeof(WCHAR), sizeof(WCHAR));
+        if (CapturedChars == NULL)
+            return FALSE;
+    }
+    Captured = W32kFontAlloc(Bytes, TRUE);
+    if (Captured == NULL)
+    {
+        W32kFontFree(CapturedChars);
+        return FALSE;
+    }
+    Result = GreGetCharABCWidthsW(Handle, First, Last, CapturedChars, Flags, Captured);
+    if (Result)
+        Result = W32kFontCopyOut(Buffer, Captured, Bytes, sizeof(ULONG));
+    W32kFontFree(Captured);
+    W32kFontFree(CapturedChars);
+    return Result;
+}
+
+DWORD
+APIENTRY
+NtGdiGetGlyphIndicesW(
+    _In_ HDC Handle,
+    _In_reads_opt_(Count) const WCHAR *String,
+    _In_ INT Count,
+    _Out_writes_opt_(Count) WORD *Indices,
+    _In_ DWORD Flags)
+{
+    WCHAR *Captured;
+    WORD *CapturedIndices;
+    DWORD Result;
+
+    if (Count < 0 || String == NULL || Indices == NULL)
+        return GDI_ERROR;
+    if (Count == 0)
+        return GreGetGlyphIndicesW(Handle, NULL, 0, NULL, Flags);
+    Captured = W32kFontCaptureIn(String, (SIZE_T)Count * sizeof(WCHAR), sizeof(WCHAR));
+    if (Captured == NULL)
+        return GDI_ERROR;
+    CapturedIndices = W32kFontAlloc((SIZE_T)Count * sizeof(WORD), TRUE);
+    if (CapturedIndices == NULL)
+    {
+        W32kFontFree(Captured);
+        return GDI_ERROR;
+    }
+    Result = GreGetGlyphIndicesW(Handle, Captured, Count, CapturedIndices, Flags);
+    if (Result != GDI_ERROR && !W32kFontCopyOut(Indices, CapturedIndices, (SIZE_T)Count * sizeof(WORD), sizeof(WORD)))
+        Result = GDI_ERROR;
+    W32kFontFree(CapturedIndices);
+    W32kFontFree(Captured);
+    return Result;
+}
+
+UINT
+APIENTRY
+NtGdiGetOutlineTextMetricsInternalW(
+    _In_ HDC Handle,
+    _In_ UINT Size,
+    _Out_writes_bytes_opt_(Size) OUTLINETEXTMETRICW *Metrics,
+    _In_ ULONG Options)
+{
+    OUTLINETEXTMETRICW *Captured;
+    UINT Result;
+
+    if (Metrics == NULL)
+        return GreGetOutlineTextMetricsInternalW(Handle, 0, NULL, Options);
+    if (Size == 0)
+        return 0;
+    Captured = W32kFontAlloc(max(Size, sizeof(*Captured)), TRUE);
+    if (Captured == NULL)
+        return 0;
+    Result = GreGetOutlineTextMetricsInternalW(Handle, Size, Captured, Options);
+    if (Result != 0 && !W32kFontCopyOut(Metrics, Captured, min(Result, Size), sizeof(ULONG)))
+        Result = 0;
+    W32kFontFree(Captured);
+    return Result;
+}
+
+DWORD
+APIENTRY
+NtGdiGetFontData(
+    _In_ HDC Handle,
+    _In_ DWORD Table,
+    _In_ DWORD Offset,
+    _Out_writes_bytes_to_opt_(Length, return) PVOID Buffer,
+    _In_ DWORD Length)
+{
+    PVOID Captured;
+    DWORD Result;
+
+    if (Buffer == NULL || Length == 0)
+        return GreGetFontData(Handle, Table, Offset, NULL, 0);
+    Captured = W32kFontAlloc(Length, TRUE);
+    if (Captured == NULL)
+        return GDI_ERROR;
+    Result = GreGetFontData(Handle, Table, Offset, Captured, Length);
+    if (Result != GDI_ERROR && !W32kFontCopyOut(Buffer, Captured, min(Result, Length), 1))
+        Result = GDI_ERROR;
+    W32kFontFree(Captured);
+    return Result;
+}
+
+DWORD
+APIENTRY
+NtGdiGetKerningPairs(
+    _In_ HDC Handle,
+    _In_ DWORD Count,
+    _Out_writes_to_opt_(Count, return) KERNINGPAIR *Pairs)
+{
+    KERNINGPAIR *Captured;
+    SIZE_T Bytes;
+    DWORD Result;
+
+    if (Pairs == NULL || Count == 0)
+        return GreGetKerningPairs(Handle, 0, NULL);
+    if (!W32kFontArraySize(Count, sizeof(KERNINGPAIR), &Bytes))
+        return 0;
+    Captured = W32kFontAlloc(Bytes, TRUE);
+    if (Captured == NULL)
+        return 0;
+    Result = GreGetKerningPairs(Handle, Count, Captured);
+    if (Result != 0 && !W32kFontCopyOut(Pairs, Captured, (SIZE_T)min(Result, Count) * sizeof(KERNINGPAIR), sizeof(ULONG)))
+        Result = 0;
+    W32kFontFree(Captured);
+    return Result;
+}
+
+DWORD
+APIENTRY
+NtGdiGetGlyphOutline(
+    _In_ HDC Handle,
+    _In_ UINT Char,
+    _In_ UINT Format,
+    _Out_ GLYPHMETRICS *Metrics,
+    _In_ DWORD Size,
+    _Out_writes_bytes_opt_(Size) PVOID Buffer,
+    _In_opt_ const MAT2 *Transform,
+    _In_ BOOL IgnoreRotation)
+{
+    GLYPHMETRICS CapturedMetrics;
+    MAT2 CapturedTransform;
+    PVOID Captured = NULL;
+    DWORD Result;
+
+    if (Transform != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(Transform, sizeof(*Transform), sizeof(ULONG));
+            CapturedTransform = *Transform;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return GDI_ERROR);
+        }
+        _SEH2_END;
+    }
+    if (Buffer != NULL && Size != 0)
+    {
+        Captured = W32kFontAlloc(Size, TRUE);
+        if (Captured == NULL)
+            return GDI_ERROR;
+    }
+    RtlZeroMemory(&CapturedMetrics, sizeof(CapturedMetrics));
+    Result = GreGetGlyphOutline(Handle, Char, Format, &CapturedMetrics, Captured != NULL ? Size : 0, Captured,
+                                Transform != NULL ? &CapturedTransform : NULL, IgnoreRotation);
+    if (Result != GDI_ERROR)
+    {
+        if (!W32kFontCopyOut(Metrics, &CapturedMetrics, sizeof(CapturedMetrics), sizeof(ULONG)) ||
+            (Captured != NULL && !W32kFontCopyOut(Buffer, Captured, min(Result, Size), 1)))
+            Result = GDI_ERROR;
+    }
+    W32kFontFree(Captured);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiGetRealizationInfo(
+    _In_ HDC Handle,
+    _Inout_ struct font_realization_info *Info)
+{
+    struct font_realization_info Captured;
+    BOOL Result;
+
+    RtlZeroMemory(&Captured, sizeof(Captured));
+    _SEH2_TRY
+    {
+        ProbeForWrite(Info, FIELD_OFFSET(struct font_realization_info, file_count), sizeof(ULONG));
+        Captured.size = Info->size;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    if (Captured.size != sizeof(Captured) && Captured.size != FIELD_OFFSET(struct font_realization_info, file_count))
+        return FALSE;
+    Result = GreGetRealizationInfo(Handle, &Captured);
+    if (Result && !W32kFontCopyOut(Info, &Captured, Captured.size, sizeof(ULONG)))
+        return FALSE;
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiGetCharWidthInfo(
+    _In_ HDC Handle,
+    _Out_ struct char_width_info *Info)
+{
+    struct char_width_info Captured;
+    BOOL Result;
+
+    RtlZeroMemory(&Captured, sizeof(Captured));
+    Result = GreGetCharWidthInfo(Handle, &Captured);
+    if (Result && !W32kFontCopyOut(Info, &Captured, sizeof(Captured), sizeof(ULONG)))
+        return FALSE;
+    return Result;
+}
+
+DWORD
+APIENTRY
+NtGdiGetFontUnicodeRanges(
+    _In_ HDC Handle,
+    _Out_opt_ GLYPHSET *GlyphSet)
+{
+    GLYPHSET *Captured;
+    DWORD Needed;
+    DWORD Result;
+
+    Needed = GreGetFontUnicodeRanges(Handle, NULL);
+    if (GlyphSet == NULL || Needed < sizeof(GLYPHSET))
+        return Needed;
+    Captured = W32kFontAlloc(Needed, TRUE);
+    if (Captured == NULL)
+        return 0;
+    Result = GreGetFontUnicodeRanges(Handle, Captured);
+    if (Result != Needed || !W32kFontCopyOut(GlyphSet, Captured, Needed, sizeof(ULONG)))
+        Result = 0;
+    W32kFontFree(Captured);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiFontIsLinked(
+    _In_ HDC Handle)
+{
+    return GreFontIsLinked(Handle);
+}
+
+BOOL
+APIENTRY
+NtGdiGetRasterizerCaps(
+    _Out_writes_bytes_(Size) RASTERIZER_STATUS *Status,
+    _In_ UINT Size)
+{
+    RASTERIZER_STATUS Captured;
+
+    if (Status == NULL || Size == 0)
+        return FALSE;
+    RtlZeroMemory(&Captured, sizeof(Captured));
+    if (!GreGetRasterizerCaps(&Captured, sizeof(Captured)))
+        return FALSE;
+    return W32kFontCopyOut(Status, &Captured, min(Size, sizeof(Captured)), sizeof(SHORT));
+}
+
+BOOL
+APIENTRY
+NtGdiEnumFonts(
+    _In_ HDC Handle,
+    _In_ ULONG Type,
+    _In_ ULONG Win32Compat,
+    _In_ ULONG FaceNameLength,
+    _In_reads_opt_(FaceNameLength) const WCHAR *FaceName,
+    _In_ ULONG Charset,
+    _Inout_ ULONG *Count,
+    _Out_writes_bytes_opt_(*Count) PVOID Buffer)
+{
+    WCHAR Face[LF_FACESIZE];
+    ULONG CapturedCount;
+    PVOID Captured = NULL;
+    BOOL Result;
+
+    RtlZeroMemory(Face, sizeof(Face));
+    if (FaceNameLength >= LF_FACESIZE || (FaceNameLength != 0 && FaceName == NULL))
+        return FALSE;
+    _SEH2_TRY
+    {
+        ProbeForWrite(Count, sizeof(*Count), sizeof(ULONG));
+        CapturedCount = *Count;
+        if (FaceNameLength != 0)
+        {
+            ProbeForRead(FaceName, FaceNameLength * sizeof(WCHAR), sizeof(WCHAR));
+            RtlCopyMemory(Face, FaceName, FaceNameLength * sizeof(WCHAR));
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    if (Buffer != NULL)
+    {
+        CapturedCount -= CapturedCount % sizeof(struct font_enum_entry);
+        if (CapturedCount != 0)
+        {
+            Captured = W32kFontAlloc(CapturedCount, TRUE);
+            if (Captured == NULL)
+                return FALSE;
+        }
+    }
+    else
+    {
+        CapturedCount = 0;
+    }
+    Result = GreEnumFonts(Handle, Type, Win32Compat, FaceNameLength, Face, Charset, &CapturedCount,
+                          Buffer != NULL ? Captured : NULL);
+    if (Result && Captured != NULL && !W32kFontCopyOut(Buffer, Captured, CapturedCount, sizeof(ULONG)))
+        Result = FALSE;
+    if (!W32kFontCopyOut(Count, &CapturedCount, sizeof(CapturedCount), sizeof(ULONG)))
+        Result = FALSE;
+    W32kFontFree(Captured);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiSetTextJustification(
+    _In_ HDC Handle,
+    _In_ INT Extra,
+    _In_ INT Breaks)
+{
+    return GreSetTextJustification(Handle, Extra, Breaks);
+}
+
+static
+WCHAR *
+W32kFontCapturePaths(
+    _In_reads_(Size) const WCHAR *Paths,
+    _In_ ULONG Size)
+{
+    WCHAR *Captured;
+
+    if (Paths == NULL || Size == 0 || Size > W32K_FONT_PATH_CHARS)
+        return NULL;
+    Captured = W32kFontAlloc(((SIZE_T)Size + 1) * sizeof(WCHAR), TRUE);
+    if (Captured == NULL)
+        return NULL;
+    _SEH2_TRY
+    {
+        ProbeForRead(Paths, (SIZE_T)Size * sizeof(WCHAR), sizeof(WCHAR));
+        RtlCopyMemory(Captured, Paths, (SIZE_T)Size * sizeof(WCHAR));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kFontFree(Captured);
+        Captured = NULL;
+    }
+    _SEH2_END;
+    if (Captured != NULL)
+        Captured[Size] = 0;
+    return Captured;
+}
+
+INT
+APIENTRY
+NtGdiAddFontResourceW(
+    _In_reads_(Size) const WCHAR *Paths,
+    _In_ ULONG Size,
+    _In_ ULONG Files,
+    _In_ DWORD Flags,
+    _In_ DWORD ThreadId,
+    _In_opt_ PVOID Design)
+{
+    WCHAR *Captured;
+    INT Result;
+
+    UNREFERENCED_PARAMETER(Design);
+    Captured = W32kFontCapturePaths(Paths, Size);
+    if (Captured == NULL)
+        return 0;
+    W32kFontEnsureLoaded();
+    /* TODO: the DESIGNVECTOR of multiple master fonts */
+    Result = GreAddFontResourceW(Captured, Size, Files, Flags, ThreadId, NULL);
+    W32kFontFree(Captured);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiRemoveFontResourceW(
+    _In_reads_(Size) const WCHAR *Paths,
+    _In_ ULONG Size,
+    _In_ ULONG Files,
+    _In_ DWORD Flags,
+    _In_ DWORD ThreadId,
+    _In_opt_ PVOID Design)
+{
+    WCHAR *Captured;
+    BOOL Result;
+
+    UNREFERENCED_PARAMETER(Design);
+    Captured = W32kFontCapturePaths(Paths, Size);
+    if (Captured == NULL)
+        return FALSE;
+    W32kFontEnsureLoaded();
+    Result = GreRemoveFontResourceW(Captured, Size, Files, Flags, ThreadId, NULL);
+    W32kFontFree(Captured);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiGetFontFileData(
+    _In_ DWORD InstanceId,
+    _In_ DWORD FileIndex,
+    _Inout_ UINT64 *Offset,
+    _Out_writes_bytes_(BufferSize) PVOID Buffer,
+    _In_ SIZE_T BufferSize)
+{
+    UINT64 CapturedOffset;
+    PVOID Captured;
+    BOOL Result;
+
+    if (Buffer == NULL || BufferSize == 0 || BufferSize > MAXULONG)
+        return FALSE;
+    _SEH2_TRY
+    {
+        ProbeForRead(Offset, sizeof(*Offset), sizeof(ULONG));
+        CapturedOffset = *Offset;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    Captured = W32kFontAlloc(BufferSize, TRUE);
+    if (Captured == NULL)
+        return FALSE;
+    Result = GreGetFontFileData(InstanceId, FileIndex, &CapturedOffset, Captured, BufferSize);
+    if (Result && !W32kFontCopyOut(Buffer, Captured, BufferSize, 1))
+        Result = FALSE;
+    W32kFontFree(Captured);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiGetFontFileInfo(
+    _In_ DWORD InstanceId,
+    _In_ DWORD FileIndex,
+    _Out_writes_bytes_(Size) struct font_fileinfo *Info,
+    _In_ SIZE_T Size,
+    _Out_opt_ SIZE_T *Needed)
+{
+    struct font_fileinfo *Captured = NULL;
+    SIZE_T CapturedNeeded = 0;
+    BOOL Result;
+
+    if (Size > MAXULONG)
+        return FALSE;
+    if (Info != NULL && Size != 0)
+    {
+        Captured = W32kFontAlloc(Size, TRUE);
+        if (Captured == NULL)
+            return FALSE;
+    }
+    Result = GreGetFontFileInfo(InstanceId, FileIndex, Captured, Captured != NULL ? Size : 0, &CapturedNeeded);
+    if (Result && Captured != NULL && !W32kFontCopyOut(Info, Captured, Size, sizeof(ULONG)))
+        Result = FALSE;
+    if (Needed != NULL && !W32kFontCopyOut(Needed, &CapturedNeeded, sizeof(CapturedNeeded), sizeof(ULONG_PTR)))
+        Result = FALSE;
+    W32kFontFree(Captured);
+    return Result;
+}
+
+INT
+APIENTRY
+NtGdiExtEscape(
+    _In_opt_ HDC Handle,
+    _In_reads_opt_(DriverLength) WCHAR *Driver,
+    _In_ INT DriverLength,
+    _In_ INT Escape,
+    _In_ INT InputSize,
+    _In_reads_bytes_opt_(InputSize) const char *Input,
+    _In_ INT OutputSize,
+    _Out_writes_bytes_opt_(OutputSize) char *Output)
+{
+    if (Escape == W32K_UMFD_ESCAPE && Handle == NULL && Driver == NULL)
+        return W32kUmfdEscape(InputSize, Input, OutputSize, Output);
+    /* TODO: driver escapes through the display driver (DxgkDdiEscape) and printer drivers */
+    return 0;
+}
+
+BOOL
+APIENTRY
+NtGdiExtTextOutW(
+    _In_ HDC Handle,
+    _In_ INT X,
+    _In_ INT Y,
+    _In_ UINT Flags,
+    _In_opt_ const RECT *Rect,
+    _In_reads_opt_(Count) const WCHAR *String,
+    _In_ UINT Count,
+    _In_reads_opt_(_Inexpressible_(Count)) const INT *Dx,
+    _In_ DWORD CodePage)
+{
+    WCHAR *Captured = NULL;
+    INT *CapturedDx = NULL;
+    RECT CapturedRect;
+    SIZE_T DxBytes;
+    BOOL Result;
+
+    if (Count > INT_MAX || !W32kFontArraySize(Count, (Flags & ETO_PDY) ? 2 * sizeof(INT) : sizeof(INT), &DxBytes))
+        return FALSE;
+    if (Rect != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(Rect, sizeof(*Rect), sizeof(ULONG));
+            CapturedRect = *Rect;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            _SEH2_YIELD(return FALSE);
+        }
+        _SEH2_END;
+    }
+    if (Count != 0)
+    {
+        if (String == NULL)
+            return FALSE;
+        Captured = W32kFontCaptureIn(String, (SIZE_T)Count * sizeof(WCHAR), sizeof(WCHAR));
+        if (Captured == NULL)
+            return FALSE;
+        if (Dx != NULL)
+        {
+            CapturedDx = W32kFontCaptureIn(Dx, DxBytes, sizeof(INT));
+            if (CapturedDx == NULL)
+            {
+                W32kFontFree(Captured);
+                return FALSE;
+            }
+        }
+    }
+    Result = GreExtTextOutW(Handle, X, Y, Flags, Rect != NULL ? &CapturedRect : NULL, Captured, Count, CapturedDx,
+                            CodePage);
+    W32kFontFree(CapturedDx);
+    W32kFontFree(Captured);
+    return Result;
+}

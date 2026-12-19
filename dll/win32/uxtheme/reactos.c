@@ -7,26 +7,33 @@
 #include <immdev.h>
 #include <imm32_undoc.h>
 #include <ddeml.h>
-#include <ntusrtyp.h>
-#include <ntuser.h>
 
 HINSTANCE hDllInst;
 DWORD gdwErrorInfoTlsIndex = TLS_OUT_OF_INDEXES;
 
 BOOL UXTHEME_UsesDefaultSysColors(void)
 {
-    return (BOOL)NtUserCallNoParam(NOPARAM_ROUTINE_ROS_ISDEFAULTSYSCOLORS);
+    /* FIXME: the window manager keeps no default colour table, so the system colours always count as the defaults */
+    return TRUE;
 }
 
 void UXTHEME_NotifyWin32kThemeActive(BOOL Active)
 {
-    NtUserCallOneParam(Active ? TRUE : FALSE, ONEPARAM_ROUTINE_ROS_SETTHEMEACTIVE);
+    /* TODO: the window manager learns that a theme is active through the registered user API hook */
+    UNREFERENCED_PARAMETER(Active);
+}
+
+BOOL UXTHEME_ColorSchemeChanged(BOOL Light)
+{
+    static LONG LastLight = -1;
+
+    /* TODO: tell the window manager the light or dark scheme for the menus it draws */
+    return InterlockedExchange(&LastLight, Light ? 1 : 0) != (Light ? 1 : 0);
 }
 
 BOOL UXTHEME_LoadThemeHooks(void)
 {
-    if (!g_bThemeHooksActive && !RtlIsThreadWithinLoaderCallout())
-        NtUserCallNoParam(NOPARAM_ROUTINE_LOADUSERAPIHOOK);
+    /* TODO: load the registered user API hook into this process once the window manager delivers it */
     return g_bThemeHooksActive;
 }
 

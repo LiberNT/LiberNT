@@ -29,5 +29,13 @@
 #define HWND_32(h16)      ((HWND)      (ULONG_PTR)(h16))
 #endif
 
+#ifndef HBITMAP_16
+#define HBITMAP_16(h32)   (LOWORD(h32))
+#endif
+
+#ifndef HBITMAP_32
+#define HBITMAP_32(h16)   ((HBITMAP)   (ULONG_PTR)(h16))
+#endif
+
 #endif /* _WOWNT32_H_ */
 

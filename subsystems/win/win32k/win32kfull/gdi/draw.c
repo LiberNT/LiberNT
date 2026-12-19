@@ -1,0 +1,831 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Drawing on the surface of a DC: device colors, brushes, clipping and the fill services
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#define _ENGINE_EXPORT_
+#include "draw.h"
+
+typedef struct _W32K_POLYPATBLT
+{
+    INT Left;
+    INT Top;
+    INT Width;
+    INT Height;
+    HBRUSH Brush;
+} W32K_POLYPATBLT, *PW32K_POLYPATBLT;
+
+static W32K_PALETTE W32kRgbPalette = { .Mode = PAL_RGB };
+
+static
+PW32K_PALETTE
+W32kDrawSurfacePalette(
+    _Inout_ PW32K_DRAW Draw)
+{
+    PW32K_PALETTE Palette = &Draw->Local.Palette;
+    PULONG Entries = Palette->Storage;
+    PW32K_PDEV Pdev = W32K_SURFACE_OF(Draw->Surface)->Pdev;
+    PW32K_BITMAP Bitmap = Draw->Bitmap;
+
+    if (Bitmap != NULL && Bitmap->Palette != NULL)
+    {
+        Draw->Referenced = W32kEngReferencePalette(Bitmap->Palette);
+        if (Draw->Referenced != NULL)
+            return Draw->Referenced;
+    }
+    if (Pdev != NULL && Pdev->Palette != NULL)
+    {
+        Draw->Referenced = W32kEngReferencePalette(Pdev->Palette);
+        if (Draw->Referenced != NULL)
+            return Draw->Referenced;
+    }
+    RtlZeroMemory(&Draw->Local, sizeof(Draw->Local));
+    Palette->Entries = Entries;
+    switch (Draw->Surface->iBitmapFormat)
+    {
+        case BMF_1BPP:
+            Palette->Mode = PAL_INDEXED;
+            Palette->Count = 2;
+            Entries[0] = RGB(0, 0, 0);
+            Entries[1] = RGB(0xFF, 0xFF, 0xFF);
+            break;
+        case BMF_16BPP:
+            /* FIXME: 16 bpp DIB sections with BI_BITFIELDS masks other than 5-6-5 */
+            Palette->Mode = PAL_BITFIELDS;
+            Palette->Red = 0xF800;
+            Palette->Green = 0x07E0;
+            Palette->Blue = 0x001F;
+            break;
+        case BMF_4BPP:
+        case BMF_8BPP:
+            /* TODO: the color table of a DIB section and the system palette of an indexed DDB */
+            Palette->Mode = PAL_INDEXED;
+            Palette->Count = 2;
+            Entries[0] = RGB(0, 0, 0);
+            Entries[1] = RGB(0xFF, 0xFF, 0xFF);
+            break;
+        default:
+            Palette->Mode = PAL_BGR;
+            break;
+    }
+    return Palette;
+}
+
+static
+VOID
+W32kDrawReleaseLimit(
+    _Inout_ PW32K_DRAW Draw)
+{
+    if (Draw->Limited)
+        W32kRgnFree(&Draw->Limit);
+    Draw->Limited = FALSE;
+}
+
+BOOLEAN
+W32kDrawBegin(
+    _In_ PW32K_DC Dc,
+    _Out_ PW32K_DRAW Draw,
+    _In_opt_ const RECTL *Limit)
+{
+    const W32K_RGN *Region;
+    RECT Rect;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Dc->Lock != 0);
+    RtlZeroMemory(Draw, FIELD_OFFSET(W32K_DRAW, Local));
+    Draw->Dc = Dc;
+    if (Dc->Surface == NULL || Dc->Kind == W32kDcInfo)
+        return FALSE;
+    Draw->Surface = &Dc->Surface->SurfObj;
+    if (Dc->Bitmap != NULL && &Dc->Bitmap->Surface.SurfObj == Draw->Surface)
+        Draw->Bitmap = Dc->Bitmap;
+    if (Draw->Surface->pvScan0 == NULL && !(Dc->Surface->Hooks & (HOOK_BITBLT | HOOK_TEXTOUT)))
+        return FALSE;
+    W32kDcReadAttr(Dc, &Draw->Attr);
+    Region = W32kDcClipRegion(Dc);
+    if (Limit != NULL)
+    {
+        Rect.left = Limit->left;
+        Rect.top = Limit->top;
+        Rect.right = Limit->right;
+        Rect.bottom = Limit->bottom;
+        W32kRgnInitialize(&Draw->Limit);
+        Draw->Limited = TRUE;
+        if (!W32kRgnCombineRect(&Draw->Limit, Region, &Rect, RGN_AND))
+        {
+            W32kDrawReleaseLimit(Draw);
+            return FALSE;
+        }
+        Region = &Draw->Limit;
+    }
+    if (Region->Count == 0)
+    {
+        W32kDrawReleaseLimit(Draw);
+        return FALSE;
+    }
+    RtlZeroMemory(&Draw->Clip, sizeof(Draw->Clip));
+    Draw->Clip.ClipObj.rclBounds.left = Region->Extents.left;
+    Draw->Clip.ClipObj.rclBounds.top = Region->Extents.top;
+    Draw->Clip.ClipObj.rclBounds.right = Region->Extents.right;
+    Draw->Clip.ClipObj.rclBounds.bottom = Region->Extents.bottom;
+    Draw->Clip.ClipObj.iDComplexity = Region->Count == 1 ? DC_RECT : DC_COMPLEX;
+    Draw->Clip.ClipObj.iFComplexity = Region->Count == 1 ? FC_RECT : FC_RECT4;
+    Draw->Clip.ClipObj.iMode = TC_RECTANGLES;
+    C_ASSERT(sizeof(RECT) == sizeof(RECTL));
+    Draw->Clip.Rects = (PRECTL)W32kRgnRects(Region);
+    Draw->Clip.Count = Region->Count;
+    Draw->Palette = W32kDrawSurfacePalette(Draw);
+    Draw->Drawn.left = MAXLONG;
+    Draw->Drawn.top = MAXLONG;
+    Draw->Drawn.right = MINLONG;
+    Draw->Drawn.bottom = MINLONG;
+    Draw->Active = TRUE;
+    return TRUE;
+}
+
+BOOLEAN
+W32kDrawBeginSource(
+    _In_ PW32K_DC Dc,
+    _Out_ PW32K_DRAW Draw)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Dc->Lock != 0);
+    RtlZeroMemory(Draw, FIELD_OFFSET(W32K_DRAW, Local));
+    Draw->Dc = Dc;
+    if (Dc->Surface == NULL || Dc->Kind == W32kDcInfo)
+        return FALSE;
+    Draw->Surface = &Dc->Surface->SurfObj;
+    if (Dc->Bitmap != NULL && &Dc->Bitmap->Surface.SurfObj == Draw->Surface)
+        Draw->Bitmap = Dc->Bitmap;
+    W32kDcReadAttr(Dc, &Draw->Attr);
+    Draw->Palette = W32kDrawSurfacePalette(Draw);
+    Draw->Drawn.left = MAXLONG;
+    Draw->Drawn.top = MAXLONG;
+    Draw->Drawn.right = MINLONG;
+    Draw->Drawn.bottom = MINLONG;
+    Draw->Active = TRUE;
+    return TRUE;
+}
+
+VOID
+W32kDrawBeginBitmap(
+    _In_ PW32K_BITMAP Bitmap,
+    _Out_ PW32K_DRAW Draw)
+{
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Bitmap != NULL);
+    ASSERT(Bitmap->Surface.Header.References > 0);
+    RtlZeroMemory(Draw, FIELD_OFFSET(W32K_DRAW, Local));
+    Draw->Bitmap = Bitmap;
+    Draw->Surface = &Bitmap->Surface.SurfObj;
+    Draw->Attr.TextColor = RGB(0, 0, 0);
+    Draw->Attr.BackgroundColor = RGB(0xFF, 0xFF, 0xFF);
+    Draw->Palette = W32kDrawSurfacePalette(Draw);
+    Draw->Drawn.left = MAXLONG;
+    Draw->Drawn.top = MAXLONG;
+    Draw->Drawn.right = MINLONG;
+    Draw->Drawn.bottom = MINLONG;
+    Draw->Active = TRUE;
+}
+
+BOOLEAN
+W32kDrawIsMonoDdb(
+    _In_ const W32K_DRAW *Draw)
+{
+    if (Draw->Surface->iBitmapFormat != BMF_1BPP)
+        return FALSE;
+    return Draw->Bitmap == NULL || Draw->Bitmap->Palette == NULL;
+}
+
+VOID
+W32kDrawInitXlate(
+    _In_ PW32K_DRAW Target,
+    _In_ PW32K_DRAW Source,
+    _Out_ PW32K_XLATE Xlate)
+{
+    BOOLEAN SourceMono = W32kDrawIsMonoDdb(Source);
+    BOOLEAN TargetMono = W32kDrawIsMonoDdb(Target);
+
+    ASSERT(Target->Active);
+    ASSERT(Source->Active);
+    if (SourceMono && !TargetMono)
+    {
+        RtlZeroMemory(Xlate, FIELD_OFFSET(W32K_XLATE, Table));
+        Xlate->Table[0] = W32kDrawColor(Target, Target->Attr.TextColor);
+        Xlate->Table[1] = W32kDrawColor(Target, Target->Attr.BackgroundColor);
+        Xlate->XlateObj.flXlate = XO_TABLE;
+        Xlate->XlateObj.iSrcType = PAL_INDEXED;
+        Xlate->XlateObj.iDstType = Target->Palette->Mode;
+        Xlate->XlateObj.cEntries = 2;
+        Xlate->XlateObj.pulXlate = Xlate->Table;
+        Xlate->SourcePalette = Source->Palette;
+        Xlate->DestinationPalette = Target->Palette;
+        return;
+    }
+    if (TargetMono && !SourceMono)
+    {
+        RtlZeroMemory(Xlate, FIELD_OFFSET(W32K_XLATE, Table));
+        Xlate->Table[0] = W32kDrawColor(Source, Source->Attr.BackgroundColor);
+        Xlate->XlateObj.flXlate = XO_TO_MONO;
+        Xlate->XlateObj.iSrcType = Source->Palette->Mode;
+        Xlate->XlateObj.iDstType = PAL_INDEXED;
+        Xlate->XlateObj.cEntries = 1;
+        Xlate->XlateObj.pulXlate = Xlate->Table;
+        Xlate->SourcePalette = Source->Palette;
+        Xlate->DestinationPalette = Target->Palette;
+        return;
+    }
+    W32kEngInitXlate(Xlate, Source->Palette, Target->Palette);
+}
+
+BOOLEAN
+W32kDrawStretch(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ SURFOBJ *Source,
+    _In_opt_ SURFOBJ *Mask,
+    _In_opt_ POINTL *MaskPoint,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_ RECTL *Target,
+    _In_ RECTL *SourceRect,
+    _In_opt_ PW32K_BRUSH Brush,
+    _In_ ROP4 Rop4)
+{
+    PW32K_SURFACE Surface = W32K_SURFACE_OF(Draw->Surface);
+    PFN_DrvStretchBltROP DrvStretchBltROP;
+    POINTL Origin;
+    ULONG Mode;
+    BOOL Result;
+
+    ASSERT(Draw->Active);
+    ASSERT(Mask == NULL || MaskPoint != NULL);
+    Origin.x = Draw->Attr.BrushOrigin.x;
+    Origin.y = Draw->Attr.BrushOrigin.y;
+    if (Draw->Dc != NULL)
+    {
+        Origin.x += Draw->Dc->Origin.x;
+        Origin.y += Draw->Dc->Origin.y;
+    }
+    Mode = Draw->Attr.StretchBltMode != 0 ? Draw->Attr.StretchBltMode : BLACKONWHITE;
+    if ((Surface->Hooks & HOOK_STRETCHBLTROP) && Surface->Pdev != NULL &&
+        (DrvStretchBltROP = (PFN_DrvStretchBltROP)W32K_PDEV_FUNCTION(Surface->Pdev, INDEX_DrvStretchBltROP)) != NULL)
+    {
+        EngAcquireSemaphore(Surface->Pdev->Lock);
+        Result = DrvStretchBltROP(Draw->Surface, Source, Mask, &Draw->Clip.ClipObj, Xlate, NULL, &Origin, Target,
+                                  SourceRect, MaskPoint, Mode, Brush != NULL ? &Brush->BrushObj : NULL, Rop4);
+        EngReleaseSemaphore(Surface->Pdev->Lock);
+    }
+    else
+    {
+        Result = EngStretchBltROP(Draw->Surface, Source, Mask, &Draw->Clip.ClipObj, Xlate, NULL, &Origin, Target,
+                                  SourceRect, MaskPoint, Mode, Brush != NULL ? &Brush->BrushObj : NULL, Rop4);
+    }
+    if (Result)
+        W32kDrawAddBounds(Draw, Target);
+    return Result != FALSE;
+}
+
+BOOLEAN
+W32kDrawAlphaBlend(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ SURFOBJ *Source,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_ RECTL *Target,
+    _In_ RECTL *SourceRect,
+    _In_ BLENDFUNCTION Function)
+{
+    PW32K_SURFACE Surface = W32K_SURFACE_OF(Draw->Surface);
+    PFN_DrvAlphaBlend DrvAlphaBlend;
+    BLENDOBJ Blend;
+    BOOL Result;
+
+    ASSERT(Draw->Active);
+    ASSERT(Target->left <= Target->right);
+    ASSERT(Target->top <= Target->bottom);
+    if (Target->left == Target->right || Target->top == Target->bottom)
+        return TRUE;
+    Blend.BlendFunction = Function;
+    if ((Surface->Hooks & HOOK_ALPHABLEND) && Surface->Pdev != NULL &&
+        (DrvAlphaBlend = (PFN_DrvAlphaBlend)W32K_PDEV_FUNCTION(Surface->Pdev, INDEX_DrvAlphaBlend)) != NULL)
+    {
+        EngAcquireSemaphore(Surface->Pdev->Lock);
+        Result = DrvAlphaBlend(Draw->Surface, Source, &Draw->Clip.ClipObj, Xlate, Target, SourceRect, &Blend);
+        EngReleaseSemaphore(Surface->Pdev->Lock);
+    }
+    else
+    {
+        Result = EngAlphaBlend(Draw->Surface, Source, &Draw->Clip.ClipObj, Xlate, Target, SourceRect, &Blend);
+    }
+    if (Result)
+        W32kDrawAddBounds(Draw, Target);
+    return Result != FALSE;
+}
+
+BOOLEAN
+W32kDrawTransparentBlt(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ SURFOBJ *Source,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_ RECTL *Target,
+    _In_ RECTL *SourceRect,
+    _In_ ULONG TransparentColor)
+{
+    PW32K_SURFACE Surface = W32K_SURFACE_OF(Draw->Surface);
+    PFN_DrvTransparentBlt DrvTransparentBlt;
+    BOOL Result;
+
+    ASSERT(Draw->Active);
+    ASSERT(Target->left < Target->right);
+    ASSERT(Target->top < Target->bottom);
+    ASSERT(SourceRect->left < SourceRect->right);
+    ASSERT(SourceRect->top < SourceRect->bottom);
+    if ((Surface->Hooks & HOOK_TRANSPARENTBLT) && Surface->Pdev != NULL &&
+        (DrvTransparentBlt = (PFN_DrvTransparentBlt)W32K_PDEV_FUNCTION(Surface->Pdev, INDEX_DrvTransparentBlt)) != NULL)
+    {
+        EngAcquireSemaphore(Surface->Pdev->Lock);
+        Result = DrvTransparentBlt(Draw->Surface, Source, &Draw->Clip.ClipObj, Xlate, Target, SourceRect,
+                                   TransparentColor, 0);
+        EngReleaseSemaphore(Surface->Pdev->Lock);
+    }
+    else
+    {
+        Result = EngTransparentBlt(Draw->Surface, Source, &Draw->Clip.ClipObj, Xlate, Target, SourceRect,
+                                   TransparentColor, 0);
+    }
+    if (Result)
+        W32kDrawAddBounds(Draw, Target);
+    return Result != FALSE;
+}
+
+BOOLEAN
+W32kDrawGradientFill(
+    _Inout_ PW32K_DRAW Draw,
+    _In_reads_(VertexCount) TRIVERTEX *Vertices,
+    _In_ ULONG VertexCount,
+    _In_ PVOID Mesh,
+    _In_ ULONG MeshCount,
+    _In_ RECTL *Extents,
+    _In_ ULONG Mode)
+{
+    PW32K_SURFACE Surface = W32K_SURFACE_OF(Draw->Surface);
+    PFN_DrvGradientFill DrvGradientFill;
+    W32K_XLATE Xlate;
+    POINTL DitherOrigin;
+    BOOL Result;
+
+    ASSERT(Draw->Active);
+    ASSERT(VertexCount != 0);
+    ASSERT(MeshCount != 0);
+    ASSERT(Mode <= GRADIENT_FILL_TRIANGLE);
+    W32kEngInitXlate(&Xlate, &W32kRgbPalette, Draw->Palette);
+    DitherOrigin.x = Draw->Dc != NULL ? Draw->Dc->Origin.x : 0;
+    DitherOrigin.y = Draw->Dc != NULL ? Draw->Dc->Origin.y : 0;
+    if ((Surface->Hooks & HOOK_GRADIENTFILL) && Surface->Pdev != NULL &&
+        (DrvGradientFill = (PFN_DrvGradientFill)W32K_PDEV_FUNCTION(Surface->Pdev, INDEX_DrvGradientFill)) != NULL)
+    {
+        EngAcquireSemaphore(Surface->Pdev->Lock);
+        Result = DrvGradientFill(Draw->Surface, &Draw->Clip.ClipObj, &Xlate.XlateObj, Vertices, VertexCount, Mesh,
+                                 MeshCount, Extents, &DitherOrigin, Mode);
+        EngReleaseSemaphore(Surface->Pdev->Lock);
+    }
+    else
+    {
+        Result = EngGradientFill(Draw->Surface, &Draw->Clip.ClipObj, &Xlate.XlateObj, Vertices, VertexCount, Mesh,
+                                 MeshCount, Extents, &DitherOrigin, Mode);
+    }
+    W32kDrawAddBounds(Draw, Extents);
+    return Result != FALSE;
+}
+
+BOOLEAN
+W32kDrawPlgBlt(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ SURFOBJ *Source,
+    _In_opt_ SURFOBJ *Mask,
+    _In_opt_ POINTL *MaskPoint,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_ POINTFIX *Points,
+    _In_ RECTL *SourceRect,
+    _In_ const RECTL *Bounds)
+{
+    PW32K_SURFACE Surface = W32K_SURFACE_OF(Draw->Surface);
+    PFN_DrvPlgBlt DrvPlgBlt;
+    POINTL Origin;
+    ULONG Mode;
+    BOOL Result;
+
+    ASSERT(Draw->Active);
+    ASSERT(Mask == NULL || MaskPoint != NULL);
+    Origin.x = Draw->Attr.BrushOrigin.x;
+    Origin.y = Draw->Attr.BrushOrigin.y;
+    if (Draw->Dc != NULL)
+    {
+        Origin.x += Draw->Dc->Origin.x;
+        Origin.y += Draw->Dc->Origin.y;
+    }
+    Mode = Draw->Attr.StretchBltMode != 0 ? Draw->Attr.StretchBltMode : BLACKONWHITE;
+    if ((Surface->Hooks & HOOK_PLGBLT) && Surface->Pdev != NULL &&
+        (DrvPlgBlt = (PFN_DrvPlgBlt)W32K_PDEV_FUNCTION(Surface->Pdev, INDEX_DrvPlgBlt)) != NULL)
+    {
+        EngAcquireSemaphore(Surface->Pdev->Lock);
+        Result = DrvPlgBlt(Draw->Surface, Source, Mask, &Draw->Clip.ClipObj, Xlate, NULL, &Origin, Points, SourceRect,
+                           MaskPoint, Mode);
+        EngReleaseSemaphore(Surface->Pdev->Lock);
+    }
+    else
+    {
+        Result = EngPlgBlt(Draw->Surface, Source, Mask, &Draw->Clip.ClipObj, Xlate, NULL, &Origin, Points, SourceRect,
+                           MaskPoint, Mode);
+    }
+    if (Result)
+        W32kDrawAddBounds(Draw, Bounds);
+    return Result != FALSE;
+}
+
+VOID
+W32kDrawEnd(
+    _Inout_ PW32K_DRAW Draw)
+{
+    if (!Draw->Active)
+        return;
+    if (Draw->Drawn.left < Draw->Drawn.right && Draw->Drawn.top < Draw->Drawn.bottom)
+    {
+        Draw->Surface->iUniq++;
+        W32kEngFlushSurface(Draw->Surface, &Draw->Drawn);
+    }
+    if (Draw->Referenced != NULL)
+        W32kDereferenceGdiObject(Draw->Referenced);
+    Draw->Referenced = NULL;
+    W32kDrawReleaseLimit(Draw);
+    Draw->Active = FALSE;
+}
+
+ULONG
+W32kDrawColor(
+    _In_ PW32K_DRAW Draw,
+    _In_ COLORREF Color)
+{
+    W32K_XLATE Xlate;
+
+    ASSERT(Draw->Active);
+    /* TODO: PALETTEINDEX and PALETTERGB colors through the DC palette */
+    W32kEngInitXlate(&Xlate, &W32kRgbPalette, Draw->Palette);
+    return W32kEngTranslate(&Xlate.XlateObj, Color & 0x00FFFFFF);
+}
+
+VOID
+W32kDrawLogicalToSurface(
+    _In_ PW32K_DRAW Draw,
+    _Inout_updates_(Count) PPOINT Points,
+    _In_ ULONG Count)
+{
+    ULONG Index;
+
+    W32kDcLogicalToDevice(&Draw->Attr, &Draw->Dc->World, Points, Count);
+    for (Index = 0; Index < Count; Index++)
+    {
+        Points[Index].x += Draw->Dc->Origin.x;
+        Points[Index].y += Draw->Dc->Origin.y;
+    }
+}
+
+VOID
+W32kDrawLogicalRect(
+    _In_ PW32K_DRAW Draw,
+    _In_ const RECT *Logical,
+    _Out_ PRECTL Surface)
+{
+    POINT Points[2];
+
+    Points[0].x = Logical->left;
+    Points[0].y = Logical->top;
+    Points[1].x = Logical->right;
+    Points[1].y = Logical->bottom;
+    W32kDrawLogicalToSurface(Draw, Points, 2);
+    Surface->left = min(Points[0].x, Points[1].x);
+    Surface->right = max(Points[0].x, Points[1].x);
+    Surface->top = min(Points[0].y, Points[1].y);
+    Surface->bottom = max(Points[0].y, Points[1].y);
+}
+
+VOID
+W32kDrawAddBounds(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ const RECTL *Rect)
+{
+    RECTL Clipped;
+
+    if (!W32kEngIntersectRect(&Clipped, Rect, &Draw->Clip.ClipObj.rclBounds))
+        return;
+    Draw->Drawn.left = min(Draw->Drawn.left, Clipped.left);
+    Draw->Drawn.top = min(Draw->Drawn.top, Clipped.top);
+    Draw->Drawn.right = max(Draw->Drawn.right, Clipped.right);
+    Draw->Drawn.bottom = max(Draw->Drawn.bottom, Clipped.bottom);
+}
+
+BOOLEAN
+W32kDrawRealizeBrush(
+    _In_ PW32K_DRAW Draw,
+    _In_opt_ PW32K_GDI_BRUSH Brush,
+    _Out_ PW32K_BRUSH Realized)
+{
+    COLORREF Color;
+
+    RtlZeroMemory(Realized, sizeof(*Realized));
+    if (Brush == NULL || Brush->Style == BS_NULL)
+        return FALSE;
+    Color = (Brush->Flags & W32K_BRUSH_DC) ? Draw->Attr.BrushColor : Brush->Color;
+    Realized->Rgb = Color;
+    Realized->BrushObj.iSolidColor = W32kDrawColor(Draw, Color);
+    if (Brush->Style == BS_PATTERN || Brush->Style == BS_DIBPATTERN || Brush->Style == BS_DIBPATTERNPT)
+    {
+        if (Brush->Pattern != NULL && Brush->Pattern->Surface.SurfObj.iBitmapFormat == Draw->Surface->iBitmapFormat)
+        {
+            Realized->Pattern = &Brush->Pattern->Surface.SurfObj;
+            Realized->BrushObj.iSolidColor = 0xFFFFFFFF;
+        }
+        else
+        {
+            /* FIXME: a pattern brush whose bitmap format differs from the target is painted with its color */
+        }
+    }
+    else if (Brush->Style == BS_HATCHED)
+    {
+        /* FIXME: hatched brushes are painted solid with their color */
+    }
+    return TRUE;
+}
+
+BOOLEAN
+W32kDrawBlt(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ RECTL *Target,
+    _In_opt_ SURFOBJ *Source,
+    _In_opt_ POINTL *SourcePoint,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_opt_ PW32K_BRUSH Brush,
+    _In_ ROP4 Rop4)
+{
+    return W32kDrawMaskBlt(Draw, Target, Source, SourcePoint, NULL, NULL, Xlate, Brush, Rop4);
+}
+
+BOOLEAN
+W32kDrawMaskBlt(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ RECTL *Target,
+    _In_opt_ SURFOBJ *Source,
+    _In_opt_ POINTL *SourcePoint,
+    _In_opt_ SURFOBJ *Mask,
+    _In_opt_ POINTL *MaskPoint,
+    _In_opt_ XLATEOBJ *Xlate,
+    _In_opt_ PW32K_BRUSH Brush,
+    _In_ ROP4 Rop4)
+{
+    POINTL Origin;
+    BOOL Result;
+
+    ASSERT(Draw->Active);
+    ASSERT(Mask == NULL || MaskPoint != NULL);
+    if (Target->left >= Target->right || Target->top >= Target->bottom)
+        return TRUE;
+    Origin.x = Draw->Attr.BrushOrigin.x;
+    Origin.y = Draw->Attr.BrushOrigin.y;
+    if (Draw->Dc != NULL)
+    {
+        Origin.x += Draw->Dc->Origin.x;
+        Origin.y += Draw->Dc->Origin.y;
+    }
+    Result = W32kEngSurfaceBitBlt(Draw->Surface, Source, Mask, &Draw->Clip.ClipObj, Xlate, Target, SourcePoint,
+                                  MaskPoint, Brush != NULL ? &Brush->BrushObj : NULL, &Origin, Rop4);
+    if (Result)
+        W32kDrawAddBounds(Draw, Target);
+    return Result != FALSE;
+}
+
+BOOLEAN
+W32kDrawText(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ STROBJ *StrObj,
+    _In_ FONTOBJ *FontObj,
+    _In_ PW32K_BRUSH Foreground)
+{
+    PW32K_SURFACE Surface = W32K_SURFACE_OF(Draw->Surface);
+    PFN_DrvTextOut DrvTextOut;
+    POINTL Origin = { 0, 0 };
+    BOOL Result;
+
+    ASSERT(Draw->Active);
+    if ((Surface->Hooks & HOOK_TEXTOUT) && Surface->Pdev != NULL &&
+        (DrvTextOut = (PFN_DrvTextOut)W32K_PDEV_FUNCTION(Surface->Pdev, INDEX_DrvTextOut)) != NULL)
+    {
+        EngAcquireSemaphore(Surface->Pdev->Lock);
+        Result = DrvTextOut(Draw->Surface, StrObj, FontObj, &Draw->Clip.ClipObj, NULL, NULL, &Foreground->BrushObj,
+                            NULL, &Origin, (R2_COPYPEN << 8) | R2_COPYPEN);
+        EngReleaseSemaphore(Surface->Pdev->Lock);
+    }
+    else
+    {
+        Result = EngTextOut(Draw->Surface, StrObj, FontObj, &Draw->Clip.ClipObj, NULL, NULL, &Foreground->BrushObj,
+                            NULL, &Origin, (R2_COPYPEN << 8) | R2_COPYPEN);
+    }
+    if (Result)
+        W32kDrawAddBounds(Draw, &StrObj->rclBkGround);
+    return Result != FALSE;
+}
+
+BOOLEAN
+W32kDrawSolidRect(
+    _Inout_ PW32K_DRAW Draw,
+    _In_ const RECTL *Rect,
+    _In_ COLORREF Color)
+{
+    W32K_BRUSH Brush;
+    RECTL Target = *Rect;
+
+    RtlZeroMemory(&Brush, sizeof(Brush));
+    Brush.Rgb = Color;
+    Brush.BrushObj.iSolidColor = W32kDrawColor(Draw, Color);
+    return W32kDrawBlt(Draw, &Target, NULL, NULL, NULL, &Brush, W32K_ROP4_PATCOPY);
+}
+
+static
+BOOLEAN
+W32kRopUsesPattern(
+    _In_ ULONG Rop3)
+{
+    return ((Rop3 >> 4) & 0x0F) != (Rop3 & 0x0F);
+}
+
+static
+BOOL
+W32kPatBltLocked(
+    _Inout_ PW32K_DRAW Draw,
+    _In_opt_ PW32K_GDI_BRUSH Brush,
+    _In_ INT Left,
+    _In_ INT Top,
+    _In_ INT Width,
+    _In_ INT Height,
+    _In_ ULONG Rop3)
+{
+    W32K_BRUSH Realized;
+    RECT Logical;
+    RECTL Target;
+
+    if (Width == 0 || Height == 0)
+        return TRUE;
+    Logical.left = Left;
+    Logical.top = Top;
+    Logical.right = Left + Width;
+    Logical.bottom = Top + Height;
+    W32kDrawLogicalRect(Draw, &Logical, &Target);
+    if (W32kRopUsesPattern(Rop3) && !W32kDrawRealizeBrush(Draw, Brush, &Realized))
+        return TRUE;
+    return W32kDrawBlt(Draw, &Target, NULL, NULL, NULL, W32kRopUsesPattern(Rop3) ? &Realized : NULL,
+                       (ROP4)((Rop3 << 8) | Rop3));
+}
+
+BOOL
+W32kFillDcBackground(
+    _In_ HDC Handle,
+    _In_opt_ const RECT *Device,
+    _In_ ULONG_PTR Background)
+{
+    PW32K_GDI_BRUSH Brush;
+    W32K_BRUSH Realized;
+    W32K_DRAW Draw;
+    RECTL Target;
+    PW32K_DC Dc;
+    BOOL Result = TRUE;
+
+    Brush = W32kReferenceClassBrush(Background);
+    if (Brush == NULL)
+        return FALSE;
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+    {
+        W32kDereferenceGdiObject(Brush);
+        return FALSE;
+    }
+    if (W32kDrawBegin(Dc, &Draw, NULL))
+    {
+        if (Device != NULL)
+        {
+            Target.left = Device->left + Dc->Origin.x;
+            Target.top = Device->top + Dc->Origin.y;
+            Target.right = Device->right + Dc->Origin.x;
+            Target.bottom = Device->bottom + Dc->Origin.y;
+        }
+        else
+        {
+            Target = Draw.Clip.ClipObj.rclBounds;
+        }
+        if (W32kDrawRealizeBrush(&Draw, Brush, &Realized))
+            Result = W32kDrawBlt(&Draw, &Target, NULL, NULL, NULL, &Realized, W32K_ROP4_PATCOPY);
+        W32kDrawEnd(&Draw);
+    }
+    W32kUnlockDc(Dc);
+    W32kDereferenceGdiObject(Brush);
+    return Result;
+}
+
+static
+BOOLEAN
+W32kIsPatBltRop(
+    _In_ ULONG Rop3)
+{
+    return ((Rop3 >> 2) & 0x33) == (Rop3 & 0x33);
+}
+
+BOOL
+APIENTRY
+NtGdiPatBlt(
+    _In_ HDC Handle,
+    _In_ INT Left,
+    _In_ INT Top,
+    _In_ INT Width,
+    _In_ INT Height,
+    _In_ DWORD Rop)
+{
+    ULONG Rop3 = (Rop >> 16) & 0xFF;
+    W32K_DRAW Draw;
+    PW32K_DC Dc;
+    BOOL Result = TRUE;
+
+    if (!W32kIsPatBltRop(Rop3))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return FALSE;
+    if (W32kDrawBegin(Dc, &Draw, NULL))
+    {
+        Result = W32kPatBltLocked(&Draw, Dc->Brush, Left, Top, Width, Height, Rop3);
+        W32kDrawEnd(&Draw);
+    }
+    W32kUnlockDc(Dc);
+    return Result;
+}
+
+BOOL
+APIENTRY
+NtGdiPolyPatBlt(
+    _In_ HDC Handle,
+    _In_ DWORD Rop,
+    _In_reads_(Count) PW32K_POLYPATBLT Rects,
+    _In_ DWORD Count,
+    _In_ DWORD Mode)
+{
+    ULONG Rop3 = (Rop >> 16) & 0xFF;
+    PW32K_POLYPATBLT Captured;
+    PW32K_GDI_BRUSH Brush;
+    W32K_DRAW Draw;
+    PW32K_DC Dc;
+    BOOL Result = TRUE;
+    DWORD Index;
+
+    UNREFERENCED_PARAMETER(Mode);
+    if (!W32kIsPatBltRop(Rop3) || Rects == NULL || Count == 0 || Count > MAXULONG / sizeof(W32K_POLYPATBLT))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    Captured = ExAllocatePoolZero(PagedPool, Count * sizeof(W32K_POLYPATBLT), W32K_TAG_GDIFULL);
+    if (Captured == NULL)
+        return FALSE;
+    _SEH2_TRY
+    {
+        ProbeForRead(Rects, Count * sizeof(W32K_POLYPATBLT), sizeof(ULONG));
+        RtlCopyMemory(Captured, Rects, Count * sizeof(W32K_POLYPATBLT));
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        ExFreePoolWithTag(Captured, W32K_TAG_GDIFULL);
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+    {
+        ExFreePoolWithTag(Captured, W32K_TAG_GDIFULL);
+        return FALSE;
+    }
+    if (W32kDrawBegin(Dc, &Draw, NULL))
+    {
+        for (Index = 0; Index < Count; Index++)
+        {
+            Brush = Captured[Index].Brush != NULL ? W32kReferenceBrush(Captured[Index].Brush) : NULL;
+            if (!W32kPatBltLocked(&Draw, Brush != NULL ? Brush : Dc->Brush, Captured[Index].Left,
+                                  Captured[Index].Top, Captured[Index].Width, Captured[Index].Height, Rop3))
+                Result = FALSE;
+            if (Brush != NULL)
+                W32kDereferenceGdiObject(Brush);
+        }
+        W32kDrawEnd(&Draw);
+    }
+    W32kUnlockDc(Dc);
+    ExFreePoolWithTag(Captured, W32K_TAG_GDIFULL);
+    return Result;
+}

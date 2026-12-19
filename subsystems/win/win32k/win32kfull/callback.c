@@ -1,0 +1,431 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Calls into user32: window procedures and the packed message parameters they need
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "userp.h"
+
+#define W32K_INLINE_POINTER ((ULONG_PTR)0xFFFFFFFF)
+#define W32K_MIN_STRING_BUFFER 2048
+
+NTSTATUS
+W32kCallClient(
+    _In_ W32K_CALLBACK Callback,
+    _In_reads_bytes_(Length) PVOID Arguments,
+    _In_ ULONG Length,
+    _Out_opt_ PVOID *Result,
+    _Out_opt_ PULONG ResultLength)
+{
+    PVOID Output = NULL;
+    ULONG OutputLength = 0;
+    ULONG Depth;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Callback < W32kCallbackCount);
+
+    if (Result != NULL)
+        *Result = NULL;
+    if (ResultLength != NULL)
+        *ResultLength = 0;
+
+    if (PsIsSystemThread(PsGetCurrentThread()) || PsGetCurrentProcess() == PsInitialSystemProcess)
+        return STATUS_NOT_SUPPORTED;
+
+    Depth = W32kLeaveUserForCallout();
+    Status = KeUserModeCallback(Callback, Arguments, Length, &Output, &OutputLength);
+    W32kEnterUserAfterCallout(Depth);
+
+    if (Result != NULL)
+        *Result = Output;
+    if (ResultLength != NULL)
+        *ResultLength = OutputLength;
+    return Status;
+}
+
+BOOLEAN
+W32kResolveProc(
+    _In_ ULONG_PTR Func,
+    _Out_ PULONG_PTR ProcA,
+    _Out_ PULONG_PTR ProcW)
+{
+    PW32K_PROCESS W32Process = W32kGetCurrentProcess();
+    PW32K_FULL_PROCESS FullProcess = (W32Process != NULL) ? W32kFullProcess(W32Process) : NULL;
+    ULONG Index;
+
+    *ProcA = Func;
+    *ProcW = Func;
+    if (FullProcess == NULL || !FullProcess->Pfns.Initialized)
+        return FALSE;
+
+    if ((Func >> 16) == W32K_WINPROC_HANDLE && (Func & 0xFFFF) < W32kProcCount)
+    {
+        Index = (ULONG)(Func & 0xFFFF);
+        *ProcA = FullProcess->Pfns.ProcsA[Index];
+        *ProcW = FullProcess->Pfns.ProcsW[Index];
+        return TRUE;
+    }
+
+    for (Index = 0; Index < W32kProcCount; Index++)
+    {
+        if (Func == FullProcess->Pfns.ProcsA[Index] || Func == FullProcess->Pfns.ProcsW[Index])
+        {
+            *ProcA = FullProcess->Pfns.ProcsA[Index];
+            *ProcW = FullProcess->Pfns.ProcsW[Index];
+            return TRUE;
+        }
+    }
+    /* TODO: CallProc handles, once GetWindowLongPtr hands them out for a procedure of the other character set */
+    return FALSE;
+}
+
+VOID
+W32kInitWinProcParams(
+    _Out_ PW32K_WIN_PROC_PARAMS Params,
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN Ansi,
+    _In_ ULONG Mapping)
+{
+    BOOLEAN Both;
+
+    ASSERT(W32kIsUserLocked());
+
+    RtlZeroMemory(Params, sizeof(*Params));
+    Params->Func = (Window->ProcIndex != W32K_NO_CLIENT_PROC) ? W32K_BUILTIN_WINPROC(Window->ProcIndex) :
+                                                                 Window->WindowProc;
+    Params->Window = W32kWindowHandle(Window);
+    Params->Message = Message;
+    Params->WParam = WParam;
+    Params->LParam = LParam;
+    Params->Ansi = Ansi;
+    Params->Mapping = Mapping;
+    Params->DpiContext = W32K_DPI_CONTEXT_UNAWARE;
+
+    Both = W32kResolveProc(Params->Func, &Params->ProcA, &Params->ProcW);
+    Params->AnsiDst = Both ? Ansi : !(Window->Flags & W32K_WINDOW_UNICODE);
+}
+
+static
+SIZE_T
+W32kStringBytes(
+    _In_opt_ PCWSTR String)
+{
+    if (String == NULL || IS_INTRESOURCE(String))
+        return 0;
+    return (wcslen(String) + 1) * sizeof(WCHAR);
+}
+
+static
+SIZE_T
+W32kPackedSize(
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _Out_ PSIZE_T ReplySize)
+{
+    const CREATESTRUCTW *Create;
+    SIZE_T Size = 0;
+
+    *ReplySize = 0;
+    switch (Message)
+    {
+        case WM_NCCREATE:
+        case WM_CREATE:
+            Create = (const CREATESTRUCTW *)LParam;
+            Size = sizeof(*Create) + W32kStringBytes(Create->lpszName) + W32kStringBytes(Create->lpszClass);
+            break;
+        case WM_NCCALCSIZE:
+            Size = WParam ? sizeof(NCCALCSIZE_PARAMS) + sizeof(WINDOWPOS) : sizeof(RECT);
+            break;
+        case WM_GETMINMAXINFO:
+            Size = sizeof(MINMAXINFO);
+            break;
+        case WM_WINDOWPOSCHANGING:
+        case WM_WINDOWPOSCHANGED:
+            Size = sizeof(WINDOWPOS);
+            break;
+        case WM_STYLECHANGING:
+        case WM_STYLECHANGED:
+            Size = sizeof(STYLESTRUCT);
+            break;
+        case WM_SIZING:
+        case WM_MOVING:
+            Size = sizeof(RECT);
+            break;
+        case WM_GETTEXT:
+            *ReplySize = WParam * sizeof(WCHAR);
+            return max(*ReplySize, W32K_MIN_STRING_BUFFER);
+        case WM_SETTEXT:
+            Size = W32kStringBytes((PCWSTR)LParam);
+            break;
+        default:
+            return 0;
+    }
+
+    *ReplySize = Size;
+    return Size;
+}
+
+static
+VOID
+W32kPack(
+    _Out_writes_bytes_(Size) PUCHAR Buffer,
+    _In_ SIZE_T Size,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    CREATESTRUCTW *Create;
+    const NCCALCSIZE_PARAMS *Calc;
+    PUCHAR Strings;
+    SIZE_T Bytes;
+
+    switch (Message)
+    {
+        case WM_NCCREATE:
+        case WM_CREATE:
+            Create = (CREATESTRUCTW *)Buffer;
+            *Create = *(const CREATESTRUCTW *)LParam;
+            Strings = (PUCHAR)(Create + 1);
+            Bytes = W32kStringBytes(Create->lpszName);
+            if (Bytes != 0)
+            {
+                RtlCopyMemory(Strings, Create->lpszName, Bytes);
+                Strings += Bytes;
+                Create->lpszName = (LPCWSTR)W32K_INLINE_POINTER;
+            }
+            Bytes = W32kStringBytes(Create->lpszClass);
+            if (Bytes != 0)
+            {
+                RtlCopyMemory(Strings, Create->lpszClass, Bytes);
+                Create->lpszClass = (LPCWSTR)W32K_INLINE_POINTER;
+            }
+            return;
+        case WM_NCCALCSIZE:
+            if (WParam)
+            {
+                Calc = (const NCCALCSIZE_PARAMS *)LParam;
+                RtlCopyMemory(Buffer, Calc, sizeof(*Calc));
+                RtlCopyMemory(Buffer + sizeof(*Calc), Calc->lppos, sizeof(WINDOWPOS));
+                return;
+            }
+            break;
+        case WM_GETTEXT:
+            if (WParam != 0)
+                *(PWCHAR)Buffer = UNICODE_NULL;
+            return;
+        default:
+            break;
+    }
+
+    RtlCopyMemory(Buffer, (PVOID)LParam, Size);
+}
+
+static
+VOID
+W32kCopyPackedResult(
+    _In_reads_bytes_(Size) const UCHAR *Buffer,
+    _In_ SIZE_T Size,
+    _In_ LRESULT Result,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam)
+{
+    const CREATESTRUCTW *Source;
+    CREATESTRUCTW *Target;
+    const NCCALCSIZE_PARAMS *CalcSource;
+    NCCALCSIZE_PARAMS *CalcTarget;
+    SIZE_T Copy = 0;
+    SIZE_T Index;
+
+    if (Size == 0)
+        return;
+
+    switch (Message)
+    {
+        case WM_NCCREATE:
+        case WM_CREATE:
+            if (Size >= sizeof(CREATESTRUCTW))
+            {
+                Source = (const CREATESTRUCTW *)Buffer;
+                Target = (CREATESTRUCTW *)LParam;
+                Target->lpCreateParams = Source->lpCreateParams;
+                Target->hInstance = Source->hInstance;
+                Target->hMenu = Source->hMenu;
+                Target->hwndParent = Source->hwndParent;
+                Target->cy = Source->cy;
+                Target->cx = Source->cx;
+                Target->y = Source->y;
+                Target->x = Source->x;
+                Target->style = Source->style;
+                Target->dwExStyle = Source->dwExStyle;
+            }
+            return;
+        case WM_NCCALCSIZE:
+            if (WParam)
+            {
+                if (Size < sizeof(NCCALCSIZE_PARAMS) + sizeof(WINDOWPOS))
+                    return;
+                CalcSource = (const NCCALCSIZE_PARAMS *)Buffer;
+                CalcTarget = (NCCALCSIZE_PARAMS *)LParam;
+                CalcTarget->rgrc[0] = CalcSource->rgrc[0];
+                CalcTarget->rgrc[1] = CalcSource->rgrc[1];
+                CalcTarget->rgrc[2] = CalcSource->rgrc[2];
+                *CalcTarget->lppos = *(const WINDOWPOS *)(CalcSource + 1);
+                return;
+            }
+            Copy = sizeof(RECT);
+            break;
+        case WM_GETMINMAXINFO:
+            Copy = sizeof(MINMAXINFO);
+            break;
+        case WM_WINDOWPOSCHANGING:
+            Copy = sizeof(WINDOWPOS);
+            break;
+        case WM_STYLECHANGING:
+            Copy = sizeof(STYLESTRUCT);
+            break;
+        case WM_SIZING:
+        case WM_MOVING:
+            Copy = sizeof(RECT);
+            break;
+        case WM_GETTEXT:
+            if (WParam == 0)
+                return;
+            for (Index = 0; Index + 1 < Size / sizeof(WCHAR) && Index + 1 < WParam; Index++)
+            {
+                if (((const WCHAR *)Buffer)[Index] == UNICODE_NULL)
+                    break;
+            }
+            if (Result == 0)
+                Index = 0;
+            RtlCopyMemory((PVOID)LParam, Buffer, Index * sizeof(WCHAR));
+            ((PWCHAR)LParam)[Index] = UNICODE_NULL;
+            return;
+        default:
+            return;
+    }
+
+    if (Copy > Size)
+        Copy = Size;
+    RtlCopyMemory((PVOID)LParam, Buffer, Copy);
+}
+
+LRESULT
+W32kCallWindowProc(
+    _In_ PW32K_WINDOW Window,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ BOOLEAN Ansi,
+    _In_ BOOLEAN KernelLParam,
+    _In_ ULONG Mapping)
+{
+    W32K_THREAD_LOCK WindowLock;
+    PW32K_QUEUE Queue;
+    PUCHAR Buffer;
+    PUCHAR Reply;
+    PVOID Output;
+    ULONG OutputLength;
+    SIZE_T Offset = sizeof(W32K_WIN_PROC_PARAMS);
+    SIZE_T Packed = 0;
+    SIZE_T ReplySize = 0;
+    LRESULT Result = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Window->ServerProc != NULL)
+        return Window->ServerProc(Window, Message, WParam, LParam, KernelLParam);
+
+    if (Window->Thread == NULL || Window->Thread != W32kGetCurrentThread())
+    {
+        ASSERT(FALSE);
+        return 0;
+    }
+
+    Queue = W32kThreadQueue(Window->Thread);
+    if (Queue->RecursionCount > W32K_MAX_WINPROC_RECURSION)
+        return 0;
+
+    if (KernelLParam)
+        Ansi = FALSE;
+    if (KernelLParam && LParam != 0)
+    {
+        Packed = W32kPackedSize(Message, WParam, LParam, &ReplySize);
+        if (Packed != 0)
+            Offset = ALIGN_UP_BY(sizeof(W32K_WIN_PROC_PARAMS), 16);
+    }
+    if (Offset + Packed > MAXULONG)
+        return 0;
+
+    Buffer = ExAllocatePoolZero(PagedPool, Offset + Packed, W32K_TAG_CALLBACK);
+    if (Buffer == NULL)
+        return 0;
+
+    W32kInitWinProcParams((PW32K_WIN_PROC_PARAMS)Buffer, Window, Message, WParam, LParam, Ansi, Mapping);
+    if (Packed != 0)
+        W32kPack(Buffer + Offset, Packed, Message, WParam, LParam);
+
+    /* FIXME: a thread that exits inside the callback leaks this buffer; Windows frees such pool per thread */
+    W32kThreadLock(Window, &WindowLock);
+    Queue->RecursionCount++;
+    Status = W32kCallClient(W32kCallbackWinProc, Buffer, (ULONG)(Offset + Packed), &Output, &OutputLength);
+    Queue->RecursionCount--;
+
+    if (NT_SUCCESS(Status) && Output != NULL && OutputLength >= sizeof(LRESULT))
+    {
+        _SEH2_TRY
+        {
+            ProbeForRead(Output, OutputLength, sizeof(UCHAR));
+            Result = *(LRESULT *)Output;
+            if (Packed != 0 && OutputLength > sizeof(LRESULT))
+            {
+                Reply = (PUCHAR)Output + sizeof(LRESULT);
+                W32kCopyPackedResult(Reply, min((SIZE_T)(OutputLength - sizeof(LRESULT)), max(ReplySize, Packed)),
+                                     Result, Message, WParam, LParam);
+            }
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            Result = 0;
+        }
+        _SEH2_END;
+    }
+
+    W32kThreadUnlock(&WindowLock);
+    ExFreePoolWithTag(Buffer, W32K_TAG_CALLBACK);
+    return Result;
+}
+
+SIZE_T
+W32kKernelLParamSize(
+    _In_ UINT Message,
+    _In_ WPARAM WParam)
+{
+    switch (Message)
+    {
+        case WM_NCCALCSIZE:
+            return WParam ? sizeof(NCCALCSIZE_PARAMS) + sizeof(WINDOWPOS) : sizeof(RECT);
+        case WM_GETMINMAXINFO:
+            return sizeof(MINMAXINFO);
+        case WM_WINDOWPOSCHANGING:
+        case WM_WINDOWPOSCHANGED:
+            return sizeof(WINDOWPOS);
+        case WM_STYLECHANGING:
+        case WM_STYLECHANGED:
+            return sizeof(STYLESTRUCT);
+        case WM_SIZING:
+        case WM_MOVING:
+            return sizeof(RECT);
+        default:
+            return 0;
+    }
+}

@@ -88,6 +88,7 @@ typedef void *PVOID;
 #define __writegsbyte HostIntrinsic__writegsbyte
 #define __writegsword HostIntrinsic__writegsword
 #define __writegsdword HostIntrinsic__writegsdword
+#define __addgsdword HostIntrinsic__addgsdword
 #define __writegsqword HostIntrinsic__writegsqword
 #define __readmsr HostIntrinsic__readmsr
 #define __writemsr HostIntrinsic__writemsr
@@ -216,6 +217,7 @@ ULONG64 __readgsqword(ULONG Offset);
 VOID __writegsbyte(ULONG Offset, UCHAR Data);
 VOID __writegsword(ULONG Offset, USHORT Data);
 VOID __writegsdword(ULONG Offset, ULONG Data);
+VOID __addgsdword(ULONG Offset, ULONG Data);
 VOID __writegsqword(ULONG Offset, ULONG64 Data);
 ULONG64 __readmsr(ULONG Register);
 VOID __writemsr(ULONG Register, ULONG64 Value);

@@ -22,6 +22,7 @@ extern void func_AttachedQueueMouseMove(void);
 extern void func_BoolReturnValues(void);
 extern void func_CalculatePopupWindowPosition(void);
 extern void func_CharLowerUpper(void);
+extern void func_CallbackException(void);
 extern void func_CallbackNesting(void);
 extern void func_ChangeDisplaySettingsReset(void);
 extern void func_CaptionMetrics(void);
@@ -37,6 +38,7 @@ extern void func_CopyImage(void);
 extern void func_CopyImage_Icon(void);
 extern void func_CursorDisplayChange(void);
 extern void func_CursorPresentation(void);
+extern void func_CursorState(void);
 extern void func_CreateDialog(void);
 extern void func_CreateStructHook(void);
 extern void func_DesktopClassClone(void);
@@ -90,12 +92,14 @@ extern void func_EnableScrollBar(void);
 extern void func_EditCreationTitle(void);
 extern void func_DisplayConfigTarget(void);
 extern void func_EnumDisplaySettings(void);
+extern void func_FocusActivation(void);
 extern void func_ForegroundAfterClick(void);
 extern void func_ForegroundLockClick(void);
 extern void func_ForegroundAfterHide(void);
 extern void func_FindWindowExBadName(void);
 extern void func_ForegroundConsoleMessageBox(void);
 extern void func_ForegroundHideLaunch(void);
+extern void func_ForegroundLaunch(void);
 extern void func_ForegroundRetake(void);
 extern void func_ForegroundRight(void);
 extern void func_ForegroundStartup(void);
@@ -303,6 +307,7 @@ const struct test winetest_testlist[] =
     { "BoolReturnValues", func_BoolReturnValues },
     { "CalculatePopupWindowPosition", func_CalculatePopupWindowPosition },
     { "CharLowerUpper", func_CharLowerUpper },
+    { "CallbackException", func_CallbackException },
     { "CallbackNesting", func_CallbackNesting },
     { "ChangeDisplaySettingsReset", func_ChangeDisplaySettingsReset },
     { "CaptionMetrics", func_CaptionMetrics },
@@ -317,6 +322,7 @@ const struct test winetest_testlist[] =
     { "CopyImage_Icon", func_CopyImage_Icon },
     { "CursorDisplayChange", func_CursorDisplayChange },
     { "CursorPresentation", func_CursorPresentation },
+    { "CursorState", func_CursorState },
     { "CreateDialog", func_CreateDialog },
     { "CreateStructHook", func_CreateStructHook },
     { "DesktopClassClone", func_DesktopClassClone },
@@ -370,12 +376,14 @@ const struct test winetest_testlist[] =
     { "EditCreationTitle", func_EditCreationTitle },
     { "DisplayConfigTarget", func_DisplayConfigTarget },
     { "EnumDisplaySettings", func_EnumDisplaySettings },
+    { "FocusActivation", func_FocusActivation },
     { "ForegroundAfterClick", func_ForegroundAfterClick },
     { "ForegroundLockClick", func_ForegroundLockClick },
     { "ForegroundAfterHide", func_ForegroundAfterHide },
     { "FindWindowExBadName", func_FindWindowExBadName },
     { "ForegroundConsoleMessageBox", func_ForegroundConsoleMessageBox },
     { "ForegroundHideLaunch", func_ForegroundHideLaunch },
+    { "ForegroundLaunch", func_ForegroundLaunch },
     { "ForegroundRetake", func_ForegroundRetake },
     { "ForegroundRight", func_ForegroundRight },
     { "ForegroundStartup", func_ForegroundStartup },

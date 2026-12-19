@@ -1,0 +1,17 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Private declarations of the client side of the window manager calls
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+const W32K_USER_HANDLE_ENTRY *W32kClientWindowEntry(HWND Window);
+const W32K_USER_SYSTEM_INFO *W32kClientSystemInfo(VOID);
+const W32K_WINDOW_VIEW *W32kClientWindowView(HWND Window);
+HANDLE WINAPI NtUserCreateEmptyCursorObject(BOOL IsIcon);
+HWND W32kClientDesktopWindow(ULONG Which);
+ULONG_PTR W32kClientCallHwnd(HWND Window, DWORD Code, PBOOL Handled);
+ULONG_PTR W32kClientCallHwndParam(HWND Window, DWORD_PTR Parameter, DWORD Code, PBOOL Handled);
+ULONG W32kClientMonitorFromRect(const RECT *Rect, DWORD Flags);

@@ -341,7 +341,7 @@ ApplyFirstMetrics(PTHEME_FILE ThemeFile)
     SetThreadDpiAwarenessContext(OldContext);
     UXTHEME_EnumDefaultMetrics(ThemeFile, CollectFirstMetric, State);
     if (State->Count > 0)
-        UserSetSysColorTable(FALSE, State->Count, State->Elements, State->Colors);
+        SetSysColors(State->Count, State->Elements, State->Colors);
     UXTHEME_ApplySchemeColors();
     if (State->CaptionColors == 0xf)
         SystemParametersInfoW(SPI_SETGRADIENTCAPTIONS, 0, (PVOID)TRUE, 0);

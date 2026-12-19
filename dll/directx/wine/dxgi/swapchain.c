@@ -31,7 +31,6 @@
 #include <d3dkmthk.h>
 #include <dwmframe.h>
 #include <drivers/directx/softgpu_2d_shared.h>
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(dxgi);
@@ -3407,7 +3406,7 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
                 exchange.UpdateRect.bottom = swapchain->desc.Height;
 
                 ResetEvent(swapchain->kmt_buffers[idx].release_event);
-                status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&exchange, DWM_ROUTINE_DXSURFACE);
+                status = (NTSTATUS)DwmKmDxSurface((DWORD_PTR)&exchange);
                 if (status < 0)
                     SetEvent(swapchain->kmt_buffers[idx].release_event);
             }

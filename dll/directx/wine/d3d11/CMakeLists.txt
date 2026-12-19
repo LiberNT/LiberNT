@@ -22,7 +22,7 @@ add_library(d3d11 MODULE
 
 set_module_type(d3d11 win32dll)
 target_compile_definitions(d3d11 PRIVATE __WINESRC__ REACTOS_D3D11_NATIVE_UMD)
-target_link_libraries(d3d11 cpprt)
+target_link_libraries(d3d11 cpprt dwmkclient)
 add_importlibs(d3d11 dxgi win32u user32 gdi32 msvcrt kernel32 ntdll)
 target_link_libraries(d3d11 vkd3d_shader dx10guid uuid wine)
 add_delay_importlibs(d3d11 combase)

@@ -1,0 +1,274 @@
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Monitors: layout of the displays, MonitorFromRect selection, work areas and EnumDisplayMonitors
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "subsystems/win/win32k/win32kbase/monitor.c"
+#include <hostrt.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_CALLS 8
+
+W32K_FULL_CALLBACKS W32kFullCallbacks;
+
+static LONG LockDepth;
+static BOOLEAN SystemThread;
+static W32K_PDEV Pdevs[3];
+static ULONG CreatedObjects;
+static HANDLE CreatedHandles[W32K_MAX_MONITORS];
+static W32K_ENUM_MONITOR_PARAMS Calls[MAX_CALLS];
+static ULONG CallCount;
+static BOOL CallbackResult;
+static ULONG FailCallAt = MAXULONG;
+static NTSTATUS LastNtError;
+static W32K_USER_SYSTEM_INFO Shared;
+static POINT DcOrigin;
+static RECT DcClip;
+static BOOLEAN DcValid;
+
+VOID NTAPI W32kEnterUserExclusive(VOID) { LockDepth++; }
+VOID NTAPI W32kEnterUserShared(VOID) { LockDepth++; }
+VOID NTAPI W32kLeaveUser(VOID)
+{
+    HOST_CHECK_MSG(LockDepth > 0, "the user lock is released while not held");
+    LockDepth--;
+}
+BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID) { return LockDepth > 0; }
+BOOLEAN NTAPI W32kIsUserLocked(VOID) { return LockDepth > 0; }
+VOID NTAPI W32kSetLastNtError(NTSTATUS Status) { LastNtError = Status; }
+BOOLEAN PsIsSystemThread(PETHREAD Thread)
+{
+    (VOID)Thread;
+    return SystemThread;
+}
+KPROCESSOR_MODE NTAPI ExGetPreviousMode(VOID) { return KernelMode; }
+
+ULONG W32kQueryDisplayPdevs(PW32K_PDEV *Out, ULONG Count)
+{
+    ULONG Index;
+
+    HOST_CHECK(Count >= RTL_NUMBER_OF(Pdevs));
+    for (Index = 0; Index < RTL_NUMBER_OF(Pdevs); Index++)
+        Out[Index] = &Pdevs[Index];
+    return RTL_NUMBER_OF(Pdevs);
+}
+
+PVOID NTAPI W32kCreateUserObject(W32K_USER_TYPE Type, SIZE_T Size, PVOID Owner, PHANDLE Handle)
+{
+    PW32K_USER_OBJECT Object = calloc(1, Size);
+
+    HOST_CHECK(LockDepth > 0);
+    HOST_CHECK(Type == W32kUserMonitor);
+    HOST_CHECK_MSG(Owner == NULL, "a monitor is owned by a thread or a process");
+    HOST_CHECK(CreatedObjects < W32K_MAX_MONITORS);
+    Object->Handle = (HANDLE)(ULONG_PTR)(0x00010000 + (CreatedObjects + 1) * 0x10);
+    Object->References = 1;
+    CreatedHandles[CreatedObjects++] = Object->Handle;
+    *Handle = Object->Handle;
+    return Object;
+}
+
+NTSTATUS NTAPI KeUserModeCallback(ULONG Routine, PVOID Arguments, ULONG Length, PVOID *Result, PULONG ResultLength)
+{
+    static BOOL Answer;
+
+    HOST_CHECK_MSG(LockDepth == 0, "EnumDisplayMonitors calls the client with the user lock held");
+    HOST_CHECK(Routine == W32kCallbackEnumDisplayMonitor);
+    HOST_CHECK(Length == sizeof(W32K_ENUM_MONITOR_PARAMS));
+    if (CallCount < MAX_CALLS)
+        memcpy(&Calls[CallCount], Arguments, sizeof(Calls[0]));
+    if (CallCount++ == FailCallAt)
+        return STATUS_ACCESS_VIOLATION;
+    Answer = CallbackResult;
+    *Result = &Answer;
+    *ResultLength = sizeof(Answer);
+    return STATUS_SUCCESS;
+}
+
+static BOOLEAN NTAPI GetDcEnumClip(HDC Dc, PPOINT Origin, PRECT Clip)
+{
+    HOST_CHECK(Dc == (HDC)(ULONG_PTR)0x1234);
+    if (!DcValid)
+        return FALSE;
+    *Origin = DcOrigin;
+    *Clip = DcClip;
+    return TRUE;
+}
+
+static BOOLEAN RectIs(const RECT *Rect, LONG Left, LONG Top, LONG Right, LONG Bottom)
+{
+    return Rect->left == Left && Rect->top == Top && Rect->right == Right && Rect->bottom == Bottom;
+}
+
+static VOID SetupPdevs(VOID)
+{
+    Pdevs[0].DeviceNumber = 0;
+    Pdevs[0].GdiInfo.ulHorzRes = 1440;
+    Pdevs[0].GdiInfo.ulVertRes = 900;
+    Pdevs[1].DeviceNumber = 1;
+    Pdevs[1].DevMode.dmPelsWidth = 1024;
+    Pdevs[1].DevMode.dmPelsHeight = 768;
+    Pdevs[1].DevMode.dmFields = DM_POSITION;
+    Pdevs[1].DevMode.dmPosition.x = -1024;
+    Pdevs[1].DevMode.dmPosition.y = 0;
+    Pdevs[2].DeviceNumber = 2;
+    Pdevs[2].GdiInfo.ulHorzRes = 800;
+    Pdevs[2].GdiInfo.ulVertRes = 600;
+}
+
+static VOID TestLayout(VOID)
+{
+    RECT Rect, Work;
+
+    HOST_CHECK(NT_SUCCESS(W32kCreateMonitors()));
+    HOST_CHECK(LockDepth == 0);
+    HOST_CHECK(W32kMonitorCount == 3 && CreatedObjects == 3);
+    HOST_CHECK(W32kMonitorViews[0].Flags == W32K_MONITOR_PRIMARY);
+    HOST_CHECK(W32kMonitorViews[1].Flags == 0 && W32kMonitorViews[2].Flags == 0);
+    HOST_CHECK_MSG(RectIs(&W32kMonitorViews[0].Monitor, 0, 0, 1440, 900), "the primary monitor is not at the origin");
+    HOST_CHECK_MSG(RectIs(&W32kMonitorViews[1].Monitor, -1024, 0, 0, 768), "a configured position is not used");
+    HOST_CHECK(RectIs(&W32kMonitorViews[2].Monitor, 1440, 0, 2240, 600));
+    HOST_CHECK(RectIs(&W32kMonitorViews[0].Work, 0, 0, 1440, 900));
+    HOST_CHECK(wcscmp(W32kMonitorViews[0].Device, L"\\\\.\\DISPLAY1") == 0);
+    HOST_CHECK(wcscmp(W32kMonitorViews[2].Device, L"\\\\.\\DISPLAY3") == 0);
+    HOST_CHECK(W32kMonitorViews[0].Handle == HandleToULong(CreatedHandles[0]));
+    HOST_CHECK(W32kMonitorViews[0].Dpi == 96);
+
+    W32kEnterUserShared();
+    HOST_CHECK(W32kGetMonitorCountLocked() == 3);
+    W32kGetVirtualScreenLocked(&Rect);
+    HOST_CHECK_MSG(RectIs(&Rect, -1024, 0, 2240, 900), "virtual screen %ld,%ld-%ld,%ld", (long)Rect.left,
+                   (long)Rect.top, (long)Rect.right, (long)Rect.bottom);
+    HOST_CHECK(W32kGetPrimaryMonitorLocked(&Rect, &Work));
+    HOST_CHECK(RectIs(&Rect, 0, 0, 1440, 900) && RectIs(&Work, 0, 0, 1440, 900));
+    W32kLeaveUser();
+}
+
+static ULONG Pick(LONG Left, LONG Top, LONG Right, LONG Bottom, ULONG Flags)
+{
+    RECT Rect = { Left, Top, Right, Bottom };
+
+    return W32kPickMonitor(W32kMonitorViews, W32kMonitorCount, &Rect, Flags);
+}
+
+static VOID TestPick(VOID)
+{
+    HOST_CHECK(Pick(0, 0, 1, 1, MONITOR_DEFAULTTONULL) == 0);
+    HOST_CHECK(Pick(0, 0, 1, 1, MONITOR_DEFAULTTOPRIMARY) == 0);
+    HOST_CHECK(Pick(0, 0, 1, 1, MONITOR_DEFAULTTONEAREST) == 0);
+    HOST_CHECK_MSG(Pick(0, 0, -1, -1, MONITOR_DEFAULTTONULL) == 0, "an empty rectangle at 0,0 is not on the primary");
+    HOST_CHECK_MSG(Pick(-1, 0, 2, 1, MONITOR_DEFAULTTONULL) == 0, "the largest intersection does not win");
+    HOST_CHECK_MSG(Pick(-1, 0, 2, -1, MONITOR_DEFAULTTONULL) == 1, "the width of an empty rectangle counts");
+    HOST_CHECK(Pick(-500, 100, -400, 200, MONITOR_DEFAULTTOPRIMARY) == 1);
+    HOST_CHECK(Pick(5000, 5000, 5001, 5001, MONITOR_DEFAULTTONULL) == W32K_NO_MONITOR);
+    HOST_CHECK(Pick(5000, 5000, 5001, 5001, MONITOR_DEFAULTTOPRIMARY) == 0);
+    HOST_CHECK_MSG(Pick(5000, 5000, 5001, 5001, MONITOR_DEFAULTTONEAREST) == 2, "the nearest monitor is not chosen");
+    HOST_CHECK(Pick(-3000, 10, -2999, 11, MONITOR_DEFAULTTONEAREST) == 1);
+    HOST_CHECK(Pick(1300, 0, 1600, 10, MONITOR_DEFAULTTONULL) == 2);
+    HOST_CHECK(Pick(1400, 0, 1460, 10, MONITOR_DEFAULTTONULL) == 0);
+    HOST_CHECK(W32kPickMonitor(W32kMonitorViews, 0, &W32kMonitorViews[0].Monitor, MONITOR_DEFAULTTONEAREST) ==
+               W32K_NO_MONITOR);
+}
+
+static VOID TestWorkArea(VOID)
+{
+    RECT PrimaryWork = { 0, 0, 1440, 860 };
+    RECT LeftWork = { -1024, 0, 0, 700 };
+    ULONG Index;
+
+    W32kEnterUserExclusive();
+    HOST_CHECK(W32kSetMonitorWorkAreaLocked(&PrimaryWork));
+    HOST_CHECK(W32kSetMonitorWorkAreaLocked(&LeftWork));
+    W32kPublishMonitorsLocked(&Shared);
+    W32kLeaveUser();
+
+    HOST_CHECK(RectIs(&W32kMonitorViews[0].Work, 0, 0, 1440, 860));
+    HOST_CHECK_MSG(RectIs(&W32kMonitorViews[1].Work, -1024, 0, 0, 700), "a work area does not go to its monitor");
+    HOST_CHECK(RectIs(&W32kMonitorViews[2].Work, 1440, 0, 2240, 600));
+    HOST_CHECK(Shared.MonitorCount == 3);
+    HOST_CHECK(RectIs(&Shared.PrimaryMonitor, 0, 0, 1440, 900));
+    HOST_CHECK(RectIs(&Shared.WorkArea, 0, 0, 1440, 860));
+    HOST_CHECK(RectIs(&Shared.VirtualScreen, -1024, 0, 2240, 900));
+    for (Index = 0; Index < 3; Index++)
+        HOST_CHECK(memcmp(&Shared.Monitors[Index], &W32kMonitorViews[Index], sizeof(W32K_MONITOR_VIEW)) == 0);
+    for (; Index < W32K_MAX_MONITORS; Index++)
+        HOST_CHECK(Shared.Monitors[Index].Handle == 0 && Shared.Monitors[Index].Flags == 0);
+}
+
+static BOOL Enumerate(HDC Dc, const RECT *Rect)
+{
+    BOOL Result;
+
+    CallCount = 0;
+    memset(Calls, 0, sizeof(Calls));
+    Result = NtUserEnumDisplayMonitors(Dc, Rect, (MONITORENUMPROC)(ULONG_PTR)0x7000, 0x55);
+    HOST_CHECK(LockDepth == 0);
+    return Result;
+}
+
+static VOID TestEnumerate(VOID)
+{
+    RECT Clip = { 0, 0, 100, 100 };
+    RECT Outside = { 5000, 5000, 5001, 5001 };
+    RECT Empty = { 10, 10, 10, 10 };
+    ULONG Index;
+
+    CallbackResult = TRUE;
+    HOST_CHECK(Enumerate(NULL, NULL));
+    HOST_CHECK_MSG(CallCount == 3, "%lu callbacks for three monitors", (unsigned long)CallCount);
+    for (Index = 0; Index < 3; Index++)
+    {
+        HOST_CHECK(Calls[Index].Proc == 0x7000 && Calls[Index].LParam == 0x55 && Calls[Index].Dc == NULL);
+        HOST_CHECK(Calls[Index].Monitor == CreatedHandles[Index]);
+        HOST_CHECK(memcmp(&Calls[Index].Rect, &W32kMonitorViews[Index].Monitor, sizeof(RECT)) == 0);
+    }
+
+    HOST_CHECK(Enumerate(NULL, &Clip));
+    HOST_CHECK(CallCount == 1 && Calls[0].Monitor == CreatedHandles[0] && RectIs(&Calls[0].Rect, 0, 0, 100, 100));
+    HOST_CHECK_MSG(Enumerate(NULL, &Outside) && CallCount == 0, "a rectangle outside every monitor fails");
+    HOST_CHECK(Enumerate(NULL, &Empty) && CallCount == 0);
+
+    CallbackResult = FALSE;
+    HOST_CHECK_MSG(!Enumerate(NULL, NULL), "a callback returning FALSE does not fail the enumeration");
+    HOST_CHECK_MSG(CallCount == 1, "the enumeration goes on after a callback returned FALSE");
+    CallbackResult = TRUE;
+    FailCallAt = 1;
+    HOST_CHECK(!Enumerate(NULL, NULL) && CallCount == 2);
+    FailCallAt = MAXULONG;
+
+    W32kFullCallbacks.GetDcEnumClip = GetDcEnumClip;
+    DcValid = TRUE;
+    DcOrigin.x = 100;
+    DcOrigin.y = 50;
+    DcClip.left = 0;
+    DcClip.top = 0;
+    DcClip.right = 200;
+    DcClip.bottom = 200;
+    HOST_CHECK(Enumerate((HDC)(ULONG_PTR)0x1234, NULL));
+    HOST_CHECK_MSG(CallCount == 1 && RectIs(&Calls[0].Rect, 0, 0, 200, 200),
+                   "a DC enumeration gives %lu callbacks, first %ld,%ld-%ld,%ld", (unsigned long)CallCount,
+                   (long)Calls[0].Rect.left, (long)Calls[0].Rect.top, (long)Calls[0].Rect.right, (long)Calls[0].Rect.bottom);
+    HOST_CHECK(Calls[0].Dc == (HDC)(ULONG_PTR)0x1234);
+    DcValid = FALSE;
+    HOST_CHECK_MSG(!Enumerate((HDC)(ULONG_PTR)0x1234, NULL) && CallCount == 0, "an invalid DC enumerates");
+
+    SystemThread = TRUE;
+    HOST_CHECK(!Enumerate(NULL, NULL) && CallCount == 0);
+    SystemThread = FALSE;
+
+    W32kMonitorCount = 0;
+    HOST_CHECK_MSG(!Enumerate(NULL, NULL) && CallCount == 0, "an enumeration with no monitor succeeds");
+}
+
+int main(void)
+{
+    SetupPdevs();
+    TestLayout();
+    TestPick();
+    TestWorkArea();
+    TestEnumerate();
+    return HOST_CHECK_DONE();
+}

@@ -38,7 +38,6 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d11);
 
-extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR, DWORD);
 extern "C" BOOL d3d11_native_adapter_is_software_render(IDXGIAdapter *adapter);
 
 static_assert(sizeof(D3D11DDI_DEVICEFUNCS) == 150 * sizeof(void *), "D3D11 device DDI layout");
@@ -8914,7 +8913,7 @@ HRESULT NativeSwapChain::EnsureDCompSurface()
     DWM_DCOMP_EXCHANGE req = {};
     req.StructSize = sizeof(req);
     req.Op = DWM_DCOMP_OP_SURFACE_CREATE;
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req)));
     if (status < 0) return StatusToHresult(status);
     dcomp_surface_token = req.SurfaceToken;
     return S_OK;
@@ -8927,7 +8926,7 @@ void NativeSwapChain::DestroyDCompSurface()
     req.StructSize = sizeof(req);
     req.Op = DWM_DCOMP_OP_SURFACE_DESTROY;
     req.SurfaceToken = dcomp_surface_token;
-    NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+    DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req));
     dcomp_surface_token = 0;
     dcomp_published = false;
     (void)AllReleased(5000);
@@ -9010,7 +9009,7 @@ HRESULT NativeSwapChain::PublishDComp(NativeTexture2D *texture)
         if (FAILED(hr)) SetEvent(release);
         return hr;
     }
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req)));
     if (status < 0)
     {
         SetEvent(release);
@@ -9129,8 +9128,8 @@ void NativeSwapChain::CompletePublish(NativePublishRecord *record)
     bool published = false;
     if (WaitForSingleObject(record->completion, 5000) == WAIT_OBJECT_0)
         published = static_cast<NTSTATUS>(record->composition
-                ? NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->surface), DWM_ROUTINE_DCOMP)
-                : NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&record->exchange), DWM_ROUTINE_DXSURFACE)) >= 0;
+                ? DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&record->surface))
+                : DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&record->exchange))) >= 0;
     EnterCriticalSection(&publish_lock);
     assert(record->busy);
     assert(queued_publishes);
@@ -9220,7 +9219,7 @@ HRESULT NativeSwapChain::RetirePublication()
         req.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
         req.SurfaceToken = dcomp_surface_token;
         req.Flags = DWM_DCOMP_SURFACE_CLEAR;
-        NtUserCallOneParam(reinterpret_cast<DWORD_PTR>(&req), DWM_ROUTINE_DCOMP);
+        DwmKmDComposition(reinterpret_cast<DWORD_PTR>(&req));
         dcomp_published = false;
         if (!AllReleased(5000)) return DXGI_ERROR_WAS_STILL_DRAWING;
         return S_OK;
@@ -9228,8 +9227,7 @@ HRESULT NativeSwapChain::RetirePublication()
     if (!publication.GlobalShare) return S_OK;
     DWM_DX_SURFACE_EXCHANGE exchange = publication;
     exchange.Action = DWM_DX_SURFACE_UNREGISTER;
-    NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(
-            reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE));
+    NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange)));
     /* A consumed tuple can already have been retired by window destruction
      * or resize. Never unregister a newer publication on that window. */
     HRESULT hr = status == STATUS_NOT_FOUND ? S_OK : StatusToHresult(status);
@@ -9701,8 +9699,7 @@ HRESULT NativeSwapChain::Publish(NativeTexture2D *texture)
     HRESULT hr;
     if (device->software_render)
     {
-        NTSTATUS status = static_cast<NTSTATUS>(NtUserCallOneParam(
-                reinterpret_cast<DWORD_PTR>(&exchange), DWM_ROUTINE_DXSURFACE));
+        NTSTATUS status = static_cast<NTSTATUS>(DwmKmDxSurface(reinterpret_cast<DWORD_PTR>(&exchange)));
         EnterCriticalSection(&publish_lock);
         if (status >= 0) publication = exchange;
         else SetEvent(release);

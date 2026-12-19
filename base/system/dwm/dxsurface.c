@@ -21,7 +21,6 @@
 #define NT_SUCCESS(Status) (((NTSTATUS)(Status)) >= 0)
 #endif
 
-DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 
 #define DWM_DX_MAX_DEVICES 8
 #define DWM_DX_MAX_VIEWS   (DWM_MAX_WINDOWS * 2)
@@ -696,7 +695,7 @@ DwmDxAcknowledgeSurface(const DWM_WIN *Window)
     Exchange.UpdateId = Window->DxUpdateId;
     /* Failed acknowledgements must be retried; a reused surface slot or a
      * replaced shared resource must not inherit another publication's ack. */
-    if ((LONG)NtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE) >= 0)
+    if ((LONG)DwmKmDxSurface((DWORD_PTR)&Exchange) >= 0)
     {
         Acknowledged[Index].SurfaceId = Window->SurfaceId;
         Acknowledged[Index].Generation = Window->Generation;
@@ -734,7 +733,7 @@ DwmDxReleaseFrame(const DWM_DX_HELD_FRAME *Held)
     Exchange.Generation = Held->Generation;
     Exchange.UpdateId = Held->UpdateId;
     /* Window teardown may already have released it. */
-    (void)NtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+    (void)DwmKmDxSurface((DWORD_PTR)&Exchange);
 }
 
 /*
@@ -840,7 +839,7 @@ DwmDxIdleFrames(const ULONG *ScanoutIds, ULONG Count)
         Exchange.Generation = Held->Generation;
         Exchange.UpdateId = Held->UpdateId;
         /* Window teardown may already have released it. */
-        (void)NtUserCallOneParam((DWORD_PTR)&Exchange, DWM_ROUTINE_DXSURFACE);
+        (void)DwmKmDxSurface((DWORD_PTR)&Exchange);
     }
 }
 

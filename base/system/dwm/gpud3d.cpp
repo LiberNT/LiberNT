@@ -54,7 +54,6 @@ extern "C" {
 }
 #include <dwmoverlay.h>
 
-extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 
 /* Shared surfaces stay on the adapter that owns the output. GDI sections
  * supply newly painted pixels when the driver has no shareable GDI surface;
@@ -1409,7 +1408,7 @@ static void DestroyExtraOutput(ULONG Index)
         DWM_GPU_OUTPUT Request = {};
         Request.StructSize = sizeof(Request);
         Request.Output = Index + 1;
-        NtUserCallOneParam((DWORD_PTR)&Request, DWM_ROUTINE_SETGPUOUTPUT);
+        DwmKmSetGpuOutput((DWORD_PTR)&Request);
     }
     Output.Part.Reset();
     Output.Scaled.Reset();
@@ -1543,7 +1542,7 @@ static void CreateExtraOutputs(IDXGIAdapter1 *Adapter, const MonitorLayout &Layo
         LONG Claim = 0;
         if (Output.Window == NULL || !SetPropW(Output.Window, DWM_PROP_GPU_OUTPUT, (HANDLE)1))
             Failed = "window";
-        else if ((Claim = (LONG)NtUserCallOneParam((DWORD_PTR)&Request, DWM_ROUTINE_SETGPUOUTPUT)) < 0)
+        else if ((Claim = (LONG)DwmKmSetGpuOutput((DWORD_PTR)&Request)) < 0)
             Failed = "claim";
         if (Failed == NULL)
         {
@@ -3031,7 +3030,7 @@ DwmD3dInitialize(LONG Width, LONG Height)
     Output.Height = OutputHeight;
     lstrcpynW(Output.Device, Layout.Device[0], ARRAYSIZE(Output.Device));
     if (!SetWindowTextW(State.Window, Output.Device) || !SetPropW(State.Window, DWM_PROP_GPU_OUTPUT, (HANDLE)1) ||
-        (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) < 0)
+        (LONG)DwmKmSetGpuOutput((DWORD_PTR)&Output) < 0)
     {
         DwmD3dShutdown();
         return DWM_GPU_INITIALIZE_OUTPUT_FAILED;
@@ -3239,7 +3238,7 @@ DwmD3dShutdown(void)
     {
         DWM_GPU_OUTPUT Output = {};
         Output.StructSize = sizeof(Output);
-        NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT);
+        DwmKmSetGpuOutput((DWORD_PTR)&Output);
     }
     ReleaseSessionResources();
     State.EmptyTexture.Reset();
@@ -3336,7 +3335,7 @@ DwmD3dResize(LONG Width, LONG Height)
     /* The output is claimed for one size: give the claim up and take it again for the new one. */
     DWM_GPU_OUTPUT Output = {};
     Output.StructSize = sizeof(Output);
-    BOOL Success = (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) >= 0 &&
+    BOOL Success = (LONG)DwmKmSetGpuOutput((DWORD_PTR)&Output) >= 0 &&
         SetWindowPos(State.Window, HWND_TOPMOST, Primary.left, Primary.top, OutputWidth, OutputHeight,
                      SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
     if (Success)
@@ -3346,7 +3345,7 @@ DwmD3dResize(LONG Width, LONG Height)
         Output.Height = OutputHeight;
         lstrcpynW(Output.Device, Layout.Device[0], ARRAYSIZE(Output.Device));
         State.Registered = SetWindowTextW(State.Window, Output.Device) &&
-                           (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) >= 0;
+                           (LONG)DwmKmSetGpuOutput((DWORD_PTR)&Output) >= 0;
         Success = State.Registered &&
             Result(State.SwapChain->ResizeBuffers(0, OutputWidth, OutputHeight, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers");
     }
@@ -4123,7 +4122,7 @@ DwmGpuComposeReadChrome(const DWM_WIN *Window, ULONGLONG Request)
             }
         }
     }
-    NtUserCallOneParam((DWORD_PTR)&Copy, DWM_ROUTINE_CHROME);
+    DwmKmChrome((DWORD_PTR)&Copy);
     if (Copy.Pixels)
         State.Context->Unmap(Staging, 0);
     Release(Staging);

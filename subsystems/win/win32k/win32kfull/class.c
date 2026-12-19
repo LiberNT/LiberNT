@@ -1,0 +1,1067 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Window classes and the user atom table
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include "userp.h"
+
+LIST_ENTRY W32kSystemClasses;
+
+#define W32K_MAX_ATOM_LENGTH 255
+
+typedef struct _W32K_BUILTIN_CLASS
+{
+    PCWSTR Name;
+    ULONG Style;
+    LONG ProcIndex;
+    LONG WindowExtra;
+    ULONG_PTR Background;
+} W32K_BUILTIN_CLASS;
+
+/* The builtin control classes of every process that loads user32, as Wine's win32u registers them */
+static const W32K_BUILTIN_CLASS W32kBuiltinClasses[] =
+{
+    { L"Button", CS_DBLCLKS | CS_VREDRAW | CS_HREDRAW | CS_PARENTDC, W32kProcButton, sizeof(UINT) + 2 * sizeof(ULONGLONG), 0 },
+    { L"ComboBox", CS_PARENTDC | CS_DBLCLKS | CS_HREDRAW | CS_VREDRAW, W32kProcCombo, sizeof(ULONGLONG), 0 },
+    { L"ComboLBox", CS_DBLCLKS | CS_SAVEBITS, W32kProcComboLBox, sizeof(ULONGLONG), 0 },
+    { L"#32770", CS_SAVEBITS | CS_DBLCLKS, W32kProcDialog, DLGWINDOWEXTRA, 0 },
+    { L"#32772", 0, W32kProcIconTitle, 0, 0 },
+    { L"IME", 0, W32kProcIme, 2 * sizeof(ULONGLONG), 0 },
+    { L"ListBox", CS_DBLCLKS, W32kProcListBox, sizeof(ULONGLONG), 0 },
+    { L"#32768", CS_DROPSHADOW | CS_SAVEBITS | CS_DBLCLKS, W32kProcMenu, sizeof(ULONGLONG), COLOR_MENU + 1 },
+    { L"MDIClient", 0, W32kProcMDIClient, 2 * sizeof(ULONGLONG), COLOR_APPWORKSPACE + 1 },
+    { L"ScrollBar", CS_DBLCLKS | CS_VREDRAW | CS_HREDRAW | CS_PARENTDC, W32kProcScrollBar, 7 * sizeof(ULONG), 0 },
+    { L"Static", CS_DBLCLKS | CS_PARENTDC, W32kProcStatic, 2 * sizeof(ULONGLONG), 0 },
+    { L"Edit", CS_DBLCLKS | CS_PARENTDC, W32kProcEdit, sizeof(ULONGLONG), 0 },
+};
+
+static
+PW32K_CLASS
+W32kAllocateClass(
+    _In_ LONG ClassExtra)
+{
+    PW32K_CLASS Class;
+
+    Class = ExAllocatePoolZero(PagedPool, sizeof(*Class) + ClassExtra, W32K_TAG_CLASS);
+    if (Class == NULL)
+        return NULL;
+
+    InitializeListHead(&Class->Views);
+    InitializeListHead(&Class->Link);
+    Class->ClassExtra = ClassExtra;
+    Class->Extra = (PUCHAR)(Class + 1);
+    Class->ProcIndex = W32K_NO_CLIENT_PROC;
+    return Class;
+}
+
+static
+VOID
+W32kFillClassView(
+    _In_ PW32K_CLASS Class,
+    _Out_ PW32K_CLASS_VIEW View)
+{
+    View->Style = Class->Style;
+    View->Atom = Class->Atom;
+    View->Flags = Class->Flags & (W32K_CLASS_LOCAL | W32K_CLASS_BUILTIN | W32K_CLASS_ANSI);
+    View->ProcIndex = Class->ProcIndex;
+    View->ClassExtra = Class->ClassExtra;
+    View->WindowExtra = Class->WindowExtra;
+    View->Instance = Class->Instance;
+    View->WindowProc = Class->WindowProc;
+    View->MenuNameA = Class->MenuNameA;
+    View->MenuNameW = Class->MenuNameW;
+    View->Icon = (ULONG)Class->Icon;
+    View->IconSmall = (ULONG)Class->IconSmall;
+    View->Cursor = (ULONG)Class->Cursor;
+    View->Fnid = Class->Fnid;
+    View->Background = Class->Background;
+    RtlCopyMemory(View + 1, Class->Extra, Class->ClassExtra);
+}
+
+static
+VOID
+W32kUpdateClassViews(
+    _In_ PW32K_CLASS Class)
+{
+    PW32K_CLASS_DESKTOP_VIEW DesktopView;
+    PLIST_ENTRY Entry;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = Class->Views.Flink; Entry != &Class->Views; Entry = Entry->Flink)
+    {
+        DesktopView = CONTAINING_RECORD(Entry, W32K_CLASS_DESKTOP_VIEW, Link);
+        W32kFillClassView(Class, DesktopView->View);
+    }
+}
+
+PW32K_CLASS_VIEW
+W32kGetClassView(
+    _Inout_ PW32K_CLASS Class,
+    _In_ PW32K_DESKTOP Desktop)
+{
+    PW32K_CLASS_DESKTOP_VIEW DesktopView;
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = Class->Views.Flink; Entry != &Class->Views; Entry = Entry->Flink)
+    {
+        DesktopView = CONTAINING_RECORD(Entry, W32K_CLASS_DESKTOP_VIEW, Link);
+        if (DesktopView->Desktop == Desktop)
+            return DesktopView->View;
+    }
+
+    DesktopView = ExAllocatePoolZero(PagedPool, sizeof(*DesktopView), W32K_TAG_CLASS);
+    if (DesktopView == NULL)
+        return NULL;
+
+    DesktopView->View = W32kAllocateDesktopHeap(Desktop, sizeof(W32K_CLASS_VIEW) + Class->ClassExtra);
+    if (DesktopView->View == NULL)
+    {
+        ExFreePoolWithTag(DesktopView, W32K_TAG_CLASS);
+        return NULL;
+    }
+
+    DesktopView->Desktop = Desktop;
+    W32kFillClassView(Class, DesktopView->View);
+    InsertTailList(&Class->Views, &DesktopView->Link);
+    return DesktopView->View;
+}
+
+static
+VOID
+W32kReleaseClassViewsOn(
+    _Inout_ PW32K_CLASS Class,
+    _In_opt_ PW32K_DESKTOP Desktop)
+{
+    PW32K_CLASS_DESKTOP_VIEW DesktopView;
+    PLIST_ENTRY Entry;
+    PLIST_ENTRY Next;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = Class->Views.Flink; Entry != &Class->Views; Entry = Next)
+    {
+        Next = Entry->Flink;
+        DesktopView = CONTAINING_RECORD(Entry, W32K_CLASS_DESKTOP_VIEW, Link);
+        if (Desktop != NULL && DesktopView->Desktop != Desktop)
+            continue;
+
+        RemoveEntryList(&DesktopView->Link);
+        W32kFreeDesktopHeap(DesktopView->Desktop, DesktopView->View);
+        ExFreePoolWithTag(DesktopView, W32K_TAG_CLASS);
+    }
+}
+
+static
+VOID
+W32kFreeClass(
+    _Inout_ PW32K_CLASS Class)
+{
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Class->Windows == 0);
+
+    W32kFreeClassDce(Class);
+    W32kReleaseClassViewsOn(Class, NULL);
+    ASSERT(IsListEmpty(&Class->Views));
+    RemoveEntryList(&Class->Link);
+    if (Class->Atom >= MAXINTATOM)
+    {
+        Status = RtlDeleteAtomFromAtomTable(W32kUserAtomTable, Class->Atom);
+        ASSERT(NT_SUCCESS(Status));
+    }
+    /* TODO: delete a background brush the class owns once GDI brushes exist */
+    ExFreePoolWithTag(Class, W32K_TAG_CLASS);
+}
+
+VOID
+W32kReleaseDesktopClassViews(
+    _In_ PW32K_DESKTOP Desktop)
+{
+    PLIST_ENTRY Entry;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    for (Entry = W32kSystemClasses.Flink; Entry != &W32kSystemClasses; Entry = Entry->Flink)
+        W32kReleaseClassViewsOn(CONTAINING_RECORD(Entry, W32K_CLASS, Link), Desktop);
+    /* TODO: the views of process classes on a desktop deleted while those processes still run */
+}
+
+VOID
+W32kDestroyProcessClasses(
+    _Inout_ PW32K_PROCESS W32Process)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(W32Process);
+    PW32K_CLASS Class;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    while (!IsListEmpty(&FullProcess->Classes))
+    {
+        Class = CONTAINING_RECORD(FullProcess->Classes.Flink, W32K_CLASS, Link);
+        ASSERT(Class->Owner == W32Process);
+        ASSERT(Class->Windows == 0);
+        W32kFreeClass(Class);
+    }
+}
+
+NTSTATUS
+W32kLookupClassAtom(
+    _In_ PUNICODE_STRING Name,
+    _Out_ PRTL_ATOM Atom)
+{
+    PAGED_CODE();
+
+    *Atom = 0;
+    if (IS_INTRESOURCE(Name->Buffer))
+    {
+        *Atom = (RTL_ATOM)(ULONG_PTR)Name->Buffer;
+        return *Atom != 0 ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
+    }
+    if (Name->Length == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    return RtlLookupAtomInAtomTable(W32kUserAtomTable, Name->Buffer, Atom);
+}
+
+static
+PW32K_CLASS
+W32kFindClassIn(
+    _In_ PLIST_ENTRY Head,
+    _In_ RTL_ATOM Atom,
+    _In_ ULONG_PTR Instance)
+{
+    PW32K_CLASS Class;
+    PLIST_ENTRY Entry;
+
+    for (Entry = Head->Flink; Entry != Head; Entry = Entry->Flink)
+    {
+        Class = CONTAINING_RECORD(Entry, W32K_CLASS, Link);
+        if (Class->Atom != Atom)
+            continue;
+        if (Instance == 0 || !(Class->Flags & W32K_CLASS_LOCAL) || Class->Instance == Instance)
+            return Class;
+    }
+    return NULL;
+}
+
+PW32K_CLASS
+W32kFindClass(
+    _In_ PW32K_PROCESS W32Process,
+    _In_ RTL_ATOM Atom,
+    _In_ ULONG_PTR Instance)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(W32Process);
+    PW32K_CLASS Class = NULL;
+
+    ASSERT(W32kIsUserLocked());
+
+    if (FullProcess != NULL)
+        Class = W32kFindClassIn(&FullProcess->Classes, Atom, Instance);
+    if (Class == NULL)
+        Class = W32kFindClassIn(&W32kSystemClasses, Atom, 0);
+    return Class;
+}
+
+PW32K_CLASS
+W32kFindSystemClass(
+    _In_ RTL_ATOM Atom)
+{
+    ASSERT(W32kIsUserLocked());
+    return W32kFindClassIn(&W32kSystemClasses, Atom, 0);
+}
+
+static
+VOID
+W32kInsertClass(
+    _In_ PLIST_ENTRY Head,
+    _Inout_ PW32K_CLASS Class)
+{
+    if (Class->Flags & W32K_CLASS_LOCAL)
+        InsertHeadList(Head, &Class->Link);
+    else
+        InsertTailList(Head, &Class->Link);
+}
+
+NTSTATUS
+W32kRegisterSystemClass(
+    _In_ PCWSTR Name,
+    _In_ ULONG Style,
+    _In_ LONG ProcIndex,
+    _In_ ULONG Fnid,
+    _In_ ULONG_PTR Background)
+{
+    PW32K_CLASS Class;
+    RTL_ATOM Atom;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    Status = RtlAddAtomToAtomTable(W32kUserAtomTable, (PWSTR)Name, &Atom);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Class = W32kAllocateClass(0);
+    if (Class == NULL)
+        return STATUS_NO_MEMORY;
+
+    Class->Atom = Atom;
+    Class->Flags = W32K_CLASS_BUILTIN | W32K_CLASS_SERVER_PROC;
+    Class->Style = Style;
+    Class->ProcIndex = ProcIndex;
+    Class->WindowProc = W32K_BUILTIN_WINPROC(ProcIndex);
+    Class->Fnid = Fnid;
+    Class->Background = Background;
+    W32kInsertClass(&W32kSystemClasses, Class);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+W32kInitializeClasses(VOID)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    InitializeListHead(&W32kSystemClasses);
+    Status = W32kRegisterSystemClass(L"#32769", CS_DBLCLKS, W32kProcDesktop, W32K_FNID_DESKTOP, COLOR_BACKGROUND + 1);
+    if (NT_SUCCESS(Status))
+        Status = W32kRegisterSystemClass(L"Message", 0, W32kProcMessage, W32K_FNID_MESSAGE, 0);
+    return Status;
+}
+
+static
+ATOM
+W32kRegisterClassLocked(
+    _In_ PW32K_PROCESS W32Process,
+    _In_ const WNDCLASSEXW *WndClass,
+    _In_ PUNICODE_STRING Name,
+    _In_ ULONG NameOffset,
+    _In_opt_ const W32K_CLIENT_MENU_NAME *MenuName,
+    _In_ ULONG Fnid,
+    _In_ BOOLEAN Ansi)
+{
+    PW32K_FULL_PROCESS FullProcess = W32kFullProcess(W32Process);
+    BOOLEAN Builtin = Fnid != 0;
+    BOOLEAN Local = !Builtin && !(WndClass->style & CS_GLOBALCLASS);
+    ULONG_PTR Instance = (ULONG_PTR)WndClass->hInstance;
+    PW32K_CLASS Existing;
+    PW32K_CLASS Class;
+    RTL_ATOM Atom;
+    LONG Index;
+    NTSTATUS Status;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(FullProcess != NULL);
+    /* TODO: the base name after a version prefix, for GetClassName of a versioned class */
+    UNREFERENCED_PARAMETER(NameOffset);
+
+    if (WndClass->cbClsExtra < 0 || WndClass->cbClsExtra > 4096 || WndClass->cbWndExtra < 0 ||
+        WndClass->cbWndExtra > 4096)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (!Builtin && FullProcess->Pfns.Initialized && Instance == FullProcess->Pfns.User32)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+    if (Instance == 0)
+        Instance = (ULONG_PTR)PsGetProcessSectionBaseAddress(W32Process->Process);
+
+    if (IS_INTRESOURCE(Name->Buffer))
+    {
+        Atom = (RTL_ATOM)(ULONG_PTR)Name->Buffer;
+        if (Atom == 0)
+        {
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return 0;
+        }
+    }
+    else
+    {
+        if (Name->Length == 0 || Name->Length / sizeof(WCHAR) > W32K_MAX_ATOM_LENGTH)
+        {
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return 0;
+        }
+        Status = RtlAddAtomToAtomTable(W32kUserAtomTable, Name->Buffer, &Atom);
+        if (!NT_SUCCESS(Status))
+        {
+            W32kSetLastNtError(Status);
+            return 0;
+        }
+    }
+
+    Existing = W32kFindClassIn(&FullProcess->Classes, Atom, Instance);
+    if (Existing != NULL && !(Existing->Flags & W32K_CLASS_LOCAL) == !Local)
+    {
+        if (Atom >= MAXINTATOM && !IS_INTRESOURCE(Name->Buffer))
+            RtlDeleteAtomFromAtomTable(W32kUserAtomTable, Atom);
+        W32kSetLastError(ERROR_CLASS_ALREADY_EXISTS);
+        return 0;
+    }
+
+    Class = W32kAllocateClass(WndClass->cbClsExtra);
+    if (Class == NULL)
+    {
+        if (Atom >= MAXINTATOM && !IS_INTRESOURCE(Name->Buffer))
+            RtlDeleteAtomFromAtomTable(W32kUserAtomTable, Atom);
+        W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return 0;
+    }
+
+    Class->Owner = W32Process;
+    Class->Atom = Atom;
+    Class->Flags = (Local ? W32K_CLASS_LOCAL : 0) | (Builtin ? W32K_CLASS_BUILTIN : 0) | (Ansi ? W32K_CLASS_ANSI : 0);
+    Class->Style = WndClass->style;
+    Class->WindowExtra = WndClass->cbWndExtra;
+    Class->Instance = Instance;
+    Class->WindowProc = (ULONG_PTR)WndClass->lpfnWndProc;
+    Class->Fnid = Fnid;
+    Class->Icon = (ULONG_PTR)WndClass->hIcon;
+    Class->IconSmall = (ULONG_PTR)WndClass->hIconSm;
+    Class->Cursor = (ULONG_PTR)WndClass->hCursor;
+    Class->Background = (ULONG_PTR)WndClass->hbrBackground;
+    if (MenuName != NULL)
+    {
+        Class->MenuNameA = (ULONG_PTR)MenuName->NameA;
+        Class->MenuNameW = (ULONG_PTR)MenuName->NameW;
+        Class->MenuNameUS = (ULONG_PTR)MenuName->NameUS;
+    }
+
+    if ((Class->WindowProc >> 16) == W32K_WINPROC_HANDLE)
+    {
+        Index = (LONG)(Class->WindowProc & 0xFFFF);
+        if (Index < W32kProcCount)
+            Class->ProcIndex = Index;
+    }
+    else
+    {
+        for (Index = 0; Index < W32kProcCount && FullProcess->Pfns.Initialized; Index++)
+        {
+            if (Class->WindowProc == FullProcess->Pfns.ProcsA[Index] ||
+                Class->WindowProc == FullProcess->Pfns.ProcsW[Index])
+            {
+                Class->ProcIndex = Index;
+                break;
+            }
+        }
+    }
+    /* TODO: CopyImage of hIcon into an internal small icon when hIconSm is NULL */
+
+    W32kInsertClass(&FullProcess->Classes, Class);
+    return Atom;
+}
+
+NTSTATUS
+W32kEnsureBuiltinClasses(
+    _In_ PW32K_THREAD W32Thread)
+{
+    PW32K_FULL_PROCESS FullProcess;
+    UNICODE_STRING Name;
+    WNDCLASSEXW WndClass;
+    PVOID Result;
+    ULONG ResultLength;
+    ULONG Index;
+
+    PAGED_CODE();
+    ASSERT(W32kIsUserLockedExclusive());
+
+    FullProcess = W32kFullProcess(W32Thread->Process);
+    if (FullProcess == NULL || !FullProcess->Pfns.Initialized || FullProcess->BuiltinsRegistered)
+        return STATUS_SUCCESS;
+
+    FullProcess->BuiltinsRegistered = TRUE;
+    for (Index = 0; Index < RTL_NUMBER_OF(W32kBuiltinClasses); Index++)
+    {
+        RtlZeroMemory(&WndClass, sizeof(WndClass));
+        WndClass.cbSize = sizeof(WndClass);
+        WndClass.style = W32kBuiltinClasses[Index].Style;
+        WndClass.cbWndExtra = W32kBuiltinClasses[Index].WindowExtra;
+        WndClass.hInstance = (HINSTANCE)FullProcess->Pfns.User32;
+        WndClass.hbrBackground = (HBRUSH)W32kBuiltinClasses[Index].Background;
+        WndClass.lpfnWndProc = (WNDPROC)W32K_BUILTIN_WINPROC(W32kBuiltinClasses[Index].ProcIndex);
+        /* TODO: the class cursors, IDC_ARROW and IDC_IBEAM through the LoadImage callback */
+        RtlInitUnicodeString(&Name, W32kBuiltinClasses[Index].Name);
+        W32kRegisterClassLocked(W32Thread->Process, &WndClass, &Name, 0, NULL, 1, FALSE);
+    }
+
+    W32kCallClient(W32kCallbackInitBuiltinClasses, NULL, 0, &Result, &ResultLength);
+    ASSERT(W32kIsUserLockedExclusive());
+    W32kLoadSystemCursors();
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+W32kEnterClassService(
+    _Out_ PW32K_THREAD *W32Thread)
+{
+    NTSTATUS Status;
+
+    *W32Thread = W32kGetCurrentThread();
+    if (*W32Thread == NULL)
+        return STATUS_INVALID_PARAMETER;
+
+    W32kEnterUserExclusive();
+    Status = W32kEnsureThreadState(*W32Thread);
+    if (NT_SUCCESS(Status))
+        Status = W32kEnsureBuiltinClasses(*W32Thread);
+    if (!NT_SUCCESS(Status))
+        W32kLeaveUser();
+    return Status;
+}
+
+ATOM
+NTAPI
+NtUserRegisterClassExWOW(
+    _In_ const WNDCLASSEXW *UserClass,
+    _In_ PUNICODE_STRING UserName,
+    _In_opt_ PUNICODE_STRING UserVersion,
+    _In_opt_ PW32K_CLIENT_MENU_NAME UserMenuName,
+    _In_ DWORD Fnid,
+    _In_ DWORD Flags,
+    _Inout_opt_ PDWORD Wow)
+{
+    W32K_CLIENT_MENU_NAME MenuName;
+    WNDCLASSEXW WndClass;
+    UNICODE_STRING Name;
+    UNICODE_STRING Version;
+    PW32K_THREAD W32Thread;
+    ATOM Atom = 0;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    PAGED_CODE();
+    UNREFERENCED_PARAMETER(Wow);
+
+    RtlZeroMemory(&MenuName, sizeof(MenuName));
+    RtlZeroMemory(&Version, sizeof(Version));
+    _SEH2_TRY
+    {
+        ProbeForRead(UserClass, sizeof(WndClass), sizeof(ULONG));
+        WndClass = *UserClass;
+        if (UserMenuName != NULL)
+        {
+            ProbeForRead(UserMenuName, sizeof(MenuName), sizeof(ULONG_PTR));
+            MenuName = *UserMenuName;
+        }
+        if (UserVersion != NULL)
+        {
+            ProbeForRead(UserVersion, sizeof(Version), sizeof(ULONG));
+            Version = *UserVersion;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+
+    if (WndClass.cbSize != sizeof(WndClass))
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
+    Status = W32kCopyUnicodeStringFromUser(&Name, UserName, TRUE);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+
+    Status = W32kEnterClassService(&W32Thread);
+    if (NT_SUCCESS(Status))
+    {
+        Atom = W32kRegisterClassLocked(W32Thread->Process, &WndClass, &Name, Version.Length / sizeof(WCHAR),
+                                       UserMenuName != NULL ? &MenuName : NULL, Fnid, Flags != 0);
+        W32kLeaveUser();
+    }
+    else
+    {
+        W32kSetLastNtError(Status);
+    }
+
+    W32kFreeCapturedString(&Name);
+    return Atom;
+}
+
+ATOM
+NTAPI
+NtUserGetClassInfoEx(
+    _In_opt_ HINSTANCE Instance,
+    _In_ PUNICODE_STRING UserName,
+    _Out_opt_ LPWNDCLASSEXW UserClass,
+    _Out_opt_ PW32K_CLIENT_MENU_NAME UserMenuName,
+    _In_ BOOL Ansi)
+{
+    W32K_CLIENT_MENU_NAME MenuName;
+    WNDCLASSEXW WndClass;
+    UNICODE_STRING Name;
+    PW32K_THREAD W32Thread;
+    PW32K_FULL_PROCESS FullProcess;
+    PW32K_CLASS Class;
+    RTL_ATOM Atom = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = W32kCopyUnicodeStringFromUser(&Name, UserName, TRUE);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+
+    Status = W32kEnterClassService(&W32Thread);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kFreeCapturedString(&Name);
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+
+    Class = NULL;
+    if (NT_SUCCESS(W32kLookupClassAtom(&Name, &Atom)))
+        Class = W32kFindClass(W32Thread->Process, Atom, (ULONG_PTR)Instance);
+    if (Class == NULL)
+    {
+        W32kLeaveUser();
+        W32kFreeCapturedString(&Name);
+        W32kSetLastError(ERROR_CLASS_DOES_NOT_EXIST);
+        return 0;
+    }
+
+    FullProcess = W32kFullProcess(W32Thread->Process);
+    RtlZeroMemory(&WndClass, sizeof(WndClass));
+    WndClass.style = Class->Style;
+    WndClass.cbClsExtra = Class->ClassExtra;
+    WndClass.cbWndExtra = Class->WindowExtra;
+    WndClass.hInstance = (FullProcess->Pfns.Initialized && (ULONG_PTR)Instance == FullProcess->Pfns.User32) ?
+                         NULL : Instance;
+    WndClass.hIcon = (HICON)Class->Icon;
+    WndClass.hIconSm = (HICON)Class->IconSmall;
+    WndClass.hCursor = (HCURSOR)Class->Cursor;
+    WndClass.hbrBackground = (HBRUSH)Class->Background;
+    WndClass.lpszMenuName = Ansi ? (LPCWSTR)Class->MenuNameA : (LPCWSTR)Class->MenuNameW;
+    if (Class->ProcIndex != W32K_NO_CLIENT_PROC && FullProcess->Pfns.Initialized)
+        WndClass.lpfnWndProc = (WNDPROC)(Ansi ? FullProcess->Pfns.ProcsA[Class->ProcIndex] :
+                                                FullProcess->Pfns.ProcsW[Class->ProcIndex]);
+    else
+        WndClass.lpfnWndProc = (WNDPROC)Class->WindowProc;
+    /* FIXME: a procedure of the other character set is returned as it is, not as a CallProc handle */
+    MenuName.NameA = (PCHAR)Class->MenuNameA;
+    MenuName.NameW = (PWCHAR)Class->MenuNameW;
+    MenuName.NameUS = (PUNICODE_STRING)Class->MenuNameUS;
+    Atom = Class->Atom;
+    W32kLeaveUser();
+
+    Status = STATUS_SUCCESS;
+    _SEH2_TRY
+    {
+        if (UserClass != NULL)
+        {
+            ProbeForWrite(UserClass, sizeof(*UserClass), sizeof(ULONG));
+            WndClass.cbSize = UserClass->cbSize;
+            WndClass.lpszClassName = UserName->Buffer;
+            *UserClass = WndClass;
+        }
+        if (UserMenuName != NULL)
+        {
+            ProbeForWrite(UserMenuName, sizeof(*UserMenuName), sizeof(ULONG_PTR));
+            *UserMenuName = MenuName;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    W32kFreeCapturedString(&Name);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+    return Atom;
+}
+
+BOOL
+NTAPI
+NtUserUnregisterClass(
+    _In_ PUNICODE_STRING UserName,
+    _In_opt_ HINSTANCE Instance,
+    _Out_opt_ PW32K_CLIENT_MENU_NAME UserMenuName)
+{
+    W32K_CLIENT_MENU_NAME MenuName;
+    UNICODE_STRING Name;
+    PW32K_THREAD W32Thread;
+    PW32K_FULL_PROCESS FullProcess;
+    PW32K_CLASS Class = NULL;
+    RTL_ATOM Atom;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    Status = W32kCopyUnicodeStringFromUser(&Name, UserName, TRUE);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+
+    Status = W32kEnterClassService(&W32Thread);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kFreeCapturedString(&Name);
+        W32kSetLastNtError(Status);
+        return FALSE;
+    }
+
+    FullProcess = W32kFullProcess(W32Thread->Process);
+    if (NT_SUCCESS(W32kLookupClassAtom(&Name, &Atom)))
+        Class = W32kFindClassIn(&FullProcess->Classes, Atom, (ULONG_PTR)Instance);
+    W32kFreeCapturedString(&Name);
+
+    if (Class == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_CLASS_DOES_NOT_EXIST);
+        return FALSE;
+    }
+    if (Class->Windows != 0)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_CLASS_HAS_WINDOWS);
+        return FALSE;
+    }
+
+    MenuName.NameA = (PCHAR)Class->MenuNameA;
+    MenuName.NameW = (PWCHAR)Class->MenuNameW;
+    MenuName.NameUS = (PUNICODE_STRING)Class->MenuNameUS;
+    W32kFreeClass(Class);
+    W32kLeaveUser();
+
+    if (UserMenuName != NULL)
+    {
+        _SEH2_TRY
+        {
+            ProbeForWrite(UserMenuName, sizeof(*UserMenuName), sizeof(ULONG_PTR));
+            *UserMenuName = MenuName;
+        }
+        _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+        {
+            NOTHING;
+        }
+        _SEH2_END;
+    }
+    return TRUE;
+}
+
+static
+ULONG
+W32kQueryAtomName(
+    _In_ RTL_ATOM Atom,
+    _Out_writes_(W32K_MAX_ATOM_LENGTH + 1) PWCHAR Buffer)
+{
+    ULONG Length = (W32K_MAX_ATOM_LENGTH + 1) * sizeof(WCHAR);
+    NTSTATUS Status;
+
+    Status = RtlQueryAtomInAtomTable(W32kUserAtomTable, Atom, NULL, NULL, Buffer, &Length);
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+    ASSERT((Length & 1) == 0);
+    return Length / sizeof(WCHAR);
+}
+
+static
+INT
+W32kReturnName(
+    _In_ PUNICODE_STRING UserName,
+    _In_reads_(Count) PCWCH Text,
+    _In_ ULONG Count)
+{
+    UNICODE_STRING Local;
+    ULONG Copy;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    _SEH2_TRY
+    {
+        ProbeForRead(UserName, sizeof(*UserName), sizeof(ULONG));
+        Local = *UserName;
+        if (Local.MaximumLength < sizeof(WCHAR))
+        {
+            Status = STATUS_BUFFER_TOO_SMALL;
+        }
+        else
+        {
+            Copy = min(Count, (ULONG)(Local.MaximumLength / sizeof(WCHAR)) - 1);
+            ProbeForWrite(Local.Buffer, (Copy + 1) * sizeof(WCHAR), sizeof(WCHAR));
+            RtlCopyMemory(Local.Buffer, Text, Copy * sizeof(WCHAR));
+            Local.Buffer[Copy] = UNICODE_NULL;
+            Count = Copy;
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Status = _SEH2_GetExceptionCode();
+    }
+    _SEH2_END;
+
+    if (Status == STATUS_BUFFER_TOO_SMALL)
+    {
+        W32kSetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+    return (INT)Count;
+}
+
+ULONG
+NTAPI
+NtUserGetAtomName(
+    _In_ ATOM Atom,
+    _Inout_ PUNICODE_STRING UserName)
+{
+    WCHAR Buffer[W32K_MAX_ATOM_LENGTH + 1];
+    ULONG Length;
+
+    PAGED_CODE();
+
+    if (Atom == 0)
+    {
+        W32kSetLastNtError(STATUS_INVALID_PARAMETER);
+        return 0;
+    }
+
+    Length = W32kQueryAtomName(Atom, Buffer);
+    if (Length == 0)
+        return 0;
+    return (ULONG)W32kReturnName(UserName, Buffer, Length);
+}
+
+ATOM
+NTAPI
+NtUserRegisterWindowMessage(
+    _In_ PUNICODE_STRING UserName)
+{
+    UNICODE_STRING Name;
+    RTL_ATOM Atom = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (UserName == NULL)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return 0;
+    }
+
+    Status = W32kCopyUnicodeStringFromUser(&Name, UserName, FALSE);
+    if (NT_SUCCESS(Status) && (Name.Length == 0 || Name.Length / sizeof(WCHAR) > W32K_MAX_ATOM_LENGTH))
+        Status = STATUS_INVALID_PARAMETER;
+    if (NT_SUCCESS(Status))
+        Status = RtlAddAtomToAtomTable(W32kUserAtomTable, Name.Buffer, &Atom);
+    W32kFreeCapturedString(&Name);
+
+    if (!NT_SUCCESS(Status))
+    {
+        W32kSetLastNtError(Status);
+        return 0;
+    }
+    return Atom;
+}
+
+INT
+NTAPI
+NtUserGetClassName(
+    _In_ HWND Handle,
+    _In_ BOOL Real,
+    _Inout_ PUNICODE_STRING UserName)
+{
+    WCHAR Buffer[W32K_MAX_ATOM_LENGTH + 1];
+    PW32K_WINDOW Window;
+    RTL_ATOM Atom;
+    ULONG Length;
+
+    PAGED_CODE();
+    /* TODO: Real asks for the class a control superclasses */
+    UNREFERENCED_PARAMETER(Real);
+
+    W32kEnterUserShared();
+    Window = W32kValidateWindow(Handle);
+    Atom = (Window != NULL) ? Window->Class->Atom : 0;
+    W32kLeaveUser();
+    if (Atom == 0)
+        return 0;
+
+    Length = W32kQueryAtomName(Atom, Buffer);
+    if (Length == 0)
+        return 0;
+    return W32kReturnName(UserName, Buffer, Length);
+}
+
+static
+ULONG_PTR
+W32kSetClassLongLocked(
+    _Inout_ PW32K_CLASS Class,
+    _In_ INT Offset,
+    _In_ ULONG_PTR Value,
+    _In_ ULONG Size,
+    _In_ BOOLEAN Ansi)
+{
+    PW32K_FULL_PROCESS FullProcess;
+    ULONG_PTR Previous = 0;
+
+    ASSERT(W32kIsUserLockedExclusive());
+
+    if (Offset >= 0)
+    {
+        if ((ULONG)Offset > (ULONG)Class->ClassExtra || Class->ClassExtra - Offset < (LONG)Size)
+        {
+            W32kSetLastError(ERROR_INVALID_INDEX);
+            return 0;
+        }
+        RtlCopyMemory(&Previous, Class->Extra + Offset, Size);
+        RtlCopyMemory(Class->Extra + Offset, &Value, Size);
+        W32kUpdateClassViews(Class);
+        return Previous;
+    }
+
+    switch (Offset)
+    {
+        case GCL_STYLE:
+            Previous = Class->Style;
+            Class->Style = (ULONG)Value;
+            break;
+        case GCL_CBWNDEXTRA:
+            Previous = (ULONG_PTR)Class->WindowExtra;
+            Class->WindowExtra = (LONG)Value;
+            break;
+        case GCL_CBCLSEXTRA:
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return 0;
+        case GCLP_HMODULE:
+            Previous = Class->Instance;
+            Class->Instance = Value;
+            break;
+        case GCLP_HICON:
+            Previous = Class->Icon;
+            Class->Icon = Value;
+            break;
+        case GCLP_HICONSM:
+            Previous = Class->IconSmall;
+            Class->IconSmall = Value;
+            break;
+        case GCLP_HCURSOR:
+            Previous = Class->Cursor;
+            Class->Cursor = Value;
+            break;
+        case GCLP_HBRBACKGROUND:
+            Previous = Class->Background;
+            Class->Background = Value;
+            break;
+        case GCLP_MENUNAME:
+            /* TODO: GCLP_MENUNAME, which user32 resolves into client_menu_name first */
+            W32kSetLastError(ERROR_INVALID_INDEX);
+            return 0;
+        case GCLP_WNDPROC:
+            FullProcess = Class->Owner != NULL ? W32kFullProcess(Class->Owner) : NULL;
+            Previous = Class->WindowProc;
+            if (Class->ProcIndex != W32K_NO_CLIENT_PROC && FullProcess != NULL && FullProcess->Pfns.Initialized)
+                Previous = Ansi ? FullProcess->Pfns.ProcsA[Class->ProcIndex] : FullProcess->Pfns.ProcsW[Class->ProcIndex];
+            Class->WindowProc = Value;
+            Class->ProcIndex = W32K_NO_CLIENT_PROC;
+            Class->Flags = (USHORT)((Class->Flags & ~W32K_CLASS_ANSI) | (Ansi ? W32K_CLASS_ANSI : 0));
+            break;
+        case GCW_ATOM:
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return 0;
+        default:
+            W32kSetLastError(ERROR_INVALID_INDEX);
+            return 0;
+    }
+
+    W32kUpdateClassViews(Class);
+    return Previous;
+}
+
+static
+ULONG_PTR
+W32kSetClassLongService(
+    _In_ HWND Handle,
+    _In_ INT Offset,
+    _In_ ULONG_PTR Value,
+    _In_ ULONG Size,
+    _In_ BOOL Ansi)
+{
+    PW32K_WINDOW Window;
+    ULONG_PTR Previous = 0;
+
+    PAGED_CODE();
+
+    W32kEnterUserExclusive();
+    Window = W32kValidateWindow(Handle);
+    if (Window == NULL)
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_INVALID_WINDOW_HANDLE);
+        return 0;
+    }
+    if (Window->Class->Owner != W32kGetCurrentProcess())
+    {
+        W32kLeaveUser();
+        W32kSetLastError(ERROR_ACCESS_DENIED);
+        return 0;
+    }
+    Previous = W32kSetClassLongLocked(Window->Class, Offset, Value, Size, Ansi != FALSE);
+    W32kLeaveUser();
+    return Previous;
+}
+
+DWORD
+NTAPI
+NtUserSetClassLong(
+    _In_ HWND Handle,
+    _In_ INT Offset,
+    _In_ LONG Value,
+    _In_ BOOL Ansi)
+{
+    return (DWORD)W32kSetClassLongService(Handle, Offset, (ULONG_PTR)(LONG_PTR)Value, sizeof(LONG), Ansi);
+}
+
+ULONG_PTR
+NTAPI
+NtUserSetClassLongPtr(
+    _In_ HWND Handle,
+    _In_ INT Offset,
+    _In_ LONG_PTR Value,
+    _In_ BOOL Ansi)
+{
+    return W32kSetClassLongService(Handle, Offset, (ULONG_PTR)Value, sizeof(LONG_PTR), Ansi);
+}

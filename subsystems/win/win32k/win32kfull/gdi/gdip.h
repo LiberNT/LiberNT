@@ -1,0 +1,218 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Private declarations of the GDI objects and DCs in win32kfull.sys
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#include "../userp.h"
+#include <winddi.h>
+#include "../../include/w32keng.h"
+
+#define W32K_TAG_GDIFULL 'gK3W'
+#define W32K_TAG_DCATTR 'aK3W'
+
+typedef struct _W32K_GDI_BRUSH
+{
+    W32K_GDI_OBJECT Header;
+    ULONG Style;
+    COLORREF Color;
+    ULONG_PTR Hatch;
+    ULONG Flags;
+    struct _W32K_BITMAP *Pattern;
+} W32K_GDI_BRUSH, *PW32K_GDI_BRUSH;
+
+#define W32K_BRUSH_PEN 0x00000001UL
+#define W32K_BRUSH_DC 0x00000002UL
+
+typedef struct _W32K_GDI_PEN
+{
+    W32K_GDI_OBJECT Header;
+    ULONG Style;
+    ULONG Width;
+    LOGBRUSH Brush;
+    BOOLEAN Extended;
+    ULONG StyleCount;
+    ULONG StyleEntries[16];
+} W32K_GDI_PEN, *PW32K_GDI_PEN;
+
+typedef struct _W32K_GDI_FONT
+{
+    W32K_GDI_OBJECT Header;
+    ENUMLOGFONTEXDVW Logical;
+} W32K_GDI_FONT, *PW32K_GDI_FONT;
+
+typedef struct _W32K_BITMAP_DIB
+{
+    BOOLEAN Present;
+    HANDLE Section;
+    ULONG Offset;
+    PVOID View;
+    PVOID Bits;
+    SIZE_T Size;
+    HANDLE Secure;
+    PEPROCESS Process;
+    BITMAPINFOHEADER Header;
+    DWORD Bitfields[3];
+} W32K_BITMAP_DIB, *PW32K_BITMAP_DIB;
+
+typedef struct _W32K_BITMAP
+{
+    W32K_SURFACE Surface;
+    BITMAP Info;
+    SIZE Dimension;
+    LONG SelectCount;
+    HPALETTE Palette;
+    W32K_BITMAP_DIB Dib;
+} W32K_BITMAP, *PW32K_BITMAP;
+
+typedef enum _W32K_DC_KIND
+{
+    W32kDcDisplay = 0,
+    W32kDcMemory,
+    W32kDcInfo
+} W32K_DC_KIND;
+
+#define W32K_OPEN_DC_DIRECT 0
+#define W32K_OPEN_DC_MEMORY 1
+#define W32K_OPEN_DC_INFO 2
+
+typedef struct _W32K_GDI_PROCESS
+{
+    LONG References;
+    BOOLEAN Exited;
+    LIST_ENTRY Buckets;
+} W32K_GDI_PROCESS, *PW32K_GDI_PROCESS;
+
+typedef struct _W32K_DC_SAVE
+{
+    LIST_ENTRY Link;
+    W32K_DC_ATTR Attr;
+    PW32K_GDI_BRUSH Brush;
+    PW32K_GDI_PEN Pen;
+    PW32K_GDI_FONT Font;
+    PW32K_PALETTE Palette;
+    PW32K_BITMAP Bitmap;
+    XFORM World;
+    BOOLEAN HasClip;
+    W32K_RGN Clip;
+    BOOLEAN HasMeta;
+    W32K_RGN Meta;
+} W32K_DC_SAVE, *PW32K_DC_SAVE;
+
+typedef struct _W32K_DC_FONT
+{
+    PVOID Realized;
+    PW32K_GDI_FONT RealizedFor;
+    XFORM Xform;
+    ULONG AaFlags;
+    LONG BreakExtra;
+    LONG BreakRem;
+    PKTHREAD Owner;
+    PVOID Engine;
+    ULONG Nesting;
+} W32K_DC_FONT, *PW32K_DC_FONT;
+
+typedef struct _W32K_DC
+{
+    W32K_GDI_OBJECT Header;
+    ULONG_PTR Lock;
+    W32K_DC_KIND Kind;
+    ULONG Flags;
+    PW32K_PDEV Pdev;
+    PW32K_DC_ATTR Attr;
+    PW32K_GDI_PROCESS AttrOwner;
+    W32K_DC_ATTR KernelAttr;
+    PW32K_SURFACE Surface;
+    PW32K_BITMAP Bitmap;
+    PW32K_GDI_BRUSH Brush;
+    PW32K_GDI_PEN Pen;
+    PW32K_GDI_FONT Font;
+    PW32K_PALETTE Palette;
+    XFORM World;
+    W32K_DC_FONT FontState;
+    POINT Origin;
+    W32K_RGN Vis;
+    BOOLEAN HasClip;
+    W32K_RGN Clip;
+    BOOLEAN HasMeta;
+    W32K_RGN Meta;
+    W32K_RGN Rao;
+    BOOLEAN RaoDirty;
+    LIST_ENTRY Saves;
+    ULONG SaveCount;
+    struct _W32K_DCE *Dce;
+} W32K_DC, *PW32K_DC;
+
+#define W32K_RANDOM_RGN_CLIP 1
+#define W32K_RANDOM_RGN_META 2
+#define W32K_RANDOM_RGN_API 3
+
+#define W32K_DC_DISABLED 0x00000001UL
+
+#define W32K_DEFAULT_BITMAP (STOCK_LAST + 2)
+C_ASSERT(STOCK_LAST + 6 == W32K_GDI_STOCK_COUNT);
+
+PW32K_GDI_BRUSH W32kReferenceBrush(_In_opt_ HBRUSH Handle);
+PW32K_GDI_PEN W32kReferencePen(_In_opt_ HPEN Handle);
+PW32K_GDI_BRUSH W32kReferenceClassBrush(_In_ ULONG_PTR Background);
+PW32K_GDI_FONT W32kReferenceFont(_In_opt_ HFONT Handle);
+PW32K_BITMAP W32kReferenceBitmap(_In_opt_ HBITMAP Handle);
+
+typedef struct _W32K_ICON_FRAME
+{
+    PW32K_BITMAP Mask;
+    PW32K_BITMAP Color;
+    PW32K_BITMAP Alpha;
+    LONG Width;
+    LONG Height;
+} W32K_ICON_FRAME, *PW32K_ICON_FRAME;
+
+BOOL W32kDrawIconFrame(_In_ HDC Handle, _In_ INT X, _In_ INT Y, _In_ INT Width, _In_ INT Height, _In_ const W32K_ICON_FRAME *Frame, _In_opt_ PW32K_GDI_BRUSH Brush, _In_ UINT Flags);
+PVOID W32kReferenceStock(_In_ ULONG Index);
+VOID W32kFreeDibBits(_Inout_ PW32K_BITMAP Bitmap);
+PW32K_BITMAP W32kCreateBitmapObject(_In_ LONG Width, _In_ LONG Height, _In_ ULONG BitsPerPixel, _In_ ULONG CreateFlags, _Out_ HBITMAP *Handle);
+
+PW32K_DC W32kReferenceDc(_In_opt_ HDC Handle);
+PW32K_DC W32kCreateDc(_In_ W32K_DC_KIND Kind, _In_opt_ PW32K_PDEV Pdev, _In_ BOOLEAN Public, _Out_ HDC *Handle);
+VOID W32kSetDcVisibleRegion(_Inout_ PW32K_DC Dc, _In_opt_ const W32K_RGN *Vis, _In_ const RECT *Device);
+BOOLEAN W32kSetDcOwner(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Current);
+VOID W32kResetDc(_Inout_ PW32K_DC Dc);
+VOID W32kEnableDc(_Inout_ PW32K_DC Dc, _In_ BOOLEAN Enable);
+INT W32kGetAppClipBox(_In_ HDC Handle, _Out_ PRECT Result, _Out_opt_ PRECT VisRect);
+INT W32kSelectDcClipRegion(_In_ HDC Handle, _In_ const W32K_RGN *Region, _In_ INT Mode);
+const W32K_RGN *W32kDcClipRegion(_Inout_ PW32K_DC Dc);
+BOOLEAN W32kDcReadAttr(_In_ PW32K_DC Dc, _Out_ PW32K_DC_ATTR Attr);
+VOID W32kDcWriteAttr(_Inout_ PW32K_DC Dc, _In_ const W32K_DC_ATTR *Attr);
+PW32K_DC W32kLockDc(_In_opt_ HDC Handle);
+PW32K_DC W32kLockDcQuiet(_In_opt_ HDC Handle);
+VOID W32kUnlockDc(_In_ PW32K_DC Dc);
+BOOLEAN W32kLockDcPair(_In_ HDC TargetHandle, _In_ HDC SourceHandle, _Out_ PW32K_DC *Target, _Out_ PW32K_DC *Source);
+VOID W32kUnlockDcPair(_In_ PW32K_DC Target, _In_ PW32K_DC Source);
+HBITMAP APIENTRY NtGdiCreateBitmap(_In_ INT Width, _In_ INT Height, _In_ UINT Planes, _In_ UINT BitsPerPixel, _In_opt_ PBYTE Bits);
+BOOL APIENTRY NtGdiPatBlt(_In_ HDC Handle, _In_ INT Left, _In_ INT Top, _In_ INT Width, _In_ INT Height, _In_ DWORD Rop);
+VOID W32kFontReleaseDc(_Inout_ PW32K_DC Dc);
+INT W32kDcGetDeviceCaps(_In_ PW32K_DC Dc, _In_ INT Index);
+HGDIOBJ W32kStockAwareHandle(_In_ PW32K_GDI_OBJECT Object);
+
+VOID W32kAcquirePaletteLock(_In_ BOOLEAN Exclusive);
+VOID W32kReleasePaletteLock(_In_ BOOLEAN Exclusive);
+VOID NTAPI W32kCleanupPalette(_Inout_ PW32K_GDI_OBJECT Object);
+ULONG W32kCopyLogicalPalette(_In_ PW32K_PALETTE Palette, _In_ ULONG Start, _In_ ULONG Count, _Out_writes_(Count) PULONG Entries);
+ULONG W32kLogicalPaletteCount(_In_ PW32K_PALETTE Palette);
+PW32K_PALETTE W32kReferenceDcPalette(_In_opt_ HDC Handle);
+const RGBQUAD *W32kDefaultColorTable(_In_ UINT BitCount);
+HGDIOBJ GreSelectFont(HDC hdc, HGDIOBJ handle);
+LONG W32kXformViewportHeight(_In_ const W32K_DC_ATTR *Attr);
+VOID W32kDcLogicalToDevice(_In_ const W32K_DC_ATTR *Attr, _In_opt_ const XFORM *World, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);
+VOID W32kDcLogicalToDeviceFix(_In_ const W32K_DC_ATTR *Attr, _In_opt_ const XFORM *World, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);
+BOOLEAN W32kDcDeviceToLogical(_In_ const W32K_DC_ATTR *Attr, _In_opt_ const XFORM *World, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);
+VOID W32kXformIdentity(_Out_ XFORM *Xform);
+BOOLEAN W32kXformIsIdentity(_In_opt_ const XFORM *Xform);
+VOID W32kXformCombine(_Out_ XFORM *Result, _In_ const XFORM *First, _In_ const XFORM *Second);
+BOOLEAN W32kXformInvert(_In_ const XFORM *Source, _Out_ XFORM *Destination);
+VOID W32kXformPageToDevice(_In_ const W32K_DC_ATTR *Attr, _Out_ XFORM *Xform);
+VOID W32kXformPoints(_In_ const XFORM *Xform, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);
+VOID W32kXformPointsFix(_In_ const XFORM *Xform, _Inout_updates_(Count) PPOINT Points, _In_ ULONG Count);

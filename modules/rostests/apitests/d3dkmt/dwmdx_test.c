@@ -18,6 +18,10 @@
 #include <wchar.h>
 #include <libernt/dwmframe.h>
 
+/* TODO: drive the DwmKm* calls once win32kfull carries them; these numbers belong to the removed NtUserCallOneParam channel */
+#define DWM_ROUTINE_DXSURFACE    0xfffe0017
+#define DWM_ROUTINE_PRESENTED    0xfffe001c
+
 #ifndef STATUS_INVALID_HANDLE
 #define STATUS_INVALID_HANDLE           ((NTSTATUS)0xC0000008L)
 #endif

@@ -1,0 +1,72 @@
+@ stdcall EngAllocMem(long long long) win32kbase.EngAllocMem
+@ stdcall EngFreeMem(ptr) win32kbase.EngFreeMem
+@ stdcall EngAllocUserMem(ptr long) win32kbase.EngAllocUserMem
+@ stdcall EngFreeUserMem(ptr) win32kbase.EngFreeUserMem
+@ stdcall EngCreateSemaphore() win32kbase.EngCreateSemaphore
+@ stdcall EngDeleteSemaphore(ptr) win32kbase.EngDeleteSemaphore
+@ stdcall EngAcquireSemaphore(ptr) win32kbase.EngAcquireSemaphore
+@ stdcall EngAcquireSemaphoreNoWait(ptr) win32kbase.EngAcquireSemaphoreNoWait
+@ stdcall EngAcquireSemaphoreShared(ptr) win32kbase.EngAcquireSemaphoreShared
+@ stdcall EngReleaseSemaphore(ptr) win32kbase.EngReleaseSemaphore
+@ stdcall EngIsSemaphoreOwned(ptr) win32kbase.EngIsSemaphoreOwned
+@ stdcall EngIsSemaphoreOwnedByCurrentThread(ptr) win32kbase.EngIsSemaphoreOwnedByCurrentThread
+@ stdcall EngDeviceIoControl(ptr long ptr long ptr long ptr) win32kbase.EngDeviceIoControl
+@ stdcall EngGetCurrentProcessId() win32kbase.EngGetCurrentProcessId
+@ stdcall EngGetCurrentThreadId() win32kbase.EngGetCurrentThreadId
+@ stdcall EngQueryPerformanceCounter(ptr) win32kbase.EngQueryPerformanceCounter
+@ stdcall EngQueryPerformanceFrequency(ptr) win32kbase.EngQueryPerformanceFrequency
+@ stdcall EngGetLastError() win32kbase.EngGetLastError
+@ stdcall EngSetLastError(long) win32kbase.EngSetLastError
+@ stdcall EngCreateBitmap(int64 long long long ptr) win32kbase.EngCreateBitmap
+@ stdcall EngCreateDeviceSurface(ptr int64 long) win32kbase.EngCreateDeviceSurface
+@ stdcall EngCreateDeviceBitmap(ptr int64 long) win32kbase.EngCreateDeviceBitmap
+@ stdcall EngCreateRedirectionDeviceBitmap(ptr int64 long) win32kbase.EngCreateRedirectionDeviceBitmap
+@ stdcall EngDeleteSurface(ptr) win32kbase.EngDeleteSurface
+@ stdcall EngLockSurface(ptr) win32kbase.EngLockSurface
+@ stdcall EngUnlockSurface(ptr) win32kbase.EngUnlockSurface
+@ stdcall EngAssociateSurface(ptr ptr long) win32kbase.EngAssociateSurface
+@ stdcall EngModifySurface(ptr ptr long long ptr ptr long ptr) win32kbase.EngModifySurface
+@ stdcall EngCreatePalette(long long ptr long long long) win32kbase.EngCreatePalette
+@ stdcall EngDeletePalette(ptr) win32kbase.EngDeletePalette
+@ stdcall PALOBJ_cGetColors(ptr long long ptr) win32kbase.PALOBJ_cGetColors
+@ stdcall XLATEOBJ_iXlate(ptr long) win32kbase.XLATEOBJ_iXlate
+@ stdcall XLATEOBJ_piVector(ptr) win32kbase.XLATEOBJ_piVector
+@ stdcall XLATEOBJ_cGetPalette(ptr long long ptr) win32kbase.XLATEOBJ_cGetPalette
+@ stdcall XLATEOBJ_hGetColorTransform(ptr) win32kbase.XLATEOBJ_hGetColorTransform
+@ stdcall EngCreateClip() win32kbase.EngCreateClip
+@ stdcall EngDeleteClip(ptr) win32kbase.EngDeleteClip
+@ stdcall CLIPOBJ_cEnumStart(ptr long long long long) win32kbase.CLIPOBJ_cEnumStart
+@ stdcall CLIPOBJ_bEnum(ptr long ptr) win32kbase.CLIPOBJ_bEnum
+@ stdcall CLIPOBJ_ppoGetPath(ptr) win32kbase.CLIPOBJ_ppoGetPath
+@ stdcall EngBitBlt(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr long) win32kbase.EngBitBlt
+@ stdcall EngCopyBits(ptr ptr ptr ptr ptr ptr) win32kbase.EngCopyBits
+@ stdcall EngEraseSurface(ptr ptr long) win32kbase.EngEraseSurface
+@ stdcall BRUSHOBJ_pvAllocRbrush(ptr long) win32kbase.BRUSHOBJ_pvAllocRbrush
+@ stdcall BRUSHOBJ_pvGetRbrush(ptr) win32kbase.BRUSHOBJ_pvGetRbrush
+@ stdcall BRUSHOBJ_ulGetBrushColor(ptr) win32kbase.BRUSHOBJ_ulGetBrushColor
+@ stdcall BRUSHOBJ_hGetColorTransform(ptr) win32kbase.BRUSHOBJ_hGetColorTransform
+@ stdcall PATHOBJ_vEnumStart(ptr) win32kbase.PATHOBJ_vEnumStart
+@ stdcall PATHOBJ_bEnum(ptr ptr) win32kbase.PATHOBJ_bEnum
+@ stdcall PATHOBJ_vGetBounds(ptr ptr) win32kbase.PATHOBJ_vGetBounds
+@ stdcall PATHOBJ_vEnumStartClipLines(ptr ptr ptr ptr) win32kbase.PATHOBJ_vEnumStartClipLines
+@ stdcall PATHOBJ_bEnumClipLines(ptr long ptr) win32kbase.PATHOBJ_bEnumClipLines
+@ stdcall RosWddmHandOverEngineInterface() win32kbase.RosWddmHandOverEngineInterface
+@ stdcall RosWddmHandOverDisplayProcess() win32kbase.RosWddmHandOverDisplayProcess
+@ stdcall EngLineTo(ptr ptr ptr long long long long ptr long) win32kfull.EngLineTo
+@ stdcall EngPaint(ptr ptr ptr ptr long) win32kfull.EngPaint
+@ stdcall EngFillPath(ptr ptr ptr ptr ptr long long) win32kfull.EngFillPath
+@ stdcall EngStrokePath(ptr ptr ptr ptr ptr ptr ptr long) win32kfull.EngStrokePath
+@ stdcall EngStrokeAndFillPath(ptr ptr ptr ptr ptr ptr ptr ptr long long) win32kfull.EngStrokeAndFillPath
+@ stdcall EngStretchBltROP(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr long ptr long) win32kfull.EngStretchBltROP
+@ stdcall EngStretchBlt(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr long) win32kfull.EngStretchBlt
+@ stdcall EngTransparentBlt(ptr ptr ptr ptr ptr ptr long long) win32kfull.EngTransparentBlt
+@ stdcall EngAlphaBlend(ptr ptr ptr ptr ptr ptr ptr) win32kfull.EngAlphaBlend
+@ stdcall EngGradientFill(ptr ptr ptr ptr long ptr long ptr ptr long) win32kfull.EngGradientFill
+@ stdcall EngPlgBlt(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr long) win32kfull.EngPlgBlt
+@ stdcall STROBJ_vEnumStart(ptr) win32kfull.STROBJ_vEnumStart
+@ stdcall STROBJ_bEnum(ptr ptr ptr) win32kfull.STROBJ_bEnum
+@ stdcall STROBJ_bEnumPositionsOnly(ptr ptr ptr) win32kfull.STROBJ_bEnumPositionsOnly
+@ stdcall STROBJ_dwGetCodePage(ptr) win32kfull.STROBJ_dwGetCodePage
+@ stdcall EngTextOut(ptr ptr ptr ptr ptr ptr ptr ptr ptr long) win32kfull.EngTextOut
+@ stdcall EngSetPointerShape(ptr ptr ptr ptr long long long long ptr long) win32kfull.EngSetPointerShape
+@ stdcall EngMovePointer(ptr long long ptr) win32kfull.EngMovePointer

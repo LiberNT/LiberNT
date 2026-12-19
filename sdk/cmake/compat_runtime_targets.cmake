@@ -149,6 +149,7 @@ set(COMPAT_RUNTIME_MODULES
     gameux
     gamingtcui
     gdi32
+    gdi32full
     gdiplus
     getuname
     glu32

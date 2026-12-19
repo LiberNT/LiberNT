@@ -1,0 +1,248 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     What win32kbase.sys offers the other drivers of the graphical subsystem
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#include "w32kshared.h"
+
+#ifdef _W32KBASE_
+#define W32KBASEAPI
+#else
+#define W32KBASEAPI DECLSPEC_IMPORT
+#endif
+
+typedef enum _W32K_USER_TYPE
+{
+    W32kUserFree = 0,
+    W32kUserWindow,
+    W32kUserMenu,
+    W32kUserCursor,
+    W32kUserHook,
+    W32kUserCallProc,
+    W32kUserAccelerator,
+    W32kUserMonitor,
+    W32kUserKeyboardLayout,
+    W32kUserWindowPos,
+    W32kUserTypeCount
+} W32K_USER_TYPE;
+
+typedef struct _W32K_USER_OBJECT
+{
+    HANDLE Handle;
+    LONG References;
+    ULONG Flags;
+    PVOID Owner;
+} W32K_USER_OBJECT, *PW32K_USER_OBJECT;
+
+#define W32K_USER_OBJECT_DESTROYED 0x00000001UL
+
+typedef struct _W32K_GDI_OBJECT
+{
+    HANDLE Handle;
+    LONG References;
+    ULONG Flags;
+    HANDLE OwnerProcessId;
+} W32K_GDI_OBJECT, *PW32K_GDI_OBJECT;
+
+#define W32K_GDI_CREATE_PUBLIC 0x00000001UL
+#define W32K_GDI_CREATE_SYSTEM 0x00000002UL
+
+typedef VOID (NTAPI *PW32K_GDI_CLEANUP)(_Inout_ PW32K_GDI_OBJECT Object);
+typedef VOID (NTAPI *PW32K_USER_CLEANUP)(_Inout_ PW32K_USER_OBJECT Object);
+
+struct _WIN32_CALLOUTS_FPNS;
+
+typedef struct _W32K_WINSTA W32K_WINSTA, *PW32K_WINSTA;
+
+typedef struct _W32K_DESKTOP
+{
+    ULONG SessionId;
+    ULONG Flags;
+    PW32K_WINSTA WindowStation;
+    LIST_ENTRY WindowStationLink;
+    ULONG HeapSize;
+    ULONG DesktopId;
+    UNICODE_STRING Name;
+    PVOID HeapSection;
+    PVOID HeapBase;
+    PVOID Heap;
+    PW32K_DESKTOP_INFO Info;
+    PVOID FullState;
+} W32K_DESKTOP, *PW32K_DESKTOP;
+
+typedef struct _W32K_PROCESS
+{
+    PEPROCESS Process;
+    ULONG Flags;
+    PW32K_WINSTA WindowStation;
+    HANDLE WindowStationHandle;
+    LIST_ENTRY Threads;
+    PVOID DxgProcess;
+    PVOID FullState;
+    PVOID UserHandles;
+    LIST_ENTRY DesktopViews;
+    PVOID GdiState;
+    PW32K_DESKTOP StartupDesktop;
+    HANDLE StartupDesktopHandle;
+} W32K_PROCESS, *PW32K_PROCESS;
+
+#define W32K_PROCESS_CONNECTED 0x00000001UL
+#define W32K_PROCESS_CSRSS 0x00000002UL
+
+typedef struct _W32K_THREAD_LOCK
+{
+    struct _W32K_THREAD_LOCK *Next;
+    PVOID Object;
+} W32K_THREAD_LOCK, *PW32K_THREAD_LOCK;
+
+typedef struct _W32K_THREAD
+{
+    PETHREAD Thread;
+    PW32K_PROCESS Process;
+    LIST_ENTRY ProcessLink;
+    PW32K_DESKTOP Desktop;
+    HANDLE DesktopHandle;
+    PVOID FullState;
+    PW32K_THREAD_LOCK ThreadLocks;
+} W32K_THREAD, *PW32K_THREAD;
+
+typedef struct _W32K_FULL_CALLBACKS
+{
+    VOID (NTAPI *ThreadExit)(_Inout_ PW32K_THREAD W32Thread);
+    VOID (NTAPI *ProcessExit)(_Inout_ PW32K_PROCESS W32Process);
+    NTSTATUS (NTAPI *DesktopCreate)(_Inout_ PW32K_DESKTOP Desktop);
+    VOID (NTAPI *DesktopDelete)(_Inout_ PW32K_DESKTOP Desktop);
+    VOID (NTAPI *GdiProcessExit)(_Inout_ PW32K_PROCESS W32Process);
+    VOID (NTAPI *SysColorsChanged)(_In_reads_(Count) const COLORREF *Colors, _In_ ULONG Count);
+    BOOLEAN (NTAPI *GetDcEnumClip)(_In_ HDC Dc, _Out_ PPOINT Origin, _Out_ PRECT Clip);
+    BOOLEAN (NTAPI *DeleteDc)(_In_ HDC Dc);
+} W32K_FULL_CALLBACKS, *PW32K_FULL_CALLBACKS;
+
+W32KBASEAPI NTSTATUS NTAPI W32kBaseInitialize(VOID);
+W32KBASEAPI VOID NTAPI W32kRegisterFullCallbacks(_In_ const W32K_FULL_CALLBACKS *Callbacks);
+W32KBASEAPI VOID NTAPI W32kRegisterUserCleanup(_In_ W32K_USER_TYPE Type, _In_ PW32K_USER_CLEANUP Cleanup);
+W32KBASEAPI PW32K_DESKTOP NTAPI W32kGetInputDesktop(VOID);
+W32KBASEAPI VOID NTAPI W32kBaseGetCallouts(_Out_ struct _WIN32_CALLOUTS_FPNS *Callouts);
+W32KBASEAPI VOID NTAPI W32kBaseSetServiceTable(_In_reads_(Count) PULONG_PTR Services, _In_reads_(Count) PUCHAR Arguments, _In_reads_(Count) const PCSTR *Names, _In_ ULONG Count);
+
+W32KBASEAPI VOID NTAPI W32kEnterUserExclusive(VOID);
+W32KBASEAPI VOID NTAPI W32kEnterUserShared(VOID);
+W32KBASEAPI VOID NTAPI W32kLeaveUser(VOID);
+W32KBASEAPI BOOLEAN NTAPI W32kIsUserLockedExclusive(VOID);
+W32KBASEAPI ULONG NTAPI W32kLeaveUserForCallout(VOID);
+W32KBASEAPI VOID NTAPI W32kEnterUserAfterCallout(_In_ ULONG Depth);
+W32KBASEAPI BOOLEAN NTAPI W32kIsUserLocked(VOID);
+W32KBASEAPI LONG NTAPI W32kGetSystemMetric(_In_ INT Index);
+
+W32KBASEAPI VOID NTAPI W32kSetLastError(_In_ ULONG Error);
+W32KBASEAPI VOID NTAPI W32kSetLastNtError(_In_ NTSTATUS Status);
+
+W32KBASEAPI PW32K_PROCESS NTAPI W32kGetCurrentProcess(VOID);
+W32KBASEAPI PW32K_THREAD NTAPI W32kGetCurrentThread(VOID);
+
+W32KBASEAPI PVOID NTAPI W32kCreateUserObject(_In_ W32K_USER_TYPE Type, _In_ SIZE_T Size, _In_opt_ PVOID Owner, _Out_ PHANDLE Handle);
+W32KBASEAPI PVOID NTAPI W32kValidateUserHandle(_In_opt_ HANDLE Handle, _In_ W32K_USER_TYPE Type);
+W32KBASEAPI VOID NTAPI W32kReferenceUserObject(_In_ PVOID Object);
+W32KBASEAPI VOID NTAPI W32kDereferenceUserObject(_In_ PVOID Object);
+W32KBASEAPI VOID NTAPI W32kThreadLock(_In_ PVOID Object, _Out_ PW32K_THREAD_LOCK Lock);
+W32KBASEAPI VOID NTAPI W32kThreadUnlock(_Inout_ PW32K_THREAD_LOCK Lock);
+W32KBASEAPI VOID NTAPI W32kCleanupThreadLocks(_Inout_ PW32K_THREAD W32Thread);
+W32KBASEAPI VOID NTAPI W32kDestroyUserObject(_In_ PVOID Object);
+
+W32KBASEAPI VOID NTAPI W32kSetUserObjectView(_In_ PVOID Object, _In_opt_ PW32K_DESKTOP Desktop, _In_opt_ PVOID View);
+W32KBASEAPI VOID NTAPI W32kDisownUserObject(_In_ PVOID Object);
+
+/* The system cursors, in the order of the Windows 11 system cursor table */
+typedef enum _W32K_SYSTEM_CURSOR
+{
+    W32kSystemCursorArrow,
+    W32kSystemCursorIBeam,
+    W32kSystemCursorWait,
+    W32kSystemCursorCross,
+    W32kSystemCursorUp,
+    W32kSystemCursorSizeNwse,
+    W32kSystemCursorSizeNesw,
+    W32kSystemCursorSizeWe,
+    W32kSystemCursorSizeNs,
+    W32kSystemCursorSizeAll,
+    W32kSystemCursorNo,
+    W32kSystemCursorAppStarting,
+    W32kSystemCursorHelp,
+    W32kSystemCursorHand,
+    W32kSystemCursorCount
+} W32K_SYSTEM_CURSOR;
+
+/* The input state threads share: one per thread until AttachThreadInput joins them */
+typedef struct _W32K_INPUT_QUEUE
+{
+    LONG Threads;
+    PW32K_USER_OBJECT Cursor;
+    LONG CursorLevel;
+    PW32K_USER_OBJECT Active;
+    PW32K_USER_OBJECT Focus;
+    PW32K_USER_OBJECT Capture;
+} W32K_INPUT_QUEUE, *PW32K_INPUT_QUEUE;
+
+W32KBASEAPI PW32K_INPUT_QUEUE NTAPI W32kAllocInputQueue(VOID);
+W32KBASEAPI VOID NTAPI W32kReleaseInputQueue(_In_ PW32K_INPUT_QUEUE Queue);
+W32KBASEAPI PVOID NTAPI W32kSetQueueCursor(_Inout_ PW32K_INPUT_QUEUE Queue, _In_opt_ PVOID Cursor);
+W32KBASEAPI VOID NTAPI W32kSetQueueWindow(_Inout_ PW32K_USER_OBJECT *Slot, _In_opt_ PVOID Window);
+W32KBASEAPI PW32K_INPUT_QUEUE NTAPI W32kGetForegroundInputQueue(VOID);
+W32KBASEAPI VOID NTAPI W32kSetForegroundInputQueue(_In_opt_ PW32K_INPUT_QUEUE Queue);
+W32KBASEAPI PVOID NTAPI W32kGetSystemCursor(_In_ W32K_SYSTEM_CURSOR Index);
+W32KBASEAPI BOOLEAN NTAPI W32kInstallSystemCursor(_In_ W32K_SYSTEM_CURSOR Index, _In_ PVOID Cursor);
+W32KBASEAPI VOID NTAPI W32kGetCursorState(_Out_ PULONG Flags, _Out_ PHANDLE Cursor, _Out_ PPOINT Position);
+W32KBASEAPI PVOID NTAPI W32kAllocateDesktopHeap(_In_ PW32K_DESKTOP Desktop, _In_ SIZE_T Size);
+W32KBASEAPI VOID NTAPI W32kFreeDesktopHeap(_In_ PW32K_DESKTOP Desktop, _In_ PVOID Block);
+W32KBASEAPI ULONG NTAPI W32kDesktopHeapOffset(_In_ PW32K_DESKTOP Desktop, _In_ PVOID Block);
+
+W32KBASEAPI PVOID NTAPI W32kCreateGdiObject(_In_ W32K_GDI_TYPE Type, _In_ SIZE_T Size, _In_ ULONG Flags, _Out_ PHANDLE Handle);
+W32KBASEAPI PVOID NTAPI W32kCreateStockGdiObject(_In_ W32K_GDI_TYPE Type, _In_ SIZE_T Size, _In_ ULONG StockIndex, _Out_ PHANDLE Handle);
+W32KBASEAPI PVOID NTAPI W32kGetStockGdiObject(_In_ ULONG StockIndex);
+W32KBASEAPI BOOL NTAPI W32kSystemParametersInfo(_In_ UINT Action, _In_ UINT Param, _Inout_opt_ PVOID Buffer, _In_ UINT Flags, _In_ ULONG Dpi);
+W32KBASEAPI VOID NTAPI W32kReloadSystemParameters(_In_ BOOLEAN DefaultUser);
+W32KBASEAPI VOID NTAPI W32kSetSystemColorObjects(_In_reads_(Count) const HBRUSH *Brushes, _In_reads_(Count) const HPEN *Pens, _In_ ULONG Count);
+W32KBASEAPI VOID NTAPI W32kSetGdiUserPointer(_In_ PVOID Object, _In_opt_ PVOID UserPointer);
+W32KBASEAPI VOID NTAPI W32kSetGdiOwner(_In_ PVOID Object, _In_opt_ HANDLE ProcessId);
+W32KBASEAPI VOID NTAPI W32kRegisterGdiCleanup(_In_ W32K_GDI_TYPE Type, _In_ PW32K_GDI_CLEANUP Cleanup);
+W32KBASEAPI PVOID NTAPI W32kReferenceGdiHandle(_In_opt_ HANDLE Handle, _In_ W32K_GDI_TYPE Type);
+W32KBASEAPI VOID NTAPI W32kDereferenceGdiObject(_In_ PVOID Object);
+W32KBASEAPI BOOLEAN NTAPI W32kDeleteGdiHandle(_In_ HANDLE Handle, _In_ W32K_GDI_TYPE Type);
+
+/* A region: banded rectangles, one inline when there is only one */
+typedef struct _W32K_RGN
+{
+    ULONG Count;
+    ULONG Capacity;
+    RECT Extents;
+    PRECT Rects;
+    RECT Inline;
+} W32K_RGN, *PW32K_RGN;
+
+typedef struct _W32K_REGION
+{
+    W32K_GDI_OBJECT Header;
+    W32K_RGN Rgn;
+} W32K_REGION, *PW32K_REGION;
+
+W32KBASEAPI VOID NTAPI W32kLockRegions(VOID);
+W32KBASEAPI VOID NTAPI W32kUnlockRegions(VOID);
+W32KBASEAPI const RECT *NTAPI W32kRgnRects(_In_ const W32K_RGN *Rgn);
+W32KBASEAPI VOID NTAPI W32kRgnInitialize(_Out_ PW32K_RGN Rgn);
+W32KBASEAPI VOID NTAPI W32kRgnFree(_Inout_ PW32K_RGN Rgn);
+W32KBASEAPI VOID NTAPI W32kRgnSetRect(_Inout_ PW32K_RGN Rgn, _In_ LONG Left, _In_ LONG Top, _In_ LONG Right, _In_ LONG Bottom);
+W32KBASEAPI BOOLEAN NTAPI W32kRgnSetRects(_Inout_ PW32K_RGN Rgn, _In_reads_(Count) const RECT *Rects, _In_ ULONG Count);
+W32KBASEAPI BOOLEAN NTAPI W32kRgnCopy(_Inout_ PW32K_RGN Dst, _In_ const W32K_RGN *Src);
+W32KBASEAPI BOOLEAN NTAPI W32kRgnCombine(_Inout_ PW32K_RGN Dst, _In_ const W32K_RGN *A, _In_ const W32K_RGN *B, _In_ INT Mode);
+W32KBASEAPI BOOLEAN NTAPI W32kRgnCombineRect(_Inout_ PW32K_RGN Dst, _In_ const W32K_RGN *A, _In_ LPCRECT Rect, _In_ INT Mode);
+W32KBASEAPI VOID NTAPI W32kRgnOffset(_Inout_ PW32K_RGN Rgn, _In_ LONG X, _In_ LONG Y);
+W32KBASEAPI INT NTAPI W32kRgnComplexity(_In_ const W32K_RGN *Rgn);
+W32KBASEAPI BOOLEAN NTAPI W32kRgnPtIn(_In_ const W32K_RGN *Rgn, _In_ LONG X, _In_ LONG Y);
+W32KBASEAPI BOOLEAN NTAPI W32kRgnRectIn(_In_ const W32K_RGN *Rgn, _In_ LPCRECT Rect);
+W32KBASEAPI BOOLEAN NTAPI W32kRgnEqual(_In_ const W32K_RGN *A, _In_ const W32K_RGN *B);
+W32KBASEAPI PW32K_REGION NTAPI W32kCreateRegion(_Out_ HRGN *Handle);
+W32KBASEAPI PW32K_REGION NTAPI W32kReferenceRegion(_In_opt_ HRGN Handle);

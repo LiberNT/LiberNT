@@ -1,0 +1,26 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     Private declarations of the GDI engine drawing in win32kfull.sys
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#define _W32KFULL_
+#define _ENGINE_EXPORT_
+
+#include <ntifs.h>
+#include <windef.h>
+#include <winerror.h>
+#include <wingdi.h>
+#include <winddi.h>
+
+#include "../../include/w32kbase.h"
+#include "../../include/w32keng.h"
+
+#define W32K_TAG_DRAW 'fK3W'
+
+ULONG W32kApplyRop2(_In_ ULONG Rop2, _In_ ULONG Pen, _In_ ULONG Destination);
+VOID W32kPlotRop2(_In_ SURFOBJ *Surface, _In_opt_ CLIPOBJ *Clip, _In_ LONG X, _In_ LONG Y, _In_ ULONG Color, _In_ ULONG Rop2);
+BOOL W32kDrawLine(_In_ SURFOBJ *Surface, _In_opt_ CLIPOBJ *Clip, _In_ ULONG Color, _In_ LONG X1, _In_ LONG Y1, _In_ LONG X2, _In_ LONG Y2, _In_ ULONG Rop2);

@@ -16,7 +16,6 @@
 #include <algorithm>
 extern "C"
 {
-#include <libernt/monitordpi.h>
 }
 
 #define WINDOWS_NT_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
@@ -610,9 +609,8 @@ SetDisplayScale(const std::wstring &name, UINT percent)
     {
         return ERROR_INVALID_PARAMETER;
     }
-    if (!NtUserCallTwoParam((DWORD_PTR)monitor, (DWORD_PTR)MulDiv(96, (int)percent, 100), ROS_SET_MONITOR_DPI))
-        return (LONG)GetLastError();
-    return ERROR_SUCCESS;
+    /* TODO: set the monitor's scale through the window manager once it keeps per-monitor DPI */
+    return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
 /* The other displays keep their sizes and close the gap; Extend brings the display back */

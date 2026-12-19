@@ -17,7 +17,6 @@
 #include "visualtree.h"
 #include "dcompdetach.h"
 
-extern "C" DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 
 namespace
 {
@@ -1569,7 +1568,7 @@ void PublishInputRegions()
     Req.Op = DWM_DCOMP_OP_SET_INPUT_REGIONS;
     Req.Buffer = (ULONGLONG)(ULONG_PTR)g_Tree.NextRegions;
     Req.BufferBytes = g_Tree.NextRegionCount * sizeof(*g_Tree.NextRegions);
-    if ((NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Req, DWM_ROUTINE_DCOMP) < 0)
+    if ((NTSTATUS)DwmKmDComposition((DWORD_PTR)&Req) < 0)
         return;
 
     free(g_Tree.InputRegions);
@@ -1611,7 +1610,7 @@ DwmVisualTreePull(ULONGLONG *OutBatchSeq, BOOL *OutTreeChanged, BOOL *OutAnimati
         Req.Op = DWM_DCOMP_OP_PULL_BATCHES;
         Req.Buffer = (ULONGLONG)(ULONG_PTR)g_Tree.PullBuffer;
         Req.BufferBytes = g_Tree.PullBufferSize;
-        Status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&Req, DWM_ROUTINE_DCOMP);
+        Status = (NTSTATUS)DwmKmDComposition((DWORD_PTR)&Req);
         if (Status == STATUS_BUFFER_TOO_SMALL && Req.BytesWritten > g_Tree.PullBufferSize &&
             Req.BytesWritten <= 512u * 1024u)
         {
@@ -1697,7 +1696,7 @@ DwmVisualTreeAcknowledge(ULONGLONG BatchSeq)
         Req.StructSize = sizeof(Req);
         Req.Op = DWM_DCOMP_OP_COMPLETE_BATCHES;
         Req.BatchSeq = BatchSeq;
-        NtUserCallOneParam((DWORD_PTR)&Req, DWM_ROUTINE_DCOMP);
+        DwmKmDComposition((DWORD_PTR)&Req);
     }
 
     ULONG i = 0;
@@ -1711,7 +1710,7 @@ DwmVisualTreeAcknowledge(ULONGLONG BatchSeq)
             Req.Op = DWM_DCOMP_OP_SURFACE_RELEASE;
             Req.SurfaceToken = S->Desc.SurfaceToken;
             Req.UpdateId = S->PendingReleaseUpdateId;
-            NtUserCallOneParam((DWORD_PTR)&Req, DWM_ROUTINE_DCOMP);
+            DwmKmDComposition((DWORD_PTR)&Req);
             S->PendingReleaseUpdateId = 0;
         }
         if (S->Destroyed)

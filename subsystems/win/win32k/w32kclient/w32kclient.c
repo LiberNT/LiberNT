@@ -1,0 +1,447 @@
+/*
+ * PROJECT:     LiberNT Win32k
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+ * PURPOSE:     The client side of the Wine window manager calls that have no Windows 11 system service
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <stdarg.h>
+
+#include "ntstatus.h"
+#define WIN32_NO_STATUS
+#include "windef.h"
+#include "winbase.h"
+#include "wingdi.h"
+#include "winuser.h"
+#include "ntgdi.h"
+#include "ntuser.h"
+
+#include "wine/debug.h"
+#include <w32kshared.h>
+#include "w32kclientp.h"
+
+C_ASSERT(sizeof(GDI_HANDLE_ENTRY) == sizeof(W32K_GDI_HANDLE_ENTRY));
+C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, Object) == FIELD_OFFSET(W32K_GDI_HANDLE_ENTRY, Object));
+C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, Owner) == FIELD_OFFSET(W32K_GDI_HANDLE_ENTRY, Owner));
+C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, Unique) == FIELD_OFFSET(W32K_GDI_HANDLE_ENTRY, Unique));
+C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, Type) == FIELD_OFFSET(W32K_GDI_HANDLE_ENTRY, Type));
+C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, Flags) == FIELD_OFFSET(W32K_GDI_HANDLE_ENTRY, Flags));
+C_ASSERT(FIELD_OFFSET(GDI_HANDLE_ENTRY, UserPointer) == FIELD_OFFSET(W32K_GDI_HANDLE_ENTRY, UserPointer));
+C_ASSERT(GDI_MAX_HANDLE_COUNT == W32K_GDI_MAX_HANDLE_COUNT);
+C_ASSERT(FIELD_OFFSET(GDI_SHARED_MEMORY, Handles) == FIELD_OFFSET(W32K_GDI_SHARED_MEMORY, Handles));
+C_ASSERT(NTGDI_HANDLE_STOCK_OBJECT == W32K_GDI_HANDLE_STOCK);
+C_ASSERT(sizeof(struct cursoricon_frame) == sizeof(W32K_CURSOR_FRAME));
+C_ASSERT(FIELD_OFFSET(struct cursoricon_frame, color) == FIELD_OFFSET(W32K_CURSOR_FRAME, Color));
+C_ASSERT(FIELD_OFFSET(struct cursoricon_frame, alpha) == FIELD_OFFSET(W32K_CURSOR_FRAME, Alpha));
+C_ASSERT(FIELD_OFFSET(struct cursoricon_frame, mask) == FIELD_OFFSET(W32K_CURSOR_FRAME, Mask));
+C_ASSERT(FIELD_OFFSET(struct cursoricon_frame, hotspot) == FIELD_OFFSET(W32K_CURSOR_FRAME, Hotspot));
+C_ASSERT(sizeof(struct cursoricon_desc) == sizeof(W32K_CURSOR_DESC));
+C_ASSERT(FIELD_OFFSET(struct cursoricon_desc, delay) == FIELD_OFFSET(W32K_CURSOR_DESC, Delay));
+C_ASSERT(FIELD_OFFSET(struct cursoricon_desc, frames) == FIELD_OFFSET(W32K_CURSOR_DESC, Frames));
+C_ASSERT(FIELD_OFFSET(struct cursoricon_desc, frame_seq) == FIELD_OFFSET(W32K_CURSOR_DESC, FrameSeq));
+C_ASSERT(FIELD_OFFSET(struct cursoricon_desc, frame_rates) == FIELD_OFFSET(W32K_CURSOR_DESC, FrameRates));
+C_ASSERT(FIELD_OFFSET(struct cursoricon_desc, rsrc) == FIELD_OFFSET(W32K_CURSOR_DESC, Rsrc));
+
+WINE_DEFAULT_DEBUG_CHANNEL(w32kclient);
+
+NTSTATUS W32kClientOpenAdapterFromGdiDisplayName(D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *Open);
+
+ULONG_PTR
+WINAPI
+NtUserCallNoParam(
+    ULONG Code)
+{
+    switch (Code)
+    {
+    case NtUserCallNoParam_GetDesktopWindow:
+    case NtUserCallNoParam_GetProgmanWindow:
+    case NtUserCallNoParam_GetShellWindow:
+    case NtUserCallNoParam_GetTaskmanWindow:
+        return HandleToUlong(W32kClientDesktopWindow(Code));
+    case NtUserCallNoParam_DisplayModeChanged:
+    case NtUserCallNoParam_GetDialogBaseUnits:
+    case NtUserCallNoParam_GetLastInputTime:
+        /* TODO: read the answer from the session's shared window state once the window manager publishes it */
+        return 0;
+    case NtUserExitingThread:
+    case NtUserThreadDetach:
+        return 0;
+    default:
+        ERR("unknown code %lu\n", Code);
+        return 0;
+    }
+}
+
+static
+INT
+W32kClientSystemMetric(
+    INT Index)
+{
+    const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
+
+    if (System == NULL)
+        return 0;
+    if (Index >= 0 && Index < W32K_SYSTEM_METRIC_COUNT)
+        return *(volatile const LONG *)&System->Metrics[Index];
+    switch (Index)
+    {
+    case SM_REMOTESESSION:
+        return System->RemoteSession;
+    case SM_SHUTTINGDOWN:
+        return System->ShuttingDown;
+    case SM_REMOTECONTROL:
+        return System->RemoteControl;
+    case SM_CARETBLINKINGENABLED:
+        return System->CaretBlinkingEnabled;
+    case SM_CONVERTIBLESLATEMODE:
+        return System->ConvertibleSlateMode;
+    case SM_SYSTEMDOCKED:
+        return System->SystemDocked;
+    default:
+        return 0;
+    }
+}
+
+static
+INT
+W32kClientSystemMetricForDpi(
+    INT Index,
+    UINT Dpi)
+{
+    const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
+    UINT SystemDpi = System != NULL && System->SystemDpi != 0 ? System->SystemDpi : USER_DEFAULT_SCREEN_DPI;
+    INT Value = W32kClientSystemMetric(Index);
+
+    if (Dpi == 0 || Dpi == SystemDpi)
+        return Value;
+    switch (Index)
+    {
+    case SM_CXICON:
+    case SM_CYICON:
+        return MulDiv(32, Dpi, USER_DEFAULT_SCREEN_DPI);
+    case SM_CXCURSOR:
+    case SM_CYCURSOR:
+        Value = MulDiv(32, Dpi, USER_DEFAULT_SCREEN_DPI);
+        return Value >= 64 ? 64 : Value >= 48 ? 48 : 32;
+    case SM_CXSMICON:
+    case SM_CYSMICON:
+        return MulDiv(16, Dpi, USER_DEFAULT_SCREEN_DPI) & ~1;
+    case SM_CXVSCROLL:
+    case SM_CYHSCROLL:
+    case SM_CYCAPTION:
+    case SM_CYVTHUMB:
+    case SM_CXHTHUMB:
+    case SM_CYVSCROLL:
+    case SM_CXHSCROLL:
+    case SM_CYMENU:
+    case SM_CXSIZE:
+    case SM_CYSIZE:
+    case SM_CXFRAME:
+    case SM_CYFRAME:
+    case SM_CXICONSPACING:
+    case SM_CYICONSPACING:
+    case SM_CYSMCAPTION:
+    case SM_CXSMSIZE:
+    case SM_CYSMSIZE:
+    case SM_CXMENUSIZE:
+    case SM_CYMENUSIZE:
+    case SM_CXMENUCHECK:
+    case SM_CYMENUCHECK:
+    case SM_CXPADDEDBORDER:
+        /* FIXME: the kernel derives these from the metrics at the given DPI; this scales the system DPI value */
+        return MulDiv(Value, Dpi, SystemDpi);
+    default:
+        return Value;
+    }
+}
+
+static
+ULONG_PTR
+W32kClientSystemColor(
+    ULONG_PTR Index,
+    ULONG Code)
+{
+    const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
+
+    if (System == NULL || Index >= W32K_SYSTEM_COLOR_COUNT)
+        return 0;
+    switch (Code)
+    {
+    case NtUserCallOneParam_GetSysColor:
+        return *(volatile const ULONG *)&System->Colors[Index];
+    case NtUserCallOneParam_GetSysColorBrush:
+        return (ULONG_PTR)*(volatile const ULONG64 *)&System->ColorBrushes[Index];
+    default:
+        return (ULONG_PTR)*(volatile const ULONG64 *)&System->ColorPens[Index];
+    }
+}
+
+static
+BOOL
+W32kClientScreenRect(
+    RECT *Rect,
+    BOOL Virtual)
+{
+    const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
+
+    if (Rect == NULL)
+        return FALSE;
+    if (System == NULL)
+    {
+        SetRectEmpty(Rect);
+        return FALSE;
+    }
+    /* FIXME: the rectangle in the coordinates of the thread's DPI awareness */
+    *Rect = Virtual ? System->VirtualScreen : System->PrimaryMonitor;
+    return TRUE;
+}
+
+ULONG_PTR
+WINAPI
+NtUserCallOneParam(
+    ULONG_PTR Argument,
+    ULONG Code)
+{
+    switch (Code)
+    {
+    case NtUserCallOneParam_D3DKMTOpenAdapterFromGdiDisplayName:
+        return (ULONG_PTR)W32kClientOpenAdapterFromGdiDisplayName((D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME *)Argument);
+    case NtUserCallOneParam_GetSystemMetrics:
+        return (ULONG_PTR)(LONG_PTR)W32kClientSystemMetric((INT)Argument);
+    case NtUserCallOneParam_GetSysColor:
+    case NtUserCallOneParam_GetSysColorBrush:
+    case NtUserCallOneParam_GetSysColorPen:
+        return W32kClientSystemColor(Argument, Code);
+    case NtUserCallOneParam_GetPrimaryMonitorRect:
+        return W32kClientScreenRect((RECT *)Argument, FALSE);
+    case NtUserCallOneParam_GetVirtualScreenRect:
+        return W32kClientScreenRect((RECT *)Argument, TRUE);
+    case NtUserCallOneParam_CreateCursorIcon:
+        return (ULONG_PTR)NtUserCreateEmptyCursorObject((BOOL)Argument);
+    case NtUserCallOneParam_EnableDC:
+    case NtUserCallOneParam_EnableThunkLock:
+    case NtUserCallOneParam_GetAsyncKeyboardState:
+    case NtUserCallOneParam_GetIconParam:
+    case NtUserCallOneParam_GetMenuItemCount:
+    case NtUserCallOneParam_SetKeyboardAutoRepeat:
+    case NtUserCallOneParam_SetThreadDpiAwarenessContext:
+        /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
+        return 0;
+    default:
+        ERR("unknown code %lu\n", Code);
+        return 0;
+    }
+}
+
+static
+ULONG
+W32kClientMonitors(
+    W32K_MONITOR_VIEW *Views)
+{
+    const W32K_USER_SYSTEM_INFO *System = W32kClientSystemInfo();
+    ULONG Count;
+
+    if (System == NULL)
+        return 0;
+    Count = min(*(volatile const ULONG *)&System->MonitorCount, W32K_MAX_MONITORS);
+    MemoryBarrier();
+    memcpy(Views, (const void *)System->Monitors, Count * sizeof(*Views));
+    return Count;
+}
+
+ULONG
+W32kClientMonitorFromRect(
+    const RECT *Rect,
+    DWORD Flags)
+{
+    W32K_MONITOR_VIEW Views[W32K_MAX_MONITORS];
+    ULONG Count = W32kClientMonitors(Views);
+    ULONG Index;
+
+    if (Rect == NULL)
+        return 0;
+    /* FIXME: the rectangle in the coordinates of the thread's DPI awareness */
+    Index = W32kPickMonitor(Views, Count, Rect, Flags);
+    return Index == W32K_NO_MONITOR ? 0 : Views[Index].Handle;
+}
+
+static
+BOOL
+W32kClientGetMonitorInfo(
+    ULONG Handle,
+    MONITORINFO *Info)
+{
+    W32K_MONITOR_VIEW Views[W32K_MAX_MONITORS];
+    ULONG Count = W32kClientMonitors(Views);
+    ULONG Index;
+
+    if (Info == NULL || (Info->cbSize != sizeof(MONITORINFOEXW) && Info->cbSize != sizeof(MONITORINFO)))
+        return FALSE;
+    for (Index = 0; Index < Count; Index++)
+    {
+        if (Handle == 0 || Views[Index].Handle != Handle)
+            continue;
+        /* FIXME: the rectangles in the coordinates of the thread's DPI awareness */
+        Info->rcMonitor = Views[Index].Monitor;
+        if (!IntersectRect(&Info->rcWork, &Views[Index].Work, &Views[Index].Monitor))
+            SetRectEmpty(&Info->rcWork);
+        Info->dwFlags = (Views[Index].Flags & W32K_MONITOR_PRIMARY) ? MONITORINFOF_PRIMARY : 0;
+        if (Info->cbSize == sizeof(MONITORINFOEXW))
+        {
+            C_ASSERT(sizeof(((MONITORINFOEXW *)0)->szDevice) == sizeof(Views[Index].Device));
+            memcpy(((MONITORINFOEXW *)Info)->szDevice, Views[Index].Device, sizeof(Views[Index].Device));
+        }
+        return TRUE;
+    }
+    SetLastError(ERROR_INVALID_MONITOR_HANDLE);
+    return FALSE;
+}
+
+ULONG_PTR
+WINAPI
+NtUserCallTwoParam(
+    ULONG_PTR Argument1,
+    ULONG_PTR Argument2,
+    ULONG Code)
+{
+    switch (Code)
+    {
+    case NtUserCallTwoParam_GetSystemMetricsForDpi:
+        return (ULONG_PTR)(LONG_PTR)W32kClientSystemMetricForDpi((INT)Argument1, (UINT)Argument2);
+    case NtUserCallTwoParam_GetVirtualScreenRect:
+        return W32kClientScreenRect((RECT *)Argument1, TRUE);
+    case NtUserCallTwoParam_GetMonitorInfo:
+        return W32kClientGetMonitorInfo((ULONG)Argument1, (MONITORINFO *)Argument2);
+    case NtUserCallTwoParam_MonitorFromRect:
+        return W32kClientMonitorFromRect((const RECT *)Argument1, (DWORD)Argument2);
+    case NtUserCallTwoParam_AdjustWindowRect:
+    case NtUserCallTwoParam_GetDialogProc:
+    case NtUserCallTwoParam_GetMenuInfo:
+    case NtUserCallTwoParam_SetIconParam:
+    case NtUserCallTwoParam_SetIMECompositionRect:
+        /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
+        return 0;
+    default:
+        ERR("unknown code %lu\n", Code);
+        return 0;
+    }
+}
+
+ULONG_PTR
+WINAPI
+NtUserCallHwnd(
+    HWND Window,
+    DWORD Code)
+{
+    BOOL Handled;
+    ULONG_PTR Result;
+
+    Result = W32kClientCallHwnd(Window, Code, &Handled);
+    if (Handled)
+        return Result;
+
+    switch (Code)
+    {
+    case NtUserCallHwnd_ActivateOtherWindow:
+    case NtUserCallHwnd_GetDialogInfo:
+    case NtUserCallHwnd_GetDpiForWindow:
+    case NtUserCallHwnd_GetLastActivePopup:
+    case NtUserCallHwnd_GetMDIClientInfo:
+    case NtUserCallHwnd_GetParent:
+    case NtUserCallHwnd_GetWindowDpiAwarenessContext:
+    case NtUserCallHwnd_GetWindowInputContext:
+    case NtUserCallHwnd_GetWindowSysSubMenu:
+    case NtUserCallHwnd_GetWindowTextLength:
+    case NtUserCallHwnd_IsWindow:
+    case NtUserCallHwnd_IsWindowEnabled:
+    case NtUserCallHwnd_IsWindowUnicode:
+    case NtUserCallHwnd_IsWindowVisible:
+    case NtUserCallHwnd_SetForegroundWindowInternal:
+        /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
+        return 0;
+    default:
+        ERR("unknown code %lu\n", Code);
+        return 0;
+    }
+}
+
+ULONG_PTR
+WINAPI
+NtUserCallHwndParam(
+    HWND Window,
+    DWORD_PTR Parameter,
+    DWORD Code)
+{
+    BOOL Handled;
+    ULONG_PTR Result;
+
+    Result = W32kClientCallHwndParam(Window, Parameter, Code, &Handled);
+    if (Handled)
+        return Result;
+
+    switch (Code)
+    {
+    case NtUserCallHwndParam_ClientToScreen:
+    case NtUserCallHwndParam_ExposeWindowSurface:
+    case NtUserCallHwndParam_GetChildRect:
+    case NtUserCallHwndParam_GetClassLongA:
+    case NtUserCallHwndParam_GetClassLongPtrA:
+    case NtUserCallHwndParam_GetClassLongPtrW:
+    case NtUserCallHwndParam_GetClassLongW:
+    case NtUserCallHwndParam_GetClassWord:
+    case NtUserCallHwndParam_GetClientRect:
+    case NtUserCallHwndParam_GetPresentRect:
+    case NtUserCallHwndParam_GetScrollInfo:
+    case NtUserCallHwndParam_GetWindowInfo:
+    case NtUserCallHwndParam_GetWindowLongA:
+    case NtUserCallHwndParam_GetWindowLongPtrA:
+    case NtUserCallHwndParam_GetWindowLongPtrW:
+    case NtUserCallHwndParam_GetWindowLongW:
+    case NtUserCallHwndParam_GetWindowRect:
+    case NtUserCallHwndParam_GetWindowRelative:
+    case NtUserCallHwndParam_GetWindowThread:
+    case NtUserCallHwndParam_GetWindowWord:
+    case NtUserCallHwndParam_GetWinMonitorDpi:
+    case NtUserCallHwndParam_IsChild:
+    case NtUserCallHwndParam_MapWindowPoints:
+    case NtUserCallHwndParam_MirrorRgn:
+    case NtUserCallHwndParam_ScreenToClient:
+    case NtUserCallHwndParam_SendHardwareInput:
+    case NtUserCallHwndParam_SetDialogInfo:
+    case NtUserCallHwndParam_SetMDIClientInfo:
+    case NtUserCallHwndParam_SetRawWindowPos:
+        /* TODO: answer from the session's shared window state, or through the Windows 11 service that does the same */
+        return 0;
+    default:
+        ERR("unknown code %lu\n", Code);
+        return 0;
+    }
+}
+
+BOOL
+WINAPI
+NtGdiGetDeviceGammaRamp(
+    HDC hdc,
+    void *Ramp)
+{
+    UNREFERENCED_PARAMETER(hdc);
+    UNREFERENCED_PARAMETER(Ramp);
+
+    /* TODO: return the ramp last set on the display of the DC */
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
+}
+
+BOOL
+WINAPI
+NtGdiSetDeviceGammaRamp(
+    HDC hdc,
+    void *Ramp)
+{
+    UNREFERENCED_PARAMETER(hdc);
+    UNREFERENCED_PARAMETER(Ramp);
+
+    /* TODO: open the adapter of the DC and set the ramp with D3DKMTSetGammaRamp */
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
+}

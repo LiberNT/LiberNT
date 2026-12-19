@@ -179,9 +179,123 @@ void Test_SetPixel_PAL()
 
 }
 
+typedef struct
+{
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR Buffer;
+} SETPIXEL_UNICODE_STRING;
+
+typedef HDC (WINAPI *PFN_NTGDIOPENDCW)(SETPIXEL_UNICODE_STRING *, DEVMODEW *, SETPIXEL_UNICODE_STRING *, ULONG, BOOL,
+                                       HANDLE, PVOID, PVOID);
+
+typedef BOOL (WINAPI *PFN_NTGDIMAKEINFODC)(HDC, BOOL);
+typedef COLORREF (WINAPI *PFN_NTGDISETPIXEL)(HDC, INT, INT, COLORREF);
+
+static void Test_SetPixel_DisplayDC(void)
+{
+    static WCHAR Device[] = L"\\\\.\\DISPLAY1";
+    SETPIXEL_UNICODE_STRING Name;
+    PFN_NTGDIOPENDCW pNtGdiOpenDCW;
+    PFN_NTGDIMAKEINFODC pNtGdiMakeInfoDC;
+    PFN_NTGDISETPIXEL pNtGdiSetPixel;
+    HMODULE hWin32u;
+    COLORREF Result;
+    ULONG Type;
+    HDC hdc;
+
+    hWin32u = LoadLibraryW(L"win32u.dll");
+    pNtGdiOpenDCW = hWin32u ? (PFN_NTGDIOPENDCW)GetProcAddress(hWin32u, "NtGdiOpenDCW") : NULL;
+    if (pNtGdiOpenDCW == NULL)
+    {
+        skip("win32u!NtGdiOpenDCW is not available\n");
+        return;
+    }
+    Name.Buffer = Device;
+    Name.Length = Name.MaximumLength = (USHORT)(lstrlenW(Device) * sizeof(WCHAR));
+
+    hdc = pNtGdiOpenDCW(&Name, NULL, NULL, 0, TRUE, NULL, NULL, NULL);
+    ok(hdc != NULL, "type 0 DC failed\n");
+    if (hdc != NULL)
+    {
+        ok(GetDeviceCaps(hdc, HORZRES) > 0, "type 0 HORZRES is 0\n");
+        ok_long(SetPixel(hdc, 0, 0, RGB(0, 0, 0)), 0);
+        DeleteDC(hdc);
+    }
+
+    pNtGdiSetPixel = (PFN_NTGDISETPIXEL)GetProcAddress(hWin32u, "NtGdiSetPixel");
+    ok(pNtGdiSetPixel != NULL, "win32u!NtGdiSetPixel is not available\n");
+    hdc = CreateICA("DISPLAY", NULL, NULL, NULL);
+    ok(hdc != NULL, "CreateICA failed\n");
+    if (hdc != NULL && pNtGdiSetPixel != NULL)
+    {
+        Result = pNtGdiSetPixel(hdc, 0, 0, RGB(0, 0, 0));
+        ok(Result == CLR_INVALID, "NtGdiSetPixel on an IC is %lx\n", Result);
+        DeleteDC(hdc);
+    }
+    for (Type = 0; Type < 8; Type++)
+    {
+        hdc = pNtGdiOpenDCW((Type & 4) ? NULL : &Name, NULL, NULL, Type & 3, (Type & 3) != 2, NULL, NULL, NULL);
+        if (Type == 7)
+        {
+            ok(hdc == NULL, "open %lu: a DC was created\n", Type);
+            if (hdc != NULL)
+                DeleteDC(hdc);
+            continue;
+        }
+        ok(hdc != NULL, "open %lu: no DC\n", Type);
+        if (hdc == NULL)
+            continue;
+        Result = SetPixel(hdc, 0, 0, RGB(0, 0, 0));
+        ok(Result == (Type == 5 || Type == 6 ? CLR_INVALID : 0), "open %lu: SetPixel is %lx\n", Type, Result);
+        ok(GetObjectType(hdc) == (Type == 5 ? OBJ_MEMDC : OBJ_DC), "open %lu: object type %lu\n", Type, GetObjectType(hdc));
+        ok(GetDeviceCaps(hdc, HORZRES) > 0, "open %lu: HORZRES is 0\n", Type);
+        DeleteDC(hdc);
+    }
+    hdc = CreateICW(NULL, L"\\\\.\\DISPLAY1", NULL, NULL);
+    ok(hdc != NULL, "named IC failed\n");
+    if (hdc != NULL)
+    {
+        ok_long(SetPixel(hdc, 0, 0, RGB(0, 0, 0)), 0);
+        DeleteDC(hdc);
+    }
+    hdc = CreateICW(L"DISPLAY", L"\\\\.\\DISPLAY1", NULL, NULL);
+    ok(hdc != NULL, "DISPLAY named IC failed\n");
+    if (hdc != NULL)
+    {
+        ok_long(SetPixel(hdc, 0, 0, RGB(0, 0, 0)), 0);
+        DeleteDC(hdc);
+    }
+    hdc = CreateICW(L"DISPLAY", NULL, NULL, NULL);
+    ok(hdc != NULL, "DISPLAY IC failed\n");
+    if (hdc != NULL)
+    {
+        SetLastError(0);
+        ok_long(SetPixel(hdc, 0, 0, RGB(0, 0, 0)), -1);
+        ok_err(0);
+        ok_long(GetObjectType(hdc), OBJ_DC);
+        ok(GetDeviceCaps(hdc, HORZRES) > 0, "DISPLAY IC: HORZRES is 0\n");
+        DeleteDC(hdc);
+    }
+
+    pNtGdiMakeInfoDC = (PFN_NTGDIMAKEINFODC)GetProcAddress(hWin32u, "NtGdiMakeInfoDC");
+    ok(pNtGdiMakeInfoDC != NULL, "win32u!NtGdiMakeInfoDC is not available\n");
+    hdc = pNtGdiOpenDCW(&Name, NULL, NULL, 0, TRUE, NULL, NULL, NULL);
+    ok(hdc != NULL, "type 0 DC failed\n");
+    if (hdc != NULL && pNtGdiMakeInfoDC != NULL)
+    {
+        ok_int(pNtGdiMakeInfoDC(hdc, TRUE), 0);
+        ok_long(SetPixel(hdc, 0, 0, RGB(0, 0, 0)), 0);
+        ok_int(pNtGdiMakeInfoDC(hdc, FALSE), 0);
+        ok_long(SetPixel(hdc, 0, 0, RGB(0, 0, 0)), 0);
+        DeleteDC(hdc);
+    }
+}
+
 START_TEST(SetPixel)
 {
     Test_SetPixel_Params();
     Test_SetPixel_PAL();
+    Test_SetPixel_DisplayDC();
 }
 

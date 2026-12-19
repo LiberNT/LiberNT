@@ -11,7 +11,6 @@
 #include "winlogon.h"
 #include <winsvc.h>
 #include <winsvc_undoc.h>
-#include <libernt/wtssession.h>
 
 /* GLOBALS *******************************************************************/
 
@@ -531,7 +530,7 @@ CallNotificationDlls(
     {
         WTSSESSION_NOTIFICATION SessionNotification;
 
-        NtUserCallTwoParam(Event, SessionId, ROS_WTS_NOTIFY);
+        /* TODO: deliver WM_WTSSESSION_CHANGE to the session's registered windows (NtUserRemoteNotify through winsrv) */
         SessionNotification.cbSize = sizeof(SessionNotification);
         SessionNotification.dwSessionId = SessionId;
         I_ScSendTSMessage(SERVICE_CONTROL_SESSIONCHANGE, Event, sizeof(SessionNotification), &SessionNotification);

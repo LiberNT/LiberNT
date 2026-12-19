@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Desktop Window Manager
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Shared ABI between win32k (NtUserDwm* via NtUserCallOneParam)
+ * PURPOSE:     Shared ABI between win32k (one DwmKm* call per operation)
  *              and the user-mode dwm.exe compositor.
  *
  * Zero-copy design: each full-WDDM window FRONT is a CDD-owned shareable
@@ -14,7 +14,7 @@
  * Frame pulling, surface opening and presentation acknowledgement are limited
  * to the attached compositor. Producer surface calls validate window ownership;
  * FLUSH waits only for the calling process's published updates.
- * Win10 equivalents of this contract (ours ride NtUserCallOneParam until the
+ * Win10 equivalents of this contract (ours ride the DwmKm* calls until the
  * D3DKMT flip-model path replaces them):
  *   DWMATTACH       ~ NtUserDwmStartRedirection(TRUE/FALSE)
  *   DWMOPENSURFACE  ~ NtUserDwmGetDxSharedSurface (section vs DX alloc)
@@ -26,19 +26,23 @@
 #define DWM_MAX_WINDOWS    256
 #define DWM_MAX_SURFACES   512          /* every DWM_WIN SurfaceId is below */
 
-/* NtUserCallOneParam routine numbers of the DWM entry points (must match
- * win32ss/include/ntuser.h, which owns the routine numbering). */
-#define DWM_ROUTINE_ATTACH       0xfffe0013
-#define DWM_ROUTINE_GETFRAME     0xfffe0014
-#define DWM_ROUTINE_ISENABLED    0xfffe0015
-#define DWM_ROUTINE_OPENSURFACE  0xfffe0016
-#define DWM_ROUTINE_DXSURFACE    0xfffe0017
-#define DWM_ROUTINE_SETBLUR      0xfffe0018
-#define DWM_ROUTINE_SETGPUOUTPUT 0xfffe0019
-#define DWM_ROUTINE_FLUSH        0xfffe001b
-#define DWM_ROUTINE_PRESENTED    0xfffe001c
-#define DWM_ROUTINE_DCOMP        0xfffe0022
-#define DWM_ROUTINE_CHROME       0xfffe0024
+#ifdef __cplusplus
+extern "C" {
+#endif
+LONG NTAPI DwmKmAttach(ULONG_PTR Param);
+LONG NTAPI DwmKmGetFrame(ULONG_PTR Param);
+BOOL NTAPI DwmKmIsEnabled(ULONG_PTR Param);
+LONG NTAPI DwmKmOpenSurface(ULONG_PTR Param);
+LONG NTAPI DwmKmDxSurface(ULONG_PTR Param);
+LONG NTAPI DwmKmSetBlur(ULONG_PTR Param);
+LONG NTAPI DwmKmSetGpuOutput(ULONG_PTR Param);
+LONG NTAPI DwmKmFlush(ULONG_PTR Param);
+LONG NTAPI DwmKmPresented(ULONG_PTR Param);
+LONG NTAPI DwmKmDComposition(ULONG_PTR Param);
+LONG NTAPI DwmKmChrome(ULONG_PTR Param);
+#ifdef __cplusplus
+}
+#endif
 
 typedef struct _DWM_CHROME_COPY
 {
