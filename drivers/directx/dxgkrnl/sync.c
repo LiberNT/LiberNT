@@ -3549,6 +3549,32 @@ DxgkSyncObjectReleaseTrackedSignal(
     DxgkpDereferenceSyncObject(SyncObj);
 }
 
+static VOID
+DxgkpSyncRefreshFromPage(
+    _In_ PDXGKRNL_SYNC_OBJECT Object)
+{
+#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
+    if (InterlockedCompareExchange(&Object->Destroying, 0, 0) == 0 &&
+        ExAcquireRundownProtection(&Object->MonitoredInterruptRundown))
+    {
+        if (Object->MonitoredValueKernelVa != NULL &&
+            !Object->Flags.NoSignal)
+        {
+            UINT64 ObservedValue;
+
+            KeMemoryBarrier();
+            ObservedValue = (UINT64)InterlockedCompareExchange64(
+                                (volatile LONG64 *)Object->MonitoredValueKernelVa, 0, 0);
+            if (ObservedValue > (UINT64)InterlockedCompareExchange64(&Object->FenceValue, 0, 0))
+                (VOID)DxgkpSyncObjectPublishRetiredFence(Object, ObservedValue);
+        }
+        ExReleaseRundownProtection(&Object->MonitoredInterruptRundown);
+    }
+#else
+    UNREFERENCED_PARAMETER(Object);
+#endif
+}
+
 NTSTATUS
 NTAPI
 DxgkSyncObjectCpuWaitBatch(
@@ -3605,24 +3631,7 @@ DxgkSyncObjectCpuWaitBatch(
     Request->ObjectCount = ObjectCount;
     for (Index = 0; Index < ObjectCount; ++Index)
     {
-#if (REACTOS_WDDM_TARGET_LEVEL >= 2200)
-        if (InterlockedCompareExchange(&Request->Objects[Index]->Destroying, 0, 0) == 0 &&
-            ExAcquireRundownProtection(&Request->Objects[Index]->MonitoredInterruptRundown))
-        {
-            if (Request->Objects[Index]->MonitoredValueKernelVa != NULL &&
-                !Request->Objects[Index]->Flags.NoSignal)
-            {
-                UINT64 ObservedValue;
-
-                KeMemoryBarrier();
-                ObservedValue = (UINT64)InterlockedCompareExchange64(
-                                    (volatile LONG64 *)Request->Objects[Index]->MonitoredValueKernelVa, 0, 0);
-                if (ObservedValue > (UINT64)InterlockedCompareExchange64(&Request->Objects[Index]->FenceValue, 0, 0))
-                    (VOID)DxgkpSyncObjectPublishRetiredFence(Request->Objects[Index], ObservedValue);
-            }
-            ExReleaseRundownProtection(&Request->Objects[Index]->MonitoredInterruptRundown);
-        }
-#endif
+        DxgkpSyncRefreshFromPage(Request->Objects[Index]);
         Request->Targets[Index].Object = Request->Objects[Index];
         Request->Targets[Index].FenceValue = &Request->Objects[Index]->FenceValue;
         Request->Targets[Index].TargetValue = FenceValues[Index];
@@ -3678,6 +3687,118 @@ DxgkSyncObjectCpuWaitBatch(
         Status = Request->CoreRequest.CompletionStatus;
     DxgkpCpuWaitRequestDereference(Request);
     return Status;
+}
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectReferenceUpdateFence(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ D3DKMT_HANDLE hSyncObject,
+    _In_ BOOLEAN Wait,
+    _Outptr_ PVOID *Object)
+{
+    PDXGKRNL_SYNC_OBJECT Signal;
+    PDXGKRNL_SYNC_OBJECT Waited;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+    ASSERT(Object != NULL);
+    *Object = NULL;
+    Status = DxgkpReferenceMonitoredFenceArray(Device, &hSyncObject, 1, TRUE, &Signal);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Wait)
+    {
+        Status = DxgkpReferenceMonitoredFenceArray(Device, &hSyncObject, 1, FALSE, &Waited);
+        if (!NT_SUCCESS(Status))
+        {
+            DxgkpDereferenceSyncObject(Signal);
+            return Status;
+        }
+        ASSERT(Waited == Signal);
+        DxgkpDereferenceSyncObject(Waited);
+    }
+    *Object = Signal;
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+DxgkSyncObjectDereferenceUpdateFence(
+    _In_ PVOID Object)
+{
+    PAGED_CODE();
+    ASSERT(Object != NULL);
+    DxgkpDereferenceSyncObject((PDXGKRNL_SYNC_OBJECT)Object);
+}
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectSignalUpdateFence(
+    _In_ PVOID Object,
+    _In_ UINT64 FenceValue)
+{
+    PDXGKRNL_SYNC_OBJECT Objects[1];
+
+    PAGED_CODE();
+    ASSERT(Object != NULL);
+    Objects[0] = (PDXGKRNL_SYNC_OBJECT)Object;
+    if ((UINT64)InterlockedCompareExchange64(&Objects[0]->FenceValue, 0, 0) >= FenceValue)
+        return STATUS_SUCCESS;
+    return DxgkSyncPublishFenceBatch(Objects, &FenceValue, 1, FALSE, TRUE);
+}
+
+static NTSTATUS
+NTAPI
+DxgkpFenceWaitAdmission(
+    _In_ PDXGK_SYNC_WAIT_CORE_REQUEST CoreRequest,
+    _In_opt_ PVOID Context)
+{
+    PDXGKRNL_FENCE_WAIT Wait = CONTAINING_RECORD(CoreRequest, DXGKRNL_FENCE_WAIT, CoreRequest);
+    PDXGKRNL_SYNC_OBJECT Object = Wait->Object;
+
+    UNREFERENCED_PARAMETER(Context);
+    ASSERT(Wait->Device != NULL);
+    ASSERT(Object != NULL);
+    if (InterlockedCompareExchange(&Wait->Device->Destroying, 0, 0) != 0 || InterlockedCompareExchange(&Wait->Device->ExecutionState, 0, 0) != D3DKMT_DEVICEEXECUTION_ACTIVE)
+        return STATUS_DEVICE_REMOVED;
+    if (InterlockedCompareExchange(&Object->Destroying, 0, 0) != 0)
+        return STATUS_DELETE_PENDING;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectArmFenceWait(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ PVOID Object,
+    _In_ UINT64 FenceValue,
+    _Out_ PDXGKRNL_FENCE_WAIT Wait,
+    _In_ PDXGK_SYNC_WAIT_CORE_COMPLETION CompletionRoutine,
+    _In_opt_ PVOID CompletionContext,
+    _Out_ PBOOLEAN Reached)
+{
+    PDXGKRNL_SYNC_OBJECT Fence = Object;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+    ASSERT(Fence != NULL);
+    ASSERT(Wait != NULL);
+    ASSERT(CompletionRoutine != NULL);
+    ASSERT(Reached != NULL);
+    RtlZeroMemory(Wait, sizeof(*Wait));
+    DxgkpSyncRefreshFromPage(Fence);
+    *Reached = (UINT64)InterlockedCompareExchange64(&Fence->FenceValue, 0, 0) >= FenceValue;
+    if (*Reached)
+        return STATUS_SUCCESS;
+    Wait->Device = Device;
+    Wait->Object = Fence;
+    Wait->Target.Object = Fence;
+    Wait->Target.FenceValue = &Fence->FenceValue;
+    Wait->Target.TargetValue = FenceValue;
+    DxgkSyncWaitCoreInitializeRequest(&Wait->CoreRequest, &Wait->Target, 1, FALSE, DxgkpFenceWaitAdmission, CompletionRoutine, CompletionContext);
+    return DxgkSyncWaitCoreRegister(&Device->SyncWaitRegistry, &Wait->CoreRequest);
 }
 
 VOID
