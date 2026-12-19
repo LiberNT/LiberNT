@@ -1876,6 +1876,15 @@ Ndis6DispatchPower(
 
     Stack = IoGetCurrentIrpStackLocation(Irp);
 
+    if (Ext != NULL &&
+        Stack->MinorFunction == IRP_MN_SET_POWER &&
+        Stack->Parameters.Power.Type == SystemPowerState &&
+        Stack->Parameters.Power.State.SystemState == PowerSystemShutdown)
+    {
+        ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+        Ndis6CallMiniportShutdownEx(Adapter, NdisShutdownPowerOff);
+    }
+
     /* NDIS power sequencing has two separate contracts: Pause/Restart gates
      * network traffic, while OID_PNP_SET_POWER makes the miniport save or
      * restore device state. For a numerically lower-power D-state, perform
