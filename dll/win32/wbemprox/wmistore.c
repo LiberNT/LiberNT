@@ -550,6 +550,9 @@ static const WMI_SYSTEM_PROPERTY EventProperties[] =
     { L"SECURITY_DESCRIPTOR", CIM_UINT8 | CIM_FLAG_ARRAY }, { L"TIME_CREATED", CIM_UINT64 }
 };
 
+static const WMI_SYSTEM_PROPERTY InstanceEventProperties[] = { { L"TargetInstance", CIM_OBJECT } };
+static const WMI_SYSTEM_PROPERTY ModificationEventProperties[] = { { L"PreviousInstance", CIM_OBJECT } };
+
 static const WMI_SYSTEM_CLASS SystemClasses[] =
 {
     { L"__SystemClass", NULL, NULL, 0 },
@@ -570,6 +573,11 @@ static const WMI_SYSTEM_CLASS SystemClasses[] =
     { L"__IndicationRelated", L"__SystemClass", NULL, 0 },
     { L"__Event", L"__IndicationRelated", EventProperties, ARRAYSIZE(EventProperties) },
     { L"__ExtrinsicEvent", L"__Event", NULL, 0 },
+    { L"__InstanceOperationEvent", L"__Event", InstanceEventProperties, ARRAYSIZE(InstanceEventProperties) },
+    { L"__InstanceCreationEvent", L"__InstanceOperationEvent", NULL, 0 },
+    { L"__InstanceDeletionEvent", L"__InstanceOperationEvent", NULL, 0 },
+    { L"__InstanceModificationEvent", L"__InstanceOperationEvent", ModificationEventProperties,
+      ARRAYSIZE(ModificationEventProperties) },
 };
 
 static const WMI_SYSTEM_CLASS *

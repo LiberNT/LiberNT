@@ -425,14 +425,15 @@ BOOL    MCIAVI_OpenVideo(WINE_MCIAVI* wma)
     if (!wma->hic) {
         /* check for builtin DIB compressions */
         fcc = wma->inbih->biCompression;
-        if ((fcc == mmioFOURCC('D','I','B',' ')) ||
-            (fcc == mmioFOURCC('R','L','E',' ')) ||
-            (fcc == BI_RGB) || (fcc == BI_RLE8) ||
-            (fcc == BI_RLE4) || (fcc == BI_BITFIELDS))
-            goto paint_frame;
-
-	WARN("Can't locate codec for the file\n");
-	return FALSE;
+        if (!((fcc == mmioFOURCC('D','I','B',' ')) ||
+              (fcc == mmioFOURCC('R','L','E',' ')) ||
+              (fcc == BI_RGB) || (fcc == BI_RLE8) ||
+              (fcc == BI_RLE4) || (fcc == BI_BITFIELDS)))
+        {
+            /* FIXME: no decompressor for the stream, its frames are not drawn */
+            WARN("Can't locate codec for the file\n");
+        }
+        goto paint_frame;
     }
 
     outSize = sizeof(BITMAPINFOHEADER) + 256 * sizeof(RGBQUAD);

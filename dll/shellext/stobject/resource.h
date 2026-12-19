@@ -38,12 +38,16 @@
 #define IDI_VOLUME0_LIGHT         1232
 #define IDI_VOLUME1_LIGHT         1233
 #define IDI_VOLUME3_LIGHT         1234
+#define IDI_VOLUME_CLASSIC        2230
+#define IDI_VOLMUTE_CLASSIC       2231
+#define IDI_VOLUME0_CLASSIC       2232
+#define IDI_VOLUME1_CLASSIC       2233
+#define IDI_VOLUME3_CLASSIC       2234
 #define IDI_BLUETOOTH_LIGHT       1235
 
 #define IDS_VOL_VOLUME            252
 #define IDS_VOL_ADJUST            255
 #define IDS_VOL_OPEN              256
-#define IDS_VOL_RUN               257
 #define IDS_VOL_MUTED             258
 #define IDS_VOL_NODEVICE          259
 

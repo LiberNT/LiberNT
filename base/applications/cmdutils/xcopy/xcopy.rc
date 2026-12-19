@@ -1,4 +1,4 @@
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*
  * XCOPY - Wine-compatible xcopy program
  *
@@ -173,4 +173,4 @@ STRINGTABLE
 {
     STRING_NOCOPYTOSELF, "File cannot be copied onto itself.\n"
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

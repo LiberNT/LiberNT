@@ -90,6 +90,15 @@ static BOOL ReadCurrentDirectory(HANDLE Process, PWSTR Directory, SIZE_T Size)
     return TRUE;
 }
 
+static HWND FocusOf(HWND Window)
+{
+    GUITHREADINFO Info = { sizeof(Info) };
+
+    if (!GetGUIThreadInfo(GetWindowThreadProcessId(Window, NULL), &Info))
+        return NULL;
+    return Info.hwndFocus;
+}
+
 static void Press(WORD Key, WORD Modifier)
 {
     INPUT Input[4] = { 0 };
@@ -127,7 +136,7 @@ static void TypeText(PCWSTR Text)
 START_TEST(AddressCommand)
 {
     WCHAR Path[MAX_PATH], Directory[MAX_PATH];
-    HWND Window = NULL;
+    HWND Window = NULL, ViewFocus, AddressFocus = NULL;
     HANDLE Process;
     DWORD ProcessId = 0;
     size_t Length;
@@ -164,8 +173,18 @@ START_TEST(AddressCommand)
     }
 
     FindCommandProcess(TRUE);
+    for (Try = 0; Try < WAIT_TRIES && !IsChild(Window, ViewFocus = FocusOf(Window)); Try++)
+        Sleep(20);
+    ok(IsChild(Window, ViewFocus), "The folder window has no focused child\n");
     Press('D', VK_MENU);
-    Sleep(500);
+    for (Try = 0; Try < WAIT_TRIES; Try++)
+    {
+        AddressFocus = FocusOf(Window);
+        if (AddressFocus && AddressFocus != ViewFocus && IsChild(Window, AddressFocus))
+            break;
+        Sleep(20);
+    }
+    ok(AddressFocus && AddressFocus != ViewFocus && IsChild(Window, AddressFocus), "Alt+D did not move the focus into the address bar\n");
     TypeText(L"cmd");
     Press(VK_RETURN, 0);
     for (Try = 0; Try < WAIT_TRIES && !ProcessId; Try++)

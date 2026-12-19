@@ -23,7 +23,7 @@
 #define COBJMACROS
 
 #include "windef.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "winternl.h"
 #endif
 #include "winbase.h"

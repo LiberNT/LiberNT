@@ -178,6 +178,68 @@ TestRefusedService(
     if (NT_SUCCESS(Status) && Duplicate != NULL) NtClose(Duplicate);
 }
 
+static
+NTSTATUS
+DuplicateAt(
+    _In_ HANDLE Token,
+    _In_ TOKEN_TYPE Type,
+    _In_ SECURITY_IMPERSONATION_LEVEL Level,
+    _Out_ PHANDLE Duplicate)
+{
+    SECURITY_QUALITY_OF_SERVICE Qos;
+    OBJECT_ATTRIBUTES ObjectAttributes;
+
+    Qos.Length = sizeof(Qos);
+    Qos.ImpersonationLevel = Level;
+    Qos.ContextTrackingMode = SECURITY_STATIC_TRACKING;
+    Qos.EffectiveOnly = FALSE;
+    InitializeObjectAttributes(&ObjectAttributes, NULL, 0, NULL, NULL);
+    ObjectAttributes.SecurityQualityOfService = &Qos;
+    *Duplicate = NULL;
+    return NtDuplicateToken(Token, TOKEN_QUERY | TOKEN_DUPLICATE, &ObjectAttributes, FALSE, Type, Duplicate);
+}
+
+static
+VOID
+TestLevelCannotRise(
+    _In_ HANDLE Token)
+{
+    SECURITY_IMPERSONATION_LEVEL Source, Target;
+    HANDLE Low, Primary, High;
+    NTSTATUS Status;
+
+    for (Source = SecurityAnonymous; Source <= SecurityDelegation; ++Source)
+    {
+        Status = DuplicateAt(Token, TokenImpersonation, Source, &Low);
+        ok_hex(Status, STATUS_SUCCESS);
+        if (!NT_SUCCESS(Status)) continue;
+
+        Status = DuplicateAt(Low, TokenPrimary, SecurityAnonymous, &Primary);
+        ok(Status == (Source < SecurityImpersonation ? STATUS_BAD_IMPERSONATION_LEVEL : STATUS_SUCCESS),
+           "source %d to primary: 0x%08lx\n", Source, Status);
+        if (NT_SUCCESS(Status))
+        {
+            for (Target = SecurityAnonymous; Target <= SecurityDelegation; ++Target)
+            {
+                Status = DuplicateAt(Primary, TokenImpersonation, Target, &High);
+                ok(Status == STATUS_SUCCESS, "source %d via primary to %d: 0x%08lx\n", Source, Target, Status);
+                if (NT_SUCCESS(Status)) NtClose(High);
+            }
+            NtClose(Primary);
+        }
+
+        for (Target = SecurityAnonymous; Target <= SecurityDelegation; ++Target)
+        {
+            Status = DuplicateAt(Low, TokenImpersonation, Target, &High);
+            ok(Status == (Target > Source ? STATUS_BAD_IMPERSONATION_LEVEL : STATUS_SUCCESS),
+               "source %d to %d: 0x%08lx\n", Source, Target, Status);
+            if (NT_SUCCESS(Status)) NtClose(High);
+        }
+
+        NtClose(Low);
+    }
+}
+
 START_TEST(NtDuplicateTokenQos)
 {
     HANDLE Token = OpenOwnToken();
@@ -187,6 +249,7 @@ START_TEST(NtDuplicateTokenQos)
     TestAbsentServiceIsAllowed(Token);
     TestLevelIsTaken(Token);
     TestRefusedService(Token);
+    TestLevelCannotRise(Token);
 
     NtClose(Token);
 }

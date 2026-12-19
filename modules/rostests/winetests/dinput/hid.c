@@ -81,7 +81,7 @@ static struct winetest_shared_data *test_data;
 static HANDLE monitor_thread, monitor_stop;
 static HANDLE test_data_mapping;
 static HANDLE okfile;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static WCHAR okfile_path[MAX_PATH];
 #endif
 
@@ -2613,8 +2613,8 @@ static void test_hidp( HANDLE file, HANDLE async_file, int report_id, BOOL polle
 
         ret = GetOverlappedResult( async_file, &overlapped, &value, TRUE );
         ok( ret, "GetOverlappedResult failed, last error %lu\n", GetLastError() );
-        ok( value == report_id ? 2 : caps.InputReportByteLength - 1,
-            "got length %lu, expected %u\n", value, report_id ? 2 : caps.InputReportByteLength - 1 );
+        ok( value == (report_id ? 2 : caps.InputReportByteLength),
+            "got length %lu, expected %u\n", value, report_id ? 2 : caps.InputReportByteLength );
 
         CloseHandle( overlapped.hEvent );
         CloseHandle( overlapped2.hEvent );
@@ -2724,6 +2724,84 @@ static void test_hidp( HANDLE file, HANDLE async_file, int report_id, BOOL polle
     HidD_FreePreparsedData( preparsed_data );
 }
 
+#ifdef __LIBERNT__
+static void test_read_failure( HANDLE async_file, int report_id, const HIDP_CAPS *caps )
+{
+    struct hid_expect expect[] =
+    {
+        {
+            .code = IOCTL_HID_READ_REPORT,
+            .report_len = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .report_buf = {report_id ? report_id : 0xa1,0xa1,0xa1},
+            .ret_length = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .ret_status = STATUS_UNSUCCESSFUL,
+        },
+        {
+            .code = IOCTL_HID_READ_REPORT,
+            .report_len = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .report_buf = {report_id ? report_id : 0xa2,0xa2,0xa2},
+            .ret_length = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .ret_status = STATUS_SUCCESS,
+        },
+        {
+            .code = IOCTL_HID_READ_REPORT,
+            .report_len = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .report_buf = {report_id ? report_id : 0xa3,0xa3,0xa3},
+            .ret_length = caps->InputReportByteLength - (report_id ? 0 : 1),
+            .ret_status = STATUS_SUCCESS,
+        },
+    };
+    char report[64];
+    OVERLAPPED overlapped = {0};
+    DWORD value, ret;
+    BOOL success;
+
+    overlapped.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL );
+
+    memset( report, 0xcd, sizeof(report) );
+    SetLastError( 0xdeadbeef );
+    success = ReadFile( async_file, report, caps->InputReportByteLength, NULL, &overlapped );
+    ok( !success, "ReadFile succeeded\n" );
+    ok( GetLastError() == ERROR_IO_PENDING, "ReadFile returned error %lu\n", GetLastError() );
+
+    send_hid_input( async_file, expect, sizeof(expect) );
+
+    ret = WaitForSingleObject( overlapped.hEvent, 5000 );
+    ok( !ret, "WaitForSingleObject returned %#lx\n", ret );
+    SetLastError( 0xdeadbeef );
+    success = GetOverlappedResult( async_file, &overlapped, &value, FALSE );
+    ok( success, "GetOverlappedResult failed, last error %lu\n", GetLastError() );
+    ok( value == caps->InputReportByteLength, "got length %lu\n", value );
+    ok( report[1] == (char)0xa2, "got report data %#x\n", (BYTE)report[1] );
+    if (!success)
+    {
+        CancelIoEx( async_file, &overlapped );
+        WaitForSingleObject( overlapped.hEvent, 5000 );
+    }
+
+    memset( report, 0xcd, sizeof(report) );
+    ResetEvent( overlapped.hEvent );
+    SetLastError( 0xdeadbeef );
+    success = ReadFile( async_file, report, caps->InputReportByteLength, NULL, &overlapped );
+    if (!success && GetLastError() == ERROR_IO_PENDING)
+    {
+        ret = WaitForSingleObject( overlapped.hEvent, 5000 );
+        ok( !ret, "WaitForSingleObject returned %#lx\n", ret );
+        success = GetOverlappedResult( async_file, &overlapped, &value, FALSE );
+    }
+    ok( success, "second read failed, last error %lu\n", GetLastError() );
+    ok( report[1] == (char)0xa3, "got second report data %#x\n", (BYTE)report[1] );
+    if (!success)
+    {
+        CancelIoEx( async_file, &overlapped );
+        WaitForSingleObject( overlapped.hEvent, 5000 );
+    }
+
+    wait_hid_input( async_file, 5000 );
+    CloseHandle( overlapped.hEvent );
+}
+#endif
+
 static void test_hid_device( DWORD report_id, DWORD polled, const HIDP_CAPS *expect_caps, struct hid_device_desc *desc )
 {
     WCHAR device_path[MAX_PATH], buffer[1024];
@@ -2790,6 +2868,28 @@ static void test_hid_device( DWORD report_id, DWORD polled, const HIDP_CAPS *exp
                               FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
                               FILE_FLAG_OVERLAPPED | FILE_FLAG_NO_BUFFERING, NULL );
     ok( async_file != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
+
+#ifdef __LIBERNT__
+    {
+        HANDLE share_file;
+
+        SetLastError( 0xdeadbeef );
+        share_file = CreateFileW( device_path, FILE_READ_ACCESS, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL );
+        ok( share_file == INVALID_HANDLE_VALUE, "CreateFileW succeeded\n" );
+        ok( GetLastError() == ERROR_SHARING_VIOLATION, "got error %lu\n", GetLastError() );
+        CloseHandle( share_file );
+
+        SetLastError( 0xdeadbeef );
+        share_file = CreateFileW( device_path, 0, 0, NULL, OPEN_EXISTING, 0, NULL );
+        ok( share_file == INVALID_HANDLE_VALUE, "CreateFileW succeeded\n" );
+        ok( GetLastError() == ERROR_SHARING_VIOLATION, "got error %lu\n", GetLastError() );
+        CloseHandle( share_file );
+
+        share_file = CreateFileW( device_path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL );
+        ok( share_file != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
+        CloseHandle( share_file );
+    }
+#endif
 
     count = 0xdeadbeef;
     SetLastError( 0xdeadbeef );
@@ -2866,6 +2966,9 @@ static void test_hid_device( DWORD report_id, DWORD polled, const HIDP_CAPS *exp
     }
 
     test_hidp( file, async_file, report_id, polled, expect_caps );
+#ifdef __LIBERNT__
+    if (!polled) test_read_failure( async_file, report_id, expect_caps );
+#endif
 
     CloseHandle( async_file );
     CloseHandle( file );
@@ -3744,7 +3847,7 @@ void dinput_test_init_( const char *file, int line )
     test_data->winetest_report_success = winetest_report_success;
     test_data->winetest_debug = winetest_debug;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetWindowsDirectoryW( okfile_path, ARRAY_SIZE(okfile_path) );
     lstrcatW( okfile_path, L"\\winetest_dinput_okfile" );
     okfile = CreateFileW( okfile_path, GENERIC_READ | GENERIC_WRITE,
@@ -3768,7 +3871,7 @@ void dinput_test_exit(void)
     UnmapViewOfFile( test_data );
     CloseHandle( test_data_mapping );
     CloseHandle( okfile );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DeleteFileW( okfile_path );
 #else
     DeleteFileW( L"C:\\windows\\winetest_dinput_okfile" );

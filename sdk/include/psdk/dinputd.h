@@ -28,6 +28,7 @@
 
 DEFINE_GUID(IID_IDirectInputJoyConfig8, 0xEB0D7DFA,0x1990,0x4F27,0xB4,0xD6,0xED,0xF2,0xEE,0xC4,0xA4,0x4C);
 DEFINE_GUID(IID_IDirectInputPIDDriver, 0xeec6993a,0xb3fd,0x11d2,0xa9,0x16,0x00,0xc0,0x4f,0xb9,0x86,0x38);
+DEFINE_GUID(IID_IDirectInputEffectDriver, 0x02538130,0x898f,0x11d0,0x9a,0xd0,0x00,0xa0,0xc9,0xa0,0x6e,0x35);
 
 typedef struct IDirectInputJoyConfig8 *LPDIRECTINPUTJOYCONFIG8;
 
@@ -546,10 +547,39 @@ typedef struct DIPOVCALIBRATION {
 #define DIRECTINPUT_REGSTR_VAL_VERSIONW L"Version"
 
 typedef struct IDirectInputEffectDriverVtbl IDirectInputEffectDriverVtbl;
+typedef struct IDirectInputEffectDriver IDirectInputEffectDriver;
 
 struct IDirectInputEffectDriver
 {
     struct IDirectInputEffectDriverVtbl *lpVtbl;
+};
+
+struct DIEFFECT;
+struct DIEFFESCAPE;
+
+struct IDirectInputEffectDriverVtbl
+{
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(struct IDirectInputEffectDriver *This, REFIID riid, void **ppvObject);
+    ULONG (STDMETHODCALLTYPE *AddRef)(struct IDirectInputEffectDriver *This);
+    ULONG (STDMETHODCALLTYPE *Release)(struct IDirectInputEffectDriver *This);
+    HRESULT (STDMETHODCALLTYPE *DeviceID)(struct IDirectInputEffectDriver *This, DWORD dwDirectInputVersion,
+                                          DWORD dwExternalID, DWORD fBegin, DWORD dwInternalId, LPVOID lpReserved);
+    HRESULT (STDMETHODCALLTYPE *GetVersions)(struct IDirectInputEffectDriver *This, LPDIDRIVERVERSIONS pvers);
+    HRESULT (STDMETHODCALLTYPE *Escape)(struct IDirectInputEffectDriver *This, DWORD dwID, DWORD dwEffect,
+                                        struct DIEFFESCAPE *pesc);
+    HRESULT (STDMETHODCALLTYPE *SetGain)(struct IDirectInputEffectDriver *This, DWORD dwID, DWORD dwGain);
+    HRESULT (STDMETHODCALLTYPE *SendForceFeedbackCommand)(struct IDirectInputEffectDriver *This, DWORD dwID,
+                                                          DWORD dwCommand);
+    HRESULT (STDMETHODCALLTYPE *GetForceFeedbackState)(struct IDirectInputEffectDriver *This, DWORD dwID,
+                                                       LPDIDEVICESTATE pds);
+    HRESULT (STDMETHODCALLTYPE *DownloadEffect)(struct IDirectInputEffectDriver *This, DWORD dwID, DWORD dwEffectID,
+                                                LPDWORD pdwEffect, const struct DIEFFECT *peff, DWORD dwFlags);
+    HRESULT (STDMETHODCALLTYPE *DestroyEffect)(struct IDirectInputEffectDriver *This, DWORD dwID, DWORD dwEffect);
+    HRESULT (STDMETHODCALLTYPE *StartEffect)(struct IDirectInputEffectDriver *This, DWORD dwID, DWORD dwEffect,
+                                             DWORD dwMode, DWORD dwCount);
+    HRESULT (STDMETHODCALLTYPE *StopEffect)(struct IDirectInputEffectDriver *This, DWORD dwID, DWORD dwEffect);
+    HRESULT (STDMETHODCALLTYPE *GetEffectStatus)(struct IDirectInputEffectDriver *This, DWORD dwID, DWORD dwEffect,
+                                                 LPDWORD pdwStatus);
 };
 
 typedef struct IDirectInputJoyConfig8Vtbl IDirectInputJoyConfig8Vtbl;

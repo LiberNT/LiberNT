@@ -21,13 +21,13 @@
  */
 
 #include "d3d9_private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <float.h>
 #endif
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d9);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void d3d9_device_hide_dxva_overlay(struct d3d9_device *device);
 #endif
 
@@ -634,27 +634,50 @@ static HRESULT WINAPI d3d9on12_QueryInterface(IDirect3DDevice9On12 *iface, REFII
     return IDirect3DDevice9Ex_QueryInterface(&device->IDirect3DDevice9Ex_iface, iid, out);
 }
 
+/* The interface counts its own references and holds one device reference while it has any. */
 static ULONG WINAPI d3d9on12_AddRef(IDirect3DDevice9On12 *iface)
 {
     struct d3d9_device *device = impl_from_IDirect3DDevice9On12(iface);
-    return IDirect3DDevice9Ex_AddRef(&device->IDirect3DDevice9Ex_iface);
+    ULONG refcount = InterlockedIncrement(&device->d3d9on12_refcount);
+
+    TRACE("%p increasing refcount to %lu.\n", iface, refcount);
+
+    assert(refcount);
+    if (refcount == 1)
+        IDirect3DDevice9Ex_AddRef(&device->IDirect3DDevice9Ex_iface);
+    return refcount;
 }
 
 static ULONG WINAPI d3d9on12_Release(IDirect3DDevice9On12 *iface)
 {
     struct d3d9_device *device = impl_from_IDirect3DDevice9On12(iface);
-    return IDirect3DDevice9Ex_Release(&device->IDirect3DDevice9Ex_iface);
+    ULONG refcount = InterlockedDecrement(&device->d3d9on12_refcount);
+
+    TRACE("%p decreasing refcount to %lu.\n", iface, refcount);
+
+    assert(refcount != ~0u);
+    if (!refcount)
+        IDirect3DDevice9Ex_Release(&device->IDirect3DDevice9Ex_iface);
+    return refcount;
 }
 
 static HRESULT WINAPI d3d9on12_GetD3D12Device(IDirect3DDevice9On12 *iface, REFIID iid, void **out)
 {
-    FIXME("iface %p, iid %s, out %p stub!\n", iface, debugstr_guid(iid), out);
+    struct d3d9_device *device = impl_from_IDirect3DDevice9On12(iface);
 
-    if (!out)
+    TRACE("iface %p, iid %s, out %p.\n", iface, debugstr_guid(iid), out);
+
+    if (!iid || !out)
         return E_INVALIDARG;
 
     *out = NULL;
-    return E_NOINTERFACE;
+    if (!device->d3d_parent->d3d12_device)
+    {
+        /* TODO: the D3D12 device created for a runtime whose arguments name none */
+        FIXME("No D3D12 device.\n");
+        return E_NOINTERFACE;
+    }
+    return IUnknown_QueryInterface(device->d3d_parent->d3d12_device, iid, out);
 }
 
 static HRESULT WINAPI d3d9on12_UnwrapUnderlyingResource(IDirect3DDevice9On12 *iface, IDirect3DResource9 *resource, ID3D12CommandQueue *queue, REFIID iid, void **out)
@@ -722,7 +745,7 @@ static HRESULT WINAPI d3d9_device_QueryInterface(IDirect3DDevice9Ex *iface, REFI
             return E_NOINTERFACE;
         }
 
-        IDirect3DDevice9Ex_AddRef(iface);
+        d3d9on12_AddRef(&device->IDirect3DDevice9On12_iface);
         *out = &device->IDirect3DDevice9On12_iface;
         return S_OK;
     }
@@ -760,7 +783,7 @@ static ULONG WINAPI DECLSPEC_HOTPATCH d3d9_device_Release(IDirect3DDevice9Ex *if
         unsigned i;
         device->in_destruction = TRUE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         d3d9_device_hide_dxva_overlay(device);
 #endif
 
@@ -1154,6 +1177,7 @@ static HRESULT d3d9_device_reset(struct d3d9_device *device,
         D3DPRESENT_PARAMETERS *present_parameters, D3DDISPLAYMODEEX *mode)
 {
     struct wined3d_swapchain_desc swapchain_desc, old_swapchain_desc;
+    struct wined3d_device_creation_parameters creation_parameters;
     struct d3d9_surface **old_backbuffers = NULL;
     BOOL extended = device->d3d_parent->extended;
     struct wined3d_display_mode wined3d_mode;
@@ -1169,7 +1193,7 @@ static HRESULT d3d9_device_reset(struct d3d9_device *device,
         return D3DERR_DEVICELOST;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     d3d9_device_hide_dxva_overlay(device);
 #endif
 
@@ -1187,6 +1211,9 @@ static HRESULT d3d9_device_reset(struct d3d9_device *device,
             device->d3d_parent->wined3d_outputs[output_idx], present_parameters, extended))
         return D3DERR_INVALIDCALL;
     swapchain_desc.flags |= WINED3D_SWAPCHAIN_IMPLICIT;
+    wined3d_device_get_creation_parameters(device->wined3d_device, &creation_parameters);
+    if (creation_parameters.flags & WINED3DCREATE_NOWINDOWCHANGES)
+        swapchain_desc.flags |= WINED3D_SWAPCHAIN_NO_WINDOW_CHANGES;
 
     wined3d_mutex_lock();
 
@@ -1287,9 +1314,7 @@ static HRESULT d3d9_device_reset(struct d3d9_device *device,
                 }
             }
 
-            /* FIXME: This should be the new backbuffer count, but we don't support
-             * changing the backbuffer count in wined3d yet. */
-            for (i = 0; i < old_swapchain_desc.backbuffer_count; ++i)
+            for (i = 0; i < swapchain_desc.backbuffer_count; ++i)
             {
                 struct wined3d_texture *backbuffer = wined3d_swapchain_get_back_buffer(d3d9_swapchain->wined3d_swapchain, i);
 
@@ -1900,7 +1925,7 @@ static HRESULT WINAPI d3d9_device_UpdateSurface(IDirect3DDevice9Ex *iface,
     TRACE("iface %p, src_surface %p, src_rect %s, dst_surface %p, dst_point %p.\n",
             iface, src_surface, wine_dbgstr_rect(src_rect), dst_surface, dst_point);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = d3d9_surface_prepare_dxva_composition(src, 0)) ||
             FAILED(hr = d3d9_surface_prepare_dxva_fallback(dst, 0)))
         return hr;
@@ -1989,7 +2014,7 @@ static HRESULT WINAPI d3d9_device_GetRenderTargetData(IDirect3DDevice9Ex *iface,
     if (!render_target || !dst_surface)
         return D3DERR_INVALIDCALL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = d3d9_surface_prepare_dxva_composition(rt_impl, 0)) ||
             FAILED(hr = d3d9_surface_prepare_dxva_fallback(dst_impl, 0)))
         return hr;
@@ -2023,7 +2048,7 @@ static HRESULT WINAPI d3d9_device_GetFrontBufferData(IDirect3DDevice9Ex *iface,
 
     TRACE("iface %p, swapchain %u, dst_surface %p.\n", iface, swapchain, dst_surface);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = d3d9_surface_prepare_dxva_fallback(dst_impl, 0)))
         return hr;
     hr = D3DERR_INVALIDCALL;
@@ -2038,7 +2063,7 @@ static HRESULT WINAPI d3d9_device_GetFrontBufferData(IDirect3DDevice9Ex *iface,
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void d3d9_device_hide_dxva_overlay(struct d3d9_device *device)
 {
     IReactOSDxvaSurfaceFence *binding;
@@ -2203,7 +2228,7 @@ static HRESULT WINAPI d3d9_device_StretchRect(IDirect3DDevice9Ex *iface, IDirect
     struct d3d9_surface *src = unsafe_impl_from_IDirect3DSurface9(src_surface);
     struct d3d9_surface *dst = unsafe_impl_from_IDirect3DSurface9(dst_surface);
     struct wined3d_sub_resource_desc src_desc, dst_desc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL dxva_composition = FALSE;
     BOOL dxva_consumed = FALSE;
 #endif
@@ -2213,7 +2238,7 @@ static HRESULT WINAPI d3d9_device_StretchRect(IDirect3DDevice9Ex *iface, IDirect
     TRACE("iface %p, src_surface %p, src_rect %s, dst_surface %p, dst_rect %s, filter %#x.\n",
             iface, src_surface, wine_dbgstr_rect(src_rect), dst_surface, wine_dbgstr_rect(dst_rect), filter);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = d3d9_surface_prepare_dxva_fallback(dst, 0)))
         return hr;
     hr = D3DERR_INVALIDCALL;
@@ -2251,7 +2276,7 @@ static HRESULT WINAPI d3d9_device_StretchRect(IDirect3DDevice9Ex *iface, IDirect
         goto done;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!dst->texture && !(dst_desc.bind_flags & (WINED3D_BIND_RENDER_TARGET | WINED3D_BIND_DEPTH_STENCIL))
             && (src->texture || (src_desc.bind_flags & (WINED3D_BIND_RENDER_TARGET | WINED3D_BIND_DEPTH_STENCIL))))
     {
@@ -2299,7 +2324,7 @@ static HRESULT WINAPI d3d9_device_StretchRect(IDirect3DDevice9Ex *iface, IDirect
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     wined3d_mutex_unlock();
     hr = d3d9_device_present_dxva_overlay(device, src, dst, src_rect, dst_rect);
     if (SUCCEEDED(hr))
@@ -2317,13 +2342,13 @@ static HRESULT WINAPI d3d9_device_StretchRect(IDirect3DDevice9Ex *iface, IDirect
         hr = D3DERR_INVALIDCALL;
     if (SUCCEEDED(hr) && dst->texture)
         d3d9_texture_flag_auto_gen_mipmap(dst->texture);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     dxva_consumed = dxva_composition && SUCCEEDED(hr);
 #endif
 
 done:
     wined3d_mutex_unlock();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dxva_consumed && FAILED(hr = d3d9_surface_mark_dxva_consumed(src, 0)))
         return hr;
 #endif
@@ -2351,7 +2376,7 @@ static HRESULT WINAPI d3d9_device_ColorFill(IDirect3DDevice9Ex *iface,
     if (!surface)
         return D3DERR_INVALIDCALL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = d3d9_surface_prepare_dxva_fallback(surface_impl, 0)))
         return hr;
 #endif
@@ -2415,6 +2440,12 @@ static HRESULT WINAPI d3d9_device_CreateOffscreenPlainSurface(IDirect3DDevice9Ex
         return D3DERR_INVALIDCALL;
     }
 
+    if (format == MAKEFOURCC('A','T','I','2') && pool != D3DPOOL_SCRATCH)
+    {
+        WARN("Attempting to create an ATI2 offscreen plain surface in pool %#x.\n", pool);
+        return D3DERR_INVALIDCALL;
+    }
+
     if (shared_handle)
     {
         if (!device->d3d_parent->extended)
@@ -2474,7 +2505,7 @@ static HRESULT WINAPI d3d9_device_SetRenderTarget(IDirect3DDevice9Ex *iface, DWO
         return D3DERR_INVALIDCALL;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (surface_impl && FAILED(hr = d3d9_surface_prepare_dxva_fallback(surface_impl, 0)))
         return hr;
 #endif
@@ -2540,7 +2571,7 @@ static HRESULT WINAPI d3d9_device_SetDepthStencilSurface(IDirect3DDevice9Ex *ifa
 
     TRACE("iface %p, depth_stencil %p.\n", iface, depth_stencil);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ds_impl && FAILED(hr = d3d9_surface_prepare_dxva_fallback(ds_impl, 0)))
         return hr;
 #endif
@@ -3331,6 +3362,7 @@ static HRESULT WINAPI d3d9_device_SetSoftwareVertexProcessing(IDirect3DDevice9Ex
 
     wined3d_mutex_lock();
     wined3d_device_set_software_vertex_processing(device->wined3d_device, software);
+    wined3d_stateblock_set_vertex_shader(device->state, device->stateblock_state->vs);
     wined3d_mutex_unlock();
 
     return D3D_OK;
@@ -3564,7 +3596,7 @@ static HRESULT WINAPI d3d9_device_DrawIndexedPrimitive(IDirect3DDevice9Ex *iface
     {
         wined3d_mutex_unlock();
         WARN("Called without a valid index buffer set.\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return D3D_OK;
 #else
         return D3DERR_INVALIDCALL;
@@ -3615,7 +3647,7 @@ static HRESULT WINAPI d3d9_device_DrawPrimitiveUP(IDirect3DDevice9Ex *iface,
 
     if (!device->stateblock_state->vertex_declaration)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         wined3d_stateblock_set_stream_source(device->state, 0, NULL, 0, device->stateblock_state->streams[0].stride);
 #endif
         wined3d_mutex_unlock();
@@ -3681,7 +3713,7 @@ static HRESULT WINAPI d3d9_device_DrawIndexedPrimitiveUP(IDirect3DDevice9Ex *ifa
 
     if (!device->stateblock_state->vertex_declaration)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         wined3d_stateblock_set_stream_source(device->state, 0, NULL, 0, device->stateblock_state->streams[0].stride);
         wined3d_stateblock_set_index_buffer(device->state, NULL, WINED3DFMT_UNKNOWN);
 #endif
@@ -4679,7 +4711,7 @@ static HRESULT WINAPI d3d9_device_CreateOffscreenPlainSurfaceEx(IDirect3DDevice9
         UINT width, UINT height, D3DFORMAT format, D3DPOOL pool, IDirect3DSurface9 **surface,
         HANDLE *shared_handle, DWORD usage)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("iface %p, width %u, height %u, format %#x, pool %#x, surface %p, shared_handle %p, usage %#lx.\n",
             iface, width, height, format, pool, surface, shared_handle, usage);
 
@@ -4987,7 +5019,7 @@ static void CDECL device_parent_activate(struct wined3d_device_parent *device_pa
     if (!device->d3d_parent)
         return;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!activate)
         d3d9_device_hide_dxva_overlay(device);
 #endif
@@ -5042,12 +5074,14 @@ static void setup_fpu(void)
     __asm fnstcw cw;
     cw = (cw & ~0xf3f) | 0x3f;
     __asm fldcw cw;
-#elif defined(__i386__) || (defined(__x86_64__) && !defined(__arm64ec__) && (defined(__GNUC__) || defined(__clang__)))
+#elif defined(__i386__)
     WORD cw;
     __asm__ volatile ("fnstcw %0" : "=m" (cw));
     cw = (cw & ~0xf3f) | 0x3f;
     __asm__ volatile ("fldcw %0" : : "m" (cw));
-#elif defined(__REACTOS__) && defined(__aarch64__)
+#elif defined(__x86_64__) && !defined(__arm64ec__)
+    /* 64-bit devices leave the x87 control word as the caller set it. */
+#elif defined(__LIBERNT__) && defined(__aarch64__)
     /* ARM64 has fixed precision; preserve denormal handling and reset only
      * exception masks and rounding, as required without FPU_PRESERVE. */
     _control87(_MCW_EM | _RC_NEAR, _MCW_EM | _MCW_RC);
@@ -5107,8 +5141,7 @@ HRESULT device_init(struct d3d9_device *device, struct d3d9 *parent, struct wine
         return D3DERR_INVALIDCALL;
 
     if ((focus_window && !IsWindow(focus_window))
-            || (parameters->hDeviceWindow && !IsWindow(parameters->hDeviceWindow))
-            || (!focus_window && !parameters->hDeviceWindow))
+            || (parameters->hDeviceWindow && !IsWindow(parameters->hDeviceWindow)))
         return D3DERR_INVALIDCALL;
 
     if (mode)
@@ -5119,7 +5152,7 @@ HRESULT device_init(struct d3d9_device *device, struct d3d9 *parent, struct wine
     device->device_parent.ops = &d3d9_wined3d_device_parent_ops;
     device->adapter_ordinal = adapter;
     device->refcount = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     InitializeSRWLock(&device->dxva_overlay_lock);
 #endif
 

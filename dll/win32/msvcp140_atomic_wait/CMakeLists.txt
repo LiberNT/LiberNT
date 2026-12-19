@@ -15,7 +15,8 @@ list(APPEND SOURCE
 
 add_library(msvcp140_atomic_wait MODULE
     ${SOURCE}
-    ${CMAKE_CURRENT_BINARY_DIR}/msvcp140_atomic_wait.def)
+    ${CMAKE_CURRENT_BINARY_DIR}/msvcp140_atomic_wait.def
+    version.rc)
 
 set_module_type(msvcp140_atomic_wait win32dll ENTRYPOINT 0)
 target_link_libraries(msvcp140_atomic_wait wine)

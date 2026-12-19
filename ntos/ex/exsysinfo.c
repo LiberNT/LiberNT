@@ -101,9 +101,10 @@ ExpQueryProcessorBrandString(
     RtlInitEmptyUnicodeString(&Name, Wide, sizeof(Wide) - sizeof(WCHAR));
 
     RtlZeroMemory(Table, sizeof(Table));
-    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[0].Name = L"ProcessorNameString";
     Table[0].EntryContext = &Name;
+    Table[0].DefaultType = (REG_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     /* Every architecture records the processor's own name there while it boots */
     if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE,
@@ -143,12 +144,14 @@ ExpQueryDynamicTimeZone(
                               sizeof(Dynamic->TimeZoneKeyName) - sizeof(WCHAR));
 
     RtlZeroMemory(Table, sizeof(Table));
-    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[0].Name = L"TimeZoneKeyName";
     Table[0].EntryContext = &KeyName;
-    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    Table[0].DefaultType = (REG_SZ << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
+    Table[1].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     Table[1].Name = L"DynamicDaylightTimeDisabled";
     Table[1].EntryContext = &Disabled;
+    Table[1].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_NONE;
 
     (VOID)RtlQueryRegistryValues(RTL_REGISTRY_CONTROL,
                                  L"TimeZoneInformation",
@@ -1215,6 +1218,31 @@ NtQuerySystemInformation(
                 break;
             }
 
+            case SystemBasicPerformanceInformation:
+            {
+                struct
+                {
+                    SIZE_T AvailablePages;
+                    SIZE_T CommittedPages;
+                    SIZE_T CommitLimit;
+                    SIZE_T PeakCommitment;
+                } Information;
+
+                ResultLength = sizeof(Information);
+                if (Length != ResultLength)
+                {
+                    Status = STATUS_INFO_LENGTH_MISMATCH;
+                    break;
+                }
+
+                Information.AvailablePages = MmQueryAvailablePages();
+                Information.CommittedPages = MmQuerySystemCommitCharge(&Information.PeakCommitment);
+                Information.CommitLimit = MmTotalCommitLimit;
+                RtlCopyMemory(SystemInformation, &Information, sizeof(Information));
+                Status = STATUS_SUCCESS;
+                break;
+            }
+
             case SystemInterruptInformation:
             {
                 Status = ExpQueryInterruptInformation(SystemInformation,
@@ -1582,7 +1610,7 @@ NtQuerySystemInformation(
                 /* TODO: the memory manager keeps no free count per node, so a machine with several nodes reports all of it on node 0 */
                 for (Node = 0; Node < Room; Node++)
                 {
-                    Numa->AvailableMemory[Node] = (Node == 0) ? ((ULONGLONG)MmAvailablePages << PAGE_SHIFT) : 0;
+                    Numa->AvailableMemory[Node] = (Node == 0) ? ((ULONGLONG)MmQueryAvailablePages() << PAGE_SHIFT) : 0;
                 }
 
                 ResultLength = Header + Room * sizeof(Numa->AvailableMemory[0]);
@@ -2733,7 +2761,8 @@ NtSetSystemEnvironmentValueEx(
         return STATUS_INVALID_PARAMETER_4;
     }
 
-    if ((VendorGuid == NULL) || ((Value == NULL) && (ValueLength != 0)))
+    if ((VendorGuid == NULL) || ((Value == NULL) && (ValueLength != 0)) ||
+        !(Attributes & VARIABLE_ATTRIBUTE_NON_VOLATILE))
     {
         return STATUS_INVALID_PARAMETER;
     }

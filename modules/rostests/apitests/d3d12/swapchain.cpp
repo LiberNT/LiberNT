@@ -1,18 +1,21 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Source region and tearing presents of Direct3D 12 window swap chains
+ * PURPOSE:     Source region, tearing presents and frame latency of Direct3D 12 window swap chains
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include "d3d12_apitest.h"
 #include <dxgi1_5.h>
+#include <libernt/dxgi_frames.h>
 
 #define SWAPCHAIN_WIDTH 128u
 #define SWAPCHAIN_HEIGHT 96u
 #define SOURCE_WIDTH 64u
 #define SOURCE_HEIGHT 48u
 #define TEARING_FRAMES 60u
+#define TEARING_SUSTAINED_FRAMES 240u
+#define TEARING_BURST_SLOTS 3u
 
 static void CheckSourceSize(IDXGISwapChain3 *chain, UINT width, UINT height, HRESULT expected,
         UINT expected_width, UINT expected_height)
@@ -107,6 +110,175 @@ static IDXGISwapChain3 *CreateChain(struct d3d12_test_context *context, IDXGIFac
     return chain;
 }
 
+static void TracePresents(struct d3d12_test_context *context, IDXGIFactory2 *factory, HWND window)
+{
+    LARGE_INTEGER start, end, frequency;
+    IDXGISwapChain3 *chain;
+    UINT frames = 0;
+
+    chain = CreateChain(context, factory, window, 0);
+    if (!chain)
+        return;
+    QueryPerformanceFrequency(&frequency);
+    QueryPerformanceCounter(&start);
+    while (frames < TEARING_FRAMES && PresentQuadrant(context, chain))
+        ++frames;
+    QueryPerformanceCounter(&end);
+    ok(frames == TEARING_FRAMES, "%u of %u presents succeeded\n", frames, TEARING_FRAMES);
+    trace("%u presents with a sync interval of 0 took %lu ms\n", frames,
+          (ULONG)((end.QuadPart - start.QuadPart) * 1000 / frequency.QuadPart));
+    d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT);
+    chain->Release();
+}
+
+/* Keep copy surfaces busy without waiting for the queue on every present. */
+static void TestSustainedTearingPresents(struct d3d12_test_context *context, IDXGIFactory2 *factory,
+        HWND window, HDC screen, POINT origin)
+{
+    static const FLOAT blue[4] = {0.0f, 0.0f, 1.0f, 1.0f}, green[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    static const FLOAT red[4] = {1.0f, 0.0f, 0.0f, 1.0f};
+    D3D12_RECT quadrant = {0, 0, (LONG)SOURCE_WIDTH, (LONG)SOURCE_HEIGHT};
+    ID3D12CommandAllocator *allocators[TEARING_BURST_SLOTS] = {};
+    ID3D12GraphicsCommandList *lists[TEARING_BURST_SLOTS] = {};
+    ID3D12Fence *burst_fence = NULL;
+    IDXGISwapChain3 *chain = NULL;
+    LARGE_INTEGER start, end, frequency;
+    HANDLE burst_event = NULL;
+    ULONG elapsed_ms;
+    UINT frames = 0, i;
+    HRESULT hr = S_OK;
+
+    chain = CreateChain(context, factory, window, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING);
+    if (!chain)
+        return;
+
+    burst_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(burst_event != NULL, "CreateEventW: %lu\n", GetLastError());
+    hr = context->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
+                                      reinterpret_cast<void **>(&burst_fence));
+    ok(hr == S_OK && burst_fence, "CreateFence: %#lx\n", hr);
+    for (i = 0; i < TEARING_BURST_SLOTS && SUCCEEDED(hr); ++i)
+    {
+        hr = context->device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT,
+                                                     __uuidof(ID3D12CommandAllocator),
+                                                     reinterpret_cast<void **>(&allocators[i]));
+        ok(hr == S_OK && allocators[i], "CreateCommandAllocator %u: %#lx\n", i, hr);
+        if (SUCCEEDED(hr))
+        {
+            hr = context->device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocators[i], NULL,
+                                                    __uuidof(ID3D12GraphicsCommandList),
+                                                    reinterpret_cast<void **>(&lists[i]));
+            ok(hr == S_OK && lists[i], "CreateCommandList %u: %#lx\n", i, hr);
+            if (SUCCEEDED(hr))
+                hr = lists[i]->Close();
+        }
+    }
+
+    if (burst_event && burst_fence && SUCCEEDED(hr))
+    {
+        QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&start);
+        while (frames < TEARING_SUSTAINED_FRAMES)
+        {
+            UINT slot = frames % TEARING_BURST_SLOTS;
+            D3D12_CPU_DESCRIPTOR_HANDLE rtv = d3d12_test_rtv(context, 1 + slot);
+            ID3D12Resource *buffer = NULL;
+            ID3D12CommandList *cmd_list;
+
+            if (frames >= TEARING_BURST_SLOTS)
+            {
+                UINT64 needed = frames - TEARING_BURST_SLOTS + 1;
+                if (burst_fence->GetCompletedValue() < needed)
+                {
+                    hr = burst_fence->SetEventOnCompletion(needed, burst_event);
+                    ok(hr == S_OK, "SetEventOnCompletion: %#lx\n", hr);
+                    if (FAILED(hr) || WaitForSingleObject(burst_event, D3D12_TEST_WAIT) != WAIT_OBJECT_0)
+                        break;
+                }
+            }
+
+            hr = chain->GetBuffer(chain->GetCurrentBackBufferIndex(), __uuidof(ID3D12Resource),
+                                  reinterpret_cast<void **>(&buffer));
+            ok(hr == S_OK && buffer, "GetBuffer %u: %#lx\n", frames, hr);
+            if (!buffer)
+                break;
+
+            hr = allocators[slot]->Reset();
+            ok(hr == S_OK, "allocator Reset %u: %#lx\n", frames, hr);
+            if (FAILED(hr))
+            {
+                buffer->Release();
+                break;
+            }
+            hr = lists[slot]->Reset(allocators[slot], NULL);
+            ok(hr == S_OK, "list Reset %u: %#lx\n", frames, hr);
+            if (FAILED(hr))
+            {
+                buffer->Release();
+                break;
+            }
+
+            context->device->CreateRenderTargetView(buffer, NULL, rtv);
+            d3d12_test_transition(lists[slot], buffer, D3D12_RESOURCE_STATE_PRESENT,
+                                  D3D12_RESOURCE_STATE_RENDER_TARGET);
+            if (frames + 1 == TEARING_SUSTAINED_FRAMES)
+            {
+                lists[slot]->ClearRenderTargetView(rtv, green, 0, NULL);
+                lists[slot]->ClearRenderTargetView(rtv, red, 1, &quadrant);
+            }
+            else
+            {
+                lists[slot]->ClearRenderTargetView(rtv, blue, 0, NULL);
+            }
+            d3d12_test_transition(lists[slot], buffer, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                  D3D12_RESOURCE_STATE_PRESENT);
+            buffer->Release();
+
+            hr = lists[slot]->Close();
+            ok(hr == S_OK, "list Close %u: %#lx\n", frames, hr);
+            if (FAILED(hr))
+                break;
+
+            cmd_list = lists[slot];
+            context->queue->ExecuteCommandLists(1, &cmd_list);
+            hr = context->queue->Signal(burst_fence, frames + 1);
+            ok(hr == S_OK, "Signal %u: %#lx\n", frames, hr);
+            if (FAILED(hr))
+                break;
+
+            hr = chain->Present(0, DXGI_PRESENT_ALLOW_TEARING);
+            ok(hr == S_OK, "Sustained tearing Present %u: %#lx\n", frames, hr);
+            if (FAILED(hr))
+                break;
+            ++frames;
+        }
+        QueryPerformanceCounter(&end);
+        elapsed_ms = (ULONG)((end.QuadPart - start.QuadPart) * 1000 / frequency.QuadPart);
+        ok(frames == TEARING_SUSTAINED_FRAMES, "%u of %u sustained tearing presents succeeded\n",
+           frames, TEARING_SUSTAINED_FRAMES);
+        trace("%u sustained tearing presents took %lu ms\n", frames, elapsed_ms);
+        ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT),
+           "The queue did not go idle after sustained tearing presents\n");
+        if (frames == TEARING_SUSTAINED_FRAMES)
+        {
+            ok(WaitForScreenColor(screen, origin, SWAPCHAIN_WIDTH * 3 / 4, SWAPCHAIN_HEIGHT * 3 / 4, RGB(0, 255, 0)),
+               "The final sustained tearing present never reached the screen\n");
+            ok(WaitForScreenColor(screen, origin, SWAPCHAIN_WIDTH / 4, SWAPCHAIN_HEIGHT / 4, RGB(255, 0, 0)),
+               "The final sustained tearing present quadrant never reached the screen\n");
+        }
+    }
+
+    d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT);
+    for (i = 0; i < TEARING_BURST_SLOTS; ++i)
+    {
+        if (lists[i]) lists[i]->Release();
+        if (allocators[i]) allocators[i]->Release();
+    }
+    if (burst_fence) burst_fence->Release();
+    if (burst_event) CloseHandle(burst_event);
+    chain->Release();
+}
+
 /* DXGI_PRESENT_ALLOW_TEARING needs a swap chain created for it and a sync interval of 0; such presents are not held
  * to the refresh rate, keep the back buffer order and reach the screen. */
 static void TestTearingPresents(struct d3d12_test_context *context, IDXGIFactory2 *factory, HDC screen)
@@ -179,7 +351,259 @@ static void TestTearingPresents(struct d3d12_test_context *context, IDXGIFactory
         d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT);
         chain->Release();
     }
+    TestSustainedTearingPresents(context, factory, window, screen, origin);
     DestroyWindow(window);
+}
+
+static void TestLatencyWaitsForFrame(struct d3d12_test_context *context, IDXGIFactory2 *factory, HWND window,
+                                     HDC screen, POINT origin)
+{
+    static const FLOAT green[4] = {0.0f, 1.0f, 0.0f, 1.0f};
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = d3d12_test_rtv(context, 0);
+    ID3D12CommandList *lists[1];
+    ID3D12Resource *buffer = NULL;
+    IDXGISwapChain3 *chain;
+    ID3D12Fence *gate = NULL;
+    HANDLE latency;
+    UINT available = 0;
+    DWORD wait;
+    HRESULT hr;
+
+    chain = CreateChain(context, factory, window, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+    if (!chain)
+        return;
+    latency = chain->GetFrameLatencyWaitableObject();
+    ok(latency != NULL, "GetFrameLatencyWaitableObject returned NULL\n");
+    hr = context->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), reinterpret_cast<void **>(&gate));
+    ok(hr == S_OK && gate, "CreateFence: %#lx\n", hr);
+    if (latency && gate)
+    {
+        while (available < DXGI_MAX_SWAP_CHAIN_BUFFERS && WaitForSingleObject(latency, 0) == WAIT_OBJECT_0)
+            ++available;
+        ok(available && available < DXGI_MAX_SWAP_CHAIN_BUFFERS, "%u frames of latency before the first present\n",
+           available);
+        hr = chain->GetBuffer(chain->GetCurrentBackBufferIndex(), __uuidof(ID3D12Resource),
+                              reinterpret_cast<void **>(&buffer));
+        ok(hr == S_OK && buffer, "GetBuffer: %#lx\n", hr);
+        hr = context->allocator->Reset();
+        ok(hr == S_OK, "allocator Reset: %#lx\n", hr);
+        hr = context->list->Reset(context->allocator, NULL);
+        ok(hr == S_OK, "list Reset: %#lx\n", hr);
+        if (buffer)
+        {
+            context->device->CreateRenderTargetView(buffer, NULL, rtv);
+            d3d12_test_transition(context->list, buffer, D3D12_RESOURCE_STATE_PRESENT,
+                                  D3D12_RESOURCE_STATE_RENDER_TARGET);
+            context->list->ClearRenderTargetView(rtv, green, 0, NULL);
+            d3d12_test_transition(context->list, buffer, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                  D3D12_RESOURCE_STATE_PRESENT);
+            buffer->Release();
+        }
+        hr = context->list->Close();
+        ok(hr == S_OK, "list Close: %#lx\n", hr);
+        hr = context->queue->Wait(gate, 1);
+        ok(hr == S_OK, "Wait: %#lx\n", hr);
+        lists[0] = context->list;
+        context->queue->ExecuteCommandLists(1, lists);
+        hr = chain->Present(0, 0);
+        ok(hr == S_OK, "Present behind an unsignaled fence: %#lx\n", hr);
+        wait = WaitForSingleObject(latency, 0);
+        ok(wait == WAIT_TIMEOUT, "The frame latency object was released before the frame's queue work ran: %#lx\n",
+           wait);
+        hr = gate->Signal(1);
+        ok(hr == S_OK, "Signal: %#lx\n", hr);
+        wait = WaitForSingleObject(latency, D3D12_TEST_WAIT);
+        ok(wait == WAIT_OBJECT_0, "The frame latency object was not released once the frame's queue work ran: %#lx\n",
+           wait);
+        ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT), "The queue did not go idle\n");
+        ok(WaitForScreenColor(screen, origin, SWAPCHAIN_WIDTH / 2, SWAPCHAIN_HEIGHT / 2, RGB(0, 255, 0)),
+           "The frame rendered behind the fence never reached the screen\n");
+    }
+    if (gate) gate->Release();
+    if (latency) CloseHandle(latency);
+    chain->Release();
+}
+
+static BOOL GetFrames(IDXGISwapChain3 *chain, LIBERNT_SWAPCHAIN_FRAMES *frames)
+{
+    UINT size = sizeof(*frames);
+
+    return chain->GetPrivateData(GUID_LiberNTSwapChainFrames, &size, frames) == S_OK && size == sizeof(*frames);
+}
+
+static BOOL WaitFence(ID3D12Fence *fence, UINT64 value)
+{
+    HANDLE event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    BOOL reached = FALSE;
+
+    if (event && SUCCEEDED(fence->SetEventOnCompletion(value, event)))
+        reached = WaitForSingleObject(event, D3D12_TEST_WAIT) == WAIT_OBJECT_0;
+    if (event) CloseHandle(event);
+    return reached;
+}
+
+static void TestDroppedFrameSignal(struct d3d12_test_context *context, IDXGIFactory2 *factory, HWND window)
+{
+    static const UINT flags = DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT;
+    LIBERNT_SWAPCHAIN_FRAMES frames;
+    ID3D12Fence *gates[2] = {}, *marker = NULL;
+    IDXGISwapChain3 *chain;
+    HRESULT hr;
+    UINT i;
+
+    chain = CreateChain(context, factory, window, flags);
+    if (!chain)
+        return;
+    if (!GetFrames(chain, &frames))
+    {
+        skip("The swap chain does not report its frames\n");
+        chain->Release();
+        return;
+    }
+    for (i = 0; i < 2; ++i)
+    {
+        hr = context->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence),
+                                          reinterpret_cast<void **>(&gates[i]));
+        ok(hr == S_OK, "CreateFence %u: %#lx\n", i, hr);
+    }
+    hr = context->device->CreateFence(0, D3D12_FENCE_FLAG_NONE, __uuidof(ID3D12Fence), reinterpret_cast<void **>(&marker));
+    ok(hr == S_OK, "CreateFence marker: %#lx\n", hr);
+    if (gates[0] && gates[1] && marker)
+    {
+        hr = context->queue->Wait(gates[0], 1);
+        ok(hr == S_OK, "Wait: %#lx\n", hr);
+        hr = chain->Present(0, 0);
+        ok(hr == S_OK, "Present behind the first fence: %#lx\n", hr);
+        hr = context->queue->Signal(marker, 1);
+        ok(hr == S_OK, "Signal marker: %#lx\n", hr);
+        hr = chain->ResizeBuffers(0, SWAPCHAIN_WIDTH, SWAPCHAIN_HEIGHT, DXGI_FORMAT_UNKNOWN, flags);
+        ok(hr == S_OK, "ResizeBuffers with a frame waiting on the queue: %#lx\n", hr);
+        ok(GetFrames(chain, &frames) && !frames.Completed && frames.Dropped == 1,
+           "After the first resize: %lu frames completed, %lu dropped\n", frames.Completed, frames.Dropped);
+
+        hr = context->queue->Wait(gates[1], 1);
+        ok(hr == S_OK, "Wait: %#lx\n", hr);
+        hr = chain->Present(0, 0);
+        ok(hr == S_OK, "Present behind the second fence: %#lx\n", hr);
+        hr = gates[0]->Signal(1);
+        ok(hr == S_OK, "Signal: %#lx\n", hr);
+        ok(WaitFence(marker, 1), "The queue did not pass the dropped frame\n");
+        hr = chain->ResizeBuffers(0, SWAPCHAIN_WIDTH, SWAPCHAIN_HEIGHT, DXGI_FORMAT_UNKNOWN, flags);
+        ok(hr == S_OK, "ResizeBuffers with a frame waiting on the queue: %#lx\n", hr);
+        ok(GetFrames(chain, &frames) && !frames.Completed,
+           "A frame behind an unsignaled fence was completed by the late signal of a dropped frame: "
+           "%lu frames completed, %lu dropped\n", frames.Completed, frames.Dropped);
+
+        hr = gates[1]->Signal(1);
+        ok(hr == S_OK, "Signal: %#lx\n", hr);
+        ok(d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT), "The queue did not go idle\n");
+    }
+    if (marker) marker->Release();
+    for (i = 0; i < 2; ++i)
+        if (gates[i]) gates[i]->Release();
+    chain->Release();
+}
+
+static void TestFullscreenWithLatencyObject(struct d3d12_test_context *context, IDXGIFactory2 *factory)
+{
+    IDXGISwapChain3 *plain, *waitable;
+    HRESULT plain_hr, hr;
+    BOOL fullscreen;
+    HANDLE latency;
+    HWND window;
+
+    window = CreateWindowExW(0, L"STATIC", L"d3d12 fullscreen", WS_POPUP | WS_VISIBLE, 0, 0, SWAPCHAIN_WIDTH, SWAPCHAIN_HEIGHT,
+                             NULL, NULL, NULL, NULL);
+    ok(window != NULL, "CreateWindow: %lu\n", GetLastError());
+    if (!window)
+        return;
+    SetForegroundWindow(window);
+    plain = CreateChain(context, factory, window, 0);
+    if (plain)
+    {
+        plain_hr = plain->SetFullscreenState(TRUE, NULL);
+        ok(plain_hr == S_OK || plain_hr == DXGI_ERROR_NOT_CURRENTLY_AVAILABLE, "SetFullscreenState without a latency object: %#lx\n", plain_hr);
+        if (plain_hr == S_OK)
+        {
+            hr = plain->SetFullscreenState(FALSE, NULL);
+            ok(hr == S_OK, "Leaving fullscreen without a latency object: %#lx\n", hr);
+        }
+        plain->Release();
+        waitable = CreateChain(context, factory, window, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+        if (waitable)
+        {
+            latency = waitable->GetFrameLatencyWaitableObject();
+            ok(latency != NULL, "No frame latency waitable object\n");
+            hr = waitable->SetFullscreenState(TRUE, NULL);
+            ok(hr == plain_hr, "SetFullscreenState with a latency object: %#lx, without one %#lx\n", hr, plain_hr);
+            if (hr == S_OK)
+            {
+                fullscreen = FALSE;
+                hr = waitable->GetFullscreenState(&fullscreen, NULL);
+                ok(hr == S_OK && fullscreen, "GetFullscreenState: %#lx, fullscreen %d\n", hr, fullscreen);
+                hr = waitable->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+                ok(hr == S_OK, "ResizeBuffers in fullscreen: %#lx\n", hr);
+                if (latency)
+                    ok(WaitForSingleObject(latency, 0) == WAIT_OBJECT_0, "The latency object is not signalled in fullscreen\n");
+                hr = waitable->SetFullscreenState(FALSE, NULL);
+                ok(hr == S_OK, "Leaving fullscreen with a latency object: %#lx\n", hr);
+            }
+            if (latency) CloseHandle(latency);
+            waitable->Release();
+        }
+    }
+    DestroyWindow(window);
+}
+
+static void TestOccludedPresentReleasesLatency(struct d3d12_test_context *context, IDXGIFactory2 *factory)
+{
+    IDXGISwapChain3 *chain;
+    HWND window, other;
+    BOOL fullscreen = FALSE;
+    HANDLE latency;
+    HRESULT hr;
+
+    window = CreateWindowExW(0, L"STATIC", L"d3d12 occluded", WS_POPUP | WS_VISIBLE, 0, 0, SWAPCHAIN_WIDTH, SWAPCHAIN_HEIGHT,
+                             NULL, NULL, NULL, NULL);
+    other = CreateWindowExW(0, L"STATIC", L"d3d12 focus thief", WS_POPUP | WS_VISIBLE, SWAPCHAIN_WIDTH, 0, SWAPCHAIN_WIDTH,
+                            SWAPCHAIN_HEIGHT, NULL, NULL, NULL, NULL);
+    ok(window && other, "CreateWindow: %lu\n", GetLastError());
+    if (!window || !other)
+        goto done;
+    keybd_event(VK_MENU, 0, 0, 0);
+    keybd_event(VK_MENU, 0, KEYEVENTF_KEYUP, 0);
+    SetForegroundWindow(window);
+    ok(GetForegroundWindow() == window, "The test window is not in the foreground\n");
+    chain = CreateChain(context, factory, window, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+    if (!chain)
+        goto done;
+    hr = chain->SetMaximumFrameLatency(1);
+    ok(hr == S_OK, "SetMaximumFrameLatency: %#lx\n", hr);
+    latency = chain->GetFrameLatencyWaitableObject();
+    ok(latency != NULL, "No frame latency waitable object\n");
+    hr = chain->SetFullscreenState(TRUE, NULL);
+    if (hr == S_OK && latency)
+    {
+        chain->GetFullscreenState(&fullscreen, NULL);
+        ok(fullscreen, "The swap chain did not go fullscreen\n");
+        hr = chain->ResizeBuffers(0, 0, 0, DXGI_FORMAT_UNKNOWN, DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT);
+        ok(hr == S_OK, "ResizeBuffers in fullscreen: %#lx\n", hr);
+        ok(WaitForSingleObject(latency, 0) == WAIT_OBJECT_0, "The first frame slot is not free\n");
+        SetForegroundWindow(other);
+        ok(GetForegroundWindow() == other, "The other window did not take the foreground\n");
+        hr = chain->Present(0, 0);
+        ok(hr == DXGI_STATUS_OCCLUDED, "Present after losing the focus: %#lx\n", hr);
+        ok(WaitForSingleObject(latency, 0) == WAIT_OBJECT_0, "The occluded present did not give its frame slot back\n");
+        chain->SetFullscreenState(FALSE, NULL);
+    }
+    else
+        skip("Fullscreen is not available: %#lx\n", hr);
+    if (latency) CloseHandle(latency);
+    d3d12_test_wait_queue(context->device, context->queue, D3D12_TEST_WAIT);
+    chain->Release();
+done:
+    if (other) DestroyWindow(other);
+    if (window) DestroyWindow(window);
 }
 
 START_TEST(swapchain)
@@ -252,6 +676,16 @@ START_TEST(swapchain)
         chain->Release();
     }
     if (chain1) chain1->Release();
+    if (factory && window && screen)
+        TestLatencyWaitsForFrame(&context, factory, window, screen, origin);
+    if (factory && window)
+        TestDroppedFrameSignal(&context, factory, window);
+    if (factory)
+        TestFullscreenWithLatencyObject(&context, factory);
+    if (factory)
+        TestOccludedPresentReleasesLatency(&context, factory);
+    if (factory && window)
+        TracePresents(&context, factory, window);
     if (factory && screen)
         TestTearingPresents(&context, factory, screen);
     if (screen) ReleaseDC(NULL, screen);

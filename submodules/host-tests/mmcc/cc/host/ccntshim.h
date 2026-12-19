@@ -126,6 +126,16 @@ typedef struct _IO_STATUS_BLOCK { NTSTATUS Status; ULONG_PTR Information; } IO_S
 extern ULONG CcMapDataWait, CcMapDataNoWait, CcPinReadWait, CcPinReadNoWait, CcPinMappedDataCount;
 extern ULONG CcFastReadNoWait, CcFastReadWait;
 
+typedef struct _CC_HOST_PRCB
+{
+    ULONG CcCopyReadWait;
+    ULONG CcCopyReadNoWait;
+    ULONG CcCopyReadNoWaitMiss;
+} CC_HOST_PRCB;
+
+extern _Thread_local CC_HOST_PRCB CcHostPrcb;
+#define KeGetCurrentPrcb() (&CcHostPrcb)
+
 typedef struct _CC_HOST_EXCEPTION
 {
     jmp_buf Jump;
@@ -167,4 +177,5 @@ BOOLEAN CcCopyRead(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, BOOLE
 BOOLEAN CcAsyncCopyRead(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, BOOLEAN Wait, PVOID Buffer,
                         PIO_STATUS_BLOCK IoStatus, PETHREAD IoIssuerThread, PCC_ASYNC_READ_CONTEXT Context);
 BOOLEAN CcCopyWrite(PFILE_OBJECT File, PLARGE_INTEGER Offset, ULONG Length, BOOLEAN Wait, PVOID Buffer);
+BOOLEAN CcCanIWrite(PFILE_OBJECT File, ULONG BytesToWrite, BOOLEAN Wait, UCHAR Retrying);
 VOID CcFlushCache(PSECTION_OBJECT_POINTERS Pointers, PLARGE_INTEGER Offset, ULONG Length, PIO_STATUS_BLOCK IoStatus);

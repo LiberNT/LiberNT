@@ -1633,7 +1633,6 @@ PciPdoRecordMsixRoutes(
         return;
     }
 
-    /* TODO: Windows also points the table entries past the last message at message 0; here they stay masked */
     RtlZeroMemory(Messages, Device->MsixTableSize * sizeof(*Messages));
     for (i = 0; i < Count; i++)
     {
@@ -1648,6 +1647,34 @@ PciPdoRecordMsixRoutes(
     Device->MsixRouteCount = Count;
 }
 
+/* The table entries past the last message signal message 0; a function may report more entries than it holds */
+static
+VOID
+PciPdoPointMsixTailAtFirst(
+    _In_ PPCI_MSIX_TABLE_ENTRY Table,
+    _In_ ULONG MessageCount,
+    _In_ ULONG TableSize)
+{
+    ULONG AddressLow;
+    ULONG AddressHigh;
+    ULONG Data;
+    ULONG i;
+
+    ASSERT(MessageCount != 0 && MessageCount <= TableSize);
+
+    AddressLow = READ_REGISTER_ULONG(&Table[0].MessageAddressLow);
+    AddressHigh = READ_REGISTER_ULONG(&Table[0].MessageAddressHigh);
+    Data = READ_REGISTER_ULONG(&Table[0].MessageData);
+
+    for (i = MessageCount; i < TableSize; i++)
+    {
+        WRITE_REGISTER_ULONG(&Table[i].MessageAddressLow, AddressLow);
+        WRITE_REGISTER_ULONG(&Table[i].MessageAddressHigh, AddressHigh);
+        WRITE_REGISTER_ULONG(&Table[i].MessageData, Data);
+        WRITE_REGISTER_ULONG(&Table[i].VectorControl, 0);
+    }
+}
+
 static
 NTSTATUS
 PciPdoEnableMsix(
@@ -1659,6 +1686,7 @@ PciPdoEnableMsix(
     PHYSICAL_ADDRESS TableAddress;
     PVOID TableMapping = NULL;
     ULONG ProgramCount;
+    ULONG MapCount;
     ULONG i;
     USHORT Control;
     USHORT Command;
@@ -1679,6 +1707,8 @@ PciPdoEnableMsix(
     ProgramCount = MessageCount;
     if (Device->MsixTableSize != 0 && ProgramCount > Device->MsixTableSize)
         ProgramCount = Device->MsixTableSize;
+    MapCount = max(ProgramCount, Device->MsixTableSize);
+    ASSERT(ProgramCount != 0 && ProgramCount <= MapCount);
 
     /*
      * The MSI-X table lives in a memory BAR.  A restarted PDO reaches this
@@ -1718,7 +1748,7 @@ PciPdoEnableMsix(
     }
 
     TableMapping = MmMapIoSpace(TableAddress,
-                                ProgramCount * sizeof(PCI_MSIX_TABLE_ENTRY),
+                                MapCount * sizeof(PCI_MSIX_TABLE_ENTRY),
                                 MmNonCached);
     if (!TableMapping)
     {
@@ -1820,6 +1850,8 @@ PciPdoEnableMsix(
         }
     }
 
+    PciPdoPointMsixTailAtFirst(TableMapping, ProgramCount, MapCount);
+
     Control |= PCI_MSIX_FLAGS_ENABLE;
     Control &= ~PCI_MSIX_FLAGS_MASKALL;
     if (PciPdoSetBusDataByOffset(DeviceExtension,
@@ -1842,7 +1874,7 @@ PciPdoEnableMsix(
     Status = STATUS_SUCCESS;
 
 CleanupMapping:
-    MmUnmapIoSpace(TableMapping, ProgramCount * sizeof(PCI_MSIX_TABLE_ENTRY));
+    MmUnmapIoSpace(TableMapping, MapCount * sizeof(PCI_MSIX_TABLE_ENTRY));
 
 CleanupDecode:
     if (!NT_SUCCESS(Status))
@@ -2362,6 +2394,98 @@ Platform:
     return STATUS_SUCCESS;
 }
 
+typedef struct _PCI_PDO_BAR_PROBE
+{
+    PPDO_DEVICE_EXTENSION DeviceExtension;
+    ULONG Offset;
+    PULONG OriginalValue;
+    PULONG NewValue;
+} PCI_PDO_BAR_PROBE, *PPCI_PDO_BAR_PROBE;
+
+static
+BOOLEAN
+PdoIsOnDebugPath(
+    _In_ PPCI_DEVICE PciDevice)
+{
+    ULONG i;
+
+    if (PciDevice->IsDebuggingDevice)
+        return TRUE;
+
+    if (!HasDebuggingDevice || PCI_CONFIGURATION_TYPE(&PciDevice->PciConfig) != PCI_BRIDGE_TYPE)
+        return FALSE;
+
+    for (i = 0; i < RTL_NUMBER_OF(PciDebuggingDevice); i++)
+    {
+        if (PciDebuggingDevice[i].InUse &&
+            PciDebuggingDevice[i].BusNumber >= PciDevice->PciConfig.u.type1.SecondaryBus &&
+            PciDebuggingDevice[i].BusNumber <= PciDevice->PciConfig.u.type1.SubordinateBus)
+        {
+            return TRUE;
+        }
+    }
+
+    return FALSE;
+}
+
+/* With decoding on, the function would claim the all-ones address until the original value is back */
+static
+NTSTATUS
+NTAPI
+PdoProbePciBar(
+    _In_ PVOID Context,
+    _In_opt_ PVOID Parameter2)
+{
+    PPCI_PDO_BAR_PROBE Probe = (PPCI_PDO_BAR_PROBE)Context;
+    PPDO_DEVICE_EXTENSION DeviceExtension = Probe->DeviceExtension;
+    PPCI_DEVICE PciDevice = DeviceExtension->PciDevice;
+    ULONG AllOnes = MAXULONG;
+    USHORT Command;
+    USHORT QuietCommand;
+    BOOLEAN Probed;
+    BOOLEAN Restored;
+
+    UNREFERENCED_PARAMETER(Parameter2);
+
+    if (PciPdoGetBusDataByOffset(DeviceExtension,
+                                 &Command,
+                                 FIELD_OFFSET(PCI_COMMON_CONFIG, Command),
+                                 sizeof(Command)) != sizeof(Command))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    QuietCommand = Command & ~(PCI_ENABLE_MEMORY_SPACE | PCI_ENABLE_IO_SPACE);
+    /* A host bridge carries the processor's own accesses and keeps decoding */
+    if (PciDevice->PciConfig.BaseClass == PCI_CLASS_BRIDGE_DEV &&
+        PciDevice->PciConfig.SubClass == PCI_SUBCLASS_BR_HOST)
+    {
+        QuietCommand = Command;
+    }
+    if (QuietCommand != Command &&
+        PciPdoSetBusDataByOffset(DeviceExtension,
+                                 &QuietCommand,
+                                 FIELD_OFFSET(PCI_COMMON_CONFIG, Command),
+                                 sizeof(QuietCommand)) != sizeof(QuietCommand))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    Probed = PciPdoSetBusDataByOffset(DeviceExtension, &AllOnes, Probe->Offset, sizeof(ULONG)) == sizeof(ULONG) &&
+             PciPdoGetBusDataByOffset(DeviceExtension, Probe->NewValue, Probe->Offset, sizeof(ULONG)) == sizeof(ULONG);
+    Restored = PciPdoSetBusDataByOffset(DeviceExtension, Probe->OriginalValue, Probe->Offset, sizeof(ULONG)) == sizeof(ULONG);
+
+    if (QuietCommand != Command &&
+        PciPdoSetBusDataByOffset(DeviceExtension,
+                                 &Command,
+                                 FIELD_OFFSET(PCI_COMMON_CONFIG, Command),
+                                 sizeof(Command)) != sizeof(Command))
+    {
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+
+    return (Probed && Restored) ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+}
+
 static BOOLEAN
 PdoReadPciBar(PPDO_DEVICE_EXTENSION DeviceExtension,
               ULONG Offset,
@@ -2371,9 +2495,11 @@ PdoReadPciBar(PPDO_DEVICE_EXTENSION DeviceExtension,
     PPCI_DEVICE PciDevice = DeviceExtension->PciDevice;
     ULONG Index = (Offset - FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses)) / sizeof(ULONG);
     ULONG Size;
-    ULONG AllOnes;
+    PCI_PDO_BAR_PROBE Probe;
+    NTSTATUS Status;
     USHORT Segment = PciPdoGetSegment(DeviceExtension);
 
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
     ASSERT(Offset >= FIELD_OFFSET(PCI_COMMON_CONFIG, u.type0.BaseAddresses));
     ASSERT((Offset % sizeof(ULONG)) == 0);
     ASSERT(Index < PCI_TYPE0_ADDRESSES);
@@ -2396,37 +2522,19 @@ PdoReadPciBar(PPDO_DEVICE_EXTENSION DeviceExtension,
         return TRUE;
     }
 
-    /* Write all ones to determine which bits are held to zero */
-    AllOnes = MAXULONG;
-    Size = PciPdoSetBusDataByOffset(DeviceExtension,
-                                    &AllOnes,
-                                    Offset,
-                                    sizeof(ULONG));
-    if (Size != sizeof(ULONG))
-    {
-        DPRINT1("Wrong size %lu (seg %u)\n", Size, Segment);
-        return FALSE;
-    }
+    Probe.DeviceExtension = DeviceExtension;
+    Probe.Offset = Offset;
+    Probe.OriginalValue = OriginalValue;
+    Probe.NewValue = NewValue;
 
-    /* Get the range length */
-    Size = PciPdoGetBusDataByOffset(DeviceExtension,
-                                    NewValue,
-                                    Offset,
-                                    sizeof(ULONG));
-    if (Size != sizeof(ULONG))
+    /* The debugger reaches its device from any processor, so every processor waits while it stops decoding */
+    if (PdoIsOnDebugPath(PciDevice))
+        Status = PciExecuteIpiConfig(PdoProbePciBar, &Probe, NULL);
+    else
+        Status = PdoProbePciBar(&Probe, NULL);
+    if (!NT_SUCCESS(Status))
     {
-        DPRINT1("Wrong size %lu (seg %u)\n", Size, Segment);
-        return FALSE;
-    }
-
-    /* Restore original value */
-    Size = PciPdoSetBusDataByOffset(DeviceExtension,
-                                    OriginalValue,
-                                    Offset,
-                                    sizeof(ULONG));
-    if (Size != sizeof(ULONG))
-    {
-        DPRINT1("Wrong size %lu (seg %u)\n", Size, Segment);
+        DPRINT1("Cannot size the register at offset 0x%lx (seg %u): 0x%lx\n", Offset, Segment, Status);
         return FALSE;
     }
 
@@ -3211,7 +3319,9 @@ PdoQueryResourceRequirements(
                 IoLimitFull |= ((ULONG)PciConfig.u.type1.IOLimitUpper16 << 16);
                 IoMax = 0xFFFFFFFF;
             }
-            if (IoBaseFull <= IoLimitFull && IoDecode && PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, IoBaseFull))
+            if (IoBaseFull <= IoLimitFull &&
+                (IoDecode || (DeviceExtension->PciDevice->EnumeratedCommand & PCI_ENABLE_IO_SPACE)) &&
+                PciPdoIoBarReachable(DeviceExtension->PciDevice->BusNumber, IoBaseFull))
             {
                 ULONG IoLength = IoLimitFull - IoBaseFull + 1;
 
@@ -5868,27 +5978,6 @@ PdoStartDevice(
         }
     }
 
-    /*
-     * If the interrupt arbiter falls back to one shared message vector,
-     * multi-queue devices still assign each queue a distinct MSI-X table index.
-     * Replicate that route across the usable table entries so every queue can
-     * signal; the miniport demultiplexes the shared vector in its ISR.
-     */
-    if (UsingMsix && MsixMessages && MsixMessageCount > 0 &&
-        DeviceExtension->PciDevice->PciConfig.BaseClass == PCI_CLASS_DISPLAY_CTLR &&
-        MsixMessageCount < DeviceExtension->PciDevice->MsixTableSize)
-    {
-        ULONG fill;
-        ULONG target = DeviceExtension->PciDevice->MsixTableSize;
-        if (target > MsixMessageLimit)
-            target = MsixMessageLimit;
-        for (fill = MsixMessageCount; fill < target; fill++)
-            MsixMessages[fill] = MsixMessages[0];
-        DPRINT1("PCI PDO: display MSI-X — replicated route across %lu of %u table entries\n",
-                target, DeviceExtension->PciDevice->MsixTableSize);
-        MsixMessageCount = target;
-    }
-
     DPRINT("PCI PDO: MSI/X state UsingMsix=%d MsixMessageCount=%lu MsixMessages=%p UsingMsi=%d\n",
             UsingMsix, MsixMessageCount, MsixMessages, UsingMsi);
 
@@ -6235,6 +6324,27 @@ PdoDelete(
 }
 
 /*** PUBLIC ******************************************************************/
+
+VOID
+PdoDeleteForParentRemoval(
+    _In_ PPCI_DEVICE Device)
+{
+    PPDO_DEVICE_EXTENSION DeviceExtension;
+
+    PAGED_CODE();
+    ASSERT(Device != NULL);
+
+    if (Device->Pdo == NULL)
+    {
+        ExFreePoolWithTag(Device, TAG_PCI);
+        return;
+    }
+
+    DeviceExtension = (PPDO_DEVICE_EXTENSION)Device->Pdo->DeviceExtension;
+    ASSERT(DeviceExtension->PciDevice == Device);
+    ASSERT(!DeviceExtension->Started);
+    PdoDelete(DeviceExtension);
+}
 
 NTSTATUS
 PdoPnpControl(
@@ -6865,6 +6975,31 @@ PdoCompleteWaitWake(
 }
 
 static
+VOID
+PdoApplyWakeForSystemState(
+    _In_ PPDO_DEVICE_EXTENSION DeviceExtension,
+    _In_ SYSTEM_POWER_STATE SystemState)
+{
+    SYSTEM_POWER_STATE ArmedState = PowerSystemUnspecified;
+    BOOLEAN Pending;
+    KIRQL OldIrql;
+
+    ASSERT(KeGetCurrentIrql() <= DISPATCH_LEVEL);
+
+    KeAcquireSpinLock(&DeviceExtension->WaitWakeSpinLock, &OldIrql);
+    Pending = DeviceExtension->WaitWakeIrp != NULL;
+    if (Pending)
+        ArmedState = DeviceExtension->WaitWakeSystemState;
+    KeReleaseSpinLock(&DeviceExtension->WaitWakeSpinLock, OldIrql);
+
+    if (!Pending)
+        return;
+
+    ASSERT(ArmedState < PowerSystemMaximum);
+    PdoSetPmeEnable(DeviceExtension, SystemState <= ArmedState);
+}
+
+static
 NTSTATUS
 PdoWaitWake(
     _In_ PDEVICE_OBJECT DeviceObject,
@@ -6902,6 +7037,7 @@ PdoWaitWake(
 
     IoMarkIrpPending(Irp);
     DeviceExtension->WaitWakeIrp = Irp;
+    DeviceExtension->WaitWakeSystemState = SystemState;
     IoSetCancelRoutine(Irp, PdoWaitWakeCancel);
     if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
     {
@@ -7129,6 +7265,8 @@ PdoPowerControl(
 
                 DPRINT("PDO IRP_MN_SET_POWER: System state S%d\n",
                        IrpSp->Parameters.Power.State.SystemState - PowerSystemWorking);
+
+                PdoApplyWakeForSystemState(DeviceExtension, IrpSp->Parameters.Power.State.SystemState);
 
                 if (Device && !Device->IsDebuggingDevice)
                 {

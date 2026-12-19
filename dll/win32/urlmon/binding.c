@@ -74,7 +74,7 @@ typedef struct {
 
     IBindStatusCallback *callback;
     IServiceProvider *service_provider;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IInternetProtocol *service_protocol;
     BOOL service_protocol_queried;
     BOOL start_not_impl;
@@ -181,7 +181,7 @@ static void stop_binding(Binding *binding, HRESULT hres, LPCWSTR str)
         binding->state &= ~BINDING_LOCKED;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(hres == S_OK && binding->start_not_impl) {
         hres = S_FALSE;
         if(IsEqualGUID(&binding->clsid, &CLSID_NULL))
@@ -211,7 +211,7 @@ static LPWSTR get_mime_clsid(LPCWSTR mime, CLSID *clsid)
 
     len = lstrlenW(mime)+1;
     key_name = malloc(sizeof(mime_keyW) + len * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!key_name)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -304,7 +304,7 @@ static HRESULT create_mime_object(Binding *binding, const CLSID *clsid, LPCWSTR 
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void query_code_install_window(Binding *binding)
 {
     IWindowForBindingUI *window_ui = NULL;
@@ -347,7 +347,7 @@ static void create_object(Binding *binding)
         hres = REGDB_E_CLASSNOTREG;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(hres == REGDB_E_CLASSNOTREG)
         query_code_install_window(binding);
 #endif
@@ -434,7 +434,7 @@ static const IUnknownVtbl StgMedUnkVtbl = {
 static stgmed_buf_t *create_stgmed_buf(IInternetProtocolEx *protocol)
 {
     stgmed_buf_t *ret = malloc(sizeof(*ret));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -744,7 +744,7 @@ typedef struct {
 static stgmed_obj_t *create_stgmed_stream(stgmed_buf_t *buf)
 {
     ProtocolStream *ret = malloc(sizeof(ProtocolStream));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -801,7 +801,7 @@ static const stgmed_obj_vtbl stgmed_file_vtbl = {
 static stgmed_obj_t *create_stgmed_file(stgmed_buf_t *buf)
 {
     stgmed_file_obj_t *ret = malloc(sizeof(*ret));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -905,7 +905,7 @@ static ULONG WINAPI Binding_Release(IBinding *iface)
             IInternetProtocolEx_Release(&This->protocol->IInternetProtocolEx_iface);
         if(This->service_provider)
             IServiceProvider_Release(This->service_provider);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(This->service_protocol)
             IInternetProtocol_Release(This->service_protocol);
 #endif
@@ -1231,7 +1231,7 @@ static HRESULT WINAPI InternetProtocolSink_ReportResult(IInternetProtocolSink *i
 
     TRACE("(%p)->(%08lx %ld %s)\n", This, hrResult, dwError, debugstr_w(szResult));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(hrResult != S_OK && IsEqualGUID(&This->clsid, &CLSID_NULL))
         This->clsid = IsEqualGUID(&This->protocol->clsid, &CLSID_NULL) ? CLSID_FtpProtocol : This->protocol->clsid;
 #endif
@@ -1444,7 +1444,7 @@ static HRESULT WINAPI ServiceProvider_QueryService(IServiceProvider *iface,
 
     TRACE("(%p)->(%s %s %p)\n", This, debugstr_guid(guidService), debugstr_guid(riid), ppv);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(This->service_protocol_queried && IsEqualGUID(&IID_IInternetProtocol, guidService)) {
         if(!This->service_protocol) {
             *ppv = NULL;
@@ -1517,7 +1517,7 @@ static HRESULT Binding_Create(IMoniker *mon, Binding *binding_ctx, IUri *uri, IB
     URLMON_LockModule();
 
     ret = calloc(1, sizeof(Binding));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1636,7 +1636,7 @@ static HRESULT start_binding(IMoniker *mon, Binding *binding_ctx, IUri *uri, IBi
     if(FAILED(hres))
         return hres;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!binding_ctx) {
         IInternetProtocol *service_protocol = NULL;
 
@@ -1659,7 +1659,7 @@ static HRESULT start_binding(IMoniker *mon, Binding *binding_ctx, IUri *uri, IBi
         return hres;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(binding->service_provider) {
         IUnknown *unk;
 
@@ -1686,7 +1686,7 @@ static HRESULT start_binding(IMoniker *mon, Binding *binding_ctx, IUri *uri, IBi
         TRACE("start ret %08lx\n", hres);
 
         if(FAILED(hres) && hres != E_PENDING) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if(hres == MK_E_SYNTAX) {
                 BOOL has_scheme;
 

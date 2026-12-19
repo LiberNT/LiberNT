@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_category(void);
+extern void func_compartment(void);
 extern void func_composition(void);
 extern void func_editsession(void);
 extern void func_inputmode(void);
@@ -10,6 +11,7 @@ extern void func_langbar(void);
 extern void func_langbarmgr(void);
 extern void func_layouttip(void);
 extern void func_mtaproxy(void);
+extern void func_notify(void);
 extern void func_owner(void);
 extern void func_profilemgr(void);
 extern void func_profiles(void);
@@ -24,6 +26,7 @@ extern void func_trackprop(void);
 const struct test winetest_testlist[] =
 {
     { "category", func_category },
+    { "compartment", func_compartment },
     { "composition", func_composition },
     { "editsession", func_editsession },
     { "inputmode", func_inputmode },
@@ -32,6 +35,7 @@ const struct test winetest_testlist[] =
     { "langbarmgr", func_langbarmgr },
     { "layouttip", func_layouttip },
     { "mtaproxy", func_mtaproxy },
+    { "notify", func_notify },
     { "owner", func_owner },
     { "profilemgr", func_profilemgr },
     { "profiles", func_profiles },

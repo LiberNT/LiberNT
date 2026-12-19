@@ -464,6 +464,8 @@ LocalSetPrinterDataEx(HANDLE hPrinter, PCWSTR pKeyName, PCWSTR pValueName, DWORD
     else if (pHandle->HandleType == HandleType_Printer)
     {
         dwErrorCode = _LocalSetPrinterHandleData(pHandle->pSpecificHandle, pKeyName, pValueName, Type, pData, cbData);
+        if (dwErrorCode == ERROR_SUCCESS)
+            NotifyChange(PRINTER_CHANGE_SET_PRINTER_DRIVER, ((PLOCAL_PRINTER_HANDLE)pHandle->pSpecificHandle)->pPrinter, 0, NULL, 0);
     }
     else if (pHandle->HandleType == HandleType_PrintServer)
     {

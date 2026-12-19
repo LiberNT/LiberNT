@@ -29,6 +29,19 @@ MiPfnShardCount(PMI_PFN_DATABASE Db)
     return (Db->DirectFrames < Db->FrameCount) ? MI_PFN_ZONES * MI_PFN_SHARDS : MI_PFN_SHARDS;
 }
 
+FORCEINLINE
+ULONG
+MiPfnListIndex(PMI_PFN Entry, UCHAR State)
+{
+    if (State == MiPageModified && (MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE) &&
+        MiSoftKind(Entry->OriginalPte) == MiSoftSubsection)
+    {
+        return MI_PFN_LIST_MODIFIED_FILE;
+    }
+
+    return State;
+}
+
 VOID
 MiPfnLockAtDispatch(
     _Inout_ PMI_PFN_DATABASE Db,
@@ -88,8 +101,8 @@ MiPfnListInsert(
     _In_ BOOLEAN AtHead)
 {
     PMI_PFN_SHARD Shard = MiPfnShardOf(Db, Frame, State);
-    PMI_PFN_LIST List = &Shard->List[State];
     PMI_PFN Entry = &Db->Pfn[Frame];
+    PMI_PFN_LIST List = &Shard->List[MiPfnListIndex(Entry, State)];
     KIRQL OldIrql;
 
     MI_SPIN_ACQUIRE(&Shard->Lock, &OldIrql);
@@ -145,7 +158,7 @@ MiPfnListRemove(
         return FALSE;
     }
 
-    List = &Shard->List[ExpectedState];
+    List = &Shard->List[MiPfnListIndex(Entry, ExpectedState)];
     MI_ASSERT(List->Count != 0);
     MI_ASSERT(Entry->Blink == MI_FRAME_INVALID ? List->Head == Frame :
               MiPfnTracked(Db, Entry->Blink) && Db->Pfn[Entry->Blink].Flink == Frame);
@@ -235,7 +248,7 @@ MiPfnDbInitialize(
     for (i = 0; i < MI_PFN_ZONES * MI_PFN_SHARDS; i++)
     {
         MI_SPIN_INIT(&Db->Shard[i].Lock);
-        for (j = 0; j < MiPageListCount; j++)
+        for (j = 0; j < MI_PFN_LIST_COUNT; j++)
             Db->Shard[i].List[j].Head = Db->Shard[i].List[j].Tail = MI_FRAME_INVALID;
     }
 
@@ -695,7 +708,8 @@ Retry:
             Frame = MiPfnReclaimStandby(Db, Cpu, MI_PFN_SHARDS);
     }
 
-    if (Frame == MI_FRAME_INVALID && Db->ReserveFloor != NULL && !MiPfnAboveFloor(Db, Db->ReserveFloor(Db)))
+    if (Frame == MI_FRAME_INVALID && !(Flags & MI_ALLOCATE_RESERVE) && Db->ReserveFloor != NULL &&
+        !MiPfnAboveFloor(Db, Db->ReserveFloor(Db)))
         return MI_FRAME_INVALID;
 
     if (Frame == MI_FRAME_INVALID)
@@ -964,6 +978,9 @@ MiPfnAllocatePageInRange(
         LowestFrame = Db->FirstFrame;
 
     if (LowestFrame > HighestFrame)
+        return MI_FRAME_INVALID;
+
+    if (Db->ReserveFloor != NULL && !MiPfnAboveFloor(Db, Db->ReserveFloor(Db)))
         return MI_FRAME_INVALID;
 
     Span = HighestFrame - LowestFrame + 1;
@@ -1261,6 +1278,8 @@ MiPfnListCount(
 
         MI_SPIN_ACQUIRE(&Db->Shard[i].Lock, &OldIrql);
         Total += Db->Shard[i].List[State].Count;
+        if (State == MiPageModified)
+            Total += Db->Shard[i].List[MI_PFN_LIST_MODIFIED_FILE].Count;
         MI_SPIN_RELEASE(&Db->Shard[i].Lock, OldIrql);
     }
 
@@ -1609,8 +1628,10 @@ MiPfnReactivate(
 
 ULONG
 MiPfnTakeModified(
-    _Inout_ PMI_PFN_DATABASE Db)
+    _Inout_ PMI_PFN_DATABASE Db,
+    _In_ BOOLEAN FilePages)
 {
+    ULONG List = FilePages ? MI_PFN_LIST_MODIFIED_FILE : MiPageModified;
     ULONG Count = MiPfnShardCount(Db);
     ULONG Start = (ULONG)MI_ATOMIC_READ32(&Db->ModifiedCursor) % Count;
     ULONG Attempt;
@@ -1623,14 +1644,14 @@ MiPfnTakeModified(
         KIRQL OldIrql;
 
         MI_SPIN_ACQUIRE(&Shard->Lock, &OldIrql);
-        Frame = Shard->List[MiPageModified].Head;
+        Frame = Shard->List[List].Head;
         MI_SPIN_RELEASE(&Shard->Lock, OldIrql);
 
         if (Frame == MI_FRAME_INVALID)
             continue;
 
         OldIrql = MiPfnLock(Db, Frame);
-        if (MiPfnListRemove(Db, Frame, MiPageModified))
+        if (MiPfnListIndex(&Db->Pfn[Frame], MiPageModified) == List && MiPfnListRemove(Db, Frame, MiPageModified))
         {
             MI_ASSERT(Db->Pfn[Frame].ReferenceCount != 0xFFFF);
             Db->Pfn[Frame].ReferenceCount++;
@@ -1644,6 +1665,35 @@ MiPfnTakeModified(
     }
 
     return MI_FRAME_INVALID;
+}
+
+BOOLEAN
+MiPfnTakeModifiedFrame(
+    _Inout_ PMI_PFN_DATABASE Db,
+    _In_ ULONG Frame,
+    _In_ ULONG64 PteAddress)
+{
+    PMI_PFN Entry;
+    BOOLEAN Taken = FALSE;
+    KIRQL OldIrql;
+
+    if (!MiPfnTracked(Db, Frame))
+        return FALSE;
+
+    Entry = &Db->Pfn[Frame];
+    OldIrql = MiPfnLock(Db, Frame);
+    if (Entry->PteAddress == PteAddress && !(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_PROTOTYPE) &&
+        Entry->ReferenceCount == 0 && MiPfnListRemove(Db, Frame, MiPageModified))
+    {
+        MI_ASSERT(Entry->ShareCount == 0);
+        MI_ASSERT(!(MI_PFN_FLAGS(Entry) & MI_PFN_FLAG_IN_FLIGHT));
+        Entry->ReferenceCount++;
+        MI_ATOMIC_OR8(&Entry->Flags, MI_PFN_FLAG_IN_FLIGHT);
+        MI_ATOMIC_AND8(&Entry->Flags, (UCHAR)~MI_PFN_FLAG_MODIFIED);
+        Taken = TRUE;
+    }
+    MiPfnUnlock(Db, Frame, OldIrql);
+    return Taken;
 }
 
 BOOLEAN
@@ -1698,8 +1748,9 @@ MiPfnDbCheck(
 
     for (s = 0; s < MI_PFN_ZONES * MI_PFN_SHARDS; s++)
     {
-        for (l = 0; l < MiPageListCount; l++)
+        for (l = 0; l < MI_PFN_LIST_COUNT; l++)
         {
+            const UCHAR State = (UCHAR)((l == MI_PFN_LIST_MODIFIED_FILE) ? MiPageModified : l);
             const MI_PFN_LIST *List = &Db->Shard[s].List[l];
             ULONG Frame = List->Head;
             ULONG Previous = MI_FRAME_INVALID;
@@ -1713,8 +1764,9 @@ MiPfnDbCheck(
                     break;
                 }
 
-                if (Db->Pfn[Frame].State != l || Db->Pfn[Frame].Blink != Previous ||
-                    MiPfnShardOf(Db, Frame, (UCHAR)l) != &Db->Shard[s])
+                if (Db->Pfn[Frame].State != State || Db->Pfn[Frame].Blink != Previous ||
+                    MiPfnListIndex(&Db->Pfn[Frame], State) != l ||
+                    MiPfnShardOf(Db, Frame, State) != &Db->Shard[s])
                 {
                     Errors++;
                 }

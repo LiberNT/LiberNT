@@ -551,7 +551,10 @@ static void free_parameter_object_data(struct d3dx_parameter *param, const void 
     if (param->class != D3DXPC_OBJECT)
         return;
 
-    count = min(param->element_count ? param->element_count : 1, bytes / sizeof(void *));
+    if (is_param_type_sampler(param->type))
+        count = 1;
+    else
+        count = min(param->element_count ? param->element_count : 1, bytes / sizeof(void *));
 
     for (i = 0; i < count; ++i)
     {
@@ -568,7 +571,7 @@ static void free_parameter_object_data(struct d3dx_parameter *param, const void 
             case D3DXPT_TEXTURECUBE:
             case D3DXPT_PIXELSHADER:
             case D3DXPT_VERTEXSHADER:
-                if (*(IUnknown **)data)
+                if (((IUnknown **)data)[i])
                     IUnknown_Release(((IUnknown **)data)[i]);
                 break;
 
@@ -1569,10 +1572,11 @@ static HRESULT d3dx_set_shader_constants(struct d3dx_effect *effect, struct d3dx
     unsigned int parameters_count;
     unsigned int i, j;
 
+    /* FIXME: native also writes constants for a shared shader element this effect declares NULL. */
     if (!param->param_eval)
     {
-        FIXME("param_eval structure is null.\n");
-        return D3DERR_INVALIDCALL;
+        TRACE("No param_eval structure.\n");
+        return D3D_OK;
     }
     if (FAILED(hr = d3dx_param_eval_set_shader_constants(effect->manager, effect->device,
             param->param_eval, update_all)))
@@ -1604,6 +1608,71 @@ static HRESULT d3dx_set_shader_constants(struct d3dx_effect *effect, struct d3dx
         }
     }
     return ret;
+}
+
+static BOOL is_float_state(enum STATE_CLASS class, unsigned int op)
+{
+    switch (class)
+    {
+        case SC_RENDERSTATE:
+            switch (op)
+            {
+                case D3DRS_FOGSTART:
+                case D3DRS_FOGEND:
+                case D3DRS_FOGDENSITY:
+                case D3DRS_POINTSIZE:
+                case D3DRS_POINTSIZE_MIN:
+                case D3DRS_POINTSCALE_A:
+                case D3DRS_POINTSCALE_B:
+                case D3DRS_POINTSCALE_C:
+                case D3DRS_POINTSIZE_MAX:
+                case D3DRS_TWEENFACTOR:
+                case D3DRS_DEPTHBIAS:
+                case D3DRS_SLOPESCALEDEPTHBIAS:
+                case D3DRS_MINTESSELLATIONLEVEL:
+                case D3DRS_MAXTESSELLATIONLEVEL:
+                case D3DRS_ADAPTIVETESS_X:
+                case D3DRS_ADAPTIVETESS_Y:
+                case D3DRS_ADAPTIVETESS_Z:
+                case D3DRS_ADAPTIVETESS_W:
+                    return TRUE;
+                default:
+                    return FALSE;
+            }
+
+        case SC_TEXTURESTAGE:
+            switch (op)
+            {
+                case D3DTSS_BUMPENVMAT00:
+                case D3DTSS_BUMPENVMAT01:
+                case D3DTSS_BUMPENVMAT10:
+                case D3DTSS_BUMPENVMAT11:
+                case D3DTSS_BUMPENVLSCALE:
+                case D3DTSS_BUMPENVLOFFSET:
+                    return TRUE;
+                default:
+                    return FALSE;
+            }
+
+        case SC_SAMPLERSTATE:
+            return op == D3DSAMP_MIPMAPLODBIAS;
+
+        default:
+            return FALSE;
+    }
+}
+
+static DWORD get_state_dword(const struct d3dx_state *state, const struct d3dx_parameter *param,
+        const void *param_value)
+{
+    DWORD value;
+
+    if (param->type == D3DXPT_FLOAT
+            && !is_float_state(state_table[state->operation].class, state_table[state->operation].op))
+        set_number(&value, D3DXPT_INT, param_value, D3DXPT_FLOAT);
+    else
+        value = *(const DWORD *)param_value;
+    return value;
 }
 
 static HRESULT d3dx9_apply_state(struct d3dx_effect *effect, struct d3dx_pass *pass,
@@ -1641,7 +1710,8 @@ static HRESULT d3dx9_apply_state(struct d3dx_effect *effect, struct d3dx_pass *p
         case SC_RENDERSTATE:
             TRACE("%s, operation %u, value %lu.\n", state_table[state->operation].name,
                     state_table[state->operation].op, *(DWORD *)param_value);
-            return SET_D3D_STATE(effect, SetRenderState, state_table[state->operation].op, *(DWORD *)param_value);
+            return SET_D3D_STATE(effect, SetRenderState, state_table[state->operation].op,
+                    get_state_dword(state, param, param_value));
         case SC_FVF:
             TRACE("%s, value %#lx.\n", state_table[state->operation].name, *(DWORD *)param_value);
             return SET_D3D_STATE(effect, SetFVF, *(DWORD *)param_value);
@@ -1657,7 +1727,7 @@ static HRESULT d3dx9_apply_state(struct d3dx_effect *effect, struct d3dx_pass *p
         case SC_TEXTURESTAGE:
             TRACE("%s, stage %u, value %lu.\n", state_table[state->operation].name, state->index, *(DWORD *)param_value);
             return SET_D3D_STATE(effect, SetTextureStageState, state->index,
-                        state_table[state->operation].op, *(DWORD *)param_value);
+                        state_table[state->operation].op, get_state_dword(state, param, param_value));
         case SC_SETSAMPLER:
         {
             struct d3dx_sampler *sampler;
@@ -1682,7 +1752,7 @@ static HRESULT d3dx9_apply_state(struct d3dx_effect *effect, struct d3dx_pass *p
             sampler = parent_index == ~0u ? state->index : parent_index;
             TRACE("%s, sampler %u, value %lu.\n", state_table[state->operation].name, sampler, *(DWORD *)param_value);
             return SET_D3D_STATE(effect, SetSamplerState, sampler, state_table[state->operation].op,
-                    *(DWORD *)param_value);
+                    get_state_dword(state, param, param_value));
         }
         case SC_VERTEXSHADER:
             TRACE("%s, shader %p.\n", state_table[state->operation].name, *(IDirect3DVertexShader9 **)param_value);
@@ -4237,7 +4307,8 @@ static HRESULT WINAPI d3dx_effect_BeginParameterBlock(ID3DXEffect *iface)
         return D3DERR_INVALIDCALL;
     }
 
-    effect->current_parameter_block = calloc(1, sizeof(*effect->current_parameter_block));
+    if (!(effect->current_parameter_block = calloc(1, sizeof(*effect->current_parameter_block))))
+        return E_OUTOFMEMORY;
     memcpy(effect->current_parameter_block->magic_string, parameter_block_magic_string,
             sizeof(parameter_block_magic_string));
     effect->current_parameter_block->effect = effect;
@@ -4436,11 +4507,76 @@ static HRESULT WINAPI d3dx_effect_CloneEffect(ID3DXEffect *iface, IDirect3DDevic
 }
 
 #if D3DX_SDK_VERSION >= 27
+static BOOL set_raw_param_value(struct d3dx_effect *effect, struct d3dx_parameter *param,
+        const uint8_t **data, UINT *byte_offset, UINT *bytes)
+{
+    unsigned int raw_element_size, raw_size, element_size, element, index, reg, comp;
+    uint32_t *dst_data, value;
+    UINT pos;
+
+    switch (param->class)
+    {
+        case D3DXPC_SCALAR:
+        case D3DXPC_VECTOR:
+            raw_element_size = 4 * sizeof(float);
+            break;
+
+        case D3DXPC_MATRIX_ROWS:
+            raw_element_size = 16 * sizeof(float);
+            break;
+
+        default:
+            FIXME("Unhandled parameter class %s.\n", debug_d3dxparameter_class(param->class));
+            return FALSE;
+    }
+
+    raw_size = raw_element_size * max(param->element_count, 1);
+    if (*byte_offset >= raw_size)
+    {
+        *byte_offset -= raw_size;
+        return TRUE;
+    }
+
+    element_size = param->rows * param->columns;
+    dst_data = param_get_data_and_dirtify(effect, param, param->bytes, TRUE);
+    for (pos = *byte_offset; pos < raw_size && *bytes; pos += sizeof(uint32_t))
+    {
+        element = pos / raw_element_size;
+        reg = (pos % raw_element_size) / (4 * sizeof(float));
+        comp = (pos % (4 * sizeof(float))) / sizeof(float);
+        memcpy(&value, *data, sizeof(value));
+        *data += sizeof(value);
+        *bytes -= sizeof(value);
+
+        if (param->class == D3DXPC_MATRIX_ROWS)
+        {
+            if (reg >= param->columns || comp >= param->rows)
+                continue;
+            index = element * element_size + comp * param->columns + reg;
+        }
+        else
+        {
+            if (comp >= param->columns)
+                continue;
+            index = element * element_size + comp;
+        }
+
+        if (param->type == D3DXPT_BOOL)
+            value = !!value;
+        dst_data[index] = value;
+    }
+    *byte_offset = 0;
+
+    return TRUE;
+}
+
 static HRESULT WINAPI d3dx_effect_SetRawValue(ID3DXEffect *iface, D3DXHANDLE parameter, const void *data,
         UINT byte_offset, UINT bytes)
 {
     struct d3dx_effect *effect = impl_from_ID3DXEffect(iface);
     struct d3dx_parameter *param = get_valid_parameter(effect, parameter);
+    const uint8_t *src = data;
+    unsigned int index;
 
     TRACE("iface %p, parameter %p, data %p, byte_offset %u, bytes %u.\n", iface, parameter, data, byte_offset, bytes);
 
@@ -4450,66 +4586,35 @@ static HRESULT WINAPI d3dx_effect_SetRawValue(ID3DXEffect *iface, D3DXHANDLE par
         return D3DERR_INVALIDCALL;
     }
 
-    switch (param->class)
+    if ((byte_offset | bytes) & (sizeof(uint32_t) - 1))
     {
-        case D3DXPC_VECTOR:
-        {
-            uint8_t *dst_data;
-
-            if (param->columns != 4)
-            {
-                FIXME("Vec%u parameters are currently unsupported.\n", param->columns);
-                return E_NOTIMPL;
-            }
-
-            if ((byte_offset + bytes) > param->bytes)
-            {
-                FIXME("Writing adjacent parameters is currently unsupported.\n");
-                return E_NOTIMPL;
-            }
-
-            dst_data = param_get_data_and_dirtify(effect, param, !byte_offset ? bytes : param->bytes, TRUE);
-            memcpy(dst_data + byte_offset, data, bytes);
-            break;
-        }
-
-        case D3DXPC_MATRIX_ROWS:
-        {
-            D3DXMATRIX *dst_elem;
-            uint8_t *dst_data;
-            unsigned int i;
-
-            if (param->columns != 4 || param->rows != 4)
-            {
-                FIXME("%ux%u matrix parameters are currently unsupported.\n", param->rows, param->columns);
-                return E_NOTIMPL;
-            }
-
-            if (byte_offset & 0x3f || bytes & 0x3f)
-            {
-                FIXME("Partial matrix updates are currently unsupported.\n");
-                return E_NOTIMPL;
-            }
-
-            if ((byte_offset + bytes) > param->bytes)
-            {
-                FIXME("Writing adjacent parameters is currently unsupported.\n");
-                return E_NOTIMPL;
-            }
-
-            dst_data = param_get_data_and_dirtify(effect, param, !byte_offset ? bytes : param->bytes, TRUE);
-            dst_elem = (D3DXMATRIX *)(dst_data + byte_offset);
-            for (i = 0; i < (bytes / sizeof(D3DXMATRIX)); ++i)
-                D3DXMatrixTranspose(&dst_elem[i], &((const D3DXMATRIX *)data)[i]);
-            break;
-        }
-
-        default:
-            FIXME("Unhandled parameter class %s.\n", debug_d3dxparameter_class(param->class));
-            return E_NOTIMPL;
+        FIXME("Unaligned offset %u or size %u.\n", byte_offset, bytes);
+        return E_NOTIMPL;
     }
 
-    return D3D_OK;
+    if (!bytes)
+        return D3D_OK;
+
+    for (;;)
+    {
+        if (!set_raw_param_value(effect, param, &src, &byte_offset, &bytes))
+            return E_NOTIMPL;
+        if (!bytes)
+            return D3D_OK;
+
+        if (!param->top_level_param || param != &param->top_level_param->param)
+        {
+            FIXME("Writing past a nested parameter is not supported.\n");
+            return E_NOTIMPL;
+        }
+        index = param->top_level_param - effect->params.parameters;
+        if (index + 1 >= effect->params.count)
+        {
+            /* TODO: data written past the last parameter is dropped. */
+            return D3D_OK;
+        }
+        param = &effect->params.parameters[index + 1].param;
+    }
 }
 #endif
 
@@ -5282,6 +5387,12 @@ static HRESULT d3dx_parse_value(struct d3dx_effect *effect, struct d3dx_paramete
                 case D3DXPT_VERTEXSHADER:
                     param->object_id = read_u32(ptr);
                     TRACE("Id: %u\n", param->object_id);
+                    if (param->object_id >= effect->object_count)
+                    {
+                        WARN("Object index out of bounds: index %u >= object count %u.\n",
+                                param->object_id, effect->object_count);
+                        return D3DXERR_INVALIDDATA;
+                    }
                     effect->objects[param->object_id].param = param;
                     param->data = value;
                     break;
@@ -6194,7 +6305,7 @@ static HRESULT d3dx_parse_resource(struct d3dx_effect *effect, const char *data,
 
         if (index >= effect->params.count)
         {
-            FIXME("Index out of bounds: index %u >= parameter count %u.\n", index, effect->params.count);
+            WARN("Index out of bounds: index %u >= parameter count %u.\n", index, effect->params.count);
             return E_FAIL;
         }
 
@@ -6203,7 +6314,7 @@ static HRESULT d3dx_parse_resource(struct d3dx_effect *effect, const char *data,
         {
             if (element_index >= parameter->element_count && parameter->element_count != 0)
             {
-                FIXME("Index out of bounds: element_index %u >= element_count %u.\n", element_index, parameter->element_count);
+                WARN("Index out of bounds: element_index %u >= element_count %u.\n", element_index, parameter->element_count);
                 return E_FAIL;
             }
 
@@ -6214,7 +6325,7 @@ static HRESULT d3dx_parse_resource(struct d3dx_effect *effect, const char *data,
         sampler = parameter->data;
         if (state_index >= sampler->state_count)
         {
-            FIXME("Index out of bounds: state_index %u >= state_count %u.\n", state_index, sampler->state_count);
+            WARN("Index out of bounds: state_index %u >= state_count %u.\n", state_index, sampler->state_count);
             return E_FAIL;
         }
 
@@ -6227,7 +6338,7 @@ static HRESULT d3dx_parse_resource(struct d3dx_effect *effect, const char *data,
 
         if (technique_index >= effect->technique_count)
         {
-            FIXME("Index out of bounds: technique_index %u >= technique_count %u.\n", technique_index,
+            WARN("Index out of bounds: technique_index %u >= technique_count %u.\n", technique_index,
                   effect->technique_count);
             return E_FAIL;
         }
@@ -6235,14 +6346,14 @@ static HRESULT d3dx_parse_resource(struct d3dx_effect *effect, const char *data,
         technique = &effect->techniques[technique_index];
         if (index >= technique->pass_count)
         {
-            FIXME("Index out of bounds: index %u >= pass_count %u.\n", index, technique->pass_count);
+            WARN("Index out of bounds: index %u >= pass_count %u.\n", index, technique->pass_count);
             return E_FAIL;
         }
 
         pass = &technique->passes[index];
         if (state_index >= pass->state_count)
         {
-            FIXME("Index out of bounds: state_index %u >= state_count %u.\n", state_index, pass->state_count);
+            WARN("Index out of bounds: state_index %u >= state_count %u.\n", state_index, pass->state_count);
             return E_FAIL;
         }
 
@@ -6768,6 +6879,8 @@ HRESULT WINAPI D3DXCreateEffectEx(struct IDirect3DDevice9 *device, const void *s
             device, srcdata, srcdatalen, defines, include,
             skip_constants, flags, pool, effect, compilation_errors);
 
+    if (effect)
+        *effect = NULL;
     if (compilation_errors)
         *compilation_errors = NULL;
 
@@ -6790,6 +6903,7 @@ HRESULT WINAPI D3DXCreateEffectEx(struct IDirect3DDevice9 *device, const void *s
     if (FAILED(hr))
     {
         WARN("Failed to create effect object, hr %#lx.\n", hr);
+        free(object);
         return hr;
     }
 
@@ -7032,7 +7146,8 @@ HRESULT WINAPI D3DXCreateEffectFromFileExA(struct IDirect3DDevice9 *device, cons
         return D3DERR_INVALIDCALL;
 
     len = MultiByteToWideChar(CP_ACP, 0, srcfile, -1, NULL, 0);
-    srcfileW = malloc(len * sizeof(*srcfileW));
+    if (!(srcfileW = malloc(len * sizeof(*srcfileW))))
+        return E_OUTOFMEMORY;
     MultiByteToWideChar(CP_ACP, 0, srcfile, -1, srcfileW, len);
 
     ret = D3DXCreateEffectFromFileExW(device, srcfileW, defines, include, skipconstants, flags, pool, effect, messages);
@@ -7168,7 +7283,8 @@ HRESULT WINAPI D3DXCreateEffectCompilerFromFileA(const char *srcfile, const D3DX
         return D3DERR_INVALIDCALL;
 
     len = MultiByteToWideChar(CP_ACP, 0, srcfile, -1, NULL, 0);
-    srcfileW = malloc(len * sizeof(*srcfileW));
+    if (!(srcfileW = malloc(len * sizeof(*srcfileW))))
+        return E_OUTOFMEMORY;
     MultiByteToWideChar(CP_ACP, 0, srcfile, -1, srcfileW, len);
 
     ret = D3DXCreateEffectCompilerFromFileW(srcfileW, defines, include, flags, compiler, messages);

@@ -380,6 +380,7 @@ MsgiUMToKMMessage(PMSG UMMsg, PMSG KMMsg, BOOL Posted)
           PCOPYDATASTRUCT pUMCopyData = (PCOPYDATASTRUCT)UMMsg->lParam;
           PCOPYDATASTRUCT pKMCopyData;
 
+          if (!pUMCopyData) break;
           pKMCopyData = HeapAlloc(GetProcessHeap(), 0, sizeof(COPYDATASTRUCT) +
                                   (pUMCopyData->lpData ? pUMCopyData->cbData : 0));
           if (!pKMCopyData)
@@ -646,7 +647,10 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
            LPCWSTR lpszClass;         /* allocated Class */
         };
 
-        struct s *xs = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(struct s));
+        struct s *xs;
+
+        if (!AnsiMsg->lParam) break;
+        xs = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(struct s));
         if (!xs)
           {
             return FALSE;
@@ -691,8 +695,10 @@ MsgiAnsiToUnicodeMessage(HWND hwnd, LPMSG UnicodeMsg, LPMSG AnsiMsg)
 
     case WM_MDICREATE:
       {
-        MDICREATESTRUCTW *cs =
-            (MDICREATESTRUCTW *)HeapAlloc(GetProcessHeap(), 0, sizeof(*cs));
+        MDICREATESTRUCTW *cs;
+
+        if (!AnsiMsg->lParam) break;
+        cs = (MDICREATESTRUCTW *)HeapAlloc(GetProcessHeap(), 0, sizeof(*cs));
 
         if (!cs)
           {
@@ -834,6 +840,7 @@ MsgiAnsiToUnicodeCleanup(LPMSG UnicodeMsg, LPMSG AnsiMsg)
         };
 
         struct s *xs = (struct s *)UnicodeMsg->lParam;
+        if (!xs) break;
         if (xs->lpszName)
           {
             RtlInitUnicodeString(&UnicodeString, (PCWSTR)xs->lpszName);
@@ -851,6 +858,7 @@ MsgiAnsiToUnicodeCleanup(LPMSG UnicodeMsg, LPMSG AnsiMsg)
     case WM_MDICREATE:
       {
         MDICREATESTRUCTW *cs = (MDICREATESTRUCTW *)UnicodeMsg->lParam;
+        if (!cs) break;
         RtlInitUnicodeString(&UnicodeString, (PCWSTR)cs->szTitle);
         RtlFreeUnicodeString(&UnicodeString);
         if (!IS_ATOM(cs->szClass))
@@ -883,6 +891,7 @@ MsgiAnsiToUnicodeReply(LPMSG UnicodeMsg, LPMSG AnsiMsg, LRESULT *Result)
         CREATESTRUCTA *dst = (CREATESTRUCTA *)AnsiMsg->lParam;
         const CREATESTRUCTW *src = (const CREATESTRUCTW *)UnicodeMsg->lParam;
 
+        if (!dst) break;
         dst->hInstance = src->hInstance;
         dst->hMenu = src->hMenu;
         dst->hwndParent = src->hwndParent;
@@ -897,7 +906,7 @@ MsgiAnsiToUnicodeReply(LPMSG UnicodeMsg, LPMSG AnsiMsg, LRESULT *Result)
     case WM_GETTEXT:
     case WM_ASKCBFORMATNAME:
       {
-        if (UnicodeMsg->wParam)
+        if (UnicodeMsg->wParam && AnsiBuffer)
         {
            DWORD len = 0;
            if (*Result) RtlUnicodeToMultiByteN( AnsiBuffer, UnicodeMsg->wParam - 1, &len, Buffer, strlenW(Buffer) * sizeof(WCHAR));
@@ -975,6 +984,7 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
           NTSTATUS Status;
 
           CsW = (CREATESTRUCTW*)(UnicodeMsg->lParam);
+          if (!CsW) break;
           name_resource = CsW->lpszName && !IS_INTRESOURCE(CsW->lpszName) && CsW->lpszName[0] == 0xffff;
           if (name_resource)
             NameSize = 4;
@@ -1167,8 +1177,10 @@ MsgiUnicodeToAnsiMessage(HWND hwnd, LPMSG AnsiMsg, LPMSG UnicodeMsg)
 
       case WM_MDICREATE:
         {
-          MDICREATESTRUCTA *cs =
-              (MDICREATESTRUCTA *)HeapAlloc(GetProcessHeap(), 0, sizeof(*cs));
+          MDICREATESTRUCTA *cs;
+
+          if (!UnicodeMsg->lParam) break;
+          cs = (MDICREATESTRUCTA *)HeapAlloc(GetProcessHeap(), 0, sizeof(*cs));
 
           if (!cs)
             {
@@ -1353,6 +1365,7 @@ MsgiUnicodeToAnsiCleanup(LPMSG AnsiMsg, LPMSG UnicodeMsg)
       case WM_MDICREATE:
         {
           MDICREATESTRUCTA *cs = (MDICREATESTRUCTA *)AnsiMsg->lParam;
+          if (!cs) break;
           RtlInitAnsiString(&AnsiString, (PCSTR)cs->szTitle);
           RtlFreeAnsiString(&AnsiString);
           if (!IS_ATOM(cs->szClass))
@@ -1386,6 +1399,7 @@ MsgiUnicodeToAnsiReply(LPMSG AnsiMsg, LPMSG UnicodeMsg, LRESULT *Result)
         const CREATESTRUCTA *src = (const CREATESTRUCTA *)AnsiMsg->lParam;
         CREATESTRUCTW *dst = (CREATESTRUCTW *)UnicodeMsg->lParam;
 
+        if (!dst) break;
         dst->hInstance = src->hInstance;
         dst->hMenu = src->hMenu;
         dst->hwndParent = src->hwndParent;
@@ -1401,7 +1415,7 @@ MsgiUnicodeToAnsiReply(LPMSG AnsiMsg, LPMSG UnicodeMsg, LRESULT *Result)
     case WM_ASKCBFORMATNAME:
       {
         DWORD len = AnsiMsg->wParam;// * 2;
-        if (len)
+        if (len && UBuffer)
         {
            if (*Result)
            {
@@ -2752,6 +2766,7 @@ SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
   MSG AnsiMsg, UcMsg, KMMsg;
   LRESULT Result;
+  BOOL IsListValue;
   PWND Window;
   PTHREADINFO ti = GetW32ThreadInfo();
 
@@ -2809,7 +2824,9 @@ SendMessageA(HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam)
       return FALSE;
   }
 
-  Result = NtUserMessageCall(Wnd, KMMsg.message, KMMsg.wParam, KMMsg.lParam, (ULONG_PTR)&Result, FNID_SENDMESSAGE, FALSE);
+  /* A list without strings gives the value of its item, which was not converted above */
+  IsListValue = (Msg == LB_GETTEXT || Msg == CB_GETLBTEXT) && UcMsg.lParam == lParam;
+  Result = NtUserMessageCall(Wnd, KMMsg.message, KMMsg.wParam, KMMsg.lParam, (ULONG_PTR)&Result, FNID_SENDMESSAGE, IsListValue);
 
   MsgiUMToKMCleanup(&UcMsg, &KMMsg);
   MsgiAnsiToUnicodeReply(&UcMsg, &AnsiMsg, &Result);
@@ -2959,7 +2976,7 @@ SendMessageTimeoutA(
                               KMMsg.lParam,
                              (ULONG_PTR)&dsm,
                               FNID_SENDMESSAGEWTOOPTION,
-                              FALSE);
+                              TRUE);
 
   MsgiUMToKMCleanup(&UcMsg, &KMMsg);
   MsgiAnsiToUnicodeReply(&UcMsg, &AnsiMsg, &Result);
@@ -3209,6 +3226,8 @@ RealGetQueueStatus(UINT flags)
       SetLastError( ERROR_INVALID_FLAGS );
       return 0;
    }
+   if ((flags & QS_POSTMESSAGE) && (GetWin32ClientInfo()->CI_flags & CI_ROS_COMPLETIONS))
+      NtUserxMsqDrainCompletions();
    return NtUserxGetQueueStatus(flags);
 }
 
@@ -3521,6 +3540,9 @@ RealMsgWaitForMultipleObjectsEx(
    LPHANDLE RealHandles;
    HANDLE MessageQueueHandle;
    DWORD Result;
+   HANDLE CompletionPort;
+   ULONGLONG Deadline = 0;
+   DWORD Count;
    PCLIENTINFO pci;
    PCLIENTTHREADINFO pcti;
 
@@ -3552,6 +3574,22 @@ RealMsgWaitForMultipleObjectsEx(
       }
    }
 
+   if (dwMilliseconds != INFINITE)
+      Deadline = GetTickCount64() + dwMilliseconds;
+
+DrainCompletions:
+   CompletionPort = NULL;
+   if ((pci->CI_flags & CI_ROS_COMPLETIONS) && !(dwFlags & MWMO_WAITALL))
+   {
+      if (nCount)
+      {
+         Result = WaitForMultipleObjectsEx(nCount, pHandles, FALSE, 0, FALSE);
+         if (Result != WAIT_TIMEOUT)
+            return Result;
+      }
+      CompletionPort = NtUserxMsqDrainCompletions();
+   }
+
    MessageQueueHandle = NtUserxMsqSetWakeMask(MAKELONG(dwWakeMask, dwFlags));
    if (MessageQueueHandle == NULL)
    {
@@ -3559,7 +3597,7 @@ RealMsgWaitForMultipleObjectsEx(
       return WAIT_FAILED;
    }
 
-   RealHandles = HeapAlloc(GetProcessHeap(), 0, (nCount + 1) * sizeof(HANDLE));
+   RealHandles = HeapAlloc(GetProcessHeap(), 0, (nCount + 2) * sizeof(HANDLE));
    if (RealHandles == NULL)
    {
       NtUserxMsqClearWakeMask();
@@ -3569,10 +3607,12 @@ RealMsgWaitForMultipleObjectsEx(
 
    RtlCopyMemory(RealHandles, pHandles, nCount * sizeof(HANDLE));
    RealHandles[nCount] = MessageQueueHandle;
+   RealHandles[nCount + 1] = CompletionPort;
+   Count = nCount + ((CompletionPort && nCount + 2 <= MAXIMUM_WAIT_OBJECTS) ? 2 : 1);
 
    //FIXME("1 Chg 0x%x Wake 0x%x Mask 0x%x nCnt %d\n",pcti->fsChangeBits, pcti->fsWakeBits, dwWakeMask, nCount);
 
-   Result = WaitForMultipleObjectsEx( nCount + 1,
+   Result = WaitForMultipleObjectsEx( Count,
                                       RealHandles,
                                       dwFlags & MWMO_WAITALL,
                                       dwMilliseconds,
@@ -3582,6 +3622,16 @@ RealMsgWaitForMultipleObjectsEx(
 
    HeapFree(GetProcessHeap(), 0, RealHandles);
    NtUserxMsqClearWakeMask();
+
+   if (Count == nCount + 2 && Result == WAIT_OBJECT_0 + nCount + 1)
+   {
+      if (dwMilliseconds != INFINITE)
+      {
+         ULONGLONG Now = GetTickCount64();
+         dwMilliseconds = Now < Deadline ? (DWORD)(Deadline - Now) : 0;
+      }
+      goto DrainCompletions;
+   }
 
    // wine hack! MSDN: If dwMilliseconds is zero,,specified objects are not signaled; it always returns immediately.
    if (!Result && !nCount && !dwMilliseconds) Result = WAIT_TIMEOUT;

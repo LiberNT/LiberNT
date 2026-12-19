@@ -33,6 +33,18 @@ IDI_CALC ICON "res/calc.ico"
 /* Manifest */
 #include <libernt/manifest_exe.rc>
 
+MENUGLYPHS RCDATA
+BEGIN
+    IDM_EDIT_COPY, "copy_16_regular\0",
+    IDM_EDIT_PASTE, "clipboard_paste_16_regular\0",
+    IDM_VIEW_STANDARD, "calculator_16_regular\0",
+    IDM_VIEW_SCIENTIFIC, "math_formula_16_regular\0",
+    IDM_VIEW_CONVERSION, "arrow_swap_16_regular\0",
+    IDM_VIEW_GROUP, "text_number_format_20_regular\0",
+    IDM_HELP_HELP, "question_circle_16_regular\0",
+    IDM_HELP_ABOUT, "info_16_regular\0"
+END
+
 /* UTF-8 */
 #pragma code_page(65001)
 

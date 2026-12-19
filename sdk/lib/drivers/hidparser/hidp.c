@@ -129,6 +129,19 @@ static void copy_bits(unsigned char *dst, const unsigned char *src, int count, i
     }
 }
 
+/* A descriptor may name more usages than its report has fields */
+static ULONG field_count(const struct hid_value_caps *caps)
+{
+    ULONG usages = (ULONG)(caps->usage_max - caps->usage_min) + 1;
+
+    return min(usages, caps->report_count);
+}
+
+static BOOLEAN is_in_report(const struct hid_value_caps *caps, ULONG bit, ULONG bit_count, ULONG report_len)
+{
+    return (ULONGLONG)caps->start_byte * 8 + bit + bit_count <= (ULONGLONG)report_len * 8;
+}
+
 static ULONG array_index_min(const struct hid_value_caps *caps)
 {
     const struct hid_value_caps *end = caps;
@@ -247,6 +260,7 @@ struct usage_value_params
     void *value_buf;
     USHORT value_len;
     void *report_buf;
+    ULONG report_len;
 };
 
 static LONG sign_extend(ULONG value, const struct hid_value_caps *caps)
@@ -266,6 +280,7 @@ static NTSTATUS get_usage_value(const struct hid_value_caps *caps, void *user)
     else bit_offset = (params->usage - caps->usage_min) * caps->bit_size;
 
     if ((bit_count + 7) / 8 > params->value_len) return HIDP_STATUS_BUFFER_TOO_SMALL;
+    if (!is_in_report(caps, start_bit + bit_offset, bit_count, params->report_len)) return HIDP_STATUS_INVALID_REPORT_LENGTH;
     RtlZeroMemory(params->value_buf, params->value_len);
 
     report_buf = (unsigned char *)params->report_buf + caps->start_byte + bit_offset / 8;
@@ -319,6 +334,7 @@ HidP_GetScaledUsageValue(
     params.value_buf = UsageValue;
     params.value_len = sizeof(*UsageValue);
     params.report_buf = Report;
+    params.report_len = ReportLength;
     filter.values = TRUE;
     filter.usage_page = UsagePage;
     filter.collection = LinkCollection;
@@ -353,6 +369,7 @@ HidP_GetUsageValue(
     params.value_buf = UsageValue;
     params.value_len = sizeof(*UsageValue);
     params.report_buf = Report;
+    params.report_len = ReportLength;
     filter.values = TRUE;
     filter.usage_page = UsagePage;
     filter.collection = LinkCollection;
@@ -388,6 +405,7 @@ HidP_GetUsageValueArray(
     params.value_buf = UsageValue;
     params.value_len = UsageValueByteLength;
     params.report_buf = Report;
+    params.report_len = ReportLength;
     filter.values = TRUE;
     filter.array = TRUE;
     filter.usage_page = UsagePage;
@@ -415,6 +433,8 @@ static NTSTATUS get_usage(const struct hid_value_caps *caps, void *user)
     unsigned char *report_buf;
     UCHAR index;
 
+    if (!caps->bit_size) return HIDP_STATUS_SUCCESS;
+
     report_buf = (unsigned char *)params->report_buf + caps->start_byte;
 
     if (HID_VALUE_CAPS_IS_ARRAY(caps))
@@ -431,7 +451,7 @@ static NTSTATUS get_usage(const struct hid_value_caps *caps, void *user)
         return HIDP_STATUS_SUCCESS;
     }
 
-    for (bit = caps->start_bit, last = bit + caps->usage_max - caps->usage_min; bit <= last; ++bit)
+    for (bit = caps->start_bit, last = bit + field_count(caps); bit < last; ++bit)
     {
         if (!(report_buf[bit / 8] & (1 << (bit % 8)))) continue;
         if (params->usages < params->usages_end) *params->usages = (USAGE)(caps->usage_min + bit - caps->start_bit);
@@ -556,6 +576,9 @@ static NTSTATUS set_usage_value(const struct hid_value_caps *caps, void *user)
 
     if ((bit_count + 7) / 8 > params->value_len) return HIDP_STATUS_BUFFER_TOO_SMALL;
 
+    /* Windows takes a value that has no place in the report, and does nothing */
+    if (!is_in_report(caps, start_bit + bit_offset, bit_count, params->report_len)) return HIDP_STATUS_NULL;
+
     report_buf = (unsigned char *)params->report_buf + caps->start_byte + bit_offset / 8;
     copy_bits(report_buf, params->value_buf, bit_count, start_bit + bit_offset % 8);
 
@@ -609,6 +632,7 @@ HidP_SetScaledUsageValue(
     params.value_buf = &UsageValue;
     params.value_len = sizeof(UsageValue);
     params.report_buf = Report;
+    params.report_len = ReportLength;
     filter.values = TRUE;
     filter.usage_page = UsagePage;
     filter.collection = LinkCollection;
@@ -642,6 +666,7 @@ HidP_SetUsageValue(
     params.value_buf = &UsageValue;
     params.value_len = sizeof(UsageValue);
     params.report_buf = Report;
+    params.report_len = ReportLength;
     filter.values = TRUE;
     filter.usage_page = UsagePage;
     filter.collection = LinkCollection;
@@ -677,6 +702,7 @@ HidP_SetUsageValueArray(
     params.value_buf = UsageValue;
     params.value_len = UsageValueByteLength;
     params.report_buf = Report;
+    params.report_len = ReportLength;
     filter.values = TRUE;
     filter.array = TRUE;
     filter.usage_page = UsagePage;
@@ -694,6 +720,7 @@ struct set_usage_params
 {
     USAGE usage;
     char *report_buf;
+    ULONG report_len;
 };
 
 static NTSTATUS set_usage(const struct hid_value_caps *caps, void *user)
@@ -701,6 +728,8 @@ static NTSTATUS set_usage(const struct hid_value_caps *caps, void *user)
     struct set_usage_params *params = user;
     ULONG index_min, bit, last;
     unsigned char *report_buf;
+
+    if (!caps->bit_size) return HIDP_STATUS_BUFFER_TOO_SMALL;
 
     report_buf = (unsigned char *)params->report_buf + caps->start_byte;
 
@@ -720,6 +749,7 @@ static NTSTATUS set_usage(const struct hid_value_caps *caps, void *user)
     }
 
     bit = caps->start_bit + params->usage - caps->usage_min;
+    if (!is_in_report(caps, bit, 1, params->report_len)) return HIDP_STATUS_INVALID_REPORT_LENGTH;
     report_buf[bit / 8] |= (1 << (bit % 8));
     return HIDP_STATUS_NULL;
 }
@@ -744,6 +774,7 @@ HidP_SetUsages(
     ULONG i, count = *UsageLength;
 
     params.report_buf = Report;
+    params.report_len = ReportLength;
     filter.buttons = TRUE;
     filter.usage_page = UsagePage;
     filter.collection = LinkCollection;
@@ -757,7 +788,11 @@ HidP_SetUsages(
         params.usage = filter.usage = UsageList[i];
         status = enum_value_caps((struct hid_preparsed_data *)PreparsedData, ReportType, ReportLength, &filter,
                                  set_usage, &params, &limit);
-        if (status != HIDP_STATUS_SUCCESS) return status;
+        if (status != HIDP_STATUS_SUCCESS)
+        {
+            *UsageLength = i;
+            return status;
+        }
     }
 
     return HIDP_STATUS_SUCCESS;
@@ -767,6 +802,7 @@ struct unset_usage_params
 {
     USAGE usage;
     char *report_buf;
+    ULONG report_len;
     BOOLEAN found;
 };
 
@@ -775,6 +811,8 @@ static NTSTATUS unset_usage(const struct hid_value_caps *caps, void *user)
     ULONG index, index_min, index_max, bit, last;
     struct unset_usage_params *params = user;
     unsigned char *report_buf;
+
+    if (!caps->bit_size) return HIDP_STATUS_NULL;
 
     report_buf = (unsigned char *)params->report_buf + caps->start_byte;
 
@@ -795,6 +833,7 @@ static NTSTATUS unset_usage(const struct hid_value_caps *caps, void *user)
     }
 
     bit = caps->start_bit + params->usage - caps->usage_min;
+    if (!is_in_report(caps, bit, 1, params->report_len)) return HIDP_STATUS_INVALID_REPORT_LENGTH;
     if (report_buf[bit / 8] & (1 << (bit % 8))) params->found = TRUE;
     report_buf[bit / 8] &= ~(1 << (bit % 8));
     return HIDP_STATUS_NULL;
@@ -820,6 +859,7 @@ HidP_UnsetUsages(
     ULONG i, count = *UsageLength;
 
     params.report_buf = Report;
+    params.report_len = ReportLength;
     filter.buttons = TRUE;
     filter.usage_page = UsagePage;
     filter.collection = LinkCollection;
@@ -833,7 +873,11 @@ HidP_UnsetUsages(
         params.usage = filter.usage = UsageList[i];
         status = enum_value_caps((struct hid_preparsed_data *)PreparsedData, ReportType, ReportLength, &filter,
                                  unset_usage, &params, &limit);
-        if (status != HIDP_STATUS_SUCCESS) return status;
+        if (status != HIDP_STATUS_SUCCESS)
+        {
+            *UsageLength = i;
+            return status;
+        }
     }
 
     if (!params.found) return HIDP_STATUS_BUTTON_NOT_PRESSED;
@@ -1067,6 +1111,8 @@ static NTSTATUS get_usage_and_page(const struct hid_value_caps *caps, void *user
     unsigned char *report_buf;
     UCHAR index;
 
+    if (!caps->bit_size) return HIDP_STATUS_SUCCESS;
+
     report_buf = (unsigned char *)params->report_buf + caps->start_byte;
 
     if (HID_VALUE_CAPS_IS_ARRAY(caps))
@@ -1087,7 +1133,7 @@ static NTSTATUS get_usage_and_page(const struct hid_value_caps *caps, void *user
         return HIDP_STATUS_SUCCESS;
     }
 
-    for (bit = caps->start_bit, last = bit + caps->usage_max - caps->usage_min; bit <= last; bit++)
+    for (bit = caps->start_bit, last = bit + field_count(caps); bit < last; bit++)
     {
         if (!(report_buf[bit / 8] & (1 << (bit % 8)))) continue;
         if (params->usages < params->usages_end)
@@ -1203,7 +1249,7 @@ static NTSTATUS find_all_data(const struct hid_value_caps *caps, void *user)
     }
     else if (caps->flags & HID_VALUE_CAPS_IS_BUTTON)
     {
-        for (bit = caps->start_bit, last = bit + caps->usage_max - caps->usage_min; bit <= last; bit++)
+        for (bit = caps->start_bit, last = bit + field_count(caps); bit < last; bit++)
         {
             if (!(report_buf[bit / 8] & (1 << (bit % 8)))) continue;
             if (data < data_end)
@@ -1214,17 +1260,20 @@ static NTSTATUS find_all_data(const struct hid_value_caps *caps, void *user)
             data++;
         }
     }
-    else if (caps->report_count == 1)
+    else if (caps->report_count == 1 || (caps->flags & HID_VALUE_CAPS_IS_RANGE))
     {
-        if (data < data_end)
+        bit_count = caps->bit_size;
+        for (bit = caps->start_bit, index_min = 0; index_min < field_count(caps); bit += bit_count, index_min++)
         {
-            data->DataIndex = caps->data_index_min;
-            data->RawValue = 0;
-            bit_count = caps->bit_size * caps->report_count;
-            if ((bit_count + 7) / 8 > sizeof(data->RawValue)) return HIDP_STATUS_BUFFER_TOO_SMALL;
-            copy_bits((void *)&data->RawValue, report_buf, bit_count, -(int)caps->start_bit);
+            if (data < data_end)
+            {
+                data->DataIndex = (USHORT)(caps->data_index_min + index_min);
+                data->RawValue = 0;
+                if ((bit_count + 7) / 8 > sizeof(data->RawValue)) return HIDP_STATUS_BUFFER_TOO_SMALL;
+                copy_bits((void *)&data->RawValue, report_buf + bit / 8, bit_count, -(int)(bit % 8));
+            }
+            data++;
         }
-        data++;
     }
 
     params->data = data;
@@ -1303,6 +1352,7 @@ struct set_data_params
 {
     HIDP_DATA *data;
     char *report_buf;
+    ULONG report_len;
     BOOLEAN found;
 };
 
@@ -1339,17 +1389,14 @@ static NTSTATUS set_data(const struct hid_value_caps *caps, void *user)
         else if (report_buf[bit / 8] != lookup) return HIDP_STATUS_BUTTON_NOT_PRESSED;
         else
         {
-            while (bit < last)
-            {
-                report_buf[bit / 8] = report_buf[bit / 8 + 1];
-                bit++;
-            }
+            for (; bit / 8 < last / 8; bit += 8) report_buf[bit / 8] = report_buf[bit / 8 + 1];
             report_buf[bit / 8] = 0;
         }
     }
     else if (caps->flags & HID_VALUE_CAPS_IS_BUTTON)
     {
         bit = caps->start_bit + (data->DataIndex - caps->data_index_min) * caps->bit_size;
+        if (!is_in_report(caps, bit, 1, params->report_len)) return HIDP_STATUS_INVALID_REPORT_LENGTH;
         mask = 1 << (bit % 8);
 
         if (data->On) report_buf[bit / 8] |= mask;
@@ -1381,6 +1428,7 @@ HidP_SetData(
     NTSTATUS status = HIDP_STATUS_SUCCESS;
 
     params.report_buf = Report;
+    params.report_len = ReportLength;
 
     if (!ReportLength) return HIDP_STATUS_INVALID_REPORT_LENGTH;
 

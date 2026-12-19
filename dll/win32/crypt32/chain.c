@@ -116,6 +116,7 @@ HCERTCHAINENGINE CRYPT_CreateChainEngine(HCERTSTORE root, DWORD system_store, co
 {
     CertificateChainEngine *engine;
     HCERTSTORE worldStores[4];
+    DWORD store_flags = system_store | CERT_STORE_READONLY_FLAG;
 
     if (root) {
         root = CertDuplicateStore(root);
@@ -125,7 +126,7 @@ HCERTCHAINENGINE CRYPT_CreateChainEngine(HCERTSTORE root, DWORD system_store, co
         else if (config->hRestrictedRoot)
             root = CertDuplicateStore(config->hRestrictedRoot);
         else
-            root = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, system_store, L"Root");
+            root = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, store_flags, L"Root");
     }
 
     if(!root)
@@ -141,9 +142,9 @@ HCERTCHAINENGINE CRYPT_CreateChainEngine(HCERTSTORE root, DWORD system_store, co
     engine->hRoot = root;
     engine->hWorld = CertOpenStore(CERT_STORE_PROV_COLLECTION, 0, 0, CERT_STORE_CREATE_NEW_FLAG, NULL);
     worldStores[0] = CertDuplicateStore(engine->hRoot);
-    worldStores[1] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, system_store, L"CA");
-    worldStores[2] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, system_store, L"My");
-    worldStores[3] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, system_store, L"Trust");
+    worldStores[1] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, store_flags, L"CA");
+    worldStores[2] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, store_flags, L"My");
+    worldStores[3] = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0, 0, store_flags, L"Trust");
 
     CRYPT_AddStoresToCollection(engine->hWorld, ARRAY_SIZE(worldStores), worldStores);
     CRYPT_AddStoresToCollection(engine->hWorld, config->cAdditionalStore, config->rghAdditionalStore);
@@ -176,6 +177,8 @@ static CertificateChainEngine *get_chain_engine(HCERTCHAINENGINE handle, BOOL al
             if(default_cu_engine != handle)
                 CertFreeCertificateChainEngine(handle);
         }
+        if(!default_cu_engine)
+            return NULL;
         CertControlStore(default_cu_engine->hWorld, 0, CERT_STORE_CTRL_RESYNC, NULL);
         return default_cu_engine;
     }
@@ -190,6 +193,8 @@ static CertificateChainEngine *get_chain_engine(HCERTCHAINENGINE handle, BOOL al
             if(default_lm_engine != handle)
                 CertFreeCertificateChainEngine(handle);
         }
+        if(!default_lm_engine)
+            return NULL;
         CertControlStore(default_lm_engine->hWorld, 0, CERT_STORE_CTRL_RESYNC, NULL);
         return default_lm_engine;
     }
@@ -1921,7 +1926,7 @@ static BOOL CRYPT_IsCertVersionValid(PCCERT_CONTEXT cert)
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void CRYPT_SetPreferredIssuerStatus(PCERT_SIMPLE_CHAIN chain)
 {
     BOOL all = TRUE;
@@ -2050,11 +2055,91 @@ static void CRYPT_CheckSimpleChain(CertificateChainEngine *engine,
         CRYPT_CheckRootCert(engine->hRoot, rootElement);
     }
     CRYPT_CombineTrustStatus(&chain->TrustStatus, &rootElement->TrustStatus);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CRYPT_SetPreferredIssuerStatus(chain);
 #endif
 }
 
+#ifdef __LIBERNT__
+static BOOL CRYPT_IsSameCert(const CERT_CONTEXT *cert, const CERT_CONTEXT *other)
+{
+    return cert->cbCertEncoded == other->cbCertEncoded &&
+     !memcmp(cert->pbCertEncoded, other->pbCertEncoded, cert->cbCertEncoded);
+}
+
+static BOOL CRYPT_IsPreferredIssuer(const CERT_CONTEXT *issuer, DWORD index, const CERT_CONTEXT *other,
+        DWORD other_index)
+{
+    LONG cmp = CompareFileTime(&issuer->pCertInfo->NotBefore, &other->pCertInfo->NotBefore);
+
+    return cmp > 0 || (cmp == 0 && index < other_index);
+}
+
+static PCCERT_CONTEXT CRYPT_FindPreferredIssuer(const CERT_CONTEXT *cert, HCERTSTORE store, DWORD type,
+        void *para, PCCERT_CONTEXT prev_issuer)
+{
+    PCCERT_CONTEXT candidate = NULL, best = NULL, *candidates = NULL;
+    DWORD count = 0, capacity = 0, index, prev_index = 0, best_index = 0;
+    BOOL prev_found = FALSE;
+
+    while ((candidate = CertFindCertificateInStore(store, cert->dwCertEncodingType, 0, type, para, candidate)))
+    {
+        for (index = 0; index < count && !CRYPT_IsSameCert(candidates[index], candidate); index++)
+            ;
+        if (index < count)
+            continue;
+        if (count == capacity)
+        {
+            PCCERT_CONTEXT *grown;
+
+            capacity = capacity ? capacity * 2 : 4;
+            grown = candidates ? CryptMemRealloc(candidates, capacity * sizeof(*candidates)) :
+             CryptMemAlloc(capacity * sizeof(*candidates));
+            if (!grown)
+            {
+                CertFreeCertificateContext(candidate);
+                break;
+            }
+            candidates = grown;
+        }
+        candidates[count++] = CertDuplicateCertificateContext(candidate);
+    }
+
+    if (prev_issuer)
+    {
+        for (index = 0; !prev_found && index < count; index++)
+        {
+            if (CRYPT_IsSameCert(candidates[index], prev_issuer))
+            {
+                prev_found = TRUE;
+                prev_index = index;
+            }
+        }
+    }
+
+    if (!prev_issuer || prev_found)
+    {
+        for (index = 0; index < count; index++)
+        {
+            if (prev_found && !CRYPT_IsPreferredIssuer(candidates[prev_index], prev_index, candidates[index], index))
+                continue;
+            if (best && !CRYPT_IsPreferredIssuer(candidates[index], index, best, best_index))
+                continue;
+            best = candidates[index];
+            best_index = index;
+        }
+    }
+
+    for (index = 0; index < count; index++)
+    {
+        if (candidates[index] != best)
+            CertFreeCertificateContext(candidates[index]);
+    }
+    CryptMemFree(candidates);
+    return best;
+}
+
+#endif
 static PCCERT_CONTEXT CRYPT_FindIssuer(const CertificateChainEngine *engine, const CERT_CONTEXT *cert,
         HCERTSTORE store, DWORD type, void *para, DWORD flags, PCCERT_CONTEXT prev_issuer)
 {
@@ -2063,7 +2148,12 @@ static PCCERT_CONTEXT CRYPT_FindIssuer(const CertificateChainEngine *engine, con
     DWORD size;
     BOOL res;
 
+#ifdef __LIBERNT__
+    issuer = CRYPT_FindPreferredIssuer(cert, store, type, para, prev_issuer);
+    if (prev_issuer) CertFreeCertificateContext(prev_issuer);
+#else
     issuer = CertFindCertificateInStore(store, cert->dwCertEncodingType, 0, type, para, prev_issuer);
+#endif
     if(issuer) {
         TRACE("Found in store %p\n", issuer);
         return issuer;
@@ -2710,7 +2800,7 @@ typedef struct _CERT_CHAIN_PARA_NO_EXTRA_FIELDS {
     CERT_USAGE_MATCH RequestedUsage;
 } CERT_CHAIN_PARA_NO_EXTRA_FIELDS;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define CHAIN_DEFAULT_ACCUMULATIVE_URL_TIMEOUT 20000
 #endif
 
@@ -2767,7 +2857,7 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
             revocationPara.dwFreshnessTime =
              pChainPara->dwRevocationFreshnessTime;
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* FIXME: Windows 11 spends 27-28 s on a single unreachable CRL URL of a chain built without a timeout; LiberNT spends the 15 s per-URL default */
         if (!revocationPara.dwUrlRetrievalTimeout)
             revocationPara.dwUrlRetrievalTimeout = engine->dwUrlRetrievalTimeout;
@@ -2803,13 +2893,13 @@ static void CRYPT_VerifyChainRevocation(const CertificateChainEngine *engine,
 
                     switch (revocationStatus.dwError)
                     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     case CRYPT_E_NO_REVOCATION_CHECK:
                         error = CERT_TRUST_REVOCATION_STATUS_UNKNOWN;
                         break;
 #endif
                     case CRYPT_E_REVOCATION_OFFLINE:
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                     case CRYPT_E_NO_REVOCATION_CHECK:
 #endif
                     case CRYPT_E_NO_REVOCATION_DLL:
@@ -2973,7 +3063,7 @@ static void dump_chain_para(const CERT_CHAIN_PARA *pChainPara)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Microsoft Trusted Root Program NotBefore: a root distrusts what it issued
  * after CERT_NOT_BEFORE_FILETIME_PROP_ID, for the usages listed in
  * CERT_NOT_BEFORE_ENHKEY_USAGE_PROP_ID, or entirely when that list is absent. */
@@ -3099,7 +3189,7 @@ BOOL WINAPI CertGetCertificateChain(HCERTCHAINENGINE hChainEngine,
         CRYPT_VerifyChainRevocation(engine, pChain, pTime, hAdditionalStore,
          pChainPara, dwFlags);
         CRYPT_CheckUsages(pChain, pChainPara);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         CRYPT_CheckRootNotBefore(pChain, pChainPara);
 #endif
         TRACE_(chain)("error status: %08lx\n",
@@ -3181,7 +3271,7 @@ static BOOL find_chain_first_element_with_error(PCCERT_CHAIN_CONTEXT chain, DWOR
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void find_unknown_revocation(PCCERT_CHAIN_CONTEXT chain, DWORD checks,
  PCERT_CHAIN_POLICY_STATUS status)
 {
@@ -3249,7 +3339,7 @@ static BOOL WINAPI verify_base_policy(LPCSTR szPolicyOID,
          CERT_TRUST_IS_UNTRUSTED_ROOT, &pPolicyStatus->lChainIndex,
          &pPolicyStatus->lElementIndex);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!pPolicyStatus->dwError &&
      pChainContext->TrustStatus.dwErrorStatus & CERT_TRUST_IS_PARTIAL_CHAIN &&
      !(checks & CERT_CHAIN_POLICY_ALLOW_UNKNOWN_CA_FLAG))
@@ -3289,7 +3379,7 @@ static BOOL WINAPI verify_base_policy(LPCSTR szPolicyOID,
          CERT_TRUST_HAS_NOT_SUPPORTED_CRITICAL_EXT, &pPolicyStatus->lChainIndex,
          &pPolicyStatus->lElementIndex);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!pPolicyStatus->dwError &&
      pChainContext->TrustStatus.dwErrorStatus & CERT_TRUST_REVOCATION_STATUS_UNKNOWN)
         find_unknown_revocation(pChainContext, checks, pPolicyStatus);
@@ -3360,7 +3450,7 @@ static BOOL WINAPI verify_authenticode_policy(LPCSTR szPolicyOID,
         if (isMSTestRoot)
             pPolicyStatus->dwError = CERT_E_UNTRUSTEDTESTROOT;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (ret && (pPolicyStatus->dwError == CRYPT_E_NO_REVOCATION_CHECK ||
      pPolicyStatus->dwError == CRYPT_E_REVOCATION_OFFLINE))
     {
@@ -4035,7 +4125,7 @@ static BOOL WINAPI verify_ms_root_policy(LPCSTR szPolicyOID,
     if (isMSRoot)
         pPolicyStatus->dwError = 0;
     else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         pPolicyStatus->dwError = CERT_E_UNTRUSTEDROOT;
         pPolicyStatus->lChainIndex = pChainContext->cChain - 1;

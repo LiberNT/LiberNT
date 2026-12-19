@@ -36,7 +36,7 @@
 #include "d3d9.h"
 #include "d3d9on12.h"
 #include "wine/wined3d.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/dxva_surface_fence.h>
 #endif
 
@@ -70,6 +70,7 @@ struct d3d9
     unsigned int wined3d_output_count;
     BOOL extended;
     BOOL d3d9on12;
+    IUnknown *d3d12_device;
 };
 
 void d3d9_caps_from_wined3dcaps(const struct d3d9 *d3d9, unsigned int adapter_ordinal,
@@ -95,6 +96,7 @@ struct d3d9_device
     IDirect3DDevice9On12 IDirect3DDevice9On12_iface;
     struct wined3d_device_parent device_parent;
     LONG refcount;
+    LONG d3d9on12_refcount;
     struct wined3d_device *wined3d_device;
     struct wined3d_device_context *immediate_context;
     unsigned int adapter_ordinal;
@@ -124,7 +126,7 @@ struct d3d9_device
     struct wined3d_stateblock *recording, *state, *update_state;
     const struct wined3d_stateblock_state *stateblock_state;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SRWLOCK dxva_overlay_lock;
     IReactOSDxvaSurfaceFence *dxva_overlay_binding;
 #endif
@@ -185,7 +187,7 @@ struct d3d9_surface
     IUnknown *container;
     struct d3d9_texture *texture;
     struct wined3d_swapchain *swapchain;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG dxva_shared_generation;
     BOOL dxva_shared_memory_bound;
 #endif
@@ -195,7 +197,7 @@ struct wined3d_rendertarget_view *d3d9_surface_acquire_rendertarget_view(struct 
 struct d3d9_surface *d3d9_surface_create(struct wined3d_texture *wined3d_texture,
         unsigned int sub_resource_idx, IUnknown *container);
 struct d3d9_device *d3d9_surface_get_device(const struct d3d9_surface *surface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT d3d9_surface_get_dxva_binding(struct d3d9_surface *surface,
         IReactOSDxvaSurfaceFence **binding);
 HRESULT d3d9_surface_prepare_dxva_composition(struct d3d9_surface *surface,

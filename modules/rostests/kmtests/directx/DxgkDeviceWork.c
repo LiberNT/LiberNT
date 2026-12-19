@@ -572,6 +572,135 @@ static VOID DxgkDeviceWorkTestItemWait(VOID)
     ok_bool_true(DxgkDeviceWorkCoreIsEmpty(&Owner.Ledger), "ledger drained after item waits");
 }
 
+static VOID DxgkDeviceWorkTestIdleOnlyItem(VOID)
+{
+    DXGK_DEVICE_WORK_TEST_OWNER Owner;
+    DXGK_DEVICE_WORK_ITEM Held, Work;
+    DXGK_DEVICE_WORK_SNAPSHOT Snapshot;
+    DXGK_DEVICE_WORK_WAIT_CONTEXT Wait;
+    LARGE_INTEGER Expired;
+    HANDLE Thread = NULL;
+    NTSTATUS Status;
+
+    DxgkDeviceWorkTestInitializeOwner(&Owner);
+    DxgkDeviceWorkCoreInitializeIdleItem(&Held, &Owner.Ledger);
+    DxgkDeviceWorkCoreInitializeItem(&Work, &Owner.Ledger);
+    KeQuerySystemTime(&Expired);
+
+    Status = DxgkDeviceWorkCoreActivate(&Held);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_bool_false(DxgkDeviceWorkCoreIsEmpty(&Owner.Ledger), "ledger with a held queue is empty");
+    Status = DxgkDeviceWorkCoreCaptureSnapshot(&Owner.Ledger, &Snapshot);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkDeviceWorkCoreWaitForSnapshotUntil(&Owner.Ledger, &Snapshot, &Expired);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    Status = DxgkDeviceWorkCoreActivate(&Work);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkDeviceWorkCoreCaptureSnapshot(&Owner.Ledger, &Snapshot);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    Status = DxgkDeviceWorkCoreWaitForSnapshotUntil(&Owner.Ledger, &Snapshot, &Expired);
+    ok_eq_hex(Status, STATUS_TIMEOUT);
+    DxgkDeviceWorkCoreComplete(&Work);
+    Status = DxgkDeviceWorkCoreWaitForSnapshotUntil(&Owner.Ledger, &Snapshot, &Expired);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+
+    Status = DxgkDeviceWorkTestStartWait(&Wait, &Owner.Ledger, NULL, &Thread);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+    {
+        DxgkDeviceWorkCoreComplete(&Held);
+        return;
+    }
+    Status = DxgkDeviceWorkTestWaitForEvent(&Wait.ArmedEvent);
+    ok_eq_hex(Status, STATUS_SUCCESS);
+    ok_eq_long(KeReadStateEvent(&Wait.DoneEvent), 0);
+    DxgkDeviceWorkCoreComplete(&Held);
+    DxgkDeviceWorkTestJoin(&Wait, &Thread);
+    ok_eq_hex((NTSTATUS)InterlockedCompareExchange(&Wait.Status, 0, 0), STATUS_SUCCESS);
+    ok_bool_true(DxgkDeviceWorkCoreIsEmpty(&Owner.Ledger), "ledger drained after the held queue");
+}
+
+typedef struct _DXGK_DEVICE_WORK_TEST_MARKER
+{
+    DXGK_DEVICE_WORK_MARKER Marker;
+    ULONG Position;
+    ULONG *Reached;
+} DXGK_DEVICE_WORK_TEST_MARKER, *PDXGK_DEVICE_WORK_TEST_MARKER;
+
+static VOID NTAPI DxgkDeviceWorkTestReached(_In_ PVOID Context)
+{
+    PDXGK_DEVICE_WORK_TEST_MARKER Marker = Context;
+
+    ok_irql(DISPATCH_LEVEL);
+    Marker->Position = ++*Marker->Reached;
+    /* The owner may free the marker here. */
+    RtlFillMemory(&Marker->Marker, sizeof(Marker->Marker), 0xCC);
+}
+
+static BOOLEAN DxgkDeviceWorkTestPlace(_Inout_ PDXGK_DEVICE_WORK_TEST_OWNER Owner, _Out_ PDXGK_DEVICE_WORK_TEST_MARKER Marker, _In_ ULONG *Reached)
+{
+    Marker->Position = 0;
+    Marker->Reached = Reached;
+    return DxgkDeviceWorkCorePlaceMarker(&Owner->Ledger, &Marker->Marker, DxgkDeviceWorkTestReached, Marker);
+}
+
+static VOID DxgkDeviceWorkTestMarkers(VOID)
+{
+    DXGK_DEVICE_WORK_TEST_OWNER Owner;
+    DXGK_DEVICE_WORK_TEST_MARKER Markers[4];
+    DXGK_DEVICE_WORK_ITEM First, Second, Later, Idle;
+    ULONG Reached = 0;
+
+    DxgkDeviceWorkTestInitializeOwner(&Owner);
+    DxgkDeviceWorkCoreInitializeItem(&First, &Owner.Ledger);
+    DxgkDeviceWorkCoreInitializeItem(&Second, &Owner.Ledger);
+    DxgkDeviceWorkCoreInitializeItem(&Later, &Owner.Ledger);
+    DxgkDeviceWorkCoreInitializeIdleItem(&Idle, &Owner.Ledger);
+
+    ok_bool_false(DxgkDeviceWorkTestPlace(&Owner, &Markers[0], &Reached), "marker without work");
+    { NTSTATUS Observed = DxgkDeviceWorkCoreActivate(&Idle); ok_eq_hex(Observed, STATUS_SUCCESS); }
+    ok_bool_false(DxgkDeviceWorkTestPlace(&Owner, &Markers[0], &Reached), "marker behind work that only counts for an idle wait");
+
+    { NTSTATUS Observed = DxgkDeviceWorkCoreActivate(&First); ok_eq_hex(Observed, STATUS_SUCCESS); }
+    ok_bool_true(DxgkDeviceWorkTestPlace(&Owner, &Markers[0], &Reached), "marker behind one item");
+    { NTSTATUS Observed = DxgkDeviceWorkCoreActivate(&Second); ok_eq_hex(Observed, STATUS_SUCCESS); }
+    ok_bool_true(DxgkDeviceWorkTestPlace(&Owner, &Markers[1], &Reached), "marker behind two items");
+    ok_bool_true(DxgkDeviceWorkTestPlace(&Owner, &Markers[2], &Reached), "second marker at the same place");
+    { NTSTATUS Observed = DxgkDeviceWorkCoreActivate(&Later); ok_eq_hex(Observed, STATUS_SUCCESS); }
+    ok_eq_ulong(Reached, 0UL);
+
+    DxgkDeviceWorkCoreComplete(&Second);
+    ok_eq_ulong(Reached, 0UL);
+    DxgkDeviceWorkCoreNotifyStateChange(&Owner.Ledger);
+    ok_eq_ulong(Reached, 0UL);
+    DxgkDeviceWorkCoreComplete(&First);
+    ok_eq_ulong(Reached, 3UL);
+    ok(Markers[0].Position == 1 && Markers[1].Position == 2 && Markers[2].Position == 3, "markers were reached as %lu/%lu/%lu\n",
+       Markers[0].Position, Markers[1].Position, Markers[2].Position);
+
+    ok_bool_true(DxgkDeviceWorkTestPlace(&Owner, &Markers[3], &Reached), "marker behind the later item");
+    DxgkDeviceWorkCoreTransitionTerminal(&Owner.Ledger, &Owner.Destroying, 1);
+    ok_eq_ulong(Reached, 4UL);
+    ok_eq_ulong(Markers[3].Position, 4UL);
+    ok_bool_false(DxgkDeviceWorkTestPlace(&Owner, &Markers[0], &Reached), "marker on a device that is going away");
+    DxgkDeviceWorkCoreComplete(&Later);
+    DxgkDeviceWorkCoreComplete(&Idle);
+    ok_eq_ulong(Reached, 4UL);
+    ok_bool_true(DxgkDeviceWorkCoreIsEmpty(&Owner.Ledger), "marker ledger empty");
+    ok_bool_true(IsListEmpty(&Owner.Ledger.MarkerList), "no marker left");
+
+    DxgkDeviceWorkTestInitializeOwner(&Owner);
+    DxgkDeviceWorkCoreInitializeItem(&First, &Owner.Ledger);
+    { NTSTATUS Observed = DxgkDeviceWorkCoreActivate(&First); ok_eq_hex(Observed, STATUS_SUCCESS); }
+    ok_bool_true(DxgkDeviceWorkTestPlace(&Owner, &Markers[0], &Reached), "marker before a reset");
+    InterlockedExchange(&Owner.CallbackTerminal, 1);
+    DxgkDeviceWorkCoreNotifyStateChange(&Owner.Ledger);
+    ok_eq_ulong(Reached, 5UL);
+    DxgkDeviceWorkCoreComplete(&First);
+    ok_eq_ulong(Reached, 5UL);
+}
+
 START_TEST(DxgkDeviceWork)
 {
     DxgkDeviceWorkTestDormantIdempotentOverflow();
@@ -586,4 +715,6 @@ START_TEST(DxgkDeviceWork)
     DxgkDeviceWorkTestConditionalTerminalTransition();
     DxgkDeviceWorkTestBoundedSnapshotWait();
     DxgkDeviceWorkTestItemWait();
+    DxgkDeviceWorkTestIdleOnlyItem();
+    DxgkDeviceWorkTestMarkers();
 }

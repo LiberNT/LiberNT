@@ -1,0 +1,52 @@
+/*
+ * PROJECT:     LiberNT PSDK
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     PDF renderer native interop interface
+ * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+ */
+
+import "oaidl.idl";
+import "dxgi.idl";
+import "dcommon.idl";
+
+cpp_quote("#include <d2dbasetypes.h>")
+
+cpp_quote("#if 0")
+typedef struct { float r; float g; float b; float a; } D2D_COLOR_F;
+cpp_quote("#endif")
+
+cpp_quote("typedef interface ID2D1DeviceContext ID2D1DeviceContext;")
+interface ID2D1DeviceContext;
+interface IPdfRendererNative;
+
+cpp_quote("typedef HRESULT (WINAPI *PFN_PDF_CREATE_RENDERER)(IDXGIDevice *, IPdfRendererNative **);")
+cpp_quote("HRESULT WINAPI PdfCreateRenderer(IDXGIDevice *pDevice, IPdfRendererNative **ppRenderer);")
+
+typedef struct PDF_RENDER_PARAMS
+{
+    D2D_RECT_F SourceRect;
+    UINT32 DestinationWidth;
+    UINT32 DestinationHeight;
+    D2D_COLOR_F BackgroundColor;
+    BOOLEAN IgnoreHighContrast;
+} PDF_RENDER_PARAMS;
+
+[
+    object,
+    uuid(7d9dcd91-d277-4947-8527-07a0daeda94a),
+    local,
+    pointer_default(unique)
+]
+interface IPdfRendererNative : IUnknown
+{
+    HRESULT RenderPageToSurface(
+        [in] IUnknown *pdfPage,
+        [in] IDXGISurface *pSurface,
+        [in] POINT offset,
+        [in] PDF_RENDER_PARAMS *pRenderParams);
+
+    HRESULT RenderPageToDeviceContext(
+        [in] IUnknown *pdfPage,
+        [in] ID2D1DeviceContext *pD2DDeviceContext,
+        [in] PDF_RENDER_PARAMS *pRenderParams);
+}

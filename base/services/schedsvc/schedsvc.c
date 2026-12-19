@@ -947,7 +947,7 @@ HRESULT __cdecl SchRpcRename(const WCHAR *path, const WCHAR *name, DWORD flags)
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT read_task_xml(const WCHAR *path, WCHAR **xml)
 {
     WCHAR *full_name;
@@ -965,7 +965,7 @@ static HRESULT read_task_xml(const WCHAR *path, WCHAR **xml)
 HRESULT __cdecl SchRpcScheduledRuntimes(const WCHAR *path, SYSTEMTIME *start, SYSTEMTIME *end, DWORD flags,
                                         DWORD n_requested, DWORD *n_runtimes, SYSTEMTIME **runtimes)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *xml;
     HRESULT hr;
 
@@ -990,7 +990,7 @@ HRESULT __cdecl SchRpcScheduledRuntimes(const WCHAR *path, SYSTEMTIME *start, SY
 
 HRESULT __cdecl SchRpcGetLastRunInfo(const WCHAR *path, SYSTEMTIME *last_runtime, DWORD *last_return_code)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *xml;
     HRESULT hr;
 
@@ -1038,7 +1038,7 @@ HRESULT __cdecl SchRpcGetTaskInfo(const WCHAR *path, DWORD flags, DWORD *enabled
 
 HRESULT __cdecl SchRpcGetNumberOfMissedRuns(const WCHAR *path, DWORD *runs)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR *xml;
     HRESULT hr;
 
@@ -1059,7 +1059,7 @@ HRESULT __cdecl SchRpcGetNumberOfMissedRuns(const WCHAR *path, DWORD *runs)
 
 HRESULT __cdecl SchRpcEnableTask(const WCHAR *path, DWORD enabled)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR *value = enabled ? L"true" : L"false";
     WCHAR *full_name, *xml, *body, *settings, *settings_end, *open, *close, *new_xml, *p;
     const WCHAR *prefix_end, *suffix, *before = L"", *after = L"";

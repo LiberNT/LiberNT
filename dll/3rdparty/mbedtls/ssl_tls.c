@@ -450,6 +450,16 @@ static int ssl_calc_verify_tls_sha384(const mbedtls_ssl_context *, unsigned char
 static int ssl_calc_finished_tls_sha384(mbedtls_ssl_context *, unsigned char *, int);
 #endif /* MBEDTLS_MD_CAN_SHA384*/
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+MBEDTLS_CHECK_RETURN_CRITICAL
+static int tls1_prf(const unsigned char *secret, size_t slen,
+                    const char *label,
+                    const unsigned char *random, size_t rlen,
+                    unsigned char *dstbuf, size_t dlen);
+static int ssl_calc_verify_tls1(const mbedtls_ssl_context *, unsigned char *, size_t *);
+static int ssl_calc_finished_tls1(mbedtls_ssl_context *, unsigned char *, int);
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+
 MBEDTLS_CHECK_RETURN_CRITICAL
 static int ssl_tls12_session_load(mbedtls_ssl_session *session,
                                   const unsigned char *buf,
@@ -465,6 +475,10 @@ static int ssl_update_checksum_sha256(mbedtls_ssl_context *, const unsigned char
 #if defined(MBEDTLS_MD_CAN_SHA384)
 static int ssl_update_checksum_sha384(mbedtls_ssl_context *, const unsigned char *, size_t);
 #endif /* MBEDTLS_MD_CAN_SHA384*/
+
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+static int ssl_update_checksum_md5sha1(mbedtls_ssl_context *, const unsigned char *, size_t);
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
 
 int  mbedtls_ssl_tls_prf(const mbedtls_tls_prf_types prf,
                          const unsigned char *secret, size_t slen,
@@ -795,6 +809,13 @@ void mbedtls_ssl_optimize_checksum(mbedtls_ssl_context *ssl,
 {
     ((void) ciphersuite_info);
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    if (mbedtls_ssl_version_is_legacy(ssl->tls_version)) {
+        ssl->handshake->update_checksum = ssl_update_checksum_md5sha1;
+        return;
+    }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+
 #if defined(MBEDTLS_MD_CAN_SHA384)
     if (ciphersuite_info->mac == MBEDTLS_MD_SHA384) {
         ssl->handshake->update_checksum = ssl_update_checksum_sha384;
@@ -900,6 +921,24 @@ int mbedtls_ssl_reset_checksum(mbedtls_ssl_context *ssl)
     }
 #endif
 #endif
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    {
+        int legacy_ret;
+
+        mbedtls_md5_free(&ssl->handshake->fin_md5);
+        mbedtls_md5_init(&ssl->handshake->fin_md5);
+        legacy_ret = mbedtls_md5_starts(&ssl->handshake->fin_md5);
+        if (legacy_ret != 0) {
+            return legacy_ret;
+        }
+        mbedtls_sha1_free(&ssl->handshake->fin_sha1);
+        mbedtls_sha1_init(&ssl->handshake->fin_sha1);
+        legacy_ret = mbedtls_sha1_starts(&ssl->handshake->fin_sha1);
+        if (legacy_ret != 0) {
+            return legacy_ret;
+        }
+    }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
     return 0;
 }
 
@@ -944,6 +983,14 @@ static int ssl_update_checksum_start(mbedtls_ssl_context *ssl,
     }
 #endif
 #endif
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    {
+        int legacy_ret = ssl_update_checksum_md5sha1(ssl, buf, len);
+        if (legacy_ret != 0) {
+            return legacy_ret;
+        }
+    }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
     return 0;
 }
 
@@ -973,9 +1020,26 @@ static int ssl_update_checksum_sha384(mbedtls_ssl_context *ssl,
 }
 #endif
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+static int ssl_update_checksum_md5sha1(mbedtls_ssl_context *ssl,
+                                       const unsigned char *buf, size_t len)
+{
+    int ret = mbedtls_md5_update(&ssl->handshake->fin_md5, buf, len);
+    if (ret != 0) {
+        return ret;
+    }
+    return mbedtls_sha1_update(&ssl->handshake->fin_sha1, buf, len);
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+
 static void ssl_handshake_params_init(mbedtls_ssl_handshake_params *handshake)
 {
     memset(handshake, 0, sizeof(mbedtls_ssl_handshake_params));
+
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    mbedtls_md5_init(&handshake->fin_md5);
+    mbedtls_sha1_init(&handshake->fin_sha1);
+#endif
 
 #if defined(MBEDTLS_MD_CAN_SHA256)
 #if defined(MBEDTLS_USE_PSA_CRYPTO)
@@ -3204,6 +3268,12 @@ const char *mbedtls_ssl_get_version(const mbedtls_ssl_context *ssl)
 #endif
 
     switch (ssl->tls_version) {
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+        case MBEDTLS_SSL_VERSION_TLS1_0:
+            return "TLSv1.0";
+        case MBEDTLS_SSL_VERSION_TLS1_1:
+            return "TLSv1.1";
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
         case MBEDTLS_SSL_VERSION_TLS1_2:
             return "TLSv1.2";
         case MBEDTLS_SSL_VERSION_TLS1_3:
@@ -4888,6 +4958,10 @@ void mbedtls_ssl_handshake_free(mbedtls_ssl_context *ssl)
 #else
     mbedtls_md_free(&handshake->fin_sha384);
 #endif
+#endif
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    mbedtls_md5_free(&handshake->fin_md5);
+    mbedtls_sha1_free(&handshake->fin_sha1);
 #endif
 
 #if defined(MBEDTLS_DHM_C)
@@ -6699,7 +6773,7 @@ int mbedtls_ssl_parse_sig_alg_ext(mbedtls_ssl_context *ssl,
                                   sig_alg,
                                   mbedtls_ssl_sig_alg_to_str(sig_alg)));
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
-        if (ssl->tls_version == MBEDTLS_SSL_VERSION_TLS1_2 &&
+        if (mbedtls_ssl_version_is_tls12_family(ssl->tls_version) &&
             (!(mbedtls_ssl_sig_alg_is_supported(ssl, sig_alg) &&
                mbedtls_ssl_sig_alg_is_offered(ssl, sig_alg)))) {
             continue;
@@ -7016,19 +7090,69 @@ static int tls_prf_sha384(const unsigned char *secret, size_t slen,
 }
 #endif /* MBEDTLS_MD_CAN_SHA384*/
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+MBEDTLS_CHECK_RETURN_CRITICAL
+static int tls1_prf(const unsigned char *secret, size_t slen,
+                    const char *label,
+                    const unsigned char *random, size_t rlen,
+                    unsigned char *dstbuf, size_t dlen)
+{
+    size_t half_len = (slen + 1) / 2;
+    size_t i;
+    unsigned char *sha1_out;
+    int ret;
+
+    ret = tls_prf_generic(MBEDTLS_MD_MD5, secret, half_len,
+                          label, strlen(label), random, rlen, dstbuf, dlen);
+    if (ret != 0) {
+        return ret;
+    }
+
+    sha1_out = mbedtls_calloc(1, dlen);
+    if (sha1_out == NULL) {
+        mbedtls_platform_zeroize(dstbuf, dlen);
+        return MBEDTLS_ERR_SSL_ALLOC_FAILED;
+    }
+
+    ret = tls_prf_generic(MBEDTLS_MD_SHA1, secret + slen - half_len, half_len,
+                          label, strlen(label), random, rlen, sha1_out, dlen);
+    if (ret == 0) {
+        for (i = 0; i < dlen; i++) {
+            dstbuf[i] ^= sha1_out[i];
+        }
+    } else {
+        mbedtls_platform_zeroize(dstbuf, dlen);
+    }
+
+    mbedtls_zeroize_and_free(sha1_out, dlen);
+    return ret;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+
 /*
  * Set appropriate PRF function and other SSL / TLS1.2 functions
  *
  * Inputs:
  * - hash associated with the ciphersuite (only used by TLS 1.2)
+ * - negotiated protocol version
  *
  * Outputs:
  * - the tls_prf, calc_verify and calc_finished members of handshake structure
  */
 MBEDTLS_CHECK_RETURN_CRITICAL
 static int ssl_set_handshake_prfs(mbedtls_ssl_handshake_params *handshake,
-                                  mbedtls_md_type_t hash)
+                                  mbedtls_md_type_t hash,
+                                  mbedtls_ssl_protocol_version tls_version)
 {
+    ((void) tls_version);
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+    if (mbedtls_ssl_version_is_legacy(tls_version)) {
+        handshake->tls_prf = tls1_prf;
+        handshake->calc_verify = ssl_calc_verify_tls1;
+        handshake->calc_finished = ssl_calc_finished_tls1;
+        return 0;
+    }
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
 #if defined(MBEDTLS_MD_CAN_SHA384)
     if (hash == MBEDTLS_MD_SHA384) {
         handshake->tls_prf = tls_prf_sha384;
@@ -7276,7 +7400,8 @@ int mbedtls_ssl_derive_keys(mbedtls_ssl_context *ssl)
 
     /* Set PRF, calc_verify and calc_finished function pointers */
     ret = ssl_set_handshake_prfs(ssl->handshake,
-                                 (mbedtls_md_type_t) ciphersuite_info->mac);
+                                 (mbedtls_md_type_t) ciphersuite_info->mac,
+                                 ssl->tls_version);
     if (ret != 0) {
         MBEDTLS_SSL_DEBUG_RET(1, "ssl_set_handshake_prfs", ret);
         return ret;
@@ -7452,6 +7577,39 @@ int ssl_calc_verify_tls_sha384(const mbedtls_ssl_context *ssl,
 #endif /* MBEDTLS_USE_PSA_CRYPTO */
 }
 #endif /* MBEDTLS_MD_CAN_SHA384 */
+
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+static int ssl_calc_verify_tls1(const mbedtls_ssl_context *ssl,
+                                unsigned char *hash,
+                                size_t *hlen)
+{
+    int ret;
+    mbedtls_md5_context md5;
+    mbedtls_sha1_context sha1;
+
+    MBEDTLS_SSL_DEBUG_MSG(2, ("=> calc verify tls1"));
+
+    mbedtls_md5_init(&md5);
+    mbedtls_sha1_init(&sha1);
+    mbedtls_md5_clone(&md5, &ssl->handshake->fin_md5);
+    mbedtls_sha1_clone(&sha1, &ssl->handshake->fin_sha1);
+
+    ret = mbedtls_md5_finish(&md5, hash);
+    if (ret == 0) {
+        ret = mbedtls_sha1_finish(&sha1, hash + 16);
+    }
+    if (ret == 0) {
+        *hlen = 36;
+        MBEDTLS_SSL_DEBUG_BUF(3, "calculated verify result", hash, *hlen);
+    }
+
+    mbedtls_md5_free(&md5);
+    mbedtls_sha1_free(&sha1);
+
+    MBEDTLS_SSL_DEBUG_MSG(2, ("<= calc verify"));
+    return ret;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
 
 #if !defined(MBEDTLS_USE_PSA_CRYPTO) &&                      \
     defined(MBEDTLS_KEY_EXCHANGE_SOME_PSK_ENABLED)
@@ -8319,6 +8477,38 @@ static int ssl_calc_finished_tls_sha384(
 }
 #endif /* MBEDTLS_MD_CAN_SHA384*/
 
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+static int ssl_calc_finished_tls1(mbedtls_ssl_context *ssl,
+                                  unsigned char *buf, int from)
+{
+    unsigned char padbuf[36];
+    size_t hlen;
+    int ret;
+    const char *sender = (from == MBEDTLS_SSL_IS_CLIENT) ? "client finished"
+                                                         : "server finished";
+    mbedtls_ssl_session *session = ssl->session_negotiate;
+
+    if (!session) {
+        session = ssl->session;
+    }
+
+    MBEDTLS_SSL_DEBUG_MSG(2, ("=> calc finished tls1"));
+
+    ret = ssl_calc_verify_tls1(ssl, padbuf, &hlen);
+    if (ret == 0) {
+        ret = ssl->handshake->tls_prf(session->master, 48, sender,
+                                      padbuf, hlen, buf, 12);
+    }
+
+    MBEDTLS_SSL_DEBUG_BUF(3, "calc finished result", buf, 12);
+
+    mbedtls_platform_zeroize(padbuf, sizeof(padbuf));
+
+    MBEDTLS_SSL_DEBUG_MSG(2, ("<= calc finished"));
+    return ret;
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
+
 void mbedtls_ssl_handshake_wrapup_free_hs_transform(mbedtls_ssl_context *ssl)
 {
     MBEDTLS_SSL_DEBUG_MSG(3, ("=> handshake wrapup: final free"));
@@ -8920,6 +9110,12 @@ static int ssl_tls12_populate_transform(mbedtls_ssl_transform *transform,
 
             if (tls_version == MBEDTLS_SSL_VERSION_TLS1_2) {
                 transform->minlen += transform->ivlen;
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+            } else if (tls_version == MBEDTLS_SSL_VERSION_TLS1_1) {
+                transform->minlen += transform->ivlen;
+            } else if (tls_version == MBEDTLS_SSL_VERSION_TLS1_0) {
+                transform->fixed_ivlen = transform->ivlen;
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
             } else {
                 MBEDTLS_SSL_DEBUG_MSG(1, ("should never happen"));
                 ret = MBEDTLS_ERR_SSL_INTERNAL_ERROR;
@@ -9317,6 +9513,24 @@ exit:
     return ret;
 }
 #endif /* MBEDTLS_USE_PSA_CRYPTO */
+
+#if defined(MBEDTLS_SSL_PROTO_TLS1_LEGACY)
+int mbedtls_ssl_get_key_exchange_md_tls1_0(mbedtls_ssl_context *ssl,
+                                           unsigned char *hash,
+                                           unsigned char *data, size_t data_len)
+{
+    size_t hashlen;
+    int ret;
+
+    ret = mbedtls_ssl_get_key_exchange_md_tls1_2(ssl, hash, &hashlen,
+                                                 data, data_len, MBEDTLS_MD_MD5);
+    if (ret != 0) {
+        return ret;
+    }
+    return mbedtls_ssl_get_key_exchange_md_tls1_2(ssl, hash + 16, &hashlen,
+                                                   data, data_len, MBEDTLS_MD_SHA1);
+}
+#endif /* MBEDTLS_SSL_PROTO_TLS1_LEGACY */
 
 #if defined(MBEDTLS_KEY_EXCHANGE_WITH_CERT_ENABLED)
 
@@ -9827,7 +10041,7 @@ int mbedtls_ssl_check_cert_usage(const mbedtls_x509_crt *cert,
      * to check what a compliant client will think while choosing which cert
      * to send to the client. */
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2)
-    if (tls_version == MBEDTLS_SSL_VERSION_TLS1_2 &&
+    if (mbedtls_ssl_version_is_tls12_family(tls_version) &&
         recv_endpoint == MBEDTLS_SSL_IS_CLIENT) {
         /* TLS 1.2 server part of the key exchange */
         switch (ciphersuite->key_exchange) {
@@ -10012,7 +10226,7 @@ int mbedtls_ssl_verify_certificate(mbedtls_ssl_context *ssl,
      */
 #if defined(MBEDTLS_SSL_PROTO_TLS1_2) && \
     defined(MBEDTLS_PK_HAVE_ECC_KEYS)
-    if (ssl->tls_version == MBEDTLS_SSL_VERSION_TLS1_2 &&
+    if (mbedtls_ssl_version_is_tls12_family(ssl->tls_version) &&
         mbedtls_pk_can_do(&chain->pk, MBEDTLS_PK_ECKEY)) {
         if (mbedtls_ssl_check_curve(ssl, mbedtls_pk_get_ec_group_id(&chain->pk)) != 0) {
             MBEDTLS_SSL_DEBUG_MSG(1, ("bad certificate (EC key curve)"));

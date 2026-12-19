@@ -73,14 +73,18 @@ CopyBaseName(WCHAR *Destination, const WCHAR *Path)
 }
 
 static void
-QueryDisplayIcd(HDC hdc, ICD_SET *Set)
+QueryDisplayIcd(HWND Window, ICD_SET *Set)
 {
-    D3DKMT_OPENADAPTERFROMHDC Open;
+    D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME Open;
+    MONITORINFOEXW Monitor;
     D3DKMT_OPENGLINFO Info;
 
     memset(&Open, 0, sizeof(Open));
-    Open.hDc = hdc;
-    Set->DisplayKnown = NT_SUCCESS(D3DKMTOpenAdapterFromHdc(&Open)) && Open.hAdapter != 0;
+    Monitor.cbSize = sizeof(Monitor);
+    if (!GetMonitorInfoW(MonitorFromWindow(Window, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&Monitor))
+        return;
+    lstrcpynW(Open.DeviceName, Monitor.szDevice, ARRAYSIZE(Open.DeviceName));
+    Set->DisplayKnown = NT_SUCCESS(D3DKMTOpenAdapterFromGdiDisplayName(&Open)) && Open.hAdapter != 0;
     if (!Set->DisplayKnown)
         return;
     Set->DisplayLuid = Open.AdapterLuid;
@@ -228,8 +232,8 @@ START_TEST(wgl_icd_adapter)
     }
 
     memset(&Set, 0, sizeof(Set));
-    QueryDisplayIcd(hdc, &Set);
-    ok(Set.DisplayKnown, "D3DKMTOpenAdapterFromHdc failed for a window DC\n");
+    QueryDisplayIcd(Window, &Set);
+    ok(Set.DisplayKnown, "No adapter for the display of the window\n");
     QueryForeignIcds(&Set);
     if (Set.ForeignCount == 0)
         skip("No other adapter publishes an OpenGL ICD\n");

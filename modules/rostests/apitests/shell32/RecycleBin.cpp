@@ -375,9 +375,9 @@ static void CheckQueuedCopyConflicts(PCWSTR root)
 
 START_TEST(QueuedCopyConflicts)
 {
-    if (!winetest_interactive || PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
+    if (PRIMARYLANGID(GetUserDefaultUILanguage()) != LANG_ENGLISH)
     {
-        skip("Requires an English interactive file-conflict dialog\n");
+        skip("Requires an English file-conflict dialog\n");
         return;
     }
     HRESULT hr = OleInitialize(NULL);

@@ -1245,7 +1245,7 @@
     FT_UInt   gindex   = 0;
     FT_Byte*  p;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static FT_UInt bWarnOnce = 0;
     /* FIXME: HACK for ReactOS not updating fonts when new font copied
      * over existing one. Verify that the table number is 4. CORE-12549 */

@@ -1081,12 +1081,9 @@ GetClientRect(HWND hWnd, LPRECT lpRect)
     else
     {
         lpRect->left = lpRect->top = 0;
-        lpRect->right = Wnd->rcClient.right;
-        lpRect->bottom = Wnd->rcClient.bottom;
-/* Do this until Init bug is fixed. This sets 640x480, see InitMetrics.
         lpRect->right = GetSystemMetrics(SM_CXSCREEN);
         lpRect->bottom = GetSystemMetrics(SM_CYSCREEN);
-*/    }
+    }
     return TRUE;
 #endif
 }
@@ -1436,12 +1433,9 @@ GetWindowRect(HWND hWnd,
     else
     {
         lpRect->left = lpRect->top = 0;
-        lpRect->right = Wnd->rcWindow.right;
-        lpRect->bottom = Wnd->rcWindow.bottom;
-/* Do this until Init bug is fixed. This sets 640x480, see InitMetrics.
         lpRect->right = GetSystemMetrics(SM_CXSCREEN);
         lpRect->bottom = GetSystemMetrics(SM_CYSCREEN);
-*/    }
+    }
     return TRUE;
 #endif
 }
@@ -2461,7 +2455,10 @@ BOOL
 WINAPI
 GetProcessUIContextInformation(HANDLE hProcess, PVOID Information)
 {
-    if (!hProcess)
+    PROCESS_BASIC_INFORMATION Basic;
+
+    if (!NT_SUCCESS(NtQueryInformationProcess(hProcess, ProcessBasicInformation, &Basic, sizeof(Basic), NULL)) ||
+        (ULONG_PTR)Basic.UniqueProcessId == 4)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
@@ -2480,6 +2477,23 @@ GetProcessUIContextInformation(HANDLE hProcess, PVOID Information)
     _SEH2_END;
 
     return TRUE;
+}
+
+BOOL
+WINAPI
+IsImmersiveProcess(HANDLE hProcess)
+{
+    ULONG Information[2];
+
+    return GetProcessUIContextInformation(hProcess, Information) && (Information[0] == 1 || Information[0] == 2);
+}
+
+BOOL
+WINAPI
+IsThreadDesktopComposited(VOID)
+{
+    /* FIXME: reports the global composition state instead of the calling thread's desktop */
+    return NtUserCallOneParam(0, ONEPARAM_ROUTINE_DWMISENABLED) != 0;
 }
 
 typedef struct _WINDOW_COMPOSITION_ATTRIBUTE_DATA
