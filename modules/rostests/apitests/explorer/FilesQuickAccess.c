@@ -120,7 +120,7 @@ KnownName(REFKNOWNFOLDERID Id, PWSTR Name, UINT Length)
 }
 
 static UINT
-ReadRoots(HWND Tree, PANE_ROOT *Roots, UINT Limit)
+ReadRoots(HWND Tree, PANE_ROOT *Roots, UINT Limit, BOOL RequireComplete)
 {
     struct
     {
@@ -161,6 +161,63 @@ ReadRoots(HWND Tree, PANE_ROOT *Roots, UINT Limit)
     if (Remote)
         VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
     CloseHandle(Handle);
+    /* A non-NULL item means that a read failed or the rows did not fit. */
+    return RequireComplete && (Item || !IsWindow(Tree)) ? 0 : Count;
+}
+
+typedef struct _ROOT_SNAPSHOT
+{
+    LONG References;
+    HWND Tree;
+    UINT Count;
+    PANE_ROOT Rows[48];
+} ROOT_SNAPSHOT;
+
+static void
+ReleaseSnapshot(ROOT_SNAPSHOT *Snapshot)
+{
+    if (!InterlockedDecrement(&Snapshot->References))
+        HeapFree(GetProcessHeap(), 0, Snapshot);
+}
+
+static DWORD WINAPI
+ReadSnapshot(void *Parameter)
+{
+    ROOT_SNAPSHOT *Snapshot = Parameter;
+
+    Snapshot->Count = ReadRoots(Snapshot->Tree, Snapshot->Rows, _countof(Snapshot->Rows), TRUE);
+    ReleaseSnapshot(Snapshot);
+    return 0;
+}
+
+/* Let the sender retain the remote TVITEM until the tree finishes with it,
+ * even when the drive test has to leave the wait and restore the letter. */
+static UINT
+ReadRootsBounded(HWND Tree, PANE_ROOT *Rows, UINT Limit, DWORD Timeout)
+{
+    ROOT_SNAPSHOT *Snapshot;
+    HANDLE Thread;
+    UINT Count = 0;
+
+    Snapshot = HeapAlloc(GetProcessHeap(), 0, sizeof(*Snapshot));
+    if (!Snapshot)
+        return 0;
+    Snapshot->References = 2;
+    Snapshot->Tree = Tree;
+    Snapshot->Count = 0;
+    Thread = CreateThread(NULL, 0, ReadSnapshot, Snapshot, 0, NULL);
+    if (!Thread)
+    {
+        HeapFree(GetProcessHeap(), 0, Snapshot);
+        return 0;
+    }
+    if (WaitForSingleObject(Thread, Timeout) == WAIT_OBJECT_0 && Snapshot->Count <= Limit)
+    {
+        Count = Snapshot->Count;
+        CopyMemory(Rows, Snapshot->Rows, Count * sizeof(*Rows));
+    }
+    CloseHandle(Thread);
+    ReleaseSnapshot(Snapshot);
     return Count;
 }
 
@@ -180,7 +237,7 @@ PaneComplete(HWND Root, PCWSTR Home, PCWSTR Network)
 {
     static PANE_ROOT Rows[48];
     HWND Tree = PaneTree(Root);
-    UINT Count = Tree ? ReadRoots(Tree, Rows, _countof(Rows)) : 0;
+    UINT Count = Tree ? ReadRoots(Tree, Rows, _countof(Rows), FALSE) : 0;
 
     return Count && (!Network[0] || FindRoot(Rows, Count, Network, 0) >= 0) &&
            (!Home[0] || FindRoot(Rows, Count, Home, 0) >= 0);
@@ -303,7 +360,7 @@ START_TEST(FilesQuickAccessPane)
     Height = (UINT)SendMessageW(Tree, TVM_GETITEMHEIGHT, 0, 0);
     ok(Height == (UINT)MulDiv(32, GetDpiForWindow(Tree), 96), "Navigation rows are %u pixels tall instead of 32\n",
        Height);
-    Count = ReadRoots(Tree, Roots, _countof(Roots));
+    Count = ReadRoots(Tree, Roots, _countof(Roots), FALSE);
     ok(Count > 0, "The navigation pane lists no rows\n");
     ok(PaneName(QUICK_ACCESS, Name, _countof(Name)), "Quick access has no name\n");
     ok(Count > 0 && !lstrcmpW(Roots[0].Text, Name), "The first navigation row is '%S' instead of '%S'\n",
@@ -411,13 +468,13 @@ PaneChange(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child
 }
 
 static BOOL
-WaitForRow(HWND Window, HWND Tree, PCWSTR Name, BOOL Present)
+WaitForRow(HWND Window, HWND Tree, PCWSTR Name, BOOL Present, PCWSTR Computer)
 {
     PANE_ROOT Rows[48];
     HWINEVENTHOOK Hook;
     DWORD Process = 0;
     MSG Message;
-    UINT Count;
+    UINT Count = 0;
     const DWORD Timeout = 5000;
     DWORD Start = GetTickCount(), Elapsed;
     BOOL Done = FALSE;
@@ -432,8 +489,16 @@ WaitForRow(HWND Window, HWND Tree, PCWSTR Name, BOOL Present)
     }
     for (;;)
     {
-        Count = ReadRoots(Tree, Rows, _countof(Rows));
-        Done = Count && ((FindRoot(Rows, Count, Name, 0) >= 0) == Present);
+        Elapsed = GetTickCount() - Start;
+        if (Elapsed >= Timeout)
+            break;
+        Count = ReadRootsBounded(Tree, Rows, _countof(Rows), Timeout - Elapsed);
+        if (!Count)
+        {
+            trace("Could not read a complete navigation tree while waiting for '%S'\n", Name);
+            break;
+        }
+        Done = (FindRoot(Rows, Count, Name, 0) >= 0) == Present;
         Elapsed = GetTickCount() - Start;
         if (Done || Elapsed >= Timeout)
             break;
@@ -446,6 +511,8 @@ WaitForRow(HWND Window, HWND Tree, PCWSTR Name, BOOL Present)
             DispatchMessageW(&Message);
         }
     }
+    if (Count && Computer)
+        ok(FindRoot(Rows, Count, Computer, 0) >= 0, "'%S' left the navigation pane\n", Computer);
     UnhookWinEvent(Hook);
     WatchedWindow = NULL;
     return Done;
@@ -556,7 +623,7 @@ START_TEST(FilesNavDriveRemoved)
     ok(Tree != NULL, "The navigation pane has no tree\n");
     if (!Tree)
         goto Done;
-    Count = ReadRoots(Tree, Roots, _countof(Roots));
+    Count = ReadRootsBounded(Tree, Roots, _countof(Roots), 5000);
     Present = FindRoot(Roots, Count, Name, 0) >= 0;
     ok(Present, "The stick '%S' is not a navigation row\n", Name);
     if (!Present)
@@ -577,11 +644,8 @@ START_TEST(FilesNavDriveRemoved)
         goto Done;
     ok(!(GetLogicalDrives() & (1u << (File[0] - L'A'))), "The drive %S is still there\n", File);
     SHChangeNotify(SHCNE_DRIVEREMOVED, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, File, NULL);
-    Gone = WaitForRow(Window, Tree, Name, FALSE);
+    Gone = WaitForRow(Window, Tree, Name, FALSE, Computer);
     ok(Gone, "The navigation pane did not drop '%S' at %S\n", Name, File);
-
-    Count = ReadRoots(Tree, Roots, _countof(Roots));
-    ok(FindRoot(Roots, Count, Computer, 0) >= 0, "'%S' left the navigation pane\n", Computer);
 
     Removed = !SetVolumeMountPointW(File, Volume);
     ok(!Removed, "The letter of %S could not be restored: %lu\n", File, GetLastError());
@@ -590,7 +654,7 @@ START_TEST(FilesNavDriveRemoved)
     SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, File, NULL);
     ok(StickVolume(File, Disk), "%S did not return on disk %lu\n", File, Disk);
     if (Gone)
-        ok(WaitForRow(Window, Tree, Name, TRUE), "The drive '%S' did not come back as a navigation row\n", Name);
+        ok(WaitForRow(Window, Tree, Name, TRUE, NULL), "The drive '%S' did not come back as a navigation row\n", Name);
 
 Done:
     if (Removed)
