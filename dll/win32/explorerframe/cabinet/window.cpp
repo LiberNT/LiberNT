@@ -8,6 +8,7 @@
 #include "cabinet.h"
 #include "reuse.h"
 #include "../resource.h"
+#include <libernt/buttonmenu.h>
 #include <commoncontrols.h>
 #include <propvarutil.h>
 #include <exdisp.h>
@@ -4822,8 +4823,8 @@ CCabinetWindow::ShowMoreMenu()
     ShellFrame::SetMenuGlyph(popup, 3, FALSE, L"arrow_swap_16_regular");
     ShellFrame::SetMenuGlyph(popup, 4, FALSE, L"wrench_16_regular");
     ShellFrame::SetMenuGlyph(popup, 5, FALSE, L"settings_16_regular");
-    command = TrackPopupMenuEx(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left, anchor.bottom,
-                               m_hwnd, NULL);
+    command = LntTrackButtonMenu(popup, TPM_RETURNCMD | TPM_LEFTALIGN | TPM_TOPALIGN, anchor.left,
+                                 anchor.bottom, m_hwnd, NULL, &anchor);
     DestroyMenu(popup);
     if (view)
         view->QueryInterface(IID_PPV_ARG(IFolderView2, &folderView));

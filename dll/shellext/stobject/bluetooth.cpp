@@ -6,6 +6,7 @@
  */
 
 #include "precomp.h"
+#include <libernt/buttonmenu.h>
 
 #include <dbt.h>
 #include <initguid.h>
@@ -56,8 +57,8 @@ Bluetooth_ShowContextMenu(CSysTray *pSysTray)
     SetMenuDefaultItem(hPopup, IDS_BT_SHOW, FALSE);
     SetForegroundWindow(pSysTray->GetHWnd());
     GetCursorPos(&pt);
-    id = TrackPopupMenuEx(hPopup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN | TPM_BOTTOMALIGN,
-                          pt.x, pt.y, pSysTray->GetHWnd(), NULL);
+    id = LntTrackButtonMenu(hPopup, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTALIGN | TPM_BOTTOMALIGN,
+                            pt.x, pt.y, pSysTray->GetHWnd(), NULL, NULL);
     DestroyMenu(hPopup);
 
     if (id == IDS_BT_SHOW)

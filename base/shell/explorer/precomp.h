@@ -202,6 +202,7 @@ VOID ShellPlasmaSlideLayered(HWND hwnd, HBITMAP hbm, HWND hwndPanel, UINT uEdge,
 VOID ShellPlasmaSlideOutLayered(HBITMAP hbmComposed, HLNTSTYLE Style, UINT Dpi, DWORD Borders, HWND hwndPanel,
                                 UINT uEdge, POINT ptFinal, SIZE Size, INT SlideLen);
 #include <libernt/colorscheme.h>
+#include <libernt/buttonmenu.h>
 
 #include "tmschema.h"
 #include "resource.h"
@@ -514,6 +515,12 @@ DECLARE_INTERFACE_(ITrayBandSite, IUnknown)
 #endif
 
 HRESULT CTrayBandSite_CreateInstance(IN ITrayWindow *tray, IN IDeskBand* pTaskBand, OUT ITrayBandSite** pBandSite);
+
+/* The last press of a mouse button that the taskbar took out of its queue */
+VOID ShellNotePress(const MSG *Msg);
+ULONGLONG ShellPressTick(VOID);
+/* A pop-up closed at Dismissed, and now its button was clicked: was it the press of this click that closed it? */
+BOOL ShellClosedByPress(ULONGLONG Dismissed, UINT Guard);
 
 #include "startmnu2.h"
 #include "trayflyouts.h"
