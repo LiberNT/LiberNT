@@ -10,6 +10,7 @@ typedef int (*CI_READ_FILE)(void *Context, uint64_t Offset, void *Buffer, size_t
 
 /* The caller supplies an immutable file and seconds since 1970 UTC. */
 int CiVerifyMicrosoftImage(CI_READ_FILE Read, void *Context, uint64_t Size, uint64_t Now);
+int CiSha256(const unsigned char *Data, size_t Size, unsigned char Digest[32]);
 int CiHashFile(CI_READ_FILE Read, void *Context, uint64_t Size, unsigned char Digest[32]);
 /* The Authenticode digest of a PE image, signed or not, in SHA-256 or SHA-1. */
 int CiImageDigest(CI_READ_FILE Read, void *Context, uint64_t Size, int Sha1, unsigned char Digest[64]);
