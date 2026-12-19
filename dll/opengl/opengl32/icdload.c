@@ -916,6 +916,8 @@ wglPresentBuffers(HDC hdc, WGL_PRESENTBUFFERS_CB *CallbackData)
     }
     if ((SurfaceFlags & DWM_DX_REDIRECTION_GDI_SURFACE) != 0)
         UpdateRect = CallbackData->UpdateRect;
+    if (Result == DWM_S_GDI_REDIRECTION_SURFACE_BLT_VIA_GDI)
+        return wglPresentBuffersDirect(hdc, IcdData, CallbackData);
     if (Result == S_FALSE)
         return TRUE; /* compositor intentionally dropped this immediate frame */
     if (FAILED(Result))
