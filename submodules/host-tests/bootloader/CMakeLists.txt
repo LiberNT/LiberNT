@@ -6,6 +6,17 @@
 if(NOT CMAKE_HOST_WIN32)
     set(BOOTLOADER_TEST_ROOT ${REACTOS_HOST_SOURCE_ROOT})
 
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/nls.inc SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/winload/registry.c
+        BLOCKS "#define OSL_NLS_ANSI " "#define OSL_NLS_FILES " FUNCTIONS OslLoadNlsData)
+    add_executable(bootloader_nls t_nls.c ${CMAKE_CURRENT_BINARY_DIR}/nls.inc)
+    target_compile_features(bootloader_nls PRIVATE c_std_11)
+    target_compile_options(bootloader_nls PRIVATE
+        -O1 -g -fshort-wchar -Wall -Werror -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(bootloader_nls PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_nls PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.nls_pages COMMAND bootloader_nls pages)
+    add_test(NAME bootloader.nls_sizes COMMAND bootloader_nls sizes)
+
     add_executable(bootloader_ntfs_hostile t_ntfs_hostile.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfs.c)
     target_compile_features(bootloader_ntfs_hostile PRIVATE c_std_11)
     target_compile_definitions(bootloader_ntfs_hostile PRIVATE _DEFAULT_SOURCE)
