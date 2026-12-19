@@ -1,27 +1,12 @@
-#!/usr/bin/env python3
-# PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     The global lock handler finds its pending lock when the SCI arrives as the lock event is enabled
-# COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
-import argparse
-import pathlib
-import re
-import subprocess
-import sys
-import tempfile
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The global lock handler finds its pending lock when the SCI arrives as the lock event is enabled
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 
-parser = argparse.ArgumentParser()
-parser.add_argument('--root', required=True)
-parser.add_argument('--cc', required=True)
-args = parser.parse_args()
-source = (pathlib.Path(args.root) / 'drivers/bus/acpi/acpica/events/evglock.c').read_text()
-function = re.search(r'(?ms)^ACPI_STATUS\nAcpiEvInitGlobalLockHandler \(\n    void\)\n\{.*?^\}\n', source)
-if not function:
-    raise RuntimeError('AcpiEvInitGlobalLockHandler not found in evglock.c')
-
-fixture = r'''
 #include <stdio.h>
-#include <stdlib.h>
+
 #define __LIBERNT__ 1
 #define TRUE 1
 #define FALSE 0
@@ -35,7 +20,7 @@ fixture = r'''
 #define ACPI_FUNCTION_TRACE(Name)
 #define return_ACPI_STATUS(Status) return (Status)
 #define ACPI_ERROR(Arguments)
-#define CHECK(x) do { if (!(x)) { printf("%s: %d: %s failed\n", Case, __LINE__, #x); exit(1); } } while (0)
+
 typedef unsigned int UINT32;
 typedef UINT32 ACPI_STATUS;
 typedef unsigned char BOOLEAN;
@@ -47,6 +32,7 @@ static ACPI_SPINLOCK AcpiGbl_GlobalLockPendingLock;
 static int LockStorage, Created, Deleted, Events, EventsWithoutLock, EventPending, Installs;
 static ACPI_STATUS InstallResult, CreateResult;
 static const char *Case;
+static int Checks, Failures;
 
 static ACPI_STATUS AcpiOsCreateLock(ACPI_SPINLOCK *Lock)
 {
@@ -56,7 +42,12 @@ static ACPI_STATUS AcpiOsCreateLock(ACPI_SPINLOCK *Lock)
     Created++;
     return AE_OK;
 }
-__attribute__((unused)) static void AcpiOsDeleteLock(ACPI_SPINLOCK Lock) { if (Lock == &LockStorage) Deleted++; }
+
+static void AcpiOsDeleteLock(ACPI_SPINLOCK Lock)
+{
+    if (Lock == &LockStorage)
+        Deleted++;
+}
 
 static UINT32 AcpiEvGlobalLockHandler(void *Context)
 {
@@ -67,7 +58,6 @@ static UINT32 AcpiEvGlobalLockHandler(void *Context)
     return ACPI_INTERRUPT_HANDLED;
 }
 
-/* Firmware that left GBL_STS set raises the SCI as soon as GBL_EN is set */
 static ACPI_STATUS AcpiInstallFixedEventHandler(UINT32 Event, ACPI_EVENT_HANDLER Handler, void *Context)
 {
     (void)Event;
@@ -77,7 +67,18 @@ static ACPI_STATUS AcpiInstallFixedEventHandler(UINT32 Event, ACPI_EVENT_HANDLER
     return InstallResult;
 }
 
-@FUNCTION@
+#include "global_lock_code.h"
+
+#define CHECK(x) Check((x), #x, __LINE__)
+
+static void Check(int Passed, const char *What, int Line)
+{
+    Checks++;
+    if (Passed)
+        return;
+    Failures++;
+    printf("FAIL %s: %d: %s\n", Case, Line, What);
+}
 
 static ACPI_STATUS Run(const char *Name, ACPI_STATUS Result, int Pending, ACPI_STATUS Create)
 {
@@ -109,7 +110,8 @@ int main(void)
     Status = Run("no pending event", AE_OK, 0, AE_OK);
     CHECK(Status == AE_OK);
     CHECK(Events == 0);
-    CHECK(Created == 1 && Deleted == 0);
+    CHECK(Created == 1);
+    CHECK(Deleted == 0);
     CHECK(AcpiGbl_GlobalLockPendingLock == &LockStorage);
     CHECK(AcpiGbl_GlobalLockPresent);
 
@@ -132,17 +134,11 @@ int main(void)
     CHECK(Status == AE_ERROR);
     CHECK(Installs == 1);
     CHECK(Events == 0);
-    CHECK(Created == 1 && Deleted == 1);
+    CHECK(Created == 1);
+    CHECK(Deleted == 1);
     CHECK(AcpiGbl_GlobalLockPendingLock == NULL);
     CHECK(!AcpiGbl_GlobalLockPresent);
 
-    puts("global lock early SCI: ok");
-    return 0;
+    printf("%d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
 }
-'''.replace('@FUNCTION@', function.group(0))
-
-with tempfile.TemporaryDirectory() as directory:
-    path = pathlib.Path(directory)
-    (path / 'test.c').write_text(fixture)
-    subprocess.run([args.cc, '-std=c99', '-Wall', '-Werror', '-o', str(path / 'test'), str(path / 'test.c')], check=True)
-    sys.exit(subprocess.run([str(path / 'test')]).returncode)
