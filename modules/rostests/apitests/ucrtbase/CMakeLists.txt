@@ -253,6 +253,7 @@ list(APPEND SOURCE
     _mbtowc_l.c
     asctime_s.c
     strtof_hex.c
+    scanf_boundary.c
     _ismbbalnum_l.c
     wcstoull_range.c
     wcsrchr.c
