@@ -32,6 +32,7 @@
 #define W32K_TAG_CLASS 'cK3W'
 #define W32K_TAG_QUEUE 'qK3W'
 #define W32K_TAG_MESSAGE 'mK3W'
+#define W32K_TAG_INPUT_MESSAGE 'mI3W'
 #define W32K_TAG_TEXT 'xK3W'
 #define W32K_TAG_TIMER 'iK3W'
 #define W32K_TAG_CALLBACK 'bK3W'
@@ -176,6 +177,15 @@ typedef struct _W32K_POSTED_MESSAGE
     LPARAM ExtraInfo;
 } W32K_POSTED_MESSAGE, *PW32K_POSTED_MESSAGE;
 
+typedef struct _W32K_INPUT_MESSAGE
+{
+    LIST_ENTRY Link;
+    PW32K_THREAD Thread;
+    MSG Message;
+    LPARAM ExtraInfo;
+    WCHAR Packet;
+} W32K_INPUT_MESSAGE, *PW32K_INPUT_MESSAGE;
+
 typedef enum _W32K_SENT_KIND
 {
     W32kSentSync,
@@ -251,6 +261,7 @@ struct _W32K_QUEUE
     DWORD MessageTime;
     DWORD MessagePos;
     LPARAM MessageExtra;
+    WCHAR PacketChar;
 };
 
 typedef struct _W32K_FULL_DESKTOP
@@ -414,6 +425,9 @@ BOOLEAN W32kPostMessage(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window, _In_ UINT 
 VOID W32kWakeQueue(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
 VOID W32kClearQueueBits(_Inout_ PW32K_QUEUE Queue, _In_ ULONG Bits);
 VOID W32kRemoveWindowMessages(_In_ PW32K_WINDOW Window);
+BOOLEAN W32kHasInputMessages(_In_ PW32K_QUEUE Queue);
+VOID W32kRemoveInputMessages(_In_ PW32K_QUEUE Queue, _In_opt_ HWND Window);
+BOOLEAN W32kTranslatePacket(_In_ const MSG *Message);
 BOOLEAN W32kIsPointerMessage(_In_ UINT Message, _In_ WPARAM WParam);
 ULONGLONG W32kGetTickCount64(VOID);
 ULONG W32kSnapshotTopLevel(_In_ PW32K_DESKTOP Desktop, _Out_ HWND **Handles);

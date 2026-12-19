@@ -241,6 +241,8 @@ W32kRefreshQueueBits(
     }
     if (Queue->PaintCount == 0)
         Queue->WakeBits &= ~QS_PAINT;
+    if (!W32kHasInputMessages(Queue))
+        Queue->WakeBits &= ~QS_KEY;
 }
 
 static
@@ -855,6 +857,7 @@ W32kRemoveWindowMessages(
     if (Queue == NULL)
         return;
 
+    W32kRemoveInputMessages(Queue, Handle);
     for (Entry = Queue->Posted.Flink; Entry != &Queue->Posted; Entry = Next)
     {
         Next = Entry->Flink;
@@ -987,6 +990,8 @@ W32kDestroyQueue(
         Posted = CONTAINING_RECORD(RemoveHeadList(&Queue->Posted), W32K_POSTED_MESSAGE, Link);
         ExFreePoolWithTag(Posted, W32K_TAG_MESSAGE);
     }
+    W32kRemoveInputMessages(Queue, NULL);
+    ASSERT(!W32kHasInputMessages(Queue));
     while (!IsListEmpty(&Queue->Timers))
     {
         Timer = CONTAINING_RECORD(RemoveHeadList(&Queue->Timers), W32K_TIMER, Link);
@@ -1058,6 +1063,44 @@ W32kPeekPosted(
         {
             RemoveEntryList(Entry);
             ExFreePoolWithTag(Posted, W32K_TAG_MESSAGE);
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static
+BOOLEAN
+W32kPeekInput(
+    _Inout_ PW32K_QUEUE Queue,
+    _In_ PW32K_MESSAGE_FILTER Filter,
+    _Out_ PMSG Message)
+{
+    PW32K_INPUT_QUEUE Input = Queue->Input;
+    PW32K_INPUT_MESSAGE Entry;
+    PLIST_ENTRY Link;
+
+    ASSERT(W32kIsUserLockedExclusive());
+    ASSERT(Input != NULL);
+
+    for (Link = Input->Messages.Flink; Link != &Input->Messages; Link = Link->Flink)
+    {
+        Entry = CONTAINING_RECORD(Link, W32K_INPUT_MESSAGE, Link);
+        if (Entry->Thread != Queue->Thread)
+            continue;
+        if (!W32kMessageInRange(Entry->Message.message, Filter) ||
+            !W32kWindowMatchesFilter(Entry->Message.hwnd, Filter))
+            continue;
+
+        *Message = Entry->Message;
+        Queue->MessageExtra = Entry->ExtraInfo;
+        if (Filter->Flags & PM_REMOVE)
+        {
+            RemoveEntryList(Link);
+            W32kUpdateKeyStateForMessage(Input, Entry->Message.message, Entry->Message.wParam, Entry->Message.lParam);
+            if (Entry->Message.wParam == VK_PACKET)
+                Queue->PacketChar = Entry->Packet;
+            ExFreePoolWithTag(Entry, W32K_TAG_INPUT_MESSAGE);
         }
         return TRUE;
     }
@@ -1165,7 +1208,14 @@ W32kPeekMessageLocked(
         return TRUE;
     }
 
-    /* TODO: hardware input messages from the input manager (phase 4) */
+    if ((Types & QS_KEY) && W32kPeekInput(Queue, Filter, Message))
+    {
+        Queue->MessageTime = Message->time;
+        Queue->MessagePos = MAKELONG(Message->pt.x, Message->pt.y);
+        W32kRefreshQueueBits(Queue);
+        return TRUE;
+    }
+    /* TODO: mouse input messages (QS_MOUSEMOVE, QS_MOUSEBUTTON) and raw input */
 
     if ((Types & QS_PAINT) && W32kPeekPaint(Queue, Filter, Message))
     {
@@ -1956,6 +2006,7 @@ NtUserTranslateMessage(
 {
     MSG Message;
     NTSTATUS Status = STATUS_SUCCESS;
+    BOOLEAN Posted;
 
     PAGED_CODE();
     UNREFERENCED_PARAMETER(Flags);
@@ -1976,10 +2027,18 @@ NtUserTranslateMessage(
     switch (Message.message)
     {
         case WM_KEYDOWN:
-        case WM_KEYUP:
         case WM_SYSKEYDOWN:
+            if (Message.wParam == VK_PACKET)
+            {
+                W32kEnterUserExclusive();
+                Posted = W32kTranslatePacket(&Message);
+                W32kLeaveUser();
+                return Posted;
+            }
+            /* TODO: WM_CHAR, WM_DEADCHAR and their system forms from the keyboard layout */
+            return TRUE;
+        case WM_KEYUP:
         case WM_SYSKEYUP:
-            /* TODO: WM_CHAR, WM_DEADCHAR and their system forms from the keyboard layout (phase 4) */
             return TRUE;
         default:
             return FALSE;

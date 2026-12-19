@@ -190,3 +190,8 @@
 @ stdcall NtUserGetThreadState(long)
 @ stdcall NtUserGetGUIThreadInfo(long ptr)
 @ stdcall NtUserConsoleControl(long ptr long)
+@ stdcall NtUserSendInput(long ptr long)
+@ stdcall NtUserGetKeyState(long)
+@ stdcall NtUserGetAsyncKeyState(long)
+@ stdcall NtUserGetKeyboardState(ptr)
+@ stdcall NtUserSetKeyboardState(ptr)
