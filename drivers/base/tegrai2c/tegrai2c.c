@@ -486,6 +486,9 @@ TegraI2cRunSequence(
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("TEGRAI2C: %I64x address 0x%x transfer failed 0x%08lx\n", I2c->PhysicalBase, Context->Address, Status);
+        ASSERT(I2c->Speed != 0);
+        /* The NACK interrupt comes before the controller has sent the STOP condition */
+        KeStallExecutionProcessor((2 * 1000000 + I2c->Speed - 1) / I2c->Speed);
         TegraI2cResetController(I2c);
     }
     WdfRequestSetInformation((WDFREQUEST)Request, NT_SUCCESS(Status) ? Transferred : 0);
