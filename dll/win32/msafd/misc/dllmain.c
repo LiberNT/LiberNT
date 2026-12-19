@@ -87,6 +87,8 @@ WSPSocket(int AddressFamily,
     TRACE("Creating Socket, getting TDI Name - AddressFamily (%d)  SocketType (%d)  Protocol (%d).\n",
         AddressFamily, SocketType, Protocol);
 
+    RtlInitUnicodeString(&TransportName, NULL);
+
     if (lpProtocolInfo && lpProtocolInfo->dwServiceFlags3 != 0 && lpProtocolInfo->dwServiceFlags4 != 0)
     {
         /* Duplpicating socket from different process */
@@ -461,6 +463,9 @@ WSPSocket(int AddressFamily,
                           NULL);
 ok:
 
+    if (TransportName.Buffer)
+        HeapFree(GetProcessHeap(), 0, TransportName.Buffer);
+
     /* Save in Process Sockets List */
     EnterCriticalSection(&SocketListLock);
     Socket->NextSocket = SocketListHead;
@@ -480,6 +485,9 @@ ok:
 
 error:
     TRACE("Ending %x\n", Status);
+
+    if (TransportName.Buffer)
+        HeapFree(GetProcessHeap(), 0, TransportName.Buffer);
 
     if( SharedData )
     {
