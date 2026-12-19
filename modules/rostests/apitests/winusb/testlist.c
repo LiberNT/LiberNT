@@ -15,6 +15,7 @@ extern void func_Control(void);
 extern void func_Stall(void);
 extern void func_Settings(void);
 extern void func_Cancel(void);
+extern void func_ShortQueueSplit(void);
 
 const struct test winetest_testlist[] =
 {
@@ -32,5 +33,6 @@ const struct test winetest_testlist[] =
     { "Stall", func_Stall },
     { "Settings", func_Settings },
     { "Cancel", func_Cancel },
+    { "ShortQueueSplit", func_ShortQueueSplit },
     { 0, 0 }
 };
