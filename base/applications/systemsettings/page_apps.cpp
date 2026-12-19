@@ -6,10 +6,9 @@
  */
 
 #include "settings.h"
+#include "appwatch.h"
 #include <algorithm>
 
-#define CURRENT_VERSION_KEY L"Software\\Microsoft\\Windows\\CurrentVersion"
-#define UNINSTALL_KEY CURRENT_VERSION_KEY L"\\Uninstall"
 #define RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 #define APPROVED_RUN_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run"
 #define APPROVED_FOLDER_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\StartupFolder"
@@ -23,33 +22,6 @@ static const struct
     { HKEY_LOCAL_MACHINE, KEY_WOW64_32KEY },
     { HKEY_CURRENT_USER, 0 }
 };
-
-static HKEY
-WatchApps(HKEY root, REGSAM view, HANDLE event)
-{
-    HKEY key, parent;
-    REGSAM access = KEY_NOTIFY | view;
-    LSTATUS status = RegOpenKeyExW(root, UNINSTALL_KEY, 0, access, &key);
-
-    if (status == ERROR_FILE_NOT_FOUND)
-    {
-        if (RegOpenKeyExW(root, CURRENT_VERSION_KEY, 0, access, &parent) != ERROR_SUCCESS)
-            return NULL;
-        if (RegNotifyChangeKeyValue(parent, FALSE, REG_NOTIFY_CHANGE_NAME, event, TRUE) == ERROR_SUCCESS)
-        {
-            status = RegOpenKeyExW(root, UNINSTALL_KEY, 0, access, &key);
-            if (status == ERROR_FILE_NOT_FOUND)
-                return parent;
-        }
-        RegCloseKey(parent);
-    }
-    if (status != ERROR_SUCCESS)
-        return NULL;
-    if (RegNotifyChangeKeyValue(key, TRUE, REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET, event, TRUE) == ERROR_SUCCESS)
-        return key;
-    RegCloseKey(key);
-    return NULL;
-}
 
 void
 InstalledAppsWatch::Reset(bool active)

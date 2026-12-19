@@ -181,3 +181,74 @@ cleanup:
         CloseHandle(Info.hProcess);
     }
 }
+
+static HKEY TestRoot;
+static LSTATUS DeleteStatus, NotifyStatus;
+
+static LSTATUS WINAPI
+DeleteBeforeNotify(HKEY Key, BOOL Subtree, DWORD Filter, HANDLE Event, BOOL Async)
+{
+    if (!Subtree)
+        return RegNotifyChangeKeyValue(Key, Subtree, Filter, Event, Async);
+
+    DeleteStatus = RegDeleteKeyW(TestRoot, UNINSTALL);
+    NotifyStatus = RegNotifyChangeKeyValue(Key, Subtree, Filter, Event, Async);
+    return NotifyStatus;
+}
+
+#define RegNotifyChangeKeyValue DeleteBeforeNotify
+#include "appwatch.h"
+#undef RegNotifyChangeKeyValue
+
+START_TEST(AppWatch)
+{
+    WCHAR Path[96];
+    DWORD Disposition;
+    HKEY Key, Watch;
+    HANDLE Event;
+    LSTATUS Status;
+
+    wsprintfW(Path, L"Software\\LiberNTAppWatch%lu", GetCurrentProcessId());
+    Status = RegCreateKeyExW(HKEY_CURRENT_USER, Path, 0, NULL, 0, KEY_ALL_ACCESS, NULL, &TestRoot, &Disposition);
+    ok(Status == ERROR_SUCCESS, "Creating test root returned %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        return;
+    ok(Disposition == REG_CREATED_NEW_KEY, "Test root already exists\n");
+    if (Disposition != REG_CREATED_NEW_KEY)
+    {
+        RegCloseKey(TestRoot);
+        return;
+    }
+
+    Event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    ok(Event != NULL, "CreateEvent failed, error %lu\n", GetLastError());
+    if (!Event)
+        goto Cleanup;
+    Status = RegCreateKeyExW(TestRoot, UNINSTALL, 0, NULL, 0, KEY_READ, NULL, &Key, NULL);
+    ok(Status == ERROR_SUCCESS, "Creating child returned %ld\n", Status);
+    if (Status != ERROR_SUCCESS)
+        goto Cleanup;
+    RegCloseKey(Key);
+
+    Watch = WatchApps(TestRoot, 0, Event);
+    ok(DeleteStatus == ERROR_SUCCESS, "Deleting child returned %ld\n", DeleteStatus);
+    ok(NotifyStatus == ERROR_KEY_DELETED, "Notification on deleted key returned %ld\n", NotifyStatus);
+    ok(Watch != NULL, "No watch left after deletion\n");
+    ok(WaitForSingleObject(Event, 0) == WAIT_TIMEOUT, "Event already signaled\n");
+    Status = RegCreateKeyExW(TestRoot, UNINSTALL, 0, NULL, 0, KEY_READ, NULL, &Key, NULL);
+    ok(Status == ERROR_SUCCESS, "Recreating child returned %ld\n", Status);
+    if (Status == ERROR_SUCCESS)
+    {
+        RegCloseKey(Key);
+        ok(WaitForSingleObject(Event, 0) == WAIT_OBJECT_0, "Missed replacement key\n");
+    }
+    if (Watch)
+        RegCloseKey(Watch);
+
+Cleanup:
+    if (Event)
+        CloseHandle(Event);
+    RegCloseKey(TestRoot);
+    Status = RegDeleteTreeW(HKEY_CURRENT_USER, Path);
+    ok(Status == ERROR_SUCCESS, "Removing test root returned %ld\n", Status);
+}
