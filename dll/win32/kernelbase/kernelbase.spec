@@ -561,6 +561,7 @@
 @ stdcall GetSidLengthRequired(long)
 @ stdcall GetSidSubAuthority(ptr long)
 @ stdcall GetSidSubAuthorityCount(ptr)
+@ stdcall GetStagedPackagePathByFullName(wstr ptr wstr)
 @ stdcall -thunk GetStartupInfoW(ptr) kernel32.GetStartupInfoW
 @ stdcall GetStdHandle(long)
 @ stdcall GetStringScripts(long wstr long ptr long)
