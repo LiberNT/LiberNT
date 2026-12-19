@@ -23,6 +23,7 @@ extern void func_DssSessionKeys(void);
 extern void func_DuplicateTokenEx(void);
 extern void func_EnableTraceEx(void);
 extern void func_EnumerateTraceGuidsEx(void);
+extern void func_EventLogDefaults(void);
 extern void func_eventlog_supp(void);
 extern void func_Hash(void);
 extern void func_HKEY_CLASSES_ROOT(void);
@@ -144,6 +145,7 @@ const struct test winetest_testlist[] =
     { "DuplicateTokenEx", func_DuplicateTokenEx },
     { "EnableTraceEx", func_EnableTraceEx },
     { "EnumerateTraceGuidsEx", func_EnumerateTraceGuidsEx },
+    { "EventLogDefaults", func_EventLogDefaults },
     { "eventlog_supp", func_eventlog_supp },
     { "Hash", func_Hash },
     { "HKEY_CLASSES_ROOT", func_HKEY_CLASSES_ROOT },
