@@ -23,6 +23,7 @@ static FAKE_TIMER Timers[FAKE_TIMERS];
 static ULONGLONG InterruptMs;
 static ULONGLONG WallStartMs;
 static UINT_PTR FailTimerId = (UINT_PTR)-1;
+static BOOL WindowVisible;
 
 static ULONGLONG WallMs(void)
 {
@@ -93,7 +94,37 @@ extern "C" BOOL WINAPI GetClientRect(HWND Window, LPRECT Rect)
 extern "C" BOOL WINAPI IsWindowVisible(HWND Window)
 {
     (void)Window;
-    return FALSE;
+    return WindowVisible;
+}
+
+extern "C" BOOL WINAPI ShowWindow(HWND Window, int Command)
+{
+    BOOL WasVisible = WindowVisible;
+
+    (void)Window;
+    WindowVisible = (Command != SW_HIDE);
+    return WasVisible;
+}
+
+extern "C" HWND WINAPI GetParent(HWND Window)
+{
+    (void)Window;
+    return NULL;
+}
+
+extern "C" LRESULT WINAPI SendMessageW(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    (void)Window;
+    (void)Message;
+    (void)wParam;
+    (void)lParam;
+    return 0;
+}
+
+extern "C" DWORD WINAPI SHRestricted(RESTRICTIONS Restriction)
+{
+    (void)Restriction;
+    return 0;
 }
 
 extern "C" UINT_PTR WINAPI SetTimer(HWND Window, UINT_PTR Id, UINT Elapse, TIMERPROC Function)
@@ -232,6 +263,44 @@ static void CheckTimerFailure(void)
     CHECK(Clock.IsTimerEnabled);
 }
 
+static void CheckQueuedTickWhileHidden(void)
+{
+    CComObject<CTrayClockWnd> ClockObject;
+    CTrayClockWnd &Clock = ClockObject;
+    TaskbarSettings Settings;
+    BOOL Handled = TRUE;
+    UINT Armed = 0;
+
+    ZeroMemory(Timers, sizeof(Timers));
+    InterruptMs = 0;
+    WallStartMs = 12 * 3600000ULL;
+    g_TaskbarSettings.bShowSeconds = FALSE;
+    g_TaskbarSettings.sr.HideClock = FALSE;
+    Clock.m_hWnd = (HWND)1;
+    Clock.IsTimerEnabled = SetTimer(Clock.m_hWnd, ID_TRAYCLOCK_TIMER, 60000, NULL) != 0;
+    CHECK(Clock.IsTimerEnabled);
+
+    WindowVisible = TRUE;
+    Settings = g_TaskbarSettings;
+    Settings.sr.HideClock = TRUE;
+    Clock.OnTaskbarSettingsChanged(0, 0, (LPARAM)&Settings, Handled);
+    CHECK(!WindowVisible);
+    CHECK(!Clock.IsTimerEnabled);
+    CHECK(!Clock.IsInitTimerEnabled);
+
+    /* KillTimer leaves a tick that was already posted in the queue. */
+    InterruptMs = 60000;
+    Clock.OnTimer(WM_TIMER, ID_TRAYCLOCK_TIMER, 0, Handled);
+    for (const FAKE_TIMER &Timer : Timers)
+        Armed += Timer.Armed;
+    CHECK(Armed == 0);
+    CHECK(!Clock.IsTimerEnabled);
+    CHECK(!Clock.IsInitTimerEnabled);
+
+    g_TaskbarSettings.sr.HideClock = FALSE;
+    WindowVisible = FALSE;
+}
+
 static void RunMinutes(BOOL ShowSeconds)
 {
     CComObject<CTrayClockWnd> ClockObject;
@@ -268,6 +337,7 @@ int main()
     RunMinutes(FALSE);
     RunMinutes(TRUE);
     CheckTimerFailure();
+    CheckQueuedTickWhileHidden();
     printf("%u checks, %u failures\n", Checks, Failures);
     return Failures != 0;
 }

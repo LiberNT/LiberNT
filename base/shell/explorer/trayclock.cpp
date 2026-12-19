@@ -905,7 +905,9 @@ LRESULT CTrayClockWnd::OnTimer(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bH
     {
     case ID_TRAYCLOCK_TIMER:
     case ID_TRAYCLOCK_TIMER_INIT:
-        CalibrateTimer();
+        /* A tick posted before the hidden clock killed its timer must not arm it again */
+        if (!GetHideClock())
+            CalibrateTimer();
         break;
     }
     return TRUE;
