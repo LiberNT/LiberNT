@@ -477,41 +477,95 @@ RefreshPolicyEx(IN BOOL bMachine,
     }
 }
 
+typedef struct _GP_SECTION
+{
+    HANDLE Mutex;
+    HANDLE Entered;
+    HANDLE Leave;
+    HANDLE Owner;
+    DWORD Wait;
+} GP_SECTION, *PGP_SECTION;
+
+/* TODO: the Group Policy service holds the section; an owner thread per entry stands in for it */
+static
+DWORD
+WINAPI
+CriticalPolicySectionOwner(LPVOID Parameter)
+{
+    PGP_SECTION Section = Parameter;
+    DWORD Wait;
+
+    ASSERT(Section->Mutex != NULL);
+    ASSERT(Section->Entered != NULL);
+    ASSERT(Section->Leave != NULL);
+    Wait = WaitForSingleObject(Section->Mutex, 600000);
+    Section->Wait = Wait;
+    SetEvent(Section->Entered);
+    if (Wait != WAIT_OBJECT_0 && Wait != WAIT_ABANDONED)
+        return 0;
+
+    WaitForSingleObject(Section->Leave, INFINITE);
+    ReleaseMutex(Section->Mutex);
+    return 0;
+}
+
+static
+VOID
+FreeCriticalPolicySection(PGP_SECTION Section)
+{
+    if (Section->Owner != NULL)
+    {
+        SetEvent(Section->Leave);
+        WaitForSingleObject(Section->Owner, INFINITE);
+        CloseHandle(Section->Owner);
+    }
+    if (Section->Leave != NULL)
+        CloseHandle(Section->Leave);
+    if (Section->Entered != NULL)
+        CloseHandle(Section->Entered);
+    if (Section->Mutex != NULL)
+        CloseHandle(Section->Mutex);
+    LocalFree(Section);
+}
+
 HANDLE
 WINAPI
 EnterCriticalPolicySection(IN BOOL bMachine)
 {
     SECURITY_ATTRIBUTES SecurityAttributes;
     PSECURITY_DESCRIPTOR lpSecurityDescriptor;
-    HANDLE hSection;
+    PGP_SECTION Section;
+    DWORD Error;
 
-    /* create or open the mutex */
+    Section = LocalAlloc(LPTR, sizeof(*Section));
+    if (Section == NULL)
+        return NULL;
+
     lpSecurityDescriptor = CreateDefaultSecurityDescriptor();
     if (lpSecurityDescriptor != NULL)
     {
         SecurityAttributes.nLength = sizeof(SECURITY_ATTRIBUTES);
         SecurityAttributes.lpSecurityDescriptor = lpSecurityDescriptor;
         SecurityAttributes.bInheritHandle = FALSE;
-
-        hSection = CreateMutexW(&SecurityAttributes,
-                                FALSE,
-                                (bMachine ? szMachineGPMutex : szLocalGPMutex));
-
+        Section->Mutex = CreateMutexW(&SecurityAttributes, FALSE, (bMachine ? szMachineGPMutex : szLocalGPMutex));
         LocalFree((HLOCAL)lpSecurityDescriptor);
-
-        if (hSection != NULL)
-        {
-            /* wait up to 10 minutes */
-            if (WaitForSingleObject(hSection,
-                                    600000) != WAIT_FAILED)
-            {
-                return hSection;
-            }
-
-            CloseHandle(hSection);
-        }
+    }
+    if (Section->Mutex != NULL)
+        Section->Entered = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (Section->Entered != NULL)
+        Section->Leave = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (Section->Leave != NULL)
+        Section->Owner = CreateThread(NULL, 0, CriticalPolicySectionOwner, Section, 0, NULL);
+    if (Section->Owner != NULL && WaitForSingleObject(Section->Entered, INFINITE) == WAIT_OBJECT_0 &&
+        Section->Wait != WAIT_FAILED)
+    {
+        /* A wait that timed out still returns a section, which leaving accepts */
+        return (HANDLE)Section;
     }
 
+    Error = GetLastError();
+    FreeCriticalPolicySection(Section);
+    SetLastError(Error);
     return NULL;
 }
 
@@ -519,18 +573,14 @@ BOOL
 WINAPI
 LeaveCriticalPolicySection(IN HANDLE hSection)
 {
-    BOOL Ret;
-
     if (hSection == NULL)
     {
         SetLastError(ERROR_INVALID_PARAMETER);
         return FALSE;
     }
 
-    Ret = ReleaseMutex(hSection);
-    CloseHandle(hSection);
-
-    return Ret;
+    FreeCriticalPolicySection((PGP_SECTION)hSection);
+    return TRUE;
 }
 
 BOOL
