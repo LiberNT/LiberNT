@@ -85,6 +85,11 @@ START_TEST(context_state)
 
     hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_WARP, NULL, 0, Levels, ARRAYSIZE(Levels), D3D11_SDK_VERSION,
                            &Device, &Level, NULL);
+    if (hr == DXGI_ERROR_UNSUPPORTED)
+    {
+        skip("no WARP device on this build\n");
+        return;
+    }
     ok(hr == S_OK, "D3D11CreateDevice returned %#lx\n", hr);
     if (FAILED(hr))
         return;
