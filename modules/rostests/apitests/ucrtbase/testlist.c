@@ -48,6 +48,16 @@ extern void func_math_edge(void);
 extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
+extern void func_mbstring_context_class(void);
+extern void func_mbstring_context_class_child(void);
+extern void func_mbstring_direct(void);
+extern void func_mbstring_direct_child(void);
+extern void func_mbstring_direct_ops(void);
+extern void func_mbstring_direct_ops_child(void);
+extern void func_mbstring_locale_search(void);
+extern void func_mbstring_locale_search_child(void);
+extern void func_mbstring_span_dup(void);
+extern void func_mbstring_span_dup_child(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -77,6 +87,8 @@ extern void func_mbstring_plainbyteclass(void);
 extern void func_mbstring_stringtype(void);
 
 
+extern void func_mbstring_plainjis(void);
+extern void func_mbstring_plainjis_child(void);
 extern void func_mbstring_plainkanaconv(void);
 extern void func_mbstring_jisconv(void);
 extern void func_mbstring_kanaconv(void);
@@ -398,6 +410,16 @@ const struct test winetest_testlist[] =
     { "startup_command_line", func_startup_command_line },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
+    { "mbstring_context_class", func_mbstring_context_class },
+    { "mbstring_context_class_child", func_mbstring_context_class_child },
+    { "mbstring_direct", func_mbstring_direct },
+    { "mbstring_direct_child", func_mbstring_direct_child },
+    { "mbstring_direct_ops", func_mbstring_direct_ops },
+    { "mbstring_direct_ops_child", func_mbstring_direct_ops_child },
+    { "mbstring_locale_search", func_mbstring_locale_search },
+    { "mbstring_locale_search_child", func_mbstring_locale_search_child },
+    { "mbstring_span_dup", func_mbstring_span_dup },
+    { "mbstring_span_dup_child", func_mbstring_span_dup_child },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
@@ -427,6 +449,8 @@ const struct test winetest_testlist[] =
     { "mbstring_stringtype", func_mbstring_stringtype },
 
 
+    { "mbstring_plainjis", func_mbstring_plainjis },
+    { "mbstring_plainjis_child", func_mbstring_plainjis_child },
     { "mbstring_plainkanaconv", func_mbstring_plainkanaconv },
     { "mbstring_jisconv", func_mbstring_jisconv },
     { "mbstring_kanaconv", func_mbstring_kanaconv },

@@ -25,6 +25,11 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    mbstring_context_class.c
+    mbstring_direct.c
+    mbstring_direct_ops.c
+    mbstring_locale_search.c
+    mbstring_span_dup.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
@@ -48,6 +53,7 @@ list(APPEND SOURCE
     mbstring_mbctype.c
     mbstring_plainbyteclass.c
     mbstring_stringtype.c
+    mbstring_plainjis.c
     mbstring_plainkanaconv.c
     mbstring_jisconv.c
     mbstring_kanaconv.c
