@@ -39,6 +39,7 @@
 #include <objbase.h>
 #include <initguid.h>
 #include <mmdeviceapi.h>
+#include <functiondiscoverykeys_devpkey.h>
 
 typedef HRESULT(WINAPI *PFN_LOAD)(PCWSTR, HLNTCOLORS *);
 typedef VOID(WINAPI *PFN_CLOSE)(HLNTCOLORS);
@@ -8313,6 +8314,115 @@ TestDockControlCenterOutputs(HWND Flyout, LONG Width, LONG Height, LONG SoundTop
         CoUninitialize();
 }
 
+static ULONG *
+PrintFlyoutStrip(HWND Flyout, LONG Left, LONG Top, LONG Cx, LONG Cy)
+{
+    RECT Client;
+    HBITMAP Bitmap;
+    ULONG *Bits, *Strip;
+
+    UpdateWindow(Flyout);
+    GetClientRect(Flyout, &Client);
+    Bits = PrintLauncher(Flyout, &Client, &Bitmap);
+    Strip = Bits ? (ULONG *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)Cx * (SIZE_T)Cy * sizeof(ULONG)) : NULL;
+    for (LONG Y = 0; Strip && Y < Cy; Y++)
+    {
+        for (LONG X = 0; X < Cx; X++)
+            Strip[Y * Cx + X] = Bits[(Top + Y) * Client.right + Left + X] & 0xFFFFFF;
+    }
+    if (Bitmap)
+        DeleteObject(Bitmap);
+    return Strip;
+}
+
+static VOID
+ChooseControlCenterOutput(HWND Flyout, LONG Width, LONG SoundTop, UINT Index, UINT Dpi)
+{
+    ClickClient(Flyout, Width - MulDiv(12 + 12 + 8, Dpi, 96), SoundTop + MulDiv(10 + 9, Dpi, 96));
+    ClickClient(Flyout, Width / 2,
+                SoundTop + MulDiv(74, Dpi, 96) + (LONG)Index * MulDiv(36, Dpi, 96) + MulDiv(18, Dpi, 96));
+}
+
+static VOID
+TestDockControlCenterLongOutputName(HWND Flyout, LONG Width, LONG SoundTop, UINT Dpi)
+{
+    static WCHAR LongName[] = L"Digital Audio Output With A Deliberately Long Endpoint Description";
+    IMMDeviceEnumerator *Enumerator = NULL;
+    IMMDeviceCollection *Outputs = NULL;
+    IMMDevice *Device = NULL;
+    IPropertyStore *Store = NULL;
+    PROPVARIANT Saved, Value;
+    WCHAR Default[256];
+    PWSTR Id = NULL;
+    UINT Count = 0, Index;
+    LONG Left = MulDiv(12 + 12, Dpi, 96), Top = SoundTop + MulDiv(10, Dpi, 96);
+    LONG Cx = MulDiv(40, Dpi, 96), Cy = MulDiv(18, Dpi, 96), Changed = 0;
+    ULONG *Before, *After;
+    BOOL bCom = SUCCEEDED(CoInitializeEx(NULL, COINIT_APARTMENTTHREADED));
+
+    PropVariantInit(&Saved);
+    if (FAILED(CoCreateInstance(&CLSID_MMDeviceEnumerator, NULL, CLSCTX_INPROC_SERVER, &IID_IMMDeviceEnumerator,
+                                (void **)&Enumerator)) ||
+        !GetDefaultOutputId(Enumerator, Default, _countof(Default)) ||
+        FAILED(IMMDeviceEnumerator_EnumAudioEndpoints(Enumerator, eRender, DEVICE_STATE_ACTIVE, &Outputs)) ||
+        FAILED(IMMDeviceCollection_GetCount(Outputs, &Count)) ||
+        FAILED(IMMDeviceEnumerator_GetDevice(Enumerator, Default, &Device)) ||
+        FAILED(IMMDevice_OpenPropertyStore(Device, STGM_READWRITE, &Store)) ||
+        FAILED(Store->lpVtbl->GetValue(Store, &PKEY_Device_DeviceDesc, &Saved)) || Saved.vt != VT_LPWSTR)
+    {
+        skip("No writable audio output description, the output name of the control centre is not checked\n");
+        Count = 0;
+    }
+    for (Index = 0; Index < Count; Index++)
+    {
+        IMMDevice *Item = NULL;
+        BOOL Match = FALSE;
+
+        if (SUCCEEDED(IMMDeviceCollection_Item(Outputs, Index, &Item)) && SUCCEEDED(IMMDevice_GetId(Item, &Id)))
+            Match = !wcscmp(Id, Default);
+        if (Id)
+            CoTaskMemFree(Id);
+        Id = NULL;
+        if (Item)
+            IMMDevice_Release(Item);
+        if (Match)
+            break;
+    }
+    if (Index < Count)
+    {
+        Before = PrintFlyoutStrip(Flyout, Left, Top, Cx, Cy);
+        PropVariantInit(&Value);
+        Value.vt = VT_LPWSTR;
+        Value.pwszVal = LongName;
+        ok(SUCCEEDED(Store->lpVtbl->SetValue(Store, &PKEY_Device_DeviceDesc, &Value)),
+           "The description of the default output could not be changed\n");
+        ChooseControlCenterOutput(Flyout, Width, SoundTop, Index, Dpi);
+        After = PrintFlyoutStrip(Flyout, Left, Top, Cx, Cy);
+        ok(Before && After, "The control centre could not be printed\n");
+        for (LONG i = 0; Before && After && i < Cx * Cy; i++)
+            Changed += Before[i] != After[i];
+        ok(Changed == 0, "The output name \"%ls\" is drawn over the title of the control centre's sound card, %ld of its "
+           "pixels changed\n", LongName, Changed);
+        Store->lpVtbl->SetValue(Store, &PKEY_Device_DeviceDesc, &Saved);
+        ChooseControlCenterOutput(Flyout, Width, SoundTop, Index, Dpi);
+        if (Before)
+            HeapFree(GetProcessHeap(), 0, Before);
+        if (After)
+            HeapFree(GetProcessHeap(), 0, After);
+    }
+    PropVariantClear(&Saved);
+    if (Store)
+        Store->lpVtbl->Release(Store);
+    if (Device)
+        IMMDevice_Release(Device);
+    if (Outputs)
+        IMMDeviceCollection_Release(Outputs);
+    if (Enumerator)
+        IMMDeviceEnumerator_Release(Enumerator);
+    if (bCom)
+        CoUninitialize();
+}
+
 static VOID
 TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
 {
@@ -8368,6 +8478,9 @@ TestTaskbarDockControlCenter(HWND Tray, const MONITORINFO *Monitor, UINT Dpi)
         }
         TestDockControlCenterOutputs(Flyout, Width, Height,
                                      MulDiv(12 + 150 + 8, Dpi, 96) + (Height == Tiles + Display ? Display : 0), Dpi);
+        TestDockControlCenterLongOutputName(Flyout, Width,
+                                            MulDiv(12 + 150 + 8, Dpi, 96) + (Height == Tiles + Display ? Display : 0),
+                                            Dpi);
     }
     SendMessageW(Tray, WM_HOTKEY, 0x20a, MAKELPARAM(MOD_WIN, 'A'));
     if (Session)

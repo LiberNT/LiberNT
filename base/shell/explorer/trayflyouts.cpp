@@ -12293,16 +12293,21 @@ public:
     VOID EzSliderCard(ShellFrame::Canvas &canvas, const RECT &rcCard, const RECT &rcTitle, const RECT &rcSlider,
                       LPCWSTR pszTitle, LPCWSTR pszValue, LPCWSTR pszValueGlyph, int nPercent, LPCWSTR pszGlyph)
     {
-        RECT rcValue = { rcTitle.left, rcTitle.top + Sc(1), rcTitle.right, rcTitle.top + Sc(17) };
+        BOOL bValueGlyph = pszValueGlyph && pszValue[0];
+        SIZE sizeTitle = canvas.MeasureText(pszTitle, m_hFontEzTitle);
+        RECT rcValue = { rcTitle.left + sizeTitle.cx + Sc(12) + (bValueGlyph ? Sc(18) : 0), rcTitle.top + Sc(1),
+                         rcTitle.right, rcTitle.top + Sc(17) };
 
         EzCard(canvas, rcCard, FALSE);
         canvas.Text(pszTitle, rcTitle, m_hFontEzTitle, m_Ez.Text1, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-        canvas.Text(pszValue, rcValue, m_hFont, m_Ez.Text2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        if (pszValueGlyph && pszValue[0])
+        if (rcValue.left < rcValue.right)
+            canvas.Text(pszValue, rcValue, m_hFont, m_Ez.Text2, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        if (bValueGlyph && rcValue.left < rcValue.right)
         {
             SIZE size = canvas.MeasureText(pszValue, m_hFont);
-            RECT rcGlyph = { rcValue.right - size.cx - Sc(4) - Sc(14), rcValue.top + Sc(1),
-                             rcValue.right - size.cx - Sc(4), rcValue.top + Sc(15) };
+            LONG cx = min(size.cx, rcValue.right - rcValue.left);
+            RECT rcGlyph = { rcValue.right - cx - Sc(4) - Sc(14), rcValue.top + Sc(1), rcValue.right - cx - Sc(4),
+                             rcValue.top + Sc(15) };
 
             canvas.Icon(pszValueGlyph, rcGlyph, m_Ez.Text2);
         }
