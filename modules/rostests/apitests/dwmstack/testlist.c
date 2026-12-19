@@ -72,6 +72,7 @@ extern void func_monitor_power(void);
 extern void func_open_transition(void);
 extern void func_maximized_bounds(void);
 extern void func_own_caption_bounds(void);
+extern void func_shadow_edges(void);
 extern void func_prop_damage(void);
 extern void func_pointer_image(void);
 extern void func_glass_tint(void);
@@ -154,6 +155,7 @@ const struct test winetest_testlist[] =
     { "open_transition", func_open_transition },
     { "maximized_bounds", func_maximized_bounds },
     { "own_caption_bounds", func_own_caption_bounds },
+    { "shadow_edges", func_shadow_edges },
     { "prop_damage", func_prop_damage },
     { "pointer_image", func_pointer_image },
     { "glass_tint", func_glass_tint },

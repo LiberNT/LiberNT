@@ -7,6 +7,7 @@
 
 #include <apitest.h>
 #include <windows.h>
+#include <stdlib.h>
 #include <dwmapi.h>
 
 typedef HRESULT (WINAPI *PFN_GET_ATTRIBUTE)(HWND, DWORD, PVOID, DWORD);
@@ -82,4 +83,191 @@ START_TEST(own_caption_bounds)
 
     DestroyWindow(hwnd);
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
+}
+
+#define EDGE_SAMPLES 12
+#define MAX_INSET 32
+
+struct shadow_profile
+{
+    BYTE level[3][MAX_INSET + EDGE_SAMPLES + 2];
+    LONG inset[3];
+};
+
+static BOOL
+CaptureShadow(HWND back, BOOL custom, struct shadow_profile *profile)
+{
+    const WCHAR *name = custom ? L"ShadowCustom" : L"ShadowNative";
+    RECT frame, client, bounds, area;
+    HWND hwnd, content;
+    HDC screen, dc;
+    HBITMAP bitmap, old;
+    DWORD start;
+    MSG msg;
+    BOOL captured = FALSE;
+    LONG i, x, y;
+
+    GetWindowRect(back, &area);
+    hwnd = CreateWindowExW(custom ? WS_EX_NOREDIRECTIONBITMAP : 0, name, L"Shadow edges",
+                           WS_OVERLAPPEDWINDOW, area.left + 96, area.top + 72, 320, 220,
+                           back, NULL, GetModuleHandleW(NULL), NULL);
+    if (!hwnd)
+        return FALSE;
+    SetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+    if (!GetWindowRect(hwnd, &frame) || !GetClientRect(hwnd, &client))
+        goto done;
+    MapWindowPoints(hwnd, NULL, (POINT *)&client, 2);
+    if (custom)
+    {
+        content = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", NULL,
+                                  WS_POPUP | WS_VISIBLE | SS_BLACKRECT, client.left, client.top,
+                                  client.right - client.left, client.bottom - client.top,
+                                  hwnd, NULL, GetModuleHandleW(NULL), NULL);
+        if (!content)
+            goto done;
+        UpdateWindow(content);
+    }
+    UpdateWindow(hwnd);
+    start = GetTickCount();
+    do
+    {
+        while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        Sleep(10);
+    } while (GetTickCount() - start < 700);
+    if (FAILED(DwmFlush()))
+        goto done;
+
+    if (custom)
+    {
+        profile->inset[0] = client.left - frame.left;
+        profile->inset[1] = frame.right - client.right;
+        profile->inset[2] = frame.bottom - client.bottom;
+        if (client.top != frame.top || profile->inset[0] <= 0 || profile->inset[0] > MAX_INSET ||
+            profile->inset[1] != profile->inset[0] || profile->inset[2] != profile->inset[0])
+            goto done;
+        bounds = frame;
+    }
+    else if (FAILED(DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds))))
+        goto done;
+
+    OffsetRect(&bounds, -area.left, -area.top);
+    x = (bounds.left + bounds.right) / 2;
+    y = (bounds.top + bounds.bottom) / 2;
+    screen = GetDC(NULL);
+    if (!screen)
+        goto done;
+    dc = CreateCompatibleDC(screen);
+    bitmap = CreateCompatibleBitmap(screen, 512, 384);
+    if (dc && bitmap)
+    {
+        old = SelectObject(dc, bitmap);
+        if (old && BitBlt(dc, 0, 0, 512, 384, screen, area.left, area.top, SRCCOPY | CAPTUREBLT))
+        {
+            trace("%ls at %d dpi, frame %ld x %ld, client %ld x %ld\n", name, GetDeviceCaps(screen, LOGPIXELSX),
+                  frame.right - frame.left, frame.bottom - frame.top, client.right - client.left,
+                  client.bottom - client.top);
+            captured = GetPixel(dc, 8, 8) == RGB(255, 255, 255) && GetGValue(GetPixel(dc, x, y)) < 160;
+            for (i = 0; i < (LONG)ARRAYSIZE(profile->level[0]); ++i)
+            {
+                profile->level[0][i] = GetGValue(GetPixel(dc, bounds.left - 1 - i, y));
+                profile->level[1][i] = GetGValue(GetPixel(dc, bounds.right + i, y));
+                profile->level[2][i] = GetGValue(GetPixel(dc, x, bounds.bottom + i));
+            }
+        }
+        if (old)
+            SelectObject(dc, old);
+    }
+    if (bitmap)
+        DeleteObject(bitmap);
+    if (dc)
+        DeleteDC(dc);
+    ReleaseDC(NULL, screen);
+done:
+    DestroyWindow(hwnd);
+    return captured;
+}
+
+START_TEST(shadow_edges)
+{
+    static const char *sides[] = { "left", "right", "bottom" };
+    struct shadow_profile native, custom;
+    WNDCLASSW wc = {0};
+    HWND back;
+    UINT edge;
+    BOOL valid;
+
+    if (GetSystemMetrics(SM_CXSCREEN) < 512 || GetSystemMetrics(SM_CYSCREEN) < 384)
+    {
+        skip("The shadow test needs a 512 by 384 desktop\n");
+        return;
+    }
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hbrBackground = GetStockObject(BLACK_BRUSH);
+    wc.lpszClassName = L"ShadowNative";
+    if (!RegisterClassW(&wc))
+    {
+        ok(FALSE, "Cannot register the native control\n");
+        return;
+    }
+    wc.lpfnWndProc = OwnCaptionProc;
+    wc.lpszClassName = L"ShadowCustom";
+    if (!RegisterClassW(&wc))
+    {
+        ok(FALSE, "Cannot register the custom frame\n");
+        goto done;
+    }
+    back = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, L"STATIC", NULL,
+                           WS_POPUP | WS_VISIBLE | SS_WHITERECT, (GetSystemMetrics(SM_CXSCREEN) - 512) / 2,
+                           (GetSystemMetrics(SM_CYSCREEN) - 384) / 2, 512, 384, NULL, NULL, wc.hInstance, NULL);
+    if (!back)
+    {
+        ok(FALSE, "Cannot create the shadow background\n");
+        goto done;
+    }
+    UpdateWindow(back);
+    valid = CaptureShadow(back, FALSE, &native) && CaptureShadow(back, TRUE, &custom);
+    DestroyWindow(back);
+    ok(valid, "Cannot capture the restored windows on a white background\n");
+    if (!valid)
+        goto done;
+
+    for (edge = 0; edge < ARRAYSIZE(sides); ++edge)
+    {
+        LONG inset = custom.inset[edge], shift, i, best = 0, minimum = MAXLONG;
+        const BYTE *reference = native.level[edge];
+        const BYTE *sample = custom.level[edge];
+
+        if (reference[0] == 255 && reference[EDGE_SAMPLES - 1] == 255)
+        {
+            skip("No visible native %s shadow\n", sides[edge]);
+            continue;
+        }
+        ok(reference[0] < reference[EDGE_SAMPLES - 1], "Native %s shadow does not fade out\n", sides[edge]);
+
+        /* Compare beyond the resize border where the entire shadow is visible. */
+        for (shift = 0; shift <= inset + 1; ++shift)
+        {
+            LONG error = 0;
+
+            for (i = 0; i < EDGE_SAMPLES; ++i)
+                error += abs(sample[i] - reference[i + shift]);
+            if (error < minimum)
+            {
+                minimum = error;
+                best = shift;
+            }
+        }
+        trace("%s inset %ld, shadow shift %ld, total difference %ld\n", sides[edge], inset, best, minimum);
+        ok(abs(best - inset) <= 1 && minimum <= EDGE_SAMPLES * 2,
+           "Custom %s shadow shifted %ld pixels for inset %ld, difference %ld\n",
+           sides[edge], best, inset, minimum);
+    }
+done:
+    UnregisterClassW(L"ShadowCustom", wc.hInstance);
+    UnregisterClassW(L"ShadowNative", wc.hInstance);
 }
