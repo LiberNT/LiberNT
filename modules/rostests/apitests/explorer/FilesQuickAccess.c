@@ -12,6 +12,9 @@
 #include <commctrl.h>
 #include <uxtheme.h>
 #include <libernt/lnttheme.h>
+#include <cfgmgr32.h>
+#include <initguid.h>
+#include <ntddstor.h>
 
 #define IDC_CABINET_NAVBAR 103
 #define QUICK_ACCESS L"shell:::{679F85CB-0220-4080-B29B-5540CC05AAB6}"
@@ -27,6 +30,7 @@ typedef struct _PANE_ROOT
 
 static HWND PaneRoot;
 static WCHAR PaneTitle[MAX_PATH];
+static HWND WatchedWindow;
 
 static BOOL CALLBACK
 FindTreeChild(HWND Window, LPARAM Param)
@@ -389,6 +393,213 @@ START_TEST(FilesNavButtons)
     }
 
 Done:
+    CloseDefaultWindow(Window, Folder, Previous, pApply, pClear);
+    CoUninitialize();
+}
+
+static VOID CALLBACK
+PaneChange(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    UNREFERENCED_PARAMETER(Hook);
+    UNREFERENCED_PARAMETER(Event);
+    UNREFERENCED_PARAMETER(Object);
+    UNREFERENCED_PARAMETER(Child);
+    UNREFERENCED_PARAMETER(Thread);
+    UNREFERENCED_PARAMETER(Time);
+    if (Window && (Window == WatchedWindow || GetAncestor(Window, GA_ROOT) == WatchedWindow))
+        PostThreadMessageW(GetCurrentThreadId(), WM_NULL, 0, 0);
+}
+
+static BOOL
+WaitForRow(HWND Window, HWND Tree, PCWSTR Name, BOOL Present)
+{
+    PANE_ROOT Rows[48];
+    HWINEVENTHOOK Hook;
+    DWORD Process = 0;
+    MSG Message;
+    UINT Count;
+    const DWORD Timeout = 5000;
+    DWORD Start = GetTickCount(), Elapsed;
+    BOOL Done = FALSE;
+
+    GetWindowThreadProcessId(Window, &Process);
+    WatchedWindow = Window;
+    Hook = SetWinEventHook(EVENT_MIN, EVENT_MAX, NULL, PaneChange, Process, 0, WINEVENT_OUTOFCONTEXT);
+    if (!Hook)
+    {
+        WatchedWindow = NULL;
+        return FALSE;
+    }
+    for (;;)
+    {
+        Count = ReadRoots(Tree, Rows, _countof(Rows));
+        Done = Count && ((FindRoot(Rows, Count, Name, 0) >= 0) == Present);
+        Elapsed = GetTickCount() - Start;
+        if (Done || Elapsed >= Timeout)
+            break;
+        if (MsgWaitForMultipleObjectsEx(0, NULL, Timeout - Elapsed, QS_ALLINPUT, MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
+            break;
+        if (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        {
+            if (Message.message == WM_QUIT)
+                break;
+            DispatchMessageW(&Message);
+        }
+    }
+    UnhookWinEvent(Hook);
+    WatchedWindow = NULL;
+    return Done;
+}
+
+static BOOL
+GetDiskNumber(PCWSTR Path, DWORD *Number)
+{
+    STORAGE_DEVICE_NUMBER Storage;
+    DWORD Returned;
+    BOOL Success;
+    HANDLE Handle = CreateFileW(Path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+
+    if (Handle == INVALID_HANDLE_VALUE)
+        return FALSE;
+    Success = DeviceIoControl(Handle, IOCTL_STORAGE_GET_DEVICE_NUMBER, NULL, 0, &Storage, sizeof(Storage), &Returned, NULL);
+    CloseHandle(Handle);
+    if (!Success || Returned != sizeof(Storage) || Storage.DeviceType != FILE_DEVICE_DISK)
+        return FALSE;
+    *Number = Storage.DeviceNumber;
+    return TRUE;
+}
+
+static BOOL
+StickVolume(PCWSTR Root, DWORD Disk)
+{
+    WCHAR Path[16];
+    DWORD Number, Attributes;
+
+    if (GetDriveTypeW(Root) != DRIVE_REMOVABLE)
+        return FALSE;
+    wsprintfW(Path, L"\\\\.\\%c:", Root[0]);
+    if (!GetDiskNumber(Path, &Number) || Number != Disk)
+        return FALSE;
+    wsprintfW(Path, L"%c:\\HELLO.TXT", Root[0]);
+    Attributes = GetFileAttributesW(Path);
+    return Attributes != INVALID_FILE_ATTRIBUTES && !(Attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
+
+static BOOL
+FindStick(PWSTR Root, DWORD *Disk)
+{
+    WCHAR StickId[] = L"USB\\VID_46F4&PID_0001\\STICK01";
+    WCHAR Id[MAX_DEVICE_ID_LEN], Interfaces[MAX_PATH], Candidate[] = L"D:\\";
+    GUID DiskClass = GUID_DEVINTERFACE_DISK;
+    DEVINST Device, Child;
+
+    if (CM_Locate_DevNodeW(&Device, StickId, CM_LOCATE_DEVNODE_NORMAL) != CR_SUCCESS)
+    {
+        skip("No %S\n", StickId);
+        return FALSE;
+    }
+    if (CM_Get_Child(&Child, Device, 0) != CR_SUCCESS ||
+        CM_Get_Device_IDW(Child, Id, _countof(Id), 0) != CR_SUCCESS ||
+        CM_Get_Device_Interface_ListW(&DiskClass, Id, Interfaces, _countof(Interfaces),
+                                      CM_GET_DEVICE_INTERFACE_LIST_PRESENT) != CR_SUCCESS ||
+        !Interfaces[0] || !GetDiskNumber(Interfaces, Disk))
+    {
+        ok(0, "Cannot identify the disk for %S\n", StickId);
+        return FALSE;
+    }
+
+    Root[0] = 0;
+    for (; Candidate[0] <= L'Z'; Candidate[0]++)
+    {
+        if (!StickVolume(Candidate, *Disk))
+            continue;
+        if (Root[0])
+        {
+            ok(0, "Multiple marked roots for %S on disk %lu\n", StickId, *Disk);
+            return FALSE;
+        }
+        Root[0] = Candidate[0];
+    }
+    if (!Root[0])
+    {
+        skip("No removable root with HELLO.TXT for %S on disk %lu\n", StickId, *Disk);
+        return FALSE;
+    }
+    trace("Selected %S on disk %lu at %S\n", StickId, *Disk, Root);
+    return TRUE;
+}
+
+START_TEST(FilesNavDriveRemoved)
+{
+    WCHAR Folder[MAX_PATH], Previous[MAX_PATH], Name[MAX_PATH], Computer[MAX_PATH], Volume[MAX_PATH];
+    WCHAR File[] = L"D:\\";
+    PANE_ROOT Roots[48];
+    PFN_APPLY pApply;
+    PFN_CLEAR pClear;
+    HWND Window = NULL, Tree;
+    BOOL Removed = FALSE;
+    DWORD Disk;
+    BOOL Present, Valid, Gone;
+    UINT Count;
+    HRESULT hr;
+
+    if (!FindStick(File, &Disk))
+        return;
+
+    hr = CoInitialize(NULL);
+    ok(hr == S_OK, "CoInitialize failed (0x%lx)\n", hr);
+    ok(PaneName(File, Name, _countof(Name)), "The stick '%S' has no name\n", File);
+    ok(KnownName(&FOLDERID_ComputerFolder, Computer, _countof(Computer)), "This PC has no name\n");
+    Window = OpenDefaultWindow(Folder, Previous, _countof(Previous), &pApply, &pClear);
+    ok(Window != NULL, "The folder window did not open\n");
+    Tree = PaneTree(Window);
+    ok(Tree != NULL, "The navigation pane has no tree\n");
+    if (!Tree)
+        goto Done;
+    Count = ReadRoots(Tree, Roots, _countof(Roots));
+    Present = FindRoot(Roots, Count, Name, 0) >= 0;
+    ok(Present, "The stick '%S' is not a navigation row\n", Name);
+    if (!Present)
+        goto Done;
+    Valid = StickVolume(File, Disk);
+    ok(Valid, "%S is not the expected removable volume on disk %lu\n", File, Disk);
+    if (!Valid)
+        goto Done;
+    if (!GetVolumeNameForVolumeMountPointW(File, Volume, _countof(Volume)))
+    {
+        ok(0, "%S has no volume name: %lu\n", File, GetLastError());
+        goto Done;
+    }
+
+    Removed = DeleteVolumeMountPointW(File);
+    ok(Removed, "The letter of %S could not be removed: %lu\n", File, GetLastError());
+    if (!Removed)
+        goto Done;
+    ok(!(GetLogicalDrives() & (1u << (File[0] - L'A'))), "The drive %S is still there\n", File);
+    SHChangeNotify(SHCNE_DRIVEREMOVED, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, File, NULL);
+    Gone = WaitForRow(Window, Tree, Name, FALSE);
+    ok(Gone, "The navigation pane did not drop '%S' at %S\n", Name, File);
+
+    Count = ReadRoots(Tree, Roots, _countof(Roots));
+    ok(FindRoot(Roots, Count, Computer, 0) >= 0, "'%S' left the navigation pane\n", Computer);
+
+    Removed = !SetVolumeMountPointW(File, Volume);
+    ok(!Removed, "The letter of %S could not be restored: %lu\n", File, GetLastError());
+    if (Removed)
+        goto Done;
+    SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, File, NULL);
+    ok(StickVolume(File, Disk), "%S did not return on disk %lu\n", File, Disk);
+    if (Gone)
+        ok(WaitForRow(Window, Tree, Name, TRUE), "The drive '%S' did not come back as a navigation row\n", Name);
+
+Done:
+    if (Removed)
+    {
+        Removed = !SetVolumeMountPointW(File, Volume);
+        ok(!Removed, "Cleanup failed to restore %S: %lu\n", File, GetLastError());
+        if (!Removed)
+            SHChangeNotify(SHCNE_DRIVEADD, SHCNF_PATHW | SHCNF_FLUSHNOWAIT, File, NULL);
+    }
     CloseDefaultWindow(Window, Folder, Previous, pApply, pClear);
     CoUninitialize();
 }
