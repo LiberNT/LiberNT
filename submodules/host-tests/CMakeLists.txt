@@ -92,6 +92,7 @@ option(HOST_TEST_BLUETOOTH "Build native Bluetooth driver tests" ON)
 option(HOST_TEST_EXFAT "Build native exFAT driver tests" ON)
 option(HOST_TEST_BTRFS "Build native Btrfs driver tests" ON)
 option(HOST_TEST_RDBSS "Build native RDBSS library tests" ON)
+option(HOST_TEST_WMI "Build native WMI periodic capture tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -394,4 +395,8 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_WINMM)
     add_subdirectory(winmm)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_WMI)
+    add_subdirectory(wmi)
 endif()
