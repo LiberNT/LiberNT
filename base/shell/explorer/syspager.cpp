@@ -342,6 +342,8 @@ class CNotifyToolbar :
     INT m_iPressed;
     POINT m_ptPressed;
     BOOL m_bDragging;
+    HWND m_hwndMenuIcon; /* the icon that got the last right click */
+    UINT m_uMenuIcon;
 
     CBalloonQueue * m_BalloonQueue;
 
@@ -380,6 +382,7 @@ private:
     BOOL IsItemVisible(InternalIconData *pItem);
     VOID ApplyButtonSize();
     VOID NotifyParentRealign();
+    BOOL RightClickClosesMenu(InternalIconData *pItem);
 
 private:
     LRESULT OnDestroy(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled);
@@ -1096,6 +1099,8 @@ CNotifyToolbar::CNotifyToolbar() :
     m_NextCommand(0),
     m_iPressed(-1),
     m_bDragging(FALSE),
+    m_hwndMenuIcon(NULL),
+    m_uMenuIcon(0),
     m_BalloonQueue(NULL)
 {
     m_ptPressed.x = m_ptPressed.y = 0;
@@ -1638,6 +1643,9 @@ BOOL CNotifyToolbar::ForwardIconEvent(CONST TRAYICONEVENT *pEvent)
     if (FindItem(pEvent->hWnd, pEvent->uID, &pItem) < 0)
         return FALSE;
 
+    if (pEvent->uMsg == WM_RBUTTONUP && RightClickClosesMenu(pItem))
+        return FALSE;
+
     if (pEvent->uMsg == WM_CONTEXTMENU || pEvent->uMsg == NIN_SELECT)
     {
         if (pItem->uVersionCopy >= NOTIFYICON_VERSION && ::IsWindow(pItem->hWnd))
@@ -1933,6 +1941,36 @@ LRESULT CNotifyToolbar::OnMouseActivate(UINT uMsg, WPARAM wParam, LPARAM lParam,
     return 0;
 }
 
+static DWORD g_MenuClosedThread;
+static ULONGLONG g_MenuClosedTick;
+
+static VOID CALLBACK
+TrayMenuClosed(HWINEVENTHOOK Hook, DWORD Event, HWND hwnd, LONG idObject, LONG idChild, DWORD Thread, DWORD Time)
+{
+    g_MenuClosedThread = Thread;
+    g_MenuClosedTick = GetTickCount64();
+}
+
+/* The menu of an icon belongs to the program that owns the icon. A right click on the icon closes it; the program must
+   not hear of that click, or it would open the menu again. */
+BOOL CNotifyToolbar::RightClickClosesMenu(InternalIconData *pItem)
+{
+    static HWINEVENTHOOK s_Hook;
+    BOOL bCloses;
+
+    if (!pItem)
+        return FALSE;
+    if (!s_Hook)
+        s_Hook = SetWinEventHook(EVENT_SYSTEM_MENUPOPUPEND, EVENT_SYSTEM_MENUPOPUPEND, NULL, TrayMenuClosed, 0, 0,
+                                 WINEVENT_OUTOFCONTEXT);
+    bCloses = pItem->hWnd == m_hwndMenuIcon && pItem->uID == m_uMenuIcon &&
+              g_MenuClosedTick + 150 >= ShellPressTick() &&
+              g_MenuClosedThread == GetWindowThreadProcessId(pItem->hWnd, NULL);
+    m_hwndMenuIcon = bCloses ? NULL : pItem->hWnd;
+    m_uMenuIcon = pItem->uID;
+    return bCloses;
+}
+
 LRESULT CNotifyToolbar::OnMouseEvent(UINT uMsg, WPARAM wParam, LPARAM lParam, BOOL& bHandled)
 {
     POINT pt = { GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam) };
@@ -1983,6 +2021,9 @@ LRESULT CNotifyToolbar::OnMouseEvent(UINT uMsg, WPARAM wParam, LPARAM lParam, BO
             return FALSE;
         }
     }
+
+    if (uMsg == WM_RBUTTONUP && iBtn >= 0 && RightClickClosesMenu(GetItemData(iBtn)))
+        return 0;
 
     if (iBtn >= 0)
     {

@@ -1,0 +1,451 @@
+/*
+ * PROJECT:     LiberNT API tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Tests that a second click on the button of a pop-up or menu closes it and does not open it again
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <apitest.h>
+#include <windows.h>
+#include <commctrl.h>
+#include <shellapi.h>
+
+#define IDC_CABINET_COMMANDS 107
+
+/* Only a failure reaches this limit */
+#define WAIT_LIMIT 10000
+/* A press longer than the time in which the shell ignores any click after a pop-up closed */
+#define LONG_PRESS 700
+/* How long a pop-up gets to open again by mistake */
+#define SETTLE 1000
+
+static HWND Popup;
+static WCHAR PopupClass[64];
+static UINT Shows;
+static HWND Folder;
+
+static BOOL
+IsPopup(HWND Window, PWSTR Class, UINT Length)
+{
+    RECT Rect;
+
+    return (GetWindowLongW(Window, GWL_STYLE) & (WS_POPUP | WS_CHILD)) == WS_POPUP &&
+           GetClassNameW(Window, Class, Length) && lstrcmpiW(Class, TOOLTIPS_CLASSW) && lstrcmpiW(Class, L"SysShadow") &&
+           GetWindowRect(Window, &Rect) && Rect.right - Rect.left > 40 && Rect.bottom - Rect.top > 40;
+}
+
+static VOID CALLBACK
+WindowShown(HWINEVENTHOOK Hook, DWORD Event, HWND Window, LONG Object, LONG Child, DWORD Thread, DWORD Time)
+{
+    WCHAR Class[64];
+
+    if (!Window || Object != OBJID_WINDOW || Child != CHILDID_SELF)
+        return;
+    if (!Folder && GetClassNameW(Window, Class, ARRAYSIZE(Class)) && !lstrcmpW(Class, L"CabinetWClass"))
+        Folder = Window;
+    if (!IsPopup(Window, Class, ARRAYSIZE(Class)))
+        return;
+    if (!PopupClass[0])
+        lstrcpyW(PopupClass, Class);
+    if (lstrcmpW(PopupClass, Class))
+        return;
+    Popup = Window;
+    Shows++;
+}
+
+/* Waits until Window is set, or for the whole time when it is NULL */
+static VOID
+Pump(DWORD Limit, const HWND *Window)
+{
+    const DWORD Start = GetTickCount();
+    DWORD Elapsed;
+    MSG Msg;
+
+    while ((!Window || !*Window) && (Elapsed = GetTickCount() - Start) < Limit)
+    {
+        MsgWaitForMultipleObjectsEx(0, NULL, Limit - Elapsed, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+            DispatchMessageW(&Msg);
+    }
+}
+
+static BOOL
+SendButton(DWORD Flags)
+{
+    INPUT Input = { INPUT_MOUSE };
+
+    Input.mi.dwFlags = Flags;
+    return SendInput(1, &Input, sizeof(Input)) == 1;
+}
+
+static VOID
+Click(const RECT *Button, BOOL Right, DWORD Hold)
+{
+    ok(SetCursorPos((Button->left + Button->right) / 2, (Button->top + Button->bottom) / 2),
+       "The pointer did not move: %lu\n", GetLastError());
+    ok(SendButton(Right ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN), "The press was not sent: %lu\n", GetLastError());
+    Pump(Hold, NULL);
+    ok(SendButton(Right ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP), "The release was not sent: %lu\n", GetLastError());
+}
+
+static BOOL
+Open(const char *Name, const RECT *Button, BOOL Right, const char *When)
+{
+    Popup = NULL;
+    Click(Button, Right, 0);
+    Pump(WAIT_LIMIT, &Popup);
+    ok(Popup != NULL, "%s: the %s click opened nothing\n", Name, When);
+    return Popup != NULL;
+}
+
+static VOID
+TestButton(const char *Name, const RECT *Button, BOOL Right)
+{
+    HWND First;
+
+    PopupClass[0] = UNICODE_NULL;
+    if (!Open(Name, Button, Right, "first"))
+        return;
+    /* Two clicks in a short time would be a double click */
+    Pump(GetDoubleClickTime() + SETTLE, NULL);
+    First = Popup;
+    ok(IsWindowVisible(First), "%s: %ls closed by itself\n", Name, PopupClass);
+
+    Shows = 0;
+    Click(Button, Right, LONG_PRESS);
+    Pump(SETTLE, NULL);
+    ok(Shows == 0, "%s: the second click opened %ls again\n", Name, PopupClass);
+    ok(!IsWindowVisible(First) && !IsWindowVisible(Popup), "%s: %ls is still open after the second click\n", Name,
+       PopupClass);
+
+    if (Shows == 0 && Open(Name, Button, Right, "third"))
+    {
+        Pump(SETTLE, NULL);
+        Click(Button, Right, 0);
+        Pump(SETTLE, NULL);
+    }
+    if (IsWindowVisible(Popup))
+    {
+        keybd_event(VK_ESCAPE, 0, 0, 0);
+        keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, 0);
+        Pump(SETTLE, NULL);
+    }
+}
+
+static BOOL CALLBACK
+MatchClass(HWND Window, LPARAM Param)
+{
+    PCWSTR *Match = (PCWSTR *)Param;
+    WCHAR Class[64];
+
+    if (!IsWindowVisible(Window) || !GetClassNameW(Window, Class, ARRAYSIZE(Class)) || lstrcmpW(Class, Match[0]))
+        return TRUE;
+    Match[1] = (PCWSTR)Window;
+    return FALSE;
+}
+
+static HWINEVENTHOOK
+Watch(VOID)
+{
+    HWINEVENTHOOK Hook = SetWinEventHook(EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW, NULL, WindowShown, 0, 0,
+                                         WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+
+    ok(Hook != NULL, "SetWinEventHook failed: %lu\n", GetLastError());
+    return Hook;
+}
+
+START_TEST(TaskbarSecondClick)
+{
+    static const struct
+    {
+        const char *Name;
+        PCWSTR Class;
+        BOOL Right;
+    } Buttons[] =
+    {
+        { "Start", L"Button", FALSE },
+        { "Start, right click", L"Button", TRUE },
+        { "Quick settings", L"TrayQuickSettingsButton", FALSE },
+        { "Clock", L"TrayClockWClass", FALSE },
+    };
+    HWND Tray = FindWindowW(L"Shell_TrayWnd", NULL);
+    HWINEVENTHOOK Hook;
+    POINT Original;
+    RECT Rect;
+    UINT i;
+
+    if (!Tray || !GetCursorPos(&Original))
+    {
+        skip("There is no taskbar\n");
+        return;
+    }
+    Hook = Watch();
+    for (i = 0; Hook && i < ARRAYSIZE(Buttons); i++)
+    {
+        PCWSTR Match[2] = { Buttons[i].Class, NULL };
+
+        EnumChildWindows(Tray, MatchClass, (LPARAM)Match);
+        if (!Match[1] || !GetWindowRect((HWND)Match[1], &Rect))
+        {
+            skip("%s: the taskbar has no such button\n", Buttons[i].Name);
+            continue;
+        }
+        TestButton(Buttons[i].Name, &Rect, Buttons[i].Right);
+    }
+    if (Hook)
+        UnhookWinEvent(Hook);
+    SetCursorPos(Original.x, Original.y);
+}
+
+static BOOL
+ToolbarButton(HWND Toolbar, INT Index, RECT *Rect)
+{
+    DWORD Process = 0;
+    HANDLE Handle;
+    RECT *Remote;
+    SIZE_T Done = 0;
+    BOOL Found = FALSE;
+
+    GetWindowThreadProcessId(Toolbar, &Process);
+    Handle = OpenProcess(PROCESS_VM_OPERATION | PROCESS_VM_READ | PROCESS_VM_WRITE, FALSE, Process);
+    if (!Handle)
+        return FALSE;
+    Remote = VirtualAllocEx(Handle, NULL, sizeof(*Rect), MEM_COMMIT, PAGE_READWRITE);
+    if (Remote)
+    {
+        Found = SendMessageW(Toolbar, TB_GETITEMRECT, Index, (LPARAM)Remote) &&
+                ReadProcessMemory(Handle, Remote, Rect, sizeof(*Rect), &Done) && Done == sizeof(*Rect);
+        VirtualFreeEx(Handle, Remote, 0, MEM_RELEASE);
+    }
+    CloseHandle(Handle);
+    if (Found)
+        MapWindowPoints(Toolbar, NULL, (POINT *)Rect, 2);
+    return Found;
+}
+
+START_TEST(FilesSecondClick)
+{
+    static const struct
+    {
+        const char *Name;
+        INT Index;
+    } Buttons[] = { { "New", 0 }, { "Sort", 8 }, { "View", 9 }, { "More", 11 } };
+    HWINEVENTHOOK Hook;
+    WCHAR Path[MAX_PATH];
+    HINSTANCE Result;
+    HWND Toolbar;
+    POINT Original;
+    RECT Rect;
+    UINT i;
+
+    if (!GetCursorPos(&Original) || !GetWindowsDirectoryW(Path, ARRAYSIZE(Path)))
+    {
+        skip("There is no desktop\n");
+        return;
+    }
+    Hook = Watch();
+    if (!Hook)
+        return;
+    Folder = NULL;
+    Result = ShellExecuteW(NULL, L"open", L"explorer.exe", Path, NULL, SW_SHOWNORMAL);
+    ok((INT_PTR)Result > 32, "The folder could not be opened: %Id\n", (INT_PTR)Result);
+    Pump(WAIT_LIMIT, &Folder);
+    Toolbar = Folder ? GetDlgItem(Folder, IDC_CABINET_COMMANDS) : NULL;
+    if (!Toolbar)
+    {
+        skip("The folder window has no LiberNT command bar\n");
+    }
+    else
+    {
+        Pump(2 * SETTLE, NULL);
+        SetForegroundWindow(Folder);
+        for (i = 0; i < ARRAYSIZE(Buttons); i++)
+        {
+            if (!ToolbarButton(Toolbar, Buttons[i].Index, &Rect))
+                ok(0, "%s: the command bar has no such button\n", Buttons[i].Name);
+            else
+                TestButton(Buttons[i].Name, &Rect, FALSE);
+        }
+    }
+    if (Folder)
+        PostMessageW(Folder, WM_CLOSE, 0, 0);
+    UnhookWinEvent(Hook);
+    SetCursorPos(Original.x, Original.y);
+}
+
+#define ICON_MESSAGE (WM_APP + 1)
+#define ICON_REMOVE (WM_APP + 2)
+#define ICON_ID 0x5C1C
+#define ICON_SETTINGS L"Control Panel\\NotifyIconSettings"
+
+static HWND IconWindow;
+static volatile LONG MenusOpened, MenusClosed;
+
+static LRESULT CALLBACK
+IconProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    HMENU Menu;
+    POINT Point;
+
+    if (Message == ICON_REMOVE)
+    {
+        DestroyWindow(Window);
+        PostQuitMessage(0);
+        return 0;
+    }
+    if (Message != ICON_MESSAGE || lParam != WM_RBUTTONUP)
+        return DefWindowProcW(Window, Message, wParam, lParam);
+
+    Menu = CreatePopupMenu();
+    AppendMenuW(Menu, MF_STRING, 1, L"Second click");
+    GetCursorPos(&Point);
+    SetForegroundWindow(Window);
+    InterlockedIncrement(&MenusOpened);
+    TrackPopupMenu(Menu, TPM_RETURNCMD | TPM_RIGHTALIGN | TPM_BOTTOMALIGN, Point.x, Point.y, 0, Window, NULL);
+    InterlockedIncrement(&MenusClosed);
+    DestroyMenu(Menu);
+    return 0;
+}
+
+/* The taskbar made a key for the icon when it was added. Finds it by the program and the number of the icon. */
+static BOOL
+FindIconSettings(PWSTR Name, DWORD Length)
+{
+    WCHAR Program[MAX_PATH], Path[MAX_PATH];
+    DWORD Index, Size, Id;
+    BOOL Found = FALSE;
+    HKEY Root;
+
+    GetModuleFileNameW(NULL, Program, ARRAYSIZE(Program));
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, ICON_SETTINGS, 0, KEY_READ, &Root) != ERROR_SUCCESS)
+        return FALSE;
+    for (Index = 0; !Found; Index++)
+    {
+        DWORD Characters = Length;
+
+        if (RegEnumKeyExW(Root, Index, Name, &Characters, NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
+            break;
+        Size = sizeof(Id);
+        if (RegGetValueW(Root, Name, L"UID", RRF_RT_REG_DWORD, NULL, &Id, &Size) != ERROR_SUCCESS || Id != ICON_ID)
+            continue;
+        Size = sizeof(Path);
+        Found = RegGetValueW(Root, Name, L"ExecutablePath", RRF_RT_REG_SZ, NULL, Path, &Size) == ERROR_SUCCESS &&
+                !lstrcmpiW(wcsrchr(Path, L'\\') ? wcsrchr(Path, L'\\') : Path, wcsrchr(Program, L'\\'));
+    }
+    RegCloseKey(Root);
+    return Found;
+}
+
+/* An ordinary program with an icon: it opens its menu for every right click that it hears of */
+static DWORD WINAPI
+IconThread(PVOID Ready)
+{
+    NOTIFYICONDATAW Icon = { sizeof(Icon) };
+    WCHAR Key[MAX_PATH] = ICON_SETTINGS L"\\";
+    const UINT Prefix = lstrlenW(Key);
+    const DWORD Show = 1;
+    WNDCLASSW Class = { 0 };
+    BOOL HasKey = FALSE;
+    HWND Window;
+    MSG Msg;
+
+    Class.lpfnWndProc = IconProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"SecondClickIcon";
+    RegisterClassW(&Class);
+    Window = CreateWindowExW(0, Class.lpszClassName, L"", WS_POPUP, 0, 0, 1, 1, NULL, NULL, Class.hInstance, NULL);
+    Icon.hWnd = Window;
+    Icon.uID = ICON_ID;
+    Icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    Icon.uCallbackMessage = ICON_MESSAGE;
+    Icon.hIcon = LoadIconW(NULL, (LPCWSTR)IDI_INFORMATION);
+    lstrcpyW(Icon.szTip, L"SecondClickIcon");
+    /* New icons are hidden: show this one, as the user can in Settings, and add it again */
+    if (Window && Shell_NotifyIconW(NIM_ADD, &Icon))
+    {
+        HasKey = FindIconSettings(Key + Prefix, ARRAYSIZE(Key) - Prefix);
+        if (HasKey)
+        {
+            RegSetKeyValueW(HKEY_CURRENT_USER, Key, L"IsPromoted", REG_DWORD, &Show, sizeof(Show));
+            Shell_NotifyIconW(NIM_DELETE, &Icon);
+        }
+        if (!HasKey || Shell_NotifyIconW(NIM_ADD, &Icon))
+            IconWindow = Window;
+    }
+    SetEvent(Ready);
+    while (IconWindow && GetMessageW(&Msg, NULL, 0, 0) > 0)
+        DispatchMessageW(&Msg);
+    if (IconWindow)
+        Shell_NotifyIconW(NIM_DELETE, &Icon);
+    if (HasKey)
+        RegDeleteKeyW(HKEY_CURRENT_USER, Key);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+    return 0;
+}
+
+static VOID
+WaitForCount(volatile LONG *Count, LONG Wanted)
+{
+    const DWORD Start = GetTickCount();
+
+    while (*Count < Wanted && GetTickCount() - Start < WAIT_LIMIT)
+        Pump(50, NULL);
+}
+
+START_TEST(TrayIconSecondClick)
+{
+    NOTIFYICONIDENTIFIER Id = { sizeof(Id) };
+    HANDLE Ready = CreateEventW(NULL, TRUE, FALSE, NULL), Thread;
+    HRESULT Result;
+    POINT Original;
+    RECT Rect;
+
+    if (!FindWindowW(L"Shell_TrayWnd", NULL) || !GetCursorPos(&Original))
+    {
+        skip("There is no taskbar\n");
+        CloseHandle(Ready);
+        return;
+    }
+    Thread = CreateThread(NULL, 0, IconThread, Ready, 0, NULL);
+    WaitForSingleObject(Ready, WAIT_LIMIT);
+    ok(IconWindow != NULL, "The icon was not added\n");
+    if (IconWindow)
+    {
+        Pump(SETTLE, NULL);
+        Id.hWnd = IconWindow;
+        Id.uID = ICON_ID;
+        Result = Shell_NotifyIconGetRect(&Id, &Rect);
+        ok(Result == S_OK, "The icon is not on the taskbar: 0x%08lx\n", Result);
+        if (Result == S_OK)
+        {
+            Click(&Rect, TRUE, 0);
+            WaitForCount(&MenusOpened, 1);
+            ok(MenusOpened == 1 && MenusClosed == 0, "The first click opened %ld menus, %ld closed\n", MenusOpened,
+               MenusClosed);
+            Pump(GetDoubleClickTime() + SETTLE, NULL);
+            Click(&Rect, TRUE, LONG_PRESS);
+            Pump(SETTLE, NULL);
+            ok(MenusClosed == 1, "The second click closed %ld menus\n", MenusClosed);
+            ok(MenusOpened == 1, "The second click opened the menu again\n");
+            if (MenusOpened == 1)
+            {
+                Click(&Rect, TRUE, 0);
+                WaitForCount(&MenusOpened, 2);
+                ok(MenusOpened == 2, "The third click did not open the menu\n");
+                Pump(SETTLE, NULL);
+            }
+            keybd_event(VK_ESCAPE, 0, 0, 0);
+            keybd_event(VK_ESCAPE, 0, KEYEVENTF_KEYUP, 0);
+            WaitForCount(&MenusClosed, MenusOpened);
+            ok(MenusClosed == MenusOpened, "Escape left a menu open\n");
+        }
+        PostMessageW(IconWindow, ICON_REMOVE, 0, 0);
+    }
+    if (Thread)
+    {
+        WaitForSingleObject(Thread, WAIT_LIMIT);
+        CloseHandle(Thread);
+    }
+    CloseHandle(Ready);
+    SetCursorPos(Original.x, Original.y);
+}
