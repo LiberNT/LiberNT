@@ -151,7 +151,7 @@ static INT NLS_QueryFormatField(LCID lcid, LPCWSTR name, LCTYPE type,
   return GetLocaleInfoW(lcid, type, value, size);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static INT NLS_QueryCalendarField(LCID lcid, LPCWSTR name, CALID calendar, CALTYPE type,
                                   LPWSTR value, INT size, LPDWORD number)
 {
@@ -683,7 +683,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   BOOL defer_time_overrun = dwKind == TIME_TIMEVARSONLY && cchOut > 0 &&
       (dwFlags & (TIME_NOMINUTESORSECONDS | TIME_NOSECONDS | TIME_NOTIMEMARKER));
   WCHAR builtin_format[80];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   LCID calendar_lcid = dwKind == DATE_DATEVARSONLY ? ConvertDefaultLocale(lcid) : lcid;
   BOOL thai_locale = dwKind == DATE_DATEVARSONLY && PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_THAI;
   BOOL arabic_locale = PRIMARYLANGID(LANGIDFROMLCID(calendar_lcid)) == LANG_ARABIC ||
@@ -721,7 +721,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     SetLastError(error);
   }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (dwKind == DATE_DATEVARSONLY && (dwFlags & DATE_USE_ALT_CALENDAR))
   {
     DWORD error = GetLastError();
@@ -772,7 +772,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
   if (dwFlags & DATE_AUTOLAYOUT)
   {
     ASSERT(dwKind == DATE_DATEVARSONLY);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (us_gregorian_alternate)
       dwReading = DATE_LTRREADING;
     else if (calendar == CAL_HEBREW && (dwFlags & DATE_USE_ALT_CALENDAR))
@@ -790,7 +790,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     wcMark = 0x200F;
   dwFlags |= dwKind;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (dwKind == DATE_DATEVARSONLY && (!(dwFlags & DATE_USE_ALT_CALENDAR) || thai_alternate_picture))
   {
     DWORD error = GetLastError();
@@ -945,7 +945,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
     }
   }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   calendar_month = us_gregorian_alternate ? lpTime->wMonth : 0;
   if (lunar_date || persian_date || hebrew_date)
   {
@@ -1073,7 +1073,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
       switch(fmtChar)
       {
       case 'd':
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hebrew_date && count < 3)
         {
           NLS_FormatHebrewNumber(buff, lpTime->wDay);
@@ -1110,7 +1110,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         BOOL previous_numeric_day = d_dd_formatted;
 
         d_dd_formatted = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hebrew_date && count < 3)
         {
           NLS_FormatHebrewNumber(buff, lpTime->wMonth);
@@ -1195,7 +1195,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
         }
 #endif
         dwVal = lpTime->wYear;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (calendar == CAL_THAI)
           dwVal += NLS_THAI_YEAR_OFFSET;
         else if (calendar == CAL_KOREA)
@@ -1203,7 +1203,7 @@ static INT NLS_GetDateTimeFormatW(LCID lcid, LPCWSTR name, DWORD dwFlags, DWORD 
 #endif
         if (count >= 3)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           count = persian_date ? 1 : 4;
 #else
           count = 4;
@@ -1577,7 +1577,7 @@ INT WINAPI GetDateFormatEx(LPCWSTR localename, DWORD flags,
   }
 
   lcid = LocaleNameToLCID(localename, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (localename)
   {
     LANGID language = PRIMARYLANGID(LANGIDFROMLCID(lcid));

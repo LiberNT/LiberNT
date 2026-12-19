@@ -977,7 +977,7 @@ const NLS_LOCALE_DATA * WINAPI NlsValidateLocale( LCID *lcid, ULONG flags )
     const NLS_LOCALE_LCID_INDEX *entry;
     const NLS_LOCALE_DATA *locale;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (*lcid == LOCALE_CUSTOM_UNSPECIFIED && (locale = get_cached_custom_locale()))
     {
         *lcid = LOCALE_CUSTOM_DEFAULT;
@@ -1007,7 +1007,7 @@ const NLS_LOCALE_DATA * WINAPI NlsValidateLocale( LCID *lcid, ULONG flags )
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void remember_custom_locale( LCID lcid, const NLS_LOCALE_DATA *locale )
 {
     if ((lcid & ~0x80000000) == LOCALE_CUSTOM_UNSPECIFIED)
@@ -1017,7 +1017,7 @@ static void remember_custom_locale( LCID lcid, const NLS_LOCALE_DATA *locale )
 
 static const NLS_LOCALE_DATA *get_locale_for_info( LCID *lcid, ULONG flags )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (*lcid == LOCALE_CUSTOM_UNSPECIFIED)
     {
         const NLS_LOCALE_DATA *locale = get_cached_custom_locale();
@@ -2056,7 +2056,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
         !is_calendar_registered( locale, id )) goto invalid;
     if (!(cal = get_calendar_data( locale, id ))) goto invalid;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (type & ~(0xffffu | CAL_NOUSEROVERRIDE | CAL_USE_CP_ACP | CAL_RETURN_NUMBER | CAL_RETURN_GENITIVE_NAMES))
     {
         SetLastError( ERROR_INVALID_FLAGS );
@@ -2209,7 +2209,7 @@ static int get_calendar_info( const NLS_LOCALE_DATA *locale, CALID id, CALTYPE t
 
     case CAL_SENGLISHERANAME:
     case CAL_SENGLISHABBREVERANAME:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (enumerate && id == CAL_JAPAN && get_japanese_era( &era, UINT_MAX ))
         {
             const WCHAR *text = get_japanese_era_text( &era, LOWORD(type) );
@@ -4865,7 +4865,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
     }
     else if (id <= CAL_UMALQURA)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (LOWORD(type) == CAL_ITWODIGITYEARMAX && id != CAL_GREGORIAN &&
             !is_calendar_registered( locale, id ))
         {
@@ -4882,7 +4882,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!unicode && ((type & CAL_RETURN_GENITIVE_NAMES) ||
                      LOWORD(type) == CAL_SMONTHDAY || LOWORD(type) == CAL_SABBREVERASTRING ||
                      LOWORD(type) == CAL_SRELATIVELONGDATE ||
@@ -4899,14 +4899,14 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
     {
         DWORD pos;
         WORD index = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         struct japanese_era era = {0};
         const CALTYPE field = LOWORD(type);
 #endif
 
         id = calendars[i];
         if (!get_calendar_info( locale, id, type, value, ARRAY_SIZE(buffer), NULL, unicode )) return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (field == CAL_IYEAROFFSETRANGE && value[0] == '0' && !value[1]) continue;
         if ((field == CAL_SMONTHNAME13 || field == CAL_SABBREVMONTHNAME13) && !value[0]) continue;
         if (id == CAL_JAPAN && (field == CAL_IYEAROFFSETRANGE || get_japanese_era_text( &era, field )))
@@ -4923,7 +4923,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
             else ret = proc( buffer );
             if (!ret) return TRUE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (era.date)
             {
                 if (!get_japanese_era( &era, era.date )) break;
@@ -7726,7 +7726,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH IsValidLocaleName( const WCHAR *locale )
 
     if (locale == LOCALE_NAME_USER_DEFAULT) return FALSE;
     entry = find_lcname_entry( locale );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (entry) remember_custom_locale( entry->id, get_locale_data( entry->idx ) );
 #endif
     if (entry) return TRUE;
@@ -8031,7 +8031,7 @@ LCID WINAPI DECLSPEC_HOTPATCH LocaleNameToLCID( const WCHAR *name, DWORD flags )
     }
     if (!(flags & LOCALE_ALLOW_NEUTRAL_NAMES) && !locale->inotneutral)
         lcid = locale->idefaultlanguage;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     lcid &= ~0x80000000;
     remember_custom_locale( lcid, locale );
 #endif
@@ -8137,7 +8137,7 @@ INT WINAPI DECLSPEC_HOTPATCH ResolveLocaleName( LPCWSTR name, LPWSTR buffer, INT
         locale = find_parent_locale( name, &lcid );
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (locale) remember_custom_locale( lcid, locale );
 #endif
     pos = locale ? (locale->inotneutral ? locale->sname : locale->ssortlocale) : 0;
