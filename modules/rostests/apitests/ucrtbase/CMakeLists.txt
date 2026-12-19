@@ -29,6 +29,9 @@ list(APPEND SOURCE
     string_ncasecmp.c
     mbstring_search.c
     math_norm.c
+    mbstring_ncopy.c
+    mbstring_plainncopy.c
+    mbstring_ncat.c
     memset.c
     runtime_fma3.c
     fpclass_helpers_classify.c
