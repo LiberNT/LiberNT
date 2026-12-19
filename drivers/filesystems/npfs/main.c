@@ -379,6 +379,7 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
     Status = NpCreateDefaultPipeSecurityDescriptor(NULL, &NpVcb->DefaultPipeSecurityDescriptor);
     if (!NT_SUCCESS(Status))
     {
+        ExDeleteResourceLite(&NpVcb->Lock);
         IoDeleteDevice(DeviceObject);
         NpUninitializeAliases();
         return Status;
