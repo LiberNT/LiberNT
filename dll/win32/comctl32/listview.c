@@ -6188,9 +6188,13 @@ static void LISTVIEW_DrawEmptyMarkup(const LISTVIEW_INFO *infoPtr, HDC hdc)
         return;
     /* FIXME: links in the markup are drawn as plain text */
     InflateRect(&rc, -infoPtr->ntmHeight / 2, 0);
-    rc.top += infoPtr->ntmHeight;
     if (markup.dwFlags & EMF_CENTERED)
+    {
+        rc.top += max(0, (rc.bottom - rc.top - infoPtr->ntmHeight) / 2);
         format |= DT_CENTER;
+    }
+    else
+        rc.top += infoPtr->ntmHeight;
     SetBkMode(hdc, TRANSPARENT);
     SetTextColor(hdc, infoPtr->clrText == CLR_DEFAULT ? comctl32_color.clrWindowText : infoPtr->clrText);
     DrawTextW(hdc, markup.szMarkup, -1, &rc, format);
