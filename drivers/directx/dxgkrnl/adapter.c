@@ -882,12 +882,19 @@ DxgkpStartStopScreenSurface(
         DXGK_CB(Adapter, DxgkDdiSystemDisplayEnable) == NULL ||
         DXGK_CB(Adapter, DxgkDdiSystemDisplayWrite) == NULL)
     {
+        DXGKRNL_WARN("DxgkpStartStopScreenSurface: adapter %p keeps the boot screen: boot video %u, enable %p, write %p\n",
+                     Adapter, InbvIsBootDriverInstalled(), DXGK_CB(Adapter, DxgkDdiSystemDisplayEnable),
+                     DXGK_CB(Adapter, DxgkDdiSystemDisplayWrite));
         return;
     }
 
     Status = InbvStartMemoryDisplay(DXGK_STOP_SCREEN_MEMORY_WIDTH, DXGK_STOP_SCREEN_MEMORY_HEIGHT);
     if (NT_SUCCESS(Status))
+    {
         InterlockedExchange(&g_StopScreenInMemory, 1);
+        DXGKRNL_WARN("DxgkpStartStopScreenSurface: adapter %p draws the stop screen in memory, %ux%u\n",
+                     Adapter, DXGK_STOP_SCREEN_MEMORY_WIDTH, DXGK_STOP_SCREEN_MEMORY_HEIGHT);
+    }
     else
         DXGKRNL_WARN("DxgkpStartStopScreenSurface: no stop screen surface without a firmware screen: 0x%08lX\n", Status);
 }
@@ -1542,6 +1549,9 @@ DxgkpStartStopScreen(
         Fb.HorizontalResolution == 0 || Fb.VerticalResolution == 0 ||
         !DxgkStopScreenCoreInitFormat(&g_DxgkStopScreenFormat, Fb.PixelFormat, Fb.RedMask, Fb.GreenMask, Fb.BlueMask))
     {
+        DXGKRNL_WARN("DxgkpStartStopScreen: no stop screen: target %ux%u, boot video %u, screen %lux%lu, %lu bits, masks %08lX %08lX %08lX\n",
+                     Width, Height, InbvIsBootDriverInstalled(), Fb.HorizontalResolution, Fb.VerticalResolution,
+                     Fb.PixelFormat, Fb.RedMask, Fb.GreenMask, Fb.BlueMask);
         return;
     }
 
@@ -1552,6 +1562,8 @@ DxgkpStartStopScreen(
     g_DxgkStopScreenOriginX = DxgkStopScreenCoreOrigin(Fb.HorizontalResolution, Width);
     g_DxgkStopScreenOriginY = DxgkStopScreenCoreOrigin(Fb.VerticalResolution, Height);
     (VOID)InbvSetDisplayWriteRoutine(DxgkpStopScreenWrite);
+    DXGKRNL_WARN("DxgkpStartStopScreen: %lux%lu screen written at %ld,%ld of the %ux%u target\n",
+                 Fb.HorizontalResolution, Fb.VerticalResolution, g_DxgkStopScreenOriginX, g_DxgkStopScreenOriginY, Width, Height);
 }
 
 typedef struct _DXGKP_SYSTEM_DISPLAY_REQUEST
@@ -1578,8 +1590,8 @@ DxgkpEnableSystemDisplayTarget(
     Request->Height = 0;
     Status = Request->PfnEnable(Request->MiniportDeviceContext, TargetId, &Flags,
                                 &Request->Width, &Request->Height, &ColorFormat);
-    DXGKRNL_WARN("DxgkpEnableSystemDisplayTarget: target %lu returned 0x%08lX, %ux%u\n",
-                 TargetId, Status, Request->Width, Request->Height);
+    DXGKRNL_WARN("DxgkpEnableSystemDisplayTarget: target %lu returned 0x%08lX, %ux%u, format %d\n",
+                 TargetId, Status, Request->Width, Request->Height, (int)ColorFormat);
     return Status;
 }
 
