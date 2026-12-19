@@ -549,19 +549,61 @@ static HRESULT _property_value_get_primitive(IPropertyValue *iface, PropertyType
     return S_OK;
 }
 
-#define property_value_get_primitive_array(type) _property_value_get_primitive_array(iface, type, value_size, (void **)value)
-static HRESULT _property_value_get_primitive_array(IPropertyValue *iface, PropertyType type, unsigned int *value_size, void **value)
+static HRESULT copy_property_elements(PropertyType type, void *dest, const void *source, unsigned int count, size_t size)
+{
+    const HSTRING *strings = source;
+    HSTRING *copies = dest;
+    unsigned int i;
+    HRESULT hr;
+
+    if (type != PropertyType_StringArray)
+    {
+        if (count)
+            memcpy(dest, source, count * size);
+        return S_OK;
+    }
+
+    for (i = 0; i < count; ++i)
+    {
+        hr = WindowsDuplicateString(strings[i], &copies[i]);
+        if (FAILED(hr))
+        {
+            while (i)
+                WindowsDeleteString(copies[--i]);
+            return hr;
+        }
+    }
+    return S_OK;
+}
+
+#define property_value_get_primitive_array(type) _property_value_get_primitive_array(iface, type, value_size, (void **)value, sizeof(**value))
+static HRESULT _property_value_get_primitive_array(IPropertyValue *iface, PropertyType type, unsigned int *value_size,
+        void **value, size_t size)
 {
     struct property_value *impl = impl_from_IPropertyValue(iface);
+    void *copy;
+    HRESULT hr;
 
     if (!value_size || !value)
         return E_POINTER;
 
+    *value_size = 0;
+    *value = NULL;
     if (impl->type != type)
         return TYPE_E_TYPEMISMATCH;
 
+    if (impl->value_size > SIZE_MAX / size)
+        return E_OUTOFMEMORY;
+    if (!(copy = CoTaskMemAlloc(impl->value_size * size)))
+        return E_OUTOFMEMORY;
+    hr = copy_property_elements(type, copy, impl->value, impl->value_size, size);
+    if (FAILED(hr))
+    {
+        CoTaskMemFree(copy);
+        return hr;
+    }
     *value_size = impl->value_size;
-    *value = impl->value;
+    *value = copy;
     return S_OK;
 }
 
@@ -944,18 +986,8 @@ static HRESULT STDMETHODCALLTYPE property_value_GetBooleanArray(IPropertyValue *
 
 static HRESULT STDMETHODCALLTYPE property_value_GetStringArray(IPropertyValue *iface, UINT32 *value_size, HSTRING **value)
 {
-    unsigned int i;
-    HRESULT hr;
-
     TRACE("iface %p, value_size %p, value %p.\n", iface, value_size, value);
-
-    hr = property_value_get_primitive_array(PropertyType_StringArray);
-    if (SUCCEEDED(hr))
-    {
-        for (i = 0; i < *value_size; i++)
-            WindowsDuplicateString((*value)[i], &(*value)[i]);
-    }
-    return hr;
+    return property_value_get_primitive_array(PropertyType_StringArray);
 }
 
 static HRESULT STDMETHODCALLTYPE property_value_GetInspectableArray(IPropertyValue *iface, UINT32 *value_size, IInspectable ***value)
@@ -1057,9 +1089,16 @@ static HRESULT _create_primitive_property_value(PropertyType type, void *value,
         unsigned int count, size_t unit_size, IInspectable **property_value)
 {
     struct property_value *impl;
+    HRESULT hr;
 
-    if (!value || !property_value)
+    if (!property_value)
         return E_POINTER;
+
+    *property_value = NULL;
+    if (!value && count)
+        return E_POINTER;
+    if (count > SIZE_MAX / unit_size)
+        return E_OUTOFMEMORY;
 
     impl = calloc(1, sizeof(*impl));
     if (!impl)
@@ -1068,7 +1107,7 @@ static HRESULT _create_primitive_property_value(PropertyType type, void *value,
     impl->IPropertyValue_iface.lpVtbl = &property_value_vtbl;
     impl->type = type;
     impl->ref = 1;
-    if (type != PropertyType_Empty)
+    if (count)
     {
         impl->value = malloc(unit_size * count);
         if (!impl->value)
@@ -1076,7 +1115,13 @@ static HRESULT _create_primitive_property_value(PropertyType type, void *value,
             free(impl);
             return E_OUTOFMEMORY;
         }
-        memcpy(impl->value, value, unit_size * count);
+        hr = copy_property_elements(type, impl->value, value, count, unit_size);
+        if (FAILED(hr))
+        {
+            free(impl->value);
+            free(impl);
+            return hr;
+        }
         impl->value_size = count;
     }
 
@@ -1737,38 +1782,8 @@ static HRESULT STDMETHODCALLTYPE property_value_statics_CreateBooleanArray(IProp
 static HRESULT STDMETHODCALLTYPE property_value_statics_CreateStringArray(IPropertyValueStatics *iface,
         UINT32 value_size, HSTRING *value, IInspectable **property_value)
 {
-    struct property_value *impl;
-    HSTRING *new_value;
-    unsigned int i;
-
     TRACE("iface %p, value_size %u, value %p, property_value %p.\n", iface, value_size, value, property_value);
-
-    if (!value || !property_value)
-        return E_POINTER;
-
-    impl = calloc(1, sizeof(*impl));
-    if (!impl)
-        return E_OUTOFMEMORY;
-
-    new_value = calloc(value_size, sizeof(HSTRING));
-    if (!new_value)
-    {
-        free(impl);
-        return E_OUTOFMEMORY;
-    }
-
-    for (i = 0; i < value_size; i++)
-        WindowsDuplicateString(value[i], &new_value[i]);
-
-    impl->IPropertyValue_iface.lpVtbl = &property_value_vtbl;
-    impl->type = PropertyType_StringArray;
-    impl->ref = 1;
-    impl->value = new_value;
-    impl->value_size = value_size;
-
-    *property_value = (IInspectable *)&impl->IPropertyValue_iface;
-    return S_OK;
-
+    return create_primitive_property_value_array(PropertyType_StringArray);
 }
 
 static HRESULT STDMETHODCALLTYPE property_value_statics_CreateInspectableArray(IPropertyValueStatics *iface,
