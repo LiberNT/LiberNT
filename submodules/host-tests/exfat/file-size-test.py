@@ -191,5 +191,5 @@ if inline != 1:
 with tempfile.TemporaryDirectory() as work:
     work = Path(work)
     (work / 'test.c').write_text(PREFIX + source + MAIN)
-    subprocess.run([args.cc, '-std=gnu11', '-O1', '-g', '-w', '-D__REACTOS__', '-I', str(fatfs), '-o', str(work / 'test'), str(work / 'test.c'), str(fatfs / 'ffunicode.c')], check=True)
+    subprocess.run([args.cc, '-std=gnu11', '-O1', '-g', '-w', '-D__LIBERNT__', '-I', str(fatfs), '-o', str(work / 'test'), str(work / 'test.c'), str(fatfs / 'ffunicode.c')], check=True)
     raise SystemExit(subprocess.run([str(work / 'test')]).returncode)
