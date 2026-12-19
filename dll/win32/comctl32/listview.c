@@ -6971,6 +6971,10 @@ static BOOL LISTVIEW_DeleteItem(LISTVIEW_INFO *infoPtr, INT nItem)
     }
 
     infoPtr->nItemCount--;
+#if defined(__LIBERNT__) && __WINE_COMCTL32_VERSION == 6
+    if (!infoPtr->nItemCount)
+        LISTVIEW_InvalidateList(infoPtr);
+#endif
     LISTVIEW_ShiftIndices(infoPtr, nItem, -1);
     LISTVIEW_ShiftFocus(infoPtr, focus, nItem, -1);
 
