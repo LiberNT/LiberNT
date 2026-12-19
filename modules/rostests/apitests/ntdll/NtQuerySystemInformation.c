@@ -9,6 +9,17 @@
 
 static
 BOOLEAN
+IsWow64(VOID)
+{
+    ULONG_PTR Peb32 = 0;
+    NTSTATUS Status;
+
+    Status = NtQueryInformationProcess(NtCurrentProcess(), ProcessWow64Information, &Peb32, sizeof(Peb32), NULL);
+    return NT_SUCCESS(Status) && (Peb32 != 0);
+}
+
+static
+BOOLEAN
 IsTerminatedProcessName(
     _In_ PCUNICODE_STRING Name)
 {
@@ -158,10 +169,20 @@ TestShortModuleBuffer(VOID)
     ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
     ok(Short.Modules.NumberOfModules != 0xCCCCCCCC && Short.Modules.NumberOfModules > 2,
        "Module count %lu on a two-module buffer\n", Short.Modules.NumberOfModules);
-    ok(Short.Modules.Modules[0].ImageSize != 0xCCCCCCCC && (UCHAR)Short.Modules.Modules[0].FullPathName[0] != 0xCC,
-       "First module not written on a two-module buffer\n");
-    ok(Short.Second.ImageSize != 0xCCCCCCCC && (UCHAR)Short.Second.FullPathName[0] != 0xCC,
-       "Second module not written on a two-module buffer\n");
+    if (IsWow64())
+    {
+        ok(Short.Modules.Modules[0].ImageSize == 0xCCCCCCCC && (UCHAR)Short.Modules.Modules[0].FullPathName[0] == 0xCC,
+           "First module written on a two-module buffer\n");
+        ok(Short.Second.ImageSize == 0xCCCCCCCC && (UCHAR)Short.Second.FullPathName[0] == 0xCC,
+           "Second module written on a two-module buffer\n");
+    }
+    else
+    {
+        ok(Short.Modules.Modules[0].ImageSize != 0xCCCCCCCC && (UCHAR)Short.Modules.Modules[0].FullPathName[0] != 0xCC,
+           "First module not written on a two-module buffer\n");
+        ok(Short.Second.ImageSize != 0xCCCCCCCC && (UCHAR)Short.Second.FullPathName[0] != 0xCC,
+           "Second module not written on a two-module buffer\n");
+    }
     for (Index = 0; Index < sizeof(Short.Guard); Index++)
     {
         if (Short.Guard[Index] != 0xCC)
@@ -171,6 +192,8 @@ TestShortModuleBuffer(VOID)
     ok(Length == FIELD_OFFSET(RTL_PROCESS_MODULES, Modules) +
                  Short.Modules.NumberOfModules * sizeof(RTL_PROCESS_MODULE_INFORMATION),
        "Length %lu for %lu modules\n", Length, Short.Modules.NumberOfModules);
+    if (IsWow64())
+        return;
     trace("Short module buffer: count %lu, length %lu, first %s, second %s\n", Short.Modules.NumberOfModules, Length,
           Short.Modules.Modules[0].FullPathName, Short.Second.FullPathName);
 
@@ -224,6 +247,17 @@ TestBootGraphics(VOID)
         return;
     }
 
+    if (IsWow64())
+    {
+        RtlFillMemory(&Graphics, sizeof(Graphics), 0xA5);
+        Length = 0;
+        Status = NtQuerySystemInformation(SystemBootGraphicsInformation, &Graphics, sizeof(Graphics), &Length);
+        ok_hex(Status, STATUS_INVALID_INFO_CLASS);
+        ok_long(Length, 0);
+        ok(Graphics.Flags == 0xA5A5A5A5, "a refused query wrote the buffer\n");
+        return;
+    }
+
     RtlFillMemory(&Graphics, sizeof(Graphics), 0xA5);
     Length = 0;
     Status = NtQuerySystemInformation(SystemBootGraphicsInformation, &Graphics, sizeof(Graphics), &Length);
@@ -258,6 +292,17 @@ TestCodeIntegrityAndEdid(void)
     ok_hex(Status, STATUS_SUCCESS);
     ok_long(Length, sizeof(Integrity));
     ok(Integrity.CodeIntegrityOptions != 0xA5A5A5A5, "the code integrity options were not written\n");
+
+    if (IsWow64())
+    {
+        RtlFillMemory(Edid, sizeof(Edid), 0xA5);
+        Length = 0;
+        Status = NtQuerySystemInformation(SystemEdidInformation, Edid, SYSTEM_EDID_INFORMATION_SIZE, &Length);
+        ok_hex(Status, STATUS_INVALID_INFO_CLASS);
+        ok_long(Length, 0);
+        ok(Edid[0] == 0xA5, "a refused query wrote the buffer\n");
+        return;
+    }
 
     /* Windows 11 takes exactly one 128-byte EDID block and names that size when given another */
     RtlFillMemory(Edid, sizeof(Edid), 0xA5);
