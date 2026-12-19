@@ -15,6 +15,8 @@ typedef struct _FIXTURE_EXTENSION
     PDEVICE_OBJECT Lower;
     UNICODE_STRING Interface;
     BOOLEAN Removed;
+    KSPIN_LOCK ReadLock;
+    LIST_ENTRY Reads;
 } FIXTURE_EXTENSION, *PFIXTURE_EXTENSION;
 
 static WCHAR ServicePath[256];
@@ -53,6 +55,8 @@ static NTSTATUS NTAPI FixtureAddDevice(PDRIVER_OBJECT DriverObject, PDEVICE_OBJE
 
     Extension = Fdo->DeviceExtension;
     RtlZeroMemory(Extension, sizeof(*Extension));
+    KeInitializeSpinLock(&Extension->ReadLock);
+    InitializeListHead(&Extension->Reads);
     Status = IoRegisterDeviceInterface(Pdo, &GUID_KMTEST_SWDEVICE_INUSE, NULL, &Extension->Interface);
     if (!NT_SUCCESS(Status))
     {
@@ -71,6 +75,36 @@ static NTSTATUS NTAPI FixtureAddDevice(PDRIVER_OBJECT DriverObject, PDEVICE_OBJE
     Fdo->Flags &= ~DO_DEVICE_INITIALIZING;
     Count(L"Adds");
     return STATUS_SUCCESS;
+}
+
+static VOID FixtureCompleteReads(PFIXTURE_EXTENSION Extension, NTSTATUS Status)
+{
+    LIST_ENTRY Complete;
+    PLIST_ENTRY Entry, Next;
+    PIRP Irp;
+    KIRQL OldIrql;
+
+    InitializeListHead(&Complete);
+    KeAcquireSpinLock(&Extension->ReadLock, &OldIrql);
+    for (Entry = Extension->Reads.Flink; Entry != &Extension->Reads; Entry = Next)
+    {
+        Next = Entry->Flink;
+        Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
+        if (IoSetCancelRoutine(Irp, NULL) != NULL)
+        {
+            RemoveEntryList(Entry);
+            InsertTailList(&Complete, Entry);
+        }
+    }
+    KeReleaseSpinLock(&Extension->ReadLock, OldIrql);
+
+    while (!IsListEmpty(&Complete))
+    {
+        Irp = CONTAINING_RECORD(RemoveHeadList(&Complete), IRP, Tail.Overlay.ListEntry);
+        Irp->IoStatus.Status = Status;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    }
 }
 
 static NTSTATUS NTAPI FixturePnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
@@ -102,6 +136,7 @@ static NTSTATUS NTAPI FixturePnp(PDEVICE_OBJECT DeviceObject, PIRP Irp)
             break;
 
         case IRP_MN_REMOVE_DEVICE:
+            FixtureCompleteReads(Extension, STATUS_NO_SUCH_DEVICE);
             if (!Extension->Removed)
                 Status = IoSetDeviceInterfaceState(&Extension->Interface, FALSE);
             Count(L"Removes");
@@ -138,6 +173,43 @@ static NTSTATUS NTAPI FixtureCreateClose(PDEVICE_OBJECT DeviceObject, PIRP Irp)
     return STATUS_SUCCESS;
 }
 
+static VOID NTAPI FixtureCancelRead(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    PFIXTURE_EXTENSION Extension = DeviceObject->DeviceExtension;
+    KIRQL OldIrql;
+
+    IoReleaseCancelSpinLock(Irp->CancelIrql);
+    KeAcquireSpinLock(&Extension->ReadLock, &OldIrql);
+    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+    KeReleaseSpinLock(&Extension->ReadLock, OldIrql);
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+/* A read stays pending until it is cancelled: closing its handle does not end it */
+static NTSTATUS NTAPI FixtureRead(PDEVICE_OBJECT DeviceObject, PIRP Irp)
+{
+    PFIXTURE_EXTENSION Extension = DeviceObject->DeviceExtension;
+    KIRQL OldIrql;
+
+    IoMarkIrpPending(Irp);
+    KeAcquireSpinLock(&Extension->ReadLock, &OldIrql);
+    InsertTailList(&Extension->Reads, &Irp->Tail.Overlay.ListEntry);
+    IoSetCancelRoutine(Irp, FixtureCancelRead);
+    if (Irp->Cancel && IoSetCancelRoutine(Irp, NULL) != NULL)
+    {
+        RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+        KeReleaseSpinLock(&Extension->ReadLock, OldIrql);
+        Irp->IoStatus.Status = STATUS_CANCELLED;
+        Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return STATUS_PENDING;
+    }
+    KeReleaseSpinLock(&Extension->ReadLock, OldIrql);
+    return STATUS_PENDING;
+}
+
 static NTSTATUS NTAPI FixturePower(PDEVICE_OBJECT DeviceObject, PIRP Irp)
 {
     PoStartNextPowerIrp(Irp);
@@ -172,5 +244,6 @@ NTSTATUS NTAPI DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING Registry
     DriverObject->MajorFunction[IRP_MJ_CREATE] = FixtureCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = FixtureCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = FixtureCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_READ] = FixtureRead;
     return STATUS_SUCCESS;
 }

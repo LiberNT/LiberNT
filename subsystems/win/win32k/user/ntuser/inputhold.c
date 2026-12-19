@@ -35,6 +35,104 @@ typedef struct _INPUT_HOLD_REQUEST
     PINPUT_HOLD_TARGET Target;
 } INPUT_HOLD_REQUEST, *PINPUT_HOLD_REQUEST;
 
+NTSTATUS
+NTAPI
+InputReadOpen(
+    _Out_ PINPUT_READ Read,
+    _In_ HANDLE Handle)
+{
+    PFILE_OBJECT FileObject;
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Handle != NULL);
+
+    RtlZeroMemory(Read, sizeof(*Read));
+    KeInitializeEvent(&Read->Done, NotificationEvent, TRUE);
+
+    Status = ObReferenceObjectByHandle(Handle, 0, *IoFileObjectType, KernelMode, (PVOID *)&FileObject, NULL);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Read->FileObject = FileObject;
+    Read->DeviceObject = IoGetRelatedDeviceObject(FileObject);
+    ASSERT(Read->DeviceObject != NULL);
+    return STATUS_SUCCESS;
+}
+
+/* The event is signalled whenever no read is outstanding */
+NTSTATUS
+NTAPI
+InputReadStart(
+    _Inout_ PINPUT_READ Read,
+    _Out_ PIO_STATUS_BLOCK Iosb,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    LARGE_INTEGER Offset;
+    NTSTATUS Status;
+    PIRP Irp;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(Read->FileObject != NULL);
+    ASSERT(Read->DeviceObject != NULL);
+    ASSERT(KeReadStateEvent(&Read->Done) != 0);
+    ASSERT(Buffer != NULL);
+    ASSERT(Length != 0);
+
+    Offset.QuadPart = 0;
+    KeClearEvent(&Read->Done);
+    Irp = IoBuildSynchronousFsdRequest(IRP_MJ_READ, Read->DeviceObject, Buffer, Length, &Offset, &Read->Done, Iosb);
+    if (!Irp)
+    {
+        KeSetEvent(&Read->Done, IO_NO_INCREMENT, FALSE);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ASSERT(Irp->Tail.Overlay.OriginalFileObject == NULL);
+    IoGetNextIrpStackLocation(Irp)->FileObject = Read->FileObject;
+
+    Status = IoCallDriver(Read->DeviceObject, Irp);
+    if (Status != STATUS_PENDING)
+        KeSetEvent(&Read->Done, IO_NO_INCREMENT, FALSE);
+    return Status;
+}
+
+/* The completion is a special kernel APC, so it reaches the raw input thread even while that thread waits for a lock */
+VOID
+NTAPI
+InputReadWait(
+    _Inout_ PINPUT_READ Read)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    KeWaitForSingleObject(&Read->Done, Executive, KernelMode, FALSE, NULL);
+}
+
+PFILE_OBJECT
+NTAPI
+InputReadDetach(
+    _Inout_ PINPUT_READ Read)
+{
+    PFILE_OBJECT FileObject = Read->FileObject;
+
+    ASSERT(KeReadStateEvent(&Read->Done) != 0);
+    Read->FileObject = NULL;
+    return FileObject;
+}
+
+VOID
+NTAPI
+InputReadFree(
+    _Inout_ PINPUT_READ Read)
+{
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+    ASSERT(KeReadStateEvent(&Read->Done) != 0);
+
+    if (Read->FileObject)
+        ObDereferenceObject(Read->FileObject);
+    RtlZeroMemory(Read, sizeof(*Read));
+}
+
 static
 VOID
 InputHoldLock(
@@ -102,7 +200,7 @@ InputHoldNotification(
 {
     PTARGET_DEVICE_REMOVAL_NOTIFICATION Notification = NotificationStructure;
     PINPUT_HOLD_TARGET Target = Context;
-    HANDLE Handle = NULL;
+    PFILE_OBJECT FileObject = NULL;
 
     if (!Target)
         return STATUS_SUCCESS;
@@ -112,12 +210,15 @@ InputHoldNotification(
         InputHoldLock(Target->Hold);
         if (Target->File && !Target->File->Closed)
         {
-            Handle = Target->File->Handle;
+            ASSERT(Target->File->Target == Target);
             Target->File->Closed = TRUE;
+            ObCloseHandle(Target->File->Handle, KernelMode);
+            InputReadWait(&Target->File->Read);
+            FileObject = InputReadDetach(&Target->File->Read);
         }
         InputHoldUnlock(Target->Hold);
-        if (Handle)
-            ObCloseHandle(Handle, KernelMode);
+        if (FileObject)
+            ObDereferenceObject(FileObject);
     }
     else if (IsEqualGUID(&Notification->Event, &InputHoldRemoveCancelled))
     {
@@ -144,7 +245,6 @@ InputHoldInitialize(
     Hold->Wake = Wake;
 }
 
-/* Reads complete on an event of the file's own, so a removal can close the file without the raw input thread */
 NTSTATUS
 NTAPI
 InputHoldOpen(
@@ -167,25 +267,18 @@ InputHoldOpen(
         return Status;
     }
 
-    InitializeObjectAttributes(&Attributes, NULL, OBJ_KERNEL_HANDLE, NULL, NULL);
-    Status = ZwCreateEvent(&File->EventHandle, EVENT_ALL_ACCESS, &Attributes, NotificationEvent, FALSE);
-    if (NT_SUCCESS(Status))
-    {
-        Status = ObReferenceObjectByHandle(File->EventHandle, EVENT_ALL_ACCESS, *ExEventObjectType, KernelMode,
-                                           (PVOID *)&File->ReadEvent, NULL);
-        if (!NT_SUCCESS(Status))
-            ObCloseHandle(File->EventHandle, KernelMode);
-    }
+    Status = InputReadOpen(&File->Read, File->Handle);
     if (!NT_SUCCESS(Status))
     {
         ObCloseHandle(File->Handle, KernelMode);
         RtlZeroMemory(File, sizeof(*File));
+        return Status;
     }
-
-    return Status;
+    File->ReadEvent = &File->Read.Done;
+    return STATUS_SUCCESS;
 }
 
-/* Only before the file follows its device: the call uses the read event and the handle without the lock */
+/* Only before the file follows its device: the call uses the handle without the lock */
 NTSTATUS
 NTAPI
 InputHoldIoctl(
@@ -199,12 +292,12 @@ InputHoldIoctl(
 
     ASSERT(File->Target == NULL);
     ASSERT(!File->Closed);
+    ASSERT(File->Read.FileObject != NULL);
 
-    Status = ZwDeviceIoControlFile(File->Handle, File->EventHandle, NULL, NULL, &Iosb, IoControlCode, NULL, 0,
-                                   Buffer, Length);
+    Status = ZwDeviceIoControlFile(File->Handle, NULL, NULL, NULL, &Iosb, IoControlCode, NULL, 0, Buffer, Length);
     if (Status == STATUS_PENDING)
     {
-        KeWaitForSingleObject(File->ReadEvent, Executive, KernelMode, FALSE, NULL);
+        KeWaitForSingleObject(&File->Read.FileObject->Event, Executive, KernelMode, FALSE, NULL);
         Status = Iosb.Status;
     }
     return Status;
@@ -273,14 +366,11 @@ InputHoldRead(
     _Out_writes_bytes_(Length) PVOID Buffer,
     _In_ ULONG Length)
 {
-    LARGE_INTEGER ByteOffset;
     NTSTATUS Status = STATUS_FILE_CLOSED;
-
-    ByteOffset.QuadPart = 0;
 
     InputHoldLock(Hold);
     if (!File->Closed)
-        Status = ZwReadFile(File->Handle, File->EventHandle, NULL, NULL, Iosb, Buffer, Length, &ByteOffset, NULL);
+        Status = InputReadStart(&File->Read, Iosb, Buffer, Length);
     InputHoldUnlock(Hold);
 
     return Status;
@@ -291,10 +381,8 @@ VOID
 NTAPI
 InputHoldClose(
     _In_ PINPUT_HOLD Hold,
-    _Inout_ PINPUT_HOLD_FILE File,
-    _In_ BOOLEAN ReadPending)
+    _Inout_ PINPUT_HOLD_FILE File)
 {
-    IO_STATUS_BLOCK Iosb;
     HANDLE Handle = NULL;
 
     InputHoldLock(Hold);
@@ -312,17 +400,9 @@ InputHoldClose(
     InputHoldUnlock(Hold);
 
     if (Handle)
-    {
-        if (ReadPending)
-            (void)ZwCancelIoFile(Handle, &Iosb);
         ObCloseHandle(Handle, KernelMode);
-    }
-    if (ReadPending && File->ReadEvent)
-        KeWaitForSingleObject(File->ReadEvent, Executive, KernelMode, FALSE, NULL);
-    if (File->ReadEvent)
-        ObDereferenceObject(File->ReadEvent);
-    if (File->EventHandle)
-        ObCloseHandle(File->EventHandle, KernelMode);
+    InputReadWait(&File->Read);
+    InputReadFree(&File->Read);
     RtlZeroMemory(File, sizeof(*File));
 }
 
