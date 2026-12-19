@@ -329,6 +329,7 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    BOOL moved = FALSE;
    BOOL DragFullWindows = FALSE;
    BOOL ImeUiUpdatePending = FALSE;
+   BOOL SuppressDragShadow = FALSE;
    PWND pWndParent = NULL;
    WPARAM syscommand = (wParam & 0xfff0);
    PTHREADINFO pti = PsGetCurrentThreadWin32Thread();
@@ -697,6 +698,14 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                     HRGN hrgnNew = NULL;
                     HRGN hrgnOrig = NULL;
 
+                    if (!SuppressDragShadow && bRedirectedMove && bMouseDrag &&
+                        syscommand == SC_MOVE &&
+                        gulRemoteSessionId == PsGetCurrentProcessSessionId() &&
+                        (newRect.left != pwnd->rcWindow.left || newRect.top != pwnd->rcWindow.top))
+                    {
+                       IntCompositionSetDragShadowSuppressed(pwnd, TRUE);
+                       SuppressDragShadow = TRUE;
+                    }
                     if (!bRedirectedMove)
                     {
                        hrgnOrig = GreCreateRectRgnIndirect(&pwnd->rcWindow);
@@ -752,6 +761,8 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
       }
    }
 
+   if (SuppressDragShadow)
+      IntCompositionSetDragShadowSuppressed(pwnd, FALSE);
    pwnd->head.pti->TIF_flags &= ~TIF_MOVESIZETRACKING;
 
    co_IntSnapPreviewDestroy();

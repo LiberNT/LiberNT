@@ -21,3 +21,10 @@ target_link_options(win32k_mouse_accel PRIVATE -fsanitize=undefined)
 target_include_directories(win32k_mouse_accel PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME win32k.mouse_accel COMMAND win32k_mouse_accel)
 set_tests_properties(win32k.mouse_accel PROPERTIES TIMEOUT 30)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/frame_shadow.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/composition.c
+    BLOCKS "            if ((!(w->style & (WS_MINIMIZE | WS_MAXIMIZE))" "            }")
+add_executable(win32k_drag_shadow t_drag_shadow.c ${CMAKE_CURRENT_BINARY_DIR}/frame_shadow.h)
+target_include_directories(win32k_drag_shadow PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.drag_shadow COMMAND win32k_drag_shadow)
