@@ -4888,7 +4888,7 @@ BOOL WINAPI DECLSPEC_HOTPATCH Internal_EnumCalendarInfo( CALINFO_ENUMPROCW proc,
     }
     else if (id <= CAL_UMALQURA)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (LOWORD(type) == CAL_ITWODIGITYEARMAX && id != CAL_GREGORIAN &&
             !is_calendar_registered( locale, id ))
         {
