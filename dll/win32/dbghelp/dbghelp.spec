@@ -149,8 +149,8 @@
 @ stdcall -arch=win32 SymGetSymPrev(long ptr)
 @ stdcall -arch=win64 SymGetSymPrev(long ptr) SymGetSymPrev64
 @ stdcall SymGetSymPrev64(long ptr)
-@ stub SymGetSymbolFile
-@ stub SymGetSymbolFileW
+@ stdcall SymGetSymbolFile(ptr str str long str ptr str ptr)
+@ stdcall SymGetSymbolFileW(ptr wstr wstr long wstr ptr wstr ptr)
 @ stdcall SymGetTypeFromName(ptr int64 str ptr)
 @ stdcall SymGetTypeFromNameW(ptr int64 wstr ptr)
 @ stdcall SymGetTypeInfo(ptr int64 long long ptr)
