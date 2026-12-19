@@ -14,6 +14,7 @@
 
 _Thread_local ULONG CcHostProcessor;
 _Thread_local CC_HOST_EXCEPTION *CcHostException;
+CC_CACHE CcNtCache;
 
 typedef struct _CCMM_FILE
 {
@@ -1365,6 +1366,45 @@ KeSetEvent(KEVENT *Event, LONG Increment, BOOLEAN Wait)
     return 0;
 }
 
+
+_Noreturn VOID
+ExRaiseStatus(NTSTATUS Status)
+{
+    if (CcHostException != NULL)
+    {
+        CcHostException->Status = Status;
+        longjmp(CcHostException->Jump, 1);
+    }
+    fprintf(stderr, "unexpected Cc status %x\n", (ULONG)Status);
+    abort();
+}
+
+static TEST_WORLD *CcNtControlWorld;
+
+NTSTATUS
+MiCreateDataControlArea(PFILE_OBJECT FileObject, ULONG64 Size, PMI_CONTROL_AREA *ControlOut)
+{
+    PMI_CONTROL_AREA Control;
+    NTSTATUS Status;
+
+    Control = calloc(1, sizeof(*Control));
+    if (Control == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    Control->FileObject = FileObject;
+    Status = MiSegmentCreate(&CcNtControlWorld->System, MiSegmentDataFile, Size, MI_PROT_EXECUTE_READWRITE,
+                             &TestFileOps, FileObject->FsContext, NULL, 0, &Control->Segment);
+    if (!NT_SUCCESS(Status))
+    {
+        free(Control);
+        return Status;
+    }
+
+    FileObject->SectionObjectPointer->DataSectionObject = Control;
+    *ControlOut = Control;
+    return STATUS_SUCCESS;
+}
+
 VOID
 ObDereferenceObject(PVOID Object)
 {
@@ -1641,6 +1681,123 @@ CcmmPurgeWithoutCache(void)
     WorldDestroy(&World);
 }
 
+
+typedef struct _CCMM_FILE_MAP_RACE_TEST
+{
+    TEST_WORLD World;
+    TEST_FILE File;
+    FILE_OBJECT Object;
+    SECTION_OBJECT_POINTERS Pointers;
+    PCC_NT_MAP NtMap;
+    PCC_NT_MAP LookupMap;
+    volatile LONG ArmHook;
+    volatile LONG LookupAtRacePoint;
+    volatile LONG ReleaseLookup;
+    volatile LONG LookupDone;
+    volatile LONG CloseDestroyed;
+    volatile LONG LockedAtReference;
+    volatile LONG UseAfterFreeWindow;
+} CCMM_FILE_MAP_RACE_TEST;
+
+static CCMM_FILE_MAP_RACE_TEST CcmmFileMapRace;
+
+BOOLEAN
+CcHostAtomicAdd32VetoHook(volatile LONG *Value, LONG Delta)
+{
+    CCMM_FILE_MAP_RACE_TEST *Race = &CcmmFileMapRace;
+
+    if (!MI_ATOMIC_READ32(&Race->ArmHook) || Race->NtMap == NULL ||
+        Value != &Race->NtMap->ReferenceCount || Delta != 1)
+        return FALSE;
+
+    MI_ATOMIC_WRITE32(&Race->LockedAtReference, CcNtMapBucket(&Race->Pointers)->Lock.Held);
+    MI_ATOMIC_WRITE32(&Race->LookupAtRacePoint, 1);
+    if (MI_ATOMIC_READ32(&Race->LockedAtReference))
+        return FALSE;
+
+    while (!MI_ATOMIC_READ32(&Race->ReleaseLookup))
+        sched_yield();
+
+    if (!MI_ATOMIC_READ32(&Race->CloseDestroyed))
+        return FALSE;
+    MI_ATOMIC_WRITE32(&Race->UseAfterFreeWindow, 1);
+    return TRUE;
+}
+
+static
+void *
+CcmmFileMapLookupWorker(void *Argument)
+{
+    CCMM_FILE_MAP_RACE_TEST *Race = Argument;
+    PCC_NT_MAP NtMap;
+
+    MiHostCpu = 0;
+    CcHostProcessor = 0;
+    NtMap = CcNtReferenceFileMap(&Race->Object);
+    Race->LookupMap = NtMap;
+    if (NtMap != NULL && !MI_ATOMIC_READ32(&Race->UseAfterFreeWindow))
+        CcNtDereferenceMap(NtMap);
+    MI_ATOMIC_WRITE32(&Race->LookupDone, 1);
+    return NULL;
+}
+
+static
+void
+CcmmFileMapLookupRacesUninitialize(void)
+{
+    CCMM_FILE_MAP_RACE_TEST *Race = &CcmmFileMapRace;
+    CACHE_MANAGER_CALLBACKS Callbacks;
+    CC_FILE_SIZES Sizes;
+    pthread_t Lookup;
+
+    memset(Race, 0, sizeof(*Race));
+    memset(&Callbacks, 0, sizeof(Callbacks));
+    WorldCreate(&Race->World, 256, 1, 10000);
+    Race->World.System.UnusedSegmentLimit = 4;
+    WorldAttach(&Race->World, 0, NULL);
+    CcNtControlWorld = &Race->World;
+    FileCreate(&Race->File, 4ULL * PAGE_SIZE);
+    CHECK(NT_SUCCESS(CcCacheInitialize(&CcNtCache, CC_MIN_VIEWS, 1024)));
+
+    Race->Object.SectionObjectPointer = &Race->Pointers;
+    Race->Object.References = 1;
+    Race->Object.FsContext = &Race->File;
+    Sizes.AllocationSize.QuadPart = 4LL * PAGE_SIZE;
+    Sizes.FileSize.QuadPart = 4LL * PAGE_SIZE;
+    Sizes.ValidDataLength.QuadPart = 4LL * PAGE_SIZE;
+    CcInitializeCacheMap(&Race->Object, &Sizes, FALSE, &Callbacks, NULL);
+    Race->NtMap = Race->Pointers.SharedCacheMap;
+    CHECK(Race->NtMap != NULL);
+    CHECK(Race->NtMap->ReferenceCount == 0);
+    CHECK(Race->NtMap->Map.OpenCount == 1);
+    CHECK(Race->Object.References == 2);
+
+    MI_ATOMIC_WRITE32(&Race->ArmHook, 1);
+    CHECK(pthread_create(&Lookup, NULL, CcmmFileMapLookupWorker, Race) == 0);
+    while (!MI_ATOMIC_READ32(&Race->LookupAtRacePoint))
+        sched_yield();
+    MI_ATOMIC_WRITE32(&Race->ArmHook, 0);
+
+    CHECK(CcUninitializeCacheMap(&Race->Object, NULL, NULL));
+    MI_ATOMIC_WRITE32(&Race->CloseDestroyed, Race->Pointers.SharedCacheMap == NULL);
+    MI_ATOMIC_WRITE32(&Race->ReleaseLookup, 1);
+    CHECK(pthread_join(Lookup, NULL) == 0);
+    CHECK(MI_ATOMIC_READ32(&Race->LookupDone) == 1);
+    CHECK(MI_ATOMIC_READ32(&Race->UseAfterFreeWindow) == 0);
+    CHECK(MI_ATOMIC_READ32(&Race->LockedAtReference) != 0);
+    CHECK(Race->LookupMap == Race->NtMap);
+    CHECK(Race->Pointers.SharedCacheMap == NULL);
+    CHECK(Race->Object.References == 1);
+    CHECK(CcNtIsMapTableEmpty());
+
+    MiSegmentPurgeUnused(&Race->World.System, ~0u);
+    CcCacheUninitialize(&CcNtCache);
+    WorldExpectClean(&Race->World, 256);
+    FileDestroy(&Race->File);
+    WorldDestroy(&Race->World);
+    CcNtControlWorld = NULL;
+}
+
 NTSTATUS
 MiWaitForMemory(NTSTATUS Status, PULONG Attempts)
 {
@@ -1659,6 +1816,7 @@ TestCcOnMm(void)
     ULONG i;
 
     CcNtInitializeMapTable();
+    CcmmFileMapLookupRacesUninitialize();
     CcmmFaultableCopy();
     CcmmExtendingCopy();
     CcmmCopyReadsSpannedPages();

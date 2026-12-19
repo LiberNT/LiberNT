@@ -211,7 +211,17 @@ static inline PVOID CcHostAllocate(SIZE_T Bytes)
 #define CC_ALLOCATE(b)                  malloc(b)
 #endif
 #define CC_FREE(p)                      free(p)
-#define CC_ATOMIC_ADD32(v, d)           __sync_fetch_and_add((v), (d))
+
+extern BOOLEAN CcHostAtomicAdd32VetoHook(volatile LONG *Value, LONG Delta) __attribute__((weak));
+
+static inline LONG CcHostAtomicAdd32(volatile LONG *Value, LONG Delta)
+{
+    if (CcHostAtomicAdd32VetoHook != NULL && CcHostAtomicAdd32VetoHook(Value, Delta))
+        return 0;
+    return __sync_fetch_and_add(Value, Delta);
+}
+
+#define CC_ATOMIC_ADD32(v, d)           CcHostAtomicAdd32((v), (d))
 #define CC_ATOMIC_CAS32(v, n, c)        __sync_val_compare_and_swap((v), (c), (n))
 #define CC_ATOMIC_ADD64(v, d)           __sync_fetch_and_add((v), (d))
 #define CC_ATOMIC_READ32(v)             __atomic_load_n((v), __ATOMIC_SEQ_CST)
