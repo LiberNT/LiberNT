@@ -64,6 +64,16 @@ static void CheckFloatResult(const char *Name, float Result, unsigned int Expect
 #define CHECK_F(name, expr, bits, error, fp) \
     do { errno = 7; _clearfp(); CheckFloatResult(name, (expr), bits##U, error, fp); } while (0)
 
+/* The denormal status bit is raised by the x87-flavored Windows i386 CRT for
+   operations consuming or producing subnormals. Windows amd64 does not raise
+   it in these paths (measured x245: na/ldexp/scalbn rows report 0x3 or 0). */
+#if defined(_M_IX86)
+#define SW_DENORMAL_ARCH 0x80000
+#else
+#define SW_DENORMAL_ARCH 0x0
+#endif
+
+
 START_TEST(math_edge)
 {
     double Inf = Bits64(0x7ff0000000000000ULL);
@@ -91,16 +101,16 @@ START_TEST(math_edge)
     CHECK_F("hypftiny", _hypotf(1e-38f,1e-38f), 0x99fe85, 7, 0x80001);
     CHECK_D("na1up", _nextafter(1.0,2.0), 0x3ff0000000000001, 7, 0x0);
     CHECK_D("na1down", _nextafter(1.0,0.0), 0x3fefffffffffffff, 7, 0x0);
-    CHECK_D("na0up", _nextafter(0.0,1.0), 0x1, 34, 0x3);
-    CHECK_D("na0down", _nextafter(0.0,-1.0), 0x8000000000000001, 34, 0x3);
-    CHECK_D("nam0up", _nextafter(-0.0,1.0), 0x1, 34, 0x3);
+    CHECK_D("na0up", _nextafter(0.0,1.0), 0x1, 34, 0x3 | SW_DENORMAL_ARCH);
+    CHECK_D("na0down", _nextafter(0.0,-1.0), 0x8000000000000001, 34, 0x3 | SW_DENORMAL_ARCH);
+    CHECK_D("nam0up", _nextafter(-0.0,1.0), 0x1, 34, 0x3 | SW_DENORMAL_ARCH);
     CHECK_D("namaxinf", _nextafter(DBL_MAX,Inf), 0x7ff0000000000000, 34, 0x5);
     CHECK_D("nainfdown", _nextafter(Inf,0.0), 0x7fefffffffffffff, 7, 0x0);
     CHECK_D("naninfup", _nextafter(NegInf,0.0), 0xffefffffffffffff, 7, 0x0);
     CHECK_D("nasubup", _nextafter(Bits64(1ULL),1.0), 0x2, 34, 0x80003);
     CHECK_D("nasubdown0", _nextafter(Bits64(1ULL),0.0), 0x0, 34, 0x80003);
     CHECK_D("nasubup2", _nextafter(Bits64(2ULL),1.0), 0x3, 34, 0x80003);
-    CHECK_D("nanormsub", _nextafter(DBL_MIN,0.0), 0x000fffffffffffff, 34, 0x3);
+    CHECK_D("nanormsub", _nextafter(DBL_MIN,0.0), 0x000fffffffffffff, 34, 0x3 | SW_DENORMAL_ARCH);
     CHECK_D("nasubnorm", _nextafter(Bits64(0x000fffffffffffffULL),1.0), 0x0010000000000000, 7, 0x80000);
     CHECK_D("nanan", _nextafter(Nan,1.0), 0x7ff8000000000001, 7, 0x0);
     CHECK_D("na1nan", _nextafter(1.0,Nan), 0x7ff8000000000001, 7, 0x0);
@@ -126,7 +136,7 @@ START_TEST(math_edge)
     CHECK_D("logbinf", _logb(Inf), 0x7ff0000000000000, 7, 0x0);
     CHECK_D("logbninf", _logb(NegInf), 0xfff0000000000000, 7, 0x0);
     CHECK_D("logbnan", _logb(Nan), 0x7ff8000000000001, 7, 0x0);
-    CHECK_D("logbsub", _logb(Bits64(1ULL)), 0xc090c80000000000, 7, 0x0);
+    CHECK_D("logbsub", _logb(Bits64(1ULL)), 0xc090c80000000000, 7, SW_DENORMAL_ARCH);
 #if !defined(_M_IX86)
     CHECK_F("logbf1", _logbf(1.0f), 0x0, 7, 0x0);
     CHECK_F("logbf0", _logbf(0.0f), 0xff800000, 34, 0x8);
@@ -208,24 +218,24 @@ START_TEST(math_edge)
     CHECK_F("scalbfnan", _scalbf(FloatNan,1), 0x7fc00001, 33, 0x0);
 #endif
     CHECK_D("ld11024", ldexp(1.0,1024), 0x7ff0000000000000, 34, 0x5);
-    CHECK_D("ld1m1074", ldexp(1.0,-1074), 0x1, 7, 0x3);
-    CHECK_D("ldinexact", ldexp(3.0,-1075), 0x2, 7, 0x3);
+    CHECK_D("ld1m1074", ldexp(1.0,-1074), 0x1, 7, 0x3 | SW_DENORMAL_ARCH);
+    CHECK_D("ldinexact", ldexp(3.0,-1075), 0x2, 7, 0x3 | SW_DENORMAL_ARCH);
     CHECK_D("ld1m1075", ldexp(1.0,-1075), 0x0, 7, 0x3);
     CHECK_D("ldnan", ldexp(Nan,1), 0x7ff8000000000001, 7, 0x0);
     CHECK_D("sbn11024", scalbn(1.0,1024), 0x7ff0000000000000, 34, 0x5);
-    CHECK_D("sbn1m1074", scalbn(1.0,-1074), 0x1, 7, 0x0);
-    CHECK_D("sbninexact", scalbn(3.0,-1075), 0x2, 7, 0x0);
+    CHECK_D("sbn1m1074", scalbn(1.0,-1074), 0x1, 7, SW_DENORMAL_ARCH);
+    CHECK_D("sbninexact", scalbn(3.0,-1075), 0x2, 7, SW_DENORMAL_ARCH);
     CHECK_D("sbn1m1075", scalbn(1.0,-1075), 0x0, 34, 0x3);
     CHECK_D("sbnnan", scalbn(Nan,1), 0x7ff8000000000001, 7, 0x0);
     CHECK_D("sbnnanneg", scalbn(Nan,-1), 0x7ff8000000000001, 7, 0x0);
     CHECK_F("sbnf1128", scalbnf(1.0f,128), 0x7f800000, 34, 0x5);
-    CHECK_F("sbnf1m149", scalbnf(1.0f,-149), 0x1, 7, 0x0);
-    CHECK_F("sbnfinexact", scalbnf(3.0f,-150), 0x2, 7, 0x0);
+    CHECK_F("sbnf1m149", scalbnf(1.0f,-149), 0x1, 7, SW_DENORMAL_ARCH);
+    CHECK_F("sbnfinexact", scalbnf(3.0f,-150), 0x2, 7, SW_DENORMAL_ARCH);
     CHECK_F("sbnf1m150", scalbnf(1.0f,-150), 0x0, 34, 0x3);
     CHECK_F("sbnfnan", scalbnf(FloatNan,1), 0x7fc00001, 7, 0x0);
     CHECK_D("sbl11024", scalbln(1.0,1024), 0x7ff0000000000000, 34, 0x5);
     CHECK_D("sbl1m1075", scalbln(1.0,-1075), 0x0, 34, 0x3);
-    CHECK_D("sblinexact", scalbln(3.0,-1075), 0x2, 7, 0x0);
+    CHECK_D("sblinexact", scalbln(3.0,-1075), 0x2, 7, SW_DENORMAL_ARCH);
     CHECK_F("sblnf1m150", scalblnf(1.0f,-150), 0x0, 34, 0x3);
     CHECK_D("sbnl1m1075", scalbnl(1.0L,-1075), 0x0, 34, 0x3);
     CHECK_D("sblnl1m1075", scalblnl(1.0L,-1075), 0x0, 34, 0x3);
