@@ -50,6 +50,7 @@ extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
+extern void func_math_except1(void);
 extern void func_math_norm(void);
 extern void func_memset(void);
 extern void func_runtime_fma3(void);
@@ -400,6 +401,7 @@ const struct test winetest_testlist[] =
     { "startup_environment", func_startup_environment },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
+    { "math_except1", func_math_except1 },
     { "math_norm", func_math_norm },
     { "memset", func_memset },
     { "runtime_fma3", func_runtime_fma3 },
