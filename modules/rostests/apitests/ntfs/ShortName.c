@@ -338,3 +338,54 @@ START_TEST(ShortNameReuse)
     EmptyDirectory(Second);
     RemoveDirectoryW(Second);
 }
+
+START_TEST(ShortNameMove)
+{
+    WCHAR First[MAX_PATH], FirstShort[MAX_PATH], Second[MAX_PATH];
+    WCHAR OldShortPath[MAX_PATH], OldLongPath[MAX_PATH], NewPath[MAX_PATH];
+    DWORD Attributes;
+    DWORD Error;
+    DWORD Size;
+
+    if (!FindTestVolume())
+    {
+        skip("No NTFS volume labelled %ls\n", TEST_VOLUME_LABEL);
+        return;
+    }
+    StringCchPrintfW(First, ARRAYSIZE(First), L"%sShortNameMoveFirst", VolumeRoot);
+    StringCchPrintfW(Second, ARRAYSIZE(Second), L"%sQuiteDifferentMoveTarget", VolumeRoot);
+    EmptyDirectory(First);
+    RemoveDirectoryW(First);
+    EmptyDirectory(Second);
+    RemoveDirectoryW(Second);
+    if (!MakeTestDirectory(L"ShortNameMoveFirst", First, FirstShort))
+        return;
+    StringCchPrintfW(OldShortPath, ARRAYSIZE(OldShortPath), L"%s\\%s", FirstShort, TEST_FILE);
+    StringCchPrintfW(OldLongPath, ARRAYSIZE(OldLongPath), L"%s\\%s", First, TEST_FILE);
+    StringCchPrintfW(NewPath, ARRAYSIZE(NewPath), L"%s\\%s", Second, TEST_FILE);
+
+    ok(MakeSizedFile(OldShortPath, 4), "Creating %ls failed: %lu\n", OldShortPath, GetLastError());
+    Size = SizeByName(OldShortPath);
+    ok(Size == 4, "%ls holds %lu bytes, expected 4\n", OldShortPath, Size);
+    ok(GetFileAttributesW(NewPath) == INVALID_FILE_ATTRIBUTES, "%ls exists before the move\n", NewPath);
+
+    ok(MoveFileExW(First, Second, 0), "Moving %ls to %ls failed: %lu\n", First, Second, GetLastError());
+
+    SetLastError(0xdeadbeef);
+    Attributes = GetFileAttributesW(OldShortPath);
+    Error = GetLastError();
+    ok(Attributes == INVALID_FILE_ATTRIBUTES && Error == ERROR_PATH_NOT_FOUND,
+       "%ls still resolves after its directory moved: attributes %#lx, error %lu\n", OldShortPath, Attributes, Error);
+    SetLastError(0xdeadbeef);
+    Attributes = GetFileAttributesW(OldLongPath);
+    Error = GetLastError();
+    ok(Attributes == INVALID_FILE_ATTRIBUTES && Error == ERROR_PATH_NOT_FOUND,
+       "%ls still resolves after its directory moved: attributes %#lx, error %lu\n", OldLongPath, Attributes, Error);
+    Size = SizeByName(NewPath);
+    ok(Size == 4, "%ls holds %lu bytes after the move, expected 4\n", NewPath, Size);
+
+    EmptyDirectory(Second);
+    RemoveDirectoryW(Second);
+    EmptyDirectory(First);
+    RemoveDirectoryW(First);
+}

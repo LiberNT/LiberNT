@@ -34,6 +34,7 @@ extern void func_ArchiveAttribute(void);
 extern void func_ShortNameDelete(void);
 extern void func_ShortNameReplace(void);
 extern void func_ShortNameReuse(void);
+extern void func_ShortNameMove(void);
 
 const struct test winetest_testlist[] =
 {
@@ -63,5 +64,6 @@ const struct test winetest_testlist[] =
     { "ShortNameDelete", func_ShortNameDelete },
     { "ShortNameReplace", func_ShortNameReplace },
     { "ShortNameReuse", func_ShortNameReuse },
+    { "ShortNameMove", func_ShortNameMove },
     { 0, 0 }
 };
