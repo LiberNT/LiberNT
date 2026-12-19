@@ -164,7 +164,7 @@ Status EnsureDirectoryTree(const std::wstring &root, const std::wstring &relativ
 void DeleteTree(const std::wstring &directory)
 {
     WIN32_FIND_DATAW data{};
-    HANDLE find = FindFirstFileW(JoinPath(directory, L"*").c_str(), &data);
+    HANDLE find = FindFirstFileW(ExtendedPath(JoinPath(directory, L"*")).c_str(), &data);
     if (find != INVALID_HANDLE_VALUE)
     {
         do
@@ -176,13 +176,13 @@ void DeleteTree(const std::wstring &directory)
                 DeleteTree(child);
             else
             {
-                SetFileAttributesW(child.c_str(), FILE_ATTRIBUTE_NORMAL);
-                DeleteFileW(child.c_str());
+                SetFileAttributesW(ExtendedPath(child).c_str(), FILE_ATTRIBUTE_NORMAL);
+                DeleteFileW(ExtendedPath(child).c_str());
             }
         } while (FindNextFileW(find, &data));
         FindClose(find);
     }
-    RemoveDirectoryW(directory.c_str());
+    RemoveDirectoryW(ExtendedPath(directory).c_str());
 }
 
 Status ExtractArchive(const std::wstring &archivePath, const std::wstring &destination)
@@ -460,6 +460,156 @@ Status InstallerService::Install(const PackageRecord &package, const InstallerEn
     return Status::Ok();
 }
 
+static void AppendLittleEndian(std::vector<uint8_t> &bytes, uint32_t value, unsigned size)
+{
+    for (unsigned index = 0; index < size; ++index)
+        bytes.push_back(static_cast<uint8_t>(value >> (index * 8)));
+}
+
+static Status RunLongPathArchiveSelfTest()
+{
+    std::string name;
+    for (unsigned index = 0; index < 6; ++index)
+        name += std::string(40, static_cast<char>('a' + index)) + "/";
+    name += "payload.txt";
+    const std::string content = "lntget long path payload";
+    const uint32_t crc = static_cast<uint32_t>(crc32(0, reinterpret_cast<const Bytef *>(content.data()), static_cast<uInt>(content.size())));
+
+    std::vector<uint8_t> zip;
+    AppendLittleEndian(zip, 0x04034b50, 4);
+    AppendLittleEndian(zip, 20, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0x21, 2);
+    AppendLittleEndian(zip, crc, 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(content.size()), 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(content.size()), 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(name.size()), 2);
+    AppendLittleEndian(zip, 0, 2);
+    zip.insert(zip.end(), name.begin(), name.end());
+    zip.insert(zip.end(), content.begin(), content.end());
+    const uint32_t centralOffset = static_cast<uint32_t>(zip.size());
+    AppendLittleEndian(zip, 0x02014b50, 4);
+    AppendLittleEndian(zip, 20, 2);
+    AppendLittleEndian(zip, 20, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0x21, 2);
+    AppendLittleEndian(zip, crc, 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(content.size()), 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(content.size()), 4);
+    AppendLittleEndian(zip, static_cast<uint32_t>(name.size()), 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 4);
+    AppendLittleEndian(zip, 0, 4);
+    zip.insert(zip.end(), name.begin(), name.end());
+    const uint32_t centralSize = static_cast<uint32_t>(zip.size()) - centralOffset;
+    AppendLittleEndian(zip, 0x06054b50, 4);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 0, 2);
+    AppendLittleEndian(zip, 1, 2);
+    AppendLittleEndian(zip, 1, 2);
+    AppendLittleEndian(zip, centralSize, 4);
+    AppendLittleEndian(zip, centralOffset, 4);
+    AppendLittleEndian(zip, 0, 2);
+
+    const std::wstring tempRoot = TemporaryDirectory();
+    std::wstring root;
+    const DWORD pid = GetCurrentProcessId();
+    const DWORD tick = GetTickCount();
+    for (unsigned attempt = 0; attempt < 64; ++attempt)
+    {
+        const std::wstring candidate = JoinPath(
+            tempRoot, L"lntget-longpath-selftest-" + DecimalWideString(pid) + L"-" + DecimalWideString(tick) + L"-" +
+                          DecimalWideString(attempt));
+        if (CreateDirectoryW(candidate.c_str(), nullptr))
+        {
+            root = candidate;
+            break;
+        }
+    }
+    if (root.empty())
+        return Status::Fail(GetLastError(), "long path archive self-test could not create a temporary directory");
+
+    const std::wstring dotDir = JoinPath(JoinPath(root, L"."), L"dot-dir");
+    const std::wstring dotFile = JoinPath(dotDir, L"probe.txt");
+    const std::wstring canonicalDotFile = JoinPath(JoinPath(root, L"dot-dir"), L"probe.txt");
+    const std::vector<uint8_t> dotPayload(content.begin(), content.end());
+    if (dotDir.size() < MAX_PATH - 12 && ExtendedPath(dotDir) != dotDir)
+    {
+        DeleteTree(root);
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "ordinary dot-component path unexpectedly entered extended namespace");
+    }
+    Status status = EnsureDirectory(dotDir);
+    if (!status)
+    {
+        DeleteTree(root);
+        return Status::Fail(status.code, "dot-component directory self-test failed: " + status.message);
+    }
+    status = WriteFileBytes(dotFile, dotPayload);
+    if (!status)
+    {
+        DeleteTree(root);
+        return Status::Fail(status.code, "dot-component file write self-test failed: " + status.message);
+    }
+    std::vector<uint8_t> dotBytes;
+    status = ReadFileBytes(canonicalDotFile, dotBytes);
+    if (!status || dotBytes != dotPayload)
+    {
+        DeleteTree(root);
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "dot-component file readback self-test failed");
+    }
+    DeleteTree(dotDir);
+    if (GetFileAttributesW(JoinPath(root, L"dot-dir").c_str()) != INVALID_FILE_ATTRIBUTES)
+    {
+        DeleteTree(root);
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "dot-component directory cleanup self-test failed");
+    }
+
+    const std::wstring archive = JoinPath(root, L"archive.zip");
+    const std::wstring destination = JoinPath(root, L"extracted");
+    std::wstring relative;
+    if (!SafeRelativeArchivePath(name, relative))
+    {
+        DeleteTree(root);
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "long path archive self-test built an unsafe entry name");
+    }
+    const std::wstring extracted = JoinPath(destination, relative);
+    if (extracted.size() < MAX_PATH)
+    {
+        DeleteTree(root);
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "long path archive self-test path does not exceed MAX_PATH");
+    }
+
+    status = WriteFileBytes(archive, zip);
+    if (!status)
+    {
+        DeleteTree(root);
+        return status;
+    }
+    status = ExtractArchive(archive, destination);
+    DeleteFileW(archive.c_str());
+    if (!status)
+    {
+        DeleteTree(root);
+        return Status::Fail(status.code, "long path archive self-test extraction failed: " + status.message);
+    }
+    std::vector<uint8_t> bytes;
+    status = ReadFileBytes(ExtendedPath(extracted), bytes);
+    const bool contentMatches = status && std::string(bytes.begin(), bytes.end()) == content;
+    DeleteTree(root);
+    if (!contentMatches)
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "long path archive self-test read back the wrong payload");
+    if (GetFileAttributesW(ExtendedPath(root).c_str()) != INVALID_FILE_ATTRIBUTES)
+        return Status::Fail(ERROR_ASSERTION_FAILURE, "long path archive self-test left its directory tree behind");
+    return Status::Ok();
+}
+
 Status RunInstallerSelfTests()
 {
     std::wstring relative;
@@ -499,7 +649,7 @@ Status RunInstallerSelfTests()
     typed.type = "nullsoft";
     if (InstallerArguments(typed, InstallMode::Silent) != "/S" || InstallerArguments(typed, InstallMode::Default) != "/S")
         return Status::Fail(ERROR_ASSERTION_FAILURE, "Nullsoft default switch self-test failed");
-    return Status::Ok();
+    return RunLongPathArchiveSelfTest();
 }
 
 } // namespace lntget
