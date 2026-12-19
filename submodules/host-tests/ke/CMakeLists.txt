@@ -252,6 +252,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_mm.h SOURCE ${REAC
     FUNCTIONS MiAllocateKernelStack? MmCreateKernelStack MmCreateKernelStackNoWait? MmDeleteKernelStack)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_ke.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/ke/kernmain.c
     BLOCKS "typedef struct _KI_STACK_CALLOUT" "} KI_STACK_CALLOUT"
+           "#define KI_CALLOUT_STACK_SIGNATURE" "} KI_CALLOUT_STACK"
     FUNCTIONS KiRunStackCallout KiCalloutOnNewStack KeExpandKernelStackAndCalloutEx)
 add_executable(ke_stack_expansion_wait t_stack_expansion_wait.c ${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_mm.h
     ${CMAKE_CURRENT_BINARY_DIR}/stack_expansion_wait_ke.h)
