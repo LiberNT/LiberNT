@@ -1,38 +1,9 @@
-#!/usr/bin/env python3
-# PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     The desktop display starts in another listed mode when the stored mode cannot be set
-# COPYRIGHT:   Copyright 2026 LiberNT
-import argparse
-import pathlib
-import re
-import subprocess
-import sys
-import tempfile
-
-parser = argparse.ArgumentParser()
-parser.add_argument('--root', required=True)
-parser.add_argument('--cc', required=True)
-args = parser.parse_args()
-source = (pathlib.Path(args.root) / 'subsystems/win/win32k/gdi/eng/mdevobj.c').read_text()
-
-
-def fail(what):
-    print('FAIL ' + what)
-    print('stored mode fallback: FAIL')
-    sys.exit(1)
-
-
-functions = ''
-for pattern in (r'^static\nPPDEVOBJ\nMDEVOBJ_CreateFallbackPdev\(.*?^\}\n', r'^PMDEVOBJ\nMDEVOBJ_Create\(.*?^\}\n'):
-    function = re.search('(?ms)' + pattern, source)
-    if function is None and 'Fallback' in pattern:
-        continue
-    if function is None:
-        fail('MDEVOBJ_Create found')
-    functions += function.group(0)
-
-fixture = r'''
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     The desktop display starts in another listed mode when the stored mode cannot be set
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -51,9 +22,10 @@ typedef struct _DEVMODEW
     DWORD dmPelsWidth;
     DWORD dmPelsHeight;
     DWORD dmDisplayFrequency;
+    USHORT dmDriverExtra;
 } DEVMODEW, *PDEVMODEW;
 typedef struct { DWORD dwFlags; PDEVMODEW pdm; } DEVMODEENTRY, *PDEVMODEENTRY;
-typedef struct { WCHAR szWinDeviceName[16]; ULONG cDevModes; PDEVMODEENTRY pDevModeList; } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
+typedef struct { WCHAR szWinDeviceName[16]; ULONG cDevModes; PDEVMODEENTRY pDevModeList; DWORD StateFlags; } GRAPHICS_DEVICE, *PGRAPHICS_DEVICE;
 typedef struct { DWORD Width; } PDEVOBJ, *PPDEVOBJ;
 typedef struct { PPDEVOBJ ppdev; } MDEVDISPLAY;
 typedef struct { ULONG cDev; PPDEVOBJ ppdevGlobal; MDEVDISPLAY dev[]; } MDEVOBJ, *PMDEVOBJ;
@@ -70,13 +42,14 @@ typedef struct { ULONG cDev; PPDEVOBJ ppdevGlobal; MDEVDISPLAY dev[]; } MDEVOBJ,
 #define DM_PELSWIDTH 0x00080000
 #define DM_PELSHEIGHT 0x00100000
 #define DM_DISPLAYFREQUENCY 0x00400000
+#define DISPLAY_DEVICE_PRIMARY_DEVICE 0x00000004
 #define TRACE(...)
 #define WARN(...)
 #define ERR(...)
 #define RtlZeroMemory(d, l) memset((d), 0, (l))
 #define RtlCopyMemory(d, s, l) memcpy((d), (s), (l))
-static int Failures;
-#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); Failures++; } } while (0)
+static int Checks, Failures;
+#define CHECK(c) do { Checks++; if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); Failures++; } } while (0)
 #define ASSERT(c) CHECK(c)
 
 static GRAPHICS_DEVICE Device = { L"\\\\.\\DISPLAY1" };
@@ -91,6 +64,10 @@ static VOID ExFreePoolWithTag(PVOID Pointer, int Tag) { if (Pointer) Allocations
 static PGRAPHICS_DEVICE EngpFindGraphicsDevice(PUNICODE_STRING Name, ULONG Index) { return Index == 0 ? &Device : NULL; }
 static BOOL EngpIsDisplayAttached(PGRAPHICS_DEVICE GraphicsDevice) { return TRUE; }
 static DWORD EngpGetDisplayDriverAccelerationLevel(PGRAPHICS_DEVICE GraphicsDevice) { return 0; }
+static BOOL EngpIsNewDisplay(PGRAPHICS_DEVICE GraphicsDevice) { return FALSE; }
+static BOOL MDEVOBJ_bDisplayJoins(PGRAPHICS_DEVICE GraphicsDevice) { return EngpIsDisplayAttached(GraphicsDevice); }
+static BOOL MDEVOBJ_bStoredDuplicateMode(PGRAPHICS_DEVICE GraphicsDevice, PDEVMODEW *Mode) { return FALSE; }
+static BOOL MDEVOBJ_bNewDisplayMode(PMDEVOBJ pmdev, PGRAPHICS_DEVICE GraphicsDevice, PDEVMODEW Mode) { CHECK(!"new display"); return FALSE; }
 
 static BOOL LDEVOBJ_bProbeAndCaptureDevmode(PGRAPHICS_DEVICE GraphicsDevice, PDEVMODEW Requested, PDEVMODEW *Selected, BOOL Closest)
 {
@@ -104,6 +81,8 @@ static BOOL LDEVOBJ_bProbeAndCaptureDevmode(PGRAPHICS_DEVICE GraphicsDevice, PDE
             Mode->dmBitsPerPel == Search->dmBitsPerPel)
         {
             *Selected = malloc(sizeof(DEVMODEW));
+            if (!*Selected)
+                abort();
             **Selected = *Mode;
             Allocations++;
             return TRUE;
@@ -124,6 +103,8 @@ static PPDEVOBJ PDEVOBJ_Create(PGRAPHICS_DEVICE GraphicsDevice, PDEVMODEW Mode, 
             return NULL;
     }
     ppdev = malloc(sizeof(*ppdev));
+    if (!ppdev)
+        abort();
     ppdev->Width = Mode->dmPelsWidth;
     Pdevs++;
     return ppdev;
@@ -131,9 +112,8 @@ static PPDEVOBJ PDEVOBJ_Create(PGRAPHICS_DEVICE GraphicsDevice, PDEVMODEW Mode, 
 
 static VOID PDEVOBJ_vRelease(PPDEVOBJ ppdev) { Pdevs--; free(ppdev); }
 static VOID MDEVOBJ_vDestroy(PMDEVOBJ pmdev) { ExFreePoolWithTag(pmdev, GDITAG_MDEV); }
-'''
+#include "stored_mode_fallback_code.h"
 
-driver = r'''
 static VOID SetMode(ULONG Index, DWORD Width, DWORD Height)
 {
     Modes[Index].dmSize = sizeof(DEVMODEW);
@@ -221,24 +201,6 @@ int main(void)
 
     CHECK(Allocations == 0);
     CHECK(Pdevs == 0);
-    if (Failures)
-        return 1;
-    printf("stored mode fallback: PASS\n");
-    return 0;
+    printf("stored mode fallback: %d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
 }
-'''
-
-with tempfile.TemporaryDirectory() as tmp:
-    src = pathlib.Path(tmp) / 'stored-mode-fallback.c'
-    exe = pathlib.Path(tmp) / 'stored-mode-fallback'
-    src.write_text(fixture + functions + driver)
-    build = subprocess.run([args.cc, '-std=gnu99', '-Wall', '-Wno-unused-function', '-Wno-unused-variable',
-                            '-Wno-unused-but-set-variable', '-fsanitize=address,undefined', '-o', str(exe), str(src)],
-                           capture_output=True, text=True)
-    if build.returncode != 0:
-        print(build.stdout + build.stderr)
-        fail('fixture built')
-    run = subprocess.run([str(exe)], capture_output=True, text=True)
-    sys.stdout.write(run.stdout + run.stderr)
-    if run.returncode != 0:
-        fail('stored mode fallback contract')

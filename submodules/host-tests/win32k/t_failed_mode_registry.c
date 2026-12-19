@@ -1,40 +1,9 @@
-#!/usr/bin/env python3
-# PROJECT:     LiberNT host-native tests
-# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     ChangeDisplaySettings stores a display mode only when the mode could be applied
-# COPYRIGHT:   Copyright 2026 LiberNT
-import argparse
-import pathlib
-import re
-import subprocess
-import sys
-import tempfile
-
-parser = argparse.ArgumentParser()
-parser.add_argument('--root', required=True)
-parser.add_argument('--cc', required=True)
-args = parser.parse_args()
-display = (pathlib.Path(args.root) / 'subsystems/win/win32k/user/ntuser/display.c').read_text()
-
-
-def fail(what):
-    print('FAIL ' + what)
-    print('failed mode registry: FAIL')
-    sys.exit(1)
-
-
-functions = ''
-writer = re.search(r'(?ms)^NTSTATUS\nRegWriteDisplaySettings\(.*?^\}\n', display)
-for pattern in (r'^static\nLONG\nIntStoreDisplaySettings\(.*?^\}\n', r'^static\nLONG\nIntChangeDisplaySettings\(.*?^\}\n',
-                r'^LONG\nAPIENTRY\nUserChangeDisplaySettings\(.*?^\}\n'):
-    function = re.search('(?ms)' + pattern, display)
-    if function is None and 'IntStoreDisplaySettings' in pattern:
-        continue
-    if function is None:
-        fail('the display settings functions found')
-    functions += function.group(0)
-
-fixture = r'''
+/*
+ * PROJECT:     LiberNT host-native tests
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     ChangeDisplaySettings stores a display mode only when the mode could be applied
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -93,8 +62,8 @@ typedef struct { WORD BitCount; } SERVERINFO;
 #define RtlCopyMemory(d, s, l) memcpy((d), (s), (l))
 #define ERR(...)
 #define UNREFERENCED_PARAMETER(p) ((void)(p))
-static int Failures;
-#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); Failures++; } } while (0)
+static int Checks, Failures;
+#define CHECK(c) do { Checks++; if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); Failures++; } } while (0)
 #define ASSERT(c) CHECK(c)
 
 static SERVERINFO ServerInfo = { 32 };
@@ -109,6 +78,8 @@ static int Switches, Begins, Ends, Notifies, Fullscreens, Infos, Captures, Frees
 static PDEVMODEW NewMode(const DEVMODEW *Template, WORD Extra, unsigned char ExtraByte)
 {
     PDEVMODEW Mode = malloc(sizeof(DEVMODEW) + Extra);
+    if (!Mode)
+        abort();
     memcpy(Mode, Template, sizeof(DEVMODEW));
     Mode->dmSize = sizeof(DEVMODEW);
     Mode->dmDriverExtra = Extra;
@@ -116,7 +87,10 @@ static PDEVMODEW NewMode(const DEVMODEW *Template, WORD Extra, unsigned char Ext
     return Mode;
 }
 static NTSTATUS UserEnumRegistryDisplaySettings(PUNICODE_STRING Device, DEVMODEW *Mode) { *Mode = Registry; return 0; }
-static LONG UserApplyStoredDisplaySettings(DWORD Flags) { CHECK(!"stored settings applied"); return DISP_CHANGE_FAILED; }
+static LONG UserApplyStoredDisplaySettings(DWORD Flags, BOOL KeepSessionDetach) { CHECK(!"stored settings applied"); return DISP_CHANGE_FAILED; }
+static BOOL UserStoredSettingsDetach(PUNICODE_STRING Device) { return FALSE; }
+static VOID UserKeepCurrentMode(PUNICODE_STRING Device, DEVMODEW *Mode) { }
+static BOOL UserChangeDisplayRearranged(PUNICODE_STRING Device, const DEVMODEW *Mode, DWORD Flags, LONG *Result) { return FALSE; }
 static BOOL UserChangeDisplayTopology(PUNICODE_STRING Device, DEVMODEW *Mode, DWORD Flags, LONG *Result) { return FALSE; }
 static BOOL UserDisplayTopologyChanged(VOID) { return FALSE; }
 static PPDEVOBJ EngpGetPDEV(PUNICODE_STRING Device) { return &Pdev; }
@@ -178,8 +152,8 @@ static SIZE_T RtlCompareMemory(const void *A, const void *B, SIZE_T Length)
         Index++;
     return Index;
 }
-'''
-driver = r'''
+#include "failed_mode_registry_code.h"
+
 static VOID Reset(const DEVMODEW *Active, const DEVMODEW *Mode, BOOL Switch)
 {
     if (Pdev.pdmwDev)
@@ -332,149 +306,6 @@ int main(void)
 
     free(Pdev.pdmwDev);
     free(Listed);
-    if (Failures)
-        return 1;
-    printf("failed mode registry: PASS\n");
-    return 0;
+    printf("failed mode registry: %d checks, %d failed\n", Checks, Failures);
+    return Failures != 0;
 }
-'''
-
-writer_fixture = r'''
-#include <stdio.h>
-#include <string.h>
-#include <wchar.h>
-typedef int LONG, BOOL, NTSTATUS;
-typedef unsigned int ULONG, DWORD;
-typedef unsigned short WORD;
-typedef void *HKEY;
-typedef const wchar_t *PCWSTR;
-typedef struct { const wchar_t *Buffer; } UNICODE_STRING, *PUNICODE_STRING;
-typedef struct { LONG x, y; } POINTL;
-typedef struct _DEVMODEW
-{
-    DWORD dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
-    DWORD dmPanningWidth, dmPanningHeight, dmDisplayOrientation, dmDisplayFixedOutput;
-    POINTL dmPosition;
-} DEVMODEW, *PDEVMODEW;
-#define NTAPI
-#define STATUS_SUCCESS 0
-#define NT_SUCCESS(s) ((s) >= 0)
-#define ARRAYSIZE(a) (sizeof(a) / sizeof((a)[0]))
-#define C_ASSERT(e) typedef char CAssert[(e) ? 1 : -1]
-#define ERR(...)
-static int Failures;
-#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); Failures++; } } while (0)
-
-#define VALUES 11
-static const wchar_t *Name[VALUES];
-static DWORD Value[VALUES];
-static BOOL Present[VALUES];
-static int Writes, FailAt;
-static int Slot(PCWSTR Wanted)
-{
-    int i;
-    for (i = 0; i < VALUES && Name[i]; i++)
-        if (!wcscmp(Name[i], Wanted))
-            return i;
-    CHECK(i < VALUES);
-    Name[i] = Wanted;
-    return i;
-}
-static BOOL RegReadDWORD(HKEY Key, PCWSTR Wanted, DWORD *Data)
-{
-    int i = Slot(Wanted);
-    if (Present[i])
-        *Data = Value[i];
-    return Present[i];
-}
-static NTSTATUS RegWriteDWORD(HKEY Key, PCWSTR Wanted, DWORD Data)
-{
-    int i = Slot(Wanted);
-    if (++Writes == FailAt)
-        return -1;
-    Value[i] = Data;
-    Present[i] = 1;
-    return 0;
-}
-static void RtlInitUnicodeString(PUNICODE_STRING String, PCWSTR Source) { String->Buffer = Source; }
-static NTSTATUS ZwDeleteValueKey(HKEY Key, PUNICODE_STRING Wanted)
-{
-    Present[Slot(Wanted->Buffer)] = 0;
-    return 0;
-}
-'''
-writer_driver = r'''
-static void Reset(BOOL Stored, int Fail)
-{
-    int i;
-    memset(Name, 0, sizeof(Name));
-    for (i = 0; i < VALUES; i++)
-    {
-        Value[i] = 100 + i;
-        Present[i] = Stored;
-    }
-    Writes = 0;
-    FailAt = Fail;
-}
-
-int main(void)
-{
-    DEVMODEW Mode = { 32, 1600, 768, 0, 60, 0, 0, 0, 0, { 0, 0 } };
-    NTSTATUS Status;
-    int i;
-
-    Reset(1, 0);
-    Status = RegWriteDisplaySettings(NULL, &Mode);
-    CHECK(Status == 0);
-    CHECK(Writes == VALUES);
-    CHECK(Value[Slot(L"DefaultSettings.XResolution")] == 1600);
-    CHECK(Value[Slot(L"DefaultSettings.YResolution")] == 768);
-
-    Reset(1, 6);
-    Status = RegWriteDisplaySettings(NULL, &Mode);
-    CHECK(Status == -1);
-    for (i = 0; i < VALUES; i++)
-        CHECK(Name[i] && Present[i] && Value[i] == (DWORD)(100 + i));
-
-    Reset(0, 4);
-    Status = RegWriteDisplaySettings(NULL, &Mode);
-    CHECK(Status == -1);
-    for (i = 0; i < VALUES; i++)
-        CHECK(Name[i] && !Present[i]);
-
-    Reset(1, 1);
-    Status = RegWriteDisplaySettings(NULL, &Mode);
-    CHECK(Status == -1);
-    CHECK(Writes == 1);
-    for (i = 0; i < VALUES; i++)
-        CHECK(Present[i] && Value[i] == (DWORD)(100 + i));
-
-    if (Failures)
-        return 1;
-    printf("display settings writer: PASS\n");
-    return 0;
-}
-'''
-
-
-def run(name, source):
-    with tempfile.TemporaryDirectory() as tmp:
-        src = pathlib.Path(tmp) / (name + '.c')
-        exe = pathlib.Path(tmp) / name
-        src.write_text(source)
-        build = subprocess.run([args.cc, '-std=gnu99', '-Wall', '-Wno-unused-function', '-Wno-unused-variable',
-                                '-Wno-unused-but-set-variable', '-Wno-unused-local-typedefs', '-fsanitize=address,undefined',
-                                '-o', str(exe), str(src)], capture_output=True, text=True)
-        if build.returncode != 0:
-            print(build.stdout + build.stderr)
-            fail(name + ' fixture built')
-        result = subprocess.run([str(exe)], capture_output=True, text=True)
-        sys.stdout.write(result.stdout + result.stderr)
-        if result.returncode != 0:
-            fail(name + ' contract')
-
-
-run('failed-mode-registry', fixture + functions + driver)
-if writer is None:
-    fail('RegWriteDisplaySettings returning its status found')
-run('display-settings-writer', writer_fixture + writer.group(0) + writer_driver)
