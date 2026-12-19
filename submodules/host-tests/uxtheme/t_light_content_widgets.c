@@ -150,6 +150,7 @@ CheckClass(DWORD Light, PCWSTR AppName, BOOL ExpectWidget)
     CHECK(UXTHEME_GetWidgetPartSize(&Class, BP_PUSHBUTTON, PBS_NORMAL, TS_TRUE, &Size) == ExpectWidget);
     CHECK(UXTHEME_IsWidgetPartTransparent(&Class, BP_PUSHBUTTON, PBS_NORMAL, &Transparent) == ExpectWidget);
     CHECK(WidgetCalls == (ExpectWidget ? 4u : 0u));
+    CHECK(UXTHEME_WidgetStyleIsDark() == !Light);
     CHECK(LockDepth == 0);
 }
 

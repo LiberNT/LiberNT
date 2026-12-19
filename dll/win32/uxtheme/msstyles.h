@@ -137,6 +137,7 @@ HMODULE UXTHEME_ThemeEngine(VOID);
 VOID UXTHEME_ApplySchemeColors(VOID);
 BOOL UXTHEME_IsWidgetPartTransparent(PTHEME_CLASS ThemeClass, int PartId, int StateId, BOOL *Transparent);
 BOOL UXTHEME_WidgetStyleDrawsFrames(VOID);
+BOOL UXTHEME_WidgetStyleIsDark(VOID);
 BOOL UXTHEME_GetWidgetFrameGlass(BOOL Active, PLNT_FRAME_GLASS Glass);
 BOOL UXTHEME_EnginePart(PTHEME_CLASS ThemeClass, int PartId, int StateId, LNT_MSSTYLES_PART *Part);
 LPCWSTR MSSTYLES_LookupPropertyName(int *dwPrimitive, int dwId);

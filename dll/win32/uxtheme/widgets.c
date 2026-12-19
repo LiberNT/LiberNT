@@ -151,6 +151,19 @@ AcquireClassWidgetStyle(PTHEME_CLASS ThemeClass)
     return Style;
 }
 
+BOOL
+UXTHEME_WidgetStyleIsDark(VOID)
+{
+    HLNTWIDGETSTYLE Style = AcquireWidgetStyle();
+    BOOL Dark;
+
+    if (!Style)
+        return FALSE;
+    Dark = WidgetsDark;
+    LeaveCriticalSection(&WidgetLock);
+    return Dark;
+}
+
 VOID WINAPI
 ThemeDwmReloadWidgets(VOID)
 {
