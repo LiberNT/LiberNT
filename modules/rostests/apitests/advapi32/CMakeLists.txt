@@ -94,6 +94,7 @@ list(APPEND SOURCE
     SeclogonCaller.c
     SetSecurityClosedFolder.c
     SetSecurityInfoAcl.c
+    TreeSecurityReparse.c
     ServiceArgs.c
     ServiceCrash.c
     ServiceControlDuringStart.c
