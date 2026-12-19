@@ -175,12 +175,12 @@ CheckKeys(
 }
 
 static IPropertyValue *
-GetBoxedArray(HRESULT Result, IInspectable *Object)
+GetBoxedValue(HRESULT Result, IInspectable *Object)
 {
     IPropertyValue *Property = NULL;
     HRESULT hr;
 
-    ok(Result == S_OK && Object, "Creating the array returned %#lx, %p\n", Result, Object);
+    ok(Result == S_OK && Object, "Creating the box returned %#lx, %p\n", Result, Object);
     if (SUCCEEDED(Result) && Object)
     {
         hr = IInspectable_QueryInterface(Object, &IID_IPropertyValue, (void **)&Property);
@@ -201,7 +201,7 @@ CheckDoubleArray(IPropertyValueStatics *Statics, UINT32 Count)
     HRESULT hr;
 
     hr = IPropertyValueStatics_CreateDoubleArray(Statics, Count, Count ? Input : NULL, &Object);
-    Property = GetBoxedArray(hr, Object);
+    Property = GetBoxedValue(hr, Object);
     if (!Property)
         return;
     hr = IPropertyValue_GetDoubleArray(Property, &Length, &First);
@@ -226,6 +226,34 @@ CheckDoubleArray(IPropertyValueStatics *Statics, UINT32 Count)
     }
 }
 
+static void
+CheckArrayTypeMismatch(IPropertyValueStatics *Statics)
+{
+    IInspectable *Object = NULL;
+    IPropertyValue *Property;
+    DOUBLE Number = 0.8, *Numbers = &Number;
+    HSTRING String = NULL, *Strings = &String;
+    UINT32 Length = 42;
+    HRESULT hr;
+
+    hr = IPropertyValueStatics_CreateDouble(Statics, Number, &Object);
+    Property = GetBoxedValue(hr, Object);
+    if (!Property)
+        return;
+
+    hr = IPropertyValue_GetDoubleArray(Property, &Length, &Numbers);
+    ok_hr(hr, TYPE_E_TYPEMISMATCH);
+    ok(Length == 0, "GetDoubleArray returned length %u\n", Length);
+    ok(Numbers == NULL, "GetDoubleArray returned %p\n", Numbers);
+
+    Length = 42;
+    hr = IPropertyValue_GetStringArray(Property, &Length, &Strings);
+    ok_hr(hr, TYPE_E_TYPEMISMATCH);
+    ok(Length == 0, "GetStringArray returned length %u\n", Length);
+    ok(Strings == NULL, "GetStringArray returned %p\n", Strings);
+    IPropertyValue_Release(Property);
+}
+
 START_TEST(PropertyValueArray)
 {
     IPropertyValueStatics *Statics;
@@ -243,13 +271,14 @@ START_TEST(PropertyValueArray)
     ok(hr == S_OK, "PropertyValue statics returned hr %#lx\n", hr);
     if (SUCCEEDED(hr))
     {
+        CheckArrayTypeMismatch(Statics);
         CheckDoubleArray(Statics, 2);
         CheckDoubleArray(Statics, 0);
         Input[0] = CreateHString(L"Test");
         Input[1] = NULL;
         hr = IPropertyValueStatics_CreateStringArray(Statics, 2, Input, &Object);
         WindowsDeleteString(Input[0]);
-        Property = GetBoxedArray(hr, Object);
+        Property = GetBoxedValue(hr, Object);
         if (Property)
         {
             hr = IPropertyValue_GetStringArray(Property, &Length, &First);
