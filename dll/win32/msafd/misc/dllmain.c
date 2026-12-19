@@ -3336,35 +3336,6 @@ WSPIoctl(IN  SOCKET Handle,
                             &Errno);
             break;
         }
-        case SIO_LOOPBACK_FAST_PATH:
-        {
-            SOCKET_STATE State = Socket->SharedData->State;
-            BOOLEAN Enable;
-
-            /* AFD may already have completed a connect on a bound socket. */
-            if ((Socket->SharedData->AddressFamily != AF_INET && Socket->SharedData->AddressFamily != AF_INET6) ||
-                Socket->SharedData->SocketType != SOCK_STREAM ||
-                Socket->SharedData->Protocol != IPPROTO_TCP ||
-                State == SocketConnected || (State == SocketBound && MsafdAfdReportsConnected(Socket)))
-            {
-                NeedsCompletion = FALSE;
-                Errno = WSAEOPNOTSUPP;
-                break;
-            }
-
-            /* Windows 11 accepts a single byte for this deprecated hint. */
-            if (!cbInBuffer || !ReadProcessMemory(GetCurrentProcess(), lpvInBuffer, &Enable, sizeof(Enable), NULL))
-            {
-                NeedsCompletion = FALSE;
-                Errno = WSAEFAULT;
-                break;
-            }
-
-            /* Both settings use the normal TCP path so WFP can inspect loopback traffic. */
-            Ret = NO_ERROR;
-            break;
-        }
-
         case SIO_BASE_HANDLE:
             /*
              * This provider is the base service provider, so its socket is
@@ -3389,8 +3360,10 @@ WSPIoctl(IN  SOCKET Handle,
             Errno = NO_ERROR;
             Ret = NO_ERROR;
             break;
+        case SIO_LOOPBACK_FAST_PATH:
         case SIO_ADDRESS_LIST_CHANGE:
         {
+            ULONG ControlCode = IOCTL_AFD_ADDRESS_LIST_CHANGE;
             ULONG AfdFlags = 0;
             IO_STATUS_BLOCK SyncIosb;
             PIO_STATUS_BLOCK Iosb = &SyncIosb;
@@ -3401,12 +3374,38 @@ WSPIoctl(IN  SOCKET Handle,
             NTSTATUS Status;
 
             NeedsCompletion = FALSE;
+            if (dwIoControlCode == SIO_LOOPBACK_FAST_PATH)
+            {
+                BOOLEAN Enable;
+
+                if (!lpcbBytesReturned)
+                {
+                    Errno = WSAEFAULT;
+                    break;
+                }
+                if ((Socket->SharedData->AddressFamily != AF_INET && Socket->SharedData->AddressFamily != AF_INET6) ||
+                    Socket->SharedData->SocketType != SOCK_STREAM ||
+                    Socket->SharedData->Protocol != IPPROTO_TCP ||
+                    Socket->SharedData->State == SocketConnected)
+                {
+                    Errno = WSAEOPNOTSUPP;
+                    break;
+                }
+
+                /* Windows 11 accepts a single byte for this deprecated hint. */
+                if (!cbInBuffer || !ReadProcessMemory(GetCurrentProcess(), lpvInBuffer, &Enable, sizeof(Enable), NULL))
+                {
+                    Errno = WSAEFAULT;
+                    break;
+                }
+                ControlCode = SIO_LOOPBACK_FAST_PATH;
+                AfdFlags = !!Enable;
+            }
+            else if (!lpOverlapped && Socket->SharedData->NonBlocking)
+                AfdFlags = AFD_IMMEDIATE;
 
             if (!lpOverlapped)
             {
-                if (Socket->SharedData->NonBlocking)
-                    AfdFlags = AFD_IMMEDIATE;
-
                 Status = NtCreateEvent(&ChangeEvent, EVENT_ALL_ACCESS, NULL, SynchronizationEvent, FALSE);
                 if (!NT_SUCCESS(Status))
                 {
@@ -3447,7 +3446,7 @@ WSPIoctl(IN  SOCKET Handle,
                                            ApcFunction,
                                            ApcContext,
                                            Iosb,
-                                           IOCTL_AFD_ADDRESS_LIST_CHANGE,
+                                           ControlCode,
                                            &AfdFlags,
                                            sizeof(AfdFlags),
                                            NULL,
@@ -3462,6 +3461,8 @@ WSPIoctl(IN  SOCKET Handle,
                 }
                 NtClose(ChangeEvent);
             }
+            else if (ApcFunction && !NT_SUCCESS(Status))
+                HeapFree(GlobalHeap, 0, ApcContext);
 
             Errno = TranslateNtStatusError(Status);
             if (Errno == NO_ERROR)

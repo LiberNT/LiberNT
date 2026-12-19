@@ -273,6 +273,54 @@ static void CheckLoopbackFastPath(SOCKET Socket, void *Input, DWORD Size, int Ex
     ok(Bytes == 0, "%s returned %lu bytes\n", Name, Bytes);
 }
 
+static void CheckLoopbackCompletion(void)
+{
+    WSAOVERLAPPED Overlapped = {0};
+    LPOVERLAPPED Completed = NULL;
+    DWORD Enable = 1, Bytes = 0xdeadbeef;
+    ULONG_PTR Key = 0;
+    HANDLE Port;
+    SOCKET Socket;
+    int Result, Error;
+    BOOL Dequeued;
+
+    Socket = WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, NULL, 0, WSA_FLAG_OVERLAPPED);
+    ok(Socket != INVALID_SOCKET, "WSASocketW failed with %d\n", WSAGetLastError());
+    if (Socket == INVALID_SOCKET)
+        return;
+
+    Overlapped.hEvent = WSACreateEvent();
+    ok(Overlapped.hEvent != WSA_INVALID_EVENT, "WSACreateEvent failed with %d\n", WSAGetLastError());
+    if (Overlapped.hEvent != WSA_INVALID_EVENT)
+    {
+        Result = WSAIoctl(Socket, SIO_LOOPBACK_FAST_PATH, &Enable, sizeof(Enable), NULL, 0, NULL, &Overlapped, NULL);
+        Error = WSAGetLastError();
+        ok(Result == SOCKET_ERROR && Error == WSAEFAULT, "Null count returned %d, error %d\n", Result, Error);
+        ok(WaitForSingleObject(Overlapped.hEvent, 0) == WAIT_TIMEOUT, "Invalid call signaled the event\n");
+        WSAResetEvent(Overlapped.hEvent);
+        Result = WSAIoctl(Socket, SIO_LOOPBACK_FAST_PATH, &Enable, sizeof(Enable), NULL, 0, &Bytes, &Overlapped, NULL);
+        ok(!Result && !Bytes, "Event call returned %d, bytes %lu, error %d\n", Result, Bytes, WSAGetLastError());
+        ok(WaitForSingleObject(Overlapped.hEvent, 0) == WAIT_OBJECT_0, "Missing event completion\n");
+        WSACloseEvent(Overlapped.hEvent);
+    }
+
+    Port = CreateIoCompletionPort((HANDLE)Socket, NULL, 0x1234, 0);
+    ok(Port != NULL, "CreateIoCompletionPort failed with %lu\n", GetLastError());
+    if (Port)
+    {
+        ZeroMemory(&Overlapped, sizeof(Overlapped));
+        Bytes = 0xdeadbeef;
+        Result = WSAIoctl(Socket, SIO_LOOPBACK_FAST_PATH, &Enable, sizeof(Enable), NULL, 0, &Bytes, &Overlapped, NULL);
+        ok(!Result && !Bytes, "Port call returned %d, bytes %lu, error %d\n", Result, Bytes, WSAGetLastError());
+        Bytes = 0xdeadbeef;
+        Dequeued = GetQueuedCompletionStatus(Port, &Bytes, &Key, &Completed, 0);
+        ok(Dequeued && !Bytes && Key == 0x1234 && Completed == &Overlapped,
+           "Dequeued %d, bytes %lu, key %p, completed %p, expected %p\n", Dequeued, Bytes, (PVOID)Key, Completed, &Overlapped);
+        CloseHandle(Port);
+    }
+    closesocket(Socket);
+}
+
 START_TEST(loopback_fast_path)
 {
     WSADATA Data;
@@ -287,6 +335,7 @@ START_TEST(loopback_fast_path)
     if (Result)
         return;
 
+    CheckLoopbackCompletion();
     Listener = socket(AF_INET, SOCK_STREAM, 0);
     Client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     ok(Listener != INVALID_SOCKET, "Failed to create listener\n");
