@@ -35,6 +35,7 @@ extern void func_stdio_wformat_out(void);
 extern void func_stdio_wformat_in(void);
 extern void func_stdio_vformat_in(void);
 extern void func_stdio_vformat_out(void);
+extern void func_stdio_secure_vformat_out(void);
 extern void func__ismbchira_l(void);
 extern void func_C99Math(void);
 extern void func_bessel_j01(void);
@@ -48,6 +49,10 @@ extern void func_math_edge(void);
 extern void func_startup_command_line(void);
 extern void func_startup_argv_config(void);
 extern void func_startup_environment(void);
+extern void func_stdio_printf(void);
+extern void func_stdio_wprintf(void);
+extern void func_stdio_printf_secure(void);
+extern void func_stdio_wprintf_secure(void);
 extern void func_string_casecmp(void);
 extern void func_string_ncasecmp(void);
 extern void func_math_norm(void);
@@ -398,6 +403,10 @@ const struct test winetest_testlist[] =
     { "startup_command_line", func_startup_command_line },
     { "startup_argv_config", func_startup_argv_config },
     { "startup_environment", func_startup_environment },
+    { "stdio_printf", func_stdio_printf },
+    { "stdio_wprintf", func_stdio_wprintf },
+    { "stdio_printf_secure", func_stdio_printf_secure },
+    { "stdio_wprintf_secure", func_stdio_wprintf_secure },
     { "string_casecmp", func_string_casecmp },
     { "string_ncasecmp", func_string_ncasecmp },
     { "math_norm", func_math_norm },
@@ -763,5 +772,6 @@ const struct test winetest_testlist[] =
     { "stdio_wformat_in", func_stdio_wformat_in },
     { "stdio_vformat_in", func_stdio_vformat_in },
     { "stdio_vformat_out", func_stdio_vformat_out },
+    { "stdio_secure_vformat_out", func_stdio_secure_vformat_out },
     { 0, 0 }
 };

@@ -25,6 +25,10 @@ list(APPEND SOURCE
     startup_command_line.c
     startup_argv_config.c
     startup_environment.c
+    stdio_printf.c
+    stdio_wprintf.c
+    stdio_printf_secure.c
+    stdio_wprintf_secure.c
     string_casecmp.c
     string_ncasecmp.c
     mbstring_search.c
@@ -338,6 +342,7 @@ list(APPEND SOURCE
     stdio_wformat_in.c
     stdio_vformat_in.c
     stdio_vformat_out.c
+    stdio_secure_vformat_out.c
     wcschr.c
     wcscat_s.c
     secure_dupenv.c
