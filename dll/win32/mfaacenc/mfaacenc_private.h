@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT Media Foundation AAC encoder
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     Private declarations of the AAC-LC encoder and its transform
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
