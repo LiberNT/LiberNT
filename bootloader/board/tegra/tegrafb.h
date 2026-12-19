@@ -8,29 +8,7 @@
 #pragma once
 
 #include <blefi.h>
-
-#define TEGRA_DC_COLOR_DEPTH_B8G8R8A8   12
-#define TEGRA_DC_WIN_ENABLE             0x40000000
-#define TEGRA_DC_DDA_UNITY              0x1000
-#define TEGRA_DC_SIZE_MASK              0x1FFF
-#define TEGRA_DC_PRESCALED_WIDTH_MASK   0x7FFF
-#define TEGRA_DC_LINE_STRIDE_MASK       0xFFFF
-
-typedef struct _TEGRA_DC_WINDOW
-{
-    ULONG DisplayActive;
-    ULONG Options;
-    ULONG ByteSwap;
-    ULONG ColorDepth;
-    ULONG Position;
-    ULONG Size;
-    ULONG PrescaledSize;
-    ULONG DdaIncrement;
-    ULONG LineStride;
-    ULONG StartAddress;
-    ULONG HorizontalOffset;
-    ULONG VerticalOffset;
-} TEGRA_DC_WINDOW, *PTEGRA_DC_WINDOW;
+#include <drivers/tegradc.h>
 
 typedef struct _TEGRA_FB
 {
