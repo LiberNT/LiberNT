@@ -186,6 +186,19 @@ NpCompareAliasNames(
     return 0;
 }
 
+VOID
+NTAPI
+NpUninitializeAliases(VOID)
+{
+    if (NpAliases == NULL)
+        return;
+
+    ExFreePoolWithTag(NpAliases, 0);
+    NpAliases = NULL;
+    NpAliasList = NULL;
+    RtlZeroMemory(NpAliasListByLength, sizeof(NpAliasListByLength));
+}
+
 NTSTATUS
 NTAPI
 NpInitializeAliases(VOID)
@@ -256,8 +269,7 @@ NpInitializeAliases(VOID)
                                     NULL);
     if (!NT_SUCCESS(Status))
     {
-        ExFreePoolWithTag(NpAliases, 0);
-        NpAliases = NULL;
+        NpUninitializeAliases();
         return Status;
     }
 
@@ -353,6 +365,7 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("Failed to create named pipe device! (Status %lx)\n", Status);
+        NpUninitializeAliases();
         return Status;
     }
 
@@ -367,6 +380,7 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
     if (!NT_SUCCESS(Status))
     {
         IoDeleteDevice(DeviceObject);
+        NpUninitializeAliases();
         return Status;
     }
     Status = NpCreateRootDcb();
