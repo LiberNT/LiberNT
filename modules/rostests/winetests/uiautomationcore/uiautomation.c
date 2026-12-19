@@ -14637,7 +14637,7 @@ static void test_get_focused_elem_(IUIAutomation *uia_iface, IUIAutomationCacheR
         ok_(file, line)(!element, "element != NULL\n");
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define PATTERN_TEST_CLASS "uiautomation pattern test class"
 
 #define WM_PATTERN_SET_ACTION_HR   (WM_APP + 0)
@@ -20177,7 +20177,7 @@ START_TEST(uiautomation)
     test_UiaHUiaNodeFromVariant();
     launch_test_process(argv[0], "UiaNodeFromHandle");
     launch_test_process(argv[0], "UiaRegisterProviderCallback");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     launch_test_process(argv[0], "element_patterns");
 #endif
     test_UiaGetUpdatedCache();
