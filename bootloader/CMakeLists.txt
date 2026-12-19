@@ -112,6 +112,11 @@ if(ARCH STREQUAL "ppc")
     list(APPEND BOOTGUI_FIRMWARE_SOURCE
         ofw/console.c)
 else()
+    option(UEFI_MIRROR_FIRMWARE_SERIAL
+        "Mirror direct serial output to other UEFI serial ports (slow on phantom UARTs)" OFF)
+    if(UEFI_MIRROR_FIRMWARE_SERIAL)
+        set_property(SOURCE uefi/serial.c APPEND PROPERTY COMPILE_DEFINITIONS UEFI_MIRROR_FIRMWARE_SERIAL)
+    endif()
     list(APPEND BOOTLIB_SOURCE
         net/udplog.c
         net/uefinet_hw.c

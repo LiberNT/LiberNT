@@ -19,14 +19,27 @@ static EFI_GUID UefiDevicePathGuid = EFI_DEVICE_PATH_PROTOCOL_GUID;
 static EFI_GUID UefiTextOutputGuid = EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL_GUID;
 static EFI_SERIAL_IO_PROTOCOL* UefiSerialPorts[UEFI_SERIAL_MAX_PORTS];
 static EFI_HANDLE UefiSerialHandles[UEFI_SERIAL_MAX_PORTS];
+static BOOLEAN UefiSerialPortIsCom1[UEFI_SERIAL_MAX_PORTS];
 static ULONG UefiSerialCount;
 static BOOLEAN UefiSerialProbed;
 static BOOLEAN UefiSerialFirmwareDisabled;
 static BOOLEAN UefiSerialUseConsole;
 static BOOLEAN UefiSerialConsoleWritten;
-static BOOLEAN UefiSerialDirect;
 static BOOLEAN UefiSerialConsoleProbed;
 static BOOLEAN UefiSerialConsole;
+
+/* Phantom firmware UARTs can make a SerialIo write poll for seconds per character */
+#ifdef UEFI_MIRROR_FIRMWARE_SERIAL
+static BOOLEAN UefiSerialFirmwareWrites = TRUE;
+#else
+static BOOLEAN UefiSerialFirmwareWrites;
+#endif
+
+VOID
+UefiSerialEnableFirmwareWrites(VOID)
+{
+    UefiSerialFirmwareWrites = TRUE;
+}
 
 VOID (*FwLateDebugPutChar)(UCHAR Character);
 
@@ -125,10 +138,15 @@ UefiSerialProbe(VOID)
     VOID* GraphicsOutput;
     UINTN Count, i;
     ULONG j;
+    BOOLEAN Direct;
 
     UefiSerialProbed = TRUE;
     UefiSerialCount = 0;
-    UefiSerialDirect = TRUE;
+
+    /* Leave slow firmware ports alone unless required or explicitly selected. */
+    Direct = FwArchHasDirectSerial();
+    if (!Direct)
+        UefiSerialEnableFirmwareWrites();
 
     if (!EFI_ERROR(BootServices->LocateHandleBuffer(ByProtocol, &UefiSerialIoGuid, NULL, &Count, &Handles)))
     {
@@ -144,16 +162,19 @@ UefiSerialProbe(VOID)
                                                         (VOID**)&UefiSerialPorts[UefiSerialCount])) &&
                 UefiSerialPorts[UefiSerialCount])
             {
-                if (UefiSerialIsCom1(Handles[i]))
-                    UefiSerialDirect = FALSE;
+                UefiSerialPortIsCom1[UefiSerialCount] = UefiSerialIsCom1(Handles[i]);
                 UefiSerialHandles[UefiSerialCount++] = Handles[i];
             }
         }
         BootServices->FreePool(Handles);
     }
 
-    for (i = 0; FwDebugEnabled && i < UefiSerialCount; i++)
+    for (i = 0; FwDebugEnabled && UefiSerialFirmwareWrites && i < UefiSerialCount; i++)
     {
+        /* Do not reconfigure the UART owned by the direct writer. */
+        if (Direct && UefiSerialPortIsCom1[i])
+            continue;
+
         if (UefiSerialPorts[i]->Mode && UefiSerialPorts[i]->Mode->BaudRate == 0)
         {
             UefiSerialPorts[i]->SetAttributes(UefiSerialPorts[i], UEFI_SERIAL_DEBUG_BAUD, 0, 0, NoParity, 8, OneStopBit);
@@ -196,6 +217,9 @@ UefiSerialWritePort(
     CHAR Chunk[UEFI_SERIAL_CHUNK_CHARS];
     UINTN Length = 0;
 
+    if (!UefiSerialFirmwareWrites)
+        return;
+
     for (; *Text; Text++)
     {
         if (Length >= sizeof(Chunk) - 1)
@@ -220,6 +244,7 @@ UefiSerialPutChar(
     CHAR16 Text[2] = {Character, 0};
     UINTN Size;
     ULONG i;
+    BOOLEAN DirectWritten;
 
     if (BootServicesExitedFlag)
     {
@@ -231,16 +256,21 @@ UefiSerialPutChar(
     if (!UefiSerialProbed)
         UefiSerialProbe();
 
-    for (i = 0; i < UefiSerialCount; i++)
+    DirectWritten = FwArchDebugPutChar(Character);
+
+    if (UefiSerialFirmwareWrites)
     {
-        Size = 1;
-        UefiSerialPorts[i]->Write(UefiSerialPorts[i], &Size, &Character);
+        for (i = 0; i < UefiSerialCount; i++)
+        {
+            if (DirectWritten && UefiSerialPortIsCom1[i])
+                continue;
+
+            Size = 1;
+            UefiSerialPorts[i]->Write(UefiSerialPorts[i], &Size, &Character);
+        }
     }
 
-    if (UefiSerialDirect && FwArchDebugPutChar(Character))
-        return;
-
-    if (UefiSerialCount)
+    if (DirectWritten || (UefiSerialFirmwareWrites && UefiSerialCount))
         return;
 
     if (UefiSerialUseConsole)
@@ -295,6 +325,7 @@ UefiSerialMirror(
     UCHAR Character;
     UINTN Length = 0;
     ULONG i;
+    BOOLEAN DirectWritten = FALSE;
 
     if (BootServicesExitedFlag || UefiSerialIsConsole())
         return;
@@ -305,19 +336,36 @@ UefiSerialMirror(
     for (; *Text != UNICODE_NULL; Text++)
     {
         Character = *Text <= 0x7F ? (UCHAR)*Text : '?';
+        if (FwArchDebugPutChar(Character))
+            DirectWritten = TRUE;
+
+        if (!UefiSerialFirmwareWrites)
+            continue;
+
         Chunk[Length++] = (CHAR)Character;
         if (Length == sizeof(Chunk))
         {
             for (i = 0; i < UefiSerialCount; i++)
+            {
+                if (DirectWritten && UefiSerialPortIsCom1[i])
+                    continue;
+
                 UefiSerialWriteBytes(i, Chunk, Length);
+            }
             Length = 0;
         }
-        if (UefiSerialDirect)
-            FwArchDebugPutChar(Character);
     }
 
-    for (i = 0; Length && i < UefiSerialCount; i++)
-        UefiSerialWriteBytes(i, Chunk, Length);
+    if (UefiSerialFirmwareWrites && Length)
+    {
+        for (i = 0; i < UefiSerialCount; i++)
+        {
+            if (DirectWritten && UefiSerialPortIsCom1[i])
+                continue;
+
+            UefiSerialWriteBytes(i, Chunk, Length);
+        }
+    }
 }
 
 VOID
@@ -327,7 +375,6 @@ UefiSerialDisableFirmware(VOID)
     UefiSerialProbed = TRUE;
     UefiSerialCount = 0;
     UefiSerialUseConsole = FALSE;
-    UefiSerialDirect = FALSE;
 }
 
 VOID
@@ -344,15 +391,24 @@ FwDebugPrint(
         UefiSerialProbe();
 
     UefiSerialConsoleWritten = FALSE;
-    if (!BootServicesExitedFlag && UefiSerialCount)
+    if (!BootServicesExitedFlag && UefiSerialCount && UefiSerialFirmwareWrites)
     {
-        for (Port = 0; Port < UefiSerialCount; Port++)
-            UefiSerialWritePort(Port, Text);
-        for (Next = Text; UefiSerialDirect && *Next; Next++)
+        BOOLEAN DirectWritten = FALSE;
+
+        for (Next = Text; *Next; Next++)
         {
-            if (*Next == '\n')
-                FwArchDebugPutChar('\r');
-            FwArchDebugPutChar(*Next);
+            if (*Next == '\n' && FwArchDebugPutChar('\r'))
+                DirectWritten = TRUE;
+            if (FwArchDebugPutChar(*Next))
+                DirectWritten = TRUE;
+        }
+
+        for (Port = 0; Port < UefiSerialCount; Port++)
+        {
+            if (DirectWritten && UefiSerialPortIsCom1[Port])
+                continue;
+
+            UefiSerialWritePort(Port, Text);
         }
     }
     else
@@ -482,6 +538,7 @@ FwDebugAnnounce(
 {
     CHAR Line[UEFI_SERIAL_LINE_CHARS], Name[UEFI_SERIAL_LINE_CHARS / 2];
     ULONG Port, Adapters, i;
+    BOOLEAN Direct;
 
     if (!FwDebugEnabled || BootServicesExitedFlag)
         return;
@@ -489,6 +546,8 @@ FwDebugAnnounce(
     BootLogStart(NewLog);
     if (!UefiSerialProbed)
         UefiSerialProbe();
+
+    Direct = FwArchHasDirectSerial();
 
     RtlStringCchPrintfA(Line,
                         RTL_NUMBER_OF(Line),
@@ -514,6 +573,10 @@ FwDebugAnnounce(
                             UefiSerialPorts[Port]->Mode ? (ULONGLONG)UefiSerialPorts[Port]->Mode->BaudRate : 0ULL);
         for (i = 0; i < UefiSerialCount; i++)
         {
+            /* Do not write through the UART owned by the direct writer. */
+            if (Direct && UefiSerialPortIsCom1[i])
+                continue;
+
             UefiSerialWritePort(i, Line);
             UefiSerialWritePort(i, i == Port ? " <- this port\n" : "\n");
         }
