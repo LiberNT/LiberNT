@@ -371,6 +371,7 @@ struct dwrite_fontfamily_data
     LONG refcount;
 
     IDWriteLocalizedStrings *familyname;
+    IDWriteLocalizedStrings *system_alias;
 
     struct dwrite_font_data **fonts;
     size_t size;
@@ -647,10 +648,12 @@ static struct dwrite_fontset_entry * addref_fontset_entry(struct dwrite_fontset_
 }
 
 static HRESULT fontset_create_fontface(IDWriteFactory7 *factory, struct dwrite_fontset_entry *entry,
+        IDWriteLocalizedStrings *system_alias,
         DWRITE_FONT_SIMULATIONS simulations, IDWriteFontFace7 **fontface)
 {
     struct fontface_desc desc = { 0 };
 
+    desc.system_alias = system_alias;
     desc.factory = factory;
     desc.face_type = entry->face_type;
     desc.file = entry->file;
@@ -931,6 +934,8 @@ static void release_fontfamily_data(struct dwrite_fontfamily_data *data)
     for (i = 0; i < data->count; ++i)
         release_font_data(data->fonts[i]);
     free(data->fonts);
+    if (data->system_alias)
+        IDWriteLocalizedStrings_Release(data->system_alias);
     IDWriteLocalizedStrings_Release(data->familyname);
     free(data);
 }
@@ -3185,7 +3190,7 @@ static HRESULT WINAPI dwritefontface_reference_CreateFontFaceWithSimulations(IDW
     TRACE("%p, %#x, %p.\n", iface, simulations, ret);
 
     if (fontface->fontset_entry)
-        return fontset_create_fontface(fontface->factory, fontface->fontset_entry, simulations, (IDWriteFontFace7 **)ret);
+        return fontset_create_fontface(fontface->factory, fontface->fontset_entry, NULL, simulations, (IDWriteFontFace7 **)ret);
 
     desc.factory = fontface->factory;
     desc.face_type = fontface->type;
@@ -3425,8 +3430,9 @@ static HRESULT get_fontface_from_font(struct dwrite_font *font, IDWriteFontFace7
 
     if (data->fontset_entry)
         return fontset_create_fontface(font->family->collection->factory, data->fontset_entry,
-                font->simulations, fontface);
+                font->family->data->system_alias, font->simulations, fontface);
 
+    desc.system_alias = font->family->data->system_alias;
     desc.factory = font->family->collection->factory;
     desc.face_type = data->face_type;
     desc.file = data->file;
@@ -4156,7 +4162,8 @@ static HRESULT WINAPI dwritefontfamily_GetFamilyNames(IDWriteFontFamily2 *iface,
 
     TRACE("%p, %p.\n", iface, names);
 
-    return clone_localizedstrings(family->data->familyname, names);
+    return clone_localizedstrings(family->data->system_alias ? family->data->system_alias :
+            family->data->familyname, names);
 }
 
 static BOOL is_better_font_match(const struct dwrite_font_propvec *next, const struct dwrite_font_propvec *cur,
@@ -4690,7 +4697,12 @@ static HRESULT WINAPI dwritefontcollection_FindFamilyName(IDWriteFontCollection3
     if (*index == ~0u)
     {
         const WCHAR *substitute = reactos_family_substitute(name);
-        if (substitute) *index = collection_find_family(collection, substitute);
+        if (substitute)
+        {
+            *index = collection_find_family(collection, substitute);
+            if (*index != ~0u && !wcsicmp(name, L"Segoe UI") && !collection->family_data[*index]->system_alias)
+                *index = ~0u;
+        }
     }
 #endif
     *exists = *index != ~0u;
@@ -6267,7 +6279,102 @@ static void fontcollection_add_replacements(struct dwrite_fontcollection *collec
     RegCloseKey(hkey);
 }
 
-HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerator *enumerator, IDWriteFontCollection3 **ret)
+#ifdef __LIBERNT__
+static const IDWriteFontFileStreamVtbl localfontfilestreamvtbl;
+static const IDWriteFontFileStreamVtbl inmemoryfilestreamvtbl;
+DWORD WINAPI K32GetMappedFileNameW(HANDLE, void *, WCHAR *, DWORD);
+
+static BOOL mapped_font_path(IDWriteFontFileStream *stream, WCHAR *path, DWORD count)
+{
+    const void *data;
+    void *context;
+    DWORD len;
+
+    if (FAILED(IDWriteFontFileStream_ReadFileFragment(stream, &data, 0, 1, &context)))
+        return FALSE;
+    len = K32GetMappedFileNameW(GetCurrentProcess(), (void *)data, path, count);
+    IDWriteFontFileStream_ReleaseFileFragment(stream, context);
+    return len && len < count;
+}
+
+static BOOL is_mapped_system_font(IDWriteFontFile *file)
+{
+    static const WCHAR * const files[] =
+    {
+        L"\\Fonts\\selawk.ttf", L"\\Fonts\\selawkb.ttf", L"\\Fonts\\selawkl.ttf",
+        L"\\Fonts\\selawksb.ttf", L"\\Fonts\\selawksl.ttf"
+    };
+    static const WCHAR system_image[] = L"\\System32\\ntdll.dll";
+    WCHAR path[MAX_PATH], image[MAX_PATH];
+    IDWriteFontFileStream *stream;
+    BOOL mapped;
+    DWORD len, i;
+
+    if (FAILED(get_filestream_from_file(file, &stream)))
+        return FALSE;
+    mapped = stream->lpVtbl != &localfontfilestreamvtbl && stream->lpVtbl != &inmemoryfilestreamvtbl &&
+            mapped_font_path(stream, path, ARRAY_SIZE(path));
+    IDWriteFontFileStream_Release(stream);
+    if (!mapped)
+        return FALSE;
+
+    len = K32GetMappedFileNameW(GetCurrentProcess(), GetModuleHandleW(L"ntdll.dll"), image, ARRAY_SIZE(image));
+    if (len < ARRAY_SIZE(system_image) || len >= ARRAY_SIZE(image))
+        return FALSE;
+    len -= ARRAY_SIZE(system_image) - 1;
+    if (wcsicmp(image + len, system_image) || wcsnicmp(path, image, len))
+        return FALSE;
+    for (i = 0; i < ARRAY_SIZE(files); ++i)
+    {
+        if (!wcsicmp(path + len, files[i]))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static void inherit_system_alias(IDWriteFontCollection3 *iface)
+{
+    struct dwrite_fontcollection *collection = impl_from_IDWriteFontCollection3(iface);
+    struct dwrite_fontfamily_data *family, *fallback;
+    struct dwrite_fontcollection *source;
+    IDWriteFontCollection3 *system;
+    IDWriteLocalizedStrings *alias;
+    UINT32 index;
+
+    if (collection->count != 1 || collection->set.count != 1 ||
+            !localizedstrings_contains(collection->family_data[0]->familyname, L"Selawik") ||
+            !is_mapped_system_font(collection->set.entries[0]->file))
+        return;
+
+    if (FAILED(IDWriteFactory7_GetSystemFontCollection(collection->factory, FALSE,
+            DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, &system)))
+        return;
+
+    family = collection->family_data[0];
+    source = impl_from_IDWriteFontCollection3(system);
+    index = collection_find_family(source, L"Selawik");
+    if (index != ~0u)
+    {
+        fallback = source->family_data[index];
+        if (fallback->system_alias)
+        {
+            family->system_alias = fallback->system_alias;
+            IDWriteLocalizedStrings_AddRef(family->system_alias);
+        }
+    }
+    else if (!source->count && SUCCEEDED(create_localizedstrings(&alias)))
+    {
+        if (SUCCEEDED(add_localizedstring(alias, L"en-US", L"Segoe UI")))
+            family->system_alias = alias;
+        else
+            IDWriteLocalizedStrings_Release(alias);
+    }
+    IDWriteFontCollection3_Release(system);
+}
+#endif
+
+HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerator *enumerator,
+        BOOL keyless, IDWriteFontCollection3 **ret)
 {
     struct fontfile_enum {
         struct list entry;
@@ -6330,6 +6437,11 @@ HRESULT create_font_collection(IDWriteFactory7 *factory, IDWriteFontFileEnumerat
     if (SUCCEEDED(hr))
         hr = create_font_collection_from_set(factory, fontset, DWRITE_FONT_FAMILY_MODEL_WEIGHT_STRETCH_STYLE, FALSE,
                  &IID_IDWriteFontCollection3, (void **)ret);
+
+#ifdef __LIBERNT__
+    if (SUCCEEDED(hr) && keyless)
+        inherit_system_alias(*ret);
+#endif
 
     LIST_FOR_EACH_ENTRY_SAFE(fileenum, fileenum2, &scannedfiles, struct fontfile_enum, entry)
     {
@@ -6487,7 +6599,27 @@ HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet
     }
 
     if (set->is_system)
+    {
         fontcollection_add_replacements(collection);
+#ifdef __LIBERNT__
+        /* Keep the original lookup key. Only the system fallback presents
+         * Selawik as Segoe UI, and a real Segoe UI family takes precedence. */
+        if (collection_find_family(collection, L"Segoe UI") == ~0u)
+        {
+            UINT32 index = collection_find_family(collection, L"Selawik");
+            if (index != ~0u)
+            {
+                IDWriteLocalizedStrings **alias = &collection->family_data[index]->system_alias;
+                if (FAILED(hr = create_localizedstrings(alias)) ||
+                        FAILED(hr = add_localizedstring(*alias, L"en-US", L"Segoe UI")))
+                {
+                    IDWriteFontCollection3_Release(&collection->IDWriteFontCollection3_iface);
+                    return hr;
+                }
+            }
+        }
+#endif
+    }
 
     hr = IDWriteFontCollection3_QueryInterface(&collection->IDWriteFontCollection3_iface, riid, ret);
     IDWriteFontCollection3_Release(&collection->IDWriteFontCollection3_iface);
@@ -7043,7 +7175,7 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
     fontface->names = font_data->names;
     if (fontface->names)
         IDWriteLocalizedStrings_AddRef(fontface->names);
-    fontface->family_names = font_data->family_names;
+    fontface->family_names = desc->system_alias ? desc->system_alias : font_data->family_names;
     if (fontface->family_names)
         IDWriteLocalizedStrings_AddRef(fontface->family_names);
     memcpy(fontface->info_strings, font_data->info_strings, sizeof(fontface->info_strings));
@@ -7064,7 +7196,8 @@ HRESULT create_fontface(const struct fontface_desc *desc, struct list *cached_li
         return DWRITE_E_FILEFORMAT;
     }
 #endif
-    fontface->cached = factory_cache_fontface(fontface->factory, cached_list, &fontface->IDWriteFontFace7_iface);
+    fontface->cached = factory_cache_fontface(fontface->factory, cached_list,
+            &fontface->IDWriteFontFace7_iface, !!desc->system_alias);
     fontface->get_font_object = dwrite_fontface_get_font_object;
 
     *ret = &fontface->IDWriteFontFace7_iface;
@@ -8767,7 +8900,7 @@ static HRESULT WINAPI fontfacereference_CreateFontFaceWithSimulations(IDWriteFon
     TRACE("%p, %#x, %p.\n", iface, simulations, ret);
 
     if (reference->fontset_entry)
-        return fontset_create_fontface(reference->factory, reference->fontset_entry, simulations, (IDWriteFontFace7 **)ret);
+        return fontset_create_fontface(reference->factory, reference->fontset_entry, NULL, simulations, (IDWriteFontFace7 **)ret);
 
     hr = IDWriteFontFile_Analyze(reference->file, &is_supported, &file_type, &desc.face_type, &face_num);
     if (FAILED(hr))
@@ -11388,7 +11521,7 @@ static HRESULT WINAPI dwritefontset1_CreateFontFace(IDWriteFontSet4 *iface, UINT
         return E_INVALIDARG;
 
     entry = set->entries[index];
-    return fontset_create_fontface(set->factory, entry, entry->simulations, (IDWriteFontFace7 **)fontface);
+    return fontset_create_fontface(set->factory, entry, NULL, entry->simulations, (IDWriteFontFace7 **)fontface);
 }
 
 static DWRITE_LOCALITY WINAPI dwritefontset1_GetFontLocality(IDWriteFontSet4 *iface, UINT32 index)
