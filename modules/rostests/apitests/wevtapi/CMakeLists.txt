@@ -1,5 +1,5 @@
 # PROJECT:     LiberNT API tests
-# LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
+# LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
 # PURPOSE:     Build the Windows Event Log API tests
 # COPYRIGHT:   Copyright 2026 LiberNT
 
