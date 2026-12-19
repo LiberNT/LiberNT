@@ -918,6 +918,13 @@ NtAlpcCancelMessage(
         return STATUS_MESSAGE_NOT_FOUND;
     }
 
+    if (Message->State & ALPC_MSG_STATE_REPLY_IN_PROGRESS)
+    {
+        AlpcpReleasePortLock(Port);
+        ObDereferenceObject(Port);
+        return STATUS_REQUEST_CANCELED;
+    }
+
     if (Flags & ALPC_CANCELFLG_NO_CONTEXT_CHECK)
     {
         PVOID MessageContext;

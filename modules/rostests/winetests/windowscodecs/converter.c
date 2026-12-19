@@ -2081,7 +2081,7 @@ static void test_encoder(const struct bitmap_data *src, const CLSID* clsid_encod
     IWICPalette_Release(palette);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static IWICBitmapFrameEncode *create_rects_frame(IWICBitmapEncoder **encoder, IStream **stream)
 {
     IWICBitmapFrameEncode *frame = NULL;
@@ -2636,7 +2636,7 @@ if (!strcmp(winetest_platform, "windows")) /* FIXME: enable once implemented in 
                        multiple_frames, &CLSID_WICTiffDecoder, NULL, NULL, "TIFF encoder multi-frame", NULL);
 
     test_encoder_rects();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_encoder_rects_proxy_size();
     test_encoder_write_source_wider_source();
 #endif

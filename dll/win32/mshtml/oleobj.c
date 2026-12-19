@@ -769,7 +769,7 @@ static HRESULT WINAPI DocObjOleObject_SetExtent(IOleObject *iface, DWORD dwDrawA
 
     TRACE("(%p)->(%ld %p)\n", This, dwDrawAspect, psizel);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (psizel->cx < 0 || psizel->cy < 0)
         return E_FAIL;
 #endif
@@ -1609,7 +1609,7 @@ static HRESULT WINAPI DocObjOleInPlaceObjectWindowless_InPlaceDeactivate(IOleInP
     notif_focus(This);
 
     This->in_place_active = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unregister_visibility_doc(This);
 #endif
     if(This->ipsite) {
@@ -3791,7 +3791,7 @@ static HRESULT create_document_object(BOOL is_mhtml, IUnknown *outer, REFIID rii
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT create_lntweb_document(BOOL is_mhtml, IUnknown *outer, REFIID riid, void **ppv)
 {
     HRESULT (WINAPI *create)(IUnknown*, REFIID, void**);
@@ -3810,7 +3810,7 @@ static HRESULT create_lntweb_document(BOOL is_mhtml, IUnknown *outer, REFIID rii
 
 HRESULT HTMLDocument_Create(IUnknown *outer, REFIID riid, void **ppv)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT hres;
 
     TRACE("(%p %s %p)\n", outer, debugstr_mshtml_guid(riid), ppv);
@@ -3826,7 +3826,7 @@ HRESULT HTMLDocument_Create(IUnknown *outer, REFIID riid, void **ppv)
 
 HRESULT MHTMLDocument_Create(IUnknown *outer, REFIID riid, void **ppv)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HRESULT hres;
 
     TRACE("(%p %s %p)\n", outer, debugstr_mshtml_guid(riid), ppv);

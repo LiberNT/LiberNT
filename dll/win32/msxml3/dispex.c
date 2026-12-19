@@ -105,7 +105,7 @@ static tid_id_t tid_ids[] = {
     { &IID_IXMLDOMSelection, LibXml2 },
     { &IID_IXMLDOMText, LibXml2 },
     { &IID_IXMLElement2, LibXml },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &IID_IXMLAttribute, LibXml },
 #endif
     { &IID_IXMLDocument2, LibXml },
@@ -127,7 +127,7 @@ static tid_id_t tid_ids[] = {
     { &IID_IMXWriter, LibXml2 },
     { &IID_IVBMXNamespaceManager, LibXml2 },
     { &IID_IServerXMLHTTPRequest, LibXml2 },
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &IID_IMXNamespacePrefixes, LibXml2 },
     { &IID_IServerXMLHTTPRequest2, LibXml2 },
 #endif
@@ -162,7 +162,7 @@ static HRESULT get_typelib(unsigned lib, ITypeLib **tl)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT get_class_typeinfo(const CLSID *clsid, ITypeInfo **typeinfo)
 {
     ITypeLib *typelib;
@@ -285,7 +285,7 @@ static dispex_data_t *preprocess_dispex_data(DispatchEx *This)
     }
 
     data = malloc(sizeof(dispex_data_t));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!data)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

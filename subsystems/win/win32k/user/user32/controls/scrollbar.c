@@ -1277,7 +1277,7 @@ IntSetScrollInfo(HWND Wnd, LPCSCROLLINFO Info, BOOL bRedraw)
 LRESULT WINAPI
 ScrollBarWndProc_common(WNDPROC DefWindowProc, HWND Wnd, UINT Msg, WPARAM wParam, LPARAM lParam, BOOL unicode )
 {
-#ifdef __REACTOS__ // Do this now, remove after Server side is fixed.
+#ifdef __LIBERNT__ // Do this now, remove after Server side is fixed.
   PWND pWnd;
   PSBWND pSBWnd;
   SCROLLINFO ScrollInfo;

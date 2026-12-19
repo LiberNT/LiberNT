@@ -1707,6 +1707,8 @@ A2dpShutdown(
     _In_ PA2DP_CONTEXT Context)
 {
     LARGE_INTEGER Timeout;
+    LIST_ENTRY Events;
+    KIRQL OldIrql;
     ULONG Index;
 
     if (Context->Shutdown)
@@ -1751,8 +1753,13 @@ A2dpShutdown(
         }
         KeWaitForSingleObject(&Context->IoDrained, Executive, KernelMode, FALSE, &Timeout);
     }
+    InitializeListHead(&Events);
+    KeAcquireSpinLock(&Context->Lock, &OldIrql);
     while (!IsListEmpty(&Context->Events))
-        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&Context->Events), A2DP_EVENT, Link), BTHA2DP_TAG);
+        InsertTailList(&Events, RemoveHeadList(&Context->Events));
+    KeReleaseSpinLock(&Context->Lock, OldIrql);
+    while (!IsListEmpty(&Events))
+        ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&Events), A2DP_EVENT, Link), BTHA2DP_TAG);
     for (Index = 0; Index < A2DP_READS && !Context->IoOutstanding; Index++)
     {
         if (Context->Reads[Index].Irp)

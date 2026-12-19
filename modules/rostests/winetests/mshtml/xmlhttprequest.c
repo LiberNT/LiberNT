@@ -28,7 +28,7 @@
 #include "mshtmdid.h"
 #include "objsafe.h"
 #include "wine/test.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "httpserver.h"
 #endif
 
@@ -1272,7 +1272,7 @@ static IHTMLDocument2 *create_doc_from_url(const WCHAR *start_url)
 #endif
     ok(hres == S_OK, "CoCreateInstance failed: 0x%08lx\n", hres);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hres))
     {
         IMoniker_Release(url_mon);
@@ -1312,7 +1312,7 @@ START_TEST(xmlhttprequest)
     static const WCHAR expect_response_text[] = L"<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<a>TEST</a>";
 
     CoInitialize(NULL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The http checks load their pages from a loopback server, with their URLs unchanged */
     ok(start_local_http_server(NULL), "the local http server did not start\n");
 #endif
@@ -1333,7 +1333,7 @@ START_TEST(xmlhttprequest)
     }
     SysFreeString(content_type);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     stop_local_http_server();
 #endif
     CoUninitialize();

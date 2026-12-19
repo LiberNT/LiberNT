@@ -663,15 +663,7 @@ E100InitializeController(
     KeMemoryBarrier();
     E100StartReceive(Adapter);
 
-    for (i = 0; i < 400; i++)
-    {
-        E100UpdateLink(Adapter);
-        if (*KdNet->LinkState || KdNetLocalBroadcast)
-            break;
-
-        E100Stall(10000);
-    }
-
+    E100UpdateLink(Adapter);
     return STATUS_SUCCESS;
 }
 

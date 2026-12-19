@@ -44,7 +44,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(listbox);
 
 /* Listbox system timer id */
 #define LB_TIMER_ID  2
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define LB_SEARCH_TIMER_ID  3
 #endif
 
@@ -94,7 +94,7 @@ typedef struct
     HFONT       font;           /* Current font */
     LCID        locale;         /* Current locale for string comparisons */
     HEADCOMBO  *lphc;           /* ComboLBox */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR       search[256];
     INT         search_len;
 #endif
@@ -690,7 +690,7 @@ static void LISTBOX_PaintItem( LB_DESCR *descr, HDC hdc, const RECT *rect,
             oldBk = SetBkColor( hdc, GetSysColor( COLOR_HIGHLIGHT ) );
             oldText = SetTextColor( hdc, GetSysColor(COLOR_HIGHLIGHTTEXT));
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else
         {   
             HBRUSH br = GetCurrentObject(hdc, OBJ_BRUSH);
@@ -705,7 +705,7 @@ static void LISTBOX_PaintItem( LB_DESCR *descr, HDC hdc, const RECT *rect,
             ExtTextOutW( hdc, rect->left + 1, rect->top,
                            ETO_OPAQUE | ETO_CLIPPED, rect, NULL, 0, NULL );
         else if (!(descr->style & LBS_USETABSTOPS))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             RECT rc = *rect;
             if (!selected)
@@ -932,7 +932,7 @@ static inline INT LISTBOX_lstrcmpiW( LCID lcid, LPCWSTR str1, LPCWSTR str2, int 
     return -1;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Windows 11 sorts an entry that starts with '[' after any entry that starts with a letter or a digit */
 static INT LISTBOX_CompareSortedW( LCID lcid, LPCWSTR item, LPCWSTR str )
 {
@@ -963,7 +963,7 @@ static INT LISTBOX_FindStringPos( LB_DESCR *descr, LPCWSTR str, BOOL exact )
     {
         index = (min + max) / 2;
         if (HAS_STRINGS(descr))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             res = LISTBOX_CompareSortedW( descr->locale, get_item_string(descr, index), str );
 #else
             res = LISTBOX_lstrcmpiW( descr->locale, get_item_string(descr, index), str, -1 );
@@ -1182,7 +1182,7 @@ static LRESULT LISTBOX_Paint( LB_DESCR *descr, HDC hdc )
         /* keep the focus rect, to paint the focus item after */
         if (i == descr->focus_item)
             focusRect = rect;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         rect.bottom = min(rect.bottom, descr->height);
 #endif
         LISTBOX_PaintItem( descr, hdc, &rect, i, ODA_DRAWENTIRE, TRUE );
@@ -1226,7 +1226,7 @@ static LRESULT LISTBOX_Paint( LB_DESCR *descr, HDC hdc )
         if (rect.top < descr->height)
         {
             rect.bottom = descr->height;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             HBRUSH br = GetCurrentObject(hdc, OBJ_BRUSH);
             FillRect(hdc, &rect, br);
 #else
@@ -1240,7 +1240,7 @@ static LRESULT LISTBOX_Paint( LB_DESCR *descr, HDC hdc )
             rect.right  = descr->width;
             rect.top    = 0;
             rect.bottom = descr->height;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             HBRUSH br = GetCurrentObject(hdc, OBJ_BRUSH);
             FillRect(hdc, &rect, br);
 #else
@@ -2581,7 +2581,7 @@ static LRESULT LISTBOX_HandleChar( LB_DESCR *descr, WCHAR charW )
                                 (LPARAM)descr->self );
         if (caret == -2) return 0;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (caret == -1 && (descr->style & LBS_SORT) && HAS_STRINGS(descr))
     {
         SetSystemTimer( descr->self, LB_SEARCH_TIMER_ID, 4 * GetDoubleClickTime(), 0 );
@@ -2603,7 +2603,7 @@ static LRESULT LISTBOX_HandleChar( LB_DESCR *descr, WCHAR charW )
            LISTBOX_SetSelection( descr, caret, TRUE, FALSE);
         LISTBOX_MoveCaret( descr, caret, TRUE );
         if ((descr->style & LBS_NOTIFY) && descr->nb_items)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             if (descr->lphc && IsWindowVisible( descr->self ))
                 descr->lphc->wState |= CBF_NOROLLUP;
@@ -2645,7 +2645,7 @@ static BOOL LISTBOX_Create( HWND hwnd, LPHEADCOMBO lphc )
     descr->item_height   = 1;
     descr->page_size     = 1;
     descr->column_width  = 150;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     descr->search_len    = 0;
 #endif
     descr->horz_extent   = 0;
@@ -2934,12 +2934,12 @@ static LRESULT CALLBACK LISTBOX_WindowProc( HWND hwnd, UINT msg, WPARAM wParam, 
 
     case LB_SETCURSEL:
         if (IS_MULTISELECT(descr)) return LB_ERR;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((descr->style & LBS_NOSEL) && (INT)wParam >= descr->nb_items) return LB_ERR;
 #endif
         LISTBOX_SetCaretIndex( descr, wParam, TRUE );
         ret = LISTBOX_SetSelection( descr, wParam, TRUE, FALSE );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (ret != LB_ERR || ((descr->style & LBS_NOSEL) && (INT)wParam >= 0)) ret = descr->selected_item;
 #else
 	if (ret != LB_ERR) ret = descr->selected_item;
@@ -3010,7 +3010,7 @@ static LRESULT CALLBACK LISTBOX_WindowProc( HWND hwnd, UINT msg, WPARAM wParam, 
         return LISTBOX_SetTabStops( descr, wParam, (LPINT)lParam );
 
     case LB_CARETON:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         descr->search_len = 0;
 #endif
         if (descr->caret_on)
@@ -3034,7 +3034,7 @@ static LRESULT CALLBACK LISTBOX_WindowProc( HWND hwnd, UINT msg, WPARAM wParam, 
     case WM_DESTROY:
         return LISTBOX_Destroy( descr );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WM_STYLECHANGED:
         if (wParam == GWL_STYLE)
             InvalidateRect( descr->self, NULL, TRUE );
@@ -3190,7 +3190,7 @@ static LRESULT CALLBACK LISTBOX_WindowProc( HWND hwnd, UINT msg, WPARAM wParam, 
         return LISTBOX_HandleChar( descr, wParam );
 
     case WM_SYSTIMER:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (wParam == LB_SEARCH_TIMER_ID)
         {
             KillSystemTimer( descr->self, LB_SEARCH_TIMER_ID );
@@ -3200,7 +3200,7 @@ static LRESULT CALLBACK LISTBOX_WindowProc( HWND hwnd, UINT msg, WPARAM wParam, 
 #endif
         return LISTBOX_HandleSystemTimer( descr );
     case WM_ERASEBKGND:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!(descr->style & LBS_DISPLAYCHANGED))
 #else
         if ((IS_OWNERDRAW(descr)) && !(descr->style & LBS_DISPLAYCHANGED))

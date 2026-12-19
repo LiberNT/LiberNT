@@ -308,7 +308,7 @@ static void TEST_LocaleTests(void)
         ADD_LIB(shell32, L"dll\\win32\\shell32\\shell32.dll");
         ADD_LIB(userenv, L"dll\\win32\\userenv\\userenv.dll");
         ADD_LIB(syssetup, L"dll\\win32\\syssetup\\syssetup.dll");
-        ADD_LIB(mmsys, L"dll\\cpl\\mmsys\\mmsys.cpl");
+        ADD_LIB(mmsys, L"dll\\cpl\\sound\\mmsys.cpl");
     }
     else
     {

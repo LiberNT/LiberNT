@@ -26,7 +26,7 @@
 #include "winternl.h"
 #include "wintrust.h"
 #include "mssip.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "mscat.h"
 #include "wininet.h"
 #include "wintrust_priv.h"
@@ -59,7 +59,7 @@ HRESULT WINAPI SoftpubInitialize(CRYPT_PROVIDER_DATA *data)
     if (data->padwTrustStepErrors &&
      !data->padwTrustStepErrors[TRUSTERROR_STEP_FINAL_WVTINIT])
         ret = S_OK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!data->pszUsageOID)
         data->pszUsageOID = (char *)szOID_PKIX_KP_CODE_SIGNING;
 #endif
@@ -67,7 +67,7 @@ HRESULT WINAPI SoftpubInitialize(CRYPT_PROVIDER_DATA *data)
     return ret;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 HRESULT WINAPI DriverInitializePolicy(CRYPT_PROVIDER_DATA *data)
 {
     FIXME("stub\n");
@@ -107,7 +107,7 @@ static DWORD SOFTPUB_OpenFile(CRYPT_PROVIDER_DATA *data)
         if (data->pWintrustData->pFile->hFile != INVALID_HANDLE_VALUE)
             data->fOpenedFile = TRUE;
         else
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             err = CRYPT_E_FILE_ERROR;
 #else
             err = GetLastError();
@@ -143,7 +143,7 @@ static DWORD SOFTPUB_GetFileSubject(CRYPT_PROVIDER_DATA *data)
              * TRUST_E_SUBJECT_FORM_UNKNOWN, rather than whatever
              * CryptSIPRetrieveSubjectGuid returns.
              */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             UNREFERENCED_PARAMETER(fileSize);
             UNREFERENCED_PARAMETER(sipError);
             err = TRUST_E_SUBJECT_FORM_UNKNOWN;
@@ -206,7 +206,7 @@ static DWORD SOFTPUB_GetMessageFromFile(CRYPT_PROVIDER_DATA *data, HANDLE file,
      &data->dwEncoding, 0, &size, 0);
     if (!ret)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         data->padwTrustStepErrors[TRUSTERROR_STEP_SIP] = GetLastError();
         data->padwTrustStepErrors[TRUSTERROR_STEP_MSG_SIGNERCOUNT] = GetLastError();
 #endif
@@ -334,7 +334,7 @@ static BOOL SOFTPUB_HashPEFile(HANDLE file, HCRYPTHASH hash)
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD SOFTPUB_VerifySubjectHash(CRYPT_PROVIDER_DATA *data)
 {
     DWORD err;
@@ -362,7 +362,7 @@ static DWORD SOFTPUB_VerifyImageHash(CRYPT_PROVIDER_DATA *data, HANDLE file)
     if (((ULONG_PTR)indirect->Data.pszObjId >> 16) == 0 ||
         strcmp(indirect->Data.pszObjId, SPC_PE_IMAGE_DATA_OBJID))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return SOFTPUB_VerifySubjectHash(data);
 #else
         FIXME("Cannot verify hash for pszObjId=%s\n", debugstr_a(indirect->Data.pszObjId));
@@ -370,7 +370,7 @@ static DWORD SOFTPUB_VerifyImageHash(CRYPT_PROVIDER_DATA *data, HANDLE file)
 #endif
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     algID = CertOIDToAlgId(indirect->DigestAlgorithm.pszObjId);
     if (GET_ALG_CLASS(algID) != ALG_CLASS_HASH)
         return TRUST_E_BAD_DIGEST;
@@ -519,7 +519,7 @@ error:
     return err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL SOFTPUB_IsCatalogSubject(CRYPT_PROVIDER_DATA *data)
 {
     static const GUID catalogSubject = { 0xDE351A43, 0x8E59, 0x11D0, { 0x8C,0x47,0x00,0xC0,0x4F,0xC2,0x95,0xEE } };
@@ -557,7 +557,7 @@ static DWORD SOFTPUB_LoadCertMessage(CRYPT_PROVIDER_DATA *data)
             if (WVT_ISINSTRUCT(WINTRUST_CERT_INFO,
              data->pWintrustData->pCert->cbStruct, psftVerifyAsOf) &&
              data->pWintrustData->pCert->psftVerifyAsOf)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 signer.sftVerifyAsOf = *data->pWintrustData->pCert->psftVerifyAsOf;
 #else
                 data->sftSystemTime = signer.sftVerifyAsOf;
@@ -603,7 +603,7 @@ static DWORD SOFTPUB_LoadFileMessage(CRYPT_PROVIDER_DATA *data)
     if (err)
         goto error;
     err = SOFTPUB_GetFileSubject(data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (err)
     {
         data->padwTrustStepErrors[TRUSTERROR_STEP_SIP] = err;
@@ -625,7 +625,7 @@ static DWORD SOFTPUB_LoadFileMessage(CRYPT_PROVIDER_DATA *data)
     err = SOFTPUB_DecodeInnerContent(data);
     if (err)
         goto error;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SOFTPUB_HasIndirectData(data))
         err = SOFTPUB_VerifyImageHash(data, data->pWintrustData->pFile->hFile);
     else if (!SOFTPUB_IsCatalogSubject(data))
@@ -646,7 +646,7 @@ error:
     return err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD SOFTPUB_LoadBlobMessage(CRYPT_PROVIDER_DATA *data)
 {
     WINTRUST_BLOB_INFO *blob = data->pWintrustData->pBlob;
@@ -810,7 +810,7 @@ static DWORD SOFTPUB_LoadCatalogMessage(CRYPT_PROVIDER_DATA *data)
     if (err)
         goto error;
     err = SOFTPUB_DecodeInnerContent(data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!err)
         err = SOFTPUB_VerifyCatalogMember(data);
 #else
@@ -834,7 +834,7 @@ HRESULT WINAPI SoftpubLoadMessage(CRYPT_PROVIDER_DATA *data)
     {
     case WTD_CHOICE_CERT:
         err = SOFTPUB_LoadCertMessage(data);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         free(data->pPDSip);
         data->pPDSip = NULL;
 #endif
@@ -845,7 +845,7 @@ HRESULT WINAPI SoftpubLoadMessage(CRYPT_PROVIDER_DATA *data)
     case WTD_CHOICE_CATALOG:
         err = SOFTPUB_LoadCatalogMessage(data);
         break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case WTD_CHOICE_BLOB:
         err = SOFTPUB_LoadBlobMessage(data);
         break;
@@ -890,7 +890,7 @@ static CMSG_SIGNER_INFO *WINTRUST_GetSigner(CRYPT_PROVIDER_DATA *data,
     return signerInfo;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static BOOL WINTRUST_GetTimeFromCounterSigner(
  const CMSG_CMS_SIGNER_INFO *counterSignerInfo, FILETIME *time)
 {
@@ -995,7 +995,7 @@ static FILETIME WINTRUST_GetTimeFromSigner(const CRYPT_PROVIDER_DATA *data,
 
     for (i = 0; !foundTimeStamp && i < signerInfo->UnauthAttrs.cAttr; i++)
     {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         if (!strcmp(signerInfo->UnauthAttrs.rgAttr[i].pszObjId,
          szOID_RSA_counterSign))
         {
@@ -1099,7 +1099,7 @@ static DWORD WINTRUST_VerifySigner(CRYPT_PROVIDER_DATA *data, DWORD signerIdx)
 
     if (certInfo)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         PCCERT_CONTEXT subject = NULL;
         DWORD store;
 
@@ -1187,7 +1187,7 @@ done:
     data->psPfns->pfnFree(attrs);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD SOFTPUB_SelectSecondarySignature(CRYPT_PROVIDER_DATA *data, DWORD index)
 {
     HCRYPTMSG msg = CryptMsgDuplicate(data->pSigState->rhSecondarySigs[index]);
@@ -1209,7 +1209,7 @@ static DWORD SOFTPUB_SelectSecondarySignature(CRYPT_PROVIDER_DATA *data, DWORD i
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL SOFTPUB_GetSigningTime(const CRYPT_ATTRIBUTES *attrs, FILETIME *time)
 {
     DWORD i, j, size;
@@ -1520,7 +1520,7 @@ HRESULT WINAPI SoftpubLoadSignature(CRYPT_PROVIDER_DATA *data)
     if (!data->padwTrustStepErrors)
         return S_FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (data->pSigState)
     {
         if (data->pSigState->fFirstAttemptMade)
@@ -1608,7 +1608,7 @@ HRESULT WINAPI SoftpubLoadSignature(CRYPT_PROVIDER_DATA *data)
             {
                 if (!(err = WINTRUST_SaveSigner(data, i)))
                     err = WINTRUST_VerifySigner(data, i);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!err)
                     err = SOFTPUB_SaveCounterSigners(data, i);
 #endif
@@ -1617,7 +1617,7 @@ HRESULT WINAPI SoftpubLoadSignature(CRYPT_PROVIDER_DATA *data)
         else
             err = TRUST_E_NOSIGNATURE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (!err && data->pWintrustData->dwUnionChoice != WTD_CHOICE_CERT)
         err = TRUST_E_NOSIGNATURE;
 #endif
@@ -1649,7 +1649,7 @@ BOOL WINAPI SoftpubCheckCert(CRYPT_PROVIDER_DATA *data, DWORD idxSigner,
     TRACE("(%p, %ld, %d, %ld)\n", data, idxSigner, fCounterSignerChain,
      idxCounterSigner);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         CRYPT_PROVIDER_SGNR *sgnr = fCounterSignerChain ?
          &data->pasSigners[idxSigner].pasCounterSigners[idxCounterSigner] : &data->pasSigners[idxSigner];
@@ -1657,7 +1657,7 @@ BOOL WINAPI SoftpubCheckCert(CRYPT_PROVIDER_DATA *data, DWORD idxSigner,
         DWORD i;
 
         ret = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         for (i = 0; !(data->dwProvFlags & WTD_NO_IE4_CHAIN_FLAG) && i < simpleChain->cElement && i < sgnr->csCertChain; i++)
 #else
         for (i = 0; i < simpleChain->cElement && i < sgnr->csCertChain; i++)
@@ -1761,7 +1761,7 @@ static DWORD WINTRUST_CopyChain(CRYPT_PROVIDER_DATA *data, DWORD signerIdx)
     PCERT_SIMPLE_CHAIN simpleChain =
      data->pasSigners[signerIdx].pChainContext->rgpChain[0];
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (data->dwProvFlags & WTD_NO_IE4_CHAIN_FLAG)
         return ERROR_SUCCESS;
 #endif
@@ -1799,7 +1799,7 @@ static void WINTRUST_CreateChainPolicyCreateInfo(
     chainPara->cbSize = sizeof(CERT_CHAIN_PARA);
     if (data->pRequestUsage)
         chainPara->RequestedUsage = *data->pRequestUsage;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (data->pszUsageOID)
     {
         chainPara->RequestedUsage.dwType = USAGE_MATCH_TYPE_AND;
@@ -1821,7 +1821,7 @@ static void WINTRUST_CreateChainPolicyCreateInfo(
         info->dwFlags = CERT_CHAIN_REVOCATION_CHECK_CHAIN;
     else if (data->dwProvFlags & CPD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT)
         info->dwFlags = CERT_CHAIN_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (data->dwProvFlags & WTD_REVOCATION_CHECK_NONE)
         info->dwFlags = 0;
     else if (data->dwProvFlags & WTD_REVOCATION_CHECK_END_CERT)
@@ -1839,7 +1839,7 @@ static void WINTRUST_CreateChainPolicyCreateInfo(
     info->pvReserved = NULL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD SOFTPUB_CreateChainForCounterSigner(CRYPT_PROVIDER_DATA *data, DWORD signerIdx,
  DWORD counterIdx, HCERTSTORE store, PWTD_GENERIC_CHAIN_POLICY_CREATE_INFO createInfo)
 {
@@ -1865,7 +1865,7 @@ static DWORD SOFTPUB_CreateChainForCounterSigner(CRYPT_PROVIDER_DATA *data, DWOR
         return GetLastError();
 
     simpleChain = counter->pChainContext->rgpChain[0];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!(data->dwProvFlags & WTD_NO_IE4_CHAIN_FLAG))
     {
         counter->pasCertChain[0].pChainElement = simpleChain->rgpElement[0];
@@ -1961,7 +1961,7 @@ static DWORD WINTRUST_CreateChainForSigner(CRYPT_PROVIDER_DATA *data,
             else
                 err = GetLastError();
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             DWORD i;
 
@@ -2048,7 +2048,7 @@ end:
     return !err ? S_OK : S_FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD SOFTPUB_FirstStepError(const CRYPT_PROVIDER_DATA *data, const DWORD *steps, DWORD count)
 {
     DWORD i;
@@ -2071,7 +2071,7 @@ static DWORD SOFTPUB_PriorStepError(const CRYPT_PROVIDER_DATA *data)
 }
 
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT SOFTPUB_Authenticode(CRYPT_PROVIDER_DATA *data, const DWORD *prior_steps, DWORD prior_count)
 #else
 HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
@@ -2085,7 +2085,7 @@ HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
     if (data->pWintrustData->dwUIChoice != WTD_UI_NONE)
         FIXME("unimplemented for UI choice %ld\n",
          data->pWintrustData->dwUIChoice);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((policyStatus.dwError = SOFTPUB_FirstStepError(data, prior_steps, prior_count)))
         ret = FALSE;
     else
@@ -2102,7 +2102,7 @@ HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
         ret = TRUE;
         for (i = 0; ret && i < data->csSigners; i++)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             BYTE hash[64];
             DWORD size = sizeof(hash);
 
@@ -2129,7 +2129,7 @@ HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
 
                 if (disallowed)
                 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     PCCERT_CONTEXT found = CertFindCertificateInStore(
                      disallowed, X509_ASN_ENCODING, 0, CERT_FIND_SIGNATURE_HASH,
                      &hashBlob, NULL);
@@ -2149,7 +2149,7 @@ HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
                     CertCloseStore(disallowed, 0);
                 }
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (ret && !(WVT_ISINSTRUCT(WINTRUST_DATA, data->pWintrustData->cbStruct, dwProvFlags) &&
              (data->pWintrustData->dwProvFlags & WTD_HASH_ONLY_FLAG)))
 #else
@@ -2173,7 +2173,7 @@ HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
                      CERT_CHAIN_POLICY_IGNORE_CTL_SIGNER_REV_UNKNOWN_FLAG |
                      CERT_CHAIN_POLICY_IGNORE_CA_REV_UNKNOWN_FLAG |
                      CERT_CHAIN_POLICY_IGNORE_ROOT_REV_UNKNOWN_FLAG;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (data->dwRegPolicySettings & (WTPF_OFFLINEOK_IND | WTPF_OFFLINEOK_COM))
                     policyPara.dwFlags |= CERT_CHAIN_POLICY_IGNORE_ALL_REV_UNKNOWN_FLAGS;
 #endif
@@ -2182,7 +2182,7 @@ HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
                 if (policyStatus.dwError != NO_ERROR)
                     ret = FALSE;
             }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (ret)
             {
                 DWORD j;
@@ -2209,7 +2209,7 @@ HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
 #endif
         }
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("returning %08lx\n", ret ? S_OK : policyStatus.dwError);
     return ret ? S_OK : policyStatus.dwError;
 #else
@@ -2222,7 +2222,7 @@ HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI SoftpubAuthenticode(CRYPT_PROVIDER_DATA *data)
 {
     return SOFTPUB_Authenticode(data, SOFTPUB_PriorSteps, ARRAY_SIZE(SOFTPUB_PriorSteps));
@@ -2268,7 +2268,7 @@ HRESULT WINAPI GenericChainFinalProv(CRYPT_PROVIDER_DATA *data)
     if (data->pWintrustData->dwUIChoice != WTD_UI_NONE)
         FIXME("unimplemented for UI choice %ld\n",
          data->pWintrustData->dwUIChoice);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     err = SOFTPUB_PriorStepError(data);
     if (err)
         TRACE("earlier step failed with %08lx\n", err);
@@ -2327,7 +2327,7 @@ HRESULT WINAPI GenericChainFinalProv(CRYPT_PROVIDER_DATA *data)
         data->padwTrustStepErrors[TRUSTERROR_STEP_FINAL_POLICYPROV] = err;
     TRACE("returning %ld (%08lx)\n", err == NO_ERROR ? S_OK : S_FALSE,
      data->padwTrustStepErrors[TRUSTERROR_STEP_FINAL_POLICYPROV]);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return err;
 #else
     return err == NO_ERROR ? S_OK : S_FALSE;
@@ -2336,7 +2336,7 @@ HRESULT WINAPI GenericChainFinalProv(CRYPT_PROVIDER_DATA *data)
 
 HRESULT WINAPI SoftpubCleanup(CRYPT_PROVIDER_DATA *data)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD i;
 #else
     DWORD i, j;
@@ -2344,7 +2344,7 @@ HRESULT WINAPI SoftpubCleanup(CRYPT_PROVIDER_DATA *data)
 
     for (i = 0; i < data->csSigners; i++)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         WINTRUST_FreeSgnr(data, &data->pasSigners[i]);
 #else
         for (j = 0; j < data->pasSigners[i].csCertChain; j++)
@@ -2398,7 +2398,7 @@ HRESULT WINAPI HTTPSCertificateTrust(CRYPT_PROVIDER_DATA *data)
 
 HRESULT WINAPI HTTPSFinalProv(CRYPT_PROVIDER_DATA *data)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD err;
 
     FIXME("(%p)\n", data);
@@ -2411,7 +2411,7 @@ HRESULT WINAPI HTTPSFinalProv(CRYPT_PROVIDER_DATA *data)
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL DRIVER_GetOsAttribute(CRYPT_PROVIDER_DATA *data, WCHAR *value, DWORD count)
 {
     WINTRUST_CATALOG_INFO *catalog = data->pWintrustData->pCatalog;
@@ -2634,7 +2634,7 @@ HRESULT WINAPI DriverCleanupPolicy(CRYPT_PROVIDER_DATA *data)
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *		SoftpubLoadDefUsageCallData (WINTRUST.@)
  */
@@ -2675,7 +2675,7 @@ BOOL SoftpubFreeDefUsageCallData(const char *pszUsageOID, CRYPT_PROVIDER_DEFUSAG
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *		OfficeInitializePolicy (WINTRUST.@)
  */
@@ -2697,7 +2697,7 @@ HRESULT WINAPI OfficeCleanupPolicy(CRYPT_PROVIDER_DATA *data)
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void DUMP_Line(HANDLE file, const char *format, ...)
 {
     char line[1024];

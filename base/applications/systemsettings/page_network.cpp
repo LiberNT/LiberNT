@@ -6,9 +6,14 @@
  */
 
 #include "settings.h"
+#include <libernt/nlaprobe.h>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+extern "C"
+{
+#include <netioapi.h>
+}
 #include <wlanapi.h>
 #include <wininet.h>
 #include <netcfgx.h>
@@ -23,14 +28,31 @@
 class WlanSession
 {
 public:
-    WlanSession() : m_Handle(NULL), m_Interfaces(NULL)
+    explicit WlanSession(const std::wstring &name) : m_Handle(NULL), m_Interfaces(NULL)
     {
         DWORD version = 0;
+        GUID guid;
 
+        if (!name.empty() && FAILED(CLSIDFromString(name.c_str(), &guid)))
+            return;
         if (WlanOpenHandle(2, NULL, &version, &m_Handle) != ERROR_SUCCESS)
+        {
             m_Handle = NULL;
-        else if (WlanEnumInterfaces(m_Handle, NULL, &m_Interfaces) != ERROR_SUCCESS)
+            return;
+        }
+        if (WlanEnumInterfaces(m_Handle, NULL, &m_Interfaces) != ERROR_SUCCESS || !m_Interfaces)
+        {
             m_Interfaces = NULL;
+            return;
+        }
+        for (DWORD i = 0; i < m_Interfaces->dwNumberOfItems; ++i)
+        {
+            if (name.empty() || IsEqualGUID(m_Interfaces->InterfaceInfo[i].InterfaceGuid, guid))
+            {
+                m_Interface = &m_Interfaces->InterfaceInfo[i].InterfaceGuid;
+                break;
+            }
+        }
     }
 
     ~WlanSession()
@@ -41,13 +63,9 @@ public:
             WlanCloseHandle(m_Handle, NULL);
     }
 
-    bool Available() const { return m_Interfaces && m_Interfaces->dwNumberOfItems; }
+    bool Available() const { return m_Interface != NULL; }
     HANDLE Handle() const { return m_Handle; }
-    const GUID *Interface() const { return Available() ? &m_Interfaces->InterfaceInfo[0].InterfaceGuid : NULL; }
-    WLAN_INTERFACE_STATE State() const
-    {
-        return Available() ? m_Interfaces->InterfaceInfo[0].isState : wlan_interface_state_not_ready;
-    }
+    const GUID *Interface() const { return m_Interface; }
 
     bool RadioOn()
     {
@@ -69,21 +87,22 @@ public:
         return on;
     }
 
-    void SetRadio(bool on)
+    DWORD SetRadio(bool on)
     {
         WLAN_PHY_RADIO_STATE state;
 
         if (!Available())
-            return;
+            return ERROR_NOT_FOUND;
         ZeroMemory(&state, sizeof(state));
         state.dot11SoftwareRadioState = on ? dot11_radio_state_on : dot11_radio_state_off;
         state.dot11HardwareRadioState = dot11_radio_state_on;
-        WlanSetInterface(m_Handle, Interface(), wlan_intf_opcode_radio_state, sizeof(state), &state, NULL);
+        return WlanSetInterface(m_Handle, Interface(), wlan_intf_opcode_radio_state, sizeof(state), &state, NULL);
     }
 
 private:
     HANDLE m_Handle;
     PWLAN_INTERFACE_INFO_LIST m_Interfaces;
+    const GUID *m_Interface = NULL;
 };
 
 static bool
@@ -95,7 +114,7 @@ AirplaneMode()
 static void
 SetAirplaneMode(bool on)
 {
-    WlanSession wlan;
+    WlanSession wlan(L"");
     bool restore = ReadDword(HKEY_CURRENT_USER, EXPLORER_KEY, L"WifiRestore", 1) != 0;
 
     if (on)
@@ -130,18 +149,19 @@ SocketAddressText(const SOCKET_ADDRESS &address)
     if (!sockaddr)
         return std::wstring();
     if (sockaddr->sa_family == AF_INET)
-        InetNtopW(AF_INET, (PVOID)&((const SOCKADDR_IN *)sockaddr)->sin_addr, text, _countof(text));
+        InetNtopW(AF_INET, &((const SOCKADDR_IN *)sockaddr)->sin_addr, text, _countof(text));
     else if (sockaddr->sa_family == AF_INET6)
-        InetNtopW(AF_INET6, (PVOID)&((const SOCKADDR_IN6 *)sockaddr)->sin6_addr, text, _countof(text));
+        InetNtopW(AF_INET6, &((const SOCKADDR_IN6 *)sockaddr)->sin6_addr, text, _countof(text));
     return text;
 }
 
 static std::vector<BYTE>
 AdapterTable()
 {
-    std::vector<BYTE> buffer(16 * 1024);
+    std::vector<BYTE> buffer(size_t(16) * 1024);
     ULONG size = (ULONG)buffer.size();
-    ULONG flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
+    ULONG flags = GAA_FLAG_INCLUDE_GATEWAYS | GAA_FLAG_INCLUDE_ALL_INTERFACES |
+                  GAA_FLAG_SKIP_ANYCAST | GAA_FLAG_SKIP_MULTICAST;
     ULONG result = GetAdaptersAddresses(AF_UNSPEC, flags, NULL, (PIP_ADAPTER_ADDRESSES)buffer.data(), &size);
 
     if (result == ERROR_BUFFER_OVERFLOW)
@@ -157,13 +177,18 @@ AdapterTable()
 static bool
 VisibleAdapter(const IP_ADAPTER_ADDRESSES *adapter)
 {
-    return adapter->IfType != IF_TYPE_SOFTWARE_LOOPBACK && adapter->IfType != IF_TYPE_TUNNEL;
+    return adapter->AdapterName && *adapter->AdapterName && adapter->IfType != IF_TYPE_SOFTWARE_LOOPBACK &&
+           adapter->IfType != IF_TYPE_TUNNEL;
 }
 
 static LPCWSTR
-AdapterIcon(const IP_ADAPTER_ADDRESSES *adapter)
+AdapterIcon(const IP_ADAPTER_ADDRESSES *adapter, bool rndis)
 {
-    return adapter->IfType == IF_TYPE_IEEE80211 ? L"wifi_1_20_regular" : L"plug_connected_20_regular";
+    if (adapter->IfType == IF_TYPE_IEEE80211)
+        return L"wifi_1_20_regular";
+    if (rndis)
+        return L"phone_laptop_20_regular";
+    return adapter->OperStatus == IfOperStatusUp ? L"plug_connected_20_regular" : L"plug_disconnected_20_regular";
 }
 
 static std::wstring
@@ -178,65 +203,25 @@ LinkSpeed(ULONG64 bits)
     return Printf(L"%I64u Kbps", bits / 1000ULL);
 }
 
-void
-BuildNetwork(PageBuilder &page)
+static std::wstring
+AdapterName(const IP_ADAPTER_ADDRESSES *adapter)
 {
-    SettingsHost *host = page.Host;
-    std::vector<BYTE> table;
-    const IP_ADAPTER_ADDRESSES *connected = NULL;
-    bool hasWlan = false, wifiOn = false;
+    return std::wstring(adapter->AdapterName, adapter->AdapterName + strlen(adapter->AdapterName));
+}
 
-    if (!page.Indexing)
+static AdapterAddresses
+ReadAddresses(const IP_ADAPTER_ADDRESSES *adapter)
+{
+    AdapterAddresses result;
+
+    result.SetMac(adapter->PhysicalAddress, adapter->PhysicalAddressLength);
+    for (auto address = adapter->FirstUnicastAddress; address; address = address->Next)
     {
-        WlanSession wlan;
-        hasWlan = wlan.Available();
-        wifiOn = hasWlan && wlan.RadioOn();
-        table = AdapterTable();
-        for (const IP_ADAPTER_ADDRESSES *adapter = table.empty() ? NULL : (const IP_ADAPTER_ADDRESSES *)table.data();
-             adapter; adapter = adapter->Next)
-        {
-            if (VisibleAdapter(adapter) && adapter->OperStatus == IfOperStatusUp && adapter->FirstGatewayAddress)
-            {
-                connected = adapter;
-                break;
-            }
-        }
-        if (connected)
-        {
-            std::wstring name = connected->AdapterName ? std::wstring(connected->AdapterName,
-                                                                      connected->AdapterName +
-                                                                      strlen(connected->AdapterName)) : std::wstring();
-            SettingRow &row = page.Hero(connected->FriendlyName, Str(IDS_NET_CONNECTED), AdapterIcon(connected));
-            row.Action = Str(IDS_PROPERTIES);
-            row.Invoke = [host, name](int) { host->Open(PageId::Adapter, name); };
-        }
-        else
-        {
-            page.Hero(Str(IDS_NET_NOT_CONNECTED), Str(IDS_NET_NOT_CONNECTED_DESC), L"plug_connected_20_regular");
-        }
+        const SOCKET_ADDRESS &value = address->Address;
+        if (value.lpSockaddr)
+            result.AddIp(value.lpSockaddr->sa_family == AF_INET6, SocketAddressText(value));
     }
-    page.Group();
-    if (hasWlan || page.Indexing)
-    {
-        SettingRow &row = page.Navigate(Str(IDS_PAGE_WIFI), Str(IDS_WIFI_DESC), L"wifi_1_20_regular", PageId::WiFi);
-        row.Value = page.Indexing ? std::wstring() : Str(wifiOn ? IDS_ON : IDS_OFF);
-        row.Keywords = Str(IDS_WIFI_KEYWORDS);
-    }
-    for (const IP_ADAPTER_ADDRESSES *adapter = table.empty() ? NULL : (const IP_ADAPTER_ADDRESSES *)table.data();
-         adapter; adapter = adapter->Next)
-    {
-        std::wstring name;
-        if (!VisibleAdapter(adapter) || adapter->IfType == IF_TYPE_IEEE80211)
-            continue;
-        name = std::wstring(adapter->AdapterName, adapter->AdapterName + strlen(adapter->AdapterName));
-        page.Navigate(adapter->FriendlyName, adapter->Description, AdapterIcon(adapter), PageId::Adapter, name).Value =
-            Str(adapter->OperStatus == IfOperStatusUp ? IDS_NET_CONNECTED : IDS_NET_DISCONNECTED);
-    }
-    page.Toggle(Str(IDS_AIRPLANE), Str(IDS_AIRPLANE_DESC), L"airplane_20_regular", !page.Indexing && AirplaneMode(),
-                [](int on) { SetAirplaneMode(on != 0); });
-    page.Navigate(Str(IDS_PAGE_PROXY), Str(IDS_PROXY_DESC), L"globe_20_regular", PageId::Proxy);
-    page.Navigate(Str(IDS_ADVANCED_NETWORK), Str(IDS_ADVANCED_NETWORK_DESC), L"network_check_20_regular",
-                  PageId::NetworkAdvanced);
+    return result;
 }
 
 #define NETWORK_CONNECTIONS_KEY L"SYSTEM\\CurrentControlSet\\Control\\Network\\{4D36E972-E325-11CE-BFC1-08002BE10318}"
@@ -247,7 +232,7 @@ struct NetworkConnection
     std::wstring Name;
     std::wstring Instance;
     std::wstring Description;
-    bool Disabled;
+    bool Disabled = false;
 };
 
 static std::vector<NetworkConnection>
@@ -321,6 +306,224 @@ SetDeviceEnabled(const std::wstring &instance, bool enable)
     return error;
 }
 
+struct Adapter
+{
+    const IP_ADAPTER_ADDRESSES *Info = NULL;
+    NetworkConnection Device;
+    std::wstring Title, Description, Label, State;
+    AdapterAddresses Addresses;
+    LPCWSTR Icon = NULL;
+    NetworkStatus Status = NetworkStatus::Disconnected;
+    bool Wireless = false;
+};
+
+static NetworkStatus
+Connectivity(const IP_ADAPTER_ADDRESSES *adapter)
+{
+    if (adapter->OperStatus != IfOperStatusUp)
+        return NetworkStatus::Disconnected;
+    WCHAR guid[40];
+    GUID id;
+    if (ConvertInterfaceLuidToGuid(&adapter->Luid, &id) == NO_ERROR && StringFromGUID2(id, guid, _countof(guid)))
+    {
+        std::wstring key = std::wstring(NLA_CONNECTIVITY_KEY L"\\") + guid;
+        DWORD v4 = ReadDword(HKEY_LOCAL_MACHINE, key.c_str(), NLA_CONNECTIVITY_IPV4, NlaProbeNotRun);
+        DWORD v6 = ReadDword(HKEY_LOCAL_MACHINE, key.c_str(), NLA_CONNECTIVITY_IPV6, NlaProbeNotRun);
+        if (v4 == NlaProbeInternet || v6 == NlaProbeInternet)
+            return NetworkStatus::Online;
+        if (v4 == NlaProbeNoInternet || v6 == NlaProbeNoInternet ||
+            v4 == NlaProbeCaptivePortal || v6 == NlaProbeCaptivePortal)
+            return NetworkStatus::Offline;
+    }
+    return adapter->FirstUnicastAddress && !adapter->FirstGatewayAddress ? NetworkStatus::Local : NetworkStatus::Connected;
+}
+
+static std::wstring
+CurrentSsid(const std::wstring &name)
+{
+    WlanSession wlan(name);
+    PVOID data = NULL;
+    DWORD size = 0;
+    std::wstring ssid;
+
+    if (wlan.Available() && WlanQueryInterface(wlan.Handle(), wlan.Interface(), wlan_intf_opcode_current_connection, NULL,
+                                               &size, &data, NULL) == ERROR_SUCCESS && data)
+    {
+        const auto *connection = static_cast<const WLAN_CONNECTION_ATTRIBUTES *>(data);
+        if (size >= sizeof(*connection) && connection->isState == wlan_interface_state_connected)
+            ssid = SsidText(connection->wlanAssociationAttributes.dot11Ssid);
+        WlanFreeMemory(data);
+    }
+    return ssid;
+}
+
+static void
+DescribeAdapter(Adapter &item, unsigned &usb)
+{
+    const IP_ADAPTER_ADDRESSES *adapter = item.Info;
+    item.Description = adapter && adapter->Description ? adapter->Description : item.Device.Description;
+    item.Title = adapter && adapter->FriendlyName ? adapter->FriendlyName : item.Device.Name;
+    if (item.Title.empty())
+        item.Title = item.Description.empty() ? item.Device.Guid : item.Description;
+    bool rndis = StrStrIW(item.Description.c_str(), L"RNDIS") || StrStrIW(item.Description.c_str(), L"Remote NDIS");
+    item.Wireless = adapter && adapter->IfType == IF_TYPE_IEEE80211;
+    item.Icon = adapter ? AdapterIcon(adapter, rndis) : rndis ? L"phone_laptop_20_regular" : L"plug_disconnected_20_regular";
+    if (rndis)
+    {
+        ++usb;
+        item.Label = L"RNDIS";
+        if (item.Title == item.Description || !StrCmpNIW(item.Title.c_str(), L"Ethernet", 8))
+        {
+            item.Title = Str(IDS_NET_USB);
+            if (usb > 1)
+                item.Title += Printf(L" %u", usb);
+        }
+    }
+    if (!adapter || item.Device.Disabled)
+    {
+        item.State = Str(IDS_ADAPTER_DISABLED);
+        return;
+    }
+    item.Addresses = ReadAddresses(adapter);
+    item.Status = Connectivity(adapter);
+    if (item.Wireless && adapter->OperStatus == IfOperStatusUp)
+        item.Label = CurrentSsid(item.Device.Guid);
+    if (item.Label.empty() && item.Description != item.Title)
+        item.Label = item.Description;
+    switch (item.Status)
+    {
+        case NetworkStatus::Online: item.State = Str(IDS_NET_ONLINE); break;
+        case NetworkStatus::Offline: item.State = Str(IDS_NET_OFFLINE); break;
+        case NetworkStatus::Local: item.State = Str(IDS_NET_LOCAL); break;
+        case NetworkStatus::Connected: item.State = Str(IDS_NET_CONNECTED); break;
+        default:
+            item.State = Str(adapter->IfType == IF_TYPE_ETHERNET_CSMACD && !rndis && adapter->OperStatus == IfOperStatusDown
+                             ? IDS_NET_UNPLUGGED : IDS_NET_DISCONNECTED);
+            break;
+    }
+}
+
+static std::vector<Adapter>
+ReadAdapters(const std::vector<BYTE> &table)
+{
+    std::vector<Adapter> items;
+    std::vector<NetworkConnection> devices = NetworkConnections();
+    unsigned usb = 0;
+
+    for (auto entry = table.empty() ? NULL : (const IP_ADAPTER_ADDRESSES *)table.data(); entry; entry = entry->Next)
+    {
+        if (!VisibleAdapter(entry))
+            continue;
+        Adapter item;
+        item.Info = entry;
+        item.Device.Guid = AdapterName(entry);
+        for (auto &device : devices)
+        {
+            if (!lstrcmpiW(device.Guid.c_str(), item.Device.Guid.c_str()))
+            {
+                item.Device = device;
+                device.Guid.clear();
+                break;
+            }
+        }
+        DescribeAdapter(item, usb);
+        items.push_back(item);
+    }
+    for (const auto &device : devices)
+    {
+        if (!device.Disabled || device.Guid.empty())
+            continue;
+        Adapter item;
+        item.Device = device;
+        DescribeAdapter(item, usb);
+        items.push_back(item);
+    }
+    return items;
+}
+
+static void
+AdapterList(PageBuilder &page, bool wirelessOnly, PageId target = PageId::Adapter)
+{
+    page.Group(Str(IDS_NETWORK_ADAPTERS)).Network = NetworkSection::Columns;
+    if (page.Indexing)
+        return;
+    const UINT columns[] = {IDS_NET_ADAPTER, IDS_NET_IPS, IDS_NET_GATEWAY, IDS_NET_DNS, IDS_NET_INTERNET};
+    static_assert(_countof(columns) == (size_t)AdapterColumn::Count);
+    for (UINT label : columns)
+        page.Add(RowKind::Navigate, Str(label), L"", L"arrow_sort_16_regular");
+    auto &group = page.Group();
+    group.Network = NetworkSection::Adapters;
+    std::vector<BYTE> table = AdapterTable();
+    for (const Adapter &item : ReadAdapters(table))
+    {
+        if (wirelessOnly && !item.Wireless)
+            continue;
+        SettingRow &row = page.Navigate(item.Title, item.Label, item.Icon, target, item.Device.Guid);
+        row.Value = item.State;
+        row.Status = item.Status;
+        if (item.Info && item.Status != NetworkStatus::Disconnected)
+        {
+            row.Addresses = item.Addresses;
+            for (auto address = item.Info->FirstGatewayAddress; address; address = address->Next)
+                row.Addresses.AddGateway(SocketAddressText(address->Address));
+            for (auto address = item.Info->FirstDnsServerAddress; address; address = address->Next)
+                row.Addresses.AddDns(SocketAddressText(address->Address));
+        }
+    }
+    if (group.Rows.empty())
+        page.Text(Str(wirelessOnly ? IDS_WIFI_NONE : IDS_NO_ADAPTERS));
+}
+
+static bool QueryProxy(DWORD *flags, std::wstring &server, std::wstring &bypass, std::wstring &script);
+
+void
+BuildNetwork(PageBuilder &page)
+{
+    AdapterList(page, false);
+    page.Group(Str(IDS_NETWORK_SERVICES)).Network = NetworkSection::Services;
+    auto &proxy = page.Navigate(Str(IDS_PAGE_PROXY), Str(IDS_PROXY_DESC), L"globe_clock_20_regular", PageId::Proxy);
+    DWORD flags;
+    std::wstring server, bypass, script;
+    if (!page.Indexing && QueryProxy(&flags, server, bypass, script))
+        proxy.Value = Str(flags & PROXY_TYPE_PROXY ? IDS_MANUAL : flags & PROXY_TYPE_AUTO_PROXY_URL ? IDS_NET_SCRIPT :
+                          flags & PROXY_TYPE_AUTO_DETECT ? IDS_NET_AUTO : IDS_OFF);
+    page.Navigate(Str(IDS_PAGE_VPN), Str(IDS_VPN_DESC), L"globe_shield_20_regular", PageId::Vpn).Value = L"\u2014";
+}
+
+void
+BuildVpn(PageBuilder &page)
+{
+    /* TODO: Wire profile management when the VPN service is available. */
+    page.Group(Str(IDS_VPN_PROFILES)).Network = NetworkSection::Profiles;
+    page.Text(Str(IDS_VPN_UNAVAILABLE));
+}
+
+template<class Task>
+class NetworkJob final : public Settings::Job
+{
+public:
+    NetworkJob(Task task, Settings::RowCallback<void> done) : m_Task(task), m_Done(done) {}
+    void Work() override { m_Result = m_Task(); }
+    void Done() override { m_Done(m_Result); }
+
+private:
+    Task m_Task;
+    Settings::RowCallback<void> m_Done;
+    int m_Result = ERROR_GEN_FAILURE;
+};
+
+static void
+ChangeDevice(SettingsHost *host, const NetworkConnection &connection, bool enable)
+{
+    auto change = [connection, enable]() { return SetDeviceEnabled(connection.Instance, enable); };
+    host->StartJob(new NetworkJob<decltype(change)>(change, [host](int result)
+    {
+        if (result != ERROR_SUCCESS)
+            ShowError(host->Window(), result);
+        host->Refresh();
+    }));
+}
+
 void
 BuildNetworkAdvanced(PageBuilder &page)
 {
@@ -328,6 +531,9 @@ BuildNetworkAdvanced(PageBuilder &page)
     std::vector<NetworkConnection> connections;
     bool admin = IsAdmin();
 
+    page.Group();
+    page.Toggle(Str(IDS_AIRPLANE), Str(IDS_AIRPLANE_DESC), L"airplane_20_regular", !page.Indexing && AirplaneMode(),
+                [](int on) { SetAirplaneMode(on != 0); });
     page.Group(Str(IDS_NETWORK_ADAPTERS));
     if (page.Indexing)
         return;
@@ -348,19 +554,7 @@ BuildNetworkAdvanced(PageBuilder &page)
                                               host->Open(PageId::Adapter, connection.Guid);
                                               return;
                                           }
-                                          DWORD *result = new DWORD(ERROR_SUCCESS);
-                                          host->RunJob([connection, result]()
-                                                       {
-                                                           *result = SetDeviceEnabled(connection.Instance,
-                                                                                      connection.Disabled);
-                                                       },
-                                                       [host, result]()
-                                                       {
-                                                           if (*result != ERROR_SUCCESS)
-                                                               ShowError(host->Window(), *result);
-                                                           delete result;
-                                                           host->Refresh();
-                                                       });
+                                          ChangeDevice(host, connection, connection.Disabled);
                                       });
         row.Actions.push_back(Str(connection.Disabled ? IDS_ENABLE : IDS_DISABLE));
         if (!connection.Disabled)
@@ -417,18 +611,18 @@ CipherName(DOT11_CIPHER_ALGORITHM cipher, bool secure)
 struct WifiNetwork
 {
     std::wstring Ssid;
-    std::wstring Profile;
+    std::wstring Profile, Signal, Band;
     ULONG Quality;
-    bool Secure;
-    bool Connected;
+    bool Secure = false;
+    bool Connected = false;
     DOT11_AUTH_ALGORITHM Auth;
     DOT11_CIPHER_ALGORITHM Cipher;
 };
 
 static DWORD
-ConnectWifi(HWND owner, const WifiNetwork &network)
+ConnectWifi(HWND owner, const std::wstring &name, const WifiNetwork &network)
 {
-    WlanSession wlan;
+    WlanSession wlan(name);
     WLAN_CONNECTION_PARAMETERS params;
     std::wstring profile = network.Profile;
     DWORD result;
@@ -476,167 +670,248 @@ ConnectWifi(HWND owner, const WifiNetwork &network)
 void
 BuildWiFi(PageBuilder &page)
 {
-    SettingsHost *host = page.Host;
-    std::vector<WifiNetwork> networks;
-    PWLAN_AVAILABLE_NETWORK_LIST list = NULL;
-    bool on;
-
     if (page.Indexing)
     {
         page.Group();
-        page.Toggle(Str(IDS_PAGE_WIFI), std::wstring(), L"wifi_1_20_regular", false, nullptr);
+        page.Toggle(Str(IDS_PAGE_WIFI), std::wstring(), L"wifi_1_20_regular", false, nullptr).Keywords = Str(IDS_WIFI_KEYWORDS);
         page.Navigate(Str(IDS_WIFI_KNOWN), Str(IDS_WIFI_KNOWN_DESC), L"wifi_1_20_regular", PageId::WiFiKnown);
         return;
     }
+    AdapterList(page, true);
+}
+
+static std::wstring
+SecurityLabel(const WifiNetwork &network)
+{
+    if (!network.Secure)
+        return Str(IDS_WIFI_UNSECURED);
+    switch (network.Auth)
     {
-        WlanSession wlan;
-        if (!wlan.Available())
-        {
-            page.Group();
-            page.Text(Str(IDS_WIFI_NONE));
-            return;
-        }
-        on = wlan.RadioOn();
-        if (on)
-        {
-            static ULONGLONG LastScan;
-            ULONGLONG now = GetTickCount64();
-            if (!LastScan || now - LastScan > 15000)
-            {
-                WlanScan(wlan.Handle(), wlan.Interface(), NULL, NULL, NULL);
-                LastScan = now;
-            }
-        }
-        if (on && WlanGetAvailableNetworkList(wlan.Handle(), wlan.Interface(), 0, NULL, &list) == ERROR_SUCCESS && list)
-        {
-            for (DWORD i = 0; i < list->dwNumberOfItems; i++)
-            {
-                const WLAN_AVAILABLE_NETWORK &entry = list->Network[i];
-                WifiNetwork network;
-                bool merged = false;
-
-                if (entry.dot11BssType != dot11_BSS_type_infrastructure)
-                    continue;
-                network.Ssid = SsidText(entry.dot11Ssid);
-                network.Profile = (entry.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE) ? entry.strProfileName : L"";
-                network.Quality = entry.wlanSignalQuality;
-                network.Secure = entry.bSecurityEnabled != FALSE;
-                network.Connected = (entry.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0;
-                network.Auth = entry.dot11DefaultAuthAlgorithm;
-                network.Cipher = entry.dot11DefaultCipherAlgorithm;
-                for (size_t j = 0; j < networks.size() && !merged; j++)
-                {
-                    if (networks[j].Ssid != network.Ssid)
-                        continue;
-                    if (network.Connected || (!networks[j].Connected && !network.Profile.empty()))
-                        networks[j] = network;
-                    merged = true;
-                }
-                if (!merged)
-                    networks.push_back(network);
-            }
-            WlanFreeMemory(list);
-        }
-    }
-    std::sort(networks.begin(), networks.end(), [](const WifiNetwork &a, const WifiNetwork &b)
-              { return a.Connected != b.Connected ? a.Connected : a.Quality > b.Quality; });
-
-    page.Group();
-    page.Toggle(Str(IDS_PAGE_WIFI), Str(on ? IDS_ON : IDS_OFF), L"wifi_1_20_regular", on,
-                [host](int value)
-                {
-                    WlanSession wlan;
-                    wlan.SetRadio(value != 0);
-                    host->SetTimerRefresh(1500);
-                });
-    page.Navigate(Str(IDS_WIFI_KNOWN), Str(IDS_WIFI_KNOWN_DESC), L"wifi_1_20_regular", PageId::WiFiKnown);
-
-    if (!on)
-        return;
-    page.Group(Str(IDS_WIFI_AVAILABLE));
-    {
-        SettingRow &row = page.Button(Str(IDS_WIFI_SCAN), Str(IDS_WIFI_SCAN_DESC), L"arrow_clockwise_16_regular",
-                                      Str(IDS_REFRESH),
-                                      [host](int)
-                                      {
-                                          WlanSession wlan;
-                                          if (wlan.Available())
-                                              WlanScan(wlan.Handle(), wlan.Interface(), NULL, NULL, NULL);
-                                          host->SetTimerRefresh(4000);
-                                      });
-        UNREFERENCED_PARAMETER(row);
-    }
-    if (networks.empty())
-        page.Text(Str(IDS_WIFI_NO_NETWORKS));
-    for (size_t i = 0; i < networks.size(); i++)
-    {
-        WifiNetwork network = networks[i];
-        std::wstring detail = Format(network.Secure ? IDS_WIFI_SECURED : IDS_WIFI_OPEN, network.Quality);
-
-        if (network.Connected)
-            detail = Str(IDS_NET_CONNECTED) + L" \x00B7 " + detail;
-        SettingRow &row = page.Button(network.Ssid.empty() ? Str(IDS_WIFI_HIDDEN) : network.Ssid, detail,
-                                      network.Connected ? L"wifi_1_20_regular" : (network.Secure ? L"lock_closed_20_regular" :
-                                                                                  L"wifi_1_20_regular"),
-                                      Str(network.Connected ? IDS_DISCONNECT : IDS_CONNECT),
-                                      [host, network](int)
-                                      {
-                                          DWORD result = ERROR_SUCCESS;
-                                          if (network.Connected)
-                                          {
-                                              WlanSession wlan;
-                                              result = WlanDisconnect(wlan.Handle(), wlan.Interface(), NULL);
-                                          }
-                                          else
-                                          {
-                                              result = ConnectWifi(host->Window(), network);
-                                          }
-                                          if (result != ERROR_SUCCESS && result != ERROR_CANCELLED)
-                                              ShowError(host->Window(), result);
-                                          host->SetTimerRefresh(3000);
-                                      });
-        row.Accent = network.Connected ? false : true;
-        row.Enabled = !network.Ssid.empty();
+        case DOT11_AUTH_ALGO_RSNA:
+        case DOT11_AUTH_ALGO_RSNA_PSK: return L"WPA2";
+        case DOT11_AUTH_ALGO_WPA:
+        case DOT11_AUTH_ALGO_WPA_PSK: return L"WPA";
+        case DOT11_AUTH_ALGO_WPA3_SAE: return L"WPA3";
+        default: return Str(IDS_WIFI_PROTECTED);
     }
 }
 
-void
-BuildWiFiKnown(PageBuilder &page)
+static LPCWSTR
+SignalIcon(ULONG quality)
+{
+    if (quality >= 75)
+        return L"wifi_1_24_regular";
+    if (quality >= 50)
+        return L"wifi_2_24_regular";
+    return quality >= 25 ? L"wifi_3_24_regular" : L"wifi_4_24_regular";
+}
+
+static void
+SignalInfo(WifiNetwork &network, const DOT11_SSID &ssid, const WLAN_BSS_LIST *list)
+{
+    const WLAN_BSS_ENTRY *best = NULL;
+    network.Signal = Printf(L"%lu%%", network.Quality);
+    if (!list || ssid.uSSIDLength > sizeof(ssid.ucSSID))
+        return;
+    for (DWORD i = 0; i < list->dwNumberOfItems; ++i)
+    {
+        const auto &entry = list->wlanBssEntries[i];
+        if (ssid.uSSIDLength == entry.dot11Ssid.uSSIDLength && !memcmp(ssid.ucSSID, entry.dot11Ssid.ucSSID, ssid.uSSIDLength) &&
+            (!best || entry.lRssi > best->lRssi))
+            best = &entry;
+    }
+    if (!best)
+        return;
+    network.Signal = Printf(L"%ld dBm", best->lRssi);
+    ULONG mhz = best->ulChCenterFrequency / 1000;
+    if (mhz >= 2400 && mhz < 2500)
+        network.Band = L"2.4 GHz";
+    else if (mhz >= 5000 && mhz < 5925)
+        network.Band = L"5 GHz";
+    else if (mhz >= 5925 && mhz <= 7125)
+        network.Band = L"6 GHz";
+}
+
+static std::vector<WifiNetwork>
+AvailableNetworks(WlanSession &wlan)
+{
+    std::vector<WifiNetwork> results;
+    PWLAN_AVAILABLE_NETWORK_LIST list = NULL;
+    PWLAN_BSS_LIST signals = NULL;
+    if (!wlan.Available() || WlanGetAvailableNetworkList(wlan.Handle(), wlan.Interface(), 0, NULL, &list) != ERROR_SUCCESS || !list)
+        return results;
+    WlanGetNetworkBssList(wlan.Handle(), wlan.Interface(), NULL, dot11_BSS_type_any, FALSE, NULL, &signals);
+    for (DWORD i = 0; i < list->dwNumberOfItems; ++i)
+    {
+        const WLAN_AVAILABLE_NETWORK &entry = list->Network[i];
+        if (entry.dot11BssType != dot11_BSS_type_infrastructure)
+            continue;
+        WifiNetwork network;
+        network.Ssid = SsidText(entry.dot11Ssid);
+        network.Profile = (entry.dwFlags & WLAN_AVAILABLE_NETWORK_HAS_PROFILE) ? entry.strProfileName : L"";
+        network.Quality = entry.wlanSignalQuality;
+        network.Secure = entry.bSecurityEnabled != FALSE;
+        network.Connected = (entry.dwFlags & WLAN_AVAILABLE_NETWORK_CONNECTED) != 0;
+        network.Auth = entry.dot11DefaultAuthAlgorithm;
+        network.Cipher = entry.dot11DefaultCipherAlgorithm;
+        SignalInfo(network, entry.dot11Ssid, signals);
+        auto match = std::find_if(results.begin(), results.end(), [&network](const WifiNetwork &other)
+        {
+            return other.Ssid == network.Ssid && other.Auth == network.Auth && other.Cipher == network.Cipher;
+        });
+        if (match == results.end())
+            results.push_back(network);
+        else if (network.Connected || (!match->Connected && !network.Profile.empty()))
+            *match = network;
+    }
+    if (signals)
+        WlanFreeMemory(signals);
+    WlanFreeMemory(list);
+    std::sort(results.begin(), results.end(), [](const WifiNetwork &a, const WifiNetwork &b)
+              { return a.Connected != b.Connected ? a.Connected : a.Quality > b.Quality; });
+    return results;
+}
+
+static std::wstring
+WifiKey(const WifiNetwork &network)
+{
+    return Printf(L"%u-%u-", (UINT)network.Auth, (UINT)network.Cipher) + network.Ssid;
+}
+
+static void
+JoinPage(PageBuilder &page, const Adapter &item, const WifiNetwork &network)
+{
+    auto host = page.Host;
+    std::wstring name = item.Device.Guid;
+    bool saved = !network.Profile.empty();
+    page.Title = network.Ssid;
+    page.Group().Network = NetworkSection::Join;
+    std::wstring summary = item.Title + L" \u00b7 " + (network.Connected ? item.State : network.Ssid);
+    auto &row = page.Button(summary, saved ? Str(IDS_WIFI_SAVED) : SecurityLabel(network), SignalIcon(network.Quality),
+                            Str(network.Connected ? IDS_DISCONNECT : IDS_CONNECT),
+                            [host, name, network, saved](int action)
+                            {
+                                if (action == (saved ? 2 : 1))
+                                {
+                                    host->Back();
+                                    return;
+                                }
+                                WlanSession wlan(name);
+                                DWORD result = wlan.Available() ? ERROR_SUCCESS : ERROR_NOT_FOUND;
+                                if (!result && network.Connected)
+                                    result = WlanDisconnect(wlan.Handle(), wlan.Interface(), NULL);
+                                if (!result && action == 1)
+                                    result = WlanDeleteProfile(wlan.Handle(), wlan.Interface(), network.Profile.c_str(), NULL);
+                                if (!result && !network.Connected && !action)
+                                    result = ConnectWifi(host->Window(), name, network);
+                                if (!result)
+                                {
+                                    host->Back();
+                                    host->SetTimerRefresh(3000);
+                                }
+                                else if (result != ERROR_CANCELLED)
+                                    ShowError(host->Window(), result);
+                            });
+    row.Options.clear();
+    row.Options.push_back(network.Signal);
+    row.Options.push_back(SecurityLabel(network));
+    row.Options.push_back(AdapterAddresses::First(network.Band));
+    row.Accent = true;
+    if (saved)
+        row.Actions.push_back(Str(network.Connected ? IDS_WIFI_DROP_PROFILE : IDS_FORGET));
+    row.Actions.push_back(Str(IDS_CANCEL));
+}
+
+static void
+AdapterWiFi(PageBuilder &page, const Adapter &item, WlanSession &wlan, bool on, bool saved)
 {
     SettingsHost *host = page.Host;
-    PWLAN_PROFILE_INFO_LIST profiles = NULL;
-    WlanSession wlan;
+    std::wstring name = item.Device.Guid;
+    page.Group().Network = NetworkSection::Tabs;
+    page.Navigate(Str(IDS_WIFI_AVAILABLE), L"", NULL, PageId::Adapter, name).Checked = !saved;
+    page.Navigate(Str(IDS_WIFI_SAVED), L"", NULL, PageId::WiFiKnown, name).Checked = saved;
+    auto &scan = page.Link(Str(IDS_WIFI_SCAN), L"", L"arrow_sync_20_regular", [host, name](int)
+    {
+        WlanSession session(name);
+        DWORD result = session.Available() ? WlanScan(session.Handle(), session.Interface(), NULL, NULL, NULL) : ERROR_NOT_FOUND;
+        if (result != ERROR_SUCCESS)
+            ShowError(host->Window(), result);
+        else
+            host->SetTimerRefresh(4000);
+    });
+    scan.Enabled = on && wlan.Available();
 
-    page.Group();
-    if (page.Indexing || !wlan.Available())
-        return;
-    if (WlanGetProfileList(wlan.Handle(), wlan.Interface(), NULL, &profiles) != ERROR_SUCCESS || !profiles ||
-        !profiles->dwNumberOfItems)
+    auto &group = page.Group();
+    group.Network = NetworkSection::Networks;
+    if (!wlan.Available() || !on)
     {
-        page.Text(Str(IDS_WIFI_NO_KNOWN));
-        if (profiles)
+        page.Text(Str(wlan.Available() ? IDS_ADAPTER_DISABLED : IDS_WIFI_NONE));
+        return;
+    }
+
+    auto networks = AvailableNetworks(wlan);
+    for (const auto &network : networks)
+    {
+        if (saved && network.Profile.empty())
+            continue;
+        std::wstring detail;
+        if (network.Connected)
+        {
+            detail = Str(IDS_NET_CONNECTED);
+            if (item.Status != NetworkStatus::Connected)
+                detail += L" \u00b7 " + item.State;
+        }
+        else
+        {
+            if (!network.Profile.empty())
+                detail = Str(IDS_WIFI_SAVED) + L" \u00b7 ";
+            detail += SecurityLabel(network);
+            if (!network.Band.empty())
+                detail += L" \u00b7 " + network.Band;
+        }
+        auto &row = page.Navigate(network.Ssid.empty() ? Str(IDS_WIFI_HIDDEN) : network.Ssid, detail, SignalIcon(network.Quality),
+                                  PageId::WiFiJoin, name + L"\n" + WifiKey(network));
+        row.Enabled = !network.Ssid.empty();
+        row.Checked = network.Secure;
+        row.Accent = network.Connected;
+        row.Status = item.Status;
+        row.Value = network.Signal;
+        row.Action = Str(network.Connected ? IDS_WIFI_MANAGE : IDS_CONNECT);
+    }
+    if (saved)
+    {
+        PWLAN_PROFILE_INFO_LIST profiles = NULL;
+        if (WlanGetProfileList(wlan.Handle(), wlan.Interface(), NULL, &profiles) == ERROR_SUCCESS && profiles)
+        {
+            for (DWORD i = 0; i < profiles->dwNumberOfItems; ++i)
+            {
+                std::wstring profile = profiles->ProfileInfo[i].strProfileName;
+                if (std::find_if(networks.begin(), networks.end(), [&profile](const WifiNetwork &n) { return n.Profile == profile; }) !=
+                    networks.end())
+                    continue;
+                auto &row = page.Link(profile, Str(IDS_WIFI_SAVED), L"wifi_off_20_regular", [host, name, profile](int)
+                {
+                    if (!Confirm(host->Window(), Str(IDS_FORGET), profile, Str(IDS_FORGET)))
+                        return;
+                    WlanSession session(name);
+                    DWORD result = session.Available() ? WlanDeleteProfile(session.Handle(), session.Interface(), profile.c_str(), NULL)
+                                                       : ERROR_NOT_FOUND;
+                    if (result != ERROR_SUCCESS)
+                        ShowError(host->Window(), result);
+                    host->Refresh();
+                });
+                row.Action = Str(IDS_FORGET);
+            }
             WlanFreeMemory(profiles);
-        return;
+        }
     }
-    for (DWORD i = 0; i < profiles->dwNumberOfItems; i++)
-    {
-        std::wstring name = profiles->ProfileInfo[i].strProfileName;
-        page.Button(name, std::wstring(), L"wifi_1_20_regular", Str(IDS_FORGET),
-                    [host, name](int)
-                    {
-                        WlanSession wlan;
-                        DWORD result = wlan.Available() ? WlanDeleteProfile(wlan.Handle(), wlan.Interface(), name.c_str(),
-                                                                            NULL) : ERROR_NOT_FOUND;
-                        if (result != ERROR_SUCCESS)
-                            ShowError(host->Window(), result);
-                    });
-    }
-    WlanFreeMemory(profiles);
+    if (group.Rows.empty())
+        page.Text(Str(saved ? IDS_WIFI_NO_KNOWN : IDS_WIFI_NO_NETWORKS));
 }
 
 struct TcpipConfig
 {
-    bool Dhcp;
+    bool Dhcp = false;
     std::wstring Address;
     std::wstring Mask;
     std::wstring Parameters;
@@ -771,225 +1046,275 @@ PrefixMask(UINT8 length)
     return Printf(L"%u.%u.%u.%u", (mask >> 24) & 0xFF, (mask >> 16) & 0xFF, (mask >> 8) & 0xFF, mask & 0xFF);
 }
 
-template <class Change>
-static void
-ApplyTcpip(SettingsHost *host, const std::wstring &adapterName, Change change)
+void
+ApplyNetworkAssignment(SettingsHost *host, const std::wstring &name, bool dns, bool manual,
+                       const std::vector<std::wstring> &values, Settings::RowCallback<void> done)
 {
-    HRESULT *result;
     GUID adapter;
-
-    if (FAILED(CLSIDFromString(adapterName.c_str(), &adapter)))
+    if (FAILED(CLSIDFromString(name.c_str(), &adapter)))
     {
-        ShowError(host->Window(), ERROR_NOT_FOUND);
+        done(HRESULT_FROM_WIN32(ERROR_NOT_FOUND));
         return;
     }
-    result = new HRESULT(E_FAIL);
-    host->RunJob([result, adapter, change]()
-                 {
-                     HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
-                     {
-                         TcpipSession session;
-                         *result = session.Update(adapter, change);
-                     }
-                     if (SUCCEEDED(init))
-                         CoUninitialize();
-                 },
-                 [host, result]()
-                 {
-                     if (FAILED(*result))
-                         ShowError(host->Window(), (DWORD)*result);
-                     delete result;
-                     host->Refresh();
-                 });
+    if (values.size() != (dns ? 2 : 3) ||
+        (manual && (!ValidIpv4(values[0], false) || !ValidIpv4(values[1], dns) || (!dns && !ValidIpv4(values[2], true)))))
+    {
+        done(HRESULT_FROM_WIN32(ERROR_INVALID_PARAMETER));
+        return;
+    }
+    auto edit = [dns, manual, values](TcpipConfig &config)
+    {
+        if (dns)
+        {
+            std::wstring list;
+            if (manual)
+                list = values[1].empty() ? values[0] : values[0] + L"," + values[1];
+            config.Parameters = WithParameter(config.Parameters, L"DNS", list);
+        }
+        else
+        {
+            config.Dhcp = !manual;
+            if (manual)
+            {
+                config.Address = values[0];
+                config.Mask = values[1];
+            }
+            config.Parameters = WithParameter(config.Parameters, L"DefGw", manual ? values[2] : L"");
+            config.Parameters = WithParameter(config.Parameters, L"GwMetric", !manual || values[2].empty() ? L"" : L"0");
+        }
+    };
+    auto change = [adapter, edit]()
+    {
+        TcpipSession session;
+        return session.Update(adapter, edit);
+    };
+    host->StartJob(new NetworkJob<decltype(change)>(change, done));
 }
 
-void
-BuildAdapter(PageBuilder &page)
+static void
+AdapterFact(PageBuilder &page, UINT title, const std::wstring &value)
+{
+    auto &row = page.Info(Str(title), value);
+    size_t start = 0;
+    for (;;)
+    {
+        size_t end = value.find(L", ", start);
+        row.Options.push_back(value.empty() ? L"\u2014" : value.substr(start, end - start));
+        if (end == std::wstring::npos)
+            break;
+        start = end + 2;
+    }
+}
+
+static void
+DeviceHeader(PageBuilder &page, const Adapter &item, WlanSession *wlan, bool on)
 {
     SettingsHost *host = page.Host;
-    std::vector<BYTE> table;
-    const IP_ADAPTER_ADDRESSES *adapter = NULL;
-    std::vector<std::pair<std::wstring, std::wstring>> rows;
-    std::wstring ipv4, ipv6, gateway, dns, text;
-
-    if (page.Indexing)
-        return;
-    table = AdapterTable();
-    for (const IP_ADAPTER_ADDRESSES *entry = table.empty() ? NULL : (const IP_ADAPTER_ADDRESSES *)table.data(); entry;
-         entry = entry->Next)
+    const auto &device = item.Device;
+    const auto *adapter = item.Info;
+    bool radio = wlan && wlan->Available() && !device.Disabled;
+    std::wstring title = item.Description.empty() ? item.Title : item.Description;
+    if (!item.Label.empty() && item.Label != title && !StrStrIW(title.c_str(), item.Label.c_str()))
+        title = item.Label + L" \u00b7 " + title;
+    std::wstring detail = item.State;
+    if (on && adapter && adapter->OperStatus == IfOperStatusUp)
     {
-        std::wstring name(entry->AdapterName, entry->AdapterName + strlen(entry->AdapterName));
-        if (name == page.Param || (page.Param.empty() && VisibleAdapter(entry)))
+        detail = Str(IDS_NET_CONNECTED);
+        auto speed = LinkSpeed(adapter->ReceiveLinkSpeed);
+        if (!speed.empty())
+            detail += L" \u00b7 " + speed;
+    }
+    else if (!on)
+        detail = Str(IDS_ADAPTER_DISABLED);
+    page.Group().Network = NetworkSection::Device;
+    auto &toggle = page.Toggle(title, detail, item.Icon, on, [host, device, radio](int enabled)
+    {
+        if (radio)
         {
-            adapter = entry;
+            WlanSession session(device.Guid);
+            DWORD error = session.SetRadio(enabled != 0);
+            if (error != ERROR_SUCCESS)
+                ShowError(host->Window(), error);
+            host->SetTimerRefresh(1500);
+        }
+        else
+            ChangeDevice(host, device, enabled != 0);
+    });
+    toggle.Enabled = radio || (!device.Instance.empty() && IsAdmin());
+    toggle.Value = Str(on ? IDS_NET_ENABLED : IDS_ADAPTER_DISABLED);
+    page.Group().Network = NetworkSection::Addresses;
+    auto &row = page.Info(item.Title, on ? item.State : Str(IDS_ADAPTER_DISABLED));
+    row.Addresses = item.Addresses;
+    row.Addresses.Ipv6 = item.Addresses.Ipv6.substr(0, item.Addresses.Ipv6.find(L','));
+    row.Addresses.Ipv4 = item.Addresses.Ipv4.substr(0, item.Addresses.Ipv4.find(L','));
+    row.Status = on ? item.Status : NetworkStatus::Disconnected;
+}
+
+static void
+AdapterPage(PageBuilder &page, const Adapter &item, PageId mode)
+{
+    const auto *adapter = item.Info;
+    const std::wstring &name = item.Device.Guid;
+    const bool properties = mode == PageId::AdapterProperties;
+    const bool editor = mode == PageId::AdapterIp || mode == PageId::AdapterDns;
+    page.AdapterTitle = item.Title;
+    if (!properties && !editor && mode != PageId::WiFiJoin)
+        page.Title = item.Title;
+    if (mode == PageId::WiFiJoin)
+    {
+        WlanSession session(name);
+        std::wstring key = page.Param.substr(name.size() + 1);
+        for (const auto &network : AvailableNetworks(session))
+        {
+            if (key == WifiKey(network))
+            {
+                JoinPage(page, item, network);
+                return;
+            }
+        }
+        page.Group().Network = NetworkSection::Networks;
+        page.Text(Str(IDS_WIFI_NO_NETWORKS));
+        return;
+    }
+    if (!properties && !editor)
+    {
+        if (item.Wireless)
+        {
+            WlanSession wlan(name);
+            bool on = !item.Device.Disabled && (!wlan.Available() || wlan.RadioOn());
+            DeviceHeader(page, item, &wlan, on);
+            AdapterWiFi(page, item, wlan, on, mode == PageId::WiFiKnown);
+        }
+        else
+            DeviceHeader(page, item, NULL, !item.Device.Disabled);
+    }
+    if (!adapter || item.Device.Disabled)
+    {
+        if (properties || editor)
+        {
+            page.Group().Network = NetworkSection::Facts;
+            page.Text(Str(IDS_ADAPTER_DISABLED));
+        }
+        return;
+    }
+
+    std::wstring key = L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\" + name;
+    bool dhcp = ReadDword(HKEY_LOCAL_MACHINE, key.c_str(), L"EnableDHCP", adapter->Dhcpv4Enabled) != 0;
+    bool autoDns = ReadString(HKEY_LOCAL_MACHINE, key.c_str(), L"NameServer").empty();
+    std::wstring ip, mask, gateway, firstGateway, dns, dns1, dns2;
+    for (auto address = adapter->FirstUnicastAddress; address; address = address->Next)
+    {
+        if (address->Address.lpSockaddr && address->Address.lpSockaddr->sa_family == AF_INET)
+        {
+            ip = SocketAddressText(address->Address);
+            mask = PrefixMask(address->OnLinkPrefixLength);
             break;
         }
     }
-    if (!adapter)
+    for (auto address = adapter->FirstGatewayAddress; address; address = address->Next)
     {
-        page.Group();
-        page.Text(Str(IDS_ADAPTER_GONE));
+        std::wstring value = SocketAddressText(address->Address);
+        if (value.empty())
+            continue;
+        gateway += (gateway.empty() ? L"" : L", ") + value;
+        if (firstGateway.empty() && address->Address.lpSockaddr->sa_family == AF_INET)
+            firstGateway = value;
+    }
+    for (auto address = adapter->FirstDnsServerAddress; address; address = address->Next)
+    {
+        std::wstring value = SocketAddressText(address->Address);
+        if (value.empty())
+            continue;
+        dns += (dns.empty() ? L"" : L", ") + value;
+        if (address->Address.lpSockaddr->sa_family == AF_INET)
+        {
+            if (dns1.empty())
+                dns1 = value;
+            else if (dns2.empty())
+                dns2 = value;
+        }
+    }
+    if (editor)
+    {
+        bool isDns = mode == PageId::AdapterDns;
+        page.Title = isDns ? L"DNS" : L"IPv4";
+        page.Group().Network = NetworkSection::Editor;
+        std::vector<std::wstring> assignments;
+        assignments.push_back(Str(IDS_DHCP));
+        assignments.push_back(Str(IDS_MANUAL));
+        page.Choice(Str(IDS_NET_ASSIGNMENT), L"", NULL, assignments, (isDns ? autoDns : dhcp) ? 0 : 1, nullptr);
+        if (isDns)
+        {
+            page.Info(Str(IDS_PREFERRED_DNS), dns1);
+            page.Info(Str(IDS_ALTERNATE_DNS), dns2);
+        }
+        else
+        {
+            page.Info(Str(IDS_IPV4), ip);
+            page.Info(Str(IDS_SUBNET_MASK), mask);
+            page.Info(Str(IDS_GATEWAY), firstGateway);
+        }
+        auto &apply = page.Button(L"", L"", NULL, Str(IDS_APPLY_BUTTON), nullptr);
+        apply.Actions.push_back(Str(IDS_CANCEL));
+        apply.Accent = true;
         return;
     }
-    page.Title = adapter->FriendlyName;
-    for (const IP_ADAPTER_UNICAST_ADDRESS *address = adapter->FirstUnicastAddress; address; address = address->Next)
+    if (!properties)
     {
-        std::wstring &target = address->Address.lpSockaddr->sa_family == AF_INET ? ipv4 : ipv6;
-        target += (target.empty() ? L"" : L", ") + SocketAddressText(address->Address);
-    }
-    for (const IP_ADAPTER_GATEWAY_ADDRESS_LH *address = adapter->FirstGatewayAddress; address; address = address->Next)
-        gateway += (gateway.empty() ? L"" : L", ") + SocketAddressText(address->Address);
-    for (const IP_ADAPTER_DNS_SERVER_ADDRESS *address = adapter->FirstDnsServerAddress; address; address = address->Next)
-        dns += (dns.empty() ? L"" : L", ") + SocketAddressText(address->Address);
-    rows.push_back(std::make_pair(Str(IDS_STATUS), Str(adapter->OperStatus == IfOperStatusUp ? IDS_NET_CONNECTED :
-                                                       IDS_NET_DISCONNECTED)));
-    rows.push_back(std::make_pair(Str(IDS_DESCRIPTION), adapter->Description));
-    rows.push_back(std::make_pair(Str(IDS_LINK_SPEED), LinkSpeed(adapter->ReceiveLinkSpeed)));
-    rows.push_back(std::make_pair(Str(IDS_IPV4), ipv4));
-    rows.push_back(std::make_pair(Str(IDS_IPV6), ipv6));
-    rows.push_back(std::make_pair(Str(IDS_GATEWAY), gateway));
-    rows.push_back(std::make_pair(Str(IDS_DNS_SERVERS), dns));
-    rows.push_back(std::make_pair(Str(IDS_DNS_SUFFIX), adapter->DnsSuffix ? adapter->DnsSuffix : L""));
-    if (adapter->PhysicalAddressLength)
-    {
-        std::wstring mac;
-        for (ULONG i = 0; i < adapter->PhysicalAddressLength; i++)
-            mac += Printf(i ? L"-%02X" : L"%02X", adapter->PhysicalAddress[i]);
-        rows.push_back(std::make_pair(Str(IDS_MAC_ADDRESS), mac));
-    }
-    {
-        std::wstring name(adapter->AdapterName, adapter->AdapterName + strlen(adapter->AdapterName));
-        std::wstring key = L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\" + name;
-        std::wstring firstIp, mask, firstGateway, dns1, dns2;
-        std::wstring manualDns = ReadString(HKEY_LOCAL_MACHINE, key.c_str(), L"NameServer");
-        bool dhcp = ReadDword(HKEY_LOCAL_MACHINE, key.c_str(), L"EnableDHCP", adapter->Dhcpv4Enabled) != 0;
         bool admin = IsAdmin();
-
-        for (const IP_ADAPTER_UNICAST_ADDRESS *address = adapter->FirstUnicastAddress; address; address = address->Next)
+        page.Group(Str(IDS_NET_CONFIGURATION)).Network = NetworkSection::Configuration;
+        page.Navigate(Str(IDS_IPV4), Str(dhcp ? IDS_DHCP : IDS_MANUAL), L"edit_16_regular", PageId::AdapterIp, name).Enabled = admin;
+        page.Navigate(Str(IDS_DNS_SERVERS), Str(autoDns ? IDS_DHCP : IDS_MANUAL), L"edit_16_regular", PageId::AdapterDns, name).Enabled = admin;
+        if (item.Wireless)
         {
-            if (address->Address.lpSockaddr->sa_family == AF_INET)
-            {
-                firstIp = SocketAddressText(address->Address);
-                mask = PrefixMask(address->OnLinkPrefixLength);
-                break;
-            }
-        }
-        for (const IP_ADAPTER_GATEWAY_ADDRESS_LH *address = adapter->FirstGatewayAddress; address; address = address->Next)
-        {
-            if (address->Address.lpSockaddr->sa_family == AF_INET)
-            {
-                firstGateway = SocketAddressText(address->Address);
-                break;
-            }
-        }
-        for (const IP_ADAPTER_DNS_SERVER_ADDRESS *address = adapter->FirstDnsServerAddress; address; address = address->Next)
-        {
-            if (address->Address.lpSockaddr->sa_family != AF_INET)
-                continue;
-            if (dns1.empty())
-                dns1 = SocketAddressText(address->Address);
-            else if (dns2.empty())
-                dns2 = SocketAddressText(address->Address);
-        }
-
-        page.Group();
-        page.Button(Str(IDS_IP_ASSIGNMENT), Str(dhcp ? IDS_DHCP : IDS_MANUAL), L"edit_20_regular", Str(IDS_EDIT),
-                    [host, name, dhcp, firstIp, mask, firstGateway](int)
-                    {
-                        std::vector<std::wstring> options;
-                        std::vector<std::wstring> labels;
-                        std::vector<std::wstring> values;
-                        int choice;
-
-                        options.push_back(Str(IDS_DHCP));
-                        options.push_back(Str(IDS_MANUAL));
-                        labels.push_back(Str(IDS_IP_ADDRESS));
-                        labels.push_back(Str(IDS_SUBNET_MASK));
-                        labels.push_back(Str(IDS_GATEWAY));
-                        values.push_back(firstIp);
-                        values.push_back(mask);
-                        values.push_back(firstGateway);
-                        choice = PickFromMenu(host->Window(), options, dhcp ? 0 : 1);
-                        if (choice < 0)
-                            return;
-                        if (choice == 1)
-                        {
-                            if (!InputFields(host->Window(), Str(IDS_EDIT_IP), labels, values,
-                                             std::vector<bool>(labels.size(), false)))
-                                return;
-                            if (!ValidIpv4(values[0], false) || !ValidIpv4(values[1], false) ||
-                                !ValidIpv4(values[2], true))
-                            {
-                                ShowError(host->Window(), ERROR_INVALID_PARAMETER);
-                                return;
-                            }
-                        }
-                        ApplyTcpip(host, name,
-                                   [choice, values](TcpipConfig &config)
-                                   {
-                                       config.Dhcp = choice == 0;
-                                       if (!config.Dhcp)
-                                       {
-                                           config.Address = values[0];
-                                           config.Mask = values[1];
-                                       }
-                                       config.Parameters = WithParameter(config.Parameters, L"DefGw",
-                                                                         config.Dhcp ? L"" : values[2]);
-                                       config.Parameters = WithParameter(config.Parameters, L"GwMetric",
-                                                                         config.Dhcp || values[2].empty() ? L"" : L"0");
-                                   });
-                    }).Enabled = admin;
-        page.Button(Str(IDS_DNS_ASSIGNMENT), Str(manualDns.empty() ? IDS_DHCP : IDS_MANUAL), L"edit_20_regular",
-                    Str(IDS_EDIT),
-                    [host, name, manualDns, dns1, dns2](int)
-                    {
-                        std::vector<std::wstring> options;
-                        std::vector<std::wstring> labels;
-                        std::vector<std::wstring> values;
-                        std::wstring list;
-                        int choice;
-
-                        options.push_back(Str(IDS_DHCP));
-                        options.push_back(Str(IDS_MANUAL));
-                        labels.push_back(Str(IDS_PREFERRED_DNS));
-                        labels.push_back(Str(IDS_ALTERNATE_DNS));
-                        values.push_back(dns1);
-                        values.push_back(dns2);
-                        choice = PickFromMenu(host->Window(), options, manualDns.empty() ? 0 : 1);
-                        if (choice < 0)
-                            return;
-                        if (choice == 1)
-                        {
-                            if (!InputFields(host->Window(), Str(IDS_EDIT_DNS), labels, values,
-                                             std::vector<bool>(labels.size(), false)))
-                                return;
-                            if (!ValidIpv4(values[0], false) || !ValidIpv4(values[1], true))
-                            {
-                                ShowError(host->Window(), ERROR_INVALID_PARAMETER);
-                                return;
-                            }
-                            list = values[1].empty() ? values[0] : values[0] + L"," + values[1];
-                        }
-                        ApplyTcpip(host, name,
-                                   [list](TcpipConfig &config)
-                                   {
-                                       config.Parameters = WithParameter(config.Parameters, L"DNS", list);
-                                   });
-                    }).Enabled = admin;
-    }
-
-    page.Group(Str(IDS_PROPERTIES));
-    for (size_t i = 0; i < rows.size(); i++)
-    {
-        if (!rows[i].second.empty())
-        {
-            page.Info(rows[i].first, rows[i].second);
-            text += rows[i].first + L":\t" + rows[i].second + L"\r\n";
+            page.Group().Network = NetworkSection::Properties;
+            page.Navigate(Str(IDS_NET_PROPERTIES), L"", L"info_16_regular", PageId::AdapterProperties, name);
+            return;
         }
     }
-    page.Button(Str(IDS_COPY_PROPERTIES), std::wstring(), L"copy_20_regular", Str(IDS_COPY),
-                [host, text](int) { CopyToClipboard(host->Window(), text); });
+    page.Group(properties ? L"" : Str(IDS_PROPERTIES)).Network = NetworkSection::Facts;
+    AdapterFact(page, IDS_NET_LINK, Str(adapter->OperStatus == IfOperStatusUp ? IDS_NET_CONNECTED : IDS_NET_DISCONNECTED));
+    AdapterFact(page, IDS_LINK_SPEED, LinkSpeed(adapter->ReceiveLinkSpeed));
+    AdapterFact(page, IDS_IPV4, item.Addresses.Ipv4);
+    AdapterFact(page, IDS_SUBNET_MASK, mask);
+    AdapterFact(page, IDS_IPV6, item.Addresses.Ipv6);
+    AdapterFact(page, IDS_GATEWAY, gateway);
+    AdapterFact(page, IDS_DNS_SERVERS, dns);
+    AdapterFact(page, IDS_MAC_ADDRESS, item.Addresses.Mac);
 }
+
+static void
+SelectAdapter(PageBuilder &page, PageId mode)
+{
+    if (page.Indexing)
+        return;
+    if (mode == PageId::WiFiKnown && page.Param.empty())
+    {
+        AdapterList(page, true, PageId::WiFiKnown);
+        return;
+    }
+    std::wstring name = page.Param.substr(0, page.Param.find(L'\n'));
+    auto table = AdapterTable();
+    for (const Adapter &item : ReadAdapters(table))
+    {
+        if (name.empty() ? mode == PageId::Adapter && !item.Wireless : !lstrcmpiW(item.Device.Guid.c_str(), name.c_str()))
+        {
+            if (mode == PageId::WiFiJoin && (!item.Wireless || page.Param.size() <= name.size()))
+                break;
+            AdapterPage(page, item, mode);
+            return;
+        }
+    }
+    page.Group().Network = NetworkSection::Facts;
+    page.Text(Str(IDS_ADAPTER_GONE));
+}
+
+void BuildAdapter(PageBuilder &page) { SelectAdapter(page, PageId::Adapter); }
+void BuildWiFiKnown(PageBuilder &page) { SelectAdapter(page, PageId::WiFiKnown); }
+void BuildWiFiJoin(PageBuilder &page) { SelectAdapter(page, PageId::WiFiJoin); }
+void BuildAdapterProperties(PageBuilder &page) { SelectAdapter(page, PageId::AdapterProperties); }
+void BuildAdapterIp(PageBuilder &page) { SelectAdapter(page, PageId::AdapterIp); }
+void BuildAdapterDns(PageBuilder &page) { SelectAdapter(page, PageId::AdapterDns); }
 
 static bool
 QueryProxy(DWORD *flags, std::wstring &server, std::wstring &bypass, std::wstring &script)

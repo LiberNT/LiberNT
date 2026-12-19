@@ -49,7 +49,7 @@
 #define IDS_STATE_PROTECTED         0x101e
 #define IDS_STATE_HASPOPUP          0x101f
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define IDS_CURSOR_UNKNOWN          0x2000
 #define IDS_CURSOR_NORMAL           0x2001
 #define IDS_CURSOR_EDIT             0x2002

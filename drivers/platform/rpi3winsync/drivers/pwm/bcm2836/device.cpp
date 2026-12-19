@@ -11,7 +11,7 @@ Abstract:
 #include "driver.h"
 #include "device.tmh"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "rpi_audio_platform.h"
 #pragma code_seg("PAGE")
 static
@@ -72,7 +72,7 @@ CreateAudioChild(
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* GSI of GPU interrupt 27, which DMA channels 11 to 14 share */
 #define PWM_DMA_CHANNEL11_GSI 59
 
@@ -215,7 +215,7 @@ Return Value:
     pnpPowerCallbacks.EvtDevicePrepareHardware = PrepareHardware;
     pnpPowerCallbacks.EvtDeviceReleaseHardware = ReleaseHardware;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &pnpPowerCallbacks);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         WDF_FDO_EVENT_CALLBACKS fdoCallbacks;
 
@@ -305,7 +305,7 @@ Return Value:
 
     WDF_IO_QUEUE_CONFIG_INIT_DEFAULT_QUEUE(
         &queueConfig,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         WdfIoQueueDispatchSequential);
 #else
         WdfIoQueueDispatchParallel);
@@ -314,14 +314,14 @@ Return Value:
     queueConfig.EvtIoDeviceControl = OnIoDeviceControl;
     queueConfig.PowerManaged = WdfTrue;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WDF_OBJECT_ATTRIBUTES_INIT(&objectAttributes);
     objectAttributes.ExecutionLevel = WdfExecutionLevelPassive;
 #endif
     status = WdfIoQueueCreate(
         device,
         &queueConfig,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         &objectAttributes,
 #else
         WDF_NO_OBJECT_ATTRIBUTES,
@@ -358,7 +358,7 @@ Return Value:
         goto Exit;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     status = CreateAudioChild(device);
 
     if (!NT_SUCCESS(status))
@@ -408,7 +408,7 @@ Return Value:
     ULONG memoryResources = 0;
     ULONG interruptResources = 0;
     ULONG dmaResources = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CM_PARTIAL_RESOURCE_DESCRIPTOR dtResources[7];
     BOOLEAN dtResourcesUsed = FALSE;
 #endif
@@ -416,7 +416,7 @@ Return Value:
     deviceContext = GetContext(Device);
 
     resourceCount = WdfCmResourceListGetCount(ResourceListTranslated);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     deviceContext->bcm2711 = resourceCount == 5 &&
         WdfCmResourceListGetDescriptor(ResourceListTranslated, 0)->Type == CmResourceTypeMemory &&
         WdfCmResourceListGetDescriptor(ResourceListTranslated, 0)->u.Memory.Start.QuadPart == 0xfe007000;
@@ -471,7 +471,7 @@ Return Value:
     {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR res;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         res = dtResourcesUsed ? &dtResources[i] : WdfCmResourceListGetDescriptor(ResourceListTranslated, i);
 #else
         res = WdfCmResourceListGetDescriptor(ResourceListTranslated, i);
@@ -542,7 +542,7 @@ Return Value:
                     deviceContext->pwmRegsPa = res->u.Memory.Start;
                 }
                 else if (memoryResources == 2
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                          && !deviceContext->bcm2711
 #endif
                          )
@@ -554,7 +554,7 @@ Return Value:
                     deviceContext->pwmRegsBusPa = res->u.Memory.Start;
                 }
                 else if (memoryResources == 3
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                          && !deviceContext->bcm2711
 #endif
                          )
@@ -567,7 +567,7 @@ Return Value:
                     deviceContext->memUncachedOffset = pa.LowPart - deviceContext->pwmRegsPa.LowPart;
                 }
                 else if (memoryResources ==
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                          (deviceContext->bcm2711 ? 2 : 4)
 #else
                          4
@@ -635,7 +635,7 @@ Return Value:
                 //
 
                 if (deviceContext->dmaDreq !=
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     (deviceContext->bcm2711 ? 1u : DMA_DREQ_PWM)
 #else
                     DMA_DREQ_PWM
@@ -678,7 +678,7 @@ Return Value:
     // Sanity check ACPI resources.
     //
     if (memoryResources !=
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         (deviceContext->bcm2711 ? 3u : 5u)
 #else
         5
@@ -701,7 +701,7 @@ Return Value:
 
     if (NT_SUCCESS(status))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (deviceContext->bcm2711)
             status = Rpi4PwmPrepare(deviceContext);
     }
@@ -785,7 +785,7 @@ Return Value:
 
     deviceContext = GetContext(Device);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     KeFlushQueuedDpcs();
     if (deviceContext->bcm2711 && deviceContext->firmwareMailbox)
     {
@@ -798,25 +798,25 @@ Return Value:
     if (deviceContext->dmaChannelRegs)
     {
         MmUnmapIoSpace(deviceContext->dmaChannelRegs, sizeof(DMA_CHANNEL_REGS));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         deviceContext->dmaChannelRegs = NULL;
 #endif
     }
     if (deviceContext->pwmRegs)
     {
         MmUnmapIoSpace(deviceContext->pwmRegs, sizeof(PWM_REGS));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         deviceContext->pwmRegs = NULL;
 #endif
     }
     if (deviceContext->cmPwmRegs)
     {
         MmUnmapIoSpace(deviceContext->cmPwmRegs, sizeof(CM_PWM_REGS));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         deviceContext->cmPwmRegs = NULL;
 #endif
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return status;
 #else
     return STATUS_SUCCESS;
@@ -864,7 +864,7 @@ Return Value:
     device = WdfIoQueueGetDevice(Queue);
     deviceContext = GetContext(device);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (deviceContext->bcm2711 &&
         (IoControlCode == IOCTL_BCM_PWM_SET_CLOCKCONFIG ||
          IoControlCode == IOCTL_BCM_PWM_GET_CLOCKCONFIG))

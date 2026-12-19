@@ -179,7 +179,7 @@ HRSRC WINAPI FindResourceW( HINSTANCE hModule, LPCWSTR name, LPCWSTR type )
 }
 
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /**********************************************************************
  *	EnumResourceTypesA	(KERNEL32.@)
  */

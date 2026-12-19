@@ -252,7 +252,7 @@ typedef struct _PREVENT_MEDIA_REMOVAL {
 #define VALID_NTFT                      0xC0
 #define PARTITION_NTFT                  0x80
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define PARTITION_OLD_LINUX             0x43
 #define PARTITION_LINUX                 0x83
 #define PARTITION_ISO9660               0x96
@@ -278,7 +278,7 @@ typedef struct _PREVENT_MEDIA_REMOVAL {
   ( ((PartitionType) == PARTITION_EXTENDED) || \
     ((PartitionType) == PARTITION_XINT13_EXTENDED) )
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define IsRecognizedPartition(PartitionType) \
   ( IsFTPartition(PartitionType) || \
     ((PartitionType) == PARTITION_FAT_12) || \

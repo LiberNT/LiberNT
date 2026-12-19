@@ -62,7 +62,7 @@ struct svm_vcpu {
 	int		vcpuid;
 	struct dbg	dbg;
 	int		caps;	 /* optional vm capabilities */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	uint64_t	tsc_aux;
 	uint64_t	host_tsc_aux;
 #endif

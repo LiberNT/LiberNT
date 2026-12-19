@@ -60,7 +60,7 @@
 #endif
 #include <locale.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "reactos_math.h"
 #endif
 

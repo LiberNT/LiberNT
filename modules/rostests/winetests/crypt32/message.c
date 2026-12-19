@@ -586,7 +586,7 @@ static void test_verify_message_signature(void)
     ok(!ret && GetLastError() == ERROR_MORE_DATA,
      "expected ERROR_MORE_DATA, got %ld (%08lx)\n", GetLastError(),
      GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     para.dwMsgAndCertEncodingType = X509_ASN_ENCODING | PKCS_7_ASN_ENCODING;
     cbDecoded = 0xdeadbeef;
     cert = NULL;

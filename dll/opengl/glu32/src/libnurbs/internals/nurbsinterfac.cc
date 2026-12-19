@@ -432,7 +432,7 @@ NurbsTessellator::getnurbsproperty( long type, long tag, INREAL *value )
 {
     Mapdesc *mapdesc = maplist.locate( type );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if( mapdesc == 0 ) {
 	do_nurbserror( 35 );
 	return;

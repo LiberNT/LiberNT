@@ -27,7 +27,7 @@
  * SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "hvcompat.h"
 #else
 #include <sys/cdefs.h>

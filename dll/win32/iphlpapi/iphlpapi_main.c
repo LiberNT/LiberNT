@@ -22,14 +22,14 @@
 
 #define IPHLPAPI_DLL_LINKAGE
 #include "ntstatus.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WIN32_NO_STATUS
 #endif
 #include "windef.h"
 #include "winbase.h"
 #include "winreg.h"
 #include "winsock2.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <ndk/iofuncs.h>
 #include <ndk/rtlfuncs.h>
 #else
@@ -42,13 +42,13 @@
 #include "fltdefs.h"
 #include "ifdef.h"
 #include "netioapi.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "ip2string.h"
 #endif
 #include "netiodef.h"
 #include "icmpapi.h"
 #include "psapi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winsvc.h"
 #include <winsvc_undoc.h>
 #include "dhcp.h"
@@ -59,7 +59,7 @@ VOID ip_interface_extras( ADDRESS_FAMILY family, MIB_IPINTERFACE_ROW *row );
 
 #include "wine/nsi.h"
 #include "wine/debug.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <tdiinfo.h>
 #include <tcpioctl.h>
 #include <tcpip_undoc.h>
@@ -70,7 +70,7 @@ VOID ip_interface_extras( ADDRESS_FAMILY family, MIB_IPINTERFACE_ROW *row );
 
 WINE_DEFAULT_DEBUG_CHANNEL(iphlpapi);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef interface
 #define ARRAY_SIZE(x) (sizeof(x) / sizeof((x)[0]))
 DWORD IphlpapiCancelMibChangeNotify2(HANDLE handle);
@@ -148,7 +148,7 @@ static void if_counted_string_copy( WCHAR *dst, unsigned int len, IF_COUNTED_STR
  */
 DWORD WINAPI AddIPAddress(IPAddr Address, IPMask IpMask, DWORD IfIndex, PULONG NTEContext, PULONG NTEInstance)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!NTEContext || !NTEInstance)
     return ERROR_INVALID_PARAMETER;
   return RtlNtStatusToDosError(addIPAddress(Address, IpMask, IfIndex, NTEContext, NTEInstance));
@@ -187,7 +187,7 @@ BOOL WINAPI CancelIPChangeNotify(LPOVERLAPPED overlapped)
  */
 DWORD WINAPI CancelMibChangeNotify2(HANDLE handle)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return IphlpapiCancelMibChangeNotify2(handle);
 #else
     FIXME("(handle %p): stub\n", handle);
@@ -213,7 +213,7 @@ DWORD WINAPI CancelMibChangeNotify2(HANDLE handle)
  */
 DWORD WINAPI CreateIpForwardEntry(PMIB_IPFORWARDROW pRoute)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return createIpForwardEntry(pRoute);
 #else
   FIXME("(pRoute %p): stub\n", pRoute);
@@ -424,7 +424,7 @@ DWORD WINAPI CreateSortedAddressPairs( const PSOCKADDR_IN6 src_list, DWORD src_c
  */
 DWORD WINAPI DeleteIPAddress(ULONG NTEContext)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return RtlNtStatusToDosError(deleteIpAddress(NTEContext));
 #else
   FIXME("(NTEContext %ld): stub\n", NTEContext);
@@ -450,7 +450,7 @@ DWORD WINAPI DeleteIPAddress(ULONG NTEContext)
  */
 DWORD WINAPI DeleteIpForwardEntry(PMIB_IPFORWARDROW pRoute)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return deleteIpForwardEntry(pRoute);
 #else
   FIXME("(pRoute %p): stub\n", pRoute);
@@ -776,7 +776,7 @@ DWORD WINAPI GetAdaptersInfo( IP_ADAPTER_INFO *info, ULONG *size )
 
         info->LeaseObtained = 0;
         info->LeaseExpires = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         getDhcpInfoForAdapter( info->AdapterName, info );
 #endif
 
@@ -871,14 +871,14 @@ static void address_lists_iterate( IP_ADAPTER_ADDRESSES *aa, void (*fn)(void *en
 static void adapters_addresses_free( IP_ADAPTER_ADDRESSES *info )
 {
     IP_ADAPTER_ADDRESSES *aa;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IP_ADAPTER_DNS_SUFFIX *suffix, *next;
 #endif
 
     for (aa = info; aa; aa = aa->Next)
     {
         address_lists_iterate( aa, address_entry_free, NULL );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         for (suffix = aa->FirstDnsSuffix; suffix; suffix = next)
         {
             next = suffix->Next;
@@ -894,7 +894,7 @@ static void adapters_addresses_free( IP_ADAPTER_ADDRESSES *info )
 static ULONG adapters_addresses_size( IP_ADAPTER_ADDRESSES *info )
 {
     IP_ADAPTER_ADDRESSES *aa;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IP_ADAPTER_DNS_SUFFIX *suffix;
 #endif
     ULONG size = 0, align = sizeof(ULONGLONG) - 1;
@@ -906,7 +906,7 @@ static ULONG adapters_addresses_size( IP_ADAPTER_ADDRESSES *info )
         if (aa->FriendlyName) size += (wcslen( aa->FriendlyName ) + 1) * sizeof(WCHAR);
         size = (size + align) & ~align;
         address_lists_iterate( aa, address_entry_size, &size );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         for (suffix = aa->FirstDnsSuffix; suffix; suffix = suffix->Next)
             size += (sizeof(*suffix) + align) & ~align;
 #endif
@@ -947,7 +947,7 @@ static void adapters_addresses_copy( IP_ADAPTER_ADDRESSES *dst, IP_ADAPTER_ADDRE
     DWORD len, i;
     UINT_PTR align = sizeof(ULONGLONG) - 1;
     struct address_entry_copy_params params;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IP_ADAPTER_DNS_SUFFIX *suffix, **next_suffix;
 #endif
 
@@ -984,7 +984,7 @@ static void adapters_addresses_copy( IP_ADAPTER_ADDRESSES *dst, IP_ADAPTER_ADDRE
         address_lists_iterate( src[i], address_entry_copy, &params );
         ptr = params.ptr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         next_suffix = &dst->FirstDnsSuffix;
         for (suffix = src[i]->FirstDnsSuffix; suffix; suffix = suffix->Next)
         {
@@ -1263,7 +1263,7 @@ static DWORD dns_servers_query_code( ULONG family )
     return DnsConfigDnsServersUnspec;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void adapter_dns_suffix( const WCHAR *name, WCHAR *suffix )
 {
     static const WCHAR interfaces[] = L"SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces\\";
@@ -1327,7 +1327,7 @@ static DWORD dns_info_alloc( IP_ADAPTER_ADDRESSES *aa, ULONG family, ULONG flags
     DWORD err, i, size, attempt, sockaddr_len;
     WCHAR name[MAX_ADAPTER_NAME_LENGTH + 1];
     DNS_ADDR_ARRAY *servers;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     WCHAR *search;
 #endif
 
@@ -1337,7 +1337,7 @@ static DWORD dns_info_alloc( IP_ADAPTER_ADDRESSES *aa, ULONG family, ULONG flags
         if (!(flags & GAA_FLAG_SKIP_DNS_SERVER))
         {
             servers = (DNS_ADDR_ARRAY *)buf;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             size = sizeof(buf);
 #endif
             for (attempt = 0; attempt < 5; attempt++)
@@ -1382,7 +1382,7 @@ static DWORD dns_info_alloc( IP_ADAPTER_ADDRESSES *aa, ULONG family, ULONG flags
         if (!aa->DnsSuffix) return ERROR_NOT_ENOUGH_MEMORY;
         aa->DnsSuffix[0] = '\0';
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         adapter_dns_suffix( name, aa->DnsSuffix );
         err = dns_suffixes_alloc( aa, name );
         if (err) return err;
@@ -1478,7 +1478,7 @@ static DWORD adapters_addresses_alloc( ULONG family, ULONG flags, IP_ADAPTER_ADD
     err = dns_info_alloc( aa, family, flags );
     if (err) goto err;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     for (i = 0; i < *count; i++)
     {
         MIB_IPINTERFACE_ROW row;
@@ -1495,7 +1495,7 @@ static DWORD adapters_addresses_alloc( ULONG family, ULONG flags, IP_ADAPTER_ADD
         {
             aa[i].Flags |= IP_ADAPTER_IPV4_ENABLED;
             aa[i].Ipv4Metric = row.Metric;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             memcpy( aa[i].ZoneIndices, row.ZoneIndices, sizeof(aa[i].ZoneIndices) );
 #endif
         }
@@ -1507,7 +1507,7 @@ static DWORD adapters_addresses_alloc( ULONG family, ULONG flags, IP_ADAPTER_ADD
             aa[i].Flags |= IP_ADAPTER_IPV6_ENABLED;
             aa[i].Ipv6IfIndex = row.InterfaceIndex;
             aa[i].Ipv6Metric = row.Metric;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             memcpy( aa[i].ZoneIndices, row.ZoneIndices, sizeof(aa[i].ZoneIndices) );
 #endif
         }
@@ -1554,7 +1554,7 @@ ULONG WINAPI DECLSPEC_HOTPATCH GetAdaptersAddresses( ULONG family, ULONG flags, 
     return err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI NhpAllocateAndGetInterfaceInfoFromStack( IP_INTERFACE_NAME_INFO **table, DWORD *count, BOOL order,
                                                       HANDLE heap, DWORD flags )
 {
@@ -1670,7 +1670,7 @@ DWORD WINAPI GetBestInterfaceEx( struct sockaddr *dst, DWORD *best_index )
  *  Success: NO_ERROR
  *  Failure: error code from winerror.h
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI GetBestRoute(DWORD dwDestAddr, DWORD dwSourceAddr, PMIB_IPFORWARDROW pBestRoute)
 {
   PMIB_IPFORWARDTABLE table;
@@ -1732,7 +1732,7 @@ DWORD WINAPI GetBestRoute(DWORD dwDestAddr, DWORD dwSourceAddr, PMIB_IPFORWARDRO
   return ret;
 }
 
-#else  /* __REACTOS__ */
+#else  /* __LIBERNT__ */
 DWORD WINAPI GetBestRoute(DWORD dwDestAddr, DWORD dwSourceAddr, PMIB_IPFORWARDROW pBestRoute)
 {
   PMIB_IPFORWARDTABLE table;
@@ -1779,7 +1779,7 @@ DWORD WINAPI GetBestRoute(DWORD dwDestAddr, DWORD dwSourceAddr, PMIB_IPFORWARDRO
   return ret;
 }
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 /******************************************************************
  *    GetFriendlyIfIndex (IPHLPAPI.@)
@@ -2491,7 +2491,7 @@ DWORD WINAPI GetIpForwardTable( MIB_IPFORWARDTABLE *table, ULONG *size, BOOL sor
         row->dwForwardProto = rw[i].protocol;
         row->dwForwardAge = dyn[i].age;
         row->dwForwardNextHopAS = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             MIB_IPINTERFACE_ROW ifrow;
 
@@ -2888,7 +2888,7 @@ err:
     return err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD ipnet_row2_get_luid( const MIB_IPNET_ROW2 *row, NET_LUID *luid )
 {
     NET_IFINDEX index;
@@ -3192,7 +3192,7 @@ DWORD WINAPI GetNumberOfInterfaces( DWORD *count )
     return err;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL autoconfig_value( const WCHAR *path, BOOL *enabled )
 {
     DWORD value, size = sizeof(value), type;
@@ -3279,7 +3279,7 @@ DWORD WINAPI GetPerAdapterInfo( ULONG index, IP_PER_ADAPTER_INFO *info, ULONG *s
     info->CurrentDnsServer = &info->DnsServerList;
 
     /* FIXME Autoconfig: get unicast addresses and compare to 169.254.x.x */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     info->AutoconfigEnabled = adapter_autoconfig_enabled( &luid );
     info->AutoconfigActive = adapter_autoconfig_active( index );
 #endif
@@ -3761,7 +3761,7 @@ static DWORD get_owner_module_from_pid( TCPIP_OWNER_MODULE_INFO_CLASS class, voi
     if (!size) return ERROR_INVALID_PARAMETER;
     if (!pid) return ERROR_NOT_FOUND;
     if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid ))) return GetLastError();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     len = ARRAY_SIZE(path);
     if (!QueryFullProcessImageNameW( process, 0, path, &len )) len = 0;
 #else
@@ -3786,7 +3786,7 @@ static DWORD get_owner_module_from_pid( TCPIP_OWNER_MODULE_INFO_CLASS class, voi
     return ERROR_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD get_owner_module( TCPIP_OWNER_MODULE_INFO_CLASS class, void *buffer, DWORD *size, DWORD pid, ULONGLONG tag )
 {
     TCPIP_OWNER_MODULE_BASIC_INFO *info = buffer;
@@ -3832,7 +3832,7 @@ DWORD WINAPI GetOwnerModuleFromTcpEntry( PMIB_TCPROW_OWNER_MODULE entry, TCPIP_O
 
     if (!entry) return ERROR_INVALID_PARAMETER;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return get_owner_module( class, buffer, size, entry->dwOwningPid, entry->OwningModuleInfo[0] );
 #else
     return get_owner_module_from_pid( class, buffer, size, entry->dwOwningPid );
@@ -3849,14 +3849,14 @@ DWORD WINAPI GetOwnerModuleFromTcp6Entry( PMIB_TCP6ROW_OWNER_MODULE entry, TCPIP
 
     if (!entry) return ERROR_INVALID_PARAMETER;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return get_owner_module( class, buffer, size, entry->dwOwningPid, entry->OwningModuleInfo[0] );
 #else
     return get_owner_module_from_pid( class, buffer, size, entry->dwOwningPid );
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI GetOwnerModuleFromUdpEntry(PMIB_UDPROW_OWNER_MODULE entry, TCPIP_OWNER_MODULE_INFO_CLASS class, void *buffer, DWORD *size)
 {
     TRACE("entry %p, class %d, buffer %p, size %p.\n", entry, class, buffer, size);
@@ -4506,7 +4506,7 @@ DWORD WINAPI NotifyAddrChange(PHANDLE Handle, LPOVERLAPPED overlapped)
 DWORD WINAPI NotifyIpInterfaceChange(ADDRESS_FAMILY family, PIPINTERFACE_CHANGE_CALLBACK callback,
                                      PVOID context, BOOLEAN init_notify, PHANDLE handle)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return IphlpapiNotifyIpInterfaceChange(family, callback, context, init_notify, handle);
 #else
     FIXME("(family %d, callback %p, context %p, init_notify %d, handle %p): stub\n",
@@ -4522,7 +4522,7 @@ DWORD WINAPI NotifyIpInterfaceChange(ADDRESS_FAMILY family, PIPINTERFACE_CHANGE_
 DWORD WINAPI NotifyRouteChange2(ADDRESS_FAMILY family, PIPFORWARD_CHANGE_CALLBACK callback, VOID* context,
                                 BOOLEAN init_notify, HANDLE* handle)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return IphlpapiNotifyRouteChange2(family, callback, context, init_notify, handle);
 #else
     FIXME("(family %d, callback %p, context %p, init_notify %d, handle %p): stub\n",
@@ -4562,7 +4562,7 @@ DWORD WINAPI NotifyRouteChange(PHANDLE Handle, LPOVERLAPPED overlapped)
 DWORD WINAPI NotifyUnicastIpAddressChange(ADDRESS_FAMILY family, PUNICAST_IPADDRESS_CHANGE_CALLBACK callback,
                                           PVOID context, BOOLEAN init_notify, PHANDLE handle)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return IphlpapiNotifyUnicastIpAddressChange(family, callback, context, init_notify, handle);
 #else
     FIXME("(family %d, callback %p, context %p, init_notify %d, handle %p): semi-stub\n",
@@ -4594,7 +4594,7 @@ DWORD WINAPI NotifyUnicastIpAddressChange(ADDRESS_FAMILY family, PUNICAST_IPADDR
  * FIXME
  *  Stub, returns ERROR_NOT_SUPPORTED.
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 DWORD WINAPI SendARP(IPAddr DestIP, IPAddr SrcIP, PULONG pMacAddr, PULONG PhyAddrLen)
 {
     UNICODE_STRING name = RTL_CONSTANT_STRING(L"\\Device\\Ip");
@@ -4744,7 +4744,7 @@ DWORD WINAPI SetIfEntry(PMIB_IFROW pIfRow)
  */
 DWORD WINAPI SetIpForwardEntry(PMIB_IPFORWARDROW pRoute)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return setIpForwardEntry(pRoute);
 #else
   FIXME("(pRoute %p): stub\n", pRoute);
@@ -4842,7 +4842,7 @@ DWORD WINAPI SetIpTTL(UINT nTTL)
  */
 DWORD WINAPI SetTcpEntry(PMIB_TCPROW pTcpRow)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   TRACE("(pTcpRow %p)\n", pTcpRow);
   return setTcpEntry(pTcpRow);
 #else
@@ -4963,7 +4963,7 @@ DWORD WINAPI PfBindInterfaceToIPAddress(INTERFACE_HANDLE interface, PFADDRESSTYP
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* FIXME: there is no packet filter engine behind the Pf* API, so every call fails like PfCreateInterface */
 DWORD WINAPI PfAddFiltersToInterface(INTERFACE_HANDLE ih, DWORD cInFilters, PPF_FILTER_DESCRIPTOR pfiltIn,
         DWORD cOutFilters, PPF_FILTER_DESCRIPTOR pfiltOut, PFILTER_HANDLE pfHandle)
@@ -5395,7 +5395,7 @@ static void fill_ip_interface_table_row( ADDRESS_FAMILY fam, MIB_IPINTERFACE_ROW
     row->MaxRouterAdvertisementInterval = 600;
 
     /* Flags exact locations were not yet discovered in NSI table. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ip_interface_extras( fam, row );
 #else
     row->UseAutomaticMetric = 1;
@@ -5556,7 +5556,7 @@ static BOOL is_addr_unspecified( const SOCKADDR_INET *addr, BOOL v6 )
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL route_ignored( const MIB_IPFORWARD_ROW2 *row )
 {
     MIB_IPINTERFACE_ROW iface;
@@ -5595,7 +5595,7 @@ DWORD WINAPI GetBestRoute2( NET_LUID *luid, NET_IFINDEX index,
     int max_prefix_len;
     DWORD ret;
     BOOL v6;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     NET_IFINDEX if_index;
 #endif
 
@@ -5673,7 +5673,7 @@ DWORD WINAPI GetBestRoute2( NET_LUID *luid, NET_IFINDEX index,
         }
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if_index = uni_row ? index : 0;
 #endif
     uni_row = NULL;
@@ -5729,11 +5729,11 @@ skip_system_route:
     for (i = 0; i < fwd->NumEntries; ++i)
     {
         if (index && fwd->Table[i].InterfaceIndex != index) continue;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!fwd->Table[i].DestinationPrefix.PrefixLength && route_ignored( &fwd->Table[i] )) continue;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (match_ip_address_with_prefix( dst, &fwd->Table[i].DestinationPrefix )
             && (max_prefix_len < fwd->Table[i].DestinationPrefix.PrefixLength
                 || (max_prefix_len == fwd->Table[i].DestinationPrefix.PrefixLength
@@ -5750,7 +5750,7 @@ skip_system_route:
 
     if (max_prefix_len == -1)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (if_index && (v6 ? IN6_IS_ADDR_LINKLOCAL(&dst->Ipv6.sin6_addr)
                             : dst->Ipv4.sin_addr.S_un.S_un_b.s_b1 == 169 && dst->Ipv4.sin_addr.S_un.S_un_b.s_b2 == 254)
             && (uni_row = find_first_matching_unicast_addr( uni, v6, src, NULL, if_index )))
@@ -5766,7 +5766,7 @@ skip_system_route:
         goto done;
     }
     index = fwd->Table[best_idx].InterfaceIndex;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (fwd->Table[best_idx].InterfaceLuid.Info.IfType != IF_TYPE_SOFTWARE_LOOPBACK
         && ((v6 && IN6_IS_ADDR_LOOPBACK(&dst->Ipv6.sin6_addr))
         || (!v6 && dst->Ipv4.sin_addr.S_un.S_un_b.s_b1 == 127)))
@@ -5891,7 +5891,7 @@ DWORD WINAPI ParseNetworkString(const WCHAR *str, DWORD type,
     return ERROR_INVALID_PARAMETER;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 struct icmp_handle_data
 {
     HANDLE nsi_device;

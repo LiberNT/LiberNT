@@ -141,7 +141,7 @@ vmread(uint64_t r, uint64_t *addr)
 	return (error);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /*
  * The VMCS of a virtual processor stays loaded on the processor it last ran on,
  * and is cleared only when it moves to another one.

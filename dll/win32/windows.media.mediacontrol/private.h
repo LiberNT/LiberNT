@@ -73,7 +73,7 @@
         impl_type *impl = impl_from( iface );                                                      \
         return IInspectable_GetTrustLevel( (IInspectable *)(expr), trust_level );                  \
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern IActivationFactory *session_manager_factory;
 #endif
 

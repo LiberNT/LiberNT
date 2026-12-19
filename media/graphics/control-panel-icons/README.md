@@ -11,7 +11,7 @@ classic Control Panel items whose existing icon resources they replace.
 | Console | `console.dll,-40` |
 | Date and Time | `timedate.cpl,-1` |
 | Display | `desk.cpl,-40` |
-| Ease of Access Center | `access.cpl,-110` |
+| Ease of Access Center | `SystemSettings.exe,-2` |
 | Folder Options | `shell32.dll,-210` |
 | Fonts | `main.cpl,-400` |
 | Game Controllers | `joy.cpl,-100` |
@@ -19,7 +19,6 @@ classic Control Panel items whose existing icon resources they replace.
 | Keyboard | `main.cpl,-200` |
 | Mouse | `main.cpl,-100` |
 | Network Connections | `netshell.dll,-100` |
-| OpenGL Configuration | `openglcfg.cpl,-1` |
 | Personalization | `desk.cpl,-100` |
 | Phone and Modem | `telephon.cpl,-100` |
 | Power Options | `powercfg.cpl,-100` |

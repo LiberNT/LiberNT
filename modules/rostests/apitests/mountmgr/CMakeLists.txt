@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    LongMountPointPath.c
     NextDriveLetter.c
     QueryDosVolumePaths.c
     QueryPoints.c

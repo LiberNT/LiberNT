@@ -104,6 +104,14 @@ HalpArm64RegisterProcessorStart(
     return HalExtServices->RegisterProcessorStart(Start);
 }
 
+NTSTATUS
+HalpArm64RegisterTimer(
+    _In_ const HAL_ARM64_TIMER *Timer)
+{
+    ASSERT(HalExtServices);
+    return HalExtServices->RegisterTimer(Timer);
+}
+
 BOOLEAN
 HalpArm64OpenDeviceTree(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock,

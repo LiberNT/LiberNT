@@ -29,6 +29,7 @@ static std::vector<Action> Actions;
 static std::vector<DWORD> Timeouts;
 
 static UINT64 Clock100ns() { return (UINT64)Now * 10000; }
+static constexpr UINT32 min(UINT32 a, UINT32 b) { return a < b ? a : b; }
 static DWORD GetLastError() { return Error; }
 static void SetLastError(DWORD error) { Error = error; }
 static void LeaveCriticalSection(CRITICAL_SECTION *lock)
@@ -72,7 +73,7 @@ static DWORD WaitForMultipleObjects(DWORD count, const HANDLE *events, BOOL all,
     return WAIT_FAILED;
 }
 
-#include "../../../dll/win32/mmdevapi/reactos_wavert.h"
+#include "../../../dll/win32/audioses/reactos_wavert.h"
 
 static DWORD Run(UINT32 initial, std::initializer_list<Action> actions)
 {

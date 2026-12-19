@@ -8,6 +8,7 @@
 #include <apitest.h>
 #include <windows.h>
 #include <ntstatus.h>
+#include <libernt/dwmframe.h>
 #include <libernt/lnttheme.h>
 
 #define PERSONALIZE_KEY L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
@@ -102,7 +103,7 @@ SettingsPath(PWSTR Path)
 static BOOL
 DumpPersonalization(VOID)
 {
-    static const WCHAR Prefix[] = L"SETDUMP: personalization;themes | ";
+    static const WCHAR Prefix[] = L"SETDUMP: personalization;themes";
     WCHAR Path[MAX_PATH], Command[MAX_PATH * 2], Text[1024];
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
@@ -120,15 +121,15 @@ DumpPersonalization(VOID)
 
         if (Event.dwDebugEventCode == OUTPUT_DEBUG_STRING_EVENT && Event.dwProcessId == Info.dwProcessId &&
             ReadDebugText(Info.hProcess, &Event.u.DebugString, Text, _countof(Text)) &&
-            !wcsncmp(Text, Prefix, _countof(Prefix) - 1))
+            !wcsncmp(Text, Prefix, _countof(Prefix) - 1) && wcsstr(Text, L" | "))
         {
-            PWSTR End = Text + lstrlenW(Text);
+            PWSTR End = Text + lstrlenW(Text), Row = wcsstr(Text, L" | ") + 3;
 
             while (End > Text && (End[-1] == L'\r' || End[-1] == L'\n'))
                 *--End = 0;
             if (lstrlenW(Dump) + lstrlenW(Text) + 2 < (int)_countof(Dump))
             {
-                lstrcatW(Dump, Text + _countof(Prefix) - 1);
+                lstrcatW(Dump, Row);
                 lstrcatW(Dump, L"\n");
             }
         }
@@ -160,7 +161,7 @@ Shows(PCWSTR Line)
 #define ok_shows(Line) ok(Shows(Line), "Personalization does not show '%ls'; it shows:%ls\n", Line, Dump)
 
 static DWORD
-Choose(PCWSTR Title, PCWSTR Option)
+ChooseOn(PCWSTR Uri, PCWSTR Title, PCWSTR Option)
 {
     WCHAR Path[MAX_PATH], Command[MAX_PATH * 2];
     STARTUPINFOW Startup = { sizeof(Startup) };
@@ -168,7 +169,7 @@ Choose(PCWSTR Title, PCWSTR Option)
     DWORD Code = MAXDWORD;
 
     SettingsPath(Path);
-    wsprintfW(Command, L"\"%s\" /selftest settings-choose personalization \"%s\" \"%s\"", Path, Title, Option);
+    wsprintfW(Command, L"\"%s\" /selftest settings-choose %s \"%s\" \"%s\"", Path, Uri, Title, Option);
     if (!CreateProcessW(Path, Command, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Info))
         return GetLastError();
     WaitForSingleObject(Info.hProcess, INFINITE);
@@ -176,6 +177,12 @@ Choose(PCWSTR Title, PCWSTR Option)
     CloseHandle(Info.hThread);
     CloseHandle(Info.hProcess);
     return Code;
+}
+
+static DWORD
+Choose(PCWSTR Title, PCWSTR Option)
+{
+    return ChooseOn(L"personalization", Title, Option);
 }
 
 static VOID
@@ -206,6 +213,37 @@ WriteDword(PCWSTR Key, PCWSTR Value, DWORD Data)
         return;
     RegSetValueExW(Handle, Value, 0, REG_DWORD, (const BYTE *)&Data, sizeof(Data));
     RegCloseKey(Handle);
+}
+
+static BOOL
+ReadAccentPalette(BYTE Palette[32])
+{
+    DWORD Size = 32;
+
+    return RegGetValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", RRF_RT_REG_BINARY, NULL, Palette, &Size) ==
+               ERROR_SUCCESS && Size == 32;
+}
+
+static VOID
+WriteAccentPalette(COLORREF Accent, COLORREF Dark)
+{
+    static const UINT Mix[] = { 70, 45, 20, 0, 15, 45, 70, 0 };
+    BYTE Palette[32];
+
+    for (UINT i = 0; i < 8; i++)
+    {
+        COLORREF With = i < 3 ? RGB(0xFF, 0xFF, 0xFF) : RGB(0x00, 0x00, 0x00);
+        COLORREF Color = i == 1 ? Dark
+                                : RGB((GetRValue(Accent) * (100 - Mix[i]) + GetRValue(With) * Mix[i] + 50) / 100,
+                                      (GetGValue(Accent) * (100 - Mix[i]) + GetGValue(With) * Mix[i] + 50) / 100,
+                                      (GetBValue(Accent) * (100 - Mix[i]) + GetBValue(With) * Mix[i] + 50) / 100);
+
+        Palette[i * 4] = GetRValue(Color);
+        Palette[i * 4 + 1] = GetGValue(Color);
+        Palette[i * 4 + 2] = GetBValue(Color);
+        Palette[i * 4 + 3] = 0;
+    }
+    RegSetKeyValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", REG_BINARY, Palette, sizeof(Palette));
 }
 
 typedef struct _ENUM_SEEN
@@ -315,21 +353,21 @@ TestRows(HMODULE Engine)
     PFN_SET_PART pSetPart = (PFN_SET_PART)GetProcAddress(Engine, "LntThemeSetPart");
     SELECTION After;
     DWORD Light = MAXDWORD, Scheme = MAXDWORD;
-    BYTE Palette[32];
-    DWORD Size;
+    BYTE Palette[32] = { 0 };
 
     if (pClear)
         pClear();
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette");
     WriteDword(PERSONALIZE_KEY, L"AppsUseLightTheme", 1);
     WriteDword(PERSONALIZE_KEY, L"SystemUsesLightTheme", 1);
     ok(DumpPersonalization(), "The Settings rows could not be listed\n");
     ok_shows(L"Themes | Theme mode | Light");
     ok_shows(L"Themes | Theme | LiberNT");
-    ShowsRows(L"Themes | Theme\nThemes | Theme mode\nColor | Accent color\nTheme options | Surface tint\n"
+    ShowsRows(L"Themes | Theme\nThemes | Theme mode\nTheme options | Surface tint\n"
               L"Theme options | Blur strength\nTheme options | Animation speed\nVisual effects | Transparency effects\n"
               L"Visual effects | Animation effects\nVisual effects | Window shadows\n"
               L"Visual effects | Blur behind content\nTaskbar & desktop | Taskbar style\n");
-    ok_shows(L"Color | Accent color | Azure");
+    ok(!wcsstr(Dump, L" | Accent color | "), "Personalization still offers an accent colour:%ls\n", Dump);
     ok_shows(L"Taskbar & desktop | Taskbar style | Follow theme");
     ok(wcsstr(Dump, L"\nVisual effects | Transparency effects | ") != NULL,
        "Transparency effects are not in the Visual effects group; Personalization shows:%ls\n", Dump);
@@ -343,25 +381,18 @@ TestRows(HMODULE Engine)
     ok(ReadDword(L"Software\\ReactOS\\DWM", L"ColorScheme", &Scheme) && Scheme == 0,
        "The light mode left the compositor scheme %lu\n", Scheme);
 
-    ok(Choose(L"Accent color", L"Indigo") == 0, "Picking the indigo accent failed\n");
-    Size = sizeof(Palette);
-    ok(RegGetValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", RRF_RT_REG_BINARY, NULL, Palette, &Size) ==
-               ERROR_SUCCESS && Size == sizeof(Palette) && Palette[12] == 87 && Palette[13] == 88 && Palette[14] == 223 &&
-           Palette[4] == 161 && Palette[5] == 173 && Palette[6] == 255,
-       "The indigo accent wrote %u,%u,%u (dark %u,%u,%u) instead of the spec preset 87,88,223 (dark 161,173,255)\n",
-       Palette[12], Palette[13], Palette[14], Palette[4], Palette[5], Palette[6]);
-    ok(Choose(L"Accent color", L"Azure") == 0, "Picking the azure accent failed\n");
-    Size = sizeof(Palette);
-    ok(RegGetValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", RRF_RT_REG_BINARY, NULL, Palette, &Size) ==
-               ERROR_SUCCESS && Size == sizeof(Palette) && Palette[12] == 0 && Palette[13] == 113 && Palette[14] == 224 &&
-           Palette[4] == 121 && Palette[5] == 186 && Palette[6] == 255,
-       "The azure accent wrote %u,%u,%u (dark %u,%u,%u) instead of Earzu's 0,113,224 (dark 121,186,255)\n",
-       Palette[12], Palette[13], Palette[14], Palette[4], Palette[5], Palette[6]);
+    ok(Choose(L"Accent color", L"Indigo") == 1, "Settings still lets the user pick an accent colour\n");
+    ok(!ReadAccentPalette(Palette), "Settings wrote the accent %u,%u,%u although none was picked\n", Palette[12],
+       Palette[13], Palette[14]);
+    ok(ChooseOn(L"personalization-colors", L"Theme mode", L"Dark") == 0,
+       "ms-settings:personalization-colors does not open the theme mode\n");
+    ok(ReadDword(PERSONALIZE_KEY, L"SystemUsesLightTheme", &Light) && Light == 0,
+       "The dark mode from ms-settings:personalization-colors left SystemUsesLightTheme %lu\n", Light);
+    ok(ChooseOn(L"colors", L"Theme mode", L"Light") == 0, "ms-settings:colors does not open the theme mode\n");
 
     ok(pSetPart && pSetPart(LntThemeKindColorScheme, L"BreezeDark") == S_OK, "The BreezeDark scheme could not be set\n");
     ok(DumpPersonalization(), "The Settings rows could not be listed\n");
     ok_shows(L"Themes | Theme mode | Dark (disabled)");
-    ok_shows(L"Color | Accent color | Azure (disabled)");
 
     ChooseOnly(L"Taskbar style", L"Classic", PART_LAYOUT, "The Classic taskbar style");
     ReadSelection(&After);
@@ -387,16 +418,54 @@ TestRows(HMODULE Engine)
     ok(Choose(L"Theme", L"LiberNT") == 0, "Picking the LiberNT theme failed\n");
 }
 
-static BOOL
-AccentRowDisabled(VOID)
+static VOID
+TestLookChoices(HMODULE Engine)
 {
-    static const WCHAR Row[] = L"\nColor | Accent color | ";
-    PCWSTR Line = wcsstr(Dump, Row), End;
+    typedef HRESULT(WINAPI * PFN_GET_OPTION)(LNT_THEME_OPTION, PULONG);
+    static const struct
+    {
+        PCWSTR Name;
+        ULONG Value;
+    } Blurs[] = { { L"Off", 0 }, { L"Soft", 50 }, { L"Strong", LNT_BLUR_STRENGTH_MAX } },
+      Tints[] = { { L"Off", LntSurfaceTintOff },       { L"Azure", LntSurfaceTintAzure },
+                  { L"Indigo", LntSurfaceTintIndigo }, { L"Violet", LntSurfaceTintViolet },
+                  { L"Pink", LntSurfaceTintPink },     { L"Red", LntSurfaceTintRed },
+                  { L"Orange", LntSurfaceTintOrange }, { L"Amber", LntSurfaceTintAmber },
+                  { L"Green", LntSurfaceTintGreen },   { L"Teal", LntSurfaceTintTeal } };
+    PFN_GET_OPTION pGetOption = (PFN_GET_OPTION)GetProcAddress(Engine, "LntThemeGetOption");
+    HWND Desktop = GetDesktopWindow();
+    ULONG_PTR Scale;
+    ULONG Value;
+    UINT Index;
+    C_ASSERT(_countof(Tints) == LntSurfaceTintCount);
 
-    if (!Line)
-        return FALSE;
-    End = wcschr(Line + 1, L'\n');
-    return End && End - Line > 11 && !wcsncmp(End - 11, L" (disabled)", 11);
+    ok(pGetOption != NULL, "lnttheme.dll misses LntThemeGetOption\n");
+    if (!pGetOption)
+        return;
+    for (Index = 0; Index < _countof(Blurs); Index++)
+    {
+        Value = ULONG_MAX;
+        ok(Choose(L"Blur strength", Blurs[Index].Name) == 0, "Picking the %ls blur failed\n", Blurs[Index].Name);
+        ok(pGetOption(LntOptionBlurStrength, &Value) == S_OK && Value == Blurs[Index].Value,
+           "The %ls blur stored %lu instead of %lu\n", Blurs[Index].Name, Value, Blurs[Index].Value);
+        Scale = (ULONG_PTR)GetPropW(Desktop, DWM_PROP_BLUR_SCALE);
+        ok(Scale == DWM_BLUR_SCALE(Blurs[Index].Value), "The %ls blur gave the compositor %lu instead of %lu\n",
+           Blurs[Index].Name, (ULONG)Scale, (ULONG)DWM_BLUR_SCALE(Blurs[Index].Value));
+    }
+    ok(Choose(L"Blur strength", L"200%") != 0, "The blur strength is still offered as a percentage\n");
+    ok(Choose(L"Blur strength", L"Follow theme") == 0, "Following the theme's blur failed\n");
+    ok(pGetOption(LntOptionBlurStrength, &Value) == S_FALSE, "Following the theme's blur left %lu\n", Value);
+    ok(!GetPropW(Desktop, DWM_PROP_BLUR_SCALE), "Following the theme's blur still scales the compositor's blurs\n");
+    for (Index = 0; Index < _countof(Tints); Index++)
+    {
+        Value = ULONG_MAX;
+        ok(Choose(L"Surface tint", Tints[Index].Name) == 0, "Picking the %ls tint failed\n", Tints[Index].Name);
+        ok(pGetOption(LntOptionSurfaceTint, &Value) == S_OK && Value == Tints[Index].Value,
+           "The %ls tint stored %lu instead of %lu\n", Tints[Index].Name, Value, Tints[Index].Value);
+    }
+    ok(Choose(L"Surface tint", L"Strong") != 0, "The surface tint still offers a strength instead of colours\n");
+    ok(Choose(L"Surface tint", L"Follow theme") == 0, "Following the theme's surfaces failed\n");
+    ok(pGetOption(LntOptionSurfaceTint, &Value) == S_FALSE, "Following the theme's surfaces left tint %lu\n", Value);
 }
 
 static VOID
@@ -406,25 +475,18 @@ TestPackageAccent(HMODULE Engine)
     PFN_SHELL pShell = (PFN_SHELL)GetProcAddress(Engine, "LntThemeGetShellColors");
     LNT_SHELL_COLORS Colors;
     BYTE Palette[32];
-    DWORD Size = sizeof(Palette);
 
     ok(pShell != NULL, "lnttheme.dll misses LntThemeGetShellColors\n");
     if (!pShell)
         return;
     ok(Choose(L"Theme", L"Earzu Dark 2") == 0, "Picking the Earzu Dark 2 global theme failed\n");
-    ok(DumpPersonalization(), "The Settings rows could not be listed\n");
-    ok(wcsstr(Dump, L"\nColor | Accent color | ") && !AccentRowDisabled(),
-       "Earzu Dark 2 does not let the user pick the accent; Personalization shows:%ls\n", Dump);
-    ok(Choose(L"Accent color", L"Indigo") == 0, "Picking the indigo accent under Earzu Dark 2 failed\n");
+    WriteAccentPalette(RGB(87, 88, 223), RGB(161, 173, 255));
+    ok(Choose(L"Theme", L"Earzu Dark 2") == 0, "Picking the Earzu Dark 2 global theme again failed\n");
     ZeroMemory(&Colors, sizeof(Colors));
-    ok(RegGetValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", RRF_RT_REG_BINARY, NULL, Palette, &Size) ==
-               ERROR_SUCCESS && Size == sizeof(Palette) && pShell(&Colors) == S_OK &&
-           Colors.Accent == RGB(Palette[4], Palette[5], Palette[6]) && Colors.Link == RGB(Palette[0], Palette[1], Palette[2]),
+    ok(ReadAccentPalette(Palette) && pShell(&Colors) == S_OK && Colors.Accent == RGB(Palette[4], Palette[5], Palette[6]) &&
+           Colors.Link == RGB(Palette[0], Palette[1], Palette[2]),
        "After the indigo accent the shell accent is 0x%06lx and link 0x%06lx\n", Colors.Accent, Colors.Link);
-    ok(Choose(L"Accent color", L"Azure") == 0, "Picking the azure accent under Earzu Dark 2 failed\n");
-    ok(Choose(L"Theme", L"Earzu Dark") == 0, "Picking the Earzu Dark global theme failed\n");
-    ok(DumpPersonalization(), "The Settings rows could not be listed\n");
-    ok(!AccentRowDisabled(), "Earzu Dark does not let the user pick the accent; Personalization shows:%ls\n", Dump);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette");
     ok(Choose(L"Theme", L"LiberNT") == 0, "Picking the LiberNT theme failed\n");
 }
 
@@ -470,10 +532,8 @@ TestEarzuAccent(HMODULE Engine)
     COLORREF Selection = 0, Window = 0;
 
     ok(Choose(L"Theme", L"Earzu") == 0, "Picking the Earzu global theme failed\n");
-    ok(DumpPersonalization(), "The Settings rows could not be listed\n");
-    ok(wcsstr(Dump, L"\nColor | Accent color | ") && !AccentRowDisabled(),
-       "Earzu does not let the user pick the accent; Personalization shows:%ls\n", Dump);
-    ok(Choose(L"Accent color", L"Indigo") == 0, "Picking the indigo accent under Earzu failed\n");
+    WriteAccentPalette(RGB(87, 88, 223), RGB(161, 173, 255));
+    ok(Choose(L"Theme", L"Earzu") == 0, "Picking the Earzu global theme again failed\n");
     ok(ActiveSchemeColor(Engine, LntColorSetSelection, &Selection) && NearColor(Selection, 87, 88, 223),
        "Under Earzu with the indigo accent the selection is 0x%06lx instead of 87,88,223\n", Selection);
     ok(ActiveSchemeColor(Engine, LntColorSetWindow, &Window) && NearColor(Window, 241, 243, 252),
@@ -481,92 +541,13 @@ TestEarzuAccent(HMODULE Engine)
     ok(Choose(L"Theme", L"Breeze") == 0, "Picking the Breeze global theme failed\n");
     ok(ActiveSchemeColor(Engine, LntColorSetSelection, &Selection) && Selection == RGB(61, 174, 233),
        "The indigo accent changed Breeze's own selection to 0x%06lx\n", Selection);
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette");
     ok(Choose(L"Theme", L"Earzu") == 0, "Picking the Earzu global theme again failed\n");
-    ok(Choose(L"Accent color", L"Azure") == 0, "Picking the azure accent under Earzu failed\n");
     ok(ActiveSchemeColor(Engine, LntColorSetSelection, &Selection) && Selection == RGB(0, 113, 224) &&
            ActiveSchemeColor(Engine, LntColorSetWindow, &Window) && Window == RGB(238, 244, 252),
-       "Back on azure, Earzu shows selection 0x%06lx and window 0x%06lx instead of its own colours\n", Selection, Window);
+       "Without a picked accent, Earzu shows selection 0x%06lx and window 0x%06lx instead of its own colours\n",
+       Selection, Window);
     ok(Choose(L"Theme", L"LiberNT") == 0, "Picking the LiberNT theme failed\n");
-}
-
-static BOOL
-WriteSolidBitmap(PCWSTR Path, COLORREF Color)
-{
-    BYTE Pixels[96 * 60 * 3];
-    BITMAPFILEHEADER File = { 0x4D42, sizeof(File) + sizeof(BITMAPINFOHEADER) + sizeof(Pixels), 0, 0,
-                              sizeof(File) + sizeof(BITMAPINFOHEADER) };
-    BITMAPINFOHEADER Info = { sizeof(Info), 96, 60, 1, 24, BI_RGB, sizeof(Pixels) };
-    HANDLE Handle;
-    DWORD Written = 0;
-    UINT Index;
-
-    for (Index = 0; Index < 96 * 60; Index++)
-    {
-        Pixels[Index * 3] = GetBValue(Color);
-        Pixels[Index * 3 + 1] = GetGValue(Color);
-        Pixels[Index * 3 + 2] = GetRValue(Color);
-    }
-    Handle = CreateFileW(Path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (Handle == INVALID_HANDLE_VALUE)
-        return FALSE;
-    WriteFile(Handle, &File, sizeof(File), &Written, NULL);
-    WriteFile(Handle, &Info, sizeof(Info), &Written, NULL);
-    WriteFile(Handle, Pixels, sizeof(Pixels), &Written, NULL);
-    CloseHandle(Handle);
-    return Written == sizeof(Pixels);
-}
-
-static VOID
-TestWallpaperAccent(VOID)
-{
-    WCHAR Saved[MAX_PATH] = L"", Path[MAX_PATH];
-    BYTE Palette[32];
-    DWORD Size = sizeof(Palette);
-
-    SystemParametersInfoW(SPI_GETDESKWALLPAPER, _countof(Saved), Saved, 0);
-    GetTempPathW(_countof(Path), Path);
-    lstrcatW(Path, L"lntaccentwall.bmp");
-    ok(WriteSolidBitmap(Path, RGB(30, 150, 90)), "The test wallpaper could not be written\n");
-    ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Path, SPIF_UPDATEINIFILE), "The test wallpaper could not be set\n");
-    ok(Choose(L"Accent color", L"From background") == 0, "Picking the accent from the background failed\n");
-    ok(RegGetValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", RRF_RT_REG_BINARY, NULL, Palette, &Size) ==
-               ERROR_SUCCESS && Size == sizeof(Palette) && abs(Palette[12] - 0) <= 1 && abs(Palette[13] - 145) <= 1 &&
-           abs(Palette[14] - 63) <= 1 && abs(Palette[4] - 105) <= 1 && abs(Palette[5] - 208) <= 1 &&
-           abs(Palette[6] - 146) <= 1,
-       "A green wallpaper gave the accent %u,%u,%u (dark %u,%u,%u) instead of the spec's extraction 0,145,63 (dark 105,208,146)\n",
-       Palette[12], Palette[13], Palette[14], Palette[4], Palette[5], Palette[6]);
-    ok(DumpPersonalization(), "The Settings rows could not be listed\n");
-    ok_shows(L"Color | Accent color | From background");
-    {
-        HKEY Key = NULL;
-        HANDLE Changed = CreateEventW(NULL, TRUE, FALSE, NULL);
-        WCHAR Purple[MAX_PATH];
-
-        GetTempPathW(_countof(Purple), Purple);
-        lstrcatW(Purple, L"lntaccentwall2.bmp");
-        ok(WriteSolidBitmap(Purple, RGB(160, 40, 200)), "The second test wallpaper could not be written\n");
-        RegOpenKeyExW(HKEY_CURRENT_USER, ACCENT_KEY, 0, KEY_NOTIFY | KEY_QUERY_VALUE, &Key);
-        ok(Key && Changed && RegNotifyChangeKeyValue(Key, FALSE, REG_NOTIFY_CHANGE_LAST_SET, Changed, TRUE) == ERROR_SUCCESS,
-           "The accent key could not be watched\n");
-        ok(SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Purple, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE),
-           "The second test wallpaper could not be set\n");
-        ok(Changed && WaitForSingleObject(Changed, 5000) == WAIT_OBJECT_0,
-           "A wallpaper changed outside Settings did not update the accent taken from the background\n");
-        Size = sizeof(Palette);
-        ok(RegGetValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", RRF_RT_REG_BINARY, NULL, Palette, &Size) ==
-                   ERROR_SUCCESS && abs(Palette[12] - 158) <= 1 && abs(Palette[13] - 71) <= 1 && abs(Palette[14] - 190) <= 1 &&
-               abs(Palette[4] - 217) <= 1 && abs(Palette[5] - 155) <= 1 && abs(Palette[6] - 242) <= 1,
-           "A purple wallpaper set outside Settings gave the accent %u,%u,%u (dark %u,%u,%u) instead of 158,71,190 (dark "
-           "217,155,242)\n", Palette[12], Palette[13], Palette[14], Palette[4], Palette[5], Palette[6]);
-        if (Key)
-            RegCloseKey(Key);
-        if (Changed)
-            CloseHandle(Changed);
-        DeleteFileW(Purple);
-    }
-    ok(Choose(L"Accent color", L"Azure") == 0, "Picking the azure accent failed\n");
-    SystemParametersInfoW(SPI_SETDESKWALLPAPER, 0, Saved, SPIF_UPDATEINIFILE);
-    DeleteFileW(Path);
 }
 
 static VOID
@@ -601,7 +582,6 @@ typedef struct _CONTROLS
     HWND Parent;
     HWND Light;
     HWND Dark;
-    HWND Swatch[11];
     UINT Swatches;
 } CONTROLS;
 
@@ -623,56 +603,19 @@ FindControls(HWND Window, LPARAM Param)
     for (UINT i = 0; i < _countof(Accents); i++)
     {
         if (!lstrcmpW(Text, Accents[i]))
-        {
-            Controls->Swatch[i] = Window;
             Controls->Swatches++;
-        }
     }
     return TRUE;
 }
 
-static RECT
-ClientBox(HWND Parent, HWND Child)
-{
-    RECT Box;
-
-    GetWindowRect(Child, &Box);
-    MapWindowPoints(NULL, Parent, (POINT *)&Box, 2);
-    return Box;
-}
-
-#define DIP(x) MulDiv((x), (int)Dpi, 96)
-
-static LONG
-ContentGutter(HWND Window)
-{
-    HWND Child = NULL;
-    RECT Client, Box;
-
-    GetClientRect(Window, &Client);
-    while ((Child = FindWindowExW(Window, Child, L"ScrollBar", NULL)) != NULL)
-    {
-        if (!IsWindowVisible(Child))
-            continue;
-        GetWindowRect(Child, &Box);
-        MapWindowPoints(NULL, Window, (POINT *)&Box, 2);
-        if (Box.top > Client.top && Box.right > Client.right - 24)
-            return Client.right - Box.left;
-    }
-    return 0;
-}
-
 static VOID
-TestGeometry(VOID)
+TestControls(VOID)
 {
     WCHAR Path[MAX_PATH], Command[MAX_PATH * 2];
     STARTUPINFOW Startup = { sizeof(Startup) };
     PROCESS_INFORMATION Info;
     CONTROLS Controls = { 0 };
-    RECT Client;
     HWND Window;
-    UINT Dpi;
-    LONG Space, Width, Left, Right;
 
     SettingsPath(Path);
     wsprintfW(Command, L"\"%s\" ms-settings:personalization", Path);
@@ -686,44 +629,10 @@ TestGeometry(VOID)
     ok(Window != NULL, "The Settings window is missing\n");
     if (!Window)
         goto Done;
-    Dpi = GetDpiForWindow(Window);
     Controls.Parent = Window;
     EnumChildWindows(Window, FindControls, (LPARAM)&Controls);
     ok(!Controls.Light && !Controls.Dark, "Personalization still draws the Light and Dark theme cards\n");
-    ok(Controls.Swatches == 11, "%u accent swatches instead of From background and the spec's 10\n", Controls.Swatches);
-    GetClientRect(Window, &Client);
-    Space = max(0, Client.right - DIP(248) - 2 * DIP(44) - ContentGutter(Window));
-    Width = min(Space, DIP(800));
-    Left = DIP(248) + DIP(44) + (Space - Width) / 2;
-    Right = Left + Width;
-
-    if (Controls.Swatches == 11)
-    {
-        for (UINT i = 0; i < 11; i++)
-        {
-            RECT Box = ClientBox(Window, Controls.Swatch[i]), Next;
-
-            ok(Box.right - Box.left == DIP(30) && Box.bottom - Box.top == DIP(30), "Swatch %u is %ldx%ld instead of 30x30\n",
-               i, Box.right - Box.left, Box.bottom - Box.top);
-            if (i == 10)
-            {
-                ok(Box.right == Right - DIP(16), "The last swatch ends at %ld instead of %ld\n", Box.right,
-                   Right - DIP(16));
-                break;
-            }
-            Next = ClientBox(Window, Controls.Swatch[i + 1]);
-            if (Next.top == Box.top)
-                ok(Next.left == Box.right + DIP(10), "Swatch %u starts %ld after swatch %u instead of 10\n", i + 1,
-                   Next.left - Box.right, i);
-            else
-            {
-                ok(Box.right == Right - DIP(16), "The swatch line ends at %ld instead of %ld\n", Box.right,
-                   Right - DIP(16));
-                ok(Next.top == Box.bottom + DIP(10), "A swatch line starts %ld below the previous instead of 10\n",
-                   Next.top - Box.bottom);
-            }
-        }
-    }
+    ok(Controls.Swatches == 0, "Personalization still draws %u accent swatches\n", Controls.Swatches);
     PostMessageW(Window, WM_CLOSE, 0, 0);
 Done:
     WaitForSingleObject(Info.hProcess, INFINITE);
@@ -757,14 +666,14 @@ START_TEST(ThemeParts)
         pSetPart(LntThemeKindLayout, NULL);
     TestEngine(Engine);
     TestRows(Engine);
+    TestLookChoices(Engine);
     TestPair(Engine);
     TestPackageAccent(Engine);
     TestEarzuAccent(Engine);
-    TestWallpaperAccent();
     pClear();
     WriteDword(PERSONALIZE_KEY, L"AppsUseLightTheme", 1);
     WriteDword(PERSONALIZE_KEY, L"SystemUsesLightTheme", 1);
-    TestGeometry();
+    TestControls();
 
     pClear();
     if (Saved.Value[0][0])
@@ -788,14 +697,7 @@ START_TEST(ThemeParts)
     WriteDword(PERSONALIZE_KEY, L"AppsUseLightTheme", Apps);
     WriteDword(PERSONALIZE_KEY, L"SystemUsesLightTheme", System);
     if (HadPalette)
-    {
-        HKEY Key;
-
-        if (RegCreateKeyExW(HKEY_CURRENT_USER, ACCENT_KEY, 0, NULL, 0, KEY_SET_VALUE, NULL, &Key, NULL) ==
-            ERROR_SUCCESS)
-        {
-            RegSetValueExW(Key, L"AccentPalette", 0, REG_BINARY, Palette, PaletteSize);
-            RegCloseKey(Key);
-        }
-    }
+        RegSetKeyValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette", REG_BINARY, Palette, PaletteSize);
+    else
+        RegDeleteKeyValueW(HKEY_CURRENT_USER, ACCENT_KEY, L"AccentPalette");
 }

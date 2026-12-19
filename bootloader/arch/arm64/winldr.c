@@ -1,5 +1,5 @@
 /*
- * PROJECT:     FreeLoader
+ * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
  * PURPOSE:     ARM64 Windows NT Loader Functions
  * COPYRIGHT:   Copyright 2024 Ahmed ARIF (contact@eotics.com)
@@ -768,7 +768,7 @@ Arm64ConfigureProcessorContext(USHORT OperatingSystemVersion)
 
     /*
      * NOTE: We do NOT clear TTBR0 identity mappings here because:
-     * 1. FreeLoader is still executing from identity-mapped addresses
+     * 1. The boot loader is still executing from identity-mapped addresses
      * 2. Clearing TTBR0 now would cause translation faults when returning
      * 3. The kernel will clear these mappings itself after initialization
      *

@@ -1206,8 +1206,9 @@ HRESULT dxva2_decoder_get_device_guids(struct dxva2_caps **caps, IDirect3DDevice
         return E_POINTER;
     *count = 0;
     *guids = NULL;
+    /* An adapter without a decoding driver, such as the Microsoft Basic Display Adapter, is documented to fail with E_FAIL */
     if (FAILED(hr = dxva2_caps_runtime(caps, device, &runtime)))
-        return hr;
+        return hr == DXVA2_E_NOT_AVAILABLE ? E_FAIL : hr;
     if (FAILED(hr = dxva2_query_count(runtime, D3DDDICAPS_GETDECODEGUIDCOUNT, NULL, count)) || !*count)
         return hr;
     if (!(*guids = CoTaskMemAlloc((SIZE_T)*count * sizeof(**guids))))

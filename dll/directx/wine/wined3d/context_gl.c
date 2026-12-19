@@ -580,7 +580,7 @@ static struct fbo_entry *wined3d_context_gl_create_fbo_entry(const struct wined3
     struct fbo_entry *entry;
 
     entry = malloc(sizeof(*entry));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!entry)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1776,7 +1776,7 @@ void wined3d_context_gl_bind_dummy_textures(const struct wined3d_context_gl *con
         if (gl_info->supported[ARB_TEXTURE_MULTISAMPLE])
         {
             gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_MULTISAMPLE, textures->tex_2d_ms);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (gl_info->supported[EXT_TEXTURE_ARRAY])
 #endif
                 gl_info->gl_ops.gl.p_glBindTexture(GL_TEXTURE_2D_MULTISAMPLE_ARRAY, textures->tex_2d_ms_array);
@@ -1882,7 +1882,7 @@ HGLRC context_create_wgl_attribs(const struct wined3d_gl_info *gl_info, HDC hdc,
 static BOOL wined3d_context_gl_create_wgl_ctx(struct wined3d_context_gl *context_gl,
         struct wined3d_swapchain_gl *swapchain_gl, BOOL *new_drawable)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     enum wined3d_swap_effect swap_effect = swapchain_gl->s.state.desc.swap_effect;
 #endif
     const struct wined3d_format *colour_format, *ds_format;
@@ -1902,7 +1902,7 @@ static BOOL wined3d_context_gl_create_wgl_ctx(struct wined3d_context_gl *context
     target = &context->current_rt.texture->resource;
     target_bind_flags = target->bind_flags;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     swap_effect_copy = true;
 #else
     swap_effect_copy = swap_effect == WINED3D_SWAP_EFFECT_COPY || swap_effect == WINED3D_SWAP_EFFECT_COPY_VSYNC;
@@ -2297,7 +2297,7 @@ void wined3d_context_gl_destroy(struct wined3d_context_gl *context_gl)
         /* Make a copy of gl_info for wined3d_context_gl_cleanup() use, the
          * one in wined3d_adapter may go away in the meantime. */
         gl_info = malloc(sizeof(*gl_info));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!gl_info)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

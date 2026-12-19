@@ -31,7 +31,7 @@ STRINGTABLE
     13 "Egenskapens nettverksstasjon mangler."
     14 "Egenskap fra::"
     15 "Velg katalogen som inneholder '%s'."
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

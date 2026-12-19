@@ -303,10 +303,10 @@ IsOffline(PUNICODE_STRING SymbolicName)
      * given volume is offline
      */
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = SymbolicName->Buffer;
     QueryTable[0].EntryContext = &IsOffline;
-    QueryTable[0].DefaultType = REG_DWORD;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[0].DefaultLength = sizeof(ULONG);
     QueryTable[0].DefaultData = &Default;
 
@@ -1054,10 +1054,10 @@ MountmgrReadNoAutoMount(
 
     /* Retrieve data from registry */
     RtlZeroMemory(QueryTable, sizeof(QueryTable));
-    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT;
+    QueryTable[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
     QueryTable[0].Name = L"NoAutoMount";
     QueryTable[0].EntryContext = &Result;
-    QueryTable[0].DefaultType = REG_DWORD;
+    QueryTable[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
     QueryTable[0].DefaultData = &Default;
     QueryTable[0].DefaultLength = sizeof(Default);
 

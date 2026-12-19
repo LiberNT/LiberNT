@@ -179,7 +179,7 @@ struct table_schema
     static const struct table_column name##_columns[] = {__VA_ARGS__}; \
     static const struct table_schema name##_schema = { ARRAY_SIZE(name##_columns), name##_columns, #name }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 enum basic_column_code
 {
     basic_SHORT = 96,

@@ -276,8 +276,66 @@
 @ stdcall MonikerCommonPrefixWith(ptr ptr ptr)
 @ stub MonikerRelativePathTo
 # NdrOleInitializeExtension
-# NdrProxyForwardingFunction3...32
-# ObjectStublessClient3...32
+@ stdcall NdrProxyForwardingFunction3() combase.NdrProxyForwardingFunction3
+@ stdcall NdrProxyForwardingFunction4() combase.NdrProxyForwardingFunction4
+@ stdcall NdrProxyForwardingFunction5() combase.NdrProxyForwardingFunction5
+@ stdcall NdrProxyForwardingFunction6() combase.NdrProxyForwardingFunction6
+@ stdcall NdrProxyForwardingFunction7() combase.NdrProxyForwardingFunction7
+@ stdcall NdrProxyForwardingFunction8() combase.NdrProxyForwardingFunction8
+@ stdcall NdrProxyForwardingFunction9() combase.NdrProxyForwardingFunction9
+@ stdcall NdrProxyForwardingFunction10() combase.NdrProxyForwardingFunction10
+@ stdcall NdrProxyForwardingFunction11() combase.NdrProxyForwardingFunction11
+@ stdcall NdrProxyForwardingFunction12() combase.NdrProxyForwardingFunction12
+@ stdcall NdrProxyForwardingFunction13() combase.NdrProxyForwardingFunction13
+@ stdcall NdrProxyForwardingFunction14() combase.NdrProxyForwardingFunction14
+@ stdcall NdrProxyForwardingFunction15() combase.NdrProxyForwardingFunction15
+@ stdcall NdrProxyForwardingFunction16() combase.NdrProxyForwardingFunction16
+@ stdcall NdrProxyForwardingFunction17() combase.NdrProxyForwardingFunction17
+@ stdcall NdrProxyForwardingFunction18() combase.NdrProxyForwardingFunction18
+@ stdcall NdrProxyForwardingFunction19() combase.NdrProxyForwardingFunction19
+@ stdcall NdrProxyForwardingFunction20() combase.NdrProxyForwardingFunction20
+@ stdcall NdrProxyForwardingFunction21() combase.NdrProxyForwardingFunction21
+@ stdcall NdrProxyForwardingFunction22() combase.NdrProxyForwardingFunction22
+@ stdcall NdrProxyForwardingFunction23() combase.NdrProxyForwardingFunction23
+@ stdcall NdrProxyForwardingFunction24() combase.NdrProxyForwardingFunction24
+@ stdcall NdrProxyForwardingFunction25() combase.NdrProxyForwardingFunction25
+@ stdcall NdrProxyForwardingFunction26() combase.NdrProxyForwardingFunction26
+@ stdcall NdrProxyForwardingFunction27() combase.NdrProxyForwardingFunction27
+@ stdcall NdrProxyForwardingFunction28() combase.NdrProxyForwardingFunction28
+@ stdcall NdrProxyForwardingFunction29() combase.NdrProxyForwardingFunction29
+@ stdcall NdrProxyForwardingFunction30() combase.NdrProxyForwardingFunction30
+@ stdcall NdrProxyForwardingFunction31() combase.NdrProxyForwardingFunction31
+@ stdcall NdrProxyForwardingFunction32() combase.NdrProxyForwardingFunction32
+@ stdcall ObjectStublessClient3() combase.ObjectStublessClient3
+@ stdcall ObjectStublessClient4() combase.ObjectStublessClient4
+@ stdcall ObjectStublessClient5() combase.ObjectStublessClient5
+@ stdcall ObjectStublessClient6() combase.ObjectStublessClient6
+@ stdcall ObjectStublessClient7() combase.ObjectStublessClient7
+@ stdcall ObjectStublessClient8() combase.ObjectStublessClient8
+@ stdcall ObjectStublessClient9() combase.ObjectStublessClient9
+@ stdcall ObjectStublessClient10() combase.ObjectStublessClient10
+@ stdcall ObjectStublessClient11() combase.ObjectStublessClient11
+@ stdcall ObjectStublessClient12() combase.ObjectStublessClient12
+@ stdcall ObjectStublessClient13() combase.ObjectStublessClient13
+@ stdcall ObjectStublessClient14() combase.ObjectStublessClient14
+@ stdcall ObjectStublessClient15() combase.ObjectStublessClient15
+@ stdcall ObjectStublessClient16() combase.ObjectStublessClient16
+@ stdcall ObjectStublessClient17() combase.ObjectStublessClient17
+@ stdcall ObjectStublessClient18() combase.ObjectStublessClient18
+@ stdcall ObjectStublessClient19() combase.ObjectStublessClient19
+@ stdcall ObjectStublessClient20() combase.ObjectStublessClient20
+@ stdcall ObjectStublessClient21() combase.ObjectStublessClient21
+@ stdcall ObjectStublessClient22() combase.ObjectStublessClient22
+@ stdcall ObjectStublessClient23() combase.ObjectStublessClient23
+@ stdcall ObjectStublessClient24() combase.ObjectStublessClient24
+@ stdcall ObjectStublessClient25() combase.ObjectStublessClient25
+@ stdcall ObjectStublessClient26() combase.ObjectStublessClient26
+@ stdcall ObjectStublessClient27() combase.ObjectStublessClient27
+@ stdcall ObjectStublessClient28() combase.ObjectStublessClient28
+@ stdcall ObjectStublessClient29() combase.ObjectStublessClient29
+@ stdcall ObjectStublessClient30() combase.ObjectStublessClient30
+@ stdcall ObjectStublessClient31() combase.ObjectStublessClient31
+@ stdcall ObjectStublessClient32() combase.ObjectStublessClient32
 @ stdcall Ole32DllGetClassObject(ptr ptr ptr)
 @ stdcall OleBuildVersion()
 @ stdcall OleConvertIStorageToOLESTREAM(ptr ptr)

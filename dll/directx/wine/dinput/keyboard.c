@@ -22,7 +22,7 @@
 
 #include <stdarg.h>
 #include <string.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <assert.h>
 #endif
 #include "windef.h"
@@ -183,7 +183,7 @@ HRESULT keyboard_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *instan
     if (version >= 0x0800) instance->dwDevType = DI8DEVTYPE_KEYBOARD | (subtype << 8);
     else instance->dwDevType = DIDEVTYPE_KEYBOARD | (subtype << 8);
     MultiByteToWideChar( CP_ACP, 0, "Keyboard", -1, instance->tszInstanceName, MAX_PATH );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     MultiByteToWideChar( CP_ACP, 0, "Keyboard", -1, instance->tszProductName, MAX_PATH );
 #else
     MultiByteToWideChar( CP_ACP, 0, "Wine Keyboard", -1, instance->tszProductName, MAX_PATH );
@@ -192,7 +192,7 @@ HRESULT keyboard_enum_device( DWORD type, DWORD flags, DIDEVICEINSTANCEW *instan
     return DI_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* DIK code ranges of the keys of an enhanced keyboard. */
 static const BYTE enhanced_keyboard_keys[][2] =
 {
@@ -237,7 +237,7 @@ HRESULT keyboard_create_device( struct dinput *dinput, const GUID *guid, IDirect
 
     keyboard_enum_device( 0, 0, &impl->base.instance, dinput->dwVersion );
     impl->base.caps.dwDevType = impl->base.instance.dwDevType;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     impl->base.caps.dwFirmwareRevision = 100;
     impl->base.caps.dwHardwareRevision = 100;
 #endif
@@ -246,7 +246,7 @@ HRESULT keyboard_create_device( struct dinput *dinput, const GUID *guid, IDirect
 
     if (FAILED(hr = dinput_device_init_device_format( &impl->base.IDirectInputDevice8W_iface ))) goto failed;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: the key sets of the other keyboard types; they keep the keys that have a name */
     if (subtype == DIDEVTYPEKEYBOARD_PCENH)
     {
@@ -336,7 +336,7 @@ static HRESULT keyboard_enum_objects( IDirectInputDevice8W *iface, const DIPROPH
     DWORD index, i, dik;
     BOOL ret;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (subtype == DIDEVTYPEKEYBOARD_PCENH)
     {
         for (dik = 0, index = 0; dik < 0x100; ++dik)

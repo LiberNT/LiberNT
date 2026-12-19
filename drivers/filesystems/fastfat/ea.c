@@ -839,7 +839,7 @@ Return Value:
     //  Set this handle as having modified the file
     //
 
-    IrpSp->FileObject->Flags |= FO_FILE_MODIFIED;
+    FatInterlockedSetFlag( IrpSp->FileObject->Flags, FO_FILE_MODIFIED );
 
     RtlZeroMemory( &EaSetRange, sizeof( EA_RANGE ));
 

@@ -1,6 +1,6 @@
 #define SOFTPLG_MAGIC '$SOF'
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 // Downgrade unsupported NT6.2+ features.
 #define NonPagedPoolNx NonPagedPool
 #define NonPagedPoolNxCacheAligned NonPagedPoolCacheAligned

@@ -31,7 +31,7 @@
 
 #include "setupapi_private.h"
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 WINE_DEFAULT_DEBUG_CHANNEL(setupapi);
 #endif
 
@@ -70,7 +70,7 @@ HDSKSPC WINAPI SetupCreateDiskSpaceListW(PVOID Reserved1, DWORD Reserved2, UINT 
     }
 
     list = calloc(1, sizeof(*list));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!list)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -282,7 +282,7 @@ BOOL WINAPI SetupQueryDrivesInDiskSpaceListW(HDSKSPC handle, PWSTR buffer, DWORD
         {
             for (copied = 0; copied + 3 <= size && copied + 3 < len; copied += 3)
                 memcpy(buffer + copied, drives + copied, 3 * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (required_size)
                 *required_size = min(len, copied + 4);
 #endif
@@ -323,7 +323,7 @@ BOOL WINAPI SetupQueryDrivesInDiskSpaceListA(HDSKSPC handle, PSTR buffer, DWORD 
             buffer[i] = (char)drives[i];
         if (size < len)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (required_size)
                 *required_size = min(len, copied + 4);
 #endif
@@ -363,7 +363,7 @@ BOOL WINAPI SetupAddToDiskSpaceListA(HDSKSPC handle, const char *file,
 {
     WCHAR *fileW = strdupAtoW(file);
     BOOL ret = SetupAddToDiskSpaceListW(handle, fileW, size, op, reserved1, reserved2);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HeapFree(GetProcessHeap(), 0, fileW);
 #else
     free(fileW);
@@ -402,7 +402,7 @@ BOOL WINAPI SetupAddToDiskSpaceListW(HDSKSPC handle, const WCHAR *file,
         return FALSE;
     }
     full_path = malloc(len * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!full_path)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

@@ -46,7 +46,7 @@ typedef enum RUNTIME_INFO_FLAGS {
     RUNTIME_INFO_DONT_SHOW_ERROR_DIALOG = 0x40
 } RUNTIME_INFO_FLAGS;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef enum STARTUP_FLAGS {
     STARTUP_CONCURRENT_GC = 0x1,
     STARTUP_LOADER_OPTIMIZATION_MASK = 0x3 << 1,
@@ -138,7 +138,7 @@ interface ICLRControl : IUnknown
                           [in] LPCWSTR appDomainManagerType);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef enum
 {
     Event_DomainUnload,

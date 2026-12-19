@@ -30,7 +30,7 @@
 #include "msipriv.h"
 #include "activscp.h"
 #include "oleauto.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/shlwapi.h"
 #else
 #include "shlwapi.h"
@@ -709,7 +709,7 @@ static HRESULT create_list_enumerator(struct list_object *list, void **ppObj)
     TRACE("(%p, %p)\n", list, ppObj);
 
     object = malloc(sizeof(*object));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!object)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

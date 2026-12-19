@@ -27,7 +27,7 @@
  */
 
 #include <stdarg.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <assert.h>
 #endif
 
@@ -171,7 +171,7 @@ typedef struct DdsEncoder {
     UINT frame_index;
     BOOL uncommitted_frame;
     BOOL committed;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL initialize_refused;
 #endif
     dds_info info;
@@ -1219,7 +1219,7 @@ static HRESULT WINAPI DdsDecoder_CopyPalette(IWICBitmapDecoder *iface,
     return WINCODEC_ERR_PALETTEUNAVAILABLE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct DdsEmptyBlockReader {
     IWICMetadataBlockReader IWICMetadataBlockReader_iface;
     LONG ref;
@@ -1305,14 +1305,14 @@ static const IWICMetadataBlockReaderVtbl DdsEmptyBlockReader_Vtbl = {
 static HRESULT WINAPI DdsDecoder_GetMetadataQueryReader(IWICBitmapDecoder *iface,
                                                         IWICMetadataQueryReader **ppIMetadataQueryReader)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DdsEmptyBlockReader *block_reader;
     HRESULT hr;
 #endif
 
     if (!ppIMetadataQueryReader) return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *ppIMetadataQueryReader = NULL;
 
     block_reader = malloc(sizeof(*block_reader));
@@ -1846,7 +1846,7 @@ static ULONG WINAPI DdsEncoder_Dds_Release(IWICDdsEncoder *iface)
     return IWICBitmapEncoder_Release(&This->IWICBitmapEncoder_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define DDS_ENCODER_MAX_SIDE 16384
 #define DDS_ENCODER_MAX_DEPTH 2048
 #define DDS_ENCODER_MAX_ARRAY_SIZE 2048
@@ -1893,7 +1893,7 @@ static HRESULT WINAPI DdsEncoder_Dds_SetParameters(IWICDdsEncoder *iface,
         goto end;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!dds_encoder_parameters_supported(parameters))
     {
         hr = WINCODEC_ERR_BADHEADER;
@@ -1972,7 +1972,7 @@ static HRESULT WINAPI DdsEncoder_Dds_CreateNewFrame(IWICDdsEncoder *iface,
 
     EnterCriticalSection(&This->lock);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!This->stream)
     {
         hr = WINCODEC_ERR_NOTINITIALIZED;
@@ -2082,7 +2082,7 @@ static HRESULT WINAPI DdsEncoder_Initialize(IWICBitmapEncoder *iface,
 
     TRACE("(%p,%p,%u)\n", iface, stream, cacheOption);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection(&This->lock);
 
     hr = encoder_check_initialize(This->stream != NULL, &This->initialize_refused, stream, cacheOption);
@@ -2250,7 +2250,7 @@ HRESULT DdsEncoder_CreateInstance( REFIID iid, void **ppv)
     This->frame_index = 0;
     This->uncommitted_frame = FALSE;
     This->committed = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->initialize_refused = FALSE;
 #endif
     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);

@@ -43,4 +43,5 @@ LONG DwmSettingsRead(DWORD *Effects);
 LONG DwmSettingsWrite(DWORD Effect, BOOL Enabled);
 HWND DwmSettingsCreateWindow(HINSTANCE Instance, DWM_SETTINGS *Settings);
 void DwmSettingsUpdateRemote(DWM_SETTINGS *Settings);
+void DwmSettingsUpdateBlurScale(DWM_SETTINGS *Settings);
 void DwmSettingsApplyWindow(const DWM_SETTINGS *Settings, struct _DWM_WIN *Window);

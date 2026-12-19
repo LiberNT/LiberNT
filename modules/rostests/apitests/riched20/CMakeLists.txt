@@ -6,6 +6,7 @@ list(APPEND SOURCE
     ContextMenu.c
     EditStyle.c
     ExtendedClasses.c
+    FontTable.c
     SelectionLimit.c
     SelectionScroll.c
     Zoom.c

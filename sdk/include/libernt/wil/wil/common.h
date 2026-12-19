@@ -126,7 +126,7 @@ using __wchar_t = wchar_t;
 #ifndef _Ret_opt_bytecap_
 #define _Ret_opt_bytecap_(n)
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 extern "C"
 {
     inline void WriteRelease(long* p, long v)

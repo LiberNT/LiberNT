@@ -1,0 +1,5 @@
+#define REACTOS_VERSION_DLL
+#define REACTOS_STR_FILE_DESCRIPTION  "Streaming Device Class Installer"
+#define REACTOS_STR_INTERNAL_NAME     "streamci"
+#define REACTOS_STR_ORIGINAL_FILENAME "streamci.dll"
+#include <libernt/version.rc>

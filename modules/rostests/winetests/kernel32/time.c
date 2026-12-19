@@ -745,7 +745,7 @@ static void test_GetCalendarInfo(void)
     ret2 = WideCharToMultiByte( CP_ACP, 0, bufferW, -1, NULL, 0, NULL, NULL );
     ok( ret == ret2, "got %d, expected %d\n", ret, ret2 );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GetNTVersion() >= _WIN32_WINNT_VISTA) {
 #endif
     for (i = CAL_GREGORIAN; i <= CAL_UMALQURA; i++)
@@ -756,7 +756,7 @@ static void test_GetCalendarInfo(void)
         {
             ret2 = pGetCalendarInfoW( 0x0409, i, j, bufferW, ARRAY_SIZE(bufferW), NULL);
             if (ret || j == CAL_ITWODIGITYEARMAX)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 ok( ret2 || broken(j == CAL_SRELATIVELONGDATE) /* Win7 */ || broken(j == CAL_SMONTHDAY || j == CAL_SABBREVERASTRING), /* Vista */
 #else
                 ok( ret2 || broken(j == CAL_SRELATIVELONGDATE),  /* win7 doesn't have this */
@@ -767,7 +767,7 @@ static void test_GetCalendarInfo(void)
                     i, wine_dbgstr_w(name), j, wine_dbgstr_w(bufferW) );
         }
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }
 #endif
 }
@@ -838,7 +838,7 @@ static void test_GetSystemTimePreciseAsFileTime(void)
     time1 = get_longlong_time(&ft);
     pGetSystemTimePreciseAsFileTime(&ft);
     time2 = get_longlong_time(&ft);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(time2 >= time1, "GetSystemTimePreciseAsFileTime %s is before the earlier GetSystemTimeAsFileTime %s\n",
        wine_dbgstr_longlong(time2), wine_dbgstr_longlong(time1));
     /* TODO: how far the precise time may lead the coarse time needs a non-timing check */
@@ -856,7 +856,7 @@ static void test_GetSystemTimePreciseAsFileTime(void)
         time2 = get_longlong_time(&ft);
     } while (time2 == time1);
     diff = time2 - time1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(diff > 0, "GetSystemTimePreciseAsFileTime went back by %s\n", wine_dbgstr_longlong(-diff));
     /* TODO: the GetSystemTimePreciseAsFileTime resolution needs a non-timing check */
 #else

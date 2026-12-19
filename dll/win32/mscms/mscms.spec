@@ -103,3 +103,5 @@
 @ stub WcsSetDefaultRenderingIntent
 @ stub WcsSetUsePerUserProfiles
 @ stub WcsTranslateColors
+234 stdcall ColorProfileGetDisplayDefault(long int64 long long long ptr)
+235 stdcall ColorProfileGetDisplayUserScope(int64 long ptr)

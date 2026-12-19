@@ -32,7 +32,7 @@
 #include "winternl.h"
 #include "winuser.h"
 #include "wincrypt.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "sddl.h"
 #include "userenv.h"
 #endif
@@ -148,7 +148,7 @@ BOOL WINAPI I_CertUpdateStore(HCERTSTORE store1, HCERTSTORE store2, DWORD unk0,
     DWORD i;
 
     TRACE("(%p, %p, %08lx, %08lx)\n", store1, store2, unk0, unk1);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((unk0 || unk1) && !warned)
 #else
     if (!warned)
@@ -453,7 +453,7 @@ static WINECRYPT_CERTSTORE *CRYPT_MemOpenStore(HCRYPTPROV hCryptProv,
     return (WINECRYPT_CERTSTORE*)store;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LPWSTR CRYPT_ServiceStoreBase(LPCWSTR service, DWORD length)
 {
     static const WCHAR prefix[] = L"Software\\Microsoft\\Cryptography\\Services\\";
@@ -493,7 +493,7 @@ static LPWSTR CRYPT_CurrentServiceStoreBase(void)
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The current user "My" store keeps its contexts in files of the roaming profile */
 static LPWSTR CRYPT_RoamingStoreDirectory(LPCWSTR storeName)
 {
@@ -533,7 +533,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
     WINECRYPT_CERTSTORE *store = NULL;
     HKEY root;
     LPCWSTR base;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPWSTR allocated_base = NULL;
 #endif
 
@@ -545,7 +545,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
         SetLastError(E_INVALIDARG);
         return NULL;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Windows 11 fails opening a system store with an empty name with
      * ERROR_INVALID_PARAMETER, verified by black-box CertOpenStore().
      */
@@ -573,7 +573,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
         /* hklm\Software\Microsoft\Cryptography\Services\servicename\
          * SystemCertificates
          */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         root = HKEY_LOCAL_MACHINE;
         if (!(allocated_base = CRYPT_CurrentServiceStoreBase()))
             return NULL;
@@ -588,7 +588,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
         /* hklm\Software\Microsoft\Cryptography\Services\servicename\
          * SystemCertificates
          */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         LPCWSTR separator = wcschr(storeName, '\\');
 
@@ -624,7 +624,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
         break;
     case CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE:
         /* hklm\Software\Microsoft\EnterpriseCertificates */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         root = HKEY_LOCAL_MACHINE;
         base = L"Software\\Microsoft\\EnterpriseCertificates";
         break;
@@ -668,7 +668,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
             rc = RegOpenKeyExW(root, storePath, 0, KEY_READ, &key);
         if (!rc)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             CERT_REGISTRY_STORE_ROAMING_PARA roaming = { key, NULL };
             DWORD reg_flags = dwFlags & ~CERT_SYSTEM_STORE_LOCATION_MASK;
 
@@ -684,7 +684,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
             store = CRYPT_RegOpenStore(hCryptProv, dwFlags, key);
 #endif
             RegCloseKey(key);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* Deleting a system store removes its own key too, not only what it holds */
             if ((dwFlags & CERT_STORE_DELETE_FLAG) && !GetLastError())
                 SetLastError(RegDeleteTreeW(root, storePath));
@@ -694,7 +694,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreW(HCRYPTPROV hCryptProv,
             SetLastError(rc);
         CryptMemFree(storePath);
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CryptMemFree(allocated_base);
 #endif
     return store;
@@ -729,7 +729,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysRegOpenStoreA(HCRYPTPROV hCryptProv,
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Registry physical stores of a logical system store other than .Default and .LocalMachine */
 static const struct
 {
@@ -835,7 +835,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
              dwFlags & CERT_STORE_READONLY_FLAG ? 0 :
              CERT_PHYSICAL_STORE_ADD_ENABLE_FLAG, 0);
             CertCloseStore(regStore, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             CRYPT_AddPhysicalStoresToCollection(store, dwFlags, pvPara);
 #endif
             /* CERT_SYSTEM_STORE_CURRENT_USER returns both the HKCU and HKLM
@@ -846,7 +846,7 @@ static WINECRYPT_CERTSTORE *CRYPT_SysOpenStoreW(HCRYPTPROV hCryptProv,
             {
                 dwFlags &= ~CERT_SYSTEM_STORE_CURRENT_USER;
                 dwFlags |= CERT_SYSTEM_STORE_LOCAL_MACHINE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 /* .LocalMachine is the whole logical machine store, AuthRoot included */
                 dwFlags |= CERT_STORE_READONLY_FLAG;
                 regStore = CertOpenStore(CERT_STORE_PROV_SYSTEM_W, 0,
@@ -1549,7 +1549,7 @@ static LONG CRYPT_OpenParentStore(DWORD dwFlags,
 {
     HKEY root;
     LPCWSTR base;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPWSTR allocated_base = NULL;
     LONG rc;
 #endif
@@ -1570,7 +1570,7 @@ static LONG CRYPT_OpenParentStore(DWORD dwFlags,
         /* hklm\Software\Microsoft\Cryptography\Services\servicename\
          * SystemCertificates
          */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         root = HKEY_LOCAL_MACHINE;
         if (!(allocated_base = CRYPT_CurrentServiceStoreBase()))
             return GetLastError();
@@ -1600,7 +1600,7 @@ static LONG CRYPT_OpenParentStore(DWORD dwFlags,
         break;
     case CERT_SYSTEM_STORE_LOCAL_MACHINE_ENTERPRISE:
         /* hklm\Software\Microsoft\EnterpriseCertificates */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         root = HKEY_LOCAL_MACHINE;
         base = L"Software\\Microsoft\\EnterpriseCertificates";
         break;
@@ -1612,7 +1612,7 @@ static LONG CRYPT_OpenParentStore(DWORD dwFlags,
         return ERROR_FILE_NOT_FOUND;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     rc = RegOpenKeyExW(root, base, 0, KEY_READ, key);
     CryptMemFree(allocated_base);
     return rc;
@@ -1621,7 +1621,7 @@ static LONG CRYPT_OpenParentStore(DWORD dwFlags,
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const LPCWSTR CRYPT_CurrentUserSystemStores[] =
 {
     L"My", L"Root", L"Trust", L"CA", L"UserDS", L"TrustedPublisher",
@@ -1649,7 +1649,7 @@ BOOL WINAPI CertEnumSystemStore(DWORD dwFlags, void *pvSystemStoreLocationPara,
     LONG rc;
     HKEY key;
     CERT_SYSTEM_STORE_INFO info = { sizeof(info) };
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const LPCWSTR *predefined = NULL;
     DWORD predefinedCount = 0, i;
 #endif
@@ -1657,7 +1657,7 @@ BOOL WINAPI CertEnumSystemStore(DWORD dwFlags, void *pvSystemStoreLocationPara,
     TRACE("(%08lx, %p, %p, %p)\n", dwFlags, pvSystemStoreLocationPara, pvArg,
         pfnEnum);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     switch (dwFlags & CERT_SYSTEM_STORE_LOCATION_MASK)
     {
     case CERT_SYSTEM_STORE_CURRENT_USER:
@@ -1692,7 +1692,7 @@ BOOL WINAPI CertEnumSystemStore(DWORD dwFlags, void *pvSystemStoreLocationPara,
 
             rc = RegEnumKeyExW(key, index++, name, &size, NULL, NULL, NULL,
                 NULL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!rc)
             {
                 for (i = 0; i < predefinedCount; i++)
@@ -1710,17 +1710,17 @@ BOOL WINAPI CertEnumSystemStore(DWORD dwFlags, void *pvSystemStoreLocationPara,
         } while (ret && !rc);
         if (ret && rc != ERROR_NO_MORE_ITEMS)
             SetLastError(rc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         RegCloseKey(key);
 #endif
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (!predefinedCount)
 #else
     else
 #endif
         SetLastError(rc);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     /* Include root store for the local machine location (it isn't in the
      * registry)
      */
@@ -1800,7 +1800,7 @@ BOOL WINAPI CertUnregisterSystemStore(const void *pvSystemStore, DWORD dwFlags)
     hstore = CertOpenStore(CERT_STORE_PROV_SYSTEM_REGISTRY_W, 0, 0, dwFlags | CERT_STORE_OPEN_EXISTING_FLAG, pvSystemStore);
     if (hstore == NULL)
         return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CertCloseStore(hstore, 0);
 #endif
 
@@ -1832,7 +1832,7 @@ static BOOL EmptyStore_add(WINECRYPT_CERTSTORE *store, context_t *context,
 {
     TRACE("(%p, %p, %p, %p)\n", store, context, replace, ret_context);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(ret_context) {
         *ret_context = context->vtbl->clone(context, store, use_link);
         if(!*ret_context)

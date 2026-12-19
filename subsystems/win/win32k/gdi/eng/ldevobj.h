@@ -73,6 +73,20 @@ LDEVOBJ_bProbeAndCaptureDevmode(
     _Out_ PDEVMODEW *pSelectedMode,
     _In_ BOOL bSearchClosestMode);
 
+BOOL
+NTAPI
+LDEVOBJ_bCaptureScreenMode(
+    _In_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _Out_ PDEVMODEW *ppdmScreen);
+
+BOOL
+NTAPI
+LDEVOBJ_bCaptureScaledMode(
+    _Inout_ PGRAPHICS_DEVICE pGraphicsDevice,
+    _In_ const DEVMODEW *pdm,
+    _Out_ PDEVMODEW *ppdmScaled);
+
 CODE_SEG("INIT")
 NTSTATUS
 APIENTRY

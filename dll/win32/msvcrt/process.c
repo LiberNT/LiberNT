@@ -50,7 +50,7 @@ static void msvcrt_search_executable(const wchar_t *name, wchar_t *fullname, int
   int extension = 1;
 
   *fullname = '\0';
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
   msvcrt_set_errno(ERROR_FILE_NOT_FOUND);
 #endif
 
@@ -101,7 +101,7 @@ static void msvcrt_search_executable(const wchar_t *name, wchar_t *fullname, int
     if (path_len + name_len <= MAX_PATH - 2)
     {
       memcpy(buffer, env, path_len * sizeof(wchar_t));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (buffer[path_len - 1] != '/' && buffer[path_len - 1] != '\\')
 #else
       if (buffer[path_len] != '/' && buffer[path_len] != '\\')
@@ -1249,7 +1249,7 @@ int CDECL _pclose(FILE* file)
   return i;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*********************************************************************
  *      _wsystem (MSVCRT.@)
  *

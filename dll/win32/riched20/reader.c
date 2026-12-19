@@ -776,7 +776,13 @@ static void ReadFontTbl(RTF_Info *info)
 
 	for (;;)
 	{
+#ifdef __LIBERNT__
+		do
+			RTFGetToken (info);
+		while (RTFCheckCM (info, rtfText, ' '));
+#else
 		RTFGetToken (info);
+#endif
 		if (info->rtfClass == rtfEOF)
 			break;
 		if (RTFCheckCM (info, rtfGroup, rtfEndGroup))
@@ -2494,7 +2500,7 @@ static void SpecialChar (RTF_Info *info)
 		break;
 	}
 	case rtfLine:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!info->editor->bEmulateVersion10)
             {
                 RTFFlushOutputBuffer(info);
@@ -2633,7 +2639,7 @@ RTFFlushCPOutputBuffer(RTF_Info *info)
 {
         int bufferMax = info->dwCPOutputCount * 2 * sizeof(WCHAR);
         WCHAR *buffer = malloc(bufferMax);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!buffer)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

@@ -39,7 +39,7 @@
 
 WINE_DEFAULT_DEBUG_CHANNEL(dplay);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define DP_CONNECTION_ADDRESS_SIZE 80
 #endif
 
@@ -163,7 +163,7 @@ static BOOL DP_CreateDirectPlay2( LPVOID lpDP )
   This->dp2->spData.dwSPVersion = DPSP_MAJORVERSION;
 
   This->dp2->spData.lpCB = calloc( 1, sizeof( *This->dp2->spData.lpCB ) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!This->dp2->spData.lpCB)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -180,7 +180,7 @@ static BOOL DP_CreateDirectPlay2( LPVOID lpDP )
   /* Setup lobby provider information */
   This->dp2->dplspData.dwSPVersion = DPSP_MAJORVERSION;
   This->dp2->dplspData.lpCB = calloc( 1, sizeof( *This->dp2->dplspData.lpCB ) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!This->dp2->dplspData.lpCB)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -477,7 +477,7 @@ HRESULT DP_HandleMessage( IDirectPlayImpl *This, void *messageBody,
     case DPMSGCMD_ENUMSESSIONSREQUEST:
       /* Reply expected */
       NS_ReplyToEnumSessionsRequest( messageBody, lplpReply, lpdwMsgSize, This );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!*lplpReply) return DPERR_OUTOFMEMORY;
 #endif
       break;
@@ -505,7 +505,7 @@ HRESULT DP_HandleMessage( IDirectPlayImpl *This, void *messageBody,
       *lpdwMsgSize = This->dp2->spData.dwSPHeaderSize + sizeof( *lpReply );
 
       *lplpReply = calloc( 1, *lpdwMsgSize );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!*lplpReply)
       {
         *lpdwMsgSize = 0;
@@ -1655,7 +1655,7 @@ static HRESULT DP_IF_CreateGroup( IDirectPlayImpl *This, void *lpMsgHdr, DPID *l
     msg.dwCurrentPlayers = 0; /* FIXME: Incorrect? */
     msg.lpData           = lpData;
     msg.dwDataSize       = dwDataSize;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (lpGroupName)
       msg.dpnName = *lpGroupName;
     else
@@ -2918,7 +2918,7 @@ static void DP_KillEnumSessionThread( IDirectPlayImpl *This )
     /* Request that the thread kill itself nicely */
     SetEvent( This->dp2->hKillEnumSessionThreadEvent );
     CloseHandle( This->dp2->hKillEnumSessionThreadEvent );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WaitForSingleObject( This->dp2->hEnumSessionThread, INFINITE );
 #endif
 
@@ -2986,7 +2986,7 @@ static HRESULT DP_IF_EnumSessions( IDirectPlayImpl *This, DPSESSIONDESC2 *sdesc,
     if ( sdesc->dwSize != sizeof( DPSESSIONDESC2 ) )
         return DPERR_INVALIDPARAM;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ( flags & ~(DPENUMSESSIONS_AVAILABLE | DPENUMSESSIONS_ALL | DPENUMSESSIONS_ASYNC |
                    DPENUMSESSIONS_STOPASYNC | DPENUMSESSIONS_PASSWORDREQUIRED |
                    DPENUMSESSIONS_RETURNSTATUS) )
@@ -3039,11 +3039,11 @@ static HRESULT DP_IF_EnumSessions( IDirectPlayImpl *This, DPSESSIONDESC2 *sdesc,
 
     if ( flags & DPENUMSESSIONS_STOPASYNC )
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         BOOL running = This->dp2->hEnumSessionThread != INVALID_HANDLE_VALUE;
 #endif
         DP_KillEnumSessionThread( This );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ( running && enumsessioncb )
             enumsessioncb( NULL, &timeout, DPESC_TIMEDOUT, context );
 #endif
@@ -3124,7 +3124,7 @@ static HRESULT DP_IF_EnumSessions( IDirectPlayImpl *This, DPSESSIONDESC2 *sdesc,
     }
 
     data = calloc( 1, sizeof( *data ) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!data)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -5137,7 +5137,7 @@ static void DP_ReadConnections( const char *searchSubKey, DWORD dwFlags,
       continue;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ( connection->addressSize < DP_CONNECTION_ADDRESS_SIZE )
       connection->addressSize = DP_CONNECTION_ADDRESS_SIZE;
 #endif
@@ -5157,7 +5157,7 @@ static void DP_ReadConnections( const char *searchSubKey, DWORD dwFlags,
       continue;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *(DWORD *)((DPADDRESS *)connection->address + 1) = connection->addressSize;
 #endif
 
@@ -5930,7 +5930,7 @@ static HRESULT WINAPI IDirectPlay4Impl_SendEx( IDirectPlay4 *iface, DPID from, D
         return DPERR_INVALIDPLAYER;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ( !DP_FindPlayer( This, to ) && !DP_FindAnyGroup( This, to ) )
     {
         LeaveCriticalSection( &This->lock );

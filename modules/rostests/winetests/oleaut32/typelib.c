@@ -70,7 +70,7 @@
 #define ARCH "amd64"
 #elif defined __arm__
 #define ARCH "arm"
-#elif defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#elif defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
 #define ARCH "riscv64"
 #else
 #define ARCH "none"
@@ -1382,7 +1382,7 @@ static int WINAPI int_func( int a0, int a1, int a2, int a3, int a4 )
     ok( a1 == -1, "wrong arg1 %x\n", a1 );
 #ifdef __arm__  /* parameters are extended on arm */
     ok( a2 == 1234, "wrong arg2 %x\n", a2 );
-#elif defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#elif defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
     ok( a2 == 1234, "wrong arg2 %x\n", a2 );
 #else
     ok( a2 == (0x55550000 | 1234), "wrong arg2 %x\n", a2 );
@@ -1483,7 +1483,7 @@ static VARIANT WINAPI inst_func2(void *inst, VARIANT v1, VARIANT v2)
     V_I4(&ret) = 4321;
     return ret;
 }
-#elif defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#elif defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
 static VARIANT WINAPI inst_func2(void *inst, VARIANT v1, VARIANT v2)
 {
     VARIANT ret;

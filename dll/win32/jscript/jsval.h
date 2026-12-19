@@ -68,7 +68,7 @@ struct _jsval_t {
     } u;
 #else
     jsval_type_t type;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL currency;
 #endif
     union {
@@ -170,7 +170,7 @@ static inline jsval_t jsval_number(double n)
     }
 #else
     ret.type = JSV_NUMBER;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret.currency = FALSE;
 #endif
     ret.u.n = n;
@@ -178,7 +178,7 @@ static inline jsval_t jsval_number(double n)
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifdef JSVAL_DOUBLE_LAYOUT_PTR32
 /* A quiet NaN pattern no double reaches: jsval_number normalizes NaN to 0x7ff80000 */
 #define JSV_CURRENCY_TAG 0x7ffc0000
@@ -270,7 +270,7 @@ static inline IDispatch *get_object(jsval_t v)
 
 static inline double get_number(jsval_t v)
 {
-#if defined(__REACTOS__) && defined(JSVAL_DOUBLE_LAYOUT_PTR32)
+#if defined(__LIBERNT__) && defined(JSVAL_DOUBLE_LAYOUT_PTR32)
     if(is_currency(v))
         return (int)v.u.s.u.as_uintptr;
 #endif

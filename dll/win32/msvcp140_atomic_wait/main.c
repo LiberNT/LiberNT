@@ -24,7 +24,7 @@
 #include "wine/debug.h"
 #include "wine/list.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The CRT defines environ as a call; a parameter of this file has that name */
 #undef environ
 #endif
@@ -154,7 +154,7 @@ shared_mutex* __stdcall __std_acquire_shared_mutex_for_instance(void *ptr)
     }
 
     sme = malloc(sizeof(*sme));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!sme)
     {
         LeaveCriticalSection(&shared_mutex_cs);
@@ -234,7 +234,7 @@ struct tzdb_leap_second
     uint16_t reserved;
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void __stdcall __std_tzdb_delete_time_zones(struct tzdb_time_zones *z);
 #endif
 
@@ -248,7 +248,7 @@ struct tzdb_time_zones * __stdcall __std_tzdb_get_time_zones(void)
     FIXME("returning Windows time zone names.\n");
 
     z = calloc(1, sizeof(*z));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!z)
         return NULL;
 #endif
@@ -258,7 +258,7 @@ struct tzdb_time_zones * __stdcall __std_tzdb_get_time_zones(void)
     z->ver = ver;
     z->names = calloc(z->count, sizeof(*z->names));
     z->links = calloc(z->count, sizeof(*z->links));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!z->names || !z->links)
     {
         free(z->names);
@@ -273,7 +273,7 @@ struct tzdb_time_zones * __stdcall __std_tzdb_get_time_zones(void)
         if (EnumDynamicTimeZoneInformation(i, &tzd))
             break;
         z->names[i] = malloc(wcslen(tzd.StandardName) + 1);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!z->names[i])
         {
             z->count = i;
@@ -314,7 +314,7 @@ struct tzdb_current_zone * __stdcall __std_tzdb_get_current_zone(void)
     FIXME("returning Windows time zone name.\n");
 
     c = calloc(1, sizeof(*c));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!c)
         return NULL;
 #endif
@@ -326,7 +326,7 @@ struct tzdb_current_zone * __stdcall __std_tzdb_get_current_zone(void)
     }
 
     c->name = malloc(wcslen(tzd.StandardName) + 1);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!c->name)
     {
         free(c);

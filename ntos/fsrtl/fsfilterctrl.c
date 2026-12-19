@@ -42,8 +42,8 @@ typedef struct _FSRTL_FILTER_STACK
     ULONG DeviceCount;
     ULONG FrameCount;
     PVOID Allocation;
-    PDEVICE_OBJECT InlineDevices[FSRTL_FILTER_INLINE_DEVICES];
-    FSRTL_FILTER_FRAME InlineFrames[FSRTL_FILTER_INLINE_DEVICES];
+    PDEVICE_OBJECT InlineDevices[FSRTL_FILTER_INLINE_DEVICES + 1];
+    FSRTL_FILTER_FRAME InlineFrames[FSRTL_FILTER_INLINE_DEVICES + 1];
 } FSRTL_FILTER_STACK, *PFSRTL_FILTER_STACK;
 
 /* PRIVATE FUNCTIONS **********************************************************/
@@ -227,6 +227,7 @@ FsFilterAllocateCompletionStack(
     PDEVICE_OBJECT Base = IoGetBaseFileSystemDeviceObject(FileObject);
     PDEVICE_OBJECT Device = IoGetRelatedDeviceObject(FileObject);
     ULONG Depth = FsFilterStackDepth(Device, Base);
+    BOOLEAN Truncated = FALSE;
     ULONG Index = 0;
 
     Stack->Allocation = NULL;
@@ -253,8 +254,9 @@ FsFilterAllocateCompletionStack(
         }
         else
         {
-            /* FIXME: with the pool empty only the lowest filters are told, because the device stack does not fit the inline room */
+            /* FIXME: with the pool empty the filters below the inline room are not told */
             Depth = FSRTL_FILTER_INLINE_DEVICES;
+            Truncated = TRUE;
         }
     }
 
@@ -267,6 +269,7 @@ FsFilterAllocateCompletionStack(
         Device = IoGetDevObjExtension(Device)->AttachedTo;
     }
 
+    if (Truncated && (Base != NULL)) Stack->Devices[Index++] = Base;
     Stack->DeviceCount = Index;
 }
 
@@ -306,13 +309,15 @@ FsFilterPerformCallbacks(
         Data->DeviceObject = Stack->Devices[Index];
         Status = Pre(Data, &Context);
 
-        if (!NT_SUCCESS(Status)) return Status;
+        if (Status != STATUS_SUCCESS) return Status;
 
         Stack->Frames[Stack->FrameCount].DeviceObject = Stack->Devices[Index];
         Stack->Frames[Stack->FrameCount].Completion =
             FsFilterPostCallback(Callbacks, Data->Operation);
         Stack->Frames[Stack->FrameCount].CompletionContext = Context;
         Stack->FrameCount++;
+
+        if (Stack->Devices[Index] == Stack->Base) return STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY;
     }
 
     return STATUS_SUCCESS;
@@ -378,8 +383,6 @@ FsRtlpAcquireForSection(
     Header = FsRtlpHeaderOf(FileObject);
     if (Header == NULL) return STATUS_INVALID_DEVICE_REQUEST;
 
-    FsRtlEnterFileSystem();
-
     if (Header->Resource != NULL)
     {
         ExAcquireResourceExclusiveLite(Header->Resource, TRUE);
@@ -407,8 +410,6 @@ FsRtlpReleaseForSection(
     if (Header == NULL) return;
 
     if (Header->Resource != NULL) ExReleaseResourceLite(Header->Resource);
-
-    FsRtlExitFileSystem();
 }
 
 static
@@ -544,16 +545,22 @@ FsRtlAcquireFileExclusiveCommon(
         PageProtection;
     /* TODO: AllocationAttributes and Flags are not supplied by the section creator; filters see zero */
 
+    FsRtlEnterFileSystem();
     Status = FsFilterPerformCallbacks(&Data, &Stack);
 
-    if (NT_SUCCESS(Status))
+    if (Status == STATUS_SUCCESS)
     {
         Status = FsRtlpAcquireForSection(FileObject,
                                          Stack.Base);
     }
+    else if (Status == STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY)
+    {
+        Status = STATUS_SUCCESS;
+    }
 
     FsFilterPerformCompletionCallbacks(&Data, &Stack, Status);
     FsFilterFreeCompletionStack(&Stack);
+    if (!NT_SUCCESS(Status)) FsRtlExitFileSystem();
 
     return Status;
 }
@@ -644,12 +651,15 @@ FsRtlReleaseFile(
     Data.Operation = FS_FILTER_RELEASE_FOR_SECTION_SYNCHRONIZATION;
     Data.FileObject = FileObject;
 
-    FsFilterPerformCallbacks(&Data, &Stack);
-
-    FsRtlpReleaseForSection(FileObject, Stack.Base);
+    if (FsFilterPerformCallbacks(&Data, &Stack) !=
+        STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY)
+    {
+        FsRtlpReleaseForSection(FileObject, Stack.Base);
+    }
 
     FsFilterPerformCompletionCallbacks(&Data, &Stack, STATUS_SUCCESS);
     FsFilterFreeCompletionStack(&Stack);
+    FsRtlExitFileSystem();
 }
 
 NTSTATUS
@@ -677,12 +687,16 @@ FsRtlAcquireFileForModWriteEx(
 
     Status = FsFilterPerformCallbacks(&Data, &Stack);
 
-    if (NT_SUCCESS(Status))
+    if (Status == STATUS_SUCCESS)
     {
         Status = FsRtlpAcquireForModWrite(FileObject,
                                           Stack.Base,
                                           EndingOffset,
                                           ResourceToRelease);
+    }
+    else if (Status == STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY)
+    {
+        Status = STATUS_SUCCESS;
     }
 
     FsFilterPerformCompletionCallbacks(&Data, &Stack, Status);
@@ -709,9 +723,11 @@ FsRtlReleaseFileForModWrite(
     Data.Parameters.ReleaseForModifiedPageWriter.ResourceToRelease =
         ResourceToRelease;
 
-    FsFilterPerformCallbacks(&Data, &Stack);
-
-    FsRtlpReleaseForModWrite(FileObject, Stack.Base, ResourceToRelease);
+    if (FsFilterPerformCallbacks(&Data, &Stack) !=
+        STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY)
+    {
+        FsRtlpReleaseForModWrite(FileObject, Stack.Base, ResourceToRelease);
+    }
 
     FsFilterPerformCompletionCallbacks(&Data, &Stack, STATUS_SUCCESS);
     FsFilterFreeCompletionStack(&Stack);
@@ -735,9 +751,13 @@ FsRtlAcquireFileForCcFlushEx(
 
     Status = FsFilterPerformCallbacks(&Data, &Stack);
 
-    if (NT_SUCCESS(Status))
+    if (Status == STATUS_SUCCESS)
     {
         Status = FsRtlpAcquireForCcFlush(FileObject, Stack.Base);
+    }
+    else if (Status == STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY)
+    {
+        Status = STATUS_SUCCESS;
     }
 
     FsFilterPerformCompletionCallbacks(&Data, &Stack, Status);
@@ -769,9 +789,11 @@ FsRtlReleaseFileForCcFlush(
     Data.Operation = FS_FILTER_RELEASE_FOR_CC_FLUSH;
     Data.FileObject = FileObject;
 
-    FsFilterPerformCallbacks(&Data, &Stack);
-
-    FsRtlpReleaseForCcFlush(FileObject, Stack.Base);
+    if (FsFilterPerformCallbacks(&Data, &Stack) !=
+        STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY)
+    {
+        FsRtlpReleaseForCcFlush(FileObject, Stack.Base);
+    }
 
     FsFilterPerformCompletionCallbacks(&Data, &Stack, STATUS_SUCCESS);
     FsFilterFreeCompletionStack(&Stack);

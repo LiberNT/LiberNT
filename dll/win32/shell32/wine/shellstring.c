@@ -1,4 +1,4 @@
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*
  * Copyright 2000 Juergen Schmied
  *
@@ -205,7 +205,7 @@ DWORD WINAPI CheckEscapesW(
 	}
 	return size;
 }
-#else /* __REACTOS__ */
+#else /* __LIBERNT__ */
 /*
  * Copyright 2000 Juergen Schmied
  *
@@ -476,4 +476,4 @@ VOID WINAPI CheckEscapesW(
 	  string[quoted] = UNICODE_NULL;
 	}
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

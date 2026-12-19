@@ -118,7 +118,7 @@ IntCallLowLevelEvent( PEVENTHOOK pEH,
    Msg.lParam = POSTEVENT_NWE;
    Msg.time = 0;
 
-   MsqPostMessage(pEH->head.pti, &Msg, FALSE, QS_EVENT, POSTEVENT_NWE, (LONG_PTR)pEP);
+   MsqPostMessage(pEH->head.pti, &Msg, FALSE, QS_EVENT | QS_SENDMESSAGE, POSTEVENT_NWE, (LONG_PTR)pEP);
    return 0;
 }
 
@@ -261,21 +261,18 @@ NtUserNotifyWinEvent(
    UserEnterExclusive();
 
    /* Validate input */
-   if (hWnd && (hWnd != INVALID_HANDLE_VALUE))
+   Window = UserGetWindowObject(hWnd);
+   if (!Window)
    {
-     Window = UserGetWindowObject(hWnd);
-     if (!Window)
-     {
-       UserLeave();
-       return;
-     }
+     UserLeave();
+     return;
    }
 
    if (gpsi->dwInstalledEventHooks & GetMaskFromEvent(Event))
    {
-      if (Window) UserRefObjectCo(Window, &Ref);
+      UserRefObjectCo(Window, &Ref);
       IntNotifyWinEvent( Event, Window, idObject, idChild, WEF_SETBYWNDPTI);
-      if (Window) UserDerefObjectCo(Window);
+      UserDerefObjectCo(Window);
    }
    UserLeave();
 }

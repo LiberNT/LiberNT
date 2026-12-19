@@ -9,7 +9,7 @@ tracked directly in the ReactOS repository.
 That commit was upstream `master` when the snapshot was imported.
 ReactOS adds adjacent `CMakeLists.txt` files that compile those synchronized
 sources in place and headers below `reactos-compat/`. Necessary source-level
-ABI adaptations must preserve the native path and use `__REACTOS__` guards.
+ABI adaptations must preserve the native path and use `__LIBERNT__` guards.
 
 Select `Target platform -> Raspberry Pi 3` in `menuconfig` or configure with
 `-DLNTCONFIG_PROFILE=rpi3`. The profile enables the common Pi boot payload,
@@ -24,8 +24,8 @@ in `sdk/lib/drivers/wdf/cx` and are loaded on demand by `wdfldr` through the
 ## Sync policy
 
 - Keep synchronized source edits minimal. Put ReactOS-only additions below
-  `#ifdef __REACTOS__` and retain replaced native code below
-  `#ifndef __REACTOS__`.
+  `#ifdef __LIBERNT__` and retain replaced native code below
+  `#ifndef __LIBERNT__`.
 - Update the directly tracked snapshot from a reviewed upstream commit and
   record that commit in `media/doc/3rd Party Files.txt`. Review a snapshot
   update separately from the ReactOS compatibility delta.

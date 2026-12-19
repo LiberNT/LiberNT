@@ -7,7 +7,7 @@
 
 #include "fc.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <conutils.h>
 #else
 #include "conutils_noros.h"
@@ -650,7 +650,7 @@ int wmain(int argc, WCHAR **argv)
     return WildcardFileCompare(&fc);
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 int main(int argc, char **argv)
 {
     INT my_argc;

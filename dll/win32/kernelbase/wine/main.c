@@ -40,7 +40,7 @@ BOOL is_wow64 = FALSE;
 /***********************************************************************
  *           DllMain
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, LPVOID reserved )
 {
     if (reason == DLL_PROCESS_ATTACH)
@@ -54,7 +54,7 @@ BOOL WINAPI DllMain( HINSTANCE hinst, DWORD reason, LPVOID reserved )
     }
     return TRUE;
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 
 /***********************************************************************

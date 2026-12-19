@@ -19,7 +19,7 @@
 
 #include <stdarg.h>
 #include <math.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <assert.h>
 #endif
 
@@ -96,7 +96,7 @@ typedef struct FormatConverter {
     WICBitmapDitherType dither;
     double alpha_threshold;
     IWICPalette *palette;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL generic;
 #endif
     CRITICAL_SECTION lock; /* must be held when initialized */
@@ -2694,7 +2694,7 @@ static HRESULT copypixels_to_128bppRGBFloat(struct FormatConverter *This, const 
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static UINT generic_format_bpp(enum pixelformat format)
 {
     switch (format)
@@ -3227,7 +3227,7 @@ static HRESULT copypixels_generic(struct FormatConverter *This, const WICRect *p
     free(src_data);
     return hr;
 }
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 static const struct pixelformatinfo supported_formats[] = {
     {format_1bppIndexed, &GUID_WICPixelFormat1bppIndexed, copypixels_to_1bppIndexed, TRUE},
@@ -3416,7 +3416,7 @@ static HRESULT WINAPI FormatConverter_CopyPixels(IWICFormatConverter *iface,
             prc = &rc;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (This->generic)
             return copypixels_generic(This, prc, cbStride, cbBufferSize, pbBuffer);
 #endif
@@ -3479,7 +3479,7 @@ static HRESULT WINAPI FormatConverter_Initialize(IWICFormatConverter *iface,
             break;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (res == S_OK && palette && dstinfo->is_indexed_format)
         {
             UINT count = 0;
@@ -3518,7 +3518,7 @@ static HRESULT WINAPI FormatConverter_Initialize(IWICFormatConverter *iface,
         goto end;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->generic = FALSE;
     if (!conversion_refused(srcinfo->format, dstinfo->format) &&
         (!dstinfo->copy_function ||
@@ -3580,7 +3580,7 @@ static HRESULT WINAPI FormatConverter_CanConvert(IWICFormatConverter *iface,
         return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (conversion_refused(srcinfo->format, dstinfo->format))
     {
         *pfCanConvert = FALSE;
@@ -3639,7 +3639,7 @@ HRESULT FormatConverter_CreateInstance(REFIID iid, void** ppv)
     This->ref = 1;
     This->source = NULL;
     This->palette = NULL;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->generic = FALSE;
 #endif
     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);

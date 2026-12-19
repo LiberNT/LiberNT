@@ -1551,6 +1551,7 @@ struct hlsl_ir_node *hlsl_fold_constant_exprs(struct hlsl_ctx *ctx,
             success = fold_rcp(ctx, &res, instr->data_type, arg1, &instr->loc);
             break;
 
+        case HLSL_OP1_NONUNIFORM:
         case HLSL_OP1_REINTERPRET:
             success = fold_reinterpret(ctx, &res, instr->data_type, arg1);
             break;

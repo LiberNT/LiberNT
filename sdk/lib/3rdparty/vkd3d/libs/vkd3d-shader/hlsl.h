@@ -576,6 +576,7 @@ struct hlsl_ir_var
     uint32_t is_synthetic : 1;
     uint32_t is_tgsm : 1;
     uint32_t has_explicit_bind_point : 1;
+    uint32_t is_unbounded : 1;
 };
 
 /* This struct is used to represent assignments in state block entries:
@@ -782,6 +783,7 @@ enum hlsl_ir_expr_op
     HLSL_OP1_LOGIC_NOT,
     HLSL_OP1_NOISE,
     HLSL_OP1_NEG,
+    HLSL_OP1_NONUNIFORM,
     HLSL_OP1_RCP,
     HLSL_OP1_REINTERPRET,
     HLSL_OP1_ROUND,
@@ -1296,6 +1298,7 @@ struct hlsl_ctx
     bool child_effect;
     bool include_empty_buffers;
     bool warn_implicit_truncation;
+    bool unbounded_descriptor_arrays;
 };
 
 static inline bool hlsl_version_ge(const struct hlsl_ctx *ctx, unsigned int major, unsigned int minor)
@@ -1937,6 +1940,7 @@ struct extern_resource
 
     enum hlsl_regset regset;
     unsigned int id, space, index, bind_count;
+    bool unbounded;
     bool uav_counter;
 
     struct vkd3d_shader_location loc;

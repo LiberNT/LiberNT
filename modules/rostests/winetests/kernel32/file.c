@@ -20,7 +20,7 @@
  *
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "precomp.h"
 #endif
 
@@ -41,7 +41,7 @@
 #include "fileapi.h"
 #include "native_machine.h"
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #undef DeleteFile  /* needed for FILE_DISPOSITION_INFO */
 #endif
 
@@ -1249,7 +1249,7 @@ static void test_CopyFileEx(void)
     ok(ret, "DeleteFileA failed with error %ld\n", GetLastError());
     ret = DeleteFileA(dest);
     ok(!ret, "DeleteFileA unexpectedly succeeded\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Cover ReactOS bug in CORE-10271:
      * BasepCopyFileExW was handling any set flags as COPY_FILE_FAIL_IF_EXISTS.
      * This affected CopyFileEx, PrivCopyFileEx, and MoveFileWithProgress */
@@ -3092,7 +3092,7 @@ static void test_FindFirstFile_wildcards(void)
     WIN32_FIND_DATAA find_data;
     HANDLE handle;
     int i;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char fs_name[16] = "";
     BOOL is_fat;
 #endif
@@ -3201,7 +3201,7 @@ static void test_FindFirstFile_wildcards(void)
     SetCurrentDirectoryA("test-dir");
     for (i = 0; i < ARRAY_SIZE(files); ++i)
         _lclose(_lcreat(files[i], 0));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetVolumeInformationA(NULL, NULL, 0, NULL, NULL, NULL, fs_name, sizeof(fs_name));
     is_fat = !strncmp(fs_name, "FAT", 3);
 #endif
@@ -3214,7 +3214,7 @@ static void test_FindFirstFile_wildcards(void)
 
         strcpy(missing, tests[i].result);
         correct[0] = incorrect[0] = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (is_fat && (tests[i].pattern[0] == '?' || tests[i].pattern[0] == '>') &&
             strspn(tests[i].pattern + 1, ". ") == strlen(tests[i].pattern + 1))
         {
@@ -5937,7 +5937,7 @@ static void test_file_readonly_access(void)
 
 static void test_find_file_stream(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR path[MAX_PATH];
 #else
     WCHAR path[] = {'C',':','\\','w','i','n','d','o','w','s',0};
@@ -5952,7 +5952,7 @@ static void test_find_file_stream(void)
         return;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetWindowsDirectoryW(path, ARRAY_SIZE(path));
 #endif
     SetLastError(0xdeadbeef);
@@ -6034,7 +6034,7 @@ static void test_hard_link(void)
 
     status = NtQueryInformationFile( file, &io, name_buffer, sizeof(name_buffer), FileNameInformation );
     ok(!status, "got status %#lx\n", status);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!status)
 #endif
     ok(!wcsncmp(name_info->FileName + (name_info->FileNameLength / sizeof(WCHAR)) - wcslen(L"\\winetest_file3"),
@@ -6383,7 +6383,7 @@ static void test_eof(void)
     ok(ret, "failed to delete %s, error %lu\n", debugstr_a(filename), GetLastError());
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL file_test_selected(const char *selection, const char *name)
 {
     const char *end;
@@ -6488,7 +6488,7 @@ START_TEST(file)
 {
     char temp_path[MAX_PATH];
     DWORD ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const char *selection = getenv("ROS_FILE_TESTS");
 
     if (!validate_file_tests(selection)) return;
@@ -6503,7 +6503,7 @@ START_TEST(file)
     ret = DeleteFileA(filename);
     ok(ret != 0, "DeleteFile error %lu\n", GetLastError());
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define run_file_test(func, ...) do { \
     if (file_test_selected(selection, #func)) { \
         trace("Running %s...\n", #func); \

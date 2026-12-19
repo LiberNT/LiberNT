@@ -711,6 +711,7 @@ UfxDeliverNotifications(
     USBFN_NOTIFICATION Notification;
     PUFX_PDO_CONTEXT Pdo;
     WDFREQUEST Request;
+    NTSTATUS Status;
     PVOID Buffer;
     KIRQL Irql;
 
@@ -732,6 +733,14 @@ UfxDeliverNotifications(
             return;
 
         KeAcquireSpinLock(&Context->Lock, &Irql);
+        if (Interface->NotificationCount == 0)
+        {
+            KeReleaseSpinLock(&Context->Lock, Irql);
+            Status = WdfRequestRequeue(Request);
+            if (!NT_SUCCESS(Status))
+                WdfRequestComplete(Request, Status);
+            return;
+        }
         Notification = Interface->Notifications[Interface->NotificationHead];
         Interface->NotificationHead = (Interface->NotificationHead + 1) % UFX_MAX_NOTIFICATIONS;
         Interface->NotificationCount--;
@@ -1218,6 +1227,7 @@ UfxRemoveChildren(
 {
     WDFDEVICE Pdo;
     ULONG Index;
+    KIRQL Irql;
 
     for (Index = 0; Index < Context->InterfaceCount; Index++)
     {
@@ -1226,7 +1236,9 @@ UfxRemoveChildren(
             continue;
 
         Context->Interfaces[Index].Pdo = NULL;
+        KeAcquireSpinLock(&Context->Lock, &Irql);
         Context->Interfaces[Index].NotificationCount = 0;
+        KeReleaseSpinLock(&Context->Lock, Irql);
         if (!NT_SUCCESS(WdfPdoMarkMissing(Pdo)))
             Context->Interfaces[Index].Pdo = Pdo;
     }

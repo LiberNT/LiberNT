@@ -76,6 +76,7 @@ public:
 
     void Update(HWND hwnd);
     void SetDpi(UINT dpi);
+    void SetFontQuality(BYTE quality) { m_FontQuality = quality; }
     void SetFollowSystemColors(BOOL follow) { m_FollowSystem = follow; }
     void SetDarkPreference(int preference) { m_DarkPreference = preference; }
     BOOL UpdateMaterial(HWND hwnd);
@@ -122,6 +123,7 @@ private:
     BOOL m_CaptionGlass;
     COLORREF m_MaterialKey;
     UINT m_Dpi;
+    BYTE m_FontQuality = CLEARTYPE_QUALITY;
     Palette m_Colors;
     HFONT m_Fonts[(int)TextStyle::Count];
 };
@@ -142,7 +144,7 @@ public:
     void Line(int x1, int y1, int x2, int y2, COLORREF color);
     void Text(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
     void GlassText(LPCWSTR text, const RECT &rc, HFONT font, COLORREF color, UINT format);
-    void GlassFill(const RECT &rc, float radius, COLORREF color, BYTE opacity);
+    void GlassFill(const RECT &rc, float radius, COLORREF color, BYTE opacity, float border = 0.0f);
     void GlassIcon(HIMAGELIST list, int index, int x, int y);
     SIZE MeasureText(LPCWSTR text, HFONT font);
     void Icon(LPCWSTR name, const RECT &rc, COLORREF color);
@@ -167,16 +169,8 @@ private:
     ULONG *m_Bits;
     int m_Width;
     int m_Height;
-    Gdiplus::Bitmap *m_Surface;
+    bool m_Transparent;
     Gdiplus::Graphics *m_Graphics;
-    struct GlassFillOp
-    {
-        RECT Rc;
-        float Radius;
-        COLORREF Color;
-        BYTE Opacity;
-    };
-
     GlassTextOp m_GlassText[8];
     UINT m_GlassTextCount;
     struct GlassIconOp
@@ -187,8 +181,6 @@ private:
         int Y;
     };
 
-    GlassFillOp m_GlassFill[4];
-    UINT m_GlassFillCount;
     GlassIconOp m_GlassIcon[4];
     UINT m_GlassIconCount;
 };

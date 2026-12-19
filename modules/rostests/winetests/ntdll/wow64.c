@@ -31,7 +31,7 @@
 #include "ddk/wdm.h"
 #include "wine/test.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifndef NT_SUCCESS
 #define NT_SUCCESS(Status) (((NTSTATUS)(Status)) >= 0)
 #endif
@@ -93,7 +93,7 @@ static USHORT native_machine = IMAGE_FILE_MACHINE_ARMNT;
 #elif defined __aarch64__
 static USHORT current_machine = IMAGE_FILE_MACHINE_ARM64;
 static USHORT native_machine = IMAGE_FILE_MACHINE_ARM64;
-#elif defined(__REACTOS__) && defined(__riscv)
+#elif defined(__LIBERNT__) && defined(__riscv)
 static USHORT current_machine = IMAGE_FILE_MACHINE_RISCV64;
 static USHORT native_machine = IMAGE_FILE_MACHINE_RISCV64;
 #else
@@ -111,18 +111,18 @@ struct arm64ec_shared_info
     ULONGLONG unknown;
 };
 
-#if !defined(__REACTOS__) || (DLL_EXPORT_VERSION >= 0x600)
+#if !defined(__LIBERNT__) || (DLL_EXPORT_VERSION >= 0x600)
 static BOOL is_machine_32bit( USHORT machine )
 {
     return machine == IMAGE_FILE_MACHINE_I386 || machine == IMAGE_FILE_MACHINE_ARMNT;
 }
-#endif // !defined(__REACTOS__) || (DLL_EXPORT_VERSION >= 0x600)
+#endif // !defined(__LIBERNT__) || (DLL_EXPORT_VERSION >= 0x600)
 
 static BOOL get_windows_path(char path[MAX_PATH], const char *suffix)
 {
     SIZE_T root_len, suffix_len;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* ReactOS: the configured Windows directory is not necessarily on C:. */
     root_len = GetWindowsDirectoryA(path, MAX_PATH);
     if (!root_len || root_len >= MAX_PATH)
@@ -225,7 +225,7 @@ static void init(void)
         case PROCESSOR_ARCHITECTURE_AMD64:
             native_machine = IMAGE_FILE_MACHINE_AMD64;
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case PROCESSOR_ARCHITECTURE_RISCV64:
             native_machine = IMAGE_FILE_MACHINE_RISCV64;
             break;
@@ -241,7 +241,7 @@ static void init(void)
 #endif
 }
 
-#if !defined (__REACTOS__) || (DLL_EXPORT_VERSION >= 0x600)
+#if !defined (__LIBERNT__) || (DLL_EXPORT_VERSION >= 0x600)
 static BOOL create_process_machine( char *cmdline, DWORD flags, USHORT machine, PROCESS_INFORMATION *pi )
 {
     struct _PROC_THREAD_ATTRIBUTE_LIST *list;
@@ -324,7 +324,7 @@ static void test_process_architecture( SYSTEM_INFORMATION_CLASS class, HANDLE pr
         USHORT current = 0xdead, native = 0xbeef;
         status = pRtlWow64GetProcessMachines( process, &current, &native );
         ok( !status, "failed %lx\n", status );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((expect_machine != IMAGE_FILE_MACHINE_I386 &&
              expect_machine != IMAGE_FILE_MACHINE_ARMNT) ||
             expect_machine == expect_native)
@@ -514,7 +514,7 @@ static void test_query_architectures(SYSTEM_INFORMATION_CLASS class)
         }
     }
 }
-#endif // !defined (__REACTOS__) || (DLL_EXPORT_VERSION >= 0x600)
+#endif // !defined (__LIBERNT__) || (DLL_EXPORT_VERSION >= 0x600)
 
 static void push_onto_free_list( CROSS_PROCESS_WORK_HDR *list, CROSS_PROCESS_WORK_ENTRY *entry )
 {
@@ -676,7 +676,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
 
     addr = VirtualAllocEx( process, NULL, 0x1234, MEM_COMMIT, PAGE_READWRITE );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -691,7 +691,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
 
     VirtualProtectEx( process, (char *)addr + 0x333, 17, PAGE_READONLY, &old_prot );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -707,7 +707,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
 
     VirtualFreeEx( process, addr, 0, MEM_RELEASE );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -726,7 +726,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
     ok( status == STATUS_CONFLICTING_ADDRESSES || status == STATUS_INVALID_PARAMETER,
         "NtAllocateVirtualMemory failed %lx\n", status );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -744,7 +744,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
     status = NtAllocateVirtualMemory( process, &addr, 0, &size, 0, PAGE_EXECUTE_READ );
     ok( status == STATUS_INVALID_PARAMETER, "NtAllocateVirtualMemory failed %lx\n", status );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -762,7 +762,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
     status = NtAllocateVirtualMemory( process, &addr, 0, &size, MEM_RESERVE, PAGE_EXECUTE_READWRITE );
     ok( !status, "NtAllocateVirtualMemory failed %lx\n", status );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -779,7 +779,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
     status = NtAllocateVirtualMemory( process, &addr, 0, &size, MEM_COMMIT, PAGE_READWRITE );
     ok( !status, "NtAllocateVirtualMemory failed %lx\n", status );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -797,7 +797,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
     status = NtProtectVirtualMemory( process, &addr2, &size, PAGE_EXECUTE_READWRITE, &old_prot );
     ok( !status, "NtProtectVirtualMemory failed %lx\n", status );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -816,7 +816,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
     ok( status == STATUS_INVALID_PARAMETER_4 || status == STATUS_INVALID_PAGE_PROTECTION,
         "NtProtectVirtualMemory failed %lx\n", status );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -841,7 +841,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
     status = NtFreeVirtualMemory( process, &addr2, &size, MEM_DECOMMIT );
     ok( !status, "NtFreeVirtualMemory failed %lx\n", status );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -858,7 +858,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
     status = NtFreeVirtualMemory( process, &addr, &size, MEM_RELEASE );
     ok( !status, "NtFreeVirtualMemory failed %lx\n", status );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -877,7 +877,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
     ok( status == STATUS_MEMORY_NOT_ALLOCATED || status == STATUS_INVALID_PARAMETER,
         "NtFreeVirtualMemory failed %lx\n", status );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -910,7 +910,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
 
     NtFlushInstructionCache( process, addr, 0x1234 );
     entry = pop_from_work_list( &list->work_list );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (current_machine != native_machine)
 #else
     if (current_machine != IMAGE_FILE_MACHINE_ARM64)
@@ -925,7 +925,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
     entry = pop_from_work_list( &list->work_list );
     entry = expect_cross_work_entry( list, entry, CrossProcessPreVirtualProtect,
                                      (char *)addr + 0x1000, 0x2000, 0x60000000 | PAGE_EXECUTE_WRITECOPY,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                                      (current_machine != native_machine) ? 0 : 0xcccccccc,
 #else
                                      (current_machine != IMAGE_FILE_MACHINE_ARM64) ? 0 : 0xcccccccc,
@@ -939,7 +939,7 @@ static void test_cross_process_notifications( HANDLE process, ULONG_PTR section,
                                      0xcccccccc, 0xcccccccc, 0xcccccccc, 0xcccccccc );
     entry = expect_cross_work_entry( list, entry, CrossProcessPreVirtualProtect,
                                      (char *)addr + 0x1000, 0x2000, 0x60000000 | PAGE_EXECUTE_READ,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                                      (current_machine != native_machine) ? 0 : 0xcccccccc,
 #else
                                      (current_machine != IMAGE_FILE_MACHINE_ARM64) ? 0 : 0xcccccccc,
@@ -1006,7 +1006,7 @@ static void test_wow64_shared_info( HANDLE process )
         trace( "no WOW64INFO section handle\n" );
 }
 
-#if !defined (__REACTOS__) || (DLL_EXPORT_VERSION >= 0x600)
+#if !defined (__LIBERNT__) || (DLL_EXPORT_VERSION >= 0x600)
 static void test_amd64_shared_info( HANDLE process )
 {
     ULONG i, peb_data[0x200], buffer[16];
@@ -1044,7 +1044,7 @@ static void test_amd64_shared_info( HANDLE process )
     else
         trace( "no shared info section handle\n" );
 }
-#endif // !defined (__REACTOS__) || (DLL_EXPORT_VERSION >= 0x600)
+#endif // !defined (__LIBERNT__) || (DLL_EXPORT_VERSION >= 0x600)
 
 static void test_peb_teb(void)
 {
@@ -1181,7 +1181,7 @@ static void test_peb_teb(void)
         CloseHandle( pi.hThread );
     }
 
-#if !defined (__REACTOS__) || (DLL_EXPORT_VERSION >= 0x600)
+#if !defined (__LIBERNT__) || (DLL_EXPORT_VERSION >= 0x600)
     if (is_win64 && native_machine == IMAGE_FILE_MACHINE_ARM64 &&
         create_process_machine( (char *)"C:\\windows\\system32\\regsvr32.exe /?", CREATE_SUSPENDED,
                                 IMAGE_FILE_MACHINE_AMD64, &pi ))
@@ -1540,7 +1540,7 @@ static void test_image_mappings(void)
             "NtMapViewOfSection returned %08lx\n", status );
         NtUnmapViewOfSection( process, ptr );
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (current_machine == IMAGE_FILE_MACHINE_ARM64 || current_machine == IMAGE_FILE_MACHINE_RISCV64)
 #else
     else if (current_machine == IMAGE_FILE_MACHINE_ARM64)
@@ -3591,7 +3591,7 @@ static void test_arm64ec(void)
 START_TEST(wow64)
 {
     init();
-#if !defined (__REACTOS__) || (DLL_EXPORT_VERSION >= 0x600)
+#if !defined (__LIBERNT__) || (DLL_EXPORT_VERSION >= 0x600)
     test_query_architectures(SystemSupportedProcessorArchitectures);
     test_query_architectures(SystemSupportedProcessorArchitectures2);
 #endif

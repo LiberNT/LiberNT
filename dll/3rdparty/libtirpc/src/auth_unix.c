@@ -376,7 +376,7 @@ marshal_new_auth(auth)
 }
 
 static bool_t
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 authunix_wrap(AUTH *auth, XDR *xdrs, xdrproc_t func, caddr_t args, u_int seq)
 #else
 authunix_wrap(AUTH *auth, XDR *xdrs, xdrproc_t func, caddr_t args)
@@ -384,7 +384,7 @@ authunix_wrap(AUTH *auth, XDR *xdrs, xdrproc_t func, caddr_t args)
 {
     return ((*func)(xdrs, args));
 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static bool_t
 authunix_unwrap(AUTH *auth, XDR *xdrs, xdrproc_t func, caddr_t args, u_int seq)
 {
@@ -408,7 +408,7 @@ authunix_ops()
 		ops.ah_refresh = authunix_refresh;
 		ops.ah_destroy = authunix_destroy;
 		ops.ah_wrap = authunix_wrap;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 		ops.ah_unwrap = authunix_wrap;
 #else
 		ops.ah_unwrap = authunix_unwrap;

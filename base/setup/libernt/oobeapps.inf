@@ -8,7 +8,7 @@ ICU.amd64
 ICU.x86
 VCRedist.x64
 VCRedist.x86
-NETFramework.x64
+WineMono.x86
 Chrome.x64
 Firefox.x64
 Steam.x64
@@ -22,6 +22,7 @@ ICU.x86
 VCRedist.arm64
 VCRedist.x64
 VCRedist.x86
+WineMono.arm64
 Chrome.arm64
 Firefox.arm64
 GJI.x64
@@ -31,6 +32,7 @@ GJI.x64
 [Apps.x86]
 ICU.x86
 VCRedist.x86
+WineMono.x86
 Chrome.x86
 Firefox.x86
 
@@ -56,17 +58,27 @@ Arguments = "/install /quiet /norestart"
 Signer = "Microsoft Corporation"
 DetectRegistry = "SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x86", "Installed"
 
-[NETFramework.x64]
-Name = "Microsoft .NET Framework 4.8 (requires a Windows license)"
-Url = "https://download.microsoft.com/download/f/3/a/f3a6af84-da23-40a5-8d1c-49cc10c8e76f/NDP48-x86-x64-AllOS-ENU.exe"
-File = "NDP48-x86-x64-AllOS-ENU.exe"
+[WineMono.x86]
+Name = "Wine Mono 11.3.0 for .NET Framework programs"
+Url = "https://dl.winehq.org/wine/wine-mono/11.3.0/wine-mono-11.3.0-x86.msi"
+File = "wine-mono-11.3.0-x86.msi"
 Type = "msi"
-Extract = "/q /x:"
-Package = "netfx_Full_x64.msi"
-Preselected = no
-Space = 3300
-Sha256 = "0a3a390c47e639d0f7fc65b21195fee6b7f65b066f80f70c60fab191d14b7e40"
-DetectRegistry = "SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full", "Release"
+Space = 420
+Sha256 = "df2dfc1665c2511882e7cabd56eafd0c0a3d94e5a7e86f969277f6c189d418d3"
+Detect = "%10%\mono\mono-2.0\lib\mono\4.5\mscorlib.dll"
+ReplacedBy = NETFramework.x64
+
+[WineMono.arm64]
+Name = "Wine Mono 11.3.0 for .NET Framework programs (ARM64)"
+Url = "https://dl.winehq.org/wine/wine-mono/11.3.0/wine-mono-11.3.0-arm64.msi"
+File = "wine-mono-11.3.0-arm64.msi"
+Type = "msi"
+Space = 450
+Sha256 = "b0c47d374efaf22cbff76cb10488ac2d1627b067e085aef7acec573884120e0f"
+Detect = "%10%\mono\mono-2.0\lib\mono\4.5\mscorlib.dll"
+
+[NETFramework.x64]
+Detect = "%10%\Microsoft.NET\Framework64\v4.0.30319\clr.dll", "%10%\Microsoft.NET\Framework64\v4.0.30319\mscoreei.dll"
 
 [FFmpeg.amd64]
 Name = "FFmpeg codecs for H.264 and AAC (x64)"

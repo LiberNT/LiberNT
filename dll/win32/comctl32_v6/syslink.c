@@ -44,7 +44,7 @@ typedef struct
 } DOC_TEXTBLOCK, *PDOC_TEXTBLOCK;
 
 #define LIF_FLAGSMASK   (LIF_STATE | LIF_ITEMID | LIF_URL)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define LIS_MASK        (LIS_FOCUSED | LIS_ENABLED | LIS_VISITED | LIS_DEFAULTCOLORS)
 #else
 #define LIS_MASK        (LIS_FOCUSED | LIS_ENABLED | LIS_VISITED)
@@ -1333,7 +1333,7 @@ static VOID SYSLINK_Render (const SYSLINK_INFO *infoPtr, HDC hdc, PRECT pRect)
     pRect->bottom = pRect->top + szDoc.cy;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Windows 11 asks the parent for its colors and announces the drawing each time the control draws, and once at creation */
 static HBRUSH SYSLINK_BeginDraw(const SYSLINK_INFO *infoPtr, HDC hdc)
 {
@@ -1365,7 +1365,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
     PDOC_ITEM Current;
     HFONT hOldFont;
     COLORREF OldTextColor, OldBkColor;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     COLORREF TextColor;
 #endif
     HBRUSH hBrush;
@@ -1382,7 +1382,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
 
     if(rc.right < 0 || rc.bottom < 0) return 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hBrush = SYSLINK_BeginDraw(infoPtr, hdc);
     TextColor = GetTextColor(hdc);
 #else
@@ -1396,7 +1396,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
     }
     else SetBkMode( hdc, TRANSPARENT );
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     DeleteObject(hBrush);
 #endif
 
@@ -1415,7 +1415,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
             if(Current->Type == slText)
             {
                  SelectObject(hdc, infoPtr->Font);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                  SetTextColor(hdc, TextColor);
 #else
                  SetTextColor(hdc, infoPtr->TextColor);
@@ -1427,7 +1427,7 @@ static LRESULT SYSLINK_Draw (const SYSLINK_INFO *infoPtr, HDC hdc)
                  BOOL Highlight = (Current == infoPtr->HotItem) ||
                                   ((Current->u.Link.state & LIS_FOCUSED) && infoPtr->HasFocus);
                  SelectObject(hdc, Highlight ? infoPtr->LinkFont : infoPtr->Font);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                  if (Current->u.Link.state & LIS_DEFAULTCOLORS)
                      SetTextColor(hdc, TextColor);
                  else
@@ -2353,7 +2353,7 @@ static LRESULT WINAPI SysLinkWindowProc(HWND hwnd, UINT message,
         infoPtr->IgnoreReturn = infoPtr->Style & LWS_IGNORERETURN;
         TRACE("SysLink Ctrl creation, hwnd=%p\n", hwnd);
         SYSLINK_SetText(infoPtr, cs->lpszName);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             HDC hdc = GetDC(hwnd);
 

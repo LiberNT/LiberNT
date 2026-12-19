@@ -599,7 +599,6 @@ E1000ReturnNetBufferLists(
     PMDL Mdl;
     ULONG RefillCount = 0;
     ULONG Tail;
-    BOOLEAN UpdateRdt = FALSE;
 
     UNREFERENCED_PARAMETER(ReturnFlags);
 
@@ -656,27 +655,21 @@ E1000ReturnNetBufferLists(
          */
         if (RxQueue->CleanedCount >= E1000_RX_BUFFER_WRITE)
         {
-            UpdateRdt = TRUE;
+            /*
+             * Memory barrier before RDT write.
+             * Ensures all descriptor updates are visible before telling
+             * hardware about new buffers.
+             */
+            KeMemoryBarrier();
+
+            E1000_WRITE_REG(Adapter, E1000_REG_RDT, Tail);
+
+            /* Reset cleaned count after RDT update */
+            RxQueue->CleanedCount = 0;
         }
     }
 
     NdisReleaseSpinLock(&RxQueue->Lock);
-
-    /* Update RDT outside the lock to minimize lock hold time */
-    if (UpdateRdt)
-    {
-        /*
-         * Memory barrier before RDT write.
-         * Ensures all descriptor updates are visible before telling
-         * hardware about new buffers.
-         */
-        KeMemoryBarrier();
-
-        E1000_WRITE_REG(Adapter, E1000_REG_RDT, Tail);
-
-        /* Reset cleaned count after RDT update */
-        InterlockedExchange((LONG*)&RxQueue->CleanedCount, 0);
-    }
 }
 
 

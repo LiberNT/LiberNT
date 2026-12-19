@@ -56,7 +56,7 @@ typedef struct CommonEncoder {
     UINT frame_count;
     BOOL uncommitted_frame;
     BOOL committed;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL initialize_refused;
 #endif
 } CommonEncoder;
@@ -426,7 +426,7 @@ static HRESULT WINAPI CommonEncoderFrame_SetPalette(IWICBitmapFrameEncode *iface
         hr = WINCODEC_ERR_NOTINITIALIZED;
     else if (This->frame_created)
         hr = WINCODEC_ERR_WRONGSTATE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (palette_is_empty(palette))
         hr = WINCODEC_ERR_NOTINITIALIZED;
 #endif
@@ -842,7 +842,7 @@ static HRESULT WINAPI CommonEncoder_Initialize(IWICBitmapEncoder *iface,
 
     TRACE("(%p,%p,%u)\n", iface, pIStream, cacheOption);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     EnterCriticalSection(&This->lock);
 
     hr = encoder_check_initialize(This->stream != NULL, &This->initialize_refused, pIStream, cacheOption);
@@ -1323,7 +1323,7 @@ HRESULT CommonEncoder_CreateInstance(struct encoder *encoder,
     This->frame_count = 0;
     This->uncommitted_frame = FALSE;
     This->committed = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->initialize_refused = FALSE;
 #endif
     InitializeCriticalSectionEx(&This->lock, 0, RTL_CRITICAL_SECTION_FLAG_FORCE_DEBUG_INFO);

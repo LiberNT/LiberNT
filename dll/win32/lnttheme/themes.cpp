@@ -951,7 +951,7 @@ PublishDesktopEffects(VOID)
     HWND Desktop = GetDesktopWindow(), Shell;
     HLNTSTYLE Style = NULL;
     Config Settings;
-    ULONG Duration;
+    ULONG Duration, Strength;
     BOOL Dim;
 
     if (LntThemeOpenActiveStyle(0, &Style) == S_OK && Style)
@@ -978,6 +978,11 @@ PublishDesktopEffects(VOID)
         SetPropW(Desktop, DWM_PROP_ANIMATION_SCALE, (HANDLE)(ULONG_PTR)Duration);
     else
         RemovePropW(Desktop, DWM_PROP_ANIMATION_SCALE);
+    static_assert(LNT_BLUR_STRENGTH_MAX == DWM_BLUR_SCALE_MAX, "The compositor scales every blur strength");
+    if (ReadOption(LntOptionBlurStrength, Strength))
+        SetPropW(Desktop, DWM_PROP_BLUR_SCALE, (HANDLE)DWM_BLUR_SCALE(Strength));
+    else
+        RemovePropW(Desktop, DWM_PROP_BLUR_SCALE);
     PublishMenuTransition(Desktop, Settings);
     PublishWindowTransition(Desktop, Settings, "window-open", DWM_PROP_OPEN_TRANSITION, DWM_PROP_OPEN_TRANSITION_CURVE);
     PublishWindowTransition(Desktop, Settings, "window-close", DWM_PROP_CLOSE_TRANSITION, DWM_PROP_CLOSE_TRANSITION_CURVE);

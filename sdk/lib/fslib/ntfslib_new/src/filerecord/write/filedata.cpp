@@ -79,7 +79,8 @@ AutomaticTimestampFieldsForAttribute(
     {
         return DataChanged
             ? (NTFS_BASIC_INFO_LAST_WRITE_TIME |
-               NTFS_BASIC_INFO_CHANGE_TIME)
+               NTFS_BASIC_INFO_CHANGE_TIME |
+               NTFS_BASIC_INFO_FILE_ATTRIBUTES)
             : NTFS_BASIC_INFO_CHANGE_TIME;
     }
     if (Type == TypeEA ||
@@ -1290,7 +1291,7 @@ Publish:
     {
         Standard->SecurityId = 0;
     }
-    Status = PrepareAutomaticTimestamps(NTFS_BASIC_INFO_CHANGE_TIME, NULL);
+    Status = PrepareAutomaticTimestamps(SecurityChangeFields(), NULL);
     if (!NT_SUCCESS(Status))
         goto Restore;
     if (MappingUpdate)
@@ -1575,7 +1576,7 @@ FileRecord::CreateNamedDataStream(
         Status = PrepareAutomaticTimestamps(
             NTFS_BASIC_INFO_CHANGE_TIME |
                 (RequestedLength != 0
-                 ? NTFS_BASIC_INFO_LAST_WRITE_TIME
+                 ? (NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES)
                  : 0),
             NULL);
         if (NT_SUCCESS(Status))
@@ -1728,7 +1729,7 @@ FileRecord::CreateNamedDataStreamInExtension(
         Extension,
         NTFS_BASIC_INFO_CHANGE_TIME |
             (RequestedLength != 0
-             ? NTFS_BASIC_INFO_LAST_WRITE_TIME
+             ? (NTFS_BASIC_INFO_LAST_WRITE_TIME | NTFS_BASIC_INFO_FILE_ATTRIBUTES)
              : 0),
         RequestedLength == 0,
         &OwnerReferenced);
@@ -1849,6 +1850,8 @@ FileRecord::DeleteNamedDataStream(_In_ PWSTR StreamName)
             NTFS_BASIC_INFO_CHANGE_TIME,
             NULL);
     }
+    if (NT_SUCCESS(Status))
+        (void)SynchronizeFileNameInformation(NTFS_FILE_NAME_UPDATE_BASIC, 0, 0, 0, 0, 0);
     if (NT_SUCCESS(Status))
     {
         Status =
@@ -4106,7 +4109,8 @@ FileRecord::SetZeroData(
 
         Status = PrepareAutomaticTimestamps(
             NTFS_BASIC_INFO_LAST_WRITE_TIME |
-            NTFS_BASIC_INFO_CHANGE_TIME,
+            NTFS_BASIC_INFO_CHANGE_TIME |
+            NTFS_BASIC_INFO_FILE_ATTRIBUTES,
             NULL);
         if (NT_SUCCESS(Status))
         {
@@ -4387,7 +4391,8 @@ FileRecord::SetZeroData(
 
     Status = PrepareAutomaticTimestamps(
         NTFS_BASIC_INFO_LAST_WRITE_TIME |
-        NTFS_BASIC_INFO_CHANGE_TIME,
+        NTFS_BASIC_INFO_CHANGE_TIME |
+        NTFS_BASIC_INFO_FILE_ATTRIBUTES,
         NULL);
     if (!NT_SUCCESS(Status))
         goto Restore;

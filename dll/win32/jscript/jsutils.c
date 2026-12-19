@@ -19,7 +19,7 @@
 
 #include <math.h>
 #include <assert.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -339,7 +339,7 @@ HRESULT variant_to_jsval(script_ctx_t *ctx, VARIANT *var, jsval_t *r)
         /* FIXME: Native converts VT_CY to a special kind number type, which is
          * never converted to VT_I4 when it's converted back to VARIANT. */
         *r = jsval_number((double)V_CY(var).int64 / 10000.0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(is_int32(get_number(*r)))
             *r = jsval_currency(get_number(*r));
 #endif
@@ -397,7 +397,7 @@ HRESULT jsval_to_variant(jsval_t val, VARIANT *retv)
     case JSV_NUMBER: {
         double n = get_number(val);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(is_int32(n) && !is_currency(val)) {
 #else
         if(is_int32(n)) {
@@ -567,7 +567,7 @@ static HRESULT str_to_number(jsstr_t *str, double *ret)
         return S_OK;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         const WCHAR *start = ptr;
         BOOL has_digits = FALSE;
@@ -718,7 +718,7 @@ HRESULT to_integer(script_ctx_t *ctx, jsval_t v, double *ret)
 
 INT32 double_to_int32(double number)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     INT32 exp;
     UINT32 result;
 #else
@@ -746,7 +746,7 @@ INT32 double_to_int32(double number)
      * to shift.  If the exponent is greater than 52 we need to shift the value
      * left by (exp - 52), if the value is less than 52 we need to shift right
      * accordingly. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     result = (exp > 52) ? (UINT64)bits.n << (exp - 52) : (UINT64)bits.n >> (52 - exp);
 #else
     result = (exp > 52) ? bits.n << (exp - 52) : bits.n >> (52 - exp);
@@ -757,7 +757,7 @@ INT32 double_to_int32(double number)
      * invalid bits into the result that are not a part of the mantissa (the sign
      * and exponent bits from the floatingpoint representation); mask these out. */
     if(exp < 32) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UINT32 missing_one = 1U << exp;
 #else
         INT32 missing_one = 1 << exp;
@@ -768,7 +768,7 @@ INT32 double_to_int32(double number)
 
     /* If the input value was negative (we could test either 'number' or 'bits',
      * but testing 'bits' is likely faster) invert the result appropriately. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return bits.n < 0 ? (INT32)(0U - result) : (INT32)result;
 #else
     return bits.n < 0 ? -result : result;
@@ -808,7 +808,7 @@ HRESULT to_uint32(script_ctx_t *ctx, jsval_t val, UINT32 *ret)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT decimal_to_double(const WCHAR *str, size_t len, double *ret)
 {
     static const double exact_pow10[] = {
@@ -1130,7 +1130,7 @@ HRESULT double_to_string(double n, jsstr_t **str)
         WCHAR buf[12];
         _ltow_s(n, buf, ARRAY_SIZE(buf), 10);
         *str = jsstr_alloc(buf);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }else {
         WCHAR buf[40];
 

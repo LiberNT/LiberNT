@@ -744,7 +744,9 @@ BtrfsDispatchSetInformation(
     }
 
     Namespace = (Class == FileRenameInformation || Class == FileRenameInformationEx ||
-                 Class == FileLinkInformation || Class == FileLinkInformationEx);
+                 Class == FileLinkInformation || Class == FileLinkInformationEx ||
+                 Class == FileDispositionInformation || Class == FileDispositionInformationEx ||
+                 Class == FileEndOfFileInformation || Class == FileAllocationInformation);
 
     KeEnterCriticalRegion();
     if (Namespace) ExAcquireResourceExclusiveLite(&Vcb->Resource, TRUE);

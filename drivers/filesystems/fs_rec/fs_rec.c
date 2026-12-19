@@ -176,24 +176,6 @@ FsRecFsControl(IN PDEVICE_OBJECT DeviceObject,
             Status = FsRecBtrfsFsControl(DeviceObject, Irp);
             break;
 
-        case FS_TYPE_REISERFS:
-
-            /* Send REISERFS command */
-            Status = FsRecReiserfsFsControl(DeviceObject, Irp);
-            break;
-
-        case FS_TYPE_FFS:
-
-            /* Send FFS command */
-            Status = FsRecFfsFsControl(DeviceObject, Irp);
-            break;
-
-        case FS_TYPE_FATX:
-
-            /* Send FATX command */
-            Status = FsRecFatxFsControl(DeviceObject, Irp);
-            break;
-
         default:
 
             /* Unrecognized FS */
@@ -466,39 +448,6 @@ DriverEntry(IN PDRIVER_OBJECT DriverObject,
                              L"\\Btrfs",
                              L"\\FileSystem\\BtrfsRecognizer",
                              FS_TYPE_BTRFS,
-                             FILE_DEVICE_DISK_FILE_SYSTEM,
-                             0);
-    if (NT_SUCCESS(Status)) DeviceCount++;
-
-    /* Register REISERFS */
-    Status = FsRecRegisterFs(DriverObject,
-                             NULL,
-                             NULL,
-                             L"\\Reiserfs",
-                             L"\\FileSystem\\ReiserfsRecognizer",
-                             FS_TYPE_REISERFS,
-                             FILE_DEVICE_DISK_FILE_SYSTEM,
-                             0);
-    if (NT_SUCCESS(Status)) DeviceCount++;
-
-    /* Register FFS */
-    Status = FsRecRegisterFs(DriverObject,
-                             NULL,
-                             NULL,
-                             L"\\ffs",
-                             L"\\FileSystem\\FfsRecognizer",
-                             FS_TYPE_FFS,
-                             FILE_DEVICE_DISK_FILE_SYSTEM,
-                             0);
-    if (NT_SUCCESS(Status)) DeviceCount++;
-
-    /* Register FATX */
-    Status = FsRecRegisterFs(DriverObject,
-                             NULL,
-                             NULL,
-                             L"\\FatX",
-                             L"\\FileSystem\\FatXRecognizer",
-                             FS_TYPE_FATX,
                              FILE_DEVICE_DISK_FILE_SYSTEM,
                              0);
     if (NT_SUCCESS(Status)) DeviceCount++;

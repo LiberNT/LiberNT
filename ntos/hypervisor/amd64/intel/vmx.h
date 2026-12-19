@@ -29,10 +29,10 @@
 #ifndef _VMX_H_
 #define	_VMX_H_
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <vm/vm.h>
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include <vm/pmap.h>
 #endif
 
@@ -135,7 +135,7 @@ struct vmx_vcpu {
 	struct apic_page *apic_page;
 	struct pir_desc	*pir_desc;
 	uint64_t	guest_msrs[GUEST_MSR_NUM];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	uint64_t	host_kgsbase;
 	char		*msr_bitmap;
 	int		halted;
@@ -157,7 +157,7 @@ struct vmx_vcpu {
 /* virtual machine softc */
 struct vmx {
 	struct vm	*vm;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	char		*apic_access_page;
 #endif
 	char		*msr_bitmap;
@@ -186,7 +186,7 @@ extern bool vmx_have_msr_tsc_aux;
 #define	VMX_GUEST_VMEXIT	0
 #define	VMX_VMRESUME_ERROR	1
 #define	VMX_VMLAUNCH_ERROR	2
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 int __attribute__((sysv_abi)) vmx_enter_guest(struct vmxctx *ctx, struct vmx *vmx, int launched);
 void __attribute__((sysv_abi)) vmx_call_isr(uintptr_t entry);
 #else

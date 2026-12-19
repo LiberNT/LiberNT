@@ -12,7 +12,7 @@ add_executable(fatten_tool
     ${FATTEN_FATFS_DIR}/ff.c
     ${FATTEN_FATFS_DIR}/ffunicode.c)
 target_include_directories(fatten_tool PRIVATE ${FATTEN_SOURCE_DIR} ${FATTEN_FATFS_DIR})
-target_compile_definitions(fatten_tool PRIVATE __REACTOS__ _FILE_OFFSET_BITS=64 _POSIX_C_SOURCE=200809L)
+target_compile_definitions(fatten_tool PRIVATE __LIBERNT__ _FILE_OFFSET_BITS=64 _POSIX_C_SOURCE=200809L)
 target_compile_options(fatten_tool PRIVATE -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer)
 target_link_options(fatten_tool PRIVATE -fsanitize=address,undefined)
 

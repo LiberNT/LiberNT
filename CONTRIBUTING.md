@@ -45,7 +45,7 @@ Guides and design notes go in the [Wiki](https://github.com/LiberNT/LiberNT/wiki
 
 ### Third-party code
 
-Components synchronised with Wine are listed in [media/doc/WINESYNC.txt](media/doc/WINESYNC.txt), and other third-party code in [media/doc/3rd Party Files.txt](media/doc/3rd%20Party%20Files.txt). Keep LiberNT changes to that code under `#ifdef __REACTOS__`, with the original code in the `#else` branch, so the next synchronisation keeps them.
+Components synchronised with Wine are listed in [media/doc/WINESYNC.txt](media/doc/WINESYNC.txt), and other third-party code in [media/doc/3rd Party Files.txt](media/doc/3rd%20Party%20Files.txt). Keep LiberNT changes to that code under `#ifdef __LIBERNT__`, with the original code in the `#else` branch, so the next synchronisation keeps them.
 
 ## How To Contribute?
 
@@ -59,7 +59,10 @@ Before you open it:
 
 - Build amd64, i386 and arm64, not only the architecture you work on.
 - Boot or run the tests that cover your change, and say in the pull request what you ran.
+- Put a table of those tests in the description, from runs of the same test binary: Windows 11, LiberNT before your change and LiberNT after it, each cell as `checks / failures`, for example `3 / 2`. "Before" must show the bug. Keep the Windows 11 column even when a test cannot run there, and write why in its cell, for example `n/a (host-native)`.
 - Keep architecture-specific code in the architecture layer. See [Architecture neutrality](AGENTS.md#architecture-neutrality).
+
+A bot checks the title, the commit messages, the test table and the AI assistance section of every pull request, and requests changes until they follow these rules.
 
 ### Commit style
 
@@ -67,7 +70,7 @@ Our commit style is defined in a __[commit template]__. Use it as a reference or
 
 ### Use of AI
 
-You may use AI tools. Tell us in the pull request which parts they helped with and how you tested them. AI-written code follows the same rules as any other code and is reviewed by a person.
+You may use AI tools. End the pull request description with an **AI assistance** section that names the tools, the parts they helped with and how you tested them, or says `No AI tools were used.` AI-written code follows the same rules as any other code and is reviewed by a person.
 
 ### Rules and Recommendations
 

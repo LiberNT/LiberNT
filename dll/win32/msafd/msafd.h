@@ -533,6 +533,11 @@ SockDereferenceSocket(
 );
 
 VOID
+SockFreeAsyncData(
+	PASYNC_DATA AsyncData
+);
+
+VOID
 SockReenableAsyncSelectEvent (
     IN PSOCKET_INFORMATION Socket,
     IN ULONG Event

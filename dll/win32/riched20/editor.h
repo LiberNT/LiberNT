@@ -18,7 +18,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #pragma once
 #endif
 
@@ -242,7 +242,7 @@ static inline ME_DisplayItem *para_get_di(ME_Paragraph *para)
 
 /* paint.c */
 void editor_draw( ME_TextEditor *editor, HDC hDC, const RECT *update );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void editor_draw_page( ME_TextEditor *editor, HDC hdc, const RECT *page, int doc_top, int doc_bottom );
 #endif
 void ME_Repaint(ME_TextEditor *editor);

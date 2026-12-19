@@ -646,7 +646,7 @@ PDH_STATUS WINAPI PdhCalculateCounterFromRawValue( PDH_HCOUNTER handle, DWORD fo
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL counter_needs_previous( DWORD type )
 {
     if ((type & 0x00000C00) != PERF_TYPE_COUNTER) return FALSE;
@@ -1120,7 +1120,7 @@ PDH_STATUS WINAPI PdhCollectQueryDataWithTime( PDH_HQUERY handle, LONGLONG *time
 /***********************************************************************
  *              PdhExpandWildCardPathA   (PDH.@)
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 PDH_STATUS WINAPI PdhExpandWildCardPathA( LPCSTR szDataSource, LPCSTR szWildCardPath, LPSTR mszExpandedPathList, LPDWORD pcchPathListLength, DWORD dwFlags )
 {
     FIXME("%s, %s, %p, %p, 0x%lx: stub\n", debugstr_a(szDataSource), debugstr_a(szWildCardPath), mszExpandedPathList, pcchPathListLength, dwFlags);
@@ -1131,7 +1131,7 @@ PDH_STATUS WINAPI PdhExpandWildCardPathA( LPCSTR szDataSource, LPCSTR szWildCard
 /***********************************************************************
  *              PdhExpandWildCardPathW   (PDH.@)
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 PDH_STATUS WINAPI PdhExpandWildCardPathW( LPCWSTR szDataSource, LPCWSTR szWildCardPath, LPWSTR mszExpandedPathList, LPDWORD pcchPathListLength, DWORD dwFlags )
 {
     FIXME("%s, %s, %p, %p, 0x%lx: stub\n", debugstr_w(szDataSource), debugstr_w(szWildCardPath), mszExpandedPathList, pcchPathListLength, dwFlags);
@@ -1810,7 +1810,7 @@ done:
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct parsed_counter_path
 {
     const WCHAR *machine;
@@ -2782,7 +2782,7 @@ PDH_STATUS WINAPI PdhBindInputDataSourceA(PDH_HLOG *source, const char *filename
  */
 PDH_STATUS WINAPI PdhBindInputDataSourceW(PDH_HLOG *source, const WCHAR *filenamelist)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p %s\n", source, debugstr_w(filenamelist));
 
     if (!source) return PDH_INVALID_ARGUMENT;
@@ -2897,7 +2897,7 @@ PDH_STATUS WINAPI PdhEnumMachinesW(const WCHAR *source, WCHAR *list, DWORD *size
 /***********************************************************************
  *              PdhEnumObjectsA   (PDH.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 PDH_STATUS WINAPI PdhEnumObjectsW(const WCHAR *source, const WCHAR *machine, WCHAR *list,
                                   DWORD *size, DWORD detail, BOOL refresh);
 

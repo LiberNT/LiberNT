@@ -220,7 +220,7 @@ __tmainCRTStartup (void)
 #endif
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!__libernt_host_check ())
     ExitProcess (ERROR_NOT_SUPPORTED);
 #endif

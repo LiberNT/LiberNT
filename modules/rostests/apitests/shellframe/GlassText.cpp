@@ -58,8 +58,24 @@ START_TEST(GlassText)
     SetTextColor(Mask, RGB(0, 0, 0));
     DrawTextW(Mask, Text, -1, &Box, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
     GdiFlush();
+    SetTextColor(Dc, RGB(1, 2, 3));
+    SetBkMode(Dc, OPAQUE);
     ComposeGlassText(Dc, Text, Box, Font, Ink, DT_SINGLELINE | DT_VCENTER | DT_CENTER, 0);
     GdiFlush();
+    ok(GetTextColor(Dc) == RGB(1, 2, 3), "Composing a coverage mask changed the destination text color\n");
+    ok(GetBkMode(Dc) == OPAQUE, "Composing a coverage mask changed the destination background mode\n");
+    {
+        HDC Mono = CreateCompatibleDC(NULL);
+        HBITMAP Bitmap = CreateBitmap(64, 24, 1, 1, NULL);
+        HGDIOBJ Old = SelectObject(Mono, Bitmap);
+
+        SetTextColor(Mono, RGB(255, 255, 255));
+        ComposeGlassText(Mono, Text, Box, Font, Ink, DT_SINGLELINE | DT_VCENTER | DT_CENTER, 0);
+        ok(GetTextColor(Mono) == RGB(255, 255, 255), "The fallback changed the destination text color\n");
+        SelectObject(Mono, Old);
+        DeleteObject(Bitmap);
+        DeleteDC(Mono);
+    }
     for (LONG Y = 0; Y < 24; Y++)
     {
         for (LONG X = 0; X < 64; X++)
@@ -89,6 +105,122 @@ START_TEST(GlassText)
     DeleteDC(Dc);
     DeleteObject(Reference);
     DeleteObject(Surface);
+}
+
+static VOID
+TestCanvasText(HDC Dc, const BYTE *Pixels, HFONT Font, HFONT Smooth, PCWSTR Text)
+{
+    const COLORREF Ink[] = { RGB(255, 255, 255), RGB(204, 204, 204), RGB(112, 223, 176), RGB(27, 27, 27),
+                             RGB(255, 255, 255), RGB(255, 255, 255), RGB(255, 255, 255), RGB(0x61, 0x61, 0x61) };
+    const BYTE Back[] = { 32, 43, 43, 243, 43, 0, 0, 0xFB };
+    const BOOL Glass[] = { TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, FALSE, FALSE };
+    RECT Box = { 0, 0, 64, 24 };
+    HDC Plain = CreateCompatibleDC(NULL);
+    PBYTE Drawn = NULL;
+    HBITMAP Target = Plain ? CreateSurface(Plain, &Drawn) : NULL;
+    HGDIOBJ OldTarget, OldFont;
+    Gdiplus::GdiplusStartupInput Input;
+    ULONG_PTR Token = 0;
+
+    if (!Target || Gdiplus::GdiplusStartup(&Token, &Input, NULL) != Gdiplus::Ok)
+    {
+        ok(0, "The reference surface or GDI+ could not be created\n");
+        if (Target)
+            DeleteObject(Target);
+        if (Plain)
+            DeleteDC(Plain);
+        return;
+    }
+    OldTarget = SelectObject(Plain, Target);
+    OldFont = SelectObject(Plain, Smooth);
+    SetBkMode(Plain, TRANSPARENT);
+    for (UINT Pass = 0; Pass < _countof(Ink); Pass++)
+    {
+        ULONG Wrong = 0, Partial = 0, Clear = 0;
+        BYTE Base = Back[Pass];
+        RECT Line = Box;
+        BOOL Dark = GetRValue(Ink[Pass]) * 299 + GetGValue(Ink[Pass]) * 587 + GetBValue(Ink[Pass]) * 114 < 128000;
+        {
+            Canvas Frame(Dc, Box);
+
+            if (Glass[Pass])
+                Frame.Fill(Box, SHELLFRAME_TRANSPARENT);
+            Frame.Fill(Box, RGB(Base, Base, Base));
+            if (Pass == 1)
+                IntersectClipRect(Frame.Dc(), 0, 0, 32, 24);
+            if (Pass == 2)
+                ExcludeClipRect(Frame.Dc(), 18, 5, 42, 18);
+            Frame.Text(Text, Box, Font, Ink[Pass], DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+            SelectClipRgn(Frame.Dc(), NULL);
+        }
+        for (LONG Index = 0; Index < 64 * 24; Index++)
+        {
+            Drawn[Index * 4] = Drawn[Index * 4 + 1] = Drawn[Index * 4 + 2] = Base;
+            Drawn[Index * 4 + 3] = 255;
+        }
+        if (Pass == 1)
+            IntersectClipRect(Plain, 0, 0, 32, 24);
+        if (Pass == 2)
+            ExcludeClipRect(Plain, 18, 5, 42, 18);
+        SetTextColor(Plain, Ink[Pass]);
+        SelectObject(Plain, Dark ? Font : Smooth);
+        DrawTextW(Plain, Text, -1, &Line, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        SelectObject(Plain, Smooth);
+        SelectClipRgn(Plain, NULL);
+        GdiFlush();
+        for (LONG Index = 0; Index < 64 * 24; Index++)
+        {
+            const BYTE *Pixel = Pixels + Index * 4, *Expected = Drawn + Index * 4;
+            LONG Mean = (Expected[0] + Expected[1] + Expected[2] + 1) / 3;
+
+            Partial += (Expected[0] != Base || Expected[1] != Base || Expected[2] != Base) &&
+                       (Expected[0] != GetBValue(Ink[Pass]) || Expected[1] != GetGValue(Ink[Pass]) ||
+                        Expected[2] != GetRValue(Ink[Pass]));
+            if (Dark)
+                Wrong += Pixel[0] != Pixel[1] || Pixel[1] != Pixel[2] || abs(Pixel[0] - Mean) > 1;
+            else
+                Wrong += Pixel[0] != Expected[0] || Pixel[1] != Expected[1] || Pixel[2] != Expected[2];
+            Clear += Glass[Pass] && Pixel[3] != 255;
+        }
+        if (Dark)
+            ok(Partial && !Wrong,
+               "Canvas ink %#lx over %u differs in %lu pixels from the neutral grey of ClearType DrawTextW, %lu "
+               "partially covered\n", Ink[Pass], Base, Wrong, Partial);
+        else
+            ok(Partial && !Wrong, "Canvas ink %#lx over %u differs from DrawTextW in %lu pixels, %lu partially covered\n",
+               Ink[Pass], Base, Wrong, Partial);
+        ok(!Clear, "Canvas ink %#lx left %lu pixels of the opaque surface translucent\n", Ink[Pass], Clear);
+    }
+    {
+        ULONG Wrong = 0, Partial = 0;
+        RECT Line = Box;
+        {
+            Canvas Frame(Dc, Box);
+
+            Frame.Fill(Box, SHELLFRAME_TRANSPARENT);
+            Frame.Text(Text, Box, Font, RGB(255, 255, 255), DT_SINGLELINE | DT_VCENTER | DT_CENTER);
+        }
+        FillRect(Plain, &Box, (HBRUSH)GetStockObject(WHITE_BRUSH));
+        SetTextColor(Plain, RGB(0, 0, 0));
+        DrawTextW(Plain, Text, -1, &Line, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        GdiFlush();
+        for (LONG Index = 0; Index < 64 * 24; Index++)
+        {
+            const BYTE *Pixel = Pixels + Index * 4, *Source = Drawn + Index * 4;
+            BYTE C = (BYTE)(255 - min(Source[0], min(Source[1], Source[2])));
+
+            Partial += C && C < 255;
+            Wrong += Pixel[0] != C || Pixel[1] != C || Pixel[2] != C || Pixel[3] != C;
+        }
+        ok(Partial && !Wrong,
+           "White canvas text on transparent black differs from its premultiplied coverage in %lu pixels, %lu partially "
+           "covered\n", Wrong, Partial);
+    }
+    Gdiplus::GdiplusShutdown(Token);
+    SelectObject(Plain, OldFont);
+    SelectObject(Plain, OldTarget);
+    DeleteObject(Target);
+    DeleteDC(Plain);
 }
 
 START_TEST(GlassTextContent)
@@ -145,6 +277,7 @@ START_TEST(GlassTextContent)
     ok(Covered > 0, "The text covers no pixel\n");
     ok(Wrong == 0, "%lu pixels of glass text over an opaque plate differ from the same greyscale coverage the glass gets\n",
        Wrong);
+    TestCanvasText(Dc, Pixels, Font, Smooth, Text);
     DeleteObject(Smooth);
     DeleteObject(Font);
     DeleteDC(Mask);

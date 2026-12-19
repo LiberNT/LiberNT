@@ -13,6 +13,16 @@ if(NOT HOST_TEST_C_COMPILER AND HOST_TOOLS_C_COMPILER)
 endif()
 find_program(HOST_TEST_C_COMPILER NAMES cc clang gcc NO_CMAKE_FIND_ROOT_PATH)
 
+include(${HOST_TEST_SOURCE_DIR}/hostwdk/components.cmake)
+set(HOST_TEST_COMPONENT_ARGS "")
+foreach(Component IN LISTS HOSTWDK_COMPONENTS)
+    list(APPEND HOST_TEST_COMPONENT_ARGS
+        "-DHOSTWDK_${Component}_DEFINES:STRING=$<$<TARGET_EXISTS:${Component}>:$<JOIN:$<TARGET_PROPERTY:${Component},COMPILE_DEFINITIONS>,|>>"
+        "-DHOSTWDK_${Component}_INCLUDES:STRING=$<$<TARGET_EXISTS:${Component}>:$<$<BOOL:${CMAKE_INCLUDE_CURRENT_DIR}>:$<TARGET_PROPERTY:${Component},BINARY_DIR>|$<TARGET_PROPERTY:${Component},SOURCE_DIR>|>$<JOIN:$<TARGET_PROPERTY:${Component},INCLUDE_DIRECTORIES>,|>>"
+        "-DHOSTWDK_${Component}_PCH:STRING=$<$<TARGET_EXISTS:${Component}>:$<JOIN:$<TARGET_PROPERTY:${Component},PRECOMPILE_HEADERS>,|>>"
+        "-DHOSTWDK_${Component}_SOURCE_DIR:STRING=$<$<TARGET_EXISTS:${Component}>:$<TARGET_PROPERTY:${Component},SOURCE_DIR>>")
+endforeach()
+
 add_custom_target(host_tests_build
     COMMAND ${CMAKE_COMMAND} -E env
             --unset=CC --unset=CXX --unset=CFLAGS --unset=CXXFLAGS --unset=LDFLAGS
@@ -22,6 +32,9 @@ add_custom_target(host_tests_build
             -B ${HOST_TEST_BUILD_DIR} -G Ninja
             -DCMAKE_C_COMPILER:FILEPATH=${HOST_TEST_C_COMPILER}
             -DBUILD_TESTING:BOOL=ON
+            -DREACTOS_BINARY_DIR:PATH=${REACTOS_BINARY_DIR}
+            -DHOSTWDK_TARGET_NTDDI:STRING=${REACTOS_TARGET_NTDDI}
+            ${HOST_TEST_COMPONENT_ARGS}
     COMMAND ${CMAKE_COMMAND} --build ${HOST_TEST_BUILD_DIR} --parallel ${HOST_TEST_JOBS}
     USES_TERMINAL VERBATIM)
 

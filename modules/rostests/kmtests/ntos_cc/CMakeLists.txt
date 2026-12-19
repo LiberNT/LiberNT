@@ -32,6 +32,20 @@ target_compile_definitions(cccopywrite_drv PRIVATE KMT_STANDALONE_DRIVER)
 add_rostests_file(TARGET cccopywrite_drv)
 
 #
+# CcLogHandle
+#
+list(APPEND CCLOGHANDLE_DRV_SOURCE
+    ../kmtest_drv/kmtest_standalone.c
+    CcLogHandle_drv.c)
+
+add_library(ccloghandle_drv MODULE ${CCLOGHANDLE_DRV_SOURCE})
+set_module_type(ccloghandle_drv kernelmodedriver)
+target_link_libraries(ccloghandle_drv kmtest_printf ${PSEH_LIB})
+add_importlibs(ccloghandle_drv ntoskrnl hal)
+target_compile_definitions(ccloghandle_drv PRIVATE KMT_STANDALONE_DRIVER)
+add_rostests_file(TARGET ccloghandle_drv)
+
+#
 # CcMapData
 #
 list(APPEND CCMAPDATA_DRV_SOURCE

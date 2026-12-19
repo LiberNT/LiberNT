@@ -445,4 +445,8 @@
     /* User-mode WoW64 services follow the native syscall table. */
     SVC_(Wow64GetNativeSystemInformation, 4)
     SVC_(Wow64IsProcessorFeaturePresent, 1)
+    SVC_(Wow64AllocateVirtualMemory64, 7)
+    SVC_(Wow64QueryInformationProcess64, 5)
+    SVC_(Wow64ReadVirtualMemory64, 7)
+    SVC_(Wow64WriteVirtualMemory64, 7)
 #endif

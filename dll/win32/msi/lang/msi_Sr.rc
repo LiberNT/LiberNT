@@ -32,7 +32,7 @@ STRINGTABLE
     13 "mrežni drajv nedostaje"
     14 "dodatak sa:"
     15 "izaberite koji folder sadrži %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

@@ -19,7 +19,6 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301  USA
  *
  * TODO:
- *	notification has to be implemented
  *	IDF file loading
  */
 
@@ -94,7 +93,28 @@ typedef	struct tagMIDIMAPDATA
 {
     struct tagMIDIMAPDATA*	self;
     MIDIOUTPORT*	ChannelMap[16];
+    MIDIOPENDESC	desc;
+    DWORD		flags;
+    LONG		pending;	/* buffers of the client that the ports still use */
 } MIDIMAPDATA;
+
+/* One buffer of the client on its way to all ports; each of them has a header of its own for the same data */
+typedef struct tagMIDIMAPSEND
+{
+    struct tagMIDIMAPSEND*	next;
+    MIDIMAPDATA*	mom;
+    LPMIDIHDR		client;
+    LONG		pending;
+    unsigned		count;
+    struct
+    {
+	HMIDIOUT	hMidi;
+	MIDIHDR		hdr;
+    } ports[16];
+} MIDIMAPSEND;
+
+/* Sends that are done. A callback may not call the functions of the ports, so the next call from a client gives them back */
+static	MIDIMAPSEND* volatile	finishedSends;
 
 static	MIDIOUTPORT*	midiOutPorts;
 static  unsigned	numMidiOutPorts;
@@ -275,6 +295,84 @@ static BOOL	MIDIMAP_LoadSettings(MIDIMAPDATA* mom)
     return ret;
 }
 
+static void	MIDIMAP_Notify(MIDIMAPDATA* mom, UINT msg, DWORD_PTR param1, DWORD_PTR param2)
+{
+    DriverCallback(mom->desc.dwCallback, HIWORD(mom->flags), (HDRVR)mom->desc.hMidi, msg, mom->desc.dwInstance, param1, param2);
+}
+
+/**************************************************************************
+ * 				MIDIMAP_SendDone	[internal]
+ */
+static void	MIDIMAP_SendDone(MIDIMAPSEND* send)
+{
+    MIDIMAPDATA*	mom = send->mom;
+    LPMIDIHDR		client = send->client;
+    MIDIMAPSEND*	first;
+
+    if (InterlockedDecrement(&send->pending)) return;
+
+    do
+    {
+	first = finishedSends;
+	send->next = first;
+    } while (InterlockedCompareExchangePointer((void**)&finishedSends, send, first) != first);
+
+    client->dwFlags = (client->dwFlags & ~MHDR_INQUEUE) | MHDR_DONE;
+    InterlockedDecrement(&mom->pending);
+    MIDIMAP_Notify(mom, MOM_DONE, (DWORD_PTR)client, 0);
+}
+
+static void CALLBACK	MIDIMAP_PortDone(HMIDIOUT hMidi, UINT msg, DWORD_PTR instance, DWORD_PTR param1, DWORD_PTR param2)
+{
+    if (msg == MOM_DONE) MIDIMAP_SendDone((MIDIMAPSEND*)((LPMIDIHDR)param1)->dwUser);
+}
+
+/**************************************************************************
+ * 				MIDIMAP_FreeSends	[internal]
+ */
+static void	MIDIMAP_FreeSends(void)
+{
+    MIDIMAPSEND*	send = InterlockedExchangePointer((void**)&finishedSends, NULL);
+    MIDIMAPSEND*	next;
+    unsigned		i;
+
+    for (; send; send = next)
+    {
+	next = send->next;
+	for (i = 0; i < send->count; i++)
+	    midiOutUnprepareHeader(send->ports[i].hMidi, &send->ports[i].hdr, sizeof(MIDIHDR));
+	HeapFree(GetProcessHeap(), 0, send);
+    }
+}
+
+/**************************************************************************
+ * 				MIDIMAP_OpenPort	[internal]
+ */
+static BOOL	MIDIMAP_OpenPort(MIDIOUTPORT* port)
+{
+    if (port->loaded == 0)
+    {
+	if (midiOutOpen(&port->hMidi, port->uDevID, (DWORD_PTR)MIDIMAP_PortDone, 0L, CALLBACK_FUNCTION) == MMSYSERR_NOERROR)
+	    port->loaded = 1;
+	else
+	    port->loaded = -1;
+	/* FIXME: should load here the IDF midi data... and allow channel and
+	 * patch mappings
+	 */
+    }
+    return port->loaded > 0;
+}
+
+/* The port of a channel, if no channel before this one has the same port */
+static MIDIOUTPORT*	MIDIMAP_FirstUse(const MIDIMAPDATA* mom, unsigned chn)
+{
+    unsigned	i;
+
+    for (i = 0; i < chn; i++)
+	if (mom->ChannelMap[i] == mom->ChannelMap[chn]) return NULL;
+    return mom->ChannelMap[chn];
+}
+
 static	DWORD	modOpen(DWORD_PTR *lpdwUser, LPMIDIOPENDESC lpDesc, DWORD dwFlags)
 {
     MIDIMAPDATA*	mom;
@@ -291,7 +389,10 @@ static	DWORD	modOpen(DWORD_PTR *lpdwUser, LPMIDIOPENDESC lpDesc, DWORD dwFlags)
     {
 	*lpdwUser = (DWORD_PTR)mom;
 	mom->self = mom;
-
+	mom->desc = *lpDesc;
+	mom->flags = dwFlags;
+	mom->pending = 0;
+	MIDIMAP_Notify(mom, MOM_OPEN, 0, 0);
 	return MMSYSERR_NOERROR;
     }
     HeapFree(GetProcessHeap(), 0, mom);
@@ -304,7 +405,9 @@ static	DWORD	modClose(MIDIMAPDATA* mom)
     DWORD	ret = MMSYSERR_NOERROR;
 
     if (MIDIMAP_IsBadData(mom)) 	return MMSYSERR_ERROR;
+    if (mom->pending) return MIDIERR_STILLPLAYING;
 
+    MIDIMAP_FreeSends();
     for (i = 0; i < 16; i++)
     {
 	DWORD	t;
@@ -321,31 +424,58 @@ static	DWORD	modClose(MIDIMAPDATA* mom)
 	}
     }
     if (ret == MMSYSERR_NOERROR)
+    {
+	MIDIMAP_Notify(mom, MOM_CLOSE, 0, 0);
+	mom->self = NULL;
 	HeapFree(GetProcessHeap(), 0, mom);
+    }
     return ret;
 }
 
 static	DWORD	modLongData(MIDIMAPDATA* mom, LPMIDIHDR lpMidiHdr, DWORD_PTR dwParam2)
 {
-    WORD	chn;
-    DWORD	ret = MMSYSERR_NOERROR;
-    MIDIHDR	mh;
+    MIDIMAPSEND*	send;
+    MIDIOUTPORT*	port;
+    DWORD		ret = MMSYSERR_NOERROR, err;
+    unsigned		chn, i;
 
     if (MIDIMAP_IsBadData(mom))
 	return MMSYSERR_ERROR;
+    if (!(lpMidiHdr->dwFlags & MHDR_PREPARED))
+	return MIDIERR_UNPREPARED;
+    if (lpMidiHdr->dwFlags & MHDR_INQUEUE)
+	return MIDIERR_STILLPLAYING;
 
-    mh = *lpMidiHdr;
+    MIDIMAP_FreeSends();
+    send = HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sizeof(*send));
+    if (!send) return MMSYSERR_NOMEM;
+    send->mom = mom;
+    send->client = lpMidiHdr;
     for (chn = 0; chn < 16; chn++)
     {
-	if (mom->ChannelMap[chn] && mom->ChannelMap[chn]->loaded > 0)
-	{
-	    mh.dwFlags = 0;
-	    midiOutPrepareHeader(mom->ChannelMap[chn]->hMidi, &mh, sizeof(mh));
-	    ret = midiOutLongMsg(mom->ChannelMap[chn]->hMidi, &mh, sizeof(mh));
-	    midiOutUnprepareHeader(mom->ChannelMap[chn]->hMidi, &mh, sizeof(mh));
-	    if (ret != MMSYSERR_NOERROR) break;
-	}
+	port = MIDIMAP_FirstUse(mom, chn);
+	if (!port || !MIDIMAP_OpenPort(port)) continue;
+	send->ports[send->count].hMidi = port->hMidi;
+	send->ports[send->count].hdr.lpData = lpMidiHdr->lpData;
+	send->ports[send->count].hdr.dwBufferLength = lpMidiHdr->dwBufferLength;
+	send->ports[send->count].hdr.dwUser = (DWORD_PTR)send;
+	err = midiOutPrepareHeader(port->hMidi, &send->ports[send->count].hdr, sizeof(MIDIHDR));
+	if (err == MMSYSERR_NOERROR) send->count++;
+	else ret = err;
     }
+
+    /* This routine has a share of its own, so that the buffer is not done before all ports have it */
+    send->pending = send->count + 1;
+    lpMidiHdr->dwFlags = (lpMidiHdr->dwFlags & ~MHDR_DONE) | MHDR_INQUEUE;
+    InterlockedIncrement(&mom->pending);
+    for (i = 0; i < send->count; i++)
+    {
+	err = midiOutLongMsg(send->ports[i].hMidi, &send->ports[i].hdr, sizeof(MIDIHDR));
+	if (err == MMSYSERR_NOERROR) continue;
+	ret = err;
+	InterlockedDecrement(&send->pending);
+    }
+    MIDIMAP_SendDone(send);
     return ret;
 }
 
@@ -369,18 +499,7 @@ static	DWORD	modData(MIDIMAPDATA* mom, DWORD_PTR dwParam)
     case 0xC0:
     case 0xD0:
     case 0xE0:
-	if (mom->ChannelMap[chn]->loaded == 0)
-	{
-	    if (midiOutOpen(&mom->ChannelMap[chn]->hMidi, mom->ChannelMap[chn]->uDevID,
-			    0L, 0L, CALLBACK_NULL) == MMSYSERR_NOERROR)
-		mom->ChannelMap[chn]->loaded = 1;
-	    else
-		mom->ChannelMap[chn]->loaded = -1;
-	    /* FIXME: should load here the IDF midi data... and allow channel and
-	     * patch mappings
-	     */
-	}
-	if (mom->ChannelMap[chn]->loaded > 0)
+	if (MIDIMAP_OpenPort(mom->ChannelMap[chn]))
 	{
 	    /* change channel */
 	    dwParam &= ~0x0F;
@@ -399,10 +518,13 @@ static	DWORD	modData(MIDIMAPDATA* mom, DWORD_PTR dwParam)
 	}
 	break;
     case 0xF0:
+	/* Every port gets a message for the whole system once */
 	for (chn = 0; chn < 16; chn++)
 	{
-	    if (mom->ChannelMap[chn]->loaded > 0)
-		ret = midiOutShortMsg(mom->ChannelMap[chn]->hMidi, dwParam);
+	    MIDIOUTPORT*	port = MIDIMAP_FirstUse(mom, chn);
+
+	    if (port && MIDIMAP_OpenPort(port))
+		ret = midiOutShortMsg(port->hMidi, dwParam);
 	}
 	break;
     default:
@@ -410,26 +532,6 @@ static	DWORD	modData(MIDIMAPDATA* mom, DWORD_PTR dwParam)
     }
 
     return ret;
-}
-
-static	DWORD	modPrepare(MIDIMAPDATA* mom, LPMIDIHDR lpMidiHdr, DWORD_PTR dwParam2)
-{
-    if (MIDIMAP_IsBadData(mom)) return MMSYSERR_ERROR;
-    if (lpMidiHdr->dwFlags & (MHDR_ISSTRM|MHDR_PREPARED))
-	return MMSYSERR_INVALPARAM;
-
-    lpMidiHdr->dwFlags |= MHDR_PREPARED;
-    return MMSYSERR_NOERROR;
-}
-
-static	DWORD	modUnprepare(MIDIMAPDATA* mom, LPMIDIHDR lpMidiHdr, DWORD_PTR dwParam2)
-{
-    if (MIDIMAP_IsBadData(mom)) return MMSYSERR_ERROR;
-    if ((lpMidiHdr->dwFlags & MHDR_ISSTRM) || !(lpMidiHdr->dwFlags & MHDR_PREPARED))
-	return MMSYSERR_INVALPARAM;
-
-    lpMidiHdr->dwFlags &= ~MHDR_PREPARED;
-    return MMSYSERR_NOERROR;
 }
 
 static	DWORD	modGetDevCaps(UINT wDevID, MIDIMAPDATA* mom, LPMIDIOUTCAPSW lpMidiCaps, DWORD_PTR size)
@@ -494,8 +596,9 @@ DWORD WINAPI MIDIMAP_modMessage(UINT wDevID, UINT wMsg, DWORD_PTR dwUser,
 
     case MODM_DATA:		return modData		((MIDIMAPDATA*)dwUser, dwParam1);
     case MODM_LONGDATA:		return modLongData      ((MIDIMAPDATA*)dwUser, (LPMIDIHDR)dwParam1,     dwParam2);
-    case MODM_PREPARE:	 	return modPrepare	((MIDIMAPDATA*)dwUser, (LPMIDIHDR)dwParam1, 	dwParam2);
-    case MODM_UNPREPARE: 	return modUnprepare	((MIDIMAPDATA*)dwUser, (LPMIDIHDR)dwParam1, 	dwParam2);
+    /* winmm does this for drivers that have nothing to prepare */
+    case MODM_PREPARE:
+    case MODM_UNPREPARE:	return MMSYSERR_NOTSUPPORTED;
     case MODM_RESET:		return modReset		((MIDIMAPDATA*)dwUser);
 
     case MODM_GETDEVCAPS:	return modGetDevCaps	(wDevID, (MIDIMAPDATA*)dwUser, (LPMIDIOUTCAPSW)dwParam1,dwParam2);

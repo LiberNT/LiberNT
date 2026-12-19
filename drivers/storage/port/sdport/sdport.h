@@ -345,6 +345,8 @@ typedef struct _SDPORT_FDO_EXTENSION {
     /* Device state */
     SDPORT_DEVICE_STATE     DeviceState;
     IO_REMOVE_LOCK          RemoveLock;
+    volatile LONG           PowerUpFailed;
+    EX_RUNDOWN_REF          MiniportRundown;
 
     /* Miniport callback table (copied from initialization data) */
     SDPORT_INITIALIZATION_DATA  MiniportInitData;

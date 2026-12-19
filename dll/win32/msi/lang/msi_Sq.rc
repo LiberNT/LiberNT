@@ -32,7 +32,7 @@ STRINGTABLE
     13 "rrjet drive-ri për funksionin e munguar"
     14 "funksione nga:"
     15 "zgjidhni dosjen që përmban %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

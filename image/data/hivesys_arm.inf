@@ -5,4 +5,4 @@
 
 [AddReg]
 
-HKLM,"SYSTEM\CurrentControlSet\Control\HAL","Extensions",0x00010000,"halextbcm2836.dll"
+HKLM,"SYSTEM\CurrentControlSet\Control\HAL","Extensions",0x00010000,"halextbcm2836.dll","halexttegra30.dll"

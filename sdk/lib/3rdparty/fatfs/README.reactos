@@ -33,10 +33,10 @@ ReactOS changes are intentionally limited to:
 Patent-related changes
 ----------------------
 
-The __REACTOS__ branches replace selected upstream NameHash and NoFatChain
+The __LIBERNT__ branches replace selected upstream NameHash and NoFatChain
 optimization bodies. Where upstream contains an implementation, the #else
 branch contains only a patent and expiration-date placeholder.
-All in-tree consumers define __REACTOS__; ff.c intentionally rejects a build
+All in-tree consumers define __LIBERNT__; ff.c intentionally rejects a build
 without it rather than compiling the incomplete placeholder paths.
 
 1. Directory lookup by NameHash: US8321439B2 (adjusted expiration date
@@ -97,7 +97,7 @@ or derive file extents.
 Performance changes
 -------------------
 
-These local paths are compiled only when __REACTOS__ is defined.
+These local paths are compiled only when __LIBERNT__ is defined.
 
 * ff.c f_lseek(): for exFAT objects opened read-only whose chain is recorded
   on the FAT, the seek follows the chain with one sector-window load per FAT

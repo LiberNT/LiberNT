@@ -292,7 +292,7 @@ Return Value:
             //
 
             SetFlag( Fcb->FcbState, FCB_STATE_DELETE_ON_CLOSE );
-            ClearFlag( Ccb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
+            FatInterlockedClearFlag( Ccb->Flags, CCB_FLAG_DELETE_ON_CLOSE );
 
 #if (NTDDI_VERSION >= NTDDI_WIN8)
             ProcessingDeleteOnClose = TRUE;
@@ -480,7 +480,7 @@ Return Value:
                                                   Irp,
                                                   Vcb->TargetDeviceObject );
 
-                SetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
+                FatInterlockedSetFlag(Vcb->Vpb->RealDevice->Flags, DO_VERIFY_VOLUME);
             }
 
             //
@@ -536,7 +536,7 @@ Return Value:
 
             if( FlagOn(Fcb->FcbState, FCB_STATE_DENY_DEFRAG) && FlagOn(Ccb->Flags, CCB_FLAG_DENY_DEFRAG) ) {
 
-                ClearFlag(Ccb->Flags, CCB_FLAG_DENY_DEFRAG);
+                FatInterlockedClearFlag(Ccb->Flags, CCB_FLAG_DENY_DEFRAG);
                 ClearFlag(Fcb->FcbState, FCB_STATE_DENY_DEFRAG );
             }
 
@@ -708,7 +708,7 @@ Return Value:
 
             if( FlagOn(Fcb->FcbState, FCB_STATE_DENY_DEFRAG) && FlagOn(Ccb->Flags, CCB_FLAG_DENY_DEFRAG) ) {
 
-                ClearFlag(Ccb->Flags, CCB_FLAG_DENY_DEFRAG);
+                FatInterlockedClearFlag(Ccb->Flags, CCB_FLAG_DENY_DEFRAG);
                 ClearFlag(Fcb->FcbState, FCB_STATE_DENY_DEFRAG );
             }
 
@@ -1074,7 +1074,7 @@ Return Value:
         //  First set the FO_CLEANUP_COMPLETE flag.
         //
 
-        SetFlag( FileObject->Flags, FO_CLEANUP_COMPLETE );
+        FatInterlockedSetFlag( FileObject->Flags, FO_CLEANUP_COMPLETE );
 
         Status = STATUS_SUCCESS;
 
@@ -1180,7 +1180,7 @@ FatAutoUnlock (
 
     ClearFlag( Vcb->Vpb->Flags, (VPB_LOCKED | VPB_DIRECT_WRITES_ALLOWED) );
 
-    Vcb->VcbState &= ~VCB_STATE_FLAG_LOCKED;
+    FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_LOCKED );
     Vcb->FileObjectWithVcbLocked = NULL;
 
     IoReleaseVpbSpinLock( SavedIrql );

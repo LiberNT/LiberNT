@@ -3509,6 +3509,12 @@ CreateProcessInternalW(IN HANDLE hUserToken,
     BOOLEAN IsWowApp;
     PBASE_CHECK_VDM CheckVdmMsg;
 
+    if (!lpStartupInfo || !lpProcessInformation || (!lpApplicationName && !lpCommandLine))
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
     /* Zero out the initial core variables and handles */
     QuerySection = FALSE;
     InJob = FALSE;

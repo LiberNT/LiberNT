@@ -256,7 +256,7 @@ int nfs41_setattr(nfs41_session *session, nfs41_path_fh *file,
 }
 
 int nfs41_delegation_return(nfs41_session *session, nfs41_path_fh *file,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                             enum open_delegation_type4 access,
 #else
                             int access,

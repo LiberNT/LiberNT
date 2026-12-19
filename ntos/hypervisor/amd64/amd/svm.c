@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "hvcompat.h"
 #else
 #include <sys/cdefs.h>
@@ -63,10 +63,10 @@
 
 #include "vmm_lapic.h"
 #include "vmm_stat.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "vmm_ioport.h"
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "vatpic.h"
 #endif
 #include "vlapic.h"
@@ -78,7 +78,7 @@
 #include "svm_softc.h"
 #include "svm_msr.h"
 #include "npt.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "io/ppt.h"
 #endif
 
@@ -137,7 +137,7 @@ static struct asid asid[MAXCPU];
 
 /* SVM host state saved area of size 4KB for each physical core. */
 static uint8_t *hsave;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* One VMCB per processor for the part of the host state that VMSAVE covers */
 static uint8_t *host_vmcb;
 #endif
@@ -147,7 +147,7 @@ static VMM_STAT_AMD(VCPU_INTINFO_INJECTED, "Events pending at VM entry");
 static VMM_STAT_AMD(VMEXIT_VINTR, "VM exits due to interrupt window");
 
 static int svm_getdesc(void *vcpui, int reg, struct seg_desc *desc);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void svm_set_debug(struct svm_vcpu *vcpu, bool active);
 #endif
 static int svm_setreg(void *vcpui, int ident, uint64_t val);
@@ -291,7 +291,7 @@ svm_modinit(int ipinum)
 
 	/* Enable SVM on all CPUs */
 	hsave = kmem_malloc((mp_maxid + 1) * PAGE_SIZE, M_WAITOK | M_ZERO);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	host_vmcb = kmem_malloc((mp_maxid + 1) * PAGE_SIZE, M_WAITOK | M_ZERO);
 #endif
 	smp_rendezvous(NULL, svm_enable, NULL, NULL);
@@ -582,7 +582,7 @@ vmcb_init(struct svm_softc *sc, struct svm_vcpu *vcpu, uint64_t iopm_base_pa,
 	 */
 	ctrl->v_intr_masking = 1;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	/* Enable Last Branch Record aka LBR for debugging */
 	ctrl->lbr_virt_en = 1;
 	state->dbgctl = BIT(0);
@@ -656,7 +656,7 @@ svm_init(struct vm *vm, pmap_t pmap)
 	/*
 	 * Intercept writes to make sure that the EFER_SVM bit is not cleared.
 	 */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	svm_msr_rd_ok(svm_sc->msr_bitmap, MSR_EFER);
 #endif
 
@@ -758,7 +758,7 @@ svm_paging_mode(uint64_t cr0, uint64_t cr4, uint64_t efer)
 /*
  * ins/outs utility routines
  */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static uint64_t
 svm_inout_str_index(struct svm_regctx *regs, int in)
 {
@@ -880,7 +880,7 @@ svm_handle_io(struct svm_vcpu *vcpu, struct vm_exit *vmexit)
 
 	if (inout_string) {
 		vmexit->exitcode = VM_EXITCODE_INOUT_STR;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 		vis = &vmexit->u.inout_str;
 		svm_paging_info(svm_get_vmcb(vcpu), &vis->paging);
 		vis->rflags = state->rflags;
@@ -1210,7 +1210,7 @@ svm_write_efer(struct svm_softc *sc, struct svm_vcpu *vcpu, uint64_t newval,
 
 	if (newval & EFER_MBZ_BITS)
 		goto gpf;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/* The guest has no SVM, so for it the bit is reserved */
 	if (newval & EFER_SVM)
 		goto gpf;
@@ -1433,7 +1433,7 @@ svm_vmexit(struct svm_softc *svm_sc, struct svm_vcpu *vcpu,
 	svm_save_intinfo(svm_sc, vcpu);
 
 	switch (code) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	case 0x20 ... 0x3F:
 		/* Run the instruction again, with the guest's debug registers in place */
 		svm_set_debug(vcpu, true);
@@ -1464,7 +1464,7 @@ svm_vmexit(struct svm_softc *svm_sc, struct svm_vcpu *vcpu,
 		vmm_stat_incr(vcpu->vcpu, VMEXIT_EXCEPTION, 1);
 		reflect = 1;
 		idtvec = code - 0x40;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if ((svm_sc->vm->ExceptionExitBitmap & (1ULL << idtvec)) != 0) {
 			vmexit->exitcode = VM_EXITCODE_HV_EXCEPTION;
 			vmexit->u.hv_exception.vector = idtvec;
@@ -1505,7 +1505,7 @@ svm_vmexit(struct svm_softc *svm_sc, struct svm_vcpu *vcpu,
 			break;
 		case IDT_DB: {
 			errcode_valid = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 			svm_set_debug(vcpu, true);
 			vmexit->inst_length = 0;
 #endif
@@ -1655,13 +1655,13 @@ svm_vmexit(struct svm_softc *svm_sc, struct svm_vcpu *vcpu,
 		break;
 	case VMCB_EXIT_CPUID:
 		vmm_stat_incr(vcpu->vcpu, VMEXIT_CPUID, 1);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (HvpCpuidExits(vcpu->vcpu, (uint32_t)state->rax)) {
 			vmexit->exitcode = VM_EXITCODE_HV_CPUID;
 			break;
 		}
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		val = state->rax;
 		vcpu_emulate_cpuid(vcpu->vcpu, &val, (uint64_t *)&ctx->sctx_rbx,
 		    (uint64_t *)&ctx->sctx_rcx, (uint64_t *)&ctx->sctx_rdx);
@@ -1688,7 +1688,7 @@ svm_vmexit(struct svm_softc *svm_sc, struct svm_vcpu *vcpu,
 			SVM_CTR2(vcpu, "nested page fault with "
 			    "reserved bits set: info1(%#llx) info2(%#llx)",
 			    info1, info2);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		} else if (HvpGpaIsMapped(svm_sc->vm, info2)) {
 #else
 		} else if (vm_mem_allocated(vcpu->vcpu, info2) ||
@@ -1751,7 +1751,7 @@ svm_vmexit(struct svm_softc *svm_sc, struct svm_vcpu *vcpu,
 		}
 		break;
 	}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	case VMCB_EXIT_SHUTDOWN:
 		/* The VMCB holds nothing of use any more */
 		(void) vm_suspend(svm_sc->vm, VM_SUSPEND_TRIPLEFAULT);
@@ -1906,7 +1906,7 @@ svm_inj_interrupts(struct svm_softc *sc, struct svm_vcpu *vcpu,
 			 * Although not explicitly specified in APMv2 the
 			 * relative priorities were verified empirically.
 			 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 			ipi_cpu(curcpu, 0);
 #else
 			ipi_cpu(curcpu, IPI_AST);	/* XXX vmm_ipinum? */
@@ -1933,7 +1933,7 @@ svm_inj_interrupts(struct svm_softc *sc, struct svm_vcpu *vcpu,
 		    ("invalid vector %d from local APIC", vector));
 	} else {
 		/* Ask the legacy pic for a vector to inject */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		vector = vcpu->vcpu->ExtIntVector;
 #else
 		vatpic_pending_intr(sc->vm, &vector);
@@ -1973,7 +1973,7 @@ svm_inj_interrupts(struct svm_softc *sc, struct svm_vcpu *vcpu,
 		vlapic_intr_accepted(vlapic, vector);
 	} else {
 		vm_extint_clear(vcpu->vcpu);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 		vatpic_intr_accepted(sc->vm, vector);
 #endif
 	}
@@ -2027,7 +2027,7 @@ done:
 	}
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static __inline void
 restore_host_tss(void)
 {
@@ -2056,7 +2056,7 @@ svm_pmap_activate(struct svm_vcpu *vcpu, pmap_t pmap)
 
 	cpu = curcpu;
 	CPU_SET_ATOMIC(cpu, &pmap->pm_active);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	smr_enter(pmap->pm_eptsmr);
 #endif
 
@@ -2157,7 +2157,7 @@ svm_pmap_activate(struct svm_vcpu *vcpu, pmap_t pmap)
 static void
 svm_pmap_deactivate(pmap_t pmap)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	smr_exit(pmap->pm_eptsmr);
 #endif
 	CPU_CLR_ATOMIC(curcpu, &pmap->pm_active);
@@ -2237,7 +2237,7 @@ svm_dr_leave_guest(struct svm_regctx *gctx)
 	load_dr7(gctx->host_dr7);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /*
  * There is no timer that ends a run of the guest by itself, so a timer of the
  * kernel interrupts the processor.
@@ -2315,7 +2315,7 @@ svm_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 	struct vlapic *vlapic;
 	uint64_t vmcb_pa;
 	int handled;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	uint64_t host_pa, host_dr7;
 #else
 	uint16_t ldt_sel;
@@ -2323,7 +2323,7 @@ svm_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 
 	vcpu = vcpui;
 	svm_sc = vcpu->sc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	host_pa = vtophys(&host_vmcb[curcpu * PAGE_SIZE]);
 	__asm __volatile("vmsave %%rax" : : "a" (host_pa) : "memory");
 #endif
@@ -2360,7 +2360,7 @@ svm_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		vmm_stat_incr(vcpu->vcpu, VCPU_MIGRATIONS, 1);
 	}
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	svm_set_debug(vcpu, (state->dr7 & 0xff) != 0);
 	host_dr7 = rdr7();
 #endif
@@ -2377,13 +2377,13 @@ svm_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		 * maintained by the hypervisor: suspended and rendezvous
 		 * state, NPT generation number, vlapic interrupts etc.
 		 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (vcpu->vcpu->HaltInGuest)
 			svm_wait_halted(vcpu, vlapic, evinfo);
 		svm_arm_timer(vcpu->vcpu, vlapic);
 #endif
 		disable_gintr();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		/* A timer that is due raises its interrupt before interrupts are injected */
 		HvpTimeLeft(vcpu->vcpu);
 #endif
@@ -2426,7 +2426,7 @@ svm_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		 * doesn't use a LDT, but save and restore it to be
 		 * safe.
 		 */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 		ldt_sel = sldt();
 #endif
 
@@ -2444,7 +2444,7 @@ svm_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 
 		/* Launch Virtual Machine. */
 		SVM_CTR1(vcpu, "Resume execution at %#llx", state->rip);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (vcpu->vcpu->DebugRegisters)
 			svm_dr_enter_guest(gctx);
 		svm_launch(vmcb_pa, gctx, host_pa);
@@ -2463,7 +2463,7 @@ svm_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		 * automatically on #VMEXIT. However, the host TSS needs
 		 * to be restored explicitly.
 		 */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 		restore_host_tss();
 
 		/* Restore host LDTR. */
@@ -2481,7 +2481,7 @@ svm_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 	} while (handled);
 
 	svm_msr_guest_exit(vcpu);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/* A VM exit turns all breakpoints off */
 	if ((host_dr7 & 0xff) != 0)
 		load_dr7(host_dr7);
@@ -2792,7 +2792,7 @@ svm_getcap(void *vcpui, int type, int *retval)
 	return (error);
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static struct vmspace *
 svm_vmspace_alloc(vm_offset_t min, vm_offset_t max)
 {
@@ -3065,7 +3065,7 @@ const struct vmm_ops vmm_ops_amd = {
 	.setdesc	= svm_setdesc,
 	.getcap		= svm_getcap,
 	.setcap		= svm_setcap,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	.vmspace_alloc	= svm_vmspace_alloc,
 	.vmspace_free	= svm_vmspace_free,
 #endif
@@ -3077,7 +3077,7 @@ const struct vmm_ops vmm_ops_amd = {
 #endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 int
 svm_hv_msr(void *vcpui, u_int num, uint64_t *val, bool write)
 {

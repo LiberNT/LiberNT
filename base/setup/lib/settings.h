@@ -37,20 +37,11 @@ PGENERIC_LIST
 CreateComputerTypeList(
     IN HINF InfFile);
 
-PGENERIC_LIST
-CreateDisplayDriverList(
-    IN HINF InfFile);
-
 BOOLEAN
 ProcessComputerFiles(
     _In_ HINF InfFile,
     _In_ PCWSTR ComputerType,
     _Out_ PWSTR* AdditionalSectionName);
-
-BOOLEAN
-ProcessDisplayRegistry(
-    _In_ HINF InfFile,
-    _In_ PCWSTR DisplayType);
 
 PGENERIC_LIST
 CreateKeyboardDriverList(

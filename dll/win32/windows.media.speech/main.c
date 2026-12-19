@@ -19,7 +19,7 @@
 
 #include "initguid.h"
 #include "private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "robuffer.h"
 #endif
 

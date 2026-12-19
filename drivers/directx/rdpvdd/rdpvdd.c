@@ -622,6 +622,15 @@ RdpVddSetMode(
 {
     NTSTATUS Status;
 
+    /* No size takes the monitor away */
+    if (Request->Width == 0 && Request->Height == 0)
+    {
+        if (!Adapter->Connected)
+            return STATUS_SUCCESS;
+        Status = RdpVddIndicateConnection(Adapter, FALSE);
+        Adapter->Connected = !NT_SUCCESS(Status);
+        return Status;
+    }
     if (Request->Width < RDPVDD_MIN_WIDTH || Request->Width > RDPVDD_MAX_WIDTH ||
         Request->Height < RDPVDD_MIN_HEIGHT || Request->Height > RDPVDD_MAX_HEIGHT)
         return STATUS_INVALID_PARAMETER;

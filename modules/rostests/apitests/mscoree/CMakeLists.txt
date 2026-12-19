@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     CorBindToRuntimeEx.c
+    Mono.c
     Runtime.c
     testlist.c)
 

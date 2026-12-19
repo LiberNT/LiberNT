@@ -1,7 +1,7 @@
 /*
- * PROJECT:     FreeLoader
+ * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     ARM64 entry point for FreeLoader
+ * PURPOSE:     ARM64 entry point for the boot loader
  * COPYRIGHT:   Copyright 2024 Ahmed ARIF (contact@eotics.com)
  */
 

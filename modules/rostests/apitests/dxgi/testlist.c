@@ -38,6 +38,7 @@ extern void func_d3d10_create(void);
 extern void func_copy_regions(void);
 extern void func_adapter_outputs(void);
 extern void func_detached_output(void);
+extern void func_duplicated_outputs(void);
 extern void func_render_only(void);
 extern void func_counters(void);
 extern void func_query_order(void);
@@ -65,6 +66,7 @@ extern void func_adapter_topology(void);
 extern void func_swapchain_upload(void);
 extern void func_tearing_present(void);
 extern void func_factory_media(void);
+extern void func_present_interval(void);
 
 const struct test winetest_testlist[] =
 {
@@ -105,6 +107,7 @@ const struct test winetest_testlist[] =
     { "copy_regions", func_copy_regions },
     { "adapter_outputs", func_adapter_outputs },
     { "detached_output", func_detached_output },
+    { "duplicated_outputs", func_duplicated_outputs },
     { "render_only", func_render_only },
     { "counters", func_counters },
     { "query_order", func_query_order },
@@ -132,5 +135,6 @@ const struct test winetest_testlist[] =
     { "swapchain_upload", func_swapchain_upload },
     { "tearing_present", func_tearing_present },
     { "factory_media", func_factory_media },
+    { "present_interval", func_present_interval },
     { 0, 0 }
 };

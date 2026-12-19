@@ -32,7 +32,7 @@ namespace RpiLanPropertyChange
         SERVICE_STATUS_HANDLE m_hServiceStatus;
 
         class LanDevice * m_LanDevice;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         HANDLE m_hStopEvent;
         LONG m_Stopped;
 #endif
@@ -45,7 +45,7 @@ namespace RpiLanPropertyChange
         ~LanDevice();
 
         HRESULT CheckAndUpdateProperty(bool & bUpdateDone);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         bool IsSettled() { return m_Devinst && LanPropertyChange() == LanPropertyUpdated; }
 #endif
 

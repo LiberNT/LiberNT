@@ -1561,7 +1561,7 @@ Return Value:
                             *FileNameDos = TRUE;
                         }
 
-                        SetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
+                        FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
 
                         break;
                     }
@@ -1585,7 +1585,7 @@ Return Value:
                             *FileNameDos = TRUE;
                         }
 
-                        SetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
+                        FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_OPENED_BY_SHORTNAME );
 
                         break;
                     }
@@ -3556,7 +3556,7 @@ Return Value:
                                           Page * PAGE_SIZE,
                                           PinSize,
                                           &Bcbs[Page],
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                                           &Dirent,
 #else
                                           (PVOID *)&Dirent,

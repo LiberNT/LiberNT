@@ -23,6 +23,11 @@ void UXTHEME_NotifyWin32kThemeActive(BOOL Active)
     NtUserCallOneParam(Active ? TRUE : FALSE, ONEPARAM_ROUTINE_ROS_SETTHEMEACTIVE);
 }
 
+BOOL UXTHEME_IsDwmComposing(void)
+{
+    return NtUserCallOneParam(0, ONEPARAM_ROUTINE_DWMISENABLED) != 0;
+}
+
 BOOL UXTHEME_LoadThemeHooks(void)
 {
     if (!g_bThemeHooksActive && !RtlIsThreadWithinLoaderCallout())

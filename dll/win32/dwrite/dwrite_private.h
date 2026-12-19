@@ -432,7 +432,7 @@ extern struct font_expiration *addref_font_expiration(struct font_expiration *ex
 extern void release_font_expiration(struct font_expiration *expiration);
 extern HRESULT create_font_collection_from_set(IDWriteFactory7 *factory, IDWriteFontSet *set,
         DWRITE_FONT_FAMILY_MODEL family_model, BOOL system, REFGUID riid, void **ret);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern void factory_internal_addref(IDWriteFactory7 *factory);
 extern void factory_internal_release(IDWriteFactory7 *factory);
 #endif

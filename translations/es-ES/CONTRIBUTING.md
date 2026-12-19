@@ -45,7 +45,7 @@ Las guías y las notas de diseño van en la [Wiki](https://github.com/LiberNT/Li
 
 ### Código de terceros
 
-Los componentes sincronizados con Wine figuran en [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt), y el resto del código de terceros en [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt). Mantén los cambios de LiberNT en ese código dentro de `#ifdef __REACTOS__`, con el código original en la rama `#else`, para que la siguiente sincronización los conserve.
+Los componentes sincronizados con Wine figuran en [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt), y el resto del código de terceros en [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt). Mantén los cambios de LiberNT en ese código dentro de `#ifdef __LIBERNT__`, con el código original en la rama `#else`, para que la siguiente sincronización los conserve.
 
 ## ¿Cómo contribuir?
 

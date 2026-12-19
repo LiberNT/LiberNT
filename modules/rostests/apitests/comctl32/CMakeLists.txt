@@ -2,6 +2,7 @@
 list(APPEND SOURCE
     ../include/msgtrace.c
     button.c
+    ButtonBoxPlacement.c
     ButtonClickPoint.c
     ButtonIdealFont.c
     ButtonImeContext.c
@@ -48,6 +49,7 @@ list(APPEND SOURCE
     ThemeChangeColors.c
     themestate.c
     toolbar.c
+    ToolbarAutoSizeText.c
     ToolbarExtras.c
     ToolbarLayout.c
     tooltip.c)

@@ -887,7 +887,7 @@ static void test_NtUserBuildHwndList(void)
     NTSTATUS status;
     HDESK desktop;
     BOOL ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Ambient harness windows (e.g. OleMainThreadWndClass) may already live
      * on this thread; snapshot and discount them instead of filtering in the
      * kernel. */
@@ -899,7 +899,7 @@ static void test_NtUserBuildHwndList(void)
     size = 0xdeadbeef;
     status = NtUserBuildHwndList( 0, 0, FALSE, FALSE, GetCurrentThreadId(), ARRAYSIZE(buf), buf, &size );
     ok( !status, "NtUserBuildHwndList failed: %#lx\n", status );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     base = size - 1;
     if (base) trace( "%lu ambient thread windows\n", base );
 #endif
@@ -965,7 +965,7 @@ static void test_NtUserBuildHwndList(void)
     status = NtUserBuildHwndList( GetThreadDesktop(GetCurrentThreadId()), 0, FALSE, FALSE, 0,
                                   ARRAYSIZE(buf), buf, &size );
     ok( !status, "NtUserBuildHwndList failed: %#lx\n", status );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Only immersive windows add to the list; without any the counts are equal, on Windows too */
     if (size == desktop_windows_cnt + 1)
         skip( "no immersive window on the desktop\n" );

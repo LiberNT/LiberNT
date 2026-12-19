@@ -1831,7 +1831,7 @@ static BOOL write_minidump(struct dump_context *dc)
         output.Status = E_NOTIMPL;
         if (dc->cb->CallbackRoutine(dc->cb->CallbackParam, &input, &output) && output.Status == S_FALSE)
             dc->callback_io = TRUE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         memset(&input, 0, sizeof(input));
         memset(&output, 0, sizeof(output));
         input.CallbackType = WriteKernelMinidumpCallback;

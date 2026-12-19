@@ -2047,7 +2047,7 @@ static HRESULT session_set_transform_stream_info(struct topo_node *node)
         node->u.transform.output_map = output_map;
 
         streams = calloc(input_count, sizeof(*streams));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!streams)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2068,7 +2068,7 @@ static HRESULT session_set_transform_stream_info(struct topo_node *node)
         }
 
         streams = calloc(output_count, sizeof(*streams));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!streams)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -5483,7 +5483,7 @@ failed:
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *      MFCreatePMPMediaSession (mf.@)
  */

@@ -409,7 +409,7 @@ library BackgroundCopyManager
     interface IBackgroundCopyCallback;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifndef QMGRPRXY_EMBEDDED_BITS
 cpp_quote("#include \"bits1_5.h\"")
 #endif

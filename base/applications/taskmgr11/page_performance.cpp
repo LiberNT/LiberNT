@@ -20,6 +20,16 @@ enum { RES_CPU = 0, RES_MEM, RES_DISK, RES_NET, RES_GPU, RES_COUNT };
 
 #define MAX_PERF_TILES (TM_MAX_DISKS + TM_MAX_NICS + TM_MAX_GPUS + 2)
 
+static void FormatGpuUsage(double usage, WCHAR* buf, int cch)
+{
+    if (usage == 0)
+        StringCchCopyW(buf, cch, L"0%");
+    else if (usage < 0.1)
+        StringCchCopyW(buf, cch, L"<0.1%");
+    else
+        FmtPct(usage, buf, cch);
+}
+
 struct PerformancePage : Page
 {
     int  sel;
@@ -443,11 +453,16 @@ struct PerformancePage : Page
             }
             if (!gpu->hasUtilization)
                 StringCchCopyW(buf, cch, L"Not available");
-            else if (gpu->hasTemperature)
-                StringCchPrintfW(buf, cch, L"%.0f%% (%.0f \u00B0C)",
-                                 gpu->utilPct, gpu->temperatureC);
             else
-                StringCchPrintfW(buf, cch, L"%.0f%%", gpu->utilPct);
+            {
+                FormatGpuUsage(gpu->utilPct, buf, cch);
+                if (gpu->hasTemperature)
+                {
+                    WCHAR temperature[32];
+                    StringCchPrintfW(temperature, _countof(temperature), L" (%.0f \u00B0C)", gpu->temperatureC);
+                    StringCchCatW(buf, cch, temperature);
+                }
+            }
             break;
         }
         }
@@ -523,6 +538,7 @@ struct PerformancePage : Page
         ZeroMemory(&gs, sizeof(gs));
         gs.line = g_t.graph[res];
         gs.border = TRUE;
+        gs.minPositiveHeight = res == RES_GPU ? 1 : 0;
         /* A percentage series is drawn against a fixed 100% ceiling; a rate
          * series has no natural ceiling and auto-scales. */
         gs.yMax = (res == RES_CPU || res == RES_MEM || res == RES_GPU ||
@@ -765,7 +781,7 @@ struct PerformancePage : Page
             Data::GpuWantDirectX();
 
             if (gpu->hasUtilization)
-                FmtPct(gpu->utilPct, st[n].value, 64);
+                FormatGpuUsage(gpu->utilPct, st[n].value, 64);
             else
                 StringCchCopyW(st[n].value, 64, L"Not available");
             st[n++].label = L"Utilization";
@@ -832,7 +848,8 @@ struct PerformancePage : Page
                            const HistRing* second,
                            double maximum,
                            BOOL unavailable,
-                           COLORREF secondLine = 0)
+                           COLORREF secondLine = 0,
+                           int minPositiveHeight = 0)
     {
         RECT axisRect = { graph.left, graph.top - S(18),
                           graph.right, graph.top - S(2) };
@@ -854,6 +871,7 @@ struct PerformancePage : Page
             style.neutralGrid = TRUE;
         }
         style.yMax = maximum;
+        style.minPositiveHeight = minPositiveHeight;
         style.second = second;
         DrawGraph(dc, graph, history, style);
 
@@ -1147,6 +1165,7 @@ struct PerformancePage : Page
                 style.grid = TRUE;
                 style.border = TRUE;
                 style.yMax = 100.0;
+                style.minPositiveHeight = 1;
                 DrawGraph(paint, cell, &gpu->engines[gpu->graphEngines[i]].history, style);
             }
         }
@@ -1165,7 +1184,7 @@ struct PerformancePage : Page
             DrawTextClip(dc, engine->name, label, g_t.fSmall, g_t.textSec,
                          DT_LEFT | DT_SINGLELINE | DT_BOTTOM);
             if (engine->hasUtilization)
-                StringCchPrintfW(percent, _countof(percent), L"%.0f%%", engine->utilPct);
+                FormatGpuUsage(engine->utilPct, percent, _countof(percent));
             else
                 StringCchCopyW(percent, _countof(percent), L"N/A");
             DrawTextClip(dc, percent, label, g_t.fSmall, g_t.textSec,
@@ -1413,7 +1432,7 @@ struct PerformancePage : Page
                     PaintHistoryGraph(dc, engines,
                                       gpu->engines[gpuGraphMode].name, percent,
                                       &gpu->engines[gpuGraphMode].history,
-                                      NULL, 100.0, FALSE);
+                                      NULL, 100.0, FALSE, 0, 1);
                 }
             }
 

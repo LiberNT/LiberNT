@@ -57,7 +57,7 @@ static BOOLEAN POWRPROF_GetUserPowerPolicy(LPWSTR szNum, PUSER_POWER_POLICY puse
 static BOOLEAN POWRPROF_GetMachinePowerPolicy(LPWSTR szNum, PMACHINE_POWER_POLICY pmachinePwrPolicy);
 static HANDLE PPRegSemaphore = NULL;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const GUID PowrProfVideoSubgroup = { 0x7516B95F, 0xF776, 0x4464, { 0x8C, 0x53, 0x06, 0x16, 0x7F, 0x40, 0xCC, 0x99 } };
 static const GUID PowrProfAcDcPowerSource = { 0x5D3E9A59, 0xE9D5, 0x4B00, { 0xA6, 0xBD, 0xFF, 0x34, 0xFF, 0x51, 0x65, 0x48 } };
 static const GUID PowrProfVideoPowerdownTimeout = { 0x3C0BC021, 0xC8A8, 0x4E07, { 0xA9, 0x73, 0x6B, 0x14, 0xCB, 0xCB, 0x2B, 0x7E } };
@@ -122,11 +122,11 @@ static const WCHAR szPersonality[] = L"Personality";
 static const WCHAR szDeleted[] = L"Deleted";
 static const POWRPROF_SCHEME_DEFAULTS PowrProfSchemes[] =
 {
-    {&GUID_TYPICAL_POWER_SAVINGS, 0, 5, 5, 100, 100, 33, 50, 600, 300, 1800, 900, 1200, 600,
+    {&GUID_TYPICAL_POWER_SAVINGS, 0, 5, 5, 100, 100, 33, 50, 0, 0, 0, 0, 1200, 600,
      L"Balanced", L"Automatically balances performance with energy consumption on capable hardware."},
-    {&GUID_MAX_POWER_SAVINGS, 5, 5, 5, 100, 100, 60, 60, 300, 120, 900, 600, 1200, 300,
+    {&GUID_MAX_POWER_SAVINGS, 5, 5, 5, 100, 100, 60, 60, 0, 0, 0, 0, 1200, 300,
      L"Power saver", L"Saves energy by reducing your computer's performance where possible."},
-    {&GUID_MIN_POWER_SAVINGS, 4, 100, 5, 100, 100, 0, 0, 900, 600, 0, 0, 1200, 1200,
+    {&GUID_MIN_POWER_SAVINGS, 4, 100, 5, 100, 100, 0, 0, 0, 0, 0, 0, 1200, 1200,
      L"High performance", L"Favors performance, but may use more energy."}
 };
 
@@ -1660,7 +1660,7 @@ IsPwrSuspendAllowed(VOID)
 DWORD WINAPI
 PowerGetActiveScheme(HKEY UserRootPowerKey, GUID **polguid)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GUID Scheme;
     DWORD Error;
 
@@ -1688,7 +1688,7 @@ PowerGetActiveScheme(HKEY UserRootPowerKey, GUID **polguid)
 
 DWORD WINAPI PowerSetActiveScheme(HKEY UserRootPowerKey, const GUID *polguid)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD Error;
 
     UNREFERENCED_PARAMETER(UserRootPowerKey);
@@ -2800,7 +2800,7 @@ DWORD WINAPI PowerSettingUnregisterNotification(HPOWERNOTIFY handle)
 
 DWORD WINAPI PowerWriteACValueIndex(HKEY key, const GUID *scheme, const GUID *subgroup, const GUID *setting, DWORD index)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD Error;
 
     UNREFERENCED_PARAMETER(key);
@@ -3543,7 +3543,7 @@ DWORD WINAPI PowerWriteDCValueIndex(
    DWORD      index
 )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD Error;
 
     UNREFERENCED_PARAMETER(key);
@@ -3567,7 +3567,7 @@ DWORD WINAPI PowerReadACValueIndex(
    LPDWORD    AcValueIndex
 )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD Error;
 
     UNREFERENCED_PARAMETER(key);
@@ -3591,7 +3591,7 @@ DWORD WINAPI PowerReadDCValueIndex(
     LPDWORD    DcValuetIndex
 )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD Error;
 
     UNREFERENCED_PARAMETER(key);
@@ -3745,7 +3745,7 @@ SetActivePwrScheme(UINT uiID,
     POWER_POLICY tmp;
     HKEY hKey;
     WCHAR Buf[16];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GUID OldScheme;
     DWORD Error;
 #endif
@@ -3765,7 +3765,7 @@ SetActivePwrScheme(UINT uiID,
             return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     Error = POWRPROF_ReadActiveScheme(&OldScheme, NULL);
     if (Error != ERROR_SUCCESS)
     {
@@ -3791,7 +3791,7 @@ SetActivePwrScheme(UINT uiID,
 
     if (RegOpenKeyEx(HKEY_CURRENT_USER, szUserPowerConfigSubKey, 0, KEY_WRITE, &hKey) != ERROR_SUCCESS)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         (void)POWRPROF_ApplyScheme(&OldScheme, FALSE);
 #endif
         return FALSE;
@@ -3801,7 +3801,7 @@ SetActivePwrScheme(UINT uiID,
     if (RegSetValueExW(hKey, szCurrentPowerPolicies, 0, REG_SZ, (PBYTE)Buf, (strlenW(Buf) + 1) * sizeof(WCHAR)) != ERROR_SUCCESS)
     {
         RegCloseKey(hKey);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         (void)POWRPROF_ApplyScheme(&OldScheme, FALSE);
 #endif
         return FALSE;

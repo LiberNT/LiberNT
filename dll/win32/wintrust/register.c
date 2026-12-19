@@ -58,7 +58,7 @@ static CRYPT_TRUST_REG_ENTRY OfficeCleanupPolicy;
 static CRYPT_TRUST_REG_ENTRY DriverInitializePolicy;
 static CRYPT_TRUST_REG_ENTRY DriverFinalPolicy;
 static CRYPT_TRUST_REG_ENTRY DriverCleanupPolicy;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static CRYPT_TRUST_REG_ENTRY ConfigCiFinalPolicy;
 #endif
 
@@ -114,7 +114,7 @@ static void WINTRUST_InitRegStructs(void)
     WINTRUST_INITREGENTRY(DriverInitializePolicy, SP_POLICY_PROVIDER_DLL_NAME, DRIVER_INITPROV_FUNCTION)
     WINTRUST_INITREGENTRY(DriverFinalPolicy, SP_POLICY_PROVIDER_DLL_NAME, DRIVER_FINALPOLPROV_FUNCTION)
     WINTRUST_INITREGENTRY(DriverCleanupPolicy, SP_POLICY_PROVIDER_DLL_NAME, DRIVER_CLEANUPPOLICY_FUNCTION)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WINTRUST_INITREGENTRY(ConfigCiFinalPolicy, SP_POLICY_PROVIDER_DLL_NAME, L"ConfigCiFinalPolicy")
 #endif
     WINTRUST_INITREGENTRY(GenericChainCertificateTrust, SP_POLICY_PROVIDER_DLL_NAME, GENERIC_CHAIN_CERTTRUST_FUNCTION)
@@ -151,7 +151,7 @@ static void WINTRUST_FreeRegStructs(void)
     WINTRUST_FREEREGENTRY(DriverInitializePolicy);
     WINTRUST_FREEREGENTRY(DriverFinalPolicy);
     WINTRUST_FREEREGENTRY(DriverCleanupPolicy);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WINTRUST_FREEREGENTRY(ConfigCiFinalPolicy);
 #endif
     WINTRUST_FREEREGENTRY(GenericChainCertificateTrust);
@@ -391,7 +391,7 @@ static LONG WINTRUST_WriteSingleUsageEntry(LPCSTR OID,
     /* Turn OID into a wide-character string */
     Len = MultiByteToWideChar( CP_ACP, 0, OID, -1, NULL, 0 );
     OIDW = malloc( Len * sizeof(WCHAR) );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!OIDW)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -399,7 +399,7 @@ static LONG WINTRUST_WriteSingleUsageEntry(LPCSTR OID,
 
     /* Allocate the needed space for UsageKey */
     UsageKey = malloc((wcslen(Trust) + wcslen(Usages) + Len) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!UsageKey)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -635,7 +635,7 @@ static BOOL WINTRUST_RegisterHttpsProv(void)
     return RegisteredOK;
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /***************************************************************************
  *              WINTRUST_RegisterOfficeSignVerify
  *
@@ -699,7 +699,7 @@ static BOOL WINTRUST_RegisterDriverVerify(void)
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static GUID WINTRUST_ConfigCiAction = { 0x6078065b, 0x8f22, 0x4b13, { 0xbd,0x9b,0x5b,0x76,0x27,0x76,0xf3,0x86 } };
 
 static BOOL WINTRUST_RegisterConfigCiVerify(void)
@@ -749,7 +749,7 @@ static BOOL WINTRUST_RegisterGenChainVerify(void)
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HKEY WINTRUST_OpenUsageKey(const char *usage)
 {
     WCHAR key[MAX_PATH];
@@ -1104,7 +1104,7 @@ static BOOL WINTRUST_SIPPAddProvider(GUID* Subject, WCHAR* MagicNumber)
     return Ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static GUID WINTRUST_Sips[] =
 {
     { 0xDE351A42, 0x8E59, 0x11D0, { 0x8C,0x47,0x00,0xC0,0x4F,0xC2,0x95,0xEE } },
@@ -1129,7 +1129,7 @@ static GUID WINTRUST_SoftpubActions[] =
     HTTPSPROV_ACTION,
     DRIVER_ACTION_VERIFY,
     WINTRUST_ACTION_GENERIC_CHAIN_VERIFY,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { 0x6078065b, 0x8f22, 0x4b13, { 0xbd,0x9b,0x5b,0x76,0x27,0x76,0xf3,0x86 } },
 #endif
 };
@@ -1196,7 +1196,7 @@ HRESULT WINAPI DllRegisterServer(void)
     static const CHAR CatNameValueDecode[]             = "WVTAsn1CatNameValueDecode";
     static const CHAR CatMemberInfoEncode[]            = "WVTAsn1CatMemberInfoEncode";
     static const CHAR CatMemberInfoDecode[]            = "WVTAsn1CatMemberInfoDecode";
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     static const CHAR CatMemberInfo2Encode[]           = "WVTAsn1CatMemberInfo2Encode";
     static const CHAR CatMemberInfo2Decode[]           = "WVTAsn1CatMemberInfo2Decode";
     static const CHAR IntentToSealEncode[]             = "WVTAsn1IntentToSealAttributeEncode";
@@ -1208,7 +1208,7 @@ HRESULT WINAPI DllRegisterServer(void)
 #endif
     static const CHAR SpcSpOpusInfoEncode[]            = "WVTAsn1SpcSpOpusInfoEncode";
     static const CHAR SpcSpOpusInfoDecode[]            = "WVTAsn1SpcSpOpusInfoDecode";
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     static GUID Unknown1 = { 0xDE351A42, 0x8E59, 0x11D0, { 0x8C,0x47,0x00,0xC0,0x4F,0xC2,0x95,0xEE }};
     static GUID Unknown2 = { 0xC689AABA, 0x8E78, 0x11D0, { 0x8C,0x47,0x00,0xC0,0x4F,0xC2,0x95,0xEE }};
     static GUID Unknown3 = { 0xC689AAB8, 0x8E78, 0x11D0, { 0x8C,0x47,0x00,0xC0,0x4F,0xC2,0x95,0xEE }};
@@ -1272,7 +1272,7 @@ HRESULT WINAPI DllRegisterServer(void)
     WINTRUST_REGISTEROID(CAT_NAMEVALUE_STRUCT, CatNameValueEncode, CatNameValueDecode);
     WINTRUST_REGISTEROID(CAT_MEMBERINFO_OBJID, CatMemberInfoEncode, CatMemberInfoDecode);
     WINTRUST_REGISTEROID(CAT_MEMBERINFO_STRUCT, CatMemberInfoEncode, CatMemberInfoDecode);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WINTRUST_REGISTEROID(CAT_MEMBERINFO2_OBJID, CatMemberInfo2Encode, CatMemberInfo2Decode);
     WINTRUST_REGISTEROID(CAT_MEMBERINFO2_STRUCT, CatMemberInfo2Encode, CatMemberInfo2Decode);
     WINTRUST_REGISTEROID(szOID_INTENT_TO_SEAL, IntentToSealEncode, IntentToSealDecode);
@@ -1312,13 +1312,13 @@ add_trust_providers:
         TrustProviderRes = S_FALSE;
     if (!WINTRUST_RegisterHttpsProv())
         TrustProviderRes = S_FALSE;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (!WINTRUST_RegisterOfficeSignVerify())
         TrustProviderRes = S_FALSE;
 #endif
     if (!WINTRUST_RegisterDriverVerify())
         TrustProviderRes = S_FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!WINTRUST_RegisterConfigCiVerify())
         TrustProviderRes = S_FALSE;
 #endif
@@ -1335,7 +1335,7 @@ add_trust_providers:
      * parts failed or not.
      */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SIPAddProviderRes = WINTRUST_AddSips();
 #else
     if (!WINTRUST_SIPPAddProvider(&Unknown1, NULL))
@@ -1381,7 +1381,7 @@ add_trust_providers:
  */
 HRESULT WINAPI DllUnregisterServer(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD i;
 
     TRACE("\n");
@@ -1437,13 +1437,13 @@ HRESULT WINAPI SoftpubDllRegisterServer(void)
         TrustProviderRes = S_FALSE;
     if (!WINTRUST_RegisterHttpsProv())
         TrustProviderRes = S_FALSE;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (!WINTRUST_RegisterOfficeSignVerify())
         TrustProviderRes = S_FALSE;
 #endif
     if (!WINTRUST_RegisterDriverVerify())
         TrustProviderRes = S_FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!WINTRUST_RegisterConfigCiVerify())
         TrustProviderRes = S_FALSE;
 #endif
@@ -1461,7 +1461,7 @@ HRESULT WINAPI SoftpubDllRegisterServer(void)
  */
 HRESULT WINAPI SoftpubDllUnregisterServer(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD i;
 
     TRACE("\n");
@@ -1480,7 +1480,7 @@ HRESULT WINAPI SoftpubDllUnregisterServer(void)
  */
 HRESULT WINAPI mscat32DllRegisterServer(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
      TRACE("\n");
 #else
      FIXME("stub\n");
@@ -1493,7 +1493,7 @@ HRESULT WINAPI mscat32DllRegisterServer(void)
  */
 HRESULT WINAPI mscat32DllUnregisterServer(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
      TRACE("\n");
 #else
      FIXME("stub\n");
@@ -1506,7 +1506,7 @@ HRESULT WINAPI mscat32DllUnregisterServer(void)
  */
 HRESULT WINAPI mssip32DllRegisterServer(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("\n");
 
     return WINTRUST_AddSips();
@@ -1521,7 +1521,7 @@ HRESULT WINAPI mssip32DllRegisterServer(void)
  */
 HRESULT WINAPI mssip32DllUnregisterServer(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("\n");
 
     WINTRUST_RemoveSips();

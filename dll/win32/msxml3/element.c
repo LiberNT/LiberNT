@@ -41,7 +41,7 @@ typedef struct _domelem
     IXMLDOMElement IXMLDOMElement_iface;
     LONG refcount;
     struct domnode *node;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct node_tearoff tearoff;
 #endif
 } domelem;
@@ -60,7 +60,7 @@ static inline domelem *impl_from_IXMLDOMElement(IXMLDOMElement *iface)
     return CONTAINING_RECORD(iface, domelem, IXMLDOMElement_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const IID * const domelem_typed_iids[] =
 {
     &IID_IXMLDOMElement,
@@ -73,7 +73,7 @@ static HRESULT WINAPI domelem_QueryInterface(IXMLDOMElement *iface, REFIID riid,
     domelem *element = impl_from_IXMLDOMElement(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (node_tearoff_query_interface(&element->tearoff, (IUnknown *)iface, &element->dispex, element->node,
             domelem_typed_iids, riid, obj))
         return *obj ? S_OK : E_NOINTERFACE;
@@ -116,7 +116,7 @@ static ULONG WINAPI domelem_AddRef(IXMLDOMElement *iface)
 
     TRACE("%p, refcount %ld.\n", iface, refcount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return node_tearoff_refcount(&element->tearoff, element->node, refcount);
 #else
     return refcount;
@@ -126,7 +126,7 @@ static ULONG WINAPI domelem_AddRef(IXMLDOMElement *iface)
 static ULONG WINAPI domelem_Release(IXMLDOMElement *iface)
 {
     domelem *element = impl_from_IXMLDOMElement(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG reported;
     ULONG refcount = node_tearoff_decrement(&element->tearoff, element->node, &element->refcount, &reported);
 #else
@@ -137,14 +137,14 @@ static ULONG WINAPI domelem_Release(IXMLDOMElement *iface)
 
     if (!refcount)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         node_tearoff_cleanup(&element->tearoff);
 #endif
         domnode_release(element->node);
         free(element);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return reported;
 #else
     return refcount;
@@ -565,7 +565,7 @@ static inline HRESULT variant_from_dt(XDR_DT dt, WCHAR *str, VARIANT *v)
         V_VT(v) = VT_I4;
         break;
     case DT_I8:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         V_VT(v) = VT_NULL;
         return S_OK;
 #else
@@ -589,14 +589,14 @@ static inline HRESULT variant_from_dt(XDR_DT dt, WCHAR *str, VARIANT *v)
         V_VT(v) = VT_UI4;
         break;
     case DT_UI8:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         V_VT(v) = VT_NULL;
         return S_OK;
 #else
         V_VT(v) = VT_UI8;
         break;
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case DT_CHAR:
         V_VT(v) = VT_I4;
         V_I4(v) = str ? str[0] : 0;
@@ -628,7 +628,7 @@ static inline HRESULT variant_from_dt(XDR_DT dt, WCHAR *str, VARIANT *v)
     hr = VariantChangeTypeEx(v, &src,
             MAKELCID(MAKELANGID(LANG_ENGLISH,SUBLANG_ENGLISH_US),SORT_DEFAULT),0, V_VT(v));
     VariantClear(&src);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr) && dt == DT_R8)
     {
         WCHAR *end;

@@ -181,6 +181,8 @@ W32KAPI NTSTATUS WINAPI NtGdiDdDDIGetSetSwapChainMetadata(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDISetDodIndirectSwapchain(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDICreateBundleObject(void *desc);
 W32KAPI NTSTATUS WINAPI NtGdiDdDDIExtractBundleObject(void *desc);
+W32KAPI NTSTATUS WINAPI NtCloseCompositionInputSink(HANDLE sink);
+W32KAPI NTSTATUS WINAPI NtCreateCompositionInputSink(const void *desc, HANDLE *sink);
 W32KAPI NTSTATUS WINAPI NtCreateCompositionSurfaceHandle(OBJECT_ATTRIBUTES *attr, ACCESS_MASK access, HANDLE *handle);
 W32KAPI NTSTATUS WINAPI NtDCompositionCreateConnection(BOOL flag, HANDLE event, HANDLE *connection);
 W32KAPI NTSTATUS WINAPI NtDCompositionDestroyConnection(HANDLE connection);
@@ -2612,6 +2614,24 @@ NTSTATUS WINAPI wow64_NtGdiDdDDICreateBundleObject(UINT *args)
     desc.dwBundleDesiredAccess = desc32->dwBundleDesiredAccess;
     desc.hNtBundleHandle = NULL;
     return NtGdiDdDDICreateBundleObject(&desc);
+}
+
+NTSTATUS WINAPI wow64_NtCloseCompositionInputSink(UINT *args)
+{
+    return NtCloseCompositionInputSink(get_handle(&args));
+}
+
+/* TODO: the 32-bit layout of the description */
+NTSTATUS WINAPI wow64_NtCreateCompositionInputSink(UINT *args)
+{
+    const void *desc = get_ptr(&args);
+    ULONG *handle32 = get_ptr(&args);
+    HANDLE handle = 0;
+    NTSTATUS status = NtCreateCompositionInputSink(desc, handle32 ? &handle : NULL);
+
+    if (handle32)
+        *handle32 = HandleToULong(handle);
+    return status;
 }
 
 NTSTATUS WINAPI wow64_NtCreateCompositionSurfaceHandle(UINT *args)

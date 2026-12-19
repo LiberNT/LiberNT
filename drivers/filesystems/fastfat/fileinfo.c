@@ -2011,19 +2011,19 @@ Return Value:
 
     if (Buffer->LastWriteTime.QuadPart == -1) {
 
-        SetFlag( Ccb->Flags, CCB_FLAG_USER_SET_LAST_WRITE );
+        FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_USER_SET_LAST_WRITE );
         Buffer->LastWriteTime.QuadPart = 0;
     }
 
     if (Buffer->LastAccessTime.QuadPart == -1) {
 
-        SetFlag( Ccb->Flags, CCB_FLAG_USER_SET_LAST_ACCESS );
+        FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_USER_SET_LAST_ACCESS );
         Buffer->LastAccessTime.QuadPart = 0;
     }
 
     if (Buffer->CreationTime.QuadPart == -1) {
 
-        SetFlag( Ccb->Flags, CCB_FLAG_USER_SET_CREATION );
+        FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_USER_SET_CREATION );
         Buffer->CreationTime.QuadPart = 0;
     }
 
@@ -2247,15 +2247,15 @@ Return Value:
 
                 SetFlag( Fcb->FcbState, FCB_STATE_TEMPORARY );
 
-                SetFlag( IoGetCurrentIrpStackLocation(Irp)->FileObject->Flags,
-                         FO_TEMPORARY_FILE );
+                FatInterlockedSetFlag( IoGetCurrentIrpStackLocation(Irp)->FileObject->Flags,
+                                       FO_TEMPORARY_FILE );
 
             } else {
 
                 ClearFlag( Fcb->FcbState, FCB_STATE_TEMPORARY );
 
-                ClearFlag( IoGetCurrentIrpStackLocation(Irp)->FileObject->Flags,
-                           FO_TEMPORARY_FILE );
+                FatInterlockedClearFlag( IoGetCurrentIrpStackLocation(Irp)->FileObject->Flags,
+                                         FO_TEMPORARY_FILE );
             }
 
             //
@@ -2309,7 +2309,7 @@ Return Value:
             //  better not set the creation time on close
             //
 
-            SetFlag( Ccb->Flags, CCB_FLAG_USER_SET_CREATION );
+            FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_USER_SET_CREATION );
         }
 
         if ( ModifyLastAccess ) {
@@ -2346,7 +2346,7 @@ Return Value:
             //  better not set the last access time on close
             //
 
-            SetFlag( Ccb->Flags, CCB_FLAG_USER_SET_LAST_ACCESS );
+            FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_USER_SET_LAST_ACCESS );
         }
 
         if ( ModifyLastWrite ) {
@@ -2376,7 +2376,7 @@ Return Value:
             //  better not set the last write time on close
             //
 
-            SetFlag( Ccb->Flags, CCB_FLAG_USER_SET_LAST_WRITE );
+            FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_USER_SET_LAST_WRITE );
         }
 
         //
@@ -3608,7 +3608,7 @@ Return Value:
                                           NewOffset,
                                           sizeof(DIRENT),
                                           &NewDirentBcb,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                                           &NewDirent,
 #else
                                           (PVOID *)&NewDirent,
@@ -3638,7 +3638,7 @@ Return Value:
                                               SecondPageOffset,
                                               sizeof(DIRENT),
                                               &SecondPageBcb,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                                               &SecondPageDirent,
 #else
                                               (PVOID *)&SecondPageDirent,
@@ -3839,7 +3839,7 @@ Return Value:
                                               sizeof(DIRENT),
                                               sizeof(DIRENT),
                                               &DotDotBcb,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
                                               &DotDotDirent,
 #else
                                               (PVOID *)&DotDotDirent,
@@ -3895,8 +3895,8 @@ Return Value:
 
         if (Fcb->Header.NodeTypeCode == FAT_NTC_FCB) {
 
-            SetFlag( FileObject->Flags, FO_FILE_MODIFIED );
-            SetFlag( Ccb->Flags, CCB_FLAG_USER_SET_LAST_WRITE );
+            FatInterlockedSetFlag( FileObject->Flags, FO_FILE_MODIFIED );
+            FatInterlockedSetFlag( Ccb->Flags, CCB_FLAG_USER_SET_LAST_WRITE );
         }
 
         //
@@ -4229,7 +4229,7 @@ Return Value:
     //  Now mark that the time on the dirent needs to be updated on close.
     //
 
-    SetFlag( FileObject->Flags, FO_FILE_MODIFIED );
+    FatInterlockedSetFlag( FileObject->Flags, FO_FILE_MODIFIED );
 
     _SEH2_TRY {
 
@@ -4736,7 +4736,7 @@ Return Value:
         //  Set this handle as having modified the file
         //
 
-        FileObject->Flags |= FO_FILE_MODIFIED;
+        FatInterlockedSetFlag( FileObject->Flags, FO_FILE_MODIFIED );
 
         //
         //  Set our return status to success
@@ -4960,7 +4960,7 @@ Return Value:
         //  Set this handle as having modified the file
         //
 
-        FileObject->Flags |= FO_FILE_MODIFIED;
+        FatInterlockedSetFlag( FileObject->Flags, FO_FILE_MODIFIED );
 
         //
         //  Set our return status to success

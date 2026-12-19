@@ -387,7 +387,7 @@ static void ffp_blitter_clear(struct wined3d_blitter *blitter, struct wined3d_de
 
         if (have_identical_size)
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             /* The depth buffer lost its contents on the UTM GPU when it stayed bound to a colour clear. */
             if (!(flags & (WINED3DCLEAR_ZBUFFER | WINED3DCLEAR_STENCIL)))
             {
@@ -1682,7 +1682,7 @@ static void wined3d_texture_gl_upload_data(struct wined3d_context *context,
             return;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A decoder may align the luma allocation height independently of the
      * visible image. Upload each plane into WineD3D's packed NV12 texture so
      * the existing shader coordinates never expose that storage padding. */
@@ -3129,7 +3129,7 @@ void wined3d_texture_gl_set_compatible_renderbuffer(struct wined3d_texture_gl *t
         gl_info->fbo_ops.glRenderbufferStorage(GL_RENDERBUFFER, format_gl->internal, width, height);
 
         entry = malloc(sizeof(*entry));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!entry)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

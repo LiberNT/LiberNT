@@ -25,7 +25,7 @@ FixtureInit(CORE_FIXTURE *Fixture, ULONG Count)
 }
 
 static VOID
-TestDownloadsInListOrderOneAtATime(VOID)
+TestDownloadsInListOrder(VOID)
 {
     CORE_FIXTURE Fixture = { 0 };
     ULONG Index, Expected;
@@ -36,12 +36,67 @@ TestDownloadsInListOrderOneAtATime(VOID)
         ok(PkgqCoreNextDownload(&Fixture.Core, &Index), "download %lu did not start\n", Expected);
         ok(Index == Expected, "download %lu started item %lu\n", Expected, Index);
         ok(Fixture.States[Index] == PkgqDownloading, "item %lu state %d\n", Index, Fixture.States[Index]);
-        ok(!PkgqCoreNextDownload(&Fixture.Core, &Index), "a second download started while one runs\n");
         PkgqCoreDownloadDone(&Fixture.Core, Expected, TRUE);
         ok(Fixture.States[Expected] == PkgqDownloaded, "item %lu state %d\n", Expected, Fixture.States[Expected]);
     }
     ok(!PkgqCoreNextDownload(&Fixture.Core, &Index), "a download started past the end\n");
     ok(PkgqCoreDownloadsEnded(&Fixture.Core), "downloads did not end\n");
+}
+
+static VOID
+TestTwoDownloadsAtOnce(VOID)
+{
+    CORE_FIXTURE Fixture = { 0 };
+    ULONG First, Second, Index;
+
+    FixtureInit(&Fixture, 4);
+    ok(PkgqCoreNextDownload(&Fixture.Core, &First) && First == 0, "first download\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Second) && Second == 1, "a second download did not start beside the first\n");
+    ok(Fixture.States[0] == PkgqDownloading && Fixture.States[1] == PkgqDownloading, "states %d %d\n",
+       Fixture.States[0], Fixture.States[1]);
+    ok(!PkgqCoreNextDownload(&Fixture.Core, &Index), "a third download started while two run\n");
+
+    PkgqCoreDownloadDone(&Fixture.Core, 1, TRUE);
+    ok(!PkgqCoreDownloadsEnded(&Fixture.Core), "downloads ended while item 0 downloads\n");
+    ok(PkgqCoreNextInstall(&Fixture.Core, &Index) && Index == 1, "the first finished download did not install\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 2, "item 2 did not take the free slot\n");
+    ok(!PkgqCoreNextDownload(&Fixture.Core, &Index), "a third download started while two run\n");
+    PkgqCoreDownloadDone(&Fixture.Core, 0, TRUE);
+    ok(!PkgqCoreNextInstall(&Fixture.Core, &Index), "a second install started while one runs\n");
+    PkgqCoreInstallDone(&Fixture.Core, 1, TRUE);
+    ok(PkgqCoreNextInstall(&Fixture.Core, &Index) && Index == 0, "item 0 did not install next\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 3, "download 3\n");
+    PkgqCoreDownloadDone(&Fixture.Core, 3, TRUE);
+    PkgqCoreDownloadDone(&Fixture.Core, 2, TRUE);
+    ok(PkgqCoreDownloadsEnded(&Fixture.Core), "downloads did not end\n");
+    PkgqCoreInstallDone(&Fixture.Core, 0, TRUE);
+    ok(PkgqCoreNextInstall(&Fixture.Core, &Index) && Index == 3, "item 3 did not install in finish order\n");
+    PkgqCoreInstallDone(&Fixture.Core, 3, TRUE);
+    ok(PkgqCoreNextInstall(&Fixture.Core, &Index) && Index == 2, "item 2 did not install last\n");
+    ok(!PkgqCoreFinished(&Fixture.Core), "the queue finished with an install running\n");
+    PkgqCoreInstallDone(&Fixture.Core, 2, TRUE);
+    ok(PkgqCoreFinished(&Fixture.Core), "the queue did not finish\n");
+}
+
+static VOID
+TestCancelWithTwoDownloads(VOID)
+{
+    CORE_FIXTURE Fixture = { 0 };
+    ULONG Index;
+
+    FixtureInit(&Fixture, 3);
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 0, "download 0\n");
+    ok(PkgqCoreNextDownload(&Fixture.Core, &Index) && Index == 1, "download 1\n");
+    PkgqCoreCancel(&Fixture.Core);
+    ok(Fixture.States[2] == PkgqCancelled, "item 2 state %d\n", Fixture.States[2]);
+    ok(!PkgqCoreNextDownload(&Fixture.Core, &Index), "a download started after the cancel\n");
+    PkgqCoreDownloadDone(&Fixture.Core, 0, TRUE);
+    ok(!PkgqCoreDownloadsEnded(&Fixture.Core), "downloads ended while item 1 downloads\n");
+    ok(!PkgqCoreFinished(&Fixture.Core), "the queue finished while item 1 downloads\n");
+    PkgqCoreDownloadDone(&Fixture.Core, 1, FALSE);
+    ok(Fixture.States[0] == PkgqCancelled, "item 0 state %d\n", Fixture.States[0]);
+    ok(Fixture.States[1] == PkgqFailed, "item 1 state %d\n", Fixture.States[1]);
+    ok(PkgqCoreFinished(&Fixture.Core), "the cancelled queue did not finish\n");
 }
 
 static VOID
@@ -181,7 +236,9 @@ TestEmptyQueue(VOID)
 
 START_TEST(PkgqCore)
 {
-    TestDownloadsInListOrderOneAtATime();
+    TestDownloadsInListOrder();
+    TestTwoDownloadsAtOnce();
+    TestCancelWithTwoDownloads();
     TestInstallStartsWhileNextDownloads();
     TestInstallsInDownloadOrder();
     TestFailedDownloadIsNotInstalled();

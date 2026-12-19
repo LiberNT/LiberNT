@@ -7,6 +7,7 @@ extern void func_CaptionGlyphs(void);
 extern void func_ClassList(void);
 extern void func_CaptionTitle(void);
 extern void func_ClientCaptionButtons(void);
+extern void func_ThemeAnimations(void);
 extern void func_ThemeChangePlates(void);
 extern void func_ThemeChangeOrder(void);
 extern void func_MirroredCaption(void);
@@ -23,6 +24,7 @@ extern void func_NonClientActivate(void);
 extern void func_NonClientBorder(void);
 extern void func_NonClientCaption(void);
 extern void func_ToolWindowCaption(void);
+extern void func_ScreenCaption(void);
 extern void func_NonClientFrameEdge(void);
 extern void func_NonClientContentBackdrop(void);
 extern void func_NonClientHitTest(void);
@@ -53,6 +55,7 @@ const struct test winetest_testlist[] =
     { "ClassList", func_ClassList },
     { "CaptionTitle", func_CaptionTitle },
     { "ClientCaptionButtons", func_ClientCaptionButtons },
+    { "ThemeAnimations", func_ThemeAnimations },
     { "ThemeChangePlates", func_ThemeChangePlates },
     { "ThemeChangeOrder", func_ThemeChangeOrder },
     { "MirroredCaption", func_MirroredCaption },
@@ -69,6 +72,7 @@ const struct test winetest_testlist[] =
     { "NonClientBorder", func_NonClientBorder },
     { "NonClientCaption", func_NonClientCaption },
     { "ToolWindowCaption", func_ToolWindowCaption },
+    { "ScreenCaption", func_ScreenCaption },
     { "NonClientFrameEdge", func_NonClientFrameEdge },
     { "NonClientContentBackdrop", func_NonClientContentBackdrop },
     { "NonClientHitTest", func_NonClientHitTest },

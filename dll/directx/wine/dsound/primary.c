@@ -321,7 +321,7 @@ HRESULT DSOUND_ReopenDevice(DirectSoundDevice *device, BOOL forcewave)
         WARN("GetStreamLatency failed with %08lx\n", hres);
         goto err;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!period && FAILED(hres = IAudioClient_GetDevicePeriod(client, &period, NULL))) {
         WARN("GetDevicePeriod failed with %08lx\n", hres);
         goto err;

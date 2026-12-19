@@ -274,7 +274,7 @@ typedef struct _tagChecksumCheckResult
     };
 }tChecksumCheckResult;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 /*
 for simplicity, we use for NDIS5 the same statistics as native NDIS6 uses
 */
@@ -301,7 +301,7 @@ typedef struct _tagNdisStatistics
 }NDIS_STATISTICS_INFO;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef PNET_BUFFER tPacketType;
 typedef PNET_BUFFER_LIST tPacketHolderType;
 typedef PNET_BUFFER_LIST tPacketIndicationType;
@@ -311,7 +311,7 @@ typedef PNDIS_PACKET tPacketHolderType;
 typedef PNDIS_PACKET tPacketIndicationType;
 #endif
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 typedef struct _tagNdisOffloadParams
 {
     UCHAR   IPv4Checksum;
@@ -505,7 +505,7 @@ typedef struct _tagPARANDIS_ADAPTER
     ULONG                       ulControlMessage;
     ULONG                       ulMessageCount;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     NDIS_HANDLE                 InterruptHandle;
     NDIS_HANDLE                 ReceiveNblPool;
     NDIS_HANDLE                 DmaHandle;
@@ -520,7 +520,7 @@ typedef struct _tagPARANDIS_ADAPTER
     LIST_ENTRY                  SendQueue;
     LIST_ENTRY                  TxWaitingList;
     NDIS_EVENT                  HaltEvent;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     NDIS_HANDLE                 ConnectTimer;
     NDIS_HANDLE                 DPCPostProcessTimer;
 #else

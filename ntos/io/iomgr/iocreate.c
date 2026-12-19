@@ -36,6 +36,7 @@ IopCheckBackupRestorePrivilege(
         AccessState->PreviouslyGrantedAccess |=
             AccessState->RemainingDesiredAccess & Backup;
         AccessState->RemainingDesiredAccess &= ~Backup;
+        AccessState->Flags |= TOKEN_HAS_BACKUP_PRIVILEGE;
         Granted = TRUE;
     }
 
@@ -44,6 +45,7 @@ IopCheckBackupRestorePrivilege(
         AccessState->PreviouslyGrantedAccess |=
             AccessState->RemainingDesiredAccess & Restore;
         AccessState->RemainingDesiredAccess &= ~Restore;
+        AccessState->Flags |= TOKEN_HAS_RESTORE_PRIVILEGE;
         Granted = TRUE;
     }
 

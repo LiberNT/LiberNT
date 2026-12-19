@@ -864,7 +864,7 @@ static LRESULT CC_WMInitDialog( HWND hDlg, WPARAM wParam, LPARAM lParam )
    }
 
    lpp = calloc(1, sizeof(*lpp));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
    if (!lpp)
        RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1104,7 +1104,7 @@ static LRESULT CC_WMLButtonUp( CCPRIV *infoPtr )
 {
    if (infoPtr->capturedGraph)
    {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
        ClipCursor(NULL);
 #endif
        infoPtr->capturedGraph = 0;
@@ -1141,7 +1141,7 @@ static LRESULT CC_WMMouseMove( CCPRIV *infoPtr, LPARAM lParam )
       }
       else
       {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           ClipCursor(NULL);
 #endif
           ReleaseCapture();
@@ -1179,7 +1179,7 @@ static LRESULT CC_WMLButtonDown( CCPRIV *infoPtr, LPARAM lParam )
    if ( i == 2 )
    {
       SetCapture(infoPtr->hwndSelf);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       {
          RECT rect;
          GetWindowRect(GetDlgItem(infoPtr->hwndSelf, infoPtr->capturedGraph), &rect);
@@ -1239,7 +1239,7 @@ static INT_PTR CALLBACK ColorDlgProc( HWND hDlg, UINT message,
 	  case WM_INITDIALOG:
 	                return CC_WMInitDialog(hDlg, wParam, lParam);
 	  case WM_NCDESTROY:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                         if (lpp->capturedGraph) ClipCursor(NULL);
 #endif
 	                DeleteDC(lpp->hdcMem);
@@ -1263,7 +1263,7 @@ static INT_PTR CALLBACK ColorDlgProc( HWND hDlg, UINT message,
 	                if (CC_WMMouseMove(lpp, lParam))
 			  return TRUE;
 			break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	  case WM_LBUTTONUP:
 #else
 	  case WM_LBUTTONUP:  /* FIXME: ClipCursor off (if in color graph)*/
@@ -1271,7 +1271,7 @@ static INT_PTR CALLBACK ColorDlgProc( HWND hDlg, UINT message,
                         if (CC_WMLButtonUp(lpp))
                            return TRUE;
 			break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	  case WM_LBUTTONDOWN:
 #else
 	  case WM_LBUTTONDOWN:/* FIXME: ClipCursor on  (if in color graph)*/
@@ -1363,7 +1363,7 @@ BOOL WINAPI ChooseColorA( LPCHOOSECOLORA lpChCol )
   BOOL ret;
 
   CHOOSECOLORW *lpcc = calloc(1, sizeof(*lpcc));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!lpcc)
       RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

@@ -30,7 +30,7 @@ typedef struct {
     IOleWindow IOleWindow_iface;
     IEnumVARIANT IEnumVARIANT_iface;
     IServiceProvider IServiceProvider_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IAccIdentity IAccIdentity_iface;
 #endif
 
@@ -60,7 +60,7 @@ static HRESULT WINAPI Window_QueryInterface(IAccessible *iface, REFIID riid, voi
         *ppv = &This->IEnumVARIANT_iface;
     }else if(IsEqualIID(riid, &IID_IServiceProvider)) {
         *ppv = &This->IServiceProvider_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     }else if(IsEqualIID(riid, &IID_IAccIdentity)) {
         *ppv = &This->IAccIdentity_iface;
 #endif
@@ -176,7 +176,7 @@ static HRESULT WINAPI Window_get_accDescription(IAccessible *iface,
 static HRESULT WINAPI Window_get_accRole(IAccessible *iface, VARIANT varID, VARIANT *pvarRole)
 {
     Window *This = impl_from_Window(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("(%p)->(%s %p)\n", This, debugstr_variant(&varID), pvarRole);
 
     if (!pvarRole)
@@ -519,7 +519,7 @@ static const struct win_class_data classes[] = {
     {NULL}
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline Window* impl_from_Window_AccIdentity(IAccIdentity *iface)
 {
     return CONTAINING_RECORD(iface, Window, IAccIdentity_iface);
@@ -577,7 +577,7 @@ HRESULT create_window_object(HWND hwnd, const IID *iid, void **obj)
     window->IOleWindow_iface.lpVtbl = &WindowOleWindowVtbl;
     window->IEnumVARIANT_iface.lpVtbl = &WindowEnumVARIANTVtbl;
     window->IServiceProvider_iface.lpVtbl = &WindowServiceProviderVtbl;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     window->IAccIdentity_iface.lpVtbl = &WindowAccIdentityVtbl;
 #endif
     window->ref = 1;

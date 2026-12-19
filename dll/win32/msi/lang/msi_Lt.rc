@@ -31,7 +31,7 @@ STRINGTABLE
     13 "trūksta tinklo disko komponentui"
     14 "komponentas iš:"
     15 "parinkite aplanką, kuris turi %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

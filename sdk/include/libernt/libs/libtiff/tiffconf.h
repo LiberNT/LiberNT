@@ -28,7 +28,7 @@
 
 /* Signed 64-bit type */
 /* #undef TIFF_INT64_T */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifdef __GNUC__
 #define TIFF_INT64_T signed long long
 #else
@@ -52,7 +52,7 @@
 /* #undef TIFF_UINT8_T */
 
 /* Signed size type */
-#if defined(__REACTOS__) && defined(_WIN64)
+#if defined(__LIBERNT__) && defined(_WIN64)
 #define TIFF_SSIZE_T TIFF_INT64_T
 #else
 #define TIFF_SSIZE_T signed int

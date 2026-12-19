@@ -839,7 +839,7 @@ static UINT ConvertJISJapaneseToUnicode(LPCSTR input, DWORD count,
     CHAR *sjis_string;
     UINT rc = 0;
     sjis_string = malloc(count);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!sjis_string)
         return 0;
 #endif
@@ -890,7 +890,7 @@ static UINT ConvertUnknownJapaneseToUnicode(LPCSTR input, DWORD count,
 
     case 50220:
         sjis_string = malloc(count);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!sjis_string)
             return 0;
 #endif
@@ -917,12 +917,12 @@ static UINT ConvertJapaneseUnicodeToJIS(LPCWSTR input, DWORD count,
     UINT rc = 0;
 
     len = WideCharToMultiByte(932,0,input,count,0,0,NULL,NULL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!len)
         return 0;
 #endif
     sjis_string = malloc(len);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!sjis_string)
         return 0;
     if (!WideCharToMultiByte(932,0,input,count,sjis_string,len,NULL,NULL))
@@ -992,7 +992,7 @@ HRESULT WINAPI ConvertINetMultiByteToUnicode(
     case CP_UNICODE:
         if (*pcSrcSize == -1)
             *pcSrcSize = lstrlenW((LPCWSTR)pSrcStr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         *pcDstSize = pDstStr ? min(*pcSrcSize, *pcDstSize) : *pcSrcSize;
 #else
         *pcDstSize = min(*pcSrcSize, *pcDstSize);
@@ -1005,7 +1005,7 @@ HRESULT WINAPI ConvertINetMultiByteToUnicode(
     case 50220:
     case 50221:
     case 50222:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (*pcSrcSize == -1)
             *pcSrcSize = lstrlenA(pSrcStr);
         *pcDstSize = ConvertJISJapaneseToUnicode(pSrcStr,*pcSrcSize,pDstStr,pDstStr ? *pcDstSize : 0);
@@ -1014,7 +1014,7 @@ HRESULT WINAPI ConvertINetMultiByteToUnicode(
 #endif
         break;
     case 50932:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (*pcSrcSize == -1)
             *pcSrcSize = lstrlenA(pSrcStr);
         *pcDstSize = ConvertUnknownJapaneseToUnicode(pSrcStr,*pcSrcSize,pDstStr,pDstStr ? *pcDstSize : 0);
@@ -1167,7 +1167,7 @@ HRESULT WINAPI ConvertINetString(
             return hr;
 
         pDstStrW = malloc(cDstSizeW * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!pDstStrW)
             return E_OUTOFMEMORY;
 #endif
@@ -1568,7 +1568,7 @@ static INT CALLBACK map_font_enum_proc(const LOGFONTW *lf, const TEXTMETRICW *nt
     return 1;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL map_font_codepage_font(struct map_font_enum_data *data, UINT codepage)
 {
     LOGFONTW lf = {0};
@@ -1608,7 +1608,7 @@ static HRESULT map_font(HDC hdc, DWORD codepages, HFONT src_font, HFONT *dst_fon
 
     for (i = 0; i < 32; i++)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         mask = 1U << i;
 #else
         mask = (DWORD)(1 << i);
@@ -1643,7 +1643,7 @@ static HRESULT map_font(HDC hdc, DWORD codepages, HFONT src_font, HFONT *dst_fon
             enum_data.charset = charset_info.ciCharset;
             enum_data.mask = mask;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (map_font_codepage_font(&enum_data, charset_info.ciACP) ||
                 !EnumFontFamiliesExW(hdc, &font_attr, map_font_enum_proc, (LPARAM)&enum_data, 0))
 #else
@@ -2030,7 +2030,7 @@ static HRESULT EnumCodePage_create( MLang_impl* mlang, DWORD grfFlags,
         grfFlags = MIMECONTF_MIME_LATEST;
 
     ecp = malloc(sizeof(EnumCodePage_impl));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ecp)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -2210,7 +2210,7 @@ static HRESULT EnumScript_create( MLang_impl* mlang, DWORD dwFlags,
         dwFlags = SCRIPTCONTF_SCRIPT_USER | SCRIPTCONTF_SCRIPT_HIDE | SCRIPTCONTF_SCRIPT_SYSTEM;
 
     es = malloc(sizeof(EnumScript_impl));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!es)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -3249,7 +3249,7 @@ static HRESULT WINAPI fnIMultiLanguage3_ConvertStringInIStream(
     if (FAILED(hr)) goto exit;
 
     hr = ConvertINetString(pdwMode, dwSrcEncoding, dwDstEncoding, src, &srclen, NULL, &dstlen);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (hr != S_OK) goto exit;
 #else
     if (FAILED(hr)) goto exit;
@@ -3261,7 +3261,7 @@ static HRESULT WINAPI fnIMultiLanguage3_ConvertStringInIStream(
         goto exit;
     }
     hr = ConvertINetString(pdwMode, dwSrcEncoding, dwDstEncoding, src, &srclen, dst, &dstlen);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (hr != S_OK) goto exit;
 #else
     if (FAILED(hr)) goto exit;
@@ -3951,7 +3951,7 @@ static HRESULT WINAPI fnIMLangFontLink2_CodePagesToCodePage(IMLangFontLink2* ifa
 
     for (i = 0; i < 32; i++)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         mask = 1U << i;
 #else
         mask = 1 << i;
@@ -4031,7 +4031,7 @@ static HRESULT WINAPI fnIMLangFontLink2_MapFont(IMLangFontLink2* This,
     else
     {
         if (pFont == NULL) return E_INVALIDARG;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (FAILED(fnIMLangFontLink2_GetCharCodePages(This, chSrc, &dwCodePages)) || !dwCodePages)
             return E_FAIL;
 
@@ -4398,7 +4398,7 @@ static HRESULT MultiLanguage_create(IUnknown *pUnkOuter, LPVOID *ppObj)
         return CLASS_E_NOAGGREGATION;
 
     mlang = malloc(sizeof(MLang_impl));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!mlang)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

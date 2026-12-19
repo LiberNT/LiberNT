@@ -228,6 +228,7 @@ public:
 
     ITrayWindow *m_Tray;
     HWND m_hwndTray;
+    HWND m_hwndPanel;
     HWND m_hwndEdit;
     SM2_DATA m_Data;
 
@@ -321,7 +322,7 @@ public:
     UINT m_uEdge;
 
     CKickoffWnd() :
-        m_Tray(NULL), m_hwndTray(NULL), m_hwndEdit(NULL),
+        m_Tray(NULL), m_hwndTray(NULL), m_hwndPanel(NULL), m_hwndEdit(NULL),
         m_hFont(NULL), m_hHeading(NULL), m_hSection(NULL), m_hEditBrush(NULL), m_FontH(0), m_Descent(0),
         m_ToolHover(NULL), m_ToolPressed(NULL), m_Cell(0), m_CategoryH(0), m_ListH(0), m_CompactH(0), m_ToolW(0),
         m_ToolH(0), m_SearchH(0), m_LeaveH(0), m_TabW(0), m_SideW(0), m_Columns(4), m_GridRows(4), m_HeaderH(0), m_ContentH(0),
@@ -926,7 +927,7 @@ public:
         HDC hdc;
         MONITORINFO Monitor = { sizeof(Monitor) };
 
-        GetMonitorInfoW(MonitorFromWindow(m_hwndTray, MONITOR_DEFAULTTONEAREST), &Monitor);
+        GetMonitorInfoW(MonitorFromWindow(m_hwndPanel, MONITOR_DEFAULTTONEAREST), &Monitor);
         SideBarW = m_SideW + m_Pad.Left;
         ContentW = m_Cell * m_Columns + m_Pad.Left + m_Pad.Right;
         m_Size.cx = (m_Dialog.Left - m_Pad.Left) + SideBarW + m_VLine.cx + ContentW + (m_Dialog.Right - m_Pad.Right);
@@ -1397,7 +1398,7 @@ public:
                                                                     PaintContent, this)
                                          : NULL;
         if (m_hbmFrame)
-            ShellPlasmaSlideLayered(m_hWnd, m_hbmFrame, m_hwndTray, m_uEdge, m_ptFinal, m_Size, m_SlideLen,
+            ShellPlasmaSlideLayered(m_hWnd, m_hbmFrame, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen,
                                     m_SlideValue);
     }
 
@@ -1575,7 +1576,7 @@ public:
             if (pEntry->Place == SM2C_CONTROL || pEntry->Place == SM2C_COMPUTER)
                 StartMenu2_OpenPlace(pEntry->Place);
             else
-                ShellExecuteW(NULL, L"open", pEntry->Item->szPath, NULL, NULL, SW_SHOWNORMAL);
+                StartMenu2_Execute(L"open", pEntry->Item->szPath);
         }
         else
             StartMenu2_LaunchItem(pEntry->Item);
@@ -1601,12 +1602,6 @@ public:
             return FALSE;
         }
         return SUCCEEDED(pFile->Save(szTarget, TRUE));
-    }
-
-    static BOOL CALLBACK NotifyTaskbarChild(HWND hwnd, LPARAM lParam)
-    {
-        ::PostMessageW(hwnd, (UINT)lParam, 0, 0);
-        return TRUE;
     }
 
     VOID ShowItemMenu(INT i, POINT pt)
@@ -1683,7 +1678,7 @@ public:
                 break;
             case KO_TASKBAR:
                 if (SUCCEEDED(TaskbarPin_Create(pItem->szPath)))
-                    EnumChildWindows(m_hwndTray, NotifyTaskbarChild, RegisterWindowMessageW(TASKBAR_PIN_CHANGED_MESSAGE));
+                    TaskbarPin_NotifyTaskbars(NULL);
                 break;
             case KO_EDIT:
                 if (!m_bPinned)
@@ -1693,7 +1688,7 @@ public:
             case KO_MANAGE:
                 if (!m_bPinned)
                     Hide();
-                ShellExecuteW(NULL, NULL, L"ms-settings:appsfeatures", NULL, NULL, SW_SHOWNORMAL);
+                StartMenu2_Execute(NULL, L"ms-settings:appsfeatures");
                 break;
         }
     }
@@ -1742,11 +1737,11 @@ public:
         {
             case KOH_AVATAR:
                 Hide();
-                ShellExecuteW(NULL, NULL, L"ms-settings:yourinfo", NULL, NULL, SW_SHOWNORMAL);
+                StartMenu2_Execute(NULL, L"ms-settings:yourinfo");
                 break;
             case KOH_CONFIGURE:
                 Hide();
-                ShellExecuteW(NULL, NULL, L"ms-settings:personalization-start", NULL, NULL, SW_SHOWNORMAL);
+                StartMenu2_Execute(NULL, L"ms-settings:personalization-start");
                 break;
             case KOH_PIN:
                 m_bPinned = !m_bPinned;
@@ -2324,13 +2319,14 @@ public:
         if (wParam != KO_TIMER_ANIM)
             return 0;
         m_SlideValue = ShellPlasmaSlideValue(Elapsed, FALSE);
-        ShellPlasmaSlideLayered(m_hWnd, NULL, m_hwndTray, m_uEdge, m_ptFinal, m_Size, m_SlideLen, m_SlideValue);
+        ShellPlasmaSlideLayered(m_hWnd, NULL, m_hwndPanel, m_uEdge, m_ptFinal, m_Size, m_SlideLen, m_SlideValue);
         if (Elapsed >= SHELL_PLASMA_SLIDE_MS)
             KillTimer(KO_TIMER_ANIM);
         return 0;
     }
 
-    HRESULT Popup(HLNTSTYLE Style, ITrayWindow *Tray, HWND hwndTray, const RECT *prcBtn, UINT uPos, BOOL bFromClick)
+    HRESULT Popup(HLNTSTYLE Style, ITrayWindow *Tray, HWND hwndTray, HWND hwndPanel, const RECT *prcBtn, UINT uPos,
+                  BOOL bFromClick)
     {
         MONITORINFO Monitor = { sizeof(Monitor) };
         RECT rcTray, rcFinal;
@@ -2345,6 +2341,7 @@ public:
         TakeStyle(Style);
         m_Tray = Tray;
         m_hwndTray = hwndTray;
+        m_hwndPanel = hwndPanel;
         ClearIcons();
         ClearOwned();
         if (!StartMenu2_RefreshData(&m_Data))
@@ -2370,7 +2367,7 @@ public:
         Layout();
         RefreshEntries();
 
-        ::GetWindowRect(hwndTray, &rcTray);
+        ::GetWindowRect(hwndPanel, &rcTray);
         switch (uPos)
         {
             case ABE_TOP:
@@ -2423,7 +2420,7 @@ public:
         KillTimer(KO_TIMER_ANIM);
         if (m_hbmFrame)
         {
-            ShellPlasmaSlideOutLayered(m_hbmFrame, m_Style, m_Dpi, m_Borders, m_hwndTray, m_uEdge, m_ptFinal, m_Size,
+            ShellPlasmaSlideOutLayered(m_hbmFrame, m_Style, m_Dpi, m_Borders, m_hwndPanel, m_uEdge, m_ptFinal, m_Size,
                                        m_SlideLen);
             m_hbmFrame = NULL;
         }
@@ -2487,8 +2484,8 @@ public:
 
 static CKickoffWnd *g_pKickoff;
 
-HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prcStartBtn, IN UINT uPosition,
-                      IN BOOL bFromClick)
+HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN HWND hwndPanel, IN const RECT *prcStartBtn,
+                      IN UINT uPosition, IN BOOL bFromClick)
 {
     HLNTSTYLE Style = ShellOpenPlasmaDialogStyle(LNT_STYLE_TRANSLUCENT);
 
@@ -2510,7 +2507,7 @@ HRESULT Kickoff_Popup(IN ITrayWindow *Tray, IN HWND hwndTray, IN const RECT *prc
             return E_FAIL;
         }
     }
-    return g_pKickoff->Popup(Style, Tray, hwndTray, prcStartBtn, uPosition, bFromClick);
+    return g_pKickoff->Popup(Style, Tray, hwndTray, hwndPanel, prcStartBtn, uPosition, bFromClick);
 }
 
 BOOL Kickoff_IsVisible(VOID)

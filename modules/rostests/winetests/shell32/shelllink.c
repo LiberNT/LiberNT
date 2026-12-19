@@ -19,7 +19,7 @@
  *
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "precomp.h"
 #endif
 

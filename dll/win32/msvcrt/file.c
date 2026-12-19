@@ -2837,7 +2837,7 @@ static int read_utf8(ioinfo *fdinfo, wchar_t *buf, unsigned int count)
         }
     }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     /* NOTE: this case is broken in native dll, reading
      *        sometimes fails when small buffer is passed
      */

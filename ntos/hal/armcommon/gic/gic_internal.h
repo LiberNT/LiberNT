@@ -30,6 +30,7 @@
 #include <halacpi_arm64.h>
 #include <libernt/arm64/sysreg.h>
 #include <halarch.h>
+#include <libernt/hal/halext.h>
 #include <debug.h>
 
 /*
@@ -905,19 +906,14 @@ FORCEINLINE
 ULONGLONG
 HalpReadCntfrq(VOID)
 {
-    ULONGLONG v;
-    v = ARM64_READ_SYSREG(CNTFRQ_EL0);
-    return v;
+    return HalArm64GetTimer()->QueryFrequency();
 }
 
 FORCEINLINE
 ULONGLONG
 HalpReadCntvct(VOID)
 {
-    ULONGLONG v;
-    ARM64_ISB();
-    v = ARM64_READ_SYSREG(CNTVCT_EL0);
-    return v;
+    return HalArm64GetTimer()->ReadCounter();
 }
 
 /*

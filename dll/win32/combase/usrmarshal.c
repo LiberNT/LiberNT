@@ -84,7 +84,7 @@ static unsigned char * handle_UserMarshal(ULONG *pFlags, unsigned char *pBuffer,
         return pBuffer;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     while ((ULONG_PTR)pBuffer & 3)
         *pBuffer++ = 0;
 #else
@@ -103,7 +103,7 @@ static unsigned char * handle_UserUnmarshal(ULONG *pFlags, unsigned char *pBuffe
     ALIGN_POINTER(pBuffer, 3);
     remhandle = (RemotableHandle *)pBuffer;
     if (remhandle->fContext != WDT_INPROC_CALL)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         RaiseException(RPC_S_INVALID_TAG, 0, 0, NULL);
 #else
         RaiseException(RPC_X_BAD_STUB_DATA, 0, 0, NULL);
@@ -149,7 +149,7 @@ IMPL_WIREM_HANDLE(HICON)
 IMPL_WIREM_HANDLE(HMENU)
 IMPL_WIREM_HANDLE(HWND)
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define IMPL_WIREM_HANDLE64(type) \
     ULONG __RPC_USER type##_UserSize64(ULONG *pFlags, ULONG StartingSize, type *handle) \
     { \
@@ -419,7 +419,7 @@ ULONG __RPC_USER HBITMAP_UserSize(ULONG *flags, ULONG size, HBITMAP *bmp)
         if (*bmp)
         {
             size += sizeof(ULONG);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             size += FIELD_OFFSET(userBITMAP, pBuffer);
 #else
             size += FIELD_OFFSET(userBITMAP, cbSize);
@@ -454,7 +454,7 @@ unsigned char * __RPC_USER HBITMAP_UserMarshal(ULONG *flags, unsigned char *buff
 {
     TRACE("(%s, %p, %p)\n", debugstr_user_flags(flags), buffer, *bmp);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     while ((ULONG_PTR)buffer & 3)
         *buffer++ = 0;
 #else
@@ -528,7 +528,7 @@ unsigned char * __RPC_USER HBITMAP_UserUnmarshal(ULONG *flags, unsigned char *bu
 
     if (context == WDT_INPROC_CALL)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         *bmp = (HBITMAP)(LONG_PTR)*(LONG *)buffer;
         buffer += sizeof(LONG);
 #else
@@ -551,7 +551,7 @@ unsigned char * __RPC_USER HBITMAP_UserUnmarshal(ULONG *flags, unsigned char *bu
             bitmap_size = *(ULONG *)buffer;
             buffer += sizeof(ULONG);
             bits = malloc(bitmap_size);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!bits)
                 RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -598,13 +598,13 @@ void __RPC_USER HBITMAP_UserFree(ULONG *flags, HBITMAP *bmp)
 {
     TRACE("(%s, %p)\n", debugstr_user_flags(flags), *bmp);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (LOWORD(*flags) != MSHCTX_INPROC)
         DeleteObject(*bmp);
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static unsigned char *zero_align(unsigned char *buffer, ULONG_PTR mask)
 {
     while ((ULONG_PTR)buffer & mask)
@@ -1253,7 +1253,7 @@ BYTE * __RPC_USER HSTRING_UserMarshal(ULONG *flags, BYTE *buf, HSTRING *str)
         const WCHAR *str_buf;
         UINT32 len;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         memset(buf, 0, (BYTE *)wire - buf);
 #endif
 
@@ -1309,7 +1309,7 @@ void __RPC_USER HSTRING_UserFree(ULONG *flags, HSTRING *str)
         WindowsDeleteString(*str);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 ULONG __RPC_USER HSTRING_UserSize64(ULONG *flags, ULONG size, HSTRING *str)
 {
     return HSTRING_UserSize(flags, size, str);

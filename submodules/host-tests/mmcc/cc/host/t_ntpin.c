@@ -300,8 +300,11 @@ TestNtPin(void)
         CcUnpinData(Bcb);
     }
 
+    CcMapDataWait = CcMapDataNoWait = CcPinMappedDataCount = 0;
     CHECK(CcMapData(&File, &Offset, PAGE_SIZE, 0, &Bcb, &Buffer));
+    CHECK(CcMapDataWait == 0 && CcMapDataNoWait == 1 && CcPinMappedDataCount == 0);
     CHECK(CcPinMappedData(&File, &Offset, PAGE_SIZE, 0, &Bcb));
+    CHECK(CcMapDataWait == 0 && CcMapDataNoWait == 1 && CcPinMappedDataCount == 1);
     CHECK(CC_NT_BCB_FROM_PUBLIC((PPUBLIC_BCB)Bcb)->Engine.Pinned);
     CHECK(Map.ReferenceCount == 2);
     CcUnpinData(Bcb);
@@ -310,6 +313,7 @@ TestNtPin(void)
     Map.PinAccess = FALSE;
     Offset.QuadPart = 0x1000;
     CHECK(CcMapData(&File, &Offset, 0x3000, MAP_WAIT, &Bcb, &Buffer));
+    CHECK(CcMapDataWait == 1 && CcMapDataNoWait == 1 && CcPinMappedDataCount == 1);
     CHECK(Buffer != NULL && Bcb != NULL);
     CHECK(memcmp(Buffer, Backing.Disk + Offset.QuadPart, 0x3000) == 0);
     CHECK(!CC_NT_BCB_FROM_PUBLIC((PPUBLIC_BCB)Bcb)->Engine.Pinned);

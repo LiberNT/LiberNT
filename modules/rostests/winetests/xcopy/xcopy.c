@@ -40,7 +40,7 @@ static DWORD runcmd(const char* cmd)
     if (!rc)
         return 260;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     rc = WaitForSingleObject(pi.hProcess, 120000);
 #else
     rc = WaitForSingleObject(pi.hProcess, 5000);

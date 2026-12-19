@@ -133,6 +133,10 @@ ACPI_GLOBAL (ACPI_GED_HANDLER_INFO *,   AcpiGbl_GedHandlerList);
 #define ACPI_NOTIFY_COUNT_MAX_OWNER     (ACPI_OWNER_ID_MAX + 1) /* 4096 */
 ACPI_GLOBAL (UINT16,                    AcpiGbl_NotifyExecuteCount[ACPI_NOTIFY_COUNT_MAX_OWNER]);
 ACPI_GLOBAL (BOOLEAN,                   AcpiGbl_NotifyUnloading[ACPI_NOTIFY_COUNT_MAX_OWNER]);
+ACPI_GLOBAL (UINT32,                    AcpiGbl_NotifyGeneration[ACPI_NOTIFY_COUNT_MAX_OWNER]);
+ACPI_GLOBAL (ACPI_GENERIC_STATE *,      AcpiGbl_NotifyRunning);
+ACPI_GLOBAL (UINT32,                    AcpiGbl_NotifyDrainWaiters);
+ACPI_GLOBAL (ACPI_SEMAPHORE,            AcpiGbl_NotifyDrainSemaphore);
 ACPI_GLOBAL (ACPI_SPINLOCK,             AcpiGbl_NotifyLock);
 
 /* Owner ID support */

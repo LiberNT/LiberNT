@@ -7,6 +7,8 @@
 
 #include <apitest.h>
 #include <strsafe.h>
+#define WIN32_NO_STATUS
+#include <ndk/iofuncs.h>
 
 #define TEST_VOLUME_LABEL L"NTFSTEST"
 
@@ -134,4 +136,95 @@ START_TEST(DeleteAfterChange)
     }
     TestDeleteRenamed();
     TestDeleteLinked();
+}
+
+static void
+TestTargetName(PCWSTR Directory, HANDLE Root, FILE_INFORMATION_CLASS Class, PCWSTR Name, NTSTATUS Expected)
+{
+    union
+    {
+        FILE_RENAME_INFORMATION Info;
+        BYTE Buffer[sizeof(FILE_RENAME_INFORMATION) + 32 * sizeof(WCHAR)];
+    } Target;
+    WCHAR Old[MAX_PATH], New[MAX_PATH];
+    BY_HANDLE_FILE_INFORMATION Before = {0}, After = {0};
+    IO_STATUS_BLOCK IoStatus;
+    NTSTATUS Status;
+    HANDLE File;
+    BOOL Moved;
+
+    StringCchPrintfW(Old, ARRAYSIZE(Old), L"%s\\old", Directory);
+    StringCchPrintfW(New, ARRAYSIZE(New), L"%s\\new", Directory);
+    File = CreateFileW(Old, DELETE | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, CREATE_NEW, 0, NULL);
+    ok(File != INVALID_HANDLE_VALUE, "Creating %ls failed, error %lu\n", Old, GetLastError());
+    if (File == INVALID_HANDLE_VALUE)
+        return;
+
+    ok(GetFileInformationByHandle(File, &Before), "Querying %ls failed\n", Old);
+    ZeroMemory(&Target, sizeof(Target));
+    Target.Info.RootDirectory = Root;
+    Target.Info.FileNameLength = (ULONG)(wcslen(Name) * sizeof(WCHAR));
+    CopyMemory(Target.Info.FileName, Name, Target.Info.FileNameLength);
+    Status = NtSetInformationFile(File, &IoStatus, &Target, FIELD_OFFSET(FILE_RENAME_INFORMATION, FileName) + Target.Info.FileNameLength, Class);
+    ok(Status == Expected, "Class %u root %p name %ls returned %08lx, expected %08lx\n", Class, Root, Name, Status, Expected);
+    CloseHandle(File);
+
+    Moved = NT_SUCCESS(Expected) && Class == FileRenameInformation;
+    ok((GetFileAttributesW(Old) == INVALID_FILE_ATTRIBUTES) == Moved, "Unexpected source state for class %u and %ls\n", Class, Name);
+    File = CreateFileW(New, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+    ok((File != INVALID_HANDLE_VALUE) == NT_SUCCESS(Expected), "Unexpected destination for class %u and %ls\n", Class, Name);
+    if (File != INVALID_HANDLE_VALUE)
+    {
+        ok(GetFileInformationByHandle(File, &After), "Querying %ls failed\n", New);
+        ok(Before.nFileIndexHigh == After.nFileIndexHigh && Before.nFileIndexLow == After.nFileIndexLow, "File identity changed for %ls\n", New);
+        ok(After.nNumberOfLinks == (Class == FileLinkInformation ? 2 : 1), "Got %lu links\n", After.nNumberOfLinks);
+        CloseHandle(File);
+        ok(DeleteFileW(New), "Deleting %ls failed\n", New);
+    }
+    if (!NT_SUCCESS(Status) || Class == FileLinkInformation)
+        ok(DeleteFileW(Old), "Deleting %ls failed\n", Old);
+}
+
+START_TEST(RenameTarget)
+{
+    WCHAR Directory[MAX_PATH], Old[MAX_PATH], New[MAX_PATH], Source[MAX_PATH], Target[MAX_PATH];
+    HANDLE Root;
+    BOOL Result;
+
+    if (!FindTestVolume())
+    {
+        skip("No NTFS volume to test on\n");
+        return;
+    }
+    StringCchPrintfW(Directory, ARRAYSIZE(Directory), L"%sRenameTarget_%lu", VolumeRoot, GetCurrentProcessId());
+    Result = CreateDirectoryW(Directory, NULL);
+    ok(Result, "Creating %ls failed, error %lu\n", Directory, GetLastError());
+    if (!Result)
+        return;
+    StringCchPrintfW(Old, ARRAYSIZE(Old), L"%s\\staging\\", Directory);
+    StringCchPrintfW(New, ARRAYSIZE(New), L"%s\\current\\", Directory);
+    StringCchPrintfW(Source, ARRAYSIZE(Source), L"%sitem", Old);
+    StringCchPrintfW(Target, ARRAYSIZE(Target), L"%sitem", New);
+    ok(CreateDirectoryW(Old, NULL), "Creating %ls failed\n", Old);
+    ok(MakeFile(Source, 42), "Creating %ls failed\n", Source);
+    Result = MoveFileExW(Old, New, MOVEFILE_COPY_ALLOWED);
+    ok(Result, "Moving %ls to %ls failed, error %lu\n", Old, New, GetLastError());
+    ok(GetFileAttributesW(Old) == INVALID_FILE_ATTRIBUTES, "Old directory still exists\n");
+    ok(GetFileAttributesW(Target) != INVALID_FILE_ATTRIBUTES, "Child missing at %ls\n", Target);
+    ok(DeleteFileW(Result ? Target : Source), "Could not delete child\n");
+    ok(RemoveDirectoryW(Result ? New : Old), "Could not remove directory\n");
+
+    Root = CreateFileW(Directory, FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
+    ok(Root != INVALID_HANDLE_VALUE, "Opening %ls failed, error %lu\n", Directory, GetLastError());
+    if (Root != INVALID_HANDLE_VALUE)
+    {
+        TestTargetName(Directory, Root, FileRenameInformation, L"new\\", STATUS_SUCCESS);
+        TestTargetName(Directory, Root, FileLinkInformation, L"new\\", STATUS_SUCCESS);
+        TestTargetName(Directory, Root, FileRenameInformation, L"new\\\\", STATUS_OBJECT_NAME_INVALID);
+        TestTargetName(Directory, Root, FileLinkInformation, L"new\\\\", STATUS_OBJECT_NAME_INVALID);
+        TestTargetName(Directory, NULL, FileRenameInformation, L"new\\", STATUS_OBJECT_NAME_INVALID);
+        TestTargetName(Directory, NULL, FileLinkInformation, L"new\\", STATUS_OBJECT_NAME_INVALID);
+        CloseHandle(Root);
+    }
+    ok(RemoveDirectoryW(Directory), "Removing %ls failed, error %lu\n", Directory, GetLastError());
 }

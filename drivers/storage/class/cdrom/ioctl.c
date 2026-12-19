@@ -6676,7 +6676,7 @@ Return Value:
     return status;
 } // end RequestHandleReserveRelease()
 
-static // __REACTOS__
+static // __LIBERNT__
 BOOLEAN
 ValidPersistentReserveScope(
     UCHAR Scope)
@@ -6693,7 +6693,7 @@ ValidPersistentReserveScope(
     }
 }
 
-static // __REACTOS__
+static // __LIBERNT__
 BOOLEAN
 ValidPersistentReserveType(
     UCHAR Type)

@@ -15,20 +15,37 @@
 
 static
 ULONG
-EHCI_RH_TdiPortSpeed(IN EHCI_PORT_STATUS_CONTROL PortSC)
+EHCI_RH_TdiPortSpeed(IN PEHCI_EXTENSION EhciExtension,
+                     IN USHORT Port,
+                     IN EHCI_PORT_STATUS_CONTROL PortSC)
 {
-    return (PortSC.AsULONG >> EHCI_TDI_PORTSC_SPEED_SHIFT) & EHCI_TDI_PORTSC_SPEED_MASK;
+    BOOLEAN HasHostPc = (EhciExtension->Flags & EHCI_FLAGS_TDI_HOSTPC) != 0;
+    ULONG HostPc = 0;
+
+    ASSERT(EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT);
+    ASSERT(Port != 0);
+    ASSERT(Port <= EhciExtension->NumberOfPorts);
+
+    if (HasHostPc)
+    {
+        HostPc = READ_REGISTER_ULONG((PULONG)((ULONG_PTR)EhciExtension->OperationalRegs +
+                                              EHCI_TDI_LPM_HOSTPC +
+                                              (Port - 1) * sizeof(ULONG)));
+    }
+
+    return EHCI_TdiPortSpeed(HasHostPc, PortSC.AsULONG, HostPc);
 }
 
 static
 PCSTR
 EHCI_RH_PortSpeedName(IN PEHCI_EXTENSION EhciExtension,
+                      IN USHORT Port,
                       IN EHCI_PORT_STATUS_CONTROL PortSC)
 {
     if (!(EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT))
         return "high";
 
-    switch (EHCI_RH_TdiPortSpeed(PortSC))
+    switch (EHCI_RH_TdiPortSpeed(EhciExtension, Port, PortSC))
     {
         case EHCI_TDI_PORT_SPEED_LOW:
             return "low";
@@ -303,15 +320,17 @@ EHCI_RH_GetPortStatus(IN PVOID ehciExtension,
 
     if (EhciExtension->Flags & EHCI_FLAGS_INTEGRATED_TT)
     {
+        ULONG Speed;
+
         ASSERT(PortSC.PortOwner != EHCI_PORT_OWNER_COMPANION_CONTROLLER);
 
+        Speed = EHCI_RH_TdiPortSpeed(EhciExtension, Port, PortSC);
+
         status.PortStatus.Usb20PortStatus.LowSpeedDeviceAttached =
-            PortSC.CurrentConnectStatus &&
-            EHCI_RH_TdiPortSpeed(PortSC) == EHCI_TDI_PORT_SPEED_LOW;
+            PortSC.CurrentConnectStatus && Speed == EHCI_TDI_PORT_SPEED_LOW;
 
         status.PortStatus.Usb20PortStatus.HighSpeedDeviceAttached =
-            PortSC.CurrentConnectStatus &&
-            EHCI_RH_TdiPortSpeed(PortSC) == EHCI_TDI_PORT_SPEED_HIGH;
+            PortSC.CurrentConnectStatus && Speed == EHCI_TDI_PORT_SPEED_HIGH;
     }
     else
     {
@@ -400,7 +419,7 @@ EHCI_RH_FinishReset(IN PVOID ehciExtension,
                 DPRINT1("USBEHCI %I64x: port %u enabled, %s speed\n",
                         EhciExtension->RegisterBase.QuadPart,
                         *Port,
-                        EHCI_RH_PortSpeedName(EhciExtension, PortSC));
+                        EHCI_RH_PortSpeedName(EhciExtension, *Port, PortSC));
             }
             else if (PortSC.CurrentConnectStatus)
             {

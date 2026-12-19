@@ -1,237 +1,103 @@
 /*
- * PROJECT:     ReactOS Sound System
- * LICENSE:     GPL - See COPYING in the top level directory
- * FILE:        dll/win32/wdmaud.drv/wdmaud.c
- *
- * PURPOSE:     WDM Audio Driver (User-mode part)
- * PROGRAMMERS: Andrew Greenwood (silverblade@reactos.org)
- *
- * NOTES:       Looking for wodMessage & co? You won't find them here. Try
- *              the MME Buddy library, which is where these routines are
- *              actually implemented.
- *
+ * PROJECT:     LiberNT Multimedia Driver for Kernel Streaming
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Entry points of the driver
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include "wdmaud.h"
 
-#define NDEBUG
-#include <debug.h>
-#include <mmebuddy_debug.h>
-
-#define USE_MMIXER_LIB
-#ifndef USE_MMIXER_LIB
-#define FUNC_NAME(x) x##ByLegacy
-#else
-#define FUNC_NAME(x) x##ByMMixer
-#endif
-
-MMRESULT
-QueryWdmWaveDeviceFormatSupport(
-    IN  PSOUND_DEVICE Device,
-    IN  PWAVEFORMATEX WaveFormat,
-    IN  DWORD WaveFormatSize)
-{
-    return WdmAudQueryWaveFormatSupportByMMixer(Device,
-                                                WaveFormat,
-                                                WaveFormatSize);
-}
-
-MMRESULT
-PopulateWdmDeviceList(
-    MMDEVICE_TYPE DeviceType)
-{
-    MMRESULT Result;
-    DWORD DeviceCount = 0;
-    PSOUND_DEVICE SoundDevice = NULL;
-    MMFUNCTION_TABLE FuncTable;
-    DWORD i;
-
-    VALIDATE_MMSYS_PARAMETER( IS_VALID_SOUND_DEVICE_TYPE(DeviceType) );
-
-    Result = FUNC_NAME(WdmAudGetNumWdmDevs)(DeviceType, &DeviceCount);
-
-    if ( ! MMSUCCESS(Result) )
-    {
-        SND_ERR(L"Error %d while obtaining number of devices\n", Result);
-        return TranslateInternalMmResult(Result);
-    }
-
-    SND_TRACE(L"%d devices of type %d found\n", DeviceCount, DeviceType);
-
-
-    for ( i = 0; i < DeviceCount; ++ i )
-    {
-        Result = ListSoundDevice(DeviceType, UlongToPtr(i), &SoundDevice);
-
-        if ( ! MMSUCCESS(Result) )
-        {
-            SND_ERR(L"Failed to list sound device - error %d\n", Result);
-            return TranslateInternalMmResult(Result);
-        }
-
-        /* Set up our function table */
-        ZeroMemory(&FuncTable, sizeof(MMFUNCTION_TABLE));
-        FuncTable.GetCapabilities = FUNC_NAME(WdmAudGetCapabilities);
-        FuncTable.QueryWaveFormatSupport = QueryWdmWaveDeviceFormatSupport;
-        FuncTable.Open = FUNC_NAME(WdmAudOpenSoundDevice);
-        FuncTable.Close = FUNC_NAME(WdmAudCloseSoundDevice);
-        FuncTable.GetDeviceInterfaceString = FUNC_NAME(WdmAudGetDeviceInterfaceString);
-
-        if (DeviceType == AUX_DEVICE_TYPE || DeviceType == MIDI_OUT_DEVICE_TYPE || DeviceType == WAVE_OUT_DEVICE_TYPE)
-        {
-            FuncTable.GetVolume = FUNC_NAME(WdmAudGetVolume);
-            FuncTable.SetVolume = FUNC_NAME(WdmAudSetVolume);
-        }
-
-        if (DeviceType == MIXER_DEVICE_TYPE)
-        {
-            FuncTable.SetWaveFormat = FUNC_NAME(WdmAudSetMixerDeviceFormat);
-            FuncTable.QueryMixerInfo = FUNC_NAME(WdmAudQueryMixerInfo);
-        }
-        else if (DeviceType == WAVE_IN_DEVICE_TYPE || DeviceType == WAVE_OUT_DEVICE_TYPE)
-        {
-            FuncTable.SetWaveFormat = FUNC_NAME(WdmAudSetWaveDeviceFormat);
-            FuncTable.SetState = FUNC_NAME(WdmAudSetWaveState);
-            FuncTable.ResetStream = FUNC_NAME(WdmAudResetStream);
-            FuncTable.GetPos = FUNC_NAME(WdmAudGetWavePosition);
-
-#ifndef USERMODE_MIXER
-            FuncTable.CommitWaveBuffer = FUNC_NAME(WdmAudCommitWaveBuffer);
-#else
-            FuncTable.CommitWaveBuffer = WriteFileEx_Remixer;
-#endif
-        }
-        else if (DeviceType == MIDI_IN_DEVICE_TYPE || DeviceType == MIDI_OUT_DEVICE_TYPE)
-        {
-            FuncTable.SetWaveFormat = FUNC_NAME(WdmAudSetMixerDeviceFormat);
-            FuncTable.SetState = FUNC_NAME(WdmAudSetWaveState);
-            FuncTable.GetPos = FUNC_NAME(WdmAudGetWavePosition);
-        }
-
-        SetSoundDeviceFunctionTable(SoundDevice, &FuncTable);
-    }
-
-    return MMSYSERR_NOERROR;
-}
-
-
-
-LONG
-APIENTRY
+LRESULT
+WINAPI
 DriverProc(
-    DWORD DriverId,
-    HANDLE DriverHandle,
-    UINT Message,
-    LONG Parameter1,
-    LONG Parameter2)
+    _In_ DWORD_PTR Id,
+    _In_ HDRVR Driver,
+    _In_ UINT Message,
+    _In_ LPARAM Param1,
+    _In_ LPARAM Param2)
 {
-    switch ( Message )
+    switch (Message)
     {
-        case DRV_LOAD :
-        {
-            HANDLE Handle;
-            MMRESULT Result;
-            SND_TRACE(L"DRV_LOAD\n");
-
-            Result = InitEntrypointMutexes();
-
-            if ( ! MMSUCCESS(Result) )
-                return 0L;
-
-            Result = FUNC_NAME(WdmAudOpenSoundDevice)(NULL, &Handle);
-
-            if ( Result != MMSYSERR_NOERROR )
-            {
-                SND_ERR(L"Failed to open \\\\.\\wdmaud\n");
-                //UnlistAllSoundDevices();
-
-                return 0L;
-            }
-
-            /* Populate the device lists */
-            SND_TRACE(L"Populating device lists\n");
-            PopulateWdmDeviceList(WAVE_OUT_DEVICE_TYPE);
-            PopulateWdmDeviceList(WAVE_IN_DEVICE_TYPE);
-            PopulateWdmDeviceList(MIDI_OUT_DEVICE_TYPE);
-            PopulateWdmDeviceList(MIDI_IN_DEVICE_TYPE);
-            PopulateWdmDeviceList(AUX_DEVICE_TYPE);
-            PopulateWdmDeviceList(MIXER_DEVICE_TYPE);
-
-            SND_TRACE(L"Initialisation complete\n");
-
-            return 1L;
-        }
-
-        case DRV_FREE :
-        {
-            SND_TRACE(L"DRV_FREE\n");
-
-            FUNC_NAME(WdmAudCleanup)();
-
-            /* TODO: Clean up the path names! */
-            UnlistAllSoundDevices();
-
-            CleanupEntrypointMutexes();
-
-            SND_TRACE(L"Unfreed memory blocks: %d\n",
-                      GetMemoryAllocationCount());
-
-            return 1L;
-        }
-
-        case DRV_ENABLE :
-        case DRV_DISABLE :
-        {
-            SND_TRACE(L"DRV_ENABLE / DRV_DISABLE\n");
-            return 1L;
-        }
-
-        case DRV_OPEN :
-        case DRV_CLOSE :
-        {
-            SND_TRACE(L"DRV_OPEN / DRV_CLOSE\n");
-            return 1L;
-        }
-
-        case DRV_QUERYCONFIGURE :
-        {
-            SND_TRACE(L"DRV_QUERYCONFIGURE\n");
-            return 0L;
-        }
-        case DRV_CONFIGURE :
-            return DRVCNF_OK;
-
-        default :
-            SND_TRACE(L"Unhandled message %d\n", Message);
-            return DefDriverProc(DriverId,
-                                 DriverHandle,
-                                 Message,
-                                 Parameter1,
-                                 Parameter2);
+        case DRV_LOAD:
+        case DRV_FREE:
+        case DRV_OPEN:
+        case DRV_CLOSE:
+        case DRV_ENABLE:
+        case DRV_DISABLE:
+            return 1;
+        case DRV_INSTALL:
+        case DRV_REMOVE:
+            return DRVCNF_RESTART;
+        case DRV_QUERYCONFIGURE:
+            return 0;
+        default:
+            return DefDriverProc(Id, Driver, Message, Param1, Param2);
     }
 }
 
-
-BOOL WINAPI DllMain(
-    HINSTANCE hinstDLL,
-    DWORD fdwReason,
-    LPVOID lpvReserved)
+/* winmm plays and records waves through the audio sessions, so there is no wave device and no mixer here */
+static
+DWORD
+NoDevice(
+    _In_ UINT Message,
+    _In_ UINT CountMessage)
 {
-    switch ( fdwReason )
-    {
-        case DLL_PROCESS_ATTACH :
-            SND_TRACE(L"WDMAUD.DRV - Process attached\n");
-            break;
-        case DLL_PROCESS_DETACH :
-            SND_TRACE(L"WDMAUD.DRV - Process detached\n");
-            break;
-        case DLL_THREAD_ATTACH :
-            SND_TRACE(L"WDMAUD.DRV - Thread attached\n");
-            break;
-        case DLL_THREAD_DETACH :
-            SND_TRACE(L"WDMAUD.DRV - Thread detached\n");
-            break;
-    }
+    if (Message == DRVM_INIT || Message == DRVM_EXIT || Message == DRVM_ENABLE || Message == DRVM_DISABLE)
+        return MMSYSERR_NOERROR;
+    return Message == CountMessage ? 0 : MMSYSERR_NOTSUPPORTED;
+}
 
+DWORD
+WINAPI
+wodMessage(
+    _In_ UINT Id,
+    _In_ UINT Message,
+    _In_ DWORD_PTR User,
+    _In_ DWORD_PTR Param1,
+    _In_ DWORD_PTR Param2)
+{
+    return NoDevice(Message, WODM_GETNUMDEVS);
+}
+
+DWORD
+WINAPI
+widMessage(
+    _In_ UINT Id,
+    _In_ UINT Message,
+    _In_ DWORD_PTR User,
+    _In_ DWORD_PTR Param1,
+    _In_ DWORD_PTR Param2)
+{
+    return NoDevice(Message, WIDM_GETNUMDEVS);
+}
+
+DWORD
+WINAPI
+mxdMessage(
+    _In_ UINT Id,
+    _In_ UINT Message,
+    _In_ DWORD_PTR User,
+    _In_ DWORD_PTR Param1,
+    _In_ DWORD_PTR Param2)
+{
+    return NoDevice(Message, MXDM_GETNUMDEVS);
+}
+
+BOOL
+WINAPI
+DllMain(
+    _In_ HINSTANCE Instance,
+    _In_ DWORD Reason,
+    _In_opt_ PVOID Reserved)
+{
+    if (Reason == DLL_PROCESS_ATTACH)
+    {
+        DisableThreadLibraryCalls(Instance);
+        DeviceInit();
+    }
+    else if (Reason == DLL_PROCESS_DETACH && Reserved == NULL)
+    {
+        DeviceExit();
+    }
     return TRUE;
 }

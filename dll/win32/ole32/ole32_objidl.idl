@@ -111,7 +111,7 @@ coclass PSFactoryBuffer { interface IPSFactoryBuffer; }
 ]
 coclass ObjrefMoniker { interface IMoniker; }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 [
     helpstring("Component Categories Manager"),
     threading(both),

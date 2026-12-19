@@ -15,6 +15,7 @@
 typedef HRESULT (WINAPI *PCREATE_DISPATCHER_QUEUE_CONTROLLER)(DispatcherQueueOptions, PDISPATCHERQUEUECONTROLLER *);
 
 static PCREATE_DISPATCHER_QUEUE_CONTROLLER pCreateDispatcherQueueController;
+static HRESULT (WINAPI *pGetDispatcherQueueForCurrentThread)(IDispatcherQueue **);
 
 #define MAX_EVENTS 16
 
@@ -270,6 +271,16 @@ GetCurrentQueue(void)
     hr = IDispatcherQueueStatics_GetForCurrentThread(Statics, &Queue);
     ok(hr == S_OK, "GetForCurrentThread returned %#lx\n", hr);
     IDispatcherQueueStatics_Release(Statics);
+    if (pGetDispatcherQueueForCurrentThread && SUCCEEDED(hr))
+    {
+        IDispatcherQueue *Current = (void *)0xdeadbeef;
+        HRESULT Result = pGetDispatcherQueueForCurrentThread(&Current);
+
+        ok(Result == S_OK, "GetDispatcherQueueForCurrentThread returned %#lx\n", Result);
+        ok(Current == Queue, "Export returned %p, WinRT returned %p\n", Current, Queue);
+        if (SUCCEEDED(Result) && Current && Current != (void *)0xdeadbeef)
+            IDispatcherQueue_Release(Current);
+    }
     return SUCCEEDED(hr) ? Queue : NULL;
 }
 
@@ -638,6 +649,8 @@ START_TEST(DispatcherQueue)
     ok(Module != NULL, "coremessaging.dll failed to load: %lu\n", GetLastError());
     if (!Module)
         return;
+    pGetDispatcherQueueForCurrentThread = (void *)GetProcAddress(Module, "GetDispatcherQueueForCurrentThread");
+    ok(pGetDispatcherQueueForCurrentThread != NULL, "GetDispatcherQueueForCurrentThread is not exported\n");
     pCreateDispatcherQueueController = (void *)GetProcAddress(Module, "CreateDispatcherQueueController");
     ok(pCreateDispatcherQueueController != NULL, "CreateDispatcherQueueController is not exported\n");
     if (!pCreateDispatcherQueueController)

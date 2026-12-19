@@ -153,11 +153,14 @@ InbvGetGopFrameBufferInfo(
 #define SOFTGPU_PRESENT_CHUNK_ROWS      SOFTGPU_POINTER_MAX_HEIGHT
 #define SOFTGPU_MAX_DISPLAY_MODES       32UL
 #define SOFTGPU_EDID_SIZE               128UL
+#define SOFTGPU_DESKTOP_WORKING_SURFACE_COUNT 12UL
 #define SOFTGPU_ACPI_OUTPUT_SIZE        512UL
+#define SOFTGPU_ACPI_BCL_OUTPUT_SIZE    1024UL
 #define SOFTGPU_ACPI_DOD_ID_SCHEME      0x80000000UL
 #define SOFTGPU_ACPI_DOD_TYPE_MASK      0x00000F00UL
 #define SOFTGPU_ACPI_DOD_TYPE_INTERNAL  0x00000400UL
 #define SOFTGPU_ACPI_DOD_ADR_MASK       0x0000FFFFUL
+#define SOFTGPU_ACPI_MAX_LEGACY_OUTPUTS 16
 
 typedef struct _SOFTGPU_DISPLAY_MODE
 {
@@ -309,6 +312,8 @@ typedef struct _SOFTGPU_DEVICE
      * display-engine register capable of flipping the firmware GOP base.
      */
     PVOID               Scanout;
+    /* The real scanout while the display is off and Scanout is a copy in memory */
+    PVOID               BlankedScanout;
     PHYSICAL_ADDRESS    ScanoutPhys;
     SIZE_T              ScanoutSize;
     ULONG               ScanoutPitch;
@@ -541,6 +546,11 @@ SoftGpuPlatformSetDisplayPower(
     _Inout_ PSOFTGPU_DEVICE Device,
     _In_ BOOLEAN On);
 
+NTSTATUS
+SoftGpuScanoutSetBlank(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ BOOLEAN Blank);
+
 #if defined(SOFTGPU_PLATFORM_DRIVER_ENTRY)
 VOID
 SoftGpuPlatformDriverEntry(
@@ -633,6 +643,11 @@ BOOLEAN
 SoftGpuValidatePostDisplayInfo(
     _In_ const DXGK_DISPLAY_INFORMATION *DisplayInfo,
     _Out_ PULONGLONG VisibleLength);
+
+ULONG
+SoftGpuWorkingSurfaceCount(
+    _In_ ULONG Width,
+    _In_ ULONG Height);
 
 NTSTATUS
 SoftGpuAcquirePostDisplay(

@@ -53,7 +53,7 @@ DEFINE_GUID(CLSID_XSLTemplate60, 0x88d96a08, 0xf192, 0x11d4, 0xa6, 0x5f, 0x00, 0
 
 WINE_DEFAULT_DEBUG_CHANNEL(msxml);
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 extern GUID CLSID_XMLSchemaCache60;
 #endif
 
@@ -105,7 +105,7 @@ static const struct clsid_version_t clsid_versions_table[] =
 
     { &CLSID_XMLView, MSXML_DEFAULT },
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     { &CLSID_XMLHTTPRequest, MSXML_DEFAULT },
     { &CLSID_XMLHTTP,   MSXML_DEFAULT },
     { &CLSID_XMLHTTP26, MSXML26 },
@@ -259,7 +259,7 @@ static HRESULT WINAPI DOMClassFactory_CreateInstance(
     if (pOuter)
         return CLASS_E_NOAGGREGATION;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->pCreateInstance == SAXXMLReader_create)
         r = SAXXMLReader_create_iid( This->version, riid, (void**) &punk );
     else
@@ -294,7 +294,7 @@ static const struct IClassFactoryVtbl DOMClassFactoryVtbl =
 static HRESULT DOMClassFactory_Create(const GUID *clsid, REFIID riid, void **ppv, DOMFactoryCreateInstanceFunc fnCreateInstance)
 {
     DOMFactory *ret = malloc(sizeof(DOMFactory));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -314,7 +314,7 @@ static HRESULT DOMClassFactory_Create(const GUID *clsid, REFIID riid, void **ppv
 }
 
 static ClassFactory xmldoccf = { { &ClassFactoryVtbl }, XMLDocument_create };
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static ClassFactory httpreqcf = { { &ClassFactoryVtbl }, XMLHTTPRequest_create };
 static ClassFactory serverhttp = { { &ClassFactoryVtbl }, ServerXMLHTTP_create };
 #endif
@@ -360,7 +360,7 @@ HRESULT WINAPI DllGetClassObject( REFCLSID rclsid, REFIID riid, void **ppv )
              IsEqualCLSID( rclsid, &CLSID_FreeThreadedDOMDocument40 ) ||
              IsEqualCLSID( rclsid, &CLSID_FreeThreadedDOMDocument60 ))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return DOMClassFactory_Create(rclsid, riid, ppv, dom_freethreaded_document_create);
 #else
         return DOMClassFactory_Create(rclsid, riid, ppv, dom_document_create);
@@ -380,7 +380,7 @@ HRESULT WINAPI DllGetClassObject( REFCLSID rclsid, REFIID riid, void **ppv )
              IsEqualCLSID( rclsid, &CLSID_XMLHTTP40 ) ||
              IsEqualCLSID( rclsid, &CLSID_XMLHTTP60 ))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return DOMClassFactory_Create(rclsid, riid, ppv, XMLHTTPRequest_create_version);
 #else
         cf = &httpreqcf.IClassFactory_iface;
@@ -391,7 +391,7 @@ HRESULT WINAPI DllGetClassObject( REFCLSID rclsid, REFIID riid, void **ppv )
              IsEqualCLSID( rclsid, &CLSID_ServerXMLHTTP40 ) ||
              IsEqualCLSID( rclsid, &CLSID_ServerXMLHTTP60 ))
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return DOMClassFactory_Create(rclsid, riid, ppv, ServerXMLHTTP_create_version);
 #else
         cf = &serverhttp.IClassFactory_iface;

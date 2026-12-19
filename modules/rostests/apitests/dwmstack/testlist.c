@@ -31,6 +31,7 @@ extern void func_glass_frame(void);
 extern void func_shadow_reuse(void);
 extern void func_flush_wait(void);
 extern void func_blur_scale(void);
+extern void func_blur_strength(void);
 extern void func_dwmstack(void);
 extern void func_dwm_restart(void);
 extern void func_rim_light(void);
@@ -60,6 +61,9 @@ extern void func_flush_desktop(void);
 extern void func_frame_content(void);
 extern void func_frame_buttons(void);
 extern void func_frame_outline(void);
+extern void func_canvas(void);
+extern void func_gpu_layout(void);
+extern void func_gpu_output(void);
 extern void func_gpu_retry(void);
 extern void func_idle_cost(void);
 extern void func_idle_update(void);
@@ -110,6 +114,7 @@ const struct test winetest_testlist[] =
     { "shadow_reuse", func_shadow_reuse },
     { "flush_wait", func_flush_wait },
     { "blur_scale", func_blur_scale },
+    { "blur_strength", func_blur_strength },
     { "dwmstack", func_dwmstack },
     { "rim_light", func_rim_light },
     { "caption_cache", func_caption_cache },
@@ -138,6 +143,9 @@ const struct test winetest_testlist[] =
     { "frame_content", func_frame_content },
     { "frame_buttons", func_frame_buttons },
     { "frame_outline", func_frame_outline },
+    { "canvas", func_canvas },
+    { "gpu_layout", func_gpu_layout },
+    { "gpu_output", func_gpu_output },
     { "gpu_retry", func_gpu_retry },
     { "idle_cost", func_idle_cost },
     { "idle_update", func_idle_update },

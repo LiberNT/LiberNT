@@ -19,7 +19,7 @@
 #include <math.h>
 #include <locale.h>
 #include <assert.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <float.h>
 #endif
 
@@ -685,7 +685,7 @@ HRESULT create_number_constr(script_ctx_t *ctx, jsdisp_t *object_prototype, jsdi
             PROPF_CONSTR|1, &number->dispex, ret);
 
     jsdisp_release(&number->dispex);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(SUCCEEDED(hres)) {
         static const struct {
             const WCHAR *name;

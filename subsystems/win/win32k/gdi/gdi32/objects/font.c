@@ -3396,7 +3396,7 @@ GetFontData(HDC hdc,
     return NtGdiGetFontData(hdc, dwTable, dwOffset, lpvBuffer, cbData);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI
 GetFontRealizationInfo(HDC hdc, PFONT_REALIZATION_INFO info)
 {

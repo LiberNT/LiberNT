@@ -50,7 +50,6 @@
 
 ;; settings
 @ cdecl CreateComputerTypeList(ptr)
-@ cdecl CreateDisplayDriverList(ptr)
 @ cdecl CreateKeyboardDriverList(ptr)
 @ cdecl CreateKeyboardLayoutList(ptr wstr ptr)
 @ cdecl CreateLanguageList(ptr ptr)

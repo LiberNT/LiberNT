@@ -31,7 +31,7 @@
 #include <ctype.h>
 #include <wchar.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The WDK ntifs.h layout; that header cannot be combined with windows.h in this tree. */
 typedef struct _REPARSE_DATA_BUFFER {
   ULONG ReparseTag;
@@ -100,7 +100,7 @@ typedef struct _CMD_IF_CONDITION
     unsigned case_insensitive : 1,
              negated : 1,
              op;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR *keyword;
     const WCHAR *else_keyword;
     WCHAR case_option[3];
@@ -233,7 +233,7 @@ RETURN_CODE WCMD_pushd(const WCHAR *args);
 RETURN_CODE WCMD_remove_dir(WCHAR *command);
 RETURN_CODE WCMD_rename(void);
 RETURN_CODE WCMD_setlocal(WCHAR *args);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 RETURN_CODE WCMD_setshow_date(const WCHAR *args);
 BOOL WCMD_format_date(WCHAR *out, int len);
 BOOL WCMD_format_time(WCHAR *out, int len);
@@ -244,7 +244,7 @@ RETURN_CODE WCMD_setshow_default(const WCHAR *args);
 RETURN_CODE WCMD_setshow_env(WCHAR *command);
 RETURN_CODE WCMD_setshow_path(const WCHAR *args);
 RETURN_CODE WCMD_setshow_prompt(void);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 RETURN_CODE WCMD_setshow_time(const WCHAR *args);
 #else
 RETURN_CODE WCMD_setshow_time(void);
@@ -357,7 +357,7 @@ struct env_stack
     } u;
     WCHAR *strings;
     BOOL delayedsubst;        /* Is delayed substitution in effect */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL extensions;
 #endif
 };
@@ -403,7 +403,7 @@ extern WCHAR quals[MAXSTRING], param1[MAXSTRING], param2[MAXSTRING];
 extern int errorlevel;
 extern struct batch_context *context;
 extern BOOL delayedsubst;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 extern BOOL extensions;
 #endif
 
@@ -434,7 +434,7 @@ static inline BOOL WCMD_is_in_context(const WCHAR *ext)
 #define WCMD_CLS       3
 #define WCMD_COPY      4
 /* no longer used slot */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WCMD_BREAK     5
 #endif
 #define WCMD_DATE      6
@@ -521,7 +521,7 @@ extern WCHAR version_string[];
 #define WCMD_ANYKEY           1031
 #define WCMD_CONSTITLE        1032
 #define WCMD_VERSION          1033
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WCMD_BANNER           1100
 #endif
 #define WCMD_MOREPROMPT       1034
@@ -542,7 +542,7 @@ extern WCHAR version_string[];
 #define WCMD_ENDOFFILE        1049
 #define WCMD_NUMCOPIED        1050
 #define WCMD_NOCOPYTOSELF     1051
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define WCMD_DIRFILENOTFOUND  1120
 #define WCMD_BADTIME          1121
 #define WCMD_BADDATE          1122

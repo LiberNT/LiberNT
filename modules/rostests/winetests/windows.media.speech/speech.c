@@ -37,9 +37,9 @@
 #include "windows.media.speechrecognition.h"
 #define WIDL_using_Windows_Media_SpeechSynthesis
 #include "windows.media.speechsynthesis.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "mmdeviceapi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "robuffer.h"
 #endif
 #endif
@@ -419,7 +419,7 @@ static void await_async_inspectable_( unsigned int line, IAsyncOperation_IInspec
     ok_(__FILE__, line)(hr == S_OK, "IAsyncOperation_IInspectable_put_Completed failed, hr %#lx.\n", hr);
     ok_(__FILE__, line)(!WaitForSingleObject(handler->event_finished , 5000), "Wait for event_finished failed.\n");
     CloseHandle(handler->event_finished);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The handler lives on the caller's stack and the worker still releases it after signaling */
     for (unsigned int i = 0; i < 1000 && handler->ref > 1; i++) Sleep(1);
 #endif
@@ -838,7 +838,7 @@ static void test_ActivationFactory(void)
     RoUninitialize();
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void check_synthesis_wave(ISpeechSynthesisStream *stream, IBuffer *buffer, UINT64 size)
 {
     IContentTypeProvider *content_type;
@@ -1182,7 +1182,7 @@ skip_voices:
     IAsyncOperationWithProgress_IBuffer_UINT32_GetResults(operation_read_async, &buffer2);
     ok(hr == S_OK, "_GetResults failed, hr %#lx\n", hr);
     ok(buffer2 == buffer, "got %p, %p.\n", buffer, buffer2);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     check_synthesis_wave(ss_stream, buffer2, value);
 #endif
     IBuffer_Release(buffer);
@@ -1870,7 +1870,7 @@ static DWORD WINAPI action_put_completed_thread(void *arg)
     return 0;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL has_audio_capture_endpoint(void)
 {
     IMMDeviceEnumerator *enumerator;
@@ -2013,7 +2013,7 @@ static void test_Recognition(void)
 
     IAsyncOperation_IInspectable_Release((IAsyncOperation_IInspectable *)operation);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!has_audio_capture_endpoint())
     {
         skip("No audio capture endpoint, the recognition session cannot capture.\n");

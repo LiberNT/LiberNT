@@ -478,6 +478,29 @@ static void TEST_GetGlyphOutlineWow(HDC hDC)
     DeleteObject(hFont);
 }
 
+static VOID
+TEST_BitmapFont(HDC hDC)
+{
+    static const UINT Formats[] = { GGO_METRICS, GGO_BITMAP, GGO_NATIVE, GGO_BEZIER, GGO_GRAY8_BITMAP };
+    HGDIOBJ OldFont = SelectObject(hDC, GetStockObject(SYSTEM_FONT));
+    TEXTMETRICW Text = { 0 };
+    GLYPHMETRICS Metrics;
+    DWORD Result, Error;
+    ULONG Index;
+
+    ok(GetTextMetricsW(hDC, &Text), "got %lu\n", GetLastError());
+    ok(!(Text.tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE)), "the pitch and family are 0x%x\n", Text.tmPitchAndFamily);
+    for (Index = 0; Index < _countof(Formats); ++Index)
+    {
+        SetLastError(0xdeadbeef);
+        Result = GetGlyphOutlineW(hDC, L'A', Formats[Index], &Metrics, 0, NULL, &s_mat);
+        Error = GetLastError();
+        ok(Result == GDI_ERROR, "format %u: returned 0x%lx\n", Formats[Index], Result);
+        ok(Error == 0xdeadbeef, "format %u: error %lu\n", Formats[Index], Error);
+    }
+    SelectObject(hDC, OldFont);
+}
+
 START_TEST(GetGlyphOutline)
 {
     WCHAR TahomaFile[MAX_PATH], MarlettFile[MAX_PATH];
@@ -499,6 +522,7 @@ START_TEST(GetGlyphOutline)
     TEST_GetGlyphOutlineW(hDC);
     TEST_GetGlyphOutlineA(hDC);
     TEST_GetGlyphOutlineWow(hDC);
+    TEST_BitmapFont(hDC);
     DeleteDC(hDC);
 
     RemoveTestFont(MarlettFile);

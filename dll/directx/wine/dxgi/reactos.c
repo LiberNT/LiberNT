@@ -1,6 +1,6 @@
 /* ReactOS-specific DXGI integration. */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #define WIN32_NO_STATUS
 #include "dxgi_private.h"
@@ -95,6 +95,50 @@ static BOOL dxgi_get_wddm_primary_move(struct dxgi_factory *factory, LUID *owner
     return !dxgi_luid_equal(owner, first);
 }
 
+struct dxgi_display_place
+{
+    const WCHAR *device_name;
+    POINT position;
+    BOOL has_monitor;
+    BOOL covered;
+};
+
+static BOOL CALLBACK dxgi_display_place_proc(HMONITOR monitor, HDC hdc, LPRECT rect, LPARAM lparam)
+{
+    struct dxgi_display_place *place = (struct dxgi_display_place *)lparam;
+    MONITORINFOEXW info;
+
+    (void)hdc;
+    (void)rect;
+    memset(&info, 0, sizeof(info));
+    info.cbSize = sizeof(info);
+    if (!GetMonitorInfoW(monitor, (MONITORINFO *)&info))
+        return TRUE;
+    if (!lstrcmpiW(info.szDevice, place->device_name))
+        place->has_monitor = TRUE;
+    else if (PtInRect(&info.rcMonitor, place->position))
+        place->covered = TRUE;
+    return TRUE;
+}
+
+/* Displays that duplicate each other share one monitor, named after one of them */
+static BOOL dxgi_display_is_duplicate(const WCHAR *device_name)
+{
+    struct dxgi_display_place place;
+    DEVMODEW mode;
+
+    memset(&mode, 0, sizeof(mode));
+    mode.dmSize = sizeof(mode);
+    if (!EnumDisplaySettingsExW(device_name, ENUM_CURRENT_SETTINGS, &mode, 0))
+        return FALSE;
+    memset(&place, 0, sizeof(place));
+    place.device_name = device_name;
+    place.position.x = mode.dmPosition.x;
+    place.position.y = mode.dmPosition.y;
+    EnumDisplayMonitors(NULL, NULL, dxgi_display_place_proc, (LPARAM)&place);
+    return place.covered && !place.has_monitor;
+}
+
 HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUID *luid,
         UINT output_idx, WCHAR device_name[CCHDEVICENAME])
 {
@@ -114,7 +158,8 @@ HRESULT dxgi_get_wddm_output_device_name(struct dxgi_factory *factory, const LUI
     for (i = 0; EnumDisplayDevicesW(NULL, i, &device, 0); ++i)
     {
         if (!(device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP)
-                || !dxgi_get_wddm_display_owner(device.DeviceName, &owner))
+                || !dxgi_get_wddm_display_owner(device.DeviceName, &owner)
+                || dxgi_display_is_duplicate(device.DeviceName))
         {
             memset(&device, 0, sizeof(device));
             device.cb = sizeof(device);
@@ -989,4 +1034,4 @@ HRESULT WINAPI DXGIDeclareAdapterRemovalSupport(void)
     return S_OK;
 }
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */

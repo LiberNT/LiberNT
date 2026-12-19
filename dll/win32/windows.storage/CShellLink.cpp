@@ -2837,6 +2837,7 @@ HRESULT CShellLink::DoOpen(LPCMINVOKECOMMANDINFO lpici, PCWSTR pszVerb)
         sei.dwHotKey = m_Header.wHotKey;
         sei.fMask |= SEE_MASK_HOTKEY;
     }
+    CmicPointToSeeMonitor(lpici, &sei);
     return (ShellExecuteExW(&sei) ? S_OK : E_FAIL);
 }
 

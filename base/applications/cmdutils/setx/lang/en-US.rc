@@ -1,0 +1,73 @@
+/*
+ * PROJECT:     LiberNT SetX
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nSETX [/S system [/U [domain\\]user [/P [password]]]] name value [/M]\n\
+SETX [/S system [/U [domain\\]user [/P [password]]]] name /K key [/M]\n\
+SETX [/S system [/U [domain\\]user [/P [password]]]]\n\
+     /F file {name {/A x,y | /R x,y text} [/M] | /X} [/D characters]\n\
+\n\
+Stores an environment variable for this user or for the whole computer. The\n\
+value comes from the command line, from the registry or from a text file.\n\
+Programs that are already running keep their old variables.\n\
+\n\
+Options:\n\
+    /S     system           Computer to change. This computer is the default.\n\
+\n\
+    /U     [domain\\]user    User account for the connection to /S.\n\
+\n\
+    /P     [password]       Password of that account. Asked for when left out.\n\
+\n\
+    /K     key              Takes the value from this registry value, written\n\
+                            as HKLM\\key\\value or HKCU\\key\\value.\n\
+\n\
+    /F     file             Takes the value from this text file.\n\
+\n\
+    /A     x,y              Item y of line x. Both start at 0.\n\
+\n\
+    /R     x,y text         Item x lines and y items after the item ""text"".\n\
+\n\
+    /X                      Lists the items of the file with their numbers.\n\
+\n\
+    /D     characters       Characters that separate items in addition to\n\
+                            blanks, tabs and line ends. At most 11.\n\
+\n\
+    /M                      Changes the variable of the whole computer.\n\
+\n\
+    /?                      Shows this help.\n\
+\n\
+A value with %%name%% or written as ~name~ is expanded each time it is read.\n\
+Values are cut off after 1024 characters.\n\
+\n\
+Examples:\n\
+    SETX EDITOR notepad.exe\n\
+    SETX TOOLS ""C:\\My Tools"" /M\n\
+    SETX BUILD /K ""HKLM\\Software\\Microsoft\\Windows NT\\CurrentVersion\\CurrentBuild""\n\
+    SETX /F ipconfig.txt /X\n\
+    SETX ADDRESS /F ipconfig.txt /A 5,11\n"
+    IDS_SAVED           "SUCCESS: Specified value was saved.\n"
+    IDS_EXTRACTED_KEY   "\nExtracted value: ""%s"".\n"
+    IDS_EXTRACTED_FILE  "\nExtracted value: %s.\n\n"
+    IDS_TRUNCATED       "\nWARNING: The data being saved is truncated to 1024 characters.\n"
+    IDS_NAME_EMPTY      "ERROR: The environmental variable name cannot be empty.\n"
+    IDS_NAME_EQUALS     "ERROR: The name of an environment variable cannot include an equal sign (=).\n"
+    IDS_USER_ALONE      "ERROR: Invalid syntax. Username specified without specifying system name.\n"
+    IDS_PASSWORD_ALONE  "ERROR: Invalid syntax. Password specified without specifying user name.\n"
+    IDS_BAD_HIVE        "ERROR: Invalid Hive specified. Valid values are HKEY_LOCAL_MACHINE(or HKLM) or HKEY_CURRENT_USER(or HKCU).\n"
+    IDS_NO_KEY           "ERROR: The system cannot find the path specified.\n"
+    IDS_BAD_TYPE        "ERROR: Only REG_DWORD, REG_EXPAND_SZ, REG_SZ, REG_MULTI_SZ are supported.\n"
+    IDS_NO_FILE         "ERROR: Cannot open text file ""%s"".\n"
+    IDS_BAD_COORDINATES "ERROR: Invalid Coordinates Specified.\n"
+    IDS_BAD_CHARACTERS  "ERROR: Invalid characters used as coordinates ""%s"".\n"
+    IDS_NEGATIVE        "ERROR: Absolute coordinates cannot be negative.\n"
+    IDS_NOT_FOUND       "ERROR: Coordinates (%ld,%ld) do not exist.\n"
+    IDS_TEXT_NOT_FOUND  "ERROR: Coordinates (%ld,%ld) do not exist or specified text not found.\n"
+    IDS_DELIMITERS      "ERROR: Too many delimiters specified (%s) ! - Maximum is 15.\n"
+END

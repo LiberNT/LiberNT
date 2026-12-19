@@ -392,7 +392,7 @@
                                &transform.d,
                                &hinted,
                                &scaled );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if ( !is_t1 && builder->glyph->fractional )
       {
         transform.a = transform.d = 0x10000;

@@ -1,224 +1,139 @@
 /*
-    ReactOS Kernel-Mode COM
-    IUnknown implementations
+ * PROJECT:     LiberNT DDK
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Base class and macros for aggregatable kernel-mode COM objects
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
 
-    This file is in the public domain.
-
-    AUTHORS
-        Andrew Greenwood
-*/
-
-#ifndef STDUNK_H
-#define STDUNK_H
+#ifndef _STDUNK_H_
+#define _STDUNK_H_
 
 #include <punknown.h>
 
-/* ===============================================================
-    INonDelegatingUnknown interface
-*/
-
 DECLARE_INTERFACE(INonDelegatingUnknown)
 {
-    STDMETHOD_(NTSTATUS, NonDelegatingQueryInterface)( THIS_
-        IN  REFIID,
-        OUT PVOID*) PURE;
-
-    STDMETHOD_(ULONG, NonDelegatingAddRef)( THIS ) PURE;
-    STDMETHOD_(ULONG, NonDelegatingRelease)( THIS ) PURE;
+    STDMETHOD_(NTSTATUS, NonDelegatingQueryInterface)(THIS_ _In_ REFIID InterfaceId, _COM_Outptr_ PVOID *Interface) PURE;
+    STDMETHOD_(ULONG, NonDelegatingAddRef)(THIS) PURE;
+    STDMETHOD_(ULONG, NonDelegatingRelease)(THIS) PURE;
 };
 
 typedef INonDelegatingUnknown *PNONDELEGATINGUNKNOWN;
 
-
-/* ===============================================================
-    CUnknown declaration / definition
-
-    There are 2 variants for this, and I'm not sure if the C
-    version is correct.
-*/
-
 #ifdef __cplusplus
 
+/* The object's own unknown has the layout of IUnknown: it is the outer unknown of an object nobody aggregates */
 class CUnknown : public INonDelegatingUnknown
 {
-    private :
-        LONG m_ref_count;
-        PUNKNOWN m_outer_unknown;
+private:
+    LONG m_ReferenceCount;
+    PUNKNOWN m_OuterUnknown;
 
-    public :
-        /* CUnknown */
-        CUnknown(PUNKNOWN pUnknownOuter);
-        virtual ~CUnknown();
+public:
+    CUnknown(_In_opt_ PUNKNOWN OuterUnknown);
+    virtual ~CUnknown();
 
-        PUNKNOWN GetOuterUnknown()
-        { return m_outer_unknown; }
+    PUNKNOWN GetOuterUnknown()
+    {
+        return m_OuterUnknown;
+    }
 
-        /* INonDelegatingUnknown */
-        STDMETHODIMP_(ULONG) NonDelegatingAddRef();
-        STDMETHODIMP_(ULONG) NonDelegatingRelease();
-
-        STDMETHODIMP_(NTSTATUS) NonDelegatingQueryInterface(
-            REFIID  rIID,
-            PVOID* ppVoid);
+    STDMETHODIMP_(NTSTATUS) NonDelegatingQueryInterface(_In_ REFIID InterfaceId, _COM_Outptr_ PVOID *Interface);
+    STDMETHODIMP_(ULONG) NonDelegatingAddRef();
+    STDMETHODIMP_(ULONG) NonDelegatingRelease();
 };
 
 #define DECLARE_STD_UNKNOWN() \
-    STDMETHODIMP_(NTSTATUS) NonDelegatingQueryInterface( \
-        REFIID iid, \
-        PVOID* ppvObject); \
-\
-    STDMETHODIMP_(NTSTATUS) QueryInterface( \
-        REFIID riid, \
-        void** ppv) \
+    STDMETHODIMP_(NTSTATUS) NonDelegatingQueryInterface(_In_ REFIID InterfaceId, _COM_Outptr_ PVOID *Interface); \
+    STDMETHODIMP_(NTSTATUS) QueryInterface(_In_ REFIID InterfaceId, _COM_Outptr_ PVOID *Interface) \
     { \
-        return GetOuterUnknown()->QueryInterface(riid, ppv); \
+        return GetOuterUnknown()->QueryInterface(InterfaceId, Interface); \
     } \
-\
     STDMETHODIMP_(ULONG) AddRef() \
     { \
         return GetOuterUnknown()->AddRef(); \
     } \
-\
     STDMETHODIMP_(ULONG) Release() \
     { \
         return GetOuterUnknown()->Release(); \
     }
 
-#define DEFINE_STD_CONSTRUCTOR(classname) \
-    classname(PUNKNOWN outer_unknown) \
-    : CUnknown(outer_unknown) \
-    { }
+#define DEFINE_STD_CONSTRUCTOR(Class) \
+    Class(_In_opt_ PUNKNOWN OuterUnknown) : CUnknown(OuterUnknown) \
+    { \
+    }
 
-#else   /* Not C++ - this is probably very buggy... */
+#define QICAST(Type) PVOID((Type)(this))
+#define QICASTUNKNOWN(Type) PVOID(PUNKNOWN((Type)(this)))
 
-NTSTATUS
-STDMETHODCALLTYPE
-Unknown_QueryInterface(
-    IUnknown* this,
-    IN  REFIID refiid,
-    OUT PVOID* output);
-
-ULONG
-STDMETHODCALLTYPE
-Unknown_AddRef(
-    IUnknown* unknown_this);
-
-ULONG
-STDMETHODCALLTYPE
-Unknown_Release(
-    IUnknown* unknown_this);
-
-typedef struct CUnknown
-{
-    __GNU_EXTENSION union
-    {
-        IUnknown IUnknown;
-        INonDelegatingUnknown INonDelegatingUnknown;
-    };
-
-    LONG m_ref_count;
-    PUNKNOWN m_outer_unknown;
-} CUnknown;
-
-#endif  /* __cplusplus */
-
-
-
-#ifdef __cplusplus
-
-
-/* ===============================================================
-    Construction helpers
-*/
-
-#define QICAST(typename) \
-    PVOID( (typename) (this) )
-
-#define QICASTUNKNOWN(typename) \
-    PVOID( PUNKNOWN( (typename) (this) ) )
-
-#define STD_CREATE_BODY_WITH_TAG_(classname, unknown, outer_unknown, pool_type, tag, base) \
-    classname *new_ptr = new(pool_type, tag) classname(outer_unknown); \
-\
-    if ( ! new_ptr ) \
+/* These end a creation function: they return its status */
+#define STD_CREATE_BODY_WITH_TAG_(Class, Unknown, OuterUnknown, PoolType, Tag, Base) \
+    Class *NewObject = new(PoolType, Tag) Class(OuterUnknown); \
+    if (NewObject == NULL) \
         return STATUS_INSUFFICIENT_RESOURCES; \
-\
-    *unknown = PUNKNOWN((base)(new_ptr)); \
-    (*unknown)->AddRef(); \
+    *(Unknown) = PUNKNOWN((Base)(NewObject)); \
+    (*(Unknown))->AddRef(); \
     return STATUS_SUCCESS
 
-#define STD_CREATE_BODY_WITH_TAG(classname, unknown, outer_unknown, pool_type, tag, base) \
-    STD_CREATE_BODY_WITH_TAG_(classname, unknown, outer_unknown, pool_type, tag, PUNKNOWN)
+#define STD_CREATE_BODY_WITH_TAG(Class, Unknown, OuterUnknown, PoolType, Tag) \
+    STD_CREATE_BODY_WITH_TAG_(Class, Unknown, OuterUnknown, PoolType, Tag, PUNKNOWN)
 
-#define STD_CREATE_BODY_(classname, unknown, outer_unknown, pool_type, base) \
-    STD_CREATE_BODY_WITH_TAG_(classname, unknown, outer_unknown, pool_type, 'rCcP', base)
+#define STD_CREATE_BODY_(Class, Unknown, OuterUnknown, PoolType, Base) \
+    STD_CREATE_BODY_WITH_TAG_(Class, Unknown, OuterUnknown, PoolType, 'rCcP', Base)
 
-#define STD_CREATE_BODY(classname, unknown, outer_unknown, pool_type) \
-    STD_CREATE_BODY_(classname, unknown, outer_unknown, pool_type, PUNKNOWN)
-
-
-/* ===============================================================
-    Custom "new" and "delete" C++ operators
-*/
+#define STD_CREATE_BODY(Class, Unknown, OuterUnknown, PoolType) \
+    STD_CREATE_BODY_(Class, Unknown, OuterUnknown, PoolType, PUNKNOWN)
 
 #ifndef _NEW_DELETE_OPERATORS_
 #define _NEW_DELETE_OPERATORS_
 
-inline PVOID
-KCOM_New(
-    size_t size,
-    POOL_TYPE pool_type,
-    ULONG tag)
+#define STDUNK_POOL_TAG 'wNcP'
+
+_When_((PoolType & NonPagedPoolMustSucceed) != 0, __drv_reportError("Must succeed pool allocations are forbidden"))
+inline PVOID __cdecl operator new(size_t Size, POOL_TYPE PoolType, ULONG Tag) noexcept
 {
-    PVOID result;
+    PVOID Memory = ExAllocatePoolWithTag(PoolType, Size, Tag);
 
-    result = ExAllocatePoolWithTag(pool_type, size, tag);
-
-    if ( result )
-        RtlZeroMemory(result, size);
-
-    return result;
+    if (Memory != NULL)
+        RtlZeroMemory(Memory, Size);
+    return Memory;
 }
 
-inline PVOID
-operator new (
-    size_t  size,
-    POOL_TYPE pool_type)
+inline PVOID __cdecl operator new(size_t Size, POOL_TYPE PoolType) noexcept
 {
-    return KCOM_New(size, pool_type, 'wNcP');
+    return operator new(Size, PoolType, STDUNK_POOL_TAG);
 }
 
-inline PVOID
-operator new (
-    size_t size,
-    POOL_TYPE pool_type,
-    ULONG tag)
+inline void __cdecl operator delete(PVOID Memory) noexcept
 {
-    return KCOM_New(size, pool_type, tag);
+    if (Memory != NULL)
+        ExFreePool(Memory);
 }
 
-inline void __cdecl
-operator delete(
-    PVOID ptr)
+inline void __cdecl operator delete(PVOID Memory, ULONG Tag) noexcept
 {
-    ExFreePool(ptr);
+    if (Memory != NULL)
+        ExFreePoolWithTag(Memory, Tag);
 }
 
-inline void __cdecl
-operator delete(
-    PVOID ptr, UINT_PTR)
+inline void __cdecl operator delete(PVOID Memory, size_t Size) noexcept
 {
-    ExFreePool(ptr);
+    UNREFERENCED_PARAMETER(Size);
+    operator delete(Memory);
 }
 
-#endif  /* _NEW_DELETE_OPERATORS_ */
+inline void __cdecl operator delete[](PVOID Memory) noexcept
+{
+    operator delete(Memory);
+}
 
+inline void __cdecl operator delete[](PVOID Memory, size_t Size) noexcept
+{
+    UNREFERENCED_PARAMETER(Size);
+    operator delete(Memory);
+}
 
-#else   /* Being compiled with C */
+#endif /* _NEW_DELETE_OPERATORS_ */
 
+#endif /* __cplusplus */
 
-#endif  /* __cplusplus */
-
-typedef struct INonDelegatingUnknownVtbl INonDelegatingUnknownVtbl;
-
-#endif  /* include guard */
+#endif /* _STDUNK_H_ */

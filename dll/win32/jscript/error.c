@@ -368,7 +368,7 @@ static jsstr_t *format_error_message(HRESULT error, const WCHAR *arg)
         return jsstr_empty();
 
     len = LoadStringW(jscript_hinstance, HRESULT_CODE(error), (WCHAR*)&res, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(!len)
         len = LoadStringW(jscript_hinstance, IDS_UNKNOWN_ERROR, (WCHAR*)&res, 0);
 #endif
@@ -402,7 +402,7 @@ HRESULT throw_error(script_ctx_t *ctx, HRESULT error, const WCHAR *str)
     reset_ei(ei);
     ei->error = error;
     if(str)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         ei->message = format_error_message(error, str);
         ei->resource_message = ei->message != NULL;
@@ -413,7 +413,7 @@ HRESULT throw_error(script_ctx_t *ctx, HRESULT error, const WCHAR *str)
     return DISP_E_EXCEPTION;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const struct {
     HRESULT hres;
     HRESULT error;
@@ -501,7 +501,7 @@ void handle_dispatch_exception(script_ctx_t *ctx, EXCEPINFO *ei)
         ctx->ei->source = jsstr_alloc_len(ei->bstrSource, SysStringLen(ei->bstrSource));
     if(ei->bstrDescription)
         ctx->ei->message = jsstr_alloc_len(ei->bstrDescription, SysStringLen(ei->bstrDescription));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ctx->ei->host_info = TRUE;
     ctx->ei->host_error = TRUE;
     if(ei->bstrHelpFile)
@@ -524,7 +524,7 @@ void set_error_location(jsexcept_t *ei, bytecode_t *code, unsigned loc, unsigned
             ei->source = jsstr_alloc_len(res, len);
         }
         if(!ei->message)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             ei->message = format_error_message(ei->error, NULL);
             ei->resource_message = ei->message != NULL;
@@ -550,7 +550,7 @@ jsdisp_t *create_builtin_error(script_ctx_t *ctx)
 
     assert(FAILED(ei->error) && ei->error != DISP_E_EXCEPTION);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(is_jscript_error(ei->error) && !ei->host_error) {
 #else
     if(is_jscript_error(ei->error)) {
@@ -612,7 +612,7 @@ jsdisp_t *create_builtin_error(script_ctx_t *ctx)
         case JS_E_ARRAYBUFFER_EXPECTED:
         case JS_E_PROP_DESC_MISMATCH:
         case JS_E_INVALID_WRITABLE_PROP_DESC:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case JS_E_TYPE_MISMATCH:
         case JS_E_WRONG_ARG_COUNT:
         case JS_E_UNSUPPORTED_AUTOMATION_TYPE:
@@ -628,7 +628,7 @@ jsdisp_t *create_builtin_error(script_ctx_t *ctx)
         case JS_E_TYPEDARRAY_INVALID_SUBARRAY:
         case JS_E_DATAVIEW_INVALID_ACCESS:
         case JS_E_DATAVIEW_INVALID_OFFSET:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case JS_E_OVERFLOW:
 #endif
             constr = ctx->range_error_constr;

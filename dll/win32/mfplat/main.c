@@ -1146,7 +1146,7 @@ static HRESULT mft_collect_machine_reg(struct list *mfts, const GUID *category, 
         }
 
         cur = malloc(sizeof(*cur));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!cur)
             RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1222,7 +1222,7 @@ static HRESULT mft_enum(GUID category, UINT32 flags, const MFT_REGISTER_TYPE_INF
             if (mft_is_type_info_match(local, &category, flags, plugin_control, input_type, output_type))
             {
                 mft = calloc(1, sizeof(*mft));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!mft)
                     RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

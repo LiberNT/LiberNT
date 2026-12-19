@@ -164,7 +164,8 @@ TestOptionStorage(VOID)
     ok(pSetOption(LntOptionPanelAlignment, 3) == E_INVALIDARG && pSetOption(LntOptionPanelLength, 2) == E_INVALIDARG &&
            pSetOption(LntOptionPanelHeight, LNT_PANEL_HEIGHT_MIN - 1) == E_INVALIDARG &&
            pSetOption(LntOptionPanelHeight, LNT_PANEL_HEIGHT_MAX + 1) == E_INVALIDARG &&
-           pSetOption(LntOptionTrayPlacement, 3) == E_INVALIDARG && pSetOption(LntOptionSurfaceTint, 3) == E_INVALIDARG &&
+           pSetOption(LntOptionTrayPlacement, 3) == E_INVALIDARG &&
+           pSetOption(LntOptionSurfaceTint, LntSurfaceTintCount) == E_INVALIDARG &&
            pSetOption(LntOptionBlurStrength, LNT_BLUR_STRENGTH_MAX + 1) == E_INVALIDARG,
        "A value outside its range was accepted\n");
     for (Option = 0; Option < LntOptionCount; Option++)
@@ -298,10 +299,10 @@ Spread(COLORREF Color)
 static VOID
 TestLookOptions(PCWSTR Theme)
 {
-    COLORREF Own, Tinted[3], Again;
+    COLORREF Own, Tinted[LntSurfaceTintCount], Again, Red, Azure, Green;
     HLNTSTYLE Style = NULL;
     ULONG Blur, Changed, Saturation;
-    INT Level;
+    INT Tint, Other;
 
     if (pApply(Theme) != S_OK)
     {
@@ -311,15 +312,26 @@ TestLookOptions(PCWSTR Theme)
     winetest_push_context("%ls", Theme);
     if (WindowColor(&Own))
     {
-        for (Level = LntSurfaceTintOff; Level <= LntSurfaceTintStrong; Level++)
+        for (Tint = LntSurfaceTintOff; Tint < LntSurfaceTintCount; Tint++)
         {
-            WriteOption(Theme, LntOptionSurfaceTint, Level);
-            ok(WindowColor(&Tinted[Level]), "The colours did not load with tint %d\n", Level);
+            WriteOption(Theme, LntOptionSurfaceTint, Tint);
+            ok(WindowColor(&Tinted[Tint]), "The colours did not load with tint %d\n", Tint);
         }
         ok(Spread(Tinted[LntSurfaceTintOff]) <= 1, "Without tint the window is 0x%06lx\n", Tinted[LntSurfaceTintOff]);
-        ok(Spread(Tinted[LntSurfaceTintStrong]) > Spread(Tinted[LntSurfaceTintSoft]) &&
-               Spread(Tinted[LntSurfaceTintSoft]) > Spread(Tinted[LntSurfaceTintOff]),
-           "The tints are 0x%06lx, 0x%06lx and 0x%06lx\n", Tinted[0], Tinted[1], Tinted[2]);
+        for (Tint = LntSurfaceTintOff + 1; Tint < LntSurfaceTintCount; Tint++)
+        {
+            ok(Spread(Tinted[Tint]) > 1, "Tint %d leaves the window grey at 0x%06lx\n", Tint, Tinted[Tint]);
+            for (Other = LntSurfaceTintOff; Other < Tint; Other++)
+                ok(Tinted[Tint] != Tinted[Other], "Tints %d and %d both give 0x%06lx\n", Other, Tint, Tinted[Tint]);
+        }
+        Red = Tinted[LntSurfaceTintRed];
+        Azure = Tinted[LntSurfaceTintAzure];
+        Green = Tinted[LntSurfaceTintGreen];
+        ok(GetRValue(Red) > GetGValue(Red) && GetRValue(Red) > GetBValue(Red), "The red tint is 0x%06lx\n", Red);
+        ok(GetBValue(Azure) > GetRValue(Azure) && GetBValue(Azure) > GetGValue(Azure), "The azure tint is 0x%06lx\n",
+           Azure);
+        ok(GetGValue(Green) > GetRValue(Green) && GetGValue(Green) > GetBValue(Green), "The green tint is 0x%06lx\n",
+           Green);
         WriteOption(Theme, LntOptionSurfaceTint, -1);
         ok(WindowColor(&Again) && Again == Own, "The window stayed 0x%06lx instead of 0x%06lx\n", Again, Own);
     }
@@ -328,11 +340,11 @@ TestLookOptions(PCWSTR Theme)
         if (pStyleGlass(Style, L"widgets/panel-background", &Blur, &Saturation) == S_OK)
         {
             WriteOption(Theme, LntOptionBlurStrength, 0);
-            ok(pStyleGlass(Style, L"widgets/panel-background", &Changed, &Saturation) == S_OK && Changed == 0,
-               "Without blur the taskbar blurs by %lu\n", Changed);
+            ok(pStyleGlass(Style, L"widgets/panel-background", &Changed, &Saturation) == S_OK && Changed == Blur,
+               "Without blur the taskbar reports %lu instead of the theme's %lu\n", Changed, Blur);
             WriteOption(Theme, LntOptionBlurStrength, 200);
-            ok(pStyleGlass(Style, L"widgets/panel-background", &Changed, &Saturation) == S_OK && Changed == 2 * Blur,
-               "Double blur is %lu instead of %lu\n", Changed, 2 * Blur);
+            ok(pStyleGlass(Style, L"widgets/panel-background", &Changed, &Saturation) == S_OK && Changed == Blur,
+               "At double blur the taskbar reports %lu instead of the theme's %lu\n", Changed, Blur);
             WriteOption(Theme, LntOptionBlurStrength, -1);
         }
         pCloseStyle(Style);
@@ -367,6 +379,39 @@ TestAnimationDuration(VOID)
     }
     if (Before)
         SetPropW(Desktop, DWM_PROP_ANIMATION_SCALE, Before);
+}
+
+static VOID
+TestBlurStrength(VOID)
+{
+    static const ULONG Strengths[] = { 0, LNT_BLUR_STRENGTH_MAX };
+    HWND Desktop = GetDesktopWindow();
+    HANDLE Before = GetPropW(Desktop, DWM_PROP_BLUR_SCALE);
+    UINT Index, Strength;
+
+    ok(DwmScaleBlur(20, 0) == 20 && DwmScaleBlur(20, DWM_BLUR_SCALE(0)) == 0 &&
+           DwmScaleBlur(20, DWM_BLUR_SCALE(50)) == 10 && DwmScaleBlur(20, DWM_BLUR_SCALE(DWM_BLUR_SCALE_MAX)) == 40 &&
+           DwmScaleBlur(20, DWM_BLUR_SCALE(DWM_BLUR_SCALE_MAX) + 1) == 20,
+       "The blur radii scale wrongly\n");
+    for (Index = 0; Index <= ThemeCount; Index++)
+    {
+        PCWSTR Theme = Index < ThemeCount ? Themes[Index] : NULL;
+        ULONG_PTR Scale;
+
+        SelectTheme(Theme);
+        for (Strength = 0; Strength < _countof(Strengths); Strength++)
+        {
+            ok(pSetOption(LntOptionBlurStrength, Strengths[Strength]) == S_OK, "%ls: no blur strength %lu\n",
+               ThemeName(Theme), Strengths[Strength]);
+            Scale = (ULONG_PTR)GetPropW(Desktop, DWM_PROP_BLUR_SCALE);
+            ok(Scale == DWM_BLUR_SCALE(Strengths[Strength]), "%ls: the compositor got %lu for %lu percent\n",
+               ThemeName(Theme), (ULONG)Scale, Strengths[Strength]);
+        }
+        ok(pClearOption(LntOptionBlurStrength) == S_OK && !GetPropW(Desktop, DWM_PROP_BLUR_SCALE),
+           "%ls: the theme's own blur did not come back\n", ThemeName(Theme));
+    }
+    if (Before)
+        SetPropW(Desktop, DWM_PROP_BLUR_SCALE, Before);
 }
 
 static VOID
@@ -535,6 +580,7 @@ START_TEST(lntoptions)
     if (!Saved.HadTheme)
         pClearSelection();
     TestAnimationDuration();
+    TestBlurStrength();
     TestThemeModes();
     RestoreSelection(&Saved);
     if (Saved.HadTheme)

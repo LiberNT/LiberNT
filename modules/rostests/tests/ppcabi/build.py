@@ -63,7 +63,7 @@ def main():
                  build / 'sdk/include/ddk']
     flags = ['--target=powerpcle-w64-windows-gnu', '-mcpu=604',
              '-D_PPC_', '-D_WIN32_WINNT=0x0400', '-DWINVER=0x0400',
-             '-D__REACTOS__', '-D_USE_NATIVE_SEH=1', '-ffreestanding',
+             '-D__LIBERNT__', '-D_USE_NATIVE_SEH=1', '-ffreestanding',
              '-fno-builtin', '-fms-extensions', '-fexceptions',
              '-funwind-tables', '-Xclang', '-fasync-exceptions', '-nostdlibinc',
              '-Wall', '-Wextra', '-Wno-pragma-pack', '-Wno-ignored-attributes']

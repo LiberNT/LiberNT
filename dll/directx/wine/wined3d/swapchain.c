@@ -24,7 +24,7 @@
 #include "wined3d_gl.h"
 #include "wined3d_vk.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "libernt/undocuser.h"
 #include <libernt/dwmframe.h>
 #endif
@@ -32,7 +32,7 @@
 WINE_DEFAULT_DEBUG_CHANNEL(d3d);
 WINE_DECLARE_DEBUG_CHANNEL(d3d_perf);
 
-#if !defined(__REACTOS__) || defined(REACTOS_WINE_WDDM)
+#if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
 static BOOL set_window_present_rect(HWND hwnd, UINT x, UINT y, UINT width, UINT height)
 {
     RECT rect = {x, y, x + width, y + height};
@@ -47,7 +47,7 @@ static BOOL set_window_present_rect(HWND hwnd, UINT x, UINT y, UINT width, UINT 
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef HRESULT (WINAPI *PFN_DWMP_DX_PUBLISH_WINDOW_PIXELS)(HWND, const RECT *, const void *, UINT, DWORD);
 typedef HRESULT (WINAPI *PFN_DWMP_DX_RETIRE_WINDOW_PIXELS)(HWND);
 
@@ -85,7 +85,7 @@ void wined3d_swapchain_cleanup(struct wined3d_swapchain *swapchain)
 
     TRACE("Destroying swapchain %p.\n", swapchain);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (swapchain->composition)
         swapchain_retire_composition_pixels(swapchain->win_handle);
 #endif
@@ -271,7 +271,7 @@ void CDECL wined3d_swapchain_set_window(struct wined3d_swapchain *swapchain, HWN
 
     wined3d_cs_finish(swapchain->device->cs, WINED3D_CS_QUEUE_DEFAULT);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (swapchain->composition)
         swapchain_retire_composition_pixels(swapchain->win_handle);
 #endif
@@ -280,7 +280,7 @@ void CDECL wined3d_swapchain_set_window(struct wined3d_swapchain *swapchain, HWN
 
     swapchain->win_handle = window;
 
-#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
     if (swapchain->device->adapter->software_rasterizer && window != GetDesktopWindow())
         wined3d_gl_use_software_icd(window);
 #endif
@@ -288,7 +288,7 @@ void CDECL wined3d_swapchain_set_window(struct wined3d_swapchain *swapchain, HWN
         WARN("Failed to retrieve device context, trying swapchain backup.\n");
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void CDECL wined3d_swapchain_set_composition(struct wined3d_swapchain *swapchain,
         BOOL composition, BOOL premultiplied_alpha, int offset_x, int offset_y,
         const RECT *clip_rect)
@@ -335,7 +335,7 @@ static HRESULT swapchain_present_rects(struct wined3d_swapchain *swapchain, cons
 
     if (!dst_rects)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!desc->windowed || swapchain->composition)
 #else
         if (!desc->windowed)
@@ -546,7 +546,7 @@ HRESULT CDECL wined3d_swapchain_get_gamma_ramp(const struct wined3d_swapchain *s
     return wined3d_output_get_gamma_ramp(output, ramp);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL swapchain_composition_rects(const struct wined3d_swapchain *swapchain,
         RECT *source_rect, RECT *draw_rect)
 {
@@ -755,7 +755,7 @@ static void swapchain_blit_gdi(struct wined3d_swapchain *swapchain,
         FIXME("Using GDI present.\n");
 
     format = back_buffer->resource.format;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (swapchain->composition)
     {
         wined3d_texture_load_location(back_buffer, 0, context, WINED3D_LOCATION_SYSMEM);
@@ -807,7 +807,7 @@ static void swapchain_blit_gdi(struct wined3d_swapchain *swapchain,
 
         if (IsRectEmpty(&source_rect) || IsRectEmpty(&draw_rect))
             continue;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (swapchain->composition && !swapchain_composition_rects(swapchain, &source_rect, &draw_rect))
             continue;
 
@@ -1031,7 +1031,7 @@ static void swapchain_gl_present(struct wined3d_swapchain *swapchain, const RECT
 
     pixel_format = &wined3d_adapter_gl(swapchain->device->adapter)->pixel_formats[context_gl->pixel_format - 1];
     if (
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             swapchain->composition ||
             (scroll_rect && pixel_format->swap_method != WGL_SWAP_COPY_ARB) ||
 #endif
@@ -1056,7 +1056,7 @@ static void swapchain_gl_present(struct wined3d_swapchain *swapchain, const RECT
         {
             if (IsRectEmpty(&src_rects[i]) || IsRectEmpty(&dst_rects[i]))
                 continue;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (swapchain->composition)
             {
                 RECT composition_source_rect = src_rects[i];
@@ -1083,7 +1083,7 @@ static void swapchain_gl_present(struct wined3d_swapchain *swapchain, const RECT
     if (context->d3d_info->fences)
         wined3d_context_gl_submit_command_fence(context_gl);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Buffer zero stays stable for flip-sequential clients, as in the GDI path. */
     if (swapchain->state.desc.swap_effect != WINED3D_SWAP_EFFECT_FLIP_SEQUENTIAL)
 #endif
@@ -1764,7 +1764,7 @@ static void swapchain_gdi_frontbuffer_updated(struct wined3d_swapchain *swapchai
     /* Front buffer coordinates are screen coordinates. Map them to the
      * destination window if not fullscreened. */
     if (swapchain->state.desc.windowed
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             && !swapchain->composition
 #endif
             )
@@ -1777,7 +1777,7 @@ static void swapchain_gdi_frontbuffer_updated(struct wined3d_swapchain *swapchai
     IntersectRect(&draw_rect, &draw_rect, &swapchain->front_buffer_update);
     source_rect = draw_rect;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (swapchain->composition)
     {
         unsigned int row_pitch, slice_pitch;
@@ -1829,13 +1829,13 @@ static void swapchain_gdi_frontbuffer_updated(struct wined3d_swapchain *swapchai
                 src_dc, draw_rect.left, draw_rect.top, SRCCOPY);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 done:
 #endif
     SetRectEmpty(&swapchain->front_buffer_update);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL swapchain_gdi_is_rgba(enum wined3d_format_id format)
 {
     return format == WINED3DFMT_R8G8B8A8_UNORM || format == WINED3DFMT_R8G8B8A8_UNORM_SRGB;
@@ -1932,7 +1932,7 @@ static void swapchain_gdi_present(struct wined3d_swapchain *swapchain, const REC
     unsigned int i;
     HDC dc;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const struct wined3d_resource *front_resource = &swapchain->front_buffer->resource;
     const struct wined3d_resource *back_resource = &swapchain->back_buffers[0]->resource;
     BOOL rgba = swapchain_gdi_is_rgba(back_resource->format->id);
@@ -1943,7 +1943,7 @@ static void swapchain_gdi_present(struct wined3d_swapchain *swapchain, const REC
     front = swapchain->front_buffer->dc_info;
     back = swapchain->back_buffers[0]->dc_info;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A failed resize can leave the two textures at different sizes or formats. */
     if (!front || front_resource->width != back_resource->width || front_resource->height != back_resource->height
             || (rgba ? front_resource->format->id != WINED3DFMT_B8G8R8A8_UNORM
@@ -1993,7 +1993,7 @@ static void swapchain_gdi_present(struct wined3d_swapchain *swapchain, const REC
     swapchain->back_buffers[0]->resource.heap_pointer = heap_pointer;
     swapchain->back_buffers[0]->resource.heap_memory = heap_memory;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 present:
     if (!swapchain->composition)
     {
@@ -2001,7 +2001,7 @@ present:
         return;
     }
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     SetRect(&swapchain->front_buffer_update, 0, 0,
             swapchain->front_buffer->resource.width,
             swapchain->front_buffer->resource.height);
@@ -2020,7 +2020,7 @@ static const struct wined3d_swapchain_ops swapchain_no3d_ops =
     swapchain_gdi_frontbuffer_updated,
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void swapchain_null_present(struct wined3d_swapchain *swapchain, const RECT *src_rects,
         const RECT *dst_rects, unsigned int rect_count, const RECT *scroll_rect, const POINT *scroll_offset,
         unsigned int swap_interval, uint32_t flags)
@@ -2210,7 +2210,7 @@ static HRESULT swapchain_create_texture(struct wined3d_swapchain *swapchain,
     texture_desc.multisample_type = swapchain_desc->multisample_type;
     texture_desc.multisample_quality = swapchain_desc->multisample_quality;
     texture_desc.usage = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!depth && swapchain->swapchain_ops == &swapchain_no3d_ops)
     {
         if (swapchain_gdi_is_rgba(texture_desc.format))
@@ -2286,7 +2286,7 @@ static HRESULT wined3d_swapchain_init(struct wined3d_swapchain *swapchain, struc
 
     if (desc->swap_effect != WINED3D_SWAP_EFFECT_DISCARD
             && desc->swap_effect != WINED3D_SWAP_EFFECT_SEQUENTIAL
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             && desc->swap_effect != WINED3D_SWAP_EFFECT_FLIP_DISCARD
             && desc->swap_effect != WINED3D_SWAP_EFFECT_FLIP_SEQUENTIAL
 #endif
@@ -2327,7 +2327,7 @@ static HRESULT wined3d_swapchain_init(struct wined3d_swapchain *swapchain, struc
         return HRESULT_FROM_WIN32(GetLastError());
     }
 
-#if defined(__REACTOS__) && defined(REACTOS_WINE_WDDM)
+#if defined(__LIBERNT__) && defined(REACTOS_WINE_WDDM)
     if (device->adapter->software_rasterizer && window != GetDesktopWindow())
         wined3d_gl_use_software_icd(window);
 #endif
@@ -2482,7 +2482,7 @@ HRESULT wined3d_swapchain_no3d_init(struct wined3d_swapchain *swapchain_no3d, st
     TRACE("swapchain_no3d %p, device %p, desc %p, state_parent %p, parent %p, parent_ops %p.\n",
             swapchain_no3d, device, desc, state_parent, parent, parent_ops);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (device->wined3d->flags & WINED3D_NULL_DRIVER)
         return wined3d_swapchain_init(swapchain_no3d, device, desc, state_parent, parent, parent_ops,
                 &swapchain_null_ops);
@@ -2903,7 +2903,7 @@ static HRESULT wined3d_swapchain_state_set_display_mode(struct wined3d_swapchain
     return WINED3D_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void wined3d_swapchain_state_refresh_fullscreen(struct wined3d_swapchain_state *state,
         HWND window, int x, int y, int width, int height);
 #endif
@@ -2917,7 +2917,7 @@ HRESULT CDECL wined3d_swapchain_state_resize_target(struct wined3d_swapchain_sta
     int x, y, width, height;
     HWND window;
     HRESULT hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     bool refresh = false;
 #endif
 
@@ -2956,7 +2956,7 @@ HRESULT CDECL wined3d_swapchain_state_resize_target(struct wined3d_swapchain_sta
         {
             TRACE("Update saved window state.\n");
             state->original_window_rect = window_rect;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             refresh = !!(state->desc.flags & WINED3D_SWAPCHAIN_DXGI_WINDOW_STYLE);
 #endif
         }
@@ -2987,7 +2987,7 @@ HRESULT CDECL wined3d_swapchain_state_resize_target(struct wined3d_swapchain_sta
 
     wined3d_mutex_unlock();
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (refresh)
     {
         wined3d_swapchain_state_refresh_fullscreen(state, window, x, y, width, height);
@@ -2999,7 +2999,7 @@ HRESULT CDECL wined3d_swapchain_state_resize_target(struct wined3d_swapchain_sta
     return WINED3D_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LONG fullscreen_style(LONG style, uint32_t flags)
 {
     if (flags & WINED3D_SWAPCHAIN_DXGI_WINDOW_STYLE)
@@ -3116,7 +3116,7 @@ static void set_window_state(struct wined3d_window_state *s)
     }
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void wined3d_swapchain_state_refresh_fullscreen(struct wined3d_swapchain_state *state,
         HWND window, int x, int y, int width, int height)
 {
@@ -3158,7 +3158,7 @@ HRESULT wined3d_swapchain_state_setup_fullscreen(struct wined3d_swapchain_state 
         return WINED3DERR_NOTAVAILABLE;
     }
 
-#if !defined(__REACTOS__) || defined(REACTOS_WINE_WDDM)
+#if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
     set_window_present_rect(window, x, y, width, height);
 #endif
 
@@ -3180,7 +3180,7 @@ HRESULT wined3d_swapchain_state_setup_fullscreen(struct wined3d_swapchain_state 
     s->flags = SWP_FRAMECHANGED | SWP_NOACTIVATE;
     if (state->desc.flags & WINED3D_SWAPCHAIN_NO_WINDOW_CHANGES)
         s->flags |= SWP_NOZORDER;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (!(state->desc.flags & WINED3D_SWAPCHAIN_DXGI_WINDOW_STYLE))
 #else
     else
@@ -3190,7 +3190,7 @@ HRESULT wined3d_swapchain_state_setup_fullscreen(struct wined3d_swapchain_state 
     state->style = GetWindowLongW(window, GWL_STYLE);
     state->exstyle = GetWindowLongW(window, GWL_EXSTYLE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     s->style = fullscreen_style(state->style, state->desc.flags);
     s->exstyle = fullscreen_exstyle(state->exstyle, state->desc.flags);
 #else
@@ -3219,7 +3219,7 @@ void wined3d_swapchain_state_restore_from_fullscreen(struct wined3d_swapchain_st
     struct wined3d_window_state *s;
     LONG style, exstyle;
 
-#if !defined(__REACTOS__) || defined(REACTOS_WINE_WDDM)
+#if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
     set_window_present_rect(window, 0, 0, 0, 0);
 #endif
 
@@ -3262,7 +3262,7 @@ void wined3d_swapchain_state_restore_from_fullscreen(struct wined3d_swapchain_st
      * fullscreen phase. Some applications change it before calling Reset()
      * when switching between windowed and fullscreen modes (HL2), some
      * depend on the original style (Eve Online). */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     s->set_style = style == fullscreen_style(state->style, state->desc.flags)
             && exstyle == fullscreen_exstyle(state->exstyle, state->desc.flags);
 #else
@@ -3371,7 +3371,7 @@ HRESULT CDECL wined3d_swapchain_state_set_fullscreen(struct wined3d_swapchain_st
             HWND window = state->device_window;
             BOOL filter;
 
-#if !defined(__REACTOS__) || defined(REACTOS_WINE_WDDM)
+#if !defined(__LIBERNT__) || defined(REACTOS_WINE_WDDM)
             set_window_present_rect(state->device_window, output_desc.desktop_rect.left,
                     output_desc.desktop_rect.top, width, height);
 #endif

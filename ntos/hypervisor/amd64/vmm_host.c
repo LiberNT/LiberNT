@@ -26,7 +26,7 @@
  * SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "hvcompat.h"
 #else
 #include <sys/param.h>
@@ -58,7 +58,7 @@ vmm_host_state_init(void)
 	 * able to trap inadvertent use of the FPU until the guest FPU state
 	 * has been safely squirreled away.
 	 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	vmm_host_cr0 = rcr0();
 #else
 	vmm_host_cr0 = rcr0() | CR0_TS;
@@ -135,7 +135,7 @@ uint64_t
 vmm_get_host_datasel(void)
 {
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	return (0);
 #else
 	return (GSEL(GDATA_SEL, SEL_KPL));
@@ -147,7 +147,7 @@ uint64_t
 vmm_get_host_codesel(void)
 {
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	return (KGDT64_R0_CODE);
 #else
 	return (GSEL(GCODE_SEL, SEL_KPL));
@@ -158,7 +158,7 @@ uint64_t
 vmm_get_host_tsssel(void)
 {
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	return (KGDT64_SYS_TSS);
 #else
 	return (GSEL(GPROC0_SEL, SEL_KPL));
@@ -176,7 +176,7 @@ uint64_t
 vmm_get_host_idtrbase(void)
 {
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	return ((uint64_t)KeGetPcr()->IdtBase);
 #else
 	return (r_idt.rd_base);

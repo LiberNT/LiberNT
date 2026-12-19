@@ -39,7 +39,7 @@ struct domnotation
     IXMLDOMNotation IXMLDOMNotation_iface;
     LONG refcount;
     struct domnode *node;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct node_tearoff tearoff;
 #endif
 };
@@ -58,7 +58,7 @@ static inline struct domnotation *impl_from_IXMLDOMNotation(IXMLDOMNotation *ifa
     return CONTAINING_RECORD(iface, struct domnotation, IXMLDOMNotation_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const IID * const domnotation_typed_iids[] =
 {
     &IID_IXMLDOMNotation,
@@ -71,7 +71,7 @@ static HRESULT WINAPI domnotation_QueryInterface(IXMLDOMNotation *iface, REFIID 
     struct domnotation *notation = impl_from_IXMLDOMNotation(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (node_tearoff_query_interface(&notation->tearoff, (IUnknown *)iface, &notation->dispex, notation->node,
             domnotation_typed_iids, riid, obj))
         return *obj ? S_OK : E_NOINTERFACE;
@@ -114,7 +114,7 @@ static ULONG WINAPI domnotation_AddRef(IXMLDOMNotation *iface)
 
     TRACE("%p, refcount %ld.\n", iface, refcount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return node_tearoff_refcount(&notation->tearoff, notation->node, refcount);
 #else
     return refcount;
@@ -124,7 +124,7 @@ static ULONG WINAPI domnotation_AddRef(IXMLDOMNotation *iface)
 static ULONG WINAPI domnotation_Release(IXMLDOMNotation *iface)
 {
     struct domnotation *notation = impl_from_IXMLDOMNotation(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG reported;
     ULONG refcount = node_tearoff_decrement(&notation->tearoff, notation->node, &notation->refcount, &reported);
 #else
@@ -135,14 +135,14 @@ static ULONG WINAPI domnotation_Release(IXMLDOMNotation *iface)
 
     if (!refcount)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         node_tearoff_cleanup(&notation->tearoff);
 #endif
         domnode_release(notation->node);
         free(notation);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return reported;
 #else
     return refcount;
@@ -384,7 +384,7 @@ static HRESULT WINAPI domnotation_put_dataType(IXMLDOMNotation *iface, BSTR p)
 
 static HRESULT WINAPI domnotation_get_xml(IXMLDOMNotation *iface, BSTR *p)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct domnotation *notation = impl_from_IXMLDOMNotation(iface);
 
     TRACE("%p, %p.\n", iface, p);

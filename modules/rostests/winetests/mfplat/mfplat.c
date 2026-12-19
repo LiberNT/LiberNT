@@ -6531,7 +6531,7 @@ static void test_MFCreateWaveFormatExFromMFMediaType(void)
 
     IMFMediaType_Release(mediatype);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         static const struct
         {
@@ -15948,7 +15948,7 @@ static void test_undefined_queue_id(void)
     ok(hr == S_OK, "Failed to shut down, hr %#lx.\n", hr);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void test_media_type_conversions_libernt(void)
 {
     static const struct
@@ -16270,7 +16270,7 @@ START_TEST(mfplat)
     test_MFCreatePathFromURL();
     test_2dbuffer_copy();
     test_xvp_playback_mode();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_media_type_conversions_libernt();
 #endif
 

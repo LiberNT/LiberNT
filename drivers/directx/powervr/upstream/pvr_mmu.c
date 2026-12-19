@@ -425,7 +425,7 @@ pvr_mmu_backing_page_sync(struct pvr_mmu_backing_page *page, u32 flags)
  */
 struct pvr_page_table_l2_entry_raw {
 	u32 val;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 };
 #else
 } __packed;
@@ -552,7 +552,7 @@ pvr_page_table_l2_entry_raw_clear(struct pvr_page_table_l2_entry_raw *entry)
  */
 struct pvr_page_table_l1_entry_raw {
 	u64 val;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 };
 #else
 } __packed;
@@ -698,7 +698,7 @@ pvr_page_table_l1_entry_raw_clear(struct pvr_page_table_l1_entry_raw *entry)
  */
 struct pvr_page_table_l0_entry_raw {
 	u64 val;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 };
 #else
 } __packed;

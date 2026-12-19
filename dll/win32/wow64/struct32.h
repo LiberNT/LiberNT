@@ -387,7 +387,7 @@ typedef struct
     SID_AND_ATTRIBUTES32 User;
 } TOKEN_USER32;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct
 {
     ULONG   IsolationPrefix;
@@ -441,7 +441,7 @@ typedef struct
     ULONG PrivateUsage;
 } VM_COUNTERS_EX32;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct
 {
     VM_COUNTERS_EX32 CountersEx;
@@ -913,7 +913,7 @@ typedef struct
     ULONG CallbackId;
 } ALPC_CONTEXT_ATTR32, *PALPC_CONTEXT_ATTR32;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 typedef struct
 {
     ULONG Flags;

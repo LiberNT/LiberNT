@@ -50,9 +50,12 @@ if(ARCH STREQUAL "arm" OR ARCH STREQUAL "arm64")
         ${_arm_hal_common_dir}/halarm64.c
         ${_arm_hal_common_dir}/halarm64_acpi_int.c
         ${_arm_hal_common_dir}/halext.c
+        ${_arm_hal_common_dir}/pciroutecache.c
         ${_arm_hal_common_dir}/sysinfo.c
+        ${_arm_hal_common_dir}/timer.c
         ${_arm_hal_common_dir}/devtree.c
         ${_arm_hal_common_dir}/smp.c
+        ${_arm_hal_arch_dir}/firmware.c
         ${_arm_hal_arch_dir}/psci.c
         ${_arm_hal_arch_dir}/start.c
         ${_arm_hal_common_dir}/kernstubs.c
@@ -617,6 +620,7 @@ elseif(ARCH STREQUAL "arm")
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/console.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/context.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/cpu.c
+        ${REACTOS_SOURCE_DIR}/ntos/ke/arm/firmware.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/interrupt.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/irql.c
         ${REACTOS_SOURCE_DIR}/ntos/ke/arm/kiinit.c

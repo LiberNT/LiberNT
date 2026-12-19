@@ -32,7 +32,7 @@ STRINGTABLE
     13 "dysk siecowy zawierający żądaną funckje jest niedostępny"
     14 "funkcja z:"
     15 "wybierz folder zawierający '%s'"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "Pakiet Instalatora LiberNT"
     35 "LiberNT Installer Patch"
     36 "Zainstaluj" //FIXME: add accel

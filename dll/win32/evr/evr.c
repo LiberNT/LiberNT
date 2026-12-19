@@ -20,6 +20,7 @@
 
 #include "wine/debug.h"
 
+#include <assert.h>
 #include <stdio.h>
 
 #include "evr_private.h"
@@ -39,6 +40,23 @@ enum evr_flags
     EVR_PRESENTER_INITED_SERVICES = 0x4,
 };
 
+enum evr_presenter_clock
+{
+    EVR_PRESENTER_CLOCK_STOPPED,
+    EVR_PRESENTER_CLOCK_RUNNING,
+    EVR_PRESENTER_CLOCK_PAUSED,
+};
+
+struct evr_clock
+{
+    IMFClock IMFClock_iface;
+    LONG refcount;
+    CRITICAL_SECTION cs;
+    IReferenceClock *reference;
+    MFCLOCK_STATE state;
+    REFERENCE_TIME start;
+};
+
 struct evr
 {
     struct strmbase_renderer renderer;
@@ -54,7 +72,190 @@ struct evr
     IMFVideoSampleAllocator *allocator;
     IMFMediaType *media_type;
     unsigned int flags;
+
+    const IBaseFilterVtbl *strmbase_filter_vtbl;
+    struct evr_clock *clock;
+    enum evr_presenter_clock presenter_clock;
 };
+
+static struct evr_clock *impl_from_IMFClock(IMFClock *iface)
+{
+    return CONTAINING_RECORD(iface, struct evr_clock, IMFClock_iface);
+}
+
+static HRESULT WINAPI evr_clock_QueryInterface(IMFClock *iface, REFIID riid, void **obj)
+{
+    TRACE("iface %p, riid %s, obj %p.\n", iface, debugstr_guid(riid), obj);
+
+    if (IsEqualIID(riid, &IID_IMFClock) || IsEqualIID(riid, &IID_IUnknown))
+    {
+        *obj = iface;
+        IMFClock_AddRef(iface);
+        return S_OK;
+    }
+
+    /* TODO: IMFTimer, which the Windows clock object also implements. */
+    WARN("Unsupported interface %s.\n", debugstr_guid(riid));
+    *obj = NULL;
+    return E_NOINTERFACE;
+}
+
+static ULONG WINAPI evr_clock_AddRef(IMFClock *iface)
+{
+    struct evr_clock *clock = impl_from_IMFClock(iface);
+    ULONG refcount = InterlockedIncrement(&clock->refcount);
+
+    TRACE("%p, refcount %lu.\n", iface, refcount);
+    return refcount;
+}
+
+static ULONG WINAPI evr_clock_Release(IMFClock *iface)
+{
+    struct evr_clock *clock = impl_from_IMFClock(iface);
+    ULONG refcount = InterlockedDecrement(&clock->refcount);
+
+    TRACE("%p, refcount %lu.\n", iface, refcount);
+
+    if (!refcount)
+    {
+        if (clock->reference)
+            IReferenceClock_Release(clock->reference);
+        DeleteCriticalSection(&clock->cs);
+        free(clock);
+    }
+
+    return refcount;
+}
+
+static HRESULT WINAPI evr_clock_GetClockCharacteristics(IMFClock *iface, DWORD *flags)
+{
+    TRACE("iface %p, flags %p.\n", iface, flags);
+
+    if (!flags)
+        return E_POINTER;
+    *flags = MFCLOCK_CHARACTERISTICS_FLAG_FREQUENCY_10MHZ;
+    return S_OK;
+}
+
+static HRESULT WINAPI evr_clock_GetCorrelatedTime(IMFClock *iface, DWORD reserved, LONGLONG *clock_time,
+        MFTIME *system_time)
+{
+    struct evr_clock *clock = impl_from_IMFClock(iface);
+    REFERENCE_TIME reference_time;
+    HRESULT hr;
+
+    TRACE("iface %p, reserved %#lx, clock_time %p, system_time %p.\n", iface, reserved, clock_time, system_time);
+
+    if (!clock_time || !system_time)
+        return E_POINTER;
+    if (reserved)
+        return MF_E_CLOCK_INVALID_CONTINUITY_KEY;
+
+    EnterCriticalSection(&clock->cs);
+    if (!clock->reference)
+        hr = MF_E_CLOCK_NO_TIME_SOURCE;
+    else if (SUCCEEDED(hr = IReferenceClock_GetTime(clock->reference, &reference_time)))
+    {
+        *system_time = MFGetSystemTime();
+        *clock_time = reference_time - clock->start;
+    }
+    LeaveCriticalSection(&clock->cs);
+
+    return hr;
+}
+
+static HRESULT WINAPI evr_clock_GetContinuityKey(IMFClock *iface, DWORD *key)
+{
+    TRACE("iface %p, key %p.\n", iface, key);
+
+    if (!key)
+        return E_POINTER;
+    *key = 0;
+    return S_OK;
+}
+
+static HRESULT WINAPI evr_clock_GetState(IMFClock *iface, DWORD reserved, MFCLOCK_STATE *state)
+{
+    struct evr_clock *clock = impl_from_IMFClock(iface);
+
+    TRACE("iface %p, reserved %#lx, state %p.\n", iface, reserved, state);
+
+    if (!state)
+        return E_POINTER;
+    if (reserved)
+        return MF_E_CLOCK_INVALID_CONTINUITY_KEY;
+
+    EnterCriticalSection(&clock->cs);
+    *state = clock->state;
+    LeaveCriticalSection(&clock->cs);
+
+    return S_OK;
+}
+
+static HRESULT WINAPI evr_clock_GetProperties(IMFClock *iface, MFCLOCK_PROPERTIES *props)
+{
+    TRACE("iface %p, props %p.\n", iface, props);
+
+    if (!props)
+        return E_POINTER;
+    memset(props, 0, sizeof(*props));
+    props->qwClockFrequency = MFCLOCK_FREQUENCY_HNS;
+    props->dwClockTolerance = MFCLOCK_TOLERANCE_UNKNOWN;
+    props->dwClockJitter = 1;
+    return S_OK;
+}
+
+static const IMFClockVtbl evr_clock_vtbl =
+{
+    evr_clock_QueryInterface,
+    evr_clock_AddRef,
+    evr_clock_Release,
+    evr_clock_GetClockCharacteristics,
+    evr_clock_GetCorrelatedTime,
+    evr_clock_GetContinuityKey,
+    evr_clock_GetState,
+    evr_clock_GetProperties,
+};
+
+static HRESULT evr_clock_create(IReferenceClock *reference, struct evr_clock **out)
+{
+    struct evr_clock *clock;
+
+    assert(reference);
+    if (!(clock = calloc(1, sizeof(*clock))))
+        return E_OUTOFMEMORY;
+
+    clock->IMFClock_iface.lpVtbl = &evr_clock_vtbl;
+    clock->refcount = 1;
+    InitializeCriticalSection(&clock->cs);
+    clock->state = MFCLOCK_STATE_INVALID;
+    IReferenceClock_AddRef((clock->reference = reference));
+    *out = clock;
+    return S_OK;
+}
+
+static void evr_clock_set_state(struct evr_clock *clock, MFCLOCK_STATE state, const REFERENCE_TIME *start)
+{
+    EnterCriticalSection(&clock->cs);
+    clock->state = state;
+    if (start)
+        clock->start = *start;
+    LeaveCriticalSection(&clock->cs);
+}
+
+static void evr_clock_detach(struct evr_clock *clock)
+{
+    IReferenceClock *reference;
+
+    EnterCriticalSection(&clock->cs);
+    reference = clock->reference;
+    clock->reference = NULL;
+    LeaveCriticalSection(&clock->cs);
+
+    if (reference)
+        IReferenceClock_Release(reference);
+    IMFClock_Release(&clock->IMFClock_iface);
+}
 
 static void evr_uninitialize(struct evr *filter)
 {
@@ -164,7 +365,7 @@ static HRESULT evr_get_service(void *unk, REFGUID service, REFIID riid, void **o
     return hr;
 }
 
-static HRESULT evr_init_services(struct evr *filter)
+static HRESULT evr_init_services(struct evr *filter, BOOL set_device_manager)
 {
     IMFTopologyServiceLookupClient *lookup_client;
     HRESULT hr;
@@ -185,7 +386,7 @@ static HRESULT evr_init_services(struct evr *filter)
     if (FAILED(hr)) return hr;
 
     /* Set device manager that presenter should have created. */
-    if (evr_is_mixer_d3d_aware(filter))
+    if (set_device_manager && evr_is_mixer_d3d_aware(filter))
     {
         IUnknown *device_manager;
         IMFGetService *gs;
@@ -259,7 +460,7 @@ static HRESULT evr_test_input_type(struct evr *filter, const AM_MEDIA_TYPE *mt, 
         hr = evr_initialize(filter, NULL, NULL);
 
     if (SUCCEEDED(hr))
-        hr = evr_init_services(filter);
+        hr = evr_init_services(filter, TRUE);
 
     if (SUCCEEDED(hr))
         hr = MFCreateMediaType(&media_type);
@@ -338,6 +539,8 @@ static void evr_destroy(struct strmbase_renderer *iface)
 
     evr_uninitialize(filter);
     evr_set_input_type(filter, NULL);
+    if (filter->clock)
+        evr_clock_detach(filter->clock);
     if (filter->allocator)
         IMFVideoSampleAllocator_Release(filter->allocator);
     strmbase_renderer_cleanup(&filter->renderer);
@@ -496,19 +699,6 @@ static void evr_start_stream(struct strmbase_renderer *iface)
         IMFTransform_ProcessMessage(filter->mixer, MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0);
 }
 
-static void evr_stop_stream(struct strmbase_renderer *iface)
-{
-    struct evr *filter = impl_from_strmbase_renderer(iface);
-
-    if (!filter->mixer) return;
-
-    if (SUCCEEDED(IMFTransform_ProcessMessage(filter->mixer, MFT_MESSAGE_NOTIFY_END_OF_STREAM, 0)))
-    {
-        if (SUCCEEDED(IMFVideoPresenter_ProcessMessage(filter->presenter, MFVP_MESSAGE_ENDSTREAMING, 0)))
-            IMFTransform_ProcessMessage(filter->mixer, MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
-    }
-}
-
 static const struct strmbase_renderer_ops renderer_ops =
 {
     .renderer_query_accept = evr_query_accept,
@@ -519,7 +709,6 @@ static const struct strmbase_renderer_ops renderer_ops =
     .renderer_destroy = evr_destroy,
     .renderer_init_stream = evr_init_stream,
     .renderer_start_stream = evr_start_stream,
-    .renderer_stop_stream = evr_stop_stream,
 };
 
 static struct evr *impl_from_IEVRFilterConfig(IEVRFilterConfig *iface)
@@ -636,25 +825,42 @@ static ULONG WINAPI filter_get_service_Release(IMFGetService *iface)
 static HRESULT WINAPI filter_get_service_GetService(IMFGetService *iface, REFGUID service, REFIID riid, void **obj)
 {
     struct evr *filter = impl_from_IMFGetService(iface);
-    HRESULT hr = E_NOINTERFACE;
+    IUnknown *target = NULL;
     IMFGetService *gs = NULL;
+    HRESULT hr = S_OK;
 
     TRACE("iface %p, service %s, riid %s, obj %p.\n", iface, debugstr_guid(service), debugstr_guid(riid), obj);
 
     EnterCriticalSection(&filter->renderer.filter.filter_cs);
 
-    if (IsEqualGUID(service, &MR_VIDEO_RENDER_SERVICE))
-    {
-        if (!filter->presenter)
-            hr = evr_initialize(filter, NULL, NULL);
+    if (!filter->presenter)
+        hr = evr_initialize(filter, NULL, NULL);
 
-        if (filter->presenter)
-            hr = IMFVideoPresenter_QueryInterface(filter->presenter, &IID_IMFGetService, (void **)&gs);
-    }
-    else
+    if (SUCCEEDED(hr))
     {
-        FIXME("Unsupported service %s.\n", debugstr_guid(service));
+        if (IsEqualGUID(service, &MR_VIDEO_RENDER_SERVICE))
+        {
+            hr = IUnknown_QueryInterface(filter->renderer.filter.outer_unk, riid, obj);
+            if (FAILED(hr))
+                target = (IUnknown *)filter->presenter;
+        }
+        else if (IsEqualGUID(service, &MR_VIDEO_ACCELERATION_SERVICE))
+        {
+            target = (IUnknown *)filter->presenter;
+        }
+        else if (IsEqualGUID(service, &MR_VIDEO_MIXER_SERVICE))
+        {
+            target = (IUnknown *)filter->mixer;
+        }
+        else
+        {
+            WARN("Unsupported service %s.\n", debugstr_guid(service));
+            hr = MF_E_UNSUPPORTED_SERVICE;
+        }
     }
+
+    if (target)
+        hr = IUnknown_QueryInterface(target, &IID_IMFGetService, (void **)&gs);
 
     LeaveCriticalSection(&filter->renderer.filter.filter_cs);
 
@@ -804,6 +1010,13 @@ static HRESULT WINAPI filter_service_lookup_LookupService(IMFTopologyServiceLook
             *objects = &filter->IMediaEventSink_iface;
             IUnknown_AddRef((IUnknown *)*objects);
         }
+        else if (IsEqualIID(riid, &IID_IMFClock) || IsEqualIID(riid, &IID_IMFTimer))
+        {
+            if (filter->clock)
+                hr = IMFClock_QueryInterface(&filter->clock->IMFClock_iface, riid, objects);
+            else
+                hr = E_NOINTERFACE;
+        }
     }
     else if (IsEqualGUID(service, &MR_VIDEO_MIXER_SERVICE))
     {
@@ -828,6 +1041,227 @@ static const IMFTopologyServiceLookupVtbl filter_service_lookup_vtbl =
     filter_service_lookup_LookupService,
 };
 
+static struct evr *impl_from_IBaseFilter(IBaseFilter *iface)
+{
+    return CONTAINING_RECORD(iface, struct evr, renderer.filter.IBaseFilter_iface);
+}
+
+static HRESULT WINAPI evr_filter_QueryInterface(IBaseFilter *iface, REFIID riid, void **out)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->QueryInterface(iface, riid, out);
+}
+
+static ULONG WINAPI evr_filter_AddRef(IBaseFilter *iface)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->AddRef(iface);
+}
+
+static ULONG WINAPI evr_filter_Release(IBaseFilter *iface)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->Release(iface);
+}
+
+static HRESULT WINAPI evr_filter_GetClassID(IBaseFilter *iface, CLSID *clsid)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->GetClassID(iface, clsid);
+}
+
+static REFERENCE_TIME evr_reference_time(struct evr *filter)
+{
+    REFERENCE_TIME now = 0;
+
+    if (filter->renderer.filter.clock && FAILED(IReferenceClock_GetTime(filter->renderer.filter.clock, &now)))
+        now = 0;
+    return now;
+}
+
+static IMFClockStateSink *evr_presenter_clock_sink(struct evr *filter)
+{
+    IMFClockStateSink *sink;
+
+    if (!filter->presenter || FAILED(IMFVideoPresenter_QueryInterface(filter->presenter, &IID_IMFClockStateSink,
+            (void **)&sink)))
+        return NULL;
+    return sink;
+}
+
+static HRESULT WINAPI evr_filter_Stop(IBaseFilter *iface)
+{
+    struct evr *filter = impl_from_IBaseFilter(iface);
+    IMFClockStateSink *sink;
+    HRESULT hr, sink_hr = S_OK;
+
+    TRACE("filter %p.\n", filter);
+
+    EnterCriticalSection(&filter->renderer.filter.filter_cs);
+
+    if (SUCCEEDED(hr = filter->strmbase_filter_vtbl->Stop(iface)) && filter->renderer.sink.pin.peer)
+    {
+        if (filter->presenter_clock != EVR_PRESENTER_CLOCK_STOPPED && (sink = evr_presenter_clock_sink(filter)))
+        {
+            sink_hr = IMFClockStateSink_OnClockStop(sink, evr_reference_time(filter));
+            IMFClockStateSink_Release(sink);
+        }
+        if (SUCCEEDED(sink_hr) && filter->mixer)
+            sink_hr = IMFTransform_ProcessMessage(filter->mixer, MFT_MESSAGE_NOTIFY_END_STREAMING, 0);
+        if (SUCCEEDED(sink_hr) && filter->presenter)
+            sink_hr = IMFVideoPresenter_ProcessMessage(filter->presenter, MFVP_MESSAGE_ENDSTREAMING, 0);
+        filter->presenter_clock = EVR_PRESENTER_CLOCK_STOPPED;
+        if (filter->clock)
+            evr_clock_set_state(filter->clock, MFCLOCK_STATE_STOPPED, NULL);
+    }
+
+    LeaveCriticalSection(&filter->renderer.filter.filter_cs);
+
+    return FAILED(sink_hr) ? sink_hr : hr;
+}
+
+static HRESULT WINAPI evr_filter_Pause(IBaseFilter *iface)
+{
+    struct evr *filter = impl_from_IBaseFilter(iface);
+    IMFClockStateSink *sink;
+    HRESULT hr, sink_hr = S_OK;
+
+    TRACE("filter %p.\n", filter);
+
+    EnterCriticalSection(&filter->renderer.filter.filter_cs);
+
+    if (SUCCEEDED(hr = filter->strmbase_filter_vtbl->Pause(iface)) && filter->renderer.sink.pin.peer)
+    {
+        if (filter->presenter_clock == EVR_PRESENTER_CLOCK_RUNNING && (sink = evr_presenter_clock_sink(filter)))
+        {
+            if (SUCCEEDED(sink_hr = IMFClockStateSink_OnClockPause(sink, evr_reference_time(filter))))
+                filter->presenter_clock = EVR_PRESENTER_CLOCK_PAUSED;
+            IMFClockStateSink_Release(sink);
+        }
+        if (filter->clock)
+            evr_clock_set_state(filter->clock, MFCLOCK_STATE_PAUSED, NULL);
+    }
+
+    LeaveCriticalSection(&filter->renderer.filter.filter_cs);
+
+    return FAILED(sink_hr) ? sink_hr : hr;
+}
+
+static HRESULT WINAPI evr_filter_Run(IBaseFilter *iface, REFERENCE_TIME start)
+{
+    struct evr *filter = impl_from_IBaseFilter(iface);
+    IMFClockStateSink *sink;
+    REFERENCE_TIME now;
+    HRESULT hr, sink_hr = S_OK;
+
+    TRACE("filter %p, start %s.\n", filter, debugstr_time(start));
+
+    EnterCriticalSection(&filter->renderer.filter.filter_cs);
+
+    if (SUCCEEDED(hr = filter->strmbase_filter_vtbl->Run(iface, start)) && filter->renderer.sink.pin.peer)
+    {
+        if (filter->clock)
+            evr_clock_set_state(filter->clock, MFCLOCK_STATE_RUNNING, &start);
+        now = evr_reference_time(filter);
+        if ((sink = evr_presenter_clock_sink(filter)))
+        {
+            if (filter->presenter_clock == EVR_PRESENTER_CLOCK_PAUSED && now)
+                sink_hr = IMFClockStateSink_OnClockRestart(sink, now);
+            else
+                /* FIXME: Windows passes the system time its clock correlation gives for the start time. */
+                sink_hr = IMFClockStateSink_OnClockStart(sink, MFGetSystemTime(), now);
+            IMFClockStateSink_Release(sink);
+        }
+        if (SUCCEEDED(sink_hr))
+            filter->presenter_clock = EVR_PRESENTER_CLOCK_RUNNING;
+    }
+
+    LeaveCriticalSection(&filter->renderer.filter.filter_cs);
+
+    return FAILED(sink_hr) ? sink_hr : hr;
+}
+
+static HRESULT WINAPI evr_filter_GetState(IBaseFilter *iface, DWORD timeout, FILTER_STATE *state)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->GetState(iface, timeout, state);
+}
+
+static HRESULT WINAPI evr_filter_SetSyncSource(IBaseFilter *iface, IReferenceClock *reference)
+{
+    struct evr *filter = impl_from_IBaseFilter(iface);
+    struct evr_clock *clock = NULL;
+    HRESULT hr;
+
+    TRACE("filter %p, reference %p.\n", filter, reference);
+
+    EnterCriticalSection(&filter->renderer.filter.filter_cs);
+
+    if (SUCCEEDED(hr = filter->strmbase_filter_vtbl->SetSyncSource(iface, reference)))
+    {
+        if (filter->clock)
+        {
+            evr_clock_detach(filter->clock);
+            filter->clock = NULL;
+        }
+        if (reference && SUCCEEDED(hr = evr_clock_create(reference, &clock)))
+            filter->clock = clock;
+        if (SUCCEEDED(hr) && filter->renderer.sink.pin.peer && filter->presenter)
+        {
+            evr_release_services(filter);
+            hr = evr_init_services(filter, FALSE);
+        }
+    }
+
+    LeaveCriticalSection(&filter->renderer.filter.filter_cs);
+
+    return hr;
+}
+
+static HRESULT WINAPI evr_filter_GetSyncSource(IBaseFilter *iface, IReferenceClock **reference)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->GetSyncSource(iface, reference);
+}
+
+static HRESULT WINAPI evr_filter_EnumPins(IBaseFilter *iface, IEnumPins **pins)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->EnumPins(iface, pins);
+}
+
+static HRESULT WINAPI evr_filter_FindPin(IBaseFilter *iface, const WCHAR *id, IPin **pin)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->FindPin(iface, id, pin);
+}
+
+static HRESULT WINAPI evr_filter_QueryFilterInfo(IBaseFilter *iface, FILTER_INFO *info)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->QueryFilterInfo(iface, info);
+}
+
+static HRESULT WINAPI evr_filter_JoinFilterGraph(IBaseFilter *iface, IFilterGraph *graph, const WCHAR *name)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->JoinFilterGraph(iface, graph, name);
+}
+
+static HRESULT WINAPI evr_filter_QueryVendorInfo(IBaseFilter *iface, WCHAR **info)
+{
+    return impl_from_IBaseFilter(iface)->strmbase_filter_vtbl->QueryVendorInfo(iface, info);
+}
+
+static const IBaseFilterVtbl evr_filter_vtbl =
+{
+    evr_filter_QueryInterface,
+    evr_filter_AddRef,
+    evr_filter_Release,
+    evr_filter_GetClassID,
+    evr_filter_Stop,
+    evr_filter_Pause,
+    evr_filter_Run,
+    evr_filter_GetState,
+    evr_filter_SetSyncSource,
+    evr_filter_GetSyncSource,
+    evr_filter_EnumPins,
+    evr_filter_FindPin,
+    evr_filter_QueryFilterInfo,
+    evr_filter_JoinFilterGraph,
+    evr_filter_QueryVendorInfo,
+};
+
 HRESULT evr_filter_create(IUnknown *outer, void **out)
 {
     struct evr *object;
@@ -837,6 +1271,8 @@ HRESULT evr_filter_create(IUnknown *outer, void **out)
 
     strmbase_renderer_init(&object->renderer, outer,
             &CLSID_EnhancedVideoRenderer, L"EVR Input0", &renderer_ops);
+    object->strmbase_filter_vtbl = object->renderer.filter.IBaseFilter_iface.lpVtbl;
+    object->renderer.filter.IBaseFilter_iface.lpVtbl = &evr_filter_vtbl;
     object->IEVRFilterConfig_iface.lpVtbl = &filter_config_vtbl;
     object->IAMFilterMiscFlags_iface.lpVtbl = &filter_misc_flags_vtbl;
     object->IMFGetService_iface.lpVtbl = &filter_get_service_vtbl;

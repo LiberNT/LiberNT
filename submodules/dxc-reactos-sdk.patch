@@ -560,7 +560,7 @@ index d4cdc69c..02cd58b5 100644
 +               dxc_mingw_byte(s + 26), dxc_mingw_byte(s + 28), dxc_mingw_byte(s + 30),
 +               dxc_mingw_byte(s + 32), dxc_mingw_byte(s + 34)}};
 +}
-+#ifdef __REACTOS__
++#ifdef __LIBERNT__
 +#define CROSS_PLATFORM_UUIDOF(interface, spec)                                 \
 +  struct __declspec(uuid(spec)) interface;                                     \
 +  extern "C++" {                                                               \
@@ -615,7 +615,7 @@ index 815010d5..349503dd 100644
  /* Note that <inttypes.h> includes <stdint.h>, if this is a C99 system. */
  #include <sys/types.h>
  
-+#if defined(__REACTOS__) && !defined(_SSIZE_T_DEFINED)
++#if defined(__LIBERNT__) && !defined(_SSIZE_T_DEFINED)
 +#define _SSIZE_T_DEFINED
 +#if defined(_WIN64)
 +typedef signed __int64 ssize_t;
@@ -636,7 +636,7 @@ index 595468a6..26cd64ca 100644
  #endif
  
 -#if defined(_MSC_VER)
-+#if defined(_MSC_VER) || defined(__REACTOS__)
++#if defined(_MSC_VER) || defined(__LIBERNT__)
  #include <io.h>
  #ifndef STDIN_FILENO
  # define STDIN_FILENO 0
@@ -678,7 +678,7 @@ index 4ff1ea73..7c589fb2 100644
  #include <d3dcommon.h>
  #include <d3d11.h>
  #include <d3d12.h>
-+#if defined(__REACTOS__) && !defined(D3DX12_NO_STATE_OBJECT_HELPERS)
++#if defined(__LIBERNT__) && !defined(D3DX12_NO_STATE_OBJECT_HELPERS)
 +#define D3DX12_NO_STATE_OBJECT_HELPERS
 +#endif
  #include "dxc/Support/d3dx12.h"

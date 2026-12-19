@@ -31,7 +31,7 @@
 #define TMT_ENUM 200
 #define TMT_STOCKIMAGEFILE 3007
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Every name in these tables is ASCII */
 static int msstyles_ascii_compare(LPCWSTR first, LPCWSTR second)
 {
@@ -225,7 +225,7 @@ static const MSSTYLES_PROPERTY_MAP mapProperty[] = {
     {L"OFFSET", TMT_POSITION, TMT_OFFSET},
     {L"OFFSETTYPE", TMT_ENUM, TMT_OFFSETTYPE},
     {L"OPACITY", TMT_INT, TMT_OPACITY},
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {L"PADDEDBORDERWIDTH", TMT_SIZE, TMT_PADDEDBORDERWIDTH},
 #endif
     {L"POSITION", TMT_POSITION, TMT_POSITION},
@@ -1481,7 +1481,7 @@ static const MSSTYLES_CLASS_NAME mapClass[] = {
     {classWindow, L"WINDOW"}
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL MSSTYLES_LookupPartStateNames(LPCWSTR pszClass, int iPartId, int iStateId, LPCWSTR *ppszPart, LPCWSTR *ppszState)
 {
     unsigned int i;
@@ -1586,7 +1586,7 @@ BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszStat
 static int __cdecl msstyles_property_map_compare(const void *a, const void *b)
 {
     const MSSTYLES_PROPERTY_MAP *a_prop = a, *b_prop = b;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return msstyles_ascii_compare(a_prop->szPropertyName, b_prop->szPropertyName);
 #else
     INT size = ARRAY_SIZE(a_prop->szPropertyName);
@@ -1624,7 +1624,7 @@ BOOL MSSTYLES_LookupProperty(LPCWSTR pszPropertyName, int *dwPrimitive, int *dwI
     return TRUE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 LPCWSTR MSSTYLES_LookupPropertyName(int *dwPrimitive, int dwId)
 {
     SIZE_T i;

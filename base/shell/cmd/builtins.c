@@ -34,7 +34,7 @@
 #include <strsafe.h>
 #include "winternl.h"
 #include "winioctl.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "ddk/ntifs.h"
 #endif
 #include "wine/debug.h"
@@ -50,7 +50,7 @@ const WCHAR inbuilt[][10] = {
         L"CHDIR",
         L"CLS",
         L"COPY",
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         L"BREAK",
 #else
         L"",
@@ -280,7 +280,7 @@ RETURN_CODE WCMD_clear_screen(void)
       FillConsoleOutputAttribute(hStdOut, consoleInfo.wAttributes, screenSize, topLeft, &written);
       SetConsoleCursorPosition(hStdOut, topLeft);
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   else
       WCMD_output_asis(L"\f");
 #endif
@@ -766,7 +766,7 @@ RETURN_CODE WCMD_copy(WCHAR * args)
             }
           }
         } else {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           if (towupper(*thisparam) != 'L') {
             WCMD_output_asis(WCMD_LoadMessage(WCMD_SYNTAXERR));
             return_code = ERROR_INVALID_FUNCTION;
@@ -1263,7 +1263,7 @@ static BOOL create_full_path(WCHAR* path)
         /* Truncate path, create intermediate directory, and restore path */
         *p = 0;
         rv = CreateDirectoryW(path, NULL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!rv && GetLastError() != ERROR_ALREADY_EXISTS)
         {
             DWORD attributes = GetFileAttributesW(path);
@@ -1819,7 +1819,7 @@ RETURN_CODE WCMD_pushd(const WCHAR *args)
       return errorlevel = ERROR_INVALID_FUNCTION;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
       BOOL quoted = FALSE;
       const WCHAR *pos;
@@ -2074,7 +2074,7 @@ RETURN_CODE WCMD_remove_dir(WCHAR *args)
           if (!ok) return ERROR_INVALID_FUNCTION;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (GetFileAttributesW(thisArg) == INVALID_FILE_ATTRIBUTES)
         {
             RETURN_CODE return_code = GetLastError();
@@ -2240,7 +2240,7 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
   struct env_stack *env_copy;
   WCHAR cwd[MAX_PATH];
   BOOL newdelay;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   BOOL newext;
 #endif
   int argno = 0;
@@ -2250,7 +2250,7 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
   if (!WCMD_is_in_context(NULL))
       return NO_ERROR;
   newdelay = delayedsubst;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   newext = extensions;
 #endif
   while (argN)
@@ -2261,7 +2261,7 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
           newdelay = TRUE;
       else if (!wcsicmp(thisArg, L"DISABLEDELAYEDEXPANSION"))
           newdelay = FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       /* TODO: only the dynamic variables follow the extensions setting */
       else if (!wcsicmp(thisArg, L"ENABLEEXTENSIONS"))
           newext = TRUE;
@@ -2287,7 +2287,7 @@ RETURN_CODE WCMD_setlocal(WCHAR *args)
     env_copy->next = saved_environment;
     env_copy->delayedsubst = delayedsubst;
     delayedsubst = newdelay;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     env_copy->extensions = extensions;
     extensions = newext;
 #endif
@@ -2350,7 +2350,7 @@ RETURN_CODE WCMD_endlocal(void)
   env = temp->strings;
   len = 0;
   delayedsubst = temp->delayedsubst;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   extensions = temp->extensions;
 #endif
   WINE_TRACE("Delayed expansion now %d\n", delayedsubst);
@@ -2429,7 +2429,7 @@ RETURN_CODE WCMD_setshow_default(const WCHAR *args)
       pos--;
     *pos = 0x00;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!*string) {
       lstrcatW(cwd, L"\r\n");
       WCMD_output_asis (cwd);
@@ -2507,7 +2507,7 @@ RETURN_CODE WCMD_setshow_default(const WCHAR *args)
  * FIXME: Can't change date yet
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void enable_system_time_privilege(void)
 {
     TOKEN_PRIVILEGES privileges = { 1 };
@@ -3418,7 +3418,7 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
           p++;
           if (last) *last = L'\0';
         }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         while (*p == L' ' || *p == L'\t') p++;
 #endif
         WCMD_output_asis(p);
@@ -3486,7 +3486,7 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
     p = wcschr (s, '=');
     if (p == NULL) {
       WCHAR *env;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       WCHAR *end, *cut = NULL;
 
       /* The name prefix ends at its last space when only tabs follow that space */
@@ -3502,7 +3502,7 @@ RETURN_CODE WCMD_setshow_env(WCHAR *s)
 
       env = GetEnvironmentStringsW();
       if (WCMD_setshow_sortenv( env, s ) == 0) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* The message names the filter as it was typed */
         if (cut) *cut = L' ';
 #endif
@@ -3590,7 +3590,7 @@ RETURN_CODE WCMD_setshow_prompt(void)
  * FIXME: Can't change time yet
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL parse_time(const WCHAR *text, SYSTEMTIME *st)
 {
     WCHAR separator[8], decimal[8];
@@ -3705,7 +3705,7 @@ RETURN_CODE WCMD_setshow_time(void)
     if (!*param1)
     {
         GetLocalTime(&st);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (wcsstr(quals, L"/T"))
         {
             if (format_short_time(&st, curtime, ARRAY_SIZE(curtime)))
@@ -3715,7 +3715,7 @@ RETURN_CODE WCMD_setshow_time(void)
             return errorlevel = NO_ERROR;
         }
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (WCMD_format_time(curtime, ARRAY_SIZE(curtime)))
 #else
         if (GetTimeFormatW(LOCALE_USER_DEFAULT, 0, &st, NULL, curtime, ARRAY_SIZE(curtime)))
@@ -3726,7 +3726,7 @@ RETURN_CODE WCMD_setshow_time(void)
             {
                 WCMD_output(WCMD_LoadMessage(WCMD_NEWTIME));
                 WCMD_output_flush();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (WCMD_fgets(buffer, ARRAY_SIZE(buffer), GetStdHandle(STD_INPUT_HANDLE)) &&
                     *WCMD_skip_leading_spaces(buffer))
                     return_code = set_time(buffer);
@@ -3740,7 +3740,7 @@ RETURN_CODE WCMD_setshow_time(void)
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return_code = set_time(args);
 #else
         return_code = ERROR_INVALID_FUNCTION;
@@ -3792,7 +3792,7 @@ RETURN_CODE WCMD_start(WCHAR *args)
     RETURN_CODE return_code = NO_ERROR;
     int argno;
     int have_title;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL wait = FALSE;
 #endif
     WCHAR file[MAX_PATH];
@@ -3845,7 +3845,7 @@ RETURN_CODE WCMD_start(WCHAR *args)
      * - need to access start.exe's child to get its running state
      *   (not start.exe itself)
      */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     have_title = FALSE;
     for (argno = 0; ; argno++) {
         WCHAR *thisArg, *argN = NULL;
@@ -3917,7 +3917,7 @@ RETURN_CODE WCMD_start(WCHAR *args)
         DWORD exit_code;
         WaitForSingleObject( pi.hProcess, INFINITE );
         GetExitCodeProcess( pi.hProcess, &exit_code );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* Without /WAIT start.exe exits with its own status, not the program's */
         if (wait)
             errorlevel = (exit_code == STILL_ACTIVE) ? NO_ERROR : exit_code;
@@ -3956,7 +3956,7 @@ RETURN_CODE WCMD_title(const WCHAR *args)
  * Copy a file to standard output.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL WCMD_type_copy(HANDLE in, HANDLE out, BOOL ascii)
 {
     WCHAR text[MAXSTRING / sizeof(WCHAR)];
@@ -4102,7 +4102,7 @@ RETURN_CODE WCMD_type(WCHAR *args)
             WCMD_output_stderr(L"\n%1\n\n\n", srcpath);
           }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           WCMD_type_copy(hIn, hOut, is_ascii_out || GetConsoleMode(hIn, &console_mode));
 #else
           WCMD_copy_loop(hIn, hOut, is_ascii_out || GetConsoleMode(hIn, &console_mode));
@@ -4146,7 +4146,7 @@ RETURN_CODE WCMD_type(WCHAR *args)
             WCMD_output_stderr(L"\n%1\n\n\n", thisArg);
           }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           WCMD_type_copy(hIn, hOut, is_ascii_out || GetConsoleMode(hIn, &console_mode));
 #else
           WCMD_copy_loop(hIn, hOut, is_ascii_out || GetConsoleMode(hIn, &console_mode));
@@ -4214,7 +4214,7 @@ RETURN_CODE WCMD_more(WCHAR *args)
     int argno = 0;
     WCHAR *argN;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!GetStdHandle(STD_INPUT_HANDLE) || GetStdHandle(STD_INPUT_HANDLE) == INVALID_HANDLE_VALUE)
         return errorlevel = NO_ERROR;
 
@@ -4318,7 +4318,7 @@ BOOL WCMD_print_volume_information(const WCHAR *path)
 
     if (!GetVolumeInformationW(path, label, ARRAY_SIZE(label), &serial, NULL, NULL, NULL, 0))
         return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCMD_output_asis(L" ");
 #endif
     if (label[0])
@@ -4326,7 +4326,7 @@ BOOL WCMD_print_volume_information(const WCHAR *path)
     else
         WCMD_output(WCMD_LoadMessage(WCMD_VOLUMENOLABEL), path[0]);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCMD_output_asis(L" ");
 #endif
     WCMD_output(WCMD_LoadMessage(WCMD_VOLUMESERIALNO), HIWORD(serial), LOWORD(serial));
@@ -4510,13 +4510,13 @@ RETURN_CODE WCMD_assoc(const WCHAR *args, BOOL assoc)
       if (newValue == NULL) {
         WCHAR *space;
         WCHAR subkey[MAXSTRING];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         WCHAR name[MAXSTRING];
 #endif
 
         /* Query terminates the parameter at the first space */
         lstrcpyW(keyValue, args);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         /* FIXME: Windows also drops the quotes from the name; they are kept */
         space = wcsrchr(keyValue, ' ');
 #else
@@ -4526,7 +4526,7 @@ RETURN_CODE WCMD_assoc(const WCHAR *args, BOOL assoc)
 
         /* Set up key name */
         lstrcpyW(subkey, keyValue);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         lstrcpyW(name, keyValue);
 #endif
         if (!assoc) lstrcatW(subkey, L"\\Shell\\Open\\Command");
@@ -4534,7 +4534,7 @@ RETURN_CODE WCMD_assoc(const WCHAR *args, BOOL assoc)
         valueLen = sizeof(keyValue);
         if (RegOpenKeyExW(key, subkey, 0, accessOptions, &readKey) == ERROR_SUCCESS &&
             RegQueryValueExW(readKey, NULL, NULL, NULL, (LPBYTE)keyValue, &valueLen) == ERROR_SUCCESS) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           WCMD_output_asis(name);
 #else
           WCMD_output_asis(args);

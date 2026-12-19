@@ -9,6 +9,7 @@
 #include "private.h"
 #include "roapi.h"
 #include "wine/debug.h"
+#include "wine/list.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(model);
 
@@ -16,8 +17,22 @@ struct core_application
 {
     IActivationFactory IActivationFactory_iface;
     ICoreApplication ICoreApplication_iface;
+    ICoreApplicationUnhandledError ICoreApplicationUnhandledError_iface;
+    ICoreApplicationPrivate ICoreApplicationPrivate_iface;
     LONG ref;
 };
+
+struct error_handler
+{
+    struct list entry;
+    unhandled_error_handler *handler;
+};
+
+const GUID IID_ICoreApplicationPrivate = {0x17b0e613, 0x942a, 0x422d, {0x90, 0x4c, 0xf9, 0x0d, 0xc7, 0x1a, 0x7d, 0xae}};
+
+static SRWLOCK handlers_lock = SRWLOCK_INIT;
+static struct list unhandled_handlers = LIST_INIT(unhandled_handlers);
+static struct list final_handlers = LIST_INIT(final_handlers);
 
 static INIT_ONCE properties_once = INIT_ONCE_STATIC_INIT;
 static IPropertySet *properties;
@@ -37,6 +52,10 @@ static HRESULT WINAPI factory_QueryInterface(IActivationFactory *iface, REFIID i
         *out = &impl->IActivationFactory_iface;
     else if (IsEqualGUID(iid, &IID_ICoreApplication))
         *out = &impl->ICoreApplication_iface;
+    else if (IsEqualGUID(iid, &IID_ICoreApplicationUnhandledError))
+        *out = &impl->ICoreApplicationUnhandledError_iface;
+    else if (IsEqualGUID(iid, &IID_ICoreApplicationPrivate))
+        *out = &impl->ICoreApplicationPrivate_iface;
     else
         return E_NOINTERFACE;
     IUnknown_AddRef((IUnknown *)*out);
@@ -203,5 +222,187 @@ static const ICoreApplicationVtbl core_vtbl =
     core_GetCurrentView, core_Run, core_RunWithActivationFactories
 };
 
-static struct core_application core_application = {{&factory_vtbl}, {&core_vtbl}, 1};
+/* TODO: no handler is called, RoReportUnhandledError does not reach this module */
+static HRESULT add_error_handler(struct list *handlers, unhandled_error_handler *handler, EventRegistrationToken *token)
+{
+    struct error_handler *entry;
+
+    if (!token) return E_POINTER;
+    token->value = 0;
+    if (!handler) return E_INVALIDARG;
+    if (!(entry = malloc(sizeof(*entry)))) return E_OUTOFMEMORY;
+
+    entry->handler = handler;
+    __FIEventHandler_1_Windows__CApplicationModel__CCore__CUnhandledErrorDetectedEventArgs_AddRef(handler);
+    AcquireSRWLockExclusive(&handlers_lock);
+    list_add_tail(handlers, &entry->entry);
+    ReleaseSRWLockExclusive(&handlers_lock);
+    token->value = (ULONG_PTR)entry;
+    return S_OK;
+}
+
+static HRESULT remove_error_handler(struct list *handlers, EventRegistrationToken token)
+{
+    struct error_handler *entry, *found = NULL;
+
+    AcquireSRWLockExclusive(&handlers_lock);
+    LIST_FOR_EACH_ENTRY(entry, handlers, struct error_handler, entry)
+    {
+        if ((ULONG_PTR)entry != token.value) continue;
+        list_remove(&entry->entry);
+        found = entry;
+        break;
+    }
+    ReleaseSRWLockExclusive(&handlers_lock);
+
+    if (found)
+    {
+        __FIEventHandler_1_Windows__CApplicationModel__CCore__CUnhandledErrorDetectedEventArgs_Release(found->handler);
+        free(found);
+    }
+    return S_OK;
+}
+
+DEFINE_IINSPECTABLE_(core_error, ICoreApplicationUnhandledError, struct core_application,
+                     impl_from_core_error, ICoreApplicationUnhandledError_iface, &impl->IActivationFactory_iface)
+
+static HRESULT WINAPI core_error_add_UnhandledErrorDetected(ICoreApplicationUnhandledError *iface,
+                                                            unhandled_error_handler *handler, EventRegistrationToken *token)
+{
+    TRACE("iface %p, handler %p, token %p.\n", iface, handler, token);
+    return add_error_handler(&unhandled_handlers, handler, token);
+}
+
+static HRESULT WINAPI core_error_remove_UnhandledErrorDetected(ICoreApplicationUnhandledError *iface, EventRegistrationToken token)
+{
+    TRACE("iface %p.\n", iface);
+    return remove_error_handler(&unhandled_handlers, token);
+}
+
+static const ICoreApplicationUnhandledErrorVtbl core_error_vtbl =
+{
+    core_error_QueryInterface, core_error_AddRef, core_error_Release,
+    core_error_GetIids, core_error_GetRuntimeClassName, core_error_GetTrustLevel,
+    core_error_add_UnhandledErrorDetected, core_error_remove_UnhandledErrorDetected
+};
+
+DEFINE_IINSPECTABLE_(core_private, ICoreApplicationPrivate, struct core_application,
+                     impl_from_core_private, ICoreApplicationPrivate_iface, &impl->IActivationFactory_iface)
+
+/* TODO: everything but the event and the main window state needs CoreApplicationView */
+static HRESULT WINAPI core_private_get_Context(ICoreApplicationPrivate *iface, IPropertySet **value)
+{
+    if (!value) return E_POINTER;
+    memset(value, 0, sizeof(*value));
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI core_private_get_PrivateProperties(ICoreApplicationPrivate *iface, IPropertySet **value)
+{
+    if (!value) return E_POINTER;
+    memset(value, 0, sizeof(*value));
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI core_private_GetWindowFromThreadId(ICoreApplicationPrivate *iface, UINT32 thread, void **window)
+{
+    if (!window) return E_POINTER;
+    memset(window, 0, sizeof(*window));
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI core_private_GetViewFromThreadId(ICoreApplicationPrivate *iface, UINT32 thread, void **view)
+{
+    if (!view) return E_POINTER;
+    memset(view, 0, sizeof(*view));
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI core_private_GetAppDisplayName(ICoreApplicationPrivate *iface, HSTRING *name)
+{
+    if (!name) return E_POINTER;
+    memset(name, 0, sizeof(*name));
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI core_private_add_FinalUnhandledErrorDetected(ICoreApplicationPrivate *iface,
+                                                                   unhandled_error_handler *handler, EventRegistrationToken *token)
+{
+    TRACE("iface %p, handler %p, token %p.\n", iface, handler, token);
+    return add_error_handler(&final_handlers, handler, token);
+}
+
+static HRESULT WINAPI core_private_remove_FinalUnhandledErrorDetected(ICoreApplicationPrivate *iface, EventRegistrationToken token)
+{
+    TRACE("iface %p.\n", iface);
+    return remove_error_handler(&final_handlers, token);
+}
+
+static HRESULT WINAPI core_private_GetDispatcherFromHwnd(ICoreApplicationPrivate *iface, UINT32 window, void **dispatcher)
+{
+    if (!dispatcher) return E_POINTER;
+    memset(dispatcher, 0, sizeof(*dispatcher));
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI core_private_IsMainWindowCreated(ICoreApplicationPrivate *iface, BOOLEAN *created)
+{
+    if (!created) return E_POINTER;
+    *created = FALSE;
+    return S_OK;
+}
+
+static HRESULT WINAPI core_private_GetComponentSiteFromSiteId(ICoreApplicationPrivate *iface, GUID id, IInspectable **site)
+{
+    if (!site) return E_POINTER;
+    memset(site, 0, sizeof(*site));
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI core_private_GetCurrentView(ICoreApplicationPrivate *iface, UINT32 options, ICoreApplicationView **view)
+{
+    if (!view) return E_POINTER;
+    memset(view, 0, sizeof(*view));
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI core_private_GetHwndFromViewOnASTA(ICoreApplicationPrivate *iface, ICoreApplicationView *view, UINT32 *window)
+{
+    if (!window) return E_POINTER;
+    memset(window, 0, sizeof(*window));
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI core_private_GetComponentSiteByViewInstanceId(ICoreApplicationPrivate *iface, UINT32 id, IInspectable **site)
+{
+    if (!site) return E_POINTER;
+    memset(site, 0, sizeof(*site));
+    FIXME("iface %p stub!\n", iface);
+    return E_NOTIMPL;
+}
+
+static const ICoreApplicationPrivateVtbl core_private_vtbl =
+{
+    core_private_QueryInterface, core_private_AddRef, core_private_Release,
+    core_private_GetIids, core_private_GetRuntimeClassName, core_private_GetTrustLevel,
+    core_private_get_Context, core_private_get_PrivateProperties, core_private_GetWindowFromThreadId,
+    core_private_GetViewFromThreadId, core_private_GetAppDisplayName,
+    core_private_add_FinalUnhandledErrorDetected, core_private_remove_FinalUnhandledErrorDetected,
+    core_private_GetDispatcherFromHwnd, core_private_IsMainWindowCreated, core_private_GetComponentSiteFromSiteId,
+    core_private_GetCurrentView, core_private_GetHwndFromViewOnASTA, core_private_GetComponentSiteByViewInstanceId
+};
+
+static struct core_application core_application =
+{
+    {&factory_vtbl}, {&core_vtbl}, {&core_error_vtbl}, {&core_private_vtbl}, 1
+};
 IActivationFactory *core_application_factory = &core_application.IActivationFactory_iface;

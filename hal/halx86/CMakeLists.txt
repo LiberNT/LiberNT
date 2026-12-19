@@ -47,10 +47,6 @@ include(acpi.cmake)
 include(apic.cmake)
 include(smp.cmake)
 
-if(ARCH STREQUAL "i386" AND (SARCH STREQUAL "pc98" OR SARCH STREQUAL "xbox"))
-    message(FATAL_ERROR "The SMP HAL does not support ${SARCH}")
-endif()
-
 if(ARCH STREQUAL "i386")
     add_subdirectory(minihal)
 endif()

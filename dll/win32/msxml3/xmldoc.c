@@ -26,7 +26,7 @@
 #include "windef.h"
 #include "winbase.h"
 #include "msxml2.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "shlwapi.h"
 #endif
 
@@ -149,7 +149,7 @@ static HRESULT _node_get_tagname(struct node *node, BSTR *p)
 
     if (node->type == XMLELEMTYPE_ELEMENT || node->type == XMLELEMTYPE_PI)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!node->name || !*node->name)
         {
             *p = NULL;
@@ -728,7 +728,7 @@ static void parse_context_cleanup(struct parse_context *c)
 }
 
 static HRESULT xmlelementcollection_create(struct node *node, IXMLElementCollection **ret);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT xmlattributecollection_create(struct node *node, IXMLElementCollection **ret);
 #endif
 
@@ -996,7 +996,7 @@ static HRESULT WINAPI xmlelem_removeChild(IXMLElement2 *iface, IXMLElement2 *chi
     return _node_remove_child(element->node, child->node);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI xmlelem_attributes(IXMLElement2 *iface, IXMLElementCollection **p)
 {
     xmlelem *element = impl_from_IXMLElement2(iface);
@@ -1065,7 +1065,7 @@ static HRESULT xmlelement_create(struct node *node, IXMLElement2 **ret)
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /************************************************************************
  * IXMLAttribute
  */
@@ -1266,7 +1266,7 @@ typedef struct _xmlelem_collection
     struct node *node;
 
     LONG current;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL attributes;
 #endif
 } xmlelem_collection;
@@ -1377,7 +1377,7 @@ static HRESULT WINAPI xmlelem_collection_get_length(IXMLElementCollection *iface
     if (!p)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (collection->attributes)
     {
         *p = list_count(&collection->node->attributes);
@@ -1419,7 +1419,7 @@ static HRESULT WINAPI xmlelem_collection_item(IXMLElementCollection *iface, VARI
     if (V_VT(&var1) != VT_I4 || V_I4(&var1) < 0)
         return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (collection->attributes)
     {
         struct attribute *attr;
@@ -1506,7 +1506,7 @@ static HRESULT WINAPI xmlelem_collection_IEnumVARIANT_Next(
 
     while (celt)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (collection->attributes)
         {
             struct attribute *attr;
@@ -1602,7 +1602,7 @@ static HRESULT xmlelementcollection_create(struct node *node, IXMLElementCollect
     collection->ref = 1;
     collection->node = _node_grab(node);
     collection->current = -1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     collection->attributes = FALSE;
 #endif
 
@@ -1612,7 +1612,7 @@ static HRESULT xmlelementcollection_create(struct node *node, IXMLElementCollect
     return S_OK;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT xmlattributecollection_create(struct node *node, IXMLElementCollection **ret)
 {
     xmlelem_collection *collection;
@@ -1646,7 +1646,7 @@ typedef struct _xmldoc
 {
     IXMLDocument2 IXMLDocument2_iface;
     IPersistStreamInit IPersistStreamInit_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IPersistMoniker IPersistMoniker_iface;
     IXMLError IXMLError_iface;
     IMoniker *moniker;
@@ -1663,7 +1663,7 @@ typedef struct _xmldoc
     {
         BSTR name;
     } dtd;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BSTR charset;
 #endif
 } xmldoc;
@@ -1696,7 +1696,7 @@ static HRESULT WINAPI xmldoc_QueryInterface(IXMLDocument2 *iface, REFIID riid, v
     {
         *ppvObject = &This->IPersistStreamInit_iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (IsEqualGUID(&IID_IPersistMoniker, riid))
     {
         *ppvObject = &This->IPersistMoniker_iface;
@@ -1737,7 +1737,7 @@ static ULONG WINAPI xmldoc_Release(IXMLDocument2 *iface)
     {
         _node_release(doc->root);
         SysFreeString(doc->dtd.name);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SysFreeString(doc->charset);
         SysFreeString(doc->error.reason);
         if (doc->moniker)
@@ -1851,7 +1851,7 @@ static HRESULT WINAPI xmldoc_get_URL(IXMLDocument2 *iface, BSTR *p)
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BSTR xmldoc_sniff_charset(IStream *stream)
 {
     static const LARGE_INTEGER zero;
@@ -1893,7 +1893,7 @@ static BSTR xmldoc_sniff_charset(IStream *stream)
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BSTR xmldoc_unclosed_tags_reason(const struct node *node)
 {
     static const WCHAR prefix[] = L"The following tags were not closed: ";
@@ -1968,12 +1968,12 @@ static HRESULT xmldoc_parse(xmldoc *doc, IStream *stream, const WCHAR *url)
     struct parse_context c;
     HRESULT hr;
     VARIANT v;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BSTR charset = NULL;
 #endif
 
     if (FAILED(hr = parse_context_init(&c))) return hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!url && stream)
         charset = xmldoc_sniff_charset(stream);
 #endif
@@ -1991,17 +1991,17 @@ static HRESULT xmldoc_parse(xmldoc *doc, IStream *stream, const WCHAR *url)
     if (FAILED(hr))
     {
         WARN("Failed to parse %#lx.\n", hr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         xmldoc_set_error(doc, hr, &c);
 #endif
         parse_context_cleanup(&c);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         SysFreeString(charset);
 #endif
         return hr;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     xmldoc_set_error(doc, S_OK, NULL);
     SysFreeString(doc->charset);
     doc->charset = charset;
@@ -2043,7 +2043,7 @@ static HRESULT WINAPI xmldoc_get_readyState(IXMLDocument2 *iface, LONG *p)
 
 static HRESULT WINAPI xmldoc_get_charset(IXMLDocument2 *iface, BSTR *p)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     xmldoc *doc = impl_from_IXMLDocument2(iface);
 
     TRACE("%p, %p.\n", iface, p);
@@ -2078,7 +2078,7 @@ static HRESULT WINAPI xmldoc_get_doctype(IXMLDocument2 *iface, BSTR *p)
 
     if (!p) return E_INVALIDARG;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     *p = NULL;
 #endif
     if (!doc->dtd.name)
@@ -2199,7 +2199,7 @@ static HRESULT WINAPI xmldoc_IPersistStreamInit_GetClassID(
 static HRESULT WINAPI xmldoc_IPersistStreamInit_IsDirty(
     IPersistStreamInit *iface)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("(%p)\n", iface);
     return S_FALSE;
 #else
@@ -2221,7 +2221,7 @@ static HRESULT WINAPI xmldoc_IPersistStreamInit_Load(IPersistStreamInit *iface,
     return xmldoc_parse(doc, stream, NULL);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct xmldoc_writer
 {
     WCHAR *data;
@@ -2422,7 +2422,7 @@ static const IPersistStreamInitVtbl xmldoc_IPersistStreamInit_VTable =
   xmldoc_IPersistStreamInit_InitNew
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline xmldoc *impl_from_IPersistMoniker(IPersistMoniker *iface)
 {
     return CONTAINING_RECORD(iface, xmldoc, IPersistMoniker_iface);
@@ -2567,7 +2567,7 @@ static const IPersistMonikerVtbl xmldoc_IPersistMoniker_VTable =
 };
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline xmldoc *impl_from_IXMLError(IXMLError *iface)
 {
     return CONTAINING_RECORD(iface, xmldoc, IXMLError_iface);
@@ -2630,7 +2630,7 @@ HRESULT XMLDocument_create(LPVOID *ppObj)
 
     doc->IXMLDocument2_iface.lpVtbl = &xmldoc_vtbl;
     doc->IPersistStreamInit_iface.lpVtbl = &xmldoc_IPersistStreamInit_VTable;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     doc->IPersistMoniker_iface.lpVtbl = &xmldoc_IPersistMoniker_VTable;
     doc->IXMLError_iface.lpVtbl = &xmldoc_IXMLError_VTable;
 #endif

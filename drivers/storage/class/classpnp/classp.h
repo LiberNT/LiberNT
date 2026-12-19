@@ -33,7 +33,7 @@ Revision History:
 
 #include <ntddk.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <pseh/pseh2.h>
 #endif
 
@@ -62,7 +62,7 @@ Revision History:
 
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #undef MdlMappingNoExecute
 #define MdlMappingNoExecute 0
 #define NonPagedPoolNx NonPagedPool
@@ -1266,7 +1266,7 @@ ClasspMarkIrpAsIdle(
     BOOLEAN Idle
     )
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 // truncation is not an issue for this use case
 // nonstandard extension used is not an issue for this use case
 #pragma warning(suppress:4305; suppress:4213)
@@ -1296,7 +1296,7 @@ ClasspGetCurrentTime(
 {
     LARGE_INTEGER currentTime;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     currentTime.QuadPart = KeQueryUnbiasedInterruptTimePrecise((ULONG64*)&currentTime.QuadPart);
 #else
     currentTime = KeQueryPerformanceCounter(NULL);
@@ -2684,7 +2684,7 @@ ClasspLowerLayerNotSupport (
             (Status == STATUS_INVALID_PARAMETER_1));
 }
 
-#if defined(__REACTOS__) && (NTDDI_VERSION >= NTDDI_WINBLUE)
+#if defined(__LIBERNT__) && (NTDDI_VERSION >= NTDDI_WINBLUE)
 FORCEINLINE
 BOOLEAN
 ClasspSrbTimeOutStatus (

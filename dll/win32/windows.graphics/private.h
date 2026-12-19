@@ -17,19 +17,29 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <assert.h>
 #include <stdarg.h>
 #include <stddef.h>
+#include <stdlib.h>
 
 #define COBJMACROS
 #include "windef.h"
 #include "winbase.h"
+#include "wingdi.h"
+#include "winuser.h"
 #include "winstring.h"
+#include "objbase.h"
+#include "roapi.h"
 #include "activation.h"
+#include "shellscalingapi.h"
 #include "wine/debug.h"
 
 #define WIDL_using_Windows_Foundation
 #define WIDL_using_Windows_Graphics_Display
+#define WIDL_using_Windows_System
 #include "windows.graphics.display.h"
+#include "windows.graphics.display.interop.h"
+#include "windows.system.h"
 
 #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
     static inline impl_type *impl_from( iface_type *iface )                                        \
@@ -69,3 +79,6 @@
 
 #define DEFINE_IINSPECTABLE( pfx, iface_type, impl_type, base_iface )                              \
     DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from_##iface_type, iface_type##_iface, &impl->base_iface )
+
+HRESULT display_info_get_for_window( HWND window, REFIID riid, void **out );
+HRESULT display_info_get_for_monitor( HMONITOR monitor, REFIID riid, void **out );

@@ -17,6 +17,7 @@
  */
 #include <assert.h>
 #include <stdarg.h>
+#include <stdio.h>
 #include "windef.h"
 #include "winbase.h"
 #include "wincrypt.h"
@@ -215,4 +216,135 @@ void ContextPropertyList_Copy(CONTEXT_PROPERTY_LIST *to, CONTEXT_PROPERTY_LIST *
          prop->cbData);
     }
     LeaveCriticalSection(&from->cs);
+}
+
+static BOOL create_ctl_entry(CONTEXT_PROPERTY_LIST *list, const CRYPT_DATA_BLOB *hash,
+    DWORD count, const CRYPT_ATTRIBUTE *extra, PCTL_ENTRY entry, DWORD *size)
+{
+    char oid[sizeof(szOID_CERT_PROP_ID_PREFIX) + 10];
+    ULONGLONG total = sizeof(*entry) + (ULONGLONG)hash->cbData + (ULONGLONG)count * sizeof(CRYPT_ATTRIBUTE);
+    DWORD i, j, attributes = count, values = 0;
+    CRYPT_ATTRIBUTE *attr;
+    CRYPT_ATTR_BLOB *value;
+    CONTEXT_PROPERTY *prop;
+    BYTE *data;
+
+    if (total > MAXDWORD) goto overflow;
+    for (i = 0; i < count; ++i)
+    {
+        if (!extra[i].pszObjId || (extra[i].cValue && !extra[i].rgValue)) goto invalid;
+        total += (ULONGLONG)extra[i].cValue * sizeof(*value) + strlen(extra[i].pszObjId) + 1;
+        if (total > MAXDWORD) goto overflow;
+        values += extra[i].cValue;
+        for (j = 0; j < extra[i].cValue; ++j)
+        {
+            const CRYPT_ATTR_BLOB *blob = &extra[i].rgValue[j];
+            if (blob->cbData && !blob->pbData) goto invalid;
+            total += blob->cbData;
+            if (total > MAXDWORD) goto overflow;
+        }
+    }
+
+    LIST_FOR_EACH_ENTRY_REV(prop, &list->properties, CONTEXT_PROPERTY, entry)
+    {
+        DWORD len;
+        if (prop->propID == CERT_SHA1_HASH_PROP_ID) continue;
+        CRYPT_EncodeLen(prop->cbData, NULL, &len);
+        total += sizeof(*attr) + sizeof(*value) + sizeof(szOID_CERT_PROP_ID_PREFIX) +
+            snprintf(oid, sizeof(oid), "%lu", prop->propID) + 1 + len + (ULONGLONG)prop->cbData;
+        if (total > MAXDWORD) goto overflow;
+        ++attributes;
+        ++values;
+    }
+
+    if (entry && *size < total)
+    {
+        *size = total;
+        SetLastError(ERROR_MORE_DATA);
+        return FALSE;
+    }
+    *size = total;
+    if (!entry) return TRUE;
+    entry->cAttribute = attributes;
+    entry->rgAttribute = attr = (CRYPT_ATTRIBUTE *)(entry + 1);
+    value = (CRYPT_ATTR_BLOB *)(attr + attributes);
+    data = (BYTE *)(value + values);
+    entry->SubjectIdentifier.cbData = hash->cbData;
+    entry->SubjectIdentifier.pbData = data;
+    memcpy(data, hash->pbData, hash->cbData);
+    data += hash->cbData;
+
+    for (i = 0; i < count; ++i, ++attr)
+    {
+        size_t len = strlen(extra[i].pszObjId) + 1;
+        attr->pszObjId = (char *)data;
+        memcpy(data, extra[i].pszObjId, len);
+        data += len;
+        attr->cValue = extra[i].cValue;
+        attr->rgValue = value;
+        for (j = 0; j < attr->cValue; ++j, ++value)
+        {
+            value->cbData = extra[i].rgValue[j].cbData;
+            value->pbData = data;
+            if (value->cbData) memcpy(data, extra[i].rgValue[j].pbData, value->cbData);
+            data += value->cbData;
+        }
+    }
+    LIST_FOR_EACH_ENTRY_REV(prop, &list->properties, CONTEXT_PROPERTY, entry)
+    {
+        CRYPT_DATA_BLOB blob = { prop->cbData, prop->pbData };
+        size_t len;
+        if (prop->propID == CERT_SHA1_HASH_PROP_ID) continue;
+        len = snprintf(oid, sizeof(oid), szOID_CERT_PROP_ID_PREFIX "%lu", prop->propID) + 1;
+        attr->pszObjId = (char *)data;
+        memcpy(data, oid, len);
+        data += len;
+        attr->cValue = 1;
+        attr->rgValue = value;
+        value->pbData = data;
+        value->cbData = *size - (data - (BYTE *)entry);
+        if (!CRYPT_AsnEncodeOctets(X509_ASN_ENCODING, X509_OCTET_STRING, &blob, 0, NULL, data, &value->cbData))
+            return FALSE;
+        data += value->cbData;
+        ++attr;
+        ++value;
+    }
+    assert(data == (BYTE *)entry + *size);
+    return TRUE;
+
+invalid:
+    SetLastError(ERROR_INVALID_PARAMETER);
+    return FALSE;
+overflow:
+    SetLastError(ERROR_ARITHMETIC_OVERFLOW);
+    return FALSE;
+}
+
+BOOL WINAPI CertCreateCTLEntryFromCertificateContextProperties(PCCERT_CONTEXT cert, DWORD count,
+    PCRYPT_ATTRIBUTE extra, DWORD flags, void *reserved, PCTL_ENTRY entry, DWORD *size)
+{
+    BYTE sha1[20], md5[16];
+    CRYPT_DATA_BLOB hash = { sizeof(sha1), sha1 };
+    CONTEXT_PROPERTY_LIST *list;
+    BOOL ret;
+
+    if (!cert || !size || (count && !extra) || reserved)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    if (!CertGetCertificateContextProperty(cert, CERT_SHA1_HASH_PROP_ID, sha1, &hash.cbData))
+        return FALSE;
+    if (flags & CTL_ENTRY_FROM_PROP_CHAIN_FLAG)
+    {
+        DWORD key_size = 0, name_size = sizeof(md5);
+        if (!CertGetCertificateContextProperty(cert, CERT_KEY_IDENTIFIER_PROP_ID, NULL, &key_size) ||
+            !CertGetCertificateContextProperty(cert, CERT_SUBJECT_NAME_MD5_HASH_PROP_ID, md5, &name_size))
+            return FALSE;
+    }
+    list = cert_from_ptr(cert)->base.properties;
+    EnterCriticalSection(&list->cs);
+    ret = create_ctl_entry(list, &hash, count, extra, entry, size);
+    LeaveCriticalSection(&list->cs);
+    return ret;
 }

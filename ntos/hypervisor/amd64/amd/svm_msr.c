@@ -26,7 +26,7 @@
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "hvcompat.h"
 #else
 #include <sys/cdefs.h>
@@ -93,7 +93,7 @@ svm_msr_guest_enter(struct svm_vcpu *vcpu)
 	/*
 	 * Save host MSRs (if any) and restore guest MSRs (if any).
 	 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if ((amd_feature & AMDID_RDTSCP) != 0) {
 		vcpu->host_tsc_aux = rdmsr(MSR_TSC_AUX);
 		wrmsr(MSR_TSC_AUX, vcpu->tsc_aux);
@@ -107,7 +107,7 @@ svm_msr_guest_exit(struct svm_vcpu *vcpu)
 	/*
 	 * Save guest MSRs (if any) and restore host MSRs.
 	 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/* VMLOAD brought the others back */
 	if ((amd_feature & AMDID_RDTSCP) != 0)
 		wrmsr(MSR_TSC_AUX, vcpu->host_tsc_aux);
@@ -127,7 +127,7 @@ svm_rdmsr(struct svm_vcpu *vcpu, u_int num, uint64_t *result, bool *retu)
 	int error = 0;
 
 	switch (num) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	case MSR_TSC_AUX:
 		if ((amd_feature & AMDID_RDTSCP) == 0)
 			return (EINVAL);
@@ -171,7 +171,7 @@ svm_wrmsr(struct svm_vcpu *vcpu, u_int num, uint64_t val, bool *retu)
 	int error = 0;
 
 	switch (num) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	case MSR_TSC:
 		(void) svm_hv_msr(vcpu, num, &val, true);
 		break;

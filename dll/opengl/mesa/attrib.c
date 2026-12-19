@@ -148,7 +148,7 @@ void gl_PushAttrib( GLcontext* ctx, GLbitfield mask )
       struct gl_enable_attrib *attr;
       GLuint i;
       attr = MALLOC_STRUCT( gl_enable_attrib );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!attr)
           abort();
 #endif

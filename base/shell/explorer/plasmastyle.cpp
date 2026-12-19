@@ -663,17 +663,6 @@ ShellPublishDesktopEffects(VOID)
         pPublish();
 }
 
-VOID
-ShellRefreshWallpaperAccent(VOID)
-{
-    typedef HRESULT(WINAPI * PFN_REFRESH)(VOID);
-    HMODULE Module = ShellThemeEngine() ? GetModuleHandleW(L"lnttheme.dll") : NULL;
-    PFN_REFRESH pRefresh = Module ? (PFN_REFRESH)GetProcAddress(Module, "LntThemeRefreshWallpaperAccent") : NULL;
-
-    if (pRefresh)
-        pRefresh();
-}
-
 BOOL
 ShellAdaptiveLuma(HLNTSTYLE Style, PCWSTR Image, const RECT *Screen, ULONG *Luma)
 {

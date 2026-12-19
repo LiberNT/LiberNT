@@ -528,6 +528,8 @@ co_IntInitializeDesktopGraphics(VOID)
     if (gpmdev->cDev == 1)
     {
         UserAttachMonitor((HDEV)gpmdev->ppdevGlobal);
+        if (gpmdev->ppdevGlobal->pGraphicsDevice != NULL)
+            EngpSetPrimaryGraphicsDevice(gpmdev->ppdevGlobal->pGraphicsDevice);
     }
     else
     {
@@ -535,6 +537,8 @@ co_IntInitializeDesktopGraphics(VOID)
         ULONG i;
 
         UserAttachMonitor((HDEV)ppdevPrimary);
+        if (ppdevPrimary->pGraphicsDevice != NULL)
+            EngpSetPrimaryGraphicsDevice(ppdevPrimary->pGraphicsDevice);
         for (i = 0; i < gpmdev->cDev; i++)
         {
             if (gpmdev->dev[i].ppdev != ppdevPrimary)

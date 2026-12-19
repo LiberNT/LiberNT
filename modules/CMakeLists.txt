@@ -1,5 +1,4 @@
 
-option(ENABLE_ROSAPPS "Enable building the ReactOS extra applications" OFF)
 option(ENABLE_KMTESTS "Build kernel-mode tests without the full test suite" OFF)
 option(ENABLE_APPSMOKE_TESTS "Build the fast application smoke tests without the full test suite" OFF)
 option(ENABLE_RISCV64_TESTS "Build and package the RISC-V port regression tests" OFF)
@@ -9,10 +8,6 @@ if(ENABLE_RISCV64_TESTS)
         message(FATAL_ERROR "ENABLE_RISCV64_TESTS requires ARCH=riscv64")
     endif()
     add_subdirectory(rostests/tests/riscv64)
-endif()
-
-if(ENABLE_ROSAPPS)
-    add_subdirectory(rosapps)
 endif()
 
 if(ENABLE_ROSTESTS OR ENABLE_ROSAUTOTEST_BOOT_RUN)

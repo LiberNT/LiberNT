@@ -135,7 +135,7 @@ typedef struct _FORWARDED_IO_CONTEXT
 {
     PMUP_CCB Ccb;
     PMUP_MIC MasterIoContext;
-    WORK_QUEUE_ITEM WorkQueueItem;
+    PIO_WORKITEM WorkItem;
     PDEVICE_OBJECT DeviceObject;
     PIRP Irp;
 } FORWARDED_IO_CONTEXT, *PFORWARDED_IO_CONTEXT;

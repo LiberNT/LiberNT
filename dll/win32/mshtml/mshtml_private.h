@@ -1117,7 +1117,7 @@ struct HTMLDocumentObj {
     BOOL in_place_active;
     BOOL ui_active;
     BOOL window_active;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL visibility_listed;
     struct list visibility_entry;
 #endif
@@ -1742,7 +1742,7 @@ typedef struct {
     void *blocking_xhr;
     unsigned tasks_locked;
     BOOL timer_blocked;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct list visibility_docs;
     HWINEVENTHOOK visibility_hook;
 #endif
@@ -1750,7 +1750,7 @@ typedef struct {
 
 thread_data_t *get_thread_data(BOOL);
 HWND get_thread_hwnd(void);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void register_visibility_doc(HTMLDocumentObj*);
 void unregister_visibility_doc(HTMLDocumentObj*);
 #endif

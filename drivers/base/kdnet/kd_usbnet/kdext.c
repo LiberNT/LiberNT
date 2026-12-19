@@ -10,27 +10,6 @@
 #define USBNET_PCI_PROGIF_XHCI  0x30
 
 PKDNET_EXTENSIBILITY_IMPORTS KdNetExtensibilityImports;
-BOOLEAN UsbNetLocalBroadcast;
-
-#if DBG
-static
-BOOLEAN
-UsbNetOptionIsOne(
-    _In_opt_z_ PCSTR Options,
-    _In_z_ PCSTR Name)
-{
-    SIZE_T Length = strlen(Name);
-    PCSTR Text;
-
-    for (Text = Options; Text && (Text = strstr(Text, Name)) != NULL; Text += Length)
-    {
-        if ((Text == Options || Text[-1] == ' ' || Text[-1] == '/') && Text[Length] == '1')
-            return TRUE;
-    }
-
-    return FALSE;
-}
-#endif
 
 static
 VOID
@@ -48,6 +27,8 @@ KdInitializeLibrary(
 {
     PKDNET_EXTENSIBILITY_EXPORTS Exports;
     NTSTATUS Status;
+
+    UNREFERENCED_PARAMETER(LoaderOptions);
 
     if (!ImportTable || ImportTable->FunctionCount != KDNET_EXT_IMPORTS)
         return STATUS_INVALID_PARAMETER;
@@ -67,11 +48,6 @@ KdInitializeLibrary(
         return Status;
 
     KdNetExtensibilityImports = ImportTable;
-#if DBG
-    UsbNetLocalBroadcast = UsbNetOptionIsOne(LoaderOptions, "LOCAL_BROADCAST=");
-#else
-    UsbNetLocalBroadcast = TRUE;
-#endif
     Exports->KdInitializeController = UsbNetInitializeController;
     Exports->KdShutdownController = UsbNetShutdownController;
     Exports->KdSetHibernateRange = UsbNetSetHibernateRange;
@@ -82,6 +58,7 @@ KdInitializeLibrary(
     Exports->KdGetPacketAddress = UsbNetGetPacketAddress;
     Exports->KdGetPacketLength = UsbNetGetPacketLength;
     Exports->KdGetHardwareContextSize = UsbNetGetHardwareContextSize;
+    Exports->KdDeviceControl = UsbNetDeviceControl;
     Device->Memory.Length = UsbNetGetHardwareContextSize(Device);
     Device->Memory.Cached = FALSE;
     return STATUS_SUCCESS;

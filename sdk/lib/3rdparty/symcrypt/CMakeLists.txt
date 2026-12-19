@@ -232,6 +232,10 @@ add_dependencies(symcrypt_km psdk)
 if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
     set_source_files_properties(lib/AesTables.c lib/DesTables.c PROPERTIES COMPILE_OPTIONS "-Wno-missing-braces")
 endif()
+if(ARCH STREQUAL "arm" AND NOT MSVC)
+    # NEON intrinsics chosen at run time; SymCrypt aligns its own types to 8 bytes on ARM32, as pool memory is.
+    set_source_files_properties(lib/ghash.c lib/sha512.c PROPERTIES COMPILE_OPTIONS "-mfpu=neon")
+endif()
 target_compile_definitions(symcrypt PRIVATE
     __WINE_PE_BUILD
     SYMCRYPT_PLATFORM_WINE=1)

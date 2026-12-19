@@ -1,6 +1,6 @@
 #include "k32_api.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* _WIN32_WINNT is Vista in this directory, so the SDK hides this prototype. */
 BOOL WINAPI GetLogicalProcessorInformationEx( LOGICAL_PROCESSOR_RELATIONSHIP,
                                               SYSTEM_LOGICAL_PROCESSOR_INFORMATION_EX *,

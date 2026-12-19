@@ -48,7 +48,6 @@
 #define IDS_VOL_VOLUME            252
 #define IDS_VOL_ADJUST            255
 #define IDS_VOL_OPEN              256
-#define IDS_VOL_RUN               257
 #define IDS_VOL_MUTED             258
 #define IDS_VOL_NODEVICE          259
 

@@ -46,8 +46,6 @@ ICONS = (
     ("folder-violet-videos", ("dll/win32/shell32/res/icons/238.ico",)),
     ("web-browser", ("dll/win32/shell32/res/icons/512.ico", "base/applications/iexplore/iexplore.ico")),
     ("folder-green-download", ("dll/win32/shell32/res/icons/downloads.ico",)),
-    ("folder-blue-code", ("dll/shellext/ntobjshex/resources/1.ico",)),
-    ("folder-blue-private", ("dll/shellext/ntobjshex/resources/7.ico",)),
     ("system-software-install", ("base/applications/cmdutils/lntget/res/lntget.ico",)),
     ("utilities-terminal", ("base/shell/cmd/res/terminal.ico", "base/applications/terminal/res/terminal.ico")),
     ("preferences-system-windows", ("base/applications/dwmsettings/res/dwm-settings.ico",)),

@@ -641,6 +641,57 @@ CcMapDetachViews(
     return AllDetached;
 }
 
+BOOLEAN
+CcMapViewsBusy(
+    _Inout_ PCC_MAP Map)
+{
+    LONG64 BcbViews = 0;
+    LONG64 References = 0;
+    PLIST_ENTRY Entry;
+    ULONG64 Limit;
+    ULONG64 Number;
+    BOOLEAN Busy;
+    KIRQL BcbIrql;
+    KIRQL OldIrql;
+
+    CC_LOCK_ACQUIRE(&Map->BcbLock, &BcbIrql);
+
+    for (Entry = Map->BcbList.Flink; Entry != &Map->BcbList; Entry = Entry->Flink)
+    {
+        PCC_BCB Bcb = CONTAINING_RECORD(Entry, CC_BCB, Link);
+
+        CC_ASSERT(Bcb->Map == Map);
+        if (Bcb->View != NULL)
+            BcbViews++;
+    }
+
+    CC_LOCK_ACQUIRE(&Map->IndexLock, &OldIrql);
+    Limit = (ULONG64)Map->LeafCount << CC_LEAF_SHIFT;
+
+    for (Number = 0; Number < Limit; Number++)
+    {
+        PCC_SLOT Slot = CcMapSlot(Map, Number, FALSE);
+
+        if (Slot == NULL)
+        {
+            Number |= CC_LEAF_MASK;
+            continue;
+        }
+
+        if (Slot->View != NULL)
+        {
+            CC_ASSERT(Slot->View->Map == Map);
+            References += CC_ATOMIC_READ32(&Slot->View->ReferenceCount);
+        }
+    }
+
+    CC_ASSERT(References >= BcbViews);
+    Busy = (References != BcbViews || Map->ReclaimsInProgress != 0);
+    CC_LOCK_RELEASE(&Map->IndexLock, OldIrql);
+    CC_LOCK_RELEASE(&Map->BcbLock, BcbIrql);
+    return Busy;
+}
+
 ULONG
 CcCacheReleaseIdle(
     _Inout_ PCC_CACHE Cache,

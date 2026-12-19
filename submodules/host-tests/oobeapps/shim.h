@@ -31,6 +31,8 @@ typedef wchar_t WCHAR;
 
 typedef struct _OOBE_APP
 {
+    WCHAR Section[64];
+    WCHAR ReplacedBy[64];
     WCHAR Name[128];
     WCHAR Url[512];
     WCHAR File[MAX_PATH];
@@ -46,6 +48,7 @@ typedef struct _OOBE_APP
     DWORD Result;
     ULONG LanguageCount;
     LANGID Languages[8];
+    BOOL ProductsRemoved;
 } OOBE_APP, *POOBE_APP;
 
 VOID
@@ -58,5 +61,16 @@ BOOL
 IsSoftwareGraphicsCleared(
     const OOBE_APP* Apps,
     ULONG Count);
+
+BOOL
+AreOobeAppsRivals(
+    const OOBE_APP* First,
+    const OOBE_APP* Second);
+
+POOBE_APP
+FindOobeAppSubstitute(
+    POOBE_APP Apps,
+    ULONG Count,
+    const OOBE_APP* App);
 
 #endif

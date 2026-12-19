@@ -40,7 +40,7 @@ typedef struct _domattr
     IXMLDOMAttribute IXMLDOMAttribute_iface;
     LONG refcount;
     struct domnode *node;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct node_tearoff tearoff;
 #endif
 } domattr;
@@ -57,7 +57,7 @@ static inline domattr *impl_from_IXMLDOMAttribute( IXMLDOMAttribute *iface )
     return CONTAINING_RECORD(iface, domattr, IXMLDOMAttribute_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const IID * const domattr_typed_iids[] =
 {
     &IID_IXMLDOMAttribute,
@@ -70,7 +70,7 @@ static HRESULT WINAPI domattr_QueryInterface(IXMLDOMAttribute *iface, REFIID rii
     domattr *attr = impl_from_IXMLDOMAttribute(iface);
 
     TRACE("%p, %s, %p.\n", iface, debugstr_guid(riid), obj);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (node_tearoff_query_interface(&attr->tearoff, (IUnknown *)iface, &attr->dispex, attr->node,
             domattr_typed_iids, riid, obj))
         return *obj ? S_OK : E_NOINTERFACE;
@@ -113,7 +113,7 @@ static ULONG WINAPI domattr_AddRef(IXMLDOMAttribute *iface)
 
     TRACE("%p, refcount %lu.\n", iface, refcount);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return node_tearoff_refcount(&attr->tearoff, attr->node, refcount);
 #else
     return refcount;
@@ -123,7 +123,7 @@ static ULONG WINAPI domattr_AddRef(IXMLDOMAttribute *iface)
 static ULONG WINAPI domattr_Release(IXMLDOMAttribute *iface)
 {
     domattr *attr = impl_from_IXMLDOMAttribute(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ULONG reported;
     ULONG refcount = node_tearoff_decrement(&attr->tearoff, attr->node, &attr->refcount, &reported);
 #else
@@ -134,14 +134,14 @@ static ULONG WINAPI domattr_Release(IXMLDOMAttribute *iface)
 
     if (!refcount)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         node_tearoff_cleanup(&attr->tearoff);
 #endif
         domnode_release(attr->node);
         free(attr);
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return reported;
 #else
     return refcount;

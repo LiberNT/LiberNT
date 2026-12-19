@@ -102,7 +102,7 @@ typedef struct {
     unsigned short head;
     unsigned short cnt;
     bstr_t *buf[BUCKET_BUFFER_SIZE];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SIZE_T size[BUCKET_BUFFER_SIZE];
 #endif
 } bstr_cache_entry_t;
@@ -125,7 +125,7 @@ static inline bstr_t *bstr_from_str(BSTR str)
 
 static inline bstr_cache_entry_t *get_cache_entry_from_idx(unsigned cache_idx)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(cache_idx == 1)
         cache_idx = 0;
 #endif
@@ -146,7 +146,7 @@ static inline bstr_cache_entry_t *get_cache_entry_from_alloc_size(SIZE_T alloc_s
     return get_cache_entry_from_idx(cache_idx);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static bstr_t *take_cached_bstr(bstr_cache_entry_t *cache_entry, SIZE_T needed)
 {
     bstr_t *ret;
@@ -173,7 +173,7 @@ static bstr_t *alloc_bstr(size_t size)
     if(cache_entry) {
         EnterCriticalSection(&cs_bstr_cache);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = take_cached_bstr(cache_entry, bstr_alloc_size(size));
         if(!ret && cache_entry != bstr_cache) {
             bstr_cache_entry_t *next_entry = get_cache_entry(size+BUCKET_SIZE);
@@ -331,7 +331,7 @@ void WINAPI DECLSPEC_HOTPATCH SysFreeString(BSTR str)
 
         /* According to tests, freeing a string that's already in cache doesn't corrupt anything.
          * For that to work we need to search the cache. */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         for(i=0; i < BUCKET_BUFFER_SIZE; i++) {
             if(cache_entry->buf[i] == bstr) {
 #else
@@ -344,7 +344,7 @@ void WINAPI DECLSPEC_HOTPATCH SysFreeString(BSTR str)
             }
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(cache_entry->cnt < BUCKET_BUFFER_SIZE) {
             for(i = 0; cache_entry->buf[i]; i++);
             cache_entry->buf[i] = bstr;
@@ -943,7 +943,7 @@ static HRESULT reg_get_typelib_module(REFIID iid, WCHAR *module, DWORD len)
 
     sprintf(typelibkey, "Typelib\\%s\\%s\\0\\win%u", tlguid, ver, sizeof(void *) == 8 ? 64 : 32);
     tlfnlen = sizeof(tlfn);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (RegGetValueA(HKEY_CLASSES_ROOT, typelibkey, NULL, RRF_RT_REG_SZ, NULL, tlfn, (DWORD *)&tlfnlen))
 #else
     if (RegQueryValueA(HKEY_CLASSES_ROOT, typelibkey, tlfn, &tlfnlen))
@@ -952,7 +952,7 @@ static HRESULT reg_get_typelib_module(REFIID iid, WCHAR *module, DWORD len)
 #ifdef _WIN64
         sprintf(typelibkey, "Typelib\\%s\\%s\\0\\win32", tlguid, ver);
         tlfnlen = sizeof(tlfn);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (RegGetValueA(HKEY_CLASSES_ROOT, typelibkey, NULL, RRF_RT_REG_SZ, NULL, tlfn, (DWORD *)&tlfnlen))
 #else
         if (RegQueryValueA(HKEY_CLASSES_ROOT, typelibkey, tlfn, &tlfnlen))

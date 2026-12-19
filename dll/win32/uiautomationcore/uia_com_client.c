@@ -746,7 +746,7 @@ static HRESULT WINAPI uia_cache_request_put_TreeScope(IUIAutomationCacheRequest 
     if (!scope || (scope & ~TreeScope_Subtree))
         return E_INVALIDARG;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if ((scope & TreeScope_Children) || (scope & TreeScope_Descendants))
     {
         FIXME("Unimplemented TreeScope %#x\n", scope);
@@ -823,7 +823,7 @@ static HRESULT WINAPI uia_cache_request_put_AutomationElementMode(IUIAutomationC
     if ((mode != AutomationElementMode_Full) && (mode != AutomationElementMode_None))
         return E_INVALIDARG;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (mode == AutomationElementMode_None)
     {
         FIXME("AutomationElementMode_None unsupported\n");
@@ -1629,7 +1629,7 @@ struct uia_element {
 
     struct uia_cache_property *cached_props;
     int cached_props_count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IUIAutomationElement **cached_children;
     int cached_children_count;
 #endif
@@ -1686,7 +1686,7 @@ static ULONG WINAPI uia_element_Release(IUIAutomationElement9 *iface)
                 VariantClear(&element->cached_props[i].prop_val);
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             int i;
 
@@ -1946,7 +1946,7 @@ static HRESULT WINAPI uia_element_BuildUpdatedCache(IUIAutomationElement9 *iface
     if (FAILED(hr))
         return hr;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* An element built without a live reference cannot be updated. */
     if (!element->node)
         return E_FAIL;
@@ -2060,7 +2060,7 @@ static HRESULT WINAPI uia_element_GetCurrentPropertyValueEx(IUIAutomationElement
     if (!ret_val)
         return E_POINTER;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!element->node)
         return E_FAIL;
 #endif
@@ -2157,7 +2157,7 @@ static HRESULT WINAPI uia_element_GetCachedParent(IUIAutomationElement9 *iface, 
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT WINAPI uia_element_GetCachedChildren(IUIAutomationElement9 *iface,
         IUIAutomationElementArray **children)
 {
@@ -2227,7 +2227,7 @@ static HRESULT WINAPI uia_element_get_CurrentControlType(IUIAutomationElement9 *
 
     TRACE("%p, %p\n", iface, ret_val);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!element->node)
         return E_FAIL;
 #endif
@@ -2254,7 +2254,7 @@ static HRESULT WINAPI uia_element_get_CurrentName(IUIAutomationElement9 *iface, 
 
     TRACE("%p, %p\n", iface, ret_val);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!element->node)
         return E_FAIL;
 #endif
@@ -2418,7 +2418,7 @@ static HRESULT WINAPI uia_element_get_CurrentBoundingRectangle(IUIAutomationElem
 
     TRACE("%p, %p\n", element, ret_val);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!element->node)
         return E_FAIL;
 #endif
@@ -3122,7 +3122,7 @@ static int __cdecl uia_compare_cache_props(const void *a, const void *b)
     return (prop1->prop_id > prop2->prop_id) - (prop1->prop_id < prop2->prop_id);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT create_uia_element_from_cache_row(IUIAutomationElement **iface, BOOL from_cui8,
         struct UiaCacheRequest *cache_req, LONG start_idx, SAFEARRAY *req_data)
 {

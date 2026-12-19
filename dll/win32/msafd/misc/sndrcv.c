@@ -23,6 +23,7 @@ WSPAsyncSelect(IN  SOCKET Handle,
     PSOCKET_INFORMATION Socket = NULL;
     PASYNC_DATA                 AsyncData;
     BOOLEAN                     BlockMode;
+    NTSTATUS                    Status;
 
     /* Get the Socket Structure associated to this Socket */
     Socket = GetSocketStructure(Handle);
@@ -40,6 +41,13 @@ WSPAsyncSelect(IN  SOCKET Handle,
         return SOCKET_ERROR;
     }
 
+    /* Create the Asynch Thread and open a Handle to AFD's Async Helper if Needed */
+    if (lEvent != 0 && (!SockCreateOrReferenceAsyncThread() || !SockGetAsyncSelectHelperAfdHandle()))
+    {
+        HeapFree(GetProcessHeap(), 0, AsyncData);
+        return MsafdReturnWithErrno(STATUS_INSUFFICIENT_RESOURCES, lpErrno, 0, NULL);
+    }
+
     /* Change the Socket to Non Blocking */
     BlockMode = TRUE;
     SetSocketInformation(Socket, AFD_INFO_BLOCKING_MODE, &BlockMode, NULL, NULL, NULL, NULL);
@@ -54,12 +62,6 @@ WSPAsyncSelect(IN  SOCKET Handle,
             return SOCKET_ERROR;
         }
     }
-
-    /* Create the Asynch Thread if Needed */
-    SockCreateOrReferenceAsyncThread();
-
-    /* Open a Handle to AFD's Async Helper */
-    SockGetAsyncSelectHelperAfdHandle();
 
     /* Store Socket Data */
     Socket->SharedData->hWnd = hWnd;
@@ -81,11 +83,17 @@ WSPAsyncSelect(IN  SOCKET Handle,
     AsyncData->SequenceNumber = Socket->SharedData->SequenceNumber;
 
     /* Begin Async Select by using I/O Completion */
-    NtSetIoCompletion(SockAsyncCompletionPort,
-                      (PVOID)&SockProcessQueuedAsyncSelect,
-                      AsyncData,
-                      0,
-                      0);
+    Status = NtSetIoCompletion(SockAsyncCompletionPort,
+                               (PVOID)&SockProcessQueuedAsyncSelect,
+                               AsyncData,
+                               0,
+                               0);
+    if (!NT_SUCCESS(Status))
+    {
+        Socket->SharedData->AsyncEvents = 0;
+        SockFreeAsyncData(AsyncData);
+        return MsafdReturnWithErrno(Status, lpErrno, 0, NULL);
+    }
 
     /* Return */
     return ERROR_SUCCESS;

@@ -122,8 +122,6 @@ AtaCtrlSetTransferMode(
         NT_VERIFY(_BitScanReverse(&Device->PioMode, Device->SupportedModes & PIO_ALL));
     }
 
-    KeAcquireSpinLock(&Controller->Lock, &OldIrql);
-
     /*
      * _GTF should be executed after _STM has been evaluated,
      * because it is expected that ACPI BIOS will use the identity data buffers
@@ -143,6 +141,8 @@ AtaCtrlSetTransferMode(
                              DeviceList[0] ? DeviceList[0]->IdentifyDeviceData : NULL,
                              DeviceList[1] ? DeviceList[1]->IdentifyDeviceData : NULL);
     }
+
+    KeAcquireSpinLock(&Controller->Lock, &OldIrql);
 
     /* Set the PATA transfer timings */
     ChanData->SetTransferMode(Controller, ChanData->Channel, DeviceList);

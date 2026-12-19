@@ -31,7 +31,7 @@ STRINGTABLE
     13 "De netwerkschijf met de feature ontbreekt"
     14 "Feature van:"
     15 "Kies de map die %s bevat"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

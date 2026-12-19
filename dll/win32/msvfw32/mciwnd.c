@@ -455,7 +455,7 @@ static LRESULT MCIWND_KeyDown(MCIWndInfo *mwi, UINT key)
 
 static LRESULT WINAPI MCIWndProc(HWND hWnd, UINT wMsg, WPARAM wParam, LPARAM lParam)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UNICODE_STRING stringW = {0};
 #endif
     MCIWndInfo *mwi;
@@ -524,7 +524,7 @@ static LRESULT WINAPI MCIWndProc(HWND hWnd, UINT wMsg, WPARAM wParam, LPARAM lPa
         SetWindowPos(GetDlgItem(hWnd, CTL_MENU), 0, 32, HIWORD(lParam) - 32, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
         SetWindowPos(GetDlgItem(hWnd, CTL_TRACKBAR), 0, 64, HIWORD(lParam) - 32, LOWORD(lParam) - 64, 32, SWP_NOACTIVATE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!(mwi->dwStyle & MCIWNDF_NOAUTOSIZEMOVIE) && mwi->mci)
 #else
         if (!(mwi->dwStyle & MCIWNDF_NOAUTOSIZEMOVIE))
@@ -605,7 +605,7 @@ static LRESULT WINAPI MCIWndProc(HWND hWnd, UINT wMsg, WPARAM wParam, LPARAM lPa
 
             SetCursor(hCursor);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (mwi->lasterror)
 #else
             if (mwi->lasterror && !(mwi->dwStyle & MCIWNDF_NOERRORDLG))
@@ -616,7 +616,7 @@ static LRESULT WINAPI MCIWndProc(HWND hWnd, UINT wMsg, WPARAM wParam, LPARAM lPa
                 WCHAR error_str[MAXERRORLENGTH];
 
                 mciGetErrorStringW(mwi->lasterror, error_str, MAXERRORLENGTH);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!(mwi->dwStyle & MCIWNDF_NOERRORDLG))
 #endif
                 MessageBoxW(hWnd, error_str, caption, MB_ICONEXCLAMATION | MB_OK);
@@ -706,7 +706,7 @@ static LRESULT WINAPI MCIWndProc(HWND hWnd, UINT wMsg, WPARAM wParam, LPARAM lPa
 
 end_of_mci_open:
             if (wMsg == MCIWNDM_OPENA)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 HeapFree(GetProcessHeap(), 0, (void *)lParam);
 #else
                 free((void *)lParam);
@@ -1025,13 +1025,13 @@ end_of_mci_open:
 
     case MCIWNDM_SENDSTRINGA:
         {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             UNICODE_STRING stringW;
 
 #endif
             TRACE("MCIWNDM_SENDSTRINGA %s\n", debugstr_a((LPCSTR)lParam));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (!RtlCreateUnicodeStringFromAsciiz(&stringW, (LPCSTR)lParam))
             {
                 mwi->lasterror = MCIERR_OUT_OF_MEMORY;
@@ -1046,7 +1046,7 @@ end_of_mci_open:
         /* fall through */
     case MCIWNDM_SENDSTRINGW:
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             WCHAR *cmdW = (LPWSTR)lParam, *p;
 #else
             WCHAR *cmdW, *p;
@@ -1058,20 +1058,20 @@ end_of_mci_open:
             if (p)
             {
                 static const WCHAR formatW[] = {'%','d',' ',0};
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 SIZE_T len, pos;
 #else
                 int len, pos;
 #endif
 
                 pos = p - (WCHAR *)lParam + 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 len = (SIZE_T)lstrlenW((LPCWSTR)lParam) + 64;
 #else
                 len = lstrlenW((LPCWSTR)lParam) + 64;
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (len > ~(SIZE_T)0 / sizeof(WCHAR))
                 {
                     mwi->lasterror = MCIERR_OUT_OF_MEMORY;
@@ -1079,7 +1079,7 @@ end_of_mci_open:
                 }
 #endif
                 cmdW = malloc(len * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!cmdW)
                 {
                     mwi->lasterror = MCIERR_OUT_OF_MEMORY;
@@ -1096,7 +1096,7 @@ end_of_mci_open:
 
             mwi->lasterror = mciSendStringW(cmdW, mwi->return_string,
                                             ARRAY_SIZE(mwi->return_string), 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 sendstring_done:
 #endif
             if (mwi->lasterror)
@@ -1106,7 +1106,7 @@ sendstring_done:
                 free(cmdW);
 
             if (wMsg == MCIWNDM_SENDSTRINGA)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 RtlFreeUnicodeString(&stringW);
 #else
                 free((void *)lParam);
@@ -1277,7 +1277,7 @@ sendstring_done:
             if (mwi->mci)
             {
                 cmdW = malloc((wcslen((WCHAR *)lParam) + 64) * sizeof(WCHAR));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (!cmdW)
                     RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1295,7 +1295,7 @@ sendstring_done:
             }
 
             if (wMsg == MCIWNDM_SETTIMEFORMATA)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 HeapFree(GetProcessHeap(), 0, (void *)lParam);
 #else
                 free((void *)lParam);

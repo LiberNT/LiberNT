@@ -92,7 +92,7 @@ typedef struct _SM_STOP_CSR_MSG
     ULONG MuSessionId;
 } SM_STOP_CSR_MSG, *PSM_STOP_CSR_MSG;
 
-#if defined(__REACTOS__) && DBG
+#if defined(__LIBERNT__) && DBG
 #include "smrosdbg.h"
 #endif
 
@@ -114,7 +114,7 @@ typedef struct _SM_API_MSG
         SM_START_CSR_MSG StartCsr;
         SM_STOP_CSR_MSG StopCsr;
 
-#if defined(__REACTOS__) && DBG
+#if defined(__LIBERNT__) && DBG
         SM_QUERYINFO_MSG QueryInfo;
 #endif
     } u;

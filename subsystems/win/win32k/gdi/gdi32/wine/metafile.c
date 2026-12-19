@@ -56,7 +56,7 @@
 #include "wingdi.h"
 #include "winreg.h"
 #include "winnls.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/winternl.h"
 #else
 #include "winternl.h"
@@ -136,7 +136,7 @@ static POINT *convert_points( UINT count, const POINTS *pts )
  *  Delete a memory-based metafile.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 typedef struct
 {
     LIST_ENTRY Entry;
@@ -198,7 +198,7 @@ BOOL WINAPI DeleteMetaFile( HMETAFILE hmf )
         SetLastError( ERROR_INVALID_HANDLE );
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     MF_CloseKeptFile( hmf );
 #endif
     return HeapFree( GetProcessHeap(), 0, mh );
@@ -229,7 +229,7 @@ static METAHEADER *MF_ReadMetaFile(HANDLE hfile)
         HeapFree( GetProcessHeap(), 0, mh );
         return NULL;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (mh->mtSize < sizeof(METAHEADER) / 2 || mh->mtSize > MAXDWORD / 2)
     {
         HeapFree( GetProcessHeap(), 0, mh );
@@ -237,7 +237,7 @@ static METAHEADER *MF_ReadMetaFile(HANDLE hfile)
     }
 #endif
     size = mh->mtSize * 2;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         METAHEADER *grown = HeapReAlloc( GetProcessHeap(), 0, mh, size );
 
@@ -466,7 +466,7 @@ BOOL WINAPI PlayMetaFile( HDC hdc, HMETAFILE hmf )
     HANDLETABLE *ht;
     unsigned int offset = 0;
     WORD i;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL ret = TRUE;
 #endif
     HPEN hPen = NULL;
@@ -504,7 +504,7 @@ BOOL WINAPI PlayMetaFile( HDC hdc, HMETAFILE hmf )
     while (offset < mh->mtSize * 2)
     {
         mr = (METARECORD *)((char *)mh + offset);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (mh->mtSize - offset / 2 < 3)
         {
             ret = FALSE;
@@ -516,12 +516,12 @@ BOOL WINAPI PlayMetaFile( HDC hdc, HMETAFILE hmf )
 	if (mr->rdSize < 3) { /* catch illegal record sizes */
             TRACE("Entry got size %d at offset %d, total mf length is %d\n",
                   mr->rdSize,offset,mh->mtSize*2);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ret = FALSE;
 #endif
             break;
 	}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (mr->rdSize > mh->mtSize - offset / 2)
         {
             WARN("record of %u words at offset %u is truncated\n", mr->rdSize, offset);
@@ -554,7 +554,7 @@ BOOL WINAPI PlayMetaFile( HDC hdc, HMETAFILE hmf )
 
     HeapFree( GetProcessHeap(), 0, ht );
     HeapFree( GetProcessHeap(), 0, mh );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return ret;
 #else
     return TRUE;
@@ -595,7 +595,7 @@ BOOL WINAPI EnumMetaFile(HDC hdc, HMETAFILE hmf, MFENUMPROC lpEnumFunc, LPARAM l
 
     ht = HeapAlloc( GetProcessHeap(), HEAP_ZERO_MEMORY,
 			    sizeof(HANDLETABLE) * mh->mtNoObjects);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ht)
     {
         HeapFree( GetProcessHeap(), 0, mh );
@@ -609,7 +609,7 @@ BOOL WINAPI EnumMetaFile(HDC hdc, HMETAFILE hmf, MFENUMPROC lpEnumFunc, LPARAM l
     while (offset < (mh->mtSize * 2))
     {
 	mr = (METARECORD *)((char *)mh + offset);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (mh->mtSize - offset / 2 < 3 || mr->rdSize < 3 || mr->rdSize > mh->mtSize - offset / 2)
         {
             WARN("bad record at offset %u\n", offset);
@@ -647,7 +647,7 @@ BOOL WINAPI EnumMetaFile(HDC hdc, HMETAFILE hmf, MFENUMPROC lpEnumFunc, LPARAM l
     return result;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Whether a bitmap with its bits behind it fits into so many bytes. Only so many lines of it are used if lines is not 0. */
 static BOOL mr_holds_dib( const WORD *data, SIZE_T room, DWORD lines )
 {
@@ -804,7 +804,7 @@ BOOL WINAPI PlayMetaFileRecord( HDC hdc,  HANDLETABLE *ht, METARECORD *mr, UINT 
 
     TRACE("(%p %p %p %u) function %04x\n", hdc, ht, mr, handles, mr->rdFunction);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!mr_is_valid( mr, handles ))
     {
         WARN("record %04x of %u words does not fit together\n", mr->rdFunction, mr->rdSize);
@@ -1072,7 +1072,7 @@ BOOL WINAPI PlayMetaFileRecord( HDC hdc,  HANDLETABLE *ht, METARECORD *mr, UINT 
             font.lfClipPrecision  = HIBYTE(mr->rdParm[7]);
             font.lfQuality        = LOBYTE(mr->rdParm[8]);
             font.lfPitchAndFamily = HIBYTE(mr->rdParm[8]);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             memset( font.lfFaceName, 0, LF_FACESIZE );
             memcpy( font.lfFaceName, mr->rdParm + 9, min( LF_FACESIZE, (mr->rdSize - 12) * sizeof(WORD) ) );
 #else
@@ -1101,7 +1101,7 @@ BOOL WINAPI PlayMetaFileRecord( HDC hdc,  HANDLETABLE *ht, METARECORD *mr, UINT 
         break;
 
     case META_SELECTPALETTE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         GDISelectPalette(hdc, *(ht->objectHandle + mr->rdParm[0]), FALSE);
 #else
         GDISelectPalette(hdc, *(ht->objectHandle + mr->rdParm[1]), mr->rdParm[0]);
@@ -1329,7 +1329,7 @@ HMETAFILE WINAPI SetMetaFileBitsEx( UINT size, const BYTE *lpData )
 
     if (size & 1) return 0;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (size < sizeof(METAHEADER) || mh_in->mtType != METAFILE_MEMORY || mh_in->mtVersion != MFVERSION ||
 #else
     if (!size || mh_in->mtType != METAFILE_MEMORY || mh_in->mtVersion != MFVERSION ||
@@ -1621,7 +1621,7 @@ static BOOL MF_Play_MetaCreateRegion( METARECORD *mr, HRGN hrgn )
 
     for(band  = 0, start = &(mr->rdParm[11]); band < mr->rdParm[5];
  					        band++, start = end + 1) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (start >= (WORD *)mr + mr->rdSize || start + *start + 3 >= (WORD *)mr + mr->rdSize)
         {
             WARN("End points outside record.\n");

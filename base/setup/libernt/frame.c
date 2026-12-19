@@ -128,6 +128,8 @@ CreateFrameFont(
     Font.lfWeight = Weight;
     Font.lfQuality = ANTIALIASED_QUALITY;
     FaceName = SetupUiFaceName();
+    if (!FaceName && Weight == FW_NORMAL)
+        FaceName = L"Tahoma";
     if (FaceName)
     {
         Font.lfCharSet = DEFAULT_CHARSET;

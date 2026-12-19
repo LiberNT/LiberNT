@@ -108,7 +108,7 @@ typedef struct BufferMemory
     LONG                        ref;
     LONG                        lockedbytes;
     LPBYTE                      memory;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SRWLOCK                     region_lock;
     struct
     {
@@ -132,7 +132,7 @@ void DirectSoundDevice_RemoveBuffer(DirectSoundDevice * device, IDirectSoundBuff
 struct IDirectSoundBufferImpl
 {
     IDirectSoundBuffer8         IDirectSoundBuffer8_iface;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BOOL                        resources_acquired;
 #endif
     IDirectSoundNotify          IDirectSoundNotify_iface;

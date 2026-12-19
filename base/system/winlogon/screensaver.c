@@ -254,6 +254,53 @@ InitializeScreenSaver(
 }
 
 
+/* An upgrade keeps the choice of logon.scr, which is gone. The blank screen saver takes its place. */
+static
+BOOL
+ReplaceRetiredScreenSaver(
+    _Inout_updates_(MAX_PATH) PWSTR Path)
+{
+    WCHAR Retired[MAX_PATH], Replacement[MAX_PATH];
+    DWORD Attributes;
+    UINT Length;
+
+    Length = GetSystemDirectoryW(Retired, ARRAYSIZE(Retired));
+    if (Length == 0 || Length + ARRAYSIZE(L"\\scrnsave.scr") > ARRAYSIZE(Retired))
+        return FALSE;
+    wcscpy(Replacement, Retired);
+    wcscat(Retired, L"\\logon.scr");
+    wcscat(Replacement, L"\\scrnsave.scr");
+
+    if ((_wcsicmp(Path, Retired) != 0 && _wcsicmp(Path, L"logon.scr") != 0) ||
+        GetFileAttributesW(Retired) != INVALID_FILE_ATTRIBUTES)
+    {
+        return FALSE;
+    }
+    Attributes = GetFileAttributesW(Replacement);
+    if (Attributes == INVALID_FILE_ATTRIBUTES || (Attributes & FILE_ATTRIBUTE_DIRECTORY))
+        return FALSE;
+
+    wcscpy(Path, Replacement);
+    return TRUE;
+}
+
+
+static
+VOID
+StoreScreenSaver(
+    _In_ HKEY CurrentUser,
+    _In_ PCWSTR Path)
+{
+    HKEY Key;
+
+    if (RegOpenKeyExW(CurrentUser, L"Control Panel\\Desktop", 0, KEY_SET_VALUE, &Key) == ERROR_SUCCESS)
+    {
+        RegSetValueExW(Key, L"SCRNSAVE.EXE", 0, REG_SZ, (PBYTE)Path, (DWORD)(wcslen(Path) + 1) * sizeof(WCHAR));
+        RegCloseKey(Key);
+    }
+}
+
+
 VOID
 StartScreenSaver(
     IN PWLSESSION Session)
@@ -268,7 +315,7 @@ StartScreenSaver(
     HANDLE HandleArray[2];
     LONG rc;
     DWORD Status;
-    BOOL ret = FALSE;
+    BOOL ret = FALSE, Replaced;
 
     if (!ImpersonateLoggedOnUser(Session->UserToken))
     {
@@ -322,6 +369,7 @@ StartScreenSaver(
         goto cleanup;
     }
 
+    Replaced = ReplaceRetiredScreenSaver(szApplicationName);
     wsprintfW(szCommandLine, L"%s /s", szApplicationName);
     TRACE("WL: Executing %S\n", szCommandLine);
 
@@ -349,6 +397,8 @@ StartScreenSaver(
         ERR("WL: Unable to start %S, error %lu\n", szApplicationName, GetLastError());
         goto cleanup;
     }
+    if (Replaced)
+        StoreScreenSaver(hCurrentUser, szApplicationName);
 
     CloseHandle(ProcessInformation.hThread);
 

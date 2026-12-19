@@ -1,12 +1,12 @@
 /*
- * PROJECT:     LiberNT FreeLoader
+ * PROJECT:     LiberNT Boot Loader
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Minimal ARM64 stubs for the UEFI FreeLoader link
+ * PURPOSE:     Minimal ARM64 stubs for the UEFI boot loader link
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 /*
- * Minimal ARM64 stubs to satisfy links in UEFI FreeLDR
+ * Minimal ARM64 stubs to satisfy links in the UEFI boot loader
  */
 
 #include <bl.h>
@@ -66,20 +66,20 @@ __rdtsc(void)
 #endif
 
 #if !defined(_MSC_VER) || defined(__clang__)
-static void __reactos_debugbreak_impl(void)
+static void __bl_debugbreak_impl(void)
 {
     __asm__ volatile("brk #0");
 }
 
-void __debugbreak(void) __attribute__((alias("__reactos_debugbreak_impl")));
+void __debugbreak(void) __attribute__((alias("__bl_debugbreak_impl")));
 
-static void __reactos_fastfail_impl(unsigned int code)
+static void __bl_fastfail_impl(unsigned int code)
 {
     (void)code;
     for (;;) { __asm__ volatile("wfi"); }
 }
 
-void __fastfail(unsigned int code) __attribute__((alias("__reactos_fastfail_impl")));
+void __fastfail(unsigned int code) __attribute__((alias("__bl_fastfail_impl")));
 #endif
 
 void DbgBreakPoint(void)
@@ -105,7 +105,7 @@ FrLdrBugCheckWithMessage(
 }
 
 /*
- * ARM64 FreeLDR uses a simple KSEG0 offset mapping for kernel addresses.
+ * The ARM64 boot loader uses a simple KSEG0 offset mapping for kernel addresses.
  *
  * Virtual Address Layout:
  *   - Physical addresses: 0x0000000000000000 - 0xFFFF7FFFFFFFFFFF

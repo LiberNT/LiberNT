@@ -216,6 +216,46 @@ static void Test_AllocateLockUnlockDeallocate(D3DKMT_HANDLE hAdapter, D3DKMT_HAN
     pfnDestroyCallbacks(hRuntimeDevice);
 }
 
+static void Test_RuntimeAnswersStatusEscapes(D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice)
+{
+    D3DDDI_DEVICECALLBACKS Callbacks;
+    D3DDDICB_ESCAPE Escape;
+    D3DDDI_EXECUTIONSTATEESCAPE ExecutionState;
+    D3DDDI_FRAMELATENCYESCAPE FrameLatency;
+    HANDLE hRuntimeDevice = NULL;
+    HRESULT hr;
+
+    if (pfnCreateCallbacks(hAdapter, hDevice, &Callbacks, &hRuntimeDevice) != S_OK)
+    {
+        skip("no callback table\n");
+        return;
+    }
+
+    memset(&ExecutionState, 0xCC, sizeof(ExecutionState));
+    memset(&Escape, 0, sizeof(Escape));
+    Escape.hDevice = hRuntimeDevice;
+    Escape.Flags.DeviceStatusQuery = 1;
+    Escape.pPrivateDriverData = &ExecutionState;
+    Escape.PrivateDriverDataSize = sizeof(ExecutionState);
+    hr = Callbacks.pfnEscapeCb((HANDLE)(ULONG_PTR)hAdapter, &Escape);
+    ok(hr == S_OK, "device status query escape failed 0x%08lX\n", (long)hr);
+    ok((int)ExecutionState.State == 1,
+       "device status query reported state %d\n", (int)ExecutionState.State);
+
+    FrameLatency.RequestedLatency = 1;
+    memset(&Escape, 0, sizeof(Escape));
+    Escape.hDevice = hRuntimeDevice;
+    Escape.Flags.ChangeFrameLatency = 1;
+    Escape.pPrivateDriverData = &FrameLatency;
+    Escape.PrivateDriverDataSize = sizeof(FrameLatency);
+    hr = Callbacks.pfnEscapeCb((HANDLE)(ULONG_PTR)hAdapter, &Escape);
+    ok(hr == E_INVALIDARG, "frame latency escape without a linked adapter returned 0x%08lX\n", (long)hr);
+    ok(FrameLatency.RequestedLatency == 1, "frame latency escape rewrote the request to %u\n",
+       FrameLatency.RequestedLatency);
+
+    pfnDestroyCallbacks(hRuntimeDevice);
+}
+
 static void Test_ContextLifetimeThroughCallbacks(D3DKMT_HANDLE hAdapter, D3DKMT_HANDLE hDevice)
 {
     D3DDDI_DEVICECALLBACKS Callbacks;
@@ -2087,6 +2127,7 @@ START_TEST(umdcallbacks)
     Test_RefusesMalformedConstruction(hAdapter, hDevice);
     Test_AllocateLockUnlockDeallocate(hAdapter, hDevice);
     Test_ContextLifetimeThroughCallbacks(hAdapter, hDevice);
+    Test_RuntimeAnswersStatusEscapes(hAdapter, hDevice);
     Test_OverlayCallbacksRejectMalformedRequests(hAdapter, hDevice);
     Test_SynchronizationObjectThroughCallbacks(hAdapter, hDevice);
 #if (REACTOS_EXPECTED_UMD_INTERFACE_VERSION >= \

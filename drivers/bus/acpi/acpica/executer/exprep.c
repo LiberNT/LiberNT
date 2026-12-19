@@ -497,6 +497,10 @@ AcpiExPrepFieldValue (
             ObjDesc->Field.ResourceBuffer = Info->ResourceBuffer;
             ObjDesc->Field.ResourceLength = Info->ResourceLength;
         }
+        else if (Info->ConnectionPath)
+        {
+            ObjDesc->Field.ConnectionPath = Info->ConnectionPath;
+        }
 
         ObjDesc->Field.PinNumberIndex = Info->PinNumberIndex;
 

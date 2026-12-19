@@ -567,7 +567,7 @@ static void test_isblank(void)
             else
                 ok(_iswctype_l(c, _BLANK, NULL), "%d should be blank\n", c);
             ok(iswblank(c), "%d should be blank\n", c);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ok((_iswblank_l)(c, NULL), "%d should be blank\n", c);
 #else
             ok(_iswblank_l(c, NULL), "%d should be blank\n", c);
@@ -1348,7 +1348,7 @@ static void test__o_malloc(void)
 
 static void test_clock(void)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* TODO: clock() counting from the CRT start needs a non-timing check */
 #else
     static const int thresh = 100, max_load_delay = 1000;

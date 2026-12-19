@@ -189,6 +189,8 @@ NtfsFsdFlushBuffers(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     }
     if (NT_SUCCESS(Status))
         Status = NtfsPersistPendingSize(VolCB, FileCB, FALSE);
+    if (NT_SUCCESS(Status) && ReadAcquire(&FileCB->ArchivePending))
+        Status = NtfsApplyPendingArchive(VolCB, FileCB);
 
     /* Metadata the library is holding back has to reach the disk too. */
     if (NT_SUCCESS(Status))

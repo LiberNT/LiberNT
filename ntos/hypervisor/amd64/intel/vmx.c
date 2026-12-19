@@ -27,7 +27,7 @@
  * SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "hvcompat.h"
 #else
 #include "opt_bhyve_snapshot.h"
@@ -67,11 +67,11 @@
 
 #include "vmm_lapic.h"
 #include "vmm_host.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "vmm_ioport.h"
 #endif
 #include "vmm_stat.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "vatpic.h"
 #endif
 #include "vlapic.h"
@@ -83,7 +83,7 @@
 #include "vmx_msr.h"
 #include "x86.h"
 #include "vmx_controls.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "io/ppt.h"
 #endif
 
@@ -118,7 +118,7 @@
  * The memory of an assigned device keeps the type that the guest gives it, so
  * the guest needs its own page attribute table.
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define	HV_VM_EXIT_LOAD_PAT	VM_EXIT_LOAD_PAT
 #define	HV_VM_ENTRY_LOAD_PAT	VM_ENTRY_LOAD_PAT
 #else
@@ -158,7 +158,7 @@ SYSCTL_NODE(_hw_vmm, OID_AUTO, vmx, CTLFLAG_RW | CTLFLAG_MPSAFE, NULL,
     NULL);
 
 int vmxon_enabled[MAXCPU];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static char *vmxon_region;
 #else
 static uint8_t *vmxon_region;
@@ -233,7 +233,7 @@ SYSCTL_INT(_hw_vmm_vmx_cap, OID_AUTO, virtual_interrupt_delivery,
     &virtual_interrupt_delivery, 0, "APICv virtual interrupt delivery support");
 
 static int posted_interrupts;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static int preemption_timer;
 static int preemption_timer_shift;
 #endif
@@ -349,7 +349,7 @@ static int vmx_getdesc(void *vcpui, int reg, struct seg_desc *desc);
 static int vmx_getreg(void *vcpui, int reg, uint64_t *retval);
 static int vmxctx_setreg(struct vmxctx *vmxctx, int reg, uint64_t val);
 static void vmx_inject_pir(struct vlapic *vlapic);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void vmx_dr_set_active(struct vmx_vcpu *vcpu, int active);
 #endif
 #ifdef BHYVE_SNAPSHOT
@@ -779,7 +779,7 @@ vmx_modinit(int ipinum)
 		return (error);
 	}
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	error = vmx_set_ctlreg(MSR_VMX_PINBASED_CTLS, MSR_VMX_TRUE_PINBASED_CTLS,
 	    PINBASED_PREMPTION_TIMER, 0, &tmp);
 	if (error == 0) {
@@ -938,7 +938,7 @@ vmx_modinit(int ipinum)
 		    MSR_VMX_TRUE_PINBASED_CTLS, PINBASED_POSTED_INTERRUPT, 0,
 		    &tmp);
 		if (error == 0) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 			pirvec = lapic_ipi_alloc();
 #else
 			pirvec = lapic_ipi_alloc(pti ? &IDTVEC(justreturn1_pti) :
@@ -1047,7 +1047,7 @@ vmx_modinit(int ipinum)
 static void
 vmx_trigger_hostintr(int vector)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	uintptr_t func;
 	PKIDTENTRY64 gd;
 
@@ -1135,7 +1135,7 @@ vmx_init(struct vm *vm, pmap_t pmap)
 	 */
 	ept_invalidate_mappings(vmx->eptp);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	vmx->apic_access_page = malloc_aligned(PAGE_SIZE, PAGE_SIZE, M_VMX,
 	    M_WAITOK | M_ZERO);
 #endif
@@ -1177,7 +1177,7 @@ vmx_init(struct vm *vm, pmap_t pmap)
 	    guest_msr_rw(vmx, MSR_SYSENTER_CS_MSR) ||
 	    guest_msr_rw(vmx, MSR_SYSENTER_ESP_MSR) ||
 	    guest_msr_rw(vmx, MSR_SYSENTER_EIP_MSR) ||
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	    guest_msr_ro(vmx, MSR_EFER) ||
 #else
 	    guest_msr_rw(vmx, MSR_EFER) ||
@@ -1186,7 +1186,7 @@ vmx_init(struct vm *vm, pmap_t pmap)
 	    ((cap_rdpid || cap_rdtscp) && guest_msr_ro(vmx, MSR_TSC_AUX)))
 		panic("vmx_init: error setting guest msr access");
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (virtual_interrupt_delivery && vm->LocalApic) {
 		error = HvpMapApicAccessPage(vm, vmx->apic_access_page);
 #else
@@ -1218,7 +1218,7 @@ vmx_vcpu_init(void *vmi, struct vcpu *vcpu1, int vcpuid)
 	vcpu->vmx = vmx;
 	vcpu->vcpu = vcpu1;
 	vcpu->vcpuid = vcpuid;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	vcpu->vmcs = malloc_aligned(sizeof(*vmcs) + sizeof(struct hv_vmcs_state),
 	    PAGE_SIZE, M_VMX, M_WAITOK | M_ZERO);
 	hv_vmcs_state(vcpu->vmcs)->cpu = NOCPU;
@@ -1257,21 +1257,21 @@ vmx_vcpu_init(void *vmi, struct vcpu *vcpu1, int vcpuid)
 		KASSERT(cap_wbinvd_exit, ("WBINVD trap not available"));
 		procbased_ctls2 |= PROCBASED2_WBINVD_EXITING;
 	}
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	vcpu->cap.proc_ctls2 = procbased_ctls2;
 	if (!vmx->vm->LocalApic)
 		vcpu->cap.proc_ctls2 &= ~(PROCBASED2_VIRTUALIZE_APIC_ACCESSES |
 		    PROCBASED2_APIC_REGISTER_VIRTUALIZATION |
 		    PROCBASED2_VIRTUAL_INTERRUPT_DELIVERY);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	error += vmwrite(VMCS_SEC_PROC_BASED_CTLS, vcpu->cap.proc_ctls2);
 #else
 	error += vmwrite(VMCS_SEC_PROC_BASED_CTLS, procbased_ctls2);
 #endif
 	error += vmwrite(VMCS_EXIT_CTLS, exit_ctls);
 	error += vmwrite(VMCS_ENTRY_CTLS, entry_ctls);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	error += vmwrite(VMCS_MSR_BITMAP, vtophys(vcpu->msr_bitmap));
 #else
 	error += vmwrite(VMCS_MSR_BITMAP, vtophys(vmx->msr_bitmap));
@@ -1302,7 +1302,7 @@ vmx_vcpu_init(void *vmi, struct vcpu *vcpu1, int vcpuid)
 	}
 
 	if (virtual_interrupt_delivery) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		error += vmwrite(VMCS_APIC_ACCESS, vtophys(vmx->apic_access_page));
 #else
 		error += vmwrite(VMCS_APIC_ACCESS, APIC_ACCESS_ADDRESS);
@@ -1323,7 +1323,7 @@ vmx_vcpu_init(void *vmi, struct vcpu *vcpu1, int vcpuid)
 	vcpu->cap.set |= cap_rdpid != 0 ? 1 << VM_CAP_RDPID : 0;
 	vcpu->cap.set |= cap_rdtscp != 0 ? 1 << VM_CAP_RDTSCP : 0;
 	vcpu->cap.proc_ctls = procbased_ctls;
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	vcpu->cap.proc_ctls2 = procbased_ctls2;
 #endif
 	vcpu->cap.exc_bitmap = exc_bitmap;
@@ -1399,7 +1399,7 @@ vmx_invvpid(struct vmx *vmx, struct vmx_vcpu *vcpu, pmap_t pmap, int running)
 		return;
 	}
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	KASSERT(KeGetCurrentIrql() >= DISPATCH_LEVEL, ("outside critical section"));
 #else
 	KASSERT(curthread->td_critnest > 0, ("%s: vcpu %d running outside "
@@ -1455,7 +1455,7 @@ vmx_set_pcpu_defaults(struct vmx *vmx, struct vmx_vcpu *vcpu, pmap_t pmap)
 	vmcs_write(VMCS_HOST_TR_BASE, vmm_get_host_trbase());
 	vmcs_write(VMCS_HOST_GDTR_BASE, vmm_get_host_gdtrbase());
 	vmcs_write(VMCS_HOST_GS_BASE, vmm_get_host_gsbase());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	vmcs_write(VMCS_HOST_IDTR_BASE, vmm_get_host_idtrbase());
 #endif
 	vmx_invvpid(vmx, vcpu, pmap, 1);
@@ -1640,7 +1640,7 @@ vmx_inject_interrupts(struct vmx_vcpu *vcpu, struct vlapic *vlapic,
 			vmx_set_nmi_window_exiting(vcpu);
 	}
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/* The owner of the virtual machine asked to hear when the guest takes interrupts again */
 	if (vcpu->vcpu->InterruptWindow == HV_WINDOW_REQUESTED) {
 		if ((vmcs_read(VMCS_GUEST_RFLAGS) & PSL_I) != 0 &&
@@ -1687,7 +1687,7 @@ vmx_inject_interrupts(struct vmx_vcpu *vcpu, struct vlapic *vlapic,
 		    ("invalid vector %d from local APIC", vector));
 	} else {
 		/* Ask the legacy pic for a vector to inject */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		vector = vcpu->vcpu->ExtIntVector;
 #else
 		vatpic_pending_intr(vcpu->vmx->vm, &vector);
@@ -1742,7 +1742,7 @@ vmx_inject_interrupts(struct vmx_vcpu *vcpu, struct vlapic *vlapic,
 		vlapic_intr_accepted(vlapic, vector);
 	} else {
 		vm_extint_clear(vcpu->vcpu);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 		vatpic_intr_accepted(vcpu->vmx->vm, vector);
 #endif
 
@@ -2245,7 +2245,7 @@ ept_fault_type(uint64_t ept_qual)
 	return (fault_type);
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static bool
 ept_emulation_fault(uint64_t ept_qual)
 {
@@ -2422,7 +2422,7 @@ vmx_handle_apic_access(struct vmx_vcpu *vcpu, struct vm_exit *vmexit)
 		}
 	}
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/*
 	 * Every other register is undefined or, as the extended interrupt
 	 * vectors at 0x500, belongs to another processor. Guests try those
@@ -2473,7 +2473,7 @@ emulate_wrmsr(struct vmx_vcpu *vcpu, u_int num, uint64_t val, bool *retu)
 {
 	int error;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/* The owner of the virtual machine decides about the APIC base */
 	if (num == MSR_APICBASE || (lapic_msr(num) && !HvpLocalApicMsrAllowed(vcpu->vcpu)))
 		return (EINVAL);
@@ -2494,7 +2494,7 @@ emulate_rdmsr(struct vmx_vcpu *vcpu, u_int num, bool *retu)
 	uint32_t eax, edx;
 	int error;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (lapic_msr(num) && num != MSR_APICBASE && !HvpLocalApicMsrAllowed(vcpu->vcpu))
 		return (EINVAL);
 #endif
@@ -2720,7 +2720,7 @@ vmx_exit_process(struct vmx *vmx, struct vmx_vcpu *vcpu, struct vm_exit *vmexit)
 	case EXIT_REASON_HLT:
 		vmm_stat_incr(vcpu->vcpu, VMEXIT_HLT, 1);
 		SDT_PROBE3(vmm, vmx, exit, halt, vmx, vcpuid, vmexit);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (HvpHaltInPlace(vcpu->vcpu)) {
 			handled = HANDLED;
 			break;
@@ -2750,7 +2750,7 @@ vmx_exit_process(struct vmx *vmx, struct vmx_vcpu *vcpu, struct vm_exit *vmexit)
 		SDT_PROBE3(vmm, vmx, exit, intrwindow, vmx, vcpuid, vmexit);
 		vmx_clear_int_window_exiting(vcpu);
 		return (1);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	case EXIT_REASON_DR_ACCESS:
 		/* Run the instruction again, with the guest's debug registers in place */
 		vmx_dr_set_active(vcpu, 1);
@@ -2830,7 +2830,7 @@ vmx_exit_process(struct vmx *vmx, struct vmx_vcpu *vcpu, struct vm_exit *vmexit)
 	case EXIT_REASON_CPUID:
 		vmm_stat_incr(vcpu->vcpu, VMEXIT_CPUID, 1);
 		SDT_PROBE3(vmm, vmx, exit, cpuid, vmx, vcpuid, vmexit);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (HvpCpuidExits(vcpu->vcpu, (uint32_t)vmxctx->guest_rax)) {
 			vmexit->exitcode = VM_EXITCODE_HV_CPUID;
 			break;
@@ -2882,7 +2882,7 @@ vmx_exit_process(struct vmx *vmx, struct vmx_vcpu *vcpu, struct vm_exit *vmexit)
 			return (1);
 		}
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (intr_vec == IDT_DB && !vcpu->dr_active) {
 			vmxctx->guest_dr6 = (vmxctx->guest_dr6 & ~0xfULL) | (qual & 0x600f) | DBREG_DR6_RESERVED1;
 			vmx_dr_set_active(vcpu, 1);
@@ -2949,7 +2949,7 @@ vmx_exit_process(struct vmx *vmx, struct vmx_vcpu *vcpu, struct vm_exit *vmexit)
 		 * this must be an instruction that accesses MMIO space.
 		 */
 		gpa = vmcs_gpa();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (HvpGpaIsMapped(vmx->vm, gpa) || apic_access_fault(vcpu, gpa)) {
 #else
 		if (vm_mem_allocated(vcpu->vcpu, gpa) ||
@@ -2962,7 +2962,7 @@ vmx_exit_process(struct vmx *vmx, struct vmx_vcpu *vcpu, struct vm_exit *vmexit)
 			vmm_stat_incr(vcpu->vcpu, VMEXIT_NESTED_FAULT, 1);
 			SDT_PROBE5(vmm, vmx, exit, nestedfault,
 			    vmx, vcpuid, vmexit, gpa, qual);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		} else {
 			vmexit_inst_emul(vmexit, gpa,
 			    (qual & EPT_VIOLATION_GLA_VALID) ? vmcs_gla() : VIE_INVALID_GLA);
@@ -3143,7 +3143,7 @@ vmx_exit_handle_nmi(struct vmx_vcpu *vcpu, struct vm_exit *vmexit)
 	}
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void
 vmx_dr_set_active(struct vmx_vcpu *vcpu, int active)
 {
@@ -3175,7 +3175,7 @@ vmx_dr_enter_guest(struct vmxctx *vmxctx)
 
 	/* Save host control debug registers. */
 	vmxctx->host_dr7 = rdr7();
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	vmxctx->host_debugctl = rdmsr(MSR_DEBUGCTLMSR);
 #endif
 
@@ -3185,7 +3185,7 @@ vmx_dr_enter_guest(struct vmxctx *vmxctx)
 	 * guest DR7 and DEBUGCTL are saved/restored in the VMCS.
 	 */
 	load_dr7(0);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	if (vmxctx->host_debugctl != 0)
 		wrmsr(MSR_DEBUGCTLMSR, 0);
 #endif
@@ -3236,7 +3236,7 @@ vmx_dr_leave_guest(struct vmxctx *vmxctx)
 	load_dr3(vmxctx->host_dr3);
 	load_dr6(vmxctx->host_dr6);
 	/* VM-exit clears DEBUGCTL; a failed entry also leaves it cleared. */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	if (vmxctx->host_debugctl != 0)
 		wrmsr(MSR_DEBUGCTLMSR, vmxctx->host_debugctl);
 #endif
@@ -3253,7 +3253,7 @@ vmx_pmap_activate(struct vmx *vmx, pmap_t pmap)
 	cpu = curcpu;
 
 	CPU_SET_ATOMIC(cpu, &pmap->pm_active);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	smr_enter(pmap->pm_eptsmr);
 #endif
 	eptgen = atomic_load_long(&pmap->pm_eptgen);
@@ -3267,7 +3267,7 @@ vmx_pmap_activate(struct vmx *vmx, pmap_t pmap)
 static __inline void
 vmx_pmap_deactivate(struct vmx *vmx, pmap_t pmap)
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	smr_exit(pmap->pm_eptsmr);
 #endif
 	CPU_CLR_ATOMIC(curcpu, &pmap->pm_active);
@@ -3286,7 +3286,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 	uint32_t exit_reason;
 	struct region_descriptor gdtr, idtr;
 	uint16_t ldt_sel;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	int64_t left;
 #endif
 
@@ -3296,7 +3296,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 	vmxctx = &vcpu->ctx;
 	vlapic = vm_lapic(vcpu->vcpu);
 	vmexit = vm_exitinfo(vcpu->vcpu);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	launched = 0;
 #else
 	launched = 0;
@@ -3308,7 +3308,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 	vmx_msr_guest_enter(vcpu);
 
 	VMPTRLD(vmcs);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	launched = hv_vmcs_state(vmcs)->launched;
 	if ((vcpu->cap.exc_bitmap & ~(1 << IDT_DB)) !=
 	    ((vmx->vm->ExceptionExitBitmap | (1 << IDT_MC)) & ~(1 << IDT_DB))) {
@@ -3325,7 +3325,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 	 * If the life of a virtual machine was spent entirely in the context
 	 * of a single process we could do this once in vmx_init().
 	 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (vcpu->host_cr3 != rcr3()) {
 		vcpu->host_cr3 = rcr3();
 		vmcs_write(VMCS_HOST_CR3, vcpu->host_cr3);
@@ -3336,7 +3336,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 
 	vmcs_write(VMCS_GUEST_RIP, rip);
 	vmx_set_pcpu_defaults(vmx, vcpu, pmap);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/*
 	 * A VM exit clears DEBUGCTL and sets the limits of the GDT and the IDT to
 	 * 64 KB, which nothing here minds before the end of the run. TSC_AUX is
@@ -3361,7 +3361,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		    "%#llx/%#llx", __func__, vmcs_guest_rip(), rip));
 
 		handled = UNHANDLED;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		/* A guest that has just halted is often woken soon, and while this waits for it no IPI is needed */
 		if (vcpu->vcpu->HaltInGuest && !vcpu->halted)
 			HvpPollHalt(vcpu->vcpu, (vmcs_read(VMCS_GUEST_RFLAGS) & PSL_I) != 0);
@@ -3385,7 +3385,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		 * pmap_invalidate_ept().
 		 */
 		disable_intr();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		/* A timer that is due raises its interrupt before interrupts are injected */
 		left = HvpTimeLeft(vcpu->vcpu);
 #endif
@@ -3396,7 +3396,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		 * vmx_inject_interrupts() can suspend the vcpu due to a
 		 * triple fault.
 		 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (preemption_timer) {
 			uint32_t ticks = min((uint64_t)left >> preemption_timer_shift, 0xffffffffULL);
 
@@ -3465,7 +3465,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		 * The userspace hypervisor probably doesn't use a
 		 * LDT, but save and restore it to be safe.
 		 */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 		sgdt(&gdtr);
 		sidt(&idtr);
 		ldt_sel = sldt();
@@ -3486,7 +3486,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		 * interrupts disabled. This location is chosen for
 		 * simplicity.
 		 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (vcpu->dr_active)
 			vmx_dr_enter_guest(vmxctx);
 #else
@@ -3505,7 +3505,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		rc = vmx_enter_guest(vmxctx, vmx, launched);
 
 		vmx_pmap_deactivate(vmx, pmap);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (vcpu->dr_active)
 			vmx_dr_leave_guest(vmxctx);
 #else
@@ -3529,7 +3529,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 		if (rc == VMX_GUEST_VMEXIT) {
 			vmx_exit_handle_nmi(vcpu, vmexit);
 			enable_intr();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 			hv_vmcs_state(vmcs)->launched = 1;
 			if (!vcpu->efer_cached) {
 				vcpu->guest_efer = vmcs_read(VMCS_GUEST_IA32_EFER);
@@ -3542,7 +3542,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 			vmx_exit_inst_error(vmxctx, rc, vmexit);
 		}
 		launched = 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		if (vcpu->halted && vmcs_read(VMCS_GUEST_ACTIVITY) == 0) {
 			vcpu->halted = 0;
 			vcpu->vcpu->HaltInGuest = 0;
@@ -3565,7 +3565,7 @@ vmx_run(void *vcpui, register_t rip, pmap_t pmap, struct vm_eventinfo *evinfo)
 	VMX_CTR1(vcpu, "returning from vmx_run: exitcode %d",
 	    vmexit->exitcode);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	disable_intr();
 	bare_lgdt(&gdtr);
 	lidt(&idtr);
@@ -3590,7 +3590,7 @@ vmx_vcpu_cleanup(void *vcpui)
 	vpid_free(vcpu->state.vpid);
 	free(vcpu->pir_desc, M_VMX);
 	free(vcpu->apic_page, M_VMX);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	HvpVmcsEvict(vcpu->vmcs);
 	free(vcpu->msr_bitmap, M_VMX);
 #endif
@@ -3603,7 +3603,7 @@ vmx_cleanup(void *vmi)
 {
 	struct vmx *vmx = vmi;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (virtual_interrupt_delivery && vmx->vm->LocalApic)
 		vm_unmap_mmio(vmx->vm, DEFAULT_APIC_BASE, PAGE_SIZE);
 	free(vmx->apic_access_page, M_VMX);
@@ -3762,7 +3762,7 @@ vmx_shadow_reg(int reg)
 	return (shreg);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /*
  * The guest's writes to EFER exit, so only LMA can differ from the copy, and after a VM exit LMA is
  * CR0.PG && LME: VM entry requires it (SDM 26.3.1.1) and the processor keeps it so while the guest runs.
@@ -3804,7 +3804,7 @@ vmx_getreg(void *vcpui, int reg, uint64_t *retval)
 	case VM_REG_GUEST_TPR:
 		*retval = vlapic_get_cr8(vm_lapic(vcpu->vcpu));
 		return (0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	case VM_REG_GUEST_EFER:
 		if (vcpu->efer_cached)
 			return (vmx_get_cached_efer(vcpu, running, retval));
@@ -3843,7 +3843,7 @@ vmx_setreg(void *vcpui, int reg, uint64_t val)
 		return (EINVAL);
 
 	error = vmcs_setreg(vcpu->vmcs, running, reg, val);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	if (reg == VM_REG_GUEST_DR7)
 		vcpu->dr_set_up = 0;
 	/* EFER as its owner left it is read again after the next VM exit */
@@ -4107,7 +4107,7 @@ vmx_setcap(void *vcpui, int type, int val)
 	return (0);
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static struct vmspace *
 vmx_vmspace_alloc(vm_offset_t min, vm_offset_t max)
 {
@@ -4229,7 +4229,7 @@ vmx_pending_intr(struct vlapic *vlapic, int *vecptr)
 	 * interrupt by reevaluating virtual interrupts
 	 * following Section 30.2.1 in the Intel SDM Volume 3.
 	 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/* Only the thread that runs the virtual processor comes here, whatever the last exit was */
 	UNREFERENCED_PARAMETER(vmexit);
 	if (vmcs_getreg(vlapic_vtx->vcpu->vmcs, 0, VMCS_IDENT(VMCS_GUEST_INTR_STATUS), &pirval) != 0)
@@ -4390,13 +4390,13 @@ vmx_enable_x2apic_mode_vid(struct vlapic *vlapic)
 	vmcs_write(VMCS_SEC_PROC_BASED_CTLS, proc_ctls2);
 	VMCLEAR(vmcs);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/* The APIC access page belongs to the virtual machine, so it can stay mapped */
 	error = vmx_allow_x2apic_msrs(vcpu);
 	KASSERT(error == 0, ("vmx_allow_x2apic_msrs error"));
 	UNREFERENCED_PARAMETER(vmx);
 #endif
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	if (vlapic->vcpuid == 0) {
 		/*
 		 * The nested page table mappings are shared by all vcpus
@@ -4756,7 +4756,7 @@ const struct vmm_ops vmm_ops_intel = {
 	.setdesc	= vmx_setdesc,
 	.getcap		= vmx_getcap,
 	.setcap		= vmx_setcap,
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	.vmspace_alloc	= vmx_vmspace_alloc,
 	.vmspace_free	= vmx_vmspace_free,
 #endif
@@ -4768,7 +4768,7 @@ const struct vmm_ops vmm_ops_intel = {
 #endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 int
 vmx_hv_msr(void *vcpui, u_int num, uint64_t *val, bool write)
 {

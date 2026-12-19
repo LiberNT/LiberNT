@@ -793,12 +793,12 @@ DWORD WINAPI GetFileVersionInfoSizeExW( DWORD flags, LPCWSTR filename, LPDWORD r
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         DWORD error = GetLastError();
 #endif
         HANDLE handle = CreateFileW( filename, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
                                      NULL, OPEN_EXISTING, 0, 0 );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (handle == INVALID_HANDLE_VALUE)
         {
             SetLastError( error );
@@ -867,7 +867,7 @@ DWORD WINAPI GetFileVersionInfoSizeExA( DWORD flags, LPCSTR filename, LPDWORD ha
     return retval;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void apply_file_version_lie( LPCWSTR filename, VS_VERSION_INFO_STRUCT32 *vvis, DWORD datasize )
 {
     RTL_OSVERSIONINFOEXW real;
@@ -969,7 +969,7 @@ BOOL WINAPI GetFileVersionInfoExW( DWORD flags, LPCWSTR filename, DWORD ignored,
         return TRUE;
 
     case IMAGE_NT_SIGNATURE:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         apply_file_version_lie( filename, vvis, min( len, datasize ) );
 #endif
         /* We have a 32bit resource.
@@ -1602,7 +1602,7 @@ BOOL WINAPI GetVersionExW( OSVERSIONINFOW *info )
 /***********************************************************************
  *         GetCurrentApplicationUserModelId   (kernelbase.@)
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static LONG get_package_identity( HANDLE process )
 {
     HANDLE token;
@@ -1618,7 +1618,7 @@ static LONG get_package_identity( HANDLE process )
 
 LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentApplicationUserModelId( UINT32 *length, WCHAR *id )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LONG ret;
 
     TRACE( "(%p %p)\n", length, id );
@@ -1637,7 +1637,7 @@ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentApplicationUserModelId( UINT32 *le
  */
 LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageFamilyName( UINT32 *length, WCHAR *name )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "(%p %p)\n", length, name );
 
     if (!length) return ERROR_INVALID_PARAMETER;
@@ -1664,7 +1664,7 @@ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageFullName( UINT32 *length, W
  */
 LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageId( UINT32 *len, BYTE *buffer )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "(%p %p)\n", len, buffer );
 
     if (!len) return ERROR_INVALID_PARAMETER;
@@ -1680,7 +1680,7 @@ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackageId( UINT32 *len, BYTE *buff
  */
 LONG WINAPI GetCurrentPackageInfo( const UINT32 flags, UINT32 *buffer_size, BYTE *buffer, UINT32 *count )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "(%#x %p %p %p)\n", flags, buffer_size, buffer, count );
 
     if (!buffer_size) return ERROR_INVALID_PARAMETER;
@@ -1696,7 +1696,7 @@ LONG WINAPI GetCurrentPackageInfo( const UINT32 flags, UINT32 *buffer_size, BYTE
  */
 LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackagePath( UINT32 *length, WCHAR *path )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "(%p %p)\n", length, path );
 
     if (!length) return ERROR_INVALID_PARAMETER;
@@ -1713,7 +1713,7 @@ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetCurrentPackagePath( UINT32 *length, WCHAR
  */
 LONG WINAPI /* DECLSPEC_HOTPATCH */ GetPackageFullName( HANDLE process, UINT32 *length, WCHAR *name )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "(%p %p %p)\n", process, length, name );
 
     if (!process || !length) return ERROR_INVALID_PARAMETER;
@@ -1725,7 +1725,7 @@ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetPackageFullName( HANDLE process, UINT32 *
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /***********************************************************************
  *         GetPackageId   (kernelbase.@)
  */
@@ -1743,7 +1743,7 @@ LONG WINAPI GetPackageId( HANDLE process, UINT32 *length, BYTE *buffer )
  */
 LONG WINAPI /* DECLSPEC_HOTPATCH */ GetPackageFamilyName( HANDLE process, UINT32 *length, WCHAR *name )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE( "(%p %p %p)\n", process, length, name );
 #else
     FIXME( "(%p %p %p): stub\n", process, length, name );
@@ -1752,7 +1752,7 @@ LONG WINAPI /* DECLSPEC_HOTPATCH */ GetPackageFamilyName( HANDLE process, UINT32
     if (!process || !length)
         return ERROR_INVALID_PARAMETER;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     return get_package_identity( process );
 #else
     return APPMODEL_ERROR_NO_PACKAGE;

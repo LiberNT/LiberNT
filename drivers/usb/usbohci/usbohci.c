@@ -1999,8 +1999,8 @@ OHCI_PollAsyncEndpoint(IN POHCI_EXTENSION OhciExtension,
 
                             do
                             {
-                                transfer = transfer->NextTD->OhciTransfer;
                                 NextTD = transfer->NextTD;
+                                transfer = NextTD->OhciTransfer;
                             }
                             while (transfer && TransferNumber ==
                                    transfer->TransferParameters->TransferCounter);

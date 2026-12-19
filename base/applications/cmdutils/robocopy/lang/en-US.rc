@@ -1,0 +1,288 @@
+/*
+ * PROJECT:     LiberNT Robocopy
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_BANNER "\n\
+-------------------------------------------------------------------------------\n\
+   ROBOCOPY     ::     Robust File Copy for Windows                              \n\
+-------------------------------------------------------------------------------\n\
+\n"
+    IDS_RULE "\n\
+------------------------------------------------------------------------------\n\
+\n"
+    IDS_STARTED "  Started : %s\n"
+    IDS_ENDED "   Ended : %s\n\
+\n"
+    IDS_SOURCE "   Source %c %s\n"
+    IDS_DEST "     Dest %c %s\n\
+\n"
+    IDS_FILES "    Files : %s\n"
+    IDS_EXC_FILES "Exc Files : %s\n"
+    IDS_EXC_DIRS " Exc Dirs : %s\n"
+    IDS_OPTIONS "  Options : %s\n"
+    IDS_SIMPLE_USAGE "       Simple Usage :: ROBOCOPY source destination /MIR\n\
+\n\
+             source :: Folder to copy from (drive:\\path or \\\\server\\share\\path).\n\
+        destination :: Folder to copy to   (drive:\\path or \\\\server\\share\\path).\n\
+               /MIR :: Makes the destination equal to the source.\n\
+\n\
+    For all the options run ROBOCOPY /?\n\
+\n\
+****  /MIR can DELETE files as well as copy them !\n"
+    IDS_USAGE "              Usage :: ROBOCOPY source destination [file [file]...] [options]\n\
+\n\
+             source :: Folder to copy from (drive:\\path or \\\\server\\share\\path).\n\
+        destination :: Folder to copy to   (drive:\\path or \\\\server\\share\\path).\n\
+               file :: Names of the files to copy, wildcards allowed. The default is *.*\n"
+    IDS_GROUP "\n\
+::\n\
+:: %s :\n\
+::\n"
+    IDS_GROUP_COPY "Copy options"
+    IDS_GROUP_SPEED "Speed options"
+    IDS_GROUP_FILES "File selection options"
+    IDS_GROUP_RETRY "Retry options"
+    IDS_GROUP_LOG "Logging options"
+    IDS_GROUP_JOB "Job options"
+    IDS_RESULT "\n\
+::\n\
+:: Exit code :\n\
+::\n\
+                  1 :: files were copied.\n\
+                  2 :: the destination has extra files or folders.\n\
+                  4 :: a file and a folder have the same name.\n\
+                  8 :: some files or folders could not be copied.\n\
+                 16 :: nothing was done because of an error.\n\
+                       The values that apply are added up. 0 is nothing to do.\n"
+    IDS_BAD_PARAMETER "ERROR : Invalid Parameter #%u : ""%s""\n\
+\n"
+    IDS_BAD_JOB_LINE "ERROR : Invalid Job File, Line #%u :""%s""\n"
+    IDS_NO_SOURCE "ERROR : No Source Directory Specified.\n\
+\n"
+    IDS_NO_DEST "ERROR : No Destination Directory Specified.\n\
+\n"
+    IDS_MT_IPG "The /IPG option cannot be used with the /MT option.\n\
+\n"
+    IDS_MT_EFSRAW "The /EFSRAW option cannot be used with the /MT option.\n\
+\n"
+    IDS_MT_LFSM "The /LFSM option cannot be used with the /MT or /EFSRAW options.\n\
+\n"
+    IDS_NO_BACKUP_RIGHT "ERROR : You do not have the Backup and Restore Files user rights.\n\
+\n\
+*****  You need them for /B and /ZB.\n\
+\n"
+    IDS_NO_AUDIT_RIGHT "ERROR : You do not have the Manage Auditing user right.\n\
+\n\
+*****  You need it to copy auditing information (/COPY:U or /COPYALL).\n\
+\n"
+    IDS_QUITTING " Quitting : /QUIT Specified on Command Line.\n"
+    IDS_LOG_FILE "\n\
+ Log File : %s\n"
+    IDS_JOB_FILE "\n\
+ Job File : %s\n"
+    IDS_ERROR "%04u/%02u/%02u %02u:%02u:%02u ERROR %lu (0x%08lX) %s %s\n\
+%s\n"
+    IDS_WAITING "Waiting %lu seconds..."
+    IDS_RETRYING " Retrying...\n"
+    IDS_RETRY_LIMIT "\n\
+ERROR: RETRY LIMIT EXCEEDED.\n"
+    IDS_HOURS "    Hours : Paused at %02u:%02u until %02u:%02u..."
+    IDS_HOURS_DONE " Resumed.\n\
+\n"
+    IDS_MONITOR "\n  Monitor : Waiting for %lu minutes and %lu changes..."
+    IDS_MONITOR_DONE " %lu minutes and %lu changes.\n"
+    IDS_LOW_SPACE "\n    Space : Waiting for free space on the destination..."
+    IDS_SUMMARY_DIRS "    Dirs :"
+    IDS_SUMMARY_FILES "   Files :"
+    IDS_SUMMARY_BYTES "   Bytes :"
+    IDS_SUMMARY_TIMES "   Times :%10s%10s%20s%10s%10s\n"
+    IDS_TOTAL "Total"
+    IDS_COPIED "Copied"
+    IDS_SKIPPED "Skipped"
+    IDS_MISMATCH "Mismatch"
+    IDS_FAILED "FAILED"
+    IDS_EXTRAS "Extras"
+    IDS_SPEED "\n\
+\n\
+   Speed :%22s Bytes/sec.\n\
+   Speed :%22s MegaBytes/min.\n"
+    IDS_VERB_COPY "Copying File"
+    IDS_VERB_SECURITY "Copying NTFS Security to Destination File"
+    IDS_VERB_DIR_SECURITY "Copying NTFS Security to Destination Directory"
+    IDS_VERB_ATTRIBUTES "Changing File Attributes"
+    IDS_VERB_DELETE_SOURCE "Deleting Source File"
+    IDS_VERB_DELETE_FILE "Deleting Extra File"
+    IDS_VERB_DELETE_DIR "Deleting Extra Directory"
+    IDS_VERB_SOURCE "Accessing Source Directory"
+    IDS_VERB_DEST "Accessing Destination Directory"
+    IDS_VERB_CREATE_DIR "Creating Destination Directory"
+    IDS_VERB_DIR_TIMES "Changing Directory Attributes"
+    IDS_VERB_SOURCE_FS "Getting File System Type of Source"
+    IDS_VERB_DEST_FS "Getting File System Type of Destination"
+    IDS_VERB_OPEN_LOG "Opening Log File"
+    IDS_VERB_OPEN_JOB "Opening Job File"
+    IDS_VERB_SAVE_JOB "Writing Job File"
+    IDS_VERB_EXPAND_SOURCE "Expanding Source Pathname"
+    IDS_VERB_EXPAND_DEST "Expanding Destination Pathname"
+    IDS_JOB_HEADER "::\n\
+:: Robocopy Job %s\n\
+::\n\
+:: Created by %s on %s at %s\n\
+::\n"
+    IDS_JOB_SOURCE "Source folder"
+    IDS_JOB_DEST "Destination folder"
+    IDS_JOB_FILES "Files to copy"
+    IDS_JOB_XDIRS "Folders to leave out"
+    IDS_JOB_XFILES "Files to leave out"
+    IDS_JOB_LATER "to be given on the command line"
+    IDS_JOB_ALL "all names, unless the command line gives others"
+    IDS_JOB_NONE "none, unless the command line gives some"
+    IDS_FILE_MISMATCH "  *MISMATCH   "
+    IDS_FILE_EXTRA "  *EXTRA File "
+    IDS_FILE_EXTRA_NAMED "   *named file"
+    IDS_FILE_JUNCTION "      junction"
+    IDS_FILE_NAMED "         named"
+    IDS_FILE_ARCHIVE "       archive"
+    IDS_FILE_ATTRIB "        attrib"
+    IDS_FILE_LARGE "         large"
+    IDS_FILE_SMALL "         small"
+    IDS_FILE_TOO_OLD "       too old"
+    IDS_FILE_TOO_NEW "       too new"
+    IDS_FILE_LONELY "        lonely"
+    IDS_FILE_NEWER "         newer"
+    IDS_FILE_OLDER "         older"
+    IDS_FILE_CHANGED "       changed"
+    IDS_FILE_TWEAKED "       tweaked"
+    IDS_FILE_SAME "          same"
+    IDS_FILE_MODIFIED "      modified"
+    IDS_COPY_LONELY "    New File  "
+    IDS_COPY_NEWER "    Newer     "
+    IDS_COPY_OLDER "    Older     "
+    IDS_COPY_CHANGED "    Changed   "
+    IDS_COPY_TWEAKED "    Tweaked   "
+    IDS_COPY_SAME "    Same      "
+    IDS_COPY_MODIFIED "    Modified  "
+    IDS_FIX_NEWER "  fix    newer"
+    IDS_FIX_OLDER "  fix    older"
+    IDS_FIX_CHANGED "  fix  changed"
+    IDS_FIX_TWEAKED "  <TWEAKED F> "
+    IDS_FIX_SAME "  fix     same"
+    IDS_FIX_MODIFIED "  fix modified"
+    IDS_DIR_PLAIN "            "
+    IDS_DIR_NEW "  New Dir   "
+    IDS_DIR_EXTRA "*EXTRA Dir  "
+    IDS_DIR_EXTRA_NAMED "  *named dir"
+    IDS_DIR_MISMATCH "*MISMATCH   "
+    IDS_DIR_JUNCTION "    junction"
+    IDS_DIR_NAMED "       named"
+    IDS_DIR_LONELY "      lonely"
+END
+
+STRINGTABLE
+BEGIN
+    1000 /* /S */ "copies the folders below, except empty ones."
+    1001 /* /E */ "copies the folders below, empty ones too."
+    1002 /* /LEV:n */ "goes no deeper than n levels, the source being level 1."
+    1003 /* /Z */ "can continue a large file where an earlier copy stopped."
+    1004 /* /B */ "uses the backup right to read files without permission."
+    1005 /* /ZB */ "like /Z, and like /B for files that deny access."
+    1006 /* /J */ "copies without the file cache, for very large files."
+    1007 /* /EFSRAW */ "copies encrypted files without decrypting them."
+    1008 /* /COPY:flags */ "what to copy of a file, DAT by default: D data,\nA attributes, T times, S permissions, O owner, U auditing,\nX leaves out the alternate streams."
+    1009 /* /SEC */ "copies the permissions too, like /COPY:DATS."
+    1010 /* /COPYALL */ "copies everything of a file, like /COPY:DATSOU."
+    1011 /* /NOCOPY */ "copies nothing of a file. Useful with /PURGE."
+    1012 /* /SECFIX */ "corrects the security of skipped files too."
+    1013 /* /TIMFIX */ "corrects the times of skipped files too."
+    1014 /* /PURGE */ "deletes what the destination has and the source has not."
+    1015 /* /MIR */ "makes the destination equal to the source: /E and /PURGE."
+    1016 /* /MOV */ "deletes each source file once it is copied."
+    1017 /* /MOVE */ "like /MOV, and deletes the emptied source folders."
+    1018 /* /A+:[RASHCNET] */ "sets these attributes on the copies."
+    1019 /* /A-:[RASHCNETO] */ "clears these attributes on the copies."
+    1020 /* /CREATE */ "makes the folders, and files without their data."
+    1021 /* /FAT */ "gives the copies their short 8.3 names."
+    1022 /* /256 */ "does not use paths longer than 256 characters."
+    1023 /* /MON:n */ "keeps watching, and copies again after n changes."
+    1024 /* /MOT:m */ "keeps watching, and copies changes again after m minutes."
+    1025 /* /RH:hhmm-hhmm */ "starts copies only between these times of the day."
+    1026 /* /PF */ "checks the times of /RH before each file."
+    1027 /* /IPG:n */ "waits n milliseconds between blocks, for slow lines."
+    1028 /* /SJ */ "copies a junction as a junction, not what it leads to."
+    1029 /* /SL */ "copies a symbolic link as a link, not what it leads to."
+    1030 /* /MT[:n] */ "copies n files at the same time, 1 to 128, 8 by default.\nCannot be used with /IPG or /EFSRAW."
+    1031 /* /DCOPY:flags */ "what to copy of a folder, DA by default: D data,\nA attributes, T times, E extended attributes,\nX leaves out the alternate streams."
+    1032 /* /NODCOPY */ "copies nothing of a folder."
+    1033 /* /NOOFFLOAD */ "does not let the storage device do the copy."
+    1034 /* /COMPRESS */ "asks for compressed network transfers."
+    1035 /* /SPARSE[:Y|N] */ "keeps the holes of sparse files, or fills them."
+    1036 /* /NOCLONE */ "does not share blocks between a file and its copy."
+    1037 /* /IoMaxSize:n[KMG] */ "reads and writes at most n bytes at once."
+    1038 /* /IoRate:n[KMG] */ "copies at most n bytes in a second."
+    1039 /* /Threshold:n[KMG] */ "slows down only files of n bytes or more."
+    1040 /* /A */ "copies only files with the Archive attribute."
+    1041 /* /M */ "like /A, and clears the attribute in the source."
+    1042 /* /IA:[RASHCNETO] */ "copies only files with one of these attributes."
+    1043 /* /XA:[RASHCNETO] */ "leaves out files with one of these attributes."
+    1044 /* /XF file... */ "leaves out files with these names, paths or wildcards."
+    1045 /* /XD folder... */ "leaves out folders with these names, paths or wildcards."
+    1046 /* /XC */ "leaves out files with the same time and another size."
+    1047 /* /XN */ "leaves out files that are newer in the source."
+    1048 /* /XO */ "leaves out files that are older in the source."
+    1049 /* /XX */ "leaves alone what only the destination has."
+    1050 /* /XL */ "leaves out what only the source has."
+    1051 /* /IS */ "copies files that are the same too."
+    1052 /* /IT */ "copies files that differ only in attributes too."
+    1053 /* /IM */ "copies files that differ only in their change time too."
+    1054 /* /MAX:n */ "leaves out files bigger than n bytes."
+    1055 /* /MIN:n */ "leaves out files smaller than n bytes."
+    1056 /* /MAXAGE:n */ "leaves out files last changed before n."
+    1057 /* /MINAGE:n */ "leaves out files last changed after n."
+    1058 /* /MAXLAD:n */ "leaves out files last used before n."
+    1059 /* /MINLAD:n */ "leaves out files last used after n.\nBelow 1900, n is a number of days. Otherwise it is a\ndate, YYYYMMDD."
+    1060 /* /FFT */ "allows times to differ by 2 seconds, as on FAT."
+    1061 /* /DST */ "allows times to differ by the hour of summer time."
+    1062 /* /XJ */ "leaves out junctions and symbolic links."
+    1063 /* /XJD */ "leaves out junctions and symbolic links to folders."
+    1064 /* /XJF */ "leaves out symbolic links to files."
+    1065 /* /R:n */ "tries a failed copy again n times, 1000000 by default."
+    1066 /* /W:n */ "waits n seconds before each retry, 30 by default."
+    1067 /* /REG */ "makes these values of /R and /W your defaults."
+    1068 /* /TBD */ "waits for network shares that do not exist yet."
+    1069 /* /LFSM[:n[KMG]] */ "waits when the destination would have less than n bytes\nfree, a tenth of the volume by default. Cannot be used\nwith /MT or /EFSRAW."
+    1070 /* /L */ "only lists. Nothing is copied, changed or deleted."
+    1071 /* /X */ "reports every extra file, not only the selected names."
+    1072 /* /V */ "shows the skipped files too."
+    1073 /* /TS */ "shows the time of each source file."
+    1074 /* /FP */ "shows the full path of each file."
+    1075 /* /BYTES */ "shows sizes in bytes."
+    1076 /* /NS */ "does not show sizes."
+    1077 /* /NC */ "does not show what kind each file is."
+    1078 /* /NFL */ "does not show the files."
+    1079 /* /NDL */ "does not show the folders."
+    1080 /* /NP */ "does not show the progress of each file."
+    1081 /* /ETA */ "shows when each copy should finish."
+    1082 /* /LOG:file */ "writes to a file, replacing it."
+    1083 /* /LOG+:file */ "writes to the end of a file."
+    1084 /* /UNILOG:file */ "like /LOG, in Unicode."
+    1085 /* /UNILOG+:file */ "like /LOG+, in Unicode."
+    1086 /* /TEE */ "shows on the screen what goes to the file."
+    1087 /* /NJH */ "leaves out the header."
+    1088 /* /NJS */ "leaves out the summary."
+    1089 /* /UNICODE */ "writes the output in Unicode."
+    1090 /* /JOB:file */ "takes options from a job file."
+    1091 /* /SAVE:file */ "saves the options to a job file."
+    1092 /* /QUIT */ "stops after reading the options, to check them."
+    1093 /* /NOSD */ "no source folder is given."
+    1094 /* /NODD */ "no destination folder is given."
+    1095 /* /IF file... */ "the names of the files to copy."
+    1096 /* /SD:folder */ "the source folder."
+    1097 /* /DD:folder */ "the destination folder."
+END

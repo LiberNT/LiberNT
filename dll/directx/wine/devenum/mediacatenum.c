@@ -25,7 +25,7 @@
 #include "devenum_private.h"
 
 #include "wine/debug.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <setupapi.h>
 #endif
 
@@ -70,7 +70,7 @@ typedef struct
     DWORD sw_index;
     HKEY cm_key;
     DWORD cm_index;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR **pnp_paths;
     DWORD pnp_count;
     DWORD pnp_index;
@@ -115,7 +115,7 @@ static ULONG WINAPI property_bag_Release(IPropertyBag *iface)
     return IMoniker_Release(&moniker->IMoniker_iface);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT pnp_read_string(const WCHAR *value, VARIANT *var)
 {
     if (V_VT(var) == VT_EMPTY)
@@ -303,7 +303,7 @@ static HRESULT WINAPI property_bag_Read(IPropertyBag *iface,
             return HRESULT_FROM_WIN32(ret);
         break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case DEVICE_PNP:
         if (!wcscmp(name, L"DevicePath"))
             return pnp_read_string(moniker->name, var);
@@ -326,7 +326,7 @@ static HRESULT WINAPI property_bag_Read(IPropertyBag *iface,
     if (ret)
         return HRESULT_FROM_WIN32(ret);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 read_value:
 #endif
     if ((ret = RegQueryValueExW(key, name, NULL, NULL, NULL, &size)))
@@ -412,7 +412,7 @@ static HRESULT WINAPI property_bag_Write(IPropertyBag *iface, const WCHAR *name,
     switch (moniker->type)
     {
     case DEVICE_DMO:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case DEVICE_PNP:
 #endif
         return E_ACCESSDENIED;
@@ -818,7 +818,7 @@ static HRESULT WINAPI moniker_GetDisplayName(IMoniker *iface, IBindCtx *pbc,
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         buffer = CoTaskMemAlloc((12 + (This->has_class ? CHARS_IN_GUID : 0)
                 + wcslen(This->name) + 1) * sizeof(WCHAR));
 #else
@@ -831,7 +831,7 @@ static HRESULT WINAPI moniker_GetDisplayName(IMoniker *iface, IBindCtx *pbc,
             wcscpy(buffer, L"@device:sw:");
         else if (This->type == DEVICE_CODEC)
             wcscpy(buffer, L"@device:cm:");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         else if (This->type == DEVICE_PNP)
             wcscpy(buffer, L"@device:pnp:");
 #endif
@@ -931,7 +931,7 @@ struct moniker *codec_moniker_create(const GUID *class, const WCHAR *name)
     return object;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct moniker *pnp_moniker_create(const WCHAR *path)
 {
     struct moniker *object;
@@ -1016,7 +1016,7 @@ static ULONG WINAPI enum_moniker_Release(IEnumMoniker *iface)
             IEnumDMO_Release(This->dmo_enum2);
         RegCloseKey(This->sw_key);
         RegCloseKey(This->cm_key);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         while (This->pnp_count)
             free(This->pnp_paths[--This->pnp_count]);
         free(This->pnp_paths);
@@ -1062,7 +1062,7 @@ static HRESULT WINAPI enum_moniker_Next(IEnumMoniker *iface, ULONG celt, IMonike
     while (fetched < celt)
     {
         /* FIXME: try PNP devices first */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (This->pnp_index < This->pnp_count)
             moniker = pnp_moniker_create(This->pnp_paths[This->pnp_index++]);
         else
@@ -1119,7 +1119,7 @@ static HRESULT WINAPI enum_moniker_Skip(IEnumMoniker *iface, ULONG celt)
     while (celt--)
     {
         /* FIXME: try PNP devices first */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (This->pnp_index < This->pnp_count)
         {
             This->pnp_index++;
@@ -1161,7 +1161,7 @@ static HRESULT WINAPI enum_moniker_Reset(IEnumMoniker *iface)
         IEnumDMO_Reset(This->dmo_enum2);
     This->sw_index = 0;
     This->cm_index = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     This->pnp_index = 0;
 #endif
 
@@ -1189,7 +1189,7 @@ static const IEnumMonikerVtbl IEnumMoniker_Vtbl =
     enum_moniker_Clone,
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void pnp_enum_cameras(EnumMonikerImpl *object)
 {
     static const GUID category_camera = {0xe5323777, 0xf976, 0x4f5b, {0x9b, 0x55, 0xb9, 0x46, 0x99, 0xc4, 0x6e, 0x44}};
@@ -1265,7 +1265,7 @@ HRESULT enum_moniker_create(REFCLSID class, IEnumMoniker **out)
             object->dmo_enum = NULL;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID(class, &CLSID_VideoInputDeviceCategory))
         pnp_enum_cameras(object);
 #endif

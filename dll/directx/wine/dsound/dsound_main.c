@@ -433,6 +433,21 @@ static BOOL send_device(IMMDevice *device, GUID *guid,
     return keep_going;
 }
 
+#ifdef __LIBERNT__
+/* Two objects of one device have the same id only */
+static BOOL is_same_device(IMMDevice *left, IMMDevice *right)
+{
+    WCHAR *left_id = NULL, *right_id = NULL;
+    BOOL same;
+
+    same = left && right && SUCCEEDED(IMMDevice_GetId(left, &left_id)) && SUCCEEDED(IMMDevice_GetId(right, &right_id)) &&
+            !lstrcmpiW(left_id, right_id);
+    CoTaskMemFree(left_id);
+    CoTaskMemFree(right_id);
+    return same;
+}
+#endif
+
 /* S_FALSE means the callback returned FALSE at some point
  * S_OK means the callback always returned TRUE */
 HRESULT enumerate_mmdevices(EDataFlow flow, GUID *guids,
@@ -506,7 +521,11 @@ HRESULT enumerate_mmdevices(EDataFlow flow, GUID *guids,
             continue;
         }
 
+#ifdef __LIBERNT__
+        if(!is_same_device(device, defdev)){
+#else
         if(device != defdev){
+#endif
             keep_going = send_device(device, &guids[n], cb, user);
             ++n;
         }

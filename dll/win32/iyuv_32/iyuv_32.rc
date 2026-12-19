@@ -18,7 +18,7 @@
 
 #include "iyuv_private.h"
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <windef.h>
 #include <winuser.h>
 #else

@@ -169,7 +169,7 @@ AcpiEvQueueNotifyRequest (
             return (AE_OK);
         }
 
-        AcpiGbl_NotifyExecuteCount[Node->OwnerId]++;
+        Info->Notify.Generation = AcpiGbl_NotifyGeneration[Node->OwnerId];
         AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);
     }
 
@@ -177,12 +177,6 @@ AcpiEvQueueNotifyRequest (
         AcpiEvNotifyDispatch, Info);
     if (ACPI_FAILURE (Status))
     {
-        if (Node->OwnerId > 0 && Node->OwnerId < ACPI_NOTIFY_COUNT_MAX_OWNER)
-        {
-            Flags = AcpiOsAcquireLock (AcpiGbl_NotifyLock);
-            AcpiGbl_NotifyExecuteCount[Node->OwnerId]--;
-            AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);
-        }
         AcpiUtDeleteGenericState (Info);
     }
 
@@ -210,10 +204,33 @@ AcpiEvNotifyDispatch (
     ACPI_GENERIC_STATE      *Info = (ACPI_GENERIC_STATE *) Context;
     ACPI_OPERAND_OBJECT     *HandlerObj;
     ACPI_CPU_FLAGS          Flags;
+    ACPI_GENERIC_STATE      **Running;
+    UINT32                  Waiters;
 
 
     ACPI_FUNCTION_ENTRY ();
 
+
+    /* A notify still queued when its table was unloaded names freed nodes: drop it */
+
+    Flags = AcpiOsAcquireLock (AcpiGbl_NotifyLock);
+    if (Info->Notify.OwnerId > 0 && Info->Notify.OwnerId < ACPI_NOTIFY_COUNT_MAX_OWNER)
+    {
+        if (Info->Notify.Generation != AcpiGbl_NotifyGeneration[Info->Notify.OwnerId])
+        {
+            AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);
+            AcpiUtDeleteGenericState (Info);
+            return;
+        }
+
+        ASSERT (AcpiGbl_NotifyExecuteCount[Info->Notify.OwnerId] < ACPI_UINT16_MAX);
+        AcpiGbl_NotifyExecuteCount[Info->Notify.OwnerId]++;
+    }
+
+    Info->Notify.ThreadId = AcpiOsGetThreadId ();
+    Info->Notify.RunningNext = AcpiGbl_NotifyRunning;
+    AcpiGbl_NotifyRunning = Info;
+    AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);
 
     /* Invoke a global notify handler if installed */
 
@@ -238,11 +255,24 @@ AcpiEvNotifyDispatch (
 
     /* All done with the info object */
 
+    Flags = AcpiOsAcquireLock (AcpiGbl_NotifyLock);
+    for (Running = &AcpiGbl_NotifyRunning; *Running != Info; Running = &(*Running)->Notify.RunningNext)
+    {
+        ASSERT (*Running != NULL);
+    }
+    *Running = Info->Notify.RunningNext;
     if (Info->Notify.OwnerId > 0 && Info->Notify.OwnerId < ACPI_NOTIFY_COUNT_MAX_OWNER)
     {
-        Flags = AcpiOsAcquireLock (AcpiGbl_NotifyLock);
+        ASSERT (AcpiGbl_NotifyExecuteCount[Info->Notify.OwnerId] != 0);
         AcpiGbl_NotifyExecuteCount[Info->Notify.OwnerId]--;
-        AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);
+    }
+    Waiters = AcpiGbl_NotifyDrainWaiters;
+    AcpiGbl_NotifyDrainWaiters = 0;
+    AcpiOsReleaseLock (AcpiGbl_NotifyLock, Flags);
+
+    if (Waiters)
+    {
+        (void) AcpiOsSignalSemaphore (AcpiGbl_NotifyDrainSemaphore, Waiters);
     }
 
     AcpiUtDeleteGenericState (Info);

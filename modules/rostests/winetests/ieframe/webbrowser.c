@@ -40,7 +40,7 @@
 #include "shdeprecated.h"
 #include "shlguid.h"
 #include "exdispid.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "../mshtml/httpserver.h"
 #endif
 #include "mimeinfo.h"
@@ -4533,7 +4533,7 @@ START_TEST(webbrowser)
 
     OleInitialize(NULL);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         IHTMLDocument2 *doc;
         HRESULT hres;
@@ -4585,7 +4585,7 @@ START_TEST(webbrowser)
     test_SetAdvise();
     test_com_aggregation();
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     stop_local_http_server();
 #endif
     OleUninitialize();

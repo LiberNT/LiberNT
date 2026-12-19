@@ -236,7 +236,7 @@ static void free_events(void)
     CloseHandle(request_sent_event);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void collect_idle_connections(void)
 {
     BOOL res;
@@ -254,7 +254,7 @@ static void reset_events(void)
     ResetEvent(conn_wait_event);
     ResetEvent(server_req_rec_event);
     ResetEvent(request_sent_event);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     collect_idle_connections();
 #endif
 }
@@ -2096,7 +2096,7 @@ static void InternetLockRequestFile_test(void)
 
     ret = HttpSendRequestA(req.request, NULL, 0, NULL, 0);
     ok(ret, "HttpSendRequest failed: %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
     {
         skip("The request failed, so there is no file to lock\n");
@@ -2964,7 +2964,7 @@ static DWORD CALLBACK server_thread(LPVOID param)
         {
             const char *page1_mid = page1 + (sizeof page1 - 1)/2;
             const char *page1_end = page1 + sizeof page1 - 1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             char head[sizeof(okmsg) + sizeof(page1) + 32];
             int head_len;
 
@@ -3743,7 +3743,7 @@ static void test_connection_closing(int port)
     SET_EXPECT(INTERNET_STATUS_REQUEST_SENT);
     SET_EXPECT(INTERNET_STATUS_RECEIVING_RESPONSE);
     SET_EXPECT(INTERNET_STATUS_RESPONSE_RECEIVED);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The response carries one byte past its Content-Length, so the connection is closed */
     SET_EXPECT(INTERNET_STATUS_CLOSING_CONNECTION);
     SET_EXPECT(INTERNET_STATUS_CONNECTION_CLOSED);
@@ -3767,7 +3767,7 @@ static void test_connection_closing(int port)
     CHECK_NOTIFIED(INTERNET_STATUS_REQUEST_SENT);
     CHECK_NOTIFIED(INTERNET_STATUS_RECEIVING_RESPONSE);
     CHECK_NOTIFIED(INTERNET_STATUS_RESPONSE_RECEIVED);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CHECK_NOTIFIED(INTERNET_STATUS_CLOSING_CONNECTION);
     CHECK_NOTIFIED(INTERNET_STATUS_CONNECTION_CLOSED);
 #else
@@ -5644,7 +5644,7 @@ static void test_async_read(int port)
     ok( !strcmp(buffer, page1), "unexpected buffer content\n" );
     close_async_handle( ses, 2 );
     ResetEvent( conn_wait_event );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     collect_idle_connections();
 #endif
 
@@ -8765,7 +8765,7 @@ START_TEST(http)
     InternetReadFile_test(0, &test_data[1]);
     InternetReadFile_test(INTERNET_FLAG_ASYNC, &test_data[2]);
     test_secure_connection();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free_events();
 }
 
@@ -8786,7 +8786,7 @@ START_TEST(http_flags)
     test_security_flags();
     InternetReadFile_test(0, &test_data[2]);
     InternetReadFileExA_test(INTERNET_FLAG_ASYNC);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free_events();
 }
 
@@ -8809,7 +8809,7 @@ START_TEST(http_async)
     test_async_HttpSendRequestEx(&notification_data[1]);
     test_async_HttpSendRequestEx(&notification_data[2]);
     test_async_HttpSendRequestEx(&notification_data[3]);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free_events();
 }
 

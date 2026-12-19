@@ -238,19 +238,30 @@ static
 BOOL
 RecursiveRemoveDir(LPCWSTR lpPath)
 {
-    WCHAR szPath[MAX_PATH];
+    SIZE_T cchPath = wcslen(lpPath) + 1 + MAX_PATH + 4;
+    LPWSTR szPath;
     WIN32_FIND_DATAW FindData;
     HANDLE hFind;
     BOOL bResult;
 
-    wcscpy(szPath, lpPath);
-    wcscat(szPath, L"\\*.*");
+    szPath = HeapAlloc(GetProcessHeap(), 0, cchPath * sizeof(WCHAR));
+    if (!szPath)
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+
+    StringCchCopyW(szPath, cchPath, lpPath);
+    StringCchCatW(szPath, cchPath, L"\\*.*");
     DPRINT("Search path: '%S'\n", szPath);
 
     hFind = FindFirstFileW(szPath,
                            &FindData);
     if (hFind == INVALID_HANDLE_VALUE)
+    {
+        HeapFree(GetProcessHeap(), 0, szPath);
         return FALSE;
+    }
 
     bResult = TRUE;
     while (TRUE)
@@ -258,9 +269,9 @@ RecursiveRemoveDir(LPCWSTR lpPath)
         if (wcscmp(FindData.cFileName, L".") &&
             wcscmp(FindData.cFileName, L".."))
         {
-            wcscpy(szPath, lpPath);
-            wcscat(szPath, L"\\");
-            wcscat(szPath, FindData.cFileName);
+            StringCchCopyW(szPath, cchPath, lpPath);
+            StringCchCatW(szPath, cchPath, L"\\");
+            StringCchCatW(szPath, cchPath, FindData.cFileName);
             DPRINT("File name: '%S'\n", szPath);
 
             if (FindData.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
@@ -317,6 +328,7 @@ RecursiveRemoveDir(LPCWSTR lpPath)
     }
 
     FindClose(hFind);
+    HeapFree(GetProcessHeap(), 0, szPath);
 
     return bResult;
 }
@@ -325,11 +337,38 @@ RecursiveRemoveDir(LPCWSTR lpPath)
 BOOL
 RemoveDirectoryPath(LPCWSTR lpPathName)
 {
-    if (!RecursiveRemoveDir(lpPathName))
-        return FALSE;
+    SIZE_T cchPath = wcslen(lpPathName) + 5;
+    LPWSTR lpLongPath;
+    BOOL bResult;
 
-    DPRINT("Delete directory: '%S'\n", lpPathName);
-    return RemoveDirectoryW(lpPathName);
+    if (!iswalpha(lpPathName[0]) || lpPathName[1] != L':' || lpPathName[2] != L'\\')
+    {
+        if (!RecursiveRemoveDir(lpPathName))
+            return FALSE;
+
+        DPRINT("Delete directory: '%S'\n", lpPathName);
+        return RemoveDirectoryW(lpPathName);
+    }
+
+    lpLongPath = HeapAlloc(GetProcessHeap(), 0, cchPath * sizeof(WCHAR));
+    if (!lpLongPath)
+    {
+        SetLastError(ERROR_NOT_ENOUGH_MEMORY);
+        return FALSE;
+    }
+
+    StringCchCopyW(lpLongPath, cchPath, L"\\\\?\\");
+    StringCchCatW(lpLongPath, cchPath, lpPathName);
+
+    bResult = RecursiveRemoveDir(lpLongPath);
+    if (bResult)
+    {
+        DPRINT("Delete directory: '%S'\n", lpLongPath);
+        bResult = RemoveDirectoryW(lpLongPath);
+    }
+
+    HeapFree(GetProcessHeap(), 0, lpLongPath);
+    return bResult;
 }
 
 /* EOF */

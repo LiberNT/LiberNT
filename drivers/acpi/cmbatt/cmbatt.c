@@ -333,8 +333,6 @@ CmBattGetBattStaticInfo(
     _Outptr_ PACPI_BATT_STATIC_INFO *BattInfo)
 {
     NTSTATUS Status;
-    ACPI_BIF_DATA BifData;
-    ACPI_BIX_DATA BixData;
     PACPI_BATT_STATIC_INFO Info;
 
     /* Allocate pool space for the static information */
@@ -350,7 +348,7 @@ CmBattGetBattStaticInfo(
     *UseBix = TRUE;
 
     /* Retrieve extended battery static info from _BIX method */
-    Status = CmBattGetBixData(DeviceExtension, &BixData);
+    Status = CmBattGetBixData(DeviceExtension, &Info->BixData);
     if (!NT_SUCCESS(Status))
     {
         /*
@@ -358,7 +356,8 @@ CmBattGetBattStaticInfo(
          * _BIX, especially the older machines which do not support ACPI 4.0.
          * Fallback to _BIF at this point.
          */
-        Status = CmBattGetBifData(DeviceExtension, &BifData);
+        RtlZeroMemory(&Info->BixData, sizeof(Info->BixData));
+        Status = CmBattGetBifData(DeviceExtension, &Info->BifData);
         if (!NT_SUCCESS(Status))
         {
             /* That failed too, time to punt */
@@ -368,11 +367,6 @@ CmBattGetBattStaticInfo(
 
         /* Acknowledge the caller it will be going to use _BIF */
         *UseBix = FALSE;
-        Info->BifData = BifData;
-    }
-    else
-    {
-        Info->BixData = BixData;
     }
 
     /* Return the battery static info to caller */
@@ -401,15 +395,15 @@ CmBattVerifyBixData(
     _Inout_ PBATTERY_INFORMATION Info)
 {
     ULONG DesignVoltage;
-    ACPI_BIX_DATA BixData = BattInfo->BixData;
+    const ACPI_BIX_DATA *BixData = &BattInfo->BixData;
 
     /* Copy the battery info data */
-    Info->Technology = BixData.BatteryTechnology;
-    Info->CycleCount = BixData.CycleCount;
-    RtlCopyMemory(Info->Chemistry, BixData.BatteryType, 4);
+    Info->Technology = BixData->BatteryTechnology;
+    Info->CycleCount = BixData->CycleCount;
+    RtlCopyMemory(Info->Chemistry, BixData->BatteryType, 4);
 
     /* Check if the power stats are reported in ampere or watts */
-    if (BixData.PowerUnit == ACPI_BATT_POWER_UNIT_AMPS)
+    if (BixData->PowerUnit == ACPI_BATT_POWER_UNIT_AMPS)
     {
         /*
          * We have got power stats in milli-ampere but ReactOS expects the values
@@ -417,20 +411,20 @@ CmBattVerifyBixData(
          * In order to do so we must expect the design voltage of the battery
          * is not unknown.
          */
-        DesignVoltage = BixData.DesignVoltage;
+        DesignVoltage = BixData->DesignVoltage;
         if ((DesignVoltage != BATTERY_UNKNOWN_VOLTAGE) && (DesignVoltage != 0))
         {
             /* Convert the design capacity */
-            Info->DesignedCapacity = CONVERT_BATT_INFO(BixData.DesignCapacity, DesignVoltage);
+            Info->DesignedCapacity = CONVERT_BATT_INFO(BixData->DesignCapacity, DesignVoltage);
 
             /* Convert the full charged capacity */
-            Info->FullChargedCapacity = CONVERT_BATT_INFO(BixData.LastFullCapacity, DesignVoltage);
+            Info->FullChargedCapacity = CONVERT_BATT_INFO(BixData->LastFullCapacity, DesignVoltage);
 
             /* Convert the low capacity alarm (DefaultAlert1) */
-            Info->DefaultAlert1 = CONVERT_BATT_INFO(BixData.DesignCapacityLow, DesignVoltage);
+            Info->DefaultAlert1 = CONVERT_BATT_INFO(BixData->DesignCapacityLow, DesignVoltage);
 
             /* Convert the designed capacity warning alarm (DefaultAlert2) */
-            Info->DefaultAlert2 = CONVERT_BATT_INFO(BixData.DesignCapacityWarning, DesignVoltage);
+            Info->DefaultAlert2 = CONVERT_BATT_INFO(BixData->DesignCapacityWarning, DesignVoltage);
         }
         else
         {
@@ -447,10 +441,10 @@ CmBattVerifyBixData(
     else
     {
         /* The stats are in milli-watts, use them directly */
-        Info->DesignedCapacity = BixData.DesignCapacity;
-        Info->FullChargedCapacity = BixData.LastFullCapacity;
-        Info->DefaultAlert1 = BixData.DesignCapacityLow;
-        Info->DefaultAlert2 = BixData.DesignCapacityWarning;
+        Info->DesignedCapacity = BixData->DesignCapacity;
+        Info->FullChargedCapacity = BixData->LastFullCapacity;
+        Info->DefaultAlert1 = BixData->DesignCapacityLow;
+        Info->DefaultAlert2 = BixData->DesignCapacityWarning;
     }
 }
 
@@ -474,15 +468,15 @@ CmBattVerifyBifData(
     _Inout_ PBATTERY_INFORMATION Info)
 {
     ULONG DesignVoltage;
-    ACPI_BIF_DATA BifData = BattInfo->BifData;
+    const ACPI_BIF_DATA *BifData = &BattInfo->BifData;
 
     /* Copy the battery info data, CycleCount is not supported in _BIF */
-    Info->Technology = BifData.BatteryTechnology;
+    Info->Technology = BifData->BatteryTechnology;
     Info->CycleCount = 0;
-    RtlCopyMemory(Info->Chemistry, BifData.BatteryType, 4);
+    RtlCopyMemory(Info->Chemistry, BifData->BatteryType, 4);
 
     /* Check if the power stats are reported in ampere or watts */
-    if (BifData.PowerUnit == ACPI_BATT_POWER_UNIT_AMPS)
+    if (BifData->PowerUnit == ACPI_BATT_POWER_UNIT_AMPS)
     {
         /*
          * We have got power stats in milli-ampere but ReactOS expects the values
@@ -490,20 +484,20 @@ CmBattVerifyBifData(
          * In order to do so we must expect the design voltage of the battery
          * is not unknown.
          */
-        DesignVoltage = BifData.DesignVoltage;
+        DesignVoltage = BifData->DesignVoltage;
         if ((DesignVoltage != BATTERY_UNKNOWN_VOLTAGE) && (DesignVoltage != 0))
         {
             /* Convert the design capacity */
-            Info->DesignedCapacity = CONVERT_BATT_INFO(BifData.DesignCapacity, DesignVoltage);
+            Info->DesignedCapacity = CONVERT_BATT_INFO(BifData->DesignCapacity, DesignVoltage);
 
             /* Convert the full charged capacity */
-            Info->FullChargedCapacity = CONVERT_BATT_INFO(BifData.LastFullCapacity, DesignVoltage);
+            Info->FullChargedCapacity = CONVERT_BATT_INFO(BifData->LastFullCapacity, DesignVoltage);
 
             /* Convert the low capacity alarm (DefaultAlert1) */
-            Info->DefaultAlert1 = CONVERT_BATT_INFO(BifData.DesignCapacityLow, DesignVoltage);
+            Info->DefaultAlert1 = CONVERT_BATT_INFO(BifData->DesignCapacityLow, DesignVoltage);
 
             /* Convert the designed capacity warning alarm (DefaultAlert2) */
-            Info->DefaultAlert2 = CONVERT_BATT_INFO(BifData.DesignCapacityWarning, DesignVoltage);
+            Info->DefaultAlert2 = CONVERT_BATT_INFO(BifData->DesignCapacityWarning, DesignVoltage);
         }
         else
         {
@@ -520,10 +514,10 @@ CmBattVerifyBifData(
     else
     {
         /* The stats are in milli-watts, use them directly */
-        Info->DesignedCapacity = BifData.DesignCapacity;
-        Info->FullChargedCapacity = BifData.LastFullCapacity;
-        Info->DefaultAlert1 = BifData.DesignCapacityLow;
-        Info->DefaultAlert2 = BifData.DesignCapacityWarning;
+        Info->DesignedCapacity = BifData->DesignCapacity;
+        Info->FullChargedCapacity = BifData->LastFullCapacity;
+        Info->DefaultAlert1 = BifData->DesignCapacityLow;
+        Info->DefaultAlert2 = BifData->DesignCapacityWarning;
     }
 }
 
@@ -533,12 +527,13 @@ CmBattVerifyStaticInfo(
     _Inout_ PCMBATT_DEVICE_EXTENSION DeviceExtension,
     _In_ ULONG BatteryTag,
     _Out_opt_ PACPI_BATT_STATIC_INFO StaticInfo,
-    _Out_opt_ PBATTERY_INFORMATION BatteryInformation)
+    _Out_opt_ PBATTERY_INFORMATION BatteryInformation,
+    _Out_opt_ PULONG PowerUnit,
+    _Out_opt_ PULONG DesignVoltage)
 {
     NTSTATUS Status = STATUS_SUCCESS;
     BOOLEAN UseBix;
     PACPI_BATT_STATIC_INFO QueriedInfo = NULL;
-    ACPI_BATT_STATIC_INFO NewStaticInfo;
     BATTERY_INFORMATION NewBatteryInformation;
     LONG Generation;
 
@@ -577,12 +572,8 @@ CmBattVerifyStaticInfo(
                                          &QueriedInfo);
         if (!NT_SUCCESS(Status))
             goto Exit;
-
-        RtlCopyMemory(&NewStaticInfo,
-                      QueriedInfo,
-                      sizeof(NewStaticInfo));
-        ExFreePoolWithTag(QueriedInfo, CMBATT_BATT_STATIC_INFO_TAG);
-        QueriedInfo = NULL;
+        ASSERT(QueriedInfo != NULL);
+        ASSERT(QueriedInfo->ExtendedData == UseBix);
 
         RtlZeroMemory(&NewBatteryInformation,
                       sizeof(NewBatteryInformation));
@@ -590,12 +581,12 @@ CmBattVerifyStaticInfo(
 
         if (UseBix)
         {
-            CmBattVerifyBixData(&NewStaticInfo,
+            CmBattVerifyBixData(QueriedInfo,
                                 &NewBatteryInformation);
         }
         else
         {
-            CmBattVerifyBifData(&NewStaticInfo,
+            CmBattVerifyBifData(QueriedInfo,
                                 &NewBatteryInformation);
         }
 
@@ -613,8 +604,8 @@ CmBattVerifyStaticInfo(
         }
 
         RtlCopyMemory(&DeviceExtension->BattInfo,
-                      &NewStaticInfo,
-                      sizeof(NewStaticInfo));
+                      QueriedInfo,
+                      sizeof(DeviceExtension->BattInfo));
         RtlCopyMemory(&DeviceExtension->BatteryInformation,
                       &NewBatteryInformation,
                       sizeof(NewBatteryInformation));
@@ -634,6 +625,20 @@ CmBattVerifyStaticInfo(
         RtlCopyMemory(BatteryInformation,
                       &DeviceExtension->BatteryInformation,
                       sizeof(*BatteryInformation));
+    }
+
+    if (PowerUnit != NULL)
+    {
+        *PowerUnit = DeviceExtension->BattInfo.ExtendedData ?
+                     DeviceExtension->BattInfo.BixData.PowerUnit :
+                     DeviceExtension->BattInfo.BifData.PowerUnit;
+    }
+
+    if (DesignVoltage != NULL)
+    {
+        *DesignVoltage = DeviceExtension->BattInfo.ExtendedData ?
+                         DeviceExtension->BattInfo.BixData.DesignVoltage :
+                         DeviceExtension->BattInfo.BifData.DesignVoltage;
     }
 
     /*
@@ -1065,7 +1070,6 @@ CmBattSetStatusNotify(IN PCMBATT_DEVICE_EXTENSION DeviceExtension,
 {
     NTSTATUS Status;
     ACPI_BST_DATA BstData;
-    ACPI_BATT_STATIC_INFO StaticInfo;
     ULONG PowerUnit, Capacity, NewTripPoint, TripPoint, DesignVoltage;
     BOOLEAN Charging;
     PAGED_CODE();
@@ -1076,8 +1080,10 @@ CmBattSetStatusNotify(IN PCMBATT_DEVICE_EXTENSION DeviceExtension,
     /* Update any ACPI evaluations */
     Status = CmBattVerifyStaticInfo(DeviceExtension,
                                     BatteryTag,
-                                    &StaticInfo,
-                                    NULL);
+                                    NULL,
+                                    NULL,
+                                    &PowerUnit,
+                                    &DesignVoltage);
     if (!NT_SUCCESS(Status)) return Status;
 
     /* Trip point not supported, fail */
@@ -1108,18 +1114,6 @@ CmBattSetStatusNotify(IN PCMBATT_DEVICE_EXTENSION DeviceExtension,
         NewTripPoint = BatteryNotify->LowCapacity;
     }
 
-    /* Is this machine supporting _BIX or _BIF? */
-    if (StaticInfo.ExtendedData)
-    {
-        PowerUnit = StaticInfo.BixData.PowerUnit;
-        DesignVoltage = StaticInfo.BixData.DesignVoltage;
-    }
-    else
-    {
-        PowerUnit = StaticInfo.BifData.PowerUnit;
-        DesignVoltage = StaticInfo.BifData.DesignVoltage;
-    }
-
     /* Do we have data in Amps or Watts? */
     if (PowerUnit == ACPI_BATT_POWER_UNIT_AMPS)
     {
@@ -1142,10 +1136,10 @@ CmBattSetStatusNotify(IN PCMBATT_DEVICE_EXTENSION DeviceExtension,
         else
         {
             /* Without knowing the voltage, Amps are not enough data on consumption */
-            Status = STATUS_NOT_SUPPORTED;
             if (CmBattDebug & CMBATT_ACPI_WARNING)
                 DbgPrint("CmBattSetStatusNotify: Can't calculate BTP, DesignVoltage = 0x%08x\n",
                         DesignVoltage);
+            return STATUS_NOT_SUPPORTED;
         }
     }
     else if (Charging)
@@ -1226,7 +1220,6 @@ CmBattGetBatteryStatus(IN PCMBATT_DEVICE_EXTENSION DeviceExtension,
 {
     ULONG PsrData = 0;
     NTSTATUS Status;
-    ACPI_BATT_STATIC_INFO StaticInfo;
     BOOLEAN WasDischarging;
     ULONG BstState;
     ULONG PowerUnit;
@@ -1238,8 +1231,10 @@ CmBattGetBatteryStatus(IN PCMBATT_DEVICE_EXTENSION DeviceExtension,
     /* Validate ACPI data */
     Status = CmBattVerifyStaticInfo(DeviceExtension,
                                     Tag,
-                                    &StaticInfo,
-                                    NULL);
+                                    NULL,
+                                    NULL,
+                                    &PowerUnit,
+                                    &DesignVoltage);
     if (!NT_SUCCESS(Status)) return Status;
 
     /* Check for delayed status notifications */
@@ -1334,18 +1329,6 @@ CmBattGetBatteryStatus(IN PCMBATT_DEVICE_EXTENSION DeviceExtension,
     else if (CmBattDebug & (CMBATT_GENERIC_INFO | CMBATT_GENERIC_STATUS))
     {
         DbgPrint("CmBattGetBatteryStatus: AC adapter is NOT connected\n");
-    }
-
-    /* Is this machine supporting _BIX or _BIF? */
-    if (StaticInfo.ExtendedData)
-    {
-        PowerUnit = StaticInfo.BixData.PowerUnit;
-        DesignVoltage = StaticInfo.BixData.DesignVoltage;
-    }
-    else
-    {
-        PowerUnit = StaticInfo.BifData.PowerUnit;
-        DesignVoltage = StaticInfo.BifData.DesignVoltage;
     }
 
     /* Get some data we'll need */
@@ -1473,12 +1456,10 @@ CmBattQueryInformation(IN PCMBATT_DEVICE_EXTENSION FdoExtension,
     ULONG RemainingTime = 0;
     ANSI_STRING TempString;
     UNICODE_STRING TempString2;
-    WCHAR InfoBuffer[256];
-    WCHAR TempBuffer[256];
     UNICODE_STRING InfoString;
     ULONG RemainingCapacity;
     BATTERY_REPORTING_SCALE BatteryReportingScale[2];
-    ACPI_BATT_STATIC_INFO StaticInfo;
+    PCMBATT_QUERY_INFO_BUFFERS Buffers;
     BATTERY_INFORMATION BatteryInfo;
     LONG Rate;
     PAGED_CODE();
@@ -1488,12 +1469,22 @@ CmBattQueryInformation(IN PCMBATT_DEVICE_EXTENSION FdoExtension,
                  FdoExtension->DeviceId,
                  InfoLevel);
 
+    Buffers = ExAllocatePoolZero(PagedPool, sizeof(*Buffers), CMBATT_BATT_STATIC_INFO_TAG);
+    if (Buffers == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
     /* Check ACPI Data */
     Status = CmBattVerifyStaticInfo(FdoExtension,
                                     Tag,
-                                    &StaticInfo,
-                                    &BatteryInfo);
-    if (!NT_SUCCESS(Status)) return Status;
+                                    &Buffers->StaticInfo,
+                                    &BatteryInfo,
+                                    NULL,
+                                    NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Buffers, CMBATT_BATT_STATIC_INFO_TAG);
+        return Status;
+    }
 
     /* Check what caller wants */
     switch (InfoLevel)
@@ -1593,18 +1584,18 @@ CmBattQueryInformation(IN PCMBATT_DEVICE_EXTENSION FdoExtension,
         case BatteryDeviceName:
 
             /* Build the model number string */
-            if (StaticInfo.ExtendedData)
+            if (Buffers->StaticInfo.ExtendedData)
             {
-                RtlInitAnsiString(&TempString, StaticInfo.BixData.ModelNumber);
+                RtlInitAnsiString(&TempString, Buffers->StaticInfo.BixData.ModelNumber);
             }
             else
             {
-                RtlInitAnsiString(&TempString, StaticInfo.BifData.ModelNumber);
+                RtlInitAnsiString(&TempString, Buffers->StaticInfo.BifData.ModelNumber);
             }
 
             /* Convert it to Unicode */
-            InfoString.Buffer = InfoBuffer;
-            InfoString.MaximumLength = sizeof(InfoBuffer);
+            InfoString.Buffer = Buffers->InfoBuffer;
+            InfoString.MaximumLength = sizeof(Buffers->InfoBuffer);
             Status = RtlAnsiStringToUnicodeString(&InfoString, &TempString, 0);
 
             /* Return the unicode buffer */
@@ -1614,17 +1605,17 @@ CmBattQueryInformation(IN PCMBATT_DEVICE_EXTENSION FdoExtension,
 
         case BatterySerialNumber:
 
-            if (StaticInfo.ExtendedData)
+            if (Buffers->StaticInfo.ExtendedData)
             {
-                RtlInitAnsiString(&TempString, StaticInfo.BixData.SerialNumber);
+                RtlInitAnsiString(&TempString, Buffers->StaticInfo.BixData.SerialNumber);
             }
             else
             {
-                RtlInitAnsiString(&TempString, StaticInfo.BifData.SerialNumber);
+                RtlInitAnsiString(&TempString, Buffers->StaticInfo.BifData.SerialNumber);
             }
 
-            InfoString.Buffer = InfoBuffer;
-            InfoString.MaximumLength = sizeof(InfoBuffer);
+            InfoString.Buffer = Buffers->InfoBuffer;
+            InfoString.MaximumLength = sizeof(Buffers->InfoBuffer);
             Status = RtlAnsiStringToUnicodeString(&InfoString, &TempString, 0);
 
             QueryData = InfoString.Buffer;
@@ -1641,18 +1632,18 @@ CmBattQueryInformation(IN PCMBATT_DEVICE_EXTENSION FdoExtension,
         case BatteryManufactureName:
 
             /* Build the OEM info string */
-            if (StaticInfo.ExtendedData)
+            if (Buffers->StaticInfo.ExtendedData)
             {
-                RtlInitAnsiString(&TempString, StaticInfo.BixData.OemInfo);
+                RtlInitAnsiString(&TempString, Buffers->StaticInfo.BixData.OemInfo);
             }
             else
             {
-                RtlInitAnsiString(&TempString, StaticInfo.BifData.OemInfo);
+                RtlInitAnsiString(&TempString, Buffers->StaticInfo.BifData.OemInfo);
             }
 
             /* Convert it to Unicode */
-            InfoString.Buffer = InfoBuffer;
-            InfoString.MaximumLength = sizeof(InfoBuffer);
+            InfoString.Buffer = Buffers->InfoBuffer;
+            InfoString.MaximumLength = sizeof(Buffers->InfoBuffer);
             Status = RtlAnsiStringToUnicodeString(&InfoString, &TempString, 0);
 
             /* Return the unicode buffer */
@@ -1663,37 +1654,37 @@ CmBattQueryInformation(IN PCMBATT_DEVICE_EXTENSION FdoExtension,
         case BatteryUniqueID:
 
             /* Build the serial number string */
-            if (StaticInfo.ExtendedData)
+            if (Buffers->StaticInfo.ExtendedData)
             {
-                RtlInitAnsiString(&TempString, StaticInfo.BixData.SerialNumber);
+                RtlInitAnsiString(&TempString, Buffers->StaticInfo.BixData.SerialNumber);
             }
             else
             {
-                RtlInitAnsiString(&TempString, StaticInfo.BifData.SerialNumber);
+                RtlInitAnsiString(&TempString, Buffers->StaticInfo.BifData.SerialNumber);
             }
 
             /* Convert it to Unicode */
-            InfoString.Buffer = InfoBuffer;
-            InfoString.MaximumLength = sizeof(InfoBuffer);
+            InfoString.Buffer = Buffers->InfoBuffer;
+            InfoString.MaximumLength = sizeof(Buffers->InfoBuffer);
             if (!NT_SUCCESS(RtlAnsiStringToUnicodeString(&InfoString, &TempString, 0)))
                 InfoString.Length = 0;
 
             /* Setup a temporary string for concatenation */
-            TempString2.Buffer = TempBuffer;
-            TempString2.MaximumLength = sizeof(TempBuffer);
+            TempString2.Buffer = Buffers->TempBuffer;
+            TempString2.MaximumLength = sizeof(Buffers->TempBuffer);
 
             /* Check if there's an OEM string */
-            if ((StaticInfo.ExtendedData && StaticInfo.BixData.OemInfo[0]) ||
-                StaticInfo.BifData.OemInfo[0])
+            if ((Buffers->StaticInfo.ExtendedData && Buffers->StaticInfo.BixData.OemInfo[0]) ||
+                Buffers->StaticInfo.BifData.OemInfo[0])
             {
                 /* Build the OEM info string */
-                if (StaticInfo.ExtendedData)
+                if (Buffers->StaticInfo.ExtendedData)
                 {
-                    RtlInitAnsiString(&TempString, StaticInfo.BixData.OemInfo);
+                    RtlInitAnsiString(&TempString, Buffers->StaticInfo.BixData.OemInfo);
                 }
                 else
                 {
-                    RtlInitAnsiString(&TempString, StaticInfo.BifData.OemInfo);
+                    RtlInitAnsiString(&TempString, Buffers->StaticInfo.BifData.OemInfo);
                 }
 
                 /* Convert it to Unicode and append it */
@@ -1702,13 +1693,13 @@ CmBattQueryInformation(IN PCMBATT_DEVICE_EXTENSION FdoExtension,
             }
 
             /* Build the model number string */
-            if (StaticInfo.ExtendedData)
+            if (Buffers->StaticInfo.ExtendedData)
             {
-                RtlInitAnsiString(&TempString, StaticInfo.BixData.ModelNumber);
+                RtlInitAnsiString(&TempString, Buffers->StaticInfo.BixData.ModelNumber);
             }
             else
             {
-                RtlInitAnsiString(&TempString, StaticInfo.BifData.ModelNumber);
+                RtlInitAnsiString(&TempString, Buffers->StaticInfo.BifData.ModelNumber);
             }
 
             /* Convert it to Unicode and append it */
@@ -1733,6 +1724,7 @@ CmBattQueryInformation(IN PCMBATT_DEVICE_EXTENSION FdoExtension,
 
     /* Copy the data if there's enough space and it exists */
     if ((NT_SUCCESS(Status)) && (QueryData)) RtlCopyMemory(Buffer, QueryData, QueryLength);
+    ExFreePoolWithTag(Buffers, CMBATT_BATT_STATIC_INFO_TAG);
 
     /* Return function result */
     return Status;

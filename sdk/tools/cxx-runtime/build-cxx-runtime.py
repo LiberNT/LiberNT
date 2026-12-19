@@ -109,7 +109,7 @@ def main():
                 build / 'sdk/include', build / 'sdk/include/psdk', build / 'sdk/include/ddk']
     flags = (f'{machine_flags} -fms-extensions -funwind-tables '
              '-D_DLL -D__USE_CRTIMP -D_WIN32_WINNT=0x0A00 -DWINVER=0x0A00 '
-             '-D__REACTOS__ -D_CRT_DECLARE_NONSTDC_NAMES=1 -D__LARGE_MBSTATE_T '
+             '-D__LIBERNT__ -D_CRT_DECLARE_NONSTDC_NAMES=1 -D__LARGE_MBSTATE_T '
              '-nostdlibinc ').lstrip()
     flags += ' '.join('-isystem ' + cmake_string(path) for path in includes)
     config = ['set(CMAKE_SYSTEM_NAME Windows)', f'set(CMAKE_SYSTEM_PROCESSOR {processor})',

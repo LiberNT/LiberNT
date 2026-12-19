@@ -52,7 +52,7 @@ struct sample
     /* Tracked sample functionality. */
     IRtwqAsyncResult *tracked_result;
     LONG tracked_refcount;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IRtwqAsyncResult *orphaned_result;
 #endif
 };
@@ -199,7 +199,7 @@ static ULONG WINAPI sample_tracked_Release(IMFSample *iface)
 
         /* Call could fail if queue system is not initialized, it's not critical. */
         if (FAILED(hr = RtwqInvokeCallback(tracked_result)))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             /* The allocator still lists the sample: the result keeps it alive until the allocator takes it back */
             sample->orphaned_result = tracked_result;
@@ -1141,7 +1141,7 @@ static ULONG WINAPI sample_allocator_AddRef(IMFVideoSampleAllocatorEx *iface)
     return refcount;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL sample_release_orphaned_result(struct sample *sample)
 {
     IRtwqAsyncResult *result;
@@ -1171,7 +1171,7 @@ static void sample_allocator_release_samples(struct sample_allocator *allocator)
     LIST_FOR_EACH_ENTRY_SAFE(iter, iter2, &allocator->used_samples, struct queued_sample, entry)
     {
         list_remove(&iter->entry);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         sample_release_orphaned_result(impl_from_IMFSample(iter->sample));
 #endif
         free(iter);
@@ -1601,7 +1601,7 @@ static void sample_allocator_reclaim_released_samples(struct sample_allocator *a
         list_add_tail(&allocator->free_samples, &iter->entry);
         IMFSample_AddRef(iter->sample);
         allocator->free_sample_count++;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (!sample_release_orphaned_result(sample))
 #endif
         iter->reclaimed++;

@@ -23,7 +23,7 @@
 #include <string.h>
 #include <stdlib.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "wine/unicode.h"
 #endif
 #include "windef.h"
@@ -34,14 +34,14 @@
 #include "winternl.h"
 #define NO_SHLWAPI_STREAM
 #include "shlwapi.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winnetwk.h"
 #endif
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(shell);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 
 #include <shlobj.h>
 #include <shlwapi_undoc.h>
@@ -67,7 +67,7 @@ static HMODULE SHLWAPI_hshell32;
 typedef BOOL (WINAPI *fnpIsNetDrive)(int);
 static  fnpIsNetDrive pIsNetDrive;
 
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 HRESULT WINAPI SHGetWebFolderFilePathW(LPCWSTR,LPWSTR,DWORD);
 
@@ -93,7 +93,7 @@ LPSTR WINAPI PathBuildRootA(LPSTR lpszPath, int drive)
     lpszPath[2] = '\\';
     lpszPath[3] = '\0';
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   else if (lpszPath)
     lpszPath[0] = '\0';
 #endif
@@ -116,7 +116,7 @@ LPWSTR WINAPI PathBuildRootW(LPWSTR lpszPath, int drive)
     lpszPath[2] = '\\';
     lpszPath[3] = '\0';
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   else if (lpszPath)
     lpszPath[0] = '\0';
 #endif
@@ -187,7 +187,7 @@ BOOL WINAPI PathFileExistsDefExtW(LPWSTR lpszPath,DWORD dwWhich)
   if (!lpszPath || PathIsUNCServerW(lpszPath) || PathIsUNCServerShareW(lpszPath))
     return FALSE;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (dwWhich)
   {
     size_t iChoose;
@@ -647,7 +647,7 @@ BOOL WINAPI PathIsDirectoryA(LPCSTR lpszPath)
 
   if (PathIsUNCServerShareA(lpszPath))
   {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPSTR lpSystem = NULL;
     BYTE buffer[512] = {0};
     DWORD cbBuffer = sizeof(buffer);
@@ -691,7 +691,7 @@ BOOL WINAPI PathIsDirectoryW(LPCWSTR lpszPath)
 
   if (PathIsUNCServerShareW(lpszPath))
   {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPWSTR lpSystem = NULL;
     BYTE buffer[1024] = {0};
     DWORD cbBuffer = sizeof(buffer);
@@ -939,7 +939,7 @@ BOOL WINAPI PathMakePrettyW(LPWSTR lpszPath)
     pszIter = lpszPath + 1;
     while (*pszIter)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       *pszIter = RtlDowncaseUnicodeChar(*pszIter);
 #else
       *pszIter = towlower(*pszIter);
@@ -1124,7 +1124,7 @@ static BOOL SHLWAPI_UseSystemForSystemFolders(void)
     bCheckedReg = TRUE;
 
     /* Key tells Win what file attributes to use on system folders */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!SHGetValueA(HKEY_LOCAL_MACHINE,
         "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer",
         "UseSystemForSystemFolders", 0, 0, 0))
@@ -1341,7 +1341,7 @@ BOOL WINAPI PathIsNetworkPathA(LPCSTR lpszPath)
   dwDriveNum = PathGetDriveNumberA(lpszPath);
   if (dwDriveNum == -1)
     return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return IsNetDrive(dwDriveNum);
 #else
   GET_FUNC(pIsNetDrive, shell32, (LPCSTR)66, FALSE); /* ord 66 = shell32.IsNetDrive */
@@ -1367,7 +1367,7 @@ BOOL WINAPI PathIsNetworkPathW(LPCWSTR lpszPath)
   dwDriveNum = PathGetDriveNumberW(lpszPath);
   if (dwDriveNum == -1)
     return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   return IsNetDrive(dwDriveNum);
 #else
   GET_FUNC(pIsNetDrive, shell32, (LPCSTR)66, FALSE); /* ord 66 = shell32.IsNetDrive */

@@ -375,7 +375,7 @@ TRACKBAR_InvalidateAll (const TRACKBAR_INFO *infoPtr)
     InvalidateRect(infoPtr->hwndSelf, NULL, FALSE);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline void
 TRACKBAR_RedrawAll (const TRACKBAR_INFO *infoPtr)
 {
@@ -869,7 +869,7 @@ TRACKBAR_ActivateToolTip (const TRACKBAR_INFO *infoPtr, BOOL fShow)
     if (!infoPtr->hwndToolTip) return;
 
     ZeroMemory(&ti, sizeof(ti));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ti.cbSize = COMCTL32_TTTOOLINFOW_SIZE;
 #else
     ti.cbSize = sizeof(ti);
@@ -892,7 +892,7 @@ TRACKBAR_UpdateToolTip (const TRACKBAR_INFO *infoPtr)
     if (!infoPtr->hwndToolTip) return;
 
     ZeroMemory(&ti, sizeof(ti));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ti.cbSize = COMCTL32_TTTOOLINFOW_SIZE;
 #else
     ti.cbSize = sizeof(ti);
@@ -973,7 +973,7 @@ TRACKBAR_Refresh (TRACKBAR_INFO *infoPtr, HDC hdcDst)
 
     /* start the paint cycle */
     nmcd.rc = rcClient;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     brush = (HBRUSH)SendMessageW(infoPtr->hwndNotify, WM_CTLCOLORSTATIC, (WPARAM)hdc,
                                  (LPARAM)infoPtr->hwndSelf);
 #endif
@@ -983,7 +983,7 @@ TRACKBAR_Refresh (TRACKBAR_INFO *infoPtr, HDC hdcDst)
     /* Erase background */
     if (gcdrf == CDRF_DODEFAULT ||
         notify_customdraw(infoPtr, &nmcd, CDDS_PREERASE) != CDRF_SKIPDEFAULT) {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
         brush = (HBRUSH)SendMessageW(infoPtr->hwndNotify, WM_CTLCOLORSTATIC, (WPARAM)hdc,
                                      (LPARAM)infoPtr->hwndSelf);
 #endif
@@ -1083,7 +1083,7 @@ TRACKBAR_AlignBuddies (const TRACKBAR_INFO *infoPtr)
 	}
 
 	SetWindowPos (infoPtr->hwndBuddyLA, 0, x, y, 0, 0,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                       SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
 #else
                       SWP_NOZORDER | SWP_NOSIZE);
@@ -1107,7 +1107,7 @@ TRACKBAR_AlignBuddies (const TRACKBAR_INFO *infoPtr)
 		(rcBuddy.bottom - rcBuddy.top) / 2 + rcSelf.top;
 	}
 	SetWindowPos (infoPtr->hwndBuddyRB, 0, x, y, 0, 0,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                       SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
 #else
                       SWP_NOZORDER | SWP_NOSIZE);
@@ -1226,7 +1226,7 @@ TRACKBAR_SetBuddy (TRACKBAR_INFO *infoPtr, BOOL fLocation, HWND hwndBuddy)
     }
 
     TRACKBAR_AlignBuddies (infoPtr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACKBAR_RedrawAll(infoPtr);
 #endif
 
@@ -1289,7 +1289,7 @@ TRACKBAR_SetPos (TRACKBAR_INFO *infoPtr, BOOL fPosition, LONG lPosition)
     {
         TRACKBAR_UpdateThumb(infoPtr);
         TRACKBAR_InvalidateThumbMove(infoPtr, oldPos, lPosition);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         UpdateWindow(infoPtr->hwndSelf);
 
         if (infoPtr->lPos != oldPos)
@@ -1326,7 +1326,7 @@ TRACKBAR_SetRange (TRACKBAR_INFO *infoPtr, BOOL redraw, LONG range)
         infoPtr->flags |= TB_THUMBPOSCHANGED;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (redraw) TRACKBAR_RedrawAll(infoPtr);
 #else
     if (redraw) TRACKBAR_InvalidateAll(infoPtr);
@@ -1353,7 +1353,7 @@ TRACKBAR_SetRangeMax (TRACKBAR_INFO *infoPtr, BOOL redraw, LONG lMax)
     if (changed && (infoPtr->dwStyle & TBS_AUTOTICKS))
         TRACKBAR_RecalculateTics (infoPtr);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (redraw) TRACKBAR_RedrawAll(infoPtr);
 #else
     if (redraw) TRACKBAR_InvalidateAll(infoPtr);
@@ -1379,7 +1379,7 @@ TRACKBAR_SetRangeMin (TRACKBAR_INFO *infoPtr, BOOL redraw, LONG lMin)
     if (changed && (infoPtr->dwStyle & TBS_AUTOTICKS))
         TRACKBAR_RecalculateTics (infoPtr);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (redraw) TRACKBAR_RedrawAll(infoPtr);
 #else
     if (redraw) TRACKBAR_InvalidateAll(infoPtr);
@@ -1407,7 +1407,7 @@ TRACKBAR_SetSel (TRACKBAR_INFO *infoPtr, BOOL fRedraw, LONG lSel)
     if (infoPtr->lSelMax > infoPtr->lRangeMax)
         infoPtr->lSelMax = infoPtr->lRangeMax;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (fRedraw) TRACKBAR_RedrawAll(infoPtr);
 #else
     if (fRedraw) TRACKBAR_InvalidateAll(infoPtr);
@@ -1431,7 +1431,7 @@ TRACKBAR_SetSelEnd (TRACKBAR_INFO *infoPtr, BOOL fRedraw, LONG lEnd)
     if (infoPtr->lSelMax > infoPtr->lRangeMax)
         infoPtr->lSelMax = infoPtr->lRangeMax;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (fRedraw) TRACKBAR_RedrawAll(infoPtr);
 #else
     if (fRedraw) TRACKBAR_InvalidateAll(infoPtr);
@@ -1455,7 +1455,7 @@ TRACKBAR_SetSelStart (TRACKBAR_INFO *infoPtr, BOOL fRedraw, LONG lStart)
     if (infoPtr->lSelMin < infoPtr->lRangeMin)
         infoPtr->lSelMin = infoPtr->lRangeMin;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (fRedraw) TRACKBAR_RedrawAll(infoPtr);
 #else
     if (fRedraw) TRACKBAR_InvalidateAll(infoPtr);
@@ -1473,7 +1473,7 @@ TRACKBAR_SetThumbLength (TRACKBAR_INFO *infoPtr, UINT iLength)
            just repaint in any case. */
         infoPtr->uThumbLen = iLength;
 	infoPtr->flags |= TB_THUMBSIZECHANGED;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	TRACKBAR_RedrawAll(infoPtr);
 #else
 	TRACKBAR_InvalidateAll(infoPtr);
@@ -1514,7 +1514,7 @@ TRACKBAR_SetTicFreq (TRACKBAR_INFO *infoPtr, WORD wFreq)
     if (infoPtr->dwStyle & TBS_AUTOTICKS) {
         infoPtr->uTicFreq = wFreq;
 	TRACKBAR_RecalculateTics (infoPtr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	TRACKBAR_RedrawAll(infoPtr);
 #else
 	TRACKBAR_InvalidateAll(infoPtr);
@@ -1627,7 +1627,7 @@ TRACKBAR_Create (HWND hwnd, const CREATESTRUCTW *lpcs)
     infoPtr->uTicFreq  = 1;
     infoPtr->tics      = NULL;
     infoPtr->hwndNotify= lpcs->hwndParent;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SendMessageW (infoPtr->hwndNotify, WM_NOTIFYFORMAT, (WPARAM)hwnd, NF_QUERY);
 #endif
 
@@ -1646,7 +1646,7 @@ TRACKBAR_Create (HWND hwnd, const CREATESTRUCTW *lpcs)
             TTTOOLINFOW ti;
             WCHAR wEmpty[] = L"";
             ZeroMemory (&ti, sizeof(ti));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ti.cbSize   = COMCTL32_TTTOOLINFOW_SIZE;
 #else
             ti.cbSize   = sizeof(ti);
@@ -1785,7 +1785,7 @@ static LRESULT
 TRACKBAR_Size (TRACKBAR_INFO *infoPtr)
 {
     TRACKBAR_RecalculateAll(infoPtr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACKBAR_RedrawAll(infoPtr);
 #else
     TRACKBAR_InvalidateAll(infoPtr);
@@ -1803,7 +1803,7 @@ TRACKBAR_StyleChanged (TRACKBAR_INFO *infoPtr, WPARAM wStyleType,
     infoPtr->dwStyle = lpss->styleNew;
     TRACKBAR_RecalculateAll(infoPtr);
     TRACKBAR_InvalidateAll(infoPtr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     UpdateWindow(infoPtr->hwndSelf);
     TRACKBAR_InvalidateAll(infoPtr);
 #endif

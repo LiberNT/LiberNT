@@ -1,11 +1,12 @@
 /*
  * PROJECT:     LiberNT kernel-mode tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     The kernel log reaches the file DEBUGPORT=FILE: names, or lastboot.log under Logs in the system root, and a shutdown leaves it at its exact length
+ * PURPOSE:     The kernel log reaches the file DEBUGPORT=FILE: names, or lastboot.log at the boot volume root, and a shutdown leaves it at its exact length
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
 #include <kmt_test.h>
+#include <bootvolume.h>
 
 /* The writer keeps up to two 128 KB reserve steps of zeroes past what it has written */
 #define LOG_TAIL_BYTES (1024 * 1024)
@@ -48,15 +49,14 @@ GetBootLogName(
         return Status;
     }
 
-    /* The link target is the system root itself, wherever the installation put it. */
-    while ((Target.Length >= sizeof(WCHAR)) &&
-           (Target.Buffer[Target.Length / sizeof(WCHAR) - 1] == L'\\'))
+    Name->Length = BootVolumeRootLength(&Target);
+    if (Name->Length == 0)
     {
-        Target.Length -= sizeof(WCHAR);
+        ExFreePoolWithTag(Name->Buffer, 'LBmK');
+        return STATUS_OBJECT_PATH_SYNTAX_BAD;
     }
 
-    Name->Length = Target.Length;
-    return RtlAppendUnicodeToString(Name, L"\\Logs\\lastboot.log");
+    return RtlAppendUnicodeToString(Name, L"lastboot.log");
 }
 
 static
@@ -413,6 +413,34 @@ CheckReleasedOnLock(
     ZwClose(Watch);
 }
 
+static
+VOID
+CheckBootVolumeRoot(VOID)
+{
+    static const struct
+    {
+        UNICODE_STRING Target;
+        UNICODE_STRING Root;
+    } Tests[] =
+    {
+#define DEVICE L"\\ArcName\\multi(0)disk(0)rdisk(0)partition(2)"
+        { RTL_CONSTANT_STRING(DEVICE L"\\Windows"), RTL_CONSTANT_STRING(DEVICE L"\\") },
+        { RTL_CONSTANT_STRING(DEVICE L"\\OS\\Windows"), RTL_CONSTANT_STRING(DEVICE L"\\") },
+        { RTL_CONSTANT_STRING(DEVICE L"\\A\\B\\WinX"), RTL_CONSTANT_STRING(DEVICE L"\\") },
+#undef DEVICE
+    };
+    UNICODE_STRING Root;
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(Tests); Index++)
+    {
+        Root = Tests[Index].Target;
+        Root.Length = BootVolumeRootLength(&Tests[Index].Target);
+        ok(RtlEqualUnicodeString(&Root, &Tests[Index].Root, FALSE), "%wZ: the volume root is %wZ\n",
+           &Tests[Index].Target, &Root);
+    }
+}
+
 START_TEST(KdBootLog)
 {
     UNICODE_STRING Name, Previous;
@@ -421,6 +449,8 @@ START_TEST(KdBootLog)
     NTSTATUS Status, DisableStatus, OpenStatus = STATUS_UNSUCCESSFUL, QuietOpenStatus = STATUS_UNSUCCESSFUL;
     BOOLEAN Found = FALSE, Stamped = FALSE, QuietFound = FALSE, QuietStamped = FALSE;
     ULONG Try, Count = 0, QuietCount = 0;
+
+    CheckBootVolumeRoot();
 
     Status = GetFilePortName(&Name);
     if (Status == STATUS_NOT_SUPPORTED)

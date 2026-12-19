@@ -91,6 +91,7 @@ static struct vt_state *vt_get_state( struct screen_buffer *screen_buffer )
     vt->pen.bg = -1;
     vt->pen.fg_rgb = vt->pen.bg_rgb = CLR_INVALID;
     vt->cell.fg = vt->cell.bg = vt->cell.underline = CLR_INVALID;
+    vt->cell.defaults = CELL_DEFAULT_FG | CELL_DEFAULT_BG;
     screen_buffer->vt = vt;
     return vt;
 }
@@ -134,7 +135,8 @@ static void vt_color_cells( struct screen_buffer *screen_buffer, unsigned int fi
     struct vt_state *vt = screen_buffer->vt;
     unsigned int size = screen_buffer->width * screen_buffer->height, i;
 
-    if (vt->cell.fg == CLR_INVALID && vt->cell.bg == CLR_INVALID && vt->cell.underline == CLR_INVALID)
+    if (vt->cell.fg == CLR_INVALID && vt->cell.bg == CLR_INVALID && vt->cell.underline == CLR_INVALID &&
+        vt->cell.defaults == (CELL_DEFAULT_FG | CELL_DEFAULT_BG))
     {
         reset_cell_colors( screen_buffer, first, count );
         return;
@@ -380,6 +382,7 @@ static void vt_apply_pen( struct screen_buffer *screen_buffer, struct vt_state *
     if (vt->pen.bold) fg |= FOREGROUND_INTENSITY;
     vt->cell.fg = vt->pen.fg_rgb;
     vt->cell.bg = vt->pen.bg_rgb;
+    vt->cell.defaults = (vt->pen.fg < 0 ? CELL_DEFAULT_FG : 0) | (vt->pen.bg < 0 ? CELL_DEFAULT_BG : 0);
     if (vt->pen.reverse)
     {
         swap = fg;
@@ -387,6 +390,7 @@ static void vt_apply_pen( struct screen_buffer *screen_buffer, struct vt_state *
         bg = swap;
         vt->cell.fg = vt->pen.bg_rgb;
         vt->cell.bg = vt->pen.fg_rgb;
+        vt->cell.defaults = 0;
     }
     vt->cell.underline = vt->pen.underline ? 0 : CLR_INVALID;
     screen_buffer->attr = fg | (bg << 4);

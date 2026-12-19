@@ -389,8 +389,6 @@ void ProcessPageShowContextMenu(DWORD dwProcessId)
     SYSTEM_INFO  si;
     HANDLE       hProcess;
     DWORD        dwProcessPriorityClass;
-    WCHAR        strDebugger[260];
-    DWORD        dwDebuggerSize;
     HKEY         hKey;
 
     if (dwProcessId == 0)
@@ -435,14 +433,7 @@ void ProcessPageShowContextMenu(DWORD dwProcessId)
 
     if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\AeDebug", 0, KEY_READ, &hKey) == ERROR_SUCCESS)
     {
-        dwDebuggerSize = sizeof(strDebugger);
-        if (RegQueryValueExW(hKey, L"Debugger", NULL, NULL, (LPBYTE)strDebugger, &dwDebuggerSize) == ERROR_SUCCESS)
-        {
-            CharUpper(strDebugger);
-            if (wcsstr(strDebugger, L"DRWTSN32"))
-                EnableMenuItem(hSubMenu, ID_PROCESS_PAGE_DEBUG, MF_BYCOMMAND|MF_DISABLED|MF_GRAYED);
-        }
-        else
+        if (RegQueryValueExW(hKey, L"Debugger", NULL, NULL, NULL, NULL) != ERROR_SUCCESS)
             EnableMenuItem(hSubMenu, ID_PROCESS_PAGE_DEBUG, MF_BYCOMMAND|MF_DISABLED|MF_GRAYED);
 
         RegCloseKey(hKey);

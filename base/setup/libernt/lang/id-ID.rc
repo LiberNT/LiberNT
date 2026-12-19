@@ -298,6 +298,12 @@ BEGIN
     IDS_OOBE_APPS_NOSPACE_TEXT "They need about %lu MB, and drive C: has %I64u MB free. Clear some boxes to continue. To install them later, expand drive C: with lntexpandstorage in Command Prompt, then run %%SystemRoot%%\\system32\\oobe\\oobe.exe /components."
     IDS_OOBE_NO_SOFTGPU "The software graphics drivers are not selected"
     IDS_OOBE_NO_SOFTGPU_TEXT "Programs that use Direct3D 12, Vulkan or modern OpenGL will fail to run without them, unless this PC or virtual machine has its own graphics driver.\n\nTo install them later, run %SystemRoot%\\system32\\oobe\\oobe.exe /components.\n\nContinue without them?"
+    IDS_LICENSE_CAPTION "License terms"
+    IDS_LICENSE_INTRO "%s is installed under its publisher's license terms. Read them before you continue."
+    IDS_LICENSE_CONFIRM "I have a Windows license and I accept these terms"
+    IDS_LICENSE_ACCEPT "Accept"
+    IDS_LICENSE_DECLINE "Don't accept"
+    IDS_OOBE_APP_SUBSTITUTED "%s was not installed. %s was installed instead."
 END
 
 /* Progress Strings */
@@ -332,7 +338,6 @@ BEGIN
     IDS_REG_DONE "Selesai"
     IDS_REG_REGHIVEUPDATE "Memperbarui kumpulan registri"
     IDS_REG_IMPORTFILE "Memasukkan %s"
-    IDS_REG_DISPLAYSETTINGSUPDATE "Memperbarui pengaturan registri tampilan"
     IDS_REG_LOCALESETTINGSUPDATE "Memperbarui pengaturan lokal"
     IDS_REG_ADDKBLAYOUTS "Adding keyboard layouts"
     IDS_REG_KEYBOARDSETTINGSUPDATE "Memperbarui pengaturan tata letak papan ketik"

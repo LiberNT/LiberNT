@@ -1770,7 +1770,7 @@ static void test_cdata(void)
     IXMLDocument_Release(doc);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static void check_error_info_(unsigned int line, IXMLDocument *doc, BOOL failed, const WCHAR *reason)
 {
     IXMLError *error;
@@ -1874,7 +1874,7 @@ START_TEST(xmldoc)
     test_comments();
     test_pi();
     test_cdata();
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_xmldoc_error();
 #endif
 

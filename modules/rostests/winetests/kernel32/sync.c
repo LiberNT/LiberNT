@@ -1270,7 +1270,7 @@ static void test_timer_queue(void)
     d2.num_calls = 0;
     d2.max_calls = 3;
     d2.q = q;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Callbacks in the timer thread run one at a time, so no expiry can start before the callback has deleted the timer */
     ret = CreateTimerQueueTimer(&t2, q, timer_queue_cb2, &d2, 10, 10, WT_EXECUTEINTIMERTHREAD);
 #else
@@ -1284,7 +1284,7 @@ static void test_timer_queue(void)
     d3.num_calls = 0;
     d3.max_calls = 4;
     d3.q = q;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Callbacks in the timer thread run one at a time, so no expiry can start before the callback has pushed the timer out */
     ret = CreateTimerQueueTimer(&t3, q, timer_queue_cb3, &d3, 10, 10, WT_EXECUTEINTIMERTHREAD);
 #else
@@ -1306,7 +1306,7 @@ static void test_timer_queue(void)
     while ((n1 < 1 || d2.num_calls < d2.max_calls || d3.num_calls < d3.max_calls || d4.num_calls < 1)
            && GetTickCount() - start < 5000)
         Sleep(1);
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     /* Long enough for a timer that should be done to run once more, including the 50 ms one.  */
     Sleep(50);
 #endif
@@ -1533,13 +1533,13 @@ static void test_WaitForMultipleObjects(void)
 
     /* a manual-reset event remains signaled, an auto-reset event is cleared */
     status = pNtWaitForMultipleObjects(MAXIMUM_WAIT_OBJECTS, maxevents, TRUE, FALSE, NULL);
-#if defined(__REACTOS__) && defined(_WIN64)
+#if defined(__LIBERNT__) && defined(_WIN64)
     ok(status == STATUS_WAIT_0 || broken(status == STATUS_INVALID_PARAMETER_3) /* x86_64 */, "should signal lowest handle first, got %08lx\n", status);
 #else
     ok(status == STATUS_WAIT_0, "should signal lowest handle first, got %08lx\n", status);
 #endif
     status = pNtWaitForMultipleObjects(MAXIMUM_WAIT_OBJECTS, maxevents, TRUE, FALSE, NULL);
-#if defined(__REACTOS__) && defined(_WIN64)
+#if defined(__LIBERNT__) && defined(_WIN64)
     ok(status == STATUS_WAIT_0 || broken(status == STATUS_INVALID_PARAMETER_3) /* x86_64 */, "should signal handle #0 first, got %08lx\n", status);
 #else
     ok(status == STATUS_WAIT_0, "should signal handle #0 first, got %08lx\n", status);
@@ -1549,7 +1549,7 @@ static void test_WaitForMultipleObjects(void)
     {
         /* the lowest index is checked first and remaining events are untouched */
         status = pNtWaitForMultipleObjects(MAXIMUM_WAIT_OBJECTS, maxevents, TRUE, FALSE, NULL);
-#if defined(__REACTOS__) && defined(_WIN64)
+#if defined(__LIBERNT__) && defined(_WIN64)
         ok(status == STATUS_WAIT_0 + i || broken(status == STATUS_INVALID_PARAMETER_3) /* x86_64 */, "should signal handle #%d first, got %08lx\n", i, status);
 #else
         ok(status == STATUS_WAIT_0 + i, "should signal handle #%d first, got %08lx\n", i, status);
@@ -1565,7 +1565,7 @@ static void test_WaitForMultipleObjects(void)
     SetLastError(0xdeadbeef);
     r = WaitForMultipleObjects(1, maxevents, FALSE, 0);
     todo_wine ok(r == WAIT_FAILED, "expected WAIT_FAILED, got %lu\n", r);
-#if defined(__REACTOS__) && defined(_WIN64)
+#if defined(__LIBERNT__) && defined(_WIN64)
     todo_wine ok(GetLastError() == ERROR_INVALID_HANDLE || broken(status == STATUS_INVALID_PARAMETER_3) /* x86_64 */,
 #else
     todo_wine ok(GetLastError() == ERROR_INVALID_HANDLE,
@@ -1576,7 +1576,7 @@ static void test_WaitForMultipleObjects(void)
     SetLastError(0xdeadbeef);
     r = WaitForMultipleObjects(1, maxevents, FALSE, 0);
     todo_wine ok(r == WAIT_FAILED, "expected WAIT_FAILED, got %lu\n", r);
-#if defined(__REACTOS__) && defined(_WIN64)
+#if defined(__LIBERNT__) && defined(_WIN64)
     todo_wine ok(GetLastError() == ERROR_INVALID_HANDLE || broken(status == STATUS_INVALID_PARAMETER_3) /* x86_64 */,
 #else
     todo_wine ok(GetLastError() == ERROR_INVALID_HANDLE,
@@ -1586,7 +1586,7 @@ static void test_WaitForMultipleObjects(void)
     timeout.QuadPart = 0;
     maxevents[0] = GetCurrentProcess();
     status = pNtWaitForMultipleObjects(1, maxevents, TRUE, FALSE, &timeout);
-#if defined(__REACTOS__) && defined(_WIN64)
+#if defined(__LIBERNT__) && defined(_WIN64)
     todo_wine ok(status == STATUS_INVALID_HANDLE || broken(status == STATUS_INVALID_PARAMETER_3) /* x86_64 */, "expected STATUS_INVALID_HANDLE, got %08lx\n", status);
 #else
     todo_wine ok(status == STATUS_INVALID_HANDLE, "expected STATUS_INVALID_HANDLE, got %08lx\n", status);
@@ -1595,7 +1595,7 @@ static void test_WaitForMultipleObjects(void)
     timeout.QuadPart = 0;
     maxevents[0] = GetCurrentThread();
     status = pNtWaitForMultipleObjects(1, maxevents, TRUE, FALSE, &timeout);
-#if defined(__REACTOS__) && defined(_WIN64)
+#if defined(__LIBERNT__) && defined(_WIN64)
     todo_wine ok(status == STATUS_INVALID_HANDLE || broken(status == STATUS_INVALID_PARAMETER_3) /* x86_64 */, "expected STATUS_INVALID_HANDLE, got %08lx\n", status);
 #else
     todo_wine ok(status == STATUS_INVALID_HANDLE, "expected STATUS_INVALID_HANDLE, got %08lx\n", status);
@@ -2200,7 +2200,7 @@ static void test_condvars_base(RTL_CONDITION_VARIABLE *cv)
     seq_set(&condvar_seq, 1); /* go */
 
     seq_wait(&condvar_seq, 9);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The next call reinitializes condvar_srwlock, so both threads must be done with it */
     WaitForSingleObject(hp, 5000);
     WaitForSingleObject(hc, 5000);
@@ -3090,7 +3090,7 @@ static void test_QueueUserAPC(void)
     SetLastError(0xdeadbeef);
     ret = QueueUserAPC(user_apc, thread, 0);
     ok(!ret, "QueueUserAPC should fail\n");
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ok(GetLastError() == ERROR_GEN_FAILURE || broken(GetLastError() == 0xdeadbeef) /* WS03 */, "got %lu\n", GetLastError());
 #else
     ok(GetLastError() == ERROR_GEN_FAILURE, "got %lu\n", GetLastError());
@@ -3186,7 +3186,7 @@ START_TEST(sync)
     test_WaitForMultipleObjects();
     test_initonce();
     test_condvars_base(&aligned_cv);
-#if !defined(__REACTOS__) || defined(__i386__) || defined(__x86_64__)
+#if !defined(__LIBERNT__) || defined(__i386__) || defined(__x86_64__)
     test_condvars_base(&unaligned_cv.cv);
 #endif
     test_condvars_consumer_producer();

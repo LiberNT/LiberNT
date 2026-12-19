@@ -358,7 +358,7 @@ static void thread_detach(void)
 
     if(thread_data->thread_hwnd)
         DestroyWindow(thread_data->thread_hwnd);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(thread_data->visibility_hook)
         UnhookWinEvent(thread_data->visibility_hook);
 #endif
@@ -553,7 +553,7 @@ static const IClassFactoryVtbl HTMLClassFactoryVtbl = {
 static HRESULT ClassFactory_Create(REFIID riid, void **ppv, CreateInstanceFunc fnCreateInstance)
 {
     ClassFactory *ret = malloc(sizeof(ClassFactory));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -634,7 +634,7 @@ HRESULT WINAPI DllInstall(BOOL install, const WCHAR *cmdline)
 {
     TRACE("(%x %s)\n", install, debugstr_w(cmdline));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if(cmdline && *cmdline)
         FIXME("unsupported cmdline: %s\n", debugstr_w(cmdline));
 #else

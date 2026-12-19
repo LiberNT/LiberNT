@@ -121,7 +121,7 @@ MMRESULT WINAPI acmDriverAddW(PHACMDRIVERID phadid, HINSTANCE hinstModule,
 	return MMSYSERR_INVALFLAG;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     MSACM_GetFirstDriverID();
 #endif
 
@@ -297,7 +297,7 @@ MMRESULT WINAPI acmDriverDetailsW(HACMDRIVERID hadid, PACMDRIVERDETAILSW padd, D
 	return MMSYSERR_INVALFLAG;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         PWINE_ACMDRIVERID padid = MSACM_GetDriverID(hadid);
 
@@ -700,7 +700,7 @@ MMRESULT WINAPI acmDriverPriority(HACMDRIVERID hadid, DWORD dwPriority, DWORD fd
                 if (dwPriority != 1 && dwPriority != (DWORD)-1) {
                     FIXME("unexpected priority %ld, using sign only\n", dwPriority);
                     if ((signed)dwPriority < 0) dwPriority = (DWORD)-1;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                     else dwPriority = 1;
 #else
                     if (dwPriority > 0) dwPriority = 1;

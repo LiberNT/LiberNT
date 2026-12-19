@@ -25,7 +25,7 @@
 #include <dplobby.h>
 #include <netfw.h>
 #include <winsock2.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <winternl.h>
 #endif
 
@@ -718,7 +718,7 @@ static HRESULT enumSessionsAsyncWait( EnumSessionsParam *param, DWORD timeout )
     HRESULT hr = 0xdeadbeef;
     DWORD waitResult;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     waitResult = WaitForSingleObject( param->thread, max( timeout, 120000 ) );
 #else
     waitResult = WaitForSingleObject( param->thread, timeout );
@@ -773,7 +773,7 @@ static HRESULT openAsyncWait( OpenParam *param, DWORD timeout )
     HRESULT hr = 0xdeadbeef;
     DWORD waitResult;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     waitResult = WaitForSingleObject( param->thread, max( timeout, 120000 ) );
 #else
     waitResult = WaitForSingleObject( param->thread, timeout );
@@ -838,7 +838,7 @@ static HRESULT createPlayerAsyncWait( CreatePlayerParam *param, DWORD timeout )
     HRESULT hr = 0xdeadbeef;
     DWORD waitResult;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     waitResult = WaitForSingleObject( param->thread, max( timeout, 120000 ) );
 #else
     waitResult = WaitForSingleObject( param->thread, timeout );
@@ -3886,7 +3886,7 @@ static void check_EnumSessions_( int line, IDirectPlay4 *dp, DPSESSIONDESC2 *dps
         callbackData.expectedCount = expectedSessionCount;
         callbackData.ansi = ansi;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         param = enumSessionsAsync( dp, dpsd, 500, checkSessionListCallback, &callbackData, flags );
 #else
         param = enumSessionsAsync( dp, dpsd, 20, checkSessionListCallback, &callbackData, flags );
@@ -4098,7 +4098,7 @@ static void check_EnumSessions_async_( int line, DPSESSIONDESC2 *dpsd, IDirectPl
     closesocket( enumSock );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static NTSTATUS (WINAPI *pNtQuerySystemInformation)( SYSTEM_INFORMATION_CLASS, void *, ULONG, ULONG * );
 
 typedef struct
@@ -4289,7 +4289,7 @@ static void test_EnumSessions(void)
     dpsd.lpszPassword = (WCHAR *) L"password";
     check_EnumSessions( dp, &dpsd, 0, DP_OK, 2, TRUE, TRUE, L"password", 2, FALSE, FALSE );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     check_EnumSessions_stop_waits( dp, &appGuidDpsd );
 #endif
 

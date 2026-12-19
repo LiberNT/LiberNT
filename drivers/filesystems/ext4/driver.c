@@ -141,6 +141,7 @@ DriverEntry(
     _In_ PUNICODE_STRING RegistryPath)
 {
     UNICODE_STRING DeviceName = RTL_CONSTANT_STRING(L"\\Ext4Fs");
+    FS_FILTER_CALLBACKS FilterCallbacks;
     NTSTATUS Status;
     ULONG Index;
 
@@ -180,6 +181,17 @@ DriverEntry(
     Status = IoCreateDevice(DriverObject, 0, &DeviceName, FILE_DEVICE_DISK_FILE_SYSTEM, 0, FALSE, &Ext4Global.FsDeviceObject);
     if (!NT_SUCCESS(Status))
     {
+        ExDeleteResourceLite(&Ext4Global.Resource);
+        return Status;
+    }
+
+    RtlZeroMemory(&FilterCallbacks, sizeof(FilterCallbacks));
+    FilterCallbacks.SizeOfFsFilterCallbacks = sizeof(FilterCallbacks);
+    FilterCallbacks.PreAcquireForSectionSynchronization = Ext4PreAcquireForSectionSynchronization;
+    Status = FsRtlRegisterFileSystemFilterCallbacks(DriverObject, &FilterCallbacks);
+    if (!NT_SUCCESS(Status))
+    {
+        IoDeleteDevice(Ext4Global.FsDeviceObject);
         ExDeleteResourceLite(&Ext4Global.Resource);
         return Status;
     }

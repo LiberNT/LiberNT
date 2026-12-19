@@ -41,6 +41,35 @@ NtWow64IsProcessorFeaturePresent(ULONG feature)
 {
     return RtlIsProcessorFeaturePresent(feature);
 }
+
+/* TODO: a native 32-bit system has no 64-bit address space for these services to reach */
+NTSTATUS
+WINAPI
+NtWow64AllocateVirtualMemory64(HANDLE process, ULONG64 *address, ULONG64 zero_bits, ULONG64 *size, ULONG type, ULONG protect)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+NTSTATUS
+WINAPI
+NtWow64QueryInformationProcess64(HANDLE process, PROCESSINFOCLASS info_class, void *info, ULONG size, ULONG *ret_size)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+NTSTATUS
+WINAPI
+NtWow64ReadVirtualMemory64(HANDLE process, ULONG64 address, void *buffer, ULONG64 size, ULONG64 *ret_size)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
+
+NTSTATUS
+WINAPI
+NtWow64WriteVirtualMemory64(HANDLE process, ULONG64 address, const void *buffer, ULONG64 size, ULONG64 *ret_size)
+{
+    return STATUS_NOT_IMPLEMENTED;
+}
 #endif
 
 static USHORT
@@ -141,7 +170,7 @@ RtlWow64IsWowGuestMachineSupported(USHORT machine, BOOLEAN *supported)
     *supported = FALSE;
     for (i = 0; machines[i].Machine; ++i)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (machines[i].WoW64Container && machine == machines[i].Machine)
 #else
         if (!machines[i].Native && machine == machines[i].Machine)
@@ -213,7 +242,7 @@ RtlWow64GetCpuAreaInfo(WOW64_CPURESERVED *cpu, ULONG reserved, WOW64_CPU_AREA_IN
     return STATUS_INVALID_PARAMETER;
 }
 
-#if !defined(__REACTOS__) || !defined(_M_ARM64)
+#if !defined(__LIBERNT__) || !defined(_M_ARM64)
 
 NTSTATUS
 WINAPI
@@ -274,7 +303,7 @@ RtlWow64GetThreadSelectorEntry(HANDLE handle,
                                ULONG *retlen)
 {
     ULONG selector, code_selector, data_selector, teb_selector;
-#if !defined(__REACTOS__) || defined(_M_IX86) || defined(_M_AMD64)
+#if !defined(__LIBERNT__) || defined(_M_IX86) || defined(_M_AMD64)
     WOW64_CONTEXT context = { WOW64_CONTEXT_CONTROL | WOW64_CONTEXT_SEGMENTS };
 #endif
     LDT_ENTRY entry = { 0 };
@@ -282,7 +311,7 @@ RtlWow64GetThreadSelectorEntry(HANDLE handle,
     if (size != sizeof(*info))
         return STATUS_INFO_LENGTH_MISMATCH;
 
-#if defined(__REACTOS__) && !defined(_M_IX86) && !defined(_M_AMD64)
+#if defined(__LIBERNT__) && !defined(_M_IX86) && !defined(_M_AMD64)
     /* A software x86 CPU uses fixed descriptors for the WoW64 address space. */
     selector = info->Selector & ~3u;
     code_selector = 0x18;
@@ -401,7 +430,7 @@ RtlOpenCrossProcessEmulatorWorkConnection(HANDLE process, HANDLE *section, void 
     if (!RtlWow64GetSharedInfoProcess(process, &is_wow64, &wow64info) && is_wow64 && (wow64info.CpuFlags & WOW64_CPUFLAGS_SOFTWARE))
         remote_handle = (HANDLE)(ULONG_PTR)wow64info.SectionHandle;
 
-#if defined(__REACTOS__) && defined(_M_ARM64)
+#if defined(__LIBERNT__) && defined(_M_ARM64)
     if (!remote_handle)
     {
         PROCESS_BASIC_INFORMATION process_info;

@@ -22,7 +22,7 @@
 #pragma makedep proxy
 #pragma makedep register
 
-#include "hstring.idl"
+import "hstring.idl";
 #include "wine/orpc.idl"
 
 [

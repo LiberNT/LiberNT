@@ -45,6 +45,15 @@ MiKmAllocate(
     }
 }
 
+PVOID
+MiKmAllocatePaged(
+    _In_ SIZE_T Bytes)
+{
+    ASSERT(MiPoolReady);
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    return ExAllocatePoolWithTag(PagedPool, Bytes, MI_CORE_TAG);
+}
+
 VOID
 MiKmFree(
     _In_ PVOID Block)

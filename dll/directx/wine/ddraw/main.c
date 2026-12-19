@@ -365,7 +365,7 @@ HRESULT WINAPI DECLSPEC_HOTPATCH DirectDrawCreate(GUID *driver_guid, IDirectDraw
 
     wined3d_mutex_lock();
     hr = DDRAW_Create(driver_guid, (void **)ddraw, outer, &IID_IDirectDraw);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr))
         CONTAINING_RECORD(*ddraw, struct ddraw, IDirectDraw_iface)->flags |= DDRAW_CREATED_LEGACY;
 #endif
@@ -402,7 +402,7 @@ HRESULT WINAPI DECLSPEC_HOTPATCH DirectDrawCreateEx(GUID *driver_guid,
 
     wined3d_mutex_lock();
     hr = DDRAW_Create(driver_guid, ddraw, outer, interface_iid);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (SUCCEEDED(hr))
         CONTAINING_RECORD((IDirectDraw7 *)*ddraw, struct ddraw, IDirectDraw7_iface)->flags |= DDRAW_CREATED_EX;
 #endif

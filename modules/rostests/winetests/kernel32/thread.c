@@ -71,7 +71,7 @@
 #define ARCH "arm"
 #elif defined __aarch64__
 #define ARCH "arm64"
-#elif defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#elif defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
 #define ARCH "riscv64"
 #else
 #define ARCH "none"
@@ -328,7 +328,7 @@ static void create_function_addr_events(HANDLE events[2])
 }
 
 /* check CreateRemoteThread */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* A thread that wrongly ran would signal within milliseconds; six clock ticks still show it did not */
 #define NOT_RUN_WAIT_MS 100
 #else
@@ -935,7 +935,7 @@ static VOID test_thread_processor(void)
     {
         SetLastError(0xdeadbeef);
         ret = SetThreadIdealProcessor(GetCurrentThread(), MAXIMUM_PROCESSORS+1);
-#if defined(__REACTOS__) && defined(_WIN64)
+#if defined(__LIBERNT__) && defined(_WIN64)
         ok(ret == ~0u || broken(ret == 0) /* x86_64 */, "Unexpected return value %lu.\n", ret);
         ok(GetLastError() == ERROR_INVALID_PARAMETER || broken(GetLastError() == 0xdeadbeef) /* x86_64 */, "Unexpected error %ld.\n", GetLastError());
 #else
@@ -1913,7 +1913,7 @@ static inline unsigned long get_fpu_cw(void)
     WORD cw = 0;
     unsigned int sse = 0;
 #ifdef _MSC_VER
-#if defined(__REACTOS__) && defined (__x86_64__)
+#if defined(__LIBERNT__) && defined (__x86_64__)
     extern void get_fpu_cw_raw(WORD *cw, unsigned int *sse);
     get_fpu_cw_raw(&cw, &sse);
 #else
@@ -1929,7 +1929,7 @@ static inline unsigned long get_fpu_cw(void)
     ULONG_PTR cw;
     __asm__ __volatile__( "mrs %0, fpcr" : "=r" (cw) );
     return cw;
-#elif defined(__REACTOS__) && defined(__riscv)
+#elif defined(__LIBERNT__) && defined(__riscv)
     ULONG_PTR cw;
     __asm__ __volatile__( "frrm %0" : "=r" (cw) );
     return cw;
@@ -2030,7 +2030,7 @@ static void test_thread_fpu_cw(void)
         { _MCW_EM | _PC_64, 0 },
         { _MCW_EM | _PC_64, 0 },
         { _MCW_EM | _PC_64, 0 }
-#elif defined(__REACTOS__) && defined(__riscv)
+#elif defined(__LIBERNT__) && defined(__riscv)
         { _MCW_EM | _PC_64, 0 },
         { _MCW_EM | _PC_64, 0 }
 #else
@@ -2052,7 +2052,7 @@ static void test_thread_fpu_cw(void)
     _control87( _EM_INEXACT | _RC_CHOP | _PC_24, _MCW_EM | _MCW_RC | _MCW_PC );
     cw = _control87( 0, 0 );
     fpu_cw = get_fpu_cw();
-#if defined(__REACTOS__) && defined(__aarch64__)
+#if defined(__LIBERNT__) && defined(__aarch64__)
     if (!(fpu_cw & 0x9f00))
     {
         skip("The processor does not implement the FPCR trap enable bits\n");
@@ -2060,7 +2060,7 @@ static void test_thread_fpu_cw(void)
         _clearfp();
         return;
     }
-#elif defined(__REACTOS__) && defined(__riscv)
+#elif defined(__LIBERNT__) && defined(__riscv)
     skip("RISC-V floating point has no exception trap enables\n");
     _control87( initial_cw, _MCW_EM | _MCW_RC | _MCW_PC );
     _clearfp();
@@ -2370,7 +2370,7 @@ static void test_thread_info(void)
         case ThreadBasicInformation:
         case ThreadAmILastThread:
         case ThreadPriorityBoost:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ok(status == STATUS_SUCCESS || broken(status == STATUS_ACCESS_DENIED && (i == 0 || i == 14)) /* WS03 */, "for info %lu expected STATUS_SUCCESS, got %08lx (ret_len %lu)\n", i, status, ret_len);
 #else
             ok(status == STATUS_SUCCESS, "for info %lu expected STATUS_SUCCESS, got %08lx (ret_len %lu)\n", i, status, ret_len);
@@ -2385,7 +2385,7 @@ static void test_thread_info(void)
 #endif
 
         case ThreadTimes:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             ok(status == STATUS_SUCCESS || broken(status == STATUS_ACCESS_DENIED) /* WS03 */, "for info %lu expected STATUS_SUCCESS, got %08lx (ret_len %lu)\n", i, status, ret_len);
 #else
             ok(status == STATUS_SUCCESS, "for info %lu expected STATUS_SUCCESS, got %08lx (ret_len %lu)\n", i, status, ret_len);

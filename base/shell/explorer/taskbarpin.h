@@ -7,7 +7,7 @@
 
 #pragma once
 
-#define TASKBAR_PIN_CHANGED_MESSAGE L"TaskbarPinningChanged"
+#include <taskbarpinnotify.h>
 
 typedef struct _TASKBAR_PIN_ORDER
 {
@@ -27,9 +27,9 @@ HRESULT TaskbarPin_Find(PCWSTR pszTarget, CStringW *pShortcut = NULL, PCWSTR psz
 HRESULT TaskbarPin_Enum(TASKBAR_PIN_ENUM_PROC pfnCallback, LPARAM lParam);
 HRESULT TaskbarPin_Create(PCWSTR pszSource, CStringW *pShortcut = NULL, HICON hIcon = NULL);
 HRESULT TaskbarPin_Remove(PCWSTR pszTarget, PCWSTR pszAppId = NULL);
-HRESULT TaskbarPin_Launch(PCWSTR pszSource, HANDLE *phProcess);
+HRESULT TaskbarPin_Launch(PCWSTR pszSource, HMONITOR hMonitor, HANDLE *phProcess);
 BOOL TaskbarPin_GetRelaunch(HWND hWnd, CStringW &Command, CStringW &Name, BOOL *pbPrevented = NULL);
 HRESULT TaskbarPin_CreateRelaunch(PCWSTR pszCommand, PCWSTR pszName, PCWSTR pszAppId, CStringW *pShortcut = NULL, HICON hIcon = NULL);
-HRESULT TaskbarPin_LaunchCommand(PCWSTR pszCommand, HANDLE *phProcess);
+HRESULT TaskbarPin_LaunchCommand(PCWSTR pszCommand, HMONITOR hMonitor, HANDLE *phProcess);
 HRESULT TaskbarPin_LoadOrder(CAtlArray<TASKBAR_PIN_ORDER> &Order);
 HRESULT TaskbarPin_SaveOrder(const CAtlArray<TASKBAR_PIN_ORDER> &Order);

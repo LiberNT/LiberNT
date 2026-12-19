@@ -32,11 +32,11 @@ static PVOID MiStackCache[2][MI_STACK_CACHE_DEPTH];
 static ULONG MiStackCacheCount[2];
 static KSPIN_LOCK MiStackCacheLock;
 
+static
 PVOID
-NTAPI
-MmCreateKernelStack(
+MiAllocateKernelStack(
     _In_ BOOLEAN GuiStack,
-    _In_ UCHAR Node)
+    _In_ BOOLEAN Wait)
 {
     ULONG Reserve = (ULONG)((GuiStack ? MmLargeStackSize : KERNEL_STACK_SIZE) >> PAGE_SHIFT);
     ULONG Commit = (ULONG)((GuiStack ? KERNEL_LARGE_STACK_COMMIT : KERNEL_STACK_SIZE) >> PAGE_SHIFT);
@@ -46,8 +46,6 @@ MmCreateKernelStack(
     NTSTATUS Status;
     KIRQL OldIrql;
     ULONG64 Top;
-
-    UNREFERENCED_PARAMETER(Node);
 
     KeAcquireSpinLock(&MiStackCacheLock, &OldIrql);
     if (MiStackCacheCount[Index] != 0)
@@ -62,9 +60,31 @@ MmCreateKernelStack(
     do
     {
         Status = MiCreateKernelStack(&MiSystem, Reserve, Commit, &Top);
-    } while (NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
+    } while (Wait && NT_SUCCESS(MiWaitForMemory(Status, &Attempts)) && Status == STATUS_NO_MEMORY);
 
     return NT_SUCCESS(Status) ? (PVOID)(ULONG_PTR)Top : NULL;
+}
+
+PVOID
+NTAPI
+MmCreateKernelStack(
+    _In_ BOOLEAN GuiStack,
+    _In_ UCHAR Node)
+{
+    UNREFERENCED_PARAMETER(Node);
+
+    return MiAllocateKernelStack(GuiStack, TRUE);
+}
+
+PVOID
+NTAPI
+MmCreateKernelStackNoWait(
+    _In_ BOOLEAN GuiStack,
+    _In_ UCHAR Node)
+{
+    UNREFERENCED_PARAMETER(Node);
+
+    return MiAllocateKernelStack(GuiStack, FALSE);
 }
 
 VOID

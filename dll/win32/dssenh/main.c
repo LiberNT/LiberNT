@@ -37,7 +37,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dssenh);
 
 #define MAGIC_DSS1 ('D' | ('S' << 8) | ('S' << 16) | ('1' << 24))
 #define MAGIC_DSS2 ('D' | ('S' << 8) | ('S' << 16) | ('2' << 24))
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define MAGIC_DH1 (('D' << 8) | ('H' << 16) | ('1' << 24))
 #endif
 
@@ -50,7 +50,7 @@ struct key
     DWORD             bitlen;
     SYMCRYPT_DLGROUP *group;
     SYMCRYPT_DLKEY   *handle;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     BYTE             *prime;
     DWORD             prime_len;
     BYTE             *generator;
@@ -58,7 +58,7 @@ struct key
 #endif
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct sym_alg
 {
     ALG_ID algid;
@@ -133,7 +133,7 @@ struct container
     struct key *sign_key;
     char        name[MAX_PATH];
     DWORD       alg_idx;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD       max_exch_bits;
     const struct sym_alg *sym_algs;
     DWORD       sym_count;
@@ -288,7 +288,7 @@ static struct key *create_key( ALG_ID algid, DWORD bitlen, DWORD flags )
     {
     case CALG_DSS_SIGN:
     case CALG_DH_SF:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CALG_DH_EPHEM:
 #endif
         break;
@@ -313,7 +313,7 @@ static void destroy_key( struct key *key )
     if (!key) return;
     if (key->handle) SymCryptDlkeyFree( key->handle );
     if (key->group) SymCryptDlgroupFree( key->group );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free( key->prime );
     free( key->generator );
 #endif
@@ -516,7 +516,7 @@ BOOL WINAPI CPAcquireContext( HCRYPTPROV *ret_prov, LPSTR container, DWORD flags
     }
 
     if (!ret) return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* The enhanced and the Schannel providers take key exchange keys of up to 4096 bits, the base one 1024 */
     ret->max_exch_bits = (vtable->dwProvType == PROV_DH_SCHANNEL ||
                           (vtable->pszProvName && !strcmp( vtable->pszProvName, MS_ENH_DSS_DH_PROV_A ))) ? 4096 : 1024;
@@ -776,7 +776,7 @@ static BOOL generate_key( struct container *container, ALG_ID algid, DWORD bitle
     else if (algid == AT_KEYEXCHANGE) algid = CALG_DH_SF;
 
     if (!(key = create_key( algid, bitlen, flags ))) return FALSE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* FIPS 186-2 stops at 1024 bits; a longer key keeps the 160-bit subgroup the key blobs of this provider hold */
     if (bitlen > 1024)
     {
@@ -817,7 +817,7 @@ static BOOL generate_key( struct container *container, ALG_ID algid, DWORD bitle
         container->exch_key = exch_key;
         break;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case CALG_DH_EPHEM:
         /* An ephemeral key is not kept in the container */
         *ret_key = (HCRYPTKEY)key;
@@ -841,7 +841,7 @@ error:
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static const struct sym_alg *find_sym_alg( const struct sym_alg *algs, DWORD count, ALG_ID algid )
 {
     DWORD i;
@@ -1321,7 +1321,7 @@ static BOOL set_sym_key_param( struct sym_key *key, DWORD param, const BYTE *dat
 
 BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *ret_key )
 {
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     static const unsigned int supported_key_lengths[] = { 512, 768, 1024 };
 #endif
     struct container *container = (struct container *)hprov;
@@ -1329,7 +1329,7 @@ BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *re
 
     TRACE( "%IX, %08x, %08lx, %p\n", hprov, algid, flags, ret_key );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!container || container->magic != MAGIC_CONTAINER || !ret_key)
 #else
     if (!container || container->magic != MAGIC_CONTAINER || bitlen % 2 || !ret_key)
@@ -1345,7 +1345,7 @@ BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *re
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Windows 11 reports an odd length of a signature key with a status code, and of any other key as a bad flag below */
     if ((bitlen % 2) && (algid == AT_SIGNATURE || algid == CALG_DSS_SIGN))
     {
@@ -1354,7 +1354,7 @@ BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *re
     }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* 512 bits and up in steps of 64: to 1024 for a signature key, to the provider's limit for the others */
     i = (algid == AT_SIGNATURE || algid == CALG_DSS_SIGN) ? 1024 : container->max_exch_bits;
     if (bitlen < 512 || bitlen > i || bitlen % 64)
@@ -1374,7 +1374,7 @@ BOOL WINAPI CPGenKey( HCRYPTPROV hprov, ALG_ID algid, DWORD flags, HCRYPTKEY *re
     }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* A key generated in parts takes its group with KP_P and KP_G and its secret with KP_X */
     if ((flags & CRYPT_PREGEN) && (algid == AT_KEYEXCHANGE || is_dh_alg( algid )))
     {
@@ -1394,7 +1394,7 @@ BOOL WINAPI CPDestroyKey( HCRYPTPROV hprov, HCRYPTKEY hkey )
 
     TRACE( "%IX, %IX\n", hprov, hkey );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (get_sym_key( hkey ))
     {
         SecureZeroMemory( (void *)hkey, sizeof(struct sym_key) );
@@ -1476,7 +1476,7 @@ BOOL WINAPI CPImportKey( HCRYPTPROV hprov, const BYTE *data, DWORD len, HCRYPTKE
     }
 
     hdr = (const BLOBHEADER *)data;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (hdr->bType == PUBLICKEYBLOB && is_dh_alg( hdr->aiKeyAlg ) && hpubkey)
     {
         const struct key *priv = (const struct key *)hpubkey;
@@ -1532,7 +1532,7 @@ BOOL WINAPI CPExportKey( HCRYPTPROV hprov, HCRYPTKEY hkey, HCRYPTKEY hexpkey, DW
         return FALSE;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (type == PUBLICKEYBLOB && is_dh_alg( key->algid ))
         return export_dh_public( key, data, len );
     if (!key->handle)
@@ -1550,7 +1550,7 @@ BOOL WINAPI CPDuplicateKey( HCRYPTPROV hprov, HCRYPTKEY hkey, DWORD *reserved, D
 
     TRACE( "%IX, %IX, %p, %08lx, %p\n", hprov, hkey, reserved, flags, ret_key );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (get_sym_key( hkey ) && ret_key)
     {
         struct sym_key *copy;
@@ -1579,7 +1579,7 @@ BOOL WINAPI CPDuplicateKey( HCRYPTPROV hprov, HCRYPTKEY hkey, DWORD *reserved, D
         SetLastError( ERROR_INVALID_PARAMETER );
         return FALSE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!src->handle)
     {
         SetLastError( NTE_BAD_KEY_STATE );
@@ -1627,7 +1627,7 @@ BOOL WINAPI CPGetUserKey( HCRYPTPROV hprov, DWORD keyspec, HCRYPTKEY *ret_key )
 
 BOOL WINAPI CPSetKeyParam( HCRYPTPROV hprov, HCRYPTKEY hkey, DWORD param, BYTE *data, DWORD flags )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct sym_key *sym = get_sym_key( hkey );
     struct key *key = (struct key *)hkey;
 
@@ -1661,7 +1661,7 @@ BOOL WINAPI CPSetKeyParam( HCRYPTPROV hprov, HCRYPTKEY hkey, DWORD param, BYTE *
 #endif
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI CPHashData( HCRYPTPROV hprov, HCRYPTHASH hhash, const BYTE *data, DWORD len, DWORD flags );
 
 BOOL WINAPI CPGetKeyParam( HCRYPTPROV hprov, HCRYPTKEY hkey, DWORD param, BYTE *data, DWORD *len, DWORD flags )
@@ -2058,7 +2058,7 @@ BOOL WINAPI CPSetHashParam( HCRYPTPROV hprov, HCRYPTHASH hhash, DWORD param, con
 
 BOOL WINAPI CPDeriveKey( HCRYPTPROV hprov, ALG_ID algid, HCRYPTHASH hhash, DWORD flags, HCRYPTKEY *ret_key )
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     struct container *container = (struct container *)hprov;
     struct hash *hash = (struct hash *)hhash;
     const struct sym_alg *alg;

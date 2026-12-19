@@ -133,7 +133,7 @@ void dictionary_insert(struct dictionary *d, const void *k, const void *v)
             return;
         elem->key = (void *)k;
         elem->value = (void *)v;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         {
             struct dictionary_entry **tail = &d->head;
 

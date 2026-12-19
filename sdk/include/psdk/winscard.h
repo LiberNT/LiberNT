@@ -28,7 +28,7 @@
 #define WINSCARDAPI DECLSPEC_IMPORT
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifndef WINSCARDDATA
 #define WINSCARDDATA DECLSPEC_IMPORT
 #endif

@@ -84,7 +84,7 @@ HDRAWDIB VFWAPI DrawDibOpen(void)
     TRACE("(void)\n");
 
     whdd = calloc(1, sizeof(WINE_HDD));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!whdd)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

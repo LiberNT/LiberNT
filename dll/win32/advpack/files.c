@@ -308,7 +308,7 @@ done:
     return HRESULT_FROM_WIN32(dwLastError);
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT DELNODE_recurse_dirtree(LPWSTR fname, DWORD flags)
 {
     DWORD fattrs = GetFileAttributesW(fname);
@@ -472,7 +472,7 @@ HRESULT WINAPI DelNodeW(LPCWSTR pszFileOrDirName, DWORD dwFlags)
     
     TRACE("(%s, %ld)\n", debugstr_w(pszFileOrDirName), dwFlags);
     
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (dwFlags)
         FIXME("Flags ignored!\n");
 #endif
@@ -600,7 +600,7 @@ static LPSTR convert_file_list(LPCSTR FileList, DWORD *dwNumFiles)
 
     dwLen = last - first + 3; /* room for double-null termination */
     szConvertedList = malloc(dwLen);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!szConvertedList)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif

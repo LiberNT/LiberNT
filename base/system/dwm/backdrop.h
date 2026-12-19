@@ -76,6 +76,8 @@ typedef struct _DWM_BACKDROP_CUSTOM_SLOT
     ULONG Flags;
 } DWM_BACKDROP_CUSTOM_SLOT;
 
+extern ULONG_PTR DwmBackdropBlurScale;
+
 /* Track C legacy shell panels (e.g. Explorer floating tray) use full-window
  * BackdropGlass until Shell moves to DirectComposition; never used for NC frames. */
 static inline BOOL
@@ -110,7 +112,8 @@ DwmBackdropWindowExposesBackdrop(const DWM_WIN *Window)
 static inline void
 DwmBackdropPlanGlass(const DWM_WIN *Window, DWM_BACKDROP_PLAN *Plan)
 {
-    Plan->BlurRadius = min(max(DWM_BACKDROP_GLASS_BLUR(Window->BackdropGlass), 1u), 64u);
+    Plan->BlurRadius = min(max(DwmScaleBlur(DWM_BACKDROP_GLASS_BLUR(Window->BackdropGlass), DwmBackdropBlurScale), 1u),
+                           64u);
     Plan->Filter = Plan->BlurRadius;
     if (Window->BlurFlags & DWM_BLUR_INSIDE_WINDOW)
         Plan->Filter |= DWM_BACKDROP_FILTER_MIRROR;
@@ -210,7 +213,7 @@ DwmBackdropEvaluatePlan(const DWM_WIN *Window, ULONG ExplicitBlurRadius, DWM_BAC
     Plan->Policy = DwmBackdropPolicyFullBlur;
     Plan->Source = DwmBackdropSourceLowerScene;
     Plan->Effect = DwmBackdropEffectGaussianAcrylic;
-    Plan->BlurRadius = DWM_GPU_MATERIAL_BLUR_RADIUS;
+    Plan->BlurRadius = max(DwmScaleBlur(DWM_GPU_MATERIAL_BLUR_RADIUS, DwmBackdropBlurScale), 1u);
     Plan->Filter = Plan->BlurRadius;
 }
 

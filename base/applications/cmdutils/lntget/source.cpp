@@ -358,9 +358,15 @@ bool ValidPackageIdentifier(const std::string &id)
 
 SourceManager::SourceManager()
 {
+    InitializeCriticalSection(&lock_);
     cacheDirectory_ = LocalCacheDirectory();
     packagePath_ = JoinPath(cacheDirectory_, L"source2.msix");
     indexPath_ = JoinPath(cacheDirectory_, L"index.db");
+}
+
+SourceManager::~SourceManager()
+{
+    DeleteCriticalSection(&lock_);
 }
 
 Status SourceManager::ActivateSource(const std::wstring &sourcePackage, bool copyPackage)
@@ -424,6 +430,7 @@ Status SourceManager::UpdateUnlocked()
 
 Status SourceManager::Update()
 {
+    Guard guard(lock_);
     CacheLock lock;
     Status status = lock.Acquire();
     return status ? UpdateUnlocked() : status;
@@ -431,6 +438,7 @@ Status SourceManager::Update()
 
 Status SourceManager::Import(const std::wstring &packagePath)
 {
+    Guard guard(lock_);
     CacheLock lock;
     Status status = lock.Acquire();
     if (!status) return status;
@@ -445,6 +453,7 @@ Status SourceManager::Import(const std::wstring &packagePath)
 
 Status SourceManager::EnsureReady()
 {
+    Guard guard(lock_);
     if (ready_) return Status::Ok();
     CacheLock lock;
     Status status = lock.Acquire();
@@ -470,12 +479,14 @@ Status SourceManager::EnsureReady()
 
 Status SourceManager::Search(const PackageQuery &query, std::vector<PackageRecord> &results)
 {
+    Guard guard(lock_);
     Status status = EnsureReady();
     return status ? index_.Search(query, results) : status;
 }
 
 Status SourceManager::Resolve(const PackageQuery &query, PackageRecord &package)
 {
+    Guard guard(lock_);
     Status status = EnsureReady();
     if (!status) return status;
     PackageQuery packageQuery = query;
@@ -495,18 +506,21 @@ Status SourceManager::Resolve(const PackageQuery &query, PackageRecord &package)
 Status SourceManager::LoadArpCorrelation(std::map<std::string, PackageRecord> &productCodes,
                                          std::map<std::string, PackageRecord> &packages)
 {
+    Guard guard(lock_);
     Status status = EnsureReady();
     return status ? index_.LoadArpCorrelation(productCodes, packages) : status;
 }
 
 Status SourceManager::LoadCatalog(Catalog &catalog)
 {
+    Guard guard(lock_);
     Status status = EnsureReady();
     return status ? index_.LoadCatalog(catalog) : status;
 }
 
 Status SourceManager::FetchInstallerManifest(const PackageRecord &package, std::string &yaml)
 {
+    Guard guard(lock_);
     Status status = EnsureReady();
     if (!status) return status;
     if (!ValidPackageIdentifier(package.id))

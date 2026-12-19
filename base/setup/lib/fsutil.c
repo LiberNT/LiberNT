@@ -152,9 +152,6 @@ static FILE_SYSTEM RegisteredFileSystems[] =
     { L"FAT32", VfatFormat, VfatChkdsk },
     /* NOTE: NtfsChkdsk is still a stub; only formatting is implemented. */
     { L"NTFS" , NtfsFormat, NtfsChkdsk },
-#if 0
-    { L"FATX" , VfatxFormat, VfatxChkdsk },
-#endif
 };
 
 

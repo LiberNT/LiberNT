@@ -34,13 +34,13 @@ Abstract:
 #include <ntdddisk.h>
 #include <ntddstor.h>
 #include <ntintsafe.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <pseh/pseh2.h>
 #include <dbgbitmap.h>
 #endif
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 // Downgrade unsupported NT6.2+ features.
 #undef MdlMappingNoExecute
 #define MdlMappingNoExecute 0
@@ -1036,7 +1036,7 @@ FatUnpinEaRange (
 //  of the file object, implemented in FilObSup.c
 //
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 typedef enum _TYPE_OF_OPEN {
 
     UnopenedFileObject = 1,
@@ -1438,6 +1438,18 @@ FatUnicodeRestoreShortNameCase(
 #else
 #define FatSetVcbCondition( V, X)       (V)->VcbCondition = (X)
 #endif
+
+#define FatInterlockedSetFlag(F, SF) \
+    ((VOID)InterlockedOr((LONG volatile *)&(F), (LONG)(SF)))
+
+#define FatInterlockedClearFlag(F, SF) \
+    ((VOID)InterlockedAnd((LONG volatile *)&(F), ~(LONG)(SF)))
+
+#define FatInterlockedTestAndSetFlag(F, SF) \
+    BooleanFlagOn(InterlockedOr((LONG volatile *)&(F), (LONG)(SF)), (SF))
+
+#define FatInterlockedTestAndClearFlag(F, SF) \
+    BooleanFlagOn(InterlockedAnd((LONG volatile *)&(F), ~(LONG)(SF)), (SF))
 
 //
 //  These macros can be used to determine what kind of FAT we have for an
@@ -2052,7 +2064,7 @@ FatPrePostIrp (
     );
 
 VOID
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 NTAPI
 #endif
 FatAddToWorkque (

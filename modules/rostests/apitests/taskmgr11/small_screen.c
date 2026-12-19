@@ -148,6 +148,7 @@ CheckSavedPlacement(HKEY Key, const RECT *Work, LONG Left, LONG Top, LONG Width,
     PROCESS_INFORMATION Process;
     WINDOWPLACEMENT Saved = { sizeof(Saved) };
     WINDOWPLACEMENT Current = { sizeof(Current) };
+    MONITORINFO Monitor = { sizeof(Monitor) };
     LONG Error;
 
     Saved.showCmd = SW_SHOWNORMAL;
@@ -159,7 +160,9 @@ CheckSavedPlacement(HKEY Key, const RECT *Work, LONG Left, LONG Top, LONG Width,
         return;
     if (Frame)
     {
-        CheckInside(Work, Fits ? "a saved window that fits" : "a saved window that does not fit");
+        ok(GetMonitorInfoW(MonitorFromRect(&Saved.rcNormalPosition, MONITOR_DEFAULTTONEAREST), &Monitor),
+           "GetMonitorInfo failed\n");
+        CheckInside(&Monitor.rcWork, Fits ? "a saved window that fits" : "a saved window that does not fit");
         ok(GetWindowPlacement(Frame, &Current), "GetWindowPlacement failed, error %lu\n", GetLastError());
         if (Fits)
         {

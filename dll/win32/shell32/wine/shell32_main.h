@@ -77,7 +77,7 @@ SH32_ExtCoCreateInstance(
     _In_ REFIID riid,
     _Out_ LPVOID *ppv);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT WINAPI WineShell32_GetClassObject(REFCLSID clsid, REFIID riid, void **obj);
 HRESULT WINAPI ExplorerBrowser_Constructor(IUnknown *outer, REFIID riid, void **obj);
 HRESULT WINAPI NamespaceTreeControl_Constructor(IUnknown *outer, REFIID riid, void **obj);
@@ -89,7 +89,7 @@ BOOL SIC_Initialize(void);
 void SIC_Destroy(void) DECLSPEC_HIDDEN;
 BOOL PidlToSicIndex (IShellFolder * sh, LPCITEMIDLIST pidl, BOOL bBigIcon, UINT uFlags, int * pIndex) DECLSPEC_HIDDEN;
 INT SIC_GetIconIndex (LPCWSTR sSourceFile, INT dwSourceIndex, DWORD dwFlags ) DECLSPEC_HIDDEN;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 VOID SIC_ThemeChanged(VOID);
 BOOL SHELL32_UsesClassicIcons(VOID);
 INT SHELL32_ClassicIconIndex(LPCWSTR file, INT index);
@@ -98,7 +98,7 @@ extern INT ShellLargeIconSize;
 extern INT ShellSmallIconSize;
 extern INT ShellIconBPP;
 BOOL WINAPI Shell_GetImageLists(HIMAGELIST * lpBigList, HIMAGELIST * lpSmallList);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HIMAGELIST SIC_GetImageList(INT iImageList);
 HIMAGELIST SIC_AcquireViewImageList(INT size);
 HIMAGELIST SIC_AcquirePaddedViewImageList(INT width, INT height, INT x, INT y, INT size);
@@ -115,7 +115,7 @@ BOOL HCR_GetExecuteCommandW( HKEY hkeyClass, LPCWSTR szClass, LPCWSTR szVerb, LP
 BOOL HCR_GetIconW(LPCWSTR szClass, LPWSTR szDest, LPCWSTR szName, DWORD len, int* picon_idx);
 BOOL HCR_GetClassNameW(REFIID riid, LPWSTR szDest, DWORD len) DECLSPEC_HIDDEN;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* Current User */
 BOOL HCU_GetIconW(LPCWSTR szClass, LPWSTR szDest, LPCWSTR szName, DWORD len, int* picon_idx) DECLSPEC_HIDDEN;
 
@@ -221,7 +221,7 @@ static inline WCHAR *strdupAtoW(const char *str)
     if (!str) return NULL;
 
     len = MultiByteToWideChar(CP_ACP, 0, str, -1, NULL, 0);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret = (WCHAR *)malloc(len * sizeof(WCHAR));
 #else
     ret = malloc(len * sizeof(WCHAR));
@@ -308,7 +308,7 @@ extern const GUID CLSID_UnixDosFolder DECLSPEC_HIDDEN;
 /* Default shell folder value registration */
 HRESULT SHELL_RegisterShellFolders(void) DECLSPEC_HIDDEN;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 HRESULT SHELL_AddAutomaticDestination(LPCWSTR pszAppID, PCIDLIST_ABSOLUTE pidl);
 #endif
 

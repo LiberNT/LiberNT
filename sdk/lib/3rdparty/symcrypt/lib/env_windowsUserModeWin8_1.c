@@ -11,7 +11,7 @@
 #pragma warning(disable: 5103) // Arm64's wdm.h included below currently generate a lot of 5103 warnings
 #include <windows.h>
 #pragma warning(pop)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/kernel32_compat.h>
 #endif
 #include "symcrypt.h"

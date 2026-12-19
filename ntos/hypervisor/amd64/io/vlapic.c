@@ -27,7 +27,7 @@
  * SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "hvcompat.h"
 #else
 #include <sys/cdefs.h>
@@ -58,7 +58,7 @@
 
 #include "vlapic.h"
 #include "vlapic_priv.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "vioapic.h"
 #endif
 
@@ -620,7 +620,7 @@ vlapic_process_eoi(struct vlapic *vlapic)
 			vlapic->isrvec_stk_top--;
 			vlapic_update_ppr(vlapic);
 			if ((tmrptr[idx] & (1 << bitpos)) != 0) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 				HvpSignalApicEoi(vlapic->vcpu, vector);
 #else
 				vioapic_process_eoi(vlapic->vm, vector);
@@ -1154,7 +1154,7 @@ vlapic_icrlo_write_handler(struct vlapic *vlapic, bool *retu)
 		break;
 	case APIC_DELMODE_INIT:
 	case APIC_DELMODE_STARTUP:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 		/* INIT level de-assert does nothing on current processors */
 		if (mode == APIC_DELMODE_INIT && (icrval & APIC_LEVEL_MASK) == APIC_LEVEL_DEASSERT)
 			break;
@@ -1200,7 +1200,7 @@ vlapic_icrlo_write_handler(struct vlapic *vlapic, bool *retu)
 	return (0);
 }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 static void
 vlapic_handle_init(struct vcpu *vcpu, void *arg)
 {
@@ -1958,7 +1958,7 @@ done:
 }
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void
 HvpCalculateDestination(struct vm *vm, uint32_t dest, bool phys, cpuset_t *set)
 {

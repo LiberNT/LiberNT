@@ -109,7 +109,7 @@ TestReads(HKEY Theme, HKEY Accent)
 {
     LNT_SHELL_COLORS First, Second;
     BYTE Palette[32];
-    DWORD Level = LntSurfaceTintStrong;
+    DWORD Level = LntSurfaceTintRed;
     HKEY Options;
     LONG Count;
 

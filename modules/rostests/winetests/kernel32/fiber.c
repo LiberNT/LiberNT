@@ -969,7 +969,7 @@ static void test_fiber_actctx(void)
     size_t i, j;
     BOOL ret;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GetNTVersion() < _WIN32_WINNT_VISTA && !is_reactos()) {
         skip("test_fiber_actctx() crashes and isn't valid on WS03.\n");
         return;
@@ -1068,7 +1068,7 @@ static void test_fls_exit_deadlock(void)
     sprintf(cmdline, "%s %s fls_exit_deadlock", argv[0], argv[1]);
     ret = CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi);
     ok(ret, "failed to create child, error %lu\n", GetLastError());
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     ret = WaitForSingleObject(pi.hProcess, 120000);
 #else
     ret = WaitForSingleObject(pi.hProcess, 1000);

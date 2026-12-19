@@ -19734,7 +19734,7 @@ START_TEST(d3d10core)
         WINED3D_RENDERER_NO3D,
     };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((wined3d = GetModuleHandleA("d3dwine.dll")))
 #else
     if ((wined3d = GetModuleHandleA("wined3d.dll")))

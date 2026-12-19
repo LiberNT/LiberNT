@@ -76,17 +76,22 @@ Ext4FastIoWrite(
     return FALSE;
 }
 
-static
-VOID
+NTSTATUS
 NTAPI
-Ext4AcquireForCreateSection(
-    _In_ PFILE_OBJECT FileObject)
+Ext4PreAcquireForSectionSynchronization(
+    _In_ PFS_FILTER_CALLBACK_DATA Data,
+    _Out_ PVOID *CompletionContext)
 {
-    PEXT4_FCB Fcb = FileObject->FsContext;
+    PEXT4_FCB Fcb = Data->FileObject->FsContext;
 
+    UNREFERENCED_PARAMETER(CompletionContext);
+    ASSERT(Data->Operation == FS_FILTER_ACQUIRE_FOR_SECTION_SYNCHRONIZATION);
     ASSERT(Fcb != NULL && Fcb->Signature == EXT4_FCB_SIGNATURE);
     KeEnterCriticalRegion();
     ExAcquireResourceExclusiveLite(&Fcb->MainResource, TRUE);
+    if (Data->Parameters.AcquireForSectionSynchronization.SyncType != SyncTypeCreateSection)
+        return STATUS_FSFILTER_OP_COMPLETED_SUCCESSFULLY;
+    return Fcb->ShareAccess.Writers ? STATUS_FILE_LOCKED_WITH_WRITERS : STATUS_FILE_LOCKED_WITH_ONLY_READERS;
 }
 
 static
@@ -195,7 +200,6 @@ Ext4InitializeFastIo(
     Dispatch->FastIoCheckIfPossible = Ext4FastIoCheckIfPossible;
     Dispatch->FastIoRead = Ext4FastIoRead;
     Dispatch->FastIoWrite = Ext4FastIoWrite;
-    Dispatch->AcquireFileForNtCreateSection = Ext4AcquireForCreateSection;
     Dispatch->ReleaseFileForNtCreateSection = Ext4ReleaseForCreateSection;
     Dispatch->AcquireForCcFlush = Ext4AcquireForCcFlush;
     Dispatch->ReleaseForCcFlush = Ext4ReleaseForCcFlush;

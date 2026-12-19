@@ -854,7 +854,7 @@ static void test_SQLValidDSNW(void)
 static void test_SQLConfigDataSource(void)
 {
     BOOL ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Needs the "SQL Server" ODBC driver Windows ships and LiberNT does not */
     skip("no SQL Server ODBC driver\n");
     return;
@@ -981,7 +981,7 @@ static void test_SQLWriteDSNToIni(void)
             ok(res == ERROR_SUCCESS, "RegGetValueA failed\n");
             ok(type == REG_SZ, "got %lu\n", type);
             /* WINE doesn't have a 'SQL Server' driver available */
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
             /* The "SQL Server" ODBC driver is not installed, so its DSN has no driver path */
             todo_wine ok(strlen(path) != 0, "Invalid value\n");
 #endif

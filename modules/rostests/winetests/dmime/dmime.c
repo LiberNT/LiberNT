@@ -3578,7 +3578,7 @@ static void test_performance_pmsg(void)
         if (msg) hr = IDirectMusicPerformance_FreePMsg(performance, msg);
         ok(hr == S_OK, "got %#lx\n", hr);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         trace("delivery flags %#lx: message after %lu ms\n", delivery_flags[i], duration);
         /* TODO: the delivery delay of each tool flag needs a non-timing check */
 #else

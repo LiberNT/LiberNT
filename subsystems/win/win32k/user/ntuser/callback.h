@@ -90,6 +90,13 @@ co_ClientImmLoadLayout(
     _In_ HKL hKL,
     _Inout_ PIMEINFOEX pImeInfoEx);
 
+INT
+APIENTRY
+co_IntCallDelegateProc(
+    _In_ PVOID Proc,
+    _In_ const MSG *Msg,
+    _In_opt_ PVOID Context);
+
 BOOL
 APIENTRY
 co_ClientMonitorEnumProc(

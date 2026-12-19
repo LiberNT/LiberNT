@@ -24,3 +24,11 @@ HKLM,"SYSTEM\CurrentControlSet\Control\Print\Environments\Windows NT x86\Print P
 ; so acpi.sys is not built.
 ; TODO(riscv64): take the ARM64 ACPI path once the HAL implements it.
 HKLM,"SYSTEM\CurrentControlSet\Services\acpi","Start",0x00010001,0x00000004
+
+; Filter that converts the streaming requests of 32-bit programs
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","DisplayName",0x00000000,"Kernel Streaming Thunks"
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","Group",0x00000000,"PNP Filter"
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","ImagePath",0x00020000,"system32\drivers\ksthunk.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\ksthunk","Type",0x00010001,0x00000001

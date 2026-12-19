@@ -29,7 +29,7 @@ Revision History:
 #include <process.h>
 #include <devpkey.h>
 #include <ntiologc.h>
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <libernt/drivers/dumpstor.h>
 #endif
 
@@ -253,7 +253,7 @@ ClassInitialize(
     //
     // Initialize the security cookie if needed.
     //
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
     if (InitSecurityCookie == FALSE) {
         __security_init_cookie();
         InitSecurityCookie = TRUE;
@@ -3648,7 +3648,7 @@ Return Value:
                 }
 
                 entireXferLen -= thisPieceLen;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 bufPtr = (PUCHAR)((ULONG_PTR)bufPtr + thisPieceLen);
 #else
                 bufPtr += thisPieceLen;
@@ -3888,7 +3888,7 @@ ClassIoComplete(
             retry = TRUE;
         }
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #pragma warning(suppress:4213) // okay to cast Arg4 as a ulong for this use case
         if (retry && ((ULONG)(ULONG_PTR)irpStack->Parameters.Others.Argument4)--) {
 #else
@@ -7619,7 +7619,7 @@ ClassDeviceControl(
             break;
         }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case IOCTL_REACTOS_STORAGE_GET_DUMP_INTERFACE:
             IoCopyCurrentIrpStackLocationToNext(Irp);
             ClassReleaseRemoveLock(DeviceObject, Irp);

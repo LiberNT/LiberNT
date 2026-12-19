@@ -1,0 +1,60 @@
+; PROJECT:     LiberNT Software Device Enumerator
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Installs the bus driver of software devices
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = System
+ClassGuid = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider = %LiberNT%
+DriverVer = 12/17/2026,10.0.26100.1
+PnPLockdown = 1
+
+[SourceDisksNames]
+1 = %Disk%
+
+[SourceDisksFiles]
+swenum.sys = 1
+
+[DestinationDirs]
+Swenum.CopyList = 12
+
+[ControlFlags]
+ExcludeFromSelect = *
+
+[Manufacturer]
+%Generic% = Swenum,NTamd64,NTx86,NTarm64
+
+[Swenum.NTamd64]
+%Swenum.DeviceDesc% = Swenum_Device, ROOT\SWENUM
+
+[Swenum.NTx86]
+%Swenum.DeviceDesc% = Swenum_Device, ROOT\SWENUM
+
+[Swenum.NTarm64]
+%Swenum.DeviceDesc% = Swenum_Device, ROOT\SWENUM
+
+[Swenum_Device]
+CopyFiles = Swenum.CopyList
+
+[Swenum.CopyList]
+swenum.sys
+
+[Swenum_Device.Services]
+AddService = swenum, 0x00000002, Swenum.Service
+
+[Swenum.Service]
+DisplayName = %Swenum.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\swenum.sys
+LoadOrderGroup = Extended Base
+
+[Strings]
+LiberNT = "LiberNT"
+Generic = "(Standard system devices)"
+Disk = "LiberNT Installation Media"
+Swenum.DeviceDesc = "Plug and Play Software Device Enumerator"
+Swenum.ServiceDesc = "Software Bus Driver"

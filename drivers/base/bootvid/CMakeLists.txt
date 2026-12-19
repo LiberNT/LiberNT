@@ -1,5 +1,5 @@
 function(add_bootvid _target _configfile)
-    cmake_parse_arguments(_bviddata "" "NAME_ON_CD" "SOURCES" ${ARGN})
+    cmake_parse_arguments(_bviddata "" "" "SOURCES" ${ARGN})
 
     # Handle the spec file for the dll name
     spec2def(${_target}.dll bootvid.spec ADD_IMPORTLIB)
@@ -46,27 +46,11 @@ function(add_bootvid _target _configfile)
     add_importlibs(${_target} ntoskrnl hal)
     add_dependencies(${_target} psdk)
 
-    if(NOT _bviddata_NAME_ON_CD)
-        set(_bviddata_NAME_ON_CD "$<TARGET_FILE_NAME:${_target}>")
-    endif()
-    add_cd_file(TARGET ${_target} DESTINATION reactos/system32 NO_CAB NAME_ON_CD ${_bviddata_NAME_ON_CD} FOR all)
+    add_cd_file(TARGET ${_target} DESTINATION reactos/system32 NO_CAB FOR all)
 endfunction()
 
-if(ARCH STREQUAL "i386")
-## FIXME: Temporary bootvid.dll renames on the CD.
-## These should be done instead by the setup program during install.
-    if(SARCH STREQUAL "pc98")
-        set(PC98BVID_NAME_ON_CD bootvid.dll)
-        set(VGABVID_NAME_ON_CD vgabvid.dll)
-    elseif(SARCH STREQUAL "xbox")
-        set(XBOXBVID_NAME_ON_CD bootvid.dll)
-        set(VGABVID_NAME_ON_CD vgabvid.dll)
-    endif()
-    add_bootvid(pc98bvid i386/pc98/pc98bvid.cmake NAME_ON_CD ${PC98BVID_NAME_ON_CD})
-    add_bootvid(xboxbvid i386/xbox/xboxbvid.cmake NAME_ON_CD ${XBOXBVID_NAME_ON_CD})
-endif()
 if((ARCH STREQUAL "i386") OR (ARCH STREQUAL "amd64"))
-    add_bootvid(bootvid i386/pc/vgabvid.cmake NAME_ON_CD ${VGABVID_NAME_ON_CD})
+    add_bootvid(bootvid i386/pc/vgabvid.cmake)
 else()
     add_bootvid(bootvid framebuf/lfbbvid.cmake)
 endif()

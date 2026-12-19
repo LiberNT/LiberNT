@@ -19,7 +19,7 @@
 
 #include "initguid.h"
 #include "private.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "robuffer.h"
 #include "winreg.h"
 #include "bcrypt.h"
@@ -126,7 +126,7 @@ struct system_identification_info
 
     IBuffer *system_id;
     SystemIdentificationSource system_id_source;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IBufferByteAccess *system_id_bytes;
 #endif
 };
@@ -173,7 +173,7 @@ static ULONG WINAPI system_identification_info_Release( ISystemIdentificationInf
 
     if (!ref)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (impl->system_id_bytes) IBufferByteAccess_Release( impl->system_id_bytes );
 #endif
         IBuffer_Release( impl->system_id );
@@ -241,7 +241,7 @@ static const struct ISystemIdentificationInfoVtbl system_identification_info_vtb
 
 DEFINE_IINSPECTABLE( system_id_statics, ISystemIdentificationStatics, struct system_id_statics, IActivationFactory_iface )
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define SYSTEM_ID_SEED_BYTES 32
 #define SYSTEM_ID_BYTES 32
 
@@ -286,7 +286,7 @@ static HRESULT get_system_id( IBuffer **system_id, SystemIdentificationSource *s
     IActivationFactory *factory = NULL;
     HSTRING str = NULL;
     HRESULT hr = WindowsCreateString( buffer_statics_name, wcslen( buffer_statics_name ), &str );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     SystemIdentificationSource source;
     IBufferByteAccess *byte_access;
     BYTE id[SYSTEM_ID_BYTES];
@@ -341,7 +341,7 @@ static HRESULT WINAPI system_id_statics_GetSystemIdForPublisher( ISystemIdentifi
         free( impl );
         return hr;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (FAILED(hr = IBuffer_QueryInterface( impl->system_id, &IID_IBufferByteAccess, (void **)&impl->system_id_bytes )))
     {
         IBuffer_Release( impl->system_id );

@@ -938,6 +938,26 @@ InbvTakeBootScreen(VOID)
     return Pixels;
 }
 
+static
+BOOLEAN
+InbvGopScreenReadable(
+    _Out_ PLOADER_PARAMETER_FRAMEBUFFER FbInfo,
+    _Out_ PVID_DISPLAY_INFO DisplayInfo)
+{
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL ||
+        !InbvIsBootDriverInstalled() ||
+        InbvGetDisplayState() != INBV_DISPLAY_STATE_OWNED ||
+        !InbvGetGopFrameBufferInfo(FbInfo) ||
+        !FbInfo->RedMask || !FbInfo->GreenMask || !FbInfo->BlueMask)
+    {
+        return FALSE;
+    }
+
+    InbvQueryDisplayInfo(DisplayInfo);
+    return DisplayInfo->PhysicalWidth && DisplayInfo->PhysicalHeight &&
+           DisplayInfo->PhysicalWidth <= MAXULONG / sizeof(ULONG) / DisplayInfo->PhysicalHeight;
+}
+
 BOOLEAN
 NTAPI
 InbvGopCaptureScreen(VOID)
@@ -949,21 +969,8 @@ InbvGopCaptureScreen(VOID)
 
     if (InbvBootScreen)
         return TRUE;
-    if (KeGetCurrentIrql() != PASSIVE_LEVEL ||
-        !InbvIsBootDriverInstalled() ||
-        InbvGetDisplayState() != INBV_DISPLAY_STATE_OWNED ||
-        !InbvGetGopFrameBufferInfo(&FbInfo) ||
-        !FbInfo.RedMask || !FbInfo.GreenMask || !FbInfo.BlueMask)
-    {
+    if (!InbvGopScreenReadable(&FbInfo, &DisplayInfo))
         return FALSE;
-    }
-
-    InbvQueryDisplayInfo(&DisplayInfo);
-    if (!DisplayInfo.PhysicalWidth || !DisplayInfo.PhysicalHeight ||
-        DisplayInfo.PhysicalWidth > MAXULONG / sizeof(ULONG) / DisplayInfo.PhysicalHeight)
-    {
-        return FALSE;
-    }
 
     Count = (SIZE_T)DisplayInfo.PhysicalWidth * DisplayInfo.PhysicalHeight;
     Pixels = ExAllocatePoolWithTag(PagedPool, Count * sizeof(ULONG), INBV_LOGO_POOL_TAG);
@@ -1012,21 +1019,35 @@ InbvQueryBootScreen(
     _Inout_ PULONG Width,
     _Inout_ PULONG Height)
 {
+    LOADER_PARAMETER_FRAMEBUFFER FbInfo;
+    VID_DISPLAY_INFO DisplayInfo;
     PULONG Pixels;
     ULONG y;
 
     if (!Width || !Height)
         return STATUS_INVALID_PARAMETER;
 
-    if (!InbvGopCaptureScreen())
-        return STATUS_NOT_FOUND;
-
     if (!Bits)
     {
-        *Width = InbvBootScreenWidth;
-        *Height = InbvBootScreenHeight;
+        if (InbvBootScreen)
+        {
+            *Width = InbvBootScreenWidth;
+            *Height = InbvBootScreenHeight;
+        }
+        else if (InbvGopScreenReadable(&FbInfo, &DisplayInfo))
+        {
+            *Width = DisplayInfo.PhysicalWidth;
+            *Height = DisplayInfo.PhysicalHeight;
+        }
+        else
+        {
+            return STATUS_NOT_FOUND;
+        }
         return STATUS_BUFFER_TOO_SMALL;
     }
+
+    if (!InbvGopCaptureScreen())
+        return STATUS_NOT_FOUND;
 
     if (*Width != InbvBootScreenWidth ||
         *Height != InbvBootScreenHeight ||

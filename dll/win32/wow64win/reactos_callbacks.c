@@ -33,6 +33,7 @@ enum ros_user_callback
     ROS_USER_CALLBACK_IMMPROCESSKEY,
     ROS_USER_CALLBACK_IMMLOADLAYOUT,
     ROS_USER_CALLBACK_MONITORENUMPROC,
+    ROS_USER_CALLBACK_DELEGATEPROC,
     ROS_USER_CALLBACK_COUNT
 };
 
@@ -378,6 +379,25 @@ typedef struct
     ROS_IMEINFOEX64 iiex;
 } ROS_IMMLOADLAYOUT_CALLBACK_OUTPUT64;
 
+typedef struct
+{
+    ULONG Proc;
+    ULONG Context;
+    ULONG hwnd;
+    UINT message;
+    ULONG wParam;
+    LONG lParam;
+    DWORD time;
+    POINT pt;
+} ROS_DELEGATEPROC_CALLBACK_ARGUMENTS32;
+
+typedef struct
+{
+    void *Proc;
+    void *Context;
+    MSG Msg;
+} ROS_DELEGATEPROC_CALLBACK_ARGUMENTS64;
+
 C_ASSERT(sizeof(ROS_WINDOWPROC_CALLBACK_ARGUMENTS32) == 32);
 C_ASSERT(sizeof(ROS_WINDOWPROC_CALLBACK_ARGUMENTS64) == 64);
 C_ASSERT(sizeof(ROS_SENDASYNCPROC_CALLBACK_ARGUMENTS32) == 20);
@@ -417,7 +437,9 @@ C_ASSERT(sizeof(ROS_IMEINFOEX32) == 348);
 C_ASSERT(sizeof(ROS_IMEINFOEX64) == 352);
 C_ASSERT(sizeof(ROS_IMMLOADLAYOUT_CALLBACK_OUTPUT32) == 352);
 C_ASSERT(sizeof(ROS_IMMLOADLAYOUT_CALLBACK_OUTPUT64) == 360);
-C_ASSERT(ROS_USER_CALLBACK_COUNT == 21);
+C_ASSERT(sizeof(ROS_DELEGATEPROC_CALLBACK_ARGUMENTS32) == 36);
+C_ASSERT(sizeof(ROS_DELEGATEPROC_CALLBACK_ARGUMENTS64) == 64);
+C_ASSERT(ROS_USER_CALLBACK_COUNT == 22);
 
 static NTSTATUS ros_callback_bad_length(void)
 {
@@ -1088,6 +1110,23 @@ static NTSTATUS WINAPI ros_wow64_monitor_enum_proc(void *arg, ULONG size)
     return ros_callback_dispatch(ROS_USER_CALLBACK_MONITORENUMPROC, &args32, sizeof(args32));
 }
 
+static NTSTATUS WINAPI ros_wow64_delegate_proc(void *arg, ULONG size)
+{
+    const ROS_DELEGATEPROC_CALLBACK_ARGUMENTS64 *args64 = arg;
+    ROS_DELEGATEPROC_CALLBACK_ARGUMENTS32 args32;
+
+    if (size != sizeof(*args64)) return ros_callback_bad_length();
+    args32.Proc = PtrToUlong(args64->Proc);
+    args32.Context = PtrToUlong(args64->Context);
+    args32.hwnd = HandleToUlong(args64->Msg.hwnd);
+    args32.message = args64->Msg.message;
+    args32.wParam = args64->Msg.wParam;
+    args32.lParam = args64->Msg.lParam;
+    args32.time = args64->Msg.time;
+    args32.pt = args64->Msg.pt;
+    return ros_callback_dispatch(ROS_USER_CALLBACK_DELEGATEPROC, &args32, sizeof(args32));
+}
+
 ntuser_callback user_callbacks[ROS_USER_CALLBACK_COUNT] =
 {
     ros_wow64_window_proc,
@@ -1110,5 +1149,6 @@ ntuser_callback user_callbacks[ROS_USER_CALLBACK_COUNT] =
     ros_wow64_umpd,
     ros_wow64_imm_process_key,
     ros_wow64_imm_load_layout,
-    ros_wow64_monitor_enum_proc
+    ros_wow64_monitor_enum_proc,
+    ros_wow64_delegate_proc
 };

@@ -121,7 +121,7 @@ static UINT DELETE_get_dimensions( struct tagMSIVIEW *view, UINT *rows, UINT *co
     if( !dv->table )
          return ERROR_FUNCTION_FAILED;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if( rows )
         *rows = 0;
 #else

@@ -1267,7 +1267,7 @@ MasterFileTable::DeleteChild(
                       Child->Header->HardLinkCount -
                       RemovedLinks)
                 : 0;
-        Status = Child->StampChangeTime();
+        Status = Child->StampChangeTime(FALSE);
         if (!NT_SUCCESS(Status))
             return Status;
         Status = WriteFileRecordToMFT(Child);
@@ -1539,7 +1539,7 @@ MasterFileTable::CreateHardLink(
     if (!NT_SUCCESS(Status))
         goto Done;
     Child->Header->HardLinkCount++;
-    Status = Child->StampChangeTime();
+    Status = Child->StampChangeTime(TRUE);
     if (!NT_SUCCESS(Status))
         goto Done;
     Status = WriteFileRecordToMFT(Child);
@@ -2257,7 +2257,7 @@ MasterFileTable::RenameFile(
             goto Done;
         Child->Header->HardLinkCount++;
     }
-    Status = Child->StampChangeTime();
+    Status = Child->StampChangeTime(!(Child->Header->Flags & FR_IS_DIRECTORY));
     if (!NT_SUCCESS(Status))
         goto Done;
     Status = WriteFileRecordToMFT(Child);

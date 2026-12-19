@@ -12,6 +12,12 @@
 
 LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
+STRINGTABLE
+BEGIN
+    IDS_SERVICE_AUTHORITY "NT SERVICE"
+    IDS_ALL_SERVICES "ALL SERVICES"
+END
+
 /*
  * Everything specific to any language goes in one of the specific
  * files. Note that you can and may override resources which also have

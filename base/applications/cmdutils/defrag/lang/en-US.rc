@@ -1,0 +1,100 @@
+/*
+ * PROJECT:     LiberNT Defrag
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\n\
+Defrag <Volumes> <Operations> [<Options>]\n\n\
+Volumes:\n\
+  /C | /AllVolumes      Every volume, each with the operations its media needs.\n\
+  /E | /VolumesExcept <volume paths>\n\
+                        Every volume but the listed ones.\n\
+  volume paths          One or more drives with their colon, mount points or\n\
+                        volume names.\n\n\
+Operations:\n\
+  /A | /Analyze         Reports how fragmented the volume is.\n\
+  /B | /BootOptimize    Arranges the files used at startup.\n\
+  /D | /Defrag          Puts the pieces of each file together (the default).\n\
+  /G | /TierOptimize    Arranges files on volumes with storage tiers.\n\
+  /K | /SlabConsolidate Frees slabs on thinly provisioned volumes.\n\
+  /L | /Retrim          Tells the drive which space is free.\n\
+  /O | /Optimize        Picks the operation that suits the media.\n\
+  /T | /TrackProgress   Follows the operation running on a volume.\n\
+  /U | /PrintProgress   Shows the progress.\n\
+  /V | /Verbose         Reports every statistic.\n\
+  /X | /FreespaceConsolidate\n\
+                        Joins the free space of the volume.\n\n\
+Options:\n\
+  /H | /NormalPriority  Runs at normal instead of low priority.\n\
+  /M | /MultiThread [n] Works on the volumes in parallel.\n\
+       /OnlyPreferred   Limits listed volumes to the operations their media needs.\n\n\
+Examples:\n\
+  Defrag C: /U /V\n\
+  Defrag C:\\mountpoint /Analyze\n\
+  Defrag /C /O /H\n"
+    IDS_INVOKING            "\nInvoking %s on %s...\n\n"
+    IDS_VERB_ANALYZE        "analysis"
+    IDS_VERB_DEFRAGMENT     "defragmentation"
+    IDS_VERB_CONSOLIDATE    "free space consolidation"
+    IDS_VERB_RETRIM         "retrim"
+    IDS_VERB_SLAB           "slab consolidation"
+    IDS_VERB_BOOT           "boot optimization"
+    IDS_VERB_TIER           "tier optimization"
+    IDS_PHASE_ANALYSIS      "Analysis"
+    IDS_PHASE_DEFRAGMENT    "Defragmentation"
+    IDS_PHASE_CONSOLIDATE   "Free Space Consolidation"
+    IDS_PHASE_TIER          "Tier Optimization"
+    IDS_SKIPPED             "\t%s:  skipped.        \n"
+    IDS_PROGRESS            "\t%s:  %u%% complete.  "
+    IDS_PRE_REPORT          "\nPre-Optimization Report:\n"
+    IDS_POST_REPORT         "\nPost Defragmentation Report:\n"
+    IDS_SUCCESS             "\nThe operation completed successfully.\n"
+    IDS_VOLUME              "\n\tVolume Information:\n"
+    IDS_VOLUME_SIZE         "\t\tVolume size                 = %s\n"
+    IDS_CLUSTER_SIZE        "\t\tCluster size                = %s\n"
+    IDS_USED_SPACE          "\t\tUsed space                  = %s\n"
+    IDS_FREE_SPACE          "\t\tFree space                  = %s\n"
+    IDS_FRAGMENTED_SPACE    "\t\tTotal fragmented space      = %u%%\n"
+    IDS_LARGEST_FREE        "\t\tLargest free space size     = %s\n"
+    IDS_FRAGMENTATION       "\n\tFragmentation:\n\
+\t\tTotal fragmented space      = %u%%\n\
+\t\tAverage fragments per file  = %I64u.%02I64u\n\n\
+\t\tMovable files and folders   = %I64u\n\
+\t\tUnmovable files and folders = %I64u\n"
+    IDS_FILES               "\n\tFiles:\n\
+\t\tFragmented files            = %I64u\n\
+\t\tTotal file fragments        = %I64u\n"
+    IDS_FOLDERS             "\n\tFolders:\n\
+\t\tTotal folders               = %I64u\n\
+\t\tFragmented folders          = %I64u\n\
+\t\tTotal folder fragments      = %I64u\n"
+    IDS_FREE                "\n\tFree space:\n\
+\t\tFree space count            = %I64u\n\
+\t\tAverage free space size     = %s\n\
+\t\tLargest free space size     = %s\n"
+    IDS_MFT                 "\n\tMaster File Table (MFT):\n\
+\t\tMFT size                    = %s\n\
+\t\tMFT record count            = %I64u\n\
+\t\tMFT usage                   = %u%%\n\
+\t\tTotal MFT fragments         = %u\n"
+    IDS_NOTE                "\n\tNote: File fragments larger than 64MB are not included in the fragmentation statistics.\n"
+    IDS_RECOMMENDED         "\n\tIt is recommended that you defragment this volume.\n"
+    IDS_NOT_NEEDED          "\n\tYou do not need to defragment this volume.\n"
+    IDS_ERROR               "\n%s (0x%08X)\n"
+    IDS_ERROR_PATH          "The given volume path is invalid."
+    IDS_ERROR_NO_VOLUME     "Please specify a volume to perform the operation on."
+    IDS_ERROR_OPTION        "An invalid command line option was specified."
+    IDS_ERROR_IDLE          "There is no operation in progress on the specified volume."
+    IDS_ERROR_LAYOUT        "Boot optimization could not run because the prefetch layout file is missing or invalid."
+    IDS_ERROR_PRIVILEGE     "The storage optimizer cannot start because you have insufficient privileges to perform this operation."
+    IDS_ERROR_HARDWARE      "The operation requested is not supported by the hardware backing the volume."
+    IDS_ERROR_BUSY          "Another operation is already running on the specified volume."
+    IDS_ERROR_FILESYSTEM    "The file system of the volume does not support this operation."
+    IDS_ERROR_CANCELLED     "The operation was cancelled."
+END

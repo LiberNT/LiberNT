@@ -245,7 +245,7 @@ _FUNCTION_ {
     int rd = 0, consumed = 0, conversion_done = 0;
     int nch;
     int input_eof_at_start;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #if defined(SECURE) && !defined(STRING) && !defined(CONSOLE)
     if (!MSVCRT_CHECK_PMT(file != NULL)) return EOF;
 #endif

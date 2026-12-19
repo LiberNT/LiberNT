@@ -2885,6 +2885,9 @@ QueryServiceConfig2A(SC_HANDLE hService,
             }
             break;
 
+        case SERVICE_CONFIG_SERVICE_SID_INFO:
+            return QueryServiceConfig2W(hService, dwInfoLevel, lpBuffer, cbBufSize, pcbBytesNeeded);
+
         case SERVICE_CONFIG_TRIGGER_INFO:
             if ((lpBuffer == NULL) || (cbBufSize < sizeof(SERVICE_TRIGGER_INFO)))
             {
@@ -2986,6 +2989,7 @@ QueryServiceConfig2W(SC_HANDLE hService,
     SERVICE_FAILURE_ACTIONSW ServiceFailureActions;
     SERVICE_FAILURE_ACTIONS_FLAG FailureActionsFlag;
     SERVICE_TRIGGER_INFO TriggerInfo;
+    SERVICE_SID_INFO ServiceSidInfo;
     LPBYTE lpTempBuffer;
     BOOL bUseTempBuffer = FALSE;
     DWORD dwBufferSize;
@@ -3022,6 +3026,15 @@ QueryServiceConfig2W(SC_HANDLE hService,
             {
                 lpTempBuffer = (LPBYTE)&FailureActionsFlag;
                 dwBufferSize = sizeof(SERVICE_FAILURE_ACTIONS_FLAG);
+                bUseTempBuffer = TRUE;
+            }
+            break;
+
+        case SERVICE_CONFIG_SERVICE_SID_INFO:
+            if (lpBuffer == NULL || cbBufSize < sizeof(ServiceSidInfo))
+            {
+                lpTempBuffer = (LPBYTE)&ServiceSidInfo;
+                dwBufferSize = sizeof(ServiceSidInfo);
                 bUseTempBuffer = TRUE;
             }
             break;

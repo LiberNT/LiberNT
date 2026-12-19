@@ -255,7 +255,7 @@ NtfsMasterFileTableCreateFile(
     _In_ ULONG FileAttributes,
     _Out_ PNtfsFileRecord* File)
 {
-    return NtfsMasterFileTableCreateFileEx(Mft, Query, QueryLength, IsDirectory, FileAttributes, NULL, 0, File);
+    return NtfsMasterFileTableCreateFileEx(Mft, Query, QueryLength, IsDirectory, FileAttributes, NULL, 0, NULL, 0, File);
 }
 
 NTSTATUS
@@ -296,6 +296,8 @@ NtfsMasterFileTableCreateFileEx(
     _In_ ULONG QueryLength,
     _In_ BOOLEAN IsDirectory,
     _In_ ULONG FileAttributes,
+    _In_opt_ PCWSTR ShortName,
+    _In_ ULONG ShortNameLength,
     _In_opt_ const UCHAR* SecurityDescriptor,
     _In_ ULONG SecurityDescriptorLength,
     _Out_ PNtfsFileRecord* File)
@@ -320,8 +322,8 @@ NtfsMasterFileTableCreateFileEx(
                 IsDirectory,
                 FileAttributes,
                 reinterpret_cast<PFileRecord*>(File),
-                NULL,
-                0,
+                ShortName,
+                ShortNameLength,
                 SecurityDescriptor,
                 SecurityDescriptorLength);
     delete[] TerminatedQuery;

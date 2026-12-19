@@ -31,7 +31,7 @@ STRINGTABLE
     13 "nätverksenhet för funktion saknar"
     14 "funktion från:"
     15 "välj den mapp som innehåller %s"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     34 "LiberNT Installer Package"
     35 "LiberNT Installer Patch"
     36 "&Install"

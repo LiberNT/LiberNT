@@ -217,7 +217,7 @@ static DWORD calc_arg_size(MIDL_STUB_MESSAGE *pStubMsg, PFORMAT_STRING pFormat)
         size = *(const WORD *)(pFormat + 8 + pStubMsg->CorrDespIncrement + offset);
         break;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case FC_SYSTEM_HANDLE:
         size = sizeof(HANDLE);
         break;
@@ -237,7 +237,7 @@ static DWORD calc_arg_size(MIDL_STUB_MESSAGE *pStubMsg, PFORMAT_STRING pFormat)
 
 void WINAPI NdrRpcSmSetClientToOsf(PMIDL_STUB_MESSAGE pMessage)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     pMessage->pfnAllocate = NdrRpcSmClientAllocate;
     pMessage->pfnFree = NdrRpcSmClientFree;
 #endif
@@ -414,7 +414,7 @@ static void client_free_handle(
                     pArg = ARG_FROM_OFFSET(pStubMsg->StackTop, pDesc->offset);
                 memcpy(&pObject, pArg, pDesc->flag_and_size & 0xf);
                 pGenPair = &pStubMsg->StubDesc->aGenericBindingRoutinePairs[pDesc->binding_routine_pair_index];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if (hBinding) pGenPair->pfnUnbind(pObject, hBinding);
 #else
                 pGenPair->pfnUnbind(pObject, hBinding);
@@ -487,7 +487,7 @@ static size_t basetype_arg_size( unsigned char fc )
     }
 }
 
-#if defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#if defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
 static void riscv64_widen_basetype( unsigned char fc, LONG_PTR *slot )
 {
     switch (fc)
@@ -567,7 +567,7 @@ void client_do_args( PMIDL_STUB_MESSAGE pStubMsg, PFORMAT_STRING pFormat, enum s
             {
                 if (params[i].attr.IsReturn && pRetVal) pArg = pRetVal;
                 call_unmarshaller(pStubMsg, &pArg, &params[i], 0);
-#if defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#if defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
                 if (params[i].attr.IsReturn && pRetVal && params[i].attr.IsBasetype)
                     riscv64_widen_basetype( params[i].u.type_format_char, (LONG_PTR *)pRetVal );
 #endif
@@ -959,7 +959,7 @@ LONG_PTR WINAPI NdrpClientCall2( PMIDL_STUB_DESC pStubDesc, PFORMAT_STRING pForm
     }
     else
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         stubMsg.StubDesc = pStubDesc;
 #endif
         pFormat = convert_old_args( &stubMsg, pFormat, stack_size,
@@ -1342,7 +1342,7 @@ static LONG_PTR *stub_do_args(MIDL_STUB_MESSAGE *pStubMsg,
 
             if (params[i].attr.IsIn)
                 call_unmarshaller(pStubMsg, &pArg, &params[i], 0);
-#if defined(__REACTOS__) && defined(__riscv) && (__riscv_xlen == 64)
+#if defined(__LIBERNT__) && defined(__riscv) && (__riscv_xlen == 64)
             if (params[i].attr.IsIn && params[i].attr.IsBasetype && !params[i].attr.IsSimpleRef)
                 riscv64_widen_basetype( params[i].u.type_format_char,
                                         (LONG_PTR *)(pStubMsg->StackTop + params[i].stack_offset) );
@@ -1435,7 +1435,7 @@ LONG WINAPI NdrStubCall2(
 
     /* use alternate memory allocation routines */
     if (pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           NdrRpcSsEnableAllocate(&stubMsg);
 #else
           FIXME("Set RPCSS memory allocation routines\n");
@@ -1624,7 +1624,7 @@ LONG WINAPI NdrStubCall2(
     if (pProcHeader->Oi_flags & Oi_FULL_PTR_USED)
         NdrFullPointerXlatFree(stubMsg.FullPtrXlatTables);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
         NdrRpcSsDisableAllocate(&stubMsg);
 #endif
@@ -2212,7 +2212,7 @@ void RPC_ENTRY NdrAsyncServerCall(PRPC_MESSAGE pRpcMsg)
 
     /* use alternate memory allocation routines */
     if (pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           NdrRpcSsEnableAllocate(async_call_data->pStubMsg);
 #else
           FIXME("Set RPCSS memory allocation routines\n");
@@ -2353,7 +2353,7 @@ static RPC_STATUS finish_async_server_call(RPC_ASYNC_STATE *pAsync, RPC_STATUS f
     status = RPCRT4_AnswerDeferredCall(data->deferred_call, pStubMsg->RpcMsg, fault);
 
     /* FIXME: the correlation package and the full pointer tables are not freed */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (data->pProcHeader->Oi_flags & Oi_RPCSS_ALLOC_USED)
         NdrRpcSsDisableAllocate(pStubMsg);
 #endif

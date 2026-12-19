@@ -269,77 +269,10 @@ CNewMenu::CacheItems()
 }
 
 BOOL
-CNewMenu::LoadCachedItems()
-{
-    LPWSTR wszName;
-    LPWSTR lpValues;
-    DWORD dwSize;
-    HKEY hKey;
-    SHELLNEW_ITEM *pNewItem;
-    SHELLNEW_ITEM *pCurItem = NULL;
-
-    if (RegOpenKeyExW(HKEY_CURRENT_USER, ShellNewKey, 0, KEY_READ, &hKey) != ERROR_SUCCESS)
-        return FALSE;
-
-    if (RegQueryValueExW(hKey, L"Classes", NULL, NULL, NULL, &dwSize) != ERROR_SUCCESS)
-        return FALSE;
-
-    lpValues = (LPWSTR) HeapAlloc(GetProcessHeap(), 0, dwSize);
-    if (!lpValues)
-        return FALSE;
-
-    if (RegQueryValueExW(hKey, L"Classes", NULL, NULL, (LPBYTE)lpValues, &dwSize) != ERROR_SUCCESS)
-    {
-        HeapFree(GetProcessHeap(), 0, lpValues);
-        return FALSE;
-    }
-
-    wszName = lpValues;
-
-    for (; *wszName != '\0'; wszName += wcslen(wszName) + 1)
-    {
-        pNewItem = LoadItem(wszName);
-        if (pNewItem)
-        {
-            if (!m_pLinkItem && _wcsicmp(pNewItem->pwszExt, L".lnk") == 0)
-            {
-                /* The unique link handler */
-                m_pLinkItem = pNewItem;
-            }
-
-            /* Add at the end of the list */
-            if (pCurItem)
-            {
-                pCurItem->pNext = pNewItem;
-                pCurItem = pNewItem;
-            }
-            else
-            {
-                pCurItem = m_pItems = pNewItem;
-            }
-        }
-    }
-
-    HeapFree(GetProcessHeap(), 0, lpValues);
-    RegCloseKey(hKey);
-
-    return TRUE;
-}
-
-BOOL
 CNewMenu::LoadAllItems()
 {
-    // TODO: We need to find a way to refresh the cache from time to time, when
-    // e.g. new extensions with ShellNew handlers have been added or removed.
-
-    /* If there are any unload them */
     UnloadAllItems();
-
-    if (!LoadCachedItems())
-    {
-        CacheItems();
-    }
-
+    CacheItems();
     return (m_pItems != NULL);
 }
 

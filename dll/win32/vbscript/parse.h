@@ -16,7 +16,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #pragma once
 #endif
 
@@ -210,7 +210,7 @@ typedef struct _function_decl_t {
     statement_t *body;
     unsigned loc;
     unsigned name_loc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     unsigned decl_end_loc;
 #endif
     struct _function_decl_t *next;

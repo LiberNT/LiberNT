@@ -929,7 +929,7 @@ void sampleCompTopSimple(Real* topVertex,
   Int gridRightU = rightGridChain->getUlineIndex(gridIndex1);
 
   Real2* gridPoints = (Real2*) malloc(sizeof(Real2) * (gridRightU - gridLeftU +1));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!gridPoints)
     abort();
 #endif

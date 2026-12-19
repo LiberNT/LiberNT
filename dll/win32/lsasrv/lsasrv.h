@@ -206,6 +206,9 @@ LsapInitSids(VOID);
 ULONG
 LsapGetRelativeIdFromSid(PSID Sid);
 
+SID_NAME_USE
+LsapTranslateRelativeId(PLSAPR_TRANSLATED_SID_EX2 Translation, PULONG Rid);
+
 NTSTATUS
 LsapLookupNames(DWORD Count,
                 PRPC_UNICODE_STRING Names,

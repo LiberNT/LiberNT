@@ -625,6 +625,67 @@ IopArcBootDeviceMayArriveLate(
                      strstr(Name, "net(") == NULL);
 }
 
+/* A RAM disk boot loads the drivers of the disk that holds its image, which can report that disk late */
+CODE_SEG("INIT")
+static
+BOOLEAN
+IopArcSystemDeviceMayArriveLate(
+    _In_ PLOADER_PARAMETER_BLOCK LoaderBlock)
+{
+    PARC_DISK_SIGNATURE ArcSignature;
+    PLIST_ENTRY ListHead;
+    PLIST_ENTRY Entry;
+
+    if (LoaderBlock->ArcBootDeviceName == NULL ||
+        _strnicmp(LoaderBlock->ArcBootDeviceName, "ramdisk(", 8) != 0 ||
+        IoArcHalDeviceName.Length == 0 ||
+        _strnicmp(IoArcHalDeviceName.Buffer, "ramdisk(", 8) == 0 ||
+        LoaderBlock->ArcDiskInformation == NULL)
+    {
+        return FALSE;
+    }
+
+    ListHead = &LoaderBlock->ArcDiskInformation->DiskSignatureListHead;
+    for (Entry = ListHead->Flink; Entry != ListHead; Entry = Entry->Flink)
+    {
+        ArcSignature = CONTAINING_RECORD(Entry, ARC_DISK_SIGNATURE, ListEntry);
+        if (ArcSignature->ArcName != NULL && IopArcNameIsPrefixOf(ArcSignature->ArcName, &IoArcHalDeviceName))
+            return TRUE;
+    }
+
+    return FALSE;
+}
+
+CODE_SEG("INIT")
+static
+BOOLEAN
+IopArcNameExists(
+    _In_ PANSI_STRING ArcName)
+{
+    OBJECT_ATTRIBUTES ObjectAttributes;
+    UNICODE_STRING LinkName;
+    CHAR Buffer[256];
+    ANSI_STRING Name;
+    HANDLE Link;
+    NTSTATUS Status;
+
+    if (!NT_SUCCESS(RtlStringCbPrintfA(Buffer, sizeof(Buffer), "\\ArcName\\%.*s", ArcName->Length, ArcName->Buffer)))
+        return FALSE;
+
+    RtlInitAnsiString(&Name, Buffer);
+    if (!NT_SUCCESS(RtlAnsiStringToUnicodeString(&LinkName, &Name, TRUE)))
+        return FALSE;
+
+    InitializeObjectAttributes(&ObjectAttributes, &LinkName, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenSymbolicLinkObject(&Link, SYMBOLIC_LINK_QUERY, &ObjectAttributes);
+    RtlFreeUnicodeString(&LinkName);
+    if (!NT_SUCCESS(Status))
+        return FALSE;
+
+    ZwClose(Link);
+    return TRUE;
+}
+
 CODE_SEG("INIT")
 NTSTATUS
 NTAPI
@@ -632,6 +693,8 @@ IopCreateArcNames(
     IN PLOADER_PARAMETER_BLOCK LoaderBlock)
 {
     BOOLEAN FoundBoot = FALSE;
+    BOOLEAN FoundSystem = TRUE;
+    BOOLEAN WaitSystem;
     LARGE_INTEGER Delay;
     NTSTATUS Status;
     ULONG Attempt;
@@ -663,6 +726,8 @@ IopCreateArcNames(
         DPRINT1("I/O: the boot device is a RAM disk, for which no ARC name is built here\n");
     }
 
+    WaitSystem = IopArcSystemDeviceMayArriveLate(LoaderBlock);
+
     for (Attempt = 0; ; Attempt++)
     {
         Status = IopCreateArcNamesDisk(LoaderBlock, FALSE, &FoundBoot);
@@ -682,9 +747,11 @@ IopCreateArcNames(
                     FoundBoot ? "answered to" : "did not answer to");
         }
 
-        if (FoundBoot ||
-            Attempt == IOP_BOOT_DEVICE_WAIT_ATTEMPTS ||
-            !IopArcBootDeviceMayArriveLate(LoaderBlock))
+        if (WaitSystem)
+            FoundSystem = IopArcNameExists(&IoArcHalDeviceName);
+
+        if (((FoundBoot || !IopArcBootDeviceMayArriveLate(LoaderBlock)) && FoundSystem) ||
+            Attempt == IOP_BOOT_DEVICE_WAIT_ATTEMPTS)
         {
             break;
         }
@@ -706,6 +773,11 @@ IopCreateArcNames(
         DPRINT("I/O: the boot device %Z answered after %lu ms\n",
                 &IoArcBootDeviceName,
                 Attempt * IOP_BOOT_DEVICE_WAIT_MS);
+    }
+
+    if (!FoundSystem)
+    {
+        DPRINT1("I/O: no device answered to the ARC system partition name %Z\n", &IoArcHalDeviceName);
     }
 
     return STATUS_SUCCESS;

@@ -1778,7 +1778,7 @@ InstallBootManagerAndBootEntriesWorker(
     _In_ ULONG_PTR Options)
 {
     NTSTATUS Status;
-    BOOLEAN IsBIOS = ((ArchType == ARCH_PcAT) || (ArchType == ARCH_NEC98x86));
+    BOOLEAN IsBIOS = (ArchType == ARCH_PcAT);
     UCHAR InstallType = (Options & 0x03);
 
     if (DiskStyle == PARTITION_STYLE_GPT || IsUefiFirmware())

@@ -36,7 +36,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(msvcrt);
 
 #ifdef _MSC_VER
 #pragma function(_wcsset,wcscat,wcscmp,wcscpy,wcslen)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #if defined(_M_ARM) || _MSC_VER >= 1950
 #pragma function(wcsncmp,wcsncpy)
 #endif
@@ -388,7 +388,7 @@ int CDECL _wcsupr_s_l( wchar_t* str, size_t n, _locale_t locale )
   if(!locale)
     locale = get_current_locale_noalloc(&tmp);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   {
     size_t left = n;
     wchar_t *end = str;
@@ -472,7 +472,7 @@ int CDECL _wcslwr_s_l( wchar_t* str, size_t n, _locale_t locale )
   if(!locale)
     locale = get_current_locale_noalloc(&tmp);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   {
     size_t left = n;
     wchar_t *end = str;
@@ -2219,7 +2219,7 @@ int CDECL wctomb_s(int *len, char *mbchar, size_t size, wchar_t wch)
 int CDECL _wctomb_l(char *dst, wchar_t ch, _locale_t locale)
 {
     int len;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int maxlen;
     if (!dst)
         return 0;

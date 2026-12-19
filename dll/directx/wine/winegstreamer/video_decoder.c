@@ -1856,7 +1856,7 @@ HRESULT h264_decoder_create(REFIID riid, void **out)
     return hr;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* TODO: VP8 input, once the FFmpeg payload carries a VP8 decoder */
 static const GUID *const vpx_decoder_input_types[] =
 {

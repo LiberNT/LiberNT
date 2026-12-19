@@ -1254,3 +1254,12 @@ void BrokerSetConsoleSession(DWORD session)
     LeaveCriticalSection(&old->Lock);
     ReleaseAgent(old);
 }
+
+#if DBG
+BOOL BrokerKernelDebuggerOn(void)
+{
+    SYSTEM_KERNEL_DEBUGGER_INFORMATION debugger = {0};
+    return NT_SUCCESS(NtQuerySystemInformation(SystemKernelDebuggerInformation, &debugger, sizeof(debugger), NULL)) &&
+           debugger.KernelDebuggerEnabled;
+}
+#endif

@@ -121,7 +121,7 @@ static DWORD PCM_GetFormatIndex(LPWAVEFORMATEX wfx)
     return 0xFFFFFFFF;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL PCM_IsSuggestableFormat(LPWAVEFORMATEX wfx)
 {
     unsigned int i;
@@ -557,7 +557,7 @@ static const PCM_CONVERT_KEEP_RATE PCM_ConvertKeepRate[] = {
  *
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static DWORD PCM_ResampleErrorInit(DWORD srcRate, DWORD dstRate)
 {
     if (dstRate > srcRate)
@@ -569,7 +569,7 @@ static DWORD PCM_ResampleErrorInit(DWORD srcRate, DWORD dstRate)
 static void cvtSS88C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                      const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -594,7 +594,7 @@ static void cvtSS88C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
 static void cvtSM88C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                      const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -618,7 +618,7 @@ static void cvtSM88C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
 static void cvtMS88C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                      const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -643,7 +643,7 @@ static void cvtMS88C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
 static void cvtMM88C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                      const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -667,7 +667,7 @@ static void cvtMM88C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
 static void cvtSS816C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                       const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -692,7 +692,7 @@ static void cvtSS816C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc
 static void cvtSM816C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                       const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -716,7 +716,7 @@ static void cvtSM816C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc
 static void cvtMS816C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                       const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -741,7 +741,7 @@ static void cvtMS816C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc
 static void cvtMM816C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                       const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -765,7 +765,7 @@ static void cvtMM816C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc
 static void cvtSS168C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                       const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -790,7 +790,7 @@ static void cvtSS168C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc
 static void cvtSM168C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                       const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -814,7 +814,7 @@ static void cvtSM168C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc
 static void cvtMS168C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                       const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -839,7 +839,7 @@ static void cvtMS168C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc
 static void cvtMM168C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                       const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -863,7 +863,7 @@ static void cvtMM168C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc
 static void cvtSS1616C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                        const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -888,7 +888,7 @@ static void cvtSS1616C(const DWORD srcRate, const unsigned char *src, DWORD *nsr
 static void cvtSM1616C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                        const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -912,7 +912,7 @@ static void cvtSM1616C(const DWORD srcRate, const unsigned char *src, DWORD *nsr
 static void cvtMS1616C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                        const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -937,7 +937,7 @@ static void cvtMS1616C(const DWORD srcRate, const unsigned char *src, DWORD *nsr
 static void cvtMM1616C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                        const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -961,7 +961,7 @@ static void cvtMM1616C(const DWORD srcRate, const unsigned char *src, DWORD *nsr
 static void cvtSS2424C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                        const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -986,7 +986,7 @@ static void cvtSS2424C(const DWORD srcRate, const unsigned char *src, DWORD *nsr
 static void cvtSM2424C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                        const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -1010,7 +1010,7 @@ static void cvtSM2424C(const DWORD srcRate, const unsigned char *src, DWORD *nsr
 static void cvtMS2424C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                        const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -1035,7 +1035,7 @@ static void cvtMS2424C(const DWORD srcRate, const unsigned char *src, DWORD *nsr
 static void cvtMM2424C(const DWORD srcRate, const unsigned char *src, DWORD *nsrc,
                        const DWORD dstRate, unsigned char *dst, DWORD *ndst)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     DWORD error = PCM_ResampleErrorInit(srcRate, dstRate);
 #else
     DWORD error = srcRate / 2;
@@ -1194,7 +1194,7 @@ static	LRESULT	PCM_FormatSuggest(PACMDRVFORMATSUGGEST adfs)
     /* some tests ... */
     if (adfs->cbwfxSrc < sizeof(PCMWAVEFORMAT) ||
         adfs->cbwfxDst < sizeof(PCMWAVEFORMAT) ||
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         !PCM_IsSuggestableFormat(adfs->pwfxSrc)) {
 #else
         PCM_GetFormatIndex(adfs->pwfxSrc) == 0xFFFFFFFF) {
@@ -1226,7 +1226,7 @@ static	LRESULT	PCM_FormatSuggest(PACMDRVFORMATSUGGEST adfs)
         }
     }
     /* check if result is ok */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!PCM_IsSuggestableFormat(adfs->pwfxDst)) {
 #else
     if (PCM_GetFormatIndex(adfs->pwfxDst) == 0xFFFFFFFF) {

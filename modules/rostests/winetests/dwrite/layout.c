@@ -5748,7 +5748,7 @@ static void test_system_fallback(void)
     }
     tests[] =
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         { { 0x25d4, 0}, L"Segoe UI Symbol;Meiryo UI;Noto Sans Symbols2;Noto Sans Symbols 2;FreeSans;Courier New" },
 #else
         { { 0x25d4, 0}, L"Segoe UI Symbol;Meiryo UI" },

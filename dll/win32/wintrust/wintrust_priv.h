@@ -19,7 +19,7 @@
 #define __WINTRUST_PRIV_H__
 
 BOOL WINAPI WINTRUST_AddStore(CRYPT_PROVIDER_DATA *data, HCERTSTORE store);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 void WINTRUST_FreeSgnr(CRYPT_PROVIDER_DATA *data, CRYPT_PROVIDER_SGNR *sgnr);
 struct CRYPTCATATTRIBUTE_ *catalog_alloc_attribute(const WCHAR *name, DWORD flags, DWORD size, const BYTE *data);
 #endif

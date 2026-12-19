@@ -1119,7 +1119,7 @@ static BOOL WINAPI CRYPT_AsnEncodeNameValue(DWORD dwCertEncodingType,
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL WINAPI CRYPT_AsnEncodeOrCopyUnicodeNameValue(
  DWORD dwCertEncodingType, LPCSTR lpszStructType, const void *pvStructInfo,
  DWORD dwFlags, PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded,
@@ -1172,7 +1172,7 @@ static BOOL CRYPT_AsnEncodeRdnAttr(DWORD dwCertEncodingType,
 {
     DWORD bytesNeeded = 0, lenBytes, size;
     BOOL ret;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CERT_RDN_ATTR inferred;
 
     if (nameValueEncodeFunc == CRYPT_AsnEncodeOrCopyUnicodeNameValue &&
@@ -3593,7 +3593,7 @@ static BOOL WINAPI CRYPT_AsnEncodeUnsignedInteger(DWORD dwCertEncodingType,
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL WINAPI CRYPT_AsnEncodeObjectIdentifier(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
  PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
@@ -4040,7 +4040,7 @@ static BOOL WINAPI CRYPT_AsnEncodeEnhancedKeyUsage(DWORD dwCertEncodingType,
     __ENDTRY
     return ret;
 }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static BOOL WINAPI CRYPT_AsnEncodeKeyUsageRestriction(DWORD dwCertEncodingType,
  LPCSTR lpszStructType, const void *pvStructInfo, DWORD dwFlags,
  PCRYPT_ENCODE_PARA pEncodePara, BYTE *pbEncoded, DWORD *pcbEncoded)
@@ -4823,7 +4823,7 @@ static BOOL WINAPI CRYPT_AsnEncodeOCSPSignedRequest(DWORD dwCertEncodingType,
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #ifndef RSA2_MAGIC
 #define RSA2_MAGIC 0x32415352
 #endif
@@ -5037,7 +5037,7 @@ static CryptEncodeObjectExFunc CRYPT_GetBuiltinEncoder(DWORD dwCertEncodingType,
         case LOWORD(X509_ENHANCED_KEY_USAGE):
             encodeFunc = CRYPT_AsnEncodeEnhancedKeyUsage;
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case LOWORD(X509_KEY_USAGE_RESTRICTION):
             encodeFunc = CRYPT_AsnEncodeKeyUsageRestriction;
             break;
@@ -5075,7 +5075,7 @@ static CryptEncodeObjectExFunc CRYPT_GetBuiltinEncoder(DWORD dwCertEncodingType,
         case LOWORD(CNG_RSA_PUBLIC_KEY_BLOB):
             encodeFunc = CRYPT_AsnEncodeRsaPubKey_Bcrypt;
             break;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case LOWORD(X509_OBJECT_IDENTIFIER):
             encodeFunc = CRYPT_AsnEncodeObjectIdentifier;
             break;
@@ -5140,7 +5140,7 @@ static CryptEncodeObjectExFunc CRYPT_GetBuiltinEncoder(DWORD dwCertEncodingType,
         encodeFunc = CRYPT_AsnEncodeCertPolicyConstraints;
     else if (!strcmp(lpszStructType, szOID_ENHANCED_KEY_USAGE))
         encodeFunc = CRYPT_AsnEncodeEnhancedKeyUsage;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if (!strcmp(lpszStructType, szOID_KEY_USAGE_RESTRICTION))
         encodeFunc = CRYPT_AsnEncodeKeyUsageRestriction;
 #endif

@@ -26,7 +26,7 @@
  * SUCH DAMAGE.
  */
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "hvcompat.h"
 #else
 #include <sys/param.h>
@@ -46,7 +46,7 @@
 #endif
 
 #include "vmm_host.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "vmm_util.h"
 #endif
 #include "x86.h"

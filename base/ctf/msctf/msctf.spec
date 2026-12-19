@@ -32,6 +32,7 @@
 @ stdcall TF_InvalidAssemblyListCacheIfExist()
 @ stdcall TF_IsCtfmonRunning()
 @ stdcall TF_IsFullScreenWindowAcitvated() ; Yes, Microsoft really misspelled this one!
+@ stdcall TF_Notify(long ptr ptr)
 @ stdcall TF_PostAllThreadMsg(ptr long)
 @ stdcall TF_RegisterLangBarAddIn(ptr wstr long)
 @ stdcall TF_UninitSystem()

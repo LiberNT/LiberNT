@@ -93,7 +93,7 @@
  * conflict with IDS_UNSUPPORTED_ACTION otherwise */
 #define IDS_PROP_DESC_MISMATCH              0x1F00
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define IDS_OVERFLOW                        0x0006
 #define IDS_OUT_OF_MEMORY                   0x0007
 #define IDS_ARRAY_LOCKED                    0x000A

@@ -9,6 +9,7 @@
 
 #define EFI_BOOT_MANAGER_FILE   L"\\EFI\\LiberNT\\Boot\\bootmgfw.efi"
 #define EFI_BOOT_SOURCE_MANAGER L"Windows\\Boot\\EFI\\bootmgfw.efi"
+#define EFI_BOOT_SOURCE_DRIVERS L"Windows\\Boot\\EFI\\drivers"
 
 VOID
 GetEfiBootManagerSource(

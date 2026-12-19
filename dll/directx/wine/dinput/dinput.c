@@ -168,7 +168,7 @@ static HRESULT WINAPI dinput7_QueryInterface( IDirectInput7W *iface, REFIID iid,
         *out = &impl->IDirectInput8W_iface;
 #endif
 
-#if !defined(__REACTOS__) || DIRECTINPUT_VERSION != 0x0700
+#if !defined(__LIBERNT__) || DIRECTINPUT_VERSION != 0x0700
     if (IsEqualGUID( &IID_IDirectInputJoyConfig8, iid ))
         *out = &impl->IDirectInputJoyConfig8_iface;
 #endif
@@ -200,7 +200,7 @@ static HRESULT WINAPI dinput7_Initialize( IDirectInput7W *iface, HINSTANCE hinst
 
     TRACE( "iface %p, hinst %p, version %#lx.\n", iface, hinst, version );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Version 3 predates the instance check: Windows 11 takes it without a module handle */
     if (!hinst && version != DIRECTINPUT_VERSION_300)
 #else
@@ -237,7 +237,7 @@ static HRESULT WINAPI dinput7_GetDeviceStatus( IDirectInput7W *iface, const GUID
     if (!guid) return E_POINTER;
     if (!impl->dwVersion) return DIERR_NOTINITIALIZED;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hr = IDirectInput7_CreateDeviceEx( iface, guid, &IID_IUnknown, (void **)&device, NULL );
     if (hr == DIERR_DEVICENOTREG) return hr;
 #else
@@ -355,7 +355,7 @@ static BOOL try_enum_device( DWORD type, LPDIENUMDEVICESCALLBACKW callback,
     return enum_callback_wrapper( callback, instance, context );
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* The system mouse and keyboard are also enumerated through the GUIDs of their two emulated aliases. */
 static BOOL try_enum_device_aliases( DWORD type, LPDIENUMDEVICESCALLBACKW callback, DIDEVICEINSTANCEW *instance,
                                      void *context, DWORD flags, const GUID *alias, const GUID *alias2 )
@@ -398,7 +398,7 @@ static HRESULT WINAPI dinput8_EnumDevices( IDirectInput8W *iface, DWORD type, LP
         hr = mouse_enum_device( type, flags, &instance, impl->dwVersion );
         if (hr == DI_OK && try_enum_device( device_type, callback, &instance, context, flags ) == DIENUM_STOP)
             return DI_OK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hr == DI_OK && try_enum_device_aliases( device_type, callback, &instance, context, flags,
                                                     &GUID_SysMouseEm, &GUID_SysMouseEm2 ) == DIENUM_STOP)
             return DI_OK;
@@ -410,7 +410,7 @@ static HRESULT WINAPI dinput8_EnumDevices( IDirectInput8W *iface, DWORD type, LP
         hr = keyboard_enum_device( type, flags, &instance, impl->dwVersion );
         if (hr == DI_OK && try_enum_device( device_type, callback, &instance, context, flags ) == DIENUM_STOP)
             return DI_OK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if (hr == DI_OK && try_enum_device_aliases( device_type, callback, &instance, context, flags,
                                                     &GUID_SysKeyboardEm, &GUID_SysKeyboardEm2 ) == DIENUM_STOP)
             return DI_OK;
@@ -577,7 +577,7 @@ static HRESULT WINAPI dinput8_EnumDevicesBySemantics( IDirectInput8W *iface, con
            iface, debugstr_w(username), action_format, callback, context, flags );
 
     if (!action_format) return DIERR_INVALIDPARAM;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (IsEqualGUID( &action_format->guidActionMap, &GUID_NULL )) return E_INVALIDARG;
 #endif
 

@@ -851,15 +851,7 @@ RtlInitializeController(
     if (Adapter->Family == RtlFamily8169)
         RtlWakePhy(Adapter);
 
-    for (i = 0; i < 400; i++)
-    {
-        RtlUpdateLink(Adapter);
-        if (*KdNet->LinkState || KdNetLocalBroadcast)
-            break;
-
-        RtlStall(10000);
-    }
-
+    RtlUpdateLink(Adapter);
     return STATUS_SUCCESS;
 }
 

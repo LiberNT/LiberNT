@@ -53,6 +53,7 @@ typedef struct _PORT_DEVICE_EXTENSION
 	PORT_DEVICE_STATE PnpState;
 	PDEVICE_OBJECT LowerDevice;
 	PDEVICE_OBJECT ClassDO;
+	BOOLEAN Connected;
 	HANDLE FileHandle;
 	UNICODE_STRING InterfaceName;
 	PDEVICE_OBJECT Pdo;

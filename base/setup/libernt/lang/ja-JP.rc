@@ -305,6 +305,12 @@ BEGIN
     IDS_OOBE_APPS_NOSPACE_TEXT "約 %lu MB 必要ですが、ドライブ C: の空きは %I64u MB です。続行するには、いくつかのチェックを外してください。後でインストールするには、コマンド プロンプトで lntexpandstorage を実行してドライブ C: を拡張してから、%%SystemRoot%%\\system32\\oobe\\oobe.exe /components を実行してください。"
     IDS_OOBE_NO_SOFTGPU "ソフトウェア グラフィックス ドライバーが選択されていません"
     IDS_OOBE_NO_SOFTGPU_TEXT "この PC または仮想マシンに専用のグラフィックス ドライバーがない場合、Direct3D 12、Vulkan、新しい OpenGL を使うプログラムは動作しません。\n\n後でインストールするには、%SystemRoot%\\system32\\oobe\\oobe.exe /components を実行してください。\n\nこのまま続行しますか?"
+    IDS_LICENSE_CAPTION "ライセンス条項"
+    IDS_LICENSE_INTRO "%s は発行元のライセンス条項に基づいてインストールされます。続行する前にお読みください。"
+    IDS_LICENSE_CONFIRM "Windows のライセンスを所有しており、この条項に同意します"
+    IDS_LICENSE_ACCEPT "同意する"
+    IDS_LICENSE_DECLINE "同意しない"
+    IDS_OOBE_APP_SUBSTITUTED "%s はインストールされませんでした。代わりに %s がインストールされました。"
 END
 
 /* Progress Strings */
@@ -339,7 +345,6 @@ BEGIN
     IDS_REG_DONE "完了"
     IDS_REG_REGHIVEUPDATE "レジストリハイブの更新"
     IDS_REG_IMPORTFILE "%s をインポートしています"
-    IDS_REG_DISPLAYSETTINGSUPDATE "ディスプレイレジストリ設定の更新"
     IDS_REG_LOCALESETTINGSUPDATE "ロケール設定の更新"
     IDS_REG_ADDKBLAYOUTS "キーボードレイアウトの追加"
     IDS_REG_KEYBOARDSETTINGSUPDATE "キーボードレイアウト設定の更新"

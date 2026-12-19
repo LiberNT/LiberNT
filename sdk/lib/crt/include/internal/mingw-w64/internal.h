@@ -18,7 +18,7 @@ extern "C" {
 #include <windef.h>
 #include <winbase.h>
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "malloc.h"
 struct _exception;
 _CRTIMP void __cdecl __setusermatherr(int (__cdecl *)(struct _exception *));
@@ -175,7 +175,7 @@ _CRTIMP extern  char * _wcmdln;
 #endif
 
 #pragma pack(pop)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 int __cdecl __libernt_host_check(void);
 #endif
 

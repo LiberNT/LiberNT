@@ -10,6 +10,8 @@
 
 extern void func_battery(void);
 extern void func_button_strip(void);
+extern void func_gpu_graph(void);
+extern void func_gpu_list(void);
 extern void func_hardware_text(void);
 extern void func_performance_layout(void);
 extern void func_shortcuts(void);
@@ -21,6 +23,8 @@ const struct test winetest_testlist[] =
 {
     { "battery", func_battery },
     { "button_strip", func_button_strip },
+    { "gpu_graph", func_gpu_graph },
+    { "gpu_list", func_gpu_list },
     { "hardware_text", func_hardware_text },
     { "performance_layout", func_performance_layout },
     { "shortcuts", func_shortcuts },

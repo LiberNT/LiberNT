@@ -187,7 +187,7 @@ static BOOL add_cert_to_store(WINECRYPT_CERTSTORE *store, const CERT_CONTEXT *ce
     {
         BYTE hashToAdd[20];
         DWORD size = sizeof(hashToAdd);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         CRYPT_DATA_BLOB stored;
 
         /* A hash property set on the certificate is used as is, a missing one is computed but not kept */
@@ -696,28 +696,31 @@ static BOOL CertContext_GetProperty(cert_t *cert, DWORD dwPropId,
             break;
         case CERT_KEY_IDENTIFIER_PROP_ID:
         {
+            BYTE hash[20];
+            CRYPT_DATA_BLOB value = { sizeof(hash), hash };
             PCERT_EXTENSION ext = CertFindExtension(
              szOID_SUBJECT_KEY_IDENTIFIER, cert->ctx.pCertInfo->cExtension,
              cert->ctx.pCertInfo->rgExtension);
 
             if (ext)
             {
-                CRYPT_DATA_BLOB value;
                 DWORD size = sizeof(value);
 
                 ret = CryptDecodeObjectEx(X509_ASN_ENCODING,
                  szOID_SUBJECT_KEY_IDENTIFIER, ext->Value.pbData,
                  ext->Value.cbData, CRYPT_DECODE_NOCOPY_FLAG, NULL, &value,
                  &size);
-                if (ret)
-                {
-                    ret = CertContext_CopyParam(pvData, pcbData, value.pbData,
-                     value.cbData);
-                    CertContext_SetProperty(cert, dwPropId, 0, &value);
-                }
             }
+            else if (cert->ctx.pCertInfo->SubjectPublicKeyInfo.PublicKey.cbData)
+                ret = CryptHashPublicKeyInfo(0, CALG_SHA1, 0, cert->ctx.dwCertEncodingType,
+                    &cert->ctx.pCertInfo->SubjectPublicKeyInfo, hash, &value.cbData);
             else
                 SetLastError(ERROR_INVALID_DATA);
+            if (ret)
+            {
+                ret = CertContext_CopyParam(pvData, pcbData, value.pbData, value.cbData);
+                if (ret) ret = CertContext_SetProperty(cert, dwPropId, 0, &value);
+            }
             break;
         }
         default:
@@ -899,7 +902,7 @@ static BOOL CertContext_SetProperty(cert_t *cert, DWORD dwPropId,
         case CERT_CROSS_CERT_DIST_POINTS_PROP_ID:
         case CERT_OCSP_RESPONSE_PROP_ID:
         case CERT_RENEWAL_PROP_ID:
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case CERT_NOT_BEFORE_FILETIME_PROP_ID:
         case CERT_NOT_BEFORE_ENHKEY_USAGE_PROP_ID:
 #endif
@@ -4147,7 +4150,7 @@ BOOL WINAPI CryptSetKeyIdentifierProperty(const CRYPT_HASH_BLOB *pKeyIdentifier,
     return FALSE;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 BOOL WINAPI CryptExportPublicKeyInfoFromBCryptKeyHandle(BCRYPT_KEY_HANDLE hBCryptKey, DWORD dwCertEncodingType,
  LPSTR pszPublicKeyObjId, DWORD dwFlags, void *pvAuxInfo, PCERT_PUBLIC_KEY_INFO pInfo, DWORD *pcbInfo)
 {

@@ -572,6 +572,11 @@ EXTINLINE BOOL NtUserxUnInitMessagePump(VOID)
     return NtUserCallNoParam(NOPARAM_ROUTINE_UNINIT_MESSAGE_PUMP);
 }
 
+EXTINLINE HANDLE NtUserxMsqDrainCompletions(VOID)
+{
+    return (HANDLE)NtUserCallNoParam(NOPARAM_ROUTINE_ROS_DRAINCOMPLETIONS);
+}
+
 EXTINLINE HANDLE NtUserxMsqSetWakeMask(DWORD_PTR dwWaitMask)
 {
     return (HANDLE)NtUserCallOneParam(dwWaitMask, ONEPARAM_ROUTINE_GETINPUTEVENT);

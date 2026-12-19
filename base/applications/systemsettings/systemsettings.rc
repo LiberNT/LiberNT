@@ -18,6 +18,7 @@
 IDR_OPENH264_LICENSE RCDATA "res/OpenH264License.txt"
 
 IDI_SYSTEMSETTINGS ICON "res/systemsettings.ico"
+IDI_EASEOFACCESS ICON "res/easeofaccess.ico"
 
 #pragma code_page(65001)
 

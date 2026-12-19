@@ -297,7 +297,7 @@ public:
         if (m_ContextMenu == NULL)
         {
             /* Cache the context menu so we don't need to CoCreateInstance all the time... */
-            hRet = _CBandSiteMenu_CreateInstance(IID_PPV_ARG(IContextMenu, &m_ContextMenu));
+            hRet = CoCreateInstance(CLSID_BandSiteMenu, NULL, CLSCTX_INPROC_SERVER, IID_PPV_ARG(IContextMenu, &m_ContextMenu));
             if (FAILED_UNEXPECTEDLY(hRet))
                 return hRet;
 
@@ -660,7 +660,8 @@ public:
         m_TaskBand = pTaskBand;
 
         /* Create the RebarBandSite */
-        hRet = _CBandSite_CreateInstance(static_cast<IBandSite*>(this), IID_PPV_ARG(IUnknown, &m_Inner));
+        hRet = CoCreateInstance(CLSID_RebarBandSite, static_cast<IBandSite*>(this), CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARG(IUnknown, &m_Inner));
         if (FAILED_UNEXPECTEDLY(hRet))
             return hRet;
 

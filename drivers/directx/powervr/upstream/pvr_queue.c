@@ -1091,7 +1091,7 @@ static void init_fw_context(struct pvr_queue *queue, void *fw_ctx_map)
 	struct rogue_fwif_fwcommoncontext *cctx_fw;
 	struct pvr_cccb *cccb = &queue->cccb;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	cctx_fw = (void *)((u8 *)fw_ctx_map + queue->ctx_offset);
 #else
 	cctx_fw = fw_ctx_map + queue->ctx_offset;

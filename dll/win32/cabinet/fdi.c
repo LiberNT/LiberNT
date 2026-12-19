@@ -163,7 +163,7 @@ typedef struct fdi_cds_fwd {
   struct fdi_cds_fwd *next;
 } fdi_decomp_state;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define ZIPNEEDBITS(n) {while(k<(n)){cab_LONG c=0;\
     if(ZIP(inpos)>=ZIP(inend)){if(ZIP(inpos)>=ZIP(inend)+4)return 1;ZIP(inpos)++;}\
     else c=*(ZIP(inpos)++);\
@@ -959,7 +959,7 @@ struct Ziphuft **t, cab_LONG *m, fdi_decomp_state *decomp_state)
     if ((j = *p++) != 0)
       ZIP(v)[ZIP(x)[j]++] = i;
   } while (++i < n);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   n = ZIP(x)[g];
 #endif
 
@@ -1102,7 +1102,7 @@ static cab_LONG fdi_Zipinflate_codes(const struct Ziphuft *tl, const struct Ziph
       } while ((e = (t = t->v.t + (b & Zipmask[e]))->e) > 16);
     ZIPDUMPBITS(t->b)
     if (e == 16)                /* then it's a literal */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
       if (w < ZIPWSIZE)
         CAB(outbuf)[w] = (cab_UBYTE)t->v.n;
@@ -1123,7 +1123,7 @@ static cab_LONG fdi_Zipinflate_codes(const struct Ziphuft *tl, const struct Ziph
       ZIPDUMPBITS(e);
 
       /* decode distance of block to copy */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!td)
         return 1;
 #endif
@@ -1140,7 +1140,7 @@ static cab_LONG fdi_Zipinflate_codes(const struct Ziphuft *tl, const struct Ziph
       ZIPNEEDBITS(e)
       d = w - t->v.n - (b & Zipmask[e]);
       ZIPDUMPBITS(e)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       while (n--)
       {
         d &= ZIPWSIZE - 1;
@@ -1207,7 +1207,7 @@ static cab_LONG fdi_Zipinflate_stored(fdi_decomp_state *decomp_state)
   while(n--)
   {
     ZIPNEEDBITS(8)
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (w < ZIPWSIZE)
       CAB(outbuf)[w] = (cab_UBYTE)b;
     w++;
@@ -1326,7 +1326,7 @@ static cab_LONG fdi_Zipinflate_dynamic(fdi_decomp_state *decomp_state)
       fdi_Ziphuft_free(CAB(fdi), tl);
     return i;                   /* incomplete code set */
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!tl)
     return 1;                   /* no code at all */
 #endif
@@ -1392,12 +1392,12 @@ static cab_LONG fdi_Zipinflate_dynamic(fdi_decomp_state *decomp_state)
       fdi_Ziphuft_free(CAB(fdi), tl);
     return i;                   /* incomplete code set */
   }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!tl)
     return 1;                   /* no code at all */
 #endif
   bd = ZIPDBITS;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   td = NULL;
   if((i = fdi_Ziphuft_build(ll + nl, nd, 0, Zipcpdist, Zipcpdext, &td, &bd, decomp_state)) != 0)
   {
@@ -1476,7 +1476,7 @@ static int ZIPfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state)
   TRACE("(inlen == %d, outlen == %d)\n", inlen, outlen);
 
   ZIP(inpos) = CAB(inbuf);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   ZIP(inend) = CAB(inbuf) + inlen;
 #endif
   ZIP(bb) = ZIP(bk) = ZIP(window_posn) = 0;
@@ -1538,7 +1538,7 @@ static int QTMfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state)
   }
 
   while (togo > 0) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* the bit buffer is at most four bytes ahead */
     if (inpos > CAB(inbuf) + inlen + 4) return DECR_ILLEGALDATA;
 #endif
@@ -1590,7 +1590,7 @@ static int QTMfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state)
 
     /* if this is a match */
     if (selector >= 4) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (match_length > togo || match_offset > window_size) return DECR_ILLEGALDATA;
 #endif
       rundest = window + window_posn;
@@ -1784,7 +1784,7 @@ static int LZXfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state) 
 
       case LZX_BLOCKTYPE_VERBATIM:
         while (this_run > 0) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           /* the bit buffer is at most four bytes ahead */
           if (inpos > endinp + 4) return DECR_ILLEGALDATA;
 #endif
@@ -1835,7 +1835,7 @@ static int LZXfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state) 
               R2 = R0; R0 = match_offset;
             }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (match_length > this_run) return DECR_ILLEGALDATA;
             /* the repeated offsets can come from the file, and Windows wraps them */
             if (match_offset > window_size) match_offset = ((match_offset - 1) & (window_size - 1)) + 1;
@@ -1867,7 +1867,7 @@ static int LZXfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state) 
 
       case LZX_BLOCKTYPE_ALIGNED:
         while (this_run > 0) {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           /* the bit buffer is at most four bytes ahead */
           if (inpos > endinp + 4) return DECR_ILLEGALDATA;
 #endif
@@ -1933,7 +1933,7 @@ static int LZXfdi_decomp(int inlen, int outlen, fdi_decomp_state *decomp_state) 
               R2 = R0; R0 = match_offset;
             }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (match_length > this_run) return DECR_ILLEGALDATA;
             /* the repeated offsets can come from the file, and Windows wraps them */
             if (match_offset > window_size) match_offset = ((match_offset - 1) & (window_size - 1)) + 1;
@@ -2047,7 +2047,7 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
     if (cando > bytes) cando = bytes;
 
     /* if cando != 0 */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (cando && savemode && CAB(fdi)->write(CAB(filehf), CAB(outpos), cando) != cando)
       return DECR_OUTPUT;
 #else
@@ -2088,7 +2088,7 @@ static int fdi_decomp(const struct fdi_file *fi, int savemode, fdi_decomp_state 
         return DECR_CHECKSUM; /* checksum is wrong */
 
       outlen = EndGetI16(buf+cfdata_UncompressedSize);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (outlen > CAB_BLOCKMAX) return DECR_DATAFORMAT;
 #endif
 
@@ -2734,7 +2734,7 @@ BOOL __cdecl FDICopy(
       /* I don't think we are supposed to decompress partial files.  This prevents it. */
       file->oppressed = TRUE;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (file->oppressed || !CAB(firstfol)) {
 #else
     if (file->oppressed) {
@@ -2854,7 +2854,7 @@ BOOL __cdecl FDICopy(
           case DECR_NOMEMORY:
             set_error( fdi, FDIERROR_ALLOC_FAIL, ERROR_NOT_ENOUGH_MEMORY );
             goto bail_and_fail;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
           case DECR_DATAFORMAT:
           case DECR_ILLEGALDATA:
             set_error( fdi, FDIERROR_MDI_FAIL, 0 );
@@ -2871,7 +2871,7 @@ BOOL __cdecl FDICopy(
       err = fdi_decomp(file, 1, decomp_state, pszCabPath, pfnfdin, pvUser);
       if (err) CAB(current) = NULL; else CAB(offset) += file->length;
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       if (!err) {
 #endif
       /* fdintCLOSE_FILE_INFO notification */
@@ -2886,7 +2886,7 @@ BOOL __cdecl FDICopy(
       fdin.iFolder = file->index;
       ((*pfnfdin)(fdintCLOSE_FILE_INFO, &fdin));
       filehf = 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
       }
 #endif
 
@@ -2899,7 +2899,7 @@ BOOL __cdecl FDICopy(
         case DECR_NOMEMORY:
           set_error( fdi, FDIERROR_ALLOC_FAIL, ERROR_NOT_ENOUGH_MEMORY );
           goto bail_and_fail;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case DECR_DATAFORMAT:
         case DECR_ILLEGALDATA:
           set_error( fdi, FDIERROR_MDI_FAIL, 0 );

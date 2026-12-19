@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT .NET Framework shim
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Load the installed .NET Framework 4 runtime and bind the shim exports to it
+ * PURPOSE:     Load the installed .NET runtime and bind the shim exports to it
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -28,6 +28,7 @@ typedef VOID (WINAPI *MSCOREE_VERSION_CALLBACK)(PCWSTR Version);
 typedef VOID (WINAPI *MSCOREE_REGISTER_CALLBACKS)(MSCOREE_STARTED_CALLBACK Started, MSCOREE_VERSION_CALLBACK Version);
 typedef VOID (WINAPI *MSCOREE_REGISTER_CLEANUP)(MSCOREE_STARTED_CALLBACK Started);
 typedef VOID (WINAPI *MSCOREE_SET_INSTANCE)(HINSTANCE Instance);
+typedef BOOL (WINAPI *MSCOREE_MONO_INSTALLED)(VOID);
 typedef VOID (WINAPI *MSCOREE_ON_DLLMAIN)(HMODULE Runtime, DWORD Reason, PVOID Reserved);
 
 static PVOID volatile MscoreeTargets[MSCOREE_ORDINAL_LIMIT];
@@ -92,39 +93,75 @@ static BOOL MscoreeRegisterRuntime(HMODULE Module)
     return TRUE;
 }
 
+static BOOL MscoreeGetRuntimePath(PWSTR Path, DWORD Count)
+{
+    DWORD Size = Count * sizeof(WCHAR);
+    SIZE_T Length;
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\.NETFramework", MscoreeInstallRootValue(),
+                     RRF_RT_REG_SZ, NULL, Path, &Size) != ERROR_SUCCESS)
+    {
+        return FALSE;
+    }
+    Length = wcslen(Path);
+    if (Length && Path[Length - 1] != L'\\' && FAILED(StringCchCatW(Path, Count, L"\\")))
+        return FALSE;
+    return SUCCEEDED(StringCchCatW(Path, Count, MSCOREE_RUNTIME_VERSION L"\\mscoreei.dll"));
+}
+
+static HMODULE MscoreeLoadFramework(PCWSTR Path)
+{
+    HMODULE Module;
+
+    Module = LoadLibraryExW(Path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!Module)
+        DPRINT1("The .NET Framework runtime %S cannot be loaded (error %lu)\n", Path, GetLastError());
+    return Module;
+}
+
+static HMODULE MscoreeLoadMono(VOID)
+{
+    MSCOREE_MONO_INSTALLED IsInstalled;
+    HMODULE Module;
+
+    Module = LoadLibraryExW(L"monohost.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!Module)
+        return NULL;
+    IsInstalled = (MSCOREE_MONO_INSTALLED)GetProcAddress(Module, "MonoHostIsInstalled");
+    ASSERT(IsInstalled != NULL);
+    if (IsInstalled && IsInstalled())
+        return Module;
+    FreeLibrary(Module);
+    return NULL;
+}
+
+static BOOL MscoreePin(VOID)
+{
+    HMODULE Self;
+
+    return GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+                              (PCWSTR)MscoreeInstance, &Self);
+}
+
 static HMODULE MscoreeLoadRuntime(VOID)
 {
     WCHAR Path[MAX_PATH];
-    DWORD Size = sizeof(Path);
     HMODULE Module, Published;
-    BOOL Registered = FALSE;
-    SIZE_T Length;
+    BOOL Framework, Registered = FALSE;
 
     Module = ReadPointerAcquire((PVOID volatile *)&MscoreeRuntime);
     if (Module)
         return Module;
 
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"SOFTWARE\\Microsoft\\.NETFramework", MscoreeInstallRootValue(),
-                     RRF_RT_REG_SZ, NULL, Path, &Size) != ERROR_SUCCESS)
-    {
-        return NULL;
-    }
-    Length = wcslen(Path);
-    if (Length && Path[Length - 1] != L'\\' && FAILED(StringCchCatW(Path, RTL_NUMBER_OF(Path), L"\\")))
-        return NULL;
-    if (FAILED(StringCchCatW(Path, RTL_NUMBER_OF(Path), MSCOREE_RUNTIME_VERSION L"\\mscoreei.dll")))
-        return NULL;
-
-    Module = LoadLibraryExW(Path, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+    Framework = MscoreeGetRuntimePath(Path, RTL_NUMBER_OF(Path)) &&
+                GetFileAttributesW(Path) != INVALID_FILE_ATTRIBUTES;
+    Module = Framework ? MscoreeLoadFramework(Path) : MscoreeLoadMono();
     if (!Module)
-    {
-        DPRINT("No .NET Framework runtime at %S (error %lu)\n", Path, GetLastError());
         return NULL;
-    }
 
     EnterCriticalSection(&MscoreeLock);
     Published = MscoreeRuntime;
-    if (!Published && MscoreeRegisterRuntime(Module))
+    if (!Published && (Framework ? MscoreeRegisterRuntime(Module) : MscoreePin()))
     {
         WritePointerRelease((PVOID volatile *)&MscoreeRuntime, Module);
         Published = Module;
@@ -138,6 +175,30 @@ static HMODULE MscoreeLoadRuntime(VOID)
     return Published;
 }
 
+static VOID MscoreeShowComponents(VOID)
+{
+    typedef HINSTANCE (WINAPI *MSCOREE_SHELL_EXECUTE)(HWND, PCWSTR, PCWSTR, PCWSTR, PCWSTR, INT);
+    MSCOREE_SHELL_EXECUTE Execute;
+    WCHAR Path[MAX_PATH];
+    BOOL Wow64 = FALSE;
+    HMODULE Shell;
+    UINT Length;
+
+    Length = GetWindowsDirectoryW(Path, RTL_NUMBER_OF(Path));
+    if (!Length || Length >= RTL_NUMBER_OF(Path))
+        return;
+    IsWow64Process(GetCurrentProcess(), &Wow64);
+    if (FAILED(StringCchCatW(Path, RTL_NUMBER_OF(Path),
+                             Wow64 ? L"\\Sysnative\\oobe\\oobe.exe" : L"\\System32\\oobe\\oobe.exe")))
+    {
+        return;
+    }
+    Shell = LoadLibraryExW(L"shell32.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    Execute = Shell ? (MSCOREE_SHELL_EXECUTE)GetProcAddress(Shell, "ShellExecuteW") : NULL;
+    if (!Execute || (INT_PTR)Execute(NULL, L"runas", Path, L"/components", NULL, SW_SHOWNORMAL) <= 32)
+        DPRINT1("The component list %S did not open (error %lu)\n", Path, GetLastError());
+}
+
 static INT WINAPI MscoreeExeMainWithoutRuntime(VOID)
 {
     WCHAR Title[MAX_PATH], Text[512];
@@ -146,7 +207,8 @@ static INT WINAPI MscoreeExeMainWithoutRuntime(VOID)
         Title[0] = UNICODE_NULL;
     if (!LoadStringW(MscoreeInstance, IDS_NO_RUNTIME, Text, RTL_NUMBER_OF(Text)))
         Text[0] = UNICODE_NULL;
-    MessageBoxW(NULL, Text, Title, MB_OK | MB_ICONERROR);
+    if (MessageBoxW(NULL, Text, Title, MB_YESNO | MB_ICONERROR) == IDYES)
+        MscoreeShowComponents();
     /* FIXME: the exit code of a managed program started without a runtime is not settled */
     ExitProcess((UINT)CLR_E_SHIM_RUNTIMELOAD);
 }

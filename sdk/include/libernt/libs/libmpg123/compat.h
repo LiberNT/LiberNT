@@ -103,13 +103,13 @@
 
 typedef unsigned char byte;
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #if defined(_MSC_VER) && !defined(MPG123_DEF_SSIZE_T)
 #define MPG123_DEF_SSIZE_T
 #include <stddef.h>
 typedef ptrdiff_t ssize_t;
 #endif
-#endif /* __REACTOS__ */
+#endif /* __LIBERNT__ */
 
 /* A safe realloc also for very old systems where realloc(NULL, size) returns NULL. */
 void *safe_realloc(void *ptr, size_t size);

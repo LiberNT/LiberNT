@@ -80,7 +80,7 @@ typedef struct _msft_typelib_t
     unsigned char *typelib_segment_data[MSFT_SEG_MAX];
     int typelib_segment_block_length[MSFT_SEG_MAX];
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     int *typelib_typeinfo_offsets;
     int typelib_typeinfo_offsets_size;
 #else
@@ -429,7 +429,7 @@ static int ctl2_alloc_typeinfo(
 
     offset = ctl2_alloc_segment(typelib, MSFT_SEG_TYPEINFO, sizeof(MSFT_TypeInfoBase), 0);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (typelib->typelib_header.nrtypeinfos >= typelib->typelib_typeinfo_offsets_size)
     {
         typelib->typelib_typeinfo_offsets_size = typelib->typelib_typeinfo_offsets_size ? typelib->typelib_typeinfo_offsets_size * 2 : 0x200;
@@ -2847,7 +2847,7 @@ int create_msft_typelib(typelib_t *typelib)
             add_entry(msft, stmt);
 
     save_all_changes(msft);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     free(msft->typelib_typeinfo_offsets);
 #endif
     free(msft);

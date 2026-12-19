@@ -340,7 +340,7 @@ static void test_ID3DXSprite(IDirect3DDevice9 *device)
 }
 
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 struct layout_calc_test
 {
     const WCHAR *text;
@@ -1050,7 +1050,7 @@ static void test_ID3DXFont(IDirect3DDevice9 *device)
     height = ID3DXFont_DrawTextW(font, NULL, L"a\ta\ta", -1, &rect, DT_EXPANDTABS | DT_WORDBREAK, 0xff00ff);
     todo_wine ok(height == 24, "Got unexpected height %d.\n", height);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     test_ID3DXFont_layout(font);
 #endif
     height = ID3DXFont_DrawTextW(font, NULL, L"aaaaaaaaaaaaaaaaaaaa", -1, &rect, DT_WORDBREAK, 0xff00ff);

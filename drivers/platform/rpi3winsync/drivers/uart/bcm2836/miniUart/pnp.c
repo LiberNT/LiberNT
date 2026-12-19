@@ -1734,7 +1734,7 @@ SerialMapHWResources(
     NTSTATUS status = STATUS_SUCCESS;
     ULONG i;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR pPartialTrResourceDesc, pPartialRawResourceDesc;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     CM_PARTIAL_RESOURCE_DESCRIPTOR auxTrResource, auxRawResource;
 #endif
     ULONG gotInt = 0;
@@ -1776,7 +1776,7 @@ SerialMapHWResources(
 
         case CmResourceTypeMemory:
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if ((gotMem == 0) && (gotIO == 0)
                             && (pPartialTrResourceDesc->u.Memory.Length
                             < SERIAL_REGISTER_SPAN)

@@ -21,7 +21,7 @@ Revision History:
 
 --*/
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "stddef.h"
 #include "ntddk.h"
 #include "scsi.h"
@@ -36,7 +36,7 @@ Revision History:
 #include "classp.h"
 #include <wmistr.h>
 #include <wmidata.h>
-// #include <classlog.h> __REACTOS__
+// #include <classlog.h> __LIBERNT__
 
 #ifdef DEBUG_USE_WPP
 #include "classwmi.tmh"
@@ -87,7 +87,7 @@ ClassFindInternalGuid(
 #pragma alloc_text(PAGE, ClassFindInternalGuid)
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define MSStorageDriver_ClassErrorLogGuid {0xD5A9A51E, 0x03F9, 0x404d, {0x97, 0x22, 0x15, 0xF9, 0x0E, 0xB0, 0x70, 0x38}}
 #endif
 
@@ -816,7 +816,7 @@ Return Value:
 --*/
 {
     NTSTATUS status;
-#ifndef __REACTOS__ // WMI in not a thing on ReactOS yet
+#ifndef __LIBERNT__ // WMI in not a thing on ReactOS yet
     ULONG sizeNeeded = 0, i;
     PFUNCTIONAL_DEVICE_EXTENSION fdoExt = DeviceObject->DeviceExtension;
     if (GuidIndex == MSStorageDriver_ClassErrorLogGuid_Index) {

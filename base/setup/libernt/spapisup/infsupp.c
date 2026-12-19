@@ -101,7 +101,7 @@ INF_OpenBufferedFileA(
     IN LCID LocaleId,
     OUT PUINT ErrorLine)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HINF hInf = NULL;
     ULONG ErrorLineUL;
     NTSTATUS Status;
@@ -118,7 +118,7 @@ INF_OpenBufferedFileA(
     return hInf;
 #else
     return INVALID_HANDLE_VALUE;
-#endif /* !__REACTOS__ */
+#endif /* !__LIBERNT__ */
 }
 
 #endif

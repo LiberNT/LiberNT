@@ -1149,13 +1149,23 @@ SysBootAdoption(void)
             if (MiArchIsSelfMapAddress(Arch->SystemAddressStart + (ULONG64)(Self - First) * TopSpan))
                 break;
         }
-        CHECK(Self < Arch->Level[Top].IndexMask);
         CHECK(ProcessRoot[TopIndex] == SystemRoot[TopIndex] && SystemRoot[TopIndex] != 0);
         CHECK(ProcessRoot[Populated + 100] == SystemRoot[Populated + 100] && SystemRoot[Populated + 100] != 0);
-        CHECK(MiArchPteIsValid(ProcessRoot[Self]));
-        CHECK(MiArchPteFrame(ProcessRoot[Self]) == Process.Space.RootFrame);
-        CHECK(!MiArchPteIsUser(ProcessRoot[Self]));
-        CHECK(ProcessRoot[Self + 1] == 0);
+        CHECK(Arch->HasRecursiveMap == (Self <= Arch->Level[Top].IndexMask));
+        if (Self <= Arch->Level[Top].IndexMask)
+        {
+            CHECK(MiArchPteIsValid(ProcessRoot[Self]));
+            CHECK(MiArchPteFrame(ProcessRoot[Self]) == Process.Space.RootFrame);
+            CHECK(!MiArchPteIsUser(ProcessRoot[Self]));
+            CHECK(Self < Arch->Level[Top].IndexMask);
+            if (Self < Arch->Level[Top].IndexMask)
+                CHECK(ProcessRoot[Self + 1] == 0);
+        }
+        else
+        {
+            for (i = First; i <= Arch->Level[Top].IndexMask; ++i)
+                CHECK(MiArchPteFrame(ProcessRoot[i]) != Process.Space.RootFrame);
+        }
     }
 
     CHECK(UserWrite64(&World, 1, MI_SHARED_USER_DATA_VA, 0) == STATUS_ACCESS_VIOLATION);

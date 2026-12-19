@@ -378,7 +378,7 @@ static	LRESULT	MPEG3_FormatSuggest(PACMDRVFORMATSUGGEST adfs)
     if (adfs->cbwfxSrc < sizeof(PCMWAVEFORMAT) ||
 	adfs->cbwfxDst < sizeof(PCMWAVEFORMAT) ||
 	MPEG3_GetFormatIndex(adfs->pwfxSrc) == 0xFFFFFFFF) return ACMERR_NOTPOSSIBLE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((adfs->fdwSuggest & ACM_FORMATSUGGESTF_WFORMATTAG) &&
         adfs->pwfxDst->wFormatTag == adfs->pwfxSrc->wFormatTag)
         return ACMERR_NOTPOSSIBLE;

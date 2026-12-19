@@ -119,28 +119,56 @@ AppendUserEnvironmentVariable(PWSTR* Environment,
 {
     NTSTATUS Status;
     UNICODE_STRING Name, Value;
+    SIZE_T Length;
+    BOOLEAN Found;
 
     RtlInitUnicodeString(&Name, lpName);
 
     Value.Length = 0;
-    Value.MaximumLength = 1024 * sizeof(WCHAR);
-    Value.Buffer = LocalAlloc(LPTR, Value.MaximumLength);
-    if (Value.Buffer == NULL)
-        return FALSE;
-
-    Value.Buffer[0] = UNICODE_NULL;
+    Value.MaximumLength = 0;
+    Value.Buffer = NULL;
 
     Status = RtlQueryEnvironmentVariable_U(*Environment,
                                            &Name,
                                            &Value);
+    if (Status != STATUS_BUFFER_TOO_SMALL && Status != STATUS_VARIABLE_NOT_FOUND)
+        return FALSE;
+
+    Found = (Status == STATUS_BUFFER_TOO_SMALL);
+    Length = (Found ? Value.Length + sizeof(WCHAR) : 0) +
+             (wcslen(lpValue) + 1) * sizeof(WCHAR);
+    if (Length > UNICODE_STRING_MAX_BYTES)
+    {
+        DPRINT1("%S is too long to append\n", lpName);
+        return FALSE;
+    }
+
+    Value.Length = 0;
+    Value.MaximumLength = (USHORT)Length;
+    Value.Buffer = LocalAlloc(LPTR, Value.MaximumLength);
+    if (Value.Buffer == NULL)
+        return FALSE;
+
+    if (Found)
+    {
+        Status = RtlQueryEnvironmentVariable_U(*Environment,
+                                               &Name,
+                                               &Value);
+        if (NT_SUCCESS(Status))
+            Status = RtlAppendUnicodeToString(&Value, L";");
+    }
+    else
+    {
+        Status = STATUS_SUCCESS;
+    }
+
     if (NT_SUCCESS(Status))
-        RtlAppendUnicodeToString(&Value, L";");
+        Status = RtlAppendUnicodeToString(&Value, lpValue);
 
-    RtlAppendUnicodeToString(&Value, lpValue);
-
-    Status = RtlSetEnvironmentVariable(Environment,
-                                       &Name,
-                                       &Value);
+    if (NT_SUCCESS(Status))
+        Status = RtlSetEnvironmentVariable(Environment,
+                                           &Name,
+                                           &Value);
     LocalFree(Value.Buffer);
     if (!NT_SUCCESS(Status))
     {

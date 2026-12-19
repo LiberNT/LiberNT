@@ -9,6 +9,7 @@
 
 #include <win32k.h>
 #include <windowsx.h>
+#include "multiwork.h"
 
 DBG_DEFAULT_CHANNEL(UserDefwnd);
 
@@ -155,6 +156,28 @@ NC_GetSysPopupPos(PWND Wnd, RECT *Rect)
     }
 }
 
+VOID FASTCALL
+NC_GetSysMenuButtonRect(PWND Wnd, RECT *Rect)
+{
+    LONG Size = UserGetWindowSystemMetrics(Wnd, SM_CYCAPTION) - 1;
+    SIZE Borders;
+
+    if ((Wnd->ExStyle & WS_EX_TOOLWINDOW) || !NC_IconForWindow(Wnd))
+    {
+        RECTL_vSetEmptyRect(Rect);
+        return;
+    }
+
+    UserGetWindowBorders(Wnd, Wnd->style & ~WS_MINIMIZE, Wnd->ExStyle, &Borders, FALSE);
+    *Rect = Wnd->rcWindow;
+    RECTL_vInflateRect(Rect, -Borders.cx, -Borders.cy);
+    if (Wnd->ExStyle & WS_EX_LAYOUTRTL)
+        Rect->left = Rect->right - Size;
+    else
+        Rect->right = Rect->left + Size;
+    Rect->bottom = Rect->top + Size;
+}
+
 LONG FASTCALL
 DefWndStartSizeMove(PWND Wnd, WPARAM wParam, POINT *capturePoint)
 {
@@ -264,6 +287,25 @@ IntClampToLong(LONGLONG Value)
     return (LONG)Value;
 }
 
+/* A window maximized or snapped on another monitor than its saved place takes that place along */
+static VOID
+IntCarrySavedPlace(PWND Wnd)
+{
+    PMONITOR From = UserMonitorFromRect(&Wnd->InternalPos.NormalRect, MONITOR_DEFAULTTONEAREST);
+    PMONITOR To = UserMonitorFromRect(&Wnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+    SIZE Borders;
+
+    ASSERT(!(Wnd->style & WS_MINIMIZE));
+    if ((Wnd->style & WS_CHILD) || From == NULL || To == NULL || From == To)
+        return;
+    ASSERT(!RECTL_bIsEmptyRect(&From->rcMonitor));
+    ASSERT(!RECTL_bIsEmptyRect(&To->rcWork));
+    UserGetWindowBorders(Wnd, Wnd->style, Wnd->ExStyle, &Borders, FALSE);
+    Borders.cx = max(0, Borders.cx - UserGetSystemMetrics(SM_CXBORDER));
+    Borders.cy = max(0, Borders.cy - UserGetSystemMetrics(SM_CYBORDER));
+    MultiWorkCarryPlace(&From->rcMonitor, &To->rcMonitor, &To->rcWork, &Borders, &Wnd->InternalPos.NormalRect);
+}
+
 //
 //  System Command Size and Move
 //
@@ -361,13 +403,16 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    }
    else
    {
-      if (!(ExStyle & WS_EX_TOPMOST))
+      RECT Monitors[MULTI_WORK_MAX_MONITORS], Work[MULTI_WORK_MAX_MONITORS];
+      UINT cMonitors = UserGetMonitorWorkRects(Monitors, Work, MULTI_WORK_MAX_MONITORS);
+
+      if (cMonitors == 0)
       {
-        UserSystemParametersInfo(SPI_GETWORKAREA, 0, &mouseRect, 0);
+        RECTL_vSetRect(&mouseRect, 0, 0, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN));
       }
       else
       {
-        RECTL_vSetRect(&mouseRect, 0, 0, UserGetSystemMetrics(SM_CXSCREEN), UserGetSystemMetrics(SM_CYSCREEN));
+        MultiWorkBounds((ExStyle & WS_EX_TOPMOST) ? Monitors : Work, cMonitors, &mouseRect);
       }
       unmodRect = sizingRect;
    }
@@ -473,7 +518,10 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
                     co_IntSnapWindow(pwnd, snapTo);
                     ImeUiUpdatePending = TRUE;
                     if (!wasSnap)
+                    {
                         pwnd->InternalPos.NormalRect = origRect;
+                        IntCarrySavedPlace(pwnd);
+                    }
                 }
                 snap = snapTo;
             }
@@ -753,6 +801,7 @@ DefWndDoSizeMove(PWND pwnd, WORD wParam)
    /* window moved or resized */
    if (moved)
    {
+      UserForgetDepartedWindow(UserHMGetHandle(pwnd));
       BOOL forceSizing = !iconic && hittest == HTCAPTION && (!!orgSnap != !!snap);
       UINT swp = (!forceSizing && hittest == HTCAPTION) ? SWP_NOSIZE : 0;
 
@@ -1864,10 +1913,16 @@ NC_HandleNCLButtonDblClk(PWND pWnd, WPARAM wParam, LPARAM lParam)
     {
       RECT sizingRect = pWnd->rcWindow, mouseRect;
 
+      PMONITOR pMonitor;
+
       if (pWnd->ExStyle & WS_EX_MDICHILD)
           break;
 
-      UserSystemParametersInfo(SPI_GETWORKAREA, 0, &mouseRect, 0);
+      pMonitor = UserMonitorFromRect((PRECTL)&pWnd->rcWindow, MONITOR_DEFAULTTONEAREST);
+      if (pMonitor != NULL)
+          mouseRect = pMonitor->rcWork;
+      else
+          UserSystemParametersInfo(SPI_GETWORKAREA, 0, &mouseRect, 0);
 
       co_WinPosSetWindowPos(pWnd,
                             NULL,

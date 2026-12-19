@@ -46,7 +46,7 @@
 treeNode* TreeNodeMake(void *key)
 {
   treeNode *ret = (treeNode*) malloc(sizeof(treeNode));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
   if (!ret)
     abort();
 #endif

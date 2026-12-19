@@ -617,6 +617,40 @@ static VOID DxgkPresentQueueTestLimits(VOID)
     ok_eq_ulong(DxgkPresentLimitCoreGetReserved(&State), 0);
 }
 
+static VOID DxgkPresentQueueTestLimitPerSource(VOID)
+{
+    PDXGK_DEVICE_PRESENT_LIMIT Limit;
+    PDXGK_PRESENT_LIMIT_CORE First, Second;
+
+    Limit = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Limit), 'LPxD');
+    if (skip(Limit != NULL, "No memory for the limit\n"))
+        return;
+    DxgkDevicePresentLimitInitialize(Limit, 3);
+    ok_eq_hex(DxgkDevicePresentLimitSet(Limit, 1, 3, 16), STATUS_SUCCESS);
+    First = DxgkDevicePresentLimitForSource(Limit, 0);
+    Second = DxgkDevicePresentLimitForSource(Limit, 1);
+    ok_eq_ulong(DxgkPresentLimitCoreGetLimit(First), 1);
+    ok_eq_ulong(DxgkPresentLimitCoreGetLimit(Second), 1);
+    ok_bool_true(DxgkPresentLimitCoreTryReserve(First), "source 0 queues its frame");
+    ok_bool_true(DxgkPresentLimitCoreIsReached(First), "source 0 is at the limit");
+    ok_bool_false(DxgkPresentLimitCoreIsReached(Second), "source 1 is not at the limit");
+    ok_eq_long(KeReadStateEvent(&Second->AvailableEvent), 1);
+    ok_bool_true(DxgkPresentLimitCoreTryReserve(Second), "source 1 queues its frame while source 0 waits");
+    ok_bool_false(DxgkPresentLimitCoreTryReserve(First), "source 0 cannot queue a second frame");
+    ok_bool_false(DxgkPresentLimitCoreTryReserve(Second), "source 1 cannot queue a second frame");
+    if (DxgkPresentLimitCoreGetReserved(Second) != 0)
+        DxgkPresentLimitCoreRelease(Second);
+    ok_bool_true(DxgkPresentLimitCoreIsReached(First), "a frame shown on source 1 leaves source 0 at the limit");
+    ok_bool_false(DxgkPresentLimitCoreIsReached(Second), "a frame shown on source 1 frees source 1");
+    ok_eq_long(KeReadStateEvent(&First->AvailableEvent), 0);
+    ok_eq_long(KeReadStateEvent(&Second->AvailableEvent), 1);
+    if (DxgkPresentLimitCoreGetReserved(First) != 0)
+        DxgkPresentLimitCoreRelease(First);
+    ok_bool_true(DxgkDevicePresentLimitForSource(Limit, MAXULONG) == DxgkDevicePresentLimitForSource(Limit, DXGK_PRESENT_LIMIT_SOURCES - 1),
+                 "a source past the table shares the last entry");
+    ExFreePoolWithTag(Limit, 'LPxD');
+}
+
 static VOID
 DxgkPresentQueueTestCheckBltRects(
     _In_ ULONG SourceWidth,
@@ -764,6 +798,77 @@ TestDisplayOnlyDesktopMode(VOID)
 }
 
 static VOID
+TestPresentSource(VOID)
+{
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, FALSE, 0, TRUE, 1), 1UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, FALSE, 0, TRUE, 15), 15UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, FALSE, 3, TRUE, 1), 1UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, FALSE, 1, TRUE, 0), 0UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, FALSE, 1, FALSE, MAXULONG), 0UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(TRUE, TRUE, 2, TRUE, 1), 2UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(FALSE, FALSE, 1, TRUE, 1), 0UL);
+    ok_eq_ulong(DxgkPresentCoreResolveSource(FALSE, TRUE, 1, TRUE, 0), 1UL);
+}
+
+static VOID
+TestFlipSourceMode(VOID)
+{
+    ok_bool_true(DxgkPresentCoreFlipTakesSourceMode(TRUE, FALSE, FALSE, TRUE), "a primary is shown at the mode of its source");
+    ok_bool_true(DxgkPresentCoreFlipTakesSourceMode(TRUE, FALSE, TRUE, FALSE), "a compositor frame is shown at the mode of its output");
+    ok_bool_false(DxgkPresentCoreFlipTakesSourceMode(TRUE, FALSE, FALSE, FALSE), "the source may belong to another adapter");
+    ok_bool_false(DxgkPresentCoreFlipTakesSourceMode(TRUE, TRUE, FALSE, TRUE), "the desktop source keeps the committed size");
+    ok_bool_false(DxgkPresentCoreFlipTakesSourceMode(FALSE, FALSE, FALSE, TRUE), "a blt is not scanned out");
+}
+
+static VOID
+TestScanoutSize(VOID)
+{
+    static const RECT GivenSrc = { 10, 20, 650, 500 };
+    static const RECT GivenDst = { 0, 0, 1280, 960 };
+    RECT SrcRect;
+    RECT DstRect;
+    ULONG Width;
+    ULONG Height;
+
+    ok_eq_hex(DxgkPresentCoreScanoutSize(TRUE, FALSE, 3840, 2160, FALSE, 0, 0, &Width, &Height), STATUS_SUCCESS);
+    ok_eq_ulong(Width, 3840UL);
+    ok_eq_ulong(Height, 2160UL);
+
+    ok_eq_hex(DxgkPresentCoreScanoutSize(FALSE, FALSE, 3840, 2160, TRUE, 1920, 1080, &Width, &Height), STATUS_SUCCESS);
+    ok_eq_ulong(Width, 1920UL);
+    ok_eq_ulong(Height, 1080UL);
+    DxgkPresentCoreDefaultRect(FALSE, &GivenSrc, Width, Height, &SrcRect);
+    DxgkPresentCoreDefaultRect(FALSE, &GivenDst, Width, Height, &DstRect);
+    ok_eq_long(SrcRect.left, 0L);
+    ok_eq_long(SrcRect.top, 0L);
+    ok_eq_long(SrcRect.right, 1920L);
+    ok_eq_long(SrcRect.bottom, 1080L);
+    ok_bool_true(DxgkPresentCoreRectEqual(&SrcRect, &DstRect), "a flip without rectangles covers the mode of its source");
+    ok_bool_true(DxgkPresentCorePostCompositionRects(Width, Height, &SrcRect, &DstRect), "the post-composition takes the same mode");
+    ok_eq_long(DstRect.right, 1920L);
+    ok_eq_long(DstRect.bottom, 1080L);
+
+    DxgkPresentCoreDefaultRect(TRUE, &GivenSrc, Width, Height, &SrcRect);
+    DxgkPresentCoreDefaultRect(TRUE, &GivenDst, Width, Height, &DstRect);
+    ok_bool_true(DxgkPresentCoreRectEqual(&SrcRect, &GivenSrc), "a given source rectangle is kept");
+    ok_bool_true(DxgkPresentCoreRectEqual(&DstRect, &GivenDst), "a given destination rectangle is kept");
+
+    ok_eq_hex(DxgkPresentCoreScanoutSize(FALSE, TRUE, 3840, 2160, TRUE, 2560, 1440, &Width, &Height), STATUS_SUCCESS);
+    ok_eq_ulong(Width, 2560UL);
+    ok_eq_ulong(Height, 1440UL);
+
+    ok_eq_hex(DxgkPresentCoreScanoutSize(FALSE, FALSE, 3840, 2160, FALSE, 0, 0, &Width, &Height), STATUS_GRAPHICS_PRESENT_OCCLUDED);
+    ok_eq_ulong(Width, 0UL);
+    ok_eq_ulong(Height, 0UL);
+    ok_eq_hex(DxgkPresentCoreScanoutSize(FALSE, FALSE, 3840, 2160, TRUE, 1920, 0, &Width, &Height), STATUS_GRAPHICS_PRESENT_OCCLUDED);
+    ok_eq_ulong(Width, 0UL);
+    ok_eq_ulong(Height, 0UL);
+    ok_eq_hex(DxgkPresentCoreScanoutSize(FALSE, TRUE, 3840, 2160, FALSE, 0, 0, &Width, &Height), STATUS_GRAPHICS_VIDPN_SOURCE_IN_USE);
+    ok_eq_ulong(Width, 0UL);
+    ok_eq_ulong(Height, 0UL);
+}
+
+static VOID
 TestSourceFormatRank(VOID)
 {
     ok_eq_ulong(DXGK_VIDPN_CORE_FORMAT_A8R8G8B8, 21UL);
@@ -860,6 +965,15 @@ static VOID TestFaultEndsWithModeSet(VOID)
     ok_bool_true(DxgkFlipCoreFaultSuperseded(&Fault, 6), "until the next mode set");
 }
 
+static VOID
+TestFlipToOtherAdapter(VOID)
+{
+    ok_bool_true(DxgkPresentCoreFlipMayTargetOtherAdapter(TRUE, FALSE, TRUE), "a compositor output flip may belong to another adapter");
+    ok_bool_false(DxgkPresentCoreFlipMayTargetOtherAdapter(TRUE, TRUE, TRUE), "a flip to a destination allocation stays on this adapter");
+    ok_bool_false(DxgkPresentCoreFlipMayTargetOtherAdapter(TRUE, FALSE, FALSE), "a flip without a window stays on this adapter");
+    ok_bool_false(DxgkPresentCoreFlipMayTargetOtherAdapter(FALSE, FALSE, TRUE), "a blt takes the window path");
+}
+
 START_TEST(DxgkPresentQueue)
 {
     PVOID DeviceA = (PVOID)(ULONG_PTR)0x1000;
@@ -877,9 +991,13 @@ START_TEST(DxgkPresentQueue)
     TestVBlankWaitResult();
     TestCrossAdapterPresent();
     TestAdapterStartDeferral();
+    TestPresentSource();
+    TestFlipSourceMode();
+    TestScanoutSize();
     TestSeededPathCount();
     TestDisplayOnlyDesktopMode();
     TestSourceFormatRank();
+    TestFlipToOtherAdapter();
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 1200)
     DxgkPresentQueueTestRefreshTargets();
@@ -891,6 +1009,7 @@ START_TEST(DxgkPresentQueue)
     DxgkPresentQueueTestPostComposition();
     DxgkPresentQueueTestBltRects();
     DxgkPresentQueueTestLimits();
+    DxgkPresentQueueTestLimitPerSource();
 
     DxgkPresentQueueTestInitialize(&Queue);
     Entry = DxgkPresentQueueTestEntry(1, DeviceA, ContextX);

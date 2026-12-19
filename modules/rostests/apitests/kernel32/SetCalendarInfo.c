@@ -182,18 +182,15 @@ static void TestAnsi(void)
 static void TestOtherCalendar(void)
 {
     LCID English = MAKELCID(MAKELANGID(LANG_ENGLISH, SUBLANG_ENGLISH_US), SORT_DEFAULT);
-    WCHAR Buffer[20];
+    DWORD Japan = GetTwoDigitYearMax(English, CAL_JAPAN, CAL_NOUSEROVERRIDE);
     int Ret;
 
     SetLastError(0xdeadbeef);
     Ret = SetCalendarInfoW(English, CAL_JAPAN, CAL_ITWODIGITYEARMAX, L"98");
-    ok(Ret != 0, "SetCalendarInfoW(CAL_JAPAN) failed, error %lu\n", GetLastError());
-
-    memset(Buffer, 0x55, sizeof(Buffer));
-    Ret = GetCalendarInfoW(English, CAL_JAPAN, CAL_ITWODIGITYEARMAX, Buffer, ARRAY_SIZE(Buffer), NULL);
-    ok(Ret == 3, "GetCalendarInfoW returned %d\n", Ret);
-    ok(wcscmp(Buffer, L"98") == 0, "Got %S\n", Buffer);
-    ok(GetTwoDigitYearMax(LOCALE_USER_DEFAULT, CAL_GREGORIAN, 0) == 2046, "CAL_JAPAN override changed CAL_GREGORIAN\n");
+    ok(Ret == 0, "SetCalendarInfoW(CAL_JAPAN, 98) returned %d\n", Ret);
+    ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %lu\n", GetLastError());
+    ok(GetTwoDigitYearMax(English, CAL_JAPAN, 0) == Japan, "CAL_JAPAN does not give its database value %lu\n", Japan);
+    ok(GetTwoDigitYearMax(LOCALE_USER_DEFAULT, CAL_GREGORIAN, 0) == 2046, "CAL_JAPAN call changed CAL_GREGORIAN\n");
 }
 
 static void TestInvalid(void)
@@ -230,6 +227,62 @@ static void TestInvalid(void)
     ok(GetTwoDigitYearMax(LOCALE_USER_DEFAULT, CAL_GREGORIAN, 0) == 2046, "A failed call changed the override\n");
 }
 
+static void SetStoredValue(PCWSTR Name, PCWSTR Data)
+{
+    UNICODE_STRING ValueName;
+    NTSTATUS Status;
+    HANDLE Key;
+
+    Key = OpenTwoDigitYearMaxKey(KEY_SET_VALUE);
+    ok(Key != NULL, "Cannot open the TwoDigitYearMax key\n");
+    if (!Key)
+        return;
+    RtlInitUnicodeString(&ValueName, Name);
+    Status = NtSetValueKey(Key, &ValueName, 0, REG_SZ, (PVOID)Data, (ULONG)(wcslen(Data) + 1) * sizeof(WCHAR));
+    ok(NT_SUCCESS(Status), "Storing %S failed: 0x%lx\n", Data, Status);
+    NtClose(Key);
+}
+
+static void TestRange(DWORD Default)
+{
+    static const struct
+    {
+        PCWSTR Data;
+        DWORD Expected;
+    } Stored[] =
+    {
+        { L"99", 99 }, { L"100", 100 }, { L"9999", 9999 },
+        { L"0", 0 }, { L"98", 0 }, { L"10000", 0 }, { L"123456", 0 }, { L"4294967295", 0 }, { L"abc", 0 },
+    };
+    static const PCWSTR Refused[] = { L"0", L"98", L"10000", L"123456" };
+    ULONG i;
+    int Ret;
+
+    for (i = 0; i < ARRAY_SIZE(Stored); i++)
+    {
+        DWORD Expected = Stored[i].Expected ? Stored[i].Expected : Default;
+
+        SetStoredValue(L"1", Stored[i].Data);
+        ok(GetTwoDigitYearMax(LOCALE_USER_DEFAULT, CAL_GREGORIAN, 0) == Expected,
+           "Stored %S: expected %lu\n", Stored[i].Data, Expected);
+    }
+
+    for (i = 0; i < ARRAY_SIZE(Refused); i++)
+    {
+        SetStoredValue(L"1", L"2044");
+        SetLastError(0xdeadbeef);
+        Ret = SetCalendarInfoW(LOCALE_USER_DEFAULT, CAL_GREGORIAN, CAL_ITWODIGITYEARMAX, Refused[i]);
+        ok(Ret == 0, "SetCalendarInfoW(%S) returned %d\n", Refused[i], Ret);
+        ok(GetLastError() == ERROR_INVALID_PARAMETER, "SetCalendarInfoW(%S): got error %lu\n", Refused[i], GetLastError());
+        ok(GetTwoDigitYearMax(LOCALE_USER_DEFAULT, CAL_GREGORIAN, 0) == 2044, "SetCalendarInfoW(%S) changed the override\n", Refused[i]);
+    }
+
+    ok(SetCalendarInfoW(LOCALE_USER_DEFAULT, CAL_GREGORIAN, CAL_ITWODIGITYEARMAX, L"99") != 0, "SetCalendarInfoW(99) failed\n");
+    ok(GetTwoDigitYearMax(LOCALE_USER_DEFAULT, CAL_GREGORIAN, 0) == 99, "SetCalendarInfoW(99) not returned\n");
+    ok(SetCalendarInfoW(LOCALE_USER_DEFAULT, CAL_GREGORIAN, CAL_ITWODIGITYEARMAX, L"9999") != 0, "SetCalendarInfoW(9999) failed\n");
+    ok(GetTwoDigitYearMax(LOCALE_USER_DEFAULT, CAL_GREGORIAN, 0) == 9999, "SetCalendarInfoW(9999) not returned\n");
+}
+
 START_TEST(SetCalendarInfo)
 {
     SAVED_VALUE SavedGregorian, SavedJapan;
@@ -245,6 +298,7 @@ START_TEST(SetCalendarInfo)
     TestAnsi();
     TestOtherCalendar();
     TestInvalid();
+    TestRange(Default);
 
     RestoreValue(L"1", &SavedGregorian);
     RestoreValue(L"3", &SavedJapan);

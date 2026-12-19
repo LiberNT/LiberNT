@@ -278,6 +278,8 @@ static const struct
       VS(P), NULL, NULL, NULL, "float4 main() : SV_Target { return 1; }", D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH, FALSE, FALSE },
     { "patches of points, no pixel shader",
       VS(P), NULL, NULL, GSFROM("point I v[1]", P, "v[0].p.x", P), NULL, D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH, FALSE, FALSE },
+    { "patches of three, no pixel shader",
+      VS(P), NULL, NULL, "struct I { " P " }; [maxvertexcount(3)] void main(InputPatch<I, 3> v, inout TriangleStream<I> s) { s.Append(v[0]); }", NULL, D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH, FALSE, TRUE },
     { "hull shader alone",
       VS("float4 a : A;"), HS3("float4 a : A;", "v[i].a.x", H, ""), NULL, NULL, NULL, D3D12_PRIMITIVE_TOPOLOGY_TYPE_PATCH, FALSE, FALSE },
     { "geometry and front face",

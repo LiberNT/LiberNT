@@ -2,7 +2,9 @@ spec2def(windows.ui.dll windows.ui.spec)
 
 list(APPEND SOURCE
     accessibilitysettings.c
+    compositor.c
     corewindow.c
+    dragdropmanager.c
     inputpane.c
     main.c
     pendevice.c

@@ -64,7 +64,7 @@ AddPenLinesBounds(PDC dc, int count, POINT *points)
     DPRINT("APLB dc %p l %d t %d\n",dc,rect.left,rect.top);
     DPRINT("                 r %d b %d\n",rect.right,rect.bottom);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IntUpdateBoundsRect(dc, &bounds);
 #else
     {

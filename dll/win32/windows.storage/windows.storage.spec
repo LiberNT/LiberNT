@@ -402,3 +402,6 @@
 @ cdecl _ILIsValue(ptr)
 @ cdecl _ILSimpleGetTextW(ptr ptr long)
 @ stub _PredictReasonableImpact
+@ stdcall -private StorageCreateRandomAccessStreamOnFile(wstr long ptr ptr)
+@ stdcall -private StorageCreateRandomAccessStreamOverStream(ptr long ptr ptr)
+@ stdcall -private StorageCreateStreamOverRandomAccessStream(ptr ptr ptr)

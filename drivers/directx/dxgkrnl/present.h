@@ -295,6 +295,7 @@ typedef struct _DXGKRNL_PRESENT_ENTRY
 
 } DXGKRNL_PRESENT_ENTRY, *PDXGKRNL_PRESENT_ENTRY;
 
+NTSTATUS DxgkpGetSourceScanoutSize(_In_ PDXGKRNL_ADAPTER Adapter, _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId, _In_ ULONG64 CompositorGeneration, _Out_ PULONG Width, _Out_ PULONG Height);
 NTSTATUS DxgkPresentSetQueuedLimit(_In_ struct _DXGKRNL_DEVICE *Device, _In_ ULONG RequestedLimit);
 NTSTATUS DxgkPresentGetQueuedLimit(_In_ struct _DXGKRNL_DEVICE *Device, _Out_ PUINT QueuedPresentLimit);
 NTSTATUS DxgkPresentGetPendingFlipLimit(_In_ struct _DXGKRNL_DEVICE *Device, _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId, _Out_ PUINT QueuedPendingFlipLimit);
@@ -344,6 +345,24 @@ typedef struct _DXGKRNL_PRESENT_QUEUE
     /* Frames actually presented on this source (blt and flip), reported as
      * D3DKMT_QUERYSTATISTICS_VIDPNSOURCE.GlobalInformation.Frame. */
     volatile LONG                   PresentedFrameCount;
+
+    /* Each commit that hides the source starts a new epoch. FrameEpoch is the
+     * epoch whose frame last reached scanout. */
+    volatile LONG                   HiddenEpoch;
+    volatile LONG                   FrameEpoch;
+
+    /* First DMA flip of FlipEpoch that has not reached scanout yet, under
+     * ExecutionMutex. */
+    volatile LONG64                 FlipPresentId;
+    LONG                            FlipEpoch;
+
+    /* The flip that retirement programmed last, 0 once a v-sync showed it, and
+     * the last one a v-sync showed, under QueueLock. */
+    ULONG64                         ProgrammedPresentId;
+    LONG64                          ProgrammedAddress;
+    LONG64                          ProgrammedSequence;
+    BOOLEAN                         ProgrammedByPlane;
+    ULONG64                         ScannedPresentId;
 
     /*
      * VSync tracking.

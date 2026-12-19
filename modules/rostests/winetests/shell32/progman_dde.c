@@ -123,7 +123,7 @@ static UINT dde_execute(DWORD instance, HCONV hconv, const char *command_str)
     command = DdeCreateDataHandle(instance, (BYTE *)command_str, strlen(command_str)+1, 0, 0, 0, 0);
     ok(command != NULL, "DdeCreateDataHandle() failed: %u\n", DdeGetLastError(instance));
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     hdata = DdeClientTransaction((BYTE *)command, -1, hconv, 0, 0, XTYP_EXECUTE, 120000, &result);
 #else
     hdata = DdeClientTransaction((BYTE *)command, -1, hconv, 0, 0, XTYP_EXECUTE, 2000, &result);
@@ -156,7 +156,7 @@ static char *dde_request(DWORD instance, HCONV hconv, const char *request_str)
 static BOOL check_window_exists(const char *name)
 {
     char title[MAX_PATH];
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     char win11_title[MAX_PATH + 16];
     DWORD start;
 #else
@@ -172,12 +172,12 @@ static BOOL check_window_exists(const char *name)
     }
     else
         strcpy(title, name);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Windows 11 titles the folder window "<name> - File Explorer" */
     sprintf(win11_title, "%s - File Explorer", title);
 #endif
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     /* Look every millisecond, for as long as a slow host can take to open and close the window */
     start = GetTickCount();
     do
@@ -462,7 +462,7 @@ static void test_request_groups(DWORD instance, HCONV hconv)
 
     list = dde_request(instance, hconv, "Groups");
     ok(list != NULL, "request failed: %u\n", DdeGetLastError(instance));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!list) return;
 #endif
     strcpy(programs, ProgramsDir);

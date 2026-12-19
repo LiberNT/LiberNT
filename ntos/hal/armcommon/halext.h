@@ -27,6 +27,9 @@ extern const HAL_ARM64_MSI_DOORBELL *HalpArm64MsiDoorbell;
 
 extern const HAL_ARM64_PROCESSOR_IDLE *HalpArm64ProcessorIdle;
 
+BOOLEAN
+HalpArm64TimerPhase1MapRuntimeMmio(VOID);
+
 VOID
 HalpArm64ProbePlatforms(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock);

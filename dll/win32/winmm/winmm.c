@@ -471,6 +471,40 @@ UINT WINAPI midiOutClose(HMIDIOUT hMidiOut)
     return dwRet;
 }
 
+static BOOL MIDI_IsStream(HMIDIOUT device);
+
+/* Most drivers need nothing done to a buffer; they answer that they do not support this, and the mark is set here */
+static UINT MIDI_PrepareHeader(LPWINE_MLD wmld, UINT message, MIDIHDR *header, UINT size)
+{
+    UINT ret;
+
+    if (!header || size < offsetof(MIDIHDR, dwOffset))
+        return MMSYSERR_INVALPARAM;
+    if ((ret = MMDRV_Message(wmld, message, (DWORD_PTR)header, size)) != MMSYSERR_NOTSUPPORTED)
+        return ret;
+    if (!header->lpData)
+        return MMSYSERR_INVALPARAM;
+    if (!(header->dwFlags & MHDR_PREPARED))
+        header->dwFlags = (header->dwFlags | MHDR_PREPARED) & ~(MHDR_DONE | MHDR_INQUEUE);
+    return MMSYSERR_NOERROR;
+}
+
+static UINT MIDI_UnprepareHeader(LPWINE_MLD wmld, UINT message, MIDIHDR *header, UINT size)
+{
+    UINT ret;
+
+    if (!header || size < offsetof(MIDIHDR, dwOffset))
+        return MMSYSERR_INVALPARAM;
+    if ((ret = MMDRV_Message(wmld, message, (DWORD_PTR)header, size)) != MMSYSERR_NOTSUPPORTED)
+        return ret;
+    if (!(header->dwFlags & MHDR_PREPARED))
+        return MMSYSERR_NOERROR;
+    if (header->dwFlags & MHDR_INQUEUE)
+        return MIDIERR_STILLPLAYING;
+    header->dwFlags &= ~MHDR_PREPARED;
+    return MMSYSERR_NOERROR;
+}
+
 /**************************************************************************
  * 				midiOutPrepareHeader	[WINMM.@]
  */
@@ -483,9 +517,12 @@ UINT WINAPI midiOutPrepareHeader(HMIDIOUT hMidiOut,
 
     if ((wmld = MMDRV_Get(hMidiOut, MMDRV_MIDIOUT, FALSE)) == NULL)
 	return MMSYSERR_INVALHANDLE;
-    /* FIXME: detect MIDIStream handles and enforce 64KB buffer limit on those */
 
-    return MMDRV_Message(wmld, MODM_PREPARE, (DWORD_PTR)lpMidiOutHdr, uSize);
+    /* The buffers of streams are limited to 64 KB */
+    if (lpMidiOutHdr && uSize >= offsetof(MIDIHDR, dwOffset) && lpMidiOutHdr->dwBufferLength > 0x10000 && MIDI_IsStream(hMidiOut))
+        return MMSYSERR_INVALPARAM;
+
+    return MIDI_PrepareHeader(wmld, MODM_PREPARE, lpMidiOutHdr, uSize);
 }
 
 /**************************************************************************
@@ -501,7 +538,7 @@ UINT WINAPI midiOutUnprepareHeader(HMIDIOUT hMidiOut,
     if ((wmld = MMDRV_Get(hMidiOut, MMDRV_MIDIOUT, FALSE)) == NULL)
 	return MMSYSERR_INVALHANDLE;
 
-    return MMDRV_Message(wmld, MODM_UNPREPARE, (DWORD_PTR)lpMidiOutHdr, uSize);
+    return MIDI_UnprepareHeader(wmld, MODM_UNPREPARE, lpMidiOutHdr, uSize);
 }
 
 /**************************************************************************
@@ -561,6 +598,7 @@ UINT WINAPI midiOutGetVolume(HMIDIOUT hMidiOut, DWORD* lpdwVolume)
 
     if ((wmld = MMDRV_Get(hMidiOut, MMDRV_MIDIOUT, TRUE)) == NULL)
 	return MMSYSERR_INVALHANDLE;
+    if (!lpdwVolume) return MMSYSERR_INVALPARAM;
 
     return MMDRV_Message(wmld, MODM_GETVOLUME, (DWORD_PTR)lpdwVolume, 0L);
 }
@@ -772,7 +810,7 @@ UINT WINAPI midiInPrepareHeader(HMIDIIN hMidiIn,
     if ((wmld = MMDRV_Get(hMidiIn, MMDRV_MIDIIN, FALSE)) == NULL)
 	return MMSYSERR_INVALHANDLE;
 
-    return MMDRV_Message(wmld, MIDM_PREPARE, (DWORD_PTR)lpMidiInHdr, uSize);
+    return MIDI_PrepareHeader(wmld, MIDM_PREPARE, lpMidiInHdr, uSize);
 }
 
 /**************************************************************************
@@ -788,7 +826,7 @@ UINT WINAPI midiInUnprepareHeader(HMIDIIN hMidiIn,
     if ((wmld = MMDRV_Get(hMidiIn, MMDRV_MIDIIN, FALSE)) == NULL)
 	return MMSYSERR_INVALHANDLE;
 
-    return MMDRV_Message(wmld, MIDM_UNPREPARE, (DWORD_PTR)lpMidiInHdr, uSize);
+    return MIDI_UnprepareHeader(wmld, MIDM_UNPREPARE, lpMidiInHdr, uSize);
 }
 
 /**************************************************************************
@@ -992,12 +1030,20 @@ static	BOOL	MMSYSTEM_GetMidiStream(HMIDISTRM hMidiStrm, WINE_MIDIStream** lpMidi
 	return FALSE;
     }
 
+    *lpMidiStrm = NULL;
     EnterCriticalSection(&WINMM_cs);
     if ((entry = wine_rb_get(&wine_midi_streams, &lpwm->mod.rgIds[0].dwStreamID)))
         *lpMidiStrm = WINE_RB_ENTRY_VALUE(entry, struct WINE_MIDIStream, entry);
     LeaveCriticalSection(&WINMM_cs);
 
     return *lpMidiStrm != NULL;
+}
+
+static BOOL MIDI_IsStream(HMIDIOUT device)
+{
+    WINE_MIDIStream *stream;
+
+    return MMSYSTEM_GetMidiStream((HMIDISTRM)device, &stream, NULL);
 }
 
 /**************************************************************************
@@ -1575,6 +1621,27 @@ MMRESULT WINAPI midiStreamPosition(HMIDISTRM hMidiStrm, LPMMTIME lpMMT, UINT cbm
 	case TIME_TICKS:
 	    lpMMT->u.ticks = midistream_get_current_pulse(lpMidiStrm);
 	    TRACE("=> %ld ticks\n", lpMMT->u.ticks);
+	    break;
+	case TIME_SMPTE:
+	    /* A time division of this kind has the negative number of frames in a second in its high byte */
+	    if (lpMidiStrm->dwTimeDiv & 0x8000) {
+		BYTE fps = 256 - HIBYTE(lpMidiStrm->dwTimeDiv);
+		ULONGLONG ms = midistream_get_playing_position(lpMidiStrm);
+		ULONGLONG frames = fps == 29 ? ms * 30 / 1001 : ms * fps / 1000;
+		DWORD sec, nominal = fps == 29 ? 30 : fps;
+
+		/* TODO: drop-frame numbers for 29 frames in a second */
+		sec = (DWORD)(frames / nominal);
+		lpMMT->u.smpte.hour = (BYTE)(sec / 3600 % 24);
+		lpMMT->u.smpte.min = (BYTE)(sec / 60 % 60);
+		lpMMT->u.smpte.sec = (BYTE)(sec % 60);
+		lpMMT->u.smpte.frame = (BYTE)(frames % nominal);
+		lpMMT->u.smpte.fps = fps;
+		lpMMT->u.smpte.dummy = 0;
+		break;
+	    }
+	    lpMMT->wType = TIME_MS;
+	    lpMMT->u.ms = midistream_get_playing_position(lpMidiStrm);
 	    break;
 	default:
 	    FIXME("Unsupported time type %x\n", lpMMT->wType);

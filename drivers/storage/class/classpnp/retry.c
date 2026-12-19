@@ -458,7 +458,7 @@ BOOLEAN RetryTransferPacket(PTRANSFER_PACKET Pkt)
     PCLASS_PRIVATE_FDO_DATA fdoData = fdoExtension->PrivateFdoData;
     PCDB pCdb = SrbGetCdb(Pkt->Srb);
 
-#if !defined(__REACTOS__) && NTDDI_VERSION >= NTDDI_WINBLUE
+#if !defined(__LIBERNT__) && NTDDI_VERSION >= NTDDI_WINBLUE
     if(ClasspIsThinProvisioningError((PSCSI_REQUEST_BLOCK)Pkt->Srb) &&
         (pCdb != NULL) && IS_SCSIOP_READWRITE(pCdb->CDB10.OperationCode)) {
 

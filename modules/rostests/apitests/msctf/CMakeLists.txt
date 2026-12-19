@@ -12,6 +12,7 @@ list(APPEND SOURCE
     langbarmgr.cpp
     layouttip.cpp
     mtaproxy.cpp
+    notify.cpp
     owner.cpp
     profilemgr.cpp
     profiles.cpp

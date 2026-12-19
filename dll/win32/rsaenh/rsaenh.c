@@ -2290,7 +2290,7 @@ BOOL WINAPI RSAENH_CPCreateHash(HCRYPTPROV hProv, ALG_ID Algid, HCRYPTKEY hKey, 
     TRACE("(hProv=%08Ix, Algid=%08x, hKey=%08Ix, dwFlags=%08lx, phHash=%p)\n", hProv, Algid, hKey,
           dwFlags, phHash);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (GET_ALG_CLASS(Algid) != ALG_CLASS_HASH && Algid != CALG_SCHANNEL_MASTER_HASH)
     {
         SetLastError(ERROR_NOT_SUPPORTED);
@@ -3274,7 +3274,7 @@ static BOOL import_public_key(HCRYPTPROV hProv, const BYTE *pbData, DWORD dwData
      * available, so only signature verification is possible.
      */
     algID = pBlobHeader->aiKeyAlg;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         const PROV_ENUMALGS_EX *info = get_algid_info(hProv, algID);
 
@@ -3619,7 +3619,7 @@ BOOL WINAPI RSAENH_CPGenKey(HCRYPTPROV hProv, ALG_ID Algid, DWORD dwFlags, HCRYP
                 setup_key(pCryptKey);
                 release_and_install_key(hProv, *phKey,
                                         &pKeyContainer->hSignatureKeyPair,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                                         !(pKeyContainer->dwFlags & CRYPT_VERIFYCONTEXT));
 #else
                                         FALSE);
@@ -3635,7 +3635,7 @@ BOOL WINAPI RSAENH_CPGenKey(HCRYPTPROV hProv, ALG_ID Algid, DWORD dwFlags, HCRYP
                 setup_key(pCryptKey);
                 release_and_install_key(hProv, *phKey,
                                         &pKeyContainer->hKeyExchangeKeyPair,
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                                         !(pKeyContainer->dwFlags & CRYPT_VERIFYCONTEXT));
 #else
                                         FALSE);

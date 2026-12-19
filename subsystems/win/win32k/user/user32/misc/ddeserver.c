@@ -569,7 +569,7 @@ static	WDML_QUEUE_STATE WDML_ServerHandleRequest(WDML_CONV* pConv, WDML_XACT* pX
 	break;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!fAck)
 #endif
     WDML_PostAck(pConv, WDML_SERVER_SIDE, 0, FALSE, fAck, pXAct->atom, pXAct->lParam, WM_DDE_REQUEST);
@@ -794,7 +794,7 @@ static HDDEDATA map_W_to_A( DWORD instance, void *ptr, DWORD size )
     return ret;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HDDEDATA map_W_through_A( DWORD instance, void *ptr, DWORD size )
 {
     HDDEDATA ret;
@@ -836,7 +836,7 @@ static	WDML_QUEUE_STATE WDML_ServerHandleExecute(WDML_CONV* pConv, WDML_XACT* pX
 
 	if (ptr)
 	{
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (pConv->instance->unicode && !IsWindowUnicode( pConv->hwndClient ))
                 hDdeData = map_W_through_A( pConv->instance->instanceID, ptr, size );
             else

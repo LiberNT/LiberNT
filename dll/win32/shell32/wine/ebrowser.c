@@ -32,7 +32,7 @@
 
 #include "shell32_main.h"
 #include "pidl.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include <olectl.h>
 #include <perhist.h>
 #include <urlhist.h>
@@ -46,7 +46,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(shell);
 #define NP_MIN_WIDTH 60
 #define NP_DEFAULT_WIDTH 150
 #define SV_MIN_WIDTH 150
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define EBM_NAVIGATEPARENT (WM_USER + 0x200)
 #endif
 
@@ -104,7 +104,7 @@ typedef struct _ExplorerBrowserImpl {
     ICommDlgBrowser2 *pcdb2_site;
     ICommDlgBrowser3 *pcdb3_site;
     IExplorerPaneVisibility *pepv_site;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     IFolderViewHost IFolderViewHost_iface;
     IServiceProvider IServiceProvider_iface;
     IOleInPlaceUIWindow IOleInPlaceUIWindow_iface;
@@ -241,7 +241,7 @@ static void travellog_add_entry(ExplorerBrowserImpl *This, LPITEMIDLIST pidl)
 
     /* Create and add the new entry */
     new = malloc(sizeof(*new));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!new)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -357,7 +357,7 @@ static void update_layout(ExplorerBrowserImpl *This)
 static void size_panes(ExplorerBrowserImpl *This)
 {
     int splitter_width = MulDiv(SPLITTER_WIDTH, This->dpix, USER_DEFAULT_SCREEN_DPI);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->navpane.hwnd_splitter)
 #endif
     MoveWindow(This->navpane.hwnd_splitter,
@@ -365,7 +365,7 @@ static void size_panes(ExplorerBrowserImpl *This)
                splitter_width, This->navpane.rc.bottom - This->navpane.rc.top,
                TRUE);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (This->hwnd_sv)
 #endif
     MoveWindow(This->hwnd_sv,
@@ -381,7 +381,7 @@ static HRESULT create_new_shellview(ExplorerBrowserImpl *This, IShellItem *psi)
     IShellView *psv;
     HWND hwnd_new;
     HRESULT hr;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     LPITEMIDLIST view_pidl = NULL;
 #endif
 
@@ -393,7 +393,7 @@ static HRESULT create_new_shellview(ExplorerBrowserImpl *This, IShellItem *psi)
         hr = IShellFolder_CreateViewObject(psf, This->hwnd_main, &IID_IShellView, (void**)&psv);
         if(SUCCEEDED(hr))
         {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if(This->punk_filter)
             {
                 IFolderFilterSite *pffs;
@@ -404,7 +404,7 @@ static HRESULT create_new_shellview(ExplorerBrowserImpl *This, IShellItem *psi)
                 }
             }
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if(This->hwnd_sv)
             {
                 if(!(This->eb_options & EBO_NOPERSISTVIEWSTATE))
@@ -424,7 +424,7 @@ static HRESULT create_new_shellview(ExplorerBrowserImpl *This, IShellItem *psi)
 #endif
 
             This->fs.fFlags |= FWF_USESEARCHFOLDER | FWF_FULLROWSELECT | FWF_NOCLIENTEDGE;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             {
                 IShellView3 *psv3;
                 if (This->fs_explicit &&
@@ -444,7 +444,7 @@ static HRESULT create_new_shellview(ExplorerBrowserImpl *This, IShellItem *psi)
 #else
             hr = IShellView_CreateViewWindow(psv, This->psv, &This->fs, psb, &This->sv_rc, &hwnd_new);
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             This->view_pidl = NULL;
             ILFree(view_pidl);
 #endif
@@ -455,7 +455,7 @@ static HRESULT create_new_shellview(ExplorerBrowserImpl *This, IShellItem *psi)
 
                 This->psv = psv;
                 This->hwnd_sv = hwnd_new;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                 if(This->pcdb3_site)
                     ICommDlgBrowser3_OnPreviewCreated(This->pcdb3_site, psv);
 #endif
@@ -541,7 +541,7 @@ static void update_panestate(ExplorerBrowserImpl *This)
     if(!This->pepv_site) return;
 
     IExplorerPaneVisibility_GetPaneState(This->pepv_site, (REFEXPLORERPANE) &EP_NavPane, &eps);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         static const GUID *panes[] =
         {
@@ -851,7 +851,7 @@ static LRESULT CALLBACK main_wndproc(HWND hWnd, UINT uMessage, WPARAM wParam, LP
     case WM_CREATE:           return main_on_wm_create(hWnd, (CREATESTRUCTW*)lParam);
     case WM_SIZE:             return main_on_wm_size(This);
     case CWM_GETISHELLBROWSER: return main_on_cwm_getishellbrowser(This);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     case EBM_NAVIGATEPARENT:
         if (This && This->current_pidl && !_ILIsDesktop(This->current_pidl))
             IExplorerBrowser_BrowseToIDList(&This->IExplorerBrowser_iface, NULL, SBSP_PARENT);
@@ -907,7 +907,7 @@ static HRESULT WINAPI IExplorerBrowser_fnQueryInterface(IExplorerBrowser *iface,
     {
         *ppvObject = &This->IInputObject_iface;
     }
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     else if(IsEqualIID(riid, &IID_IFolderViewHost))
     {
         *ppvObject = &This->IFolderViewHost_iface;
@@ -981,7 +981,7 @@ static ULONG WINAPI IExplorerBrowser_fnRelease(IExplorerBrowser *iface)
             IExplorerBrowser_Destroy(iface);
 
         IObjectWithSite_SetSite(&This->IObjectWithSite_iface, NULL);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(This->punk_filter)
             IUnknown_Release(This->punk_filter);
 #endif
@@ -1031,7 +1031,7 @@ static HRESULT WINAPI IExplorerBrowser_fnInitialize(IExplorerBrowser *iface,
 
     This->navpane.width = MulDiv(NP_DEFAULT_WIDTH, This->dpix, USER_DEFAULT_SCREEN_DPI);
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | WS_CLIPCHILDREN;
 #else
     style = WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS;
@@ -1062,7 +1062,7 @@ static HRESULT WINAPI IExplorerBrowser_fnDestroy(IExplorerBrowser *iface)
 
     if(This->psv)
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         if(This->hwnd_sv && !(This->eb_options & EBO_NOPERSISTVIEWSTATE))
             IShellView_SaveViewState(This->psv);
 #endif
@@ -1148,7 +1148,7 @@ static HRESULT WINAPI IExplorerBrowser_fnSetFolderSettings(IExplorerBrowser *ifa
     if (pfs->ViewMode)
         browser->fs.ViewMode = pfs->ViewMode;
     browser->fs.fFlags = pfs->fFlags;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     browser->fs_explicit = TRUE;
 #endif
 
@@ -1176,7 +1176,7 @@ static HRESULT WINAPI IExplorerBrowser_fnAdvise(IExplorerBrowser *iface,
     TRACE("%p (%p, %p)\n", This, psbe, pdwCookie);
 
     client = malloc(sizeof(*client));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!client)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -1511,7 +1511,7 @@ static HRESULT WINAPI IShellBrowser_fnContextSensitiveHelp(IShellBrowser *iface,
                                                            BOOL fEnterMode)
 {
     ExplorerBrowserImpl *This = impl_from_IShellBrowser(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p (%d)\n", This, fEnterMode);
 
     return S_OK;
@@ -1559,7 +1559,7 @@ static HRESULT WINAPI IShellBrowser_fnSetStatusTextSB(IShellBrowser *iface,
                                                       LPCOLESTR pszStatusText)
 {
     ExplorerBrowserImpl *This = impl_from_IShellBrowser(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p (%s)\n", This, debugstr_w(pszStatusText));
 
     return S_OK;
@@ -1574,7 +1574,7 @@ static HRESULT WINAPI IShellBrowser_fnEnableModelessSB(IShellBrowser *iface,
                                                        BOOL fEnable)
 {
     ExplorerBrowserImpl *This = impl_from_IShellBrowser(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p (%d)\n", This, fEnable);
 
     return S_OK;
@@ -1589,7 +1589,7 @@ static HRESULT WINAPI IShellBrowser_fnTranslateAcceleratorSB(IShellBrowser *ifac
                                                              MSG *pmsg, WORD wID)
 {
     ExplorerBrowserImpl *This = impl_from_IShellBrowser(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p (%p, 0x%x)\n", This, pmsg, wID);
 
     return S_FALSE;
@@ -1614,7 +1614,7 @@ static HRESULT WINAPI IShellBrowser_fnGetViewStateStream(IShellBrowser *iface,
                                                          IStream **ppStrm)
 {
     ExplorerBrowserImpl *This = impl_from_IShellBrowser(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p (0x%lx, %p)\n", This, grfMode, ppStrm);
 #else
     FIXME("stub, %p (0x%lx, %p)\n", This, grfMode, ppStrm);
@@ -1639,7 +1639,7 @@ static HRESULT WINAPI IShellBrowser_fnSendControlMsg(IShellBrowser *iface,
                                                      LRESULT *pret)
 {
     ExplorerBrowserImpl *This = impl_from_IShellBrowser(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p (%d, %d, %Ix, %Ix, %p)\n", This, id, uMsg, wParam, lParam, pret);
     if (pret) *pret = 0;
 
@@ -1670,7 +1670,7 @@ static HRESULT WINAPI IShellBrowser_fnOnViewWindowActive(IShellBrowser *iface,
                                                          IShellView *pshv)
 {
     ExplorerBrowserImpl *This = impl_from_IShellBrowser(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p (%p)\n", This, pshv);
 
     return S_OK;
@@ -1686,7 +1686,7 @@ static HRESULT WINAPI IShellBrowser_fnSetToolbarItems(IShellBrowser *iface,
                                                       UINT nButtons, UINT uFlags)
 {
     ExplorerBrowserImpl *This = impl_from_IShellBrowser(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p (%p, %d, 0x%x)\n", This, lpButtons, nButtons, uFlags);
 
     return S_OK;
@@ -2263,7 +2263,7 @@ static ULONG WINAPI IInputObject_fnRelease(IInputObject *iface)
 static HRESULT WINAPI IInputObject_fnUIActivateIO(IInputObject *iface, BOOL fActivate, MSG *pMsg)
 {
     ExplorerBrowserImpl *This = impl_from_IInputObject(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     TRACE("%p (%d, %p)\n", This, fActivate, pMsg);
     if (This->psv)
         IShellView_UIActivate(This->psv, fActivate ? SVUIA_ACTIVATE_FOCUS : SVUIA_DEACTIVATE);
@@ -2277,7 +2277,7 @@ static HRESULT WINAPI IInputObject_fnUIActivateIO(IInputObject *iface, BOOL fAct
 static HRESULT WINAPI IInputObject_fnHasFocusIO(IInputObject *iface)
 {
     ExplorerBrowserImpl *This = impl_from_IInputObject(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HWND hwnd_view = NULL, hwnd_focus;
 
     TRACE("%p\n", This);
@@ -2294,7 +2294,7 @@ static HRESULT WINAPI IInputObject_fnHasFocusIO(IInputObject *iface)
 static HRESULT WINAPI IInputObject_fnTranslateAcceleratorIO(IInputObject *iface, MSG *pMsg)
 {
     ExplorerBrowserImpl *This = impl_from_IInputObject(iface);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     HWND hwnd_focus;
 
     TRACE("%p (%p)\n", This, pMsg);
@@ -2351,7 +2351,7 @@ static IInputObjectVtbl vt_IInputObject = {
     IInputObject_fnTranslateAcceleratorIO
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static inline ExplorerBrowserImpl *impl_from_IFolderViewHost(IFolderViewHost *iface)
 {
     return CONTAINING_RECORD(iface, ExplorerBrowserImpl, IFolderViewHost_iface);
@@ -3077,7 +3077,7 @@ HRESULT WINAPI ExplorerBrowser_Constructor(IUnknown *pUnkOuter, REFIID riid, voi
         return CLASS_E_NOAGGREGATION;
 
     eb = calloc(1, sizeof(*eb));
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!eb)
         RaiseException(STATUS_NO_MEMORY, EXCEPTION_NONCONTINUABLE, 0, NULL);
 #endif
@@ -3088,7 +3088,7 @@ HRESULT WINAPI ExplorerBrowser_Constructor(IUnknown *pUnkOuter, REFIID riid, voi
     eb->IObjectWithSite_iface.lpVtbl  = &vt_IObjectWithSite;
     eb->INameSpaceTreeControlEvents_iface.lpVtbl = &vt_INameSpaceTreeControlEvents;
     eb->IInputObject_iface.lpVtbl     = &vt_IInputObject;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     eb->IFolderViewHost_iface.lpVtbl = &vt_IFolderViewHost;
     eb->IServiceProvider_iface.lpVtbl = &vt_IServiceProvider;
     eb->IOleInPlaceUIWindow_iface.lpVtbl = &vt_IOleInPlaceUIWindow;
