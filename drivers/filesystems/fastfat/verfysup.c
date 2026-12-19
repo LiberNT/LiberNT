@@ -652,7 +652,9 @@ Return Value:
                 }
 
                 FatInterlockedClearFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
-                if (!NT_SUCCESS(FatFlushDevice( NULL, Vcb->TargetDeviceObject ))) {
+                if (!NT_SUCCESS(FatFlushDevice( NULL, Vcb->TargetDeviceObject )) ||
+                    FatData.ShutdownStarted ||
+                    FlagOn(Vcb->VcbState, VCB_STATE_FLAG_SHUTDOWN)) {
                     FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
                     _SEH2_LEAVE;
                 }
@@ -695,6 +697,9 @@ Return Value:
                 FatRetryCleanVolume( Vcb );
             }
             } _SEH2_FINALLY {
+                if (_SEH2_AbnormalTermination()) {
+                    FatInterlockedSetFlag( Vcb->VcbState, VCB_STATE_FLAG_VOLUME_DIRTY );
+                }
                 FatReleaseVcb( &IrpContext, Vcb );
             } _SEH2_END;
         }

@@ -90,7 +90,20 @@ static void assert_worker_balanced(int frees)
 }
 int main(void)
 {
-    reset();
+    static volatile NTSTATUS caught;
+
+    reset_orderly();
+    flush_exception = MediaError;
+    _SEH2_TRY {
+        query();
+    } _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        caught = _SEH2_GetExceptionCode();
+    } _SEH2_END;
+    assert(caught == MediaError);
+    assert(!global_locks && !vcb_locks && !locked && releases == 1 && !vpb_refs);
+    assert(!purges && !dismounts && !lower_calls);
+
+    reset_orderly();
     lock_status = Busy;
     locked = 1;
     assert(query() == Busy && locked && !releases && !software_calls);
@@ -143,9 +156,7 @@ int main(void)
     flush_exception = STATUS_ACCESS_VIOLATION;
     assert(run_worker_catching() == STATUS_ACCESS_VIOLATION);
     assert(device_calls == 1 && !worker_retries && !marks && !ejects);
-    /* STATUS_ACCESS_VIOLATION is outside the expected-status filter, so the
-     * writeback recovery handler is not entered; pin the resulting unwind state. */
-    assert(!(volume.VcbState & VCB_STATE_FLAG_VOLUME_DIRTY));
+    assert(volume.VcbState & VCB_STATE_FLAG_VOLUME_DIRTY);
     assert_worker_balanced(1);
     return 0;
 }

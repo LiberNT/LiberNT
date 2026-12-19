@@ -363,7 +363,7 @@ Return Value:
     NTSTATUS Status = STATUS_SUCCESS;
     KEVENT Event;
     BOOLEAN VcbDeleted = FALSE;
-    BOOLEAN GlobalHeld = TRUE;
+    BOOLEAN _SEH2_VOLATILE GlobalHeld = TRUE;
     BOOLEAN _SEH2_VOLATILE QueryLocked = FALSE;
 
     PAGED_CODE();

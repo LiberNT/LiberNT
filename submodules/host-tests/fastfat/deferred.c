@@ -137,8 +137,8 @@ int main(void)
     reset_deferred();
     shutdown_during_flush = 1;
     assert(run_worker_catching() == 0);
-    assert(device_calls == 1 && marks == 1 && ejects == 1);
-    assert(!(volume.VcbState & VCB_STATE_FLAG_VOLUME_DIRTY));
+    assert(device_calls == 1 && !marks && !ejects);
+    assert(volume.VcbState & VCB_STATE_FLAG_VOLUME_DIRTY);
     assert(!retries);
     assert_balanced();
 
