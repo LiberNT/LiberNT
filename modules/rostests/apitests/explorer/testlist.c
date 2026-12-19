@@ -52,6 +52,7 @@ extern void func_DockRunningDots(void);
 extern void func_TaskPreview(void);
 extern void func_TaskIconScale(void);
 extern void func_TaskIconWait(void);
+extern void func_TaskbarGlomLevel(void);
 extern void func_TaskbarGrouping(void);
 extern void func_TaskbarPlaces(void);
 extern void func_SecondaryTaskbarFollows(void);
@@ -115,6 +116,7 @@ const struct test winetest_testlist[] =
     { "TaskPreview", func_TaskPreview },
     { "TaskIconScale", func_TaskIconScale },
     { "TaskIconWait", func_TaskIconWait },
+    { "TaskbarGlomLevel", func_TaskbarGlomLevel },
     { "TaskbarGrouping", func_TaskbarGrouping },
     { "TaskbarPlaces", func_TaskbarPlaces },
     { "SecondaryTaskbarFollows", func_SecondaryTaskbarFollows },

@@ -229,11 +229,13 @@ static void TestFinishTaskbarUpdates(void)
 static void SetGrouping(HWND tray, HWND toolbar, INT initial, INT titleLength, HKEY key, DWORD grouping)
 {
     DWORD_PTR result;
+    DWORD level;
     LSTATUS status;
     LRESULT sent;
     INT length;
 
-    status = RegSetValueExW(key, L"TaskbarGlomming", 0, REG_DWORD, (const BYTE *)&grouping, sizeof(grouping));
+    level = grouping ? 0 : 2;
+    status = RegSetValueExW(key, L"TaskbarGlomLevel", 0, REG_DWORD, (const BYTE *)&level, sizeof(level));
     ok(status == ERROR_SUCCESS, "setting grouping to %lu failed: %ld\n", grouping, status);
     if (status != ERROR_SUCCESS)
         return;
@@ -268,7 +270,7 @@ static void TestLiveGrouping(HWND tray, HWND toolbar, INT initial, INT titleLeng
     } values[] =
     {
         { 0, L"EnableAutotray" }, { 1, L"PreferDateOverWeekday" }, { 1, L"ShowSeconds" },
-        { 1, L"TaskbarGlomming" }, { 1, L"TaskbarSmallIcons" }, { 1, L"TaskbarSd" }, { 2, L"Settings" }
+        { 1, L"TaskbarGlomLevel" }, { 1, L"TaskbarSmallIcons" }, { 1, L"TaskbarSd" }, { 2, L"Settings" }
     };
     HKEY keys[ARRAYSIZE(subkeys)] = { NULL };
     DWORD dispositions[ARRAYSIZE(subkeys)] = { 0 };
@@ -346,7 +348,7 @@ START_TEST(TaskbarGrouping)
     HWND tray = FindWindowW(L"Shell_TrayWnd", NULL), toolbar = NULL, first, second = NULL;
     HINSTANCE instance = GetModuleHandleW(NULL);
     WNDCLASSW klass = {0};
-    DWORD grouping = 0, size = sizeof(grouping);
+    DWORD grouping, level = 0, size = sizeof(level);
     INT initial, count, expected;
     LSTATUS status;
     char **argv;
@@ -367,15 +369,14 @@ START_TEST(TaskbarGrouping)
         return;
     }
 
-    status = RegGetValueW(HKEY_CURRENT_USER, key, L"TaskbarGlomming", RRF_RT_REG_DWORD, NULL, &grouping, &size);
+    status = RegGetValueW(HKEY_CURRENT_USER, key, L"TaskbarGlomLevel", RRF_RT_REG_DWORD, NULL, &level, &size);
     if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
     {
         skip("could not read the taskbar grouping setting: %ld\n", status);
         return;
     }
 
-    if (status == ERROR_FILE_NOT_FOUND)
-        grouping = 0;
+    grouping = status == ERROR_FILE_NOT_FOUND || level == 0 || level > 2;
     initial = ButtonCount(toolbar);
     ok(initial >= 0, "could not read the taskbar button count\n");
     if (initial < 0)
