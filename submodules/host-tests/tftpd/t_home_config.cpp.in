@@ -19,7 +19,7 @@ typedef void *LPVOID;
 struct sockaddr_in { int dummy; };
 typedef struct { unsigned short wVersion; } WSADATA;
 #define _MAX_PATH 260
-#define __REACTOS__ 1
+#define __LIBERNT__ 1
 #include "base/services/tftpd/tftpd.h"
 
 static int StringCbPrintfA(char *dest, size_t size, const char *format, ...)
