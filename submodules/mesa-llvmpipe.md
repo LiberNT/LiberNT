@@ -1,7 +1,13 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 Ahmed ARIF -->
 
-# Modern Mesa in the ReactOS build
+# BasicRender software graphics in LiberNT
+
+[EARZU CHAN](https://github.com/EarzuChan) led the
+[BasicDisplay and BasicRender split and the move to a Direct3D-only DWM](https://github.com/LiberNT/LiberNT/pull/2043).
+BasicDisplay handles scanout. BasicRender exposes the software drivers.
+Sharing `mesa_swcore.dll` across the four graphics APIs does not merge
+the two adapters or change which one an application selects.
 
 Fetch the vendored `submodules/mesa` source with `scripts/feeds update mesa`,
 using the entry in `feeds.conf` or `feeds.conf.default`. Its upstream base is
