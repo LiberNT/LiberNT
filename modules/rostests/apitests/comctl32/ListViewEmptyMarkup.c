@@ -45,8 +45,9 @@ typedef struct _INK
 
 static
 INK
-PrintedInk(
-    _In_ HWND List)
+ListInk(
+    _In_ HWND List,
+    _In_ BOOL Print)
 {
     HWND Header = (HWND)SendMessageW(List, LVM_GETHEADER, 0, 0);
     HDC Screen = GetDC(NULL), Memory = CreateCompatibleDC(Screen);
@@ -58,7 +59,17 @@ PrintedInk(
     if (Header)
         GetClientRect(Header, &Top);
     FillRect(Memory, &Fill, GetStockObject(WHITE_BRUSH));
-    SendMessageW(List, WM_PRINTCLIENT, (WPARAM)Memory, PRF_CLIENT | PRF_ERASEBKGND);
+    if (Print)
+        SendMessageW(List, WM_PRINTCLIENT, (WPARAM)Memory, PRF_CLIENT | PRF_ERASEBKGND);
+    else
+    {
+        HDC Client;
+
+        UpdateWindow(List);
+        Client = GetDC(List);
+        ok(BitBlt(Memory, 0, 0, 300, 200, Client, 0, 0, SRCCOPY), "BitBlt failed: %lu\n", GetLastError());
+        ReleaseDC(List, Client);
+    }
     for (LONG Y = Top.bottom; Y < 200; Y++)
     {
         for (LONG X = 0; X < 300; X++)
@@ -119,16 +130,24 @@ START_TEST(ListViewEmptyMarkup)
     {
         Answer = TRUE;
         Asked = 0;
-        Ink = PrintedInk(List);
+        Ink = ListInk(List, TRUE);
         ok(Asked > 0, "An empty list view did not ask its parent for markup\n");
         ok(Ink.Count > 0, "An empty list view did not draw the returned markup\n");
         ok(Ink.Right >= Ink.Left && abs((Ink.Left + Ink.Right) / 2 - 150) <= 8,
            "The centered markup spans %ld-%ld instead of the middle of 300 pixels\n", Ink.Left, Ink.Right);
 
-        SendMessageW(List, LVM_INSERTITEMW, 0, (LPARAM)&Item);
+        ok(SendMessageW(List, LVM_INSERTITEMW, 0, (LPARAM)&Item) == 0, "Inserting the first item failed\n");
         Asked = 0;
-        PrintedInk(List);
+        ListInk(List, TRUE);
         ok(Asked == 0, "A list view with items asked for empty markup %u times\n", Asked);
+
+        ShowWindow(Parent, SW_SHOWNOACTIVATE);
+        UpdateWindow(Parent);
+        Ink = ListInk(List, FALSE);
+        ok(Ink.Count > 0 && Ink.Right < 100, "Item text occupies %ld-%ld\n", Ink.Left, Ink.Right);
+        ok(SendMessageW(List, LVM_DELETEITEM, 0, 0), "Deleting the last item failed\n");
+        Ink = ListInk(List, FALSE);
+        ok(Ink.Right >= 100, "Last deletion left no markup beyond the first column, last pixel %ld\n", Ink.Right);
         DestroyWindow(List);
     }
     List = CreateEmptyList(Parent);
@@ -136,7 +155,7 @@ START_TEST(ListViewEmptyMarkup)
     {
         Answer = FALSE;
         Asked = 0;
-        Ink = PrintedInk(List);
+        Ink = ListInk(List, TRUE);
         ok(Asked > 0, "An empty list view did not ask its parent for markup\n");
         ok(Ink.Count == 0, "An empty list view without markup drew %ld pixels\n", Ink.Count);
         DestroyWindow(List);
