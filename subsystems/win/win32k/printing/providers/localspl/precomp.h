@@ -162,6 +162,7 @@ struct _LOCAL_JOB
     BOOL bInJobLists;
     LONG dwJobHandleCount;                      /** Number of handles opened for this existing Job. */
     LONG dwDeleteRequested;                     /** Nonzero when the printing thread must reclaim this Job. */
+    DWORD dwPrintingThreadActive;               /** Guarded by PrinterListLock. */
     DWORD dwPriority;                           /** Priority of this Job from MIN_PRIORITY to MAX_PRIORITY, default being DEF_PRIORITY */
     SYSTEMTIME stSubmitted;                     /** Time of the submission of this Job */
     PWSTR pwszUserName;                         /** Optional; User that submitted the Job */

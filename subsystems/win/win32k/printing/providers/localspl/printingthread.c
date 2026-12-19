@@ -184,6 +184,11 @@ Cleanup:
     if (hPrintProcessor)
         _ClosePrintProcessorHandle(pJob, pPrintProcessor, hPrintProcessor);
 
+    EnterCriticalSection(&PrinterListLock);
+    ASSERT(pJob->dwPrintingThreadActive == 1);
+    pJob->dwPrintingThreadActive = 0;
+    LeaveCriticalSection(&PrinterListLock);
+
     /* A cancelled job receives no completion notification when cancellation
      * happens before the port is reached, and some monitors do not report one
      * for an incomplete document. Reclaim those jobs here. */

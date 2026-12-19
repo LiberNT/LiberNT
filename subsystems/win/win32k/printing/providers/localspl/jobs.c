@@ -1145,6 +1145,12 @@ LocalSetJob(HANDLE hPrinter, DWORD JobId, DWORD Level, PBYTE pJobInfo, DWORD Com
             hPrintProcessor = pJob->hPrintProcessor;
             if (hPrintProcessor)
                 pJob->pPrintProcessor->pfnControlPrintProcessor(hPrintProcessor, JOB_CONTROL_CANCEL);
+
+            if (!pJob->dwPrintingThreadActive &&
+                !(InterlockedCompareExchange((PLONG)&pJob->dwStatus, 0, 0) & JOB_STATUS_SPOOLING))
+            {
+                RemoveJob(pJob);
+            }
         }
         else if (Command == JOB_CONTROL_PAUSE || Command == JOB_CONTROL_RESUME)
         {
@@ -1337,19 +1343,30 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
      * it yet.  Reclaim it here instead of spawning a printing thread only to
      * have it tear everything down asynchronously.  This keeps the removal
      * of an aborted spooled job synchronous for the caller of ScheduleJob. */
+    EnterCriticalSection(&PrinterListLock);
     if (JobDeleteRequested(pJob))
     {
+        LeaveCriticalSection(&PrinterListLock);
         RemoveJob(pJob);
         return ERROR_SUCCESS;
     }
+
+    pJob->dwPrintingThreadActive = 1;
+    InterlockedAnd((PLONG)&pJob->dwStatus, ~JOB_STATUS_SPOOLING);
+    LeaveCriticalSection(&PrinterListLock);
 
     GetJobFilePath(L"SPL", pJob->dwJobID, wszFullPath);
 
     dwAttributes = GetFileAttributesW(wszFullPath);
     if (dwAttributes == INVALID_FILE_ATTRIBUTES || dwAttributes & FILE_ATTRIBUTE_DIRECTORY)
+    {
+        EnterCriticalSection(&PrinterListLock);
+        pJob->dwPrintingThreadActive = 0;
+        LeaveCriticalSection(&PrinterListLock);
+        if (JobDeleteRequested(pJob))
+            RemoveJob(pJob);
         return ERROR_SPOOL_FILE_NOT_FOUND;
-
-    pJob->dwStatus &= ~JOB_STATUS_SPOOLING;
+    }
 
     wcscpy(wcsrchr(wszFullPath, L'.'), L".SHD");
     WriteJobShadowFile(wszFullPath, pJob);
@@ -1363,6 +1380,11 @@ ScheduleSpooledJob(PLOCAL_JOB pJob)
     {
         dwErrorCode = GetLastError();
         ERR("CreateThread failed with error %lu!\n", dwErrorCode);
+        EnterCriticalSection(&PrinterListLock);
+        pJob->dwPrintingThreadActive = 0;
+        LeaveCriticalSection(&PrinterListLock);
+        if (JobDeleteRequested(pJob))
+            RemoveJob(pJob);
         ReleaseJob(pJob);
         return dwErrorCode;
     }
