@@ -29,7 +29,7 @@ typedef struct _BIOS_PAGE_RUN
 
 static BIOS_PAGE_RUN BiosUsable[BIOS_MAX_USABLE];
 static ULONG BiosUsableCount;
-static FREELDR_MEMORY_DESCRIPTOR BiosMap[BIOS_MAX_DESCRIPTORS + 1];
+static FW_MEMORY_DESCRIPTOR BiosMap[BIOS_MAX_DESCRIPTORS + 1];
 static ULONG BiosMapCount;
 
 static
@@ -90,8 +90,8 @@ BiosPaint(
     _In_ PFN_NUMBER PageCount,
     _In_ TYPE_OF_MEMORY Type)
 {
-    static FREELDR_MEMORY_DESCRIPTOR Pieces[BIOS_MAX_DESCRIPTORS + 1];
-    FREELDR_MEMORY_DESCRIPTOR Entry;
+    static FW_MEMORY_DESCRIPTOR Pieces[BIOS_MAX_DESCRIPTORS + 1];
+    FW_MEMORY_DESCRIPTOR Entry;
     PFN_NUMBER End, Start, Stop;
     ULONG Count = 0, i, j;
 
@@ -593,7 +593,7 @@ FwFree(
     }
 }
 
-PFREELDR_MEMORY_DESCRIPTOR
+PFW_MEMORY_DESCRIPTOR
 FwGetMemoryMap(
     _Out_ PULONG Count)
 {

@@ -201,6 +201,7 @@ static const struct
     { "ICU.x86", 93 },
     { "LLVMpipe.amd64", 499 },
     { "LLVMpipe.arm64", 565 },
+    { "WineMono.x86", 394 },
 };
 
 /* A whole, positive decimal number that fits the 32-bit value Setup reads it into, or 0 */
@@ -233,6 +234,46 @@ CheckPackageSpace(void)
                    Space ? Space : "nothing", PackageSpace[Index].Needed);
             Failures++;
         }
+    }
+}
+
+/* Wine Mono registers itself as the .NET Framework, so only Microsoft's own files tell the two apart. */
+static void
+CheckDotNetChoice(void)
+{
+    int Net = FindSection("NETFramework.x64"), Mono = FindSection("WineMono.x86"), Index, Offered = 0, NetOffered = 0;
+    const char *Detect = Net < 0 ? NULL : SectionValue(Net, "Detect");
+    const char *ReplacedBy = Mono < 0 ? NULL : SectionValue(Mono, "ReplacedBy");
+
+    if (!Detect || !strstr(Detect, "\\clr.dll") || !strstr(Detect, "\\mscoreei.dll") || SectionHasKey(Net, "DetectRegistry"))
+    {
+        printf("NETFramework.x64: Wine Mono passes for it\n");
+        Failures++;
+    }
+    if (Net >= 0 && (SectionHasKey(Net, "Url") || SectionHasKey(Net, "File")))
+    {
+        printf("NETFramework.x64: is still downloaded\n");
+        Failures++;
+    }
+    if (!ReplacedBy || strcmp(ReplacedBy, "NETFramework.x64") != 0 || SectionHasKey(Mono, "Preselected"))
+    {
+        printf("WineMono.x86: is not the default that NETFramework.x64 replaces\n");
+        Failures++;
+    }
+    for (Index = 0; Index < LineCount; Index++)
+    {
+        Offered += strncmp(Lines[Index], "WineMono.", 9) == 0;
+        NetOffered += strcmp(Lines[Index], "NETFramework.x64") == 0;
+    }
+    if (NetOffered != 0)
+    {
+        printf("NETFramework.x64: is offered next to Wine Mono\n");
+        Failures++;
+    }
+    if (Offered != 3)
+    {
+        printf("Wine Mono is offered on %d architectures\n", Offered);
+        Failures++;
     }
 }
 
@@ -286,6 +327,7 @@ main(int argc, char **argv)
     }
     CheckSoftwareGraphicsPackage();
     CheckPackageSpace();
+    CheckDotNetChoice();
     printf("oobeapps detection: %d components, %d failure(s)\n", Checked, Failures);
     return Failures != 0;
 }

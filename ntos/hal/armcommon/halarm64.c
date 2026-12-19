@@ -18,12 +18,14 @@
 #include <halefi.h>
 #include <libernt/hal/acpi_pci.h>
 #include <libernt/hal/acpi_cstate.h>
+#include <libernt/hal/halrtc.h>
 #include <libernt/drivers/acpi/acpi.h>
 #include <halacpip.h>
 #include <halacpi_arm64.h>
 #include <bugcodes.h>
 #include "halext.h"
 #include "devtree.h"
+#include "pciroutecache.h"
 
 #include <halsecondary.h>
 #define NDEBUG
@@ -2876,6 +2878,13 @@ HalInitSystem(
          * bugcheck because the system register / GICC interface cannot operate
          * correctly without valid GIC MMIO after the identity mapping is gone.
          */
+        if (MmioRemapped && !HalpArm64TimerPhase1MapRuntimeMmio())
+        {
+            DPRINT1("[arm64][HAL] Phase1: MmMapIoSpace failed for timer MMIO; "
+                    "keeping identity mapping enabled\n");
+            MmioRemapped = FALSE;
+        }
+
         if (!MmioRemapped)
         {
             KeBugCheckEx(HAL_INITIALIZATION_FAILED, 0, 0, 0, 0);
@@ -5697,104 +5706,6 @@ HalGetBusData(
  *     the necessary memory barriers.
  *   - The full 4KB PCIe extended configuration space is accessible.
  */
-/*
- * Cache of ACPI _PRT interrupt-routing answers.
- *
- * The fix-up below runs on every full-header config read, and a display
- * miniport issues hundreds of those during StartDevice alone.  Each one was
- * walking the ACPI namespace to evaluate _PRT, which dominated the cost of a
- * config read -- around a millisecond each, turning driver start-up into
- * seconds of nothing but interrupt-routing lookups it had already done.
- *
- * PCI interrupt routing is fixed by firmware before the OS runs and cannot
- * change while it is running, so the same (segment, bus, device, function, pin)
- * always resolves to the same GSI.  Caching it is not an optimisation that
- * risks staleness; there is nothing that could go stale.
- *
- * Negative answers are cached too.  A device with no _PRT entry is the case
- * that costs the most -- the walk searches the whole table and finds nothing --
- * and repeating it is pure waste.
- */
-#define HALP_PRT_CACHE_MAX 64
-
-typedef struct _HALP_PRT_CACHE_ENTRY
-{
-    USHORT Segment;
-    UCHAR  Bus;
-    UCHAR  Device;
-    UCHAR  Function;
-    UCHAR  Pin;
-    BOOLEAN Valid;      /* this slot holds an answer */
-    BOOLEAN Found;      /* ...and that answer is "there is a _PRT entry" */
-    ULONG  Gsi;
-    UCHAR  Polarity;
-    UCHAR  Trigger;
-} HALP_PRT_CACHE_ENTRY;
-
-static HALP_PRT_CACHE_ENTRY HalpArm64PrtCache[HALP_PRT_CACHE_MAX];
-static ULONG HalpArm64PrtCacheCount;
-
-static BOOLEAN
-HalpArm64QueryPciRouteCached(
-    _In_ USHORT Segment,
-    _In_ UCHAR Bus,
-    _In_ UCHAR Device,
-    _In_ UCHAR Function,
-    _In_ UCHAR Pin,
-    _Out_ PULONG Gsi,
-    _Out_ PUCHAR Polarity,
-    _Out_ PUCHAR Trigger)
-{
-    HALP_PRT_CACHE_ENTRY *Entry;
-    BOOLEAN Found;
-    ULONG Index;
-
-    for (Index = 0; Index < HalpArm64PrtCacheCount; ++Index)
-    {
-        Entry = &HalpArm64PrtCache[Index];
-        if (Entry->Valid && Entry->Segment == Segment && Entry->Bus == Bus &&
-            Entry->Device == Device && Entry->Function == Function && Entry->Pin == Pin)
-        {
-            if (!Entry->Found)
-                return FALSE;
-            *Gsi = Entry->Gsi;
-            *Polarity = Entry->Polarity;
-            *Trigger = Entry->Trigger;
-            return TRUE;
-        }
-    }
-
-    Found = HalpArm64PciRouteQueryCallback(Segment, Bus, Device, Function, Pin,
-                                           Gsi, Polarity, Trigger);
-
-    /*
-     * Record it if there is room.  A full cache simply stops caching rather
-     * than evicting: the table is sized well past the number of interrupt-using
-     * PCI functions any real machine presents, so reaching the end means
-     * something is enumerating far more than expected and silently discarding
-     * earlier answers would only hide that.
-     */
-    if (HalpArm64PrtCacheCount < HALP_PRT_CACHE_MAX)
-    {
-        Entry = &HalpArm64PrtCache[HalpArm64PrtCacheCount];
-        Entry->Segment = Segment;
-        Entry->Bus = Bus;
-        Entry->Device = Device;
-        Entry->Function = Function;
-        Entry->Pin = Pin;
-        Entry->Found = Found;
-        if (Found)
-        {
-            Entry->Gsi = *Gsi;
-            Entry->Polarity = *Polarity;
-            Entry->Trigger = *Trigger;
-        }
-        Entry->Valid = TRUE;
-        HalpArm64PrtCacheCount++;
-    }
-    return Found;
-}
-
 ULONG
 NTAPI
 HalGetPciConfigDataByOffset(
@@ -6641,6 +6552,93 @@ HalpArm64FindPl031(
     return TRUE;
 }
 
+static const HAL_ARM64_REAL_TIME_CLOCK *volatile HalpArm64RealTimeClock;
+static EX_RUNDOWN_REF HalpArm64RealTimeClockRundown;
+
+VOID NTAPI ExUpdateSystemTimeFromCmos(_In_ BOOLEAN UpdateInterruptTime, _In_ ULONG MaxSepInSeconds);
+VOID FASTCALL ExfReInitializeRundownProtection(_Inout_ PEX_RUNDOWN_REF RunRef);
+BOOLEAN FASTCALL ExfAcquireRundownProtection(_Inout_ PEX_RUNDOWN_REF RunRef);
+VOID FASTCALL ExfReleaseRundownProtection(_Inout_ PEX_RUNDOWN_REF RunRef);
+VOID FASTCALL ExfWaitForRundownProtectionRelease(_Inout_ PEX_RUNDOWN_REF RunRef);
+
+NTSTATUS
+NTAPI
+HalArm64RegisterRealTimeClock(
+    _In_ const HAL_ARM64_REAL_TIME_CLOCK *Clock)
+{
+    const HAL_ARM64_REAL_TIME_CLOCK *Previous;
+
+    if (!Clock || !Clock->Query)
+        return STATUS_INVALID_PARAMETER;
+
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    Previous = InterlockedCompareExchangePointer((PVOID volatile *)&HalpArm64RealTimeClock, (PVOID)Clock, NULL);
+    if (Previous)
+    {
+        ASSERT(Previous != Clock);
+        return STATUS_TOO_LATE;
+    }
+
+    DPRINT1("[arm64][HAL] Real time clock: %s\n", Clock->Name);
+    ExUpdateSystemTimeFromCmos(FALSE, 0);
+    return STATUS_SUCCESS;
+}
+
+VOID
+NTAPI
+HalArm64UnregisterRealTimeClock(
+    _In_ const HAL_ARM64_REAL_TIME_CLOCK *Clock)
+{
+    const HAL_ARM64_REAL_TIME_CLOCK *Previous;
+
+    ASSERT(Clock);
+    ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
+
+    Previous = InterlockedCompareExchangePointer((PVOID volatile *)&HalpArm64RealTimeClock, NULL, (PVOID)Clock);
+    ASSERT(Previous == Clock);
+    if (Previous != Clock)
+        return;
+
+    ExfWaitForRundownProtectionRelease(&HalpArm64RealTimeClockRundown);
+    ExfReInitializeRundownProtection(&HalpArm64RealTimeClockRundown);
+}
+
+static
+BOOLEAN
+HalpArm64QueryRegisteredClock(
+    _Out_ PTIME_FIELDS TimeFields)
+{
+    const HAL_ARM64_REAL_TIME_CLOCK *Clock;
+    NTSTATUS Status;
+
+    if (!ExfAcquireRundownProtection(&HalpArm64RealTimeClockRundown))
+        return FALSE;
+
+    Clock = ReadPointerAcquire((PVOID volatile *)&HalpArm64RealTimeClock);
+    Status = Clock ? Clock->Query(TimeFields) : STATUS_UNSUCCESSFUL;
+    ExfReleaseRundownProtection(&HalpArm64RealTimeClockRundown);
+    return NT_SUCCESS(Status);
+}
+
+static
+BOOLEAN
+HalpArm64SetRegisteredClock(
+    _In_ PTIME_FIELDS TimeFields)
+{
+    const HAL_ARM64_REAL_TIME_CLOCK *Clock;
+    NTSTATUS Status = STATUS_UNSUCCESSFUL;
+
+    if (!ExfAcquireRundownProtection(&HalpArm64RealTimeClockRundown))
+        return FALSE;
+
+    Clock = ReadPointerAcquire((PVOID volatile *)&HalpArm64RealTimeClock);
+    if (Clock && Clock->Set)
+        Status = Clock->Set(TimeFields);
+    ExfReleaseRundownProtection(&HalpArm64RealTimeClockRundown);
+    return NT_SUCCESS(Status);
+}
+
 BOOLEAN
 NTAPI
 HalQueryRealTimeClock(
@@ -6656,6 +6654,9 @@ HalQueryRealTimeClock(
     PVOID Pl031Va;
     ULONG Seconds;
     LARGE_INTEGER SystemTime;
+
+    if (HalpArm64QueryRegisteredClock(TimeFields))
+        return TRUE;
 
     if (NT_SUCCESS(HalpEfiQueryTime(TimeFields)))
         return TRUE;
@@ -6851,6 +6852,9 @@ HalSetRealTimeClock(
     LARGE_INTEGER Time;
     PVOID Pl031Va;
     ULONG Seconds;
+
+    if (HalpArm64SetRegisteredClock(TimeFields))
+        return TRUE;
 
     if (NT_SUCCESS(HalpEfiSetTime(TimeFields)))
         return TRUE;
@@ -7446,6 +7450,7 @@ HalReturnToFirmware(
             }
             else
             {
+                HalpEfiResetSystem(HALP_EFI_RESET_SHUTDOWN);
                 DPRINT1("[arm64][HAL] HalReturnToFirmware: PSCI not available, halting instead\n");
                 ARM64_DSB(SY);
                 ARM64_ISB();
@@ -7475,6 +7480,7 @@ HalReturnToFirmware(
                     DPRINT1("[arm64][HAL] HalReturnToFirmware: restarting through %s\n", HalpArm64SystemReset->Name);
                     HalpArm64SystemReset->Restart();
                 }
+                HalpEfiResetSystem(HALP_EFI_RESET_COLD);
                 DPRINT1("[arm64][HAL] HalReturnToFirmware: PSCI not available, halting instead\n");
                 ARM64_DSB(SY);
                 ARM64_ISB();
