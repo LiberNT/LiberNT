@@ -8,3 +8,4 @@ set(CLASSPNP ${REACTOS_HOST_SOURCE_ROOT}/drivers/storage/class/classpnp)
 host_c_test(NAME classpnp.firmware_download_send SOURCE t_firmware_download_send.c COMPONENT classpnp
     SOURCES ${CLASSPNP}/class.c ${CLASSPNP}/lock.c ${CLASSPNP}/obsolete.c)
 host_c_test(NAME classpnp.autorun_registry_type SOURCE t_autorun_registry_type.c COMPONENT classpnp)
+host_c_test(NAME classpnp.data_overrun_length SOURCE t_data_overrun_length.c COMPONENT classpnp)
