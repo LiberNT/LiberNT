@@ -1796,6 +1796,7 @@ DxgkCreatePagingSystemContext(
     WorkTerminal.TerminalStatus = STATUS_DEVICE_REMOVED;
     DxgkDeviceWorkCoreInitializeLedger(&Device->WorkLedger, &WorkTerminal);
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
+    DxgkGpuVaUpdateQueueInitialize(&Device->GpuVaUpdateQueue);
     KeInitializeEvent(&Device->RetirementEvent, NotificationEvent, FALSE);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     KeInitializeSpinLock(&Device->PageFaultLock);
@@ -2366,6 +2367,7 @@ DxgkpCreateDevice(
     WorkTerminal.TerminalStatus = STATUS_DEVICE_REMOVED;
     DxgkDeviceWorkCoreInitializeLedger(&Device->WorkLedger, &WorkTerminal);
     DxgkSyncWaitCoreInitializeRegistry(&Device->SyncWaitRegistry);
+    DxgkGpuVaUpdateQueueInitialize(&Device->GpuVaUpdateQueue);
     KeInitializeEvent(&Device->RetirementEvent, NotificationEvent, FALSE);
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     KeInitializeSpinLock(&Device->PageFaultLock);

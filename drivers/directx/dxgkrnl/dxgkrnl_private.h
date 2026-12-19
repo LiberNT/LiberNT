@@ -1656,6 +1656,25 @@ typedef enum _DXGKVMM_RETIREMENT_STATE
  * ====================================================================== */
 #define DXGKP_PRESENT_STATS_SOURCES 16
 
+typedef struct _DXGKRNL_FENCE_WAIT
+{
+    DXGK_SYNC_WAIT_CORE_REQUEST CoreRequest;
+    DXGK_SYNC_WAIT_CORE_TARGET Target;
+    struct _DXGKRNL_DEVICE *Device;
+    PVOID Object;
+} DXGKRNL_FENCE_WAIT, *PDXGKRNL_FENCE_WAIT;
+
+#define DXGK_GPUVA_UPDATE_QUEUE_LIMIT 128
+
+typedef struct _DXGKRNL_GPUVA_UPDATE_QUEUE
+{
+    FAST_MUTEX Lock;
+    LIST_ENTRY Pending;
+    ULONG QueuedOperations;
+    BOOLEAN Applying;
+    KEVENT Room;
+} DXGKRNL_GPUVA_UPDATE_QUEUE, *PDXGKRNL_GPUVA_UPDATE_QUEUE;
+
 struct _DXGKRNL_DEVICE
 {
     /* Back-pointer to the owning adapter. */
@@ -1708,6 +1727,8 @@ struct _DXGKRNL_DEVICE
 
     /* WDDM 2.x FromCpu waits share one nonpaged, DPC-safe completion boundary. */
     DXGK_SYNC_WAIT_CORE_REGISTRY SyncWaitRegistry;
+
+    DXGKRNL_GPUVA_UPDATE_QUEUE  GpuVaUpdateQueue;
 
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
     /* Last valid WDDM 2.0 page-fault report for D3DKMTGetDeviceState. */
@@ -3939,6 +3960,51 @@ DxgkSyncObjectCpuWaitBatch(
     _In_ ULONG ObjectCount,
     _In_opt_ HANDLE AsyncEventHandle,
     _In_ BOOLEAN WaitAny,
+    _In_ KPROCESSOR_MODE WaitMode);
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectReferenceUpdateFence(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ D3DKMT_HANDLE hSyncObject,
+    _In_ BOOLEAN Wait,
+    _Outptr_ PVOID *Object);
+
+VOID
+NTAPI
+DxgkSyncObjectDereferenceUpdateFence(
+    _In_ PVOID Object);
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectSignalUpdateFence(
+    _In_ PVOID Object,
+    _In_ UINT64 FenceValue);
+
+NTSTATUS
+NTAPI
+DxgkSyncObjectArmFenceWait(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ PVOID Object,
+    _In_ UINT64 FenceValue,
+    _Out_ PDXGKRNL_FENCE_WAIT Wait,
+    _In_ PDXGK_SYNC_WAIT_CORE_COMPLETION CompletionRoutine,
+    _In_opt_ PVOID CompletionContext,
+    _Out_ PBOOLEAN Reached);
+
+VOID
+DxgkGpuVaUpdateQueueInitialize(
+    _Out_ PDXGKRNL_GPUVA_UPDATE_QUEUE Queue);
+
+NTSTATUS
+DxgkGpuVaSubmitUpdate(
+    _In_ PDXGKRNL_DEVICE Device,
+    _In_ PDXGKRNL_CONTEXT Context,
+    _In_ D3DKMT_HANDLE hFenceObject,
+    _In_ UINT64 FenceValue,
+    _In_ BOOLEAN DoNotWait,
+    _In_reads_(NumOperations) CONST D3DDDI_UPDATEGPUVIRTUALADDRESS_OPERATION *Operations,
+    _In_ UINT NumOperations,
     _In_ KPROCESSOR_MODE WaitMode);
 
 VOID
