@@ -313,6 +313,7 @@ typedef struct _CALLBACKWND
 #define CI_CICERO_STARTED    0x00000200 /* Is Cicero started in the thread? */
 #define CI_TSFDISABLED       0x00000400 /* TSF (Text Services Framework a.k.a. Cicero) */
 #define CI_AIMMACTIVATED     0x00000800 /* Active IMM (AIMM) */
+#define CI_ROS_COMPLETIONS   0x80000000 /* The thread drains its completion port while it waits */
 
 /*
  * CLIENTINFO structure.
@@ -354,7 +355,24 @@ typedef struct _CLIENTINFO
 /* Make sure it fits into the TEB */
 C_ASSERT(sizeof(CLIENTINFO) <= sizeof(((PTEB)0)->Win32ClientInfo));
 
+typedef VOID (WINAPI *PFN_DISPATCHERCALLBACK)(UINT Notification, UINT Count, PVOID Context);
+
+typedef struct _DISPATCHERRECORD
+{
+    PFN_DISPATCHERCALLBACK pfnCallback;
+    SINGLE_LIST_ENTRY Completions;
+} DISPATCHERRECORD, *PDISPATCHERRECORD;
+
 #ifdef _WIN64
+
+C_ASSERT(sizeof(CLIENTINFO) <= sizeof(((PTEB)0)->Win32ClientInfo) - sizeof(PVOID));
+
+/*
+ * The last slot of Win32ClientInfo belongs to the message dispatcher of the thread, which stores the address of its
+ * record there. The names are private, the layout and the behavior were seen on Windows 11.
+ */
+#define GetTebDispatcherRecord(pTeb) \
+    (*(PDISPATCHERRECORD *)&(pTeb)->Win32ClientInfo[RTL_NUMBER_OF((pTeb)->Win32ClientInfo) - 1])
 
 typedef struct _CALLBACKWND32
 {
@@ -828,6 +846,7 @@ typedef struct _WND
     UINT InternalPosInitialized:1;
     UINT HideFocus:1; /* WS_EX_UISTATEFOCUSRECTHIDDEN ? */
     UINT HideAccel:1; /* WS_EX_UISTATEKBACCELHIDDEN ? */
+    UINT Dpi:9;
 
     /* Scrollbar info */
     PSBINFOEX pSBInfoex; // convert to PSBINFO
@@ -1029,6 +1048,7 @@ typedef LONG_PTR
 #define SRVINFO_CTFIME_ENABLED 0x0020
 #define SRVINFO_KBDPREF     0x0080
 #define SRVINFO_DPIVIRTUALIZATION 0x0100
+#define SRVINFO_THEMEACTIVE       0x0200
 
 #define NUM_SYSCOLORS 31
 
@@ -1291,6 +1311,7 @@ typedef struct tagCURSORDATA
 #define COMPAT_FLAG_2_CICERO_DISABLED 2
 
 #define IS_IMM_MODE() (gpsi && (gpsi->dwSRVIFlags & SRVINFO_IMM32))
+#define IS_CLASSIC_MODE() (gpsi && !(gpsi->dwSRVIFlags & SRVINFO_THEMEACTIVE))
 #define IS_CICERO_MODE() (gpsi && (gpsi->dwSRVIFlags & SRVINFO_CTFIME_ENABLED))
 #define IS_16BIT_MODE() (GetWin32ClientInfo()->dwTIFlags & TIF_16BIT)
 #define IS_CICERO_COMPAT_DISABLED() \
@@ -2893,6 +2914,8 @@ NtUserGetPointerDeviceRects(
     _Out_ PRECT prcPointerDevice,
     _Out_ PRECT prcDisplay);
 
+#define TOUCH_INJECTION_DEVICE ((HANDLE)(ULONG_PTR)0x10003)
+
 BOOL
 NTAPI
 NtUserGetPointerInfoList(
@@ -2904,6 +2927,103 @@ NtUserGetPointerInfoList(
     _Inout_ PULONG EntriesCount,
     _Inout_ PULONG PointerCount,
     _Out_opt_ PVOID PointerInfo);
+
+BOOL
+NTAPI
+NtUserEnableMouseInPointerForThread(VOID);
+
+BOOL
+NTAPI
+NtUserDelegateInput(
+    _In_ DWORD ThreadId,
+    _In_opt_ PVOID Callback,
+    _In_opt_ PVOID Context,
+    _In_ HWND hWnd,
+    _In_ UINT Flags,
+    _In_ ULONG Reserved);
+
+BOOL
+NTAPI
+NtUserHandleDelegatedInput(
+    _In_opt_ const MSG *Message,
+    _In_ UINT Action);
+
+HANDLE
+NTAPI
+NtUserInitThreadCoreMessagingIocp2(
+    _In_ HWND hWnd,
+    _Out_ DWORD *Reserved);
+
+BOOL
+NTAPI
+NtUserDrainThreadCoreMessagingCompletions2(
+    _In_ HWND hWnd,
+    _In_opt_ PVOID Context,
+    _In_ DWORD Count);
+
+#define COMPOSITION_INPUT_KINDS 5
+
+/* Layout seen on Windows 11, the names are private */
+typedef struct _COMPOSITION_INPUT_TARGET
+{
+    ULONG Type;
+    ULONG Reserved0;
+    ULONGLONG Window;
+    ULONGLONG Reserved1[5];
+} COMPOSITION_INPUT_TARGET;
+
+C_ASSERT(sizeof(COMPOSITION_INPUT_TARGET) == 56);
+
+typedef struct _COMPOSITION_INPUT_SINK_DESC
+{
+    ULONG Size;
+    ULONG Reserved;
+    COMPOSITION_INPUT_TARGET Targets[COMPOSITION_INPUT_KINDS];
+    ULONGLONG Reserved1;
+} COMPOSITION_INPUT_SINK_DESC;
+
+/* The short form ends before the fifth target */
+#define COMPOSITION_INPUT_SINK_DESC_SIZE1 \
+    (FIELD_OFFSET(COMPOSITION_INPUT_SINK_DESC, Targets) + 4 * sizeof(COMPOSITION_INPUT_TARGET))
+
+C_ASSERT(COMPOSITION_INPUT_SINK_DESC_SIZE1 == 0xe8);
+C_ASSERT(sizeof(COMPOSITION_INPUT_SINK_DESC) == 0x128);
+
+NTSTATUS
+NTAPI
+NtCreateCompositionInputSink(
+    _In_ const COMPOSITION_INPUT_SINK_DESC *Desc,
+    _Out_ HANDLE *SinkHandle);
+
+NTSTATUS
+NTAPI
+NtCloseCompositionInputSink(
+    _In_ HANDLE SinkHandle);
+
+DWORD
+NTAPI
+NtUserScheduleDispatchNotification(
+    _In_ HWND hWnd,
+    _In_ LPARAM lParam,
+    _In_ DWORD Flags,
+    _In_ DWORD Reserved,
+    _In_ DWORD Type);
+
+BOOL
+NTAPI
+NtUserGetPointerInputTransform(
+    _In_ UINT32 PointerId,
+    _In_ UINT32 HistoryCount,
+    _Out_writes_(HistoryCount) INPUT_TRANSFORM *InputTransform);
+
+BOOL
+NTAPI
+NtUserGetRawPointerDeviceData(
+    _In_ UINT32 PointerId,
+    _In_ UINT32 HistoryCount,
+    _In_ UINT32 PropertiesCount,
+    _In_reads_(PropertiesCount) POINTER_DEVICE_PROPERTY *Properties,
+    _Out_writes_(HistoryCount * PropertiesCount) LONG *Values);
 
 ULONG
 NTAPI
@@ -3870,10 +3990,12 @@ NtUserYieldTask(VOID);
 #define NOPARAM_ROUTINE_ISCONSOLEMODE             0xffff0001
 #define NOPARAM_ROUTINE_ROS_ISDEFAULTSYSCOLORS    0xffff0002
 #define NOPARAM_ROUTINE_ROS_GETCURRENTHOOK        0xffff0003
+#define NOPARAM_ROUTINE_ROS_DRAINCOMPLETIONS      0xffff0004
 #define ONEPARAM_ROUTINE_ENABLEPROCWNDGHSTING     0xfffe000d
 #define ONEPARAM_ROUTINE_GETDESKTOPMAPPING        0xfffe000e
 #define ONEPARAM_ROUTINE_ROS_GETSYSTEMMETRICS     0xfffe000f
 #define ONEPARAM_ROUTINE_ROS_GETSYSCOLOR          0xfffe0010
+#define ONEPARAM_ROUTINE_ROS_GETDEFAULTSYSCOLOR   0xfffe0025
 #define ONEPARAM_ROUTINE_ROS_GETSYSCOLORBRUSH     0xfffe0011
 #define ONEPARAM_ROUTINE_ROS_GETGRAYBRUSH         0xfffe0012
 #define ONEPARAM_ROUTINE_DWMATTACH                0xfffe0013
@@ -3886,6 +4008,7 @@ NtUserYieldTask(VOID);
 #define ONEPARAM_ROUTINE_DWMFLUSH                  0xfffe001b
 #define ONEPARAM_ROUTINE_DWMPRESENTED              0xfffe001c
 #define ONEPARAM_ROUTINE_DWMDCOMP                  0xfffe0022
+#define ONEPARAM_ROUTINE_DWMCHROME                 0xfffe0024
 #define ONEPARAM_ROUTINE_ISJOBUILIMITED            0xfffe001a
 #define ONEPARAM_ROUTINE_ROS_USEDEFAULTSYSCOLORS    0xfffe001d
 #define ONEPARAM_ROUTINE_ROS_GETDESKTOPWINDOW     0xfffe001e
@@ -3909,6 +4032,7 @@ NtUserYieldTask(VOID);
 #define TWOPARAM_ROUTINE_ROS_REGISTERPOWERSETTING 0xfffd0056
 #define TWOPARAM_ROUTINE_ROS_REGISTERSERVICEPOWERSETTING 0xfffd0057
 #define ONEPARAM_ROUTINE_ROS_UNREGISTERPOWERSETTING 0xfffe0021
+#define ONEPARAM_ROUTINE_ROS_SETTHEMEACTIVE        0xfffe0023
 
 #define MSQ_STATE_CAPTURE   0x1
 #define MSQ_STATE_ACTIVE    0x2
@@ -3929,6 +4053,8 @@ NtUserYieldTask(VOID);
 #define HWNDPARAM_ROUTINE_ROS_GETDPICHANGEBEHAVIOR 0x100d
 #define TWOPARAM_ROUTINE_ROS_QUERYMENU 0x100e
 #define HWND_ROUTINE_ROS_ENABLENCDPISCALING 0x1010
+#define TWOPARAM_ROUTINE_ROS_GETMONITORDPI 0x1011
+#define HWND_ROUTINE_ROS_GETWINDOWDPI 0x1013
 #define ROS_DPI_CHANGE_BEHAVIOR_DIALOG 0x80000000
 #define SPI_ROS_SETDESKWALLPAPERBITMAP 0x80000003
 

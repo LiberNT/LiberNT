@@ -1,0 +1,50 @@
+/*
+ * PROJECT:     LiberNT Choice
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     English strings
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_USAGE "\nCHOICE [/C characters] [/N] [/CS] [/T seconds /D character] [/M text]\n\
+\n\
+Waits for one key out of a set and returns its position as the exit code.\n\
+\n\
+Options:\n\
+    /C     characters       Keys to accept: letters, digits and characters\n\
+                            above 127. YN is the default.\n\
+\n\
+    /N                      Leaves the list of keys out of the prompt.\n\
+\n\
+    /CS                     Tells upper and lower case keys apart.\n\
+\n\
+    /T     seconds          Takes the key of /D after this time, 0 to 9999.\n\
+\n\
+    /D     character        Key to take after the time of /T.\n\
+\n\
+    /M     text             Text in front of the prompt.\n\
+\n\
+    /?                      Shows this help.\n\
+\n\
+The first key returns 1, the second 2 and so on. An error returns 255, and\n\
+CTRL+C or CTRL+BREAK returns 0.\n\
+\n\
+Examples:\n\
+    CHOICE /C YNC /M ""Yes, No or Cancel""\n\
+    CHOICE /T 10 /D N /M ""Restart now""\n\
+    CHOICE /N /C 123 /M ""Pick 1, 2 or 3.""\n"
+    IDS_NO_CHOICES      "ERROR: List of choices cannot be empty.\n"
+    IDS_DUPLICATE       "ERROR: Duplicate choices are not allowed.\n"
+    IDS_BAD_CHARACTER   "ERROR: Invalid choice. The valid choice characters are: a-z, A-Z, 0-9 and ASCII values of 128 to 254.\n"
+    IDS_TIMEOUT_ALONE   "ERROR: Invalid syntax. /T can be specified only when /D is specified.\n"
+    IDS_DEFAULT_ALONE   "ERROR: Invalid syntax. /D can only be specified when /T is specified.\n"
+    IDS_DEFAULT_UNKNOWN "ERROR: Invalid syntax. Default choice is not found in the specified choices.\n"
+    IDS_DEFAULT_LONG    "ERROR: Invalid syntax. /D only accepts single character.\n"
+    IDS_DEFAULT_EMPTY   "ERROR: The default choice cannot be empty.\n"
+    IDS_TIMEOUT_RANGE   "ERROR: Invalid syntax. Valid range for /T is 0 - 9999.\n"
+    IDS_TIMEOUT_INVALID "ERROR: The timeout factor is invalid.\n"
+    IDS_NO_INPUT        "\nERROR: The file is either empty or does not contain the valid choices.\n"
+END

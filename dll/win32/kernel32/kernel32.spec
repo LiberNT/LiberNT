@@ -380,7 +380,7 @@
 @ stdcall -thunk FreeConsole() kernelbase.FreeConsole
 @ stdcall FreeEnvironmentStringsA(ptr)
 @ stdcall FreeEnvironmentStringsW(ptr)
-@ stdcall FreeLibrary(long)
+@ stdcall -thunk FreeLibrary(long) kernelbase.FreeLibrary
 @ stdcall FreeLibraryAndExitThread(long long)
 @ stdcall -version=0x600+ FreeLibraryWhenCallbackReturns(ptr ptr) ntdll.TpCallbackUnloadDllOnCompletion
 @ stdcall FreeResource(long)
@@ -911,7 +911,7 @@
 @ stdcall -thunk -version=0x601+ LoadAppInitDlls() kernelbase.LoadAppInitDlls
 @ stdcall LoadLibraryA(str)
 @ stdcall LoadLibraryExA(str long long)
-@ stdcall LoadLibraryExW(wstr long long)
+@ stdcall -thunk LoadLibraryExW(wstr long long) kernelbase.LoadLibraryExW
 @ stdcall LoadLibraryW(wstr)
 @ stdcall LoadModule(str ptr)
 @ stdcall -thunk -version=0x602+ LoadPackagedLibrary(wstr long) kernelbase.LoadPackagedLibrary
@@ -1533,5 +1533,12 @@
 @ stdcall -version=0x602+ ClosePackageInfo(ptr) kernelbase.ClosePackageInfo
 @ stdcall -version=0x602+ GetPackageInfo(ptr long ptr ptr ptr) kernelbase.GetPackageInfo
 @ stdcall -version=0x602+ OpenPackageInfoByFullName(wstr long ptr) kernelbase.OpenPackageInfoByFullName
+@ stdcall -version=0xA00+ FormatApplicationUserModelId(wstr wstr ptr ptr) kernelbase.FormatApplicationUserModelId
+@ stdcall -version=0xA00+ IsDeveloperModeEnabled(ptr) kernelbase.IsDeveloperModeEnabled
 @ stdcall -version=0xA00+ OfferVirtualMemory(ptr long long) kernelbase.OfferVirtualMemory
 @ stdcall -version=0xA00+ ReclaimVirtualMemory(ptr long) kernelbase.ReclaimVirtualMemory
+@ stdcall -version=0xA00+ TerminateProcessOnMemoryExhaustion(long) kernelbase.TerminateProcessOnMemoryExhaustion
+@ stdcall -version=0xA00+ VerifyApplicationUserModelId(wstr) kernelbase.VerifyApplicationUserModelId
+@ stdcall -version=0xA00+ VerifyPackageFamilyName(wstr) kernelbase.VerifyPackageFamilyName
+@ stdcall -version=0xA00+ VerifyPackageFullName(wstr) kernelbase.VerifyPackageFullName
+@ stdcall -version=0xA00+ VerifyPackageRelativeApplicationId(wstr) kernelbase.VerifyPackageRelativeApplicationId

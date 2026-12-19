@@ -179,6 +179,10 @@ OslFinishRamdiskMove(VOID);
 VOID
 OslArchPlaceRamdisk(VOID);
 
+PRSDP
+OslArchPlaceAcpiTables(
+    _In_opt_ PRSDP Rsdp);
+
 VOID
 OslArchReserveFirmwareMemory(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock);

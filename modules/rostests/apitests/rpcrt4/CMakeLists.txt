@@ -18,6 +18,7 @@ list(APPEND SOURCE
     ErrorRecords.c
     InterfaceGroup.c
     Ndr64Exports.c
+    ProxyFactory.c
     RpcMisc.c
     RpcSsAllocate.c
     ServerRestart.c

@@ -5058,6 +5058,7 @@ DxgkpVidMmDestroyResourceBehindWork(
     _In_ PDXGKVMM_RESOURCE Resource,
     _In_opt_ PDXGKRNL_DEVICE QueuedWorkDevice)
 {
+    PLIST_ENTRY Bucket;
     PLIST_ENTRY Entry;
     PDXGKVMM_DESTROY_BATCH ResourceDestroyBatch = NULL;
     BOOLEAN ResourcePinned = FALSE;
@@ -5081,9 +5082,10 @@ DxgkpVidMmDestroyResourceBehindWork(
         Status = STATUS_INVALID_PARAMETER;
     else
     {
-        for (Entry = DxgkVidMmResourceListHead.Flink; Entry != &DxgkVidMmResourceListHead && CONTAINING_RECORD(Entry, DXGKVMM_RESOURCE, GlobalResourceEntry) != Resource; Entry = Entry->Flink)
+        Bucket = &DxgkVidMmResourceHashHeads[(ULONG)Resource->Handle & (DXGKVMM_ALLOCATION_HASH_BUCKETS - 1)];
+        for (Entry = Bucket->Flink; Entry != Bucket && CONTAINING_RECORD(Entry, DXGKVMM_RESOURCE, HandleHashEntry) != Resource; Entry = Entry->Flink)
             NOTHING;
-        if (Entry == &DxgkVidMmResourceListHead)
+        if (Entry == Bucket)
             Status = STATUS_INVALID_PARAMETER;
         else
         {
@@ -6110,6 +6112,7 @@ DxgkVidMmInitializeAdapter(
         }
 
         InitializeListHead(&Seg->AllocationList);
+        RtlZeroMemory(&Seg->AllocationTree, sizeof(Seg->AllocationTree));
         ExInitializeFastMutex(&Seg->Lock);
 
         if (VidMmSegmentIsAperture(Seg))
@@ -11124,25 +11127,46 @@ DxgkpVidMmInsertSegmentEntryLocked(
     _In_ PDXGKRNL_SEGMENT Segment,
     _In_ PDXGKVMM_ALLOCATION Allocation)
 {
-    PLIST_ENTRY Entry;
-    PLIST_ENTRY InsertBefore = Segment->AllocationList.Flink;
+    PRTL_BALANCED_NODE Node = Segment->AllocationTree.Root;
+    PRTL_BALANCED_NODE Parent = NULL;
+    PLIST_ENTRY InsertBefore = &Segment->AllocationList;
+    BOOLEAN Right = FALSE;
 
     ASSERT(KeGetCurrentIrql() == APC_LEVEL);
+    ASSERT(IsListEmpty(&Allocation->SegmentEntry));
 
-    for (Entry = Segment->AllocationList.Blink;
-         Entry != &Segment->AllocationList;
-         Entry = Entry->Blink)
+    while (Node != NULL)
     {
-        PDXGKVMM_ALLOCATION Existing =
-            CONTAINING_RECORD(Entry, DXGKVMM_ALLOCATION, SegmentEntry);
+        PDXGKVMM_ALLOCATION Existing = CONTAINING_RECORD(Node, DXGKVMM_ALLOCATION, SegmentTreeNode);
 
-        if (Existing->SegmentOffset <= Allocation->SegmentOffset)
+        Parent = Node;
+        Right = Existing->SegmentOffset <= Allocation->SegmentOffset;
+        if (Right)
         {
-            InsertBefore = Entry->Flink;
-            break;
+            Node = Node->Right;
+        }
+        else
+        {
+            InsertBefore = &Existing->SegmentEntry;
+            Node = Node->Left;
         }
     }
     InsertTailList(InsertBefore, &Allocation->SegmentEntry);
+    RtlRbInsertNodeEx(&Segment->AllocationTree, Parent, Right, &Allocation->SegmentTreeNode);
+}
+
+static VOID
+DxgkpVidMmRemoveSegmentEntryLocked(
+    _In_ PDXGKRNL_SEGMENT Segment,
+    _In_ PDXGKVMM_ALLOCATION Allocation)
+{
+    ASSERT(KeGetCurrentIrql() == APC_LEVEL);
+    ASSERT(!IsListEmpty(&Allocation->SegmentEntry));
+
+    RemoveEntryList(&Allocation->SegmentEntry);
+    InitializeListHead(&Allocation->SegmentEntry);
+    RtlRbRemoveNode(&Segment->AllocationTree, &Allocation->SegmentTreeNode);
+    ASSERT(!!IsListEmpty(&Segment->AllocationList) == (Segment->AllocationTree.Root == NULL));
 }
 
 /*
@@ -11306,8 +11330,7 @@ DxgkpVidMmReleaseSegmentPlacement(
     DxgkpVidMmUnmapHostAperture(Allocation, Segment);
 
     ExAcquireFastMutex(&Segment->Lock);
-    RemoveEntryList(&Allocation->SegmentEntry);
-    InitializeListHead(&Allocation->SegmentEntry);
+    DxgkpVidMmRemoveSegmentEntryLocked(Segment, Allocation);
     ExReleaseFastMutex(&Segment->Lock);
 
     /* dxgmms2 reclaims the space; dxgkrnl only reports that it is done. */
@@ -13548,7 +13571,7 @@ DxgkpVidMmRelocateAperturePlacement(
         if (NT_SUCCESS(Status))
         {
             ExAcquireFastMutex(&Segment->Lock);
-            RemoveEntryList(&Victim->SegmentEntry);
+            DxgkpVidMmRemoveSegmentEntryLocked(Segment, Victim);
             Victim->SegmentOffset = Offset;
             Victim->PhysicalAddress.QuadPart =
                 (LONGLONG)((ULONGLONG)Segment->BaseAddress.QuadPart + Offset);

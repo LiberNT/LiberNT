@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT package queue
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Download thread and install loop driven by the queue scheduler
+ * PURPOSE:     Download threads and install loop driven by the queue scheduler
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -97,11 +97,12 @@ PkgqDownloadThread(
     {
         ULONG Index;
         BOOLEAN Started;
-        PKGQ_STATE State;
+        PKGQ_STATE Reported, State;
         DWORD Result;
 
         EnterCriticalSection(&Queue->Lock);
         Started = PkgqCoreNextDownload(&Queue->Core, &Index);
+        assert(Started || Queue->Core.Cancelled || Queue->Core.NextDownload == Queue->Core.Count);
         LeaveCriticalSection(&Queue->Lock);
         if (!Started)
             break;
@@ -109,14 +110,20 @@ PkgqDownloadThread(
         PkgqNotify(Queue, Index, PkgqDownloading, 0, ERROR_SUCCESS);
         Result = Queue->Callbacks.Download(Queue->Callbacks.Context, Queue, Index);
 
+        /* Reported before the scheduler can hand the item to the install loop, which reports PkgqInstalling */
+        Reported = Result == ERROR_SUCCESS ? PkgqDownloaded : PkgqFailed;
+        PkgqNotify(Queue, Index, Reported, Result == ERROR_SUCCESS ? 100 : (ULONG)-1, Result);
+
         EnterCriticalSection(&Queue->Lock);
+        assert(Queue->States[Index] == PkgqDownloading);
         Queue->Results[Index] = Result;
         PkgqCoreDownloadDone(&Queue->Core, Index, Result == ERROR_SUCCESS);
         State = Queue->States[Index];
-        assert(State != PkgqDownloading);
+        assert(State == Reported || (State == PkgqCancelled && Reported == PkgqDownloaded));
         LeaveCriticalSection(&Queue->Lock);
 
-        PkgqNotify(Queue, Index, State, Result == ERROR_SUCCESS ? 100 : (ULONG)-1, Result);
+        if (State != Reported)
+            PkgqNotify(Queue, Index, State, (ULONG)-1, ERROR_CANCELLED);
         SetEvent(Queue->Wake);
     }
     SetEvent(Queue->Wake);
@@ -127,17 +134,22 @@ DWORD
 PkgqRun(
     _Inout_ PPKGQ_QUEUE Queue)
 {
-    HANDLE Thread;
+    HANDLE Threads[PKGQ_DOWNLOAD_SLOTS];
+    ULONG ThreadCount, Index;
 
     assert(Queue != NULL);
 
-    Thread = CreateThread(NULL, 0, PkgqDownloadThread, Queue, 0, NULL);
-    if (!Thread)
+    for (ThreadCount = 0; ThreadCount < PKGQ_DOWNLOAD_SLOTS; ThreadCount++)
+    {
+        Threads[ThreadCount] = CreateThread(NULL, 0, PkgqDownloadThread, Queue, 0, NULL);
+        if (!Threads[ThreadCount])
+            break;
+    }
+    if (ThreadCount == 0)
         return GetLastError();
 
     for (;;)
     {
-        ULONG Index;
         BOOLEAN Started, Finished;
         DWORD Result;
 
@@ -164,8 +176,9 @@ PkgqRun(
         PkgqNotify(Queue, Index, Result == ERROR_SUCCESS ? PkgqInstalled : PkgqFailed, (ULONG)-1, Result);
     }
 
-    WaitForSingleObject(Thread, INFINITE);
-    CloseHandle(Thread);
+    WaitForMultipleObjects(ThreadCount, Threads, TRUE, INFINITE);
+    for (Index = 0; Index < ThreadCount; Index++)
+        CloseHandle(Threads[Index]);
     return ERROR_SUCCESS;
 }
 
