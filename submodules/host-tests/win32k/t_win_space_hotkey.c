@@ -1,6 +1,6 @@
 /*
  * PROJECT:     LiberNT host-native tests
- * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * LICENSE:     GPL-3.0-only (https://spdx.org/licenses/GPL-3.0-only)
  * PURPOSE:     Win+Space and Win+Shift+Space hotkeys toggle input language forward/backward and suppress Start menu
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
