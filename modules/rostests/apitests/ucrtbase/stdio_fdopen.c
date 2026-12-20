@@ -66,23 +66,15 @@ static int CheckFailedFdopen(int Fd, const char *Mode, const char *Label,
     return WasNull;
 }
 
-START_TEST(stdio_fdopen)
+static void CheckFdopenStreams(const char *Path)
 {
-    char Path[64];
     int Fd, Result;
     FILE *Stream;
     char Buffer[8];
-    _invalid_parameter_handler Previous;
-    int HavePath = ReserveFdopenFixture(Path, sizeof(Path), "main");
 
-    ok(HavePath, "failed to reserve a unique fdopen fixture\n");
-    if (!HavePath)
-        return;
-
-    Previous = _set_thread_local_invalid_parameter_handler(CountInvalid);
     Fd = OpenTestFile(Path);
     if (Fd < 0)
-        goto Cleanup;
+        return;
 
     errno = 0;
     Stream = _fdopen(Fd, "r+b");
@@ -182,8 +174,20 @@ START_TEST(stdio_fdopen)
     ok(Fd >= 0, "reopen after wide close failed with errno %d\n", errno);
     if (Fd >= 0)
         _close(Fd);
+}
 
-Cleanup:
+START_TEST(stdio_fdopen)
+{
+    char Path[64];
+    _invalid_parameter_handler Previous;
+    int HavePath = ReserveFdopenFixture(Path, sizeof(Path), "main");
+
+    ok(HavePath, "failed to reserve a unique fdopen fixture\n");
+    if (!HavePath)
+        return;
+
+    Previous = _set_thread_local_invalid_parameter_handler(CountInvalid);
+    CheckFdopenStreams(Path);
     RemoveFdopenFixture(Path);
     _set_thread_local_invalid_parameter_handler(Previous);
 }
