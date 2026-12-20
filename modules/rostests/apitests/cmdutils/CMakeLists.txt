@@ -1,6 +1,7 @@
 
 list(APPEND SOURCE
     choice.c
+    comp.c
     forfiles.c
     reg.c
     robocopy.c

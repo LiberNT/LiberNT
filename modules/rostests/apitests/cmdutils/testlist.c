@@ -2,6 +2,7 @@
 #include <apitest.h>
 
 extern void func_choice(void);
+extern void func_comp(void);
 extern void func_forfiles(void);
 extern void func_reg(void);
 extern void func_robocopy(void);
@@ -16,6 +17,7 @@ extern void func_xcopy(void);
 const struct test winetest_testlist[] =
 {
     { "choice", func_choice },
+    { "comp", func_comp },
     { "forfiles", func_forfiles },
     { "reg", func_reg },
     { "robocopy", func_robocopy },
