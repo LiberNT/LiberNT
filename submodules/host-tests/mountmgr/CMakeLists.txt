@@ -8,6 +8,7 @@ host_c_test(NAME mountmgr.mount_point_created SOURCE t_mount_point_created.c COM
 host_c_test(NAME mountmgr.name_length SOURCE t_name_length.c COMPONENT mountmgr)
 host_c_test(NAME mountmgr.remote_database_wait SOURCE t_remote_database_wait.c COMPONENT mountmgr)
 host_c_test(NAME mountmgr.removal_unregister SOURCE t_removal_unregister.c COMPONENT mountmgr)
+host_c_test(NAME mountmgr.create_point_validation SOURCE t_create_point_validation.c COMPONENT mountmgr)
 
 host_c_test(NAME mountmgr.redirect_saved_link SOURCE t_redirect_saved_link.c COMPONENT mountmgr)
 if(TARGET mountmgr_redirect_saved_link)
