@@ -1675,6 +1675,8 @@ W32kPathRegionHandle(
     W32K_RGN Rgn;
     HRGN Handle;
 
+    if (Path->Count == 0)
+        return NULL;
     Flat = W32kFlattenGdiPath(Path);
     if (Flat == NULL)
     {
