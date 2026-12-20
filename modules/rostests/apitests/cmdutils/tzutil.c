@@ -121,7 +121,7 @@ static VOID
 TestList(VOID)
 {
     ULONG Count, Index;
-    SIZE_T Used = 0, Diff;
+    size_t Used = 0, Diff;
     DWORD Result;
 
     Count = ReadZones();
