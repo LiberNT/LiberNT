@@ -16,6 +16,9 @@ static PNtfsVolume Volume;
 static bool Inject;
 static unsigned IndexWrites;
 static unsigned FailAtIndexWrite;
+static bool InjectAllocation;
+static ULONG AllocationFailureSize;
+static unsigned AllocationFailures;
 
 static void
 Check(bool Condition, const char* Message)
@@ -25,6 +28,21 @@ Check(bool Condition, const char* Message)
         std::fprintf(stderr, "rename_rollback: %s\n", Message);
         std::exit(1);
     }
+}
+
+extern "C" void* __real_NtfsAllocatePoolWithTag(POOL_TYPE PoolType, size_t Size, ULONG Tag);
+extern "C" void*
+__wrap_NtfsAllocatePoolWithTag(POOL_TYPE PoolType, size_t Size, ULONG Tag)
+{
+    if (InjectAllocation &&
+        Size == AllocationFailureSize &&
+        Tag == (ULONG)'FREC')
+    {
+        ++AllocationFailures;
+        InjectAllocation = false;
+        return nullptr;
+    }
+    return __real_NtfsAllocatePoolWithTag(PoolType, Size, Tag);
 }
 
 extern "C" NTFS_WRITE_VOLUME_ROUTINE __real_NtfsWriteVolumeContext;
@@ -161,6 +179,35 @@ DeleteCase()
     Check(TryLookup(Path) == nullptr, "cleanup delete did not remove the file");
 }
 
+static void
+CaseOnlyAllocationCase()
+{
+    const std::string OldPath = "\\CaseOnly-Long-File-Name-With-Mixed-Case-0001.bin";
+    const std::string NewPath = "\\caseonly-long-file-name-with-mixed-case-0001.bin";
+    std::vector<WCHAR> OldQuery = Wide(OldPath);
+    std::vector<WCHAR> NewQuery = Wide(NewPath);
+    PNtfsFileRecord Record;
+    NTSTATUS Status;
+
+    Create(OldPath.c_str() + 1);
+    InjectAllocation = true;
+    AllocationFailures = 0;
+    AllocationFailureSize = FIELD_OFFSET(FileNameEx, Name) +
+                            (ULONG)(NewPath.size() - 1) * sizeof(WCHAR);
+    Status = NtfsMasterFileTableRenameFile(NtfsVolumeGetMft(Volume),
+                                           OldQuery.data(), (ULONG)OldQuery.size(),
+                                           NewQuery.data(), (ULONG)NewQuery.size());
+    Check(!InjectAllocation && AllocationFailures == 1,
+          "case-only allocation injection did not fire");
+    Check(Status == STATUS_INSUFFICIENT_RESOURCES,
+          "case-only rename returns the injected allocation failure");
+
+    Record = TryLookup(OldPath);
+    Check(Record != nullptr, "original name is orphaned after the failed case-only rename");
+    NtfsFileRecordDestroy(Record);
+    Delete(OldPath);
+}
+
 int
 main(int argc, char** argv)
 {
@@ -174,6 +221,7 @@ main(int argc, char** argv)
 
     RenameCase();
     DeleteCase();
+    CaseOnlyAllocationCase();
 
     NtfsVolumeDestroy(Volume);
     NtfsDiskCloseLinux();
