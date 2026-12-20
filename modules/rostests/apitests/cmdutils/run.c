@@ -259,15 +259,33 @@ LeaveTestFolder(VOID)
     SetCurrentDirectoryW(Previous);
 }
 
-/* Standard output goes through a pipe; a tool still writing once the output buffer is full is stopped and FALSE returned */
+#define TOOL_BOUND_MS 4000
+
+typedef struct _TOOL_WATCH
+{
+    HANDLE Process;
+    LONG Expired;
+} TOOL_WATCH, *PTOOL_WATCH;
+
+static VOID CALLBACK
+StopQuietTool(PVOID Context, BOOLEAN TimedOut)
+{
+    PTOOL_WATCH Watch = Context;
+
+    if (TimedOut && TerminateProcess(Watch->Process, MAXDWORD))
+        InterlockedExchange(&Watch->Expired, TRUE);
+}
+
+/* Standard output goes through a pipe; a tool still writing once the output buffer is full, or still running after TOOL_BOUND_MS, is stopped and FALSE returned */
 BOOL
 RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWORD Result)
 {
     SECURITY_ATTRIBUTES Security = { sizeof(Security), NULL, TRUE };
     PROCESS_INFORMATION Process;
-    HANDLE In = INVALID_HANDLE_VALUE, Feed, Read, Write, Error;
+    HANDLE In = INVALID_HANDLE_VALUE, Feed, Read, Write, Error, Wait = NULL;
     DWORD Length = 0, Count, Written, Size = Input ? (DWORD)strlen(Input) : 0;
     BOOL Started, Stopped = FALSE;
+    TOOL_WATCH Watch = { NULL, FALSE };
 
     *Result = MAXDWORD;
     Output[0] = 0;
@@ -295,7 +313,17 @@ RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWOR
     Started = StartTool(Tool, Arguments, In, Write, Error, CREATE_NO_WINDOW, &Process);
     CloseHandle(Write);
     CloseHandle(In);
-    while (Started && ReadFile(Read, Output + Length, sizeof(Output) - 1 - Length, &Count, NULL) && Count)
+    if (Started)
+    {
+        Watch.Process = Process.hProcess;
+        if (!RegisterWaitForSingleObject(&Wait, Process.hProcess, StopQuietTool, &Watch, TOOL_BOUND_MS, WT_EXECUTEONLYONCE))
+        {
+            ok(0, "RegisterWaitForSingleObject failed: %lu\n", GetLastError());
+            Wait = NULL;
+            Stopped = TerminateProcess(Process.hProcess, MAXDWORD);
+        }
+    }
+    while (Started && !Stopped && ReadFile(Read, Output + Length, sizeof(Output) - 1 - Length, &Count, NULL) && Count)
     {
         Length += Count;
         if (Length == sizeof(Output) - 1)
@@ -307,8 +335,13 @@ RunToolBounded(PCWSTR Tool, PCWSTR Arguments, PCSTR Input, BOOL InputPipe, PDWOR
     Output[Length] = 0;
     OutputLength = Length;
     if (Started)
+    {
+        WaitForSingleObject(Process.hProcess, INFINITE);
+        if (Wait)
+            UnregisterWaitEx(Wait, INVALID_HANDLE_VALUE);
         *Result = FinishTool(&Process);
+    }
     CloseHandle(Read);
     ReadStream(Error, Errors, sizeof(Errors));
-    return Started && !Stopped;
+    return Started && !Stopped && !Watch.Expired;
 }
