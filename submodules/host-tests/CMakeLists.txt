@@ -105,6 +105,7 @@ option(HOST_TEST_BTRFS "Build native Btrfs driver tests" ON)
 option(HOST_TEST_RDBSS "Build native RDBSS library tests" ON)
 option(HOST_TEST_SYSTEMSETTINGS "Build native Settings UI tests" ON)
 option(HOST_TEST_CALC "Build native calculator tests" ON)
+option(HOST_TEST_TASKMGR_USERS "Build native Task Manager session action tests" ON)
 
 if(BUILD_TESTING AND HOST_TEST_DHCPCSVC)
     add_subdirectory(dhcpcsvc)
@@ -357,6 +358,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_SYSTEMSETTINGS)
     add_subdirectory(systemsettings)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_TASKMGR_USERS)
+    add_subdirectory(taskmgr/session)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_MSGINA)
