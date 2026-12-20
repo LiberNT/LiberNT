@@ -705,11 +705,32 @@ Test_GdiDriver(void)
         ok_hex(Status, STATUS_PRIVILEGE_NOT_HELD);
         Status = NtSetSystemInformation(SystemUnloadGdiDriverInformation, &Section, sizeof(Section) - 1);
         ok_hex(Status, STATUS_INFO_LENGTH_MISMATCH);
-        Status = NtSetSystemInformation(SystemUnloadGdiDriverInformation, &Section, sizeof(Section));
-        ok_hex(Status, STATUS_PRIVILEGE_NOT_HELD);
+        if (Pass == 0)
+        {
+            Status = NtSetSystemInformation(SystemUnloadGdiDriverInformation, &Section, sizeof(Section));
+            ok_hex(Status, STATUS_PRIVILEGE_NOT_HELD);
+        }
 
         RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, WasEnabled, FALSE, &WasEnabled);
     }
+}
+
+/* Kept apart from NtSystemInformation: a kernel that takes the pointer stops with APC_INDEX_MISMATCH */
+START_TEST(GdiDriverUnload)
+{
+    PVOID Section = (PVOID)(ULONG_PTR)0x1000;
+    BOOLEAN WasEnabled;
+    NTSTATUS Status;
+
+    Status = RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+    if (!NT_SUCCESS(Status))
+    {
+        skip("SeLoadDriverPrivilege is not held: 0x%lx\n", Status);
+        return;
+    }
+    Status = NtSetSystemInformation(SystemUnloadGdiDriverInformation, &Section, sizeof(Section));
+    ok_hex(Status, STATUS_PRIVILEGE_NOT_HELD);
+    RtlAdjustPrivilege(SE_LOAD_DRIVER_PRIVILEGE, WasEnabled, FALSE, &WasEnabled);
 }
 
 START_TEST(NtSystemInformation)

@@ -204,6 +204,7 @@ extern void func_NtSetValueKey(void);
 extern void func_NtSetVolumeInformationFile(void);
 extern void func_NtStartProfile(void);
 extern void func_NtSystemInformation(void);
+extern void func_GdiDriverUnload(void);
 extern void func_NtTerminateProcess(void);
 extern void func_NtTerminateThread(void);
 extern void func_NtUnloadDriver(void);
@@ -563,6 +564,7 @@ const struct test winetest_testlist[] =
     { "NtSetVolumeInformationFile",     func_NtSetVolumeInformationFile },
     { "NtStartProfile",                 func_NtStartProfile },
     { "NtSystemInformation",            func_NtSystemInformation },
+    { "GdiDriverUnload",                func_GdiDriverUnload },
     { "NtTerminateProcess",             func_NtTerminateProcess },
     { "NtTerminateThread",              func_NtTerminateThread },
     { "ThreadStackRelease",             func_ThreadStackRelease },
