@@ -501,3 +501,4 @@
 @ stdcall NtUserEnterMoveSizeLoop(ptr int64 long)
 @ stdcall NtUserIsInterceptWindow(ptr ptr)
 @ stdcall NtUserRegisterCloakedNotification(ptr long)
+@ stdcall NtUserGetClipboardMetadata(long ptr)

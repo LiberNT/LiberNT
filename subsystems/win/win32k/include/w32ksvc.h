@@ -951,7 +951,7 @@
     W32KSVC(UserGetClipboardAccessToken, 0, STUB, INVALID, LASTERROR)
     W32KSVC(UserGetClipboardData, 2, FULL, ZERO, LASTERROR)
     W32KSVC(UserGetClipboardFormatName, 3, FULL, ZERO, LASTERROR)
-    W32KSVC(UserGetClipboardMetadata, 0, STUB, INVALID, LASTERROR)
+    W32KSVC(UserGetClipboardMetadata, 2, FULL, INVALID, LASTERROR)
     W32KSVC(UserGetClipboardOwner, 0, FULL, ZERO, LASTERROR)
     W32KSVC(UserGetClipboardSequenceNumber, 0, FULL, ZERO, LASTERROR)
     W32KSVC(UserGetClipboardViewer, 0, FULL, ZERO, LASTERROR)

@@ -1497,3 +1497,66 @@ NtUserGetClipboardData(
     W32kLeaveUser();
     return NULL;
 }
+
+BOOL
+NTAPI
+NtUserGetClipboardMetadata(
+    _In_ UINT FormatId,
+    _Inout_ PGETCLIPBMETADATA Metadata)
+{
+    PW32K_PROCESS W32Process;
+    PW32K_CLIPBOARD Clipboard;
+    PW32K_CLIP_FORMAT Format;
+    GETCLIPBMETADATA Result;
+    UINT Version;
+
+    PAGED_CODE();
+
+    _SEH2_TRY
+    {
+        ProbeForWrite(Metadata, sizeof(*Metadata), sizeof(ULONG));
+        Version = Metadata->Version;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+
+    /* FIXME: the last errors of a version other than 1 and of a format the clipboard lacks stand in until measured */
+    if (Version != 1)
+    {
+        W32kSetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+    RtlZeroMemory(&Result, sizeof(Result));
+    Result.Version = 1;
+    W32kEnterUserShared();
+    W32Process = W32kGetCurrentProcess();
+    Clipboard = (W32Process != NULL && W32Process->WindowStation != NULL) ?
+                    W32kFindClipboard(W32Process->WindowStation) : NULL;
+    Format = (Clipboard != NULL && FormatId != 0) ? W32kGetFormat(Clipboard, FormatId) : NULL;
+    if (Format != NULL)
+    {
+        Result.IsSynthetic = Format->From != 0;
+        Result.IsDelayRendered = Format->Data == NULL && Format->From == 0;
+    }
+    W32kLeaveUser();
+    if (Format == NULL)
+    {
+        W32kSetLastError(ERROR_NOT_FOUND);
+        return FALSE;
+    }
+    _SEH2_TRY
+    {
+        *Metadata = Result;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        W32kSetLastNtError(_SEH2_GetExceptionCode());
+        _SEH2_YIELD(return FALSE);
+    }
+    _SEH2_END;
+    return TRUE;
+}
