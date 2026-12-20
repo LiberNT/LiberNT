@@ -13,6 +13,8 @@
 @ stdcall BitBlt(ptr ptr ptr ptr ptr ptr ptr ptr ptr) gdi32full.BitBlt
 @ stdcall CancelDC(ptr) gdi32full.CancelDC
 @ stdcall CheckColorsInGamut(ptr ptr ptr ptr) gdi32full.CheckColorsInGamut
+@ stdcall ClearBitmapAttributes(ptr long) gdi32full.ClearBitmapAttributes
+@ stdcall ClearBrushAttributes(ptr long) gdi32full.ClearBrushAttributes
 @ stdcall ChoosePixelFormat(ptr ptr) gdi32full.ChoosePixelFormat
 @ stdcall Chord(ptr ptr ptr ptr ptr ptr ptr ptr ptr) gdi32full.Chord
 @ stdcall CloseEnhMetaFile(ptr) gdi32full.CloseEnhMetaFile
@@ -315,6 +317,10 @@
 @ stdcall EndFormPage(ptr) gdi32full.EndFormPage
 @ stdcall EndPage(ptr) gdi32full.EndPage
 @ stdcall EndPath(ptr) gdi32full.EndPath
+@ stdcall EngAcquireSemaphore(ptr) gdi32full.EngAcquireSemaphore
+@ stdcall EngCreateSemaphore() gdi32full.EngCreateSemaphore
+@ stdcall EngDeleteSemaphore(ptr) gdi32full.EngDeleteSemaphore
+@ stdcall EngReleaseSemaphore(ptr) gdi32full.EngReleaseSemaphore
 @ stdcall EngAssociateSurface(ptr ptr long) win32u.NtGdiEngAssociateSurface
 @ stdcall EngCreateBitmap(ptr ptr ptr ptr ptr ptr) gdi32full.EngCreateBitmap
 @ stdcall EngCreateDeviceBitmap(ptr ptr ptr ptr) gdi32full.EngCreateDeviceBitmap
@@ -380,11 +386,13 @@
 @ stdcall GdiTransparentBlt(ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr ptr) gdi32full.GdiTransparentBlt
 @ stdcall GetArcDirection(ptr) gdi32full.GetArcDirection
 @ stdcall GetAspectRatioFilterEx(ptr ptr) gdi32full.GetAspectRatioFilterEx
+@ stdcall GetBitmapAttributes(ptr) gdi32full.GetBitmapAttributes
 @ stdcall GetBitmapBits(ptr ptr ptr) gdi32full.GetBitmapBits
 @ stdcall GetBitmapDimensionEx(ptr ptr) gdi32full.GetBitmapDimensionEx
 @ stdcall GetBkColor(ptr) gdi32full.GetBkColor
 @ stdcall GetBkMode(ptr) gdi32full.GetBkMode
 @ stdcall GetBoundsRect(ptr ptr ptr) gdi32full.GetBoundsRect
+@ stdcall GetBrushAttributes(ptr) gdi32full.GetBrushAttributes
 @ stdcall GetBrushOrgEx(ptr ptr) gdi32full.GetBrushOrgEx
 @ stdcall GetCharABCWidthsA(ptr ptr ptr ptr) gdi32full.GetCharABCWidthsA
 @ stdcall GetCharABCWidthsFloatA(ptr ptr ptr ptr) gdi32full.GetCharABCWidthsFloatA
@@ -483,6 +491,7 @@
 @ stdcall GetTextExtentPointI(ptr ptr ptr ptr) gdi32full.GetTextExtentPointI
 @ stdcall GetTextExtentPointW(ptr ptr ptr ptr) gdi32full.GetTextExtentPointW
 @ stdcall GetTextFaceA(ptr ptr ptr) gdi32full.GetTextFaceA
+@ stdcall GetTextFaceAliasW(ptr long ptr) gdi32full.GetTextFaceAliasW
 @ stdcall GetTextFaceW(ptr ptr ptr) gdi32full.GetTextFaceW
 @ stdcall GetTextMetricsA(ptr ptr) gdi32full.GetTextMetricsA
 @ stdcall GetTextMetricsW(ptr ptr) gdi32full.GetTextMetricsW
@@ -554,11 +563,13 @@
 @ stdcall SelectPalette(ptr ptr ptr) gdi32full.SelectPalette
 @ stdcall SetAbortProc(ptr ptr) gdi32full.SetAbortProc
 @ stdcall SetArcDirection(ptr ptr) gdi32full.SetArcDirection
+@ stdcall SetBitmapAttributes(ptr long) gdi32full.SetBitmapAttributes
 @ stdcall SetBitmapBits(ptr ptr ptr) gdi32full.SetBitmapBits
 @ stdcall SetBitmapDimensionEx(ptr ptr ptr ptr) gdi32full.SetBitmapDimensionEx
 @ stdcall SetBkColor(ptr ptr) gdi32full.SetBkColor
 @ stdcall SetBkMode(ptr ptr) gdi32full.SetBkMode
 @ stdcall SetBoundsRect(ptr ptr ptr) gdi32full.SetBoundsRect
+@ stdcall SetBrushAttributes(ptr long) gdi32full.SetBrushAttributes
 @ stdcall SetBrushOrgEx(ptr ptr ptr ptr) gdi32full.SetBrushOrgEx
 @ stdcall SetColorAdjustment(ptr ptr) gdi32full.SetColorAdjustment
 @ stdcall SetColorSpace(ptr ptr) gdi32full.SetColorSpace

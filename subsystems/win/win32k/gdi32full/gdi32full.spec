@@ -13,6 +13,8 @@
 @ stdcall BitBlt(long long long long long long long long long)
 @ stdcall CancelDC(long)
 @ stdcall CheckColorsInGamut(ptr ptr ptr ptr)
+@ stdcall ClearBitmapAttributes(long long) NtGdiClearBitmapAttributes
+@ stdcall ClearBrushAttributes(long long) NtGdiClearBrushAttributes
 @ stdcall ChoosePixelFormat(long ptr)
 @ stdcall Chord(long long long long long long long long long)
 @ stdcall CloseEnhMetaFile(long)
@@ -125,6 +127,10 @@
 @ stdcall EndFormPage(ptr)
 @ stdcall EndPage(long)
 @ stdcall EndPath(long)
+@ stdcall EngAcquireSemaphore(ptr)
+@ stdcall EngCreateSemaphore()
+@ stdcall EngDeleteSemaphore(ptr)
+@ stdcall EngReleaseSemaphore(ptr)
 @ stdcall EngCreateBitmap(ptr ptr ptr ptr ptr ptr)
 @ stdcall EngCreateDeviceBitmap(ptr ptr ptr ptr)
 @ stdcall EngCreateDeviceSurface(ptr ptr ptr ptr)
@@ -189,11 +195,13 @@
 @ stdcall GdiTransparentBlt(long long long long long long long long long long long)
 @ stdcall GetArcDirection(long)
 @ stdcall GetAspectRatioFilterEx(long ptr)
+@ stdcall GetBitmapAttributes(long)
 @ stdcall GetBitmapBits(long long ptr) NtGdiGetBitmapBits
 @ stdcall GetBitmapDimensionEx(long ptr) NtGdiGetBitmapDimension
 @ stdcall GetBkColor(long)
 @ stdcall GetBkMode(long)
 @ stdcall GetBoundsRect(long ptr long) NtGdiGetBoundsRect
+@ stdcall GetBrushAttributes(long)
 @ stdcall GetBrushOrgEx(long ptr)
 @ stdcall GetCharABCWidthsA(long long long ptr)
 @ stdcall GetCharABCWidthsFloatA(long long long ptr)
@@ -292,6 +300,7 @@
 @ stdcall GetTextExtentPointI(long ptr long ptr)
 @ stdcall GetTextExtentPointW(long wstr long ptr)
 @ stdcall GetTextFaceA(long long ptr)
+@ stdcall GetTextFaceAliasW(long long ptr)
 @ stdcall GetTextFaceW(long long ptr)
 @ stdcall GetTextMetricsA(long ptr)
 @ stdcall GetTextMetricsW(long ptr)
@@ -363,11 +372,13 @@
 @ stdcall SelectPalette(long long long)
 @ stdcall SetAbortProc(long ptr)
 @ stdcall SetArcDirection(long long)
+@ stdcall SetBitmapAttributes(long long) NtGdiSetBitmapAttributes
 @ stdcall SetBitmapBits(long long ptr) NtGdiSetBitmapBits
 @ stdcall SetBitmapDimensionEx(long long long ptr) NtGdiSetBitmapDimension
 @ stdcall SetBkColor(long long)
 @ stdcall SetBkMode(long long)
 @ stdcall SetBoundsRect(long ptr long) NtGdiSetBoundsRect
+@ stdcall SetBrushAttributes(long long) NtGdiSetBrushAttributes
 @ stdcall SetBrushOrgEx(long long long ptr)
 @ stdcall SetColorAdjustment(long ptr) NtGdiSetColorAdjustment
 @ stdcall SetColorSpace(long long)

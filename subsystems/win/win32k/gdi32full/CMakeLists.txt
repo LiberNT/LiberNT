@@ -25,6 +25,8 @@ list(APPEND SOURCE
     uniscribe/shape.c
     uniscribe/shaping.c
     uniscribe/usp10.c
+    engsem.c
+    lntexports.c
     stubs.c)
 
 add_library(gdi32full MODULE
