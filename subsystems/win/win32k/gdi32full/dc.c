@@ -2753,8 +2753,7 @@ BOOL WINAPI GdiIsPlayMetafileDC( HDC hdc )
  */
 INT WINAPI DrawEscape( HDC hdc, INT escape, INT input_size, const char *input )
 {
-    FIXME( "stub\n" );
-    return 0;
+    return NtGdiDrawEscape( hdc, escape, input_size, (char *)input );
 }
 
 /*******************************************************************

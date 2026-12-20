@@ -331,6 +331,7 @@ W32kCleanupDc(
 
     if (Dc->Bitmap != NULL)
     {
+        InterlockedCompareExchangePointer((PVOID *)&Dc->Bitmap->SelectedDc, NULL, Dc->Header.Handle);
         Selections = InterlockedDecrement(&Dc->Bitmap->SelectCount);
         ASSERT(Selections >= 0);
         W32kDereferenceGdiObject(Dc->Bitmap);
@@ -1221,6 +1222,7 @@ NtGdiSelectBitmap(
     W32K_DC_ATTR Attr;
     ULONG DeviceBits;
     LONG Selections;
+    PVOID Selected;
 
     Bitmap = W32kReferenceBitmap(BitmapHandle);
     if (Bitmap == NULL)
@@ -1264,6 +1266,11 @@ NtGdiSelectBitmap(
         W32kDereferenceGdiObject(Bitmap);
         return NULL;
     }
+    else
+    {
+        Selected = InterlockedExchangePointer((PVOID *)&Bitmap->SelectedDc, Dc->Header.Handle);
+        ASSERT(Selected == NULL);
+    }
 
     Previous = Dc->Bitmap;
     Dc->Bitmap = Bitmap;
@@ -1278,6 +1285,7 @@ NtGdiSelectBitmap(
         Dc->HasClip = FALSE;
     }
     Result = W32kStockAwareHandle(&Previous->Surface.Header);
+    InterlockedCompareExchangePointer((PVOID *)&Previous->SelectedDc, NULL, Dc->Header.Handle);
     Selections = InterlockedDecrement(&Previous->SelectCount);
     ASSERT(Selections >= 0);
     W32kUnlockDc(Dc);
@@ -2725,4 +2733,42 @@ W32kInitializeDcs(VOID)
     W32kRegisterGdiCleanup(W32kGdiTypeMemoryDc, W32kCleanupDc);
     W32kRegisterGdiCleanup(W32kGdiTypeEnhMetaDc, W32kCleanupDc);
     return STATUS_SUCCESS;
+}
+
+LONG
+APIENTRY
+NtGdiGetDeviceWidth(
+    _In_ HDC Handle)
+{
+    W32K_DC_ATTR Attr;
+    PW32K_DC Dc;
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return 0;
+    W32kDcReadAttr(Dc, &Attr);
+    W32kUnlockDc(Dc);
+    ASSERT(Attr.VisRect.right >= Attr.VisRect.left);
+    return Attr.VisRect.right - Attr.VisRect.left;
+}
+
+INT
+APIENTRY
+NtGdiDrawEscape(
+    _In_ HDC Handle,
+    _In_ INT Escape,
+    _In_ INT Size,
+    _In_reads_bytes_opt_(Size) LPSTR Data)
+{
+    PW32K_DC Dc;
+
+    UNREFERENCED_PARAMETER(Escape);
+    UNREFERENCED_PARAMETER(Size);
+    UNREFERENCED_PARAMETER(Data);
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return -1;
+    /* TODO: the draw escapes of printer drivers; until then no escape is implemented */
+    W32kUnlockDc(Dc);
+    return 0;
 }

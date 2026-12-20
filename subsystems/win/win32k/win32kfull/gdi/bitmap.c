@@ -875,3 +875,36 @@ NtGdiSetBitmapBits(
     W32kDereferenceGdiObject(Bitmap);
     return Count;
 }
+
+BOOL
+APIENTRY
+NtGdiMonoBitmap(
+    _In_ HBITMAP Handle)
+{
+    PW32K_BITMAP Bitmap;
+    BOOL Result;
+
+    Bitmap = W32kReferenceBitmap(Handle);
+    if (Bitmap == NULL)
+        return FALSE;
+    /* FIXME: a 1 bpp DIB section whose colour table is not black and white counts as monochrome */
+    Result = Bitmap->Info.bmBitsPixel == 1 && Bitmap->Info.bmPlanes == 1;
+    W32kDereferenceGdiObject(Bitmap);
+    return Result;
+}
+
+HDC
+APIENTRY
+NtGdiGetDCforBitmap(
+    _In_ HBITMAP Handle)
+{
+    PW32K_BITMAP Bitmap;
+    HDC Result;
+
+    Bitmap = W32kReferenceBitmap(Handle);
+    if (Bitmap == NULL)
+        return NULL;
+    Result = ReadPointerAcquire((PVOID *)&Bitmap->SelectedDc);
+    W32kDereferenceGdiObject(Bitmap);
+    return Result;
+}

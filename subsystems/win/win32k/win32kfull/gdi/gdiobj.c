@@ -1153,3 +1153,118 @@ NtGdiInit(VOID)
 {
     return W32kGetCurrentProcess() != NULL;
 }
+
+HBITMAP
+APIENTRY
+NtGdiGetObjectBitmapHandle(
+    _In_ HBRUSH Handle,
+    _Out_ UINT *Usage)
+{
+    PW32K_GDI_BRUSH Brush;
+    HBITMAP Result = NULL;
+
+    Brush = W32kReferenceBrush(Handle);
+    if (Brush == NULL)
+        return NULL;
+    if (Brush->Style == BS_PATTERN)
+        Result = (HBITMAP)Brush->Hatch;
+    /* FIXME: a DIB pattern brush keeps no bitmap handle, so it returns none */
+    W32kDereferenceGdiObject(Brush);
+    if (Result == NULL)
+        return NULL;
+    _SEH2_TRY
+    {
+        ProbeForWrite(Usage, sizeof(*Usage), sizeof(ULONG));
+        *Usage = DIB_RGB_COLORS;
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Result = NULL;
+    }
+    _SEH2_END;
+    return Result;
+}
+
+static const COLORREF W32kEnumColors[] =
+{
+    RGB(0x00, 0x00, 0x00), RGB(0xFF, 0xFF, 0xFF), RGB(0xFF, 0x00, 0x00), RGB(0x00, 0xFF, 0x00),
+    RGB(0x00, 0x00, 0xFF), RGB(0xFF, 0xFF, 0x00), RGB(0xFF, 0x00, 0xFF), RGB(0x00, 0xFF, 0xFF),
+    RGB(0x80, 0x00, 0x00), RGB(0x00, 0x80, 0x00), RGB(0x80, 0x80, 0x00), RGB(0x00, 0x00, 0x80),
+    RGB(0x80, 0x00, 0x80), RGB(0x00, 0x80, 0x80), RGB(0x80, 0x80, 0x80), RGB(0xC0, 0xC0, 0xC0)
+};
+
+#define W32K_ENUM_HATCHES (HS_DIAGCROSS - HS_HORIZONTAL + 1)
+
+/* FIXME: the sixteen solid colours and the black hatches stand in for the objects the device enumerates */
+ULONG
+APIENTRY
+NtGdiEnumObjects(
+    _In_ HDC Handle,
+    _In_ INT ObjectType,
+    _In_ ULONG Size,
+    _Out_writes_bytes_opt_(Size) PVOID Buffer)
+{
+    ULONG Count, Element, Fit, Index;
+    PW32K_DC Dc;
+
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return 0;
+    W32kUnlockDc(Dc);
+    switch (ObjectType)
+    {
+        case OBJ_PEN:
+            Count = RTL_NUMBER_OF(W32kEnumColors);
+            Element = sizeof(LOGPEN);
+            break;
+        case OBJ_BRUSH:
+            Count = RTL_NUMBER_OF(W32kEnumColors) + W32K_ENUM_HATCHES;
+            Element = sizeof(LOGBRUSH);
+            break;
+        default:
+            W32kSetLastError(ERROR_INVALID_PARAMETER);
+            return 0;
+    }
+    if (Buffer == NULL)
+        return Count;
+    Fit = min(Count, Size / Element);
+    _SEH2_TRY
+    {
+        ProbeForWrite(Buffer, (SIZE_T)Fit * Element, sizeof(ULONG));
+        for (Index = 0; Index < Fit; Index++)
+        {
+            if (ObjectType == OBJ_PEN)
+            {
+                LOGPEN *Pen = (LOGPEN *)Buffer + Index;
+
+                Pen->lopnStyle = PS_SOLID;
+                Pen->lopnWidth.x = 1;
+                Pen->lopnWidth.y = 0;
+                Pen->lopnColor = W32kEnumColors[Index];
+            }
+            else
+            {
+                LOGBRUSH *Brush = (LOGBRUSH *)Buffer + Index;
+
+                if (Index < RTL_NUMBER_OF(W32kEnumColors))
+                {
+                    Brush->lbStyle = BS_SOLID;
+                    Brush->lbColor = W32kEnumColors[Index];
+                    Brush->lbHatch = 0;
+                }
+                else
+                {
+                    Brush->lbStyle = BS_HATCHED;
+                    Brush->lbColor = RGB(0, 0, 0);
+                    Brush->lbHatch = HS_HORIZONTAL + (Index - RTL_NUMBER_OF(W32kEnumColors));
+                }
+            }
+        }
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Fit = 0;
+    }
+    _SEH2_END;
+    return Fit;
+}

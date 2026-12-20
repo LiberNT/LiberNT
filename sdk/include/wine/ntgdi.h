@@ -348,10 +348,12 @@ W32KAPI INT      WINAPI NtGdiDescribePixelFormat( HDC hdc, INT format, UINT size
 W32KAPI LONG     WINAPI NtGdiDoPalette( HGDIOBJ handle, WORD start, WORD count, void *entries,
                                         DWORD func, BOOL inbound );
 W32KAPI BOOL     WINAPI NtGdiDrawStream( HDC hdc, ULONG in, void *pvin );
+W32KAPI INT      WINAPI NtGdiDrawEscape( HDC hdc, INT escape, INT size, char *data );
 W32KAPI BOOL     WINAPI NtGdiEllipse( HDC hdc, INT left, INT top, INT right, INT bottom );
 W32KAPI INT      WINAPI NtGdiEndDoc( HDC hdc );
 W32KAPI BOOL     WINAPI NtGdiEndPath( HDC hdc );
 W32KAPI INT      WINAPI NtGdiEndPage( HDC hdc );
+W32KAPI ULONG    WINAPI NtGdiEnumObjects( HDC hdc, INT type, ULONG size, void *buffer );
 W32KAPI BOOL     WINAPI NtGdiEnumFonts( HDC hdc, ULONG type, ULONG win32_compat, ULONG face_name_len,
                                         const WCHAR *face_name, ULONG charset, ULONG *count, void *buf );
 W32KAPI BOOL     WINAPI NtGdiEqualRgn( HRGN hrgn1, HRGN hrgn2 );

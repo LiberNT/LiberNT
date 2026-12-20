@@ -30,10 +30,8 @@
 #include "native_stubs.h"
 
 #ifdef __REACTOS__
-W32KAPI ULONG WINAPI NtGdiEnumObjects( HDC hdc, INT type, ULONG size, void *buffer );
 W32KAPI DWORD WINAPI NtGdiGetCharacterPlacementW( HDC hdc, const WCHAR *str, INT count, INT max_extent,
                                                   GCP_RESULTSW *results, DWORD flags );
-W32KAPI INT WINAPI NtGdiDrawEscape( HDC hdc, INT escape, INT size, char *data );
 W32KAPI BOOL WINAPI NtGdiInit(void);
 W32KAPI HBITMAP WINAPI NtGdiSetBitmapAttributes( HBITMAP bitmap, DWORD flags );
 W32KAPI HBITMAP WINAPI NtGdiClearBitmapAttributes( HBITMAP bitmap, DWORD flags );

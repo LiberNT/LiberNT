@@ -1002,3 +1002,35 @@ NtGdiPolyTextOutW(
     W32kFontFree(Texts);
     return Result;
 }
+
+BOOL
+APIENTRY
+NtGdiGetTextExtent(
+    _In_ HDC Handle,
+    _In_reads_(Count) LPWSTR String,
+    _In_ INT Count,
+    _Out_ LPSIZE Size,
+    _In_ UINT Flags)
+{
+    return NtGdiGetTextExtentExW(Handle, String, Count, 0, NULL, NULL, Size, Flags);
+}
+
+/* FIXME: the character set in the high word and the code page in the low word stand in until measured */
+DWORD
+APIENTRY
+NtGdiGetCharSet(
+    _In_ HDC Handle)
+{
+    W32K_DC_ATTR Attr;
+    PW32K_DC Dc;
+    UINT CharSet;
+
+    CharSet = GreGetTextCharsetInfo(Handle, NULL, 0);
+    Dc = W32kLockDc(Handle);
+    if (Dc == NULL)
+        return 0;
+    W32kDcReadAttr(Dc, &Attr);
+    W32kUnlockDc(Dc);
+    ASSERT(CharSet <= 0xFF);
+    return ((DWORD)CharSet << 16) | (Attr.FontCodePage & 0xFFFF);
+}

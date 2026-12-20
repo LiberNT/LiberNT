@@ -68,6 +68,7 @@ typedef struct _W32K_BITMAP
     BITMAP Info;
     SIZE Dimension;
     LONG SelectCount;
+    HDC SelectedDc;
     HPALETTE Palette;
     W32K_BITMAP_DIB Dib;
 } W32K_BITMAP, *PW32K_BITMAP;
