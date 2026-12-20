@@ -14,6 +14,7 @@ extern void func_HString(void);
 extern void func_HttpClient(void);
 extern void func_HttpContentSignature(void);
 extern void func_HttpResponseMetadata(void);
+extern void func_PropertyValueMarshal(void);
 extern void func_Language(void);
 extern void func_MediaSessionManager(void);
 extern void func_NotificationData(void);
@@ -48,6 +49,7 @@ const struct test winetest_testlist[] =
     { "HttpClient", func_HttpClient },
     { "HttpContentSignature", func_HttpContentSignature },
     { "HttpResponseMetadata", func_HttpResponseMetadata },
+    { "PropertyValueMarshal", func_PropertyValueMarshal },
     { "Language", func_Language },
     { "MediaSessionManager", func_MediaSessionManager },
     { "NotificationData", func_NotificationData },
