@@ -136,15 +136,27 @@ WindowProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(hwnd, msg, wParam, lParam);
 }
 
+static BOOL
+SendMouse(DWORD Flags, LONG dx, LONG dy)
+{
+    INPUT Input = {};
+
+    Input.type = INPUT_MOUSE;
+    Input.mi.dx = dx;
+    Input.mi.dy = dy;
+    Input.mi.dwFlags = Flags;
+    return SendInput(1, &Input, sizeof(Input)) == 1;
+}
+
 static void
 TestDrag(HWND Window, IDataObject *DataObject, IDropSource *DropSource)
 {
     CShDragTarget Target;
-    INPUT Input = {};
     MSG Msg;
     RECT rc;
     POINT Point;
     DWORD Effect = 0xdeadbeef;
+    BOOL Ready;
     HRESULT hr;
 
     hr = RegisterDragDrop(Window, &Target);
@@ -154,18 +166,40 @@ TestDrag(HWND Window, IDataObject *DataObject, IDropSource *DropSource)
     GetWindowRect(Window, &rc);
     Point.x = (rc.left + rc.right) / 2;
     Point.y = (rc.top + rc.bottom) / 2;
-    ok(SetCursorPos(Point.x, Point.y), "SetCursorPos failed: %lu\n", GetLastError());
-    ok(WindowFromPoint(Point) == Window, "The drop window is not under the cursor\n");
-
-    Input.type = INPUT_MOUSE;
-    Input.mi.dwFlags = MOUSEEVENTF_LEFTDOWN;
-    Target.m_ButtonDown = TRUE;
-    s_ButtonDownSeen = FALSE;
-    ok(SendInput(1, &Input, sizeof(Input)) == 1, "SendInput failed: %lu\n", GetLastError());
-    while (!s_ButtonDownSeen && GetMessageW(&Msg, NULL, 0, 0) > 0)
+    Ready = SetCursorPos(Point.x, Point.y);
+    ok(Ready, "SetCursorPos failed: %lu\n", GetLastError());
+    if (Ready)
+    {
+        Ready = WindowFromPoint(Point) == Window;
+        ok(Ready, "The drop window is not under the cursor\n");
+    }
+    if (Ready)
+    {
+        s_ButtonDownSeen = FALSE;
+        Ready = SendMouse(MOUSEEVENTF_LEFTDOWN, 0, 0);
+        ok(Ready, "SendInput failed: %lu\n", GetLastError());
+        Target.m_ButtonDown = Ready;
+    }
+    while (Ready && !s_ButtonDownSeen && GetMessageW(&Msg, NULL, 0, 0) > 0)
     {
         TranslateMessage(&Msg);
         DispatchMessageW(&Msg);
+    }
+    if (Ready)
+    {
+        Ready = s_ButtonDownSeen;
+        ok(Ready, "The button press did not reach the drop window\n");
+    }
+    if (Ready)
+    {
+        Ready = SendMouse(MOUSEEVENTF_MOVE, 1, 1);
+        ok(Ready, "SendInput failed: %lu\n", GetLastError());
+    }
+    if (!Ready)
+    {
+        Target.ReleaseButton();
+        RevokeDragDrop(Window);
+        return;
     }
     hr = SHDoDragDrop(Window, DataObject, DropSource, DROPEFFECT_COPY | DROPEFFECT_MOVE | DROPEFFECT_LINK, &Effect);
     Target.ReleaseButton();
@@ -190,7 +224,11 @@ START_TEST(SHDoDragDrop)
 
     GetTempPathW(_countof(Base), Base);
     StringCchPrintfW(Dir, _countof(Dir), L"%sSHDoDragDrop%lu", Base, GetCurrentProcessId());
-    ok(CreateDirectoryW(Dir, NULL), "CreateDirectoryW failed: %lu\n", GetLastError());
+    if (!CreateDirectoryW(Dir, NULL))
+    {
+        ok(FALSE, "CreateDirectoryW failed: %lu\n", GetLastError());
+        return;
+    }
 
     hr = OleInitialize(NULL);
     ok_hex(hr, S_OK);

@@ -468,7 +468,11 @@ TestFolder(HWND Host, NSTCSTYLE Style, PCWSTR Dir, PCWSTR Name, PCWSTR Source, U
 
     StringCchPrintfW(Dest, _countof(Dest), L"%s\\Dest%u", Dir, Index);
     StringCchPrintfW(Target, _countof(Target), L"%s\\%s", Dest, Name);
-    ok(CreateDirectoryW(Dest, NULL), "CreateDirectoryW failed: %lu\n", GetLastError());
+    if (!CreateDirectoryW(Dest, NULL))
+    {
+        ok(FALSE, "CreateDirectoryW failed: %lu\n", GetLastError());
+        return;
+    }
     hr = SHCreateItemFromParsingName(Dest, NULL, IID_PPV_ARG(IShellItem, &DestItem));
     ok_hex(hr, S_OK);
     if (DestItem)
@@ -774,7 +778,7 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
     CComPtr<IShellItem> RootItem;
     CRecordingDropTarget Target;
     NMTREEVIEWW Notify = {};
-    INPUT Press = {};
+    INPUT Press = {}, Move = {};
     MSG Msg;
     WCHAR LongDir[MAX_PATH];
     RECT rc = { 0, 0, 300, 200 };
@@ -782,6 +786,7 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
     HTREEITEM Root;
     POINT Point;
     BOOL Disabled = (Style & NSTCS_DISABLEDRAGDROP) != 0;
+    BOOL Ready;
     HRESULT hr;
 
     hr = SHCreateItemFromParsingName(Dir, NULL, IID_PPV_ARG(IShellItem, &RootItem));
@@ -830,8 +835,13 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
     GetWindowRect(TargetWindow, &rc);
     Point.x = (rc.left + rc.right) / 2;
     Point.y = (rc.top + rc.bottom) / 2;
-    ok(SetCursorPos(Point.x, Point.y), "SetCursorPos failed: %lu\n", GetLastError());
-    ok(WindowFromPoint(Point) == TargetWindow, "The drop window is not under the cursor\n");
+    Ready = SetCursorPos(Point.x, Point.y);
+    ok(Ready, "SetCursorPos failed: %lu\n", GetLastError());
+    if (Ready)
+    {
+        Ready = WindowFromPoint(Point) == TargetWindow;
+        ok(Ready, "The drop window is not under the cursor\n");
+    }
 
     Notify.hdr.hwndFrom = Tree;
     Notify.hdr.idFrom = GetDlgCtrlID(Tree);
@@ -844,13 +854,38 @@ TestDrag(HWND Host, HWND TargetWindow, NSTCSTYLE Style, UINT Code, PCWSTR Dir)
     Notify.ptDrag.y = (rc.top + rc.bottom) / 2;
     Press.type = INPUT_MOUSE;
     Press.mi.dwFlags = Code == TVN_BEGINRDRAGW ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_LEFTDOWN;
-    Target.m_ReleaseFlags = Code == TVN_BEGINRDRAGW ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP;
-    s_ButtonDownSeen = FALSE;
-    ok(SendInput(1, &Press, sizeof(Press)) == 1, "SendInput failed: %lu\n", GetLastError());
-    while (!s_ButtonDownSeen && GetMessageW(&Msg, NULL, 0, 0) > 0)
+    if (Ready)
+    {
+        s_ButtonDownSeen = FALSE;
+        Ready = SendInput(1, &Press, sizeof(Press)) == 1;
+        ok(Ready, "SendInput failed: %lu\n", GetLastError());
+        if (Ready)
+            Target.m_ReleaseFlags = Code == TVN_BEGINRDRAGW ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_LEFTUP;
+    }
+    while (Ready && !s_ButtonDownSeen && GetMessageW(&Msg, NULL, 0, 0) > 0)
     {
         TranslateMessage(&Msg);
         DispatchMessageW(&Msg);
+    }
+    if (Ready)
+    {
+        Ready = s_ButtonDownSeen;
+        ok(Ready, "The button press did not reach the drop window\n");
+    }
+    if (Ready)
+    {
+        Move.type = INPUT_MOUSE;
+        Move.mi.dx = 1;
+        Move.mi.dy = 1;
+        Move.mi.dwFlags = MOUSEEVENTF_MOVE;
+        Ready = SendInput(1, &Move, sizeof(Move)) == 1;
+        ok(Ready, "SendInput failed: %lu\n", GetLastError());
+    }
+    if (!Ready)
+    {
+        Target.ReleaseButton();
+        RevokeDragDrop(TargetWindow);
+        goto Cleanup;
     }
     SendMessageW(View, WM_NOTIFY, Notify.hdr.idFrom, (LPARAM)&Notify);
     Target.ReleaseButton();
@@ -876,20 +911,30 @@ START_TEST(FolderTreeDrop)
     WNDCLASSW wc = { 0 }, DragWc;
     HANDLE File;
     HWND Host, DragTarget;
+    BOOL DesktopFree;
     HRESULT hr;
 
     GetTempPathW(_countof(Base), Base);
     StringCchPrintfW(Name, _countof(Name), L"FolderTreeDrop%lu.txt", GetCurrentProcessId());
     StringCchPrintfW(Dir, _countof(Dir), L"%sFolderTreeDrop%lu", Base, GetCurrentProcessId());
     StringCchPrintfW(Source, _countof(Source), L"%s\\%s", Dir, Name);
-    ok(CreateDirectoryW(Dir, NULL), "CreateDirectoryW failed: %lu\n", GetLastError());
+    if (!CreateDirectoryW(Dir, NULL))
+    {
+        ok(FALSE, "CreateDirectoryW failed: %lu\n", GetLastError());
+        return;
+    }
     File = CreateFileW(Source, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
     ok(File != INVALID_HANDLE_VALUE, "CreateFileW failed: %lu\n", GetLastError());
-    if (File != INVALID_HANDLE_VALUE)
-        CloseHandle(File);
+    if (File == INVALID_HANDLE_VALUE)
+    {
+        RemoveDirectoryW(Dir);
+        return;
+    }
+    CloseHandle(File);
     hr = SHGetFolderPathW(NULL, CSIDL_DESKTOPDIRECTORY, NULL, SHGFP_TYPE_CURRENT, Desktop);
     ok_hex(hr, S_OK);
     StringCchPrintfW(DesktopTarget, _countof(DesktopTarget), L"%s\\%s", Desktop, Name);
+    DesktopFree = SUCCEEDED(hr) && GetFileAttributesW(DesktopTarget) == INVALID_FILE_ATTRIBUTES;
 
     hr = OleInitialize(NULL);
     ok_hex(hr, S_OK);
@@ -909,7 +954,7 @@ START_TEST(FolderTreeDrop)
     DragTarget = CreateWindowExW(WS_EX_TOPMOST, DragWc.lpszClassName, L"FolderTreeDrag", WS_POPUP | WS_VISIBLE,
                                  450, 100, 200, 200, NULL, NULL, wc.hInstance, NULL);
     ok(DragTarget != NULL, "The drag target window could not be created: %lu\n", GetLastError());
-    if (SUCCEEDED(hr) && Host && File != INVALID_HANDLE_VALUE)
+    if (SUCCEEDED(hr) && Host)
     {
         SetForegroundWindow(Host);
         UpdateWindow(Host);
@@ -921,7 +966,9 @@ START_TEST(FolderTreeDrop)
 
         hr = SHGetKnownFolderItem(FOLDERID_Desktop, KF_FLAG_DEFAULT, NULL, IID_PPV_ARG(IShellItem, &DesktopItem));
         ok_hex(hr, S_OK);
-        if (DesktopItem)
+        if (DesktopItem && !DesktopFree)
+            skip("%S already exists\n", DesktopTarget);
+        else if (DesktopItem)
         {
             trace("Desktop\n");
             TestDrop(Host, NSTCS_HASEXPANDOS, DesktopItem, Source, DesktopTarget);
@@ -946,7 +993,8 @@ START_TEST(FolderTreeDrop)
     UnregisterClassW(wc.lpszClassName, wc.hInstance);
     OleUninitialize();
 
-    DeleteFileW(DesktopTarget);
+    if (DesktopFree)
+        DeleteFileW(DesktopTarget);
     DeleteFileW(Source);
     RemoveDirectoryW(Dir);
 }
