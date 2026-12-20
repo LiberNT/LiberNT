@@ -640,17 +640,24 @@ BuspFindAcpiPdoByHandle(
     _In_ PFDO_DEVICE_DATA FdoData,
     _In_ ACPI_HANDLE Handle)
 {
+    PPDO_DEVICE_DATA Found = NULL;
     PLIST_ENTRY Entry;
 
+    ExAcquireFastMutex(&FdoData->Mutex);
     for (Entry = FdoData->ListOfPDOs.Flink; Entry != &FdoData->ListOfPDOs; Entry = Entry->Flink)
     {
         PPDO_DEVICE_DATA Candidate = CONTAINING_RECORD(Entry, PDO_DEVICE_DATA, Link);
 
-        if (Candidate->AcpiHandle == Handle)
-            return Candidate;
+        if (Candidate->AcpiHandle == Handle && !Candidate->Missing)
+        {
+            ObReferenceObject(Candidate->Common.Self);
+            Found = Candidate;
+            break;
+        }
     }
+    ExReleaseFastMutex(&FdoData->Mutex);
 
-    return NULL;
+    return Found;
 }
 
 static
@@ -734,11 +741,15 @@ BuspGetPciDeviceLocation(
         return FALSE;
 
     *Root = BuspFindAcpiPdoByHandle(FdoData, ParentHandle);
-    if (!*Root || !BuspIsPciRootDevice(*Root))
+    if (!*Root)
         return FALSE;
 
-    if (ACPI_FAILURE(acpi_evaluate_integer(Handle, "_ADR", NULL, &Value)))
+    if (!BuspIsPciRootDevice(*Root) || ACPI_FAILURE(acpi_evaluate_integer(Handle, "_ADR", NULL, &Value)))
+    {
+        ObDereferenceObject((*Root)->Common.Self);
+        *Root = NULL;
         return FALSE;
+    }
 
     *Address = (ULONG)Value;
     return TRUE;
@@ -751,12 +762,15 @@ BuspFindPciDevicePdo(
     _In_ ACPI_HANDLE Handle)
 {
     PPDO_DEVICE_DATA Root;
+    PDEVICE_OBJECT Found;
     ULONG Address;
 
     if (!BuspGetPciDeviceLocation(FdoData, Handle, &Root, &Address))
         return NULL;
 
-    return BuspLookupPciPdo(Root->Common.Self, BuspEnsurePciRootBusNumber(Root), Address);
+    Found = BuspLookupPciPdo(Root->Common.Self, BuspEnsurePciRootBusNumber(Root), Address);
+    ObDereferenceObject(Root->Common.Self);
+    return Found;
 }
 
 BOOLEAN
@@ -791,6 +805,7 @@ BuspIsDependencyReady(
     _In_ ACPI_HANDLE Supplier)
 {
     PPDO_DEVICE_DATA SupplierData;
+    BOOLEAN Ready;
 
     BOOLEAN Gpio = BuspDeclaresRegionSpace(Supplier, ACPI_ADR_SPACE_GPIO);
     BOOLEAN Gsb = BuspDeclaresRegionSpace(Supplier, ACPI_ADR_SPACE_GSBUS);
@@ -802,8 +817,10 @@ BuspIsDependencyReady(
     if (SupplierData == NULL)
         return FALSE;
 
-    return (!Gpio || ReadPointerAcquire(&SupplierData->GpioRegion) != NULL) &&
-           (!Gsb || ReadPointerAcquire(&SupplierData->GsbRegion) != NULL);
+    Ready = (!Gpio || ReadPointerAcquire(&SupplierData->GpioRegion) != NULL) &&
+            (!Gsb || ReadPointerAcquire(&SupplierData->GsbRegion) != NULL);
+    ObDereferenceObject(SupplierData->Common.Self);
+    return Ready;
 }
 
 /* _DEP lists the devices whose operation regions the methods under Handle use (ACPI 6.5, 6.5.8) */
@@ -873,21 +890,28 @@ BuspAreConnectionControllersReady(
         PCSTR SourcePath;
         ACPI_HANDLE Handle;
         PPDO_DEVICE_DATA Root;
+        PPDO_DEVICE_DATA AcpiController;
         ULONG Address;
         PDEVICE_OBJECT ControllerPdo;
 
         if (Resource->Type != ACPI_RESOURCE_TYPE_SERIAL_BUS)
             continue;
         SourcePath = Resource->Data.CommonSerialBus.ResourceSource.StringPtr;
-        if (!SourcePath || !SourcePath[0] ||
-            ACPI_FAILURE(AcpiGetHandle(NULL, (ACPI_STRING)SourcePath, &Handle)) ||
-            BuspFindAcpiPdoByHandle(FdoData, Handle) ||
-            !BuspGetPciDeviceLocation(FdoData, Handle, &Root, &Address))
+        if (!SourcePath || !SourcePath[0] || ACPI_FAILURE(AcpiGetHandle(NULL, (ACPI_STRING)SourcePath, &Handle)))
+            continue;
+
+        AcpiController = BuspFindAcpiPdoByHandle(FdoData, Handle);
+        if (AcpiController)
         {
+            ObDereferenceObject(AcpiController->Common.Self);
             continue;
         }
 
+        if (!BuspGetPciDeviceLocation(FdoData, Handle, &Root, &Address))
+            continue;
+
         ControllerPdo = BuspLookupPciPdo(Root->Common.Self, BuspEnsurePciRootBusNumber(Root), Address);
+        ObDereferenceObject(Root->Common.Self);
         if (!ControllerPdo)
         {
             Ready = FALSE;
@@ -922,7 +946,10 @@ BuspFindControllerPdo(
     FdoData = DeviceData->ParentFdo->DeviceExtension;
     Controller = BuspFindAcpiPdoByHandle(FdoData, Handle);
     if (Controller)
+    {
+        ObDereferenceObject(Controller->Common.Self);
         return Controller->Common.Self;
+    }
 
     ControllerPdo = BuspFindPciDevicePdo(FdoData, Handle);
     if (ControllerPdo)
@@ -942,15 +969,6 @@ BuspGetConnectionController(
         return BuspFindControllerPdo(DeviceData, Resource->Data.CommonSerialBus.ResourceSource.StringPtr);
     return NULL;
 }
-
-static
-VOID
-BuspRegisterConnectionResource(
-    _In_ PPDO_DEVICE_DATA DeviceData,
-    _In_ ACPI_RESOURCE *Resource,
-    _In_ ULONGLONG ConnectionId,
-    _In_ UCHAR ConnectionClass,
-    _In_ UCHAR ConnectionType);
 
 static
 ULONG
@@ -1011,8 +1029,7 @@ BuspGpioInterruptVector(
 }
 
 
-static
-VOID
+NTSTATUS
 BuspRegisterConnectionResource(
     _In_ PPDO_DEVICE_DATA DeviceData,
     _In_ ACPI_RESOURCE *Resource,
@@ -1040,11 +1057,11 @@ BuspRegisterConnectionResource(
     ULONG PropertiesLength;
 
     if (Resource->Length > MAXULONG - EndTagLength)
-        return;
+        return STATUS_INVALID_PARAMETER;
     ResourceBufferLength = Resource->Length + EndTagLength;
     ResourceCopy = ExAllocatePoolWithTag(PagedPool, ResourceBufferLength, 'cRhA');
     if (!ResourceCopy)
-        return;
+        return STATUS_INSUFFICIENT_RESOURCES;
     RtlCopyMemory(ResourceCopy, Resource, Resource->Length);
     EndTag = (ACPI_RESOURCE *)((PUCHAR)ResourceCopy + Resource->Length);
     RtlZeroMemory(EndTag, EndTagLength);
@@ -1058,14 +1075,14 @@ BuspRegisterConnectionResource(
     {
         if (AmlBuffer.Pointer)
             ACPI_FREE(AmlBuffer.Pointer);
-        return;
+        return STATUS_INVALID_PARAMETER;
     }
     RtlCopyMemory(&AmlPayloadLength, (PUCHAR)AmlBuffer.Pointer + 1, sizeof(AmlPayloadLength));
     PropertiesLength = 3 + AmlPayloadLength;
     if (!(*(PUCHAR)AmlBuffer.Pointer & 0x80) || PropertiesLength > AmlBuffer.Length || PropertiesLength > MAXULONG - FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties))
     {
         ACPI_FREE(AmlBuffer.Pointer);
-        return;
+        return STATUS_INVALID_PARAMETER;
     }
 
     InputLength = FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties) + PropertiesLength;
@@ -1073,7 +1090,7 @@ BuspRegisterConnectionResource(
     if (!Input)
     {
         ACPI_FREE(AmlBuffer.Pointer);
-        return;
+        return STATUS_INSUFFICIENT_RESOURCES;
     }
     RtlZeroMemory(Input, FIELD_OFFSET(RH_REGISTER_CONNECTION_INPUT, Properties));
     Input->Version = RH_REGISTER_CONNECTION_VERSION;
@@ -1108,6 +1125,7 @@ BuspRegisterConnectionResource(
     if (!NT_SUCCESS(Status))
         DPRINT1("ACPI: Resource Hub registration failed for %08lx%08lx (0x%08lx)\n", (ULONG)(ConnectionId >> 32), (ULONG)ConnectionId, Status);
     ExFreePoolWithTag(Input, 'iRhA');
+    return Status;
 }
 #else
 #define BuspRegisterConnectionResource(DeviceData, Resource, ConnectionId, ConnectionClass, ConnectionType) ((void)0)
@@ -1302,6 +1320,37 @@ BuspCountRequirementsFromAcpiResources(
 }
 
 static
+VOID
+BuspRecordInterruptShape(
+    _In_ const ACPI_RESOURCE_EXTENDED_IRQ *Irq)
+{
+    UCHAR Polarity;
+    UCHAR TriggerMode;
+    ULONG i;
+
+    if (Irq->ResourceSource.StringLength)
+        return;
+
+    switch (Irq->Polarity)
+    {
+        case ACPI_ACTIVE_HIGH:
+            Polarity = HAL_ACPI_POLARITY_HIGH;
+            break;
+        case ACPI_ACTIVE_LOW:
+            Polarity = HAL_ACPI_POLARITY_LOW;
+            break;
+        case ACPI_ACTIVE_BOTH:
+            Polarity = HAL_ACPI_POLARITY_BOTH;
+            break;
+        default:
+            return;
+    }
+    TriggerMode = Irq->Triggering == ACPI_LEVEL_SENSITIVE ? HAL_ACPI_TRIGGER_LEVEL : HAL_ACPI_TRIGGER_EDGE;
+    for (i = 0; i < Irq->InterruptCount; i++)
+        HalpSetAcpiInterruptShape(Irq->Interrupts[i], Polarity, TriggerMode);
+}
+
+static
 NTSTATUS
 BuspCreateRequirementsListFromAcpiResources(
     _In_ PPDO_DEVICE_DATA DeviceData,
@@ -1396,6 +1445,7 @@ BuspCreateRequirementsListFromAcpiResources(
                 if (irq->ProducerConsumer == ACPI_PRODUCER)
                     break;
 
+                BuspRecordInterruptShape(irq);
                 for (i = 0; i < irq->InterruptCount; i++)
                 {
                     ULONG Interrupt = irq->Interrupts[i];
@@ -2272,6 +2322,7 @@ BuspCreateResourceListFromAcpiResources(
                 if (irq->ProducerConsumer == ACPI_PRODUCER)
                     break;
 
+                BuspRecordInterruptShape(irq);
                 for (i = 0; i < irq->InterruptCount; i++)
                 {
                     ULONG Interrupt = irq->Interrupts[i];
@@ -3323,6 +3374,7 @@ Bus_PDO_PnP (
     NTSTATUS                status;
     POWER_STATE             state;
     struct acpi_device      *device = NULL;
+    BOOLEAN                 destroy = FALSE;
 
     PAGED_CODE();
 
@@ -3524,6 +3576,20 @@ Bus_PDO_PnP (
         }
 
         SET_NEW_PNP_STATE(DeviceData->Common, Stopped);
+        destroy = Bus_UnlinkMissingPdo(DeviceData);
+        status = STATUS_SUCCESS;
+        break;
+
+    case IRP_MN_SURPRISE_REMOVAL:
+        AcpiThermalStop(DeviceData);
+        if (DeviceData->InterfaceName.Length != 0)
+        {
+            NTSTATUS InterfaceStatus = IoSetDeviceInterfaceState(&DeviceData->InterfaceName, FALSE);
+            if (!NT_SUCCESS(InterfaceStatus))
+            {
+                DPRINT1("Failed to disable device interface: 0x%lx\n", InterfaceStatus);
+            }
+        }
         status = STATUS_SUCCESS;
         break;
 
@@ -3581,6 +3647,8 @@ Bus_PDO_PnP (
 
     Irp->IoStatus.Status = status;
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    if (destroy)
+        Bus_DestroyPdo(DeviceObject, DeviceData);
     return status;
 }
 /* Windows 11 starts these raw: acpi.sys itself drives containers, the RTC, the EC, fans, buttons, the lid and thermal zones */

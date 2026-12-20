@@ -25,7 +25,7 @@
  * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
  * THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #define	ENTRY(name) .text ; .p2align 4 ; .globl name ; name:
 #define	END(name)
 #else
@@ -46,7 +46,7 @@
  * svm_launch(uint64_t vmcb, struct svm_regctx *gctx, struct pcpu *pcpu)
  * %rdi: physical address of VMCB
  * %rsi: pointer to guest context
- * %rdx: pointer to the pcpu data; with __REACTOS__ the physical address of
+ * %rdx: pointer to the pcpu data; with __LIBERNT__ the physical address of
  *       the VMCB that holds the host state for VMLOAD
  */
 ENTRY(svm_launch)
@@ -139,7 +139,7 @@ ENTRY(svm_launch)
 	pop %r12
 	pop %rbx
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 	/* Restore FS, GS, TR, LDTR, KernelGSBase and the system call MSRs */
 	pop %rax
 	vmload %rax
@@ -168,6 +168,6 @@ ENTRY(svm_launch)
 	ret
 END(svm_launch)
 
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 	.section .note.GNU-stack,"",%progbits
 #endif

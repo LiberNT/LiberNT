@@ -128,6 +128,7 @@ list(APPEND SOURCE
     NtConvertAuxiliaryCounter.c
     NtCopyFileChunk.c
     NtCreateFile.c
+    NtDeleteReadOnly.c
     NtCreateTrailingSlash.c
     NtCreateKey.c
     NtCreateKeyCached.c
@@ -190,6 +191,7 @@ list(APPEND SOURCE
     NtQuerySection.c
     NtQuerySectionImageNoExecute.c
     NtQuerySecurityAttributesToken.c
+    NtSectionAndSigningServices.c
     NtQuerySecurityObject.c
     NtSetSecurityObjectOwner.c
     NtSetSecurityObjectStatus.c
@@ -231,6 +233,7 @@ list(APPEND SOURCE
     PsAttributeProbe.c
     probelib.c
     QueryPadding.c
+    RtlAceHelpers.c
     RtlAllocateHeap.c
     RtlCreateTagHeap.c
     RtlBitmap.c

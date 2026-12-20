@@ -45,7 +45,7 @@ Windows 11 є еталоном сумісності. Перш ніж брати�
 
 ### Сторонній код
 
-Компоненти, синхронізовані з Wine, перелічено в [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt), а інший сторонній код — у [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt). Зберігайте зміни LiberNT до такого коду під `#ifdef __REACTOS__`, залишаючи оригінальний код у гілці `#else`, щоб наступна синхронізація зберегла їх.
+Компоненти, синхронізовані з Wine, перелічено в [media/doc/WINESYNC.txt](../../media/doc/WINESYNC.txt), а інший сторонній код — у [media/doc/3rd Party Files.txt](../../media/doc/3rd%20Party%20Files.txt). Зберігайте зміни LiberNT до такого коду під `#ifdef __LIBERNT__`, залишаючи оригінальний код у гілці `#else`, щоб наступна синхронізація зберегла їх.
 
 ## Як зробити свій внесок?
 

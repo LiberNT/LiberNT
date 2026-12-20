@@ -21,18 +21,21 @@
 #define COBJMACROS
 
 #include <stdarg.h>
-#if defined(__REACTOS__) && (DLL_EXPORT_VERSION < 0x0a00)
+#if defined(__LIBERNT__) && (DLL_EXPORT_VERSION < 0x0a00)
 #define WIN32_NO_STATUS
 #endif
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 /* NDK loads the Win32 types before its NTSTATUS definitions. */
 #include <ndk/rtlfuncs.h>
 #endif
 #include "windef.h"
 #include "winbase.h"
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+#include "fileapi.h"
+#endif
 #include "winreg.h"
 #include "winnls.h"
-#ifndef __REACTOS__
+#ifndef __LIBERNT__
 #include "winternl.h"
 #endif
 #include "shlwapi.h"
@@ -54,7 +57,7 @@
 #include "wine/exception.h"
 
 #include "msipriv.h"
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 #include "winemsi_s.h"
 #else
 #include "winemsi.h"
@@ -348,7 +351,7 @@ static void MSI_FreePackage( MSIOBJECTHDR *arg)
     if( package->dialog )
         msi_dialog_destroy( package->dialog );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     msi_basic_ui_end( package );
     if (package->property_table_held)
     {
@@ -373,7 +376,7 @@ static void MSI_FreePackage( MSIOBJECTHDR *arg)
         custom_stop_server(package->custom_server_32_process, package->custom_server_32_pipe);
     if (package->custom_server_64_process)
         custom_stop_server(package->custom_server_64_process, package->custom_server_64_pipe);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (package->custom_server_emulated_process)
         custom_stop_server(package->custom_server_emulated_process, package->custom_server_emulated_pipe);
 #endif
@@ -396,7 +399,7 @@ static UINT create_temp_property_table(MSIPACKAGE *package)
     rc = MSI_ViewExecute(view, 0);
     MSI_ViewClose(view);
     msiobj_release(&view->hdr);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (rc != ERROR_SUCCESS)
     {
         rc = MSI_DatabaseOpenViewW(package->db, L"ALTER TABLE `_Property` HOLD", &view);
@@ -783,7 +786,7 @@ static VOID set_installer_properties(MSIPACKAGE *package)
 
     /* set the os things */
     OSVersion.dwOSVersionInfoSize = sizeof(OSVersion);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     GetVersionExW((OSVERSIONINFOW *)&OSVersion);
     verval = OSVersion.dwMinorVersion + OSVersion.dwMajorVersion * 100;
 #else
@@ -822,12 +825,12 @@ static VOID set_installer_properties(MSIPACKAGE *package)
 
     GetNativeSystemInfo( &sys_info );
     len = swprintf( bufstr, ARRAY_SIZE(bufstr), L"%d", sys_info.wProcessorLevel );
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     {
         USHORT process_machine, native_machine;
 
         if (IsWow64Process2( GetCurrentProcess(), &process_machine, &native_machine ) &&
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             (native_machine == IMAGE_FILE_MACHINE_ARM64 || native_machine == IMAGE_FILE_MACHINE_RISCV64))
 #else
             native_machine == IMAGE_FILE_MACHINE_ARM64)
@@ -856,7 +859,7 @@ static VOID set_installer_properties(MSIPACKAGE *package)
         msi_set_property( package->db, L"CommonFilesFolder", pth, -1 );
     }
     else if (sys_info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_AMD64 ||
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
              sys_info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_RISCV64 ||
 #endif
              sys_info.wProcessorArchitecture == PROCESSOR_ARCHITECTURE_ARM64)
@@ -1070,7 +1073,7 @@ MSIPACKAGE *MSI_CreatePackage( MSIDATABASE *db )
         len = swprintf( uilevel, ARRAY_SIZE(uilevel), L"%u", gUILevel & INSTALLUILEVEL_MASK );
         msi_set_property( package->db, L"UILevel", uilevel, len );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         r = db->memory_only ? ERROR_SUCCESS : msi_load_suminfo_properties( package );
 #else
         r = msi_load_suminfo_properties( package );
@@ -1241,13 +1244,13 @@ static BOOL validate_package_platform( enum platform platform )
     case PLATFORM_INTEL:
         return native_machine == IMAGE_FILE_MACHINE_I386 ||
                native_machine == IMAGE_FILE_MACHINE_AMD64 ||
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                native_machine == IMAGE_FILE_MACHINE_RISCV64 ||
 #endif
                native_machine == IMAGE_FILE_MACHINE_ARM64;
     case PLATFORM_X64:
         return native_machine == IMAGE_FILE_MACHINE_AMD64 ||
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
                native_machine == IMAGE_FILE_MACHINE_RISCV64 ||
 #endif
                native_machine == IMAGE_FILE_MACHINE_ARM64;
@@ -1411,6 +1414,114 @@ UINT msi_set_original_database_property( MSIDATABASE *db, const WCHAR *package )
     return r;
 }
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+static UINT attach_log( MSIPACKAGE *package, HANDLE file, const WCHAR *path, BOOL created )
+{
+    static const WCHAR bom = 0xfeff;
+    LARGE_INTEGER size;
+    DWORD written;
+
+    if (!GetFileSizeEx( file, &size ) ||
+        (!size.QuadPart && (!WriteFile( file, &bom, sizeof(bom), &written, NULL ) || written != sizeof(bom))) ||
+        msi_set_property( package->db, L"MsiLogFileLocation", path, -1 ) != ERROR_SUCCESS)
+    {
+        CloseHandle( file );
+        if (created) DeleteFileW( path );
+        return ERROR_INSTALL_LOG_FAILURE;
+    }
+    package->log_file = file;
+    return ERROR_SUCCESS;
+}
+
+static void configure_log( MSIPACKAGE *package, const WCHAR *options )
+{
+    WCHAR path[MAX_PATH];
+    DWORD length, mode = 0, id, i;
+    BOOL flush = FALSE;
+    HANDLE file;
+
+    for (; *options; options++)
+    {
+        switch (towlower( *options ))
+        {
+        case 'i': mode |= INSTALLLOGMODE_INFO; break;
+        case 'w': mode |= INSTALLLOGMODE_WARNING; break;
+        case 'e': mode |= INSTALLLOGMODE_ERROR; break;
+        case 'a': mode |= INSTALLLOGMODE_ACTIONSTART; break;
+        case 'r': mode |= INSTALLLOGMODE_ACTIONDATA; break;
+        case 'u': mode |= INSTALLLOGMODE_USER; break;
+        case 'c': mode |= INSTALLLOGMODE_COMMONDATA; break;
+        case 'm': mode |= INSTALLLOGMODE_FATALEXIT; break;
+        case 'o': mode |= INSTALLLOGMODE_OUTOFDISKSPACE; break;
+        case 'p': mode |= INSTALLLOGMODE_PROPERTYDUMP; break;
+        case 'v': mode |= INSTALLLOGMODE_VERBOSE; break;
+        case 'x': mode |= INSTALLLOGMODE_EXTRADEBUG; break;
+        case '!': flush = TRUE; break;
+        }
+    }
+    if (!mode) return;
+    package->log_mode = mode;
+    package->log_flush = flush;
+    if (package->log_file != INVALID_HANDLE_VALUE) return;
+
+    length = GetTempPath2W( ARRAY_SIZE(path), path );
+    if (!length || length > ARRAY_SIZE(path) - ARRAY_SIZE(L"MSI0000.LOG")) return;
+    id = GetTickCount();
+    for (i = 0; i <= MAXWORD; ++i)
+    {
+        swprintf( path + length, ARRAY_SIZE(path) - length, L"MSI%04x.LOG", (unsigned)((id + i) & MAXWORD) );
+        file = CreateFileW( path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL );
+        if (file != INVALID_HANDLE_VALUE)
+        {
+            attach_log( package, file, path, TRUE );
+            return;
+        }
+        if (GetLastError() != ERROR_FILE_EXISTS) return;
+    }
+}
+
+static const WCHAR installer_policy[] = L"Software\\Policies\\Microsoft\\Windows\\Installer";
+
+void msi_start_install_log( MSIPACKAGE *package )
+{
+    DWORD disabled, size = sizeof(disabled);
+    WCHAR *options;
+
+    if (package->log_explicit) return;
+    if (!RegGetValueW( HKEY_LOCAL_MACHINE, installer_policy, L"DisableLoggingFromPackage",
+                       RRF_RT_REG_DWORD, NULL, &disabled, &size ) && disabled) return;
+    if (!(options = msi_dup_property( package->db, L"MsiLogging" ))) return;
+    configure_log( package, options );
+    free( options );
+}
+
+static UINT open_log( MSIPACKAGE *package )
+{
+    WCHAR *path, policy[32];
+    DWORD size = sizeof(policy), attributes;
+    HANDLE file;
+    UINT r;
+
+    r = msi_get_log_settings( &path, &package->log_mode, &attributes );
+    if (r != ERROR_SUCCESS) return r;
+    if (path)
+    {
+        package->log_explicit = TRUE;
+        package->log_flush = !!(attributes & INSTALLLOGATTRIBUTES_FLUSHEACHLINE);
+        file = CreateFileW( path, FILE_APPEND_DATA | FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                            NULL, attributes & INSTALLLOGATTRIBUTES_APPEND ? OPEN_ALWAYS : CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL, NULL );
+        if (file == INVALID_HANDLE_VALUE) r = ERROR_INSTALL_LOG_FAILURE;
+        else r = attach_log( package, file, path, FALSE );
+        free( path );
+    }
+    else if (!RegGetValueW( HKEY_LOCAL_MACHINE, installer_policy, L"Logging", RRF_RT_REG_SZ, NULL, policy, &size ))
+        configure_log( package, policy );
+
+    return r;
+}
+#endif
+
 UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
 {
     MSIDATABASE *db;
@@ -1454,7 +1565,7 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
         {
             if (GetFileAttributesW( file ) == INVALID_FILE_ATTRIBUTES)
                 return ERROR_FILE_NOT_FOUND;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
             if (r == ERROR_FUNCTION_FAILED)
                 return ERROR_INSTALL_PACKAGE_INVALID;
 #endif
@@ -1593,9 +1704,18 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
         msiobj_release( &package->hdr );
         return r;
     }
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+    r = open_log( package );
+    if (r != ERROR_SUCCESS)
+    {
+        msiobj_release( &package->hdr );
+        return r;
+    }
+#else
     if (gszLogFile)
         package->log_file = CreateFileW( gszLogFile, GENERIC_WRITE, FILE_SHARE_WRITE, NULL,
                                          OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL );
+#endif
 
     /* FIXME: when should these messages be sent? */
     data_row = MSI_CreateRecord(3);
@@ -1606,7 +1726,7 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
     MSI_RecordSetInteger(data_row, 2, package->num_langids ? package->langids[0] : 0);
     MSI_RecordSetInteger(data_row, 3, msi_get_string_table_codepage(package->db->strings));
     MSI_ProcessMessageVerbatim(package, INSTALLMESSAGE_COMMONDATA, data_row);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (dwOptions & REACTOS_OPENPACKAGEFLAGS_INSTALL)
         MSI_ProcessMessageVerbatim(package, INSTALLMESSAGE_COMMONDATA, data_row);
 #endif
@@ -1638,7 +1758,7 @@ UINT MSI_OpenPackageW(LPCWSTR szPackage, DWORD dwOptions, MSIPACKAGE **pPackage)
     return ERROR_SUCCESS;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static UINT create_folder_cache_table( MSIPACKAGE *package )
 {
     static const int folders[] =
@@ -1725,7 +1845,7 @@ UINT WINAPI MsiOpenPackageExW( const WCHAR *szPackage, DWORD dwOptions, MSIHANDL
 
     if ( !*szPackage )
     {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         ret = create_empty_package( &package );
         if (ret != ERROR_SUCCESS) return ret;
         *phPackage = alloc_msihandle( &package->hdr );
@@ -1740,7 +1860,7 @@ UINT WINAPI MsiOpenPackageExW( const WCHAR *szPackage, DWORD dwOptions, MSIHANDL
     if( dwOptions )
         FIXME( "dwOptions %#lx not supported\n", dwOptions );
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (szPackage[0] != '#' && PathIsRelativeW( szPackage ) && !UrlIsW( szPackage, URLIS_URL ) &&
         GetFileAttributesW( szPackage ) != INVALID_FILE_ATTRIBUTES)
     {
@@ -1825,13 +1945,13 @@ MSIHANDLE WINAPI MsiGetActiveDatabase( MSIHANDLE hInstall )
 
 static INT internal_ui_handler(MSIPACKAGE *package, INSTALLMESSAGE eMessageType, MSIRECORD *record, LPCWSTR message)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     INT rc;
 #endif
 
     if (!package || (package->ui_level & INSTALLUILEVEL_MASK) == INSTALLUILEVEL_NONE)
         return 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((rc = msi_basic_ui_message( package, eMessageType, record )))
         return rc;
 #endif
@@ -1846,7 +1966,7 @@ static INT internal_ui_handler(MSIPACKAGE *package, INSTALLMESSAGE eMessageType,
         if (package->ui_level & INSTALLUILEVEL_PROGRESSONLY) return 0;
         if (!(eMessageType & MB_ICONMASK))
             eMessageType |= MB_ICONEXCLAMATION;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return msi_basic_ui_message_box(package, message, eMessageType & 0x00ffffff);
 #else
         return MessageBoxW(gUIhwnd, message, L"Windows Installer", eMessageType & 0x00ffffff);
@@ -1855,7 +1975,7 @@ static INT internal_ui_handler(MSIPACKAGE *package, INSTALLMESSAGE eMessageType,
         if (package->ui_level & INSTALLUILEVEL_PROGRESSONLY) return 0;
         if (!(eMessageType & MB_ICONMASK))
             eMessageType |= MB_ICONASTERISK;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return msi_basic_ui_message_box(package, message, eMessageType & 0x00ffffff);
 #else
         return MessageBoxW(gUIhwnd, message, L"Windows Installer", eMessageType & 0x00ffffff);
@@ -1864,7 +1984,7 @@ static INT internal_ui_handler(MSIPACKAGE *package, INSTALLMESSAGE eMessageType,
         if (package->ui_level & INSTALLUILEVEL_PROGRESSONLY) return 0;
         if (!(eMessageType & MB_ICONMASK))
             eMessageType |= MB_USERICON;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         return msi_basic_ui_message_box(package, message, eMessageType & 0x00ffffff);
 #else
         return MessageBoxW(gUIhwnd, message, L"Windows Installer", eMessageType & 0x00ffffff);
@@ -1924,7 +2044,7 @@ static INT internal_ui_handler(MSIPACKAGE *package, INSTALLMESSAGE eMessageType,
         case 1:
             /* do nothing */
             return 0;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
         case 2:
             msi_dialog_show_cancel(package, MSI_RecordGetInteger(record, 2) != 0);
             return 1;
@@ -2044,6 +2164,16 @@ INT MSI_ProcessMessageVerbatim(MSIPACKAGE *package, INSTALLMESSAGE eMessageType,
     if (!rc)
         rc = internal_ui_handler(package, eMessageType, record, message);
 
+#if defined(__LIBERNT__) || defined(__REACTOS__)
+    if (message && package && package->log_file != INVALID_HANDLE_VALUE &&
+        (package->log_mode & log_type) && (eMessageType & 0xff000000) != INSTALLMESSAGE_PROGRESS)
+    {
+        DWORD written;
+        WriteFile( package->log_file, message, lstrlenW( message ) * sizeof(WCHAR), &written, NULL );
+        WriteFile( package->log_file, L"\r\n", 2 * sizeof(WCHAR), &written, NULL );
+        if (package->log_flush) FlushFileBuffers( package->log_file );
+    }
+#else
     if (!rc && package && package->log_file != INVALID_HANDLE_VALUE &&
         (eMessageType & 0xff000000) != INSTALLMESSAGE_PROGRESS)
     {
@@ -2051,6 +2181,7 @@ INT MSI_ProcessMessageVerbatim(MSIPACKAGE *package, INSTALLMESSAGE eMessageType,
         WriteFile( package->log_file, msg, len - 1, &written, NULL );
         WriteFile( package->log_file, "\n", 1, &written, NULL );
     }
+#endif
     free( msg );
     free( message );
 
@@ -2604,7 +2735,7 @@ UINT __cdecl s_remote_GetProperty(MSIHANDLE hinst, LPCWSTR property, LPWSTR *val
 {
     WCHAR empty[1];
     UINT r;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     MSIPACKAGE *package = msihandle2msiinfo(hinst, MSIHANDLETYPE_PACKAGE);
     BOOL deferred = FALSE;
 

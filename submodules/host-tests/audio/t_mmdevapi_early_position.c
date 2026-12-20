@@ -5,7 +5,7 @@
  * COPYRIGHT:   Copyright 2026 Eitan Hadar <eitanhadar4@gmail.com>
  */
 
-#include "dll/win32/mmdevapi/ksbackend.c"
+#include "dll/win32/audioses/ksbackend.c"
 #include <hostcheck.h>
 
 /* 192000 Hz, two channels, 32 bits, 10 ms halves, as NVIDIA's HDMI audio driver ran them on a GeForce RTX 3090 */
@@ -15,30 +15,25 @@
 #define HALF (PERIOD * FRAME_SIZE)
 #define UNTOUCHED 0xAA
 
-static struct reactos_stream stream;
+static struct audio_stream stream;
 static BYTE dma[2 * HALF], ring[FRAME_SIZE];
 static KSAUDIO_POSITION cursor;
 static UINT64 now;
 static BOOL event_set;
 
-NTSTATUS NTAPI NtQueryPerformanceCounter(PLARGE_INTEGER counter, PLARGE_INTEGER frequency)
+BOOL WINAPI QueryPerformanceCounter(PLARGE_INTEGER counter)
 {
     counter->QuadPart = now;
-    frequency->QuadPart = 10000000;
-    return STATUS_SUCCESS;
-}
-
-HANDLE WINAPI CreateEventW(LPSECURITY_ATTRIBUTES attributes, BOOL manual, BOOL state, LPCWSTR name)
-{
-    return (HANDLE)1;
-}
-
-BOOL WINAPI CloseHandle(HANDLE handle)
-{
     return TRUE;
 }
 
-BOOL ks_ioctl(HANDLE device, DWORD code, void *input, DWORD input_size, void *output, DWORD output_size, DWORD *returned)
+BOOL WINAPI QueryPerformanceFrequency(PLARGE_INTEGER frequency)
+{
+    frequency->QuadPart = 10000000;
+    return TRUE;
+}
+
+BOOL ks_ioctl(HANDLE object, DWORD code, void *input, DWORD input_size, void *output, DWORD output_size, DWORD *returned)
 {
     KSPROPERTY *property = input;
 
@@ -123,12 +118,12 @@ static void add_order(const struct order *order)
 
     for (i = 0; i < sizeof(*order); ++i)
         hash = (hash ^ bytes[i]) * 16777619u;
-    for (hash %= ARRAY_SIZE(table); table[hash]; hash = (hash + 1) % ARRAY_SIZE(table))
+    for (hash %= ARRAYSIZE(table); table[hash]; hash = (hash + 1) % ARRAYSIZE(table))
     {
         if (!memcmp(&orders[table[hash] - 1], order, sizeof(*order)))
             return;
     }
-    if (order_count == ARRAY_SIZE(orders))
+    if (order_count == ARRAYSIZE(orders))
         abort();
     memcpy(&orders[order_count], order, sizeof(*order));
     table[hash] = ++order_count;

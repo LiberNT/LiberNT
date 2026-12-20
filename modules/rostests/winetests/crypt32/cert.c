@@ -4098,7 +4098,7 @@ static void testVerifyRevocation(void)
                                                        sizeof(ocsp_cert_issuer));
     ret = CertVerifyRevocation(X509_ASN_ENCODING, CERT_CONTEXT_REVOCATION_TYPE, 1, (void **)&certs[0],
                                0, &revPara, &status);
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (!ret && GetLastError() == CRYPT_E_REVOCATION_OFFLINE)
     {
         skip("The revocation server cannot be reached\n");

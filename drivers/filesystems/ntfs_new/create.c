@@ -2481,8 +2481,14 @@ NtfsCommonCreate(_In_ PDEVICE_OBJECT VolumeDeviceObject,
     {
         PWCHAR TargetLeafName;
 
+        if (FileObject->FileName.Length > sizeof(WCHAR) &&
+            FileObject->FileName.Buffer[FileObject->FileName.Length / sizeof(WCHAR) - 1] == L'\\')
+        {
+            FileObject->FileName.Length -= sizeof(WCHAR);
+        }
         if (!NtfsSplitParentName(&FileObject->FileName, &TargetParentLength, &TargetLeafName, &TargetLeafLength))
             return NtfsCompleteCreate(Irp, STATUS_OBJECT_NAME_INVALID, 0);
+        ASSERT(TargetLeafLength != 0);
     }
     KeEnterCriticalRegion();
     NtfsAcquireCreateMetadata(VolCB, SharedOpen);
@@ -3859,6 +3865,7 @@ LookupName:
          Disposition == FILE_OVERWRITE_IF))
     {
         KeEnterCriticalRegion();
+        ExAcquireResourceExclusiveLite(NtfsGetMainResource(FileCB), TRUE);
         ExAcquireResourceExclusiveLite(NtfsGetPagingIoResource(FileCB), TRUE);
         NtfsAcquireMetadata(VolCB);
         Status = NtfsFileRecordSetFileDataSize(FileCB->FileRec, FileCB->RequestedType, FileCB->RequestedStream, 0);
@@ -3882,9 +3889,10 @@ LookupName:
         }
         NtfsReleaseMetadata(VolCB);
         ExReleaseResourceLite(NtfsGetPagingIoResource(FileCB));
-        KeLeaveCriticalRegion();
         if (!NT_SUCCESS(Status))
         {
+            ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+            KeLeaveCriticalRegion();
             NtfsRemoveOpenHandle(VolCB);
             FileObject->FsContext = NULL;
             FileObject->FsContext2 = NULL;
@@ -3900,8 +3908,11 @@ LookupName:
 
         if (FileCB->StreamCB)
             FileCB->StreamCB->SizePending = FALSE;
+        ASSERT(ExIsResourceAcquiredExclusiveLite(NtfsGetMainResource(FileCB)));
         NtfsRefreshFileSizes(VolCB, FileCB, FileObject);
         NtfsPurgeStreamCache(FileCB, FileObject, NULL, 0);
+        ExReleaseResourceLite(NtfsGetMainResource(FileCB));
+        KeLeaveCriticalRegion();
         InterlockedOr((volatile LONG *)&FileObject->Flags, FO_FILE_MODIFIED | FO_FILE_SIZE_CHANGED);
         Overwritten = TRUE;
     }
@@ -4019,6 +4030,12 @@ NtfsQueryOpenFromRecord(
         return FALSE;
     if (!NtfsQueryOpenAnswerable(VolCB, File, Options) ||
         !NT_SUCCESS(NtfsFileRecordGetBasicInformation(File, &Information)))
+    {
+        return FALSE;
+    }
+
+    if ((NtfsFileRecordGetHeader(File)->Flags & FR_IS_DIRECTORY) && !NtfsVolumeIsReadOnly(VolCB->DiskVolume) &&
+        NtfsFileRecordNamesAreOutdated(File))
     {
         return FALSE;
     }

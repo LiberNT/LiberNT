@@ -341,7 +341,7 @@ HRESULT hstring_vector_create(HSTRING *values, SIZE_T count, IVectorView_HSTRING
     impl->IVectorView_HSTRING_iface.lpVtbl = &hstring_vector_vtbl;
     impl->IIterable_HSTRING_iface.lpVtbl = &iterable_view_hstring_vtbl;
     impl->count = count;
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if (count) memcpy(impl->values, values, count * sizeof(HSTRING));
 #else
     memcpy(impl->values, values, count * sizeof(HSTRING));
@@ -729,7 +729,7 @@ static HRESULT STDMETHODCALLTYPE globalization_preferences_GetTrustLevel(
     return E_NOTIMPL;
 }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 static HRESULT hstring_vector_create_one(const WCHAR *str, IVectorView_HSTRING **out)
 {
     HSTRING hstring;
@@ -745,7 +745,7 @@ static HRESULT hstring_vector_create_one(const WCHAR *str, IVectorView_HSTRING *
 static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Calendars(
         IGlobalizationPreferencesStatics *iface, IVectorView_HSTRING **out)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     const WCHAR *name;
     DWORD type = CAL_GREGORIAN;
 
@@ -776,7 +776,7 @@ static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Calendars(
 static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Clocks(
         IGlobalizationPreferencesStatics *iface, IVectorView_HSTRING **out)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR format[80];
 
     TRACE("iface %p, out %p.\n", iface, out);
@@ -794,7 +794,7 @@ static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Clocks(
 static HRESULT STDMETHODCALLTYPE globalization_preferences_get_Currencies(
         IGlobalizationPreferencesStatics *iface, IVectorView_HSTRING **out)
 {
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     WCHAR currency[16];
 
     TRACE("iface %p, out %p.\n", iface, out);
@@ -900,7 +900,7 @@ static HRESULT STDMETHODCALLTYPE windows_globalization_language_factory_QueryInt
         return S_OK;
     }
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
     if ((*out = language_statics_query(iid)))
     {
         IUnknown_AddRef(iface);
@@ -1025,7 +1025,7 @@ static struct language_factory language_factory =
     0
 };
 
-#ifdef __REACTOS__
+#ifdef __LIBERNT__
 IActivationFactory *language_activation_factory = &language_factory.IActivationFactory_iface;
 #endif
 

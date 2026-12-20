@@ -1545,3 +1545,4 @@
 @ stdcall VerifyPackageFamilyName(wstr)
 @ stdcall VerifyPackageFullName(wstr)
 @ stdcall VerifyPackageRelativeApplicationId(wstr)
+@ stdcall RegDisablePredefinedCacheEx() advapi32.RegDisablePredefinedCacheEx
