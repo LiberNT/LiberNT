@@ -90,7 +90,7 @@ private:
     BOOL AddItem(CWatchItem *pItem);
     BOOL RemoveItemsByRegID(UINT nRegID);
     BOOL RemoveItemsByProcess(DWORD dwUserPID);
-    void DestroyItem(CWatchItem *pItem, HWND *phwndBroker);
+    void DestroyItem(CWatchItem *pItem);
     void DestroyAllItems();
 
     UINT GetNextRegID();
@@ -183,18 +183,14 @@ BOOL CChangeNotifyServer::AddItem(CWatchItem *pItem)
     return TRUE;
 }
 
-void CChangeNotifyServer::DestroyItem(CWatchItem *pItem, HWND *phwndBroker)
+void CChangeNotifyServer::DestroyItem(CWatchItem *pItem)
 {
     assert(pItem);
 
-    // destroy broker if any and if first time
-    HWND hwndBroker = pItem->hwndBroker;
-    pItem->hwndBroker = NULL;
-    if (hwndBroker && hwndBroker != *phwndBroker)
-    {
-        ::DestroyWindow(hwndBroker);
-        *phwndBroker = hwndBroker;
-    }
+    // Only the client thread can destroy its broker. Do not block the
+    // desktop waiting for another thread to dispatch the message.
+    if (pItem->hwndBroker)
+        ::SendNotifyMessageW(pItem->hwndBroker, WM_BROKER_DESTROY, 0, 0);
 
     // request termination of pDirWatch if any
     CDirectoryWatcher *pDirWatch = pItem->pDirWatch;
@@ -213,8 +209,7 @@ void CChangeNotifyServer::DestroyAllItems()
     {
         if (m_items[i])
         {
-            HWND hwndBroker = NULL;
-            DestroyItem(m_items[i], &hwndBroker);
+            DestroyItem(m_items[i]);
             m_items[i] = NULL;
         }
     }
@@ -224,14 +219,13 @@ void CChangeNotifyServer::DestroyAllItems()
 BOOL CChangeNotifyServer::RemoveItemsByRegID(UINT nRegID)
 {
     BOOL bFound = FALSE;
-    HWND hwndBroker = NULL;
     assert(nRegID != INVALID_REG_ID);
     for (INT i = 0; i < m_items.GetSize(); ++i)
     {
         if (m_items[i] && m_items[i]->nRegID == nRegID)
         {
             bFound = TRUE;
-            DestroyItem(m_items[i], &hwndBroker);
+            DestroyItem(m_items[i]);
             m_items[i] = NULL;
         }
     }
@@ -241,14 +235,13 @@ BOOL CChangeNotifyServer::RemoveItemsByRegID(UINT nRegID)
 BOOL CChangeNotifyServer::RemoveItemsByProcess(DWORD dwUserPID)
 {
     BOOL bFound = FALSE;
-    HWND hwndBroker = NULL;
     assert(dwUserPID != 0);
     for (INT i = 0; i < m_items.GetSize(); ++i)
     {
         if (m_items[i] && m_items[i]->dwUserPID == dwUserPID)
         {
             bFound = TRUE;
-            DestroyItem(m_items[i], &hwndBroker);
+            DestroyItem(m_items[i]);
             m_items[i] = NULL;
         }
     }
@@ -297,7 +290,8 @@ LRESULT CChangeNotifyServer::OnRegister(UINT uMsg, WPARAM wParam, LPARAM lParam,
     }
 
     // update registration ID if necessary
-    if (pRegEntry->nRegID == INVALID_REG_ID)
+    const bool firstItem = (pRegEntry->nRegID == INVALID_REG_ID);
+    if (firstItem)
         pRegEntry->nRegID = GetNextRegID();
 
     TRACE("pRegEntry->nRegID: %u\n", pRegEntry->nRegID);
@@ -306,8 +300,9 @@ LRESULT CChangeNotifyServer::OnRegister(UINT uMsg, WPARAM wParam, LPARAM lParam,
     DWORD dwUserPID;
     GetWindowThreadProcessId((HWND)LongToHandle(pRegEntry->hwnd), &dwUserPID);
 
-    // get broker if any
-    HWND hwndBroker = (HWND)LongToHandle(pRegEntry->hwndBroker);
+    // All entries and aliases in a registration share one broker.
+    // Only the first entry owns its teardown.
+    HWND hwndBroker = firstItem ? (HWND)LongToHandle(pRegEntry->hwndBroker) : NULL;
 
     // clone the registration entry
     LPREGENTRY pNewEntry = (LPREGENTRY)SHAlloc(pRegEntry->cbSize);
@@ -340,7 +335,7 @@ LRESULT CChangeNotifyServer::OnRegister(UINT uMsg, WPARAM wParam, LPARAM lParam,
     SHUnlockShared(pRegEntry);
 
     // add an item
-    CWatchItem *pItem = new CWatchItem { m_nNextRegID, dwUserPID, pNewEntry, hwndBroker, pDirWatch };
+    CWatchItem *pItem = new CWatchItem { pNewEntry->nRegID, dwUserPID, pNewEntry, hwndBroker, pDirWatch };
     return AddItem(pItem);
 }
 

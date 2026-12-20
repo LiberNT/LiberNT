@@ -108,9 +108,14 @@ public:
         return BrokerNotification((HANDLE)wParam, (DWORD)lParam);
     }
 
+    LRESULT OnBrokerDestroy(UINT, WPARAM, LPARAM, BOOL&)
+    {
+        DestroyWindow();
+        return 0;
+    }
+
     void OnFinalMessage(HWND) override
     {
-        // The server will destroy this window.
         // After the window gets destroyed we can delete this broker here.
         delete this;
     }
@@ -119,6 +124,7 @@ public:
 
     BEGIN_MSG_MAP(CChangeNotifyBroker)
         MESSAGE_HANDLER(WM_BROKER_NOTIFICATION, OnBrokerNotification)
+        MESSAGE_HANDLER(WM_BROKER_DESTROY, OnBrokerDestroy)
     END_MSG_MAP()
 
 private:

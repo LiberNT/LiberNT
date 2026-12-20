@@ -203,3 +203,77 @@ START_TEST(SHChangeNotifyWatch)
     DestroyWindow(hwnd);
     RemoveWatchTree();
 }
+
+static BOOL CALLBACK
+CountBrokerWindows(HWND hwnd, LPARAM lParam)
+{
+    WCHAR ClassName[64];
+    if (GetClassNameW(hwnd, ClassName, _countof(ClassName)) && !lstrcmpW(ClassName, L"WorkerW"))
+        ++*reinterpret_cast<UINT *>(lParam);
+    return TRUE;
+}
+
+static UINT
+BrokerWindowCount()
+{
+    UINT Count = 0;
+    EnumThreadWindows(GetCurrentThreadId(), CountBrokerWindows, reinterpret_cast<LPARAM>(&Count));
+    return Count;
+}
+
+START_TEST(SHChangeNotifyBroker)
+{
+    WCHAR Paths[2][MAX_PATH];
+    SHChangeNotifyEntry Entries[2] = {};
+    if (!GetShellWindow())
+    {
+        skip("No shell window\n");
+        return;
+    }
+    GetWindowsDirectoryW(Paths[0], MAX_PATH);
+    GetSystemDirectoryW(Paths[1], MAX_PATH);
+    HWND hwnd = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 0, 0, NULL, NULL, NULL, NULL);
+    Entries[0].pidl = ILCreateFromPathW(Paths[0]);
+    Entries[1].pidl = ILCreateFromPathW(Paths[1]);
+    if (hwnd && Entries[0].pidl && Entries[1].pidl)
+    {
+        UINT Baseline = BrokerWindowCount();
+        for (UINT i = 0; i < 7; ++i)
+        {
+            const INT Sources = SHCNRF_ShellLevel | (i < 3 ? SHCNRF_NewDelivery : 0);
+            ULONG Id = SHChangeNotifyRegister(hwnd, Sources, SHCNE_CREATE, WM_APP + 1,
+                                              2 - i % 2, Entries);
+            ok(Id != 0, "Registration %u failed\n", i);
+            if (!Id)
+                break;
+            ok(SHChangeNotifyDeregister(Id), "Deregistration %u failed\n", i);
+            // Give the registering thread a chance to dispatch asynchronous cleanup.
+            DWORD Start = GetTickCount();
+            MSG Msg;
+            do
+            {
+                while (PeekMessageW(&Msg, NULL, 0, 0, PM_REMOVE))
+                    DispatchMessageW(&Msg);
+                if (BrokerWindowCount() == Baseline)
+                    break;
+                Sleep(10);
+            } while (GetTickCount() - Start < 500);
+            UINT Count = BrokerWindowCount();
+            // Windows can retain one reusable WorkerW for multiple folders.
+            // Measure growth after the first two-folder registration.
+            if (i == 0)
+            {
+                Baseline = Count;
+                continue;
+            }
+            ok(Count == Baseline, "Registration %u left %u WorkerW windows, expected %u\n",
+               i, Count, Baseline);
+        }
+    }
+    else
+        ok(FALSE, "Could not create notification client or folder PIDLs\n");
+    if (hwnd)
+        DestroyWindow(hwnd);
+    ILFree(const_cast<LPITEMIDLIST>(Entries[0].pidl));
+    ILFree(const_cast<LPITEMIDLIST>(Entries[1].pidl));
+}

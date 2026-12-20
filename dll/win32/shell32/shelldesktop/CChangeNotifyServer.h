@@ -46,6 +46,7 @@
 
 // This message is implemented by the broker window which lives in the context of the client
 #define WM_BROKER_NOTIFICATION (WM_USER + 1) /* 0x401 */
+#define WM_BROKER_DESTROY (WM_USER + 2)
 
 #define DWORD_ALIGNMENT(offset) \
     ((((offset) + sizeof(DWORD) - 1) / sizeof(DWORD)) * sizeof(DWORD))
