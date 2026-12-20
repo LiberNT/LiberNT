@@ -82,6 +82,34 @@ static const struct { int fn; uint64_t x, w32, w64; } rows[] = {
     { 2, 0x43dfffffffffdcd1ULL, 0xbfc6e20afa69b1f4ULL, 0xbfc87472e0b46db8ULL },  /* ttan(9.223372e+18) */
     { 2, 0xc12e848000000000ULL, 0x3fd7e9768ab734a6ULL, 0x3fd7e9768ab734c0ULL },  /* ttan(-1.000000e+06) */
     { 2, 0xc30c6bf526340000ULL, 0x3ffac230e07a4813ULL, 0x3ffac23600a95be4ULL },  /* ttan(-1.000000e+15) */
+    /* dispatch edges and nonfinite inputs (x311 oracle): the largest double
+       below 2^63 still evaluates through the x87 hardware on WoW64, so w32
+       and w64 diverge; +-infinity yields the negative indefinite qnan with
+       identical bits on both architectures; quiet NaNs propagate with
+       their sign preserved. The boundary value 2^63 itself is NOT pinned:
+       Windows WoW64 reduces it with the x87 66-bit pi approximation
+       (measured sin 0x3fef017afcf54572, cos 0x3fcfa895bd4c86d9,
+       tan 0x400f5717d799d0d1 — numerically self-consistent but not the
+       correctly rounded reduction), which the implementation does not
+       reproduce yet; the SSE2 fallback handles it for now. */
+    { 0, 0x43dfffffffffffffULL, 0x3fef984e05a54f44ULL, 0x3fefa7299b17573dULL },  /* tsin(largest below 2^63) */
+    { 1, 0x43dfffffffffffffULL, 0xbfc44d36e751af28ULL, 0xbfc2ccaf641d4262ULL },  /* tcos(largest below 2^63) */
+    { 2, 0x43dfffffffffffffULL, 0xc018e68298f11e21ULL, 0xc01af0792001f856ULL },  /* ttan(largest below 2^63) */
+    { 0, 0x7ff0000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL },  /* tsin(+inf) */
+    { 0, 0xfff0000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL },  /* tsin(-inf) */
+    { 1, 0x7ff0000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL },  /* tcos(+inf) */
+    { 1, 0xfff0000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL },  /* tcos(-inf) */
+    { 2, 0x7ff0000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL },  /* ttan(+inf) */
+    { 2, 0xfff0000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL },  /* ttan(-inf) */
+    { 0, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL },  /* tsin(+qnan) */
+    { 0, 0xfff8000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL },  /* tsin(-qnan) */
+    { 1, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL },  /* tcos(+qnan) */
+    { 1, 0xfff8000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL },  /* tcos(-qnan) */
+    { 2, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL, 0x7ff8000000000000ULL },  /* ttan(+qnan) */
+    { 2, 0xfff8000000000000ULL, 0xfff8000000000000ULL, 0xfff8000000000000ULL },  /* ttan(-qnan) */
+    { 0, 0x0000000000000000ULL, 0x0000000000000000ULL, 0x0000000000000000ULL },  /* tsin(+0) */
+    { 1, 0x0000000000000000ULL, 0x3ff0000000000000ULL, 0x3ff0000000000000ULL },  /* tcos(+0) */
+    { 2, 0x0000000000000000ULL, 0x0000000000000000ULL, 0x0000000000000000ULL },  /* ttan(+0) */
 };
 
 START_TEST(trig_x87)
@@ -105,5 +133,17 @@ START_TEST(trig_x87)
            "trig_x87 row %u fn=%d x=%016llx: got %016llx expect %016llx\n",
            (unsigned)i, rows[i].fn, (unsigned long long)rows[i].x,
            (unsigned long long)rb, (unsigned long long)expect);
+        if (rows[i].fn == 2 && (rows[i].x & 0x7ff0000000000000ULL) == 0x7ff0000000000000ULL)
+        {
+            /* fptan pushes an extra 1.0 on the x87 stack: after a nonfinite
+               input the follow-up finite evaluation must still return the
+               correct bits, which only holds when the wrapper leaves the
+               stack balanced (measured tan(1) = 0x3ff8eb245cbee3a6). */
+            r = tan(1.0);
+            memcpy(&rb, &r, 8);
+            ok(rb == 0x3ff8eb245cbee3a6ULL,
+               "trig_x87 row %u follow-up tan(1) after nonfinite: got %016llx\n",
+               (unsigned)i, (unsigned long long)rb);
+        }
     }
 }
