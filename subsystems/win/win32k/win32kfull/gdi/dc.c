@@ -1072,7 +1072,9 @@ APIENTRY
 NtGdiCreateMetafileDC(
     _In_opt_ HDC Reference)
 {
+    W32K_RGN Visible;
     PW32K_PDEV Pdev;
+    RECT Device;
     PW32K_DC Dc;
     HDC Result;
 
@@ -1100,6 +1102,14 @@ NtGdiCreateMetafileDC(
         W32kSetLastError(ERROR_NOT_ENOUGH_MEMORY);
         return NULL;
     }
+    Device.left = 0;
+    Device.top = 0;
+    Device.right = (LONG)min(Pdev->GdiInfo.ulHorzRes, (ULONG)MAXLONG);
+    Device.bottom = (LONG)min(Pdev->GdiInfo.ulVertRes, (ULONG)MAXLONG);
+    W32kRgnInitialize(&Visible);
+    W32kRgnSetRect(&Visible, Device.left, Device.top, Device.right, Device.bottom);
+    W32kSetDcVisibleRegion(Dc, &Visible, &Device);
+    W32kRgnFree(&Visible);
     W32kDereferenceGdiObject(Dc);
     return Result;
 }
