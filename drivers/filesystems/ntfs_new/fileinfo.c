@@ -2665,7 +2665,7 @@ NtfsSetRenameInformation(_In_ PVolumeContextBlock VolCB,
     }
 
     if (IsDirectory)
-        NtfsEvictCachedRecordsUnder(VolCB, FileCB->FileName.Buffer, FileCB->FileName.Length / sizeof(WCHAR));
+        NtfsEvictAllCachedRecords(VolCB);
     for (NameIndex = 0; NameIndex < RenamedCount; NameIndex++)
     {
         PFileContextBlock Other = RenamedFiles[NameIndex];
