@@ -251,6 +251,7 @@ struct UsersPage : Page, ITreeListOwner
             switch (cmd)
             {
             case 1:
+                if (!SessionPresent(target)) break;
                 SetExpanded(target.sessionId, !IsExpanded(target.sessionId));
                 Rebuild();
                 break;

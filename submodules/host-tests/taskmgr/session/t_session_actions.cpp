@@ -35,7 +35,7 @@ enum Change { Stable, Reorder, Leave, Reuse };
 static Change InMenu, InDialog;
 static UINT Command, Action;
 static DWORD Session, Expanded;
-static int Calls, Dialogs;
+static int Calls, Dialogs, Changes, Rebuilds;
 static BOOL Confirm, PromptedForSelection;
 
 template<class T> struct Vec
@@ -65,6 +65,7 @@ static void Reset()
     Rows[1].user[0] = L'B';
     InMenu = InDialog = Stable;
     Action = Session = Expanded = Calls = Dialogs = 0;
+    Changes = Rebuilds = 0;
     Confirm = TRUE;
     PromptedForSelection = FALSE;
 }
@@ -112,9 +113,9 @@ static void Frame_SwitchToDetails(ULONG) { abort(); }
 struct UsersPage
 {
     HWND hwnd;
-    BOOL IsExpanded(DWORD) { return FALSE; }
-    void SetExpanded(DWORD id, BOOL) { Expanded = id; }
-    void Rebuild() {}
+    BOOL IsExpanded(DWORD id) { return Expanded == id; }
+    void SetExpanded(DWORD id, BOOL expand) { ++Changes; Expanded = expand ? id : 0; }
+    void Rebuild() { ++Rebuilds; }
 #include "users.inc"
 };
 
@@ -156,11 +157,23 @@ int main()
         HOST_CHECK(!Calls);
     }
 
-    Reset();
     Command = 1;
-    InMenu = Reorder;
-    page.TLOnContext(selected, {});
-    HOST_CHECK(Expanded == 10);
-    HOST_CHECK(!Calls && !Dialogs);
+    const DWORD initial[] = { 0, 10 };
+    for (Change change : changes)
+    {
+        const bool present = change == Stable || change == Reorder;
+        for (DWORD before : initial)
+        {
+            Reset();
+            InMenu = change;
+            Expanded = before;
+            page.TLOnContext(selected, {});
+            const DWORD toggled = before ? 0u : 10u;
+            HOST_CHECK(Expanded == (present ? toggled : before));
+            HOST_CHECK(Changes == present);
+            HOST_CHECK(Rebuilds == present);
+            HOST_CHECK(!Calls && !Dialogs);
+        }
+    }
     return HOST_CHECK_DONE();
 }
