@@ -24,6 +24,7 @@ list(APPEND SOURCE
     ListViewHeaderSync.c
     ListViewHover.c
     ListViewIconLabel.c
+    ListViewTextMetrics.c
     ListViewLabelEdit.c
     ListViewListMode.c
     ListViewRedrawHeader.c
